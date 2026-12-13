@@ -1423,6 +1423,8 @@ static void ydpx__update(ydpx_dev* dev) {
     ydpx__count(dev, YDPX_RT_UPDATE, ydpx__now(dev) - a);
 }
 
+/* libdpx keeps one selected device for the process. Every entry point
+ * selects the device it needs first, so none restores the selection. */
 static void ydpx__select(ydpx_dev* dev, int devsel) {
     (void)dev->d.lib->SelectDevice(devsel);
 }
@@ -1572,7 +1574,6 @@ static int ydpx__setup(ydpx_dev* dev) {
             L->SetPPxDlpSeqPgrm(dev->cfg_seq);   /* updates the cache itself */
             ydpx__count(dev, YDPX_RT_UPDATE, ydpx__now(dev) - a);
         } else ydpx__update(dev);
-        ydpx__select(dev, (int)dev->io_devsel);
     }
     if (L->GetError() < 0) {
         snprintf(dev->err, sizeof dev->err, "ysp_dpx: libdpx error %d in the setup", L->GetError());
@@ -1762,9 +1763,11 @@ static void ydpx__poll_running(ydpx_dev* dev) {
     t0 = ydpx__now(dev);
     L->UpdateRegCache();
     t1 = ydpx__now(dev);
-    err = L->GetError();
+    /* libdpx's error is read once, after the RAM read too: a failed round
+     * trip leaves the cache stale, and nothing read from it is used before
+     * that check */
     ready = L->IsReady();
-    if (err < 0 || !ready) {
+    if (!ready) {
         ydpx__unlock(ydpx__lmx(L));
         ydpx__count(dev, YDPX_RT_UPDATE, t1 - t0);
         ydpx__lose(dev, YDPX_WHY_DISCONNECTED, t1);
@@ -2453,7 +2456,6 @@ YDPX_API int ydpx_seq_set(ydpx_dev* dev, int prog) {
     L->SetPPxDlpSeqPgrm(prog);   /* updates the register cache itself */
     ydpx__count(dev, YDPX_RT_UPDATE, ydpx__now(dev) - a);
     got = (uint32_t)L->GetPPxDlpSeqPgrm();
-    ydpx__select(dev, (int)dev->io_devsel);
     return ydpx__cfg_leave(dev, YDPX_CFG_SEQ, (uint32_t)prog, got, "the sequencer");
 }
 
@@ -2471,7 +2473,6 @@ YDPX_API int ydpx_seq_get(ydpx_dev* dev) {
     ydpx__select(dev, YDPX_DEVSEL(YDPX_MODEL_PROPIXX));
     ydpx__update(dev);
     prog = L->GetPPxDlpSeqPgrm();
-    ydpx__select(dev, (int)dev->io_devsel);
     err = L->GetError();
     ydpx__unlock(ydpx__lmx(dev->d.lib));
     if (err < 0) {
@@ -2499,7 +2500,6 @@ YDPX_API int ydpx_ppx_orient(ydpx_dev* dev, unsigned orient) {
     ydpx__apply_ppx_cfg(dev);
     ydpx__update(dev);
     got = (L->IsPPxRearProjection() ? YDPX_ORIENT_REAR : 0u) | (L->IsPPxCeilingMount() ? YDPX_ORIENT_CEILING : 0u);
-    ydpx__select(dev, (int)dev->io_devsel);
     return ydpx__cfg_leave(dev, YDPX_CFG_ORIENT, orient, got, "the orientation");
 }
 
@@ -2524,7 +2524,6 @@ YDPX_API int ydpx_video(ydpx_dev* dev, ydpx_video_info* out) {
         out->seq = L->GetPPxDlpSeqPgrm();
         out->orient = (L->IsPPxRearProjection() ? YDPX_ORIENT_REAR : 0u) |
                       (L->IsPPxCeilingMount() ? YDPX_ORIENT_CEILING : 0u);
-        ydpx__select(dev, (int)dev->io_devsel);
     }
     err = L->GetError();
     ydpx__unlock(ydpx__lmx(dev->d.lib));
@@ -2547,7 +2546,6 @@ YDPX_API int ydpx_with(ydpx_dev* dev, int devsel, void (*fn)(void* ctx, const yd
     if (s != YDPX_RUNNING) { ydpx__unlock(ydpx__lmx(L)); return YDPX_ERR_STATE; }
     ok = L->SelectDevice(devsel);
     if (ok) fn(ctx, L);
-    (void)L->SelectDevice((int)dev->io_devsel);
     ydpx__unlock(ydpx__lmx(L));
     return ok ? YDPX_OK : YDPX_ERR_UNSUPPORTED;
 }

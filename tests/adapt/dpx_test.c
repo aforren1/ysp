@@ -705,6 +705,12 @@ static void test_din(void) {
     CHECK_I(g_ev[0].ticks, (uint32_t)(ydpxfake_device_ns(t_press) & 0xFFFFFFFFu));
     CHECK(g_ev[0].t - t_press >= 145000 && g_ev[0].t - t_press <= 160000);
     CHECK(g_ev[0].unc_us > 0 && g_ev[0].unc_us < 1000);
+    {   /* the widest bracket plus the spread: at least the legs' 250 us */
+        ydpx_stats s0;
+        ydpx_stats_get(&g_dev, &s0);
+        CHECK(g_ev[0].unc_us >= (s0.fit.width_ns + s0.fit.spread_ns) / 1000);
+        CHECK(g_ev[0].unc_us >= 250);
+    }
     CHECK_I(g_ev[1].type, YIN_RELEASE);
     CHECK(g_ev[1].value == 0.0f);
     CHECK(g_ev[1].t - t_rel >= 145000 && g_ev[1].t - t_rel <= 160000);
@@ -1030,7 +1036,9 @@ static void test_config(void) {
     CHECK_I(ydpx_seq_set(&g_dev, YDPX_SEQ_QUAD12X), YDPX_OK);
     CHECK_I(f->d_seq, YDPX_SEQ_QUAD12X);
     CHECK_I(ydpx_seq_get(&g_dev), YDPX_SEQ_QUAD12X);
-    CHECK_I(f->selected, 30);   /* back on the I/O device */
+    CHECK_I(f->selected, 60);
+    (void)ydpx_poll(&g_dev);
+    CHECK_I(f->selected, 30);   /* the poll selects the I/O device first */
     CHECK_I(ydpx_seq_set(&g_dev, 0x70), YDPX_ERR_ARG);
     CHECK_I(ydpx_seq_set(&g_dev, YDPX_SEQ_QUAD4X), YDPX_OK);
     ring_drain();
@@ -1066,7 +1074,6 @@ static void test_config(void) {
         c.seen = &seen;
         c.sel = 0;
         CHECK_I(ydpx_with(&g_dev, YDPX_DEVSEL(YDPX_MODEL_IOHUB), NULL, &c), YDPX_ERR_ARG);
-        CHECK_I(f->selected, 30);
         (void)seen;
     }
     ydpx_close(&g_dev);
@@ -1163,7 +1170,8 @@ static void test_lifecycle(void) {
     CHECK_I(ydpx_vid_mode(&g_dev, YDPX_VID_M16), YDPX_OK);
     CHECK_I(ydpx_with(&g_dev, YDPX_DEVSEL(YDPX_MODEL_TRACKPIXX), with_fn, &sel), YDPX_OK);
     CHECK_I(sel, 70);
-    CHECK_I(f->selected, 30);
+    CHECK_I(ydpx_out_set(&g_dev, 0, 1), YDPX_OK);
+    CHECK_I(f->selected, 30);   /* an output selects the I/O device first */
     CHECK_I(ydpx_with(&g_dev, YDPX_DEVSEL(YDPX_MODEL_IOHUB), with_fn, &sel), YDPX_ERR_UNSUPPORTED);
     run(&g_dev, 6000000000LL);
     /* unplugged: libdpx reports an error */
@@ -1190,6 +1198,16 @@ static void test_lifecycle(void) {
     f->din_log_events = 0;
     run(&g_dev, 1100000000LL);
     CHECK_I(ydpx_state(&g_dev), YDPX_RUNNING);
+    {   /* at once: the new clock's map, not the old one's */
+        int64_t th = g_now - 20000;
+        g_nev = 0;
+        ydpxfake_din_at(th, 0x1E);
+        run(&g_dev, 2000000);
+        ydpxfake_din_at(g_now - 20000, 0x1F);
+        run(&g_dev, 2000000);
+        CHECK_I(g_nev, 2);
+        CHECK(g_ev[0].t - th >= 140000 && g_ev[0].t - th <= 170000);
+    }
     CHECK_I(f->d_pixel, 1);
     CHECK_I(f->d_seq, YDPX_SEQ_QUAD4X);
     CHECK_I(f->d_rear, 1);
