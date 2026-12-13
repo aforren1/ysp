@@ -1,7 +1,7 @@
 /* eye_fuzz.c - fuzz target for ysp/eye.h's Pupil Labs wire-protocol
  * decoders (the PUPIL_NEON and PUPIL_CORE backends): every parser of bytes
- * from the network. The first input byte picks the target, the rest is its
- * input:
+ * from the network. The first input byte picks the target (its low 4 bits;
+ * 10 to 15 mean their low 3 bits), the rest is its input:
  *   0  msgpack: skip the whole input value by value; yeye__pl_core_decode()
  *      under each Core topic (gaze, pupil, fixations, blinks, annotation,
  *      a notification);
@@ -17,6 +17,10 @@
  *   5  Neon gaze and eye-event payloads, Time Echo replies
  *   6  Neon status JSON, the JSON helpers, the event body writer
  *   7  Pupil Remote's 't' reply (yeye__pl_parse_seconds)
+ *   8  a REP peer's bytes through the ZMTP receiver, each reply as
+ *      yeye__pl_core_request and yeye__pl_core_time take it (64-byte buffer)
+ *   9  decoded data into backend items (yeye__plb_take, yeye__plb_items):
+ *      Core messages, Neon gaze at an input-chosen time, Neon eye events
  * Every input must return without a sanitizer report. A refusal is a
  * correct answer to a bad input.
  *
@@ -40,8 +44,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define NT 10   /* targets */
+
 static volatile unsigned g_sink;
-static unsigned long long g_ok[8], g_runs[8];
+static unsigned long long g_ok[NT], g_runs[NT];
 
 static void sink_sample(const yeye__pl_sample* s) {
     g_sink += (unsigned)s->kind + (unsigned)s->t_ns + (unsigned)(s->x * 3.0f) + s->text_len;
@@ -289,10 +295,96 @@ static void t_seconds(const uint8_t* p, size_t n) {
     }
 }
 
+static void t_reply(const uint8_t* p, size_t n) {
+    static uint8_t g[1 << 15], buf[4096];
+    yeye__pl_zmtp_rx z;
+    size_t i = 0;
+    int ok = 0;
+    if (n + 64 > sizeof g) n = sizeof g - 64;
+    yeye__pl_zmtp_greeting(g);
+    memcpy(g + 64, p, n);
+    n += 64;
+    yeye__pl_zmtp_rx_init(&z, buf, sizeof buf);   /* c->req_buf's size */
+    while (i < n) {
+        size_t used = 0;
+        int ev = yeye__pl_zmtp_rx_feed(&z, g + i, n - i, &used);
+        i += used;
+        if (ev < 0 || ev == YEYE__PL_Z_NEED) break;
+        if (ev == YEYE__PL_Z_MESSAGE) {
+            char r[64];
+            double d = 0.0;
+            int64_t ns = 0;
+            int k;
+            r[0] = 1;   /* E_BIG must clear it */
+            k = yeye__pl_core_reply(&z, r, sizeof r);
+            if (k >= 0) {
+                if ((size_t)k >= sizeof r || r[k] != 0) abort();
+                if (yeye__pl_parse_seconds(r, (size_t)k, &d, &ns) == 0) {
+                    if (!yeye__pl_t_ok(ns)) abort();
+                    g_sink += (unsigned)ns;
+                }
+                ok = 1;
+            } else if (k == YEYE__PL_E_BIG && r[0] != 0) {
+                abort();
+            }
+        }
+        if (!used) break;
+    }
+    g_ok[8] += (unsigned long long)ok;
+}
+
+static void sink_items(const yeye__item* it, int m) {
+    int j;
+    if (m < 0 || m > 2) abort();
+    for (j = 0; j < m; j++) {
+        if (!yeye__pl_t_ok(it[j].dev_ns)) abort();
+        g_sink += (unsigned)it[j].dev_ns + (unsigned)it[j].kind;
+    }
+}
+
+static void t_items(const uint8_t* p, size_t n) {
+    static yeye_tracker e;
+    static const char* const topics[] = { "gaze.3d.01.", "gaze.2d.0.", "pupil.1.3d", "pupil.0.3d", "fixations",
+                                          "blinks", "notify.recording.started", "notify.calibration.failed" };
+    yeye__pl_sample s, out[2];
+    yeye__item it[2];
+    size_t k;
+    int ok = 0;
+    yeye__plb* b;
+    memset(&e, 0, sizeof e);
+    b = yeye__plb_of(&e);
+    b->pmm[0] = b->pmm[1] = NAN;
+    /* Core: every topic, then fixation updates through the tracker */
+    e.d.backend = YEYE_BACKEND_PUPIL_CORE;
+    b->cal_phase = n ? (p[0] & 1) : 0;
+    for (k = 0; k < sizeof topics / sizeof topics[0]; k++) {
+        if (yeye__pl_core_decode(topics[k], strlen(topics[k]), p, n, &s) != 1) continue;
+        ok = 1;
+        if (s.kind == YEYE__PL_K_FIX_UPDATE) {
+            static yeye__pl_fixtrack ft;
+            int m = yeye__pl_fixtrack_feed(&ft, &s, out), j;
+            for (j = 0; j < m; j++) sink_items(it, yeye__plb_take(&e, &out[j], it));
+            if (yeye__pl_fixtrack_tick(&ft, s.t_ns, YRT_MS(250), out)) sink_items(it, yeye__plb_take(&e, &out[0], it));
+            memset(&ft, 0, sizeof ft);
+        } else {
+            sink_items(it, yeye__plb_take(&e, &s, it));
+        }
+    }
+    /* Neon: the first 8 bytes are an RTP time (any int64), the rest a payload */
+    e.d.backend = YEYE_BACKEND_PUPIL_NEON;
+    if (n >= 8) {
+        int64_t t = (int64_t)yeye__pl_be64(p);
+        if (yeye__pl_neon_gaze(p + 8, n - 8, t, &s) == 1) { ok = 1; sink_items(it, yeye__plb_take(&e, &s, it)); }
+        if (yeye__pl_neon_eye_event(p + 8, n - 8, &s) == 1) { ok = 1; sink_items(it, yeye__plb_take(&e, &s, it)); }
+    }
+    g_ok[9] += (unsigned long long)ok;
+}
+
 static void run_one(const uint8_t* data, size_t size) {
     int t;
     if (!size) return;
-    t = data[0] & 7;
+    t = data[0] & 15;
+    if (t >= NT) t &= 7;
     g_runs[t]++;
     data++;
     size--;
@@ -304,7 +396,9 @@ static void run_one(const uint8_t* data, size_t size) {
     case 4: t_rtp(data, size); break;
     case 5: t_neon(data, size); break;
     case 6: t_json(data, size); break;
-    default: t_seconds(data, size); break;
+    case 7: t_seconds(data, size); break;
+    case 8: t_reply(data, size); break;
+    default: t_items(data, size); break;
     }
 }
 
@@ -316,7 +410,69 @@ int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
 
 #if defined(YSP_FUZZ_SELF) || defined(YSP_FUZZ_SEEDS)
 /* Seeds: one or more valid inputs per target, with the selector byte. */
+static size_t seed_core(int which, uint8_t* o, size_t cap);
+
+/* which: the target in which % NT, a variant in which / NT. Variants pass
+ * to the older targets' seeds as which >> 3 used to. */
 static size_t seed(int which, uint8_t* o, size_t cap) {
+    int t = which % NT, v = which / NT;
+    size_t n = 1;
+    if (t < 8) {
+        n = seed_core(t | (v << 3), o, cap);
+        o[0] = (uint8_t)t;
+        return n;
+    }
+    o[0] = (uint8_t)t;
+    if (t == 8) {
+        /* REP replies: a time, one too long for 64 bytes, one exactly 64,
+         * a past-2^62 time, a reply without its delimiter */
+        static char ones[200];
+        int k;
+        memset(ones, '1', sizeof ones);
+        k = yeye__pl_zmtp_ready(o + n, cap - n, "REP");
+        n += (size_t)k;
+        n += (size_t)yeye__pl_zmtp_frame(o + n, cap - n, 0x01, "", 0);
+        switch (v % 5) {
+        case 0: n += (size_t)yeye__pl_zmtp_frame(o + n, cap - n, 0x00, "2819474.1063184", 15); break;
+        case 1: n += (size_t)yeye__pl_zmtp_frame(o + n, cap - n, 0x00, ones, sizeof ones); break;
+        case 2: n += (size_t)yeye__pl_zmtp_frame(o + n, cap - n, 0x00, ones, 64); break;
+        case 3: n += (size_t)yeye__pl_zmtp_frame(o + n, cap - n, 0x00, "4611686018.427387904", 20); break;
+        default: n = 1 + (size_t)k; n += (size_t)yeye__pl_zmtp_frame(o + n, cap - n, 0x00, "123.5", 5); break;
+        }
+        return n;
+    }
+    /* t == 9: a Core fixation near the int64 edge (the review's overflow),
+     * a gaze datum, or an RTP time and a Neon payload */
+    if (v % 3 == 2) {
+        static const size_t lens[] = { 9, 65, 105, 60, 12, 20 };
+        size_t k = lens[(unsigned)(v / 3) % 6u];
+        yeye__pl_put64(o + n, v & 8 ? 0x3fffffffffff0000ULL : 1797168725000000000ULL);
+        n += 8;
+        memset(o + n, 0x42, k);
+        if (k == 60) yeye__pl_put32(o + n, 1);
+        if (k == 12) yeye__pl_put32(o + n, 3);
+        if (k == 20) { yeye__pl_put32(o + n, 4); yeye__pl_put64(o + n + 4, 1000); yeye__pl_put64(o + n + 12, 2000); }
+        if (k == 9) o[n + 8] = 255;
+        n += k;
+    } else {
+        yeye__pl_mpw w;
+        uint8_t a;
+        w.p = o + n; w.cap = cap - n; w.n = 0; w.err = 0;
+        yeye__pl_mpw_map(&w, 7);
+        yeye__pl_mpw_cstr(&w, "norm_pos"); a = 0x92; yeye__pl_mpw_raw(&w, &a, 1);
+        yeye__pl_mpw_f64(&w, 0.25); yeye__pl_mpw_f64(&w, 0.75);
+        yeye__pl_mpw_cstr(&w, "confidence"); yeye__pl_mpw_f64(&w, 0.9);
+        yeye__pl_mpw_cstr(&w, "timestamp"); yeye__pl_mpw_f64(&w, v % 3 == 0 ? 4.5e9 : 12345.678);
+        yeye__pl_mpw_cstr(&w, "id"); yeye__pl_mpw_f64(&w, 1.0);
+        yeye__pl_mpw_cstr(&w, "duration"); yeye__pl_mpw_f64(&w, v % 3 == 0 ? 1e12 : 300.5);
+        yeye__pl_mpw_cstr(&w, "diameter_3d"); yeye__pl_mpw_f64(&w, 3.5);
+        yeye__pl_mpw_cstr(&w, "subject"); yeye__pl_mpw_cstr(&w, "calibration.failed");
+        n += w.n;
+    }
+    return n;
+}
+
+static size_t seed_core(int which, uint8_t* o, size_t cap) {
     size_t n = 1;
     o[0] = (uint8_t)(which & 7);
     switch (which & 7) {
@@ -442,27 +598,28 @@ static uint64_t mix(void) {
 }
 int main(int argc, char** argv) {
     static uint8_t buf[1 << 14];
-    static const char* const name[8] = { "msgpack", "zmtp", "http/rtsp", "sdp", "rtp/rtcp", "neon payloads", "json", "seconds" };
+    static const char* const name[NT] = { "msgpack", "zmtp", "http/rtsp", "sdp", "rtp/rtcp", "neon payloads", "json",
+                                          "seconds", "rep reply", "items" };
     long long per = argc > 1 ? atoll(argv[1]) : 100000, it;
     int t;
     if (argc > 2) g_rng = (uint64_t)strtoull(argv[2], NULL, 10);
     if (per == 0) {
         int i;
-        for (i = 0; i < 8 * 16; i++) run_one(buf, seed(i, buf, sizeof buf));
-        printf("eye_fuzz: %d seeds\n", 8 * 16);
+        for (i = 0; i < NT * 16; i++) run_one(buf, seed(i, buf, sizeof buf));
+        printf("eye_fuzz: %d seeds\n", NT * 16);
         return 0;
     }
-    for (t = 0; t < 8; t++) {
+    for (t = 0; t < NT; t++) {
         for (it = 0; it < per; it++) {
             size_t n, k;
             uint64_t m = mix();
             if (m % 8 == 0) {
                 n = 1 + (size_t)(mix() % 1024);
                 for (k = 0; k < n; k++) buf[k] = (uint8_t)mix();
-                buf[0] = (uint8_t)((buf[0] & ~7u) | (unsigned)t);
+                buf[0] = (uint8_t)((buf[0] & ~15u) | (unsigned)t);
             } else {
                 int edits = 1 + (int)(mix() % 8), e;
-                n = seed(t | (int)((m >> 8) % 16u) << 3, buf, sizeof buf);
+                n = seed(t + NT * (int)((m >> 8) % 16u), buf, sizeof buf);
                 for (e = 0; e < edits; e++) {
                     size_t at = 1 + (size_t)(mix() % (n > 1 ? n - 1 : 1));
                     switch (mix() % 6) {
@@ -485,11 +642,11 @@ int main(int argc, char** argv) {
     static uint8_t buf[1 << 14];
     int i;
     if (argc < 2) { fprintf(stderr, "usage: seeds DIR\n"); return 1; }
-    for (i = 0; i < 8 * 16; i++) {
+    for (i = 0; i < NT * 16; i++) {
         char path[1024];
         FILE* f;
         size_t n = seed(i, buf, sizeof buf);
-        snprintf(path, sizeof path, "%s/seed_%d_%03d", argv[1], i & 7, i);
+        snprintf(path, sizeof path, "%s/seed_%d_%03d", argv[1], i % NT, i);
         f = fopen(path, "wb");
         if (!f) return 1;
         fwrite(buf, 1, n, f);

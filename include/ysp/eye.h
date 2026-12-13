@@ -479,6 +479,14 @@
  *          calibration), per-backend BRACKET width limits, device times
  *          biased for the fits, YEYE_EV_ONLINE, yeye_info.scene_w and
  *          scene_h.
+ *          Pupil review fixes: a Pupil Remote reply longer than its
+ *          buffer refused (was a stack over-read); device times bounded
+ *          to +-2^62 ns; an SDP without an rtpmap refused; a new SSRC
+ *          drops the old sender report; Content-Length: 0 on body-less
+ *          POSTs and one kept-alive HTTP connection; UDP warm-up,
+ *          server_port and receiver reports as aiortsp; a failed
+ *          eye-event stream leaves gaze running; a close during a connect
+ *          waits for one step only; WSAStartup paired on failed opens.
  *
  *   STATUS: v0.1.0, 2026-12-13. Linux desktop (i5-14500, gcc 12, Debian 12):
  *   tests/adapt/eye_test.c against a fake libeyelink_core (a shared
@@ -2054,6 +2062,11 @@ static const yeye__backend yeye__eyelink = {
 #define YEYE__PL_E_NOTREADY (-9) /* the device is up, the stream is not (Neon:
                                   * glasses not connected)                     */
 #define YEYE__PL_E_ARG     (-10)
+#define YEYE__PL_E_CANCEL  (-11) /* the caller's cancel hook said stop        */
+
+/* A connect's steps each wait up to their timeout; between steps the
+ * caller's hook can end it early (a close during the connect). */
+#define YEYE__PL_STOP(c, u) ((c) && (c)(u))
 
 YEYE__PL_FN const char* yeye__pl_strerror(int rc) {
     switch (rc) {
@@ -2067,6 +2080,7 @@ YEYE__PL_FN const char* yeye__pl_strerror(int rc) {
     case YEYE__PL_E_SILENT: return "no data";
     case YEYE__PL_E_NOTREADY: return "stream not available";
     case YEYE__PL_E_ARG: return "bad argument";
+    case YEYE__PL_E_CANCEL: return "cancelled";
     default: return rc >= 0 ? "ok" : "unknown error";
     }
 }
@@ -2199,12 +2213,19 @@ static int yeye__pl_eq(const char* p, size_t n, const char* s) {
     return k == n && memcmp(p, s, n) == 0;
 }
 
+/* Every device time and end a Pupil decoder passes on is inside
+ * +-YEYE__PL_T_MAX (146 years), so the difference of any two, and a time
+ * plus the core's 2^62 tick bias, fits an int64: hostile payloads cannot
+ * make signed overflow downstream. */
+#define YEYE__PL_T_MAX ((int64_t)1 << 62)
+static int yeye__pl_t_ok(int64_t t) { return t > -YEYE__PL_T_MAX && t < YEYE__PL_T_MAX; }
+
 /* Device seconds to ns, rounded. 0 and false for NaN, infinity and times
- * beyond +-292 years, which int64 ns cannot hold. */
+ * outside +-YEYE__PL_T_MAX. */
 static int yeye__pl_s_to_ns(double s, int64_t* ns) {
     double x = s * 1e9;
     *ns = 0;
-    if (!(x > -9.2e18 && x < 9.2e18)) return 0;  /* also refuses NaN */
+    if (!(x > -4.6e18 && x < 4.6e18)) return 0;  /* also refuses NaN; 4.6e18 < 2^62 */
     *ns = x >= 0 ? (int64_t)(x + 0.5) : -(int64_t)(-x + 0.5);
     return 1;
 }
@@ -2657,7 +2678,8 @@ YEYE__PL_FN int yeye__pl_core_decode(const char* topic, size_t tn, const uint8_t
         {
             int64_t dn = 0;
             if (!yeye__pl_s_to_ns(s->dur_s, &dn) || dn < 0) return YEYE__PL_E_BAD;
-            s->end_ns = s->t_ns + dn;
+            s->end_ns = s->t_ns + dn;  /* both inside +-2^62: no overflow */
+            if (!yeye__pl_t_ok(s->end_ns)) return YEYE__PL_E_BAD;
         }
     }
     if (s->kind == YEYE__PL_K_BLINK_ONSET && s->text && yeye__pl_eq(s->text, s->text_len, "offset"))
@@ -2732,7 +2754,7 @@ YEYE__PL_FN int yeye__pl_fixtrack_tick(yeye__pl_fixtrack* f, int64_t dev_ns, int
  * decimal point follows the C locale. ns is exact from the decimal digits
  * (rounded half away from zero); d is correctly rounded for up to 15
  * significant digits and |exponent| <= 22 (Python's repr of pupil time),
- * else within an ulp or two. Returns 0, or E_BAD. */
+ * else within an ulp or two. Returns 0, or E_BAD (also for |ns| >= 2^62). */
 YEYE__PL_FN int yeye__pl_parse_seconds(const char* p, size_t n, double* d, int64_t* ns) {
     static const double p10[23] = { 1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11,
                                     1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22 };
@@ -2808,6 +2830,7 @@ YEYE__PL_FN int yeye__pl_parse_seconds(const char* p, size_t n, double* d, int64
         if (rem >= div - rem) m++;  /* half away from zero */
         q = (int64_t)m;
     }
+    if (q >= YEYE__PL_T_MAX) return YEYE__PL_E_BAD;
     *ns = neg ? -q : q;
     return 0;
 }
@@ -3254,15 +3277,21 @@ YEYE__PL_FN int yeye__pl_rtsp_pair(yeye__pl_span t, const char* key, int* a, int
  * ====================================================================== */
 
 typedef struct yeye__pl_sdp {
-    uint32_t clock_rate;   /* rtpmap's clock; 0 when absent */
-    int      pt;           /* rtpmap's payload type; -1     */
-    char     control[256]; /* session-level a=control       */
+    uint32_t clock_rate;   /* the primary media's rtpmap clock */
+    int      pt;           /* its payload type                 */
+    char     control[256]; /* session-level a=control          */
     char     encoding[64];
 } yeye__pl_sdp;
 
+/* Returns 0, or E_BAD when there is no primary media or it has no usable
+ * rtpmap. */
 YEYE__PL_FN int yeye__pl_sdp_parse(const char* p, size_t n, yeye__pl_sdp* s) {
     size_t i = 0;
-    int media = 0;  /* 0 session level, 1 in the chosen media, 2 past it */
+    /* 0 session level, 1 in the primary media (the official client's
+     * get_primary_media: the first video, audio or application one), 2 in
+     * any other media. Attributes land in a dict per level, as aiortsp's
+     * SDP: the last a=control and the last valid rtpmap of a level win. */
+    int media = 0, have_primary = 0;
     memset(s, 0, sizeof *s);
     s->pt = -1;
     while (i < n) {
@@ -3273,18 +3302,20 @@ YEYE__PL_FN int yeye__pl_sdp_parse(const char* p, size_t n, yeye__pl_sdp* s) {
         if (ln && l[ln - 1] == '\r') ln--;
         if (ln >= 2 && l[1] == '=') {
             if (l[0] == 'm') {
-                if (media == 0 && (yeye__pl_prefix(l + 2, ln - 2, "video ") || yeye__pl_prefix(l + 2, ln - 2, "audio ") ||
-                                   yeye__pl_prefix(l + 2, ln - 2, "application ")))
-                    media = 1;
-                else if (media == 1)
-                    media = 2;
+                int av = yeye__pl_prefix(l + 2, ln - 2, "video ") || yeye__pl_prefix(l + 2, ln - 2, "audio ") ||
+                         yeye__pl_prefix(l + 2, ln - 2, "application ");
+                /* aiortsp keeps an m-line of another type out of the session
+                 * too; one it cannot parse changes nothing */
+                if (av && !have_primary) { media = 1; have_primary = 1; }
+                else if (av || yeye__pl_prefix(l + 2, ln - 2, "text ") || yeye__pl_prefix(l + 2, ln - 2, "message ")) media = 2;
             } else if (l[0] == 'a' && media == 0 && yeye__pl_prefix(l + 2, ln - 2, "control:")) {
                 yeye__pl_copy(s->control, sizeof s->control, l + 10, ln - 10);
-            } else if (l[0] == 'a' && media == 1 && yeye__pl_prefix(l + 2, ln - 2, "rtpmap:") && s->pt < 0) {
+            } else if (l[0] == 'a' && media == 1 && yeye__pl_prefix(l + 2, ln - 2, "rtpmap:")) {
                 /* rtpmap:<pt> <encoding>/<clock>, as aiortsp's regex */
                 size_t j = 9, es;
                 int pt = 0, d = 0;
                 uint32_t clk = 0;
+                char enc[sizeof s->encoding];
                 while (j < ln && l[j] == ' ') j++;
                 for (; j < ln && l[j] >= '0' && l[j] <= '9' && pt < 1000; j++, d++) pt = pt * 10 + (l[j] - '0');
                 if (!d) goto next;
@@ -3294,20 +3325,24 @@ YEYE__PL_FN int yeye__pl_sdp_parse(const char* p, size_t n, yeye__pl_sdp* s) {
                 {   /* the encoding ends at the last '/' before the clock */
                     size_t k = j, sl = 0;
                     for (k = es; k < j; k++) if (l[k] == '/') sl = k;
-                    if (!sl) goto next;
-                    yeye__pl_copy(s->encoding, sizeof s->encoding, l + es, sl - es);
+                    if (!sl || sl == es) goto next;
+                    yeye__pl_copy(enc, sizeof enc, l + es, sl - es);
                     d = 0;
                     for (k = sl + 1; k < j && l[k] >= '0' && l[k] <= '9' && clk < 100000000u; k++, d++) clk = clk * 10u + (uint32_t)(l[k] - '0');
                     if (!d || k != j) goto next;
+                    for (k = j; k < ln; k++) if (l[k] != ' ') goto next;  /* the regex's " *$" */
                 }
                 s->pt = pt;
                 s->clock_rate = clk;
+                memcpy(s->encoding, enc, sizeof enc);
             }
         }
     next:
         i = e + 1;
     }
-    return media ? 0 : YEYE__PL_E_BAD;
+    /* no clock, no time: the official client raises KeyError (no rtpmap)
+     * or ZeroDivisionError (a zero clock) */
+    return have_primary && s->pt >= 0 && s->clock_rate > 0 ? 0 : YEYE__PL_E_BAD;
 }
 
 /* aiortsp's mix_url_control(): the SETUP URL from the base and a control. */
@@ -3409,7 +3444,7 @@ YEYE__PL_FN int yeye__pl_rtcp_sr(const uint8_t* p, size_t n, yeye__pl_sr* sr) {
             sr->ntp_sec = yeye__pl_be32(p + i + 8);
             sr->ntp_frac = yeye__pl_be32(p + i + 12);
             sr->rtp_ts = yeye__pl_be32(p + i + 16);
-            sr->unix_ns = yeye__pl_ntp_unix_ns(sr->ntp_sec, sr->ntp_frac);
+            sr->unix_ns = yeye__pl_ntp_unix_ns(sr->ntp_sec, sr->ntp_frac);  /* < 2^61.9 */
             return 1;
         }
         i += len;
@@ -3500,8 +3535,9 @@ YEYE__PL_FN int yeye__pl_neon_gaze(const uint8_t* p, size_t n, int64_t t_ns, yey
  *   2 saccade onset, 3 fixation onset: type, start ns          (12 bytes)
  *   4 blink: type, start ns, end ns                            (20 bytes)
  *   5 keepalive (any length; the official client skips it)
- * The times are in the payload (Unix ns); rtp_ns is kept in end_ns for an
- * onset. Returns 1, or E_BAD for an unknown type or a wrong length. */
+ * The times are in the payload (Unix ns); yeye__pl_neon_rtp keeps the
+ * packet's RTP time in t_s. Returns 1, or E_BAD for an unknown type, a
+ * wrong length, a time outside +-2^62 or an end before its start. */
 YEYE__PL_FN int yeye__pl_neon_eye_event(const uint8_t* p, size_t n, yeye__pl_sample* s) {
     int32_t type;
     int k;
@@ -3515,6 +3551,7 @@ YEYE__PL_FN int yeye__pl_neon_eye_event(const uint8_t* p, size_t n, yeye__pl_sam
         s->kind = type == 0 ? YEYE__PL_K_SACCADE : YEYE__PL_K_FIXATION;
         s->t_ns = (int64_t)yeye__pl_be64(p + 4);
         s->end_ns = (int64_t)yeye__pl_be64(p + 12);
+        if (!yeye__pl_t_ok(s->t_ns) || !yeye__pl_t_ok(s->end_ns) || s->end_ns < s->t_ns) return YEYE__PL_E_BAD;
         for (k = 0; k < 10; k++) s->ev[k] = yeye__pl_bef32(p + 20 + 4 * k);
         s->x = s->ev[4];
         s->y = s->ev[5];
@@ -3524,12 +3561,13 @@ YEYE__PL_FN int yeye__pl_neon_eye_event(const uint8_t* p, size_t n, yeye__pl_sam
         if (n != 12) return YEYE__PL_E_BAD;
         s->kind = type == 2 ? YEYE__PL_K_SAC_ONSET : YEYE__PL_K_FIX_ONSET;
         s->t_ns = (int64_t)yeye__pl_be64(p + 4);
-        return 1;
+        return yeye__pl_t_ok(s->t_ns) ? 1 : YEYE__PL_E_BAD;
     case 4:
         if (n != 20) return YEYE__PL_E_BAD;
         s->kind = YEYE__PL_K_BLINK;
         s->t_ns = (int64_t)yeye__pl_be64(p + 4);
         s->end_ns = (int64_t)yeye__pl_be64(p + 12);
+        if (!yeye__pl_t_ok(s->t_ns) || !yeye__pl_t_ok(s->end_ns) || s->end_ns < s->t_ns) return YEYE__PL_E_BAD;
         return 1;
     case 5:
         s->kind = YEYE__PL_K_KEEPALIVE;
@@ -4224,6 +4262,9 @@ typedef struct yeye__pl_core {
     char              version[64];     /* Pupil Remote 'v'                    */
     int               broken;          /* REQ timed out: the socket's state is
                                         * lost (lazy pirate: reopen)          */
+    int               net;             /* net_up ran: close owes net_down     */
+    int             (*cancel)(void*);  /* open: checked between steps         */
+    void*             cancel_u;
     int64_t           silence_ns;      /* poll: E_SILENT after this; 0 = off   */
     int64_t           last_rx_ns;
     int64_t           fix_margin_ns;   /* yeye__pl_fixtrack_tick margin        */
@@ -4236,10 +4277,23 @@ typedef struct yeye__pl_core {
     uint8_t           sub_buf[YEYE__PL_CORE_MSG_MAX];
 } yeye__pl_core;
 
+/* A REP reply in rx: [empty delimiter][reply], copied into reply as a C
+ * string. Returns its length; E_BIG when it needs cap bytes or more (no
+ * caller parses a cut reply); E_BAD for another shape. */
+YEYE__PL_FN int yeye__pl_core_reply(const yeye__pl_zmtp_rx* rx, char* reply, size_t cap) {
+    if (rx->truncated || rx->nparts < 2 || rx->len[0] != 0) return YEYE__PL_E_BAD;
+    if (reply && cap) {
+        if (rx->len[1] >= cap) { reply[0] = 0; return YEYE__PL_E_BIG; }
+        yeye__pl_copy(reply, cap, (const char*)rx->buf + rx->off[1], rx->len[1]);
+    }
+    return (int)rx->len[1];
+}
+
 /* One Pupil Remote request (cmd, or a multipart notification with
  * payload). The reply is copied into reply. t0 and t1 bracket the round
  * trip (send to reply read). Returns the reply length or < 0; E_TIMEOUT
- * marks the REQ socket broken. */
+ * marks the REQ socket broken, E_PROTO also means a reply of cap bytes or
+ * more. */
 YEYE__PL_FN int yeye__pl_core_request(yeye__pl_core* c, const char* cmd, const uint8_t* payload, size_t payload_n,
                                        char* reply, size_t cap, int64_t timeout_ns, int64_t* t0, int64_t* t1) {
     const void* parts[3];
@@ -4259,10 +4313,10 @@ YEYE__PL_FN int yeye__pl_core_request(yeye__pl_core* c, const char* cmd, const u
         if (c->req.rx.truncated) continue;
         break;
     }
-    /* [empty delimiter][reply] */
-    if (c->req.rx.nparts < 2 || c->req.rx.len[0] != 0) { c->broken = 1; return YEYE__PL_E_PROTO; }
-    yeye__pl_copy(reply, cap, (const char*)c->req.rx.buf + c->req.rx.off[1], c->req.rx.len[1]);
-    return (int)c->req.rx.len[1];
+    rc = yeye__pl_core_reply(&c->req.rx, reply, cap);
+    if (rc == YEYE__PL_E_BAD) c->broken = 1;
+    /* too long: the REQ cycle completed, so the socket stays usable */
+    return rc < 0 ? YEYE__PL_E_PROTO : rc;
 }
 
 /* BRACKET pair from 't': host t0 before the send, pupil time, host t1
@@ -4276,11 +4330,10 @@ YEYE__PL_FN int yeye__pl_core_time(yeye__pl_core* c, int64_t timeout_ns, int64_t
 }
 
 YEYE__PL_FN void yeye__pl_core_close(yeye__pl_core* c) {
-    int up = c->req.fd != YEYE__PL_BADFD || c->sub.fd != YEYE__PL_BADFD || c->pub.fd != YEYE__PL_BADFD;
     yeye__pl_fd_close(&c->req.fd);
     yeye__pl_fd_close(&c->sub.fd);
     yeye__pl_fd_close(&c->pub.fd);
-    if (up) yeye__pl_net_down();
+    if (c->net) { c->net = 0; yeye__pl_net_down(); }
 }
 
 static int yeye__pl_atoi(const char* s, int* v) {
@@ -4293,13 +4346,15 @@ static int yeye__pl_atoi(const char* s, int* v) {
 
 /* Open: REQ to host:port (Pupil Remote, 50020 by default), 'v' (identify),
  * SUB_PORT and PUB_PORT, then SUB (with the '\n'-free topic prefixes in
- * topics, NULL-terminated) and PUB. Zero c before the first open. */
+ * topics, NULL-terminated) and PUB. Zero c before the first open; set
+ * c->cancel to make a close during the open prompt. */
 YEYE__PL_FN int yeye__pl_core_open(yeye__pl_core* c, const char* host, int port, const char* const* topics,
                                     int64_t timeout_ns) {
     char r[64];
     int rc, i;
     if (!host || !*host || strlen(host) >= sizeof c->host) return YEYE__PL_E_ARG;
     yeye__pl_net_up();
+    c->net = 1;
     yeye__pl_zconn_init(&c->req, c->req_buf, sizeof c->req_buf);
     yeye__pl_zconn_init(&c->sub, c->sub_buf, sizeof c->sub_buf);
     yeye__pl_zconn_init(&c->pub, c->pub_buf, sizeof c->pub_buf);
@@ -4309,16 +4364,21 @@ YEYE__PL_FN int yeye__pl_core_open(yeye__pl_core* c, const char* host, int port,
     if (!c->fix_margin_ns) c->fix_margin_ns = YRT_MS(250);
     memcpy(c->host, host, strlen(host) + 1);
     c->port = port ? port : 50020;
+#define YEYE__PL_CORE_STEP if (YEYE__PL_STOP(c->cancel, c->cancel_u)) { rc = YEYE__PL_E_CANCEL; goto fail; }
     rc = yeye__pl_zconn_open(&c->req, host, c->port, "REQ", "REP", timeout_ns);
     if (rc < 0) goto fail;
+    YEYE__PL_CORE_STEP
     rc = yeye__pl_core_request(c, "v", NULL, 0, c->version, sizeof c->version, timeout_ns, NULL, NULL);
     if (rc < 0) goto fail;
+    YEYE__PL_CORE_STEP
     rc = yeye__pl_core_request(c, "SUB_PORT", NULL, 0, r, sizeof r, timeout_ns, NULL, NULL);
     if (rc < 0) goto fail;
     if (yeye__pl_atoi(r, &c->sub_port) < 0) { rc = YEYE__PL_E_PROTO; goto fail; }
+    YEYE__PL_CORE_STEP
     rc = yeye__pl_core_request(c, "PUB_PORT", NULL, 0, r, sizeof r, timeout_ns, NULL, NULL);
     if (rc < 0) goto fail;
     if (yeye__pl_atoi(r, &c->pub_port) < 0) { rc = YEYE__PL_E_PROTO; goto fail; }
+    YEYE__PL_CORE_STEP
     rc = yeye__pl_zconn_open(&c->sub, host, c->sub_port, "SUB", "XPUB|PUB", timeout_ns);
     if (rc < 0) goto fail;
     for (i = 0; topics && topics[i]; i++) {
@@ -4332,8 +4392,10 @@ YEYE__PL_FN int yeye__pl_core_open(yeye__pl_core* c, const char* host, int port,
         rc = yeye__pl_zconn_send(&c->sub, &part, &tl, 1, timeout_ns);
         if (rc < 0) goto fail;
     }
+    YEYE__PL_CORE_STEP
     rc = yeye__pl_zconn_open(&c->pub, host, c->pub_port, "PUB", "XSUB|SUB", timeout_ns);
     if (rc < 0) goto fail;
+#undef YEYE__PL_CORE_STEP
     c->last_rx_ns = yrt_now_ns();
     return 0;
 fail:
@@ -4450,42 +4512,64 @@ YEYE__PL_FN int yeye__pl_core_poll(yeye__pl_core* c, int64_t timeout_ns, yeye__p
 #define YEYE__PL_HTTP_MAX 65536u
 #endif
 
-/* One HTTP/1.1 exchange on a new connection ("Connection: close"). body
- * may be NULL. The response body lands in buf (NUL-terminated), *status
- * holds the code. Returns the body length or < 0. */
-YEYE__PL_FN int yeye__pl_http_call(const char* host, int port, const char* method, const char* path, const char* body,
-                               char* buf, size_t cap, int* status, int64_t timeout_ns) {
-    yeye__pl_fd fd = YEYE__PL_BADFD;
+#ifndef YEYE__PL_HTTP_IDLE_NS
+#define YEYE__PL_HTTP_IDLE_NS 15000000000LL  /* aiohttp's keepalive_timeout */
+#endif
+
+/* One HTTP/1.1 exchange. keep NULL: a new connection ("Connection:
+ * close"). Else *keep is a kept-alive connection, as the official client's
+ * aiohttp session keeps one: reused when it is idle less than
+ * YEYE__PL_HTTP_IDLE_NS and the server has not closed it, so a mark costs
+ * one round trip, not a TCP handshake as well. *keep_at holds its last use.
+ * A request is never sent twice: a reply the server closed on is lost, not
+ * retried, so an event cannot be duplicated. body may be NULL. The
+ * response body lands in buf (NUL-terminated), *status holds the code.
+ * Returns the body length or < 0. */
+YEYE__PL_FN int yeye__pl_http_call(const char* host, int port, yeye__pl_fd* keep, int64_t* keep_at, const char* method,
+                                    const char* path, const char* body, char* buf, size_t cap, int* status,
+                                    int64_t timeout_ns) {
+    yeye__pl_fd own = YEYE__PL_BADFD, *fd = keep ? keep : &own;
     char req[1024];
     size_t bl = body ? strlen(body) : 0, n = 0, body_n = 0;
-    int k, rc, hl = -1, done = 0;
+    int k, rc, hl = -1, done = 0, until_close = 0;
     yeye__pl_http h;
     int64_t end = yrt_now_ns() + timeout_ns;
+    const char* conn = keep ? "" : "Connection: close\r\n";
     memset(&h, 0, sizeof h);
     *status = 0;
     if (cap < 2) return YEYE__PL_E_ARG;
-    if (body)
+    /* a body-less POST carries Content-Length: 0 too, as aiohttp sends it;
+     * some servers wait for a length on any POST */
+    if (body || strcmp(method, "POST") == 0)
         k = snprintf(req, sizeof req,
-                     "%s %s HTTP/1.1\r\nHost: %s:%d\r\nAccept: application/json\r\nConnection: close\r\n"
-                     "Content-Type: application/json\r\nContent-Length: %u\r\n\r\n",
-                     method, path, host, port, (unsigned)bl);
+                     "%s %s HTTP/1.1\r\nHost: %s:%d\r\nAccept: application/json\r\n%s"
+                     "%sContent-Length: %u\r\n\r\n",
+                     method, path, host, port, conn, body ? "Content-Type: application/json\r\n" : "",
+                     (unsigned)bl);
     else
-        k = snprintf(req, sizeof req,
-                     "%s %s HTTP/1.1\r\nHost: %s:%d\r\nAccept: application/json\r\nConnection: close\r\n\r\n",
-                     method, path, host, port);
+        k = snprintf(req, sizeof req, "%s %s HTTP/1.1\r\nHost: %s:%d\r\nAccept: application/json\r\n%s\r\n",
+                     method, path, host, port, conn);
     if (k < 0 || (size_t)k >= sizeof req) return YEYE__PL_E_BIG;
-    rc = yeye__pl_connect(host, port, timeout_ns, &fd, NULL);
-    if (rc < 0) return rc;
-    rc = yeye__pl_send_all(fd, req, (size_t)k, timeout_ns);
-    if (rc == 0 && bl) rc = yeye__pl_send_all(fd, body, bl, timeout_ns);
+    if (*fd != YEYE__PL_BADFD) {
+        /* readable while idle: the server closed it (or sent junk) */
+        if ((keep_at && yrt_now_ns() - *keep_at > YEYE__PL_HTTP_IDLE_NS) || yeye__pl_wait1(*fd, 1, 0) != 0)
+            yeye__pl_fd_close(fd);
+    }
+    if (*fd == YEYE__PL_BADFD) {
+        rc = yeye__pl_connect(host, port, timeout_ns, fd, NULL);
+        if (rc < 0) return rc;
+    }
+    rc = yeye__pl_send_all(*fd, req, (size_t)k, timeout_ns);
+    if (rc == 0 && bl) rc = yeye__pl_send_all(*fd, body, bl, timeout_ns);
     while (rc == 0 && !done) {
         int64_t left = end - yrt_now_ns();
         int got;
         if (left <= 0) { rc = YEYE__PL_E_TIMEOUT; break; }
         if (n + 1 >= cap) { rc = YEYE__PL_E_BIG; break; }
-        got = yeye__pl_recv(fd, buf + n, cap - 1 - n, left);
+        got = yeye__pl_recv(*fd, buf + n, cap - 1 - n, left);
         if (got == YEYE__PL_E_CLOSED && hl >= 0 && h.content_length < 0 && !h.chunked) {
             body_n = n - (size_t)hl;  /* a body that ends with the connection */
+            until_close = 1;
             break;
         }
         if (got < 0) { rc = got; break; }
@@ -4505,7 +4589,11 @@ YEYE__PL_FN int yeye__pl_http_call(const char* host, int port, const char* metho
             done = 1;
         }
     }
-    yeye__pl_fd_close(&fd);
+    /* bytes past the response would be read as the next one's start */
+    if (rc < 0 || !keep || until_close || h.close || (hl >= 0 && n != (size_t)hl + body_n && !h.chunked))
+        yeye__pl_fd_close(fd);
+    else if (keep_at)
+        *keep_at = yrt_now_ns();
     if (rc < 0) return rc;
     *status = h.status;
     memmove(buf, buf + hl, body_n);
@@ -4533,6 +4621,17 @@ typedef struct yeye__pl_rtsp {
     uint32_t    packets, lost, no_sr, bad, late;
     int64_t     keepalive_at;     /* host ns of the next keepalive        */
     int64_t     last_rx_ns;
+    /* receiver reports, as aiortsp sends them: the server may take their
+     * absence for a dead client */
+    int64_t     sr_rx_ns;         /* host ns the newest report arrived    */
+    int64_t     rr_at;            /* host ns of the next one; 0: none yet */
+    uint32_t    rr_ssrc, rr_n, rr_lost0, rr_packets0;
+    /* UDP: the server's RTP and RTCP ports from SETUP's server_port, and
+     * its address from the control connection (aiortsp's
+     * connection.host); 0 when SETUP named none */
+    int         server_rtp, server_rtcp;
+    struct sockaddr_storage peer;
+    int         peer_len;
     char        in[8192];         /* ctl bytes not yet framed             */
     size_t      in_n;
 } yeye__pl_rtsp;
@@ -4653,12 +4752,88 @@ static int yeye__pl_udp_pair(int family, yeye__pl_fd* rtp, yeye__pl_fd* rtcp, in
     return YEYE__PL_E_IO;
 }
 
+/* One datagram to the server's port on the control connection's address. */
+static void yeye__pl_rtsp_sendto(yeye__pl_rtsp* r, yeye__pl_fd fd, int port, const void* p, size_t n) {
+    struct sockaddr_storage a = r->peer;
+    if (fd == YEYE__PL_BADFD || port <= 0 || port > 65535 || !r->peer_len) return;
+    if (a.ss_family == AF_INET6) ((struct sockaddr_in6*)(void*)&a)->sin6_port = htons((unsigned short)port);
+    else ((struct sockaddr_in*)(void*)&a)->sin_port = htons((unsigned short)port);
+#if defined(_WIN32)
+    (void)sendto(fd, (const char*)p, (int)n, 0, (const struct sockaddr*)&a, r->peer_len);
+#else
+    (void)sendto(fd, p, n, 0, (const struct sockaddr*)&a, (socklen_t)r->peer_len);
+#endif
+}
+
+/* An RTCP receiver report with one block about the stream's source and an
+ * SDES CNAME, as RFC 3550 and aiortsp (which leaves jitter at its own
+ * estimate; this sends 0). Returns the length. */
+YEYE__PL_FN int yeye__pl_rtcp_rr(uint8_t* out, size_t cap, uint32_t me, uint32_t src, uint8_t fraction,
+                                  uint32_t lost, uint32_t ext_seq, uint32_t lsr, uint32_t dlsr) {
+    static const char cname[] = "ysp";
+    size_t sd = 4 + 4 + 2 + (sizeof cname - 1), pad;
+    pad = 4 - sd % 4;  /* the item list ends with at least one zero byte */
+    if (cap < 32 + sd + pad) return YEYE__PL_E_BIG;
+    memset(out, 0, 32 + sd + pad);
+    out[0] = 0x81;     /* V=2, one report block */
+    out[1] = 201;
+    out[3] = 7;        /* 8 words, minus one */
+    yeye__pl_put32(out + 4, me);
+    yeye__pl_put32(out + 8, src);
+    yeye__pl_put32(out + 12, ((uint32_t)fraction << 24) | (lost > 0x7FFFFFu ? 0x7FFFFFu : lost));
+    yeye__pl_put32(out + 16, ext_seq);
+    /* out + 20: jitter 0 */
+    yeye__pl_put32(out + 24, lsr);
+    yeye__pl_put32(out + 28, dlsr);
+    out[32] = 0x81;    /* one chunk */
+    out[33] = 202;
+    out[35] = (uint8_t)((sd + pad) / 4 - 1);
+    yeye__pl_put32(out + 36, me);
+    out[40] = 1;       /* CNAME */
+    out[41] = (uint8_t)(sizeof cname - 1);
+    memcpy(out + 42, cname, sizeof cname - 1);
+    return (int)(32 + sd + pad);
+}
+
+/* Send a receiver report when one is due: about 2 s after the first sender
+ * report, then every 4 s (aiortsp: 1 to 3 s, then 2 to 6 s, at random). */
+static void yeye__pl_rtsp_rr(yeye__pl_rtsp* r, int64_t now, uint8_t* pkt, size_t cap) {
+    uint32_t dl, dp, lsr, dlsr;
+    uint8_t fraction = 0;
+    int64_t since;
+    int k;
+    if (!r->have_sr || !r->have_seq || !r->rr_at || now < r->rr_at) return;
+    r->rr_at = now + YRT_S(4);
+    dl = r->lost - r->rr_lost0;
+    dp = r->packets - r->rr_packets0;
+    if (dl && dl + dp) fraction = (uint8_t)(((uint64_t)dl * 256u) / ((uint64_t)dl + dp) > 255u ? 255u
+                                                : ((uint64_t)dl * 256u) / ((uint64_t)dl + dp));
+    r->rr_lost0 = r->lost;
+    r->rr_packets0 = r->packets;
+    lsr = (r->sr.ntp_sec << 16) | (r->sr.ntp_frac >> 16);
+    since = now - r->sr_rx_ns;
+    dlsr = since <= 0 ? 0u : since >= (int64_t)65535 * 1000000000 ? 0xFFFFFFFFu
+                                                                   : (uint32_t)(since * 65536 / 1000000000);
+    k = yeye__pl_rtcp_rr(pkt + 4, cap - 4, r->rr_ssrc, r->ssrc, fraction, r->lost, r->ext_seq, lsr, dlsr);
+    if (k < 0) return;
+    if (r->tcp) {
+        pkt[0] = '$';
+        pkt[1] = 1;
+        pkt[2] = (uint8_t)(k >> 8);
+        pkt[3] = (uint8_t)k;
+        (void)yeye__pl_send_all(r->ctl, pkt, (size_t)k + 4, YRT_MS(5));
+    } else {
+        yeye__pl_rtsp_sendto(r, r->rtcp, r->server_rtcp, pkt + 4, (size_t)k);
+    }
+    r->rr_n++;
+}
+
 /* OPTIONS, DESCRIBE, SETUP, PLAY on url ("rtsp://ip:port/?params"), as the
  * official client's RTSPMediaSession. tcp: interleaved=0-1 over the control
  * connection; else UDP client ports, as the official client (aiortsp maps
  * the "rtsp" scheme to UDP). */
 static int yeye__pl_rtsp_open(yeye__pl_rtsp* r, const char* host, int port, const char* params, int tcp,
-                              int64_t timeout_ns) {
+                              int64_t timeout_ns, int (*cancel)(void*), void* cu) {
     yeye__pl_http h;
     int hl = 0, total = 0, st, rc, family = AF_INET, cport = 0;
     char extra[160], base[320];
@@ -4668,6 +4843,15 @@ static int yeye__pl_rtsp_open(yeye__pl_rtsp* r, const char* host, int port, cons
         return YEYE__PL_E_ARG;
     rc = yeye__pl_connect(host, port, timeout_ns, &r->ctl, &family);
     if (rc < 0) return rc;
+    {
+#if defined(_WIN32)
+        int pl = (int)sizeof r->peer;
+#else
+        socklen_t pl = (socklen_t)sizeof r->peer;
+#endif
+        if (getpeername(r->ctl, (struct sockaddr*)&r->peer, &pl) == 0) r->peer_len = (int)pl;
+    }
+    if (YEYE__PL_STOP(cancel, cu)) return YEYE__PL_E_CANCEL;
     st = yeye__pl_rtsp_ask(r, "OPTIONS", r->url, NULL, &h, &hl, &total, timeout_ns);
     if (st < 0) return st;
     if (st != 200) return YEYE__PL_E_PROTO;
@@ -4677,6 +4861,7 @@ static int yeye__pl_rtsp_open(yeye__pl_rtsp* r, const char* host, int port, cons
             if (yeye__pl_ieq(h.public_.p + i, 13, "GET_PARAMETER")) r->get_parameter = 1;
     }
     yeye__pl_rtsp_consume(r, total);
+    if (YEYE__PL_STOP(cancel, cu)) return YEYE__PL_E_CANCEL;
     st = yeye__pl_rtsp_ask(r, "DESCRIBE", r->url, "Accept: application/sdp\r\n", &h, &hl, &total, timeout_ns);
     if (st < 0) return st;
     if (st != 200) return YEYE__PL_E_PROTO;
@@ -4694,6 +4879,7 @@ static int yeye__pl_rtsp_open(yeye__pl_rtsp* r, const char* host, int port, cons
         if (rc < 0) return rc;
         snprintf(extra, sizeof extra, "Transport: RTP/AVP;unicast;client_port=%d-%d\r\n", cport, cport + 1);
     }
+    if (YEYE__PL_STOP(cancel, cu)) return YEYE__PL_E_CANCEL;
     st = yeye__pl_rtsp_ask(r, "SETUP", r->setup_url, extra, &h, &hl, &total, timeout_ns);
     if (st < 0) return st;
     if (st != 200) return YEYE__PL_E_PROTO;
@@ -4703,12 +4889,29 @@ static int yeye__pl_rtsp_open(yeye__pl_rtsp* r, const char* host, int port, cons
         int a = 0, b = 0;
         if (h.transport.n && yeye__pl_rtsp_pair(h.transport, "interleaved", &a, &b) && (a != 0 || b != 1))
             return YEYE__PL_E_PROTO;  /* aiortsp asserts the echo too */
+    } else if (h.transport.n && !yeye__pl_rtsp_pair(h.transport, "server_port", &r->server_rtp, &r->server_rtcp)) {
+        r->server_rtp = r->server_rtcp = 0;
     }
     yeye__pl_rtsp_consume(r, total);
+    if (!tcp) {
+        /* aiortsp's warmup before PLAY: 5 datagrams of 200 random bytes to
+         * each server port, so a NAT or a firewall between lets the
+         * stream in */
+        uint8_t junk[200];
+        uint32_t x = (uint32_t)yrt_now_ns() | 1u;
+        int i, j;
+        for (i = 0; i < 5; i++) {
+            for (j = 0; j < 200; j++) { x ^= x << 13; x ^= x >> 17; x ^= x << 5; junk[j] = (uint8_t)x; }
+            yeye__pl_rtsp_sendto(r, r->rtp, r->server_rtp, junk, sizeof junk);
+            yeye__pl_rtsp_sendto(r, r->rtcp, r->server_rtcp, junk, sizeof junk);
+        }
+    }
+    if (YEYE__PL_STOP(cancel, cu)) return YEYE__PL_E_CANCEL;
     st = yeye__pl_rtsp_ask(r, "PLAY", r->url, "Scale: 1\r\nRange: npt=now-\r\n", &h, &hl, &total, timeout_ns);
     if (st < 0) return st;
     if (st != 200) return YEYE__PL_E_PROTO;
     yeye__pl_rtsp_consume(r, total);
+    r->rr_ssrc = (uint32_t)yrt_now_ns() ^ (uint32_t)((uintptr_t)r >> 4) ^ 0x79737000u;
     r->last_rx_ns = yrt_now_ns();
     r->keepalive_at = r->last_rx_ns + (int64_t)r->timeout_s * 900000000LL;  /* 0.9 x, as aiortsp */
     return 0;
@@ -4718,28 +4921,36 @@ typedef struct yeye__pl_neon {
     char                 host[256];
     int                  port;
     int                  tcp;          /* RTP interleaved over RTSP's TCP   */
+    int                  net;          /* net_up ran: close owes net_down   */
     yeye__pl_neon_status st;
     yeye__pl_rtsp        gaze, events;
     int                  have_events;
+    int                  events_rc;    /* why the eye-event stream is not
+                                        * there (0: it is, or not offered) */
     yeye__pl_fd          te;           /* Time Echo                          */
+    yeye__pl_fd          http_fd;      /* the kept-alive HTTP connection     */
+    int64_t              http_at;
     uint64_t             te_token;
     int64_t              silence_ns;   /* poll: E_SILENT; 0 = off            */
+    int                (*cancel)(void*); /* open: checked between steps     */
+    void*                cancel_u;
     char                 http[YEYE__PL_HTTP_MAX];
     uint8_t              pkt[2048];
 } yeye__pl_neon;
 
 YEYE__PL_FN void yeye__pl_neon_close(yeye__pl_neon* n) {
-    int up = n->gaze.ctl != YEYE__PL_BADFD || n->te != YEYE__PL_BADFD;
     yeye__pl_rtsp_close(&n->gaze);
     yeye__pl_rtsp_close(&n->events);
     yeye__pl_fd_close(&n->te);
-    if (up) yeye__pl_net_down();
+    yeye__pl_fd_close(&n->http_fd);
+    if (n->net) { n->net = 0; yeye__pl_net_down(); }
 }
 
 /* GET /api/status into n->st. */
 YEYE__PL_FN int yeye__pl_neon_get_status(yeye__pl_neon* n, int64_t timeout_ns) {
     int status = 0;
-    int k = yeye__pl_http_call(n->host, n->port, "GET", "/api/status", NULL, n->http, sizeof n->http, &status, timeout_ns);
+    int k = yeye__pl_http_call(n->host, n->port, &n->http_fd, &n->http_at, "GET", "/api/status", NULL, n->http,
+                               sizeof n->http, &status, timeout_ns);
     if (k < 0) return k;
     if (status != 200) return YEYE__PL_E_PROTO;
     if (yeye__pl_neon_status_parse(n->http, (size_t)k, &n->st) < 0 || !n->st.have_phone) return YEYE__PL_E_PROTO;
@@ -4748,24 +4959,30 @@ YEYE__PL_FN int yeye__pl_neon_get_status(yeye__pl_neon* n, int64_t timeout_ns) {
 
 /* Open: status (identify), Time Echo, the gaze stream and, if the phone
  * offers it, the eye-event stream. port 0 is 8080. Zero n before the first
- * open. E_NOTREADY: the phone answers but its gaze sensor is not connected
- * (glasses unplugged): retry. */
+ * open; set n->cancel to make a close during the open prompt. E_NOTREADY:
+ * the phone answers but its gaze sensor is not connected (glasses
+ * unplugged): retry. An eye-event stream that fails to open is left out
+ * (n->events_rc says why): gaze is what an experiment cannot do without. */
 YEYE__PL_FN int yeye__pl_neon_open(yeye__pl_neon* n, const char* host, int port, int tcp, int events,
                                     int64_t timeout_ns) {
     int rc;
     const char* ip;
     if (!host || !*host || strlen(host) >= sizeof n->host) return YEYE__PL_E_ARG;
     yeye__pl_net_up();
+    n->net = 1;
     yeye__pl_rtsp_init(&n->gaze);
     yeye__pl_rtsp_init(&n->events);
     n->te = YEYE__PL_BADFD;
+    n->http_fd = YEYE__PL_BADFD;
     n->have_events = 0;
+    n->events_rc = 0;
     memcpy(n->host, host, strlen(host) + 1);
     n->port = port ? port : 8080;
     n->tcp = tcp;
     rc = yeye__pl_neon_get_status(n, timeout_ns);
     if (rc < 0) goto fail;
     if (!n->st.gaze.present || !n->st.gaze.connected || !n->st.gaze.port) { rc = YEYE__PL_E_NOTREADY; goto fail; }
+    if (YEYE__PL_STOP(n->cancel, n->cancel_u)) { rc = YEYE__PL_E_CANCEL; goto fail; }
     if (n->st.time_echo_port) {
         rc = yeye__pl_connect(host, n->st.time_echo_port, timeout_ns, &n->te, NULL);
         if (rc < 0) goto fail;
@@ -4773,51 +4990,23 @@ YEYE__PL_FN int yeye__pl_neon_open(yeye__pl_neon* n, const char* host, int port,
     /* the sensor's ip is the phone's own; a caller behind NAT or a test on
      * localhost reaches it through host */
     ip = host;
-    rc = yeye__pl_rtsp_open(&n->gaze, ip, n->st.gaze.port, n->st.gaze.params, tcp, timeout_ns);
+    rc = yeye__pl_rtsp_open(&n->gaze, ip, n->st.gaze.port, n->st.gaze.params, tcp, timeout_ns, n->cancel, n->cancel_u);
     if (rc < 0) goto fail;
     if (events && n->st.eye_events.present && n->st.eye_events.connected && n->st.eye_events.port) {
-        rc = yeye__pl_rtsp_open(&n->events, ip, n->st.eye_events.port, n->st.eye_events.params, tcp, timeout_ns);
-        if (rc < 0) goto fail;
-        n->have_events = 1;
+        rc = yeye__pl_rtsp_open(&n->events, ip, n->st.eye_events.port, n->st.eye_events.params, tcp, timeout_ns,
+                                n->cancel, n->cancel_u);
+        if (rc == YEYE__PL_E_CANCEL) goto fail;
+        if (rc < 0) {
+            yeye__pl_rtsp_close(&n->events);
+            n->events_rc = rc;
+        } else {
+            n->have_events = 1;
+        }
     }
     return 0;
 fail:
     yeye__pl_neon_close(n);
     return rc;
-}
-
-/* BRACKET pair from Time Echo: host t0 before the send, the phone's Unix
- * time in ns (from ms), host t1 after the reply. A reply to an earlier
- * query that timed out is skipped. */
-YEYE__PL_FN int yeye__pl_neon_time(yeye__pl_neon* n, int64_t timeout_ns, int64_t* t0, int64_t* dev_ns, int64_t* t1) {
-    uint8_t q[8], a[16];
-    size_t got = 0;
-    uint64_t ms = 0, tok;
-    int64_t end;
-    int rc;
-    if (n->te == YEYE__PL_BADFD) return YEYE__PL_E_CLOSED;
-    tok = ++n->te_token;
-    yeye__pl_te_request(q, tok);
-    *t0 = yrt_now_ns();
-    end = *t0 + timeout_ns;
-    rc = yeye__pl_send_all(n->te, q, 8, timeout_ns);
-    if (rc < 0) return rc;
-    for (;;) {
-        int64_t left = end - yrt_now_ns();
-        int k;
-        if (left <= 0) return YEYE__PL_E_TIMEOUT;
-        k = yeye__pl_recv(n->te, a + got, 16 - got, left);
-        if (k < 0) return k;
-        got += (size_t)k;
-        if (got < 16) continue;
-        *t1 = yrt_now_ns();
-        rc = yeye__pl_te_reply(a, 16, tok, &ms);
-        if (rc == YEYE__PL_E_PROTO) { got = 0; continue; }
-        if (rc < 0) return rc;
-        if (ms > (uint64_t)INT64_MAX / 1000000u) return YEYE__PL_E_PROTO;
-        *dev_ns = (int64_t)ms * 1000000;
-        return 0;
-    }
 }
 
 /* One RTP packet of a stream into a sample. Returns 1, 0 (no sample:
@@ -4828,7 +5017,12 @@ static int yeye__pl_neon_rtp(yeye__pl_rtsp* r, int is_events, const uint8_t* p, 
     int64_t t;
     if (rc < 0) { r->bad++; return 0; }
     r->packets++;
-    if (r->have_seq && rp.ssrc != r->ssrc) r->have_seq = 0;  /* the sender restarted */
+    if (r->have_seq && rp.ssrc != r->ssrc) {
+        /* the sender restarted: its old report maps the new clock wrong
+         * (the official client keeps it; it has no SSRC check) */
+        r->have_seq = 0;
+        r->have_sr = 0;
+    }
     if (r->have_seq) {
         uint16_t gap = (uint16_t)(rp.seq - r->last_seq);
         if (gap == 0 || gap > 0x8000u) {
@@ -4862,11 +5056,13 @@ static int yeye__pl_neon_rtp(yeye__pl_rtsp* r, int is_events, const uint8_t* p, 
     return 1;
 }
 
-static void yeye__pl_neon_rtcp(yeye__pl_rtsp* r, const uint8_t* p, size_t len) {
+static void yeye__pl_neon_rtcp(yeye__pl_rtsp* r, const uint8_t* p, size_t len, int64_t now) {
     yeye__pl_sr sr;
     if (yeye__pl_rtcp_sr(p, len, &sr) == 1) {
         r->sr = sr;
         r->have_sr = 1;
+        r->sr_rx_ns = now;
+        if (!r->rr_at) r->rr_at = now + YRT_S(2);
     }
 }
 
@@ -4883,7 +5079,7 @@ static int yeye__pl_neon_frames(yeye__pl_rtsp* r, int is_events, int64_t now, ye
             r->last_rx_ns = now;
             got = yeye__pl_neon_rtp(r, is_events, (const uint8_t*)r->in + 4, (size_t)u - 4, s);
         } else if (kind == 1 && chan == 1) {
-            yeye__pl_neon_rtcp(r, (const uint8_t*)r->in + 4, (size_t)u - 4);
+            yeye__pl_neon_rtcp(r, (const uint8_t*)r->in + 4, (size_t)u - 4, now);
         }  /* a keepalive answer, or a request from the server: dropped */
         yeye__pl_rtsp_consume(r, u);
         if (got) return 1;
@@ -4906,6 +5102,7 @@ static int yeye__pl_neon_drain(yeye__pl_neon* n, yeye__pl_rtsp* r, int is_events
         }
         r->keepalive_at = now + (int64_t)r->timeout_s * 900000000LL;
     }
+    yeye__pl_rtsp_rr(r, now, n->pkt, sizeof n->pkt);
     rc = yeye__pl_neon_frames(r, is_events, now, s);
     if (rc) return rc;
     if (ready[0]) {
@@ -4921,7 +5118,7 @@ static int yeye__pl_neon_drain(yeye__pl_neon* n, yeye__pl_rtsp* r, int is_events
     }
     if (!r->tcp && ready[2]) {
         int got = yeye__pl_recv(r->rtcp, n->pkt, sizeof n->pkt, 0);
-        if (got > 0) yeye__pl_neon_rtcp(r, n->pkt, (size_t)got);
+        if (got > 0) yeye__pl_neon_rtcp(r, n->pkt, (size_t)got, now);
     }
     if (!r->tcp && ready[1]) {
         int got;
@@ -4984,7 +5181,8 @@ YEYE__PL_FN int yeye__pl_neon_poll(yeye__pl_neon* n, int64_t timeout_ns, yeye__p
 static int yeye__pl_neon_post(yeye__pl_neon* n, const char* path, const char* body, const char* key, char* out,
                               size_t cap, int64_t* iout, int64_t timeout_ns) {
     int status = 0;
-    int k = yeye__pl_http_call(n->host, n->port, "POST", path, body, n->http, sizeof n->http, &status, timeout_ns);
+    int k = yeye__pl_http_call(n->host, n->port, &n->http_fd, &n->http_at, "POST", path, body, n->http, sizeof n->http,
+                               &status, timeout_ns);
     size_t vs, ve;
     if (k < 0) return k;
     if (status != 200) return YEYE__PL_E_PROTO;
@@ -5051,9 +5249,14 @@ typedef struct yeye__plb {
     /* items a device sample made beyond what read() had room for */
     yeye__item pend[2];
     int        pend_n;
+    uint32_t   range_n;         /* samples dropped: a time outside +-2^62 */
 } yeye__plb;
 
 static int64_t yeye__unmap_info(const yrt_fit_info* fi, int64_t t);
+static bool yeye__stopping(yeye_tracker* e);
+
+/* The transports' cancel hook: yeye_close() during a connect. */
+static int yeye__plb_cancel(void* u) { return yeye__stopping((yeye_tracker*)u) ? 1 : 0; }
 
 typedef char yeye__pl_fits[sizeof(yeye__plb) <= YEYE_BACKEND_BYTES ? 1 : -1];
 
@@ -5106,18 +5309,28 @@ static int yeye__plb_connect(yeye_tracker* e, yeye_info* info) {
         yeye__pl_neon* n = &b->u.n;
         memset(n, 0, sizeof *n);
         n->silence_ns = silence;
+        n->cancel = yeye__plb_cancel;
+        n->cancel_u = e;
         rc = yeye__pl_neon_open(n, e->d.address, e->d.port, e->d.neon_tcp ? 1 : 0, 1, YEYE__PL_OPEN_NS);
+        if (rc == 0 && n->events_rc < 0) yeye__text(e, yeye__now(e), "no eye events", yeye__pl_strerror(n->events_rc));
     } else {
         yeye__pl_core* c = &b->u.c;
         memset(c, 0, sizeof *c);
         c->silence_ns = silence;
+        c->cancel = yeye__plb_cancel;
+        c->cancel_u = e;
         rc = yeye__pl_core_open(c, e->d.address, e->d.port, yeye__pl_core_topics, YEYE__PL_OPEN_NS);
+        if (rc == 0 && yeye__plb_cancel(e)) {
+            yeye__pl_core_close(c);
+            rc = YEYE__PL_E_CANCEL;
+        }
         /* Capture records annotations only while Annotation_Capture runs */
         if (rc == 0 && yeye__pl_core_enable_annotations(c, YEYE__PL_REQ_NS) < 0) {
             yeye__pl_core_close(c);
             rc = YEYE__PL_E_PROTO;
         }
     }
+    if (rc == YEYE__PL_E_CANCEL) return YEYE_ERR_TRACKER;   /* closing: nothing to report */
     if (rc < 0) {
         if (rc != b->last_conn_rc) yeye__text(e, yeye__now(e), "connect", yeye__pl_strerror(rc));
         b->last_conn_rc = rc;
@@ -5135,7 +5348,8 @@ static int yeye__plb_connect(yeye_tracker* e, yeye_info* info) {
         const yeye__pl_neon_status* st = &b->u.n.st;
         snprintf(info->model, sizeof info->model, "Neon %.24s %.24s", st->module_serial[0] ? st->module_serial : "?",
                  st->device_name);
-        snprintf(info->lib, sizeof info->lib, "ysp (HTTP, RTSP over %s, Time Echo)", e->d.neon_tcp ? "TCP" : "UDP");
+        snprintf(info->lib, sizeof info->lib, "ysp (HTTP, RTSP over %s, Time Echo%s)", e->d.neon_tcp ? "TCP" : "UDP",
+                 b->u.n.events_rc < 0 ? "; no eye events" : "");
         info->units = YEYE_UNITS_SCENE_PX;
         info->scene_w = 1600;
         info->scene_h = 1200;
@@ -5191,7 +5405,7 @@ static void yeye__plb_te_take(yeye_tracker* e) {
         b->te_got = 0;
         /* a reply to a request given up on carries an older token */
         if (!b->te_wait || yeye__pl_te_reply(b->te_in, 16, b->te_tok, &ms) != 0) continue;
-        if (ms > (uint64_t)INT64_MAX / 1000000u) { b->te_wait = 0; continue; }
+        if (ms >= (uint64_t)YEYE__PL_T_MAX / 1000000u) { b->te_wait = 0; continue; }
         b->te_t1 = yeye__now(e);
         b->te_dev = (int64_t)ms * 1000000;
         b->te_wait = 0;
@@ -5241,9 +5455,12 @@ static int yeye__plb_probe(yeye_tracker* e, int bracket, int64_t* dev_ns, int64_
         }
     }
     if (bits & YEYE__PROBE_BRACKET) {
+        /* the device read its clock somewhere in [t0, t1]: the midpoint
+         * halves the worst error of one wide pair (the fit anchors at t1,
+         * but of its least late pairs, so the offset is small there) */
         b->have_pair = 1;
         b->pair_dev = *dev_ns;
-        b->pair_t = *t1;
+        b->pair_t = *t0 + (*t1 - *t0) / 2;
     }
     return bits;
 }
@@ -5400,6 +5617,18 @@ static int yeye__plb_items(yeye_tracker* e, const yeye__pl_sample* s, yeye__item
     }
 }
 
+/* A decoded datum into items, unless a time is outside +-2^62: the
+ * decoders bound their own times, but an RTP time is a report's time plus
+ * up to 2^31 ticks, so it can pass 2^62. */
+static int yeye__plb_take(yeye_tracker* e, const yeye__pl_sample* s, yeye__item* out) {
+    yeye__plb* b = yeye__plb_of(e);
+    if (!yeye__pl_t_ok(s->t_ns) || !yeye__pl_t_ok(s->end_ns)) {
+        if (!b->range_n++) yeye__text(e, yeye__now(e), "dropped", "device time out of range");
+        return 0;
+    }
+    return yeye__plb_items(e, s, out);
+}
+
 static int yeye__plb_read(yeye_tracker* e, yeye__item* out, int cap) {
     yeye__plb* b = yeye__plb_of(e);
     int n = 0;
@@ -5419,7 +5648,7 @@ static int yeye__plb_read(yeye_tracker* e, yeye__item* out, int cap) {
         if (rc == 0) break;
         if (rc < 0) { yeye__plb_fail(e, rc); break; }
         e->st.items++;
-        m = yeye__plb_items(e, &s, tmp);
+        m = yeye__plb_take(e, &s, tmp);
         for (k = 0; k < m; k++) {
             if (n < cap) out[n++] = tmp[k];
             else b->pend[b->pend_n++] = tmp[k];

@@ -15,6 +15,10 @@ What it serves follows the official client (pupil-labs/realtime-python-api
     (with an SDES CNAME) before the first packet and every --sr-interval s.
   - Time Echo on its own TCP port: 8 bytes in, the same 8 and the phone's
     Unix ms out.
+  - What the client sends back: datagrams to the server ports (aiortsp's
+    warm-up, receiver reports) and interleaved RTCP are logged. A session
+    with no RTSP request for --session-timeout s is ended, as a server
+    may end it.
 What the real app does beyond what the client reads (the SDP's encoding
 name, the sensor's params string, the real clock rate) is not known here;
 the mock picks values, and the C code reads them from the stream as the
@@ -33,6 +37,7 @@ import json
 import math
 import os
 import random
+import select
 import socket
 import socketserver
 import struct
@@ -321,6 +326,16 @@ class Stream:
             self.packet(struct.pack("!i", 5), t, {"type": 5})
 
 
+def udp_in(sock, which, kind):
+    """Datagrams the client sends to a server port."""
+    while True:
+        try:
+            d = sock.recv(4096)
+        except OSError:
+            return
+        log({"kind": "client_udp", "stream": kind, "port": which, "n": len(d), "pt": d[1] if len(d) > 1 else -1})
+
+
 class Rtsp(socketserver.BaseRequestHandler):
     kind = "gaze"
 
@@ -341,6 +356,8 @@ class Rtsp(socketserver.BaseRequestHandler):
                 s.sendall(b)
 
         def reply(cseq, code, headers=(), body=b""):
+            if ARGS.rtsp_delay_ms:
+                time.sleep(ARGS.rtsp_delay_ms / 1000.0)
             msg = "RTSP/1.0 %d %s\r\nCSeq: %s\r\n" % (code, "OK" if code == 200 else "Error", cseq)
             for h in headers:
                 msg += h + "\r\n"
@@ -349,18 +366,32 @@ class Rtsp(socketserver.BaseRequestHandler):
             msg += "\r\n"
             send(msg.encode() + body)
 
+        last_req = time.monotonic()
         try:
             while True:
-                while b"\r\n\r\n" not in buf:
-                    d = s.recv(4096)
-                    if not d:
-                        return
-                    buf += d
+                while True:
                     while buf.startswith(b"$") and len(buf) >= 4:  # client RTCP, interleaved
                         n = struct.unpack("!H", buf[2:4])[0]
                         if len(buf) < 4 + n:
                             break
+                        pkt = buf[4:4 + n]
+                        log({"kind": "client_rtcp", "stream": self.kind, "via": "tcp", "chan": buf[1], "n": n,
+                             "pt": pkt[1] if n > 1 else -1})
                         buf = buf[4 + n:]
+                    if not buf.startswith(b"$") and b"\r\n\r\n" in buf:
+                        break
+                    # select, not a socket timeout: that would also cut the
+                    # stream thread's sendall short
+                    if not select.select([s], [], [], 0.25)[0]:
+                        if stream and time.monotonic() - last_req > ARGS.session_timeout:
+                            log({"kind": "rtsp_expired", "stream": self.kind})
+                            return
+                        continue
+                    d = s.recv(4096)
+                    if not d:
+                        return
+                    buf += d
+                last_req = time.monotonic()
                 head, buf = buf.split(b"\r\n\r\n", 1)
                 lines = head.decode().split("\r\n")
                 method, url, _ = lines[0].split(" ", 2)
@@ -384,12 +415,14 @@ class Rtsp(socketserver.BaseRequestHandler):
                            ((96, 96, "gaze", ARGS.clock_rate) if self.kind == "gaze" else
                             (97, 97, "eye_events", ARGS.clock_rate)))
                     reply(cseq, 200, ["Content-Type: application/sdp"], sdp.encode())
+                elif method == "SETUP" and ARGS.events_fail and self.kind == "eye_events":
+                    reply(cseq, 503)
                 elif method == "SETUP":
                     tr = hdr.get("transport", "")
                     if "RTP/AVP/TCP" in tr:
                         tcp = True
                         reply(cseq, 200, ["Transport: RTP/AVP/TCP;unicast;interleaved=0-1",
-                                          "Session: %s;timeout=60" % session])
+                                          "Session: %s;timeout=%d" % (session, ARGS.session_timeout)])
                     else:
                         cp = [f for f in tr.split(";") if f.startswith("client_port=")][0]
                         a, b = cp.split("=")[1].split("-")
@@ -398,10 +431,12 @@ class Rtsp(socketserver.BaseRequestHandler):
                                socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
                         udp[0].bind(("127.0.0.1", 0))
                         udp[1].bind(("127.0.0.1", 0))
+                        for u, which in ((udp[0], "rtp"), (udp[1], "rtcp")):
+                            threading.Thread(target=udp_in, args=(u, which, self.kind), daemon=True).start()
                         reply(cseq, 200, ["Transport: RTP/AVP;unicast;client_port=%d-%d;server_port=%d-%d" %
                                           (cports[0], cports[1], udp[0].getsockname()[1],
                                            udp[1].getsockname()[1]),
-                                          "Session: %s;timeout=60" % session])
+                                          "Session: %s;timeout=%d" % (session, ARGS.session_timeout)])
                 elif method == "PLAY":
                     reply(cseq, 200, ["Session: %s" % session, "Range: npt=0.000-"])
                     if tcp:
@@ -462,6 +497,9 @@ def main():
     ap.add_argument("--chunked", action="store_true")
     ap.add_argument("--unplugged", action="store_true", help="the gaze sensor is not connected")
     ap.add_argument("--rtp-base-near-wrap", action="store_true")
+    ap.add_argument("--session-timeout", type=int, default=60, help="RTSP Session timeout, s; enforced")
+    ap.add_argument("--events-fail", action="store_true", help="the eye-event stream's SETUP fails")
+    ap.add_argument("--rtsp-delay-ms", type=float, default=0.0, help="wait this long before each RTSP reply")
     ARGS = ap.parse_args()
     LOG = open(ARGS.log, "w", newline="\n")
 

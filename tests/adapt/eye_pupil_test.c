@@ -2,8 +2,8 @@
  *
  *   eye_pupil_test unit
  *       the wire formats on fixed vectors (no network)
- *   eye_pupil_test core PORT OUT.tsv normal|die|freeze|big|negative
- *   eye_pupil_test neon PORT OUT.tsv tcp|udp normal|die|freeze|unplugged
+ *   eye_pupil_test core PORT OUT.tsv normal|die|freeze|big|negative|hostile|slowclose
+ *   eye_pupil_test neon PORT OUT.tsv tcp|udp normal|die|freeze|unplugged|noevents|slowclose
  *       the backend through the public API (yeye_open ... yeye_close)
  *       against tests/eye/mock_pupil_core.py or mock_neon.py;
  *       tests/eye/run_pupil_tests.py starts the mocks and compares OUT.tsv
@@ -468,6 +468,286 @@ static void unit_merge(void) {
     }
 }
 
+/* ---------------------------------------------------- review fixes (unit) */
+
+/* A listening TCP socket on 127.0.0.1; *port gets its port. */
+static yeye__pl_fd listen_local(int* port) {
+    struct sockaddr_in a;
+    yeye__pl_fd fd = socket(AF_INET, SOCK_STREAM, 0);
+#if defined(_WIN32)
+    int al = (int)sizeof a;
+#else
+    socklen_t al = (socklen_t)sizeof a;
+#endif
+    if (fd == YEYE__PL_BADFD) return fd;
+    memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(0x7f000001u);
+    if (bind(fd, (struct sockaddr*)&a, al) != 0 || listen(fd, 4) != 0 ||
+        getsockname(fd, (struct sockaddr*)&a, &al) != 0) {
+        yeye__pl_fd_close(&fd);
+        return fd;
+    }
+    *port = ntohs(a.sin_port);
+    return fd;
+}
+
+/* A REP peer that answers 't' with 200 digits: the reply must not be read
+ * past the caller's 64-byte buffer. One thread: the peer's bytes are
+ * written before the client reads them. */
+static void unit_hostile_rep(void) {
+    static yeye__pl_core c;
+    static uint8_t out[1024];
+    char ones[200], r[64];
+    int port = 0, k, rc;
+    size_t n = 0;
+    double ds = 0.0;
+    int64_t t0 = 0, dev = 0, t1 = 0;
+    yeye__pl_fd ls, srv;
+    yeye__pl_net_up();
+    ls = listen_local(&port);
+    CHECK(ls != YEYE__PL_BADFD);
+    if (ls == YEYE__PL_BADFD) { yeye__pl_net_down(); return; }
+    memset(&c, 0, sizeof c);
+    yeye__pl_zconn_init(&c.req, c.req_buf, sizeof c.req_buf);
+    CHECK(yeye__pl_connect("127.0.0.1", port, YRT_S(1), &c.req.fd, NULL) == 0);
+    srv = accept(ls, NULL, NULL);
+    CHECK(srv != YEYE__PL_BADFD);
+    memset(ones, '1', sizeof ones);
+    yeye__pl_zmtp_greeting(out);
+    n = 64;
+    k = yeye__pl_zmtp_ready(out + n, sizeof out - n, "REP");
+    n += (size_t)k;
+    n += (size_t)yeye__pl_zmtp_frame(out + n, sizeof out - n, 0x01, "", 0);
+    n += (size_t)yeye__pl_zmtp_frame(out + n, sizeof out - n, 0x00, ones, sizeof ones);
+    /* then a reply of exactly 64 bytes (no room for the NUL), then one that fits */
+    n += (size_t)yeye__pl_zmtp_frame(out + n, sizeof out - n, 0x01, "", 0);
+    n += (size_t)yeye__pl_zmtp_frame(out + n, sizeof out - n, 0x00, ones, 64);
+    n += (size_t)yeye__pl_zmtp_frame(out + n, sizeof out - n, 0x01, "", 0);
+    n += (size_t)yeye__pl_zmtp_frame(out + n, sizeof out - n, 0x00, "123.5", 5);
+    n += (size_t)yeye__pl_zmtp_frame(out + n, sizeof out - n, 0x01, "", 0);
+    n += (size_t)yeye__pl_zmtp_frame(out + n, sizeof out - n, 0x00, "5e9", 3);   /* 2^62.1 ns */
+    CHECK(yeye__pl_send_all(srv, out, n, YRT_S(1)) == 0);
+    rc = yeye__pl_core_time(&c, YRT_S(1), &t0, &dev, &ds, &t1);
+    CHECK(rc == YEYE__PL_E_PROTO && !c.broken);
+    rc = yeye__pl_core_request(&c, "t", NULL, 0, r, sizeof r, YRT_S(1), NULL, NULL);
+    CHECK(rc == YEYE__PL_E_PROTO && r[0] == 0 && !c.broken);
+    rc = yeye__pl_core_time(&c, YRT_S(1), &t0, &dev, &ds, &t1);
+    CHECK(rc == 0 && dev == 123500000000LL && t1 >= t0);
+    CHECK(yeye__pl_core_time(&c, YRT_S(1), &t0, &dev, &ds, &t1) == YEYE__PL_E_PROTO);
+    yeye__pl_fd_close(&srv);
+    yeye__pl_fd_close(&ls);
+    yeye__pl_core_close(&c);
+    yeye__pl_net_down();
+}
+
+/* An HTTP peer on its own thread: answers each request on a connection
+ * with "{}", closing after the reply when g_http.close_after is set. */
+static struct {
+    yeye__pl_fd ls;
+    int accepts, requests, close_after, cl0;
+    char last[1024];
+} g_http;
+
+#if defined(_WIN32)
+static DWORD WINAPI http_peer(LPVOID arg)
+#else
+static void* http_peer(void* arg)
+#endif
+{
+    int want = 3;
+    (void)arg;
+    while (g_http.requests < want) {
+        yeye__pl_fd fd = accept(g_http.ls, NULL, NULL);
+        char buf[2048];
+        size_t n = 0;
+        if (fd == YEYE__PL_BADFD) break;
+        g_http.accepts++;
+        for (;;) {
+            char* e;
+            int got = yeye__pl_recv(fd, buf + n, sizeof buf - 1 - n, YRT_S(3));
+            if (got <= 0) break;
+            n += (size_t)got;
+            buf[n] = 0;
+            while ((e = strstr(buf, "\r\n\r\n")) != NULL) {
+                static const char ok[] = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}";
+                static const char okc[] = "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n\r\n{}";
+                size_t hl = (size_t)(e - buf) + 4;
+                yeye__pl_copy(g_http.last, sizeof g_http.last, buf, hl);
+                if (strstr(g_http.last, "Content-Length: 0\r\n")) g_http.cl0++;
+                memmove(buf, buf + hl, n - hl + 1);
+                n -= hl;
+                g_http.requests++;
+                if (g_http.close_after) {
+                    (void)yeye__pl_send_all(fd, okc, sizeof okc - 1, YRT_S(1));
+                    n = 0;
+                    goto next;
+                }
+                (void)yeye__pl_send_all(fd, ok, sizeof ok - 1, YRT_S(1));
+            }
+        }
+    next:
+        yeye__pl_fd_close(&fd);
+    }
+    return 0;
+}
+
+static void unit_http_keep(void) {
+    static char buf[4096];
+    int port = 0, st = 0;
+    yeye__pl_fd keep = YEYE__PL_BADFD;
+    int64_t at = 0;
+#if defined(_WIN32)
+    HANDLE th;
+#else
+    pthread_t th;
+#endif
+    yeye__pl_net_up();
+    memset(&g_http, 0, sizeof g_http);
+    g_http.ls = listen_local(&port);
+    CHECK(g_http.ls != YEYE__PL_BADFD);
+    if (g_http.ls == YEYE__PL_BADFD) { yeye__pl_net_down(); return; }
+#if defined(_WIN32)
+    th = CreateThread(NULL, 0, http_peer, NULL, 0, NULL);
+#else
+    CHECK(pthread_create(&th, NULL, http_peer, NULL) == 0);
+#endif
+    /* a body-less POST says Content-Length: 0, as aiohttp does */
+    CHECK(yeye__pl_http_call("127.0.0.1", port, &keep, &at, "POST", "/api/recording:start", NULL, buf, sizeof buf, &st,
+                             YRT_S(2)) == 2 && st == 200 && strcmp(buf, "{}") == 0);
+    CHECK(keep != YEYE__PL_BADFD && at > 0);
+    /* the second call reuses the connection */
+    CHECK(yeye__pl_http_call("127.0.0.1", port, &keep, &at, "GET", "/api/status", NULL, buf, sizeof buf, &st,
+                             YRT_S(2)) == 2 && st == 200);
+    CHECK(strncmp(g_http.last, "GET /api/status HTTP/1.1\r\n", 26) == 0 && !strstr(g_http.last, "Connection: close"));
+    g_http.close_after = 1;
+    CHECK(yeye__pl_http_call("127.0.0.1", port, &keep, &at, "GET", "/api/status", NULL, buf, sizeof buf, &st,
+                             YRT_S(2)) == 2 && st == 200);
+    CHECK(keep == YEYE__PL_BADFD);   /* the server said close */
+#if defined(_WIN32)
+    WaitForSingleObject(th, 5000);
+    CloseHandle(th);
+#else
+    pthread_join(th, NULL);
+#endif
+    printf("unit: HTTP keep-alive: %d requests on %d connection(s), %d with Content-Length: 0\n", g_http.requests,
+           g_http.accepts, g_http.cl0);
+    CHECK(g_http.requests == 3 && g_http.accepts == 1 && g_http.cl0 == 1);
+    yeye__pl_fd_close(&g_http.ls);
+    yeye__pl_net_down();
+}
+
+static void unit_ranges(void) {
+    uint8_t m[160], p[64];
+    yeye__pl_sample s;
+    yeye__pl_mpw w;
+    double d = 0.0;
+    int64_t ns = 0;
+    int k;
+    /* a fixation whose time plus duration would pass int64 */
+    w.p = m; w.cap = sizeof m; w.n = 0; w.err = 0;
+    yeye__pl_mpw_map(&w, 4);
+    yeye__pl_mpw_cstr(&w, "topic"); yeye__pl_mpw_cstr(&w, "fixations");
+    yeye__pl_mpw_cstr(&w, "timestamp"); yeye__pl_mpw_f64(&w, 9e9);
+    yeye__pl_mpw_cstr(&w, "id"); yeye__pl_mpw_f64(&w, 1.0);
+    yeye__pl_mpw_cstr(&w, "duration"); yeye__pl_mpw_f64(&w, 1e12);
+    k = yeye__pl_core_decode("fixations", 9, m, w.n, &s);
+    if (k != YEYE__PL_E_BAD) printf("  fixation 9e9: rc %d, t %lld, end %lld\n", k, (long long)s.t_ns, (long long)s.end_ns);
+    CHECK(!w.err && k == YEYE__PL_E_BAD);
+    /* each inside the bound alone, the end outside */
+    w.n = 0;
+    yeye__pl_mpw_map(&w, 4);
+    yeye__pl_mpw_cstr(&w, "topic"); yeye__pl_mpw_cstr(&w, "fixations");
+    yeye__pl_mpw_cstr(&w, "timestamp"); yeye__pl_mpw_f64(&w, 4.5e9);
+    yeye__pl_mpw_cstr(&w, "id"); yeye__pl_mpw_f64(&w, 1.0);
+    yeye__pl_mpw_cstr(&w, "duration"); yeye__pl_mpw_f64(&w, 2e11);   /* ms: 2e17 ns */
+    CHECK(!w.err && yeye__pl_core_decode("fixations", 9, m, w.n, &s) == YEYE__PL_E_BAD);
+    w.n = 0;
+    yeye__pl_mpw_map(&w, 4);
+    yeye__pl_mpw_cstr(&w, "topic"); yeye__pl_mpw_cstr(&w, "fixations");
+    yeye__pl_mpw_cstr(&w, "timestamp"); yeye__pl_mpw_f64(&w, 4.5e9);
+    yeye__pl_mpw_cstr(&w, "id"); yeye__pl_mpw_f64(&w, 1.0);
+    yeye__pl_mpw_cstr(&w, "duration"); yeye__pl_mpw_f64(&w, 100.0);
+    CHECK(!w.err && yeye__pl_core_decode("fixations", 9, m, w.n, &s) == 1 && s.end_ns == 4500000000100000000LL);
+    CHECK(yeye__pl_s_to_ns(4.5e9, &ns) && !yeye__pl_s_to_ns(4.7e9, &ns) && !yeye__pl_s_to_ns(-4.7e9, &ns));
+    CHECK(yeye__pl_parse_seconds("4e9", 3, &d, &ns) == 0 && ns == 4000000000000000000LL);
+    CHECK(yeye__pl_parse_seconds("5e9", 3, &d, &ns) == YEYE__PL_E_BAD);
+    CHECK(yeye__pl_parse_seconds("-5e9", 4, &d, &ns) == YEYE__PL_E_BAD);
+    /* Neon eye events: times outside +-2^62, an end before the start */
+    memset(p, 0, sizeof p);
+    yeye__pl_put32(p, 4); yeye__pl_put64(p + 4, 0x7fffffffffffff00ULL); yeye__pl_put64(p + 12, 0x7fffffffffffffffULL);
+    CHECK(yeye__pl_neon_eye_event(p, 20, &s) == YEYE__PL_E_BAD);
+    yeye__pl_put64(p + 4, 0x8000000000000000ULL); yeye__pl_put64(p + 12, 0);
+    CHECK(yeye__pl_neon_eye_event(p, 20, &s) == YEYE__PL_E_BAD);
+    yeye__pl_put64(p + 4, 2000); yeye__pl_put64(p + 12, 1000);
+    CHECK(yeye__pl_neon_eye_event(p, 20, &s) == YEYE__PL_E_BAD);
+    yeye__pl_put64(p + 4, 1000); yeye__pl_put64(p + 12, 2000);
+    CHECK(yeye__pl_neon_eye_event(p, 20, &s) == 1 && s.end_ns == 2000);
+    yeye__pl_put32(p, 3); yeye__pl_put64(p + 4, 0xc000000000000000ULL);   /* -2^62 */
+    CHECK(yeye__pl_neon_eye_event(p, 12, &s) == YEYE__PL_E_BAD);
+    yeye__pl_put32(p, 0); yeye__pl_put64(p + 4, 5); yeye__pl_put64(p + 12, 4);
+    CHECK(yeye__pl_neon_eye_event(p, 60, &s) == YEYE__PL_E_BAD);
+    /* an RTP time past the bound (a report plus 2^31 ticks can pass it) is
+     * dropped before it becomes an item */
+    {
+        static yeye_tracker e;
+        yeye__item it[2];
+        memset(&e, 0, sizeof e);
+        e.d.backend = YEYE_BACKEND_PUPIL_NEON;
+        memset(&s, 0, sizeof s);
+        s.kind = YEYE__PL_K_GAZE;
+        s.t_ns = YEYE__PL_T_MAX;
+        CHECK(yeye__plb_take(&e, &s, it) == 0 && yeye__plb_of(&e)->range_n == 1);
+        s.t_ns = 5;
+        CHECK(yeye__plb_take(&e, &s, it) == 1 && it[0].dev_ns == 5);
+    }
+    /* the latest NTP time (era 1's last second) stays inside the bound */
+    CHECK(yeye__pl_t_ok(yeye__pl_ntp_unix_ns(0x7fffffffu, 0xffffffffu)));
+}
+
+static void unit_sdp_more(void) {
+    yeye__pl_sdp s;
+    /* no rtpmap: no clock to time the stream with */
+    const char* a = "v=0\r\nm=application 0 RTP/AVP 96\r\na=control:x\r\n";
+    /* a text m-line first: its control is not the session's; the last
+     * valid rtpmap of the primary media wins; a session rtpmap is not it */
+    const char* b = "v=0\r\na=rtpmap:95 bad/1\r\nm=text 0 RTP/AVP 98\r\na=control:notme\r\n"
+                    "m=application 0 RTP/AVP 96\r\na=rtpmap:96 first/1000\r\na=rtpmap:97 second/90000\r\n"
+                    "a=rtpmap:99 broken\r\na=rtpmap:98 trailing/5 x\r\nm=video 0 RTP/AVP 100\r\na=rtpmap:100 v/7\r\n";
+    const char* c = "v=0\r\nm=application 0 RTP/AVP 96\r\na=rtpmap:96 zero/0\r\n";
+    CHECK(yeye__pl_sdp_parse(a, strlen(a), &s) == YEYE__PL_E_BAD);
+    CHECK(yeye__pl_sdp_parse(b, strlen(b), &s) == 0 && s.control[0] == 0 && s.pt == 97 && s.clock_rate == 90000 &&
+          strcmp(s.encoding, "second") == 0);
+    CHECK(yeye__pl_sdp_parse(c, strlen(c), &s) == YEYE__PL_E_BAD);
+}
+
+/* A new SSRC drops the old sender report; a receiver report parses as RTCP. */
+static void unit_ssrc_rr(void) {
+    static yeye__pl_rtsp r;
+    uint8_t p[32], rr[128];
+    yeye__pl_sample s;
+    yeye__pl_sr sr;
+    int k;
+    yeye__pl_rtsp_init(&r);
+    r.sdp.clock_rate = 90000;
+    r.have_sr = 1;
+    r.sr.rtp_ts = 1000;
+    r.sr.unix_ns = 1700000000000000000LL;
+    memset(p, 0, sizeof p);
+    p[0] = 0x80; p[1] = 96;
+    yeye__pl_put16(p + 2, 7); yeye__pl_put32(p + 4, 1090); yeye__pl_put32(p + 8, 0xaaaa0001u);
+    put_f32(p + 12, 1.0f); put_f32(p + 16, 2.0f); p[20] = 255;
+    CHECK(yeye__pl_neon_rtp(&r, 0, p, 21, &s) == 1 && s.t_ns == 1700000000000000000LL + 1000000);
+    yeye__pl_put16(p + 2, 8); yeye__pl_put32(p + 8, 0xbbbb0002u);   /* the phone restarted its stream */
+    CHECK(yeye__pl_neon_rtp(&r, 0, p, 21, &s) == 0 && !r.have_sr && r.no_sr == 1 && r.ssrc == 0xbbbb0002u);
+    k = yeye__pl_rtcp_rr(rr, sizeof rr, 0x11111111u, 0xbbbb0002u, 64, 3, 0x00010008u, 0x12345678u, 65536);
+    CHECK(k == 48 && rr[0] == 0x81 && rr[1] == 201 && rr[3] == 7 && rr[32] == 0x81 && rr[33] == 202 && rr[35] == 3);
+    CHECK(yeye__pl_be32(rr + 8) == 0xbbbb0002u && yeye__pl_be32(rr + 12) == ((64u << 24) | 3u) &&
+          yeye__pl_be32(rr + 24) == 0x12345678u && yeye__pl_be32(rr + 28) == 65536u);
+    CHECK(yeye__pl_rtcp_sr(rr, (size_t)k, &sr) == 0);   /* the lengths walk to the end */
+    CHECK(yeye__pl_rtcp_rr(rr, 40, 1, 2, 0, 0, 0, 0, 0) == YEYE__PL_E_BIG);
+}
+
 /* ------------------------------------------------------------------ live */
 
 static FILE* g_out;
@@ -568,6 +848,21 @@ static void report(const char* who, yeye_tracker* e) {
 
 static unsigned char g_mem[YEYE_STREAM_BYTES(16384)];
 
+/* yeye_close() while the mock answers each step of the connect late: the
+ * connect checks the stop flag between steps, so the close waits for at
+ * most the step in progress. */
+static int slow_close(const char* who, yeye_tracker* e, int64_t step_ns) {
+    int64_t t;
+    yrt_sleep_ns(YRT_MS(300));
+    CHECK(yeye_state(e) == YEYE_OPENING);
+    t = yrt_now_ns();
+    yeye_close(e);
+    t = yrt_now_ns() - t;
+    printf("%s slowclose: yeye_close took %.0f ms (one step %.0f ms)\n", who, (double)t / 1e6, (double)step_ns / 1e6);
+    CHECK(t < step_ns + YRT_MS(200));
+    return 0;
+}
+
 static int run_core(int port, const char* sc) {
     static yeye_tracker e;
     yeye_stream st;
@@ -582,6 +877,7 @@ static int run_core(int port, const char* sc) {
     base(&d, YEYE_BACKEND_PUPIL_CORE, port, &st);
     if (strcmp(sc, "freeze") == 0) d.silent_ns = YRT_MS(500);
     CHECK(yeye_open(&e, &d));
+    if (strcmp(sc, "slowclose") == 0) return slow_close("core", &e, YRT_MS(1500));
     rc = yeye_wait_running(&e, YRT_S(5));
     CHECK(rc == YEYE_RUNNING);
     if (rc != YEYE_RUNNING) { printf("core: %s\n", yeye_error(&e)); yeye_close(&e); return 1; }
@@ -593,6 +889,14 @@ static int run_core(int port, const char* sc) {
     CHECK(info.scene_w == 0 && info.backend == YEYE_BACKEND_PUPIL_CORE);
     CHECK(yeye_file_open(&e, "S01", YRT_S(1)) == YEYE_ERR_NA);
     CHECK(yeye_cal_key(&e, 'c') == YEYE_OK);   /* queued; the backend refuses it */
+    if (strcmp(sc, "hostile") == 0) {
+        /* 't' answered with 200 digits: refused, never read past the buffer */
+        int64_t late = wait_lost(&e, YRT_S(5));
+        printf("core hostile: LOST %.1f ms after the last arrival: %s\n", (double)late / 1e6, yeye_error(&e));
+        CHECK(late >= 0);
+        yeye_close(&e);
+        return 0;
+    }
     if (normal) {
         CHECK(yeye_record_start(&e, YRT_S(2)) == YEYE_OK);
         CHECK(yeye_record_state(&e) == YEYE_RECORD_ON);
@@ -674,6 +978,7 @@ static int run_neon(int port, int tcp, const char* sc) {
     d.neon_tcp = tcp != 0;
     d.silent_ns = YRT_MS(500);
     CHECK(yeye_open(&e, &d));
+    if (strcmp(sc, "slowclose") == 0) return slow_close("neon", &e, YRT_MS(1500));
     if (strcmp(sc, "unplugged") == 0) {
         CHECK(yeye_wait_running(&e, YRT_MS(1500)) == YEYE_ERR_TIMEOUT && yeye_state(&e) == YEYE_OPENING);
         printf("neon unplugged: %s, state %s\n", yeye_error(&e), yeye_state_name(yeye_state(&e)));
@@ -690,6 +995,23 @@ static int run_neon(int port, int tcp, const char* sc) {
     CHECK(info.pupil_unit == YEYE_PUPIL_MM && !info.calibration && strstr(info.model, "Neon") == info.model);
     CHECK(yeye_cal_start(&e, YEYE_CAL_CALIBRATE, 0.0f, 0.0f) == YEYE_ERR_NA);
     CHECK(yeye_command(&e, "x", NULL, 0, YRT_S(1)) == YEYE_ERR_NA);
+    if (strcmp(sc, "noevents") == 0) {
+        int k;
+        printf("neon noevents: lib '%s'\n", info.lib);
+        CHECK(strstr(info.lib, "no eye events") != NULL);
+        start = yrt_now_ns();
+        while (yrt_now_ns() - start < YRT_S(2)) {
+            put_samples(&st, &n, &host_time, &prev, &back);
+            yrt_sleep_ns(YRT_MS(5));
+        }
+        CHECK(yeye_state(&e) == YEYE_RUNNING);
+        yeye_close(&e);
+        put_samples(&st, &n, &host_time, &prev, &back);
+        for (k = 0; k < g_nev; k++) CHECK(g_ev[k].type == YIN_PROXIMITY);   /* no eye events */
+        printf("neon noevents: %d samples, %d events\n", n, g_nev);
+        CHECK(n > 100);
+        return 0;
+    }
     if (normal) {
         CHECK(yeye_record_start(&e, YRT_S(2)) == YEYE_OK);
         CHECK(yeye_record_state(&e) == YEYE_RECORD_ON);
@@ -783,6 +1105,11 @@ int main(int argc, char** argv) {
         unit_rtp();
         unit_neon();
         unit_merge();
+        unit_hostile_rep();
+        unit_http_keep();
+        unit_ranges();
+        unit_sdp_more();
+        unit_ssrc_rr();
         printf("unit: %d checks, %d failed\n", g_checks, g_fail);
         if (g_fail) return 1;
         if (argc < 2 && getenv("YEYE_PUPIL_LIVE")) {

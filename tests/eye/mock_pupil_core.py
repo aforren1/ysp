@@ -253,11 +253,14 @@ def remote(ctx, rep, pub_url, sub_url, version):
                 TIMEBASE[0] = time.monotonic() - target
                 response = "Timesync successful."
         elif msg[0] == "t":
-            response = repr(pupil_time())
+            # --hostile-time: longer than any buffer a client keeps for it
+            response = "1" * 200 if ARGS.hostile_time else repr(pupil_time())
         elif msg[0] == "v":
             response = version
         else:
             response = "Unknown command."
+        if ARGS.reply_delay_ms:
+            time.sleep(ARGS.reply_delay_ms / 1000.0)
         rep.send_string(response)
         if msg not in ("t",):
             log({"kind": "cmd", "msg": msg, "response": response})
@@ -314,6 +317,8 @@ def main():
     ap.add_argument("--version", default="3.5.1")
     ap.add_argument("--timebase", type=float, default=None, help="pupil time now (as 'T')")
     ap.add_argument("--cal-fail", action="store_true", help="calibrations fail")
+    ap.add_argument("--hostile-time", action="store_true", help="answer 't' with 200 digits")
+    ap.add_argument("--reply-delay-ms", type=float, default=0.0, help="wait this long before each REP reply")
     args = ap.parse_args()
     ARGS.__dict__.update(vars(args))
     LOG = open(args.log, "w", newline="\n")
