@@ -282,6 +282,12 @@ static void test_subframes(void) {
     CHECK_I(ydpx_subframes_get(YDPX_SEQ_GREY720, 1280, 720, 4166667, 0, &sf), YDPX_ERR_UNSUPPORTED);
     CHECK_I(ydpx_subframes_get(YDPX_SEQ_CUSTOM, 1920, 1080, T, 0, &sf), YDPX_ERR_UNSUPPORTED);
     CHECK_I(sf.n, 0);
+    /* v0.1.1: (k + 1) * period overflowed int64 for a huge period */
+    CHECK_I(ydpx_subframes_get(YDPX_SEQ_QUAD12X, 1920, 1080, INT64_C(1) << 62, 0, &sf), YDPX_ERR_ARG);
+    CHECK_I(ydpx_subframes_get(YDPX_SEQ_RGB, 1920, 1080, INT64_MAX, 0, &sf), YDPX_ERR_ARG);
+    CHECK_I(ydpx_subframes_get(YDPX_SEQ_QUAD12X, 1920, 1080, INT64_MAX / 13, 0, &sf), YDPX_OK);
+    CHECK(sf.s[11].onset_ns + sf.s[11].dur_ns == INT64_MAX / 13);
+    CHECK(sf.s[11].onset_ns == (11 * (INT64_MAX / 13) + 6) / 12);
     /* RGB: one full frame */
     CHECK_I(ydpx_subframes_get(YDPX_SEQ_RGB, 1920, 1080, T, 0, &sf), YDPX_OK);
     CHECK_I(sf.n, 1);
@@ -331,6 +337,25 @@ static void test_encodings(void) {
     CHECK_I(rgb[5], 0);
     ydpx_m16_decode(rgb, 2, back, NULL);
     CHECK_I(back[1], 0x1234);
+    /* v0.1.1 writes four pixels as three words: every length 0 to 13, with
+     * and without an overlay, against the byte layout, and nothing past
+     * 3n bytes */
+    {
+        uint16_t lv[13];
+        uint8_t lo[13], out[3 * 13 + 1];
+        int n, k, use;
+        for (k = 0; k < 13; k++) { lv[k] = (uint16_t)(0x0102u * (unsigned)(k + 1) + 0x8000u * (unsigned)(k & 1)); lo[k] = (uint8_t)(200 + k); }
+        for (use = 0; use < 2; use++)
+            for (n = 0; n <= 13; n++) {
+                int ok = 1;
+                memset(out, 0xEE, sizeof out);
+                ydpx_m16_encode(lv, (size_t)n, use ? lo : NULL, out);
+                for (k = 0; k < n; k++)
+                    ok &= out[3 * k] == (lv[k] >> 8) && out[3 * k + 1] == (lv[k] & 0xFF) && out[3 * k + 2] == (use ? lo[k] : 0);
+                ok &= out[3 * n] == 0xEE;
+                CHECK(ok);
+            }
+    }
     /* C48, the Color++ shader: an even output pixel gets the high bytes of
      * R, G, B, the odd one the low bytes */
     ydpx_c48_encode(c, 2, px);

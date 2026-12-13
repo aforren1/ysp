@@ -1,4 +1,4 @@
-/* ysp/dpx.h - v0.1.0 - public domain single-header VPixx device glue
+/* ysp/dpx.h - v0.1.1 - public domain single-header VPixx device glue
  *
  *   The device side of VPixx hardware (DATAPixx 1, 2 and 3, VIEWPixx,
  *   PROPixx and its controller, the TRACKPixx host device) on the ysp_rt
@@ -267,6 +267,11 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.1.1 - ydpx_m16_encode() writes four pixels as three words: GCC 12
+ *          -O3 vectorized the byte loop through the stack, 13.9 ms a
+ *          1920 x 1080 frame on an i5-14500 E-core, now 0.87 ms; the
+ *          output is the same. ydpx_subframes_get() refuses a period
+ *          over INT64_MAX / 13, where k * period overflowed.
  *   v0.1.0 - first version: the run-time loader, the instance with its
  *          lifecycle and reader thread, the BRACKET clock fit, the DIN log
  *          as events, DOUT set, pulse and vsync outputs with marker
@@ -275,7 +280,7 @@
  *          sub-frame layouts and the M16 and C48 encoders; the
  *          ysp/screen.h trigger channel and sink, the ysp/device.h role.
  *
- *   STATUS: v0.1.0, 2026-12-13. Built with gcc 12.2 on Debian 12 (C99,
+ *   STATUS: v0.1.1, 2026-12-13. Built with gcc 12.2 on Debian 12 (C99,
  *   C11, C++17, -Werror). tests/adapt/dpx_test.c runs every path against
  *   a fake libdpx (tests/adapt/dpx_fake.h): a device clock with offset,
  *   drift and round-trip jitter, the DIN log, the DOUT schedule, Pixel
@@ -293,8 +298,8 @@
 
 #define YDPX_VERSION_MAJOR 0
 #define YDPX_VERSION_MINOR 1
-#define YDPX_VERSION_PATCH 0
-#define YDPX_VERSION_STRING "0.1.0"
+#define YDPX_VERSION_PATCH 1
+#define YDPX_VERSION_STRING "0.1.1"
 
 #include "ysp/rt.h"
 #include "ysp/input.h"
@@ -609,7 +614,9 @@ typedef struct ydpx_subframes {
  * period) under prog with orient (YDPX_ORIENT_*). YDPX_OK;
  * YDPX_ERR_UNSUPPORTED for GREY3X, GREY720 and CUSTOM (VPixx does not
  * document their layout) and an unknown prog; YDPX_ERR_ARG for odd w or h
- * of a quadrant program, a size or period <= 0, or NULL out. */
+ * of a quadrant program, a size or period <= 0, a period over
+ * INT64_MAX / 13 (about 22 years; k * period would overflow), or NULL
+ * out. */
 YDPX_API int ydpx_subframes_get(int prog, int w, int h, int64_t period_ns, unsigned orient,
                                 ydpx_subframes* out);
 
@@ -1251,7 +1258,8 @@ YDPX_API int ydpx_subframes_get(int prog, int w, int h, int64_t period_ns, unsig
     int k;
     if (!out) return YDPX_ERR_ARG;
     memset(out, 0, sizeof *out);
-    if (w <= 0 || h <= 0 || period_ns <= 0) return YDPX_ERR_ARG;
+    /* (k + 1) * period + n / 2 with k + 1 <= 12 stays below INT64_MAX */
+    if (w <= 0 || h <= 0 || period_ns <= 0 || period_ns > INT64_MAX / 13) return YDPX_ERR_ARG;
     out->prog = prog;
     out->in_w = w;
     out->in_h = h;
@@ -1340,14 +1348,41 @@ YDPX_API int ydpx_subframes_get(int prog, int w, int h, int64_t period_ns, unsig
     }
 }
 
+/* Four pixels as three 32-bit words. The byte loop let GCC 12 at -O3 build
+ * 16-byte vectors on the stack and read them back a byte at a time, which
+ * E-cores cannot forward: 13.9 ms a 1920 x 1080 frame on an i5-14500
+ * E-core, 0.87 ms this way (docs/dpx.md, "Bindings"). The word's byte order
+ * is the host's, tested at run time (a constant after folding). */
+#define YDPX__W4(le, b0, b1, b2, b3)                                                              \
+    ((le) ? ((uint32_t)(b0) | (uint32_t)(b1) << 8 | (uint32_t)(b2) << 16 | (uint32_t)(b3) << 24) \
+          : ((uint32_t)(b0) << 24 | (uint32_t)(b1) << 16 | (uint32_t)(b2) << 8 | (uint32_t)(b3)))
 YDPX_API void ydpx_m16_encode(const uint16_t* v, size_t n, const uint8_t* overlay, uint8_t* rgb) {
-    size_t i;
-    for (i = 0; i < n; i++) {
-        rgb[3 * i + 0] = (uint8_t)(v[i] >> 8);
-        rgb[3 * i + 1] = (uint8_t)(v[i] & 0xFFu);
-        rgb[3 * i + 2] = overlay ? overlay[i] : 0;
+    const uint16_t one = 1;
+    const int le = *(const uint8_t*)&one == 1;
+    size_t i = 0;
+    uint32_t a, b, c, d, w;
+    if (overlay)
+        for (; i + 4 <= n; i += 4, rgb += 12) {
+            const uint8_t* o = overlay + i;
+            a = v[i]; b = v[i + 1]; c = v[i + 2]; d = v[i + 3];
+            w = YDPX__W4(le, a >> 8, a & 0xFFu, o[0], b >> 8); memcpy(rgb, &w, 4);
+            w = YDPX__W4(le, b & 0xFFu, o[1], c >> 8, c & 0xFFu); memcpy(rgb + 4, &w, 4);
+            w = YDPX__W4(le, o[2], d >> 8, d & 0xFFu, o[3]); memcpy(rgb + 8, &w, 4);
+        }
+    else   /* its own loop: the zero bytes fold into the shifts */
+        for (; i + 4 <= n; i += 4, rgb += 12) {
+            a = v[i]; b = v[i + 1]; c = v[i + 2]; d = v[i + 3];
+            w = YDPX__W4(le, a >> 8, a & 0xFFu, 0u, b >> 8); memcpy(rgb, &w, 4);
+            w = YDPX__W4(le, b & 0xFFu, 0u, c >> 8, c & 0xFFu); memcpy(rgb + 4, &w, 4);
+            w = YDPX__W4(le, 0u, d >> 8, d & 0xFFu, 0u); memcpy(rgb + 8, &w, 4);
+        }
+    for (; i < n; i++, rgb += 3) {
+        rgb[0] = (uint8_t)(v[i] >> 8);
+        rgb[1] = (uint8_t)(v[i] & 0xFFu);
+        rgb[2] = overlay ? overlay[i] : 0;
     }
 }
+#undef YDPX__W4
 
 YDPX_API void ydpx_m16_decode(const uint8_t* rgb, size_t n, uint16_t* v, uint8_t* overlay) {
     size_t i;

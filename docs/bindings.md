@@ -23,6 +23,7 @@ This page is reference: the language bindings of the headers.
   `ysp-rigfile`, `ysp-response`, `ysp-timeline`, `ysp-dataset` and
   `ysp-pack` (sections below), and `ysp-audio` is of 2026-10-26.
   `ysp-eye` (2026-12-13) gives `ysp.eye`, the eye trackers.
+  `ysp-dpx` is of 2026-12-13 (VPixx, below).
   `tests/compare/` runs the adaptive bindings
   beside PsychoPy, questplus and AEPsych on one response stream. CI builds
   the wheels with cibuildwheel on Linux, Windows and macOS, except
@@ -33,7 +34,7 @@ This page is reference: the language bindings of the headers.
   per library (`ysp_parallel`, `ysp_serial`, `ysp_stair`, `ysp_quest`,
   `ysp_aep`, `ysp_trials`, `ysp_color`, `ysp_rdk`, `ysp_rt`, `ysp_box`,
   `ysp_device`, `ysp_rigfile`, `ysp_response`, `ysp_timeline`,
-  `ysp_dataset`, `ysp_pack`, `ysp_audio`, `ysp_eye`) with ppdev-mex-style command dispatch, built
+  `ysp_dataset`, `ysp_pack`, `ysp_audio`, `ysp_eye`, `ysp_dpx`) with ppdev-mex-style command dispatch, built
   and tested in MATLAB R2023a and Octave 10. `tests/compare/` runs
   `ysp_quest` beside mQUESTPlus and Palamedes' PAL_AMPM, and `ysp_stair`
   beside PAL_AMUD, on one response stream; the MEX README has the results.
@@ -221,6 +222,111 @@ entry. A failure raises the header's message (`ysp.pack.CorruptError`,
 `ysp_pack:corrupt`, ...). The Python calls that hash or copy entry data
 release the GIL. [docs/pack.md](pack.md#17-bindings-2026-10-25) has what is
 not bound and why.
+
+### VPixx: ysp.dpx, ysp_dpx
+
+`ysp-dpx` (Python `ysp.dpx`) and the MEX function `ysp_dpx` bind
+[ysp/dpx.h](../include/ysp/dpx.h) 0.1.0: a VPixx system (DATAPixx,
+VIEWPixx, PROPixx) on the ysp_rt clock, with libdpx loaded at run time.
+Both compile the fake libdpx of `tests/adapt/dpx_fake.h` too, as a
+simulated system (`ysp.dpx.Sim`, `ysp_dpx('sim_reset')`), so the tests
+need no device and no VPixx install. [dpx.md](dpx.md#bindings) lists the
+calls, what is not bound, the costs and the tests. The decisions:
+
+- **Arguments.** Python takes the desc as keyword arguments
+  (`Dpx(role, key=, device=, lib=, box_bits=, ...)`) and MEX as a struct
+  (`ysp_dpx('open', struct('role', r, ...))`), as `ysp.device` and
+  `ysp_device` do. An enum (program, video mode, Pixel Mode, feature,
+  model) is its constant or its name without the prefix, in any case
+  (`'QUAD4X'`, `'m16'`). `lib` is `None` or absent (find libdpx), a path,
+  or `'@sim'`.
+- **Events.** The DIN events have the shared layout (The input event,
+  above): kind `KIND_BOX` or `KIND_SYNC`, `PRESS` or `RELEASE`, flag
+  `DEVTICKS`, the DIN datum in `x` and the low 32 bits of the device
+  timetag in `ticks`.
+- **Outputs, configuration, capabilities.** The outputs (`set`, `pulse`,
+  `vsync`) release the GIL, and any thread can call them, as the header
+  permits. A configuration call (`pixel_mode`, `psync`, `din_drive`,
+  `vid_mode`, `vid_clut`, `seq_set`, `seq_get`, `orient`, `video`) that
+  fails raises `Error(message, code)` with the header's reason
+  (`ERR_READBACK`, `ERR_UNSUPPORTED`; MEX ids `ysp_dpx:readback`,
+  `ysp_dpx:unsupported`). The header wants these calls on the thread that
+  opened. A MEX call always runs on the interpreter's thread. Python lets
+  any thread call them and puts them in sequence with a lock of the
+  instance, which gives the same order. A capability is the header's
+  table as `(answer, why)`, with `answer` `'yes'`, `'no'` or `'try'`:
+  for the open device (`Dpx.cap()`, `Dpx.caps()`), or for an identity
+  dict without a device (`ysp.dpx.cap(identity, feature)`).
+- **Records.** The binding gives the instance's record ring
+  (`Dpx.records()`, `ysp_dpx('records', h)`), which `ysp.device` does
+  not. Reason: only the MARK record holds the device time of an output
+  ([dpx.md](dpx.md#every-output-has-a-device-time)). Each record is a
+  dict (MEX: a cell array of structs, because the kinds have different
+  fields).
+- **Sub-frames as plain data.** `subframes(prog, w, h, period)` returns a
+  dict (MEX: a struct) whose keys are the field names of
+  `ydpx_subframes`: `n`, `in_w`, `in_h`, `period_ns`, `latency_ns`,
+  `flags`, and `subframes`, a list with `x`, `y`, `w`, `h`, `channel`,
+  `view`, `onset_ns` and `dur_ns` for each, with seconds beside each time.
+  A consumer reads the keys and does not import `ysp.dpx`. The keys match
+  the fields of `yscr_subframes` in the sub-frame work on `ysp/screen.h`
+  (in progress), and the channel values are the same (`CH_*` and
+  `YSCR_SUB_*`, 0 to 3); `view` is extra. A time that VPixx does not give
+  is `None` (MEX: `NaN`, and `int64(-1)` in ns). The binding does not
+  make up a value, and the screen refuses such a layout.
+- **Encoders on buffers, no NumPy.** `m16_encode`, `c48_encode` and their
+  decoders take any buffer (a NumPy array, `array.array`, `memoryview`)
+  of uint16, or of float32 or float64 in 0..1 (through
+  `u16_from_unit()`). They return a `memoryview` of shape `(..., 3)`
+  (C48: `(..., 2w, 3)`), which `numpy.asarray()` wraps without a copy.
+  `out=` takes a bytearray to fill instead of a new one. An empty input
+  gives a flat empty view: `memoryview.cast` cannot make a shape with a 0.
+  MEX takes and gives MATLAB image planes (h x w x 3); an n x 1 column
+  gives n x 1 x 3 and decodes to n x 1. A list is refused: converting a
+  1920 x 1080 list to `array.array` takes 18.6 ms, more than the encode.
+  NumPy expressions are slower for both: M16 1.76 ms against 0.68 ms, C48
+  6.6 ms against 1.2 ms, on a P-core. (Before ysp/dpx.h v0.1.1, GCC 12 -O3
+  made the header's M16 loop 2.4 ms on a P-core and 15.5 ms on an E-core;
+  that was the compiler's code, not the stores.) These are the header's reference
+  encodings; the frame path is the GPU ([dpx.md](dpx.md#bindings) has
+  the table).
+- **Flip-locked outputs: specified, not built.** `Dpx.trigger_channel(offset)`
+  would give a capsule that holds the header's `ydpx_trigger_channel()`
+  desc and a hold on the instance. The `ysp.screen` open would take a
+  list of them and copy them into `desc.triggers`. MEX would use a token
+  and the exported table `ysp_dpx_api_table`, as `ysp_audio` does for
+  ysp-vis. The producer is about 80 lines, but the consumer does not
+  exist: ysp-vis binds no trigger channel today, and the sub-frame work
+  is changing its screen open now. The plan is in
+  [dpx.md](dpx.md#flip-locked-outputs-the-plan).
+- **Threads and lifetime.** The reader thread never takes the GIL and
+  never calls into MATLAB: its sink writes a C ring
+  (`bindings/python/ysp_dpx/ysp_dpx_bind.h`, shared by both bindings) that
+  `poll` and `wait` empty. `wait` releases the GIL in 50 ms slices and
+  checks for signals. `close` waits for the calls in progress (a count
+  of users, as in `ysp.device`), then stops the reader. Python closes
+  each open instance when the object is freed and at interpreter exit
+  (`atexit`). MEX closes on `clear ysp_dpx`, `clear mex` and exit
+  (`mexAtExit`). So the DIN log stops writing the device RAM. libdpx stays
+  loaded until the process ends: it is not known if its socket state
+  survives an unload.
+- **One libdpx per process.** libdpx keeps one selected device, one
+  register cache and one error for the process. The binding holds two
+  library tables, the real libdpx and the simulated system, and permits
+  one open instance on each. A second open raises `Error` (MEX
+  `ysp_dpx:state`) with the role of the open instance: "libdpx has one
+  global state per process, and the Dpx 'rig' is open on libdpx: close
+  it first". `devices()` and a reset of the simulated system are refused
+  while an instance is open on that table. The header's own check of the
+  owner stays as the backstop. A libdpx from a different path after the
+  first load is refused. The first load also looks for a libdpx that
+  another module loaded before (pypixxlib): `RTLD_NOLOAD`, or
+  `GetModuleHandle` on Windows. If it finds one, `lib_info()['shared']`
+  is true and the load warns (`RuntimeWarning`; MEX `ysp_dpx:shared`),
+  because that module uses the same state without this lock. A libdpx
+  that another MEX file links statically (Psychtoolbox's `Datapixx`) is a
+  separate copy that the binding cannot see, and both copies drive the
+  same device.
 
 ### Display, stimuli, movies: ysp-vis
 
@@ -728,6 +834,7 @@ call can poll. [Conventions](conventions.md) lists the exceptions.
 | `ysp.response` and its MEX | `arm(t)`, `set_onset(t, residual=, uncertainty=)`, `update(now)`, `key(t, ...)`, `score(events, onset, arm=, end=)`, the desc's `min_rt`, `duration` (`math.inf`/`Inf`: no deadline) and `max_hold`, a source's `lo` and `hi`, the event's `t` and `unc` (from `unc_us`), and every time of the result and the entries; the exact ns beside each absolute time and the RT (`t_ns`, `rt_ns`, `t_onset_ns`, `t_response_ns`); exact to the ns below 2^23 s |
 | `ysp.audio` and `ysp_audio` (MEX) | `now()` (`now_ns()` exact), every time argument (`play_at(t)`, `play(at=)`, `stop(at=, ramp=)`, `gain(at=, ramp=)`, `wait(timeout)`, the synthesis `duration`, `ramp`, `period`, `onset_offset`, a ring's and a preroll's length, `frame_at(t)`, `sample_at(t)`, a capture's `frame_at(t)` and `offset`) and result (`lead` with `lead_ns`, `caps()` and `info()` times, `time_of()` as `(s, ns)`); a record gives `target`, `onset`, `residual` and `rendered_at` in seconds and their `_ns` exactly. Frame and sample counts stay integers |
 | `ysp.timeline` and `ysp_timeline` (MEX) | every time argument (`evaluate(onset, period)`, `anchor`, `skip`, `rate`, `wait`, `at`, the tween options `duration`, `delay`, `start`, `stagger`, key and event times, track `t0` and `period`, `peek`'s window) and result (`base_time`, `rt_time`, `window`, `next_due`, `horizon`, a sequence's cursor); a landing record gives `time`, `onset` and `residual` in seconds and `time_ns`, `onset_ns` and `residual_ns` exactly |
+| `ysp.dpx` and `ysp_dpx` (MEX) | `now()`, the events' `t` and `unc` (`t_ns` exact beside `t`), `Dpx(poll=, retry=, stall=)`, `wait(timeout)` (`math.inf`/`Inf`: forever), `pulse(code, width)`, `vsync(code, width, deadline)`, `video()`'s `period` (`period_ns` exact), `map()` (`map_ns()` exact; MEX `[t, t_ns]`), `stats()` times, `subframes()`'s `period` argument (or `period_ns=`; in MEX an `int64` is ns) and its `period`, `latency`, `onset` and `dur` (each `_ns` exact), the records' times (`_ns` exact), `Sim(write=, read=, jitter=, period=)`, `Sim.din(datum, t)`, `Sim.dout()`'s `t`. A device time (`device_ns`) stays an integer: ns since the device's power-up |
 | `ysp.video` (ysp-vis) and `ysp_video` (MEX) | `play(at)`, `pause(at)`, `seek(t, resume)`, `seek_frame(i, resume)`, `movie_time(t)`, the soundtrack's `ramp` and `ring`; a record's `onset`, `due`, `residual` and `movie_t`, an event's `t` and its other times (`requested`, `target`, `length`), `info` and `probe()`'s `duration`; the exact ns beside each (`_ns`, `int64` in MEX). Frame counts and indexes stay integers |
 | `ysp.screen`, `ysp.gfx` (ysp-vis) and `ysp_screen`, `ysp_gfx` (MEX) | `flip_at(t)`, the options `onset_offset`, `sim_period`, `settle_min`, `settle_max`, `panic_window`, `panic_grace`, `key_dedup`; a frame's `onset` and `period`, a record's `target`, `planned`, `onset`, `residual` and `phases`, an event's `t` and `unc`, an abort's `t`, a mode's `period`, `caps()` (`period`, `margin`) and `settle()` times, `now()`; the exact ns beside each absolute time and the residual (`_ns`, `int64` in MEX). A text's `layout_time`, `build_time` and `upload_time`, a font's `build_time` |
 
@@ -798,6 +905,8 @@ returns the header's.
 
 `ysp-eye` is 0.1.0, the header's (2026-12-13). `ysp_eye('version')`
 returns 1.0.0, and its second output is the version of `ysp/eye.h`.
+`ysp-dpx` 0.1.1 is `ysp/dpx.h` v0.1.1 (2026-12-13). `ysp_dpx('version')`
+returns 1.0.0, and its second output is the version of the header.
 
 `ysp-vis` is 0.20.0.5 (2026-11-19: pack/layout 0.3.4, Skribidi patch
 0009: End in Skribidi's editor, which the binding does not call; the
