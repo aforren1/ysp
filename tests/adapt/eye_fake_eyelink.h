@@ -11,7 +11,14 @@
  * offset_us, from the host clock fake_el.now (set it to yrt_now_ns).
  * Samples at rate_hz while recording, gaze a function of the sample's own
  * time, so a torn copy shows: x[0] = ms % 1000, y[0] = (ms / 1000) % 1000,
- * x[1] = x[0] + 1, y[1] = y[0] + 2, pupil 800 + left eye's x / 10. */
+ * x[1] = x[0] + 1, y[1] = y[0] + 2, pupil 800 + left eye's x / 10.
+ *
+ * As the real library, the open starts a thread of its own (inheriting the
+ * caller's policy, after asking for SCHED_RR on the caller), a failed open
+ * too, and only close_eyelink_connection() ends it; the SDK's clock
+ * estimate lags the tracker by up to sdk_jit_us and never decreases;
+ * eyelink_cal_result() resets to NO_REPLY when read; and a calibration's
+ * result waits at the result screen for Enter (kept) or Escape (discarded). */
 #ifndef EYE_FAKE_EYELINK_H
 #define EYE_FAKE_EYELINK_H
 
@@ -23,6 +30,9 @@
 #include <sys/resource.h>
 #include <sched.h>
 #include <errno.h>
+#endif
+#if !defined(_WIN32)
+#include <pthread.h>
 #endif
 
 #if defined(FAKE_EL_EXPORT)
@@ -67,8 +77,9 @@ typedef struct fake_el {
      * after the request; the tracker read its clock inside that span */
     volatile int reply_min_us, reply_jit_us;
     volatile int reply_never;    /* no time reply at all              */
-    /* the SDK's estimate: biased and jittered */
-    double   sdk_bias_us, sdk_jit_us;
+    /* the SDK's estimate: biased, behind the tracker by 0 to sdk_jit_us,
+     * never decreasing */
+    double   sdk_bias_us, sdk_jit_us, sdk_last;
     volatile int sdk_none;       /* tracker_double_usec() = -1        */
     /* the link */
     volatile int link_down;      /* is_connected 0, open fails         */
@@ -109,6 +120,18 @@ typedef struct fake_el {
     int      lost_events, samples_sent, events_sent;
     long     rtprio_seen;        /* the soft RLIMIT_RTPRIO in the last open; -1 = not Linux */
     int      rt_errno;           /* sched_setscheduler(SCHED_RR 1) in the open: 0 granted */
+    int      open_policy;        /* sched_getscheduler(0) of the open's caller, flags too; -1 n/a */
+    int      cal_await, cal_applied, cal_discards, cal_left;
+    /* every open: its start and end, host ns (the first 32) */
+    int      open_calls;
+    int64_t  open_t0[32], open_t1[32];
+    /* the library's thread */
+    volatile int lib_thread_rt;  /* it raises itself to SCHED_RR 1 (what root's
+                                  * inherited SCHED_RR 99 looks like)       */
+    volatile int lib_alive, lib_starts, lib_stop;
+    volatile int lib_policy0;    /* its policy when it started (-1 n/a)     */
+    volatile int lib_policy;     /* its policy now                           */
+    unsigned char lib_thread[64];
 } fake_el;
 
 static fake_el fake_el_s;
@@ -160,6 +183,14 @@ static double fake_el__rand01(void) {
 #else
 #define FAKE_ENTER() do { if (__atomic_add_fetch(&fake_el_s.in_call, 1, __ATOMIC_ACQ_REL) > 1) fake_el_s.overlap++; } while (0)
 #define FAKE_LEAVE() __atomic_sub_fetch(&fake_el_s.in_call, 1, __ATOMIC_ACQ_REL)
+#endif
+/* Knobs a test turns while the reader runs, and counts it reads: atomic. */
+#if defined(_MSC_VER)
+#define FAKE_LD(p)    ((int)InterlockedOr((volatile long*)(p), 0))
+#define FAKE_ST(p, v) ((void)InterlockedExchange((volatile long*)(p), (long)(v)))
+#else
+#define FAKE_LD(p)    __atomic_load_n((p), __ATOMIC_ACQUIRE)
+#define FAKE_ST(p, v) __atomic_store_n((p), (v), __ATOMIC_RELEASE)
 #endif
 
 #if !defined(FAKE_EL_EXPORT)
@@ -249,7 +280,7 @@ static void fake_el__generate(void) {
     fake_el* f = &fake_el_s;
     double now_us;
     double step;
-    if (!f->connected || f->link_down) return;
+    if (!f->connected || FAKE_LD(&f->link_down)) return;
     if (f->rec_pending && fake_el__host() >= f->rec_at) {
         f->rec_pending = 0;
         f->recording = 1;
@@ -257,7 +288,7 @@ static void fake_el__generate(void) {
         f->next_sample_us = 0;
     }
     /* the simulation: record mode, no samples (libeyelink_core 2.0.0.548) */
-    if (!f->recording || f->quiet || f->dummy) return;
+    if (!f->recording || FAKE_LD(&f->quiet) || f->dummy) return;
     now_us = fake_el_tracker_us(fake_el__host());
     step = 1e6 / (double)f->rate_hz;
     if (f->next_sample_us == 0) f->next_sample_us = (int64_t)(now_us / step + 1.0) * (int64_t)step;
@@ -310,32 +341,122 @@ static void fake_el__generate(void) {
     }
 }
 
+/* --- the library's thread ------------------------------------------------------- */
+
+
+static int fake_el__policy(void) {
+#if defined(__linux__)
+    return sched_getscheduler(0);
+#else
+    return -1;
+#endif
+}
+
+#if defined(_WIN32)
+static DWORD WINAPI fake_el__lib_main(LPVOID arg)
+#else
+static void* fake_el__lib_main(void* arg)
+#endif
+{
+    fake_el* f = &fake_el_s;
+    (void)arg;
+#if defined(__linux__)
+    if (f->lib_thread_rt) {
+        struct sched_param sp;
+        memset(&sp, 0, sizeof sp);
+        sp.sched_priority = 1;
+        (void)sched_setscheduler(0, SCHED_RR, &sp);
+    }
+#endif
+    FAKE_ST(&f->lib_policy0, fake_el__policy());
+    while (!FAKE_LD(&f->lib_stop)) {
+        FAKE_ST(&f->lib_policy, fake_el__policy());
+        fake_el__sleep_ms(1);
+    }
+    FAKE_ST(&f->lib_alive, 0);
+#if defined(_WIN32)
+    return 0;
+#else
+    return NULL;
+#endif
+}
+
+static void fake_el__lib_start(void) {
+    fake_el* f = &fake_el_s;
+    if (FAKE_LD(&f->lib_alive)) return;
+    FAKE_ST(&f->lib_stop, 0);
+    FAKE_ST(&f->lib_policy0, -2);
+    FAKE_ST(&f->lib_alive, 1);
+    f->lib_starts++;
+#if defined(_WIN32)
+    {
+        HANDLE h = CreateThread(NULL, 0, fake_el__lib_main, NULL, 0, NULL);
+        memcpy(f->lib_thread, &h, sizeof h);
+    }
+#else
+    {
+        pthread_t th;
+        if (pthread_create(&th, NULL, fake_el__lib_main, NULL) != 0) { FAKE_ST(&f->lib_alive, 0); return; }
+        memcpy(f->lib_thread, &th, sizeof th);
+    }
+#endif
+    /* the thread has its policy before the open goes on, as a thread made
+     * with inherited attributes has it at its creation */
+    while (FAKE_LD(&f->lib_policy0) == -2) fake_el__sleep_ms(1);
+}
+
+static void fake_el__lib_stop(void) {
+    fake_el* f = &fake_el_s;
+    if (!FAKE_LD(&f->lib_alive)) return;
+    FAKE_ST(&f->lib_stop, 1);
+#if defined(_WIN32)
+    {
+        HANDLE h;
+        memcpy(&h, f->lib_thread, sizeof h);
+        WaitForSingleObject(h, INFINITE);
+        CloseHandle(h);
+    }
+#else
+    {
+        pthread_t th;
+        memcpy(&th, f->lib_thread, sizeof th);
+        pthread_join(th, NULL);
+    }
+#endif
+}
+
 /* --- the SDK's functions ------------------------------------------------------- */
 
 FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(open_eyelink_connection)(int16_t mode) {
     fake_el* f = &fake_el_s;
+    int k;
     FAKE_ENTER();
+    k = f->open_calls++;
+    if (k < 32) f->open_t0[k] = fake_el__host();
     if (f->open_block_ms) fake_el__sleep_ms(f->open_block_ms);
     f->rtprio_seen = -1;
+    f->open_policy = fake_el__policy();
 #if defined(__linux__) && defined(RLIMIT_RTPRIO)
     {
-        /* the real open asks for SCHED_RR 99 here */
+        /* the real open asks for SCHED_RR 99 on its caller, starts its
+         * thread, and sets the caller to SCHED_OTHER; priority 1 here, so
+         * a grant runs nothing real-time for long */
         struct rlimit r;
         struct sched_param sp;
         if (getrlimit(RLIMIT_RTPRIO, &r) == 0) f->rtprio_seen = (long)r.rlim_cur;
-        /* what any thread of the process that elevates now sees; priority
-         * 1 and back at once, so a grant runs nothing real-time */
         memset(&sp, 0, sizeof sp);
         sp.sched_priority = 1;
         f->rt_errno = sched_setscheduler(0, SCHED_RR, &sp) == 0 ? 0 : errno;
-        if (f->rt_errno == 0) {
-            sp.sched_priority = 0;
-            (void)sched_setscheduler(0, SCHED_OTHER, &sp);
-        }
+        fake_el__lib_start();
+        sp.sched_priority = 0;
+        (void)sched_setscheduler(0, SCHED_OTHER, &sp);
     }
+#else
+    fake_el__lib_start();
 #endif
+    if (k < 32) f->open_t1[k] = fake_el__host();
     if (f->wrong_link) { FAKE_LEAVE(); return -202; }
-    if (mode == 0 && f->link_down) { FAKE_LEAVE(); return -201; }
+    if (mode == 0 && FAKE_LD(&f->link_down)) { FAKE_LEAVE(); return -201; }
     f->connected = 1;
     f->dummy = mode == 1;
     f->recording = f->rec_pending = 0;
@@ -350,6 +471,7 @@ FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(open_eyelink_connection)(int16_t mode) {
 
 FAKE_EL_API void YEYE_ELCALL FAKE_N(close_eyelink_connection)(void) {
     FAKE_ENTER();
+    fake_el__lib_stop();
     fake_el_s.connected = 0;
     fake_el_s.recording = 0;
     fake_el_s.closes++;
@@ -366,7 +488,7 @@ FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(set_eyelink_address)(char* addr) {
 FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_is_connected)(void) {
     int16_t r;
     FAKE_ENTER();
-    r = (int16_t)(!fake_el_s.connected || fake_el_s.link_down ? 0 : fake_el_s.dummy ? -1 : 1);
+    r = (int16_t)(!fake_el_s.connected || FAKE_LD(&fake_el_s.link_down) ? 0 : fake_el_s.dummy ? -1 : 1);
     FAKE_LEAVE();
     return r;
 }
@@ -425,7 +547,7 @@ FAKE_EL_API uint32_t YEYE_ELCALL FAKE_N(eyelink_request_time)(void) {
     FAKE_ENTER();
     t = fake_el__host();
     f->last_time = 0;
-    if (f->connected && !f->dummy && !f->link_down && !f->reply_never) {
+    if (f->connected && !f->dummy && !FAKE_LD(&f->link_down) && !f->reply_never) {
         double d = (double)f->reply_min_us + fake_el__rand01() * (double)f->reply_jit_us;
         double u = fake_el__rand01();
         f->req_pending = 1;
@@ -451,8 +573,10 @@ FAKE_EL_API double YEYE_ELCALL FAKE_N(eyelink_tracker_double_usec)(void) {
     fake_el* f = &fake_el_s;
     double v;
     FAKE_ENTER();
-    if (!f->connected || f->dummy || f->link_down || f->sdk_none) { FAKE_LEAVE(); return -1.0; }
-    v = fake_el_tracker_us(fake_el__host()) + f->sdk_bias_us + (fake_el__rand01() * 2.0 - 1.0) * f->sdk_jit_us;
+    if (!f->connected || f->dummy || FAKE_LD(&f->link_down) || f->sdk_none) { FAKE_LEAVE(); return -1.0; }
+    v = fake_el_tracker_us(fake_el__host()) + f->sdk_bias_us - fake_el__rand01() * f->sdk_jit_us;
+    if (v < f->sdk_last) v = f->sdk_last;   /* "will never decrease" */
+    f->sdk_last = v;
     FAKE_LEAVE();
     return v;
 }
@@ -503,6 +627,7 @@ FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_abort)(void) {
     FAKE_ENTER();
     f->aborts++;
     if (f->cal_active) { f->cal_active = 0; f->cal_result = 27; }
+    if (f->cal_await) { f->cal_await = 0; f->cal_left++; }   /* off line: neither key */
     f->mode = 1;
     f->recording = 0;
     f->setup_at = 0;
@@ -542,10 +667,12 @@ FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_send_message_ex)(uint32_t exectim
     fake_el* f = &fake_el_s;
     FAKE_ENTER();
     if (f->n_msgs < FAKE_EL_MSGS) {
-        fake_el_msg* m = &f->msgs[f->n_msgs++];
+        /* the entry, then the count: a test thread reads the count first */
+        fake_el_msg* m = &f->msgs[f->n_msgs];
         m->host_ns = fake_el__host();
         m->exectime = exectime;
         snprintf(m->text, sizeof m->text, "%s", msg);
+        FAKE_ST(&f->n_msgs, f->n_msgs + 1);
     }
     FAKE_LEAVE();
     return f->connected ? 0 : -1;
@@ -619,6 +746,7 @@ FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_accept_trigger)(void) {
         if (f->cal_kind == 3 || f->cal_k >= f->cal_targets) {
             f->cal_active = 0;
             f->cal_result = 0;
+            f->cal_await = f->cal_kind != 3;   /* the result screen */
             f->mode = f->cal_kind == 3 ? 1 : 2;
         }
     }
@@ -626,7 +754,15 @@ FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_accept_trigger)(void) {
     return 0;
 }
 
-FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_cal_result)(void) { return (int16_t)fake_el_s.cal_result; }
+/* "Reading result resets it to NO_REPLY" (eyelink.h) */
+FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_cal_result)(void) {
+    int16_t r;
+    FAKE_ENTER();
+    r = (int16_t)fake_el_s.cal_result;
+    fake_el_s.cal_result = 1000;
+    FAKE_LEAVE();
+    return r;
+}
 
 FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_cal_message)(char* msg) {
     fake_el* f = &fake_el_s;
@@ -643,7 +779,13 @@ FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_send_keybutton)(uint16_t code, ui
     (void)mods;
     FAKE_ENTER();
     f->keys++;
-    if (state == 10 && (f->mode & 2) && !f->cal_active && (code == 'c' || code == 'v')) {
+    if (state == 10 && f->cal_await && (code == 13 || code == 27)) {
+        /* the result screen: Enter keeps the result, Escape discards it */
+        f->cal_await = 0;
+        if (code == 13) f->cal_applied++;
+        else f->cal_discards++;
+    } else if (state == 10 && (f->mode & 2) && !f->cal_active && (code == 'c' || code == 'v')) {
+        f->cal_await = 0;
         f->cal_active = 1;
         f->cal_kind = code == 'c' ? 1 : 2;
         f->cal_k = 0;

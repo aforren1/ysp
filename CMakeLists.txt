@@ -740,10 +740,15 @@ if(YSP_BUILD_TESTS AND CMAKE_SYSTEM_NAME IN_LIST YSP_PLATFORMS_eye)
         ysp_add_program(test_eye_sdk tests/adapt/eye_sdk_test.c devices)
         add_test(NAME test_eye_sdk COMMAND test_eye_sdk)
         set_tests_properties(test_eye_sdk PROPERTIES SKIP_RETURN_CODE 77)
+        # A failed connect closed and the library's thread gone (127.0.0.2,
+        # no tracker): about 8 s, two of the library's connect time-outs.
+        add_test(NAME test_eye_sdk_noconnect COMMAND test_eye_sdk --failed-connect)
+        set_tests_properties(test_eye_sdk_noconnect PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
         # on Windows find_library finds the import library; the header's own
         # search finds the DLL there
         if(NOT WIN32)
-            set_tests_properties(test_eye_sdk PROPERTIES ENVIRONMENT "YSP_EYELINK_PATH=${YSP_EYELINK_LIB}")
+            set_tests_properties(test_eye_sdk test_eye_sdk_noconnect PROPERTIES
+                ENVIRONMENT "YSP_EYELINK_PATH=${YSP_EYELINK_LIB}")
         endif()
         message(STATUS "ysp/eye.h: the simulation test uses ${YSP_EYELINK_LIB}")
     endif()

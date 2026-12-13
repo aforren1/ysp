@@ -2,8 +2,8 @@
  * (which implements ysp/rt.h). CMake and CI build this as C11 and as C99
  * with warnings as errors; eye.cpp builds the same source as C++17. It
  * opens libeyelink_core from a path that does not exist (the loader must
- * report it, not crash), opens a Pupil backend (not built in 0.1.0), and
- * lays out a stream ring. Returns 0. */
+ * report it, not crash), opens Neon without the phone's address
+ * (refused), and lays out a stream ring. Returns 0. */
 #define YSP_EYE_IMPLEMENTATION
 #include "ysp/eye.h"
 

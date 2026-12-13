@@ -95,13 +95,15 @@
  *   LIFECYCLE
  *   ---------------------------------------------------------------------
  *   The states and their numbers are ysp/device.h's:
- *     OPENING  the reader connects, every retry_ns (1 s) after a failed try.
- *              An EyeLink connect without a tracker blocks the reader for
- *              the library's own time-out (2.1 to 2.8 s measured, docs/eye.md)
+ *     OPENING  the reader connects (on a helper thread, THREADS). After a
+ *              failed try the next one starts retry_ns (1 s) after it
+ *              ended, doubling at each failure up to 8 x retry_ns. An
+ *              EyeLink try without a tracker takes the library's own
+ *              time-out (2.1 to 2.8 s measured, docs/eye.md)
  *     RUNNING  connected and identified (yeye_info())
  *     LOST     the link went down (the library says so), or the tracker
  *              records and sent no sample for silent_ns (1 s); the reader
- *              closes the link and connects again every retry_ns. Each
+ *              closes the link and connects again, as OPENING does. Each
  *              connect restarts the clock fits (the tracker's clock may
  *              have restarted); a GAP record gives the last arrival before
  *              the loss and the time it ran again. No sample is invented
@@ -134,10 +136,14 @@
  *              cover its phase. clock_id = desc.device
  *     SDK      the vendor library's own estimate of the tracker clock
  *              (EyeLink: eyelink_tracker_double_usec(), the local clock
- *              plus the library's offset) read between two ysp_rt reads.
- *              UNBIASED mode: the estimate scatters both ways (SR Research
- *              says it "may jiggle by 50 usec or more").
- *              clock_id = 0x10000 + desc.device. EyeLink only
+ *              plus the library's offset), paired with the ysp_rt time
+ *              after the read. LATE mode: SR Research says the estimate
+ *              "is perturbed by link delays, but will never decrease, but
+ *              may jump forwards sometimes or 'freeze' for a few
+ *              milliseconds" (eyelink.h): behind the tracker, never ahead,
+ *              so the lower envelope, not a mean (which would be late by
+ *              the mean lag). clock_id = 0x10000 + desc.device. EyeLink
+ *              only
  *   Device times go to the fits offset by 2^62, so Core's negative pupil
  *   time (after 'T -5') crosses zero without a wrap.
  *   desc.clock picks the map that stamps t: YEYE_CLOCK_BRACKET (default)
@@ -150,9 +156,17 @@
  *   once a second gives the BRACKET map minus the SDK map, so a session's
  *   log compares the two. No loopback has checked either on a tracker:
  *   yeye_source() is tier UNKNOWN (docs/eye.md says what a photodiode or a
- *   TTL loopback run must measure). yin_event.ticks holds dev_ns in us,
- *   low 32 bits, with YIN_DEVTICKS. yeye_map_time() maps any dev_ns, from
- *   any thread.
+ *   TTL loopback run must measure). yin_event.ticks (with YIN_DEVTICKS)
+ *   is (uint32_t)(dev_ns / 1000): microseconds, C division (toward zero
+ *   for Core's negative times), low 32 bits, a wrap every 71.6 minutes.
+ *   The fits' CLOCK records (ysp/rt.h, clock_id above) count in ns, offset
+ *   by 2^62: their ticks are dev_ns + 2^62. To map an event offline: from
+ *   the CLOCK records near the event's t, take the device time (ticks less
+ *   2^62) in us; the event's dev_us is the count nearest it whose low 32
+ *   bits are yin_event.ticks; dev_us * 1000 + 2^62 goes into the offline
+ *   fit. Microseconds, not the fits' ns, so that the 32 bits outlast a
+ *   reconnect's gap in the pairs (ns would wrap every 4.3 s). yeye_map_time() maps any dev_ns, from any
+ *   thread.
  *
  *   ---------------------------------------------------------------------
  *   SAMPLES, COORDINATES AND THE PUPIL
@@ -205,7 +219,10 @@
  *   and writes a YEYE_REC_DROP record at most once a second.
  *   yeye_newest(e, &s) copies the newest sample, from any thread, without a
  *   lock: a sequence lock the reader never waits on; a read that overlaps
- *   a write tries again. Measured in docs/eye.md.
+ *   a write tries again for up to 50 us, then returns false (only a
+ *   reader thread preempted inside its 8-store write holds the slot that
+ *   long; the frame thread does not spin until it runs). Measured in
+ *   docs/eye.md.
  *
  *   ---------------------------------------------------------------------
  *   EVENTS (desc.sink)
@@ -230,7 +247,8 @@
  *   Core gives no PROXIMITY: its monocular gaze between binocular gaze is
  *   not a lost eye.
  *   desc.gaze_events: every sample also as a YIN_EYE_GAZE SAMPLE event per
- *   valid eye (x, y, value the pupil), for a gaze-contingent signal graph.
+ *   valid eye (x, y, value the pupil, aux 0), for a gaze-contingent signal
+ *   graph (the stream ring has the sample's seq).
  *   Off by default: a 2 kHz binocular tracker would push 4000 events a
  *   second (docs/devices_spec.md 4.8). ysp detects no fixation itself.
  *   desc.sink NULL: yscr_push_input() when the implementation's
@@ -250,14 +268,19 @@
  *   arrives; the delay from t_ns to the send (to the ms) is sent with it:
  *     YEYE_MSG_TEXT (default)  as a leading "<ms> " in the text, the
  *                              convention of SR Research's Data Viewer and
- *                              samples; no prefix when it rounds to 0
+ *                              samples; no prefix when it rounds to 0,
+ *                              unless the text starts with a number ("12
+ *                              items", "-5"), which goes as "0 12 items",
+ *                              so Data Viewer does not take it for a delay
  *     YEYE_MSG_EXECTIME        as eyelink_send_message_ex()'s exectime,
  *                              negative for the past, as the SDK header's
  *                              example shows (unverified on a tracker)
  *   Each sent mark is a YEYE_REC_MARK record with t_ns, the times around
  *   the send and the tracker's time of t_ns through the map, so the
  *   analysis can place it on the tracker's clock from the log alone. At
- *   most YEYE_TEXT_MAX - 1 (240) characters; EyeLink cuts at 243.
+ *   most YEYE_TEXT_MAX - 1 (240) characters, EyeLink 232: the library
+ *   trims a message past 243 (core_expt.h), less the longest prefix,
+ *   "2147483647 "; a longer text is YEYE_ERR_ARG.
  *   The Pupil trackers take the event's own device time, so no delay is
  *   sent and MARK has YEYE_MARK_DEVTIME, i64[2] the time sent: Neon an
  *   event (POST /api/event) at the phone's Unix ns; Core an annotation at
@@ -299,19 +322,46 @@
  *   The frame loop drives it and draws the targets (docs/devices_spec.md
  *   13). Non-blocking, from the frame thread:
  *     yeye_cal_start(e, what, x, y)   YEYE_CAL_CALIBRATE, _VALIDATE, or
- *                                     _DRIFT at the target x, y
+ *                                     _DRIFT at the target x, y: the
+ *                                     tracker's coordinates (EyeLink: its
+ *                                     screen_pixel_coords, display pixels
+ *                                     with desc.screen_w), not through
+ *                                     desc.map, which has no inverse
  *     yeye_cal_poll(e, &c)            the state (IDLE, STARTING, SETUP,
- *                                     TARGET, DONE, FAILED, ABORTED), the
- *                                     target (visible, x, y, target_seq
+ *                                     TARGET, RESULT, DONE, FAILED,
+ *                                     ABORTED), the target (visible, x, y
+ *                                     through desc.map, target_seq
  *                                     counting moves), the result, the
  *                                     tracker's message, and the mean and
  *                                     maximum error in degrees parsed from
  *                                     it (NaN when it has none)
- *     yeye_cal_accept(e)              accept the fixation on the target
+ *     yeye_cal_accept(e)              TARGET: accept the fixation on the
+ *                                     target; RESULT: keep the result
+ *                                     (EyeLink: Enter at the result
+ *                                     screen; a drift check applied), DONE
  *     yeye_cal_key(e, key)            a key to the tracker (EyeLink's
  *                                     setup keys: 'c', 'v', 'a', Enter 13,
  *                                     Escape 27)
- *     yeye_cal_stop(e)                end it; the tracker goes off line
+ *     yeye_cal_stop(e)                end it, a RESULT discarded (EyeLink:
+ *                                     Escape), ABORTED; the tracker goes
+ *                                     off line
+ *   The procedure's end is RESULT, not DONE: EyeLink's tracker then waits
+ *   at its result screen, and the old calibration stays in use until
+ *   Enter (EyeLink 1000 Plus manual, pp. 52 and 100); a drift check's
+ *   offset is applied only on accept. The caller looks at err_mean and
+ *   err_max (validation) or result (1: poor) and keeps or discards:
+ *       yeye_cal_start(&eye, YEYE_CAL_VALIDATE, 0, 0);
+ *       // each frame:
+ *       yeye_cal c;
+ *       yeye_cal_poll(&eye, &c);
+ *       if (c.visible) draw_target(c.x, c.y);
+ *       if (c.state == YEYE_CAL_TARGET && fixating) yeye_cal_accept(&eye);
+ *       if (c.state == YEYE_CAL_RESULT) {
+ *           if (c.err_mean < 0.5f) yeye_cal_accept(&eye);   // DONE
+ *           else yeye_cal_stop(&eye);                       // ABORTED
+ *       }
+ *   yeye_cal_key(e, 13) at RESULT reaches the tracker but leaves the state
+ *   RESULT: keep a result with yeye_cal_accept().
  *   EyeLink: built on the library's own low-level calls (eyelink_start_
  *   setup, eyelink_target_check, eyelink_accept_trigger, eyelink_cal_
  *   result, eyelink_driftcorr_start), not on do_tracker_setup(), so no
@@ -320,7 +370,8 @@
  *   (eyelink_apply_driftcorr). Core: Capture runs its own calibration
  *   (its targets, on its screen); CALIBRATE and VALIDATE send its
  *   should_start notifications and follow its started, successful,
- *   failed and stopped ones (DONE, FAILED with Capture's reason); no
+ *   failed and stopped ones (DONE at once, no RESULT: Capture applies a
+ *   calibration that succeeded; FAILED with Capture's reason); no
  *   target to draw, so visible stays false; DRIFT, accept and keys give
  *   YEYE_ERR_NA. A backend without a screen calibration (Neon) returns
  *   YEYE_ERR_NA, and yeye_info.calibration is false.
@@ -343,8 +394,9 @@
  *   i64[0] BRACKET map minus SDK map at the record's time, 0 when either
  *   has none; i64[1] the BRACKET width, i64[2] the SDK spread, i64[3] the
  *   newest sample's arrival minus its t; u32[8] BRACKET pairs, u32[9]
- *   probes without a reply), CAL (i32[0] what, i32[1] result, f32[2] mean,
- *   f32[3] max error; TEXT "cal ..."), COMMAND (i32[0] result; TEXT "cmd",
+ *   probes without a reply), CAL (at RESULT and at the end: i32[0] what,
+ *   i32[1] result, f32[2] mean, f32[3] max error, i32[4] the state; TEXT
+ *   "cal ..."), COMMAND (i32[0] result; TEXT "cmd",
  *   "reply"), FILE (u32[0] the operation, i32[1] the result, i64[1] bytes;
  *   TEXT "file"). The fits' CLOCK and FIT records go to the same ring
  *   (YRT_SRC_RT).
@@ -353,34 +405,40 @@
  *   THREADS AND MANUAL MODE
  *   ---------------------------------------------------------------------
  *   yeye_open() starts one reader thread with explicit SCHED_OTHER
- *   attributes (POSIX). Every call into the vendor library runs on it:
+ *   attributes (POSIX), which elevates itself (yrt_thread_elevate(), unless
+ *   desc.no_elevate). Calls into the vendor library run one at a time:
  *   the EyeLink library documents no thread safety, so the frame thread's
- *   calls only queue work. The reader connects first and elevates
- *   (yrt_thread_elevate(), unless desc.no_elevate) after: libeyelink_core's
- *   open asks for SCHED_RR 99 on the calling thread and then sets that
- *   thread back to SCHED_OTHER (strace, docs/eye.md), so the reader drops
- *   to SCHED_OTHER before each connect and elevates again after it. On
- *   Linux it also lowers the soft RLIMIT_RTPRIO to 0 for the open and puts
- *   it back after (desc.keep_rtprio: not): under an rtprio 99 grant the
- *   open's SCHED_RR 99 would succeed, and the library's own thread would
- *   inherit it (a busy inherited real-time thread froze the PDS-kernel
- *   rig, CLAUDE.md). The limit is the process's: while it is 0 (0.1 to
- *   1.3 ms in the simulation, up to 2.8 s without a tracker), no thread
- *   of the process can raise its priority (EPERM; measured in
- *   tests/adapt/eye_test.c); threads already real-time keep theirs, and a
- *   process with CAP_SYS_NICE ignores the limit. It
- *   polls the library and sleeps poll_ns (500 us) between polls; a time
- *   probe spins for the reply, at most 5 ms (EyeLink) or max_width_ns
- *   (Core); Neon's Time Echo reply is taken by a later poll, so its probe
- *   never waits; after a request without a reply the next request waits
- *   1 s (desc.dummy: no probes). Nothing allocates after yeye_open()
- *   except inside the vendor library: the Pupil backends' buffers are in
- *   the instance (Core's backbone messages up to 192 KB; larger ones are
- *   skipped and counted). desc.manual: no thread;
- *   call yeye_poll() from your loop (it never sleeps). desc.now replaces
- *   yrt_now_ns() (tests). yeye_close() stops the reader, which stops a
- *   recording, closes a file it opened, and closes the link; a connect in
- *   progress delays it by the library's time-out.
+ *   calls only queue work. Each connect runs on a short-lived helper
+ *   thread, made with explicit SCHED_OTHER attributes, while the reader
+ *   (or yeye_poll()) waits for nothing and calls nothing else in the
+ *   library: libeyelink_core's open asks for SCHED_RR 99 on its calling
+ *   thread, starts a thread of its own that inherits the calling thread's
+ *   policy, sets the calling thread to SCHED_OTHER, and without a tracker
+ *   blocks 2.1 to 2.8 s (strace and timings, docs/eye.md). On Linux the
+ *   helper first takes a seccomp filter that refuses SCHED_FIFO and
+ *   SCHED_RR (EPERM), to root too, and that every thread the library
+ *   starts from it inherits: under an rtprio grant the library's thread
+ *   still runs SCHED_OTHER (a busy inherited real-time thread froze the
+ *   PDS-kernel rig, CLAUDE.md). The rest of the process keeps its grant.
+ *   Without seccomp (yeye_stats.rt_filter false), a thread the connect
+ *   started on SCHED_RR or SCHED_FIFO goes back to SCHED_OTHER as soon as
+ *   the open returns (yeye_stats.demoted). Windows: a priority class the
+ *   connect changed is put back; macOS: the helper only. The reader polls
+ *   the library and sleeps poll_ns (500 us) between polls; a time probe
+ *   spins for the reply, at most 5 ms (EyeLink) or max_width_ns (Core);
+ *   Neon's Time Echo reply is taken by a later poll, so its probe never
+ *   waits; after a request without a reply the next request waits 1 s
+ *   (desc.dummy: no probes). Nothing allocates after yeye_open() except
+ *   inside the vendor library and the helper's thread: the Pupil backends'
+ *   buffers are in the instance (Core's backbone messages up to 192 KB;
+ *   larger ones are skipped and counted). desc.manual: no reader thread;
+ *   call yeye_poll() from your loop. It never sleeps and never waits for a
+ *   connect (longest poll while OPENING 0.1 ms in tests/adapt/eye_test.c),
+ *   but a step holds the caller for what the reader would do: a time probe
+ *   (up to 5 ms, EyeLink), a mark's send, a file transfer (the whole
+ *   copy). desc.now replaces yrt_now_ns() (tests). yeye_close() stops the
+ *   reader, which stops a recording, closes a file it opened, and closes
+ *   the link; a connect in progress delays it by the library's time-out.
  *
  *   ---------------------------------------------------------------------
  *   LOADING THE VENDOR LIBRARY
@@ -407,11 +465,14 @@
  *   CHANGELOG
  *   ---------------------------------------------------------------------
  *   v0.1.0 - first version: the backend dispatch, the EyeLink backend
- *          (run-time loading, lifecycle with reconnect, BRACKET and SDK
- *          clock fits, samples into a stream ring and a sequence-locked
- *          newest slot, events through a sink, marks with a ysp_rt time,
- *          raw commands, recording, the EDF file, a non-blocking
- *          calibration, RLIMIT_RTPRIO 0 around the library's open), the
+ *          (run-time loading, kept loaded; lifecycle with reconnect, each
+ *          connect on a helper thread under a seccomp filter that refuses
+ *          real-time, every failed open closed, retries timed from a try's
+ *          end with a back-off; BRACKET and LATE SDK clock fits, samples
+ *          into a stream ring and a sequence-locked newest slot, events
+ *          through a sink, marks with a ysp_rt time, raw commands,
+ *          recording, the EDF file, a non-blocking calibration whose
+ *          result the caller keeps or discards), the
  *          Pupil Labs Neon backend (HTTP, RTSP over UDP or TCP, RTP and
  *          RTCP, Time Echo) and the Pupil Labs Core backend (ZMTP 3.0,
  *          Pupil Remote, the backbone, annotations, Capture's
@@ -467,7 +528,7 @@ extern "C" {
 #define YEYE_ERR_TRACKER   -5    /* the tracker or its library refused or failed */
 #define YEYE_ERR_TIMEOUT   -6    /* no answer within the wait                   */
 #define YEYE_ERR_NA        -7    /* not applicable to this backend              */
-#define YEYE_ERR_NOT_BUILT -8    /* the backend is not built in this version    */
+                                 /* -8: unused (a draft's "not built")          */
 #define YEYE_ERR_FULL      -9    /* the mark queue is full                      */
 #define YEYE_ERR_BUSY     -10    /* another request is in progress              */
 
@@ -561,9 +622,13 @@ extern "C" {
 #define YEYE_CAL_STARTING  1   /* asked for; the tracker has not answered yet */
 #define YEYE_CAL_SETUP     2   /* the tracker is in setup, no target          */
 #define YEYE_CAL_TARGET    3   /* a target procedure runs: see visible, x, y  */
-#define YEYE_CAL_DONE      4   /* result 0: accepted                          */
+#define YEYE_CAL_DONE      4   /* the caller accepted the result (EyeLink),
+                                * or the tracker applied it (Core)          */
 #define YEYE_CAL_FAILED    5   /* result: the tracker's code                  */
-#define YEYE_CAL_ABORTED   6
+#define YEYE_CAL_ABORTED   6   /* stopped, or the result discarded            */
+#define YEYE_CAL_RESULT    7   /* the procedure ended: result, errors and
+                                * message are in; yeye_cal_accept() keeps it,
+                                * yeye_cal_stop() discards it                */
 
 /* YEYE_REC_FILE operations */
 #define YEYE_FILE_OPEN    1u
@@ -718,8 +783,6 @@ typedef struct yeye_desc {
     int64_t        poll_ns;          /* the reader's sleep between polls: 0 = 500 us */
     bool           manual;           /* no thread: call yeye_poll()             */
     bool           no_elevate;
-    bool           keep_rtprio;      /* EyeLink, Linux: leave RLIMIT_RTPRIO as it
-                                      * is around the library's open (THREADS) */
     bool           neon_tcp;         /* Neon: RTP over the RTSP connection (TCP
                                       * interleaved), not UDP                   */
     int64_t      (*now)(void* ctx);  /* the clock; NULL = yrt_now_ns()          */
@@ -760,6 +823,11 @@ typedef struct yeye_cal {
 typedef struct yeye_stats {
     int          state, record;
     uint32_t     opens;
+    uint32_t     open_fails;       /* connects that failed                     */
+    uint32_t     demoted;          /* real-time threads a connect started, set
+                                    * back to SCHED_OTHER (THREADS)            */
+    bool         rt_filter;        /* Linux: the last connect ran under the
+                                    * filter that refuses real-time (THREADS) */
     uint64_t     samples, events, items, link_gaps, dropped, clamped, no_sink;
     uint64_t     marks, marks_failed, probes, probe_timeouts;
     int64_t      last_rx_ns;       /* ysp_rt time of the last arrival          */
@@ -801,6 +869,11 @@ typedef struct yeye_tracker {
     volatile uint64_t nw[8];
     /* the reader's */
     int              state, record, stop, started, have_thread, claimed;
+    /* the connect helper (THREADS): one attempt at a time */
+    int              conn_busy, conn_rc, conn_fails, conn_demoted, conn_filtered;
+    volatile uint32_t conn_done;
+    yeye_info        conn_info;
+    yeye__mem64      conn_mem;
     uint32_t         seq_no, mark_seq;
     int64_t          next_try, next_probe, next_bracket, next_clock_rec, next_mode, lost_at, last_drop_rec;
     int64_t          rate_t0, record_since;
@@ -833,10 +906,12 @@ YEYE_API const char* yeye_state_name(int state);
 YEYE_API const char* yeye_backend_name(int backend);
 
 YEYE_API bool yeye_open(yeye_tracker* e, const yeye_desc* desc);
-/* Stops the reader (a recording, a file it opened, the link) and unloads
- * the library. Safe on a zeroed handle, after a failed open, and twice. */
+/* Stops the reader (a recording, a file it opened, the link); waits for a
+ * connect in progress. The vendor library stays loaded (docs/eye.md). Safe
+ * on a zeroed handle, after a failed open, and twice. */
 YEYE_API void yeye_close(yeye_tracker* e);
-/* Manual mode: one step of the reader, no sleep. The state. */
+/* Manual mode: one step of the reader, no sleep, no wait for a connect
+ * (THREADS says what a step may hold). The state. */
 YEYE_API int  yeye_poll(yeye_tracker* e);
 /* Wait at most timeout_ns (0 or less: look once; INT64_MAX: without end)
  * for RUNNING: YEYE_RUNNING, YEYE_ERR_TIMEOUT, or YEYE_ERR_STATE when the
@@ -849,7 +924,8 @@ YEYE_API void yeye_info_get(yeye_tracker* e, yeye_info* out);
 YEYE_API yin_source yeye_source(const yeye_tracker* e);
 YEYE_API const char* yeye_error(const yeye_tracker* e);
 
-/* The newest sample, any thread, no lock. false before the first. */
+/* The newest sample, any thread, no lock. false before the first, and when
+ * a write held the slot for 50 us. */
 YEYE_API bool yeye_newest(yeye_tracker* e, yeye_sample* out);
 /* The ysp_rt time of a device time, from the published fits (the chosen
  * one, else the other); 0 without a map. Any thread. */
@@ -869,7 +945,9 @@ YEYE_API int  yeye_file_close(yeye_tracker* e, int64_t timeout_ns);
 /* The file's size in bytes (> 0), or < 0. */
 YEYE_API int64_t yeye_file_receive(yeye_tracker* e, const char* src, const char* dest, int64_t timeout_ns);
 
-/* CALIBRATION: non-blocking, the frame thread. */
+/* CALIBRATION: non-blocking, the frame thread. yeye_cal_accept: a target's
+ * fixation (TARGET), or the result kept (RESULT); yeye_cal_stop: the end, a
+ * RESULT discarded. */
 YEYE_API int  yeye_cal_start(yeye_tracker* e, int what, float x, float y);
 YEYE_API int  yeye_cal_poll(yeye_tracker* e, yeye_cal* out);
 YEYE_API int  yeye_cal_accept(yeye_tracker* e);
@@ -892,7 +970,8 @@ static inline void yeye_trigger_fn(void* ctx, const yscr_trigger_info* info) {
     char text[24];
     if (info->flags & YSCR_TRIG_FLUSHED) return;   /* the screen's close: no mark then */
     snprintf(text, sizeof text, "TRIG %u", (unsigned)info->code);
-    (void)yeye_mark((yeye_tracker*)ctx, text, info->deadline_ns > 0 ? info->deadline_ns : 1);
+    /* no planned vblank: 0, "now" */
+    (void)yeye_mark((yeye_tracker*)ctx, text, info->deadline_ns > 0 ? info->deadline_ns : 0);
 }
 static inline yscr_trigger_desc yeye_trigger_channel(yeye_tracker* e, int64_t offset_ns) {
     yscr_trigger_desc t;
@@ -950,6 +1029,18 @@ static inline yscr_trigger_desc yeye_trigger_channel(yeye_tracker* e, int64_t of
     #include <fcntl.h>
     #include <errno.h>
     #include <poll.h>
+    #if defined(__linux__)
+        #include <sys/syscall.h>
+        #include <sys/prctl.h>
+        #if defined(__has_include)
+            #if __has_include(<linux/seccomp.h>) && __has_include(<linux/filter.h>) && __has_include(<linux/audit.h>)
+                #include <linux/seccomp.h>
+                #include <linux/filter.h>
+                #include <linux/audit.h>
+                #define YEYE__HAVE_SECCOMP 1
+            #endif
+        #endif
+    #endif
     typedef int yeye__pl_fd;
     #define YEYE__PL_BADFD (-1)
 #endif
@@ -986,7 +1077,20 @@ static void yeye__lock(yeye__mutex* m)      { EnterCriticalSection(m); }
 static void yeye__unlock(yeye__mutex* m)    { LeaveCriticalSection(m); }
 #else
 typedef pthread_mutex_t yeye__mutex;
-static void yeye__lock_init(yeye__mutex* m) { pthread_mutex_init(m, NULL); }
+/* Priority inheritance where POSIX has it: yeye_mark() takes the queue's
+ * lock from an elevated frame thread, and the reader may hold it at a
+ * lower priority (docs/eye.md, "Decisions"). */
+static void yeye__lock_init(yeye__mutex* m) {
+#if defined(_POSIX_THREAD_PRIO_INHERIT) && _POSIX_THREAD_PRIO_INHERIT > 0
+    pthread_mutexattr_t a;
+    if (pthread_mutexattr_init(&a) == 0) {
+        int ok = pthread_mutexattr_setprotocol(&a, PTHREAD_PRIO_INHERIT) == 0 && pthread_mutex_init(m, &a) == 0;
+        pthread_mutexattr_destroy(&a);
+        if (ok) return;
+    }
+#endif
+    pthread_mutex_init(m, NULL);
+}
 static void yeye__lock_free(yeye__mutex* m) { pthread_mutex_destroy(m); }
 static void yeye__lock(yeye__mutex* m)      { pthread_mutex_lock(m); }
 static void yeye__unlock(yeye__mutex* m)    { pthread_mutex_unlock(m); }
@@ -1019,7 +1123,6 @@ YEYE_API const char* yeye_strerror(int code) {
     case YEYE_ERR_TRACKER:   return "the tracker refused or failed";
     case YEYE_ERR_TIMEOUT:   return "no answer in time";
     case YEYE_ERR_NA:        return "not applicable to this tracker";
-    case YEYE_ERR_NOT_BUILT: return "backend not built";
     case YEYE_ERR_FULL:      return "mark queue full";
     case YEYE_ERR_BUSY:      return "another request in progress";
     default:                 return "?";
@@ -1104,12 +1207,26 @@ static void yeye__newest_put(yeye_tracker* e, const yeye_sample* x) {
     yeye__st(&e->nseq, s + 2u);
 }
 
+/* How long yeye_newest() tries: a write is 8 stores (nanoseconds), so an
+ * interrupt inside one costs microseconds, and only a reader thread
+ * preempted inside one holds the slot longer; the frame thread must not
+ * spin until it runs again. */
+#define YEYE__NEWEST_NS 50000
+
 YEYE_API bool yeye_newest(yeye_tracker* e, yeye_sample* out) {
     uint64_t w[8];
+    int64_t t0 = 0;
+    uint32_t tries;
     if (!e || !out) return false;
-    for (;;) {
+    for (tries = 1;; tries++) {
         uint32_t s1 = yeye__ld(&e->nseq), s2;
         int i;
+        /* the clock only on the slow path, every 64 tries */
+        if ((tries & 63u) == 0) {
+            int64_t t = yrt_now_ns();
+            if (t0 == 0) t0 = t;
+            else if (t - t0 > YEYE__NEWEST_NS) return false;
+        }
         if (s1 & 1u) continue;
         for (i = 0; i < 8; i++) w[i] = yeye__ld64r(&e->nw[i]);
         yeye__fence_acq();
@@ -1278,7 +1395,10 @@ static const char* yeye__env(const char* name, char* buf, size_t cap) {
  *   EYELINK                                                               *
  * ======================================================================= */
 
-/* The library's constants (eyelink.h, eye_data.h). */
+/* The library's constants (eyelink.h, eye_data.h, core_expt.h). */
+#define YEYE__EL_TEXT_MAX         243  /* the library trims a message past this */
+/* A mark's text for EyeLink: 243 less the longest delay prefix, "2147483647 " */
+#define YEYE__EL_MARK_MAX         232
 #define YEYE__EL_OK_RESULT        0
 #define YEYE__EL_NO_REPLY         1000
 #define YEYE__EL_ABORT_RESULT     27
@@ -1330,6 +1450,10 @@ typedef struct yeye__el_fevent {
 #define YEYE__ELC_NONE  0
 #define YEYE__ELC_SETUP 1   /* asked for the setup menu; the key follows */
 #define YEYE__ELC_RUN   2   /* a procedure runs; waiting for its result  */
+#define YEYE__ELC_RESULT 3  /* the result is in; the caller's accept or
+                             * discard is next                            */
+#define YEYE__EL_KEY_ENTER 13
+#define YEYE__EL_KEY_ESC   27
 
 typedef struct yeye__el {
     yeye_eyelink_fns f;
@@ -1454,9 +1578,14 @@ static int yeye__el_load(yeye_tracker* e) {
     return YEYE_OK;
 }
 
+/* The library stays loaded. Its open starts a thread of its own, a failed
+ * open too; close_eyelink_connection() ends it (and waited for it, 1 to
+ * 122 ms, with 2.0.0.548), but a dlclose() under a thread or handler the
+ * library left running ends the process (SIGSEGV, before failed opens were
+ * closed: docs/eye.md, "The library's behavior"). Unloading saves nothing a
+ * session needs; a later open finds it loaded. */
 static void yeye__el_unload(yeye_tracker* e) {
     yeye__el* b = yeye__elb(e);
-    yeye__dlclose(b->handle);
     b->handle = NULL;
     if (e->claimed) { (void)yeye__xchg(&yeye__el_owner, 0); e->claimed = 0; }
 }
@@ -1489,35 +1618,11 @@ static int yeye__el_command_wait(yeye_tracker* e, const char* text, int64_t wait
     }
 }
 
-/* The soft RLIMIT_RTPRIO to 0 for the library's open, and back: the open
- * asks for SCHED_RR 99, and under an rtprio 99 grant it would get it, with
- * the thread it starts inheriting RR 99 (a busy inherited real-time thread
- * froze the PDS-kernel rig, CLAUDE.md). The limit is the process's: while
- * it is 0 no thread can raise its own priority; threads already real-time
- * keep theirs. CAP_SYS_NICE ignores the limit. */
-#if defined(__linux__) && defined(RLIMIT_RTPRIO)
-typedef struct rlimit yeye__rtprio_saved;
-static int yeye__rtprio_lower(yeye__rtprio_saved* old) {
-    struct rlimit z;
-    if (getrlimit(RLIMIT_RTPRIO, old) != 0 || old->rlim_cur == 0) return 0;
-    z = *old;
-    z.rlim_cur = 0;
-    return setrlimit(RLIMIT_RTPRIO, &z) == 0;
-}
-static void yeye__rtprio_restore(const yeye__rtprio_saved* old) { (void)setrlimit(RLIMIT_RTPRIO, old); }
-#else
-typedef int yeye__rtprio_saved;
-static int yeye__rtprio_lower(yeye__rtprio_saved* old) { *old = 0; return 0; }
-static void yeye__rtprio_restore(const yeye__rtprio_saved* old) { (void)old; }
-#endif
-
 static int yeye__el_connect(yeye_tracker* e, yeye_info* info) {
     yeye__el* b = yeye__elb(e);
     char buf[256];
     int16_t rc;
-    int k, lowered = 0;
-    yeye__rtprio_saved saved;
-    memset(&saved, 0, sizeof saved);
+    int k;
     if (!e->d.dummy) {
         snprintf(buf, sizeof buf, "%s", e->d.address ? e->d.address : "100.1.1.1");
         if (b->f.set_eyelink_address(buf) != 0) {
@@ -1525,15 +1630,16 @@ static int yeye__el_connect(yeye_tracker* e, yeye_info* info) {
             return YEYE__FATAL;
         }
     }
-    if (!e->d.keep_rtprio) lowered = yeye__rtprio_lower(&saved);
     rc = b->f.open_eyelink_connection((int16_t)(e->d.dummy ? 1 : 0));
-    if (lowered) yeye__rtprio_restore(&saved);
+    /* a failed open leaves the library's thread running: close it, every
+     * time (2 threads to 1 measured with libeyelink_core 2.0.0.548) */
+    if (rc != 0 || b->f.eyelink_is_connected() == 0) b->f.close_eyelink_connection();
     if (rc == YEYE__EL_WRONG_LINK) {
         snprintf(e->err, sizeof e->err, "ysp_eye: the tracker's link version does not match libeyelink_core's");
         return YEYE__FATAL;
     }
     if (rc != 0) return YEYE_ERR_TRACKER;
-    if (b->f.eyelink_is_connected() == 0) { b->f.close_eyelink_connection(); return YEYE_ERR_TRACKER; }
+    if (b->f.eyelink_is_connected() == 0) return YEYE_ERR_TRACKER;
     b->connected = 1;
     b->have_ms = 0;
     b->rate_known = 0;
@@ -1606,7 +1712,9 @@ sdk:
         double ms = floor(u / 1000.0);
         int64_t full = yeye__el_ms(b, (uint32_t)(uint64_t)ms);
         *sdk_dev_ns = full * 1000000 + (int64_t)llround((u - ms * 1000.0) * 1000.0);
-        *sdk_t = a + (c - a) / 2;
+        /* the read's end: the estimate lags the tracker (LATE fit, TIME), so
+         * the pair's host time may be late, never early */
+        *sdk_t = c;
         *sdk_w = c - a;
         bits |= YEYE__PROBE_SDK;
     }
@@ -1716,7 +1824,10 @@ static int yeye__el_message(yeye_tracker* e, const char* text, int64_t t_ns, int
         exectime = (uint32_t)(0u - (uint32_t)ms);
         snprintf(buf, sizeof buf, "%s", text);
         *flags |= YEYE_MARK_EXECTIME;
-    } else if (ms > 0) {
+    } else if (ms > 0 || (text[0] >= '0' && text[0] <= '9') ||
+               ((text[0] == '-' || text[0] == '+') && text[1] >= '0' && text[1] <= '9')) {
+        /* a text that starts with a number gets "0 " too: Data Viewer would
+         * take its number for the delay */
         snprintf(buf, sizeof buf, "%d %s", (int)ms, text);
         *flags |= YEYE_MARK_PREFIX;
     } else {
@@ -1775,10 +1886,22 @@ static int yeye__el_cal(yeye_tracker* e, int op, int arg, float x, float y) {
         b->cal_deadline = yeye__now(e) + YRT_S(2);
         return YEYE_OK;
     case YEYE__CAL_ACCEPT:
+        if (b->cal_phase == YEYE__ELC_RESULT) {
+            /* keep the result: Enter at the result screen (EyeLink 1000 Plus
+             * manual, p. 52), or a drift check applied */
+            b->cal_phase = YEYE__ELC_NONE;
+            if (b->cal_what == YEYE_CAL_DRIFT) return b->f.eyelink_apply_driftcorr() == 0 ? YEYE_OK : YEYE_ERR_TRACKER;
+            return b->f.eyelink_send_keybutton((uint16_t)YEYE__EL_KEY_ENTER, 0, YEYE__EL_KB_PRESS) == 0 ? YEYE_OK
+                                                                                                   : YEYE_ERR_TRACKER;
+        }
         return b->f.eyelink_accept_trigger() == 0 ? YEYE_OK : YEYE_ERR_TRACKER;
     case YEYE__CAL_KEY:
         return b->f.eyelink_send_keybutton((uint16_t)arg, 0, YEYE__EL_KB_PRESS) == 0 ? YEYE_OK : YEYE_ERR_TRACKER;
     default:   /* STOP: off line ends setup, calibration and drift checks */
+        /* at the result screen, Escape discards the result first (a drift
+         * check's result is only applied on accept) */
+        if (b->cal_phase == YEYE__ELC_RESULT && b->cal_what != YEYE_CAL_DRIFT)
+            (void)b->f.eyelink_send_keybutton((uint16_t)YEYE__EL_KEY_ESC, 0, YEYE__EL_KB_PRESS);
         b->cal_phase = YEYE__ELC_NONE;
         return b->f.eyelink_abort() == 0 ? YEYE_OK : YEYE_ERR_TRACKER;
     }
@@ -1818,7 +1941,7 @@ static int yeye__el_cal_poll(yeye_tracker* e, yeye_cal* c) {
     yeye__el* b = yeye__elb(e);
     int mode, r;
     int64_t t = yeye__now(e);
-    if (b->cal_phase == YEYE__ELC_NONE) return YEYE_OK;
+    if (b->cal_phase == YEYE__ELC_NONE || b->cal_phase == YEYE__ELC_RESULT) return YEYE_OK;
     mode = b->f.eyelink_current_mode();
     if (b->cal_phase == YEYE__ELC_SETUP) {
         if (mode & YEYE__EL_IN_SETUP) {
@@ -1889,8 +2012,16 @@ static int yeye__el_cal_poll(yeye_tracker* e, yeye_cal* c) {
     (void)b->f.eyelink_cal_message(c->message);
     c->message[sizeof c->message - 1] = '\0';
     yeye__cal_errors(c->message, &c->err_mean, &c->err_max);
-    c->state = r == YEYE__EL_OK_RESULT ? YEYE_CAL_DONE : r == YEYE__EL_ABORT_RESULT ? YEYE_CAL_ABORTED : YEYE_CAL_FAILED;
-    if (r == YEYE__EL_OK_RESULT && b->cal_what == YEYE_CAL_DRIFT) (void)b->f.eyelink_apply_driftcorr();
+    /* the end of the procedure, not an acceptance: the tracker waits at its
+     * result screen for Enter or Escape (EyeLink 1000 Plus manual, pp. 52
+     * and 100), and a drift check's result is applied only when asked. 0
+     * OK and 1 poor go to the caller's decision */
+    if (r == YEYE__EL_OK_RESULT || r == 1) {
+        c->state = YEYE_CAL_RESULT;
+        b->cal_phase = YEYE__ELC_RESULT;
+        return YEYE_OK;
+    }
+    c->state = r == YEYE__EL_ABORT_RESULT ? YEYE_CAL_ABORTED : YEYE_CAL_FAILED;
     b->cal_phase = YEYE__ELC_NONE;
     return YEYE_OK;
 }
@@ -5475,7 +5606,11 @@ static void yeye__fits_open(yeye_tracker* e) {
     fd.max_width_ns = e->d.max_width_ns;
     fd.ring = e->d.ring;
     (void)yrt_fit_open(&e->bracket, &fd);
-    fd.mode = YRT_FIT_UNBIASED;
+    /* the SDK's estimate "will never decrease, but may jump forwards
+     * sometimes or 'freeze' for a few milliseconds", perturbed by link
+     * delays (eyelink.h, TRACKER TIME ESTIMATION): behind the tracker, never
+     * ahead, so its pairs are late ones and the lower envelope fits them */
+    fd.mode = YRT_FIT_LATE;
     fd.clock_id = 0x10000u + e->d.device;
     fd.max_width_ns = 0;
     (void)yrt_fit_open(&e->sdk, &fd);
@@ -5599,7 +5734,6 @@ static void yeye__emit_sample(yeye_tracker* e, yeye__item* it, int64_t t_read, y
             ev.x = s->x[k];
             ev.y = s->y[k];
             ev.value = s->pupil[k];
-            ev.aux = (float)s->seq;
             yeye__push(e, &ev);
         }
     }
@@ -5704,16 +5838,218 @@ static void yeye__clocks_rec(yeye_tracker* e, int64_t t) {
     yeye__rec(e, (uint16_t)YEYE_REC_CLOCKS, t, &u);
 }
 
-/* --- the threads' policy -------------------------------------------------------- */
+/* --- the connect helper -------------------------------------------------------- */
 
-/* SCHED_OTHER for the calling thread: libeyelink_core's open asks for
- * SCHED_RR 99 and starts a thread of its own, which a SCHED_DEADLINE
- * caller could not (docs/eye.md, "The library's scheduling"). */
-static void yeye__thread_normal(void) {
-#if !defined(_WIN32)
+/* Each connect runs on a short-lived thread of its own, made with explicit
+ * SCHED_OTHER attributes, in manual mode too. libeyelink_core's open asks
+ * for SCHED_RR 99 on its calling thread, starts a thread that inherits that
+ * thread's policy, and then sets the calling thread to SCHED_OTHER (strace,
+ * docs/eye.md); without a tracker it blocks 2.1 to 2.8 s. On a helper the
+ * library touches neither the reader's policy nor a manual caller's, and
+ * yeye_poll() does not wait for it. */
+#if defined(__linux__)
+#ifndef SCHED_RESET_ON_FORK
+#define SCHED_RESET_ON_FORK 0x40000000
+#endif
+#ifndef O_DIRECTORY
+#define O_DIRECTORY 0
+#endif
+#ifndef O_CLOEXEC
+#define O_CLOEXEC 0
+#endif
+#define YEYE__TIDS 1024
+
+/* The guard: a seccomp filter on the helper thread, which every thread the
+ * library starts from it inherits, makes sched_setscheduler() to SCHED_FIFO
+ * or SCHED_RR (and any sched_setattr()) fail with EPERM, for root too. Per
+ * thread: the rest of the process keeps its rtprio grant. SCHED_RESET_ON_FORK
+ * would have been simpler, but the PDS scheduler of the Linux rigs ignores
+ * it (a reset-on-fork thread got SCHED_RR 1 there), and an RLIMIT_RTPRIO of 0
+ * around the open, the first guard, held the whole process's limit at 0 for
+ * most of an OPENING without a tracker. */
+#if defined(YEYE__HAVE_SECCOMP) && defined(__NR_sched_setscheduler) && defined(SECCOMP_MODE_FILTER) && \
+    defined(PR_SET_NO_NEW_PRIVS)
+  #if defined(__x86_64__)
+    #define YEYE__AUDIT_ARCH AUDIT_ARCH_X86_64
+  #elif defined(__i386__)
+    #define YEYE__AUDIT_ARCH AUDIT_ARCH_I386
+  #elif defined(__aarch64__)
+    #define YEYE__AUDIT_ARCH AUDIT_ARCH_AARCH64
+  #elif defined(__arm__) && defined(AUDIT_ARCH_ARM)
+    #define YEYE__AUDIT_ARCH AUDIT_ARCH_ARM
+  #elif defined(__riscv) && defined(__riscv_xlen) && __riscv_xlen == 64 && defined(AUDIT_ARCH_RISCV64)
+    #define YEYE__AUDIT_ARCH AUDIT_ARCH_RISCV64
+  #endif
+#endif
+#if defined(YEYE__AUDIT_ARCH)
+  #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    #define YEYE__ARG1_LO (offsetof(struct seccomp_data, args) + 12)
+  #else
+    #define YEYE__ARG1_LO (offsetof(struct seccomp_data, args) + 8)
+  #endif
+  #if defined(__NR_sched_setattr)
+    #define YEYE__NR_SETATTR __NR_sched_setattr
+  #else
+    #define YEYE__NR_SETATTR 0xfffffffful
+  #endif
+/* 1 when the calling thread has the filter. */
+static int yeye__no_rt_filter(void) {
+    struct sock_filter f[11];
+    struct sock_fprog prog;
+    int k = 0;
+    /* another architecture's call numbers (a compat call): let it through */
+    f[k].code = (uint16_t)(BPF_LD | BPF_W | BPF_ABS); f[k].jt = 0; f[k].jf = 0;
+    f[k++].k = (uint32_t)offsetof(struct seccomp_data, arch);
+    f[k].code = (uint16_t)(BPF_JMP | BPF_JEQ | BPF_K); f[k].jt = 0; f[k].jf = 7; f[k++].k = (uint32_t)YEYE__AUDIT_ARCH;
+    f[k].code = (uint16_t)(BPF_LD | BPF_W | BPF_ABS); f[k].jt = 0; f[k].jf = 0;
+    f[k++].k = (uint32_t)offsetof(struct seccomp_data, nr);
+    f[k].code = (uint16_t)(BPF_JMP | BPF_JEQ | BPF_K); f[k].jt = 6; f[k].jf = 0; f[k++].k = (uint32_t)YEYE__NR_SETATTR;
+    f[k].code = (uint16_t)(BPF_JMP | BPF_JEQ | BPF_K); f[k].jt = 0; f[k].jf = 4;
+    f[k++].k = (uint32_t)__NR_sched_setscheduler;
+    /* the policy, without the reset-on-fork flag */
+    f[k].code = (uint16_t)(BPF_LD | BPF_W | BPF_ABS); f[k].jt = 0; f[k].jf = 0; f[k++].k = (uint32_t)YEYE__ARG1_LO;
+    f[k].code = (uint16_t)(BPF_ALU | BPF_AND | BPF_K); f[k].jt = 0; f[k].jf = 0; f[k++].k = ~(uint32_t)SCHED_RESET_ON_FORK;
+    f[k].code = (uint16_t)(BPF_JMP | BPF_JEQ | BPF_K); f[k].jt = 2; f[k].jf = 0; f[k++].k = (uint32_t)SCHED_FIFO;
+    f[k].code = (uint16_t)(BPF_JMP | BPF_JEQ | BPF_K); f[k].jt = 1; f[k].jf = 0; f[k++].k = (uint32_t)SCHED_RR;
+    f[k].code = (uint16_t)(BPF_RET | BPF_K); f[k].jt = 0; f[k].jf = 0; f[k++].k = (uint32_t)SECCOMP_RET_ALLOW;
+    f[k].code = (uint16_t)(BPF_RET | BPF_K); f[k].jt = 0; f[k].jf = 0;
+    f[k++].k = (uint32_t)(SECCOMP_RET_ERRNO | ((uint32_t)EPERM & SECCOMP_RET_DATA));
+    prog.len = (unsigned short)k;
+    prog.filter = f;
+    /* no_new_privs: what an unprivileged filter needs; it is this thread's,
+     * and only touches an execve() */
+    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) return 0;
+    return prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog) == 0;
+}
+#else
+static int yeye__no_rt_filter(void) { return 0; }
+#endif
+
+/* The process's thread ids, at most cap, read with getdents64 so nothing
+ * allocates (opendir() would); -1 when /proc cannot be read. */
+static int yeye__tids(int32_t* out, int cap) {
+    union { char c[4096]; uint64_t al; } buf;
+    int n = 0;
+    int fd = open("/proc/self/task", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0) return -1;
+    for (;;) {
+        long k = syscall(SYS_getdents64, fd, buf.c, sizeof buf.c), i;
+        if (k <= 0) break;
+        /* struct linux_dirent64: d_ino 8, d_off 8, d_reclen 2, d_type 1, d_name */
+        for (i = 0; i + 19 < k;) {
+            unsigned short reclen;
+            const char* name = buf.c + i + 19;
+            int32_t id = 0;
+            memcpy(&reclen, buf.c + i + 16, sizeof reclen);
+            if (reclen == 0) break;
+            if (*name >= '0' && *name <= '9') {
+                while (*name >= '0' && *name <= '9') id = id * 10 + (*name++ - '0');
+                if (n < cap) out[n++] = id;
+            }
+            i += reclen;
+        }
+    }
+    (void)close(fd);
+    return n;
+}
+
+/* Threads not in before that run SCHED_RR or SCHED_FIFO go to SCHED_OTHER:
+ * what a connect started real-time. The count. */
+static int yeye__demote_new(const int32_t* before, int nb) {
+    int32_t now[YEYE__TIDS];
+    int n = yeye__tids(now, YEYE__TIDS), i, j, k = 0;
+    if (nb < 0 || n < 0) return 0;
+    for (i = 0; i < n; i++) {
+        int pol;
+        for (j = 0; j < nb && before[j] != now[i]; j++) {}
+        if (j < nb) continue;
+        pol = sched_getscheduler((pid_t)now[i]);
+        if (pol < 0) continue;
+        pol &= ~SCHED_RESET_ON_FORK;
+        if (pol == SCHED_FIFO || pol == SCHED_RR) {
+            struct sched_param sp;
+            memset(&sp, 0, sizeof sp);
+            if (sched_setscheduler((pid_t)now[i], SCHED_OTHER, &sp) == 0) k++;
+        }
+    }
+    return k;
+}
+#endif
+
+static void yeye__conn_body(yeye_tracker* e) {
+#if defined(__linux__)
+    int32_t before[YEYE__TIDS];
+    int nb;
+    /* the library's SCHED_RR 99 request on this thread fails, so the thread
+     * it starts inherits SCHED_OTHER */
+    e->conn_filtered = yeye__no_rt_filter();
+    nb = yeye__tids(before, YEYE__TIDS);
+    e->conn_rc = yeye__be(e)->connect(e, &e->conn_info);
+    /* without the filter (a kernel without seccomp) an rtprio 99 grant or
+     * root lets the request through and the library's thread inherits
+     * SCHED_RR 99: set back as soon as the open returns */
+    e->conn_demoted = yeye__demote_new(before, nb);
+#elif defined(_WIN32)
+    HANDLE p = GetCurrentProcess();
+    DWORD cls = GetPriorityClass(p);
+    e->conn_rc = yeye__be(e)->connect(e, &e->conn_info);
+    e->conn_demoted = 0;
+    /* the library's realtime mode is a priority class, the whole process's:
+     * one the connect changed goes back (docs/eye.md, "The library's
+     * behavior"; unmeasured on Windows) */
+    if (cls != 0 && GetPriorityClass(p) != cls && SetPriorityClass(p, cls)) e->conn_demoted = 1;
+#else
+    e->conn_rc = yeye__be(e)->connect(e, &e->conn_info);
+    e->conn_demoted = 0;
+#endif
+    yeye__st(&e->conn_done, 1u);
+}
+
+#if defined(_WIN32)
+static DWORD WINAPI yeye__conn_thread(LPVOID arg) { yeye__conn_body((yeye_tracker*)arg); return 0; }
+#else
+static void* yeye__conn_thread(void* arg) { yeye__conn_body((yeye_tracker*)arg); return NULL; }
+#endif
+
+/* 1 when the helper runs. */
+static int yeye__conn_start(yeye_tracker* e) {
+#if defined(_WIN32)
+    /* a new Windows thread starts at THREAD_PRIORITY_NORMAL, whatever its
+     * creator's */
+    HANDLE h = CreateThread(NULL, 0, yeye__conn_thread, e, 0, NULL);
+    if (!h) return 0;
+    memcpy(e->conn_mem.b, &h, sizeof h);
+    return 1;
+#else
+    pthread_t th;
+    pthread_attr_t a;
     struct sched_param sp;
+    int made = 0;
+    typedef char yeye__conn_fits[sizeof(pthread_t) <= sizeof e->conn_mem ? 1 : -1];
+    (void)sizeof(yeye__conn_fits);
     memset(&sp, 0, sizeof sp);
-    (void)pthread_setschedparam(pthread_self(), SCHED_OTHER, &sp);
+    if (pthread_attr_init(&a) != 0) return 0;
+    /* never the creator's policy: an elevated reader would hand the library
+     * SCHED_FIFO (no fallback to an inheriting thread) */
+    if (pthread_attr_setinheritsched(&a, PTHREAD_EXPLICIT_SCHED) == 0 &&
+        pthread_attr_setschedpolicy(&a, SCHED_OTHER) == 0 && pthread_attr_setschedparam(&a, &sp) == 0)
+        made = pthread_create(&th, &a, yeye__conn_thread, e) == 0;
+    pthread_attr_destroy(&a);
+    if (made) memcpy(e->conn_mem.b, &th, sizeof th);
+    return made;
+#endif
+}
+
+static void yeye__conn_join(yeye_tracker* e) {
+#if defined(_WIN32)
+    HANDLE h;
+    memcpy(&h, e->conn_mem.b, sizeof h);
+    WaitForSingleObject(h, INFINITE);
+    CloseHandle(h);
+#else
+    pthread_t th;
+    memcpy(&th, e->conn_mem.b, sizeof th);
+    pthread_join(th, NULL);
 #endif
 }
 
@@ -5752,12 +6088,14 @@ static void yeye__cal_end_rec(yeye_tracker* e) {
     u.i32[1] = e->cal.result;
     u.f32[2] = e->cal.err_mean;
     u.f32[3] = e->cal.err_max;
+    u.i32[4] = e->cal.state;
     yeye__rec(e, (uint16_t)YEYE_REC_CAL, t, &u);
     if (e->cal.message[0]) yeye__text(e, t, "cal", e->cal.message);
 }
 
 static int yeye__cal_active(const yeye_tracker* e) {
-    return e->cal.state == YEYE_CAL_STARTING || e->cal.state == YEYE_CAL_SETUP || e->cal.state == YEYE_CAL_TARGET;
+    return e->cal.state == YEYE_CAL_STARTING || e->cal.state == YEYE_CAL_SETUP || e->cal.state == YEYE_CAL_TARGET ||
+           e->cal.state == YEYE_CAL_RESULT;
 }
 
 static void yeye__lose(yeye_tracker* e, uint32_t why) {
@@ -5774,15 +6112,31 @@ static void yeye__lose(yeye_tracker* e, uint32_t why) {
     yeye__set_state(e, YEYE_LOST, why);
 }
 
-static void yeye__try_connect(yeye_tracker* e) {
+/* The next try after a failed one: retry_ns from the try's end, not its
+ * start (an open without a tracker outlasts retry_ns), doubled at each
+ * failure up to 8 x retry_ns. */
+static int64_t yeye__retry_at(yeye_tracker* e) {
+    int sh = e->conn_fails < 1 ? 0 : e->conn_fails > 4 ? 3 : e->conn_fails - 1;
+    int64_t d = e->d.retry_ns;
+    d = d > (INT64_MAX >> sh) ? INT64_MAX : d << sh;
+    return yeye__after(yeye__now(e), d);
+}
+
+static void yeye__connected(yeye_tracker* e) {
     const yeye__backend* be = yeye__be(e);
-    yeye_info info = e->info;
+    yeye_info info = e->conn_info;
     yrt_payload u;
     int64_t t;
-    int rc;
-    e->next_try = yeye__after(yeye__now(e), e->d.retry_ns);
-    if (e->have_thread) yeye__thread_normal();
-    rc = be->connect(e, &info);
+    int rc = e->conn_rc;
+    e->st.rt_filter = e->conn_filtered != 0;
+    if (e->conn_demoted > 0) {
+        e->st.demoted += (uint32_t)e->conn_demoted;
+#if defined(_WIN32)
+        yeye__text(e, yeye__now(e), "sched", "the connect changed the process's priority class: put back");
+#else
+        yeye__text(e, yeye__now(e), "sched", "a real-time thread the connect started: set to SCHED_OTHER");
+#endif
+    }
     if (rc == YEYE__FATAL) {
         yeye__lock(yeye__mx(e));
         if (!e->err[0]) snprintf(e->err, sizeof e->err, "ysp_eye: the tracker was refused");
@@ -5791,8 +6145,13 @@ static void yeye__try_connect(yeye_tracker* e) {
         yeye__set_state(e, YEYE_FAILED, YEYE_WHY_WRONG_DEVICE);
         return;
     }
-    if (rc < 0) return;
-    if (e->have_thread && !e->d.no_elevate) (void)yrt_thread_elevate(NULL);
+    if (rc < 0) {
+        e->conn_fails++;
+        e->st.open_fails++;
+        e->next_try = yeye__retry_at(e);
+        return;
+    }
+    e->conn_fails = 0;
     e->info = info;
     e->st.opens++;
     /* a new connection: the tracker's clock may have restarted */
@@ -5825,6 +6184,30 @@ static void yeye__try_connect(yeye_tracker* e) {
     if (be->record_poll && be->record_poll(e) == 1) yeye__set_record(e, YEYE_RECORD_ON, YEYE_WHY_TRACKER);
 }
 
+/* OPENING and LOST: start a try when it is due, take its answer when the
+ * helper has one. Never waits. */
+static void yeye__try_connect(yeye_tracker* e) {
+    if (e->conn_busy) {
+        if (!yeye__ld(&e->conn_done)) return;
+        yeye__conn_join(e);
+        e->conn_busy = 0;
+        yeye__connected(e);
+        return;
+    }
+    if (yeye__now(e) < e->next_try) return;
+    e->conn_info = e->info;
+    e->conn_rc = YEYE_ERR_TRACKER;
+    e->conn_demoted = 0;
+    yeye__st(&e->conn_done, 0u);
+    if (yeye__conn_start(e)) { e->conn_busy = 1; return; }
+    yeye__lock(yeye__mx(e));
+    snprintf(e->err, sizeof e->err, "ysp_eye: the connect thread did not start");
+    yeye__unlock(yeye__mx(e));
+    e->conn_fails++;
+    e->st.open_fails++;
+    e->next_try = yeye__retry_at(e);
+}
+
 /* --- marks ----------------------------------------------------------------------------- */
 
 #define YEYE__Q_MARK   1u
@@ -5855,7 +6238,7 @@ YEYE_API int yeye_mark(yeye_tracker* e, const char* text, int64_t t_ns) {
     if (!text || t_ns < 0) return YEYE_ERR_ARG;
     if (!yeye__be(e)->message) return YEYE_ERR_NA;
     n = strlen(text);
-    if (n >= YEYE_TEXT_MAX) return YEYE_ERR_ARG;
+    if (n >= YEYE_TEXT_MAX || (e->d.backend == YEYE_BACKEND_EYELINK && n > YEYE__EL_MARK_MAX)) return YEYE_ERR_ARG;
     return yeye__enqueue(e, YEYE__Q_MARK, text, n, t_ns > 0 ? t_ns : yeye__now(e), 0u);
 }
 
@@ -5902,7 +6285,13 @@ static void yeye__drain_queue(yeye_tracker* e) {
         yeye__unlock(yeye__qmx(e));
         if (m.kind == YEYE__Q_MARK) yeye__send_mark(e, &m);
         else if (yeye__be(e)->cal) {
-            (void)yeye__be(e)->cal(e, m.kind == YEYE__Q_KEY ? YEYE__CAL_KEY : YEYE__CAL_ACCEPT, (int)m.n, 0.0f, 0.0f);
+            int result = m.kind == YEYE__Q_ACCEPT && e->cal.state == YEYE_CAL_RESULT;
+            int rc = yeye__be(e)->cal(e, m.kind == YEYE__Q_KEY ? YEYE__CAL_KEY : YEYE__CAL_ACCEPT, (int)m.n, 0.0f, 0.0f);
+            if (result) {
+                /* the caller kept the result */
+                e->cal.state = rc == YEYE_OK ? YEYE_CAL_DONE : YEYE_CAL_FAILED;
+                yeye__cal_end_rec(e);
+            }
         }
     }
 }
@@ -6001,9 +6390,10 @@ static void yeye__step_request(yeye_tracker* e) {
         case YEYE__OP_CAL_STOP:
             rc = be->cal(e, YEYE__CAL_STOP, 0, 0.0f, 0.0f);
             if (yeye__cal_active(e)) {
+                /* a result discarded keeps its code and errors */
+                if (e->cal.state != YEYE_CAL_RESULT) e->cal.result = YEYE__EL_ABORT_RESULT;
                 e->cal.state = YEYE_CAL_ABORTED;
                 e->cal.visible = false;
-                e->cal.result = YEYE__EL_ABORT_RESULT;
                 yeye__cal_end_rec(e);
             }
             yeye__finish(e, rc);
@@ -6065,6 +6455,15 @@ static int yeye__request(yeye_tracker* e, int op, const char* a, const char* b, 
     e->req.timeout_ns = timeout_ns;
     e->req.waiter = timeout_ns > 0;
     e->req.state = YEYE__REQ_QUEUED;
+    if (op == YEYE__OP_CAL_START) {
+        /* the snapshot shows STARTING at once, in the same lock as the
+         * request: a publish between two lock sections would put the last
+         * procedure's result back over it */
+        memset(&e->cal_snap, 0, sizeof e->cal_snap);
+        e->cal_snap.state = YEYE_CAL_STARTING;
+        e->cal_snap.what = what;
+        e->cal_snap.err_mean = e->cal_snap.err_max = NAN;
+    }
     yeye__unlock(yeye__mx(e));
     if (timeout_ns <= 0) return YEYE_OK;
     end = yeye__after(yeye__now(e), timeout_ns);
@@ -6123,7 +6522,7 @@ static void yeye__running(yeye_tracker* e) {
         int was = e->cal.state;
         (void)be->cal_poll(e, &e->cal);
         if (e->cal.state != was && (e->cal.state == YEYE_CAL_DONE || e->cal.state == YEYE_CAL_FAILED ||
-                                    e->cal.state == YEYE_CAL_ABORTED))
+                                    e->cal.state == YEYE_CAL_ABORTED || e->cal.state == YEYE_CAL_RESULT))
             yeye__cal_end_rec(e);
     }
     if (t >= e->next_clock_rec) {
@@ -6140,7 +6539,7 @@ static void yeye__running(yeye_tracker* e) {
 static void yeye__step(yeye_tracker* e) {
     int64_t t0 = yeye__now(e);
     if (e->state == YEYE_OPENING || e->state == YEYE_LOST) {
-        if (t0 >= e->next_try) yeye__try_connect(e);
+        yeye__try_connect(e);
     } else if (e->state == YEYE_RUNNING) {
         yeye__running(e);
     }
@@ -6165,10 +6564,14 @@ static void* yeye__thread(void* arg)
 #endif
 {
     yeye_tracker* e = (yeye_tracker*)arg;
+    /* the library never runs on this thread (the connect helper), so it may
+     * elevate before the first connect */
+    if (!e->d.no_elevate) (void)yrt_thread_elevate(NULL);
     while (!yeye__stopping(e)) {
         yeye__step(e);
         if (e->state == YEYE_OPENING || e->state == YEYE_LOST) {
-            int64_t w = e->next_try - yeye__now(e);
+            /* a try in progress: look for its answer every ms */
+            int64_t w = e->conn_busy ? YRT_MS(1) : e->next_try - yeye__now(e);
             if (w > YRT_MS(20)) w = YRT_MS(20);   /* close stays prompt */
             if (w > 0) yeye__nap(w);
         } else {
@@ -6326,6 +6729,13 @@ YEYE_API void yeye_close(yeye_tracker* e) {
         pthread_join(th, NULL);
 #endif
         e->have_thread = 0;
+    }
+    if (e->conn_busy) {
+        /* a try in progress ends first: the library's time-out without a
+         * tracker; a link it made closes again */
+        yeye__conn_join(e);
+        e->conn_busy = 0;
+        if (e->conn_rc == YEYE_OK) be->disconnect(e, 0);
     }
     if (e->state == YEYE_RUNNING) {
         /* the marks already queued go out before the link closes */
@@ -6501,17 +6911,6 @@ YEYE_API int yeye_cal_start(yeye_tracker* e, int what, float x, float y) {
         return YEYE_ERR_ARG;
     }
     if (yeye__be(e) && !yeye__be(e)->cal) return YEYE_ERR_NA;
-    if (e->started) {
-        /* the snapshot shows STARTING at once, before the reader takes it */
-        yeye__lock(yeye__mx(e));
-        if (e->req.state == YEYE__REQ_FREE) {
-            memset(&e->cal_snap, 0, sizeof e->cal_snap);
-            e->cal_snap.state = YEYE_CAL_STARTING;
-            e->cal_snap.what = what;
-            e->cal_snap.err_mean = e->cal_snap.err_max = NAN;
-        }
-        yeye__unlock(yeye__mx(e));
-    }
     return yeye__request(e, YEYE__OP_CAL_START, NULL, NULL, what, x, y, 0, NULL, 0, NULL);
 }
 

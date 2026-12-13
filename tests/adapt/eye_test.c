@@ -80,11 +80,14 @@ static void reset_all(void) {
 #define SINK_MAX 65536
 static yin_event g_ev[SINK_MAX];
 static volatile int g_nev = 0;
+/* the reader thread's: the entry, then the count, which the test reads first */
 static void sink(void* ctx, const yin_event* ev) {
+    int n = g_nev;
     (void)ctx;
-    if (g_nev < SINK_MAX) g_ev[g_nev] = *ev;
-    g_nev++;
+    if (n < SINK_MAX) g_ev[n] = *ev;
+    FAKE_ST(&g_nev, n + 1);
 }
+static int nev(void) { return FAKE_LD(&g_nev); }
 
 /* --- ring records -------------------------------------------------------------- */
 
@@ -157,7 +160,7 @@ static void* newest_thread(void* arg)
 {
     newest_reader* r = (newest_reader*)arg;
     uint32_t last = 0;
-    while (!r->stop) {
+    while (!FAKE_LD(&r->stop)) {
         yeye_sample s;
         memset(&s, 0, sizeof s);
         r->reads++;
@@ -242,6 +245,9 @@ static fake_el* fake_attach(void) {
 static void fake_el_reset_ext(void) {
     int64_t (*now)(void) = host_now;
     int64_t keep_overlap = F->overlap;
+    /* every close closed the library: its thread is gone */
+    CHECKF(!FAKE_LD(&F->lib_alive), "the fake's library thread runs after a close (%d opens, %d closes)",
+           F->open_calls, F->closes);
     memset(F, 0, sizeof *F);
     F->now = now;
     F->rate_hz = 1000;
@@ -278,6 +284,10 @@ static int msg_is(const char* got, const char* want, int* late_ms) {
     return strcmp(got, want) == 0;
 }
 
+/* The fake's message count, read before its entries (the fake writes an
+ * entry, then the count). */
+static int nmsgs(void) { return FAKE_LD(&F->n_msgs); }
+
 static int cmp_i64(const void* a, const void* b) {
     int64_t x = *(const int64_t*)a, y = *(const int64_t*)b;
     return x < y ? -1 : x > y;
@@ -289,7 +299,7 @@ static void test_basics(void) {
     yeye_desc d;
     yeye_tracker* e = &g_e;
     CHECK(strcmp(yeye_version(), YEYE_VERSION_STRING) == 0);
-    CHECK(strcmp(yeye_strerror(YEYE_ERR_NOT_BUILT), "backend not built") == 0);
+    CHECK(strcmp(yeye_strerror(-8), "?") == 0);   /* unused */
     CHECK(strcmp(yeye_state_name(YEYE_LOST), "lost") == 0);
     CHECK(strcmp(yeye_backend_name(YEYE_BACKEND_PUPIL_CORE), "pupil_core") == 0);
     CHECK(sizeof(yeye_sample) == 64);
@@ -447,7 +457,7 @@ static void test_run(int rate, double ppm, int seconds, int newest_readers) {
     CHECK(info.pupil_unit == YEYE_PUPIL_ARBITRARY);
     CHECK(info.calibration);
     CHECK(strcmp(F->cmd_last, "screen_pixel_coords = 0 0 1919 1079") == 0);
-    CHECK(F->n_msgs >= 1 && strcmp(F->msgs[0].text, "DISPLAY_COORDS 0 0 1919 1079") == 0);
+    CHECK(nmsgs() >= 1 && strcmp(F->msgs[0].text, "DISPLAY_COORDS 0 0 1919 1079") == 0);
     {
         yin_source src = yeye_source(e);
         CHECK(src.tier == YIN_TIER_UNKNOWN && src.kind == YIN_KIND_EYE && src.device == 3);
@@ -465,7 +475,7 @@ static void test_run(int rate, double ppm, int seconds, int newest_readers) {
     }
 
     /* marks: now, 10 ms ago, 300 ms ahead */
-    n = F->n_msgs;
+    n = nmsgs();
     mark_id = yeye_mark(e, "now mark", 0);
     CHECK(mark_id > 0);
     CHECK(yeye_mark(e, "past mark", yrt_now_ns() - YRT_MS(10)) > mark_id);
@@ -480,7 +490,7 @@ static void test_run(int rate, double ppm, int seconds, int newest_readers) {
         CHECK(yeye_mark(e, NULL, 0) == YEYE_ERR_ARG);
     }
     sleep_ms(50);
-    CHECK(F->n_msgs >= n + 2);
+    CHECK(nmsgs() >= n + 2);
     {
         int late = -1;
         /* the reader's poll: 0.5 ms here, coarser where the OS's timer is */
@@ -514,7 +524,7 @@ static void test_run(int rate, double ppm, int seconds, int newest_readers) {
         }
     }
     for (i = 0; i < newest_readers; i++) {
-        rd[i].stop = 1;
+        FAKE_ST(&rd[i].stop, 1);
         thr_join(&th[i]);
     }
     n += yeye_stream_read(&g_stream, out + n, 20000 - n);
@@ -522,7 +532,7 @@ static void test_run(int rate, double ppm, int seconds, int newest_readers) {
     /* the future mark went out at its time, not before */
     {
         int k, found = 0;
-        for (k = 0; k < F->n_msgs; k++)
+        for (k = 0; k < nmsgs(); k++)
             if (msg_is(F->msgs[k].text, "future mark", NULL)) {
                 found = 1;
                 CHECKF(F->msgs[k].host_ns >= t_mark_future, "sent %lld ns early",
@@ -611,7 +621,7 @@ static void test_run(int rate, double ppm, int seconds, int newest_readers) {
     }
 
     /* events: fixations and saccades, mapped, on the sink */
-    for (i = 0; i < g_nev && i < SINK_MAX; i++) {
+    for (i = 0; i < nev() && i < SINK_MAX; i++) {
         const yin_event* v = &g_ev[i];
         if (v->kind != YIN_KIND_EYE || v->device != 3 || !(v->flags & YIN_DEVTICKS)) bad_ev++;
         if (v->control == YIN_EYE_FIXATION && v->type == YIN_PRESS) {
@@ -737,7 +747,7 @@ static void test_variants(void) {
     CHECK(odd == 0);
     CHECKF(half > n / 3, "%d of %d", half, n);
     CHECK(map_ok);
-    for (i = 0; i < g_nev && i < SINK_MAX; i++) {
+    for (i = 0; i < nev() && i < SINK_MAX; i++) {
         const yin_event* v = &g_ev[i];
         if (v->type == YIN_PROXIMITY) {
             CHECK(v->code == YIN_EYE_RIGHT);
@@ -746,7 +756,7 @@ static void test_variants(void) {
         }
         if (v->type == YIN_SAMPLE) {
             gaze++;
-            if (v->control != YIN_EYE_GAZE) map_ok = 0;
+            if (v->control != YIN_EYE_GAZE || v->aux != 0.0f) map_ok = 0;
         }
     }
     CHECK(map_ok);
@@ -793,6 +803,37 @@ static void test_variants(void) {
     {
         yin_source src = yeye_source(e);
         CHECK(strstr(src.note, "SDK") != NULL);
+    }
+    yeye_close(e);
+
+    /* an SDK estimate that lags the tracker by 0 to 1 ms and never
+     * decreases (eyelink.h): the LATE fit takes its least late pairs, so the
+     * map stays near the truth, not 0.5 ms late (the mean lag) */
+    reset_all();
+    F->rate_hz = 500;
+    F->sdk_jit_us = 1000.0;
+    CHECK(yeye_stream_init(&g_stream, g_stream_mem, sizeof g_stream_mem) == 0);
+    base_desc(&d);
+    d.stream = &g_stream;
+    d.clock = YEYE_CLOCK_SDK;
+    CHECK(yeye_open(e, &d));
+    CHECK(yeye_wait_running(e, YRT_S(2)) == YEYE_RUNNING);
+    CHECK(yeye_record_start(e, YRT_S(1)) == YEYE_OK);
+    sleep_ms(2000);
+    n = yeye_stream_read(&g_stream, out, 8192);
+    {
+        double mean = 0.0;
+        int m = 0;
+        for (i = 0; i < n; i++) {
+            if (!(out[i].flags & YEYE_SDK_TIME) || out[i].t < yrt_now_ns() - YRT_S(1)) continue;
+            mean += (double)(out[i].t - truth_of(out[i].dev_ns));
+            m++;
+        }
+        mean = m ? mean / m : 1e9;
+        printf("  SDK estimate 0 to 1 ms behind: the SDK map %+.1f us from the truth on average (%d samples)\n",
+               mean / 1000.0, m);
+        CHECK(m > 300);
+        CHECKF(fabs(mean) < 200000.0, "%.0f ns", mean);
     }
     yeye_close(e);
     CHECK(F->overlap == 0);
@@ -871,7 +912,7 @@ static void test_lifecycle(void) {
     CHECK(yeye_wait_running(e, YRT_S(2)) == YEYE_RUNNING);
     CHECK(yeye_record_start(e, YRT_S(1)) == YEYE_OK);
     sleep_ms(300);
-    F->link_down = 1;
+    FAKE_ST(&F->link_down, 1);
     CHECK(wait_state(e, YEYE_LOST, 500));
     CHECK(yeye_record_state(e) == YEYE_RECORD_OFF);
     CHECK(yeye_record_start(e, YRT_MS(200)) == YEYE_ERR_STATE);
@@ -880,7 +921,7 @@ static void test_lifecycle(void) {
     sleep_ms(300);
     CHECK(yeye_state(e) == YEYE_LOST);   /* retries fail while down */
     while (yeye_stream_read(&g_stream, out, 4096) > 0) {}
-    F->link_down = 0;
+    FAKE_ST(&F->link_down, 0);
     CHECK(wait_state(e, YEYE_RUNNING, 1000));
     yeye_stats_get(e, &st);
     CHECK(st.opens == 2);
@@ -897,9 +938,9 @@ static void test_lifecycle(void) {
     }
     CHECKF(bad == 0, "%d of %d samples off the new clock", bad, n);
     /* recording, no samples: SILENT */
-    F->quiet = 1;
+    FAKE_ST(&F->quiet, 1);
     CHECK(wait_state(e, YEYE_LOST, 1000));
-    F->quiet = 0;
+    FAKE_ST(&F->quiet, 0);
     CHECK(wait_state(e, YEYE_RUNNING, 1000));
     yeye_close(e);
     ring_drain();
@@ -939,12 +980,12 @@ static void test_lifecycle(void) {
 
     /* an open that times out: OPENING, retried */
     reset_all();
-    F->link_down = 1;
+    FAKE_ST(&F->link_down, 1);
     base_desc(&d);
     CHECK(yeye_open(e, &d));
     CHECK(yeye_wait_running(e, YRT_MS(250)) == YEYE_ERR_TIMEOUT);
     CHECK(yeye_state(e) == YEYE_OPENING);
-    F->link_down = 0;
+    FAKE_ST(&F->link_down, 0);
     CHECK(yeye_wait_running(e, YRT_S(1)) == YEYE_RUNNING);
     yeye_close(e);
 
@@ -1029,7 +1070,7 @@ static void test_close_and_files(void) {
     CHECK(F->file_closes == 1);
     CHECK(F->closes == 1);
     CHECK(!F->connected);
-    CHECK(F->n_msgs >= 2 && msg_is(F->msgs[F->n_msgs - 1].text, "last words", NULL));
+    CHECK(nmsgs() >= 2 && msg_is(F->msgs[nmsgs() - 1].text, "last words", NULL));
 
     /* manual mode: close sends what the queue holds and is due */
     reset_all();
@@ -1038,10 +1079,10 @@ static void test_close_and_files(void) {
     CHECK(yeye_open(e, &d));
     CHECK(yeye_wait_running(e, YRT_S(2)) == YEYE_RUNNING);
     {
-        int before = F->n_msgs;
+        int before = nmsgs();
         CHECK(yeye_mark(e, "closing words", 0) > 0);
         yeye_close(e);
-        CHECK(F->n_msgs == before + 1 && msg_is(F->msgs[before].text, "closing words", NULL));
+        CHECK(nmsgs() == before + 1 && msg_is(F->msgs[before].text, "closing words", NULL));
     }
 
     /* a ring of 64 the consumer does not read: the oldest 64 kept, the rest
@@ -1101,7 +1142,12 @@ static void test_close_and_files(void) {
 }
 
 /* Calibration, validation and a drift check, the caller drawing and
- * accepting; a stop; a busy request in manual mode. */
+ * accepting; the result kept or discarded; a stop; a busy request in manual
+ * mode. */
+static int cal_ended(int st) {
+    return st == YEYE_CAL_RESULT || st == YEYE_CAL_DONE || st == YEYE_CAL_FAILED || st == YEYE_CAL_ABORTED;
+}
+
 static void run_cal(yeye_tracker* e, int what, float x, float y, int accept_all, yeye_cal* res, int* targets) {
     int64_t end = yrt_now_ns() + YRT_S(3);
     uint32_t seen = 0;
@@ -1110,7 +1156,7 @@ static void run_cal(yeye_tracker* e, int what, float x, float y, int accept_all,
     for (;;) {
         yeye_cal c;
         CHECK(yeye_cal_poll(e, &c) == YEYE_OK);
-        if (c.state == YEYE_CAL_DONE || c.state == YEYE_CAL_FAILED || c.state == YEYE_CAL_ABORTED) {
+        if (cal_ended(c.state)) {
             *res = c;
             return;
         }
@@ -1133,10 +1179,29 @@ static void run_cal(yeye_tracker* e, int what, float x, float y, int accept_all,
     }
 }
 
+/* The calibration's state once it is no longer `from`, within 1 s. */
+static int cal_next(yeye_tracker* e, int from, yeye_cal* c) {
+    int64_t end = yrt_now_ns() + YRT_S(1);
+    for (;;) {
+        CHECK(yeye_cal_poll(e, c) == YEYE_OK);
+        if (c->state != from || yrt_now_ns() > end) return c->state;
+        sleep_ms(1);
+    }
+}
+
+static const yrt_event* find_cal(int what, int state) {
+    int i;
+    for (i = 0; i < g_nrec; i++) {
+        const yrt_event* r = &g_rec[i];
+        if (r->source == YRT_SRC_EYE && r->kind == YEYE_REC_CAL && r->u.i32[0] == what && r->u.i32[4] == state) return r;
+    }
+    return NULL;
+}
+
 static void test_cal(void) {
     yeye_desc d;
     yeye_tracker* e = &g_e;
-    yeye_cal r;
+    yeye_cal r, c;
     int targets = 0;
     reset_all();
     ring_open();
@@ -1146,32 +1211,47 @@ static void test_cal(void) {
     CHECK(yeye_wait_running(e, YRT_S(2)) == YEYE_RUNNING);
     CHECK(yeye_cal_start(e, 9, 0, 0) == YEYE_ERR_ARG);
     memset(&r, 0, sizeof r);
+    /* the procedure's end is a RESULT, not yet in use: the caller keeps it */
     run_cal(e, YEYE_CAL_CALIBRATE, 0, 0, 1, &r, &targets);
-    CHECKF(r.state == YEYE_CAL_DONE, "%d", r.state);
+    CHECKF(r.state == YEYE_CAL_RESULT, "%d", r.state);
     CHECK(r.result == 0);
     CHECK(targets == 5);
     CHECK(F->accepts == 5);
+    CHECK(F->cal_applied == 0 && F->cal_discards == 0);
+    CHECK(yeye_cal_accept(e) == YEYE_OK);
+    CHECKF(cal_next(e, YEYE_CAL_RESULT, &c) == YEYE_CAL_DONE, "%d", c.state);
+    CHECK(c.result == 0);
+    CHECK(F->cal_applied == 1 && F->cal_discards == 0);
+    /* a validation discarded: its numbers stay, the tracker got Escape */
     run_cal(e, YEYE_CAL_VALIDATE, 0, 0, 1, &r, &targets);
-    CHECK(r.state == YEYE_CAL_DONE);
+    CHECKF(r.state == YEYE_CAL_RESULT, "%d", r.state);
     CHECK(targets == 5);
     CHECKF(fabsf(r.err_mean - 0.35f) < 1e-6f && fabsf(r.err_max - 0.81f) < 1e-6f, "%f %f", r.err_mean, r.err_max);
+    CHECK(yeye_cal_stop(e) == YEYE_OK);
+    CHECKF(cal_next(e, YEYE_CAL_RESULT, &c) == YEYE_CAL_ABORTED, "%d", c.state);
+    CHECK(c.result == 0 && fabsf(c.err_mean - 0.35f) < 1e-6f);
+    CHECK(F->cal_applied == 1 && F->cal_discards == 1 && F->cal_left == 0);
     g_scale = 0.5f;
     yeye_close(e);
-    /* the drift check, through a map */
+    /* the drift check, through a map: applied only when kept */
     base_desc(&d);
     d.ring = &g_ring;
     d.map = map2;
     CHECK(yeye_open(e, &d));
     CHECK(yeye_wait_running(e, YRT_S(2)) == YEYE_RUNNING);
     run_cal(e, YEYE_CAL_DRIFT, 960, 540, 1, &r, &targets);
-    CHECK(r.state == YEYE_CAL_DONE);
+    CHECKF(r.state == YEYE_CAL_RESULT, "%d", r.state);
     CHECK(targets == 1);
     CHECK(r.x == 481.0f && r.y == 271.0f);
     CHECK(fabsf(r.err_mean - 0.11f) < 1e-6f);
+    CHECK(F->applies == 0);
+    CHECK(yeye_cal_accept(e) == YEYE_OK);
+    CHECKF(cal_next(e, YEYE_CAL_RESULT, &c) == YEYE_CAL_DONE, "%d", c.state);
     CHECK(F->applies == 1);
     /* stopped at the second target */
     run_cal(e, YEYE_CAL_CALIBRATE, 0, 0, 0, &r, &targets);
     CHECK(r.state == YEYE_CAL_ABORTED);
+    CHECK(r.result == 27);
     CHECK(targets == 2);
     CHECK(F->aborts >= 1);
     CHECK(yeye_cal_key(e, 0) == YEYE_ERR_ARG);
@@ -1179,10 +1259,14 @@ static void test_cal(void) {
     yeye_close(e);
     g_scale = 2.0f;
     ring_drain();
-    CHECK(count_rec(YEYE_REC_CAL) == 4);
+    /* RESULT and DONE, RESULT and ABORTED, RESULT and DONE, ABORTED */
+    CHECKF(count_rec(YEYE_REC_CAL) == 7, "%d", count_rec(YEYE_REC_CAL));
     {
-        const yrt_event* c = find_rec(YEYE_REC_CAL, 1);
-        CHECK(c && c->u.i32[0] == YEYE_CAL_VALIDATE && c->u.i32[1] == 0 && fabsf(c->u.f32[2] - 0.35f) < 1e-6f);
+        const yrt_event* v = find_cal(YEYE_CAL_VALIDATE, YEYE_CAL_RESULT);
+        CHECK(v && v->u.i32[1] == 0 && fabsf(v->u.f32[2] - 0.35f) < 1e-6f);
+        CHECK(find_cal(YEYE_CAL_VALIDATE, YEYE_CAL_ABORTED) != NULL);
+        CHECK(find_cal(YEYE_CAL_CALIBRATE, YEYE_CAL_DONE) != NULL);
+        CHECK(find_cal(YEYE_CAL_DRIFT, YEYE_CAL_DONE) != NULL);
     }
     CHECK(find_text("cal LEFT GOOD ERROR"));
 
@@ -1212,16 +1296,242 @@ static void test_cal(void) {
     CHECK(F->overlap == 0);
 }
 
+/* yeye_cal_start() against the reader's publish: right after a start, a
+ * poll shows that start (STARTING or later, its `what`), never the last
+ * procedure's end. The reader's clock sleeps 200 us a read, so each of its
+ * steps has a window of that width between its look at the request slot
+ * and its publish; starts land in it at random. */
+static volatile int g_slow_reader = 0;
+#if defined(_WIN32)
+static DWORD g_main_tid;
+static int on_main(void) { return GetCurrentThreadId() == g_main_tid; }
+#else
+static pthread_t g_main_th;
+static int on_main(void) { return pthread_equal(pthread_self(), g_main_th); }
+#endif
+static int64_t slow_now(void* ctx) {
+    (void)ctx;
+    if (FAKE_LD(&g_slow_reader) && !on_main()) (void)yrt_sleep_ns(YRT_US(200));
+    return yrt_now_ns();
+}
+
+static void test_cal_race(void) {
+    yeye_desc d;
+    yeye_tracker* e = &g_e;
+    int it, stale = 0, runs = 150;
+    reset_all();
+    base_desc(&d);
+    d.now = slow_now;
+    CHECK(yeye_open(e, &d));
+    CHECK(yeye_wait_running(e, YRT_S(2)) == YEYE_RUNNING);
+    FAKE_ST(&g_slow_reader, 1);
+    for (it = 0; it < runs; it++) {
+        int what = (it & 1) ? YEYE_CAL_VALIDATE : YEYE_CAL_CALIBRATE;
+        int64_t end;
+        yeye_cal c;
+        /* a random 0 to 2 ms: the last poll saw the reader's publish, and a
+         * start right after it would fall in the reader's sleep each time */
+        end = yrt_now_ns() + (int64_t)((unsigned)(it * 2654435761u) % 2000000u);
+        while (yrt_now_ns() < end) {}
+        CHECK(yeye_cal_start(e, what, 0, 0) == YEYE_OK);
+        end = yrt_now_ns() + YRT_MS(6);
+        while (yrt_now_ns() < end) {
+            CHECK(yeye_cal_poll(e, &c) == YEYE_OK);
+            if (c.what != what || c.state == YEYE_CAL_ABORTED || c.state == YEYE_CAL_IDLE) {
+                stale++;
+                break;
+            }
+        }
+        end = yrt_now_ns() + YRT_MS(500);
+        while (yeye_cal_stop(e) == YEYE_ERR_BUSY && yrt_now_ns() < end) {}
+        while (yrt_now_ns() < end) {
+            CHECK(yeye_cal_poll(e, &c) == YEYE_OK);
+            if (c.state == YEYE_CAL_ABORTED && c.what == what) break;
+        }
+    }
+    FAKE_ST(&g_slow_reader, 0);
+    CHECKF(stale == 0, "%d of %d starts showed the last procedure's end", stale, runs);
+    yeye_close(e);
+    CHECK(F->overlap == 0);
+}
+
+/* Marks: a text that starts with a number gets a "0 " prefix (Data Viewer
+ * would read its number as the delay); EyeLink takes 232 characters (243
+ * less the longest prefix). The newest slot gives up on a write that never
+ * ends. */
+static void test_marks(void) {
+    yeye_desc d;
+    yeye_tracker* e = &g_e;
+    char big[300];
+    int n0, k;
+    reset_all();
+    base_desc(&d);
+    d.manual = true;
+    CHECK(yeye_open(e, &d));
+    CHECK(yeye_wait_running(e, YRT_S(2)) == YEYE_RUNNING);
+    n0 = nmsgs();
+    CHECK(yeye_mark(e, "12 apples", 0) > 0);
+    CHECK(yeye_mark(e, "-5 pears", 0) > 0);
+    CHECK(yeye_mark(e, "plain", 0) > 0);
+    memset(big, 'b', sizeof big);
+    big[YEYE__EL_MARK_MAX + 1] = '\0';
+    CHECK(yeye_mark(e, big, 0) == YEYE_ERR_ARG);
+    big[YEYE__EL_MARK_MAX] = '\0';
+    CHECK(yeye_mark(e, big, yrt_now_ns() - YRT_S(5)) > 0);   /* a 4-digit delay */
+    for (k = 0; k < 20 && nmsgs() < n0 + 4; k++) { (void)yeye_poll(e); sleep_ms(1); }
+    CHECK(nmsgs() == n0 + 4);
+    if (nmsgs() == n0 + 4) {
+        CHECKF(msg_is(F->msgs[n0].text, "12 apples", NULL), "%s", F->msgs[n0].text);
+        CHECKF(msg_is(F->msgs[n0 + 1].text, "-5 pears", NULL), "%s", F->msgs[n0 + 1].text);
+        CHECKF(strcmp(F->msgs[n0 + 2].text, "plain") == 0 || msg_is(F->msgs[n0 + 2].text, "plain", NULL), "%s",
+               F->msgs[n0 + 2].text);
+        CHECK(msg_is(F->msgs[n0 + 3].text, big, NULL));
+        CHECK(strlen(F->msgs[n0 + 3].text) <= YEYE__EL_TEXT_MAX);
+    }
+    {
+        /* a write that never ends: the reader stopped inside it */
+        yeye_sample s;
+        int64_t t0;
+        uint32_t keep = e->nseq;
+        e->nseq = keep | 1u;
+        t0 = yrt_now_ns();
+        CHECK(!yeye_newest(e, &s));
+        t0 = yrt_now_ns() - t0;
+        printf("  yeye_newest() on a write that never ends: false after %.2f us\n", (double)t0 / 1000.0);
+        CHECKF(t0 < YRT_MS(5), "%lld ns", (long long)t0);
+        e->nseq = keep;
+    }
+    yeye_close(e);
+}
+
+/* The connect: every failed open is closed (the library's thread ends), a
+ * refused one too; the next try waits retry_ns from the end of the last,
+ * doubling; yeye_poll() does not wait for an open; close waits for one in
+ * progress and closes what it opened. */
+static void test_connect(void) {
+    yeye_desc d;
+    yeye_tracker* e = &g_e;
+    yeye_stats st;
+    int k, n;
+    reset_all();
+    FAKE_ST(&F->link_down, 1);
+    F->open_block_ms = 150;
+    base_desc(&d);
+    d.retry_ns = YRT_MS(100);
+    CHECK(yeye_open(e, &d));
+    sleep_ms(1600);
+    yeye_stats_get(e, &st);
+    yeye_close(e);
+    n = F->open_calls < 32 ? F->open_calls : 32;
+    CHECKF(n >= 4 && n <= 6, "%d tries", n);
+    CHECKF(F->closes == F->open_calls, "%d opens, %d closes", F->open_calls, F->closes);
+    CHECK(!FAKE_LD(&F->lib_alive));
+    CHECK(st.open_fails >= 4 && st.opens == 0);
+    for (k = 0; k + 1 < n; k++) {
+        int64_t gap = F->open_t0[k + 1] - F->open_t1[k];
+        int64_t want = YRT_MS(100) << (k < 3 ? k : 3);
+        CHECKF(gap >= want - YRT_MS(1) && gap < want + YRT_MS(40), "try %d: %lld ms after the last ended, want %lld",
+               k + 1, (long long)(gap / 1000000), (long long)(want / 1000000));
+    }
+
+    /* the link version: refused, closed */
+    reset_all();
+    F->wrong_link = 1;
+    base_desc(&d);
+    CHECK(yeye_open(e, &d));
+    CHECK(yeye_wait_running(e, YRT_S(1)) == YEYE_ERR_STATE);
+    yeye_close(e);
+    CHECK(F->open_calls == 1 && F->closes == 1);
+
+    /* manual mode: an open of 300 ms, no poll waits for it */
+    reset_all();
+    F->open_block_ms = 300;
+    base_desc(&d);
+    d.manual = true;
+    CHECK(yeye_open(e, &d));
+    {
+        int64_t worst = 0, end = yrt_now_ns() + YRT_S(2);
+        int s = YEYE_OPENING;
+        while (s == YEYE_OPENING && yrt_now_ns() < end) {
+            int64_t t0 = yrt_now_ns();
+            s = yeye_poll(e);
+            if (yrt_now_ns() - t0 > worst) worst = yrt_now_ns() - t0;
+            sleep_ms(1);
+        }
+        printf("  manual mode, a 300 ms open: the longest yeye_poll() while OPENING %.3f ms\n", (double)worst / 1e6);
+        CHECK(s == YEYE_RUNNING);
+        CHECKF(worst < YRT_MS(10), "%lld ns", (long long)worst);
+    }
+    yeye_close(e);
+
+    /* close during an open: it waits for the open, then closes the link */
+    reset_all();
+    F->open_block_ms = 300;
+    base_desc(&d);
+    CHECK(yeye_open(e, &d));
+    sleep_ms(50);
+    {
+        int64_t t0 = yrt_now_ns();
+        yeye_close(e);
+        CHECK(yrt_now_ns() - t0 > YRT_MS(150));
+    }
+    CHECK(F->open_calls == 1 && F->closes == 1 && !F->connected);
+    CHECK(F->overlap == 0);
+}
+
 /* The in-process table, when the suite ran on the shared library. */
-/* The soft RLIMIT_RTPRIO is 0 during the SDK's open and back after it;
- * keep_rtprio leaves it alone. */
-static void test_rtprio(void) {
+/* The library's scheduling. Its open runs on a helper thread with
+ * reset-on-fork: a manual caller's policy stays as it was, the open's
+ * SCHED_RR request fails even under an rtprio grant, so its thread runs
+ * SCHED_OTHER, and the process's RLIMIT_RTPRIO is not touched; a real-time
+ * thread the open started anyway (root) is set back to SCHED_OTHER. */
+#ifndef SCHED_BATCH
+#define SCHED_BATCH 3
+#endif
+static int lib_policy0(void) {
+    int64_t end = yrt_now_ns() + YRT_MS(200);
+    int p;
+    while ((p = FAKE_LD(&F->lib_policy0)) == -2 && yrt_now_ns() < end) sleep_ms(1);
+    return p;
+}
+
+#if defined(__linux__)
+static volatile int g_rt_stop = 0, g_rt_up = 0;
+static void* rt_thread(void* arg) {
+    struct sched_param sp;
+    (void)arg;
+    memset(&sp, 0, sizeof sp);
+    sp.sched_priority = 1;
+    FAKE_ST(&g_rt_up, sched_setscheduler(0, SCHED_RR, &sp) == 0 ? 1 : -1);
+    while (!FAKE_LD(&g_rt_stop)) sleep_ms(1);
+    return NULL;
+}
+#endif
+
+static void test_sched(void) {
 #if defined(__linux__) && defined(RLIMIT_RTPRIO)
     yeye_desc d;
     yeye_tracker* e = &g_e;
+    yeye_stats st;
+    struct sched_param sp;
     struct rlimit old, r;
+    memset(&sp, 0, sizeof sp);
+    CHECK(sched_setscheduler(0, SCHED_BATCH, &sp) == 0);
+    reset_all();
+    base_desc(&d);
+    d.manual = true;
+    CHECK(yeye_open(e, &d));
+    CHECK(yeye_wait_running(e, YRT_S(2)) == YEYE_RUNNING);
+    CHECKF(sched_getscheduler(0) == SCHED_BATCH, "%d", sched_getscheduler(0));
+    CHECKF(F->open_policy == SCHED_OTHER, "%#x", F->open_policy);
+    CHECKF(lib_policy0() == SCHED_OTHER, "%d", lib_policy0());
+    yeye_stats_get(e, &st);
+    CHECK(st.rt_filter);
+    yeye_close(e);
+    (void)sched_setscheduler(0, SCHED_OTHER, &sp);
+
     if (getrlimit(RLIMIT_RTPRIO, &old) != 0 || old.rlim_max == 0) {
-        printf("rtprio: SKIP (hard RLIMIT_RTPRIO 0: nothing to lower)\n");
+        printf("sched: the grant's half SKIPPED (hard RLIMIT_RTPRIO 0)\n");
         return;
     }
     r = old;
@@ -1231,21 +1541,57 @@ static void test_rtprio(void) {
     base_desc(&d);
     CHECK(yeye_open(e, &d));
     CHECK(yeye_wait_running(e, YRT_S(2)) == YEYE_RUNNING);
-    CHECKF(F->rtprio_seen == 0, "%ld", F->rtprio_seen);
-    /* no thread elevates in the window; root (CAP_SYS_NICE) ignores the limit */
-    if (geteuid() != 0) CHECKF(F->rt_errno == EPERM, "%d", F->rt_errno);
+    CHECKF(F->rtprio_seen == (long)old.rlim_max, "%ld", F->rtprio_seen);
+    CHECKF(F->rt_errno == EPERM, "%d", F->rt_errno);
+    CHECKF(lib_policy0() == SCHED_OTHER, "%d", lib_policy0());
     yeye_close(e);
-    CHECK(getrlimit(RLIMIT_RTPRIO, &r) == 0 && r.rlim_cur == old.rlim_max && r.rlim_max == old.rlim_max);
+
+    /* the library's thread asking for SCHED_RR itself: refused too */
     reset_all();
+    F->lib_thread_rt = 1;
     base_desc(&d);
-    d.keep_rtprio = true;
     CHECK(yeye_open(e, &d));
     CHECK(yeye_wait_running(e, YRT_S(2)) == YEYE_RUNNING);
-    CHECKF(F->rtprio_seen == (long)old.rlim_max, "%ld", F->rtprio_seen);
-    CHECKF(F->rt_errno == 0, "%d", F->rt_errno);
+    CHECKF(lib_policy0() == SCHED_OTHER, "%d", lib_policy0());
+    yeye_stats_get(e, &st);
+    CHECK(st.demoted == 0);
     yeye_close(e);
-    printf("rtprio: during the open the soft limit is 0 and SCHED_RR 1 gives EPERM; with keep_rtprio %ld and "
-           "granted; %ld after\n", (long)old.rlim_max, (long)old.rlim_max);
+
+    /* the fallback (no filter): a new thread on SCHED_RR goes back to
+     * SCHED_OTHER; one that was real-time before the connect keeps it */
+    {
+        static int32_t before[YEYE__TIDS];
+        int nb, k;
+        pthread_t old_th, th;
+        FAKE_ST(&g_rt_stop, 0);
+        FAKE_ST(&g_rt_up, 0);
+        CHECK(pthread_create(&old_th, NULL, rt_thread, NULL) == 0);
+        for (k = 0; k < 1000 && !FAKE_LD(&g_rt_up); k++) sleep_ms(1);
+        CHECK(FAKE_LD(&g_rt_up) == 1);
+        nb = yeye__tids(before, YEYE__TIDS);
+        CHECK(nb >= 2);
+        FAKE_ST(&g_rt_up, 0);
+        CHECK(pthread_create(&th, NULL, rt_thread, NULL) == 0);
+        for (k = 0; k < 1000 && !FAKE_LD(&g_rt_up); k++) sleep_ms(1);
+        CHECK(FAKE_LD(&g_rt_up) == 1);
+        CHECK(sched_setscheduler(0, SCHED_BATCH, &sp) == 0);
+        CHECK(yeye__demote_new(before, nb) == 1);
+        CHECK(sched_getscheduler(0) == SCHED_BATCH);
+        {
+            int pol = 0;
+            struct sched_param op;
+            CHECK(pthread_getschedparam(old_th, &pol, &op) == 0 && pol == SCHED_RR);
+            CHECK(pthread_getschedparam(th, &pol, &op) == 0 && pol == SCHED_OTHER);
+        }
+        CHECK(yeye__demote_new(before, nb) == 0);
+        FAKE_ST(&g_rt_stop, 1);
+        pthread_join(th, NULL);
+        pthread_join(old_th, NULL);
+        (void)sched_setscheduler(0, SCHED_OTHER, &sp);
+    }
+    CHECK(getrlimit(RLIMIT_RTPRIO, &r) == 0 && r.rlim_cur == old.rlim_max);
+    printf("sched: under an rtprio %ld grant the open's SCHED_RR gives EPERM, its thread is SCHED_OTHER, the limit "
+           "untouched; the fallback sets a new SCHED_RR thread back\n", (long)old.rlim_max);
     (void)setrlimit(RLIMIT_RTPRIO, &old);
 #endif
 }
@@ -1410,6 +1756,11 @@ static void measure(const char* what) {
 int main(int argc, char** argv) {
     int do_measure = argc > 1 && strcmp(argv[1], "--measure") == 0;
     const char* what = argc > 2 ? argv[2] : NULL;
+#if defined(_WIN32)
+    g_main_tid = GetCurrentThreadId();
+#else
+    g_main_th = pthread_self();
+#endif
     F = fake_attach();
     fake_el_reset_ext();
     if (do_measure && what) {
@@ -1426,7 +1777,10 @@ int main(int argc, char** argv) {
     test_lifecycle();
     test_close_and_files();
     test_cal();
-    test_rtprio();
+    test_cal_race();
+    test_marks();
+    test_connect();
+    test_sched();
     test_table_path();
     if (do_measure) measure(what);
     CHECK(F->overlap == 0);
