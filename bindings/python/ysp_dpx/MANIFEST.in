@@ -1,0 +1,20 @@
+# An sdist must carry everything the build needs. setup.py compiles ysp/dpx.h
+# into the extension with the headers it includes, and the fake libdpx of
+# tests/adapt (ysp.dpx.Sim). Stage copies next to setup.py first:
+#
+#     mkdir -p include/ysp include/adapt
+#     cp ../../../include/ysp/{dpx,rt,input}.h include/ysp/
+#     cp ../../../tests/adapt/dpx_fake.h include/adapt/
+#     uv build --sdist
+#
+# CI stages the same files in .github/workflows/ci.yml. The copies are
+# gitignored; setup.py prefers the repository root when it is present.
+include include/ysp/dpx.h
+include include/ysp/rt.h
+include include/ysp/input.h
+include include/adapt/dpx_fake.h
+include ysp_dpx_ext.c
+include ysp_dpx_bind.h
+include example.py
+include bench.py
+recursive-include tests *.py

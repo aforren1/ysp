@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ysp-dpx"
+version = "0.1.0"  # ysp/dpx.h v0.1.0; tests/test_dpx.py checks it against __version__
+description = "VPixx devices (DATAPixx, VIEWPixx, PROPixx) on the ysp_rt clock: DIN events, DOUT outputs, video modes, the PROPixx sequencer, sub-frame layouts and the M16 and C48 encoders"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT-0"
+
+# The C extension is declared in setup.py as ysp.dpx. `ysp` is a PEP 420
+# implicit namespace package: no __init__.py is shipped, so the other ysp-*
+# distributions install next to this one. No run-time dependency: libdpx is
+# loaded when a Dpx opens, and the encoders take any buffer (NumPy optional).
+
+[tool.cibuildwheel]
+# abi3 (Limited API): one build per platform serves every supported CPython.
+# Built on cp310, tested there and on cp314.
+build = "cp310-* cp314-*"
+skip = "*-musllinux_*"
+# The tests run on the simulated system (ysp.dpx.Sim) and check that a
+# missing libdpx fails cleanly: no hardware, no VPixx install.
+test-requires = ["pytest"]
+test-command = "pytest {package}/tests -q"
+
+[tool.cibuildwheel.windows]
+archs = ["AMD64"]
+
+[tool.cibuildwheel.macos]
+archs = ["universal2"]
