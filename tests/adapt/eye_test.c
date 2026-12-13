@@ -924,6 +924,29 @@ static void test_lifecycle(void) {
     CHECK(yeye_wait_running(e, YRT_S(1)) == YEYE_RUNNING);
     yeye_close(e);
 
+    /* a tracker that never answers a time request: a probe a second, the
+     * SDK map stamps */
+    reset_all();
+    F->reply_never = 1;
+    CHECK(yeye_stream_init(&g_stream, g_stream_mem, sizeof g_stream_mem) == 0);
+    base_desc(&d);
+    d.stream = &g_stream;
+    CHECK(yeye_open(e, &d));
+    CHECK(yeye_wait_running(e, YRT_S(2)) == YEYE_RUNNING);
+    CHECK(yeye_record_start(e, YRT_S(1)) == YEYE_OK);
+    sleep_ms(1300);
+    yeye_stats_get(e, &st);
+    CHECKF(st.probe_timeouts >= 1 && st.probe_timeouts <= 3, "%llu", (unsigned long long)st.probe_timeouts);
+    CHECK(!st.bracket.ready && st.sdk.ready);
+    {
+        static yeye_sample buf[2048];
+        int k, m = yeye_stream_read(&g_stream, buf, 2048), sdk = 0;
+        for (k = 0; k < m; k++)
+            if (buf[k].flags & YEYE_SDK_TIME) sdk++;
+        CHECKF(m > 1000 && sdk > m / 2, "%d samples, %d by the SDK map", m, sdk);
+    }
+    yeye_close(e);
+
     /* the simulation: RUNNING, no time replies, no samples, never SILENT */
     reset_all();
     base_desc(&d);
@@ -942,7 +965,7 @@ static void test_lifecycle(void) {
     CHECK(yeye_state(e) == YEYE_RUNNING);
     yeye_stats_get(e, &st);
     CHECK(st.samples == 0);
-    CHECK(st.probe_timeouts > 0);
+    CHECK(st.probes == 0);   /* no tracker clock to probe */
     CHECK(!st.bracket.ready);
     CHECK(yeye_mark(e, "dummy mark", 0) > 0);
     sleep_ms(20);

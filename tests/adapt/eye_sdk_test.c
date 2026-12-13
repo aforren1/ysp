@@ -70,7 +70,7 @@ int main(int argc, char** argv) {
     yeye_stats_get(e, &st);
     CHECK(st.marks == 1);
     CHECK(st.samples == 0);           /* the simulation sends none */
-    CHECK(st.probe_timeouts > 0);     /* nor time replies */
+    CHECK(st.probes == 0);            /* nor a clock to probe */
     CHECK(yeye_state(e) == YEYE_RUNNING);
     CHECK(yeye_record_stop(e, YRT_S(2)) == YEYE_OK);
     yeye_close(e);

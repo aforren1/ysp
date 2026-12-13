@@ -300,7 +300,8 @@
  *   thread back to SCHED_OTHER (strace, docs/eye.md), so the reader drops
  *   to SCHED_OTHER before each connect and elevates again after it. It
  *   polls the library and sleeps poll_ns (500 us) between polls; a time
- *   probe spins for the reply, at most 5 ms. Nothing allocates after
+ *   probe spins for the reply, at most 5 ms; after a request without a
+ *   reply the next request waits 1 s (desc.dummy: no probes). Nothing allocates after
  *   yeye_open() except inside the vendor library. desc.manual: no thread;
  *   call yeye_poll() from your loop (it never sleeps). desc.now replaces
  *   yrt_now_ns() (tests). yeye_close() stops the reader, which stops a
@@ -697,8 +698,8 @@ typedef struct yeye_tracker {
     /* the reader's */
     int              state, record, stop, started, have_thread, claimed;
     uint32_t         seq_no, mark_seq;
-    int64_t          next_try, next_probe, next_clock_rec, next_mode, lost_at, last_drop_rec, rate_t0;
-    int64_t          record_since, unc_ns;
+    int64_t          next_try, next_probe, next_bracket, next_clock_rec, next_mode, lost_at, last_drop_rec;
+    int64_t          rate_t0, record_since;
     uint64_t         rate_n0, rng;
     uint32_t         prox;           /* bits: the eye was valid in the last sample */
     uint32_t         prox_known;
@@ -1074,7 +1075,7 @@ typedef struct yeye__backend {
     int  (*connect)(yeye_tracker* e, yeye_info* info);
     void (*disconnect)(yeye_tracker* e, int recording);
     int  (*alive)(yeye_tracker* e);
-    int  (*probe)(yeye_tracker* e, int64_t* dev_ns, int64_t* t0, int64_t* t1, int64_t* sdk_dev_ns,
+    int  (*probe)(yeye_tracker* e, int bracket, int64_t* dev_ns, int64_t* t0, int64_t* t1, int64_t* sdk_dev_ns,
                   int64_t* sdk_t, int64_t* sdk_w);
     int  (*read)(yeye_tracker* e, yeye__item* out, int cap);
     int  (*record)(yeye_tracker* e, int on);
@@ -1417,13 +1418,14 @@ static void yeye__el_disconnect(yeye_tracker* e, int recording) {
 
 static int yeye__el_alive(yeye_tracker* e) { return yeye__elb(e)->f.eyelink_is_connected() != 0; }
 
-static int yeye__el_probe(yeye_tracker* e, int64_t* dev_ns, int64_t* t0, int64_t* t1, int64_t* sdk_dev_ns,
-                          int64_t* sdk_t, int64_t* sdk_w) {
+static int yeye__el_probe(yeye_tracker* e, int bracket, int64_t* dev_ns, int64_t* t0, int64_t* t1,
+                          int64_t* sdk_dev_ns, int64_t* sdk_t, int64_t* sdk_w) {
     yeye__el* b = yeye__elb(e);
     int bits = 0;
     uint32_t r = 0;
     int64_t a, c, end;
     double u;
+    if (!bracket) goto sdk;
     (void)b->f.eyelink_read_time();   /* a late answer to an earlier request: not this one's */
     a = yeye__now(e);
     (void)b->f.eyelink_request_time();
@@ -1442,6 +1444,7 @@ static int yeye__el_probe(yeye_tracker* e, int64_t* dev_ns, int64_t* t0, int64_t
     } else {
         bits |= YEYE__PROBE_TIMEOUT;
     }
+sdk:
     a = yeye__now(e);
     u = b->f.eyelink_tracker_double_usec();
     c = yeye__now(e);
@@ -1997,10 +2000,17 @@ static void yeye__read_all(yeye_tracker* e, int64_t t_read_unused) {
 
 static void yeye__probe(yeye_tracker* e) {
     int64_t dev = 0, t0 = 0, t1 = 0, sdev = 0, sdt = 0, sdw = 0;
-    int bits = yeye__be(e)->probe(e, &dev, &t0, &t1, &sdev, &sdt, &sdw);
-    e->st.probes++;
+    int bracket = yeye__now(e) >= e->next_bracket;
+    int bits = yeye__be(e)->probe(e, bracket, &dev, &t0, &t1, &sdev, &sdt, &sdw);
+    if (bracket) e->st.probes++;
     if (bits & YEYE__PROBE_BRACKET) (void)yrt_fit_add(&e->bracket, (uint64_t)dev, t1, t1 - t0);
-    if (bits & YEYE__PROBE_TIMEOUT) e->st.probe_timeouts++;
+    if (bits & YEYE__PROBE_TIMEOUT) {
+        /* a request without a reply spun its 5 ms: the next request waits a
+         * second, so a tracker that does not answer costs 0.5 % of a core,
+         * not a quarter; the SDK's estimate keeps its pace */
+        e->st.probe_timeouts++;
+        e->next_bracket = yeye__now(e) + YRT_S(1);
+    }
     if (bits & YEYE__PROBE_SDK) (void)yrt_fit_add(&e->sdk, (uint64_t)sdev, sdt, 0);
     yeye__fits_refresh(e);
 }
@@ -2138,6 +2148,7 @@ static void yeye__try_connect(yeye_tracker* e) {
     e->rate_t0 = t;
     e->rate_n0 = e->st.samples;
     e->next_probe = t;
+    e->next_bracket = t;
     e->next_mode = t;
     e->next_clock_rec = t + YRT_S(1);
     yeye__set_state(e, YEYE_RUNNING, YEYE_WHY_OPENED);
@@ -2415,7 +2426,8 @@ static int yeye__request(yeye_tracker* e, int op, const char* a, const char* b, 
 static void yeye__running(yeye_tracker* e) {
     const yeye__backend* be = yeye__be(e);
     int64_t t = yeye__now(e);
-    if (t >= e->next_probe) {
+    /* the simulation has no tracker clock: no probes */
+    if (t >= e->next_probe && !e->info.dummy) {
         yeye__probe(e);
         /* a random 0 to 10 ms, so the probes do not lock to a period of
          * the tracker's or the network's (Psychtoolbox's CedrusResponseBox) */

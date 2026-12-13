@@ -67,8 +67,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     yeye_info_get(e, &info);
-    printf("tracker: %s (version %d)%s; library %s at %s\n", info.model, info.kind, info.dummy ? ", simulation" : "",
-           info.lib, info.lib_path);
+    printf("tracker: %s (version %d); library %s at %s\n", info.model, info.kind, info.lib, info.lib_path);
     if (edf && yeye_file_open(e, edf, YRT_S(2)) != YEYE_OK) {
         fprintf(stderr, "eye_check: open %s: %s\n", edf, yeye_error(e));
         failed = 1;
