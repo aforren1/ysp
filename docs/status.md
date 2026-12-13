@@ -493,7 +493,8 @@ Purpose: VPixx devices (DATAPixx 1 to 3, VIEWPixx, the PROPixx and its controlle
 
 Status:
 
-- v0.1.0 (2026-12-13): first version. Linux desktop, i5-14500, Debian 12, gcc 12.2: 823 checks against a fake libdpx (C11), ASan with UBSan and ThreadSanitizer clean; compile checks as C99, C11 and C++17; 46 of 46 mutants killed. The real libdpx (2024-10-23) with its server and no device: the open fails with the reason. No VPixx device was attached; tier UNKNOWN. [Design notes, transport and the gfx sub-frame plan](dpx.md).
+- v0.1.0 (2026-12-13): first version. Linux desktop, i5-14500, Debian 12, gcc 12.2: 935 checks against a fake libdpx (C11), ASan with UBSan and ThreadSanitizer clean; compile checks as C99, C11 and C++17; 57 of 57 mutants killed. The real libdpx (2024-10-23) with its server and no device: the open fails with the reason. No VPixx device was attached; tier UNKNOWN. [Design notes, transport and the gfx sub-frame plan](dpx.md).
+
 ### ysp/color.h
 
 - Header: [ysp/color.h](../include/ysp/color.h)

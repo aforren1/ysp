@@ -41,6 +41,18 @@ static void usage(void) {
     fprintf(stderr, "usage: dpx_info [--seconds S] [--key dpx:<serial>] [--lib PATH] [--pulse]\n");
 }
 
+/* The bin that holds quantile q of the UPDATE round trips. */
+static int hist_q(const ydpx_stats* st, double q) {
+    uint64_t n = 0, acc = 0;
+    int k;
+    for (k = 0; k < YDPX_HIST_BINS; k++) n += st->update_hist[k];
+    for (k = 0; k < YDPX_HIST_BINS; k++) {
+        acc += st->update_hist[k];
+        if ((double)acc >= q * (double)n) return k;
+    }
+    return YDPX_HIST_BINS - 1;
+}
+
 int main(int argc, char** argv) {
     static ydpx_lib lib;
     static ydpx_dev dev;
@@ -100,8 +112,9 @@ int main(int argc, char** argv) {
            id.has & YDPX_HAS_TRACKPIXX ? ", a TRACKPixx" : "");
     if (ydpx_video(&dev, &vi) == YDPX_OK) {
         ydpx_subframes sf;
-        printf("video: %lld ns a frame (%.3f Hz), %dx%d, mode %s", (long long)vi.period_ns,
-               vi.period_ns > 0 ? 1e9 / (double)vi.period_ns : 0.0, vi.w, vi.h, ydpx_vid_mode_name(vi.mode));
+        printf("video: %lld ns a frame (%.3f Hz), %dx%d of %d lines, mode %s", (long long)vi.period_ns,
+               vi.period_ns > 0 ? 1e9 / (double)vi.period_ns : 0.0, vi.w, vi.h, vi.vtotal,
+               ydpx_vid_mode_name(vi.mode));
         if (vi.seq >= 0) printf(", sequencer %s, orientation 0x%x", ydpx_seq_name(vi.seq), vi.orient);
         printf("\n");
         if (vi.seq >= 0 && ydpx_subframes_get(vi.seq, vi.w, vi.h, vi.period_ns, vi.orient, &sf) == YDPX_OK)
@@ -135,6 +148,11 @@ int main(int argc, char** argv) {
             printf("round trips, %-11s %8llu, mean %8.1f us, longest %8.1f us\n", kinds[i],
                    (unsigned long long)st.rt[i], (double)st.rt_ns[i] / 1e3 / (double)st.rt[i],
                    (double)st.rt_max_ns[i] / 1e3);
+    if (st.rt[YDPX_RT_UPDATE])
+        printf("round trips, update        p50 %.0f to %.0f us, p99 %.0f to %.0f us (10 us bins)\n",
+               10.0 * hist_q(&st, 0.50), 10.0 * hist_q(&st, 0.50) + 10.0, 10.0 * hist_q(&st, 0.99),
+               10.0 * hist_q(&st, 0.99) + 10.0);
+    if (st.din_torn) printf("DIN write address inside a record at %llu polls\n", (unsigned long long)st.din_torn);
     printf("clock fit: %s, %+.3f ppm, widest bracket %lld ns, spread %lld ns, %u points over %.1f s\n",
            st.fit.ready ? "ready" : "not ready", st.fit.ppm, (long long)st.fit.width_ns, (long long)st.fit.spread_ns,
            st.fit.points, (double)st.fit.span_ns / 1e9);

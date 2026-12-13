@@ -50,7 +50,7 @@ the library when `ydpx_lib_open()` runs:
 program that links libdpx. The tested build is the `libdpx.so` of VPixx
 Software Tools of 2024-10-23 (`vpixx-device-server` release_9.1). libdpx
 has no version function, so the header requires that build's symbols: 37
-required functions, and 32 optional ones in feature groups. All 69 are in
+required functions, and 33 optional ones in feature groups. All 70 are in
 that build. The Windows and macOS names were not checked against a
 VPixx install.
 
@@ -148,6 +148,25 @@ is useless when every caller selects. The mutation `dpx-46` (no select
 in the poll) is killed by a test that selects another device between
 calls.
 
+`DPxSelectDevice()` is a local call: the disassembly of the 2024-10-23
+build shows a look-up in libdpx's device table and no socket call. But
+it has side effects when the device is absent: it prints "ERROR: Invalid
+device for current operation" to stderr, sets libdpx's error to -1012,
+keeps the absent device as the user's selection and sets the system
+selection to -2. `DPxDetectDevice()` is the same table check with no side
+effect. So every select in the header comes after a detect: the
+identification, `ydpx_list()`, `ydpx_with()` and each entry point's
+select. A device gone from the table makes the poll's detect fail: the
+instance goes LOST at once, with no ERROR line. The fake libdpx models
+these side effects and counts the lines the real one would print; the
+tests require 0, on a DATAPixx3 rig and on a VIEWPixx alone (three absent
+models probed before it).
+
+`DPxGetSerialNumber()` indexes the table by the system selection with no
+check. `DPxSelectDevice()` and each register getter set that selection
+from the user's, and set it to -2 when the device is absent, so the
+header reads the serial only right after a select that succeeded.
+
 ### The clock: continuous pairs
 
 Each poll is a BRACKET pair: the ysp_rt time after `DPxUpdateRegCache()`
@@ -186,6 +205,14 @@ units, 100 ns to 4.29 s). A table of codes 0 to 255 is written at open,
 so a pulse is one register write. The schedule drives DOUT 15:0 only, all
 16 bits (libdpx.h). `ydpx_out_set()` drives any of the 24 bits.
 
+A pulse ends at 0, so a `ydpx_out_set()` of bits 15:0 while a pulse runs
+is undone at the pulse's end. The header documents this and does not
+change it: an idle code equal to the current set value would need a
+`DPxWriteRam()` round trip for each pulse, or a 1 KB table write for
+each set, and a pulse overwrites bits 15:0 at its start anyway, so set
+levels and pulses on the same bits have no clear meaning. Keep levels on
+DOUT 23:16 when pulses share the port.
+
 ### A vsync write from the caller
 
 `ydpx_out_vsync()` writes from the calling thread, not through a queue.
@@ -202,10 +229,27 @@ blocks the next round trip on real hardware, as libdpx.h implies.
   device answers. A reconnect runs on the reader thread.
 - The DIN log is read as raw 10-byte records (a uint64 ns timetag and a
   uint16 datum, little-endian, from VPixx's `dpxdemo_simon.c`), not
-  through libdpx's `DinLog` structs, to keep the struct ABI out.
+  through libdpx's `DinLog` structs, to keep the struct ABI out. A read
+  takes whole records only, as pypixxlib does: a write address inside a
+  record (one being written) waits for the next poll, and
+  `ydpx_stats.din_torn` counts it. A read takes at most 400 records
+  (4000 bytes) and stops at the ring's end; a larger backlog takes more
+  polls.
+- Configuration is stored only when the device took it (the read back
+  agrees; for the CLUT, which has no read back, when libdpx reports no
+  error). A refused value is not written again by later calls or a
+  reconnect. The CLUT is stored and written again after a reconnect: a
+  power cycle resets it, and the failure would be a silent luminance
+  error.
+- An output, a configuration call or `ydpx_with()` on a LOST instance
+  returns `YDPX_ERR_STATE` without the libdpx lock, which a reconnect
+  holds through `DPxOpen()` and the setup. Measured on the fake with a
+  40 ms `DPxOpen()`: at most 0.3 us. A failed setup's message goes to a
+  TEXT record ("setup"), not to `ydpx_error()`, which the reader thread
+  does not write.
 - The device table of libdpx (`stDeviceTableForPython`) is not used. The
   header in libdpx.h has 15 ints, pypixxlib's copy 14: the ABI is not
-  known. Identification selects each device class in turn instead.
+  known. Identification detects each device class in turn instead.
 - `DPxGetSerialNumber()` is exported, but it is not in libdpx.h. It reads
   a table indexed by the selected device, so the header calls it only
   with a device selected. `ydpx_cap()` gives TRY for it.
@@ -220,9 +264,9 @@ of each row is libdpx.h's comment on the function.
 
 | Feature | libdpx functions | YES | TRY | NO |
 |---|---|---|---|---|
-| `PIXEL` (Pixel Mode, RGB) | `DPxEnableDoutPixelMode` | VIEWPixx rev 31 and later | DATAPixx2, DATAPixx3, PROPixx controller | others |
-| `PIXEL_GB` | `DPxEnableDoutPixelModeGB` | VIEWPixx rev 48 and later | DATAPixx2, DATAPixx3, PROPixx controller | others |
-| `PIXEL_B` | `DPxEnableDoutPixelModeB` | DATAPixx3 rev 27 and later | VIEWPixx, PROPixx controller | others |
+| `PIXEL` (Pixel Mode, RGB) | `DPxEnableDoutPixelMode` | VIEWPixx rev 31 and later | DATAPixx, DATAPixx2, DATAPixx3, PROPixx controller | the PROPixx, TRACKPixx and IO-Hub (no video processor with DOUT) |
+| `PIXEL_GB` | `DPxEnableDoutPixelModeGB` | VIEWPixx rev 48 and later | DATAPixx, DATAPixx2, DATAPixx3, PROPixx controller | as `PIXEL` |
+| `PIXEL_B` | `DPxEnableDoutPixelModeB` | DATAPixx3 rev 27 and later | DATAPixx, DATAPixx2, VIEWPixx, PROPixx controller | as `PIXEL` |
 | `PSYNC` | `DPxSetVidPsyncRasterLine`, `DPxEnableVidPsyncSingleLine`, `DPxEnableVidPsyncBlankLine` | the video processors: DATAPixx 1 to 3, VIEWPixx, PROPixx controller | | others |
 | `VIDEO` | `DPxSetVidMode`, `DPxSetVidClut`, `DPxGetVidVPeriod` | as `PSYNC` | | others |
 | `SEQ` | `DPxSetPPxDlpSeqPgrm`, `DPxGetPPxDlpSeqPgrm`, `DPxEnablePPxRearProjection`, `DPxEnablePPxCeilingMount` | a PROPixx, rev 6 and later; each program has its own floor (`ydpx_seq_min_rev()`) | | no PROPixx |
@@ -248,8 +292,14 @@ measurement (`ydpx_video()`, `DPxGetVidVPeriod()`), never a nominal rate.
 | RB3D | 3 | blue (left eye) 1.2 ms, red (right eye) 2.4 ms, blue 1.2 ms, then dark | the Application Guide, for 120 Hz only |
 | GREY3X, GREY720, CUSTOM | | `YDPX_ERR_UNSUPPORTED` | VPixx gives the input size and rate, not the layout |
 
-`latency_ns` is one period: VPixx states that the PROPixx shows a frame
-after it has received all of it. That is a statement, not a measurement.
+`latency_ns` is one period, an upper bound. VPixx's Application Guide
+states that the PROPixx waits for a complete frame before it shows it.
+A frame is complete when its last active line arrives, about
+VActive / VTotal of a period after its first line, not a full period:
+at 1080 of 1125 lines and 8.33 ms that is 0.33 ms less, half a QUAD12X
+slot. Where the device starts to show inside that interval is not
+known, so the header gives the bound and `ydpx_video()` gives `vtotal`;
+a photodiode gives the offset.
 
 Unverified, each an assumption the header marks with a flag:
 
@@ -450,12 +500,12 @@ with its server running, no VPixx device.
 
 | Check | Result |
 |---|---|
-| `tests/adapt/dpx_test.c` | 823 checks pass as C11, -O2. Against a fake libdpx (`tests/adapt/dpx_fake.h`): a device clock 50 ppm fast with round-trip jitter, the DIN log, the DOUT schedule, Pixel Mode, pixel sync, video and sequencer registers, unplug and replug, a wrong serial, the reader thread for 2 s. The loader against the fake built as a module, with and without a required function. The real libdpx: the open fails with the reason |
+| `tests/adapt/dpx_test.c` | 935 checks pass as C11, -O2. Against a fake libdpx (`tests/adapt/dpx_fake.h`): a device clock 50 ppm fast with round-trip jitter, the DIN log (a write address inside a record; a backlog of 1000 records across the ring's end), the DOUT schedule, Pixel Mode, pixel sync, video and sequencer registers, a refused value not stored, the CLUT after a power cycle, unplug and replug, a wrong serial, libdpx's select side effects (0 ERROR lines on a DATAPixx3 rig and on a VIEWPixx alone), the reader thread for 2 s, 300 outputs from a second thread during the polls (no overlapping round trips), an output while a reconnect holds the lock. The loader against the fake built as a module, with and without a required function. The real libdpx: the open fails with the reason |
 | The fake's clock | 20 s at +50 ppm, a 150 us read leg, 0 to 60 us of jitter a leg: the map minus truth 150.0 to 150.1 us (the read leg, as the design says), the fit at -50.003 ppm |
-| The reader on the fake | 2101 polls in 2.10 s at 1 ms: 4.8 to 5.2 us of CPU a poll (0.5 % of a core), the longest poll 15 to 16 us. The fake has no socket, so this is the header's own cost, not libdpx's |
-| ASan and UBSan; ThreadSanitizer | Clean, both under `setarch -R`. The real-libdpx part is skipped under ASan: libdpx leaks 424 bytes in `getaddrinfo` |
+| The reader on the fake | 2101 polls in 2.10 s at 1 ms: 1.2 to 5.2 us of CPU a poll over 4 runs (0.1 to 0.5 % of a core), the longest poll 3 to 16 us. The fake has no socket, so this is the header's own cost, not libdpx's |
+| ASan and UBSan; ThreadSanitizer | Clean, both under `setarch -R` (932 and 935 checks; TSan 3 runs). The real-libdpx part is skipped under ASan: libdpx leaks 424 bytes in `getaddrinfo` |
 | Compile checks | `tests/compile/dpx.c` as C99 and C11, `dpx.cpp` as C++17, `-Werror` |
-| Mutants (`tests/mutate/dpx.toml`) | 46 of 46 killed. The first run left `dpx-09` (a second error check) and `dpx-46` (selection restores) alive: both were dead code, now removed |
+| Mutants (`tests/mutate/dpx.toml`) | 57 of 57 killed. The first run left `dpx-09` (a second error check) and `dpx-46` (selection restores) alive: both were dead code, now removed. `dpx-47` to `dpx-57` (2026-12-13, after a review) cover the detect before each select, the serial read, whole DIN records, a read across the ring's end, the CLUT after a reconnect, a refused value, an output outside the lock and an output while LOST |
 | `dpx_info` | Exit 1 here (no device), exit 2 in CI (no libdpx) |
 
 ## Not built
@@ -472,7 +522,6 @@ with its server running, no VPixx device.
 
 - Where the device samples its clock inside `DPxUpdateRegCache()` (the
   fit's bias).
-- Whether `DPxSelectDevice()` is a local call or a round trip.
 - The ABI of libdpx's device table.
 - Whether the ceiling and rear flips change the quadrant order.
 - Whether the vsync write blocks the next round trip on real hardware.

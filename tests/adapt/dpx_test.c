@@ -211,8 +211,13 @@ static void test_caps(void) {
     CHECK_I(ydpx_cap(&id, YDPX_FEAT_SEQ, NULL), YDPX_CAP_NO);
     id.ppx_firmware = 6;
     CHECK_I(ydpx_cap(&id, YDPX_FEAT_SEQ, NULL), YDPX_CAP_YES);
-    id.model = YDPX_MODEL_DATAPIXX;
-    CHECK_I(ydpx_cap(&id, YDPX_FEAT_PIXEL, NULL), YDPX_CAP_NO);
+    id.model = YDPX_MODEL_DATAPIXX;   /* video in and DOUT: TRY, as the others */
+    CHECK_I(ydpx_cap(&id, YDPX_FEAT_PIXEL, NULL), YDPX_CAP_TRY);
+    id.model = YDPX_MODEL_DATAPIXX2;
+    CHECK_I(ydpx_cap(&id, YDPX_FEAT_PIXEL, NULL), ydpx_cap(&id, YDPX_FEAT_PIXEL_B, NULL));
+    CHECK_I(ydpx_cap(&id, YDPX_FEAT_PIXEL_GB, NULL), YDPX_CAP_TRY);
+    id.model = YDPX_MODEL_PROPIXX;
+    CHECK_I(ydpx_cap(&id, YDPX_FEAT_PIXEL_B, NULL), YDPX_CAP_NO);
     id.model = YDPX_MODEL_TRACKPIXX;
     CHECK_I(ydpx_cap(&id, YDPX_FEAT_DOUT_SCHED, NULL), YDPX_CAP_NO);
     CHECK_I(ydpx_cap(&id, YDPX_FEAT_VIDEO, NULL), YDPX_CAP_NO);
@@ -794,6 +799,72 @@ static void test_din(void) {
     CHECK_I(st.din_records, 0);
     ydpx_close(&g_dev);
 
+    /* the write address read back inside a record (one being written):
+     * whole records only, and the read address stays on a boundary */
+    fake_setup();
+    f->din_value = 0x1F;
+    d = base_desc();
+    CHECK(ydpx_open(&g_dev, &d));
+    run(&g_dev, 10000000);
+    g_nev = 0;
+    ydpxfake_din_at(g_now - 30000, 0x1E);
+    ydpxfake_din_at(g_now - 20000, 0x1F);
+    ydpxfake_din_at(g_now - 10000, 0x1E);
+    f->din_torn = 6;
+    run(&g_dev, 2000000);
+    CHECK_I(g_nev, 3);
+    ydpx_stats_get(&g_dev, &st);
+    CHECK(st.din_torn >= 1);
+    CHECK_I(st.din_records, 3);
+    f->din_torn = 0;
+    ydpxfake_din_at(g_now - 10000, 0x1F);
+    ydpxfake_din_at(g_now - 5000, 0x1E);
+    run(&g_dev, 2000000);
+    CHECK_I(g_nev, 5);
+    if (g_nev == 5) {
+        CHECK_I(g_ev[3].type, YIN_RELEASE);
+        CHECK_I(g_ev[4].type, YIN_PRESS);
+        CHECK(g_ev[4].t <= g_now && g_ev[4].t > g_now - 3000000);
+    }
+    ydpx_stats_get(&g_dev, &st);
+    CHECK_I(st.din_records, 5);
+    ydpx_close(&g_dev);
+
+    /* a backlog of 1000 records (2.5 reads of 400) that crosses the end of
+     * a 1200-record ring: every record once, in order */
+    fake_setup();
+    f->din_value = 0x1F;
+    d = base_desc();
+    d.din_bytes = 12000;
+    CHECK(ydpx_open(&g_dev, &d));
+    run(&g_dev, 10000000);
+    {
+        int k, order_ok = 1;
+        uint32_t prev = 0;
+        uint64_t r0;
+        for (k = 0; k < 700; k++) ydpxfake_din_at(g_now - 10000, (k & 1) ? 0x1Fu : 0x1Eu);
+        run(&g_dev, 5000000);
+        g_nev = 0;
+        for (k = 0; k < 1000; k++) ydpxfake_din_at(g_now - 2000000 + 1000 * k, (k & 1) ? 0x1Fu : 0x1Eu);
+        r0 = f->rt_read;
+        (void)ydpx_poll(&g_dev);
+        g_now += 1000000;
+        CHECK_I(g_nev, 400);          /* one read: the 4000-byte chunk */
+        CHECK_I(f->rt_read - r0, 1);
+        run(&g_dev, 10000000);
+        CHECK_I(g_nev, 1000);
+        /* in order by the device's timetag (the map may move between polls) */
+        for (k = 0; k < g_nev && k < 1000; k++) {
+            uint32_t step = g_ev[k].ticks - prev;
+            if (g_ev[k].type != ((k & 1) ? YIN_RELEASE : YIN_PRESS) || (k && (step < 999u || step > 1002u)))
+                order_ok = 0;
+            prev = g_ev[k].ticks;
+        }
+        CHECK(order_ok);
+        CHECK(f->rt_read - r0 >= 4);  /* 400 + 100 to the end, then 400 + 100 */
+    }
+    ydpx_close(&g_dev);
+
     /* the default sink with ysp/screen.h first: yscr_push_input() */
     fake_setup();
     f->din_value = 0x1F;
@@ -1005,6 +1076,9 @@ static void test_config(void) {
           r->u.i32[3] == YDPX_ERR_READBACK);
     /* pixel sync */
     CHECK_I(ydpx_psync(&g_dev, 0, YDPX_PSYNC_SINGLE_LINE | YDPX_PSYNC_BLANK_LINE), YDPX_OK);
+    /* the refused RGB was not stored: the device now takes it, but the
+     * configuration written with pixel sync is the stored OFF */
+    CHECK_I(f->d_pixel, 0);
     CHECK_I(f->d_psync_single, 1);
     CHECK_I(f->d_psync_blank, 1);
     CHECK_I(ydpx_psync(&g_dev, 1079, 0), YDPX_OK);
@@ -1168,6 +1242,12 @@ static void test_lifecycle(void) {
     CHECK_I(ydpx_psync(&g_dev, 7, YDPX_PSYNC_BLANK_LINE), YDPX_OK);
     CHECK_I(ydpx_din_drive(&g_dev, 0x1F0000, 0x010000), YDPX_OK);
     CHECK_I(ydpx_vid_mode(&g_dev, YDPX_VID_M16), YDPX_OK);
+    {
+        uint16_t clut[768];
+        int i;
+        for (i = 0; i < 768; i++) clut[i] = (uint16_t)(65535 - 77 * i);
+        CHECK_I(ydpx_vid_clut(&g_dev, clut), YDPX_OK);
+    }
     CHECK_I(ydpx_with(&g_dev, YDPX_DEVSEL(YDPX_MODEL_TRACKPIXX), with_fn, &sel), YDPX_OK);
     CHECK_I(sel, 70);
     CHECK_I(ydpx_out_set(&g_dev, 0, 1), YDPX_OK);
@@ -1196,8 +1276,14 @@ static void test_lifecycle(void) {
     f->d_pixel = 0; f->c_pixel = 0; f->d_seq = 0; f->c_seq = 0; f->d_rear = 0; f->c_rear = 0;
     f->d_psync_line = 0; f->c_psync_line = 0; f->d_vid = 0; f->c_vid = 0; f->d_din_dir = 0; f->c_din_dir = 0;
     f->din_log_events = 0;
+    memset(f->clut, 0, sizeof f->clut);
+    f->clut_writes = 0;
     run(&g_dev, 1100000000LL);
     CHECK_I(ydpx_state(&g_dev), YDPX_RUNNING);
+    /* the CLUT too: a power cycle lost it */
+    CHECK_I(f->clut_writes, 1);
+    CHECK_I(f->clut[0], 65535);
+    CHECK_I(f->clut[767], (uint16_t)(65535 - 77 * 767));
     {   /* at once: the new clock's map, not the old one's */
         int64_t th = g_now - 20000;
         g_nev = 0;
@@ -1239,10 +1325,11 @@ static void test_lifecycle(void) {
     ydpxfake_din_at(g_now - 10000, 0x1E);
     run(&g_dev, 2000000);
     CHECK_I(g_nev, 1);
-    /* not ready without an error */
-    f->open = 0;
+    /* not ready without an error, the device still in libdpx's table */
+    f->not_ready = 1;
     run(&g_dev, 2000000);
     CHECK_I(ydpx_state(&g_dev), YDPX_LOST);
+    f->not_ready = 0;
     run(&g_dev, 1100000000LL);
     CHECK_I(ydpx_state(&g_dev), YDPX_RUNNING);
     /* the clock stands still: SILENT after stall_ns */
@@ -1268,8 +1355,73 @@ static void test_lifecycle(void) {
     ydpx_stats_get(&g_dev, &st);
     CHECK_I(st.state, YDPX_FAILED);
     CHECK_I(st.opens, 3);
+    CHECK_I(f->select_errors, 0);
+    CHECK_I(f->serial_oob, 0);
     ydpx_close(&g_dev);
     CHECK_I(ydpx_state(&g_dev), YDPX_CLOSED);
+}
+
+/* --- libdpx's selection ---------------------------------------------------------------------- */
+
+static void test_select(void) {
+    ydpx_desc d;
+    ydpx_ident id, list[8];
+    ydpxfake* f = ydpxfake_ctl();
+    char err[160];
+    int sel = 0, n;
+    ring_open();
+    /* the fake keeps libdpx's side effects of a failed select */
+    fake_setup();
+    CHECK_I(g_lib.Open(), 0);
+    CHECK_I(g_lib.SelectDevice(YDPX_DEVSEL(YDPX_MODEL_VIEWPIXX)), 0);
+    CHECK_I(f->select_errors, 1);
+    CHECK_I(g_lib.GetError(), -1012);
+    (void)g_lib.GetSerialNumber();
+    CHECK_I(f->serial_oob, 1);
+    CHECK(g_lib.DetectDevice(YDPX_DEVSEL(YDPX_MODEL_DATAPIXX3)));
+    CHECK(!g_lib.DetectDevice(YDPX_DEVSEL(YDPX_MODEL_VIEWPIXX)));
+    CHECK_I(f->select_errors, 1);
+    g_lib.Close();
+
+    /* the default rig: no select of an absent device */
+    fake_setup();
+    d = base_desc();
+    CHECK(ydpx_open(&g_dev, &d));
+    CHECK_I(ydpx_with(&g_dev, YDPX_DEVSEL(YDPX_MODEL_IOHUB), with_fn, &sel), YDPX_ERR_UNSUPPORTED);
+    CHECK_I(ydpx_with(&g_dev, 95, with_fn, &sel), YDPX_ERR_UNSUPPORTED);
+    CHECK_I(f->select_errors, 0);
+    ydpx_close(&g_dev);
+
+    /* a VIEWPixx alone: the three DATAPixx models probed before it are
+     * absent, and so are the PROPixx and the TRACKPixx */
+    fake_setup();
+    f->models = 1u << YDPX_MODEL_VIEWPIXX;
+    f->fw[4] = 50;
+    f->part[4] = 4000;
+    memcpy(f->serial[4], "VPX-4", 6);
+    d = base_desc();
+    d.key = "dpx:VPX-4";
+    CHECK(ydpx_open(&g_dev, &d));
+    ydpx_identity(&g_dev, &id);
+    CHECK_I(id.model, YDPX_MODEL_VIEWPIXX);
+    CHECK(strcmp(id.serial, "VPX-4") == 0);
+    CHECK_I(id.firmware, 50);
+    CHECK_I(id.part, 4000);
+    CHECK_I(id.has, 0);
+    run(&g_dev, 10000000);
+    f->open = 0;               /* lost, then back: identified again */
+    run(&g_dev, 2000000);
+    CHECK_I(ydpx_state(&g_dev), YDPX_LOST);
+    run(&g_dev, 1100000000LL);
+    CHECK_I(ydpx_state(&g_dev), YDPX_RUNNING);
+    CHECK_I(f->select_errors, 0);
+    CHECK_I(f->serial_oob, 0);
+    ydpx_close(&g_dev);
+    n = ydpx_list(&g_lib, list, 8, err);
+    CHECK_I(n, 1);
+    if (n == 1) CHECK(strcmp(list[0].serial, "VPX-4") == 0);
+    CHECK_I(f->select_errors, 0);
+    CHECK_I(f->serial_oob, 0);
 }
 
 /* --- the reader thread ------------------------------------------------------------------------ */
@@ -1332,6 +1484,122 @@ static void test_thread(void) {
     }
 }
 
+/* Outputs from a second thread while the reader polls: every libdpx call
+ * under the one lock (the fake counts legs of two callers at once), and
+ * clean under ThreadSanitizer. */
+typedef struct out_job {
+    ydpx_dev* dev;
+    int n, ok;
+} out_job;
+
+static void out_job_fn(void* ctx, const yrt_job_info* info) {
+    out_job* j = (out_job*)ctx;
+    int k;
+    (void)info;
+    for (k = 0; k < j->n; k++) {
+        int rc = (k & 1) ? ydpx_out_set(j->dev, ((uint32_t)k & 0xFFu) << 16, 0xFF0000u)
+                         : ydpx_out_pulse(j->dev, (uint32_t)(k & 0x1FF), 100000);
+        if (rc == YDPX_OK) j->ok++;
+        (void)yrt_sleep_ns(700000);
+    }
+}
+
+static void unplug_slow_fn(void* ctx, const ydpx_lib* lib) {
+    ydpxfake* f = ydpxfake_ctl();
+    (void)ctx;
+    (void)lib;
+    f->open_ns = 40000000;   /* ten slow opens: a lock-waiting output ends */
+    f->open_slow = 10;
+    f->present = 0;
+}
+
+static void real_wait(void* ctx, int64_t ns) {
+    int64_t end = yrt_now_ns() + ns;
+    (void)ctx;
+    while (yrt_now_ns() < end) { }
+}
+
+static void test_thread_outputs(void) {
+    ydpx_desc d;
+    ydpx_stats st;
+    ydpxfake* f = ydpxfake_ctl();
+    yrt_worker w;
+    yrt_worker_desc wd;
+    out_job job;
+    int k, mapped = 0;
+    g_real = 1;
+    ring_open();
+    fake_setup();
+    f->advance = real_wait;          /* legs take real time: 30 us each */
+    f->write_ns = f->read_ns = 30000;
+    f->jitter_ns = 0;
+    f->boot_host = yrt_now_ns() - 1000000000LL;
+    f->din_value = 0x1F;
+    d = base_desc();
+    d.manual = false;
+    d.now = NULL;
+    d.no_elevate = true;
+    CHECK(ydpx_open(&g_dev, &d));
+    (void)yrt_sleep_ns(300000000);   /* a map first */
+    memset(&w, 0, sizeof w);
+    memset(&wd, 0, sizeof wd);
+    wd.no_elevate = true;
+    job.dev = &g_dev;
+    job.n = 300;
+    job.ok = 0;
+    CHECK(yrt_worker_open(&w, &wd));
+    CHECK(yrt_worker_submit(&w, yrt_now_ns(), out_job_fn, &job) > 0);
+    for (k = 0; k < 200; k++) {      /* and this thread reads */
+        ydpx_stats_get(&g_dev, &st);
+        if (ydpx_map(&g_dev, ydpxfake_device_ns(yrt_now_ns())) != 0) mapped++;
+        (void)yrt_sleep_ns(1000000);
+    }
+    yrt_worker_close(&w);            /* joins: the job is done */
+    (void)yrt_sleep_ns(20000000);
+    ydpx_stats_get(&g_dev, &st);
+    ydpx_close(&g_dev);
+    g_real = 0;
+    CHECK_I(job.ok, 300);
+    CHECK_I(st.outs, 300);
+    CHECK_I(st.outs_failed, 0);
+    CHECK_I(f->overlaps, 0);
+    CHECK(st.polls > 200);
+    CHECK_I(mapped, 200);
+    CHECK_I(st.marks + st.marks_lost, 300);
+
+    /* LOST, and the reader's reconnect holds the libdpx lock 40 ms of
+     * every 50 (a slow DPxOpen): an output answers at once */
+    fake_setup();
+    f->advance = real_wait;
+    f->write_ns = f->read_ns = 0;
+    f->boot_host = yrt_now_ns() - 1000000000LL;
+    d = base_desc();
+    d.manual = false;
+    d.now = NULL;
+    d.no_elevate = true;
+    d.retry_ns = 10000000;
+    g_real = 1;
+    CHECK(ydpx_open(&g_dev, &d));
+    /* the fake's state under the libdpx lock, as the reader reads it */
+    CHECK_I(ydpx_with(&g_dev, 30, unplug_slow_fn, NULL), YDPX_OK);
+    (void)yrt_sleep_ns(100000000);
+    CHECK_I(ydpx_state(&g_dev), YDPX_LOST);
+    {
+        int64_t worst = 0;
+        for (k = 0; k < 40; k++) {
+            int64_t a = yrt_now_ns();
+            CHECK_I(ydpx_out_set(&g_dev, 1, 1), YDPX_ERR_STATE);
+            a = yrt_now_ns() - a;
+            if (a > worst) worst = a;
+            (void)yrt_sleep_ns(3000000);
+        }
+        printf("dpx_test: an output while LOST, during a 40 ms DPxOpen: at most %.1f us\n", (double)worst / 1e3);
+        CHECK(worst < 5000000);
+    }
+    ydpx_close(&g_dev);
+    g_real = 0;
+}
+
 /* --- the role glue --------------------------------------------------------------------------- */
 
 static void test_glue(void) {
@@ -1358,7 +1626,9 @@ int main(void) {
     test_outputs();
     test_config();
     test_lifecycle();
+    test_select();
     test_thread();
+    test_thread_outputs();
     test_glue();
     ydpx_lib_close(&g_lib);
     if (g_failures) {

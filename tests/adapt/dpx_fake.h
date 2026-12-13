@@ -64,7 +64,17 @@ typedef struct ydpxfake {
     int      server, present, open, frozen, ready_zero_when_unplugged;
     int      error;
     unsigned models;         /* 1 << YDPX_MODEL_* present                     */
-    int      selected;       /* a devsel                                      */
+    int      selected;       /* the user's devsel (libdpx's dpxUsrDevsel)     */
+    int      sys_sel;        /* dpxSysDevsel: -2 after a failed select         */
+    unsigned select_errors;  /* the lines libdpx would print to stderr         */
+    unsigned serial_oob;     /* DPxGetSerialNumber() read outside the table    */
+    uint32_t din_torn;       /* bytes of a record being written: the write
+                              * address read back is inside it                */
+    int      in_leg;
+    int64_t  open_ns;        /* DPxOpen() takes this long ...                 */
+    int      open_slow;      /* ... for this many calls                       */
+    int      not_ready;      /* DPxIsReady() 0, the device still in the table */
+    unsigned overlaps;       /* round-trip legs of two callers at once        */
     unsigned fw[9];
     int      part[9];
     char     serial[9][64];
@@ -126,9 +136,14 @@ static int64_t ydpxfake__now(void) {
     return f->host_now ? f->host_now(f->clock_ctx) : ydpxfake__mono();
 }
 
+/* A leg of a round trip. libdpx has one global state, so two legs at
+ * once mean a caller left out the lock: counted in overlaps. */
 static void ydpxfake__wait(int64_t ns) {
     ydpxfake* f = &ydpxfake_g;
+    if (f->in_leg) f->overlaps++;
+    f->in_leg = 1;
     if (ns > 0 && f->advance) f->advance(f->clock_ctx, ns);
+    f->in_leg = 0;
 }
 
 static int64_t ydpxfake__leg(int64_t base) {
@@ -235,7 +250,8 @@ static void ydpxfake__readback(int64_t t) {
     ydpxfake* f = &ydpxfake_g;
     f->c_nano = ydpxfake_device_ns(t);
     f->c_marker = f->d_marker;
-    f->c_din_wr = f->din_wr;
+    f->c_din_wr = f->din_wr + f->din_torn;
+    if (f->din_size && f->c_din_wr >= f->din_base + f->din_size) f->c_din_wr -= f->din_size;
     f->c_din_value = f->din_value;
     f->c_dout_value = f->d_dout_value;
     f->c_din_dir = f->d_din_dir;
@@ -272,7 +288,22 @@ static unsigned ydpxfake__min_rev(int prog) {
     }
 }
 
-static int ydpxfake__sel_model(void) { return ydpxfake_g.selected / 10; }
+static int ydpxfake__present(int devsel) {
+    ydpxfake* f = &ydpxfake_g;
+    return f->open && devsel >= 10 && devsel % 10 == 0 && devsel / 10 <= 8 && (f->models & (1u << (devsel / 10)));
+}
+
+/* As libdpx's register getters: the system selection from the user's,
+ * -2 when that device is absent (then they read 0). */
+static int ydpxfake__sel_model(void) {
+    ydpxfake* f = &ydpxfake_g;
+    if (ydpxfake__present(f->selected)) {
+        f->sys_sel = f->selected;
+        return f->selected / 10;
+    }
+    f->sys_sel = -2;
+    return 0;
+}
 
 /* --- libdpx ----------------------------------------------------------------------- */
 
@@ -280,11 +311,16 @@ YDPXFAKE_API int DPxOpen(void) {
     ydpxfake* f = &ydpxfake_g;
     f->calls++;
     f->rt_open++;
+    if (f->open_slow > 0) {
+        f->open_slow--;
+        ydpxfake__wait(f->open_ns);
+    }
     if (!f->server || !f->present) return -2;
     f->open = 1;
     f->opens++;
     f->error = 0;
     f->selected = -1;
+    f->sys_sel = -2;
     return 0;
 }
 YDPXFAKE_API void DPxClose(void) { ydpxfake_g.calls++; ydpxfake_g.open = 0; ydpxfake_g.closes++; }
@@ -292,23 +328,44 @@ YDPXFAKE_API int DPxIsReady(void) {
     ydpxfake* f = &ydpxfake_g;
     f->calls++;
     if (!f->present && f->ready_zero_when_unplugged) return 0;
-    return f->open;
+    return f->open && !f->not_ready;
 }
 YDPXFAKE_API int DPxGetError(void) { ydpxfake_g.calls++; return ydpxfake_g.error; }
 YDPXFAKE_API void DPxClearError(void) { ydpxfake_g.calls++; ydpxfake_g.error = 0; }
 YDPXFAKE_API int DPxIsConnectedToServer(void) { ydpxfake_g.calls++; return ydpxfake_g.server; }
+/* libdpx 2024-10-23 (disassembled): an absent device prints "ERROR:
+ * Invalid device for current operation" to stderr, sets the error to
+ * -1012, keeps the absent devsel as the user's selection and leaves the
+ * system selection at -2; a devsel out of range prints, sets -1011 and
+ * changes nothing. */
 YDPXFAKE_API int DPxSelectDevice(int devsel) {
     ydpxfake* f = &ydpxfake_g;
     f->calls++;
-    if (!f->open || devsel < 10 || devsel % 10 != 0 || devsel / 10 > 8) return 0;
-    if (!(f->models & (1u << (devsel / 10)))) return 0;
+    if (devsel < -1 || devsel >= 90) {
+        f->select_errors++;
+        f->error = -1011;
+        return 0;
+    }
     f->selected = devsel;
-    return 1;
+    f->sys_sel = -2;
+    if (devsel == -1) {
+        int m;
+        for (m = 1; m <= 8; m++)
+            if (ydpxfake__present(10 * m)) { f->sys_sel = 10 * m; break; }
+        return 0;
+    }
+    if (ydpxfake__present(devsel)) {
+        f->sys_sel = devsel;
+        return 1;
+    }
+    f->select_errors++;
+    f->error = -1012;
+    return 0;
 }
+/* A table look-up: no message, no error, no selection. */
 YDPXFAKE_API int DPxDetectDevice(int devsel) {
-    ydpxfake* f = &ydpxfake_g;
-    f->calls++;
-    return f->open && devsel >= 10 && devsel % 10 == 0 && devsel / 10 <= 8 && (f->models & (1u << (devsel / 10)));
+    ydpxfake_g.calls++;
+    return ydpxfake__present(devsel);
 }
 YDPXFAKE_API void DPxWriteRegCache(void) {
     ydpxfake* f = &ydpxfake_g;
@@ -380,9 +437,15 @@ YDPXFAKE_API void DPxWriteRam(unsigned address, unsigned length, const void* buf
 YDPXFAKE_API unsigned DPxGetRamSize(void) { ydpxfake_g.calls++; return ydpxfake_g.ram_size; }
 YDPXFAKE_API int DPxGetPartNumber(void) { ydpxfake_g.calls++; return ydpxfake_g.part[ydpxfake__sel_model() % 9]; }
 YDPXFAKE_API unsigned DPxGetFirmwareRev(void) { ydpxfake_g.calls++; return ydpxfake_g.fw[ydpxfake__sel_model() % 9]; }
+/* libdpx indexes its table by the system selection with no check. */
 YDPXFAKE_API const char* DPxGetSerialNumber(void) {
-    ydpxfake_g.calls++;
-    return ydpxfake_g.serial[ydpxfake__sel_model() % 9];
+    ydpxfake* f = &ydpxfake_g;
+    f->calls++;
+    if (f->sys_sel < 10 || f->sys_sel > 80) {
+        f->serial_oob++;
+        return "OOB";
+    }
+    return f->serial[f->sys_sel / 10];
 }
 YDPXFAKE_API void DPxEnableDinLogTimetags(void) { ydpxfake_g.calls++; ydpxfake_g.din_log_timetags = 1; }
 YDPXFAKE_API void DPxEnableDinLogEvents(void) { ydpxfake_g.calls++; ydpxfake_g.din_log_events = 1; }
@@ -457,6 +520,7 @@ YDPXFAKE_API unsigned DPxGetVidVPeriod(void) {
 }
 YDPXFAKE_API int DPxGetVidHActive(void) { ydpxfake_g.calls++; return 1920; }
 YDPXFAKE_API int DPxGetVidVActive(void) { ydpxfake_g.calls++; return 1080; }
+YDPXFAKE_API int DPxGetVidVTotal(void) { ydpxfake_g.calls++; return 1125; }
 YDPXFAKE_API void DPxSetPPxDlpSeqPgrm(int program) {
     ydpxfake* f = &ydpxfake_g;
     /* libdpx.h: contains an implicit DPxUpdateRegCache() */
@@ -494,6 +558,7 @@ static inline void ydpxfake_reset(void) {
     f->dev_start_ns = 123456789012LL;
     f->rng = 12345u;
     f->selected = -1;
+    f->sys_sel = -2;
 }
 
 #if defined(YSP_DPX_H_INCLUDED) && !defined(YDPXFAKE_NO_FILL)
@@ -525,7 +590,7 @@ static bool ydpxfake_fill(ydpx_lib* L) {
     L->EnableVidPsyncBlankLine = DPxEnableVidPsyncBlankLine; L->DisableVidPsyncBlankLine = DPxDisableVidPsyncBlankLine;
     L->IsVidPsyncBlankLine = DPxIsVidPsyncBlankLine; L->SetVidMode = DPxSetVidMode; L->GetVidMode = DPxGetVidMode;
     L->SetVidClut = DPxSetVidClut; L->GetVidVPeriod = DPxGetVidVPeriod; L->GetVidHActive = DPxGetVidHActive;
-    L->GetVidVActive = DPxGetVidVActive; L->SetPPxDlpSeqPgrm = DPxSetPPxDlpSeqPgrm;
+    L->GetVidVActive = DPxGetVidVActive; L->GetVidVTotal = DPxGetVidVTotal; L->SetPPxDlpSeqPgrm = DPxSetPPxDlpSeqPgrm;
     L->GetPPxDlpSeqPgrm = DPxGetPPxDlpSeqPgrm; L->EnablePPxRearProjection = DPxEnablePPxRearProjection;
     L->DisablePPxRearProjection = DPxDisablePPxRearProjection; L->IsPPxRearProjection = DPxIsPPxRearProjection;
     L->EnablePPxCeilingMount = DPxEnablePPxCeilingMount; L->DisablePPxCeilingMount = DPxDisablePPxCeilingMount;

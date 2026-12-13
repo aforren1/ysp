@@ -64,7 +64,7 @@
  *   Tested with the libdpx.so of VPixx Software Tools of 2024-10-23
  *   (vpixx-device-server release_9.1); libdpx has no version function, so
  *   the minimum is that build's symbol set: the 37 required functions in
- *   the struct, all present in it. A caller may fill the table itself (a
+ *   the struct, all present in it, as are the 33 optional ones. A caller may fill the table itself (a
  *   test's fake), leave handle NULL and call ydpx_lib_init(lib).
  *   libdpx keeps one global state (the selected device, the register
  *   cache, the last error), so the table holds the one lock every libdpx
@@ -76,10 +76,14 @@
  *   How libdpx reaches the device (docs/dpx.md, "The transport"): on
  *   Linux each register call is a request over TCP to VPixx's device
  *   server (127.0.0.1:9827), which owns the USB device. No server: open
- *   fails with "no VPixx device server". A request's own floor here was
- *   8.8 us (p50) and 14 us (p99) without a device; the USB transfer
- *   behind it (one 125 us microframe for a write, 250 us for a write and
- *   read back, libdpx.h) is not measured.
+ *   fails with "no VPixx device server". A raw request to the server
+ *   took 8.8 us at p50 and 11 us at p99 (5000 trips, no device, the
+ *   socket as libdpx sets it; i5-14500, Debian 12, kernel 6.11, idle);
+ *   the USB transfer behind it (one 125 us microframe for a write, 250 us
+ *   for a write and read back, libdpx.h) is not measured.
+ *   DPxSelectDevice() is local (a table look-up), but an absent device
+ *   prints "ERROR: Invalid device ..." to stderr and sets libdpx's error,
+ *   so this header calls DPxDetectDevice() before each select.
  *
  *   ---------------------------------------------------------------------
  *   OPEN, MATCH KEYS AND THE LIFECYCLE
@@ -90,7 +94,7 @@
  *   when no device answers: no server, no device, the wrong serial, the
  *   RAM too small for desc's buffers. Identification picks the I/O device
  *   (the first of DATAPixx3, DATAPixx2, DATAPixx, VIEWPixx, PROPixx
- *   controller, by DPxSelectDevice) and notes a PROPixx (the sequencer)
+ *   controller, by DPxDetectDevice) and notes a PROPixx (the sequencer)
  *   and a TRACKPixx. ydpx_identity() gives the model, part number,
  *   firmware revisions, RAM and serial; a YDPX_REC_IDENT record and TEXT
  *   records "model ...", "serial ..." log them.
@@ -168,7 +172,9 @@
  *   marker takes it over (counted in marks_lost). A pulse uses a table of
  *   codes 0 to 255 written to RAM at dout_base at open; a code from 256
  *   costs one DPxWriteRam() more. The schedule drives DOUT 15:0 only, all
- *   16 bits (libdpx.h). A vsync output returns after its write; the
+ *   16 bits (libdpx.h), and ends a pulse at 0: a ydpx_out_set() of bits
+ *   15:0 while a pulse runs is undone at the pulse's end. Keep levels on
+ *   DOUT 23:16 when pulses share the port. A vsync output returns after its write; the
  *   device holds the write until the sync, and the next round trip waits
  *   for it (up to one frame). Each output is one YDPX_REC_OUT record in
  *   ysp/device.h's OUT layout: i64[0] before, i64[1] after, i64[2] the
@@ -180,14 +186,18 @@
  *   CONFIGURATION (the thread that opened)
  *   ---------------------------------------------------------------------
  *   Each call writes, reads back, refuses a value the device did not take
- *   (YDPX_ERR_READBACK), stores the value for a reconnect and writes a
+ *   (YDPX_ERR_READBACK; the value is then not stored, and the device keeps
+ *   what it read back until the next call or reconnect writes the stored
+ *   configuration), stores a value it took for a reconnect and writes a
  *   YDPX_REC_CONFIG record (u32[0] YDPX_CFG_*, u32[1] the value asked,
  *   u32[2] the value read back, i32[3] the result):
  *     ydpx_pixel_mode(dev, YDPX_PIXEL_OFF, _RGB, _GB or _B)
  *     ydpx_psync(dev, line, YDPX_PSYNC_SINGLE_LINE | YDPX_PSYNC_BLANK_LINE)
  *     ydpx_din_drive(dev, dir, value)
  *     ydpx_vid_mode(dev, YDPX_VID_C24, _L48, _M16, _C48, ...)
- *     ydpx_vid_clut(dev, clut[768])      R0 G0 B0 R1 ..., at the next blank
+ *     ydpx_vid_clut(dev, clut[768])      R0 G0 B0 R1 ..., at the next blank;
+ *                                        no read back: stored when libdpx
+ *                                        reports no error
  *     ydpx_seq_set(dev, YDPX_SEQ_QUAD4X, ...)   the PROPixx sequencer
  *     ydpx_ppx_orient(dev, YDPX_ORIENT_REAR | YDPX_ORIENT_CEILING)
  *   and read: ydpx_seq_get(), ydpx_video() (the device's measured frame
@@ -200,7 +210,7 @@
  *   ---------------------------------------------------------------------
  *   SUB-FRAMES AND ENCODINGS (pure; any thread)
  *   ---------------------------------------------------------------------
- *   ydpx_subframes(prog, w, h, period_ns, orient, &sf) gives what the
+ *   ydpx_subframes_get(prog, w, h, period_ns, orient, &sf) gives what the
  *   PROPixx shows of one input frame: n sub-frames, each a source
  *   rectangle of the input, the channel shown (all three, or one shown as
  *   grey), its onset and length in ns from the frame's start. QUAD4X: Q1
@@ -208,7 +218,10 @@
  *   shown in that order, each full screen. QUAD12X: the red channel of Q1
  *   to Q4, then green, then blue, each grey. Onsets are k * period / n
  *   from the period you give (ydpx_video(): the device's measurement),
- *   never a nominal rate. The sources and what is not verified are in
+ *   never a nominal rate. latency_ns (one period) is an upper bound: VPixx
+ *   says the PROPixx waits for a complete frame, which arrives about
+ *   h / vtotal of a period after its first line (ydpx_video()). The
+ *   sources and what is not verified are in
  *   docs/dpx.md, "Sub-frames". ydpx_m16_encode/_decode and
  *   ydpx_c48_encode/_decode are the reference CPU encodings of the video
  *   modes M16 (red the high byte, green the low byte, blue the overlay
@@ -485,6 +498,7 @@ typedef struct ydpx_lib {
     unsigned (*GetVidVPeriod)(void);
     int      (*GetVidHActive)(void);
     int      (*GetVidVActive)(void);
+    int      (*GetVidVTotal)(void);
     void     (*SetPPxDlpSeqPgrm)(int program);
     int      (*GetPPxDlpSeqPgrm)(void);
     void     (*EnablePPxRearProjection)(void);
@@ -580,9 +594,13 @@ typedef struct ydpx_subframes {
     int           n;              /* sub-frames per input frame             */
     int           in_w, in_h;     /* the input frame                        */
     int64_t       period_ns;      /* the input frame period given           */
-    int64_t       latency_ns;     /* the PROPixx shows a frame after it has
-                                   * all of it (VPixx): one period, from the
-                                   * input frame's start to sub-frame 0     */
+    int64_t       latency_ns;     /* an upper bound: one period. VPixx says
+                                   * the PROPixx shows a frame once it has
+                                   * all of it; its last active line arrives
+                                   * about h / vtotal periods after the
+                                   * frame's first line (ydpx_video()), so
+                                   * the true delay is likely shorter, by
+                                   * the blanking. Not measured           */
     unsigned      flags;          /* YDPX_SF_*                              */
     ydpx_subframe s[YDPX_MAX_SUBFRAMES];
 } ydpx_subframes;
@@ -651,15 +669,21 @@ typedef struct ydpx_desc {
 #define YDPX_RT_RAM    4   /* DPxWriteRam                                    */
 #define YDPX_RT_OTHER  5   /* DPxOpen, DPxSetVidClut                         */
 #define YDPX_RT_KINDS  6
+#define YDPX_HIST_BINS 128 /* ydpx_stats.update_hist: 10 us bins           */
 
 typedef struct ydpx_stats {
     int          state;
     uint32_t     opens;
     uint64_t     polls, din_records, events, clamped;
+    uint64_t     din_torn;              /* polls that saw the DIN write
+                                         * address inside a record          */
     uint64_t     outs, outs_failed, marks, marks_lost;
     uint64_t     rt[YDPX_RT_KINDS];     /* round trips                     */
     int64_t      rt_ns[YDPX_RT_KINDS];  /* time in them, ns                */
     int64_t      rt_max_ns[YDPX_RT_KINDS];
+    /* DPxUpdateRegCache() round trips by length: bin k holds 10k to
+     * 10k + 10 us; the last bin, 1.27 ms and longer. For quantiles. */
+    uint32_t     update_hist[YDPX_HIST_BINS];
     int64_t      poll_max_ns;           /* the longest poll                */
     int64_t      reader_cpu_ns;         /* the reader thread's CPU time, as of
                                          * its last 256th poll (0 manual)   */
@@ -671,12 +695,23 @@ typedef struct ydpx_stats {
 typedef struct ydpx_video_info {
     int64_t  period_ns;        /* DPxGetVidVPeriod(): the device's measure  */
     int      w, h;             /* DPxGetVidHActive(), DPxGetVidVActive()    */
+    int      vtotal;           /* DPxGetVidVTotal(): lines a frame, with the
+                                * blanking; h / vtotal * period_ns is when
+                                * the last active line has arrived         */
     int      mode;             /* YDPX_VID_*                                */
     int      seq;              /* YDPX_SEQ_*; -1 = no PROPixx               */
     unsigned orient;           /* YDPX_ORIENT_*                             */
 } ydpx_video_info;
 
 #define YDPX__DIN_CHUNK 4000       /* 400 records a read                     */
+
+/* Internal: the stored configuration of an instance. */
+typedef struct ydpx__cfg_t {
+    unsigned    set;               /* YDPX_CFG_* bits (1u << cfg)            */
+    int         pixel, psync_line, vid, seq;
+    unsigned    psync_flags, orient;
+    uint32_t    dir, out;
+} ydpx__cfg_t;
 
 typedef struct ydpx_dev {
     ydpx_desc   d;
@@ -691,16 +726,16 @@ typedef struct ydpx_dev {
     uint32_t    din_mask;          /* box_bits | sync_bits                   */
     /* under the libdpx lock */
     uint32_t    io_devsel;
+    int         sel_failed;        /* a select since the last cfg_enter     */
     uint16_t    out_seq;
     int         mark_pending;
     uint16_t    mark_seq, mark_flags;
     uint32_t    mark_code;
     int64_t     mark_t0, pulse_end;
-    /* the stored configuration, written again after a reconnect */
-    unsigned    cfg_set;           /* YDPX_CFG_* bits (1u << cfg)            */
-    int         cfg_pixel, cfg_psync_line, cfg_vid, cfg_seq;
-    unsigned    cfg_psync_flags, cfg_orient;
-    uint32_t    cfg_dir, cfg_out;
+    /* the stored configuration, written again after a reconnect: values
+     * the device took (read back, or no libdpx error for the CLUT) */
+    ydpx__cfg_t cfg;
+    uint16_t    cfg_clut[768];
     int64_t     trigger_offset_ns; /* ydpx_trigger_channel()'s              */
     unsigned char din_buf[YDPX__DIN_CHUNK];
     union { unsigned char b[64]; void* p; int64_t i; double f; } thread_mem, state_mem;
@@ -714,9 +749,9 @@ YDPX_API void ydpx_close(ydpx_dev* dev);
 /* Manual mode: one poll. The state. */
 YDPX_API int  ydpx_poll(ydpx_dev* dev);
 YDPX_API int  ydpx_state(ydpx_dev* dev);
-/* May wait for a round trip in progress (up to a frame after a vsync
- * output). */
 YDPX_API void ydpx_stats_get(ydpx_dev* dev, ydpx_stats* out);
+/* May wait for a round trip in progress (up to a frame after a vsync
+ * output), or a reconnect's DPxOpen() and setup. */
 YDPX_API void ydpx_identity(ydpx_dev* dev, ydpx_ident* out);
 /* The ysp_rt time of a device time (ns since its power-up); 0 before the
  * fit has a map. Any thread. */
@@ -767,8 +802,9 @@ YDPX_API int ydpx_list(ydpx_lib* lib, ydpx_ident* out, int cap, char* err);
 #if defined(YSP_SCREEN_H_INCLUDED) && defined(YSP_DPX_H_INCLUDED) && !defined(YDPX__SCREEN_GLUE)
 #define YDPX__SCREEN_GLUE
 /* A ysp/screen.h trigger channel's callback; ctx is the instance. The
- * output's deadline is the vblank: the callback's deadline minus the
- * channel's offset. */
+ * output's deadline (its OUT record's i64[3]) is the callback's deadline
+ * minus the channel's offset: the planned vblank plus the screen's onset
+ * offset, the predicted onset. */
 static inline void ydpx_trigger_fn(void* ctx, const yscr_trigger_info* info) {
     ydpx_dev* dev = (ydpx_dev*)ctx;
     if (info->flags & YSCR_TRIG_FLUSHED) return;   /* the screen's close */
@@ -916,7 +952,7 @@ static const ydpx__sym ydpx__syms[] = {
     YDPX__S(YDPX_FEAT_PSYNC, DisableVidPsyncBlankLine), YDPX__S(YDPX_FEAT_PSYNC, IsVidPsyncBlankLine),
     YDPX__S(YDPX_FEAT_VIDEO, SetVidMode), YDPX__S(YDPX_FEAT_VIDEO, GetVidMode), YDPX__S(YDPX_FEAT_VIDEO, SetVidClut),
     YDPX__S(YDPX_FEAT_VIDEO, GetVidVPeriod), YDPX__S(YDPX_FEAT_VIDEO, GetVidHActive),
-    YDPX__S(YDPX_FEAT_VIDEO, GetVidVActive),
+    YDPX__S(YDPX_FEAT_VIDEO, GetVidVActive), YDPX__S(YDPX_FEAT_VIDEO, GetVidVTotal),
     YDPX__S(YDPX_FEAT_SEQ, SetPPxDlpSeqPgrm), YDPX__S(YDPX_FEAT_SEQ, GetPPxDlpSeqPgrm),
     YDPX__S(YDPX_FEAT_SEQ, EnablePPxRearProjection), YDPX__S(YDPX_FEAT_SEQ, DisablePPxRearProjection),
     YDPX__S(YDPX_FEAT_SEQ, IsPPxRearProjection), YDPX__S(YDPX_FEAT_SEQ, EnablePPxCeilingMount),
@@ -1141,6 +1177,11 @@ YDPX_API const char* ydpx_vid_mode_name(int mode) {
     }
 }
 
+static int ydpx__video_io(int m) {
+    return m == YDPX_MODEL_DATAPIXX || m == YDPX_MODEL_DATAPIXX2 || m == YDPX_MODEL_DATAPIXX3 ||
+           m == YDPX_MODEL_VIEWPIXX || m == YDPX_MODEL_PROPIXX_CTRL;
+}
+
 static int ydpx__cap_ret(const char** why, const char* text, int v) {
     if (why) *why = text;
     return v;
@@ -1161,27 +1202,30 @@ YDPX_API int ydpx_cap(const ydpx_ident* id, unsigned feat, const char** why) {
             m == YDPX_MODEL_VIEWPIXX || m == YDPX_MODEL_PROPIXX_CTRL)
             return ydpx__cap_ret(why, "the I/O subsystem of DATAPixx, VIEWPixx and the PROPixx controller", YDPX_CAP_YES);
         return ydpx__cap_ret(why, "not an I/O device", YDPX_CAP_NO);
+    /* Pixel Mode needs a device with both video and DOUT: the video
+     * processors with an I/O subsystem. libdpx.h names one model for each
+     * mode; the others of that group are TRY alike. */
     case YDPX_FEAT_PIXEL:
         if (m == YDPX_MODEL_VIEWPIXX)
             return fw >= 31 ? ydpx__cap_ret(why, "libdpx.h: VIEWPixx rev >= 31", YDPX_CAP_YES)
                             : ydpx__cap_ret(why, "libdpx.h: VIEWPixx rev >= 31 only", YDPX_CAP_NO);
-        if (m == YDPX_MODEL_DATAPIXX3 || m == YDPX_MODEL_PROPIXX_CTRL || m == YDPX_MODEL_DATAPIXX2)
+        if (ydpx__video_io(m))
             return ydpx__cap_ret(why, "libdpx.h names VIEWPixx only; the read back decides", YDPX_CAP_TRY);
-        return ydpx__cap_ret(why, "no video input to read", YDPX_CAP_NO);
+        return ydpx__cap_ret(why, "not a video processor with digital outputs", YDPX_CAP_NO);
     case YDPX_FEAT_PIXEL_GB:
         if (m == YDPX_MODEL_VIEWPIXX)
             return fw >= 48 ? ydpx__cap_ret(why, "libdpx.h: VIEWPixx rev >= 48", YDPX_CAP_YES)
                             : ydpx__cap_ret(why, "libdpx.h: VIEWPixx rev >= 48 only", YDPX_CAP_NO);
-        if (m == YDPX_MODEL_DATAPIXX3 || m == YDPX_MODEL_PROPIXX_CTRL || m == YDPX_MODEL_DATAPIXX2)
+        if (ydpx__video_io(m))
             return ydpx__cap_ret(why, "libdpx.h names VIEWPixx only; the read back decides", YDPX_CAP_TRY);
-        return ydpx__cap_ret(why, "no video input to read", YDPX_CAP_NO);
+        return ydpx__cap_ret(why, "not a video processor with digital outputs", YDPX_CAP_NO);
     case YDPX_FEAT_PIXEL_B:
         if (m == YDPX_MODEL_DATAPIXX3)
             return fw >= 27 ? ydpx__cap_ret(why, "libdpx.h: DATAPixx3 rev >= 27", YDPX_CAP_YES)
                             : ydpx__cap_ret(why, "libdpx.h: DATAPixx3 rev >= 27 only", YDPX_CAP_NO);
-        if (m == YDPX_MODEL_VIEWPIXX || m == YDPX_MODEL_PROPIXX_CTRL)
+        if (ydpx__video_io(m))
             return ydpx__cap_ret(why, "libdpx.h names DATAPixx3 only; the read back decides", YDPX_CAP_TRY);
-        return ydpx__cap_ret(why, "no video input to read", YDPX_CAP_NO);
+        return ydpx__cap_ret(why, "not a video processor with digital outputs", YDPX_CAP_NO);
     case YDPX_FEAT_PSYNC:
     case YDPX_FEAT_VIDEO:
         if (m == YDPX_MODEL_DATAPIXX || m == YDPX_MODEL_DATAPIXX2 || m == YDPX_MODEL_DATAPIXX3 ||
@@ -1389,6 +1433,14 @@ static void ydpx__text(ydpx_dev* dev, int64_t t, const char* what, const char* t
     } while (i < n);
 }
 
+static int ydpx__running(ydpx_dev* dev) {
+    int s;
+    ydpx__lock(ydpx__smx(dev));
+    s = dev->state;
+    ydpx__unlock(ydpx__smx(dev));
+    return s == YDPX_RUNNING;
+}
+
 static void ydpx__set_state(ydpx_dev* dev, int s, uint32_t why) {
     yrt_payload u;
     int old;
@@ -1414,6 +1466,10 @@ static void ydpx__count(ydpx_dev* dev, int kind, int64_t ns) {
     dev->st.rt[kind]++;
     dev->st.rt_ns[kind] += ns;
     if (ns > dev->st.rt_max_ns[kind]) dev->st.rt_max_ns[kind] = ns;
+    if (kind == YDPX_RT_UPDATE) {
+        int64_t b = ns < 0 ? 0 : ns / 10000;
+        dev->st.update_hist[b < YDPX_HIST_BINS - 1 ? b : YDPX_HIST_BINS - 1]++;
+    }
     ydpx__unlock(ydpx__smx(dev));
 }
 
@@ -1424,9 +1480,15 @@ static void ydpx__update(ydpx_dev* dev) {
 }
 
 /* libdpx keeps one selected device for the process. Every entry point
- * selects the device it needs first, so none restores the selection. */
-static void ydpx__select(ydpx_dev* dev, int devsel) {
-    (void)dev->d.lib->SelectDevice(devsel);
+ * selects the device it needs first, so none restores the selection. The
+ * detect first: selecting a device that went away prints to stderr and
+ * sets libdpx's error. A failure is noted in sel_failed, which the
+ * configuration calls report. */
+static int ydpx__select(ydpx_dev* dev, int devsel) {
+    const ydpx_lib* L = dev->d.lib;
+    if (L->DetectDevice(devsel) && L->SelectDevice(devsel)) return 1;
+    dev->sel_failed = 1;
+    return 0;
 }
 
 static void ydpx__le16(unsigned char* p, unsigned v) {
@@ -1451,35 +1513,35 @@ static void ydpx__write_dout_table(ydpx_dev* dev) {
 /* The stored configuration into the register cache (no round trip). */
 static void ydpx__apply_io_cfg(ydpx_dev* dev) {
     const ydpx_lib* L = dev->d.lib;
-    if (dev->cfg_set & (1u << YDPX_CFG_PIXEL)) {
+    if (dev->cfg.set & (1u << YDPX_CFG_PIXEL)) {
         if (L->DisableDoutPixelMode) L->DisableDoutPixelMode();
         if (L->DisableDoutPixelModeGB) L->DisableDoutPixelModeGB();
         if (L->DisableDoutPixelModeB) L->DisableDoutPixelModeB();
-        if (dev->cfg_pixel == YDPX_PIXEL_RGB && L->EnableDoutPixelMode) L->EnableDoutPixelMode();
-        if (dev->cfg_pixel == YDPX_PIXEL_GB && L->EnableDoutPixelModeGB) L->EnableDoutPixelModeGB();
-        if (dev->cfg_pixel == YDPX_PIXEL_B && L->EnableDoutPixelModeB) L->EnableDoutPixelModeB();
+        if (dev->cfg.pixel == YDPX_PIXEL_RGB && L->EnableDoutPixelMode) L->EnableDoutPixelMode();
+        if (dev->cfg.pixel == YDPX_PIXEL_GB && L->EnableDoutPixelModeGB) L->EnableDoutPixelModeGB();
+        if (dev->cfg.pixel == YDPX_PIXEL_B && L->EnableDoutPixelModeB) L->EnableDoutPixelModeB();
     }
-    if ((dev->cfg_set & (1u << YDPX_CFG_PSYNC)) && !(L->missing & YDPX_FEAT_PSYNC)) {
-        L->SetVidPsyncRasterLine(dev->cfg_psync_line);
-        if (dev->cfg_psync_flags & YDPX_PSYNC_SINGLE_LINE) L->EnableVidPsyncSingleLine();
+    if ((dev->cfg.set & (1u << YDPX_CFG_PSYNC)) && !(L->missing & YDPX_FEAT_PSYNC)) {
+        L->SetVidPsyncRasterLine(dev->cfg.psync_line);
+        if (dev->cfg.psync_flags & YDPX_PSYNC_SINGLE_LINE) L->EnableVidPsyncSingleLine();
         else L->DisableVidPsyncSingleLine();
-        if (dev->cfg_psync_flags & YDPX_PSYNC_BLANK_LINE) L->EnableVidPsyncBlankLine();
+        if (dev->cfg.psync_flags & YDPX_PSYNC_BLANK_LINE) L->EnableVidPsyncBlankLine();
         else L->DisableVidPsyncBlankLine();
     }
-    if (dev->cfg_set & (1u << YDPX_CFG_DRIVE)) {
-        L->SetDinDataDir((int)dev->cfg_dir);
-        L->SetDinDataOut((int)dev->cfg_out);
+    if (dev->cfg.set & (1u << YDPX_CFG_DRIVE)) {
+        L->SetDinDataDir((int)dev->cfg.dir);
+        L->SetDinDataOut((int)dev->cfg.out);
     }
-    if ((dev->cfg_set & (1u << YDPX_CFG_VID)) && !(L->missing & YDPX_FEAT_VIDEO)) L->SetVidMode(dev->cfg_vid);
+    if ((dev->cfg.set & (1u << YDPX_CFG_VID)) && !(L->missing & YDPX_FEAT_VIDEO)) L->SetVidMode(dev->cfg.vid);
 }
 
 static void ydpx__apply_ppx_cfg(ydpx_dev* dev) {
     const ydpx_lib* L = dev->d.lib;
     if (L->missing & YDPX_FEAT_SEQ) return;
-    if (dev->cfg_set & (1u << YDPX_CFG_ORIENT)) {
-        if (dev->cfg_orient & YDPX_ORIENT_REAR) L->EnablePPxRearProjection();
+    if (dev->cfg.set & (1u << YDPX_CFG_ORIENT)) {
+        if (dev->cfg.orient & YDPX_ORIENT_REAR) L->EnablePPxRearProjection();
         else L->DisablePPxRearProjection();
-        if (dev->cfg_orient & YDPX_ORIENT_CEILING) L->EnablePPxCeilingMount();
+        if (dev->cfg.orient & YDPX_ORIENT_CEILING) L->EnablePPxCeilingMount();
         else L->DisablePPxCeilingMount();
     }
 }
@@ -1492,6 +1554,18 @@ static void ydpx__clean_serial(char* dst, size_t cap, const char* src) {
             if (c > 0x20 && c < 0x7f) dst[n++] = (char)c;
         }
     dst[n] = '\0';
+}
+
+/* The selected device's part, firmware, RAM and serial. Called right after
+ * a DPxSelectDevice() that succeeded: DPxGetSerialNumber() indexes libdpx's
+ * device table by its system selection, which DPxSelectDevice() and every
+ * register getter set from the user's selection, and which is -2 (out of
+ * the table) after a failed select. The getters before it set it again. */
+static void ydpx__read_ident(const ydpx_lib* L, ydpx_ident* id) {
+    id->part = L->GetPartNumber();
+    id->firmware = L->GetFirmwareRev();
+    id->ram_bytes = L->GetRamSize();
+    if (L->GetSerialNumber) ydpx__clean_serial(id->serial, sizeof id->serial, L->GetSerialNumber());
 }
 
 /* DPxOpen() and identification. 0, or a YDPX_ERR_* with the message in
@@ -1514,38 +1588,41 @@ static int ydpx__identify(const ydpx_lib* L, ydpx_ident* id, char* msg, size_t c
         L->Close();
         return YDPX_ERR_DPX;
     }
+    /* DPxDetectDevice() first: a DPxSelectDevice() of an absent device
+     * prints to stderr, sets libdpx's error and leaves no device selected
+     * (libdpx 2024-10-23, disassembled); the detect is a table look-up */
     for (i = 0; i < 5; i++)
-        if (L->SelectDevice(YDPX_DEVSEL(order[i]))) { id->model = order[i]; break; }
+        if (L->DetectDevice(YDPX_DEVSEL(order[i]))) { id->model = order[i]; break; }
     if (!id->model) {
         snprintf(msg, cap, "libdpx opened, but no DATAPixx, VIEWPixx or PROPixx controller is among its devices");
         L->Close();
         return YDPX_ERR_UNSUPPORTED;
     }
-    if (L->SelectDevice(YDPX_DEVSEL(YDPX_MODEL_TRACKPIXX))) id->has |= YDPX_HAS_TRACKPIXX;
-    if (L->SelectDevice(YDPX_DEVSEL(YDPX_MODEL_PROPIXX))) {
+    if (L->DetectDevice(YDPX_DEVSEL(YDPX_MODEL_TRACKPIXX))) id->has |= YDPX_HAS_TRACKPIXX;
+    if (L->DetectDevice(YDPX_DEVSEL(YDPX_MODEL_PROPIXX)) && L->SelectDevice(YDPX_DEVSEL(YDPX_MODEL_PROPIXX))) {
         id->has |= YDPX_HAS_PROPIXX;
         id->ppx_firmware = L->GetFirmwareRev();
     }
     id->devsel = YDPX_DEVSEL(id->model);
-    (void)L->SelectDevice(id->devsel);
-    id->part = L->GetPartNumber();
-    id->firmware = L->GetFirmwareRev();
-    id->ram_bytes = L->GetRamSize();
-    /* DPxGetSerialNumber() reads libdpx's table at the selected device:
-     * call it with a device selected, never with DPX_DEVSEL_AUTO */
-    if (L->GetSerialNumber) ydpx__clean_serial(id->serial, sizeof id->serial, L->GetSerialNumber());
+    if (!L->SelectDevice(id->devsel)) {
+        snprintf(msg, cap, "libdpx detected %s but did not select it", ydpx_model_name(id->model));
+        L->Close();
+        return YDPX_ERR_DPX;
+    }
+    ydpx__read_ident(L, id);
     return YDPX_OK;
 }
 
 /* Setup after an identification: the DIN log, the pulse table, the stored
  * configuration, in as few round trips as libdpx allows. The libdpx lock
- * held; 0 or a YDPX_ERR_* with the reason in dev->err. */
-static int ydpx__setup(ydpx_dev* dev) {
+ * held; 0 or a YDPX_ERR_* with the reason in msg (not dev->err: the
+ * reader thread runs it on a reconnect, while the caller may read that). */
+static int ydpx__setup(ydpx_dev* dev, char* msg, size_t cap) {
     const ydpx_lib* L = dev->d.lib;
     uint64_t need_din = (uint64_t)dev->d.din_base + dev->d.din_bytes;
     uint64_t need_dout = (uint64_t)dev->d.dout_base + 1028u;
     if (dev->id.ram_bytes && (need_din > dev->id.ram_bytes || need_dout > dev->id.ram_bytes)) {
-        snprintf(dev->err, sizeof dev->err, "ysp_dpx: the device has %u bytes of RAM; desc's DIN ring ends at %llu "
+        snprintf(msg, cap, "the device has %u bytes of RAM; desc's DIN ring ends at %llu "
                  "and the pulse table at %llu", dev->id.ram_bytes, (unsigned long long)need_din,
                  (unsigned long long)need_dout);
         return YDPX_ERR_UNSUPPORTED;
@@ -1565,18 +1642,25 @@ static int ydpx__setup(ydpx_dev* dev) {
     dev->din_rd = dev->d.no_din ? 0 : L->GetDinBuffWriteAddr();
     dev->din_state = (uint32_t)L->GetDinValue() & 0xFFFFu;
     ydpx__write_dout_table(dev);
-    if ((dev->id.has & YDPX_HAS_PROPIXX) && (dev->cfg_set & ((1u << YDPX_CFG_SEQ) | (1u << YDPX_CFG_ORIENT))) &&
+    if ((dev->cfg.set & (1u << YDPX_CFG_CLUT)) && !(L->missing & YDPX_FEAT_VIDEO)) {
+        uint16_t copy[768];
+        int64_t a = ydpx__now(dev);
+        memcpy(copy, dev->cfg_clut, sizeof copy);
+        L->SetVidClut(copy);
+        ydpx__count(dev, YDPX_RT_OTHER, ydpx__now(dev) - a);
+    }
+    if ((dev->id.has & YDPX_HAS_PROPIXX) && (dev->cfg.set & ((1u << YDPX_CFG_SEQ) | (1u << YDPX_CFG_ORIENT))) &&
         !(L->missing & YDPX_FEAT_SEQ)) {
         ydpx__select(dev, YDPX_DEVSEL(YDPX_MODEL_PROPIXX));
         ydpx__apply_ppx_cfg(dev);
-        if (dev->cfg_set & (1u << YDPX_CFG_SEQ)) {
+        if (dev->cfg.set & (1u << YDPX_CFG_SEQ)) {
             int64_t a = ydpx__now(dev);
-            L->SetPPxDlpSeqPgrm(dev->cfg_seq);   /* updates the cache itself */
+            L->SetPPxDlpSeqPgrm(dev->cfg.seq);   /* updates the cache itself */
             ydpx__count(dev, YDPX_RT_UPDATE, ydpx__now(dev) - a);
         } else ydpx__update(dev);
     }
     if (L->GetError() < 0) {
-        snprintf(dev->err, sizeof dev->err, "ysp_dpx: libdpx error %d in the setup", L->GetError());
+        snprintf(msg, cap, "libdpx error %d in the setup", L->GetError());
         return YDPX_ERR_DPX;
     }
     dev->mark_pending = 0;
@@ -1709,11 +1793,13 @@ static void ydpx__reconnect(ydpx_dev* dev, int64_t now) {
     ydpx_lib* L = dev->d.lib;
     ydpx_ident id;
     char msg[160];
-    int rc;
+    int rc, setup_failed = 0;
+    int64_t t_open;
     dev->next_try = ydpx__after(now, dev->d.retry_ns);
     ydpx__lock(ydpx__lmx(L));
+    t_open = ydpx__now(dev);
     rc = ydpx__identify(L, &id, msg, sizeof msg);
-    ydpx__count(dev, YDPX_RT_OTHER, 0);
+    ydpx__count(dev, YDPX_RT_OTHER, ydpx__now(dev) - t_open);
     if (rc == YDPX_OK) {
         ydpx_ident old = dev->id;
         dev->id = id;
@@ -1726,10 +1812,14 @@ static void ydpx__reconnect(ydpx_dev* dev, int64_t now) {
             ydpx__set_state(dev, YDPX_FAILED, YDPX_WHY_WRONG_DEVICE);
             return;
         }
-        rc = ydpx__setup(dev);
-        if (rc != YDPX_OK) L->Close();
+        rc = ydpx__setup(dev, msg, sizeof msg);
+        if (rc != YDPX_OK) {
+            L->Close();
+            setup_failed = 1;
+        }
     }
     ydpx__unlock(ydpx__lmx(L));
+    if (setup_failed) ydpx__text(dev, ydpx__now(dev), "setup", msg);
     if (rc != YDPX_OK) return;
     ydpx__fit_restart(dev);
     dev->stall_since = 0;
@@ -1751,14 +1841,18 @@ static void ydpx__poll_running(ydpx_dev* dev) {
     ydpx_lib* L = dev->d.lib;
     unsigned hi = 0, lo = 0, mhi = 0, mlo = 0, wr = 0;
     int64_t t0, t1, t_end;
-    int err, ready, mark = 0;
+    int err, ready, mark = 0, misaligned = 0;
     uint16_t mseq = 0, mflags = 0;
     uint32_t mcode = 0;
     int64_t mt0 = 0;
     size_t got = 0;
 
     ydpx__lock(ydpx__lmx(L));
-    ydpx__select(dev, (int)dev->io_devsel);
+    if (!ydpx__select(dev, (int)dev->io_devsel)) {   /* gone from libdpx's table */
+        ydpx__unlock(ydpx__lmx(L));
+        ydpx__lose(dev, YDPX_WHY_DISCONNECTED, ydpx__now(dev));
+        return;
+    }
     L->ClearError();
     t0 = ydpx__now(dev);
     L->UpdateRegCache();
@@ -1792,7 +1886,12 @@ static void ydpx__poll_running(ydpx_dev* dev) {
             /* libdpx keeps no count of records written, so a reader more
              * than a ring behind cannot tell: the ring is sized for that */
             if (run > YDPX__DIN_CHUNK) run = YDPX__DIN_CHUNK;
-            {
+            /* whole records only, as pypixxlib reads: a write address inside
+             * a record (one being written) waits for the next poll, and the
+             * read address stays on a record boundary */
+            if ((wr - base) % 10u) misaligned = 1;
+            run -= run % 10u;
+            if (run) {
                 int64_t a = ydpx__now(dev);
                 L->ReadRam(dev->din_rd, run, dev->din_buf);
                 ydpx__count(dev, YDPX_RT_READ, ydpx__now(dev) - a);
@@ -1822,6 +1921,7 @@ static void ydpx__poll_running(ydpx_dev* dev) {
         }
         ydpx__lock(ydpx__smx(dev));
         dev->st.polls++;
+        if (misaligned) dev->st.din_torn++;
         dev->st.last_poll_ns = t1;
         dev->st.last_device_ns = dns;
         if (mark) dev->st.marks++;
@@ -1920,6 +2020,7 @@ YDPX_API bool ydpx_open(ydpx_dev* dev, const ydpx_desc* desc) {
     const char* key;
     char msg[160];
     int rc;
+    int64_t t_open;
     if (!dev) return false;
     memset(dev, 0, sizeof *dev);
 #define YDPX__FAIL(...) do { snprintf(dev->err, sizeof dev->err, "ysp_dpx: " __VA_ARGS__); return false; } while (0)
@@ -1980,8 +2081,9 @@ YDPX_API bool ydpx_open(ydpx_dev* dev, const ydpx_desc* desc) {
     ydpx__set_state(dev, YDPX_OPENING, YDPX_WHY_START);
 
     ydpx__lock(ydpx__lmx(L));
+    t_open = ydpx__now(dev);
     rc = ydpx__identify(L, &dev->id, msg, sizeof msg);
-    ydpx__count(dev, YDPX_RT_OTHER, 0);
+    ydpx__count(dev, YDPX_RT_OTHER, ydpx__now(dev) - t_open);
     if (rc == YDPX_OK) {
         dev->io_devsel = (uint32_t)dev->id.devsel;
         if (!ydpx__key_ok(dev)) {
@@ -1990,11 +2092,8 @@ YDPX_API bool ydpx_open(ydpx_dev* dev, const ydpx_desc* desc) {
             rc = YDPX_ERR_STATE;
             L->Close();
         } else {
-            rc = ydpx__setup(dev);
-            if (rc != YDPX_OK) {
-                snprintf(msg, sizeof msg, "%s", dev->err + 9);   /* without "ysp_dpx: " */
-                L->Close();
-            }
+            rc = ydpx__setup(dev, msg, sizeof msg);
+            if (rc != YDPX_OK) L->Close();
         }
     }
     if (rc != YDPX_OK) L->owner = NULL;
@@ -2177,12 +2276,17 @@ static int ydpx__out(ydpx_dev* dev, uint32_t code, uint32_t mask, int64_t width,
         code > 0xFFFFFFu)
         return YDPX_ERR_ARG;
     L = dev->d.lib;
+    /* a reconnect holds the libdpx lock through DPxOpen() and the setup:
+     * a LOST instance answers without waiting for it */
+    if (!ydpx__running(dev)) return YDPX_ERR_STATE;
     ydpx__lock(ydpx__lmx(L));
     ydpx__lock(ydpx__smx(dev));
     s = dev->state;
     ydpx__unlock(ydpx__smx(dev));
-    if (s != YDPX_RUNNING) { ydpx__unlock(ydpx__lmx(L)); return YDPX_ERR_STATE; }
-    ydpx__select(dev, (int)dev->io_devsel);
+    if (s != YDPX_RUNNING || !ydpx__select(dev, (int)dev->io_devsel)) {
+        ydpx__unlock(ydpx__lmx(L));
+        return YDPX_ERR_STATE;
+    }
     L->ClearError();
     seq = ++dev->out_seq;
     t0 = ydpx__now(dev);
@@ -2280,15 +2384,24 @@ static int ydpx__cfg_enter(ydpx_dev* dev, unsigned feat, const char* what) {
                  L->missing_name[ydpx__group_index(feat)], L->path[0] ? L->path : "the table");
         return YDPX_ERR_SYMBOL;
     }
-    ydpx__lock(ydpx__lmx(L));
-    ydpx__lock(ydpx__smx(dev));
-    s = dev->state;
-    ydpx__unlock(ydpx__smx(dev));
+    s = YDPX_LOST;
+    if (ydpx__running(dev)) {   /* not waiting for a reconnect's lock */
+        ydpx__lock(ydpx__lmx(L));
+        ydpx__lock(ydpx__smx(dev));
+        s = dev->state;
+        ydpx__unlock(ydpx__smx(dev));
+        if (s != YDPX_RUNNING) ydpx__unlock(ydpx__lmx(L));
+    } else {
+        ydpx__lock(ydpx__smx(dev));
+        s = dev->state;
+        ydpx__unlock(ydpx__smx(dev));
+        if (s == YDPX_RUNNING) s = YDPX_LOST;   /* back since the check */
+    }
     if (s != YDPX_RUNNING) {
-        ydpx__unlock(ydpx__lmx(L));
         snprintf(dev->err, sizeof dev->err, "ysp_dpx: %s: the device is %s", what, ydpx_state_name(s));
         return YDPX_ERR_STATE;
     }
+    dev->sel_failed = 0;
     L->ClearError();
     return YDPX_OK;
 }
@@ -2299,19 +2412,23 @@ static int ydpx__cfg_refuse(ydpx_dev* dev, int rc) {
     return rc;
 }
 
-/* Leave it: the result, from libdpx's error and the read back. */
-static int ydpx__cfg_leave(ydpx_dev* dev, unsigned what, uint32_t asked, uint32_t got, const char* name) {
+/* Leave it: the result, from libdpx's error and the read back. A value
+ * the device did not take is not stored: old goes back, so a reconnect
+ * and the next configuration call write what was stored before. */
+static int ydpx__cfg_leave(ydpx_dev* dev, const ydpx__cfg_t* old, unsigned what, uint32_t asked, uint32_t got,
+                           const char* name) {
     ydpx_lib* L = dev->d.lib;
     int err = L->GetError(), rc = YDPX_OK;
+    if (dev->sel_failed && err >= 0) err = -1012;   /* libdpx's "invalid device" */
+    if (err < 0) rc = YDPX_ERR_DPX;
+    else if (asked != got) rc = YDPX_ERR_READBACK;
+    if (rc != YDPX_OK) dev->cfg = *old;
     ydpx__unlock(ydpx__lmx(L));
-    if (err < 0) {
-        rc = YDPX_ERR_DPX;
+    if (rc == YDPX_ERR_DPX)
         snprintf(dev->err, sizeof dev->err, "ysp_dpx: %s: libdpx error %d", name, err);
-    } else if (asked != got) {
-        rc = YDPX_ERR_READBACK;
+    else if (rc == YDPX_ERR_READBACK)
         snprintf(dev->err, sizeof dev->err, "ysp_dpx: %s: asked 0x%x, the device has 0x%x", name, (unsigned)asked,
                  (unsigned)got);
-    }
     ydpx__cfg_rec(dev, what, asked, got, rc);
     return rc;
 }
@@ -2319,6 +2436,7 @@ static int ydpx__cfg_leave(ydpx_dev* dev, unsigned what, uint32_t asked, uint32_
 YDPX_API int ydpx_pixel_mode(ydpx_dev* dev, int mode) {
     const ydpx_lib* L;
     unsigned feat;
+    ydpx__cfg_t old;
     uint32_t got;
     int rc;
     if (!dev || mode < YDPX_PIXEL_OFF || mode > YDPX_PIXEL_B) return YDPX_ERR_ARG;
@@ -2335,8 +2453,9 @@ YDPX_API int ydpx_pixel_mode(ydpx_dev* dev, int mode) {
             return ydpx__cfg_refuse(dev, YDPX_ERR_UNSUPPORTED);
         }
     }
-    dev->cfg_pixel = mode;
-    dev->cfg_set |= 1u << YDPX_CFG_PIXEL;
+    old = dev->cfg;
+    dev->cfg.pixel = mode;
+    dev->cfg.set |= 1u << YDPX_CFG_PIXEL;
     ydpx__select(dev, (int)dev->io_devsel);
     ydpx__apply_io_cfg(dev);
     ydpx__update(dev);
@@ -2344,39 +2463,43 @@ YDPX_API int ydpx_pixel_mode(ydpx_dev* dev, int mode) {
     if (L->IsDoutPixelModeB && L->IsDoutPixelModeB()) got = YDPX_PIXEL_B;
     else if (L->IsDoutPixelModeGB && L->IsDoutPixelModeGB()) got = YDPX_PIXEL_GB;
     else if (L->IsDoutPixelMode && L->IsDoutPixelMode()) got = YDPX_PIXEL_RGB;
-    return ydpx__cfg_leave(dev, YDPX_CFG_PIXEL, (uint32_t)mode, got, "Pixel Mode");
+    return ydpx__cfg_leave(dev, &old, YDPX_CFG_PIXEL, (uint32_t)mode, got, "Pixel Mode");
 }
 
 YDPX_API int ydpx_psync(ydpx_dev* dev, int line, unsigned flags) {
     const ydpx_lib* L;
+    ydpx__cfg_t old;
     uint32_t got;
     int rc;
     if (!dev || line < 0 || line > 0xFFFF || (flags & ~3u)) return YDPX_ERR_ARG;
     rc = ydpx__cfg_enter(dev, YDPX_FEAT_PSYNC, "pixel sync");
     if (rc != YDPX_OK) return rc;
     L = dev->d.lib;
-    dev->cfg_psync_line = line;
-    dev->cfg_psync_flags = flags;
-    dev->cfg_set |= 1u << YDPX_CFG_PSYNC;
+    old = dev->cfg;
+    dev->cfg.psync_line = line;
+    dev->cfg.psync_flags = flags;
+    dev->cfg.set |= 1u << YDPX_CFG_PSYNC;
     ydpx__select(dev, (int)dev->io_devsel);
     ydpx__apply_io_cfg(dev);
     ydpx__update(dev);
     got = ((uint32_t)L->GetVidPsyncRasterLine() & 0xFFFFu) | (L->IsVidPsyncSingleLine() ? 0x10000u : 0u) |
           (L->IsVidPsyncBlankLine() ? 0x20000u : 0u);
-    return ydpx__cfg_leave(dev, YDPX_CFG_PSYNC, (uint32_t)line | (flags << 16), got, "pixel sync");
+    return ydpx__cfg_leave(dev, &old, YDPX_CFG_PSYNC, (uint32_t)line | (flags << 16), got, "pixel sync");
 }
 
 YDPX_API int ydpx_din_drive(ydpx_dev* dev, uint32_t dir, uint32_t value) {
     const ydpx_lib* L;
+    ydpx__cfg_t old;
     uint32_t got;
     int rc;
     if (!dev || dir > 0xFFFFFFu || value > 0xFFFFFFu) return YDPX_ERR_ARG;
     rc = ydpx__cfg_enter(dev, 0, "DIN drive");
     if (rc != YDPX_OK) return rc;
     L = dev->d.lib;
-    dev->cfg_dir = dir;
-    dev->cfg_out = value & dir;
-    dev->cfg_set |= 1u << YDPX_CFG_DRIVE;
+    old = dev->cfg;
+    dev->cfg.dir = dir;
+    dev->cfg.out = value & dir;
+    dev->cfg.set |= 1u << YDPX_CFG_DRIVE;
     ydpx__select(dev, (int)dev->io_devsel);
     ydpx__apply_io_cfg(dev);
     ydpx__update(dev);
@@ -2384,11 +2507,12 @@ YDPX_API int ydpx_din_drive(ydpx_dev* dev, uint32_t dir, uint32_t value) {
      * what the device reads, not what was asked */
     got = (uint32_t)L->GetDinDataDir() & 0xFFFFFFu;
     if (got == dir) got = ((uint32_t)L->GetDinDataOut() & dir) == (value & dir) ? dir : ~dir;
-    return ydpx__cfg_leave(dev, YDPX_CFG_DRIVE, dir, got, "DIN drive");
+    return ydpx__cfg_leave(dev, &old, YDPX_CFG_DRIVE, dir, got, "DIN drive");
 }
 
 YDPX_API int ydpx_vid_mode(ydpx_dev* dev, int mode) {
     const ydpx_lib* L;
+    ydpx__cfg_t old;
     uint32_t got;
     int rc;
     if (!dev || !strcmp(ydpx_vid_mode_name(mode), "?")) return YDPX_ERR_ARG;
@@ -2403,18 +2527,20 @@ YDPX_API int ydpx_vid_mode(ydpx_dev* dev, int mode) {
         snprintf(dev->err, sizeof dev->err, "ysp_dpx: %s has no video processor", ydpx_model_name(dev->id.model));
         return ydpx__cfg_refuse(dev, YDPX_ERR_UNSUPPORTED);
     }
-    dev->cfg_vid = mode;
-    dev->cfg_set |= 1u << YDPX_CFG_VID;
+    old = dev->cfg;
+    dev->cfg.vid = mode;
+    dev->cfg.set |= 1u << YDPX_CFG_VID;
     ydpx__select(dev, (int)dev->io_devsel);
     L->SetVidMode(mode);
     ydpx__update(dev);
     got = (uint32_t)L->GetVidMode();
-    return ydpx__cfg_leave(dev, YDPX_CFG_VID, (uint32_t)mode, got, "video mode");
+    return ydpx__cfg_leave(dev, &old, YDPX_CFG_VID, (uint32_t)mode, got, "video mode");
 }
 
 YDPX_API int ydpx_vid_clut(ydpx_dev* dev, const uint16_t* clut768) {
     const ydpx_lib* L;
     uint16_t copy[768];
+    ydpx__cfg_t old;
     int64_t a;
     int rc;
     if (!dev || !clut768) return YDPX_ERR_ARG;
@@ -2422,17 +2548,25 @@ YDPX_API int ydpx_vid_clut(ydpx_dev* dev, const uint16_t* clut768) {
     if (rc != YDPX_OK) return rc;
     L = dev->d.lib;
     memcpy(copy, clut768, sizeof copy);   /* libdpx's parameter is not const */
+    old = dev->cfg;
     ydpx__select(dev, (int)dev->io_devsel);
     a = ydpx__now(dev);
     L->SetVidClut(copy);
     ydpx__count(dev, YDPX_RT_OTHER, ydpx__now(dev) - a);
-    /* no read back exists for the CLUT: libdpx's error is the check */
-    return ydpx__cfg_leave(dev, YDPX_CFG_CLUT, 768u, 768u, "CLUT");
+    /* no read back exists for the CLUT: libdpx's error is the check. Stored
+     * only then, and written again after a reconnect: a power cycle loses
+     * it, and a silent luminance error is the failure to avoid */
+    if (L->GetError() >= 0) {
+        memcpy(dev->cfg_clut, clut768, sizeof dev->cfg_clut);
+        dev->cfg.set |= 1u << YDPX_CFG_CLUT;
+    }
+    return ydpx__cfg_leave(dev, &old, YDPX_CFG_CLUT, 768u, 768u, "CLUT");
 }
 
 YDPX_API int ydpx_seq_set(ydpx_dev* dev, int prog) {
     const ydpx_lib* L;
     unsigned need = ydpx_seq_min_rev(prog);
+    ydpx__cfg_t old;
     uint32_t got;
     int64_t a;
     int rc;
@@ -2449,14 +2583,15 @@ YDPX_API int ydpx_seq_set(ydpx_dev* dev, int prog) {
                  ydpx_seq_name(prog), need, dev->id.ppx_firmware);
         return ydpx__cfg_refuse(dev, YDPX_ERR_UNSUPPORTED);
     }
-    dev->cfg_seq = prog;
-    dev->cfg_set |= 1u << YDPX_CFG_SEQ;
+    old = dev->cfg;
+    dev->cfg.seq = prog;
+    dev->cfg.set |= 1u << YDPX_CFG_SEQ;
     ydpx__select(dev, YDPX_DEVSEL(YDPX_MODEL_PROPIXX));
     a = ydpx__now(dev);
     L->SetPPxDlpSeqPgrm(prog);   /* updates the register cache itself */
     ydpx__count(dev, YDPX_RT_UPDATE, ydpx__now(dev) - a);
     got = (uint32_t)L->GetPPxDlpSeqPgrm();
-    return ydpx__cfg_leave(dev, YDPX_CFG_SEQ, (uint32_t)prog, got, "the sequencer");
+    return ydpx__cfg_leave(dev, &old, YDPX_CFG_SEQ, (uint32_t)prog, got, "the sequencer");
 }
 
 YDPX_API int ydpx_seq_get(ydpx_dev* dev) {
@@ -2484,6 +2619,7 @@ YDPX_API int ydpx_seq_get(ydpx_dev* dev) {
 
 YDPX_API int ydpx_ppx_orient(ydpx_dev* dev, unsigned orient) {
     const ydpx_lib* L;
+    ydpx__cfg_t old;
     uint32_t got;
     int rc;
     if (!dev || (orient & ~3u)) return YDPX_ERR_ARG;
@@ -2494,13 +2630,14 @@ YDPX_API int ydpx_ppx_orient(ydpx_dev* dev, unsigned orient) {
         snprintf(dev->err, sizeof dev->err, "ysp_dpx: no PROPixx among the devices");
         return ydpx__cfg_refuse(dev, YDPX_ERR_UNSUPPORTED);
     }
-    dev->cfg_orient = orient;
-    dev->cfg_set |= 1u << YDPX_CFG_ORIENT;
+    old = dev->cfg;
+    dev->cfg.orient = orient;
+    dev->cfg.set |= 1u << YDPX_CFG_ORIENT;
     ydpx__select(dev, YDPX_DEVSEL(YDPX_MODEL_PROPIXX));
     ydpx__apply_ppx_cfg(dev);
     ydpx__update(dev);
     got = (L->IsPPxRearProjection() ? YDPX_ORIENT_REAR : 0u) | (L->IsPPxCeilingMount() ? YDPX_ORIENT_CEILING : 0u);
-    return ydpx__cfg_leave(dev, YDPX_CFG_ORIENT, orient, got, "the orientation");
+    return ydpx__cfg_leave(dev, &old, YDPX_CFG_ORIENT, orient, got, "the orientation");
 }
 
 YDPX_API int ydpx_video(ydpx_dev* dev, ydpx_video_info* out) {
@@ -2517,6 +2654,7 @@ YDPX_API int ydpx_video(ydpx_dev* dev, ydpx_video_info* out) {
     out->period_ns = (int64_t)L->GetVidVPeriod();
     out->w = L->GetVidHActive();
     out->h = L->GetVidVActive();
+    out->vtotal = L->GetVidVTotal();
     out->mode = L->GetVidMode();
     if ((dev->id.has & YDPX_HAS_PROPIXX) && !(L->missing & YDPX_FEAT_SEQ)) {
         ydpx__select(dev, YDPX_DEVSEL(YDPX_MODEL_PROPIXX));
@@ -2539,12 +2677,13 @@ YDPX_API int ydpx_with(ydpx_dev* dev, int devsel, void (*fn)(void* ctx, const yd
     int s, ok;
     if (!dev || !dev->started || !fn) return YDPX_ERR_ARG;
     L = dev->d.lib;
+    if (!ydpx__running(dev)) return YDPX_ERR_STATE;
     ydpx__lock(ydpx__lmx(L));
     ydpx__lock(ydpx__smx(dev));
     s = dev->state;
     ydpx__unlock(ydpx__smx(dev));
     if (s != YDPX_RUNNING) { ydpx__unlock(ydpx__lmx(L)); return YDPX_ERR_STATE; }
-    ok = L->SelectDevice(devsel);
+    ok = L->DetectDevice(devsel) && L->SelectDevice(devsel);
     if (ok) fn(ctx, L);
     ydpx__unlock(ydpx__lmx(L));
     return ok ? YDPX_OK : YDPX_ERR_UNSUPPORTED;
@@ -2573,17 +2712,14 @@ YDPX_API int ydpx_list(ydpx_lib* lib, ydpx_ident* out, int cap, char* err) {
     }
     for (i = 0; i < 7 && n < cap; i++) {
         ydpx_ident* id;
-        if (!lib->SelectDevice(YDPX_DEVSEL(models[i]))) continue;
+        if (!lib->DetectDevice(YDPX_DEVSEL(models[i])) || !lib->SelectDevice(YDPX_DEVSEL(models[i]))) continue;
         id = &out[n++];
         memset(id, 0, sizeof *id);
         id->model = models[i];
         id->devsel = YDPX_DEVSEL(models[i]);
-        id->part = lib->GetPartNumber();
-        id->firmware = lib->GetFirmwareRev();
-        id->ram_bytes = lib->GetRamSize();
+        ydpx__read_ident(lib, id);
         id->has = first.has;
         id->ppx_firmware = first.ppx_firmware;
-        if (lib->GetSerialNumber) ydpx__clean_serial(id->serial, sizeof id->serial, lib->GetSerialNumber());
     }
     lib->Close();
     ydpx__unlock(ydpx__lmx(lib));
