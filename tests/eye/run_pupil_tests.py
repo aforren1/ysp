@@ -9,6 +9,10 @@ compares what each side decoded with what the mock sent.
      float32; Neon times within one RTP tick; Core times to the ns.
   3. Loss: the die, freeze, unplugged and (Core) big and negative scenarios
      must end as the C test expects (its exit code).
+  4. Review fixes: a hostile 't' reply (Core), a close during a slow connect
+     (both), an eye-event stream that fails to set up, a 2 s RTSP session
+     kept alive (Neon), and what the client sends back (UDP warm-up,
+     receiver reports).
 
 Run from the repository root, after building eye_pupil_test:
     uv run --no-project --python 3.12 python -I tests/eye/run_pupil_tests.py --bin ./eye_pupil_test --work DIR
@@ -263,6 +267,7 @@ def core(args, work):
         scen += [("negative", ["--timebase", "-1.5"])]
     else:
         scen += [("freeze", ["--freeze-after", "300"]), ("big", ["--big"]), ("negative", ["--timebase", "-1.5"])]
+    scen += [("hostile", ["--hostile-time"]), ("slowclose", ["--reply-delay-ms", "1500"])]
     for sc, extra in scen:
         log = os.path.join(work, "core_%s.jsonl" % sc)
         out = os.path.join(work, "c_core_%s.tsv" % sc)
@@ -431,6 +436,8 @@ def neon(args, work):
             neon_official_compare(fmt, off, mlog, tick)
         for tr, path in outs.items():
             neon_compare(fmt, tr, mlog, path, tick)
+        neon_uplink(fmt, trs, mlog)
+    neon_fixes(args, work)
     loss = (("freeze", ["--freeze-after", "400"]), ("die", ["--die-after", "400"]), ("unplugged", ["--unplugged"]))
     for sc, extra in loss:
         for tr in (("udp",) if args.quick and sc != "die" else ("tcp",) if args.quick else ("udp", "tcp")):
@@ -443,6 +450,52 @@ def neon(args, work):
                 check(rc == 0, "neon %s %s: exit %d" % (sc, tr, rc))
             finally:
                 stop(p)
+
+
+def neon_uplink(fmt, trs, mlog):
+    """aiortsp's uplink: 5 warm-up datagrams of 200 bytes to each server
+    port (UDP), then receiver reports (UDP to the RTCP port, or
+    interleaved channel 1)."""
+    for kind in ("gaze", "eye_events"):
+        udp = [r for r in mlog if r.get("kind") == "client_udp" and r["stream"] == kind]
+        warm = {w: sum(1 for r in udp if r["port"] == w and r["n"] == 200) for w in ("rtp", "rtcp")}
+        rr_udp = sum(1 for r in udp if r["port"] == "rtcp" and r["n"] != 200 and r["pt"] == 201)
+        rr_tcp = sum(1 for r in mlog if r.get("kind") == "client_rtcp" and r["stream"] == kind and r["chan"] == 1
+                     and r["pt"] == 201)
+        print("  neon %3d %s uplink: warm-up rtp %d, rtcp %d; receiver reports udp %d, tcp %d" % (
+            fmt, kind, warm["rtp"], warm["rtcp"], rr_udp, rr_tcp))
+        if "udp" in trs:
+            check(warm["rtp"] >= 5 and warm["rtcp"] >= 5, "neon %d %s: UDP warm-up %s" % (fmt, kind, warm))
+            check(rr_udp >= 1, "neon %d %s: no receiver report over UDP" % (fmt, kind))
+        if "tcp" in trs:
+            check(rr_tcp >= 1, "neon %d %s: no receiver report over TCP" % (fmt, kind))
+
+
+def neon_fixes(args, work):
+    trs = ("udp",) if args.quick else ("udp", "tcp")
+    for sc, cmd_sc, extra in (("keepalive", "normal", ["--session-timeout", "2"]),
+                              ("noevents", "noevents", ["--events-fail"]),
+                              ("slowclose", "slowclose", ["--rtsp-delay-ms", "1500"])):
+        for tr in trs:
+            log = os.path.join(work, "neon_%s_%s.jsonl" % (sc, tr))
+            p, ports = start_mock("mock_neon.py", [], log, ["--duration", "30", "--gaze-format", "105"] + extra)
+            try:
+                rc = run_c(args, ["neon", str(ports["http"]), os.path.join(work, "c_neon_%s_%s.tsv" % (sc, tr)),
+                                  tr, cmd_sc])
+                check(rc == 0, "neon %s %s: exit %d" % (sc, tr, rc))
+            finally:
+                stop(p)
+            mlog = jsonl(log)
+            if sc == "keepalive":
+                kas = [r for r in mlog if r.get("kind") == "rtsp" and r["method"] in ("GET_PARAMETER", "OPTIONS")
+                       and r["stream"] == "gaze"]
+                expired = [r for r in mlog if r.get("kind") == "rtsp_expired"]
+                print("  neon keepalive %s: %d keepalives on gaze after the first OPTIONS, %d sessions expired" % (
+                    tr, len(kas) - 1, len(expired)))
+                # the mock ends a session 2 s after its last request; the run
+                # plays for more than 3 s
+                check(len(kas) - 1 >= 1 and not expired, "neon keepalive %s: %d keepalives, %d expired" % (
+                    tr, len(kas) - 1, len(expired)))
 
 
 def deps_ok():

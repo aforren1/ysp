@@ -231,6 +231,9 @@ publication of the stats under a lock, and the reader thread.
 | Silence | The Pupil transports report no data for `silent_ns` as an error, which `alive()` turns into LOST | A frozen phone or Capture keeps the TCP link up; the core's own check runs only while recording, and Pupil devices send data without a recording |
 | Core calibration | Capture's own: `should_start` notifications out, `started`, `successful`, `failed` (with the reason) and `stopped` in | Capture draws its targets on its own screen; the reader follows its notifications so `yeye_cal_poll()` works the same. Capture announces no validation result (it logs the accuracy), so validation is DONE at `validation.stopped` |
 | Blocking HTTP | Neon's recording and event calls hold the reader for one HTTP round trip | They are rare (a mark per trial event, two recording calls). An asynchronous HTTP client would add a state machine for no measured need. A device run must measure the round trip; if it costs samples, make it asynchronous |
+| Device time range | Every Pupil device time and end is inside +-2^62 ns (146 years); a datum outside is refused (decoders) or dropped and counted (`range_n`, one TEXT record "dropped") | Hostile payloads made signed overflow (a fixation at 9e9 s with a duration of 1e12 ms). With the bound, the difference of any two times and a time plus the core's 2^62 tick bias fit an int64 |
+| Close during a connect | The connect's steps check the reader's stop flag between them (`YEYE__PL_E_CANCEL`) | Each step waits up to 2 s (`YEYE__PL_OPEN_NS`), and a close waited for every step. Measured against mocks that answer each step after 1.5 s, the close 0.3 s into the connect: without the check 5.2 s (Core) and 11.7 s (Neon); with it 1.2 s for both. What remains: a close waits for the step in progress, up to 2 s (a connect or a reply); a wait inside a step is not cut short |
+| Neon eye events | A failed eye-event stream leaves gaze running | Gaze is what an experiment needs; before, the whole open failed and the state stayed OPENING while gaze worked |
 | Core message size | 192 KB; a larger message is skipped and counted (`dropped`) | A blink carries its pupil history: 15 KB for the mock's 40 data (half of them 3D). Real data and plugins' messages may be larger (a device run checks). The state must fit the 256 KB backend block with the other buffers |
 
 ## The Pupil Labs protocols
@@ -256,7 +259,12 @@ requests are one-frame strings, and the replies are strings:
 | `t` | Pupil time: Python's `repr()` of a float, in seconds |
 | `T <s>` | Sets pupil time |
 | `R [name]`, `r` | Starts or stops a recording |
-| `notify.<subject>` and a msgpack frame | `Notification received` |
+| `notify.<subject>` and a msgpack frame | `Message forwarded.` (`pupil_remote_controller.py`) |
+
+The backend copies a reply into a fixed buffer (64 bytes for `t`,
+`SUB_PORT` and `PUB_PORT`). A reply that does not fit is refused as an
+unexpected answer, not cut: the REQ cycle is complete, so the socket
+stays in use.
 
 Data messages have two frames or more: the topic, the msgpack payload,
 and raw frames that the payload names. The backend subscribes to these
@@ -285,11 +293,39 @@ connect starts it with `notify.start_plugin`.
   eye-events sensors. A gaze sensor that is not connected keeps the state
   OPENING (TEXT record "connect": "stream not available").
 - `POST /api/recording:start`, `:stop_and_save`; `POST /api/event` with
-  `{"name", "timestamp"}` in Unix ns.
+  `{"name", "timestamp"}` in Unix ns. A POST without a body sends
+  `Content-Length: 0`, as aiohttp does.
+- The HTTP calls share one kept-alive connection, as the official
+  client's aiohttp session does. The backend uses it again while it is
+  idle for less than 15 s (aiohttp's `keepalive_timeout`) and the server
+  has not closed it. On a new connection a mark costs a TCP handshake and
+  the request: 2 round trips or more on the reader thread, up to the 1 s
+  request timeout. On a kept connection it costs 1 round trip. A request
+  is not sent again if the server closes the connection before its
+  reply, so an event is never sent twice.
 - RTSP 1.0 per sensor at `rtsp://ip:port/?params`: OPTIONS, DESCRIBE,
   SETUP, PLAY, and GET_PARAMETER as a keepalive at 0.9 times the session
-  timeout. The SDP gives the payload type and the clock rate.
-- RTCP sender reports give one (NTP time, RTP time) pair each.
+  timeout. The SDP gives the payload type and the clock rate. The primary
+  media is the first video, audio or application m-line, as
+  `get_primary_media()`. As aiortsp's parser, the last valid `rtpmap` of
+  that media and the last session-level `a=control` are used, and an
+  `a=control` after any m-line is not the session's. An SDP without an
+  `rtpmap` in the primary media, or with a clock rate of 0, is refused:
+  the official client fails there too (KeyError, ZeroDivisionError).
+- Over UDP, as aiortsp: SETUP's `server_port` is read; after SETUP, 5
+  datagrams of 200 random bytes go to each server port (a NAT or a
+  firewall between then lets the stream in); receiver reports with a
+  CNAME go to the RTCP port about 2 s after the first sender report, then
+  every 4 s (aiortsp: 1 to 3 s, then 2 to 6 s; its jitter field is its
+  estimate, here 0). Over TCP the receiver reports go on interleaved
+  channel 1.
+- RTCP sender reports give one (NTP time, RTP time) pair each. A new SSRC
+  (the phone restarted the stream) drops the old report: no sample leaves
+  until the new sender's first report. The official client keeps the old
+  report.
+- If the eye-event stream fails to open, the backend goes on with gaze
+  only: `yeye_info.lib` ends with "no eye events", and a TEXT record
+  "no eye events" gives the reason.
 - Time Echo (TCP, the port from the status): 8 bytes out (a token,
   big-endian uint64), 16 bytes back (the token and the phone's Unix time
   in ms).
@@ -344,13 +380,20 @@ the Time Sync plugin step pupil time; the fit sees a step as a restart.
 5. Neon: which gaze lengths each app version sends.
 6. Neon: the sender-report interval and the delay before the first one
    (no sample leaves before it).
-7. Neon: the HTTP round trip of a mark on the rig's Wi-Fi.
+7. Neon: the HTTP round trip of a mark on the rig's Wi-Fi, and that the
+   Companion app keeps the connection alive (else every mark pays a TCP
+   handshake too).
 8. Core: the largest messages (blinks with a long history, plugins'
    frames) against the 192 KB limit.
 9. Both: the BRACKET widths over Wi-Fi and wired networks
    (`stats.bracket.width_ns`), to set `width_ns`.
 10. Both: the end-to-end latency (arrival minus `t`) and the timing tier
     from a photodiode run.
+11. Neon over UDP: SETUP's reply has `server_port`; the warm-up datagrams
+    reach the phone; the app accepts the receiver reports (and if it
+    stops a stream without them).
+12. Neon: the sender reports' SSRC equals the RTP packets' SSRC, and the
+    RTSP session timeout the app gives.
 
 ## The library's behavior
 

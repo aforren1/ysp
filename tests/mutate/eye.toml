@@ -476,7 +476,7 @@ id = "pupil-17"
 name = "the MARK record's device time not the one sent"
 test = "pupil_live"
 expect = "survived"
-why = "The record must hold the device time the tracker's file has. Expected to survive: with a BRACKET map both come from the same map at the same t_ns; they differ only on the newest-pair fallback before a map, which no test reaches on demand."
+why = "The record must hold the device time the tracker's file has. Expected to survive: the BRACKET fit is ready from its first pair (measured: pairs 1, ready 1), so the core and the backend take the same map at the same t_ns; the newest-pair fallback runs only in the step that took the first pair, before the fit is published, which no test reaches on demand."
 find = '    if (have) { *flags |= YEYE_MARK_DEVTIME; *dev_io = dev; }'
 replace = '    if (have) *flags |= YEYE_MARK_DEVTIME;'
 
@@ -517,3 +517,149 @@ test = "pupil_live"
 why = "Time Echo's pairs are as wide as the round trip plus one poll; a limit below that rejects every pair and leaves no map."
 find = '''    "pupil_neon", 1000000, YRT_MS(20),'''
 replace = '''    "pupil_neon", 1000000, YRT_US(100),'''
+
+[[mutant]]
+id = "pupil-22"
+name = "a REP reply longer than its buffer passed on"
+test = "pupil"
+why = "yeye__pl_core_time parsed its reply with the full length after a cut copy into 64 bytes: a stack over-read on every probe."
+find = '        if (rx->len[1] >= cap) { reply[0] = 0; return YEYE__PL_E_BIG; }'
+replace = '        if (rx->len[1] >= cap) { /* cut */ }'
+
+[[mutant]]
+id = "pupil-23"
+name = "Capture's 't' past 2^62 ns accepted"
+test = "pupil"
+why = "A time beyond the bound overflows in the core's tick bias and in differences."
+find = '    if (q >= YEYE__PL_T_MAX) return YEYE__PL_E_BAD;'
+replace = '    if (q < 0) return YEYE__PL_E_BAD;'
+
+[[mutant]]
+id = "pupil-24"
+name = "a fixation's end past 2^62 ns accepted"
+test = "pupil"
+why = "The end feeds dev minus end in the fixation tracker; past the bound that subtraction overflows."
+find = '            if (!yeye__pl_t_ok(s->end_ns)) return YEYE__PL_E_BAD;'
+replace = '            if (s->end_ns < s->t_ns) return YEYE__PL_E_BAD;'
+
+[[mutant]]
+id = "pupil-25"
+name = "seconds to ns bounded at 292 years again"
+test = "pupil"
+why = "Times up to 9.2e18 ns pass, and a time plus a duration overflows (the review's reproduction)."
+find = '    if (!(x > -4.6e18 && x < 4.6e18)) return 0;  /* also refuses NaN; 4.6e18 < 2^62 */'
+replace = '    if (!(x > -9.2e18 && x < 9.2e18)) return 0;'
+
+[[mutant]]
+id = "pupil-26"
+name = "a Neon blink that ends before it starts accepted"
+test = "pupil"
+why = "The release would come before the press, and its time is unchecked."
+find = '''        s->end_ns = (int64_t)yeye__pl_be64(p + 12);
+        if (!yeye__pl_t_ok(s->t_ns) || !yeye__pl_t_ok(s->end_ns) || s->end_ns < s->t_ns) return YEYE__PL_E_BAD;
+        return 1;'''
+replace = '''        s->end_ns = (int64_t)yeye__pl_be64(p + 12);
+        return 1;'''
+
+[[mutant]]
+id = "pupil-27"
+name = "an SDP without an rtpmap accepted"
+test = "pupil"
+why = "With clock rate 0 every sample got the sender report's time; the official client refuses (KeyError)."
+find = '    return have_primary && s->pt >= 0 && s->clock_rate > 0 ? 0 : YEYE__PL_E_BAD;'
+replace = '    return have_primary ? 0 : YEYE__PL_E_BAD;'
+
+[[mutant]]
+id = "pupil-28"
+name = "an a=control after a non-primary m-line taken as the session's"
+test = "pupil"
+why = "aiortsp files it under that media; the SETUP URL would differ from the official client's."
+find = '                else if (av || yeye__pl_prefix(l + 2, ln - 2, "text ") || yeye__pl_prefix(l + 2, ln - 2, "message ")) media = 2;'
+replace = '                else if (media == 1) media = 2;'
+
+[[mutant]]
+id = "pupil-29"
+name = "the first rtpmap wins"
+test = "pupil"
+why = "aiortsp keeps attributes in a dict: the last valid rtpmap of a media is the one the official client reads."
+find = "            } else if (l[0] == 'a' && media == 1 && yeye__pl_prefix(l + 2, ln - 2, \"rtpmap:\")) {"
+replace = "            } else if (l[0] == 'a' && media == 1 && yeye__pl_prefix(l + 2, ln - 2, \"rtpmap:\") && s->pt < 0) {"
+
+[[mutant]]
+id = "pupil-30"
+name = "a new SSRC keeps the old sender report"
+test = "pupil"
+why = "A restarted stream's RTP clock starts anywhere; the old report maps it wrong."
+find = '''        r->have_seq = 0;
+        r->have_sr = 0;'''
+replace = '        r->have_seq = 0;'
+
+[[mutant]]
+id = "pupil-31"
+name = "a body-less POST without Content-Length"
+test = "pupil"
+why = "aiohttp sends Content-Length: 0; a server may wait for a length on a POST."
+find = '    if (body || strcmp(method, "POST") == 0)'
+replace = '    if (body)'
+
+[[mutant]]
+id = "pupil-32"
+name = "the HTTP connection never kept"
+test = "pupil"
+why = "Each mark would pay a TCP handshake on the reader thread."
+find = '    if (rc < 0 || !keep || until_close || h.close || (hl >= 0 && n != (size_t)hl + body_n && !h.chunked))'
+replace = '    if (1)'
+
+[[mutant]]
+id = "pupil-33"
+name = "a drop of out-of-range times off"
+test = "pupil"
+why = "An RTP time can pass 2^62 (a report plus 2^31 ticks); downstream differences then overflow."
+find = '''    if (!yeye__pl_t_ok(s->t_ns) || !yeye__pl_t_ok(s->end_ns)) {
+        if (!b->range_n++)'''
+replace = '''    if (0) {
+        if (!b->range_n++)'''
+
+[[mutant]]
+id = "pupil-34"
+name = "a close during a connect waits for every step"
+test = "pupil_live"
+why = "Each step waits up to 2 s: a close waited up to about 24 s (Neon) or 14 s (Core)."
+find = '#define YEYE__PL_STOP(c, u) ((c) && (c)(u))'
+replace = '#define YEYE__PL_STOP(c, u) 0'
+
+[[mutant]]
+id = "pupil-35"
+name = "a failed eye-event stream fails the open"
+test = "pupil_live"
+why = "Gaze worked, but the state stayed OPENING."
+find = '        if (rc == YEYE__PL_E_CANCEL) goto fail;'
+replace = '        if (rc < 0) goto fail;'
+
+[[mutant]]
+id = "pupil-36"
+name = "no UDP warm-up"
+test = "pupil_live"
+why = "aiortsp sends 5 datagrams to each server port so a NAT or a firewall lets the stream in."
+find = '''        for (i = 0; i < 5; i++) {
+            for (j = 0; j < 200; j++)'''
+replace = '''        for (i = 0; i < 0; i++) {
+            for (j = 0; j < 200; j++)'''
+
+[[mutant]]
+id = "pupil-37"
+name = "no receiver reports"
+test = "pupil_live"
+why = "aiortsp sends them; a server may stop a stream whose client sends none."
+find = '    if (!r->have_sr || !r->have_seq || !r->rr_at || now < r->rr_at) return;'
+replace = '    if (1) return;'
+
+[[mutant]]
+id = "pupil-38"
+name = "no RTSP keepalive"
+test = "pupil_live"
+why = "The server ends a session with no request within its timeout; the mock's is 2 s in one scenario."
+find = '''    if (now >= r->keepalive_at) {
+        char m[512];'''
+replace = '''    if (0) {
+        char m[512];'''
