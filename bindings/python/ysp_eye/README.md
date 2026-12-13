@@ -1,0 +1,184 @@
+# ysp.eye Python binding
+
+A CPython extension that wraps [ysp/eye.h](../../../include/ysp/eye.h):
+EyeLink, Pupil Labs Neon and Pupil Labs Core trackers on the ysp_rt clock.
+It gives the newest sample, a stream of every sample, fixation, saccade
+and blink events, marks, commands, recording, the tracker's data file and
+calibration. It uses the Limited API (one abi3 wheel per platform for
+CPython 3.10+) and has no run-time dependencies. The distribution is
+`ysp-eye`, the module `ysp.eye` (PEP 420 namespace `ysp`, no
+`__init__.py`). Its version is the header's.
+
+The design decisions and the measurements are in
+[docs/bindings.md](../../../docs/bindings.md#eye-trackers-yspeye-ysp_eye).
+
+## Build and install
+
+```sh
+pip install .                         # from this directory
+```
+
+`setup.py` finds the headers in the repository's `include/` and the fake
+libeyelink_core in `tests/adapt/`. A build outside the tree (an sdist,
+cibuildwheel) needs copies next to `setup.py`: `eye.h`, `rt.h` and
+`input.h` in `include/ysp/`, and `eye_fake_eyelink.h` in `include/` (see
+`MANIFEST.in`). The extension also compiles `ysp_eye_bind.h`, the event
+queue and the fake's controls that the MEX binding shares.
+
+An EyeLink needs the SR Research EyeLink Developers Kit (libeyelink_core),
+loaded at run time; `lib_path` gives its path when the default search does
+not find it. A Pupil device needs only its network address.
+
+## How-to: record trials with marks
+
+```python
+import ysp.eye as ye
+
+eye = ye.Tracker("eyelink", address="100.1.1.1", screen=(1920, 1080))
+if not eye.wait_running(10.0):
+    raise SystemExit(eye.error)
+eye.file_open("S01.edf")             # 8.3 name on the Host PC
+eye.record_start()
+onset = flip()                       # the stimulus onset, seconds on ye.now()
+eye.mark("TARGET_ON", onset)         # stamped at onset, also after the fact
+...
+eye.record_stop()
+eye.file_close()
+eye.file_receive("", "data/S01.edf") # "" is the file opened last
+eye.close()
+```
+
+A Neon opens with `ye.Tracker("neon", address="192.168.1.20")`, a Core
+with `ye.Tracker("core", address="127.0.0.1")`. Both send samples without
+a recording; EyeLink sends them only while it records.
+
+## How-to: draw at the gaze
+
+```python
+while running:
+    s = eye.newest()                 # None until the first sample
+    if s is not None and s.flags & ye.LEFT:
+        draw_cursor(s.x_left, s.y_left)
+    flip()
+```
+
+`newest()` copies the newest sample out of the header's lock-free slot. It
+costs 0.13 us from Python (the measurement is in docs/bindings.md), so
+call it every frame. Check `s.t` against `ye.now()` when the gaze must be
+fresh: the sample can be up to one tracker period old, plus the link's
+delay.
+
+## How-to: get every sample
+
+```python
+cols = eye.samples()                 # all since the last call
+t = cols["t"]                        # array.array('d'), seconds
+x = cols["x_left"]                   # array.array('f')
+import numpy as np                   # optional
+x = np.asarray(cols["x_left"])       # a view, no copy
+```
+
+The stream ring holds `stream=` samples (16384 by default, 8 s at 2 kHz).
+Drain it at least that often; `stats()["stream_dropped"]` counts the
+samples a full ring lost. `samples()` works after `close()` too, for the
+samples left in the ring.
+
+## How-to: calibrate
+
+The caller draws the targets and drives a poll loop. The tracker decides
+when a target is done.
+
+```python
+eye.cal_start("calibrate")           # "validate", "drift" (with x, y)
+seen = 0
+while True:
+    c = eye.cal_poll()
+    if c.state == ye.CAL_RESULT:     # EyeLink: the result screen
+        print(c.err_mean, c.err_max, c.message)
+        eye.cal_accept()             # keep; cal_stop() discards
+    elif c.state in (ye.CAL_DONE, ye.CAL_FAILED, ye.CAL_ABORTED):
+        break
+    elif c.visible and c.target_seq != seen:
+        seen = c.target_seq
+        draw_target(c.x, c.y)        # display pixels
+    flip()
+```
+
+`cal_accept()` at a target accepts it (the operator's space bar);
+`cal_key(code)` sends any other key. A Core calibration ends DONE without
+a RESULT. A Neon has no calibration: `cal_start` queues, and `cal_poll`
+reports `CAL_FAILED` with `stats()["last_result"] == ERR_NA`.
+
+## Reference
+
+| Name | What it is |
+|---|---|
+| `Tracker(backend, *, address=None, port=0, role=None, device=1, lib_path=None, dummy=False, screen=None, gaze_events=False, stream=16384, queue=4096, clock="bracket", msg_offset="text", probe=None, max_width=None, retry=None, silent=None, poll=None, no_elevate=False, neon_tcp=False, fake=False)` | Opens a tracker and starts its reader thread. `backend`: `"eyelink"`, `"neon"`, `"core"` or the constant. `screen=(w, h)` in display pixels. `stream=0`: no ring. `fake=True`: the fake libeyelink_core (EyeLink only) |
+| `Tracker.wait_running(timeout)` | `True` when RUNNING, `False` on timeout; raises `Error` when the tracker ends FAILED |
+| `Tracker.newest()` | The newest `Sample`, or `None` |
+| `Tracker.samples(max=0)` | The stream's samples as a dict of `array.array` columns |
+| `Tracker.events(max=0)`, `Tracker.wait(timeout, max=0)` | The queued events as a list of `Event`; `wait` blocks until one is there, the timeout, or `close()` |
+| `Tracker.clear()`, `Tracker.pending` | Drop the queued events; the count queued |
+| `Tracker.mark(text, t=None)` | Queues a mark stamped at `t` (default now); returns its number. Any thread |
+| `Tracker.command(text, timeout=1.0)` | Sends a tracker command; returns the reply, or `None` with `timeout=0` (queued) |
+| `Tracker.record_start(timeout=2.0)`, `.record_stop(timeout=2.0)`, `.record_state` | The recording |
+| `Tracker.file_open(name, timeout=5.0)`, `.file_close(timeout=5.0)`, `.file_receive(src, dest, timeout=120.0)` | The tracker's data file; `file_receive` returns the bytes written |
+| `Tracker.cal_start(what, x=0, y=0)`, `.cal_poll()`, `.cal_accept()`, `.cal_key(key)`, `.cal_stop()` | Calibration, validation and drift check; `cal_poll` returns a `Cal` |
+| `Tracker.map_time(dev_ns)` | A device time (ns) on the ysp_rt clock in seconds, or `None` before the fit |
+| `Tracker.stats()`, `.info()`, `.source()` | Counters and clock fits; the tracker's model, units and rate; the events' source entry |
+| `Tracker.close()` | Stops a recording, closes the file and the link, and ends the reader. Twice is harmless |
+| `Tracker.state`, `.state_name`, `.error`, `.is_open`, `.backend`, `.backend_name`, `.role`, `.address`, `.device`, `.fake` | Status and the opened desc |
+| `Sample` | A structseq: `t`, `t_ns`, `dev_ns`, `x_left`, `y_left`, `x_right`, `y_right`, `pupil_left`, `pupil_right`, `q_left`, `q_right`, `ppd_x`, `ppd_y`, `seq`, `flags`, `unc` |
+| `Event` | A structseq: `t`, `t_ns`, `device`, `control`, `code`, `mods`, `kind`, `type`, `flags`, `stamp`, `unc`, `x`, `y`, `value`, `aux`, `ticks` |
+| `Cal` | A structseq: `state`, `state_name`, `what`, `visible`, `x`, `y`, `target_seq`, `result`, `err_mean`, `err_max`, `message` |
+| `now()`, `strerror()`, `state_name()`, `backend_name()`, `cal_state_name()` | Module functions |
+| `fake_reset(**knobs)`, `fake_set(**knobs)`, `fake_state()`, `fake_messages()` | The fake's controls, for tests |
+| `EYELINK`, `PUPIL_NEON`, `PUPIL_CORE`, `CLOSED` ... `FAILED`, `OK`, `ERR_*`, `LEFT`, `RIGHT`, `UNITS_*`, `PUPIL_*`, `RECORD_*`, `CAL_*` | ysp/eye.h constants (the C names without `YEYE_`) |
+| `KIND_EYE`, `PRESS`, `RELEASE`, `SAMPLE`, `EYE_*`, `DEVTICKS`, `TIER_*` | ysp/input.h constants (the C names without `YIN_`) |
+| `Error`, `Closed` | Exceptions; `Error.args == (message, code)`; `Closed` is a call on a closed tracker |
+
+## Units
+
+Every time is seconds as a `float`: arguments, results and `now()`. The
+binding rounds to the nearest nanosecond for the C call and refuses a
+negative or NaN time. `math.inf` is "forever" for `wait()` and
+`wait_running()`, and "never" for `silent` (never LOST). A sample's and an
+event's `t_ns` is the exact C value beside `t`; `dev_ns` is the device's
+own time; `unc` is the C `unc_us` in seconds. Gaze is in the units of
+`info()["units"]`: display pixels for EyeLink, scene camera pixels for
+Neon, normalized scene coordinates for Core.
+
+## Threads
+
+The reader thread is the header's. It never takes the GIL: the sink copies
+each event into a C ring that `events()` and `wait()` empty, the samples
+go to the header's stream ring, and the newest sample to its lock-free
+slot. A full ring drops the new item and counts it. Results that arrive
+later (a queued command, a calibration) come back only by polling: the
+binding never calls into Python from the reader. The waiting calls and
+`close()` release the GIL; Ctrl+C ends a `wait()` or `wait_running()`
+within 50 ms. A request (`command()`, `record_start()`, `record_stop()`,
+`file_open()`, `file_close()`, `file_receive()`) runs to its reply or its
+timeout: Ctrl+C acts after it, and `close()` on another thread waits for
+it, up to its timeout (`file_receive()`: 120 s by default). A `close()`
+ends the `wait()` and `wait_running()` calls of other threads at once.
+Any thread may call `mark()`.
+
+On Linux the reader runs SCHED_FIFO when the user has an `rtprio` grant
+(docs/rt.md). The binding starts no thread of its own, and the EyeLink
+connect runs in the header's helper under its seccomp filter, so the
+library's own thread stays SCHED_OTHER.
+
+Every open `Tracker` is closed at interpreter exit (an `atexit` handler),
+and so is a `Tracker` the garbage collector frees.
+
+## Tests
+
+```sh
+pytest tests
+```
+
+`test_eye.py` runs on the fake libeyelink_core: no tracker.
+`test_eye_pupil.py` starts the Neon and Core mocks in `tests/eye/` of the
+repository; it skips without the checkout, on Windows, and for Core
+without pyzmq and msgpack (or uv to get them).

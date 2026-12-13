@@ -150,6 +150,19 @@ function build(name)
             fclose(fid);
             args(end+1:end+2) = {['LINKEXPORT=' flag], ['LINKEXPORTVER=' flag]};   %#ok<AGROW>
         end
+        if strcmp(srcs{i}, 'ysp_eye.c')
+            % The fake libeyelink_core ('open' with fake = true) is compiled
+            % in from tests/adapt/, so the tests run without the vendor's
+            % kit. ws2_32 is the Pupil sockets (MinGW ignores eye.h's
+            % #pragma comment); dl is the libeyelink_core load on glibc
+            % before 2.34.
+            args{end+1} = ['-I' fullfile(here, '..', '..', 'tests', 'adapt')];   %#ok<AGROW>
+            if ispc
+                args{end+1} = '-lws2_32';   %#ok<AGROW>
+            elseif ~ismac
+                args{end+1} = '-ldl';   %#ok<AGROW>
+            end
+        end
         if strcmp(srcs{i}, 'ysp_audio.c')
             args{end+1} = ['-I' ma];   %#ok<AGROW>
             if ~ispc

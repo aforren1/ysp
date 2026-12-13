@@ -1,0 +1,20 @@
+# An sdist must carry everything the build needs. setup.py compiles
+# ysp/eye.h into the extension with the headers it includes and the tests'
+# fake libeyelink_core; they live under the repository root, which an sdist
+# cannot reach, so stage copies next to setup.py first:
+#
+#     mkdir -p include/ysp && cp ../../../include/ysp/{eye,rt,input}.h include/ysp/
+#     cp ../../../tests/adapt/eye_fake_eyelink.h include/
+#     uv build --sdist
+#
+# CI stages the same files in .github/workflows/ci.yml. The copies are
+# gitignored; setup.py prefers the repository root when it is present.
+include include/ysp/eye.h
+include include/ysp/rt.h
+include include/ysp/input.h
+include include/eye_fake_eyelink.h
+include ysp_eye_ext.c
+include ysp_eye_bind.h
+include example.py
+include bench.py
+recursive-include tests *.py

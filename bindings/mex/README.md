@@ -23,6 +23,7 @@ never reused, so a handle kept past its `close` always raises
 | `ysp_device.c` | [ysp/device.h](../../include/ysp/device.h) | [example_device.m](example_device.m) |
 | `ysp_rigfile.c` | [ysp/rigfile.h](../../include/ysp/rigfile.h) | [example_rigfile.m](example_rigfile.m) |
 | `ysp_response.c` | [ysp/response.h](../../include/ysp/response.h) | [example_response.m](example_response.m) |
+| `ysp_eye.c` | [ysp/eye.h](../../include/ysp/eye.h) | [example_eye.m](example_eye.m), [test_mex_eye.m](test_mex_eye.m) |
 | `ysp_timeline.c` | [ysp/timeline.h](../../include/ysp/timeline.h) | [example_timeline.m](example_timeline.m) |
 | `ysp_dataset.c` | [ysp/dataset.h](../../include/ysp/dataset.h) | [example_dataset.m](example_dataset.m) |
 | `ysp_audio.c` | [ysp/audio.h](../../include/ysp/audio.h) | [example_audio.m](example_audio.m), [test_mex_audio.m](test_mex_audio.m) |
@@ -669,6 +670,75 @@ and the others take structs of headers with no MEX binding; the fields of
 field (bound) and `CHARS` columns (every column is set per row, which also
 gives a missing `bool`), and a reader (the header has none; use
 `readtable`).
+
+## ysp_eye
+
+`ysp_eye` wraps [ysp/eye.h](../../include/ysp/eye.h): EyeLink, Pupil Labs
+Neon and Pupil Labs Core trackers on the ysp_rt clock. It includes
+`ysp_mex_util.h` and `../python/ysp_eye/ysp_eye_bind.h` (the event queue
+and the fake's controls, shared with the Python binding), and compiles the
+fake libeyelink_core from `tests/adapt/eye_fake_eyelink.h`, so `build.m`
+adds `tests/adapt/` to the include path. An EyeLink needs the SR Research
+EyeLink Developers Kit, loaded at run time. The design decisions are in
+[docs/bindings.md](../../docs/bindings.md#eye-trackers-yspeye-ysp_eye).
+
+### How-to: record trials and draw at the gaze
+
+```matlab
+h = ysp_eye('open', struct('backend', 'eyelink', 'address', '100.1.1.1', 'screen', [1920 1080]));
+if ~ysp_eye('wait_running', h, 10), error(ysp_eye('error', h)); end
+ysp_eye('file_open', h, 'S01.edf');
+ysp_eye('record_start', h);
+onset = flip();                               % seconds on ysp_eye('now')
+ysp_eye('mark', h, 'TARGET_ON', onset);
+while running
+    g = ysp_eye('newest_row', h);             % [] before the first sample
+    if ~isempty(g), draw_cursor(g(2), g(3)); end
+    flip();
+end
+ysp_eye('record_stop', h);
+S = ysp_eye('samples', h);                    % every sample since the last call
+ysp_eye('file_close', h);
+ysp_eye('file_receive', h, '', 'data/S01.edf');
+ysp_eye('close', h);
+```
+
+Calibration is a poll loop: `'cal_start'`, then `'cal_poll'` each frame;
+draw the target at `c.x`, `c.y` while `c.visible`; at `RESULT`,
+`'cal_accept'` keeps the calibration and `'cal_stop'` discards it
+([example_eye.m](example_eye.m)).
+
+### Commands
+
+| Command | Returns | Notes |
+|---|---|---|
+| `'open', desc` | handle | `desc`: `backend` (`'eyelink'`, `'neon'`, `'core'` or the number; required), `address`, `port`, `role`, `device` (default 1), `lib_path`, `dummy`, `screen` `[w h]`, `gaze_events`, `stream` (samples, a power of two, default 16384; 0 for none), `queue` (events, default 4096), `clock` (`'bracket'`, `'sdk'`), `msg_offset` (`'text'`, `'exectime'`), `probe`, `max_width`, `retry`, `silent` (`Inf`: never LOST), `poll`, `no_elevate`, `neon_tcp`, `fake` (the fake libeyelink_core). Times in seconds. An unknown field raises `ysp_eye:arg` |
+| `'wait_running', h, timeout` | logical | `Inf` waits without end. `ysp_eye:failed` when the tracker ends FAILED |
+| `'newest_row', h` | 1x14 double, or `[]` | `[t x_l y_l x_r y_r pupil_l pupil_r q_l q_r ppd_x ppd_y seq flags unc]`. The frame loop's form |
+| `'newest', h` | struct, or `[]` | `t`, `t_ns` and `dev_ns` (int64), `x`, `y`, `pupil`, `q` (1x2, `[left right]`), `ppd` (`[x y]`), `seq`, `flags`, `unc` |
+| `'samples', h [, max]` | struct of columns | The stream since the last call; the fields of `'newest'`, n x 1 or n x 2 |
+| `'events', h [, max]`, `'wait', h, timeout [, max]` | struct array | The shared event layout (`t`, `t_ns`, `device`, `control`, `code`, `mods`, `kind`, `type`, `flags`, `stamp`, `unc`, `x`, `y`, `value`, `aux`, `ticks`). A 1x0 struct with these fields when there is none |
+| `'pending', h`, `'clear', h` | double | The events queued; drop them |
+| `'mark', h, text [, t]` | double | Queues a mark stamped at `t` (default now); returns its number. `:full` with 32 queued |
+| `'command', h, text [, timeout]` | string, or `[]` | The reply; `[]` with timeout 0 (queued). `:tracker` when the tracker refuses |
+| `'record_start', h [, timeout]`, `'record_stop', h [, timeout]`, `'record_state', h` | none, `[state, name]` | Default timeout 2 s |
+| `'file_open', h, name [, timeout]`, `'file_close', h [, timeout]`, `'file_receive', h, src, dest [, timeout]` | none, double | The tracker's data file; `file_receive` returns the bytes written (default timeout 120 s, > 0) |
+| `'cal_start', h, what [, x, y]`, `'cal_poll', h`, `'cal_accept', h`, `'cal_key', h, key`, `'cal_stop', h` | none, struct | `what`: `'calibrate'`, `'validate'`, `'drift'`. `cal_poll`: `state`, `state_name`, `what`, `visible`, `x`, `y`, `target_seq`, `result`, `err_mean`, `err_max`, `message` |
+| `'map_time', h, dev_ns` | double, or `[]` | A device time on the ysp_rt clock; `[]` before the fit |
+| `'stats', h`, `'info', h`, `'source', h`, `'state', h`, `'error', h` | struct, struct, struct, `[state, name]`, string | |
+| `'close', h` | none | Stops a recording, closes the file and the link, ends the reader |
+| `'fake_reset' [, knobs]`, `'fake_set', knobs`, `'fake_state'`, `'fake_messages'` | none, struct | The fake's controls, for tests. `fake_reset` raises `:busy` while a tracker is open on the fake |
+| `'now'`, `'constants'`, `'strerror', code`, `'version'` | | `version`: the MEX function's (1.0.0); the second output is ysp/eye.h's |
+
+Error ids: `ysp_eye:arg`, `:state`, `:tracker`, `:timeout`, `:na` (not on
+this backend), `:full`, `:busy`, `:open`, `:failed`, `:handle`, `:usage`.
+
+A MEX call owns the interpreter, so Ctrl+C cannot interrupt a wait
+(`'wait_running'`, `'wait'`, `'command'`, the recording and file calls):
+give a finite timeout and loop. The reader thread never calls into MATLAB
+or Octave: events wait in a C ring of `queue` events, samples in the
+stream ring, the newest sample in the header's lock-free slot.
+`clear ysp_eye` and interpreter exit close every open tracker.
 
 ## Adaptive methods: common rules
 

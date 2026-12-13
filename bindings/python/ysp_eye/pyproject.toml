@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ysp-eye"
+version = "0.1.0"  # ysp/eye.h v0.1.0; tests/test_eye.py checks it against __version__
+description = "Eye trackers (EyeLink, Pupil Labs Neon, Pupil Labs Core) on the ysp_rt clock: newest sample, stream, events, marks, recording, calibration"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT-0"
+
+# The C extension is declared in setup.py as ysp.eye. `ysp` is a PEP 420
+# implicit namespace package: no __init__.py is shipped, so the other ysp-*
+# distributions install next to this one.
+
+[tool.cibuildwheel]
+# abi3 (Limited API): setup.py forces a cp310-abi3 wheel tag, so one build per
+# platform serves every supported CPython. The wheel is built on cp310 and
+# tested there and on cp314.
+build = "cp310-* cp314-*"
+skip = "*-musllinux_*"
+# The EyeLink tests run on the fake libeyelink_core compiled into the
+# extension; the Pupil tests start tests/eye's mocks when the checkout is
+# there and skip otherwise (Windows, no pyzmq for the Core mock). No tracker.
+test-requires = ["pytest"]
+test-command = "pytest {package}/tests -q"
+
+[tool.cibuildwheel.windows]
+# 64-bit only, as the other ysp wheels (docs/bindings.md)
+archs = ["AMD64"]
+
+[tool.cibuildwheel.macos]
+archs = ["universal2"]
