@@ -360,7 +360,8 @@ crossings). Not measured: the bridge above 4 kHz in total.
 | `ysp/net.h` | v0.1.0, built 2026-10-09 (LSL only) | LSL inlets and outlets with liblsl loaded at run time (docs/net.md); later: TCP and UDP transports, cross-machine clock offsets | `ysp/rt.h`, `ysp/input.h`; liblsl at run time |
 | `ysp/audio.h` | v0.2.0 exists | Capture (planned): sample blocks on the capture fit, for the edge detector | miniaudio |
 | `ysp/eye.h` | v0.1.0, built 2026-12-13 (EyeLink, Pupil Labs Neon and Core) | Eye trackers, one header with a backend per vendor (decided 2026-12-13, user; it replaces the planned `ysp/eyelink.h` and `ysp/tobii.h`): EyeLink's library loaded at run time, the Pupil devices' network protocols written in the header, the lifecycle, BRACKET and SDK clock fits, samples to a stream ring and a newest slot, events to the sink, marks, recording, the tracker's file, calibration without drawing (docs/eye.md) | `ysp/rt.h`, `ysp/input.h`; the vendor library at run time |
-| `ysp/labjack.h`, `ysp/daqmx.h`, `ysp/dpx.h` | new, later, one each | Vendor glue: the vendor library loaded at run time, only the functions used declared | the vendor library at run time |
+| `ysp/dpx.h` | v0.1.0, built 2026-12-13 (no device attached) | VPixx devices with libdpx loaded at run time (docs/dpx.md): the device clock (BRACKET), the DIN log as events, DOUT set, pulse and vsync outputs, Pixel Mode, pixel sync, video modes, the PROPixx sequencer, pure sub-frame layouts and M16 and C48 encoders; analog input later | `ysp/rt.h`, `ysp/input.h`; libdpx at run time |
+| `ysp/labjack.h`, `ysp/daqmx.h` | new, later, one each | Vendor glue: the vendor library loaded at run time, only the functions used declared | the vendor library at run time |
 
 Why `ysp/device.h` and `ysp/box.h` are two headers: a decoder is pure
 computation and is fuzzed on bytes; the device layer has threads and OS
@@ -511,7 +512,7 @@ hardware can check now.
 | Tobii Pro | Spectrum, Fusion, Spark | USB or Ethernet, vendor library | vendor | SDK (system time stamps) | a `ysp/eye.h` backend, later (decided 2026-12-13, user) | No tracker |
 | Gazepoint | GP3 | TCP, XML (Open Gaze API, port 4242) | text | SDK if `TIME_TICK` is QPC (unverified), else HOST | `ysp/net.h` and `ysp/box.h` | No |
 | Pupil Labs | Core (ZMQ and msgpack), Neon (real-time API) | network | vendor | BRACKET (Core's `t` query; Neon's Time Echo) | `ysp/eye.h` backends (built in v0.1.0, 2026-12-13; decided 2026-12-13, user); or through their LSL app | No device; mocks that the vendors' clients check (docs/eye.md) |
-| VPixx inputs | DATAPixx digital and analog in, button boxes on it | USB, libdpx | vendor | the device's clock, BRACKET | `ysp/dpx.h` | No |
+| VPixx inputs | DATAPixx digital and analog in, button boxes on it | USB, libdpx (on Linux through VPixx's device server, TCP 127.0.0.1:9827) | the DIN log: 10-byte records, a uint64 ns timetag and a uint16 datum | the device's clock, BRACKET | `ysp/dpx.h` v0.1.0 (2026-12-13; digital in only, analog later) | No |
 | Tablets, touch | Wacom, touch screens | SDL pen and touch (Windows Ink, not Wintab) | SDL | message time on Windows and macOS (tier 3); SDL's queue time on X11 (docs/input.md, "Drawing tablets (pens)") | `ysp/screen.h` | Touchpad only (it is a mouse to Windows); no tablet |
 
 ### 10.2 Output families
@@ -523,7 +524,7 @@ hardware can check now.
 | XID outputs | c-pod, StimTracker | USB-serial | XID commands | `ysp/box.h` encoder | No |
 | DIY boards | Arduino, Teensy with ysp firmware | USB-CDC or raw HID | ysp line protocol | `ysp/box.h` | With a board |
 | DAQ | LabJack U3, U6, T4, T7; NI-DAQmx; MCC | vendor library | vendor | `ysp/labjack.h`, `ysp/daqmx.h` | No |
-| Video-locked | VPixx Pixel Mode, pixel sync | the display | `ysp/screen.h` codes (exist) | `ysp/screen.h`, `ysp/dpx.h` for the device side | No |
+| Video-locked | VPixx Pixel Mode, pixel sync | the display | `ysp/screen.h` codes (exist) | `ysp/screen.h`, `ysp/dpx.h` for the device side (v0.1.0, 2026-12-13: enable, read back, DOUT pulses and vsync writes with device times) | No |
 | Markers | LSL string or int markers; EyeLink messages | LSL; vendor | text or int | `ysp/net.h`; `ysp/eye.h` (`yeye_mark()`, v0.1.0) | LSL: yes, locally; EyeLink: the library's simulation only |
 | Serial lines | DTR or RTS as a TTL | serial | a line state | `ysp/serial.h` `yser_set_dtr` (exists) | With a USB-serial adapter |
 
@@ -884,7 +885,7 @@ data; no usage counts were found.
 | 5 | LSL inlets and outlets | EEG labs on LSL; multi-machine rigs | nothing | Yes, locally |
 | 6 | Photodiode and microphone as event sources (sync, voice key) | every lab that verifies timing; speech-production labs | the screen loopback's board protocol; no audio capture | Yes, when the photodiode and line-in come |
 | 7 | DAQ input and output (LabJack, NI-DAQmx, MCC) | physiology, force and motor labs | nothing | No |
-| 8 | VPixx device side (DATAPixx inputs, its clock) | vision labs with VPixx displays | the display codes (`ysp/screen.h`) | No |
+| 8 | VPixx device side (DATAPixx inputs, its clock) | vision labs with VPixx displays | the display codes (`ysp/screen.h`); `ysp/dpx.h` v0.1.0 (2026-12-13): clock, DIN, DOUT, Pixel Mode, the PROPixx sequencer | No |
 | 9 | Vendor-defined HID devices (Teensy raw HID, HID-mode pads) | few | nothing | With a Teensy |
 
 ### 14.2 The first three

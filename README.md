@@ -30,6 +30,7 @@ C11 or C++17, and its top comment is its manual.
 | [rigfile](docs/device.md#how-to-keep-a-rigs-devices-and-latencies-in-its-rig-profile) | `yrig_` | Rig profile: devices per role, loopback results, viewing geometry, signal adapters | 0.6.0 | no device |
 | [net](docs/net.md) | `ynet_` | Lab Streaming Layer markers and streams | 0.3.2 | no device |
 | [eye](docs/eye.md) | `yeye_` | Eye trackers on the rig clock: EyeLink, Pupil Labs Neon and Pupil Labs Core | 0.1.0 | no device |
+| [dpx](docs/dpx.md) | `ydpx_` | VPixx devices: the device clock, DIN events, DOUT pulses, Pixel Mode, the PROPixx sequencer and its sub-frames, with libdpx loaded at run time | 0.1.0 | no device |
 | [color](docs/color.md) | `ycol_` | Display calibration and color space conversions | 0.4.0 | tested |
 | [rdk](docs/rdk.md) | `yrdk_` | Random dot kinematograms, reproducible bit for bit | 0.3.1 | tested |
 | [outline](docs/outline.md) | `yol_` | Paths, font glyphs and SVG into curve sets | 0.5.0 | tested |

@@ -121,6 +121,14 @@ Rules:
 |---|---|---|---|---|
 | `eye_check` | An EyeLink on the ysp_rt clock: the model and library, then each second the rate, the latency, the BRACKET map minus the SDK map, both maps' evidence, the newest gaze; a mark each second; the EDF copied back | eye | `eye_check` (CI: exit 2, no libeyelink_core); `eye_check --dummy`; `eye_check --seconds 60 --edf ysp01 --out ysp01.edf` | the EyeLink Developers Kit; a tracker, except with `--dummy` |
 
+## dpx
+
+It loads libdpx at run time (docs/dpx.md, "How-to: get libdpx"); without it, it prints where it looked and exits 2.
+
+| Program | Shows | Headers | Run | Needs |
+|---|---|---|---|---|
+| `dpx_info` | The VPixx devices libdpx finds; the I/O device's identity, video state and sub-frame layout; then its input events, round-trip counts and times by kind, the clock fit and the reader's CPU time | dpx | `dpx_info` (CI: exit 2, no libdpx); `dpx_info --seconds 60`; `dpx_info --pulse` (a 1 ms DOUT pulse each second) | libdpx and its device server; a VPixx device (exit 1 without one) |
+
 ## gfx
 
 | Program | Shows | Headers | Run | Needs |

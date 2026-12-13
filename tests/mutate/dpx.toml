@@ -1,0 +1,523 @@
+# ysp/dpx.h mutants: the clock pairs, the DIN events, the lifecycle, the
+# outputs and their markers, the configuration checks, the sub-frame
+# layouts and the encoders. The test runs a fake libdpx on a virtual
+# clock (about 2.5 s with a 2 s reader-thread part). docs/dpx.md lists the
+# results.
+header = "ysp/dpx.h"
+
+[test.dpx]
+source = "tests/adapt/dpx_test.c"
+compiler = "gcc"
+flags = ["-std=c11", "-O2", "-w"]
+libs = ["-ldl", "-lm", "-pthread"]
+timeout = 120
+
+[[mutant]]
+id = "dpx-01"
+name = "events at their read time"
+test = "dpx"
+why = "The device's timetag is the point of the DIN log: a read time carries the poll interval and the round trip."
+find = '''        if (fi.ready) {
+            ydpx__lock(ydpx__smx(dev));
+            t = yrt_fit_map(&dev->fit, ns);'''
+replace = '''        if (fi.ready && 0) {
+            ydpx__lock(ydpx__smx(dev));
+            t = yrt_fit_map(&dev->fit, ns);'''
+
+[[mutant]]
+id = "dpx-02"
+name = "no clamp at the read time"
+test = "dpx"
+why = "An event cannot happen after it was read; a later map is a fit error or a bad timetag."
+find = '''            if (t > t_read) { t = t_read; nclamp++; }
+'''
+replace = ''
+
+[[mutant]]
+id = "dpx-03"
+name = "active low ignored"
+test = "dpx"
+why = "A RESPONSEPixx button reads 0 when pressed (ResponsePixx.m): without the inversion a press is a release."
+find = '''            active = (int)(((uint32_t)datum ^ dev->d.active_low) >> b) & 1;'''
+replace = '''            active = (int)((uint32_t)datum >> b) & 1;'''
+
+[[mutant]]
+id = "dpx-04"
+name = "TTL inputs as buttons"
+test = "dpx"
+why = "A scanner pulse is a timing event, not a response (YIN_KIND_SYNC, docs/devices_spec.md)."
+find = '''            e.kind = (uint8_t)((dev->d.box_bits & (1u << b)) ? YIN_KIND_BOX : YIN_KIND_SYNC);'''
+replace = '''            e.kind = (uint8_t)YIN_KIND_BOX;'''
+
+[[mutant]]
+id = "dpx-05"
+name = "controls from 0"
+test = "dpx"
+why = "control 0 is no control in ysp/input.h; buttons are the bit + 1."
+find = '''            e.control = b + 1;'''
+replace = '''            e.control = b;'''
+
+[[mutant]]
+id = "dpx-06"
+name = "the last datum not kept"
+test = "dpx"
+why = "Each record holds the whole port: without the last datum every record is a change of every bit."
+find = '''        dev->din_state = datum;
+        if (!changed) continue;'''
+replace = '''        if (!changed) continue;'''
+
+[[mutant]]
+id = "dpx-07"
+name = "the fit at the bracket's start"
+test = "dpx"
+why = "BRACKET pairs are the bracket's end and its width (ysp/rt.h); the start maps every time early by the round trip."
+find = '''            (void)yrt_fit_add(&dev->fit, dns, t1, t1 - t0);'''
+replace = '''            (void)yrt_fit_add(&dev->fit, dns, t0, 0);'''
+
+[[mutant]]
+id = "dpx-08"
+name = "no stall check"
+test = "dpx"
+why = "A device whose clock stops (a hung firmware, a stale cache) must not look alive."
+find = '''            else if (t1 - dev->stall_since >= dev->d.stall_ns) { ydpx__lose(dev, YDPX_WHY_SILENT, t1); return; }'''
+replace = ''
+
+[[mutant]]
+id = "dpx-09"
+name = "libdpx's error ignored"
+test = "dpx"
+why = "An unplugged device makes libdpx report an error; the poll must see it as LOST, not wait for the clock to stall."
+find = '''    if (err < 0) { ydpx__lose(dev, YDPX_WHY_DISCONNECTED, t1); return; }'''
+replace = '''    (void)err;'''
+
+[[mutant]]
+id = "dpx-10"
+name = "DPxIsReady ignored"
+test = "dpx"
+why = "libdpx can close the device without an error code; DPxIsReady() is the other signal."
+find = '''    ready = L->IsReady();
+    if (!ready) {'''
+replace = '''    ready = L->IsReady();
+    if (0 && !ready) {'''
+
+[[mutant]]
+id = "dpx-11"
+name = "no gap record after a reconnect"
+test = "dpx"
+why = "The log must say when events could not arrive (docs/devices_spec.md 4.7)."
+find = '''        ydpx__rec(dev, (uint16_t)YDPX_REC_GAP, t, &u);'''
+replace = '''        (void)u; (void)t;'''
+
+[[mutant]]
+id = "dpx-12"
+name = "the configuration not written again"
+test = "dpx"
+why = "A power cycle resets Pixel Mode and the rest; a reconnect that does not write them changes the experiment silently."
+find = '''    L->StopDoutSched();
+    ydpx__apply_io_cfg(dev);'''
+replace = '''    L->StopDoutSched();'''
+
+[[mutant]]
+id = "dpx-13"
+name = "the sequencer not written again"
+test = "dpx"
+why = "A PROPixx that comes back in RGB shows a QUAD4X frame as four small images."
+find = '''            L->SetPPxDlpSeqPgrm(dev->cfg.seq);   /* updates the cache itself */'''
+replace = '''            (void)dev->cfg.seq;'''
+
+[[mutant]]
+id = "dpx-14"
+name = "the fit kept across a reconnect"
+test = "dpx"
+why = "A power cycle resets the device clock; the old map puts every event of the new epoch at a wrong time until the fit sees the restart."
+find = '''    if (rc != YDPX_OK) return;
+    ydpx__fit_restart(dev);'''
+replace = '''    if (rc != YDPX_OK) return;'''
+
+[[mutant]]
+id = "dpx-15"
+name = "the pulse rate in Hz"
+test = "dpx"
+why = "NANO (0x20) makes the rate the period in ns (libdpx.h); in Hz a width of 1 ms is a 1 MHz schedule."
+find = '''        L->SetDoutSched(0u, (unsigned)width, 0x20, 2u);'''
+replace = '''        L->SetDoutSched(0u, (unsigned)width, 0x00, 2u);'''
+
+[[mutant]]
+id = "dpx-16"
+name = "no pulse table"
+test = "dpx"
+why = "The schedule reads its codes from RAM: without the table a pulse is all zeros."
+find = '''    ydpx__write_dout_table(dev);
+'''
+replace = ''
+
+[[mutant]]
+id = "dpx-17"
+name = "codes from 256 from the table"
+test = "dpx"
+why = "The table holds codes 0 to 255; a larger code read from it is another code's pair or nothing."
+find = '''        if (code > 255u) {'''
+replace = '''        if (code > 65535u) {'''
+
+[[mutant]]
+id = "dpx-18"
+name = "vsync outputs at once"
+test = "dpx"
+why = "A vsync output that is written at once lands up to a frame before the flip it marks."
+find = '''        L->WriteRegCacheAfterVideoSync();
+    } else {'''
+replace = '''        L->WriteRegCache();
+    } else {'''
+
+[[mutant]]
+id = "dpx-19"
+name = "no marker"
+test = "dpx"
+why = "Without DPxSetMarker() an output has no device time."
+find = '''    L->SetMarker();
+    if (vsync) {'''
+replace = '''    if (vsync) {'''
+
+[[mutant]]
+id = "dpx-20"
+name = "the marker never read"
+test = "dpx"
+why = "The next poll reads the marker only when an output asked for it."
+find = '''        dev->mark_pending = 1;
+        dev->mark_seq = seq;'''
+replace = '''        dev->mark_pending = 0;
+        dev->mark_seq = seq;'''
+
+[[mutant]]
+id = "dpx-21"
+name = "the flip's deadline with the offset"
+test = "dpx"
+why = "The trigger channel fires offset_ns before the vblank; the record's deadline is the vblank."
+find = '''info->deadline_ns - dev->trigger_offset_ns);'''
+replace = '''info->deadline_ns);'''
+
+[[mutant]]
+id = "dpx-22"
+name = "no read back"
+test = "dpx"
+why = "A device that ignores a value (old firmware, another model) must be refused, not trusted."
+find = '''    else if (asked != got) rc = YDPX_ERR_READBACK;'''
+replace = '''    else if (0) rc = YDPX_ERR_READBACK;'''
+
+[[mutant]]
+id = "dpx-23"
+name = "no firmware check for a program"
+test = "dpx"
+why = "libdpx.h gives the PROPixx revision each program needs; a refusal names it instead of a bare read-back mismatch."
+find = '''    if (dev->id.ppx_firmware < need) {'''
+replace = '''    if (0) {'''
+
+[[mutant]]
+id = "dpx-24"
+name = "QUAD12X needs rev 9"
+test = "dpx"
+why = "libdpx.h: QUAD12X is PROPixx rev 11 and later."
+find = '''    case YDPX_SEQ_QUAD12X:     return 11;'''
+replace = '''    case YDPX_SEQ_QUAD12X:     return 9;'''
+
+[[mutant]]
+id = "dpx-25"
+name = "Q2 and Q3 swapped"
+test = "dpx"
+why = "PsychProPixx.m: quadrant 2 is the top right (offset hw, 0), quadrant 3 the bottom left."
+find = '''            s->x = (q & 1) ? hw : 0;
+            s->y = (q & 2) ? hh : 0;'''
+replace = '''            s->x = (q & 2) ? hw : 0;
+            s->y = (q & 1) ? hh : 0;'''
+
+[[mutant]]
+id = "dpx-26"
+name = "QUAD12X channels per sub-frame in turn"
+test = "dpx"
+why = "PsychProPixx.m dstColorMask and VPixx demo 2.21: red for Q1 to Q4, then green, then blue, not R G B per quadrant."
+find = '''            s->channel = n == 4 ? YDPX_CH_RGB : (k < 4 ? YDPX_CH_R : (k < 8 ? YDPX_CH_G : YDPX_CH_B));'''
+replace = '''            s->channel = n == 4 ? YDPX_CH_RGB : YDPX_CH_R + k % 3;'''
+
+[[mutant]]
+id = "dpx-27"
+name = "onsets from a nominal 120 Hz"
+test = "dpx"
+why = "Sub-frame onsets come from the measured period, never an assumed rate."
+find = '''            s->onset_ns = ydpx__div_round((int64_t)k * period_ns, n);'''
+replace = '''            s->onset_ns = ydpx__div_round((int64_t)k * 8333333, n);'''
+
+[[mutant]]
+id = "dpx-28"
+name = "the ceiling mount flips one axis"
+test = "dpx"
+why = "libdpx.h: the ceiling mount flips horizontally and vertically."
+find = '''    if (orient & YDPX_ORIENT_CEILING) out->flags |= YDPX_SF_FLIP_X | YDPX_SF_FLIP_Y;'''
+replace = '''    if (orient & YDPX_ORIENT_CEILING) out->flags |= YDPX_SF_FLIP_Y;'''
+
+[[mutant]]
+id = "dpx-29"
+name = "C48 low bytes first"
+test = "dpx"
+why = "Color++: the even pixel holds the high bytes."
+find = '''            out[6 * i + c] = (uint8_t)(rgb16[3 * i + c] >> 8);
+            out[6 * i + 3 + c] = (uint8_t)(rgb16[3 * i + c] & 0xFFu);'''
+replace = '''            out[6 * i + 3 + c] = (uint8_t)(rgb16[3 * i + c] >> 8);
+            out[6 * i + c] = (uint8_t)(rgb16[3 * i + c] & 0xFFu);'''
+
+[[mutant]]
+id = "dpx-30"
+name = "M16 without the overlay"
+test = "dpx"
+why = "libdpx.h M16: blue is the overlay CLUT index."
+find = '''        rgb[3 * i + 2] = overlay ? overlay[i] : 0;'''
+replace = '''        rgb[3 * i + 2] = 0;'''
+
+[[mutant]]
+id = "dpx-31"
+name = "16-bit values truncated"
+test = "dpx"
+why = "Color++ rounds: floor(x * 65535 + 0.5)."
+find = '''    v = floor(x * 65535.0 + 0.5);'''
+replace = '''    v = floor(x * 65535.0);'''
+
+[[mutant]]
+id = "dpx-32"
+name = "the DIN ring not wrapped"
+test = "dpx"
+why = "The device wraps its write address at the end of the ring; a reader that does not reads past it."
+find = '''                if (dev->din_rd >= base + size) dev->din_rd = base;'''
+replace = ''
+
+[[mutant]]
+id = "dpx-33"
+name = "the datum big-endian"
+test = "dpx"
+why = "The DIN log is little-endian (dpxdemo_simon.c)."
+find = '''    if (datum) *datum = (uint16_t)(p[8] | ((unsigned)p[9] << 8));'''
+replace = '''    if (datum) *datum = (uint16_t)(p[9] | ((unsigned)p[8] << 8));'''
+
+[[mutant]]
+id = "dpx-34"
+name = "the key's serial not checked"
+test = "dpx"
+why = "dpx:<serial> picks one device of several; another one must be refused."
+find = '''        if (!ydpx__key_ok(dev)) {
+            snprintf(msg, sizeof msg, "the device's serial is %s, not %s"'''
+replace = '''        if (0) {
+            snprintf(msg, sizeof msg, "the device's serial is %s, not %s"'''
+
+[[mutant]]
+id = "dpx-35"
+name = "two instances on one libdpx"
+test = "dpx"
+why = "libdpx has one selected device and one register cache per process: two instances would interleave them."
+find = '''    if (L->owner) {
+        ydpx__unlock(ydpx__lmx(L));
+        YDPX__FAIL('''
+replace = '''    if (0) {
+        ydpx__unlock(ydpx__lmx(L));
+        YDPX__FAIL('''
+
+[[mutant]]
+id = "dpx-36"
+name = "another device accepted on reconnect"
+test = "dpx"
+why = "A device with another serial that comes back is not the one the session started with."
+find = '''        if (!ydpx__key_ok(dev) || (old.serial[0] && strcmp(old.serial, id.serial) != 0)) {'''
+replace = '''        if (!ydpx__key_ok(dev)) {'''
+
+[[mutant]]
+id = "dpx-37"
+name = "a missing required function accepted"
+test = "dpx"
+why = "A table without a required function would crash at the first call."
+find = '''        if (ydpx__syms[k].group == 0) {'''
+replace = '''        if (0) {'''
+
+[[mutant]]
+id = "dpx-38"
+name = "no server and no device alike"
+test = "dpx"
+why = "Without vpixxdeviceserver libdpx cannot reach any device: the fix is another one than plugging a device in."
+find = '''        if (!L->IsConnectedToServer())'''
+replace = '''        if (0)'''
+
+[[mutant]]
+id = "dpx-39"
+name = "the poll ten times slower"
+test = "dpx"
+why = "A 1 ms poll keeps button events within a few ms of the press; the rate is the reader's whole job."
+find = '''        next += dev->d.poll_ns;'''
+replace = '''        next += 10 * dev->d.poll_ns;'''
+
+[[mutant]]
+id = "dpx-40"
+name = "no RAM check"
+test = "dpx"
+why = "Buffers past the device's RAM would wrap into other buffers or fail in libdpx."
+find = '''    if (dev->id.ram_bytes && (need_din > dev->id.ram_bytes || need_dout > dev->id.ram_bytes)) {'''
+replace = '''    if (0) {'''
+
+[[mutant]]
+id = "dpx-41"
+name = "unc_us without the bracket"
+test = "dpx"
+why = "The map rests on brackets as wide as the round trip; the spread alone understates the uncertainty."
+find = '''    ns = fi->width_ns + fi->spread_ns;'''
+replace = '''    ns = fi->spread_ns;'''
+
+[[mutant]]
+id = "dpx-42"
+name = "no REPLACED flag"
+test = "dpx"
+why = "A pulse that starts inside the last one cuts it short; the log must say so."
+find = '''        if (!vsync && t0 < dev->pulse_end) flags |= (uint16_t)YDPX_OUT_REPLACED;'''
+replace = ''
+
+[[mutant]]
+id = "dpx-43"
+name = "the DIN log left on at close"
+test = "dpx"
+why = "The log would go on writing the device's RAM after the program ended."
+find = '''        if (!dev->d.no_din) L->DisableDinLogEvents();'''
+replace = ''
+
+[[mutant]]
+id = "dpx-44"
+name = "outputs while LOST"
+test = "dpx"
+why = "An output to a lost device must fail at once, not look sent."
+find = '''    if (!ydpx__running(dev)) return YDPX_ERR_STATE;
+    ydpx__lock(ydpx__lmx(L));
+    ydpx__lock(ydpx__smx(dev));
+    s = dev->state;
+    ydpx__unlock(ydpx__smx(dev));
+    if (s != YDPX_RUNNING || !ydpx__select(dev, (int)dev->io_devsel)) {'''
+replace = '''    ydpx__lock(ydpx__lmx(L));
+    ydpx__lock(ydpx__smx(dev));
+    s = dev->state;
+    ydpx__unlock(ydpx__smx(dev));
+    if (!ydpx__select(dev, (int)dev->io_devsel)) {'''
+
+[[mutant]]
+id = "dpx-45"
+name = "RB3D's right eye from blue"
+test = "dpx"
+why = "Application Guide: the right eye is the red channel, the left the blue."
+find = '''            s->channel = k == 1 ? YDPX_CH_R : YDPX_CH_B;'''
+replace = '''            s->channel = YDPX_CH_B;'''
+
+[[mutant]]
+id = "dpx-46"
+name = "the poll on whatever device was selected"
+test = "dpx"
+why = "libdpx keeps one selected device: after a PROPixx call the poll would read the PROPixx's registers."
+find = '''    if (!ydpx__select(dev, (int)dev->io_devsel)) {   /* gone from libdpx's table */'''
+replace = '''    if (0) {'''
+
+[[mutant]]
+id = "dpx-47"
+name = "identification selects absent models"
+test = "dpx"
+why = "libdpx prints an ERROR line and sets its error for each absent device selected: a VIEWPixx rig would print three at each open and reconnect."
+find = '''        if (L->DetectDevice(YDPX_DEVSEL(order[i]))) { id->model = order[i]; break; }'''
+replace = '''        if (L->SelectDevice(YDPX_DEVSEL(order[i]))) { id->model = order[i]; break; }'''
+
+[[mutant]]
+id = "dpx-48"
+name = "ydpx_with selects without the detect"
+test = "dpx"
+why = "A TRACKPixx backend probing for a device that is not there would print libdpx's ERROR line."
+find = '''    ok = L->DetectDevice(devsel) && L->SelectDevice(devsel);'''
+replace = '''    ok = L->SelectDevice(devsel);'''
+
+[[mutant]]
+id = "dpx-49"
+name = "ydpx_list selects every model"
+test = "dpx"
+why = "The list probes seven classes; each absent one would print and set libdpx's error."
+find = '''        if (!lib->DetectDevice(YDPX_DEVSEL(models[i])) || !lib->SelectDevice(YDPX_DEVSEL(models[i]))) continue;'''
+replace = '''        if (!lib->SelectDevice(YDPX_DEVSEL(models[i]))) continue;'''
+
+[[mutant]]
+id = "dpx-50"
+name = "the select without the detect"
+test = "dpx"
+why = "A device gone from libdpx's table: each poll would print libdpx's ERROR line until the reconnect."
+find = '''    if (L->DetectDevice(devsel) && L->SelectDevice(devsel)) return 1;'''
+replace = '''    if (L->SelectDevice(devsel)) return 1;'''
+
+[[mutant]]
+id = "dpx-51"
+name = "the serial read with no device selected"
+test = "dpx"
+why = "DPxGetSerialNumber() indexes libdpx's table by the system selection with no check: without a select that succeeded it reads outside the table."
+find = '''    if (!L->SelectDevice(id->devsel)) {'''
+replace = '''    if (0) {'''
+
+[[mutant]]
+id = "dpx-52"
+name = "DIN reads not in whole records"
+test = "dpx"
+why = "A write address inside a record would move the read address off the 10-byte grid, and every later record would be parsed from the wrong bytes."
+find = '''            run -= run % 10u;'''
+replace = ''
+
+[[mutant]]
+id = "dpx-53"
+name = "a DIN read past the end of the ring"
+test = "dpx"
+why = "A backlog that crosses the ring's end must be read in two parts; one read would take the bytes after the ring."
+find = '''            uint32_t run = dev->din_rd + avail <= base + size ? avail : base + size - dev->din_rd;'''
+replace = '''            uint32_t run = avail;'''
+
+[[mutant]]
+id = "dpx-54"
+name = "the CLUT not written again after a reconnect"
+test = "dpx"
+why = "A power cycle resets the CLUT: the stimuli would show at the wrong luminance with no error."
+find = '''    if ((dev->cfg.set & (1u << YDPX_CFG_CLUT)) && !(L->missing & YDPX_FEAT_VIDEO)) {'''
+replace = '''    if (0) {'''
+
+[[mutant]]
+id = "dpx-55"
+name = "a refused value stored"
+test = "dpx"
+why = "A value the device did not take would be written again by every later configuration call and every reconnect."
+find = '''    if (rc != YDPX_OK) dev->cfg = *old;'''
+replace = ''
+
+[[mutant]]
+id = "dpx-56"
+name = "an output's round trip outside the libdpx lock"
+test = "dpx"
+why = "libdpx has one global state: an output from another thread during the reader's poll mixes their register caches."
+find = '''    L->ClearError();
+    seq = ++dev->out_seq;'''
+replace = '''    L->ClearError();
+    seq = ++dev->out_seq;
+    ydpx__unlock(ydpx__lmx(L));'''
+
+[[mutant.also]]
+find = '''        if (width > 0) dev->pulse_end = t1 + width;
+    }
+    ydpx__unlock(ydpx__lmx(L));'''
+replace = '''        if (width > 0) dev->pulse_end = t1 + width;
+    }'''
+
+[[mutant]]
+id = "dpx-57"
+name = "a LOST instance's output waits for the reconnect"
+test = "dpx"
+why = "A flip hook's output would stall for DPxOpen and the setup only to return ERR_STATE."
+find = '''    if (!ydpx__running(dev)) return YDPX_ERR_STATE;
+    ydpx__lock(ydpx__lmx(L));
+    ydpx__lock(ydpx__smx(dev));
+    s = dev->state;
+    ydpx__unlock(ydpx__smx(dev));
+    if (s != YDPX_RUNNING || !ydpx__select(dev, (int)dev->io_devsel)) {'''
+replace = '''    ydpx__lock(ydpx__lmx(L));
+    ydpx__lock(ydpx__smx(dev));
+    s = dev->state;
+    ydpx__unlock(ydpx__smx(dev));
+    if (s != YDPX_RUNNING || !ydpx__select(dev, (int)dev->io_devsel)) {'''
