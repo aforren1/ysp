@@ -106,7 +106,9 @@ yeye_record_start(&eye, YRT_S(2));   /* the recording is on the phone */
 
 ## How-to: calibrate from the frame loop
 
-The frame loop draws the targets. Nothing blocks.
+The frame loop draws the targets. Nothing blocks. The procedure ends in
+`YEYE_CAL_RESULT`: the tracker has a result, but it is not yet in use.
+Keep it with `yeye_cal_accept()` or discard it with `yeye_cal_stop()`.
 
 ```c
 uint32_t seen = 0;
@@ -114,22 +116,35 @@ yeye_cal c;
 yeye_cal_start(&eye, YEYE_CAL_CALIBRATE, 0, 0);
 for (;;) {                                /* one pass per frame */
     yeye_cal_poll(&eye, &c);
-    if (c.state >= YEYE_CAL_DONE) break;  /* DONE, FAILED, ABORTED */
+    if (c.state == YEYE_CAL_RESULT) {     /* the procedure ended */
+        if (c.result == 0) yeye_cal_accept(&eye);   /* keep: DONE */
+        else yeye_cal_stop(&eye);                   /* discard: ABORTED */
+    }
+    if (c.state == YEYE_CAL_DONE || c.state == YEYE_CAL_FAILED ||
+        c.state == YEYE_CAL_ABORTED) break;
     if (c.visible) draw_target(c.x, c.y);
     if (c.visible && c.target_seq != seen && fixated(c.x, c.y)) {
         seen = c.target_seq;
-        yeye_cal_accept(&eye);
+        yeye_cal_accept(&eye);            /* the fixation on this target */
     }
     if (key_escape()) yeye_cal_stop(&eye);
     flip();
 }
 ```
 
-`YEYE_CAL_VALIDATE` is the same loop; `c.err_mean` and `c.err_max` are
-the tracker's errors in degrees. For a drift check, give the target's
-position: `yeye_cal_start(&eye, YEYE_CAL_DRIFT, 960, 540)`. A drift check
-that succeeds is applied. To let the operator drive the Host PC's
-calibration instead, send keys with `yeye_cal_key()`.
+`YEYE_CAL_VALIDATE` is the same loop. At RESULT, `c.err_mean` and
+`c.err_max` are the tracker's errors in degrees; keep the validation only
+when they are small enough for the experiment. `c.result` 1 means a poor
+calibration or a large validation error. For a drift check, give the
+target's position in the tracker's coordinates (display pixels when
+`desc.screen_w` is set; `desc.map` is not applied to it):
+`yeye_cal_start(&eye, YEYE_CAL_DRIFT, 960, 540)`. A drift check's offset
+is applied only when you keep it. To let the operator drive the Host PC's
+calibration instead, send keys with `yeye_cal_key()`; Enter sent that way
+reaches the tracker, but the state stays RESULT.
+
+Pupil Core has no RESULT: Capture applies a calibration that succeeded,
+so the state goes to DONE at once.
 
 ## How-to: use gaze in a gaze-contingent display
 
@@ -139,7 +154,9 @@ if (yeye_newest(&eye, &s) && (s.flags & YEYE_LEFT))
     place_window(s.x[0], s.y[0]);
 ```
 
-`yeye_newest()` costs 6 to 8 ns and never blocks the reader. `s.t` is the
+`yeye_newest()` costs 6 to 8 ns and never blocks the reader. It returns
+false when the reader thread holds the slot for more than 50 us (it was
+preempted inside its write): keep the last sample for that frame. `s.t` is the
 sample's time on the ysp_rt clock; the frame's onset minus `s.t` is the
 gaze's age at the flip.
 
@@ -172,24 +189,25 @@ time is not a wrapped uint64.
 | `name` | yes | | The backend's name for the log. |
 | `quantum_ns` | yes | | The resolution of the device time a BRACKET reply carries (EyeLink and Neon: 1 ms; 0 when finer than 1 us). `unc_us` adds it while the map has fewer than 8 points. |
 | `width_ns` | yes | | The default BRACKET width limit, for `desc.max_width_ns` 0 (EyeLink 2 ms, Neon 20 ms, Core 5 ms). |
-| `load(e)` | yes | the caller of `yeye_open()` | Find and load the vendor library, or take the caller's table. On failure, write `e->err` and return `YEYE_ERR_NOLIB`, `_SYMBOL`, `_STATE` or `_NOT_BUILT`. No allocation. |
-| `unload(e)` | yes (EyeLink) | the caller of `yeye_close()` | Release what `load` took. Safe after a failed `load`. |
-| `connect(e, info)` | yes | the reader (or `yeye_poll()`'s caller) | Connect and identify: fill `kind`, `eyes`, `rate_hz` (0 when not yet known), `units`, `pupil_unit`, `calibration`, `dummy`, `model`, `lib`. Return `YEYE_OK`, a negative `YEYE_ERR_*` to try again after `retry_ns`, or `YEYE__FATAL` with `e->err` set for FAILED. It may block (EyeLink: up to 2.8 s with no tracker). The core drops the thread to SCHED_OTHER before it and elevates after it. |
+| `load(e)` | yes | the caller of `yeye_open()` | Find and load the vendor library, or take the caller's table. On failure, write `e->err` and return `YEYE_ERR_NOLIB`, `_SYMBOL` or `_STATE`. No allocation. |
+| `unload(e)` | yes (EyeLink) | the caller of `yeye_close()` | Release what `load` took. Safe after a failed `load`. EyeLink keeps the vendor library loaded ("Decisions"). |
+| `connect(e, info)` | yes | the connect helper, a short-lived SCHED_OTHER thread (Linux: under the no-real-time filter); no other entry runs meanwhile | Connect and identify: fill `kind`, `eyes`, `rate_hz` (0 when not yet known), `units`, `pupil_unit`, `calibration`, `dummy`, `model`, `lib`. Return `YEYE_OK`, a negative `YEYE_ERR_*` to try again (after `retry_ns` from the try's end, doubling to 8 times), or `YEYE__FATAL` with `e->err` set for FAILED. A failed connect leaves nothing open (EyeLink: `close_eyelink_connection()` after every failed open). It may block (EyeLink: up to 2.8 s with no tracker); the reader and `yeye_poll()` do not wait for it. It may write records. |
 | `disconnect(e, recording)` | yes | the reader, or `yeye_close()`'s caller after the reader ended | Stop a recording when `recording` is nonzero, close a file the session opened (`e->file_open`), close the link. Safe when not connected. |
 | `alive(e)` | yes | the reader | 1 while the link is up. Polled every 50 ms. 0 makes the state LOST (`YEYE_WHY_DISCONNECTED`). |
-| `probe(e, bracket, ...)` | yes | the reader | One clock probe, every `probe_ns` plus 0 to 10 ms while RUNNING, never in `desc.dummy`. With `bracket` nonzero: ask the device for its time and wait at most a bounded time for the reply (EyeLink: spin 5 ms; Core: `max_width_ns`); return `YEYE__PROBE_BRACKET` with the device time and the ysp_rt times before the request and after the reply, or `YEYE__PROBE_TIMEOUT` (the core then asks again only after 1 s). A backend may answer the previous request's pair and send the next request (Neon), so it never waits. Then, when the vendor library has its own estimate of the device clock: `YEYE__PROBE_SDK` with that estimate and the midpoint and width of the two ysp_rt reads around it. |
+| `probe(e, bracket, ...)` | yes | the reader | One clock probe, every `probe_ns` plus 0 to 10 ms while RUNNING, never in `desc.dummy`. With `bracket` nonzero: ask the device for its time and wait at most a bounded time for the reply (EyeLink: spin 5 ms; Core: `max_width_ns`); return `YEYE__PROBE_BRACKET` with the device time and the ysp_rt times before the request and after the reply, or `YEYE__PROBE_TIMEOUT` (the core then asks again only after 1 s). A backend may answer the previous request's pair and send the next request (Neon), so it never waits. Then, when the vendor library has its own estimate of the device clock: `YEYE__PROBE_SDK` with that estimate, the ysp_rt time after the read, and the read's width. The core fits these pairs LATE, so the estimate must never be ahead of the device (EyeLink's is behind by the link's delay). |
 | `read(e, items, cap)` | yes | the reader | Return at once with at most `cap` items, 0 when none: SAMPLE (raw `x`, `y`, `pupil`, `q`, `ppd` in the backend's units, NaN when invalid; `s.flags` the valid eyes; `tracked` the eyes the tracker sends, for PROXIMITY), EVENT (`control`, `type`, `eye`, `x`, `y`, `value`, `evflags` for `yin_event.mods`, and `dev_ns` the event's own time, not its arrival), GAP (the tracker's own gap mark, `dev_ns` its time). The core maps, clamps, numbers and pushes them. |
 | `record(e, on)`, `record_poll(e)` | no (NULL: `YEYE_ERR_NA`) | the reader | Start or stop the recording and return at once; `record_poll` returns 1 in the record mode, 0 out of it. |
 | `message(e, text, t_ns, late_ns, dev, flags, sent_ms)` | no (NULL: `YEYE_ERR_NA`) | the reader | Send a message about an event at the ysp_rt time `t_ns`, `late_ns` ago. `*dev` holds the core's device time for `t_ns`. A backend that sends a delay puts it (ms) in `sent_ms` and `YEYE_MARK_PREFIX` or `YEYE_MARK_EXECTIME` in `flags`; one that sends the device time itself puts that time in `*dev` and `YEYE_MARK_DEVTIME` in `flags`, so the MARK record holds what the device has. |
 | `command(e, text)`, `command_poll(e, reply, cap)` | no (NULL: `YEYE_ERR_NA`) | the reader | Send a raw command; poll for its answer: `YEYE__PENDING` (1), `YEYE_OK` or `YEYE_ERR_TRACKER`, with the tracker's text in `reply`. |
 | `file(e, op, a, b, bytes)` | no (NULL: `YEYE_ERR_NA`) | the reader | `YEYE_FILE_OPEN` (name `a`), `_CLOSE`, `_RECEIVE` (source `a`, "" for the last file, to the local path `b`; the size in `bytes`). |
-| `cal(e, op, arg, x, y)`, `cal_poll(e, c)` | no (NULL: `YEYE_ERR_NA`) | the reader | Start (`arg` the `YEYE_CAL_*` procedure, `x`, `y` the drift target), accept, stop, or send a key (`arg`). `cal_poll` updates `c`: the state, the target in raw units (the core's map is applied by the backend through `yeye__map_point`), `target_seq`, the result, the message and the errors. |
+| `cal(e, op, arg, x, y)`, `cal_poll(e, c)` | no (NULL: `YEYE_ERR_NA`) | the reader | Start (`arg` the `YEYE_CAL_*` procedure, `x`, `y` the drift target), accept (a target's fixation, or at RESULT the result kept), stop (at RESULT: the result discarded), or send a key (`arg`). `cal_poll` updates `c`: the state, the target in raw units (the core's map is applied by the backend through `yeye__map_point`), `target_seq`, the result, the message and the errors. A backend whose tracker waits for the caller's decision sets RESULT; the core turns it into DONE when the accept returns `YEYE_OK`. One that applies a result by itself sets DONE (Core). |
 
 What the core does, so that no backend repeats it: the lifecycle and its
 records, the two fits and their records, the time map with the clamp and
 `unc_us`, the stream ring and the newest slot, PROXIMITY and gaze events,
 the sink, the mark queue and its records, the request slot, the
-publication of the stats under a lock, and the reader thread.
+publication of the stats under a lock, the reader thread and the connect
+helper with its scheduling guard.
 
 ## Decisions
 
@@ -199,25 +217,35 @@ publication of the stats under a lock, and the reader thread.
 | Instance type | `yeye_tracker`, beside `ysp/device.h`'s and `ysp/net.h`'s instances, with their lifecycle numbers, record layouts for kinds 1, 2, 3 and 5, roles (`desc.device`) and sink | A tracker is not a byte transport; what the device model needs is kept, as `ysp/net.h` did |
 | Records | Source `YRT_SRC_EYE` (13), new in `ysp/rt.h` v0.10.3 | One number per header; 12 is `YRT_SRC_DEVICE` |
 | Vendor library | Loaded at run time, 33 functions declared from the kit's headers, a table the caller can fill; `tests/compile/eyelink_abi.cpp` checks the declarations, the two structs the backend reads and 18 constants against the kit's headers | devices_spec principle 4; no SDK header in `include/ysp` |
-| Threads | One reader per instance; every library call on it; the frame thread queues | The kit documents no thread safety. Its open starts its own thread (strace) |
-| Scheduling | The reader starts SCHED_OTHER (explicit attributes), drops to SCHED_OTHER before each connect, and elevates after | libeyelink_core's open asks for SCHED_RR 99 on the calling thread and sets it to SCHED_OTHER afterward (measured below). A SCHED_DEADLINE thread cannot create the library's thread. The CLAUDE.md rule: start threads before elevating |
-| Clock | Two fits, both logged: BRACKET (`eyelink_request_time()` and `eyelink_read_time()`, spun) stamps by default; SDK (`eyelink_tracker_double_usec()`, UNBIASED) beside it; a CLOCKS record each second with their difference | devices_spec 10.1 names both. BRACKET's error is one-sided and bounded by what the log shows (the bracket); the SDK's estimate carries the library's own offset, which no one here has measured. The CLOCKS record lets a loopback run choose |
+| Threads | One reader per instance; library calls one at a time; each connect on a short-lived helper thread while the reader calls nothing else in the library; the frame thread queues | The kit documents no thread safety, so the calls are serialized (the helper's end is joined before the reader goes on). Its open starts its own thread (strace) |
+| Scheduling | The connect helper is made with explicit SCHED_OTHER attributes, in manual mode too; the reader (explicit SCHED_OTHER at its start) elevates at once | libeyelink_core's open asks for SCHED_RR 99 on its calling thread, starts a thread that inherits that thread's policy, and sets the calling thread to SCHED_OTHER (measured below). The first build dropped the reader to SCHED_OTHER around the connect, but not in manual mode, where the open ran on the caller: a SCHED_BATCH caller ended SCHED_OTHER and the library's thread SCHED_BATCH (the review's measurement), so an elevated frame thread would lose SCHED_FIFO at each connect and hand it to the library. Rejected: saving and restoring the caller's policy around the open (the library's thread still inherits the caller's, and `yeye_poll()` would still block 2 to 3 s) |
+| Real-time guard (Linux) | The helper takes a seccomp filter that makes `sched_setscheduler()` to SCHED_FIFO or SCHED_RR, and any `sched_setattr()`, fail with EPERM; the library's thread inherits it. Without seccomp (`stats.rt_filter` false), a thread the connect started on SCHED_RR or SCHED_FIFO goes back to SCHED_OTHER when the open returns (`stats.demoted`) | Under an `rtprio` 99 grant or as root, the open's SCHED_RR 99 would succeed and the library's thread would inherit it; a busy inherited real-time thread froze the PDS-kernel rig (CLAUDE.md). The filter is per thread, so the frame and audio threads keep their grant, and it holds for root. Rejected: RLIMIT_RTPRIO 0 around the open (the first build): the limit is the process's, and each try without a tracker held it at 0 for 2.2 to 3.0 s, with the next try 70 to 80 us after the restore (the review's measurement), so no thread could elevate for most of an OPENING; root ignores it. Rejected: SCHED_RESET_ON_FORK on the helper, which an unprivileged thread cannot clear: the Liquorix PDS kernel ignores the flag (`sched_getscheduler()` does not report it, and a reset-on-fork thread got SCHED_RR 1) |
+| Windows priority | A process priority class the connect changed is put back (a TEXT record "sched") | The library's realtime mode on Windows is a priority class, the whole process's (`begin_realtime_mode()`: "Run as Administrator"; the Linux build prints "failed to set process priority to realtime"). Whether its open changes the class was not measured: no Windows run |
+| Retries | The next try `retry_ns` after the last one ended, doubling at each failure to 8 times `retry_ns` (1, 2, 4, 8 s by default) | The first build timed `retry_ns` from a try's start; a try without a tracker takes 2.1 to 3.0 s, so the next one followed at once |
+| Vendor library | Loaded at the first open, never unloaded | A failed open left the library's thread running, and the unload under it ended the process (SIGSEGV, 2 of 2 in the review; `test_eye_sdk_noconnect` reproduces it with the old code). Every failed open is closed now, and `close_eyelink_connection()` was measured to wait for its thread (1.3 and 122 ms), but an unload gains a session nothing, and any thread or handler a library version leaves would end the process. `ysp/net.h` unloads liblsl at `ynet_lsl_close()`, which the caller calls after every instance closed |
+| Clock | Two fits, both logged: BRACKET (`eyelink_request_time()` and `eyelink_read_time()`, spun) stamps by default; SDK (`eyelink_tracker_double_usec()`, LATE) beside it; a CLOCKS record each second with their difference | devices_spec 10.1 names both. BRACKET's error is one-sided and bounded by what the log shows (the bracket); the SDK's estimate carries the library's own offset, which no one here has measured. The CLOCKS record lets a loopback run choose |
+| SDK fit mode | LATE (the lower envelope), the pair's host time after the read | eyelink.h: the estimate "is perturbed by link delays, but will never decrease, but may jump forwards sometimes or 'freeze' for a few milliseconds". It is behind the tracker, never ahead, so the pairs are late ones. The first build cited the offset function's "may jiggle by 50 usec or more" and fitted UNBIASED, which puts the map late by the mean lag: on the fake with a lag of 0 to 1 ms, LATE was +30 us from the truth on average (mutant `eye-49`, UNBIASED, is killed by that check) |
 | Probe period | 20 ms plus a random 0 to 10 ms | Measured on the fake, two runs (Results): 100 ms left the map late by 95 to 124 us at p99, 20 ms by 41 to 44 us. The reply is whole ms, so more pairs cover its phase sooner. 10 ms was not clearly better (p99 +8 to +26 us, but early by up to 53 us in one run) and doubles the probes' spin |
 | Unanswered time requests | The next request after 1 s; no probes in the simulation | Each spins 5 ms: at 40 a second the simulation took 16 % of a core in the first build |
 | Reader sleep | `yrt_sleep_until(now + poll_ns, 0)`, no spin | `yrt_sleep_ns()` spins its last 200 us: at a 500 us poll that was 40 % of a core (measured) |
-| Device time | ns for every backend (`dev_ns`); EyeLink's 32-bit ms unwrapped in the backend; `yin_event.ticks` the low 32 bits of us | One fit and one map for all backends. The wrap is tested (a Host PC up 49.7 days) |
+| Device time | ns for every backend (`dev_ns`); EyeLink's 32-bit ms unwrapped in the backend; `yin_event.ticks` = `(uint32_t)(dev_ns / 1000)`, us, while the fits' CLOCK records count `dev_ns + 2^62` in ns (the header's TIME says how to map an event offline) | One fit and one map for all backends. The wrap is tested (a Host PC up 49.7 days). ysp/input.h asks for the source's unit; us, not the fits' ns, so that the 32 bits outlast a gap in the pairs (ns wrap every 4.3 s, us every 71.6 minutes) |
 | `unc_us` | BRACKET: the widest bracket plus the spread, plus 1 ms while the map has fewer than 8 points; SDK: the spread | A map from a few 1 ms replies was 1.02 to 1.07 ms late while it claimed 0.39 ms (the first build's test) |
-| Marks | A queue of 32 under a short lock; held until their time; sent in order; the delay as a leading `<ms> ` (Data Viewer's convention) by default, or as `eyelink_send_message_ex()`'s exectime; a MARK record with the tracker's time of the event | EyeLink stamps a message at its arrival. Which sign exectime takes is not documented beyond one example in the kit's header, so the text form is the default: Data Viewer reads it, and the MARK record keeps the exact time either way |
+| Marks | A queue of 32 under a short lock (priority inheritance on POSIX); held until their time; sent in order; the delay as a leading `<ms> ` (Data Viewer's convention) by default, or as `eyelink_send_message_ex()`'s exectime; a MARK record with the tracker's time of the event | EyeLink stamps a message at its arrival. Which sign exectime takes is not documented beyond one example in the kit's header, so the text form is the default: Data Viewer reads it, and the MARK record keeps the exact time either way |
+| A mark that starts with a number | Sent with a `0 ` prefix (`12 apples` as `0 12 apples`) | Data Viewer takes a message's leading number for its delay |
+| Mark length | 240 characters; EyeLink 232 (`YEYE_ERR_ARG` past it) | The library trims a message past 243 characters (core_expt.h); the longest prefix is 11 (`2147483647 `) |
+| Locks | Both instance locks with `PTHREAD_PRIO_INHERIT` where POSIX has it; a critical section on Windows | `yeye_mark()` takes the queue's lock from an elevated frame thread or the rt.h worker; the reader holding it at a lower priority would make them wait behind any middle-priority thread. Windows has no priority-inheriting lock; the locks are held for a copy (the stats, the info, the calibration: under 2 KB) |
 | Requests | One slot: commands, recording, files, calibration start and stop. Timeout 0 queues and returns; `YEYE_ERR_BUSY` while one runs | The frame thread must not wait on the library; one slot is enough for a session's sequence |
 | Calibration | The library's low-level calls (`eyelink_start_setup`, `eyelink_target_check`, `eyelink_accept_trigger`, `eyelink_cal_result`, `eyelink_driftcorr_start`), not `do_tracker_setup()` | `do_tracker_setup()` blocks in its own loop and draws through a graphics hook. The caller draws (devices_spec section 13) |
+| The procedure's end | `YEYE_CAL_RESULT` with the result, the message and the errors; the caller keeps it (`yeye_cal_accept()`: Enter at the result screen, or `eyelink_apply_driftcorr()` for a drift check; DONE) or discards it (`yeye_cal_stop()`: Escape, then off line; ABORTED with the numbers kept). Results 0 (OK) and 1 (poor) go to RESULT, 27 to ABORTED, others to FAILED. A CAL record at RESULT and at the end (`i32[4]` the state) | `eyelink_cal_result()` reports the end of the procedure, not an acceptance: the tracker then waits at its result screen, Enter accepts and Escape discards (EyeLink 1000 Plus manual, pp. 52 and 100), and going off line or starting a recording may leave the old calibration in use. The first build called the end DONE and applied every drift check that passed |
+| Drift target | In the tracker's coordinates, not through `desc.map` | The map goes from the tracker's coordinates to the caller's and has no inverse; with `desc.screen_w` set the two are the same display pixels |
+| The calibration's snapshot at a start | STARTING written in the request slot's lock, the reader's publish skips it while that request waits | The first build wrote it in a lock section of its own: a publish between the two put the last procedure's end back over it |
 | Coordinates | `desc.screen_w` and `screen_h` set `screen_pixel_coords` and write `DISPLAY_COORDS` at each connect; `desc.map` for any other mapping | The gaze then is in display pixels, and the EDF says so for Data Viewer |
 | Pupil | `YEYE_PUPIL_ARBITRARY` for EyeLink | EyeLink's area or diameter is in camera units that depend on the setup |
-| Newest sample | A sequence lock: 8 relaxed atomic 64-bit words, the count made odd before and even after, a reader that copies between two equal even counts | No lock in either direction. Every shared word is an atomic access, so it is not a C11 data race (`ysp/net.h` rejected a byte-copy sequence lock for that reason) |
+| Newest sample | A sequence lock: 8 relaxed atomic 64-bit words, the count made odd before and even after, a reader that copies between two equal even counts; false after 50 us of tries | No lock in either direction. Every shared word is an atomic access, so it is not a C11 data race (`ysp/net.h` rejected a byte-copy sequence lock for that reason). A write is 8 stores; only a reader thread preempted inside one holds the slot longer than an interrupt, and the frame thread must not spin until it runs again (1024 tries without a clock took 0.3 us, shorter than an interrupt, so the bound is a time) |
 | Stream ring | Single producer, single consumer, 64-byte samples; full refuses the new sample, counts it, and writes one DROP record a second at most | As `ysp/net.h` |
 | Loss | LOST ends a recording (RECORD record, reason LOST), closes the link, restarts both fits at the next connect, writes a GAP record | A restarted Host PC has a new clock; the test moves the clock 5 s back across a reconnect |
 | One instance | One EyeLink instance per process (an atomic claim) | The library keeps one global connection |
 | Default sink | `yscr_push_input()` when `ysp/screen.h` came first | As `ysp/device.h` |
-| RLIMIT_RTPRIO | On Linux the soft limit goes to 0 around `open_eyelink_connection()` and back after; `desc.keep_rtprio` leaves it | Under an `rtprio` 99 grant the open's SCHED_RR 99 succeeds and the library's own thread inherits it; a busy inherited real-time thread froze the PDS-kernel rig (CLAUDE.md). Dropping the reader to SCHED_OTHER first does not help: the open raises it again. The limit is per process: for the open's duration (0.1 to 1.3 ms in the simulation, up to 2.8 s with no tracker) any thread that raises its priority gets EPERM (`test_rtprio` checks it from inside the fake's open); threads already real-time keep theirs; CAP_SYS_NICE ignores the limit. Another ysp thread that elevates in that window gets what `yrt_thread_elevate()`'s ladder allows without RLIMIT_RTPRIO, and the returned policy says so |
 | Pupil transports | Core: ZMTP 3.0 written here (REQ to Pupil Remote, SUB and PUB on the backbone), not libzmq loaded at run time. Neon: HTTP/1.1, RTSP, RTP and RTCP, Time Echo, written here | Capture uses plain TCP with the NULL mechanism only, so the subset is small (greeting, READY, PING and PONG, frames). Nothing to install or find on three platforms, and the framing is in C that the fuzz target reaches. The Core mock is real libzmq 4.3 through pyzmq, so every Core run tests the subset against libzmq. Cost: no ZMTP 3.1 commands and no heartbeats; a broken link is LOST and the core connects again |
 | Neon RTP | UDP by default, as the official client; TCP interleaved with `desc.neon_tcp` | UDP is the path known to work. TCP passes firewalls and loses nothing, but retransmission on Wi-Fi delays samples, and it is not known if the app accepts it |
 | BRACKET width limit | Per backend (`width_ns`), for `desc.max_width_ns` 0: EyeLink 2 ms, Neon 20 ms, Core 5 ms | `yrt_fit`'s 1.3 ms default would refuse most pairs over Wi-Fi, where round trips of several ms are common. Neon's phone is on Wi-Fi. 20 ms is sized for that, not measured: no Neon was attached. The fit keeps the least late pair per 200 ms bucket, so a generous limit costs little while narrow pairs come; the refused pairs are counted (`stats.bracket.rejected`). Each Time Echo pair is also wider by up to one `poll_ns` (the reply is taken by a later poll): 0.51 to 0.54 ms on loopback, within Time Echo's own 1 ms resolution. Core is usually on the same host or a wired network; Capture answers `t` in Python (20 to 180 us widths against the mock). A device run on the rig's network sets the final values (`stats.bracket.width_ns`, "What a device run must verify") |
@@ -360,10 +388,13 @@ apt repository, by small programs and by strace.
 
 | What | Measured |
 |---|---|
-| Scheduling | `open_eyelink_connection()` in any mode calls `sched_setscheduler(0, SCHED_RR, 99)`. Under an `rtprio` 50 grant it got EPERM and printed "displayAPI: failed to set process priority to realtime". It then binds UDP port 4000, starts a thread, and sets the calling thread to SCHED_OTHER |
+| Scheduling | `open_eyelink_connection()` in any mode, the simulation too, calls `sched_setscheduler(0, SCHED_RR, 99)`. Under an `rtprio` 50 grant it got EPERM and printed "displayAPI: failed to set process priority to realtime". It then binds UDP port 4000, starts a thread (which inherits the calling thread's policy: a SCHED_BATCH caller's thread ran SCHED_BATCH), and sets the calling thread to SCHED_OTHER. With the connect helper, a SCHED_BATCH manual caller stays SCHED_BATCH and no thread of the library runs SCHED_BATCH (`test_eye_sdk`) |
+| A failed open | Leaves the library's thread running (2 threads); `close_eyelink_connection()` ends it (1 thread), and it had ended when close returned: close took 1.3 ms after a 2.1 s time-out and 122 ms after a 3.0 s one (127.0.0.2, no tracker). Without that close, unloading the library ended the process with SIGSEGV within 2 s (the review, 2 of 2; `test_eye_sdk_noconnect` against the old code: exit 139) |
+| SCHED_RESET_ON_FORK | Ignored by this kernel (6.11 Liquorix, PDS): `sched_getscheduler()` returns the policy without the flag, and the thread then got SCHED_RR 1 under the grant. A seccomp filter on a thread refused SCHED_RR (EPERM) on it and on the thread it made, and not on the main thread |
 | Output | The library prints to stdout ("displayAPI: ...", "Connection timed out") |
 | Simulation (`open_eyelink_connection(1)`) | Opens in 0.1 to 1.2 ms. `eyelink_is_connected()` is -1, the tracker version 0 with an empty string, `eyelink_request_time()` gets no reply, `eyelink_tracker_double_usec()` is -1, `eyelink_data_start()` gives record mode with no samples, `eyelink_eye_available()` 2, `eyelink_cal_result()` 1000, the file calls return 0, `receive_data_file()` returns 0 |
 | No tracker at 100.1.1.1 | The connect blocks 2.1 s (`open_eyelink_connection(0)`) to 2.8 s (`eyelink_open()`). `yeye_close()` after 1 s of OPENING waited 1.87 s for it |
+| No tracker at 127.0.0.2 | Tries of 2.1 and 3.0 s; two failed in 6.0 s (`retry_ns` 100 ms, timed from each try's end); `yeye_close()` then waited 20 ms; the thread count back to 1 |
 | Symbols | All 33 resolve in 2.0.0.548; every `.so` name on the machine links to it |
 
 ## What a loopback must measure
@@ -389,6 +420,15 @@ sample means. A run with a real tracker must measure:
    the sign of exectime.
 4. **Link latency.** `latency_ns` (arrival minus `t`) at 500, 1000 and
    2000 Hz, and the PROXIMITY events' delay after a blink.
+5. **The result screen.** After `YEYE_CAL_RESULT`: that Enter
+   (`yeye_cal_accept()`) puts the new calibration in use and Escape
+   (`yeye_cal_stop()`) keeps the old one, read back from the EDF's
+   calibration messages; what the tracker does when the caller only goes
+   off line or starts a recording.
+6. **The library's thread on the rig.** Under the rig's `rtprio` grant
+   (99, if it has one): the policy of every thread of the process after
+   a connect (`/proc/self/task/*/sched` or `ps -eLo tid,cls,rtprio`),
+   with `stats.rt_filter` true.
 
 Until then the stamps carry the fits' evidence (`unc_us`), not an
 error bound.
@@ -398,28 +438,33 @@ error bound.
 On 2026-12-13, the Linux desktop (Intel Core i5-14500, 20 threads,
 Debian 12, kernel 6.11 Liquorix, gcc 12.2, Release -O3 for the CMake
 targets, -O2 for the mutants). Timings ran with nothing else measuring.
+The review's fixes (the connect helper, the guard, RESULT, the LATE SDK
+fit) were checked the same day on the same machine.
 
 ### Tests
 
 | Check | Result |
 |---|---|
-| `tests/adapt/eye_test.c` (ctest `test_eye`) | All checks pass on the fake as a shared library loaded by the header's loader, and on the fake compiled in through `desc.eyelink_fns` (as the mutants build it). About 18 s. 20 runs in a row passed after the last fix (two earlier flakes were the test's: a mark sent 0.5 ms late carries a `1 ` prefix) |
-| The fake | `tests/adapt/eye_fake_eyelink.h`: a tracker clock with an offset and a drift (+50 and -20 ppm in the test), 500, 1000 and 2000 Hz with the half-ms flag, gaze that encodes its own time (a torn copy shows), fixations and saccades reported 5 to 30 ms after their own times, track loss of one eye, time replies 150 to 450 us after the request with the tracker's read inside, an SDK estimate with a bias and a jitter, link loss and return, a silent link, a wrong link version, the simulation, a 32-bit ms wrap, commands with answers, messages logged, EDF receive into a file, a 5-point calibration, a validation, a drift check, and a check that no two calls overlap |
+| `tests/adapt/eye_test.c` (ctest `test_eye`) | All checks pass on the fake as a shared library loaded by the header's loader, and on the fake compiled in through `desc.eyelink_fns` (as the mutants build it). About 23 s. After the review's fixes, 6 runs in a row passed |
+| The fake | `tests/adapt/eye_fake_eyelink.h`: a tracker clock with an offset and a drift (+50 and -20 ppm in the test), 500, 1000 and 2000 Hz with the half-ms flag, gaze that encodes its own time (a torn copy shows), fixations and saccades reported 5 to 30 ms after their own times, track loss of one eye, time replies 150 to 450 us after the request with the tracker's read inside, an SDK estimate with a bias, behind the tracker by a random lag and never decreasing, link loss and return, a silent link, a wrong link version, the simulation, a 32-bit ms wrap, commands with answers, messages logged, EDF receive into a file, a 5-point calibration, a validation, a drift check, a result screen that waits for Enter or Escape, `eyelink_cal_result()` reset when read, a library thread that each open starts (a failed one too) and only close ends, the open's SCHED_RR request on its caller (priority 1) and its thread's policy, and a check that no two calls overlap |
 | Samples | 1 kHz for 6 s with two `yeye_newest()` readers: no gap, no drop, no torn sample in the stream, `t` never decreasing, the BRACKET map stamps every sample of the last 10 s. 500 Hz and 2 kHz steps exact |
 | Map error | See "Measurements". Checked: p1 above -100 us, p99 below 600 us |
 | Newest slot | 2 readers, about 150 to 400 million reads each in 6 s: 0 torn, 0 out of order |
 | Events | Fixation and saccade starts and ends at their own times (not their arrival), each within its `unc_us` of the truth; PROXIMITY off and on for every lost sample of the right eye; gaze events only when asked |
 | Clamp | An SDK estimate 3 ms behind, stamping: more than half the samples clamped, none after its arrival |
 | Wrap | The tracker's ms wraps 0.6 s into a 500 Hz recording: no gap in `dev_ns`, every sample within 1 ms of the truth |
-| Lifecycle | Link down: LOST (DISCONNECTED) within 50 ms, recording OFF (reason LOST), requests refused; retries fail while down; back: RUNNING, a GAP record, the samples on the new clock (5 s back) from the first one. Silent while recording: LOST (SILENT). Wrong link version: FAILED, no retry. No tracker: OPENING, then RUNNING when it comes. Simulation: RUNNING, no probes, never SILENT. No time replies: one request a second, the SDK map stamps |
-| Marks and commands | A mark now, 10 ms back (prefix `10 ` to `12 `), 300 ms ahead (sent after its time, within 20 ms); MARK records with the tracker's time; a refused command gives `YEYE_ERR_TRACKER` and the tracker's text; close sends the due marks and drops the later ones |
+| Lifecycle | Link down: LOST (DISCONNECTED) within 50 ms, recording OFF (reason LOST), requests refused; retries fail while down; back: RUNNING, a GAP record, the samples on the new clock (5 s back) from the first one. Silent while recording: LOST (SILENT). Wrong link version: FAILED, no retry. No tracker: OPENING, then RUNNING when it comes. Simulation: RUNNING, no probes, never SILENT. No time replies: one request a second, the SDK map stamps. After every close, no library thread runs |
+| Connect (`test_connect`) | Opens of 150 ms that fail, `retry_ns` 100 ms, 1.6 s: every failed open closed (opens equal closes), the library's thread gone; each try 100, 200, 400, 800 ms after the last one ended (within 1 ms early and 40 ms late). A refused link version: closed. Manual mode with an open of 300 ms: the longest `yeye_poll()` while OPENING 0.007 to 0.1 ms. Close 50 ms into an open: it waits for the open, then closes the link it made |
+| Scheduling (`test_sched`; the grant half needs a hard RLIMIT_RTPRIO above 0, here 50) | A SCHED_BATCH manual caller stays SCHED_BATCH; the open's caller is SCHED_OTHER, its thread SCHED_OTHER, `stats.rt_filter` true. Under the grant: the open's SCHED_RR request EPERM, its thread SCHED_OTHER, RLIMIT_RTPRIO untouched (50); a library thread that asks for SCHED_RR itself: EPERM. The fallback walk: a thread made SCHED_RR after the list goes to SCHED_OTHER, one SCHED_RR before it keeps SCHED_RR, the caller's SCHED_BATCH stays |
+| The calibration's start (`test_cal_race`) | 150 starts, each at a random 0 to 2 ms, the reader's clock 200 us a read: every poll right after a start shows that start. With the publish's guard removed (`eye-31`), 14 to 16 of 150 showed the last procedure's end |
+| Marks and commands | A mark now, 10 ms back (prefix `10 ` to `12 `), 300 ms ahead (sent after its time, within 20 ms); MARK records with the tracker's time; a refused command gives `YEYE_ERR_TRACKER` and the tracker's text; close sends the due marks and drops the later ones. `12 apples` and `-5 pears` go with a `0 ` prefix; 233 characters refused, 232 with a 4-digit delay sent in 237. `yeye_newest()` on a write that never ends: false after 50.2 us |
 | Files | Bad names refused; receive refused while the file is open; 4096 bytes received after close; close during a recording stops it, closes the file and the link |
-| Calibration | 5 targets, accepted; validation 0.35 and 0.81 degrees parsed; a drift check through `desc.map` (target 481, 271), applied; a stop at the second target: ABORTED; CAL records |
+| Calibration | 5 targets, accepted, RESULT (nothing applied yet), kept: DONE, Enter at the tracker; validation 0.35 and 0.81 degrees parsed at RESULT, discarded: ABORTED with the numbers, Escape at the tracker; a drift check through `desc.map` (target 481, 271), not applied at RESULT, applied when kept; a stop at the second target: ABORTED (27); 7 CAL records (RESULT and the end) |
 | Loader | A missing path: NOLIB with the paths tried; `libm.so.6`: SYMBOL, "has no open_eyelink_connection", the kit version named; a table with a hole names the function; a second instance refused, then allowed after close |
-| `tests/adapt/eye_sdk_test.c` (ctest `test_eye_sdk`, registered when CMake finds libeyelink_core) | Passes against libeyelink_core 2.0.0.548 in its simulation: every symbol resolved, RUNNING in 1.2 ms, record mode, a mark, a file, close. `--no-tracker` gives the connect time-out above |
+| `tests/adapt/eye_sdk_test.c` (ctest `test_eye_sdk`, registered when CMake finds libeyelink_core) | Passes against libeyelink_core 2.0.0.548 in its simulation: every symbol resolved, RUNNING in 1.2 to 2.2 ms, record mode, a mark, a file, close; a manual-mode open from a SCHED_BATCH caller: the caller stays SCHED_BATCH, no other thread on SCHED_BATCH, the filter on. `--no-tracker` gives the connect time-out above |
+| `eye_sdk_test --failed-connect` (ctest `test_eye_sdk_noconnect`, 8 s) | 127.0.0.2: two tries fail, close, 2 s later the thread count is what it was before the open (1) and the process lives. Against the old code (no close after a failed open, the library unloaded at close): SIGSEGV, exit 139 |
 | Compile checks | `tests/compile/eye.c` as C99, C11 and C++17 with warnings as errors (ctest `compile_eye_c99`, `_c`, `_cxx`); `tests/compile/eyelink_abi.cpp` against the kit's headers (ctest `compile_eyelink_abi`, registered when CMake finds `core_expt.h`) |
 | `eye_check` | Without the library: exit 2 with the paths tried; `--dummy --seconds 2`: runs, no samples, exit 0 (1 with `--edf`, because the simulation receives nothing) |
-| RLIMIT_RTPRIO (`test_rtprio` in `test_eye`, needs a hard limit above 0; here 50) | Inside the fake's open: the soft limit 0, and `sched_setscheduler(SCHED_RR, 1)` EPERM; after it: 50 again. `keep_rtprio`: 50 inside, SCHED_RR granted. The real library in `test_eye_sdk` printed "failed to set process priority to realtime" |
 | `tests/adapt/eye_pupil_test.c` (ctest `test_eye_pupil`) | 559 checks of the Pupil decoders and writers on fixed vectors: msgpack, ZMTP framing (whole and in pieces), HTTP and chunked bodies, SDP and the SETUP URL, RTP, RTCP and the NTP eras, the six gaze formats and the eye events, Time Echo, the status JSON, Capture's `t` reply, fixation tracking, notifications, and a BRACKET fit across device time 0 (worst error 0 ns). Under a second |
 | The Pupil backends (ctest `test_eye_pupil_mocks`: `--quick`, 25 s; skips without uv) | `tests/eye/run_pupil_tests.py` runs the mocks and `eye_pupil_test` through the public API and compares its samples, events and MARK records with the mock's log. Core: 561 of 561 samples equal (slots, confidence, the 3D pupil of 528), the device times to the ns; fixation PRESS 8 of 8 and RELEASE 7 of 7 at their times and positions, blinks 4 of 4, all ONLINE; no PROXIMITY; the mark's annotation at the MARK record's time to the ns; record, `v`, a refused command, CALIBRATE to DONE, VALIDATE to DONE, DRIFT refused. Neon, formats 105 (UDP) and 17 (TCP): 661 of 661 samples equal, times within one RTP tick (worst 10.4 us at 90 kHz), 40 of 40 eye events (positions, the saccade's deg/s), PROXIMITY at each change of the worn flag, the mark's event at the MARK record's time |
 | The full run (`run_pupil_tests.py --official`, 83 s) | Also: the official clients decode the mocks' streams to the mocks' logs (Core: 1114 messages through pyzmq and msgpack; Neon: 50 gaze, 6 eye events, Time Echo and an event per format through `pupil-labs-realtime-api`); all six Neon formats on UDP and TCP; Core with 600 KB messages (2 skipped and counted, the rest equal) and pupil time from -1.5 s across 0 (the map straight: host minus device spread 0.19 ms); Neon and Core die and freeze on both transports |
@@ -433,11 +478,11 @@ sink that counts:
 
 | What | Result |
 |---|---|
-| Reader CPU at 2 kHz, poll 500 us, 10 s | 2.2 to 2.3 % of one core (process CPU, the main thread asleep); the reader's steps 1.5 %, most of it the probes' spin (40 requests a second, replies 150 to 450 us) |
-| Reader CPU at 2 kHz, poll 1 ms | 1.7 to 1.8 %; steps 1.3 to 1.4 % |
+| Reader CPU at 2 kHz, poll 500 us, 10 s | 2.66 to 2.70 % of one core (process CPU, the main thread asleep); the reader's steps 1.49 %, most of it the probes' spin (40 requests a second, replies 150 to 450 us). Before the fake had a library thread: 2.2 to 2.3 %; the difference is that thread, which wakes every 1 ms |
+| Reader CPU at 2 kHz, poll 1 ms | 2.11 to 2.12 %; steps 1.35 to 1.37 % (before the fake's library thread: 1.7 to 1.8 %, steps 1.3 to 1.4 %) |
 | Latency (arrival minus `t`) | at most 0.9 ms (poll 500 us) and 1.4 ms (poll 1 ms) |
 | The first build, `yrt_sleep_ns()` as the sleep | 39.7 % (500 us) and 20.1 % (1 ms) |
-| `yeye_newest()` | 6.1 to 7.6 ns a call, with or without the reader writing at 2 kHz |
+| `yeye_newest()` | 6.6 ns a call, with or without the reader writing at 2 kHz (2026-12-13, after the bound; 6.1 to 7.8 ns in earlier runs) |
 | A sample with gaze events (the header's part) | 7.8 to 16 ns, 3.9 to 8 ns a push |
 | Map error, 1 kHz, +50 ppm, the last 10 to 20 s of 30 s, two runs | probes every 100 ms: mean +40 and +73 us, p99 +124 and +95 us; 20 ms: mean +33 and +5, p1 +5 and -25, p99 +44 and +41; 10 ms: mean -18 and +22, p1 -52 and +5, p99 +8 and +26 |
 | Map error, the first 6 s (20 ms probes), four runs | mean +76 to +126 us, p1 -45 to +6 us, p99 +277 to +310 us, max +476 us |
@@ -445,20 +490,33 @@ sink that counts:
 
 ### Mutants
 
-`tests/mutate/eye.toml`, 56 mutants, the core dumps off (an `LD_PRELOAD`
-shim calling `prctl(PR_SET_DUMPABLE, 0)`): 54 killed, 2 survive as
-expected.
+`tests/mutate/eye.toml`, the core dumps off (an `LD_PRELOAD` shim calling
+`prctl(PR_SET_DUMPABLE, 0)`).
 
-The EyeLink part, 34 mutants, `-j 2`, 353 s: 33 killed.
-`eye-31` (the last calibration's result published over a queued start)
-survives as expected: the window is the few microseconds between the
-reader's look at the request slot and its publish in the same step, and
-no test places a start there on demand. The three newest-slot mutants
-(`eye-02` to `eye-04`) are killed by torn copies the two readers find,
-which also shows that the readers can see a tear. `eye-13` and `eye-27`
-were run again after the tick bias changed their lines: killed. `eye-35`
-(RLIMIT_RTPRIO left as it is) is killed by `test_rtprio`; it needs a hard
-limit above 0 (here 50), else that test skips and it survives.
+The EyeLink part, 51 mutants, `-j 2`, 861 s (2026-12-13, after the
+review's fixes): 50 killed, `eye-51` (`yeye_newest()` without its bound)
+ends in the harness's 180 s timeout, as expected. A Pupil mutation run
+shared the machine, so the 19 kills that came from timing checks (`eye-01`,
+`08` to `15`, `17`, `24`, `27`, `30` to `32`, `34`, `40`, `41`, `49`) were
+run again alone, `-j 1`, 520 s: 19 killed. `eye-31` (the last
+calibration's result published over a queued start) is now killed:
+`test_cal_race` starts a procedure 150 times, each after a random 0 to
+2 ms, on a clock that sleeps 200 us on the reader's thread; with the
+mutant 14 to 16 of 150 starts show the last procedure's end. The three
+newest-slot mutants (`eye-02` to `eye-04`) are killed by torn copies the
+two readers find, which also shows that the readers can see a tear.
+
+`eye-36` to `eye-51` cover the review's fixes: a failed open not closed,
+a close that leaves the link a connect in progress made, the connect on
+the calling thread, a helper that inherits its creator's policy, no
+back-off, retries not timed from a try's end, the fallback walk demoting
+old threads or leaving SCHED_RR, a procedure's end taken as accepted, no
+Enter for a kept result, no Escape for a discarded one, a kept result
+left at RESULT, no STARTING snapshot in the request, the SDK estimate
+fitted as unbiased, no `0 ` prefix, and an unbounded `yeye_newest()`.
+`eye-35` (no real-time filter), `eye-42` and `eye-43` need a hard
+`rtprio` limit above 0 (here 50); without one, `test_sched` skips those
+parts and they survive.
 
 The Pupil part, 21 mutants, `-j 1`: 20 killed. `pupil-01` to `pupil-08`
 (`pupil`: the decoders and writers, under a second a run) cover rounding,
@@ -488,7 +546,19 @@ report. After the Pupil merge, again with the fake compiled in: all
 checks pass, `test_rtprio` too, no report. `eye_pupil_test` the same way:
 559 unit checks, then the full mock run (`run_pupil_tests.py`, every
 scenario on both transports, 72 s): no report, every comparison equal.
-Not run under ThreadSanitizer.
+
+After the review's fixes, all under `setarch -R`, gcc 12, -O1:
+`test_eye` with ASan and UBSan (the fake as a shared library) and
+`test_eye_sdk` with and without `--failed-connect`: all checks pass, no
+report. ThreadSanitizer: `test_eye`, the fake as a shared library and
+compiled in, no report and all checks pass; the first TSan run (the
+review's) had 12 reports, all in the test and the fake (the message log,
+the readers' stop flag, the sink's buffer, the fake's knobs), now atomics.
+`test_eye_sdk` under TSan: all checks pass, 1 report, inside
+libeyelink_core (`stop_threads()` closes the socket that its receive
+thread reads in `recvfrom()`; the library is not instrumented). The
+seqlock's fences are not modeled by TSan (gcc's `-Wtsan`); no report came
+from the newest slot.
 
 ## Not done
 
@@ -512,11 +582,15 @@ Not run under ThreadSanitizer.
 - **A Python binding.** None in v0.1.0.
 - **`ysp/rigfile.h`.** No family `eyelink` yet: a role cannot name a
   tracker in the rig profile.
-- **The SDK's thread under an `rtprio` 99 grant.** The soft limit is 0
-  during the open now, so the request fails as it did here under a grant
-  of 50. With `keep_rtprio` and a grant of 99 its thread would run
-  SCHED_RR 99; that was not run, because on the rig's PDS kernel without
-  RT throttling a busy SCHED_FIFO thread froze the machine once
-  (CLAUDE.md).
+- **The SDK's thread under an `rtprio` 99 grant or as root.** The
+  seccomp filter refused SCHED_RR here (priority 1, under a grant of 50,
+  as the fake asks), so the library's own 99 request must fail the same
+  way; that was not run with a grant of 99 or as root, because on the
+  rig's PDS kernel without RT throttling a busy SCHED_FIFO thread froze the
+  machine once (CLAUDE.md). The fallback walk (no seccomp) was run only
+  on threads the test made.
+- **Windows' priority class.** Whether the Windows library's open changes
+  the process's priority class is not known; the helper puts a changed
+  class back, unmeasured.
 - **Close during a connect** waits for the library's time-out (up to
-  2.8 s).
+  3.0 s).

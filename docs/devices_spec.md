@@ -10,7 +10,10 @@ the per-user folders), `ysp/input.h` v0.3.0, `ysp/response.h` v0.1.4,
 profile (section 11.2) was decided on 2026-10-09 and is built:
 `ysp/rigfile.h` v0.1.0 on the strict JSON reader `ysp/json.h` v0.1.0. Step
 4 of section 14.2 (LSL) is built on 2026-10-09: `ysp/net.h` v0.1.0 and
-`ysp/rigfile.h` v0.2.0 (family `lsl`) (docs/net.md). The rest is not built. No device in this document was attached to the
+`ysp/rigfile.h` v0.2.0 (family `lsl`) (docs/net.md). Step 6's eye
+trackers are built on 2026-12-13: `ysp/eye.h` v0.1.0 with the EyeLink,
+Pupil Labs Neon and Pupil Labs Core backends (docs/eye.md). The rest is
+not built. No device in this document was attached to the
 development machine, and no timing number in it was measured on a device
 here. A number from another source carries its
 source. "Unverified" marks a statement that was not checked against a
@@ -507,7 +510,7 @@ hardware can check now.
 | EyeLink | EyeLink 1000 Plus, Portable Duo | Ethernet, vendor library | vendor | BRACKET (default) and the SDK's offset, both fitted and logged | `ysp/eye.h` (v0.1.0, 2026-12-13; one header for eye trackers, decided 2026-12-13, user) | No tracker; the library's simulation and a fake (docs/eye.md) |
 | Tobii Pro | Spectrum, Fusion, Spark | USB or Ethernet, vendor library | vendor | SDK (system time stamps) | a `ysp/eye.h` backend, later (decided 2026-12-13, user) | No tracker |
 | Gazepoint | GP3 | TCP, XML (Open Gaze API, port 4242) | text | SDK if `TIME_TICK` is QPC (unverified), else HOST | `ysp/net.h` and `ysp/box.h` | No |
-| Pupil Labs | Core (ZMQ and msgpack), Neon (real-time API) | network | vendor | BRACKET (Core's `t` query; Neon's Time Echo) | `ysp/eye.h` backends (declared in v0.1.0, not built; decided 2026-12-13, user); or through their LSL app | No |
+| Pupil Labs | Core (ZMQ and msgpack), Neon (real-time API) | network | vendor | BRACKET (Core's `t` query; Neon's Time Echo) | `ysp/eye.h` backends (built in v0.1.0, 2026-12-13; decided 2026-12-13, user); or through their LSL app | No device; mocks that the vendors' clients check (docs/eye.md) |
 | VPixx inputs | DATAPixx digital and analog in, button boxes on it | USB, libdpx | vendor | the device's clock, BRACKET | `ysp/dpx.h` | No |
 | Tablets, touch | Wacom, touch screens | SDL pen and touch (Windows Ink, not Wintab) | SDL | message time on Windows and macOS (tier 3); SDL's queue time on X11 (docs/input.md, "Drawing tablets (pens)") | `ysp/screen.h` | Touchpad only (it is a mouse to Windows); no tablet |
 
@@ -977,13 +980,15 @@ After these, in order:
    Tobii, `ysp/hid.h`, DAQ glue, VPixx.
    EyeLink built 2026-12-13 (docs/eye.md): `ysp/eye.h` v0.1.0, one header
    for eye trackers with a backend per vendor (decided 2026-12-13, user;
-   Tobii and Pupil Labs become backends, Neon and Core are declared), the
+   Tobii and Pupil Labs become backends; Neon and Core are built the same
+   day, Tobii is not), the
    lifecycle with reconnect, BRACKET and SDK fits of the tracker's clock,
    samples to a stream ring and a sequence-locked newest slot, the
    tracker's events through the sink, marks with a ysp_rt time, raw
    commands, recording, the EDF, and a calibration the frame loop drives
    and draws. Checked against a fake libeyelink_core and the real
-   library's simulation. Not run: a tracker.
+   library's simulation; the Pupil backends against mocks. Not run: a
+   tracker, a Neon, a Pupil Core.
 
 ## 15. The `ysp/box.h` proposal of 2026-10-08: what stays, what changes
 
