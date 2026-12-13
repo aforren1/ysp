@@ -494,7 +494,7 @@ Purpose: eye trackers on the ysp_rt clock, one header with a backend per vendor:
 
 Status:
 
-- v0.1.0 (2026-12-13, the Linux desktop). `test_eye` passes on a fake libeyelink_core, as a shared library and compiled in; `test_eye_sdk` passes on libeyelink_core 2.0.0.548's simulation; `tests/compile/eyelink_abi.cpp` matches the kit's headers. Reader 2.3 % of a core at 2 kHz (500 us poll), `yeye_newest()` 7.6 ns, the BRACKET map 33 us late on average (p99 44 us) on the fake after 10 s. MUTANTS. No tracker. [Design notes](eye.md).
+- v0.1.0 (2026-12-13, the Linux desktop). `test_eye` passes on a fake libeyelink_core, as a shared library and compiled in; `test_eye_sdk` passes on libeyelink_core 2.0.0.548's simulation; `tests/compile/eyelink_abi.cpp` matches the kit's headers. Reader 2.2 to 2.3 % of a core at 2 kHz (500 us poll), `yeye_newest()` 6 to 8 ns, the BRACKET map 5 to 33 us late on average (p99 41 to 44 us) on the fake after 10 s; ASan and UBSan clean. 33 of 34 mutants killed, `eye-31` survives as expected. No tracker. [Design notes](eye.md).
 
 ### ysp/color.h
 

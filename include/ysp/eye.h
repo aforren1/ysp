@@ -342,9 +342,11 @@
  *   STATUS: v0.1.0, 2026-12-13. Linux desktop (i5-14500, gcc 12, Debian 12):
  *   tests/adapt/eye_test.c against a fake libeyelink_core (a shared
  *   library the test builds, and in-process), tests/adapt/eye_sdk_test.c
- *   against the installed libeyelink_core 2.0 in its simulation mode. No
- *   tracker was attached: docs/eye.md has the numbers and what they leave
- *   open.
+ *   against the installed libeyelink_core 2.0 in its simulation mode. On
+ *   the fake at 2 kHz: the reader 2.2 % of a core (500 us poll),
+ *   yeye_newest() 6 to 8 ns, the BRACKET map 5 to 33 us late on average
+ *   after 10 s (p99 41 to 44 us). No tracker was attached: docs/eye.md has
+ *   the numbers and what they leave open.
  *
  *   ---------------------------------------------------------------------
  *   LICENSE: public domain / MIT-0, see end of file.

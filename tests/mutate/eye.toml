@@ -277,7 +277,8 @@ replace = '0'
 id = "eye-31"
 name = "the last calibration's result over a queued start"
 test = "eye"
-why = "Right after yeye_cal_start() the poll must not report the previous procedure's DONE."
+expect = "survived"
+why = "Right after yeye_cal_start() the poll must not report the previous procedure's DONE. Survives: the window is the few us between the reader's look at the request slot and its publish in the same step; no test places a start there on demand. Kept so a change that widens the window shows."
 find = '    if (!(e->req.state == YEYE__REQ_QUEUED && e->req.op == YEYE__OP_CAL_START)) e->cal_snap = e->cal;'
 replace = '    e->cal_snap = e->cal;'
 

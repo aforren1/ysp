@@ -108,7 +108,7 @@ if (yeye_newest(&eye, &s) && (s.flags & YEYE_LEFT))
     place_window(s.x[0], s.y[0]);
 ```
 
-`yeye_newest()` costs 7.6 ns and never blocks the reader. `s.t` is the
+`yeye_newest()` costs 6 to 8 ns and never blocks the reader. `s.t` is the
 sample's time on the ysp_rt clock; the frame's onset minus `s.t` is the
 gaze's age at the flip.
 
@@ -167,7 +167,7 @@ publication of the stats under a lock, and the reader thread.
 | Threads | One reader per instance; every library call on it; the frame thread queues | The kit documents no thread safety. Its open starts its own thread (strace) |
 | Scheduling | The reader starts SCHED_OTHER (explicit attributes), drops to SCHED_OTHER before each connect, and elevates after | libeyelink_core's open asks for SCHED_RR 99 on the calling thread and sets it to SCHED_OTHER afterward (measured below). A SCHED_DEADLINE thread cannot create the library's thread. The CLAUDE.md rule: start threads before elevating |
 | Clock | Two fits, both logged: BRACKET (`eyelink_request_time()` and `eyelink_read_time()`, spun) stamps by default; SDK (`eyelink_tracker_double_usec()`, UNBIASED) beside it; a CLOCKS record each second with their difference | devices_spec 10.1 names both. BRACKET's error is one-sided and bounded by what the log shows (the bracket); the SDK's estimate carries the library's own offset, which no one here has measured. The CLOCKS record lets a loopback run choose |
-| Probe period | 20 ms plus a random 0 to 10 ms | Measured on the fake (Results): 100 ms left the map late by 124 us at p99, 20 ms by 44 us. The reply is whole ms, so more pairs cover its phase sooner. 10 ms was not better (the envelope's slope noise moved the map early by up to 53 us) |
+| Probe period | 20 ms plus a random 0 to 10 ms | Measured on the fake, two runs (Results): 100 ms left the map late by 95 to 124 us at p99, 20 ms by 41 to 44 us. The reply is whole ms, so more pairs cover its phase sooner. 10 ms was not clearly better (p99 +8 to +26 us, but early by up to 53 us in one run) and doubles the probes' spin |
 | Unanswered time requests | The next request after 1 s; no probes in the simulation | Each spins 5 ms: at 40 a second the simulation took 16 % of a core in the first build |
 | Reader sleep | `yrt_sleep_until(now + poll_ns, 0)`, no spin | `yrt_sleep_ns()` spins its last 200 us: at a 500 us poll that was 40 % of a core (measured) |
 | Device time | ns for every backend (`dev_ns`); EyeLink's 32-bit ms unwrapped in the backend; `yin_event.ticks` the low 32 bits of us | One fit and one map for all backends. The wrap is tested (a Host PC up 49.7 days) |
@@ -233,7 +233,7 @@ targets, -O2 for the mutants). Timings ran with nothing else measuring.
 
 | Check | Result |
 |---|---|
-| `tests/adapt/eye_test.c` (ctest `test_eye`) | All checks pass on the fake as a shared library loaded by the header's loader, and on the fake compiled in through `desc.eyelink_fns` (as the mutants build it). About 18 s. 35 runs in a row passed after the last fix |
+| `tests/adapt/eye_test.c` (ctest `test_eye`) | All checks pass on the fake as a shared library loaded by the header's loader, and on the fake compiled in through `desc.eyelink_fns` (as the mutants build it). About 18 s. 20 runs in a row passed after the last fix (two earlier flakes were the test's: a mark sent 0.5 ms late carries a `1 ` prefix) |
 | The fake | `tests/adapt/eye_fake_eyelink.h`: a tracker clock with an offset and a drift (+50 and -20 ppm in the test), 500, 1000 and 2000 Hz with the half-ms flag, gaze that encodes its own time (a torn copy shows), fixations and saccades reported 5 to 30 ms after their own times, track loss of one eye, time replies 150 to 450 us after the request with the tracker's read inside, an SDK estimate with a bias and a jitter, link loss and return, a silent link, a wrong link version, the simulation, a 32-bit ms wrap, commands with answers, messages logged, EDF receive into a file, a 5-point calibration, a validation, a drift check, and a check that no two calls overlap |
 | Samples | 1 kHz for 6 s with two `yeye_newest()` readers: no gap, no drop, no torn sample in the stream, `t` never decreasing, the BRACKET map stamps every sample of the last 10 s. 500 Hz and 2 kHz steps exact |
 | Map error | See "Measurements". Checked: p1 above -100 us, p99 below 600 us |
@@ -257,19 +257,32 @@ sink that counts:
 
 | What | Result |
 |---|---|
-| Reader CPU at 2 kHz, poll 500 us, 10 s | 2.3 % of one core (process CPU, the main thread asleep); the reader's steps 1.5 %, most of it the probes' spin (40 requests a second, replies 150 to 450 us) |
-| Reader CPU at 2 kHz, poll 1 ms | 1.7 %; steps 1.3 % |
+| Reader CPU at 2 kHz, poll 500 us, 10 s | 2.2 to 2.3 % of one core (process CPU, the main thread asleep); the reader's steps 1.5 %, most of it the probes' spin (40 requests a second, replies 150 to 450 us) |
+| Reader CPU at 2 kHz, poll 1 ms | 1.7 to 1.8 %; steps 1.3 to 1.4 % |
 | Latency (arrival minus `t`) | at most 0.9 ms (poll 500 us) and 1.4 ms (poll 1 ms) |
 | The first build, `yrt_sleep_ns()` as the sleep | 39.7 % (500 us) and 20.1 % (1 ms) |
-| `yeye_newest()` | 7.6 ns a call, with or without the reader writing at 2 kHz |
-| A sample with gaze events (the header's part) | 16 ns, 8 ns a push |
-| Map error, 1 kHz, +50 ppm, the last 10 to 20 s of 30 s | probes every 100 ms: mean +40 us, p99 +124 us; 20 ms: mean +33, p99 +44; 10 ms: mean -18, p1 -52, p99 +8 |
-| Map error, the first 6 s (20 ms probes) | mean +76 to +126 us, p99 +277 to +310 us, max +422 us |
-| BRACKET minus SDK, 2 kHz, the SDK estimate biased +300 us | +381 to +475 us (BRACKET's own lateness on top) |
+| `yeye_newest()` | 6.1 to 7.6 ns a call, with or without the reader writing at 2 kHz |
+| A sample with gaze events (the header's part) | 7.8 to 16 ns, 3.9 to 8 ns a push |
+| Map error, 1 kHz, +50 ppm, the last 10 to 20 s of 30 s, two runs | probes every 100 ms: mean +40 and +73 us, p99 +124 and +95 us; 20 ms: mean +33 and +5, p1 +5 and -25, p99 +44 and +41; 10 ms: mean -18 and +22, p1 -52 and +5, p99 +8 and +26 |
+| Map error, the first 6 s (20 ms probes), four runs | mean +76 to +126 us, p1 -45 to +6 us, p99 +277 to +310 us, max +476 us |
+| BRACKET minus SDK, 2 kHz, the SDK estimate biased +300 us | +358 to +475 us (BRACKET's own lateness on top) |
 
 ### Mutants
 
-`tests/mutate/eye.toml`: see "Not done" until the run below is filled.
+`tests/mutate/eye.toml`, 34 mutants, `-j 2`, 353 s, the core dumps off
+(an `LD_PRELOAD` shim calling `prctl(PR_SET_DUMPABLE, 0)`): 33 killed.
+`eye-31` (the last calibration's result published over a queued start)
+survives as expected: the window is the few microseconds between the
+reader's look at the request slot and its publish in the same step, and
+no test places a start there on demand. The three newest-slot mutants
+(`eye-02` to `eye-04`) are killed by torn copies the two readers find,
+which also shows that the readers can see a tear.
+
+### Sanitizers
+
+`test_eye` built with `-fsanitize=address,undefined` (gcc 12, -O1, the
+fake as a shared library, run under `setarch -R`): all checks pass, no
+report. Not run under ThreadSanitizer.
 
 ## Not done
 

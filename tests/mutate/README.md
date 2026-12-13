@@ -236,3 +236,4 @@ measurement lock.
 | `stair.toml` | 17 | 4 | 15 s (2026-10-21) |
 | `quest.toml` | 8 | 4 | 15 s (2026-10-21) |
 | `aep.toml` | 10 | 4 | 88 s (2026-10-21) |
+| `eye.toml` | 34 | 2 | 353 s (2026-12-13, Linux desktop; real time, about 18 s a run) |
