@@ -30,7 +30,10 @@
 #else
 #include <pthread.h>
 #include <dlfcn.h>
+#include <errno.h>
+#include <sys/resource.h>
 #include <time.h>
+#include <unistd.h>
 #endif
 
 static int g_fail = 0;
@@ -310,16 +313,28 @@ static void test_basics(void) {
     d.msg_offset = 7;
     CHECK(!yeye_open(e, &d));
 
-    /* the Pupil backends: fail open, "not built" */
+    /* the Pupil backends (tests/adapt/eye_pupil_test.c runs them): Neon
+     * needs the phone's address; Core opens and retries while nothing
+     * answers */
     base_desc(&d);
     d.backend = YEYE_BACKEND_PUPIL_NEON;
     CHECK(!yeye_open(e, &d));
-    CHECKF(strstr(yeye_error(e), "not built") != NULL, "%s", yeye_error(e));
-    d.backend = YEYE_BACKEND_PUPIL_CORE;
-    CHECK(!yeye_open(e, &d));
-    CHECK(strstr(yeye_error(e), "pupil_core") != NULL);
+    CHECKF(strstr(yeye_error(e), "desc.address") != NULL, "%s", yeye_error(e));
     CHECK(yeye_state(e) == YEYE_CLOSED);
     yeye_close(e);   /* after a failed open: nothing */
+    d.backend = YEYE_BACKEND_PUPIL_CORE;
+    d.address = "127.0.0.1";
+    d.port = 1;
+    d.retry_ns = YRT_MS(50);
+    CHECK(yeye_open(e, &d));
+    CHECK(yeye_wait_running(e, YRT_MS(300)) == YEYE_ERR_TIMEOUT && yeye_state(e) == YEYE_OPENING);
+    {
+        yeye_info info;
+        yeye_info_get(e, &info);
+        CHECK(info.backend == YEYE_BACKEND_PUPIL_CORE);
+    }
+    yeye_close(e);
+    CHECK(yeye_state(e) == YEYE_CLOSED);
 
     /* the calls on a tracker that is not open */
     {
@@ -1198,6 +1213,43 @@ static void test_cal(void) {
 }
 
 /* The in-process table, when the suite ran on the shared library. */
+/* The soft RLIMIT_RTPRIO is 0 during the SDK's open and back after it;
+ * keep_rtprio leaves it alone. */
+static void test_rtprio(void) {
+#if defined(__linux__) && defined(RLIMIT_RTPRIO)
+    yeye_desc d;
+    yeye_tracker* e = &g_e;
+    struct rlimit old, r;
+    if (getrlimit(RLIMIT_RTPRIO, &old) != 0 || old.rlim_max == 0) {
+        printf("rtprio: SKIP (hard RLIMIT_RTPRIO 0: nothing to lower)\n");
+        return;
+    }
+    r = old;
+    r.rlim_cur = old.rlim_max;
+    CHECK(setrlimit(RLIMIT_RTPRIO, &r) == 0);
+    reset_all();
+    base_desc(&d);
+    CHECK(yeye_open(e, &d));
+    CHECK(yeye_wait_running(e, YRT_S(2)) == YEYE_RUNNING);
+    CHECKF(F->rtprio_seen == 0, "%ld", F->rtprio_seen);
+    /* no thread elevates in the window; root (CAP_SYS_NICE) ignores the limit */
+    if (geteuid() != 0) CHECKF(F->rt_errno == EPERM, "%d", F->rt_errno);
+    yeye_close(e);
+    CHECK(getrlimit(RLIMIT_RTPRIO, &r) == 0 && r.rlim_cur == old.rlim_max && r.rlim_max == old.rlim_max);
+    reset_all();
+    base_desc(&d);
+    d.keep_rtprio = true;
+    CHECK(yeye_open(e, &d));
+    CHECK(yeye_wait_running(e, YRT_S(2)) == YEYE_RUNNING);
+    CHECKF(F->rtprio_seen == (long)old.rlim_max, "%ld", F->rtprio_seen);
+    CHECKF(F->rt_errno == 0, "%d", F->rt_errno);
+    yeye_close(e);
+    printf("rtprio: during the open the soft limit is 0 and SCHED_RR 1 gives EPERM; with keep_rtprio %ld and "
+           "granted; %ld after\n", (long)old.rlim_max, (long)old.rlim_max);
+    (void)setrlimit(RLIMIT_RTPRIO, &old);
+#endif
+}
+
 static void test_table_path(void) {
 #if defined(YEYE_TEST_FAKE)
     yeye_desc d;
@@ -1374,6 +1426,7 @@ int main(int argc, char** argv) {
     test_lifecycle();
     test_close_and_files();
     test_cal();
+    test_rtprio();
     test_table_path();
     if (do_measure) measure(what);
     CHECK(F->overlap == 0);

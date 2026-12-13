@@ -2,6 +2,12 @@
 # marks, the samples and events, recording and files, calibration, the
 # loader's bookkeeping. The test runs the fake libeyelink_core compiled in
 # (desc.eyelink_fns), real time and threads: about 25 s a run. Linux.
+# eye-35 needs a hard RLIMIT_RTPRIO above 0 (an rtprio grant), else
+# test_rtprio skips and it survives.
+# The pupil- mutants: "pupil" runs eye_pupil_test's decoder and writer
+# checks (no network, under a second); "pupil_live" runs them, then
+# tests/eye/run_pupil_tests.py --quick on the mutant (uv, Python 3.12,
+# pyzmq: about 30 s).
 # docs/eye.md lists the results.
 header = "ysp/eye.h"
 
@@ -11,6 +17,21 @@ compiler = "gcc"
 flags = ["-std=c11", "-O2", "-w"]
 libs = ["-lm", "-ldl", "-lpthread"]
 timeout = 180
+
+[test.pupil]
+source = "tests/adapt/eye_pupil_test.c"
+compiler = "gcc"
+flags = ["-std=c11", "-O2", "-w"]
+libs = ["-lm", "-ldl", "-lpthread"]
+timeout = 60
+
+[test.pupil_live]
+source = "tests/adapt/eye_pupil_test.c"
+compiler = "gcc"
+flags = ["-std=c11", "-O2", "-w"]
+libs = ["-lm", "-ldl", "-lpthread"]
+timeout = 300
+env = { YEYE_PUPIL_LIVE = "1", YEYE_PUPIL_TESTS = "{repo}/tests/eye" }
 
 [[mutant]]
 id = "eye-01"
@@ -124,8 +145,8 @@ id = "eye-13"
 name = "the bracket's start as the pair's time"
 test = "eye"
 why = "BRACKET pairs are late by at most the bracket: the end, not the start, bounds the reply (ysp/rt.h, DEVICE CLOCK FIT)."
-find = '(void)yrt_fit_add(&e->bracket, (uint64_t)dev, t1, t1 - t0);'
-replace = '(void)yrt_fit_add(&e->bracket, (uint64_t)dev, t0, t1 - t0);'
+find = '(void)yrt_fit_add(&e->bracket, yeye__ticks(dev), t1, t1 - t0);'
+replace = '(void)yrt_fit_add(&e->bracket, yeye__ticks(dev), t0, t1 - t0);'
 
 [[mutant]]
 id = "eye-14"
@@ -246,8 +267,8 @@ id = "eye-27"
 name = "BRACKET minus SDK with the sign turned"
 test = "eye"
 why = "The CLOCKS record's sign says which map is later; the analysis reads it that way."
-find = '        d = yrt_fit_map(&e->bracket, (uint64_t)dev) - yrt_fit_map(&e->sdk, (uint64_t)dev);'
-replace = '        d = yrt_fit_map(&e->sdk, (uint64_t)dev) - yrt_fit_map(&e->bracket, (uint64_t)dev);'
+find = '        d = yrt_fit_map(&e->bracket, yeye__ticks(dev)) - yrt_fit_map(&e->sdk, yeye__ticks(dev));'
+replace = '        d = yrt_fit_map(&e->sdk, yeye__ticks(dev)) - yrt_fit_map(&e->bracket, yeye__ticks(dev));'
 
 [[mutant]]
 id = "eye-28"
@@ -306,3 +327,193 @@ test = "eye"
 why = "A gaze-contingent display reads only the newest slot."
 find = '    if (have_last) yeye__newest_put(e, &last);'
 replace = '    (void)have_last;'
+
+[[mutant]]
+id = "eye-35"
+name = "RLIMIT_RTPRIO left as it is around the SDK's open"
+test = "eye"
+why = "The open asks for SCHED_RR 99; under an rtprio grant the library's thread would inherit it, and a busy inherited real-time thread froze the PDS-kernel rig."
+find = '''    if (!e->d.keep_rtprio) lowered = yeye__rtprio_lower(&saved);
+'''
+replace = ''
+
+[[mutant]]
+id = "pupil-01"
+name = "seconds to ns truncated"
+test = "pupil"
+why = "Pupil time is float seconds; truncation puts every Core sample up to 1 ns early and breaks the exact match of a time with its mark."
+find = '    *ns = x >= 0 ? (int64_t)(x + 0.5) : -(int64_t)(-x + 0.5);'
+replace = '    *ns = (int64_t)x;'
+
+[[mutant]]
+id = "pupil-02"
+name = "ZMTP long frames read as short"
+test = "pupil"
+why = "Capture's 3D pupil data exceed 255 bytes: a long frame has an 8-byte size."
+find = '            need = (z->hdr[0] & 0x02) ? 9u : 2u;'
+replace = '            need = 2u;'
+
+[[mutant]]
+id = "pupil-03"
+name = "the RTP padding count of 0 accepted"
+test = "pupil"
+why = "RFC 3550: the padding byte counts itself, so 0 is a malformed packet."
+find = '        if (pad == 0 || pad > n - h) return YEYE__PL_E_BAD;'
+replace = '        if (pad > n - h) return YEYE__PL_E_BAD;'
+
+[[mutant]]
+id = "pupil-04"
+name = "the RTP tick difference unsigned"
+test = "pupil"
+why = "A packet sent before the newest sender report has a negative difference; unsigned, it maps 13 hours late at 90 kHz."
+find = '    int64_t d = (int64_t)(int32_t)(ts - sr->rtp_ts);'
+replace = '    int64_t d = (int64_t)(ts - sr->rtp_ts);'
+
+[[mutant]]
+id = "pupil-05"
+name = "NTP era 1 not added"
+test = "pupil"
+why = "After 2036-02-07 the NTP seconds wrap; RFC 4330 takes a clear top bit as era 1."
+find = '''    if (!(sec & 0x80000000u)) s += (int64_t)1 << 32;
+'''
+replace = ''
+
+[[mutant]]
+id = "pupil-06"
+name = "a Time Echo reply's token not checked"
+test = "pupil"
+why = "A late reply to a request given up on would pair the old phone time with the new request's host times."
+find = '''    if (yeye__pl_be64(p) != token) return YEYE__PL_E_PROTO;
+'''
+replace = ''
+
+[[mutant]]
+id = "pupil-07"
+name = "a fixation's end not the latest"
+test = "pupil"
+why = "Capture's online detector sends updates that can end earlier than an update before."
+find = '        if (in->end_ns > f->end_ns) f->end_ns = in->end_ns;'
+replace = '        f->end_ns = in->end_ns;'
+
+[[mutant]]
+id = "pupil-08"
+name = "device ticks without the 2^62 bias"
+test = "pupil"
+why = "Core's pupil time is negative after 'T -5': a plain cast hands the fit a count that falls by 2^64 where the time crosses 0."
+find = 'static uint64_t yeye__ticks(int64_t dev_ns) { return (uint64_t)dev_ns + YEYE__TICK_BIAS; }'
+replace = 'static uint64_t yeye__ticks(int64_t dev_ns) { return (uint64_t)dev_ns; }'
+[[mutant.also]]
+find = 'static int64_t yeye__dev_of_ticks(uint64_t ticks) { return (int64_t)(ticks - YEYE__TICK_BIAS); }'
+replace = 'static int64_t yeye__dev_of_ticks(uint64_t ticks) { return (int64_t)ticks; }'
+
+[[mutant]]
+id = "pupil-09"
+name = "Core's eye0 in the left slot"
+test = "pupil_live"
+why = "Capture's eye0 camera films the right eye (docs/eye.md, Units)."
+find = '        int lo = s->eye == YEYE__PL_EYE_RIGHT ? 1 : 0, hi = s->eye == YEYE__PL_EYE_LEFT ? 0 : 1;'
+replace = '        int lo = s->eye == YEYE__PL_EYE_LEFT ? 1 : 0, hi = s->eye == YEYE__PL_EYE_RIGHT ? 0 : 1;'
+
+[[mutant]]
+id = "pupil-10"
+name = "Core's 3D pupil kept in the other eye's slot"
+test = "pupil_live"
+why = "A diameter belongs to the eye whose camera measured it."
+find = '            k = s->eye == YEYE__PL_EYE_LEFT ? 0 : 1;'
+replace = '            k = s->eye == YEYE__PL_EYE_LEFT ? 1 : 0;'
+
+[[mutant]]
+id = "pupil-11"
+name = "Core's fixation onset without the ONLINE flag"
+test = "pupil_live"
+why = "Capture's online fixations are approximate; a consumer must be able to tell them from a tracker's own."
+find = '        yeye__plb_item_event(out, YIN_EYE_FIXATION, YIN_PRESS, s->t_ns, s->x, s->y, 0.0f, YEYE_EV_ONLINE);'
+replace = '        yeye__plb_item_event(out, YIN_EYE_FIXATION, YIN_PRESS, s->t_ns, s->x, s->y, 0.0f, 0);'
+
+[[mutant]]
+id = "pupil-12"
+name = "Core's monocular gaze tracks both eyes"
+test = "pupil_live"
+why = "Capture sends monocular gaze between binocular gaze; the eye it leaves out is not lost, so no PROXIMITY 0."
+find = '            out->tracked |= mine;'
+replace = '            out->tracked = YEYE_LEFT | YEYE_RIGHT;'
+
+[[mutant]]
+id = "pupil-13"
+name = "Neon gaze kept when the glasses are not worn"
+test = "pupil_live"
+why = "Neon sends a point even off the head; the worn byte says it is not gaze."
+find = '''            if (!(s->flags & YEYE__PL_F_WORN)) return 1;   /* PROXIMITY 0 for both */
+'''
+replace = ''
+
+[[mutant]]
+id = "pupil-14"
+name = "the 17-byte format's binocular point in both slots"
+test = "pupil_live"
+why = "That format has only the two monocular points: each goes in its own eye's slot."
+find = '                out->s.x[k] = (s->flags & YEYE__PL_F_NOBINO) ? s->mono[2 * k] : s->x;'
+replace = '                out->s.x[k] = s->x;'
+
+[[mutant]]
+id = "pupil-15"
+name = "the saccade's peak velocity in px/s"
+test = "pupil_live"
+why = "yin_event.value for a saccade is deg/s; Neon gives px/s and the saccade's own px and deg amplitudes."
+find = 's->ev[9] * s->ev[7] / s->ev[6] : 0.0f;'
+replace = 's->ev[9] : 0.0f;'
+
+[[mutant]]
+id = "pupil-16"
+name = "Neon's fixation RELEASE at its start"
+test = "pupil_live"
+why = "RELEASE is at the fixation's end; at its start it would come before the PRESS's own saccade."
+find = '        yeye__plb_item_event(out, YIN_EYE_FIXATION, YIN_RELEASE, s->end_ns, s->ev[4], s->ev[5], 0.0f, 0);'
+replace = '        yeye__plb_item_event(out, YIN_EYE_FIXATION, YIN_RELEASE, s->t_ns, s->ev[4], s->ev[5], 0.0f, 0);'
+
+[[mutant]]
+id = "pupil-17"
+name = "the MARK record's device time not the one sent"
+test = "pupil_live"
+expect = "survived"
+why = "The record must hold the device time the tracker's file has. Expected to survive: with a BRACKET map both come from the same map at the same t_ns; they differ only on the newest-pair fallback before a map, which no test reaches on demand."
+find = '    if (have) { *flags |= YEYE_MARK_DEVTIME; *dev_io = dev; }'
+replace = '    if (have) *flags |= YEYE_MARK_DEVTIME;'
+
+[[mutant]]
+id = "pupil-18"
+name = "Neon's silence check off"
+test = "pupil_live"
+why = "A frozen phone keeps the TCP link up; only the missing gaze shows it (the core's own check runs only while recording)."
+find = '        n->silence_ns = silence;'
+replace = '        n->silence_ns = 0;'
+
+[[mutant]]
+id = "pupil-19"
+name = "Core's calibration.successful as a failure"
+test = "pupil_live"
+why = "The gazer's announcement is the only result Capture sends."
+find = '''        else if (yeye__pl_eq(t, n, "calibration.successful")) {
+            b->cal_state = YEYE_CAL_DONE;'''
+replace = '''        else if (yeye__pl_eq(t, n, "calibration.successful")) {
+            b->cal_state = YEYE_CAL_FAILED;'''
+
+[[mutant]]
+id = "pupil-20"
+name = "Core's validation never ends"
+test = "pupil_live"
+why = "Capture announces no validation result; validation.stopped is the end."
+find = '''            b->cal_state = YEYE_CAL_DONE;
+            b->cal_result = 0;
+            snprintf(b->cal_msg, sizeof b->cal_msg, "validation.stopped");'''
+replace = '''            b->cal_state = YEYE_CAL_SETUP;
+            b->cal_result = 0;
+            snprintf(b->cal_msg, sizeof b->cal_msg, "validation.stopped");'''
+
+[[mutant]]
+id = "pupil-21"
+name = "Neon's BRACKET width limit at 100 us"
+test = "pupil_live"
+why = "Time Echo's pairs are as wide as the round trip plus one poll; a limit below that rejects every pair and leaves no map."
+find = '''    "pupil_neon", 1000000, YRT_MS(20),'''
+replace = '''    "pupil_neon", 1000000, YRT_US(100),'''

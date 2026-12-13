@@ -1,15 +1,16 @@
 # ysp/eye.h
 
-Status: v0.1.0, 2026-12-13. One header for eye trackers, with backends.
-The EyeLink backend is built. The Pupil Labs Neon and Pupil Labs Core
-backends are declared: their open fails with "not built". This is the
-EyeLink part of step 6 of `docs/devices_spec.md` section 14.2 (rank 4 of
-section 14.1). The header's manual is the reference. This page has the
-how-to guides, the backend contract, the decisions, the library's
-measured behavior and the results.
+Status: v0.1.0, 2026-12-13. One header for eye trackers, with three
+backends: SR Research EyeLink, Pupil Labs Neon and Pupil Labs Core. This
+is step 6 of `docs/devices_spec.md` section 14.2 (rank 4 of section
+14.1). The header's manual is the reference. This page has the how-to
+guides, the backend contract, the decisions, the Pupil Labs protocols,
+the library's measured behavior and the results.
 
-No tracker was attached. Every number below comes from a fake
-libeyelink_core or from the real library's simulation mode.
+No tracker was attached. Every EyeLink number below comes from a fake
+libeyelink_core or from the real library's simulation mode. Every Pupil
+number comes from the mocks in `tests/eye`, which the vendors' own
+clients check.
 
 There is no Python binding in v0.1.0.
 
@@ -73,6 +74,36 @@ yeye_close(&eye);
 - `yeye_file_receive()` holds the reader during the transfer. Call it
   after the recording.
 
+## How-to: connect a Pupil Labs tracker
+
+```c
+yeye_desc d = { 0 };
+d.backend = YEYE_BACKEND_PUPIL_NEON;
+d.address = "192.168.1.23";   /* the phone's IP, as the Companion app shows it */
+d.device = 5;
+d.stream = &samples;
+d.ring = &log_ring;
+if (!yeye_open(&eye, &d)) die(yeye_error(&eye));
+if (yeye_wait_running(&eye, YRT_S(10)) < 0) die(yeye_error(&eye));
+yeye_record_start(&eye, YRT_S(2));   /* the recording is on the phone */
+```
+
+- For Pupil Core, set `d.backend = YEYE_BACKEND_PUPIL_CORE`. The address
+  is Pupil Capture's host (NULL: 127.0.0.1) and `d.port` is Pupil
+  Remote's port (0: 50020).
+- The gaze is in scene-camera coordinates, not display pixels: Neon in
+  pixels of a 1600 x 1200 camera (`yeye_info.scene_w`, `scene_h`), Core
+  normalized 0 to 1 with the origin at the bottom left. To get display
+  pixels, set `desc.map` to a homography from the scene camera to the
+  display (screen markers, for example). ysp has no such map.
+- Neon has no screen calibration. Core's `yeye_cal_start()` starts
+  Capture's own calibration, which draws its own targets.
+- If the phone's network blocks UDP, set `d.neon_tcp = true`. It is not
+  known if the Companion app accepts this (see "What a device run must
+  verify").
+- After a LOST the state goes back to RUNNING when the device answers
+  again. Start the recording again then, as for EyeLink.
+
 ## How-to: calibrate from the frame loop
 
 The frame loop draws the targets. Nothing blocks.
@@ -122,30 +153,34 @@ valid point and each calibration target.
 A backend is a table of functions, `yeye__backend`, and a block of
 `YEYE_BACKEND_BYTES` (262144) bytes in the instance, `e->bmem`, for its
 state. A new backend adds no field to a public struct. Its internal names
-start with `yeye__<tag>_` (EyeLink: `yeye__el_`; Pupil Labs: `yeye__pl_`).
-To add one, replace the stub table (`yeye__pupil_neon`,
-`yeye__pupil_core`) and check the state's size at compile time, as
-`yeye__el_fits` does.
+start with `yeye__<tag>_` (EyeLink: `yeye__el_`; Pupil Labs: `yeye__pl_`
+for the protocols, `yeye__plb_` for the backend functions). To add one,
+add a table beside `yeye__eyelink`, `yeye__pupil_neon` and
+`yeye__pupil_core`, and check the state's size at compile time, as
+`yeye__el_fits` and `yeye__pl_fits` do.
 
 All times are int64 ns. A device time (`dev_ns`) is the device's own
 clock in ns, unwrapped and never decreasing for samples: EyeLink's ms
 times 10^6 (plus 0.5 ms for the second sample of a 2 kHz pair), Neon's
-Unix ns as they are, Core's float seconds as `llround(s * 1e9)`. Both
-clock fits use 1 ns per tick.
+Unix ns as they are, Core's float seconds rounded half away from zero
+(negative too). Both clock fits use 1 ns per tick; the core adds 2^62 to
+a device time before it goes to a fit (`yeye__ticks()`), so a negative
+time is not a wrapped uint64.
 
 | Entry | Required | Thread | Contract |
 |---|---|---|---|
 | `name` | yes | | The backend's name for the log. |
-| `quantum_ns` | yes | | The resolution of the device time a BRACKET reply carries (EyeLink: 1 ms; 0 when finer than 1 us). `unc_us` adds it while the map has fewer than 8 points. |
+| `quantum_ns` | yes | | The resolution of the device time a BRACKET reply carries (EyeLink and Neon: 1 ms; 0 when finer than 1 us). `unc_us` adds it while the map has fewer than 8 points. |
+| `width_ns` | yes | | The default BRACKET width limit, for `desc.max_width_ns` 0 (EyeLink 2 ms, Neon 20 ms, Core 5 ms). |
 | `load(e)` | yes | the caller of `yeye_open()` | Find and load the vendor library, or take the caller's table. On failure, write `e->err` and return `YEYE_ERR_NOLIB`, `_SYMBOL`, `_STATE` or `_NOT_BUILT`. No allocation. |
 | `unload(e)` | yes (EyeLink) | the caller of `yeye_close()` | Release what `load` took. Safe after a failed `load`. |
 | `connect(e, info)` | yes | the reader (or `yeye_poll()`'s caller) | Connect and identify: fill `kind`, `eyes`, `rate_hz` (0 when not yet known), `units`, `pupil_unit`, `calibration`, `dummy`, `model`, `lib`. Return `YEYE_OK`, a negative `YEYE_ERR_*` to try again after `retry_ns`, or `YEYE__FATAL` with `e->err` set for FAILED. It may block (EyeLink: up to 2.8 s with no tracker). The core drops the thread to SCHED_OTHER before it and elevates after it. |
 | `disconnect(e, recording)` | yes | the reader, or `yeye_close()`'s caller after the reader ended | Stop a recording when `recording` is nonzero, close a file the session opened (`e->file_open`), close the link. Safe when not connected. |
 | `alive(e)` | yes | the reader | 1 while the link is up. Polled every 50 ms. 0 makes the state LOST (`YEYE_WHY_DISCONNECTED`). |
-| `probe(e, bracket, ...)` | yes | the reader | One clock probe, every `probe_ns` plus 0 to 10 ms while RUNNING, never in `desc.dummy`. With `bracket` nonzero: ask the device for its time and spin at most 5 ms for the reply; return `YEYE__PROBE_BRACKET` with the device time and the ysp_rt times before the request and after the reply, or `YEYE__PROBE_TIMEOUT` (the core then asks again only after 1 s). Then, when the vendor library has its own estimate of the device clock: `YEYE__PROBE_SDK` with that estimate and the midpoint and width of the two ysp_rt reads around it. |
-| `read(e, items, cap)` | yes | the reader | Return at once with at most `cap` items, 0 when none: SAMPLE (raw `x`, `y`, `pupil`, `q`, `ppd` in the backend's units, NaN when invalid; `s.flags` the valid eyes; `tracked` the eyes the tracker sends, for PROXIMITY), EVENT (`control`, `type`, `eye`, `x`, `y`, `value`, and `dev_ns` the event's own time, not its arrival), GAP (the tracker's own gap mark, `dev_ns` its time). The core maps, clamps, numbers and pushes them. |
+| `probe(e, bracket, ...)` | yes | the reader | One clock probe, every `probe_ns` plus 0 to 10 ms while RUNNING, never in `desc.dummy`. With `bracket` nonzero: ask the device for its time and wait at most a bounded time for the reply (EyeLink: spin 5 ms; Core: `max_width_ns`); return `YEYE__PROBE_BRACKET` with the device time and the ysp_rt times before the request and after the reply, or `YEYE__PROBE_TIMEOUT` (the core then asks again only after 1 s). A backend may answer the previous request's pair and send the next request (Neon), so it never waits. Then, when the vendor library has its own estimate of the device clock: `YEYE__PROBE_SDK` with that estimate and the midpoint and width of the two ysp_rt reads around it. |
+| `read(e, items, cap)` | yes | the reader | Return at once with at most `cap` items, 0 when none: SAMPLE (raw `x`, `y`, `pupil`, `q`, `ppd` in the backend's units, NaN when invalid; `s.flags` the valid eyes; `tracked` the eyes the tracker sends, for PROXIMITY), EVENT (`control`, `type`, `eye`, `x`, `y`, `value`, `evflags` for `yin_event.mods`, and `dev_ns` the event's own time, not its arrival), GAP (the tracker's own gap mark, `dev_ns` its time). The core maps, clamps, numbers and pushes them. |
 | `record(e, on)`, `record_poll(e)` | no (NULL: `YEYE_ERR_NA`) | the reader | Start or stop the recording and return at once; `record_poll` returns 1 in the record mode, 0 out of it. |
-| `message(e, text, late_ns, flags, sent_ms)` | no (NULL: `YEYE_ERR_NA`) | the reader | Send a message about an event `late_ns` ago; put the delay sent (ms) in `sent_ms` and `YEYE_MARK_PREFIX` or `YEYE_MARK_EXECTIME` in `flags`. |
+| `message(e, text, t_ns, late_ns, dev, flags, sent_ms)` | no (NULL: `YEYE_ERR_NA`) | the reader | Send a message about an event at the ysp_rt time `t_ns`, `late_ns` ago. `*dev` holds the core's device time for `t_ns`. A backend that sends a delay puts it (ms) in `sent_ms` and `YEYE_MARK_PREFIX` or `YEYE_MARK_EXECTIME` in `flags`; one that sends the device time itself puts that time in `*dev` and `YEYE_MARK_DEVTIME` in `flags`, so the MARK record holds what the device has. |
 | `command(e, text)`, `command_poll(e, reply, cap)` | no (NULL: `YEYE_ERR_NA`) | the reader | Send a raw command; poll for its answer: `YEYE__PENDING` (1), `YEYE_OK` or `YEYE_ERR_TRACKER`, with the tracker's text in `reply`. |
 | `file(e, op, a, b, bytes)` | no (NULL: `YEYE_ERR_NA`) | the reader | `YEYE_FILE_OPEN` (name `a`), `_CLOSE`, `_RECEIVE` (source `a`, "" for the last file, to the local path `b`; the size in `bytes`). |
 | `cal(e, op, arg, x, y)`, `cal_poll(e, c)` | no (NULL: `YEYE_ERR_NA`) | the reader | Start (`arg` the `YEYE_CAL_*` procedure, `x`, `y` the drift target), accept, stop, or send a key (`arg`). `cal_poll` updates `c`: the state, the target in raw units (the core's map is applied by the backend through `yeye__map_point`), `target_seq`, the result, the message and the errors. |
@@ -160,7 +195,7 @@ publication of the stats under a lock, and the reader thread.
 
 | Question | Decision | Why |
 |---|---|---|
-| One header or one per vendor | One header, `ysp/eye.h`, prefix `yeye_`, with a backend table; EyeLink first; Pupil Labs Neon and Core declared | The user's decision of 2026-12-13 (devices_spec section 5). The caller's code (samples, events, marks, calibration) is the same for every tracker. A second worker builds the Pupil backends under `yeye__pl_` on branch `eye-pupil` |
+| One header or one per vendor | One header, `ysp/eye.h`, prefix `yeye_`, with a backend table: EyeLink, Pupil Labs Neon, Pupil Labs Core | The user's decision of 2026-12-13 (devices_spec section 5). The caller's code (samples, events, marks, calibration) is the same for every tracker |
 | Instance type | `yeye_tracker`, beside `ysp/device.h`'s and `ysp/net.h`'s instances, with their lifecycle numbers, record layouts for kinds 1, 2, 3 and 5, roles (`desc.device`) and sink | A tracker is not a byte transport; what the device model needs is kept, as `ysp/net.h` did |
 | Records | Source `YRT_SRC_EYE` (13), new in `ysp/rt.h` v0.10.3 | One number per header; 12 is `YRT_SRC_DEVICE` |
 | Vendor library | Loaded at run time, 33 functions declared from the kit's headers, a table the caller can fill; `tests/compile/eyelink_abi.cpp` checks the declarations, the two structs the backend reads and 18 constants against the kit's headers | devices_spec principle 4; no SDK header in `include/ysp` |
@@ -182,6 +217,140 @@ publication of the stats under a lock, and the reader thread.
 | Loss | LOST ends a recording (RECORD record, reason LOST), closes the link, restarts both fits at the next connect, writes a GAP record | A restarted Host PC has a new clock; the test moves the clock 5 s back across a reconnect |
 | One instance | One EyeLink instance per process (an atomic claim) | The library keeps one global connection |
 | Default sink | `yscr_push_input()` when `ysp/screen.h` came first | As `ysp/device.h` |
+| RLIMIT_RTPRIO | On Linux the soft limit goes to 0 around `open_eyelink_connection()` and back after; `desc.keep_rtprio` leaves it | Under an `rtprio` 99 grant the open's SCHED_RR 99 succeeds and the library's own thread inherits it; a busy inherited real-time thread froze the PDS-kernel rig (CLAUDE.md). Dropping the reader to SCHED_OTHER first does not help: the open raises it again. The limit is per process: for the open's duration (0.1 to 1.3 ms in the simulation, up to 2.8 s with no tracker) any thread that raises its priority gets EPERM (`test_rtprio` checks it from inside the fake's open); threads already real-time keep theirs; CAP_SYS_NICE ignores the limit. Another ysp thread that elevates in that window gets what `yrt_thread_elevate()`'s ladder allows without RLIMIT_RTPRIO, and the returned policy says so |
+| Pupil transports | Core: ZMTP 3.0 written here (REQ to Pupil Remote, SUB and PUB on the backbone), not libzmq loaded at run time. Neon: HTTP/1.1, RTSP, RTP and RTCP, Time Echo, written here | Capture uses plain TCP with the NULL mechanism only, so the subset is small (greeting, READY, PING and PONG, frames). Nothing to install or find on three platforms, and the framing is in C that the fuzz target reaches. The Core mock is real libzmq 4.3 through pyzmq, so every Core run tests the subset against libzmq. Cost: no ZMTP 3.1 commands and no heartbeats; a broken link is LOST and the core connects again |
+| Neon RTP | UDP by default, as the official client; TCP interleaved with `desc.neon_tcp` | UDP is the path known to work. TCP passes firewalls and loses nothing, but retransmission on Wi-Fi delays samples, and it is not known if the app accepts it |
+| BRACKET width limit | Per backend (`width_ns`), for `desc.max_width_ns` 0: EyeLink 2 ms, Neon 20 ms, Core 5 ms | `yrt_fit`'s 1.3 ms default would refuse most pairs over Wi-Fi, where round trips of several ms are common. Neon's phone is on Wi-Fi. 20 ms is sized for that, not measured: no Neon was attached. The fit keeps the least late pair per 200 ms bucket, so a generous limit costs little while narrow pairs come; the refused pairs are counted (`stats.bracket.rejected`). Each Time Echo pair is also wider by up to one `poll_ns` (the reply is taken by a later poll): 0.51 to 0.54 ms on loopback, within Time Echo's own 1 ms resolution. Core is usually on the same host or a wired network; Capture answers `t` in Python (20 to 180 us widths against the mock). A device run on the rig's network sets the final values (`stats.bracket.width_ns`, "What a device run must verify") |
+| Negative device times | The core adds 2^62 to `dev_ns` before a fit and takes it off after | Core's pupil time can be negative after `T -5`. A plain cast hands `yrt_fit_add()` a uint64 that falls by 2^64 where the time crosses 0. Any time within 146 years of 0 stays in range (Unix ns are 1.8e18). The unit test fits pairs across 0 (worst error 0 ns), and the mock's `--timebase -1.5` run crosses 0 with a straight map (host minus device spread 0.19 to 0.20 ms, the same as a positive run) |
+| Online events | `YEYE_EV_ONLINE` (0x0001) in `yin_event.mods` of Core's fixations and blinks | Capture's online detectors are approximations (a fixation's start moves with its window; Pupil Player's offline detector finds other ones). `mods` is unused for eye events, so the flag needs no layout change |
+| Core fixations | PRESS at an id's first update, RELEASE at the latest start plus duration, when a new id comes or the gaze passes the end by 250 ms | Capture sends one fixation many times (one message per world frame, same id). The first id seen may have begun before the subscription: its PRESS is its first update seen |
+| Units and slots | Neon: SCENE_PX, `scene_w` and `scene_h` 1600 x 1200; the binocular point in both slots, the 17-byte format's monocular points each in its own; both eyes valid while worn. Core: SCENE_NORM; eye0 (the right eye) in slot 1; `tracked` only the slots a datum fills | The gaze keeps the device's own coordinates (as EyeLink's): a scene camera has no fixed relation to the display, and `desc.map` is where one goes. Core's monocular gaze between binocular gaze is not a lost eye, so it must not make PROXIMITY events |
+| Pupil marks | The device time goes with the mark: Neon's event at the phone's Unix ns, Core's annotation at pupil time; MARK has `YEYE_MARK_DEVTIME` and that time | Neither device places a message by an arrival time and a delay. The time comes from the BRACKET map, else from the newest pair at slope 1; Core with neither refuses the mark (Capture would stamp nothing). The test checks the time in the mock's log equals the MARK record's |
+| Neon Time Echo | Asynchronous: `probe()` sends a request; a later `read()` takes the reply; the next `probe()` returns the pair | A synchronous probe would hold the reader for a Wi-Fi round trip (up to 20 ms) 40 times a second. The cost is a pair wider by up to one `poll_ns` |
+| Core probe | Synchronous, at most `max_width_ns`; a timeout opens a new REQ socket | Pupil Remote is REQ and REP: no second request before the reply. A wider reply would be refused by the fit anyway |
+| Silence | The Pupil transports report no data for `silent_ns` as an error, which `alive()` turns into LOST | A frozen phone or Capture keeps the TCP link up; the core's own check runs only while recording, and Pupil devices send data without a recording |
+| Core calibration | Capture's own: `should_start` notifications out, `started`, `successful`, `failed` (with the reason) and `stopped` in | Capture draws its targets on its own screen; the reader follows its notifications so `yeye_cal_poll()` works the same. Capture announces no validation result (it logs the accuracy), so validation is DONE at `validation.stopped` |
+| Blocking HTTP | Neon's recording and event calls hold the reader for one HTTP round trip | They are rare (a mark per trial event, two recording calls). An asynchronous HTTP client would add a state machine for no measured need. A device run must measure the round trip; if it costs samples, make it asynchronous |
+| Core message size | 192 KB; a larger message is skipped and counted (`dropped`) | A blink carries its pupil history: 15 KB for the mock's 40 data (half of them 3D). Real data and plugins' messages may be larger (a device run checks). The state must fit the 256 KB backend block with the other buffers |
+
+## The Pupil Labs protocols
+
+Sources read as data, not run: Pupil Capture (`pupil-labs/pupil` at
+commit 7a3cd9e, 2025-05-30: `zmq_tools.py`, `pupil_remote.py`,
+`fixation_detector.py`, `blink_detection.py`, `annotations.py`, the gaze
+mappers, and for the notifications `notification.py`, `base_plugin.py` and
+`gazer_base.py`), `pupil-labs/pupil-helpers` at
+commit 21dee56, and `pupil-labs/realtime-python-api` v1.9.1 with the
+`aiortsp` it vendors.
+
+### Pupil Core (Pupil Capture 2.x and 3.x)
+
+Capture has an IPC backbone (an XSUB and an XPUB socket joined by a
+proxy) and Pupil Remote (a REP socket, TCP port 50020). Pupil Remote
+requests are one-frame strings, and the replies are strings:
+
+| Request | Reply |
+|---|---|
+| `SUB_PORT`, `PUB_PORT` | The backbone's XPUB and XSUB ports, as decimal text |
+| `v` | The Capture version, for example `3.5.1` |
+| `t` | Pupil time: Python's `repr()` of a float, in seconds |
+| `T <s>` | Sets pupil time |
+| `R [name]`, `r` | Starts or stops a recording |
+| `notify.<subject>` and a msgpack frame | `Notification received` |
+
+Data messages have two frames or more: the topic, the msgpack payload,
+and raw frames that the payload names. The backend subscribes to these
+topics:
+
+| Topic | Fields read | Becomes |
+|---|---|---|
+| `gaze.3d.01.`, `gaze.3d.0.`, `gaze.2d.1.` and similar | `norm_pos`, `confidence`, `timestamp` | a sample |
+| `pupil.0.3d`, `pupil.1.2d` and similar | `diameter_3d` (mm), `timestamp` | the eye's pupil in the next samples |
+| `fixations` | `id`, `timestamp`, `duration` (ms), `norm_pos` | FIXATION PRESS and RELEASE, ONLINE |
+| `blinks` | `type` (`onset`, `offset`), `timestamp` | BLINK PRESS and RELEASE, ONLINE |
+| `notify.recording.*`, `notify.calibration.*`, `notify.validation.*` | the subject (the topic's tail), `reason` | the record state and the calibration state |
+
+Capture before 2.0 used other topics and keys; it is not supported.
+Annotations go to the backbone's XSUB port: topic `annotation`, with
+`topic`, `label`, `timestamp` (pupil time) and `duration`. Capture
+records them only while its `Annotation_Capture` plugin runs, so each
+connect starts it with `notify.start_plugin`.
+
+### Neon (the Companion app's real-time API)
+
+- HTTP/1.1 on port 8080, JSON. `GET /api/status` returns the models
+  `Phone` (device id, name, IP, `time_echo_port`), `Hardware`, `Sensor`
+  (`sensor`, `conn_type`, `connected`, `ip`, `port`, `protocol`,
+  `params`) and `Recording`. The backend uses the `DIRECT` gaze and
+  eye-events sensors. A gaze sensor that is not connected keeps the state
+  OPENING (TEXT record "connect": "stream not available").
+- `POST /api/recording:start`, `:stop_and_save`; `POST /api/event` with
+  `{"name", "timestamp"}` in Unix ns.
+- RTSP 1.0 per sensor at `rtsp://ip:port/?params`: OPTIONS, DESCRIBE,
+  SETUP, PLAY, and GET_PARAMETER as a keepalive at 0.9 times the session
+  timeout. The SDP gives the payload type and the clock rate.
+- RTCP sender reports give one (NTP time, RTP time) pair each.
+- Time Echo (TCP, the port from the status): 8 bytes out (a token,
+  big-endian uint64), 16 bytes back (the token and the phone's Unix time
+  in ms).
+
+| Gaze payload, bytes | Content (big-endian float32, worn a uint8, 255 = worn) |
+|---|---|
+| 9 | x, y, worn |
+| 17 | left x, y, worn, right x, y |
+| 25 | x, y, worn, left x, y, right x, y |
+| 65 | the 9 bytes, then per eye: pupil diameter (mm), eyeball center xyz, optical axis xyz |
+| 89 | the 65 bytes, then per eye: eyelid top angle, bottom angle, aperture |
+| 105 | the 89 bytes, then left x, y, right x, y |
+
+| Eye event type (int32) | Content | Bytes |
+|---|---|---|
+| 0 saccade, 1 fixation | start and end ns (int64), then 10 float32: start xy, end xy, mean xy, amplitude px, amplitude deg, mean and peak velocity (px/s) | 60 |
+| 2 saccade onset, 3 fixation onset | start ns | 12 |
+| 4 blink | start and end ns | 20 |
+| 5 keepalive | ignored | any |
+
+An unknown gaze length is counted as malformed and skipped (the official
+client stops its stream with KeyError).
+
+### Clock chains
+
+Neon's gaze time is the RTP time stamp through the newest sender report
+(`sr_unix_ns + (ts - sr_rtp) * 10^9 / rate`, integer arithmetic, the
+difference signed 32-bit). That is phone Unix ns, the device clock. Eye
+events carry their own start and end ns. Time Echo gives the BRACKET
+pairs on the same phone clock, in whole ms (`quantum_ns` 1 ms). The error
+sources: one RTP tick (11.1 us at 90 kHz); the phone's NTP-disciplined
+clock, whose steps the fit sees as a restart; Time Echo's ms, which may be
+truncated (pairs up to 1 ms early, which the least-late selection removes)
+or rounded (plus or minus 0.5 ms, which it does not). The official client
+also assumes that the RTP and Time Echo chains share one clock.
+
+Core's gaze time is pupil time, Capture's monotonic clock in float
+seconds; binocular gaze has the mean of its two eye frames' times.
+`yeye__pl_parse_seconds` converts `t`'s decimal text to ns from the
+digits, without strtod (whose decimal point follows the locale). `T` and
+the Time Sync plugin step pupil time; the fit sees a step as a restart.
+
+### What a device run must verify
+
+1. Neon: the gaze and eye-event streams' SDP clock rate and encoding name
+   (the mock's 90000 and `com.pupillabs.gaze1` are guesses; the backend
+   reads them from the SDP), each sensor's `params` and RTSP URL.
+2. Neon: SETUP with TCP interleaved. If the app refuses it, keep UDP only.
+3. Neon: Time Echo truncates or rounds the ms.
+4. Neon: the RTP gaze time, the eye events' times and Time Echo's on one
+   clock, against a photodiode event.
+5. Neon: which gaze lengths each app version sends.
+6. Neon: the sender-report interval and the delay before the first one
+   (no sample leaves before it).
+7. Neon: the HTTP round trip of a mark on the rig's Wi-Fi.
+8. Core: the largest messages (blinks with a long history, plugins'
+   frames) against the 192 KB limit.
+9. Both: the BRACKET widths over Wi-Fi and wired networks
+   (`stats.bracket.width_ns`), to set `width_ns`.
+10. Both: the end-to-end latency (arrival minus `t`) and the timing tier
+    from a photodiode run.
 
 ## The library's behavior
 
@@ -199,7 +368,8 @@ apt repository, by small programs and by strace.
 
 ## What a loopback must measure
 
-`yeye_source()` says tier UNKNOWN. The fake shows that the code maps a
+`yeye_source()` says tier UNKNOWN. This section is for EyeLink; the
+Pupil trackers' list is above. The fake shows that the code maps a
 device time as designed; it cannot show what the tracker's time of a
 sample means. A run with a real tracker must measure:
 
@@ -249,6 +419,12 @@ targets, -O2 for the mutants). Timings ran with nothing else measuring.
 | `tests/adapt/eye_sdk_test.c` (ctest `test_eye_sdk`, registered when CMake finds libeyelink_core) | Passes against libeyelink_core 2.0.0.548 in its simulation: every symbol resolved, RUNNING in 1.2 ms, record mode, a mark, a file, close. `--no-tracker` gives the connect time-out above |
 | Compile checks | `tests/compile/eye.c` as C99, C11 and C++17 with warnings as errors (ctest `compile_eye_c99`, `_c`, `_cxx`); `tests/compile/eyelink_abi.cpp` against the kit's headers (ctest `compile_eyelink_abi`, registered when CMake finds `core_expt.h`) |
 | `eye_check` | Without the library: exit 2 with the paths tried; `--dummy --seconds 2`: runs, no samples, exit 0 (1 with `--edf`, because the simulation receives nothing) |
+| RLIMIT_RTPRIO (`test_rtprio` in `test_eye`, needs a hard limit above 0; here 50) | Inside the fake's open: the soft limit 0, and `sched_setscheduler(SCHED_RR, 1)` EPERM; after it: 50 again. `keep_rtprio`: 50 inside, SCHED_RR granted. The real library in `test_eye_sdk` printed "failed to set process priority to realtime" |
+| `tests/adapt/eye_pupil_test.c` (ctest `test_eye_pupil`) | 559 checks of the Pupil decoders and writers on fixed vectors: msgpack, ZMTP framing (whole and in pieces), HTTP and chunked bodies, SDP and the SETUP URL, RTP, RTCP and the NTP eras, the six gaze formats and the eye events, Time Echo, the status JSON, Capture's `t` reply, fixation tracking, notifications, and a BRACKET fit across device time 0 (worst error 0 ns). Under a second |
+| The Pupil backends (ctest `test_eye_pupil_mocks`: `--quick`, 25 s; skips without uv) | `tests/eye/run_pupil_tests.py` runs the mocks and `eye_pupil_test` through the public API and compares its samples, events and MARK records with the mock's log. Core: 561 of 561 samples equal (slots, confidence, the 3D pupil of 528), the device times to the ns; fixation PRESS 8 of 8 and RELEASE 7 of 7 at their times and positions, blinks 4 of 4, all ONLINE; no PROXIMITY; the mark's annotation at the MARK record's time to the ns; record, `v`, a refused command, CALIBRATE to DONE, VALIDATE to DONE, DRIFT refused. Neon, formats 105 (UDP) and 17 (TCP): 661 of 661 samples equal, times within one RTP tick (worst 10.4 us at 90 kHz), 40 of 40 eye events (positions, the saccade's deg/s), PROXIMITY at each change of the worn flag, the mark's event at the MARK record's time |
+| The full run (`run_pupil_tests.py --official`, 83 s) | Also: the official clients decode the mocks' streams to the mocks' logs (Core: 1114 messages through pyzmq and msgpack; Neon: 50 gaze, 6 eye events, Time Echo and an event per format through `pupil-labs-realtime-api`); all six Neon formats on UDP and TCP; Core with 600 KB messages (2 skipped and counted, the rest equal) and pupil time from -1.5 s across 0 (the map straight: host minus device spread 0.19 ms); Neon and Core die and freeze on both transports |
+| Loss | A mock that dies: LOST 22 to 33 ms after the last arrival (alive() is polled every 50 ms). A mock that freezes, `silent_ns` 500 ms: LOST 519 to 534 ms after. Neon with the glasses unplugged: OPENING, and a TEXT record "connect" with "stream not available" |
+| Fuzz (`tests/fuzz/eye_fuzz.c`) | Every parser of network bytes, 8 targets; the seeds as ctest `eye_fuzz_seeds`; a bounded run under ASan and UBSan in CI (1,000,000 inputs a target). Here, gcc 12 -O1, ASan and UBSan, `setarch -R`: 2,000,000 inputs a target, 16 million in 29 s, no report; the parsers accepted 11 % (Capture's `t`) to 64 % (Neon payloads) of them |
 
 ### Measurements
 
@@ -269,37 +445,78 @@ sink that counts:
 
 ### Mutants
 
-`tests/mutate/eye.toml`, 34 mutants, `-j 2`, 353 s, the core dumps off
-(an `LD_PRELOAD` shim calling `prctl(PR_SET_DUMPABLE, 0)`): 33 killed.
+`tests/mutate/eye.toml`, 56 mutants, the core dumps off (an `LD_PRELOAD`
+shim calling `prctl(PR_SET_DUMPABLE, 0)`): 54 killed, 2 survive as
+expected.
+
+The EyeLink part, 34 mutants, `-j 2`, 353 s: 33 killed.
 `eye-31` (the last calibration's result published over a queued start)
 survives as expected: the window is the few microseconds between the
 reader's look at the request slot and its publish in the same step, and
 no test places a start there on demand. The three newest-slot mutants
 (`eye-02` to `eye-04`) are killed by torn copies the two readers find,
-which also shows that the readers can see a tear.
+which also shows that the readers can see a tear. `eye-13` and `eye-27`
+were run again after the tick bias changed their lines: killed. `eye-35`
+(RLIMIT_RTPRIO left as it is) is killed by `test_rtprio`; it needs a hard
+limit above 0 (here 50), else that test skips and it survives.
+
+The Pupil part, 21 mutants, `-j 1`: 20 killed. `pupil-01` to `pupil-08`
+(`pupil`: the decoders and writers, under a second a run) cover rounding,
+ZMTP long frames, RTP padding, the RTP tick difference's sign, the NTP
+era, the Time Echo token, a fixation's latest end and the tick bias.
+Three of them survived the first run (truncated seconds, a padding count
+of 0, an earlier fixation end): the unit test had no check that told them
+apart; with checks added, all three are killed. `pupil-09` to `pupil-21`
+(`pupil_live`: the unit checks, then the `--quick` mock run, about 30 s a
+run) cover Core's slots, its 3D pupil, the ONLINE flag, monocular gaze
+and PROXIMITY, Neon's worn flag, the 17-byte format, the saccade's deg/s,
+event times, Neon's silence check, Core's calibration and validation
+notifications, and the BRACKET width limit. `pupil-17` (the MARK record's
+device time not the one the backend sent) survives as expected: with a
+BRACKET map the core and the backend take the same map at the same
+`t_ns`; they differ only on the newest-pair fallback before a map, which
+no test reaches on demand. The live mutants were run again after the
+harness began to kill the mocks' process groups: in the first run, killed
+mocks' Python processes ran on to their `--duration` beside later runs
+(the same results).
 
 ### Sanitizers
 
 `test_eye` built with `-fsanitize=address,undefined` (gcc 12, -O1, the
 fake as a shared library, run under `setarch -R`): all checks pass, no
-report. Not run under ThreadSanitizer.
+report. After the Pupil merge, again with the fake compiled in: all
+checks pass, `test_rtprio` too, no report. `eye_pupil_test` the same way:
+559 unit checks, then the full mock run (`run_pupil_tests.py`, every
+scenario on both transports, 72 s): no report, every comparison equal.
+Not run under ThreadSanitizer.
 
 ## Not done
 
 - **A tracker.** None was attached. Every behavior of the link, the
   clock, messages and calibration on a real Host PC is untested; see
   "What a loopback must measure".
-- **Pupil Labs Neon and Core.** Declared; the other worker's branch
-  `eye-pupil` builds them under `yeye__pl_`.
+- **A Neon or a Pupil Core.** None was attached. The mocks follow the
+  vendors' sources and their clients decode the mocks' streams, but the
+  clock rate, TCP interleaved, Time Echo's rounding, the BRACKET widths
+  on Wi-Fi and the HTTP round trip of a mark are guesses until a device
+  run ("What a device run must verify").
 - **Windows and macOS.** Compiled nowhere here. CI builds and runs the
   fake test on Windows (MSVC) and macOS; the default DLL folders are from
-  SR Research's documentation.
+  SR Research's documentation. The Pupil sockets' Windows path (Winsock)
+  is compiled by CI only; the mock runs skip on Windows.
+- **Pupil Capture's world camera size.** Core's gaze stays normalized;
+  `scene_w` and `scene_h` are 0, because Pupil Remote does not report the
+  world camera's resolution.
+- **Core's 2D pupil.** Only `diameter_3d` (mm) goes into samples; the 2D
+  detector's diameter in eye-image pixels is decoded and not passed on.
 - **A Python binding.** None in v0.1.0.
 - **`ysp/rigfile.h`.** No family `eyelink` yet: a role cannot name a
   tracker in the rig profile.
-- **The SDK's thread under an `rtprio` 99 grant.** Here the library's
-  SCHED_RR 99 request failed. With a grant of 99 its thread would run
-  SCHED_RR 99; on the rig's PDS kernel without RT throttling a busy
-  SCHED_FIFO thread froze the machine once (CLAUDE.md).
+- **The SDK's thread under an `rtprio` 99 grant.** The soft limit is 0
+  during the open now, so the request fails as it did here under a grant
+  of 50. With `keep_rtprio` and a grant of 99 its thread would run
+  SCHED_RR 99; that was not run, because on the rig's PDS kernel without
+  RT throttling a busy SCHED_FIFO thread froze the machine once
+  (CLAUDE.md).
 - **Close during a connect** waits for the library's time-out (up to
   2.8 s).

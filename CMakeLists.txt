@@ -30,11 +30,13 @@ target_include_directories(ysp_methods INTERFACE ${YSP_INCLUDE_DIR})
 target_link_libraries(ysp_methods INTERFACE ysp::core)
 
 # The transports include ysp/rt.h; setupapi is serial-port enumeration; dl
-# is ysp/net.h loading liblsl and ysp/eye.h libeyelink_core at run time.
+# is ysp/net.h loading liblsl and ysp/eye.h libeyelink_core at run time;
+# ws2_32 is ysp/eye.h's Pupil sockets (MinGW ignores its #pragma comment).
 add_library(ysp_devices INTERFACE)
 add_library(ysp::devices ALIAS ysp_devices)
 target_include_directories(ysp_devices INTERFACE ${YSP_INCLUDE_DIR})
-target_link_libraries(ysp_devices INTERFACE ysp::core $<$<PLATFORM_ID:Windows>:setupapi> ${CMAKE_DL_LIBS})
+target_link_libraries(ysp_devices INTERFACE ysp::core $<$<PLATFORM_ID:Windows>:setupapi> $<$<PLATFORM_ID:Windows>:ws2_32>
+                      ${CMAKE_DL_LIBS})
 
 # ysp/screen.h includes ysp/input.h. dl because ysp/gfx.h's headless
 # presenter loads libEGL with dlopen on POSIX, as miniaudio loads its
@@ -711,6 +713,20 @@ if(TARGET test_eye)
     ysp_add_program(compile_eye_c99 tests/compile/eye.c devices)
     set_target_properties(compile_eye_c99 PROPERTIES C_STANDARD 99)
     add_test(NAME compile_eye_c99 COMMAND compile_eye_c99)
+    # The Pupil backends: the decoders and writers (test_eye_pupil), and the
+    # public API against tests/eye's Python mocks of Capture and the Neon
+    # Companion app (test_eye_pupil_mocks: uv, Python 3.12 and pyzmq, else it
+    # skips; about 25 s on loopback).
+    ysp_add_program(test_eye_pupil tests/adapt/eye_pupil_test.c devices)
+    add_test(NAME test_eye_pupil COMMAND test_eye_pupil)
+    add_test(NAME test_eye_pupil_mocks COMMAND test_eye_pupil live)
+    set_tests_properties(test_eye_pupil_mocks PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900
+        ENVIRONMENT "YEYE_PUPIL_TESTS=${PROJECT_SOURCE_DIR}/tests/eye;YEYE_PUPIL_WORK=${CMAKE_CURRENT_BINARY_DIR}/eye_pupil_work")
+    # Their network parsers, self-driven (tests/fuzz/eye_fuzz.c: eye_fuzz N
+    # [seed]). Its seeds alone, with no mutation, are a test.
+    ysp_add_program(eye_fuzz tests/fuzz/eye_fuzz.c devices)
+    target_compile_definitions(eye_fuzz PRIVATE YSP_FUZZ_SELF)
+    add_test(NAME eye_fuzz_seeds COMMAND eye_fuzz 0)
 endif()
 set(YSP_EYELINK_DIR "" CACHE PATH "EyeLink Developers Kit for ysp/eye.h's tests: a folder with libeyelink_core and include/EyeLink")
 if(YSP_BUILD_TESTS AND CMAKE_SYSTEM_NAME IN_LIST YSP_PLATFORMS_eye)

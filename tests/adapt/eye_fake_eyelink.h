@@ -19,6 +19,11 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
+#if defined(__linux__)
+#include <sys/resource.h>
+#include <sched.h>
+#include <errno.h>
+#endif
 
 #if defined(FAKE_EL_EXPORT)
     #if defined(_WIN32)
@@ -102,6 +107,8 @@ typedef struct fake_el {
     volatile int in_call, overlap;
     int      opens, closes, data_starts, data_stops, file_closes, receives, accepts, aborts, keys, applies;
     int      lost_events, samples_sent, events_sent;
+    long     rtprio_seen;        /* the soft RLIMIT_RTPRIO in the last open; -1 = not Linux */
+    int      rt_errno;           /* sched_setscheduler(SCHED_RR 1) in the open: 0 granted */
 } fake_el;
 
 static fake_el fake_el_s;
@@ -309,6 +316,24 @@ FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(open_eyelink_connection)(int16_t mode) {
     fake_el* f = &fake_el_s;
     FAKE_ENTER();
     if (f->open_block_ms) fake_el__sleep_ms(f->open_block_ms);
+    f->rtprio_seen = -1;
+#if defined(__linux__) && defined(RLIMIT_RTPRIO)
+    {
+        /* the real open asks for SCHED_RR 99 here */
+        struct rlimit r;
+        struct sched_param sp;
+        if (getrlimit(RLIMIT_RTPRIO, &r) == 0) f->rtprio_seen = (long)r.rlim_cur;
+        /* what any thread of the process that elevates now sees; priority
+         * 1 and back at once, so a grant runs nothing real-time */
+        memset(&sp, 0, sizeof sp);
+        sp.sched_priority = 1;
+        f->rt_errno = sched_setscheduler(0, SCHED_RR, &sp) == 0 ? 0 : errno;
+        if (f->rt_errno == 0) {
+            sp.sched_priority = 0;
+            (void)sched_setscheduler(0, SCHED_OTHER, &sp);
+        }
+    }
+#endif
     if (f->wrong_link) { FAKE_LEAVE(); return -202; }
     if (mode == 0 && f->link_down) { FAKE_LEAVE(); return -201; }
     f->connected = 1;

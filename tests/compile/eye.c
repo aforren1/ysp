@@ -66,7 +66,7 @@ int main(void) {
     d.lib_path = "ysp-compile-check-no-such-libeyelink_core";
     ok = !g_api.open(&e, &d) && strstr(g_api.error(&e), "not found") != NULL;
     d.backend = YEYE_BACKEND_PUPIL_NEON;
-    ok = ok && !g_api.open(&e, &d) && strstr(g_api.error(&e), "not built") != NULL;
+    ok = ok && !g_api.open(&e, &d) && strstr(g_api.error(&e), "desc.address") != NULL;   /* the phone's */
     ok = ok && g_api.state(&e) == YEYE_CLOSED;
     ok = ok && g_api.stream_init(&s, mem, sizeof mem) == 0 && g_api.stream_capacity(&s) == 64;
     ok = ok && sizeof(yeye_sample) == 64 && strcmp(g_api.version(), YEYE_VERSION_STRING) == 0;
