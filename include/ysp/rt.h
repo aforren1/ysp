@@ -2009,6 +2009,7 @@ typedef struct yrt_event {
 #define YRT_SRC_NET       10u
 #define YRT_SRC_GFX       11u
 #define YRT_SRC_DEVICE    12u   /* ysp/device.h, planned (docs/devices_spec.md) */
+#define YRT_SRC_EYE       13u   /* ysp/eye.h                        */
 #define YRT_SRC_EXTENSION 256u   /* first extension source           */
 #define YRT_SRC_USER    32768u   /* first source for your own program */
 

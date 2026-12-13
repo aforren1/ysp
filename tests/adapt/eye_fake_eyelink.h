@@ -1,0 +1,670 @@
+/* A fake libeyelink_core for ysp/eye.h's tests.
+ *
+ * Two uses. eye_fake_eyelink.c defines FAKE_EL_EXPORT and builds this as a
+ * shared library with the SDK's function names, which test_eye loads
+ * through the header's real loader. Without FAKE_EL_EXPORT the functions
+ * are static and named fake_<name>, and fake_el_fill() puts them in a
+ * yeye_eyelink_fns table for desc.eyelink_fns (the mutation runs, one
+ * source file).
+ *
+ * The tracker's clock: tracker_us = (host - origin) * (1 + ppm / 1e6) +
+ * offset_us, from the host clock fake_el.now (set it to yrt_now_ns).
+ * Samples at rate_hz while recording, gaze a function of the sample's own
+ * time, so a torn copy shows: x[0] = ms % 1000, y[0] = (ms / 1000) % 1000,
+ * x[1] = x[0] + 1, y[1] = y[0] + 2, pupil 800 + left eye's x / 10. */
+#ifndef EYE_FAKE_EYELINK_H
+#define EYE_FAKE_EYELINK_H
+
+#include "ysp/eye.h"
+#include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+#if defined(FAKE_EL_EXPORT)
+    #if defined(_WIN32)
+        #define FAKE_EL_API __declspec(dllexport)
+    #else
+        #define FAKE_EL_API __attribute__((visibility("default")))
+    #endif
+    #define FAKE_N(x) x
+#else
+    #define FAKE_EL_API static
+    #define FAKE_N(x) fake_##x
+#endif
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define FAKE_EL_QUEUE 512
+#define FAKE_EL_MSGS  256
+
+typedef struct fake_el_item {
+    int16_t  type;               /* 200 sample, or an event code */
+    unsigned char b[268];        /* ALLF_DATA's bytes             */
+} fake_el_item;
+
+typedef struct fake_el_msg {
+    int64_t  host_ns;
+    uint32_t exectime;
+    char     text[256];
+} fake_el_msg;
+
+typedef struct fake_el {
+    int64_t (*now)(void);
+    /* the tracker */
+    volatile int rate_hz;        /* 500, 1000 or 2000                 */
+    volatile int eyes;           /* 0 left, 1 right, 2 both           */
+    double   ppm;
+    double   offset_us;
+    int64_t  origin;
+    /* time replies: the reply arrives reply_min_us + [0, reply_jit_us]
+     * after the request; the tracker read its clock inside that span */
+    volatile int reply_min_us, reply_jit_us;
+    volatile int reply_never;    /* no time reply at all              */
+    /* the SDK's estimate: biased and jittered */
+    double   sdk_bias_us, sdk_jit_us;
+    volatile int sdk_none;       /* tracker_double_usec() = -1        */
+    /* the link */
+    volatile int link_down;      /* is_connected 0, open fails         */
+    volatile int wrong_link;     /* open returns -202                  */
+    volatile int quiet;          /* recording, but no samples          */
+    volatile int open_block_ms;  /* an open that blocks this long      */
+    volatile int events;         /* fixations and saccades            */
+    volatile int loss_every;     /* every n-th sample: right eye missing; 0 none */
+    volatile int record_delay_ms;
+    volatile int cmd_delay_ms;
+    int      edf_bytes;
+    /* calibration */
+    int      cal_targets;
+    /* state */
+    int      connected, dummy, recording, rec_pending, file_open, file_ever;
+    int64_t  rec_at;
+    int      mode;               /* IN_* bits                          */
+    int      cal_active, cal_kind, cal_k, cal_result;
+    int16_t  drift_x, drift_y;
+    int64_t  setup_at;
+    int64_t  next_sample_us;     /* the next sample's tracker time    */
+    uint64_t sample_n;
+    int      req_pending;
+    int64_t  req_arrive;
+    uint32_t req_value, last_time;
+    int      cmd_pending, cmd_result;
+    int64_t  cmd_at;
+    char     cmd_last[256], address[64], file_name[64];
+    fake_el_item q[FAKE_EL_QUEUE];
+    int      q_head, q_n;
+    fake_el_item cur;
+    fake_el_msg msgs[FAKE_EL_MSGS];
+    int      n_msgs;
+    uint64_t rng;
+    /* counters */
+    volatile int in_call, overlap;
+    int      opens, closes, data_starts, data_stops, file_closes, receives, accepts, aborts, keys, applies;
+    int      lost_events, samples_sent, events_sent;
+} fake_el;
+
+static fake_el fake_el_s;
+
+FAKE_EL_API fake_el* fake_el_get_state(void);
+
+#if defined(_WIN32)
+#include <windows.h>
+static int64_t fake_el__mono(void) {
+    LARGE_INTEGER c, f;
+    QueryPerformanceCounter(&c);
+    QueryPerformanceFrequency(&f);
+    return (int64_t)((double)c.QuadPart * 1e9 / (double)f.QuadPart);
+}
+static void fake_el__sleep_ms(int ms) { Sleep((DWORD)ms); }
+#else
+#include <time.h>
+static int64_t fake_el__mono(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000000000 + (int64_t)ts.tv_nsec;
+}
+static void fake_el__sleep_ms(int ms) {
+    struct timespec ts;
+    ts.tv_sec = ms / 1000;
+    ts.tv_nsec = (long)(ms % 1000) * 1000000L;
+    nanosleep(&ts, NULL);
+}
+#endif
+
+static int64_t fake_el__host(void) { return fake_el_s.now ? fake_el_s.now() : fake_el__mono(); }
+
+/* the tracker's clock at a host time, us */
+static double fake_el_tracker_us(int64_t host) {
+    fake_el* f = &fake_el_s;
+    return (double)(host - f->origin) / 1000.0 * (1.0 + f->ppm * 1e-6) + f->offset_us;
+}
+
+static double fake_el__rand01(void) {
+    fake_el* f = &fake_el_s;
+    f->rng = f->rng * 6364136223846793005ull + 1442695040888963407ull;
+    return (double)(f->rng >> 11) / 9007199254740992.0;
+}
+
+/* Call tracking: the header promises one thread in the library at a time. */
+#if defined(_MSC_VER)
+#define FAKE_ENTER() do { if (InterlockedIncrement((volatile long*)&fake_el_s.in_call) > 1) fake_el_s.overlap++; } while (0)
+#define FAKE_LEAVE() InterlockedDecrement((volatile long*)&fake_el_s.in_call)
+#else
+#define FAKE_ENTER() do { if (__atomic_add_fetch(&fake_el_s.in_call, 1, __ATOMIC_ACQ_REL) > 1) fake_el_s.overlap++; } while (0)
+#define FAKE_LEAVE() __atomic_sub_fetch(&fake_el_s.in_call, 1, __ATOMIC_ACQ_REL)
+#endif
+
+#if !defined(FAKE_EL_EXPORT)
+/* Defaults (the in-process copy; eye_test.c repeats this for the shared
+ * library's). */
+static void fake_el_reset(void) {
+    fake_el* f = &fake_el_s;
+    int64_t (*now)(void) = f->now;
+    memset(f, 0, sizeof *f);
+    f->now = now;
+    f->rate_hz = 1000;
+    f->eyes = 2;
+    f->ppm = 0.0;
+    f->offset_us = 123456789.0;
+    f->origin = fake_el__host();
+    f->reply_min_us = 150;
+    f->reply_jit_us = 300;
+    f->sdk_bias_us = 0.0;
+    f->sdk_jit_us = 0.0;
+    f->events = 1;
+    f->edf_bytes = 4096;
+    f->cal_targets = 5;
+    f->cmd_delay_ms = 1;
+    f->cal_result = 1000;
+    f->rng = 0x12345678u;
+}
+#endif
+
+static void fake_el__push(int16_t type, const void* data, size_t n) {
+    fake_el* f = &fake_el_s;
+    fake_el_item* it;
+    if (f->q_n >= FAKE_EL_QUEUE) return;
+    it = &f->q[(f->q_head + f->q_n) % FAKE_EL_QUEUE];
+    memset(it, 0, sizeof *it);
+    it->type = type;
+    memcpy(it->b, data, n);
+    f->q_n++;
+}
+
+typedef struct fake_el_fsample {
+    uint32_t time;
+    int16_t  type;
+    uint16_t flags;
+    float    px[2], py[2], hx[2], hy[2], pa[2], gx[2], gy[2];
+    float    rx, ry;
+    uint16_t status, input, buttons;
+    int16_t  htype;
+    int16_t  hdata[8];
+} fake_el_fsample;
+
+typedef struct fake_el_fevent {
+    uint32_t time;
+    int16_t  type;
+    uint16_t read;
+    int16_t  eye;
+    uint32_t sttime, entime;
+    float    hstx, hsty, gstx, gsty, sta, henx, heny, genx, geny, ena;
+    float    havx, havy, gavx, gavy, ava, avel, pvel, svel, evel;
+    float    supd_x, eupd_x, supd_y, eupd_y;
+    uint16_t status;
+} fake_el_fevent;
+
+static void fake_el__event(int16_t type, uint32_t st, uint32_t en, float x, float y) {
+    fake_el_fevent v;
+    memset(&v, 0, sizeof v);
+    v.time = en ? en : st;
+    v.type = type;
+    v.eye = 0;
+    v.sttime = st;
+    v.entime = en;
+    v.gstx = x; v.gsty = y; v.sta = 900.0f;
+    v.genx = x + 50.0f; v.geny = y + 25.0f; v.ena = 905.0f;
+    v.gavx = x + 1.0f; v.gavy = y + 2.0f; v.ava = 901.0f;
+    v.pvel = 300.0f;
+    fake_el__push(type, &v, sizeof v);
+    fake_el_s.events_sent++;
+}
+
+/* Samples due by now into the queue; a backlog over the queue is skipped
+ * with a LOST_DATA_EVENT, as the link's buffer would overflow. */
+static void fake_el__generate(void) {
+    fake_el* f = &fake_el_s;
+    double now_us;
+    double step;
+    if (!f->connected || f->link_down) return;
+    if (f->rec_pending && fake_el__host() >= f->rec_at) {
+        f->rec_pending = 0;
+        f->recording = 1;
+        f->mode = 4;
+        f->next_sample_us = 0;
+    }
+    /* the simulation: record mode, no samples (libeyelink_core 2.0.0.548) */
+    if (!f->recording || f->quiet || f->dummy) return;
+    now_us = fake_el_tracker_us(fake_el__host());
+    step = 1e6 / (double)f->rate_hz;
+    if (f->next_sample_us == 0) f->next_sample_us = (int64_t)(now_us / step + 1.0) * (int64_t)step;
+    if ((now_us - (double)f->next_sample_us) / step > FAKE_EL_QUEUE - f->q_n - 8) {
+        fake_el_fevent v;
+        memset(&v, 0, sizeof v);
+        v.type = 0x3F;
+        v.time = (uint32_t)(f->next_sample_us / 1000);
+        fake_el__push(0x3F, &v, sizeof v);
+        f->lost_events++;
+        f->next_sample_us = (int64_t)(now_us / step) * (int64_t)step;
+    }
+    while ((double)f->next_sample_us <= now_us && f->q_n < FAKE_EL_QUEUE - 4) {
+        fake_el_fsample s;
+        int64_t us = f->next_sample_us;
+        uint32_t ms = (uint32_t)(us / 1000);
+        uint64_t i = f->sample_n++;
+        int k;
+        memset(&s, 0, sizeof s);
+        s.time = ms;
+        s.type = 200;
+        s.flags = (uint16_t)((us % 1000) >= 500 ? 0x0002u : 0u);
+        if (f->eyes != 1) s.flags |= 0x8000u;
+        if (f->eyes != 0) s.flags |= 0x4000u;
+        for (k = 0; k < 2; k++) {
+            s.gx[k] = (float)(ms % 1000u) + (float)k;
+            s.gy[k] = (float)((ms / 1000u) % 1000u) + 2.0f * (float)k;
+            s.pa[k] = 800.0f + (float)(ms % 1000u) / 10.0f;
+            s.px[k] = s.py[k] = s.hx[k] = s.hy[k] = 0.0f;
+        }
+        if (f->loss_every > 0 && i % (uint64_t)f->loss_every == (uint64_t)f->loss_every - 1) {
+            s.gx[1] = s.gy[1] = -32768.0f;
+            s.pa[1] = 0.0f;
+        }
+        s.rx = 35.5f;
+        s.ry = 36.5f;
+        fake_el__push(200, &s, sizeof s);
+        f->samples_sent++;
+        if (f->events) {
+            uint64_t p = (uint64_t)f->rate_hz / 4;   /* 250 ms */
+            uint64_t j = i % p;
+            if (j == 0) fake_el__event(7, ms, 0, 400.0f, 300.0f);
+            else if (j == p / 2) fake_el__event(8, ms - 100u, ms, 400.0f, 300.0f);
+            else if (j == p / 2 + 1) fake_el__event(5, ms, 0, 401.0f, 302.0f);
+            else if (j == p - 1) fake_el__event(6, ms - 20u, ms, 401.0f, 302.0f);
+        }
+        f->next_sample_us = us + (int64_t)step;
+    }
+}
+
+/* --- the SDK's functions ------------------------------------------------------- */
+
+FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(open_eyelink_connection)(int16_t mode) {
+    fake_el* f = &fake_el_s;
+    FAKE_ENTER();
+    if (f->open_block_ms) fake_el__sleep_ms(f->open_block_ms);
+    if (f->wrong_link) { FAKE_LEAVE(); return -202; }
+    if (mode == 0 && f->link_down) { FAKE_LEAVE(); return -201; }
+    f->connected = 1;
+    f->dummy = mode == 1;
+    f->recording = f->rec_pending = 0;
+    f->mode = 1;
+    f->q_n = 0;
+    f->req_pending = 0;
+    f->last_time = 0;
+    f->opens++;
+    FAKE_LEAVE();
+    return 0;
+}
+
+FAKE_EL_API void YEYE_ELCALL FAKE_N(close_eyelink_connection)(void) {
+    FAKE_ENTER();
+    fake_el_s.connected = 0;
+    fake_el_s.recording = 0;
+    fake_el_s.closes++;
+    FAKE_LEAVE();
+}
+
+FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(set_eyelink_address)(char* addr) {
+    FAKE_ENTER();
+    snprintf(fake_el_s.address, sizeof fake_el_s.address, "%s", addr);
+    FAKE_LEAVE();
+    return strcmp(addr, "bad") == 0 ? -1 : 0;
+}
+
+FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_is_connected)(void) {
+    int16_t r;
+    FAKE_ENTER();
+    r = (int16_t)(!fake_el_s.connected || fake_el_s.link_down ? 0 : fake_el_s.dummy ? -1 : 1);
+    FAKE_LEAVE();
+    return r;
+}
+
+FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_get_tracker_version)(char* c) {
+    FAKE_ENTER();
+    strcpy(c, fake_el_s.dummy ? "" : "EYELINK CL 6.12");
+    FAKE_LEAVE();
+    return (int16_t)(fake_el_s.dummy ? 0 : 3);
+}
+
+FAKE_EL_API void YEYE_ELCALL FAKE_N(eyelink_dll_version)(char* c) {
+    FAKE_ENTER();
+    strcpy(c, "2.0.0.fake");
+    FAKE_LEAVE();
+}
+
+FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_eye_available)(void) { return (int16_t)fake_el_s.eyes; }
+
+FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_mode_data)(int16_t* sample_rate, int16_t* crmode, int16_t* file_filter,
+                                                          int16_t* link_filter) {
+    FAKE_ENTER();
+    if (sample_rate) *sample_rate = (int16_t)fake_el_s.rate_hz;
+    if (crmode) *crmode = 0;
+    if (file_filter) *file_filter = 1;
+    if (link_filter) *link_filter = 1;
+    FAKE_LEAVE();
+    return 0;
+}
+
+FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_get_next_data)(void* buf) {
+    fake_el* f = &fake_el_s;
+    int16_t t;
+    (void)buf;
+    FAKE_ENTER();
+    fake_el__generate();
+    if (f->q_n == 0) { FAKE_LEAVE(); return 0; }
+    f->cur = f->q[f->q_head];
+    f->q_head = (f->q_head + 1) % FAKE_EL_QUEUE;
+    f->q_n--;
+    t = f->cur.type;
+    FAKE_LEAVE();
+    return t;
+}
+
+FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_get_float_data)(void* buf) {
+    FAKE_ENTER();
+    memcpy(buf, fake_el_s.cur.b, sizeof fake_el_s.cur.b);
+    FAKE_LEAVE();
+    return fake_el_s.cur.type;
+}
+
+FAKE_EL_API uint32_t YEYE_ELCALL FAKE_N(eyelink_request_time)(void) {
+    fake_el* f = &fake_el_s;
+    int64_t t;
+    FAKE_ENTER();
+    t = fake_el__host();
+    f->last_time = 0;
+    if (f->connected && !f->dummy && !f->link_down && !f->reply_never) {
+        double d = (double)f->reply_min_us + fake_el__rand01() * (double)f->reply_jit_us;
+        double u = fake_el__rand01();
+        f->req_pending = 1;
+        f->req_arrive = t + (int64_t)(d * 1000.0);
+        f->req_value = (uint32_t)(int64_t)(fake_el_tracker_us(t + (int64_t)(d * u * 1000.0)) / 1000.0);
+    }
+    FAKE_LEAVE();
+    return 0;
+}
+
+FAKE_EL_API uint32_t YEYE_ELCALL FAKE_N(eyelink_read_time)(void) {
+    fake_el* f = &fake_el_s;
+    FAKE_ENTER();
+    if (f->req_pending && fake_el__host() >= f->req_arrive) {
+        f->req_pending = 0;
+        f->last_time = f->req_value;
+    }
+    FAKE_LEAVE();
+    return f->last_time;
+}
+
+FAKE_EL_API double YEYE_ELCALL FAKE_N(eyelink_tracker_double_usec)(void) {
+    fake_el* f = &fake_el_s;
+    double v;
+    FAKE_ENTER();
+    if (!f->connected || f->dummy || f->link_down || f->sdk_none) { FAKE_LEAVE(); return -1.0; }
+    v = fake_el_tracker_us(fake_el__host()) + f->sdk_bias_us + (fake_el__rand01() * 2.0 - 1.0) * f->sdk_jit_us;
+    FAKE_LEAVE();
+    return v;
+}
+
+FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_reset_data)(int16_t clear) {
+    (void)clear;
+    FAKE_ENTER();
+    fake_el_s.q_n = 0;
+    FAKE_LEAVE();
+    return 0;
+}
+
+FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_data_start)(uint16_t flags, int16_t lock) {
+    fake_el* f = &fake_el_s;
+    (void)lock;
+    FAKE_ENTER();
+    f->data_starts++;
+    if (!f->connected || (flags & 12u) == 0) { FAKE_LEAVE(); return -1; }
+    f->rec_pending = 1;
+    f->rec_at = fake_el__host() + (int64_t)f->record_delay_ms * 1000000;
+    FAKE_LEAVE();
+    return 0;
+}
+
+FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_data_stop)(void) {
+    FAKE_ENTER();
+    fake_el_s.data_stops++;
+    fake_el_s.recording = 0;
+    fake_el_s.rec_pending = 0;
+    fake_el_s.mode = 1;
+    FAKE_LEAVE();
+    return 0;
+}
+
+FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_current_mode)(void) {
+    fake_el* f = &fake_el_s;
+    int16_t m;
+    FAKE_ENTER();
+    fake_el__generate();
+    if (f->setup_at && fake_el__host() >= f->setup_at) { f->setup_at = 0; f->mode = 2; }
+    m = (int16_t)f->mode;
+    FAKE_LEAVE();
+    return m;
+}
+
+FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_abort)(void) {
+    fake_el* f = &fake_el_s;
+    FAKE_ENTER();
+    f->aborts++;
+    if (f->cal_active) { f->cal_active = 0; f->cal_result = 27; }
+    f->mode = 1;
+    f->recording = 0;
+    f->setup_at = 0;
+    FAKE_LEAVE();
+    return 0;
+}
+
+FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_send_command)(char* text) {
+    fake_el* f = &fake_el_s;
+    FAKE_ENTER();
+    snprintf(f->cmd_last, sizeof f->cmd_last, "%s", text);
+    f->cmd_pending = 1;
+    f->cmd_at = fake_el__host() + (int64_t)f->cmd_delay_ms * 1000000;
+    f->cmd_result = strncmp(text, "bad", 3) == 0 ? -1 : 0;
+    FAKE_LEAVE();
+    return 0;
+}
+
+FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_command_result)(void) {
+    fake_el* f = &fake_el_s;
+    int16_t r = 1000;
+    FAKE_ENTER();
+    if (f->cmd_pending && fake_el__host() >= f->cmd_at) r = (int16_t)f->cmd_result;
+    FAKE_LEAVE();
+    return r;
+}
+
+FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_last_message)(char* buf) {
+    fake_el* f = &fake_el_s;
+    FAKE_ENTER();
+    snprintf(buf, 200, "%s %.150s", f->cmd_result == 0 ? "ok" : "error:", f->cmd_last);
+    FAKE_LEAVE();
+    return (int16_t)strlen(buf);
+}
+
+FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_send_message_ex)(uint32_t exectime, char* msg) {
+    fake_el* f = &fake_el_s;
+    FAKE_ENTER();
+    if (f->n_msgs < FAKE_EL_MSGS) {
+        fake_el_msg* m = &f->msgs[f->n_msgs++];
+        m->host_ns = fake_el__host();
+        m->exectime = exectime;
+        snprintf(m->text, sizeof m->text, "%s", msg);
+    }
+    FAKE_LEAVE();
+    return f->connected ? 0 : -1;
+}
+
+FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(open_data_file)(char* name) {
+    fake_el* f = &fake_el_s;
+    FAKE_ENTER();
+    snprintf(f->file_name, sizeof f->file_name, "%s", name);
+    f->file_open = 1;
+    f->file_ever = 1;
+    FAKE_LEAVE();
+    return 0;
+}
+
+FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(close_data_file)(void) {
+    FAKE_ENTER();
+    fake_el_s.file_open = 0;
+    fake_el_s.file_closes++;
+    FAKE_LEAVE();
+    return 0;
+}
+
+FAKE_EL_API int32_t YEYE_ELCALL FAKE_N(receive_data_file)(const char* src, const char* dest, int16_t dest_is_path) {
+    fake_el* f = &fake_el_s;
+    FILE* fp;
+    int i;
+    (void)src;
+    (void)dest_is_path;
+    FAKE_ENTER();
+    f->receives++;
+    if (!f->file_ever || f->file_open) { FAKE_LEAVE(); return -1; }
+    fp = fopen(dest, "wb");
+    if (!fp) { FAKE_LEAVE(); return -1; }
+    for (i = 0; i < f->edf_bytes; i++) fputc((unsigned char)(i * 7), fp);
+    fclose(fp);
+    FAKE_LEAVE();
+    return f->edf_bytes;
+}
+
+FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_start_setup)(void) {
+    FAKE_ENTER();
+    fake_el_s.setup_at = fake_el__host() + 3000000;
+    FAKE_LEAVE();
+    return 0;
+}
+
+static void fake_el__target(int k, int16_t* x, int16_t* y) {
+    static const int16_t xs[5] = { 960, 960, 960, 192, 1728 };
+    static const int16_t ys[5] = { 540, 108, 972, 540, 540 };
+    *x = xs[k % 5];
+    *y = ys[k % 5];
+}
+
+FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_target_check)(int16_t* x, int16_t* y) {
+    fake_el* f = &fake_el_s;
+    FAKE_ENTER();
+    if (!f->cal_active) { FAKE_LEAVE(); return 0; }
+    if (f->cal_kind == 3) { *x = f->drift_x; *y = f->drift_y; }
+    else fake_el__target(f->cal_k, x, y);
+    FAKE_LEAVE();
+    return 1;
+}
+
+FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_accept_trigger)(void) {
+    fake_el* f = &fake_el_s;
+    FAKE_ENTER();
+    f->accepts++;
+    if (f->cal_active) {
+        f->cal_k++;
+        if (f->cal_kind == 3 || f->cal_k >= f->cal_targets) {
+            f->cal_active = 0;
+            f->cal_result = 0;
+            f->mode = f->cal_kind == 3 ? 1 : 2;
+        }
+    }
+    FAKE_LEAVE();
+    return 0;
+}
+
+FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_cal_result)(void) { return (int16_t)fake_el_s.cal_result; }
+
+FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_cal_message)(char* msg) {
+    fake_el* f = &fake_el_s;
+    FAKE_ENTER();
+    if (f->cal_kind == 2) strcpy(msg, "LEFT GOOD ERROR 0.35 avg. 0.81 max OFFSET 0.10 deg. 3.2,-1.0 pix.");
+    else if (f->cal_kind == 3) strcpy(msg, "drift_correction: 0.11 0.02 OFFSET 0.11 deg. 4.0,0.8 pix.");
+    else strcpy(msg, "");
+    FAKE_LEAVE();
+    return (int16_t)strlen(msg);
+}
+
+FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_send_keybutton)(uint16_t code, uint16_t mods, int16_t state) {
+    fake_el* f = &fake_el_s;
+    (void)mods;
+    FAKE_ENTER();
+    f->keys++;
+    if (state == 10 && (f->mode & 2) && !f->cal_active && (code == 'c' || code == 'v')) {
+        f->cal_active = 1;
+        f->cal_kind = code == 'c' ? 1 : 2;
+        f->cal_k = 0;
+        f->cal_result = 1000;
+        f->mode = 2 | 8;
+    } else if (state == 10 && code == 27 && f->cal_active) {
+        f->cal_active = 0;
+        f->cal_result = 27;
+        f->mode = 2;
+    }
+    FAKE_LEAVE();
+    return 0;
+}
+
+FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_driftcorr_start)(int16_t x, int16_t y) {
+    fake_el* f = &fake_el_s;
+    FAKE_ENTER();
+    f->cal_active = 1;
+    f->cal_kind = 3;
+    f->cal_k = 0;
+    f->cal_result = 1000;
+    f->drift_x = x;
+    f->drift_y = y;
+    f->mode = 8 | 16;
+    FAKE_LEAVE();
+    return 0;
+}
+
+FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_apply_driftcorr)(void) { fake_el_s.applies++; return 0; }
+
+FAKE_EL_API fake_el* fake_el_get_state(void) { return &fake_el_s; }
+
+#if !defined(FAKE_EL_EXPORT)
+static void fake_el_fill(yeye_eyelink_fns* t) {
+    memset(t, 0, sizeof *t);
+#define FAKE_F(n) t->n = FAKE_N(n)
+    FAKE_F(open_eyelink_connection); FAKE_F(close_eyelink_connection); FAKE_F(set_eyelink_address);
+    FAKE_F(eyelink_is_connected); FAKE_F(eyelink_get_tracker_version); FAKE_F(eyelink_dll_version);
+    FAKE_F(eyelink_eye_available); FAKE_F(eyelink_mode_data); FAKE_F(eyelink_get_next_data);
+    FAKE_F(eyelink_get_float_data); FAKE_F(eyelink_request_time); FAKE_F(eyelink_read_time);
+    FAKE_F(eyelink_tracker_double_usec); FAKE_F(eyelink_reset_data); FAKE_F(eyelink_data_start);
+    FAKE_F(eyelink_data_stop); FAKE_F(eyelink_current_mode); FAKE_F(eyelink_abort);
+    FAKE_F(eyelink_send_command); FAKE_F(eyelink_command_result); FAKE_F(eyelink_last_message);
+    FAKE_F(eyelink_send_message_ex); FAKE_F(open_data_file); FAKE_F(close_data_file);
+    FAKE_F(receive_data_file); FAKE_F(eyelink_start_setup); FAKE_F(eyelink_target_check);
+    FAKE_F(eyelink_accept_trigger); FAKE_F(eyelink_cal_result); FAKE_F(eyelink_cal_message);
+    FAKE_F(eyelink_send_keybutton); FAKE_F(eyelink_driftcorr_start); FAKE_F(eyelink_apply_driftcorr);
+#undef FAKE_F
+}
+#endif
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* EYE_FAKE_EYELINK_H */
