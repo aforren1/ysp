@@ -130,16 +130,19 @@ static PyStructSequence_Field vs_record_fields[] = {
     { "flags", "FLIP_* bits" },
     { "phases", "seconds charged to PHASE_EVALUATE, _SCRIPT, _DRAW, _UPLOAD, _SWAP, _GPU, _EXTENSION; None: unknown" },
     { "code_risk", "CODE_RISK_* bits; 0 without codes" },
+    { "subframes_ns", "each sub-frame's onset, int ns (Gfx.set_subframes); () without a layout, or after another one was set" },
     { NULL, NULL }
 };
 static PyStructSequence_Desc vs_record_desc = {
     "ysp.screen.Record", "The record of one flip (yscr_record): times in seconds with the exact ns beside them.",
-    vs_record_fields, 17 };
+    vs_record_fields, 18 };
 
-static PyObject* vs_record(const yscr_record* r) {
-    PyObject* v[17];
+/* s gives the sub-frame layout the record was flipped with (NULL: none). */
+static PyObject* vs_record(const yscr_screen* s, const yscr_record* r) {
+    PyObject* v[18];
     PyObject* ph = PyTuple_New(YSCR_N_PHASES);
-    int i;
+    PyObject* sub;
+    int i, n = s && yscr_subframe_onset(s, r, 0) ? r->subframes : 0;
     if (ph) {
         for (i = 0; i < YSCR_N_PHASES; i++) {
             PyObject* x;
@@ -166,7 +169,14 @@ static PyObject* vs_record(const yscr_record* r) {
     v[14] = PyLong_FromLong(r->flags);
     v[15] = ph;
     v[16] = PyLong_FromLong(r->code_risk);
-    return vs_seq(RecordType, v, 17);
+    sub = PyTuple_New(n);
+    for (i = 0; sub && i < n; i++) {
+        PyObject* x = PyLong_FromLongLong(yscr_subframe_onset(s, r, i));
+        if (!x) { Py_DECREF(sub); sub = NULL; break; }
+        PyTuple_SetItem(sub, i, x);
+    }
+    v[17] = sub;
+    return vs_seq(RecordType, v, 18);
 }
 
 static PyStructSequence_Field vs_frame_fields[] = {
@@ -184,14 +194,14 @@ static PyStructSequence_Field vs_frame_fields[] = {
 static PyStructSequence_Desc vs_frame_desc = {
     "ysp.screen.Frame", "What begin() gives a frame (yscr_frame): draw for onset.", vs_frame_fields, 9 };
 
-static PyObject* vs_frame(const yscr_frame* f) {
+static PyObject* vs_frame(const yscr_screen* s, const yscr_frame* f) {
     PyObject* v[9];
     PyObject* done = PyTuple_New(f->n_done > 0 ? f->n_done : 0);
     PyObject* last = NULL;
     int i;
     if (done) {
         for (i = 0; i < f->n_done; i++) {
-            PyObject* r = vs_record(&f->done[i]);
+            PyObject* r = vs_record(s, &f->done[i]);
             if (!r) { Py_DECREF(done); done = NULL; break; }
             PyTuple_SetItem(done, i, r);
         }
@@ -202,7 +212,7 @@ static PyObject* vs_frame(const yscr_frame* f) {
         last = PyTuple_GetItem(done, f->n_done - 1);
         Py_XINCREF(last);
     } else if (f->last) {
-        last = vs_record(f->last);
+        last = vs_record(s, f->last);
     } else {
         last = Py_None;
         Py_INCREF(last);
@@ -529,7 +539,7 @@ static PyObject* Screen_begin(PyObject* self, PyObject* unused) {
     o->busy = 0;
     if (rc == YSCR_QUIT) return vs_abort(&o->v->f);
     if (rc < 0) return sc_fail(o, rc);
-    return vs_frame(&o->v->f);
+    return vs_frame(&o->v->s, &o->v->f);
 }
 
 static PyObject* sc_flip(ScreenObject* o, int64_t t, int at) {
@@ -568,7 +578,7 @@ static PyObject* Screen_wait_flip(PyObject* self, PyObject* unused) {
     Py_END_ALLOW_THREADS
     o->busy = 0;
     if (rc < 0) return sc_fail(o, rc);
-    return vs_record(&r);
+    return vs_record(&o->v->s, &r);
 }
 
 static PyObject* Screen_mark(PyObject* self, PyObject* arg) {
@@ -595,7 +605,7 @@ static PyObject* Screen_records(PyObject* self, PyObject* unused) {
         yscr_record r;
         PyObject* x;
         yv_records(o->v, &r, 1);
-        x = vs_record(&r);
+        x = vs_record(&o->v->s, &r);
         if (!x || PyList_Append(list, x) < 0) { Py_XDECREF(x); Py_DECREF(list); return NULL; }
         Py_DECREF(x);
     }

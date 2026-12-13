@@ -318,7 +318,8 @@ turn), `TimeoutError`, `LostError`, `RefusedError`, `NotImplementedError`
 call while one runs without the GIL). A message is the header's own.
 
 `ysp.gfx.Gfx(screen, **options)`: `background` (a gray level or linear
-`(r, g, b)`), `units`, `view`, `dither`, `seed`, `cones`, `cal`, `lum`,
+`(r, g, b)`), `units`, `view`, `dither`, `output` (`'8'`, the default;
+`'mono_pp'` and `'color_pp'`: VPixx M16 and C48), `seed`, `cones`, `cal`, `lum`,
 `max_draws`, `max_instances`, `cache` (True, the default: the per-user
 program cache, so a second open compiles nothing; False; or a folder) and
 `prime`. `Screen(gfx={...})` takes the same options and starts the gfx
@@ -403,6 +404,15 @@ mouse events at pixel density 1), `inst.hit_index(x, y)`, `L.hit(x, y)`
 (the topmost visible item) and `L.hit_element(x, y)`, by the same distance
 field as the GPU's coverage of 0.5. `st.bounds()` and `st.resolve()` give
 the box and the anchor on the screen.
+
+**Sub-frames.** For a PROPixx in QUAD4X (480 Hz) or QUAD12X (1440 Hz):
+`g.set_subframes(4)` or `(12)` between frames (`period=`, `latency=` in
+seconds; by default the screen's period and one period of latency), then
+in each frame `fk = g.subframe(k)` for k = 0 to n - 1 before that
+sub-frame's draws. `fk.onset` is the sub-frame's onset: compute motion
+from it. At QUAD12X each sub-frame is one channel shown as grey:
+`g.set_lut(lut, grey=True)` takes one table for the three. A `Record`'s
+`subframes_ns` gives each sub-frame's onset. `set_subframes(0)` ends it.
 
 **Capture and reads.** `g.capture_start(path=, every=, rect=, slots=, manual=)`,
 `capture_mark()`, `capture_pump()`, `capture_stop()` write chosen frames

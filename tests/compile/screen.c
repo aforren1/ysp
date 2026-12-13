@@ -124,5 +124,17 @@ int main(void) {
         if (YSCR_PHASE_EXTENSION != 6 || YSCR_N_PHASES != 7 || sizeof rr.phase_ns != 7 * sizeof(uint32_t)) return 21;
         yscr_mark(NULL, YSCR_PHASE_EXTENSION);
     }
+    {   /* v0.21.0: sub-frames; the record keeps its size (the layout's n and
+         * generation take its last two bytes) */
+        yscr_subframes q;
+        yscr_record rr;
+        double ppm;
+        memset(&q, 0, sizeof q);
+        memset(&rr, 0, sizeof rr);
+        if (YSCR_MAX_SUBFRAMES != 12 || YSCR_SUB_RGB != 0 || YSCR_SUB_B != 3 || YSCR_EV_SUBFRAMES != 18u) return 22;
+        if (yscr_set_subframes(NULL, &q) != YSCR_ERR_CLOSED || yscr_subframes_get(NULL, &q, &ppm) != YSCR_ERR_CLOSED ||
+            yscr_subframe_onset(NULL, &rr, 0) != 0) return 23;
+        if (rr.subframes != 0 || rr.subframes_gen != 0) return 24;
+    }
     return yscr_params(&n) && n > 0 ? 0 : 4;
 }

@@ -4737,6 +4737,166 @@ emoji with the most layers at 600 px; the same window, the same run with
 - Not measured: the cost on Windows (ANGLE) and in a browser; a frame of
   emoji in a target, drawn as an image, costs what an image does.
 
+## v0.23.0: sub-frames (PROPixx QUAD4X and QUAD12X)
+
+The design is [dpx.md](dpx.md#sub-frames-in-yspgfxh), approved
+2026-12-13. The manual is the header's SUB-FRAMES and OUTPUT STAGE; the
+screen's side is [screen.md](screen.md#sub-frames-v0210). No PROPixx was
+attached: everything below ran on the Linux desktop's GPUs, and the light
+of a sub-frame is not measured (see [dpx.md](dpx.md#what-a-propixx-and-a-photodiode-must-measure)).
+
+### How it fits
+
+| Question | Choice | Why |
+|---|---|---|
+| The layout | Plain data, `yscr_subframes` (ysp/screen.h): a rectangle, a channel, an onset and a length per sub-frame, with the period and the latency | gfx.h must not include ysp/dpx.h, and screen.h needs the same values for its records. `ygfx_subframes_quad()` carries a copy of ysp/dpx.h's QUAD table; `test_gfx` compares the two for 5 sizes and 6 periods, both modes |
+| Where a sub-frame draws | Into the one scene, with a scissor on the rectangle and the rectangle's offset added to each stimulus's placement on the CPU | The plan said a viewport. A viewport moves the vertices but not `gl_FragCoord`, and every stimulus program computes its local coordinates from `gl_FragCoord` and its center (Local coordinates come from gl_FragCoord). A viewport would put the offset into every program's text and cache entry; the CPU path is two adds a draw (`place_at`, the instanced and the text paths) and changes no program |
+| QUAD12X channels | A color write mask (one of R, G, B) per sub-frame, with the scissor, through backend call `pass_region` (backend version 6) | The scene's alpha is never read, so it is not kept per channel. Blending reads the destination, and with the mask a one-channel sub-frame blends against its own channel only |
+| Units | With a layout, desc.units' px per unit scales by the rectangle's width over the scene's (0.5), everywhere, setup passes too; PX stays scene px | The projector shows a quadrant on the whole screen: a degree on the screen is half as many scene px. A PX stimulus is in scene px, which the projector shows 2 x 2 |
+| The output stage | Once per frame, after all sub-frames. The 8-bit program's text is v0.22.0's bytes; M16, C48 and QUAD12X NOISE use a second program (`output_x`) | A first build put the new branches into the one program: the empty frame on the RX 6600 went from GPU p50 0.13 to 0.19 ms to about 0.20 ms, p99 0.317 to 0.333 ms. A variant with the old program and the new code around it was back at the old numbers, so the text was the cause. With the second program, v0.22.0 and v0.23.0 measured the same (p99 0.316 to 0.317 ms both) |
+| NOISE at QUAD12X | The hash key takes the channel (dither code 3, a third key bit), only with one-channel sub-frames | The R, G and B sub-frames of a pixel are three images. One key for the three gives one offset to all three, so the noise is correlated across sub-frames. ORDERED keeps one pattern in all sub-frames, as the design says |
+| The grey CLUT | `ygfx_set_lut_grey()`: one table to the three CLUT rows and the transfer table | At QUAD12X each channel is shown as grey light, so there is one transfer function, the grey mode's |
+| M16 | The red channel's 16-bit code, high byte in R, low byte in G, B 0; the dither at 16 bits | ydpx_m16_encode()'s layout; the test compares every pixel, through the identity and through a CLUT |
+| C48 | A full-size scene; each output column pair is the mean of two scene pixels in linear light, then 16 bits per channel, the even column the high bytes, the odd column the low bytes | The plan said a w/2 scene. A w/2 scene makes a scene pixel twice as wide as high, so every stimulus would need anisotropic coordinates. The mean in linear light is the box filter the half resolution implies. The test compares against ydpx_c48_encode() of the mean |
+| Time | `ygfx_subframe(k, &fk)` gives fk.onset = f.onset + latency_ns + onset_ns[k], fk.period = dur_ns[k], fk.index = f.index * n + k, and writes a frame block for sub-frame k | "Nothing reads a clock" holds: t_k is a function of the frame and the layout. A stimulus that reads the frame block (a drifting carrier, dynamic noise) gets sub-frame k's time and index. 12 frame blocks more |
+| Targets | A target pass inside a sub-frame returns to that sub-frame at its end | Static content goes into a target at setup or once a frame and is drawn as an image in each sub-frame, PsychProPixx's reuse without its n textures |
+| Refused | A rectangle outside the scene; rectangles of different sizes or another aspect than the scene's; one-channel and RGB sub-frames mixed; an onset or length not known; one-channel sub-frames with M16 or C48 (their channels are bytes of one value); a backend before version 6; a draw into the scene before the first `subframe()` | Each would draw a frame the device does not show as the code says |
+
+The handle grows from 24,832 to 27,680 bytes (x86-64, gcc 12): 24 more
+segments, 12 more frame blocks, the layout.
+
+### Tests and mutants
+
+`test_gfx` part "v0.23 subframes" (Mesa llvmpipe, headless, RGBA32F
+scene): the QUAD table against ysp/dpx.h (5 sizes, 6 periods, both
+modes) and 4 refusals; at QUAD4X a gabor in each sub-frame against the
+same gabor drawn on the whole scene at the quadrant's offset, bit for bit
+inside the quadrant, nothing outside it; t_k and the index; a target pass
+inside a sub-frame; the records' sub-frame onsets; 17 refusals by name;
+the describe line's warning at 300 ppm; the px per unit halved in
+degrees; at QUAD12X each sub-frame writes its channel only, and the
+per-channel NOISE dither against a CPU mirror of the hash; the grey LUT
+against three copies of it; M16 against `ydpx_m16_encode()` (identity
+and a CLUT) and C48 against `ydpx_c48_encode()`. `test_desc_params`
+takes backend version 6 and refuses 7. The C and C++ compile checks take
+the new calls and types. `gfx_subframes --sim` (CI) checks 240 frames'
+records against the t_k each was drawn for: 0 differ. ASan and UBSan
+(gcc 12, `setarch -R`): `test_screen`, `test_gfx` (CPU checks), the v0.23
+part on Mesa and `gfx_subframes --sim` (4 and 12) are clean. The full
+`test_gfx` passes on Mesa llvmpipe. The Python binding's tests (simulated
+display, and `test_window.py` in a window on the RX 6600) pass.
+
+Mutants `sf-01` to `sf-21` in `tests/mutate/gfx.toml` (test
+`gfx_linux`, Mesa): no scissor, all channels written at QUAD12X, the
+offset left out of the placement and of the instanced path, the box in
+top-down rows, t_k without the latency, the index counting input frames,
+px per unit not scaled, one noise key (two ways), the grey CLUT in one
+row, M16 bytes swapped, C48 from one pixel and with its columns swapped,
+a target pass that ends in the whole scene, a draw into the scene
+allowed, the QUAD onsets truncated, no frame block for a sub-frame, the
+region not reset at a pass's start, RGB and one-channel mixed, the layout
+not given to the screen: 21 of 21 killed (`sf-04` after the test drew
+instances in each sub-frame). `pa-05` (its anchor took the offset) is
+killed again. `v09-00` now changes 3 copies of the key (the second output
+program has one) and `os-09`'s anchor took the describe line's new
+argument; both run on the Windows machine's `gfx` test, not run here.
+
+### Cost
+
+The Linux desktop: i5-14500, AMD Radeon RX 6600 (Mesa 22.3.6, radeonsi,
+LLVM 15.0.6), Debian 12, kernel 6.11.5-1-liquorix-amd64; GLX_OML in a 1920
+x 1080 window on the 1920 x 1080 display at 59.9993 Hz; gcc 12.2 `-O3`.
+Load average (1 min) 0.3 to 0.9; idle radeontop, x11vnc and Firefox ran;
+no other measuring job. `gfx_bench --window --size 1920 1080 --frames
+300` (the v0.23 rows): host time from `ygfx_begin()` to `ygfx_end()`'s
+return, GPU time from a timer query around the frame, 300 frames a row,
+3 rounds (2026-12-13); the ranges are over the rounds. Each frame has n
+sub-frames, and each sub-frame gets the workload; for n > 1 the gabors
+are half size, so at n = 4 the fill equals n = 1's and at n = 12 it is 3
+times that (each of the 12 sub-frames rasterizes its quadrant fully; the
+mask drops two channels). "In a target": the gabors drawn into a
+quadrant-size target at setup, then one image a sub-frame. Every row
+includes the scene's clear and the output stage.
+
+| Workload (each sub-frame) | n | CPU mean, us | GPU p50, ms | GPU p99, ms |
+|---|---|---|---|---|
+| empty | 1 | 14 to 21 | 0.11 to 0.16 | 0.31 to 0.33 |
+| empty | 4 | 17 to 24 | 0.15 to 0.17 | 0.31 to 0.33 |
+| empty | 12 | 17 to 22 | 0.16 to 0.17 | 0.31 to 0.34 |
+| gabors x 10 | 1 | 22 to 27 | 0.17 to 0.18 | 0.35 to 0.37 |
+| gabors x 10 | 4 | 26 to 32 | 0.16 to 0.18 | 0.35 to 0.37 |
+| gabors x 10 | 12 | 35 to 51 | 0.20 to 0.22 | 0.42 to 0.44 |
+| gabors x 100 | 1 | 30 to 41 | 0.34 to 0.35 | 0.61 to 0.64 |
+| gabors x 100 | 4 | 56 to 85 | 0.35 to 0.36 | 0.64 to 0.66 |
+| gabors x 100 | 12 | 128 to 208 | 0.75 to 0.82 | 1.47 to 1.50 |
+| gabors x 1000 | 1 | 109 to 147 | 1.96 to 2.11 | 3.53 to 3.62 |
+| gabors x 1000 | 4 | 340 to 662 | 2.04 to 2.09 | 3.99 to 4.21 |
+| gabors x 1000 | 12 | 1297 to 1715 | 4.10 to 5.67 | 8.50 to 8.69 |
+| dots x 10000, 4 px | 1 | 53 to 73 | 0.10 | 0.34 to 0.35 |
+| dots x 10000, 4 px | 4 | 51 to 72 | 0.14 to 0.16 | 0.36 to 0.39 |
+| dots x 10000, 4 px | 12 | 57 to 86 | 0.22 to 0.26 | 0.60 to 0.61 |
+| gabors x 100 in a target | 1 | 23 to 24 | 0.22 to 0.24 | 0.46 to 0.47 |
+| gabors x 100 in a target | 4 | 24 to 27 | 0.21 to 0.23 | 0.44 to 0.45 |
+| gabors x 100 in a target | 12 | 24 to 39 | 0.41 to 0.42 | 0.79 to 0.81 |
+| gabors x 1000 in a target | 1 | 22 to 25 | 0.19 to 0.25 | 0.46 to 0.47 |
+| gabors x 1000 in a target | 4 | 24 to 29 | 0.23 to 0.26 | 0.45 to 0.47 |
+| gabors x 1000 in a target | 12 | 23 to 36 | 0.36 to 0.46 | 0.81 to 0.83 |
+
+- The sub-frame machinery itself costs nothing measurable: the empty
+  frame is the same at n = 1, 4 and 12 (its p50 moves more between rounds
+  than between n; the GPU clocks down at this load).
+- CPU time grows with the number of draws, n times the workload's: 12,000
+  gabors (n = 12, x 1000) are 1.3 to 1.7 ms mean and 2.1 to 2.4 ms p99.
+- GPU time follows the fill: n = 4 costs what n = 1 costs, n = 12 about 2
+  to 3 times more.
+- Against the 120 Hz input frame, 8.33 ms for all n sub-frames: every row
+  fits at p99 except gabors x 1000 at n = 12 (GPU p99 8.50 to 8.69 ms),
+  which misses. gabors x 100 at n = 12 uses 18 % of it at p99.
+- Against 2 ms, the stretch target's frame: the input frame of a QUAD
+  mode is still 8.33 ms of work time, so 2 ms is not the budget there. As
+  a share, gabors x 100 at n = 4 is 0.16 ms of GPU p99 a sub-frame against
+  a 2.08 ms slot, and at n = 12, 0.12 ms against 0.69 ms. The n = 1 rows
+  are the same content on a 500 Hz display: gabors x 100 fits 2 ms at p99
+  (0.64 ms), gabors x 1000 does not (3.6 ms).
+- Static content in a target makes the cost flat in the content: x 100
+  and x 1000 cost the same, and the CPU time stays at 23 to 39 us at
+  n = 12. At n = 12, x 1000 drops from 4.1 to 5.7 ms to 0.36 to 0.46 ms
+  (p50).
+
+The Intel UHD Graphics 770 (the same machine's iGPU, Mesa, headless EGL,
+`gfx_bench --size 1920 1080`, one round of 120 frames, frames not paced,
+GPU time as ms a frame by throughput): empty 0.61 to 0.66 ms at every n;
+gabors x 100 3.9 (n = 1), 4.0 (n = 4) and 10.9 ms (n = 12), so n = 12
+misses 8.33 ms; gabors x 100 in a target 1.8, 1.8 and 4.2 ms; gabors x
+1000 34 to 104 ms at any n.
+
+Not measured: a PROPixx's input (the bench ran in a window at 60 Hz, so
+the 120 Hz input frame's timing is the arithmetic above, not a run),
+Windows (ANGLE), and the cost of the second output program (M16, C48,
+QUAD12X with NOISE), which the bench did not time.
+
+### Frame-counted windows
+
+A flip record, `f.index` and every frame count in the player, the
+timeline and the script count input frames, T each (8.33 ms at 120 Hz).
+Nothing built counts sub-frames, so no window shrinks today. A count of
+sub-frames (fk.index) is T / n: 2.08 ms at QUAD4X and 0.69 ms at QUAD12X.
+These count frames and would cover 4 or 12 times less time if a later
+change drove them by sub-frame (not changed here):
+
+- rig_spec.md: the script's `wait_frames(n)` (n frames).
+- timeline.md: an event's lead, `lead x period`, and the frame an event
+  lands on: evaluated once per input frame, so an event lands on an input
+  frame, never inside one. An event meant for sub-frame k needs its time
+  from t_k.
+- player.md, version 2: the `_frames` columns and `target_frames`
+  (frames shown), sig.h's `late_frames`, and its window of 4 frames. The
+  waits `PL_OUT_WAIT_NS` and `PL_RECORD_LAG_NS` are in ns and rounded to
+  frames of the display, so they keep their time.
+
+A response changes the stimulus from the next input frame at the
+earliest: the decision step stays T plus the latency, at any n.
+
 ## Bindings
 
 `ysp/gfx.h` is bound in `ysp-vis` with `ysp/screen.h` and `ysp/video.h`
@@ -4805,12 +4965,19 @@ and [the MEX README](../bindings/mex/README.md#ysp_gfx).
 One gfx per screen stays: its output stage writes every pixel of the frame,
 so a second gfx would draw over the first. Nothing needed more.
 
+- **Sub-frames and the LUT** (ysp-vis 0.21.0, MEX 1.7.0; v0.23.0): the
+  QUAD4X and QUAD12X layouts by n, `subframe(k)` with t_k, a record's
+  sub-frame onsets, `set_lut` (grey too) and the output option
+  (`mono_pp`, `color_pp`). A layout of the caller's own is not bound, and
+  without render targets a binding draws static content again in each
+  sub-frame.
+
 ### What is not bound, and why
 
 - Text: bound in phase C ([Text](#text), below). Curve sets and curve runs
   as objects of their own are not: a text makes and holds its own.
 - Compounds, effects (`fx`), paint (gradients), MSDF glyph runs, user
-  shaders, render targets, setup passes, blur and the LUT: each needs
+  shaders, render targets, setup passes and blur: each needs
   memory or GL objects with a lifetime of its own (a primitive array, a
   pipeline, a target that a stimulus samples), and no phase B experiment
   needed them.

@@ -1,4 +1,4 @@
-/* ysp/screen.h - v0.20.0 - public domain single-header display library
+/* ysp/screen.h - v0.21.0 - public domain single-header display library
  *
  *   The window, the GL ES 3.0 context, the display mode and the swap path
  *   of a stimulus display, with flip at a time: each frame learns the
@@ -389,6 +389,28 @@
  *     depth (DEPTH). YSCR_EV_TEXT_INPUT, YSCR_EV_DEVICE, YSCR_EV_RAW_MICE
  *     and YSCR_EV_INPUT_LOST: INPUT. YSCR_EV_UNSYNCED: SYNC GUARD.
  *     YSCR_EV_VISIBILITY: a page hidden or shown (BACKENDS, WEB).
+ *     YSCR_EV_SUBFRAMES (v0.21) at each yscr_set_subframes(): u.i64[0]
+ *     the layout's period_ns, [1] latency_ns, [2] the screen's period in
+ *     ns, u.i32[6] the difference in ppm, u.u16[14] n (0: none), u.u16[15]
+ *     the generation's low 8 bits, with 0x100 set over 200 ppm.
+ *
+ *   SUB-FRAMES
+ *     (v0.21; docs/dpx.md). A device that shows each input frame as n
+ *     sub-frames, such as the PROPixx in QUAD4X (480 Hz) and QUAD12X
+ *     (1440 Hz), makes a flip's onset the first sub-frame's input frame,
+ *     not each image's light. yscr_set_subframes() takes the layout from
+ *     the caller (ysp/gfx.h's ygfx_set_subframes() passes it on; the
+ *     screen does not include ysp/dpx.h): for each sub-frame a rectangle,
+ *     a channel, its onset after the frame's and its length; the period
+ *     the onsets were computed for; the latency to the first sub-frame's
+ *     light. The onsets are only as good as that period: one more than 1%
+ *     from the measured period is refused, and over 200 ppm the describe
+ *     line says WARNING=subframe-period. Records from the next flip carry
+ *     n and the layout's generation; yscr_subframe_onset(s, r, k) gives
+ *     sub-frame k's onset, r->onset + latency_ns + onset_ns[k], and 0 for
+ *     a record of another layout (the generation wraps at 256 calls). The
+ *     flip hooks, triggers and codes are unchanged: they act at the input
+ *     frame's onset. Frame-counted windows count input frames.
  *
  *   ONE FRAME IN FLIGHT
  *     begin() waits until the swap path takes a frame, so the frame drawn
@@ -1904,6 +1926,16 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.21.0 - SUB-FRAMES (docs/dpx.md; docs/screen.md, v0.21.0): the
+ *          caller's sub-frame layout, yscr_subframes (n up to
+ *          YSCR_MAX_SUBFRAMES 12, a rectangle, channel, onset and length
+ *          each, the period and the latency), by yscr_set_subframes(),
+ *          read by yscr_subframes_get(); yscr_subframe_onset() gives a
+ *          record's sub-frame onsets. The period is checked against the
+ *          measured one: over 1% refused, over 200 ppm a describe
+ *          warning and a flag in YSCR_EV_SUBFRAMES (18). yscr_record's
+ *          reserved_ becomes subframes and subframes_gen (the size stays
+ *          80 on x86-64). Flip hooks unchanged.
  *   v0.20.0 - An extension phase (docs/filly_probe.md, section 5):
  *          YSCR_PHASE_EXTENSION (6) for a renderer extension's CPU time
  *          on the frame thread, which yscr_mark() takes; the filly probe
@@ -2776,9 +2808,9 @@
 #define YSP_SCREEN_H_INCLUDED
 
 #define YSCR_VERSION_MAJOR 0
-#define YSCR_VERSION_MINOR 20
+#define YSCR_VERSION_MINOR 21
 #define YSCR_VERSION_PATCH 0
-#define YSCR_VERSION_STRING "0.20.0"
+#define YSCR_VERSION_STRING "0.21.0"
 
 #include "ysp/rt.h"
 #include "ysp/input.h"
@@ -2880,6 +2912,7 @@ typedef enum yscr_tier {
                                 * the display (u.u32[1] 1; PANIC)           */
 #define YSCR_EV_TEXT_INPUT 9u  /* text input on or off (INPUT)            */
 #define YSCR_EV_DEVICE    10u  /* an input device present, added, removed (INPUT) */
+#define YSCR_EV_SUBFRAMES 18u  /* yscr_set_subframes() (SUB-FRAMES)        */
 
 /* YSCR_EV_DEVICE: u.u32[0] the kind, u.u32[1] the change. */
 #define YSCR_DEV_KEYBOARD 1u
@@ -3295,8 +3328,43 @@ typedef struct yscr_record {
     uint16_t flags;      /* YSCR_FLIP_*                                     */
     uint32_t phase_ns[YSCR_N_PHASES];
     uint16_t code_risk;  /* YSCR_CODE_RISK_*; 0 on a screen with no codes   */
-    uint16_t reserved_;
+    uint8_t  subframes;  /* v0.21: n of the sub-frame layout at this flip; 0
+                          * = none (SUB-FRAMES)                            */
+    uint8_t  subframes_gen; /* which layout: yscr_set_subframes() calls, mod 256 */
 } yscr_record;
+
+/* --- sub-frames (SUB-FRAMES, v0.21) ----------------------------------- */
+
+#define YSCR_MAX_SUBFRAMES 12
+
+/* yscr_subframe.channel: the values of ysp/dpx.h's YDPX_CH_*. */
+#define YSCR_SUB_RGB 0     /* all three channels, in color                  */
+#define YSCR_SUB_R   1     /* the red channel, shown as grey                */
+#define YSCR_SUB_G   2
+#define YSCR_SUB_B   3
+
+/* One sub-frame: the part of the input frame a device shows in one slot
+ * of it, and when. The fields of ysp/dpx.h's ydpx_subframe, less view. */
+typedef struct yscr_subframe {
+    int32_t x, y, w, h;   /* the rectangle in the frame, pixels, origin top left */
+    int32_t channel;      /* YSCR_SUB_*                                    */
+    int32_t reserved_;
+    int64_t onset_ns;     /* from the start of the input frame's display   */
+    int64_t dur_ns;       /* how long the slot lasts                       */
+} yscr_subframe;
+
+/* What a device shows of one input frame: ydpx_subframes_get()'s values,
+ * copied by the caller (this header includes no device header). */
+typedef struct yscr_subframes {
+    int32_t       n;            /* sub-frames per input frame; 0 = none     */
+    int32_t       reserved_;
+    int64_t       period_ns;    /* the input period the onsets come from: the
+                                 * device's measurement                     */
+    int64_t       latency_ns;   /* from the flip's onset to the display of
+                                 * the frame's first slot; ysp/dpx.h gives an
+                                 * upper bound                              */
+    yscr_subframe s[YSCR_MAX_SUBFRAMES];
+} yscr_subframes;
 
 typedef void (*yscr_flip_fn)(void* ctx, const yscr_record* r,
                                const yscr_trigger_result* trig, int n_trig);
@@ -3692,6 +3760,9 @@ typedef struct yscr_screen {
 #if !defined(YRT_NO_THREADS)
     yrt_worker            worker;
 #endif
+    yscr_subframes        sub;            /* SUB-FRAMES; sub.n 0 = none     */
+    uint8_t                 sub_gen;
+    double                  sub_ppm;        /* the screen's period minus sub's  */
     char                    error[256];
     uint64_t                backend_mem[YSCR__BACKEND_WORDS];
     int32_t                 auto_pick;    /* YSCR_AUTO_*: what AUTO did */
@@ -3827,6 +3898,24 @@ YSCR_API int  yscr_flip_at(yscr_screen* s, int64_t t_ns, yscr_record* out);
 
 /* yscr_flip_at() at the onset begin() predicted for this frame. */
 YSCR_API int  yscr_flip(yscr_screen* s);
+
+/* SUB-FRAMES (v0.21). Sets the layout of what the device shows of each
+ * input frame (n 0 or sf NULL: none); records from the next flip carry its
+ * n and generation. Checks: n at most YSCR_MAX_SUBFRAMES; each rectangle
+ * at x, y >= 0 with w, h > 0; channel a YSCR_SUB_*; onsets >= 0 and in
+ * order, each slot's dur_ns > 0; latency_ns >= 0; period_ns more than 1%
+ * from the screen's period (or no fixed period) is refused, YSCR_ERR_ARG
+ * with the reason. Over 200 ppm from it: YSCR_OK, with the difference in
+ * the describe line and the ring record. Not between begin() and flip:
+ * YSCR_ERR_ORDER. */
+YSCR_API int  yscr_set_subframes(yscr_screen* s, const yscr_subframes* sf);
+/* The layout in force (n 0: none) and the screen's period minus its
+ * period_ns in ppm, when the layout was set (0 for none). */
+YSCR_API int  yscr_subframes_get(const yscr_screen* s, yscr_subframes* out, double* ppm);
+/* Sub-frame k's onset for a completed record: r->onset + latency_ns +
+ * onset_ns[k], RT ns. 0 when the record has no onset, k is out of range,
+ * or the record's layout is not the one in force (r->subframes_gen). */
+YSCR_API int64_t yscr_subframe_onset(const yscr_screen* s, const yscr_record* r, int k);
 
 /* Blocks until every flip so far has its record, as Psychtoolbox's Flip
  * does, and copies the newest into *out (may be NULL). Call it between
@@ -15724,6 +15813,14 @@ static const char* yscr__fg_name(uint32_t fg) {
     return fg == YSCR_FG_GRANTED ? "granted" : fg == YSCR_FG_FORCED ? "forced" : fg == YSCR_FG_REFUSED ? "refused" : "n/a";
 }
 
+/* SUB-FRAMES. The layout's period must be the display's: a layout made
+ * for another rate puts every t_k in the wrong place. The screen's period
+ * is the fitted one once there are 64 vblanks (THE GRID); a fit over the
+ * first seconds was 1 to 41 ppm off (docs/screen.md) and the device's
+ * crystal is not the host's, so 200 ppm is a note, not an error. */
+#define YSCR__SUB_WARN_PPM 200.0
+#define YSCR__SUB_REFUSE 0.01
+
 YSCR_API int yscr_describe(const yscr_screen* s, char* buf, size_t cap) {
     char extra[640], abort_s[40], settle_s[96];
     double hz, ppm;
@@ -15755,6 +15852,13 @@ YSCR_API int yscr_describe(const yscr_screen* s, char* buf, size_t cap) {
                      s->trig_cores == 'E' ? "/E-cores" : s->trig_cores == 'N' ? "/pinned" : "/ysp_rt",
                      cpus, !s->trig_fence ? "off" : (s->pr->gpu_done ? "on" : "unavailable"));
         }
+    }
+    if (s->sub.n > 0) {
+        size_t n = strlen(extra);
+        if (n < sizeof extra)
+            snprintf(extra + n, sizeof extra - n, " subframes=%d(period=%lldns,latency=%lldns,%+.0fppm%s)", s->sub.n,
+                     (long long)s->sub.period_ns, (long long)s->sub.latency_ns, s->sub_ppm,
+                     fabs(s->sub_ppm) > YSCR__SUB_WARN_PPM ? " WARNING=subframe-period" : "");
     }
     if (s->gap_anchors || s->gap_refused) {   /* THE GRID: gaps the system's vblank closed */
         size_t n = strlen(extra);
@@ -16073,6 +16177,8 @@ static int yscr__flip_at(yscr_screen* s, int64_t t, yscr_record* out) {
     p->rec.index = s->index;
     p->rec.target = t;
     p->rec.planned = yscr__time_of(s, planned) + s->offset;
+    p->rec.subframes = (uint8_t)s->sub.n;
+    p->rec.subframes_gen = s->sub_gen;
     {   /* observed, not only commanded: a GUI library may have started
          * it. SDL_TextInputActive() measured 21 ns a call. */
         int ti = YSCR__TEXT_INPUT_ACTIVE(s);
@@ -16798,6 +16904,93 @@ YSCR_API int yscr_flip_at(yscr_screen* s, int64_t t, yscr_record* out) {
 YSCR_API int yscr_flip(yscr_screen* s) {
     char c0 = yscr__hold(s);
     return yscr__done(s, c0, yscr__flip(s), "flip");
+}
+
+static int yscr__set_subframes(yscr_screen* s, const yscr_subframes* sf) {
+    yrt_event ev;
+    double per, ppm = 0.0;
+    int k;
+    if (!s || !s->open) return YSCR_ERR_CLOSED;
+    if (s->begun) {
+        yscr__set_error(s->error, sizeof s->error, "ysp_screen: set_subframes inside a frame: call it before begin() or after flip");
+        return YSCR_ERR_ORDER;
+    }
+    if (sf && sf->n != 0) {
+        if (sf->n < 0 || sf->n > YSCR_MAX_SUBFRAMES) {
+            yscr__set_error(s->error, sizeof s->error, "ysp_screen: subframes: n %d outside 0..%d", sf->n, YSCR_MAX_SUBFRAMES);
+            return YSCR_ERR_ARG;
+        }
+        if (sf->period_ns <= 0 || sf->latency_ns < 0) {
+            yscr__set_error(s->error, sizeof s->error, "ysp_screen: subframes: period_ns must be > 0 and latency_ns >= 0");
+            return YSCR_ERR_ARG;
+        }
+        for (k = 0; k < sf->n; k++) {
+            const yscr_subframe* q = &sf->s[k];
+            const char* why = NULL;
+            if (q->x < 0 || q->y < 0 || q->w <= 0 || q->h <= 0) why = "a rectangle needs x, y >= 0 and w, h > 0";
+            else if (q->channel < YSCR_SUB_RGB || q->channel > YSCR_SUB_B) why = "channel is not a YSCR_SUB_*";
+            else if (q->onset_ns < 0) why = "the onset is not known (ysp/dpx.h gives -1 at a period it has no times for)";
+            else if (q->dur_ns <= 0) why = "dur_ns must be > 0";
+            else if (k > 0 && q->onset_ns < sf->s[k - 1].onset_ns) why = "onsets out of order";
+            if (why) {
+                yscr__set_error(s->error, sizeof s->error, "ysp_screen: subframes: sub-frame %d: %s", k, why);
+                return YSCR_ERR_ARG;
+            }
+        }
+        per = s->period_f;
+        if (!(per > 0.0) || s->caps.kind == YSCR_CALLBACK) {
+            yscr__set_error(s->error, sizeof s->error, "ysp_screen: subframes need a display with a fixed period");
+            return YSCR_ERR_ARG;
+        }
+        ppm = (per - (double)sf->period_ns) / (double)sf->period_ns * 1e6;
+        if (fabs(ppm) > YSCR__SUB_REFUSE * 1e6) {
+            yscr__set_error(s->error, sizeof s->error,
+                            "ysp_screen: subframes: period_ns %lld is %.2f%% from the screen's period %.0f ns: a layout for "
+                            "another rate", (long long)sf->period_ns, ppm * 1e-4, per);
+            return YSCR_ERR_ARG;
+        }
+        s->sub = *sf;
+    } else {
+        memset(&s->sub, 0, sizeof s->sub);
+    }
+    s->sub_ppm = ppm;
+    s->sub_gen++;
+    if (s->ring) {
+        memset(&ev, 0, sizeof ev);
+        ev.t_ns = (uint64_t)yrt_now_ns();
+        ev.source = (uint16_t)YRT_SRC_SCREEN;
+        ev.kind = (uint16_t)YSCR_EV_SUBFRAMES;
+        ev.aux = s->display_index;
+        ev.u.i64[0] = s->sub.period_ns;
+        ev.u.i64[1] = s->sub.latency_ns;
+        ev.u.i64[2] = (int64_t)llround(s->period_f);
+        ev.u.i32[6] = (int32_t)llround(ppm);
+        ev.u.u16[14] = (uint16_t)s->sub.n;
+        ev.u.u16[15] = (uint16_t)((s->sub_gen) | (fabs(ppm) > YSCR__SUB_WARN_PPM ? 0x100u : 0u));
+        yscr__push(s, &ev);
+    }
+    return YSCR_OK;
+}
+
+YSCR_API int yscr_set_subframes(yscr_screen* s, const yscr_subframes* sf) {
+    char c0 = yscr__hold(s);
+    return yscr__done(s, c0, yscr__set_subframes(s, sf), "set_subframes");
+}
+
+YSCR_API int yscr_subframes_get(const yscr_screen* s, yscr_subframes* out, double* ppm) {
+    if (out) memset(out, 0, sizeof *out);
+    if (ppm) *ppm = 0.0;
+    if (!s || !s->open) return YSCR_ERR_CLOSED;
+    if (out) *out = s->sub;
+    if (ppm) *ppm = s->sub_ppm;
+    return YSCR_OK;
+}
+
+YSCR_API int64_t yscr_subframe_onset(const yscr_screen* s, const yscr_record* r, int k) {
+    if (!s || !r || !r->onset || k < 0 || k >= s->sub.n || r->subframes != (uint8_t)s->sub.n ||
+        r->subframes_gen != s->sub_gen)
+        return 0;
+    return r->onset + s->sub.latency_ns + s->sub.s[k].onset_ns;
 }
 
 YSCR_API int yscr_wait_flip(yscr_screen* s, yscr_record* out) {

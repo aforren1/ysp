@@ -6,7 +6,9 @@ device) on the ysp_rt clock, with VPixx's libdpx loaded at run time. This
 is rank 8 of `docs/devices_spec.md` section 14.1 and its VPixx rows in
 section 10. The header's manual is the reference; this page has the
 how-to guides, the decisions, the sources and the measurements. Section
-"Sub-frames in ysp/gfx.h" is a design for later work, not built.
+"Sub-frames in ysp/gfx.h" was the design; ysp/gfx.h 0.23.0 and
+ysp/screen.h 0.21.0 built it (2026-12-13), with the changes that section
+lists.
 
 No VPixx device was attached during this work. Each claim on this page
 says whether it was measured, read in a VPixx source, or is an
@@ -332,12 +334,39 @@ YDPX_DEVSEL_TPX, fn, ctx)` (the libdpx lock held, the TRACKPixx
 selected), and maps the tracker's device-clock times with `ydpx_map()`.
 `ysp/dpx.h` adds no gaze types.
 
-## Sub-frames in ysp/gfx.h (design, not built)
+## Sub-frames in ysp/gfx.h
 
-This section is a plan for a later `ysp/gfx.h` worker. It is based on the
-gfx.h v0.9 output stage (`docs/gfx.md`, "Frame cost" and "Render
-targets") and the `ysp/screen.h` flip hooks (`docs/screen.md`, "Flip
-hooks (v0.3.0)" and "What VPixx devices read from the frame").
+Built in ysp/gfx.h 0.23.0 and ysp/screen.h 0.21.0 (2026-12-13; design
+notes and measurements in [gfx.md](gfx.md#v0230-sub-frames-propixx-quad4x-and-quad12x)
+and [screen.md](screen.md#sub-frames-v0210)). What the build changed
+from the plan below:
+
+- A scissor and an offset in each stimulus's placement, not a viewport:
+  the stimulus programs compute local coordinates from `gl_FragCoord`,
+  which a viewport does not move, so a viewport would change every
+  program.
+- C48 keeps a full-size scene; the output stage takes the mean of each
+  column pair in linear light. A w/2 scene would need non-square
+  coordinates in every stimulus.
+- The NOISE key takes the channel only with one-channel sub-frames, in a
+  second output program: the extra branches in the 8-bit program cost
+  GPU time on the RX 6600 (measured).
+- The layout reaches screen.h as `yscr_subframes`, the caller's data;
+  gfx.h has a copy of this header's QUAD table
+  (`ygfx_subframes_quad()`), checked against it by `test_gfx`.
+- T is checked against screen.h's measured period, not
+  `DPxGetVidVPeriod()` (screen.h does not read the device): over 1%
+  refused, over 200 ppm a warning. Pass `ydpx_video()`'s measured period
+  to the layout.
+- The GPU cost was measured on the desktop's RX 6600 and UHD 770; the
+  estimates below are superseded. On the RX 6600, gabors x 1000 at
+  QUAD12X miss 8.33 ms at p99 (8.5 to 8.7 ms); everything else measured
+  fits.
+
+The plan as it was approved follows. It was based on the gfx.h v0.9
+output stage (`docs/gfx.md`, "Frame cost" and "Render targets") and the
+`ysp/screen.h` flip hooks (`docs/screen.md`, "Flip hooks (v0.3.0)" and
+"What VPixx devices read from the frame").
 
 ### What exists
 
@@ -490,7 +519,33 @@ A VPixx source gets a tier from a loopback on the rig, not from this page:
 - **Vsync outputs and Pixel Mode.** The DOUT edge against a photodiode on
   the screen: the per-rig offset (`docs/devices_spec.md` gives one frame
   on the PROPixx at 120 Hz, from VPixx).
-- **Sub-frames.** A photodiode at each quadrant at QUAD4X and QUAD12X.
+- **Sub-frames.** A photodiode at each quadrant at QUAD4X and QUAD12X
+  (the next section).
+
+## What a PROPixx and a photodiode must measure
+
+The sub-frame code ran without a PROPixx. Its timing tier is UNKNOWN
+until these are measured on the rig, one at a time, with `gfx_subframes`
+or a script like it (one code in one sub-frame at a time):
+
+1. Each sub-frame's onset against t_k = f.onset + latency_ns +
+   onset_ns[k], at QUAD4X and QUAD12X. The projector shows every
+   quadrant on the whole screen, so one photodiode position sees every
+   slot. This gives latency_ns (the layout's default is one period, an
+   upper bound) and whether onset_ns[k] = k T / n holds.
+2. Each slot's length, whether the slots are equal, and the dark time
+   between them.
+3. At QUAD12X, the light of each of the 12 slots for one code: one grey
+   CLUT is right only if they match.
+4. The grey bit depth at 1440 Hz: the steps of one code near black and
+   near white, before a CLUT claims 8 bits.
+5. The quadrant order with the rear and ceiling flips (Open questions).
+6. Whether the PROPixx takes M16 or C48 input in QUAD4X or QUAD12X.
+7. Pixel Mode's code and the pixel sync line at QUAD4X and QUAD12X: the
+   code is in sub-frame 0's quadrant (at QUAD12X in sub-frames 0, 4 and
+   8).
+8. T from `ydpx_video()` against screen.h's measured period over a
+   session: the ppm that the warning's 200 ppm bound should be.
 
 ## Results
 
@@ -515,7 +570,9 @@ with its server running, no VPixx device.
 - The L48 encoder.
 - The GREY3X and GREY720 layouts.
 - A DOUT edge at sub-frame k.
-- Sub-frames in gfx.h and screen.h (the design above).
+- A sub-frame layout of the caller's own in the Python and MEX bindings
+  (they take n 4 or 12). Render targets are not bound, so a binding
+  draws static content again in each sub-frame.
 - A Python binding, a parameter table, a rig-profile family.
 
 ## Open questions

@@ -1679,7 +1679,7 @@ directory ANGLE is loaded from and the SDL version. Handles start at
 | `'describe', h`, `'caps', h`, `'settle', h`, `'sync', h`, `'set_patch', h, v` | | `caps`: `kind`, `backend`, `period`, `mode`, `native_target`, `hw_onset`, `vrr_capable`, `max_in_flight`, `worst_tier`, `raw_keyboard`, `os_input_stamps` (keys and mouse buttons get their OS event's time: METAL's NSEvent.timestamp), `margin` (s; 0 = the core's, 2 ms on METAL), with `period_ns` and `margin_ns` |
 | `'request_abort'`, `'input_stats'`, `'now'`, `'now_ns'` | | |
 | `'close', h` | record row | lets the last flip complete; the gfx on it closes too |
-| `ysp_gfx('open', h, name, value, ...)` | gfx handle | `background`, `units` (`'px'`, `'deg'`), `view` (`[distance_mm width_mm]`), `dither`, `seed`, `cones`, `cal` and `lum` (the bytes of .yspcal and .ysplum files, uint8), `max_draws`, `max_instances`, `cache` (true: the per-user program cache, the default; false; or a folder), `prime`. One gfx per screen: its output stage writes every pixel. `ysp_gfx('open', h, 0.5)` (a background) works as in phase A |
+| `ysp_gfx('open', h, name, value, ...)` | gfx handle | `background`, `units` (`'px'`, `'deg'`), `view` (`[distance_mm width_mm]`), `dither`, `output` (`'8'`, `'mono_pp'`, `'color_pp'`), `seed`, `cones`, `cal` and `lum` (the bytes of .yspcal and .ysplum files, uint8), `max_draws`, `max_instances`, `cache` (true: the per-user program cache, the default; false; or a folder), `prime`. One gfx per screen: its output stage writes every pixel. `ysp_gfx('open', h, 0.5)` (a background) works as in phase A |
 | `ysp_gfx(...)` | | the stimuli and the frame: [ysp_gfx](#ysp_gfx), below |
 | `ysp_video('shared')` | struct | loads `ysp_audio`'s and `ysp_timeline`'s tables and gives their versions |
 
@@ -1718,6 +1718,7 @@ are 1-based.
 | `'timeline', g, tl, evaluate`, `n = ('unbind', g, target, name, tl)` | | evaluate `tl` at each frame's onset in `'begin'`; `[]` or `''` match all. The gfx pins each timeline once (`ysp_timeline('close')` gives `busy`) until its last binding goes |
 | `'hit', obj, x, y`, `'bounds', s`, `'resolve', s [, element]`, `'length', s` | | screen px from the top-left: a stimulus gives true or false, instances the element (0: none), a list `[item element]` |
 | `'color', g, space, [a b c]`, `'dir', ...` | `[r g b]` | through the calibration's ysp/color.h context |
+| `'set_subframes', g, n [, period, latency]`, `fk = ('subframe', g, k)`, `'set_lut', g, lut [, 'grey']` | `fk` | sub-frames for a PROPixx (n 4: QUAD4X, 12: QUAD12X, 0: none; seconds, `[]` for the screen's period and one period of latency); `'subframe'` sends the next draws to sub-frame k (from 0) and gives its frame, onset t_k; a record's `subframes_ns`; `lut` 3 x n, or n with `'grey'` (QUAD12X) |
 | `'capture_start', g, ...`, `'capture_mark'`, `'capture_pump'`, `'capture_stop'`, `'capture_stats'` | stats | chosen frames to PPM files off the frame thread |
 | `'prime', g`, `'read_scene', g, [x y w h]`, `'read_output', ...`, `'describe'`, `'info'`, `'params' [, kind]` | | the reads wait for the GPU: tests |
 

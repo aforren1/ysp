@@ -539,6 +539,62 @@ def test_gfx_options():
             assert g2.open
 
 
+def test_subframes(sg):
+    # ysp/gfx.h 0.23 SUB-FRAMES: the layout, t_k, the records' onsets and the
+    # refusals (the pixels: tests/adapt/gfx_test.c, gl_v23_subframes)
+    s, g = sg
+    per = round(PERIOD * 1e9)
+    with pytest.raises(yscr.ArgumentError, match="n 4"):
+        g.set_subframes(3)
+    with pytest.raises(yscr.ArgumentError, match="another rate"):
+        g.set_subframes(4, period=PERIOD * 1.05)
+    g.set_subframes(4, latency=0.001)
+    assert "subframes 4 (RGB)" in g.describe()
+    dot = g.shape("circle", w=20)
+    f = s.begin()
+    g.begin()
+    with pytest.raises(yscr.OrderError):
+        g.draw(dot)                            # into the scene, not a sub-frame
+    with pytest.raises(yscr.ArgumentError):
+        g.subframe(4)
+    onsets = []
+    for k in range(4):
+        fk = g.subframe(k)
+        assert fk.index == f.index * 4 + k and fk.period_ns == per // 4
+        onsets.append(fk.onset_ns)
+        g.draw(dot)
+    g.end()
+    with pytest.raises(yscr.OrderError):
+        g.subframe(0)                          # after end()
+    s.flip()
+    assert [o - onsets[0] for o in onsets] == [k * (per // 4) for k in range(4)]
+    assert onsets[0] == f.onset_ns + 1000000
+    r = s.wait_flip()
+    assert r.subframes_ns == tuple(r.onset_ns + 1000000 + k * (per // 4) for k in range(4))
+    g.set_subframes(12)
+    assert "subframes 12 (one channel each)" in g.describe()
+    assert s.wait_flip().subframes_ns == ()   # a record of the layout before
+    g.set_lut([0.0, 0.25, 1.0], grey=True)
+    with pytest.raises(yscr.ArgumentError, match="3 x n"):
+        g.set_lut([0.0, 0.5, 1.0, 1.0])
+    g.set_subframes(0)
+    assert "subframes" not in g.describe()
+    frame(s, g, dot)
+    assert s.wait_flip().subframes_ns == ()
+
+
+def test_output_option():
+    with yscr.Screen(backend="sim", sim_period=PERIOD) as s:
+        with pytest.raises(yscr.ArgumentError, match="output"):
+            ygfx.Gfx(s, output="10")
+        with ygfx.Gfx(s, output="mono_pp") as g:
+            assert "output mono_pp (M16)" in g.describe()
+            with pytest.raises(yscr.ArgumentError, match="MONO_PP and COLOR_PP"):
+                g.set_subframes(12)
+        with ygfx.Gfx(s, output="color_pp") as g:
+            assert "output color_pp (C48)" in g.describe()
+
+
 def test_lifetime_after_close():
     s = yscr.Screen(backend="sim", sim_period=PERIOD)
     g = ygfx.Gfx(s)

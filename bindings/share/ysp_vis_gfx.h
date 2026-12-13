@@ -337,6 +337,11 @@ static int yv_gfx_options(yv_gfx* g, yv_kv* kv, int n, char* err, size_t cap) {
             if (!k->s || yv_enum_value("none=0,ordered=1,noise=2", k->s, &e) < 0)
                 return yv_fail(err, cap, YGFX_ERR_ARG, "dither: 'none', 'ordered' or 'noise'");
             g->desc.dither = (ygfx_dither)e;
+        } else if (!strcmp(k->name, "output")) {
+            /* mono_pp and color_pp: VPixx M16 and C48 (ysp/gfx.h v0.23, OUTPUT STAGE) */
+            if (!k->s || yv_enum_value("8=0,mono_pp=2,color_pp=3", k->s, &e) < 0)
+                return yv_fail(err, cap, YGFX_ERR_ARG, "output: '8', 'mono_pp' or 'color_pp'");
+            g->desc.output = (ygfx_output)e;
         } else if (!strcmp(k->name, "seed")) {
             double d;
             if (yv_num(k, &d, err, cap) < 0 || d < 0 || d > 4294967295.0 || d != floor(d))
@@ -388,7 +393,7 @@ static int yv_gfx_options(yv_gfx* g, yv_kv* kv, int n, char* err, size_t cap) {
             if (k->name[0] == 'c') g->has_cal = 1; else g->has_lum = 1;
         } else {
             return yv_fail(err, cap, YGFX_ERR_ARG,
-                           "unknown gfx option '%s' (background, units, view, dither, seed, cones, cal, lum, max_draws, "
+                           "unknown gfx option '%s' (background, units, view, dither, output, seed, cones, cal, lum, max_draws, "
                            "max_instances, cache, prime)", k->name);
         }
     }
@@ -1851,6 +1856,49 @@ static int yv_gfx_end(yv_gfx* g, char* err, size_t cap) {
     g->in_frame = 0;
     yv_flush_defer(g);
     g->frames++;
+    return rc < 0 ? yv_gfx_err(g, rc, err, cap) : 0;
+}
+
+/* ---- sub-frames (ysp/gfx.h v0.23, SUB-FRAMES) -------------------------------------------- */
+
+/* The PROPixx QUAD4X (n 4) or QUAD12X (n 12) layout of the scene, or none
+ * (n 0 or 1); between frames. period_ns 0: the screen's mode period; the
+ * PROPixx's measured input period is better. latency_ns < 0: one period
+ * (ygfx_subframes_quad()'s upper bound). */
+static int yv_gfx_set_subframes(yv_gfx* g, int n, int64_t period_ns, int64_t latency_ns, char* err, size_t cap) {
+    yscr_subframes q;
+    int rc;
+    if (!g->open || !g->scr) return yv_fail(err, cap, YGFX_ERR_CLOSED, "ysp_gfx: the gfx (or its screen) is closed");
+    if (g->in_frame) return yv_fail(err, cap, YGFX_ERR_ORDER, "ysp_gfx: set_subframes between frames");
+    if (n == 0 || n == 1) {
+        rc = ygfx_set_subframes(&g->g, NULL);
+        return rc < 0 ? yv_gfx_err(g, rc, err, cap) : 0;
+    }
+    if (!period_ns) period_ns = g->scr->s.caps.mode.period_ns;
+    if (n != 4 && n != 12) return yv_fail(err, cap, YGFX_ERR_ARG, "set_subframes: n 4 (QUAD4X), 12 (QUAD12X), or 0 for none");
+    if (period_ns <= 0) return yv_fail(err, cap, YGFX_ERR_ARG, "set_subframes: the screen has no fixed period; give period");
+    if (ygfx_subframes_quad(n, g->g.w & ~1, g->g.h & ~1, period_ns, &q) < 0)
+        return yv_fail(err, cap, YGFX_ERR_ARG, "set_subframes: the scene is too small");
+    if (latency_ns >= 0) q.latency_ns = latency_ns;
+    rc = ygfx_set_subframes(&g->g, &q);
+    return rc < 0 ? yv_gfx_err(g, rc, err, cap) : 0;
+}
+
+/* The draws after it go to sub-frame k; *out: its frame (onset t_k). */
+static int yv_gfx_subframe(yv_gfx* g, int k, yscr_frame* out, char* err, size_t cap) {
+    int rc;
+    if (!g->in_frame) return yv_fail(err, cap, YGFX_ERR_ORDER, "ysp_gfx: subframe between begin() and end()");
+    rc = ygfx_subframe(&g->g, k, out);
+    return rc < 0 ? yv_gfx_err(g, rc, err, cap) : 0;
+}
+
+/* The output stage's table: n values per channel, red first (grey: one
+ * table of n for all three). Between frames. */
+static int yv_gfx_set_lut(yv_gfx* g, const float* lut, int n, int grey, char* err, size_t cap) {
+    int rc;
+    if (!g->open) return yv_fail(err, cap, YGFX_ERR_CLOSED, "ysp_gfx: the gfx (or its screen) is closed");
+    if (g->in_frame) return yv_fail(err, cap, YGFX_ERR_ORDER, "ysp_gfx: set_lut between frames");
+    rc = grey ? ygfx_set_lut_grey(&g->g, lut, n) : ygfx_set_lut(&g->g, lut, n);
     return rc < 0 ? yv_gfx_err(g, rc, err, cap) : 0;
 }
 

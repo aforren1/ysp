@@ -20,7 +20,7 @@ function test_mex_vis_gfx()
 
     % ---- the frame: no records unless asked; the row form
     [bv, gv] = ysp_gfx('version');
-    check(strcmp(bv, '1.6.4') && ~isempty(regexp(gv, '^\d+\.\d+\.\d+$', 'once')), 'version: binding %s, gfx.h %s', bv, gv);
+    check(strcmp(bv, '1.7.0') && ~isempty(regexp(gv, '^\d+\.\d+\.\d+$', 'once')), 'version: binding %s, gfx.h %s', bv, gv);
     h = ysp_screen('open', sim{:});
     for i = 1:3, ysp_screen('begin', h); ysp_screen('flip', h); end
     [f, quit, done] = ysp_screen('begin', h);
@@ -262,6 +262,41 @@ function test_mex_vis_gfx()
     h = ysp_screen('open', sim{:}, 'gfx', true);
     ysp_screen('close', h);                     % started, never opened: freed with the screen
     expect_error('ysp_screen:arg', @() ysp_screen('open', sim{:}, 'gfx', struct('nope', 1)));
+
+    % ---- sub-frames (ysp/gfx.h 0.23): the layout, t_k, the records' onsets
+    h = ysp_screen('open', sim{:});
+    g = ysp_gfx('open', h);
+    expect_error('ysp_gfx:arg', @() ysp_gfx('set_subframes', g, 3));
+    ysp_gfx('set_subframes', g, 4, [], 0.001);
+    check(~isempty(strfind(ysp_gfx('describe', g), 'subframes 4 (RGB)')), 'set_subframes: in the describe line');
+    s1 = ysp_gfx('shape', g, 'circle', 'w', 10);
+    f = ysp_screen('begin', h);
+    ysp_gfx('begin', g);
+    expect_error('ysp_gfx:order', @() ysp_gfx('draw', g, s1));
+    T = int64(round(P * 1e9 / 4));
+    for k = 0:3
+        fk = ysp_gfx('subframe', g, k);
+        check(fk.index == f.index * 4 + k && fk.period_ns == T && fk.onset_ns == f.onset_ns + 1000000 + k * T, ...
+              'subframe %d: t_k and the index', k);
+        ysp_gfx('draw', g, s1);
+    end
+    ysp_gfx('end', g);
+    ysp_screen('flip', h);
+    r = ysp_screen('wait_flip', h);
+    check(isequal(r.subframes_ns, r.onset_ns + 1000000 + int64(0:3) * T), 'a record: subframes_ns');
+    ysp_gfx('set_subframes', g, 12);
+    r = ysp_screen('wait_flip', h);
+    check(isempty(r.subframes_ns), 'a record of another layout: no subframes_ns');
+    ysp_gfx('set_lut', g, [0 0.25 1], 'grey');
+    ysp_gfx('set_lut', g, [0 0.5 1; 0 0.5 1; 0 0.5 1]);
+    expect_error('ysp_gfx:arg', @() ysp_gfx('set_lut', g, [0 1]));
+    ysp_gfx('set_subframes', g, 0);
+    ysp_gfx('close', g);
+    g = ysp_gfx('open', h, 'output', 'mono_pp');
+    check(~isempty(strfind(ysp_gfx('describe', g), 'output mono_pp (M16)')), 'the output option');
+    expect_error('ysp_gfx:arg', @() ysp_gfx('set_subframes', g, 12));
+    ysp_gfx('close', g);
+    ysp_screen('close', h);
 
     % ---- the last clear: every gfx, its objects and its pins
     tl = ysp_timeline('open', struct('channels', 1));

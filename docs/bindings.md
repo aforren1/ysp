@@ -367,7 +367,7 @@ clock the binding's frames and decisions equal the C path's line by line
   `ysp/gfx.h` or `ysp/video.h` alone that changes the binding adds the
   fourth number, as a binding-only change does (0.17.0.1: the binding on
   Linux X11). The MEX files have the
-  number 1.6.4 of their own (1.0.0 was phase A; 1.1.0 adds `ysp_gfx`'s stimuli and `ysp_video`'s movies; 1.2.0 the text; 1.2.1 `ysp_video`'s UTF-8 paths and its error ids by the header's code; 1.3.0 macOS, `caps` with `os_input_stamps` and `margin`, the open options `backend` `'metal'` and `color_depth`; 1.4.0 Linux X11, the open options `backend` `'glx_oml'`, `x_display` and `x11_override_redirect`, and the movie backends `'avf'` and `'ffmpeg'` in `info`; 1.4.1 the layout's font fallback; 1.5.0 the extension phase; 1.6.0 color glyphs in the text; 1.6.1 pack/layout 0.3.1; 1.6.2 pack/layout 0.3.2; 1.6.3 pack/layout 0.3.3; 1.6.4 pack/layout 0.3.4); their `'version'` gives it
+  number 1.6.4 of their own (1.0.0 was phase A; 1.1.0 adds `ysp_gfx`'s stimuli and `ysp_video`'s movies; 1.2.0 the text; 1.2.1 `ysp_video`'s UTF-8 paths and its error ids by the header's code; 1.3.0 macOS, `caps` with `os_input_stamps` and `margin`, the open options `backend` `'metal'` and `color_depth`; 1.4.0 Linux X11, the open options `backend` `'glx_oml'`, `x_display` and `x11_override_redirect`, and the movie backends `'avf'` and `'ffmpeg'` in `info`; 1.4.1 the layout's font fallback; 1.5.0 the extension phase; 1.6.0 color glyphs in the text; 1.6.1 pack/layout 0.3.1; 1.6.2 pack/layout 0.3.2; 1.6.3 pack/layout 0.3.3; 1.6.4 pack/layout 0.3.4; 1.7.0 sub-frames); their `'version'` gives it
   and the header's as the second output. `ysp-audio` and `ysp-timeline` are dependencies
   of the same major.minor as the headers ysp-vis was built against
   (`>=0.8,<0.9` and `>=0.8.1,<0.9`), the rule of the tables (below).
@@ -730,7 +730,18 @@ v0.8.1), and `ysp-audio` is 0.7.2, the header's. The adaptive MEX
 functions and `ysp_color` have no number of their own: `'version'`
 returns the header's.
 
-`ysp-vis` is 0.20.0.5 (2026-11-19: pack/layout 0.3.4, Skribidi patch
+`ysp-vis` is 0.21.0 (2026-12-13: `ysp/screen.h` 0.21.0 and `ysp/gfx.h`
+0.23.0, sub-frames for the PROPixx's QUAD4X and QUAD12X:
+`Gfx.set_subframes(n, period=None, latency=None)` (the QUAD layout of the
+scene, from `ygfx_subframes_quad()`; period and latency in seconds),
+`Gfx.subframe(k)` (a `Frame` whose onset is t_k), `Gfx.set_lut(lut,
+grey=False)`, the gfx option `output` (`'8'`, `'mono_pp'`, `'color_pp'`),
+and `Record.subframes_ns`, each sub-frame's onset, `()` for a record of
+another layout. A layout other than the QUAD ones is not bound: no
+other device has one yet. `tests/test_gfx_sim.py` (`test_subframes`,
+`test_output_option`) and `tests/test_window.py`
+(`test_subframes_in_a_window`: each square in its quadrant and channel,
+read back on the RX 6600). 0.20.0.5 was 2026-11-19: pack/layout 0.3.4, Skribidi patch
 0009: End in Skribidi's editor, which the binding does not call; the
 stamp lists nine patches. 0.20.0.4: pack/layout 0.3.3, Skribidi patch
 0008: faults of Skribidi's editor, which the binding does not call; the
@@ -783,11 +794,11 @@ macOS arm64 wheel (`cp310-abi3-macosx_14_0_arm64`), `caps()`'s `margin`
 and `os_input_stamps`, the open options `backend="metal"` and
 `color_depth`, the main-thread refusal, and `ysp-audio` 0.8 as the
 dependency. The MEX files of ysp-vis (`ysp_vis`,
-`ysp_screen`, `ysp_gfx`, `ysp_video`) are 1.6.4 (1.0.0 was phase A, 1.1.0
+`ysp_screen`, `ysp_gfx`, `ysp_video`) are 1.7.0 (1.0.0 was phase A, 1.1.0
 phase B, 1.2.0 phase C, 1.2.1 UTF-8 paths, 1.3.0 macOS, 1.4.0 Linux X11,
 1.4.1 the layout's font fallback, 1.5.0 the extension phase: `'mark'`
 takes `'extension'`, a record's `phases` are 1 x 7 and the record row n x
-16; 1.6.0 color glyphs in the text; 1.6.1 pack/layout 0.3.1, whose stamp lists six Skribidi patches; 1.6.2 pack/layout 0.3.2, Skribidi patch 0007; 1.6.3 pack/layout 0.3.3, Skribidi patch 0008; 1.6.4 pack/layout 0.3.4, Skribidi patch 0009; syntax-checked only, no MEX build on the Linux desktop), one number for the four, because the thin files refuse a core
+16; 1.6.0 color glyphs in the text; 1.6.1 pack/layout 0.3.1, whose stamp lists six Skribidi patches; 1.6.2 pack/layout 0.3.2, Skribidi patch 0007; 1.6.3 pack/layout 0.3.3, Skribidi patch 0008; 1.6.4 pack/layout 0.3.4, Skribidi patch 0009; syntax-checked only, no MEX build on the Linux desktop; 1.7.0 sub-frames: `ysp_gfx('set_subframes', g, n, period, latency)`, `'subframe'` (the slim frame of t_k), `'set_lut'` (3 x n, or n with `'grey'`), the gfx option `output`, and a record's `subframes_ns` (`[]` without a layout, so a record makes no array more); `gcc -fsyntax-only` against R2024a's headers only: MATLAB -batch did not start here (it opened its desktop sign-in) and Octave has no `mex`, so the new `test_mex_vis_gfx.m` block has not run), one number for the four, because the thin files refuse a core
 of another build. 1.3.0 also fixes `ysp_gfx('free', obj)`, which read
 the handle's node after freeing it: on macOS the freed node's kind was
 gone, so the list or stimulus was not freed and its items kept their

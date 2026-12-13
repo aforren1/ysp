@@ -284,9 +284,12 @@ static mxArray* vx_d(double v) { return mxCreateDoubleScalar(v); }
 
 static const char* vx_record_f[] = { "index", "target", "target_ns", "planned", "planned_ns", "onset", "onset_ns",
                                      "residual", "residual_ns", "dropped", "missed", "late", "path", "tier", "flags",
-                                     "phases", "code_risk" };
+                                     "phases", "code_risk", "subframes_ns" };
+#define VX_REC_FIELDS 18
 
-static void vx_record_set(mxArray* s, size_t k, const yscr_record* r) {
+/* scr: the screen whose sub-frame layout the record may carry (NULL: none).
+ * subframes_ns stays [] without one: no array made per record. */
+static void vx_record_set(mxArray* s, size_t k, const yscr_record* r, const yscr_screen* scr) {
     mxArray* ph = mxCreateDoubleMatrix(1, YSCR_N_PHASES, mxREAL);
     double* p = mxGetPr(ph);
     int i;
@@ -308,12 +311,18 @@ static void vx_record_set(mxArray* s, size_t k, const yscr_record* r) {
     mxSetFieldByNumber(s, k, 14, vx_d(r->flags));
     mxSetFieldByNumber(s, k, 15, ph);
     mxSetFieldByNumber(s, k, 16, vx_d(r->code_risk));
+    if (scr && yscr_subframe_onset(scr, r, 0)) {
+        mxArray* t = mxCreateNumericMatrix(1, r->subframes, mxINT64_CLASS, mxREAL);
+        int64_t* q = (int64_t*)mxGetData(t);
+        for (i = 0; i < r->subframes; i++) q[i] = yscr_subframe_onset(scr, r, i);
+        mxSetFieldByNumber(s, k, 17, t);
+    }
 }
 
-static mxArray* vx_records(const yscr_record* r, int n) {
-    mxArray* s = mxCreateStructMatrix(1, (size_t)(n > 0 ? n : 0), 17, vx_record_f);
+static mxArray* vx_records(const yscr_record* r, int n, const yscr_screen* scr) {
+    mxArray* s = mxCreateStructMatrix(1, (size_t)(n > 0 ? n : 0), VX_REC_FIELDS, vx_record_f);
     int i;
-    for (i = 0; i < n; i++) vx_record_set(s, (size_t)i, &r[i]);
+    for (i = 0; i < n; i++) vx_record_set(s, (size_t)i, &r[i], scr);
     return s;
 }
 
@@ -344,7 +353,7 @@ static mxArray* vx_records_matrix(const yscr_record* r, int n) {
     return m;
 }
 
-static mxArray* vx_frame(const yscr_frame* f) {
+static mxArray* vx_frame(const yscr_frame* f, const yscr_screen* scr) {
     static const char* fn[] = { "onset", "onset_ns", "period", "period_ns", "index", "vblank", "done", "last",
                                 "done_lost" };
     mxArray* s = mxCreateStructMatrix(1, 1, 9, fn);
@@ -354,8 +363,8 @@ static mxArray* vx_frame(const yscr_frame* f) {
     mxSetFieldByNumber(s, 0, 3, vx_i64(f->period));
     mxSetFieldByNumber(s, 0, 4, vx_d((double)f->index));
     mxSetFieldByNumber(s, 0, 5, vx_d((double)f->vblank));
-    mxSetFieldByNumber(s, 0, 6, vx_records(f->done, f->n_done));
-    mxSetFieldByNumber(s, 0, 7, f->last ? vx_records(f->last, 1) : mxCreateDoubleMatrix(0, 0, mxREAL));
+    mxSetFieldByNumber(s, 0, 6, vx_records(f->done, f->n_done, scr));
+    mxSetFieldByNumber(s, 0, 7, f->last ? vx_records(f->last, 1, scr) : mxCreateDoubleMatrix(0, 0, mxREAL));
     mxSetFieldByNumber(s, 0, 8, vx_d(f->done_lost));
     return s;
 }
@@ -621,11 +630,11 @@ static void vx_screen_cmd(const char* cmd, int nlhs, mxArray* plhs[], int nrhs, 
         /* The records not read yet, with those close() completed. */
         if (nlhs > 0) {
             int n = (int)v->rec_n, k = 0;
-            plhs[0] = mxCreateStructMatrix(1, (size_t)n, 17, vx_record_f);
+            plhs[0] = mxCreateStructMatrix(1, (size_t)n, VX_REC_FIELDS, vx_record_f);
             while (k < n) {
                 yscr_record r;
                 yv_records(v, &r, 1);
-                vx_record_set(plhs[0], (size_t)k++, &r);
+                vx_record_set(plhs[0], (size_t)k++, &r, &v->s);
             }
         }
         vx_unregister(v);
@@ -647,13 +656,13 @@ static void vx_screen_cmd(const char* cmd, int nlhs, mxArray* plhs[], int nrhs, 
                        (v->f.abort & YSCR_ABORT_PANIC) ? ": the panic released the display, only 'close' is left" : "");
             plhs[0] = mxCreateDoubleMatrix(0, 0, mxREAL);
             plhs[1] = vx_abort(&v->f);
-            if (nlhs > 2) plhs[2] = v->frame_row ? vx_records_matrix(v->f.done, v->f.n_done) : vx_records(v->f.done, v->f.n_done);
+            if (nlhs > 2) plhs[2] = v->frame_row ? vx_records_matrix(v->f.done, v->f.n_done) : vx_records(v->f.done, v->f.n_done, &v->s);
             return;
         }
         if (rc < 0) vx_fail(v, rc);
         plhs[0] = v->frame_row ? vx_frame_row(&v->f) : vx_frame_slim(&v->f);
         if (nlhs > 1) plhs[1] = mxCreateDoubleMatrix(0, 0, mxREAL);
-        if (nlhs > 2) plhs[2] = v->frame_row ? vx_records_matrix(v->f.done, v->f.n_done) : vx_records(v->f.done, v->f.n_done);
+        if (nlhs > 2) plhs[2] = v->frame_row ? vx_records_matrix(v->f.done, v->f.n_done) : vx_records(v->f.done, v->f.n_done, &v->s);
     } else if (!strcmp(cmd, "_frame")) {
         /* test: the last frame converted as form k, with no begin: what
          * each form of the result costs (0 phase A's struct with done and
@@ -664,11 +673,11 @@ static void vx_screen_cmd(const char* cmd, int nlhs, mxArray* plhs[], int nrhs, 
         vx_nargs(nrhs, 3, "f = ysp_screen('_frame', h, k)");
         v = vx_scr(prhs[1]);
         k = (int)vx_scalar(prhs[2], "k");
-        plhs[0] = k == 0   ? vx_frame(&v->f)
+        plhs[0] = k == 0   ? vx_frame(&v->f, &v->s)
                   : k == 1 ? vx_frame_slim(&v->f)
                   : k == 2 ? vx_frame_row(&v->f)
                   : k == 4 ? vx_records_matrix(v->f.done, v->f.n_done)
-                  : vx_records(v->f.done, v->f.n_done);
+                  : vx_records(v->f.done, v->f.n_done, &v->s);
     } else if (!strcmp(cmd, "flip") || !strcmp(cmd, "flip_at")) {
         yv_screen* v;
         int at = cmd[4] == '_', rc;
@@ -687,7 +696,7 @@ static void vx_screen_cmd(const char* cmd, int nlhs, mxArray* plhs[], int nrhs, 
         v = vx_scr(prhs[1]);
         rc = yscr_wait_flip(&v->s, &r);
         if (rc < 0) vx_fail(v, rc);
-        plhs[0] = vx_records(&r, 1);
+        plhs[0] = vx_records(&r, 1, &v->s);
     } else if (!strcmp(cmd, "mark")) {
         yv_screen* v;
         char ph[16];
@@ -713,11 +722,11 @@ static void vx_screen_cmd(const char* cmd, int nlhs, mxArray* plhs[], int nrhs, 
             if (nlhs > 1) plhs[1] = vx_d((double)v->rec_lost);
             return;
         }
-        s = mxCreateStructMatrix(1, (size_t)n, 17, vx_record_f);
+        s = mxCreateStructMatrix(1, (size_t)n, VX_REC_FIELDS, vx_record_f);
         while (k < n) {
             yscr_record r;
             yv_records(v, &r, 1);
-            vx_record_set(s, (size_t)k++, &r);
+            vx_record_set(s, (size_t)k++, &r, &v->s);
         }
         plhs[0] = s;
         if (nlhs > 1) plhs[1] = vx_d((double)v->rec_lost);
