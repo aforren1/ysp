@@ -35,6 +35,7 @@ def start_mock(cmd, log):
     line = p.stdout.readline()
     if not line:
         p.wait(5)
+        p.stdout.close()
         pytest.skip("the mock did not start: %r" % (cmd,))
     return p, json.loads(line)
 
@@ -45,6 +46,7 @@ def stop(p):
     except ProcessLookupError:
         pass
     p.wait()
+    p.stdout.close()
 
 
 def jsonl(path):

@@ -216,13 +216,26 @@ YEB_FN void yeb_queue_release(yeb_queue* q, uint64_t took) {
     yeb_unlock(&q->lock);
 }
 
-YEB_FN uint64_t yeb_queue_clear(yeb_queue* q) {
-    uint64_t n;
+/* Drop what is queued: 0 with the count in *n, or -1 while a consumer is
+ * copying (moving tail under its claim would hand the reader slots that
+ * the claim still reads; a clear from a finalizer that runs inside the
+ * copy does that). */
+YEB_FN int yeb_queue_clear(yeb_queue* q, uint64_t* n) {
     yeb_lock(&q->lock);
-    n = q->head - q->tail;
+    if (q->busy) { yeb_unlock(&q->lock); return -1; }
+    *n = q->head - q->tail;
     q->tail = q->head;
     yeb_unlock(&q->lock);
-    return n;
+    return 0;
+}
+
+/* Drop n from the front without a claim: for a host whose calls run one
+ * at a time and cannot keep a claim across a step that may not return
+ * (MEX: an mxCreate* failure leaves by longjmp). */
+YEB_FN void yeb_queue_skip(yeb_queue* q, uint64_t n) {
+    yeb_lock(&q->lock);
+    q->tail += n;
+    yeb_unlock(&q->lock);
 }
 
 YEB_FN uint64_t yeb_queue_fill(yeb_queue* q) {
@@ -306,6 +319,13 @@ nomem:
     snprintf(err, cap, "ysp_eye: out of memory");
     yeb_free(b);
     return -1;
+}
+
+/* The samples in the stream ring, read with the ring's own atomic loads:
+ * the reader moves head while the host reads. */
+YEB_FN uint32_t yeb_stream_pending(yeb_eye* b) {
+    if (!b->stream_n) return 0;
+    return yeye__ld(&b->stream.head) - yeye__ld(&b->stream.tail);
 }
 
 /* Stops the reader (a recording, a file it opened, the link; it waits for

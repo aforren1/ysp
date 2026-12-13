@@ -53,7 +53,8 @@ def eye():
 
 def test_version_matches_pyproject():
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    text = open(os.path.join(here, "pyproject.toml")).read()
+    with open(os.path.join(here, "pyproject.toml")) as f:
+        text = f.read()
     m = re.search(r'^version\s*=\s*"([^"]+)"', text, re.M)
     assert m and m.group(1) == ye.__version__
 
@@ -445,3 +446,127 @@ def test_close_at_exit(tmp_path):
     assert r.returncode == 0, r.stderr
     assert "BEFORE 1 1 1" in r.stdout, r.stdout
     assert "AFTER 0 0 0 0 1" in r.stdout, r.stdout
+
+
+def test_close_ends_wait_running_on_another_thread():
+    import threading
+    ye.fake_set(link_down=1)   # never RUNNING
+    eye = open_fake()
+    out = []
+
+    def waiter():
+        try:
+            out.append(eye.wait_running(math.inf))
+        except ye.Closed as ex:
+            out.append(ex)
+
+    th = threading.Thread(target=waiter)
+    th.start()
+    time.sleep(0.2)
+    t0 = time.monotonic()
+    eye.close()
+    th.join(3.0)
+    assert not th.is_alive() and time.monotonic() - t0 < 1.0
+    assert len(out) == 1 and isinstance(out[0], ye.Closed)
+
+
+def test_exit_with_a_daemon_thread_in_wait_running():
+    # the exit's close must end a wait_running(inf) on a daemon thread
+    script = textwrap.dedent("""
+        import threading, time
+        import ysp.eye as ye
+        ye.fake_set(link_down=1)
+        eye = ye.Tracker("eyelink", fake=True, no_elevate=True, retry=0.1)
+        threading.Thread(target=lambda: eye.wait_running(float("inf")), daemon=True).start()
+        time.sleep(0.2)
+        print("EXITING")
+    """)
+    t0 = time.monotonic()
+    r = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    assert "EXITING" in r.stdout and time.monotonic() - t0 < 10
+
+
+@pytest.mark.skipif(not hasattr(__import__("signal"), "setitimer"), reason="POSIX timer signals")
+@pytest.mark.parametrize("call", ["wait", "wait_running"])
+def test_close_from_a_signal_handler(call):
+    # the handler runs inside the wait's signal check; close() there must not
+    # wait for the wait's own count
+    import signal
+    ye.fake_set(link_down=1)
+    eye = open_fake()
+    old = signal.signal(signal.SIGALRM, lambda *a: eye.close())
+    try:
+        signal.setitimer(signal.ITIMER_REAL, 0.2)
+        t0 = time.monotonic()
+        if call == "wait":
+            assert eye.wait(5.0) == []
+        else:
+            with pytest.raises(ye.Closed):
+                eye.wait_running(5.0)
+        assert time.monotonic() - t0 < 2.0
+        assert not eye.is_open
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, old)
+
+
+def test_reentrant_clear_and_samples():
+    # a finalizer that the GC runs inside events() or samples() (on an
+    # allocation, CPython before 3.12) calls clear() and samples(): it must
+    # get Error, and the queue must stay whole
+    import gc
+    eye = open_fake(gaze_events=True, queue=1 << 16)
+    assert eye.wait_running(3.0), eye.error
+    seen = {"busy": 0, "calls": 0}
+
+    class Bomb:
+        def __init__(self):
+            self.me = self   # a cycle: only the GC frees it
+
+        def __del__(self):
+            seen["calls"] += 1
+            for fn in (eye.clear, eye.samples):
+                try:
+                    fn()
+                except ye.Error:
+                    seen["busy"] += 1
+            Bomb()   # the next collection has one too
+
+    eye.record_start()
+    old = gc.get_threshold()
+    Bomb()
+    gc.set_threshold(1)
+    try:
+        taken = 0
+        end = time.monotonic() + 1.0
+        while time.monotonic() < end:
+            taken += len(eye.events())
+            eye.samples()
+            time.sleep(0.01)
+    finally:
+        gc.set_threshold(*old)
+        gc.collect()
+    eye.record_stop()
+    st = eye.stats()
+    assert st["queue_dropped"] == 0 and 0 <= st["queued"] <= st["queue_capacity"], st
+    assert taken > 0 and seen["calls"] > 0
+    if sys.version_info < (3, 12):   # 3.12 runs the GC at the eval breaker only
+        assert seen["busy"] > 0, seen
+    eye.close()
+
+
+def test_integer_arguments_are_range_checked():
+    for kw in ({"device": -1}, {"device": 2**32}, {"stream": 2**32 + 1024}, {"queue": 2**40},
+               {"queue": -1}, {"port": 70000}, {"port": -1}):
+        with pytest.raises(ValueError):
+            open_fake(**kw)
+    with pytest.raises(TypeError):
+        open_fake(device=1.5)
+    eye = open_fake(device=2**32 - 1, stream=None, queue=None)
+    assert eye.device == 2**32 - 1 and eye.stats()["stream_capacity"] == 16384
+    assert eye.wait_running(3.0), eye.error
+    assert eye.command("x = 1", timeout=None) == "ok x = 1"   # None: the default
+    eye.record_start(None)
+    eye.record_stop(timeout=None)
+    eye.close()

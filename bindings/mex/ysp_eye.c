@@ -109,6 +109,16 @@ static uint32_t em_u32(const mxArray* a, const char* what) {
 
 static mxArray* em_d(double v) { return mxCreateDoubleScalar(v); }
 
+/* A path as UTF-8, mxMalloc'd for this call. Octave keeps char as UTF-8
+ * bytes and has no mxArrayToUTF8String() (Octave 7.3 does not export it). */
+static char* em_utf8(const mxArray* a) {
+#ifdef HAVE_OCTAVE
+    return mxArrayToString(a);
+#else
+    return mxArrayToUTF8String(a);
+#endif
+}
+
 static mxArray* em_i64(int64_t v) {
     mxArray* a = mxCreateNumericMatrix(1, 1, mxINT64_CLASS, mxREAL);
     *(int64_t*)mxGetData(a) = v;
@@ -261,8 +271,12 @@ static mxArray* em_take(em_eye* t, uint64_t max) {
     uint64_t tail = 0, n = 0;
     mxArray* s;
     if (yeb_queue_claim(&t->b.q, max, &tail, &n) < 0) pm_err("busy", "another call is taking the events");
+    /* An mxCreate* failure leaves by longjmp and would keep the claim
+     * forever, so the claim ends before the build. MEX calls run one at a
+     * time and only they move tail, so the slots stay put until the skip. */
+    yeb_queue_release(&t->b.q, 0);
     s = em_events(&t->b.q, tail, n);
-    yeb_queue_release(&t->b.q, n);
+    yeb_queue_skip(&t->b.q, n);
     return s;
 }
 
@@ -288,10 +302,11 @@ static mxArray* em_cal(const yeye_cal* c) {
 }
 
 static mxArray* em_fit(const yrt_fit_info* fi) {
-    static const char* ff[] = { "t0", "ns_per_tick", "ppm", "spread", "width", "span", "points", "pairs", "epoch",
-                                "rejected", "ready", "slope" };
-    mxArray* fit = mxCreateStructMatrix(1, 1, 12, ff);
+    static const char* ff[] = { "t0", "ticks0", "ns_per_tick", "ppm", "spread", "width", "span", "points", "pairs",
+                                "epoch", "rejected", "pending", "ready", "slope" };
+    mxArray* fit = mxCreateStructMatrix(1, 1, 14, ff);
     em_set(fit, "t0", em_d(em_s(fi->t0_ns)));
+    em_set(fit, "ticks0", pm_u64_out((uint64_t)fi->ticks0));
     em_set(fit, "ns_per_tick", em_d(fi->ns_per_tick));
     em_set(fit, "ppm", em_d(fi->ppm));
     em_set(fit, "spread", em_d(em_s(fi->spread_ns)));
@@ -301,6 +316,7 @@ static mxArray* em_fit(const yrt_fit_info* fi) {
     em_set(fit, "pairs", em_d(fi->pairs));
     em_set(fit, "epoch", em_d(fi->epoch));
     em_set(fit, "rejected", em_d(fi->rejected));
+    em_set(fit, "pending", em_d(fi->pending));
     em_set(fit, "ready", mxCreateLogicalScalar(fi->ready));
     em_set(fit, "slope", mxCreateLogicalScalar(fi->slope));
     return fit;
@@ -354,7 +370,7 @@ static mxArray* em_stats(em_eye* t) {
     em_set(s, "queue_capacity", em_d((double)q->cap));
     yeb_unlock(&q->lock);
     em_set(s, "stream_capacity", em_d((double)t->b.stream_n));
-    em_set(s, "stream_pending", em_d(t->b.stream_n ? (double)(uint32_t)(t->b.stream.head - t->b.stream.tail) : 0.0));
+    em_set(s, "stream_pending", em_d((double)yeb_stream_pending(&t->b)));
     em_set(s, "stream_dropped", em_d(t->b.stream_n ? (double)yeye_stream_dropped(&t->b.stream) : 0.0));
     return s;
 }
@@ -390,14 +406,16 @@ static mxArray* em_info(em_eye* t) {
 }
 
 static mxArray* em_source(const yin_source* src) {
-    static const char* f[] = { "kind", "tier", "partial", "device", "lo", "hi", "note" };
-    mxArray* s = mxCreateStructMatrix(1, 1, 7, f);
+    static const char* f[] = { "kind", "tier", "partial", "device", "lo", "hi", "lo_ns", "hi_ns", "note" };
+    mxArray* s = mxCreateStructMatrix(1, 1, 9, f);
     em_set(s, "kind", em_d(src->kind));
     em_set(s, "tier", em_d(src->tier));
     em_set(s, "partial", em_d(src->partial));
     em_set(s, "device", em_d(src->device));
     em_set(s, "lo", em_d((double)src->lo_ns / 1e9));
     em_set(s, "hi", em_d((double)src->hi_ns / 1e9));
+    em_set(s, "lo_ns", em_i64(src->lo_ns));
+    em_set(s, "hi_ns", em_i64(src->hi_ns));
     em_set(s, "note", mxCreateString(src->note ? src->note : ""));
     return s;
 }
@@ -635,7 +653,7 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         pm_nargs(nrhs, 3, "n = ysp_eye('mark', h, text, [t])");
         rc = yeye_mark(t->b.e, pm_string(prhs[2], "text"), nrhs > 3 ? em_seconds(prhs[3], "t", 0) : 0);
         if (rc < 1) {
-            const char* id = rc == YEYE_ERR_ARG ? "arg" : rc == YEYE_ERR_FULL ? "full" : "state";
+            const char* id = rc == YEYE_ERR_ARG ? "arg" : rc == YEYE_ERR_FULL ? "full" : rc == YEYE_ERR_NA ? "na" : "state";
             pm_err(id, "mark: ysp_eye: %s%s", yeye_strerror(rc),
                    rc == YEYE_ERR_ARG ? " (1 to 240 characters; EyeLink 232)" : rc == YEYE_ERR_FULL ? " (32 queued)" : "");
         }
@@ -692,7 +710,10 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
     }
     if (strcmp(cmd, "pending") == 0 || strcmp(cmd, "clear") == 0) {
         em_eye* t = em_get(prhs[1]);
-        plhs[0] = em_d((double)(cmd[0] == 'c' ? yeb_queue_clear(&t->b.q) : yeb_queue_fill(&t->b.q)));
+        uint64_t n = 0;
+        if (cmd[0] != 'c') n = yeb_queue_fill(&t->b.q);
+        else if (yeb_queue_clear(&t->b.q, &n) < 0) pm_err("busy", "clear: another call is taking the events");
+        plhs[0] = em_d((double)n);
         return;
     }
     if (strcmp(cmd, "wait_running") == 0) {
@@ -719,8 +740,8 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
     if (strcmp(cmd, "record_start") == 0 || strcmp(cmd, "record_stop") == 0) {
         em_eye* t = em_open_get(prhs[1]);
         int64_t timeout = em_opt_timeout(nrhs, prhs, 2, YRT_S(2), 0);
-        int rc = cmd[8] == 's' && cmd[9] == 't' && cmd[10] == 'a' ? yeye_record_start(t->b.e, timeout)
-                                                                 : yeye_record_stop(t->b.e, timeout);
+        int rc = strcmp(cmd, "record_start") == 0 ? yeye_record_start(t->b.e, timeout)
+                                                  : yeye_record_stop(t->b.e, timeout);
         if (rc < 0) em_fail(t, cmd, rc);
         return;
     }
@@ -752,7 +773,7 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         pm_nargs(nrhs, 4, "n = ysp_eye('file_receive', h, src, dest, [timeout])");
         src = pm_string(prhs[2], "src");
         if (!mxIsChar(prhs[3])) pm_err("arg", "dest must be a string");
-        dest = mxArrayToUTF8String(prhs[3]);
+        dest = em_utf8(prhs[3]);
         timeout = em_opt_timeout(nrhs, prhs, 4, YRT_S(120), EM_POS);
         if (timeout == 0) pm_err("arg", "timeout: > 0 (the receive waits for the size)");
         rc = yeye_file_receive(t->b.e, src, dest, timeout);

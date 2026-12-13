@@ -28,7 +28,10 @@
  * GIL held. A call that releases the GIL counts itself in `users`; close()
  * marks the tracker closing, waits for those calls to leave, then runs
  * yeye_close() without the GIL. A call that keeps the GIL from its check to
- * its end needs no count: close() cannot start meanwhile. Every open
+ * its end needs no count: close() cannot start meanwhile. wait() and
+ * wait_running() wait in 50 ms slices and leave at a close; a request
+ * (command, record_*, file_*) cannot be cut short (the header's request
+ * slot has no abort), so close() waits for it up to its timeout. Every open
  * Tracker is closed at the interpreter's exit (atexit), so a recording
  * stops and the tracker's file closes even when a script ends without
  * close().
@@ -292,6 +295,7 @@ typedef struct TrackerObject {
     int      opened;                 /* the GIL's                          */
     int      closing;                /* the GIL's                          */
     int      users;                  /* the GIL's: calls inside without it */
+    int      draining;               /* the GIL's: samples() is building   */
     struct TrackerObject* next;      /* the open list, for the exit        */
 } TrackerObject;
 
@@ -337,6 +341,20 @@ static int tr_enter(TrackerObject* t) {
 }
 static void tr_leave(TrackerObject* t) { t->users--; }
 
+/* PyErr_CheckSignals() for a counted call. The count drops around it: a
+ * handler that calls close() would otherwise wait for its own count. -1
+ * with the handler's exception; 1 when the tracker closed or is closing
+ * (the caller leaves without touching the handle); 0 to go on, counted. */
+static int tr_signals(TrackerObject* t) {
+    int rc;
+    t->users--;
+    rc = PyErr_CheckSignals();
+    if (rc < 0) return -1;
+    if (t->closing || !t->opened) return 1;
+    t->users++;
+    return 0;
+}
+
 static void tr_close(TrackerObject* t) {
     yeb_eye* b = t->b;
     if (!b || !t->opened) return;
@@ -376,6 +394,23 @@ static int ey_choice(PyObject* o, const char* what, const char* const* names, co
     return -1;
 }
 
+/* An optional unsigned 32-bit integer: None or omitted keeps *out. The
+ * 'I' format wraps -1 and 2**32 + n silently. */
+static int ey_u32(PyObject* o, const char* what, unsigned int* out) {
+    long long v;
+    if (!o || o == Py_None) return 0;
+    if (!PyLong_Check(o)) { PyErr_Format(PyExc_TypeError, "%s: an int", what); return -1; }
+    v = PyLong_AsLongLong(o);
+    if (v == -1 && PyErr_Occurred()) {
+        if (!PyErr_ExceptionMatches(PyExc_OverflowError)) return -1;
+        PyErr_Clear();
+        v = -1;
+    }
+    if (v < 0 || v > 0xFFFFFFFFLL) { PyErr_Format(PyExc_ValueError, "%s: 0 to 2**32 - 1", what); return -1; }
+    *out = (unsigned int)v;
+    return 0;
+}
+
 /* An optional time: None or omitted keeps the C default (0). */
 static int ey_opt_s(PyObject* o, const char* what, int flags, int64_t* out) {
     if (!o || o == Py_None) return 0;
@@ -404,12 +439,13 @@ static int Tracker_init(PyObject* self, PyObject* args, PyObject* kwds) {
     const char *address = NULL, *role = NULL, *lib_path = NULL;
     int port = 0, dummy = 0, gaze_events = 0, no_elevate = 0, neon_tcp = 0, fake = 0, rc;
     unsigned int device = 1, stream = YEB_STREAM_DEFAULT, queue = YEB_QUEUE_DEFAULT;
+    PyObject *device_o = NULL, *stream_o = NULL, *queue_o = NULL;
     yeye_desc d;
     yeb_eye* b;
     char err[300];
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|$zizIzpOpIIOOOOOOOppp", kw, &backend_o, &address, &port, &role,
-                                     &device, &lib_path, &dummy, &screen_o, &gaze_events, &stream, &queue, &clock_o,
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|$zizOzpOpOOOOOOOOOppp", kw, &backend_o, &address, &port, &role,
+                                     &device_o, &lib_path, &dummy, &screen_o, &gaze_events, &stream_o, &queue_o, &clock_o,
                                      &msg_o, &probe_o, &mw_o, &retry_o, &silent_o, &poll_o, &no_elevate, &neon_tcp,
                                      &fake))
         return -1;
@@ -418,6 +454,10 @@ static int Tracker_init(PyObject* self, PyObject* args, PyObject* kwds) {
     if (ey_choice(backend_o, "backend", bnames, bvals, 5, &d.backend) < 0) return -1;
     if (clock_o && clock_o != Py_None && ey_choice(clock_o, "clock", cnames, cvals, 2, &d.clock) < 0) return -1;
     if (msg_o && msg_o != Py_None && ey_choice(msg_o, "msg_offset", mnames, mvals, 2, &d.msg_offset) < 0) return -1;
+    if (ey_u32(device_o, "device", &device) < 0 || ey_u32(stream_o, "stream", &stream) < 0 ||
+        ey_u32(queue_o, "queue", &queue) < 0)
+        return -1;
+    if (port < 0 || port > 65535) { PyErr_SetString(PyExc_ValueError, "port: 0 to 65535 (0: the default)"); return -1; }
     if (device < 1) { PyErr_SetString(PyExc_ValueError, "device: > 0 (yin_event.device; 0 means unknown)"); return -1; }
     if (stream && (stream < 2 || stream > YEB_STREAM_MAX || (stream & (stream - 1)))) {
         PyErr_Format(PyExc_ValueError, "stream: 0 (no ring) or a power of two, 2 to %u samples", YEB_STREAM_MAX);
@@ -515,7 +555,7 @@ static PyObject* Tracker_wait_running(PyObject* self, PyObject* args, PyObject* 
     TrackerObject* t = TR(self);
     PyObject* t_o;
     int64_t timeout, end;
-    int rc = YEYE_ERR_TIMEOUT;
+    int rc = YEYE_ERR_TIMEOUT, sig;
     char msg[300];
     if (!PyArg_ParseTupleAndKeywords(args, kwds, "O", kw, &t_o)) return NULL;
     if (ey_seconds(t_o, "timeout", EY_S_INF, &timeout) < 0) return NULL;
@@ -529,7 +569,11 @@ static PyObject* Tracker_wait_running(PyObject* self, PyObject* args, PyObject* 
         rc = yeye_wait_running(t->b->e, slice);
         Py_END_ALLOW_THREADS
         if (rc != YEYE_ERR_TIMEOUT || yrt_now_ns() >= end) break;
-        if (PyErr_CheckSignals() < 0) { tr_leave(t); return NULL; }
+        /* a close on another thread (or the exit's) ends the wait */
+        if (t->closing) { tr_leave(t); return ey_fail(EyClosed, YEYE_ERR_STATE, "ysp_eye: closed during the wait"); }
+        sig = tr_signals(t);
+        if (sig < 0) return NULL;
+        if (sig > 0) return ey_fail(EyClosed, YEYE_ERR_STATE, "ysp_eye: closed during the wait");
     }
     snprintf(msg, sizeof msg, "%s", yeye_error(t->b->e));
     tr_leave(t);
@@ -624,14 +668,21 @@ static PyObject* Tracker_samples(PyObject* self, PyObject* args, PyObject* kwds)
     TrackerObject* t = TR(self);
     Py_ssize_t max = 0;
     int n, cap;
+    PyObject* out;
     if (!PyArg_ParseTupleAndKeywords(args, kwds, "|n", kw, &max)) return NULL;
     if (max < 0) { PyErr_SetString(PyExc_ValueError, "max: samples, >= 0 (0: all)"); return NULL; }
     if (!t->b) return ey_fail(EyClosed, YEYE_ERR_STATE, "ysp_eye: the tracker is not open");
     if (!t->b->stream_n) return ey_fail(EyError, YEYE_ERR_STATE, "ysp_eye: samples: opened with stream=0");
+    /* building the columns runs Python (array.array, and a finalizer the
+     * GC starts there), which could drain into scratch under this build */
+    if (t->draining) return ey_fail(EyError, YEYE_ERR_BUSY, "samples: a call is taking this tracker's samples");
     cap = (int)t->b->stream_n;
     if (max > 0 && max < cap) cap = (int)max;
     n = yeye_stream_read(&t->b->stream, t->b->scratch, cap);
-    return ey_columns(t->b->scratch, n);
+    t->draining = 1;
+    out = ey_columns(t->b->scratch, n);
+    t->draining = 0;
+    return out;
 }
 
 /* ---- events ---- */
@@ -670,6 +721,7 @@ static PyObject* Tracker_wait(PyObject* self, PyObject* args, PyObject* kwds) {
     PyObject* t_o;
     Py_ssize_t max = 0;
     int64_t timeout, end;
+    int sig;
     if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|n", kw, &t_o, &max)) return NULL;
     if (max < 0) { PyErr_SetString(PyExc_ValueError, "max: events, >= 0 (0: all)"); return NULL; }
     if (ey_seconds(t_o, "timeout", EY_S_INF, &timeout) < 0) return NULL;
@@ -687,15 +739,22 @@ static PyObject* Tracker_wait(PyObject* self, PyObject* args, PyObject* kwds) {
         n = yeb_queue_wait(&t->b->q, slice, &closed);
         Py_END_ALLOW_THREADS
         if (n || closed || t->closing || yrt_now_ns() >= end) break;
-        if (PyErr_CheckSignals() < 0) { t->users--; return NULL; }
+        sig = tr_signals(t);
+        if (sig < 0) return NULL;
+        if (sig > 0) return ey_take(t, max);   /* the queue outlives the close */
     }
     t->users--;
     return ey_take(t, max);
 }
 
 static PyObject* Tracker_clear(PyObject* self, PyObject* Py_UNUSED(a)) {
+    uint64_t n;
     if (!TR(self)->b) return PyLong_FromLong(0);
-    return PyLong_FromUnsignedLongLong((unsigned long long)yeb_queue_clear(&TR(self)->b->q));
+    if (yeb_queue_clear(&TR(self)->b->q, &n) < 0) {
+        PyErr_SetString(EyError, "clear: a call is taking this tracker's events");
+        return NULL;
+    }
+    return PyLong_FromUnsignedLongLong((unsigned long long)n);
 }
 
 /* ---- marks, commands, recording, files ---- */
@@ -739,7 +798,7 @@ static PyObject* Tracker_command(PyObject* self, PyObject* args, PyObject* kwds)
     char reply[256];
     int rc;
     if (!PyArg_ParseTupleAndKeywords(args, kwds, "s|O", kw, &text, &t_o)) return NULL;
-    if (t_o && ey_seconds(t_o, "timeout", 0, &timeout) < 0) return NULL;
+    if (t_o && t_o != Py_None && ey_seconds(t_o, "timeout", 0, &timeout) < 0) return NULL;
     if (tr_enter(t) < 0) return NULL;
     Py_BEGIN_ALLOW_THREADS
     rc = yeye_command(t->b->e, text, reply, sizeof reply, timeout);
@@ -760,7 +819,7 @@ static PyObject* ey_timed(PyObject* self, PyObject* args, PyObject* kwds, ey_tim
     int64_t timeout = dflt;
     int rc;
     if (!PyArg_ParseTupleAndKeywords(args, kwds, "|O", kw, &t_o)) return NULL;
-    if (t_o && ey_seconds(t_o, "timeout", 0, &timeout) < 0) return NULL;
+    if (t_o && t_o != Py_None && ey_seconds(t_o, "timeout", 0, &timeout) < 0) return NULL;
     if (tr_enter(t) < 0) return NULL;
     Py_BEGIN_ALLOW_THREADS
     rc = fn(t->b->e, timeout);
@@ -787,7 +846,7 @@ static PyObject* Tracker_file_open(PyObject* self, PyObject* args, PyObject* kwd
     int64_t timeout = YRT_S(5);
     int rc;
     if (!PyArg_ParseTupleAndKeywords(args, kwds, "s|O", kw, &name, &t_o)) return NULL;
-    if (t_o && ey_seconds(t_o, "timeout", 0, &timeout) < 0) return NULL;
+    if (t_o && t_o != Py_None && ey_seconds(t_o, "timeout", 0, &timeout) < 0) return NULL;
     if (tr_enter(t) < 0) return NULL;
     Py_BEGIN_ALLOW_THREADS
     rc = yeye_file_open(t->b->e, name, timeout);
@@ -803,7 +862,7 @@ static PyObject* Tracker_file_receive(PyObject* self, PyObject* args, PyObject* 
     PyObject *dest_o, *t_o = NULL, *dest_b = NULL;
     int64_t timeout = YRT_S(120), rc;
     if (!PyArg_ParseTupleAndKeywords(args, kwds, "sO|O", kw, &src, &dest_o, &t_o)) return NULL;
-    if (t_o && ey_seconds(t_o, "timeout", EY_S_POS, &timeout) < 0) return NULL;
+    if (t_o && t_o != Py_None && ey_seconds(t_o, "timeout", EY_S_POS, &timeout) < 0) return NULL;
     if (timeout == 0) { PyErr_SetString(PyExc_ValueError, "timeout: > 0 (the receive waits for the size)"); return NULL; }
     if (!PyUnicode_FSConverter(dest_o, &dest_b)) return NULL;
     if (tr_enter(t) < 0) { Py_DECREF(dest_b); return NULL; }
@@ -932,7 +991,7 @@ static PyObject* Tracker_stats(PyObject* self, PyObject* Py_UNUSED(a)) {
                         "queued", (unsigned long long)qn, "queue_events", (unsigned long long)qev,
                         "queue_dropped", (unsigned long long)qdrop, "queue_max_used", (unsigned long long)qmax,
                         "queue_capacity", (unsigned long)q->cap, "stream_capacity", (unsigned long)t->b->stream_n,
-                        "stream_pending", (unsigned long)(t->b->stream_n ? t->b->stream.head - t->b->stream.tail : 0u));
+                        "stream_pending", (unsigned long)yeb_stream_pending(t->b));
     return out;
 }
 
@@ -1043,8 +1102,9 @@ static PyGetSetDef Tracker_getset[] = {
 static PyMethodDef Tracker_methods[] = {
     { "close", Tracker_close, METH_NOARGS,
       "close(): stop the reader: a recording stops, a file the session opened closes, the link closes. Waits for "
-      "a connect in progress (EyeLink without a tracker: up to 3 s). The GIL is released meanwhile. Twice is "
-      "harmless." },
+      "a connect in progress (EyeLink without a tracker: up to 3 s), and for other threads' requests in progress "
+      "(command, record_*, file_*) up to their timeouts; wait() and wait_running() on other threads end at once "
+      "(wait_running raises Closed). The GIL is released meanwhile. Twice is harmless." },
     { "__enter__", Tracker_enter, METH_NOARGS, NULL },
     { "__exit__", Tracker_exit, METH_VARARGS, NULL },
     { "wait_running", (PyCFunction)(void (*)(void))Tracker_wait_running, METH_VARARGS | METH_KEYWORDS,

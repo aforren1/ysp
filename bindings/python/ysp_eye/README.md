@@ -157,7 +157,12 @@ slot. A full ring drops the new item and counts it. Results that arrive
 later (a queued command, a calibration) come back only by polling: the
 binding never calls into Python from the reader. The waiting calls and
 `close()` release the GIL; Ctrl+C ends a `wait()` or `wait_running()`
-within 50 ms. Any thread may call `mark()`.
+within 50 ms. A request (`command()`, `record_start()`, `record_stop()`,
+`file_open()`, `file_close()`, `file_receive()`) runs to its reply or its
+timeout: Ctrl+C acts after it, and `close()` on another thread waits for
+it, up to its timeout (`file_receive()`: 120 s by default). A `close()`
+ends the `wait()` and `wait_running()` calls of other threads at once.
+Any thread may call `mark()`.
 
 On Linux the reader runs SCHED_FIFO when the user has an `rtprio` grant
 (docs/rt.md). The binding starts no thread of its own, and the EyeLink
