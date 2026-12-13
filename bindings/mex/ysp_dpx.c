@@ -119,10 +119,14 @@ static int64_t dx_seconds(const mxArray* a, const char* what, int flags) {
     return ns;
 }
 
-/* A period: an int64 is exact ns, a double is seconds. */
+/* A period: an int64 is exact ns, a double is seconds. Over INT64_MAX / 13
+ * the header's k * period overflows, so it refuses one; this says why. */
 static int64_t dx_period(const mxArray* a, const char* what) {
-    if (mxIsInt64(a) && mxGetNumberOfElements(a) == 1) return *(const int64_t*)mxGetData(a);
-    return dx_seconds(a, what, DX_POS);
+    int64_t ns;
+    if (mxIsInt64(a) && mxGetNumberOfElements(a) == 1) ns = *(const int64_t*)mxGetData(a);
+    else ns = dx_seconds(a, what, DX_POS);
+    if (ns <= 0 || ns > INT64_MAX / 13) pm_err("arg", "%s: 1 ns to INT64_MAX / 13 ns (about 22 years)", what);
+    return ns;
 }
 
 static double dx_s(int64_t ns) { return ns == INT64_MAX ? HUGE_VAL : (double)ns / 1e9; }
@@ -549,7 +553,6 @@ static mxArray* dx_m16_encode(const mxArray* va, const mxArray* oa) {
     }
     if (nd > 7) pm_err("arg", "values: at most 7 dimensions");
     for (i = 0; i < nd; i++) dims[i] = d[i];
-    if (nd == 2 && dims[1] == 1 && dims[0] != 1) { dims[1] = dims[0]; dims[0] = 1; }   /* a column: 1 x n x 3 */
     dims[nd] = 3;
     r = mxCreateNumericArray(nd + 1, dims, mxUINT8_CLASS, mxREAL);
     out = (uint8_t*)mxGetData(r);
@@ -828,6 +831,8 @@ static void cmd_sim_reset(int nrhs, const mxArray* prhs[]) {
         if (o.write_ns > YRT_MS(100) || o.read_ns > YRT_MS(100) || o.jitter_ns > YRT_MS(100))
             pm_err("arg", "write, read, jitter: at most 0.1 s");
         if ((v = pm_field(s, "period"))) o.period_ns = dx_period(v, "period");
+        /* the fake adds k * period to its boot time; a video frame is far below 1 s */
+        if (o.period_ns > YRT_S(1)) pm_err("arg", "period: at most 1 s");
         if ((v = pm_field(s, "models"))) {
             size_t i, n = mxIsCell(v) ? mxGetNumberOfElements(v) : 1;
             for (i = 0; i < n; i++) {
@@ -983,7 +988,7 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
                                 orient, &sf);
         if (rc == YDPX_ERR_UNSUPPORTED)
             pm_err("unsupported", "ysp_dpx: subframes: VPixx does not document the layout of %s", ydpx_seq_name(prog));
-        if (rc < 0) pm_err("arg", "ysp_dpx: subframes: a size and a period > 0; even w and h for a quadrant program");
+        if (rc < 0) pm_err("arg", "ysp_dpx: subframes: a size > 0 and even w and h for a quadrant program");
         plhs[0] = dx_subframes(&sf);
         return;
     }

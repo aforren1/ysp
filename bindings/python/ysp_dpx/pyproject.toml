@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ysp-dpx"
-version = "0.1.0"  # ysp/dpx.h v0.1.0; tests/test_dpx.py checks it against __version__
+version = "0.1.1"  # ysp/dpx.h v0.1.1; tests/test_dpx.py checks it against __version__
 description = "VPixx devices (DATAPixx, VIEWPixx, PROPixx) on the ysp_rt clock: DIN events, DOUT outputs, video modes, the PROPixx sequencer, sub-frame layouts and the M16 and C48 encoders"
 readme = "README.md"
 requires-python = ">=3.10"

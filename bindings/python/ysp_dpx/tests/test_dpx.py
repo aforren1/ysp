@@ -57,7 +57,8 @@ def run_child(code, env=None, timeout=60):
 
 def test_version_matches_pyproject():
     here = os.path.dirname(HERE)
-    text = open(os.path.join(here, "pyproject.toml")).read()
+    with open(os.path.join(here, "pyproject.toml")) as f:
+        text = f.read()
     m = re.search(r'^version\s*=\s*"([^"]+)"', text, re.M)
     assert m and m.group(1) == dpx.__version__
     assert dpx.__version__ == dpx.HEADER_VERSION
@@ -120,6 +121,65 @@ def test_one_instance_per_libdpx(dev, sim):
     dev.close()
     with dpx.Dpx("second", lib=sim) as d:
         assert d.state == dpx.RUNNING
+
+
+def test_sim_reset_refused_while_a_dpx_opens():
+    # the slot is taken before the open releases the GIL (review item 2)
+    slow = dpx.Sim(write=0.002, read=0.002)   # an open of many 4 ms round trips
+    box = {}
+
+    def opener():
+        try:
+            box["d"] = dpx.Dpx("slow", lib=slow)
+        except Exception as e:   # noqa: BLE001
+            box["e"] = e
+
+    th = threading.Thread(target=opener)
+    th.start()
+    assert until(lambda: dpx.lib_info()["sim_open"])   # the slot, taken before the open
+    with pytest.raises(dpx.Error) as e:
+        dpx.Sim()
+    assert "d" not in box and "e" not in box, "the open ended before the check"
+    assert "'slow'" in e.value.args[0]
+    with pytest.raises(dpx.Error):
+        dpx.Dpx("second", lib="@sim")
+    th.join()
+    assert "e" not in box, box.get("e")
+    d = box["d"]
+    assert d.state == dpx.RUNNING and slow.counts()["opens"] == 1
+    d.close()
+
+
+def test_integer_options_do_not_wrap(sim):
+    for kw in ({"queue": 2**32 + 5}, {"records": 2**32 + 4096}, {"device": 2**32}):
+        with pytest.raises(OverflowError):
+            dpx.Dpx("rig", lib=sim, **kw)
+    for kw in ({"device": -1}, {"queue": -1}):
+        with pytest.raises(OverflowError):
+            dpx.Dpx("rig", lib=sim, **kw)
+    with pytest.raises(TypeError):
+        dpx.Dpx("rig", lib=sim, queue=1.5)
+
+
+def test_sim_period_capped():
+    with pytest.raises(ValueError):
+        dpx.Sim(period=1.5)
+    with pytest.raises(ValueError):
+        dpx.Sim(period=0)
+
+
+def test_init_twice_after_a_failed_open():
+    s = dpx.Sim()
+    s.server = False
+    d = dpx.Dpx.__new__(dpx.Dpx)
+    with pytest.raises(dpx.Error):
+        d.__init__("rig", lib=s)
+    with pytest.raises(dpx.Error) as e:
+        d.__init__("rig", lib=s)
+    assert "already ran" in e.value.args[0]
+    s.server = True
+    with dpx.Dpx("rig", lib=s) as d2:   # the failed open freed the slot
+        assert d2.state == dpx.RUNNING
 
 
 def test_devices_on_the_sim(sim):
@@ -452,6 +512,16 @@ def test_subframes_refusals_and_unknown_times():
     with pytest.raises(dpx.Error) as e:
         dpx.subframes("CUSTOM", 1920, 1080, period_ns=T120)
     assert e.value.args[1] == dpx.ERR_UNSUPPORTED
+    # (k + 1) * period overflowed int64 before ysp/dpx.h 0.1.1 (review item 5)
+    for p in (2**62, 2**63 - 1, 2**63 // 13 + 1):
+        with pytest.raises(dpx.Error) as e:
+            dpx.subframes("QUAD12X", 1920, 1080, period_ns=p)
+        assert e.value.args[1] == dpx.ERR_ARG and "INT64_MAX / 13" in e.value.args[0]
+    big = dpx.subframes("QUAD12X", 1920, 1080, period_ns=(2**63 - 1) // 13)
+    last = big["subframes"][-1]
+    assert last["onset_ns"] + last["dur_ns"] == (2**63 - 1) // 13
+    with pytest.raises(OverflowError):
+        dpx.subframes("QUAD12X", 1920, 1080, period_ns=2**64)
     with pytest.raises(TypeError):
         dpx.subframes("RGB", 1920, 1080)
     with pytest.raises(TypeError):

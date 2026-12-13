@@ -1,6 +1,6 @@
 # ysp/dpx.h
 
-Status: v0.1.0, 2026-12-13. The device side of VPixx hardware (DATAPixx 1,
+Status: v0.1.1, 2026-12-13. The device side of VPixx hardware (DATAPixx 1,
 2 and 3, VIEWPixx, the PROPixx and its controller, the TRACKPixx host
 device) on the ysp_rt clock, with VPixx's libdpx loaded at run time. This
 is rank 8 of `docs/devices_spec.md` section 14.1 and its VPixx rows in
@@ -481,7 +481,7 @@ ahead. A gaze-contingent change at 480 Hz is not possible this way.
 
 ## Bindings
 
-Python `ysp.dpx` (distribution `ysp-dpx` 0.1.0,
+Python `ysp.dpx` (distribution `ysp-dpx` 0.1.1,
 [bindings/python/ysp_dpx/](../bindings/python/ysp_dpx/)) and the MEX
 function `ysp_dpx` ([bindings/mex/ysp_dpx.c](../bindings/mex/ysp_dpx.c),
 1.0.0), 2026-12-13. The decisions and their reasons are in
@@ -562,10 +562,11 @@ to a P-core (CPU 0) and to an E-core (CPU 19), medians:
 
 | Call | P-core | E-core |
 |---|---|---|
-| `m16_encode`, 1920 x 1080 uint16, new buffer | 2.43 ms | 15.5 ms |
-| `m16_encode`, `out=` | 2.43 ms | 15.3 ms |
-| `m16_encode`, float32 in 0..1, `out=` | 4.65 ms | 19.8 ms |
-| NumPy expression for M16, into an array | 1.79 ms | 2.43 ms |
+| `m16_encode`, 1920 x 1080 uint16, new buffer | 0.68 ms | 1.07 ms |
+| `m16_encode`, `out=` | 0.68 ms | 1.07 ms |
+| `m16_encode` with an overlay, `out=` | 1.04 ms | 1.58 ms |
+| `m16_encode`, float32 in 0..1, `out=` | 4.58 ms | 8.70 ms |
+| NumPy expression for M16, into an array | 1.76 ms | 2.38 ms |
 | `c48_encode`, 960 x 1080 x 3 to 1920 x 1080, new buffer | 3.36 ms | 4.65 ms |
 | `c48_encode`, `out=` | 1.23 ms | 1.58 ms |
 | NumPy expression for C48, into an array | 6.60 ms | 9.99 ms |
@@ -576,17 +577,40 @@ to a P-core (CPU 0) and to an E-core (CPU 19), medians:
 | `stats()` | 3.5 us | 6.5 us |
 | `subframes('QUAD12X')` | 6.5 us | 10.7 us |
 
-The binding adds about 0.15 ms to an M16 frame: the C function alone is
-2.28 ms on the P-core and 13.5 ms on the E-core (a C loop over the same
-frame, `enc.c`, not kept). So the E-core figure is the header's M16 loop
-(three byte stores per pixel), not the binding. A new buffer costs C48
+The M16 rows are of ysp/dpx.h v0.1.1, measured again after a review on
+the same day, load average below 1.6 and nothing else running. v0.1.0
+gave 2.43 ms and 15.5 ms (float32: 4.65 ms and 19.8 ms). The cause was
+not the stores but GCC 12's code at -O3: it vectorized the byte loop by
+building 16-byte vectors on the stack and reading them back a byte at a
+time, and the E-core (Gracemont) cannot forward those stores to the
+loads. v0.1.1 writes four pixels as three 32-bit words. The C function
+alone, 1920 x 1080, median of 40 (a C loop over the frame, `enc.c`, not
+kept):
+
+| Build | v0.1.0 P-core | v0.1.0 E-core | v0.1.1 P-core | v0.1.1 E-core |
+|---|---|---|---|---|
+| -O2 | 0.83 ms | 1.78 ms | 0.53 ms | 0.86 ms |
+| -O3 | 2.27 ms | 13.9 ms | 0.55 ms | 0.87 ms |
+| -O2, with an overlay | 0.91 ms | 1.48 ms | 0.85 ms | 1.26 ms |
+| -O3, with an overlay | 2.35 ms | 14.3 ms | 0.84 ms | 1.26 ms |
+
+Options that measured worse and were not kept: the byte loop with
+`__attribute__((optimize("no-tree-vectorize")))` (0.90 ms and 1.17 ms at
+-O3, and GCC only), `restrict` (no change), and a 12-byte local copied
+out (27 ms on the E-core at -O3). The output is byte for byte the same
+(`dpx_test.c` checks every length from 0 to 13, with and without an
+overlay, and the Python tests check against the Psychtoolbox reference).
+No big-endian machine or clang was available; the word order there is
+from a run-time test, untested. The binding adds about 0.13 ms (P-core)
+and 0.2 ms (E-core) to an M16 frame. A new buffer costs C48
 2.1 ms (the first touch of 6 MB); `out=` avoids it. 3000 iterations of
 every allocating call grew the RSS by 0 KB.
 
 ### Tests
 
-`bindings/python/ysp_dpx/tests/test_dpx.py`: 43 tests pass, 8 runs in a
-row (1.0 to 1.3 s a run), on the same machine. They cover open and
+`bindings/python/ysp_dpx/tests/test_dpx.py`: 47 tests pass on CPython
+3.10 and 3.12 under `-X dev` (1.5 to 2.7 s a run), on the same machine,
+and under ASan with UBSan and under ThreadSanitizer (`setarch -R`). They cover open and
 identity, one instance per table, the events' kinds and times (within
 1 ms of the injected time; 22 ns in the run checked), `wait` without the GIL, the
 outputs and their OUT and MARK records against the simulated DOUT edges,
@@ -598,7 +622,10 @@ the system compiler (skipped without one), the encoders against a Python
 reference and against the C functions, with NumPy, LOST and reconnect, a
 frozen clock, a missing libdpx and the real libdpx with no device (an
 error with the reason in 0.2 ms), a libdpx loaded by another module first
-(the warning), and the close at interpreter exit.
+(the warning), and the close at interpreter exit. After the review
+(2026-12-13): a `Sim()` while a `Dpx` opens on it is refused, integer
+options out of range raise `OverflowError` (they wrapped), a second
+`__init__` after a failed open, and a period over `INT64_MAX / 13`.
 `bindings/mex/test_mex_dpx.m` has the same checks in MEX; only its
 compile is checked here (`gcc -fsyntax-only`, as C and C++), and CI runs
 it in Octave and MATLAB.
@@ -625,12 +652,12 @@ with its server running, no VPixx device.
 
 | Check | Result |
 |---|---|
-| `tests/adapt/dpx_test.c` | 935 checks pass as C11, -O2. Against a fake libdpx (`tests/adapt/dpx_fake.h`): a device clock 50 ppm fast with round-trip jitter, the DIN log (a write address inside a record; a backlog of 1000 records across the ring's end), the DOUT schedule, Pixel Mode, pixel sync, video and sequencer registers, a refused value not stored, the CLUT after a power cycle, unplug and replug, a wrong serial, libdpx's select side effects (0 ERROR lines on a DATAPixx3 rig and on a VIEWPixx alone), the reader thread for 2 s, 300 outputs from a second thread during the polls (no overlapping round trips), an output while a reconnect holds the lock. The loader against the fake built as a module, with and without a required function. The real libdpx: the open fails with the reason |
+| `tests/adapt/dpx_test.c` | 968 checks pass as C11, -O2. Against a fake libdpx (`tests/adapt/dpx_fake.h`): a device clock 50 ppm fast with round-trip jitter, the DIN log (a write address inside a record; a backlog of 1000 records across the ring's end), the DOUT schedule, Pixel Mode, pixel sync, video and sequencer registers, a refused value not stored, the CLUT after a power cycle, unplug and replug, a wrong serial, libdpx's select side effects (0 ERROR lines on a DATAPixx3 rig and on a VIEWPixx alone), the reader thread for 2 s, 300 outputs from a second thread during the polls (no overlapping round trips), an output while a reconnect holds the lock. The loader against the fake built as a module, with and without a required function. The real libdpx: the open fails with the reason |
 | The fake's clock | 20 s at +50 ppm, a 150 us read leg, 0 to 60 us of jitter a leg: the map minus truth 150.0 to 150.1 us (the read leg, as the design says), the fit at -50.003 ppm |
 | The reader on the fake | 2101 polls in 2.10 s at 1 ms: 1.2 to 5.2 us of CPU a poll over 4 runs (0.1 to 0.5 % of a core), the longest poll 3 to 16 us. The fake has no socket, so this is the header's own cost, not libdpx's |
-| ASan and UBSan; ThreadSanitizer | Clean, both under `setarch -R` (932 and 935 checks; TSan 3 runs). The real-libdpx part is skipped under ASan: libdpx leaks 424 bytes in `getaddrinfo` |
+| ASan and UBSan; ThreadSanitizer | Clean, both under `setarch -R` (965 and 968 checks). The real-libdpx part is skipped under ASan: libdpx leaks 424 bytes in `getaddrinfo` |
 | Compile checks | `tests/compile/dpx.c` as C99 and C11, `dpx.cpp` as C++17, `-Werror` |
-| Mutants (`tests/mutate/dpx.toml`) | 57 of 57 killed. The first run left `dpx-09` (a second error check) and `dpx-46` (selection restores) alive: both were dead code, now removed. `dpx-47` to `dpx-57` (2026-12-13, after a review) cover the detect before each select, the serial read, whole DIN records, a read across the ring's end, the CLUT after a reconnect, a refused value, an output outside the lock and an output while LOST |
+| Mutants (`tests/mutate/dpx.toml`) | 62 of 62 killed. The first run left `dpx-09` (a second error check) and `dpx-46` (selection restores) alive: both were dead code, now removed. `dpx-47` to `dpx-57` (2026-12-13, after a review) cover the detect before each select, the serial read, whole DIN records, a read across the ring's end, the CLUT after a reconnect, a refused value, an output outside the lock and an output while LOST. `dpx-58` to `dpx-62` (v0.1.1) cover the M16 word order, its tail loop, the overlay in the tail and in the last word, and the period limit |
 | `dpx_info` | Exit 1 here (no device), exit 2 in CI (no libdpx) |
 
 ## Not built

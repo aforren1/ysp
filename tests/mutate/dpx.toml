@@ -269,8 +269,8 @@ id = "dpx-30"
 name = "M16 without the overlay"
 test = "dpx"
 why = "libdpx.h M16: blue is the overlay CLUT index."
-find = '''        rgb[3 * i + 2] = overlay ? overlay[i] : 0;'''
-replace = '''        rgb[3 * i + 2] = 0;'''
+find = '''            w = YDPX__W4(le, a >> 8, a & 0xFFu, o[0], b >> 8); memcpy(rgb, &w, 4);'''
+replace = '''            w = YDPX__W4(le, a >> 8, a & 0xFFu, 0u, b >> 8); memcpy(rgb, &w, 4);'''
 
 [[mutant]]
 id = "dpx-31"
@@ -521,3 +521,45 @@ replace = '''    ydpx__lock(ydpx__lmx(L));
     s = dev->state;
     ydpx__unlock(ydpx__smx(dev));
     if (s != YDPX_RUNNING || !ydpx__select(dev, (int)dev->io_devsel)) {'''
+
+[[mutant]]
+id = "dpx-58"
+name = "M16 words in the wrong byte order"
+test = "dpx"
+why = "v0.1.1 builds each word for the host's byte order; the other order swaps every pixel's bytes."
+find = '''    const int le = *(const uint8_t*)&one == 1;'''
+replace = '''    const int le = *(const uint8_t*)&one == 0;'''
+
+[[mutant]]
+id = "dpx-59"
+name = "M16 tail dropped"
+test = "dpx"
+why = "The words take four pixels at a time; a frame whose pixel count is not a multiple of 4 needs the byte tail."
+find = '''    for (; i < n; i++, rgb += 3) {
+        rgb[0] = (uint8_t)(v[i] >> 8);'''
+replace = '''    for (; i < n && 0; i++, rgb += 3) {
+        rgb[0] = (uint8_t)(v[i] >> 8);'''
+
+[[mutant]]
+id = "dpx-60"
+name = "M16 overlay tail ignored"
+test = "dpx"
+why = "The tail pixels carry their overlay index too."
+find = '''        rgb[2] = overlay ? overlay[i] : 0;'''
+replace = '''        rgb[2] = 0;'''
+
+[[mutant]]
+id = "dpx-61"
+name = "M16 words without the overlay's last byte"
+test = "dpx"
+why = "The third word ends with pixel 4's overlay index."
+find = '''            w = YDPX__W4(le, o[2], d >> 8, d & 0xFFu, o[3]); memcpy(rgb + 8, &w, 4);'''
+replace = '''            w = YDPX__W4(le, o[2], d >> 8, d & 0xFFu, 0u); memcpy(rgb + 8, &w, 4);'''
+
+[[mutant]]
+id = "dpx-62"
+name = "a huge period accepted"
+test = "dpx"
+why = "Above INT64_MAX / 13, (k + 1) * period overflows int64 (UB; the onsets come out wrong)."
+find = '''    if (w <= 0 || h <= 0 || period_ns <= 0 || period_ns > INT64_MAX / 13) return YDPX_ERR_ARG;'''
+replace = '''    if (w <= 0 || h <= 0 || period_ns <= 0) return YDPX_ERR_ARG;'''

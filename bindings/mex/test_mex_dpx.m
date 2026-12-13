@@ -37,6 +37,11 @@ function test_mex_dpx()
     check(isnan(sf.subframes(1).dur) && sf.subframes(1).dur_ns == -1, 'unknown time: NaN, int64(-1)');
     expect_error('ysp_dpx:arg', @() ysp_dpx('subframes', 'QUAD4X', 1921, 1080, int64(T)));
     expect_error('ysp_dpx:unsupported', @() ysp_dpx('subframes', 'CUSTOM', 1920, 1080, int64(T)));
+    % k * period overflowed int64 before ysp/dpx.h 0.1.1
+    expect_error('ysp_dpx:arg', @() ysp_dpx('subframes', 'QUAD12X', 1920, 1080, intmax('int64')));
+    expect_error('ysp_dpx:arg', @() ysp_dpx('subframes', 'QUAD12X', 1920, 1080, int64(0)));
+    sf = ysp_dpx('subframes', 'QUAD12X', 1920, 1080, idivide(intmax('int64'), int64(13)));
+    check(sf.subframes(12).onset_ns + sf.subframes(12).dur_ns == sf.period_ns, 'QUAD12X largest period');
 
     % ---- encoders: planes of a MATLAB image ----
     v = uint16(reshape(mod((0:31) * 4099, 65536), 4, 8));
@@ -49,6 +54,10 @@ function test_mex_dpx()
     check(isequal(back, v) && isequal(ob, ov), 'm16 round trip');
     u = ysp_dpx('m16_encode', [0 0.5 1]);
     check(isequal(size(u), [1 3 3]) && isequal(u(1, :, 1), uint8([0 128 255])), 'm16 from 0..1');
+    col = uint16([1; 258; 65535]);   % a column keeps its orientation
+    cr = ysp_dpx('m16_encode', col);
+    check(isequal(size(cr), [3 1 3]) && isequal(cr(:, 1, 1), uint8([0; 1; 255])), 'm16 column');
+    check(isequal(ysp_dpx('m16_decode', cr), col), 'm16 column round trip');
     img = uint16(reshape(mod((1:2 * 3 * 3) * 7919, 65536), 2, 3, 3));
     c48 = ysp_dpx('c48_encode', img);
     check(isequal(size(c48), [2 6 3]), 'c48 size');

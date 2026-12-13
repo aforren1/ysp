@@ -214,12 +214,15 @@ calls, what is not bound, the costs and the tests. The decisions:
   of uint16, or of float32 or float64 in 0..1 (through
   `u16_from_unit()`). They return a `memoryview` of shape `(..., 3)`
   (C48: `(..., 2w, 3)`), which `numpy.asarray()` wraps without a copy.
-  `out=` takes a bytearray to fill instead of a new one. MEX takes and
-  gives MATLAB image planes (h x w x 3). A list is refused: converting a
+  `out=` takes a bytearray to fill instead of a new one. An empty input
+  gives a flat empty view: `memoryview.cast` cannot make a shape with a 0.
+  MEX takes and gives MATLAB image planes (h x w x 3); an n x 1 column
+  gives n x 1 x 3 and decodes to n x 1. A list is refused: converting a
   1920 x 1080 list to `array.array` takes 18.6 ms, more than the encode.
-  NumPy expressions do M16 faster (1.8 ms against 2.4 ms on a P-core) and
-  C48 slower (6.6 ms against 1.2 ms), so a NumPy dependency gains nothing
-  for C48 and costs an install. These are the header's reference
+  NumPy expressions are slower for both: M16 1.76 ms against 0.68 ms, C48
+  6.6 ms against 1.2 ms, on a P-core. (Before ysp/dpx.h v0.1.1, GCC 12 -O3
+  made the header's M16 loop 2.4 ms on a P-core and 15.5 ms on an E-core;
+  that was the compiler's code, not the stores.) These are the header's reference
   encodings; the frame path is the GPU ([dpx.md](dpx.md#bindings) has
   the table).
 - **Flip-locked outputs: specified, not built.** `Dpx.trigger_channel(offset)`
@@ -834,7 +837,7 @@ v0.8.1), and `ysp-audio` is 0.7.2, the header's. The adaptive MEX
 functions and `ysp_color` have no number of their own: `'version'`
 returns the header's.
 
-`ysp-dpx` 0.1.0 is `ysp/dpx.h` v0.1.0 (2026-12-13). `ysp_dpx('version')`
+`ysp-dpx` 0.1.1 is `ysp/dpx.h` v0.1.1 (2026-12-13). `ysp_dpx('version')`
 returns 1.0.0, and its second output is the version of the header.
 
 `ysp-vis` is 0.20.0.5 (2026-11-19: pack/layout 0.3.4, Skribidi patch

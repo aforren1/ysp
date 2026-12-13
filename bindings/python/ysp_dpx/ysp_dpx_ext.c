@@ -374,6 +374,8 @@ typedef struct DpxObject {
     int          opened;
     int          closing;
     int          users;     /* calls inside that use the instance's locks     */
+    char         role[32];  /* for the messages: set before the open, which
+                             * fills dev->role_buf only once it runs        */
 } DpxObject;
 
 #define DPX(self) ((DpxObject*)(self))
@@ -435,18 +437,26 @@ static int Dpx_init(PyObject* self, PyObject* args, PyObject* kwds) {
     const char* key = "dpx:";
     PyObject *lib_o = NULL, *box_o = NULL, *sync_o = NULL, *low_o = NULL, *poll_o = NULL, *retry_o = NULL,
              *stall_o = NULL, *dinb_o = NULL, *dinn_o = NULL, *doutb_o = NULL;
-    unsigned int device = 1, queue = DP_QUEUE_DEFAULT, records = DP_RECORDS_DEFAULT;
+    PyObject *dev_o = NULL, *queue_o = NULL, *rec_o = NULL;
+    uint32_t device = 1, queue = DP_QUEUE_DEFAULT, records = DP_RECORDS_DEFAULT;
     int debounce = 0, no_din = 0, no_elevate = 0, is_sim, slot;
     ydpx_desc desc;
     ydpx_lib* L;
     bool ok;
     char err[240];
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "s|$sIOOOOppOOOOOOpII", kw, &role, &key, &device, &lib_o, &box_o,
+    /* device, queue and records as objects: format 'I' wraps 2**32 + 5 to 5 */
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "s|$sOOOOOppOOOOOOpOO", kw, &role, &key, &dev_o, &lib_o, &box_o,
                                      &sync_o, &low_o, &debounce, &no_din, &poll_o, &retry_o, &stall_o, &dinb_o,
-                                     &dinn_o, &doutb_o, &no_elevate, &queue, &records))
+                                     &dinn_o, &doutb_o, &no_elevate, &queue_o, &rec_o))
         return -1;
-    if (d->dev) { PyErr_SetString(DpError, "Dpx: already opened; make a new Dpx"); return -1; }
+    if (d->dev) {
+        PyErr_SetString(DpError, "Dpx: __init__ already ran on this object (an open or a failed open); make a new Dpx");
+        return -1;
+    }
+    if (dp_opt_u32(dev_o, "device", 0xFFFFFFFFu, &device) < 0 || dp_opt_u32(queue_o, "queue", 0xFFFFFFFFu, &queue) < 0 ||
+        dp_opt_u32(rec_o, "records", 0xFFFFFFFFu, &records) < 0)
+        return -1;
     memset(&desc, 0, sizeof desc);
     desc.role = role;
     desc.key = key;
@@ -479,7 +489,7 @@ static int Dpx_init(PyObject* self, PyObject* args, PyObject* kwds) {
     slot = is_sim ? 1 : 0;
     if (g_owner[slot]) {
         snprintf(err, sizeof err, "ysp_dpx: libdpx has one global state per process, and the Dpx '%.31s' is open on "
-                 "%s: close it first", g_owner[slot]->dev->role_buf, is_sim ? "the simulated system" : "libdpx");
+                 "%s: close it first", g_owner[slot]->role, is_sim ? "the simulated system" : "libdpx");
         dp_fail(DpError, YDPX_ERR_STATE, err);
         return -1;
     }
@@ -505,17 +515,21 @@ static int Dpx_init(PyObject* self, PyObject* args, PyObject* kwds) {
     d->inited = 1;
     d->lib = L;
     d->sim = is_sim;
+    snprintf(d->role, sizeof d->role, "%s", role);
+    /* the slot is taken before the GIL goes: a Sim() or a second Dpx from
+     * another thread during the open must see it */
+    g_owner[slot] = d;
 
     Py_BEGIN_ALLOW_THREADS
     ok = ydpx_open(d->dev, &desc);
     Py_END_ALLOW_THREADS
     if (!ok) {
+        g_owner[slot] = NULL;
         snprintf(err, sizeof err, "%s", ydpx_error(d->dev));
         dp_fail(DpError, YDPX_ERR_DPX, err);
         return -1;
     }
     d->opened = 1;
-    g_owner[slot] = d;
     return 0;
 }
 
@@ -556,6 +570,7 @@ static void Dpx_dealloc(PyObject* self) {
     freefunc f = (freefunc)PyType_GetSlot(tp, Py_tp_free);
     if (d->inited) {
         dp_close(self);
+        if (g_owner[d->sim] == d) g_owner[d->sim] = NULL;
         ydb_sync_free(&d->lk, &d->cv);
         ydb_sync_free(&d->cfg, NULL);
         d->inited = 0;
@@ -576,22 +591,35 @@ static PyObject* Dpx_exit(PyObject* self, PyObject* Py_UNUSED(a)) { dp_close(sel
 
 /* ---- events ---- */
 
+/* The events are copied out and released before any Python object is made:
+ * an allocation can run the GC, and finalizers can run Python code that
+ * polls this Dpx from another thread while a claim is held. The GIL is held
+ * from the claim to the release, so two Python threads never meet there.
+ * On a MemoryError while building, the copied events are lost. */
 static PyObject* dp_take(PyObject* self, Py_ssize_t max) {
     DpxObject* d = DPX(self);
     uint64_t tail, n, i;
+    yin_event* ev;
     PyObject* out;
     if (!d->q.ev) return PyList_New(0);
     if (ydb_queue_claim(&d->q, (uint64_t)max, &tail, &n) < 0) {
         PyErr_SetString(DpError, "poll: another thread is taking this Dpx's events");
         return NULL;
     }
+    ev = (yin_event*)PyMem_Malloc((size_t)(n ? n : 1) * sizeof *ev);
+    if (!ev) {
+        ydb_queue_release(&d->q, 0);
+        return PyErr_NoMemory();
+    }
+    for (i = 0; i < n; i++) ev[i] = *ydb_queue_at(&d->q, tail + i);
+    ydb_queue_release(&d->q, n);
     out = PyList_New((Py_ssize_t)n);
     for (i = 0; out && i < n; i++) {
-        PyObject* e = dp_event(ydb_queue_at(&d->q, tail + i));
+        PyObject* e = dp_event(&ev[i]);
         if (!e) { Py_CLEAR(out); break; }
         PyList_SetItem(out, (Py_ssize_t)i, e);   /* steals */
     }
-    ydb_queue_release(&d->q, out ? n : 0);   /* on failure they stay */
+    PyMem_Free(ev);
     return out;
 }
 
@@ -1282,7 +1310,7 @@ static int dp_sim_free(void) {
     if (g_owner[1]) {
         char msg[160];
         snprintf(msg, sizeof msg, "ysp_dpx: the Dpx '%.31s' is open on the simulated system: close it first",
-                 g_owner[1]->dev->role_buf);
+                 g_owner[1]->role);
         dp_fail(DpError, YDPX_ERR_STATE, msg);
         return -1;
     }
@@ -1310,6 +1338,11 @@ static int Sim_init(PyObject* self, PyObject* args, PyObject* kwds) {
         return -1;
     if (o.write_ns > YRT_MS(100) || o.read_ns > YRT_MS(100) || o.jitter_ns > YRT_MS(100)) {
         PyErr_SetString(PyExc_ValueError, "write, read, jitter: at most 0.1 s");
+        return -1;
+    }
+    /* the fake adds k * period to its boot time; a video frame is far below 1 s */
+    if (p_o && p_o != Py_None && (o.period_ns <= 0 || o.period_ns > YRT_S(1))) {
+        PyErr_SetString(PyExc_ValueError, "period: more than 0, at most 1 s");
         return -1;
     }
     if (m_o && m_o != Py_None) {
@@ -1574,7 +1607,7 @@ static PyType_Slot Sim_slots[] = {
       "DP3-123456) with a PROPixx controller (rev 50), a PROPixx (rev 60) and a TRACKPixx (rev 20), every value "
       "taken. There is one per process, as there is one libdpx: making a Sim resets it (refused while a Dpx is "
       "open on it). Open a Dpx on it with Dpx(role, lib=sim) or lib='@sim'. write, read and jitter are the legs "
-      "of each round trip in seconds; period is the video frame (1/120 s)." },
+      "of each round trip in seconds (at most 0.1 s); period is the video frame (1/120 s, at most 1 s)." },
     { 0, NULL }
 };
 
@@ -1610,7 +1643,8 @@ static PyObject* mod_subframes(PyObject* m, PyObject* args, PyObject* kwds) {
         if (rc == YDPX_ERR_UNSUPPORTED)
             snprintf(msg, sizeof msg, "ysp_dpx: subframes: VPixx does not document the layout of %s", ydpx_seq_name(prog));
         else
-            snprintf(msg, sizeof msg, "ysp_dpx: subframes: a size and a period > 0; even w and h for a quadrant program");
+            snprintf(msg, sizeof msg, "ysp_dpx: subframes: a size > 0, a period of 1 ns to INT64_MAX / 13 ns, and even "
+                     "w and h for a quadrant program");
         return dp_fail(DpError, rc, msg);
     }
     list = PyList_New(sf.n);
@@ -1922,7 +1956,7 @@ static PyObject* mod_devices(PyObject* m, PyObject* args, PyObject* kwds) {
     if (!L) return NULL;
     if (g_owner[is_sim]) {
         snprintf(err, sizeof err, "ysp_dpx: devices(): the Dpx '%.31s' is open on this libdpx; use its identity()",
-                 g_owner[is_sim]->dev->role_buf);
+                 g_owner[is_sim]->role);
         return dp_fail(DpError, YDPX_ERR_STATE, err);
     }
     Py_BEGIN_ALLOW_THREADS
@@ -2005,7 +2039,14 @@ static PyObject* mod_close_all(PyObject* m, PyObject* Py_UNUSED(a)) {
     int i;
     (void)m;
     for (i = 0; i < 2; i++)
-        if (g_owner[i]) dp_close((PyObject*)g_owner[i]);
+        if (g_owner[i]) {
+            /* dp_close releases the GIL: a borrowed instance could be freed
+             * by another thread's last reference meanwhile */
+            PyObject* o = (PyObject*)g_owner[i];
+            Py_INCREF(o);
+            dp_close(o);
+            Py_DECREF(o);
+        }
     Py_RETURN_NONE;
 }
 
@@ -2028,7 +2069,8 @@ static PyMethodDef module_methods[] = {
       "dur in seconds from the frame's start, with onset_ns and dur_ns; None where VPixx gives no time). Give the "
       "device's measured period (video()['period_ns']), never a nominal rate." },
     { "m16_encode", (PyCFunction)(void (*)(void))mod_m16_encode, METH_VARARGS | METH_KEYWORDS,
-      "m16_encode(values, overlay=None, *, out=None) -> memoryview('B', shape + (3,)): M16 pixels: red the high "
+      "m16_encode(values, overlay=None, *, out=None) -> memoryview('B', shape + (3,); an empty input gives a flat "
+      "empty view, as memoryview.cast cannot make a shape with a 0): M16 pixels: red the high "
       "byte, green the low byte, blue the overlay index. values: uint16, or float32/float64 in 0..1 "
       "(u16_from_unit). out: a bytearray of 3 bytes per value to fill instead of a new one." },
     { "m16_decode", mod_m16_decode, METH_O,
