@@ -215,17 +215,22 @@ typedef struct fake_el_fevent {
     uint16_t status;
 } fake_el_fevent;
 
-static void fake_el__event(int16_t type, uint32_t st, uint32_t en, float x, float y) {
+/* An event whose gaze encodes its own time (x = ms % 1000, y = (ms / 1000)
+ * % 1000 of sttime for a start, entime for an end), so a test can tell
+ * which of its times the header used. */
+static void fake_el__event(int16_t type, uint32_t st, uint32_t en) {
     fake_el_fevent v;
+    uint32_t own = (type == 7 || type == 5 || type == 3) ? st : en;
+    float x = (float)(own % 1000u), y = (float)((own / 1000u) % 1000u);
     memset(&v, 0, sizeof v);
-    v.time = en ? en : st;
+    v.time = own;
     v.type = type;
     v.eye = 0;
     v.sttime = st;
     v.entime = en;
     v.gstx = x; v.gsty = y; v.sta = 900.0f;
-    v.genx = x + 50.0f; v.geny = y + 25.0f; v.ena = 905.0f;
-    v.gavx = x + 1.0f; v.gavy = y + 2.0f; v.ava = 901.0f;
+    v.genx = x; v.geny = y; v.ena = 905.0f;
+    v.gavx = x; v.gavy = y; v.ava = 901.0f;
     v.pvel = 300.0f;
     fake_el__push(type, &v, sizeof v);
     fake_el_s.events_sent++;
@@ -287,10 +292,12 @@ static void fake_el__generate(void) {
         if (f->events) {
             uint64_t p = (uint64_t)f->rate_hz / 4;   /* 250 ms */
             uint64_t j = i % p;
-            if (j == 0) fake_el__event(7, ms, 0, 400.0f, 300.0f);
-            else if (j == p / 2) fake_el__event(8, ms - 100u, ms, 400.0f, 300.0f);
-            else if (j == p / 2 + 1) fake_el__event(5, ms, 0, 401.0f, 302.0f);
-            else if (j == p - 1) fake_el__event(6, ms - 20u, ms, 401.0f, 302.0f);
+            /* the tracker reports an event some ms after its time, as a
+             * parser that needs the samples after it does */
+            if (j == 0) fake_el__event(7, ms - 30u, 0);
+            else if (j == p / 2) fake_el__event(8, ms - 120u, ms - 20u);
+            else if (j == p / 2 + 1) fake_el__event(5, ms - 10u, 0);
+            else if (j == p - 1) fake_el__event(6, ms - 40u, ms - 5u);
         }
         f->next_sample_us = us + (int64_t)step;
     }

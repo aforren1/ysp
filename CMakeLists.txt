@@ -5,7 +5,7 @@ project(ysp LANGUAGES C CXX)
 # program includes:
 #   ysp::core     rt, timeline, table, json, pack
 #   ysp::methods  stair, quest, aep, trials, dataset
-#   ysp::devices  serial, parallel, input, response, sig, box, device, rigfile, net
+#   ysp::devices  serial, parallel, input, response, sig, box, device, rigfile, net, eye
 #   ysp::rig      screen, gfx, color, outline, rdk, video, audio
 # or ysp::ysp, all four. Each group carries the include path, the groups its
 # headers include, and what an IMPLEMENTATION translation unit needs to link,
@@ -30,7 +30,7 @@ target_include_directories(ysp_methods INTERFACE ${YSP_INCLUDE_DIR})
 target_link_libraries(ysp_methods INTERFACE ysp::core)
 
 # The transports include ysp/rt.h; setupapi is serial-port enumeration; dl
-# is ysp/net.h loading liblsl at run time.
+# is ysp/net.h loading liblsl and ysp/eye.h libeyelink_core at run time.
 add_library(ysp_devices INTERFACE)
 add_library(ysp::devices ALIAS ysp_devices)
 target_include_directories(ysp_devices INTERFACE ${YSP_INCLUDE_DIR})
@@ -221,7 +221,7 @@ endif()
 # program registered with ctest too, and one with YSP_ASYNC_<name> ON gets
 # the compile check and that test built a second time with
 # Y<X>_ASYNC defined, which is the opt-in layer that pulls in ysp/rt.h.
-set(YSP_LIBS rt parallel serial stair quest aep table json experiment pack trials dataset timeline input response sig box device rigfile net color rdk outline screen audio gfx video)
+set(YSP_LIBS rt parallel serial stair quest aep table json experiment pack trials dataset timeline input response sig box device rigfile net eye color rdk outline screen audio gfx video)
 
 # Examples that sit in the folder of the header they mainly show but need
 # another header's build: path, program name (the file's own name, kept from
@@ -390,6 +390,14 @@ set(YSP_PREFIX_net         YNET)
 set(YSP_GROUP_net          devices)
 set(YSP_PLATFORMS_net      Windows Linux Darwin)
 set(YSP_THREADS_net        OFF)
+
+# Eye trackers: the vendor library loads at run time, so it builds and its
+# test (on a fake libeyelink_core) runs without the vendor's kit. Manual
+# mode (yeye_poll) is its threadless form.
+set(YSP_PREFIX_eye         YEYE)
+set(YSP_GROUP_eye          devices)
+set(YSP_PLATFORMS_eye      Windows Linux Darwin)
+set(YSP_THREADS_eye        OFF)
 
 # The timeline includes nothing either; it takes times as arguments.
 set(YSP_PREFIX_timeline    YTL)
@@ -684,6 +692,50 @@ elseif(APPLE)
 elseif(CMAKE_SYSTEM_NAME IN_LIST YSP_PLATFORMS_net)
     message(STATUS "ysp/net.h: no liblsl in ${YSP_LSL_DIR}, so only the fake-liblsl unit test runs; "
                    "fetch it with: uv run --no-project python tools/vendor_lsl.py --write")
+endif()
+
+# ysp/eye.h: test_eye loads a fake libeyelink_core, built here, through the
+# header's real loader. With the EyeLink Developers Kit (libeyelink_core and
+# its headers; YSP_EYELINK_DIR for a kit outside the default paths) the
+# real library's simulation test runs too, and tests/compile/eyelink_abi.cpp
+# checks the header's declarations against the kit's.
+if(TARGET test_eye)
+    add_library(eye_fake_eyelink SHARED tests/adapt/eye_fake_eyelink.c)
+    target_include_directories(eye_fake_eyelink PRIVATE ${YSP_INCLUDE_DIR})
+    set_target_properties(eye_fake_eyelink PROPERTIES C_VISIBILITY_PRESET hidden PREFIX "")
+    if(NOT MSVC)
+        target_compile_options(eye_fake_eyelink PRIVATE ${YSP_WARNINGS})
+    endif()
+    add_dependencies(test_eye eye_fake_eyelink)
+    target_compile_definitions(test_eye PRIVATE YEYE_TEST_FAKE="$<TARGET_FILE:eye_fake_eyelink>")
+    ysp_add_program(compile_eye_c99 tests/compile/eye.c devices)
+    set_target_properties(compile_eye_c99 PROPERTIES C_STANDARD 99)
+    add_test(NAME compile_eye_c99 COMMAND compile_eye_c99)
+endif()
+set(YSP_EYELINK_DIR "" CACHE PATH "EyeLink Developers Kit for ysp/eye.h's tests: a folder with libeyelink_core and include/EyeLink")
+if(YSP_BUILD_TESTS AND CMAKE_SYSTEM_NAME IN_LIST YSP_PLATFORMS_eye)
+    find_library(YSP_EYELINK_LIB NAMES eyelink_core eyelink_core64
+                 HINTS ${YSP_EYELINK_DIR} ${YSP_EYELINK_DIR}/lib "C:/Program Files (x86)/SR Research/EyeLink/libs/x64")
+    find_path(YSP_EYELINK_INCLUDE_DIR core_expt.h
+              HINTS ${YSP_EYELINK_DIR}/include ${YSP_EYELINK_DIR}/include/EyeLink
+                    "C:/Program Files (x86)/SR Research/EyeLink/Includes/eyelink"
+              PATH_SUFFIXES EyeLink)
+    if(YSP_EYELINK_LIB)
+        ysp_add_program(test_eye_sdk tests/adapt/eye_sdk_test.c devices)
+        add_test(NAME test_eye_sdk COMMAND test_eye_sdk)
+        set_tests_properties(test_eye_sdk PROPERTIES SKIP_RETURN_CODE 77)
+        # on Windows find_library finds the import library; the header's own
+        # search finds the DLL there
+        if(NOT WIN32)
+            set_tests_properties(test_eye_sdk PROPERTIES ENVIRONMENT "YSP_EYELINK_PATH=${YSP_EYELINK_LIB}")
+        endif()
+        message(STATUS "ysp/eye.h: the simulation test uses ${YSP_EYELINK_LIB}")
+    endif()
+    if(YSP_EYELINK_INCLUDE_DIR)
+        ysp_add_program(compile_eyelink_abi tests/compile/eyelink_abi.cpp devices)
+        target_include_directories(compile_eyelink_abi SYSTEM PRIVATE ${YSP_EYELINK_INCLUDE_DIR})
+        add_test(NAME compile_eyelink_abi COMMAND compile_eyelink_abi)
+    endif()
 endif()
 
 # ysp/input.h and ysp/response.h with SDL3: their tests again with the SDL

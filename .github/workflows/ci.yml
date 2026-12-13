@@ -230,6 +230,7 @@ jobs:
           # code, not crash.
           expect 2 "$bin/net_marker_send"
           expect 2 "$bin/net_stream_view" --list
+          expect 2 "$bin/eye_check"                    # no libeyelink_core
 
   # --------------------------------------------------------------------- #
   # Extra Linux toolchains and flag sets, one matrix entry each:           #

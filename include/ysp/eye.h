@@ -275,7 +275,7 @@
  *   YEYE_MARK_* flags, u16[19] the mark's number; TEXT records "mark ..."
  *   follow. 32 and up are this header's: IDENT (at each connect: u32[0]
  *   the backend, u32[1] the tracker's kind, i32[2] the eyes, u32[3] the
- *   sample rate when known; TEXT "model", "version", "lib", "path"
+ *   sample rate when known; TEXT "model", "lib", "path"
  *   follow), RECORD (u32[0] old, u32[1] new record state, u32[2]
  *   YEYE_WHY_*), DATA_GAP (the tracker's own gap flag: i64[0] its dev_ns),
  *   DROP (u64[0] samples the ring refused in all), CLOCKS (once a second:
@@ -1068,6 +1068,7 @@ typedef struct yeye__item {
 
 typedef struct yeye__backend {
     const char* name;
+    int64_t quantum_ns;          /* the BRACKET reply's resolution (EyeLink: 1 ms) */
     int  (*load)(yeye_tracker* e);
     void (*unload)(yeye_tracker* e);
     int  (*connect)(yeye_tracker* e, yeye_info* info);
@@ -1736,7 +1737,7 @@ static int yeye__el_cal_poll(yeye_tracker* e, yeye_cal* c) {
 }
 
 static const yeye__backend yeye__eyelink = {
-    "eyelink", yeye__el_load, yeye__el_unload, yeye__el_connect, yeye__el_disconnect, yeye__el_alive,
+    "eyelink", 1000000, yeye__el_load, yeye__el_unload, yeye__el_connect, yeye__el_disconnect, yeye__el_alive,
     yeye__el_probe, yeye__el_read, yeye__el_record, yeye__el_record_poll, yeye__el_message,
     yeye__el_command, yeye__el_command_poll, yeye__el_file, yeye__el_cal, yeye__el_cal_poll
 };
@@ -1752,10 +1753,10 @@ static int yeye__pl_not_built(yeye_tracker* e) {
 }
 
 static const yeye__backend yeye__pupil_neon = {
-    "pupil_neon", yeye__pl_not_built, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+    "pupil_neon", 0, yeye__pl_not_built, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
 };
 static const yeye__backend yeye__pupil_core = {
-    "pupil_core", yeye__pl_not_built, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+    "pupil_core", 0, yeye__pl_not_built, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
 };
 
 static const yeye__backend* yeye__backend_of(int backend) {
@@ -1833,7 +1834,12 @@ static int64_t yeye__map(yeye_tracker* e, int64_t dev_ns, uint16_t* flags, int64
         const yrt_fit_info* fi = use_sdk ? &e->st.sdk : &e->st.bracket;
         if (!fi->ready) continue;
         if (use_sdk) { *flags = (uint16_t)(*flags | YEYE_SDK_TIME); *unc = fi->spread_ns; }
-        else *unc = fi->width_ns + fi->spread_ns;
+        else {
+            /* a few pairs have not yet covered the reply's quantization: a
+             * map from one 1 ms reply is late by up to 1 ms more than its
+             * bracket (measured on the fake, docs/eye.md) */
+            *unc = fi->width_ns + fi->spread_ns + (fi->points < 8 ? yeye__be(e)->quantum_ns : 0);
+        }
         return yrt_fit_map(use_sdk ? &e->sdk : &e->bracket, (uint64_t)dev_ns);
     }
     return 0;
@@ -2031,13 +2037,30 @@ static void yeye__thread_normal(void) {
 #endif
 }
 
+/* Requests: the slot's states and operations */
+#define YEYE__REQ_FREE    0
+#define YEYE__REQ_QUEUED  1
+#define YEYE__REQ_RUNNING 2
+#define YEYE__REQ_DONE    3
+
+#define YEYE__OP_COMMAND      1
+#define YEYE__OP_RECORD_START 2
+#define YEYE__OP_RECORD_STOP  3
+#define YEYE__OP_FILE_OPEN    4
+#define YEYE__OP_FILE_CLOSE   5
+#define YEYE__OP_FILE_RECEIVE 6
+#define YEYE__OP_CAL_START    7
+#define YEYE__OP_CAL_STOP     8
+
 /* --- the lifecycle ------------------------------------------------------------------ */
 
 static void yeye__publish(yeye_tracker* e) {
     yeye__lock(yeye__mx(e));
     e->snap = e->st;
     e->info_snap = e->info;
-    e->cal_snap = e->cal;
+    /* a calibration the reader has not taken yet: yeye_cal_start() showed
+     * STARTING, and the last procedure's result must not come back over it */
+    if (!(e->req.state == YEYE__REQ_QUEUED && e->req.op == YEYE__OP_CAL_START)) e->cal_snap = e->cal;
     yeye__unlock(yeye__mx(e));
 }
 
@@ -2203,20 +2226,6 @@ static void yeye__drain_queue(yeye_tracker* e) {
 }
 
 /* --- requests ----------------------------------------------------------------------------- */
-
-#define YEYE__REQ_FREE    0
-#define YEYE__REQ_QUEUED  1
-#define YEYE__REQ_RUNNING 2
-#define YEYE__REQ_DONE    3
-
-#define YEYE__OP_COMMAND      1
-#define YEYE__OP_RECORD_START 2
-#define YEYE__OP_RECORD_STOP  3
-#define YEYE__OP_FILE_OPEN    4
-#define YEYE__OP_FILE_CLOSE   5
-#define YEYE__OP_FILE_RECEIVE 6
-#define YEYE__OP_CAL_START    7
-#define YEYE__OP_CAL_STOP     8
 
 static void yeye__finish(yeye_tracker* e, int rc) {
     yeye__lock(yeye__mx(e));
