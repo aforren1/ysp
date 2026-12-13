@@ -53,6 +53,7 @@ result in this page is functional.
 | rt | Windows 11: clock, waits, worker, event ring. Linux desktop: SCHED_FIFO under an `rtprio` grant (FIFO 1), the frame loop under 20 spinning threads, and the inherited-policy fix (a freeze before it). M2 Mac mini, macOS 27.0.1: the tests, the Mach time-constraint rung obtained without privilege; 2026-11-05: yrt_now_ns() 12.3 ns, 2 ms waits 0.0 us late at p99 with the default spin (time-constraint threads), the ring's bars met; v0.10.1: an unprivileged thread's waits (they were coalesced, a quarter to a half late) 30 to 41 us late without a spin, 0.1 to 0.2 us with it, on an ordinary thread and on the main thread of an SDL window | The device clock fit: no real device has fed it | rt.h STATUS; docs/rt.md, "Linux real-time priority (v0.10.2)", "macOS (v0.10.0)" and "The wait on macOS (v0.10.1)" |
 | input, response | Windows 11: keys sent with SendInput through SDL 3.4. macOS 27.0.1 (Apple M2): keys, the left shift key and the left button posted with CGEventPost and CGEventPostToPid through ysp/screen.h's NSEvent stamps. Linux desktop, SDL 3.4.18 on X11 (input.h 0.6.0): left clicks through XTEST stamped at SDL's pump, 1.5 to 16.6 ms after the click (ysp/screen.h's test_screen_glx); raw mice from a uinput mouse with the kernel's time; uinput keys with the kernel's time, 0.10 to 18.2 us after the write (input.h 0.7.0) | A key pressed by hand; touch, pen, gamepad timing; mouse timing on Windows; a real mouse on Linux; response boxes | input.h; docs/response.md; docs/input.md |
 | net | Windows 11 and WSL2: the real liblsl (1.17.5, 1.17.7) over local loopback | No LabStreamer or other LSL device; macOS | net.h STATUS; docs/net.md |
+| dpx | Linux desktop, i5-14500, 2026-12-13: the real libdpx (VPixx Software Tools 2024-10-23) and its device server, with no device: the open fails with the reason; a raw request to the server 8.8 us at p50 | Every VPixx device: the clock fit, DIN, DOUT, Pixel Mode, the sequencer and the sub-frame layouts ran on a fake libdpx only; Windows and macOS | dpx.h STATUS; docs/dpx.md |
 | serial | Windows 11, i7-1360P, 2026-10-11: the Windows backend on a Teensy 4.0 echo board over native USB CDC (usbser), through the MATLAB MEX binding. Round trip 172 to 288 us median, 279 to 424 us p99, against a raw Win32 floor of 167 to 229 us; IOPort with BlockingBackgroundRead=1 PollLatency=0 matches it. Linux desktop, i5-14500, 2026-10-12: the same board over cdc_acm, C and Python. Round trip 85 to 88 us median against a raw floor of 81 to 85 us; pulse widths 0.0 to 0.2 us median off the request, p99 +31 us, 0 of 14400 missed; the async worker on SCHED_FIFO 1. M2 Mac mini, macOS 27.0.1, 2026-11-05: the same board on `AppleUSBACMData`; round trip 131 to 135 us median in C, 132 us through the MEX, against a termios floor of 122 to 125 us; `yser_pulse_async()` widths -17 to -14 us median; `yser_pulse()` -31 to -7 us with ysp/rt.h 0.10.1 (with 0.10.0 a quarter to a half of its sleep too long) | USB-serial bridges (FTDI) and RS-232 never ran; SCHED_DEADLINE never granted | docs/serial.md, "Results with the Teensy 4.0 echo board", "Results on Linux", "macOS on a pseudo-terminal pair" |
 | parallel | none on Windows; the "Linux tested" note does not say whether a real port was used | The Windows backend never reached hardware | parallel.h STATUS |
 | box | none | Pure protocol code; no byte from or to a vendor device; the firmware never ran on a board | box.h STATUS; docs/box.md |
@@ -86,6 +87,7 @@ unless your file already did.
 | device | rt.h, input.h, box.h, serial.h | device.h, rt.h, input.h, box.h, serial.h (+ parallel.h for `YBOX_PARALLEL`) | none |
 | rigfile | device.h, json.h | rigfile.h, json.h, device.h, rt.h, input.h, box.h, serial.h | none |
 | net | rt.h, input.h | net.h, rt.h, input.h | liblsl, loaded at run time |
+| dpx | rt.h, input.h | dpx.h, rt.h, input.h | libdpx (VPixx Software Tools), loaded at run time |
 | screen | rt.h, input.h | screen.h, rt.h, input.h | SDL3 (3.4.18 or later on X11); ANGLE's DLLs at run time on Windows; libX11, libGL and libxcb at run time on Linux |
 | audio | rt.h | audio.h, rt.h | miniaudio 0.11.25 (`YAU_NO_MINIAUDIO`: none) |
 | gfx | screen.h, color.h | gfx.h, screen.h, color.h, rt.h, input.h (+ outline.h for `ygfx_text_make()`) | as screen |
@@ -480,6 +482,18 @@ Status:
 - v0.2.0 (the [Conventions](conventions.md): `ynet_lsl_open()`/`_close()`/`_error()`, outlet and inlet open/close, `ynet_inlet_wait_running()`, key and role copied, `int64_t` ns timeouts, liblsl's own values named `lsl_`; 2 mutants added, both caught).
 - v0.1.0. 340 checks on MSVC and MinGW against a fake liblsl, also under ASan, UBSan and ThreadSanitizer on WSL2; 16 of 16 mutations caught (one control). Against the real liblsl 1.17.5 on WSL2: marker call to sink p50 140 to 194 us, p99 0.4 to 0.8 ms; mapped time within -31 to +52 us of the push; 10 kHz x 4 channels with no drops and no gaps at 44 to 94 ns of reader time a sample. The same on Windows with liblsl 1.17.7 (`tools/vendor_lsl.py`, hash-checked; CI runs the loopback on Windows and Linux): marker p50 89 to 121 us, mapping within -39 to +68 us, 16 to 51 ns a sample. No LabStreamer was attached. [Design notes](net.md).
 
+### ysp/dpx.h
+
+- Header: [ysp/dpx.h](../include/ysp/dpx.h)
+- Prefix: `ydpx_`, `YDPX_`
+- Platforms: Linux (the real libdpx without a device; the fake libdpx); Windows and macOS: compiled in CI only
+- Needs: ysp/rt.h, ysp/input.h; libdpx at run time
+
+Purpose: VPixx devices (DATAPixx 1 to 3, VIEWPixx, the PROPixx and its controller, the TRACKPixx host device) on the ysp_rt clock, with libdpx loaded at run time and no VPixx header: the device clock mapped by a BRACKET fit of each poll's round trip, the DIN log (RESPONSEPixx buttons, TTL inputs) as ysp/input.h events from a reader thread, DOUT set, pulsed by the device's schedule or written at the next vertical sync, each with a device time from the marker, Pixel Mode and pixel sync, video modes and CLUT, the PROPixx sequencer and orientation, a capability table per model; pure sub-frame layouts (QUAD4X, QUAD12X and the 120 Hz programs) and M16 and C48 reference encoders; LOST, reconnect and gaps in the log, as ysp/device.h. A ysp/screen.h trigger channel and sink, a ysp/device.h role. Analog input is not built.
+
+Status:
+
+- v0.1.0 (2026-12-13): first version. Linux desktop, i5-14500, Debian 12, gcc 12.2: 823 checks against a fake libdpx (C11), ASan with UBSan and ThreadSanitizer clean; compile checks as C99, C11 and C++17; 46 of 46 mutants killed. The real libdpx (2024-10-23) with its server and no device: the open fails with the reason. No VPixx device was attached; tier UNKNOWN. [Design notes, transport and the gfx sub-frame plan](dpx.md).
 ### ysp/color.h
 
 - Header: [ysp/color.h](../include/ysp/color.h)

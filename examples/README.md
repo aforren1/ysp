@@ -113,6 +113,14 @@ Rules:
 | `device_trigger_flip` | An output role as a ysp/screen.h trigger channel: codes at planned vblanks, written by the device layer, deadline to write in the log | device, screen (no SDL) | `device_trigger_flip` (an in-process box); `device_trigger_flip --out lines:<adapter key>` | nothing; a trigger output with `--out` |
 | `trial_eeg_triggers` | PsychoPy's EEG demos: a stimulus code at the disc's flip (the trigger channel), a response code at the key, an end code at the trial's last flip, through the rig profile's role `trig` or an in-process TriggerBox; each write's start minus its flip onset or key stamp in the row | device, rigfile, gfx, timeline, trials, response | `trial_eeg_triggers --sim` (CI: every row, deadline and byte); `trial_eeg_triggers` | SDL3, ANGLE; a trigger output bound as `trig` in the rig profile for real lines |
 
+## dpx
+
+It loads libdpx at run time (docs/dpx.md, "How-to: get libdpx"); without it, it prints where it looked and exits 2.
+
+| Program | Shows | Headers | Run | Needs |
+|---|---|---|---|---|
+| `dpx_info` | The VPixx devices libdpx finds; the I/O device's identity, video state and sub-frame layout; then its input events, round-trip counts and times by kind, the clock fit and the reader's CPU time | dpx | `dpx_info` (CI: exit 2, no libdpx); `dpx_info --seconds 60`; `dpx_info --pulse` (a 1 ms DOUT pulse each second) | libdpx and its device server; a VPixx device (exit 1 without one) |
+
 ## gfx
 
 | Program | Shows | Headers | Run | Needs |

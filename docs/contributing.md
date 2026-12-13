@@ -35,6 +35,7 @@ docs/response.md          tutorial, how-to guides and decisions for ysp/response
 docs/box.md               the box protocols: XID checked against pyxid2, the ysp line protocol, checks
 docs/device.md            the device layer: decisions, simulated and pty-pair results, what needs hardware
 docs/net.md               ysp/net.h: how-to guides, the LabStreamer, results against the real liblsl
+docs/dpx.md               ysp/dpx.h: the libdpx transport, decisions, sub-frames, the gfx sub-frame plan
 docs/json.md              ysp/json.h: how-to guides, the decisions and the checks
 docs/pack.md              the pack format, ysp/pack.h, the pack tool (ypak), costs
 docs/triggers.md          how-to: choose a trigger path (device.h, net.h, parallel.h, serial.h)
