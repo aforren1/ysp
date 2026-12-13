@@ -254,7 +254,8 @@ blocks the next round trip on real hardware, as libdpx.h implies.
   a table indexed by the selected device, so the header calls it only
   with a device selected. `ydpx_cap()` gives TRY for it.
 - Analog input (the ADC) is not built. It is a stub in the manual.
-- No Python binding. The tier is UNKNOWN until a loopback.
+- The tier is UNKNOWN until a loopback. The Python and MATLAB bindings
+  are in section Bindings.
 
 ## Capabilities
 
@@ -478,6 +479,130 @@ ahead. A gaze-contingent change at 480 Hz is not possible this way.
 - screen.md flip hooks: none. The records gain sub-frame onsets; Pixel
   Mode and pixel sync stay once per input frame.
 
+## Bindings
+
+Python `ysp.dpx` (distribution `ysp-dpx` 0.1.0,
+[bindings/python/ysp_dpx/](../bindings/python/ysp_dpx/)) and the MEX
+function `ysp_dpx` ([bindings/mex/ysp_dpx.c](../bindings/mex/ysp_dpx.c),
+1.0.0), 2026-12-13. The decisions and their reasons are in
+[bindings.md](bindings.md#vpixx-yspdpx-ysp_dpx). Both compile the fake
+libdpx of `tests/adapt/dpx_fake.h` as a simulated system: a DATAPixx3
+(rev 30, serial DP3-123456) with a PROPixx controller, a PROPixx (rev 60)
+and a TRACKPixx, on the real clock.
+
+### The calls
+
+Python first, then MEX. Times are seconds, with exact ns beside them.
+
+| Python | MEX | What |
+|---|---|---|
+| `Dpx(role, *, key, device, lib, box_bits, sync_bits, active_low, debounce, no_din, poll, retry, stall, din_base, din_bytes, dout_base, no_elevate, queue, records)` | `h = ysp_dpx('open', struct(...))` | `ydpx_open()`; `lib` `None`, a path or `'@sim'` |
+| `close()`, `with` | `'close'` | `ydpx_close()` |
+| `poll(max)`, `wait(timeout, max)`, `clear()`, `pending` | `'poll'`, `'wait'`, `'clear'`, `'pending'` | the events, from a C ring |
+| `set(value, mask)`, `pulse(code, width)`, `vsync(code, width, deadline)` | `'set'`, `'pulse'`, `'vsync'` | the outputs |
+| `pixel_mode(m)`, `psync(line, *, single_line, blank_line)`, `din_drive(dir, value)`, `vid_mode(m)`, `vid_clut(clut)`, `seq_set(p)`, `seq_get()`, `orient(rear, ceiling)`, `video()` | the same names | configuration |
+| `identity()`, `cap(feat)`, `caps()` | `'identity'`, `'cap'`, `'caps'` | identity, `ydpx_cap()` |
+| `map(device_ns)`, `map_ns(device_ns)` | `[t, t_ns] = ysp_dpx('map', h, device_ns)` | `ydpx_map()`; `None` (NaN, `int64(-1)`) before the fit has a map |
+| `stats()`, `source()`, `records(max)` | `'stats'`, `'source'`, `'records'` | stats, the source entry, the record ring |
+| `state`, `state_name`, `error`, `is_open`, `role`, `key`, `device`, `lib_path`, `simulated` | `'state'`, `'error'`, `'info'` | status |
+| `devices(lib)` | `[list, why] = ysp_dpx('devices', lib)` | `ydpx_list()` |
+| `cap(identity, feat)`, `caps(identity)` | `'cap'`, `'caps'` with a struct | the table without a device |
+| `subframes(prog, w, h, period, *, period_ns, rear, ceiling)` | `ysp_dpx('subframes', prog, w, h, period, orient)` | `ydpx_subframes_get()` as plain data |
+| `m16_encode(values, overlay, *, out)`, `m16_decode(rgb)`, `c48_encode(rgb16, *, out)`, `c48_decode(rgb)`, `u16_from_unit(x)` | the same names | the encodings |
+| `now()`, `lib_info()`, `strerror`, `state_name`, `model_name`, `seq_name`, `seq_min_rev`, `vid_mode_name` | `'now'`, `'lib_info'`, `'strerror'`, `'seq_name'`, `'seq_min_rev'`, `'constants'`, `'version'` | the module |
+| `Sim(*, ppm, write, read, jitter, period, models, firmware, serial, accept_pixel, accept_vid)` | `'sim_reset'` | reset the simulated system |
+| `Sim.din(datum, t)`, `unplug()`, `replug()`, `server`, `frozen`, `accept(pixel, vid)`, `dout()`, `registers()`, `counts()`, `clut()`, `device_ns(t)` | `'sim_din'`, `'sim_unplug'`, `'sim_replug'`, `'sim_server'`, `'sim_frozen'`, `'sim_accept'`, `'sim_dout'`, `'sim_registers'`, `'sim_clut'`, `'sim_device_ns'` | drive and read the simulated system |
+
+Not bound: `ydpx_with()` and `ydpx_lib_sym()` (for a TRACKPixx backend in
+ysp/eye.h, not for scripts); `desc.manual` with `ydpx_poll()` and the
+`desc.now` hook (a host loop in C); `ydpx_din_record()`; `ydpx_out_flip()`,
+`desc.trigger_width_ns` and the screen glue (the trigger channel, below).
+
+### Flip-locked outputs: the plan
+
+A DOUT code on the vblank of a flip needs `ydpx_trigger_channel()` (the
+glue above) in the screen's `desc.triggers`, and `ysp/screen.h` copies
+that array at open. The two bindings live in different modules, so the
+channel must cross modules as data:
+
+1. Python: `Dpx.trigger_channel(offset=-0.004)` returns a capsule named
+   `ysp.trigger_channel`. It holds a versioned struct (`abi`, `size`, then
+   a `yscr_trigger_desc`: `fn` = `ydpx_trigger_fn`, `ctx` = the instance,
+   `offset_ns`, `name` = the role) and `acquire`/`release` functions. The
+   capsule holds a reference to the `Dpx`.
+2. `ysp.screen.Screen(..., triggers=[ch, ...])` checks the name, `abi`
+   and `size`, calls `acquire`, copies each desc into `desc.triggers` and
+   calls `release` after its close. The callback runs on the screen's
+   trigger worker and calls `ydpx_out_flip()`, an output that any thread
+   may call; it never takes the GIL.
+3. While a screen holds a channel, `Dpx.close()` raises `Error`: the
+   callback must not run on a closed instance. The `atexit` order of two
+   modules depends on their import order, so at interpreter exit
+   `_close_all` skips a held instance, and the last `release` closes it.
+4. MEX: `ysp_dpx('trigger_channel', h, offset)` returns a token, and
+   `ysp_screen('open', struct(..., 'triggers', {tok}))` finds
+   `ysp_dpx_api_table` (exported, as `ysp_audio_api_table` is) and asks
+   it for the desc, with the same `acquire`/`release` and the same
+   refusal of `'close'`.
+5. Tests: on the simulated display and the simulated VPixx system, a code
+   at each flip appears in `Sim.dout()` as a vsync edge, with a MARK
+   record whose map is within one frame of the flip's onset.
+
+The producer (steps 1, 3 and 4 in ysp-dpx) is about 80 lines. It is not
+built because nothing could test it: ysp-vis binds no trigger channel and
+no codes, and the sub-frame work is changing its screen open now. Build it
+with step 2.
+
+### Costs
+
+On 2026-12-13, the Linux desktop (i5-14500, Debian 12, kernel 6.11.5
+liquorix, gcc 12.2 -O3), CPython 3.12.14, NumPy 2.5.5, load average 0.8
+with one other compiler process. `python bench.py`, pinned with `taskset`
+to a P-core (CPU 0) and to an E-core (CPU 19), medians:
+
+| Call | P-core | E-core |
+|---|---|---|
+| `m16_encode`, 1920 x 1080 uint16, new buffer | 2.43 ms | 15.5 ms |
+| `m16_encode`, `out=` | 2.43 ms | 15.3 ms |
+| `m16_encode`, float32 in 0..1, `out=` | 4.65 ms | 19.8 ms |
+| NumPy expression for M16, into an array | 1.79 ms | 2.43 ms |
+| `c48_encode`, 960 x 1080 x 3 to 1920 x 1080, new buffer | 3.36 ms | 4.65 ms |
+| `c48_encode`, `out=` | 1.23 ms | 1.58 ms |
+| NumPy expression for C48, into an array | 6.60 ms | 9.99 ms |
+| a list of 1920 x 1080 to `array.array('H')` | 18.6 ms | 36.4 ms |
+| `now()` | 0.057 us | 0.096 us |
+| `poll()`, nothing waiting | 0.068 us | 0.108 us |
+| `pulse()` on the simulated system (0 s round trip) | 0.29 us | 0.40 us |
+| `stats()` | 3.5 us | 6.5 us |
+| `subframes('QUAD12X')` | 6.5 us | 10.7 us |
+
+The binding adds about 0.15 ms to an M16 frame: the C function alone is
+2.28 ms on the P-core and 13.5 ms on the E-core (a C loop over the same
+frame, `enc.c`, not kept). So the E-core figure is the header's M16 loop
+(three byte stores per pixel), not the binding. A new buffer costs C48
+2.1 ms (the first touch of 6 MB); `out=` avoids it. 3000 iterations of
+every allocating call grew the RSS by 0 KB.
+
+### Tests
+
+`bindings/python/ysp_dpx/tests/test_dpx.py`: 43 tests pass, 8 runs in a
+row (1.0 to 1.3 s a run), on the same machine. They cover open and
+identity, one instance per table, the events' kinds and times (within
+1 ms of the injected time; 22 ns in the run checked), `wait` without the GIL, the
+outputs and their OUT and MARK records against the simulated DOUT edges,
+outputs from two threads, the sequencer set, get and refusal, the video
+mode, the CLUT and a read-back refusal, Pixel Mode and pixel sync, the
+capability table, the sub-frames of QUAD4X and QUAD12X against the C test's
+values and against `ydpx_subframes_get()` compiled from the header with
+the system compiler (skipped without one), the encoders against a Python
+reference and against the C functions, with NumPy, LOST and reconnect, a
+frozen clock, a missing libdpx and the real libdpx with no device (an
+error with the reason in 0.2 ms), a libdpx loaded by another module first
+(the warning), and the close at interpreter exit.
+`bindings/mex/test_mex_dpx.m` has the same checks in MEX; only its
+compile is checked here (`gcc -fsyntax-only`, as C and C++), and CI runs
+it in Octave and MATLAB.
+
 ## What a loopback must measure
 
 A VPixx source gets a tier from a loopback on the rig, not from this page:
@@ -516,7 +641,9 @@ with its server running, no VPixx device.
 - The GREY3X and GREY720 layouts.
 - A DOUT edge at sub-frame k.
 - Sub-frames in gfx.h and screen.h (the design above).
-- A Python binding, a parameter table, a rig-profile family.
+- A parameter table, a rig-profile family.
+- The trigger channel of the bindings for ysp-vis (section Bindings,
+  "Flip-locked outputs: the plan").
 
 ## Open questions
 

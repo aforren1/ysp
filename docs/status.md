@@ -509,6 +509,7 @@ Purpose: VPixx devices (DATAPixx 1 to 3, VIEWPixx, the PROPixx and its controlle
 
 Status:
 
+- Bindings: `ysp-dpx` 0.1.0 (Python) and the MEX `ysp_dpx` 1.0.0 (2026-12-13): the instance with its events (a C ring the reader thread fills without the GIL), outputs, configuration, capabilities, the record ring (the outputs' device times), the sub-frame layout as plain data, the M16 and C48 encoders on buffers (no NumPy), and the fake libdpx compiled in as a simulated system; one instance per libdpx, enforced and named; every time in seconds. 43 Python tests pass on the Linux desktop (CPython 3.12); `test_mex_dpx.m` is compile-checked only, CI runs it. The trigger channel for ysp-vis is specified, not built. [Bindings](dpx.md#bindings).
 - v0.1.0 (2026-12-13): first version. Linux desktop, i5-14500, Debian 12, gcc 12.2: 935 checks against a fake libdpx (C11), ASan with UBSan and ThreadSanitizer clean; compile checks as C99, C11 and C++17; 57 of 57 mutants killed. The real libdpx (2024-10-23) with its server and no device: the open fails with the reason. No VPixx device was attached; tier UNKNOWN. [Design notes, transport and the gfx sub-frame plan](dpx.md).
 
 ### ysp/color.h

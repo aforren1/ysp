@@ -658,6 +658,39 @@ jobs:
           python -m pytest -q bindings/python/share_test/tests bindings/python/ysp_audio/tests
 
   # --------------------------------------------------------------------- #
+  # ysp-dpx (docs/bindings.md, "VPixx: ysp.dpx, ysp_dpx"): ysp/dpx.h with  #
+  # the fake libdpx of tests/adapt compiled in as ysp.dpx.Sim. The tests   #
+  # run on the simulated system and check that a missing libdpx fails     #
+  # cleanly: no VPixx device or install on a runner. Its own job, not a    #
+  # row of python-wheels: the fake is staged too, from tests/adapt.        #
+  # --------------------------------------------------------------------- #
+  python-dpx:
+    name: Python ysp_dpx (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Stage headers and the fake libdpx into the package
+        shell: bash
+        run: |
+          d=bindings/python/ysp_dpx/include
+          mkdir -p $d/ysp $d/adapt
+          cp include/ysp/dpx.h include/ysp/rt.h include/ysp/input.h $d/ysp/
+          cp tests/adapt/dpx_fake.h $d/adapt/
+      - name: Build & test wheels
+        uses: pypa/cibuildwheel@v4.1.0
+        with:
+          package-dir: bindings/python/ysp_dpx
+          output-dir: wheelhouse
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wheels-ysp_dpx-${{ matrix.os }}
+          path: wheelhouse/*.whl
+
+  # --------------------------------------------------------------------- #
   # ysp-vis (docs/bindings.md): ysp/screen.h, ysp/gfx.h and ysp/video.h   #
   # in one Python extension and one MEX core, Windows here, macOS arm64   #
   # in vis-macos and Linux X11 in vis-linux below (Wayland's screen       #
@@ -1072,6 +1105,11 @@ jobs:
       - name: Data set binding test (test_mex_dataset.m)
         working-directory: bindings/mex
         run: octave-cli -q --eval "test_mex_dataset"
+      # The simulated VPixx system (ysp_dpx('sim_reset')); the real libdpx is
+      # absent, so its open must fail with ysp_dpx:nolib.
+      - name: VPixx binding test (test_mex_dpx.m)
+        working-directory: bindings/mex
+        run: octave-cli -q --eval "test_mex_dpx"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -1211,6 +1249,10 @@ jobs:
         uses: matlab-actions/run-command@v3
         with:
           command: cd('bindings/mex'); test_mex_dataset
+      - name: VPixx binding test (test_mex_dpx.m)
+        uses: matlab-actions/run-command@v3
+        with:
+          command: cd('bindings/mex'); test_mex_dpx
 
       - uses: actions/upload-artifact@v7
         with:

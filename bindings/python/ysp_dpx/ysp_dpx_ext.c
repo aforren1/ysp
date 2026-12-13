@@ -1338,7 +1338,7 @@ static int Sim_init(PyObject* self, PyObject* args, PyObject* kwds) {
             if (dp_enum(k, ydb_model_names, "firmware", &m) < 0 || dp_u32(v, "firmware revision", 0xFFFFu, &rev) < 0)
                 return -1;
             if (m < 1 || m > 8) { PyErr_SetString(PyExc_ValueError, "firmware: MODEL_* keys"); return -1; }
-            o.fw[m] = rev ? rev : 0;
+            o.fw[m] = rev;
         }
     }
     if (serial) {

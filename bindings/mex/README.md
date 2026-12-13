@@ -26,6 +26,7 @@ never reused, so a handle kept past its `close` always raises
 | `ysp_timeline.c` | [ysp/timeline.h](../../include/ysp/timeline.h) | [example_timeline.m](example_timeline.m) |
 | `ysp_dataset.c` | [ysp/dataset.h](../../include/ysp/dataset.h) | [example_dataset.m](example_dataset.m) |
 | `ysp_audio.c` | [ysp/audio.h](../../include/ysp/audio.h) | [example_audio.m](example_audio.m), [test_mex_audio.m](test_mex_audio.m) |
+| `ysp_dpx.c` | [ysp/dpx.h](../../include/ysp/dpx.h) | [test_mex_dpx.m](test_mex_dpx.m); the usage is in the `ysp_dpx` section below |
 | `ysp_vis.c` (the core), `ysp_screen.c`, `ysp_gfx.c`, `ysp_video.c` | [ysp/screen.h](../../include/ysp/screen.h), [ysp/gfx.h](../../include/ysp/gfx.h), [ysp/video.h](../../include/ysp/video.h) (ysp-vis: Windows; MATLAB on macOS arm64) | [example_screen.m](example_screen.m), [example_gfx_2afc.m](example_gfx_2afc.m), [example_gfx_rsvp.m](example_gfx_rsvp.m), [example_gfx_stroop.m](example_gfx_stroop.m), [example_gfx_reading.m](example_gfx_reading.m), [test_mex_vis.m](test_mex_vis.m), [test_mex_vis_gfx.m](test_mex_vis_gfx.m), [test_mex_vis_text.m](test_mex_vis_text.m), [test_mex_vis_window.m](test_mex_vis_window.m) |
 
 The two transport headers build on the shared [ysp/rt.h](../../include/ysp/rt.h), so
@@ -1572,6 +1573,38 @@ not taken for one. [docs/bindings.md](../../docs/bindings.md#sharing-one-impleme
 has the rules; [test_mex_share.m](test_mex_share.m) builds the test
 consumer (`tests/share_consumer.c`) and prints `PASS` with the number of
 checks.
+
+## ysp_dpx
+
+`ysp_dpx` wraps [ysp/dpx.h](../../include/ysp/dpx.h): VPixx devices
+(DATAPixx, VIEWPixx, PROPixx) on the ysp_rt clock, with libdpx loaded at
+run time. It includes `../python/ysp_dpx/ysp_dpx_bind.h` (the event ring,
+shared with the Python binding) and `../../tests/adapt/dpx_fake.h` (a fake
+libdpx, compiled in as the simulated system for tests). `build.m` links it
+with `-ldl` on Linux and macOS. The decisions are in
+[docs/bindings.md](../../docs/bindings.md#vpixx-yspdpx-ysp_dpx); every call
+is in [docs/dpx.md](../../docs/dpx.md#bindings).
+
+```matlab
+h = ysp_dpx('open', struct('role', 'vpixx'));       % finds libdpx; ysp_dpx:dpx with the reason if no device
+ysp_dpx('pulse', h, 12, 0.001);                      % DOUT 15:0 = 12 for 1 ms, timed by the device
+ev = ysp_dpx('wait', h, 1.0);                        % RESPONSEPixx buttons: struct array, t in s
+ysp_dpx('seq_set', h, 'QUAD4X');                     % the PROPixx at 480 Hz
+v = ysp_dpx('video', h);
+sf = ysp_dpx('subframes', 'QUAD4X', v.w, v.h, v.period_ns);   % int64: exact ns
+rgb = ysp_dpx('m16_encode', uint16(img));            % h x w x 3 uint8 for VID_M16
+ysp_dpx('close', h);
+```
+
+Without a device: `ysp_dpx('sim_reset')`, then `struct('role', 'r', 'lib',
+'@sim')`. One handle can be open on the real libdpx and one on the
+simulated system: libdpx has one state per process, and a second `'open'`
+raises `ysp_dpx:state` with the role of the open handle. A libdpx that
+another MEX file links statically (Psychtoolbox's `Datapixx`) is a
+separate copy that `ysp_dpx` cannot see; close one before you use the
+other. Errors have the ids `ysp_dpx:<code>`: `arg`, `nolib`, `state`,
+`dpx`, `unsupported`, `readback`, `handle`. `clear ysp_dpx` and
+interpreter exit close every handle.
 
 ## ysp_screen, ysp_gfx, ysp_video (ysp-vis)
 
