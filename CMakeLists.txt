@@ -5,7 +5,7 @@ project(ysp LANGUAGES C CXX)
 # program includes:
 #   ysp::core     rt, timeline, table, json, pack
 #   ysp::methods  stair, quest, aep, trials, dataset
-#   ysp::devices  serial, parallel, input, response, sig, box, device, rigfile, net
+#   ysp::devices  serial, parallel, input, response, sig, box, device, rigfile, net, dpx
 #   ysp::rig      screen, gfx, color, outline, rdk, video, audio
 # or ysp::ysp, all four. Each group carries the include path, the groups its
 # headers include, and what an IMPLEMENTATION translation unit needs to link,
@@ -221,7 +221,7 @@ endif()
 # program registered with ctest too, and one with YSP_ASYNC_<name> ON gets
 # the compile check and that test built a second time with
 # Y<X>_ASYNC defined, which is the opt-in layer that pulls in ysp/rt.h.
-set(YSP_LIBS rt parallel serial stair quest aep table json experiment pack trials dataset timeline input response sig box device rigfile net color rdk outline screen audio gfx video)
+set(YSP_LIBS rt parallel serial stair quest aep table json experiment pack trials dataset timeline input response sig box device rigfile net dpx color rdk outline screen audio gfx video)
 
 # Examples that sit in the folder of the header they mainly show but need
 # another header's build: path, program name (the file's own name, kept from
@@ -390,6 +390,13 @@ set(YSP_PREFIX_net         YNET)
 set(YSP_GROUP_net          devices)
 set(YSP_PLATFORMS_net      Windows Linux Darwin)
 set(YSP_THREADS_net        OFF)
+
+# VPixx glue loads libdpx at run time, so it builds and its test runs
+# without it. Manual mode (ydpx_poll) is its threadless form.
+set(YSP_PREFIX_dpx         YDPX)
+set(YSP_GROUP_dpx          devices)
+set(YSP_PLATFORMS_dpx      Windows Linux Darwin)
+set(YSP_THREADS_dpx        OFF)
 
 # The timeline includes nothing either; it takes times as arguments.
 set(YSP_PREFIX_timeline    YTL)
@@ -747,6 +754,24 @@ if(YSP_BUILD_TESTS AND TEST test_experiment)
     ysp_add_program(compile_experiment_c99 tests/compile/experiment.c core)
     set_target_properties(compile_experiment_c99 PROPERTIES C_STANDARD 99)
     add_test(NAME compile_experiment_c99 COMMAND compile_experiment_c99)
+endif()
+
+# ysp/dpx.h: the fake libdpx as a shared library, whole and without
+# DPxGetNanoTime, for test_dpx's loader part; and the C99 floor.
+if(YSP_BUILD_TESTS AND TARGET test_dpx)
+    foreach(fake dpx_fake dpx_fake_missing)
+        add_library(${fake} MODULE tests/adapt/dpx_fake_lib.c)
+        target_compile_options(${fake} PRIVATE ${YSP_WARNINGS})
+        set_target_properties(${fake} PROPERTIES PREFIX "" C_STANDARD 11 C_STANDARD_REQUIRED ON
+            C_EXTENSIONS OFF C_VISIBILITY_PRESET hidden)
+    endforeach()
+    target_compile_definitions(dpx_fake_missing PRIVATE YDPXFAKE_OMIT_NANOTIME)
+    add_dependencies(test_dpx dpx_fake dpx_fake_missing)
+    set_tests_properties(test_dpx PROPERTIES ENVIRONMENT
+        "YDPX_FAKE_LIB=$<TARGET_FILE:dpx_fake>;YDPX_FAKE_MISSING=$<TARGET_FILE:dpx_fake_missing>")
+    ysp_add_program(compile_dpx_c99 tests/compile/dpx.c devices)
+    set_target_properties(compile_dpx_c99 PROPERTIES C_STANDARD 99)
+    add_test(NAME compile_dpx_c99 COMMAND compile_dpx_c99)
 endif()
 
 # Every header's parameter table against the one row shape (name, type,

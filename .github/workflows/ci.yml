@@ -230,6 +230,8 @@ jobs:
           # code, not crash.
           expect 2 "$bin/net_marker_send"
           expect 2 "$bin/net_stream_view" --list
+          # ysp/dpx.h loads libdpx at run time; CI has none: exit 2.
+          expect 2 "$bin/dpx_info"
 
   # --------------------------------------------------------------------- #
   # Extra Linux toolchains and flag sets, one matrix entry each:           #
