@@ -463,11 +463,11 @@ targets, -O2 for the mutants). Timings ran with nothing else measuring.
 | Compile checks | `tests/compile/eye.c` as C99, C11 and C++17 with warnings as errors (ctest `compile_eye_c99`, `_c`, `_cxx`); `tests/compile/eyelink_abi.cpp` against the kit's headers (ctest `compile_eyelink_abi`, registered when CMake finds `core_expt.h`) |
 | `eye_check` | Without the library: exit 2 with the paths tried; `--dummy --seconds 2`: runs, no samples, exit 0 (1 with `--edf`, because the simulation receives nothing) |
 | RLIMIT_RTPRIO (`test_rtprio` in `test_eye`, needs a hard limit above 0; here 50) | Inside the fake's open: the soft limit 0, and `sched_setscheduler(SCHED_RR, 1)` EPERM; after it: 50 again. `keep_rtprio`: 50 inside, SCHED_RR granted. The real library in `test_eye_sdk` printed "failed to set process priority to realtime" |
-| `tests/adapt/eye_pupil_test.c` (ctest `test_eye_pupil`) | 559 checks of the Pupil decoders and writers on fixed vectors: msgpack, ZMTP framing (whole and in pieces), HTTP and chunked bodies, SDP and the SETUP URL, RTP, RTCP and the NTP eras, the six gaze formats and the eye events, Time Echo, the status JSON, Capture's `t` reply, fixation tracking, notifications, and a BRACKET fit across device time 0 (worst error 0 ns). Under a second |
-| The Pupil backends (ctest `test_eye_pupil_mocks`: `--quick`, 25 s; skips without uv) | `tests/eye/run_pupil_tests.py` runs the mocks and `eye_pupil_test` through the public API and compares its samples, events and MARK records with the mock's log. Core: 561 of 561 samples equal (slots, confidence, the 3D pupil of 528), the device times to the ns; fixation PRESS 8 of 8 and RELEASE 7 of 7 at their times and positions, blinks 4 of 4, all ONLINE; no PROXIMITY; the mark's annotation at the MARK record's time to the ns; record, `v`, a refused command, CALIBRATE to DONE, VALIDATE to DONE, DRIFT refused. Neon, formats 105 (UDP) and 17 (TCP): 661 of 661 samples equal, times within one RTP tick (worst 10.4 us at 90 kHz), 40 of 40 eye events (positions, the saccade's deg/s), PROXIMITY at each change of the worn flag, the mark's event at the MARK record's time |
-| The full run (`run_pupil_tests.py --official`, 83 s) | Also: the official clients decode the mocks' streams to the mocks' logs (Core: 1114 messages through pyzmq and msgpack; Neon: 50 gaze, 6 eye events, Time Echo and an event per format through `pupil-labs-realtime-api`); all six Neon formats on UDP and TCP; Core with 600 KB messages (2 skipped and counted, the rest equal) and pupil time from -1.5 s across 0 (the map straight: host minus device spread 0.19 ms); Neon and Core die and freeze on both transports |
+| `tests/adapt/eye_pupil_test.c` (ctest `test_eye_pupil`) | 601 checks of the Pupil decoders and writers on fixed vectors: msgpack, ZMTP framing (whole and in pieces), HTTP and chunked bodies, SDP and the SETUP URL, RTP, RTCP and the NTP eras, the six gaze formats and the eye events, Time Echo, the status JSON, Capture's `t` reply, fixation tracking, notifications, and a BRACKET fit across device time 0 (worst error 0 ns). From the review: a REP peer that answers `t` with 200 digits, then exactly 64 (refused, the socket kept), the device-time bounds (a fixation at 9e9 s with 1e12 ms, an end past 2^62, `t` of `5e9`, Neon events past the bound or ending before their start, an RTP time past it dropped), SDP levels and a missing or zero-clock `rtpmap`, a new SSRC, a receiver report's bytes, and an HTTP peer on a thread (3 requests on 1 kept connection, `Content-Length: 0` on the body-less POST, a server's `Connection: close` obeyed). Under a second |
+| The Pupil backends (ctest `test_eye_pupil_mocks`: `--quick`, 33 s; skips without uv) | `tests/eye/run_pupil_tests.py` runs the mocks and `eye_pupil_test` through the public API and compares its samples, events and MARK records with the mock's log. Core: 561 of 561 samples equal (slots, confidence, the 3D pupil of 528), the device times to the ns; fixation PRESS 8 of 8 and RELEASE 7 of 7 at their times and positions, blinks 4 of 4, all ONLINE; no PROXIMITY; the mark's annotation at the MARK record's time to the ns; record, `v`, a refused command, CALIBRATE to DONE, VALIDATE to DONE, DRIFT refused. Neon, formats 105 (UDP) and 17 (TCP): 661 of 661 samples equal, times within one RTP tick (worst 10.4 us at 90 kHz), 40 of 40 eye events (positions, the saccade's deg/s), PROXIMITY at each change of the worn flag, the mark's event at the MARK record's time. From the review: Core with `t` answered by 200 digits goes LOST (2.5 ms after the last arrival); a close 0.3 s into a connect whose every step the mock answers after 1.5 s takes 1.2 s (Core and Neon); Neon over UDP sends 5 warm-up datagrams to each server port and a receiver report on each stream, over TCP a report on channel 1; a mock that ends a session 2 s after its last request keeps it (GET_PARAMETER at 1.8 s); an eye-event stream whose SETUP fails leaves gaze RUNNING (401 samples in 2 s, `yeye_info.lib` "...; no eye events") |
+| The full run (`run_pupil_tests.py --official`, 100 s) | Also: the official clients decode the mocks' streams to the mocks' logs (Core: 1114 messages through pyzmq and msgpack; Neon: 50 gaze, 6 eye events, Time Echo and an event per format through `pupil-labs-realtime-api`); all six Neon formats on UDP and TCP; Core with 600 KB messages (2 skipped and counted, the rest equal) and pupil time from -1.5 s across 0 (the map straight: host minus device spread 0.19 ms); Neon and Core die and freeze on both transports; the review's Neon scenarios on both transports. The official client's own warm-up reaches the mock too (5 datagrams a port, as ysp's) |
 | Loss | A mock that dies: LOST 22 to 33 ms after the last arrival (alive() is polled every 50 ms). A mock that freezes, `silent_ns` 500 ms: LOST 519 to 534 ms after. Neon with the glasses unplugged: OPENING, and a TEXT record "connect" with "stream not available" |
-| Fuzz (`tests/fuzz/eye_fuzz.c`) | Every parser of network bytes, 8 targets; the seeds as ctest `eye_fuzz_seeds`; a bounded run under ASan and UBSan in CI (1,000,000 inputs a target). Here, gcc 12 -O1, ASan and UBSan, `setarch -R`: 2,000,000 inputs a target, 16 million in 29 s, no report; the parsers accepted 11 % (Capture's `t`) to 64 % (Neon payloads) of them |
+| Fuzz (`tests/fuzz/eye_fuzz.c`) | Every parser of network bytes, 10 targets (the review added a REP peer's replies as `yeye__pl_core_request` and `_time` take them, and decoded data into backend items through `yeye__plb_take`); 160 seeds as ctest `eye_fuzz_seeds`; a bounded run under ASan and UBSan in CI (1,000,000 inputs a target). Here, gcc 12 -O1, ASan and UBSan, `setarch -R`: 2,000,000 inputs a target, 20 million in 43 s, no report; the parsers accepted 5.8 % (REP replies) to 64 % (Neon payloads) of them |
 
 ### Measurements
 
@@ -503,25 +503,32 @@ were run again after the tick bias changed their lines: killed. `eye-35`
 (RLIMIT_RTPRIO left as it is) is killed by `test_rtprio`; it needs a hard
 limit above 0 (here 50), else that test skips and it survives.
 
-The Pupil part, 21 mutants, `-j 1`: 20 killed. `pupil-01` to `pupil-08`
-(`pupil`: the decoders and writers, under a second a run) cover rounding,
-ZMTP long frames, RTP padding, the RTP tick difference's sign, the NTP
-era, the Time Echo token, a fixation's latest end and the tick bias.
-Three of them survived the first run (truncated seconds, a padding count
-of 0, an earlier fixation end): the unit test had no check that told them
-apart; with checks added, all three are killed. `pupil-09` to `pupil-21`
-(`pupil_live`: the unit checks, then the `--quick` mock run, about 30 s a
-run) cover Core's slots, its 3D pupil, the ONLINE flag, monocular gaze
-and PROXIMITY, Neon's worn flag, the 17-byte format, the saccade's deg/s,
-event times, Neon's silence check, Core's calibration and validation
-notifications, and the BRACKET width limit. `pupil-17` (the MARK record's
-device time not the one the backend sent) survives as expected: with a
-BRACKET map the core and the backend take the same map at the same
-`t_ns`; they differ only on the newest-pair fallback before a map, which
-no test reaches on demand. The live mutants were run again after the
-harness began to kill the mocks' process groups: in the first run, killed
-mocks' Python processes ran on to their `--duration` beside later runs
-(the same results).
+The Pupil part, 38 mutants, `-j 1`, 779 s: 37 killed. `pupil-01` to
+`pupil-08` (`pupil`: the decoders and writers, under a second a run)
+cover rounding, ZMTP long frames, RTP padding, the RTP tick difference's
+sign, the NTP era, the Time Echo token, a fixation's latest end and the
+tick bias. Three of them survived the first run (truncated seconds, a
+padding count of 0, an earlier fixation end): the unit test had no check
+that told them apart; with checks added, all three are killed.
+`pupil-09` to `pupil-21` (`pupil_live`: the unit checks, then the
+`--quick` mock run, about 33 s a run) cover Core's slots, its 3D pupil,
+the ONLINE flag, monocular gaze and PROXIMITY, Neon's worn flag, the
+17-byte format, the saccade's deg/s, event times, Neon's silence check,
+Core's calibration and validation notifications, and the BRACKET width
+limit. `pupil-22` to `pupil-38` are the review's fixes: unit (a reply
+longer than its buffer, the 2^62 bounds in `t`, fixation ends, seconds
+and Neon events, an RTP time past the bound, SDP levels and a missing
+`rtpmap`, a new SSRC, `Content-Length: 0`, the kept connection) and live
+(a close during a slow connect, a failed eye-event stream, the UDP
+warm-up, receiver reports, the RTSP keepalive). `pupil-17` (the MARK
+record's device time not the one the backend sent) survives as expected:
+the BRACKET fit is ready from its first pair (measured: pairs 1, ready 1
+with a 4 s probe period), so the core and the backend take the same map
+at the same `t_ns`; the newest-pair fallback runs only in the step that
+took the first pair, before the fit is published, which no test reaches
+on demand. The run shared the machine with another mutant run, so the
+live kills that could come from a timing check (`pupil-18`, `21`, `34`
+to `38`) were run again alone on a quiet machine: all 7 killed (309 s).
 
 ### Sanitizers
 
@@ -529,8 +536,8 @@ mocks' Python processes ran on to their `--duration` beside later runs
 fake as a shared library, run under `setarch -R`): all checks pass, no
 report. After the Pupil merge, again with the fake compiled in: all
 checks pass, `test_rtprio` too, no report. `eye_pupil_test` the same way:
-559 unit checks, then the full mock run (`run_pupil_tests.py`, every
-scenario on both transports, 72 s): no report, every comparison equal.
+601 unit checks, then the full mock run (`run_pupil_tests.py`, every
+scenario on both transports, 88 s): no report, every comparison equal.
 Not run under ThreadSanitizer.
 
 ## Not done

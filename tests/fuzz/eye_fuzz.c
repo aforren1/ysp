@@ -314,7 +314,9 @@ static void t_reply(const uint8_t* p, size_t n) {
             char r[64];
             double d = 0.0;
             int64_t ns = 0;
-            int k = yeye__pl_core_reply(&z, r, sizeof r);
+            int k;
+            r[0] = 1;   /* E_BIG must clear it */
+            k = yeye__pl_core_reply(&z, r, sizeof r);
             if (k >= 0) {
                 if ((size_t)k >= sizeof r || r[k] != 0) abort();
                 if (yeye__pl_parse_seconds(r, (size_t)k, &d, &ns) == 0) {
