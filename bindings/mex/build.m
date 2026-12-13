@@ -157,6 +157,11 @@ function build(name)
                 args(end+1:end+2) = {'-ldl', '-lm'};   %#ok<AGROW>
             end
         end
+        if strcmp(srcs{i}, 'ysp_dpx.c') && ~ispc
+            % ysp/dpx.h loads libdpx at run time (dlopen); glibc before
+            % 2.34 keeps dlopen in libdl.
+            args(end+1:end+2) = {'-ldl', '-lm'};   %#ok<AGROW>
+        end
         if strcmp(srcs{i}, 'ysp_vis.c') && is_linux
             % SDL3's own list is -pthread -lm (tools/vendor_vis.py, the
             % stamp); HarfBuzz needs libstdc++'s operator new; dl for the
