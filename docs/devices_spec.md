@@ -10,7 +10,10 @@ the per-user folders), `ysp/input.h` v0.3.0, `ysp/response.h` v0.1.4,
 profile (section 11.2) was decided on 2026-10-09 and is built:
 `ysp/rigfile.h` v0.1.0 on the strict JSON reader `ysp/json.h` v0.1.0. Step
 4 of section 14.2 (LSL) is built on 2026-10-09: `ysp/net.h` v0.1.0 and
-`ysp/rigfile.h` v0.2.0 (family `lsl`) (docs/net.md). The rest is not built. No device in this document was attached to the
+`ysp/rigfile.h` v0.2.0 (family `lsl`) (docs/net.md). Step 6's eye
+trackers are built on 2026-12-13: `ysp/eye.h` v0.1.0 with the EyeLink,
+Pupil Labs Neon and Pupil Labs Core backends (docs/eye.md). The rest is
+not built. No device in this document was attached to the
 development machine, and no timing number in it was measured on a device
 here. A number from another source carries its
 source. "Unverified" marks a statement that was not checked against a
@@ -356,7 +359,8 @@ crossings). Not measured: the bridge above 4 kHz in total.
 | `ysp/hid.h` | new, later | HID enumeration, input reports on overlapped reads, output and feature reports | OS (SetupAPI and hid.dll; hidraw; IOKit on macOS) |
 | `ysp/net.h` | v0.1.0, built 2026-10-09 (LSL only) | LSL inlets and outlets with liblsl loaded at run time (docs/net.md); later: TCP and UDP transports, cross-machine clock offsets | `ysp/rt.h`, `ysp/input.h`; liblsl at run time |
 | `ysp/audio.h` | v0.2.0 exists | Capture (planned): sample blocks on the capture fit, for the edge detector | miniaudio |
-| `ysp/eyelink.h`, `ysp/tobii.h`, `ysp/labjack.h`, `ysp/daqmx.h`, `ysp/dpx.h` | new, later, one each | Vendor glue: the vendor library loaded at run time, only the functions used declared | the vendor library at run time |
+| `ysp/eye.h` | v0.1.0, built 2026-12-13 (EyeLink, Pupil Labs Neon and Core) | Eye trackers, one header with a backend per vendor (decided 2026-12-13, user; it replaces the planned `ysp/eyelink.h` and `ysp/tobii.h`): EyeLink's library loaded at run time, the Pupil devices' network protocols written in the header, the lifecycle, BRACKET and SDK clock fits, samples to a stream ring and a newest slot, events to the sink, marks, recording, the tracker's file, calibration without drawing (docs/eye.md) | `ysp/rt.h`, `ysp/input.h`; the vendor library at run time |
+| `ysp/labjack.h`, `ysp/daqmx.h`, `ysp/dpx.h` | new, later, one each | Vendor glue: the vendor library loaded at run time, only the functions used declared | the vendor library at run time |
 
 Why `ysp/device.h` and `ysp/box.h` are two headers: a decoder is pure
 computation and is fuzzed on bytes; the device layer has threads and OS
@@ -503,10 +507,10 @@ hardware can check now.
 | Analog edges | photodiode or microphone on line-in; force sensor or photodiode on a DAQ or a board's ADC | audio capture; DAQ; serial | sample blocks | the capture fit, the DAQ's clock | `ysp/device.h` edge detector (pure) on `ysp/audio.h` capture or a DAQ glue | Line-in, when capture exists |
 | HID vendor devices | Teensy raw HID, response pads in generic HID mode | HID | per device | HOST, or FIT if the report carries a time | `ysp/hid.h`, decoder in `ysp/box.h` | With a Teensy |
 | LSL inlets | any LSL stream: EEG, physiology, trackers with LSL apps | LSL | LSL | SDK (LSL's offset estimate) | `ysp/net.h` | Yes: a local outlet on the same laptop |
-| EyeLink | EyeLink 1000 Plus, Portable Duo | Ethernet, vendor library | vendor | BRACKET or the SDK's offset | `ysp/eyelink.h` | No tracker |
-| Tobii Pro | Spectrum, Fusion, Spark | USB or Ethernet, vendor library | vendor | SDK (system time stamps) | `ysp/tobii.h` | No tracker |
+| EyeLink | EyeLink 1000 Plus, Portable Duo | Ethernet, vendor library | vendor | BRACKET (default) and the SDK's offset, both fitted and logged | `ysp/eye.h` (v0.1.0, 2026-12-13; one header for eye trackers, decided 2026-12-13, user) | No tracker; the library's simulation and a fake (docs/eye.md) |
+| Tobii Pro | Spectrum, Fusion, Spark | USB or Ethernet, vendor library | vendor | SDK (system time stamps) | a `ysp/eye.h` backend, later (decided 2026-12-13, user) | No tracker |
 | Gazepoint | GP3 | TCP, XML (Open Gaze API, port 4242) | text | SDK if `TIME_TICK` is QPC (unverified), else HOST | `ysp/net.h` and `ysp/box.h` | No |
-| Pupil Labs | Core (ZMQ and msgpack), Neon (real-time API) | network | vendor | BRACKET (Core's `t` query; Neon's Time Echo) | later; or through their LSL app | No |
+| Pupil Labs | Core (ZMQ and msgpack), Neon (real-time API) | network | vendor | BRACKET (Core's `t` query; Neon's Time Echo) | `ysp/eye.h` backends (built in v0.1.0, 2026-12-13; decided 2026-12-13, user); or through their LSL app | No device; mocks that the vendors' clients check (docs/eye.md) |
 | VPixx inputs | DATAPixx digital and analog in, button boxes on it | USB, libdpx | vendor | the device's clock, BRACKET | `ysp/dpx.h` | No |
 | Tablets, touch | Wacom, touch screens | SDL pen and touch (Windows Ink, not Wintab) | SDL | message time on Windows and macOS (tier 3); SDL's queue time on X11 (docs/input.md, "Drawing tablets (pens)") | `ysp/screen.h` | Touchpad only (it is a mouse to Windows); no tablet |
 
@@ -520,7 +524,7 @@ hardware can check now.
 | DIY boards | Arduino, Teensy with ysp firmware | USB-CDC or raw HID | ysp line protocol | `ysp/box.h` | With a board |
 | DAQ | LabJack U3, U6, T4, T7; NI-DAQmx; MCC | vendor library | vendor | `ysp/labjack.h`, `ysp/daqmx.h` | No |
 | Video-locked | VPixx Pixel Mode, pixel sync | the display | `ysp/screen.h` codes (exist) | `ysp/screen.h`, `ysp/dpx.h` for the device side | No |
-| Markers | LSL string or int markers; EyeLink messages | LSL; vendor | text or int | `ysp/net.h`; `ysp/eyelink.h` | LSL: yes, locally |
+| Markers | LSL string or int markers; EyeLink messages | LSL; vendor | text or int | `ysp/net.h`; `ysp/eye.h` (`yeye_mark()`, v0.1.0) | LSL: yes, locally; EyeLink: the library's simulation only |
 | Serial lines | DTR or RTS as a TTL | serial | a line state | `ysp/serial.h` `yser_set_dtr` (exists) | With a USB-serial adapter |
 
 ## 11. The player and the designer
@@ -974,6 +978,17 @@ After these, in order:
    Cedrus XID decoder of step 2.
 6. EyeLink glue (rank 4), audio capture and the edge detector (rank 6),
    Tobii, `ysp/hid.h`, DAQ glue, VPixx.
+   EyeLink built 2026-12-13 (docs/eye.md): `ysp/eye.h` v0.1.0, one header
+   for eye trackers with a backend per vendor (decided 2026-12-13, user;
+   Tobii and Pupil Labs become backends; Neon and Core are built the same
+   day, Tobii is not), the
+   lifecycle with reconnect, BRACKET and SDK fits of the tracker's clock,
+   samples to a stream ring and a sequence-locked newest slot, the
+   tracker's events through the sink, marks with a ysp_rt time, raw
+   commands, recording, the EDF, and a calibration the frame loop drives
+   and draws. Checked against a fake libeyelink_core and the real
+   library's simulation; the Pupil backends against mocks. Not run: a
+   tracker, a Neon, a Pupil Core.
 
 ## 15. The `ysp/box.h` proposal of 2026-10-08: what stays, what changes
 

@@ -64,6 +64,15 @@ jobs:
       - name: Compile checks
         run: ctest --test-dir build -C Release --output-on-failure
 
+      # ysp/eye.h's Pupil network parsers: a bounded self-driven fuzz run
+      # under ASan and UBSan (ctest above runs only the seeds). 15 s on the
+      # Linux desktop.
+      - name: ysp/eye.h Pupil parsers, fuzzed
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          gcc -std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -DYSP_FUZZ_SELF -Iinclude -o eye_self tests/fuzz/eye_fuzz.c -lm -ldl -lpthread
+          ./eye_self 1000000
+
       # ysp/trials.h's jitter draws are integer arithmetic and must give the
       # same golden digests under any optimization (ctest above checks the
       # default build; MSVC /fp:fast was checked by hand).
@@ -230,6 +239,7 @@ jobs:
           # code, not crash.
           expect 2 "$bin/net_marker_send"
           expect 2 "$bin/net_stream_view" --list
+          expect 2 "$bin/eye_check"                    # no libeyelink_core
 
   # --------------------------------------------------------------------- #
   # Extra Linux toolchains and flag sets, one matrix entry each:           #

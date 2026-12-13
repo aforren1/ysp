@@ -756,6 +756,11 @@ priority. The runs above include that, with no drop. A shader compile at
 FIFO keeps its CPU until it ends; with fewer CPUs than compiler threads
 that would stall the desktop during open. Not measured.
 
+## A record source for ysp/eye.h (v0.10.3)
+
+`YRT_SRC_EYE` (13) is the source of `ysp/eye.h`'s records (docs/eye.md).
+The number follows `YRT_SRC_DEVICE` (12). Nothing else changed.
+
 ## Windows 11 power throttling
 
 Windows 11 can throttle a process when all its windows are minimized,

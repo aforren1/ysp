@@ -1,0 +1,803 @@
+# ysp/eye.h mutants: the clock maps, the newest slot, the lifecycle, the
+# marks, the samples and events, recording and files, calibration, the
+# loader's bookkeeping. The test runs the fake libeyelink_core compiled in
+# (desc.eyelink_fns), real time and threads: about 25 s a run. Linux.
+# eye-35, eye-42 and eye-43 need a hard RLIMIT_RTPRIO above 0 (an rtprio
+# grant), else test_sched's grant half skips and they survive.
+# The pupil- mutants: "pupil" runs eye_pupil_test's decoder and writer
+# checks (no network, under a second); "pupil_live" runs them, then
+# tests/eye/run_pupil_tests.py --quick on the mutant (uv, Python 3.12,
+# pyzmq: about 30 s).
+# docs/eye.md lists the results.
+header = "ysp/eye.h"
+
+[test.eye]
+source = "tests/adapt/eye_test.c"
+compiler = "gcc"
+flags = ["-std=c11", "-O2", "-w"]
+libs = ["-lm", "-ldl", "-lpthread"]
+timeout = 180
+
+[test.pupil]
+source = "tests/adapt/eye_pupil_test.c"
+compiler = "gcc"
+flags = ["-std=c11", "-O2", "-w"]
+libs = ["-lm", "-ldl", "-lpthread"]
+timeout = 60
+
+[test.pupil_live]
+source = "tests/adapt/eye_pupil_test.c"
+compiler = "gcc"
+flags = ["-std=c11", "-O2", "-w"]
+libs = ["-lm", "-ldl", "-lpthread"]
+timeout = 300
+env = { YEYE_PUPIL_LIVE = "1", YEYE_PUPIL_TESTS = "{repo}/tests/eye" }
+
+[[mutant]]
+id = "eye-01"
+name = "no clamp at the arrival"
+test = "eye"
+why = "A sample cannot happen after it arrived; a map past the arrival is a fit's error (an SDK estimate behind the tracker)."
+find = '''    if (t > t_read) { t = t_read; e->st.clamped++; }
+'''
+replace = ''
+
+[[mutant]]
+id = "eye-02"
+name = "the newest slot's reader ignores an odd count"
+test = "eye"
+why = "An odd count means the reader thread is writing: a copy then mixes two samples."
+find = '''        if (s1 & 1u) continue;
+'''
+replace = ''
+
+[[mutant]]
+id = "eye-03"
+name = "the newest slot's reader does not check the count again"
+test = "eye"
+why = "Only an unchanged count proves that no write overlapped the copy."
+find = '''        if (s1 != s2) continue;
+'''
+replace = ''
+
+[[mutant]]
+id = "eye-04"
+name = "the newest slot's writer does not make the count odd"
+test = "eye"
+why = "Without the odd count before the words change, a reader that started before the write and ends during it sees two equal counts."
+find = '''    yeye__st(&e->nseq, s + 1u);
+'''
+replace = ''
+
+[[mutant]]
+id = "eye-05"
+name = "no GAP record after a loss"
+test = "eye"
+why = "The log must say when samples could not arrive (docs/devices_spec.md 4.7)."
+find = '        yeye__rec(e, (uint16_t)YEYE_REC_GAP, t, &u);'
+replace = '        (void)u;'
+
+[[mutant]]
+id = "eye-06"
+name = "no silence check"
+test = "eye"
+why = "A tracker that records and sends nothing (a link that hangs without dropping) must not look like a quiet one."
+find = '''        if (t - since > e->d.silent_ns) { yeye__lose(e, YEYE_WHY_SILENT); return; }
+'''
+replace = '''        (void)since;
+'''
+
+[[mutant]]
+id = "eye-07"
+name = "a loss keeps the recording on"
+test = "eye"
+why = "After a loss the tracker no longer records for this connection; the caller must see OFF and start again."
+find = '''    yeye__set_record(e, YEYE_RECORD_OFF, YEYE_WHY_LOST);
+'''
+replace = ''
+
+[[mutant]]
+id = "eye-08"
+name = "the fits kept across a reconnect"
+test = "eye"
+why = "A Host PC that restarted has a new clock; the old map puts its samples seconds off until the fit's own restart rule catches up."
+find = '''    e->st.opens++;
+    /* a new connection: the tracker's clock may have restarted */
+    yeye__fits_open(e);
+'''
+replace = '''    e->st.opens++;
+'''
+
+[[mutant]]
+id = "eye-09"
+name = "a mark's delay not sent"
+test = "eye"
+why = "EyeLink stamps a message when it arrives; without the delay the mark sits at the send, not at its event."
+find = '    int64_t ms = late_ns > 0 ? (late_ns + 500000) / 1000000 : 0;'
+replace = '    int64_t ms = 0;'
+
+[[mutant]]
+id = "eye-10"
+name = "marks sent before their time"
+test = "eye"
+why = "A mark for a flip 300 ms ahead must wait for it: sent early it would carry no delay and a wrong stamp."
+find = '        if (e->q_n == 0 || (e->q[e->q_head].kind == YEYE__Q_MARK && e->q[e->q_head].t > t)) {'
+replace = '        if (e->q_n == 0) {'
+
+[[mutant]]
+id = "eye-11"
+name = "the 2 kHz half-ms flag ignored"
+test = "eye"
+why = "At 2 kHz two samples share a ms stamp; SAMPLE_ADD_OFFSET is the half ms of the second."
+find = '((s->flags & YEYE__EL_ADD_OFFSET) ? 500000 : 0)'
+replace = '0'
+
+[[mutant]]
+id = "eye-12"
+name = "a missing value taken as gaze"
+test = "eye"
+why = "EyeLink marks a lost eye with -32768 and a 0 pupil; as gaze it would jump a contingent display to the corner."
+find = '                if (x != x || y != y || !(s->pa[k] > 0.0f)) continue;'
+replace = '                if (0) continue;'
+
+[[mutant]]
+id = "eye-13"
+name = "the bracket's start as the pair's time"
+test = "eye"
+why = "BRACKET pairs are late by at most the bracket: the end, not the start, bounds the reply (ysp/rt.h, DEVICE CLOCK FIT)."
+find = '(void)yrt_fit_add(&e->bracket, yeye__ticks(dev), t1, t1 - t0);'
+replace = '(void)yrt_fit_add(&e->bracket, yeye__ticks(dev), t0, t1 - t0);'
+
+[[mutant]]
+id = "eye-14"
+name = "the probe does not wait for the reply"
+test = "eye"
+why = "The reply comes 0.1 to 1 ms after the request; one read finds nothing and the BRACKET map never forms."
+find = '        if (r != 0 || c >= end) break;'
+replace = '        break;'
+
+[[mutant]]
+id = "eye-15"
+name = "no PROXIMITY events"
+test = "eye"
+why = "Track loss is the event a contingent design must react to; the samples alone carry it only as NaN."
+find = '''                    ev.value = now_valid ? 1.0f : 0.0f;
+                    yeye__push(e, &ev);'''
+replace = '''                    ev.value = now_valid ? 1.0f : 0.0f;
+                    (void)ev;'''
+
+[[mutant]]
+id = "eye-16"
+name = "a dropped link not seen"
+test = "eye"
+why = "The library says the link is down; waiting for silence instead gives the wrong reason, and none when not recording."
+find = '''        if (!be->alive(e)) { yeye__lose(e, YEYE_WHY_DISCONNECTED); return; }
+'''
+replace = ''
+
+[[mutant]]
+id = "eye-17"
+name = "the SDK map stamps by default"
+test = "eye"
+why = "BRACKET is the default (docs/eye.md, Decisions): the SDK's estimate carries the library's own unmeasured offset."
+find = '    int sdk_first = e->d.clock == YEYE_CLOCK_SDK;'
+replace = '    int sdk_first = 1;'
+
+[[mutant]]
+id = "eye-18"
+name = "a drift check kept but not applied"
+test = "eye"
+why = "A drift check the caller keeps must move the tracker's correction; else the next trial runs on the old one."
+find = '''            if (b->cal_what == YEYE_CAL_DRIFT) return b->f.eyelink_apply_driftcorr() == 0 ? YEYE_OK : YEYE_ERR_TRACKER;'''
+replace = '''            if (b->cal_what == YEYE_CAL_DRIFT) return YEYE_OK;'''
+
+[[mutant]]
+id = "eye-19"
+name = "close leaves the tracker recording"
+test = "eye"
+why = "A closed session must not leave the Host PC recording into the EDF."
+find = '''    if (recording) (void)b->f.eyelink_data_stop();
+'''
+replace = ''
+
+[[mutant]]
+id = "eye-20"
+name = "close leaves the file open"
+test = "eye"
+why = "An EDF left open on the Host PC cannot be received and is lost if the next session opens another."
+find = '''    if (e->file_open) { (void)b->f.close_data_file(); e->file_open = 0; }
+'''
+replace = ''
+
+[[mutant]]
+id = "eye-21"
+name = "close drops the marks in the queue"
+test = "eye"
+why = "A mark made just before close (the session's last trigger) must reach the file."
+find = '''        /* the marks already queued go out before the link closes */
+        yeye__drain_queue(e);
+'''
+replace = ''
+
+[[mutant]]
+id = "eye-22"
+name = "the mark's tracker time not logged"
+test = "eye"
+why = "The MARK record lets the analysis place the mark on the tracker's clock from the log alone."
+find = '''    u.i64[2] = dev;
+'''
+replace = '''    u.i64[2] = 0;
+'''
+
+[[mutant]]
+id = "eye-23"
+name = "the tracker's ms not unwrapped"
+test = "eye"
+why = "A Host PC up 49.7 days wraps its 32-bit ms; the samples after the wrap would map 49.7 days back."
+find = '    full = b->last_full_ms + (int64_t)(int32_t)(ms - (uint32_t)b->last_full_ms);'
+replace = '    full = (int64_t)ms;'
+
+[[mutant]]
+id = "eye-24"
+name = "an event at its arrival, not at its own time"
+test = "eye"
+why = "The tracker reports a fixation's end tens of ms after it; the event's time is entime (sttime for a start)."
+find = '            it->dev_ns = yeye__el_ms(b, start ? v->sttime : v->entime) * 1000000;'
+replace = '            it->dev_ns = b->last_full_ms * 1000000;'
+
+[[mutant]]
+id = "eye-25"
+name = "two EyeLink instances in a process"
+test = "eye"
+why = "libeyelink_core keeps one connection; a second instance would close the first's link."
+find = '    if (yeye__xchg(&yeye__el_owner, 1) != 0) {'
+replace = '    if (0) {'
+
+[[mutant]]
+id = "eye-26"
+name = "a full ring overwrites"
+test = "eye"
+why = "A drop must never overwrite what the consumer has not read; the oldest samples are the ones it expects next."
+find = '    if (head - yeye__ld(&s->tail) > s->mask) {'
+replace = '    if (0) {'
+
+[[mutant]]
+id = "eye-27"
+name = "BRACKET minus SDK with the sign turned"
+test = "eye"
+why = "The CLOCKS record's sign says which map is later; the analysis reads it that way."
+find = '        d = yrt_fit_map(&e->bracket, yeye__ticks(dev)) - yrt_fit_map(&e->sdk, yeye__ticks(dev));'
+replace = '        d = yrt_fit_map(&e->sdk, yeye__ticks(dev)) - yrt_fit_map(&e->bracket, yeye__ticks(dev));'
+
+[[mutant]]
+id = "eye-28"
+name = "a wrong link version retried"
+test = "eye"
+why = "A library that does not match the tracker never will; FAILED says so, retrying hides it."
+find = '    if (rc == YEYE__EL_WRONG_LINK) {'
+replace = '    if (0) {'
+
+[[mutant]]
+id = "eye-29"
+name = "gaze events while they are off"
+test = "eye"
+why = "4000 events a second at 2 kHz binocular would flood the bridge (docs/devices_spec.md 4.8)."
+find = '        if (e->d.gaze_events && (s->flags & mine)) {'
+replace = '        if ((s->flags & mine)) {'
+
+[[mutant]]
+id = "eye-30"
+name = "no quantization in the early uncertainty"
+test = "eye"
+why = "A map from a few 1 ms replies is late by up to 1 ms more than its bracket; unc_us must say so."
+find = '(fi->points < 8 ? yeye__be(e)->quantum_ns : 0)'
+replace = '0'
+
+[[mutant]]
+id = "eye-31"
+name = "the last calibration's result over a queued start"
+test = "eye"
+why = "Right after yeye_cal_start() the poll must not report the previous procedure's end. test_cal_race slows the reader's clock (200 us a read) so that a start lands between its look at the request slot and its publish in about 1 of 10 tries (14 to 16 of 150 in three runs)."
+find = '    if (!(e->req.state == YEYE__REQ_QUEUED && e->req.op == YEYE__OP_CAL_START)) e->cal_snap = e->cal;'
+replace = '    e->cal_snap = e->cal;'
+
+[[mutant]]
+id = "eye-32"
+name = "no back-off after a request without a reply"
+test = "eye"
+why = "Each unanswered request spins 5 ms; at 40 a second a tracker that does not answer would take a fifth of a core."
+find = '''        e->next_bracket = yeye__now(e) + YRT_S(1);
+'''
+replace = ''
+
+[[mutant]]
+id = "eye-33"
+name = "probes in the simulation"
+test = "eye"
+why = "The simulation answers no time request: every probe would spin its 5 ms."
+find = '    if (t >= e->next_probe && !e->info.dummy) {'
+replace = '    if (t >= e->next_probe) {'
+
+[[mutant]]
+id = "eye-34"
+name = "the newest slot never written"
+test = "eye"
+why = "A gaze-contingent display reads only the newest slot."
+find = '    if (have_last) yeye__newest_put(e, &last);'
+replace = '    (void)have_last;'
+
+[[mutant]]
+id = "eye-35"
+name = "no real-time filter on the connect helper"
+test = "eye"
+why = "The open asks for SCHED_RR 99; under an rtprio grant the library's thread would inherit it, and a busy inherited real-time thread froze the PDS-kernel rig. Needs a hard RLIMIT_RTPRIO above 0."
+find = '''    e->conn_filtered = yeye__no_rt_filter();'''
+replace = '''    e->conn_filtered = 0;'''
+
+[[mutant]]
+id = "eye-36"
+name = "a failed open not closed"
+test = "eye"
+why = "A failed open leaves the library's thread running; unloading the library under it ended the process (SIGSEGV with libeyelink_core 2.0.0.548), and each try would add a thread."
+find = '''    if (rc != 0 || b->f.eyelink_is_connected() == 0) b->f.close_eyelink_connection();'''
+replace = '''    if (rc == 0 && b->f.eyelink_is_connected() == 0) b->f.close_eyelink_connection();'''
+
+[[mutant]]
+id = "eye-37"
+name = "close does not close a link a connect in progress made"
+test = "eye"
+why = "Closed during a connect that then succeeds, the session would leave the library connected (and its thread running)."
+find = '''        if (e->conn_rc == YEYE_OK) be->disconnect(e, 0);'''
+replace = ''
+
+[[mutant]]
+id = "eye-38"
+name = "the connect on the calling thread"
+test = "eye"
+why = "The open sets its caller to SCHED_OTHER and blocks for its time-out without a tracker: on the reader or a manual caller, an elevated frame thread loses its policy and yeye_poll() blocks 2 s."
+find = '''    if (yeye__conn_start(e)) { e->conn_busy = 1; return; }'''
+replace = '''    if (1) { yeye__conn_body(e); yeye__connected(e); return; }'''
+
+[[mutant]]
+id = "eye-39"
+name = "the helper inherits its creator's policy"
+test = "eye"
+why = "Made by an elevated reader or a manual caller, the helper (and the library's thread it starts) would run that thread's policy."
+find = '''    if (pthread_attr_setinheritsched(&a, PTHREAD_EXPLICIT_SCHED) == 0 &&
+        pthread_attr_setschedpolicy(&a, SCHED_OTHER) == 0 && pthread_attr_setschedparam(&a, &sp) == 0)
+        made = pthread_create(&th, &a, yeye__conn_thread, e) == 0;'''
+replace = '''    if (pthread_attr_setinheritsched(&a, PTHREAD_INHERIT_SCHED) == 0 &&
+        pthread_attr_setschedpolicy(&a, SCHED_OTHER) == 0 && pthread_attr_setschedparam(&a, &sp) == 0)
+        made = pthread_create(&th, &a, yeye__conn_thread, e) == 0;'''
+
+[[mutant]]
+id = "eye-40"
+name = "no back-off between failed tries"
+test = "eye"
+why = "Without a tracker every try takes the library's time-out; the back-off keeps the tries, and their traffic, sparse."
+find = '''    int sh = e->conn_fails < 1 ? 0 : e->conn_fails > 4 ? 3 : e->conn_fails - 1;'''
+replace = '''    int sh = 0;'''
+
+[[mutant]]
+id = "eye-41"
+name = "the next try not timed from the end of the last"
+test = "eye"
+why = "An open outlasts retry_ns without a tracker; timed from its start, the next try followed at once, back to back."
+find = '''        e->st.open_fails++;
+        e->next_try = yeye__retry_at(e);
+        return;
+    }
+    e->conn_fails = 0;'''
+replace = '''        e->st.open_fails++;
+        return;
+    }
+    e->conn_fails = 0;'''
+
+[[mutant]]
+id = "eye-42"
+name = "the fallback demotes old real-time threads too"
+test = "eye"
+why = "Only a thread the connect started is the library's; a frame or audio thread real-time before it must keep its policy. Needs a hard RLIMIT_RTPRIO above 0."
+find = '''        if (j < nb) continue;'''
+replace = ''
+
+[[mutant]]
+id = "eye-43"
+name = "the fallback leaves SCHED_RR"
+test = "eye"
+why = "The library asks for SCHED_RR 99; a thread that got it must go back to SCHED_OTHER. Needs a hard RLIMIT_RTPRIO above 0."
+find = '''        if (pol == SCHED_FIFO || pol == SCHED_RR) {'''
+replace = '''        if (pol == SCHED_FIFO) {'''
+
+[[mutant]]
+id = "eye-44"
+name = "the end of a procedure taken as accepted"
+test = "eye"
+why = "eyelink_cal_result() reports the end; the tracker then waits at its result screen and the old calibration stays in use until Enter."
+find = '''        c->state = YEYE_CAL_RESULT;'''
+replace = '''        c->state = YEYE_CAL_DONE;'''
+
+[[mutant]]
+id = "eye-45"
+name = "a kept result never reaches the tracker"
+test = "eye"
+why = "Keeping a calibration is Enter at the result screen; without it the tracker discards it."
+find = '''            return b->f.eyelink_send_keybutton((uint16_t)YEYE__EL_KEY_ENTER, 0, YEYE__EL_KB_PRESS) == 0 ? YEYE_OK'''
+replace = '''            return 1 ? YEYE_OK'''
+
+[[mutant]]
+id = "eye-46"
+name = "a discarded result without Escape"
+test = "eye"
+why = "Discarding is Escape at the result screen (EyeLink 1000 Plus manual, p. 52); going off line alone leaves the screen without a decision."
+find = '''            (void)b->f.eyelink_send_keybutton((uint16_t)YEYE__EL_KEY_ESC, 0, YEYE__EL_KB_PRESS);'''
+replace = '''            (void)0;'''
+
+[[mutant]]
+id = "eye-47"
+name = "a kept result stays RESULT"
+test = "eye"
+why = "After yeye_cal_accept() at RESULT the poll must say DONE, or the caller's loop never ends."
+find = '''            if (result) {'''
+replace = '''            if (0) {'''
+
+[[mutant]]
+id = "eye-48"
+name = "no STARTING snapshot with a calibration's request"
+test = "eye"
+why = "Right after yeye_cal_start() the poll must show that start, not the last procedure's end, which the caller would take for this one's."
+find = '''        memset(&e->cal_snap, 0, sizeof e->cal_snap);
+        e->cal_snap.state = YEYE_CAL_STARTING;
+        e->cal_snap.what = what;'''
+replace = ''
+
+[[mutant]]
+id = "eye-49"
+name = "the SDK estimate fitted as unbiased"
+test = "eye"
+why = "The estimate lags the tracker and never decreases (eyelink.h): least squares put the map late by the mean lag."
+find = '''    fd.mode = YRT_FIT_LATE;'''
+replace = '''    fd.mode = YRT_FIT_UNBIASED;'''
+
+[[mutant]]
+id = "eye-50"
+name = "no 0 prefix for a text that starts with a number"
+test = "eye"
+why = "Data Viewer reads a leading number as the message's delay: '12 apples' sent at once would be placed 12 ms early."
+find = '''    } else if (ms > 0 || (text[0] >= '0' && text[0] <= '9') ||'''
+replace = '''    } else if (ms > 0 || (0) ||'''
+
+[[mutant]]
+id = "eye-51"
+name = "yeye_newest() spins without end"
+test = "eye"
+why = "A reader thread preempted inside its write would hold the frame thread until it runs again."
+find = '''            else if (t - t0 > YEYE__NEWEST_NS) return false;'''
+replace = '''            else if (t - t0 > YEYE__NEWEST_NS && 0) return false;'''
+
+[[mutant]]
+id = "pupil-01"
+name = "seconds to ns truncated"
+test = "pupil"
+why = "Pupil time is float seconds; truncation puts every Core sample up to 1 ns early and breaks the exact match of a time with its mark."
+find = '    *ns = x >= 0 ? (int64_t)(x + 0.5) : -(int64_t)(-x + 0.5);'
+replace = '    *ns = (int64_t)x;'
+
+[[mutant]]
+id = "pupil-02"
+name = "ZMTP long frames read as short"
+test = "pupil"
+why = "Capture's 3D pupil data exceed 255 bytes: a long frame has an 8-byte size."
+find = '            need = (z->hdr[0] & 0x02) ? 9u : 2u;'
+replace = '            need = 2u;'
+
+[[mutant]]
+id = "pupil-03"
+name = "the RTP padding count of 0 accepted"
+test = "pupil"
+why = "RFC 3550: the padding byte counts itself, so 0 is a malformed packet."
+find = '        if (pad == 0 || pad > n - h) return YEYE__PL_E_BAD;'
+replace = '        if (pad > n - h) return YEYE__PL_E_BAD;'
+
+[[mutant]]
+id = "pupil-04"
+name = "the RTP tick difference unsigned"
+test = "pupil"
+why = "A packet sent before the newest sender report has a negative difference; unsigned, it maps 13 hours late at 90 kHz."
+find = '    int64_t d = (int64_t)(int32_t)(ts - sr->rtp_ts);'
+replace = '    int64_t d = (int64_t)(ts - sr->rtp_ts);'
+
+[[mutant]]
+id = "pupil-05"
+name = "NTP era 1 not added"
+test = "pupil"
+why = "After 2036-02-07 the NTP seconds wrap; RFC 4330 takes a clear top bit as era 1."
+find = '''    if (!(sec & 0x80000000u)) s += (int64_t)1 << 32;
+'''
+replace = ''
+
+[[mutant]]
+id = "pupil-06"
+name = "a Time Echo reply's token not checked"
+test = "pupil"
+why = "A late reply to a request given up on would pair the old phone time with the new request's host times."
+find = '''    if (yeye__pl_be64(p) != token) return YEYE__PL_E_PROTO;
+'''
+replace = ''
+
+[[mutant]]
+id = "pupil-07"
+name = "a fixation's end not the latest"
+test = "pupil"
+why = "Capture's online detector sends updates that can end earlier than an update before."
+find = '        if (in->end_ns > f->end_ns) f->end_ns = in->end_ns;'
+replace = '        f->end_ns = in->end_ns;'
+
+[[mutant]]
+id = "pupil-08"
+name = "device ticks without the 2^62 bias"
+test = "pupil"
+why = "Core's pupil time is negative after 'T -5': a plain cast hands the fit a count that falls by 2^64 where the time crosses 0."
+find = 'static uint64_t yeye__ticks(int64_t dev_ns) { return (uint64_t)dev_ns + YEYE__TICK_BIAS; }'
+replace = 'static uint64_t yeye__ticks(int64_t dev_ns) { return (uint64_t)dev_ns; }'
+[[mutant.also]]
+find = 'static int64_t yeye__dev_of_ticks(uint64_t ticks) { return (int64_t)(ticks - YEYE__TICK_BIAS); }'
+replace = 'static int64_t yeye__dev_of_ticks(uint64_t ticks) { return (int64_t)ticks; }'
+
+[[mutant]]
+id = "pupil-09"
+name = "Core's eye0 in the left slot"
+test = "pupil_live"
+why = "Capture's eye0 camera films the right eye (docs/eye.md, Units)."
+find = '        int lo = s->eye == YEYE__PL_EYE_RIGHT ? 1 : 0, hi = s->eye == YEYE__PL_EYE_LEFT ? 0 : 1;'
+replace = '        int lo = s->eye == YEYE__PL_EYE_LEFT ? 1 : 0, hi = s->eye == YEYE__PL_EYE_RIGHT ? 0 : 1;'
+
+[[mutant]]
+id = "pupil-10"
+name = "Core's 3D pupil kept in the other eye's slot"
+test = "pupil_live"
+why = "A diameter belongs to the eye whose camera measured it."
+find = '            k = s->eye == YEYE__PL_EYE_LEFT ? 0 : 1;'
+replace = '            k = s->eye == YEYE__PL_EYE_LEFT ? 1 : 0;'
+
+[[mutant]]
+id = "pupil-11"
+name = "Core's fixation onset without the ONLINE flag"
+test = "pupil_live"
+why = "Capture's online fixations are approximate; a consumer must be able to tell them from a tracker's own."
+find = '        yeye__plb_item_event(out, YIN_EYE_FIXATION, YIN_PRESS, s->t_ns, s->x, s->y, 0.0f, YEYE_EV_ONLINE);'
+replace = '        yeye__plb_item_event(out, YIN_EYE_FIXATION, YIN_PRESS, s->t_ns, s->x, s->y, 0.0f, 0);'
+
+[[mutant]]
+id = "pupil-12"
+name = "Core's monocular gaze tracks both eyes"
+test = "pupil_live"
+why = "Capture sends monocular gaze between binocular gaze; the eye it leaves out is not lost, so no PROXIMITY 0."
+find = '            out->tracked |= mine;'
+replace = '            out->tracked = YEYE_LEFT | YEYE_RIGHT;'
+
+[[mutant]]
+id = "pupil-13"
+name = "Neon gaze kept when the glasses are not worn"
+test = "pupil_live"
+why = "Neon sends a point even off the head; the worn byte says it is not gaze."
+find = '''            if (!(s->flags & YEYE__PL_F_WORN)) return 1;   /* PROXIMITY 0 for both */
+'''
+replace = ''
+
+[[mutant]]
+id = "pupil-14"
+name = "the 17-byte format's binocular point in both slots"
+test = "pupil_live"
+why = "That format has only the two monocular points: each goes in its own eye's slot."
+find = '                out->s.x[k] = (s->flags & YEYE__PL_F_NOBINO) ? s->mono[2 * k] : s->x;'
+replace = '                out->s.x[k] = s->x;'
+
+[[mutant]]
+id = "pupil-15"
+name = "the saccade's peak velocity in px/s"
+test = "pupil_live"
+why = "yin_event.value for a saccade is deg/s; Neon gives px/s and the saccade's own px and deg amplitudes."
+find = 's->ev[9] * s->ev[7] / s->ev[6] : 0.0f;'
+replace = 's->ev[9] : 0.0f;'
+
+[[mutant]]
+id = "pupil-16"
+name = "Neon's fixation RELEASE at its start"
+test = "pupil_live"
+why = "RELEASE is at the fixation's end; at its start it would come before the PRESS's own saccade."
+find = '        yeye__plb_item_event(out, YIN_EYE_FIXATION, YIN_RELEASE, s->end_ns, s->ev[4], s->ev[5], 0.0f, 0);'
+replace = '        yeye__plb_item_event(out, YIN_EYE_FIXATION, YIN_RELEASE, s->t_ns, s->ev[4], s->ev[5], 0.0f, 0);'
+
+[[mutant]]
+id = "pupil-17"
+name = "the MARK record's device time not the one sent"
+test = "pupil_live"
+expect = "survived"
+why = "The record must hold the device time the tracker's file has. Expected to survive: the BRACKET fit is ready from its first pair (measured: pairs 1, ready 1), so the core and the backend take the same map at the same t_ns; the newest-pair fallback runs only in the step that took the first pair, before the fit is published, which no test reaches on demand."
+find = '    if (have) { *flags |= YEYE_MARK_DEVTIME; *dev_io = dev; }'
+replace = '    if (have) *flags |= YEYE_MARK_DEVTIME;'
+
+[[mutant]]
+id = "pupil-18"
+name = "Neon's silence check off"
+test = "pupil_live"
+why = "A frozen phone keeps the TCP link up; only the missing gaze shows it (the core's own check runs only while recording)."
+find = '        n->silence_ns = silence;'
+replace = '        n->silence_ns = 0;'
+
+[[mutant]]
+id = "pupil-19"
+name = "Core's calibration.successful as a failure"
+test = "pupil_live"
+why = "The gazer's announcement is the only result Capture sends."
+find = '''        else if (yeye__pl_eq(t, n, "calibration.successful")) {
+            b->cal_state = YEYE_CAL_DONE;'''
+replace = '''        else if (yeye__pl_eq(t, n, "calibration.successful")) {
+            b->cal_state = YEYE_CAL_FAILED;'''
+
+[[mutant]]
+id = "pupil-20"
+name = "Core's validation never ends"
+test = "pupil_live"
+why = "Capture announces no validation result; validation.stopped is the end."
+find = '''            b->cal_state = YEYE_CAL_DONE;
+            b->cal_result = 0;
+            snprintf(b->cal_msg, sizeof b->cal_msg, "validation.stopped");'''
+replace = '''            b->cal_state = YEYE_CAL_SETUP;
+            b->cal_result = 0;
+            snprintf(b->cal_msg, sizeof b->cal_msg, "validation.stopped");'''
+
+[[mutant]]
+id = "pupil-21"
+name = "Neon's BRACKET width limit at 100 us"
+test = "pupil_live"
+why = "Time Echo's pairs are as wide as the round trip plus one poll; a limit below that rejects every pair and leaves no map."
+find = '''    "pupil_neon", 1000000, YRT_MS(20),'''
+replace = '''    "pupil_neon", 1000000, YRT_US(100),'''
+
+[[mutant]]
+id = "pupil-22"
+name = "a REP reply longer than its buffer passed on"
+test = "pupil"
+why = "yeye__pl_core_time parsed its reply with the full length after a cut copy into 64 bytes: a stack over-read on every probe."
+find = '        if (rx->len[1] >= cap) { reply[0] = 0; return YEYE__PL_E_BIG; }'
+replace = '        if (rx->len[1] >= cap) { /* cut */ }'
+
+[[mutant]]
+id = "pupil-23"
+name = "Capture's 't' past 2^62 ns accepted"
+test = "pupil"
+why = "A time beyond the bound overflows in the core's tick bias and in differences."
+find = '    if (q >= YEYE__PL_T_MAX) return YEYE__PL_E_BAD;'
+replace = '    if (q < 0) return YEYE__PL_E_BAD;'
+
+[[mutant]]
+id = "pupil-24"
+name = "a fixation's end past 2^62 ns accepted"
+test = "pupil"
+why = "The end feeds dev minus end in the fixation tracker; past the bound that subtraction overflows."
+find = '            if (!yeye__pl_t_ok(s->end_ns)) return YEYE__PL_E_BAD;'
+replace = '            if (s->end_ns < s->t_ns) return YEYE__PL_E_BAD;'
+
+[[mutant]]
+id = "pupil-25"
+name = "seconds to ns bounded at 292 years again"
+test = "pupil"
+why = "Times up to 9.2e18 ns pass, and a time plus a duration overflows (the review's reproduction)."
+find = '    if (!(x > -4.6e18 && x < 4.6e18)) return 0;  /* also refuses NaN; 4.6e18 < 2^62 */'
+replace = '    if (!(x > -9.2e18 && x < 9.2e18)) return 0;'
+
+[[mutant]]
+id = "pupil-26"
+name = "a Neon blink that ends before it starts accepted"
+test = "pupil"
+why = "The release would come before the press, and its time is unchecked."
+find = '''        s->end_ns = (int64_t)yeye__pl_be64(p + 12);
+        if (!yeye__pl_t_ok(s->t_ns) || !yeye__pl_t_ok(s->end_ns) || s->end_ns < s->t_ns) return YEYE__PL_E_BAD;
+        return 1;'''
+replace = '''        s->end_ns = (int64_t)yeye__pl_be64(p + 12);
+        return 1;'''
+
+[[mutant]]
+id = "pupil-27"
+name = "an SDP without an rtpmap accepted"
+test = "pupil"
+why = "With clock rate 0 every sample got the sender report's time; the official client refuses (KeyError)."
+find = '    return have_primary && s->pt >= 0 && s->clock_rate > 0 ? 0 : YEYE__PL_E_BAD;'
+replace = '    return have_primary ? 0 : YEYE__PL_E_BAD;'
+
+[[mutant]]
+id = "pupil-28"
+name = "an a=control after a non-primary m-line taken as the session's"
+test = "pupil"
+why = "aiortsp files it under that media; the SETUP URL would differ from the official client's."
+find = '                else if (av || yeye__pl_prefix(l + 2, ln - 2, "text ") || yeye__pl_prefix(l + 2, ln - 2, "message ")) media = 2;'
+replace = '                else if (media == 1) media = 2;'
+
+[[mutant]]
+id = "pupil-29"
+name = "the first rtpmap wins"
+test = "pupil"
+why = "aiortsp keeps attributes in a dict: the last valid rtpmap of a media is the one the official client reads."
+find = "            } else if (l[0] == 'a' && media == 1 && yeye__pl_prefix(l + 2, ln - 2, \"rtpmap:\")) {"
+replace = "            } else if (l[0] == 'a' && media == 1 && yeye__pl_prefix(l + 2, ln - 2, \"rtpmap:\") && s->pt < 0) {"
+
+[[mutant]]
+id = "pupil-30"
+name = "a new SSRC keeps the old sender report"
+test = "pupil"
+why = "A restarted stream's RTP clock starts anywhere; the old report maps it wrong."
+find = '''        r->have_seq = 0;
+        r->have_sr = 0;'''
+replace = '        r->have_seq = 0;'
+
+[[mutant]]
+id = "pupil-31"
+name = "a body-less POST without Content-Length"
+test = "pupil"
+why = "aiohttp sends Content-Length: 0; a server may wait for a length on a POST."
+find = '    if (body || strcmp(method, "POST") == 0)'
+replace = '    if (body)'
+
+[[mutant]]
+id = "pupil-32"
+name = "the HTTP connection never kept"
+test = "pupil"
+why = "Each mark would pay a TCP handshake on the reader thread."
+find = '    if (rc < 0 || !keep || until_close || h.close || (hl >= 0 && n != (size_t)hl + body_n && !h.chunked))'
+replace = '    if (1)'
+
+[[mutant]]
+id = "pupil-33"
+name = "a drop of out-of-range times off"
+test = "pupil"
+why = "An RTP time can pass 2^62 (a report plus 2^31 ticks); downstream differences then overflow."
+find = '''    if (!yeye__pl_t_ok(s->t_ns) || !yeye__pl_t_ok(s->end_ns)) {
+        if (!b->range_n++)'''
+replace = '''    if (0) {
+        if (!b->range_n++)'''
+
+[[mutant]]
+id = "pupil-34"
+name = "a close during a connect waits for every step"
+test = "pupil_live"
+why = "Each step waits up to 2 s: a close waited up to about 24 s (Neon) or 14 s (Core)."
+find = '#define YEYE__PL_STOP(c, u) ((c) && (c)(u))'
+replace = '#define YEYE__PL_STOP(c, u) 0'
+
+[[mutant]]
+id = "pupil-35"
+name = "a failed eye-event stream fails the open"
+test = "pupil_live"
+why = "Gaze worked, but the state stayed OPENING."
+find = '        if (rc == YEYE__PL_E_CANCEL) goto fail;'
+replace = '        if (rc < 0) goto fail;'
+
+[[mutant]]
+id = "pupil-36"
+name = "no UDP warm-up"
+test = "pupil_live"
+why = "aiortsp sends 5 datagrams to each server port so a NAT or a firewall lets the stream in."
+find = '''        for (i = 0; i < 5; i++) {
+            for (j = 0; j < 200; j++)'''
+replace = '''        for (i = 0; i < 0; i++) {
+            for (j = 0; j < 200; j++)'''
+
+[[mutant]]
+id = "pupil-37"
+name = "no receiver reports"
+test = "pupil_live"
+why = "aiortsp sends them; a server may stop a stream whose client sends none."
+find = '    if (!r->have_sr || !r->have_seq || !r->rr_at || now < r->rr_at) return;'
+replace = '    if (1) return;'
+
+[[mutant]]
+id = "pupil-38"
+name = "no RTSP keepalive"
+test = "pupil_live"
+why = "The server ends a session with no request within its timeout; the mock's is 2 s in one scenario."
+find = '''    if (now >= r->keepalive_at) {
+        char m[512];'''
+replace = '''    if (0) {
+        char m[512];'''

@@ -113,6 +113,14 @@ Rules:
 | `device_trigger_flip` | An output role as a ysp/screen.h trigger channel: codes at planned vblanks, written by the device layer, deadline to write in the log | device, screen (no SDL) | `device_trigger_flip` (an in-process box); `device_trigger_flip --out lines:<adapter key>` | nothing; a trigger output with `--out` |
 | `trial_eeg_triggers` | PsychoPy's EEG demos: a stimulus code at the disc's flip (the trigger channel), a response code at the key, an end code at the trial's last flip, through the rig profile's role `trig` or an in-process TriggerBox; each write's start minus its flip onset or key stamp in the row | device, rigfile, gfx, timeline, trials, response | `trial_eeg_triggers --sim` (CI: every row, deadline and byte); `trial_eeg_triggers` | SDL3, ANGLE; a trigger output bound as `trig` in the rig profile for real lines |
 
+## eye
+
+`eye_check` loads libeyelink_core at run time (docs/eye.md, "How-to: get libeyelink_core"); without it, it prints where it looked and exits 2.
+
+| Program | Shows | Headers | Run | Needs |
+|---|---|---|---|---|
+| `eye_check` | An EyeLink on the ysp_rt clock: the model and library, then each second the rate, the latency, the BRACKET map minus the SDK map, both maps' evidence, the newest gaze; a mark each second; the EDF copied back | eye | `eye_check` (CI: exit 2, no libeyelink_core); `eye_check --dummy`; `eye_check --seconds 60 --edf ysp01 --out ysp01.edf` | the EyeLink Developers Kit; a tracker, except with `--dummy` |
+
 ## gfx
 
 | Program | Shows | Headers | Run | Needs |
