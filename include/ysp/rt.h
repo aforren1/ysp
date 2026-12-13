@@ -1,4 +1,4 @@
-/* ysp/rt.h - v0.10.2 - public domain single-header real-time timing library
+/* ysp/rt.h - v0.10.3 - public domain single-header real-time timing library
  *
  *   The clock, the waits, the scheduling ladder, the one-shot deadline
  *   worker, the background-compute pump, the event ring, the clock
@@ -1097,6 +1097,8 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.10.3 - YRT_SRC_EYE (13), the source of ysp/eye.h's records. No
+ *          code change.
  *   v0.10.2 - Linux, numbered v0.9.2 on its branch and merged over v0.10.0
  *          and v0.10.1: yrt_thread_elevate() takes SCHED_FIFO under
  *          RLIMIT_RTPRIO when FIFO 80 is refused (limits.conf "rtprio",
@@ -1472,8 +1474,8 @@
  * The string always matches the three numbers. */
 #define YRT_VERSION_MAJOR  0
 #define YRT_VERSION_MINOR  10
-#define YRT_VERSION_PATCH  2
-#define YRT_VERSION_STRING "0.10.2"
+#define YRT_VERSION_PATCH  3
+#define YRT_VERSION_STRING "0.10.3"
 
 /* Feature-test macro for clock_nanosleep() and mlockall() in the Linux
  * implementation. Defined here, before the first system header, so it takes
