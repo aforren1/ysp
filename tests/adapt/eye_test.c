@@ -207,8 +207,16 @@ static fake_el* fake_attach(void) {
     get_state_fn g;
     void* p;
 #if defined(_WIN32)
-    HMODULE h = LoadLibraryA(YEYE_TEST_FAKE);
-    FARPROC fp = h ? GetProcAddress(h, "fake_el_get_state") : NULL;
+    /* LoadLibrary wants backslashes; CMake's path has forward ones */
+    char path[MAX_PATH];
+    HMODULE h;
+    FARPROC fp;
+    size_t k;
+    snprintf(path, sizeof path, "%s", YEYE_TEST_FAKE);
+    for (k = 0; path[k]; k++)
+        if (path[k] == '/') path[k] = '\\';
+    h = LoadLibraryA(path);
+    fp = h ? GetProcAddress(h, "fake_el_get_state") : NULL;
     memcpy(&p, &fp, sizeof p);
     g_fake_handle = (void*)h;
 #else
@@ -460,8 +468,9 @@ static void test_run(int rate, double ppm, int seconds, int newest_readers) {
     CHECK(F->n_msgs >= n + 2);
     {
         int late = -1;
-        CHECK(msg_is(F->msgs[n].text, "now mark", &late) && late <= 2);
-        CHECKF(msg_is(F->msgs[n + 1].text, "past mark", &late) && late >= 10 && late <= 12, "%s", F->msgs[n + 1].text);
+        /* the reader's poll: 0.5 ms here, coarser where the OS's timer is */
+        CHECK(msg_is(F->msgs[n].text, "now mark", &late) && late <= 5);
+        CHECKF(msg_is(F->msgs[n + 1].text, "past mark", &late) && late >= 10 && late <= 15, "%s", F->msgs[n + 1].text);
     }
 
     /* commands */

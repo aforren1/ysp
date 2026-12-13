@@ -2152,7 +2152,7 @@ static void yeye__try_connect(yeye_tracker* e) {
     e->next_mode = t;
     e->next_clock_rec = t + YRT_S(1);
     yeye__set_state(e, YEYE_RUNNING, YEYE_WHY_OPENED);
-    if (be->record_poll(e) == 1) yeye__set_record(e, YEYE_RECORD_ON, YEYE_WHY_TRACKER);
+    if (be->record_poll && be->record_poll(e) == 1) yeye__set_record(e, YEYE_RECORD_ON, YEYE_WHY_TRACKER);
 }
 
 /* --- marks ----------------------------------------------------------------------------- */
@@ -2183,6 +2183,7 @@ YEYE_API int yeye_mark(yeye_tracker* e, const char* text, int64_t t_ns) {
     size_t n;
     if (!e || !e->started) return YEYE_ERR_STATE;
     if (!text || t_ns < 0) return YEYE_ERR_ARG;
+    if (!yeye__be(e)->message) return YEYE_ERR_NA;
     n = strlen(text);
     if (n >= YEYE_TEXT_MAX) return YEYE_ERR_ARG;
     return yeye__enqueue(e, YEYE__Q_MARK, text, n, t_ns > 0 ? t_ns : yeye__now(e), 0u);
@@ -2199,7 +2200,7 @@ static void yeye__send_mark(yeye_tracker* e, const yeye__mark_slot* m) {
     dev = yeye__unmap_info(fi, m->t);
     if (!fi->ready) flags |= YEYE_MARK_NOMAP;
     t0 = yeye__now(e);
-    rc = yeye__be(e)->message(e, m->text, t0 - m->t, &flags, &sent_ms);
+    rc = yeye__be(e)->message ? yeye__be(e)->message(e, m->text, t0 - m->t, &flags, &sent_ms) : YEYE_ERR_NA;
     t1 = yeye__now(e);
     if (rc != YEYE_OK) { flags |= YEYE_MARK_FAILED; e->st.marks_failed++; }
     else e->st.marks++;
@@ -2291,12 +2292,14 @@ static void yeye__step_request(yeye_tracker* e) {
             if (rc != YEYE_OK) { yeye__command_rec(e, rc); yeye__finish(e, rc); }
             return;
         case YEYE__OP_RECORD_START:
+            if (!be->record) { yeye__finish(e, YEYE_ERR_NA); return; }
             if (e->record == YEYE_RECORD_ON) { yeye__finish(e, YEYE_OK); return; }
             rc = be->record(e, 1);
             if (rc != YEYE_OK) { yeye__finish(e, rc); return; }
             yeye__set_record(e, YEYE_RECORD_STARTING, YEYE_WHY_CALLER);
             return;
         case YEYE__OP_RECORD_STOP:
+            if (!be->record) { yeye__finish(e, YEYE_ERR_NA); return; }
             if (e->record == YEYE_RECORD_OFF) { yeye__finish(e, YEYE_OK); return; }
             rc = be->record(e, 0);
             if (rc != YEYE_OK) { yeye__finish(e, rc); return; }
@@ -2439,7 +2442,8 @@ static void yeye__running(yeye_tracker* e) {
     if (t >= e->next_mode) {
         e->next_mode = t + YRT_MS(50);
         if (!be->alive(e)) { yeye__lose(e, YEYE_WHY_DISCONNECTED); return; }
-        if (e->record == YEYE_RECORD_ON && be->record_poll(e) == 0) yeye__set_record(e, YEYE_RECORD_OFF, YEYE_WHY_TRACKER);
+        if (e->record == YEYE_RECORD_ON && be->record_poll && be->record_poll(e) == 0)
+            yeye__set_record(e, YEYE_RECORD_OFF, YEYE_WHY_TRACKER);
     }
     if (e->record == YEYE_RECORD_ON && e->d.silent_ns > 0 && !e->d.dummy) {
         int64_t since = e->st.last_rx_ns > e->record_since ? e->st.last_rx_ns : e->record_since;
@@ -2760,15 +2764,17 @@ YEYE_API int yeye_command(yeye_tracker* e, const char* text, char* reply, size_t
         snprintf(e->err, sizeof e->err, "ysp_eye: a command is 1 to 240 characters");
         return YEYE_ERR_ARG;
     }
-    if (!yeye__be(e) || !yeye__be(e)->command) return YEYE_ERR_NA;
+    if (yeye__be(e) && !yeye__be(e)->command) return YEYE_ERR_NA;
     return yeye__request(e, YEYE__OP_COMMAND, text, NULL, 0, 0.0f, 0.0f, timeout_ns, reply, cap, NULL);
 }
 
 YEYE_API int yeye_record_start(yeye_tracker* e, int64_t timeout_ns) {
+    if (e && e->started && !yeye__be(e)->record) return YEYE_ERR_NA;
     return yeye__request(e, YEYE__OP_RECORD_START, NULL, NULL, 0, 0.0f, 0.0f, timeout_ns, NULL, 0, NULL);
 }
 
 YEYE_API int yeye_record_stop(yeye_tracker* e, int64_t timeout_ns) {
+    if (e && e->started && !yeye__be(e)->record) return YEYE_ERR_NA;
     return yeye__request(e, YEYE__OP_RECORD_STOP, NULL, NULL, 0, 0.0f, 0.0f, timeout_ns, NULL, 0, NULL);
 }
 
