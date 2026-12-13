@@ -599,6 +599,12 @@ jobs:
         exclude:
           - os: macos-latest      # ysp/parallel.h #errors on macOS
             package: ysp_parallel
+        include:
+          # ysp-eye: listed here, not in the package list above, so the
+          # bindings added at the same time do not edit one line.
+          - { os: ubuntu-latest, package: ysp_eye }
+          - { os: windows-latest, package: ysp_eye }
+          - { os: macos-latest, package: ysp_eye }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -619,6 +625,10 @@ jobs:
           mkdir -p $d/ysp $d/share && cp include/ysp/*.h $d/ysp/ && cp bindings/share/*.h $d/share/
           if [ "${{ matrix.package }}" = ysp_audio ]; then
             curl -sSfL -o $d/miniaudio.h https://raw.githubusercontent.com/mackron/miniaudio/0.11.25/miniaudio.h
+          fi
+          # ysp-eye compiles in the tests' fake libeyelink_core (Tracker(fake=True))
+          if [ "${{ matrix.package }}" = ysp_eye ]; then
+            cp tests/adapt/eye_fake_eyelink.h $d/
           fi
 
       - name: Build & test wheels
@@ -1055,6 +1065,10 @@ jobs:
       - name: Response binding test (test_mex_response.m)
         working-directory: bindings/mex
         run: octave-cli -q --eval "test_mex_response"
+      # The fake libeyelink_core compiled into ysp_eye: no tracker.
+      - name: Eye tracker binding test (test_mex_eye.m)
+        working-directory: bindings/mex
+        run: octave-cli -q --eval "test_mex_eye"
       - name: Timeline binding test (test_mex_timeline.m)
         working-directory: bindings/mex
         run: octave-cli -q --eval "test_mex_timeline"
@@ -1195,6 +1209,10 @@ jobs:
         uses: matlab-actions/run-command@v3
         with:
           command: cd('bindings/mex'); test_mex_response
+      - name: Eye tracker binding test (test_mex_eye.m)
+        uses: matlab-actions/run-command@v3
+        with:
+          command: cd('bindings/mex'); test_mex_eye
       - name: Timeline binding test (test_mex_timeline.m)
         uses: matlab-actions/run-command@v3
         with:

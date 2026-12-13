@@ -12,7 +12,9 @@ libeyelink_core or from the real library's simulation mode. Every Pupil
 number comes from the mocks in `tests/eye`, which the vendors' own
 clients check.
 
-There is no Python binding in v0.1.0.
+The bindings are `ysp-eye` (Python, `import ysp.eye`) and the MEX
+function `ysp_eye` (MATLAB and Octave), of 2026-12-13 ("Bindings",
+below).
 
 ## How-to: get libeyelink_core
 
@@ -476,6 +478,32 @@ sample means. A run with a real tracker must measure:
 Until then the stamps carry the fits' evidence (`unc_us`), not an
 error bound.
 
+## Bindings
+
+`ysp-eye` and `ysp_eye` wrap the whole surface except manual mode, a
+custom sink, the record ring, `desc.map` and a test clock. Calls are in
+the [Python README](../bindings/python/ysp_eye/README.md) and the
+[MEX README](../bindings/mex/README.md#ysp_eye); the decisions, the
+measurements and the plan for a share table with ysp-vis are in
+[docs/bindings.md](bindings.md#eye-trackers-yspeye-ysp_eye). In short:
+
+- Every time is seconds; `t_ns` and `dev_ns` are the exact ns beside.
+- `newest()` costs 126.9 ns from CPython 3.12 (i5-14500, Linux; the C
+  call is 6.6 ns), so the frame loop calls it each frame. MEX has a
+  1 x 14 row (`'newest_row'`) for the frame loop and a struct.
+- `samples()` drains the stream into `array.array` columns (MEX: a struct
+  of columns). No NumPy dependency; NumPy views the columns without a
+  copy.
+- Events come in the shared `yin_event` layout, so `ysp.response` and
+  `ysp.dataset` take them.
+- Calibration is the same poll loop as in C. The reader never calls into
+  Python, MATLAB or Octave.
+- Interpreter exit, garbage collection and `clear ysp_eye` close the
+  tracker: the recording stops, and the file and the link close.
+- The fake libeyelink_core is compiled into both, so their tests run on
+  CI with no tracker and no vendor kit. The Python tests also run the
+  Neon and Core mocks of `tests/eye`.
+
 ## Results
 
 On 2026-12-13, the Linux desktop (Intel Core i5-14500, 20 threads,
@@ -630,7 +658,9 @@ from the newest slot.
   world camera's resolution.
 - **Core's 2D pupil.** Only `diameter_3d` (mm) goes into samples; the 2D
   detector's diameter in eye-image pixels is decoded and not passed on.
-- **A Python binding.** None in v0.1.0.
+- **The MEX binding.** Syntax-checked with gcc against MATLAB R2024a's
+  headers only; no MEX build runs on the Linux desktop. CI builds it and
+  runs `test_mex_eye.m` in MATLAB and Octave.
 - **`ysp/rigfile.h`.** No family `eyelink` yet: a role cannot name a
   tracker in the rig profile.
 - **The SDK's thread under an `rtprio` 99 grant or as root.** The

@@ -22,6 +22,7 @@ This page is reference: the language bindings of the headers.
   The bindings of 2026-10-25 are `ysp-rt`, `ysp-box`, `ysp-device`,
   `ysp-rigfile`, `ysp-response`, `ysp-timeline`, `ysp-dataset` and
   `ysp-pack` (sections below), and `ysp-audio` is of 2026-10-26.
+  `ysp-eye` (2026-12-13) gives `ysp.eye`, the eye trackers.
   `tests/compare/` runs the adaptive bindings
   beside PsychoPy, questplus and AEPsych on one response stream. CI builds
   the wheels with cibuildwheel on Linux, Windows and macOS, except
@@ -32,7 +33,7 @@ This page is reference: the language bindings of the headers.
   per library (`ysp_parallel`, `ysp_serial`, `ysp_stair`, `ysp_quest`,
   `ysp_aep`, `ysp_trials`, `ysp_color`, `ysp_rdk`, `ysp_rt`, `ysp_box`,
   `ysp_device`, `ysp_rigfile`, `ysp_response`, `ysp_timeline`,
-  `ysp_dataset`, `ysp_pack`, `ysp_audio`) with ppdev-mex-style command dispatch, built
+  `ysp_dataset`, `ysp_pack`, `ysp_audio`, `ysp_eye`) with ppdev-mex-style command dispatch, built
   and tested in MATLAB R2023a and Octave 10. `tests/compare/` runs
   `ysp_quest` beside mQUESTPlus and Palamedes' PAL_AMPM, and `ysp_stair`
   beside PAL_AMUD, on one response stream; the MEX README has the results.
@@ -110,6 +111,70 @@ PsychoPy or Psychtoolbox key loop, from `ysp.box` or `ysp.device`, or from
 a log, giving the response, the RT from the stimulus onset and the timing
 quality of both. Feeding an event allocates nothing.
 [docs/response.md](response.md#bindings) has what is bound and what is not.
+
+### Eye trackers: ysp.eye, ysp_eye
+
+This section is reference and explanation. `ysp-eye` and the MEX function
+`ysp_eye` wrap [ysp/eye.h](../include/ysp/eye.h) v0.1.0: EyeLink, Pupil
+Labs Neon and Pupil Labs Core on the ysp_rt clock. Both include
+`bindings/python/ysp_eye/ysp_eye_bind.h` (the event queue, the open with
+its buffers, and the controls of the fake libeyelink_core) and compile the
+fake from `tests/adapt/eye_fake_eyelink.h`, so the tests run on CI without
+the EyeLink Developers Kit, as `ysp.device.Sim` does for boxes. Calls:
+[the Python README](../bindings/python/ysp_eye/README.md) and
+[the MEX README](../bindings/mex/README.md#ysp_eye).
+
+| Decision | Reason |
+|---|---|
+| Python: `Tracker(backend, **kwargs)`, the desc's fields as keyword-only arguments. MEX: one struct to `'open'` | The precedent of `ysp.device` and `ysp_device`. An unknown keyword or field is refused: a typo would leave a default in force |
+| `newest()` returns a structseq `Sample` or `None`; MEX has `'newest'` (a struct) and `'newest_row'` (a 1 x 14 row) | `newest()` from Python costs 0.13 us (below), so no cheaper form is needed. A tuple of six floats (`gaze()`) was built and measured at 65 ns, and removed: it saves 62 ns, 0.003% of a 2 ms frame. In MEX a struct costs MATLAB about 9.3 us and Octave 55 us, a row 3.8 and 13.5 us (ysp-vis's frame, above), so the frame loop gets the row |
+| `samples()` drains the stream into a dict of `array.array` columns (`t` `'d'`, `t_ns` and `dev_ns` `'q'`, gaze `'f'`, `seq` `'I'`, `flags` `'H'`); MEX gives a struct of columns, n x 2 for the two eyes | No run-time dependency: only `ysp-rdk` needs NumPy, because its result is an array of millions of dots. `numpy.asarray(cols["x_left"])` is a view through the buffer protocol, with no copy. A list of structseqs would cost an object per sample (2000 a second) |
+| Events in the shared layout (`Event`, the 16 fields of [The input event](#the-input-event)) | `ysp.response` scores fixations and saccades with no import; `ysp.dataset` writes them as rows. `gaze_events=True` adds one `EYE_GAZE` event per sample, for a host that wants one queue |
+| Calibration is a poll loop that the caller drives: `cal_start`, then `cal_poll` each frame; the caller draws the target; at `CAL_RESULT`, `cal_accept` keeps and `cal_stop` discards | The header's design (docs/eye.md). A callback would need the reader to call into the interpreter. The tracker decides when a target is done; the binding only reports it |
+| `mark(text, t)` stamps at `t`, also after the fact; `command`, `record_*`, `file_*` take a timeout in seconds; timeout 0 queues and returns `None` (`[]`) | The header's request slot. A queued request reports only through `stats()["last_result"]`, `record_state` and `cal_poll`, as in C |
+| No share table yet; the plan is below | A C consumer gains freshness, not cost; the consumer side is in `ysp-vis` |
+| The binding starts no threads. The reader never takes the GIL and never calls into MATLAB or Octave: the sink copies events into a C ring (a priority-inheritance mutex, because the reader may run SCHED_FIFO), samples go to the header's stream ring, the newest sample to its seqlock slot. Results come back by polling only | The rule of every binding here. The waits release the GIL in 50 ms slices, so Ctrl+C ends them |
+| Close at interpreter exit (`atexit`, registered from C), at garbage collection, and at `clear ysp_eye` and MATLAB exit (`mexAtExit`): stop the recording, close the tracker's file and the link, end the reader | `yeye_close` does this, also for an EyeLink connect still in progress (it waits for the connect, then closes its link; `test_close_during_opening`). Measured: a script that exits with a recording open leaves the fake with no recording, no open file, no link and no library thread (`test_close_at_exit`) |
+| Linux real-time: the binding leaves `no_elevate` off by default and does not touch the connect helper | The reader elevates under an `rtprio` grant; the EyeLink connect runs in the header's helper under its seccomp filter. Measured with a grant of 50: only the reader ran SCHED_FIFO, the library's thread SCHED_OTHER, and the open's SCHED_RR request failed (`test_realtime_guard`) |
+
+**The cost of `newest()`.** Measured with `bench.py`: Intel Core
+i5-14500, Linux 6.11.5 (liquorix), CPython 3.12, the extension built
+`-O2` by setuptools, the fake recording at 2 kHz (the reader at 1996 Hz),
+load average 0.25, no other job. 1,000,000 calls a run, 5 runs:
+`Tracker.newest()` median 126.9 ns (126.6 to 127.5), `ysp.eye.now()`
+28.4 ns. The C call is 6.6 ns (docs/eye.md); the rest is the call, the
+argument check and the structseq. MATLAB and Octave were not measured: no
+MEX build runs on this machine. `test_mex_eye.m` prints the cost of
+`'newest_row'`, `'newest'` and `'now'` on each CI run.
+
+**Gaze-contingent drawing with ysp-vis: the plan.** Today a frame loop
+reads `newest()` and passes the gaze to a `ysp.gfx` call: 0.13 us, and
+the sample is as old as the time from the read to the draw. A share table
+([below](#sharing-one-implementation-across-modules)) would let `ysp-vis`
+read the newest sample in C at the draw:
+
+- `bindings/share/ysp_eye_api.h`, owner `ysp.eye` and `ysp_eye`, with the
+  entries `yeye_newest`, `yeye_map_time`, `yeye_state` and `yeye_mark`,
+  `head.library` `"eye"`;
+- `ysp.eye._C_API`, a capsule, and the MEX export
+  `ysp_eye_api_table()`; `acquire()` takes a `Tracker` (a handle in MEX)
+  and pins it, so `close()` waits for the pin's release, as `ysp.audio`
+  does;
+- the consumer: a `ysp.gfx` option that takes a `Tracker` and moves a
+  stimulus to the gaze each frame, read just before the draw.
+
+Not built in v0.1.0. From Python the read costs 0.13 us, so a C path
+gains only freshness, which is at most the time from the read in Python
+to the draw in C, well under a frame. The consumer's side is a `ysp-vis`
+change. Build it when a measured experiment needs the gaze nearer the
+draw than the frame loop gives.
+
+Not bound: `yeye_poll` and manual mode (the binding always runs the
+reader thread), `desc.now` (a test clock), `desc.sink` (the binding's
+queue is the sink), `desc.ring` (a C consumer's record ring) and
+`desc.map` (a C function from the tracker's coordinates to the display's;
+a scene camera's homography as data is an open question). No `eyelink`
+family in the rig profile yet: open the tracker with its own arguments.
 
 ### Timeline: ysp.timeline, ysp_timeline
 
@@ -659,6 +724,7 @@ call can poll. [Conventions](conventions.md) lists the exceptions.
 | `ysp.device` | `now()`, the events' `t` and `unc` (`t_ns` exact beside `t`), `Device(pulse=, min_hold=, probe=, retry=, silent=, max_width=)` (`probe` and `silent` take `math.inf` for none), `wait_running(timeout)`, `wait(timeout)`, `pulse(code, width)`, `last_out()`, `stats()` (`last_rx` and the fit's times), `source()` (`lo`, `hi`), `Rule(width=)`, `Rule.arm(start, until)` and `window()` (`math.inf`: no end), `Rule.info()` and `fires()`, `Sim(frame=, tail=)`, `Sim.edge(t)`, `press(t, duration)`, `unplug(start, stop)`, the `writes()` and `lines()` stamps |
 | `ysp.rigfile` | a role's `pulse`, `ftdi_latency`, `latency` (`p5`, `median`, `p95`, `max`) and `bounds` (`lo`, `hi`; `lo_ns` and `hi_ns` exact), `display` (`onset_offset`, `onset_offset_ns` exact), `source()` (`lo`, `hi`), `desc()['pulse']`, a signal's `late` and `set_signal(late_s=)`; lengths in mm |
 | `ysp_device`, `ysp_rigfile` (MEX) | the same, with `Inf` for `math.inf`; an event's `t_ns` is `int64` |
+| `ysp.eye` and `ysp_eye` (MEX) | `now()`, a sample's `t` and `unc` (`t_ns` exact, `dev_ns` the device's ns), an event's `t` and `unc`, `mark(text, t)`, every timeout (`wait_running`, `wait`, `command`, `record_*`, `file_*`; `math.inf`/`Inf` for `wait_running` and `wait`), the open's `probe`, `max_width`, `retry`, `silent` (`math.inf`/`Inf`: never LOST) and `poll`, `map_time()`'s result (its argument is the device's ns), `stats()` times (`last_rx`, `latency`, `busy`, the fits' times), `source()` (`lo`, `hi`) |
 | `ysp.response` and its MEX | `arm(t)`, `set_onset(t, residual=, uncertainty=)`, `update(now)`, `key(t, ...)`, `score(events, onset, arm=, end=)`, the desc's `min_rt`, `duration` (`math.inf`/`Inf`: no deadline) and `max_hold`, a source's `lo` and `hi`, the event's `t` and `unc` (from `unc_us`), and every time of the result and the entries; the exact ns beside each absolute time and the RT (`t_ns`, `rt_ns`, `t_onset_ns`, `t_response_ns`); exact to the ns below 2^23 s |
 | `ysp.audio` and `ysp_audio` (MEX) | `now()` (`now_ns()` exact), every time argument (`play_at(t)`, `play(at=)`, `stop(at=, ramp=)`, `gain(at=, ramp=)`, `wait(timeout)`, the synthesis `duration`, `ramp`, `period`, `onset_offset`, a ring's and a preroll's length, `frame_at(t)`, `sample_at(t)`, a capture's `frame_at(t)` and `offset`) and result (`lead` with `lead_ns`, `caps()` and `info()` times, `time_of()` as `(s, ns)`); a record gives `target`, `onset`, `residual` and `rendered_at` in seconds and their `_ns` exactly. Frame and sample counts stay integers |
 | `ysp.timeline` and `ysp_timeline` (MEX) | every time argument (`evaluate(onset, period)`, `anchor`, `skip`, `rate`, `wait`, `at`, the tween options `duration`, `delay`, `start`, `stagger`, key and event times, track `t0` and `period`, `peek`'s window) and result (`base_time`, `rt_time`, `window`, `next_due`, `horizon`, a sequence's cursor); a landing record gives `time`, `onset` and `residual` in seconds and `time_ns`, `onset_ns` and `residual_ns` exactly |
@@ -729,6 +795,9 @@ Python `ysp-timeline` of the same change is 0.8.1.1 (ysp/timeline.h
 v0.8.1), and `ysp-audio` is 0.7.2, the header's. The adaptive MEX
 functions and `ysp_color` have no number of their own: `'version'`
 returns the header's.
+
+`ysp-eye` is 0.1.0, the header's (2026-12-13). `ysp_eye('version')`
+returns 1.0.0, and its second output is the version of `ysp/eye.h`.
 
 `ysp-vis` is 0.20.0.5 (2026-11-19: pack/layout 0.3.4, Skribidi patch
 0009: End in Skribidi's editor, which the binding does not call; the
