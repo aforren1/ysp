@@ -1,4 +1,4 @@
-/* ysp/gfx.h - v0.22.0 - public domain single-header stimulus graphics library
+/* ysp/gfx.h - v0.23.0 - public domain single-header stimulus graphics library
  *   (with MIT-licensed parts: see below)
  *
  *   Stimuli on GL ES 3.0, on top of ysp/screen.h: signed-distance shapes
@@ -1247,8 +1247,92 @@
  *            color stimuli); a draw that may leave 0..1 is counted
  *            (ygfx_clipped) and a frame with one pushes a CLIPPED record.
  *            Overlaps are not counted.
- *   10 BIT, MONO++, COLOR++, STEREO
- *            declared and refused in v0.1 (STATUS).
+ *   MONO++   desc.output YGFX_OUT_MONO_PP (v0.23): VPixx M16. The red
+ *            channel's 16-bit code, high byte in red, low byte in green,
+ *            blue 0; the dither runs at 16 bits. The same codes as
+ *            ysp/dpx.h's ydpx_m16_encode() (the test checks every pixel).
+ *   COLOR++  YGFX_OUT_COLOR_PP (v0.23): VPixx C48, half the horizontal
+ *            resolution. The scene stays full size (coordinates stay
+ *            square); each output column pair is the mean of its two scene
+ *            pixels in linear light, then 16 bits per channel: the even
+ *            column holds the high bytes, the odd column the low bytes, as
+ *            ydpx_c48_encode() (the test checks it). Psychtoolbox's Color++
+ *            mode 2 also takes the pair's mean before its color transform
+ *            (Bits++_Color++_BilinearFormattingShader, before
+ *            icmTransformColor). An odd width is refused. Both use a
+ *            second output program, made at open; the 8-bit program's
+ *            text is v0.22's.
+ *            M16 and C48 take an RGBA32F scene: an RGBA16F scene holds 11
+ *            bits near 1 (64 consecutive codes from 0.9 came out as 3).
+ *            open() refuses them, with the reason, where
+ *            GL_EXT_float_blend is missing: a 16-bit output with 11-bit
+ *            values is a wrong stimulus, not a slower one. On the RX 6600
+ *            the RGBA32F scene took 2 to 3 times RGBA16F's GPU p99 on
+ *            blend-heavy frames, 0.1 ms more on an empty one (docs/gfx.md,
+ *            v0.23.0); 8-bit output keeps RGBA16F.
+ *   GREY LUT ygfx_set_lut_grey() (v0.23): one table for all three channels,
+ *            for a device that shows each channel as grey (QUAD12X).
+ *   10 BIT, STEREO
+ *            declared and refused (STATUS).
+ *
+ *   ---------------------------------------------------------------------
+ *   SUB-FRAMES
+ *   ---------------------------------------------------------------------
+ *   (v0.23; docs/dpx.md, "Sub-frames in ysp/gfx.h"). A projector that shows
+ *   each input frame as n sub-frames, such as the PROPixx's QUAD4X (four
+ *   quadrants, 480 Hz from 120 Hz) and QUAD12X (each quadrant's red, green
+ *   and blue as grey, 1440 Hz), takes one scene that holds n smaller
+ *   images. ygfx_set_subframes() takes the layout as plain data, a
+ *   yscr_subframes (ysp/screen.h): a rectangle, a channel (YSCR_SUB_RGB or
+ *   one of R, G, B), an onset and a length for each. ygfx_subframes_quad()
+ *   makes the PROPixx layouts from a copy of ysp/dpx.h's table; gfx.h does
+ *   not include dpx.h, and the test checks the copy against it. The
+ *   layout goes to the screen too, so each flip record carries it.
+ *   Each frame: begin(), then for k = 0 .. n-1 ygfx_subframe(k, &fk) and
+ *   the draws for fk.onset, then end(). The draws after subframe(k) are
+ *   clipped to its rectangle (a scissor) and, at a one-channel sub-frame,
+ *   write that channel only (a color mask). They are placed in its box:
+ *   YGFX_CENTER and the anchors are the rectangle's, and px per unit is
+ *   scaled by the rectangle's width over the scene's, so a stimulus in
+ *   degrees has its size on the screen. A sub-frame is not a viewport:
+ *   the shaders' gl_FragCoord stays the scene's, so no program changes,
+ *   and the offset goes into each stimulus's placement on the CPU. A
+ *   target pass or a blur inside a sub-frame returns to it. A target pass
+ *   inside sub-frame k gets k's frame block (t_k, its length, its index).
+ *   Only user shaders read the frame block (ysp_time, ysp_seed); no
+ *   built-in stimulus does, and the output stage's dither keys on the
+ *   input frame's. ysp_time.x is float seconds since open: 0.24 ms steps
+ *   after 1 h, against 0.69 ms QUAD12X slots, so a phase takes fk.onset
+ *   (int64 ns) on the CPU, into ysp_param(). The output stage runs
+ *   once per frame. With NOISE dither and one-channel sub-frames, each
+ *   channel takes its own pattern (dither code 3, a third program made at
+ *   set_subframes): one pattern for three sub-frames would correlate the
+ *   noise between them. Frame work: one scissor, one mask and one frame
+ *   block per sub-frame; the draws are those of n frames (docs/gfx.md,
+ *   v0.23.0, for the measured cost). Frame-counted windows count input
+ *   frames, n sub-frames each.
+ *   Limits a frame: YGFX_MAX_SUBFRAME_CALLS (96, 8 per sub-frame at
+ *   QUAD12X) subframe() calls and YGFX_MAX_PASSES (16) target passes,
+ *   blurs' passes included. Past either the call is refused (YGFX_ERR_FULL
+ *   for subframe(), YGFX_ERR_ORDER for begin_target()) and the frame is as
+ *   it was. The pass array is sized for both limits; a larger macro,
+ *   defined before the include, changes the handle's layout (bindings
+ *   build their own).
+ *   Queries: ygfx_resolve(), _bounds(), _local(), _hit(), ygfx_hit_index()
+ *   and ygfx_inst_resolve() answer in a sub-frame's px from its top-left,
+ *   the same box for every k, at the px per unit in force: where the draw
+ *   places in each sub-frame. The projected screen shows that box at the
+ *   scene's width over the sub-frame's (2 at QUAD4X and QUAD12X), so a
+ *   screen position is the query's value times 2. ygfx_center() and
+ *   ygfx_size() stay the scene's.
+ *   Images: ygfx_image() with w or h 0 takes the texture's px at the px
+ *   per unit in force when it runs, so in degrees it depends on the order:
+ *   made before set_subframes(), an image shows one texel per projected
+ *   screen px (half a scene px); made after, one per scene px (2 x 2 on
+ *   the screen). Give w and h for a size that does not depend on it. PX
+ *   units do not change with a layout.
+ *   A layout of one sub-frame (ysp/dpx.h's RGB240 and RGB180) is none:
+ *   gfx and the screen take NULL, and draws go to the whole scene.
  *
  *   ---------------------------------------------------------------------
  *   CAPTURE
@@ -1369,10 +1453,10 @@
  *   ---------------------------------------------------------------------
  *   BACKENDS
  *   ---------------------------------------------------------------------
- *   ygfx_backend (version 5) is a table of 25 calls (pipelines from
+ *   ygfx_backend (version 6) is a table of 26 calls (pipelines from
  *   shader text, textures, buffers, passes, apply, draw, present, read,
- *   reset, pipeline_finish, pipeline_binary, five capture calls and
- *   texture_native): the
+ *   reset, pipeline_finish, pipeline_binary, five capture calls,
+ *   texture_native and pass_region): the
  *   gfx backend of the rig's
  *   extensions. Version 3 (v0.4) asks an out-of-tree backend for: the caps
  *   strings vendor, version and glsl and binary_format (0: no binaries);
@@ -1391,7 +1475,10 @@
  *   (make RGBA8 as SRGB8_ALPHA8) and texture_native (a texture's GL name
  *   and sized format), for SHARED TEXTURES; NULL, or a table of version 3
  *   or 4, and ygfx_texture_shared() fails. The core reads texture_native
- *   only from a version 5 table.
+ *   only from a version 5 table. Version 6 (v0.23) adds pass_region (a
+ *   scissor box and a color write mask for the draws that follow, the
+ *   whole target and all channels at each pass_begin), for SUB-FRAMES;
+ *   with a table before version 6, ygfx_set_subframes() fails.
  *   open() starts every built-in program with pipeline_src.deferred set,
  *   then calls pipeline_finish on each: a driver that compiles in parallel
  *   (ANGLE does) then overlaps them. caps.parallel_compile (v0.11.1) says
@@ -1426,7 +1513,8 @@
  *                        dither, output, calibration CRC, its flags, w, h;
  *                        [7] programs from desc.cache, [8] compiled, [9]
  *                        open() in ms
- *     YGFX_EV_LUT      at ygfx_set_lut(): u.u32[0] n, [1] CRC-32 of it
+ *     YGFX_EV_LUT      at ygfx_set_lut(): u.u32[0] n, [1] CRC-32 of it,
+ *                        [2] 1 from ygfx_set_lut_grey() (v0.23)
  *     YGFX_EV_CLIPPED  a frame with clipped draws only: t_ns its onset,
  *                        aux the count, u.i64[0] the frame index
  *     YGFX_EV_COLOR    at open, with a calibration: u.u32[0] the color
@@ -1489,6 +1577,30 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.23.0 - SUB-FRAMES (docs/dpx.md; docs/gfx.md, v0.23.0): PROPixx
+ *          QUAD4X and QUAD12X. ygfx_set_subframes() takes a
+ *          yscr_subframes layout (ysp/screen.h v0.21.0) and gives it to
+ *          the screen; ygfx_subframe(k, &f) sends the draws after it to
+ *          sub-frame k and gives its onset t_k; ygfx_subframes_quad()
+ *          builds the PROPixx layouts from a copy of ysp/dpx.h's table.
+ *          ygfx_set_lut_grey(): one table for the three channels; the
+ *          LUT ring event carries [2] grey. OUTPUT STAGE: MONO_PP (M16)
+ *          and COLOR_PP (C48) open, code for code ydpx_m16_encode() and
+ *          ydpx_c48_encode(); OUT_10 is still refused. Backend version 6
+ *          adds pass_region; open() takes 3 to 6. The 8-bit output
+ *          program's text is v0.22's bytes: with an extended one an empty
+ *          frame took p50 0.20 ms GPU against 0.13 to 0.19 ms on the RX
+ *          6600 (measured, docs/gfx.md), so M16,
+ *          C48 and the per-channel noise get a second program. M16 and
+ *          C48 take an RGBA32F scene, refused without GL_EXT_float_blend
+ *          (RGBA16F held 11 bits). Limits a frame: 96 subframe() calls
+ *          (YGFX_MAX_SUBFRAME_CALLS) and 16 target passes, refused past
+ *          them; the pass array holds both. A target pass inside a
+ *          sub-frame gets t_k; a blur inside one returns to it. The
+ *          queries (resolve, bounds, local, hit, hit_index, inst_resolve)
+ *          answer in a sub-frame's px. A layout of one is none, for the
+ *          screen too. The handle grows (96 more segments, 12 more frame
+ *          blocks, the layout).
  *   v0.22.0 - PAINT RECORDS: color glyphs. YGFX_I_PAINT (crun_desc.fields):
  *          an item's color is the texel index of a paint record in the
  *          run's set (a solid, or a linear or radial gradient with its own
@@ -1868,6 +1980,22 @@
  *          source rectangle, not the sampler's.
  *   v0.1.0 - first release.
  *
+ *   STATUS: v0.23.0, 2026-12-13, the Linux desktop (GCC 12.2, Mesa
+ *   llvmpipe headless; the RX 6600 through GLX_OML): test_gfx part "v0.23
+ *   subframes" (the QUAD table against ysp/dpx.h, placement bit for bit
+ *   against a shifted whole-scene draw, the clip, the channel masks, t_k,
+ *   the records, 19 refusals, per-channel noise against a CPU mirror,
+ *   the grey CLUT, M16 and C48 against ydpx_m16_encode() and
+ *   ydpx_c48_encode() on the default scene, 64 consecutive M16 codes,
+ *   the per-frame limits, text in each sub-frame, hit, bounds and
+ *   resolve under QUAD4X, layouts of one, a target pass's t_k, the grey
+ *   CLUT into the DEVICE transfer); the compile checks; ASan and UBSan
+ *   under setarch -R (the CPU checks, the v0.23 part on Mesa,
+ *   gfx_subframes --sim).
+ *   Mutants sf-01 to sf-31: 30 killed, sf-24 survives as expected (an
+ *   unreachable second guard). gfx_subframes on the RX 6600 at 60 Hz in
+ *   a window; the RGBA32F scene's cost measured there. Not done: any
+ *   PROPixx, any photodiode (tier UNKNOWN); Windows, macOS, the web.
  *   STATUS: v0.21.0, 2026-11-18, the Linux desktop (GCC 12.2, Mesa
  *   llvmpipe headless; the filly probe on radeonsi): test_gfx part "v0.21
  *   rows+shared" draws bottom-first imports (RGBA8 as color, modulation,
@@ -2084,9 +2212,9 @@
  *   compiled); v0.3 again on each. Under ASan the
  *   test leaves GL out unless YGFX_TEST_DEVICES names it: Mesa leaks 112
  *   bytes from a module it unloads.
- *   NOT done: 10-bit, Mono++ and Color++ output (refused: ysp/screen.h makes
- *   RGBA8 back buffers, this panel's link is 8 bits per color, and no
- *   device was there to verify); stereo (refused); text layout (a glyph
+ *   NOT done: 10-bit output (refused: ysp/screen.h makes RGBA8 back
+ *   buffers); Mono++ and Color++ open since v0.23, checked code for code
+ *   against ysp/dpx.h's encoders, never on a device; stereo (refused); text layout (a glyph
  *   run draws placed glyphs; there is no atlas tool yet); cubic Beziers;
  *   filtered noise on the GPU; fullscreen runs; specialized vector programs
  *   past the three that met their bars (docs/gfx.md); any other GPU,
@@ -2119,9 +2247,9 @@
 #define YSP_GFX_H_INCLUDED
 
 #define YGFX_VERSION_MAJOR 0
-#define YGFX_VERSION_MINOR 22
+#define YGFX_VERSION_MINOR 23
 #define YGFX_VERSION_PATCH 0
-#define YGFX_VERSION_STRING "0.22.0"
+#define YGFX_VERSION_STRING "0.23.0"
 
 #include "ysp/screen.h"
 #include "ysp/color.h"
@@ -2338,9 +2466,9 @@ typedef enum ygfx_stereo {
 } ygfx_stereo;
 typedef enum ygfx_output {
     YGFX_OUT_8 = 0,            /* 8 bits per channel                           */
-    YGFX_OUT_10,               /* refused in v0.1                              */
-    YGFX_OUT_MONO_PP,          /* Bits# Mono++, refused in v0.1                */
-    YGFX_OUT_COLOR_PP          /* Bits# Color++, refused in v0.1               */
+    YGFX_OUT_10,               /* refused                                      */
+    YGFX_OUT_MONO_PP,          /* Mono++ / VPixx M16 (v0.23, OUTPUT STAGE)     */
+    YGFX_OUT_COLOR_PP          /* Color++ / VPixx C48 (v0.23)                  */
 } ygfx_output;
 /* Nine points of a box: of the screen for `place`, of the stimulus's own box
  * for `anchor`. CENTER is the zero default for both. */
@@ -2388,7 +2516,7 @@ typedef struct ygfx_desc {
     const ycol_cal* cal;          /* NULL = identity: scene value = device value */
     ygfx_dither   dither;         /* 0 = NONE                                 */
     uint32_t        seed;           /* NOISE dither                             */
-    ygfx_output   output;         /* only OUT_8 opens in v0.1                 */
+    ygfx_output   output;         /* OUT_8, MONO_PP, COLOR_PP (v0.23)         */
     ygfx_stereo   stereo;         /* only MONO opens in v0.1                  */
     ygfx_rows     rows;           /* 0 = AUTO                                 */
     int32_t         max_draws;      /* per frame; 0 = 1024                      */
@@ -3030,11 +3158,12 @@ typedef struct ygfx_param {
 
 /* --- backend (the gfx backend interface) ------------------------------------ */
 
-#define YGFX_BACKEND_VERSION 5   /* 3: v0.4, program binaries (caps strings,
+#define YGFX_BACKEND_VERSION 6   /* 3: v0.4, program binaries (caps strings,
                                     * pipeline_src.binary, pipeline_binary);
                                     * 4: v0.13, the capture calls; 5: v0.21,
-                                    * texture_src.srgb and texture_native.
-                                    * open() takes 3 to 5 */
+                                    * texture_src.srgb and texture_native;
+                                    * 6: v0.23, pass_region (SUB-FRAMES).
+                                    * open() takes 3 to 6 */
 
 typedef struct ygfx_backend_open {
     yscr_proc (*gl_proc)(void* ctx, const char* name);
@@ -3160,6 +3289,11 @@ typedef struct ygfx_backend {
      * format, for a renderer in a context that shares this one; < 0 = none.
      * NULL = no shared textures */
     int  (*texture_native)(void* c, uint32_t id, uint32_t* gl_name, uint32_t* gl_format);
+    /* version 6 (SUB-FRAMES, v0.23): after pass_begin, limits the pass's
+     * draws to GL's rectangle x, y, w, h of its target and writes only the
+     * channels of mask (1 R, 2 G, 4 B, 8 A); w 0 = the whole target, mask
+     * 15. pass_begin resets both. NULL = no sub-frames */
+    void (*pass_region)(void* c, int x, int y, int w, int h, unsigned mask);
 } ygfx_backend;
 
 /* --- the handle ------------------------------------------------------------ */
@@ -3180,6 +3314,10 @@ typedef struct ygfx_backend {
 #ifndef YGFX_MAX_PASSES
 #define YGFX_MAX_PASSES    16          /* target passes per frame              */
 #endif
+#ifndef YGFX_MAX_SUBFRAME_CALLS
+#define YGFX_MAX_SUBFRAME_CALLS 96     /* ygfx_subframe() calls per frame: 8
+                                        * per sub-frame at QUAD12X (SUB-FRAMES) */
+#endif
 
 typedef struct ygfx__seg {
     uint32_t target;               /* backend id; 0 = the scene                   */
@@ -3188,6 +3326,8 @@ typedef struct ygfx__seg {
     int32_t  frame_slot;           /* its frame block                             */
     int32_t  has_clear;
     float    clear[4];
+    int32_t  box[4];               /* v0.23 SUB-FRAMES: GL's scissor box; w 0 = none */
+    uint32_t mask;                 /* the color write mask, 15 = all             */
 } ygfx__seg;
 
 typedef struct ygfx__res {
@@ -3266,7 +3406,9 @@ typedef struct ygfx_gfx {
     int32_t*               ro_next;
     ygfx__rbatch*        ro_batch;
     yscr_frame           frame;
-    ygfx__seg            segs[2 * YGFX_MAX_PASSES + 1];
+    /* the scene's, two per target pass (it and the return), one per
+     * subframe() call: the counts of each are bounded, so this never fills */
+    ygfx__seg            segs[1 + 2 * YGFX_MAX_PASSES + YGFX_MAX_SUBFRAME_CALLS];
     int32_t                n_segs, n_targets, in_target;
     uint32_t               cur_target_tex;          /* the pool id being drawn  */
     int32_t                cur_w, cur_h, cur_top;   /* the pass being recorded  */
@@ -3328,6 +3470,19 @@ typedef struct ygfx_gfx {
     ygfx_desc            sdesc;                   /* the start's desc         */
     ygfx__prec           prec[YGFX__N_BUILTIN + 1], vprec[YGFX__N_VSPEC];
     struct ygfx__cap*      cap;                     /* v0.13: CAPTURE, from start */
+    /* v0.23: SUB-FRAMES and the 16-bit outputs */
+    yscr_subframes       sub;                     /* sub.n < 2: none           */
+    int32_t                sub_k;                   /* the sub-frame being recorded; -1 */
+    int32_t                sub_calls;               /* ygfx_subframe() this frame */
+    float                  ppu_full;                /* px per unit of the whole screen */
+    double                 cur_ox, cur_oy;          /* the place frame's origin in the
+                                                     * pass, px, y down           */
+    int32_t                cur_gh;                  /* the pass's height in GL px */
+    int32_t                output;                  /* ygfx_output                */
+    int32_t                units;                   /* ygfx_units                 */
+    uint32_t               output_x_pipe;           /* the noise dither by channel,
+                                                     * made at its first layout  */
+    int32_t                sub_x;                   /* 1: the frame uses it        */
     char                   error[512];
     uint64_t               backend_mem[YGFX__BACKEND_WORDS];
 } ygfx_gfx;
@@ -3536,6 +3691,34 @@ YGFX_API int ygfx_shader_wrap(const char* body, ygfx_shader_mode mode, char* out
 /* The output stage's table: lut holds n values per channel, red first, linear
  * to device value 0..1, 2 <= n <= 4096. Between frames. */
 YGFX_API int ygfx_set_lut(ygfx_gfx* g, const float* lut, int n);
+/* v0.23: one table of n for all three channels: a device that shows each
+ * channel as grey (QUAD12X) has one transfer, the grey mode's (SUB-FRAMES). */
+YGFX_API int ygfx_set_lut_grey(ygfx_gfx* g, const float* lut, int n);
+
+/* v0.23, SUB-FRAMES. Sets the layout of each input frame (sf NULL or n < 2:
+ * none), between frames; also on the screen (yscr_set_subframes()), so its
+ * flip records carry it. Refused (YGFX_ERR_ARG, with the reason): a
+ * rectangle outside the scene, rectangles of different sizes or of
+ * another aspect than the scene's, one-channel and three-channel
+ * sub-frames mixed, an onset or length not known, one-channel sub-frames
+ * with MONO_PP or COLOR_PP, a backend before version 6, and what the
+ * screen refuses. With a layout set, desc.units' px per unit is scaled by
+ * the sub-frame's width over the scene's, everywhere (a sub-frame is shown
+ * on the whole screen). */
+YGFX_API int ygfx_set_subframes(ygfx_gfx* g, const yscr_subframes* sf);
+/* Between begin() and end(), outside target passes: the draws after it go
+ * to sub-frame k (until the next call or end()): clipped to its
+ * rectangle, at a one-channel sub-frame into that channel only, placed in
+ * its box (YGFX_CENTER is its center). *out (may be NULL) is the
+ * sub-frame's frame: onset f.onset + latency_ns + onset_ns[k], period its
+ * dur_ns, index f.index * n + k. With a layout set, a draw into the scene
+ * before the first call is refused (YGFX_ERR_ORDER). */
+YGFX_API int ygfx_subframe(ygfx_gfx* g, int k, yscr_frame* out);
+/* The PROPixx QUAD4X (n 4) and QUAD12X (n 12) layout of a w x h input frame
+ * at period_ns: ysp/dpx.h's ydpx_subframes_get() values, from a copy of
+ * its table (the test checks they agree). latency_ns is one period, an
+ * upper bound. YGFX_ERR_ARG for another n, odd w or h, or a period <= 0. */
+YGFX_API int ygfx_subframes_quad(int n, int w, int h, int64_t period_ns, yscr_subframes* out);
 
 /* Read back for tests and checks; blocks on the GPU, never in a trial. x, y
  * from the top-left, rows top first. scene: RGBA float in linear device RGB;
@@ -3900,6 +4083,7 @@ typedef char          ygfx__GLchar;
     X(void, ClearColor, (float, float, float, float)) \
     X(void, Clear, (unsigned int)) \
     X(void, ColorMask, (ygfx__GLboolean, ygfx__GLboolean, ygfx__GLboolean, ygfx__GLboolean)) \
+    X(void, Scissor, (ygfx__GLint, ygfx__GLint, ygfx__GLsizei, ygfx__GLsizei)) \
     X(ygfx__GLuint, CreateShader, (ygfx__GLenum)) \
     X(void, ShaderSource, (ygfx__GLuint, ygfx__GLsizei, const ygfx__GLchar* const*, const ygfx__GLint*)) \
     X(void, CompileShader, (ygfx__GLuint)) \
@@ -4094,6 +4278,7 @@ typedef struct ygfx__gl {
      * would not change anything; -1 = unknown */
     int64_t        c_prog, c_vao, c_blend, c_fbo, c_inst;
     int64_t        c_tex[6];
+    int32_t        c_sc, c_mask, c_box[4];   /* v0.23 SUB-FRAMES: scissor on, write mask */
     int64_t        c_range_buf[2], c_range_off[2];
 } ygfx__gl;
 
@@ -4112,6 +4297,7 @@ static void ygfx__gl_reset(void* c) {
     int i;
     gl->c_prog = gl->c_vao = gl->c_blend = gl->c_fbo = gl->c_inst = -1;
     for (i = 0; i < 6; i++) gl->c_tex[i] = -1;
+    gl->c_sc = gl->c_mask = -1;
     for (i = 0; i < 2; i++) gl->c_range_buf[i] = gl->c_range_off[i] = -1;
 }
 
@@ -4549,6 +4735,26 @@ static void ygfx__gl_buffer_free(void* c, uint32_t id) {
     ygfx__gl_reset(gl);
 }
 
+/* SUB-FRAMES: a scissor box (w 0: none) and a color write mask, set only
+ * where they change. */
+static void ygfx__gl_pass_region(void* c, int x, int y, int w, int h, unsigned mask) {
+    ygfx__gl* gl = (ygfx__gl*)c;
+    if (w <= 0) {
+        if (gl->c_sc != 0) { gl->f.Disable(YGFX__GL_SCISSOR_TEST); gl->c_sc = 0; }
+    } else {
+        if (gl->c_sc != 1) { gl->f.Enable(YGFX__GL_SCISSOR_TEST); gl->c_sc = 1; gl->c_box[2] = -1; }
+        if (gl->c_box[0] != x || gl->c_box[1] != y || gl->c_box[2] != w || gl->c_box[3] != h) {
+            gl->f.Scissor(x, y, w, h);
+            gl->c_box[0] = x; gl->c_box[1] = y; gl->c_box[2] = w; gl->c_box[3] = h;
+        }
+    }
+    if (gl->c_mask != (int32_t)(mask & 15u)) {
+        gl->f.ColorMask((ygfx__GLboolean)(mask & 1u), (ygfx__GLboolean)((mask >> 1) & 1u),
+                        (ygfx__GLboolean)((mask >> 2) & 1u), (ygfx__GLboolean)((mask >> 3) & 1u));
+        gl->c_mask = (int32_t)(mask & 15u);
+    }
+}
+
 static void ygfx__gl_pass_begin(void* c, uint32_t target, int w, int h, const float* clear) {
     ygfx__gl* gl = (ygfx__gl*)c;
     ygfx__GLuint fbo = (target >= 1 && target <= YGFX__GL_TEX) ? gl->tex[target - 1].fbo : 0;
@@ -4567,6 +4773,9 @@ static void ygfx__gl_pass_begin(void* c, uint32_t target, int w, int h, const fl
             if (gl->c_tex[i] == (int64_t)gl->tex[target - 1].tex) ygfx__gl_bind_tex(gl, i, 0);
     }
     gl->f.Viewport(0, 0, w, h);
+    /* a sub-frame's box and mask end with its pass: the clear and every
+     * other pass write the whole target */
+    ygfx__gl_pass_region(gl, 0, 0, 0, 0, 15u);
     if (clear) {
         gl->f.ColorMask(1, 1, 1, 1);
         gl->f.ClearColor(clear[0], clear[1], clear[2], clear[3]);
@@ -4753,7 +4962,8 @@ static const ygfx_backend ygfx__gl_backend = {
     ygfx__gl_present, ygfx__gl_read, ygfx__gl_reset, ygfx__gl_pipeline_finish,
     ygfx__gl_pipeline_binary,
     ygfx__gl_capture_make, ygfx__gl_capture_read, ygfx__gl_capture_poll,
-    ygfx__gl_capture_unmap, ygfx__gl_capture_free, ygfx__gl_texture_native
+    ygfx__gl_capture_unmap, ygfx__gl_capture_free, ygfx__gl_texture_native,
+    ygfx__gl_pass_region
 };
 
 /* --- null backend: a screen without GL (SIM), and the interface's second
@@ -4806,6 +5016,9 @@ static void ygfx__null_pass_begin(void* c, uint32_t t, int w, int h, const float
     (void)c; (void)t; (void)w; (void)h; (void)clear;
 }
 static void ygfx__null_apply(void* c, const ygfx_bindings* b) { (void)c; (void)b; }
+static void ygfx__null_region(void* c, int x, int y, int w, int h, unsigned m) {
+    (void)c; (void)x; (void)y; (void)w; (void)h; (void)m;
+}
 static void ygfx__null_draw(void* c, int v, int n) { (void)c; (void)v; (void)n; }
 static void ygfx__null_void(void* c) { (void)c; }
 static int ygfx__null_read(void* c, uint32_t t, int x, int y, int w, int h, int f, void* out) {
@@ -4868,7 +5081,8 @@ static const ygfx_backend ygfx__null_backend = {
     ygfx__null_pass_begin, ygfx__null_apply, ygfx__null_draw, ygfx__null_void,
     ygfx__null_void, ygfx__null_read, ygfx__null_void, NULL, NULL,
     ygfx__null_capture_make, ygfx__null_capture_read, ygfx__null_capture_poll,
-    ygfx__null_capture_unmap, ygfx__null_capture_free, NULL
+    ygfx__null_capture_unmap, ygfx__null_capture_free, NULL,
+    ygfx__null_region
 };
 
 typedef char ygfx__gl_fits[sizeof(ygfx__gl) <= sizeof(((ygfx_gfx*)0)->backend_mem) ? 1 : -1];
@@ -6412,6 +6626,87 @@ static const char ygfx__glsl_output[] =
     "    ysp_out = vec4(code / mx, 1.0);\n"
     "}\n";
 
+/* v0.23: the output stage for MONO_PP, COLOR_PP and the noise dither of
+ * one-channel sub-frames. A program of its own: in v0.22's program the extra
+ * branches moved the AMD RX 6600's empty 1080p frame from GPU p50 0.13 to
+ * 0.19 ms to about 0.20 ms (docs/gfx.md, "v0.23.0"); v0.22's keeps its text
+ * and its cost. */
+static const char ygfx__glsl_output_x[] =
+    "uniform sampler2D ysp_tex0;\n"   /* the scene                          */
+    "uniform sampler2D ysp_tex1;\n"   /* the CLUT, n x 3                    */
+    "out vec4 ysp_out;\n"
+    /* triple32 (Chris Wellons, hash-prospector, public domain): the
+     * ygfx_hash() of the CPU, step for step (docs/gfx.md, v0.9) */
+    "uint ysp_hash(uint x) {\n"
+    "    x ^= x >> 17u; x *= 0xed5ad4bbu;\n"
+    "    x ^= x >> 11u; x *= 0xac4c1b51u;\n"
+    "    x ^= x >> 15u; x *= 0x31848babu;\n"
+    "    x ^= x >> 14u;\n"
+    "    return x;\n"
+    "}\n"
+    /* A 2D key: the point's index times an odd key of the seed, XOR a second
+     * key, through one hash. Injective over any 65536 x 65536 window, and a
+     * point's value is unrelated across seeds (docs/gfx.md, v0.9: the
+     * nested form gave rows that were copies of each other) */
+    "uint ysp_hash2(uvec2 c, uint seed) {\n"
+    "    uint k = ysp_hash(seed), m = ysp_hash(k ^ 0x9E3779B9u);\n"
+    "    return ysp_hash((c.x + (c.y << 16u)) * (k | 1u) ^ m);\n"
+    "}\n"
+    "void main() {\n"
+    "    ivec2 q = ivec2(gl_FragCoord.xy);\n"
+    "    if (ysp_outp.w > 0) q.y = ysp_outp.w - 1 - q.y;\n"
+    "    int dz = ysp_outp.z & 15, om = ysp_outp.z >> 4;\n"
+    "    ivec2 p = q;\n"   /* the pixel the dither sees */
+    "    vec3 v;\n"
+    "    if (om == 3) {\n"   /* COLOR_PP: a pair of columns shows one value: the
+                             * pair's mean light, so shapes keep their size */
+    "        p.x = q.x >> 1;\n"
+    "        v = 0.5 * (clamp(texelFetch(ysp_tex0, ivec2(q.x & ~1, q.y), 0).rgb, 0.0, 1.0) +\n"
+    "                   clamp(texelFetch(ysp_tex0, ivec2(q.x | 1, q.y), 0).rgb, 0.0, 1.0));\n"
+    "    } else {\n"
+    "        v = clamp(texelFetch(ysp_tex0, q, 0).rgb, 0.0, 1.0);\n"
+    "    }\n"
+    "    int n = ysp_outp.x;\n"
+    "    float mx = float(ysp_outp.y);\n"
+    "    vec3 d;\n"
+    "    for (int c = 0; c < 3; c++) {\n"
+    "        float x = v[c] * float(n - 1);\n"
+    "        int i0 = min(int(x), n - 2);\n"
+    "        float a = texelFetch(ysp_tex1, ivec2(i0, c), 0).r;\n"
+    "        float b = texelFetch(ysp_tex1, ivec2(i0 + 1, c), 0).r;\n"
+    "        d[c] = a + (b - a) * (x - float(i0));\n"
+    "    }\n"
+    "    vec3 t = vec3(0.5);\n"
+    "    if (dz == 1) {\n"   /* Bayer 8 x 8 by bit interleaving */
+    "        int x = p.x & 7, y = p.y & 7, z = x ^ y;\n"
+    "        int b = ((z & 1) << 5) | ((x & 1) << 4) | ((z & 2) << 2) | ((x & 2) << 1) | ((z & 4) >> 1) | ((x & 4) >> 2);\n"
+    "        t = vec3((float(b) + 0.5) / 64.0);\n"
+    "    } else if (dz == 2) {\n"
+    "        uint h = ysp_hash2(uvec2(p), ysp_seed.x ^ ysp_hash(ysp_seed.z));\n"
+    "        t = vec3((float(h >> 8u) + 0.5) * (1.0 / 16777216.0));\n"
+    "    } else if (dz == 3) {\n"
+    /* sub-frames of one channel: each channel shows in its own slot, so
+     * each takes its own key; one key gave the three slots of a pixel the
+     * same offset (SUB-FRAMES) */
+    "        for (int c = 0; c < 3; c++) {\n"
+    "            uint h = ysp_hash2(uvec2(p), ysp_seed.x ^ ysp_hash(ysp_seed.z ^ (uint(c + 1) * 0x9E3779B9u)));\n"
+    "            t[c] = (float(h >> 8u) + 0.5) * (1.0 / 16777216.0);\n"
+    "        }\n"
+    "    }\n"
+    "    vec3 code = clamp(floor(d * mx + t), 0.0, mx);\n"
+    "    if (om == 2) {\n"   /* MONO_PP (VPixx M16): red's 16 bits, the high byte
+                             * in R, the low in G; B the overlay index, 0 */
+    "        float hi = floor(code.r / 256.0);\n"
+    "        ysp_out = vec4(hi / 255.0, (code.r - hi * 256.0) / 255.0, 0.0, 1.0);\n"
+    "    } else if (om == 3) {\n"   /* COLOR_PP (C48): the even column the high
+                                    * bytes, the odd one the low */
+    "        vec3 hi = floor(code / 256.0);\n"
+    "        ysp_out = vec4(((q.x & 1) == 0 ? hi : code - hi * 256.0) / 255.0, 1.0);\n"
+    "    } else {\n"
+    "        ysp_out = vec4(code / mx, 1.0);\n"
+    "    }\n"
+    "}\n";
+
 static const char ygfx__glsl_vs_output[] =
     "void main() {\n"
     "    vec2 c = vec2(float((gl_VertexID & 1) << 2), float((gl_VertexID & 2) << 1)) - 1.0;\n"
@@ -6476,9 +6771,10 @@ static int ygfx__test_scene32 = 0;
 #define YGFX__RES_ROWS_UP 0x2    /* texel row 0 is the image's bottom (v0.21) */
 /* The local y axis sign the coordinate convention gives (ygfx__place). */
 #define YGFX__Y_SIGN (-1.0f)
-/* Frame blocks at the start of the staging: the scene's, then one per
- * target pass; the stim blocks follow. */
-#define YGFX__FRAME_SLOTS (1 + YGFX_MAX_PASSES)
+/* Frame blocks at the start of the staging: the scene's, one per target
+ * pass, then one per sub-frame (t_k); the stim blocks follow. */
+#define YGFX__FRAME_SLOTS (1 + YGFX_MAX_PASSES + YSCR_MAX_SUBFRAMES)
+#define YGFX__SUB_SLOT(k) (1 + YGFX_MAX_PASSES + (k))   /* SUB-FRAMES */
 #define YGFX__FRAME_BYTES ((uint32_t)YGFX__FRAME_SLOTS * YGFX__BLOCK)
 #define YGFX__STIM_RANGE ((uint32_t)YGFX__BATCH_VEC4 * 16u)   /* the block as declared */
 
@@ -6648,17 +6944,23 @@ static int ygfx__make_pipe(ygfx_gfx* g, const char* defs, const char* body, int 
     return rc;
 }
 
-static int ygfx__make_output(ygfx_gfx* g, ygfx__prec* r) {
+/* x: the v0.23 program (ygfx__glsl_output_x) into *id, not deferred */
+static int ygfx__make_output_to(ygfx_gfx* g, ygfx__prec* r, int x, uint32_t* id, int deferred) {
+    const char* body = x ? ygfx__glsl_output_x : ygfx__glsl_output;
     size_t nv = strlen(ygfx__glsl_common) + strlen(ygfx__glsl_vs_output) + 1;
-    size_t nf = strlen(ygfx__glsl_common) + strlen(ygfx__glsl_output) + 1;
+    size_t nf = strlen(ygfx__glsl_common) + strlen(body) + 1;
     char* vs = (char*)malloc(nv + nf);
     int rc;
     if (!vs) return YGFX_ERR_FULL;
     snprintf(vs, nv, "%s%s", ygfx__glsl_common, ygfx__glsl_vs_output);
-    snprintf(vs + nv, nf, "%s%s", ygfx__glsl_common, ygfx__glsl_output);
-    rc = ygfx__build(g, vs, vs + nv, YGFX_BLEND_NONE, 0, 1, &g->output_pipe, r);
+    snprintf(vs + nv, nf, "%s%s", ygfx__glsl_common, body);
+    rc = ygfx__build(g, vs, vs + nv, YGFX_BLEND_NONE, 0, deferred, id, r);
     free(vs);
     return rc;
+}
+
+static int ygfx__make_output(ygfx_gfx* g, ygfx__prec* r) {
+    return ygfx__make_output_to(g, r, g->output == YGFX_OUT_MONO_PP || g->output == YGFX_OUT_COLOR_PP, &g->output_pipe, 1);
 }
 
 static void ygfx__push(ygfx_gfx* g, uint16_t kind, uint64_t t, uint32_t aux, const uint32_t* u, int n, int64_t i64) {
@@ -6687,7 +6989,7 @@ static uint32_t ygfx__crc32(const void* data, size_t n) {
     return c ^ 0xFFFFFFFFu;
 }
 
-static int ygfx__eotf_upload(ygfx_gfx* g, const float* lut, int n);
+static int ygfx__eotf_upload(ygfx_gfx* g, const float* lut, int n, size_t step);
 
 static int ygfx__lut_upload(ygfx_gfx* g, const float* lut, int n) {
     return g->be->texture_update(g->bctx, g->lut, 0, 0, n, 3, lut, (size_t)n * sizeof(float));
@@ -6817,9 +7119,9 @@ static bool ygfx__open_a(ygfx_gfx* g, const ygfx_desc* d) {
     if (!d) { ygfx__set_error(g->error, sizeof g->error, "ysp_gfx: no desc"); return false; }
     g->cache = d->cache;
     g->calibrated = d->cal != NULL;
-    if (d->output != YGFX_OUT_8) {
-        ygfx__set_error(g->error, sizeof g->error, "ysp_gfx: only 8-bit output in v0.1: 10-bit needs an "
-                          "RGB10A2 back buffer from ysp_screen, Mono++ and Color++ need a device to verify");
+    if (d->output != YGFX_OUT_8 && d->output != YGFX_OUT_MONO_PP && d->output != YGFX_OUT_COLOR_PP) {
+        ygfx__set_error(g->error, sizeof g->error, "ysp_gfx: output %d: OUT_8, MONO_PP or COLOR_PP (10-bit needs an "
+                          "RGB10A2 back buffer from ysp_screen)", (int)d->output);
         return false;
     }
     if (d->stereo != YGFX_MONO) {
@@ -6912,8 +7214,18 @@ static bool ygfx__open_b(ygfx_gfx* g, const ygfx_desc* d) {
     }
     /* RGBA16F: an RGBA32F scene took 1.4 to 1.7 times the GPU time on
      * blend-heavy frames and gives nothing at 8-bit output (docs/gfx.md).
-     * The test reads RGBA32F to measure shader error below half precision. */
-    g->scene_format = ygfx__test_scene32 ? YGFX_RGBA32F : YGFX_RGBA16F;
+     * MONO_PP and COLOR_PP write 16 bits, and half floats hold 11 near 1
+     * (v0.23: 64 codes from 0.9 gave 3 outputs), so they take RGBA32F; a
+     * renderer that cannot blend it refuses them rather than give 11 bits
+     * under a 16-bit name. The test reads RGBA32F to measure shader error
+     * below half precision. */
+    g->scene_format = ygfx__test_scene32 || d->output == YGFX_OUT_MONO_PP || d->output == YGFX_OUT_COLOR_PP
+                          ? YGFX_RGBA32F : YGFX_RGBA16F;
+    if (g->scene_format == YGFX_RGBA32F && !g->caps.float_blend && !ygfx__test_scene32) {
+        ygfx__set_error(g->error, sizeof g->error, "ysp_gfx: MONO_PP and COLOR_PP need an RGBA32F scene (16 bits; RGBA16F "
+                        "holds 11), which needs GL_EXT_float_blend (%s)", g->caps.renderer);
+        goto fail;
+    }
     if (g->scene_format == YGFX_RGBA32F && !g->caps.float_blend) {
         ygfx__set_error(g->error, sizeof g->error, "ysp_gfx: an RGBA32F scene needs GL_EXT_float_blend (%s)", g->caps.renderer);
         goto fail;
@@ -6929,6 +7241,13 @@ static bool ygfx__open_b(ygfx_gfx* g, const ygfx_desc* d) {
         g->ppu = (float)((double)g->w / d->view.width_mm * d->view.distance_mm * tan(3.14159265358979323846 / 180.0));
     else if (d->units == YGFX_CM)
         g->ppu = (float)((double)g->w * 10.0 / d->view.width_mm);
+    g->ppu_full = g->ppu;
+    g->units = (int32_t)d->units;
+    g->output = (int32_t)d->output;
+    if (d->output == YGFX_OUT_COLOR_PP && (g->w & 1)) {
+        ygfx__set_error(g->error, sizeof g->error, "ysp_gfx: COLOR_PP pairs the columns: the width %d is odd", g->w);
+        goto fail;
+    }
     g->dither = d->dither;
     g->seed = d->seed;
     g->ring = d->ring;
@@ -6938,7 +7257,7 @@ static bool ygfx__open_b(ygfx_gfx* g, const ygfx_desc* d) {
     g->t_open = yrt_now_ns();
     /* The one allocation: the frame's uniform staging and its draw queue. */
     g->staging = (unsigned char*)calloc((size_t)YGFX__FRAME_BYTES + ((size_t)g->max_draws + 16) * YGFX__BLOCK, 1);
-    g->cur_w = g->w; g->cur_h = g->h; g->cur_top = 0;
+    g->cur_w = g->w; g->cur_h = g->h; g->cur_top = 0; g->cur_gh = g->h;
     g->cmds = (ygfx__cmd*)calloc((size_t)g->max_draws, sizeof(ygfx__cmd));
     g->staging2 = (unsigned char*)calloc((size_t)YGFX__FRAME_BYTES + ((size_t)g->max_draws + 16) * YGFX__BLOCK, 1);
     g->cmds2 = (ygfx__cmd*)calloc((size_t)g->max_draws, sizeof(ygfx__cmd));
@@ -6987,13 +7306,13 @@ static bool ygfx__open_b(ygfx_gfx* g, const ygfx_desc* d) {
         if (!tmp) { ygfx__set_error(g->error, sizeof g->error, "ysp_gfx: out of memory"); goto fail; }
         for (c = 0; c < 3; c++) memcpy(tmp + c * n, d->cal->lut[c], (size_t)n * sizeof(float));
         rc = ygfx__lut_upload(g, tmp, n);
-        if (rc >= 0) rc = ygfx__eotf_upload(g, tmp, n);
+        if (rc >= 0) rc = ygfx__eotf_upload(g, tmp, n, (size_t)n);
         free(tmp);
         g->lut_n = n;
         g->cal_crc = d->cal->crc;
     } else {
         rc = ygfx__lut_upload(g, identity, 2);
-        if (rc >= 0) rc = ygfx__eotf_upload(g, identity, 2);
+        if (rc >= 0) rc = ygfx__eotf_upload(g, identity, 2, 2);
         g->lut_n = 2;
     }
     if (rc < 0) { ygfx__set_error(g->error, sizeof g->error, "ysp_gfx: CLUT upload"); goto fail; }
@@ -7195,18 +7514,25 @@ YGFX_API int ygfx_describe(const ygfx_gfx* g, char* buf, size_t cap) {
     static const char* const dith[] = { "none", "ordered", "noise" };
     const char* where = "off";
     const char* unused = "";
+    char more[96];
     if (!g || !g->open) return snprintf(buf, cap, "ysp_gfx: closed");
     if (g->cache && g->cache->load == ygfx__fc_load) where = ((const ygfx_file_cache*)g->cache->user)->dir;
     else if (g->cache) where = "(caller)";
     if (g->cache && (!g->caps.binary_format || !g->be->pipeline_binary)) unused = " (unused: no binary format)";
-    return snprintf(buf, cap, "ysp_gfx %s: %s, %s, %dx%d, scene %s, CLUT %d%s, dither %s, %.4g px/unit, origin %s, program cache %s%s: %u hit / %u miss (%u rejected)%s",
+    more[0] = '\0';
+    if (g->output == YGFX_OUT_MONO_PP || g->output == YGFX_OUT_COLOR_PP || g->sub.n > 1)   /* v0.23 */
+        snprintf(more, sizeof more, "%s%s%.0d%s", g->output == YGFX_OUT_MONO_PP ? ", output mono_pp (M16)"
+                 : g->output == YGFX_OUT_COLOR_PP ? ", output color_pp (C48)" : "",
+                 g->sub.n > 1 ? ", subframes " : "", g->sub.n > 1 ? g->sub.n : 0,
+                 g->sub.n > 1 ? (g->sub.s[0].channel != YSCR_SUB_RGB ? " (one channel each)" : " (RGB)") : "");
+    return snprintf(buf, cap, "ysp_gfx %s: %s, %s, %dx%d, scene %s, CLUT %d%s, dither %s, %.4g px/unit, origin %s, program cache %s%s: %u hit / %u miss (%u rejected)%s%s",
                     YGFX_VERSION_STRING, g->be->name, g->caps.renderer, g->w, g->h,
                     g->scene_format == YGFX_RGBA32F ? "RGBA32F" : "RGBA16F", g->lut_n,
                     g->cal_crc ? " (calibration)" : " (identity)", dith[g->dither <= 2 ? g->dither : 0],
                     (double)g->ppu, g->origin_top ? "top" : "bottom", where, unused,
                     g->progs.loaded, g->progs.compiled, g->progs.rejected,
                     g->start_mode == YGFX__START_PARALLEL ? ", open_start=parallel"
-                    : g->start_mode == YGFX__START_SERIAL ? ", open_start=serial(no GL_KHR_parallel_shader_compile)" : "");
+                    : g->start_mode == YGFX__START_SERIAL ? ", open_start=serial(no GL_KHR_parallel_shader_compile)" : "", more);
 }
 #if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 7
 #pragma GCC diagnostic pop
@@ -7583,9 +7909,8 @@ YGFX_API ygfx_group ygfx_group_make(const ygfx_group_desc* d) {
 /* A pass's std140 frame block, slot 0 for the scene: 5 x 16 bytes. A target
  * is drawn with its rows top first (GL's row 0 its top row), so its local y
  * axis keeps its sign in GL's axes; the scene's flips (YGFX__Y_SIGN). */
-static void ygfx__frame_block(ygfx_gfx* g, int slot, int w, int h, int topdown) {
+static void ygfx__frame_block_f(ygfx_gfx* g, int slot, int w, int h, int topdown, const yscr_frame* f) {
     unsigned char* base = g->staging + (size_t)slot * YGFX__BLOCK;
-    const yscr_frame* f = &g->frame;
     float* fb;
     uint32_t* fu;
     int32_t* fi;
@@ -7602,8 +7927,12 @@ static void ygfx__frame_block(ygfx_gfx* g, int slot, int w, int h, int topdown) 
     fu[3] = (uint32_t)((uint64_t)f->vblank & 0xFFFFFFFFu);
     fi = (int32_t*)(base + 48);
     fi[0] = g->lut_n;
-    fi[1] = 255;
-    fi[2] = (int32_t)g->dither;
+    /* the output stage's max code and mode (OUTPUT STAGE): z holds the
+     * dither in its low 4 bits (3: NOISE keyed by channel too, for
+     * sub-frames of one channel) and the output above them */
+    fi[1] = g->output == YGFX_OUT_MONO_PP || g->output == YGFX_OUT_COLOR_PP ? 65535 : 255;
+    fi[2] = (int32_t)g->dither | (g->output << 4);
+    if (g->sub_x) fi[2] = 3;
     fi[3] = g->origin_top ? g->h : 0;
     fb = (float*)(base + 64);
     fb[0] = topdown ? 1.0f : YGFX__Y_SIGN;
@@ -7611,6 +7940,10 @@ static void ygfx__frame_block(ygfx_gfx* g, int slot, int w, int h, int topdown) 
      * unroll them (unrolled, they doubled its compile time) */
     fb[1] = 16.0f;   /* Gauss-Legendre nodes */
     fb[2] = 3.0f;    /* dashes about a pixel  */
+}
+
+static void ygfx__frame_block(ygfx_gfx* g, int slot, int w, int h, int topdown) {
+    ygfx__frame_block_f(g, slot, w, h, topdown, &g->frame);
 }
 
 /* GL state another program, or a ysp/screen.h hook, may have changed: the
@@ -7661,9 +7994,12 @@ static int ygfx__begin(ygfx_gfx* g, const yscr_frame* f) {
     g->in_target = 0;
     g->cur_target_tex = 0;
     g->cur_w = g->w; g->cur_h = g->h; g->cur_top = 0;
+    g->cur_gh = g->h; g->cur_ox = g->cur_oy = 0.0;
+    g->sub_k = -1;
+    g->sub_calls = 0;
     g->n_segs = 1;
     memset(&g->segs[0], 0, sizeof g->segs[0]);
-    g->segs[0].w = g->w; g->segs[0].h = g->h;
+    g->segs[0].w = g->w; g->segs[0].h = g->h; g->segs[0].mask = 15u;
     ygfx__frame_block(g, 0, g->w, g->h, 0);
     if (g->cap) ygfx__cap_records(g->cap, f);
     (void)fb; (void)fu; (void)fi;
@@ -7770,10 +8106,11 @@ static void ygfx__frame_px(const ygfx_gfx* g, const ygfx_stim* s, double W, doub
 static void ygfx__place_at(const ygfx_gfx* g, const ygfx_stim* s, const double sh2[2], float out[4]) {
     double a[2], m[2], c, sn;
     ygfx__frame_px(g, s, (double)g->cur_w, (double)g->cur_h, a, m, &c, &sn);
-    m[0] += sh2[0] * c - sh2[1] * sn;
-    m[1] += sh2[0] * sn + sh2[1] * c;
+    /* a sub-frame places in its own box, offset in the pass (SUB-FRAMES) */
+    m[0] += sh2[0] * c - sh2[1] * sn + g->cur_ox;
+    m[1] += sh2[0] * sn + sh2[1] * c + g->cur_oy;
     out[0] = (float)m[0];
-    out[1] = g->cur_top ? (float)m[1] : (float)((double)g->cur_h - m[1]);
+    out[1] = g->cur_top ? (float)m[1] : (float)((double)g->cur_gh - m[1]);
     out[2] = (float)c;
     out[3] = g->cur_top ? (float)sn : (float)-sn;
 }
@@ -7793,9 +8130,17 @@ YGFX_API void ygfx_size(const ygfx_gfx* g, float* w, float* h) {
     if (h) *h = g ? (float)g->h : 0.0f;
 }
 
+/* The box the CPU-side queries place in: the scene, or with a layout a
+ * sub-frame's, from its own top-left (SUB-FRAMES): the px every sub-frame
+ * places in, at the px per unit in force. */
+static void ygfx__view(const ygfx_gfx* g, double* w, double* h) {
+    *w = g->sub.n > 1 ? (double)g->sub.s[0].w : (double)g->w;
+    *h = g->sub.n > 1 ? (double)g->sub.s[0].h : (double)g->h;
+}
+
 YGFX_API void ygfx_resolve(const ygfx_gfx* g, const ygfx_stim* s, float* x, float* y) {
-    double a[2] = { 0, 0 }, m[2], c, sn;
-    if (g && s) ygfx__frame_px(g, s, g->w, g->h, a, m, &c, &sn);
+    double a[2] = { 0, 0 }, m[2], c, sn, vw, vh;
+    if (g && s) { ygfx__view(g, &vw, &vh); ygfx__frame_px(g, s, vw, vh, a, m, &c, &sn); }
     if (x) *x = (float)a[0];
     if (y) *y = (float)a[1];
 }
@@ -7821,11 +8166,12 @@ static float ygfx__outer(const ygfx_stim* s, int shape) {
 }
 
 YGFX_API void ygfx_bounds(const ygfx_gfx* g, const ygfx_stim* s, float* x0, float* y0, float* x1, float* y1) {
-    double a[2] = { 0, 0 }, m[2] = { 0, 0 }, c = 1, sn = 0, ex = 0, ey = 0;
+    double a[2] = { 0, 0 }, m[2] = { 0, 0 }, c = 1, sn = 0, ex = 0, ey = 0, vw, vh;
     float hx = 0, hy = 0, sp[3];
     if (g && s) {
         int shape;
-        ygfx__frame_px(g, s, g->w, g->h, a, m, &c, &sn);
+        ygfx__view(g, &vw, &vh);
+        ygfx__frame_px(g, s, vw, vh, a, m, &c, &sn);
         shape = ygfx__geom(g, s, &hx, &hy, sp);
         if (ygfx__is_vector(s)) {
             float blk[16 * 64];
@@ -7854,8 +8200,8 @@ YGFX_API void ygfx_bounds(const ygfx_gfx* g, const ygfx_stim* s, float* x0, floa
 }
 
 YGFX_API void ygfx_local(const ygfx_gfx* g, const ygfx_stim* s, float px, float py, float* lx, float* ly) {
-    double a[2] = { 0, 0 }, m[2] = { 0, 0 }, c = 1, sn = 0, dx, dy;
-    if (g && s) ygfx__frame_px(g, s, g->w, g->h, a, m, &c, &sn);
+    double a[2] = { 0, 0 }, m[2] = { 0, 0 }, c = 1, sn = 0, dx, dy, vw, vh;
+    if (g && s) { ygfx__view(g, &vw, &vh); ygfx__frame_px(g, s, vw, vh, a, m, &c, &sn); }
     dx = (double)px - m[0];
     dy = (double)py - m[1];
     if (lx) *lx = (float)(dx * c + dy * sn);
@@ -8666,8 +9012,9 @@ static void ygfx__inst_elem(const ygfx_gfx* g, const ygfx_stim* s, int i, ygfx_s
     const ygfx_inst* it = &s->inst[i];
     const uint32_t f = s->inst_fields;
     const double ppu = (double)g->ppu * ygfx__scale(s);
-    double a[2], m[2], c, sn, ax, ay;
-    ygfx__frame_px(g, s, (double)g->w, (double)g->h, a, m, &c, &sn);
+    double a[2], m[2], c, sn, ax, ay, vw, vh;
+    ygfx__view(g, &vw, &vh);
+    ygfx__frame_px(g, s, vw, vh, a, m, &c, &sn);
     ax = a[0]; ay = a[1];
     if (f & YGFX_I_XY) { ax += ppu * ((double)it->x * c - (double)it->y * sn); ay += ppu * ((double)it->x * sn + (double)it->y * c); }
     *e = *s;
@@ -8738,9 +9085,10 @@ static uint32_t ygfx__inst_draw(ygfx_gfx* g, const ygfx_stim* s, float* b, ygfx_
         return ygfx__refuse(g, why, YGFX_ERR_FULL, "the frame's elements pass desc.max_instances: none of this draw is drawn");
     ygfx__frame_px(g, s, (double)g->cur_w, (double)g->cur_h, a, m, &c, &sn);
     ygfx__geom(g, s, &hx, &hy, sp);
+    a[0] += g->cur_ox; a[1] += g->cur_oy;
     memset(b + 64, 0, 2 * YGFX__BLOCK);
     b[64] = (float)a[0];
-    b[65] = g->cur_top ? (float)a[1] : (float)((double)g->cur_h - a[1]);
+    b[65] = g->cur_top ? (float)a[1] : (float)((double)g->cur_gh - a[1]);
     b[66] = (float)((0.5 - (double)s->ax) * 2.0 * hx);
     b[67] = (float)((0.5 - (double)s->ay) * 2.0 * hy);
     b[68] = g->ppu * ygfx__scale(s);
@@ -8768,6 +9116,12 @@ static int ygfx__draw(ygfx_gfx* g, const ygfx_stim* s) {
     if (!s) { YRT_ZONE_END(z); return YGFX_ERR_ARG; }
     if (g->in_setup && !g->in_target) {
         ygfx__set_error(g->error, sizeof g->error, "ysp_gfx: a setup pass draws into targets only (the scene is a frame's)");
+        YRT_ZONE_END(z);
+        return YGFX_ERR_ORDER;
+    }
+    if (g->sub.n > 1 && g->sub_k < 0 && !g->in_target) {
+        ygfx__set_error(g->error, sizeof g->error, "ysp_gfx: with sub-frames set, a draw into the scene goes to a sub-frame: "
+                        "call ygfx_subframe() first");
         YRT_ZONE_END(z);
         return YGFX_ERR_ORDER;
     }
@@ -8841,15 +9195,55 @@ static int ygfx__same_batch(const ygfx__cmd* a, const ygfx__cmd* b) {
            memcmp(a->tex, b->tex, sizeof a->tex) == 0;
 }
 
-/* Closes the segment being recorded and opens the next. */
-static void ygfx__seg_next(ygfx_gfx* g, uint32_t target, int w, int h, int topdown, int slot, const float* clear) {
+/* Closes the segment being recorded and opens the next; YGFX_ERR_FULL
+ * (nothing changed) when the array is full, which the per-frame limits on
+ * target passes and subframe() calls keep from happening. */
+static int ygfx__seg_next(ygfx_gfx* g, uint32_t target, int w, int h, int topdown, int slot, const float* clear) {
     ygfx__seg* sg;
+    if (g->n_segs >= (int32_t)(sizeof g->segs / sizeof g->segs[0])) {
+        ygfx__set_error(g->error, sizeof g->error, "ysp_gfx: the frame's passes are full");
+        return YGFX_ERR_FULL;
+    }
     g->segs[g->n_segs - 1].end = g->n_cmds;
     sg = &g->segs[g->n_segs++];
     memset(sg, 0, sizeof *sg);
     sg->target = target; sg->w = w; sg->h = h; sg->topdown = topdown;
     sg->first = g->n_cmds; sg->frame_slot = slot;
+    sg->mask = 15u;
     if (clear) { sg->has_clear = 1; memcpy(sg->clear, clear, sizeof sg->clear); }
+    return YGFX_OK;
+}
+
+/* SUB-FRAMES: the scene's segment of sub-frame k (k < 0: the whole
+ * scene), its place frame and px per unit. The box is GL's: the scene's
+ * rows are bottom up. */
+static int ygfx__sub_enter(ygfx_gfx* g, int k) {
+    if (k < 0) {
+        if (ygfx__seg_next(g, 0, g->w, g->h, 0, 0, NULL) < 0) return YGFX_ERR_FULL;
+        g->cur_w = g->w; g->cur_h = g->h; g->cur_ox = g->cur_oy = 0.0;
+    } else {
+        const yscr_subframe* q = &g->sub.s[k];
+        ygfx__seg* sg;
+        if (ygfx__seg_next(g, 0, g->w, g->h, 0, YGFX__SUB_SLOT(k), NULL) < 0) return YGFX_ERR_FULL;
+        sg = &g->segs[g->n_segs - 1];
+        sg->box[0] = q->x; sg->box[1] = g->h - q->y - q->h; sg->box[2] = q->w; sg->box[3] = q->h;
+        /* one channel shown as grey: write it alone; the scene's alpha is
+         * never read, so the others' alpha is not kept */
+        sg->mask = q->channel == YSCR_SUB_R ? 1u : q->channel == YSCR_SUB_G ? 2u : q->channel == YSCR_SUB_B ? 4u : 15u;
+        g->cur_w = q->w; g->cur_h = q->h; g->cur_ox = q->x; g->cur_oy = q->y;
+    }
+    g->cur_top = 0; g->cur_gh = g->h;
+    return YGFX_OK;
+}
+
+/* Sub-frame k's frame: onset t_k, its slot's length, index f.index * n + k. */
+static void ygfx__sub_frame(const ygfx_gfx* g, int k, yscr_frame* f) {
+    const yscr_subframe* q = &g->sub.s[k];
+    *f = g->frame;
+    f->onset = g->frame.onset + g->sub.latency_ns + q->onset_ns;
+    f->period = q->dur_ns;
+    f->index = g->frame.index * g->sub.n + k;
+    f->last = NULL; f->done = NULL; f->n_done = 0;
 }
 
 static int ygfx__begin_target(ygfx_gfx* g, ygfx_tex t, const float* clear) {
@@ -8859,14 +9253,21 @@ static int ygfx__begin_target(ygfx_gfx* g, ygfx_tex t, const float* clear) {
     if (t.id < 1 || t.id > YGFX_MAX_TEXTURES || !g->tex[t.id - 1].used || !(g->tex[t.id - 1].flags & YGFX__RES_TARGET))
         return YGFX_ERR_ARG;
     r = &g->tex[t.id - 1];
+    if (ygfx__seg_next(g, r->bid, r->w, r->h, 1, g->n_targets + 1, clear) < 0) return YGFX_ERR_FULL;
     g->n_targets++;
     g->in_target = 1;
     g->cur_target_tex = t.id;
     g->cur_w = r->w; g->cur_h = r->h; g->cur_top = 1;
+    g->cur_gh = r->h; g->cur_ox = g->cur_oy = 0.0;
     /* a 2x blur layer: what is in units comes out twice the px */
     if (r->ss > 1) { g->ppu_keep = g->ppu; g->ppu *= (float)r->ss; }
-    ygfx__frame_block(g, g->n_targets, r->w, r->h, 1);
-    ygfx__seg_next(g, r->bid, r->w, r->h, 1, g->n_targets, clear);
+    if (g->sub_k >= 0) {   /* inside sub-frame k: its time, t_k (SUB-FRAMES) */
+        yscr_frame f;
+        ygfx__sub_frame(g, g->sub_k, &f);
+        ygfx__frame_block_f(g, g->n_targets, r->w, r->h, 1, &f);
+    } else {
+        ygfx__frame_block(g, g->n_targets, r->w, r->h, 1);
+    }
     return YGFX_OK;
 }
 
@@ -8875,9 +9276,131 @@ static int ygfx__end_target(ygfx_gfx* g) {
     if (!g->in_frame || !g->in_target) return YGFX_ERR_ORDER;
     g->in_target = 0;
     g->cur_target_tex = 0;
-    g->cur_w = g->w; g->cur_h = g->h; g->cur_top = 0;
     if (g->ppu_keep > 0.0f) { g->ppu = g->ppu_keep; g->ppu_keep = 0.0f; }
-    ygfx__seg_next(g, 0, g->w, g->h, 0, 0, NULL);
+    return ygfx__sub_enter(g, g->sub_k);   /* back to the sub-frame it left, or the scene */
+}
+
+/* --- sub-frames (SUB-FRAMES) ---------------------------------------------------- */
+
+static int ygfx__sub_refuse(ygfx_gfx* g, int k, const char* why) {
+    if (k < 0) ygfx__set_error(g->error, sizeof g->error, "ysp_gfx: subframes: %s", why);
+    else ygfx__set_error(g->error, sizeof g->error, "ysp_gfx: subframes: sub-frame %d: %s", k, why);
+    return YGFX_ERR_ARG;
+}
+
+static int ygfx__set_subframes(ygfx_gfx* g, const yscr_subframes* sf) {
+    int k, rc;
+    if (!g || !g->open) return YGFX_ERR_CLOSED;
+    if (g->in_frame) {
+        ygfx__set_error(g->error, sizeof g->error, "ysp_gfx: set_subframes inside a frame or a setup pass");
+        return YGFX_ERR_ORDER;
+    }
+    if (sf && sf->n > 1) {
+        const yscr_subframe* q0 = &sf->s[0];
+        if (sf->n > YSCR_MAX_SUBFRAMES) return ygfx__sub_refuse(g, -1, "n is over YSCR_MAX_SUBFRAMES");
+        if (g->be->version < 6 || !g->be->pass_region)
+            return ygfx__sub_refuse(g, -1, "the backend has no pass_region (backend version 6)");
+        for (k = 0; k < sf->n; k++) {
+            const yscr_subframe* q = &sf->s[k];
+            if (q->w <= 0 || q->h <= 0 || q->x < 0 || q->y < 0 || q->x + q->w > g->w || q->y + q->h > g->h)
+                return ygfx__sub_refuse(g, k, "the rectangle is not inside the scene");
+            /* one px per unit for every sub-frame, and square pixels */
+            if (q->w != q0->w || q->h != q0->h) return ygfx__sub_refuse(g, k, "the rectangles differ in size");
+            if ((int64_t)q->w * g->h != (int64_t)q->h * g->w)
+                return ygfx__sub_refuse(g, k, "the rectangle's aspect is not the scene's: a sub-frame is shown on the whole screen");
+            if (q->channel < YSCR_SUB_RGB || q->channel > YSCR_SUB_B) return ygfx__sub_refuse(g, k, "channel is not a YSCR_SUB_*");
+            if ((q->channel == YSCR_SUB_RGB) != (q0->channel == YSCR_SUB_RGB))
+                return ygfx__sub_refuse(g, k, "sub-frames of one channel and of three in one layout");
+            if (q->onset_ns < 0 || q->dur_ns <= 0)
+                return ygfx__sub_refuse(g, k, "the onset or the length is not known (ysp/dpx.h gives -1 at a period it has no times for)");
+        }
+        if (q0->channel != YSCR_SUB_RGB && (g->output == YGFX_OUT_MONO_PP || g->output == YGFX_OUT_COLOR_PP))
+            return ygfx__sub_refuse(g, -1, "sub-frames of one channel take the channels of the 8-bit output; "
+                                        "MONO_PP and COLOR_PP use them as the bytes of one value");
+        if (sf->latency_ns < 0 || sf->period_ns <= 0) return ygfx__sub_refuse(g, -1, "period_ns must be > 0 and latency_ns >= 0");
+    }
+    {
+        /* each channel shows in its own slot: the noise dither takes a key
+         * per channel, in a program of its own (OUTPUT STAGE); made before
+         * the screen takes the layout, so a failure leaves both as they were */
+        const int x = sf && sf->n > 1 && sf->s[0].channel != YSCR_SUB_RGB && g->dither == YGFX_DITHER_NOISE;
+        if (x && !g->output_x_pipe) {
+            ygfx__prec r;
+            rc = ygfx__make_output_to(g, &r, 1, &g->output_x_pipe, 0);
+            g->be->reset(g->bctx);
+            if (rc < 0) { g->output_x_pipe = 0; return rc; }
+        }
+        if (g->screen) {   /* the flip records carry the same layout; n < 2 is none for both */
+            rc = yscr_set_subframes(g->screen, sf && sf->n > 1 ? sf : NULL);
+            if (rc < 0) {
+                ygfx__set_error(g->error, sizeof g->error, "ysp_gfx: %s", yscr_error(g->screen));
+                return rc;
+            }
+        }
+        g->sub_x = x;
+    }
+    if (sf && sf->n > 1) {
+        g->sub = *sf;
+        /* a sub-frame is shown on the whole screen, so a degree or a cm
+         * covers fewer of its px; a px stays a px of the sub-frame */
+        g->ppu = g->units == YGFX_PX ? g->ppu_full : g->ppu_full * (float)((double)sf->s[0].w / (double)g->w);
+    } else {
+        memset(&g->sub, 0, sizeof g->sub);
+        g->ppu = g->ppu_full;
+    }
+    return YGFX_OK;
+}
+
+static int ygfx__subframe(ygfx_gfx* g, int k, yscr_frame* out) {
+    yscr_frame f;
+    if (out) memset(out, 0, sizeof *out);
+    if (!g || !g->open) return YGFX_ERR_CLOSED;
+    if (!g->in_frame || g->in_setup || g->in_target) {
+        ygfx__set_error(g->error, sizeof g->error, "ysp_gfx: subframe outside a frame, in a setup pass or in a target pass");
+        return YGFX_ERR_ORDER;
+    }
+    if (g->sub.n < 2) {
+        ygfx__set_error(g->error, sizeof g->error, "ysp_gfx: subframe without sub-frames: call ygfx_set_subframes() first");
+        return YGFX_ERR_ORDER;
+    }
+    if (k < 0 || k >= g->sub.n) {
+        ygfx__set_error(g->error, sizeof g->error, "ysp_gfx: subframe %d outside 0..%d", k, g->sub.n - 1);
+        return YGFX_ERR_ARG;
+    }
+    if (g->sub_calls >= YGFX_MAX_SUBFRAME_CALLS) {
+        ygfx__set_error(g->error, sizeof g->error, "ysp_gfx: subframe: %d calls this frame, the limit "
+                        "(YGFX_MAX_SUBFRAME_CALLS): draw a sub-frame's stimuli after one call", g->sub_calls);
+        return YGFX_ERR_FULL;
+    }
+    if (ygfx__sub_enter(g, k) < 0) return YGFX_ERR_FULL;
+    ygfx__sub_frame(g, k, &f);
+    ygfx__frame_block_f(g, YGFX__SUB_SLOT(k), g->w, g->h, 0, &f);
+    g->sub_k = k;
+    g->sub_calls++;
+    if (out) *out = f;
+    return YGFX_OK;
+}
+
+YGFX_API int ygfx_subframes_quad(int n, int w, int h, int64_t period_ns, yscr_subframes* out) {
+    int k;
+    if (!out) return YGFX_ERR_ARG;
+    memset(out, 0, sizeof *out);
+    if ((n != 4 && n != 12) || w <= 0 || h <= 0 || (w & 1) || (h & 1) || period_ns <= 0) return YGFX_ERR_ARG;
+    out->n = n;
+    out->period_ns = period_ns;
+    out->latency_ns = period_ns;
+    for (k = 0; k < n; k++) {
+        yscr_subframe* q = &out->s[k];
+        int c = k % 4;
+        q->x = (c & 1) ? w / 2 : 0;
+        q->y = (c & 2) ? h / 2 : 0;
+        q->w = w / 2;
+        q->h = h / 2;
+        q->channel = n == 4 ? YSCR_SUB_RGB : 1 + k / 4;
+        /* each onset rounded on its own, as ysp/dpx.h does: within 1 ns of k T / n */
+        q->onset_ns = ((int64_t)k * period_ns + n / 2) / n;
+        q->dur_ns = ((int64_t)(k + 1) * period_ns + n / 2) / n - q->onset_ns;
+    }
     return YGFX_OK;
 }
 
@@ -9042,6 +9565,8 @@ static int ygfx__end(ygfx_gfx* g, int setup) {
             if (sg->first == sg->end && scene_cleared) continue;
             g->be->pass_begin(g->bctx, g->scene, g->w, g->h, scene_cleared ? NULL : clear);
             scene_cleared = 1;
+            if (sg->box[2] > 0 || sg->mask != 15u)   /* a sub-frame (SUB-FRAMES) */
+                g->be->pass_region(g->bctx, sg->box[0], sg->box[1], sg->box[2], sg->box[3], sg->mask);
         } else {
             g->be->pass_begin(g->bctx, sg->target, sg->w, sg->h, sg->has_clear ? sg->clear : NULL);
         }
@@ -9073,7 +9598,7 @@ static int ygfx__end(ygfx_gfx* g, int setup) {
         YRT_ZONE(zo, "ygfx.output");
         g->be->pass_begin(g->bctx, 0, g->w, g->h, NULL);
         memset(&bd, 0, sizeof bd);
-        bd.pipeline = g->output_pipe;
+        bd.pipeline = g->sub_x ? g->output_x_pipe : g->output_pipe;
         bd.ubo = ubo;
         bd.frame_size = YGFX__BLOCK;
         bd.tex[0] = g->scene;
@@ -9150,6 +9675,13 @@ static int ygfx__prime(ygfx_gfx* g) {
     bd.tex[0] = g->scene;
     bd.tex[1] = g->lut;
     g->be->pass_begin(g->bctx, 0, g->w, g->h, NULL);
+    if (g->output_x_pipe) {   /* v0.23's, before the one the back buffer keeps */
+        bd.pipeline = g->output_x_pipe;
+        g->be->apply(g->bctx, &bd);
+        g->be->draw(g->bctx, 3, 1);
+        bd.pipeline = g->output_pipe;
+        n++;
+    }
     g->be->apply(g->bctx, &bd);
     g->be->draw(g->bctx, 3, 1);
     g->be->pass_end(g->bctx);
@@ -9266,12 +9798,13 @@ static int ygfx__rows_pipes(ygfx_gfx* g, int video) {
 
 /* The display's transfer: per gun, the linear value the CLUT maps to each
  * code, so the output stage writes a code that went through it back. */
-static int ygfx__eotf_upload(ygfx_gfx* g, const float* lut, int n) {
+/* step: floats from one channel's table to the next (0: one table for all) */
+static int ygfx__eotf_upload(ygfx_gfx* g, const float* lut, int n, size_t step) {
     float tab[3 * 256];
     int c, k;
     if (!g->eotf) return YGFX_OK;
     for (c = 0; c < 3; c++) {
-        const float* l = lut + (size_t)c * (size_t)n;
+        const float* l = lut + (size_t)c * step;
         int i = 0;
         for (k = 0; k < 256; k++) {
             double y = k / 255.0, L;
@@ -9633,21 +10166,25 @@ YGFX_API void ygfx_pipeline_free(ygfx_gfx* g, ygfx_pipe p) {
     memset(&g->pipe[p.id - 1], 0, sizeof g->pipe[0]);
 }
 
-static int ygfx__set_lut(ygfx_gfx* g, const float* lut, int n) {
-    int rc;
+/* grey (v0.23): one table of n for all three channels (SUB-FRAMES) */
+static int ygfx__set_lut(ygfx_gfx* g, const float* lut, int n, int grey) {
+    int rc, c;
     YRT_ZONE(z, "ygfx.upload");
     if (!g || !g->open) { YRT_ZONE_END(z); return YGFX_ERR_CLOSED; }
     if (g->in_frame) { YRT_ZONE_END(z); return YGFX_ERR_ORDER; }
     if (!lut || n < 2 || n > YCOL_CAL_MAX_LUT) { YRT_ZONE_END(z); return YGFX_ERR_ARG; }
     if (ygfx__sync(g) < 0) { YRT_ZONE_END(z); return YGFX_ERR_LOST; }
-    rc = ygfx__lut_upload(g, lut, n);
-    if (rc >= 0) rc = ygfx__eotf_upload(g, lut, n);
+    if (!grey) rc = ygfx__lut_upload(g, lut, n);
+    else for (c = 0, rc = YGFX_OK; c < 3 && rc >= 0; c++)
+        rc = g->be->texture_update(g->bctx, g->lut, 0, c, n, 1, lut, (size_t)n * sizeof(float));
+    if (rc >= 0) rc = ygfx__eotf_upload(g, lut, n, grey ? 0 : (size_t)n);
     if (rc >= 0) {
-        uint32_t u[2];
+        uint32_t u[3];
         g->lut_n = n;
         u[0] = (uint32_t)n;
-        u[1] = ygfx__crc32(lut, (size_t)n * 3 * sizeof(float));
-        ygfx__push(g, (uint16_t)YGFX_EV_LUT, 0, 0, u, 2, 0);
+        u[1] = ygfx__crc32(lut, (size_t)n * (grey ? 1 : 3) * sizeof(float));
+        u[2] = (uint32_t)grey;
+        ygfx__push(g, (uint16_t)YGFX_EV_LUT, 0, 0, u, 3, 0);
     }
     YRT_ZONE_END(z);
     return rc;
@@ -10718,7 +11255,7 @@ static uint32_t ygfx__text_pack(ygfx_gfx* g, const ygfx_stim* s, float* b, ygfx_
     {   /* the placement in px with y down, the same in every pass (the text program) */
         double a[2], m[2], cs, sn;
         ygfx__frame_px(g, s, (double)g->cur_w, (double)g->cur_h, a, m, &cs, &sn);
-        b[24] = (float)m[0]; b[25] = (float)m[1]; b[26] = (float)cs; b[27] = (float)sn;
+        b[24] = (float)(m[0] + g->cur_ox); b[25] = (float)(m[1] + g->cur_oy); b[26] = (float)cs; b[27] = (float)sn;
     }
     if (f & YGFX_I_COLOR) memset(b + 64, 0, 2 * YGFX__BLOCK);   /* the palette's blocks */
     for (k = 0; k < 3; k++)
@@ -10915,7 +11452,7 @@ static int ygfx__blur_apply(ygfx_gfx* g, ygfx_blur* b) {
         float* k = (float*)(g->staging + YGFX__FRAME_BYTES + (size_t)g->n_blocks * YGFX__BLOCK);
         g->n_targets++;
         ygfx__frame_block(g, g->n_targets, out->w, out->h, 1);
-        ygfx__seg_next(g, out->bid, out->w, out->h, 1, g->n_targets, NULL);
+        (void)ygfx__seg_next(g, out->bid, out->w, out->h, 1, g->n_targets, NULL);   /* room: n_targets is checked above */
         memset(cmd, 0, sizeof *cmd);
         memset(k, 0, YGFX__BLOCK);
         /* the whole pass, for the reorder's bounds */
@@ -10930,8 +11467,7 @@ static int ygfx__blur_apply(ygfx_gfx* g, ygfx_blur* b) {
         g->n_blocks++;
         g->n_cmds++;
     }
-    ygfx__seg_next(g, 0, g->w, g->h, 0, 0, NULL);
-    return YGFX_OK;
+    return ygfx__sub_enter(g, g->sub_k);   /* back to the sub-frame it was applied in, or the scene */
 }
 
 YGFX_API void ygfx_blur_free(ygfx_gfx* g, ygfx_blur* b) {
@@ -12535,7 +13071,7 @@ static const yscr_param ygfx__desc_params[] = {
     { "dither", "enum", 0, 2, 0, "", "none (round), ordered 8x8, or noise per frame",
       "none=0,ordered=1,noise=2" },
     { "seed", "u32", 0, 4294967295.0, 0, "", "noise dither seed", NULL },
-    { "output", "enum", 0, 3, 0, "", "the output stage; open() takes out_8 only",
+    { "output", "enum", 0, 3, 0, "", "the output stage; open() takes out_8, mono_pp and color_pp",
       "out_8=0,out_10=1,out_mono_pp=2,out_color_pp=3" },
     { "stereo", "enum", 0, 3, 0, "", "the stereo mode; open() takes mono only",
       "mono=0,side_by_side=1,row_interleaved=2,frame_sequential=3" },
@@ -12813,7 +13349,22 @@ YGFX_API int ygfx_buffer_update(ygfx_gfx* g, ygfx_buf b, size_t off, const void*
 
 YGFX_API int ygfx_set_lut(ygfx_gfx* g, const float* lut, int n) {
     char c0 = ygfx__hold(g);
-    return ygfx__done(g, c0, ygfx__set_lut(g, lut, n), "set_lut");
+    return ygfx__done(g, c0, ygfx__set_lut(g, lut, n, 0), "set_lut");
+}
+
+YGFX_API int ygfx_set_lut_grey(ygfx_gfx* g, const float* lut, int n) {
+    char c0 = ygfx__hold(g);
+    return ygfx__done(g, c0, ygfx__set_lut(g, lut, n, 1), "set_lut_grey");
+}
+
+YGFX_API int ygfx_set_subframes(ygfx_gfx* g, const yscr_subframes* sf) {
+    char c0 = ygfx__hold(g);
+    return ygfx__done(g, c0, ygfx__set_subframes(g, sf), "set_subframes");
+}
+
+YGFX_API int ygfx_subframe(ygfx_gfx* g, int k, yscr_frame* out) {
+    char c0 = ygfx__hold(g);
+    return ygfx__done(g, c0, ygfx__subframe(g, k, out), "subframe");
 }
 
 YGFX_API int ygfx_read_scene(ygfx_gfx* g, int x, int y, int w, int h, float* rgba) {

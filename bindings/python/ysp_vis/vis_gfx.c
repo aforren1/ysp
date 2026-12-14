@@ -551,6 +551,66 @@ static PyObject* Gfx_end(PyObject* self, PyObject* unused) {
     Py_RETURN_NONE;
 }
 
+static PyObject* Gfx_set_subframes(PyObject* self, PyObject* args, PyObject* kw) {
+    static char* kwlist[] = { "n", "period", "latency", NULL };
+    GfxObject* o = GF_OF(self);
+    PyObject *po = Py_None, *lo = Py_None;
+    int n, rc;
+    int64_t period = 0, latency = -1;
+    char err[512];
+    if (!PyArg_ParseTupleAndKeywords(args, kw, "i|OO", kwlist, &n, &po, &lo)) return NULL;
+    if (po != Py_None && vs_obj_s(po, "set_subframes(period=)", 0, &period) < 0) return NULL;
+    if (lo != Py_None && vs_obj_s(lo, "set_subframes(latency=)", 0, &latency) < 0) return NULL;
+    if (!gf_ready(o)) return NULL;
+    rc = yv_gfx_set_subframes(o->g, n, period, latency, err, sizeof err);
+    if (rc < 0) return vg_raise(rc, err);
+    Py_RETURN_NONE;
+}
+
+static PyObject* Gfx_subframe(PyObject* self, PyObject* arg) {
+    GfxObject* o = GF_OF(self);
+    yscr_frame f;
+    char err[512];
+    int rc;
+    long k = PyLong_AsLong(arg);
+    if (k == -1 && PyErr_Occurred()) return NULL;
+    if (!gf_ready(o)) return NULL;
+    rc = yv_gfx_subframe(o->g, k < 0 ? -1 : k > 1000 ? 1000 : (int)k, &f, err, sizeof err);
+    if (rc < 0) return vg_raise(rc, err);
+    return vs_frame(NULL, &f);
+}
+
+static PyObject* Gfx_set_lut(PyObject* self, PyObject* args, PyObject* kw) {
+    static char* kwlist[] = { "lut", "grey", NULL };
+    GfxObject* o = GF_OF(self);
+    PyObject* lo;
+    int grey = 0, rc;
+    Py_ssize_t i, m;
+    float* v;
+    char err[512];
+    if (!PyArg_ParseTupleAndKeywords(args, kw, "O|p", kwlist, &lo, &grey)) return NULL;
+    m = PySequence_Check(lo) ? PySequence_Size(lo) : -1;
+    if (m < 2 || m > 3 * 4096 || (!grey && m % 3)) {
+        PyErr_Clear();
+        PyErr_SetString(VsArgumentError, grey ? "set_lut: n values, 2 <= n <= 4096" : "set_lut: 3 x n values, red first, 2 <= n <= 4096");
+        return NULL;
+    }
+    v = (float*)malloc((size_t)m * sizeof(float));
+    if (!v) return PyErr_NoMemory();
+    for (i = 0; i < m; i++) {
+        PyObject* x = PySequence_GetItem(lo, i);
+        double d = x ? PyFloat_AsDouble(x) : -1.0;
+        Py_XDECREF(x);
+        if (d == -1.0 && PyErr_Occurred()) { free(v); return NULL; }
+        v[i] = (float)d;
+    }
+    if (!gf_ready(o)) { free(v); return NULL; }
+    rc = yv_gfx_set_lut(o->g, v, (int)(grey ? m : m / 3), grey, err, sizeof err);
+    free(v);
+    if (rc < 0) return vg_raise(rc, err);
+    Py_RETURN_NONE;
+}
+
 /* A Stim or DrawList of this Gfx as the core's object, or NULL with an error. */
 static yv_obj* vg_drawable(GfxObject* o, PyObject* x) {
     if (PyObject_TypeCheck(x, (PyTypeObject*)StimType)) {
@@ -1295,6 +1355,16 @@ static PyMethodDef Gfx_methods[] = {
     { "draw", Gfx_draw, METH_VARARGS, "draw(*items): each Stim or DrawList, in order (between begin() and end())." },
     { "end", Gfx_end, METH_NOARGS, "end(): draws the queue and the output stage into the back buffer; then Screen.flip()." },
     { "frame", Gfx_frame, METH_VARARGS, "frame(*items): begin(), the bindings, draw(*items) and end() in one call." },
+    { "set_subframes", (PyCFunction)(void (*)(void))Gfx_set_subframes, METH_VARARGS | METH_KEYWORDS,
+      "set_subframes(n, period=None, latency=None): the PROPixx QUAD4X (n=4, 480 Hz) or QUAD12X (n=12, 1440 Hz, one "
+      "channel each) layout of each frame, or none (n=0); between frames. period: the input period, seconds (None: the "
+      "screen's); latency: seconds to the first sub-frame's light (None: one period)." },
+    { "subframe", Gfx_subframe, METH_O,
+      "subframe(k) -> Frame: the draws after it go to sub-frame k, placed and clipped to its quadrant; the Frame's "
+      "onset is t_k (draw for it), index frame * n + k. Between begin() and end()." },
+    { "set_lut", (PyCFunction)(void (*)(void))Gfx_set_lut, METH_VARARGS | METH_KEYWORDS,
+      "set_lut(lut, grey=False): the output stage's table, linear to device 0..1: 3 x n floats, red first, or with "
+      "grey=True n floats for all three channels (QUAD12X); between frames." },
     { "rect", (PyCFunction)(void (*)(void))Gfx_rect, METH_VARARGS | METH_KEYWORDS,
       "rect(x, y, w, h, color=1.0): draws a filled rectangle now (phase A): center x, y in units from the screen's center." },
     { "shape", (PyCFunction)(void (*)(void))Gfx_shape, METH_VARARGS | METH_KEYWORDS,

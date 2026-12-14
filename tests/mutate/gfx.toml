@@ -796,7 +796,7 @@ env = { YGFX_TEST_PARTS = "noise", YGFX_TEST_DEVICES = "hardware" }
 why = "The GPU's key must be ygfx_hash2()'s, or NOISE and its CPU twin draw different checks."
 find = '''    "    return ysp_hash((c.x + (c.y << 16u)) * (k | 1u) ^ m);\n"'''
 replace = '''    "    return ysp_hash((c.x + (c.y << 16u)) ^ k ^ m);\n"'''
-count = 2
+count = 3   # v0.23.0: the second output program has a copy
 
 [[mutant]]
 id = "v09-01"
@@ -1069,8 +1069,8 @@ name = "the describe line hides the fallback"
 test = "gfx"
 env = { YGFX_TEST_PARTS = "none" }
 why = "v0.11.1: a data file's header must say whether the compiles overlapped settling."
-find = '''                    : g->start_mode == YGFX__START_SERIAL ? ", open_start=serial(no GL_KHR_parallel_shader_compile)" : "");'''
-replace = '''                    : "");'''
+find = '''                    : g->start_mode == YGFX__START_SERIAL ? ", open_start=serial(no GL_KHR_parallel_shader_compile)" : "", more);'''
+replace = '''                    : "", more);'''
 
 [[mutant]]
 id = "cv-01"
@@ -1538,11 +1538,11 @@ name = "the placement moved along unturned axes"
 test = "gfx_linux"
 env = { YGFX_TEST_PARTS = "v0.3 kinds", YGFX_TEST_DEVICES = "mesa" }
 why = "The box center is in the stimulus frame: on a turned stimulus it moves along the turned axes."
-find = """    m[0] += sh2[0] * c - sh2[1] * sn;
-    m[1] += sh2[0] * sn + sh2[1] * c;
+find = """    m[0] += sh2[0] * c - sh2[1] * sn + g->cur_ox;
+    m[1] += sh2[0] * sn + sh2[1] * c + g->cur_oy;
     out[0] = (float)m[0];"""
-replace = """    m[0] += sh2[0];
-    m[1] += sh2[1];
+replace = """    m[0] += sh2[0] + g->cur_ox;
+    m[1] += sh2[1] + g->cur_oy;
     out[0] = (float)m[0];"""
 
 [[mutant]]
@@ -2019,3 +2019,288 @@ env = { YGFX_TEST_PARTS = "v0.22 paint", YGFX_TEST_DEVICES = "mesa" }
 why = "COLR's pad extend repeats the first stop's color before it; nothing there is a hole in the gradient."
 find = '"    if (!(t > olo)) return lo;\n"'
 replace = '"    if (!(t > olo)) return vec4(0.0);\n"'
+
+# sf-: v0.23.0 sub-frames, the output stage's M16, C48, grey CLUT and
+# per-channel noise (docs/gfx.md, "v0.23.0"). Mesa llvmpipe, the Linux
+# desktop.
+
+[[mutant]]
+id = "sf-01"
+name = "no scissor"
+test = "gfx_linux"
+env = { YGFX_TEST_PARTS = "v0.23 subframes", YGFX_TEST_DEVICES = "mesa" }
+why = "A draw in sub-frame k must stay in its rectangle: another quadrant is another image the device shows at another time."
+find = "            gl->f.Scissor(x, y, w, h);\n"
+replace = ""
+
+[[mutant]]
+id = "sf-02"
+name = "all channels written at QUAD12X"
+test = "gfx_linux"
+env = { YGFX_TEST_PARTS = "v0.23 subframes", YGFX_TEST_DEVICES = "mesa" }
+why = "A one-channel sub-frame writes its channel alone; the other two are other sub-frames."
+find = "sg->mask = q->channel == YSCR_SUB_R ? 1u : q->channel == YSCR_SUB_G ? 2u : q->channel == YSCR_SUB_B ? 4u : 15u;"
+replace = "sg->mask = 15u;"
+
+[[mutant]]
+id = "sf-03"
+name = "the quadrant's x offset left out of a stimulus's placement"
+test = "gfx_linux"
+env = { YGFX_TEST_PARTS = "v0.23 subframes", YGFX_TEST_DEVICES = "mesa" }
+why = "The offset goes to the placement on the CPU (no viewport): without it a stimulus is drawn in the scene's left half and clipped."
+find = "    m[0] += sh2[0] * c - sh2[1] * sn + g->cur_ox;\n"
+replace = "    m[0] += sh2[0] * c - sh2[1] * sn;\n"
+
+[[mutant]]
+id = "sf-04"
+name = "the quadrant's offset left out of an instanced draw"
+test = "gfx_linux"
+env = { YGFX_TEST_PARTS = "v0.23 subframes", YGFX_TEST_DEVICES = "mesa" }
+why = "The instanced path places by its own code (b[64], b[65])."
+find = "    a[0] += g->cur_ox; a[1] += g->cur_oy;\n"
+replace = ""
+
+[[mutant]]
+id = "sf-05"
+name = "the scissor box in top-down rows"
+test = "gfx_linux"
+env = { YGFX_TEST_PARTS = "v0.23 subframes", YGFX_TEST_DEVICES = "mesa" }
+why = "The scene's GL rows are bottom up: quadrant 0 (top-left) is GL's upper half."
+find = "sg->box[1] = g->h - q->y - q->h;"
+replace = "sg->box[1] = q->y;"
+
+[[mutant]]
+id = "sf-06"
+name = "t_k without the latency"
+test = "gfx_linux"
+env = { YGFX_TEST_PARTS = "v0.23 subframes", YGFX_TEST_DEVICES = "mesa" }
+why = "The light of sub-frame 0 comes latency_ns after the input frame's onset; motion computed from the onset alone is one period early."
+find = "    f->onset = g->frame.onset + g->sub.latency_ns + q->onset_ns;\n"
+replace = "    f->onset = g->frame.onset + q->onset_ns;\n"
+
+[[mutant]]
+id = "sf-07"
+name = "the sub-frame index counts input frames"
+test = "gfx_linux"
+env = { YGFX_TEST_PARTS = "v0.23 subframes", YGFX_TEST_DEVICES = "mesa" }
+why = "fk.index is f.index * n + k: dynamic noise and frame-locked stimuli count sub-frames."
+find = "    f->index = g->frame.index * g->sub.n + k;\n"
+replace = "    f->index = g->frame.index + k;\n"
+
+[[mutant]]
+id = "sf-08"
+name = "px per unit not scaled"
+test = "gfx_linux"
+env = { YGFX_TEST_PARTS = "v0.23 subframes", YGFX_TEST_DEVICES = "mesa" }
+why = "A quadrant is shown on the whole screen: a degree covers half the scene px it covers on a whole-scene frame."
+find = "        g->ppu = g->units == YGFX_PX ? g->ppu_full : g->ppu_full * (float)((double)sf->s[0].w / (double)g->w);\n"
+replace = "        g->ppu = g->ppu_full;\n"
+
+[[mutant]]
+id = "sf-09"
+name = "one noise key for the three channels at QUAD12X"
+test = "gfx_linux"
+env = { YGFX_TEST_PARTS = "v0.23 subframes", YGFX_TEST_DEVICES = "mesa" }
+why = "The R, G and B sub-frames of a pixel are three images: one key gives all three the same offset."
+find = "    if (g->sub_x) fi[2] = 3;\n"
+replace = ""
+
+[[mutant]]
+id = "sf-10"
+name = "the channel left out of the per-channel key"
+test = "gfx_linux"
+env = { YGFX_TEST_PARTS = "v0.23 subframes", YGFX_TEST_DEVICES = "mesa" }
+why = "Code 3 without the channel in its key is code 2 with a different seed: the offsets are again the same in the three sub-frames."
+find = '"            uint h = ysp_hash2(uvec2(p), ysp_seed.x ^ ysp_hash(ysp_seed.z ^ (uint(c + 1) * 0x9E3779B9u)));\n"'
+replace = '"            uint h = ysp_hash2(uvec2(p), ysp_seed.x ^ ysp_hash(ysp_seed.z ^ 0x9E3779B9u));\n"'
+
+[[mutant]]
+id = "sf-11"
+name = "the grey CLUT in the red row only"
+test = "gfx_linux"
+env = { YGFX_TEST_PARTS = "v0.23 subframes", YGFX_TEST_DEVICES = "mesa" }
+why = "ygfx_set_lut_grey() gives the one table to all three channels."
+find = "    else for (c = 0, rc = YGFX_OK; c < 3 && rc >= 0; c++)\n"
+replace = "    else for (c = 0, rc = YGFX_OK; c < 1 && rc >= 0; c++)\n"
+
+[[mutant]]
+id = "sf-12"
+name = "M16 bytes swapped"
+test = "gfx_linux"
+env = { YGFX_TEST_PARTS = "v0.23 subframes", YGFX_TEST_DEVICES = "mesa" }
+why = "VPixx M16 has the high byte in red and the low byte in green (ydpx_m16_encode())."
+find = '"        ysp_out = vec4(hi / 255.0, (code.r - hi * 256.0) / 255.0, 0.0, 1.0);\n"'
+replace = '"        ysp_out = vec4((code.r - hi * 256.0) / 255.0, hi / 255.0, 0.0, 1.0);\n"'
+
+[[mutant]]
+id = "sf-13"
+name = "C48 from the even pixel alone"
+test = "gfx_linux"
+env = { YGFX_TEST_PARTS = "v0.23 subframes", YGFX_TEST_DEVICES = "mesa" }
+why = "A column pair shows one value: the mean light of its two scene pixels, so a shape keeps its size and its mean."
+find = '"                   clamp(texelFetch(ysp_tex0, ivec2(q.x | 1, q.y), 0).rgb, 0.0, 1.0));\n"'
+replace = '"                   clamp(texelFetch(ysp_tex0, ivec2(q.x & ~1, q.y), 0).rgb, 0.0, 1.0));\n"'
+
+[[mutant]]
+id = "sf-14"
+name = "C48 columns swapped"
+test = "gfx_linux"
+env = { YGFX_TEST_PARTS = "v0.23 subframes", YGFX_TEST_DEVICES = "mesa" }
+why = "The even column holds the high bytes, the odd one the low bytes (ydpx_c48_encode())."
+find = '"        ysp_out = vec4(((q.x & 1) == 0 ? hi : code - hi * 256.0) / 255.0, 1.0);\n"'
+replace = '"        ysp_out = vec4(((q.x & 1) == 1 ? hi : code - hi * 256.0) / 255.0, 1.0);\n"'
+
+[[mutant]]
+id = "sf-15"
+name = "a target pass ends in the whole scene"
+test = "gfx_linux"
+env = { YGFX_TEST_PARTS = "v0.23 subframes", YGFX_TEST_DEVICES = "mesa" }
+why = "A target pass inside sub-frame k returns to k: the draws after it belong to that sub-frame."
+find = "    return ygfx__sub_enter(g, g->sub_k);   /* back to the sub-frame it left, or the scene */\n"
+replace = "    return ygfx__sub_enter(g, -1);\n"
+
+[[mutant]]
+id = "sf-16"
+name = "a draw into the scene with a layout set"
+test = "gfx_linux"
+env = { YGFX_TEST_PARTS = "v0.23 subframes", YGFX_TEST_DEVICES = "mesa" }
+why = "With a layout, the whole scene is not an image the device shows; such a draw is a caller's mistake."
+find = "    if (g->sub.n > 1 && g->sub_k < 0 && !g->in_target) {\n"
+replace = "    if (0) {\n"
+
+[[mutant]]
+id = "sf-17"
+name = "onsets truncated"
+test = "gfx_linux"
+env = { YGFX_TEST_PARTS = "v0.23 subframes", YGFX_TEST_DEVICES = "mesa" }
+why = "The copy of ysp/dpx.h's table rounds each onset as dpx.h does; the test compares the two."
+find = "        q->onset_ns = ((int64_t)k * period_ns + n / 2) / n;\n"
+replace = "        q->onset_ns = ((int64_t)k * period_ns) / n;\n"
+
+[[mutant]]
+id = "sf-18"
+name = "no frame block for a sub-frame"
+test = "gfx_linux"
+env = { YGFX_TEST_PARTS = "v0.23 subframes", YGFX_TEST_DEVICES = "mesa" }
+why = "A sub-frame's frame block holds its placement box and its time: a user shader reading ysp_time or ysp_seed must get t_k and the sub-frame's index (no built-in stimulus reads them)."
+find = "    ygfx__frame_block_f(g, YGFX__SUB_SLOT(k), g->w, g->h, 0, &f);\n"
+replace = ""
+
+[[mutant]]
+id = "sf-19"
+name = "the region not reset at a pass's start"
+test = "gfx_linux"
+env = { YGFX_TEST_PARTS = "v0.23 subframes", YGFX_TEST_DEVICES = "mesa" }
+why = "The next frame's clear, a target pass and the output stage need the whole target and every channel."
+find = "    ygfx__gl_pass_region(gl, 0, 0, 0, 0, 15u);\n"
+replace = ""
+
+[[mutant]]
+id = "sf-20"
+name = "RGB and one-channel sub-frames mixed"
+test = "gfx_linux"
+env = { YGFX_TEST_PARTS = "v0.23 subframes", YGFX_TEST_DEVICES = "mesa" }
+why = "No device shows such a layout, and the noise key and the units assume one kind."
+find = "            if ((q->channel == YSCR_SUB_RGB) != (q0->channel == YSCR_SUB_RGB))\n"
+replace = "            if (0)\n"
+
+[[mutant]]
+id = "sf-21"
+name = "the layout not given to the screen"
+test = "gfx_linux"
+env = { YGFX_TEST_PARTS = "v0.23 subframes", YGFX_TEST_DEVICES = "mesa" }
+why = "The flip records carry the layout only when the screen has it."
+find = "            rc = yscr_set_subframes(g->screen, sf && sf->n > 1 ? sf : NULL);\n"
+replace = "            rc = 0;\n"
+
+[[mutant]]
+id = "sf-22"
+name = "text placed without the sub-frame's offset"
+test = "gfx_linux"
+env = { YGFX_TEST_PARTS = "v0.23 subframes", YGFX_TEST_DEVICES = "mesa" }
+why = "The text program places a run by b[24], b[25], not by the shared placement: without the offset a run in sub-frame k lands in quadrant 0 and is clipped."
+find = 'b[24] = (float)(m[0] + g->cur_ox); b[25] = (float)(m[1] + g->cur_oy);'
+replace = 'b[24] = (float)m[0]; b[25] = (float)m[1];'
+
+[[mutant]]
+id = "sf-23"
+name = "one subframe() call past the limit"
+test = "gfx_linux"
+env = { YGFX_TEST_PARTS = "v0.23 subframes", YGFX_TEST_DEVICES = "mesa" }
+why = "The segment array holds the limits' sum exactly; a 97th call takes the room of the last target pass's return."
+find = "    if (g->sub_calls >= YGFX_MAX_SUBFRAME_CALLS) {\n"
+replace = "    if (g->sub_calls > YGFX_MAX_SUBFRAME_CALLS) {\n"
+
+[[mutant]]
+id = "sf-24"
+name = "no bounds check on the segment array"
+test = "gfx_linux"
+env = { YGFX_TEST_PARTS = "v0.23 subframes", YGFX_TEST_DEVICES = "mesa" }
+why = "A write past the array is memory corruption (the review's finding)."
+find = "    if (g->n_segs >= (int32_t)(sizeof g->segs / sizeof g->segs[0])) {\n"
+replace = "    if (0) {\n"
+expect = "survived"
+note = "Unreachable through the API: the limits on subframe() calls and target passes (sf-23, sf-25) keep the count at or below the array size, so the check is a second guard; equivalent. Kept as a control."
+
+[[mutant]]
+id = "sf-25"
+name = "the segment array one short"
+test = "gfx_linux"
+env = { YGFX_TEST_PARTS = "v0.23 subframes", YGFX_TEST_DEVICES = "mesa" }
+why = "The array is sized for 96 subframe() calls and 16 target passes with their returns; the test fills it exactly."
+find = '    ygfx__seg            segs[1 + 2 * YGFX_MAX_PASSES + YGFX_MAX_SUBFRAME_CALLS];'
+replace = '    ygfx__seg            segs[2 * YGFX_MAX_PASSES + YGFX_MAX_SUBFRAME_CALLS];'
+
+[[mutant]]
+id = "sf-26"
+name = "a target pass in a sub-frame takes the input frame's time"
+test = "gfx_linux"
+env = { YGFX_TEST_PARTS = "v0.23 subframes", YGFX_TEST_DEVICES = "mesa" }
+why = "A user shader in a target pass inside sub-frame k reads t_k, its slot length and index, as it does in the sub-frame itself."
+find = "    if (g->sub_k >= 0) {   /* inside sub-frame k: its time, t_k (SUB-FRAMES) */\n"
+replace = "    if (0) {\n"
+
+[[mutant]]
+id = "sf-27"
+name = "a layout of one given to the screen"
+test = "gfx_linux"
+env = { YGFX_TEST_PARTS = "v0.23 subframes", YGFX_TEST_DEVICES = "mesa" }
+why = "A layout of one sub-frame is none (RGB240, RGB180 at ysp/dpx.h); the screen must not record it."
+find = "            rc = yscr_set_subframes(g->screen, sf && sf->n > 1 ? sf : NULL);\n"
+replace = "            rc = yscr_set_subframes(g->screen, sf);\n"
+
+[[mutant]]
+id = "sf-28"
+name = "queries in the scene's box under a layout"
+test = "gfx_linux"
+env = { YGFX_TEST_PARTS = "v0.23 subframes", YGFX_TEST_DEVICES = "mesa" }
+why = "ygfx_resolve(), _bounds(), _local(), _hit() and the instanced forms answer in a sub-frame's px, where the draw places; the scene's w with the halved px per unit is neither."
+find = "    *w = g->sub.n > 1 ? (double)g->sub.s[0].w : (double)g->w;\n"
+replace = "    *w = (double)g->w;\n"
+
+[[mutant]]
+id = "sf-29"
+name = "the grey table not in the display's transfer"
+test = "gfx_linux"
+env = { YGFX_TEST_PARTS = "v0.23 subframes", YGFX_TEST_DEVICES = "mesa" }
+why = "DEVICE-coded textures go through the inverse of the CLUT in force; a grey table left out leaves the old inverse."
+find = "    if (rc >= 0) rc = ygfx__eotf_upload(g, lut, n, grey ? 0 : (size_t)n);\n"
+replace = "    if (rc >= 0 && !grey) rc = ygfx__eotf_upload(g, lut, n, (size_t)n);\n"
+
+[[mutant]]
+id = "sf-30"
+name = "a blur ends in the whole scene"
+test = "gfx_linux"
+env = { YGFX_TEST_PARTS = "v0.23 subframes", YGFX_TEST_DEVICES = "mesa" }
+why = "A blur applied inside sub-frame k returns to k, like a target pass: the draws after it belong to that sub-frame."
+find = "    return ygfx__sub_enter(g, g->sub_k);   /* back to the sub-frame it was applied in, or the scene */\n"
+replace = "    return ygfx__sub_enter(g, -1);\n"
+
+[[mutant]]
+id = "sf-31"
+name = "M16 and C48 on a half-float scene"
+test = "gfx_linux"
+env = { YGFX_TEST_PARTS = "v0.23 subframes", YGFX_TEST_DEVICES = "mesa" }
+why = "Half floats hold 11 bits near 1: 64 consecutive codes from 0.9 collapse to 3, under a 16-bit name."
+find = "    g->scene_format = ygfx__test_scene32 || d->output == YGFX_OUT_MONO_PP || d->output == YGFX_OUT_COLOR_PP\n"
+replace = "    g->scene_format = ygfx__test_scene32\n"

@@ -2355,3 +2355,80 @@ test = "screen"
 why = "The probe's workaround: a renderer's time in _SCRIPT hides which of the two took a late frame's time."
 find = "    s->acc[phase] = yscr__sat32((int64_t)s->acc[phase] + (now - s->mark_t));"
 replace = "    if (phase == YSCR_PHASE_EXTENSION) phase = YSCR_PHASE_SCRIPT;\n    s->acc[phase] = yscr__sat32((int64_t)s->acc[phase] + (now - s->mark_t));"
+
+# ss-: v0.21.0 sub-frames (docs/screen.md, "Sub-frames (v0.21.0)").
+# The Linux desktop, gcc 12.
+
+[[mutant]]
+id = "ss-01"
+name = "a layout for another rate kept"
+test = "screen"
+why = "Onsets computed for another period are wrong by a growing amount each sub-frame; more than 1% off is a layout for another mode."
+find = "if (fabs(ppm) > YSCR__SUB_REFUSE * 1e6) {"
+replace = "if (0) {"
+
+[[mutant]]
+id = "ss-02"
+name = "no warning in the describe line"
+test = "screen"
+why = "Over 200 ppm the onsets drift by more than the photodiode's resolution within a trial: the data file's header must say so."
+find = 'fabs(s->sub_ppm) > YSCR__SUB_WARN_PPM ? " WARNING=subframe-period" : ""'
+replace = '""'
+
+[[mutant]]
+id = "ss-03"
+name = "no warning flag in the ring record"
+test = "screen"
+why = "The ring is the record a session keeps; the warning must be in it too."
+find = "(fabs(ppm) > YSCR__SUB_WARN_PPM ? 0x100u : 0u)"
+replace = "0u"
+
+[[mutant]]
+id = "ss-04"
+name = "records without the layout's n"
+test = "screen"
+why = "A record says which layout its flip was shown with; without n no sub-frame onset can be read from it."
+find = "    p->rec.subframes = (uint8_t)s->sub.n;\n"
+replace = "    p->rec.subframes = 0;\n"
+
+[[mutant]]
+id = "ss-05"
+name = "a record of another layout read with this one"
+test = "screen"
+why = "After a new layout, older records hold the old one's onsets; reading them with the new layout gives wrong times."
+find = "        r->subframes_gen != s->sub_gen)\n"
+replace = "        0)\n"
+
+[[mutant]]
+id = "ss-06"
+name = "the record's onsets without the latency"
+test = "screen"
+why = "Sub-frame k's light is r->onset + latency_ns + onset_ns[k]."
+find = "    return r->onset + s->sub.latency_ns + s->sub.s[k].onset_ns;\n"
+replace = "    return r->onset + s->sub.s[k].onset_ns;\n"
+
+[[mutant]]
+id = "ss-07"
+name = "onsets out of order kept"
+test = "screen"
+why = "A device shows its sub-frames in time order; a layout that says otherwise is a caller's mistake."
+find = 'else if (k > 0 && q->onset_ns < sf->s[k - 1].onset_ns) why = "onsets out of order";'
+replace = 'else if (0) why = "onsets out of order";'
+
+[[mutant]]
+id = "ss-08"
+name = "a layout set inside a frame"
+test = "screen"
+why = "The frame being drawn was planned with the layout before; its record must carry that one."
+find = """    if (s->begun) {
+        yscr__set_error(s->error, sizeof s->error, "ysp_screen: set_subframes inside a frame"""
+replace = """    if (0) {
+        yscr__set_error(s->error, sizeof s->error, "ysp_screen: set_subframes inside a frame"""
+
+[[mutant]]
+id = "ss-09"
+name = "the generation not advanced"
+test = "screen"
+why = "Without a new generation, a record of the old layout reads as one of the new."
+find = "    s->sub_gen++;\n"
+replace = ""

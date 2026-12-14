@@ -13,6 +13,13 @@
  *     ysp_gfx('frame', g, L);                      % begin, bindings, draws, end
  *     ysp_screen('flip', h);
  *
+ * Sub-frames (ysp/gfx.h 0.23, PROPixx QUAD4X and QUAD12X):
+ *     ysp_gfx('set_subframes', g, 4);              % or 12; 0: none. Optional: period, latency (s)
+ *     f = ysp_screen('begin', h);  ysp_gfx('begin', g);
+ *     for k = 0:3, fk = ysp_gfx('subframe', g, k); ...draw for fk.onset...; end
+ *     ysp_gfx('end', g);  ysp_screen('flip', h);   % records carry subframes_ns
+ *     ysp_gfx('set_lut', g, lut, 'grey');          % lut: 3 x n (rows r, g, b), or n for grey
+ *
  * Every object is a uint64 handle in the core's one table. Closing a gfx
  * (or its screen) frees its objects and their handles, so a handle kept
  * after that is refused (ysp_gfx:handle). 'free' refuses an object that a
@@ -495,6 +502,60 @@ static void vx_gfx_cmd(const char* cmd, int nlhs, mxArray* plhs[], int nrhs, con
         vx_nargs(nrhs, 2, "ysp_gfx('begin', g)");
         g = vx_gfx(prhs[1]);
         rc = yv_gfx_begin(g, err, sizeof err);
+        if (rc < 0) vx_gfx_fail_msg(rc, err);
+    } else if (!strcmp(cmd, "set_subframes")) {
+        /* ysp_gfx('set_subframes', g, n[, period[, latency]]): period 0 the
+         * screen's; latency < 0 one period (bindings/share/ysp_vis_gfx.h) */
+        yv_gfx* g;
+        double n;
+        int64_t period = 0, latency = -1;
+        if (nrhs < 3 || nrhs > 5) vx_err("usage", "ysp_gfx('set_subframes', g, n, period, latency): n 4, 12 or 0; seconds");
+        g = vx_gfx(prhs[1]);
+        n = vx_scalar(prhs[2], "set_subframes: n");
+        if (n != floor(n) || n < 0 || n > 64) vx_err("arg", "set_subframes: n 4 (QUAD4X), 12 (QUAD12X), or 0 for none");
+        if (nrhs > 3 && !mxIsEmpty(prhs[3])) period = vx_seconds(prhs[3], "set_subframes: period", 0);
+        if (nrhs > 4 && !mxIsEmpty(prhs[4])) latency = vx_seconds(prhs[4], "set_subframes: latency", 0);
+        rc = yv_gfx_set_subframes(g, (int)n, period, latency, err, sizeof err);
+        if (rc < 0) vx_gfx_fail_msg(rc, err);
+    } else if (!strcmp(cmd, "subframe")) {
+        /* fk = ysp_gfx('subframe', g, k): k from 0, as the sub-frame index
+         * fk.index = f.index * n + k */
+        yv_gfx* g;
+        yscr_frame f;
+        double k;
+        vx_nargs(nrhs, 3, "fk = ysp_gfx('subframe', g, k)");
+        g = vx_gfx(prhs[1]);
+        k = vx_scalar(prhs[2], "subframe: k");
+        rc = yv_gfx_subframe(g, k != floor(k) || k < 0 ? -1 : k > 1000 ? 1000 : (int)k, &f, err, sizeof err);
+        if (rc < 0) vx_gfx_fail_msg(rc, err);
+        if (nlhs > 0) plhs[0] = vx_frame_slim(&f);
+    } else if (!strcmp(cmd, "set_lut")) {
+        /* ysp_gfx('set_lut', g, lut[, 'grey']): lut 3 x n, rows red, green,
+         * blue; or n values with 'grey' */
+        yv_gfx* g;
+        char opt[8];
+        int grey = 0, n, i, c;
+        size_t m;
+        float* lut;
+        const double* p;
+        if (nrhs < 3 || nrhs > 4) vx_err("usage", "ysp_gfx('set_lut', g, lut, 'grey')");
+        g = vx_gfx(prhs[1]);
+        if (nrhs > 3) {
+            vx_string(prhs[3], opt, sizeof opt, "set_lut: 'grey'");
+            if (strcmp(opt, "grey")) vx_err("arg", "set_lut: the fourth argument is 'grey'");
+            grey = 1;
+        }
+        if (!mxIsDouble(prhs[2]) || mxIsComplex(prhs[2])) vx_err("arg", "set_lut: lut is a real double array");
+        m = mxGetNumberOfElements(prhs[2]);
+        if (!grey && mxGetM(prhs[2]) != 3) vx_err("arg", "set_lut: lut is 3 x n (rows red, green, blue)");
+        n = (int)(grey ? m : m / 3);
+        if (n < 2 || n > 4096) vx_err("arg", "set_lut: 2 <= n <= 4096");
+        lut = (float*)mxMalloc(m * sizeof(float));
+        p = mxGetPr(prhs[2]);
+        if (grey) for (i = 0; i < n; i++) lut[i] = (float)p[i];
+        else for (c = 0; c < 3; c++) for (i = 0; i < n; i++) lut[c * n + i] = (float)p[c + 3 * i];   /* column-major */
+        rc = yv_gfx_set_lut(g, lut, n, grey, err, sizeof err);
+        mxFree(lut);
         if (rc < 0) vx_gfx_fail_msg(rc, err);
     } else if (!strcmp(cmd, "end")) {
         yv_gfx* g;

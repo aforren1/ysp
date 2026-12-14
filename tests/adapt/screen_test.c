@@ -3524,6 +3524,107 @@ static void test_sim(void) {
     if (late || onset_ok < completed) printf("  sim: %d of 120 frames late, %d of %d on the prediction\n", late, onset_ok, completed);
 }
 
+/* v0.21.0: SUB-FRAMES on the simulated display: the checks, the records'
+ * layout and t_k, the describe line and the ring record. */
+static void test_subframes(void) {
+    yscr_screen s;
+    yscr_desc d;
+    static yscr_frame f;
+    yscr_subframes q, b, back;
+    char line[512];
+    int i, k, n, got = 0, seen = 0;
+    double ppm = 1.0;
+    g_virtual = 0;
+    ring_reset();
+    memset(&s, 0, sizeof s);
+    memset(&d, 0, sizeof d);
+    d.backend = YSCR_BACKEND_SIM;
+    d.sim_period_ns = P_NS;
+    d.ring = &g_ring;
+    CHECK(yscr_open(&s, &d));
+    if (!yscr_is_open(&s)) { g_virtual = 1; return; }
+    memset(&q, 0, sizeof q);
+    q.n = 4; q.period_ns = P_NS; q.latency_ns = P_NS;
+    for (k = 0; k < 4; k++) {
+        q.s[k].x = (k & 1) * 400; q.s[k].y = (k >> 1) * 300; q.s[k].w = 400; q.s[k].h = 300;
+        q.s[k].onset_ns = (int64_t)k * P_NS / 4; q.s[k].dur_ns = P_NS / 4;
+    }
+    /* refusals, each with its reason */
+    b = q; b.n = 13; CHECK_I(yscr_set_subframes(&s, &b), YSCR_ERR_ARG);
+    b = q; b.s[1].w = 0; CHECK_I(yscr_set_subframes(&s, &b), YSCR_ERR_ARG);
+    CHECK(strstr(yscr_error(&s), "sub-frame 1") != NULL);
+    b = q; b.s[2].channel = 4; CHECK_I(yscr_set_subframes(&s, &b), YSCR_ERR_ARG);
+    b = q; b.s[3].onset_ns = -1; CHECK_I(yscr_set_subframes(&s, &b), YSCR_ERR_ARG);
+    CHECK(strstr(yscr_error(&s), "not known") != NULL);
+    b = q; b.s[2].onset_ns = 0; CHECK_I(yscr_set_subframes(&s, &b), YSCR_ERR_ARG);
+    CHECK(strstr(yscr_error(&s), "order") != NULL);
+    b = q; b.s[0].dur_ns = 0; CHECK_I(yscr_set_subframes(&s, &b), YSCR_ERR_ARG);
+    b = q; b.latency_ns = -1; CHECK_I(yscr_set_subframes(&s, &b), YSCR_ERR_ARG);
+    b = q; b.period_ns = P_NS + P_NS / 50; CHECK_I(yscr_set_subframes(&s, &b), YSCR_ERR_ARG);
+    CHECK(strstr(yscr_error(&s), "another rate") != NULL);
+    CHECK_I(yscr_subframes_get(&s, &back, &ppm), YSCR_OK);
+    CHECK_I(back.n, 0);
+    /* inside a frame: refused */
+    CHECK_I(yscr_begin(&s, &f), YSCR_OK);
+    CHECK_I(yscr_set_subframes(&s, &q), YSCR_ERR_ORDER);
+    CHECK_I(yscr_flip(&s), YSCR_OK);
+    /* 300 ppm off the screen's period: kept, with a warning */
+    b = q; b.period_ns = P_NS - P_NS * 3 / 10000;
+    CHECK_I(yscr_set_subframes(&s, &b), YSCR_OK);
+    CHECK(yscr_describe(&s, line, sizeof line) > 0);
+    CHECK(strstr(line, "subframes=4") != NULL && strstr(line, "WARNING=subframe-period") != NULL);
+    CHECK_I(yscr_set_subframes(&s, &q), YSCR_OK);
+    CHECK_I(yscr_subframes_get(&s, &back, &ppm), YSCR_OK);
+    CHECK_I(back.n, 4);
+    CHECK(fabs(ppm) < 1e-9);
+    CHECK(yscr_describe(&s, line, sizeof line) > 0);
+    CHECK(strstr(line, "subframes=4") != NULL && strstr(line, "WARNING=subframe-period") == NULL);
+    for (i = 0; i < 12; i++) {
+        CHECK_I(yscr_begin(&s, &f), YSCR_OK);
+        if (f.last && f.last->onset && f.last->index > 2) {
+            CHECK_I(f.last->subframes, 4);
+            for (k = 0; k < 4; k++) CHECK_I(yscr_subframe_onset(&s, f.last, k), f.last->onset + P_NS + (int64_t)k * P_NS / 4);
+            CHECK_I(yscr_subframe_onset(&s, f.last, 4), 0);
+            CHECK_I(yscr_subframe_onset(&s, f.last, -1), 0);
+            got++;
+        }
+        CHECK_I(yscr_flip(&s), YSCR_OK);
+    }
+    CHECK(got > 0);
+    /* a record of an older layout gives no t_k, also when the new one has
+     * the same n (the generation tells them apart) */
+    CHECK_I(yscr_begin(&s, &f), YSCR_OK);
+    CHECK_I(yscr_flip(&s), YSCR_OK);
+    b = q; b.latency_ns = 0;
+    CHECK_I(yscr_set_subframes(&s, &b), YSCR_OK);
+    CHECK_I(yscr_begin(&s, &f), YSCR_OK);
+    CHECK(f.last && f.last->onset);
+    if (f.last && f.last->onset) {
+        CHECK_I(f.last->subframes, 4);
+        CHECK_I(yscr_subframe_onset(&s, f.last, 0), 0);
+    }
+    CHECK_I(yscr_flip(&s), YSCR_OK);
+    CHECK_I(yscr_set_subframes(&s, NULL), YSCR_OK);
+    CHECK_I(yscr_begin(&s, &f), YSCR_OK);
+    if (f.last && f.last->onset) CHECK_I(yscr_subframe_onset(&s, f.last, 0), 0);
+    CHECK_I(yscr_flip(&s), YSCR_OK);
+    n = ring_drain();
+    for (i = 0; i < n; i++)
+        if (g_ev[i].source == YRT_SRC_SCREEN && g_ev[i].kind == YSCR_EV_SUBFRAMES) {
+            seen++;
+            if (seen == 2) {   /* q */
+                CHECK_I(g_ev[i].u.i64[0], P_NS);
+                CHECK_I(g_ev[i].u.i64[1], P_NS);
+                CHECK_I(g_ev[i].u.u16[14], 4);
+                CHECK_I(g_ev[i].u.u16[15] & 0x100u, 0);
+            }
+            if (seen == 1) CHECK((g_ev[i].u.u16[15] & 0x100u) != 0);   /* 300 ppm */
+        }
+    CHECK_I(seen, 4);
+    yscr_close(&s);
+    g_virtual = 1;
+}
+
 /* v0.8.0: the simulated backend on ysp/rt.h's virtual clock, through the
  * header's own clock calls (the test's seam off). Exact where test_sim
  * allows a loaded host: no frame late or dropped, every onset on the
@@ -5063,6 +5164,7 @@ int main(void) {
     test_icon();
     test_sim();
     test_sim_virtual();
+    test_subframes();
     test_sync_forced_off(1);
     test_sync_forced_off(2);
     test_sync_forced_off(3);

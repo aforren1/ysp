@@ -148,6 +148,32 @@ def test_pixels_match_the_c_path():
             assert b == c, k                        # the same scene, bit for bit, as the C path
 
 
+def test_subframes_in_a_window():
+    # ysp/gfx.h 0.23 SUB-FRAMES through the binding: each sub-frame's square
+    # at its quadrant's center (QUAD4X), in its own channel at QUAD12X
+    np = pytest.importorskip("numpy")
+    with yscr.Screen(windowed=True, size=(800, 600)) as s, ygfx.Gfx(s, background=0.0) as g:
+        w, h = (int(v) for v in g.size)
+        for n in (4, 12):
+            sq = [g.shape("rect", w=20, h=20, color=20 * (k + 1) / 255) for k in range(n)]   # codes, not halves: the scene is half float
+            g.set_subframes(n)
+            s.begin()
+            g.begin()
+            for k in range(n):
+                g.subframe(k)
+                g.draw(sq[k])
+            g.end()
+            px = np.frombuffer(bytes(g.read_output(0, 0, w, h)), np.uint8).reshape(h, w, 4)
+            s.flip()
+            for k in range(n):
+                q = k % 4
+                x, y = (w // 2) * (q & 1) + w // 4, (h // 2) * (q >> 1) + h // 4
+                ch = slice(0, 3) if n == 4 else k // 4
+                assert (px[y, x, ch] == 20 * (k + 1)).all(), (n, k, px[y, x])
+                assert (px[y, x + 15, ch] == 0).all(), (n, k)   # outside the square
+        g.set_subframes(0)
+
+
 def test_instances_match_single_stimuli():
     np = pytest.importorskip("numpy")
     with yscr.Screen(windowed=True, size=(800, 600)) as s, ygfx.Gfx(s, background=0.5) as g:

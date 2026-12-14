@@ -14,12 +14,20 @@
  * Usage: gfx_bench [--device hardware|warp|swiftshader|mesa|llvmpipe]
  *                  [--size W H] [--frames N] [--only NAME] [--scene 16|32]
  *                  [--cache DIR] [--no-cache] [--open-only] [--capture-dir DIR]
- *   --scene  the scene format of the workloads after the empty frames
+ *                  [--window [--output 8|mono_pp|color_pp]]
+ *   --scene  the scene format of the workloads after the empty frames; with
+ *            --window, 32 gives the RGBA32F scene at 8-bit output
  *   --cache  a program cache in DIR (ygfx_file_cache_init); :mem: one in memory;
  *            the default is the per-user folder of ygfx_default_cache_dir()
  *   --no-cache  compile every program; read and write no cache file
  *   --open-only  print ygfx_open()'s time and what the cache did, then exit
  *   --capture-dir  the v0.12 capture rows also time image files written there
+ *   --window  (v0.23) the sub-frame rows only, in a W x H window on the
+ *            display's GPU (yscr_begin to yscr_flip), GPU time from
+ *            GL_EXT_disjoint_timer_query; headless picks Mesa's first render
+ *            node, which may be another GPU
+ *   --output  (v0.23) the window's output stage; mono_pp and color_pp take
+ *            an RGBA32F scene, and QUAD12X refuses them
  * Exit code: 0, 1 when no GL ES 3.0 context opened, 2 for a bad argument.
  * On Windows set YSCR_ANGLE_DIR to ANGLE's directory.
  */
@@ -158,11 +166,12 @@ static bool reopen(ygfx_format fmt, ygfx_dither dither, int lut) {
 static ygfx_buf dot_buf;
 static float* dot_xy;
 static int dot_n;
+static float dot_sc = 1.0f;   /* v0.23: half the spread in a sub-frame */
 static void prep_dots(int frame) {
     int i;
     for (i = 0; i < dot_n; i++) {
-        dot_xy[2 * i] = (float)((i * 7919 + frame * 13) % 1800) - 900.0f;
-        dot_xy[2 * i + 1] = (float)((i * 104729 + frame * 7) % 1100) - 550.0f;
+        dot_xy[2 * i] = ((float)((i * 7919 + frame * 13) % 1800) - 900.0f) * dot_sc;
+        dot_xy[2 * i + 1] = ((float)((i * 104729 + frame * 7) % 1100) - 550.0f) * dot_sc;
     }
     ygfx_buffer_update(&gfx, dot_buf, 0, dot_xy, (size_t)dot_n * 8);
 }
@@ -1554,6 +1563,175 @@ static void bench_v03(void) {
     ygfx_texture_free(&gfx, at);
 }
 
+/* --- v0.23: sub-frames (docs/gfx.md, "v0.23.0: sub-frames") -------------------
+ *
+ * One input frame of n sub-frames, n = 1 (no layout), 4 (QUAD4X) and 12
+ * (QUAD12X), each sub-frame the same content at half the size (the device
+ * shows a quadrant on the whole screen): the fill is about 1, 1 and 3 whole
+ * frames. "static" draws the gabors once into a quadrant-sized target in a
+ * setup pass and that target as an image in each sub-frame. The layout's
+ * period is the headless display's (1 ms); it does not change the work. */
+static ygfx_stim sub_g[1000];
+static int win_mode = 0;          /* --window: a window on the display, timer queries */
+static int64_t sub_period = 1000000;   /* the layout's period: the display's */
+static ygfx_output win_output = YGFX_OUT_8;   /* --output: M16 and C48 take an RGBA32F scene */
+#define GL_TIME_ELAPSED_EXT 0x88BF
+#define GL_QUERY_RESULT_EXT 0x8866
+static void (GLCALL *glGenQueries_)(int, GLu*);
+static void (GLCALL *glBeginQuery_)(GLu, GLu);
+static void (GLCALL *glEndQuery_)(GLu);
+static void (GLCALL *glGetQueryObjectui64v_)(GLu, GLu, uint64_t*);
+static double gpu_ms[MAXF];
+
+/* --window: the frame loop on the display (yscr_begin to yscr_flip); host
+ * time from ygfx_begin() to ygfx_end()'s return, GPU time from a timer
+ * query around them, read 4 frames later (emoji_bench's method). */
+static void bench_sub_window(const char* name, int n, const ygfx_stim* s, int count, void (*prep)(int)) {
+    yscr_frame f;
+    GLu qy[4];
+    int i, k, ng = 0, nf = FRAMES < MAXF ? FRAMES : MAXF;
+    glGenQueries_(4, qy);
+    for (i = 0; i < nf + 4; i++) {
+        uint64_t a, b;
+        if (yscr_begin(&scr, &f) != YSCR_OK) break;
+        if (i < nf) glBeginQuery_(GL_TIME_ELAPSED_EXT, qy[i & 3]);
+        a = yrt_now_ns();
+        if (prep) prep(i);
+        ygfx_begin(&gfx, &f);
+        for (k = 0; k < (n > 1 ? n : 1); k++) {
+            if (n > 1) ygfx_subframe(&gfx, k, NULL);
+            ygfx_draw_n(&gfx, s, count);
+        }
+        ygfx_end(&gfx);
+        b = yrt_now_ns();
+        if (i < nf) { glEndQuery_(GL_TIME_ELAPSED_EXT); cpu_us[i] = (double)(b - a) * 1e-3; }
+        if (i >= 4) {
+            uint64_t ns_ = 0;
+            glGetQueryObjectui64v_(qy[(i - 4) & 3], GL_QUERY_RESULT_EXT, &ns_);
+            gpu_ms[ng++] = (double)ns_ * 1e-6;
+        }
+        yscr_flip(&scr);
+    }
+    {
+        double mean = 0, g50, g99;
+        for (i = 0; i < nf; i++) mean += cpu_us[i];
+        mean /= nf;
+        qsort(gpu_ms, (size_t)ng, sizeof gpu_ms[0], cmp_d);
+        g50 = ng ? gpu_ms[ng / 2] : 0;
+        g99 = ng ? gpu_ms[(int)(0.99 * (ng - 1))] : 0;
+        printf("| %-52s | %9.1f | %9.1f | %9.3f | %9.3f |\n", name, mean, p99(cpu_us, nf), g50, g99);
+        fflush(stdout);
+    }
+}
+
+static void bench_sub_one(const char* what, int n, const ygfx_stim* s, int count, void (*prep)(int)) {
+    char name[96];
+    yscr_frame f;
+    yscr_subframes q;
+    uint64_t t0 = 0, a, b;
+    int i, k;
+    snprintf(name, sizeof name, "subframes n=%d, %s", n, what);
+    if (!run(name)) return;
+    if (n > 1) {
+        ygfx_subframes_quad(n, W, H, sub_period, &q);
+        if (ygfx_set_subframes(&gfx, &q) < 0) { fprintf(stderr, "gfx_bench: %s\n", ygfx_error(&gfx)); return; }
+    }
+    if (win_mode) {
+        bench_sub_window(name, n, s, count, prep);
+        if (n > 1) ygfx_set_subframes(&gfx, NULL);
+        return;
+    }
+    memset(&f, 0, sizeof f);
+    f.period = 8333333;
+    for (i = 0; i < FRAMES + 5; i++) {
+        if (i == 5) { glFinish_(); t0 = yrt_now_ns(); }
+        f.index = i;
+        f.onset = yrt_now_ns();
+        a = yrt_now_ns();
+        if (prep) prep(i);
+        ygfx_begin(&gfx, &f);
+        for (k = 0; k < (n > 1 ? n : 1); k++) {
+            if (n > 1) ygfx_subframe(&gfx, k, NULL);
+            ygfx_draw_n(&gfx, s, count);
+        }
+        ygfx_end(&gfx);
+        b = yrt_now_ns();
+        if (i >= 5 && i - 5 < MAXF) cpu_us[i - 5] = (double)(b - a) * 1e-3;
+    }
+    glFinish_();
+    report(name, FRAMES < MAXF ? FRAMES : MAXF, (double)(yrt_now_ns() - t0), FRAMES);
+    if (n > 1) ygfx_set_subframes(&gfx, NULL);
+}
+
+static void bench_v23_subframes(void) {
+    static const int ns[3] = { 1, 4, 12 };
+    static const int counts[3] = { 10, 100, 1000 };
+    ygfx_gabor_desc gd;
+    int k, c, i;
+    char what[80];
+    if (only && !strstr(only, "subframes")) return;
+    for (k = 0; k < 3; k++) {
+        /* the content of one sub-frame: the whole frame's at half the size */
+        const float sc = ns[k] == 1 ? 1.0f : 0.5f;
+        memset(&gd, 0, sizeof gd);
+        gd.sigma = 32 * sc; gd.sf = 1 / (32.0f * sc); gd.contrast = 0.2f;
+        for (i = 0; i < 1000; i++) {
+            gd.x = ((float)((i * 37) % 1600) - 800.0f) * sc;
+            gd.y = ((float)((i * 53) % 900) - 450.0f) * sc;
+            sub_g[i] = ygfx_gabor(&gd);
+        }
+        bench_sub_one("empty", ns[k], NULL, 0, NULL);
+        for (c = 0; c < 3; c++) {
+            snprintf(what, sizeof what, "gabors x %d", counts[c]);
+            bench_sub_one(what, ns[k], sub_g, counts[c], NULL);
+        }
+        {   /* dots: one field per sub-frame, positions uploaded once a frame */
+            ygfx_dots_desc dd;
+            ygfx_stim one;
+            dot_xy = (float*)malloc(10000 * 8);
+            dot_buf = ygfx_buffer(&gfx, 10000 * 8);
+            memset(&dd, 0, sizeof dd);
+            dd.buf = dot_buf; dd.count = 10000; dd.dot_size = 4 * sc; dd.edge = YGFX_EDGE_COSINE; dd.edge_width = 1;
+            dd.color[0] = dd.color[1] = dd.color[2] = 0.6f;
+            one = ygfx_dots(&dd);
+            dot_n = 10000;
+            dot_sc = sc;
+            bench_sub_one("dots x 10000, 4 px", ns[k], &one, 1, prep_dots);
+            dot_sc = 1.0f;
+            ygfx_buffer_free(&gfx, dot_buf);
+            free(dot_xy);
+        }
+        for (c = 1; c < 3; c++) {   /* static content: a target at setup, an image per sub-frame */
+            ygfx_target_desc td;
+            ygfx_image_desc idd;
+            ygfx_tex t;
+            ygfx_stim img;
+            int tw = ns[k] == 1 ? W : W / 2, th = ns[k] == 1 ? H : H / 2;
+            memset(&td, 0, sizeof td);
+            td.w = tw; td.h = th;
+            t = ygfx_target(&gfx, &td);
+            if (!t.id) { fprintf(stderr, "gfx_bench: %s\n", ygfx_error(&gfx)); break; }
+            if (ns[k] > 1) {   /* the setup pass fills it in the sub-frames' units */
+                yscr_subframes q;
+                ygfx_subframes_quad(ns[k], W, H, sub_period, &q);
+                ygfx_set_subframes(&gfx, &q);
+            }
+            ygfx_begin_setup(&gfx);
+            ygfx_begin_target(&gfx, t, (const float[4]){ 0, 0, 0, 0 });
+            ygfx_draw_n(&gfx, sub_g, counts[c]);
+            ygfx_end_target(&gfx);
+            ygfx_end_setup(&gfx);
+            if (ns[k] > 1) ygfx_set_subframes(&gfx, NULL);
+            memset(&idd, 0, sizeof idd);
+            idd.tex = t; idd.add = true;
+            img = ygfx_image(&gfx, &idd);
+            snprintf(what, sizeof what, "gabors x %d static: a target, an image each", counts[c]);
+            bench_sub_one(what, ns[k], &img, 1, NULL);
+            ygfx_texture_free(&gfx, t);
+        }
+    }
+}
+
 int main(int argc, char** argv) {
     yscr_desc d;
     ygfx_stim g[1000], one;
@@ -1586,6 +1764,11 @@ int main(int argc, char** argv) {
             no_cache = 1;
         } else if (!strcmp(argv[i], "--capture-dir") && i + 1 < argc) {
             cap_dir = argv[++i];
+        } else if (!strcmp(argv[i], "--window")) {
+            win_mode = 1;
+        } else if (!strcmp(argv[i], "--output") && i + 1 < argc) {
+            i++;
+            win_output = !strcmp(argv[i], "mono_pp") ? YGFX_OUT_MONO_PP : (!strcmp(argv[i], "color_pp") ? YGFX_OUT_COLOR_PP : YGFX_OUT_8);
         } else if (!strcmp(argv[i], "--open-only")) {
             open_only = 1;
         } else if (!strcmp(argv[i], "--scene") && i + 1 < argc) {
@@ -1594,7 +1777,7 @@ int main(int argc, char** argv) {
         } else {
             fprintf(stderr, "usage: gfx_bench [--device hardware|warp|swiftshader|mesa|llvmpipe] [--size W H] "
                             "[--frames N] [--only NAME] [--scene 16|32] [--cache DIR] [--no-cache] [--open-only] "
-                            "[--capture-dir DIR]\n");
+                            "[--capture-dir DIR] [--window [--output 8|mono_pp|color_pp]]\n");
             return 2;
         }
     }
@@ -1604,6 +1787,41 @@ int main(int argc, char** argv) {
     else if (!cache_desc && ygfx_default_cache_dir(cache_dir, sizeof cache_dir) == YGFX_OK)
         cache_desc = ygfx_file_cache_init(&pcache, cache_dir);
     if (W < 256 || H < 256 || FRAMES < 10 || FRAMES > MAXF) { fprintf(stderr, "gfx_bench: bad size or frames\n"); return 2; }
+    if (win_mode) {   /* v0.23: the sub-frame rows in a window on the display */
+        ygfx_desc wd;
+        memset(&d, 0, sizeof d);
+        d.windowed = true; d.window_w = W; d.window_h = H;
+        memset(&wd, 0, sizeof wd);
+        wd.background[0] = wd.background[1] = wd.background[2] = 0.5f;
+        wd.max_draws = 12100;
+        wd.cache = cache_desc;
+        wd.output = win_output;
+        ygfx__test_scene32 = scene_fmt == YGFX_RGBA32F;   /* --scene 32 at 8-bit output: the cost of the M16 scene alone */
+        if (!ygfx_open_screen(&gfx, &scr, &d, &wd)) { fprintf(stderr, "gfx_bench: %s\n", ygfx_error(&gfx)); return 1; }
+        load_one(&glFinish_, "glFinish");
+        load_one(&glGenQueries_, "glGenQueriesEXT");
+        load_one(&glBeginQuery_, "glBeginQueryEXT");
+        load_one(&glEndQuery_, "glEndQueryEXT");
+        load_one(&glGetQueryObjectui64v_, "glGetQueryObjectui64vEXT");
+        if (!glGenQueries_ || !glBeginQuery_ || !glEndQuery_ || !glGetQueryObjectui64v_) {
+            fprintf(stderr, "gfx_bench: --window needs GL_EXT_disjoint_timer_query\n");
+            return 1;
+        }
+        sub_period = scr.caps.mode.period_ns;
+        yscr_describe(&scr, line, sizeof line);
+        printf("%s\n", line);
+        ygfx_describe(&gfx, line, sizeof line);
+        printf("%s\n%d x %d window, %d frames per row, scene %s\n\n", line, gfx.w, gfx.h, FRAMES,
+               gfx.scene_format == YGFX_RGBA32F ? "RGBA32F" : "RGBA16F");
+        printf("| %-52s | %9s | %9s | %9s | %9s |\n", "workload", "cpu us", "cpu p99", "gpu p50", "gpu p99");
+        printf("|%s|%s|%s|%s|%s|\n", "------------------------------------------------------", "-----------", "-----------",
+               "-----------", "-----------");
+        W = gfx.w; H = gfx.h;
+        bench_v23_subframes();
+        ygfx_close(&gfx);
+        yscr_close(&scr);
+        return 0;
+    }
     hl.w = W; hl.h = H;
     memset(&d, 0, sizeof d);
     d.backend = YSCR_BACKEND_CUSTOM;
@@ -1755,6 +1973,10 @@ int main(int argc, char** argv) {
     bench_v04_video(); bench_v04_inst(); bench_v04_mixed();   /* each checks --only */
     bench_v06_text(); bench_words(); bench_v06_blur(); bench_v07_noise(); bench_v10_simplex();
     bench_v12_capture(g);
+    if (!only || strstr(only, "subframes")) {   /* 12 sub-frames of 1000 gabors: 12000 draws */
+        bench_max_draws = 12100;
+        if (reopen(scene_fmt, YGFX_DITHER_NONE, 0)) bench_v23_subframes();
+    }
     ygfx_close(&gfx);
     yscr_close(&scr);
     return 0;

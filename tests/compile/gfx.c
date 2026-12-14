@@ -171,7 +171,7 @@ int main(void) {
         ygfx_gfx gg;
         memset(&id, 0, sizeof id);
         if (id.rows != YGFX_ROWS_AUTO || (int)YGFX_ROWS_BOTTOM_UP != 1 || (int)YGFX_ROWS_TOP_DOWN != 2) return 32;
-        if (YGFX_BACKEND_VERSION != 5) return 33;
+        if (YGFX_BACKEND_VERSION < 5) return 33;   /* 6 since v0.23 */
         memset(&sd, 0, sizeof sd);
         sd.w = sd.h = 4; sd.rows = YGFX_ROWS_BOTTOM_UP; sd.srgb = false;
         memset(&sdd, 0, sizeof sdd);
@@ -191,6 +191,21 @@ int main(void) {
         memset(&pr, 0, sizeof pr);
         pr.fields = YGFX_I_PAINT | YGFX_I_GATE;
         if (YGFX_I_PAINT != 0x80u || (YGFX_I_PAINT & YGFX_I_COLOR) || !(pr.fields & YGFX_I_PAINT)) return 37;
+    }
+    {   /* v0.23: sub-frames (the layout is ysp/screen.h's), the grey CLUT,
+         * MONO_PP and COLOR_PP, backend version 6 */
+        yscr_subframes q;
+        yscr_frame sf;
+        static const float grey[2] = { 0.0f, 1.0f };
+        if (ygfx_subframes_quad(12, 1920, 1080, 8333333, &q) != YGFX_OK || q.n != 12 || q.s[11].channel != YSCR_SUB_B ||
+            q.s[3].x != 960 || q.s[3].y != 540 || q.s[1].onset_ns != 694444) return 38;
+        if (ygfx_set_subframes(NULL, &q) >= 0 || ygfx_subframe(NULL, 0, &sf) >= 0 || ygfx_set_lut_grey(NULL, grey, 2) >= 0) return 39;
+        if (YGFX_BACKEND_VERSION != 6 || YGFX_OUT_MONO_PP != 2 || YGFX_OUT_COLOR_PP != 3) return 40;
+        {
+            ygfx_backend b;
+            memset(&b, 0, sizeof b);
+            if (b.pass_region != NULL) return 41;
+        }
     }
     return ygfx_params(&n) && n == YGFX_P_COUNT && ygfx_desc_params(&m) && m > 0 &&
            ygfx_group_params(&k) && k > 0 ? 0 : 8;

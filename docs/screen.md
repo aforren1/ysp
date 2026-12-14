@@ -5409,6 +5409,41 @@ size. Mutants `ex-01` (v0.19's rule), `ex-02` (`_GPU` marked) and `ex-03`
 built against it put filly's time in `_EXTENSION` and none in `_SCRIPT`
 over 3,600 frames ([gfx.md](gfx.md#the-filly-probe-again)).
 
+## Sub-frames (v0.21.0)
+
+A PROPixx in QUAD4X or QUAD12X shows each 120 Hz input frame as 4 or 12
+sub-frames ([dpx.md](dpx.md#sub-frames)). A flip record's onset is then
+the input frame's, not each image's light. The design is
+[dpx.md](dpx.md#what-screenh-must-report), approved 2026-12-13; ysp/gfx.h
+0.23.0 draws the sub-frames ([gfx.md](gfx.md#v0230-sub-frames-propixx-quad4x-and-quad12x)).
+
+| Change | Why |
+|---|---|
+| `yscr_subframes` from the caller, by `yscr_set_subframes()` | screen.h stays device-free: it does not include ysp/dpx.h. ygfx_set_subframes() passes its layout on, so one call sets both |
+| `yscr_record.subframes` (n) and `subframes_gen` (the layout's generation, mod 256) in the 2 bytes that were `reserved_` | The size stays 80 bytes on x86-64. A record keeps 2 bytes, not 12 onsets: `yscr_subframe_onset(s, r, k)` computes t_k = onset + latency_ns + onset_ns[k] from the layout in force, and gives 0 for a record of another generation. The generation wraps at 256 calls, so a record read more than 255 layouts later can be misread |
+| The period is checked against the measured one: over 1% refused, over 200 ppm kept with `WARNING=subframe-period` in the describe line and bit 0x100 in `YSCR_EV_SUBFRAMES` | The onsets are k T / n of the period the caller computed them for. 1% is another mode. 200 ppm is 1.5 us of error at the last sub-frame of a 120 Hz QUAD12X frame, and it grows across a trial if a caller extrapolates; the design asked for a log entry past "a few ppm", and a display's period measures within tens of ppm here (59.9993 Hz, +12 ppm on the desktop). The bound is a choice, not a measurement: a PROPixx run should set it. The check is made at the call against the fitted period, which is the mode's nominal period until 64 vblanks have been fitted after open or a restart (0.53 s at 120 Hz); a layout set before that is checked against the nominal period |
+| Refused inside a frame | The frame between begin and flip was planned with the layout before |
+| Flip hooks, triggers and codes unchanged | They act once per input frame. Pixel Mode's code is sub-frame 0's top-left pixel (and at QUAD12X it shows in sub-frames 0, 4 and 8); a DOUT edge at sub-frame k is a later ysp/dpx.h output (dpx.md) |
+
+The handle grows from 26,016 to 26,536 bytes (x86-64, gcc 12).
+
+### Tests
+
+`tests/adapt/screen_test.c`, `test_subframes()` (the simulated
+backend): 9 refusals with their reasons; refused inside a frame; 300 ppm
+kept with the warning; a layout at the screen's period without it;
+`yscr_subframes_get()`; each record's n and t_k for k = 0 to 3 and 0 for
+k out of range; a record of the layout before gives 0, also when the new
+layout has the same n; the ring's records (period, latency, n, the 300
+ppm flag). The C and C++ compile checks take the types and calls.
+Mutants `ss-01` to `ss-09` in `tests/mutate/screen.toml`: 9 of 9 killed
+(`ss-05` and `ss-09`, the generation, after the test set a second layout
+of the same n). The Python binding's `Record.subframes_ns` and the MEX
+record's `subframes_ns` read it (docs/bindings.md, ysp-vis).
+
+Not measured: any sub-frame's light. What a photodiode run must measure
+is in [dpx.md](dpx.md#what-a-propixx-and-a-photodiode-must-measure).
+
 ## Not measured
 
 The open findings of v0.10.0 (5 handles an open and close, SDL's
