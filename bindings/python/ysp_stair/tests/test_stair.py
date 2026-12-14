@@ -7,6 +7,8 @@ import re
 
 import pytest
 
+import enum
+
 import ysp.stair as yst
 
 
@@ -38,16 +40,16 @@ def test_updown_1_1_track():
     assert (h[0].direction, h[2].direction) == (-1, 1)
     assert [t.reversal for t in h] == [False, False, True, False, True,
                                        True, True, False, False, True]
-    assert s.estimate_count(yst.EST_REVERSALS) == 5
-    assert s.estimate_count(yst.EST_TRIALS) == 10
-    assert s.estimate_count(yst.EST_LAST) == 1
-    assert s.estimate(yst.EST_REVERSALS) == pytest.approx(44.0 / 5.0, abs=1e-12)
-    assert s.estimate(yst.EST_MEDIAN_REV) == pytest.approx(9.0, abs=1e-12)
-    assert s.estimate(yst.EST_TRIALS) == pytest.approx(8.9, abs=1e-12)
-    assert s.estimate() == s.estimate(yst.EST_REVERSALS)
+    assert s.estimate_count(yst.Estimator.REVERSALS) == 5
+    assert s.estimate_count(yst.Estimator.TRIALS) == 10
+    assert s.estimate_count(yst.Estimator.LAST) == 1
+    assert s.estimate(yst.Estimator.REVERSALS) == pytest.approx(44.0 / 5.0, abs=1e-12)
+    assert s.estimate(yst.Estimator.MEDIAN_REV) == pytest.approx(9.0, abs=1e-12)
+    assert s.estimate(yst.Estimator.TRIALS) == pytest.approx(8.9, abs=1e-12)
+    assert s.estimate() == s.estimate(yst.Estimator.REVERSALS)
     # Updates after the stop are recorded and the reason does not move.
     s.update(s.next(), 1)
-    assert s.n_trials == 11 and s.stop_reason == yst.STOP_TRIALS
+    assert s.n_trials == 11 and s.stop_reason == yst.Stop.TRIALS
 
 
 def test_updown_1_2_first_trial_moves_nothing():
@@ -66,7 +68,6 @@ def test_updown_1_3_event_mask():
     assert not s.done
     ev = s.update(s.next(), 0)
     assert ev == yst.Event.STEP | yst.Event.REVERSAL | yst.Event.DONE
-    assert ev == yst.EVENT_STEP | yst.EVENT_REVERSAL | yst.EVENT_DONE
     assert proposals(s) == [40, 40, 40, 36, 36, 40, 40, 40, 36]
     assert s.stop_reason == yst.Stop.REVERSALS
     assert yst.convergence_p(1, 3, 0.0) == pytest.approx(0.79370052598409974, abs=1e-12)
@@ -81,18 +82,18 @@ def test_schedule_and_initial_rule():
     assert proposals(s) == [40, 32, 24, 28, 28, 28, 26, 28, 30, 30, 30]
     assert s.reversals() == [(2, 24.0), (5, 28.0), (6, 26.0), (10, 30.0)]
     assert [t.step_index for t in s.history()] == [0, 0, 1, 1, 1, 2, 2, 2, 2, 2, 2]
-    assert s.estimate_count(yst.EST_REVERSALS) == 2
-    assert s.estimate_count(yst.EST_TRIALS) == 6
-    assert s.estimate(yst.EST_REVERSALS) == pytest.approx(28.0, abs=1e-12)
-    assert s.estimate(yst.EST_TRIALS) == pytest.approx(172.0 / 6.0, abs=1e-12)
+    assert s.estimate_count(yst.Estimator.REVERSALS) == 2
+    assert s.estimate_count(yst.Estimator.TRIALS) == 6
+    assert s.estimate(yst.Estimator.REVERSALS) == pytest.approx(28.0, abs=1e-12)
+    assert s.estimate(yst.Estimator.TRIALS) == pytest.approx(172.0 / 6.0, abs=1e-12)
     s = yst.Staircase(est_reversals=3, est_trials=4, **kw)
     replay(s, resp)
-    assert s.estimate(yst.EST_REVERSALS) == pytest.approx(84.0 / 3.0, abs=1e-12)
-    assert s.estimate(yst.EST_TRIALS) == pytest.approx(118.0 / 4.0, abs=1e-12)
+    assert s.estimate(yst.Estimator.REVERSALS) == pytest.approx(84.0 / 3.0, abs=1e-12)
+    assert s.estimate(yst.Estimator.TRIALS) == pytest.approx(118.0 / 4.0, abs=1e-12)
 
 
 def test_log_step_is_geometric():
-    s = yst.Staircase(start=0.5, step_type=yst.STEP_LOG, steps=[0.3], stop_trials=4)
+    s = yst.Staircase(start=0.5, step_type=yst.StepType.LOG, steps=[0.3], stop_trials=4)
     replay(s, [1, 1])
     assert proposals(s) == pytest.approx([0.5, 0.5 / 10 ** 0.3], rel=1e-12)
     with pytest.raises(yst.ArgumentError):
@@ -114,7 +115,7 @@ def test_errors_map_to_the_hierarchy():
     with pytest.raises(yst.ArgumentError, match="stop_reversals or stop_trials"):
         yst.Staircase(start=1.0, steps=0.1)
     with pytest.raises(yst.ArgumentError):
-        yst.Staircase(start=1.0, steps=0.1, stop_trials=5, rule=yst.RULE_ASA)
+        yst.Staircase(start=1.0, steps=0.1, stop_trials=5, rule=yst.Rule.ASA)
     with pytest.raises(yst.ArgumentError):
         yst.Staircase(start=1.0, steps=[0.1] * (yst.MAX_STEPS + 1), stop_trials=5)
     with pytest.raises(TypeError):
@@ -124,8 +125,6 @@ def test_errors_map_to_the_hierarchy():
         s.update(1.0, 2)                  # response not 0 or 1
     with pytest.raises(yst.ArgumentError):
         s.update(float("nan"), 1)
-    with pytest.raises(yst.ArgumentError):
-        s.estimate(99)
     # A handle whose construction failed is closed.
     bad = yst.Staircase.__new__(yst.Staircase)
     with pytest.raises(yst.Closed):
@@ -152,21 +151,63 @@ def test_asa_and_weighted():
     s = yst.Staircase(start=0.0, rule=yst.Rule.ASA, target_p=0.75, steps=1.0, stop_trials=10)
     s.update(s.next(), 1)   # m = 1: level -= 1 * (1 - 0.75)
     assert s.next() == pytest.approx(-0.25)
-    assert s.estimate(yst.EST_LAST) == s.next()
+    assert s.estimate(yst.Estimator.LAST) == s.next()
 
 
 def test_simulate_response():
     assert yst.simulate_response(0.7, 0.69) == 1
     assert yst.simulate_response(0.7, 0.70) == 0
-    assert yst.strerror(yst.ERR_FULL) == "trial history is full"
 
 
-def test_enums_are_int_enums():
-    assert yst.Rule.UPDOWN == 0 and yst.RULE_ASA is yst.Rule.ASA
-    assert yst.StepType.DB == 2 and yst.Estimator.LAST == 3
-    assert [m.name for m in yst.Stop] == ["NONE", "REVERSALS", "TRIALS", "LIMIT", "FULL"]
+def test_enums_are_the_header_s():
+    assert issubclass(yst.Event, enum.IntFlag)
+    for c in (yst.Rule, yst.StepType, yst.Estimator, yst.Stop):
+        assert issubclass(c, enum.IntEnum)
+    for c in (yst.Rule, yst.StepType, yst.Estimator, yst.Stop, yst.Event):
+        assert c.__module__ == "ysp.stair" and c.__doc__
+    assert [(m.name, int(m)) for m in yst.Rule] == [("UPDOWN", 0), ("ASA", 1)]
+    assert [(m.name, int(m)) for m in yst.StepType] == [("LIN", 0), ("LOG", 1), ("DB", 2)]
+    assert [(m.name, int(m)) for m in yst.Estimator] == [
+        ("REVERSALS", 0), ("TRIALS", 1), ("MEDIAN_REV", 2), ("LAST", 3)]
+    assert [(m.name, int(m)) for m in yst.Stop] == [
+        ("NONE", 0), ("REVERSALS", 1), ("TRIALS", 2), ("LIMIT", 3), ("FULL", 4)]
+    assert [(m.name, int(m)) for m in yst.Event] == [("STEP", 1), ("REVERSAL", 2), ("DONE", 4)]
     assert yst.Trial._fields == ("proposed", "shown", "response", "reversal",
                                 "direction", "step_index")
+
+
+def test_no_flat_constants():
+    # one spelling per value: the members (docs/bindings.md, "One way: enums")
+    public = sorted(n for n in vars(yst) if not n.startswith("_"))
+    assert public == ["ArgumentError", "Closed", "Error", "Estimator", "Event", "Full", "MAX_REVERSALS",
+                      "MAX_STEPS", "MAX_TRIALS", "Rule", "Staircase", "StepType", "Stop", "Trial",
+                      "convergence_p", "simulate_response", "weighted_scale"]
+
+
+def test_enum_arguments_take_members_only():
+    kw = dict(start=1.0, steps=0.1, stop_trials=5)
+    for bad in ("asa", 1, True, yst.StepType.LOG, 1.0):
+        with pytest.raises(TypeError, match=r"rule: expected ysp\.stair\.Rule"):
+            yst.Staircase(rule=bad, **kw)
+    for bad in ("log", 1, None, yst.Rule.ASA):
+        with pytest.raises(TypeError, match=r"step_type: expected ysp\.stair\.StepType"):
+            yst.Staircase(step_type=bad, **kw)
+    s = yst.Staircase(**kw)
+    for bad in ("trials", 1, None, yst.Stop.TRIALS):
+        with pytest.raises(TypeError, match=r"how: expected ysp\.stair\.Estimator"):
+            s.estimate(bad)
+        with pytest.raises(TypeError, match=r"how: expected ysp\.stair\.Estimator"):
+            s.estimate_count(bad)
+    assert s.estimate(how=yst.Estimator.LAST) == s.next()
+
+
+def test_results_are_members():
+    s = yst.Staircase(start=1.0, steps=0.1, stop_trials=2)
+    assert s.stop_reason is yst.Stop.NONE
+    ev = s.update(s.next(), 1)
+    assert type(ev) is yst.Event
+    s.update(s.next(), 1)
+    assert s.stop_reason is yst.Stop.TRIALS
 
 
 def test_limits_and_stop_at_limit():
@@ -195,7 +236,7 @@ def test_version_matches_pyproject():
 
 
 def test_save_and_load_resume_without_replay():
-    desc = dict(start=0.5, n_down=3, step_type=yst.STEP_LOG, steps=[0.3, 0.15],
+    desc = dict(start=0.5, n_down=3, step_type=yst.StepType.LOG, steps=[0.3, 0.15],
                 min=0.01, max=1.0, stop_reversals=8)
     resp = [1, 1, 1, 0, 1, 1, 1, 1, 0, 0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0]
     ref = yst.Staircase(**desc)

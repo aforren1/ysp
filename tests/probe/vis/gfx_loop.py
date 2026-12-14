@@ -15,6 +15,7 @@ setup. Shift+Esc ends a run.
 """
 import argparse
 import gc
+import math
 
 import ysp.gfx as ygfx
 import ysp.screen as yscr
@@ -39,8 +40,8 @@ with yscr.Screen(gfx={"background": 0.5}, **opts) as s, ygfx.Gfx(s) as g:
     cols = int(w // SPACING)
     xy = [((i % cols) * SPACING - w / 2 + SPACING / 2, (i // cols) * SPACING - h / 2 + SPACING / 2) for i in range(a.n)]
     tl = ytl.Timeline(["contrast", "phase"])
-    tl.tween("contrast", 0.5, base=1, start=0.0, duration=1.0, from_=0.1, cycles="forever", yoyo=True, ease="sine.inOut")
-    tl.tween("phase", a.seconds + 60.0, base=1, start=0.0, duration=a.seconds + 60.0, from_=0.0, ease="linear")
+    tl.tween("contrast", 0.5, base=1, start=0.0, duration=1.0, from_=0.1, cycles=math.inf, yoyo=True, ease=ytl.Ease.COSINE)
+    tl.tween("phase", a.seconds + 60.0, base=1, start=0.0, duration=a.seconds + 60.0, from_=0.0, ease=ytl.Ease.LINEAR)
     if a.mode == "list":
         scene = g.list([g.gabor(sf=1 / 12, sigma=6, x=x, y=y) for x, y in xy])
         g.bind(scene, "contrast", tl, "contrast")          # one channel for every item

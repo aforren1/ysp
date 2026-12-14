@@ -4,11 +4,13 @@ A CPython extension for the [ysp/quest.h](../../../include/ysp/quest.h)
 single-header library: QUEST+ (Watson 2017) on a grid, which includes QUEST,
 Psi and Psi-marginal as configurations. It also wraps the header's `YQST_ASYNC`
 layer, a background C thread that runs the inference between trials. It uses
-the plain CPython C API and has no dependencies; NumPy is optional. It is
+the plain CPython C API; NumPy is optional. It is
 built against the **Limited API / stable ABI** (`Py_LIMITED_API =
 0x030A0000`), so one `ysp/quest.abi3.so` works on CPython 3.10 and later.
 
-The distribution is `ysp-quest` and the module is `ysp.quest`. `ysp` is a
+The distribution is `ysp-quest` and the module is `ysp.quest`. It depends on
+`ysp-rt` (0.10.3.1 or later), the owner of the `Policy` class that
+`Async.policy` returns. `ysp` is a
 [PEP 420](https://peps.python.org/pep-0420/) implicit namespace package (no
 `__init__.py`), so `ysp-quest` installs alone or next to the other `ysp-*`
 distributions.
@@ -27,16 +29,44 @@ The extension defines `YQST_ASYNC`, so it compiles ysp/quest.h together with
 the [ysp/rt.h](../../../include/ysp/rt.h) that it includes. In a development tree
 setup.py finds both headers in the repository's `include/` directory. An
 isolated build (an sdist or a cibuildwheel run) sees only this directory. Copy
-both headers into `include/ysp/` next to `setup.py` first:
+both headers into `include/ysp/` and the enum tables of `bindings/share/` into
+`include/share/`, next to `setup.py` first (see `MANIFEST.in`):
 
 ```sh
-mkdir -p include/ysp && cp ../../../include/ysp/quest.h ../../../include/ysp/rt.h include/ysp/
+mkdir -p include/ysp include/share && cp ../../../include/ysp/quest.h ../../../include/ysp/rt.h include/ysp/
+cp ../../../bindings/share/ysp_enum.h ../../../bindings/share/ysp_enum_py.h ../../../bindings/share/ysp_rt_enums.h include/share/
 uv build --sdist
 ```
 
 The copies are gitignored. The repository root wins when it is present, so a
 stale copy cannot shadow a newer header. On Linux and macOS the build links
-`-pthread` for the async thread. Windows needs no extra library.
+`-pthread` for the async thread. Windows needs no extra library. `ysp-rt` is
+not on an index yet: install it from `bindings/python/ysp_rt` first.
+
+The wheel carries the type stub `ysp-stubs/quest.pyi` (docs/bindings.md,
+"Type stubs"), so mypy, pyright and editors check and complete the calls. It
+imports `ysp.rt`, whose stub `ysp-rt` installs.
+
+## Enums
+
+Each set is one `enum.IntEnum` class, and each argument takes a member of
+that class only: a string, a bare int or a member of another class raises
+`TypeError` (docs/bindings.md, "One way: enums").
+
+| Class | Members | Used by |
+|---|---|---|
+| `PF` | `GUMBEL`, `WEIBULL`, `LOGISTIC`, `NORMAL`, `HYPSEC`, `CUSTOM` | `Quest(pf=)` |
+| `Select` | `ENTROPY`, `QUANTILE`, `MEAN`, `MODE` | `Quest(select=)` |
+| `Tiebreak` | `LOWEST`, `NEAREST`, `ALTERNATE`, `RANDOM` | `Quest(tiebreak=)` |
+| `Estimator` | `MEAN`, `MODE`, `MEDIAN` | `estimate(how=)`, `Async(estimator=)` |
+| `Stop` | `NONE`, `TRIALS`, `ENTROPY`, `SD`, `FULL` | `stop_reason`, `Snapshot.stop` |
+| `ErrorCode` | `OK`, `ARG`, `CLOSED`, `FULL`, `MEMORY`, `BUSY`, `TIMEOUT` | `Snapshot.update_rc`, `strerror()` |
+
+This module owns these classes. `Async.policy` is a `ysp.rt.Policy`:
+ysp/rt.h's set, owned by `ysp.rt` and shared with `ysp.aep`
+(docs/bindings.md, "Shared sets"); `ysp.quest` does not re-export it. The
+tables are `ysp_quest_bind.h` and `bindings/share/ysp_rt_enums.h`, which the
+MEX function `ysp_quest` reads too.
 
 ## How to run a Psi experiment
 
@@ -56,7 +86,7 @@ while not q.done:
     correct = run_trial(10 ** q.stim_value(i))
     q.update(i, correct)
 
-print(q.estimate(yqst.EST_MEAN), q.sd(0))
+print(q.estimate(yqst.Estimator.MEAN), q.sd(0))
 ```
 
 An axis is one of these:
@@ -84,7 +114,7 @@ For a QUEST prior on the threshold:
 thr = yqst.linspace(-3.0, 0.0, 61)
 params = [yqst.linspace(-3.0, 0.0, 61, prior=yqst.prior_normal(thr, -1.5, 0.5)),
           3.5, 0.5, 0.01]
-q = yqst.Quest([(-3.0, 0.0, 31)], params, select=yqst.SELECT_QUANTILE, stop_trials=40)
+q = yqst.Quest([(-3.0, 0.0, 31)], params, select=yqst.Select.QUANTILE, stop_trials=40)
 ```
 
 ## How to use a custom model
@@ -118,7 +148,8 @@ q = yqst.Quest([(-3.0, 0.0, 31)], [(-3.0, 0.0, 61), (0.5, 6.0, 12), 0.5, 0.02],
 `pf_fn=callable(stim, params) -> K floats` is the per-cell form. It is
 called `S * P` times at open, a Python call for every table cell, which is
 seconds for a Psi-marginal grid. Use it only for small grids or to check a
-`pf_batch`. A callable implies `pf=PF_CUSTOM`, and `n_outcomes` defaults to 2.
+`pf_batch`. A callable with `pf` left out means `PF.CUSTOM`, and `n_outcomes`
+defaults to 2.
 
 `no_table=True` with a Python model calls the model on every `next()`, which
 moves the whole table across the language boundary every trial. Do not do
@@ -183,13 +214,13 @@ keyword-only `yqst_desc` fields; a zero means the library default.
 
 | Argument | Meaning |
 |---|---|
-| `pf` | `PF_GUMBEL` (default), `PF_WEIBULL`, `PF_LOGISTIC`, `PF_NORMAL`, `PF_HYPSEC`, `PF_CUSTOM` |
+| `pf` | a `PF`; left out, `CUSTOM` with `pf_fn` or `pf_batch`, else `GUMBEL` |
 | `pf_fn`, `pf_batch` | a Python model; set one at most |
 | `n_outcomes` | K for a custom model; 0 means 2 |
 | `joint_prior` | P weights in C order, for a prior that does not factor |
-| `select`, `select_param`, `select_quantile` | `SELECT_ENTROPY` (default), `SELECT_QUANTILE`, `SELECT_MEAN`, `SELECT_MODE` |
-| `tiebreak`, `tie_tolerance` | `TIE_LOWEST` (default), `TIE_NEAREST`, `TIE_ALTERNATE`, `TIE_RANDOM` |
-| `rng` | a callable that returns a float in [0, 1); needed for `TIE_RANDOM` and `subset_size` |
+| `select`, `select_param`, `select_quantile` | a `Select` (`ENTROPY` by default), its parameter axis and quantile |
+| `tiebreak`, `tie_tolerance` | a `Tiebreak` (`LOWEST` by default) and its tolerance |
+| `rng` | a callable that returns a float in [0, 1); needed for `Tiebreak.RANDOM` and `subset_size` |
 | `subset_size` | score this many random stimuli per `next()` |
 | `stop_trials`, `stop_entropy`, `stop_sd`, `stop_sd_param` | stop criteria; one is required |
 | `no_table` | evaluate the model per trial instead of storing the table |
@@ -204,7 +235,7 @@ calls no callback.
 | `expected_entropy(i)` | expected posterior entropy in bits after stimulus `i` |
 | `update(i, k)`, `update_values(stim, k)` | None; record outcome `k` for a grid index or a value |
 | `done`, `stop_reason` | a bool; a `Stop` member |
-| `estimate(how=EST_MEAN)` | a list, one value per parameter axis |
+| `estimate(how=Estimator.MEAN)` | a list, one value per parameter axis |
 | `quantile(axis, p)`, `sd(axis)` | a float |
 | `marginal(axis)` | a memoryview `'d'` (a copy) |
 | `posterior(shaped=False)` | a memoryview `'d'` of P values in C order (a copy); `shaped=True` casts it to `param_shape` |
@@ -221,8 +252,9 @@ calls no callback.
 | `Quest.load(data, stim, params, **desc)` | a classmethod: a new Quest resumed from `save()`. The table is rebuilt, so this costs one construction. |
 | `close()`, `is_open` | free the arena; `Quest` is a context manager |
 
-`__version__` is `yqst_version()` from the compiled header, and the tests
-check that `pyproject.toml` carries the same string.
+`__version__` is `yqst_version()` from the compiled header plus the
+binding's fourth number (`0.7.0.2`), and the tests check that
+`pyproject.toml` carries the same string.
 
 `posterior()` and `marginal()` return a copy in a read-only memoryview over
 a bytes object. `numpy.frombuffer(q.posterior())` and `numpy.asarray(...)`
@@ -230,7 +262,7 @@ view that copy without a second copy. The Limited API before 3.11 has no
 buffer slot for a type, so a zero-copy view of the live posterior is a later
 item.
 
-### `Async(quest, estimator=EST_MEAN, below_normal=False, pin_cpu=0, queue_depth=0)`
+### `Async(quest, estimator=Estimator.MEAN, below_normal=False, pin_cpu=0, queue_depth=0)`
 
 `queue_depth` is how many responses may wait for the thread: 0 means
 `ASYNC_QUEUE`, and 1 keeps the trial loop in lockstep with the inference.
@@ -243,26 +275,25 @@ When the queue is at that depth, `submit` raises `Busy`.
 | `poll()` | `(seq, Snapshot)`: the newest snapshot and the seq it accounts for |
 | `wait(seq, timeout_s=None)` | `(seq, Snapshot)` after the thread finishes `seq`; `Timeout` if the time runs out |
 | `pending` | responses queued and not yet applied |
-| `policy` | `ASYNC_NORMAL` or `ASYNC_BELOW_NORMAL` while running, `ASYNC_NONE` otherwise |
+| `policy` | a `ysp.rt.Policy`: `NORMAL`, or `BELOW_NORMAL` when asked for and granted, while running; `NONE` otherwise |
 | `running`, `quest` | state |
 
 `Snapshot` is a named tuple: `seq, proposed, stim, update_rc, n_trials, done,
-stop, estimate, entropy, sd`. `estimate` follows the `estimator` argument and
-`sd` is for parameter axis 0. A snapshot stays readable after `stop()`.
+stop, estimate, entropy, sd`. `update_rc` is an `ErrorCode` (`OK`, or what
+`yqst_update()` refused the response with) and `stop` a `Stop`. `estimate`
+follows the `estimator` argument and `sd` is for parameter axis 0. A
+snapshot stays readable after `stop()`.
 
 ### Constants and errors
 
-The enums are standard-library `enum.IntEnum` classes: `PF`, `Select`,
-`Estimator`, `Tiebreak`, `Stop`. Each member is also a module constant with
-the header's prefix (`PF_GUMBEL`, `SELECT_QUANTILE`, `EST_MODE`,
-`TIE_RANDOM`, `STOP_SD`). Other constants: `ERR_*`, `MAX_STIM_DIMS` (4),
-`MAX_PARAMS` (8), `MAX_OUTCOMES` (8), `MAX_TRIALS` (2048), `ASYNC_QUEUE` (8),
-`ASYNC_NONE`, `ASYNC_NORMAL`, `ASYNC_BELOW_NORMAL`.
+The enums are in [Enums](#enums). The constants are sizes: `MAX_STIM_DIMS`
+(4), `MAX_PARAMS` (8), `MAX_OUTCOMES` (8), `MAX_TRIALS` (2048), `ASYNC_QUEUE`
+(8). `strerror(code)` gives the library's text for an `ErrorCode` member.
 
 | Exception | Raised when |
 |---|---|
 | `Error` | base class; also a Quest that an Async owns, or a Quest already in a call |
-| `ArgumentError` | an invalid desc, an index or outcome out of range, an outcome impossible under every parameter point. Also a `ValueError`. |
+| `ArgumentError` | an invalid desc, an index or outcome out of range, an outcome impossible under every parameter point. Also a `ValueError`. A wrong type (a string for an enum) raises `TypeError`. |
 | `Closed` | the Quest is closed, or the Async is not running |
 | `Full` | `MAX_TRIALS` trials are recorded |
 | `OutOfMemory` | the arena allocation failed. Also a `MemoryError`. |

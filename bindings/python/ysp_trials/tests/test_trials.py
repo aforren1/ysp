@@ -53,20 +53,20 @@ def test_sequential_is_repetition_major():
 
 @pytest.mark.parametrize("seed", range(50))
 def test_random_orders(seed):
-    t = ytr.Trials(n_conditions=5, reps=4, order=ytr.ORDER_RANDOM, rng=seed)
+    t = ytr.Trials(n_conditions=5, reps=4, order=ytr.Order.RANDOM, rng=seed)
     order = t.schedule()
     for r in range(4):
         assert sorted(order[5 * r:5 * r + 5]) == list(range(5))
-    t = ytr.Trials(n_conditions=5, cond_reps=[1, 2, 3, 0, 6], order=ytr.ORDER_FULL_RANDOM,
+    t = ytr.Trials(n_conditions=5, cond_reps=[1, 2, 3, 0, 6], order=ytr.Order.FULL_RANDOM,
                   rng=seed)
     assert collections.Counter(t.schedule()) == {0: 1, 1: 2, 2: 3, 4: 6}
 
 
 def test_fisher_yates_draw_order():
     # u = 0: for i = 3..1 swap i and 0: [0 1 2 3] -> [1 2 3 0].
-    t = ytr.Trials(n_conditions=4, reps=1, order=ytr.ORDER_FULL_RANDOM, rng=lambda: 0.0)
+    t = ytr.Trials(n_conditions=4, reps=1, order=ytr.Order.FULL_RANDOM, rng=lambda: 0.0)
     assert t.schedule() == [1, 2, 3, 0]
-    t = ytr.Trials(n_conditions=4, reps=1, order=ytr.ORDER_FULL_RANDOM,
+    t = ytr.Trials(n_conditions=4, reps=1, order=ytr.Order.FULL_RANDOM,
                   rng=lambda: 1.0 - 2 ** -53)
     assert t.schedule() == [0, 1, 2, 3]
     calls = []
@@ -74,7 +74,7 @@ def test_fisher_yates_draw_order():
     def counting():
         calls.append(1)
         return 0.5
-    ytr.Trials(n_conditions=10, reps=1, order=ytr.ORDER_FULL_RANDOM, n_practice=3, rng=counting)
+    ytr.Trials(n_conditions=10, reps=1, order=ytr.Order.FULL_RANDOM, n_practice=3, rng=counting)
     assert len(calls) == 3 + 9
 
 
@@ -84,8 +84,8 @@ def test_int_seed_equals_splitmix_callable():
     def rng():
         u, state[0] = ytr.splitmix(state[0])
         return u
-    a = ytr.Trials(n_conditions=6, reps=5, order=ytr.ORDER_FULL_RANDOM, rng=12345)
-    b = ytr.Trials(n_conditions=6, reps=5, order=ytr.ORDER_FULL_RANDOM, rng=rng)
+    a = ytr.Trials(n_conditions=6, reps=5, order=ytr.Order.FULL_RANDOM, rng=12345)
+    b = ytr.Trials(n_conditions=6, reps=5, order=ytr.Order.FULL_RANDOM, rng=rng)
     assert a.schedule() == b.schedule() and a.rng_state == state[0]
 
 
@@ -103,7 +103,7 @@ def max_run_ok(seq, key, n):
 @pytest.mark.parametrize("seed", range(30))
 def test_constraints_hold_on_every_trial(seed):
     t = ytr.Trials(factors=[("orientation", 2), ("contrast", 5)], reps=10,
-                  order=ytr.ORDER_CONSTRAINED,
+                  order=ytr.Order.CONSTRAINED,
                   constraints=[ytr.max_run("orientation", ytr.ANY_LEVEL, 3),
                                ytr.no_transition(ytr.CONDITION, 3, 3),
                                ytr.first_not(1, 0)],
@@ -118,7 +118,7 @@ def test_constraints_hold_on_every_trial(seed):
 
 
 def test_min_gap_and_window():
-    t = ytr.Trials(n_conditions=4, cond_reps=[6, 14, 14, 14], order=ytr.ORDER_CONSTRAINED,
+    t = ytr.Trials(n_conditions=4, cond_reps=[6, 14, 14, 14], order=ytr.Order.CONSTRAINED,
                   constraints=[ytr.min_gap(ytr.CONDITION, 0, 2),
                                ytr.max_in_window(ytr.CONDITION, 1, 5, 2)], rng=9)
     order = run_all(t)
@@ -129,7 +129,7 @@ def test_min_gap_and_window():
 
 def test_impossible_design_is_error_with_the_header_message():
     with pytest.raises(ytr.Error, match=r"constraint 0, max_run\(cond,any,1\).*after 10 swaps") as e:
-        ytr.Trials(n_conditions=2, cond_reps=[3, 5], order=ytr.ORDER_CONSTRAINED,
+        ytr.Trials(n_conditions=2, cond_reps=[3, 5], order=ytr.Order.CONSTRAINED,
                   constraints=[ytr.max_run(ytr.CONDITION, ytr.ANY_LEVEL, 1)], max_swaps=10, rng=5)
     assert not isinstance(e.value, ytr.ArgumentError)
 
@@ -138,13 +138,13 @@ def test_bad_descs_are_argument_errors():
     with pytest.raises(ytr.ArgumentError):
         ytr.Trials()                                             # nothing to run
     with pytest.raises(ytr.ArgumentError, match="rng"):
-        ytr.Trials(n_conditions=3, reps=1, order=ytr.ORDER_RANDOM)
+        ytr.Trials(n_conditions=3, reps=1, order=ytr.Order.RANDOM)
     with pytest.raises(ytr.ArgumentError):
         ytr.Trials(n_conditions=3, reps=1, constraints=[ytr.max_run(ytr.CONDITION, 0, 1)])
     with pytest.raises(ytr.ArgumentError, match="cond_reps has 2"):
         ytr.Trials(n_conditions=3, cond_reps=[1, 1])
     with pytest.raises(ytr.ArgumentError, match="factor 'size'"):
-        ytr.Trials(factors=[("a", 2)], reps=1, order=ytr.ORDER_CONSTRAINED, rng=1,
+        ytr.Trials(factors=[("a", 2)], reps=1, order=ytr.Order.CONSTRAINED, rng=1,
                   constraints=[ytr.max_run("size", 0, 1)])
     with pytest.raises(TypeError):
         ytr.Trials(n_conditions=1, reps=1, tracks=[object()], track_rate=0.5)
@@ -161,7 +161,7 @@ class CountingTrack:
 
 def test_tracks_round_robin_and_finished_never_asked():
     tr = [CountingTrack(2), CountingTrack(3)]
-    t = ytr.Trials(tracks=tr, interleave=ytr.INTERLEAVE_ROUND_ROBIN)
+    t = ytr.Trials(tracks=tr, interleave=ytr.Interleave.ROUND_ROBIN)
     seq = []
     while (ti := t.next()) is not None:
         seq.append(ti.track)
@@ -176,7 +176,7 @@ def test_tracks_round_robin_and_finished_never_asked():
 @needs_stair
 def test_interleaved_staircases_with_catch_trials():
     stairs = [yst.Staircase(start=10.0 + i, steps=1.0, stop_trials=8) for i in range(3)]
-    t = ytr.Trials(n_conditions=1, reps=6, order=ytr.ORDER_CONSTRAINED,
+    t = ytr.Trials(n_conditions=1, reps=6, order=ytr.Order.CONSTRAINED,
                   constraints=[ytr.min_gap(ytr.CONDITION, 0, 1)],
                   tracks=stairs, track_rate=0.9, rng=20260923, record_size=8)
     while (ti := t.next()) is not None:
@@ -224,7 +224,7 @@ def test_requeue_and_tallies():
 
 
 def _session(rng, tracks=None):
-    return ytr.Trials(factors=[("side", 2), ("size", 3)], reps=6, order=ytr.ORDER_CONSTRAINED,
+    return ytr.Trials(factors=[("side", 2), ("size", 3)], reps=6, order=ytr.Order.CONSTRAINED,
                      constraints=[ytr.max_run("side", ytr.ANY_LEVEL, 2)], block_size=12,
                      n_practice=2, n_warmup=1, requeue_gap=3, rng=rng, record_size=4)
 
@@ -249,7 +249,7 @@ def test_save_load_round_trip():
         _drive(a, cut)
         snap, state = a.save(), a.rng_state
         b = ytr.Trials.load(snap, factors=[("side", 2), ("size", 3)], reps=6,
-                           order=ytr.ORDER_CONSTRAINED,
+                           order=ytr.Order.CONSTRAINED,
                            constraints=[ytr.max_run("side", ytr.ANY_LEVEL, 2)], block_size=12,
                            n_practice=2, n_warmup=1, requeue_gap=3, rng=state, record_size=4)
         assert b.save() == snap
@@ -259,7 +259,7 @@ def test_save_load_round_trip():
         assert b.save() == ref.save()
     with pytest.raises(ytr.Error, match="reps"):
         ytr.Trials.load(ref.save(), factors=[("side", 2), ("size", 3)], reps=5,
-                       order=ytr.ORDER_CONSTRAINED,
+                       order=ytr.Order.CONSTRAINED,
                        constraints=[ytr.max_run("side", ytr.ANY_LEVEL, 2)], block_size=12,
                        n_practice=2, n_warmup=1, requeue_gap=3, rng=1, record_size=4)
     with pytest.raises(ytr.Error):
@@ -310,7 +310,7 @@ def test_callback_exceptions_propagate():
     def bad_rng():
         raise KeyError("rng failed")
     with pytest.raises(KeyError):
-        ytr.Trials(n_conditions=3, reps=2, order=ytr.ORDER_FULL_RANDOM, rng=bad_rng)
+        ytr.Trials(n_conditions=3, reps=2, order=ytr.Order.FULL_RANDOM, rng=bad_rng)
 
 
 def test_version_matches_pyproject():
@@ -345,7 +345,9 @@ COND_CSV = (
 def test_table_basics_and_bytes():
     tab = ytr.Table(COND_CSV)
     assert tab.columns == ["target", "contrast", "word", "list", "n"]
-    assert tab.types == ["string", "number", "string", "integer", "integer"]
+    C = ytr.ColumnType
+    assert tab.types == [C.STRING, C.NUMBER, C.STRING, C.INTEGER, C.INTEGER]
+    assert all(type(c) is C for c in tab.types)
     assert len(tab) == tab.n_rows == 6
     assert tab.value(2, "word") == "new york"
     assert tab.value(1, 1) == 0.5 and tab.value(0, "n") == 2
@@ -362,8 +364,8 @@ def test_table_basics_and_bytes():
         ytr.Table.from_bytes(bytes(bad))
     with pytest.raises(ytr.ArgumentError,
                        match="line 3, row 2, column 'x' \\(1\\): '0,5' is not a number; the decimal"):
-        ytr.Table('x,y\n1,a\n"0,5",b\n', types={"x": "number"})
-    t3 = ytr.Table("code\n007\n7\n", types={"code": "string"})
+        ytr.Table('x,y\n1,a\n"0,5",b\n', types={"x": ytr.ColumnType.NUMBER})
+    t3 = ytr.Table("code\n007\n7\n", types={"code": ytr.ColumnType.STRING})
     assert t3.levels("code") == ["007", "7"]
 
 
@@ -388,7 +390,7 @@ def test_csv_against_the_csv_module(seed):
     text = buf.getvalue()
     if rng.random() < 0.3:
         text = "﻿" + text                         # a byte order mark
-    tab = ytr.Table(text, types={"c%d" % i: "string" for i in range(ncol)})
+    tab = ytr.Table(text, types={"c%d" % i: ytr.ColumnType.STRING for i in range(ncol)})
     want = list(csv.reader(io.StringIO(text.lstrip("﻿"), newline="")))[1:]
     assert tab.n_rows == len(want)
     for r, row in enumerate(want):
@@ -420,7 +422,7 @@ def test_numbers_against_float(seed):
             continue                                   # range errors are tested in C
         vals.append((s, v))
     text = "v\n" + "\n".join(s for s, _ in vals) + "\n"
-    tab = ytr.Table(text, types={"v": "number"})
+    tab = ytr.Table(text, types={"v": ytr.ColumnType.NUMBER})
     for r, (s, v) in enumerate(vals):
         got = tab.value(r, 0)
         assert got == v and math.copysign(1, got) == math.copysign(1, v), s
@@ -428,7 +430,7 @@ def test_numbers_against_float(seed):
 
 def test_table_conditions_and_names():
     tab = ytr.Table(COND_CSV)
-    t = ytr.Trials(table=tab, reps=4, order=ytr.ORDER_CONSTRAINED, rng=3,
+    t = ytr.Trials(table=tab, reps=4, order=ytr.Order.CONSTRAINED, rng=3,
                   constraints=[ytr.max_run("target", ytr.ANY_LEVEL, 1),
                                ytr.max_in_window("target", "catch", 2, 1)])
     assert t.n_conditions == 6 and t.n_factors == 5 and t.table is tab
@@ -438,13 +440,13 @@ def test_table_conditions_and_names():
     assert t.values(2)["word"] == "new york"
     assert t.format_header().endswith("target,contrast,word,list,n\n")
     with pytest.raises(ytr.ArgumentError, match="no level 'd'"):
-        ytr.Trials(table=tab, reps=2, order=ytr.ORDER_CONSTRAINED, rng=1,
+        ytr.Trials(table=tab, reps=2, order=ytr.Order.CONSTRAINED, rng=1,
                   constraints=[ytr.max_run("target", "d", 1)])
 
 
 def test_rules_give_the_c_schedule():
     tab = ytr.Table(COND_CSV)
-    a = ytr.Trials(table=tab, reps=6, order=ytr.ORDER_CONSTRAINED, rng=99, block_size=12,
+    a = ytr.Trials(table=tab, reps=6, order=ytr.Order.CONSTRAINED, rng=99, block_size=12,
                   constraints=[ytr.max_run("target", ytr.ANY_LEVEL, 2),
                                ytr.max_in_window("target", "catch", 2, 1),
                                ytr.first_not("target", "catch"),
@@ -462,9 +464,9 @@ def test_rules_give_the_c_schedule():
 
 
 def test_list_draws_subset():
-    t = ytr.Trials(n_conditions=4, order=ytr.ORDER_LIST, order_list=[3, 0, 0, 2])
+    t = ytr.Trials(n_conditions=4, order=ytr.Order.LIST, order_list=[3, 0, 0, 2])
     assert t.schedule() == [3, 0, 0, 2]
-    t = ytr.Trials(n_conditions=3, order=ytr.ORDER_WITH_REPLACEMENT, draws=3000,
+    t = ytr.Trials(n_conditions=3, order=ytr.Order.WITH_REPLACEMENT, draws=3000,
                   weights=[1, 0, 3], rng=5)
     s = t.schedule()
     assert s.count(1) == 0 and abs(s.count(2) / 3000 - 0.75) < 0.04
@@ -491,8 +493,8 @@ def test_latin():
 
 def test_groups_and_units():
     tab = ytr.Table("block,kind\nA,prime\nA,target\nA,fill\nB,prime\nB,target\nB,fill\n")
-    t = ytr.Trials(table=tab, reps=3, order=ytr.ORDER_CONSTRAINED, rng=4,
-                  groups=ytr.groups("block", "blocked", "balanced_latin", participant=1),
+    t = ytr.Trials(table=tab, reps=3, order=ytr.Order.CONSTRAINED, rng=4,
+                  groups=ytr.groups("block", ytr.GroupMode.BLOCKED, ytr.GroupOrder.BALANCED_LATIN, participant=1),
                   constraints=[ytr.followed_by("kind", "prime", "target")])
     s = t.schedule()
     blocks = [tab.value(c, "block") for c in s]
@@ -505,7 +507,7 @@ def test_groups_and_units():
 
 def test_balance_pairs_and_leadin():
     tab = ytr.Table("lvl\nA\nB\nC\n")
-    t = ytr.Trials(table=tab, reps=6, order=ytr.ORDER_CONSTRAINED, rng=12,
+    t = ytr.Trials(table=tab, reps=6, order=ytr.Order.CONSTRAINED, rng=12,
                   constraints=[ytr.balance("lvl")])
     s = t.schedule()
     assert len(s) == 19
@@ -514,7 +516,7 @@ def test_balance_pairs_and_leadin():
     run_all(t)
     h = t.history()
     assert h[0].leadin and h[0].rep == -1 and not any(x.leadin for x in h[1:])
-    t = ytr.Trials(table=tab, reps=4, order=ytr.ORDER_CONSTRAINED, rng=12,
+    t = ytr.Trials(table=tab, reps=4, order=ytr.Order.CONSTRAINED, rng=12,
                   constraints=[ytr.balance("lvl", no_repeat=True, no_leadin=True)])
     s = t.schedule()
     assert len(s) == 12 and all(a != b for a, b in zip(s, s[1:]))
@@ -525,7 +527,7 @@ def test_balance_pairs_and_leadin():
 # the data line, reproduced by a replay.
 
 def test_jitter_values_and_log():
-    t = ytr.Trials(n_conditions=3, reps=4, order=ytr.ORDER_FULL_RANDOM, rng=31,
+    t = ytr.Trials(n_conditions=3, reps=4, order=ytr.Order.FULL_RANDOM, rng=31,
                   jitters=[ytr.uniform("iti", 0.8, 1.2, rate=(60000, 1001)),
                            ytr.exponential("fp", 0.5, 2.0, 0.4),
                            ytr.choice("soa", [0.1, 0.2, 0.4])])
@@ -545,7 +547,7 @@ def test_jitter_values_and_log():
     assert int(round(float(last[-2]) * 1e9)) == t.jitter(len(rows) - 1, "fp").ns
     assert "jitter iti uniform 0.8 1.2 rate=60000/1001" in t.format_rules()
     # A replay from the same seed and outcomes gives the same durations.
-    u = ytr.Trials(n_conditions=3, reps=4, order=ytr.ORDER_FULL_RANDOM, rng=31,
+    u = ytr.Trials(n_conditions=3, reps=4, order=ytr.Order.FULL_RANDOM, rng=31,
                   jitters=[ytr.uniform("iti", 0.8, 1.2, rate=(60000, 1001)),
                            ytr.exponential("fp", 0.5, 2.0, 0.4),
                            ytr.choice("soa", [0.1, 0.2, 0.4])])
@@ -559,14 +561,14 @@ def test_jitter_values_and_log():
 
 def test_jitter_columns_rules_and_errors():
     tab = ytr.Table("target,fp_lo,fp_hi\na,0.5,0.7\nb,1.0,1.5\n")
-    t = ytr.Trials(table=tab, reps=5, order=ytr.ORDER_FULL_RANDOM, rng=2,
+    t = ytr.Trials(table=tab, reps=5, order=ytr.Order.FULL_RANDOM, rng=2,
                   jitters=[ytr.uniform("fp", "fp_lo", "fp_hi")])
     while (ti := t.next()) is not None:
         lo, hi = tab.value(ti.condition, "fp_lo"), tab.value(ti.condition, "fp_hi")
         assert lo <= t.jitter(ti.index, "fp").s <= hi
         t.update(0)
     r = ytr.Trials(table=tab, rng=2, rules="order full_random\nreps 5\njitter fp uniform fp_lo fp_hi\n")
-    s = ytr.Trials(table=tab, reps=5, order=ytr.ORDER_FULL_RANDOM, rng=2,
+    s = ytr.Trials(table=tab, reps=5, order=ytr.Order.FULL_RANDOM, rng=2,
                   jitters=[ytr.uniform("fp", "fp_lo", "fp_hi")])
     for i in range(10):
         r.next(); s.next()
@@ -645,7 +647,7 @@ def test_vars_equal_an_independent_stream():
     assert _stream(20261021, 999, 2) == 0xB1F2FA923152EA67
     odd = ["a b", "c,d", "été"]
     seed = 2**64 - 5
-    t = ytr.Trials(n_conditions=3, reps=6, order=ytr.ORDER_FULL_RANDOM, rng=5, seed=seed,
+    t = ytr.Trials(n_conditions=3, reps=6, order=ytr.Order.FULL_RANDOM, rng=5, seed=seed,
                    vars=[ytr.var_choice("side", ["left", "right"]), ytr.var_choice("odd", odd)])
     assert t.vars == ["side", "odd"]
     n = 0
@@ -663,12 +665,12 @@ def test_vars_equal_an_independent_stream():
     with pytest.raises(ytr.ArgumentError, match="no var of that name"):
         t.var(0, "nope")
     # vars draw nothing from the session's generator: same schedule
-    u = ytr.Trials(n_conditions=3, reps=6, order=ytr.ORDER_FULL_RANDOM, rng=5)
+    u = ytr.Trials(n_conditions=3, reps=6, order=ytr.Order.FULL_RANDOM, rng=5)
     assert run_all(u) == [h.condition for h in t.history()]
 
 
 def test_vars_in_the_data_line_and_replay():
-    t = ytr.Trials(n_conditions=2, reps=5, order=ytr.ORDER_RANDOM, rng=3, seed=9,
+    t = ytr.Trials(n_conditions=2, reps=5, order=ytr.Order.RANDOM, rng=3, seed=9,
                    vars=[ytr.var_choice("side", ["left", "right"]), ytr.var_choice("w", ["x,y", "z"])])
     run_all(t)
     assert t.format_header().endswith(",outcome,side,w,trial_seed\n")
@@ -676,14 +678,14 @@ def test_vars_in_the_data_line_and_replay():
         w = t.var(i, "w")
         assert t.format_row(i).endswith("," + t.var(i, "side") + "," + ('"x,y"' if w == "x,y" else w) +
                                         ",x%016x\n" % t.trial_seed(i))
-    r = ytr.Trials(n_conditions=2, reps=5, order=ytr.ORDER_RANDOM, rng=3, seed=9,
+    r = ytr.Trials(n_conditions=2, reps=5, order=ytr.Order.RANDOM, rng=3, seed=9,
                    vars=[ytr.var_choice("side", ["left", "right"]), ytr.var_choice("w", ["x,y", "z"])])
     r.restore([h.outcome for h in t.history()])
     assert [r.format_row(i) for i in range(r.n_run)] == [t.format_row(i) for i in range(t.n_run)]
     snap = t.save()
     assert snap[4] == 5
     with pytest.raises(ytr.Error, match="desc.seed does not match"):
-        ytr.Trials.load(snap, n_conditions=2, reps=5, order=ytr.ORDER_RANDOM, rng=3, seed=10,
+        ytr.Trials.load(snap, n_conditions=2, reps=5, order=ytr.Order.RANDOM, rng=3, seed=10,
                         vars=[ytr.var_choice("side", ["left", "right"]), ytr.var_choice("w", ["x,y", "z"])])
 
 
@@ -693,14 +695,14 @@ def test_trial_seed_column_round_trips():
     # nibble is 0 keep their 16 digits.
     seeds = []
     for seed in (0, 1, 2**63, 2**64 - 1):
-        t = ytr.Trials(n_conditions=2, reps=8, order=ytr.ORDER_RANDOM, rng=7, seed=seed,
+        t = ytr.Trials(n_conditions=2, reps=8, order=ytr.Order.RANDOM, rng=7, seed=seed,
                        vars=[ytr.var_choice("side", ["left", "right"])])
         run_all(t)
         text = t.format_header() + "".join(t.format_row(i) for i in range(t.n_run))
         want = [t.trial_seed(i) for i in range(t.n_run)]
         seeds += want
         tab = ytr.Table(text)
-        assert tab.types[tab.columns.index("trial_seed")] == "string"
+        assert tab.types[tab.columns.index("trial_seed")] is ytr.ColumnType.STRING
         got = [tab.value(i, "trial_seed") for i in range(len(tab))]
         assert got == ["x%016x" % v for v in want]
         assert [int(s[1:], 16) for s in got] == want
@@ -742,7 +744,7 @@ def test_weight_times_reps():
 
 
 def test_rate_display():
-    kw = dict(n_conditions=2, reps=10, order=ytr.ORDER_RANDOM, rng=6)
+    kw = dict(n_conditions=2, reps=10, order=ytr.Order.RANDOM, rng=6)
     with pytest.raises(ytr.ArgumentError, match="snaps to the display's rate"):
         ytr.Trials(jitters=[ytr.uniform("soa_s", 0.8, 1.2, rate="display")], **kw)
     d = ytr.Trials(jitters=[ytr.uniform("soa_s", 0.8, 1.2, rate="display")], display_rate=(60000, 1001), **kw)
@@ -759,3 +761,116 @@ def test_rate_display():
         ytr.Trials(jitters=[ytr.uniform("soa_s", 0.8, 1.2, rate="screen")], display_rate=60, **kw)
     with pytest.raises(ytr.ArgumentError, match="YTR_RATE_DISPLAY needs a session"):
         ytr.jitter_map(ytr.uniform("soa_s", 0.8, 1.2, rate="display"), 0.5)
+
+
+# ------------------------------------------------------------- one way: enums
+# docs/bindings.md, "One way: enums": an argument is a member of its class
+# only; a name, a bare int, a bool or a member of another class raises
+# TypeError naming the class. A result is the member.
+
+import enum
+
+
+def test_enum_classes_are_the_header_s():
+    want = {
+        ytr.Order: [("SEQUENTIAL", 0), ("RANDOM", 1), ("FULL_RANDOM", 2), ("CONSTRAINED", 3), ("LIST", 4),
+                    ("WITH_REPLACEMENT", 5)],
+        ytr.Interleave: [("RANDOM", 0), ("ROUND_ROBIN", 1)],
+        ytr.Rule: [("MAX_RUN", 0), ("MAX_IN_WINDOW", 1), ("MIN_GAP", 2), ("NO_TRANSITION", 3), ("FIRST_NOT", 4),
+                   ("FOLLOWED_BY", 5), ("PRECEDED_BY", 6), ("CHUNK", 7), ("BALANCE", 8)],
+        ytr.GroupMode: [("NONE", 0), ("BLOCKED", 1), ("ALTERNATE", 2)],
+        ytr.GroupOrder: [("SEQUENTIAL", 0), ("RANDOM", 1), ("LATIN", 2), ("BALANCED_LATIN", 3), ("LIST", 4)],
+        ytr.JitterDist: [("UNIFORM", 0), ("CHOICE", 1), ("EXPONENTIAL", 2)],
+        ytr.ColumnType: [("AUTO", 0), ("INTEGER", 1), ("NUMBER", 2), ("STRING", 3)],
+    }
+    for cls, members in want.items():
+        assert issubclass(cls, enum.IntEnum) and cls.__module__ == "ysp.trials" and cls.__doc__
+        assert [(m.name, int(m)) for m in cls] == members
+
+
+def test_no_flat_constants_or_second_spellings():
+    public = {n for n in vars(ytr) if not n.startswith("_")}
+    for gone in ("ORDER_RANDOM", "INTERLEAVE_RANDOM", "RULE_MAX_RUN", "GROUPS_BLOCKED", "GROUP_ORDER_LATIN",
+                 "FLAG_PRACTICE", "BALANCE_NO_REPEAT", "DONE", "ERR_ARG", "strerror"):
+        assert gone not in public
+    # sentinels of an int domain and bounds stay ints
+    assert (ytr.INVALID, ytr.REQUEUE, ytr.CONDITION, ytr.ANY_LEVEL) == (-1, -2, -1, -1)
+    assert type(ytr.MAX_TRIALS) is int
+    # a trial's flags are its bools, as in TrialInfo and the data line
+    assert ytr.Trial._fields == ("index", "condition", "track", "rep", "block", "outcome", "practice", "warmup",
+                                 "requeued", "after_break", "first_in_block", "violation", "done", "leadin")
+
+
+@pytest.mark.parametrize("bad", ["random", 1, True, 1.0, ytr.Interleave.ROUND_ROBIN, None])
+def test_order_takes_members_only(bad):
+    with pytest.raises(TypeError, match=r"order: expected ysp\.trials\.Order, got"):
+        ytr.Trials(n_conditions=2, reps=1, order=bad, rng=1)
+
+
+def test_every_enum_argument_refuses_a_name_or_an_int():
+    with pytest.raises(TypeError, match=r"interleave: expected ysp\.trials\.Interleave, got str"):
+        ytr.Trials(tracks=[], interleave="round_robin")
+    with pytest.raises(TypeError, match=r"interleave: expected ysp\.trials\.Interleave, got Order"):
+        ytr.Trials(tracks=[], interleave=ytr.Order.RANDOM)
+    with pytest.raises(TypeError, match=r"mode: expected ysp\.trials\.GroupMode, got str"):
+        ytr.groups("block", "blocked")
+    with pytest.raises(TypeError, match=r"order: expected ysp\.trials\.GroupOrder, got int"):
+        ytr.groups("block", ytr.GroupMode.BLOCKED, 3)
+    with pytest.raises(TypeError, match=r"types: expected ysp\.trials\.ColumnType, got str"):
+        ytr.Table("x\n1\n", types={"x": "number"})
+    with pytest.raises(TypeError, match=r"types: expected ysp\.trials\.ColumnType, got int"):
+        ytr.Table("x\n1\n", types={"x": 2})
+    tab = ytr.Table("block,item\nA,1\nA,2\nB,1\nB,2\n")
+    g = ytr.groups("block")
+    g["order"] = "random"
+    with pytest.raises(TypeError, match=r"groups order: expected ysp\.trials\.GroupOrder, got str"):
+        ytr.Trials(table=tab, reps=1, groups=g)
+    c = ytr.max_run(ytr.CONDITION, ytr.ANY_LEVEL, 2)
+    c["rule"] = 0
+    with pytest.raises(TypeError, match=r"rule: expected ysp\.trials\.Rule, got int"):
+        ytr.Trials(n_conditions=2, reps=2, order=ytr.Order.CONSTRAINED, constraints=[c], rng=1)
+    j = ytr.uniform("iti", 0.5, 1.0)
+    j["dist"] = "uniform"
+    with pytest.raises(TypeError, match=r"dist: expected ysp\.trials\.JitterDist, got str"):
+        ytr.jitter_map(j, 0.5)
+
+
+def test_helpers_give_members():
+    assert ytr.max_run(0, 0, 2)["rule"] is ytr.Rule.MAX_RUN
+    assert ytr.max_in_window(0, 0, 4, 2)["rule"] is ytr.Rule.MAX_IN_WINDOW
+    assert ytr.min_gap(0, 0, 1)["rule"] is ytr.Rule.MIN_GAP
+    assert ytr.no_transition(0, 0, 1)["rule"] is ytr.Rule.NO_TRANSITION
+    assert ytr.first_not(0, 0)["rule"] is ytr.Rule.FIRST_NOT
+    assert ytr.followed_by(0, 0, 1)["rule"] is ytr.Rule.FOLLOWED_BY
+    assert ytr.preceded_by(0, 0, 1)["rule"] is ytr.Rule.PRECEDED_BY
+    assert ytr.chunk(0)["rule"] is ytr.Rule.CHUNK
+    assert ytr.balance(0, no_repeat=True)["rule"] is ytr.Rule.BALANCE
+    g = ytr.groups("block")
+    assert g["mode"] is ytr.GroupMode.BLOCKED and g["order"] is ytr.GroupOrder.SEQUENTIAL
+    g = ytr.groups("block", ytr.GroupMode.ALTERNATE, ytr.GroupOrder.LATIN)
+    assert g["mode"] is ytr.GroupMode.ALTERNATE and g["order"] is ytr.GroupOrder.LATIN
+    assert ytr.uniform("a", 0.5, 1.0)["dist"] is ytr.JitterDist.UNIFORM
+    assert ytr.choice("b", [0.1, 0.2])["dist"] is ytr.JitterDist.CHOICE
+    assert ytr.exponential("c", 0.5, 2.0, 0.4)["dist"] is ytr.JitterDist.EXPONENTIAL
+
+
+class _Track:
+    done = False
+
+
+def test_members_reach_the_header():
+    # a member is its C value: each set reaches ytr_open as that value
+    seq = ytr.Trials(n_conditions=3, reps=2, order=ytr.Order.SEQUENTIAL)
+    assert seq.schedule() == [0, 1, 2, 0, 1, 2]
+    assert ytr.Trials(n_conditions=3, reps=2).schedule() == seq.schedule()   # the default: leave it out
+    rr = ytr.Trials(tracks=[_Track(), _Track(), _Track()], interleave=ytr.Interleave.ROUND_ROBIN)
+    got = []
+    for _ in range(6):
+        got.append(rr.next().track)
+        rr.update(1)
+    assert got == [0, 1, 2, 0, 1, 2]
+    tab = ytr.Table("x,y\n1,a\n2,b\n", types={"x": ytr.ColumnType.STRING, "y": ytr.ColumnType.AUTO})
+    assert tab.types == [ytr.ColumnType.STRING, ytr.ColumnType.STRING]
+    tab = ytr.Table("block,item\nA,1\nA,2\nB,1\nB,2\n")
+    t = ytr.Trials(table=tab, reps=1, groups=ytr.groups("block", ytr.GroupMode.ALTERNATE))
+    assert [tab.value(c, "block") for c in t.schedule()] == ["A", "B", "A", "B"]

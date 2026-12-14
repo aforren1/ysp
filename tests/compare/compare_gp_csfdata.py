@@ -106,7 +106,7 @@ def folds(n, k, seed):
 def fit_ysp(Xtr, ytr, Xte, variant):
     import ysp.aep as yaep
     desc = dict(lo=list(LO), hi=list(HI), intensity_dim=0, target_p=0.75,
-                acq="lse", n_candidates=64, max_trials=MAX_TRIALS,
+                acq=yaep.Acq.LSE, n_candidates=64, max_trials=MAX_TRIALS,
                 stop_trials=MAX_TRIALS, fit=True, fit_every=0,
                 # rank-one updates while the trials go in; the exact Newton
                 # refit happens once below, before the fit
@@ -114,7 +114,7 @@ def fit_ysp(Xtr, ytr, Xte, variant):
     if variant == "noprior":
         desc["no_hyper_prior"] = True
     if variant == "psychometric":
-        desc["model"] = "psychometric"
+        desc["model"] = yaep.Model.PSYCHOMETRIC
         del desc["refit_every"]   # the psychometric model always refits
     g = yaep.GP(**desc)
     t0 = time.perf_counter()

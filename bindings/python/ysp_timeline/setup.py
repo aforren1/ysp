@@ -11,8 +11,10 @@ REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 # collection, so it is the only header staged.
 HEADER_DIR = os.path.join(REPO_ROOT, "include") if os.path.exists(os.path.join(REPO_ROOT, "include", "ysp", "timeline.h")) else os.path.join(HERE, "include")
 
-# The table the module exports for ysp-vis (bindings/share/ysp_timeline_api.h):
-# the same rule, staged in include/share/.
+# The table the module exports for ysp-vis (bindings/share/ysp_timeline_api.h)
+# and the enum tables' code (ysp_enum.h, ysp_enum_py.h): the same rule, staged
+# in include/share/. The module's own tables, ysp_timeline_bind.h, sit next to
+# the source.
 SHARE_DIR = os.path.join(REPO_ROOT, "bindings", "share") if os.path.exists(os.path.join(REPO_ROOT, "bindings", "share", "ysp_timeline_api.h")) else os.path.join(HERE, "include", "share")
 
 # Target the CPython 3.10+ stable ABI (Limited API): one .abi3.so works across
@@ -34,13 +36,16 @@ ext = Extension(
 # in pyproject.toml only. setuptools >= 77 ignores a setup.py copy of a field
 # pyproject.toml also declares, and warns about it, so two sources of truth here
 # would silently drift. This call carries only what pyproject.toml cannot say:
-# the C extension and the abi3 wheel tag.
+# the C extension, the stub and the abi3 wheel tag.
 setup(
     ext_modules=[ext],
-    # `ysp` is a PEP 420 namespace: no __init__.py, nothing to package. An
-    # explicit empty list also stops setuptools auto-discovery from treating
-    # the ysp/ directory (kept for in-place builds) as a package.
-    packages=[],
+    # `ysp` is a PEP 420 namespace: no __init__.py, nothing to package there.
+    # The type stub goes to ysp-stubs/, PEP 561's stub-only layout
+    # (tools/gen_stubs.py; docs/bindings.md, "Type stubs"). An explicit list
+    # also stops setuptools auto-discovery from treating the ysp/ directory
+    # (kept for in-place builds) as a package.
+    packages=["ysp-stubs"],
+    package_data={"ysp-stubs": ["timeline.pyi"]},
     # Build a cp310-abi3 wheel rather than a version-specific one.
     options={"bdist_wheel": {"py_limited_api": "cp310"}},
 )

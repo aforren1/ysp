@@ -29,7 +29,7 @@ def main():
     seed = int(sys.argv[1]) if len(sys.argv) > 1 else 1
     rng = random.Random(seed)   # the header has no generator; this is ours
 
-    s = yst.Staircase(start=0.5, n_down=3, step_type=yst.STEP_LOG,
+    s = yst.Staircase(start=0.5, n_down=3, step_type=yst.StepType.LOG,
                      steps=[0.3, 0.15, 0.075], min=0.001, max=1.0,
                      stop_reversals=12)
     while not s.done:
@@ -39,8 +39,8 @@ def main():
         mark = " reversal" if events & yst.Event.REVERSAL else ""
         print(f"trial {s.n_trials:3d}  level {level:8.5f}  response {response}{mark}")
 
-    est = s.estimate(yst.EST_REVERSALS)
-    n = s.estimate_count(yst.EST_REVERSALS)
+    est = s.estimate(yst.Estimator.REVERSALS)
+    n = s.estimate_count(yst.Estimator.REVERSALS)
     p = yst.convergence_p(1, 3)
     print(f"stopped: {s.stop_reason.name} after {s.n_trials} trials")
     print(f"estimate: {est:.5f} (geometric mean of {n} reversals); the rule "

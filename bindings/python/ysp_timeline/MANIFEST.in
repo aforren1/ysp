@@ -3,7 +3,9 @@
 # include/ysp/ under the repository root, which an sdist cannot reach, so
 # stage a copy in include/ysp/ next to setup.py first:
 #
-#     mkdir -p include/ysp && cp ../../../include/ysp/timeline.h include/ysp/
+#     mkdir -p include/ysp include/share && cp ../../../include/ysp/timeline.h include/ysp/
+#     cp ../../../bindings/share/ysp_enum.h ../../../bindings/share/ysp_enum_py.h \
+#        ../../../bindings/share/ysp_share.h ../../../bindings/share/ysp_timeline_api.h include/share/
 #     uv build --sdist
 #
 # The staged copy is gitignored; setup.py prefers the repository root when it
@@ -13,5 +15,8 @@ include include/share/*.h
 # setup.py names the extension source by absolute path, which sdist does not
 # pick up on its own.
 include ysp_timeline_ext.c
+include ysp_timeline_bind.h
+include ysp-stubs/timeline.pyi
+include timeline.pyi.in
 include example.py
 recursive-include tests *.py

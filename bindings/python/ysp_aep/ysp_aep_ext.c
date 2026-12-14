@@ -13,7 +13,7 @@
  * cast to a 'd' memoryview (a copy NumPy can view with frombuffer).
  *
  *     import ysp.aep as pg
- *     gp = pg.GP(lo=[0.0], hi=[1.0], acq=pg.ACQ_EAVC, target_p=0.75,
+ *     gp = pg.GP(lo=[0.0], hi=[1.0], acq=pg.Acq.EAVC, target_p=0.75,
  *                fit=True, fit_every=10, stop_trials=100)
  *     while not gp.done:
  *         i, x = gp.next()
@@ -29,6 +29,12 @@
  * The Async pump thread is a C thread that never touches the interpreter: it
  * runs yaep_update / yaep_next / yaep_threshold and publishes a plain C
  * struct, and Async refuses a GP that has a Python rng for that reason.
+ *
+ * ENUMS (docs/bindings.md, "One way: enums"). An enum argument is a member of
+ * its IntEnum (Lik, Kernel, Link, Model, DimKind, Acq) and nothing else; a
+ * result is a member (Stop, ErrorCode, and ysp.rt's Policy, which this module
+ * imports and does not re-export). The tables are ysp_aep_bind.h, which the
+ * MEX file reads too.
  */
 #ifndef Py_LIMITED_API
 #define Py_LIMITED_API 0x030A0000   /* target the CPython 3.10+ stable ABI */
@@ -45,6 +51,9 @@
 #endif
 #define YSP_AEP_IMPLEMENTATION
 #include "ysp/aep.h"
+#include "ysp_enum_py.h"
+#include "ysp_rt_enums.h"
+#include "ysp_aep_bind.h"
 
 #include <math.h>
 #include <string.h>
@@ -61,6 +70,12 @@ static PyObject* GpTimeout;
 static PyObject* GpType;
 static PyObject* HyperType;
 static PyObject* SnapshotType;
+
+/* the enum classes: this module's own, then ysp.rt's Policy */
+enum { AP_LIK, AP_KERNEL, AP_LINK, AP_MODEL, AP_DIM, AP_ACQ, AP_STOP, AP_ERR, AP_POLICY, AP_N };
+static const ysp_enum* const ap_sets[AP_N] = { &yab_e_lik, &yab_e_kernel, &yab_e_link, &yab_e_model, &yab_e_dim,
+                                               &yab_e_acq, &yab_e_stop, &yab_e_err, &ysp_rt_policy };
+static ysp_penum ap_enum[AP_N];
 
 typedef struct {
     PyObject_HEAD
@@ -103,7 +118,7 @@ static PyObject* gp_fail(int code, const char* what) {
     inst = PyObject_CallFunctionObjArgs(exc, msg, NULL);
     Py_DECREF(msg);
     if (!inst) return NULL;
-    c = PyLong_FromLong(code);
+    c = ysp_penum_out(&ap_enum[AP_ERR], code);
     if (c) {
         PyObject_SetAttrString(inst, "code", c);
         Py_DECREF(c);
@@ -496,57 +511,11 @@ static PyObject* gp_hyper_dict(const yaep_hyperparams* h, const yaep_desc* d) {
     return out;
 }
 
-/* --- enum names ----------------------------------------------------------- */
+/* --- enums ---------------------------------------------------------------- */
 
-typedef struct { const char* name; int value; } gp_name;
-
-static const gp_name lik_names[] = {
-    { "bernoulli", YAEP_LIK_BERNOULLI }, { "ordinal", YAEP_LIK_ORDINAL },
-    { "categorical", YAEP_LIK_CATEGORICAL }, { "gaussian", YAEP_LIK_GAUSSIAN },
-    { "pairwise", YAEP_LIK_PAIRWISE }, { NULL, 0 } };
-static const gp_name dim_kind_names[] = {
-    { "continuous", YAEP_DIM_CONTINUOUS }, { "integer", YAEP_DIM_INTEGER },
-    { "categorical", YAEP_DIM_CATEGORICAL }, { NULL, 0 } };
-static const gp_name kernel_names[] = {
-    { "rbf", YAEP_KERNEL_RBF }, { "semip", YAEP_KERNEL_SEMIP }, { NULL, 0 } };
-static const gp_name link_names[] = {
-    { "probit", YAEP_LINK_PROBIT }, { "logit", YAEP_LINK_LOGIT }, { NULL, 0 } };
-static const gp_name model_names[] = {
-    { "gp", YAEP_MODEL_GP }, { "psychometric", YAEP_MODEL_PSYCHOMETRIC },
-    { NULL, 0 } };
-static const gp_name acq_names[] = {
-    { "lse", YAEP_ACQ_LSE }, { "eavc", YAEP_ACQ_EAVC },
-    { "localmi", YAEP_ACQ_LOCALMI }, { "balv", YAEP_ACQ_BALV },
-    { "bald", YAEP_ACQ_BALD }, { "random", YAEP_ACQ_RANDOM },
-    { "ucb", YAEP_ACQ_UCB }, { "ei", YAEP_ACQ_EI },
-    { "thompson", YAEP_ACQ_THOMPSON }, { NULL, 0 } };
-
-/* An enum field as the module constant (an int) or its lower-case name. */
-static int gp_enum(PyObject* v, const gp_name* names, const char* field, int* out) {
-    int i;
-    if (PyUnicode_Check(v)) {
-        PyObject* low = PyObject_CallMethod(v, "lower", NULL);
-        if (!low) return -1;
-        for (i = 0; names[i].name; i++) {
-            if (PyUnicode_CompareWithASCIIString(low, names[i].name) == 0) {
-                Py_DECREF(low);
-                *out = names[i].value;
-                return 0;
-            }
-        }
-        Py_DECREF(low);
-        PyErr_Format(PyExc_ValueError, "unknown %s %R", field, v);
-        return -1;
-    }
-    {
-        long n = PyLong_AsLong(v);
-        if (n == -1 && PyErr_Occurred()) return -1;
-        for (i = 0; names[i].name; i++) {
-            if (names[i].value == n) { *out = (int)n; return 0; }
-        }
-        PyErr_Format(PyExc_ValueError, "unknown %s %ld", field, n);
-        return -1;
-    }
+/* An enum field of the desc: a member of its class only. */
+static int gp_enum(PyObject* v, int set, const char* field, int* out) {
+    return ysp_penum_arg(&ap_enum[set], v, field, out);
 }
 
 /* --- priors ------------------------------------------------------------------ */
@@ -672,11 +641,19 @@ static PyObject* gp_priors_dict(const yaep_priors* p) {
     return d;
 }
 
-/* desc.dim_kind: one kind per dimension, each a DIM_* constant or its name. */
+/* desc.dim_kind: one DimKind member per dimension. */
 static int gp_parse_dim_kind(PyObject* v, yaep_dim_kind* out) {
-    PyObject* list = PySequence_List(v);
+    PyObject* list = PyList_Check(v) || PyTuple_Check(v) ? PySequence_List(v) : NULL;
     Py_ssize_t n, i;
-    if (!list) return -1;
+    if (!list) {
+        PyObject* tn;
+        if (PyErr_Occurred()) return -1;
+        tn = PyObject_GetAttrString((PyObject*)Py_TYPE(v), "__name__");
+        if (!tn) return -1;
+        PyErr_Format(PyExc_TypeError, "dim_kind: expected a list of ysp.aep.DimKind, got %S", tn);
+        Py_DECREF(tn);
+        return -1;
+    }
     n = PyList_Size(list);
     if (n > YAEP_MAX_DIMS) {
         Py_DECREF(list);
@@ -685,7 +662,7 @@ static int gp_parse_dim_kind(PyObject* v, yaep_dim_kind* out) {
     }
     for (i = 0; i < n; i++) {
         int k;
-        if (gp_enum(PyList_GetItem(list, i), dim_kind_names, "dim_kind", &k) < 0) {
+        if (gp_enum(PyList_GetItem(list, i), AP_DIM, "dim_kind", &k) < 0) {
             Py_DECREF(list);
             return -1;
         }
@@ -761,15 +738,18 @@ static int gp_parse_desc(PyObject* kw, yaep_desc* d, double** cand, PyObject** r
     while (PyDict_Next(kw, &pos, &k, &v)) {
         int rc = 0, tmp = 0;
         if (!PyUnicode_Check(k)) { PyErr_SetString(PyExc_TypeError, "keywords must be strings"); return -1; }
-        if (v == Py_None && !KEY("rng") && !KEY("candidates")) continue;
+        /* None is a number field's default; an enum field takes a member only */
+        if (v == Py_None && !KEY("rng") && !KEY("candidates") && !KEY("lik") && !KEY("kernel") && !KEY("link") &&
+            !KEY("acq") && !KEY("model") && !KEY("dim_kind"))
+            continue;
         if (KEY("n_dims"))              { rc = gp_int(v, &d->n_dims); have_n_dims = 1; }
         else if (KEY("lo"))             { nlo = gp_small_doubles(v, d->lo, YAEP_MAX_DIMS, "lo"); rc = nlo < 0 ? -1 : 0; }
         else if (KEY("hi"))             { nhi = gp_small_doubles(v, d->hi, YAEP_MAX_DIMS, "hi"); rc = nhi < 0 ? -1 : 0; }
         else if (KEY("intensity_dim"))  rc = gp_int(v, &d->intensity_dim);
-        else if (KEY("lik"))            { rc = gp_enum(v, lik_names, "lik", &tmp); d->lik = (yaep_lik)tmp; }
+        else if (KEY("lik"))            { rc = gp_enum(v, AP_LIK, "lik", &tmp); d->lik = (yaep_lik)tmp; }
         else if (KEY("n_outcomes"))     rc = gp_int(v, &d->n_outcomes);
-        else if (KEY("kernel"))         { rc = gp_enum(v, kernel_names, "kernel", &tmp); d->kernel = (yaep_kernel)tmp; }
-        else if (KEY("link"))           { rc = gp_enum(v, link_names, "link", &tmp); d->link = (yaep_link)tmp; }
+        else if (KEY("kernel"))         { rc = gp_enum(v, AP_KERNEL, "kernel", &tmp); d->kernel = (yaep_kernel)tmp; }
+        else if (KEY("link"))           { rc = gp_enum(v, AP_LINK, "link", &tmp); d->link = (yaep_link)tmp; }
         else if (KEY("guess"))          rc = gp_as_double(v, &d->guess);
         else if (KEY("lapse"))          rc = gp_as_double(v, &d->lapse);
         else if (KEY("hyperparams")) rc = gp_parse_hyper(v, &d->hyperparams, "hyperparams");
@@ -780,7 +760,7 @@ static int gp_parse_desc(PyObject* kw, yaep_desc* d, double** cand, PyObject** r
         else if (KEY("hyperparams_min")) rc = gp_parse_hyper(v, &d->hyperparams_min, "hyperparams_min");
         else if (KEY("hyperparams_max")) rc = gp_parse_hyper(v, &d->hyperparams_max, "hyperparams_max");
         else if (KEY("jitter"))         rc = gp_as_double(v, &d->jitter);
-        else if (KEY("acq"))            { rc = gp_enum(v, acq_names, "acq", &tmp); d->acq = (yaep_acq)tmp; }
+        else if (KEY("acq"))            { rc = gp_enum(v, AP_ACQ, "acq", &tmp); d->acq = (yaep_acq)tmp; }
         else if (KEY("target_p"))       rc = gp_as_double(v, &d->target_p);
         else if (KEY("target_value"))   rc = gp_as_double(v, &d->target_value);
         else if (KEY("target_outcome")) rc = gp_int(v, &d->target_outcome);
@@ -802,7 +782,7 @@ static int gp_parse_desc(PyObject* kw, yaep_desc* d, double** cand, PyObject** r
         else if (KEY("stop_context"))   rc = gp_small_doubles(v, d->stop_context, YAEP_MAX_DIMS, "stop_context") < 0 ? -1 : 0;
         else if (KEY("max_trials"))     rc = gp_int(v, &d->max_trials);
         else if (KEY("refine_steps"))   rc = gp_int(v, &d->refine_steps);
-        else if (KEY("model"))          { rc = gp_enum(v, model_names, "model", &tmp); d->model = (yaep_model)tmp; }
+        else if (KEY("model"))          { rc = gp_enum(v, AP_MODEL, "model", &tmp); d->model = (yaep_model)tmp; }
         else if (KEY("priors"))         rc = gp_parse_priors(v, &d->priors);
         else if (KEY("minimize"))       rc = gp_bool(v, &d->minimize);
         else if (KEY("dim_kind"))       rc = gp_parse_dim_kind(v, d->dim_kind);
@@ -1472,7 +1452,7 @@ static PyObject* GP_get_done(PyObject* self, void* Py_UNUSED(c)) {
 }
 static PyObject* GP_get_stop_reason(PyObject* self, void* Py_UNUSED(c)) {
     if (gp_ready(AS_GP(self)) < 0) return NULL;
-    return PyLong_FromLong((long)yaep_stop_reason(&AS_GP(self)->g));
+    return ysp_penum_out(&ap_enum[AP_STOP], (long)yaep_stop_reason(&AS_GP(self)->g));
 }
 static PyObject* GP_get_log_marginal(PyObject* self, void* Py_UNUSED(c)) {
     if (gp_ready(AS_GP(self)) < 0) return NULL;
@@ -1501,7 +1481,7 @@ static PyGetSetDef GP_getset[] = {
     { "done", GP_get_done, NULL,
       "True once a stop criterion has fired. Runs a threshold search when "
       "stop_threshold_sd is set, so read it once per trial.", NULL },
-    { "stop_reason", GP_get_stop_reason, NULL, "Why the run stopped (STOP_*).", NULL },
+    { "stop_reason", GP_get_stop_reason, NULL, "Why the run stopped: a Stop.", NULL },
     { "log_marginal", GP_get_log_marginal, NULL,
       "Log marginal likelihood of the current fit (Laplace, or exact under "
       "GAUSSIAN). Log it: a value far closer to 0 than the responses allow "
@@ -1517,106 +1497,106 @@ static PyGetSetDef GP_getset[] = {
 
 static PyMethodDef GP_methods[] = {
     { "next", GP_next, METH_NOARGS,
-      "next() -> (index, x): the next stimulus. index is the candidate index, "
+      "next($self, /)\n--\n\nReturns (index, x): the next stimulus. index is the candidate index, "
       "or -1 for a Halton or rng point. Calling it twice without an update "
       "returns the same point. Releases the GIL unless rng is set." },
     { "next_subset", GP_next_subset, METH_O,
-      "next_subset(indices) -> (index, x): next() restricted to those "
+      "next_subset($self, indices, /)\n--\n\nReturns (index, x): next() restricted to those "
       "candidate indices; skips the init phase." },
     { "acq_score", GP_acq_score, METH_O,
-      "acq_score(i) -> float: acquisition score of candidate i (NaN in the "
+      "acq_score($self, i, /)\n--\n\nReturns float: acquisition score of candidate i (NaN in the "
       "init phase)." },
     { "update", (PyCFunction)(void (*)(void))GP_update, METH_VARARGS | METH_KEYWORDS,
-      "update(x, outcome): record outcome (0..K-1) at the stimulus shown, and "
+      "update($self, /, x, outcome)\n--\n\nrecord outcome (0..K-1) at the stimulus shown, and "
       "refit. Raises Numeric when a Cholesky failed; the trial is still "
       "recorded and the previous posterior stays in force. Releases the GIL." },
     { "update_real", (PyCFunction)(void (*)(void))GP_update_real, METH_VARARGS | METH_KEYWORDS,
-      "update_real(x, y): the same for a continuous y under LIK_GAUSSIAN." },
+      "update_real($self, /, x, y)\n--\n\nThe same for a continuous y under Lik.GAUSSIAN." },
     { "predict_f", (PyCFunction)(void (*)(void))GP_predict_f, METH_VARARGS | METH_KEYWORDS,
-      "predict_f(x, k=0) -> (mu, sd): latent k's posterior mean and sd." },
+      "predict_f($self, /, x, k=0)\n--\n\nReturns (mu, sd): latent k's posterior mean and sd." },
     { "predict_p", GP_predict_p, METH_O,
-      "predict_p(x) -> float: the target quantity (E[P(y=1)], E[P(y>=k*)], "
+      "predict_p($self, x, /)\n--\n\nReturns float: the target quantity (E[P(y=1)], E[P(y>=k*)], "
       "E[P(y=k*)] or E[y]) at x." },
     { "predict_p_var", GP_predict_p_var, METH_O,
-      "predict_p_var(x) -> float: posterior variance of the target quantity "
+      "predict_p_var($self, x, /)\n--\n\nReturns float: posterior variance of the target quantity "
       "(the BALV score)." },
     { "predict_outcomes", GP_predict_outcomes, METH_O,
-      "predict_outcomes(x) -> list: all K outcome probabilities." },
+      "predict_outcomes($self, x, /)\n--\n\nReturns list: all K outcome probabilities." },
     { "predict_p_many", GP_predict_p_many, METH_O,
-      "predict_p_many(xs) -> memoryview('d'): predict_p at n points. xs is "
+      "predict_p_many($self, xs, /)\n--\n\nReturns memoryview('d'): predict_p at n points. xs is "
       "any buffer or sequence of n x n_dims doubles. The result is a copy; "
       "numpy.frombuffer(result) views it. Releases the GIL." },
     { "predict_f_many", (PyCFunction)(void (*)(void))GP_predict_f_many, METH_VARARGS | METH_KEYWORDS,
-      "predict_f_many(xs, k=0) -> (mu, sd): memoryviews of format 'd'. "
+      "predict_f_many($self, /, xs, k=0)\n--\n\nReturns (mu, sd): memoryviews of format 'd'. "
       "Releases the GIL." },
     { "threshold", (PyCFunction)(void (*)(void))GP_threshold, METH_VARARGS | METH_KEYWORDS,
-      "threshold(ctx=None, target=0) -> (x, lo, hi): where predict_p crosses "
+      "threshold($self, /, ctx=None, target=0.0)\n--\n\nReturns (x, lo, hi): where predict_p crosses "
       "target along the intensity dimension at context ctx (the other "
       "n_dims - 1 coordinates). lo and hi are the crossings of the "
       "mu +- 1.96 sd latent curves. Raises NoCross." },
     { "fit", GP_fit, METH_NOARGS,
-      "fit() -> int: fit the free hyperparameters. 1 when it converged, 0 when "
+      "fit($self, /)\n--\n\nReturns int: fit the free hyperparameters. 1 when it converged, 0 when "
       "the evaluation budget (fit_max_evals) or a guard stopped it; call again "
       "to continue. Tens of refits; releases the GIL." },
     { "fit_step", GP_fit_step, METH_NOARGS,
-      "fit_step() -> bool: one step of the fit; True while another would "
+      "fit_step($self, /)\n--\n\nReturns bool: one step of the fit; True while another would "
       "help. Releases the GIL." },
     { "refit", GP_refit, METH_NOARGS,
-      "refit(): the exact Newton refit refit_every skips. Releases the GIL." },
+      "refit($self, /)\n--\n\nthe exact Newton refit refit_every skips. Releases the GIL." },
     { "hyperparams", GP_hyper, METH_NOARGS,
-      "hyperparams() -> dict: the hyperparameters in force." },
-    { "candidate", GP_candidate, METH_O, "candidate(i) -> list: candidate i." },
+      "hyperparams($self, /)\n--\n\nReturns dict: the hyperparameters in force." },
+    { "candidate", GP_candidate, METH_O, "candidate($self, i, /)\n--\n\nReturns list: candidate i." },
     { "history", GP_history, METH_NOARGS,
-      "history() -> list[dict]: every trial as {'x', 'y', 'proposed', 'init'}." },
-    { "close", GP_close, METH_NOARGS, "close(): free the handle (idempotent)." },
+      "history($self, /)\n--\n\nReturns list[dict]: every trial as {'x', 'y', 'proposed', 'init'}." },
+    { "close", GP_close, METH_NOARGS, "close($self, /)\n--\n\nFree the handle (idempotent)." },
     { "fit_delta", GP_fit_delta, METH_NOARGS,
-      "fit_delta() -> float: the change of the fit objective (log marginal plus "
+      "fit_delta($self, /)\n--\n\nReturns float: the change of the fit objective (log marginal plus "
       "log prior) over the last whole fit, 0 when a guard undid it. Repeat fit() "
       "until this is small to converge a fit the budget stops." },
     { "argmax", GP_argmax, METH_NOARGS,
-      "argmax() -> (x, value): the stimulus where the posterior mean of the "
+      "argmax($self, /)\n--\n\nReturns (x, value): the stimulus where the posterior mean of the "
       "target quantity is highest (lowest under minimize), and that mean. "
       "Releases the GIL." },
     { "get_priors", GP_get_priors, METH_NOARGS,
-      "get_priors() -> dict: the weak priors in force, defaults filled in; a "
+      "get_priors($self, /)\n--\n\nReturns dict: the weak priors in force, defaults filled in; a "
       "prior that is off has sd -1." },
     { "next_pair", GP_next_pair, METH_NOARGS,
-      "next_pair() -> (x1, x2): LIK_PAIRWISE's next comparison. Releases the "
+      "next_pair($self, /)\n--\n\nReturns (x1, x2): Lik.PAIRWISE's next comparison. Releases the "
       "GIL unless rng is set." },
     { "update_pair", (PyCFunction)(void (*)(void))GP_update_pair, METH_VARARGS | METH_KEYWORDS,
-      "update_pair(x1, x2, outcome): record a comparison; outcome 1 if x1 was "
+      "update_pair($self, /, x1, x2, outcome)\n--\n\nrecord a comparison; outcome 1 if x1 was "
       "preferred, 0 if x2. Releases the GIL." },
     { "predict_pair", GP_predict_pair, METH_VARARGS,
-      "predict_pair(x1, x2) -> float: P(x1 is preferred to x2)." },
+      "predict_pair($self, x1, x2, /)\n--\n\nReturns float: P(x1 is preferred to x2)." },
     { "save", GP_save, METH_NOARGS,
-      "save() -> bytes: a snapshot of the whole session, pending proposal "
+      "save($self, /)\n--\n\nReturns bytes: a snapshot of the whole session, pending proposal "
       "included; GP.load() resumes it bit for bit without replay. The rng "
       "state is not in it." },
     { "load", (PyCFunction)(void (*)(void))GP_load, METH_VARARGS | METH_KEYWORDS | METH_CLASS,
-      "GP.load(data, **desc) -> GP: resume from save(). The desc must agree "
+      "load($type, data, /, **desc)\n--\n\nReturns a GP: resume from save(). The desc must agree "
       "with the snapshot on every number and re-supplies rng and candidates; "
       "put your generator's state back yourself. A mismatch raises Error." },
     { "memory_size", (PyCFunction)(void (*)(void))gp_memory_size,
       METH_VARARGS | METH_KEYWORDS | METH_STATIC,
-      "memory_size(**desc) -> int: bytes GP(**desc) allocates at open. "
+      "memory_size(**desc)\n--\n\nReturns int: the bytes GP(**desc) allocates at open. "
       "Raises Error with the validation message on an invalid desc." },
     { "simulate_outcome", (PyCFunction)(void (*)(void))gp_simulate,
       METH_VARARGS | METH_KEYWORDS | METH_STATIC,
-      "simulate_outcome(p, u) -> int: the smallest k with cumulative p > u." },
-    { "__enter__", GP_enter, METH_NOARGS, NULL },
-    { "__exit__", GP_exit, METH_VARARGS, NULL },
+      "simulate_outcome(p, u)\n--\n\nReturns int: the smallest k with cumulative p > u." },
+    { "__enter__", GP_enter, METH_NOARGS, "__enter__($self, /)\n--\n\nThe GP itself." },
+    { "__exit__", GP_exit, METH_VARARGS, "__exit__($self, /, *args)\n--\n\nclose() unless in use; returns False." },
     { NULL }
 };
 
 static PyType_Slot GP_slots[] = {
-    { Py_tp_doc, (void*)"GP(**desc): a Gaussian-process adaptive run. The keywords "
-                        "mirror yaep_desc: lo, hi, intensity_dim, lik, n_outcomes, "
-                        "kernel, link, guess, lapse, hyperparams, fit, fit_every, "
+    { Py_tp_doc, (void*)"GP(**desc)\n--\n\nA Gaussian-process adaptive run. The keywords "
+                        "mirror yaep_desc: lo, hi, intensity_dim, lik (a Lik), n_outcomes, "
+                        "kernel (a Kernel), link (a Link), guess, lapse, hyperparams, fit, fit_every, "
                         "no_hyper_prior, refit_every, hyperparams_min, hyperparams_max, jitter, "
-                        "acq, target_p, target_value, target_outcome, acq_beta, "
+                        "acq (an Acq), target_p, target_value, target_outcome, acq_beta, "
                         "n_init, rng, candidates, n_candidates, grid, stop_trials, "
-                        "stop_threshold_sd, stop_context, max_trials, refine_steps, model, priors, "
-                        "minimize, dim_kind, dim_levels, monotone_dims, pcg_threshold, "
+                        "stop_threshold_sd, stop_context, max_trials, refine_steps, model (a Model), priors, "
+                        "minimize, dim_kind (a DimKind per dimension), dim_levels, monotone_dims, pcg_threshold, "
                         "fit_max_evals, fit_tol, fit_pcg. An omitted "
                         "or zero field takes the library default." },
     { Py_tp_new, (void*)PyType_GenericNew },
@@ -1639,16 +1619,22 @@ static PyType_Spec GP_spec = {
 #define AS_ASYNC(o) ((AsyncObject*)(o))
 
 static PyObject* gp_snapshot(const yaep_snapshot* s, const yaep_desc* d) {
-    PyObject *kw, *x, *h, *out;
+    PyObject *kw, *x, *h, *out, *urc, *stop, *trc;
     x = gp_list(s->x, d->n_dims);
     h = gp_hyper_dict(&s->hyperparams, d);
-    if (!x || !h) { Py_XDECREF(x); Py_XDECREF(h); return NULL; }
-    kw = Py_BuildValue("{s:k,s:N,s:i,s:i,s:i,s:O,s:i,s:d,s:d,s:d,s:i,s:O,s:N,s:d,s:i,s:O}",
+    urc = ysp_penum_out(&ap_enum[AP_ERR], s->update_rc);
+    stop = ysp_penum_out(&ap_enum[AP_STOP], (long)s->stop);
+    trc = ysp_penum_out(&ap_enum[AP_ERR], s->threshold_rc);
+    if (!x || !h || !urc || !stop || !trc) {
+        Py_XDECREF(x); Py_XDECREF(h); Py_XDECREF(urc); Py_XDECREF(stop); Py_XDECREF(trc);
+        return NULL;
+    }
+    kw = Py_BuildValue("{s:k,s:N,s:i,s:N,s:i,s:O,s:N,s:d,s:d,s:d,s:N,s:O,s:N,s:d,s:i,s:O}",
                        "seq", (unsigned long)s->seq, "x", x, "proposed", s->proposed,
-                       "update_rc", s->update_rc, "n_trials", s->n_trials,
-                       "done", s->done ? Py_True : Py_False, "stop", (int)s->stop,
+                       "update_rc", urc, "n_trials", s->n_trials,
+                       "done", s->done ? Py_True : Py_False, "stop", stop,
                        "threshold", s->threshold, "threshold_lo", s->threshold_lo,
-                       "threshold_hi", s->threshold_hi, "threshold_rc", s->threshold_rc,
+                       "threshold_hi", s->threshold_hi, "threshold_rc", trc,
                        "multi_cross", s->multi_cross ? Py_True : Py_False,
                        "hyperparams", h, "log_marginal", s->log_marginal,
                        "numeric", s->numeric,
@@ -1730,7 +1716,7 @@ static PyObject* Async_start(PyObject* self, PyObject* Py_UNUSED(ignored)) {
     if (gp_ready(o->gp) < 0) return NULL;
     if (o->gp->g.desc.lik == YAEP_LIK_PAIRWISE)
         return gp_fail_msg(PyExc_ValueError,
-                           "Async submits single stimuli; LIK_PAIRWISE is not supported");
+                           "Async submits single stimuli; Lik.PAIRWISE is not supported");
     if (o->gp->rng)
         return gp_fail_msg(PyExc_ValueError,
                            "Async cannot drive a GP whose rng is a Python callable: "
@@ -1856,7 +1842,7 @@ static PyObject* Async_get_pending(PyObject* self, void* Py_UNUSED(c)) {
 }
 
 static PyObject* Async_get_policy(PyObject* self, void* Py_UNUSED(c)) {
-    return PyLong_FromLong((long)yaep_async_policy(&AS_ASYNC(self)->a));
+    return ysp_penum_out(&ap_enum[AP_POLICY], (long)yaep_async_policy(&AS_ASYNC(self)->a));
 }
 
 static PyObject* Async_get_running(PyObject* self, void* Py_UNUSED(c)) {
@@ -1898,9 +1884,9 @@ static PyGetSetDef Async_getset[] = {
       "Responses queued and not yet applied. Takes the queue's mutex: for a "
       "log line, not a frame loop.", NULL },
     { "policy", Async_get_policy, NULL,
-      "Scheduling rung the thread runs at: POLICY_NORMAL, or "
-      "POLICY_BELOW_NORMAL when below_normal was asked for and granted; "
-      "POLICY_NONE when not running. Log it.", NULL },
+      "Scheduling rung the thread runs at, a ysp.rt.Policy: NORMAL, or "
+      "BELOW_NORMAL when below_normal was asked for and granted; "
+      "NONE when not running. Log it.", NULL },
     { "running", Async_get_running, NULL, "True while the thread runs.", NULL },
     { "gp", Async_get_gp, NULL, "The GP this Async drives.", NULL },
     { NULL }
@@ -1908,31 +1894,31 @@ static PyGetSetDef Async_getset[] = {
 
 static PyMethodDef Async_methods[] = {
     { "start", Async_start, METH_NOARGS,
-      "start(): take the GP over and start the thread. The first proposal is "
+      "start($self, /)\n--\n\ntake the GP over and start the thread. The first proposal is "
       "ready when it returns: poll() gives seq 0. Until stop() returns, every "
       "call on the GP raises Busy." },
     { "stop", Async_stop, METH_NOARGS,
-      "stop(): apply every queued response, join the thread, give the GP back." },
+      "stop($self, /)\n--\n\napply every queued response, join the thread, give the GP back." },
     { "submit", (PyCFunction)(void (*)(void))Async_submit, METH_VARARGS | METH_KEYWORDS,
-      "submit(x, outcome) -> seq: queue one response and return at once. "
+      "submit($self, /, x, outcome)\n--\n\nReturns the seq: queue one response and return at once. "
       "Raises Busy when the queue is full; nothing was copied, retry next frame." },
     { "submit_real", (PyCFunction)(void (*)(void))Async_submit_real, METH_VARARGS | METH_KEYWORDS,
-      "submit_real(x, y) -> seq: the same under LIK_GAUSSIAN." },
+      "submit_real($self, /, x, y)\n--\n\nReturns the seq: the same under Lik.GAUSSIAN." },
     { "poll", Async_poll, METH_NOARGS,
-      "poll() -> (seq, Snapshot): the newest snapshot. seq >= a submit's seq "
+      "poll($self, /)\n--\n\nReturns (seq, Snapshot): the newest snapshot. seq >= a submit's seq "
       "means that response is applied and snapshot.x is the next stimulus. "
       "Cheap enough for every frame." },
     { "wait", (PyCFunction)(void (*)(void))Async_wait, METH_VARARGS | METH_KEYWORDS,
-      "wait(seq, timeout_s=None) -> (seq, Snapshot): block, GIL released, until "
+      "wait($self, /, seq, timeout_s=None)\n--\n\nReturns (seq, Snapshot): block, GIL released, until "
       "response seq is applied or timeout_s passes (Timeout). None waits forever." },
-    { "__enter__", Async_enter, METH_NOARGS, NULL },
-    { "__exit__", Async_exit, METH_VARARGS, NULL },
+    { "__enter__", Async_enter, METH_NOARGS, "__enter__($self, /)\n--\n\nstart(); the Async itself." },
+    { "__exit__", Async_exit, METH_VARARGS, "__exit__($self, /, *args)\n--\n\nstop(); returns False." },
     { NULL }
 };
 
 static PyType_Slot Async_slots[] = {
-    { Py_tp_doc, (void*)"Async(gp, context=None, target=0, fit_in_idle=False, "
-                        "below_normal=False, pin_cpu=0): run gp's update, next and "
+    { Py_tp_doc, (void*)"Async(gp, context=None, target=0.0, fit_in_idle=False, "
+                        "below_normal=False, pin_cpu=0)\n--\n\nRuns gp's update, next and "
                         "threshold on a C thread that never touches the interpreter. "
                         "context is where the snapshot's threshold is taken (the "
                         "n_dims - 1 non-intensity coordinates). A context manager: "
@@ -1956,11 +1942,11 @@ static PyType_Spec Async_spec = {
 
 static PyMethodDef module_methods[] = {
     { "simulate_outcome", (PyCFunction)(void (*)(void))gp_simulate, METH_VARARGS | METH_KEYWORDS,
-      "simulate_outcome(p, u) -> int: draw an outcome from the probabilities p "
+      "simulate_outcome(p, u)\n--\n\nReturns int: draws an outcome from the probabilities p "
       "with the caller's uniform variate u in [0, 1): the smallest k with "
       "cumulative p > u." },
     { "memory_size", (PyCFunction)(void (*)(void))gp_memory_size, METH_VARARGS | METH_KEYWORDS,
-      "memory_size(**desc) -> int: bytes GP(**desc) allocates at open." },
+      "memory_size(**desc)\n--\n\nReturns int: the bytes GP(**desc) allocates at open." },
     { NULL }
 };
 
@@ -2016,7 +2002,7 @@ PyMODINIT_FUNC PyInit_aep(void) {
 
     GpError = gp_add_exc(m, "ysp.aep.Error", "Error", NULL,
                          "Base of every ysp.aep error; also a bad desc, a closed "
-                         "handle or a bad argument. `.code` is the YAEP_ERR_* value.");
+                         "handle or a bad argument. `.code` is the ErrorCode.");
     if (!GpError) goto fail;
     GpNumeric = gp_add_exc(m, "ysp.aep.Numeric", "Numeric", GpError,
                            "A Cholesky failed. The trial is recorded and the "
@@ -2051,57 +2037,26 @@ PyMODINIT_FUNC PyInit_aep(void) {
     if (!HyperType) goto fail;
     SnapshotType = gp_namespace_type(m, "Snapshot",
         "What Async publishes after every response: seq, x, proposed, "
-        "update_rc, n_trials, done, stop, threshold, threshold_lo, "
-        "threshold_hi, threshold_rc, multi_cross, hyperparams, log_marginal, "
+        "update_rc (an ErrorCode), n_trials, done, stop (a Stop), threshold, threshold_lo, "
+        "threshold_hi, threshold_rc (an ErrorCode), multi_cross, hyperparams, log_marginal, "
         "numeric, fitting.");
     if (!SnapshotType) goto fail;
 
     /* From the compiled header, not a copy: the drift test compares it with
      * pyproject.toml. */
-    if (PyModule_AddStringConstant(m, "__version__", YAEP_VERSION_STRING) < 0) goto fail;
+    /* .1: one way for enums, the classes and the stub (binding change 1, 2026-12-14) */
+    if (PyModule_AddStringConstant(m, "__version__", YAEP_VERSION_STRING ".1") < 0) goto fail;
 
+    {
+        PyObject* enum_mod = PyImport_ImportModule("enum");
+        int e;
+        if (!enum_mod) goto fail;
+        for (e = 0; e < AP_N; e++)
+            if (ysp_penum_init(&ap_enum[e], ap_sets[e], m, "ysp.aep", enum_mod) < 0) { Py_DECREF(enum_mod); goto fail; }
+        Py_DECREF(enum_mod);
+    }
+    /* sizes, not sets: they stay ints */
 #define C(name, v) if (PyModule_AddIntConstant(m, name, (long)(v)) < 0) goto fail
-    C("LIK_BERNOULLI", YAEP_LIK_BERNOULLI);
-    C("LIK_ORDINAL", YAEP_LIK_ORDINAL);
-    C("LIK_CATEGORICAL", YAEP_LIK_CATEGORICAL);
-    C("LIK_GAUSSIAN", YAEP_LIK_GAUSSIAN);
-    C("LIK_PAIRWISE", YAEP_LIK_PAIRWISE);
-    C("DIM_CONTINUOUS", YAEP_DIM_CONTINUOUS);
-    C("DIM_INTEGER", YAEP_DIM_INTEGER);
-    C("DIM_CATEGORICAL", YAEP_DIM_CATEGORICAL);
-    C("MODEL_GP", YAEP_MODEL_GP);
-    C("MODEL_PSYCHOMETRIC", YAEP_MODEL_PSYCHOMETRIC);
-    C("KERNEL_RBF", YAEP_KERNEL_RBF);
-    C("KERNEL_SEMIP", YAEP_KERNEL_SEMIP);
-    C("LINK_PROBIT", YAEP_LINK_PROBIT);
-    C("LINK_LOGIT", YAEP_LINK_LOGIT);
-    C("ACQ_LSE", YAEP_ACQ_LSE);
-    C("ACQ_EAVC", YAEP_ACQ_EAVC);
-    C("ACQ_LOCALMI", YAEP_ACQ_LOCALMI);
-    C("ACQ_BALV", YAEP_ACQ_BALV);
-    C("ACQ_BALD", YAEP_ACQ_BALD);
-    C("ACQ_RANDOM", YAEP_ACQ_RANDOM);
-    C("ACQ_UCB", YAEP_ACQ_UCB);
-    C("ACQ_EI", YAEP_ACQ_EI);
-    C("ACQ_THOMPSON", YAEP_ACQ_THOMPSON);
-    C("STOP_NONE", YAEP_STOP_NONE);
-    C("STOP_TRIALS", YAEP_STOP_TRIALS);
-    C("STOP_THRESHOLD_SD", YAEP_STOP_THRESHOLD_SD);
-    C("STOP_FULL", YAEP_STOP_FULL);
-    C("OK", YAEP_OK);
-    C("ERR_ARG", YAEP_ERR_ARG);
-    C("ERR_CLOSED", YAEP_ERR_CLOSED);
-    C("ERR_FULL", YAEP_ERR_FULL);
-    C("ERR_MEMORY", YAEP_ERR_MEMORY);
-    C("ERR_NOCROSS", YAEP_ERR_NOCROSS);
-    C("ERR_NUMERIC", YAEP_ERR_NUMERIC);
-    C("ERR_BUSY", YAEP_ERR_BUSY);
-    C("ERR_TIMEOUT", YAEP_ERR_TIMEOUT);
-    /* ysp/rt.h's yrt_policy, the same numbers ysp.serial and ysp.parallel
-     * report as ASYNC_*; only the two bottom rungs occur for a pump. */
-    C("POLICY_NONE", YRT_POLICY_NONE);
-    C("POLICY_NORMAL", YRT_POLICY_NORMAL);
-    C("POLICY_BELOW_NORMAL", YRT_POLICY_BELOW_NORMAL);
     C("MAX_DIMS", YAEP_MAX_DIMS);
     C("MAX_OUTCOMES", YAEP_MAX_OUTCOMES);
     C("MAX_TRIALS", YAEP_MAX_TRIALS);

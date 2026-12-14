@@ -1,18 +1,23 @@
 /* ysp_response_ext.c - CPython extension wrapping ysp/response.h (module ysp.response)
  *
- * A thin, dependency-free binding: it needs only Python.h, and compiles the
- * header's implementation into the module (with ysp/input.h, which the
- * header includes). Built against the stable ABI / Limited API (CPython
+ * A thin binding: it compiles the header's implementation into the module
+ * (with ysp/input.h, which the header includes), and imports ysp.input for
+ * the input classes (Kind, EventType, EventFlag, Tier; docs/bindings.md,
+ * "Shared sets"). Built against the stable ABI / Limited API (CPython
  * 3.10+), so the types are heap types made with PyType_FromSpec and
  * PyStructSequence_NewType.
  *
  *     import ysp.response as yr
  *     c = yr.Collector(["f", "j"], duration=1.5, min_rt=0.1)
  *     c.arm(t_fixation)
- *     c.set_onset(t_flip, src="flip")
+ *     c.set_onset(t_flip, src=yr.OnsetSource.FLIP)
  *     c.key(t_down, "f")                    # or c.feed(event), c.feed_many(events)
- *     if c.update(now) == yr.ENDED: ...
+ *     if c.update(now) == yr.Status.ENDED: ...
  *     r = c.finish()                        # r.rt, r.response, r.onset_tier, ...
+ *
+ * An enum argument takes a member of its class only; a scalar result is a
+ * member (docs/bindings.md, "One way: enums"). The event's fields and
+ * data_row() stay numbers, which compare equal to the members.
  *
  * The input event is the structseq Event (t, t_ns, device, control, code,
  * mods, kind, type, flags, stamp, unc, x, y, value, aux, ticks), the layout
@@ -31,9 +36,25 @@
 
 #define YSP_RESPONSE_IMPLEMENTATION
 #include "ysp/response.h"
+#include "ysp_enum_py.h"
+#include "ysp_input_enums.h"
+#include "ysp_response_bind.h"
 
 #include <math.h>
 #include <string.h>
+
+/* The enum classes: ysp.input's four (imported, not re-exported) and this
+ * module's own (ysp_response_bind.h). An argument takes a member only; a
+ * scalar result is a member (docs/bindings.md, "One way: enums"). The
+ * event's fields and data_row() stay numbers. */
+enum { RE_KIND, RE_TYPE, RE_EFLAG, RE_TIER, RE_STATUS, RE_MODE, RE_MATCH, RE_CROSS, RE_ONSET, RE_ENTRY,
+       RE_RESULT, RE_KINDS, RE_N };
+static const ysp_enum* const rsp_sets[RE_N] = { &ysp_input_kind, &ysp_input_event_type, &ysp_input_event_flag,
+                                                &ysp_input_tier, &yrb_e_status, &yrb_e_mode, &yrb_e_match,
+                                                &yrb_e_cross, &yrb_e_onset, &yrb_e_entry_flag,
+                                                &yrb_e_result_flag, &yrb_e_kind_mask };
+static ysp_penum rsp_e[RE_N];
+#define RSP_OUT(k, v) ysp_penum_out(&rsp_e[k], (long)(v))
 
 static PyObject* RspError;
 static PyObject* RspArgumentError;
@@ -137,47 +158,13 @@ static PyObject* rsp_utf8(PyObject* o, const char* what) {
     return PyUnicode_AsUTF8String(o);
 }
 
-/* An enum by its name in a "name=value,..." list (the parameter table's
- * `values`), or by its number in lo..hi. */
-static int rsp_enum_in(const char* values, const char* name, int* out) {
-    size_t len = strlen(name);
-    const char* p = values;
-    while (p && *p) {
-        const char* eq = strchr(p, '=');
-        if (!eq) break;
-        if ((size_t)(eq - p) == len && strncmp(p, name, len) == 0) { *out = atoi(eq + 1); return 1; }
-        p = strchr(eq, ',');
-        if (p) p++;
-    }
+/* An optional enum argument: a member, into a uint8_t field. */
+static int rsp_arg_u8(int k, PyObject* o, const char* what, uint8_t* out) {
+    int v = *out;
+    if (ysp_penum_arg_opt(&rsp_e[k], o, what, &v) < 0) return -1;
+    *out = (uint8_t)v;
     return 0;
 }
-
-static const char* rsp_param_values(const char* field) {
-    int n, i;
-    const yrsp_param* t = yrsp_params(&n);
-    for (i = 0; i < n; i++) if (strcmp(t[i].name, field) == 0) return t[i].values;
-    return NULL;
-}
-
-static int rsp_enum(PyObject* o, const char* values, int lo, int hi, const char* what, int* out) {
-    if (PyUnicode_Check(o)) {
-        PyObject* b = PyUnicode_AsUTF8String(o);
-        int ok;
-        if (!b) return -1;
-        ok = rsp_enum_in(values, PyBytes_AsString(b), out);
-        Py_DECREF(b);
-        if (ok) return 0;
-        PyErr_Format(RspArgumentError, "%s: not one of %s", what, values);
-        return -1;
-    } else {
-        long long v;
-        if (rsp_int(o, lo, hi, what, &v) < 0) return -1;
-        *out = (int)v;
-        return 0;
-    }
-}
-
-static const char onset_src_values[] = "other=0,flip=1,audio=2,plan=3";
 
 /* --- the event --------------------------------------------------------------- */
 
@@ -354,15 +341,21 @@ static int rsp_key(PyObject* o, uint32_t* sc) {
 static PyObject* mod_event(PyObject* Py_UNUSED(m), PyObject* args, PyObject* kwds) {
     static char* kw[] = { "t", "kind", "type", "control", "device", "code", "mods", "flags", "stamp", "unc", "x", "y",
                           "value", "aux", "ticks", "t_ns", NULL };
-    PyObject *t = Py_None, *kind = NULL, *control = NULL, *t_ns = Py_None, *value = Py_None;
+    PyObject *t = Py_None, *kind = NULL, *type = NULL, *flags = NULL, *stamp = NULL, *control = NULL;
+    PyObject *t_ns = Py_None, *value = Py_None;
     long long device = 0, code = 0, ticks = 0;
-    int type = YIN_PRESS, mods = 0, flags = 0, stamp = 0, k = 0;
+    int mods = 0;
     double unc = 0.0, x = 0.0, y = 0.0, aux = 0.0;
     yin_event e;
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|OOiOLLiiidddOdLO", kw, &t, &kind, &type, &control, &device, &code,
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|OOOOLLiOOdddOdLO", kw, &t, &kind, &type, &control, &device, &code,
                                      &mods, &flags, &stamp, &unc, &x, &y, &value, &aux, &ticks, &t_ns))
         return NULL;
     memset(&e, 0, sizeof e);
+    e.kind = (uint8_t)YIN_KIND_KEYBOARD;
+    e.type = (uint8_t)YIN_PRESS;
+    if (rsp_arg_u8(RE_KIND, kind, "kind", &e.kind) < 0 || rsp_arg_u8(RE_TYPE, type, "type", &e.type) < 0 ||
+        rsp_arg_u8(RE_EFLAG, flags, "flags", &e.flags) < 0 || rsp_arg_u8(RE_TIER, stamp, "stamp", &e.stamp) < 0)
+        return NULL;
     if (t_ns != Py_None) {
         long long v;
         if (rsp_int(t_ns, 0, INT64_MAX, "t_ns", &v) < 0) return NULL;
@@ -373,26 +366,21 @@ static PyObject* mod_event(PyObject* Py_UNUSED(m), PyObject* args, PyObject* kwd
         PyErr_SetString(RspArgumentError, "event() needs t or t_ns");
         return NULL;
     }
-    if (kind && rsp_enum(kind, rsp_param_values("choices.kind"), 0, 15, "kind", &k) < 0) return NULL;
-    e.kind = (uint8_t)k;
-    if (control && control != Py_None) {
+    if (control) {
         if (PyUnicode_Check(control) && e.kind != YIN_KIND_KEYBOARD) {
             PyErr_SetString(RspArgumentError, "a key name as control needs kind keyboard");
             return NULL;
         }
         if (rsp_key(control, &e.control) < 0) return NULL;
     }
-    if (type < 0 || type > 255 || mods < 0 || mods > 65535 || flags < 0 || flags > 255 || stamp < 0 || stamp > 255 ||
-        device < 0 || device > 0xFFFFFFFFLL || code < 0 || code > 0xFFFFFFFFLL || ticks < 0 || ticks > 0xFFFFFFFFLL) {
+    if (mods < 0 || mods > 65535 || device < 0 || device > 0xFFFFFFFFLL || code < 0 || code > 0xFFFFFFFFLL ||
+        ticks < 0 || ticks > 0xFFFFFFFFLL) {
         PyErr_SetString(RspArgumentError, "event(): a field is outside its C type");
         return NULL;
     }
-    e.type = (uint8_t)type;
     e.device = (uint32_t)device;
     e.code = (uint32_t)code;
     e.mods = (uint16_t)mods;
-    e.flags = (uint8_t)flags;
-    e.stamp = (uint8_t)stamp;
     e.ticks = (uint32_t)ticks;
     if (unc != unc || unc < 0) { PyErr_SetString(RspArgumentError, "unc: seconds, >= 0 (not NaN)"); return NULL; }
     e.unc_us = unc >= YIN_UNC_MAX / 1e6 ? (uint16_t)YIN_UNC_MAX : (uint16_t)llround(unc * 1e6);
@@ -443,24 +431,24 @@ static PyObject* rsp_result_out(const yrsp_result* r, PyObject* names) {
     else { Py_INCREF(Py_None); PyStructSequence_SetItem(o, R_ENTRY, Py_None); }
     PyStructSequence_SetItem(o, R_TRESP, rsp_opt_s(r->t_response, !resp));
     PyStructSequence_SetItem(o, R_TRESP_NS, rsp_opt_ns(r->t_response, !resp));
-    PyStructSequence_SetItem(o, R_KIND, PyLong_FromLong(r->kind));
+    PyStructSequence_SetItem(o, R_KIND, RSP_OUT(RE_KIND, r->kind));
     PyStructSequence_SetItem(o, R_DEVICE, PyLong_FromUnsignedLong(r->device));
     PyStructSequence_SetItem(o, R_CONTROL, PyLong_FromUnsignedLong(r->control));
     PyStructSequence_SetItem(o, R_CODE, PyLong_FromUnsignedLong(r->code));
-    PyStructSequence_SetItem(o, R_STIER, PyLong_FromLong(r->stamp_tier));
+    PyStructSequence_SetItem(o, R_STIER, RSP_OUT(RE_TIER, r->stamp_tier));
     PyStructSequence_SetItem(o, R_SPARTIAL, PyBool_FromLong(r->stamp_partial));
     PyStructSequence_SetItem(o, R_SLO, rsp_s(r->stamp_lo_ns));
     PyStructSequence_SetItem(o, R_SHI, rsp_s(r->stamp_hi_ns));
     PyStructSequence_SetItem(o, R_TONSET, rsp_opt_s(r->t_onset, !on));
     PyStructSequence_SetItem(o, R_TONSET_NS, rsp_opt_ns(r->t_onset, !on));
-    PyStructSequence_SetItem(o, R_OSRC, PyLong_FromLong(r->onset_src));
-    PyStructSequence_SetItem(o, R_OTIER, PyLong_FromLong(r->onset_tier));
+    PyStructSequence_SetItem(o, R_OSRC, RSP_OUT(RE_ONSET, r->onset_src));
+    PyStructSequence_SetItem(o, R_OTIER, RSP_OUT(RE_TIER, r->onset_tier));
     PyStructSequence_SetItem(o, R_ORES, rsp_s(r->onset_residual));
     PyStructSequence_SetItem(o, R_OUNC, rsp_s(r->onset_uncertainty));
     if (r->onset_frame >= 0) PyStructSequence_SetItem(o, R_OFRAME, PyLong_FromLongLong(r->onset_frame));
     else { Py_INCREF(Py_None); PyStructSequence_SetItem(o, R_OFRAME, Py_None); }
     PyStructSequence_SetItem(o, R_PLAN, rsp_opt_s(r->plan_residual, r->plan_residual == YRSP_NO_TIME));
-    PyStructSequence_SetItem(o, R_FLAGS, PyLong_FromUnsignedLong(r->flags));
+    PyStructSequence_SetItem(o, R_FLAGS, RSP_OUT(RE_RESULT, r->flags));
     PyStructSequence_SetItem(o, R_NRESP, PyLong_FromLong(r->n_responses));
     PyStructSequence_SetItem(o, R_NEARLY, PyLong_FromLong(r->n_early));
     PyStructSequence_SetItem(o, R_NANT, PyLong_FromLong(r->n_anticipations));
@@ -487,17 +475,17 @@ static PyObject* rsp_entry_out(const yrsp_entry* e) {
     PyStructSequence_SetItem(o, N_TNS, PyLong_FromLongLong(e->t));
     PyStructSequence_SetItem(o, N_TREL, rsp_opt_s(e->t_release, !rel));
     PyStructSequence_SetItem(o, N_TREL_NS, rsp_opt_ns(e->t_release, !rel));
-    PyStructSequence_SetItem(o, N_KIND, PyLong_FromLong(e->kind));
+    PyStructSequence_SetItem(o, N_KIND, RSP_OUT(RE_KIND, e->kind));
     PyStructSequence_SetItem(o, N_DEVICE, PyLong_FromUnsignedLong(e->device));
     PyStructSequence_SetItem(o, N_CONTROL, PyLong_FromUnsignedLong(e->control));
     PyStructSequence_SetItem(o, N_CODE, PyLong_FromUnsignedLong(e->code));
     if (e->choice >= 0) PyStructSequence_SetItem(o, N_CHOICE, PyLong_FromLong(e->choice));
     else { Py_INCREF(Py_None); PyStructSequence_SetItem(o, N_CHOICE, Py_None); }
-    PyStructSequence_SetItem(o, N_FLAGS, PyLong_FromLong(e->flags));
-    PyStructSequence_SetItem(o, N_STAMP, PyLong_FromLong(e->stamp));
+    PyStructSequence_SetItem(o, N_FLAGS, RSP_OUT(RE_ENTRY, e->flags));
+    PyStructSequence_SetItem(o, N_STAMP, RSP_OUT(RE_TIER, e->stamp));
     PyStructSequence_SetItem(o, N_MODS, PyLong_FromLong(e->mods));
     PyStructSequence_SetItem(o, N_VALUE, PyFloat_FromDouble(e->value));
-    PyStructSequence_SetItem(o, N_ARRIVAL, PyLong_FromLong(e->arrival_class));
+    PyStructSequence_SetItem(o, N_ARRIVAL, RSP_OUT(RE_ENTRY, e->arrival_class));
     if (PyErr_Occurred()) { Py_DECREF(o); return NULL; }
     return o;
 }
@@ -553,7 +541,6 @@ static int coll_choice(CollObject* s, PyObject* o, int i, yrsp_choice* h) {
     PyObject *v, *key, *val;
     Py_ssize_t pos = 0;
     long long n;
-    int e;
     memset(h, 0, sizeof *h);
     if (PyUnicode_Check(o)) {
         if (!(h->key = coll_keep_str(s, o, "choice"))) return -1;
@@ -578,9 +565,10 @@ static int coll_choice(CollObject* s, PyObject* o, int i, yrsp_choice* h) {
     }
     if ((v = rsp_get(o, "key")) && v != Py_None && !(h->key = coll_keep_str(s, v, "choice key"))) return -1;
     if ((v = rsp_get(o, "name")) && v != Py_None && !(h->name = coll_keep_str(s, v, "choice name"))) return -1;
-    if ((v = rsp_get(o, "kind"))) { if (rsp_enum(v, rsp_param_values("choices.kind"), 0, 15, "choice kind", &e) < 0) return -1; h->kind = (uint8_t)e; }
-    if ((v = rsp_get(o, "match"))) { if (rsp_enum(v, rsp_param_values("choices.match"), 0, 255, "choice match", &e) < 0) return -1; h->match = (uint8_t)e; }
-    if ((v = rsp_get(o, "cross"))) { if (rsp_enum(v, rsp_param_values("choices.cross"), 0, 255, "choice cross", &e) < 0) return -1; h->cross = (uint8_t)e; }
+    if (rsp_arg_u8(RE_KIND, rsp_get(o, "kind"), "choice kind", &h->kind) < 0 ||
+        rsp_arg_u8(RE_MATCH, rsp_get(o, "match"), "choice match", &h->match) < 0 ||
+        rsp_arg_u8(RE_CROSS, rsp_get(o, "cross"), "choice cross", &h->cross) < 0)
+        return -1;
     if ((v = rsp_get(o, "device"))) { if (rsp_int(v, 0, 0xFFFFFFFFLL, "choice device", &n) < 0) return -1; h->device = (uint32_t)n; }
     if ((v = rsp_get(o, "control"))) {
         if (PyUnicode_Check(v)) { if (rsp_key(v, &h->control) < 0) return -1; }
@@ -597,7 +585,6 @@ static int coll_source(CollObject* s, PyObject* o, int i, yin_source* src) {
     PyObject *v, *key, *val;
     Py_ssize_t pos = 0;
     long long n;
-    int e;
     memset(src, 0, sizeof *src);
     if (!PyDict_Check(o)) { PyErr_Format(PyExc_TypeError, "source %d: a dict (kind, device, tier, partial, lo, hi, note)", i); return -1; }
     while (PyDict_Next(o, &pos, &key, &val)) {
@@ -607,9 +594,10 @@ static int coll_source(CollObject* s, PyObject* o, int i, yin_source* src) {
         Py_XDECREF(b);
         if (!ok) { PyErr_Format(RspArgumentError, "source %d: unknown field %R", i, key); return -1; }
     }
-    if ((v = rsp_get(o, "kind"))) { if (rsp_enum(v, rsp_param_values("choices.kind"), 0, 15, "source kind", &e) < 0) return -1; src->kind = (uint8_t)e; }
+    if (rsp_arg_u8(RE_KIND, rsp_get(o, "kind"), "source kind", &src->kind) < 0 ||
+        rsp_arg_u8(RE_TIER, rsp_get(o, "tier"), "source tier", &src->tier) < 0)
+        return -1;
     if ((v = rsp_get(o, "device"))) { if (rsp_int(v, 0, 0xFFFFFFFFLL, "source device", &n) < 0) return -1; src->device = (uint32_t)n; }
-    if ((v = rsp_get(o, "tier"))) { if (rsp_int(v, 0, 255, "source tier", &n) < 0) return -1; src->tier = (uint8_t)n; }
     if ((v = rsp_get(o, "partial"))) { int t = PyObject_IsTrue(v); if (t < 0) return -1; src->partial = (uint8_t)t; }
     if ((v = rsp_get(o, "lo")) && rsp_seconds(v, "source lo", S_NEG, &src->lo_ns) < 0) return -1;
     if ((v = rsp_get(o, "hi")) && rsp_seconds(v, "source hi", S_NEG, &src->hi_ns) < 0) return -1;
@@ -617,31 +605,19 @@ static int coll_source(CollObject* s, PyObject* o, int i, yin_source* src) {
     return 0;
 }
 
-/* kinds: an int mask, "all", or an iterable of kinds (names or numbers). */
+/* kinds: a KindMask. An empty one is refused: the header reads 0 as the
+ * keyboard (kinds) or every kind (trace_kinds), which leaving the argument
+ * out says. */
 static int coll_kinds(PyObject* o, const char* what, uint16_t* out) {
-    long long n;
-    if (PyUnicode_Check(o) && PyUnicode_CompareWithASCIIString(o, "all") == 0) { *out = YIN_KINDS_ALL; return 0; }
-    if (PyLong_Check(o)) {
-        if (rsp_int(o, 0, 65535, what, &n) < 0) return -1;
-        *out = (uint16_t)n;
-        return 0;
-    } else {
-        PyObject* it = PyObject_GetIter(o);
-        PyObject* x;
-        unsigned mask = 0;
-        if (!it) { PyErr_Clear(); PyErr_Format(PyExc_TypeError, "%s: a bit mask, \"all\", or a list of kinds", what); return -1; }
-        while ((x = PyIter_Next(it))) {
-            int k;
-            int rc = rsp_enum(x, rsp_param_values("choices.kind"), 0, 15, what, &k);
-            Py_DECREF(x);
-            if (rc < 0) { Py_DECREF(it); return -1; }
-            mask |= 1u << k;
-        }
-        Py_DECREF(it);
-        if (PyErr_Occurred()) return -1;
-        *out = (uint16_t)mask;
-        return 0;
+    int v = 0;
+    if (!o) return 0;
+    if (ysp_penum_arg(&rsp_e[RE_KINDS], o, what, &v) < 0) return -1;
+    if (v == 0) {
+        PyErr_Format(RspArgumentError, "%s: an empty KindMask; leave the argument out for its default", what);
+        return -1;
     }
+    *out = (uint16_t)v;
+    return 0;
 }
 
 /* A duration of the desc: None, 0 and math.inf (S_INF) are "none" where
@@ -658,9 +634,9 @@ static int Coll_init(PyObject* self, PyObject* args, PyObject* kwds) {
     static char* kw[] = { "choices", "mode", "kinds", "min_rt", "duration", "persist", "max_responses", "allow_held_key",
                           "wait_for_key_release", "max_hold", "sources", "trace_cap", "trace_kinds", NULL };
     CollObject* s = (CollObject*)self;
-    PyObject *choices = Py_None, *mode = Py_None, *kinds = Py_None, *min_rt = Py_None, *duration = Py_None;
-    PyObject *max_hold = Py_None, *sources = Py_None, *trace_kinds = Py_None, *seq = NULL;
-    int persist = 0, max_responses = 0, held = 0, wait = 0, trace_cap = 0, i, n = 0, e;
+    PyObject *choices = Py_None, *mode = NULL, *kinds = NULL, *min_rt = Py_None, *duration = Py_None;
+    PyObject *max_hold = Py_None, *sources = Py_None, *trace_kinds = NULL, *seq = NULL;
+    int persist = 0, max_responses = 0, held = 0, wait = 0, trace_cap = 0, i, n = 0;
     yrsp_choice ch[YRSP_MAX_CHOICES];
     yin_source src[YRSP_MAX_SOURCES];
     yrsp_desc d;
@@ -686,12 +662,8 @@ static int Coll_init(PyObject* self, PyObject* args, PyObject* kwds) {
         d.choices = ch;
         d.n_choices = n;
     }
-    if (mode != Py_None) {
-        if (rsp_enum(mode, rsp_param_values("mode"), 0, 2, "mode", &e) < 0) return -1;
-        d.mode = e;
-    }
-    if (kinds != Py_None && coll_kinds(kinds, "kinds", &d.kinds) < 0) return -1;
-    if (trace_kinds != Py_None && coll_kinds(trace_kinds, "trace_kinds", &d.trace_kinds) < 0) return -1;
+    if (ysp_penum_arg_opt(&rsp_e[RE_MODE], mode, "mode", &d.mode) < 0) return -1;
+    if (coll_kinds(kinds, "kinds", &d.kinds) < 0 || coll_kinds(trace_kinds, "trace_kinds", &d.trace_kinds) < 0) return -1;
     if (coll_dur(min_rt, "min_rt", S_NEG, &d.min_rt_ns) < 0 || coll_dur(duration, "duration", S_INF, &d.duration_ns) < 0 ||
         coll_dur(max_hold, "max_hold", 0, &d.max_hold_ns) < 0)
         return -1;
@@ -739,7 +711,7 @@ static int Coll_init(PyObject* self, PyObject* args, PyObject* kwds) {
 
 static PyObject* coll_status(CollObject* s, int rc) {
     if (rc < 0) return rsp_fail_code(rc, yrsp_error(&s->c));
-    return PyLong_FromLong(rc);
+    return RSP_OUT(RE_STATUS, rc);
 }
 
 static int coll_open(CollObject* s) {
@@ -758,11 +730,11 @@ static PyObject* Coll_arm(PyObject* self, PyObject* arg) {
 static PyObject* Coll_set_onset(PyObject* self, PyObject* args, PyObject* kwds) {
     static char* kw[] = { "t", "final", "src", "tier", "residual", "uncertainty", "frame", "t_ns", NULL };
     CollObject* s = (CollObject*)self;
-    PyObject *t = Py_None, *src = NULL, *residual = NULL, *unc = NULL, *frame = Py_None, *t_ns = Py_None;
-    int final = 1, tier = 0, e = YRSP_ONSET_OTHER;
+    PyObject *t = Py_None, *src = NULL, *tier = NULL, *residual = NULL, *unc = NULL, *frame = Py_None, *t_ns = Py_None;
+    int final = 1;
     yrsp_onset o;
     long long v;
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|O$pOiOOOO", kw, &t, &final, &src, &tier, &residual, &unc, &frame, &t_ns))
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|O$pOOOOOO", kw, &t, &final, &src, &tier, &residual, &unc, &frame, &t_ns))
         return NULL;
     if (coll_open(s) < 0) return NULL;
     memset(&o, 0, sizeof o);
@@ -775,8 +747,8 @@ static PyObject* Coll_set_onset(PyObject* self, PyObject* args, PyObject* kwds) 
         PyErr_SetString(RspArgumentError, "set_onset() needs t or t_ns");
         return NULL;
     }
-    if (src && rsp_enum(src, onset_src_values, 0, 255, "src", &e) < 0) return NULL;
-    if (tier < 0 || tier > 255) { PyErr_SetString(RspArgumentError, "tier: 0..255"); return NULL; }
+    o.src = (uint8_t)YRSP_ONSET_OTHER;
+    if (rsp_arg_u8(RE_ONSET, src, "src", &o.src) < 0 || rsp_arg_u8(RE_TIER, tier, "tier", &o.tier) < 0) return NULL;
     if (residual && rsp_seconds(residual, "residual", S_NEG, &o.residual_ns) < 0) return NULL;
     if (unc && rsp_seconds(unc, "uncertainty", 0, &o.uncertainty_ns) < 0) return NULL;
     o.frame = -1;
@@ -784,8 +756,6 @@ static PyObject* Coll_set_onset(PyObject* self, PyObject* args, PyObject* kwds) 
         if (rsp_int(frame, -1, INT64_MAX, "frame", &v) < 0) return NULL;
         o.frame = (int64_t)v;
     }
-    o.tier = (uint8_t)tier;
-    o.src = (uint8_t)e;
     o.final = (uint8_t)(final != 0);
     return coll_status(s, yrsp_set_onset(&s->c, &o));
 }
@@ -821,12 +791,12 @@ static PyObject* Coll_feed_many(PyObject* self, PyObject* arg) {
 static PyObject* Coll_key(PyObject* self, PyObject* args, PyObject* kwds) {
     static char* kw[] = { "t", "key", "down", "device", "repeat", "stamp", "code", "t_ns", NULL };
     CollObject* s = (CollObject*)self;
-    PyObject *t = Py_None, *key, *t_ns = Py_None;
-    int down = 1, repeat = 0, stamp = 0;
+    PyObject *t = Py_None, *key, *t_ns = Py_None, *stamp = NULL;
+    int down = 1, repeat = 0;
     long long device = 0, code = 0;
     yin_event e;
     long long v;
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "OO|p$LpiLO", kw, &t, &key, &down, &device, &repeat, &stamp, &code, &t_ns))
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "OO|p$LpOLO", kw, &t, &key, &down, &device, &repeat, &stamp, &code, &t_ns))
         return NULL;
     if (coll_open(s) < 0) return NULL;
     memset(&e, 0, sizeof e);
@@ -836,9 +806,9 @@ static PyObject* Coll_key(PyObject* self, PyObject* args, PyObject* kwds) {
     } else if (rsp_seconds(t, "key t", 0, &e.t) < 0) {
         return NULL;
     }
-    if (rsp_key(key, &e.control) < 0) return NULL;
-    if (stamp < 0 || stamp > 255 || device < 0 || device > 0xFFFFFFFFLL || code < 0 || code > 0xFFFFFFFFLL) {
-        PyErr_SetString(RspArgumentError, "key(): stamp 0..255, device and code 32 bits");
+    if (rsp_key(key, &e.control) < 0 || rsp_arg_u8(RE_TIER, stamp, "stamp", &e.stamp) < 0) return NULL;
+    if (device < 0 || device > 0xFFFFFFFFLL || code < 0 || code > 0xFFFFFFFFLL) {
+        PyErr_SetString(RspArgumentError, "key(): device and code 32 bits");
         return NULL;
     }
     e.kind = (uint8_t)YIN_KIND_KEYBOARD;
@@ -846,7 +816,6 @@ static PyObject* Coll_key(PyObject* self, PyObject* args, PyObject* kwds) {
     e.flags = (uint8_t)(repeat ? YIN_REPEAT : 0u);
     e.device = (uint32_t)device;
     e.code = (uint32_t)code;
-    e.stamp = (uint8_t)stamp;
     e.value = down ? 1.0f : 0.0f;
     return coll_status(s, yrsp_feed(&s->c, &e));
 }
@@ -945,7 +914,7 @@ static PyObject* Coll_set_sent(PyObject* self, PyObject* args, PyObject* kwds) {
             if (v[6] && v[6] != Py_None) { bad = rsp_int(v[6], 0, INT64_MAX, "sent t_ns", &x) < 0; buf[k].t = (int64_t)x; }
             else bad = rsp_seconds(v[0], "sent t", 0, &buf[k].t) < 0;
         }
-        if (!bad) { bad = rsp_int(v[1], 0, 15, "sent kind", &x) < 0; buf[k].kind = (uint8_t)x; }
+        if (!bad) { int kd = 0; bad = ysp_penum_arg(&rsp_e[RE_KIND], v[1], "sent kind", &kd) < 0; buf[k].kind = (uint8_t)kd; }
         if (!bad) { bad = rsp_int(v[2], 0, 0xFFFFFFFFLL, "sent device", &x) < 0; buf[k].device = (uint32_t)x; }
         if (!bad) { bad = rsp_int(v[3], 0, 0xFFFFFFFFLL, "sent control", &x) < 0; buf[k].control = (uint32_t)x; }
         if (!bad) {
@@ -976,21 +945,21 @@ static PyObject* Coll_set_sent(PyObject* self, PyObject* args, PyObject* kwds) {
 static PyObject* Coll_score(PyObject* self, PyObject* args, PyObject* kwds) {
     static char* kw[] = { "events", "onset", "arm", "end", "final", "src", "tier", "residual", "uncertainty", "frame", NULL };
     CollObject* s = (CollObject*)self;
-    PyObject *events, *onset_o, *arm_o = Py_None, *end_o = Py_None, *src = NULL, *residual = NULL, *unc = NULL, *frame = Py_None;
-    PyObject *it, *x;
-    int final = 1, tier = 0, e = YRSP_ONSET_OTHER, armed = 0, rc;
+    PyObject *events, *onset_o, *arm_o = Py_None, *end_o = Py_None, *src = NULL, *tier = NULL, *residual = NULL;
+    PyObject *unc = NULL, *frame = Py_None, *it, *x;
+    int final = 1, armed = 0, rc;
     int64_t t_arm, t_end = 0;
     yrsp_onset o;
     yin_event ev;
     long long v;
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "OO|$OOpOiOOO", kw, &events, &onset_o, &arm_o, &end_o, &final, &src,
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "OO|$OOpOOOOO", kw, &events, &onset_o, &arm_o, &end_o, &final, &src,
                                      &tier, &residual, &unc, &frame))
         return NULL;
     if (coll_open(s) < 0) return NULL;
     memset(&o, 0, sizeof o);
     if (rsp_seconds(onset_o, "onset", 0, &o.t_ns) < 0) return NULL;
-    if (src && rsp_enum(src, onset_src_values, 0, 255, "src", &e) < 0) return NULL;
-    if (tier < 0 || tier > 255) { PyErr_SetString(RspArgumentError, "tier: 0..255"); return NULL; }
+    o.src = (uint8_t)YRSP_ONSET_OTHER;
+    if (rsp_arg_u8(RE_ONSET, src, "src", &o.src) < 0 || rsp_arg_u8(RE_TIER, tier, "tier", &o.tier) < 0) return NULL;
     if (residual && rsp_seconds(residual, "residual", S_NEG, &o.residual_ns) < 0) return NULL;
     if (unc && rsp_seconds(unc, "uncertainty", 0, &o.uncertainty_ns) < 0) return NULL;
     o.frame = -1;
@@ -998,8 +967,6 @@ static PyObject* Coll_score(PyObject* self, PyObject* args, PyObject* kwds) {
         if (rsp_int(frame, -1, INT64_MAX, "frame", &v) < 0) return NULL;
         o.frame = (int64_t)v;
     }
-    o.tier = (uint8_t)tier;
-    o.src = (uint8_t)e;
     o.final = (uint8_t)(final != 0);
     t_arm = o.t_ns;
     if (arm_o != Py_None && rsp_seconds(arm_o, "arm", 0, &t_arm) < 0) return NULL;
@@ -1087,31 +1054,49 @@ static PyObject* Coll_get_choices(PyObject* self, void* Py_UNUSED(c)) {
 
 #define KWF(f) (PyCFunction)(void (*)(void))(f), METH_VARARGS | METH_KEYWORDS
 static PyMethodDef Coll_methods[] = {
-    { "arm", Coll_arm, METH_O, "arm(t): start a window at t (s); clears the entries and the onset, keeps which keys are down." },
+    { "arm", Coll_arm, METH_O,
+      "arm($self, t, /)\n--\n\nStart a window at t (s); clears the entries and the onset, keeps which keys are down." },
     { "set_onset", KWF(Coll_set_onset),
-      "set_onset(t, *, final=True, src='other', tier=0, residual=0, uncertainty=0, frame=None, t_ns=None) -> status. "
-      "The onset RT runs from; a plan (final=False) does not replace a final onset. Classifies every entry again." },
-    { "feed", Coll_feed, METH_O, "feed(event) -> status. One input: an Event, a 16-tuple in its order, or an object with its attributes." },
-    { "feed_many", Coll_feed_many, METH_O, "feed_many(events) -> status. Each event of an iterable, in order." },
+      "set_onset($self, /, t=None, *, final=True, src=..., tier=..., residual=0.0, uncertainty=0.0, frame=None, "
+      "t_ns=None)\n--\n\n"
+      "The onset RT runs from; returns the Status. src is an OnsetSource (OTHER when left out), tier a "
+      "ysp.input.Tier (UNKNOWN). A plan (final=False) does not replace a final onset. Classifies every entry again." },
+    { "feed", Coll_feed, METH_O,
+      "feed($self, event, /)\n--\n\n"
+      "One input; returns the Status. An Event, a 16-tuple in its order, or an object with its attributes." },
+    { "feed_many", Coll_feed_many, METH_O,
+      "feed_many($self, events, /)\n--\n\nEach event of an iterable, in order; returns the Status." },
     { "key", KWF(Coll_key),
-      "key(t, key, down=True, *, device=0, repeat=False, stamp=0, code=0, t_ns=None) -> status. One keyboard event: "
-      "key is a name ('f', 'space', 'left') or a scancode." },
-    { "set_window", KWF(Coll_set_window), "set_window(min_rt, duration=None) -> status. This window's min_rt (s, may be "
-      "negative: valid before the onset) and duration (None or inf: none), until the next arm()." },
-    { "update", Coll_update, METH_O, "update(now) -> status. The deadline, and max_hold while waiting for a release." },
-    { "finish", Coll_finish, METH_NOARGS, "finish() -> Result. Call it again after a late release, onset or report." },
-    { "entries", Coll_entries, METH_NOARGS, "entries() -> tuple of Entry: every press of the window, in arrival order." },
-    { "trace", Coll_trace, METH_NOARGS, "trace() -> tuple of Event: the inputs traced up to the last finish()." },
+      "key($self, /, t, key, down=True, *, device=0, repeat=False, stamp=..., code=0, t_ns=None)\n--\n\n"
+      "One keyboard event; returns the Status. key is a name ('f', 'space', 'left') or a scancode; stamp a "
+      "ysp.input.Tier (UNKNOWN when left out)." },
+    { "set_window", KWF(Coll_set_window),
+      "set_window($self, /, min_rt, duration=None)\n--\n\n"
+      "This window's min_rt (s, may be negative: valid before the onset) and duration (None or inf: none), until the "
+      "next arm(); returns the Status." },
+    { "update", Coll_update, METH_O,
+      "update($self, now, /)\n--\n\nThe deadline, and max_hold while waiting for a release; returns the Status." },
+    { "finish", Coll_finish, METH_NOARGS,
+      "finish($self, /)\n--\n\nThe Result. Call it again after a late release, onset or report." },
+    { "entries", Coll_entries, METH_NOARGS,
+      "entries($self, /)\n--\n\nA tuple of Entry: every press of the window, in arrival order." },
+    { "trace", Coll_trace, METH_NOARGS,
+      "trace($self, /)\n--\n\nA tuple of Event: the inputs traced up to the last finish()." },
     { "set_sent", KWF(Coll_set_sent),
-      "set_sent(sent, total=None): the codes sent at presses of this window, (t, kind, device, control, choice, written) "
-      "each; finish() flags R_SENT_MISMATCH where they and the responses disagree." },
+      "set_sent($self, /, sent, total=None)\n--\n\n"
+      "The codes sent at presses of this window, (t, kind, device, control, choice, written) each, kind a "
+      "ysp.input.Kind; finish() flags ResultFlag.SENT_MISMATCH where they and the responses disagree." },
     { "score", KWF(Coll_score),
-      "score(events, onset, *, arm=None, end=None, final=True, src='other', tier=0, residual=0, uncertainty=0, frame=None) "
-      "-> Result. One trial from a logged event stream." },
-    { "data_row", Coll_data_row, METH_NOARGS, "data_row() -> dict: the YRSP_DATA_COLS columns of the last finish()." },
-    { "close", Coll_close, METH_NOARGS, "close(): calls after it raise StateError." },
-    { "__enter__", Coll_enter, METH_NOARGS, NULL },
-    { "__exit__", Coll_exit, METH_VARARGS, NULL },
+      "score($self, /, events, onset, *, arm=None, end=None, final=True, src=..., tier=..., residual=0.0, "
+      "uncertainty=0.0, frame=None)\n--\n\n"
+      "One trial from a logged event stream: the Result." },
+    { "data_row", Coll_data_row, METH_NOARGS,
+      "data_row($self, /)\n--\n\n"
+      "The DATA_COLS columns of the last finish(), as numbers (a data file's row): onset_src an OnsetSource value, "
+      "onset_tier and rsp_tier ysp.input.Tier values, rsp_flags ResultFlag bits." },
+    { "close", Coll_close, METH_NOARGS, "close($self, /)\n--\n\nCalls after it raise StateError." },
+    { "__enter__", Coll_enter, METH_NOARGS, "__enter__($self, /)\n--\n\nThe Collector itself." },
+    { "__exit__", Coll_exit, METH_VARARGS, "__exit__($self, /, *args)\n--\n\nclose(); returns False." },
     { NULL }
 };
 #undef KWF
@@ -1129,9 +1114,13 @@ static PyType_Slot Coll_slots[] = {
     { Py_tp_dealloc, (void*)Coll_dealloc },
     { Py_tp_methods, Coll_methods },
     { Py_tp_getset, Coll_getset },
-    { Py_tp_doc, (void*)"Collector(choices=None, *, mode=None, kinds=None, min_rt=0, duration=None, persist=False, "
-                        "max_responses=0, allow_held_key=False, wait_for_key_release=False, max_hold=0, sources=None, "
-                        "trace_cap=0, trace_kinds=None)\n\nThe response rules of a trial (ysp/response.h). Times in seconds." },
+    { Py_tp_doc, (void*)"Collector(choices=None, *, mode=..., kinds=..., min_rt=0.0, duration=None, persist=False, "
+                        "max_responses=0, allow_held_key=False, wait_for_key_release=False, max_hold=0.0, sources=None, "
+                        "trace_cap=0, trace_kinds=...)\n--\n\n"
+                        "The response rules of a trial (ysp/response.h). Times in seconds. mode is a Mode (ALL when "
+                        "left out, LIST with choices); kinds a KindMask (the keyboard when left out); trace_kinds a "
+                        "KindMask (every kind when left out). A choice dict's kind is a ysp.input.Kind, match a Match, "
+                        "cross a Cross; a source dict's kind a ysp.input.Kind, tier a ysp.input.Tier." },
     { 0, NULL }
 };
 
@@ -1163,11 +1152,14 @@ static PyObject* mod_version(PyObject* Py_UNUSED(m), PyObject* Py_UNUSED(a)) { r
 #define KWF(f) (PyCFunction)(void (*)(void))(f), METH_VARARGS | METH_KEYWORDS
 static PyMethodDef module_methods[] = {
     { "event", KWF(mod_event),
-      "event(t, kind=KIND_KEYBOARD, type=PRESS, control=0, device=0, code=0, mods=0, flags=0, stamp=0, unc=0, x=0, "
-      "y=0, value=None, aux=0, ticks=0, t_ns=None) -> Event. control may be a key name; value None is 1 for a press, 0 else." },
-    { "scancode", mod_scancode, METH_O, "scancode(name) -> int or None: the key's scancode on the US layout." },
-    { "key_name", mod_key_name, METH_O, "key_name(scancode) -> str or None." },
-    { "version", mod_version, METH_NOARGS, "version() -> ysp/response.h's version string." },
+      "event($module, /, t=None, kind=..., type=..., control=0, device=0, code=0, mods=0, flags=..., stamp=..., "
+      "unc=0.0, x=0.0, y=0.0, value=None, aux=0.0, ticks=0, t_ns=None)\n--\n\n"
+      "An Event. kind is a ysp.input.Kind (KEYBOARD when left out), type an EventType (PRESS), flags an EventFlag "
+      "(none), stamp a Tier (UNKNOWN). control may be a key name; value None is 1 for a press, 0 else." },
+    { "scancode", mod_scancode, METH_O,
+      "scancode($module, name, /)\n--\n\nThe key's scancode on the US layout, or None." },
+    { "key_name", mod_key_name, METH_O, "key_name($module, scancode, /)\n--\n\nThe key's name, or None." },
+    { "version", mod_version, METH_NOARGS, "version($module, /)\n--\n\nysp/response.h's version string." },
     { NULL }
 };
 #undef KWF
@@ -1198,32 +1190,33 @@ static PyStructSequence_Field res_fields[] = {
     { "entry", "the response's index in entries(); None" },
     { "t_response", "the response's time, seconds; None" },
     { "t_response_ns", "t_response in exact ns" },
-    { "kind", "the response's kind" },
+    { "kind", "the response's ysp.input.Kind (an int for a caller's kind above USER)" },
     { "device", "the response's device" },
     { "control", "the response's control (scancode, button)" },
     { "code", "the response's code (keycode)" },
-    { "stamp_tier", "the response stamp's tier" },
+    { "stamp_tier", "the response stamp's ysp.input.Tier" },
     { "stamp_partial", "the source's bounds cover the host part only" },
     { "stamp_lo", "the source's bounds: stamp minus event time, seconds" },
     { "stamp_hi", "" },
     { "t_onset", "the onset RT runs from, seconds; None when there is none" },
     { "t_onset_ns", "t_onset in exact ns" },
-    { "onset_src", "ONSET_OTHER, ONSET_FLIP, ONSET_AUDIO, ONSET_PLAN" },
-    { "onset_tier", "the onset's tier" },
+    { "onset_src", "the onset's OnsetSource" },
+    { "onset_tier", "the onset's ysp.input.Tier" },
     { "onset_residual", "the onset's residual, seconds" },
     { "onset_uncertainty", "the half-width the caller stated, seconds; 0 = not stated" },
     { "onset_frame", "the onset's frame; None" },
     { "plan_residual", "the first plan's residual (a landing residual), seconds; None" },
-    { "flags", "R_* bits" },
+    { "flags", "a ResultFlag" },
     { "n_responses", "" }, { "n_early", "" }, { "n_anticipations", "" }, { "n_late", "" }, { "n_after_end", "" },
     { "n_not_choice", "" }, { "n_held", "" }, { "n_entries", "" }, { "n_lost", "" }, { "n_trace", "" },
     { "n_sent", "codes written (set_sent)" },
     { NULL, NULL }
 };
 static PyStructSequence_Field ent_fields[] = {
-    { "t", "seconds" }, { "t_ns", "" }, { "t_release", "seconds; None" }, { "t_release_ns", "" }, { "kind", "" },
-    { "device", "" }, { "control", "" }, { "code", "" }, { "choice", "index; None" }, { "flags", "E_* bits" },
-    { "stamp", "tier" }, { "mods", "" }, { "value", "" }, { "arrival_class", "E_* class bits when it arrived" },
+    { "t", "seconds" }, { "t_ns", "" }, { "t_release", "seconds; None" }, { "t_release_ns", "" },
+    { "kind", "a ysp.input.Kind (an int for a caller's kind above USER)" }, { "device", "" }, { "control", "" },
+    { "code", "" }, { "choice", "index; None" }, { "flags", "an EntryFlag" }, { "stamp", "a ysp.input.Tier" },
+    { "mods", "" }, { "value", "" }, { "arrival_class", "the EntryFlag class bit when it arrived" },
     { NULL, NULL }
 };
 
@@ -1266,6 +1259,13 @@ PyMODINIT_FUNC PyInit_response(void) {
         goto fail;
     if (!(t = PyType_FromSpec(&Coll_spec))) goto fail;
     if (PyModule_AddObject(m, "Collector", t) < 0) { Py_DECREF(t); goto fail; }
+    {
+        PyObject* enum_mod = PyImport_ImportModule("enum");
+        if (!enum_mod) goto fail;
+        for (i = 0; i < RE_N; i++)
+            if (ysp_penum_init(&rsp_e[i], rsp_sets[i], m, "ysp.response", enum_mod) < 0) { Py_DECREF(enum_mod); goto fail; }
+        Py_DECREF(enum_mod);
+    }
     if (!(RspError = rsp_add_exc(m, "ysp.response.Error", "Error", NULL))) goto fail;
     base2 = PyTuple_Pack(2, RspError, PyExc_ValueError);
     if (!base2) goto fail;
@@ -1273,42 +1273,19 @@ PyMODINIT_FUNC PyInit_response(void) {
     Py_DECREF(base2);
     RspStateError = rsp_add_exc(m, "ysp.response.StateError", "StateError", RspError);
     if (!RspArgumentError || !RspStateError) goto fail;
-    if (PyModule_AddStringConstant(m, "__version__", YRSP_VERSION_STRING) < 0) goto fail;   /* no binding change since v0.8.0; v0.9.0's yrsp_set_wait_final() is not bound */
+    /* .1: one way for enums (binding change 1, 2026-12-14) */
+    if (PyModule_AddStringConstant(m, "__version__", YRSP_VERSION_STRING ".1") < 0) goto fail;
+    /* the ysp/input.h compiled in here, which an installed ysp.input need not be */
     if (PyModule_AddStringConstant(m, "INPUT_VERSION", YIN_VERSION_STRING) < 0) goto fail;
 #define C(name, v) if (PyModule_AddIntConstant(m, name, (long)(v)) < 0) goto fail;
-    /* ysp/input.h */
-    C("KIND_KEYBOARD", YIN_KIND_KEYBOARD) C("KIND_MOUSE", YIN_KIND_MOUSE) C("KIND_TOUCH", YIN_KIND_TOUCH)
-    C("KIND_PEN", YIN_KIND_PEN) C("KIND_GAMEPAD", YIN_KIND_GAMEPAD) C("KIND_BOX", YIN_KIND_BOX)
-    C("KIND_EYE", YIN_KIND_EYE) C("KIND_SYNC", YIN_KIND_SYNC) C("KIND_USER", YIN_KIND_USER)
-    C("KINDS_ALL", YIN_KINDS_ALL)
-    C("NONE", YIN_NONE) C("PRESS", YIN_PRESS) C("RELEASE", YIN_RELEASE) C("SAMPLE", YIN_SAMPLE) C("PROXIMITY", YIN_PROXIMITY)
-    C("REPEAT", YIN_REPEAT) C("SYNTHETIC", YIN_SYNTHETIC) C("ERASER", YIN_ERASER) C("UNLISTED", YIN_UNLISTED)
-    C("DEVTICKS", YIN_DEVTICKS)
-    C("TIER_UNKNOWN", YIN_TIER_UNKNOWN) C("TIER_1", YIN_TIER_1) C("TIER_2", YIN_TIER_2) C("TIER_3", YIN_TIER_3)
-    C("TIER_SIM", YIN_TIER_SIM)
+    /* ysp/input.h's axis bases: a control is a base plus an SDL axis
+     * (AXIS_GAMEPAD + 5), so they are numbers, not an enum; PEN and
+     * PEN_PRESSURE are one value */
     C("AXIS_POSITION", YIN_AXIS_POSITION) C("AXIS_PEN", YIN_AXIS_PEN) C("AXIS_PEN_PRESSURE", YIN_AXIS_PEN_PRESSURE)
     C("AXIS_GAMEPAD", YIN_AXIS_GAMEPAD) C("AXIS_DELTA", YIN_AXIS_DELTA) C("AXIS_ABSOLUTE", YIN_AXIS_ABSOLUTE)
     C("AXIS_WHEEL", YIN_AXIS_WHEEL)
-    C("EYE_GAZE", YIN_EYE_GAZE) C("EYE_FIXATION", YIN_EYE_FIXATION) C("EYE_SACCADE", YIN_EYE_SACCADE)
-    C("EYE_BLINK", YIN_EYE_BLINK) C("EYE_LEFT", YIN_EYE_LEFT) C("EYE_RIGHT", YIN_EYE_RIGHT) C("EYE_BOTH", YIN_EYE_BOTH)
+    /* sizes */
     C("UNC_MAX_US", YIN_UNC_MAX)
-    /* ysp/response.h */
-    C("IDLE", YRSP_IDLE) C("OPEN", YRSP_OPEN) C("ENDED", YRSP_ENDED)
-    C("CHOICES_ALL", YRSP_CHOICES_ALL) C("CHOICES_LIST", YRSP_CHOICES_LIST) C("CHOICES_NONE", YRSP_CHOICES_NONE)
-    C("MATCH_SCANCODE", YRSP_MATCH_SCANCODE) C("MATCH_KEYCODE", YRSP_MATCH_KEYCODE)
-    C("CROSS_NONE", YRSP_CROSS_NONE) C("CROSS_RISING", YRSP_CROSS_RISING) C("CROSS_FALLING", YRSP_CROSS_FALLING)
-    C("CROSS_DISTANCE", YRSP_CROSS_DISTANCE)
-    C("ONSET_OTHER", YRSP_ONSET_OTHER) C("ONSET_FLIP", YRSP_ONSET_FLIP) C("ONSET_AUDIO", YRSP_ONSET_AUDIO)
-    C("ONSET_PLAN", YRSP_ONSET_PLAN)
-    C("E_VALID", YRSP_E_VALID) C("E_EARLY", YRSP_E_EARLY) C("E_ANTICIPATION", YRSP_E_ANTICIPATION)
-    C("E_LATE", YRSP_E_LATE) C("E_AFTER_END", YRSP_E_AFTER_END) C("E_NOT_CHOICE", YRSP_E_NOT_CHOICE)
-    C("E_HELD", YRSP_E_HELD) C("E_CROSSING", YRSP_E_CROSSING) C("E_RECLASSIFIED", YRSP_E_RECLASSIFIED)
-    C("E_RELEASED", YRSP_E_RELEASED) C("E_ENDED", YRSP_E_ENDED) C("E_CLASS_MASK", YRSP_E_CLASS_MASK)
-    C("R_RESPONDED", YRSP_R_RESPONDED) C("R_TIMEOUT", YRSP_R_TIMEOUT) C("R_ENDED_EARLY", YRSP_R_ENDED_EARLY)
-    C("R_ONSET_PLAN", YRSP_R_ONSET_PLAN) C("R_NO_ONSET", YRSP_R_NO_ONSET) C("R_LOG_FULL", YRSP_R_LOG_FULL)
-    C("R_TRACE_FULL", YRSP_R_TRACE_FULL) C("R_RECLASSIFIED", YRSP_R_RECLASSIFIED)
-    C("R_HELD_AT_OPEN", YRSP_R_HELD_AT_OPEN) C("R_HOLD_TIMEOUT", YRSP_R_HOLD_TIMEOUT)
-    C("R_SENT_MISMATCH", YRSP_R_SENT_MISMATCH)
     C("MAX_CHOICES", YRSP_MAX_CHOICES) C("MAX_SOURCES", YRSP_MAX_SOURCES) C("LOG_CAP", YRSP_LOG_CAP)
     C("LOG_RESERVE", YRSP_LOG_RESERVE) C("MAX_SENT", YRSP_MAX_SENT)
 #undef C

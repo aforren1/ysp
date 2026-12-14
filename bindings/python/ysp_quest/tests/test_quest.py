@@ -12,7 +12,10 @@ import time
 
 import pytest
 
+import enum
+
 import ysp.quest as yqst
+import ysp.rt
 
 try:
     import numpy as np
@@ -71,7 +74,7 @@ def test_psi_run_recovers_threshold():
             i = q.next()
             q.update(i, q.simulate(i, TRUTH, rng.random()))
         assert q.n_trials == 100 and q.stop_reason == yqst.Stop.TRIALS
-        est = q.estimate(yqst.EST_MEAN)
+        est = q.estimate(yqst.Estimator.MEAN)
         assert len(est) == 4
         errs.append(abs(est[0] - TRUTH[0]))
         biases.append(est[0] - TRUTH[0])
@@ -210,6 +213,55 @@ def test_errors_map_to_the_hierarchy():
         q.update(0, 1)
 
 
+def test_enums_are_the_header_s():
+    for c in (yqst.PF, yqst.Select, yqst.Estimator, yqst.Tiebreak, yqst.Stop, yqst.ErrorCode):
+        assert issubclass(c, enum.IntEnum) and c.__module__ == "ysp.quest" and c.__doc__
+    assert [(m.name, int(m)) for m in yqst.PF] == [
+        ("GUMBEL", 0), ("WEIBULL", 1), ("LOGISTIC", 2), ("NORMAL", 3), ("HYPSEC", 4), ("CUSTOM", 5)]
+    assert [(m.name, int(m)) for m in yqst.Select] == [("ENTROPY", 0), ("QUANTILE", 1), ("MEAN", 2), ("MODE", 3)]
+    assert [(m.name, int(m)) for m in yqst.Estimator] == [("MEAN", 0), ("MODE", 1), ("MEDIAN", 2)]
+    assert [(m.name, int(m)) for m in yqst.Tiebreak] == [
+        ("LOWEST", 0), ("NEAREST", 1), ("ALTERNATE", 2), ("RANDOM", 3)]
+    assert [(m.name, int(m)) for m in yqst.Stop] == [
+        ("NONE", 0), ("TRIALS", 1), ("ENTROPY", 2), ("SD", 3), ("FULL", 4)]
+    assert [(m.name, int(m)) for m in yqst.ErrorCode] == [
+        ("OK", 0), ("ARG", -1), ("CLOSED", -2), ("FULL", -3), ("MEMORY", -4), ("BUSY", -5), ("TIMEOUT", -6)]
+    assert yqst.strerror(yqst.ErrorCode.FULL) == "trial history is full"
+    assert yqst.strerror(yqst.ErrorCode.OK) == "ok"
+
+
+def test_no_flat_constants():
+    # one spelling per value: the members (docs/bindings.md, "One way: enums"); the
+    # policy is ysp.rt's class and is not re-exported
+    public = sorted(n for n in vars(yqst) if not n.startswith("_"))
+    assert public == ["ASYNC_QUEUE", "ArgumentError", "Async", "Busy", "Closed", "Error", "ErrorCode", "Estimator",
+                      "Full", "MAX_OUTCOMES", "MAX_PARAMS", "MAX_STIM_DIMS", "MAX_TRIALS", "OutOfMemory", "PF",
+                      "Quest", "Select", "Snapshot", "Stop", "Tiebreak", "Timeout", "Trial", "fixed", "linspace",
+                      "prior_normal", "strerror", "values"]
+
+
+def test_enum_arguments_take_members_only():
+    kw = dict(stop_trials=5)
+    for name, cls, good in (("pf", "PF", yqst.PF.LOGISTIC), ("select", "Select", yqst.Select.MEAN),
+                            ("tiebreak", "Tiebreak", yqst.Tiebreak.NEAREST)):
+        for bad in (good.name.lower(), int(good), True, None, yqst.Stop.TRIALS):
+            with pytest.raises(TypeError, match=r"%s: expected ysp\.quest\.%s" % (name, cls)):
+                yqst.Quest(PSI_STIM, PSI_PARAMS, **{name: bad}, **kw)
+            with pytest.raises(TypeError, match=r"%s: expected ysp\.quest\.%s" % (name, cls)):
+                yqst.Quest.memory_size(PSI_STIM, PSI_PARAMS, **{name: bad}, **kw)
+        yqst.Quest(PSI_STIM, PSI_PARAMS, **{name: good}, **kw).close()
+    q = yqst.Quest(PSI_STIM, PSI_PARAMS, **kw)
+    for bad in ("mean", 0, None, yqst.Select.MEAN):
+        with pytest.raises(TypeError, match=r"how: expected ysp\.quest\.Estimator"):
+            q.estimate(bad)
+        with pytest.raises(TypeError, match=r"estimator: expected ysp\.quest\.Estimator"):
+            yqst.Async(q, estimator=bad)
+        with pytest.raises(TypeError, match=r"code: expected ysp\.quest\.ErrorCode"):
+            yqst.strerror(bad)
+    assert q.estimate(how=yqst.Estimator.MODE) == q.estimate(yqst.Estimator.MODE)
+    assert q.stop_reason is yqst.Stop.NONE
+
+
 def test_full_history():
     q = yqst.Quest([(-1.0, 0.0, 2)], [(-1.0, 0.0, 2), 2.0, 0.5, 0.02], stop_trials=1)
     for _ in range(yqst.MAX_TRIALS):
@@ -255,7 +307,7 @@ def test_rng_subset_is_reproducible():
     def make(seed):
         r = random.Random(seed)
         return yqst.Quest(PSI_STIM, PSI_PARAMS, rng=r.random, subset_size=8,
-                        tiebreak=yqst.TIE_RANDOM, stop_trials=100)
+                        tiebreak=yqst.Tiebreak.RANDOM, stop_trials=100)
     a, b = make(3), make(3)
     outcomes = [1, 0, 1, 1, 1, 0, 1, 1]
     assert run(a, outcomes) == run(b, outcomes)
@@ -278,7 +330,7 @@ def test_async_reproduces_the_synchronous_run():
     stim = [(-2.5, -0.5, 5)]
     params = [(-2.0, -0.5, 4), (1.0, 4.0, 3), 0.5, 0.03]
     q = yqst.Quest(stim, params, stop_trials=10000)
-    a = yqst.Async(q, estimator=yqst.EST_MEAN)
+    a = yqst.Async(q, estimator=yqst.Estimator.MEAN)
     proposals, outcomes = [], []
     with a:
         seq, snap = a.poll()
@@ -293,15 +345,16 @@ def test_async_reproduces_the_synchronous_run():
             assert s == i + 1
             got, snap = a.wait(s, 5.0)
             assert got >= s and snap.seq == s and snap.n_trials == i + 1
-            assert snap.update_rc == 0
+            assert snap.update_rc is yqst.ErrorCode.OK
             assert a.pending == 0
-        assert a.policy in (yqst.ASYNC_NORMAL, yqst.ASYNC_BELOW_NORMAL)
-    assert not a.running and a.policy == yqst.ASYNC_NONE
+        assert a.policy in (ysp.rt.Policy.NORMAL, ysp.rt.Policy.BELOW_NORMAL)
+        assert type(a.policy) is ysp.rt.Policy
+    assert not a.running and a.policy is ysp.rt.Policy.NONE
     assert q.n_trials == 12
     q2 = yqst.Quest(stim, params, stop_trials=10000)
     assert run(q2, outcomes) == proposals
     assert bytes(q.posterior()) == bytes(q2.posterior())
-    assert list(snap.estimate) == q.estimate(yqst.EST_MEAN)
+    assert list(snap.estimate) == q.estimate(yqst.Estimator.MEAN)
     assert snap.entropy == q.entropy() and snap.sd == q.sd(0)
     # The snapshot is still readable after the stop.
     assert a.poll()[0] == 12
@@ -449,7 +502,7 @@ def test_resume_matches_the_uninterrupted_run(cut, pending):
     # position is part of what has to survive the cut.
     def make(gen):
         return yqst.Quest(PSI_STIM, SNAP_PARAMS, rng=gen.random, subset_size=8,
-                        tiebreak=yqst.TIE_RANDOM, stop_trials=1000)
+                        tiebreak=yqst.Tiebreak.RANDOM, stop_trials=1000)
     ref_gen, obs_ref = random.Random(11), random.Random(99)
     ref = make(ref_gen)
     ref_props, ref_posts = _snap_run(ref, obs_ref, 24)
@@ -465,12 +518,12 @@ def test_resume_matches_the_uninterrupted_run(cut, pending):
     gen2 = random.Random()
     gen2.setstate(gen_state)     # the generator is the caller's
     b = yqst.Quest.load(snap, PSI_STIM, SNAP_PARAMS, rng=gen2.random, subset_size=8,
-                      tiebreak=yqst.TIE_RANDOM, stop_trials=1000)
+                      tiebreak=yqst.Tiebreak.RANDOM, stop_trials=1000)
     assert b.n_trials == cut
     props, posts = _snap_run(b, obs, 24, cut)
     assert props == ref_props[cut:]
     assert posts == ref_posts[cut:]
-    assert b.estimate(yqst.EST_MEAN) == ref.estimate(yqst.EST_MEAN)
+    assert b.estimate(yqst.Estimator.MEAN) == ref.estimate(yqst.Estimator.MEAN)
     assert b.history() == ref.history()
     assert gen2.getstate() == ref_gen.getstate()
 

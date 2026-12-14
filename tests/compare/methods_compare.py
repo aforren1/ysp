@@ -216,8 +216,8 @@ def piecewise_curve(ctx, thr):
 
 def stair_estimate(s):
     import ysp.stair as yst
-    v = s.estimate(yst.EST_REVERSALS)
-    return v if v == v else s.estimate(yst.EST_LAST)
+    v = s.estimate(yst.Estimator.REVERSALS)
+    return v if v == v else s.estimate(yst.Estimator.LAST)
 
 
 def run_stair2d(fd, rep, n_trials=N2D, every=5):
@@ -227,7 +227,7 @@ def run_stair2d(fd, rep, n_trials=N2D, every=5):
     import ysp.stair as yst
     u = stream(fd.prob_id, rep, n_trials)
     nc = len(fd.stair_ctx)
-    ss = [yst.Staircase(start=fd.stair_start, n_up=1, n_down=1, step_type=yst.STEP_LIN,
+    ss = [yst.Staircase(start=fd.stair_start, n_up=1, n_down=1, step_type=yst.StepType.LIN,
                        steps=fd.stair_steps, step_down_scale=yst.weighted_scale(fd.target_p),
                        min=fd.lo[1], max=fd.hi[1], use_limits=True,
                        stop_trials=n_trials // nc + 2) for _ in range(nc)]
@@ -255,10 +255,10 @@ def run_gp2d(fd, rep, model, acq, n_trials=N2D, every=5, grid=(11, 21), refine=2
     import ysp.aep as yaep
     u = stream(fd.prob_id, rep, n_trials)
     init = fd.lo + (fd.hi - fd.lo) * sobol_init(fd.prob_id, rep, 2, N_INIT)
-    g = yaep.GP(lo=list(fd.lo), hi=list(fd.hi), intensity_dim=1, acq=acq,
+    g = yaep.GP(lo=list(fd.lo), hi=list(fd.hi), intensity_dim=1, acq=yaep.Acq[acq.upper()],
               target_p=fd.target_p, grid=list(grid), n_init=N_INIT, fit=True,
               fit_every=fit_every, stop_trials=n_trials, max_trials=n_trials,
-              refine_steps=refine, model=model, guess=fd.guess, lapse=fd.lapse)
+              refine_steps=refine, model=yaep.Model[model.upper()], guess=fd.guess, lapse=fd.lapse)
     rows, spent, numeric = [], 0.0, 0
     for t in range(n_trials):
         t0 = time.perf_counter()
@@ -414,7 +414,7 @@ def make_quest1d(prob, cfg, stop):
     if cfg.get("custom"):
         kw.update(pf_batch=normal_batch)
     else:
-        kw.update(pf=yqst.PF_GUMBEL)
+        kw.update(pf=yqst.PF.GUMBEL)
     return yqst.Quest([prob.stim], quest_axes(prob, cfg), **kw)
 
 
@@ -436,8 +436,8 @@ def run_quest1d(prob, rep, name):
         t0 = time.perf_counter()
         q.update(i, k)
         spent += time.perf_counter() - t0
-        mean = q.estimate(yqst.EST_MEAN)
-        mode = q.estimate(yqst.EST_MODE)
+        mean = q.estimate(yqst.Estimator.MEAN)
+        mode = q.estimate(yqst.Estimator.MODE)
         s = cfg["slope"]
         sc = slope_scale(prob, cfg)
         rows.append((t + 1, mean[0], mean[s] * sc if s else float("nan"),
@@ -458,7 +458,7 @@ def run_stair1d(prob, rep, name):
     import ysp.stair as yst
     r = STAIR_RULES[name]
     kw = dict(start=prob.stair_start, n_up=r["n_up"], n_down=r["n_down"],
-              step_type=yst.STEP_LIN, steps=prob.stair_steps, min=prob.lo, max=prob.hi,
+              step_type=yst.StepType.LIN, steps=prob.stair_steps, min=prob.lo, max=prob.hi,
               use_limits=True, stop_trials=prob.n_trials)
     if r.get("weighted"):
         kw["step_down_scale"] = yst.weighted_scale(prob.target_p)
@@ -505,10 +505,10 @@ def run_gp1d(prob, rep, model, acq, fit_every=10, grid=81):
     import ysp.aep as yaep
     u = stream(prob.prob_id, rep, prob.n_trials)
     init = prob.lo + (prob.hi - prob.lo) * sobol_init(prob.prob_id, rep, 1, N_INIT)
-    g = yaep.GP(lo=[prob.lo], hi=[prob.hi], acq=acq, target_p=prob.target_p,
+    g = yaep.GP(lo=[prob.lo], hi=[prob.hi], acq=yaep.Acq[acq.upper()], target_p=prob.target_p,
               guess=prob.guess, lapse=prob.lapse, grid=[grid], n_init=N_INIT, fit=True,
               fit_every=fit_every, stop_trials=prob.n_trials, max_trials=prob.n_trials,
-              model=model)
+              model=yaep.Model[model.upper()])
     rows, spent, numeric, nocross = [], 0.0, 0, 0
     for t in range(prob.n_trials):
         t0 = time.perf_counter()
@@ -817,7 +817,7 @@ def replay_run(cfg_name, est, trials):
                 first_diff = (t + 1, q.stim_values(i), list(x),
                               q.expected_entropy(i) - q.expected_entropy(j))
         q.update(j, int(k) - 1)
-    mode = q.estimate(yqst.EST_MODE)
+    mode = q.estimate(yqst.Estimator.MODE)
     ok_mode = bool(np.allclose(mode, est, atol=1e-6))
     return dict(n=len(trials), same=same, tie=tie, diff=diff, first_diff=first_diff,
                 mode=mode, est=est, ok_mode=ok_mode, tie_max=tie_max)
@@ -887,8 +887,8 @@ def run_quest_csf(fd, rep, n_trials=N2D, every=5):
         spent += time.perf_counter() - t0
         n = t + 1
         if n % every == 0 or n in fd.marks:
-            mean = q.estimate(yqst.EST_MEAN)
-            mode = q.estimate(yqst.EST_MODE)
+            mean = q.estimate(yqst.Estimator.MEAN)
+            mode = q.estimate(yqst.Estimator.MODE)
             est = lambda cc, e=mean: np.maximum(e[0], e[1] + e[2] * np.asarray(cc))
             mp = fd.shifted(fd.xs, est)
             band = fd.band_mae(fd.shifted(fd.xs_f, est)) if n in fd.marks else float("nan")
@@ -929,7 +929,7 @@ def run_quest_circ(rep):
         spent += time.perf_counter() - t0
         n = t + 1
         if n % 4 == 0 or n in CIRC_MARKS:
-            mode = q.estimate(yqst.EST_MODE)
+            mode = q.estimate(yqst.Estimator.MODE)
             # c1 is circular: its marginal mean is not meaningful, the mode is.
             model = np.vstack([circular_p(x, np.array([mode]))[0] for x in CIRC_EVAL])
             dc1 = (mode[1] - CIRC_TRUTH[1] + math.pi) % (2 * math.pi) - math.pi
@@ -943,7 +943,7 @@ def run_gp_circ(rep, acq):
     truth = circ_truth_table()
     u = stream(CIRC_PROB_ID, rep, CIRC_N)
     init = 2 * math.pi * sobol_init(CIRC_PROB_ID, rep, 1, N_INIT)
-    g = yaep.GP(lo=[0.0], hi=[2 * math.pi], lik="categorical", n_outcomes=3, acq=acq,
+    g = yaep.GP(lo=[0.0], hi=[2 * math.pi], lik=yaep.Lik.CATEGORICAL, n_outcomes=3, acq=yaep.Acq[acq.upper()],
               target_outcome=0, target_p=0.5, candidates=[[x] for x in PI9], n_init=N_INIT,
               fit=True, fit_every=10, stop_trials=CIRC_N, max_trials=CIRC_N)
     rows, spent, numeric = [], 0.0, 0
@@ -1223,9 +1223,9 @@ def run_csf6(rep, model, acq, n_trials, cache, truth_kind, n_cand=1000, fit_ever
     sob = CSF6_LO + (CSF6_HI - CSF6_LO) * sobol_init(CSF6_PROB_ID, rep, 6, 2 ** int(
         math.ceil(math.log2(max(n_trials, 2)))))[:n_trials]
     g = yaep.GP(lo=list(CSF6_LO), hi=list(CSF6_HI), intensity_dim=0, target_p=CSF6_TARGET,
-              acq="lse" if acq == "sobol" else acq, n_candidates=n_cand, n_init=CSF6_N_INIT,
-              fit=True, fit_every=fit_every, stop_trials=n_trials, max_trials=n_trials,
-              refine_steps=2, model=model, guess=0.5)
+              acq=yaep.Acq.LSE if acq == "sobol" else yaep.Acq[acq.upper()], n_candidates=n_cand,
+              n_init=CSF6_N_INIT, fit=True, fit_every=fit_every, stop_trials=n_trials, max_trials=n_trials,
+              refine_steps=2, model=yaep.Model[model.upper()], guess=0.5)
     rows, spent, numeric = [], 0.0, 0
     for t in range(n_trials):
         t0 = time.perf_counter()

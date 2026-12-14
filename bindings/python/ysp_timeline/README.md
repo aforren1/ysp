@@ -10,7 +10,10 @@ records.
 
 The extension uses the **Limited API / stable ABI**
 (`Py_LIMITED_API = 0x030A0000`), so one `ysp/timeline.abi3.so` works on
-CPython 3.10 and later. It has no run-time dependencies.
+CPython 3.10 and later. It has no run-time dependencies. The wheel ships a
+type stub (`ysp-stubs/timeline.pyi`), so mypy, pyright and editors check
+and complete the calls, the enum members included
+([docs/bindings.md](../../../docs/bindings.md#type-stubs)).
 
 The distribution is `ysp-timeline` and the module is `ysp.timeline`. `ysp`
 is a [PEP 420](https://peps.python.org/pep-0420/) implicit namespace
@@ -31,7 +34,9 @@ sees only this directory. Copy the header into `include/ysp/` next to
 `setup.py` first:
 
 ```sh
-mkdir -p include/ysp && cp ../../../include/ysp/timeline.h include/ysp/
+mkdir -p include/ysp include/share && cp ../../../include/ysp/timeline.h include/ysp/
+cp ../../../bindings/share/ysp_enum.h ../../../bindings/share/ysp_enum_py.h \
+   ../../../bindings/share/ysp_share.h ../../../bindings/share/ysp_timeline_api.h include/share/
 uv build --sdist
 ```
 
@@ -39,6 +44,7 @@ uv build --sdist
 
 ```python
 import ysp.timeline as ytl
+from ysp.timeline import Ease, Kind
 
 TRIAL = 1                                          # a base: the trial clock
 tl = ytl.Timeline(["fix", "grating", "contrast"])
@@ -46,9 +52,9 @@ dot = tl.field((0.0, 0.0))                         # a position tweens write
 
 q = tl.seq(TRIAL)                                  # a cursor at trial time 0
 q.on("fix").wait(0.5).off("fix").on("grating").trigger(12)
-q.to("contrast", 0.5, duration=0.1, ease="cosine")         # the cursor stays
-q.to(dot, (300, 0), duration=0.6, ease="power2.out")
-q.wait(0.6).then("contrast", 0.0, duration=0.1, ease="cosine").off("grating")
+q.to("contrast", 0.5, duration=0.1, ease=Ease.COSINE)      # the cursor stays
+q.to(dot, (300, 0), duration=0.6, ease=Ease.CUBIC_OUT)
+q.wait(0.6).then("contrast", 0.0, duration=0.1, ease=Ease.COSINE).off("grating")
 
 period = win.monitorFramePeriod
 next_onset = win.flip() + period
@@ -59,7 +65,7 @@ for frame in range(80):
     x, y = dot.value
     ...                                            # set the stimuli, draw
     for e in fired:
-        if e.kind == ytl.TRIGGER:
+        if e.kind == Kind.TRIGGER:                 # e.kind is an int; it equals the member
             port.write(e.code)                     # e.target: the trigger channel
         log(e.id, e.frame, e.residual_ns)          # where it landed, exact ns
     next_onset = win.flip() + period
@@ -84,7 +90,7 @@ tweens=256, lead=0.0)`: `channels` is a count or a list of names (at most
 `MAX_CHANNELS`, 1024 in this build), `initial` a list or a dict by name.
 `events`, `keys`, `fields` and `tweens` size the pools the header uses.
 `lead` is the fraction of a period an event may land early: 0 is the
-header's default, half a frame (the nearest frame); `"none"` never lands
+header's default, half a frame (the nearest frame); `LEAD_NONE` never lands
 early. A channel argument is an int or a name.
 
 | Call | What it does |
@@ -95,11 +101,11 @@ early. A channel argument is an int or a name.
 | `anchor(base, rt, bt=0)`, `pause`, `resume`, `stop`, `skip(base, rt, bt)` | Base clocks: run, freeze, seek without firing. |
 | `rate(base, rt, num, den=1)`, `get_rate(base)` | An exact rational rate from `rt` on. |
 | `base_time`, `rt_time`, `window`, `next_due`, `horizon`, `clamped`, `lead` | Queries; `None` where the header answers false. |
-| `add(time, kind="mark", *, base, target, value, code, user)`, `add_many([dict])` | Raw events; `kind` is a name or an int (16 to 255 are yours). |
+| `add(time, kind=Kind.MARK, *, base, target, value, code, user)`, `add_many([dict])` | Raw events; `kind` is `Kind.MARK`, `TRIGGER`, `ONSET`, `OFFSET` or `SET`, or a user kind, an int from `KIND_USER` (16) to 255. |
 | `remove(id)`, `prune(base)`, `clear(base)` | Delete events (and tracks and target tweens for `clear`). |
 | `events(base)`, `find(id)`, `peek(base, start, end)` | The record; the pending events of an RT window (for sound). |
-| `set_keys(ch, base, keys)` | Keys are `(t, v)` or `(t, v, ease)`; an ease of `(x1, y1, x2, y2)` is CSS `cubic-bezier()`. |
-| `set_track(ch, base, *, keys, samples, t0, rate, interp, period, repeats)` | A keyed or sampled track (samples: float32 buffer or numbers), with a repeat. |
+| `set_keys(ch, base, keys)` | Keys are `(t, v)` or `(t, v, ease)`, an ease an `Ease` member or `(x1, y1, x2, y2)`, CSS `cubic-bezier()`. |
+| `set_track(ch, base, *, keys, samples, t0, rate, interp, period, repeats)` | A keyed or sampled track (samples: float32 buffer or numbers), read by `interp` (an `Interp`; left out: `LINEAR`), with a repeat. |
 | `tween(ch, to, *, base, duration, start, delay, from_, ease, cycles, yoyo, keep_velocity)` | A channel tween from "now", taking over from the channel's value. |
 | `seq(base, now=False)` | A `Seq`. |
 | `check_ops(base, ops)` | Check an op table as `Seq.run()` would, changing nothing. |
@@ -110,7 +116,8 @@ early. A channel argument is an int or a name.
 | `close()`, `with Timeline(...) as tl:` | End its use; drops callbacks and bindings. |
 
 `Seq` (every method returns the sequence, for chaining; the first failing
-call raises with `index`, the call's number, and the calls before it stay):
+call raises with `index`, the call's number, and the calls before it stay;
+`error` is then its `ErrorCode`):
 
 | Method | GSAP |
 |---|---|
@@ -121,19 +128,53 @@ call raises with `index`, the call's number, and the calls before it stay):
 | `then(target, v, **options)` | `.to(target, vars)`: the cursor moves to its end |
 | `from_(field, v, **options)`, `from_to(target, a, b, **options)` | `gsap.from()`, `gsap.fromTo()` |
 | `set(field, v)` | `.set()` of a field; it leaves a `TARGET_SET` record whose `user` is the field's index |
-| `keyframes(ch, values, offsets, ease=None)`, `on_n(chs, stagger)` | `keyframes: [...]`, `stagger` of onsets |
-| `run(ops)` | An op table, all or none: `("on", ch)`, `("wait", 0.5)`, `("to", ch, v, {"duration": 0.1})` |
+| `keyframes(ch, values, offsets, ease=Ease.LINEAR)`, `on_n(chs, stagger)` | `keyframes: [...]`, `stagger` of onsets |
+| `run(ops)` | An op table, all or none: `(Op.ON, ch)`, `(Op.WAIT, 0.5)`, `(Op.SET_VALUE, ch, v)`, `(Op.TO, ch, v, {"duration": 0.1})` |
 | `cancel()` | `tl.kill()` of what the sequence added |
 
 The tween options are `duration`, `delay`, `ease`, `from_`, `cycles` (an
-int or `"forever"`), `yoyo` and `keep_velocity`, and for a field also
-`immediate`, `overwrite`, `on_start`, `on_complete`, `user` and `stagger`
-(with a list of adjacent fields). An ease is a name (`"linear"`, `"step"`,
-`"cosine"`, `"quad_in"`, `"quad_out"`, `"quad_in_out"`, `"cubic_in"`,
-`"cubic_out"`, `"cubic_in_out"`, `"log"`), a GSAP name (`"power1.out"`,
-`"power2.inOut"`, `"sine.inOut"`, `"none"`), an `EASE_*` value, or
-`(x1, y1, x2, y2)`. A channel takes one tween at a time in a sequence; a
-field takes any number, and the latest start drives it.
+int, or `math.inf` for forever), `yoyo` and `keep_velocity`, and for a
+field also `immediate`, `overwrite` (a bool: `True` kills the field's
+other tweens), `on_start`, `on_complete`, `user` and `stagger` (with a list
+of adjacent fields). An ease is an `Ease` member or a Bezier curve
+`(x1, y1, x2, y2)`; left out, it is `Ease.LINEAR`. A channel takes one
+tween at a time in a sequence; a field takes any number, and the latest
+start drives it.
+
+## Reference: the enums
+
+Each set is one `enum.IntEnum` (`IntFlag` for flags), and an argument
+takes only its member: a name, a bare int or `None` raises `TypeError`
+with the class (`ease: expected ysp.timeline.Ease, got str`). Each value
+has one name. An `Event`'s fields stay numbers; compare them with the
+members (`e.kind == Kind.ONSET`).
+
+| Class | Members | Where |
+|---|---|---|
+| `Ease` | `LINEAR`, `STEP`, `COSINE`, `QUAD_IN`, `QUAD_OUT`, `QUAD_IN_OUT`, `CUBIC_IN`, `CUBIC_OUT`, `CUBIC_IN_OUT`, `LOG`, `BEZIER` | the `ease` option, a key's third item, `keyframes()`. `BEZIER` is given as its curve, `(x1, y1, x2, y2)`; the member alone is refused |
+| `Interp` | `LINEAR`, `STEP`, `CUBIC` | `set_track(interp=)` |
+| `Kind` | `MARK`, `TRIGGER`, `ONSET`, `OFFSET`, `SET`, `CALL_START`, `CALL_COMPLETE`, `TARGET_SET` | `add()`, `add_many()`; `Event.kind`. A user kind is an int, 16 to 255 |
+| `EventFlag` (flag) | `FIRED`, `LATE`, `SKIPPED` | `Event.flags` |
+| `Op` | `ON`, `OFF`, `SET_VALUE`, `TRIGGER`, `MARK`, `WAIT`, `AT`, `TO`, `THEN` | the first item of an op (`Seq.run()`, `check_ops()`) |
+| `ErrorCode` | `OK`, `ARG`, `CLOSED`, `ORDER`, `FULL`, `BOUND`, `NOT_FOUND` | `Seq.error` |
+
+The eases have the header's names, which state the formula. GSAP's names
+for the same curves:
+
+| GSAP | `Ease` |
+|---|---|
+| `"none"` | `LINEAR` |
+| `"sine.inOut"` | `COSINE` |
+| `"power1.in"`, `"quad.in"` | `QUAD_IN` |
+| `"power1.out"`, `"quad.out"` | `QUAD_OUT` |
+| `"power1.inOut"`, `"quad.inOut"` | `QUAD_IN_OUT` |
+| `"power2.in"`, `"cubic.in"` | `CUBIC_IN` |
+| `"power2.out"`, `"cubic.out"` | `CUBIC_OUT` |
+| `"power2.inOut"`, `"cubic.inOut"` | `CUBIC_IN_OUT` |
+
+The module's other constants are numbers, not sets: `BASE_RT` (0, the RT
+clock), `ALL_BASES` (-1), `MAX_BASES`, `MAX_CHANNELS`, `KIND_USER` (16, the
+first user kind) and `LEAD_NONE` (-1.0, a `lead`).
 
 `on_start` and `on_complete` take a callable, called with no arguments
 after the frame's fields are written, or `True`, which only adds the
@@ -164,9 +205,9 @@ every slot as float32; read an `int=True` field with `.value`.
 uv run --no-project --isolated --with . --with pytest python -m pytest -q tests
 ```
 
-`tests/test_timeline.py` (25 tests) checks the manual's trial by calls and as an op
+`tests/test_timeline.py` (29 tests) checks the manual's trial by calls and as an op
 table, the landing records against the quantization rule, eases against
 their formulas, a rewind and a seek that replay a trial bit for bit, two
 timelines given the same calls, fields, callbacks, tracks, the times in
-seconds, the refusals, and that a kept `values` or `field_values` view stays valid after `close()` or the Timeline's end. [docs/timeline.md](../../../docs/timeline.md#bindings)
+seconds, the refusals, the enums (members only, one name per value), and that a kept `values` or `field_values` view stays valid after `close()` or the Timeline's end. [docs/timeline.md](../../../docs/timeline.md#bindings)
 has the per-frame cost.

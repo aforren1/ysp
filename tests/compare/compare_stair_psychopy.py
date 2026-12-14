@@ -42,7 +42,7 @@ pp_logging.console.setLevel(pp_logging.CRITICAL)
 # the antilog, so the two agree to a few ulp per step, not bit for bit.
 REL_TOL = 1e-9
 
-STEP = {"lin": yst.STEP_LIN, "log": yst.STEP_LOG, "db": yst.STEP_DB}
+STEP = {"lin": yst.StepType.LIN, "log": yst.StepType.LOG, "db": yst.StepType.DB}
 
 CASES = [
     # name, start, n_up, n_down, step_type, steps, initial_rule, min, max, p_correct
@@ -90,9 +90,9 @@ def run_case(case, responses):
     lev_ok = len(our_rev_lev) == len(their_rev_lev) and all(
         abs(x - y) <= REL_TOL * max(abs(y), 1e-300) for x, y in zip(our_rev_lev, their_rev_lev))
     # The customary PsychoPy estimate is the arithmetic mean of the last few
-    # reversal intensities. ysp_stair's EST_REVERSALS is that mean in the
+    # reversal intensities. ysp.stair's Estimator.REVERSALS is that mean in the
     # step's units, so it is comparable directly for LIN only.
-    est_ours = ours.estimate(yst.EST_REVERSALS)
+    est_ours = ours.estimate(yst.Estimator.REVERSALS)
     est_theirs = float(np.mean(their_rev_lev[-EST_WINDOW:])) if their_rev_lev else math.nan
     if step_type != "lin":
         est_theirs = float(10 ** np.mean(np.log10(their_rev_lev[-EST_WINDOW:])))

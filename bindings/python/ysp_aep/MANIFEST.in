@@ -4,16 +4,22 @@
 # sdist cannot reach, so stage a copy of the two in include/ysp/ next to setup.py first:
 #
 #     mkdir -p include/ysp && cp ../../../include/ysp/aep.h ../../../include/ysp/rt.h include/ysp/
+#     mkdir -p include/share && cp ../../../bindings/share/ysp_enum.h ../../../bindings/share/ysp_enum_py.h \
+#        ../../../bindings/share/ysp_rt_enums.h include/share/
 #     python -m build --sdist        (or: uv build --sdist)
 #
-# CI copies the same two headers in the "Stage headers into the package" step
+# CI copies the same headers in the "Stage headers into the package" step
 # of .github/workflows/ci.yml before cibuildwheel runs. The staged copies are
 # gitignored; setup.py prefers the repository root when it is present, so a
 # copy cannot shadow a newer header in a development tree.
 include include/ysp/aep.h
 include include/ysp/rt.h
+include include/share/*.h
 # setup.py names the extension source by absolute path, which sdist does not
 # pick up on its own.
 include ysp_aep_ext.c
+include ysp_aep_bind.h
+include ysp-stubs/aep.pyi
+include aep.pyi.in
 include example.py
 include tests/test_aep.py

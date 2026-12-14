@@ -119,7 +119,7 @@ text; the tests check this:
 ```python
 import ysp.trials as ytr
 
-t = ytr.Trials(n_conditions=4, reps=10, order=ytr.ORDER_FULL_RANDOM, rng=1, seed=7,
+t = ytr.Trials(n_conditions=4, reps=10, order=ytr.Order.FULL_RANDOM, rng=1, seed=7,
                vars=[ytr.var_choice("side", ["left", "right"])])
 cols = [("index", "int"), ("block", "int"), ("condition", "int"), ("outcome", "int"),
         ("side", "string"), ("trial_seed", "string"), ("rt_s", "time")]

@@ -18,7 +18,13 @@
  *     while not q.done:
  *         i = q.next()
  *         q.update(i, run_trial(q.stim_value(i)))
- *     print(q.estimate(pq.EST_MEAN))
+ *     print(q.estimate(pq.Estimator.MEAN))
+ *
+ * ENUMS (docs/bindings.md, "One way: enums"): an enum argument takes a member
+ * of its class only (PF, Select, Tiebreak, Estimator), checked with
+ * isinstance; a result is a member (Stop, ErrorCode, and ysp.rt.Policy for
+ * Async.policy: ysp.rt owns that set and this module imports its class). The
+ * tables are ysp_quest_bind.h, which the MEX file reads too.
  *
  * GIL. A call releases the GIL only when no Python callback can run inside
  * it: no rng callable (next, next_subset), and no Python pf where the call
@@ -48,6 +54,9 @@
 #define YQST_ASYNC
 #define YSP_QUEST_IMPLEMENTATION
 #include "ysp/quest.h"
+#include "ysp_enum_py.h"
+#include "ysp_rt_enums.h"
+#include "ysp_quest_bind.h"
 
 #include <string.h>
 
@@ -63,7 +72,19 @@ static PyObject* QOutOfMemory;
 static PyObject* QBusy;
 static PyObject* QTimeout;
 
-static PyObject* QStopEnum;
+/* The enum classes: this module's from ysp_quest_bind.h, and ysp.rt's Policy
+ * (imported, not re-exported: docs/bindings.md, "Shared sets"). */
+static const ysp_enum* const q_sets[] = { &yqb_e_pf, &yqb_e_select, &yqb_e_est, &yqb_e_tie, &yqb_e_stop, &yqb_e_err,
+                                          &ysp_rt_policy };
+#define Q_N_SETS ((int)(sizeof q_sets / sizeof q_sets[0]))
+static ysp_penum q_enum[Q_N_SETS];
+#define Q_PF     (&q_enum[0])
+#define Q_SELECT (&q_enum[1])
+#define Q_EST    (&q_enum[2])
+#define Q_TIE    (&q_enum[3])
+#define Q_STOP   (&q_enum[4])
+#define Q_ERR    (&q_enum[5])
+#define Q_POLICY (&q_enum[6])
 static PyObject* QTrialType;      /* namedtuple for history()            */
 static PyObject* QSnapshotType;   /* namedtuple for Async.poll()/wait()  */
 static PyObject* QQuestType;      /* the Quest heap type, for isinstance */
@@ -93,12 +114,6 @@ static PyObject* q_fail(int code) {
 static const char* q_utf8(PyObject* s, PyObject** keep) {
     *keep = PyUnicode_AsUTF8String(s);
     return *keep ? PyBytes_AsString(*keep) : NULL;
-}
-
-static PyObject* q_enum(PyObject* cls, long v) {
-    PyObject* r = PyObject_CallFunction(cls, "l", v);
-    if (!r) { PyErr_Clear(); r = PyLong_FromLong(v); }
-    return r;
 }
 
 /* ======================================================================= *
@@ -616,18 +631,23 @@ static int q_build_desc(PyObject* args, PyObject* kwds, q_build* b) {
                           "stop_trials", "stop_entropy", "stop_sd", "stop_sd_param",
                           "no_table", NULL };
     PyObject *stim, *params, *pf_fn = Py_None, *pf_batch = Py_None, *joint = Py_None,
-             *rng = Py_None;
-    int pf = -1, select = 0, tiebreak = 0, no_table = 0;
+             *rng = Py_None, *pf_o = NULL, *select_o = NULL, *tie_o = NULL;
+    int pf = -1, select = YQST_SELECT_ENTROPY, tiebreak = YQST_TIE_LOWEST, no_table = 0;
     yqst_desc* d = &b->d;
 
     memset(b, 0, sizeof(*b));
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "OO|$iOOiOiididOiiddip", kw,
-                                     &stim, &params, &pf, &pf_fn, &pf_batch,
-                                     &d->n_outcomes, &joint, &select, &d->select_param,
-                                     &d->select_quantile, &tiebreak, &d->tie_tolerance,
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "OO|$OOOiOOidOdOiiddip", kw,
+                                     &stim, &params, &pf_o, &pf_fn, &pf_batch,
+                                     &d->n_outcomes, &joint, &select_o, &d->select_param,
+                                     &d->select_quantile, &tie_o, &d->tie_tolerance,
                                      &rng, &d->subset_size, &d->stop_trials,
                                      &d->stop_entropy, &d->stop_sd, &d->stop_sd_param,
                                      &no_table))
+        return -1;
+    /* pf left out: CUSTOM with a callable, else GUMBEL (below) */
+    if (ysp_penum_arg_opt(Q_PF, pf_o, "pf", &pf) < 0 ||
+        ysp_penum_arg_opt(Q_SELECT, select_o, "select", &select) < 0 ||
+        ysp_penum_arg_opt(Q_TIE, tie_o, "tiebreak", &tiebreak) < 0)
         return -1;
     if (q_parse_axes(b, stim, d->stim, YQST_MAX_STIM_DIMS, &d->n_stim, "stim") < 0 ||
         q_parse_axes(b, params, d->param, YQST_MAX_PARAMS, &d->n_param, "params") < 0)
@@ -967,8 +987,9 @@ static PyObject* Quest_estimate(PyObject* self, PyObject* args, PyObject* kwds) 
     QuestObject* o = QO(self);
     int how = YQST_EST_MEAN, rc, i;
     double est[YQST_MAX_PARAMS];
-    PyObject* list;
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|i", kw, &how)) return NULL;
+    PyObject *list, *how_o = NULL;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|O", kw, &how_o)) return NULL;
+    if (ysp_penum_arg_opt(Q_EST, how_o, "how", &how) < 0) return NULL;
     if (q_open_enter(o) < 0) return NULL;
     rc = yqst_estimate(&o->q, (yqst_estimator)how, est);
     o->busy = 0;
@@ -1264,7 +1285,7 @@ static PyObject* Quest_get_done(PyObject* self, void* Py_UNUSED(c)) {
 }
 static PyObject* Quest_get_stop_reason(PyObject* self, void* Py_UNUSED(c)) {
     if (q_prop_enter(self) < 0) return NULL;
-    return q_enum(QStopEnum, (long)yqst_stop_reason(&QO(self)->q));
+    return ysp_penum_out(Q_STOP, (long)yqst_stop_reason(&QO(self)->q));
 }
 static PyObject* Quest_get_n_trials(PyObject* self, void* Py_UNUSED(c)) {
     if (q_prop_enter(self) < 0) return NULL;
@@ -1320,84 +1341,85 @@ static PyGetSetDef Quest_getset[] = {
 static PyMethodDef Quest_methods[] = {
     { "memory_size", (PyCFunction)(void (*)(void))Quest_memory_size,
       METH_VARARGS | METH_KEYWORDS | METH_STATIC,
-      "memory_size(stim, params, **desc) -> int: bytes the arena of a Quest with "
-      "this desc needs (yqst_memory_size), 0 for a desc the constructor would "
+      "memory_size(stim, params, **desc)\n--\n\n"
+      "Bytes the arena of a Quest with this desc needs (yqst_memory_size), 0 for a desc the constructor would "
       "reject. Takes the constructor's arguments; calls no callback." },
     { "next", Quest_next, METH_NOARGS,
-      "next() -> int: the stimulus grid index to show next. Cached until the "
-      "next update." },
+      "next($self, /)\n--\n\nThe stimulus grid index to show next. Cached until the next update." },
     { "next_subset", Quest_next_subset, METH_O,
-      "next_subset(indices) -> int: next() restricted to these stimulus indices." },
+      "next_subset($self, indices, /)\n--\n\nnext() restricted to these stimulus indices." },
     { "expected_entropy", Quest_expected_entropy, METH_O,
-      "expected_entropy(i) -> float: expected posterior entropy in bits after "
-      "showing stimulus i." },
+      "expected_entropy($self, i, /)\n--\n\nExpected posterior entropy in bits after showing stimulus i." },
     { "update", (PyCFunction)(void (*)(void))Quest_update, METH_VARARGS | METH_KEYWORDS,
-      "update(index, outcome): record outcome for the stimulus at grid index." },
+      "update($self, /, index, outcome)\n--\n\nRecord outcome for the stimulus at grid index." },
     { "update_values", (PyCFunction)(void (*)(void))Quest_update_values, METH_VARARGS | METH_KEYWORDS,
-      "update_values(stim, outcome): the same for a stimulus given by value, on "
+      "update_values($self, /, stim, outcome)\n--\n\nThe same for a stimulus given by value, on "
       "or off the grid; recorded with stim_index -1." },
     { "estimate", (PyCFunction)(void (*)(void))Quest_estimate, METH_VARARGS | METH_KEYWORDS,
-      "estimate(how=EST_MEAN) -> list[float]: one value per parameter axis." },
+      "estimate($self, /, how=Estimator.MEAN)\n--\n\nOne value per parameter axis, as a list." },
     { "quantile", (PyCFunction)(void (*)(void))Quest_quantile, METH_VARARGS | METH_KEYWORDS,
-      "quantile(axis, p) -> float: marginal quantile, a grid point." },
-    { "sd", Quest_sd, METH_O, "sd(axis) -> float: marginal posterior sd." },
+      "quantile($self, /, axis, p)\n--\n\nThe marginal quantile, a grid point." },
+    { "sd", Quest_sd, METH_O, "sd($self, axis, /)\n--\n\nThe marginal posterior sd." },
     { "marginal", Quest_marginal, METH_O,
-      "marginal(axis) -> memoryview('d'): a copy of the marginal posterior." },
+      "marginal($self, axis, /)\n--\n\nA copy of the marginal posterior, a memoryview of 'd'." },
     { "posterior", (PyCFunction)(void (*)(void))Quest_posterior, METH_VARARGS | METH_KEYWORDS,
-      "posterior(shaped=False) -> memoryview('d'): a COPY of the joint posterior, "
+      "posterior($self, /, shaped=False)\n--\n\nA COPY of the joint posterior as a memoryview of 'd', "
       "P values in C order (last axis fastest); shaped=True casts it to "
       "param_shape. numpy.asarray() views the copy without copying again." },
     { "entropy", Quest_entropy, METH_NOARGS,
-      "entropy() -> float: posterior entropy in bits, over the non-nuisance axes." },
+      "entropy($self, /)\n--\n\nThe posterior entropy in bits, over the non-nuisance axes." },
     { "p", (PyCFunction)(void (*)(void))Quest_p, METH_VARARGS | METH_KEYWORDS,
-      "p(index, params) -> tuple[float]: the K outcome probabilities at a grid "
-      "stimulus and any parameter values." },
+      "p($self, /, index, params)\n--\n\nThe K outcome probabilities at a grid "
+      "stimulus and any parameter values, as a tuple." },
     { "p_values", (PyCFunction)(void (*)(void))Quest_p_values, METH_VARARGS | METH_KEYWORDS,
-      "p_values(stim, params) -> tuple[float]: the same at any stimulus value." },
+      "p_values($self, /, stim, params)\n--\n\nThe same at any stimulus value." },
     { "simulate", (PyCFunction)(void (*)(void))Quest_simulate, METH_VARARGS | METH_KEYWORDS,
-      "simulate(index, params, u) -> int: the smallest outcome k whose cumulative "
+      "simulate($self, /, index, params, u)\n--\n\nThe smallest outcome k whose cumulative "
       "probability exceeds u, u in [0, 1) from your generator." },
     { "stim_value", (PyCFunction)(void (*)(void))Quest_stim_value, METH_VARARGS | METH_KEYWORDS,
-      "stim_value(index, axis=0) -> float" },
-    { "stim_values", Quest_stim_values, METH_O, "stim_values(index) -> tuple[float]" },
+      "stim_value($self, /, index, axis=0)\n--\n\nThe value of stimulus index on one axis." },
+    { "stim_values", Quest_stim_values, METH_O,
+      "stim_values($self, index, /)\n--\n\nThe values of stimulus index on every axis." },
     { "stim_index", Quest_stim_index, METH_O,
-      "stim_index(sub) -> int: flat index of per-axis indices." },
+      "stim_index($self, sub, /)\n--\n\nThe flat index of per-axis indices." },
     { "stim_nearest", Quest_stim_nearest, METH_O,
-      "stim_nearest(values) -> int: the grid point nearest a value on each axis." },
+      "stim_nearest($self, values, /)\n--\n\nThe grid point nearest a value on each axis." },
     { "param_value", (PyCFunction)(void (*)(void))Quest_param_value, METH_VARARGS | METH_KEYWORDS,
-      "param_value(index, axis=0) -> float" },
-    { "param_values", Quest_param_values, METH_O, "param_values(index) -> tuple[float]" },
+      "param_value($self, /, index, axis=0)\n--\n\nThe value of parameter index on one axis." },
+    { "param_values", Quest_param_values, METH_O,
+      "param_values($self, index, /)\n--\n\nThe values of parameter index on every axis." },
     { "param_index", Quest_param_index, METH_O,
-      "param_index(sub) -> int: flat index of per-axis indices." },
+      "param_index($self, sub, /)\n--\n\nThe flat index of per-axis indices." },
     { "history", Quest_history, METH_NOARGS,
-      "history() -> list[Trial]: Trial(stim, stim_index, proposed_index, outcome) "
+      "history($self, /)\n--\n\nTrial(stim, stim_index, proposed_index, outcome) "
       "named tuples, oldest first." },
     { "save", Quest_save, METH_NOARGS,
-      "save() -> bytes: a snapshot of the posterior, history, pending proposal, "
-      "tie and stop state. The table is not in it; load() rebuilds it." },
+      "save($self, /)\n--\n\nA snapshot of the posterior, history, pending proposal, "
+      "tie and stop state, as bytes. The table is not in it; load() rebuilds it." },
     { "load", (PyCFunction)(void (*)(void))Quest_load, METH_VARARGS | METH_KEYWORDS | METH_CLASS,
-      "Quest.load(data, stim, params, **desc) -> Quest: resume from save(). The "
+      "load($type, data, /, stim, params, **desc)\n--\n\nA new Quest resumed from save(). The "
       "desc must match on every number except the priors, and re-supplies the "
       "model callable and rng; put your generator's state back yourself. A "
       "mismatch raises Error naming the first field that differs." },
     { "close", Quest_close, METH_NOARGS,
-      "close(): free the arena. Idempotent; the Quest is a context manager." },
-    { "__enter__", Quest_enter, METH_NOARGS, NULL },
-    { "__exit__", Quest_exit, METH_VARARGS, NULL },
+      "close($self, /)\n--\n\nFree the arena. Idempotent; the Quest is a context manager." },
+    { "__enter__", Quest_enter, METH_NOARGS, "__enter__($self, /)\n--\n\nThe Quest itself." },
+    { "__exit__", Quest_exit, METH_VARARGS, "__exit__($self, /, *exc)\n--\n\nclose(); returns False." },
     { NULL }
 };
 
 static PyType_Slot Quest_slots[] = {
     { Py_tp_doc, (void*)
-      "Quest(stim, params, *, pf=PF_GUMBEL, pf_fn=None, pf_batch=None, "
-      "n_outcomes=0, joint_prior=None, select=SELECT_ENTROPY, select_param=0, "
-      "select_quantile=0.0, tiebreak=TIE_LOWEST, tie_tolerance=0.0, rng=None, "
+      "Quest(stim, params, *, pf=..., pf_fn=None, pf_batch=None, "
+      "n_outcomes=0, joint_prior=None, select=Select.ENTROPY, select_param=0, "
+      "select_quantile=0.0, tiebreak=Tiebreak.LOWEST, tie_tolerance=0.0, rng=None, "
       "subset_size=0, stop_trials=0, stop_entropy=0.0, stop_sd=0.0, "
-      "stop_sd_param=0, no_table=False)\n\n"
+      "stop_sd_param=0, no_table=False)\n--\n\n"
       "One ysp/quest.h QUEST+ run. `stim` and `params` are lists of axes; an "
       "axis is a number (fixed), a (lo, hi, n) tuple, a list or float buffer "
       "of values, or a dict from linspace()/values()/fixed() with a prior and "
-      "a nuisance flag. Zero means the library default, as in C." },
+      "a nuisance flag. pf left out is PF.CUSTOM with pf_fn or pf_batch, else "
+      "PF.GUMBEL. Zero means the library default, as in C." },
     { Py_tp_new, (void*)PyType_GenericNew },
     { Py_tp_init, (void*)Quest_init },
     { Py_tp_dealloc, (void*)Quest_dealloc },
@@ -1479,10 +1501,12 @@ static int Async_init(PyObject* self, PyObject* args, PyObject* kwds) {
     static char* kw[] = { "quest", "estimator", "below_normal", "pin_cpu", "queue_depth", NULL };
     AsyncObject* ao = AO(self);
     PyObject* quest;
+    PyObject* est_o = NULL;
     int estimator = YQST_EST_MEAN, below = 0, pin = 0, depth = 0, r;
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|ipii", kw, &quest, &estimator, &below, &pin,
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|Opii", kw, &quest, &est_o, &below, &pin,
                                      &depth))
         return -1;
+    if (ysp_penum_arg_opt(Q_EST, est_o, "estimator", &estimator) < 0) return -1;
     if (depth < 0 || depth > YQST_ASYNC_QUEUE) {
         PyErr_Format(QArgumentError, "queue_depth must be 0..%d", YQST_ASYNC_QUEUE);
         return -1;
@@ -1492,10 +1516,6 @@ static int Async_init(PyObject* self, PyObject* args, PyObject* kwds) {
     if (!r) { PyErr_SetString(PyExc_TypeError, "quest must be a ysp.quest.Quest"); return -1; }
     if (yqst_async_is_running(&ao->a)) {
         PyErr_SetString(QError, "this Async is running; stop it before re-initializing");
-        return -1;
-    }
-    if (estimator < YQST_EST_MEAN || estimator > YQST_EST_MEDIAN) {
-        PyErr_SetString(QArgumentError, "estimator must be one of the EST_* values");
         return -1;
     }
     Py_INCREF(quest);
@@ -1615,17 +1635,22 @@ static PyObject* Async_submit_values(PyObject* self, PyObject* args, PyObject* k
 
 static PyObject* a_snapshot(AsyncObject* ao, const yqst_snapshot* s) {
     QuestObject* qo = QO(ao->quest);
-    PyObject *stim, *est, *stop, *r;
+    PyObject *stim, *est, *stop, *rc, *r;
     stim = q_tuple_d(s->stim, qo->n_stim_dims);
     est = q_tuple_d(s->estimate, qo->n_param_dims);
-    stop = q_enum(QStopEnum, (long)s->stop);
-    if (!stim || !est || !stop) { Py_XDECREF(stim); Py_XDECREF(est); Py_XDECREF(stop); return NULL; }
-    r = PyObject_CallFunction(QSnapshotType, "kiOiiOOOdd", (unsigned long)s->seq, s->proposed,
-                              stim, s->update_rc, s->n_trials, s->done ? Py_True : Py_False,
+    stop = ysp_penum_out(Q_STOP, (long)s->stop);
+    rc = ysp_penum_out(Q_ERR, (long)s->update_rc);
+    if (!stim || !est || !stop || !rc) {
+        Py_XDECREF(stim); Py_XDECREF(est); Py_XDECREF(stop); Py_XDECREF(rc);
+        return NULL;
+    }
+    r = PyObject_CallFunction(QSnapshotType, "kiOOiOOOdd", (unsigned long)s->seq, s->proposed,
+                              stim, rc, s->n_trials, s->done ? Py_True : Py_False,
                               stop, est, s->entropy, s->sd);
     Py_DECREF(stim);
     Py_DECREF(est);
     Py_DECREF(stop);
+    Py_DECREF(rc);
     return r;
 }
 
@@ -1685,7 +1710,7 @@ static PyObject* Async_get_pending(PyObject* self, void* Py_UNUSED(c)) {
 }
 
 static PyObject* Async_get_policy(PyObject* self, void* Py_UNUSED(c)) {
-    return PyLong_FromLong((long)yqst_async_policy(&AO(self)->a));
+    return ysp_penum_out(Q_POLICY, (long)yqst_async_policy(&AO(self)->a));
 }
 
 static PyObject* Async_get_running(PyObject* self, void* Py_UNUSED(c)) {
@@ -1703,8 +1728,9 @@ static PyGetSetDef Async_getset[] = {
       "Responses queued and not yet applied. Takes the queue's mutex; for a log "
       "line, not a frame loop.", NULL },
     { "policy", Async_get_policy, NULL,
-      "The thread's scheduling rung (ASYNC_NORMAL or ASYNC_BELOW_NORMAL while "
-      "running, ASYNC_NONE otherwise). Log it.", NULL },
+      "The thread's scheduling rung, a ysp.rt.Policy: NORMAL, or BELOW_NORMAL "
+      "when below_normal was asked for and granted, while running; NONE "
+      "otherwise. Log it.", NULL },
     { "running", Async_get_running, NULL, "True between start() and stop().", NULL },
     { "quest", Async_get_quest, NULL, "The Quest this Async drives.", NULL },
     { NULL }
@@ -1712,33 +1738,33 @@ static PyGetSetDef Async_getset[] = {
 
 static PyMethodDef Async_methods[] = {
     { "start", Async_start, METH_NOARGS,
-      "start(): take over the Quest, publish the first proposal (seq 0) and "
+      "start($self, /)\n--\n\nTake over the Quest, publish the first proposal (seq 0) and "
       "start the thread. The Quest refuses every call until stop()." },
     { "stop", Async_stop, METH_NOARGS,
-      "stop(): apply every queued response, join the thread and hand the Quest "
+      "stop($self, /)\n--\n\nApply every queued response, join the thread and hand the Quest "
       "back. Idempotent." },
     { "submit", (PyCFunction)(void (*)(void))Async_submit, METH_VARARGS | METH_KEYWORDS,
-      "submit(index, outcome) -> int: queue one trial; returns its seq. Raises "
+      "submit($self, /, index, outcome)\n--\n\nQueue one trial; returns its seq. Raises "
       "Busy when the queue is full (nothing was queued; retry next frame)." },
     { "submit_values", (PyCFunction)(void (*)(void))Async_submit_values, METH_VARARGS | METH_KEYWORDS,
-      "submit_values(stim, outcome) -> int: the same for an off-grid stimulus. "
+      "submit_values($self, /, stim, outcome)\n--\n\nThe same for an off-grid stimulus. "
       "Refused when the model is a Python callable." },
     { "poll", Async_poll, METH_NOARGS,
-      "poll() -> (seq, Snapshot): the newest snapshot and the seq it accounts "
+      "poll($self, /)\n--\n\n(seq, Snapshot): the newest snapshot and the seq it accounts "
       "for. `poll()[0] >= seq` is the 'is the next stimulus ready?' test." },
     { "wait", (PyCFunction)(void (*)(void))Async_wait, METH_VARARGS | METH_KEYWORDS,
-      "wait(seq, timeout_s=None) -> (seq, Snapshot): block, with the GIL "
+      "wait($self, /, seq, timeout_s=None)\n--\n\n(seq, Snapshot): block, with the GIL "
       "released, until the thread has finished `seq`. Raises Timeout, or "
       "Closed if the thread stopped without reaching it. A stop() racing the "
       "wait drains first, so a seq already queued still returns." },
-    { "__enter__", Async_enter, METH_NOARGS, NULL },
-    { "__exit__", Async_exit, METH_VARARGS, NULL },
+    { "__enter__", Async_enter, METH_NOARGS, "__enter__($self, /)\n--\n\nstart() unless running; the Async itself." },
+    { "__exit__", Async_exit, METH_VARARGS, "__exit__($self, /, *exc)\n--\n\nstop(); returns False." },
     { NULL }
 };
 
 static PyType_Slot Async_slots[] = {
     { Py_tp_doc, (void*)
-      "Async(quest, estimator=EST_MEAN, below_normal=False, pin_cpu=0, queue_depth=0)\n\n"
+      "Async(quest, estimator=Estimator.MEAN, below_normal=False, pin_cpu=0, queue_depth=0)\n--\n\n"
       "yqst_async: a background C thread that owns `quest` between start() and "
       "stop(), applies submitted responses and publishes a Snapshot after each. "
       "queue_depth caps how many responses may wait (0 = ASYNC_QUEUE; 1 keeps "
@@ -1837,21 +1863,22 @@ static PyObject* mod_prior_normal(PyObject* Py_UNUSED(m), PyObject* args, PyObje
 }
 
 static PyObject* mod_strerror(PyObject* Py_UNUSED(m), PyObject* arg) {
-    long c = PyLong_AsLong(arg);
-    if (c == -1 && PyErr_Occurred()) return NULL;
-    return PyUnicode_FromString(yqst_strerror((int)c));
+    int c;
+    if (ysp_penum_arg(Q_ERR, arg, "code", &c) < 0) return NULL;
+    return PyUnicode_FromString(yqst_strerror(c));
 }
 
 static PyMethodDef module_methods[] = {
     { "linspace", (PyCFunction)(void (*)(void))mod_linspace, METH_VARARGS | METH_KEYWORDS,
-      "linspace(lo, hi, n, *, prior=None, nuisance=False) -> dict: an axis." },
+      "linspace($module, /, lo, hi, n, *, prior=None, nuisance=False)\n--\n\nAn axis of n points from lo to hi, as a dict." },
     { "values", (PyCFunction)(void (*)(void))mod_values, METH_VARARGS | METH_KEYWORDS,
-      "values(values, *, prior=None, nuisance=False) -> dict: an explicit axis." },
-    { "fixed", mod_fixed, METH_O, "fixed(value) -> dict: a one-point axis." },
+      "values($module, /, values, *, prior=None, nuisance=False)\n--\n\nAn explicit axis, as a dict." },
+    { "fixed", mod_fixed, METH_O, "fixed($module, value, /)\n--\n\nA one-point axis, as a dict." },
     { "prior_normal", (PyCFunction)(void (*)(void))mod_prior_normal, METH_VARARGS | METH_KEYWORDS,
-      "prior_normal(axis, mean, sd) -> list[float]: unnormalized Gaussian weights "
+      "prior_normal($module, /, axis, mean, sd)\n--\n\nUnnormalized Gaussian weights "
       "over the axis's points, for an axis prior." },
-    { "strerror", mod_strerror, METH_O, "strerror(code) -> str" },
+    { "strerror", mod_strerror, METH_O,
+      "strerror($module, code, /)\n--\n\nThe library's text for an ErrorCode (a Snapshot's update_rc)." },
     { NULL }
 };
 
@@ -1881,43 +1908,6 @@ static PyObject* q_add_exc2(PyObject* m, const char* qualname, const char* attr,
     return e;
 }
 
-typedef struct { const char* name; long value; } q_member;
-
-static PyObject* q_add_enum(PyObject* m, PyObject* enum_mod, const char* cls_name,
-                            const char* prefix, const q_member* mem, int n) {
-    PyObject *base = NULL, *members = NULL, *args = NULL, *kwargs = NULL, *cls = NULL;
-    int i;
-    base = PyObject_GetAttrString(enum_mod, "IntEnum");
-    if (!base) goto fail;
-    members = PyList_New(n);
-    if (!members) goto fail;
-    for (i = 0; i < n; i++) {
-        PyObject* t = Py_BuildValue("(sl)", mem[i].name, mem[i].value);
-        if (!t) goto fail;
-        PyList_SetItem(members, i, t);
-    }
-    args = Py_BuildValue("(sO)", cls_name, members);
-    kwargs = Py_BuildValue("{s:s}", "module", "ysp.quest");
-    if (!args || !kwargs) goto fail;
-    cls = PyObject_Call(base, args, kwargs);
-    if (!cls) goto fail;
-    Py_INCREF(cls);
-    if (PyModule_AddObject(m, cls_name, cls) < 0) { Py_DECREF(cls); goto fail; }
-    for (i = 0; i < n; i++) {
-        char full[64];
-        PyObject* v = PyObject_GetAttrString(cls, mem[i].name);
-        if (!v) goto fail;
-        PyOS_snprintf(full, sizeof(full), "%s_%s", prefix, mem[i].name);
-        if (PyModule_AddObject(m, full, v) < 0) { Py_DECREF(v); goto fail; }
-    }
-    Py_DECREF(base); Py_DECREF(members); Py_DECREF(args); Py_DECREF(kwargs);
-    return cls;
-fail:
-    Py_XDECREF(base); Py_XDECREF(members); Py_XDECREF(args); Py_XDECREF(kwargs);
-    Py_XDECREF(cls);
-    return NULL;
-}
-
 static PyObject* q_namedtuple(PyObject* coll, const char* name, PyObject* fields) {
     PyObject *nt, *a, *k, *r = NULL;
     nt = PyObject_GetAttrString(coll, "namedtuple");
@@ -1929,21 +1919,8 @@ static PyObject* q_namedtuple(PyObject* coll, const char* name, PyObject* fields
 }
 
 PyMODINIT_FUNC PyInit_quest(void) {
-    static const q_member pf_m[] = { { "GUMBEL", YQST_PF_GUMBEL }, { "WEIBULL", YQST_PF_WEIBULL },
-                                     { "LOGISTIC", YQST_PF_LOGISTIC }, { "NORMAL", YQST_PF_NORMAL },
-                                     { "HYPSEC", YQST_PF_HYPSEC }, { "CUSTOM", YQST_PF_CUSTOM } };
-    static const q_member sel_m[] = { { "ENTROPY", YQST_SELECT_ENTROPY },
-                                      { "QUANTILE", YQST_SELECT_QUANTILE },
-                                      { "MEAN", YQST_SELECT_MEAN }, { "MODE", YQST_SELECT_MODE } };
-    static const q_member est_m[] = { { "MEAN", YQST_EST_MEAN }, { "MODE", YQST_EST_MODE },
-                                      { "MEDIAN", YQST_EST_MEDIAN } };
-    static const q_member tie_m[] = { { "LOWEST", YQST_TIE_LOWEST }, { "NEAREST", YQST_TIE_NEAREST },
-                                      { "ALTERNATE", YQST_TIE_ALTERNATE },
-                                      { "RANDOM", YQST_TIE_RANDOM } };
-    static const q_member stop_m[] = { { "NONE", YQST_STOP_NONE }, { "TRIALS", YQST_STOP_TRIALS },
-                                       { "ENTROPY", YQST_STOP_ENTROPY }, { "SD", YQST_STOP_SD },
-                                       { "FULL", YQST_STOP_FULL } };
-    PyObject *m, *type, *mod = NULL, *cls, *fields;
+    PyObject *m, *type, *mod = NULL, *fields;
+    int i;
 
     m = PyModule_Create(&ysp_quest_module);
     if (!m) return NULL;
@@ -1979,15 +1956,8 @@ PyMODINIT_FUNC PyInit_quest(void) {
 
     mod = PyImport_ImportModule("enum");
     if (!mod) goto fail;
-    if (!(cls = q_add_enum(m, mod, "PF", "PF", pf_m, 6))) goto fail;
-    Py_DECREF(cls);
-    if (!(cls = q_add_enum(m, mod, "Select", "SELECT", sel_m, 4))) goto fail;
-    Py_DECREF(cls);
-    if (!(cls = q_add_enum(m, mod, "Estimator", "EST", est_m, 3))) goto fail;
-    Py_DECREF(cls);
-    if (!(cls = q_add_enum(m, mod, "Tiebreak", "TIE", tie_m, 4))) goto fail;
-    Py_DECREF(cls);
-    if (!(QStopEnum = q_add_enum(m, mod, "Stop", "STOP", stop_m, 5))) goto fail;
+    for (i = 0; i < Q_N_SETS; i++)
+        if (ysp_penum_init(&q_enum[i], q_sets[i], m, "ysp.quest", mod) < 0) goto fail;
     Py_CLEAR(mod);
 
     mod = PyImport_ImportModule("collections");
@@ -2009,22 +1979,13 @@ PyMODINIT_FUNC PyInit_quest(void) {
 
     /* From the compiled implementation, so it names the header actually built
      * in; the tests check pyproject.toml against it. */
-    if (PyModule_AddStringConstant(m, "__version__", YQST_VERSION_STRING ".1") < 0) goto fail;   /* .1: the CPython 3.10 floor (2026-10-27) */
-    PyModule_AddIntConstant(m, "ERR_ARG", YQST_ERR_ARG);
-    PyModule_AddIntConstant(m, "ERR_CLOSED", YQST_ERR_CLOSED);
-    PyModule_AddIntConstant(m, "ERR_FULL", YQST_ERR_FULL);
-    PyModule_AddIntConstant(m, "ERR_MEMORY", YQST_ERR_MEMORY);
-    PyModule_AddIntConstant(m, "ERR_BUSY", YQST_ERR_BUSY);
-    PyModule_AddIntConstant(m, "ERR_TIMEOUT", YQST_ERR_TIMEOUT);
+    /* .2: enums as members only, Policy from ysp.rt, the stub (2026-12-14); .1 was the CPython 3.10 floor */
+    if (PyModule_AddStringConstant(m, "__version__", YQST_VERSION_STRING ".2") < 0) goto fail;
     PyModule_AddIntConstant(m, "MAX_STIM_DIMS", YQST_MAX_STIM_DIMS);
     PyModule_AddIntConstant(m, "MAX_PARAMS", YQST_MAX_PARAMS);
     PyModule_AddIntConstant(m, "MAX_OUTCOMES", YQST_MAX_OUTCOMES);
     PyModule_AddIntConstant(m, "MAX_TRIALS", YQST_MAX_TRIALS);
     PyModule_AddIntConstant(m, "ASYNC_QUEUE", YQST_ASYNC_QUEUE);
-    /* ysp/rt.h's yrt_policy, named as ysp.serial and ysp.parallel name it. */
-    PyModule_AddIntConstant(m, "ASYNC_NONE", YRT_POLICY_NONE);
-    PyModule_AddIntConstant(m, "ASYNC_NORMAL", YRT_POLICY_NORMAL);
-    PyModule_AddIntConstant(m, "ASYNC_BELOW_NORMAL", YRT_POLICY_BELOW_NORMAL);
     return m;
 
 fail:

@@ -9,8 +9,12 @@ REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 # stale staged copy cannot shadow it. Isolated builds (sdist / cibuildwheel see
 # only this directory) get the header staged in include/ysp/ next to this file by CI. One
 # directory serves both cases: the async layer makes ysp/aep.h include
-# ysp/rt.h, and the two headers are always staged together.
-HEADER_DIR = os.path.join(REPO_ROOT, "include") if os.path.exists(os.path.join(REPO_ROOT, "include", "ysp", "aep.h")) else os.path.join(HERE, "include")
+# ysp/rt.h, and the two headers are always staged together. The enum tables
+# of bindings/share/ follow the same rule, staged in include/share/.
+if os.path.exists(os.path.join(REPO_ROOT, "include", "ysp", "aep.h")):
+    INCLUDE_DIRS = [os.path.join(REPO_ROOT, "include"), os.path.join(REPO_ROOT, "bindings", "share")]
+else:
+    INCLUDE_DIRS = [os.path.join(HERE, "include"), os.path.join(HERE, "include", "share")]
 
 extra_compile_args = []
 extra_link_args = []
@@ -45,7 +49,9 @@ PY_LIMITED = 0x030A0000
 ext = Extension(
     name="ysp.aep",
     sources=["ysp_aep_ext.c"],
-    include_dirs=[HEADER_DIR],  # for "ysp/aep.h" and the "ysp/rt.h" it includes
+    # "ysp/aep.h", the "ysp/rt.h" it includes, the shared enum tables and
+    # ysp_aep_bind.h (this folder)
+    include_dirs=INCLUDE_DIRS + [HERE],
     # YAEP_ASYNC compiles the async layer (and ysp/rt.h's pump) in; the binding
     # always ships it, because a Python trial loop is where it pays.
     define_macros=[("Py_LIMITED_API", hex(PY_LIMITED)), ("YAEP_ASYNC", "1"),
@@ -60,13 +66,15 @@ ext = Extension(
 # in pyproject.toml only. setuptools >= 77 ignores a setup.py copy of a field
 # pyproject.toml also declares, and warns about it, so two sources of truth here
 # would silently drift. This call carries only what pyproject.toml cannot say:
-# the C extension and the abi3 wheel tag.
+# the C extension, the type stub (tools/gen_stubs.py, PEP 561's stub-only
+# layout: docs/bindings.md, "Type stubs") and the abi3 wheel tag.
 setup(
     ext_modules=[ext],
-    # `ysp` is a PEP 420 namespace: no __init__.py, nothing to package. An
-    # explicit empty list also stops setuptools auto-discovery from treating
-    # the ysp/ directory (kept for in-place builds) or tests/ as a package.
-    packages=[],
+    # `ysp` is a PEP 420 namespace: no __init__.py. The one package is the
+    # stub folder; naming it also stops setuptools auto-discovery from
+    # treating the ysp/ directory (kept for in-place builds) or tests/ as one.
+    packages=["ysp-stubs"],
+    package_data={"ysp-stubs": ["aep.pyi"]},
     # Build a cp310-abi3 wheel rather than a version-specific one.
     # build_ext decides whether to recompile by file dates alone, so an object
     # left in build/ from another YSP_AEP_MAX_TRIALS (or another header) would

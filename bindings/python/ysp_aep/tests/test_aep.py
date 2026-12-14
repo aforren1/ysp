@@ -11,9 +11,12 @@ import os
 import random
 import re
 
+import enum
+
 import pytest
 
 import ysp.aep as yaep
+import ysp.rt
 
 try:
     import numpy as np
@@ -50,7 +53,7 @@ def run_1d(acq, stream, trials=100):
     return abs(thr - THR75)
 
 
-@pytest.mark.parametrize("acq", [yaep.ACQ_LSE, yaep.ACQ_EAVC])
+@pytest.mark.parametrize("acq", [yaep.Acq.LSE, yaep.Acq.EAVC])
 def test_1d_threshold_recovery(acq):
     errs = [run_1d(acq, s) for s in range(8)]
     mean = sum(errs) / len(errs)
@@ -58,11 +61,82 @@ def test_1d_threshold_recovery(acq):
     assert mean < 0.08
 
 
-def test_string_enum_names_match_constants():
-    a = yaep.GP(lo=[0], hi=[1], acq="EAVC", kernel="rbf", link="probit",
+def test_defaults_are_the_first_members():
+    a = yaep.GP(lo=[0], hi=[1], acq=yaep.Acq.EAVC, kernel=yaep.Kernel.RBF, link=yaep.Link.PROBIT,
               target_p=0.75, stop_trials=5)
-    b = yaep.GP(lo=[0], hi=[1], acq=yaep.ACQ_EAVC, target_p=0.75, stop_trials=5)
+    b = yaep.GP(lo=[0], hi=[1], acq=yaep.Acq.EAVC, target_p=0.75, stop_trials=5)
     assert a.next() == b.next()
+
+
+# --- one way for enums (docs/bindings.md, "One way: enums") -------------------
+
+def test_enum_classes_and_values():
+    want = {
+        yaep.Lik: [("BERNOULLI", 0), ("ORDINAL", 1), ("CATEGORICAL", 2), ("GAUSSIAN", 3), ("PAIRWISE", 4)],
+        yaep.Kernel: [("RBF", 0), ("SEMIP", 1)],
+        yaep.Link: [("PROBIT", 0), ("LOGIT", 1)],
+        yaep.Model: [("GP", 0), ("PSYCHOMETRIC", 1)],
+        yaep.DimKind: [("CONTINUOUS", 0), ("INTEGER", 1), ("CATEGORICAL", 2)],
+        yaep.Acq: [("LSE", 0), ("EAVC", 1), ("LOCALMI", 2), ("BALV", 3), ("BALD", 4), ("RANDOM", 5),
+                   ("UCB", 6), ("EI", 7), ("THOMPSON", 8)],
+        yaep.Stop: [("NONE", 0), ("TRIALS", 1), ("THRESHOLD_SD", 2), ("FULL", 3)],
+        yaep.ErrorCode: [("OK", 0), ("ARG", -1), ("CLOSED", -2), ("FULL", -3), ("MEMORY", -4),
+                         ("NOCROSS", -5), ("NUMERIC", -6), ("BUSY", -7), ("TIMEOUT", -8)],
+    }
+    for cls, members in want.items():
+        assert issubclass(cls, enum.IntEnum) and cls.__module__ == "ysp.aep" and cls.__doc__
+        assert [(m.name, int(m)) for m in cls] == members
+
+
+def test_no_flat_constants_or_second_spellings():
+    public = sorted(n for n in vars(yaep) if not n.startswith("_"))
+    assert public == sorted([
+        "Acq", "Async", "Busy", "DimKind", "Error", "ErrorCode", "Full", "GP", "Hyper", "Kernel", "Lik", "Link",
+        "Model", "NoCross", "Numeric", "Priors", "Snapshot", "Stop", "Timeout", "ASYNC_QUEUE", "MAX_DIMS",
+        "MAX_OUTCOMES", "MAX_TRIALS", "QUAD_N", "memory_size", "simulate_outcome"])
+    # ysp.rt owns Policy: imported, not re-exported
+    assert not hasattr(yaep, "Policy")
+
+
+@pytest.mark.parametrize("key, bad, cls", [
+    ("acq", "eavc", "Acq"), ("acq", 1, "Acq"), ("acq", True, "Acq"), ("acq", None, "Acq"),
+    ("lik", "gaussian", "Lik"), ("lik", 3, "Lik"), ("lik", yaep.Kernel.SEMIP, "Lik"),
+    ("kernel", "rbf", "Kernel"), ("link", 1, "Link"), ("model", "gp", "Model"),
+    ("acq", yaep.Lik.ORDINAL, "Acq"),
+])
+def test_an_enum_takes_its_member_only(key, bad, cls):
+    with pytest.raises(TypeError, match=r"%s: expected ysp\.aep\.%s, got " % (key, cls)):
+        yaep.GP(lo=[0], hi=[1], target_p=0.75, stop_trials=5, **{key: bad})
+    with pytest.raises(TypeError, match=r"expected ysp\.aep\.%s" % cls):
+        yaep.memory_size(lo=[0], hi=[1], target_p=0.75, stop_trials=5, **{key: bad})
+
+
+def test_dim_kind_takes_members_only():
+    base = dict(lo=[0.0, 0.0], hi=[2.0, 1.0], intensity_dim=1, target_p=0.75, stop_trials=5, dim_levels=[3, 0])
+    yaep.GP(dim_kind=[yaep.DimKind.CATEGORICAL, yaep.DimKind.CONTINUOUS], **base)
+    for bad in (["categorical", "continuous"], [2, 0], [yaep.DimKind.CATEGORICAL, 0], None):
+        with pytest.raises(TypeError, match=r"dim_kind: expected (a list of )?ysp\.aep\.DimKind, got "):
+            yaep.GP(dim_kind=bad, **base)
+
+
+def test_results_are_members():
+    g = yaep.GP(lo=[0.0], hi=[1.0], target_p=0.75, stop_trials=2)
+    assert g.stop_reason is yaep.Stop.NONE
+    g.update([0.3], 0)
+    g.update([0.7], 1)
+    assert g.done and g.stop_reason is yaep.Stop.TRIALS
+    with pytest.raises(yaep.Error) as ei:
+        g.candidate(10 ** 6)
+    assert type(ei.value.code) is yaep.ErrorCode
+    a = yaep.Async(yaep.GP(lo=[0.0], hi=[1.0], target_p=0.75, stop_trials=50))
+    assert a.policy is ysp.rt.Policy.NONE   # not running
+    with a:
+        assert type(a.policy) is ysp.rt.Policy
+        seq = a.submit([0.5], 1)
+        _, snap = a.wait(seq, 10.0)
+        assert snap.update_rc is yaep.ErrorCode.OK
+        assert type(snap.threshold_rc) is yaep.ErrorCode
+        assert type(snap.stop) is yaep.Stop and snap.stop is yaep.Stop.NONE
 
 
 # --- the other likelihoods ----------------------------------------------------
@@ -70,8 +144,8 @@ def test_string_enum_names_match_constants():
 def test_ordinal_40_trials():
     u = random.Random(55)
     cut = [0.0, 1.0, 2.0]
-    g = yaep.GP(lo=[0.0], hi=[1.0], lik=yaep.LIK_ORDINAL, n_outcomes=4,
-              target_outcome=2, target_p=0.5, acq=yaep.ACQ_BALD, grid=[33],
+    g = yaep.GP(lo=[0.0], hi=[1.0], lik=yaep.Lik.ORDINAL, n_outcomes=4,
+              target_outcome=2, target_p=0.5, acq=yaep.Acq.BALD, grid=[33],
               n_init=8, fit=True, fit_every=20, hyperparams={"cutpoint": cut},
               stop_trials=40)
     while not g.done:
@@ -92,8 +166,8 @@ def test_ordinal_40_trials():
 
 def test_categorical_40_trials():
     u = random.Random(66)
-    g = yaep.GP(lo=[0.0], hi=[1.0], lik="categorical", n_outcomes=3,
-              target_outcome=1, target_p=0.5, acq=yaep.ACQ_BALV, grid=[25],
+    g = yaep.GP(lo=[0.0], hi=[1.0], lik=yaep.Lik.CATEGORICAL, n_outcomes=3,
+              target_outcome=1, target_p=0.5, acq=yaep.Acq.BALV, grid=[25],
               n_init=10, stop_trials=40)
     while not g.done:
         _, x = g.next()
@@ -111,7 +185,7 @@ def test_categorical_40_trials():
 
 def test_gaussian_40_trials():
     u = random.Random(44)
-    g = yaep.GP(lo=[0.0], hi=[1.0], lik=yaep.LIK_GAUSSIAN, acq=yaep.ACQ_BALV,
+    g = yaep.GP(lo=[0.0], hi=[1.0], lik=yaep.Lik.GAUSSIAN, acq=yaep.Acq.BALV,
               target_value=0.5, grid=[33], n_init=6, fit=True, fit_every=20,
               stop_trials=40)
     while not g.done:
@@ -188,7 +262,7 @@ def responder(seed):
 
 
 ASYNC_DESC = dict(lo=[0.0, 0.0], hi=[1.0, 1.0], intensity_dim=1,
-                  target_p=0.75, acq="eavc", grid=[9, 17], n_init=6, fit=True,
+                  target_p=0.75, acq=yaep.Acq.EAVC, grid=[9, 17], n_init=6, fit=True,
                   fit_every=10, stop_trials=40)
 
 
@@ -206,7 +280,7 @@ def test_async_reproduces_sync():
     async_x = []
     with yaep.Async(g2, context=[0.5]) as a:
         assert a.running
-        assert a.policy in (yaep.POLICY_NORMAL, yaep.POLICY_BELOW_NORMAL)
+        assert a.policy in (ysp.rt.Policy.NORMAL, ysp.rt.Policy.BELOW_NORMAL)
         seq, snap = a.poll()
         assert seq == 0
         with pytest.raises(yaep.Busy):
@@ -225,12 +299,12 @@ def test_async_reproduces_sync():
     thr = g2.threshold([0.5])
     assert thr == g1.threshold([0.5])
     assert (last.threshold, last.threshold_lo, last.threshold_hi) == thr
-    assert last.n_trials == 40 and last.stop == yaep.STOP_TRIALS
+    assert last.n_trials == 40 and last.stop == yaep.Stop.TRIALS
 
 
 def test_async_busy_timeout_and_rules():
     g = yaep.GP(lo=[0.0, 0.0], hi=[1.0, 1.0], intensity_dim=1, target_p=0.75,
-              acq="eavc", grid=[33, 33], n_init=2, stop_trials=200)
+              acq=yaep.Acq.EAVC, grid=[33, 33], n_init=2, stop_trials=200)
     a = yaep.Async(g, context=0.5)
     a.start()
     try:
@@ -242,7 +316,7 @@ def test_async_busy_timeout_and_rules():
             try:
                 seqs.append(a.submit([0.5, (k % 10) / 10], k % 2))
             except yaep.Busy as e:
-                assert e.code == yaep.ERR_BUSY
+                assert e.code == yaep.ErrorCode.BUSY
                 busy += 1
         assert busy > 0
         assert a.pending <= yaep.ASYNC_QUEUE
@@ -283,17 +357,17 @@ def test_bad_desc():
     with pytest.raises(ValueError):
         yaep.GP(lo=[0, 0], hi=[1], stop_trials=5)
     with pytest.raises(ValueError):
-        yaep.GP(lo=[0], hi=[1], stop_trials=5, acq="nope")
+        yaep.GP(lo=[0], hi=[1], stop_trials=5, grid=[-1])
 
 
 def test_nocross_and_full():
     g = yaep.GP(lo=[0.0], hi=[1.0], target_p=0.75, stop_trials=3, max_trials=3)
     with pytest.raises(yaep.NoCross) as ei:
         g.threshold()                  # the prior is flat at p = 0.5
-    assert ei.value.code == yaep.ERR_NOCROSS
+    assert ei.value.code == yaep.ErrorCode.NOCROSS
     for k in range(3):
         g.update([0.5], k % 2)
-    assert g.done and g.stop_reason in (yaep.STOP_TRIALS, yaep.STOP_FULL)
+    assert g.done and g.stop_reason in (yaep.Stop.TRIALS, yaep.Stop.FULL)
     with pytest.raises(yaep.Full):
         g.update([0.5], 1)
     with pytest.raises(yaep.Full):
@@ -303,13 +377,13 @@ def test_nocross_and_full():
 def test_numeric_keeps_the_trial():
     # A noiseless Gaussian model with duplicate stimuli: the kernel matrix is
     # singular, which is the one reliable way to make a Cholesky fail.
-    g = yaep.GP(lo=[0.0], hi=[1.0], lik="gaussian", acq="balv", stop_trials=10,
+    g = yaep.GP(lo=[0.0], hi=[1.0], lik=yaep.Lik.GAUSSIAN, acq=yaep.Acq.BALV, stop_trials=10,
               hyperparams={"noise_sd": 1e-200, "outputscale": 1.0,
                      "lengthscale": [0.5], "mean": 1e-12}, jitter=1e-300)
     g.update_real([0.5], 0.0)
     with pytest.raises(yaep.Numeric) as ei:
         g.update_real([0.5], 1.0)
-    assert ei.value.code == yaep.ERR_NUMERIC
+    assert ei.value.code == yaep.ErrorCode.NUMERIC
     assert g.n_trials == 2
     assert math.isfinite(g.predict_p(0.5))
 
@@ -318,7 +392,7 @@ def test_argument_errors_and_close():
     g = yaep.GP(lo=[0.0], hi=[1.0], target_p=0.75, stop_trials=5)
     with pytest.raises(yaep.Error) as ei:
         g.update([1.5], 1)
-    assert ei.value.code == yaep.ERR_ARG
+    assert ei.value.code == yaep.ErrorCode.ARG
     with pytest.raises(ValueError):
         g.update([0.1, 0.2], 1)
     with pytest.raises(yaep.Error):
@@ -326,7 +400,7 @@ def test_argument_errors_and_close():
     g.close()
     with pytest.raises(yaep.Error) as ei:
         g.next()
-    assert ei.value.code == yaep.ERR_CLOSED
+    assert ei.value.code == yaep.ErrorCode.CLOSED
 
 
 # --- odds and ends --------------------------------------------------------------
@@ -335,7 +409,7 @@ def test_memory_size_is_the_layout():
     base = dict(lo=[0, 0], hi=[1, 1], n_candidates=512, max_trials=512,
                 target_p=0.75, stop_trials=5)
     lse = yaep.GP.memory_size(**base)
-    eavc = yaep.memory_size(acq="eavc", **base)
+    eavc = yaep.memory_size(acq=yaep.Acq.EAVC, **base)
     # EAVC adds exactly the M x M look-ahead covariance and its M x N block.
     assert eavc - lse == 512 * 512 * 8 + 512 * 512 * 8
     with pytest.raises(yaep.Error):
@@ -381,13 +455,13 @@ def test_hyper_object_and_candidates():
 
 def test_rng_callable():
     r = random.Random(5)
-    g = yaep.GP(lo=[0.0], hi=[1.0], acq="random", stop_trials=10, rng=r.random)
+    g = yaep.GP(lo=[0.0], hi=[1.0], acq=yaep.Acq.RANDOM, stop_trials=10, rng=r.random)
     idx, x = g.next()
     assert idx == -1 and 0.0 <= x[0] <= 1.0
 
     def broken():
         raise RuntimeError("generator failed")
-    g = yaep.GP(lo=[0.0], hi=[1.0], acq="random", stop_trials=10, rng=broken,
+    g = yaep.GP(lo=[0.0], hi=[1.0], acq=yaep.Acq.RANDOM, stop_trials=10, rng=broken,
               n_init=0)
     for k in range(4):
         g.update([k / 4], k % 2)
@@ -432,8 +506,9 @@ def test_second_async_cannot_take_or_release_the_gp():
 
 
 def test_version_matches_pyproject():
-    # pyproject.toml's version is a copy; __version__ comes from the header
-    # compiled into the extension. Fail when the two drift.
+    # pyproject.toml's version is a copy; __version__ is the header's
+    # compiled into the extension plus the binding's fourth number. Fail
+    # when the two drift.
     path = os.path.join(os.path.dirname(__file__), "..", "pyproject.toml")
     if not os.path.exists(path):
         pytest.skip("pyproject.toml is not beside the tests")
@@ -464,13 +539,13 @@ def test_refine_steps():
 def test_psychometric_model():
     # The header rejects what the model cannot carry, at open.
     base = dict(lo=[0.0, 0.0], hi=[1.0, 1.0], intensity_dim=1, target_p=0.75,
-                stop_trials=60, model="psychometric")
-    for bad in (dict(kernel="semip"), dict(lik="categorical", n_outcomes=3),
-                dict(lik="gaussian")):
+                stop_trials=60, model=yaep.Model.PSYCHOMETRIC)
+    for bad in (dict(kernel=yaep.Kernel.SEMIP), dict(lik=yaep.Lik.CATEGORICAL, n_outcomes=3),
+                dict(lik=yaep.Lik.GAUSSIAN)):
         with pytest.raises(yaep.Error):
             yaep.GP(**dict(base, **bad))
     # The look-ahead acquisitions are accepted since ysp/aep.h 0.4.0.
-    for ok in ("eavc", "localmi"):
+    for ok in (yaep.Acq.EAVC, yaep.Acq.LOCALMI):
         la = yaep.GP(**dict(base, acq=ok, grid=[5, 9], n_init=4, stop_trials=8))
         uu = random.Random(3)
         while not la.done:
@@ -478,11 +553,11 @@ def test_psychometric_model():
             p = phi(8.0 * (x[1] - 0.5))
             la.update(x, yaep.simulate_outcome([1 - p, p], uu.random()))
         assert la.n_trials == 8
-    assert yaep.MODEL_PSYCHOMETRIC != yaep.MODEL_GP
+    assert yaep.Model.PSYCHOMETRIC != yaep.Model.GP
 
     u = random.Random(21)
-    g = yaep.GP(grid=[9, 17], n_init=8, fit=True, fit_every=20, acq="lse",
-              **dict(base, model=yaep.MODEL_PSYCHOMETRIC, stop_trials=100))
+    g = yaep.GP(grid=[9, 17], n_init=8, fit=True, fit_every=20, acq=yaep.Acq.LSE,
+              **dict(base, model=yaep.Model.PSYCHOMETRIC, stop_trials=100))
     while not g.done:
         _, x = g.next()
         p = phi(8.0 * (x[1] - (0.3 + 0.3 * x[0])))
@@ -537,7 +612,7 @@ def bump(x, cx=0.3, cy=0.7, w=0.12):
 def test_ucb_finds_the_maximum_of_a_bump(minimize):
     u = random.Random(31)
     sign = -1.0 if minimize else 1.0
-    g = yaep.GP(lo=[0.0, 0.0], hi=[1.0, 1.0], lik="gaussian", acq="ucb",
+    g = yaep.GP(lo=[0.0, 0.0], hi=[1.0, 1.0], lik=yaep.Lik.GAUSSIAN, acq=yaep.Acq.UCB,
               minimize=minimize, grid=[21, 21], n_init=8, fit=True,
               fit_every=10, stop_trials=40)
     while not g.done:
@@ -549,9 +624,9 @@ def test_ucb_finds_the_maximum_of_a_bump(minimize):
 
 
 def test_ei_and_thompson_run():
-    for acq, extra in (("ei", {}), ("thompson", {"rng": random.Random(4).random})):
+    for acq, extra in ((yaep.Acq.EI, {}), (yaep.Acq.THOMPSON, {"rng": random.Random(4).random})):
         u = random.Random(32)
-        g = yaep.GP(lo=[0.0, 0.0], hi=[1.0, 1.0], lik="gaussian", acq=acq,
+        g = yaep.GP(lo=[0.0, 0.0], hi=[1.0, 1.0], lik=yaep.Lik.GAUSSIAN, acq=acq,
                   grid=[15, 15], n_init=8, fit=True, fit_every=10,
                   stop_trials=30, **extra)
         while not g.done:
@@ -560,12 +635,12 @@ def test_ei_and_thompson_run():
         x, v = g.argmax()
         assert math.hypot(x[0] - 0.3, x[1] - 0.7) < 0.1, acq
     with pytest.raises(yaep.Error):     # THOMPSON needs a generator
-        yaep.GP(lo=[0], hi=[1], lik="gaussian", acq="thompson", stop_trials=5)
+        yaep.GP(lo=[0], hi=[1], lik=yaep.Lik.GAUSSIAN, acq=yaep.Acq.THOMPSON, stop_trials=5)
 
 
 def test_pairwise_session():
     u = random.Random(33)
-    g = yaep.GP(lo=[0.0, 0.0], hi=[1.0, 1.0], lik="pairwise", acq="bald",
+    g = yaep.GP(lo=[0.0, 0.0], hi=[1.0, 1.0], lik=yaep.Lik.PAIRWISE, acq=yaep.Acq.BALD,
               grid=[15, 15], n_init=8, fit=True, fit_every=10, stop_trials=80)
     while not g.done:
         x1, x2 = g.next_pair()
@@ -588,7 +663,7 @@ def test_categorical_dimension():
     thr = {0: 0.3, 1: 0.6, 2: 0.45}   # an unordered context: level 1 is far
     u = random.Random(34)
     g = yaep.GP(lo=[0.0, 0.0], hi=[2.0, 1.0], intensity_dim=1,
-              dim_kind=["categorical", yaep.DIM_CONTINUOUS], dim_levels=[3, 0],
+              dim_kind=[yaep.DimKind.CATEGORICAL, yaep.DimKind.CONTINUOUS], dim_levels=[3, 0],
               target_p=0.75, grid=[3, 21], n_init=8, fit=True, fit_every=10,
               refine_steps=2, stop_trials=90)
     while not g.done:
@@ -601,12 +676,12 @@ def test_categorical_dimension():
         assert abs(est - (t50 + 0.67449 / 10.0)) < 0.1, level
     with pytest.raises(yaep.Error):     # the box of a categorical dimension is 0..levels-1
         yaep.GP(lo=[0.0, 0.0], hi=[3.0, 1.0], intensity_dim=1,
-              dim_kind=["categorical", "continuous"], dim_levels=[3, 0],
+              dim_kind=[yaep.DimKind.CATEGORICAL, yaep.DimKind.CONTINUOUS], dim_levels=[3, 0],
               target_p=0.75, stop_trials=5)
 
 
 def snapshot_desc():
-    return dict(lo=[0.0, 0.0], hi=[1.0, 1.0], intensity_dim=1, acq="eavc",
+    return dict(lo=[0.0, 0.0], hi=[1.0, 1.0], intensity_dim=1, acq=yaep.Acq.EAVC,
                 target_p=0.75, grid=[9, 17], n_init=6, fit=True, fit_every=10,
                 refine_steps=2, stop_trials=40)
 
@@ -684,12 +759,12 @@ def test_priors_and_other_desc_fields():
         b.update(x, y)
     assert a.predict_p_many(grid_points(5)).tolist() == b.predict_p_many(grid_points(5)).tolist()
     with pytest.raises(yaep.Error):     # the psychometric model is monotone already
-        yaep.GP(monotone_dims=[1], intensity_dim=1, model="psychometric", **base)
+        yaep.GP(monotone_dims=[1], intensity_dim=1, model=yaep.Model.PSYCHOMETRIC, **base)
     yaep.GP(pcg_threshold=-1, fit_tol=1e-6, **base)
     yaep.GP(pcg_threshold=64, **base)
 
 
-@pytest.mark.parametrize("model", ["gp", "psychometric"])
+@pytest.mark.parametrize("model", [yaep.Model.GP, yaep.Model.PSYCHOMETRIC])
 def test_fit_pcg_reaches_the_same_fit(model):
     def session(pcg):
         u = random.Random(37)
