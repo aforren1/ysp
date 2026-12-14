@@ -9,13 +9,17 @@ REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 # a development tree, so a stale staged copy cannot shadow it. An isolated build
 # (an sdist, cibuildwheel) sees only this directory and gets them staged next
 # to this file: include/ysp/{dpx,rt,input}.h and include/adapt/dpx_fake.h, the
-# fake libdpx that ysp.dpx.Sim runs on.
+# fake libdpx that ysp.dpx.Sim runs on. The enum tables (bindings/share/:
+# ysp_enum.h, ysp_enum_py.h, ysp_input_enums.h) follow the same rule, staged
+# in include/share/.
 if os.path.exists(os.path.join(REPO_ROOT, "include", "ysp", "dpx.h")):
     HEADER_DIR = os.path.join(REPO_ROOT, "include")
     FAKE_DIR = os.path.join(REPO_ROOT, "tests", "adapt")
+    SHARE_DIR = os.path.join(REPO_ROOT, "bindings", "share")
 else:
     HEADER_DIR = os.path.join(HERE, "include")
     FAKE_DIR = os.path.join(HERE, "include", "adapt")
+    SHARE_DIR = os.path.join(HERE, "include", "share")
 
 extra_compile_args = []
 extra_link_args = []
@@ -35,7 +39,7 @@ PY_LIMITED = 0x030A0000
 ext = Extension(
     name="ysp.dpx",
     sources=["ysp_dpx_ext.c"],
-    include_dirs=[HEADER_DIR, FAKE_DIR, HERE],
+    include_dirs=[HEADER_DIR, FAKE_DIR, SHARE_DIR, HERE],
     define_macros=[("Py_LIMITED_API", hex(PY_LIMITED))],
     py_limited_api=True,
     libraries=libraries,
@@ -47,6 +51,9 @@ ext = Extension(
 # the abi3 wheel tag.
 setup(
     ext_modules=[ext],
-    packages=[],
+    # The type stub goes to ysp-stubs/, PEP 561's stub-only layout
+    # (tools/gen_stubs.py; docs/bindings.md, "Type stubs").
+    packages=["ysp-stubs"],
+    package_data={"ysp-stubs": ["dpx.pyi"]},
     options={"bdist_wheel": {"py_limited_api": "cp310"}},
 )

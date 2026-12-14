@@ -6,7 +6,9 @@ emulation, on the ysp_rt clock.
 It gives the newest sample, a stream of every sample, fixation, saccade
 and blink events, marks, commands, recording, the tracker's data file and
 calibration. It uses the Limited API (one abi3 wheel per platform for
-CPython 3.10+) and has no run-time dependencies. The distribution is
+CPython 3.10+). It needs `ysp-input`, the owner of the input sets
+(`Kind`, `EventType`, `EventFlag`, `Tier`; docs/bindings.md, "Shared
+sets"). The distribution is
 `ysp-eye`, the module `ysp.eye` (PEP 420 namespace `ysp`, no
 `__init__.py`). Its version is the header's, with a fourth number for a
 change of the binding alone (docs/bindings.md, "Versions"). It ships a type
@@ -25,10 +27,10 @@ pip install .                         # from this directory
 `setup.py` finds the headers in the repository's `include/` and the fake
 libeyelink_core in `tests/adapt/`. A build outside the tree (an sdist,
 cibuildwheel) needs copies next to `setup.py`: `eye.h`, `rt.h` and
-`input.h` in `include/ysp/`, and `eye_fake_eyelink.h` in `include/` (see
-`MANIFEST.in`). The extension also compiles `ysp_eye_bind.h`, the event
-queue, the fake's controls and the enum table that the MEX binding
-shares.
+`input.h` in `include/ysp/`, `eye_fake_eyelink.h` in `include/`, and the
+enum tables of `bindings/share/` in `include/share/` (see `MANIFEST.in`).
+The extension also compiles `ysp_eye_bind.h`, the event queue, the fake's
+controls and the enum tables that the MEX binding shares.
 
 An EyeLink needs the SR Research EyeLink Developers Kit (libeyelink_core),
 loaded at run time; `lib_path` gives its path when the default search does
@@ -156,8 +158,9 @@ binding reads too. There is one spelling for each value:
   `member.name`.
 - The numeric columns and the event fields stay plain ints, for speed:
   the `flags` column of `samples()` has `SampleFlag` values, an `Event`'s
-  `control` `EyeControl`, `code` `Eye`, `mods` `EventMods`, `kind` `Kind`,
-  `type` `EventType`, `flags` `EventFlag` and `stamp` `Tier` values. An
+  `control` `EyeControl`, `code` `Eye`, `mods` `EventMods`, `kind`
+  `ysp.input.Kind`, `type` `ysp.input.EventType`, `flags`
+  `ysp.input.EventFlag` and `stamp` `ysp.input.Tier` values. An
   IntEnum member equals its int, so `e.control == ye.EyeControl.SACCADE`
   works.
 
@@ -198,7 +201,7 @@ editor completes `ye.Backend.` and the keys of `info()`. The dicts of
 | `fake_reset(**knobs)`, `fake_set(**knobs)`, `fake_state()`, `fake_messages()` | The fake's controls, for tests |
 | `Backend`, `Clock`, `MsgOffset`, `CalWhat`, `Eye` | The argument enums (`Eye` is also an event's `code` and `info()["eyes"]`) |
 | `State`, `RecordState`, `CalState`, `Units`, `PupilUnit`, `ErrorCode`, `SampleFlag` | The result enums of ysp/eye.h |
-| `Kind`, `EventType`, `EventFlag`, `EyeControl`, `EventMods`, `Tier` | The values of the event fields (ysp/input.h; `EventMods` and `ErrorCode` are ysp/eye.h's) |
+| `EyeControl`, `EventMods` | The values of an eye event's `control` and `mods` (ysp/eye.h). `kind`, `type`, `flags` and `stamp` take `ysp.input`'s `Kind`, `EventType`, `EventFlag` and `Tier`, which `source()["kind"]` and `["tier"]` return too (since 0.2.1.1; this module does not re-export them) |
 | `TEXT_MAX`, `QUEUE` | Limits: a mark's bytes with the NUL (241), the marks queued before `ErrorCode.FULL` (32) |
 | `Error`, `Closed` | Exceptions; `Error.args == (message, ErrorCode)`; `Closed` is a call on a closed tracker |
 

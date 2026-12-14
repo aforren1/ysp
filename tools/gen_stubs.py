@@ -144,6 +144,9 @@ def build(modname):
                 have = {n for n in vars(rt) if not n.startswith("_")}
                 stub = set()
                 for st in node.body:
+                    # a NamedTuple's fields: 'name: type' in the template
+                    if isinstance(st, ast.AnnAssign) and isinstance(st.target, ast.Name):
+                        stub.add(st.target.id)
                     if isinstance(st, ast.FunctionDef):
                         stub.add(st.name)
                         if not st.name.startswith("_"):

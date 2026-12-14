@@ -19,6 +19,7 @@ import time
 import pytest
 
 import ysp.eye as ye
+import ysp.input as yin
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MOCKS = os.path.abspath(os.path.join(HERE, "..", "..", "..", "..", "tests", "eye"))
@@ -114,7 +115,7 @@ def test_neon(neon):
         assert wait_for(lambda: any(r.get("kind") == "event" and r.get("name") == "TRIAL_1" for r in jsonl(log)), 3.0)
         eye.record_stop()
         ev = eye.wait(1.0)
-        assert all(e.device == 4 and e.kind == ye.Kind.EYE for e in ev)
+        assert all(e.device == 4 and e.kind == yin.Kind.EYE for e in ev)
     paths = [r["path"] for r in jsonl(log) if r.get("kind") == "http"]
     assert "/api/recording:start" in paths and "/api/recording:stop_and_save" in paths
 

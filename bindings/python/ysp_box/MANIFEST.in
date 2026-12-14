@@ -4,15 +4,20 @@
 # stage a copy in include/ysp/ next to setup.py first, with the ysp/input.h
 # it includes:
 #
-#     mkdir -p include/ysp && cp ../../../include/ysp/box.h ../../../include/ysp/input.h include/ysp/
+#     mkdir -p include/ysp include/share && cp ../../../include/ysp/box.h ../../../include/ysp/input.h include/ysp/
+#     cp ../../../bindings/share/ysp_enum.h ../../../bindings/share/ysp_enum_py.h \
+#        ../../../bindings/share/ysp_box_enums.h ../../../bindings/share/ysp_input_enums.h include/share/
 #     uv build --sdist
 #
 # The staged copy is gitignored; setup.py prefers the repository root when it
 # is present, so a copy cannot shadow a newer header in a development tree.
 include include/ysp/box.h
 include include/ysp/input.h
+include include/share/*.h
 # setup.py names the extension source by absolute path, which sdist does not
 # pick up on its own.
 include ysp_box_ext.c
+include ysp-stubs/box.pyi
+include box.pyi.in
 include example.py
 recursive-include tests *.py

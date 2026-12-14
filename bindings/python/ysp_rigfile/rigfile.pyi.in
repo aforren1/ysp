@@ -1,0 +1,175 @@
+# The typed surface of ysp.rigfile: the source of ysp-stubs/rigfile.pyi.
+#
+# tools/gen_stubs.py writes ysp-stubs/rigfile.pyi from this file and the
+# built module: the enum classes and the constants at "# @generated" (from
+# ysp_rigfile_bind.h), the docstrings. This file has only the types.
+# docs/bindings.md, "Type stubs".
+#
+# A role's values that another module takes are that module's members:
+# role()["family"] is a ysp.box.Family or a Family, an eye role's clock a
+# ysp.eye.Clock, a dpx role's model and pixel_mode ysp.dpx's, source()'s kind
+# and tier ysp.input's. desc() is the keyword arguments of the class that
+# opens the role (ysp.device.Device, ysp.eye.Tracker or ysp.dpx.Dpx), so it
+# is a dict[str, Any]: Device(**prof.desc(role)) type-checks for each.
+# ysp.eye and ysp.dpx are imported for their types only: at run time this
+# module imports them at the first eye or dpx role it reads.
+import enum
+from typing import Any, Final, TypedDict, final
+
+import ysp.box
+import ysp.device
+import ysp.dpx
+import ysp.eye
+import ysp.input
+
+# @generated
+
+class Error(Exception): ...
+class Missing(Error): ...
+class Folder(Error): ...
+
+class _Latency(TypedDict):
+    n: int
+    p5: float
+    median: float
+    p95: float
+    max: float
+    date: str
+    sha256: str
+    check: Check
+
+class _Bounds(TypedDict):
+    n: int
+    lo: float
+    hi: float
+    lo_ns: int
+    hi_ns: int
+    date: str
+    sha256: str
+    check: Check
+
+class _Eye(TypedDict):
+    host: str
+    port: int
+    serial: str
+    clock: ysp.eye.Clock
+    max_width: float | None
+    tcp: bool
+
+class _Din(TypedDict):
+    box: int
+    sync: int
+    active_low: int
+
+class _Dpx(TypedDict):
+    model: ysp.dpx.Model | None
+    din: _Din | None
+    debounce: bool
+    pixel_mode: ysp.dpx.PixelMode
+    rear: bool
+    ceiling: bool
+
+class _Role(TypedDict):
+    name: str
+    family: ysp.box.Family | Family
+    key: str
+    baud: int
+    latched: bool
+    ftdi_latency: float | None
+    pulse: float | None
+    buttons: dict[str, str]
+    latency: _Latency | None
+    bounds: _Bounds | None
+    eye: _Eye | None
+    dpx: _Dpx | None
+
+class _Source(TypedDict):
+    kind: ysp.input.Kind
+    tier: ysp.input.Tier
+    partial: bool
+    device: int
+    lo: float
+    hi: float
+    lo_ns: int
+    hi_ns: int
+    note: str
+
+class _Display(TypedDict):
+    onset_offset: float
+    onset_offset_ns: int
+    latency: _Latency | None
+    calibration: str
+    calibration_sha256: str
+    calibration_check: Check
+
+class _View(TypedDict):
+    distance_mm: float
+    width_mm: float
+    width_px: int
+
+class _SignalBounds(TypedDict):
+    lo: tuple[float, float]
+    hi: tuple[float, float]
+
+class _Signal(TypedDict):
+    adapter: Adapter
+    units: Units
+    per_count: tuple[float, float]
+    device: SignalDevice
+    bounds: _SignalBounds | None
+    late: float | None
+
+@final
+class Profile:
+    def __init__(self, rig: str = "rig") -> None: ...
+    def role(self, name: str, /) -> _Role: ...
+    def desc(self, role: str, /) -> dict[str, Any]: ...
+    def source(self, role_or_device: str | ysp.device.Device, /) -> _Source: ...
+    def bind(self, role: str, family: ysp.box.Family | Family, key: str, /) -> None: ...
+    def remove(self, role: str, /) -> bool: ...
+    def set_view(self, distance_mm: float, width_mm: float, width_px: int) -> None: ...
+    def clear_view(self) -> None: ...
+    def set_signal(
+        self,
+        role: str,
+        units: Units,
+        per_count: float | tuple[float, float],
+        device: SignalDevice = ...,
+        bounds: _SignalBounds | None = None,
+        late_s: float | None = None,
+    ) -> None: ...
+    def set_option(self, role: str, name: str, value: object, /) -> None: ...
+    def remove_signal(self, role: str, /) -> bool: ...
+    def units_factor(self, from_units: Units, to_units: Units, /) -> float: ...
+    def save(self, name: str | None = None) -> None: ...
+    def save_file(self, path: str, /) -> None: ...
+    @property
+    def rig(self) -> str: ...
+    @property
+    def written(self) -> str: ...
+    @property
+    def dir(self) -> str: ...
+    @property
+    def notes(self) -> list[str]: ...
+    @property
+    def roles(self) -> list[str]: ...
+    @property
+    def display(self) -> _Display | None: ...
+    @property
+    def view(self) -> _View | None: ...
+    @property
+    def ppd(self) -> float: ...
+    @property
+    def signals(self) -> dict[str, _Signal]: ...
+    @property
+    def text(self) -> str: ...
+    @property
+    def hash(self) -> str: ...
+
+__version__: str
+
+def load(name: str | None = None) -> Profile: ...
+def load_file(path: str, /) -> Profile: ...
+def parse(text: str, dir: str | None = None) -> Profile: ...
+def dir() -> str: ...
+def path(name: str | None = None) -> str: ...

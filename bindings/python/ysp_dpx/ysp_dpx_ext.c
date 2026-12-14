@@ -1,13 +1,20 @@
 /* ysp_dpx_ext.c - CPython extension wrapping ysp/dpx.h (module ysp.dpx)
  *
- *     import ysp.dpx as dpx
+ *     import ysp.dpx as dpx, ysp.input as yin
  *     d = dpx.Dpx("vpixx")                  # libdpx found at run time
  *     d.pulse(12, 0.001)                    # DOUT 15:0 = 12 for 1 ms, timed by the device
  *     for e in d.wait(1.0):                 # RESPONSEPixx buttons, t in seconds on now()
- *         print(e.t, e.control, e.type == dpx.PRESS)
- *     d.seq_set("QUAD4X")                   # the PROPixx at 480 Hz
- *     sf = dpx.subframes("QUAD4X", 1920, 1080, period_ns=d.video()["period_ns"])
+ *         print(e.t, e.control, e.type == yin.EventType.PRESS)
+ *     d.seq_set(dpx.Seq.QUAD4X)             # the PROPixx at 480 Hz
+ *     sf = dpx.subframes(dpx.Seq.QUAD4X, 1920, 1080, period_ns=d.video()["period_ns"])
  *     d.close()
+ *
+ * ENUMS: an argument takes the member of this module's class only (State,
+ * PixelMode, VidMode, Seq, Feature, Model, ...; ysp_dpx_bind.h's table,
+ * which MEX reads too); a name or a bare int is a TypeError. A scalar result
+ * is the member. Kind and Tier are ysp.input's (ysp-dpx depends on
+ * ysp-input). An Event's fields stay plain ints (docs/bindings.md, "One way:
+ * enums").
  *
  * UNITS: every time is float seconds; the C API takes int64 ns, rounded to
  * the nearest ns here. The exact ns sits beside each absolute time (t_ns,
@@ -44,12 +51,13 @@
 #include "ysp/dpx.h"
 #include "dpx_fake.h"
 #include "ysp_dpx_bind.h"
+#include "ysp_enum_py.h"
 
 #include <limits.h>
 #include <math.h>
 #include <string.h>
 
-#define DP_VERSION YDPX_VERSION_STRING   /* no binding-only change since v0.1.0 */
+#define DP_VERSION YDPX_VERSION_STRING ".1"   /* .1: enums as members only, the stub (2026-12-14) */
 #define DP_QUEUE_DEFAULT 1024
 #define DP_QUEUE_MAX (1u << 20)
 #define DP_RECORDS_DEFAULT 4096
@@ -61,6 +69,11 @@ static PyObject* DpClosed;
 static PyTypeObject* DpEventType;
 static PyObject* DpDpxType;
 static PyObject* DpSimType;
+
+/* The classes of ysp_dpx_bind.h's table and their members by value. */
+static ysp_penum dp_enum_t[YDB_N_ENUMS];
+#define DP_OUT(e, v) ysp_penum_out(&dp_enum_t[e], (long)(v))
+#define DP_ARG(e, o, what, out) ysp_penum_arg(&dp_enum_t[e], (o), (what), (out))
 
 /* The real libdpx: loaded at the first open or devices(), kept to the
  * process's end (libdpx's socket state is not known to survive an unload). */
@@ -76,10 +89,18 @@ static struct DpxObject* g_owner[2];
 #define DP_S_INF 1   /* math.inf is allowed; *out = INT64_MAX */
 #define DP_S_POS 2   /* a positive value never rounds to 0 */
 
+static PyObject* DpEnumType;   /* enum.Enum */
+
+static int dp_is_enum(PyObject* o) { return DpEnumType && PyObject_IsInstance(o, DpEnumType) > 0; }
+
+/* A bool or an enum member is not a number here: True would be 1 s. */
+static int dp_not_number(PyObject* o) { return PyBool_Check(o) || dp_is_enum(o); }
+
 static int dp_seconds(PyObject* o, const char* what, int flags, int64_t* out) {
-    double s = PyFloat_AsDouble(o);
-    double whole;
+    double s, whole;
     int64_t ns;
+    if (dp_not_number(o)) { PyErr_Format(PyExc_TypeError, "%s: seconds, a float or an int", what); return -1; }
+    s = PyFloat_AsDouble(o);
     if (s == -1.0 && PyErr_Occurred()) return -1;
     if (!(s >= 0)) {
         PyErr_Format(PyExc_ValueError, "%s: seconds, >= 0 (not NaN)", what);
@@ -108,7 +129,7 @@ static PyObject* dp_s(int64_t ns) {
 
 /* An error with (message, code) as its args. */
 static PyObject* dp_fail(PyObject* exc, int code, const char* msg) {
-    PyObject* v = Py_BuildValue("(si)", msg && msg[0] ? msg : ydpx_strerror(code), code);
+    PyObject* v = Py_BuildValue("(sN)", msg && msg[0] ? msg : ydpx_strerror(code), DP_OUT(YDB_ERROR_CODE, code));
     if (v) { PyErr_SetObject(exc, v); Py_DECREF(v); }
     return NULL;
 }
@@ -121,9 +142,15 @@ static PyObject* dp_code_fail(const char* what, int code) {
 
 static int dp_u32(PyObject* o, const char* what, uint32_t max, uint32_t* out) {
     unsigned long long v;
-    if (!PyLong_Check(o)) { PyErr_Format(PyExc_TypeError, "%s: an int", what); return -1; }
+    /* a bool is not a count or a mask, and an IntEnum member is not a
+     * number here: an enum argument takes its own class */
+    if (!PyLong_Check(o) || dp_not_number(o)) { PyErr_Format(PyExc_TypeError, "%s: an int", what); return -1; }
     v = PyLong_AsUnsignedLongLong(o);
-    if (v == (unsigned long long)-1 && PyErr_Occurred()) return -1;
+    if (v == (unsigned long long)-1 && PyErr_Occurred()) {
+        if (!PyErr_ExceptionMatches(PyExc_OverflowError)) return -1;
+        PyErr_Clear();
+        v = (unsigned long long)max + 1;   /* a negative or huge value: the range message below */
+    }
     if (v > max) { PyErr_Format(PyExc_OverflowError, "%s: 0 to 0x%X", what, max); return -1; }
     *out = (uint32_t)v;
     return 0;
@@ -137,28 +164,39 @@ static const char* dp_utf8(PyObject* o, const char* what, PyObject** keep) {
     return PyBytes_AsString(*keep);
 }
 
-/* An int, or a name from t (case-insensitive). */
-static int dp_enum(PyObject* o, const ydb_name* t, const char* what, int* out) {
-    char err[400];
-    if (PyLong_Check(o)) {
-        long v = PyLong_AsLong(o);
-        if (v == -1 && PyErr_Occurred()) return -1;
-        if (v < INT_MIN || v > INT_MAX) { PyErr_Format(PyExc_OverflowError, "%s: out of range", what); return -1; }
-        *out = (int)v;
-        return 0;
+/* One Feature bit: cap() asks about one group. */
+static int dp_feat(PyObject* o, unsigned* out) {
+    int v;
+    if (DP_ARG(YDB_FEATURE, o, "feature", &v) < 0) return -1;
+    if (v == 0 || (v & (v - 1))) {
+        PyErr_Format(PyExc_ValueError, "feature: one Feature, not %R", o);
+        return -1;
     }
-    if (PyUnicode_Check(o)) {
-        PyObject* keep = NULL;
-        const char* s = dp_utf8(o, what, &keep);
-        int rc;
-        if (!s) return -1;
-        rc = ydb_parse(t, s, what, out, err, sizeof err);
-        Py_DECREF(keep);
-        if (rc < 0) { PyErr_SetString(PyExc_ValueError, err); return -1; }
-        return 0;
-    }
-    PyErr_Format(PyExc_TypeError, "%s: an int constant or a name", what);
-    return -1;
+    *out = (unsigned)v;
+    return 0;
+}
+
+/* An int in lo..hi: a bool refused, an out-of-range value an
+ * OverflowError (as dp_u32), not a wrapped one. */
+static int dp_int(PyObject* o, const char* what, long long lo, long long hi, long long* out) {
+    long long v;
+    int over = 0;
+    if (!PyLong_Check(o) || dp_not_number(o)) { PyErr_Format(PyExc_TypeError, "%s: an int", what); return -1; }
+    v = PyLong_AsLongLongAndOverflow(o, &over);
+    if (v == -1 && PyErr_Occurred()) return -1;
+    if (over || v < lo || v > hi) { PyErr_Format(PyExc_OverflowError, "%s: %lld to %lld", what, lo, hi); return -1; }
+    *out = v;
+    return 0;
+}
+
+/* max= of poll, wait, records: 0 is all. */
+static int dp_max(PyObject* o, const char* what, Py_ssize_t* out) {
+    long long v;
+    if (!o) { *out = 0; return 0; }
+    if (dp_int(o, what, LLONG_MIN, PY_SSIZE_T_MAX, &v) < 0) return -1;
+    if (v < 0) { PyErr_Format(PyExc_ValueError, "%s: >= 0 (0: all)", what); return -1; }
+    *out = (Py_ssize_t)v;
+    return 0;
 }
 
 /* ---- the Event (ysp/input.h yin_event, the layout every ysp binding shares) ---- */
@@ -170,10 +208,10 @@ static PyStructSequence_Field dp_event_fields[] = {
     { "control", "the DIN bit + 1" },
     { "code",    "0 (keyboards only)" },
     { "mods",    "0 (keyboards only)" },
-    { "kind",    "KIND_BOX for box_bits, KIND_SYNC for sync_bits" },
-    { "type",    "PRESS when the bit went active, else RELEASE" },
-    { "flags",   "DEVTICKS: ticks is the device timetag" },
-    { "stamp",   "0: the source's tier (UNKNOWN until a loopback)" },
+    { "kind",    "a ysp.input.Kind value: BOX for box_bits, SYNC for sync_bits (a plain int)" },
+    { "type",    "a ysp.input.EventType value: PRESS when the bit went active, else RELEASE (a plain int)" },
+    { "flags",   "ysp.input.EventFlag bits: DEVTICKS, ticks is the device timetag (a plain int)" },
+    { "stamp",   "a ysp.input.Tier value; 0: the source's tier (UNKNOWN until a loopback) (a plain int)" },
     { "unc",     "this event's uncertainty, seconds: the fit's widest bracket plus its spread" },
     { "x",       "the DIN log datum (DIN 15:0 after the transition)" },
     { "y",       "0" },
@@ -227,25 +265,30 @@ static PyObject* dp_event(const yin_event* e) {
 /* ---- identity and capabilities -------------------------------------------------- */
 
 static PyObject* dp_ident_dict(const ydpx_ident* id) {
-    return Py_BuildValue("{s:i,s:s,s:i,s:i,s:I,s:I,s:I,s:I,s:O,s:O,s:s}",
-                         "model", id->model, "model_name", ydpx_model_name(id->model), "devsel", id->devsel,
-                         "part", id->part, "firmware", id->firmware, "ram_bytes", id->ram_bytes,
-                         "ppx_firmware", id->ppx_firmware, "has", id->has,
-                         "has_propixx", (id->has & YDPX_HAS_PROPIXX) ? Py_True : Py_False,
-                         "has_trackpixx", (id->has & YDPX_HAS_TRACKPIXX) ? Py_True : Py_False,
-                         "serial", id->serial);
+    return Py_BuildValue("{s:N,s:i,s:i,s:I,s:I,s:I,s:N,s:s}",
+                         "model", ysp_penum_out_opt(&dp_enum_t[YDB_MODEL], id->model, YDPX_MODEL_NONE),
+                         "devsel", id->devsel, "part", id->part, "firmware", id->firmware, "ram_bytes", id->ram_bytes,
+                         "ppx_firmware", id->ppx_firmware, "has", DP_OUT(YDB_HAS, id->has), "serial", id->serial);
 }
 
-/* An identity from a mapping with model (int or name), firmware,
- * ppx_firmware and has (each optional but model). */
+/* An identity from a mapping with model (a Model), firmware, ppx_firmware
+ * (ints) and has (a Has), each optional but model. */
 static int dp_ident_from(PyObject* o, ydpx_ident* id) {
     PyObject* v;
     memset(id, 0, sizeof *id);
     if (!PyMapping_Check(o)) { PyErr_SetString(PyExc_TypeError, "identity: a dict (Dpx.identity(), devices())"); return -1; }
     v = PyMapping_GetItemString(o, "model");
     if (!v) { PyErr_Clear(); PyErr_SetString(PyExc_ValueError, "identity: needs 'model'"); return -1; }
-    if (dp_enum(v, ydb_model_names, "model", &id->model) < 0) { Py_DECREF(v); return -1; }
+    if (DP_ARG(YDB_MODEL, v, "model", &id->model) < 0) { Py_DECREF(v); return -1; }
     Py_DECREF(v);
+    v = PyMapping_GetItemString(o, "has");
+    if (v) {
+        int h;
+        int rc = DP_ARG(YDB_HAS, v, "has", &h);
+        Py_DECREF(v);
+        if (rc < 0) return -1;
+        id->has = (unsigned)h;
+    } else PyErr_Clear();
 #define DP_IDENT_U(key, field)                                                         \
     v = PyMapping_GetItemString(o, key);                                               \
     if (v) {                                                                           \
@@ -257,39 +300,26 @@ static int dp_ident_from(PyObject* o, ydpx_ident* id) {
     } else PyErr_Clear();
     DP_IDENT_U("firmware", firmware)
     DP_IDENT_U("ppx_firmware", ppx_firmware)
-    DP_IDENT_U("has", has)
 #undef DP_IDENT_U
     return 0;
-}
-
-static int dp_feat(PyObject* o, unsigned* out) {
-    int v, i;
-    if (dp_enum(o, ydb_feat_names, "feature", &v) < 0) return -1;
-    for (i = 0; ydb_feat_names[i].name; i++)
-        if (ydb_feat_names[i].value == v) { *out = (unsigned)v; return 0; }
-    PyErr_Format(PyExc_ValueError, "feature: %d is not one FEAT_* bit", v);
-    return -1;
 }
 
 static PyObject* dp_cap_tuple(const ydpx_ident* id, unsigned feat) {
     const char* why = NULL;
     int c = ydpx_cap(id, feat, &why);
-    return Py_BuildValue("(ss)", ydb_cap_name(c), why ? why : "");
+    return Py_BuildValue("(Ns)", DP_OUT(YDB_CAP, c), why ? why : "");
 }
 
 static PyObject* dp_caps_dict(const ydpx_ident* id) {
     PyObject* d = PyDict_New();
     int i;
     if (!d) return NULL;
-    for (i = 0; ydb_feat_names[i].name; i++) {
-        PyObject* t = dp_cap_tuple(id, (unsigned)ydb_feat_names[i].value);
-        char key[32];
-        size_t k;
-        for (k = 0; ydb_feat_names[i].name[k] && k + 1 < sizeof key; k++)
-            key[k] = (char)(ydb_feat_names[i].name[k] - (ydb_feat_names[i].name[k] >= 'A' && ydb_feat_names[i].name[k] <= 'Z' ? 'A' - 'a' : 0));
-        key[k] = 0;
-        if (!t || PyDict_SetItemString(d, key, t) < 0) { Py_XDECREF(t); Py_DECREF(d); return NULL; }
+    for (i = 0; i < ydb_e_feat.n; i++) {
+        PyObject* t = dp_cap_tuple(id, (unsigned)ydb_e_feat.m[i].value);
+        PyObject* k = DP_OUT(YDB_FEATURE, ydb_e_feat.m[i].value);
+        if (!t || !k || PyDict_SetItem(d, k, t) < 0) { Py_XDECREF(t); Py_XDECREF(k); Py_DECREF(d); return NULL; }
         Py_DECREF(t);
+        Py_DECREF(k);
     }
     return d;
 }
@@ -625,20 +655,21 @@ static PyObject* dp_take(PyObject* self, Py_ssize_t max) {
 
 static PyObject* Dpx_poll(PyObject* self, PyObject* args, PyObject* kwds) {
     static char* kw[] = { "max", NULL };
-    Py_ssize_t max = 0;
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|n", kw, &max)) return NULL;
-    if (max < 0) { PyErr_SetString(PyExc_ValueError, "max: events, >= 0 (0: all)"); return NULL; }
+    PyObject* m_o = NULL;
+    Py_ssize_t max;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|O", kw, &m_o)) return NULL;
+    if (dp_max(m_o, "max", &max) < 0) return NULL;
     return dp_take(self, max);
 }
 
 static PyObject* Dpx_wait(PyObject* self, PyObject* args, PyObject* kwds) {
     static char* kw[] = { "timeout", "max", NULL };
-    PyObject* t_o;
-    Py_ssize_t max = 0;
+    PyObject *t_o, *m_o = NULL;
+    Py_ssize_t max;
     int64_t timeout, end;
     DpxObject* d = DPX(self);
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|n", kw, &t_o, &max)) return NULL;
-    if (max < 0) { PyErr_SetString(PyExc_ValueError, "max: events, >= 0 (0: all)"); return NULL; }
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|O", kw, &t_o, &m_o)) return NULL;
+    if (dp_max(m_o, "max", &max) < 0) return NULL;
     if (dp_seconds(t_o, "timeout", DP_S_INF, &timeout) < 0) return NULL;
     if (!d->q.ev) return PyList_New(0);
     end = timeout == INT64_MAX ? INT64_MAX : yrt_now_ns() + timeout;
@@ -755,7 +786,7 @@ static PyObject* dp_cfg_done(DpxObject* d, int rc, const char* what) {
 static PyObject* Dpx_pixel_mode(PyObject* self, PyObject* arg) {
     int mode, rc;
     PyObject* r;
-    if (dp_enum(arg, ydb_pixel_names, "pixel mode", &mode) < 0) return NULL;
+    if (DP_ARG(YDB_PIXEL_MODE, arg, "mode", &mode) < 0) return NULL;
     DP_CFG_BEGIN(self)
     rc = ydpx_pixel_mode(DPX(self)->dev, mode);
     DP_CFG_END(self)
@@ -765,11 +796,13 @@ static PyObject* Dpx_pixel_mode(PyObject* self, PyObject* arg) {
 
 static PyObject* Dpx_psync(PyObject* self, PyObject* args, PyObject* kwds) {
     static char* kw[] = { "line", "single_line", "blank_line", NULL };
-    int line, single = 0, blank = 0, rc;
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "i|$pp", kw, &line, &single, &blank)) return NULL;
-    if (line < 0 || line > 0xFFFF) { PyErr_SetString(PyExc_ValueError, "line: 0 to 65535"); return NULL; }
+    PyObject* l_o;
+    uint32_t line;
+    int single = 0, blank = 0, rc;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|$pp", kw, &l_o, &single, &blank)) return NULL;
+    if (dp_u32(l_o, "line", 0xFFFFu, &line) < 0) return NULL;
     DP_CFG_BEGIN(self)
-    rc = ydpx_psync(DPX(self)->dev, line, (single ? YDPX_PSYNC_SINGLE_LINE : 0u) | (blank ? YDPX_PSYNC_BLANK_LINE : 0u));
+    rc = ydpx_psync(DPX(self)->dev, (int)line, (single ? YDPX_PSYNC_SINGLE_LINE : 0u) | (blank ? YDPX_PSYNC_BLANK_LINE : 0u));
     DP_CFG_END(self)
     return dp_cfg_done(DPX(self), rc, "psync");
 }
@@ -789,7 +822,7 @@ static PyObject* Dpx_din_drive(PyObject* self, PyObject* args, PyObject* kwds) {
 
 static PyObject* Dpx_vid_mode(PyObject* self, PyObject* arg) {
     int mode, rc;
-    if (dp_enum(arg, ydb_vid_names, "video mode", &mode) < 0) return NULL;
+    if (DP_ARG(YDB_VID_MODE, arg, "mode", &mode) < 0) return NULL;
     DP_CFG_BEGIN(self)
     rc = ydpx_vid_mode(DPX(self)->dev, mode);
     DP_CFG_END(self)
@@ -875,7 +908,7 @@ static PyObject* Dpx_vid_clut(PyObject* self, PyObject* arg) {
 
 static PyObject* Dpx_seq_set(PyObject* self, PyObject* arg) {
     int prog, rc;
-    if (dp_enum(arg, ydb_seq_names, "program", &prog) < 0) return NULL;
+    if (DP_ARG(YDB_SEQ, arg, "prog", &prog) < 0) return NULL;
     DP_CFG_BEGIN(self)
     rc = ydpx_seq_set(DPX(self)->dev, prog);
     DP_CFG_END(self)
@@ -890,7 +923,7 @@ static PyObject* Dpx_seq_get(PyObject* self, PyObject* Py_UNUSED(a)) {
     DP_CFG_END(self)
     if (rc < 0) return dp_cfg_done(DPX(self), rc, "seq_get");
     ydb_unlock(&DPX(self)->cfg);
-    r = PyLong_FromLong(rc);
+    r = DP_OUT(YDB_SEQ, rc);
     return r;
 }
 
@@ -912,10 +945,10 @@ static PyObject* Dpx_video(PyObject* self, PyObject* Py_UNUSED(a)) {
     DP_CFG_END(self)
     if (rc < 0) return dp_cfg_done(DPX(self), rc, "video");
     ydb_unlock(&DPX(self)->cfg);
-    return Py_BuildValue("{s:N,s:L,s:i,s:i,s:i,s:i,s:s,s:i,s:s,s:I,s:O,s:O}",
+    return Py_BuildValue("{s:N,s:L,s:i,s:i,s:i,s:N,s:N,s:O,s:O}",
                          "period", dp_s(v.period_ns), "period_ns", (long long)v.period_ns, "w", v.w, "h", v.h,
-                         "vtotal", v.vtotal, "mode", v.mode, "mode_name", ydpx_vid_mode_name(v.mode), "seq", v.seq,
-                         "seq_name", v.seq < 0 ? "" : ydpx_seq_name(v.seq), "orient", v.orient,
+                         "vtotal", v.vtotal, "mode", DP_OUT(YDB_VID_MODE, v.mode),
+                         "seq", ysp_penum_out_opt(&dp_enum_t[YDB_SEQ], v.seq, -1),
                          "rear", (v.orient & YDPX_ORIENT_REAR) ? Py_True : Py_False,
                          "ceiling", (v.orient & YDPX_ORIENT_CEILING) ? Py_True : Py_False);
 }
@@ -952,7 +985,10 @@ static PyObject* Dpx_caps(PyObject* self, PyObject* Py_UNUSED(a)) {
 
 static int dp_device_ns(PyObject* o, uint64_t* out) {
     unsigned long long v;
-    if (!PyLong_Check(o)) { PyErr_SetString(PyExc_TypeError, "device_ns: an int (ns since the device's power-up)"); return -1; }
+    if (!PyLong_Check(o) || dp_not_number(o)) {
+        PyErr_SetString(PyExc_TypeError, "device_ns: an int (ns since the device's power-up)");
+        return -1;
+    }
     v = PyLong_AsUnsignedLongLong(o);
     if (v == (unsigned long long)-1 && PyErr_Occurred()) return -1;
     *out = (uint64_t)v;
@@ -1010,9 +1046,9 @@ static PyObject* Dpx_stats(PyObject* self, PyObject* Py_UNUSED(a)) {
     }
     fit = dp_fit_dict(&s.fit);
     if (!fit) goto fail;
-    out = Py_BuildValue("{s:i,s:s,s:I,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:N,s:N,s:N,s:N,s:N,s:N,s:K,s:N,"
+    out = Py_BuildValue("{s:N,s:I,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:N,s:N,s:N,s:N,s:N,s:N,s:K,s:N,"
                         "s:K,s:K,s:K,s:K,s:I}",
-                        "state", s.state, "state_name", ydpx_state_name(s.state), "opens", (unsigned)s.opens,
+                        "state", DP_OUT(YDB_STATE, s.state), "opens", (unsigned)s.opens,
                         "polls", (unsigned long long)s.polls, "din_records", (unsigned long long)s.din_records,
                         "events", (unsigned long long)s.events, "clamped", (unsigned long long)s.clamped,
                         "din_torn", (unsigned long long)s.din_torn, "outs", (unsigned long long)s.outs,
@@ -1036,27 +1072,38 @@ static PyObject* Dpx_source(PyObject* self, PyObject* Py_UNUSED(a)) {
     yin_source s;
     if (!DPX(self)->dev) { PyErr_SetString(DpError, "source: not opened"); return NULL; }
     s = ydpx_source(DPX(self)->dev, YIN_KIND_BOX);
-    return Py_BuildValue("{s:i,s:i,s:i,s:k,s:N,s:N,s:L,s:L,s:s}",
-                         "kind", (int)s.kind, "tier", (int)s.tier, "partial", (int)s.partial,
+    return Py_BuildValue("{s:N,s:N,s:O,s:k,s:N,s:N,s:L,s:L,s:s}",
+                         "kind", DP_OUT(YDB_KIND, s.kind), "tier", DP_OUT(YDB_TIER, s.tier),
+                         "partial", s.partial ? Py_True : Py_False,
                          "device", (unsigned long)s.device, "lo", dp_s(s.lo_ns), "hi", dp_s(s.hi_ns),
                          "lo_ns", (long long)s.lo_ns, "hi_ns", (long long)s.hi_ns, "note", s.note ? s.note : "");
 }
 
 /* ---- records (desc.ring): the outputs' device times live here ---- */
 
+/* A config record's asked and got: the member of the set the setting
+ * takes, else the register value. */
+static PyObject* dp_cfg_value(uint32_t what, uint32_t v) {
+    int e = what == YDPX_CFG_PIXEL ? YDB_PIXEL_MODE : what == YDPX_CFG_VID ? YDB_VID_MODE
+          : what == YDPX_CFG_SEQ ? YDB_SEQ : -1;
+    return e < 0 ? PyLong_FromUnsignedLong(v) : DP_OUT(e, v);
+}
+
 static PyObject* dp_record(const yrt_event* e) {
     const yrt_payload* u = &e->u;
-    PyObject* d = Py_BuildValue("{s:s,s:I,s:I,s:N,s:L,s:I,s:I}", "kind", ydb_rec_name(e->source, e->kind),
-                                "source", (unsigned)e->source, "kind_id", (unsigned)e->kind, "t", dp_s(e->t_ns),
-                                "t_ns", (long long)e->t_ns, "seq", (unsigned)e->seq, "aux", (unsigned)e->aux);
+    int rk = ydb_rec_kind(e->source, e->kind);
+    PyObject* d = Py_BuildValue("{s:N,s:N,s:L,s:I,s:I}",
+                                "kind", rk < 0 ? (Py_INCREF(Py_None), Py_None) : DP_OUT(YDB_RECORD_KIND, rk),
+                                "t", dp_s(e->t_ns), "t_ns", (long long)e->t_ns, "seq", (unsigned)e->seq,
+                                "aux", (unsigned)e->aux);
     PyObject* x = NULL;
     if (!d) return NULL;
     if (e->source == YRT_SRC_DEVICE) {
         switch (e->kind) {
         case YDPX_REC_STATE:
-            x = Py_BuildValue("{s:I,s:I,s:s,s:s,s:I,s:I}", "old", u->u32[0], "new", u->u32[1],
-                              "old_name", ydpx_state_name((int)u->u32[0]), "new_name", ydpx_state_name((int)u->u32[1]),
-                              "why", u->u32[2], "opens", u->u32[3]);
+            x = Py_BuildValue("{s:N,s:N,s:N,s:I}", "old", DP_OUT(YDB_STATE, u->u32[0]),
+                              "new", DP_OUT(YDB_STATE, u->u32[1]), "why", DP_OUT(YDB_WHY, u->u32[2]),
+                              "opens", u->u32[3]);
             break;
         case YDPX_REC_GAP:
             x = Py_BuildValue("{s:N,s:L,s:N,s:L}", "last_good", dp_s(u->i64[0]), "last_good_ns", (long long)u->i64[0],
@@ -1070,25 +1117,27 @@ static PyObject* dp_record(const yrt_event* e) {
             break;
         }
         case YDPX_REC_OUT:
-            x = Py_BuildValue("{s:N,s:L,s:N,s:N,s:N,s:L,s:I,s:I,s:I}", "t_before", dp_s(u->i64[0]),
+            x = Py_BuildValue("{s:N,s:L,s:N,s:N,s:N,s:L,s:I,s:N,s:I}", "t_before", dp_s(u->i64[0]),
                               "t_before_ns", (long long)u->i64[0], "t_after", dp_s(u->i64[1]), "width", dp_s(u->i64[2]),
                               "deadline", dp_s(u->i64[3]), "deadline_ns", (long long)u->i64[3], "code", u->u32[8],
-                              "flags", (unsigned)u->u16[18], "out", (unsigned)u->u16[19]);
+                              "flags", DP_OUT(YDB_OUT_FLAG, u->u16[18]), "out", (unsigned)u->u16[19]);
             break;
         case YDPX_REC_IDENT:
-            x = Py_BuildValue("{s:I,s:s,s:I,s:I,s:I,s:I,s:I}", "model", u->u32[0], "model_name",
-                              ydpx_model_name((int)u->u32[0]), "part", u->u32[1], "firmware", u->u32[2],
-                              "ram_bytes", u->u32[3], "ppx_firmware", u->u32[4], "has", u->u32[5]);
+            x = Py_BuildValue("{s:N,s:I,s:I,s:I,s:I,s:N}",
+                              "model", ysp_penum_out_opt(&dp_enum_t[YDB_MODEL], (long)u->u32[0], YDPX_MODEL_NONE),
+                              "part", u->u32[1], "firmware", u->u32[2], "ram_bytes", u->u32[3],
+                              "ppx_firmware", u->u32[4], "has", DP_OUT(YDB_HAS, u->u32[5]));
             break;
         case YDPX_REC_CONFIG:
-            x = Py_BuildValue("{s:s,s:I,s:I,s:i}", "what", ydb_cfg_name(u->u32[0]), "asked", u->u32[1],
-                              "got", u->u32[2], "result", u->i32[3]);
+            x = Py_BuildValue("{s:N,s:N,s:N,s:N}", "what", DP_OUT(YDB_CONFIG, u->u32[0]),
+                              "asked", dp_cfg_value(u->u32[0], u->u32[1]), "got", dp_cfg_value(u->u32[0], u->u32[2]),
+                              "result", DP_OUT(YDB_ERROR_CODE, u->i32[3]));
             break;
         case YDPX_REC_MARK:
-            x = Py_BuildValue("{s:K,s:N,s:N,s:N,s:I,s:I,s:I}", "device_ns", (unsigned long long)u->u64[0],
+            x = Py_BuildValue("{s:K,s:N,s:N,s:N,s:I,s:N,s:I}", "device_ns", (unsigned long long)u->u64[0],
                               "mapped", u->i64[1] ? dp_s(u->i64[1]) : (Py_INCREF(Py_None), Py_None),
                               "mapped_ns", u->i64[1] ? PyLong_FromLongLong((long long)u->i64[1]) : (Py_INCREF(Py_None), Py_None),
-                              "out_t_before", dp_s(u->i64[2]), "code", u->u32[6], "flags", (unsigned)u->u16[14],
+                              "out_t_before", dp_s(u->i64[2]), "code", u->u32[6], "flags", DP_OUT(YDB_OUT_FLAG, u->u16[14]),
                               "out", (unsigned)u->u16[15]);
             break;
         default: break;
@@ -1124,11 +1173,11 @@ static PyObject* dp_record(const yrt_event* e) {
 static PyObject* Dpx_records(PyObject* self, PyObject* args, PyObject* kwds) {
     static char* kw[] = { "max", NULL };
     DpxObject* d = DPX(self);
-    Py_ssize_t max = 0, got = 0;
+    Py_ssize_t max, got = 0;
     yrt_event buf[64];
-    PyObject* out;
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|n", kw, &max)) return NULL;
-    if (max < 0) { PyErr_SetString(PyExc_ValueError, "max: records, >= 0 (0: all)"); return NULL; }
+    PyObject *out, *m_o = NULL;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|O", kw, &m_o)) return NULL;
+    if (dp_max(m_o, "max", &max) < 0) return NULL;
     out = PyList_New(0);
     if (!out || !d->ring_mem) return out;
     /* one drainer: the GIL is held from the drain to the last append */
@@ -1153,16 +1202,7 @@ static PyObject* Dpx_get_state(PyObject* self, void* c) {
     (void)c;
     if (st < 0) return NULL;
     if (st) { s = ydpx_state(DPX(self)->dev); dp_leave(self); }
-    return PyLong_FromLong(s);
-}
-
-static PyObject* Dpx_get_state_name(PyObject* self, void* c) {
-    PyObject* s = Dpx_get_state(self, c);
-    long v;
-    if (!s) return NULL;
-    v = PyLong_AsLong(s);
-    Py_DECREF(s);
-    return PyUnicode_FromString(ydpx_state_name((int)v));
+    return DP_OUT(YDB_STATE, s);
 }
 
 static PyObject* Dpx_get_is_open(PyObject* self, void* c) {
@@ -1213,12 +1253,11 @@ static PyGetSetDef Dpx_getset[] = {
     { "device", Dpx_get_device, NULL, "Each event's device field.", NULL },
     { "lib_path", Dpx_get_lib_path, NULL, "Where libdpx was loaded from; '@sim' for the simulated system.", NULL },
     { "simulated", Dpx_get_simulated, NULL, "True on the simulated system (Sim).", NULL },
-    { "box_bits", Dpx_get_box_bits, NULL, "DIN bits that give KIND_BOX events.", NULL },
-    { "sync_bits", Dpx_get_sync_bits, NULL, "DIN bits that give KIND_SYNC events.", NULL },
+    { "box_bits", Dpx_get_box_bits, NULL, "DIN bits that give ysp.input.Kind.BOX events.", NULL },
+    { "sync_bits", Dpx_get_sync_bits, NULL, "DIN bits that give ysp.input.Kind.SYNC events.", NULL },
     { "active_low", Dpx_get_active_low, NULL, "DIN bits active at 0.", NULL },
     { "poll_period", Dpx_get_poll_period, NULL, "The reader's poll period, seconds.", NULL },
-    { "state", Dpx_get_state, NULL, "CLOSED, OPENING, RUNNING, LOST or FAILED.", NULL },
-    { "state_name", Dpx_get_state_name, NULL, "The state's name.", NULL },
+    { "state", Dpx_get_state, NULL, "The State: CLOSED, OPENING, RUNNING, LOST or FAILED.", NULL },
     { "is_open", Dpx_get_is_open, NULL, "True until close().", NULL },
     { "error", Dpx_get_error, NULL, "The last configuration call's or the open's message.", NULL },
     { "pending", Dpx_get_pending, NULL, "Events waiting in the ring.", NULL },
@@ -1227,59 +1266,73 @@ static PyGetSetDef Dpx_getset[] = {
 
 static PyMethodDef Dpx_methods[] = {
     { "close", Dpx_close, METH_NOARGS,
-      "close(): stop the reader thread, turn the DIN log off and close libdpx. Safe twice." },
-    { "__enter__", Dpx_enter, METH_NOARGS, NULL },
-    { "__exit__", Dpx_exit, METH_VARARGS, NULL },
+      "close($self, /)\n--\n\nStop the reader thread, turn the DIN log off and close libdpx. Safe twice." },
+    { "__enter__", Dpx_enter, METH_NOARGS, "__enter__($self, /)\n--\n\n" },
+    { "__exit__", Dpx_exit, METH_VARARGS, "__exit__($self, *exc)\n--\n\nclose()." },
     { "poll", (PyCFunction)(void (*)(void))Dpx_poll, METH_VARARGS | METH_KEYWORDS,
-      "poll(max=0) -> list[Event]: the events waiting, oldest first; at most max (0: all)." },
+      "poll($self, /, max=0)\n--\n\nThe events waiting, oldest first; at most max (0: all)." },
     { "wait", (PyCFunction)(void (*)(void))Dpx_wait, METH_VARARGS | METH_KEYWORDS,
-      "wait(timeout, max=0) -> list[Event]: block (without the GIL) up to timeout seconds (math.inf: forever) for "
-      "an event, then poll()." },
-    { "clear", Dpx_clear, METH_NOARGS, "clear() -> int: drop the waiting events; the count." },
+      "wait($self, /, timeout, max=0)\n--\n\n"
+      "Block (without the GIL) up to timeout seconds (math.inf: forever) for an event, then poll()." },
+    { "clear", Dpx_clear, METH_NOARGS, "clear($self, /)\n--\n\nDrop the waiting events; the count." },
     { "set", (PyCFunction)(void (*)(void))Dpx_set, METH_VARARGS | METH_KEYWORDS,
-      "set(value, mask=0xFFFFFF): DOUT bits in mask to value, one register write, at once." },
+      "set($self, /, value, mask=0xFFFFFF)\n--\n\nDOUT bits in mask to value, one register write, at once." },
     { "pulse", (PyCFunction)(void (*)(void))Dpx_pulse, METH_VARARGS | METH_KEYWORDS,
-      "pulse(code, width): DOUT 15:0 to code (< 65536) for width seconds, then 0; the DOUT schedule times both edges." },
+      "pulse($self, /, code, width)\n--\n\n"
+      "DOUT 15:0 to code (< 65536) for width seconds, then 0; the DOUT schedule times both edges." },
     { "vsync", (PyCFunction)(void (*)(void))Dpx_vsync, METH_VARARGS | METH_KEYWORDS,
-      "vsync(code, width=0, deadline=None): written at the leading edge of the next vertical sync: width 0 sets all "
-      "24 bits, width > 0 is a pulse on 15:0. deadline (seconds, the vblank it is for) is logged. The next round "
-      "trip of any call waits for the sync, up to a frame." },
+      "vsync($self, /, code, width=0, deadline=None)\n--\n\n"
+      "Written at the leading edge of the next vertical sync: width 0 sets all 24 bits, width > 0 is a pulse on "
+      "15:0. deadline (seconds, the vblank it is for) is logged. The next round trip of any call waits for the "
+      "sync, up to a frame." },
     { "pixel_mode", Dpx_pixel_mode, METH_O,
-      "pixel_mode(mode): PIXEL_OFF, PIXEL_RGB, PIXEL_GB, PIXEL_B (or 'off', 'rgb', 'gb', 'b'); refused when the "
-      "device reads back another value (ERR_READBACK) or the model lacks it (ERR_UNSUPPORTED)." },
+      "pixel_mode($self, mode, /)\n--\n\n"
+      "mode: a PixelMode. Refused when the device reads back another value (ErrorCode.READBACK) or the model "
+      "lacks it (ErrorCode.UNSUPPORTED)." },
     { "psync", (PyCFunction)(void (*)(void))Dpx_psync, METH_VARARGS | METH_KEYWORDS,
-      "psync(line, *, single_line=False, blank_line=False): pixel sync on that raster line." },
+      "psync($self, /, line, *, single_line=False, blank_line=False)\n--\n\nPixel sync on that raster line." },
     { "din_drive", (PyCFunction)(void (*)(void))Dpx_din_drive, METH_VARARGS | METH_KEYWORDS,
-      "din_drive(dir, value): drive the DIN pins set in dir (RESPONSEPixx lights: dir 0x1F0000)." },
-    { "vid_mode", Dpx_vid_mode, METH_O, "vid_mode(mode): VID_C24, VID_M16, VID_C48, ... (or 'M16')." },
+      "din_drive($self, /, dir, value)\n--\n\n"
+      "Drive the DIN pins set in dir (RESPONSEPixx lights: dir 0x1F0000)." },
+    { "vid_mode", Dpx_vid_mode, METH_O, "vid_mode($self, mode, /)\n--\n\nmode: a VidMode." },
     { "vid_clut", Dpx_vid_clut, METH_O,
-      "vid_clut(clut): 768 uint16 values R0 G0 B0 R1 ... (a buffer or a sequence; 256 rows of 3 too), at the next "
-      "blank. No read back exists: stored when libdpx reports no error, and written again after a reconnect." },
+      "vid_clut($self, clut, /)\n--\n\n"
+      "768 uint16 values R0 G0 B0 R1 ... (a buffer or a sequence; 256 rows of 3 too), at the next blank. No read "
+      "back exists: stored when libdpx reports no error, and written again after a reconnect." },
     { "seq_set", Dpx_seq_set, METH_O,
-      "seq_set(prog): the PROPixx sequencer program, SEQ_QUAD4X, SEQ_QUAD12X, ... (or 'QUAD4X'). Refused below the "
-      "program's firmware (seq_min_rev())." },
-    { "seq_get", Dpx_seq_get, METH_NOARGS, "seq_get() -> int: the PROPixx's program." },
+      "seq_set($self, prog, /)\n--\n\n"
+      "The PROPixx sequencer program, a Seq. Refused below the program's firmware (seq_min_rev())." },
+    { "seq_get", Dpx_seq_get, METH_NOARGS, "seq_get($self, /)\n--\n\nThe PROPixx's program, a Seq." },
     { "orient", (PyCFunction)(void (*)(void))Dpx_orient, METH_VARARGS | METH_KEYWORDS,
-      "orient(rear=False, ceiling=False): the PROPixx's rear projection and ceiling mount." },
+      "orient($self, /, rear=False, ceiling=False)\n--\n\nThe PROPixx's rear projection and ceiling mount." },
     { "video", Dpx_video, METH_NOARGS,
-      "video() -> dict: period (the device's measured frame period, seconds) and period_ns, w, h, vtotal, mode, "
-      "seq (-1: no PROPixx), orient." },
+      "video($self, /)\n--\n\n"
+      "A dict: period (the device's measured frame period, seconds) and period_ns, w, h, vtotal, mode (a "
+      "VidMode), seq (a Seq; None: no PROPixx), rear, ceiling." },
     { "identity", Dpx_identity, METH_NOARGS,
-      "identity() -> dict: model, model_name, devsel, part, firmware, ram_bytes, ppx_firmware, has, has_propixx, "
-      "has_trackpixx, serial." },
+      "identity($self, /)\n--\n\n"
+      "A dict: model (a Model; None: not known), devsel, part, firmware, ram_bytes, ppx_firmware, has (a Has), "
+      "serial." },
     { "cap", Dpx_cap, METH_O,
-      "cap(feature) -> (answer, why): whether VPixx documents FEAT_* for this model and firmware: 'yes', 'no' or "
-      "'try' (the read back decides)." },
-    { "caps", Dpx_caps, METH_NOARGS, "caps() -> dict: cap() of every feature, by its lower-case name." },
-    { "map", Dpx_map, METH_O, "map(device_ns) -> float | None: the ysp_rt time of a device time; None before the fit has a map." },
-    { "map_ns", Dpx_map_ns, METH_O, "map_ns(device_ns) -> int | None: the same, exact ns." },
+      "cap($self, feature, /)\n--\n\n"
+      "(answer, why): whether VPixx documents one Feature for this model and firmware. answer: a Cap (TRY: the "
+      "read back decides)." },
+    { "caps", Dpx_caps, METH_NOARGS, "caps($self, /)\n--\n\ncap() of every feature: a dict keyed by Feature." },
+    { "map", Dpx_map, METH_O,
+      "map($self, device_ns, /)\n--\n\n"
+      "The ysp_rt time (seconds) of a device time; None before the fit has a map." },
+    { "map_ns", Dpx_map_ns, METH_O, "map_ns($self, device_ns, /)\n--\n\nAs map(), in exact ns." },
     { "stats", Dpx_stats, METH_NOARGS,
-      "stats() -> dict: polls, events, outputs, marks, round trips by kind (count, total, max seconds), the "
-      "update round-trip histogram (10 us bins), the fit, the reader's CPU time, the event ring." },
-    { "source", Dpx_source, METH_NOARGS, "source() -> dict: the DIN events' source entry (tier UNKNOWN: no loopback)." },
+      "stats($self, /)\n--\n\n"
+      "A dict: state (a State), polls, events, outputs, marks, round trips by kind (count, total, max seconds), "
+      "the update round-trip histogram (10 us bins), the fit, the reader's CPU time, the event ring." },
+    { "source", Dpx_source, METH_NOARGS,
+      "source($self, /)\n--\n\n"
+      "The DIN events' source entry: kind (a ysp.input.Kind), tier (a ysp.input.Tier; UNKNOWN: no loopback), ..." },
     { "records", (PyCFunction)(void (*)(void))Dpx_records, METH_VARARGS | METH_KEYWORDS,
-      "records(max=0) -> list[dict]: the instance's records since the last call: state, gap, text, out, ident, "
-      "config, mark (an output's device time and its map), and the fit's clock, fit and loss." },
+      "records($self, /, max=0)\n--\n\n"
+      "The instance's records since the last call, each a dict with kind (a RecordKind): state, gap, text, out, "
+      "ident, config, mark (an output's device time and its map), and the fit's clock, fit and loss." },
     { NULL }
 };
 
@@ -1292,7 +1345,7 @@ static PyType_Slot Dpx_slots[] = {
     { Py_tp_doc, (void*)
       "Dpx(role, *, key='dpx:', device=1, lib=None, box_bits=None, sync_bits=None, active_low=None, "
       "debounce=False, no_din=False, poll=None, retry=None, stall=None, din_base=None, din_bytes=None, "
-      "dout_base=None, no_elevate=False, queue=1024, records=4096)\n\n"
+      "dout_base=None, no_elevate=False, queue=1024, records=4096)\n--\n\n"
       "One VPixx system on the ysp_rt clock (ysp/dpx.h). lib: None finds libdpx ($YSP_DPX_PATH, then the VPixx "
       "Software Tools install), a str is its path, '@sim' or a Sim is the simulated system. Without box_bits, "
       "sync_bits and active_low the DIN bits are a RESPONSEPixx's (0x1F, active low). Times are seconds. Raises "
@@ -1317,18 +1370,47 @@ static int dp_sim_free(void) {
     return 0;
 }
 
+/* The fake's accept mask from an iterable of PixelMode (1 << (mode - 1);
+ * OFF is always taken) or VidMode (1 << mode) members. */
+static int dp_accept(PyObject* o, int e, const char* what, uint32_t* out) {
+    PyObject *it = PyObject_GetIter(o), *x;
+    uint32_t mask = 0;
+    if (!it) return -1;
+    while ((x = PyIter_Next(it))) {
+        int v;
+        int rc = DP_ARG(e, x, what, &v);
+        Py_DECREF(x);
+        if (rc == 0 && e == YDB_PIXEL_MODE && v == YDPX_PIXEL_OFF) {
+            PyErr_Format(PyExc_ValueError, "%s: OFF is always taken; list RGB, GB or B", what);
+            rc = -1;
+        }
+        if (rc < 0) { Py_DECREF(it); return -1; }
+        mask |= e == YDB_PIXEL_MODE ? 1u << (v - 1) : 1u << v;
+    }
+    Py_DECREF(it);
+    if (PyErr_Occurred()) return -1;
+    *out = mask;
+    return 0;
+}
+
 static int Sim_init(PyObject* self, PyObject* args, PyObject* kwds) {
     static char* kw[] = { "ppm", "write", "read", "jitter", "period", "models", "firmware", "serial",
                           "accept_pixel", "accept_vid", NULL };
     ydb_sim_opts o;
-    PyObject *w_o = NULL, *r_o = NULL, *j_o = NULL, *p_o = NULL, *m_o = NULL, *fw_o = NULL, *ap_o = NULL, *av_o = NULL;
+    PyObject *ppm_o = NULL, *w_o = NULL, *r_o = NULL, *j_o = NULL, *p_o = NULL, *m_o = NULL, *fw_o = NULL,
+             *ap_o = NULL, *av_o = NULL;
     const char* serial = NULL;
     double ppm = 0.0;
     (void)self;
     memset(&o, 0, sizeof o);
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|$dOOOOOOzOO", kw, &ppm, &w_o, &r_o, &j_o, &p_o, &m_o, &fw_o,
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|$OOOOOOOzOO", kw, &ppm_o, &w_o, &r_o, &j_o, &p_o, &m_o, &fw_o,
                                      &serial, &ap_o, &av_o))
         return -1;
+    if (ppm_o) {
+        if (dp_not_number(ppm_o)) { PyErr_SetString(PyExc_TypeError, "ppm: a float"); return -1; }
+        ppm = PyFloat_AsDouble(ppm_o);
+        if (ppm == -1.0 && PyErr_Occurred()) return -1;
+    }
     if (!(ppm > -1000 && ppm < 1000)) { PyErr_SetString(PyExc_ValueError, "ppm: -1000 to 1000"); return -1; }
     o.ppm = ppm;
     if ((w_o && w_o != Py_None && dp_seconds(w_o, "write", 0, &o.write_ns) < 0) ||
@@ -1351,10 +1433,9 @@ static int Sim_init(PyObject* self, PyObject* args, PyObject* kwds) {
         if (!it) return -1;
         while ((x = PyIter_Next(it))) {
             int m;
-            int rc = dp_enum(x, ydb_model_names, "models", &m);
+            int rc = DP_ARG(YDB_MODEL, x, "models", &m);
             Py_DECREF(x);
             if (rc < 0) { Py_DECREF(it); return -1; }
-            if (m < 1 || m > 8) { Py_DECREF(it); PyErr_SetString(PyExc_ValueError, "models: MODEL_* values"); return -1; }
             o.models |= 1u << m;
         }
         Py_DECREF(it);
@@ -1364,13 +1445,12 @@ static int Sim_init(PyObject* self, PyObject* args, PyObject* kwds) {
     if (fw_o && fw_o != Py_None) {
         PyObject *k, *v;
         Py_ssize_t pos = 0;
-        if (!PyDict_Check(fw_o)) { PyErr_SetString(PyExc_TypeError, "firmware: a dict, model -> revision"); return -1; }
+        if (!PyDict_Check(fw_o)) { PyErr_SetString(PyExc_TypeError, "firmware: a dict, Model -> revision"); return -1; }
         while (PyDict_Next(fw_o, &pos, &k, &v)) {
             int m;
             uint32_t rev;
-            if (dp_enum(k, ydb_model_names, "firmware", &m) < 0 || dp_u32(v, "firmware revision", 0xFFFFu, &rev) < 0)
+            if (DP_ARG(YDB_MODEL, k, "firmware", &m) < 0 || dp_u32(v, "firmware revision", 0xFFFFu, &rev) < 0)
                 return -1;
-            if (m < 1 || m > 8) { PyErr_SetString(PyExc_ValueError, "firmware: MODEL_* keys"); return -1; }
             o.fw[m] = rev;
         }
     }
@@ -1379,11 +1459,11 @@ static int Sim_init(PyObject* self, PyObject* args, PyObject* kwds) {
         snprintf(o.serial, sizeof o.serial, "%s", serial);
     }
     if (ap_o && ap_o != Py_None) {
-        if (dp_u32(ap_o, "accept_pixel", 7u, &o.accept_pixel) < 0) return -1;
+        if (dp_accept(ap_o, YDB_PIXEL_MODE, "accept_pixel", &o.accept_pixel) < 0) return -1;
         o.set_accept_pixel = 1;
     }
     if (av_o && av_o != Py_None) {
-        if (dp_u32(av_o, "accept_vid", 0xFFFFFFFFu, &o.accept_vid) < 0) return -1;
+        if (dp_accept(av_o, YDB_VID_MODE, "accept_vid", &o.accept_vid) < 0) return -1;
         o.set_accept_vid = 1;
     }
     if (dp_sim_free() < 0) return -1;
@@ -1435,7 +1515,9 @@ static PyObject* Sim_accept(PyObject* self, PyObject* args, PyObject* kwds) {
     ydpxfake* f = ydpxfake_ctl();
     (void)self;
     if (!PyArg_ParseTupleAndKeywords(args, kwds, "|OO", kw, &p_o, &v_o)) return NULL;
-    if (dp_opt_u32(p_o, "pixel", 7u, &p) < 0 || dp_opt_u32(v_o, "vid", 0xFFFFFFFFu, &v) < 0) return NULL;
+    if ((p_o && p_o != Py_None && dp_accept(p_o, YDB_PIXEL_MODE, "pixel", &p) < 0) ||
+        (v_o && v_o != Py_None && dp_accept(v_o, YDB_VID_MODE, "vid", &v) < 0))
+        return NULL;
     ydb_sim_lock();
     if (p_o && p_o != Py_None) f->accept_pixel = p;
     if (v_o && v_o != Py_None) f->accept_vid = v;
@@ -1480,10 +1562,10 @@ static PyObject* Sim_registers(PyObject* self, PyObject* Py_UNUSED(a)) {
     v[18] = f->din_size; v[19] = f->frozen; v[20] = f->not_ready; v[21] = f->busy_until > yrt_now_ns();
     v[22] = f->clut_writes;
     ydb_sim_unlock();
-    return Py_BuildValue("{s:L,s:L,s:L,s:L,s:N,s:N,s:L,s:L,s:N,s:N,s:N,s:L,s:L,s:N,s:L,s:N,s:N,s:L,s:L,s:N,s:N,s:N,s:L}",
+    return Py_BuildValue("{s:L,s:L,s:L,s:L,s:N,s:N,s:N,s:N,s:N,s:N,s:N,s:L,s:L,s:N,s:L,s:N,s:N,s:L,s:L,s:N,s:N,s:N,s:L}",
                          "dout", v[0], "din", v[1], "pixel", v[2], "psync_line", v[3],
                          "psync_single", PyBool_FromLong(v[4] != 0), "psync_blank", PyBool_FromLong(v[5] != 0),
-                         "vid", v[6], "seq", v[7], "rear", PyBool_FromLong(v[8] != 0),
+                         "vid", DP_OUT(YDB_VID_MODE, v[6]), "seq", DP_OUT(YDB_SEQ, v[7]), "rear", PyBool_FromLong(v[8] != 0),
                          "ceiling", PyBool_FromLong(v[9] != 0), "din_log", PyBool_FromLong(v[10] != 0),
                          "din_dir", v[11], "din_out", v[12], "debounce", PyBool_FromLong(v[13] != 0), "open", v[14],
                          "present", PyBool_FromLong(v[15] != 0), "server", PyBool_FromLong(v[16] != 0),
@@ -1578,20 +1660,27 @@ static PyGetSetDef Sim_getset[] = {
 
 static PyMethodDef Sim_methods[] = {
     { "din", (PyCFunction)(void (*)(void))Sim_din, METH_VARARGS | METH_KEYWORDS,
-      "din(datum, t=None): DIN 23:0 become datum at t (seconds on now(); None: now); with the log on, a record "
-      "with the device time goes to the DIN ring. A RESPONSEPixx button is active low: datum 0xFFFE presses "
-      "button 1." },
-    { "unplug", Sim_unplug, METH_NOARGS, "unplug(): the device leaves; round trips fail." },
-    { "replug", Sim_replug, METH_NOARGS, "replug(): the device comes back (its clock and registers kept)." },
+      "din($self, /, datum, t=None)\n--\n\n"
+      "DIN 23:0 become datum at t (seconds on now(); None: now); with the log on, a record with the device time "
+      "goes to the DIN ring. A RESPONSEPixx button is active low: datum 0xFFFE presses button 1." },
+    { "unplug", Sim_unplug, METH_NOARGS, "unplug($self, /)\n--\n\nThe device leaves; round trips fail." },
+    { "replug", Sim_replug, METH_NOARGS,
+      "replug($self, /)\n--\n\nThe device comes back (its clock and registers kept)." },
     { "accept", (PyCFunction)(void (*)(void))Sim_accept, METH_VARARGS | METH_KEYWORDS,
-      "accept(pixel=None, vid=None): what the device takes from now on: pixel bits (1 RGB, 2 GB, 4 B), video modes "
-      "(1 << mode); a value it does not take reads back as the old one." },
+      "accept($self, /, pixel=None, vid=None)\n--\n\n"
+      "What the device takes from now on: pixel, the PixelMode members (OFF is always taken); vid, the VidMode "
+      "members. A value it does not take reads back as the old one. None keeps the set." },
     { "dout", Sim_dout, METH_NOARGS,
-      "dout() -> list[dict]: every DOUT edge the device made: device_ns, t (the true ysp_rt time), value, scheduled." },
-    { "registers", Sim_registers, METH_NOARGS, "registers() -> dict: the device's registers now." },
-    { "counts", Sim_counts, METH_NOARGS, "counts() -> dict: round trips by kind, opens, calls, select errors." },
-    { "clut", Sim_clut, METH_NOARGS, "clut() -> list[int]: the 768 CLUT values the device holds." },
-    { "device_ns", Sim_device_ns, METH_VARARGS, "device_ns(t=None) -> int: the device clock at t (seconds; None: now)." },
+      "dout($self, /)\n--\n\n"
+      "Every DOUT edge the device made, a list of dicts: device_ns, t (the true ysp_rt time), value, scheduled." },
+    { "registers", Sim_registers, METH_NOARGS,
+      "registers($self, /)\n--\n\n"
+      "The device's registers now: vid a VidMode, seq a Seq; pixel the raw register bits (1 RGB, 2 GB, 4 B)." },
+    { "counts", Sim_counts, METH_NOARGS,
+      "counts($self, /)\n--\n\nRound trips by kind, opens, calls, select errors." },
+    { "clut", Sim_clut, METH_NOARGS, "clut($self, /)\n--\n\nThe 768 CLUT values the device holds." },
+    { "device_ns", Sim_device_ns, METH_VARARGS,
+      "device_ns($self, t=None, /)\n--\n\nThe device clock at t (seconds; None: now), an int." },
     { NULL }
 };
 
@@ -1602,12 +1691,13 @@ static PyType_Slot Sim_slots[] = {
     { Py_tp_getset, Sim_getset },
     { Py_tp_doc, (void*)
       "Sim(*, ppm=0.0, write=0.0, read=0.0, jitter=0.0, period=None, models=None, firmware=None, serial=None, "
-      "accept_pixel=None, accept_vid=None)\n\n"
+      "accept_pixel=None, accept_vid=None)\n--\n\n"
       "The simulated VPixx system of tests/adapt/dpx_fake.h on the real clock: a DATAPixx3 (rev 30, serial "
       "DP3-123456) with a PROPixx controller (rev 50), a PROPixx (rev 60) and a TRACKPixx (rev 20), every value "
       "taken. There is one per process, as there is one libdpx: making a Sim resets it (refused while a Dpx is "
       "open on it). Open a Dpx on it with Dpx(role, lib=sim) or lib='@sim'. write, read and jitter are the legs "
-      "of each round trip in seconds (at most 0.1 s); period is the video frame (1/120 s, at most 1 s)." },
+      "of each round trip in seconds (at most 0.1 s); period is the video frame (1/120 s, at most 1 s). models: the "
+      "Model members present; firmware: a dict, Model -> revision; accept_pixel, accept_vid: as accept()." },
     { 0, NULL }
 };
 
@@ -1617,16 +1707,21 @@ static PyType_Spec Sim_spec = { "ysp.dpx.Sim", sizeof(SimObject), 0, Py_TPFLAGS_
 
 static PyObject* mod_subframes(PyObject* m, PyObject* args, PyObject* kwds) {
     static char* kw[] = { "prog", "w", "h", "period", "period_ns", "rear", "ceiling", NULL };
-    PyObject *p_o, *per_o = NULL, *perns_o = NULL;
+    PyObject *p_o, *w_o, *h_o, *per_o = NULL, *perns_o = NULL;
     int prog, w, h, rear = 0, ceiling = 0, rc, k;
+    long long wl, hl;
     int64_t period = 0;
     ydpx_subframes sf;
     PyObject *list, *out;
     char msg[200];
     (void)m;
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "Oii|O$Opp", kw, &p_o, &w, &h, &per_o, &perns_o, &rear, &ceiling))
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "OOO|O$Opp", kw, &p_o, &w_o, &h_o, &per_o, &perns_o, &rear, &ceiling))
         return NULL;
-    if (dp_enum(p_o, ydb_seq_names, "program", &prog) < 0) return NULL;
+    if (DP_ARG(YDB_SEQ, p_o, "prog", &prog) < 0 || dp_int(w_o, "w", INT_MIN, INT_MAX, &wl) < 0 ||
+        dp_int(h_o, "h", INT_MIN, INT_MAX, &hl) < 0)
+        return NULL;
+    w = (int)wl;
+    h = (int)hl;
     if ((per_o && per_o != Py_None) == (perns_o && perns_o != Py_None)) {
         PyErr_SetString(PyExc_TypeError, "subframes: give period (seconds) or period_ns (int), the measured frame period");
         return NULL;
@@ -1634,14 +1729,15 @@ static PyObject* mod_subframes(PyObject* m, PyObject* args, PyObject* kwds) {
     if (per_o && per_o != Py_None) {
         if (dp_seconds(per_o, "period", DP_S_POS, &period) < 0) return NULL;
     } else {
-        long long v = PyLong_AsLongLong(perns_o);
-        if (v == -1 && PyErr_Occurred()) return NULL;
+        long long v;
+        if (dp_int(perns_o, "period_ns", INT64_MIN, INT64_MAX, &v) < 0) return NULL;
         period = (int64_t)v;
     }
     rc = ydpx_subframes_get(prog, w, h, period, (rear ? YDPX_ORIENT_REAR : 0u) | (ceiling ? YDPX_ORIENT_CEILING : 0u), &sf);
     if (rc < 0) {
         if (rc == YDPX_ERR_UNSUPPORTED)
-            snprintf(msg, sizeof msg, "ysp_dpx: subframes: VPixx does not document the layout of %s", ydpx_seq_name(prog));
+            snprintf(msg, sizeof msg, "ysp_dpx: subframes: VPixx does not document the layout of %s",
+                     ysp_enum_name(&ydb_e_seq, prog));
         else
             snprintf(msg, sizeof msg, "ysp_dpx: subframes: a size > 0, a period of 1 ns to INT64_MAX / 13 ns, and even "
                      "w and h for a quadrant program");
@@ -1655,17 +1751,18 @@ static PyObject* mod_subframes(PyObject* m, PyObject* args, PyObject* kwds) {
         PyObject *onn = s->onset_ns < 0 ? (Py_INCREF(Py_None), Py_None) : PyLong_FromLongLong((long long)s->onset_ns);
         PyObject *du = s->dur_ns < 0 ? (Py_INCREF(Py_None), Py_None) : dp_s(s->dur_ns);
         PyObject *dun = s->dur_ns < 0 ? (Py_INCREF(Py_None), Py_None) : PyLong_FromLongLong((long long)s->dur_ns);
-        o = Py_BuildValue("{s:i,s:i,s:i,s:i,s:i,s:i,s:i,s:N,s:N,s:N,s:N}", "index", k, "x", s->x, "y", s->y, "w", s->w,
-                          "h", s->h, "channel", s->channel, "view", s->view, "onset", on, "onset_ns", onn, "dur", du,
-                          "dur_ns", dun);
+        o = Py_BuildValue("{s:i,s:i,s:i,s:i,s:i,s:N,s:N,s:N,s:N,s:N,s:N}", "index", k, "x", s->x, "y", s->y, "w", s->w,
+                          "h", s->h, "channel", DP_OUT(YDB_CHANNEL, s->channel), "view", DP_OUT(YDB_VIEW, s->view),
+                          "onset", on, "onset_ns", onn, "dur", du, "dur_ns", dun);
         if (!o) { Py_CLEAR(list); break; }
         PyList_SetItem(list, k, o);
     }
     if (!list) return NULL;
-    out = Py_BuildValue("{s:i,s:s,s:i,s:i,s:i,s:N,s:L,s:N,s:L,s:I,s:N}", "prog", sf.prog, "name", ydpx_seq_name(sf.prog),
+    out = Py_BuildValue("{s:N,s:i,s:i,s:i,s:N,s:L,s:N,s:L,s:N,s:N}", "prog", DP_OUT(YDB_SEQ, sf.prog),
                         "n", sf.n, "in_w", sf.in_w, "in_h", sf.in_h, "period", dp_s(sf.period_ns),
                         "period_ns", (long long)sf.period_ns, "latency", dp_s(sf.latency_ns),
-                        "latency_ns", (long long)sf.latency_ns, "flags", sf.flags, "subframes", list);
+                        "latency_ns", (long long)sf.latency_ns, "flags", DP_OUT(YDB_SUBFRAME_FLAG, sf.flags),
+                        "subframes", list);
     return out;
 }
 
@@ -1974,17 +2071,9 @@ static PyObject* mod_devices(PyObject* m, PyObject* args, PyObject* kwds) {
 
 static PyObject* mod_lib_info(PyObject* m, PyObject* Py_UNUSED(a)) {
     PyObject *missing, *out;
-    int i;
     (void)m;
-    missing = PyList_New(0);
+    missing = DP_OUT(YDB_FEATURE, g_real.ready ? g_real.missing : 0u);
     if (!missing) return NULL;
-    if (g_real.ready)
-        for (i = 0; ydb_feat_names[i].name; i++)
-            if (g_real.missing & (unsigned)ydb_feat_names[i].value) {
-                PyObject* s = PyUnicode_FromString(ydb_feat_names[i].name);
-                if (!s || PyList_Append(missing, s) < 0) { Py_XDECREF(s); Py_DECREF(missing); return NULL; }
-                Py_DECREF(s);
-            }
     out = Py_BuildValue("{s:O,s:s,s:O,s:N,s:O,s:O}", "loaded", g_real.ready ? Py_True : Py_False,
                         "path", g_real.ready ? g_real.path : "", "shared", g_real_shared ? Py_True : Py_False,
                         "missing", missing, "open", g_owner[0] ? Py_True : Py_False,
@@ -2009,29 +2098,10 @@ static PyObject* mod_caps(PyObject* m, PyObject* arg) {
     return dp_caps_dict(&id);
 }
 
-#define DP_NAME_FN(fn, call, what)                                          \
-    static PyObject* fn(PyObject* m, PyObject* arg) {                       \
-        long v = PyLong_AsLong(arg);                                        \
-        (void)m;                                                            \
-        if (v == -1 && PyErr_Occurred()) return NULL;                       \
-        return call;                                                        \
-    }
-DP_NAME_FN(mod_strerror, PyUnicode_FromString(ydpx_strerror((int)v)), "code")
-DP_NAME_FN(mod_state_name, PyUnicode_FromString(ydpx_state_name((int)v)), "state")
-DP_NAME_FN(mod_model_name, PyUnicode_FromString(ydpx_model_name((int)v)), "model")
-DP_NAME_FN(mod_vid_mode_name, PyUnicode_FromString(ydpx_vid_mode_name((int)v)), "mode")
-
-static PyObject* mod_seq_name(PyObject* m, PyObject* arg) {
-    int prog;
-    (void)m;
-    if (dp_enum(arg, ydb_seq_names, "program", &prog) < 0) return NULL;
-    return PyUnicode_FromString(ydpx_seq_name(prog));
-}
-
 static PyObject* mod_seq_min_rev(PyObject* m, PyObject* arg) {
     int prog;
     (void)m;
-    if (dp_enum(arg, ydb_seq_names, "program", &prog) < 0) return NULL;
+    if (DP_ARG(YDB_SEQ, arg, "prog", &prog) < 0) return NULL;
     return PyLong_FromUnsignedLong(ydpx_seq_min_rev(prog));
 }
 
@@ -2051,44 +2121,51 @@ static PyObject* mod_close_all(PyObject* m, PyObject* Py_UNUSED(a)) {
 }
 
 static PyMethodDef module_methods[] = {
-    { "now", mod_now, METH_NOARGS, "now() -> float: seconds on the ysp_rt clock, the clock of every event's t." },
+    { "now", mod_now, METH_NOARGS,
+      "now($module, /)\n--\n\nSeconds on the ysp_rt clock, the clock of every event's t (a float)." },
     { "devices", (PyCFunction)(void (*)(void))mod_devices, METH_VARARGS | METH_KEYWORDS,
-      "devices(lib=None) -> list[dict]: the VPixx devices libdpx finds, as identity() gives them (the first of "
-      "each model); [] when none answers (Dpx() gives the reason). Not while a Dpx is open on that libdpx." },
+      "devices($module, /, lib=None)\n--\n\n"
+      "The VPixx devices libdpx finds, as identity() gives them (the first of each model); [] when none answers "
+      "(Dpx() gives the reason). Not while a Dpx is open on that libdpx." },
     { "lib_info", mod_lib_info, METH_NOARGS,
-      "lib_info() -> dict: loaded, path, shared (libdpx was in the process before this module loaded it), missing "
-      "(feature groups without their functions), open, sim_open." },
+      "lib_info($module, /)\n--\n\n"
+      "A dict: loaded, path, shared (libdpx was in the process before this module loaded it), missing (a Feature: "
+      "the groups without their functions), open, sim_open." },
     { "cap", mod_cap, METH_VARARGS,
-      "cap(identity, feature) -> (answer, why): the capability table for an identity dict (model, firmware, "
-      "ppx_firmware, has), without a device." },
-    { "caps", mod_caps, METH_O, "caps(identity) -> dict: cap() of every feature." },
+      "cap($module, identity, feature, /)\n--\n\n"
+      "(answer, why): the capability table for an identity dict (model, a Model; firmware, ppx_firmware, ints; has, "
+      "a Has), without a device. feature: one Feature; answer: a Cap." },
+    { "caps", mod_caps, METH_O,
+      "caps($module, identity, /)\n--\n\ncap() of every feature: a dict keyed by Feature." },
     { "subframes", (PyCFunction)(void (*)(void))mod_subframes, METH_VARARGS | METH_KEYWORDS,
-      "subframes(prog, w, h, period=None, *, period_ns=None, rear=False, ceiling=False) -> dict: what the PROPixx "
-      "shows of one w x h input frame under prog: n, latency (an upper bound: one period), flags (SF_*), and "
-      "subframes, a list of dicts (index, x, y, w, h: the source rectangle; channel CH_*; view VIEW_*; onset and "
-      "dur in seconds from the frame's start, with onset_ns and dur_ns; None where VPixx gives no time). Give the "
-      "device's measured period (video()['period_ns']), never a nominal rate." },
+      "subframes($module, /, prog, w, h, period=None, *, period_ns=None, rear=False, ceiling=False)\n--\n\n"
+      "What the PROPixx shows of one w x h input frame under prog (a Seq): a dict of prog, n, in_w, in_h, "
+      "period, latency (an upper bound: one period), flags (a SubframeFlag), and subframes, a list of dicts "
+      "(index, x, y, w, h: the source rectangle; channel, a Channel; view, a View; onset and dur in seconds from "
+      "the frame's start, with onset_ns and dur_ns; None where VPixx gives no time). Give the device's measured "
+      "period (video()['period_ns']), never a nominal rate." },
     { "m16_encode", (PyCFunction)(void (*)(void))mod_m16_encode, METH_VARARGS | METH_KEYWORDS,
-      "m16_encode(values, overlay=None, *, out=None) -> memoryview('B', shape + (3,); an empty input gives a flat "
-      "empty view, as memoryview.cast cannot make a shape with a 0): M16 pixels: red the high "
-      "byte, green the low byte, blue the overlay index. values: uint16, or float32/float64 in 0..1 "
-      "(u16_from_unit). out: a bytearray of 3 bytes per value to fill instead of a new one." },
+      "m16_encode($module, /, values, overlay=None, *, out=None)\n--\n\n"
+      "M16 pixels as memoryview('B', shape + (3,)); an empty input gives a flat empty view, as memoryview.cast "
+      "cannot make a shape with a 0: red the high byte, green the low byte, blue the overlay index. values: "
+      "uint16, or float32/float64 in 0..1 (u16_from_unit). out: a bytearray of 3 bytes per value to fill instead "
+      "of a new one." },
     { "m16_decode", mod_m16_decode, METH_O,
-      "m16_decode(rgb) -> (values memoryview('H'), overlay memoryview('B')): the inverse of m16_encode." },
+      "m16_decode($module, rgb, /)\n--\n\n"
+      "(values memoryview('H'), overlay memoryview('B')): the inverse of m16_encode." },
     { "c48_encode", (PyCFunction)(void (*)(void))mod_c48_encode, METH_VARARGS | METH_KEYWORDS,
-      "c48_encode(rgb16, *, out=None) -> memoryview('B', (..., 2w, 3)): C48 pixel pairs: the even pixel the high "
-      "bytes of a color, the odd pixel the low bytes; the input is half the output's width. rgb16: uint16, or "
-      "float32/float64 in 0..1, shape (..., w, 3)." },
-    { "c48_decode", mod_c48_decode, METH_O, "c48_decode(rgb) -> memoryview('H', (..., w, 3)): the inverse of c48_encode." },
+      "c48_encode($module, /, rgb16, *, out=None)\n--\n\n"
+      "C48 pixel pairs as memoryview('B', (..., 2w, 3)): the even pixel the high bytes of a color, the odd pixel "
+      "the low bytes; the input is half the output's width. rgb16: uint16, or float32/float64 in 0..1, shape "
+      "(..., w, 3)." },
+    { "c48_decode", mod_c48_decode, METH_O,
+      "c48_decode($module, rgb, /)\n--\n\nmemoryview('H', (..., w, 3)): the inverse of c48_encode." },
     { "u16_from_unit", mod_u16_from_unit, METH_O,
-      "u16_from_unit(x) -> int: floor(x * 65535 + 0.5), clamped to 0..65535 (Psychtoolbox's Color++ rounding)." },
-    { "strerror", mod_strerror, METH_O, "strerror(code) -> str: the name of an ERR_* code." },
-    { "state_name", mod_state_name, METH_O, "state_name(state) -> str." },
-    { "model_name", mod_model_name, METH_O, "model_name(model) -> str." },
-    { "seq_name", mod_seq_name, METH_O, "seq_name(prog) -> str." },
-    { "seq_min_rev", mod_seq_min_rev, METH_O, "seq_min_rev(prog) -> int: the PROPixx firmware a program needs (libdpx.h)." },
-    { "vid_mode_name", mod_vid_mode_name, METH_O, "vid_mode_name(mode) -> str." },
-    { "_close_all", mod_close_all, METH_NOARGS, "Closes every open Dpx (atexit)." },
+      "u16_from_unit($module, x, /)\n--\n\n"
+      "floor(x * 65535 + 0.5), clamped to 0..65535 (Psychtoolbox's Color++ rounding)." },
+    { "seq_min_rev", mod_seq_min_rev, METH_O,
+      "seq_min_rev($module, prog, /)\n--\n\nThe PROPixx firmware a Seq needs (libdpx.h)." },
+    { "_close_all", mod_close_all, METH_NOARGS, "_close_all($module, /)\n--\n\nCloses every open Dpx (atexit)." },
     { NULL }
 };
 
@@ -2101,61 +2178,18 @@ static PyModuleDef ysp_dpx_module = {
 };
 
 PyMODINIT_FUNC PyInit_dpx(void) {
-    static const struct { const char* name; long v; } c[] = {
-        { "OK", YDPX_OK }, { "ERR_ARG", YDPX_ERR_ARG }, { "ERR_NOLIB", YDPX_ERR_NOLIB },
-        { "ERR_SYMBOL", YDPX_ERR_SYMBOL }, { "ERR_STATE", YDPX_ERR_STATE }, { "ERR_DPX", YDPX_ERR_DPX },
-        { "ERR_UNSUPPORTED", YDPX_ERR_UNSUPPORTED }, { "ERR_READBACK", YDPX_ERR_READBACK },
-        { "CLOSED", YDPX_CLOSED }, { "OPENING", YDPX_OPENING }, { "RUNNING", YDPX_RUNNING }, { "LOST", YDPX_LOST },
-        { "FAILED", YDPX_FAILED },
-        { "WHY_START", YDPX_WHY_START }, { "WHY_IDENTIFIED", YDPX_WHY_IDENTIFIED },
-        { "WHY_DISCONNECTED", YDPX_WHY_DISCONNECTED }, { "WHY_SILENT", YDPX_WHY_SILENT },
-        { "WHY_WRONG_DEVICE", YDPX_WHY_WRONG_DEVICE }, { "WHY_STOP", YDPX_WHY_STOP },
-        { "REC_STATE", YDPX_REC_STATE }, { "REC_GAP", YDPX_REC_GAP }, { "REC_TEXT", YDPX_REC_TEXT },
-        { "REC_OUT", YDPX_REC_OUT }, { "REC_IDENT", YDPX_REC_IDENT }, { "REC_CONFIG", YDPX_REC_CONFIG },
-        { "REC_MARK", YDPX_REC_MARK },
-        { "OUT_DEVICE_TIMED", YDPX_OUT_DEVICE_TIMED }, { "OUT_FAILED", YDPX_OUT_FAILED }, { "OUT_FLIP", YDPX_OUT_FLIP },
-        { "OUT_REPLACED", YDPX_OUT_REPLACED }, { "OUT_PULSE", YDPX_OUT_PULSE }, { "OUT_VSYNC", YDPX_OUT_VSYNC },
-        { "MODEL_NONE", YDPX_MODEL_NONE }, { "MODEL_DATAPIXX", YDPX_MODEL_DATAPIXX },
-        { "MODEL_DATAPIXX2", YDPX_MODEL_DATAPIXX2 }, { "MODEL_DATAPIXX3", YDPX_MODEL_DATAPIXX3 },
-        { "MODEL_VIEWPIXX", YDPX_MODEL_VIEWPIXX }, { "MODEL_PROPIXX_CTRL", YDPX_MODEL_PROPIXX_CTRL },
-        { "MODEL_PROPIXX", YDPX_MODEL_PROPIXX }, { "MODEL_TRACKPIXX", YDPX_MODEL_TRACKPIXX },
-        { "MODEL_IOHUB", YDPX_MODEL_IOHUB },
-        { "HAS_PROPIXX", YDPX_HAS_PROPIXX }, { "HAS_TRACKPIXX", YDPX_HAS_TRACKPIXX },
-        { "FEAT_PIXEL", YDPX_FEAT_PIXEL }, { "FEAT_PIXEL_GB", YDPX_FEAT_PIXEL_GB }, { "FEAT_PIXEL_B", YDPX_FEAT_PIXEL_B },
-        { "FEAT_PSYNC", YDPX_FEAT_PSYNC }, { "FEAT_VIDEO", YDPX_FEAT_VIDEO }, { "FEAT_SEQ", YDPX_FEAT_SEQ },
-        { "FEAT_SERIAL", YDPX_FEAT_SERIAL }, { "FEAT_DIN_LOG", YDPX_FEAT_DIN_LOG },
-        { "FEAT_DOUT_SCHED", YDPX_FEAT_DOUT_SCHED },
-        { "CAP_NO", YDPX_CAP_NO }, { "CAP_YES", YDPX_CAP_YES }, { "CAP_TRY", YDPX_CAP_TRY },
-        { "PIXEL_OFF", YDPX_PIXEL_OFF }, { "PIXEL_RGB", YDPX_PIXEL_RGB }, { "PIXEL_GB", YDPX_PIXEL_GB },
-        { "PIXEL_B", YDPX_PIXEL_B },
-        { "PSYNC_SINGLE_LINE", YDPX_PSYNC_SINGLE_LINE }, { "PSYNC_BLANK_LINE", YDPX_PSYNC_BLANK_LINE },
-        { "VID_C24", YDPX_VID_C24 }, { "VID_L48", YDPX_VID_L48 }, { "VID_M16", YDPX_VID_M16 }, { "VID_C48", YDPX_VID_C48 },
-        { "VID_L48D", YDPX_VID_L48D }, { "VID_M16D", YDPX_VID_M16D }, { "VID_C36D", YDPX_VID_C36D },
-        { "VID_RB24", YDPX_VID_RB24 }, { "VID_RB3D", YDPX_VID_RB3D }, { "VID_M16G", YDPX_VID_M16G },
-        { "SEQ_RGB", YDPX_SEQ_RGB }, { "SEQ_RB3D", YDPX_SEQ_RB3D }, { "SEQ_QUAD4X", YDPX_SEQ_QUAD4X },
-        { "SEQ_RGB240", YDPX_SEQ_RGB240 }, { "SEQ_RGB180", YDPX_SEQ_RGB180 }, { "SEQ_QUAD12X", YDPX_SEQ_QUAD12X },
-        { "SEQ_RGB_CAL_HBD", YDPX_SEQ_RGB_CAL_HBD }, { "SEQ_GREY3X", YDPX_SEQ_GREY3X },
-        { "SEQ_GREY720", YDPX_SEQ_GREY720 }, { "SEQ_RGB2", YDPX_SEQ_RGB2 }, { "SEQ_CUSTOM", YDPX_SEQ_CUSTOM },
-        { "ORIENT_REAR", YDPX_ORIENT_REAR }, { "ORIENT_CEILING", YDPX_ORIENT_CEILING },
-        { "CFG_PIXEL", YDPX_CFG_PIXEL }, { "CFG_PSYNC", YDPX_CFG_PSYNC }, { "CFG_DRIVE", YDPX_CFG_DRIVE },
-        { "CFG_VID", YDPX_CFG_VID }, { "CFG_CLUT", YDPX_CFG_CLUT }, { "CFG_SEQ", YDPX_CFG_SEQ },
-        { "CFG_ORIENT", YDPX_CFG_ORIENT },
-        { "MAX_SUBFRAMES", YDPX_MAX_SUBFRAMES },
-        { "CH_RGB", YDPX_CH_RGB }, { "CH_R", YDPX_CH_R }, { "CH_G", YDPX_CH_G }, { "CH_B", YDPX_CH_B },
-        { "VIEW_BOTH", YDPX_VIEW_BOTH }, { "VIEW_LEFT", YDPX_VIEW_LEFT }, { "VIEW_RIGHT", YDPX_VIEW_RIGHT },
-        { "SF_EQUAL_SLOTS", YDPX_SF_EQUAL_SLOTS }, { "SF_DOC_120HZ", YDPX_SF_DOC_120HZ },
-        { "SF_FLIP_X", YDPX_SF_FLIP_X }, { "SF_FLIP_Y", YDPX_SF_FLIP_Y }, { "SF_PARTIAL", YDPX_SF_PARTIAL },
-        { "RT_UPDATE", YDPX_RT_UPDATE }, { "RT_WRITE", YDPX_RT_WRITE }, { "RT_VSYNC", YDPX_RT_VSYNC },
-        { "RT_READ", YDPX_RT_READ }, { "RT_RAM", YDPX_RT_RAM }, { "RT_OTHER", YDPX_RT_OTHER },
-        /* ysp/input.h (the C names without YIN_) */
-        { "KIND_BOX", YIN_KIND_BOX }, { "KIND_SYNC", YIN_KIND_SYNC }, { "PRESS", YIN_PRESS },
-        { "RELEASE", YIN_RELEASE }, { "DEVTICKS", YIN_DEVTICKS }, { "TIER_UNKNOWN", YIN_TIER_UNKNOWN },
-        { "TIER_1", YIN_TIER_1 }, { "TIER_2", YIN_TIER_2 }, { "TIER_3", YIN_TIER_3 }, { "TIER_SIM", YIN_TIER_SIM },
-    };
-    PyObject *m, *atexit_mod, *reg, *fn, *r;
-    size_t i;
+    PyObject *m, *atexit_mod, *reg, *fn, *r, *enum_mod;
+    int i;
     m = PyModule_Create(&ysp_dpx_module);
     if (!m) return NULL;
+    /* first: every result after this can be a member */
+    enum_mod = PyImport_ImportModule("enum");
+    if (!enum_mod) goto fail;
+    DpEnumType = PyObject_GetAttrString(enum_mod, "Enum");
+    if (!DpEnumType) { Py_DECREF(enum_mod); goto fail; }
+    for (i = 0; i < YDB_N_ENUMS; i++)
+        if (ysp_penum_init(&dp_enum_t[i], ydb_enums[i], m, "ysp.dpx", enum_mod) < 0) { Py_DECREF(enum_mod); goto fail; }
+    Py_DECREF(enum_mod);
     DpEventType = PyStructSequence_NewType(&dp_event_desc);
     if (!DpEventType) goto fail;
     Py_INCREF(DpEventType);
@@ -2174,8 +2208,7 @@ PyMODINIT_FUNC PyInit_dpx(void) {
     if (PyModule_AddStringConstant(m, "__version__", DP_VERSION) < 0) goto fail;
     if (PyModule_AddStringConstant(m, "HEADER_VERSION", YDPX_VERSION_STRING) < 0) goto fail;
     if (PyModule_AddStringConstant(m, "SIM", "@sim") < 0) goto fail;
-    for (i = 0; i < sizeof c / sizeof c[0]; i++)
-        if (PyModule_AddIntConstant(m, c[i].name, c[i].v) < 0) goto fail;
+    if (PyModule_AddIntConstant(m, "MAX_SUBFRAMES", YDPX_MAX_SUBFRAMES) < 0) goto fail;
     /* close at the interpreter's exit: the reader thread stops before the
      * interpreter goes, and the DIN log stops writing the device's RAM */
     atexit_mod = PyImport_ImportModule("atexit");

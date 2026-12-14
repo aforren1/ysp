@@ -1028,7 +1028,7 @@ PyMODINIT_FUNC PyInit_color(void) {
     if (!(ColorType = col_namedtuple(m, "Color", "space a b c"))) goto fail;
     if (!(GamutType = col_namedtuple(m, "Gamut", "status in_gamut below above margin distance scale kept why"))) goto fail;
     if (!(ShownType = col_namedtuple(m, "Shown", "gain scene max shown Y_bg Y_peak Y_trough peak trough gamut"))) goto fail;
-    if (PyModule_AddStringConstant(m, "__version__", YCOL_VERSION_STRING ".1") < 0) goto fail;   /* .1: the CPython 3.10 floor (2026-10-27) */
+    if (PyModule_AddStringConstant(m, "__version__", YCOL_VERSION_STRING) < 0) goto fail;
     si = ycol_spaces(&n);
     for (i = 0; i < n; i++) {   /* SPACE_DKL = 16 and so on, as the header */
         char name[48], *p;

@@ -8,6 +8,7 @@ import time
 import pytest
 
 import ysp.eye as ye
+import ysp.input as yin
 
 
 def wait_for(pred, timeout=3.0):
@@ -35,7 +36,7 @@ def test_open_info_source():
         assert info["rate_hz"] == 1000 and info["eyes"] == ye.Eye.BOTH and info["calibration"]
         assert info["model"] == "mouse emulation, 1000 Hz"
         src = eye.source()
-        assert src["tier"] == ye.Tier.SIM and "mouse emulation" in src["note"]
+        assert src["tier"] == yin.Tier.SIM and "mouse emulation" in src["note"]
 
 
 def test_samples_hold_the_newest_feed():
@@ -70,15 +71,15 @@ def test_events_saccade_and_blink():
         evs = eye.events()
         sacc = [e for e in evs if e.control == ye.EyeControl.SACCADE]
         blink = [e for e in evs if e.control == ye.EyeControl.BLINK]
-        assert [e.type for e in sacc] == [ye.EventType.PRESS, ye.EventType.RELEASE], evs
+        assert [e.type for e in sacc] == [yin.EventType.PRESS, yin.EventType.RELEASE], evs
         assert sacc[0].x == 100.0 and sacc[1].x == 600.0 and sacc[1].value > 30.0
-        assert [e.type for e in blink] == [ye.EventType.PRESS, ye.EventType.RELEASE], evs
+        assert [e.type for e in blink] == [yin.EventType.PRESS, yin.EventType.RELEASE], evs
         assert 0.13 < blink[1].t - blink[0].t < 0.17
         # the detector's events are for both eyes; PROXIMITY per eye: found at
         # the first feed, lost at the blink, found after it
-        assert all(e.kind == ye.Kind.EYE and (e.code == ye.Eye.BOTH or e.type == ye.EventType.PROXIMITY) for e in evs)
+        assert all(e.kind == yin.Kind.EYE and (e.code == ye.Eye.BOTH or e.type == yin.EventType.PROXIMITY) for e in evs)
         for eye_code in (ye.Eye.LEFT, ye.Eye.RIGHT):
-            assert [e.value for e in evs if e.type == ye.EventType.PROXIMITY and e.code == eye_code] == [1.0, 0.0, 1.0]
+            assert [e.value for e in evs if e.type == yin.EventType.PROXIMITY and e.code == eye_code] == [1.0, 0.0, 1.0]
 
 
 def run_cal(eye, what, x=0.0, y=0.0, hold=0.15, timeout=10.0):

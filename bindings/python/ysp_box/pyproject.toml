@@ -4,11 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ysp-box"
-version = "0.3.1.1"  # ysp/box.h v0.3.1, binding change 1 (the CPython 3.10 floor); tests/test_box.py checks it against __version__
+version = "0.3.1.2"  # ysp/box.h v0.3.1, binding change 2 (enums as members only, the stub; 1: the CPython 3.10 floor); tests/test_box.py checks it against __version__
 description = "Response and trigger box protocols: captured bytes to input events and clock pairs, and output bytes"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT-0"
+# Kind is ysp.input's class (docs/bindings.md, "Shared sets")
+dependencies = ["ysp-input>=0.7.0"]
 
 # The C extension is declared in setup.py (Extension) as ysp.box; this file
 # just pins the build backend so `pip install .` works. `ysp` is a PEP 420
@@ -24,6 +26,8 @@ build = "cp310-* cp314-*"
 skip = "*-musllinux_*"
 # The decoder takes untrusted bytes, so the whole test (random bytes and
 # refused arguments among it) runs on every platform.
+# ysp-input is this repository's, not on an index yet
+before-test = "pip install {project}/bindings/python/ysp_input"
 test-requires = ["pytest"]
 test-command = "pytest {package}/tests -q"
 

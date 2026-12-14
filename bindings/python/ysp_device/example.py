@@ -11,6 +11,8 @@ import math
 import sys
 
 import ysp.device as yd
+from ysp.box import Family
+from ysp.input import Kind
 
 if "--list" in sys.argv:
     for p in yd.list_ports():
@@ -18,20 +20,20 @@ if "--list" in sys.argv:
     sys.exit(0)
 
 # The boards: a line board (buttons on channels 1 and 2) and a TriggerBox.
-box_sim = yd.Sim("line")
-trig_sim = yd.Sim("triggerbox")
+box_sim = yd.Sim(Family.LINE)
+trig_sim = yd.Sim(Family.TRIGGERBOX)
 
-trig = yd.Device("trig", "triggerbox", trig_sim.key, sim=trig_sim, pulse=0.005)
+trig = yd.Device("trig", Family.TRIGGERBOX, trig_sim.key, sim=trig_sim, pulse=0.005)
 if not trig.wait_running(3.0):
     sys.exit("trig: " + trig.error)
 
 # A code at the press, written on the box's reader thread, not a frame later.
-rule = yd.Rule(trig, [{"kind": yd.KIND_BOX, "control": 1, "code": 101},
-                      {"kind": yd.KIND_BOX, "control": 2, "code": 102}])
-box = yd.Device("resp", "line", box_sim.key, sim=box_sim, rule=rule)
+rule = yd.Rule(trig, [{"kind": Kind.BOX, "control": 1, "code": 101},
+                      {"kind": Kind.BOX, "control": 2, "code": 102}])
+box = yd.Device("resp", Family.LINE, box_sim.key, sim=box_sim, rule=rule)
 if not box.wait_running(3.0):
     sys.exit("resp: " + box.error)
-print("resp:", box.stats()["ident"], "role index", box.device, "tier", box.source()["tier"])
+print("resp:", box.stats()["ident"], "role index", box.device, "tier", box.source()["tier"].name)
 
 for trial in range(3):
     onset = yd.now() + 0.05

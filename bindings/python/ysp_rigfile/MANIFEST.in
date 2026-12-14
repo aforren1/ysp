@@ -1,9 +1,12 @@
 # An sdist must carry everything the build needs. setup.py compiles
 # ysp/rigfile.h into the extension with the headers it includes; they live in
 # include/ysp/ under the repository root, which an sdist cannot reach, so
-# stage copies in include/ysp/ next to setup.py first:
+# stage copies in include/ysp/ and the enum tables in include/share/ next to
+# setup.py first:
 #
-#     mkdir -p include/ysp && cp ../../../include/ysp/{rigfile,device,json,rt,input,box,serial}.h include/ysp/
+#     mkdir -p include/ysp include/share
+#     cp ../../../include/ysp/{rigfile,device,json,rt,input,box,serial,eye,dpx}.h include/ysp/
+#     cp ../../../bindings/share/{ysp_enum,ysp_enum_py,ysp_input_enums,ysp_box_enums}.h include/share/
 #     uv build --sdist
 #
 # CI stages the same headers in .github/workflows/ci.yml. The copies are
@@ -15,6 +18,12 @@ include include/ysp/rt.h
 include include/ysp/input.h
 include include/ysp/box.h
 include include/ysp/serial.h
+include include/ysp/eye.h
+include include/ysp/dpx.h
+include include/share/*.h
 include ysp_rigfile_ext.c
+include ysp_rigfile_bind.h
+include ysp-stubs/rigfile.pyi
+include rigfile.pyi.in
 include example.py
 recursive-include tests *.py

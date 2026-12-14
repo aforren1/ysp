@@ -27,6 +27,13 @@ else:
     extra_compile_args.append("-pthread")
     extra_link_args.append("-pthread")
 
+# The enum tables (bindings/share/: ysp_enum.h, ysp_enum_py.h,
+# ysp_box_enums.h, ysp_input_enums.h) follow the same rule, staged in
+# include/share/.
+SHARE_DIR = (os.path.join(REPO_ROOT, "bindings", "share")
+             if os.path.exists(os.path.join(REPO_ROOT, "include", "ysp", "device.h"))
+             else os.path.join(HERE, "include", "share"))
+
 PY_LIMITED = 0x030A0000
 
 # Dotted name: built as ysp/device.abi3.so. `ysp` is a PEP 420 namespace (no
@@ -34,7 +41,7 @@ PY_LIMITED = 0x030A0000
 ext = Extension(
     name="ysp.device",
     sources=["ysp_device_ext.c"],
-    include_dirs=[HEADER_DIR, HERE],
+    include_dirs=[HEADER_DIR, SHARE_DIR, HERE],
     define_macros=[("Py_LIMITED_API", hex(PY_LIMITED))],
     py_limited_api=True,
     libraries=libraries,
@@ -42,10 +49,12 @@ ext = Extension(
     extra_link_args=extra_link_args,
 )
 
-# Metadata lives in pyproject.toml only; this call carries the extension and
-# the abi3 wheel tag.
+# Metadata lives in pyproject.toml only; this call carries the extension, the
+# type stub (tools/gen_stubs.py; PEP 561's stub-only layout, docs/bindings.md
+# "Type stubs") and the abi3 wheel tag.
 setup(
     ext_modules=[ext],
-    packages=[],
+    packages=["ysp-stubs"],
+    package_data={"ysp-stubs": ["device.pyi"]},
     options={"bdist_wheel": {"py_limited_api": "cp310"}},
 )

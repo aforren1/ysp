@@ -96,7 +96,8 @@
  *                              landmarks, an eye strip, saccade.js's
  *                              eye-embedding model and a ridge map from a
  *                              calibration, on ONNX Runtime (1.16 or
- *                              later), loaded at run time; the models come
+ *                              later), loaded at run time or handed in
+ *                              (desc.cam.ort_api_base); the models come
  *                              from tools/vendor_eye_cam.py. The caller
  *                              feeds frames (yeye_cam_feed(), or the SDL3
  *                              glue); a worker thread runs the models.
@@ -586,6 +587,12 @@
  *   33 functions it needs are YEYE_EYELINK_SYMBOLS; checked against
  *   libeyelink_core 2.0.0.548 (docs/eye.md). desc.eyelink_fns, a filled
  *   yeye_eyelink_fns, replaces the library (tests).
+ *   WEBCAM: ONNX Runtime from desc.lib_path, else $YSP_ONNXRUNTIME_PATH,
+ *   else the platform's names (docs/eye.md). desc.cam.ort_api_base
+ *   (v0.3.0), an OrtApiBase*, replaces the library: a runtime linked into
+ *   the program, or a table of one's own (examples/web/ort_web.h forwards
+ *   one to onnxruntime-web in a browser). yeye_info.lib_path is then
+ *   "(desc.cam.ort_api_base)".
  *
  *   ---------------------------------------------------------------------
  *   GLUE
@@ -601,6 +608,18 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.3.0 - yeye_cam_desc.ort_api_base: an OrtApiBase* to use in place of
+ *          loading ONNX Runtime (a runtime linked in, or a forwarding
+ *          table such as examples/web/ort_web.h for onnxruntime-web).
+ *          NULL loads the runtime as before. A base without GetApi is
+ *          refused at the connect, as is a runtime older than 1.16.
+ *          yeye_cam_desc grows (a minor bump).
+ *          The runtime's environment and sessions are released when the
+ *          table was taken, not when a library was loaded. Includes
+ *          v0.2.1, made on main beside this change.
+ *   v0.2.1 - Two casts in the Neon event decoder: MSVC's C++ build (/W4
+ *          /WX) refused an enum stored in a uint8_t (C4244). No change in
+ *          behavior.
  *   v0.2.0 - yeye_info.serial: the unit's serial where the device reports
  *          one (Neon's module serial; EyeLink's SDK and Pupil Remote have
  *          none, so ""), and a TEXT record "serial" at each connect that
@@ -670,6 +689,12 @@
  *          eye-event stream leaves gaze running; a close during a connect
  *          waits for one step only; WSAStartup paired on failed opens.
  *
+ *   STATUS: v0.3.0, 2026-12-14: desc.cam.ort_api_base against a faked
+ *   table (tests/adapt/eye_cam_test.c unit) and ONNX Runtime 1.32.0 handed
+ *   in by dlsym (api), and in headless Firefox 128 through
+ *   examples/web/ort_web.h and onnxruntime-web 1.31.1 on a clip of a face
+ *   (docs/web.md). No camera.
+ *   STATUS: v0.2.1, 2026-12-14: as v0.2.0 (casts only).
  *   STATUS: v0.2.0, 2026-12-14: yeye_info.serial against tests/eye's
  *   Neon mock (MOCK-MODULE-1) and Capture mock (""), and the fake
  *   libeyelink_core (""); desc.serial against the Neon mock (another unit
@@ -4012,7 +4037,7 @@ YEYE__PL_FN int yeye__pl_neon_eye_event(const uint8_t* p, size_t n, yeye__pl_sam
     switch (type) {
     case 0: case 1:
         if (n != 60) return YEYE__PL_E_BAD;
-        s->kind = type == 0 ? YEYE__PL_K_SACCADE : YEYE__PL_K_FIXATION;
+        s->kind = (uint8_t)(type == 0 ? YEYE__PL_K_SACCADE : YEYE__PL_K_FIXATION);
         s->t_ns = (int64_t)yeye__pl_be64(p + 4);
         s->end_ns = (int64_t)yeye__pl_be64(p + 12);
         if (!yeye__pl_t_ok(s->t_ns) || !yeye__pl_t_ok(s->end_ns) || s->end_ns < s->t_ns) return YEYE__PL_E_BAD;
@@ -4023,7 +4048,7 @@ YEYE__PL_FN int yeye__pl_neon_eye_event(const uint8_t* p, size_t n, yeye__pl_sam
         return 1;
     case 2: case 3:
         if (n != 12) return YEYE__PL_E_BAD;
-        s->kind = type == 2 ? YEYE__PL_K_SAC_ONSET : YEYE__PL_K_FIX_ONSET;
+        s->kind = (uint8_t)(type == 2 ? YEYE__PL_K_SAC_ONSET : YEYE__PL_K_FIX_ONSET);
         s->t_ns = (int64_t)yeye__pl_be64(p + 4);
         return yeye__pl_t_ok(s->t_ns) ? 1 : YEYE__PL_E_BAD;
     case 4:

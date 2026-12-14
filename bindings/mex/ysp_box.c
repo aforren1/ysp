@@ -6,12 +6,17 @@
  * Command dispatch in the style of the other ysp MEX files; 'open' returns
  * an opaque uint64 handle to a decoder.
  *
- *     h = ysp_box('open', 'line');                    % kind BOX, device 0
+ *     h = ysp_box('open', 'line');                    % kind 'box', device 0
  *     [ev, pairs, info] = ysp_box('decode', h, bytes, t_read);
  *     [ev, pairs] = ysp_box('decode', 'xid', fread(fid, Inf, '*uint8'));
  *     b = ysp_box('encode', 'triggerbox', 'set', 12); % uint8 row
- *     c = ysp_box('constants');                       % KIND_BOX, PRESS, ...
+ *     c = ysp_box('constants');                       % c.Kind.BOX, c.EventType.PRESS, ...
  *     ysp_box('close', h);
+ *
+ * A family, an op and a kind are names ('xid', 'set', 'box'), in any case;
+ * a number is refused (docs/bindings.md, "One way: enums"). The tables are
+ * bindings/share/ysp_box_enums.h and ysp_input_enums.h, which ysp.box reads
+ * too. The events' fields stay numbers: 'constants' names them.
  *
  * ev is an 1 x N struct array with the fields of ysp/input.h's event in
  * the order every ysp binding uses: t (seconds), t_ns (int64), device,
@@ -22,13 +27,16 @@
  */
 #define PM_MOD "ysp_box"
 #include "ysp_mex_util.h"
+#include "ysp_mex_enum.h"
 
 /* The MEX function's own version (docs/bindings.md, Versions); the
  * header's is the second output of 'version'. */
-#define MEX_BINDING_VERSION "1.0.0"
+#define MEX_BINDING_VERSION "2.0.0"   /* 2.0.0: enums as names only, in and out (2026-12-14) */
 
 #define YSP_BOX_IMPLEMENTATION
 #include "ysp/box.h"
+#include "ysp_input_enums.h"
+#include "ysp_box_enums.h"
 
 /* Entries per ybox_decode() call; the header needs 1, more means fewer
  * calls per chunk. */
@@ -67,28 +75,7 @@ static double box_uint(const mxArray* a, const char* what, double max) {
     return d;
 }
 
-/* A family: its name (any case) or its value; an unknown family is refused
- * here, so no call below sees one. */
-static int box_family(const mxArray* a) {
-    int f;
-    if (mxIsChar(a)) {
-        char* s = pm_string(a, "family");
-        for (f = YBOX_XID; f <= YBOX_FAMILY_LAST; f++)
-            if (pm_lower_eq(s, ybox_family_name(f))) return f;
-        pm_err("arg", "unknown family '%s'; expected xid, line, photo, triggerbox, biosemi, mmbts, lines or parallel", s);
-    }
-    f = (int)box_uint(a, "family", YBOX_FAMILY_LAST);
-    if (f < YBOX_XID) pm_err("arg", "family: 1 to %d, or a name", YBOX_FAMILY_LAST);
-    return f;
-}
-
-static const char* const box_op_names[] = { "", "set", "pulse", "width", "close" };
-
-static int box_op(const mxArray* a) {
-    int op = pm_enum(a, "op", box_op_names, 5);
-    if (op == 0) pm_err("arg", "op: 'set', 'pulse', 'width' or 'close'");
-    return op;
-}
+static int box_family(const mxArray* a) { return pm_enum_arg(a, &ysp_box_family, "family"); }
 
 static box_handle* box_get(const mxArray* a) { return (box_handle*)pm_lookup(a); }
 
@@ -219,11 +206,10 @@ static void box_decode(box_handle* h, const mxArray* bytes, const mxArray* tq, i
 /* ---- facts and constants ------------------------------------------------------ */
 
 static mxArray* box_family_out(int f) {
-    static const char* fn[] = { "name", "value", "caps", "code_max", "fixed_pulse", "baud", "tick", "slow_write" };
-    mxArray* s = mxCreateStructMatrix(1, 1, 8, fn);
-    mxSetField(s, 0, "name", mxCreateString(ybox_family_name(f)));
-    mxSetField(s, 0, "value", mxCreateDoubleScalar(f));
-    mxSetField(s, 0, "caps", mxCreateDoubleScalar((double)ybox_caps(f)));
+    static const char* fn[] = { "name", "caps", "code_max", "fixed_pulse", "baud", "tick", "slow_write" };
+    mxArray* s = mxCreateStructMatrix(1, 1, 7, fn);
+    mxSetField(s, 0, "name", pm_enum_out(&ysp_box_family, f));
+    mxSetField(s, 0, "caps", pm_flags_out(&ysp_box_cap, (int)ybox_caps(f)));
     mxSetField(s, 0, "code_max", mxCreateDoubleScalar((double)ybox_code_max(f)));
     mxSetField(s, 0, "fixed_pulse", mxCreateDoubleScalar((double)ybox_fixed_pulse_ns(f) / 1e9));
     mxSetField(s, 0, "baud", mxCreateDoubleScalar((double)ybox_default_baud(f)));
@@ -232,31 +218,15 @@ static mxArray* box_family_out(int f) {
     return s;
 }
 
+/* The numbers of the events' fields (one struct per set) and two times. */
 static mxArray* box_constants(void) {
-    static const struct { const char* name; double v; } c[] = {
-        { "XID", YBOX_XID }, { "LINE", YBOX_LINE }, { "PHOTO", YBOX_PHOTO }, { "TRIGGERBOX", YBOX_TRIGGERBOX },
-        { "BIOSEMI", YBOX_BIOSEMI }, { "MMBTS", YBOX_MMBTS }, { "LINES", YBOX_LINES }, { "PARALLEL", YBOX_PARALLEL },
-        { "CAP_IN", YBOX_CAP_IN }, { "CAP_OUT", YBOX_CAP_OUT }, { "CAP_LINES", YBOX_CAP_LINES },
-        { "CAP_PULSE", YBOX_CAP_PULSE }, { "CAP_FIXED", YBOX_CAP_FIXED }, { "CAP_IDENT", YBOX_CAP_IDENT },
-        { "OP_SET", YBOX_OP_SET }, { "OP_PULSE", YBOX_OP_PULSE }, { "OP_WIDTH", YBOX_OP_WIDTH },
-        { "OP_CLOSE", YBOX_OP_CLOSE },
-        { "KIND_KEYBOARD", YIN_KIND_KEYBOARD }, { "KIND_MOUSE", YIN_KIND_MOUSE }, { "KIND_TOUCH", YIN_KIND_TOUCH },
-        { "KIND_PEN", YIN_KIND_PEN }, { "KIND_GAMEPAD", YIN_KIND_GAMEPAD }, { "KIND_BOX", YIN_KIND_BOX },
-        { "KIND_EYE", YIN_KIND_EYE }, { "KIND_SYNC", YIN_KIND_SYNC }, { "KIND_USER", YIN_KIND_USER },
-        { "PRESS", YIN_PRESS }, { "RELEASE", YIN_RELEASE }, { "SAMPLE", YIN_SAMPLE }, { "PROXIMITY", YIN_PROXIMITY },
-        { "REPEAT", YIN_REPEAT }, { "SYNTHETIC", YIN_SYNTHETIC }, { "ERASER", YIN_ERASER },
-        { "UNLISTED", YIN_UNLISTED }, { "DEVTICKS", YIN_DEVTICKS },
-        { "TIER_UNKNOWN", YIN_TIER_UNKNOWN }, { "TIER_1", YIN_TIER_1 }, { "TIER_2", YIN_TIER_2 },
-        { "TIER_3", YIN_TIER_3 }, { "TIER_SIM", YIN_TIER_SIM },
-        { "UNC_MAX", (double)YIN_UNC_MAX / 1e6 }, { "SLOW_WRITE", (double)YBOX_SLOW_WRITE_NS / 1e9 },
-    };
-    const int n = (int)(sizeof c / sizeof c[0]);
-    const char* names[64];
-    mxArray* s;
-    int i;
-    for (i = 0; i < n; i++) names[i] = c[i].name;
-    s = mxCreateStructMatrix(1, 1, n, names);
-    for (i = 0; i < n; i++) mxSetFieldByNumber(s, 0, i, mxCreateDoubleScalar(c[i].v));
+    static const ysp_enum* const sets[] = { &ysp_input_kind, &ysp_input_event_type, &ysp_input_event_flag,
+                                            &ysp_input_tier };
+    mxArray* s = pm_enum_constants(sets, 4);
+    mxAddField(s, "UNC_MAX");
+    mxAddField(s, "SLOW_WRITE");
+    mxSetField(s, 0, "UNC_MAX", mxCreateDoubleScalar((double)YIN_UNC_MAX / 1e6));
+    mxSetField(s, 0, "SLOW_WRITE", mxCreateDoubleScalar((double)YBOX_SLOW_WRITE_NS / 1e9));
     return s;
 }
 
@@ -281,7 +251,7 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         uint32_t device = 0;
         pm_nargs(nrhs, 2, "h = ysp_box('open', family, kind, device)");
         f = box_family(prhs[1]);
-        if (nrhs > 2 && !mxIsEmpty(prhs[2])) kind = (int)box_uint(prhs[2], "kind", 255);
+        if (nrhs > 2 && !mxIsEmpty(prhs[2])) kind = pm_enum_arg(prhs[2], &ysp_input_kind, "kind");
         if (nrhs > 3 && !mxIsEmpty(prhs[3])) device = (uint32_t)box_uint(prhs[3], "device", 4294967295.0);
         h = (box_handle*)calloc(1, sizeof *h);
         if (!h) pm_err("memory", "out of memory");
@@ -308,8 +278,8 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         pm_nargs(nrhs, 2, "s = ysp_box('stats', h)");
         h = box_get(prhs[1]);
         s = mxCreateStructMatrix(1, 1, 6, f);
-        mxSetField(s, 0, "family", mxCreateString(ybox_family_name(h->d.family)));
-        mxSetField(s, 0, "kind", mxCreateDoubleScalar(h->d.kind));
+        mxSetField(s, 0, "family", pm_enum_out(&ysp_box_family, h->d.family));
+        mxSetField(s, 0, "kind", pm_enum_out(&ysp_input_kind, h->d.kind));
         mxSetField(s, 0, "device", mxCreateDoubleScalar(h->d.device));
         mxSetField(s, 0, "frames", mxCreateDoubleScalar((double)h->d.frames));
         mxSetField(s, 0, "garbage", mxCreateDoubleScalar((double)h->d.garbage));
@@ -339,7 +309,7 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         int64_t width = 0;
         pm_nargs(nrhs, 3, "bytes = ysp_box('encode', family, op, code, width)");
         f = box_family(prhs[1]);
-        op = box_op(prhs[2]);
+        op = pm_enum_arg(prhs[2], &ysp_box_op, "op");
         if (nrhs > 3 && !mxIsEmpty(prhs[3])) code = (uint32_t)box_uint(prhs[3], "code", 4294967295.0);
         if (nrhs > 4 && !mxIsEmpty(prhs[4])) width = box_s_to_ns(prhs[4], "width");
         n = ybox_encode(f, op, code, width, buf, (int)sizeof buf);

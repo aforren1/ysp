@@ -1110,9 +1110,9 @@ static int api_mode(const char* dir, int threads) {
     int64_t dt;
     uint8_t* rgb;
     char err[512];
+#if defined(__linux__)
     int pin_cpu = -1, n_old = 0;
     int32_t old_tids[64];
-#if defined(__linux__)
     unsigned long pin_mask[16];
     pthread_t idle_th;
     int idle_up = 0;

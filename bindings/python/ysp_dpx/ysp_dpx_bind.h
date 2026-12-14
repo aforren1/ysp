@@ -9,9 +9,10 @@
  *     and never touches an interpreter. A full ring drops the new event and
  *     counts it. It is ysp_device_bind.h's queue: that file also holds
  *     ysp/device.h's simulated board, which needs ysp/device.h.
- *   - the names of the header's numbers (programs, video modes, Pixel Mode,
- *     features, models, record kinds), and their parsers, so both hosts
- *     take 'QUAD4X' where C takes YDPX_SEQ_QUAD4X.
+ *   - ydb_enums: every closed set of values (programs, video modes, Pixel
+ *     Mode, features, models, record kinds, ...), as lower-case names and C
+ *     values. Python builds its enum classes from it and MEX matches and
+ *     returns the names, so the two cannot spell a value differently.
  *   - the simulated system: tests/adapt/dpx_fake.h (a DATAPixx3 with a
  *     PROPixx and a TRACKPixx, on a device clock with drift) in a ydpx_lib
  *     of its own, on the real clock. The fake is not thread-safe: the
@@ -24,6 +25,9 @@
 #ifndef YDPXFAKE_H
 #error "include tests/adapt/dpx_fake.h before ysp_dpx_bind.h"
 #endif
+
+#include "ysp_enum.h"
+#include "ysp_input_enums.h"
 
 #include <stdint.h>
 #include <stdlib.h>
@@ -220,113 +224,119 @@ YDB_FN uint64_t ydb_queue_pending(ydb_queue* q) {
     return n;
 }
 
-/* ---- names ------------------------------------------------------------------ */
+/* ---- enums ------------------------------------------------------------------ */
 
-typedef struct ydb_name { const char* name; int value; } ydb_name;
+/* Every closed set of values the bindings take or give, in one table both
+ * read (bindings/share/ysp_enum.h; docs/bindings.md, "One way: enums").
+ * Python makes an enum class per entry, named cls, with the upper-case names
+ * as members; MEX takes and gives the names as written here. ysp.rigfile
+ * imports PixelMode and Model, so a rig profile's dpx part passes straight
+ * to Dpx.pixel_mode() and compares with identity()['model']. Kind and Tier
+ * are ysp.input's (bindings/share/ysp_input_enums.h). */
 
-static const ydb_name ydb_seq_names[] = {
-    { "RGB", YDPX_SEQ_RGB }, { "RB3D", YDPX_SEQ_RB3D }, { "QUAD4X", YDPX_SEQ_QUAD4X },
-    { "RGB240", YDPX_SEQ_RGB240 }, { "RGB180", YDPX_SEQ_RGB180 }, { "QUAD12X", YDPX_SEQ_QUAD12X },
-    { "RGB_CAL_HBD", YDPX_SEQ_RGB_CAL_HBD }, { "GREY3X", YDPX_SEQ_GREY3X }, { "GREY720", YDPX_SEQ_GREY720 },
-    { "RGB2", YDPX_SEQ_RGB2 }, { "CUSTOM", YDPX_SEQ_CUSTOM }, { NULL, 0 }
+static const ysp_enum_member ydb_m_err[] = {
+    { "ok", YDPX_OK }, { "arg", YDPX_ERR_ARG }, { "nolib", YDPX_ERR_NOLIB }, { "symbol", YDPX_ERR_SYMBOL },
+    { "state", YDPX_ERR_STATE }, { "dpx", YDPX_ERR_DPX }, { "unsupported", YDPX_ERR_UNSUPPORTED },
+    { "readback", YDPX_ERR_READBACK }
 };
-static const ydb_name ydb_vid_names[] = {
-    { "C24", YDPX_VID_C24 }, { "L48", YDPX_VID_L48 }, { "M16", YDPX_VID_M16 }, { "C48", YDPX_VID_C48 },
-    { "L48D", YDPX_VID_L48D }, { "M16D", YDPX_VID_M16D }, { "C36D", YDPX_VID_C36D }, { "RB24", YDPX_VID_RB24 },
-    { "RB3D", YDPX_VID_RB3D }, { "M16G", YDPX_VID_M16G }, { NULL, 0 }
+static const ysp_enum_member ydb_m_state[] = {
+    { "closed", YDPX_CLOSED }, { "opening", YDPX_OPENING }, { "running", YDPX_RUNNING }, { "lost", YDPX_LOST },
+    { "failed", YDPX_FAILED }
 };
-static const ydb_name ydb_pixel_names[] = {
-    { "OFF", YDPX_PIXEL_OFF }, { "RGB", YDPX_PIXEL_RGB }, { "GB", YDPX_PIXEL_GB }, { "B", YDPX_PIXEL_B }, { NULL, 0 }
+static const ysp_enum_member ydb_m_why[] = {
+    { "start", YDPX_WHY_START }, { "identified", YDPX_WHY_IDENTIFIED }, { "disconnected", YDPX_WHY_DISCONNECTED },
+    { "silent", YDPX_WHY_SILENT }, { "wrong_device", YDPX_WHY_WRONG_DEVICE }, { "stop", YDPX_WHY_STOP }
 };
-/* the order of 'caps' and of the hosts' feature lists */
-static const ydb_name ydb_feat_names[] = {
-    { "PIXEL", YDPX_FEAT_PIXEL }, { "PIXEL_GB", YDPX_FEAT_PIXEL_GB }, { "PIXEL_B", YDPX_FEAT_PIXEL_B },
-    { "PSYNC", YDPX_FEAT_PSYNC }, { "VIDEO", YDPX_FEAT_VIDEO }, { "SEQ", YDPX_FEAT_SEQ },
-    { "SERIAL", YDPX_FEAT_SERIAL }, { "DIN_LOG", YDPX_FEAT_DIN_LOG }, { "DOUT_SCHED", YDPX_FEAT_DOUT_SCHED },
-    { NULL, 0 }
+/* the device's record kinds and the fit's (ysp/rt.h): no value is in both */
+static const ysp_enum_member ydb_m_rec[] = {
+    { "state", YDPX_REC_STATE }, { "gap", YDPX_REC_GAP }, { "text", YDPX_REC_TEXT }, { "out", YDPX_REC_OUT },
+    { "loss", YRT_KIND_LOSS }, { "clock", YRT_KIND_CLOCK }, { "fit", YRT_KIND_FIT },
+    { "ident", YDPX_REC_IDENT }, { "config", YDPX_REC_CONFIG }, { "mark", YDPX_REC_MARK }
 };
-static const ydb_name ydb_model_names[] = {
-    { "DATAPIXX", YDPX_MODEL_DATAPIXX }, { "DATAPIXX2", YDPX_MODEL_DATAPIXX2 }, { "DATAPIXX3", YDPX_MODEL_DATAPIXX3 },
-    { "VIEWPIXX", YDPX_MODEL_VIEWPIXX }, { "PROPIXX_CTRL", YDPX_MODEL_PROPIXX_CTRL }, { "PROPIXX", YDPX_MODEL_PROPIXX },
-    { "TRACKPIXX", YDPX_MODEL_TRACKPIXX }, { "IOHUB", YDPX_MODEL_IOHUB }, { NULL, 0 }
+static const ysp_enum_member ydb_m_out[] = {
+    { "device_timed", YDPX_OUT_DEVICE_TIMED }, { "failed", YDPX_OUT_FAILED }, { "flip", YDPX_OUT_FLIP },
+    { "replaced", YDPX_OUT_REPLACED }, { "pulse", YDPX_OUT_PULSE }, { "vsync", YDPX_OUT_VSYNC }
 };
+static const ysp_enum_member ydb_m_model[] = {
+    { "datapixx", YDPX_MODEL_DATAPIXX }, { "datapixx2", YDPX_MODEL_DATAPIXX2 }, { "datapixx3", YDPX_MODEL_DATAPIXX3 },
+    { "viewpixx", YDPX_MODEL_VIEWPIXX }, { "propixx_ctrl", YDPX_MODEL_PROPIXX_CTRL }, { "propixx", YDPX_MODEL_PROPIXX },
+    { "trackpixx", YDPX_MODEL_TRACKPIXX }, { "iohub", YDPX_MODEL_IOHUB }
+};
+static const ysp_enum_member ydb_m_has[] = { { "propixx", YDPX_HAS_PROPIXX }, { "trackpixx", YDPX_HAS_TRACKPIXX } };
+/* the order of caps() and of the hosts' feature lists */
+static const ysp_enum_member ydb_m_feat[] = {
+    { "pixel", YDPX_FEAT_PIXEL }, { "pixel_gb", YDPX_FEAT_PIXEL_GB }, { "pixel_b", YDPX_FEAT_PIXEL_B },
+    { "psync", YDPX_FEAT_PSYNC }, { "video", YDPX_FEAT_VIDEO }, { "seq", YDPX_FEAT_SEQ },
+    { "serial", YDPX_FEAT_SERIAL }, { "din_log", YDPX_FEAT_DIN_LOG }, { "dout_sched", YDPX_FEAT_DOUT_SCHED }
+};
+static const ysp_enum_member ydb_m_cap[] = { { "no", YDPX_CAP_NO }, { "yes", YDPX_CAP_YES }, { "try", YDPX_CAP_TRY } };
+static const ysp_enum_member ydb_m_pixel[] = {
+    { "off", YDPX_PIXEL_OFF }, { "rgb", YDPX_PIXEL_RGB }, { "gb", YDPX_PIXEL_GB }, { "b", YDPX_PIXEL_B }
+};
+static const ysp_enum_member ydb_m_vid[] = {
+    { "c24", YDPX_VID_C24 }, { "l48", YDPX_VID_L48 }, { "m16", YDPX_VID_M16 }, { "c48", YDPX_VID_C48 },
+    { "l48d", YDPX_VID_L48D }, { "m16d", YDPX_VID_M16D }, { "c36d", YDPX_VID_C36D }, { "rb24", YDPX_VID_RB24 },
+    { "rb3d", YDPX_VID_RB3D }, { "m16g", YDPX_VID_M16G }
+};
+static const ysp_enum_member ydb_m_seq[] = {
+    { "rgb", YDPX_SEQ_RGB }, { "rb3d", YDPX_SEQ_RB3D }, { "quad4x", YDPX_SEQ_QUAD4X },
+    { "rgb240", YDPX_SEQ_RGB240 }, { "rgb180", YDPX_SEQ_RGB180 }, { "quad12x", YDPX_SEQ_QUAD12X },
+    { "rgb_cal_hbd", YDPX_SEQ_RGB_CAL_HBD }, { "grey3x", YDPX_SEQ_GREY3X }, { "grey720", YDPX_SEQ_GREY720 },
+    { "rgb2", YDPX_SEQ_RGB2 }, { "custom", YDPX_SEQ_CUSTOM }
+};
+static const ysp_enum_member ydb_m_cfg[] = {
+    { "pixel", YDPX_CFG_PIXEL }, { "psync", YDPX_CFG_PSYNC }, { "din_drive", YDPX_CFG_DRIVE },
+    { "vid_mode", YDPX_CFG_VID }, { "vid_clut", YDPX_CFG_CLUT }, { "seq", YDPX_CFG_SEQ }, { "orient", YDPX_CFG_ORIENT }
+};
+static const ysp_enum_member ydb_m_ch[] = { { "rgb", YDPX_CH_RGB }, { "r", YDPX_CH_R }, { "g", YDPX_CH_G }, { "b", YDPX_CH_B } };
+static const ysp_enum_member ydb_m_view[] = { { "both", YDPX_VIEW_BOTH }, { "left", YDPX_VIEW_LEFT }, { "right", YDPX_VIEW_RIGHT } };
+static const ysp_enum_member ydb_m_sf[] = {
+    { "equal_slots", YDPX_SF_EQUAL_SLOTS }, { "doc_120hz", YDPX_SF_DOC_120HZ }, { "flip_x", YDPX_SF_FLIP_X },
+    { "flip_y", YDPX_SF_FLIP_Y }, { "partial", YDPX_SF_PARTIAL }
+};
+
+enum {
+    YDB_ERROR_CODE, YDB_STATE, YDB_WHY, YDB_RECORD_KIND, YDB_OUT_FLAG, YDB_MODEL, YDB_HAS, YDB_FEATURE, YDB_CAP,
+    YDB_PIXEL_MODE, YDB_VID_MODE, YDB_SEQ, YDB_CONFIG, YDB_CHANNEL, YDB_VIEW, YDB_SUBFRAME_FLAG,
+    YDB_KIND, YDB_EVENT_TYPE, YDB_EVENT_FLAG, YDB_TIER, YDB_N_ENUMS
+};
+
+#define YDB_E(cls, kind, m, doc) YSP_ENUM_DEF("ysp.dpx", cls, kind, m, doc)
+static const ysp_enum ydb_e_err = YDB_E("ErrorCode", 0, ydb_m_err, "A result code: Error.args[1], a config record's result.");
+static const ysp_enum ydb_e_state = YDB_E("State", 0, ydb_m_state, "The instance's state.");
+static const ysp_enum ydb_e_why = YDB_E("Why", 0, ydb_m_why, "Why a state record's state changed.");
+static const ysp_enum ydb_e_rec = YDB_E("RecordKind", 0, ydb_m_rec, "A record's kind (records()).");
+static const ysp_enum ydb_e_out = YDB_E("OutFlag", YSP_ENUM_FLAG, ydb_m_out, "An out or mark record's flags.");
+static const ysp_enum ydb_e_model = YDB_E("Model", 0, ydb_m_model, "A VPixx device model (identity()['model']).");
+static const ysp_enum ydb_e_has = YDB_E("Has", YSP_ENUM_FLAG, ydb_m_has, "The devices behind the I/O device (identity()['has']).");
+static const ysp_enum ydb_e_feat = YDB_E("Feature", YSP_ENUM_FLAG, ydb_m_feat, "A feature group: cap(), caps(), lib_info()['missing'].");
+static const ysp_enum ydb_e_cap = YDB_E("Cap", 0, ydb_m_cap, "cap()'s answer: YES, NO, or TRY (the read back decides).");
+static const ysp_enum ydb_e_pixel = YDB_E("PixelMode", 0, ydb_m_pixel, "Which video lines drive DOUT (pixel_mode()).");
+static const ysp_enum ydb_e_vid = YDB_E("VidMode", 0, ydb_m_vid, "A video mode (vid_mode(), video()['mode']).");
+static const ysp_enum ydb_e_seq = YDB_E("Seq", 0, ydb_m_seq, "A PROPixx sequencer program (seq_set(), subframes()).");
+static const ysp_enum ydb_e_cfg = YDB_E("Config", 0, ydb_m_cfg, "What a config record set.");
+static const ysp_enum ydb_e_ch = YDB_E("Channel", 0, ydb_m_ch, "A sub-frame's channel.");
+static const ysp_enum ydb_e_view = YDB_E("View", 0, ydb_m_view, "A sub-frame's view.");
+static const ysp_enum ydb_e_sf = YDB_E("SubframeFlag", YSP_ENUM_FLAG, ydb_m_sf, "A sub-frame layout's flags (subframes()['flags']).");
+#undef YDB_E
+
+static const ysp_enum* const ydb_enums[YDB_N_ENUMS] = {
+    &ydb_e_err, &ydb_e_state, &ydb_e_why, &ydb_e_rec, &ydb_e_out, &ydb_e_model, &ydb_e_has, &ydb_e_feat, &ydb_e_cap,
+    &ydb_e_pixel, &ydb_e_vid, &ydb_e_seq, &ydb_e_cfg, &ydb_e_ch, &ydb_e_view, &ydb_e_sf,
+    &ysp_input_kind, &ysp_input_event_type, &ysp_input_event_flag, &ysp_input_tier
+};
+
+/* The round-trip kinds of ydpx_stats.rt: dict keys and struct fields, not
+ * values a caller passes. */
 static const char* const ydb_rt_kind_names[YDPX_RT_KINDS] = { "update", "write", "vsync", "read", "ram", "other" };
 
-YDB_FN int ydb_ieq(const char* a, const char* b) {
-    for (; *a && *b; a++, b++) {
-        char ca = (*a >= 'a' && *a <= 'z') ? (char)(*a - 'a' + 'A') : *a;
-        char cb = (*b >= 'a' && *b <= 'z') ? (char)(*b - 'a' + 'A') : *b;
-        if (ca != cb) return 0;
-    }
-    return *a == 0 && *b == 0;
-}
-
-/* A name to its value, case-insensitively; 0, or -1 with the list in err. */
-YDB_FN int ydb_parse(const ydb_name* t, const char* s, const char* what, int* out, char* err, size_t cap) {
-    size_t n = 0;
-    int i;
-    for (i = 0; t[i].name; i++)
-        if (ydb_ieq(s, t[i].name)) { *out = t[i].value; return 0; }
-    n += (size_t)snprintf(err, cap, "%s: '%.40s' is not one of", what, s);
-    for (i = 0; t[i].name && n < cap; i++) n += (size_t)snprintf(err + n, cap - n, "%s %s", i ? "," : "", t[i].name);
+/* A record's kind in the table: a device record or the fit's; else -1. */
+YDB_FN int ydb_rec_kind(uint16_t source, uint16_t kind) {
+    if (source == YRT_SRC_DEVICE && kind != YRT_KIND_LOSS && kind != YRT_KIND_CLOCK && kind != YRT_KIND_FIT &&
+        ysp_enum_name(&ydb_e_rec, kind))
+        return kind;
+    if (source == YRT_SRC_RT && (kind == YRT_KIND_LOSS || kind == YRT_KIND_CLOCK || kind == YRT_KIND_FIT)) return kind;
     return -1;
-}
-
-/* A value in a table; -1 with a message when it is not one. */
-YDB_FN int ydb_known(const ydb_name* t, int v, const char* what, char* err, size_t cap) {
-    int i;
-    for (i = 0; t[i].name; i++)
-        if (t[i].value == v) return 0;
-    snprintf(err, cap, "%s: %d (0x%x) is not a value this header knows", what, v, (unsigned)v);
-    return -1;
-}
-
-YDB_FN const char* ydb_pixel_name(int m) {
-    int i;
-    for (i = 0; ydb_pixel_names[i].name; i++)
-        if (ydb_pixel_names[i].value == m) return ydb_pixel_names[i].name;
-    return "?";
-}
-
-YDB_FN const char* ydb_cap_name(int c) {
-    return c == YDPX_CAP_YES ? "yes" : c == YDPX_CAP_TRY ? "try" : "no";
-}
-
-YDB_FN const char* ydb_rec_name(uint16_t source, uint16_t kind) {
-    if (source == YRT_SRC_DEVICE) {
-        switch (kind) {
-        case YDPX_REC_STATE:  return "state";
-        case YDPX_REC_GAP:    return "gap";
-        case YDPX_REC_TEXT:   return "text";
-        case YDPX_REC_OUT:    return "out";
-        case YDPX_REC_IDENT:  return "ident";
-        case YDPX_REC_CONFIG: return "config";
-        case YDPX_REC_MARK:   return "mark";
-        default:              return "?";
-        }
-    }
-    if (source == YRT_SRC_RT) {
-        switch (kind) {
-        case YRT_KIND_LOSS:  return "loss";
-        case YRT_KIND_CLOCK: return "clock";
-        case YRT_KIND_FIT:   return "fit";
-        default:             return "?";
-        }
-    }
-    return "?";
-}
-
-YDB_FN const char* ydb_cfg_name(unsigned c) {
-    switch (c) {
-    case YDPX_CFG_PIXEL:  return "pixel";
-    case YDPX_CFG_PSYNC:  return "psync";
-    case YDPX_CFG_DRIVE:  return "din_drive";
-    case YDPX_CFG_VID:    return "vid_mode";
-    case YDPX_CFG_CLUT:   return "vid_clut";
-    case YDPX_CFG_SEQ:    return "seq";
-    case YDPX_CFG_ORIENT: return "orient";
-    default:              return "?";
-    }
 }
 
 /* ---- the binding's libdpx --------------------------------------------------- */

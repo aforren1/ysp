@@ -679,7 +679,7 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
         package: [ysp_parallel, ysp_serial, ysp_stair, ysp_quest, ysp_aep, ysp_trials, ysp_color, ysp_rdk,
                   ysp_box, ysp_pack, ysp_rt, ysp_device, ysp_rigfile, ysp_response, ysp_timeline, ysp_dataset,
-                  ysp_audio]
+                  ysp_audio, ysp_input]
         exclude:
           - os: macos-latest      # ysp/parallel.h #errors on macOS
             package: ysp_parallel
@@ -701,7 +701,10 @@ jobs:
       # a source named twice, which ysp_rt hit with rt.h).
       # The shared tables (bindings/share/) go to include/share/; ysp-audio
       # also needs miniaudio.h 0.11.25 in include/, whose SHA-256 value
-      # setup.py checks.
+      # setup.py checks. A package that imports another's enum classes
+      # (docs/bindings.md, "Shared sets") pip-installs that one from the
+      # checkout in its before-test (pyproject.toml): ysp-input and ysp-box
+      # are not on an index.
       - name: Stage headers into the package (isolated build needs them locally)
         shell: bash
         run: |
@@ -740,7 +743,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        package: [ysp_eye]
+        package: [ysp_input, ysp_box, ysp_device, ysp_dpx, ysp_eye, ysp_rigfile]
     runs-on: ubuntu-latest
     env:
       MOD: ${{ matrix.package }}
@@ -749,8 +752,14 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+      # All six: a stub names the classes of the modules it imports from
+      # (ysp.input, ysp.box; ysp.rigfile also ysp.device, ysp.eye, ysp.dpx),
+      # and the dependencies are not on an index
       - name: Build and install
-        run: python -m pip install mypy==2.4.1 ./bindings/python/$MOD
+        run: >-
+          python -m pip install mypy==2.4.1 ./bindings/python/ysp_input ./bindings/python/ysp_box
+          ./bindings/python/ysp_device ./bindings/python/ysp_dpx ./bindings/python/ysp_eye
+          ./bindings/python/ysp_rigfile
       - name: Stub up to date (regenerate and diff)
         run: python tools/gen_stubs.py --check ysp.${MOD#ysp_}
       # from outside the checkout: stubtest imports from the working
@@ -804,9 +813,10 @@ jobs:
         shell: bash
         run: |
           d=bindings/python/ysp_dpx/include
-          mkdir -p $d/ysp $d/adapt
+          mkdir -p $d/ysp $d/adapt $d/share
           cp include/ysp/dpx.h include/ysp/rt.h include/ysp/input.h $d/ysp/
           cp tests/adapt/dpx_fake.h $d/adapt/
+          cp bindings/share/*.h $d/share/
       - name: Build & test wheels
         uses: pypa/cibuildwheel@v4.1.0
         with:
@@ -1241,6 +1251,11 @@ jobs:
       - name: VPixx binding test (test_mex_dpx.m)
         working-directory: bindings/mex
         run: octave-cli -q --eval "test_mex_dpx"
+      # A role's 'desc' into ysp_device, ysp_eye and ysp_dpx on their
+      # simulated devices: after those three are built.
+      - name: Rig profile binding test (test_mex_rigfile.m)
+        working-directory: bindings/mex
+        run: octave-cli -q --eval "test_mex_rigfile"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -1371,11 +1386,12 @@ jobs:
       - name: Eye tracker binding test (test_mex_eye.m)
         uses: matlab-actions/run-command@v3
         with:
-          # validateFunctionSignaturesJSON prints what is wrong and returns
+          # validateFunctionSignaturesJSON prints what is wrong, or one line saying nothing is
           command: |
             cd('bindings/mex'); test_mex_eye
             out = evalc('validateFunctionSignaturesJSON(''functionSignatures.json'')');
-            if ~isempty(strtrim(out)), error('ysp:sig', 'functionSignatures.json: %s', out); end
+            % on success it prints "... completed without producing any messages."
+            if ~contains(out, 'without producing any messages'), error('ysp:sig', 'functionSignatures.json: %s', out); end
       - name: Timeline binding test (test_mex_timeline.m)
         uses: matlab-actions/run-command@v3
         with:
@@ -1396,6 +1412,10 @@ jobs:
         uses: matlab-actions/run-command@v3
         with:
           command: cd('bindings/mex'); test_mex_dpx
+      - name: Rig profile binding test (test_mex_rigfile.m)
+        uses: matlab-actions/run-command@v3
+        with:
+          command: cd('bindings/mex'); test_mex_rigfile
 
       - uses: actions/upload-artifact@v7
         with:
@@ -1555,7 +1575,7 @@ jobs:
       # out of this list is compiled nowhere on CI. ctest below runs every
       # test that matches its pattern, built or not.
       - name: Build
-        run: cmake --build build --config Release --target compile_screen_c compile_screen_cxx compile_screen_com compile_screen_glx compile_audio_pulse test_screen test_screen_window screen_hello screen_flipstats screen_input screen_abort screen_gamma screen_sync_check screen_loopback compile_gfx_c compile_gfx_cxx test_gfx gfx_hello gfx_trial gfx_load gfx_calib gfx_bench gfx_gallery gfx_text gfx_gratings gfx_subframes gfx_luminance_bits gfx_clut_sync gfx_filtered_noise gfx_gaze_contingent gfx_capture gfx_rdk gfx_rdk_bench trial_rdk compile_video_c compile_video_cxx compile_video_com compile_video_avf compile_order_audio_screen_c compile_order_audio_screen_cxx compile_order_screen_audio_c compile_order_screen_audio_cxx compile_share_shims_c compile_share_shims_cxx compile_windows_macros_c compile_windows_macros_cxx test_video video_play video_bench video_check video_soundtrack test_response_sdl test_input_sdl trial_keyboard trial_same_different trial_srt trial_adjustment trial_mouse_tracking trial_copying trial_visuomotor trial_posner trial_audio_keyboard trial_stop_signal trial_timed_response trial_sternberg trial_2afc_adaptive trial_two_keyboards trial_bimanual trial_eeg_triggers response_lag trial_scanner_sync gfx_gamma_null trial_movie color_patch audio_av_sync web_tutorial web_rdk_staircase web_selftest web_av_sync
+        run: cmake --build build --config Release --target compile_screen_c compile_screen_cxx compile_screen_com compile_screen_glx compile_audio_pulse test_screen test_screen_window screen_hello screen_flipstats screen_input screen_abort screen_gamma screen_sync_check screen_loopback compile_gfx_c compile_gfx_cxx test_gfx gfx_hello gfx_trial gfx_load gfx_calib gfx_bench gfx_gallery gfx_text gfx_gratings gfx_subframes gfx_luminance_bits gfx_clut_sync gfx_filtered_noise gfx_gaze_contingent gfx_capture gfx_rdk gfx_rdk_bench trial_rdk compile_video_c compile_video_cxx compile_video_com compile_video_avf compile_order_audio_screen_c compile_order_audio_screen_cxx compile_order_screen_audio_c compile_order_screen_audio_cxx compile_share_shims_c compile_share_shims_cxx compile_windows_macros_c compile_windows_macros_cxx test_video video_play video_bench video_check video_soundtrack test_response_sdl test_input_sdl trial_keyboard trial_same_different trial_srt trial_adjustment trial_mouse_tracking trial_copying trial_visuomotor trial_posner trial_audio_keyboard trial_stop_signal trial_timed_response trial_sternberg trial_2afc_adaptive trial_two_keyboards trial_bimanual trial_eeg_triggers response_lag trial_scanner_sync gfx_gamma_null trial_movie color_patch eye_mouse_gaze audio_av_sync web_tutorial web_rdk_staircase web_selftest web_av_sync
 
       # ysp/gfx.h's pixel checks must run where software GL exists; macOS has
       # no EGL, so its test runs the CPU checks only.

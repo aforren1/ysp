@@ -2,9 +2,10 @@
 # into the extension with the headers it includes, and the fake libdpx of
 # tests/adapt (ysp.dpx.Sim). Stage copies next to setup.py first:
 #
-#     mkdir -p include/ysp include/adapt
+#     mkdir -p include/ysp include/adapt include/share
 #     cp ../../../include/ysp/{dpx,rt,input}.h include/ysp/
 #     cp ../../../tests/adapt/dpx_fake.h include/adapt/
+#     cp ../../../bindings/share/{ysp_enum,ysp_enum_py,ysp_input_enums}.h include/share/
 #     uv build --sdist
 #
 # CI stages the same files in .github/workflows/ci.yml. The copies are
@@ -13,8 +14,11 @@ include include/ysp/dpx.h
 include include/ysp/rt.h
 include include/ysp/input.h
 include include/adapt/dpx_fake.h
+include include/share/*.h
 include ysp_dpx_ext.c
 include ysp_dpx_bind.h
+include ysp-stubs/dpx.pyi
+include dpx.pyi.in
 include example.py
 include bench.py
 recursive-include tests *.py

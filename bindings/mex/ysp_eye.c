@@ -58,13 +58,16 @@
 #include "ysp/eye.h"
 #define PM_MOD "ysp_eye"
 #include "ysp_mex_util.h"
+#include "ysp_mex_enum.h"
 #include "../python/ysp_eye/ysp_eye_bind.h"
 
 /* The binding's own version; the second output of 'version' is the header's. */
-/* 2.0.0: an enum is its name only, in and out (docs/bindings.md, "One way");
+/* 2.1.0: the shared tables (bindings/share/): 'constants' Kind has USER, as
+ * ysp.input.Kind (2026-12-14).
+ * 2.0.0: an enum is its name only, in and out (docs/bindings.md, "One way");
  * 'constants' only for the numeric arrays; no 'strerror', no *_name fields.
  * 1.1.0: info.serial, open fields serial and mouse, 'mouse_feed' (ysp/eye.h v0.2.0) */
-#define EM_BINDING_VERSION "2.0.0"
+#define EM_BINDING_VERSION "2.1.0"
 
 typedef struct em_eye {
     yeb_eye b;
@@ -586,34 +589,7 @@ static void cmd_open(mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
  * the events' fields): every other enum is a name in and out. One struct per
  * set, named as the Python class, its fields the upper-case names, so
  * c.EyeControl.FIXATION is ysp.eye.EyeControl.FIXATION. */
-static mxArray* em_constants(void) {
-    const char* sets[YEB_N_ENUMS];
-    int idx[YEB_N_ENUMS], n = 0, e, i;
-    mxArray* s;
-    for (e = 0; e < YEB_N_ENUMS; e++)
-        if (yeb_enums[e].kind & YEB_ARRAY) { idx[n] = e; sets[n++] = yeb_enums[e].cls; }
-    s = mxCreateStructMatrix(1, 1, n, sets);
-    for (i = 0; i < n; i++) {
-        const yeb_enum* d = &yeb_enums[idx[i]];
-        char up[16][32];
-        const char* names[16];
-        mxArray* m;
-        int k;
-        if (d->n > 16) pm_err("error", "constants: %s has more than 16 members", d->cls);
-        for (k = 0; k < d->n; k++) {
-            size_t c;
-            for (c = 0; d->m[k].name[c] && c + 1 < sizeof up[k]; c++)
-                up[k][c] = (char)(d->m[k].name[c] >= 'a' && d->m[k].name[c] <= 'z' ? d->m[k].name[c] - 'a' + 'A'
-                                                                                   : d->m[k].name[c]);
-            up[k][c] = '\0';
-            names[k] = up[k];
-        }
-        m = mxCreateStructMatrix(1, 1, d->n, names);
-        for (k = 0; k < d->n; k++) mxSetFieldByNumber(m, 0, k, em_d(d->m[k].value));
-        mxSetFieldByNumber(s, 0, i, m);
-    }
-    return s;
-}
+static mxArray* em_constants(void) { return pm_enum_constants(yeb_enums, YEB_N_ENUMS); }
 
 static void em_fake_apply(const mxArray* s) {
     int nf, i;

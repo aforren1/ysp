@@ -285,6 +285,8 @@ function test_mex_eye()
     % ---- functionSignatures.json (MATLAB's tab completion) matches the MEX ----
     txt = fileread(fullfile(here, 'functionSignatures.json'));
     jsondecode(txt);   % parses
+    % the ysp_eye entry only: the file holds every MEX function's
+    txt = entry(txt, strfind(txt, '"ysp_eye"'));
     tok = regexp(txt, '"name": "command",\s*"kind": "required",\s*"type": \[\s*"char",\s*"choices=\{([^}]*)\}"', 'tokens');
     cmds = {};
     for i = 1:numel(tok), cmds = [cmds, choices(tok{i}{1})]; end %#ok<AGROW>
@@ -413,4 +415,16 @@ function expect_error(id, f)
         return;
     end
     error('test_mex_eye:fail', 'FAIL: expected %s, nothing was raised', id);
+end
+
+function ent = entry(txt, k)
+    % the text of the JSON object that starts at the first brace after k
+    b = k - 1 + strfind(txt(k:end), '{');
+    b = b(1);
+    depth = 0;
+    for i = b:numel(txt)
+        if txt(i) == '{', depth = depth + 1; elseif txt(i) == '}', depth = depth - 1; end
+        if depth == 0, break; end
+    end
+    ent = txt(b:i);
 end

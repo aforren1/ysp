@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ysp-input"
+version = "0.7.0"  # ysp/input.h v0.7.0; tests/test_input.py checks it against __version__
+description = "The input event's enum classes (kind, type, flags, tier) that the ysp bindings share"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT-0"
+
+# The C extension is declared in setup.py as ysp.input. `ysp` is a PEP 420
+# implicit namespace package: no __init__.py is shipped, so the other ysp-*
+# distributions install next to this one. ysp-box, ysp-device, ysp-rigfile,
+# ysp-dpx and ysp-eye depend on it.
+
+[tool.cibuildwheel]
+# abi3 (Limited API): setup.py forces a cp310-abi3 wheel tag, so one build per
+# platform serves every supported CPython. The wheel is built on cp310 and
+# tested there and on cp314.
+build = "cp310-* cp314-*"
+skip = "*-musllinux_*"
+test-requires = ["pytest"]
+test-command = "pytest {package}/tests -q"
+
+[tool.cibuildwheel.windows]
+# 64-bit only, as the other ysp wheels (docs/bindings.md)
+archs = ["AMD64"]
+
+[tool.cibuildwheel.macos]
+archs = ["universal2"]

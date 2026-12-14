@@ -16,7 +16,9 @@
  * ysp_eye_bind.h's table, which the MEX binding reads too. An argument
  * takes the member only; a scalar result is the member; the numeric
  * columns and the event fields stay plain ints (docs/bindings.md, "One
- * way").
+ * way"). Kind, EventType, EventFlag and Tier are ysp.input's classes,
+ * imported, so ysp-eye depends on ysp-input (docs/bindings.md, "Shared
+ * sets").
  *
  * UNITS: every time is float seconds, as in every ysp binding; the C API
  * takes int64 ns, and the conversion happens here, rounded to the nearest
@@ -54,6 +56,7 @@
 #define YSP_EYE_IMPLEMENTATION
 #include "ysp/eye.h"
 #include "ysp_eye_bind.h"
+#include "ysp_enum_py.h"
 
 #include <limits.h>
 #include <math.h>
@@ -72,32 +75,18 @@ static int g_fake_users = 0;
 
 /* ---- enums ------------------------------------------------------------------ */
 
-/* The classes of ysp_eye_bind.h's table, and each one's members by value
- * (an IntFlag: every combination of its bits), made at import, so that a
- * result costs a lookup, not a call into enum: newest() gives
- * SampleFlag members at the cost of an int. */
-static PyObject* ey_enum_cls[YEB_N_ENUMS];
-static PyObject** ey_enum_by[YEB_N_ENUMS];
-static int ey_enum_lo[YEB_N_ENUMS], ey_enum_count[YEB_N_ENUMS];
+/* The classes of ysp_eye_bind.h's table and each one's members by value
+ * (bindings/share/ysp_enum_py.h), made or imported at import: newest()
+ * gives SampleFlag members at the cost of an int. Kind, EventType,
+ * EventFlag and Tier are ysp.input's classes. */
+static ysp_penum ey_enum[YEB_N_ENUMS];
 
-/* A result's member (new reference). A value outside the table can come
- * only from a header newer than the table; it is given as the int it is,
- * which still compares equal to a member of that value, rather than as an
- * exception from a status call. */
-static PyObject* ey_out(int e, long v) {
-    long i = v - ey_enum_lo[e];
-    if (i >= 0 && i < ey_enum_count[e] && ey_enum_by[e][i]) {
-        Py_INCREF(ey_enum_by[e][i]);
-        return ey_enum_by[e][i];
-    }
-    return PyLong_FromLong(v);
-}
+/* A result's member (new reference); a value outside the table (a header
+ * newer than the table) is the int it is. */
+static PyObject* ey_out(int e, long v) { return ysp_penum_out(&ey_enum[e], v); }
 
 /* As ey_out, with None for the field's "not known yet" value. */
-static PyObject* ey_out_opt(int e, long v, long none) {
-    if (v == none) Py_RETURN_NONE;
-    return ey_out(e, v);
-}
+static PyObject* ey_out_opt(int e, long v, long none) { return ysp_penum_out_opt(&ey_enum[e], v, none); }
 
 /* ---- seconds ---------------------------------------------------------------- */
 
@@ -218,10 +207,10 @@ static PyStructSequence_Field ey_event_fields[] = {
     { "control", "an EyeControl value: GAZE, FIXATION, SACCADE, BLINK (a plain int)" },
     { "code",    "the eye, an Eye value: LEFT, RIGHT, BOTH (a plain int)" },
     { "mods",    "EventMods values; ONLINE: the tracker's online detector (Pupil Core) (a plain int)" },
-    { "kind",    "a Kind value: EYE (a plain int)" },
-    { "type",    "an EventType value: PRESS (start), RELEASE (end), SAMPLE, PROXIMITY (a plain int)" },
-    { "flags",   "EventFlag values: DEVTICKS (a plain int)" },
-    { "stamp",   "a Tier value; 0: the source's (a plain int)" },
+    { "kind",    "a ysp.input.Kind value: EYE (a plain int)" },
+    { "type",    "a ysp.input.EventType value: PRESS (start), RELEASE (end), SAMPLE, PROXIMITY (a plain int)" },
+    { "flags",   "ysp.input.EventFlag values: DEVTICKS (a plain int)" },
+    { "stamp",   "a ysp.input.Tier value; 0: the source's (a plain int)" },
     { "unc",     "this event's uncertainty, seconds (unc_us)" },
     { "x",       "gaze x (FIXATION PRESS: start; RELEASE: mean)" },
     { "y",       "gaze y" },
@@ -405,24 +394,8 @@ static void tr_close(TrackerObject* t) {
 
 /* An enum argument: a member of the enum's class only. A bare int or a name
  * is refused, so a script has one spelling, the one a type checker sees
- * (docs/bindings.md, "One way"). A member's value is in the table by
- * construction, so no range check follows. */
-static int ey_arg(PyObject* o, int e, const char* what, int* out) {
-    int is = PyObject_IsInstance(o, ey_enum_cls[e]);
-    long v;
-    if (is < 0) return -1;
-    if (!is) {
-        PyObject* tn = PyObject_GetAttrString((PyObject*)Py_TYPE(o), "__name__");
-        if (!tn) return -1;
-        PyErr_Format(PyExc_TypeError, "%s: expected ysp.eye.%s, got %S", what, yeb_enums[e].cls, tn);
-        Py_DECREF(tn);
-        return -1;
-    }
-    v = PyLong_AsLong(o);
-    if (v == -1 && PyErr_Occurred()) return -1;
-    *out = (int)v;
-    return 0;
-}
+ * (docs/bindings.md, "One way"). */
+static int ey_arg(PyObject* o, int e, const char* what, int* out) { return ysp_penum_arg(&ey_enum[e], o, what, out); }
 
 /* An optional unsigned 32-bit integer: None or omitted keeps *out. The
  * 'I' format wraps -1 and 2**32 + n silently. */
@@ -1444,60 +1417,6 @@ static PyModuleDef ysp_eye_module = {
     -1, module_methods, NULL, NULL, NULL, NULL
 };
 
-/* One class of the table: enum.IntEnum or enum.IntFlag through the
- * functional API, the members upper case, and its members by value. */
-static int ey_add_enum(PyObject* m, PyObject* enum_mod, int e) {
-    const yeb_enum* d = &yeb_enums[e];
-    PyObject *base, *members, *args, *kwargs, *cls, *doc;
-    int i, lo = 0, hi = 0, mask = 0;
-    base = PyObject_GetAttrString(enum_mod, (d->kind & YEB_FLAG) ? "IntFlag" : "IntEnum");
-    if (!base) return -1;
-    members = PyList_New(d->n);
-    for (i = 0; members && i < d->n; i++) {
-        char up[32];
-        size_t k;
-        PyObject* t;
-        for (k = 0; d->m[i].name[k] && k + 1 < sizeof up; k++)
-            up[k] = (char)(d->m[i].name[k] >= 'a' && d->m[i].name[k] <= 'z' ? d->m[i].name[k] - 'a' + 'A' : d->m[i].name[k]);
-        up[k] = '\0';
-        t = Py_BuildValue("(si)", up, d->m[i].value);
-        if (!t) { Py_CLEAR(members); break; }
-        PyList_SetItem(members, i, t);
-    }
-    args = members ? Py_BuildValue("(sO)", d->cls, members) : NULL;
-    kwargs = Py_BuildValue("{s:s,s:s}", "module", "ysp.eye", "qualname", d->cls);
-    cls = args && kwargs ? PyObject_Call(base, args, kwargs) : NULL;
-    Py_DECREF(base);
-    Py_XDECREF(members);
-    Py_XDECREF(args);
-    Py_XDECREF(kwargs);
-    if (!cls) return -1;
-    doc = PyUnicode_FromString(d->doc);
-    if (!doc || PyObject_SetAttrString(cls, "__doc__", doc) < 0) { Py_XDECREF(doc); Py_DECREF(cls); return -1; }
-    Py_DECREF(doc);
-    for (i = 0; i < d->n; i++) {
-        int v = d->m[i].value;
-        if (i == 0 || v < lo) lo = v;
-        if (i == 0 || v > hi) hi = v;
-        mask |= v;
-    }
-    if (d->kind & YEB_FLAG) { lo = 0; hi = mask; }
-    ey_enum_lo[e] = lo;
-    ey_enum_count[e] = hi - lo + 1;
-    ey_enum_by[e] = (PyObject**)PyMem_Calloc((size_t)ey_enum_count[e], sizeof(PyObject*));
-    if (!ey_enum_by[e]) { Py_DECREF(cls); PyErr_NoMemory(); return -1; }
-    for (i = 0; i < ey_enum_count[e]; i++) {
-        int v = lo + i;
-        if (!(d->kind & YEB_FLAG) && !yeb_enum_name(e, v)) continue;   /* a gap in the values */
-        ey_enum_by[e][i] = PyObject_CallFunction(cls, "i", v);
-        if (!ey_enum_by[e][i]) { Py_DECREF(cls); return -1; }
-    }
-    ey_enum_cls[e] = cls;   /* the module's reference keeps it too */
-    Py_INCREF(cls);
-    if (PyModule_AddObject(m, d->cls, cls) < 0) { Py_DECREF(cls); return -1; }
-    return 0;
-}
-
 PyMODINIT_FUNC PyInit_eye(void) {
     PyObject *m, *arr_mod, *enum_mod, *atexit_mod, *fn, *r;
     int e;
@@ -1513,7 +1432,7 @@ PyMODINIT_FUNC PyInit_eye(void) {
     enum_mod = PyImport_ImportModule("enum");
     if (!enum_mod) goto fail;
     for (e = 0; e < YEB_N_ENUMS; e++)
-        if (ey_add_enum(m, enum_mod, e) < 0) { Py_DECREF(enum_mod); goto fail; }
+        if (ysp_penum_init(&ey_enum[e], yeb_enums[e], m, "ysp.eye", enum_mod) < 0) { Py_DECREF(enum_mod); goto fail; }
     Py_DECREF(enum_mod);
     EySampleType = PyStructSequence_NewType(&ey_sample_desc);
     EyEventType = PyStructSequence_NewType(&ey_event_desc);
@@ -1534,7 +1453,8 @@ PyMODINIT_FUNC PyInit_eye(void) {
     if (!EyClosed) goto fail;
     Py_INCREF(EyError); Py_INCREF(EyClosed);
     if (PyModule_AddObject(m, "Error", EyError) < 0 || PyModule_AddObject(m, "Closed", EyClosed) < 0) goto fail;
-    /* .1: binding change 1, the enums as IntEnum members only and the stub (2026-12-14) */
+    /* .1: binding change 1 on v0.2.1, Kind, EventType, EventFlag and Tier from ysp.input (2026-12-14); the
+     * enums as IntEnum members only and the stub came with 0.2.0.1 */
     if (PyModule_AddStringConstant(m, "__version__", YEYE_VERSION_STRING ".1") < 0) goto fail;
     /* limits, not closed sets, so plain ints */
     if (PyModule_AddIntConstant(m, "TEXT_MAX", YEYE_TEXT_MAX) < 0 || PyModule_AddIntConstant(m, "QUEUE", YEYE_QUEUE) < 0)
