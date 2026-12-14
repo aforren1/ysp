@@ -726,10 +726,10 @@ draw the target at `c.x`, `c.y` while `c.visible`; at `RESULT`,
 | `'file_open', h, name [, timeout]`, `'file_close', h [, timeout]`, `'file_receive', h, src, dest [, timeout]` | none, double | The tracker's data file; `file_receive` returns the bytes written (default timeout 120 s, > 0) |
 | `'cal_start', h, what [, x, y]`, `'cal_poll', h`, `'cal_accept', h`, `'cal_key', h, key`, `'cal_stop', h` | none, struct | `what`: `'calibrate'`, `'validate'`, `'drift'`. `cal_poll`: `state`, `state_name`, `what`, `visible`, `x`, `y`, `target_seq`, `result`, `err_mean`, `err_max`, `message` |
 | `'map_time', h, dev_ns` | double, or `[]` | A device time on the ysp_rt clock; `[]` before the fit |
-| `'stats', h`, `'info', h`, `'source', h`, `'state', h`, `'error', h` | struct, struct, struct, `[state, name]`, string | |
+| `'stats', h`, `'info', h`, `'source', h`, `'state', h`, `'error', h` | struct, struct, struct, `[state, name]`, string | `info.serial` (1.1.0): Neon's module serial, `''` for EyeLink and Core, which report none |
 | `'close', h` | none | Stops a recording, closes the file and the link, ends the reader |
 | `'fake_reset' [, knobs]`, `'fake_set', knobs`, `'fake_state'`, `'fake_messages'` | none, struct | The fake's controls, for tests. `fake_reset` raises `:busy` while a tracker is open on the fake |
-| `'now'`, `'constants'`, `'strerror', code`, `'version'` | | `version`: the MEX function's (1.0.0); the second output is ysp/eye.h's |
+| `'now'`, `'constants'`, `'strerror', code`, `'version'` | | `version`: the MEX function's (1.1.0); the second output is ysp/eye.h's |
 
 Error ids: `ysp_eye:arg`, `:state`, `:tracker`, `:timeout`, `:na` (not on
 this backend), `:full`, `:busy`, `:open`, `:failed`, `:handle`, `:usage`.

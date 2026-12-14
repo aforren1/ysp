@@ -91,6 +91,7 @@ def test_neon(neon):
         info = eye.info()
         assert info["units"] == ye.UNITS_SCENE_PX and (info["scene_w"], info["scene_h"]) == (1600, 1200)
         assert not info["calibration"]
+        assert info["serial"] == "MOCK-MODULE-1"   # the mock's module serial
         # Pupil devices send samples without a recording
         assert wait_for(lambda: eye.newest() is not None, 5.0)
         time.sleep(0.5)

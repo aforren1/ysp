@@ -75,6 +75,7 @@ def test_open_close(eye):
     info = eye.info()
     assert info["units"] == ye.UNITS_SCREEN_PX and info["calibration"]
     assert info["lib"].endswith("fake")
+    assert info["serial"] == ""   # libeyelink_core reports no serial
     assert eye.source()["tier"] == ye.TIER_UNKNOWN
     eye.close()
     assert eye.state == ye.CLOSED and not eye.is_open

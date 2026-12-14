@@ -1001,12 +1001,12 @@ static PyObject* Tracker_info(PyObject* self, PyObject* Py_UNUSED(a)) {
     if (!t->b) return ey_fail(EyClosed, YEYE_ERR_STATE, "ysp_eye: the tracker is not open");
     tr_settle(t);
     yeye_info_get(t->b->e, &i);
-    return Py_BuildValue("{s:i,s:s,s:i,s:i,s:i,s:i,s:i,s:O,s:O,s:s,s:s,s:s,s:i,s:i}",
+    return Py_BuildValue("{s:i,s:s,s:i,s:i,s:i,s:i,s:i,s:O,s:O,s:s,s:s,s:s,s:i,s:i,s:s}",
                          "backend", i.backend, "backend_name", yeye_backend_name(t->b->e->d.backend),
                          "kind", i.kind, "eyes", i.eyes, "rate_hz", i.rate_hz, "units", i.units,
                          "pupil_unit", i.pupil_unit, "calibration", i.calibration ? Py_True : Py_False,
                          "dummy", i.dummy ? Py_True : Py_False, "model", i.model, "lib", i.lib,
-                         "lib_path", i.lib_path, "scene_w", i.scene_w, "scene_h", i.scene_h);
+                         "lib_path", i.lib_path, "scene_w", i.scene_w, "scene_h", i.scene_h, "serial", i.serial);
 }
 
 static PyObject* Tracker_source(PyObject* self, PyObject* Py_UNUSED(a)) {

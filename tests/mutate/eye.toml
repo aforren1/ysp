@@ -801,3 +801,21 @@ find = '''    if (now >= r->keepalive_at) {
         char m[512];'''
 replace = '''    if (0) {
         char m[512];'''
+
+# v0.2.0: yeye_info.serial.
+
+[[mutant]]
+id = "pupil-39"
+name = "Neon's serial not reported"
+test = "pupil_live"
+why = "v0.2.0: a rig profile's serial check would refuse every Neon."
+find = '''        snprintf(info->serial, sizeof info->serial, "%s", st->module_serial);'''
+replace = '''        info->serial[0] = '\0';'''
+
+[[mutant]]
+id = "pupil-40"
+name = "Capture's serial left from another backend's connect"
+test = "pupil_live"
+why = "v0.2.0: Pupil Remote reports no unit; a serial there would be another device's."
+find = '''        info->serial[0] = '\0';   /* Pupil Remote reports no unit */'''
+replace = '''        snprintf(info->serial, sizeof info->serial, "%s", "stale");'''

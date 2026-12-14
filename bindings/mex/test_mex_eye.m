@@ -36,6 +36,7 @@ function test_mex_eye()
     check(st == c.RUNNING && strcmp(sn, 'running'), 'state');
     info = ysp_eye('info', h);
     check(info.units == c.UNITS_SCREEN_PX && info.calibration && info.fake && info.backend == c.EYELINK, 'info');
+    check(ischar(info.serial) && isempty(info.serial), 'info.serial (1.1.0): libeyelink_core reports none');
     check(numel(info.lib) >= 4 && strcmp(info.lib(end-3:end), 'fake'), 'info.lib: %s', info.lib);
     src = ysp_eye('source', h);
     check(src.tier == c.TIER_UNKNOWN, 'source');

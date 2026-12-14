@@ -42,7 +42,7 @@
 #include "../python/ysp_eye/ysp_eye_bind.h"
 
 /* The binding's own version; the second output of 'version' is the header's. */
-#define EM_BINDING_VERSION "1.0.0"
+#define EM_BINDING_VERSION "1.1.0"   /* 1.1.0: info.serial (ysp/eye.h v0.2.0) */
 
 typedef struct em_eye {
     yeb_eye b;
@@ -377,7 +377,7 @@ static mxArray* em_stats(em_eye* t) {
 
 static mxArray* em_info(em_eye* t) {
     static const char* f[] = { "backend", "backend_name", "kind", "eyes", "rate_hz", "units", "pupil_unit",
-                               "calibration", "dummy", "model", "lib", "lib_path", "scene_w", "scene_h", "role",
+                               "calibration", "dummy", "model", "lib", "lib_path", "scene_w", "scene_h", "serial", "role",
                                "address", "device", "fake", "is_open" };
     yeye_info i;
     mxArray* s;
@@ -397,6 +397,7 @@ static mxArray* em_info(em_eye* t) {
     em_set(s, "lib_path", mxCreateString(i.lib_path));
     em_set(s, "scene_w", em_d(i.scene_w));
     em_set(s, "scene_h", em_d(i.scene_h));
+    em_set(s, "serial", mxCreateString(i.serial));
     em_set(s, "role", mxCreateString(t->b.e->role_buf));
     em_set(s, "address", mxCreateString(t->b.e->addr_buf));
     em_set(s, "device", em_d(t->b.e->d.device));

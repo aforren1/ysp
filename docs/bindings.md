@@ -903,8 +903,9 @@ v0.8.1), and `ysp-audio` is 0.7.2, the header's. The adaptive MEX
 functions and `ysp_color` have no number of their own: `'version'`
 returns the header's.
 
-`ysp-eye` is 0.1.0, the header's (2026-12-13). `ysp_eye('version')`
-returns 1.0.0, and its second output is the version of `ysp/eye.h`.
+`ysp-eye` is 0.2.0, the header's (2026-12-13; `info()["serial"]`).
+`ysp_eye('version')` returns 1.1.0 (`info.serial`), and its second
+output is the version of `ysp/eye.h`.
 `ysp-dpx` 0.1.1 is `ysp/dpx.h` v0.1.1 (2026-12-13). `ysp_dpx('version')`
 returns 1.0.0, and its second output is the version of the header.
 

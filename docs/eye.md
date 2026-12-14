@@ -264,6 +264,7 @@ helper with its scheduling guard.
 | Device time range | Every Pupil device time and end is inside +-2^62 ns (146 years); a datum outside is refused (decoders) or dropped and counted (`range_n`, one TEXT record "dropped") | Hostile payloads made signed overflow (a fixation at 9e9 s with a duration of 1e12 ms). With the bound, the difference of any two times and a time plus the core's 2^62 tick bias fit an int64 |
 | Close during a connect | The connect's steps check the reader's stop flag between them (`YEYE__PL_E_CANCEL`) | Each step waits up to 2 s (`YEYE__PL_OPEN_NS`), and a close waited for every step. Measured against mocks that answer each step after 1.5 s, the close 0.3 s into the connect: without the check 5.2 s (Core) and 11.7 s (Neon); with it 1.2 s for both. What remains: a close waits for the step in progress, up to 2 s (a connect or a reply); a wait inside a step is not cut short |
 | Neon eye events | A failed eye-event stream leaves gaze running | Gaze is what an experiment needs; before, the whole open failed and the state stayed OPENING while gaze worked |
+| The unit's serial (v0.2.0) | `yeye_info.serial`: Neon's module serial from `GET /api/status` (the Hardware component); `""` for EyeLink and Core; a TEXT record "serial" at a connect that has one | Only what the device reports. libeyelink_core 2.0's headers (core_expt.h, eyelink.h) have no call for a serial or a host ID, and Pupil Remote names Capture's version, not a unit. Neon's module serial is the glasses' module; the phone's `device_id` names the phone, which a rig can swap. `model` keeps the serial too, as in v0.1.0. A rig profile checks it (ysp/rigfile.h, `yrig_eye_check()`). The struct grows, so a minor bump |
 | Core message size | 192 KB; a larger message is skipped and counted (`dropped`) | A blink carries its pupil history: 15 KB for the mock's 40 data (half of them 3D). Real data and plugins' messages may be larger (a device run checks). The state must fit the 256 KB backend block with the other buffers |
 
 ## The Pupil Labs protocols
@@ -563,6 +564,11 @@ sink that counts:
 
 `tests/mutate/eye.toml`, the core dumps off (an `LD_PRELOAD` shim calling
 `prctl(PR_SET_DUMPABLE, 0)`).
+
+v0.2.0 (`yeye_info.serial`, 2026-12-13, `-j 2`, 75 s): `pupil-39` (Neon's
+serial not reported) and `pupil-40` (a serial on Capture) killed by
+`pupil_live` against the mocks. `ysp-eye` 0.2.0: 32 Python tests pass
+(CPython 3.12, the fake and both mocks).
 
 The EyeLink part, 51 mutants, `-j 2`, 861 s (2026-12-13, after the
 review's fixes): 50 killed, `eye-51` (`yeye_newest()` without its bound)

@@ -452,6 +452,7 @@ static void test_run(int rate, double ppm, int seconds, int newest_readers) {
     yeye_info_get(e, &info);
     CHECK(info.kind == 3);
     CHECK(strcmp(info.model, "EYELINK CL 6.12") == 0);
+    CHECK(info.serial[0] == '\0');   /* libeyelink_core reports no serial (v0.2.0) */
     CHECK(strcmp(info.lib, "2.0.0.fake") == 0);
     CHECK(info.units == YEYE_UNITS_SCREEN_PX);
     CHECK(info.pupil_unit == YEYE_PUPIL_ARBITRARY);

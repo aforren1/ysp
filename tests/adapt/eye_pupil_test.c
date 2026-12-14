@@ -887,6 +887,7 @@ static int run_core(int port, const char* sc) {
     CHECK(strcmp(info.model, "Pupil Capture 3.5.1") == 0);
     CHECK(info.units == YEYE_UNITS_SCENE_NORM && info.pupil_unit == YEYE_PUPIL_MM && info.calibration);
     CHECK(info.scene_w == 0 && info.backend == YEYE_BACKEND_PUPIL_CORE);
+    CHECK(info.serial[0] == '\0');   /* Pupil Remote reports no unit (v0.2.0) */
     CHECK(yeye_file_open(&e, "S01", YRT_S(1)) == YEYE_ERR_NA);
     CHECK(yeye_cal_key(&e, 'c') == YEYE_OK);   /* queued; the backend refuses it */
     if (strcmp(sc, "hostile") == 0) {
@@ -993,6 +994,7 @@ static int run_neon(int port, int tcp, const char* sc) {
            info.units, info.scene_w, info.scene_h);
     CHECK(info.units == YEYE_UNITS_SCENE_PX && info.scene_w == 1600 && info.scene_h == 1200);
     CHECK(info.pupil_unit == YEYE_PUPIL_MM && !info.calibration && strstr(info.model, "Neon") == info.model);
+    CHECK(strcmp(info.serial, "MOCK-MODULE-1") == 0);   /* the mock's module serial (v0.2.0) */
     CHECK(yeye_cal_start(&e, YEYE_CAL_CALIBRATE, 0.0f, 0.0f) == YEYE_ERR_NA);
     CHECK(yeye_command(&e, "x", NULL, 0, YRT_S(1)) == YEYE_ERR_NA);
     if (strcmp(sc, "noevents") == 0) {

@@ -125,7 +125,7 @@ reports `CAL_FAILED` with `stats()["last_result"] == ERR_NA`.
 | `Tracker.file_open(name, timeout=5.0)`, `.file_close(timeout=5.0)`, `.file_receive(src, dest, timeout=120.0)` | The tracker's data file; `file_receive` returns the bytes written |
 | `Tracker.cal_start(what, x=0, y=0)`, `.cal_poll()`, `.cal_accept()`, `.cal_key(key)`, `.cal_stop()` | Calibration, validation and drift check; `cal_poll` returns a `Cal` |
 | `Tracker.map_time(dev_ns)` | A device time (ns) on the ysp_rt clock in seconds, or `None` before the fit |
-| `Tracker.stats()`, `.info()`, `.source()` | Counters and clock fits; the tracker's model, units and rate; the events' source entry |
+| `Tracker.stats()`, `.info()`, `.source()` | Counters and clock fits; the tracker's model, units, rate and `serial` (Neon's module serial; `""` for EyeLink and Core, which report none); the events' source entry |
 | `Tracker.close()` | Stops a recording, closes the file and the link, and ends the reader. Twice is harmless |
 | `Tracker.state`, `.state_name`, `.error`, `.is_open`, `.backend`, `.backend_name`, `.role`, `.address`, `.device`, `.fake` | Status and the opened desc |
 | `Sample` | A structseq: `t`, `t_ns`, `dev_ns`, `x_left`, `y_left`, `x_right`, `y_right`, `pupil_left`, `pupil_right`, `q_left`, `q_right`, `ppd_x`, `ppd_y`, `seq`, `flags`, `unc` |

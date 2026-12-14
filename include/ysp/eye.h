@@ -1,4 +1,4 @@
-/* ysp/eye.h - v0.1.0 - public domain single-header eye-tracker glue
+/* ysp/eye.h - v0.2.0 - public domain single-header eye-tracker glue
  *
  *   One API for eye trackers, with backends: SR Research EyeLink, Pupil
  *   Labs Neon and Pupil Labs Core. A tracker instance connects, says
@@ -464,6 +464,11 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.2.0 - yeye_info.serial: the unit's serial where the device reports
+ *          one (Neon's module serial; EyeLink's SDK and Pupil Remote have
+ *          none, so ""), and a TEXT record "serial" at each connect that
+ *          has one. yeye_info grows (a minor bump). A rig profile can
+ *          check it (ysp/rigfile.h v0.7.0, yrig_eye_check()).
  *   v0.1.0 - first version: the backend dispatch, the EyeLink backend
  *          (run-time loading, kept loaded; lifecycle with reconnect, each
  *          connect on a helper thread under a seccomp filter that refuses
@@ -488,6 +493,9 @@
  *          eye-event stream leaves gaze running; a close during a connect
  *          waits for one step only; WSAStartup paired on failed opens.
  *
+ *   STATUS: v0.2.0, 2026-12-13: yeye_info.serial against tests/eye's
+ *   Neon mock (MOCK-MODULE-1) and Capture mock (""), and the fake
+ *   libeyelink_core (""). No device.
  *   STATUS: v0.1.0, 2026-12-13. Linux desktop (i5-14500, gcc 12, Debian 12):
  *   tests/adapt/eye_test.c against a fake libeyelink_core (a shared
  *   library the test builds, and in-process), tests/adapt/eye_sdk_test.c
@@ -508,9 +516,9 @@
 #define YSP_EYE_H_INCLUDED
 
 #define YEYE_VERSION_MAJOR 0
-#define YEYE_VERSION_MINOR 1
+#define YEYE_VERSION_MINOR 2
 #define YEYE_VERSION_PATCH 0
-#define YEYE_VERSION_STRING "0.1.0"
+#define YEYE_VERSION_STRING "0.2.0"
 
 #include "ysp/rt.h"
 #include "ysp/input.h"
@@ -814,6 +822,10 @@ typedef struct yeye_info {
     char     lib_path[YEYE_PATH_MAX];
     int      scene_w, scene_h;  /* SCENE_PX: the scene camera's size in px
                                  * (Neon 1600 x 1200); else 0               */
+    char     serial[64];       /* the unit's serial as the device reports
+                                * it: Neon's module serial (GET /api/status,
+                                * Hardware); "" for EyeLink and Pupil Core,
+                                * which report none (v0.2.0)                */
 } yeye_info;
 
 typedef struct yeye_cal {
@@ -1656,6 +1668,9 @@ static int yeye__el_connect(yeye_tracker* e, yeye_info* info) {
     k = b->f.eyelink_get_tracker_version(buf);
     info->kind = k;
     snprintf(info->model, sizeof info->model, "%.63s", buf[0] ? buf : (e->d.dummy ? "simulation" : "?"));
+    /* libeyelink_core has no call for a serial or a host ID (core_expt.h,
+     * eyelink.h of the 2.0 kit) */
+    info->serial[0] = '\0';
     memset(buf, 0, sizeof buf);
     b->f.eyelink_dll_version(buf);
     snprintf(info->lib, sizeof info->lib, "%.63s", buf);
@@ -5348,6 +5363,7 @@ static int yeye__plb_connect(yeye_tracker* e, yeye_info* info) {
         const yeye__pl_neon_status* st = &b->u.n.st;
         snprintf(info->model, sizeof info->model, "Neon %.24s %.24s", st->module_serial[0] ? st->module_serial : "?",
                  st->device_name);
+        snprintf(info->serial, sizeof info->serial, "%s", st->module_serial);
         snprintf(info->lib, sizeof info->lib, "ysp (HTTP, RTSP over %s, Time Echo%s)", e->d.neon_tcp ? "TCP" : "UDP",
                  b->u.n.events_rc < 0 ? "; no eye events" : "");
         info->units = YEYE_UNITS_SCENE_PX;
@@ -5357,6 +5373,7 @@ static int yeye__plb_connect(yeye_tracker* e, yeye_info* info) {
         b->recording = st->recording && strcmp(st->recording_action, "START") == 0;
     } else {
         snprintf(info->model, sizeof info->model, "Pupil Capture %.40s", b->u.c.version);
+        info->serial[0] = '\0';   /* Pupil Remote reports no unit */
         snprintf(info->lib, sizeof info->lib, "ysp (ZMTP 3.0)");
         info->units = YEYE_UNITS_SCENE_NORM;
         info->scene_w = info->scene_h = 0;
@@ -6394,6 +6411,7 @@ static void yeye__connected(yeye_tracker* e) {
     u.u32[3] = (uint32_t)info.rate_hz;
     yeye__rec(e, (uint16_t)YEYE_REC_IDENT, t, &u);
     yeye__text(e, t, "model", info.model);
+    if (info.serial[0]) yeye__text(e, t, "serial", info.serial);
     yeye__text(e, t, "lib", info.lib);
     yeye__text(e, t, "path", info.lib_path);
     if (e->state == YEYE_LOST) {
