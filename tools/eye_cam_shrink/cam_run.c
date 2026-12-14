@@ -62,7 +62,7 @@ static yeye__cam_net* open_net(const char* models, int threads) {
     char lib[512];
     yeye__cam_net* nt = (yeye__cam_net*)calloc(1, sizeof *nt);
     const char* path = getenv("YSP_ONNXRUNTIME_PATH");
-    if (yeye__ort_load(&nt->ort, path ? path : "", lib, sizeof lib, err, sizeof err) != YEYE_OK ||
+    if (yeye__ort_load(&nt->ort, NULL, path ? path : "", lib, sizeof lib, err, sizeof err) != YEYE_OK ||
         yeye__ort_env_open(&nt->ort, err, sizeof err) != YEYE_OK ||
         yeye__cam_net_open(nt, models, threads, err, sizeof err) != YEYE_OK) {
         fprintf(stderr, "%s\n", err);

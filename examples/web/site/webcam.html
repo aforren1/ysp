@@ -35,7 +35,7 @@
   body.wg-stats #stage .stats { display: block; }
   #stage .stats {
     contain: strict; top: calc(env(safe-area-inset-top) + 8px); left: calc(env(safe-area-inset-left) + 8px);
-    width: min(36em, 60vw); height: 22em; margin: 0; white-space: pre; overflow: hidden;
+    width: min(40em, 64vw); height: 27em; margin: 0; white-space: pre; overflow: hidden;
     font: 12px/1.35 ui-monospace, Consolas, monospace; background: rgba(0, 0, 0, 0.55); padding: 6px 8px;
     border-radius: 4px;
   }
@@ -99,7 +99,10 @@ browser adds its own. This page shows that the rig's webcam pipeline runs in a b
 const $ = (id) => document.getElementById(id);
 const P = new URLSearchParams(location.search);
 // ?auto=S runs with no input (docs/web.md's headless checks); ?threads=N
-// sets onnxruntime-web's threads, ?proxy=0 runs it on the main thread,
+// sets the embedding runtime's threads and ?fthreads=N the face models',
+// ?proxy=0 runs onnxruntime-web on the main thread, ?lanes=0 runs every
+// model on one onnxruntime-web instance, ?workers=1 runs ysp/eye.h's
+// stages on one worker (desc.cam.workers),
 // ?cam=WxH asks the camera for a size, ?fakecam=URL&fw=W&fh=H&fps=F plays
 // raw RGB frames from URL in place of the camera, ?debug=1 logs errors and
 // the video element's counters each second.
@@ -110,18 +113,34 @@ window.yspPage = { name: 'webcam_gaze',
 let runtimeReady = false, downloaded = false;
 window.Module = {
   onRuntimeInitialized() { runtimeReady = true; ready(); },
+  wgWorkers: Math.max(0, Math.min(2, P.get('workers') | 0)),
 };
 </script>
-<script src="ort/ort.wasm.min.js"></script>
 <script src="ysp-web.js"></script>
 <script>
-const FILES = [
-  ['ort/ort-wasm-simd-threaded.wasm', 'ONNX Runtime Web'],
-  ['models/face_detector.onnx', 'face detector'],
-  ['models/face_landmarks.onnx', 'face landmarks'],
-  ['models/eye_embedding.onnx', 'eye embedding'],
-];
+// onnxruntime-web comes in two builds here: the JSEP build (ort.min.js, its
+// wasm 29.5 MB, which has the WebGPU and the wasm execution providers)
+// where the browser gives a WebGPU adapter, else the wasm-only build
+// (14.8 MB). The JSEP build's WebGPU ran the embedding faster than the
+// asyncify build's native WebGPU (docs/web.md). ?ep=wasm asks for the wasm
+// build, ?ep=webgpu for WebGPU even where the wasm execution provider
+// would be faster.
+const RUNTIMES = {
+  wasm: { script: 'ort/ort.wasm.min.js', wasm: 'ort/ort-wasm-simd-threaded.wasm' },
+  webgpu: { script: 'ort/ort.min.js', wasm: 'ort/ort-wasm-simd-threaded.jsep.wasm' },
+};
+// Two instances of the runtime (lanes): the face models on one, the
+// embedding on the other, so that ysp/eye.h's two workers overlap one
+// frame's embedding with the next frame's face models. One instance runs
+// one model at a time (ort_web.h). The default with the JSEP build only:
+// with every model on the CPU the overlap measured no faster (docs/web.md).
+// ?lanes=0 or ?lanes=1 sets it.
+let LANES = false;
+let ORT_FACE = null, ORT_EMB = null;
+const EMB_FILE = 'models/eye_embedding.onnx';
+const FACE_FILES = ['models/face_detector.onnx', 'models/face_landmarks.onnx'];
 const got = {};
+const inf = { rt: '', why: '', adapter: '', eps: [], emb: {}, threads: [0, 0], proxy: true };
 const coi = window.crossOriginIsolated === true;
 ysp.status.audio = 'none';
 ysp.status.build = coi ? 'asyncify, threads' : 'not run (needs isolation)';
@@ -133,9 +152,143 @@ function ready() {
   if (runtimeReady && downloaded) { $('start').disabled = false; $('start').textContent = 'Start'; }
 }
 
+// WebGPU where the browser has an adapter. The first request can come
+// before the GPU process is up (headless Chrome 159 returned null at page
+// load and an adapter 3 s later), so it is asked three times.
+async function pickRuntime() {
+  const want = P.get('ep') || 'auto';
+  if (want === 'wasm') return ['wasm', '?ep=wasm'];
+  if (!navigator.gpu) return ['wasm', 'no WebGPU in this browser'];
+  for (let i = 0; i < 3; i++) {
+    try {
+      const a = await navigator.gpu.requestAdapter();
+      if (a) {
+        inf.adapter = [a.info.vendor, a.info.architecture, a.info.description].filter((x) => x).join(' ');
+        return ['webgpu', 'adapter ' + inf.adapter];
+      }
+    } catch (e) {
+      return ['wasm', 'WebGPU: ' + e.message];
+    }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  return ['wasm', 'no WebGPU adapter'];
+}
+
+function loadScript(src) {
+  return new Promise((res, rej) => {
+    const el = document.createElement('script');
+    el.src = src;
+    el.onload = res;
+    el.onerror = () => rej(new Error(src + ': not loaded'));
+    document.head.appendChild(el);
+  });
+}
+
+// The median of five runs of a session on a constant input, after two.
+async function timeRuns(o, s, name, dims) {
+  const n = dims.reduce((a, b) => a * b, 1), t = [];
+  for (let i = 0; i < 7; i++) {
+    // a new tensor each run: the proxy worker takes the input's buffer
+    const x = new o.Tensor('float32', new Float32Array(n).fill(128), dims);
+    const t0 = performance.now();
+    await s.run({ [name]: x }, s.outputNames);
+    if (i >= 2) t.push(performance.now() - t0);
+  }
+  return t.sort((a, b) => a - b)[2];
+}
+
+// Module.wort.create (ort_web.h): ysp/eye.h makes its sessions in the order
+// of its model files, so index 2 is the eye embedding (checked by its input
+// name). The face models run on the wasm execution provider: on WebGPU
+// they were slower (docs/web.md). The embedding runs on WebGPU, unless
+// that fails or, with ?ep=auto, the wasm execution provider was faster on
+// this machine in the timed runs here.
+// Each session names its instance (ort, whose Tensor its inputs must be)
+// and its lane (ort_web.h).
+async function createSession(bytes, index) {
+  const emb = index === 2, o = emb ? ORT_EMB : ORT_FACE;
+  const s = await makeSession(o, bytes, index);
+  s.ort = o;
+  s.lane = emb && LANES ? 1 : 0;
+  return s;
+}
+
+async function makeSession(o, bytes, index) {
+  // spinning off, as ysp/eye.h asks natively: a spinning pool holds cores
+  // the other instance's runs need
+  const extra = { session: { intra_op: { allow_spinning: '0' } } };
+  const wasmOpt = { executionProviders: ['wasm'], graphOptimizationLevel: 'all', extra };
+  const label = ['detector', 'landmarks', 'embedding'][index] || ('session ' + index);
+  if (index !== 2 || inf.rt !== 'webgpu') {
+    const s = await o.InferenceSession.create(bytes, wasmOpt);
+    inf.eps[index] = label + ' wasm';
+    return s;
+  }
+  const dims = [1, 36, 144, 1];
+  let g = null, gms = Infinity, cms = Infinity;
+  try {
+    // a copy: the proxy worker takes the buffer it is given
+    g = await o.InferenceSession.create(bytes.slice(), { executionProviders: ['webgpu'], graphOptimizationLevel: 'all', extra });
+    if (g.inputNames[0] !== 'eye_image') throw new Error('session 2 is not the eye embedding: ' + g.inputNames[0]);
+    gms = await timeRuns(o, g, 'eye_image', dims);
+  } catch (e) {
+    inf.emb.webgpu_error = e.message;
+    ysp.log('embedding on WebGPU: ' + e.message, true);
+    if (g) g.release().catch(() => {});
+    g = null;
+  }
+  if (!g || (P.get('ep') || 'auto') === 'auto') {
+    const c = await o.InferenceSession.create(bytes, wasmOpt);
+    cms = await timeRuns(o, c, 'eye_image', dims);
+    inf.emb.wasm_ms = +cms.toFixed(2);
+    if (!g || cms < gms) {
+      if (g) g.release().catch(() => {});
+      inf.emb.webgpu_ms = isFinite(gms) ? +gms.toFixed(2) : null;
+      inf.eps[index] = label + ' wasm' + (g ? ' (faster here)' : '');
+      return c;
+    }
+    c.release().catch(() => {});
+  }
+  inf.emb.webgpu_ms = +gms.toFixed(2);
+  inf.eps[index] = label + ' webgpu';
+  return g;
+}
+
+function infText() {
+  return 'onnxruntime-web ' + ORT_FACE.env.versions.web + ' ' + inf.rt + ' build (' + inf.why + '); ' + inf.eps.join(', ') +
+    '; ' + (LANES ? '2 instances, threads face ' + inf.threads[0] + ', embedding ' + inf.threads[1]
+                  : '1 instance, ' + inf.threads[1] + ' threads') + ', ' + (inf.proxy ? 'proxy workers' : 'main thread') +
+    '; eye.h workers ' + (Module.wgWorkers === 1 ? 1 : 2) +
+    (inf.emb.webgpu_ms != null || inf.emb.wasm_ms != null ?
+      '; embedding timed: webgpu ' + (inf.emb.webgpu_ms ?? '-') + ' ms, wasm ' + (inf.emb.wasm_ms ?? '-') + ' ms' : '');
+}
+
+// One line for the stats panel, to quote in a report: where each model
+// runs, the threads, the instances.
+function infShort() {
+  const ep = (i) => (inf.eps[i] || '').split(' ')[1] || '?';
+  return 'embedding ' + ep(2) + (ep(2) === 'webgpu' && inf.adapter ? ' (' + inf.adapter + ')' : '') + ', face ' + ep(1) +
+    '; threads ' + (LANES ? inf.threads[0] + '+' + inf.threads[1] : inf.threads[1]) + (inf.proxy ? ', proxy' : ', main thread') +
+    '; ' + (LANES ? 2 : 1) + ' ORT, ' + (Module.wgWorkers === 1 ? 1 : 2) + ' eye.h workers';
+}
+
 // Each file with its progress; the sizes come from the server.
 async function download() {
   $('load').disabled = true;
+  const t0 = inf.t0 = performance.now();
+  [inf.rt, inf.why] = await pickRuntime();
+  const rt = RUNTIMES[inf.rt];
+  LANES = P.get('lanes') ? P.get('lanes') !== '0' : inf.rt === 'webgpu';
+  // each evaluation of the bundle is its own runtime: its own module state,
+  // proxy worker and wasm instance
+  await loadScript(rt.script);
+  ORT_FACE = ORT_EMB = window.ort;
+  if (LANES) {
+    await loadScript(rt.script);
+    ORT_EMB = window.ort;
+    window.ort = ORT_FACE;
+  }
+  const FILES = [[rt.wasm], [FACE_FILES[0]], [FACE_FILES[1]], [EMB_FILE]];
   const sizes = [], done = [];
   let total = 0;
   for (const [url] of FILES) {
@@ -144,7 +297,6 @@ async function download() {
     sizes.push(n);
     total += n;
   }
-  const t0 = performance.now();
   const show = () => {
     const s = done.reduce((a, b) => a + b, 0);
     $('progress').value = total ? s / total : 0;
@@ -168,19 +320,34 @@ async function download() {
     got[url] = out;
   }));
   show();
-  ysp.log('downloaded ' + (total / 1e6).toFixed(1) + ' MB in ' + ((performance.now() - t0) / 1000).toFixed(1) + ' s');
+  inf.download_s = (performance.now() - t0) / 1000;
+  inf.bytes = total;
+  ysp.log('downloaded ' + (total / 1e6).toFixed(1) + ' MB in ' + inf.download_s.toFixed(1) + ' s');
   // onnxruntime-web: its own worker (proxy), its threads, the runtime we fetched.
   // Half the logical CPUs, not ORT's cap of 4: on an i5-14500 the embedding's
   // p50 was 65 ms at 4 threads, 40 at 8, 30 at 12 (docs/web.md).
+  // The face models: at most 4 (the landmarks gained little past 2 natively,
+  // docs/eye.md).
   const threads = P.get('threads') ? Math.max(1, P.get('threads') | 0) : Math.min(16, Math.max(1, (navigator.hardwareConcurrency || 2) >> 1));
-  ort.env.wasm.numThreads = threads;
-  ort.env.wasm.proxy = P.get('proxy') !== '0';
-  ort.env.wasm.wasmPaths = new URL('ort/', location.href).href;
-  ort.env.wasm.wasmBinary = got['ort/ort-wasm-simd-threaded.wasm'].buffer;
-  ysp.status.inference = 'onnxruntime-web ' + ort.env.versions.web + ', wasm EP (SIMD, ' + threads + ' thread' +
-    (threads > 1 ? 's' : '') + '), ' + (ort.env.wasm.proxy ? 'in its proxy worker' : 'on the main thread');
+  const fthreads = P.get('fthreads') ? Math.max(1, P.get('fthreads') | 0) : Math.min(4, threads);
+  inf.threads = [LANES ? fthreads : threads, threads];
+  inf.proxy = P.get('proxy') !== '0';
+  for (const o of LANES ? [ORT_FACE, ORT_EMB] : [ORT_FACE]) {
+    o.env.wasm.numThreads = o === ORT_EMB ? threads : fthreads;
+    o.env.wasm.proxy = inf.proxy;
+    o.env.wasm.wasmPaths = new URL('ort/', location.href).href;
+    // a copy each: a proxy worker may take the buffer it is given
+    o.env.wasm.wasmBinary = got[rt.wasm].buffer.slice(0);
+  }
+  delete got[rt.wasm];
+  ysp.status.inference = 'onnxruntime-web ' + ORT_FACE.env.versions.web + ' ' + inf.rt + ' build (' + inf.why + ')';
   ysp.log('inference: ' + ysp.status.inference);
-  Module.wort = { ort, sessionOptions: { executionProviders: ['wasm'], graphOptimizationLevel: 'all' } };
+  // the three files under the names ysp/eye.h opens
+  got['/models/face_detector.onnx'] = got[FACE_FILES[0]];
+  got['/models/face_landmarks.onnx'] = got[FACE_FILES[1]];
+  got['/models/eye_embedding.onnx'] = got[EMB_FILE];
+  for (const u of [...FACE_FILES, EMB_FILE]) delete got[u];
+  Module.wort = { ort: ORT_FACE, create: createSession };
   downloaded = true;
   $('load').textContent = 'Downloaded';
   writeModels();
@@ -190,8 +357,10 @@ async function download() {
 function writeModels() {
   if (!runtimeReady || !downloaded || Module.FS.analyzePath('/models').exists) return;
   Module.FS.mkdir('/models');
-  for (const [url] of FILES.slice(1)) Module.FS.writeFile('/' + url, got[url]);
-  for (const [url] of FILES.slice(1)) delete got[url];
+  for (const f of ['face_detector.onnx', 'face_landmarks.onnx', 'eye_embedding.onnx']) {
+    Module.FS.writeFile('/models/' + f, got['/models/' + f]);
+    delete got['/models/' + f];
+  }
 }
 
 // The camera and its frames. Each new video frame: its RGBA pixels into
@@ -288,6 +457,15 @@ Module.wg = {
     cam.video.srcObject = null;
   },
   phase(p, text) {
+    if (p === 1 && !inf.ready_s) {   // the three sessions exist: what runs them, and the load's time
+      inf.ready_s = (performance.now() - inf.tStart) / 1000;
+      ysp.status.inference = infText();
+      ysp.status.ep = infShort();
+      ysp.status.first_load = 'download ' + inf.download_s.toFixed(2) + ' s (' + inf.bytes + ' bytes), ready ' +
+        inf.ready_s.toFixed(2) + ' s after Start (the sessions made)';
+      ysp.log('inference: ' + ysp.status.inference);
+      ysp.log('first load: ' + ysp.status.first_load);
+    }
     document.body.classList.toggle('wg-cam', p <= 1);
     document.body.classList.toggle('wg-proc', p === 2);
     document.body.classList.toggle('wg-stats', p !== 2);
@@ -312,8 +490,9 @@ Module.wg = {
     L.push('camera ' + o.cam_w + 'x' + o.cam_h + '  ' + f(o.cam_fps, 1) + ' fps  interval p50 ' + f(o.cam_interval_ms.p50, 1) +
            ' p99 ' + f(o.cam_interval_ms.p99, 1) + ' ms  copy p50 ' + f(o.grab_ms.p50, 2) + ' ms');
     L.push('frames fed ' + o.fed + '  dropped ' + o.dropped + '  processed ' + o.processed + '  face ' + o.faces);
+    L.push('inference: ' + (ysp.status.ep || 'loading'));
     L.push('stage (ms)     mean    p50    p99');
-    for (const k of ['wait', 'detector', 'landmarks', 'strip', 'embedding', 'total'])
+    for (const k of ['wait', 'detector', 'landmarks', 'strip', 'queue', 'embedding', 'total'])
       L.push('  ' + k.padEnd(11) + st(o.stages[k]));
     L.push('inference calls (ms, p50/p99): queue, ORT Web run, return');
     for (const s of o.inference)
@@ -323,14 +502,14 @@ Module.wg = {
     L.push('display ' + f(o.display.period_ms, 2) + ' ms  interval p50 ' + f(o.display.interval_ms.p50, 2) + ' p99 ' +
            f(o.display.interval_ms.p99, 2) + '  over 1.5 periods ' + o.display.long + ' of ' + o.display.frames +
            '  dropped ' + o.display.dropped);
-    L.push('isolated ' + (coi ? 'yes' : 'no') + '  ' + (ysp.status.inference || ''));
+    L.push('isolated ' + (coi ? 'yes' : 'no') + '  ' + (ysp.status.inference || '').split(';')[0]);
     L.push('state ' + o.state + '  clock ' + o.clock + '  ' + o.lib);
     $('wg-stats').textContent = L.join('\n');
   },
 };
 
 $('load').onclick = () => download().catch((e) => { ysp.log('download: ' + e.message, true); $('load').disabled = false; });
-$('start').onclick = () => { writeModels(); ysp.start({ fullscreen: $('fs').checked && !AUTO }); };
+$('start').onclick = () => { inf.tStart = performance.now(); writeModels(); ysp.start({ fullscreen: $('fs').checked && !AUTO }); };
 $('stop').onclick = () => ysp.stop();
 $('csv').onclick = () => ysp.download('ysp_webcam_gaze.csv', Module.yspCsv, 'text/csv');
 $('json').onclick = () => ysp.download('ysp_webcam_gaze.json', JSON.stringify(Object.assign({ page: ysp.status }, Module.yspResult), null, 1), 'application/json');
@@ -343,12 +522,13 @@ Module.onYspDone = (r) => {
   const rows = [['error', r.error || 'none']];
   if (r.stages) {
     rows.push(['camera', r.cam_w + 'x' + r.cam_h + ', ' + f(r.cam_fps, 2) + ' fps, clock ' + r.clock],
+              ['inference', ysp.status.ep || '-'],
               ['frames fed, dropped, processed, with a face', [r.fed, r.dropped, r.processed, r.faces].join(', ')]);
-    for (const k of ['wait', 'detector', 'landmarks', 'strip', 'embedding', 'total']) rows.push([k + ' (ms)', s(r.stages[k])]);
+    for (const k of ['wait', 'detector', 'landmarks', 'strip', 'queue', 'embedding', 'total']) rows.push([k + ' (ms)', s(r.stages[k])]);
     for (const i of r.inference) rows.push(['ORT Web run, ' + i.input + ' (ms)', s(Object.assign({ n: i.n }, i.run))]);
     rows.push(['gaze samples', r.samples + ', ' + f(r.gaze_hz, 1) + ' Hz at the end'],
               ['display frames over 1.5 periods', r.display.long + ' of ' + r.display.frames],
-              ['inference', ysp.status.inference || '-'], ['tracker', r.lib + ', ' + r.model]);
+              ['inference, in full', ysp.status.inference || '-'], ['tracker', r.lib + ', ' + r.model]);
     for (const c of r.calibrations || []) rows.push([c.what + ', result ' + c.result, c.message]);
     rows.push(['screen', r.screen]);
   }

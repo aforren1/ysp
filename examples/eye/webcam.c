@@ -210,7 +210,7 @@ int main(int argc, char** argv) {
     SDL_CloseCamera(cam);
     {
         yeye_cam_stats cs;
-        static const char* const sn[YEYE_CAM_STAGES] = { "wait", "detector", "landmarks", "strip", "embedding", "total" };
+        static const char* const sn[YEYE_CAM_STAGES] = { "wait", "detector", "landmarks", "strip", "embedding", "total", "queue" };
         int k;
         yeye_cam_stats_get(&g_eye, &cs);
         printf("frames: fed %llu, dropped %llu, refused %llu, processed %llu, with a face %llu; latency %.1f ms\n",

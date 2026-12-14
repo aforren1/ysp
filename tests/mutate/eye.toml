@@ -1737,8 +1737,8 @@ id = "cam-52"
 name = "a quantile at its bucket's bottom"
 test = "cam_unit"
 why = "p50 and p99 are upper bounds to 0.1 ms; the bottom understates them."
-find = "        if (seen >= want) return (k + 1) * 0.1;"
-replace = "        if (seen >= want) return k * 0.1;"
+find = "        top = k < YEYE__CAM_HIST_FINE ? (k + 1) * 0.1 :"
+replace = "        top = k < YEYE__CAM_HIST_FINE ? k * 0.1 :"
 
 [[mutant]]
 id = "cam-53"
@@ -1777,8 +1777,8 @@ id = "cam-57"
 name = "the worker takes a frame that is not new"
 test = "cam_api"
 why = "It would run the models again on the frame it already did."
-find = "        if (!(m & YEYE__CAM_FRESH)) {"
-replace = "        if (0) {"
+find = "        if (!(m & YEYE__CAM_FRESH) ||"
+replace = "        if (0 ||"
 
 [[mutant]]
 id = "cam-58"
@@ -1796,8 +1796,8 @@ id = "cam-59"
 name = "the worker made with its creator's policy"
 test = "cam_unit"
 why = "Made by an elevated thread, an inheriting worker would run the models' inference SCHED_FIFO, ahead of the frame loop."
-find = "            made = pthread_create(&th, &a, yeye__cam_thread, e) == 0;"
-replace = "            made = pthread_create(&th, NULL, yeye__cam_thread, e) == 0;"
+find = "        made = pthread_create(&t, &a, fn, e) == 0;"
+replace = "        made = pthread_create(&t, NULL, fn, e) == 0;"
 
 [[mutant]]
 id = "cam-60"
@@ -1860,7 +1860,7 @@ id = "cam-67"
 name = "a full result ring overwritten"
 test = "cam_api"
 why = "A reader held past 32 results must lose the newest ones and count them, not read overwritten ones."
-find = "        if (head - yeye__ld(&b->r_tail) >= YEYE__CAM_RING) { yeye__st(&b->r_lost, b->r_lost + 1u); continue; }"
+find = "    if (head - yeye__ld(&b->r_tail) >= YEYE__CAM_RING) { yeye__st(&b->r_lost, b->r_lost + 1u); return; }"
 replace = ""
 
 [[mutant]]
@@ -2012,8 +2012,8 @@ id = "cam-86"
 name = "the worker never fits"
 test = "cam_api"
 why = "The fit runs on the worker between frames; without it a calibration never reaches RESULT."
-find = "        yeye__cam_fit_run(e);\n        if (!(m & YEYE__CAM_FRESH)) {"
-replace = "        if (!(m & YEYE__CAM_FRESH)) {"
+find = "        yeye__cam_fit_run(e);\n        if (!(m & YEYE__CAM_FRESH) ||"
+replace = "        if (!(m & YEYE__CAM_FRESH) ||"
 
 # cam-87 and later: the re-check's fixes.
 
@@ -2177,3 +2177,75 @@ test = "cam_unit"
 why = "As cam-105 for the three sessions and ten values: a browser page that reconnects would keep every old session in onnxruntime-web's worker."
 find = "    int i;\n    if (!o->have) return;\n    v[0] = nt->v_det_in;"
 replace = "    int i;\n    if (!o->lib) return;\n    v[0] = nt->v_det_in;"
+
+[[mutant]]
+id = "cam-107"
+name = "the face worker overwrites a job the embedder has not taken"
+test = "cam_api"
+why = "v0.4.0: the hand-over holds one frame; written again before the embedder's copy, a frame is lost without a count (fed must equal processed, dropped and lost)."
+find = "            (b->two && (yeye__ld(&b->job_full) ||"
+replace = "            (b->two && (0 ||"
+
+[[mutant]]
+id = "cam-108"
+name = "workers 0 runs one worker"
+test = "cam_api"
+why = "v0.4.0: the default is two workers, the embedding beside the next frame's face stages; the api run checks the hand-over's stage times."
+find = "    b->two = b->cd.workers != 1;"
+replace = "    b->two = b->cd.workers == 2;"
+
+[[mutant]]
+id = "cam-109"
+name = "workers 1 ignored"
+test = "cam_api"
+why = "v0.4.0: desc.cam.workers 1 runs every stage on one thread (no hand-over, no queue samples)."
+find = "    b->two = b->cd.workers != 1;"
+replace = "    b->two = 1;"
+
+[[mutant]]
+id = "cam-110"
+name = "the queue's time left out of the CAM record"
+test = "cam_api"
+why = "v0.4.0: the record carries every stage time; the queue's goes in the high half of u32[1]."
+find = "                    u.u32[1] |= (uint32_t)v << 16;"
+replace = "                    (void)v;"
+
+[[mutant]]
+id = "cam-111"
+name = "the face worker not paced to the embedder"
+test = "cam_api"
+why = "v0.4.0: a frame taken as soon as the hand-over is empty waits about an embedding minus the face stages for the embedder, and its gaze is that much older."
+find = "                        (int32_t)(yeye__ld(&b->emb_free_us) - yeye__cam_us(b)) > (int32_t)yeye__ld(&b->front_avg_us)))) {"
+replace = "                        0))) {"
+
+[[mutant]]
+id = "cam-112"
+name = "workers outside 0 to 2 accepted"
+test = "cam_api"
+why = "v0.4.0: desc.cam.workers 3 is refused at the open, with the bounds in the error."
+find = "        b->cd.workers < 0 || b->cd.workers > 2) {"
+replace = "        b->cd.workers < 0) {"
+
+[[mutant]]
+id = "cam-113"
+name = "no 1 ms buckets past 51.2 ms"
+test = "cam_unit"
+why = "v0.4.0: a browser's 88 ms embedding fell in the last bucket and its p99 read below the mean; the coarse buckets carry times to 562.2 ms."
+find = "    if (k >= YEYE__CAM_HIST_FINE) k = YEYE__CAM_HIST_FINE + (ns - YEYE__CAM_HIST_FINE * 100000) / 1000000;"
+replace = ""
+
+[[mutant]]
+id = "cam-114"
+name = "a quantile above the largest time"
+test = "cam_unit"
+why = "v0.4.0: a 1 ms bucket's top can pass the largest time seen; a p99 above max_ms is a value no frame took."
+find = "        return top < (double)h->max_ns / 1e6 ? top : (double)h->max_ns / 1e6;"
+replace = "        return top;"
+
+[[mutant]]
+id = "cam-115"
+name = "the last bucket's quantile at a fixed top"
+test = "cam_unit"
+why = "v0.4.0: the last bucket has no top; a fixed one clamps p99 under the mean, as 102.4 ms did."
+find = "    /* the last bucket has no top: the largest time bounds it */\n    return (double)h->max_ns / 1e6;"
+replace = "    return 562.2;"
