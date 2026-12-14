@@ -1,4 +1,4 @@
-/* ysp/dpx.h - v0.1.2 - public domain single-header VPixx device glue
+/* ysp/dpx.h - v0.1.3 - public domain single-header VPixx device glue
  *
  *   The device side of VPixx hardware (DATAPixx 1, 2 and 3, VIEWPixx,
  *   PROPixx and its controller, the TRACKPixx host device) on the ysp_rt
@@ -267,6 +267,13 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.1.3 - libdpx is loaded with RTLD_DEEPBIND on glibc (not under
+ *          AddressSanitizer or ThreadSanitizer, which refuse it). libdpx
+ *          exports its own copies of 39 libusb functions but not
+ *          libusb_init; in a host that already has the system libusb-1.0
+ *          in its global scope (Octave 7.3 loads it), its calls bound to
+ *          the host's copy, and DPxOpen ended the process in
+ *          libusb_get_device_list.
  *   v0.1.2 - Pixel Mode calls only the variants the device has:
  *          libdpx's DPx*DoutPixelModeB select a DATAPixx3 themselves
  *          and fail with -1012 without one, so off, every mode and its
@@ -287,7 +294,12 @@
  *          sub-frame layouts and the M16 and C48 encoders; the
  *          ysp/screen.h trigger channel and sink, the ysp/device.h role.
  *
- *   STATUS: v0.1.2, 2026-12-13. Built with gcc 12.2 on Debian 12 (C99,
+ *   STATUS: v0.1.3, 2026-12-14: the real libdpx with the system
+ *   libusb-1.0 loaded first (RTLD_GLOBAL), as in Octave 7.3: a segfault
+ *   in libusb_get_device_list before, "no VPixx device" after (3 of 3);
+ *   tests/adapt/dpx_test.c checks the binding with a host library that
+ *   defines a symbol of the fake libdpx.
+ *   v0.1.2, 2026-12-13. Built with gcc 12.2 on Debian 12 (C99,
  *   C11, C++17, -Werror). tests/adapt/dpx_test.c runs every path against
  *   a fake libdpx (tests/adapt/dpx_fake.h): a device clock with offset,
  *   drift and round-trip jitter, the DIN log, the DOUT schedule, Pixel
@@ -305,8 +317,8 @@
 
 #define YDPX_VERSION_MAJOR 0
 #define YDPX_VERSION_MINOR 1
-#define YDPX_VERSION_PATCH 2
-#define YDPX_VERSION_STRING "0.1.2"
+#define YDPX_VERSION_PATCH 3
+#define YDPX_VERSION_STRING "0.1.3"
 
 #include "ysp/rt.h"
 #include "ysp/input.h"
@@ -886,6 +898,30 @@ static inline uint32_t ydpx_role(ydev_roles* r, const char* name) {
     #include <time.h>
 #endif
 
+/* libdpx binds to its own symbols first (glibc's RTLD_DEEPBIND): it carries
+ * its own libusb functions, and a host's libusb-1.0 in the global scope
+ * took its calls (the v0.1.3 changelog). The value is glibc's ABI, for a
+ * build without _GNU_SOURCE. The sanitizer runtimes refuse the flag, so a
+ * sanitized build goes without it, as before. 0: not used. */
+#if defined(__GLIBC__) && !defined(YDPX_NO_DEEPBIND)
+#  if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#    define YDPX__DEEPBIND 0
+#  elif defined(__has_feature)
+#    if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer) || __has_feature(memory_sanitizer)
+#      define YDPX__DEEPBIND 0
+#    endif
+#  endif
+#  ifndef YDPX__DEEPBIND
+#    ifdef RTLD_DEEPBIND
+#      define YDPX__DEEPBIND RTLD_DEEPBIND
+#    else
+#      define YDPX__DEEPBIND 0x00008
+#    endif
+#  endif
+#else
+#  define YDPX__DEEPBIND 0
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -996,7 +1032,7 @@ static void* ydpx__dlopen(const char* p) {
     return (void*)LoadLibraryExA(p, NULL, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
 #else
     if (strcmp(p, YDPX_LIB_SELF) == 0) return dlopen(NULL, RTLD_NOW);
-    return dlopen(p, RTLD_NOW | RTLD_LOCAL);
+    return dlopen(p, RTLD_NOW | RTLD_LOCAL | YDPX__DEEPBIND);
 #endif
 }
 

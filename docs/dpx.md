@@ -227,6 +227,21 @@ blocks the next round trip on real hardware, as libdpx.h implies.
 
 ### Other decisions
 
+- libdpx is loaded with `RTLD_DEEPBIND` on glibc (v0.1.3). libdpx exports
+  its own copies of 39 libusb functions (`libusb_get_device_list` among
+  them) but not `libusb_init`. A host that already has the system
+  libusb-1.0 in its global scope (Octave 7.3 loads it; MATLAB ships its
+  own) took libdpx's calls, and `DPxOpen()` ended the process with a
+  segfault in `libusb_get_device_list`: seen from `ysp_dpx('open')` in
+  Octave and reproduced in C with libusb-1.0 loaded first (2026-12-14,
+  the Linux desktop, VPixx Software Tools 2024-10-23). With the flag the
+  same open fails with "no VPixx device" (3 of 3). The sanitizer runtimes
+  refuse the flag, so a build under AddressSanitizer, ThreadSanitizer or
+  MemorySanitizer loads without it, as before; `YDPX_NO_DEEPBIND` turns it
+  off. macOS (two-level namespaces) and Windows bind a library to its own
+  symbols already. `test_dpx` checks the binding with a host library
+  (`tests/adapt/dpx_host_lib.c`) that defines a symbol the fake libdpx
+  calls itself.
 - Open is synchronous. `ydpx_open()` returns false with the reason when no
   device answers. A reconnect runs on the reader thread.
 - The DIN log is read as raw 10-byte records (a uint64 ns timetag and a

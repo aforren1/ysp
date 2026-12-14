@@ -469,6 +469,30 @@ static void test_loader(void) {
         CHECK(lib.handle == NULL);
         ydpx_lib_close(&lib);
     }
+#if defined(__GLIBC__)
+    /* v0.1.3: a host library in the global scope defines a symbol the fake
+     * calls itself, as Octave's libusb-1.0 does libdpx's. With
+     * RTLD_DEEPBIND the fake's call stays in the fake (1); without it, the
+     * host's copy runs (2). Last in this part: the host stays loaded. */
+    {
+        const char* host = getenv("YDPX_HOST_LIB");
+        p = getenv("YDPX_FAKE_LIB");
+        if (host && host[0] && p && p[0]) {
+            typedef int (*bind_fn)(void);
+            bind_fn bind = NULL;
+            void* sym;
+            CHECK(dlopen(host, RTLD_NOW | RTLD_GLOBAL) != NULL);
+            CHECK(ydpx_lib_open(&lib, p));
+            sym = ydpx_lib_sym(&lib, "ydpxfake_bind");
+            CHECK(sym != NULL);
+            memcpy(&bind, &sym, sizeof sym);
+            if (bind) CHECK_I(bind(), YDPX__DEEPBIND ? 1 : 2);
+            printf("dpx_test: a host's symbol beside the fake's: the fake's copy %s (RTLD_DEEPBIND %s)\n",
+                   bind && bind() == 1 ? "ran" : "lost", YDPX__DEEPBIND ? "on" : "off: a sanitizer build");
+            ydpx_lib_close(&lib);
+        }
+    }
+#endif
 }
 
 /* The installed libdpx, if any: with no device attached the open fails
@@ -492,6 +516,12 @@ static void test_real_libdpx(void) {
      * which fails a LeakSanitizer run that is not this header's */
     printf("dpx_test: real libdpx skipped under AddressSanitizer (libdpx's own leak)\n");
     return;
+#endif
+#if defined(__GLIBC__)
+    /* the system libusb-1.0 in the global scope first, as Octave 7.3 has
+     * it: without RTLD_DEEPBIND, DPxOpen then ends the process (v0.1.3) */
+    if (YDPX__DEEPBIND && dlopen("libusb-1.0.so.0", RTLD_NOW | RTLD_GLOBAL))
+        printf("dpx_test: real libdpx with the system libusb-1.0 loaded first\n");
 #endif
     if (!ydpx_lib_open(&lib, NULL)) {
         printf("dpx_test: real libdpx skipped: %s\n", ydpx_lib_error(&lib));

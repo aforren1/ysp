@@ -901,8 +901,18 @@ if(YSP_BUILD_TESTS AND TARGET test_dpx)
     endforeach()
     target_compile_definitions(dpx_fake_missing PRIVATE YDPXFAKE_OMIT_NANOTIME)
     add_dependencies(test_dpx dpx_fake dpx_fake_missing)
-    set_tests_properties(test_dpx PROPERTIES ENVIRONMENT
-        "YDPX_FAKE_LIB=$<TARGET_FILE:dpx_fake>;YDPX_FAKE_MISSING=$<TARGET_FILE:dpx_fake_missing>")
+    set(_dpx_env "YDPX_FAKE_LIB=$<TARGET_FILE:dpx_fake>;YDPX_FAKE_MISSING=$<TARGET_FILE:dpx_fake_missing>")
+    # glibc: a host library with one of the fake's symbols, for the
+    # RTLD_DEEPBIND check (dpx.h v0.1.3); interposable calls in the fake
+    # even where the compiler's default is not
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_library(dpx_host MODULE tests/adapt/dpx_host_lib.c)
+        set_target_properties(dpx_host PROPERTIES PREFIX "")
+        target_compile_options(dpx_fake PRIVATE -fsemantic-interposition)
+        add_dependencies(test_dpx dpx_host)
+        string(APPEND _dpx_env ";YDPX_HOST_LIB=$<TARGET_FILE:dpx_host>")
+    endif()
+    set_tests_properties(test_dpx PROPERTIES ENVIRONMENT "${_dpx_env}")
     ysp_add_program(compile_dpx_c99 tests/compile/dpx.c devices)
     set_target_properties(compile_dpx_c99 PROPERTIES C_STANDARD 99)
     add_test(NAME compile_dpx_c99 COMMAND compile_dpx_c99)
