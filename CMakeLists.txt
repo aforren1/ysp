@@ -264,7 +264,8 @@ set(YSP_EXAMPLES_ACROSS
     video/trial_movie.c        -
     video/soundtrack.c         -
     color/patch.c              -
-    layout/trial_instructions.c -)
+    layout/trial_instructions.c -
+    eye/webcam.c               -)
 
 set(YSP_PREFIX_rt          YRT)
 set(YSP_GROUP_rt           core)
@@ -1019,6 +1020,9 @@ if(TARGET SDL3::SDL3 AND YSP_BUILD_EXAMPLES)
     # The LabStreamer against flip records over LSL (docs/net.md): the hand
     # test of ysp/net.h.
     ysp_add_program(net_labstreamer_flip examples/net/labstreamer_flip.c rig devices)
+    # The webcam gaze backend of ysp/eye.h, frames from SDL3's camera
+    # (docs/eye.md, "Webcam"): calibrate, validate, draw the gaze.
+    ysp_add_program(eye_webcam examples/eye/webcam.c rig devices)
 endif()
 
 # ysp/video.h: ysp::rig carries pl_mpeg when it was found, else these build
