@@ -106,6 +106,11 @@ def test_new_profile_canonical_text_and_hash():
     assert p.remove("resp") and not p.remove("resp")
     with pytest.raises(ValueError):
         p.set_view(0, 518.4, 1920)
+    for bad in (True, 1920.0, "1920"):
+        with pytest.raises(TypeError, match="width_px"):
+            p.set_view(570, 518.4, bad)
+    with pytest.raises(OverflowError):
+        p.set_view(570, 518.4, 2**70)
     with pytest.raises(yr.Error):
         p.bind("bad name", yb.Family.LINE, "serial:::")
     with pytest.raises(yr.Error):

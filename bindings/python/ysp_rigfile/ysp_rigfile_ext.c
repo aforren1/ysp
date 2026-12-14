@@ -440,8 +440,16 @@ static PyObject* Profile_set_view(PyObject* self, PyObject* args, PyObject* kwds
     static char* kw[] = { "distance_mm", "width_mm", "width_px", NULL };
     double dist, width;
     long px;
+    PyObject* px_o;
     yrig_profile* p = rg_prof(self);
-    if (!p || !PyArg_ParseTupleAndKeywords(args, kwds, "ddl", kw, &dist, &width, &px)) return NULL;
+    if (!p || !PyArg_ParseTupleAndKeywords(args, kwds, "ddO", kw, &dist, &width, &px_o)) return NULL;
+    /* an int, not a bool: True would be 1 px */
+    if (!PyLong_Check(px_o) || PyBool_Check(px_o)) {
+        PyErr_SetString(PyExc_TypeError, "width_px: an int");
+        return NULL;
+    }
+    px = PyLong_AsLong(px_o);
+    if (px == -1 && PyErr_Occurred()) return NULL;
     /* the file's bounds (VIEWING GEOMETRY): refused here, before a save
      * would refuse the whole profile */
     if (!(dist > 0 && dist <= 100000) || !(width > 0 && width <= 100000) || px < 1 || px > 100000) {
