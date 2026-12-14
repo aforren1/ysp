@@ -265,7 +265,8 @@ set(YSP_EXAMPLES_ACROSS
     video/soundtrack.c         -
     color/patch.c              -
     eye/mouse_gaze.c           -
-    layout/trial_instructions.c -)
+    layout/trial_instructions.c -
+    eye/webcam.c               -)
 
 set(YSP_PREFIX_rt          YRT)
 set(YSP_GROUP_rt           core)
@@ -745,6 +746,52 @@ if(TARGET test_eye)
     ysp_add_program(eye_mouse_fuzz tests/fuzz/eye_mouse_fuzz.c devices)
     target_compile_definitions(eye_mouse_fuzz PRIVATE YSP_FUZZ_SELF)
     add_test(NAME eye_mouse_fuzz_seeds COMMAND eye_mouse_fuzz 0)
+    # The webcam backend (tests/adapt/eye_cam_test.c). The fixtures and the
+    # crop.ts differential need tools/vendor_eye_cam.py --write --test-data,
+    # and the differential needs Node 22.6 or later; without them they skip.
+    ysp_add_program(test_eye_cam tests/adapt/eye_cam_test.c devices)
+    target_compile_definitions(test_eye_cam PRIVATE
+        YEYE_CAM_DATA="${PROJECT_SOURCE_DIR}/third_party/eye_cam/testdata"
+        YEYE_CAM_SCRIPTS="${PROJECT_SOURCE_DIR}/tests/eye")
+    add_test(NAME test_eye_cam COMMAND test_eye_cam unit)
+    add_test(NAME test_eye_cam_fixtures COMMAND test_eye_cam fixtures)
+    add_test(NAME test_eye_cam_node COMMAND test_eye_cam node)
+    add_test(NAME test_eye_cam_api COMMAND test_eye_cam api)
+    # Its frame, landmark and model-output paths, self-driven
+    # (tests/fuzz/eye_cam_fuzz.c: eye_cam_fuzz N [seed]); the seeds are a test.
+    ysp_add_program(eye_cam_fuzz tests/fuzz/eye_cam_fuzz.c devices)
+    target_compile_definitions(eye_cam_fuzz PRIVATE YSP_FUZZ_SELF)
+    add_test(NAME eye_cam_fuzz_seeds COMMAND eye_cam_fuzz 0)
+    # ONNX Runtime and the models from tools/vendor_eye_cam.py --write: the
+    # embedding and the face pipeline against Python's and MediaPipe's
+    # outputs (tests/eye/cam_reference.py writes them). Skips (77) without
+    # the runtime, the models, the test data or the references.
+    if(WIN32)
+        set(_ort_plat win_x64)
+        set(_ort_lib onnxruntime.dll)
+    elseif(APPLE)
+        set(_ort_plat osx_arm64)
+        set(_ort_lib libonnxruntime.dylib)
+    else()
+        set(_ort_plat linux_x64)
+        set(_ort_lib libonnxruntime.so)
+    endif()
+    set(_ort_dir ${PROJECT_SOURCE_DIR}/third_party/onnxruntime/${_ort_plat})
+    target_compile_definitions(test_eye_cam PRIVATE
+        YEYE_CAM_ORT="${_ort_dir}/${_ort_lib}"
+        YEYE_CAM_MODELS="${PROJECT_SOURCE_DIR}/third_party/eye_cam/models")
+    add_test(NAME test_eye_cam_ort COMMAND test_eye_cam ort)
+    set_tests_properties(test_eye_cam_fixtures test_eye_cam_node test_eye_cam_ort test_eye_cam_api PROPERTIES
+        SKIP_RETURN_CODE 77)
+    set_tests_properties(test_eye_cam_ort test_eye_cam_api PROPERTIES TIMEOUT 600)
+    # tests/compile/onnxruntime_abi.cpp checks the OrtApi slots ysp/eye.h
+    # calls against the vendored header (C++17, as the header needs).
+    if(EXISTS ${_ort_dir}/onnxruntime_c_api.h)
+        ysp_add_program(compile_onnxruntime_abi tests/compile/onnxruntime_abi.cpp devices)
+        target_include_directories(compile_onnxruntime_abi SYSTEM PRIVATE ${_ort_dir})
+        set_target_properties(compile_onnxruntime_abi PROPERTIES CXX_STANDARD 17)
+        add_test(NAME compile_onnxruntime_abi COMMAND compile_onnxruntime_abi)
+    endif()
 endif()
 set(YSP_EYELINK_DIR "" CACHE PATH "EyeLink Developers Kit for ysp/eye.h's tests: a folder with libeyelink_core and include/EyeLink")
 if(YSP_BUILD_TESTS AND CMAKE_SYSTEM_NAME IN_LIST YSP_PLATFORMS_eye)
@@ -817,6 +864,9 @@ endif()
 # it says so and returns 0.
 if(TARGET SDL3::SDL3 AND YSP_BUILD_TESTS)
     ysp_add_program(test_screen_window tests/adapt/screen_window_test.c rig)
+    # ysp/eye.h's SDL3 camera glue (the webcam backend)
+    ysp_add_program(compile_eye_sdl_camera tests/compile/eye_sdl_camera.c rig devices)
+    add_test(NAME compile_eye_sdl_camera COMMAND compile_eye_sdl_camera)
 endif()
 # ysp/screen.h's METAL backend on a real window: macOS, built and not
 # registered with ctest, because it needs a window server session and
@@ -983,6 +1033,9 @@ if(TARGET SDL3::SDL3 AND YSP_BUILD_EXAMPLES)
     # ysp/eye.h's mouse emulation in a window: the mouse as the gaze, a
     # calibration the frame loop draws, a gaze-contingent dot.
     ysp_add_program(eye_mouse_gaze examples/eye/mouse_gaze.c rig devices)
+    # The webcam gaze backend of ysp/eye.h, frames from SDL3's camera
+    # (docs/eye.md, "Webcam"): calibrate, validate, draw the gaze.
+    ysp_add_program(eye_webcam examples/eye/webcam.c rig devices)
 endif()
 
 # ysp/video.h: ysp::rig carries pl_mpeg when it was found, else these build

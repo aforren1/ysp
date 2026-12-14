@@ -1,7 +1,7 @@
 /* ysp/eye.h - v0.2.0 - public domain single-header eye-tracker glue
  *
  *   One API for eye trackers, with backends: SR Research EyeLink, Pupil
- *   Labs Neon, Pupil Labs Core, and a mouse emulation. A tracker instance connects, says
+ *   Labs Neon, Pupil Labs Core, a mouse emulation and a webcam. A tracker instance connects, says
  *   who it is, and runs a lifecycle that survives a lost link; every
  *   sample leaves it on the ysp_rt clock with the device's own time kept,
  *   into a stream ring in caller memory and a lock-free "newest sample"
@@ -91,7 +91,24 @@
  *                              emulation makes samples, events, clock pairs
  *                              and a calibration from it (MOUSE). No
  *                              device, no library.
- *   No device of either Pupil backend was attached: the Pupil backends ran against
+ *     YEYE_BACKEND_WEBCAM      gaze from an ordinary camera, as
+ *                              saccade.js: MediaPipe's face detector and
+ *                              landmarks, an eye strip, saccade.js's
+ *                              eye-embedding model and a ridge map from a
+ *                              calibration, on ONNX Runtime (1.16 or
+ *                              later), loaded at run time; the models come
+ *                              from tools/vendor_eye_cam.py. The caller
+ *                              feeds frames (yeye_cam_feed(), or the SDL3
+ *                              glue); a worker thread runs the models.
+ *                              desc.cam (a yeye_cam_desc, NULL: defaults);
+ *                              desc.device is the role's index, desc.address
+ *                              unused. Gaze in display px in both eye
+ *                              slots, q the model's per-frame weight.
+ *                              desc.silent_ns: no frame fed for longer
+ *                              is a stall, seen at once, not LOST (the
+ *                              caller's loop stopped, not a link). A
+ *                              camera gone for good: yeye_cam_lost().
+ *   No device of either Pupil type and no camera was attached: the Pupil backends ran against
  *   tests/eye's mocks, which the vendors' own clients check (docs/eye.md).
  *   yeye_backend_name() names one. What a backend provides is in docs/eye.md,
  *   "The backend contract".
@@ -501,7 +518,14 @@
  *   i32[1] result, f32[2] mean, f32[3] max error, i32[4] the state; TEXT
  *   "cal ..."), COMMAND (i32[0] result; TEXT "cmd",
  *   "reply"), FILE (u32[0] the operation, i32[1] the result, i64[1] bytes;
- *   TEXT "file"). The fits' CLOCK and FIT records go to the same ring
+ *   TEXT "file"), CAM (the webcam, per frame: u32[0] the frame's number,
+ *   u32[1] bits 1 face, 2 strip, 4 detector ran, 8 gaze; u16[4..9] the
+ *   YEYE_CAM_* stage times in 10 us, saturated; f32[5] the face score,
+ *   f32[6] the frame's weight, u32[7] frames dropped in all, i64[4] the
+ *   capture time); a webcam stall is a TEXT "stall" when seen and a GAP
+ *   record when frames come back (i64[0] the last frame's capture time,
+ *   i64[1] the next one's); TEXT "cpus" gives the worker's CPUs and TEXT
+ *   "camera" the reason of yeye_cam_lost(). The fits' CLOCK and FIT records go to the same ring
  *   (YRT_SRC_RT).
  *
  *   ---------------------------------------------------------------------
@@ -542,6 +566,12 @@
  *   copy). desc.now replaces yrt_now_ns() (tests). yeye_close() stops the
  *   reader, which stops a recording, closes a file it opened, and closes
  *   the link; a connect in progress delays it by the library's time-out.
+ *   The webcam backend adds one worker thread per instance, which runs the
+ *   models and the calibration's fit. The connect helper starts it, and
+ *   ONNX Runtime's pool threads, so they run SCHED_OTHER under the filter,
+ *   on desc.cam.cpus, else on the process's threads' CPUs without the
+ *   opener's (Linux; never outside the process's set; docs/eye.md); the worker
+ *   never elevates, and it runs with desc.manual too.
  *
  *   ---------------------------------------------------------------------
  *   LOADING THE VENDOR LIBRARY
@@ -562,7 +592,11 @@
  *   ---------------------------------------------------------------------
  *   With ysp/screen.h included first: yeye_trigger_channel(e, offset)
  *   gives a trigger channel whose callback marks "TRIG <code>" stamped with
- *   the planned vblank.
+ *   the planned vblank. With SDL3/SDL_camera.h included first:
+ *   yeye_sdl_camera_sync() once after SDL_OpenCamera(), then
+ *   yeye_sdl_camera_event() per event and yeye_sdl_camera_feed() per
+ *   SDL_AcquireCameraFrame() (examples/eye/
+ *   webcam.c).
  *
  *   ---------------------------------------------------------------------
  *   CHANGELOG
@@ -578,7 +612,7 @@
  *          v0.7.0 fills desc.serial from a Neon key.
  *          YEYE_BACKEND_MOUSE (MOUSE): an emulated tracker fed by the
  *          caller (yeye_mouse_feed(), YEYE_FEED_BLINK, YEYE_FEED_LOST),
- *          with knobs in desc.mouse (yeye_mouse_desc; a new last field of
+ *          with knobs in desc.mouse (yeye_mouse_desc; a new field of
  *          yeye_desc): rate, eyes, noise, offset, dropout, latency, a
  *          device clock with offset and drift, the I-VT detector's
  *          threshold and window, a seed. Its calibration has nine targets
@@ -586,6 +620,32 @@
  *          gains feed_claim and feed_gate after bmem: a feeder checks them
  *          before it touches the backend's state, and a close waits for a
  *          feed in progress.
+ *          The webcam backend (YEYE_BACKEND_WEBCAM, 5): saccade.js's
+ *          pipeline natively (MediaPipe's FaceLandmarker in VIDEO mode,
+ *          crop.ts's eye strip bit-exact, the eye-embedding model, the
+ *          frames-mode ridge) on ONNX Runtime loaded at run time;
+ *          yeye_desc.cam, yeye_cam_feed(), yeye_cam_stats_get(), the SDL3
+ *          camera glue, YEYE_REC_CAM, 13-point calibration and 9-point
+ *          validation through the yeye_cal API. yeye_desc grew a field.
+ *          Review fixes: a stalled feed is a GAP, not LOST (no reload, the
+ *          recording and a calibration kept); the worker and the runtime's
+ *          pools off a pinned opener's CPU (Linux); the ridge fit on the
+ *          worker, max_rows at most 8192; onnxruntime.dll only from the
+ *          program's folder (Windows); the feed gate (feed_claim,
+ *          feed_gate after bmem, the mouse backend's rules) against a feed
+ *          racing a close; a NaN detector box, a NaN embedding row and a
+ *          NaN weight handled; the library closed on a failed load; the
+ *          three models' hashes and the worker's CPUs in TEXT records; the
+ *          filter's rate from the first frame pair (the reset value -1).
+ *          Re-check fixes: the CPUs of the process's threads, never
+ *          outside the process's set, or desc.cam.cpus (yeye_cam_desc grew
+ *          a field); a stall seen while it lasts (stalled_since, a "stall"
+ *          TEXT record); yeye_cam_lost() and the glue's
+ *          yeye_sdl_camera_event() for a camera that is gone, the glue
+ *          feeds no zombie frames (yeye_sdl_camera_sync() takes the
+ *          camera); feed gate 3 for WEBCAM, set by the core after the
+ *          locks, the locks freed after the unload; a NULL handle is
+ *          YEYE_ERR_STATE; Windows paths UTF-8 through the W functions.
  *   v0.1.0 - first version: the backend dispatch, the EyeLink backend
  *          (run-time loading, kept loaded; lifecycle with reconnect, each
  *          connect on a helper thread under a seccomp filter that refuses
@@ -615,6 +675,9 @@
  *   libeyelink_core (""); desc.serial against the Neon mock (another unit
  *   at the first connect and after a reconnect, a 70-character serial).
  *   No device.
+ *   STATUS: v0.2.0, 2026-12-14. The webcam backend: tests/adapt/
+ *   eye_cam_test.c against Node's crop.ts, MediaPipe 0.10.21 and Python's
+ *   ONNX Runtime on stills; no camera was attached (docs/eye.md).
  *   STATUS: v0.1.0 and the v0.2.0 mouse emulation, 2026-12-13. Linux desktop (i5-14500, gcc 12, Debian 12):
  *   tests/adapt/eye_test.c against a fake libeyelink_core (a shared
  *   library the test builds, and in-process), tests/adapt/eye_sdk_test.c
@@ -674,6 +737,7 @@ extern "C" {
 #define YEYE_BACKEND_PUPIL_NEON 2
 #define YEYE_BACKEND_PUPIL_CORE 3
 #define YEYE_BACKEND_MOUSE      4   /* emulation: a fed position (MOUSE)   */
+#define YEYE_BACKEND_WEBCAM     5
 
 /* Lifecycle: ysp/device.h's numbers */
 #define YEYE_CLOSED  0
@@ -707,6 +771,7 @@ extern "C" {
 #define YEYE_REC_CAL      37u
 #define YEYE_REC_COMMAND  38u
 #define YEYE_REC_FILE     39u
+#define YEYE_REC_CAM      40u
 
 /* YEYE_REC_MARK flags (u16[18]) */
 #define YEYE_MARK_FAILED   0x0008u   /* the library refused the send          */
@@ -958,6 +1023,7 @@ typedef struct yeye_desc {
                                       * sample: another unit is FAILED. Copied,
                                       * < 64 characters                         */
     const yeye_mouse_desc* mouse;    /* MOUSE: the knobs; NULL = defaults      */
+    const struct yeye_cam_desc* cam; /* YEYE_BACKEND_WEBCAM: NULL = the defaults */
 } yeye_desc;
 
 /* Who the tracker is (RUNNING). */
@@ -1071,12 +1137,13 @@ typedef struct yeye_tracker {
     char             serial_buf[64];
     char             err[256];
     union { unsigned char b[YEYE_BACKEND_BYTES]; int64_t i; double f; void* p; } bmem;
-    /* yeye_mouse_feed()'s, outside bmem: a feeder on another thread must
-     * know whose state bmem holds before it touches it (docs/eye.md, "The
-     * mouse emulation") */
+    /* yeye_mouse_feed()'s and yeye_cam_feed()'s, outside bmem: a feeder on
+     * another thread must know whose state bmem holds before it touches it
+     * (docs/eye.md, "The feed gate") */
     volatile int32_t  feed_claim;
     volatile uint32_t feed_gate;     /* 0 closed, 1 open as MOUSE, 2 open as a
-                                      * backend without a feed */
+                                      * backend without a feed, 3 open as
+                                      * WEBCAM */
 } yeye_tracker;
 
 /* --- functions -------------------------------------------------------------- */
@@ -1087,13 +1154,14 @@ YEYE_API const char* yeye_state_name(int state);
 YEYE_API const char* yeye_backend_name(int backend);
 
 /* e: zeroed before its first open (static storage, calloc) or closed; a
- * feeder may run across a close and the next open (yeye_mouse_feed()). */
+ * feeder may run across a close and the next open (yeye_mouse_feed(),
+ * yeye_cam_feed()). */
 YEYE_API bool yeye_open(yeye_tracker* e, const yeye_desc* desc);
 /* Stops the reader (a recording, a file it opened, the link); waits for a
- * connect in progress, and, without a limit, for a yeye_mouse_feed() in
- * progress (a desc.now that blocks on the closing thread deadlocks it).
- * The vendor library stays loaded (docs/eye.md). Safe on a zeroed handle,
- * after a failed open, and twice. */
+ * connect in progress, and, without a limit, for a yeye_mouse_feed() or
+ * yeye_cam_feed() in progress (a copy; a desc.now that blocks on the
+ * closing thread deadlocks it). The vendor library stays loaded
+ * (docs/eye.md). Safe on a zeroed handle, after a failed open, and twice. */
 YEYE_API void yeye_close(yeye_tracker* e);
 /* Manual mode: one step of the reader, no sleep, no wait for a connect
  * (THREADS says what a step may hold). The state. */
@@ -1145,6 +1213,103 @@ YEYE_API int  yeye_cal_stop(yeye_tracker* e);
  * (another thread feeds), _ARG, _NA (another backend), _STATE (closed). */
 YEYE_API int  yeye_mouse_feed(yeye_tracker* e, float x, float y, int64_t t_ns, uint32_t flags);
 
+/* THE WEBCAM BACKEND (YEYE_BACKEND_WEBCAM; docs/eye.md, "The webcam
+ * backend"). The caller feeds camera frames; a worker thread estimates gaze
+ * from each with saccade.js's pipeline on ONNX Runtime, loaded at run time. */
+
+/* yeye_frame.format: the bytes of a pixel, in memory order */
+#define YEYE_PIX_RGB24  1
+#define YEYE_PIX_BGR24  2
+#define YEYE_PIX_RGBA32 3   /* R, G, B, A */
+#define YEYE_PIX_BGRA32 4   /* B, G, R, A (SDL's XRGB8888 and ARGB8888 on little-endian) */
+
+/* yeye_cam_stats.stage[] */
+#define YEYE_CAM_WAIT      0   /* the feed to the worker's start            */
+#define YEYE_CAM_DETECTOR  1   /* the face detector (frames without a track) */
+#define YEYE_CAM_LANDMARKS 2   /* the face landmark model                    */
+#define YEYE_CAM_STRIP     3   /* the eye strip                              */
+#define YEYE_CAM_EMBEDDING 4   /* the eye-embedding model                    */
+#define YEYE_CAM_TOTAL     5   /* the worker's start to its result           */
+#define YEYE_CAM_STAGES    6
+
+/* desc.cam. Every field 0 takes its default. Copied at yeye_open(). */
+typedef struct yeye_cam_desc {
+    const char* model_dir;     /* face_detector.onnx, face_landmarks.onnx,
+                                * eye_embedding.onnx; NULL: $YSP_EYE_CAM_MODELS */
+    int         max_w, max_h;  /* the largest frame fed: 0 = 1280 x 720 */
+    int         threads;       /* ONNX Runtime's intra-op threads per model: 0 = 2
+                                * (1 is 46 ms a frame on an i5-14500
+                                * P-core: docs/eye.md)                   */
+    int64_t     settle_ns;     /* per calibration target: 0 = 1 s before the capture */
+    int64_t     capture_ns;    /*   and 0 = 0.5 s of capture               */
+    float       ppd;           /* display pixels per degree: err_mean and
+                                * err_max in degrees; 0: NaN (pixels in
+                                * the message)                            */
+    float       lambda;        /* the ridge: 0 = 3                         */
+    int         max_rows;      /* calibration frames kept: 0 = 2048, at most
+                                * 8192 (the fit's time grows with it)    */
+    bool        image_mode;    /* MediaPipe's IMAGE mode: the detector on
+                                * every frame, no smoothing                */
+    uint64_t    cpus[16];      /* Linux: the CPUs of the worker and the
+                                * runtime's pools, CPU c at bit c % 64 of
+                                * cpus[c / 64]; all 0: the CPUs of the
+                                * process's threads without the opener's
+                                * (docs/eye.md, "CPU affinity"). Ignored
+                                * elsewhere                                */
+} yeye_cam_desc;
+
+/* One camera frame. pixels: rows of w pixels, pitch bytes apart. t_ns: the
+ * capture time on the ysp_rt clock (0: the call's time). */
+typedef struct yeye_frame {
+    const void* pixels;
+    int         w, h, pitch, format;
+    int64_t     t_ns;
+} yeye_frame;
+
+typedef struct yeye_cam_stage {
+    uint64_t n;
+    double   mean_ms, p50_ms, p99_ms, max_ms;   /* p50 and p99 to 0.1 ms */
+} yeye_cam_stage;
+
+typedef struct yeye_cam_stats {
+    uint64_t       fed;          /* frames yeye_cam_feed() took              */
+    uint64_t       refused;      /* frames it refused as too large, of an
+                                  * unknown format or NULL (a feed while
+                                  * closed returns YEYE_ERR_STATE, uncounted) */
+    uint64_t       dropped;      /* frames replaced before the worker took them */
+    uint64_t       processed;    /* frames the worker finished               */
+    uint64_t       faces;        /* ... with a face and a strip              */
+    uint64_t       lost;         /* results the reader had no room for       */
+    uint64_t       stalls;       /* gaps between frames longer than
+                                  * desc.silent_ns, counted when seen: a
+                                  * "stall" TEXT record then, a GAP record
+                                  * when frames come back                    */
+    int64_t        stalled_since; /* 0, or the time (ysp_rt) of the last frame
+                                  * fed before the stall in progress         */
+    uint32_t       rows;         /* calibration frames of the current procedure */
+    bool           calibrated;   /* a map is in use                          */
+    int64_t        latency_ns;   /* the newest result: its reading minus the capture */
+    yeye_cam_stage stage[YEYE_CAM_STAGES];
+} yeye_cam_stats;
+
+/* Any thread, one at a time (a second waits up to about 5 ms, then
+ * YEYE_ERR_BUSY), and across yeye_close() and a reopen (the feed gate,
+ * docs/eye.md): copies the frame (the caller keeps its buffer) and returns.
+ * YEYE_OK, YEYE_ERR_ARG (format, size, NULL frame), YEYE_ERR_NA (another
+ * backend is open), YEYE_ERR_STATE (closed, or e NULL). */
+YEYE_API int  yeye_cam_feed(yeye_tracker* e, const yeye_frame* f);
+/* Any thread, as yeye_cam_feed(): YEYE_OK, YEYE_ERR_ARG (out NULL),
+ * YEYE_ERR_NA (another backend), YEYE_ERR_STATE (closed, or e NULL),
+ * YEYE_ERR_BUSY. */
+YEYE_API int  yeye_cam_stats_get(yeye_tracker* e, yeye_cam_stats* out);
+/* The camera is gone for good (unplugged, access revoked; the SDL glue's
+ * yeye_sdl_camera_event() calls it): any thread, as yeye_cam_feed(). The
+ * state goes LOST at once and FAILED at the next connect try (desc.retry_ns),
+ * with why in yeye_error() and a "camera" TEXT record; the models are not
+ * loaded again, and feeds return YEYE_ERR_STATE. A new yeye_open() clears
+ * it. why: copied, at most 127 bytes. */
+YEYE_API int  yeye_cam_lost(yeye_tracker* e, const char* why);
+
 #ifdef __cplusplus
 }
 #endif
@@ -1172,6 +1337,76 @@ static inline yscr_trigger_desc yeye_trigger_channel(yeye_tracker* e, int64_t of
     t.name = e->d.role;
     return t;
 }
+#endif
+
+/* Outside the include guard: including this header again after SDL3's
+ * SDL_camera.h adds the glue for the webcam backend (docs/eye.md). */
+#if defined(SDL_camera_h_) && defined(YSP_EYE_H_INCLUDED) && !defined(YEYE__SDL_CAMERA_GLUE)
+#define YEYE__SDL_CAMERA_GLUE
+/* SDL's frame times on the ysp_rt clock, and the camera's ID. */
+typedef struct yeye_sdl_camera {
+    int64_t      offset_ns, width_ns;
+    SDL_CameraID id;
+    int          gone;     /* removed or denied: its frames are SDL's zombie ones */
+} yeye_sdl_camera;
+/* Once, after SDL_OpenCamera() and before the first frame: the offset of
+ * SDL's tick from ysp_rt, the narrowest of 32 bracketed reads. SDL stamps
+ * each frame with its tick at the first frame plus the device's time since
+ * that frame (SDL_camera.c), so one offset serves the whole open. */
+static inline void yeye_sdl_camera_sync(yeye_sdl_camera* c, SDL_Camera* cam) {
+    int i;
+    c->width_ns = INT64_MAX;
+    c->offset_ns = 0;
+    c->id = cam ? SDL_GetCameraID(cam) : 0;
+    c->gone = 0;
+    for (i = 0; i < 32; i++) {
+        int64_t t0 = yrt_now_ns(), s = (int64_t)SDL_GetTicksNS(), t1 = yrt_now_ns();
+        if (t1 - t0 < c->width_ns) { c->width_ns = t1 - t0; c->offset_ns = t0 + (t1 - t0) / 2 - s; }
+    }
+}
+/* One frame from SDL_AcquireCameraFrame() and its timestamp; the caller
+ * releases it after. YEYE_ERR_ARG for a format other than RGB24, BGR24 and
+ * the 32-bit RGBA, RGBX, BGRA and BGRX (SDL_OpenCamera() converts to one
+ * the spec names: docs/eye.md). */
+static inline int yeye_sdl_camera_feed(yeye_tracker* e, const yeye_sdl_camera* c, const SDL_Surface* s,
+                                       Uint64 timestamp_ns) {
+    yeye_frame f;
+    /* after a removal SDL hands out black frames at the requested rate,
+     * stamped with SDL_GetTicksNS(): not the camera's */
+    if (c->gone) return YEYE_ERR_STATE;
+    if (!s) return YEYE_ERR_ARG;
+    switch (s->format) {
+    case SDL_PIXELFORMAT_RGB24:  f.format = YEYE_PIX_RGB24; break;
+    case SDL_PIXELFORMAT_BGR24:  f.format = YEYE_PIX_BGR24; break;
+    case SDL_PIXELFORMAT_RGBA32:
+    case SDL_PIXELFORMAT_RGBX32: f.format = YEYE_PIX_RGBA32; break;
+    case SDL_PIXELFORMAT_BGRA32:
+    case SDL_PIXELFORMAT_BGRX32: f.format = YEYE_PIX_BGRA32; break;
+    default:                     return YEYE_ERR_ARG;
+    }
+    f.pixels = s->pixels;
+    f.w = s->w;
+    f.h = s->h;
+    f.pitch = s->pitch;
+    f.t_ns = timestamp_ns ? (int64_t)timestamp_ns + c->offset_ns : 0;
+    return yeye_cam_feed(e, &f);
+}
+#if defined(SDL_events_h_)
+/* Every event of the caller's loop: true when ev ends this camera
+ * (SDL_EVENT_CAMERA_DEVICE_REMOVED or _DENIED for its ID). Then the feeds
+ * stop and yeye_cam_lost() ends the session: LOST, then FAILED. */
+static inline bool yeye_sdl_camera_event(yeye_tracker* e, yeye_sdl_camera* c, const SDL_Event* ev) {
+    const char* why;
+    if (!ev || c->gone || c->id == 0) return false;
+    if (ev->type == SDL_EVENT_CAMERA_DEVICE_REMOVED) why = "SDL: the camera was removed";
+    else if (ev->type == SDL_EVENT_CAMERA_DEVICE_DENIED) why = "SDL: access to the camera was denied";
+    else return false;
+    if (ev->cdevice.which != c->id) return false;
+    c->gone = 1;
+    (void)yeye_cam_lost(e, why);
+    return true;
+}
+#endif
 #endif
 
 /* ======================================================================= *
@@ -1337,6 +1572,7 @@ YEYE_API const char* yeye_backend_name(int backend) {
     case YEYE_BACKEND_PUPIL_NEON: return "pupil_neon";
     case YEYE_BACKEND_PUPIL_CORE: return "pupil_core";
     case YEYE_BACKEND_MOUSE:      return "mouse";
+    case YEYE_BACKEND_WEBCAM:     return "webcam";
     default:                      return "?";
     }
 }
@@ -1533,18 +1769,42 @@ static void yeye__map_point(yeye_tracker* e, int eye, float* x, float* y) {
 
 /* --- the loader ---------------------------------------------------------------------- */
 
+#if defined(_WIN32)
+/* A UTF-8 path as UTF-16 for the W functions (the A ones take the ANSI code
+ * page), malloc'd; NULL when it is not UTF-8. */
+static wchar_t* yeye__wide(const char* s) {
+    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s, -1, NULL, 0);
+    wchar_t* w;
+    if (n <= 0) return NULL;
+    w = (wchar_t*)malloc((size_t)n * sizeof *w);
+    if (w && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s, -1, w, n) != n) {
+        free(w);
+        w = NULL;
+    }
+    return w;
+}
+#endif
+
+/* p: UTF-8 on Windows. */
 static void* yeye__dlopen(const char* p) {
 #if defined(_WIN32)
     /* never the current folder, where a data file's neighbor could be
      * planted: a bare name by the safe search, a path with its own folder
      * for its dependencies (as ysp/net.h loads liblsl) */
-    if (strchr(p, '\\') || strchr(p, '/')) {
-        char full[MAX_PATH];
-        DWORD n = GetFullPathNameA(p, (DWORD)sizeof full, full, NULL);
-        if (n == 0 || n >= sizeof full) return NULL;
-        return (void*)LoadLibraryExA(full, NULL, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS | LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR);
+    wchar_t* w = yeye__wide(p);
+    void* h = NULL;
+    if (!w) return NULL;
+    if (wcschr(w, L'\\') || wcschr(w, L'/')) {
+        DWORD n = GetFullPathNameW(w, 0, NULL, NULL);
+        wchar_t* full = n ? (wchar_t*)malloc((size_t)n * sizeof *full) : NULL;
+        if (full && GetFullPathNameW(w, n, full, NULL) < n)
+            h = (void*)LoadLibraryExW(full, NULL, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS | LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR);
+        free(full);
+    } else {
+        h = (void*)LoadLibraryExW(w, NULL, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
     }
-    return (void*)LoadLibraryExA(p, NULL, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+    free(w);
+    return h;
 #else
     return dlopen(p, RTLD_NOW | RTLD_LOCAL);
 #endif
@@ -1570,11 +1830,20 @@ static void* yeye__dlsym(void* h, const char* name) {
 }
 
 /* $name into buf, or NULL. */
+/* The variable as UTF-8 (Windows: read as UTF-16), or NULL. */
 static const char* yeye__env(const char* name, char* buf, size_t cap) {
 #if defined(_WIN32)
-    /* not getenv(): MSVC deprecates it */
-    DWORD n = GetEnvironmentVariableA(name, buf, (DWORD)cap);
-    return n > 0 && n < cap ? buf : NULL;
+    /* not getenv(): MSVC deprecates it, and it gives the ANSI code page */
+    wchar_t wname[64];
+    wchar_t* w;
+    DWORD n;
+    int k;
+    if (MultiByteToWideChar(CP_UTF8, 0, name, -1, wname, 64) <= 0) return NULL;
+    n = GetEnvironmentVariableW(wname, NULL, 0);
+    if (n == 0 || !(w = (wchar_t*)malloc((size_t)n * sizeof *w))) return NULL;
+    k = GetEnvironmentVariableW(wname, w, n) < n ? WideCharToMultiByte(CP_UTF8, 0, w, -1, buf, (int)cap, NULL, NULL) : 0;
+    free(w);
+    return k > 1 ? buf : NULL;
 #else
     const char* v = getenv(name);
     if (!v || !v[0] || strlen(v) >= cap) return NULL;
@@ -6674,12 +6943,2218 @@ static const yeye__backend yeye__mouse = {
     yeye__mb_command_poll, NULL, yeye__mb_cal, yeye__mb_cal_poll
 };
 
+/* ======================================================================= *
+ *   WEBCAM: saccade.js's pipeline, natively (docs/eye.md, "The webcam     *
+ *   backend"). This part: the eye strip and the ridge, pure C.            *
+ * ======================================================================= */
+
+#if defined(__GNUC__)
+#define YEYE__CAM_FN static __attribute__((unused))
+#else
+#define YEYE__CAM_FN static
+#endif
+
+/* The strip and CLAHE are bit-exact with OpenCV only when each float
+ * operation rounds to float on its own: a fused multiply-add (GCC's default
+ * -ffp-contract=fast in GNU modes on an FMA target, clang's on) moves an
+ * output level now and then. MSVC's /fp:precise does not fuse. */
+#if defined(__clang__)
+#define YEYE__CAM_NOFMA
+#define YEYE__CAM_NOFMA_BODY _Pragma("clang fp contract(off)")
+#elif defined(__GNUC__)
+#define YEYE__CAM_NOFMA __attribute__((optimize("fp-contract=off")))
+#define YEYE__CAM_NOFMA_BODY
+#else
+#define YEYE__CAM_NOFMA
+#define YEYE__CAM_NOFMA_BODY
+#endif
+
+#define YEYE__CAM_EW    144                  /* the model's strip       */
+#define YEYE__CAM_EH    36
+#define YEYE__CAM_STRIP (YEYE__CAM_EW * YEYE__CAM_EH)
+#define YEYE__CAM_NLM   478                  /* MediaPipe's landmarks   */
+#define YEYE__CAM_CLAHE_MAXW 160             /* CLAHE's scratch bounds  */
+#define YEYE__CAM_CLAHE_MAXH 48
+
+typedef struct yeye__cam_box { int left, top, right, bottom; } yeye__cam_box;
+
+/* --- frames: the formats yeye_cam_feed takes ------------------------------------- */
+
+/* A frame as the strip and the warps read it: bytes per pixel and where in a
+ * pixel red, green and blue are. */
+typedef struct yeye__cam_img {
+    const uint8_t* p;
+    int w, h, pitch, bpp, r, g, b;
+} yeye__cam_img;
+
+#define YEYE__CAM_PI 3.14159265358979323846
+
+/* OpenCV's cvRound: to the nearest, half to even (crop.ts's cvRound). */
+static int yeye__cam_round(double v) {
+    double f = floor(v), d = v - f;
+    if (d > 0.5) return (int)f + 1;
+    if (d < 0.5) return (int)f;
+    return fmod(f, 2.0) == 0.0 ? (int)f : (int)f + 1;
+}
+
+static uint8_t yeye__cam_sat8(double v) {
+    int r = yeye__cam_round(v);
+    return (uint8_t)(r < 0 ? 0 : r > 255 ? 255 : r);
+}
+
+/* A landmark coordinate times the frame size as crop.ts's Math.trunc does:
+ * double arithmetic, toward zero. 0 when the value is not finite or far out
+ * of any frame (a crop then fails). */
+static int yeye__cam_trunc(double v, int* out) {
+    if (!(v > -1e8 && v < 1e8)) return 0;
+    *out = (int)v;
+    return 1;
+}
+
+/* crop.ts's cropBBox on landmarks normalized to the frame (x, y pairs, 478
+ * of them). 1 with the box clamped to the frame, 0 when it is empty. */
+YEYE__CAM_FN int yeye__cam_bbox(const float* lm, int W, int H, yeye__cam_box* b) {
+    const double pad = 0.01;
+    int l, r, t, bo;
+    double top = lm[2 * 27 + 1] < lm[2 * 257 + 1] ? lm[2 * 27 + 1] : lm[2 * 257 + 1];
+    double bot = lm[2 * 23 + 1] > lm[2 * 253 + 1] ? lm[2 * 23 + 1] : lm[2 * 253 + 1];
+    if (!yeye__cam_trunc(((double)lm[2 * 226] - pad) * W, &l) || !yeye__cam_trunc(((double)lm[2 * 446] + pad) * W, &r) ||
+        !yeye__cam_trunc((top - pad) * H, &t) || !yeye__cam_trunc((bot + pad) * H, &bo))
+        return 0;
+    if (r - l <= 0 || bo - t <= 0) return 0;
+    if (l < 0) l = 0;
+    if (t < 0) t = 0;
+    if (r > W) r = W;
+    if (bo > H) bo = H;
+    if (r - l <= 0 || bo - t <= 0) return 0;
+    b->left = l; b->top = t; b->right = r; b->bottom = bo;
+    return 1;
+}
+
+/* BT.601 gray of one RGB pixel, OpenCV's fixed point (cvtColor's coefficients
+ * 0.299, 0.587, 0.114 in 15 bits). */
+static uint8_t yeye__cam_gray(unsigned r, unsigned g, unsigned b) {
+    return (uint8_t)((r * 9798u + g * 19235u + b * 3735u + 16384u) >> 15);
+}
+
+/* The box of a frame as gray, row after row. */
+YEYE__CAM_FN void yeye__cam_gray_box(const yeye__cam_img* im, const yeye__cam_box* b, uint8_t* out) {
+    int x, y, cw = b->right - b->left, bpp = im->bpp;
+    for (y = b->top; y < b->bottom; y++) {
+        const uint8_t* p = im->p + (size_t)y * (size_t)im->pitch + (size_t)b->left * (size_t)bpp;
+        for (x = 0; x < cw; x++, p += bpp) *out++ = yeye__cam_gray(p[im->r], p[im->g], p[im->b]);
+    }
+}
+
+/* OpenCV's INTER_LINEAR coefficients (crop.ts's computeLinearCoeffs): the
+ * source position in double, kept as float, weights in 11 bits. */
+YEYE__CAM_NOFMA static void yeye__cam_lin_coeffs(int ssize, int dsize, int* ofs, int* alpha, int clamp_edge) {
+    YEYE__CAM_NOFMA_BODY
+    double scale = (double)ssize / (double)dsize;
+    int d;
+    for (d = 0; d < dsize; d++) {
+        float f = (float)(((double)d + 0.5) * scale - 0.5);
+        int s = (int)floorf(f);
+        int a0, a1;
+        f = f - (float)s;
+        if (clamp_edge) {
+            if (s < 0) { s = 0; f = 0.0f; }
+            if (s >= ssize - 1) { s = ssize - 1; f = 0.0f; }
+        }
+        ofs[d] = s;
+        a0 = yeye__cam_round((double)((1.0f - f) * 2048.0f));
+        a1 = yeye__cam_round((double)(f * 2048.0f));
+        alpha[2 * d] = a0 < -32768 ? -32768 : a0 > 32767 ? 32767 : a0;
+        alpha[2 * d + 1] = a1 < -32768 ? -32768 : a1 > 32767 ? 32767 : a1;
+    }
+}
+
+static void yeye__cam_hrow(const uint8_t* src, int sw, int srow, const int* xofs, const int* xalpha, int32_t* dst) {
+    const uint8_t* s = src + (size_t)srow * (size_t)sw;
+    int d;
+    for (d = 0; d < YEYE__CAM_EW; d++) {
+        int sx = xofs[d];
+        dst[d] = sx + 1 < sw ? (int32_t)s[sx] * xalpha[2 * d] + (int32_t)s[sx + 1] * xalpha[2 * d + 1] : (int32_t)s[sx] * 2048;
+    }
+}
+
+/* OpenCV's cv::resize INTER_LINEAR of 8-bit gray to 144 x 36, bit-exact
+ * (crop.ts's resizeBilinearCv; OpenCV's fixed-point path). sw, sh >= 1. */
+YEYE__CAM_FN void yeye__cam_resize(const uint8_t* src, int sw, int sh, uint8_t* out) {
+    int xofs[YEYE__CAM_EW], xalpha[2 * YEYE__CAM_EW], yofs[YEYE__CAM_EH], yalpha[2 * YEYE__CAM_EH];
+    int32_t rows[2][YEYE__CAM_EW];
+    int32_t *row0 = rows[0], *row1 = rows[1];
+    int c0 = -1, c1 = -1, dy, x;
+    yeye__cam_lin_coeffs(sw, YEYE__CAM_EW, xofs, xalpha, 1);
+    yeye__cam_lin_coeffs(sh, YEYE__CAM_EH, yofs, yalpha, 0);
+    for (dy = 0; dy < YEYE__CAM_EH; dy++) {
+        int raw = yofs[dy];
+        int sy0 = raw < 0 ? 0 : raw > sh - 1 ? sh - 1 : raw;
+        int sy1 = raw + 1 < 0 ? 0 : raw + 1 > sh - 1 ? sh - 1 : raw + 1;
+        int b0 = yalpha[2 * dy], b1 = yalpha[2 * dy + 1];
+        uint8_t* o = out + dy * YEYE__CAM_EW;
+        /* the rows already made are used again, as OpenCV does */
+        if (c1 == sy0 && c0 != sy0) {
+            int32_t* t = row0; int tc = c0;
+            row0 = row1; row1 = t; c0 = c1; c1 = tc;
+        }
+        if (c0 != sy0) { yeye__cam_hrow(src, sw, sy0, xofs, xalpha, row0); c0 = sy0; }
+        if (c1 != sy1) { yeye__cam_hrow(src, sw, sy1, xofs, xalpha, row1); c1 = sy1; }
+        for (x = 0; x < YEYE__CAM_EW; x++)
+            o[x] = (uint8_t)((((b0 * (row0[x] >> 4)) >> 16) + ((b1 * (row1[x] >> 4)) >> 16) + 2) >> 2);
+    }
+}
+
+static int yeye__cam_reflect101(int i, int n) {
+    int p = 2 * n - 2;
+    if (n == 1) return 0;
+    i = ((i % p) + p) % p;
+    return i < n ? i : p - i;
+}
+
+typedef struct yeye__cam_clahe_mem {
+    uint8_t lut[64 * 256];
+    uint8_t padded[(YEYE__CAM_CLAHE_MAXW + 8) * (YEYE__CAM_CLAHE_MAXH + 8)];
+    int     ind1[YEYE__CAM_CLAHE_MAXW], ind2[YEYE__CAM_CLAHE_MAXW];
+    float   xa[YEYE__CAM_CLAHE_MAXW], xa1[YEYE__CAM_CLAHE_MAXW];
+} yeye__cam_clahe_mem;
+
+/* OpenCV's CLAHE with clip 2 and 8 x 8 tiles, bit for bit (crop.ts's clahe,
+ * which says why each step is as it is: an image that does not divide into
+ * 8 x 8 tiles is padded by 8 - w % 8 and 8 - h % 8, by 8 where one of them
+ * divides, BORDER_REFLECT_101). w <= 160, h <= 48. 0, or -1 for a size out
+ * of those bounds. */
+YEYE__CAM_NOFMA YEYE__CAM_FN int yeye__cam_clahe(const uint8_t* src, int w, int h, uint8_t* out, yeye__cam_clahe_mem* m) {
+    YEYE__CAM_NOFMA_BODY
+    enum { TX = 8, TY = 8 };
+    int padded = (w % TX) != 0 || (h % TY) != 0;
+    int pw = padded ? w + (TX - w % TX) : w, ph = padded ? h + (TY - h % TY) : h;
+    int tw = pw / TX, th = ph / TY, tile_total = tw * th, clip_limit, x, y, tx, ty, i;
+    float lut_scale, inv_tw, inv_th;
+    const uint8_t* lsrc;
+    int lw;
+    if (w < 1 || h < 1 || w > YEYE__CAM_CLAHE_MAXW || h > YEYE__CAM_CLAHE_MAXH) return -1;
+    lut_scale = (float)(255.0 / tile_total); /* crop.ts rounds the double quotient */
+    clip_limit = (int)(2.0 * tile_total / 256.0);
+    if (clip_limit < 1) clip_limit = 1;
+    inv_tw = (float)(1.0 / tw);
+    for (x = 0; x < w; x++) {
+        float txf = (float)x * inv_tw - 0.5f;
+        int t1 = (int)floorf(txf), t2 = t1 + 1;
+        m->xa[x] = txf - (float)t1;
+        m->xa1[x] = 1.0f - m->xa[x];
+        if (t1 < 0) t1 = 0;
+        if (t2 > TX - 1) t2 = TX - 1;
+        m->ind1[x] = t1 * 256;
+        m->ind2[x] = t2 * 256;
+    }
+    if (padded) {
+        for (y = 0; y < ph; y++) {
+            int sy = y < h ? y : yeye__cam_reflect101(y, h);
+            for (x = 0; x < pw; x++) m->padded[y * pw + x] = src[sy * w + (x < w ? x : yeye__cam_reflect101(x, w))];
+        }
+        lsrc = m->padded;
+        lw = pw;
+    } else {
+        lsrc = src;
+        lw = w;
+    }
+    for (ty = 0; ty < TY; ty++) {
+        for (tx = 0; tx < TX; tx++) {
+            int hist[256], clipped = 0, batch, residual, sum = 0;
+            uint8_t* lut = m->lut + (ty * TX + tx) * 256;
+            memset(hist, 0, sizeof hist);
+            for (y = 0; y < th; y++) {
+                const uint8_t* p = lsrc + (ty * th + y) * lw + tx * tw;
+                for (x = 0; x < tw; x++) hist[p[x]]++;
+            }
+            for (i = 0; i < 256; i++)
+                if (hist[i] > clip_limit) { clipped += hist[i] - clip_limit; hist[i] = clip_limit; }
+            batch = clipped / 256;
+            residual = clipped - batch * 256;
+            for (i = 0; i < 256; i++) hist[i] += batch;
+            if (residual != 0) {
+                int step = 256 / residual;
+                if (step < 1) step = 1;
+                for (i = 0; i < 256 && residual > 0; i += step, residual--) hist[i]++;
+            }
+            for (i = 0; i < 256; i++) {
+                sum += hist[i];
+                lut[i] = yeye__cam_sat8((double)((float)sum * lut_scale));
+            }
+        }
+    }
+    inv_th = (float)(1.0 / th);
+    for (y = 0; y < h; y++) {
+        float tyf = (float)y * inv_th - 0.5f;
+        int t1 = (int)floorf(tyf), t2 = t1 + 1;
+        float ya = tyf - (float)t1, ya1 = 1.0f - ya;
+        const uint8_t *p1, *p2;
+        if (t1 < 0) t1 = 0;
+        if (t2 > TY - 1) t2 = TY - 1;
+        p1 = m->lut + t1 * TX * 256;
+        p2 = m->lut + t2 * TX * 256;
+        for (x = 0; x < w; x++) {
+            int v = src[y * w + x];
+            int i1 = m->ind1[x] + v, i2 = m->ind2[x] + v;
+            float r1 = (float)p1[i1] * m->xa1[x] + (float)p1[i2] * m->xa[x];
+            float r2 = (float)p2[i1] * m->xa1[x] + (float)p2[i2] * m->xa[x];
+            out[y * w + x] = yeye__cam_sat8((double)(r1 * ya1 + r2 * ya));
+        }
+    }
+    return 0;
+}
+
+/* The whole strip (crop.ts's extractEyeCrop) from a frame and its landmarks
+ * (x, y pairs): 1 with out[144 * 36] and the box, 0 when the box is empty.
+ * gray: scratch of at least w * h bytes. mean and sd: the raw box's gray
+ * level and its spread (crop.ts's brightness and contrast). */
+YEYE__CAM_FN int yeye__cam_strip(const yeye__cam_img* im, const float* lm, uint8_t* gray, yeye__cam_clahe_mem* m,
+                                 uint8_t* out, yeye__cam_box* box, float* mean, float* sd) {
+    uint8_t resized[YEYE__CAM_STRIP];
+    int cw, ch, i, n;
+    double s = 0.0, s2 = 0.0, mu;
+    if (!yeye__cam_bbox(lm, im->w, im->h, box)) return 0;
+    cw = box->right - box->left;
+    ch = box->bottom - box->top;
+    yeye__cam_gray_box(im, box, gray);
+    n = cw * ch;
+    for (i = 0; i < n; i++) { s += gray[i]; s2 += (double)gray[i] * gray[i]; }
+    mu = s / n;
+    if (mean) *mean = (float)mu;
+    if (sd) *sd = (float)sqrt(s2 / n - mu * mu > 0.0 ? s2 / n - mu * mu : 0.0);
+    yeye__cam_resize(gray, cw, ch, resized);
+    (void)yeye__cam_clahe(resized, YEYE__CAM_EW, YEYE__CAM_EH, out, m);
+    return 1;
+}
+
+/* --- the ridge (saccade.js ridge.ts, grids.ts) --------------------------------- */
+
+#define YEYE__CAM_RIDGE_EPS 1e-7
+#define YEYE__CAM_CENTER    0.5
+
+/* The rows' weights for the per-frame fit (grids.ts fitRidge, "frames"):
+ * a point whose frames' weights sum to 1e-6 or less weighs its frames 1;
+ * then every weight is divided by their mean, so lambda means the same with
+ * or without weights. w_raw NULL: every row 1. point[] numbers the rows'
+ * targets, from 0, below npoints. */
+YEYE__CAM_FN void yeye__cam_row_weights(const float* w_raw, const int* point, int n, int npoints, double* psum,
+                                        double* w) {
+    int i;
+    double mean = 0.0;
+    for (i = 0; i < npoints; i++) psum[i] = 0.0;
+    if (w_raw) for (i = 0; i < n; i++) psum[point[i]] += w_raw[i];
+    for (i = 0; i < n; i++) w[i] = w_raw && psum[point[i]] > 1e-6 ? (double)w_raw[i] : 1.0;
+    for (i = 0; i < n; i++) mean += w[i];
+    mean /= n > 0 ? n : 1;
+    if (mean > 0.0) for (i = 0; i < n; i++) w[i] /= mean;
+}
+
+/* ridge.ts's solveRidge: the weighted ridge from n embeddings (n x d floats,
+ * row after row) to the targets (tx, ty, viewport fractions) centered on
+ * `center`, by Cholesky in double. kernel[2 d], x and y interleaved, as
+ * floats (ridge.ts returns a Float32Array). scratch: d * d + 5 d doubles.
+ * 0, or -1 when the system is not positive definite (lambda <= 0 with too
+ * few rows) or a value is not finite. */
+YEYE__CAM_FN int yeye__cam_ridge(const float* e, const float* tx, const float* ty, const double* w, int n, int d,
+                                 double lambda, double center, double* scratch, float* kernel) {
+    double *a = scratch, *b = a + (size_t)d * d, *yv = b + 2 * d, *xw = yv + 2 * d;
+    int r, i, j, k;
+    for (i = 0; i < d * d; i++) a[i] = 0.0;
+    for (i = 0; i < 2 * d; i++) b[i] = 0.0;
+    for (r = 0; r < n; r++) {
+        const float* er = e + (size_t)r * d;
+        double s = sqrt(w[r] + YEYE__CAM_RIDGE_EPS);
+        double yx = ((double)tx[r] - center) * s, yy = ((double)ty[r] - center) * s;
+        for (i = 0; i < d; i++) xw[i] = (double)er[i] * s;
+        for (i = 0; i < d; i++) {
+            double v = xw[i];
+            if (v != 0.0) {
+                double* ro = a + (size_t)i * d;
+                for (j = i; j < d; j++) ro[j] += v * xw[j];
+            }
+            b[2 * i] += v * yx;
+            b[2 * i + 1] += v * yy;
+        }
+    }
+    for (i = 0; i < d; i++) {
+        a[(size_t)i * d + i] += lambda;
+        for (j = 0; j < i; j++) a[(size_t)i * d + j] = a[(size_t)j * d + i];
+    }
+    for (i = 0; i < d; i++) {
+        for (j = 0; j <= i; j++) {
+            double sum = a[(size_t)i * d + j];
+            for (k = 0; k < j; k++) sum -= a[(size_t)i * d + k] * a[(size_t)j * d + k];
+            if (i == j) {
+                if (!(sum > 0.0)) return -1;
+                a[(size_t)i * d + j] = sqrt(sum);
+            } else {
+                a[(size_t)i * d + j] = sum / a[(size_t)j * d + j];
+            }
+        }
+    }
+    for (i = 0; i < d; i++) {
+        double s0 = b[2 * i], s1 = b[2 * i + 1], l = a[(size_t)i * d + i];
+        for (k = 0; k < i; k++) { s0 -= a[(size_t)i * d + k] * yv[2 * k]; s1 -= a[(size_t)i * d + k] * yv[2 * k + 1]; }
+        yv[2 * i] = s0 / l;
+        yv[2 * i + 1] = s1 / l;
+    }
+    for (i = d - 1; i >= 0; i--) {
+        double s0 = yv[2 * i], s1 = yv[2 * i + 1], l = a[(size_t)i * d + i];
+        for (k = i + 1; k < d; k++) { s0 -= a[(size_t)k * d + i] * b[2 * k]; s1 -= a[(size_t)k * d + i] * b[2 * k + 1]; }
+        /* b holds the solution from the back: its entries above i are done */
+        b[2 * i] = s0 / l;
+        b[2 * i + 1] = s1 / l;
+    }
+    for (i = 0; i < 2 * d; i++) {
+        if (!(b[i] == b[i]) || b[i] > 1e30 || b[i] < -1e30) return -1;
+        kernel[i] = (float)b[i];
+    }
+    return 0;
+}
+
+/* ridge.ts's predict: the gaze, viewport fractions. */
+YEYE__CAM_FN void yeye__cam_predict(const float* e, const float* kernel, int d, double center, double* x, double* y) {
+    double sx = 0.0, sy = 0.0;
+    int i;
+    for (i = 0; i < d; i++) { sx += (double)e[i] * kernel[2 * i]; sy += (double)e[i] * kernel[2 * i + 1]; }
+    *x = sx + center;
+    *y = sy + center;
+}
+
+/* --- SHA-256 (FIPS 180-4): which model files a session ran -------------------------- */
+
+typedef struct yeye__sha256 { uint32_t h[8]; uint64_t n; uint8_t buf[64]; } yeye__sha256;
+
+static const uint32_t yeye__sha_k[64] = {
+    0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
+    0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u, 0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u,
+    0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu, 0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau,
+    0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u, 0xc6e00bf3u, 0xd5a79147u, 0x06ca6351u, 0x14292967u,
+    0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu, 0x53380d13u, 0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u,
+    0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u, 0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u,
+    0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u, 0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu, 0x682e6ff3u,
+    0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u, 0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u
+};
+
+#define YEYE__ROR(x, n) (((x) >> (n)) | ((x) << (32 - (n))))
+
+static void yeye__sha256_block(yeye__sha256* s, const uint8_t* p) {
+    uint32_t w[64], a, b, c, d, e, f, g, h;
+    int i;
+    for (i = 0; i < 16; i++)
+        w[i] = (uint32_t)p[4 * i] << 24 | (uint32_t)p[4 * i + 1] << 16 | (uint32_t)p[4 * i + 2] << 8 | p[4 * i + 3];
+    for (i = 16; i < 64; i++) {
+        uint32_t s0 = YEYE__ROR(w[i - 15], 7) ^ YEYE__ROR(w[i - 15], 18) ^ (w[i - 15] >> 3);
+        uint32_t s1 = YEYE__ROR(w[i - 2], 17) ^ YEYE__ROR(w[i - 2], 19) ^ (w[i - 2] >> 10);
+        w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+    }
+    a = s->h[0]; b = s->h[1]; c = s->h[2]; d = s->h[3]; e = s->h[4]; f = s->h[5]; g = s->h[6]; h = s->h[7];
+    for (i = 0; i < 64; i++) {
+        uint32_t t1 = h + (YEYE__ROR(e, 6) ^ YEYE__ROR(e, 11) ^ YEYE__ROR(e, 25)) + ((e & f) ^ (~e & g)) + yeye__sha_k[i] + w[i];
+        uint32_t t2 = (YEYE__ROR(a, 2) ^ YEYE__ROR(a, 13) ^ YEYE__ROR(a, 22)) + ((a & b) ^ (a & c) ^ (b & c));
+        h = g; g = f; f = e; e = d + t1; d = c; c = b; b = a; a = t1 + t2;
+    }
+    s->h[0] += a; s->h[1] += b; s->h[2] += c; s->h[3] += d; s->h[4] += e; s->h[5] += f; s->h[6] += g; s->h[7] += h;
+}
+
+YEYE__CAM_FN void yeye__sha256_of(const void* data, size_t n, uint8_t out[32]) {
+    static const uint32_t h0[8] = { 0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au,
+                                    0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u };
+    yeye__sha256 s;
+    const uint8_t* p = (const uint8_t*)data;
+    size_t i, r;
+    uint64_t bits = (uint64_t)n * 8u;
+    memcpy(s.h, h0, sizeof h0);
+    for (i = 0; i + 64 <= n; i += 64) yeye__sha256_block(&s, p + i);
+    r = n - i;
+    memset(s.buf, 0, 64);
+    memcpy(s.buf, p + i, r);
+    s.buf[r] = 0x80;
+    if (r >= 56) { yeye__sha256_block(&s, s.buf); memset(s.buf, 0, 64); }
+    for (i = 0; i < 8; i++) s.buf[56 + i] = (uint8_t)(bits >> (56 - 8 * i));
+    yeye__sha256_block(&s, s.buf);
+    for (i = 0; i < 8; i++) {
+        out[4 * i] = (uint8_t)(s.h[i] >> 24); out[4 * i + 1] = (uint8_t)(s.h[i] >> 16);
+        out[4 * i + 2] = (uint8_t)(s.h[i] >> 8); out[4 * i + 3] = (uint8_t)s.h[i];
+    }
+}
+
+/* --- ONNX Runtime, loaded at run time (its C API, onnxruntime_c_api.h) ----------------- */
+
+/* The OrtApi table's slots this header calls, by index: OrtApi is a struct of
+ * function pointers that only grows at its end, so an index holds across
+ * releases. tests/compile/onnxruntime_abi.cpp checks each against the vendored
+ * onnxruntime_c_api.h. API version 16 (ONNX Runtime 1.16) has them all. */
+enum {
+    YEYE__ORT_GET_ERROR_MESSAGE = 2,
+    YEYE__ORT_CREATE_ENV = 3,
+    YEYE__ORT_CREATE_SESSION_FROM_ARRAY = 8,
+    YEYE__ORT_RUN = 9,
+    YEYE__ORT_CREATE_SESSION_OPTIONS = 10,
+    YEYE__ORT_SET_SESSION_EXECUTION_MODE = 13,
+    YEYE__ORT_SET_SESSION_LOG_SEVERITY_LEVEL = 22,
+    YEYE__ORT_SET_SESSION_GRAPH_OPTIMIZATION_LEVEL = 23,
+    YEYE__ORT_SET_INTRA_OP_NUM_THREADS = 24,
+    YEYE__ORT_SET_INTER_OP_NUM_THREADS = 25,
+    YEYE__ORT_SESSION_GET_INPUT_COUNT = 30,
+    YEYE__ORT_SESSION_GET_OUTPUT_COUNT = 31,
+    YEYE__ORT_CREATE_TENSOR_WITH_DATA_AS_ORT_VALUE = 49,
+    YEYE__ORT_CREATE_CPU_MEMORY_INFO = 69,
+    YEYE__ORT_RELEASE_ENV = 92,
+    YEYE__ORT_RELEASE_STATUS = 93,
+    YEYE__ORT_RELEASE_MEMORY_INFO = 94,
+    YEYE__ORT_RELEASE_SESSION = 95,
+    YEYE__ORT_RELEASE_VALUE = 96,
+    YEYE__ORT_RELEASE_SESSION_OPTIONS = 100,
+    YEYE__ORT_ADD_SESSION_CONFIG_ENTRY = 130,
+    YEYE__ORT_NFN = 131,
+    YEYE__ORT_API_VERSION = 16
+};
+
+#if defined(_WIN32)
+#define YEYE__ORTCALL __stdcall
+#else
+#define YEYE__ORTCALL
+#endif
+
+typedef void (*yeye__ort_fn)(void);
+typedef void* yeye__ort_st;  /* OrtStatus*: NULL is success */
+typedef const char* (YEYE__ORTCALL* yeye__ort_errmsg_t)(const void*);
+typedef yeye__ort_st (YEYE__ORTCALL* yeye__ort_create_env_t)(int, const char*, void**);
+typedef yeye__ort_st (YEYE__ORTCALL* yeye__ort_session_array_t)(const void*, const void*, size_t, const void*, void**);
+typedef yeye__ort_st (YEYE__ORTCALL* yeye__ort_run_t)(void*, const void*, const char* const*, const void* const*, size_t,
+                                                     const char* const*, size_t, void**);
+typedef yeye__ort_st (YEYE__ORTCALL* yeye__ort_out_t)(void**);
+typedef yeye__ort_st (YEYE__ORTCALL* yeye__ort_opt_int_t)(void*, int);
+typedef yeye__ort_st (YEYE__ORTCALL* yeye__ort_count_t)(const void*, size_t*);
+typedef yeye__ort_st (YEYE__ORTCALL* yeye__ort_tensor_t)(const void*, void*, size_t, const int64_t*, size_t, int, void**);
+typedef yeye__ort_st (YEYE__ORTCALL* yeye__ort_meminfo_t)(int, int, void**);
+typedef yeye__ort_st (YEYE__ORTCALL* yeye__ort_config_t)(void*, const char*, const char*);
+typedef void (YEYE__ORTCALL* yeye__ort_release_t)(void*);
+typedef struct yeye__ort_base {
+    const void* (YEYE__ORTCALL* get_api)(uint32_t version);
+    const char* (YEYE__ORTCALL* get_version)(void);
+} yeye__ort_base;
+typedef const yeye__ort_base* (YEYE__ORTCALL* yeye__ort_get_base_t)(void);
+
+#define YEYE__ORT(o, T, i) ((T)(o)->fn[YEYE__ORT_##i])
+
+typedef struct yeye__ort {
+    void* lib;
+    yeye__ort_fn fn[YEYE__ORT_NFN];
+    void* env;
+    void* mem;
+    char version[32];
+} yeye__ort;
+
+/* 1 when st is success; else the message into err, and st released. */
+static int yeye__ort_ok(yeye__ort* o, yeye__ort_st st, const char* what, char* err, size_t n) {
+    if (!st) return 1;
+    snprintf(err, n, "ysp_eye: ONNX Runtime: %.48s: %.170s", what, YEYE__ORT(o, yeye__ort_errmsg_t, GET_ERROR_MESSAGE)(st));
+    YEYE__ORT(o, yeye__ort_release_t, RELEASE_STATUS)(st);
+    return 0;
+}
+
+/* The environment and the memory info, on the thread that will create the
+ * sessions (the connect helper). */
+YEYE__CAM_FN int yeye__ort_env_open(yeye__ort* o, char* err, size_t n) {
+    if (!yeye__ort_ok(o, YEYE__ORT(o, yeye__ort_create_env_t, CREATE_ENV)(3 /* ERROR */, "ysp_eye", &o->env),
+                      "CreateEnv", err, n))
+        return YEYE_ERR_SYMBOL;
+    if (!yeye__ort_ok(o, YEYE__ORT(o, yeye__ort_meminfo_t, CREATE_CPU_MEMORY_INFO)(0 /* device */, 0, &o->mem),
+                      "CreateCpuMemoryInfo", err, n))
+        return YEYE_ERR_SYMBOL;
+    return YEYE_OK;
+}
+
+/* The library stays loaded: ORT's own threads and statics outlive a
+ * session's release, and a dlclose under them is not safe. */
+YEYE__CAM_FN void yeye__ort_env_close(yeye__ort* o) {
+    if (!o->lib) return;
+    if (o->mem) YEYE__ORT(o, yeye__ort_release_t, RELEASE_MEMORY_INFO)(o->mem);
+    if (o->env) YEYE__ORT(o, yeye__ort_release_t, RELEASE_ENV)(o->env);
+    o->mem = o->env = NULL;
+}
+
+/* The table from OrtGetApiBase's answer: YEYE_ERR_SYMBOL for a runtime older
+ * than 1.16 (GetApi(16) gives NULL). o->lib is the caller's. */
+YEYE__CAM_FN int yeye__ort_take(yeye__ort* o, yeye__ort_get_base_t get_base, char* err, size_t n) {
+    const yeye__ort_base* base = get_base();
+    const void* api = base ? base->get_api(YEYE__ORT_API_VERSION) : NULL;
+    if (!api) {
+        snprintf(err, n, "ysp_eye: ONNX Runtime %.20s is older than 1.16 (API version 16), which the webcam backend needs",
+                 base && base->get_version ? base->get_version() : "?");
+        return YEYE_ERR_SYMBOL;
+    }
+    snprintf(o->version, sizeof o->version, "%s", base->get_version ? base->get_version() : "?");
+    /* the table as an array of slots: every member is a function pointer */
+    memcpy(o->fn, api, sizeof o->fn);
+    return YEYE_OK;
+}
+
+/* Loads the library (path, else $YSP_ONNXRUNTIME_PATH, else the platform's
+ * names) and its table. lib_out gets the path that loaded. Windows: the
+ * name only in the program's own folder, by its full path. System32 has
+ * Windows ML's onnxruntime.dll, another build of another version, which
+ * the safe search finds for a bare name. Any version from 1.16 on: the
+ * OrtApi table only grows and keeps its slots, GetApi(16) refuses an older
+ * library, and the models' operators are older than 1.16 (only 1.32.0 ran:
+ * docs/eye.md). Paths are UTF-8 on Windows (the W functions; a path over
+ * MAX_PATH loads only in a long-path-aware program). */
+YEYE__CAM_FN int yeye__ort_load(yeye__ort* o, const char* path, char* lib_out, size_t lib_n, char* err, size_t n) {
+    static const char* const names[] = {
+#if defined(_WIN32)
+        NULL,   /* the program's folder, below */
+#elif defined(__APPLE__)
+        "libonnxruntime.dylib",
+#else
+        "libonnxruntime.so.1", "libonnxruntime.so",
+#endif
+        NULL
+    };
+    const char* tried[6];
+    char envbuf[YEYE_PATH_MAX];
+    const char* env = yeye__env("YSP_ONNXRUNTIME_PATH", envbuf, sizeof envbuf);
+    int nt = 0, i, rc;
+    void* sym;
+    yeye__ort_get_base_t get_base;
+#if defined(_WIN32)
+    char* appdir = NULL;
+#endif
+    memset(o, 0, sizeof *o);
+    if (path && path[0]) tried[nt++] = path;
+    else {
+        if (env) tried[nt++] = env;
+        for (i = 0; names[i]; i++) tried[nt++] = names[i];
+#if defined(_WIN32)
+        {
+            /* the program's folder as UTF-8, however long its path */
+            DWORD cap = MAX_PATH, k = 0;
+            wchar_t* w = NULL;
+            for (;;) {
+                wchar_t* g = (wchar_t*)realloc(w, (size_t)cap * sizeof *w);
+                if (!g) { k = 0; break; }
+                w = g;
+                k = GetModuleFileNameW(NULL, w, cap);
+                if (k == 0 || k < cap) break;
+                if (cap >= 32768) { k = 0; break; }
+                cap *= 2;
+            }
+            if (k > 0) {
+                wchar_t* slash = wcsrchr(w, L'\\');
+                int m;
+                if (slash) {
+                    slash[1] = L'\0';
+                    m = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
+                    if (m > 0 && (appdir = (char*)malloc((size_t)m + 16)) != NULL &&
+                        WideCharToMultiByte(CP_UTF8, 0, w, -1, appdir, m, NULL, NULL) == m) {
+                        memcpy(appdir + m - 1, "onnxruntime.dll", 16);
+                        tried[nt++] = appdir;
+                    }
+                }
+            }
+            free(w);
+        }
+#endif
+    }
+    for (i = 0; i < nt && !o->lib; i++) {
+        o->lib = yeye__dlopen(tried[i]);
+        if (o->lib && lib_out) snprintf(lib_out, lib_n, "%s", tried[i]);
+    }
+    if (!o->lib) {
+        size_t k = (size_t)snprintf(err, n, "ysp_eye: ONNX Runtime not found (tried");
+        for (i = 0; i < nt && k < n; i++) k += (size_t)snprintf(err + k, n - k, " %s", tried[i]);
+        if (k < n) snprintf(err + k, n - k, "); set YSP_ONNXRUNTIME_PATH or run tools/vendor_eye_cam.py");
+    }
+#if defined(_WIN32)
+    free(appdir);
+#endif
+    if (!o->lib) return YEYE_ERR_NOLIB;
+    sym = yeye__dlsym(o->lib, "OrtGetApiBase");
+    if (!sym) {
+        snprintf(err, n, "ysp_eye: %.200s has no OrtGetApiBase: not ONNX Runtime", lib_out ? lib_out : "the library");
+        yeye__dlclose(o->lib);
+        memset(o, 0, sizeof *o);
+        return YEYE_ERR_SYMBOL;
+    }
+    memcpy(&get_base, &sym, sizeof get_base);
+    rc = yeye__ort_take(o, get_base, err, n);
+    if (rc != YEYE_OK) {
+        yeye__dlclose(o->lib);
+        memset(o, 0, sizeof *o);
+    }
+    return rc;
+}
+
+/* path: UTF-8 on Windows, as every path of desc. */
+static FILE* yeye__fopen_rb(const char* path) {
+#if defined(_WIN32)
+    wchar_t* w = yeye__wide(path);
+    FILE* f = NULL;
+#if defined(_MSC_VER)
+    if (w && _wfopen_s(&f, w, L"rb") != 0) f = NULL;   /* fopen() is C4996 under /W4 */
+#else
+    if (w) f = _wfopen(w, L"rb");
+#endif
+    free(w);
+    return f;
+#else
+    return fopen(path, "rb");
+#endif
+}
+
+/* A session from a model file, with `threads` intra-op threads that do not
+ * spin (ORT's default spins its workers between runs; 30 runs a second
+ * would keep a core busy for nothing). sha gets the file's SHA-256. */
+YEYE__CAM_FN int yeye__ort_session(yeye__ort* o, const char* file, int threads, void** session, uint8_t sha[32], char* err,
+                                   size_t n) {
+    FILE* f = yeye__fopen_rb(file);
+    long len;
+    void* bytes = NULL;
+    void* opt = NULL;
+    int ok;
+    *session = NULL;
+    if (!f) { snprintf(err, n, "ysp_eye: cannot read the model %.200s", file); return YEYE_ERR_NOLIB; }
+    if (fseek(f, 0, SEEK_END) != 0 || (len = ftell(f)) <= 0 || len > (64L << 20) || fseek(f, 0, SEEK_SET) != 0 ||
+        !(bytes = malloc((size_t)len)) || fread(bytes, 1, (size_t)len, f) != (size_t)len) {
+        fclose(f);
+        free(bytes);
+        snprintf(err, n, "ysp_eye: cannot read the model %.200s", file);
+        return YEYE_ERR_NOLIB;
+    }
+    fclose(f);
+    yeye__sha256_of(bytes, (size_t)len, sha);
+    ok = yeye__ort_ok(o, YEYE__ORT(o, yeye__ort_out_t, CREATE_SESSION_OPTIONS)(&opt), "CreateSessionOptions", err, n) &&
+         yeye__ort_ok(o, YEYE__ORT(o, yeye__ort_opt_int_t, SET_INTRA_OP_NUM_THREADS)(opt, threads), "threads", err, n) &&
+         yeye__ort_ok(o, YEYE__ORT(o, yeye__ort_opt_int_t, SET_INTER_OP_NUM_THREADS)(opt, 1), "threads", err, n) &&
+         yeye__ort_ok(o, YEYE__ORT(o, yeye__ort_opt_int_t, SET_SESSION_EXECUTION_MODE)(opt, 0), "mode", err, n) &&
+         yeye__ort_ok(o, YEYE__ORT(o, yeye__ort_opt_int_t, SET_SESSION_GRAPH_OPTIMIZATION_LEVEL)(opt, 99), "level", err, n) &&
+         yeye__ort_ok(o, YEYE__ORT(o, yeye__ort_opt_int_t, SET_SESSION_LOG_SEVERITY_LEVEL)(opt, 3), "log", err, n) &&
+         yeye__ort_ok(o, YEYE__ORT(o, yeye__ort_config_t, ADD_SESSION_CONFIG_ENTRY)(opt, "session.intra_op.allow_spinning", "0"),
+                      "spinning", err, n) &&
+         yeye__ort_ok(o, YEYE__ORT(o, yeye__ort_config_t, ADD_SESSION_CONFIG_ENTRY)(opt, "session.inter_op.allow_spinning", "0"),
+                      "spinning", err, n);
+    if (ok) {
+        char what[300];
+        snprintf(what, sizeof what, "loading %.200s", file);
+        ok = yeye__ort_ok(o, YEYE__ORT(o, yeye__ort_session_array_t, CREATE_SESSION_FROM_ARRAY)(o->env, bytes, (size_t)len, opt,
+                                                                                               session),
+                          what, err, n);
+    }
+    if (opt) YEYE__ORT(o, yeye__ort_release_t, RELEASE_SESSION_OPTIONS)(opt);
+    free(bytes);
+    return ok ? YEYE_OK : YEYE_ERR_SYMBOL;
+}
+
+/* A float tensor over memory the caller keeps. */
+static int yeye__ort_tensor(yeye__ort* o, float* data, const int64_t* shape, int rank, void** value, char* err, size_t n) {
+    size_t count = 1;
+    int i;
+    for (i = 0; i < rank; i++) count *= (size_t)shape[i];
+    return yeye__ort_ok(o, YEYE__ORT(o, yeye__ort_tensor_t, CREATE_TENSOR_WITH_DATA_AS_ORT_VALUE)(
+                               o->mem, data, count * sizeof(float), shape, (size_t)rank, 1 /* FLOAT */, value),
+                        "CreateTensorWithDataAsOrtValue", err, n);
+}
+
+/* --- the face: MediaPipe FaceLandmarker's pipeline (docs/eye.md) ----------------------- */
+
+#define YEYE__CAM_DET_N   896
+#define YEYE__CAM_DET_SZ  128
+#define YEYE__CAM_LM_SZ   256
+
+/* MediaPipe's NormalizedRect: center, size as fractions of the frame, rotation
+ * in radians. */
+typedef struct yeye__cam_rect { float cx, cy, w, h, rot; } yeye__cam_rect;
+
+typedef struct yeye__cam_net {
+    yeye__ort ort;
+    void *s_det, *s_lm, *s_emb;
+    void *v_det_in, *v_det_box, *v_det_score, *v_lm_in, *v_lm_out, *v_lm_pres, *v_lm_tongue, *v_emb_in, *v_emb_out, *v_emb_w;
+    uint8_t sha[3][32];
+    float anchors[2 * YEYE__CAM_DET_N];
+    float det_in[3 * YEYE__CAM_DET_SZ * YEYE__CAM_DET_SZ];
+    float det_box[16 * YEYE__CAM_DET_N];
+    float det_score[YEYE__CAM_DET_N];
+    float lm_in[3 * YEYE__CAM_LM_SZ * YEYE__CAM_LM_SZ];
+    float lm_out[3 * YEYE__CAM_NLM];
+    float lm_pres, lm_tongue;
+    float emb_in[YEYE__CAM_STRIP];
+    float emb[128];
+    float emb_w;
+    /* the detector's candidates, for the suppression */
+    float cand[YEYE__CAM_DET_N][17];
+    int   order[YEYE__CAM_DET_N];
+} yeye__cam_net;
+
+/* BlazeFace short range's SSD anchors (MediaPipe's SsdAnchorsCalculator with
+ * the face detector graph's options: strides 8, 16, 16, 16, fixed size,
+ * 2 anchors per cell per layer): 16 x 16 cells of 2, then 8 x 8 cells of 6.
+ * With a fixed size only the centers matter. */
+YEYE__CAM_FN void yeye__cam_anchors(float* a) {
+    int x, y, k, n = 0;
+    for (y = 0; y < 16; y++)
+        for (x = 0; x < 16; x++)
+            for (k = 0; k < 2; k++) { a[2 * n] = (x + 0.5f) / 16.0f; a[2 * n + 1] = (y + 0.5f) / 16.0f; n++; }
+    for (y = 0; y < 8; y++)
+        for (x = 0; x < 8; x++)
+            for (k = 0; k < 6; k++) { a[2 * n] = (x + 0.5f) / 8.0f; a[2 * n + 1] = (y + 0.5f) / 8.0f; n++; }
+}
+
+static int yeye__cam_px(const yeye__cam_img* im, int x, int y, int replicate, int c) {
+    if (x < 0 || y < 0 || x >= im->w || y >= im->h) {
+        if (!replicate) return 0;
+        x = x < 0 ? 0 : x >= im->w ? im->w - 1 : x;
+        y = y < 0 ? 0 : y >= im->h ? im->h - 1 : y;
+    }
+    return im->p[(size_t)y * (size_t)im->pitch + (size_t)x * (size_t)im->bpp + (size_t)c];
+}
+
+/* MediaPipe's ImageToTensor on the CPU: cv::warpPerspective of the rotated
+ * rectangle (pixels) onto out x out, INTER_LINEAR, then scale and offset to
+ * floats, planes R, G, B (the ONNX models take NCHW). OpenCV's remap puts
+ * each source position on a 1/32 pixel grid and weighs the 4 neighbors in
+ * 15-bit fixed point to an 8-bit value; this does the same, so the float
+ * inputs differ from MediaPipe's only where its matrix inversion rounds a
+ * position across a grid line. */
+YEYE__CAM_FN void yeye__cam_warp(const yeye__cam_img* im, double cx, double cy, double rw, double rh, double rot, int out,
+                                 int replicate, float scale, float offset, float* dst) {
+    double c = cos(rot), s = sin(rot);
+    int u, v, k, plane = out * out;
+    const int ch[3] = { im->r, im->g, im->b };
+    for (v = 0; v < out; v++) {
+        double dy = ((double)v / out - 0.5) * rh;
+        for (u = 0; u < out; u++) {
+            double dx = ((double)u / out - 0.5) * rw;
+            double sx = cx + c * dx - s * dy, sy = cy + s * dx + c * dy;
+            long X, Y;
+            int ix, iy, fx, fy, w00, w01, w10, w11;
+            if (!(sx > -1e6 && sx < 1e6 && sy > -1e6 && sy < 1e6)) sx = sy = -1e6;
+            X = lrint(sx * 32.0);
+            Y = lrint(sy * 32.0);
+            ix = (int)(X >> 5); iy = (int)(Y >> 5);
+            fx = (int)(X & 31); fy = (int)(Y & 31);
+            w00 = (32 - fx) * (32 - fy); w01 = fx * (32 - fy); w10 = (32 - fx) * fy; w11 = fx * fy;
+            for (k = 0; k < 3; k++) {
+                int sum = w00 * yeye__cam_px(im, ix, iy, replicate, ch[k]) + w01 * yeye__cam_px(im, ix + 1, iy, replicate, ch[k]) +
+                          w10 * yeye__cam_px(im, ix, iy + 1, replicate, ch[k]) + w11 * yeye__cam_px(im, ix + 1, iy + 1, replicate, ch[k]);
+                dst[k * plane + v * out + u] = (float)((sum + 512) >> 10) * scale + offset;
+            }
+        }
+    }
+}
+
+static float yeye__cam_norm_rad(float a) {
+    return a - 2.0f * (float)YEYE__CAM_PI * floorf((a + (float)YEYE__CAM_PI) / (2.0f * (float)YEYE__CAM_PI));
+}
+
+static float yeye__cam_iou(const float* a, const float* b) {
+    /* boxes as xmin, ymin, xmax, ymax */
+    float ix0 = a[0] > b[0] ? a[0] : b[0], iy0 = a[1] > b[1] ? a[1] : b[1];
+    float ix1 = a[2] < b[2] ? a[2] : b[2], iy1 = a[3] < b[3] ? a[3] : b[3];
+    float inter, uni;
+    if (ix1 <= ix0 || iy1 <= iy0) return 0.0f;
+    inter = (ix1 - ix0) * (iy1 - iy0);
+    uni = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter;
+    return uni > 0.0f ? inter / uni : 0.0f;
+}
+
+/* The face detector's outputs to the best face's rectangle for the landmark
+ * model (TensorsToDetections, weighted non-max suppression, the letterbox's
+ * projection, DetectionsToRects with the eyes' rotation, RectTransformation
+ * by 1.5). 1 with the rectangle and the score, 0 when no box scores 0.5. */
+YEYE__CAM_FN int yeye__cam_decode(yeye__cam_net* nt, int W, int H, yeye__cam_rect* r, float* score) {
+    float S = (float)(W > H ? W : H);
+    int i, j, nc = 0, best = -1;
+    float acc[16], tot, top;
+    for (i = 0; i < YEYE__CAM_DET_N; i++) {
+        float lg = nt->det_score[i], sc;
+        const float* raw = nt->det_box + 16 * i;
+        float ax = nt->anchors[2 * i], ay = nt->anchors[2 * i + 1], xc, yc, bw, bh;
+        float* c;
+        if (!(lg == lg)) continue;
+        lg = lg < -100.0f ? -100.0f : lg > 100.0f ? 100.0f : lg;
+        sc = 1.0f / (1.0f + expf(-lg));
+        if (sc < 0.5f) continue;
+        c = nt->cand[nc];
+        xc = raw[0] / 128.0f + ax; yc = raw[1] / 128.0f + ay;
+        bw = raw[2] / 128.0f; bh = raw[3] / 128.0f;
+        c[0] = xc - bw / 2; c[1] = yc - bh / 2; c[2] = xc + bw / 2; c[3] = yc + bh / 2;
+        for (j = 0; j < 6; j++) { c[4 + 2 * j] = raw[4 + 2 * j] / 128.0f + ax; c[5 + 2 * j] = raw[5 + 2 * j] / 128.0f + ay; }
+        c[16] = sc;
+        nt->order[nc] = nc;
+        nc++;
+    }
+    if (nc == 0) return 0;
+    /* the first cluster of the weighted suppression: the best box and every
+     * box overlapping it by IoU > 0.3, averaged by score; MediaPipe keeps
+     * one face (num_faces 1), the cluster of the highest score */
+    for (i = 1; i < nc; i++) {
+        int k = nt->order[i];
+        for (j = i; j > 0 && nt->cand[nt->order[j - 1]][16] < nt->cand[k][16]; j--) nt->order[j] = nt->order[j - 1];
+        nt->order[j] = k;
+    }
+    best = nt->order[0];
+    top = nt->cand[best][16];
+    memset(acc, 0, sizeof acc);
+    tot = 0.0f;
+    for (i = 0; i < nc; i++) {
+        const float* c = nt->cand[nt->order[i]];
+        if (yeye__cam_iou(c, nt->cand[best]) > 0.3f) {
+            for (j = 0; j < 16; j++) acc[j] += c[j] * c[16];
+            tot += c[16];
+        }
+    }
+    /* a best box of no area overlaps nothing, itself too: tot 0 makes the
+     * box NaN, which the check at the end refuses */
+    for (j = 0; j < 16; j++) acc[j] /= tot;
+    /* the letterbox's inverse: tensor fractions to frame fractions */
+    for (j = 0; j < 16; j += 2) {
+        acc[j] = ((acc[j] - 0.5f) * S + 0.5f * (float)W) / (float)W;
+        acc[j + 1] = ((acc[j + 1] - 0.5f) * S + 0.5f * (float)H) / (float)H;
+    }
+    r->cx = (acc[0] + acc[2]) / 2;
+    r->cy = (acc[1] + acc[3]) / 2;
+    r->w = (acc[2] - acc[0]) * 1.5f;
+    r->h = (acc[3] - acc[1]) * 1.5f;
+    /* keypoints 0 and 1 are the eyes */
+    r->rot = yeye__cam_norm_rad(0.0f - atan2f(-(acc[7] - acc[5]) * (float)H, (acc[6] - acc[4]) * (float)W));
+    if (!(r->w > 0.0f && r->w < 1e6f && r->h > 0.0f && r->h < 1e6f && r->cx > -1e6f && r->cx < 1e6f && r->cy > -1e6f &&
+          r->cy < 1e6f && r->rot == r->rot))
+        return 0;
+    *score = top;
+    return 1;
+}
+
+/* The next frame's rectangle from this frame's landmarks (frame fractions,
+ * x y z): their box, the rotation from landmark 33 to 263, square on the
+ * long side in pixels, then 1.5 times. */
+YEYE__CAM_FN void yeye__cam_lm_rect(const float* lm, int W, int H, yeye__cam_rect* r) {
+    float x0 = lm[0], x1 = lm[0], y0 = lm[1], y1 = lm[1], lw, lh, ls;
+    int i;
+    for (i = 1; i < YEYE__CAM_NLM; i++) {
+        float x = lm[3 * i], y = lm[3 * i + 1];
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+    }
+    r->cx = x0 + (x1 - x0) / 2;
+    r->cy = y0 + (y1 - y0) / 2;
+    r->rot = yeye__cam_norm_rad(0.0f - atan2f(-(lm[3 * 263 + 1] - lm[3 * 33 + 1]) * (float)H,
+                                              (lm[3 * 263] - lm[3 * 33]) * (float)W));
+    lw = (x1 - x0) * (float)W;
+    lh = (y1 - y0) * (float)H;
+    ls = lw > lh ? lw : lh;
+    r->w = ls / (float)W * 1.5f;
+    r->h = ls / (float)H * 1.5f;
+}
+
+/* The landmark model's 478 x 3 outputs (256-pixel units of the warped
+ * input) to frame fractions (LandmarkProjection: rotate about the rectangle's
+ * center in its own fractions, then scale by its size). */
+YEYE__CAM_FN void yeye__cam_project(const float* raw, const yeye__cam_rect* r, float* lm) {
+    float c = cosf(r->rot), s = sinf(r->rot);
+    int i;
+    for (i = 0; i < YEYE__CAM_NLM; i++) {
+        float x = raw[3 * i] / 256.0f - 0.5f, y = raw[3 * i + 1] / 256.0f - 0.5f;
+        lm[3 * i] = (c * x - s * y) * r->w + r->cx;
+        lm[3 * i + 1] = (s * x + c * y) * r->h + r->cy;
+        lm[3 * i + 2] = raw[3 * i + 2] / 256.0f * r->w;
+    }
+}
+
+/* --- MediaPipe's landmark smoothing (OneEuroFilter, stream mode) ----------------------- */
+
+typedef struct yeye__cam_lp { float raw, stored; int init; } yeye__cam_lp;
+typedef struct yeye__cam_euro { yeye__cam_lp x, dx; } yeye__cam_euro;
+
+typedef struct yeye__cam_smooth {
+    yeye__cam_euro f[3 * YEYE__CAM_NLM];
+    int64_t last_ns;   /* -1: no frame since the reset */
+    double  freq;
+    int     on, w, h;
+} yeye__cam_smooth;
+
+static float yeye__cam_lp_apply(yeye__cam_lp* l, float v, float alpha) {
+    float r = l->init ? (float)(alpha * v + (1.0 - alpha) * l->stored) : v;
+    l->init = 1;
+    l->raw = v;
+    l->stored = r;
+    return r;
+}
+
+static double yeye__cam_alpha(double freq, double cutoff) {
+    double te = 1.0 / freq, tau = 1.0 / (2.0 * YEYE__CAM_PI * cutoff);
+    return 1.0 / (1.0 + tau / te);
+}
+
+YEYE__CAM_FN void yeye__cam_smooth_reset(yeye__cam_smooth* s) {
+    memset(s->f, 0, sizeof s->f);
+    s->last_ns = -1;
+    s->freq = 30.0;
+    s->on = 0;
+}
+
+/* LandmarksSmoothingCalculator with the face landmarker's options
+ * (min_cutoff 0.05, beta 80, derivate_cutoff 1), on pixels (x W, y H, z W),
+ * values scaled by the landmarks' size; lm in place. MediaPipe resets it when
+ * a frame has no face and when the frame size changes. */
+YEYE__CAM_FN void yeye__cam_smooth_apply(yeye__cam_smooth* s, float* lm, int W, int H, int64_t t_ns) {
+    float x0 = 1e30f, x1 = -1e30f, y0 = 1e30f, y1 = -1e30f, scale, vs;
+    int i, k;
+    if (s->on && (W != s->w || H != s->h)) yeye__cam_smooth_reset(s);
+    s->on = 1;
+    s->w = W;
+    s->h = H;
+    for (i = 0; i < YEYE__CAM_NLM; i++) {
+        float x = lm[3 * i] * (float)W, y = lm[3 * i + 1] * (float)H;
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+    }
+    scale = ((x1 - x0) + (y1 - y0)) / 2.0f;
+    if (scale < 1e-6f) return;
+    vs = 1.0f / scale;
+    /* every filter sees the same times, so one clock serves them all */
+    if (s->last_ns >= t_ns) return;
+    if (s->last_ns >= 0) s->freq = 1.0 / ((double)(t_ns - s->last_ns) * 1e-9);
+    s->last_ns = t_ns;
+    for (i = 0; i < YEYE__CAM_NLM; i++) {
+        for (k = 0; k < 3; k++) {
+            yeye__cam_euro* f = &s->f[3 * i + k];
+            float v = lm[3 * i + k] * (float)(k == 1 ? H : W);
+            double dv = f->x.init ? ((double)v - f->x.raw) * vs * s->freq : 0.0;
+            double edv = yeye__cam_lp_apply(&f->dx, (float)dv, (float)yeye__cam_alpha(s->freq, 1.0));
+            double cutoff = 0.05 + 80.0 * fabs(edv);
+            v = yeye__cam_lp_apply(&f->x, v, (float)yeye__cam_alpha(s->freq, cutoff));
+            lm[3 * i + k] = v / (float)(k == 1 ? H : W);
+        }
+    }
+}
+
+/* --- the per-frame pipeline -------------------------------------------------------- */
+
+typedef struct yeye__cam_track {
+    yeye__cam_rect   rect;
+    int              have_rect;
+    yeye__cam_smooth sm;
+} yeye__cam_track;
+
+enum { YEYE__CAM_T_DET, YEYE__CAM_T_LM, YEYE__CAM_T_STRIP, YEYE__CAM_T_EMB, YEYE__CAM_T_N };
+
+typedef struct yeye__cam_out {
+    float   lm[3 * YEYE__CAM_NLM];   /* smoothed (stream) or raw (image), frame fractions */
+    float   presence, det_score;
+    int     face, strip_ok, detected;
+    yeye__cam_box box;
+    float   mean, sd;
+    uint8_t strip[YEYE__CAM_STRIP];
+    float   emb[128];
+    float   cal_weight;
+    int64_t t_stage[YEYE__CAM_T_N];  /* ns; -1 when the stage did not run */
+} yeye__cam_out;
+
+/* Creates the three sessions and their tensors; models: the folder. */
+YEYE__CAM_FN int yeye__cam_net_open(yeye__cam_net* nt, const char* models, int threads, char* err, size_t n) {
+    static const char* const files[3] = { "face_detector.onnx", "face_landmarks.onnx", "eye_embedding.onnx" };
+    static const int64_t s_det_in[4] = { 1, 3, 128, 128 }, s_det_box[3] = { 1, 896, 16 }, s_det_sc[3] = { 1, 896, 1 };
+    static const int64_t s_lm_in[4] = { 1, 3, 256, 256 }, s_lm_out[4] = { 1, 1, 1, 1434 }, s_lm_p[4] = { 1, 1, 1, 1 };
+    static const int64_t s_lm_t[2] = { 1, 1 }, s_emb_in[4] = { 1, 36, 144, 1 }, s_emb[2] = { 1, 128 }, s_emb_w[2] = { 1, 1 };
+    void** ses[3];
+    char path[YEYE_PATH_MAX + 64];
+    int i, rc;
+    yeye__ort* o = &nt->ort;
+    ses[0] = &nt->s_det; ses[1] = &nt->s_lm; ses[2] = &nt->s_emb;
+    yeye__cam_anchors(nt->anchors);
+    for (i = 0; i < 3; i++) {
+        snprintf(path, sizeof path, "%s/%s", models, files[i]);
+        if ((rc = yeye__ort_session(o, path, threads, ses[i], nt->sha[i], err, n)) != YEYE_OK) return rc;
+    }
+    if (!yeye__ort_tensor(o, nt->det_in, s_det_in, 4, &nt->v_det_in, err, n) ||
+        !yeye__ort_tensor(o, nt->det_box, s_det_box, 3, &nt->v_det_box, err, n) ||
+        !yeye__ort_tensor(o, nt->det_score, s_det_sc, 3, &nt->v_det_score, err, n) ||
+        !yeye__ort_tensor(o, nt->lm_in, s_lm_in, 4, &nt->v_lm_in, err, n) ||
+        !yeye__ort_tensor(o, nt->lm_out, s_lm_out, 4, &nt->v_lm_out, err, n) ||
+        !yeye__ort_tensor(o, &nt->lm_pres, s_lm_p, 4, &nt->v_lm_pres, err, n) ||
+        !yeye__ort_tensor(o, &nt->lm_tongue, s_lm_t, 2, &nt->v_lm_tongue, err, n) ||
+        !yeye__ort_tensor(o, nt->emb_in, s_emb_in, 4, &nt->v_emb_in, err, n) ||
+        !yeye__ort_tensor(o, nt->emb, s_emb, 2, &nt->v_emb_out, err, n) ||
+        !yeye__ort_tensor(o, &nt->emb_w, s_emb_w, 2, &nt->v_emb_w, err, n))
+        return YEYE_ERR_SYMBOL;
+    return YEYE_OK;
+}
+
+YEYE__CAM_FN void yeye__cam_net_close(yeye__cam_net* nt) {
+    yeye__ort* o = &nt->ort;
+    void* v[10];
+    int i;
+    if (!o->lib) return;
+    v[0] = nt->v_det_in; v[1] = nt->v_det_box; v[2] = nt->v_det_score; v[3] = nt->v_lm_in; v[4] = nt->v_lm_out;
+    v[5] = nt->v_lm_pres; v[6] = nt->v_lm_tongue; v[7] = nt->v_emb_in; v[8] = nt->v_emb_out; v[9] = nt->v_emb_w;
+    for (i = 0; i < 10; i++) if (v[i]) YEYE__ORT(o, yeye__ort_release_t, RELEASE_VALUE)(v[i]);
+    if (nt->s_det) YEYE__ORT(o, yeye__ort_release_t, RELEASE_SESSION)(nt->s_det);
+    if (nt->s_lm) YEYE__ORT(o, yeye__ort_release_t, RELEASE_SESSION)(nt->s_lm);
+    if (nt->s_emb) YEYE__ORT(o, yeye__ort_release_t, RELEASE_SESSION)(nt->s_emb);
+    nt->v_det_in = nt->v_det_box = nt->v_det_score = nt->v_lm_in = nt->v_lm_out = NULL;
+    nt->v_lm_pres = nt->v_lm_tongue = nt->v_emb_in = nt->v_emb_out = nt->v_emb_w = NULL;
+    nt->s_det = nt->s_lm = nt->s_emb = NULL;
+}
+
+static int yeye__cam_run(yeye__cam_net* nt, void* s, const char* in_name, void* in, int nout, const char* const* out_names,
+                         void** outs, char* err, size_t n) {
+    yeye__ort* o = &nt->ort;
+    const void* ins[1];
+    ins[0] = in;
+    return yeye__ort_ok(o, YEYE__ORT(o, yeye__ort_run_t, RUN)(s, NULL, &in_name, ins, 1, out_names, (size_t)nout, outs), "Run",
+                        err, n);
+}
+
+YEYE__CAM_FN int yeye__cam_detect(yeye__cam_net* nt, const yeye__cam_img* im, yeye__cam_rect* r, float* score, char* err,
+                                  size_t n) {
+    static const char* const outs[2] = { "regressors", "classificators" };
+    void* ov[2];
+    double S = im->w > im->h ? im->w : im->h;
+    ov[0] = nt->v_det_box; ov[1] = nt->v_det_score;
+    /* letterboxed: the long side fills 128, zeros pad the short one */
+    yeye__cam_warp(im, im->w / 2.0, im->h / 2.0, S, S, 0.0, YEYE__CAM_DET_SZ, 0, 2.0f / 255.0f, -1.0f, nt->det_in);
+    if (!yeye__cam_run(nt, nt->s_det, "input", nt->v_det_in, 2, outs, ov, err, n)) return -1;
+    return yeye__cam_decode(nt, im->w, im->h, r, score);
+}
+
+YEYE__CAM_FN int yeye__cam_landmarks(yeye__cam_net* nt, const yeye__cam_img* im, const yeye__cam_rect* r, float* lm,
+                                     float* presence, char* err, size_t n) {
+    static const char* const outs[3] = { "Identity", "Identity_1", "Identity_2" };
+    void* ov[3];
+    float p;
+    ov[0] = nt->v_lm_out; ov[1] = nt->v_lm_pres; ov[2] = nt->v_lm_tongue;
+    yeye__cam_warp(im, r->cx * (double)im->w, r->cy * (double)im->h, r->w * (double)im->w, r->h * (double)im->h, r->rot,
+                   YEYE__CAM_LM_SZ, 1, 1.0f / 255.0f, 0.0f, nt->lm_in);
+    if (!yeye__cam_run(nt, nt->s_lm, "input", nt->v_lm_in, 3, outs, ov, err, n)) return -1;
+    p = nt->lm_pres;
+    p = p < -100.0f ? -100.0f : p > 100.0f ? 100.0f : p;
+    *presence = (p == p) ? 1.0f / (1.0f + expf(-p)) : 0.0f;
+    yeye__cam_project(nt->lm_out, r, lm);
+    return *presence >= 0.5f;
+}
+
+YEYE__CAM_FN int yeye__cam_embed(yeye__cam_net* nt, const uint8_t* strip, float* emb, float* w, char* err, size_t n) {
+    static const char* const outs[2] = { "embedding", "cal_weight" };
+    void* ov[2];
+    int i;
+    ov[0] = nt->v_emb_out; ov[1] = nt->v_emb_w;
+    for (i = 0; i < YEYE__CAM_STRIP; i++) nt->emb_in[i] = (float)strip[i];
+    if (!yeye__cam_run(nt, nt->s_emb, "eye_image", nt->v_emb_in, 2, outs, ov, err, n)) return -1;
+    memcpy(emb, nt->emb, sizeof nt->emb);
+    *w = nt->emb_w;
+    return 0;
+}
+
+/* One frame through the whole pipeline. stream: track from the last frame's
+ * landmarks and smooth (MediaPipe's VIDEO and LIVE_STREAM modes); else
+ * detect on every frame with no smoothing (IMAGE mode). gray: W * H bytes of
+ * scratch. 0, or -1 with err when ORT fails. */
+YEYE__CAM_FN int yeye__cam_frame(yeye__cam_net* nt, yeye__cam_track* tr, const yeye__cam_img* im, int64_t t_ns, int stream,
+                                 uint8_t* gray, yeye__cam_clahe_mem* cm, yeye__cam_out* out, char* err, size_t n) {
+    int64_t t0 = yrt_now_ns(), t1;
+    float raw[3 * YEYE__CAM_NLM];
+    int k, rc;
+    for (k = 0; k < YEYE__CAM_T_N; k++) out->t_stage[k] = -1;
+    out->face = out->strip_ok = out->detected = 0;
+    out->presence = out->det_score = 0.0f;
+    if (!stream || !tr->have_rect) {
+        rc = yeye__cam_detect(nt, im, &tr->rect, &out->det_score, err, n);
+        t1 = yrt_now_ns();
+        out->t_stage[YEYE__CAM_T_DET] = t1 - t0;
+        t0 = t1;
+        if (rc < 0) return -1;
+        out->detected = 1;
+        tr->have_rect = rc;
+        if (!rc) { if (stream) yeye__cam_smooth_reset(&tr->sm); return 0; }
+    }
+    rc = yeye__cam_landmarks(nt, im, &tr->rect, raw, &out->presence, err, n);
+    t1 = yrt_now_ns();
+    out->t_stage[YEYE__CAM_T_LM] = t1 - t0;
+    t0 = t1;
+    if (rc < 0) return -1;
+    if (!rc) {
+        tr->have_rect = 0;
+        if (stream) yeye__cam_smooth_reset(&tr->sm);
+        return 0;
+    }
+    out->face = 1;
+    yeye__cam_lm_rect(raw, im->w, im->h, &tr->rect);
+    memcpy(out->lm, raw, sizeof raw);
+    if (stream) yeye__cam_smooth_apply(&tr->sm, out->lm, im->w, im->h, t_ns);
+    {
+        float lm2[2 * YEYE__CAM_NLM];
+        for (k = 0; k < YEYE__CAM_NLM; k++) { lm2[2 * k] = out->lm[3 * k]; lm2[2 * k + 1] = out->lm[3 * k + 1]; }
+        out->strip_ok = yeye__cam_strip(im, lm2, gray, cm, out->strip, &out->box, &out->mean, &out->sd);
+    }
+    t1 = yrt_now_ns();
+    out->t_stage[YEYE__CAM_T_STRIP] = t1 - t0;
+    t0 = t1;
+    if (!out->strip_ok) return 0;
+    if (yeye__cam_embed(nt, out->strip, out->emb, &out->cal_weight, err, n) < 0) return -1;
+    out->t_stage[YEYE__CAM_T_EMB] = yrt_now_ns() - t0;
+    return 0;
+}
+
+/* --- the backend (YEYE_BACKEND_WEBCAM) --------------------------------------------- */
+
+#define YEYE__CAM_RING    32     /* results from the worker to the reader    */
+#define YEYE__CAM_HIST    1024   /* 0.1 ms buckets: up to 102.4 ms           */
+#define YEYE__CAM_PTS     13     /* the largest grid                         */
+#define YEYE__CAM_FRESH   4      /* the mailbox's middle slot is new         */
+#define YEYE__CAM_MAX_ROWS 8192  /* the fit: 8192 x 128 x 128 / 2 multiply-adds */
+
+/* saccade.js's grids (grids.ts): defaultGrid13 and validationGrid9, as
+ * fractions of the display */
+static const float yeye__cam_grid13[2 * 13] = {
+    0.05f, 0.05f, 0.5f, 0.05f, 0.95f, 0.05f, 0.05f, 0.5f, 0.5f, 0.5f, 0.95f, 0.5f, 0.05f, 0.95f, 0.5f, 0.95f,
+    0.95f, 0.95f, 0.275f, 0.275f, 0.725f, 0.275f, 0.275f, 0.725f, 0.725f, 0.725f
+};
+static const float yeye__cam_grid9[2 * 9] = {
+    0.15f, 0.15f, 0.5f, 0.15f, 0.85f, 0.15f, 0.15f, 0.5f, 0.5f, 0.5f, 0.85f, 0.5f, 0.15f, 0.85f, 0.5f, 0.85f, 0.85f, 0.85f
+};
+
+typedef struct yeye__cam_slot {
+    uint8_t* px;
+    int      w, h, pitch, format;
+    int64_t  t_ns, fed_ns;
+} yeye__cam_slot;
+
+typedef struct yeye__cam_res {
+    int64_t  t_ns, fed_ns, taken_ns, done_ns;
+    int64_t  t_stage[YEYE__CAM_T_N];
+    uint32_t seq;
+    int      face, strip_ok, detected;
+    float    presence, cal_weight;
+    float    emb[128];
+} yeye__cam_res;
+
+typedef struct yeye__cam_hist {
+    uint32_t b[YEYE__CAM_HIST];
+    uint64_t n;
+    double   sum_ms;
+    int64_t  max_ns;
+} yeye__cam_hist;
+
+typedef struct yeye__cam_proc {
+    int      what, phase, n, idx;   /* phase: 0 none, 1 targets, 2 the last frames,
+                                     * 4 the fit on the worker, 3 RESULT */
+    const float* grid;
+    int64_t  cap0[YEYE__CAM_PTS];   /* each target's capture start            */
+    int64_t  wait_until, last_t;
+    uint32_t seq;
+    int      rows;
+    int      pt_rows[YEYE__CAM_PTS];
+    double   vsx[YEYE__CAM_PTS], vsy[YEYE__CAM_PTS];
+    uint32_t fit_ticket;            /* phase 4: the worker's fit asked for     */
+    int      result;
+    float    err_mean, err_max;
+    char     msg[256];
+} yeye__cam_proc;
+
+/* The fit, on the worker: the reader fills the inputs and raises fit_req;
+ * the worker answers in fit_done (release and acquire order the rest). */
+typedef struct yeye__cam_fit {
+    int          rows, n;
+    const float* grid;
+    float        lambda;
+    int          screen_w, screen_h;
+    int          rc;                /* the worker's: 0, or -1 when the fit failed */
+    int64_t      ns;                /* its time                                */
+    double       sx[YEYE__CAM_PTS], sy[YEYE__CAM_PTS];   /* the fit's own frames' gaze sums */
+} yeye__cam_fit;
+
+typedef struct yeye__camb_t {
+    yeye_cam_desc  cd;
+    char           model_dir[YEYE_PATH_MAX];
+    yeye__ort      ort;            /* the library and its table (load)          */
+    yeye__cam_net* net;            /* the sessions (each connect)               */
+    /* one allocation at load: the frames, the gray scratch, the calibration */
+    unsigned char* mem;
+    uint8_t*       gray;
+    float*         row_e;          /* max_rows x 128                            */
+    float*         row_w;
+    float*         row_tx;
+    float*         row_ty;
+    int*           row_pt;
+    double*        row_wd;
+    double*        scratch;        /* 128 x 128 + 5 x 128                        */
+    /* the mailbox: a triple buffer; the feeder owns back, the worker front */
+    yeye__cam_slot slot[3];
+    int            back, front;
+    unsigned char  pad0_[64];
+    volatile int32_t mid;
+    volatile uint32_t fed, refused, dropped;
+    volatile uint32_t gone;        /* yeye_cam_lost(): the camera will not come back */
+    char           gone_why[128];  /* written under the claim before gone      */
+    unsigned char  pad1_[64];
+    /* the worker */
+    yeye__mem64    th;
+    int            started;
+    volatile uint32_t stop, running, failed;
+    char           werr[256];
+    uint32_t       wseq;
+    yeye__cam_track tr;
+    yeye__cam_clahe_mem cm;
+    yeye__cam_out  out;
+    /* the results: the worker writes head, the reader tail */
+    unsigned char  pad2_[64];
+    volatile uint32_t r_head;
+    unsigned char  pad3_[60];
+    volatile uint32_t r_tail, r_lost;
+    yeye__cam_res  ring[YEYE__CAM_RING];
+    volatile uint32_t fit_req, fit_done;
+    yeye__cam_fit  fit;
+    /* the reader's */
+    float          kernel[256], kernel_new[256];
+    int            have_kernel, have_new, recording, told;
+    yeye__cam_proc proc;
+    yeye__cam_hist hist[YEYE_CAM_STAGES];
+    uint64_t       processed, faces, stalls;
+    int64_t        latency_ns;
+    int64_t        stall_ns;       /* desc.silent_ns: a gap this long is a stall */
+    int64_t        last_cap;       /* the newest result's capture time          */
+    uint32_t       seen_fed;       /* fed as the reader last saw it, and when   */
+    int64_t        seen_fed_t;
+    int64_t        stalled_since;  /* 0, or seen_fed_t when the stall was seen   */
+    int            gap_counted, told_gone;
+    yeye_cam_stats snap;           /* under yeye__mx(e)                        */
+} yeye__camb_t;
+
+typedef char yeye__cam_fits[sizeof(yeye__camb_t) <= YEYE_BACKEND_BYTES ? 1 : -1];
+
+static yeye__camb_t* yeye__camb(yeye_tracker* e) { return (yeye__camb_t*)(void*)e->bmem.b; }
+
+/* bytes per pixel and the offsets of R, G, B; 0 for an unknown format */
+static int yeye__cam_fmt(int format, int* r, int* g, int* b) {
+    switch (format) {
+    case YEYE_PIX_RGB24:  *r = 0; *g = 1; *b = 2; return 3;
+    case YEYE_PIX_BGR24:  *r = 2; *g = 1; *b = 0; return 3;
+    case YEYE_PIX_RGBA32: *r = 0; *g = 1; *b = 2; return 4;
+    case YEYE_PIX_BGRA32: *r = 2; *g = 1; *b = 0; return 4;
+    default:              *r = *g = *b = 0; return 0;
+    }
+}
+
+/* 0 when the frame can be fed to an instance taking at most max_w x max_h. */
+YEYE__CAM_FN int yeye__cam_frame_check(const yeye_frame* f, int max_w, int max_h) {
+    int r, g, b, bpp;
+    if (!f || !f->pixels || f->w < 1 || f->h < 1 || f->w > max_w || f->h > max_h) return YEYE_ERR_ARG;
+    bpp = yeye__cam_fmt(f->format, &r, &g, &b);
+    if (!bpp || f->pitch < f->w * bpp) return YEYE_ERR_ARG;
+    return YEYE_OK;
+}
+
+static void yeye__cam_hist_add(yeye__cam_hist* h, int64_t ns) {
+    int64_t k = ns / 100000;
+    if (ns < 0) return;
+    h->b[k >= YEYE__CAM_HIST ? YEYE__CAM_HIST - 1 : k]++;
+    h->n++;
+    h->sum_ms += (double)ns / 1e6;
+    if (ns > h->max_ns) h->max_ns = ns;
+}
+
+static double yeye__cam_hist_q(const yeye__cam_hist* h, double q) {
+    uint64_t want = (uint64_t)ceil(q * (double)h->n), seen = 0;
+    int k;
+    if (h->n == 0) return NAN;
+    if (want < 1) want = 1;
+    for (k = 0; k < YEYE__CAM_HIST; k++) {
+        seen += h->b[k];
+        if (seen >= want) return (k + 1) * 0.1;
+    }
+    return YEYE__CAM_HIST * 0.1;
+}
+
+/* --- the worker --- */
+
+static void yeye__cam_fit_run(yeye_tracker* e);
+
+static void yeye__cam_work(yeye_tracker* e) {
+    yeye__camb_t* b = yeye__camb(e);
+    while (!yeye__ld(&b->stop)) {
+        int32_t m = (int32_t)yeye__ld((volatile uint32_t*)(void*)&b->mid);
+        yeye__cam_slot* s;
+        yeye__cam_img im;
+        yeye__cam_res* r;
+        int64_t taken;
+        uint32_t head;
+        int rc;
+        yeye__cam_fit_run(e);
+        if (!(m & YEYE__CAM_FRESH)) {
+            /* an OS sleep: a frame waits at most this long, and an idle
+             * worker costs nothing */
+            yeye__nap(YRT_US(500));
+            continue;
+        }
+        b->front = yeye__xchg(&b->mid, b->front) & 3;
+        s = &b->slot[b->front];
+        taken = yeye__now(e);
+        im.p = s->px;
+        im.w = s->w;
+        im.h = s->h;
+        im.pitch = s->pitch;
+        im.bpp = yeye__cam_fmt(s->format, &im.r, &im.g, &im.b);
+        rc = yeye__cam_frame(b->net, &b->tr, &im, s->t_ns, !b->cd.image_mode, b->gray, &b->cm, &b->out, b->werr,
+                             sizeof b->werr);
+        if (rc < 0) { yeye__st(&b->failed, 1u); break; }
+        head = b->r_head;
+        if (head - yeye__ld(&b->r_tail) >= YEYE__CAM_RING) { yeye__st(&b->r_lost, b->r_lost + 1u); continue; }
+        r = &b->ring[head % YEYE__CAM_RING];
+        r->t_ns = s->t_ns;
+        r->fed_ns = s->fed_ns;
+        r->taken_ns = taken;
+        r->done_ns = yeye__now(e);
+        memcpy(r->t_stage, b->out.t_stage, sizeof r->t_stage);
+        r->seq = ++b->wseq;
+        r->face = b->out.face;
+        r->strip_ok = b->out.strip_ok;
+        r->detected = b->out.detected;
+        r->presence = b->out.presence;
+        r->cal_weight = b->out.strip_ok ? b->out.cal_weight : NAN;
+        if (b->out.strip_ok) memcpy(r->emb, b->out.emb, sizeof r->emb);
+        yeye__st(&b->r_head, head + 1u);
+    }
+    yeye__st(&b->running, 0u);
+}
+
+#if defined(_WIN32)
+static DWORD WINAPI yeye__cam_thread(LPVOID arg) { yeye__cam_work((yeye_tracker*)arg); return 0; }
+#else
+static void* yeye__cam_thread(void* arg) { yeye__cam_work((yeye_tracker*)arg); return NULL; }
+#endif
+
+/* The worker, from the connect helper: SCHED_OTHER by explicit attributes
+ * (and the helper's no-real-time filter, which a thread inherits). */
+static int yeye__cam_start(yeye_tracker* e) {
+    yeye__camb_t* b = yeye__camb(e);
+    yeye__st(&b->stop, 0u);
+    yeye__st(&b->failed, 0u);
+    yeye__st(&b->running, 1u);
+#if defined(_WIN32)
+    {
+        HANDLE h = CreateThread(NULL, 0, yeye__cam_thread, e, 0, NULL);
+        if (!h) { yeye__st(&b->running, 0u); return 0; }
+        memcpy(b->th.b, &h, sizeof h);
+    }
+#else
+    {
+        pthread_t th;
+        pthread_attr_t a;
+        struct sched_param sp;
+        int made = 0;
+        memset(&sp, 0, sizeof sp);
+        if (pthread_attr_init(&a) != 0) { yeye__st(&b->running, 0u); return 0; }
+        if (pthread_attr_setinheritsched(&a, PTHREAD_EXPLICIT_SCHED) == 0 &&
+            pthread_attr_setschedpolicy(&a, SCHED_OTHER) == 0 && pthread_attr_setschedparam(&a, &sp) == 0)
+            made = pthread_create(&th, &a, yeye__cam_thread, e) == 0;
+        pthread_attr_destroy(&a);
+        if (!made) { yeye__st(&b->running, 0u); return 0; }
+        memcpy(b->th.b, &th, sizeof th);
+    }
+#endif
+    b->started = 1;
+    return 1;
+}
+
+static void yeye__cam_join(yeye_tracker* e) {
+    yeye__camb_t* b = yeye__camb(e);
+    if (!b->started) return;
+    yeye__st(&b->stop, 1u);
+#if defined(_WIN32)
+    {
+        HANDLE h;
+        memcpy(&h, b->th.b, sizeof h);
+        WaitForSingleObject(h, INFINITE);
+        CloseHandle(h);
+    }
+#else
+    {
+        pthread_t th;
+        memcpy(&th, b->th.b, sizeof th);
+        pthread_join(th, NULL);
+    }
+#endif
+    b->started = 0;
+}
+
+/* --- the entries --- */
+
+static int yeye__cam_load(yeye_tracker* e) {
+    yeye__camb_t* b = yeye__camb(e);
+    char envbuf[YEYE_PATH_MAX];
+    const char* dir;
+    size_t frame, total, off = 0, gray, rows;
+    int rc, i;
+    memset(b, 0, sizeof *b);
+    if (e->d.screen_w <= 0 || e->d.screen_h <= 0) {
+        snprintf(e->err, sizeof e->err, "ysp_eye: the webcam needs desc.screen_w and screen_h (its gaze is display pixels)");
+        return YEYE_ERR_ARG;
+    }
+    if (e->d.cam) b->cd = *e->d.cam;
+    dir = b->cd.model_dir && b->cd.model_dir[0] ? b->cd.model_dir : yeye__env("YSP_EYE_CAM_MODELS", envbuf, sizeof envbuf);
+    if (!dir || !dir[0]) {
+        snprintf(e->err, sizeof e->err, "ysp_eye: no model folder: set desc.cam->model_dir or YSP_EYE_CAM_MODELS "
+                                        "(tools/vendor_eye_cam.py --write)");
+        return YEYE_ERR_ARG;
+    }
+    snprintf(b->model_dir, sizeof b->model_dir, "%s", dir);
+    b->cd.model_dir = b->model_dir;
+    if (b->cd.max_w == 0) b->cd.max_w = 1280;
+    if (b->cd.max_h == 0) b->cd.max_h = 720;
+    if (b->cd.threads == 0) b->cd.threads = 2;
+    if (b->cd.settle_ns == 0) b->cd.settle_ns = YRT_S(1);
+    if (b->cd.capture_ns == 0) b->cd.capture_ns = YRT_MS(500);
+    if (b->cd.lambda == 0.0f) b->cd.lambda = 3.0f;
+    if (b->cd.max_rows == 0) b->cd.max_rows = 2048;
+    if (b->cd.max_w < 16 || b->cd.max_h < 16 || b->cd.max_w > 8192 || b->cd.max_h > 8192 || b->cd.threads < 1 ||
+        b->cd.threads > 64 || b->cd.settle_ns < 0 || b->cd.capture_ns <= 0 || !(b->cd.lambda > 0.0f && b->cd.lambda < 1e9f) ||
+        b->cd.max_rows < 16 || b->cd.max_rows > YEYE__CAM_MAX_ROWS || !(b->cd.ppd >= 0.0f && b->cd.ppd < 1e6f)) {
+        snprintf(e->err, sizeof e->err, "ysp_eye: desc.cam: max_w and max_h 16 to 8192, threads 1 to 64, settle_ns >= 0, "
+                                        "capture_ns > 0, lambda > 0, max_rows 16 to 8192, ppd >= 0");
+        return YEYE_ERR_ARG;
+    }
+    rc = yeye__ort_load(&b->ort, e->d.lib_path, e->info.lib_path, sizeof e->info.lib_path, e->err, sizeof e->err);
+    if (rc != YEYE_OK) return rc;
+    snprintf(e->info.lib, sizeof e->info.lib, "onnxruntime %s", b->ort.version);
+    /* one allocation for the instance's life: 64-byte aligned pieces */
+    frame = ((size_t)b->cd.max_w * (size_t)b->cd.max_h * 4u + 63u) & ~(size_t)63u;
+    gray = ((size_t)b->cd.max_w * (size_t)b->cd.max_h + 63u) & ~(size_t)63u;
+    rows = (size_t)b->cd.max_rows;
+    total = 3 * frame + gray + rows * (128 + 4) * sizeof(float) + rows * sizeof(int) + rows * sizeof(double) +
+            (128 * 128 + 5 * 128) * sizeof(double) + 8 * 64;
+    b->mem = (unsigned char*)malloc(total);
+    if (!b->mem) {
+        snprintf(e->err, sizeof e->err, "ysp_eye: no memory for the webcam's %zu bytes", total);
+        return YEYE_ERR_STATE;
+    }
+#define YEYE__CAM_TAKE(T, ptr, n)                                                          \
+    do {                                                                                    \
+        off = (off + 63u) & ~(size_t)63u;                                                   \
+        ptr = (T*)(void*)(b->mem + off);                                                    \
+        off += (size_t)(n) * sizeof(T);                                                     \
+    } while (0)
+    for (i = 0; i < 3; i++) YEYE__CAM_TAKE(uint8_t, b->slot[i].px, frame);
+    YEYE__CAM_TAKE(uint8_t, b->gray, gray);
+    YEYE__CAM_TAKE(float, b->row_e, rows * 128);
+    YEYE__CAM_TAKE(float, b->row_w, rows);
+    YEYE__CAM_TAKE(float, b->row_tx, rows);
+    YEYE__CAM_TAKE(float, b->row_ty, rows);
+    YEYE__CAM_TAKE(int, b->row_pt, rows);
+    YEYE__CAM_TAKE(double, b->row_wd, rows);
+    YEYE__CAM_TAKE(double, b->scratch, 128 * 128 + 5 * 128);
+#undef YEYE__CAM_TAKE
+    b->back = 0;
+    b->mid = 1;
+    b->front = 2;
+    /* frames stop when the caller's loop or camera does, not the link: a
+     * stall is a GAP record and the session goes on (no LOST, no reload of
+     * the models, the recording and a calibration kept) */
+    b->stall_ns = e->d.silent_ns;
+    e->d.silent_ns = -1;
+    return YEYE_OK;
+}
+
+static void yeye__cam_unload(yeye_tracker* e) {
+    yeye__camb_t* b = yeye__camb(e);
+    int i;
+    /* a feed that saw the gate open holds the claim until it is done with
+     * bmem: once the claim is had here, no feed can touch bmem again */
+    yeye__st(&e->feed_gate, 0u);
+    for (i = 0; yeye__xchg(&e->feed_claim, 1) != 0; i++)
+        if (i >= 64) yeye__nap(YRT_US(50));
+    (void)yeye__xchg(&e->feed_claim, 0);
+    free(b->mem);
+    b->mem = NULL;
+    /* the runtime stays loaded (yeye__ort_env_close says why) */
+    memset(&b->ort, 0, sizeof b->ort);
+}
+
+static void yeye__cam_hex(const uint8_t* d, int n, char* out) {
+    static const char hx[] = "0123456789abcdef";
+    int i;
+    for (i = 0; i < n; i++) { out[2 * i] = hx[d[i] >> 4]; out[2 * i + 1] = hx[d[i] & 15]; }
+    out[2 * n] = '\0';
+}
+
+#if defined(__linux__)
+/* A CPU list as the kernel writes it ("0-3,8\n") into m, read one byte at
+ * a time: no buffer to cut a number at its end. CPUs past words x bits are
+ * left out. 0 when the file cannot be read or is not a list. */
+static int yeye__cam_cpulist(const char* path, unsigned long* m, int words) {
+    const long bits = 8 * (long)sizeof(unsigned long), cap = (long)words * bits;
+    FILE* f = fopen(path, "r");
+    long a = -1, v = -1, c;
+    int ch, ok = 1;
+    if (!f) return 0;
+    for (;;) {
+        ch = fgetc(f);
+        if (ch >= '0' && ch <= '9') {
+            v = (v < 0 ? 0 : v) * 10 + (ch - '0');
+            if (v > 1L << 20) { ok = 0; break; }
+        } else if (ch == '-' && v >= 0 && a < 0) {
+            a = v;
+            v = -1;
+        } else if (ch == ',' || ch == '\n' || ch == EOF) {
+            if (v >= 0) {
+                long lo = a >= 0 ? a : v;
+                for (c = lo; c <= v && c < cap; c++) m[c / bits] |= 1ul << (c % bits);
+            } else if (a >= 0) {
+                ok = 0;
+            }
+            a = v = -1;
+            if (ch != ',') break;
+        } else {
+            ok = 0;
+            break;
+        }
+    }
+    fclose(f);
+    return ok;
+}
+
+static int yeye__tids(int32_t* out, int cap);
+
+/* The connect helper's CPUs before it makes the worker and the runtime's
+ * pools, which inherit them (Linux only: Windows gives a new thread the
+ * process's mask; macOS pins nothing). The helper has the opener's mask.
+ * want (desc.cam.cpus), when it has a CPU, is taken as it is: -1 when the
+ * kernel refuses it. Else the CPUs of the process's threads, without the
+ * opener's and the isolated ones: never a CPU the process was not given (a
+ * taskset at launch, a cgroup), only ones some thread of it may run on.
+ * None left: the mask stays. Writes what it chose into txt. */
+static int yeye__cam_affinity(const uint64_t* want, char* txt, size_t n) {
+    enum { W = 1024 / (8 * sizeof(unsigned long)) };
+    const int bits = 8 * (int)sizeof(unsigned long);
+    unsigned long self[W], f[W], iso[W], t[W];
+    int32_t tids[1024];
+    int i, k, nself = 0, nf = 0, nt, have_want = 0, iso_ok;
+    const char* note;
+    memset(self, 0, sizeof self);
+    memset(f, 0, sizeof f);
+    memset(iso, 0, sizeof iso);
+    for (i = 0; i < 1024; i++)
+        if (want[i / 64] >> (i % 64) & 1u) { f[i / bits] |= 1ul << (i % bits); have_want = 1; }
+    if (have_want) {
+        if (syscall(SYS_sched_setaffinity, 0, sizeof f, f) < 0) {
+            snprintf(txt, n, "desc.cam.cpus: the kernel refused it (none of its CPUs allowed)");
+            return -1;
+        }
+        memset(f, 0, sizeof f);
+        if (syscall(SYS_sched_getaffinity, 0, sizeof f, f) > 0)
+            for (i = 0; i < W; i++) for (t[0] = f[i]; t[0]; t[0] &= t[0] - 1) nf++;
+        snprintf(txt, n, "%d CPUs, desc.cam.cpus as the kernel allows it", nf);
+        return 0;
+    }
+    snprintf(txt, n, "inherited");
+    if (syscall(SYS_sched_getaffinity, 0, sizeof self, self) < 0) return 0;
+    for (i = 0; i < W; i++) for (t[0] = self[i]; t[0]; t[0] &= t[0] - 1) nself++;
+    /* the union of the threads' masks; more threads than tids holds only
+     * leaves CPUs out */
+    nt = yeye__tids(tids, 1024);
+    for (k = 0; k < nt; k++) {
+        memset(t, 0, sizeof t);
+        if (syscall(SYS_sched_getaffinity, (long)tids[k], sizeof t, t) < 0) continue;
+        for (i = 0; i < W; i++) f[i] |= t[i];
+    }
+    iso_ok = yeye__cam_cpulist("/sys/devices/system/cpu/isolated", iso, W);
+    note = iso_ok ? "; cgroup-v2 isolated partitions not checked" : "; isolated CPUs unreadable";
+    for (i = 0; i < W; i++) {
+        f[i] &= ~(self[i] | iso[i]);
+        for (t[0] = f[i]; t[0]; t[0] &= t[0] - 1) nf++;
+    }
+    if (nf == 0) {
+        snprintf(txt, n, "inherited: no CPU of the process's threads besides the opener's %d%s", nself, note);
+        return 0;
+    }
+    if (syscall(SYS_sched_setaffinity, 0, sizeof f, f) < 0) {
+        snprintf(txt, n, "inherited: the kernel refused %d CPUs", nf);
+        return 0;
+    }
+    snprintf(txt, n, "%d CPUs: the process's threads', without the opener's %d%s", nf, nself, note);
+    return 0;
+}
+#endif
+
+static int yeye__cam_connect(yeye_tracker* e, yeye_info* info) {
+    static const uint8_t emb_100[32] = { 0x5a, 0x1a, 0x11, 0x1e, 0x37, 0xf9, 0x7b, 0xd5, 0x0f, 0xcf, 0xfc,
+                                         0xcb, 0xf6, 0x49, 0x8b, 0xf3, 0x77, 0x70, 0x0d, 0x27, 0xcd, 0x4e,
+                                         0x3e, 0xa5, 0xbc, 0x5d, 0x23, 0x75, 0x41, 0xa3, 0xc7, 0x3a };
+    static const char* const names[3] = { "face_detector.onnx", "face_landmarks.onnx", "eye_embedding.onnx" };
+    yeye__camb_t* b = yeye__camb(e);
+    yeye__cam_net* nt = (yeye__cam_net*)calloc(1, sizeof *nt);
+    int64_t t;
+    int rc, i;
+    char aff[160];
+    if (yeye__ld(&b->gone)) {
+        /* yeye_cam_lost(): nothing to reload the models for */
+        snprintf(e->err, sizeof e->err, "ysp_eye: the camera is gone: %.200s", b->gone_why);
+        free(nt);
+        return YEYE__FATAL;
+    }
+    if (!nt) { snprintf(e->err, sizeof e->err, "ysp_eye: no memory for the webcam's models"); return YEYE_ERR_STATE; }
+#if defined(__linux__)
+    /* before the runtime makes its pools: they and the worker inherit it */
+    if (yeye__cam_affinity(b->cd.cpus, aff, sizeof aff) != 0) {
+        snprintf(e->err, sizeof e->err, "ysp_eye: %s", aff);
+        free(nt);
+        return YEYE__FATAL;
+    }
+#else
+    snprintf(aff, sizeof aff, "%s", "the process's (desc.cam.cpus is Linux only)");
+#endif
+    nt->ort = b->ort;
+    rc = yeye__ort_env_open(&nt->ort, e->err, sizeof e->err);
+    if (rc == YEYE_OK) rc = yeye__cam_net_open(nt, b->model_dir, b->cd.threads, e->err, sizeof e->err);
+    if (rc != YEYE_OK) {
+        yeye__cam_net_close(nt);
+        yeye__ort_env_close(&nt->ort);
+        free(nt);
+        /* a missing or broken model does not mend itself: FAILED */
+        return YEYE__FATAL;
+    }
+    t = yeye__now(e);
+    for (i = 0; i < 3; i++) {
+        char line[128];
+        char hex[65];
+        yeye__cam_hex(nt->sha[i], 32, hex);
+        snprintf(line, sizeof line, "%s sha256:%s", names[i], hex);
+        yeye__text(e, t, "model", line);
+    }
+    yeye__text(e, t, "cpus", aff);
+    b->net = nt;
+    memset(&b->tr, 0, sizeof b->tr);
+    yeye__cam_smooth_reset(&b->tr.sm);
+    b->r_head = b->r_tail = 0;
+    b->told = 0;
+    b->seen_fed = yeye__ld(&b->fed);
+    b->seen_fed_t = yeye__now(e);
+    b->stalled_since = 0;
+    b->gap_counted = 0;
+    if (!yeye__cam_start(e)) {
+        snprintf(e->err, sizeof e->err, "ysp_eye: the webcam's worker thread did not start");
+        b->net = NULL;
+        yeye__cam_net_close(nt);
+        yeye__ort_env_close(&nt->ort);
+        free(nt);
+        return YEYE_ERR_STATE;
+    }
+    info->kind = 0;
+    info->eyes = YIN_EYE_BOTH;
+    info->rate_hz = 0;
+    info->units = YEYE_UNITS_SCREEN_PX;
+    info->pupil_unit = YEYE_PUPIL_ARBITRARY;
+    info->calibration = b->have_kernel != 0;
+    info->dummy = false;
+    if (memcmp(nt->sha[2], emb_100, 32) == 0) snprintf(info->model, sizeof info->model, "eye-embedding@1.0.0");
+    else {
+        char hex[13];
+        yeye__cam_hex(nt->sha[2], 6, hex);
+        snprintf(info->model, sizeof info->model, "sha256:%s", hex);
+    }
+    snprintf(info->lib, sizeof info->lib, "onnxruntime %s", nt->ort.version);
+    return YEYE_OK;
+}
+
+static void yeye__cam_disconnect(yeye_tracker* e, int recording) {
+    yeye__camb_t* b = yeye__camb(e);
+    (void)recording;
+    yeye__cam_join(e);
+    /* the worker is stopped: a fit it did not answer will not come, and the
+     * core has ended the procedure */
+    yeye__st(&b->fit_done, b->fit_req);
+    b->proc.phase = 0;
+    b->have_new = 0;
+    if (b->net) {
+        yeye__cam_net_close(b->net);
+        yeye__ort_env_close(&b->net->ort);
+        free(b->net);
+        b->net = NULL;
+    }
+    b->recording = 0;
+}
+
+static int yeye__cam_alive(yeye_tracker* e) {
+    yeye__camb_t* b = yeye__camb(e);
+    if (yeye__ld(&b->failed) && !b->told) {
+        /* the worker's last words, once */
+        b->told = 1;
+        yeye__text(e, yeye__now(e), "error", b->werr);
+    }
+    if (yeye__ld(&b->gone)) {
+        if (!b->told_gone) {
+            b->told_gone = 1;
+            yeye__text(e, yeye__now(e), "camera", b->gone_why);
+        }
+        return 0;
+    }
+    return yeye__ld(&b->running) && !yeye__ld(&b->failed);
+}
+
+/* The device clock is ysp_rt: the feed's times are already on it. */
+static int yeye__cam_probe(yeye_tracker* e, int bracket, int64_t* dev_ns, int64_t* t0, int64_t* t1, int64_t* sdk_dev_ns,
+                           int64_t* sdk_t, int64_t* sdk_w) {
+    (void)sdk_dev_ns; (void)sdk_t; (void)sdk_w;
+    if (!bracket) return 0;
+    *dev_ns = *t0 = *t1 = yeye__now(e);
+    return YEYE__PROBE_BRACKET;
+}
+
+static int yeye__cam_record(yeye_tracker* e, int on) { yeye__camb(e)->recording = on; return YEYE_OK; }
+static int yeye__cam_record_poll(yeye_tracker* e) { return yeye__camb(e)->recording; }
+
+/* Which target's capture a frame's time falls in, or -1. */
+static int yeye__cam_point_of(const yeye__camb_t* b, int64_t t) {
+    const yeye__cam_proc* p = &b->proc;
+    int k, last;
+    if (p->phase != 1 && p->phase != 2) return -1;
+    last = p->idx < p->n ? p->idx : p->n - 1;
+    for (k = 0; k <= last; k++)
+        if (t >= p->cap0[k] && t < p->cap0[k] + b->cd.capture_ns) return k;
+    return -1;
+}
+
+static int yeye__cam_read(yeye_tracker* e, yeye__item* out, int cap) {
+    yeye__camb_t* b = yeye__camb(e);
+    uint32_t head = yeye__ld(&b->r_head), fed = yeye__ld(&b->fed);
+    int64_t now = yeye__now(e);
+    float nan = NAN;
+    int n = 0, changed = 0;
+    /* a stall is seen while it lasts, from the feeds (a camera that is gone
+     * sends no next frame to end it) */
+    if (fed != b->seen_fed) {
+        b->seen_fed = fed;
+        b->seen_fed_t = now;
+        if (b->stalled_since) { b->stalled_since = 0; changed = 1; }
+    } else if (!b->stalled_since && b->stall_ns > 0 && now - b->seen_fed_t > b->stall_ns) {
+        char line[96];
+        b->stalled_since = b->seen_fed_t;
+        b->stalls++;
+        b->gap_counted = 1;
+        changed = 1;
+        snprintf(line, sizeof line, "no frame fed for %.1f s", (double)(now - b->seen_fed_t) / 1e9);
+        yeye__text(e, now, "stall", line);
+    }
+    while (b->r_tail != head && n < cap) {
+        const yeye__cam_res* r = &b->ring[b->r_tail % YEYE__CAM_RING];
+        yeye__item* it = &out[n++];
+        yeye_sample* s = &it->s;
+        int k, valid = 0, emb_ok;
+        double gx = 0.0, gy = 0.0;
+        memset(it, 0, sizeof *it);
+        it->kind = YEYE__ITEM_SAMPLE;
+        it->dev_ns = r->t_ns;
+        s->x[0] = s->x[1] = s->y[0] = s->y[1] = nan;
+        s->pupil[0] = s->pupil[1] = nan;
+        s->q[0] = s->q[1] = r->cal_weight;
+        s->ppd_x = s->ppd_y = b->cd.ppd > 0.0f ? b->cd.ppd : nan;
+        for (k = 0, emb_ok = r->strip_ok; emb_ok && k < 128; k++) emb_ok = r->emb[k] > -1e30f && r->emb[k] < 1e30f;
+        if (emb_ok && b->have_kernel) {
+            yeye__cam_predict(r->emb, b->kernel, 128, YEYE__CAM_CENTER, &gx, &gy);
+            gx *= e->d.screen_w;
+            gy *= e->d.screen_h;
+            if (gx > -1e7 && gx < 1e7 && gy > -1e7 && gy < 1e7) {
+                s->x[0] = s->x[1] = (float)gx;
+                s->y[0] = s->y[1] = (float)gy;
+                s->flags = (uint16_t)(YEYE_LEFT | YEYE_RIGHT);
+                valid = 1;
+            }
+        }
+        /* a stall: frames stopped longer than desc.silent_ns, and came back */
+        if (b->last_cap > 0 && b->stall_ns > 0 && r->t_ns - b->last_cap > b->stall_ns) {
+            yrt_payload g;
+            memset(&g, 0, sizeof g);
+            g.i64[0] = b->last_cap;
+            g.i64[1] = r->t_ns;
+            yeye__rec(e, (uint16_t)YEYE_REC_GAP, now, &g);
+            if (!b->gap_counted) b->stalls++;   /* ended before the reader saw it */
+        }
+        b->gap_counted = 0;
+        if (r->t_ns > b->last_cap) b->last_cap = r->t_ns;
+        it->tracked = b->have_kernel ? (uint32_t)(YEYE_LEFT | YEYE_RIGHT) : 0u;
+        /* the calibration's frames, placed by their capture time */
+        if (r->t_ns > b->proc.last_t) b->proc.last_t = r->t_ns;
+        if (emb_ok && (k = yeye__cam_point_of(b, r->t_ns)) >= 0) {
+            yeye__cam_proc* p = &b->proc;
+            if (p->what == YEYE_CAL_CALIBRATE && p->rows < b->cd.max_rows) {
+                memcpy(b->row_e + (size_t)p->rows * 128, r->emb, sizeof r->emb);
+                /* a weight the model did not give counts nothing: 0, not a
+                 * reset of the target's weights (row_weights) */
+                b->row_w[p->rows] = r->cal_weight >= 0.0f && r->cal_weight <= 1e6f ? r->cal_weight : 0.0f;
+                b->row_pt[p->rows] = k;
+                p->rows++;
+                p->pt_rows[k]++;
+            } else if (p->what == YEYE_CAL_VALIDATE && valid) {
+                p->vsx[k] += s->x[0];
+                p->vsy[k] += s->y[0];
+                p->pt_rows[k]++;
+                p->rows++;
+            }
+        }
+        /* the frame's record and its stage times */
+        {
+            yrt_payload u;
+            int64_t st[YEYE_CAM_STAGES];
+            st[YEYE_CAM_WAIT] = r->taken_ns - r->fed_ns;
+            st[YEYE_CAM_DETECTOR] = r->t_stage[YEYE__CAM_T_DET];
+            st[YEYE_CAM_LANDMARKS] = r->t_stage[YEYE__CAM_T_LM];
+            st[YEYE_CAM_STRIP] = r->t_stage[YEYE__CAM_T_STRIP];
+            st[YEYE_CAM_EMBEDDING] = r->t_stage[YEYE__CAM_T_EMB];
+            st[YEYE_CAM_TOTAL] = r->done_ns - r->taken_ns;
+            memset(&u, 0, sizeof u);
+            u.u32[0] = r->seq;
+            u.u32[1] = (uint32_t)(r->face ? 1u : 0u) | (r->strip_ok ? 2u : 0u) | (r->detected ? 4u : 0u) |
+                       (valid ? 8u : 0u);
+            for (k = 0; k < YEYE_CAM_STAGES; k++) {
+                int64_t us10 = st[k] < 0 ? 0 : (st[k] + 5000) / 10000;
+                u.u16[4 + k] = (uint16_t)(us10 > 65535 ? 65535 : us10);
+                yeye__cam_hist_add(&b->hist[k], st[k]);
+            }
+            u.f32[5] = r->presence;
+            u.f32[6] = r->cal_weight;
+            u.u32[7] = yeye__ld(&b->dropped);
+            u.i64[4] = r->t_ns;
+            yeye__rec(e, (uint16_t)YEYE_REC_CAM, now, &u);
+        }
+        b->processed++;
+        if (r->strip_ok) b->faces++;
+        b->latency_ns = now - r->t_ns;
+        yeye__st(&b->r_tail, b->r_tail + 1u);
+    }
+    if (n > 0 || changed) {
+        yeye_cam_stats* o = &b->snap;
+        int k;
+        yeye__lock(yeye__mx(e));
+        o->stalled_since = b->stalled_since;
+        o->processed = b->processed;
+        o->faces = b->faces;
+        o->lost = yeye__ld(&b->r_lost);
+        o->stalls = b->stalls;
+        o->rows = (uint32_t)b->proc.rows;
+        o->calibrated = b->have_kernel != 0;
+        o->latency_ns = b->latency_ns;
+        for (k = 0; k < YEYE_CAM_STAGES; k++) {
+            const yeye__cam_hist* h = &b->hist[k];
+            o->stage[k].n = h->n;
+            o->stage[k].mean_ms = h->n ? h->sum_ms / (double)h->n : NAN;
+            o->stage[k].p50_ms = yeye__cam_hist_q(h, 0.5);
+            o->stage[k].p99_ms = yeye__cam_hist_q(h, 0.99);
+            o->stage[k].max_ms = h->n ? (double)h->max_ns / 1e6 : NAN;
+        }
+        yeye__unlock(yeye__mx(e));
+    }
+    return n;
+}
+
+static float yeye__cam_deg(const yeye__camb_t* b, double px) {
+    return b->cd.ppd > 0.0f ? (float)(px / b->cd.ppd) : NAN;
+}
+
+/* The procedure's result from each target's mean gaze (sums sx, sy over
+ * pt_rows frames): its distance from the target, saccade.js's scorePoint. */
+static void yeye__cam_score(yeye_tracker* e, const double* sx, const double* sy) {
+    yeye__camb_t* b = yeye__camb(e);
+    yeye__cam_proc* p = &b->proc;
+    double sum = 0.0, mx = 0.0;
+    int k, with = 0;
+    for (k = 0; k < p->n; k++) {
+        double dx, dy, d;
+        if (!p->pt_rows[k]) continue;
+        with++;
+        dx = sx[k] / p->pt_rows[k] - p->grid[2 * k] * e->d.screen_w;
+        dy = sy[k] / p->pt_rows[k] - p->grid[2 * k + 1] * e->d.screen_h;
+        d = sqrt(dx * dx + dy * dy);
+        sum += d;
+        if (d > mx) mx = d;
+    }
+    if (with == 0) {
+        p->result = -1;
+        snprintf(p->msg, sizeof p->msg, "no frame with a face on any target");
+    } else {
+        p->result = with == p->n ? 0 : 1;
+        p->err_mean = yeye__cam_deg(b, sum / with);
+        p->err_max = yeye__cam_deg(b, mx);
+        snprintf(p->msg, sizeof p->msg, "%s: %d of %d targets, %d frames; the mean gaze's error %.1f px mean, %.1f px max",
+                 p->what == YEYE_CAL_CALIBRATE ? "fit (its own frames)" : "validation", with, p->n, p->rows, sum / with, mx);
+    }
+    p->phase = 3;
+}
+
+/* The end of the targets (the reader's). A validation scores at once; a
+ * calibration with enough targets hands its fit to the worker (phase 4):
+ * up to 8192 x 8192 multiply-adds that must not run on the elevated reader. */
+static void yeye__cam_finish(yeye_tracker* e) {
+    yeye__camb_t* b = yeye__camb(e);
+    yeye__cam_proc* p = &b->proc;
+    int k, with = 0;
+    for (k = 0; k < p->n; k++) with += p->pt_rows[k] > 0;
+    p->err_mean = p->err_max = NAN;
+    if (p->what != YEYE_CAL_CALIBRATE) {
+        yeye__cam_score(e, p->vsx, p->vsy);
+        return;
+    }
+    if (with < (p->n + 1) / 2 || p->rows < 2) {
+        p->result = -1;
+        snprintf(p->msg, sizeof p->msg, "too few frames with a face: %d of %d targets, %d frames", with, p->n, p->rows);
+        p->phase = 3;
+        return;
+    }
+    b->fit.rows = p->rows;
+    b->fit.n = p->n;
+    b->fit.grid = p->grid;
+    b->fit.lambda = b->cd.lambda;
+    b->fit.screen_w = e->d.screen_w;
+    b->fit.screen_h = e->d.screen_h;
+    p->fit_ticket = b->fit_req + 1u;
+    p->phase = 4;
+    yeye__st(&b->fit_req, p->fit_ticket);
+}
+
+/* The worker's, between frames: the ridge fit the reader asked for, and
+ * its own frames' gaze per target. The rows are not written while a fit is
+ * asked for (a new procedure waits for it: yeye__cam_cal). */
+static void yeye__cam_fit_run(yeye_tracker* e) {
+    yeye__camb_t* b = yeye__camb(e);
+    yeye__cam_fit* f = &b->fit;
+    uint32_t req = yeye__ld(&b->fit_req);
+    int64_t t0;
+    int i, k;
+    if (req == b->fit_done) return;
+    t0 = yrt_now_ns();
+    for (k = 0; k < YEYE__CAM_PTS; k++) f->sx[k] = f->sy[k] = 0.0;
+    for (i = 0; i < f->rows; i++) {
+        b->row_tx[i] = f->grid[2 * b->row_pt[i]];
+        b->row_ty[i] = f->grid[2 * b->row_pt[i] + 1];
+    }
+    yeye__cam_row_weights(b->row_w, b->row_pt, f->rows, f->n, f->sx, b->row_wd);
+    f->rc = yeye__cam_ridge(b->row_e, b->row_tx, b->row_ty, b->row_wd, f->rows, 128, f->lambda, YEYE__CAM_CENTER,
+                            b->scratch, b->kernel_new);
+    for (k = 0; k < YEYE__CAM_PTS; k++) f->sx[k] = f->sy[k] = 0.0;
+    if (f->rc == 0) {
+        for (i = 0; i < f->rows; i++) {
+            double gx, gy;
+            yeye__cam_predict(b->row_e + (size_t)i * 128, b->kernel_new, 128, YEYE__CAM_CENTER, &gx, &gy);
+            f->sx[b->row_pt[i]] += gx * f->screen_w;
+            f->sy[b->row_pt[i]] += gy * f->screen_h;
+        }
+    }
+    f->ns = yrt_now_ns() - t0;
+    yeye__st(&b->fit_done, req);
+}
+
+/* Phase 4 (the reader's): the worker's answer, once it is in. */
+static void yeye__cam_fit_take(yeye_tracker* e) {
+    yeye__camb_t* b = yeye__camb(e);
+    yeye__cam_proc* p = &b->proc;
+    if (p->phase != 4 || yeye__ld(&b->fit_done) != p->fit_ticket) return;
+    if (b->fit.rc != 0) {
+        p->result = -1;
+        snprintf(p->msg, sizeof p->msg, "the fit failed (%d frames)", p->rows);
+        p->phase = 3;
+        return;
+    }
+    b->have_new = 1;
+    yeye__cam_score(e, b->fit.sx, b->fit.sy);
+    {
+        size_t m = strlen(p->msg);
+        snprintf(p->msg + m, sizeof p->msg - m, "; the fit %.1f ms", (double)b->fit.ns / 1e6);
+    }
+}
+
+static int yeye__cam_cal(yeye_tracker* e, int op, int arg, float x, float y) {
+    yeye__camb_t* b = yeye__camb(e);
+    yeye__cam_proc* p = &b->proc;
+    int64_t now = yeye__now(e);
+    (void)x; (void)y;
+    switch (op) {
+    case YEYE__CAL_START:
+        if (arg == YEYE_CAL_DRIFT) return YEYE_ERR_NA;
+        if (arg != YEYE_CAL_CALIBRATE && arg != YEYE_CAL_VALIDATE) return YEYE_ERR_ARG;
+        if (arg == YEYE_CAL_VALIDATE && !b->have_kernel) return YEYE_ERR_STATE;
+        /* the worker still reads the last procedure's rows */
+        if (yeye__ld(&b->fit_done) != b->fit_req) return YEYE_ERR_BUSY;
+        memset(p, 0, sizeof *p);
+        p->what = arg;
+        p->grid = arg == YEYE_CAL_CALIBRATE ? yeye__cam_grid13 : yeye__cam_grid9;
+        p->n = arg == YEYE_CAL_CALIBRATE ? 13 : 9;
+        p->cap0[0] = now + b->cd.settle_ns;
+        p->seq = 1;
+        p->phase = 1;
+        b->have_new = 0;
+        return YEYE_OK;
+    case YEYE__CAL_ACCEPT:
+        /* on a target: its capture starts now; at RESULT: the map in use */
+        if (p->phase == 1) {
+            if (now < p->cap0[p->idx]) p->cap0[p->idx] = now;
+            return YEYE_OK;
+        }
+        if (p->phase == 3) {
+            p->phase = 0;
+            if (p->result < 0) return YEYE_ERR_TRACKER;
+            if (p->what == YEYE_CAL_CALIBRATE && b->have_new) {
+                memcpy(b->kernel, b->kernel_new, sizeof b->kernel);
+                b->have_kernel = 1;
+                b->have_new = 0;
+                e->info.calibration = true;
+            }
+            return YEYE_OK;
+        }
+        return YEYE_ERR_STATE;
+    case YEYE__CAL_STOP:
+        p->phase = 0;
+        b->have_new = 0;
+        return YEYE_OK;
+    default:
+        return YEYE_ERR_NA;
+    }
+}
+
+static int yeye__cam_cal_poll(yeye_tracker* e, yeye_cal* c) {
+    yeye__camb_t* b = yeye__camb(e);
+    yeye__cam_proc* p = &b->proc;
+    int64_t now = yeye__now(e);
+    if (p->phase == 1 && now >= p->cap0[p->idx] + b->cd.capture_ns) {
+        if (++p->idx == p->n) {
+            /* the last target's frames are still in the pipeline: wait for
+             * one captured after its window, or a second */
+            p->phase = 2;
+            p->wait_until = now + YRT_S(1);
+        } else {
+            p->cap0[p->idx] = now + b->cd.settle_ns;
+            p->seq++;
+        }
+    }
+    if (p->phase == 2 && (p->last_t >= p->cap0[p->n - 1] + b->cd.capture_ns || now >= p->wait_until)) yeye__cam_finish(e);
+    yeye__cam_fit_take(e);
+    if (p->phase == 1 || p->phase == 2 || p->phase == 4) {
+        c->state = YEYE_CAL_TARGET;
+        c->visible = p->phase == 1;
+        if (p->phase == 1) {
+            float tx = p->grid[2 * p->idx] * (float)e->d.screen_w, ty = p->grid[2 * p->idx + 1] * (float)e->d.screen_h;
+            yeye__map_point(e, 0, &tx, &ty);
+            c->x = tx;
+            c->y = ty;
+        }
+        c->target_seq = p->seq;
+    } else if (p->phase == 3) {
+        /* one statement: eye-44's anchor is EyeLink's line */
+        c->state = YEYE_CAL_RESULT, c->visible = false;
+        c->result = p->result;
+        c->err_mean = p->err_mean;
+        c->err_max = p->err_max;
+        snprintf(c->message, sizeof c->message, "%s", p->msg);
+    }
+    return YEYE_OK;
+}
+
+static const yeye__backend yeye__webcam = {
+    "webcam", 0, YRT_MS(1), yeye__cam_load, yeye__cam_unload, yeye__cam_connect, yeye__cam_disconnect,
+    yeye__cam_alive, yeye__cam_probe, yeye__cam_read, yeye__cam_record, yeye__cam_record_poll, NULL,
+    NULL, NULL, NULL, yeye__cam_cal, yeye__cam_cal_poll
+};
+
+/* --- the feed --- */
+
+/* The feed gate (docs/eye.md): 0 with the claim held and bmem the
+ * webcam's; else the claim is given back and the result returned. */
+static int yeye__cam_claim(yeye_tracker* e) {
+    uint32_t gate;
+    int i;
+    /* a feed holds the claim for its copy (up to a few ms for a large
+     * frame): a second caller waits about as long, then gives up */
+    for (i = 0; yeye__xchg(&e->feed_claim, 1) != 0; i++) {
+        if (i >= 64 + 100) return YEYE_ERR_BUSY;
+        if (i >= 64) yeye__nap(YRT_US(50));
+    }
+    /* nothing of the instance is read before this: under the claim, a
+     * close waits for this call, and the core sets 3 only for an open
+     * WEBCAM instance */
+    gate = yeye__ld(&e->feed_gate);
+    if (gate == 3u) return YEYE_OK;
+    (void)yeye__xchg(&e->feed_claim, 0);
+    return gate == 0u ? YEYE_ERR_STATE : YEYE_ERR_NA;
+}
+
+YEYE_API int yeye_cam_feed(yeye_tracker* e, const yeye_frame* f) {
+    yeye__camb_t* b;
+    yeye__cam_slot* s;
+    int r, g, bl, bpp, y, rc;
+    size_t row;
+    if (!e) return YEYE_ERR_STATE;
+    if ((rc = yeye__cam_claim(e)) != YEYE_OK) return rc;
+    b = yeye__camb(e);
+    if (yeye__ld(&b->gone)) {
+        (void)yeye__xchg(&e->feed_claim, 0);
+        return YEYE_ERR_STATE;
+    }
+    rc = yeye__cam_frame_check(f, b->cd.max_w, b->cd.max_h);
+    if (rc != YEYE_OK) {
+        yeye__st(&b->refused, b->refused + 1u);
+        (void)yeye__xchg(&e->feed_claim, 0);
+        return rc;
+    }
+    bpp = yeye__cam_fmt(f->format, &r, &g, &bl);
+    s = &b->slot[b->back];
+    row = (size_t)f->w * (size_t)bpp;
+    for (y = 0; y < f->h; y++) memcpy(s->px + (size_t)y * row, (const uint8_t*)f->pixels + (size_t)y * (size_t)f->pitch, row);
+    s->w = f->w;
+    s->h = f->h;
+    s->pitch = (int)row;
+    s->format = f->format;
+    s->fed_ns = yeye__now(e);
+    s->t_ns = f->t_ns > 0 ? f->t_ns : s->fed_ns;
+    rc = yeye__xchg(&b->mid, b->back | YEYE__CAM_FRESH);
+    b->back = rc & 3;
+    /* the worker had not taken the frame it replaced */
+    if (rc & YEYE__CAM_FRESH) yeye__st(&b->dropped, b->dropped + 1u);
+    yeye__st(&b->fed, b->fed + 1u);
+    (void)yeye__xchg(&e->feed_claim, 0);
+    return YEYE_OK;
+}
+
+YEYE_API int yeye_cam_stats_get(yeye_tracker* e, yeye_cam_stats* out) {
+    yeye__camb_t* b;
+    int rc;
+    if (!e) return YEYE_ERR_STATE;
+    if (!out) return YEYE_ERR_ARG;
+    if ((rc = yeye__cam_claim(e)) != YEYE_OK) return rc;
+    b = yeye__camb(e);
+    yeye__lock(yeye__mx(e));
+    *out = b->snap;
+    yeye__unlock(yeye__mx(e));
+    out->fed = yeye__ld(&b->fed);
+    out->refused = yeye__ld(&b->refused);
+    out->dropped = yeye__ld(&b->dropped);
+    (void)yeye__xchg(&e->feed_claim, 0);
+    return YEYE_OK;
+}
+
+YEYE_API int yeye_cam_lost(yeye_tracker* e, const char* why) {
+    yeye__camb_t* b;
+    int rc;
+    if (!e) return YEYE_ERR_STATE;
+    if ((rc = yeye__cam_claim(e)) != YEYE_OK) return rc;
+    b = yeye__camb(e);
+    if (!yeye__ld(&b->gone)) {
+        snprintf(b->gone_why, sizeof b->gone_why, "%s", why && why[0] ? why : "yeye_cam_lost()");
+        yeye__st(&b->gone, 1u);
+    }
+    (void)yeye__xchg(&e->feed_claim, 0);
+    return YEYE_OK;
+}
+
 static const yeye__backend* yeye__backend_of(int backend) {
     switch (backend) {
     case YEYE_BACKEND_EYELINK:    return &yeye__eyelink;
     case YEYE_BACKEND_PUPIL_NEON: return &yeye__pupil_neon;
     case YEYE_BACKEND_PUPIL_CORE: return &yeye__pupil_core;
     case YEYE_BACKEND_MOUSE:      return &yeye__mouse;
+    case YEYE_BACKEND_WEBCAM:     return &yeye__webcam;
     default:                      return NULL;
     }
 }
@@ -6690,10 +9165,10 @@ static const yeye__backend* yeye__backend_of(int backend) {
 static uint32_t yeye__gate_of(int backend) {
     switch (backend) {
     case YEYE_BACKEND_MOUSE:      return 1u;
+    case YEYE_BACKEND_WEBCAM:     return 3u;
     default:                      return 2u;
     }
 }
-
 /* ======================================================================= *
  *   THE INSTANCE                                                          *
  * ======================================================================= */
@@ -7757,14 +10232,14 @@ YEYE_API bool yeye_open(yeye_tracker* e, const yeye_desc* desc) {
     if (!e) return false;
     /* A feeder may run across a close and this open, so the claim is not
      * touched: a feeder that holds it reads only the gate, which stays 0
-     * until the open below has finished, and a feeder that then sees 1 holds
+     * until the open below has finished, and a feeder that then sees its value holds
      * the claim alone. The claim's 0 comes from a zeroed or closed handle. */
     yeye__st(&e->feed_gate, 0u);
     memset(e, 0, offsetof(yeye_tracker, feed_claim));
 #define YEYE__FAIL(...) do { snprintf(e->err, sizeof e->err, "ysp_eye: " __VA_ARGS__); return false; } while (0)
     if (!desc) YEYE__FAIL("NULL desc");
     be = yeye__backend_of(desc->backend);
-    if (!be) YEYE__FAIL("desc.backend must be YEYE_BACKEND_EYELINK, _PUPIL_NEON, _PUPIL_CORE or _MOUSE");
+    if (!be) YEYE__FAIL("desc.backend must be YEYE_BACKEND_EYELINK, _PUPIL_NEON, _PUPIL_CORE, _MOUSE or _WEBCAM");
     if (desc->device == 0) YEYE__FAIL("desc.device must be > 0 (0 means unknown in ysp/input.h)");
     if (desc->role && strlen(desc->role) >= sizeof e->role_buf) YEYE__FAIL("desc.role: at most 31 characters");
     if (desc->address && strlen(desc->address) >= sizeof e->addr_buf) YEYE__FAIL("desc.address: at most 63 characters");

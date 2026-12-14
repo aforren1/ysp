@@ -1045,8 +1045,10 @@ name = "the claim kept after a full ring"
 test = "mouse"
 why = "Every exit must release the claim, else every later feed is BUSY."
 find = '''        yeye__st(&b->refused, b->refused + 1u);
-        (void)yeye__xchg(&e->feed_claim, 0);'''
-replace = '        yeye__st(&b->refused, b->refused + 1u);'
+        (void)yeye__xchg(&e->feed_claim, 0);
+        return YEYE_ERR_FULL;'''
+replace = '''        yeye__st(&b->refused, b->refused + 1u);
+        return YEYE_ERR_FULL;'''
 
 [[mutant]]
 id = "mouse-19"
@@ -1275,3 +1277,863 @@ why = "The core, not the load, opens the gate once the instance is whole; with t
 find = """    case YEYE_BACKEND_MOUSE:      return 1u;
 """
 replace = ""
+# The cam- mutants: the webcam backend. "cam" runs eye_cam_test: the unit
+# checks, the saccade.js fixtures and the crop.ts differential when
+# tools/vendor_eye_cam.py --write --test-data has run and Node is there,
+# and the ONNX Runtime pipeline against tests/eye/cam_reference.py's
+# references when those are there too (about 40 s); not the public-API
+# run (YSP_EYE_CAM_NO_API), which "cam_api" has. "cam_native" builds it with -O3 -march=native and FMA
+# contraction on, where a fused multiply-add moves CLAHE's levels.
+
+[test.cam]
+source = "tests/adapt/eye_cam_test.c"
+compiler = "gcc"
+flags = ["-std=c11", "-O2", "-w", "-DYEYE_CAM_SCRIPTS=\"{repo}/tests/eye\""]
+libs = ["-lm", "-ldl", "-lpthread"]
+timeout = 300
+env = { YSP_EYE_CAM_NO_API = "1", YSP_EYE_CAM_DATA = "{repo}/third_party/eye_cam/testdata", YSP_EYE_CAM_MODELS = "{repo}/third_party/eye_cam/models", YSP_ONNXRUNTIME_PATH = "{repo}/third_party/onnxruntime/linux_x64/libonnxruntime.so" }
+
+[test.cam_native]
+source = "tests/adapt/eye_cam_test.c"
+compiler = "gcc"
+flags = ["-std=gnu11", "-O3", "-march=native", "-ffp-contract=fast", "-w", "-DYEYE_CAM_SCRIPTS=\"{repo}/tests/eye\""]
+libs = ["-lm", "-ldl", "-lpthread"]
+timeout = 300
+env = { YSP_EYE_CAM_NO_API = "1", YSP_EYE_CAM_DATA = "{repo}/third_party/eye_cam/testdata", YSP_EYE_CAM_MODELS = "{repo}/third_party/eye_cam/models", YSP_ONNXRUNTIME_PATH = "{repo}/third_party/onnxruntime/linux_x64/libonnxruntime.so" }
+
+[[mutant]]
+id = "cam-01"
+name = "rounding half up, not half to even"
+test = "cam"
+why = "OpenCV's cvRound rounds half to even; the 11-bit weights and CLAHE's levels hit exact halves."
+find = '    return fmod(f, 2.0) == 0.0 ? (int)f : (int)f + 1;'
+replace = '    return (int)f + 1;'
+
+[[mutant]]
+id = "cam-02"
+name = "gray without the rounding term"
+test = "cam"
+why = "cvtColor's fixed point adds half of 2^15 before the shift."
+find = '    return (uint8_t)((r * 9798u + g * 19235u + b * 3735u + 16384u) >> 15);'
+replace = '    return (uint8_t)((r * 9798u + g * 19235u + b * 3735u) >> 15);'
+
+[[mutant]]
+id = "cam-03"
+name = "horizontal coefficients not clamped at the edges"
+test = "cam"
+why = "OpenCV clamps x's source index and weight at both edges; y's it clamps in the row fetch."
+find = '    yeye__cam_lin_coeffs(sw, YEYE__CAM_EW, xofs, xalpha, 1);'
+replace = '    yeye__cam_lin_coeffs(sw, YEYE__CAM_EW, xofs, xalpha, 0);'
+
+[[mutant]]
+id = "cam-04"
+name = "the vertical pass without its rounding"
+test = "cam"
+why = "OpenCV's fixed-point vertical pass adds 2 before the last shift."
+find = '            o[x] = (uint8_t)((((b0 * (row0[x] >> 4)) >> 16) + ((b1 * (row1[x] >> 4)) >> 16) + 2) >> 2);'
+replace = '            o[x] = (uint8_t)((((b0 * (row0[x] >> 4)) >> 16) + ((b1 * (row1[x] >> 4)) >> 16)) >> 2);'
+
+[[mutant]]
+id = "cam-05"
+name = "CLAHE pads only the side that does not divide"
+test = "cam"
+why = "OpenCV pads both sides when either does not divide by 8 (144 x 36 becomes 152 x 40), whatever crop.ts's comment says."
+find = '    int pw = padded ? w + (TX - w % TX) : w, ph = padded ? h + (TY - h % TY) : h;'
+replace = '    int pw = w % TX ? w + (TX - w % TX) : w, ph = h % TY ? h + (TY - h % TY) : h;'
+
+[[mutant]]
+id = "cam-06"
+name = "no floor of 1 on the clip limit"
+test = "cam"
+why = "Clip 2 over a 95-pixel tile truncates to 0; OpenCV makes it 1, else the histogram is not clipped at all."
+find = '    if (clip_limit < 1) clip_limit = 1;'
+replace = ''
+
+[[mutant]]
+id = "cam-07"
+name = "the clipped residual not spread"
+test = "cam"
+why = "OpenCV hands the remainder of the clipped counts out one by one at a stride."
+find = '                for (i = 0; i < 256 && residual > 0; i += step, residual--) hist[i]++;'
+replace = ''
+
+[[mutant]]
+id = "cam-08"
+name = "CLAHE pads by replication, not reflection"
+test = "cam"
+why = "OpenCV's CLAHE pads with BORDER_REFLECT_101."
+find = '''    i = ((i % p) + p) % p;
+    return i < n ? i : p - i;'''
+replace = '''    (void)p;
+    return i < n ? i : n - 1;'''
+
+[[mutant]]
+id = "cam-09"
+name = "fused multiply-adds in CLAHE"
+test = "cam_native"
+why = "A fused multiply-add rounds once where crop.ts's Math.fround rounds twice, and moves a level now and then."
+find = '#define YEYE__CAM_NOFMA __attribute__((optimize("fp-contract=off")))'
+replace = '#define YEYE__CAM_NOFMA'
+
+[[mutant]]
+id = "cam-10"
+name = "the box without its padding"
+test = "cam"
+why = "crop.ts pads the eye region by 0.01 of the frame on each side; the model saw those crops."
+find = '    const double pad = 0.01;'
+replace = '    const double pad = 0.0;'
+
+[[mutant]]
+id = "cam-11"
+name = "the box's top from the lower landmark"
+test = "cam"
+why = "The top is the higher of landmarks 27 and 257 (the smaller y)."
+find = '    double top = lm[2 * 27 + 1] < lm[2 * 257 + 1] ? lm[2 * 27 + 1] : lm[2 * 257 + 1];'
+replace = '    double top = lm[2 * 27 + 1] > lm[2 * 257 + 1] ? lm[2 * 27 + 1] : lm[2 * 257 + 1];'
+
+[[mutant]]
+id = "cam-12"
+name = "rows scaled by the weight, not its root"
+test = "cam"
+why = "Weighted least squares scales each row by the root of its weight, so the normal equations carry the weight once."
+find = '        double s = sqrt(w[r] + YEYE__CAM_RIDGE_EPS);'
+replace = '        double s = w[r] + YEYE__CAM_RIDGE_EPS;'
+
+[[mutant]]
+id = "cam-13"
+name = "no ridge"
+test = "cam"
+why = "Without lambda on the diagonal a fit with fewer rows than dimensions is singular."
+find = '        a[(size_t)i * d + i] += lambda;'
+replace = ''
+
+[[mutant]]
+id = "cam-14"
+name = "a kernel that is not finite is kept"
+test = "cam"
+why = "One NaN embedding would make every gaze NaN for the session."
+find = '        if (!(b[i] == b[i]) || b[i] > 1e30 || b[i] < -1e30) return -1;'
+replace = ''
+
+[[mutant]]
+id = "cam-15"
+name = "targets not centered"
+test = "cam"
+why = "ridge.ts fits the offset from the screen's center, with no intercept; without it lambda pulls gaze to the corner."
+find = '        double yx = ((double)tx[r] - center) * s, yy = ((double)ty[r] - center) * s;'
+replace = '        double yx = (double)tx[r] * s, yy = (double)ty[r] * s;'
+
+[[mutant]]
+id = "cam-16"
+name = "a point with no weight drops out"
+test = "cam"
+why = "grids.ts weighs a point's frames 1 when the head gave them all 0, so no target is lost."
+find = '    for (i = 0; i < n; i++) w[i] = w_raw && psum[point[i]] > 1e-6 ? (double)w_raw[i] : 1.0;'
+replace = '    for (i = 0; i < n; i++) w[i] = w_raw ? (double)w_raw[i] : 1.0;'
+
+[[mutant]]
+id = "cam-17"
+name = "weights not rescaled to mean 1"
+test = "cam"
+why = "Without it lambda means more as the head's weights get smaller."
+find = '    if (mean > 0.0) for (i = 0; i < n; i++) w[i] /= mean;'
+replace = ''
+
+[[mutant]]
+id = "cam-18"
+name = "the box's spread without the mean"
+test = "cam"
+why = "crop.ts's contrast is the population standard deviation."
+find = '    if (sd) *sd = (float)sqrt(s2 / n - mu * mu > 0.0 ? s2 / n - mu * mu : 0.0);'
+replace = '    if (sd) *sd = (float)sqrt(s2 / n);'
+
+[[mutant]]
+id = "cam-19"
+name = "the coarse grid with 2 anchors a cell"
+test = "cam"
+why = "Strides 16, 16, 16 share one 8 x 8 grid: 3 layers of 2 anchors make 6 a cell, 896 in all."
+find = "            for (k = 0; k < 6; k++) { a[2 * n] = (x + 0.5f) / 8.0f; a[2 * n + 1] = (y + 0.5f) / 8.0f; n++; }"
+replace = "            for (k = 0; k < 2; k++) { a[2 * n] = (x + 0.5f) / 8.0f; a[2 * n + 1] = (y + 0.5f) / 8.0f; n++; }"
+
+[[mutant]]
+id = "cam-20"
+name = "boxes kept at any score"
+test = "cam"
+why = "MediaPipe's face detector keeps boxes that score 0.5 or more."
+find = "        if (sc < 0.5f) continue;"
+replace = ""
+
+[[mutant]]
+id = "cam-21"
+name = "no weighted average of overlapping boxes"
+test = "cam"
+why = "MediaPipe's suppression is WEIGHTED: boxes over IoU 0.3 with the best are averaged by score."
+find = "        if (yeye__cam_iou(c, nt->cand[best]) > 0.3f) {"
+replace = "        if (yeye__cam_iou(c, nt->cand[best]) > 0.999f) {"
+
+[[mutant]]
+id = "cam-22"
+name = "the letterbox undone on the frame's height"
+test = "cam"
+why = "The letterbox scales the long side to the tensor; y comes back over that side, not the height."
+find = "        acc[j + 1] = ((acc[j + 1] - 0.5f) * S + 0.5f * (float)H) / (float)H;"
+replace = "        acc[j + 1] = ((acc[j + 1] - 0.5f) * (float)H + 0.5f * (float)H) / (float)H;"
+
+[[mutant]]
+id = "cam-23"
+name = "the detector's rotation with the wrong sign"
+test = "cam"
+why = "DetectionsToRects: target angle minus atan2(-(y1 - y0), x1 - x0); y points down."
+find = "    r->rot = yeye__cam_norm_rad(0.0f - atan2f(-(acc[7] - acc[5]) * (float)H, (acc[6] - acc[4]) * (float)W));"
+replace = "    r->rot = yeye__cam_norm_rad(0.0f + atan2f(-(acc[7] - acc[5]) * (float)H, (acc[6] - acc[4]) * (float)W));"
+
+[[mutant]]
+id = "cam-24"
+name = "the detector's rectangle not enlarged"
+test = "cam"
+why = "The face detector graph scales the face's box by 1.5 for the landmark model."
+find = "    r->w = (acc[2] - acc[0]) * 1.5f;"
+replace = "    r->w = (acc[2] - acc[0]);"
+
+[[mutant]]
+id = "cam-25"
+name = "the tracking rectangle not square"
+test = "cam"
+why = "The landmark graph's RectTransformation has square_long: the long side in pixels, both ways."
+find = "    ls = lw > lh ? lw : lh;"
+replace = "    ls = lw;"
+
+[[mutant]]
+id = "cam-26"
+name = "the projection without the rotation"
+test = "cam"
+why = "LandmarkProjection rotates the model's points about the rectangle's center before scaling."
+find = "    float c = cosf(r->rot), s = sinf(r->rot);"
+replace = "    float c = 1.0f, s = 0.0f;"
+
+[[mutant]]
+id = "cam-27"
+name = "the landmark input padded with zeros"
+test = "cam"
+why = "The landmark model's ImageToTensor uses BORDER_REPLICATE; only the detector's letterbox is zero."
+find = "        if (!replicate) return 0;"
+replace = "        return 0;"
+
+[[mutant]]
+id = "cam-28"
+name = "the remap's sub-pixel grid at 1/16"
+test = "cam"
+why = "OpenCV's remap puts positions on a 1/32 pixel grid (INTER_BITS 5)."
+find = "            X = lrint(sx * 32.0);"
+replace = "            X = lrint(sx * 16.0) * 2;"
+
+[[mutant]]
+id = "cam-29"
+name = "the smoothing's rate fixed at 30 Hz"
+test = "cam"
+why = "OneEuroFilter takes the rate from the timestamps; the clips run at 25 fps."
+find = "    if (s->last_ns >= 0) s->freq = 1.0 / ((double)(t_ns - s->last_ns) * 1e-9);"
+replace = ""
+
+[[mutant]]
+id = "cam-30"
+name = "the smoothing not scaled by the face's size"
+test = "cam"
+why = "The speed that opens the filter is in face sizes per second, so a near face is not smoothed less."
+find = "    vs = 1.0f / scale;"
+replace = "    vs = 1.0f;"
+
+[[mutant]]
+id = "cam-31"
+name = "the strip as 0 to 1"
+test = "cam"
+why = "The embedding model rescales its 0 to 255 input itself (its first node)."
+find = "    for (i = 0; i < YEYE__CAM_STRIP; i++) nt->emb_in[i] = (float)strip[i];"
+replace = "    for (i = 0; i < YEYE__CAM_STRIP; i++) nt->emb_in[i] = (float)strip[i] / 255.0f;"
+
+[[mutant]]
+id = "cam-32"
+name = "the detector's input as 0 to 1"
+test = "cam"
+why = "BlazeFace's metadata asks for -1 to 1 (mean 127.5, std 127.5)."
+find = "    yeye__cam_warp(im, im->w / 2.0, im->h / 2.0, S, S, 0.0, YEYE__CAM_DET_SZ, 0, 2.0f / 255.0f, -1.0f, nt->det_in);"
+replace = "    yeye__cam_warp(im, im->w / 2.0, im->h / 2.0, S, S, 0.0, YEYE__CAM_DET_SZ, 0, 1.0f / 255.0f, 0.0f, nt->det_in);"
+
+[[mutant]]
+id = "cam-33"
+name = "SHA-256 without the message length"
+test = "cam"
+why = "FIPS 180-4 pads with the length in bits; without it the digest names no file."
+find = "    for (i = 0; i < 8; i++) s.buf[56 + i] = (uint8_t)(bits >> (56 - 8 * i));"
+replace = ""
+
+[[mutant]]
+id = "cam-34"
+name = "the smoothing's derivative from the smoothed value"
+test = "cam"
+why = "MediaPipe's OneEuroFilter takes the speed from the last raw value (use_filtered_derivative off)."
+find = "            double dv = f->x.init ? ((double)v - f->x.raw) * vs * s->freq : 0.0;"
+replace = "            double dv = f->x.init ? ((double)v - f->x.stored) * vs * s->freq : 0.0;"
+
+# cam-35 and later: the backend's lifecycle, the mailbox and the
+# calibration. "cam_unit" runs only the unit checks (no runtime, a fake
+# clock: under a second); "cam_api" only the public-API run on ONNX
+# Runtime (about 20 s).
+
+[test.cam_unit]
+source = "tests/adapt/eye_cam_test.c"
+compiler = "gcc"
+flags = ["-std=c11", "-O2", "-w"]
+libs = ["-lm", "-ldl", "-lpthread"]
+timeout = 60
+env = { YSP_EYE_CAM_ONLY = "unit" }
+
+[test.cam_api]
+source = "tests/adapt/eye_cam_test.c"
+compiler = "gcc"
+flags = ["-std=c11", "-O2", "-w"]
+libs = ["-lm", "-ldl", "-lpthread"]
+timeout = 300
+env = { YSP_EYE_CAM_ONLY = "api", YSP_EYE_CAM_DATA = "{repo}/third_party/eye_cam/testdata", YSP_EYE_CAM_MODELS = "{repo}/third_party/eye_cam/models", YSP_ONNXRUNTIME_PATH = "{repo}/third_party/onnxruntime/linux_x64/libonnxruntime.so" }
+
+[[mutant]]
+id = "cam-35"
+name = "the feed without the pitch check"
+test = "cam_unit"
+why = "A pitch shorter than a row would make the copy read past each source row."
+find = "    if (!bpp || f->pitch < f->w * bpp) return YEYE_ERR_ARG;"
+replace = "    if (!bpp) return YEYE_ERR_ARG;"
+
+[[mutant]]
+id = "cam-36"
+name = "the feed without the width bound"
+test = "cam_unit"
+why = "The slots hold max_w x max_h; a wider frame would overrun its slot."
+find = "f->w < 1 || f->h < 1 || f->w > max_w || f->h > max_h)"
+replace = "f->w < 1 || f->h < 1 || f->h > max_h)"
+
+[[mutant]]
+id = "cam-37"
+name = "replaced frames not counted"
+test = "cam_unit"
+why = "dropped is the camera run's drop rate; a frame the worker never took must count."
+find = "    if (rc & YEYE__CAM_FRESH) yeye__st(&b->dropped, b->dropped + 1u);"
+replace = "    if (0) yeye__st(&b->dropped, b->dropped + 1u);"
+
+[[mutant]]
+id = "cam-38"
+name = "the feed does not mark the frame new"
+test = "cam_unit"
+why = "Without the bit the worker never takes a frame."
+find = "    rc = yeye__xchg(&b->mid, b->back | YEYE__CAM_FRESH);"
+replace = "    rc = yeye__xchg(&b->mid, b->back);"
+
+[[mutant]]
+id = "cam-39"
+name = "a frame without a time keeps 0"
+test = "cam_unit"
+why = "t_ns 0 means the call's time; a 0 capture time would put the frame in no calibration window."
+find = "    s->t_ns = f->t_ns > 0 ? f->t_ns : s->fed_ns;"
+replace = "    s->t_ns = f->t_ns;"
+
+[[mutant]]
+id = "cam-40"
+name = "the capture window closed at its end"
+test = "cam_unit"
+why = "The window is half-open: capture_ns long, a frame at its end is the settle's."
+find = "        if (t >= p->cap0[k] && t < p->cap0[k] + b->cd.capture_ns) return k;"
+replace = "        if (t >= p->cap0[k] && t <= p->cap0[k] + b->cd.capture_ns) return k;"
+
+[[mutant]]
+id = "cam-41"
+name = "frames placed only on the current target"
+test = "cam_unit"
+why = "The camera's latency delivers a window's last frames after the next target shows; they belong to the earlier one."
+find = "    for (k = 0; k <= last; k++)"
+replace = "    for (k = last; k <= last; k++)"
+
+[[mutant]]
+id = "cam-42"
+name = "no wait for the last target's frames"
+test = "cam_unit"
+why = "The last window's frames are still in the pipeline when it ends."
+find = "    if (p->phase == 2 && (p->last_t >= p->cap0[p->n - 1] + b->cd.capture_ns || now >= p->wait_until)) yeye__cam_finish(e);"
+replace = "    if (p->phase == 2) yeye__cam_finish(e);"
+
+[[mutant]]
+id = "cam-43"
+name = "the last target's wait without its bound"
+test = "cam_unit"
+why = "Without frames (a stopped camera) the procedure must still end, after a second."
+find = "    if (p->phase == 2 && (p->last_t >= p->cap0[p->n - 1] + b->cd.capture_ns || now >= p->wait_until)) yeye__cam_finish(e);"
+replace = "    if (p->phase == 2 && (p->last_t >= p->cap0[p->n - 1] + b->cd.capture_ns)) yeye__cam_finish(e);"
+
+[[mutant]]
+id = "cam-44"
+name = "the next target without its settle time"
+test = "cam_unit"
+why = "The eyes need settle_ns to reach the target; frames from the saccade would enter the fit."
+find = "            p->cap0[p->idx] = now + b->cd.settle_ns;"
+replace = "            p->cap0[p->idx] = now;"
+
+[[mutant]]
+id = "cam-45"
+name = "a fit from fewer than half the targets"
+test = "cam_unit"
+why = "A ridge map from 6 of 13 targets extrapolates over half the screen."
+find = "    if (with < (p->n + 1) / 2 || p->rows < 2) {"
+replace = "    if (with < p->n / 2 || p->rows < 2) {"
+
+[[mutant]]
+id = "cam-46"
+name = "a partial result reported as complete"
+test = "cam_unit"
+why = "result 1 tells the caller that targets had no frames."
+find = "        p->result = with == p->n ? 0 : 1;"
+replace = "        p->result = 0;"
+
+[[mutant]]
+id = "cam-47"
+name = "accept without installing the map"
+test = "cam_unit"
+why = "RESULT's accept puts the new map in use."
+find = "                memcpy(b->kernel, b->kernel_new, sizeof b->kernel);"
+replace = ""
+
+[[mutant]]
+id = "cam-48"
+name = "a failed result accepted"
+test = "cam_unit"
+why = "The caller must learn that nothing was kept."
+find = "            if (p->result < 0) return YEYE_ERR_TRACKER;"
+replace = ""
+
+[[mutant]]
+id = "cam-49"
+name = "eyes tracked without a map"
+test = "cam_unit"
+why = "tracked says the tracker sends gaze; without a map it sends none."
+find = "        it->tracked = b->have_kernel ? (uint32_t)(YEYE_LEFT | YEYE_RIGHT) : 0u;"
+replace = "        it->tracked = (uint32_t)(YEYE_LEFT | YEYE_RIGHT);"
+
+[[mutant]]
+id = "cam-50"
+name = "the calibration rows unbounded"
+test = "cam_unit"
+why = "The row arrays hold max_rows."
+find = "            if (p->what == YEYE_CAL_CALIBRATE && p->rows < b->cd.max_rows) {"
+replace = "            if (p->what == YEYE_CAL_CALIBRATE) {"
+
+[[mutant]]
+id = "cam-51"
+name = "the probe's device time not ysp_rt"
+test = "cam_unit"
+why = "The feed's times are on ysp_rt; the BRACKET fit must be the identity."
+find = "    *dev_ns = *t0 = *t1 = yeye__now(e);"
+replace = "    *t0 = *t1 = yeye__now(e); *dev_ns = 0;"
+
+[[mutant]]
+id = "cam-52"
+name = "a quantile at its bucket's bottom"
+test = "cam_unit"
+why = "p50 and p99 are upper bounds to 0.1 ms; the bottom understates them."
+find = "        if (seen >= want) return (k + 1) * 0.1;"
+replace = "        if (seen >= want) return k * 0.1;"
+
+[[mutant]]
+id = "cam-53"
+name = "negative stage times counted"
+test = "cam_unit"
+why = "A negative time (a clock that stepped) is no measurement."
+find = "    if (ns < 0) return;"
+replace = ""
+
+[[mutant]]
+id = "cam-54"
+name = "the error in pixels as degrees"
+test = "cam_unit"
+why = "err_mean and err_max are degrees through cam.ppd, NaN without it."
+find = "    return b->cd.ppd > 0.0f ? (float)(px / b->cd.ppd) : NAN;"
+replace = "    return (float)px;"
+
+[[mutant]]
+id = "cam-55"
+name = "the reader ignores the frames' times"
+test = "cam_unit"
+why = "The last target's wait ends at a frame captured after its window."
+find = "        if (r->t_ns > b->proc.last_t) b->proc.last_t = r->t_ns;"
+replace = ""
+
+[[mutant]]
+id = "cam-56"
+name = "the targets' y from the width"
+test = "cam_unit"
+why = "Targets are fractions of the display's own width and height."
+find = "            float tx = p->grid[2 * p->idx] * (float)e->d.screen_w, ty = p->grid[2 * p->idx + 1] * (float)e->d.screen_h;"
+replace = "            float tx = p->grid[2 * p->idx] * (float)e->d.screen_w, ty = p->grid[2 * p->idx + 1] * (float)e->d.screen_w;"
+
+[[mutant]]
+id = "cam-57"
+name = "the worker takes a frame that is not new"
+test = "cam_api"
+why = "It would run the models again on the frame it already did."
+find = "        if (!(m & YEYE__CAM_FRESH)) {"
+replace = "        if (0) {"
+
+[[mutant]]
+id = "cam-58"
+name = "the model identity from the wrong file"
+test = "cam_api"
+why = "info.model names the embedding model, saccade.js's formatModelIdentity."
+find = "    if (memcmp(nt->sha[2], emb_100, 32) == 0) snprintf(info->model, sizeof info->model, \"eye-embedding@1.0.0\");"
+replace = "    if (memcmp(nt->sha[1], emb_100, 32) == 0) snprintf(info->model, sizeof info->model, \"eye-embedding@1.0.0\");"
+
+# cam-59 and later: the review's fixes and the paths the first list missed.
+# cam-60 needs the api run's default of 2 threads (a pool thread to spin).
+
+[[mutant]]
+id = "cam-59"
+name = "the worker made with its creator's policy"
+test = "cam_unit"
+why = "Made by an elevated thread, an inheriting worker would run the models' inference SCHED_FIFO, ahead of the frame loop."
+find = "            made = pthread_create(&th, &a, yeye__cam_thread, e) == 0;"
+replace = "            made = pthread_create(&th, NULL, yeye__cam_thread, e) == 0;"
+
+[[mutant]]
+id = "cam-60"
+name = "the runtime's pool threads spin"
+test = "cam_api"
+why = "A spinning pool thread takes a CPU while it waits for work: in 2 s at 2 threads the pools take 2.2 times the worker's CPU time, against 0.71 to 0.82."
+find = '"session.intra_op.allow_spinning", "0"'
+replace = '"session.intra_op.allow_spinning", "1"'
+
+[[mutant]]
+id = "cam-61"
+name = "the feed without the height check"
+test = "cam_unit"
+why = "The slots hold max_w x max_h; a taller frame would overrun its slot."
+find = "f->w < 1 || f->h < 1 || f->w > max_w || f->h > max_h)"
+replace = "f->w < 1 || f->h < 1 || f->w > max_w)"
+
+[[mutant]]
+id = "cam-62"
+name = "an unknown pixel format fed"
+test = "cam_unit"
+why = "The worker cannot find R, G and B in a format it does not know."
+find = "    if (!bpp || f->pitch < f->w * bpp) return YEYE_ERR_ARG;"
+replace = "    if (bpp && f->pitch < f->w * bpp) return YEYE_ERR_ARG;"
+
+[[mutant]]
+id = "cam-63"
+name = "the eye box not clamped at the left"
+test = "cam_unit"
+why = "crop.ts clamps the box to the frame; a box past the left edge reads before the row."
+find = "    if (l < 0) l = 0;\n    if (t < 0) t = 0;"
+replace = "    if (t < 0) t = 0;"
+
+[[mutant]]
+id = "cam-64"
+name = "the eye box not clamped at the bottom"
+test = "cam_unit"
+why = "crop.ts clamps the box to the frame; a box past the bottom reads past the image."
+find = "    if (bo > H) bo = H;"
+replace = ""
+
+[[mutant]]
+id = "cam-65"
+name = "no range check before the truncation"
+test = "cam_unit"
+why = "Converting a NaN or a value out of int's range is undefined; such a landmark must fail the crop."
+find = "    if (!(v > -1e8 && v < 1e8)) return 0;"
+replace = ""
+
+[[mutant]]
+id = "cam-66"
+name = "the warp without its non-finite guard"
+test = "cam_unit"
+why = "A NaN source position converts to an undefined index; the guard sends it to the border."
+find = "            if (!(sx > -1e6 && sx < 1e6 && sy > -1e6 && sy < 1e6)) sx = sy = -1e6;"
+replace = ""
+
+[[mutant]]
+id = "cam-67"
+name = "a full result ring overwritten"
+test = "cam_api"
+why = "A reader held past 32 results must lose the newest ones and count them, not read overwritten ones."
+find = "        if (head - yeye__ld(&b->r_tail) >= YEYE__CAM_RING) { yeye__st(&b->r_lost, b->r_lost + 1u); continue; }"
+replace = ""
+
+[[mutant]]
+id = "cam-68"
+name = "the smoothing kept across a frame-size change"
+test = "cam_unit"
+why = "MediaPipe resets the filter when the frame size changes; its state is in pixels of the old size."
+find = "    if (s->on && (W != s->w || H != s->h)) yeye__cam_smooth_reset(s);"
+replace = ""
+
+[[mutant]]
+id = "cam-69"
+name = "an error status not released"
+test = "cam_unit"
+why = "A leak of one status per failed call (a model ONNX Runtime refuses fails one). The unit run counts the releases on a faked table; the api run's garbage models show it to LeakSanitizer."
+find = "    YEYE__ORT(o, yeye__ort_release_t, RELEASE_STATUS)(st);\n    return 0;"
+replace = "    return 0;"
+
+[[mutant]]
+id = "cam-70"
+name = "GetApi's NULL not checked"
+test = "cam_unit"
+why = "A runtime older than 1.16 returns NULL for API version 16 (the unit run's fake OrtGetApiBase does)."
+find = "    const void* api = base ? base->get_api(YEYE__ORT_API_VERSION) : NULL;\n    if (!api) {"
+replace = "    const void* api = base ? base->get_api(YEYE__ORT_API_VERSION) : NULL;\n    if (0) {"
+
+[[mutant]]
+id = "cam-71"
+name = "a validation without a map"
+test = "cam_unit"
+why = "Validation needs gaze; without a map every target would get no frames."
+find = "        if (arg == YEYE_CAL_VALIDATE && !b->have_kernel) return YEYE_ERR_STATE;"
+replace = ""
+
+[[mutant]]
+id = "cam-72"
+name = "accept does not start the capture"
+test = "cam_unit"
+why = "An accept on a target says the eyes are on it: its capture starts then, not after the settle."
+find = "            if (now < p->cap0[p->idx]) p->cap0[p->idx] = now;"
+replace = ""
+
+[[mutant]]
+id = "cam-73"
+name = "the sessions released before the worker stops"
+test = "cam_api"
+why = "The worker may be in a session's Run; it must be joined before the sessions go."
+find = "    (void)recording;\n    yeye__cam_join(e);"
+replace = "    (void)recording;\n    if (b->net) yeye__cam_net_close(b->net);\n    yeye__cam_join(e);"
+
+[[mutant]]
+id = "cam-74"
+name = "the feed ignores the gate"
+test = "cam_unit"
+why = "After a close the instance's memory is gone; a feed must see the gate shut and touch nothing."
+find = "    if (gate == 3u) return YEYE_OK;"
+replace = "    if (1) return YEYE_OK;"
+
+[[mutant]]
+id = "cam-75"
+name = "a feed waits for the claim without end"
+test = "cam_unit"
+why = "A second feeder must get BUSY after about 5 ms, not wait for the first."
+find = "        if (i >= 64 + 100) return YEYE_ERR_BUSY;"
+replace = ""
+
+[[mutant]]
+id = "cam-76"
+name = "the close does not wait for a feed in progress"
+test = "cam_unit"
+why = "A feed that saw the gate open is still copying into the slots the close frees."
+find = "    for (i = 0; yeye__xchg(&e->feed_claim, 1) != 0; i++)\n        if (i >= 64) yeye__nap(YRT_US(50));\n    (void)yeye__xchg(&e->feed_claim, 0);\n    free(b->mem);"
+replace = "    free(b->mem);"
+
+[[mutant]]
+id = "cam-77"
+name = "an open clears a claim it does not hold"
+test = "cam_unit"
+why = "The eye-mouse review's flaw: an open that clears a feeder's claim lets a second feeder in beside it."
+find = "    memset(e, 0, offsetof(yeye_tracker, feed_claim));\n"
+replace = "    memset(e, 0, offsetof(yeye_tracker, feed_claim));\n    (void)yeye__xchg(&e->feed_claim, 0);\n"
+
+[[mutant]]
+id = "cam-78"
+name = "a stall not recorded"
+test = "cam_unit"
+why = "The file must show where frames stopped: a GAP with the last capture before and the first after."
+find = "        if (b->last_cap > 0 && b->stall_ns > 0 && r->t_ns - b->last_cap > b->stall_ns) {"
+replace = "        if (0) {"
+
+[[mutant]]
+id = "cam-79"
+name = "a stall is a lost link"
+test = "cam_api"
+why = "A camera or loop that pauses is not a dead link: LOST would reload the models (seconds) and end the recording."
+find = "    e->d.silent_ns = -1;"
+replace = ""
+
+[[mutant]]
+id = "cam-80"
+name = "the pools keep the pinned opener's CPU"
+test = "cam_api"
+why = "Pinned to the frame thread's CPU, the worker and four pool threads would compete with the frame loop."
+find = "    if (syscall(SYS_sched_setaffinity, 0, sizeof f, f) < 0) {\n        snprintf(txt, n, \"inherited: the kernel refused %d CPUs\", nf);"
+replace = "    if (1) {\n        snprintf(txt, n, \"inherited: the kernel refused %d CPUs\", nf);"
+
+[[mutant]]
+id = "cam-81"
+name = "a calibration starts while the worker still fits"
+test = "cam_unit"
+why = "The worker reads the last procedure's rows; a new start would overwrite them under it."
+find = "        if (yeye__ld(&b->fit_done) != b->fit_req) return YEYE_ERR_BUSY;"
+replace = ""
+
+[[mutant]]
+id = "cam-82"
+name = "a non-finite embedding used"
+test = "cam_unit"
+why = "A NaN in the embedding makes a NaN gaze, and as a row a NaN map."
+find = "for (k = 0, emb_ok = r->strip_ok; emb_ok && k < 128; k++) emb_ok = r->emb[k] > -1e30f && r->emb[k] < 1e30f;"
+replace = "emb_ok = r->strip_ok;"
+
+[[mutant]]
+id = "cam-83"
+name = "a NaN weight kept"
+test = "cam_unit"
+why = "A weight the model did not give must count nothing; NaN would poison the target's weights."
+find = "r->cal_weight >= 0.0f && r->cal_weight <= 1e6f ? r->cal_weight : 0.0f;"
+replace = "r->cal_weight;"
+
+[[mutant]]
+id = "cam-84"
+name = "the face box not checked"
+test = "cam_unit"
+why = "A box of no width, or a NaN keypoint, would make a NaN warp; the frame must have no face instead."
+find = "    if (!(r->w > 0.0f && r->w < 1e6f"
+replace = "    if (0 && !(r->w > 0.0f && r->w < 1e6f"
+
+[[mutant]]
+id = "cam-85"
+name = "max_rows past the cap"
+test = "cam_unit"
+why = "8192 rows is about 50 ms of fit; the cap bounds the worker's pause between frames."
+find = "b->cd.max_rows > YEYE__CAM_MAX_ROWS ||"
+replace = ""
+
+[[mutant]]
+id = "cam-86"
+name = "the worker never fits"
+test = "cam_api"
+why = "The fit runs on the worker between frames; without it a calibration never reaches RESULT."
+find = "        yeye__cam_fit_run(e);\n        if (!(m & YEYE__CAM_FRESH)) {"
+replace = "        if (!(m & YEYE__CAM_FRESH)) {"
+
+# cam-87 and later: the re-check's fixes.
+
+[[mutant]]
+id = "cam-87"
+name = "the feed takes another backend's gate"
+test = "cam_unit"
+why = "Gate 1 is the mouse's and 2 a feedless backend's: bmem is not the webcam's."
+find = "    if (gate == 3u) return YEYE_OK;"
+replace = "    if (gate != 0u) return YEYE_OK;"
+
+[[mutant]]
+id = "cam-88"
+name = "the core opens the webcam's gate as a feedless backend's"
+test = "cam_api"
+why = "Only the core sets the gate, after the locks; with 2 every feed is YEYE_ERR_NA."
+find = "    case YEYE_BACKEND_WEBCAM:     return 3u;"
+replace = "    case YEYE_BACKEND_WEBCAM:     return 2u;"
+
+[[mutant]]
+id = "cam-89"
+name = "the locks freed before the unload on a failed thread start"
+test = "cam_unit"
+expect = "survived"
+why = "A feed in progress would take yeye__mx after it is freed. Expected to survive: pthread_create's failure cannot be made on demand here; the order is read, not run."
+find = "        be->unload(e);   /* it waits for a feed in progress, before the locks go */\n        yeye__st(&e->feed_gate, 0u);\n        yeye__lock_free(yeye__qmx(e));\n        yeye__lock_free(yeye__mx(e));"
+replace = "        yeye__lock_free(yeye__qmx(e));\n        yeye__lock_free(yeye__mx(e));\n        be->unload(e);\n        yeye__st(&e->feed_gate, 0u);"
+
+[[mutant]]
+id = "cam-90"
+name = "a NULL handle is YEYE_ERR_NA"
+test = "cam_api"
+why = "As yeye_mouse_feed(): no instance is a closed one."
+find = "    size_t row;\n    if (!e) return YEYE_ERR_STATE;"
+replace = "    size_t row;\n    if (!e) return YEYE_ERR_NA;"
+
+[[mutant]]
+id = "cam-91"
+name = "a stall seen only when frames come back"
+test = "cam_unit"
+why = "A camera that is gone sends no next frame: RUNNING with 0 stalls hides it."
+find = "    } else if (!b->stalled_since && b->stall_ns > 0 && now - b->seen_fed_t > b->stall_ns) {"
+replace = "    } else if (0) {"
+
+[[mutant]]
+id = "cam-92"
+name = "a stall never cleared"
+test = "cam_unit"
+why = "stalled_since must go back to 0 when frames flow again."
+find = "        if (b->stalled_since) { b->stalled_since = 0; changed = 1; }"
+replace = ""
+
+[[mutant]]
+id = "cam-93"
+name = "a stall counted twice"
+test = "cam_unit"
+why = "A stall seen while it lasted is counted then; its GAP adds no second count."
+find = "            if (!b->gap_counted) b->stalls++;   /* ended before the reader saw it */"
+replace = "            b->stalls++;"
+
+[[mutant]]
+id = "cam-94"
+name = "the stats not updated without a frame"
+test = "cam_unit"
+why = "During a stall no result comes: the stats must show it anyway."
+find = "    if (n > 0 || changed) {"
+replace = "    if (n > 0) {"
+
+[[mutant]]
+id = "cam-95"
+name = "feeds after the camera is gone"
+test = "cam_unit"
+why = "SDL's zombie frames, or a caller's, must not reach a backend that is ending."
+find = "    if (yeye__ld(&b->gone)) {\n        (void)yeye__xchg(&e->feed_claim, 0);\n        return YEYE_ERR_STATE;\n    }"
+replace = ""
+
+[[mutant]]
+id = "cam-96"
+name = "a gone camera keeps the link"
+test = "cam_unit"
+why = "yeye_cam_lost() must end the session: the reader sees it through alive()."
+find = "    if (yeye__ld(&b->gone)) {\n        if (!b->told_gone) {"
+replace = "    if (0) {\n        if (!b->told_gone) {"
+
+[[mutant]]
+id = "cam-97"
+name = "a gone camera reloads the models"
+test = "cam_unit"
+why = "After yeye_cam_lost() the connect must refuse at once (FAILED), not load three sessions again and again."
+find = "    if (yeye__ld(&b->gone)) {\n        /* yeye_cam_lost(): nothing to reload the models for */"
+replace = "    if (0) {\n        /* yeye_cam_lost(): nothing to reload the models for */"
+
+[[mutant]]
+id = "cam-98"
+name = "the pools may take the opener's CPU"
+test = "cam_unit"
+why = "The default leaves the opener's CPUs out: on {2,3} with main on 2, the pools get 3, not 2 and 3."
+find = "        f[i] &= ~(self[i] | iso[i]);"
+replace = "        f[i] &= ~iso[i];"
+
+[[mutant]]
+id = "cam-99"
+name = "CPUs from outside the process"
+test = "cam_unit"
+why = "A taskset at launch confines the process; the default may take only CPUs its threads have."
+find = "        if (syscall(SYS_sched_getaffinity, (long)tids[k], sizeof t, t) < 0) continue;"
+replace = "        memset(t, 0xff, sizeof t);"
+
+[[mutant]]
+id = "cam-100"
+name = "desc.cam.cpus ignored"
+test = "cam_unit"
+why = "The caller's CPU set wins over the default."
+find = "    if (have_want) {"
+replace = "    if (0) {"
+
+[[mutant]]
+id = "cam-101"
+name = "a CPU list's number cut to its last digit"
+test = "cam_unit"
+why = "\"12\" is CPU 12, not 2 (or 1, as a cut buffer read it)."
+find = "            v = (v < 0 ? 0 : v) * 10 + (ch - '0');"
+replace = "            v = ch - '0';"
