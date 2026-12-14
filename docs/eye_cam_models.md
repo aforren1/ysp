@@ -8,7 +8,8 @@ be shipped. It is explanation and reference (Diataxis). The backend itself
 is in [eye.md](eye.md#the-webcam-backend).
 
 Nothing here changes a header. The recommendations at the end are
-proposals.
+proposals. One variant is served: `fp16`, to browsers that run the
+embedding on WebGPU ("The float16 embedding for WebGPU", below).
 
 ## Summary
 
@@ -444,9 +445,83 @@ with float16 storage 15.7 MB; with float16 storage and `qdq8conv` 13.2
 MB. If the server sends `.onnx` files without compression (a static host
 often serves `application/octet-stream` as is), the raw sizes count:
 25.9 MB of models today, 13.1 MB with float16 storage. The browser's
-speed of each variant was not measured: the wasm build's int8 kernels
-differ from the native ones, so `qdq8conv`'s speed-up must be measured
-there before it is assumed.
+speeds of `fp16`, `fp16w` and `fp32` are below; of the INT8 variants,
+[web.md](web.md#inference-in-the-browser) has `qdq8conv_fp16w` only.
+
+## The float16 embedding for WebGPU
+
+`examples/web` serves `fp16` beside the float32 model and loads it where
+the page runs the embedding on WebGPU and the adapter has `shader-f16`
+([web.md](web.md#inference-in-the-browser) has the page's rule and the
+demo's numbers). `tools/eye_cam_fp16.py` writes it from the pinned
+float32 file with the Python standard library, so the Pages job (the
+`emscripten/emsdk` container, no pip packages) and CI need no `onnx`
+package. `tools/vendor_eye_cam.py --web-fp16` calls it and checks the
+output's SHA-256 (`53341c53...7b63`); `--test-data` writes a copy for
+`test_eye_cam ort`.
+
+### Which variant
+
+The embedding alone in a timing page: headless Chrome for Testing
+159.0.8154.59 on the Linux desktop, Vulkan through ANGLE, Mesa 22.3.6,
+onnxruntime-web 1.31.1's JSEP build for WebGPU and its wasm-only build for
+the wasm execution provider (proxy worker on), the 815 strips twice (once
+on the laptop stand-in) after 20 warm-up runs, one configuration at a
+time, 2026-12-14. Load average (1 minute) 0.9 to 7.4, the higher values
+after the wasm runs, whose 10 threads count in it. In ms:
+
+| Execution provider | `fp32` p50 / p99 | `fp16w` p50 / p99 | `fp16` p50 / p99 |
+|---|---|---|---|
+| WebGPU, Intel UHD Graphics 770 (`intel gen-12lp`) | 34.08 / 39.09 | 34.11 / 39.06 | 23.66 / 29.80 |
+| WebGPU, AMD Radeon RX 6600 (`amd rdna-2`) | 11.10 / 21.09 | 10.20 / 22.77 | 10.27 / 23.03 |
+| wasm, 10 threads | 34.36 / 41.99 | 34.19 / 41.03 | 41.31 / 45.52 |
+| wasm, 2 threads, `taskset -c 0-3` (the laptop stand-in) | 61.21 / 67.95 | 61.40 / 68.34 | 68.91 / 74.25 |
+
+Float16 compute (`fp16`) gives the gain: 31 % on the Intel GPU. Float16
+storage (`fp16w`) runs as `fp32` everywhere, because ONNX Runtime folds
+its casts into float32 weights when it loads the session. On the AMD GPU
+the three are within the runs' spread (`fp16w` computes in float32 and
+gave 10.20 ms). On the wasm execution provider `fp16` is 12 to 20 %
+slower: the CPU kernels run in float32 between casts.
+
+Drift on the 815 strips against the native float32 model, as in
+"Embedding drift" and "Gaze drift" above (gaze median / p95 / max in px):
+
+| Where | Embedding max abs | Relative L2, mean | `cal_weight` max abs | `pc`, own map | `time13`, own map |
+|---|---|---|---|---|---|
+| `fp16` on WebGPU, Intel | 0.0116 | 0.0038 | 0.0028 | 1.3 / 2.9 / 5.0 | 4.2 / 9.6 / 22.5 |
+| `fp16` on WebGPU, AMD | 0.0127 | 0.0038 | 0.0027 | 1.3 / 2.8 / 4.6 | 4.4 / 10.3 / 22.9 |
+| `fp16` on wasm, and natively | 0.0019 | 0.0006 | 0.0004 | 0.2 / 0.4 / 0.7 to 0.9 | 0.5 / 1.3 / 2.2 to 2.5 |
+| `fp32` on WebGPU, either GPU | 1.2e-6 | 4e-7 | 3e-7 | 0.0 | 0.0 |
+| Yardstick: noise of 1 gray level | 0.0537 | 0.0038 | 0.0046 | 3.1 / 8.9 / 42.0 | 4.4 / 14.0 / 57.2 |
+
+A GPU computes `fp16` in float16, so it drifts 6 times as much as the CPU,
+which computes in float32 between casts: about as much as one gray level
+of noise in the relative L2, less in gaze. It is not accuracy: a camera
+run with targets must still compare the two.
+
+### The converter against the onnx-based one
+
+`shrink.py`'s `fp16` is onnxruntime 1.32.0's
+`convert_float_to_float16(model, keep_io_types=True)`, saved with onnx
+1.23.2. `tools/eye_cam_fp16.py` reads the protobuf field by field, writes
+each float32 initializer as float16 (round to nearest even with
+`struct`'s `e` format; a value that would round to zero becomes the
+smallest subnormal of its sign and a finite value past 65504 becomes
+65504, as that converter clamps), adds a Cast after the input and one
+before each output, and writes every other field back unchanged in its
+order. It stops on what this model does not have (Cast or Constant nodes,
+tensor or graph attributes, external or sparse data, other float types).
+
+| Check | Result |
+|---|---|
+| Initializers | 141 in both, the same names, types, shapes and bytes (125 float16, 16 int64) |
+| Nodes | The same 292 (operator, domain, inputs, outputs, name, attributes). The onnx-based converter appends its three casts; ours puts the input's first, so the list stays in topological order |
+| `value_info` | 274 in the onnx-based file (its shape inference), none in ours; ONNX Runtime infers them |
+| `onnx.checker.check_model(full_check=True)` | Passes |
+| Outputs, ONNX Runtime 1.32.0 (`cam_run strips`, 2 threads) | Equal bit for bit on the 815 strips |
+| Size | 10,362,614 bytes (9,437,747 gzip -9), against 10,388,312 (9,440,644; the difference is the `value_info`) |
+| Time and repeatability | 0.5 s on the i5-14500; the same SHA-256 from Python 3.10 and 3.11 and from two runs |
 
 ## Deployment
 
@@ -489,9 +564,10 @@ gives the same bytes.
   docs/eye.md's table): redistribution with the copyright notice and the
   license text. A float16 or INT8 copy is a modified copy, which MIT
   allows; its manifest entry must say it is modified and name the source
-  hash. eye.h reports `yeye_info.model` as `eye-embedding@1.0.0` only for
-  the published hash; a modified copy reads as `sha256:<12 hex>` until
-  eye.h learns the new hash.
+  hash. eye.h reports `yeye_info.model` as `eye-embedding@1.0.0` for the
+  published hash and, from v0.4.1, `eye-embedding@1.0.0+fp16` for the
+  float16 copy below; any other copy reads as `sha256:<12 hex>` until
+  eye.h learns its hash.
 - The training data of the embedding is not named. That is a question
   about the model, not about redistribution, and it does not change with
   the file format.

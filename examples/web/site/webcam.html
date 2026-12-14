@@ -102,7 +102,8 @@ const P = new URLSearchParams(location.search);
 // sets the embedding runtime's threads and ?fthreads=N the face models',
 // ?proxy=0 runs onnxruntime-web on the main thread, ?lanes=0 runs every
 // model on one onnxruntime-web instance, ?workers=1 runs ysp/eye.h's
-// stages on one worker (desc.cam.workers),
+// stages on one worker (desc.cam.workers), ?model=fp32|fp16 picks the
+// embedding model,
 // ?cam=WxH asks the camera for a size, ?fakecam=URL&fw=W&fh=H&fps=F plays
 // raw RGB frames from URL in place of the camera, ?debug=1 logs errors and
 // the video element's counters each second.
@@ -137,10 +138,16 @@ const RUNTIMES = {
 // ?lanes=0 or ?lanes=1 sets it.
 let LANES = false;
 let ORT_FACE = null, ORT_EMB = null;
-const EMB_FILE = 'models/eye_embedding.onnx';
+// The embedding model: float16 compute (tools/eye_cam_fp16.py) where the
+// embedding runs on WebGPU and the adapter has shader-f16, as there it ran
+// faster on an Intel GPU and as fast on an AMD one; float32 elsewhere, as on
+// the wasm execution provider float16 was slower (docs/web.md). ?model=fp32
+// or ?model=fp16 forces one. ysp/eye.h names the model it ran by its hash.
+const EMB_FILES = { fp32: 'models/eye_embedding.onnx', fp16: 'models/eye_embedding_fp16.onnx' };
+let EMB_FILE = EMB_FILES.fp32;
 const FACE_FILES = ['models/face_detector.onnx', 'models/face_landmarks.onnx'];
 const got = {};
-const inf = { rt: '', why: '', adapter: '', eps: [], emb: {}, threads: [0, 0], proxy: true };
+const inf = { rt: '', why: '', adapter: '', f16: false, model: 'fp32', model_why: '', eps: [], emb: {}, threads: [0, 0], proxy: true };
 const coi = window.crossOriginIsolated === true;
 ysp.status.audio = 'none';
 ysp.status.build = coi ? 'asyncify, threads' : 'not run (needs isolation)';
@@ -164,6 +171,7 @@ async function pickRuntime() {
       const a = await navigator.gpu.requestAdapter();
       if (a) {
         inf.adapter = [a.info.vendor, a.info.architecture, a.info.description].filter((x) => x).join(' ');
+        inf.f16 = a.features.has('shader-f16');
         return ['webgpu', 'adapter ' + inf.adapter];
       }
     } catch (e) {
@@ -256,6 +264,7 @@ async function makeSession(o, bytes, index) {
 
 function infText() {
   return 'onnxruntime-web ' + ORT_FACE.env.versions.web + ' ' + inf.rt + ' build (' + inf.why + '); ' + inf.eps.join(', ') +
+    '; embedding model ' + inf.model + ' (' + inf.model_why + ')' +
     '; ' + (LANES ? '2 instances, threads face ' + inf.threads[0] + ', embedding ' + inf.threads[1]
                   : '1 instance, ' + inf.threads[1] + ' threads') + ', ' + (inf.proxy ? 'proxy workers' : 'main thread') +
     '; eye.h workers ' + (Module.wgWorkers === 1 ? 1 : 2) +
@@ -267,7 +276,7 @@ function infText() {
 // runs, the threads, the instances.
 function infShort() {
   const ep = (i) => (inf.eps[i] || '').split(' ')[1] || '?';
-  return 'embedding ' + ep(2) + (ep(2) === 'webgpu' && inf.adapter ? ' (' + inf.adapter + ')' : '') + ', face ' + ep(1) +
+  return 'embedding ' + ep(2) + ' ' + inf.model + (ep(2) === 'webgpu' && inf.adapter ? ' (' + inf.adapter + ')' : '') + ', face ' + ep(1) +
     '; threads ' + (LANES ? inf.threads[0] + '+' + inf.threads[1] : inf.threads[1]) + (inf.proxy ? ', proxy' : ', main thread') +
     '; ' + (LANES ? 2 : 1) + ' ORT, ' + (Module.wgWorkers === 1 ? 1 : 2) + ' eye.h workers';
 }
@@ -279,6 +288,12 @@ async function download() {
   [inf.rt, inf.why] = await pickRuntime();
   const rt = RUNTIMES[inf.rt];
   LANES = P.get('lanes') ? P.get('lanes') !== '0' : inf.rt === 'webgpu';
+  const wm = P.get('model');
+  if (wm === 'fp32' || wm === 'fp16') [inf.model, inf.model_why] = [wm, '?model=' + wm];
+  else if (inf.rt !== 'webgpu') [inf.model, inf.model_why] = ['fp32', 'wasm build'];
+  else [inf.model, inf.model_why] = inf.f16 ? ['fp16', 'WebGPU with shader-f16'] : ['fp32', 'WebGPU without shader-f16'];
+  EMB_FILE = EMB_FILES[inf.model];
+  ysp.status.model = inf.model + ' (' + EMB_FILE + ', ' + inf.model_why + ')';
   // each evaluation of the bundle is its own runtime: its own module state,
   // proxy worker and wasm instance
   await loadScript(rt.script);
@@ -503,7 +518,7 @@ Module.wg = {
            f(o.display.interval_ms.p99, 2) + '  over 1.5 periods ' + o.display.long + ' of ' + o.display.frames +
            '  dropped ' + o.display.dropped);
     L.push('isolated ' + (coi ? 'yes' : 'no') + '  ' + (ysp.status.inference || '').split(';')[0]);
-    L.push('state ' + o.state + '  clock ' + o.clock + '  ' + o.lib);
+    L.push('state ' + o.state + '  clock ' + o.clock + '  ' + o.lib + '  ' + o.model);
     $('wg-stats').textContent = L.join('\n');
   },
 };

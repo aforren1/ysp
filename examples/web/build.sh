@@ -73,8 +73,10 @@ rm -rf "$ma"
 # that is not isolated says so and does not start. onnxruntime-web 1.31.1
 # from npm, checked, and of it only the six files of two builds; its license and third-party notices at the release's commit. The
 # three models from tools/vendor_eye_cam.py, which checks every download
-# and every converted model; the MediaPipe (Apache-2.0) and saccade.js
-# (MIT) licenses beside them. Nothing fetched here is committed.
+# and every converted model, and with --web-fp16 the embedding as float16
+# for pages that run it on WebGPU (faster there on an Intel GPU,
+# docs/web.md); the MediaPipe (Apache-2.0) and saccade.js (MIT) licenses
+# beside them. Nothing fetched here is committed.
 ow=$(mktemp -d)
 curl -fsSL -o "$ow/ort.tgz" https://registry.npmjs.org/onnxruntime-web/-/onnxruntime-web-1.31.1.tgz
 check "$ow/ort.tgz" bdccdb9fbb9ab537247c0c734e9b1d2b1b338b4f2a09faa58f0dc1cfa27c312c
@@ -94,7 +96,7 @@ curl -fsSL -o "$out/ort/LICENSE.txt" "$ortgh/LICENSE"
 curl -fsSL -o "$out/ort/ThirdPartyNotices.txt" "$ortgh/ThirdPartyNotices.txt"
 check "$out/ort/LICENSE.txt" 2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c
 check "$out/ort/ThirdPartyNotices.txt" 143764b952fdb1a7c69ce653bfba74a7744d6a8a573bfb73e235fba356c83de3
-python3 tools/vendor_eye_cam.py --write --no-runtime --models-dir "$out/models"
+python3 tools/vendor_eye_cam.py --write --no-runtime --web-fp16 --models-dir "$out/models"
 curl -fsSL -o "$out/models/LICENSE-MediaPipe.txt" \
      https://raw.githubusercontent.com/google-ai-edge/mediapipe/d94719827cf7103eea9af86968f8112acfba0251/LICENSE
 curl -fsSL -o "$out/models/LICENSE-saccadejs.txt" \
@@ -111,6 +113,10 @@ face_detector.onnx, face_landmarks.onnx: MediaPipe face_landmarker.task
 eye_embedding.onnx: saccade.js eye-embedding 1.0.0. MIT, Josh de Leeuw and
   saccade.js contributors (the repository's license, which covers the
   file): LICENSE-saccadejs.txt.
+eye_embedding_fp16.onnx: the same model with float16 weights and float16
+  compute, written from eye_embedding.onnx (SHA-256 5a1a111e...c73a) by
+  tools/eye_cam_fp16.py: a modified copy, MIT as above. The page loads it
+  where the embedding runs on WebGPU.
 EOF
 rm -rf "$ow"
 # shellcheck disable=SC2086

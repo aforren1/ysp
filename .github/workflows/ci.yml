@@ -350,8 +350,14 @@ jobs:
         with:
           path: ~/ysp-eye-cam-downloads
           key: eye-cam-${{ hashFiles('tools/vendor_eye_cam.py', 'tools/eye_cam_convert.py') }}
+      # --test-data also runs tools/eye_cam_fp16.py and checks its output's
+      # SHA-256 (the float16 embedding examples/web serves); --web-fp16 does
+      # the same for the models folder, as examples/web/build.sh calls it.
       - name: ONNX Runtime, the models and the test data (fetched, verified)
-        run: python3 tools/vendor_eye_cam.py --write --test-data --cache ~/ysp-eye-cam-downloads
+        run: |
+          python3 tools/vendor_eye_cam.py --write --test-data --cache ~/ysp-eye-cam-downloads
+          python3 tools/vendor_eye_cam.py --write --no-runtime --web-fp16 --cache ~/ysp-eye-cam-downloads \
+            --models-dir "$RUNNER_TEMP/web-models"
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"

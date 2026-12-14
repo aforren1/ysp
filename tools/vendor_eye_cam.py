@@ -5,7 +5,8 @@
     uv run --no-project python tools/vendor_eye_cam.py --write      # fetch, convert, write
     uv run --no-project python tools/vendor_eye_cam.py --write --test-data   # also the test data
     uv run --no-project python tools/vendor_eye_cam.py --write --cache DIR   # keep downloads (CI)
-    python3 tools/vendor_eye_cam.py --write --no-runtime --models-dir DIR    # the models only (examples/web)
+    python3 tools/vendor_eye_cam.py --write --no-runtime --models-dir DIR    # the models only
+    python3 tools/vendor_eye_cam.py --write --no-runtime --web-fp16 --models-dir DIR   # and the float16 one (examples/web)
 
 ysp/eye.h never links ONNX Runtime and ships no model. YEYE_BACKEND_WEBCAM
 loads the runtime at run time and reads three ONNX models from a folder.
@@ -37,9 +38,17 @@ What it fetches, each by its exact URL and compared with the SHA-256 below:
     the SHA-256 its releases.json states). The repository's license covers
     the file; the training data is not named.
 
+With --web-fp16, also eye_embedding_fp16.onnx beside the models: the
+embedding as float16 compute, written from the pinned float32 file by
+tools/eye_cam_fp16.py (standard library only, deterministic) and compared
+with its SHA-256 below. examples/web serves it where the embedding runs on
+WebGPU; ysp/eye.h names it eye-embedding@1.0.0+fp16. The default outputs
+stay the float32 files rigs use.
+
 With --test-data, also:
 
   face_landmarker.task itself, for MediaPipe in tests/eye/cam_reference.py.
+  eye_embedding_fp16.onnx (as with --web-fp16), for test_eye_cam ort.
   saccade.js at commit ab632f9e (MIT): packages/core/src/crop.ts, ridge.ts,
     types.ts and the fixtures of test/fixtures/preproc (OpenCV's output, as
     their crop.test.ts uses them). The PNG fixtures are decoded here and
@@ -55,7 +64,8 @@ With --test-data, also:
 
 Nothing here is redistributed: third_party/ is not committed. Downloaded
 files are data; the script parses none of them except the ZIP, TAR and PNG
-containers, by exact member names.
+containers, by exact member names, and with --web-fp16 the embedding's
+protobuf, after its SHA-256 matched.
 """
 import argparse
 import hashlib
@@ -73,6 +83,7 @@ import zlib
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 import eye_cam_convert  # noqa: E402  (beside this file)
+import eye_cam_fp16  # noqa: E402
 
 ORT_TAG = "v1.32.0"
 ORT_URL = "https://github.com/microsoft/onnxruntime/releases/download/%s/%s"
@@ -130,6 +141,8 @@ TASK_MODELS = {
 }
 EMB_URL = "https://saccade.jspsych.org/models/eye-embedding/1.0.0/eye_embedding.onnx"
 EMB_SHA = "5a1a111e37f97bd50fcffccbf6498bf377700d27cd4e3ea5bc5d237541a3c73a"
+EMB_FP16 = "eye_embedding_fp16.onnx"
+EMB_FP16_SHA = "53341c532f61737bbdd331a3ec4e84b0d5a5dfd781a91a809a893e66a43b7b63"
 
 SAC_COMMIT = "ab632f9e84177e40612a0b04f120a4396e797879"
 SAC_URL = "https://raw.githubusercontent.com/jspsych/saccadejs/%s/packages/core/%s"
@@ -306,7 +319,14 @@ def json_numbers_txt(data):
     return ("\n".join(lines) + "\n").encode("ascii")
 
 
-def do_models(dest, cache):
+def emb_fp16(emb):
+    h = eye_cam_fp16.convert(emb)
+    if sha(h) != EMB_FP16_SHA:
+        raise SystemExit("error: the converted %s has SHA-256 %s, expected %s" % (EMB_FP16, sha(h), EMB_FP16_SHA))
+    return h
+
+
+def do_models(dest, cache, web_fp16=False):
     task = fetch(TASK_URL, TASK_SHA, cache, "face_landmarker.task")
     z = zipfile.ZipFile(io.BytesIO(task))
     for member, (msha, outname, osha) in TASK_MODELS.items():
@@ -317,12 +337,18 @@ def do_models(dest, cache):
         if sha(onnx) != osha:
             raise SystemExit("error: the converted %s has SHA-256 %s, expected %s" % (outname, sha(onnx), osha))
         write(os.path.join(dest, outname), onnx)
-    write(os.path.join(dest, "eye_embedding.onnx"), fetch(EMB_URL, EMB_SHA, cache, "eye_embedding.onnx"))
+    emb = fetch(EMB_URL, EMB_SHA, cache, "eye_embedding.onnx")
+    write(os.path.join(dest, "eye_embedding.onnx"), emb)
+    if web_fp16:
+        write(os.path.join(dest, EMB_FP16), emb_fp16(emb))
+    return emb
 
 
-def do_test_data(dest, cache):
+def do_test_data(dest, cache, emb):
     # MediaPipe's own task file, for tests/eye/cam_reference.py
     write(os.path.join(dest, "face_landmarker.task"), fetch(TASK_URL, TASK_SHA, cache, "face_landmarker.task"))
+    # the float16 embedding, for test_eye_cam ort's check against float32
+    write(os.path.join(dest, EMB_FP16), emb_fp16(emb))
     for rel, want in SAC_FILES.items():
         data = fetch(SAC_URL % (SAC_COMMIT, rel), want, cache, "saccadejs_" + rel.replace("/", "_"))
         base = os.path.basename(rel)
@@ -380,6 +406,8 @@ def main():
     ap.add_argument("--cache", help="a folder that keeps the downloads between runs")
     ap.add_argument("--platform", choices=sorted(ORT), help="the runtime's platform (default: the host's)")
     ap.add_argument("--no-runtime", action="store_true", help="skip ONNX Runtime (models only)")
+    ap.add_argument("--web-fp16", action="store_true",
+                    help="also eye_embedding_fp16.onnx, the float16 embedding examples/web serves to WebGPU")
     ap.add_argument("--models-dir", help="write and verify the models here (default: third_party/eye_cam/models)")
     a = ap.parse_args()
     plat = a.platform or host_platform()
@@ -388,6 +416,10 @@ def main():
     ort_dir = os.path.join(ROOT, "third_party", "onnxruntime", plat or "none")
     want = [(os.path.join(models, o), s) for (_, o, s) in TASK_MODELS.values()]
     want.append((os.path.join(models, "eye_embedding.onnx"), EMB_SHA))
+    if a.web_fp16:
+        want.append((os.path.join(models, EMB_FP16), EMB_FP16_SHA))
+    if a.test_data:
+        want.append((os.path.join(tdata, EMB_FP16), EMB_FP16_SHA))
     if not a.no_runtime:
         if plat not in ORT:
             print("no pinned ONNX Runtime for this platform (%s); use --no-runtime" % sys.platform)
@@ -401,9 +433,9 @@ def main():
                 if h is not None and sha(got[m]) != h:
                     raise SystemExit("error: %s in %s has SHA-256 %s, expected %s" % (m, p["archive"], sha(got[m]), h))
                 write(os.path.join(ort_dir, outname), got[m])
-        do_models(models, a.cache)
+        emb = do_models(models, a.cache, a.web_fp16)
         if a.test_data:
-            do_test_data(tdata, a.cache)
+            do_test_data(tdata, a.cache, emb)
     bad = verify(want)
     if bad:
         return 1

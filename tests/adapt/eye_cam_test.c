@@ -843,6 +843,83 @@ static void ort_emb(cam_ctx* c, const char* dir) {
     CHECK(lines == 7 && worst < 1e-6 && worst_w < 1e-7);
 }
 
+/* v0.4.1: the float16 embedding examples/web serves to WebGPU
+ * (tools/eye_cam_fp16.py; its copy in the test data) runs, ysp/eye.h names
+ * it by its hash, and its embeddings of the clips' strips stay near the
+ * float32 model's. On the CPU, ONNX Runtime runs float32 kernels between
+ * casts, so the drift is the weights' rounding: 815 strips of the whole
+ * clip gave 0.0019 max (docs/eye_cam_models.md), these 100 0.0015.
+ * A GPU that computes in float16 drifts more (0.013, docs/web.md); that
+ * is not this check. Ends with the float16 session in nt->s_emb. */
+static void ort_fp16(cam_ctx* c, const char* dir, int threads) {
+    static const char* const clips[2] = { "face384", "face768" };
+    char path[1024], name[32];
+    uint8_t *strips = NULL, *gray;
+    float* ref = NULL;
+    int ns = 0, cap = 0, q, i, k;
+    double emax = 0.0, wmax = 0.0, rel_sum = 0.0, rel_max = 0.0;
+    for (q = 0; q < 2; q++) {
+        int w, h, n;
+        int64_t dt;
+        uint8_t* rgb = read_clip(dir, clips[q], &w, &h, &n, &dt);
+        if (!rgb) continue;
+        gray = (uint8_t*)malloc((size_t)w * h);
+        memset(&c->tr, 0, sizeof c->tr);
+        yeye__cam_smooth_reset(&c->tr.sm);
+        for (i = 0; i < n; i++) {
+            yeye__cam_img im = img_of(rgb + (size_t)i * w * h * 3, w, h, w * 3, 3, 0, 1, 2);
+            if (yeye__cam_frame(c->net, &c->tr, &im, (int64_t)i * dt, 1, gray, &c->cm, &c->out, c->err, sizeof c->err) < 0) break;
+            if (!c->out.face || !c->out.strip_ok) continue;
+            if (ns == cap) {
+                cap = cap ? 2 * cap : 128;
+                strips = (uint8_t*)realloc(strips, (size_t)cap * YEYE__CAM_STRIP);
+                ref = (float*)realloc(ref, sizeof(float) * 129 * (size_t)cap);
+            }
+            memcpy(strips + (size_t)ns * YEYE__CAM_STRIP, c->out.strip, YEYE__CAM_STRIP);
+            ref[129 * ns] = c->out.cal_weight;
+            memcpy(ref + 129 * ns + 1, c->out.emb, sizeof c->out.emb);
+            ns++;
+        }
+        free(gray);
+        free(rgb);
+    }
+    CHECK(ns == 100);   /* 75 frames of face384 and 25 of face768, each with a face */
+    YEYE__ORT(&c->net->ort, yeye__ort_release_t, RELEASE_SESSION)(c->net->s_emb);
+    c->net->s_emb = NULL;
+    snprintf(path, sizeof path, "%s/eye_embedding_fp16.onnx", dir);
+    if (yeye__ort_session(&c->net->ort, path, threads, &c->net->s_emb, c->net->sha[2], c->err, sizeof c->err) != YEYE_OK) {
+        printf("  float16 embedding: %s\n", c->err);
+        CHECK(0);
+        free(strips);
+        free(ref);
+        return;
+    }
+    yeye__cam_model_name(c->net->sha[2], name, sizeof name);
+    CHECK(strcmp(name, "eye-embedding@1.0.0+fp16") == 0);
+    for (i = 0; i < ns; i++) {
+        float e[128], wt;
+        double num = 0.0, den = 0.0, r;
+        CHECK(yeye__cam_embed(c->net, strips + (size_t)i * YEYE__CAM_STRIP, e, &wt, c->err, sizeof c->err) == 0);
+        if (fabs(wt - ref[129 * i]) > wmax) wmax = fabs(wt - ref[129 * i]);
+        for (k = 0; k < 128; k++) {
+            double d = (double)e[k] - ref[129 * i + 1 + k];
+            if (fabs(d) > emax) emax = fabs(d);
+            num += d * d;
+            den += (double)ref[129 * i + 1 + k] * ref[129 * i + 1 + k];
+        }
+        r = sqrt(num / (den > 0.0 ? den : 1.0));
+        rel_sum += r;
+        if (r > rel_max) rel_max = r;
+    }
+    printf("  float16 embedding (%s) vs float32, %d strips of the clips: max |diff| %.3g, |diff|/|e| mean %.4f max %.4f, "
+           "cal_weight max |diff| %.3g\n", name, ns, emax, ns ? rel_sum / ns : 0.0, rel_max, wmax);
+    /* 3.3 times this maximum and 2.6 times the 815 strips': float16 weights,
+     * float32 compute */
+    CHECK(ns > 0 && emax < 0.005 && rel_sum / ns < 0.002 && wmax < 0.001);
+    free(strips);
+    free(ref);
+}
+
 static int ort_mode(const char* dir, int threads, int reps) {
     static const uint8_t emb_sha[32] = { 0x5a, 0x1a, 0x11, 0x1e, 0x37, 0xf9, 0x7b, 0xd5, 0x0f, 0xcf, 0xfc, 0xcb, 0xf6, 0x49, 0x8b, 0xf3,
                                          0x77, 0x70, 0x0d, 0x27, 0xcd, 0x4e, 0x3e, 0xa5, 0xbc, 0x5d, 0x23, 0x75, 0x41, 0xa3, 0xc7, 0x3a };
@@ -855,7 +932,8 @@ static int ort_mode(const char* dir, int threads, int reps) {
      * nothing: a skip, not a pass */
     {
         static const char* const need[] = { "face384.txt", "face768.txt", "ref/emb.txt", "ref/face384_video.lm",
-                                            "ref/face384_image.lm", "ref/face768_video.lm", "ref/face768_image.lm" };
+                                            "ref/face384_image.lm", "ref/face768_video.lm", "ref/face768_image.lm",
+                                            "eye_embedding_fp16.onnx" };
         size_t q;
         for (q = 0; q < sizeof need / sizeof need[0]; q++) {
             snprintf(path, sizeof path, "%s/%s", dir, need[q]);
@@ -886,6 +964,7 @@ static int ort_mode(const char* dir, int threads, int reps) {
         ort_clip(c, dir, "face384", 0, 1);
         ort_clip(c, dir, "face768", 1, reps);
         ort_clip(c, dir, "face768", 0, 1);
+        ort_fp16(c, dir, threads);
     }
     yeye__cam_net_close(c->net);
     yeye__ort_env_close(&c->net->ort);
@@ -1561,6 +1640,23 @@ static void unit_sha(void) {
     CHECK(memcmp(d, two, 32) == 0);
     yeye__sha256_of("", 0, d);
     CHECK(memcmp(d, empty, 4) == 0);
+    {
+        /* yeye_info.model (v0.4.1): the published embedding, the float16
+         * copy tools/eye_cam_fp16.py writes, and any other file */
+        static const uint8_t pub[32] = { 0x5a, 0x1a, 0x11, 0x1e, 0x37, 0xf9, 0x7b, 0xd5, 0x0f, 0xcf, 0xfc,
+                                         0xcb, 0xf6, 0x49, 0x8b, 0xf3, 0x77, 0x70, 0x0d, 0x27, 0xcd, 0x4e,
+                                         0x3e, 0xa5, 0xbc, 0x5d, 0x23, 0x75, 0x41, 0xa3, 0xc7, 0x3a };
+        static const uint8_t f16[32] = { 0x53, 0x34, 0x1c, 0x53, 0x2f, 0x61, 0x73, 0x7b, 0xbd, 0xd3, 0x31,
+                                         0xa3, 0xec, 0x4e, 0x84, 0xb0, 0xd5, 0xa5, 0xdf, 0xd7, 0x81, 0xa9,
+                                         0x1a, 0x80, 0x9a, 0x89, 0x3e, 0x66, 0xa4, 0x3b, 0x7b, 0x63 };
+        yeye_info info;
+        yeye__cam_model_name(pub, info.model, sizeof info.model);
+        CHECK(strcmp(info.model, "eye-embedding@1.0.0") == 0);
+        yeye__cam_model_name(f16, info.model, sizeof info.model);
+        CHECK(strcmp(info.model, "eye-embedding@1.0.0+fp16") == 0);
+        yeye__cam_model_name(abc, info.model, sizeof info.model);
+        CHECK(strcmp(info.model, "sha256:ba7816bf8f01") == 0);
+    }
 }
 
 /* The face pipeline's geometry with no model: anchors, the decode of a

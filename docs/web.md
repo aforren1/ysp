@@ -9,7 +9,8 @@ event's own time; v0.7.2 keeps SDL from leaving the page's fullscreen. `ysp/audi
 onset records from the browser's output timestamps. `ysp/eye.h` v0.3.0 runs its
 webcam backend in a page, with onnxruntime-web for the models; v0.4.0
 overlaps one frame's embedding with the next frame's face models, and the
-page runs the embedding on WebGPU where the browser has it. `examples/web/` has
+page runs the embedding on WebGPU where the browser has it, as a float16
+model where the GPU computes in float16 (v0.4.1 names that model). `examples/web/` has
 six demos and a static site that GitHub Pages serves; each demo works
 with a keyboard on a desktop and by touch alone on a phone or a tablet
 (the webcam demo ran headless only, in Chrome 159 and Firefox 128).
@@ -53,8 +54,10 @@ You need [emsdk](https://emscripten.org/docs/getting_started/downloads.html)
    For the webcam demo it also fetches onnxruntime-web 1.31.1 from npm
    (two of its builds: wasm only, and JSEP with WebGPU) and its license
    from GitHub, and runs `tools/vendor_eye_cam.py
-   --write --no-runtime --models-dir web_site/models`, which fetches and
-   converts the three models. Each download is checked by its SHA-256.
+   --write --no-runtime --web-fp16 --models-dir web_site/models`, which
+   fetches and converts the three models and writes the embedding as float16
+   (`eye_embedding_fp16.onnx`). Each download and each written model is
+   checked by its SHA-256.
    Nothing that the script downloads is committed.
 
 3. Serve the directory and open <http://localhost:8000/>:
@@ -85,8 +88,8 @@ http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[2])),
 ## How to track your gaze with the webcam demo
 
 `webcam.html` needs a camera, a cross-origin isolated page and about
-41 MB of downloads (55 MB where the browser has WebGPU). The frames stay
-in the page.
+41 MB of downloads (45 MB where the browser has WebGPU and the float16
+model runs, 55 MB with the float32 one). The frames stay in the page.
 
 1. Open `webcam.html`. If the page says that it needs cross-origin
    isolation, open it from the site (the service worker isolates it) or
@@ -109,7 +112,8 @@ The panel at the top left shows the camera's rate, the frames fed and
 dropped, the `inference:` line, each stage's time, each model's
 inference calls, the gaze rate and the display's frames while the page
 runs. The `inference:` line, above the stage times, says where each model
-runs (`webgpu` or `wasm`, and the GPU), the threads, whether
+runs (`webgpu` or `wasm`, and the GPU), the embedding model (`fp32` or
+`fp16`), the threads, whether
 onnxruntime-web runs in its proxy workers, and how many runtime instances
 and `ysp/eye.h` workers run. Quote it, with the stage times, in a report.
 The Results table repeats it.
@@ -421,15 +425,15 @@ During a run, `ysp-web.js` and `style.css` give every page:
 |---|---|
 | Build | one, `-pthread` with `PTHREAD_POOL_SIZE=7` (v0.4.0's second worker), 128 MB initial memory, `FORCE_FILESYSTEM`. A page that is not cross-origin isolated shows a note and loads neither the program nor the models |
 | Runtime | onnxruntime-web 1.31.1, SIMD and threads; `env.wasm.proxy = true` (its own worker); graph optimization `all`; spinning off. Where `navigator.gpu` gives an adapter (asked 3 times, 0.5 s apart), the JSEP build (`ort.min.js`): the face models on the wasm execution provider, the embedding on WebGPU, each set on its own instance of the runtime (two lanes). With `?ep=auto` (the default) the page times the embedding on WebGPU and on wasm (the median of 5 runs) and keeps the faster; a WebGPU session that fails falls back to wasm. Else the wasm-only build (`ort.wasm.min.js`), one instance. Threads: the embedding's instance half of `navigator.hardwareConcurrency`, at most 16; the face models' instance at most 4 |
-| Models | written to the program's MEMFS at `/models` after the download; `ysp/eye.h` reads, hashes and hands them to `CreateSessionFromArray` as on a rig |
+| Models | written to the program's MEMFS at `/models` after the download; `ysp/eye.h` reads, hashes and hands them to `CreateSessionFromArray` as on a rig. The embedding: `eye_embedding_fp16.onnx` (float16 compute, `tools/eye_cam_fp16.py`) with the JSEP build where the adapter has `shader-f16`, else `eye_embedding.onnx` (float32), written under the float32 file's name; only the chosen one is fetched. `ysp/eye.h` names it by its hash: `eye-embedding@1.0.0+fp16` or `eye-embedding@1.0.0` (v0.4.1) |
 | Camera | `getUserMedia` (640 x 480 at 30 fps asked, the user-facing camera); each new frame drawn to a 2D canvas, read with `getImageData`, copied into the program's buffer and fed as RGBA32 |
 | New frames | `requestVideoFrameCallback` where the browser has it; else a frame callback that compares the video's frame count (`totalVideoFrames`, else Firefox's `mozPaintedFrames`, else `currentTime`) |
 | Capture time | the first of the frame's `captureTime`, `receiveTime` and `presentationTime`, else the callback's time; `performance.now()` mapped to the ysp_rt clock by `yrt_correlate()` at open. The stats name the source (`clock`) |
 | Keys | Space or C, or a tap: calibrate; V: validate (gaze phase); Esc: stop a procedure; Shift+Esc or Stop: end |
-| Query | `?ep=wasm` or `?ep=webgpu` (WebGPU even where wasm was faster); `?threads=N` the embedding instance's threads; `?fthreads=N` the face models' instance's; `?lanes=0` or `?lanes=1` one instance for all the models, or two; `?workers=1` `ysp/eye.h`'s stages on one worker (`desc.cam.workers`); `?proxy=0` onnxruntime-web on the main thread; `?cam=WxH` the camera size to ask for; `?fakecam=URL&fw=W&fh=H&fps=F` raw RGB frames from URL in place of the camera; `?auto=S` no input: download, start, calibrate when a face shows (or after 3 s), accept, show the gaze for S seconds, end; `?debug=1` errors and the video's counters to the console each second |
-| Stats (every 250 ms) | `cam_fps`, `cam_frames`, `clock`, `future_stamps` (clamped), `cam_interval_ms`, `grab_ms` (the copy on the main thread); `ysp/eye.h`'s `fed`, `dropped`, `processed`, `faces`, `stalls`, `latency_ms` and the stages (wait, detector, landmarks, strip, queue, embedding, total: n, mean, p50, p99, max); per model `inference` (`create_ms`, and the queue, run, back and total times of the newest 1,024 calls); `gaze_hz`, `gaze_valid_hz`; `display` (frames, intervals over 1.5 periods, dropped, period, interval mean, p50, p99); `lib`, `model` |
+| Query | `?ep=wasm` or `?ep=webgpu` (WebGPU even where wasm was faster); `?model=fp32` or `?model=fp16` the embedding model, on either execution provider; `?threads=N` the embedding instance's threads; `?fthreads=N` the face models' instance's; `?lanes=0` or `?lanes=1` one instance for all the models, or two; `?workers=1` `ysp/eye.h`'s stages on one worker (`desc.cam.workers`); `?proxy=0` onnxruntime-web on the main thread; `?cam=WxH` the camera size to ask for; `?fakecam=URL&fw=W&fh=H&fps=F` raw RGB frames from URL in place of the camera; `?auto=S` no input: download, start, calibrate when a face shows (or after 3 s), accept, show the gaze for S seconds, end; `?debug=1` errors and the video's counters to the console each second |
+| Stats (every 250 ms) | `cam_fps`, `cam_frames`, `clock`, `future_stamps` (clamped), `cam_interval_ms`, `grab_ms` (the copy on the main thread); `ysp/eye.h`'s `fed`, `dropped`, `processed`, `faces`, `stalls`, `latency_ms` and the stages (wait, detector, landmarks, strip, queue, embedding, total: n, mean, p50, p99, max); per model `inference` (`create_ms`, and the queue, run, back and total times of the newest 1,024 calls); `gaze_hz`, `gaze_valid_hz`; `display` (frames, intervals over 1.5 periods, dropped, period, interval mean, p50, p99); `lib`, `model` (`yeye_info.model`, also on the panel's last line) |
 | CSV | `t_s` (the frame's capture time on the ysp_rt clock), `x_px`, `y_px` (canvas pixels; empty without gaze), `valid`, `weight` (the model's per-frame weight), `phase` (`preview`, `procedure`, `gaze`) |
-| JSON | the page's status (isolation, clock step, build, inference and `ep`, the panel's `inference:` line, first load), the final stats, the screen's describe line and each calibration and validation (`what`, `result`, `message`; the errors are in pixels in the message, as the page sets no pixels per degree) |
+| JSON | the page's status (isolation, clock step, build, inference and `ep`, the panel's `inference:` line, `model` (the embedding file and why), first load), the final stats, the screen's describe line and each calibration and validation (`what`, `result`, `message`; the errors are in pixels in the message, as the page sets no pixels per degree) |
 
 `ysp/eye.h`'s stage percentiles are upper bounds: to 0.1 ms below 51.2 ms
 and to 1 ms below 562.2 ms, and never above the stage's max (v0.4.0).
@@ -474,7 +478,9 @@ With WebGPU, the JSEP build in place of the wasm-only build:
 | `ort/ort.min.js` (evaluated twice, one instance each) | 371,810 | 98,806 |
 | `ort/ort-wasm-simd-threaded.jsep.mjs` | 47,250 | 15,768 |
 | `ort/ort-wasm-simd-threaded.jsep.wasm` (fetched once, a copy for each instance) | 29,520,971 | 6,877,788 |
-| The four fetched with progress | 55,389,164 | 29,046,935 |
+| `models/eye_embedding_fp16.onnx` (in place of `eye_embedding.onnx`, where the adapter has `shader-f16`) | 10,362,614 | 9,420,918 |
+| The four fetched with progress, float16 embedding | 45,125,210 | 19,449,341 |
+| The four fetched with progress, float32 embedding | 55,389,164 | 29,046,935 |
 
 Whether GitHub Pages compresses `.onnx` and `.wasm` files was not checked.
 
@@ -780,17 +786,86 @@ s with WebGPU, 1.1 to 1.3 s with wasm. saccade.js loaded in 0.9 s on the
 laptop stand-in. The page's status line and the JSON give the first load
 (`first_load`).
 
-Smaller embedding models (`tools/eye_cam_shrink`,
-[eye_cam_models.md](eye_cam_models.md)) were measured and are not served. Float16 throughout
-(`fp16`) ran the embedding in 23.7 ms against 34.4 on the Intel GPU (JSEP)
-and in about the same time on the AMD GPU (11.1 ms, asyncify build); in the demo on the laptop stand-in
-it reached the camera's 30 Hz (embedding 27.7 ms p50), with embeddings
-within 0.013 of float32's (relative L2 0.0038). Int8 convolutions with
-float16 weights (`qdq8conv_fp16w`) ran in 19.6 ms against 37.1 on wasm at
-10 threads (17.8 Hz against 12.2 on the laptop stand-in), within 0.032
-(relative L2 0.0059), and in 91 to 93 ms on WebGPU. Making them needs
-Python's `onnx` and `onnxruntime` packages, which the build jobs do not
-have; float32 stays the model everywhere.
+**The embedding model (v0.4.1, 2026-12-14).** Where the page runs the
+embedding on WebGPU (the JSEP build) and the adapter has `shader-f16`, it
+fetches `eye_embedding_fp16.onnx`: the same model with float16 weights
+and float16 compute, a Cast after the input and before each output, so
+`ysp/eye.h` binds the same float32 buffers. Elsewhere it fetches the
+float32 file. `?model=fp32` or `?model=fp16` forces one. Only the chosen
+file is downloaded, under the float32 file's name in MEMFS, and
+`ysp/eye.h` names what it read by its hash (`eye-embedding@1.0.0+fp16`),
+so the data and the panel say which model ran. `tools/eye_cam_fp16.py`
+writes the file with the Python standard library and `build.sh` gets it
+from `tools/vendor_eye_cam.py --web-fp16`, which pins its SHA-256; the
+check against the onnx-based converter is in
+[eye_cam_models.md](eye_cam_models.md#the-float16-embedding-for-webgpu).
+
+Why float16 compute and not float16 storage: the embedding alone in a
+timing page (headless Chrome 159 on the Linux desktop as above, the 815
+strips of the size study twice, p50 / p99 in ms, load average 0.9 to 7.4):
+
+| Execution provider | float32 | float16 storage (`fp16w`) | float16 compute (`fp16`) |
+|---|---|---|---|
+| WebGPU, Intel UHD 770 | 34.08 / 39.09 | 34.11 / 39.06 | 23.66 / 29.80 |
+| WebGPU, AMD RX 6600 | 11.10 / 21.09 | 10.20 / 22.77 | 10.27 / 23.03 |
+| wasm, 10 threads | 34.36 / 41.99 | 34.19 / 41.03 | 41.31 / 45.52 |
+| wasm, 2 threads, laptop stand-in | 61.21 / 67.95 | 61.40 / 68.34 | 68.91 / 74.25 |
+
+ONNX Runtime folds float16 storage's casts into float32 weights when it
+makes the session, so `fp16w` runs as float32 everywhere. Float16
+compute is 31 % faster on the Intel GPU, the same on the AMD GPU within
+the runs' spread, and 12 to 20 % slower on the wasm execution provider,
+whose kernels run in float32 between casts: so float32 stays the model
+of the wasm-only build. The GPU computes in float16, so it drifts more
+than the CPU: against the native float32 model, embedding max 0.012
+(0.0019 on the CPU), relative L2 0.0038, `cal_weight` 0.003; on the size
+study's synthetic calibrations, gaze 1.3 / 2.9 px median / p95 (`pc`,
+own map) and 4.2 to 4.4 / 9.6 to 10.3 px (`time13`), against 3.1 / 8.9
+and 4.4 / 14.0 px for one gray level of noise on the strips. Not
+accuracy: a camera run with targets must compare the two.
+
+The demo as in "Two instances and two workers" (the face clip as the fake
+camera, `?auto=25`, two instances and two workers, the page's default),
+one run per row, rows one at a time, 2026-12-14; "Desktop, Intel GPU" is
+all 20 CPUs and the default threads with the Intel GPU; float16 rows marked
+"auto" gave no `?model`, the page chose it. p50 / p99 in ms; load average
+before and after each run (another agent's builds ran during the later
+rows, and a remote-desktop streaming server, Sunshine, ran throughout):
+
+| Machine | Model | Landmarks | Embedding | Total | Gaze rate | Frames dropped of fed | Display: long, dropped of frames | Load average |
+|---|---|---|---|---|---|---|---|---|
+| Laptop | float32 | 9.3 / 19.4 | 35.7 / 45.0 | 47.1 / 66.2 | 25.3 Hz | 227 of 1,416 | 15, 6 of 2,816 | 1.1 to 1.9 |
+| Laptop | float32 | 9.4 / 22.3 | 35.8 / 44.8 | 47.6 / 68.2 | 26.2 Hz | 232 of 1,421 | 7, 7 of 2,829 | 5.2 to 4.0 |
+| Laptop | float16 | 7.8 / 22.2 | 27.0 / 33.3 | 35.6 / 55.2 | 30.0 Hz (the camera's) | 81 of 1,423 | 9, 5 of 2,837 | 1.7 to 2.0 |
+| Laptop | float16 (auto) | 9.0 / 79.2 | 27.0 / 57.2 | 37.1 / 147.2 | 30.0 Hz | 138 of 1,429 | 69, 8 of 2,756 | 6.9 to 5.2 |
+| Desktop, AMD GPU | float32 | 8.7 / 15.3 | 24.9 / 30.0 | 34.6 / 44.1 | 30.0 Hz | 50 of 1,394 | 6, 4 of 2,776 | 2.0 to 4.0 |
+| Desktop, AMD GPU | float32 | 8.0 / 14.3 | 22.1 / 30.4 | 30.7 / 39.7 | 30.9 Hz | 52 of 1,395 | 6, 5 of 2,777 | 4.4 to 4.8 |
+| Desktop, AMD GPU | float16 | 9.3 / 13.9 | 17.9 / 27.7 | 27.7 / 37.9 | 30.1 Hz | 50 of 1,393 | 10, 3 of 2,774 | 4.0 to 3.9 |
+| Desktop, AMD GPU | float16 (auto) | 8.5 / 13.4 | 18.3 / 28.9 | 27.4 / 38.5 | 31.0 Hz | 50 of 1,396 | 5, 6 of 2,779 | 4.0 to 4.4 |
+| Desktop, Intel GPU | float32: the page chose wasm (32.6 ms against 35.9 on WebGPU) | 13.5 / 31.4 | 34.4 / 54.2 | 53.2 / 79.2 | 21.6 Hz | 254 of 1,395 | 5, 5 of 2,782 | 3.9 to 9.4 |
+| Desktop, Intel GPU | float16 (WebGPU) | 10.1 / 32.9 | 27.7 / 63.2 | 37.9 / 99.2 | 30.1 Hz | 135 of 1,423 | 56, 11 of 2,789 | 8.7 to 7.4 |
+
+On the laptop stand-in, whose GPU matches a user's Chrome on Windows
+(embedding 40 ms there), float16 took the gaze rate from 25 to 26 Hz to
+the camera's 30 Hz. The 50 frames dropped on the desktop are the frames
+fed while the models loaded. On the AMD GPU the demo's embedding took 22
+to 25 ms with float32 here against 15.1 ms in the table above; why was not
+found (the streaming server is one candidate). The gaze rate is the
+camera's either way.
+
+The page picks the model before the download, by the adapter alone: the
+two models are 30 MB together, and timing both needs both. Where float16
+is chosen and the timed runs then find wasm faster, or the WebGPU
+session fails, the embedding runs float16 on wasm, 12 to 20 % slower than
+float32 there; the `inference:` line shows it (`embedding wasm fp16`), and
+`?model=fp32` avoids it. No GPU here needed that.
+
+Int8 convolutions with float16 weights (`qdq8conv_fp16w`,
+[eye_cam_models.md](eye_cam_models.md)) ran in 19.6 ms against 37.1 on
+wasm at 10 threads (17.8 Hz against 12.2 on the laptop stand-in), within
+0.032 (relative L2 0.0059), and in 91 to 93 ms on WebGPU. Its drift equals
+one gray level of noise and making it needs Python's `onnxruntime`
+quantizer, so it is not served.
 
 **Isolation.** The build needs `SharedArrayBuffer` for its threads, so
 the page needs cross-origin isolation. Without it, the page says so and
