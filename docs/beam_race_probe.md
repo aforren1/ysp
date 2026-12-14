@@ -518,6 +518,22 @@ An opt-in beam-racing present mode, `DXGI_FLIP` only:
    broken clear-color rule).
 8. **Not built yet.** The decision to build it waits for the photodiode
    test, the external-monitor run, and the ANGLE check of item 2.
+9. **Sub-frames (added 2026-12-13).** `ysp/gfx.h` 0.23.0 and
+   `ysp/screen.h` 0.21.0 pack 4 or 12 sub-frames into one frame for the
+   PROPixx's QUAD4X and QUAD12X (docs/dpx.md). The two modes do not
+   combine. The PROPixx waits for a complete input frame before it shows
+   anything (VPixx Application Guide, p. 80), so beam racing gives no
+   latency there. A tear inside a packed frame also puts quadrants from
+   two presents into one frame. The beam-racing mode must refuse a
+   sub-frame layout, and `yscr_set_subframes()` must refuse while the
+   mode is on, each with a named reason. Two parts carry over:
+   - The slice draw of item 4 can use the backend's `pass_region`
+     (scissor and color mask, backend version 6) and the per-segment
+     draw routing that sub-frames added to `ysp/gfx.h`.
+   - The flip record (80 bytes) has no spare bytes left: sub-frames took
+     the last two (`subframes`, `subframes_gen`). The record per slice of
+     item 5 needs its own record kind or a layout change, which is at
+     least a minor version.
 
 ## 6. Hand tests for the user
 
