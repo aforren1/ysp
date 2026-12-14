@@ -1146,8 +1146,10 @@ v0.8.1), and `ysp-audio` is 0.7.2, the header's. The adaptive MEX
 functions and `ysp_color` have no number of their own: `'version'`
 returns the header's.
 
-`ysp-eye` is 0.3.0 (2026-12-14: the header's v0.3.0, whose new
-`desc.cam.ort_api_base` the binding does not bind). 0.2.1.1 (2026-12-14:
+`ysp-eye` is 0.3.1 (2026-12-14: the header's v0.3.1, a fix in the
+EyeLink waits under `desc.now`; no binding change). 0.3.0 (2026-12-14:
+the header's v0.3.0, whose new `desc.cam.ort_api_base` the binding does
+not bind). 0.2.1.1 (2026-12-14:
 the header's v0.2.1, casts only, and
 binding change 1: `Kind`, `EventType`, `EventFlag` and `Tier` are
 `ysp.input`'s classes; 0.2.1 was the header's alone). 0.2.0.1 (2026-12-14): the enums as `IntEnum` and `IntFlag`

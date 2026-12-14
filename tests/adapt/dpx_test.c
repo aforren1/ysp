@@ -1547,7 +1547,14 @@ static void test_thread(void) {
                secs > 0 ? 100.0 * (double)st.reader_cpu_ns / 1e9 / secs : 0.0, (double)st.poll_max_ns / 1e3, n,
                (double)worst / 1e3);
         CHECK(st.polls > 1000);
+#if defined(_WIN32)
+        /* GetThreadTimes() charges whole scheduler ticks (15.6 ms) to the
+         * thread running at the tick: a reader of a few us a poll can show
+         * 0 for seconds (windows-latest CI: 0.0 ms over 2.1 s) */
+        CHECK(st.reader_cpu_ns >= 0);
+#else
         CHECK(st.reader_cpu_ns > 0);
+#endif
     }
 }
 

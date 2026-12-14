@@ -524,12 +524,14 @@ int main(int argc, char** argv) {
         if (auto_s && auto_started && g_phase == PH_PREVIEW) auto_end = 1;   /* the calibration did not fit */
         ygfx_begin(&gfx, &fr);
         if (show_target) {
-            ring_s.x = tx - ring_s.w / 2; ring_s.y = ty - ring_s.h / 2;
-            dot_s.x = tx - dot_s.w / 2; dot_s.y = ty - dot_s.h / 2;
+            /* x, y is the shape's anchor, its center by default */
+            ring_s.x = dot_s.x = tx;
+            ring_s.y = dot_s.y = ty;
             ygfx_draw(&gfx, &ring_s);
             ygfx_draw(&gfx, &dot_s);
         } else if (have_gaze) {
-            gaze_s.x = gx - gaze_s.w / 2; gaze_s.y = gy - gaze_s.h / 2;
+            gaze_s.x = gx;
+            gaze_s.y = gy;
             ygfx_draw(&gfx, &gaze_s);
         }
         ygfx_end(&gfx);

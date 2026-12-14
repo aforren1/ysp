@@ -63,7 +63,7 @@ function test_mex_dpx()
     rgb = ysp_dpx('m16_encode', v);
     check(isa(rgb, 'uint8') && isequal(size(rgb), [size(v), 3]), 'm16 size');
     check(isequal(rgb(:, :, 1), uint8(bitshift(v, -8))) && isequal(rgb(:, :, 2), uint8(bitand(v, 255))) && ...
-          all(rgb(:, :, 3) == 0), 'm16 planes');
+          all(all(rgb(:, :, 3) == 0)), 'm16 planes');
     ov = uint8(reshape(1:numel(v), size(v)));
     [back, ob] = ysp_dpx('m16_decode', ysp_dpx('m16_encode', v, ov));
     check(isequal(back, v) && isequal(ob, ov), 'm16 round trip');
