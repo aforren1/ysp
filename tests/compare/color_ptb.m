@@ -116,7 +116,7 @@ function color_ptb(ptb_dir)
         dir = randn(3, 1);
         s = MaximizeGamutContrast(dir, white);
         h = ysp_color('open', struct('cal', cal, 'background', white'));
-        k = ysp_color('max_scale', h, 'rgb', (white + dir)', 'symmetric');
+        k = ysp_color('max_scale', h, 'rgb', (white + dir)', true);   % symmetric
         ysp_color('close', h);
         worst = max(worst, abs(k - s) / s);
     end

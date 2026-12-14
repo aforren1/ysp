@@ -30,13 +30,25 @@ function example_serial(device)
 
     code = 42;
 
-    h = ysp_serial('open', device, struct('baud', 115200, 'low_latency', true));
+    % parity and flow are names in any case; stop_bits is a count, 1 or 2.
+    h = ysp_serial('open', device, struct('baud', 115200, 'parity', 'none', ...
+                                          'stop_bits', 1, 'flow', 'none', ...
+                                          'low_latency', true));
     cleanup = onCleanup(@() ysp_serial('close', h));   %#ok<NASGU>
 
     info = ysp_serial('info', h);
     fprintf('open %s: %d baud, %d%s%d, low latency %d, async policy %s\n', ...
             info.device, info.baud, info.data_bits, upper(info.parity(1)), ...
             info.stop_bits, info.low_latency, info.async_policy);
+
+    % The modem lines are a cell of the names that are set. A pty or an
+    % adapter without them gives ysp_serial:io.
+    try
+        lines = ysp_serial('lines', h);
+        fprintf('lines set: {%s}\n', strjoin(lines, ', '));
+    catch e
+        fprintf('lines: %s\n', e.message);
+    end
 
     % The box may have sent a boot banner before we opened; drop it.
     ysp_serial('purge', h, 'rx');

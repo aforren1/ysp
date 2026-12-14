@@ -7,8 +7,14 @@
  *     h = ysp_audio('open', struct('backend', 'null'));     % [] or no struct: the default output
  *     b = ysp_audio('tone', h, struct('hz', 1000, 'duration', 0.1, 'peak', 0.03, 'ramp', 0.005));
  *     id = ysp_audio('play_at', h, b, ysp_audio('now') + 0.1);
- *     r = ysp_audio('wait', h, id);                         % r.onset, r.residual_ns, r.tier
+ *     r = ysp_audio('wait', h, id);                         % r.onset, r.residual_ns, r.tier ('sim')
  *     ysp_audio('close', h);
+ *
+ * ENUMS are names only, matched without case (docs/bindings.md, "One way:
+ * enums"): backend, sample, dist, min_tier in; a record's tier, a caps
+ * backend, pos_source and worst_tier, a stream's state, a WAV's format out,
+ * and a record's flags as a cell of names. The tables are ysp.audio's
+ * (bindings/python/ysp_audio/ysp_audio_bind.h); a number is refused.
  *
  * TIMES are seconds (double), converted once to the nearest ns; a negative
  * or NaN time is refused. A record gives the exact ns as int64 beside each
@@ -36,12 +42,14 @@
 #include "ysp_audio_api.h"
 
 #include "ysp_mex_util.h"
+#include "../python/ysp_audio/ysp_audio_bind.h"
+#include "ysp_mex_enum.h"
 
 #include <stddef.h>
 
 /* The binding's own version (README.md, "Versions"); the second output of
  * 'version' is the header's. */
-#define AUM_VERSION "1.0.2"   /* 1.0.2: WAV paths as UTF-8 (ysp/audio.h 0.7.3) */
+#define AUM_VERSION "2.0.0"   /* 2.0.0: names only, in and out (the enum tables); 1.0.2: WAV paths as UTF-8 */
 #define AUM_S_MAX 4611686018.0
 
 /* A path as UTF-8, which ysp/audio.h takes from 0.7.3; mxMalloc'd for this
@@ -236,12 +244,10 @@ static char* aum_opt_str(const mxArray* s, const char* name) {
     return v;
 }
 
-static const char* const aum_backends[] = { "auto", "wasapi", "coreaudio", "alsa", "pulse", "web", "null" };
-static const char* const aum_samples[] = { "f32", "s16", "s24" };
-
-static int aum_opt_enum(const mxArray* s, const char* name, const char* const* names, int n) {
+/* An enum field of a desc struct: its name; absent or [], the default (0). */
+static int aum_opt_enum(const mxArray* s, const char* name, const ysp_enum* e) {
     const mxArray* f = s ? pm_field(s, name) : NULL;
-    return f ? pm_enum(f, name, names, n) : 0;
+    return f ? pm_enum_arg(f, e, name) : 0;
 }
 
 static char* aum_strdup(const char* s) {
@@ -309,10 +315,6 @@ static void aum_fail(aum_audio* a, int code) {
     pm_err(id, "%s", msg && msg[0] ? msg : yau_strerror(code));
 }
 
-static const char* aum_backend_name(int b) {
-    return b >= 0 && b < 7 ? aum_backends[b] : b == YAU_BACKEND_CUSTOM ? "custom" : "?";
-}
-
 /* ---- records ------------------------------------------------------------------ */
 
 static const char* const aum_onset_fields[] = { "id", "target", "target_ns", "onset", "onset_ns", "residual", "residual_ns",
@@ -334,8 +336,8 @@ static mxArray* aum_onset(const yau_onset* r, int pending) {
     mxSetField(s, 0, "rendered_at", mxCreateDoubleScalar(aum_s(r->rendered_at)));
     mxSetField(s, 0, "rendered_at_ns", aum_i64(r->rendered_at));
     mxSetField(s, 0, "buffer_id", mxCreateDoubleScalar((double)r->buffer_id));
-    mxSetField(s, 0, "flags", mxCreateDoubleScalar((double)r->flags));
-    mxSetField(s, 0, "tier", mxCreateDoubleScalar((double)r->tier));
+    mxSetField(s, 0, "flags", pm_flags_out(&yab_e_onset_flag, r->flags));
+    mxSetField(s, 0, "tier", pm_enum_out(&yab_e_tier, r->tier));
     mxSetField(s, 0, "sample", mxCreateDoubleScalar((double)r->sample));
     mxSetField(s, 0, "gap_frames", mxCreateDoubleScalar((double)r->gap_frames));
     mxSetField(s, 0, "pending", mxCreateLogicalScalar(pending != 0));
@@ -356,7 +358,7 @@ static mxArray* aum_caps(aum_audio* a) {
     double r;
     yau_get_caps(&a->au, &c);
     r = c.rate ? (double)c.rate : 1.0;
-    mxSetField(s, 0, "backend", mxCreateString(aum_backend_name(c.backend)));
+    mxSetField(s, 0, "backend", pm_enum_out(&yab_e_backend, c.backend));
     mxSetField(s, 0, "name", mxCreateString(c.name));
     mxSetField(s, 0, "rate", mxCreateDoubleScalar(c.rate));
     mxSetField(s, 0, "channels", mxCreateDoubleScalar(c.channels));
@@ -365,13 +367,13 @@ static mxArray* aum_caps(aum_audio* a) {
     mxSetField(s, 0, "buffer", mxCreateDoubleScalar(c.buffer / r));
     mxSetField(s, 0, "buffer_frames", mxCreateDoubleScalar(c.buffer));
     mxSetField(s, 0, "exclusive", mxCreateLogicalScalar(c.exclusive));
-    mxSetField(s, 0, "pos_source", mxCreateString(c.pos_source == YAU_POS_DEVICE ? "device" : "callback"));
+    mxSetField(s, 0, "pos_source", pm_enum_out(&yab_e_pos_source, c.pos_source));
     mxSetField(s, 0, "drift_ppm", mxCreateDoubleScalar(c.drift_ppm));
     mxSetField(s, 0, "fit_spread", mxCreateDoubleScalar(c.fit_spread_ns / 1e9));
     mxSetField(s, 0, "fit_points", mxCreateDoubleScalar(c.fit_points));
     mxSetField(s, 0, "lead", mxCreateDoubleScalar(aum_s(c.lead_ns)));
     mxSetField(s, 0, "xruns", mxCreateDoubleScalar(c.xruns));
-    mxSetField(s, 0, "worst_tier", mxCreateDoubleScalar(c.worst_tier));
+    mxSetField(s, 0, "worst_tier", pm_enum_out(&yab_e_tier, c.worst_tier));
     mxSetField(s, 0, "os_latency", aum_claim(c.os_latency_ns));
     mxSetField(s, 0, "os_stream_latency", aum_claim(c.os_stream_latency_ns));
     mxSetField(s, 0, "os_latency_src", mxCreateString(c.os_latency_src));
@@ -384,11 +386,10 @@ static mxArray* aum_stream_info(const yau_stream* st) {
     static const char* const f[] = { "state", "started", "ready", "id", "first", "written", "read", "fill", "preroll",
                                      "next", "start_frame", "frames_to_start", "origin", "end", "gaps", "gap_frames",
                                      "discarded" };
-    static const char* const states[] = { "idle", "queued", "waiting", "playing", "ended" };
     yau_stream_info i;
     mxArray* s = mxCreateStructMatrix(1, 1, 17, (const char**)f);
     yau_stream_get_info(st, &i);
-    mxSetField(s, 0, "state", mxCreateString(i.state >= 0 && i.state <= 4 ? states[i.state] : "?"));
+    mxSetField(s, 0, "state", pm_enum_out(&yab_e_stream_state, i.state));
     mxSetField(s, 0, "started", mxCreateLogicalScalar(i.started));
     mxSetField(s, 0, "ready", mxCreateLogicalScalar(i.ready));
     mxSetField(s, 0, "id", mxCreateDoubleScalar((double)i.id));
@@ -454,11 +455,27 @@ static ma_backend aum_ma_backend(int b, int* ok) {
     }
 }
 
+/* miniaudio's backend as the name; '' for one that ysp/audio.h does not
+ * drive (JACK, DirectSound, ...), which miniaudio can pick under 'auto'. */
+static mxArray* aum_ma_backend_out(ma_backend mb) {
+    int b;
+    switch (mb) {
+    case ma_backend_wasapi: b = YAU_BACKEND_WASAPI; break;
+    case ma_backend_coreaudio: b = YAU_BACKEND_COREAUDIO; break;
+    case ma_backend_alsa: b = YAU_BACKEND_ALSA; break;
+    case ma_backend_pulseaudio: b = YAU_BACKEND_PULSE; break;
+    case ma_backend_webaudio: b = YAU_BACKEND_WEB; break;
+    case ma_backend_null: b = YAU_BACKEND_NULL; break;
+    default: return mxCreateString("");
+    }
+    return pm_enum_out(&yab_e_backend, b);
+}
+
 /* The names desc.device matches, from the miniaudio compiled in here (the
  * header lists none). */
 static mxArray* aum_devices(int nrhs, const mxArray* prhs[]) {
     static const char* const f[] = { "name", "default", "backend" };
-    int b = nrhs > 1 ? pm_enum(prhs[1], "backend", aum_backends, 7) : 0, capture = nrhs > 2 ? pm_bool(prhs[2], "capture") : 0, ok;
+    int b = nrhs > 1 ? pm_enum_arg(prhs[1], &yab_e_backend, "backend") : 0, capture = nrhs > 2 ? pm_bool(prhs[2], "capture") : 0, ok;
     ma_backend mb = aum_ma_backend(b, &ok);
     ma_context ctx;
     ma_device_info *pi = NULL, *ci = NULL, *infos;
@@ -473,7 +490,7 @@ static mxArray* aum_devices(int nrhs, const mxArray* prhs[]) {
     for (i = 0; i < n; i++) {
         mxSetField(s, i, "name", mxCreateString(infos[i].name));
         mxSetField(s, i, "default", mxCreateLogicalScalar(infos[i].isDefault != 0));
-        mxSetField(s, i, "backend", mxCreateString(ma_get_backend_name(ctx.backend)));
+        mxSetField(s, i, "backend", aum_ma_backend_out(ctx.backend));
     }
     ma_context_uninit(&ctx);
     return s;
@@ -491,14 +508,18 @@ static mxArray* aum_open(int nrhs, const mxArray* prhs[]) {
     memset(&d, 0, sizeof d);
     d.format.rate = (uint32_t)aum_opt(s, "rate", 48000);
     d.format.channels = (uint16_t)aum_opt(s, "channels", 2);
-    d.format.sample = (uint16_t)aum_opt_enum(s, "sample", aum_samples, 3);
-    d.backend = (yau_backend)aum_opt_enum(s, "backend", aum_backends, 7);
+    d.format.sample = (uint16_t)aum_opt_enum(s, "sample", &yab_e_sample);
+    d.backend = (yau_backend)aum_opt_enum(s, "backend", &yab_e_backend);
     if (d.format.rate == 0 || d.format.channels < 1 || d.format.channels > YAU_MAX_CHANNELS) pm_err("arg", "rate > 0 and channels 1 to 64");
     d.exclusive = aum_opt(s, "exclusive", 0) != 0;
     d.period = (int32_t)aum_frames_of(aum_opt(s, "period", 0), d.format.rate, "period");
     d.voices = (int32_t)aum_opt(s, "voices", 0);
     d.queue = (int32_t)aum_opt(s, "queue", 0);
-    d.min_tier = (int32_t)aum_opt(s, "min_tier", 0);
+    /* 't1' to 't3'; absent or []: off. 'unknown' is no second spelling of off,
+     * and desc.min_tier takes no 'sim' or 'web' (docs/audio.md). */
+    d.min_tier = aum_opt_enum(s, "min_tier", &yab_e_tier);
+    if (s && pm_field(s, "min_tier") && (d.min_tier < YAU_TIER_1 || d.min_tier > YAU_TIER_3))
+        pm_err("arg", "min_tier: 't1', 't2' or 't3'; leave it out for off");
     off = aum_opt(s, "onset_offset", 0);
     if (!(off >= -1.0 && off <= 1.0)) pm_err("arg", "onset_offset: seconds, within +-1");
     d.onset_offset_ns = (int64_t)llround(off * 1e9);
@@ -532,8 +553,8 @@ static mxArray* aum_capture_open(int nrhs, const mxArray* prhs[]) {
     memset(&d, 0, sizeof d);
     d.format.rate = (uint32_t)aum_opt(s, "rate", 48000);
     d.format.channels = (uint16_t)aum_opt(s, "channels", 0);
-    d.format.sample = (uint16_t)aum_opt_enum(s, "sample", aum_samples, 3);
-    d.backend = (yau_backend)aum_opt_enum(s, "backend", aum_backends, 7);
+    d.format.sample = (uint16_t)aum_opt_enum(s, "sample", &yab_e_sample);
+    d.backend = (yau_backend)aum_opt_enum(s, "backend", &yab_e_backend);
     if (d.format.rate == 0 || d.format.channels > YAU_MAX_CHANNELS) pm_err("arg", "rate > 0 and channels 0 to 64");
     d.exclusive = aum_opt(s, "exclusive", 0) != 0;
     d.period = (int32_t)aum_frames_of(aum_opt(s, "period", 0), d.format.rate, "period");
@@ -580,8 +601,8 @@ static mxArray* aum_capture_info(aum_capture* c) {
     mxSetField(s, 0, "buffer", mxCreateDoubleScalar(i.buffer / r));
     mxSetField(s, 0, "exclusive", mxCreateLogicalScalar(i.exclusive));
     mxSetField(s, 0, "fit_ready", mxCreateLogicalScalar(i.fit_ready));
-    mxSetField(s, 0, "pos_source", mxCreateString(i.pos_source == YAU_POS_DEVICE ? "device" : "callback"));
-    mxSetField(s, 0, "tier", mxCreateDoubleScalar(i.tier));
+    mxSetField(s, 0, "pos_source", pm_enum_out(&yab_e_pos_source, i.pos_source));
+    mxSetField(s, 0, "tier", pm_enum_out(&yab_e_tier, i.tier));
     mxSetField(s, 0, "drift_ppm", mxCreateDoubleScalar(i.drift_ppm));
     mxSetField(s, 0, "fit_spread", mxCreateDoubleScalar(i.fit_spread_ns / 1e9));
     mxSetField(s, 0, "fit_points", mxCreateDoubleScalar(i.fit_points));
@@ -645,7 +666,7 @@ YSP_SHARE_MEX_ENTRY void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const 
         plhs[0] = mxCreateStructMatrix(1, 1, 6, (const char**)f);
         mxSetField(plhs[0], 0, "rate", mxCreateDoubleScalar(info.rate));
         mxSetField(plhs[0], 0, "channels", mxCreateDoubleScalar(info.channels));
-        mxSetField(plhs[0], 0, "format", mxCreateDoubleScalar(info.format));
+        mxSetField(plhs[0], 0, "format", pm_enum_out(&yab_e_wav_format, info.format));
         mxSetField(plhs[0], 0, "frames", mxCreateDoubleScalar((double)info.frames));
         mxSetField(plhs[0], 0, "duration", mxCreateDoubleScalar(info.rate ? (double)info.frames / info.rate : 0.0));
         mxSetField(plhs[0], 0, "rf64", mxCreateLogicalScalar(info.rf64));
@@ -800,7 +821,6 @@ YSP_SHARE_MEX_ENTRY void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const 
         static const char* const tf[] = { "hz", "duration", "peak", "ramp", "phase", "channels", "id" };
         static const char* const nf[] = { "duration", "rms", "ramp", "seed", "dist", "channels", "id" };
         static const char* const cf[] = { "peak", "duration", "id" };
-        static const char* const dists[] = { "gauss", "uniform" };
         const mxArray* s;
         yau_buf b;
         pm_nargs(nrhs, 3, "b = ysp_audio('tone' | 'noise' | 'click', h, struct)");
@@ -824,7 +844,7 @@ YSP_SHARE_MEX_ENTRY void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const 
             d.rms = (float)aum_opt(s, "rms", 0);
             d.ramp_ns = aum_s_ns(aum_opt(s, "ramp", 0), "ramp");
             d.seed = pm_field(s, "seed") ? pm_u64(pm_field(s, "seed"), "seed") : 0;
-            d.dist = aum_opt_enum(s, "dist", dists, 2);
+            d.dist = aum_opt_enum(s, "dist", &yab_e_dist);
             d.channels = (uint16_t)aum_opt(s, "channels", 1);
             b = yau_noise(&a->au, &d);
         } else {
@@ -936,14 +956,12 @@ YSP_SHARE_MEX_ENTRY void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const 
         d.channels = (uint16_t)aum_opt(o, "channels", 0);
         d.frames = aum_frames_of(aum_opt(o, "ring", 0), aum_rate(a), "ring");
         pre = o ? pm_field(o, "preroll") : NULL;
+        /* Seconds; 0 starts at once (YAU_PREROLL_NONE); absent or [], a quarter
+         * of the ring. */
         if (pre) {
-            if (mxIsChar(pre)) {
-                if (!pm_lower_eq(pm_string(pre, "preroll"), "none")) pm_err("arg", "preroll: seconds, or 'none'");
-                d.preroll = YAU_PREROLL_NONE;
-            } else {
-                d.preroll = aum_frames_of(pm_scalar(pre, "preroll"), aum_rate(a), "preroll");
-                if (d.preroll == 0) d.preroll = YAU_PREROLL_NONE;
-            }
+            if (!mxIsNumeric(pre)) pm_err("arg", "preroll: seconds (0: start at once)");
+            d.preroll = aum_frames_of(pm_scalar(pre, "preroll"), aum_rate(a), "preroll");
+            if (d.preroll == 0) d.preroll = YAU_PREROLL_NONE;
         }
         d.first = (int64_t)aum_opt(o, "first", 0);
         d.id = (uint32_t)aum_opt(o, "id", 0);

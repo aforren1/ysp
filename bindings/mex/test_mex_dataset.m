@@ -11,6 +11,7 @@ function test_mex_dataset()
     addpath(here);
     [v, vh] = ysp_dataset('version');
     fprintf('ysp_dataset %s (ysp/dataset.h %s)\n', v, vh);
+    check(strcmp(v, '2.0.0'), 'version');
     root = tempname();
     mkdir(root);
     cleanup = onCleanup(@() rmdir(root, 's')); %#ok<NASGU>
@@ -163,11 +164,16 @@ function test_mex_dataset()
     expect_error('ysp_dataset:arg', @() ysp_dataset('open', struct('dir', fullfile(root, 'a'), 'trial_cols', {{'x', 'int'}}, ...
                                                              'session', struct('closed', true))));
     expect_error('ysp_dataset:arg', @() ysp_dataset('open', struct('dir', fullfile(root, 'a'), 'trial_cols', {{'x', 'float32'}})));
+    % one name per type: the second names are gone, and a number is refused
+    bad = {'float', 'str', 'logical', 'char', 3, 1};
+    for i = 1:numel(bad)
+        expect_error('ysp_dataset:arg', @() ysp_dataset('open', struct('dir', fullfile(root, 'a'), 'trial_cols', {{'x', bad{i}}})));
+    end
     expect_error('ysp_dataset:arg', @() ysp_dataset('open', struct('dir', fullfile(root, 'a'), 'trial_col', {{'x', 'int'}})));
     check(exist(fullfile(root, 'a'), 'dir') == 0, 'a refused open makes nothing');
 
     % ---- close alone finishes; sync
-    h = ysp_dataset('open', struct('dir', fullfile(root, 'b'), 'trial_cols', {{'x', 'int'}}, 'sync', true));
+    h = ysp_dataset('open', struct('dir', fullfile(root, 'b'), 'trial_cols', {{'x', 'INT'}}, 'sync', true));   % any case
     ysp_dataset('write_trial', h, 'x', 1);
     ysp_dataset('close', h);
     s = session(fullfile(root, 'b'));
@@ -208,7 +214,51 @@ function test_mex_dataset()
     unfinished(d, {'x', '7'});
     expect_error('ysp_dataset:handle', @() ysp_dataset('rows', h));   % a new table after the reload
 
+    check_signatures(here, root);
     fprintf('PASS (%d checks)\n', YSP_DS_CHECKS);
+end
+
+function check_signatures(here, root)
+    % functionSignatures.json (MATLAB's tab completion) matches the MEX
+    txt = fileread(fullfile(here, 'functionSignatures.json'));
+    jsondecode(txt);   % parses
+    k0 = strfind(txt, '"ysp_dataset": {');
+    check(~isempty(k0), 'signatures: a ysp_dataset entry');
+    ent = entry(txt, k0(1));
+    tok = regexp(ent, '"name": "command",\s*"kind": "required",\s*"type": \[\s*"char",\s*"choices=\{([^}]*)\}"', 'tokens');
+    cmds = {};
+    for i = 1:numel(tok), cmds = [cmds, choices(tok{i}{1})]; end %#ok<AGROW>
+    check(numel(cmds) == 18 && numel(unique(cmds)) == numel(cmds), 'signatures: %d commands', numel(cmds));
+    for i = 1:numel(cmds)
+        try
+            ysp_dataset(cmds{i});
+        catch e
+            check(isempty(strfind(e.message, 'unknown command')), 'signatures: %s is a command', cmds{i}); %#ok<STREMP>
+        end
+    end
+    % a column's type sits in a cell of the 'open' struct, whose values
+    % MATLAB does not complete: the names the MEX lists are the seven types
+    msg = '';
+    try, ysp_dataset('open', struct('dir', fullfile(root, 'sig'), 'trial_cols', {{'x', 'y'}})); catch e, msg = e.message; end
+    check(isequal(choices(msg(strfind(msg, 'one of'):end)), {'int', 'int64', 'double', 'bool', 'string', 'time', 'const'}), ...
+          'signatures: the type names (%s)', msg);
+end
+
+function c = choices(list)
+    % "'a','b'" to {'a', 'b'}
+    c = cellfun(@(t) t{1}, regexp(list, '''([a-z0-9_]+)''', 'tokens'), 'UniformOutput', false);
+end
+
+function ent = entry(txt, k)
+    % the text of the JSON object that starts at the first brace after k
+    b = k - 1 + strfind(txt(k:end), '{');
+    b = b(1);
+    depth = 0;
+    for i = b:numel(txt)
+        if txt(i) == '{', depth = depth + 1; elseif txt(i) == '}', depth = depth - 1; end
+        if depth == 0, break; end
+    end
+    ent = txt(b:i);
 end
 
 function crash_check(root, here)

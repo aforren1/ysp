@@ -15,7 +15,8 @@ function test_mex_audio()
     % The null device's fit is of callback times on the real clock; a loaded
     % machine moves it by more than a frame. The plumbing checks allow 5 ms.
     TOL = 5e6; TOLF = 240;                       % ns, frames
-    UNCONFIRMED = 64; LATE = 2; CANCELED = 4; STOPPED = 8; SIM = 4;
+    % Enums are names, in any case; a record's flags are a cell of names
+    % (docs/bindings.md, "One way: enums").
 
     % ---- module commands
     [t, tns] = ysp_audio('now');
@@ -23,15 +24,19 @@ function test_mex_audio()
     check(abs(ysp_audio('db', -20) - 0.1) < 1e-6, 'db');
     d = ysp_audio('devices', 'null');
     check(numel(d) == 1 && d(1).default && ~isempty(strfind(d(1).name, 'NULL')), 'the null device list');
+    check(strcmp(d(1).backend, 'null'), 'a device''s backend is the name');
+    check(strcmp(ysp_audio('devices', 'Null').backend, 'null'), 'a name in any case');
     check(isstruct(ysp_audio('devices')), 'the default device list');
     expect_error('ysp_audio:arg', @() ysp_audio('devices', 'nosuch'));
+    expect_error('ysp_audio:arg', @() ysp_audio('devices', 6));   % no number form
 
     % ---- open
-    h = ysp_audio('open', struct('backend', 'null'));
+    h = ysp_audio('open', struct('backend', 'NULL', 'sample', 'F32'));
     check(isa(h, 'uint64') && ysp_audio('is_open', h), 'open the null device');
     c = ysp_audio('caps', h);
     check(strcmp(c.backend, 'null') && c.rate == 48000 && c.channels == 2 && c.period_frames == 480, 'caps');
     check(abs(c.period - 0.01) < 1e-12 && strcmp(c.pos_source, 'callback') && isempty(c.os_latency), 'caps in seconds, no claim');
+    check(ischar(c.worst_tier), 'caps: worst_tier is a name');
     check(~isempty(strfind(ysp_audio('describe', h), 'backend=Null')), 'describe');
     [l, lns] = ysp_audio('lead', h);
     % Below 0 while the next callback is more than a period late on the
@@ -42,6 +47,18 @@ function test_mex_audio()
     check(l > -0.5 && l < 0.5, 'lead: within 0.5 s, maybe negative or above two periods');
     expect_error('ysp_audio:open', @() ysp_audio('open', struct('device', 'no such device name')));
     expect_error('ysp_audio:arg', @() ysp_audio('open', struct('backend', 'null', 'chanels', 2)));
+    expect_error('ysp_audio:arg', @() ysp_audio('open', struct('backend', 6)));
+    expect_error('ysp_audio:arg', @() ysp_audio('open', struct('backend', 'null', 'sample', 0)));
+    expect_error('ysp_audio:arg', @() ysp_audio('open', struct('backend', 'null', 'sample', 'f64')));
+    % min_tier: 't1' to 't3', absent for off; 'unknown', 'sim', 'web' and numbers refused
+    for bad = {'unknown', 'sim', 'web', 3, 'tier_3'}
+        expect_error('ysp_audio:arg', @() ysp_audio('open', struct('backend', 'null', 'min_tier', bad{1})));
+    end
+    ht = ysp_audio('open', struct('backend', 'null', 'min_tier', 'T2'));
+    bt = ysp_audio('click', ht, struct('peak', 0.1));
+    rt = ysp_audio('wait', ht, ysp_audio('play_at', ht, bt, ysp_audio('now') + 0.1));
+    check(strcmp(rt.tier, 'sim') && has(rt.flags, 'below_tier'), 'min_tier t2: a sim onset is below_tier');
+    ysp_audio('close', ht);
 
     % ---- synthesis
     b = ysp_audio('tone', h, struct('hz', 1000, 'duration', 0.1, 'peak', 0.25, 'ramp', 0.005, 'id', 9));
@@ -53,6 +70,11 @@ function test_mex_audio()
     n1 = ysp_audio('samples', ysp_audio('noise', h, struct('duration', 0.05, 'rms', 0.05, 'seed', 7)));
     n2 = ysp_audio('samples', ysp_audio('noise', h, struct('duration', 0.05, 'rms', 0.05, 'seed', uint64(7))));
     check(isequal(n1, n2) && abs(sqrt(mean(double(n1) .^ 2)) - 0.05) < 0.005, 'noise: seed and rms');
+    n3 = ysp_audio('samples', ysp_audio('noise', h, struct('duration', 0.05, 'rms', 0.05, 'seed', 7, 'dist', 'Gauss')));
+    check(isequal(n1, n3), 'noise: dist ''gauss'' is the default');
+    nu = ysp_audio('samples', ysp_audio('noise', h, struct('duration', 0.05, 'rms', 0.4, 'dist', 'uniform')));
+    check(max(abs(nu)) <= 1, 'noise: dist ''uniform''');
+    expect_error('ysp_audio:arg', @() ysp_audio('noise', h, struct('duration', 0.05, 'rms', 0.05, 'dist', 1)));
     expect_error('ysp_audio:arg', @() ysp_audio('noise', h, struct('duration', 1, 'rms', 0.4, 'seed', 1)));
     cl = ysp_audio('samples', ysp_audio('click', h, struct('peak', 0.5)));
     check(isequal(cl, single(0.5)), 'a click of one frame');
@@ -70,11 +92,12 @@ function test_mex_audio()
     t = ysp_audio('now') + 0.15;
     id = ysp_audio('play_at', h, beep, t);
     r0 = ysp_audio('result', h, id);
-    check(r0.pending && bitand(r0.flags, 1), 'pending before the onset');
+    check(r0.pending && has(r0.flags, 'pending') && strcmp(r0.tier, 'unknown'), 'pending before the onset');
     r = ysp_audio('wait', h, id, Inf);   % INT64_MAX ns: overflowed before ysp/audio.h 0.7.2
-    check(~r.pending && r.tier == SIM && r.buffer_id == 4 && bitand(r.flags, UNCONFIRMED), 'the record: tier SIM, unconfirmed');
+    check(~r.pending && strcmp(r.tier, 'sim') && r.buffer_id == 4 && has(r.flags, 'unconfirmed'), 'the record: tier sim, unconfirmed');
+    check(iscell(r.flags) && size(r.flags, 1) == 1, 'flags: a 1 x n cell of names');
     check(isa(r.target_ns, 'int64') && abs(double(r.target_ns) - t * 1e9) <= 1, 'target, exact ns');
-    check(r.residual_ns == r.onset_ns - r.target_ns && abs(double(r.residual_ns)) <= TOL && ~bitand(r.flags, LATE), 'on its time');
+    check(r.residual_ns == r.onset_ns - r.target_ns && abs(double(r.residual_ns)) <= TOL && ~has(r.flags, 'late'), 'on its time');
     f = ysp_audio('frame_at', h, r.onset);
     check(abs(f - r.start_frame) <= TOLF, 'frame_at');
     [s, sns] = ysp_audio('time_of', h, f);
@@ -83,13 +106,13 @@ function test_mex_audio()
     r = ysp_audio('wait', h, id, 2);
     check(r.sample == 48 && r.buffer_id == 3, 'play with options');
     r = ysp_audio('wait', h, ysp_audio('play_at', h, beep, ysp_audio('now') - 0.1));
-    check(bitand(r.flags, LATE) ~= 0, 'already past: LATE');
+    check(has(r.flags, 'late'), 'already past: late');
 
     % ---- cancel, stop, gain
     id = ysp_audio('play_at', h, beep, ysp_audio('now') + 1);
     ysp_audio('cancel', h, id);
     r = ysp_audio('wait', h, id);
-    check(bitand(r.flags, CANCELED) && r.start_frame == -1, 'cancel');
+    check(has(r.flags, 'canceled') && r.start_frame == -1, 'cancel');
     long = ysp_audio('tone', h, struct('hz', 300, 'duration', 0.2, 'peak', 0.03));
     id = ysp_audio('play', h, long, struct('at', ysp_audio('now') + 0.1, 'loops', -1));
     ysp_audio('gain', h, id, -12, ysp_audio('now') + 0.15, 0.01);
@@ -102,7 +125,7 @@ function test_mex_audio()
         ysp_audio('update', h);
         r = ysp_audio('result', h, id);
     end
-    check(bitand(r.flags, STOPPED) && r.end_frame > r.start_frame, 'stop with a ramp');
+    check(has(r.flags, 'stopped') && r.end_frame > r.start_frame, 'stop with a ramp');
 
     % ---- refusals
     expect_error('ysp_audio:arg', @() ysp_audio('play_at', h, beep, -1));
@@ -113,7 +136,7 @@ function test_mex_audio()
     expect_error('ysp_audio:timeout', @() ysp_audio('wait', h, id, 0.02));
     ysp_audio('cancel', h, id);
     r = ysp_audio('wait', h, id, Inf);
-    check(~r.pending && bitand(r.flags, CANCELED), 'wait with Inf on a canceled sound');
+    check(~r.pending && has(r.flags, 'canceled'), 'wait with Inf on a canceled sound');
     ysp_audio('wait', h, id);
     ysp_audio('arena_reset', h);
     expect_error('ysp_audio:arg', @() ysp_audio('play_at', h, beep, 0));
@@ -131,13 +154,22 @@ function test_mex_audio()
     check(i1.started && i1.origin == r.start_frame && abs(ysp_audio('sample_at', st, r.onset)) <= TOLF, 'origin and sample_at');
     ysp_audio('stream_end', st);
     ysp_audio('stream_close', st);
+    % preroll: seconds; 0 starts at once; absent, a quarter of the ring
+    s1 = ysp_audio('stream_open', h, struct('channels', 1, 'ring', 0.5));
+    s2 = ysp_audio('stream_open', h, struct('channels', 1, 'ring', 0.5, 'preroll', 0.01));
+    s3 = ysp_audio('stream_open', h, struct('channels', 1, 'ring', 0.5, 'preroll', 0));
+    check(ysp_audio('stream_info', s1).preroll == 6000 && ysp_audio('stream_info', s2).preroll == 480 && ...
+          ysp_audio('stream_info', s3).preroll <= 0, 'preroll in seconds, 0 for none');
+    expect_error('ysp_audio:arg', @() ysp_audio('stream_open', h, struct('channels', 1, 'preroll', 'none')));
+    expect_error('ysp_audio:arg', @() ysp_audio('stream_open', h, struct('channels', 1, 'preroll', true)));
+    ysp_audio('stream_close', s1); ysp_audio('stream_close', s2); ysp_audio('stream_close', s3);
     expect_error('ysp_audio:handle', @() ysp_audio('stream_write', st, 0));
 
     % ---- WAV files
     p = [tempname() '.wav'];
     audiowrite(p, 0.03 * ones(4800, 1), 48000, 'BitsPerSample', 16);
     info = ysp_audio('wav_info', p);
-    check(info.rate == 48000 && info.frames == 4800 && info.channels == 1, 'wav_info');
+    check(info.rate == 48000 && info.frames == 4800 && info.channels == 1 && strcmp(info.format, 's16'), 'wav_info');
     w = ysp_audio('wav_open', h, p, struct('id', 11));
     check(ysp_audio('wav_wants', w) && ysp_audio('wav_feed', w) == 4800, 'wav_feed');
     t = ysp_audio('now') + 0.15;
@@ -178,7 +210,7 @@ function test_mex_audio()
     % ---- capture of the null input
     cp = ysp_audio('capture_open', struct('backend', 'null', 'channels', 1, 'ring', 0.5));
     ci = ysp_audio('capture_info', cp);
-    check(ci.tier == SIM && ci.rate == 48000 && ci.channels == 1, 'capture_open');
+    check(strcmp(ci.tier, 'sim') && strcmp(ci.pos_source, 'callback') && ci.rate == 48000 && ci.channels == 1, 'capture_open');
     pause(0.1);
     [cx, first] = ysp_audio('capture_read', cp);
     check(isa(cx, 'single') && size(cx, 2) == 1 && size(cx, 1) > 0 && all(cx == 0) && first >= 0, 'capture_read');
@@ -186,8 +218,62 @@ function test_mex_audio()
     check(isa(ctns, 'int64') && abs(ysp_audio('capture_frame_at', cp, ct) - first) <= 1, 'capture times');
     ysp_audio('capture_close', cp);
     expect_error('ysp_audio:handle', @() ysp_audio('capture_info', cp));
+    expect_error('ysp_audio:arg', @() ysp_audio('capture_open', struct('backend', 'null', 'sample', 1)));
+
+    % ---- functionSignatures.json (MATLAB's tab completion) matches the MEX
+    txt = fileread(fullfile(here, 'functionSignatures.json'));
+    jsondecode(txt);   % parses
+    k0 = strfind(txt, '"ysp_audio": {');
+    check(~isempty(k0), 'signatures: a ysp_audio entry');
+    ent = entry(txt, k0(1));
+    tok = regexp(ent, '"name": "command",\s*"kind": "required",\s*"type": \[\s*"char",\s*"choices=\{([^}]*)\}"', 'tokens');
+    cmds = {};
+    for i = 1:numel(tok), cmds = [cmds, choices(tok{i}{1})]; end %#ok<AGROW>
+    check(numel(cmds) == 50 && numel(unique(cmds)) == numel(cmds), 'signatures: %d commands', numel(cmds));
+    for i = 1:numel(cmds)
+        msg = '';
+        try
+            if any(strcmp(cmds{i}, {'open', 'capture_open'}))
+                % a field the open refuses before it opens: no real device
+                ysp_audio(cmds{i}, struct('no_such_field', 1));
+            else
+                ysp_audio(cmds{i});
+            end
+        catch e
+            msg = e.message;
+        end
+        check(isempty(strfind(msg, 'unknown command')), 'signatures: %s is a command', cmds{i}); %#ok<STREMP>
+    end
+    % the backend names of 'devices' are the ones the MEX takes
+    tok = regexp(ent, '"name": "backend",\s*"kind": "ordered",\s*"type": \[\s*"char",\s*"choices=\{([^}]*)\}"', 'tokens');
+    msg = '';
+    try, ysp_audio('devices', 'nosuch'); catch e, msg = e.message; end
+    check(numel(tok) == 1 && isequal(choices(tok{1}{1}), choices(msg(strfind(msg, 'one of'):end))), ...
+          'signatures: devices backend names (%s)', msg);
 
     fprintf('PASS (%d checks)\n', YSP_AU_CHECKS);
+end
+
+function tf = has(flags, name)
+    % a record's flags: a cell of names
+    tf = iscell(flags) && any(strcmp(flags, name));
+end
+
+function c = choices(list)
+    % "'a','b'" to {'a', 'b'}
+    c = cellfun(@(t) t{1}, regexp(list, '''([a-z0-9_+]+)''', 'tokens'), 'UniformOutput', false);
+end
+
+function ent = entry(txt, k)
+    % the text of the JSON object that starts at the first brace after k
+    b = k - 1 + strfind(txt(k:end), '{');
+    b = b(1);
+    depth = 0;
+    for i = b:numel(txt)
+        if txt(i) == '{', depth = depth + 1; elseif txt(i) == '}', depth = depth - 1; end
+        if depth == 0, break; end
+    end
+    ent = txt(b:i);
 end
 
 function check(cond, msg, varargin)

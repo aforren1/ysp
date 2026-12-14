@@ -39,16 +39,23 @@ it requires. The four adaptive-method sources also include
 `ysp_mex_util.h`, a binding-internal header with the handle table and the
 argument helpers; a copy of one of those sources needs that file beside it.
 
-[test_mex.m](test_mex.m) runs the key checks of the four adaptive modules and
-of `ysp_serial` and the time units of `ysp_parallel` (no port needed) in
-MATLAB or Octave and prints `PASS` with the number of checks. Without a port it checks `ysp_serial`'s
-arguments and handles only; with the environment variable
-`YSP_TEST_ECHO_PORT` set to the port of an echo board (`firmware/ysp_echo`)
-it also runs the async reader on a 2000-line stream.
+[test_mex.m](test_mex.m) runs the key checks of the four adaptive modules in
+MATLAB or Octave and prints `PASS` with the number of checks.
+[test_mex_serial.m](test_mex_serial.m) and
+[test_mex_parallel.m](test_mex_parallel.m) check `ysp_serial` and
+`ysp_parallel` the same way. Without a port they check the arguments, the
+names and the handles only. With the environment variable `YSP_TEST_PTY`
+set to a pty (Linux, macOS), `test_mex_serial` also checks the names that
+`info`, `lines` and `purge` use. With `YSP_TEST_ECHO_PORT` set to the port
+of an echo board (`firmware/ysp_echo`), it also runs the async reader on a
+2000-line stream.
 [test_mex_color.m](test_mex_color.m) does
-the same for `ysp_color` (compiles nothing but ysp/color.h and
-`ysp_mex_util.h`); `tests/compare/color_ptb.m` compares it with
-Psychtoolbox's colorimetric code.
+the same for `ysp_color` (compiles nothing but ysp/color.h, its enum
+tables and `ysp_mex_util.h`); `tests/compare/color_ptb.m` compares it with
+Psychtoolbox's colorimetric code. `ysp_color` 2.0.0 takes and gives enums
+as names only (a space `'display_p3'`, not `'display-p3'` or 12), and
+`max_scale` and `ring` take a logical `symmetric` in place of `'one'` and
+`'symmetric'` (docs/color.md, "Enums").
 [test_mex_rt.m](test_mex_rt.m) does the same for `ysp_rt` (compiles
 ysp/rt.h and `ysp_mex_util.h`); it needs no device.
 [test_mex_device.m](test_mex_device.m) checks `ysp_device` and
@@ -120,7 +127,7 @@ linker a list of both.
 ports = ysp_parallel('list');                 % struct array: name/backend/base_addr
 
 h = ysp_parallel('open');                      % platform defaults
-% h = ysp_parallel('open', '/dev/parport1');   % ppdev device (Linux)
+% h = ysp_parallel('open', 'ppdev', '/dev/parport1');  % ppdev device (Linux)
 % h = ysp_parallel('open', 'direct', 888);     % raw x86 I/O @ base (root)
 % h = ysp_parallel('open', 'inpout', 888);     % Windows inpout @ base
 
@@ -129,11 +136,30 @@ d = ysp_parallel('read',   h);                 % read data register (uint8)
 ysp_parallel('setdir',     h, true);           % data direction: input
 ysp_parallel('pulse',      h, 85, 0.002);      % blocking 2 ms pulse (seconds)
 ysp_parallel('pulseasync', h, 85, 0.002);      % non-blocking pulse
-s = ysp_parallel('status', h);                 % status register
-c = ysp_parallel('control', h);                % read control register
-ysp_parallel('control',    h, 4);              % write control register
+s = ysp_parallel('status', h);                 % status lines set: {'ack', 'busy'}
+c = ysp_parallel('control', h);                % control lines set: {'init'}
+ysp_parallel('control',    h, {'init', 'select'});  % set these, clear the rest
 ysp_parallel('close',      h);
 ```
+
+The backend, the status lines and the control lines are names, matched
+without case. A number in their place raises `ysp_parallel:arg`. The data
+byte stays a number, because a trigger code is a number.
+
+| Set | Names |
+|---|---|
+| backend | `'default'`, `'ppdev'`, `'direct'`, `'inpout'` |
+| status | `'error'`, `'select'`, `'paper'`, `'ack'`, `'busy'` |
+| control | `'strobe'`, `'autofeed'`, `'init'`, `'select'`, `'dir'` |
+
+`'status'` and `'control'` return a cell row of the names that are set, in
+the order of the table. The register bits without a name (status bits 0 to
+2, control bits 4, 6 and 7) are not in the cell. A control write takes a
+cell of names or one name; the lines not named are cleared, and the
+unnamed bits are written 0. Binding 2.0.0 (2026-12-14, the first with
+`'version'`) made this change. Before it, the registers were numbers in
+and out, `'list'` gave the backend as a number, and `'open'` took a bare
+device path as its first argument (now `'open', 'ppdev', path`).
 
 Tune the async-pulse worker's real-time reservation (Linux
 [SCHED_DEADLINE](https://www.kernel.org/doc/html/latest/scheduler/sched-deadline.html))
@@ -142,7 +168,7 @@ by passing a trailing **struct** (fields in seconds) to `open`:
 ```matlab
 rt = struct('runtime', 5e-4, 'deadline', 2e-3, 'period', 2e-3);
 h  = ysp_parallel('open', rt);                  % default device + RT params
-h  = ysp_parallel('open', '/dev/parport0', rt); % with an explicit device
+h  = ysp_parallel('open', 'ppdev', '/dev/parport0', rt); % with a device
 cur = ysp_parallel('sched', h);                 % struct of effective params
 ```
 
@@ -176,17 +202,18 @@ nanoseconds and the clock command `'now_us'`.
 
 | Command | Returns | Notes |
 |---|---|---|
-| `'list'` | struct array | `name`, `backend`, `base_addr`; opens nothing |
-| `'open' [, dev \| 'direct' \| 'inpout' [, base]] [, rtStruct]` | `uint64` handle | defaults per platform; optional trailing RT struct (seconds) |
+| `'list'` | struct array | `name`, `backend` (a name), `base_addr`; opens nothing |
+| `'open' [, backend [, device \| base]] [, rtStruct]` | `uint64` handle | `backend` is a name, default `'default'` (the platform's backend); `device` is a path (ppdev), `base` an I/O address up to `0xFFFF` (direct, inpout); optional trailing RT struct (seconds) |
 | `'write', h, value` | none | data register, 0..255 |
 | `'read', h` | `uint8` | data register |
 | `'setdir', h, isInput` | none | bidirectional-port direction |
 | `'pulse', h, value, width` | none | blocking; `width` in seconds |
 | `'pulseasync', h, value, width` | none | non-blocking (RT worker); `width` in seconds |
-| `'status', h` | `uint8` | status register (read-only) |
-| `'control', h [, value]` | `uint8` / none | read or write control register |
-| `'sched', h` | struct | effective RT params `runtime`/`deadline`/`period` in seconds and `policy` (`deadline`, `fifo`, `time_critical`, `normal`, `none`), the policy the worker actually obtained |
+| `'status', h` | cell | the status lines that are set (read-only) |
+| `'control', h [, lines]` | cell / none | read the control lines that are set, or write a cell of names or one name |
+| `'sched', h` | struct | effective RT params `runtime`/`deadline`/`period` in seconds and `policy` (`'deadline'`, `'fifo'`, `'time_critical'`, `'normal'`, `'none'`), the policy the worker actually obtained |
 | `'now'` | `double` | monotonic seconds from the library clock, the same clock as `ysp_serial('now')`; opens nothing |
+| `'version'` | string [, string] | the binding version (`2.0.0`), and as a second output the version of ysp/parallel.h in this build; opens nothing |
 | `'close', h` | none | release the port |
 
 Errors are raised through `error()` with id `ysp_parallel:*`. Every open port
@@ -254,7 +281,7 @@ raises `ysp_serial:arg`.
 | `baud` | any rate the driver accepts, e.g. `9600`, `115200` |
 | `data_bits` | `5`..`8` |
 | `parity` | `'none'`, `'odd'`, `'even'`, `'mark'`, `'space'` (the last two are rejected on macOS) |
-| `stop_bits` | `1` or `2` |
+| `stop_bits` | `1` or `2`, a count as `data_bits` is |
 | `flow` | `'none'`, `'rtscts'`, `'xonxoff'` |
 | `write_timeout` | seconds, rounded up to whole milliseconds by the library; `0` is the default (1 s), `Inf` blocks |
 | `min_hold` | seconds; the least time between a pulse's onset write returning and its trailing write; `0` is the default (0.25 ms) |
@@ -265,6 +292,14 @@ raises `ysp_serial:arg`.
 The RT rule is `0 < runtime <= deadline <= period`; a zero period means "same
 as deadline". Invalid combinations raise an error at `open`. `info` reports the
 policy the worker actually obtained, which is not always the one requested.
+
+`parity`, `flow`, the `purge` direction (`'rx'`, `'tx'`, `'both'`) and the
+modem lines (`'cts'`, `'dsr'`, `'ri'`, `'dcd'`) are names, matched without
+case. A number, a cell or an unknown name raises `ysp_serial:arg`, and the
+message lists the names. `info` gives `parity`, `flow` and `async_policy`
+as lower-case names, and `lines` gives a cell row of the lines that are
+set. Binding 3.0.0 (2026-12-14) made this change: 2.x gave `lines` as a
+struct of a `mask` and four logicals, and matched names with case.
 
 ### Commands
 
@@ -284,13 +319,13 @@ policy the worker actually obtained, which is not always the one requested.
 | `'pulse', h, on, off, width` | count (optional) | blocking; `width` in seconds from the start of the onset write; returns 2 |
 | `'pulseasync', h, on, off, width` | count (optional) | non-blocking: queues the pulse for the RT worker, which writes both bytes; `width` in seconds; returns 1 when queued, 0 when the queue is full or an earlier async write timed out |
 | `'setdtr', h, on` / `'setrts', h, on` | none | drive the output lines |
-| `'lines', h` | struct | `mask` plus `cts`, `dsr`, `ri`, `dcd` logicals |
+| `'lines', h` | cell | the modem lines that are set, of `'cts'`, `'dsr'`, `'ri'`, `'dcd'` |
 | `'break', h, duration` | none | hold TX in the break state for `duration` seconds |
-| `'info', h` | struct | effective settings, `async_policy` as a string, `rd_oserr` / `wr_oserr` / `misc_oserr`, `driver`, and `rts_via_dtr` (`setrts` also sends a DTR request, because Windows' `usbser.sys` sends an RTS change only with one) |
+| `'info', h` | struct | effective settings, `parity`, `flow` and `async_policy` as names, `rd_oserr` / `wr_oserr` / `misc_oserr`, `driver`, and `rts_via_dtr` (`setrts` also sends a DTR request, because Windows' `usbser.sys` sends an RTS change only with one) |
 | `'async_start', h [, terminator [, lines [, max_len]]]` | none | start the reader thread; defaults `10` (LF), `8192` lines, `256` bytes per line; see below |
 | `'async_read', h [, max_lines]` | `lines` [, `t`, `t_first`] | the complete lines since the last call: a cell column of `uint8` rows (terminator included) and two `double` columns of stamps in seconds |
 | `'async_stop', h` | struct (optional) | stop the reader thread; fields `pending` (lines not read, discarded), `dropped`, `overlong`, `bytes`, `reads`, `error` |
-| `'version'` | string [, string] | the binding version (`2.2.0`), and as a second output the version of ysp/serial.h in this build; opens nothing |
+| `'version'` | string [, string] | the binding version (`3.0.0`), and as a second output the version of ysp/serial.h in this build; opens nothing |
 | `'close', h` | none | release the port; stops a running reader first |
 
 `write`, `writebyte`, `pulse` and `pulseasync` return their count only when
@@ -525,10 +560,14 @@ normal end. A process that is killed leaves the same files.
 |---|---|---|
 | `'int'`, `'int64'` | an integer-valued number; `int64` and `uint64` exactly | `[]`, `NaN` |
 | `'double'` | a number; decimals 0 (the shortest exact) or 1..17 | `[]`, `NaN` |
-| `'bool'` (`'logical'`) | `true`, `false`, 0 or 1 | `[]`, `NaN` |
-| `'string'` (`'char'`) | a char row, or a string scalar | `[]`, `''` |
+| `'bool'` | `true`, `false`, 0 or 1 | `[]`, `NaN` |
+| `'string'` | a char row, or a string scalar | `[]`, `''` |
 | `'time'` | seconds; decimals 0 (9, exact) or 1..9; the name ends in `_s` | `[]`, `NaN` |
 | `'const'` | none: the text is the third cell | |
+
+A column type is one of these seven names, matched without case: the
+names of Python's `ysp.dataset.ColType` members in lower case. A number
+or another name is refused with `ysp_dataset:arg` (2.0.0).
 
 A `session` value (and a `'session_set'` value) becomes JSON: a 1x1 struct
 an object, a struct array or a cell an array, a char row a string, a
@@ -539,24 +578,31 @@ an array of its rows, `[]` null. JSON has no NaN or Inf.
 
 | Command | Returns | Notes |
 |---|---|---|
-| `'version'` | binding version, and the header's as a second output | `'1.0.0'`, `'0.9.1'` |
+| `'version'` | binding version, and the header's as a second output | `'2.0.0'`, `'0.10.3'` |
 | `'now'`, `'now_ns'` | seconds; `int64` ns | the ysp clock |
 | `'real_now'` | seconds | the real clock, also on the virtual clock |
 | `'sleep_until', t [, spin]` | lateness, seconds | `spin` defaults to `default_spin` |
 | `'sleep', duration [, spin]` | lateness, seconds | the deadline is taken on entry |
 | `'spin_until', t` | lateness, seconds | spins the whole time |
 | `'clock_info'` | struct | `resolution` (seconds), `hires_timer` |
-| `'constants'` | struct | `default_spin`, `virtual_t0`, `fit_points`, the `fit_*` flag bits |
+| `'constants'` | struct | `FitFlag` (a struct of the bits of `'fit_add'`: `POINT`, `REFIT`, `RESTART`, `REJECTED`, `PENDING`), `default_spin`, `virtual_t0`, `fit_points` |
 | `'describe'` | char | the `yrt_describe()` line; log it beside timing data |
 | `'virtual_begin' [, t0]`, `'virtual_end'`, `'is_virtual'` | now; none; logical | `ysp_rt:state` when already virtual |
 | `'correlate', fn [, struct('edge', 'tries', 'timeout')]` | struct `t`, `other`, `width`, `tries`, `t_ns` | `ysp_rt:timeout` when an edge never came |
 | `'user_dir', 'cache' or 'config' [, subdir]` | char | `''` means "use no folder" |
 | `'fit_open', struct` | `uint64` handle | fields `mode` (`'late'`, `'bracket'`, `'unbiased'`), `tick` (seconds, required), `bits`, `bucket`, `slope_span`, `restart`, `restart_hold`, `max_width` |
-| `'fit_add', h, ticks, t [, width]` | flags | `width` is one value or one per pair |
+| `'fit_add', h, ticks, t [, width]` | flags, one number per pair | `width` is one value or one per pair; test a bit with `bitand(f, c.FitFlag.RESTART)` |
 | `'fit_map', h, ticks` | seconds, and `int64` ns | `ysp_rt:state` before the first pair |
 | `'fit_unwrap', h, ticks` | `uint64` | |
 | `'fit_info', h` | struct | `t0`, `t0_ns`, `ticks0`, `tick`, `ppm`, `spread`, `width`, `span`, `points`, `pairs`, `epoch`, `rejected`, `pending`, `ready`, `slope` |
 | `'fit_close', h` | none | |
+
+`mode` and the kind of `'user_dir'` are names, matched without case; a
+number is refused with `ysp_rt:arg` (2.0.0; 1.0.0 also took 0-based
+numbers). The flags of `'fit_add'` stay numbers, one per pair, as a numeric
+array does under the convention (docs/bindings.md, "One way: enums"):
+`'constants'` gives their set as `FitFlag`, the members of Python's
+`ysp.rt.FitFlag`.
 
 Not bound, and why: [docs/rt.md](../../docs/rt.md#bindings).
 ## ysp_device and ysp_rigfile
@@ -685,7 +731,7 @@ threads crashed Octave at exit.
 | `'abandon', h` | none | an abnormal end: closes the files, leaves `session.json` `"closed": false`, frees the handle |
 | `'columns', 'frames' \| 'events' \| 'clock'` | cell of names | the fixed tables' columns |
 | `'seed_text', seed` | char | a `uint64` seed as `x` and 16 hex digits |
-| `'version'` | char | the MEX function's version (1.0.0); the second output is ysp/dataset.h's |
+| `'version'` | char | the MEX function's version (2.0.0; 1.1.0 also took `'float'`, `'logical'`, `'str'` and `'char'` as column types); the second output is ysp/dataset.h's |
 
 Error ids: `ysp_dataset:arg`, `:exists` (the folder is there), `:io` (a
 file could not be made, written or renamed), `:closed`, `:order` (`'zip'`
@@ -1617,10 +1663,10 @@ ysp_pack('close', h);
 
 | Command | Returns | Notes |
 |---|---|---|
-| `'open', path [, verify]` | `uint64` handle | `path` is a char (UTF-8 on every platform), or the pack's bytes as `uint8` (copied once). `verify`: `'use'` (default: an entry is hashed when it is first read), `'open'` (every entry at open) or `'none'` |
+| `'open', path [, verify]` | `uint64` handle | `path` is a char (UTF-8 on every platform), or the pack's bytes as `uint8` (copied once). `verify`: `'use'` (default: an entry is hashed when it is first read), `'open'` (every entry at open) or `'none'`, matched without case; a number is refused with `ysp_pack:arg` |
 | `'close', h` | none | unmaps the file; results already returned stay valid |
-| `'info', h` | struct | `id` (`'sha256:...'`, the pack ID), `format`, `entries`, `chunks`, `file_size`, `zip_start`, `experiment` (the EXPERIMENT entry's name, or `''`), `policy`, `hashed_bytes`, `describe` (one line for a log) |
-| `'list', h` | N x 1 struct | `name`, `index` (1-based), `kind` (`'table'`, ...), `size`, `stream`, `flags`, `header_off`, `data_off` (0-based byte offsets in the file), `xxh64` (`uint64`), `crc32` (`uint32`); the manifest is first |
+| `'info', h` | struct | `id` (`'sha256:...'`, the pack ID), `format`, `entries`, `chunks`, `file_size`, `zip_start`, `experiment` (the EXPERIMENT entry's name, or `''`), `policy` (`'use'`, `'open'` or `'none'`), `hashed_bytes`, `describe` (one line for a log) |
+| `'list', h` | N x 1 struct | `name`, `index` (1-based), `kind` (the name of Python's `ysp.pack.Kind` member in lower case: `'table'`, `'video_index'`, ...), `size`, `stream` (the format's one flag), `header_off`, `data_off` (0-based byte offsets in the file), `xxh64` (`uint64`), `crc32` (`uint32`); the manifest is first |
 | `'entry', h, name` | struct | one entry, the fields of `'list'` |
 | `'has', h, name` | logical | names are case-sensitive |
 | `'read', h, name [, offset, n]` | `uint8` column | the entry, or `n` bytes (`Inf`: to the end) from the 0-based byte `offset`; a range hashes only the 1 MiB chunks it touches |
@@ -1629,7 +1675,7 @@ ysp_pack('close', h);
 | `'definition', h` | char | the EXPERIMENT entry (a definition's canonical bytes), or `''` |
 | `'xxh64', bytes [, seed]` | `uint64` | opens nothing |
 | `'entry_hash', bytes` | `uint64` | the pack's entry hash, the manifest's `"xxh64"`; opens nothing |
-| `'version'` | char, char | this MEX function's version (1.1.0; 1.0.0 refused `'verify'` of one entry under `'none'`) and ysp/pack.h's |
+| `'version'` | char, char | this MEX function's version (2.0.0; 1.1.0 also took `verify` as a 0-based number and gave an entry's `flags`; 1.0.0 refused `'verify'` of one entry under `'none'`) and ysp/pack.h's |
 
 Error ids: `ysp_pack:arg`, `:io` (the file cannot be opened or mapped),
 `:format`, `:corrupt`, `:version` (another pack format), `:not_found`,
@@ -1752,9 +1798,29 @@ the call costs.
 h = ysp_audio('open');                                    % the OS default output
 b = ysp_audio('tone', h, struct('hz', 1000, 'duration', 0.1, 'peak', ysp_audio('db', -30), 'ramp', 0.005));
 id = ysp_audio('play_at', h, b, t);                      % t: seconds, ysp_rt clock
-r = ysp_audio('wait', h, id);                            % r.onset, r.residual_ns, r.tier, r.flags
+r = ysp_audio('wait', h, id);                            % r.onset, r.residual_ns, r.tier ('t2'), r.flags ({'unconfirmed'})
 ysp_audio('close', h);
 ```
+
+Enums are names only, matched without case; a number is refused with
+`ysp_audio:arg`, and the message lists the names (docs/bindings.md, "One
+way: enums"). The names are `ysp.audio`'s members in lower case:
+
+| Set | Names | Where |
+|---|---|---|
+| backend | `'auto'` (default), `'wasapi'`, `'coreaudio'`, `'alsa'`, `'pulse'`, `'web'`, `'null'` | `'open'`, `'capture_open'`, `'devices'`; `caps.backend`, a device's `backend` (`''` for a miniaudio backend that ysp/audio.h does not drive) |
+| sample | `'f32'` (default), `'s16'`, `'s24'` | `'open'`, `'capture_open'` |
+| dist | `'gauss'` (default), `'uniform'` | `'noise'` |
+| tier | `'unknown'`, `'t1'`, `'t2'`, `'t3'`, `'sim'`, `'web'` | `min_tier` of `'open'` (`'t1'` to `'t3'`; absent: off); a record's `tier`, `caps.worst_tier`, `capture_info`'s `tier` |
+| flags | `'pending'`, `'late'`, `'canceled'`, `'stopped'`, `'xrun'`, `'clipped'`, `'unconfirmed'`, `'below_tier'`, `'lost'`, `'gap'` | a record's `flags`: a 1 x n cell of names (`any(strcmp(r.flags, 'late'))`) |
+| pos_source | `'callback'`, `'device'` | `caps.pos_source`, `capture_info`'s `pos_source` |
+| state | `'idle'`, `'queued'`, `'waiting'`, `'playing'`, `'ended'` | `stream_info`'s `state` |
+| format | `'s16'`, `'s24'`, `'s24_32'`, `'f32'` | `wav_info`'s `format` |
+
+2.0.0 changed the results from numbers to names (a record's `tier` and
+`flags`, `caps.worst_tier`, `capture_info`'s `tier`, `wav_info`'s
+`format`) and removed the number form of the arguments and the `'none'`
+of `preroll` (0 starts at once).
 
 Every time is seconds; a record gives the exact ns as `int64` beside each
 time (`onset_ns`, `target_ns`, `residual_ns`, `rendered_at_ns`). Samples
@@ -1766,10 +1832,10 @@ To put Screen's flips on this clock, use `ysp_rt('correlate', @GetSecs)`.
 
 | Command | Returns | Notes |
 |---|---|---|
-| `'version'`, `'now'`, `'db', x` | string, seconds (and `int64` ns), gain | `version`: the binding's (1.0.1) and the header's |
+| `'version'`, `'now'`, `'db', x` | string, seconds (and `int64` ns), gain | `version`: the binding's (2.0.0) and the header's |
 | `'devices' [, backend [, capture]]` | struct row (`name`, `default`, `backend`) | the names `'open'` matches |
 | `'wav_info', path` | struct | `rate`, `channels`, `format`, `frames`, `duration`, `rf64`, without a device |
-| `'open' [, opts]` | `uint64` handle | `device` (a part of a name), `backend` (`'auto'`, `'wasapi'`, `'coreaudio'`, `'alsa'`, `'pulse'`, `'null'`), `rate` (48000), `channels` (2), `sample`, `exclusive`, `period` (s), `voices`, `queue`, `min_tier`, `onset_offset` (s), `arena_bytes`, `device_index`. Refuses any format or rate conversion |
+| `'open' [, opts]` | `uint64` handle | `device` (a part of a name), `backend` (a name; `'null'` for tests), `rate` (48000), `channels` (2), `sample`, `exclusive`, `period` (s), `voices`, `queue`, `min_tier` (`'t1'` to `'t3'`), `onset_offset` (s), `arena_bytes`, `device_index`. Refuses any format or rate conversion |
 | `'caps', h`, `'describe', h`, `'lead', h`, `'is_open', h`, `'error', h`, `'pins', h` | struct, string, seconds, ... | |
 | `'frame_at', h, t`, `'time_of', h, frame` | frame, `[s, ns]` | from the fit; `[]` before it |
 | `'tone', h, s` | buffer handle | `hz`, `duration`, `peak`, `ramp`, `phase`, `channels`, `id` |
@@ -1781,7 +1847,7 @@ To put Screen's flips on this clock, use `ysp_rt('correlate', @GetSecs)`.
 | `'play', h, sound [, opts]` | id | `at`, `db`, `channels`, `offset`, `frames`, `loops` (-1: until stopped); `sound` is a buffer, stream or WAV handle |
 | `'cancel', h, id`, `'stop', h [, id [, at [, ramp]]]`, `'gain', h, id, db [, at [, ramp]]` | none | id 0 stops every sound |
 | `'update', h`, `'result', h, id`, `'wait', h, id [, timeout]` | count, record, record | `timeout` in seconds, `Inf` (the default) waits without end; the record: `id`, `target`, `onset`, `residual`, their `_ns`, `start_frame`, `end_frame`, `device_pos`, `rendered_at`, `buffer_id`, `flags`, `tier`, `sample`, `gap_frames`, `pending` |
-| `'stream_open', h [, opts]` | stream handle | `channels`, `ring` (s), `preroll` (s, or `'none'`), `first`, `id` |
+| `'stream_open', h [, opts]` | stream handle | `channels`, `ring` (s), `preroll` (s; 0 starts at once; absent: a quarter of the ring), `first`, `id` |
 | `'stream_write', s, samples`, `'stream_end', s`, `'stream_reset', s [, first]`, `'stream_info', s`, `'stream_close', s` | frames taken, ... | |
 | `'sample_at', s, t`, `'stream_time_of', s, sample` | sample, `[s, ns]` | once the stream has started; `[]` before |
 | `'wav_open', h, path [, opts]` | WAV handle | `loops`, `start`, `ring` (s), `id`; a WAV handle is also a stream handle |

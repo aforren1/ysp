@@ -178,36 +178,14 @@ PM_FN char* pm_string(const mxArray* a, const char* what) {
     return mxArrayToString(a);
 }
 
-/* Map a string to its index in names[]; case-insensitive, so 'Gumbel' and
- * 'gumbel' both work. */
+/* Whether a equals the lower-case b without case: 'Gumbel' and 'gumbel'.
+ * An enum argument goes through ysp_mex_enum.h instead (names only). */
 PM_FN int pm_lower_eq(const char* a, const char* b) {
     for (; *a && *b; a++, b++) {
         char ca = (*a >= 'A' && *a <= 'Z') ? (char)(*a - 'A' + 'a') : *a;
         if (ca != *b) return 0;
     }
     return *a == 0 && *b == 0;
-}
-
-PM_FN int pm_enum(const mxArray* a, const char* what, const char* const* names, int count) {
-    char* v;
-    int i;
-    if (mxIsNumeric(a) && mxGetNumberOfElements(a) == 1) {
-        i = pm_int(a, what);
-        if (i < 0 || i >= count) pm_err("arg", "%s: value %d out of range", what, i);
-        return i;
-    }
-    v = pm_string(a, what);
-    for (i = 0; i < count; i++)
-        if (pm_lower_eq(v, names[i])) return i;
-    {
-        char list[256];
-        size_t len = 0;
-        list[0] = 0;
-        for (i = 0; i < count && len + 1 < sizeof(list); i++)
-            len += (size_t)snprintf(list + len, sizeof(list) - len, "%s'%s'", i ? ", " : "", names[i]);
-        pm_err("arg", "unknown %s '%s'; expected one of %s", what, v, list);
-    }
-    return 0;
 }
 
 /* ---- struct descs ------------------------------------------------------- */

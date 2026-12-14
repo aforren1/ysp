@@ -1,4 +1,4 @@
-% example.m - ysp_parallel MEX demo (MATLAB / Octave)
+% example_parallel.m - ysp_parallel MEX demo (MATLAB / Octave)
 %
 % Build first:   run build.m   (produces ysp_parallel.<mexext>)
 % Then run this script. On Linux see the BACKENDS section of ysp/parallel.h for ppdev access.
@@ -8,13 +8,14 @@ code = 42;
 ports = ysp_parallel('list');
 fprintf('%d parallel port(s) detected\n', numel(ports));
 for i = 1:numel(ports)
-    fprintf('  %s (backend %d, base 0x%X)\n', ...
+    fprintf('  %s (backend %s, base 0x%X)\n', ...
             ports(i).name, ports(i).backend, ports(i).base_addr);
 end
 
 % Platform defaults: ppdev /dev/parport0 (Linux), inpout @ LPT1 (Windows).
 % For raw x86 I/O:   h = ysp_parallel('open', 'direct', 888);
-% For a specific device: h = ysp_parallel('open', '/dev/parport1');
+% For a specific device: h = ysp_parallel('open', 'ppdev', '/dev/parport1');
+% Backend names match without case.
 h = ysp_parallel('open');
 cleanup = onCleanup(@() ysp_parallel('close', h));   %#ok<NASGU>
 
@@ -24,5 +25,8 @@ fprintf('sent trigger %d (2 ms blocking pulse)\n', code);
 ysp_parallel('pulseasync', h, code, 0.002); % non-blocking; worker drops it
 fprintf('queued async trigger %d\n', code);
 
+% The status and control registers are cells of the names that are set.
 s = ysp_parallel('status', h);
-fprintf('status = %d\n', s);
+fprintf('status: {%s}\n', strjoin(s, ', '));
+c = ysp_parallel('control', h);
+fprintf('control: {%s}\n', strjoin(c, ', '));

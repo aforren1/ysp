@@ -12,7 +12,7 @@ function test_mex_rt()
     addpath(here);
     [bv, hv] = ysp_rt('version');
     fprintf('ysp_rt %s (ysp/rt.h %s)\n', bv, hv);
-    check(strcmp(bv, '1.0.0') && strcmp(hv, '0.10.3'), 'versions');
+    check(strcmp(bv, '2.0.0') && strcmp(hv, '0.10.3'), 'versions');
 
     test_clock();
     test_waits();
@@ -20,6 +20,7 @@ function test_mex_rt()
     test_correlate();
     test_fit();
     test_user_dir();
+    test_signatures(here);
     fprintf('PASS (%d checks)\n', YSP_RT_CHECKS);
 end
 
@@ -44,7 +45,8 @@ function test_clock()
     check(ci.resolution > 0 && ci.resolution < 1e-3 && islogical(ci.hires_timer), 'clock_info');
     c = ysp_rt('constants');
     check(any(c.default_spin == [0.0012 0.0002]) && c.virtual_t0 == 1000 && c.fit_points == 1024, 'constants');
-    check(c.fit_point == 1 && c.fit_refit == 2 && c.fit_restart == 4 && c.fit_rejected == 8 && c.fit_pending == 16, 'fit flags');
+    check(isequal(c.FitFlag, struct('POINT', 1, 'REFIT', 2, 'RESTART', 4, 'REJECTED', 8, 'PENDING', 16)), 'FitFlag');
+    check(~isfield(c, 'fit_point') && ~isfield(c, 'DirKind') && ~isfield(c, 'FitMode'), 'constants: the sets of numeric arrays only');
     d = ysp_rt('describe');
     check(strncmp(d, 'ysp_rt: policy=NONE', 19), 'describe');
     expect_error('ysp_rt:usage', @() ysp_rt('no_such_command'));
@@ -129,6 +131,8 @@ end
 function test_fit()
     expect_error('ysp_rt:arg', @() ysp_rt('fit_open', struct('mode', 'late')));
     expect_error('ysp_rt:arg', @() ysp_rt('fit_open', struct('mode', 'fast', 'tick', 1e-3)));
+    expect_error('ysp_rt:arg', @() ysp_rt('fit_open', struct('mode', 1, 'tick', 1e-3)));   % names only
+    expect_error('ysp_rt:arg', @() ysp_rt('fit_open', struct('mode', 0, 'tick', 1e-3)));
     expect_error('ysp_rt:arg', @() ysp_rt('fit_open', struct('tick', 1e-3, 'bits', 65)));
     expect_error('ysp_rt:arg', @() ysp_rt('fit_open', struct('tick', 1e-3, 'tik', 1)));
 
@@ -161,10 +165,11 @@ function test_fit()
     ysp_rt('fit_close', h);
 
     % brackets wider than max_width are refused
-    h = ysp_rt('fit_open', struct('mode', 'bracket', 'tick', 1e-3, 'max_width', 0.002));
+    h = ysp_rt('fit_open', struct('mode', 'BRACKET', 'tick', 1e-3, 'max_width', 0.002));   % any case
     f = ysp_rt('fit_add', h, [5 6], [10 10.001], [0.0005 0.003]);
     info = ysp_rt('fit_info', h);
-    check(bitand(f(1), 1) && f(2) == 8 && info.rejected == 1, 'bracket refuses a wide pair');
+    c = ysp_rt('constants');
+    check(bitand(f(1), c.FitFlag.POINT) && f(2) == c.FitFlag.REJECTED && info.rejected == 1, 'bracket refuses a wide pair');
     ysp_rt('fit_close', h);
 
     % a counter reset starts a new epoch
@@ -173,7 +178,7 @@ function test_fit()
     tk = i * 10; tk(501:end) = (i(501:end) - 500) * 10;
     f = ysp_rt('fit_add', h, tk, 50 + i * 0.01);
     info = ysp_rt('fit_info', h);
-    check(any(bitand(f, 4)) && info.epoch == 1, 'restart after a reset');
+    check(any(bitand(f, c.FitFlag.RESTART)) && info.epoch == 1, 'restart after a reset');
     ysp_rt('fit_close', h);
 end
 
@@ -183,7 +188,56 @@ function test_user_dir()
     d = ysp_rt('user_dir', 'cache', 'rig/x');
     check(isempty(d) || ~isempty(regexp(strrep(d, '\', '/'), 'ysp/rig/x$', 'once')), 'user_dir with a subdir');
     check(isempty(ysp_rt('user_dir', 'config', '..')), 'a refused subdir gives ''''');
+    check(isequal(ysp_rt('user_dir', 'CONFIG'), ysp_rt('user_dir', 'config')), 'user_dir: a name in any case');
     expect_error('ysp_rt:arg', @() ysp_rt('user_dir', 'temp'));
+    expect_error('ysp_rt:arg', @() ysp_rt('user_dir', 0));   % names only
+    expect_error('ysp_rt:arg', @() ysp_rt('user_dir', 1));
+end
+
+function test_signatures(here)
+    % functionSignatures.json (MATLAB's tab completion) matches the MEX
+    txt = fileread(fullfile(here, 'functionSignatures.json'));
+    jsondecode(txt);   % parses
+    k0 = strfind(txt, '"ysp_rt": {');
+    check(~isempty(k0), 'signatures: a ysp_rt entry');
+    ent = entry(txt, k0(1));
+    tok = regexp(ent, '"name": "command",\s*"kind": "required",\s*"type": \[\s*"char",\s*"choices=\{([^}]*)\}"', 'tokens');
+    cmds = {};
+    for i = 1:numel(tok), cmds = [cmds, choices(tok{i}{1})]; end %#ok<AGROW>
+    check(numel(cmds) == 21 && numel(unique(cmds)) == numel(cmds), 'signatures: %d commands', numel(cmds));
+    for i = 1:numel(cmds)
+        % no argument: each refuses with a usage message, or (the ones
+        % without an argument) runs; the waits and the virtual clock are
+        % left out, as they would change the clock or wait
+        if any(strcmp(cmds{i}, {'virtual_begin', 'virtual_end'})), continue; end
+        try
+            ysp_rt(cmds{i});
+        catch e
+            check(isempty(strfind(e.message, 'unknown command')), 'signatures: %s is a command', cmds{i}); %#ok<STREMP>
+        end
+    end
+    % the kind's names are the ones the MEX lists when it refuses one
+    tok = regexp(ent, '"name": "kind",\s*"kind": "required",\s*"type": \[\s*"char",\s*"choices=\{([^}]*)\}"', 'tokens');
+    msg = '';
+    try, ysp_rt('user_dir', 'x'); catch e, msg = e.message; end
+    check(numel(tok) == 1 && isequal(choices(tok{1}{1}), choices(msg(strfind(msg, 'one of'):end))), 'signatures: user_dir kinds (%s)', msg);
+end
+
+function c = choices(list)
+    % "'a','b'" to {'a', 'b'}
+    c = cellfun(@(t) t{1}, regexp(list, '''([a-z0-9_]+)''', 'tokens'), 'UniformOutput', false);
+end
+
+function ent = entry(txt, k)
+    % the text of the JSON object that starts at the first brace after k
+    b = k - 1 + strfind(txt(k:end), '{');
+    b = b(1);
+    depth = 0;
+    for i = b:numel(txt)
+        if txt(i) == '{', depth = depth + 1; elseif txt(i) == '}', depth = depth - 1; end
+        if depth == 0, break; end
+    end
+    ent = txt(b:i);
 end
 
 function v = broken_clock() %#ok<STOUT>
