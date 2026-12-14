@@ -6911,7 +6911,8 @@ static void p22_eval(const float* r, double x, double y, double out[4]) {
 /* v0.23: SUB-FRAMES, the grey CLUT, MONO_PP and COLOR_PP. */
 static struct { long quad_bad, place_bad, clip_bad, ch_bad, time_bad, target_bad, refused_ok, refused_n;
                 long dither_bad, dither_same, m16_bad, m16_n, c48_bad, c48_n, lut16_bad, grey_bad, rec_bad, ties;
-                long c48_ties, fmt_bad, deep_bad, deep_distinct, tdeep_bad, tdeep_distinct, t16_distinct, tfmt_bad, seg_bad, text_bad, text_n, query_bad, query_n, n1_bad, ttime_bad, eotf_bad, img_bad; } S23;
+                long c48_ties, fmt_bad, deep_bad, deep_distinct, tdeep_bad, tdeep_distinct, t16_distinct, tfmt_bad, c48t_bad, c48t16_bad, bdeep_bad, bdeep_n, b16_bad,
+                mix_px, mix_bad, mix_n, blend_refused_ok, blend_refused_n, lin_bad, seg_bad, text_bad, text_n, query_bad, query_n, n1_bad, ttime_bad, eotf_bad, img_bad; } S23;
 
 #define V23_REFUSE(cond) do { S23.refused_n++; if (cond) S23.refused_ok++; else fprintf(stderr, "gfx_test [v0.23]: refusal line %d: %s\n", __LINE__, ygfx_error(&R->g)); } while (0)
 
@@ -6940,6 +6941,95 @@ static ygfx_stim v23_rect(float w, float h, float x, float y, float r, float g, 
     sd.shape = YGFX_RECT; sd.edge = YGFX_EDGE_HARD; sd.w = w; sd.h = h; sd.x = x; sd.y = y;
     sd.color[0] = r; sd.color[1] = g; sd.color[2] = b;
     return ygfx_shape(&sd);
+}
+
+/* v0.23.1: one M16 frame of mixed stimuli (OVER soft and hard, ADD,
+ * MULTIPLY soft and hard, a grating, a gabor, a straight-alpha image, an
+ * ADD image, a target with partial alpha, a blur), n = 1 or QUAD4X, into
+ * out. The same frame on R32F and on RGBA32F must give the same codes. */
+static void v23_m16_mix(int quad, uint8_t* out) {
+    static const float px[4 * 4] = { 0.9f, 0.2f, 0.4f, 0.5f, 0.1f, 0.8f, 0.3f, 1.0f,
+                                     0.6f, 0.6f, 0.1f, 0.25f, 0.3f, 0.1f, 0.9f, 0.75f };
+    ygfx_stim st[12];
+    ygfx_shape_desc sd;
+    ygfx_grating_desc grd;
+    ygfx_gabor_desc gbd;
+    ygfx_texture_desc td;
+    ygfx_image_desc idd;
+    ygfx_target_desc tgd;
+    ygfx_blur_desc bd;
+    ygfx_blur bl;
+    ygfx_tex tex, tgt;
+    yscr_subframes q;
+    int n = 0, k;
+    memset(&sd, 0, sizeof sd);
+    sd.shape = YGFX_RECT; sd.edge = YGFX_EDGE_COSINE; sd.edge_width = 6; sd.w = 60; sd.h = 40; sd.x = -20; sd.y = 5;
+    sd.color[0] = 0.7f; sd.color[1] = 0.3f; sd.color[2] = 0.1f; sd.opacity = 0.6f;
+    st[n++] = ygfx_shape(&sd);                                   /* OVER, soft */
+    sd.edge = YGFX_EDGE_HARD; sd.x = 25; sd.opacity = 0.35f;
+    st[n++] = ygfx_shape(&sd);                                   /* OVER, hard */
+    sd.blend = YGFX_BLEND_MODE_ADD; sd.edge = YGFX_EDGE_COSINE; sd.x = 0; sd.y = -15; sd.opacity = 0;
+    sd.color[0] = 0.0731f;
+    st[n++] = ygfx_shape(&sd);                                   /* ADD */
+    sd.blend = YGFX_BLEND_MODE_MULTIPLY; sd.x = -30; sd.y = -5; sd.color[0] = 0.83f; sd.opacity = 0.7f;
+    st[n++] = ygfx_shape(&sd);                                   /* MULTIPLY, soft */
+    sd.edge = YGFX_EDGE_HARD; sd.x = 30; sd.color[0] = 0.61f; sd.opacity = 0;
+    st[n++] = ygfx_shape(&sd);                                   /* MULTIPLY, hard */
+    memset(&grd, 0, sizeof grd);
+    grd.w = 70; grd.h = 30; grd.sf = 1.0f / 13.0f; grd.phase = 0.3f; grd.contrast = 0.21f; grd.ori = 20; grd.y = 12;
+    st[n++] = ygfx_grating(&grd);
+    memset(&gbd, 0, sizeof gbd);
+    gbd.sigma = 6; gbd.sf = 1.0f / 9.0f; gbd.contrast = 0.33f; gbd.ori = -35; gbd.x = 10; gbd.y = -8;
+    st[n++] = ygfx_gabor(&gbd);
+    memset(&td, 0, sizeof td);
+    td.w = 4; td.h = 1; td.format = YGFX_RGBA32F; td.data = px;
+    tex = ygfx_texture(&R->g, &td);
+    memset(&idd, 0, sizeof idd);
+    idd.tex = tex; idd.w = 40; idd.h = 10; idd.x = -5; idd.y = 20; idd.linear = true;
+    st[n++] = ygfx_image(&R->g, &idd);                           /* straight alpha, bilinear */
+    idd.add = true; idd.y = -20;
+    st[n++] = ygfx_image(&R->g, &idd);                           /* ADD */
+    memset(&tgd, 0, sizeof tgd);
+    tgd.w = 32; tgd.h = 24;
+    tgt = ygfx_target(&R->g, &tgd);
+    memset(&bd, 0, sizeof bd);
+    bd.w = 32; bd.h = 24; bd.sigma = 1.7f;
+    CHECK(ygfx_blur_make(&R->g, &bl, &bd) == YGFX_OK);
+    sd.blend = YGFX_BLEND_MODE_OVER; sd.edge = YGFX_EDGE_COSINE; sd.w = 20; sd.h = 14; sd.x = 0; sd.y = 0;
+    sd.color[0] = 0.55f; sd.opacity = 0.45f;
+    {
+        ygfx_stim inner = ygfx_shape(&sd);
+        CHECK(ygfx_begin_setup(&R->g) == YGFX_OK);
+        CHECK(ygfx_begin_target(&R->g, tgt, (const float[4]){ 0, 0, 0, 0 }) == YGFX_OK);
+        CHECK(ygfx_draw(&R->g, &inner) == YGFX_OK);
+        CHECK(ygfx_end_target(&R->g) == YGFX_OK);
+        CHECK(ygfx_begin_target(&R->g, bl.layer, (const float[4]){ 0, 0, 0, 0 }) == YGFX_OK);
+        CHECK(ygfx_draw(&R->g, &inner) == YGFX_OK);
+        CHECK(ygfx_end_target(&R->g) == YGFX_OK);
+        CHECK(ygfx_blur_apply(&R->g, &bl) == YGFX_OK);
+        CHECK(ygfx_end_setup(&R->g) == YGFX_OK);
+    }
+    memset(&idd, 0, sizeof idd);
+    idd.tex = tgt; idd.x = 35; idd.y = 15;
+    st[n++] = ygfx_image(&R->g, &idd);                           /* partial alpha */
+    st[n] = bl.image; st[n].x = -35; st[n].y = 15; n++;
+    if (quad) {
+        CHECK(ygfx_subframes_quad(4, W, H, 1000000, &q) == YGFX_OK);
+        CHECK(ygfx_set_subframes(&R->g, &q) == YGFX_OK);
+    }
+    CHECK(yscr_begin(&R->scr, &R->f) == YSCR_OK);
+    CHECK(ygfx_begin(&R->g, &R->f) == YGFX_OK);
+    for (k = 0; k < (quad ? 4 : 1); k++) {
+        if (quad) CHECK(ygfx_subframe(&R->g, k, NULL) == YGFX_OK);
+        CHECK(ygfx_draw_n(&R->g, st, n) == YGFX_OK);
+    }
+    CHECK(ygfx_end(&R->g) == YGFX_OK);
+    CHECK(ygfx_read_output(&R->g, 0, 0, W, H, out) == YGFX_OK);
+    CHECK(yscr_flip(&R->scr) == YSCR_OK);
+    if (quad) ygfx_set_subframes(&R->g, NULL);
+    ygfx_blur_free(&R->g, &bl);
+    ygfx_texture_free(&R->g, tgt);
+    ygfx_texture_free(&R->g, tex);
 }
 
 /* ties of x * 65535 (or * 255) to the next code, which float and double may round apart */
@@ -7491,7 +7581,7 @@ static void gl_v23_subframes(stats* st) {
         ygfx_close(&R->g);
     }
 
-    /* the default scene: RGBA16F at 8-bit output, RGBA32F for M16 and C48 */
+    /* the default scene: RGBA16F at 8-bit output, R32F for M16, RGBA32F for C48 (v0.23.1) */
     if (v23_open(YGFX_OUT_8, YGFX_DITHER_NONE, 2)) {
         ygfx_target_desc td;
         ygfx_tex t;
@@ -7558,15 +7648,46 @@ static void gl_v23_subframes(stats* st) {
                 ygfx_texture_free(&R->g, tt);
             }
         }
-        {   /* a blur of format 0 makes its targets with the same rule */
-            ygfx_blur_desc bd;
-            ygfx_blur bl;
-            memset(&bd, 0, sizeof bd);
-            bd.w = 32; bd.h = 32; bd.sigma = 2.0f;
-            CHECK(ygfx_blur_make(&R->g, &bl, &bd) == YGFX_OK);
-            S23.tfmt_bad += !bl.layer.id || !bl.result.id || R->g.tex[bl.layer.id - 1].format != YGFX_RGBA32F ||
-                            R->g.tex[bl.result.id - 1].format != YGFX_RGBA32F;
-            ygfx_blur_free(&R->g, &bl);
+        {   /* a blur of format 0 makes its targets with the same rule: a
+             * linear ramp keeps its values under a symmetric kernel, so the
+             * 64 codes come through a blur away from its edges; the control
+             * asks for RGBA16F */
+            ygfx_texture_desc rtd;
+            ygfx_image_desc rid;
+            ygfx_tex rt;
+            ygfx_stim rs;
+            static float res[64 * 64 * 4];
+            int f;
+            memset(&rtd, 0, sizeof rtd);
+            rtd.w = 64; rtd.h = 1; rtd.format = YGFX_R32F; rtd.data = v;
+            rt = ygfx_texture(&R->g, &rtd);
+            CHECK(rt.id != 0);
+            memset(&rid, 0, sizeof rid);
+            rid.tex = rt; rid.place = YGFX_TOP_LEFT; rid.anchor = YGFX_TOP_LEFT; rid.h = 64;
+            rs = ygfx_image(&R->g, &rid);
+            for (f = 0; f < 2; f++) {
+                ygfx_blur_desc bd;
+                ygfx_blur bl;
+                memset(&bd, 0, sizeof bd);
+                bd.w = 64; bd.h = 64; bd.sigma = 1.0f; bd.format = f ? YGFX_RGBA16F : YGFX_FORMAT_NONE;
+                CHECK(ygfx_blur_make(&R->g, &bl, &bd) == YGFX_OK);
+                if (!f) S23.tfmt_bad += !bl.layer.id || !bl.result.id || R->g.tex[bl.layer.id - 1].format != YGFX_RGBA32F ||
+                                        R->g.tex[bl.result.id - 1].format != YGFX_RGBA32F;
+                CHECK(ygfx_begin_setup(&R->g) == YGFX_OK);
+                CHECK(ygfx_begin_target(&R->g, bl.layer, (const float[4]){ 0, 0, 0, 0 }) == YGFX_OK);
+                CHECK(ygfx_draw(&R->g, &rs) == YGFX_OK);
+                CHECK(ygfx_end_target(&R->g) == YGFX_OK);
+                CHECK(ygfx_blur_apply(&R->g, &bl) == YGFX_OK);
+                CHECK(ygfx_end_setup(&R->g) == YGFX_OK);
+                CHECK(ygfx_read_target(&R->g, bl.result, 0, 32, 64, 1, res) == YGFX_OK);
+                for (k = 16; k < 48; k++) {
+                    int wrong = ydpx_u16_from_unit((double)res[4 * k]) != 58982 + k;
+                    if (f) S23.b16_bad += wrong;
+                    else { S23.bdeep_bad += wrong; S23.bdeep_n++; }
+                }
+                ygfx_blur_free(&R->g, &bl);
+            }
+            ygfx_texture_free(&R->g, rt);
         }
         ygfx_texture_free(&R->g, t);
         for (k = 0; k < W; k++) v[k] = (float)(((double)k * 211.0 + 0.4) / (double)(W * 211));
@@ -7606,6 +7727,7 @@ static void gl_v23_subframes(stats* st) {
      * is a quarter code from a tie */
     if (v23_open(YGFX_OUT_COLOR_PP, YGFX_DITHER_NONE, 2)) {
         static float v[W * 4];
+        int pass;
         ygfx_texture_desc td;
         ygfx_image_desc idd;
         ygfx_tex t;
@@ -7625,24 +7747,132 @@ static void gl_v23_subframes(stats* st) {
         memset(&idd, 0, sizeof idd);
         idd.tex = t; idd.place = YGFX_TOP_LEFT; idd.anchor = YGFX_TOP_LEFT; idd.h = 16;
         s = ygfx_image(&R->g, &idd);
-        gl_frame(&s, 1);
-        for (i = 0; i < W; i += 2) {
-            const float* p0 = R->scene + ((size_t)5 * W + i) * 4;
-            uint16_t u[3];
-            uint8_t e[6];
-            int tie = 0;
-            for (c = 0; c < 3; c++) {
-                double m = 0.5 * ((double)p0[c] + (double)p0[4 + c]);
-                tie |= v23_tie(m, 65535.0);
-                u[c] = ydpx_u16_from_unit(m);
+        /* against the input, so a channel the scene loses shows; then the
+         * same through a target of format 0 (static content) and, the
+         * control, through an RGBA16F target */
+        for (pass = 0; pass < 3; pass++) {
+            ygfx_tex tt;
+            ygfx_stim ts = s;
+            long bad = 0;
+            tt.id = 0;
+            if (pass) {
+                ygfx_target_desc tgd;
+                ygfx_image_desc tid;
+                memset(&tgd, 0, sizeof tgd);
+                tgd.w = W; tgd.h = 16; tgd.format = pass == 2 ? YGFX_RGBA16F : YGFX_FORMAT_NONE;
+                tt = ygfx_target(&R->g, &tgd);
+                CHECK(tt.id != 0);
+                if (!tt.id) break;
+                if (pass == 1) S23.tfmt_bad += R->g.tex[tt.id - 1].format != YGFX_RGBA32F;
+                CHECK(ygfx_begin_setup(&R->g) == YGFX_OK);
+                CHECK(ygfx_begin_target(&R->g, tt, (const float[4]){ 0, 0, 0, 0 }) == YGFX_OK);
+                CHECK(ygfx_draw(&R->g, &s) == YGFX_OK);
+                CHECK(ygfx_end_target(&R->g) == YGFX_OK);
+                CHECK(ygfx_end_setup(&R->g) == YGFX_OK);
+                memset(&tid, 0, sizeof tid);
+                tid.tex = tt; tid.place = YGFX_TOP_LEFT; tid.anchor = YGFX_TOP_LEFT;
+                ts = ygfx_image(&R->g, &tid);
             }
-            if (tie) { S23.c48_ties++; continue; }
-            ydpx_c48_encode(u, 1, e);
-            S23.c48_n++;
-            for (c = 0; c < 3; c++)
-                S23.c48_bad += R->out[((size_t)5 * W + i) * 4 + c] != e[c] || R->out[((size_t)5 * W + i + 1) * 4 + c] != e[3 + c];
+            gl_frame(&ts, 1);
+            for (i = 0; i < W; i += 2) {
+                uint16_t u[3];
+                uint8_t e[6];
+                int tie = 0;
+                for (c = 0; c < 3; c++) {
+                    double m = 0.5 * ((double)v[4 * i + c] + (double)v[4 * (i + 1) + c]);
+                    tie |= v23_tie(m, 65535.0);
+                    u[c] = ydpx_u16_from_unit(m);
+                }
+                if (tie) { if (!pass) S23.c48_ties++; continue; }
+                ydpx_c48_encode(u, 1, e);
+                if (!pass) S23.c48_n++;
+                for (c = 0; c < 3; c++)
+                    bad += R->out[((size_t)5 * W + i) * 4 + c] != e[c] || R->out[((size_t)5 * W + i + 1) * 4 + c] != e[3 + c];
+            }
+            if (pass == 0) S23.c48_bad += bad;
+            else if (pass == 1) S23.c48t_bad += bad;
+            else S23.c48t16_bad += bad;
+            if (tt.id) ygfx_texture_free(&R->g, tt);
         }
         ygfx_texture_free(&R->g, t);
+        ygfx_close(&R->g);
+    }
+
+    /* v0.23.1: M16 on R32F against M16 on RGBA32F, the same frames of mixed
+     * stimuli at n = 1 and QUAD4X, ORDERED dither (NOISE keys on the frame
+     * index, which differs between the two opens): every code equal */
+    {
+        static uint8_t o32[2][W * H * 4], o_r[W * H * 4];
+        int quad;
+        for (k = 0; k < 2; k++) {
+            if (!v23_open(YGFX_OUT_MONO_PP, YGFX_DITHER_ORDERED, k ? 2 : 0)) continue;
+            if (!k) S23.mix_bad += R->g.scene_format != YGFX_RGBA32F;
+            else S23.mix_bad += R->g.scene_format != YGFX_R32F;
+            for (quad = 0; quad < 2; quad++) {
+                if (!k) { v23_m16_mix(quad, o32[quad]); continue; }
+                v23_m16_mix(quad, o_r);
+                for (i = 0; i < W * H; i++) {
+                    int dif = memcmp(o_r + 4 * i, o32[quad] + 4 * i, 3) != 0;
+                    S23.mix_px += dif;
+                    S23.mix_n += abs((o32[quad][4 * i] << 8 | o32[quad][4 * i + 1]) - 16384) > 1;   /* off the background */
+                }
+            }
+            ygfx_close(&R->g);
+        }
+    }
+
+    /* v0.23.1: without GL_EXT_float_blend (a seam: llvmpipe has it) M16
+     * and C48 are refused at open with the reason, R32F as RGBA32F */
+    {
+        int out;
+        for (out = 0; out < 2; out++) {
+            ygfx_desc gd;
+            memset(&gd, 0, sizeof gd);
+            gd.screen = &R->scr;
+            gd.output = out ? YGFX_OUT_COLOR_PP : YGFX_OUT_MONO_PP;
+            gd.cache = test_cache();
+            ygfx__test_scene32 = 0;
+            ygfx__test_no_float_blend = 1;
+            S23.blend_refused_n++;
+            if (ygfx_open(&R->g, &gd)) ygfx_close(&R->g);
+            else S23.blend_refused_ok += strstr(ygfx_error(&R->g), "GL_EXT_float_blend") != NULL &&
+                                         strstr(ygfx_error(&R->g), "MONO_PP and COLOR_PP") != NULL;
+            ygfx__test_no_float_blend = 0;
+        }
+    }
+
+    /* v0.23.1: an RGBA32F target with linear filtering where the renderer
+     * lacks OES_texture_float_linear gets NEAREST filters: LINEAR would make
+     * it incomplete, and every read of it (0, 0, 0, 1). The control: with
+     * the extension, LINEAR */
+    if (v23_open(YGFX_OUT_MONO_PP, YGFX_DITHER_NONE, 2)) {
+        typedef void (*bind_fn)(unsigned, unsigned);
+        typedef void (*getp_fn)(unsigned, unsigned, int*);
+        bind_fn bindt = (bind_fn)yscr_gl_proc(&R->scr, "glBindTexture");
+        getp_fn getp = (getp_fn)yscr_gl_proc(&R->scr, "glGetTexParameteriv");
+        int pass;
+        bool had = R->g.caps.float_linear;
+        CHECK(bindt != NULL && getp != NULL);
+        for (pass = 0; pass < (had ? 2 : 1) && bindt && getp; pass++) {   /* the control needs the extension */
+            ygfx_target_desc tgd;
+            ygfx_tex tt;
+            uint32_t name = 0, gfmt = 0;
+            int mn = 0, mg = 0;
+            R->g.caps.float_linear = pass ? had : false;
+            memset(&tgd, 0, sizeof tgd);
+            tgd.w = 8; tgd.h = 8; tgd.linear = true;   /* format 0: RGBA32F under M16 */
+            tt = ygfx_target(&R->g, &tgd);
+            CHECK(tt.id != 0);
+            if (!tt.id) continue;
+            CHECK(R->g.be->texture_native(R->g.bctx, R->g.tex[tt.id - 1].bid, &name, &gfmt) == YGFX_OK);
+            bindt(0x0DE1, name);   /* GL_TEXTURE_2D */
+            getp(0x0DE1, 0x2801, &mn);   /* MIN_FILTER */
+            getp(0x0DE1, 0x2800, &mg);   /* MAG_FILTER */
+            R->g.be->reset(R->g.bctx);   /* the backend's binding cache */
+            S23.lin_bad += pass ? (mn != 0x2601 || mg != 0x2601) : (mn != 0x2600 || mg != 0x2600);
+            ygfx_texture_free(&R->g, tt);
+        }
+        R->g.caps.float_linear = had;
         ygfx_close(&R->g);
     }
     printf("  v0.23 subframes: QUAD4X and QUAD12X against ysp/dpx.h's table (5 sizes x 6 periods): wrong %ld; "
@@ -7662,8 +7892,14 @@ static void gl_v23_subframes(stats* st) {
            S23.fmt_bad, S23.deep_bad, S23.deep_distinct, S23.seg_bad, S23.text_bad, S23.text_n, S23.query_bad, S23.query_n,
            S23.img_bad, S23.n1_bad, S23.ttime_bad, S23.eotf_bad);
     printf("  v0.23.1 targets: default target formats wrong %ld; the 64 M16 codes through a default target: wrong %ld, "
-           "distinct %ld; through an RGBA16F target: distinct %ld\n",
-           S23.tfmt_bad, S23.tdeep_bad, S23.tdeep_distinct, S23.t16_distinct);
+           "distinct %ld; through an RGBA16F target: distinct %ld; through a blur of format 0: wrong %ld of %ld, of RGBA16F "
+           "%ld; C48 through a target of format 0: wrong %ld, of RGBA16F %ld\n",
+           S23.tfmt_bad, S23.tdeep_bad, S23.tdeep_distinct, S23.t16_distinct, S23.bdeep_bad, S23.bdeep_n, S23.b16_bad,
+           S23.c48t_bad, S23.c48t16_bad);
+    printf("  v0.23.1 M16 on R32F against RGBA32F, mixed stimuli at n = 1 and QUAD4X: px differ %ld of %d (formats wrong %ld; "
+           "px off the background %ld); without float_blend refused with the reason %ld of %ld; 32-bit float target filters "
+           "wrong %ld\n",
+           S23.mix_px, 2 * W * H, S23.mix_bad, S23.mix_n, S23.blend_refused_ok, S23.blend_refused_n, S23.lin_bad);
     CHECK(S23.quad_bad == 0);
     CHECK(S23.place_bad == 0);
     CHECK(S23.clip_bad == 0);
@@ -7683,6 +7919,13 @@ static void gl_v23_subframes(stats* st) {
     CHECK(S23.tfmt_bad == 0);
     CHECK(S23.tdeep_bad == 0 && S23.tdeep_distinct == 64);
     CHECK(S23.t16_distinct < 8);   /* the control: the check can see 11 bits */
+    CHECK(S23.bdeep_bad == 0 && S23.bdeep_n == 32);
+    CHECK(S23.b16_bad > 16);       /* the control */
+    CHECK(S23.c48t_bad == 0);
+    CHECK(S23.c48t16_bad > W / 8);  /* the control */
+    CHECK(S23.mix_px == 0 && S23.mix_bad == 0 && S23.mix_n > W * H / 20);
+    CHECK(S23.blend_refused_ok == S23.blend_refused_n && S23.blend_refused_n == 2);
+    CHECK(S23.lin_bad == 0);
     CHECK(S23.seg_bad == 0);
     CHECK(S23.text_bad == 0 && S23.text_n > 100);
     CHECK(S23.query_bad == 0 && S23.query_n > 100);

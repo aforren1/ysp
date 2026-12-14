@@ -4945,10 +4945,12 @@ earliest: the decision step stays T plus the latency, at any n.
 v0.23.0 gave M16 and C48 an RGBA32F scene and measured its cost (2 to 3
 times RGBA16F's GPU p99 on blend-heavy frames), but left two costs
 unexplained: static content in a target (1.4 to 3.8 ms p99 against 0.45
-ms with RGBA16F) and M16's p99 up to 1.7 ms above the RGBA32F rows. Both
-come from two causes, measured below: a blended 128-bit pixel costs
-2.4 to 2.7 times a 64-bit one on the RX 6600, and at 60 Hz the GPU runs
-at the low clocks its power manager picks for light work. The fix: M16
+ms with RGBA16F) and M16's p99 up to 1.7 ms above the RGBA32F rows. One
+cause is measured below: a blended 128-bit pixel costs 2.3 to 2.9 times
+a 64-bit one on the RX 6600, at every scene size measured. The rest is
+the GPU's state at 60 Hz: its clocks or its cache state (not separated).
+At 60 Hz the power manager picks low clocks for light work, and the GPU
+idles between frames; the held mode below changes both at once. The fix: M16
 draws into an R32F scene. Targets and blurs of format 0 became RGBA32F
 under M16 and C48, for precision.
 
@@ -4968,9 +4970,16 @@ the v0.23 sub-frame rows, in two modes:
   ms, the ranges over the rounds.
 - **Held clocks** (`--reps 120`): 120 frames back to back in each refresh,
   each timed by its own query, 1920 frames a row, 1 round (C48: 2). The
-  GPU is busy, so the power manager holds its clocks high: the work
-  without the power state. GPU p50 in ms. Pinning the clocks
-  (`power_dpm_force_performance_level`) needs root and was not done.
+  GPU is busy, so the power manager holds its clocks high. It also runs
+  the same frame again while the scene and its targets are still in the
+  32 MB Infinity Cache, and the frames overlap. So held minus 60 Hz is
+  the clocks and the cache state together. GPU p50 in ms.
+
+To separate the two: pin the clocks (`power_dpm_force_performance_level`
+high, which needs root; not done) and run the 60 Hz rows again. If they
+then match the held rows, the clocks were the cause; if they stay slow,
+the cache state was. The cache's hit rate by GPU counters would show it
+directly; that also needs root.
 
 `--clocks /sys/class/drm/card1/device/gpu_metrics` reads the gfx and
 memory clocks after each flip and splits each row by memory clock.
@@ -4981,14 +4990,14 @@ memory clocks after each flip and splits each row by memory clock.
 |---|---|---|
 | The target inherits RGBA32F from the scene | The code | Ruled out: in v0.23.0 a target of format 0 was RGBA16F at any output (`ygfx__target`) |
 | Linear filtering of a 32-bit float texture, or its fallback | The code | Ruled out: the bench's targets are nearest (linear false), and the RGBA16F target is not a 32-bit float texture |
-| The scene does not fit the 32 MB Infinity Cache (1920 x 1080 x 16 bytes is 33.2 MB) | 1000 gabors at held clocks, n = 1, at three window sizes, RGBA32F over RGBA16F | Ruled out as the cause of the blend-heavy cost: 960 x 540 1.18 / 0.42 ms (2.8 times; the RGBA32F scene is 8.3 MB), 1280 x 720 2.07 / 0.71 ms (2.9 times; 14.7 MB), 1920 x 1080 3.27 / 1.21 ms (2.7 times). The ratio does not fall where the scene fits |
+| The scene does not fit the 32 MB Infinity Cache (1920 x 1080 x 16 bytes is 33.2 MB) | 1000 gabors at held clocks (`--reps 20`), n = 1, at three window sizes, RGBA32F over RGBA16F | Ruled out as the cause of the blend-heavy cost at held clocks: 960 x 540 1.18 / 0.42 ms (2.8 times; the RGBA32F scene is 8.3 MB), 1280 x 720 2.07 / 0.71 ms (2.9 times; 14.7 MB), 1920 x 1080 3.27 / 1.21 ms (2.7 times). The ratio does not fall where the scene fits. In the 1920 x 1080 held tables below the blend-heavy rows give 2.3 to 2.6 times; together 2.3 to 2.9 |
 | The 128-bit pixel: the shader's export and the blend | 1000 gabors at held clocks, n = 1, 1920 x 1080, with blending turned off in the backend (a temporary build; the image is wrong, the time is the work) | The cause: RGBA16F 1.22 ms blended, 1.21 ms not; R32F 1.20 and 1.16 ms; RGBA32F 3.28 and 1.87 ms. Writing 128-bit pixels costs 1.5 times, blending them 1.75 times more again; blending 64- and 32-bit ones costs nothing measurable |
 | Writing the scene's alpha, which nothing reads | The same row with the color mask on R, G, B only (temporary build) | Ruled out: RGBA16F 1.23 ms, RGBA32F 3.29 ms |
 | An opaque copy blends where it need not | Static content (1000 gabors in a target, one full-screen ADD image) at held clocks, n = 1: the image's cost over the empty frame | RGBA16F 0.116 against 0.076 ms; RGBA32F 0.209 against 0.102 ms; with blending off 0.114 and 0.124 ms. The image's cost is the 128-bit blend again (2 M pixels). The bench's image is ADD, which must read the scene; gfx cannot know that a COLOR image is opaque, so blending stays |
 | The 32-bit clear or the output stage's read | The empty frame at held clocks | RGBA16F 0.08 ms, RGBA32F 0.10 ms, R32F 0.07 ms: 0.02 ms for twice the bytes |
-| p99 from GPU clocks, not work | The same rows at 60 Hz and at held clocks; the memory clock of each frame | The cause of the p99s: static content with RGBA32F, 60 Hz 0.39 to 0.40 / 1.42 to 1.64 ms, held 0.21 ms. With RGBA16F 243 to 248 of 300 static frames ran at a memory clock of 96 MHz; with RGBA32F 225 to 250 ran at 541 MHz and the rest at 675 to 875 MHz, so the 32-bit scene keeps the memory busy where the 16-bit one runs from the cache. Gabors x 1000 with RGBA32F ran at 875 MHz and a mean gfx clock near 2160 MHz, and still took 4.9 to 5.1 ms p50 at 60 Hz against 3.39 ms held |
-| The footprint sets the 60 Hz tail | Static content (x 1000) at 60 Hz, 600 frames, at three window sizes | 1280 x 720: RGBA16F 0.12 / 0.28, RGBA32F 0.20 / 0.38 ms (scene and target 22 MB, in the cache); 1600 x 900: 0.18 / 0.35 and 0.65 / 1.16 ms (34.5 MB); 1920 x 1080: 0.25 / 0.54 and 0.38 / 0.94 ms (one round; the 3 rounds below give 1.42 to 1.64 ms). Slow RGBA32F frames are two-valued: in one 600-frame run 42 took 1.0 to 2.1 ms, most of them 1.5 to 1.6 ms, and none matched a memory clock change read at the flip. Which power state they meet is not known: the counters that would tell need root |
-| M16's output program | M16 (v0.23.0, RGBA32F) against 8-bit output on RGBA32F, held clocks | Not the cause: 0.00 to 0.04 ms (empty 0.11 against 0.10 ms; gabors x 1000 3.42 against 3.39 ms; static x 1000 0.25 against 0.21 ms). The 1.7 ms of v0.23.0 was the clocks: at 60 Hz in this run M16's static p99 was below the RGBA32F rows' (0.69 to 0.98 against 1.42 to 1.64 ms), the reverse of v0.23.0's order |
+| p99 from the GPU's state at 60 Hz, not work | The same rows at 60 Hz and at held clocks; the memory clock of each frame | The cause of the p99s, with clocks and cache state not separated (Conditions): static content with RGBA32F, 60 Hz 0.39 to 0.40 / 1.42 to 1.64 ms, held 0.21 ms. With RGBA16F 243 to 248 of 300 static frames ran at a memory clock of 96 MHz; with RGBA32F 225 to 250 ran at 541 MHz and the rest at 675 to 875 MHz, so the 32-bit scene keeps the memory busy where the 16-bit one runs from the cache. Gabors x 1000 with RGBA32F ran at 875 MHz and a mean gfx clock near 2160 MHz, and still took 4.9 to 5.1 ms p50 at 60 Hz against 3.39 ms held |
+| The footprint sets the 60 Hz tail | Static content (x 1000) at 60 Hz, 600 frames, at three window sizes | 1280 x 720: RGBA16F 0.12 / 0.28, RGBA32F 0.20 / 0.38 ms (scene and target 22 MB, in the cache); 1600 x 900: 0.18 / 0.35 and 0.65 / 1.16 ms (34.5 MB); 1920 x 1080: 0.25 / 0.54 and 0.38 / 0.94 ms (one round; the 3 rounds below give 1.42 to 1.64 ms). Slow RGBA32F frames are two-valued: in one 600-frame run 42 took 1.0 to 2.1 ms, most of them 1.5 to 1.6 ms, and none matched a memory clock change read at the flip, which argues against the clocks alone, as does gabors x 1000 at 875 MHz memory and about 2160 MHz gfx (4.9 to 5.1 ms p50 at 60 Hz against 3.39 ms held). Which state they meet is not known: the counters that would tell need root |
+| M16's output program | M16 (v0.23.0, RGBA32F) against 8-bit output on RGBA32F, held clocks | Not the cause: 0.00 to 0.04 ms (empty 0.11 against 0.10 ms; gabors x 1000 3.42 against 3.39 ms; static x 1000 0.25 against 0.21 ms). The 1.7 ms of v0.23.0 was the GPU's state at 60 Hz (clocks or cache, not separated): at 60 Hz in this run M16's static p99 was below the RGBA32F rows' (0.69 to 0.98 against 1.42 to 1.64 ms), the reverse of v0.23.0's order |
 
 ### The fix
 
@@ -5011,9 +5020,13 @@ target that asks for RGBA16F (the test's control). An RGBA32F target
 costs more to draw as an image: static content at held clocks, n = 1,
 0.21 to 0.23 ms with M16 (the R32F scene's saving pays for the target),
 0.34 to 0.40 ms against 0.20 to 0.23 ms with C48. A caller for whom 11
-bits do asks for RGBA16F.
+bits do asks for RGBA16F. These costs are at held clocks with n = 1
+(a full-screen target) and n = 4 (a quadrant): 0.04 to 0.17 ms more
+with C48.
 
 At 8-bit output nothing changed: RGBA16F scene, RGBA16F targets.
+Memory and the linear filter of an RGBA32F target: below, under Tests
+and mutants.
 
 ### Tests and mutants
 
@@ -5032,8 +5045,58 @@ not reach: Mesa's, not gfx's.
 
 Mutants in `tests/mutate/gfx.toml`: `sf-32` (M16 on an RGBA32F scene),
 `sf-33` (a target of format 0 RGBA16F with M16), `sf-34` (the same for a
-blur); `sf-31` took the new scene choice as its anchor. 4 of 4 killed,
-each by a functional check.
+blur); `sf-31` took the new scene choice as its anchor. After an
+independent review: `sf-35` (a C48 target of format 0 RGBA16F), `sf-36`
+(the float_blend refusal tests only RGBA32F), `sf-37` (an RGBA32F target
+keeps LINEAR without OES_texture_float_linear), `sf-38` (M16 on an R16F
+scene). 8 of 8 killed. By functional checks: `sf-31`, `sf-33`
+and `sf-38` (the 64 codes; `sf-38` also the mixed frame), `sf-34` (the
+codes through a blur), `sf-35` (C48 through a target), `sf-36` (M16
+opened where it must be refused). By state checks only: `sf-32` dies at
+the scene-format checks alone, as it must: on R32F and on RGBA32F the
+codes are the same, so only the format and the cost tell them apart;
+`sf-37` dies at the filters read back from GL, because Mesa samples the
+incomplete texture anyway, so no pixel on this machine shows it.
+
+The tests added after the review: C48 against the input values, not the
+read-back scene, direct and through targets of format 0 (0 wrong) and
+RGBA16F (478 of 480 channel values wrong, the control); the 64 codes
+through a blur of format 0 (0 of 32 wrong) and of RGBA16F (32 of 32
+wrong); M16 on R32F against M16 on RGBA32F for one frame of OVER soft
+and hard, ADD, MULTIPLY soft and hard, a grating, a gabor, a
+straight-alpha bilinear image, an ADD image, a target with partial alpha
+and a blur, at n = 1 and QUAD4X with ORDERED dither (NOISE keys on the
+frame index, which differs between the two opens): 0 of 128,000 px
+differ, 36,918 px off the background; M16 and C48 refused without
+GL_EXT_float_blend (a seam, `ygfx__test_no_float_blend`; also checked by
+hand on the RX 6600 with `MESA_EXTENSION_OVERRIDE=-GL_EXT_float_blend`,
+which gives the same message); the filters of an RGBA32F target with
+linear filtering, NEAREST without OES_texture_float_linear and LINEAR
+with it.
+
+#### An RGBA32F target with linear filtering
+
+`target_desc.linear` sets the GL filter. With RGBA32F and no
+OES_texture_float_linear, LINEAR filters make the texture incomplete, and
+every read of it, texelFetch too, gives (0, 0, 0, 1) (ES 3.0, 3.8.13 and
+2.11.9): static content would draw black. This could happen from v0.23.1
+on with format 0 under M16 or C48. A target there gets NEAREST filters.
+The built-in programs interpolate a target by hand from texelFetch
+(`ysp_bilinear`), so every built-in draw is unchanged; only a user
+shader's `texture()` sees NEAREST. Refusing, as `ygfx_texture()` does
+for a linear 32-bit float texture, would refuse a target that v0.23.0
+made under M16 and C48. Mesa samples the incomplete texture anyway, so
+the fault does not show on this machine; the test reads the filters
+back from GL.
+
+#### Memory
+
+An RGBA32F target holds 16 bytes a pixel, twice RGBA16F. Under M16 and
+C48 a blur of format 0 at 1920 x 1080 with supersample 2 holds a 3840 x
+2160 layer (132.7 MB), a 1920 x 2160 scratch target (66.4 MB) and a 1920
+x 1080 result (33.2 MB): 232.2 MB, against 116.1 MB with RGBA16F. A
+full-screen target of format 0 is 33.2 MB. Ask for RGBA16F where 11 bits
+do.
 
 ### Before and after
 
@@ -5114,8 +5177,9 @@ first frames after each flip, before the clocks rise, give p99s up to
   0.17 ms more at held clocks for the RGBA32F target, and its 60 Hz p99 fell (0.68 to 0.94
   against 0.70 to 1.75 ms).
 - At 60 Hz every row is slower than at held clocks: RGBA16F gabors x
-  1000 take 1.68 to 2.12 ms p50 against 1.29 ms. A rig that needs the
-  held numbers needs its clocks held; on Linux that takes root
+  1000 take 1.68 to 2.12 ms p50 against 1.29 ms. Whether held clocks
+  alone would give the held numbers is not known (Conditions says what
+  would tell); on Linux holding the clocks takes root
   (`power_dpm_force_performance_level` high or a compute power profile)
   and was not measured.
 

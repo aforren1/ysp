@@ -349,9 +349,10 @@ from the plan below:
 - C48 keeps a full-size scene; the output stage takes the mean of each
   column pair in linear light. A w/2 scene would need non-square
   coordinates in every stimulus.
-- M16 and C48 take an RGBA32F scene, not the RGBA16F one this section's
-  plan assumed: half floats hold 11 bits near 1. It costs 2 to 3 times
-  the GPU time on blend-heavy frames (gfx.md, v0.23.0).
+- M16 takes an R32F scene and C48 an RGBA32F one, not the RGBA16F one
+  this section's plan assumed: half floats hold 11 bits near 1. RGBA32F
+  costs 2.3 to 2.9 times the GPU time on blend-heavy frames on the RX
+  6600; R32F costs what RGBA16F does (gfx.md, v0.23.1).
 - The NOISE key takes the channel only with one-channel sub-frames, in a
   second output program: the extra branches in the 8-bit program cost
   GPU time on the RX 6600 (measured).

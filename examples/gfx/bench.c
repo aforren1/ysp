@@ -1628,12 +1628,13 @@ static int cmp_fr(const void* a, const void* b) {
 static void bench_sub_window(const char* name, int n, const ygfx_stim* s, int count, void (*prep)(int)) {
     yscr_frame f;
     static GLu qy[4 * 160];
+    static int qy_made = 0;   /* made once for every row: the most any row uses */
     int reps = win_reps;
     int i, k, r, ng = 0, nf = FRAMES < MAXF ? FRAMES : MAXF;
     if (reps < 1) reps = 1;
     if (reps > 160) reps = 160;
     nf = nf / reps * reps;
-    glGenQueries_(4 * reps, qy);
+    if (!qy_made) { glGenQueries_(4 * 160, qy); qy_made = 1; }
     for (i = 0; i < nf / reps + 4; i++) {
         uint64_t a, b;
         if (yscr_begin(&scr, &f) != YSCR_OK) break;
@@ -1856,8 +1857,15 @@ int main(int argc, char** argv) {
             win_reps = atoi(argv[++i]);
         } else if (!strcmp(argv[i], "--clocks") && i + 1 < argc) {
 #if defined(__linux__)
+            unsigned char hd[4] = { 0, 0, 0, 0 };
             clk_fd = open(argv[++i], O_RDONLY);
             if (clk_fd < 0) { fprintf(stderr, "gfx_bench: cannot read %s\n", argv[i]); return 2; }
+            /* the clocks' offsets are those of gpu_metrics v1.3 (structure
+             * size, format revision 1, content revision 3) */
+            if (pread(clk_fd, hd, 4, 0) != 4 || hd[2] != 1 || hd[3] != 3) {
+                fprintf(stderr, "gfx_bench: %s is not gpu_metrics v1.3 (got v%u.%u)\n", argv[i], hd[2], hd[3]);
+                return 2;
+            }
 #else
             ++i;
 #endif

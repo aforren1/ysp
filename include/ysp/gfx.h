@@ -274,9 +274,15 @@
  *   cleared to transparent black. Format 0 is RGBA16F at 8-bit output and
  *   RGBA32F with MONO_PP or COLOR_PP (v0.23.1): RGBA16F holds 11 bits near
  *   1, so content in it loses 5 of a 16-bit output's (64 consecutive M16
- *   codes came out as 3). Ask for RGBA16F where 11 bits do; on the RX
- *   6600 a full-screen RGBA32F target drawn as an image took 0.1 to 0.2
- *   ms more GPU than an RGBA16F one (docs/gfx.md, v0.23.1).
+ *   codes came out as 3). Ask for RGBA16F where 11 bits do: with C48 on
+ *   the RX 6600 at held clocks, static content in an RGBA32F target
+ *   took 0.14 to 0.17 ms more GPU than in an RGBA16F one at n = 1 (a
+ *   full-screen target), 0.04 to 0.10 ms at n = 4 (a quadrant); an
+ *   RGBA32F target is 16 bytes a pixel, 33.2 MB at 1920 x 1080
+ *   (docs/gfx.md, v0.23.1). With linear true, an RGBA32F target gets
+ *   NEAREST filters where OES_texture_float_linear is missing: LINEAR
+ *   would make it incomplete, and every read black; images interpolate
+ *   by hand from texelFetch, so only a user shader's texture() sees it.
  *   Between ygfx_begin() and ygfx_end() (or in a setup pass, below),
  *   ygfx_begin_target(t, clear) and ygfx_end_target() draw into it with
  *   the normal calls (clear NULL keeps what it holds, so "draw once, sample
@@ -872,7 +878,10 @@
  *       0.5, 0.031 at 1, 0.0087 at 2, 0.0022 at 4 (RGBA32F, against the
  *       exact blur of a rect; docs/gfx.md);
  *     the cost grows with the layer's pixels and sigma: size the layer to
- *       the stimulus, not the screen.
+ *       the stimulus, not the screen. Format 0 follows TARGETS: RGBA32F
+ *       under MONO_PP and COLOR_PP, so a 1920 x 1080 blur with supersample
+ *       2 holds 232 MB there (layer 133, scratch 66, result 33) against
+ *       116 MB in RGBA16F.
  *   A blur is of linear light: the physical blur of the displayed pattern.
  *
  *   ---------------------------------------------------------------------
@@ -1274,8 +1283,9 @@
  *            values is a wrong stimulus, not a slower one. M16 reads red
  *            only, so its scene keeps red only: ygfx_read_scene() gives
  *            green and blue 0 and alpha 1 there. On the RX 6600 blended
- *            draws into 128-bit pixels take 2.4 to 2.7 times the GPU time
- *            of 64- or 32-bit ones at any scene size, so C48's RGBA32F
+ *            draws into 128-bit pixels take 2.3 to 2.9 times the GPU time
+ *            of 64- or 32-bit ones at every scene size measured (960 x 540
+ *            to 1920 x 1080), so C48's RGBA32F
  *            scene costs that on blend-heavy frames; M16's R32F scene
  *            costs what RGBA16F does (docs/gfx.md, v0.23.1). Targets and
  *            blurs of format 0 are RGBA32F with both (TARGETS). 8-bit
@@ -1589,16 +1599,20 @@
  *   ---------------------------------------------------------------------
  *   v0.23.1 - THE 32-BIT SCENE'S COST (docs/gfx.md, v0.23.1). MONO_PP
  *          draws into an R32F scene, not RGBA32F: on the RX 6600 blended
- *          draws into 128-bit pixels take 2.4 to 2.7 times the GPU time
- *          of 64- or 32-bit ones, whatever the scene's size, so 1000
- *          gabors took 3.42 ms of GPU with RGBA32F and 1.30 ms with R32F
- *          (RGBA16F 1.29 ms) at held clocks. M16 reads red only; the same 16-bit
- *          codes. Targets and blurs of format 0 are RGBA32F with MONO_PP
- *          or COLOR_PP: an RGBA16F target held 11 bits, so 64 consecutive
- *          M16 codes drawn through one came out as 3. The v0.23.0 costs
- *          left open (static content 1.4 to 3.8 ms p99, M16 up to 1.7 ms
- *          above RGBA32F) were the blend rate and the GPU's clocks at 60
- *          Hz, not the formats' work.
+ *          draws into 128-bit pixels take 2.3 to 2.9 times the GPU time
+ *          of 64- or 32-bit ones at every scene size measured (960 x 540
+ *          to 1920 x 1080), so 1000 gabors took 3.42 ms of GPU with
+ *          RGBA32F and 1.30 ms with R32F (RGBA16F 1.29 ms) at held
+ *          clocks. M16 reads red only; the same 16-bit codes. Targets and
+ *          blurs of format 0 are RGBA32F with MONO_PP or COLOR_PP: an
+ *          RGBA16F target held 11 bits, so 64 consecutive M16 codes drawn
+ *          through one came out as 3. Such a target with linear true gets
+ *          NEAREST filters where OES_texture_float_linear is missing (the
+ *          built-in programs interpolate by hand). The v0.23.0 costs left
+ *          open (static content 1.4 to 3.8 ms p99, M16 up to 1.7 ms above
+ *          RGBA32F) were the blend rate and the GPU's state at 60 Hz, its
+ *          clocks or its cache state (not separated: held clocks also
+ *          keep the cache warm), not the formats' work.
  *   v0.23.0 - SUB-FRAMES (docs/dpx.md; docs/gfx.md, v0.23.0): PROPixx
  *          QUAD4X and QUAD12X. ygfx_set_subframes() takes a
  *          yscr_subframes layout (ysp/screen.h v0.21.0) and gives it to
@@ -2006,8 +2020,13 @@
  *   llvmpipe headless; the RX 6600 through GLX_OML): test_gfx part "v0.23
  *   subframes" adds the scene formats (R32F for M16) and the 64
  *   consecutive M16 codes through a target of format 0 (64 distinct) and
- *   through an RGBA16F one (3, the control). Mutants sf-32 to sf-34. The
- *   costs on the RX 6600 at 60 Hz and at held clocks (gfx_bench --reps).
+ *   through an RGBA16F one (3, the control), the same through a blur, C48
+ *   against its input direct and through targets, M16 on R32F against
+ *   RGBA32F for a mix of blends at n = 1 and QUAD4X (0 of 128,000 px
+ *   differ), the float_blend refusals, the filters of a linear RGBA32F
+ *   target. Mutants sf-32 to sf-38: 8 of 8 killed (sf-32 and sf-37 by
+ *   state checks only). The costs on the RX 6600 at 60 Hz and at held
+ *   clocks (gfx_bench --reps).
  *   STATUS: v0.23.0, 2026-12-13, the Linux desktop (GCC 12.2, Mesa
  *   llvmpipe headless; the RX 6600 through GLX_OML): test_gfx part "v0.23
  *   subframes" (the QUAD table against ysp/dpx.h, placement bit for bit
@@ -2397,7 +2416,10 @@ typedef struct ygfx_target_desc {
     int32_t       w, h;          /* required, pixels                             */
     ygfx_format format;        /* 0: RGBA16F, RGBA32F with MONO_PP or
                                   * COLOR_PP (v0.23.1); RGBA8, R16F, RGBA32F    */
-    bool          linear;        /* linear filtering when drawn scaled           */
+    bool          linear;        /* the GL filter, for a user shader's
+                                  * texture(); NEAREST for RGBA32F without
+                                  * OES_texture_float_linear (v0.23.1).
+                                  * Images interpolate by hand either way      */
 } ygfx_target_desc;
 
 /* What a texture used as a YGFX_MASK_TEX holds (DISTANCE TEXTURES). */
@@ -6795,6 +6817,9 @@ enum {
 /* Test seam, not API: the pixel test sets it before open to read the scene
  * in float32. */
 static int ygfx__test_scene32 = 0;
+/* Test seam, not API: open as on a renderer without GL_EXT_float_blend, to
+ * reach the refusals on renderers that have it. */
+static int ygfx__test_no_float_blend = 0;
 
 #define YGFX__BLOCK 256u
 #define YGFX__RES_TARGET 0x1     /* ygfx__res.flags: a render target */
@@ -7238,18 +7263,19 @@ static bool ygfx__open_b(ygfx_gfx* g, const ygfx_desc* d) {
     ygfx_texture_src ts;
     int rc, i;
     static const float identity[6] = { 0.0f, 1.0f, 0.0f, 1.0f, 0.0f, 1.0f };
+    if (ygfx__test_no_float_blend) g->caps.float_blend = false;
     if (!g->caps.color_buffer_float) {
         ygfx__set_error(g->error, sizeof g->error, "ysp_gfx: GL_EXT_color_buffer_float is missing (%s)", g->caps.renderer);
         goto fail;
     }
-    /* RGBA16F: an RGBA32F scene took 2.4 to 2.7 times the GPU time on
+    /* RGBA16F: an RGBA32F scene took 2.3 to 2.9 times the GPU time on
      * blend-heavy frames and gives nothing at 8-bit output (docs/gfx.md).
      * MONO_PP and COLOR_PP write 16 bits, and half floats hold 11 near 1
      * (v0.23: 64 codes from 0.9 gave 3 outputs), so they take 32-bit
      * floats; a renderer that cannot blend them refuses them rather than
      * give 11 bits under a 16-bit name. MONO_PP reads red only, so R32F,
      * which blends at RGBA16F's rate on the RX 6600; the cost is the
-     * 128-bit pixel, not the scene's size (v0.23.1). The test
+     * 128-bit pixel: the ratio held from 960 x 540 to 1920 x 1080 (v0.23.1). The test
      * reads RGBA32F to measure shader error below half precision. */
     g->scene_format = ygfx__test_scene32 || d->output == YGFX_OUT_COLOR_PP ? YGFX_RGBA32F
                       : (d->output == YGFX_OUT_MONO_PP ? YGFX_R32F : YGFX_RGBA16F);
@@ -10287,7 +10313,15 @@ static ygfx_tex ygfx__target(ygfx_gfx* g, const ygfx_target_desc* d) {
     if (slot < 0) { ygfx__set_error(g->error, sizeof g->error, "ysp_gfx: %d textures in use", YGFX_MAX_TEXTURES); return t; }
     if (ygfx__sync(g) < 0) return t;
     memset(&src, 0, sizeof src);
-    src.w = d->w; src.h = d->h; src.format = fmt; src.linear = d->linear; src.target = true;
+    /* The built-in programs interpolate a target by hand from texelFetch;
+     * the GL filter serves only a user shader's texture(). An RGBA32F
+     * texture with LINEAR filters and no OES_texture_float_linear is
+     * incomplete, and every read of it, texelFetch too, gives (0, 0, 0, 1)
+     * (ES 3.0 3.8.13, 2.11.9): static content would draw black. NEAREST
+     * keeps every built-in draw exact; refusing, as ygfx_texture() does,
+     * would refuse a format-0 target that v0.23.0 made under M16 and C48. */
+    src.w = d->w; src.h = d->h; src.format = fmt; src.target = true;
+    src.linear = d->linear && (fmt != YGFX_RGBA32F || g->caps.float_linear);
     if (g->be->texture_make(g->bctx, &src, &g->tex[slot].bid) < 0) {
         ygfx__set_error(g->error, sizeof g->error, "ysp_gfx: target %dx%d", d->w, d->h);
         return t;
