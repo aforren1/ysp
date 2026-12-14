@@ -1,4 +1,4 @@
-/* ysp/color.h - v0.4.0 - public domain single-header color library for
+/* ysp/color.h - v0.4.1 - public domain single-header color library for
  *   calibrated displays
  *
  *   Color for psychophysics on a measured display: the display calibration
@@ -369,6 +369,10 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.4.1 - ycol__nan() returns C99's NAN, as ysp/eye.h and ysp/quest.h
+ *          do, in place of a volatile 0.0 / 0.0 that clang's
+ *          -Wunsequenced-volatile refused under emscripten. No change in
+ *          behavior.
  *   v0.4.0 - ycol_michelson() and ycol_shown (MICHELSON): a Michelson
  *          contrast in light as ysp/gfx.h's contrast along a direction,
  *          the largest one in gamut, the output codes of the peak and the
@@ -402,6 +406,7 @@
  *          fundamentals, the participant luminance record (ycol_lum,
  *          the .ysplum file) and nominal spectra.
  *
+ *   STATUS: v0.4.1: as v0.4.0 (one function's form only).
  *   STATUS: v0.4.0: the checks below pass unchanged, and test_michelson
  *   checks ycol_michelson() (docs/color.md, "Michelson contrast").
  *   v0.2.0: the v0.1.0 checks below pass unchanged, and the test
@@ -465,8 +470,8 @@ extern "C" {
 
 #define YCOL_VERSION_MAJOR  0
 #define YCOL_VERSION_MINOR  4
-#define YCOL_VERSION_PATCH  0
-#define YCOL_VERSION_STRING "0.4.0"
+#define YCOL_VERSION_PATCH  1
+#define YCOL_VERSION_STRING "0.4.1"
 
 /* YCOL_VERSION_STRING, as compiled into the implementation. */
 YCOL_API const char* ycol_version(void);
@@ -1779,10 +1784,7 @@ YCOL_API float ycol_max_contrast(const float bg[3], const float dir[3]) {
 #define YCOL__PI 3.14159265358979323846
 #define YCOL__D2R (YCOL__PI / 180.0)
 
-static double ycol__nan(void) {
-    volatile double z = 0.0;
-    return z / z;
-}
+static double ycol__nan(void) { return (double)NAN; }
 
 static int ycol__finite(double v) { return v == v && v - v == 0.0; }
 

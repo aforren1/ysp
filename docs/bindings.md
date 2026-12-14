@@ -1075,7 +1075,7 @@ v0.8.1), and `ysp-audio` is 0.7.2, the header's. The adaptive MEX
 functions and `ysp_color` have no number of their own: `'version'`
 returns the header's.
 
-`ysp-eye` is 0.2.0.1 (2026-12-14: the enums as `IntEnum` and `IntFlag`
+`ysp-eye` is 0.2.1, the header's v0.2.1 (casts only). 0.2.0.1 (2026-12-14): the enums as `IntEnum` and `IntFlag`
 members only, the flat constants and the `*_name` functions and fields
 removed, the stub `ysp-stubs/eye.pyi`; 0.2.0 was the header's,
 2026-12-13: `info()["serial"]`, the mouse emulation's backend, `mouse=`
