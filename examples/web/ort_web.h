@@ -13,6 +13,15 @@
  * onnxruntime-web itself runs in its own worker (ort.env.wasm.proxy), not
  * on the main thread.
  *
+ * One onnxruntime-web instance runs one model at a time (its proxy answers
+ * runs in order of arrival, and its WebGPU builds yield during a run), so
+ * the runs of an instance wait in a lane. The page may load the bundle
+ * twice and put the face models on one instance and the embedding on the
+ * other, so that ysp/eye.h's two workers (v0.4.0) overlap: Module.wort.create
+ * (u8, index), when set, makes each session and may mark it with .lane (runs
+ * of different lanes overlap) and .ort (the instance whose Tensor it takes;
+ * else Module.wort.ort).
+ *
  * Requires -pthread, a cross-origin isolated page, and the page's
  * Module.wort = { ort } set before the first session (ort-web's global).
  * Export _wort_done (the build's EXPORTED_FUNCTIONS).
@@ -109,12 +118,15 @@ EM_JS(void, wort_js_call, (void* ctx, wort_call* c, int op, int session, const v
     if (!W || !W.ort) { done(1, 'onnxruntime-web is not loaded (Module.wort.ort)'); return; }
     W.sessions = W.sessions || [];
     if (op === 1) {
-        const t0 = performance.now();
+        const t0 = performance.now(), index = W.sessions.length;
         const u8 = HEAPU8.slice(bytes, bytes + len);
-        W.ort.InferenceSession.create(u8, W.sessionOptions || { executionProviders: ['wasm'], graphOptimizationLevel: 'all' })
+        W.sessions.push(null);   /* the slot, so a second creation gets the next index */
+        const made = W.create ? W.create(u8, index)
+                              : W.ort.InferenceSession.create(u8, W.sessionOptions || { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
+        Promise.resolve(made)
             .then((s) => {
-                W.sessions.push(s);
-                done(0, null, performance.now() - t0, W.sessions.length - 1);
+                W.sessions[index] = s;
+                done(0, null, performance.now() - t0, index);
             })
             .catch((e) => done(2, 'onnxruntime-web: ' + (e && e.message ? e.message : e)));
         return;
@@ -124,11 +136,19 @@ EM_JS(void, wort_js_call, (void* ctx, wort_call* c, int op, int session, const v
     const dims = [];
     for (let i = 0; i < in_rank; i++) dims.push(HEAP32[(in_shape >> 2) + i]);
     const feeds = {};
-    feeds[UTF8ToString(in_name)] = new W.ort.Tensor('float32', HEAPF32.slice(inp >> 2, (inp >> 2) + in_count), dims);
+    feeds[UTF8ToString(in_name)] = new (s.ort || W.ort).Tensor('float32', HEAPF32.slice(inp >> 2, (inp >> 2) + in_count), dims);
     const names = [];
     for (let i = 0; i < nout; i++) names.push(UTF8ToString(HEAPU32[(out_names >> 2) + i]));
-    const t0 = performance.now();
-    s.run(feeds, names).then((r) => {
+    /* One run at a time per instance: onnxruntime-web's proxy answers its
+     * runs in order of arrival, and a run of its WebGPU builds yields while
+     * the GPU works, so a second run would get the first's answer. A
+     * session made by W.create may name its instance's lane. */
+    const lane = s.lane || 0;
+    W.lanes = W.lanes || [];
+    let t0 = 0;
+    const p = (W.lanes[lane] || Promise.resolve()).then(() => { t0 = performance.now(); return s.run(feeds, names); });
+    W.lanes[lane] = p.catch(() => {});
+    p.then((r) => {
         const t1 = performance.now();
         for (let i = 0; i < nout; i++) {
             const t = r[names[i]], want = HEAP32[(out_count >> 2) + i];

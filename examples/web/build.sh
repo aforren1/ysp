@@ -69,21 +69,26 @@ size av_sync_mt
 rm -rf "$ma"
 
 # The webcam gaze demo (docs/web.md, "Inference in the browser"): one
-# threaded build, as ysp/eye.h's backend always runs a worker thread; a page
+# threaded build, as ysp/eye.h's backend always runs worker threads; a page
 # that is not isolated says so and does not start. onnxruntime-web 1.31.1
-# from npm, checked, and of it only the wasm execution provider's three
-# files; its license and third-party notices at the release's commit. The
+# from npm, checked, and of it only the six files of two builds; its license and third-party notices at the release's commit. The
 # three models from tools/vendor_eye_cam.py, which checks every download
 # and every converted model; the MediaPipe (Apache-2.0) and saccade.js
 # (MIT) licenses beside them. Nothing fetched here is committed.
 ow=$(mktemp -d)
 curl -fsSL -o "$ow/ort.tgz" https://registry.npmjs.org/onnxruntime-web/-/onnxruntime-web-1.31.1.tgz
 check "$ow/ort.tgz" bdccdb9fbb9ab537247c0c734e9b1d2b1b338b4f2a09faa58f0dc1cfa27c312c
-tar -xzf "$ow/ort.tgz" -C "$ow" package/dist/ort.wasm.min.js package/dist/ort-wasm-simd-threaded.mjs \
-    package/dist/ort-wasm-simd-threaded.wasm
+# Two of its builds: the wasm execution provider alone (ort.wasm.min.js), and
+# the JSEP build (ort.min.js, whose wasm has the WebGPU and the wasm
+# execution providers) for a browser with a WebGPU adapter. The JSEP build's
+# WebGPU ran the embedding as fast as or faster than the asyncify build's
+# (ort.webgpu.min.js) on both GPUs measured (docs/web.md).
+ortfiles="ort.wasm.min.js ort-wasm-simd-threaded.mjs ort-wasm-simd-threaded.wasm
+ ort.min.js ort-wasm-simd-threaded.jsep.mjs ort-wasm-simd-threaded.jsep.wasm"
+# shellcheck disable=SC2086
+tar -xzf "$ow/ort.tgz" -C "$ow" $(for f in $ortfiles; do printf 'package/dist/%s ' "$f"; done)
 mkdir -p "$out/ort" "$out/models"
-cp "$ow/package/dist/ort.wasm.min.js" "$ow/package/dist/ort-wasm-simd-threaded.mjs" \
-   "$ow/package/dist/ort-wasm-simd-threaded.wasm" "$out/ort/"
+for f in $ortfiles; do cp "$ow/package/dist/$f" "$out/ort/"; done
 ortgh=https://raw.githubusercontent.com/microsoft/onnxruntime/6af1a932e2286d5c58166085d24c68783033edee
 curl -fsSL -o "$out/ort/LICENSE.txt" "$ortgh/LICENSE"
 curl -fsSL -o "$out/ort/ThirdPartyNotices.txt" "$ortgh/ThirdPartyNotices.txt"
@@ -109,7 +114,7 @@ eye_embedding.onnx: saccade.js eye-embedding 1.0.0. MIT, Josh de Leeuw and
 EOF
 rm -rf "$ow"
 # shellcheck disable=SC2086
-emcc $common -std=gnu11 -pthread -Wno-pthreads-mem-growth -sPTHREAD_POOL_SIZE=6 -sINITIAL_MEMORY=128MB \
+emcc $common -std=gnu11 -pthread -Wno-pthreads-mem-growth -sPTHREAD_POOL_SIZE=7 -sINITIAL_MEMORY=128MB \
      -sFORCE_FILESYSTEM=1 -sEXPORTED_FUNCTIONS=_main,_yscr_request_abort,_web_cam_frame,_wort_done \
      -sEXPORTED_RUNTIME_METHODS=callMain,FS -o "$out/webcam_gaze.js" examples/web/webcam_gaze.c
 size webcam_gaze

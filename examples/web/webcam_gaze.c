@@ -76,6 +76,8 @@ EM_JS(void, web_cam_close, (void), { Module['wg'].closeCamera(); })
 EM_JS(void, web_phase, (int phase, const char* text), { Module['wg'].phase(phase, UTF8ToString(text)); })
 /* The preview's line: 0 waiting for frames, 1 no face, 2 a face. */
 EM_JS(void, web_face, (int state), { Module['wg'].face(state); })
+/* the page's ?workers= (desc.cam.workers; 0 is ysp/eye.h's default, 2) */
+EM_JS(int, web_workers, (void), { return Module['wgWorkers'] | 0; })
 EM_JS(void, web_stats, (const char* json), {
     const s = UTF8ToString(json);
     try { Module['wg'].stats(JSON.parse(s)); } catch (e) { err('stats: ' + e.message + ': ' + s); }
@@ -201,7 +203,7 @@ static size_t put_ring(char* b, size_t cap, size_t k, const char* name, const ri
 /* Everything the page shows during the run, and the run's summary at the end. */
 static size_t stats_json(char* b, size_t cap, double rate_hz, double valid_hz, int64_t frames, int64_t long_frames,
                          int64_t dropped, double period_ms, const char* describe) {
-    static const char* const sn[YEYE_CAM_STAGES] = { "wait", "detector", "landmarks", "strip", "embedding", "total" };
+    static const char* const sn[YEYE_CAM_STAGES] = { "wait", "detector", "landmarks", "strip", "embedding", "total", "queue" };
     static const char* const src_name[5] = { "", "captureTime", "receiveTime", "presentationTime", "callback" };
     yeye_cam_stats cs;
     yeye_info info;
@@ -367,6 +369,7 @@ int main(int argc, char** argv) {
     cd.max_w = g_cam_w;
     cd.max_h = g_cam_h;
     cd.ort_api_base = wort_api_base();
+    cd.workers = web_workers();
     memset(&d, 0, sizeof d);
     d.backend = YEYE_BACKEND_WEBCAM;
     d.device = 1;
@@ -524,12 +527,13 @@ int main(int argc, char** argv) {
         if (auto_s && auto_started && g_phase == PH_PREVIEW) auto_end = 1;   /* the calibration did not fit */
         ygfx_begin(&gfx, &fr);
         if (show_target) {
-            ring_s.x = tx - ring_s.w / 2; ring_s.y = ty - ring_s.h / 2;
-            dot_s.x = tx - dot_s.w / 2; dot_s.y = ty - dot_s.h / 2;
+            ring_s.x = dot_s.x = tx;
+            ring_s.y = dot_s.y = ty;
             ygfx_draw(&gfx, &ring_s);
             ygfx_draw(&gfx, &dot_s);
         } else if (have_gaze) {
-            gaze_s.x = gx - gaze_s.w / 2; gaze_s.y = gy - gaze_s.h / 2;
+            gaze_s.x = gx;
+            gaze_s.y = gy;
             ygfx_draw(&gfx, &gaze_s);
         }
         ygfx_end(&gfx);

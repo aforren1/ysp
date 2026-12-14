@@ -925,15 +925,16 @@ static int filtered_threads(void) {
 }
 
 /* The CPU time, ns, of the threads under the filter (schedstat): the
- * newest one's (the worker: the connect makes it after the sessions and
- * their pools) and the rest's. 0 off Linux. */
-static int filtered_cpu_ns(double* worker, double* pools) {
+ * newest nw ones' (the workers: the connect makes them after the sessions
+ * and their pools) and the rest's. 0 off Linux. */
+static int filtered_cpu_ns(double* worker, double* pools, int nw) {
     *worker = *pools = 0.0;
 #if defined(__linux__)
     {
         int32_t tids[256];
-        int n = yeye__tids(tids, 256), i, newest = -1;
+        int n = yeye__tids(tids, 256), i, newest = -1, r;
         double ns[256];
+        int32_t floor_tid = 0;
         for (i = 0; i < n && i < 256; i++) {
             char path[64], buf[4096];
             FILE* f;
@@ -953,10 +954,17 @@ static int filtered_cpu_ns(double* worker, double* pools) {
             fclose(f);
             buf[m] = '\0';
             ns[i] = strtod(buf, NULL);
-            if (newest < 0 || tids[i] > tids[newest]) newest = i;
+            newest = i;
+        }
+        /* the nw-th newest tid among them: it and the newer are workers */
+        for (r = 0; r < nw && newest >= 0; r++) {
+            int32_t best = 0;
+            for (i = 0; i < n && i < 256; i++)
+                if (ns[i] >= 0.0 && (r == 0 || tids[i] < floor_tid) && tids[i] > best) best = tids[i];
+            if (best) floor_tid = best;
         }
         for (i = 0; i < n && i < 256; i++)
-            if (ns[i] >= 0.0) *(i == newest ? worker : pools) += ns[i];
+            if (ns[i] >= 0.0) *(tids[i] >= floor_tid ? worker : pools) += ns[i];
         return newest >= 0;
     }
 #else
@@ -1248,10 +1256,10 @@ static int api_mode(const char* dir, int threads) {
      * grow) */
     {
         double w0, p0, w1, p1;
-        int have = filtered_cpu_ns(&w0, &p0);
+        int have = filtered_cpu_ns(&w0, &p0, 2);
         state = api_run(rgb, w, h, n, dt, YRT_S(2), &fi, &c, &targets, -1);
-        have = filtered_cpu_ns(&w1, &p1) && have;
-        printf("api: CPU time in 2 s of frames at 25 fps: the worker %.0f ms, the pools %.0f ms\n", (w1 - w0) / 1e6,
+        have = filtered_cpu_ns(&w1, &p1, 2) && have;
+        printf("api: CPU time in 2 s of frames at 25 fps: the 2 workers %.0f ms, the pools %.0f ms\n", (w1 - w0) / 1e6,
                (p1 - p0) / 1e6);
         /* measured (i5-14500, 2 threads, 1 to 6 runs at once): the pools
          * 0.71 to 0.82 of the worker; 2.2 with spinning on */
@@ -1348,7 +1356,7 @@ static int api_mode(const char* dir, int threads) {
            (unsigned long long)cs.fed, (unsigned long long)cs.dropped, (unsigned long long)cs.refused,
            (unsigned long long)cs.processed, (unsigned long long)cs.faces, (unsigned long long)cs.lost, cs.latency_ns / 1e6);
     {
-        static const char* const sn[YEYE_CAM_STAGES] = { "wait", "detector", "landmarks", "strip", "embedding", "total" };
+        static const char* const sn[YEYE_CAM_STAGES] = { "wait", "detector", "landmarks", "strip", "embedding", "total", "queue" };
         for (k = 0; k < YEYE_CAM_STAGES; k++)
             printf("    %-10s n %5llu  mean %6.2f ms  p50 %6.1f  p99 %6.1f  max %6.2f\n", sn[k],
                    (unsigned long long)cs.stage[k].n, cs.stage[k].mean_ms, cs.stage[k].p50_ms, cs.stage[k].p99_ms,
@@ -1357,6 +1365,12 @@ static int api_mode(const char* dir, int threads) {
     CHECK(cs.fed == (uint64_t)fi && cs.refused == 3 && cs.processed > 0 && cs.faces == cs.processed);
     CHECK(cs.fed == cs.processed + cs.dropped + cs.lost);
     CHECK(cs.stage[YEYE_CAM_DETECTOR].n >= 1 && cs.stage[YEYE_CAM_LANDMARKS].n == cs.processed && cs.calibrated);
+    /* v0.4.0, two workers: every strip waited in the hand-over, the
+     * embedding ran on each, and the total covers the face stages, the
+     * wait and the embedding */
+    CHECK(cs.stage[YEYE_CAM_QUEUE].n == cs.faces && cs.stage[YEYE_CAM_EMBEDDING].n == cs.faces);
+    CHECK(cs.stage[YEYE_CAM_TOTAL].mean_ms + 0.2 >=
+          cs.stage[YEYE_CAM_LANDMARKS].mean_ms + cs.stage[YEYE_CAM_QUEUE].mean_ms + cs.stage[YEYE_CAM_EMBEDDING].mean_ms);
     yeye_close(&g_eye);
     {
         CHECK(yeye_cam_feed(&g_eye, NULL) == YEYE_ERR_STATE);
@@ -1366,15 +1380,20 @@ static int api_mode(const char* dir, int threads) {
         static yrt_event ev[4096];
         static char mtext[2048];
         size_t mt = 0;
-        int m, i, cams = 0, models = 0, cals = 0, gaps = 0, cpus = 0, stalls = 0;
+        int m, i, cams = 0, models = 0, cals = 0, gaps = 0, cpus = 0, stalls = 0, queued = 0;
         uint64_t last_seq = 0;
+        int64_t last_t = 0;
         while ((m = yrt_ring_drain(&g_ring, ev, 4096)) > 0)
             for (i = 0; i < m; i++) {
                 if (ev[i].source != YRT_SRC_EYE) continue;
                 if (ev[i].kind == YEYE_REC_CAM) {
                     cams++;
                     CHECK(ev[i].u.u32[0] > last_seq && ev[i].u.i64[4] <= ev[i].t_ns);
+                    /* in capture order across the two workers */
+                    CHECK(ev[i].u.i64[4] > last_t);
                     last_seq = ev[i].u.u32[0];
+                    last_t = ev[i].u.i64[4];
+                    if (ev[i].u.u32[1] >> 16) queued++;
                 }
                 if (ev[i].kind == YEYE_REC_TEXT && strncmp(ev[i].u.text, "model ", 6) == 0) {
                     size_t tk = strnlen(ev[i].u.text + 6, sizeof ev[i].u.text - 6);
@@ -1386,8 +1405,11 @@ static int api_mode(const char* dir, int threads) {
                 if (ev[i].kind == YEYE_REC_GAP && ev[i].u.i64[1] - ev[i].u.i64[0] > YRT_S(1)) gaps++;
                 if (ev[i].kind == YEYE_REC_CAL) cals++;
             }
-        printf("api: records: %d CAM, %d model text, %d CAL, %d GAP, %d stall text\n", cams, models, cals, gaps, stalls);
+        printf("api: records: %d CAM (%d with a queue time), %d model text, %d CAL, %d GAP, %d stall text\n", cams, queued,
+               models, cals, gaps, stalls);
         CHECK((uint64_t)cams == cs.processed && models >= 3 && cals >= 5 && gaps == 3 && cpus >= 1 && stalls == 3);
+        /* the queue's time is 10 us units: most waits are longer */
+        CHECK(queued > 0 && queued <= cams);
         /* each model's full SHA-256, as the test computes it from the file */
         {
             static const char* const files[3] = { "face_detector.onnx", "face_landmarks.onnx", "eye_embedding.onnx" };
@@ -1412,7 +1434,11 @@ static int api_mode(const char* dir, int threads) {
     yrt_ring_close(&g_ring);
     /* v0.3.0: the runtime's own OrtApiBase handed in (desc.cam.ort_api_base),
      * as a program that links ONNX Runtime statically does: nothing loaded,
-     * desc.lib_path not read, the same pipeline */
+     * desc.lib_path not read, the same pipeline; here with a camera faster
+     * than the pipeline, on one worker (desc.cam.workers 1, v0.4.0: no
+     * hand-over) and on two (paced: the face worker starts a frame so that
+     * its strip is ready about when the embedder frees; unpaced, a strip
+     * waits about an embedding minus the face stages) */
     {
         void* lib_h = yeye__dlopen(ort_path());
         void* sym = lib_h ? yeye__dlsym(lib_h, "OrtGetApiBase") : NULL;
@@ -1424,23 +1450,41 @@ static int api_mode(const char* dir, int threads) {
             int64_t until;
             memcpy(&gb, &sym, sizeof gb);
             gc.ort_api_base = gb();
+            gc.workers = 3;
             gd.cam = &gc;
             gd.lib_path = "/nonexistent/libonnxruntime.so";
-            gd.ring = NULL;
-            CHECK(yeye_open(&g_eye, &gd) && yeye_wait_running(&g_eye, YRT_S(20)) == YEYE_RUNNING);
-            yeye_info_get(&g_eye, &info);
-            api_run(rgb, w, h, n, dt, YRT_MS(1000), &fi, &c, &targets, -1);
-            until = yrt_now_ns() + YRT_S(10);
-            do {
-                if (yeye_cam_stats_get(&g_eye, &cs) != YEYE_OK || cs.fed == cs.processed + cs.dropped + cs.lost) break;
-                yrt_sleep_ns(YRT_MS(5));
-            } while (yrt_now_ns() < until);
-            CHECK(yeye_cam_stats_get(&g_eye, &cs) == YEYE_OK);
-            printf("api: the runtime's OrtApiBase handed in: %s, %s; processed %llu, with a strip %llu\n", info.lib,
-                   info.lib_path, (unsigned long long)cs.processed, (unsigned long long)cs.faces);
-            CHECK(strcmp(info.lib_path, "(desc.cam.ort_api_base)") == 0 && strncmp(info.lib, "onnxruntime 1.", 14) == 0);
-            CHECK(cs.processed > 0 && cs.faces == cs.processed);
+            CHECK(!yeye_open(&g_eye, &gd) && strstr(yeye_error(&g_eye), "workers 0 to 2") != NULL);
             yeye_close(&g_eye);
+            gd.ring = NULL;
+            /* a camera faster than the pipeline (4 times the clip's rate):
+             * one worker, then two */
+            for (k = 1; k <= 2; k++) {
+                gc.workers = k;
+                CHECK(yeye_open(&g_eye, &gd) && yeye_wait_running(&g_eye, YRT_S(20)) == YEYE_RUNNING);
+                yeye_info_get(&g_eye, &info);
+                api_run(rgb, w, h, n, dt / 4, YRT_MS(1500), &fi, &c, &targets, -1);
+                until = yrt_now_ns() + YRT_S(10);
+                do {
+                    if (yeye_cam_stats_get(&g_eye, &cs) != YEYE_OK || cs.fed == cs.processed + cs.dropped + cs.lost) break;
+                    yrt_sleep_ns(YRT_MS(5));
+                } while (yrt_now_ns() < until);
+                CHECK(yeye_cam_stats_get(&g_eye, &cs) == YEYE_OK);
+                printf("api: the runtime's OrtApiBase handed in: %s, %s; workers %d: fed %llu, processed %llu, with a "
+                       "strip %llu; p50 ms: landmarks %.1f, queue %.1f, embedding %.1f\n",
+                       info.lib, info.lib_path, k, (unsigned long long)cs.fed, (unsigned long long)cs.processed,
+                       (unsigned long long)cs.faces, cs.stage[YEYE_CAM_LANDMARKS].p50_ms, cs.stage[YEYE_CAM_QUEUE].p50_ms,
+                       cs.stage[YEYE_CAM_EMBEDDING].p50_ms);
+                CHECK(strcmp(info.lib_path, "(desc.cam.ort_api_base)") == 0 && strncmp(info.lib, "onnxruntime 1.", 14) == 0);
+                CHECK(cs.processed > 0 && cs.faces == cs.processed && cs.dropped > 0);
+                CHECK(cs.stage[YEYE_CAM_EMBEDDING].n == cs.faces);
+                if (k == 1) CHECK(cs.stage[YEYE_CAM_QUEUE].n == 0);
+                /* paced: a strip waits far less than an embedding, though
+                 * a frame is always there to take */
+                if (k == 2)
+                    CHECK(cs.stage[YEYE_CAM_QUEUE].n == cs.faces &&
+                          cs.stage[YEYE_CAM_QUEUE].p50_ms < 0.25 * cs.stage[YEYE_CAM_EMBEDDING].p50_ms);
+                yeye_close(&g_eye);
+            }
         }
         /* lib_h stays loaded: the runtime's statics outlive its sessions */
     }
@@ -2091,7 +2135,8 @@ static void unit_cal(void) {
         CHECK(b->proc.phase == 3);
         CHECK(yeye__cam_cal(e, YEYE__CAL_STOP, 0, 0, 0) == YEYE_OK && b->proc.phase == 0);
     }
-    /* the stage histograms: 0.1 ms buckets, the quantile's bucket top */
+    /* the stage histograms: 0.1 ms buckets to 51.2 ms, 1 ms to 562.2 ms,
+     * the quantile's bucket top, never above the largest time */
     {
         yeye__cam_hist* h = (yeye__cam_hist*)calloc(1, sizeof *h);
         CHECK(yeye__cam_hist_q(h, 0.5) != yeye__cam_hist_q(h, 0.5));
@@ -2101,8 +2146,31 @@ static void unit_cal(void) {
         yeye__cam_hist_add(h, -1);
         CHECK(h->n == 100 && h->max_ns == YRT_MS(500));
         CHECK(fabs(yeye__cam_hist_q(h, 0.5) - 0.1) < 1e-9 && fabs(yeye__cam_hist_q(h, 0.98) - 0.1) < 1e-9);
-        CHECK(fabs(yeye__cam_hist_q(h, 0.99) - 1.1) < 1e-9 && fabs(yeye__cam_hist_q(h, 1.0) - 102.4) < 1e-9);
+        /* 500 ms is in the 1 ms bucket [499.2, 500.2): its top is above
+         * the largest time, which bounds it */
+        CHECK(fabs(yeye__cam_hist_q(h, 0.99) - 1.1) < 1e-9 && fabs(yeye__cam_hist_q(h, 1.0) - 500.0) < 1e-9);
         CHECK(fabs(h->sum_ms - (98 * 0.05 + 1.05 + 500.0)) < 1e-9);
+        free(h);
+    }
+    /* v0.4.0: times past the old 102.4 ms top (a browser's embedding,
+     * 88 ms mean): p99 above the mean, at most max; past 562.2 ms, max */
+    {
+        yeye__cam_hist* h = (yeye__cam_hist*)calloc(1, sizeof *h);
+        for (i = 0; i < 90; i++) yeye__cam_hist_add(h, YRT_US(88000));
+        for (i = 0; i < 10; i++) yeye__cam_hist_add(h, YRT_US(130400));
+        CHECK(fabs(yeye__cam_hist_q(h, 0.5) - 88.2) < 1e-9);
+        CHECK(fabs(yeye__cam_hist_q(h, 0.99) - 130.4) < 1e-9 && yeye__cam_hist_q(h, 0.99) > h->sum_ms / (double)h->n);
+        yeye__cam_hist_add(h, YRT_US(51150));
+        CHECK(fabs(yeye__cam_hist_q(h, 0.0) - 51.2) < 1e-9);
+        memset(h, 0, sizeof *h);
+        yeye__cam_hist_add(h, YRT_US(51250));
+        yeye__cam_hist_add(h, YRT_US(51300));
+        CHECK(h->b[YEYE__CAM_HIST_FINE] == 2 && fabs(yeye__cam_hist_q(h, 0.5) - 51.3) < 1e-9);
+        memset(h, 0, sizeof *h);
+        yeye__cam_hist_add(h, YRT_US(561500));
+        yeye__cam_hist_add(h, YRT_MS(3000));
+        CHECK(h->b[YEYE__CAM_HIST - 2] == 1 && h->b[YEYE__CAM_HIST - 1] == 1);
+        CHECK(fabs(yeye__cam_hist_q(h, 0.5) - 562.2) < 1e-9 && fabs(yeye__cam_hist_q(h, 0.99) - 3000.0) < 1e-9);
         free(h);
     }
     /* the mailbox without a worker: the newest frame wins, each replaced
