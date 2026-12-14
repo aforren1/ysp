@@ -668,6 +668,10 @@ from the newest slot.
   serial in the key, because `yeye_info` has no serial field (a Neon's
   module serial is only in `model`); a loopback tool for a role's mark
   latency and gaze bounds; the player step that opens the role.
+- **IPv6 on Neon.** The Neon client writes the host bare into its HTTP
+  `Host` header and its RTSP URL (`Host: %s:%d`, `rtsp://%s:%d/`), so an
+  IPv6 address gives a malformed request. The rig profile refuses an IPv6
+  `pupil_neon` key. Brackets around an IPv6 host would fix it.
 - **The SDK's thread under an `rtprio` 99 grant or as root.** The
   seccomp filter refused SCHED_RR here (priority 1, under a grant of 50,
   as the fake asks), so the library's own 99 request must fail the same

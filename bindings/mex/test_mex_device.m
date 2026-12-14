@@ -159,6 +159,28 @@ function test_mex_device()
     expect_error('ysp_rigfile:missing', @() ysp_rigfile('desc', p, 'nope'));
     ysp_rigfile('bind', p, 'eeg', 'lsl', 'lsl:EEG:EEG:abc:host');
     expect_error('ysp_rigfile:format', @() ysp_rigfile('desc', p, 'eeg'));
+    % eye tracker and VPixx roles (ysp_rigfile 1.2.0): read only, opened by ysp_eye and ysp_dpx
+    ep = ysp_rigfile('parse', ['{"format": "ysp-rig 1", "rig": "r", "written": "2026-12-13T00:00:00Z", "roles": {' ...
+        '"gaze": {"family": "eyelink", "key": "eyelink:100.1.1.7", "options": {"clock": "sdk", "max_width_s": 0.002}}, ' ...
+        '"core": {"family": "pupil_core", "key": "pupil_core:[2001:db8::1]:50020"}, ' ...
+        '"io": {"family": "dpx", "key": "dpx:", "pulse_s": 0.001, "options": {"din": {"box": 255, "sync": 256, ' ...
+        '"active_low": 0}, "pixel_mode": "rgb", "rear": true, "buttons": {"1": "left"}}}}}']);
+    ei = ysp_rigfile('info', ep);
+    g = ei.roles(strcmp({ei.roles.name}, 'gaze'));
+    check(strcmp(g.family, 'eyelink') && strcmp(g.eye.host, '100.1.1.7') && g.eye.port == 0 && ...
+          strcmp(g.eye.clock, 'sdk') && abs(g.eye.max_width - 0.002) < 1e-12 && ~g.eye.tcp && isempty(g.dpx), 'eyelink role');
+    cr = ysp_rigfile('role', ep, 'core');
+    check(strcmp(cr.eye.host, '2001:db8::1') && cr.eye.port == 50020 && isempty(cr.eye.max_width), 'pupil_core role');
+    io = ysp_rigfile('role', ep, 'io');
+    check(isempty(io.eye) && io.dpx.din.box == 255 && io.dpx.din.sync == 256 && strcmp(io.dpx.pixel_mode, 'rgb') && ...
+          io.dpx.rear && ~io.dpx.ceiling && isempty(io.dpx.model) && abs(io.pulse - 0.001) < 1e-12, 'dpx role');
+    expect_error('ysp_rigfile:format', @() ysp_rigfile('desc', ep, 'gaze'));
+    expect_error('ysp_rigfile:format', @() ysp_rigfile('desc', ep, 'io'));
+    ysp_rigfile('bind', ep, 'neon', 'pupil_neon', 'pupil_neon:192.168.1.20:8080');
+    expect_error('ysp_rigfile:arg', @() ysp_rigfile('bind', ep, 'x', 'eyelink', 'eyelink:tracker.lab'));
+    expect_error('ysp_rigfile:format', @() ysp_rigfile('parse', ['{"format": "ysp-rig 1", "rig": "r", ' ...
+        '"written": "2026-12-13T00:00:00Z", "roles": {"io": {"family": "dpx", "key": "dpx:", "pulse_s": 5}}}']));
+    ysp_rigfile('close', ep);
     expect_error('ysp_rigfile:json', @() ysp_rigfile('parse', '{'));
     rs = ysp_device('sim_open', 'line', struct('key', 'serial:16C0:0483:B1:1-1'));
     d.sim = rs;

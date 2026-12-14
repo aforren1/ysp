@@ -734,6 +734,10 @@ with its server running, no VPixx device.
   docs/device.md, "How-to: name an eye tracker and a VPixx device in the
   rig profile"); no loopback tool for a role's DOUT latency or DIN bounds,
   and no player step that opens the role.
+- An expected model in `ydpx_desc`. `yrig_dpx_setup()` checks the rig
+  profile's model after `ydpx_open()`, which has already written the DIN
+  log, the DOUT table and the debounce: with a `dpx:` key, a wrong device
+  gets them before the refusal.
 - The trigger channel of the bindings for ysp-vis (section Bindings,
   "Flip-locked outputs: the plan").
 

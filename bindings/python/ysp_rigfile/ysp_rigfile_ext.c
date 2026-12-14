@@ -283,8 +283,8 @@ static PyObject* Profile_bind(PyObject* self, PyObject* args) {
     if (rc != YRIG_OK)
         return rg_fail(rc, "bind: a role name of 1 to 31 of A-Z a-z 0-9 _ . -, a key below 160 bytes "
                            "without a quote; 'lsl:', 'eyelink:', 'pupil_neon:', 'pupil_core:' and 'dpx:' keys "
-                           "for their own family only, an eye tracker's key with a valid host (and port), a "
-                           "dpx key below 80 bytes");
+                           "for their own family only, an eyelink key a dotted IPv4 address, a pupil_neon or "
+                           "pupil_core key a host and port (IPv6 for pupil_core only), a dpx key below 80 bytes");
     Py_RETURN_NONE;
 }
 

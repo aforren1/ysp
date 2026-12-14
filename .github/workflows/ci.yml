@@ -210,11 +210,15 @@ jobs:
           expect 0 "$bin/rigfile_profile" --dir "$rig" --bind ref lsl lsl:Data::LabStreamer:
           expect 2 "$bin/rigfile_profile" --dir "$rig" --bind ref lsl serial:0403:6001::
           # Eye trackers and VPixx devices (ysp/rigfile.h v0.7.0), in a profile
-          # of their own: a pupil_core key without its port and a dpx key on
+          # of their own: a pupil_core key without its port, an eyelink name
+          # (libeyelink_core takes dotted IPv4), an IPv6 Neon and a dpx key on
           # another family are refused (2).
           expect 0 "$bin/rigfile_profile" --dir "$rig" --rig eye --new "eye rig"
           expect 0 "$bin/rigfile_profile" --dir "$rig" --rig eye --bind gaze eyelink eyelink:100.1.1.1
-          expect 0 "$bin/rigfile_profile" --dir "$rig" --rig eye --bind neon pupil_neon pupil_neon:[fe80::1]:8080
+          expect 0 "$bin/rigfile_profile" --dir "$rig" --rig eye --bind neon pupil_neon pupil_neon:192.168.1.20:8080
+          expect 0 "$bin/rigfile_profile" --dir "$rig" --rig eye --bind core6 pupil_core pupil_core:[2001:db8::1]:50020
+          expect 2 "$bin/rigfile_profile" --dir "$rig" --rig eye --bind gaze2 eyelink eyelink:tracker.lab
+          expect 2 "$bin/rigfile_profile" --dir "$rig" --rig eye --bind neon6 pupil_neon pupil_neon:[2001:db8::1]:8080
           expect 0 "$bin/rigfile_profile" --dir "$rig" --rig eye --bind io dpx dpx:
           expect 2 "$bin/rigfile_profile" --dir "$rig" --rig eye --bind core pupil_core pupil_core:localhost
           expect 2 "$bin/rigfile_profile" --dir "$rig" --rig eye --bind io2 line dpx:

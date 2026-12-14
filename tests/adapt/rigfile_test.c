@@ -2039,10 +2039,18 @@ static void check_eye_dpx(void) {
               !strstr(g_buf, "ceiling") && !strstr(g_buf, "debounce") && strstr(g_buf, "\"max_width_s\": 0.02\n"));
     }
     ED_TAKES("\"pixel_mode\": \"rgb\"", "\"pixel_mode\": \"off\"");
-    ED_TAKES("\"key\": \"pupil_core:[::1]:50020\"", "\"key\": \"pupil_core:[fe80::1:2]:1\"");
+    ED_TAKES("\"key\": \"pupil_core:[::1]:50020\"", "\"key\": \"pupil_core:[2001:db8::1]:1\"");
+    ED_TAKES("\"key\": \"pupil_core:[::1]:50020\"", "\"key\": \"pupil_core:[fe8::1]:1\"");     /* 0fe8: not link-local */
+    ED_TAKES("\"key\": \"pupil_core:[::1]:50020\"", "\"key\": \"pupil_core:[fec0::1]:1\"");
+    ED_TAKES("\"key\": \"eyelink:100.1.1.1\"", "\"key\": \"eyelink:255.255.255.255\"");
+    ED_TAKES("\"key\": \"eyelink:100.1.1.1\"", "\"key\": \"eyelink:0.0.0.0\"");
+    ED_TAKES("\"pulse_s\": 0.001", "\"pulse_s\": 1e-7");
+    ED_TAKES("\"pulse_s\": 0.001", "\"pulse_s\": 4.294967295");
+    ED_TAKES("\"1\": \"red\"", "\"16\": \"red\"");
+    ED_TAKES("\"1\": \"red\"", "\"9\": \"red\"");
     ED_TAKES("\"key\": \"pupil_core:[::1]:50020\"", "\"key\": \"pupil_core:capture_host:65535\"");
-    ED_TAKES("\"key\": \"eyelink:100.1.1.1\"",
-             "\"key\": \"eyelink:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"");   /* 63 */
+    ED_TAKES("\"key\": \"pupil_core:[::1]:50020\"",
+             "\"key\": \"pupil_core:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:1\"");   /* 63 */
     ED_TAKES("\"key\": \"dpx:DP3-123456\"", "\"key\": \"dpx:\"");
     ED_TAKES("\"key\": \"dpx:DP3-123456\"",
              "\"key\": \"dpx:" "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"");   /* 79 */
@@ -2052,8 +2060,8 @@ static void check_eye_dpx(void) {
     /* refusals, each naming its field */
     ED_REFUSE("\"family\": \"eyelink\"", "\"family\": \"eyelinkx\"",
               "roles.eye.family: \"eyelinkx\" is not a ysp/box.h family, lsl, eyelink, pupil_neon, pupil_core or dpx");
-    ED_REFUSE("\"key\": \"eyelink:100.1.1.1\"", "\"key\": \"serial:0403:6001::\"", "roles.eye.key: an eyelink key is eyelink:<host>");
-    ED_REFUSE("\"key\": \"eyelink:100.1.1.1\"", "\"key\": \"eyelink:\"", "roles.eye.key: an eyelink key is eyelink:<host>");
+    ED_REFUSE("\"key\": \"eyelink:100.1.1.1\"", "\"key\": \"serial:0403:6001::\"", "roles.eye.key: an eyelink key is eyelink:<IPv4 address>");
+    ED_REFUSE("\"key\": \"eyelink:100.1.1.1\"", "\"key\": \"eyelink:\"", "roles.eye.key: an eyelink key is eyelink:<IPv4 address>");
     ED_REFUSE("\"key\": \"eyelink:100.1.1.1\"", "\"key\": \"eyelink:100.1.1.1 \"", "roles.eye.key: an eyelink key is");
     ED_REFUSE("\"key\": \"eyelink:100.1.1.1\"", "\"key\": \"eyelink:[fe80::1\"", "roles.eye.key: an eyelink key is");
     ED_REFUSE("\"key\": \"eyelink:100.1.1.1\"", "\"key\": \"eyelink:[]\"", "roles.eye.key: an eyelink key is");
@@ -2063,6 +2071,42 @@ static void check_eye_dpx(void) {
               "\"key\": \"eyelink:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"",   /* 64 */
               "roles.eye.key: an eyelink key is");
     ED_REFUSE("\"key\": \"eyelink:100.1.1.1\"", "\"key\": \"eyelink:100.1.1.1:8080\"", "roles.eye.key: an eyelink key is");
+    /* libeyelink_core parses a dotted IPv4 address only (2.0.0.548) */
+    ED_REFUSE("\"key\": \"pupil_core:[::1]:50020\"",
+              "\"key\": \"pupil_core:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:1\"",   /* 64 */
+              "roles.core.key: a pupil_core key is");
+    ED_REFUSE("\"key\": \"eyelink:100.1.1.1\"", "\"key\": \"eyelink:tracker.lab\"",
+              "roles.eye.key: an eyelink key is eyelink:<IPv4 address> (dotted, as libeyelink_core takes it)");
+    ED_REFUSE("\"key\": \"eyelink:100.1.1.1\"", "\"key\": \"eyelink:[::1]\"", "roles.eye.key: an eyelink key is");
+    ED_REFUSE("\"key\": \"eyelink:100.1.1.1\"", "\"key\": \"eyelink:100.1.1\"", "roles.eye.key: an eyelink key is");
+    ED_REFUSE("\"key\": \"eyelink:100.1.1.1\"", "\"key\": \"eyelink:100.1.1.1.1\"", "roles.eye.key: an eyelink key is");
+    ED_REFUSE("\"key\": \"eyelink:100.1.1.1\"", "\"key\": \"eyelink:256.1.1.1\"", "roles.eye.key: an eyelink key is");
+    ED_REFUSE("\"key\": \"eyelink:100.1.1.1\"", "\"key\": \"eyelink:100.1.1.256\"", "roles.eye.key: an eyelink key is");
+    ED_REFUSE("\"key\": \"eyelink:100.1.1.1\"", "\"key\": \"eyelink:01.1.1.1\"", "roles.eye.key: an eyelink key is");
+    ED_REFUSE("\"key\": \"eyelink:100.1.1.1\"", "\"key\": \"eyelink:100.1.1.00\"", "roles.eye.key: an eyelink key is");
+    ED_REFUSE("\"key\": \"eyelink:100.1.1.1\"", "\"key\": \"eyelink:1000.1.1.1\"", "roles.eye.key: an eyelink key is");
+    ED_REFUSE("\"key\": \"eyelink:100.1.1.1\"", "\"key\": \"eyelink:1.2.3.4x\"", "roles.eye.key: an eyelink key is");
+    ED_REFUSE("\"key\": \"eyelink:100.1.1.1\"", "\"key\": \"eyelink:1..3.4\"", "roles.eye.key: an eyelink key is");
+    ED_REFUSE("\"key\": \"eyelink:100.1.1.1\"", "\"key\": \"eyelink:.1.2.3.4\"", "roles.eye.key: an eyelink key is");
+    /* ysp/eye.h's Neon client cannot put an IPv6 host in its requests */
+    ED_REFUSE("\"key\": \"pupil_neon:neon-phone.lab:8080\"", "\"key\": \"pupil_neon:[2001:db8::1]:8080\"",
+              "roles.neon.key: a pupil_neon key is pupil_neon:<host>:<port> (a name or an IPv4 address; 1 to 65535)");
+    /* link-local needs a zone */
+    ED_REFUSE("\"key\": \"pupil_core:[::1]:50020\"", "\"key\": \"pupil_core:[fe80::1:2]:1\"",
+              "roles.core.key: a pupil_core key is pupil_core:<host>:<port> (a name, an IPv4 address or [an IPv6 address, not link-local]");
+    ED_REFUSE("\"key\": \"pupil_core:[::1]:50020\"", "\"key\": \"pupil_core:[FEBF::1]:1\"", "roles.core.key: a pupil_core key is");
+    ED_REFUSE("\"key\": \"pupil_core:[::1]:50020\"", "\"key\": \"pupil_core:[fe80::1%eth0]:1\"", "roles.core.key: a pupil_core key is");
+    /* ydpx_out_pulse()'s widths */
+    ED_REFUSE("\"pulse_s\": 0.001", "\"pulse_s\": 5", "roles.vpixx.pulse_s: a dpx pulse is 100 ns to 4.294967295 s (ysp/dpx.h)");
+    ED_REFUSE("\"pulse_s\": 0.001", "\"pulse_s\": 5e-8", "roles.vpixx.pulse_s: a dpx pulse is 100 ns");
+    ED_REFUSE("\"pulse_s\": 0.001", "\"pulse_s\": 9.9e-8", "roles.vpixx.pulse_s: a dpx pulse is 100 ns");
+    ED_REFUSE("\"pulse_s\": 0.001", "\"pulse_s\": 4.294967296", "roles.vpixx.pulse_s: a dpx pulse is 100 ns");
+    /* a dpx button code is the event's control */
+    ED_REFUSE("\"1\": \"red\"", "\"99\": \"red\"", "roles.vpixx.options.buttons.99: a dpx button code is a DIN bit + 1, 1 to 16");
+    ED_REFUSE("\"1\": \"red\"", "\"0\": \"red\"", "roles.vpixx.options.buttons.0: a dpx button code");
+    ED_REFUSE("\"1\": \"red\"", "\"17\": \"red\"", "roles.vpixx.options.buttons.17: a dpx button code");
+    ED_REFUSE("\"1\": \"red\"", "\"01\": \"red\"", "roles.vpixx.options.buttons.01: a dpx button code");
+    ED_REFUSE("\"1\": \"red\"", "\"A\": \"red\"", "roles.vpixx.options.buttons.A: a dpx button code");
     ED_REFUSE("\"key\": \"pupil_neon:neon-phone.lab:8080\"", "\"key\": \"pupil_neon:neon-phone.lab\"",
               "roles.neon.key: a pupil_neon key is pupil_neon:<host>:<port>");
     ED_REFUSE("\"key\": \"pupil_neon:neon-phone.lab:8080\"", "\"key\": \"pupil_neon:neon-phone.lab:0\"", "roles.neon.key: a pupil_neon key");
@@ -2162,13 +2206,16 @@ static void check_eye_dpx(void) {
     CHECK_I(yrig_bind(&g_q, "eye", YRIG_FAMILY_DPX,
                       "dpx:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), YRIG_ERR_ARG);   /* 80 */
     CHECK_I(yrig_bind(&g_q, "eye", YRIG_FAMILY_DPX + 1, "dpx:"), YRIG_ERR_ARG);
+    CHECK_I(yrig_bind(&g_q, "eye", YRIG_FAMILY_EYELINK, "eyelink:tracker.lab"), YRIG_ERR_ARG);
+    CHECK_I(yrig_bind(&g_q, "eye", YRIG_FAMILY_PUPIL_NEON, "pupil_neon:[2001:db8::1]:8080"), YRIG_ERR_ARG);
+    CHECK_I(yrig_bind(&g_q, "eye", YRIG_FAMILY_PUPIL_CORE, "pupil_core:[fe80::1]:50020"), YRIG_ERR_ARG);
     CHECK_S(ROLE(&g_q, "eye")->key, "eyelink:100.1.1.1");   /* the refused binds changed nothing */
     ROLE(&g_q, "eye")->eye.clock = YRIG_CLOCK_SDK;
     ROLE(&g_q, "eye")->eye.max_width_ns = 3000000;
-    CHECK_I(yrig_bind(&g_q, "eye", YRIG_FAMILY_PUPIL_NEON, "pupil_neon:[fe80::1]:8080"), YRIG_OK);
+    CHECK_I(yrig_bind(&g_q, "eye", YRIG_FAMILY_PUPIL_NEON, "pupil_neon:192.168.1.20:8080"), YRIG_OK);
     r = ROLE(&g_q, "eye");
     CHECK(r->eye.clock == YRIG_CLOCK_BRACKET && r->eye.max_width_ns == 3000000 && r->eye.port == 8080);
-    CHECK_S(r->eye.host, "fe80::1");
+    CHECK_S(r->eye.host, "192.168.1.20");
     r->eye.tcp = true;
     CHECK_I(yrig_bind(&g_q, "eye", YRIG_FAMILY_PUPIL_CORE, "pupil_core:localhost:50020"), YRIG_OK);
     CHECK(!r->eye.tcp && r->eye.max_width_ns == 3000000 && r->eye.port == 50020);
@@ -2182,7 +2229,7 @@ static void check_eye_dpx(void) {
     strcpy(r->buttons[0].code, "1");
     strcpy(r->buttons[0].name, "left");
     r->bounds.set = true;
-    CHECK_I(yrig_bind(&g_q, "x", YRIG_FAMILY_EYELINK, "eyelink:tracker"), YRIG_OK);
+    CHECK_I(yrig_bind(&g_q, "x", YRIG_FAMILY_EYELINK, "eyelink:100.1.1.9"), YRIG_OK);
     CHECK(r->baud == 0 && r->ftdi_latency_ns == -1 && r->pulse_ns == -1 && r->n_buttons == 0 && !r->bounds.set);
     /* then a VPixx device: buttons and a pulse are its, the tracker's options are not */
     r->eye.clock = YRIG_CLOCK_SDK;
@@ -2204,6 +2251,26 @@ static void check_eye_dpx(void) {
     CHECK(!r->dpx.din_set && r->dpx.model[0] == '\0' && r->dpx.pixel_mode == 0 && r->pulse_ns == -1 && r->n_buttons == 1);
     n = yrig_write(&g_q, g_buf, sizeof g_buf);
     CHECK(n > 0 && yrig_parse(&g_p, g_buf, n, NULL, g_err, sizeof g_err) == YRIG_OK);
+    /* from a box to dpx: its buttons go (another code space), and its
+     * pulse when ysp/dpx.h cannot send it */
+    CHECK_I(yrig_bind(&g_q, "b", YBOX_XID, "serial:0403:6001:FT2:"), YRIG_OK);
+    r = ROLE(&g_q, "b");
+    r->pulse_ns = 5000000000LL;
+    r->n_buttons = 1;
+    strcpy(r->buttons[0].code, "99");
+    strcpy(r->buttons[0].name, "far");
+    CHECK_I(yrig_bind(&g_q, "b", YRIG_FAMILY_DPX, "dpx:"), YRIG_OK);
+    CHECK(r->pulse_ns == -1 && r->n_buttons == 0);
+    CHECK_I(yrig_bind(&g_q, "b", YBOX_XID, "serial:0403:6001:FT2:"), YRIG_OK);
+    r->pulse_ns = 2000000;
+    CHECK_I(yrig_bind(&g_q, "b", YRIG_FAMILY_DPX, "dpx:"), YRIG_OK);
+    CHECK_I(r->pulse_ns, 2000000);
+    r->pulse_ns = 50;   /* in memory: the read-back refuses it */
+    CHECK_I(yrig_hash(&g_q, h1), YRIG_ERR_FORMAT);
+    r->pulse_ns = 100;
+    CHECK_I(yrig_hash(&g_q, h1), YRIG_OK);
+    CHECK(yrig_remove(&g_q, "b"));
+    r = ROLE(&g_q, "x");
     /* a value the format cannot hold is not written */
     CHECK_I(yrig_bind(&g_q, "x", YRIG_FAMILY_DPX, "dpx:"), YRIG_OK);
     r->dpx.pixel_mode = 4;
@@ -2263,6 +2330,33 @@ static void check_glue(void) {
     (void)yrig_add(&g_q, "unbound");
     CHECK_I(yrig_eye_desc(&g_q, "unbound", &e, g_err, sizeof g_err), YRIG_ERR_FORMAT);
     CHECK_HAS(g_err, "roles.unbound: no device is bound");
+    {   /* the key in memory decides, not the host a load left: an edited
+         * key that the family refuses, or one that no longer matches */
+        yrig_role* r = ROLE(&g_q, "eye");
+        char host[64];
+        int32_t port = -1;
+        strcpy(r->key, "eyelink:tracker.lab");
+        CHECK_I(yrig_eye_desc(&g_q, "eye", &e, g_err, sizeof g_err), YRIG_ERR_FORMAT);
+        CHECK_HAS(g_err, "roles.eye.key: \"eyelink:tracker.lab\" is not a eyelink key");
+        strcpy(r->key, "eyelink:100.1.1.7");
+        memset(&e, 0, sizeof e);
+        CHECK_I(yrig_eye_desc(&g_q, "eye", &e, g_err, sizeof g_err), YRIG_ERR_FORMAT);
+        CHECK_HAS(g_err, "roles.eye.key: changed in memory since the load or the bind; bind it with yrig_bind()");
+        CHECK(e.address == NULL);
+        CHECK_I(yrig_bind(&g_q, "eye", YRIG_FAMILY_EYELINK, "eyelink:100.1.1.7"), YRIG_OK);
+        CHECK_I(yrig_eye_desc(&g_q, "eye", &e, g_err, sizeof g_err), YRIG_OK);
+        CHECK_S(e.address, "100.1.1.7");
+        strcpy(ROLE(&g_q, "core")->key, "pupil_core:[::1]:50021");
+        CHECK_I(yrig_eye_desc(&g_q, "core", &e, g_err, sizeof g_err), YRIG_ERR_FORMAT);
+        CHECK_HAS(g_err, "roles.core.key: changed in memory");
+        CHECK(yrig_eye_key(YRIG_FAMILY_PUPIL_CORE, "pupil_core:[2001:db8::1]:50020", host, &port));
+        CHECK(strcmp(host, "2001:db8::1") == 0 && port == 50020);
+        CHECK(yrig_eye_key(YRIG_FAMILY_EYELINK, "eyelink:100.1.1.1", NULL, NULL));
+        CHECK(!yrig_eye_key(YRIG_FAMILY_PUPIL_NEON, "pupil_core:h:1", host, &port));
+        CHECK(!yrig_eye_key(YRIG_FAMILY_DPX, "dpx:", host, &port));
+        CHECK(!yrig_eye_key(YRIG_FAMILY_EYELINK, NULL, host, &port));
+        CHECK_I(yrig_parse(&g_q, EYEDPX, strlen(EYEDPX), NULL, g_err, sizeof g_err), YRIG_OK);
+    }
 
     /* a VPixx device's desc */
     memset(&d, 0, sizeof d);
@@ -2315,7 +2409,29 @@ static void check_glue(void) {
     ROLE(&g_q, "vpixx")->dpx.pixel_mode = YRIG_PIXEL_OFF;
     ROLE(&g_q, "vpixx")->dpx.rear = false;
     CHECK_I(yrig_dpx_setup(&g_q, "vpixx", &g_ddev, g_err, sizeof g_err), YRIG_OK);
-    CHECK(f->d_rear == 0 && f->d_ceiling == 1);
+    CHECK(f->d_pixel == 0 && f->d_rear == 0 && f->d_ceiling == 1);   /* off is written, not skipped */
+    ROLE(&g_q, "vpixx")->dpx.ceiling = false;
+    CHECK_I(yrig_dpx_setup(&g_q, "vpixx", &g_ddev, g_err, sizeof g_err), YRIG_OK);
+    CHECK(f->d_pixel == 0 && f->d_rear == 0 && f->d_ceiling == 0);
+    ydpx_close(&g_ddev);
+    /* registers a former program left: off and false put them back */
+    ydpxfake_reset();
+    f->c_pixel = f->d_pixel = 1;
+    f->c_rear = f->d_rear = 1;
+    f->c_ceiling = f->d_ceiling = 1;
+    CHECK(ydpx_open(&g_ddev, &d));
+    CHECK(f->d_pixel == 1 && f->d_rear == 1 && f->d_ceiling == 1);   /* the open leaves them */
+    CHECK_I(yrig_dpx_setup(&g_q, "vpixx", &g_ddev, g_err, sizeof g_err), YRIG_OK);
+    CHECK(f->d_pixel == 0 && f->d_rear == 0 && f->d_ceiling == 0);
+    ydpx_close(&g_ddev);
+    /* no PROPixx, front and floor: nothing to put back, and not refused */
+    ydpxfake_reset();
+    f->models = (1u << 3) | (1u << 7);
+    f->c_pixel = f->d_pixel = 1;
+    CHECK(ydpx_open(&g_ddev, &d));
+    CHECK_I(f->d_pixel, 1);
+    CHECK_I(yrig_dpx_setup(&g_q, "vpixx", &g_ddev, g_err, sizeof g_err), YRIG_OK);
+    CHECK_I(f->d_pixel, 0);
     ydpx_close(&g_ddev);
     /* no PROPixx: the orientation is refused, naming the option */
     ydpxfake_reset();

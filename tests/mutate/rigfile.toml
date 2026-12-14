@@ -783,8 +783,8 @@ id = "rig-88"
 name = "any eyelink key"
 test = "rig"
 why = "A key the library cannot reach fails at the session's start, not at load."
-find = '''        return yrig__host(rest, strlen(rest), host);'''
-replace = '''        (void)yrig__host(rest, strlen(rest), host);
+find = '''        return yrig__ipv4(rest, strlen(rest)) && yrig__host(rest, strlen(rest), false, host);'''
+replace = '''        (void)yrig__host(rest, strlen(rest), false, host);
         return true;'''
 
 [[mutant]]
@@ -809,9 +809,11 @@ name = "IPv6 brackets kept in the host"
 test = "rig"
 why = "getaddrinfo() refuses an address in brackets: the tracker would never connect."
 find = '''    if (n >= 2 && s[0] == '[' && s[n - 1] == ']') {
+        if (!v6) return false;
         s++;
         n -= 2;'''
-replace = '''    if (n >= 2 && s[0] == '[' && s[n - 1] == ']') {'''
+replace = '''    if (n >= 2 && s[0] == '[' && s[n - 1] == ']') {
+        if (!v6) return false;'''
 
 [[mutant]]
 id = "rig-92"
@@ -1047,8 +1049,8 @@ id = "rig-120"
 name = "Pixel Mode RGB set as GB"
 test = "rig"
 why = "DOUT would follow other video lines than the rig's cable expects."
-find = '''        int m = r->dpx.pixel_mode == YRIG_PIXEL_RGB ? YDPX_PIXEL_RGB : r->dpx.pixel_mode == YRIG_PIXEL_GB ? YDPX_PIXEL_GB : YDPX_PIXEL_B;'''
-replace = '''        int m = r->dpx.pixel_mode == YRIG_PIXEL_RGB ? YDPX_PIXEL_GB : r->dpx.pixel_mode == YRIG_PIXEL_GB ? YDPX_PIXEL_GB : YDPX_PIXEL_B;'''
+find = '''        int m = r->dpx.pixel_mode == YRIG_PIXEL_RGB ? YDPX_PIXEL_RGB : r->dpx.pixel_mode == YRIG_PIXEL_GB ? YDPX_PIXEL_GB'''
+replace = '''        int m = r->dpx.pixel_mode == YRIG_PIXEL_RGB ? YDPX_PIXEL_GB : r->dpx.pixel_mode == YRIG_PIXEL_GB ? YDPX_PIXEL_GB'''
 
 [[mutant]]
 id = "rig-121"
@@ -1101,3 +1103,165 @@ test = "rig"
 why = "The PROPixx would stay front-projected."
 find = '''            dst[1] = &ro->dpx.rear;'''
 replace = '''            dst[1] = &ro->dpx.ceiling;'''
+
+# v0.7.0 review: what the backends can use (dpx pulse widths, the EyeLink
+# address, IPv6 per backend), off written, the key read again in the glue.
+
+[[mutant]]
+id = "rig-127"
+name = "any dpx pulse width"
+test = "rig"
+why = "ydpx_open() does not check the width: a 5 s pulse loaded and opened, then every pulse failed and the trigger channel dropped each flip's code."
+find = '''    if (ro->family_id == YRIG_FAMILY_DPX && ro->pulse_ns >= 0 && !YRIG__DPX_PULSE_OK(ro->pulse_ns))'''
+replace = '''    if (0)'''
+
+[[mutant]]
+id = "rig-128"
+name = "dpx pulse floor 1 ns"
+test = "rig"
+why = "ydpx_out_pulse() refuses below 100 ns."
+find = '''#define YRIG__DPX_PULSE_OK(ns) ((ns) >= 100 && (ns) <= (int64_t)4294967295LL)'''
+replace = '''#define YRIG__DPX_PULSE_OK(ns) ((ns) >= 1 && (ns) <= (int64_t)4294967295LL)'''
+
+[[mutant]]
+id = "rig-129"
+name = "dpx pulse ceiling 10 s"
+test = "rig"
+why = "ydpx_out_pulse() refuses above UINT32_MAX ns."
+find = '''#define YRIG__DPX_PULSE_OK(ns) ((ns) >= 100 && (ns) <= (int64_t)4294967295LL)'''
+replace = '''#define YRIG__DPX_PULSE_OK(ns) ((ns) >= 100 && (ns) <= (int64_t)10000000000LL)'''
+
+[[mutant]]
+id = "rig-130"
+name = "a bind to dpx keeps a pulse it cannot send"
+test = "rig"
+why = "A box's 5 s pulse would follow the role onto a VPixx device and fail every save."
+find = '''        if (r->pulse_ns >= 0 && !YRIG__DPX_PULSE_OK(r->pulse_ns)) r->pulse_ns = -1;'''
+replace = ''''''
+
+[[mutant]]
+id = "rig-131"
+name = "a bind to dpx keeps a box's buttons"
+test = "rig"
+why = "A box's codes name other buttons than DIN bits, and a code above 16 fails every save."
+find = '''        r->n_buttons = 0;
+        if (r->pulse_ns >= 0 && !YRIG__DPX_PULSE_OK(r->pulse_ns)) r->pulse_ns = -1;'''
+replace = '''        if (r->pulse_ns >= 0 && !YRIG__DPX_PULSE_OK(r->pulse_ns)) r->pulse_ns = -1;'''
+
+[[mutant]]
+id = "rig-132"
+name = "any dpx button code"
+test = "rig"
+why = "\"99\" names no DIN bit: the button would never be pressed."
+find = '''                if (ro->family_id == YRIG_FAMILY_DPX && !yrig__dpx_code(b->key, b->key_len))'''
+replace = '''                if (0)'''
+
+[[mutant]]
+id = "rig-133"
+name = "dpx code 17"
+test = "rig"
+why = "DIN has bits 0 to 15: codes 1 to 16."
+find = '''    return n == 2 && c[0] == '1' && c[1] >= '0' && c[1] <= '6';'''
+replace = '''    return n == 2 && c[0] == '1' && c[1] >= '0' && c[1] <= '7';'''
+
+[[mutant]]
+id = "rig-134"
+name = "an eyelink key takes a name"
+test = "rig"
+why = "set_eyelink_address() refused \"tracker.lab\" (libeyelink_core 2.0.0.548): the session would fail at its start."
+find = '''        return yrig__ipv4(rest, strlen(rest)) && yrig__host(rest, strlen(rest), false, host);'''
+replace = '''        return yrig__host(rest, strlen(rest), false, host);'''
+
+[[mutant]]
+id = "rig-135"
+name = "an IPv4 part above 255"
+test = "rig"
+why = "set_eyelink_address() refused 256.1.1.1."
+find = '''        if (d == 0 || d > 3 || v > 255 || (d > 1 && s[i - d] == '0')) return false;'''
+replace = '''        if (d == 0 || d > 3 || (d > 1 && s[i - d] == '0')) return false;'''
+
+[[mutant]]
+id = "rig-136"
+name = "an IPv4 part with a leading zero"
+test = "rig"
+why = "libeyelink_core took 01.2.3.4, in a base it does not document; one spelling per address keeps the hash."
+find = '''        if (d == 0 || d > 3 || v > 255 || (d > 1 && s[i - d] == '0')) return false;'''
+replace = '''        if (d == 0 || d > 3 || v > 255) return false;'''
+
+[[mutant]]
+id = "rig-137"
+name = "three IPv4 parts"
+test = "rig"
+why = "set_eyelink_address() refused 100.1.1."
+find = '''    for (part = 0; part < 4; part++) {'''
+replace = '''    for (part = 0; part < 3; part++) {'''
+
+[[mutant]]
+id = "rig-138"
+name = "IPv6 for Neon"
+test = "rig"
+why = "ysp/eye.h writes the host bare into Neon's Host header and RTSP URL: an IPv6 host gives a malformed request."
+find = '''    if (!yrig__host(rest, (size_t)(colon - rest), fam == YRIG_FAMILY_PUPIL_CORE, host)) return false;'''
+replace = '''    if (!yrig__host(rest, (size_t)(colon - rest), true, host)) return false;'''
+
+[[mutant]]
+id = "rig-139"
+name = "link-local IPv6 taken"
+test = "rig"
+why = "fe80:: needs a zone the key does not take: the connect fails at the session's start."
+find = '''        if (n > 4 && s[4] == ':' && s[3] != ':' && s[3] != '.' && (s[0] == 'f' || s[0] == 'F') &&'''
+replace = '''        if (0 && (s[0] == 'f' || s[0] == 'F') &&'''
+
+[[mutant]]
+id = "rig-140"
+name = "link-local test on a short first group"
+test = "rig"
+why = "fe8::1 is 0fe8::1, not link-local."
+find = '''        if (n > 4 && s[4] == ':' && s[3] != ':' && s[3] != '.' && (s[0] == 'f' || s[0] == 'F') &&'''
+replace = '''        if (n > 4 && (s[0] == 'f' || s[0] == 'F') &&'''
+
+[[mutant]]
+id = "rig-141"
+name = "Pixel Mode off skipped"
+test = "rig"
+why = "The device keeps its registers across programs: a mode the last program set outlived a profile that says off."
+find = '''        rc = ydpx_pixel_mode(dev, m);'''
+replace = '''        rc = m == YDPX_PIXEL_OFF ? YDPX_OK : ydpx_pixel_mode(dev, m);'''
+
+[[mutant]]
+id = "rig-142"
+name = "front and floor skipped on a PROPixx"
+test = "rig"
+why = "A rear or ceiling setting the last program left would stay."
+find = '''        if (!(id.has & YDPX_HAS_PROPIXX) && !r->dpx.rear && !r->dpx.ceiling) return YRIG_OK;'''
+replace = '''        if (!r->dpx.rear && !r->dpx.ceiling) return YRIG_OK;'''
+
+[[mutant]]
+id = "rig-143"
+name = "the orientation written without a PROPixx"
+test = "rig"
+why = "ysp/dpx.h refuses any orientation without a PROPixx: every DATAPixx-only role would fail."
+find = '''        if (!(id.has & YDPX_HAS_PROPIXX) && !r->dpx.rear && !r->dpx.ceiling) return YRIG_OK;'''
+replace = ''''''
+
+[[mutant]]
+id = "rig-144"
+name = "the eye glue trusts the cached host"
+test = "rig"
+why = "A key edited in memory would open the old host while the hash records the new key."
+find = '''    if (strcmp(host, r->eye.host) != 0 || port != r->eye.port) {'''
+replace = '''    if (0) {'''
+
+[[mutant]]
+id = "rig-145"
+name = "the eye glue does not parse the key"
+test = "rig"
+why = "A key the family refuses, set in memory, would reach the backend."
+find = '''    if (!yrig_eye_key(fam, r->key, host, &port)) {
+        if (err && cap) snprintf(err, cap, "roles.%s.key: \"%.80s\" is not a %s key (OTHER HEADERS' FAMILIES)", r->name, r->key, r->family);
+        return YRIG_ERR_FORMAT;
+    }'''
+replace = '''    if (!yrig_eye_key(fam, r->key, host, &port)) {
+        memcpy(host, r->eye.host, sizeof host);
+        port = r->eye.port;
+    }'''

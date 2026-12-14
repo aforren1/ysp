@@ -18,7 +18,7 @@
  *       the keys of the serial ports. FAMILY lsl binds ROLE to a Lab
  *       Streaming Layer stream (ysp/net.h); net_stream_view --list gives
  *       the keys of the streams. FAMILY eyelink, pupil_neon or pupil_core
- *       binds ROLE to an eye tracker (ysp/eye.h; KEY eyelink:HOST or
+ *       binds ROLE to an eye tracker (ysp/eye.h; KEY eyelink:IPV4 or
  *       pupil_neon:HOST:PORT), dpx to a VPixx device (ysp/dpx.h; KEY dpx:
  *       or dpx:SERIAL). Their options (rigfile.h, OTHER HEADERS' FAMILIES)
  *       are edits of the file; a binding to another family drops them.
@@ -263,7 +263,8 @@ int main(int argc, char** argv) {
             fprintf(stderr, "rigfile_profile: cannot bind \"%s\": %s\n", bind[0],
                     rc == YRIG_ERR_FULL ? "the profile has its 32 roles" : "a role is 1 to 31 of A-Z a-z 0-9 _ . -, a key 1 to 159 bytes; "
                     "a key that starts with lsl:, eyelink:, pupil_neon:, pupil_core: or dpx: needs that family, "
-                    "an eye tracker's key a valid host (and port), a dpx key at most 79 bytes");
+                    "an eyelink key a dotted IPv4 address, a pupil_neon or pupil_core key a host and port "
+                    "(IPv6 for pupil_core only), a dpx key at most 79 bytes");
             return 2;
         }
     }
