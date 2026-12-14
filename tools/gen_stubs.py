@@ -1,4 +1,4 @@
-"""Write the type stubs of the Python bindings: bindings/python/ysp_<m>/ysp/<m>.pyi.
+"""Write the type stubs of the Python bindings: bindings/python/ysp_<m>/ysp-stubs/<m>.pyi.
 
     python tools/gen_stubs.py ysp.eye           # write
     python tools/gen_stubs.py --check ysp.eye   # exit 1 with a diff when stale
@@ -42,7 +42,9 @@ def paths(modname):
     if pkg != "ysp" or not leaf or "." in leaf:
         raise StubError("%s: expected ysp.<name>" % modname)
     d = os.path.join(ROOT, "bindings", "python", "ysp_" + leaf)
-    return d, os.path.join(d, leaf + ".pyi.in"), os.path.join(d, "ysp", leaf + ".pyi")
+    # PEP 561's stub-only directory: each wheel owns its own file there, and
+    # no shared ysp/py.typed is needed (docs/bindings.md, "Type stubs")
+    return d, os.path.join(d, leaf + ".pyi.in"), os.path.join(d, "ysp-stubs", leaf + ".pyi")
 
 
 def doc_node(text):
@@ -188,7 +190,6 @@ def main():
         except StubError as e:
             print("gen_stubs: %s" % e, file=sys.stderr)
             return 2
-        marker = os.path.join(os.path.dirname(out_path), "py.typed")
         old = None
         if os.path.exists(out_path):
             with open(out_path, encoding="utf-8", newline="") as f:
@@ -198,17 +199,11 @@ def main():
                 sys.stdout.writelines(difflib.unified_diff((old or "").splitlines(True), text.splitlines(True),
                                                            out_path + " (committed)", out_path + " (generated)"))
                 stale = 1
-            if not os.path.exists(marker):
-                print("gen_stubs: %s is missing" % marker, file=sys.stderr)
-                stale = 1
             continue
         if old != text:
             with open(out_path, "w", encoding="utf-8", newline="\n") as f:
                 f.write(text)
             print("wrote", os.path.relpath(out_path, ROOT))
-        if not os.path.exists(marker):
-            open(marker, "w").close()
-            print("wrote", os.path.relpath(marker, ROOT))
     return stale
 
 

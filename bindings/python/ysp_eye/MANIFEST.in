@@ -15,8 +15,7 @@ include include/ysp/input.h
 include include/eye_fake_eyelink.h
 include ysp_eye_ext.c
 include ysp_eye_bind.h
-include ysp/eye.pyi
-include ysp/py.typed
+include ysp-stubs/eye.pyi
 include eye.pyi.in
 include example.py
 include bench.py

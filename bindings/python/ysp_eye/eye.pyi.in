@@ -1,6 +1,6 @@
-# The typed surface of ysp.eye: the source of ysp/eye.pyi.
+# The typed surface of ysp.eye: the source of ysp-stubs/eye.pyi.
 #
-# tools/gen_stubs.py writes ysp/eye.pyi from this file and the built
+# tools/gen_stubs.py writes ysp-stubs/eye.pyi from this file and the built
 # module: it puts the enum classes and the constants at "# @generated"
 # (their members and values from the module, so from ysp_eye_bind.h's
 # table), expands each structseq class below into a typed tuple with its
