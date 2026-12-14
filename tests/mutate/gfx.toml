@@ -2302,5 +2302,34 @@ name = "M16 and C48 on a half-float scene"
 test = "gfx_linux"
 env = { YGFX_TEST_PARTS = "v0.23 subframes", YGFX_TEST_DEVICES = "mesa" }
 why = "Half floats hold 11 bits near 1: 64 consecutive codes from 0.9 collapse to 3, under a 16-bit name."
-find = "    g->scene_format = ygfx__test_scene32 || d->output == YGFX_OUT_MONO_PP || d->output == YGFX_OUT_COLOR_PP\n"
-replace = "    g->scene_format = ygfx__test_scene32\n"
+find = "    g->scene_format = ygfx__test_scene32 || d->output == YGFX_OUT_COLOR_PP ? YGFX_RGBA32F\n                      : (d->output == YGFX_OUT_MONO_PP ? YGFX_R32F : YGFX_RGBA16F);\n"
+replace = "    g->scene_format = ygfx__test_scene32 ? YGFX_RGBA32F : YGFX_RGBA16F;\n"
+
+# v0.23.1 (docs/gfx.md, "v0.23.1: the 32-bit scene's cost"): sf-31 took
+# the new scene choice as its anchor.
+[[mutant]]
+id = "sf-32"
+name = "M16 on an RGBA32F scene"
+test = "gfx_linux"
+env = { YGFX_TEST_PARTS = "v0.23 subframes", YGFX_TEST_DEVICES = "mesa" }
+why = "The same codes at 2.4 to 2.7 times the GPU time on blend-heavy frames (RX 6600): M16 reads red only, so its scene is R32F."
+find = "                      : (d->output == YGFX_OUT_MONO_PP ? YGFX_R32F : YGFX_RGBA16F);\n"
+replace = "                      : (d->output == YGFX_OUT_MONO_PP ? YGFX_RGBA32F : YGFX_RGBA16F);\n"
+
+[[mutant]]
+id = "sf-33"
+name = "a target of format 0 is RGBA16F with M16"
+test = "gfx_linux"
+env = { YGFX_TEST_PARTS = "v0.23 subframes", YGFX_TEST_DEVICES = "mesa" }
+why = "Static content drawn through an RGBA16F target keeps 11 bits: 64 consecutive M16 codes come out as 3."
+find = "    fmt = d->format ? d->format : ygfx__deep_format(g);\n"
+replace = "    fmt = d->format ? d->format : YGFX_RGBA16F;\n"
+
+[[mutant]]
+id = "sf-34"
+name = "a blur of format 0 is RGBA16F with M16"
+test = "gfx_linux"
+env = { YGFX_TEST_PARTS = "v0.23 subframes", YGFX_TEST_DEVICES = "mesa" }
+why = "A blur's targets take a target's format 0: an RGBA16F layer would give 11 bits to a 16-bit output."
+find = "    f = d->format ? d->format : ygfx__deep_format(g);\n"
+replace = "    f = d->format ? d->format : YGFX_RGBA16F;\n"

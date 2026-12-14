@@ -37,7 +37,7 @@
 
 /* The binding's own version (docs/bindings.md, Versions): the thin files and
  * the core must be the same build. */
-#define YV_MEX_VERSION "1.7.0"   /* 1.1.0: ysp_gfx stimuli, lists, groups, textures, bindings; the slim frame; ysp_video movies;
+#define YV_MEX_VERSION "1.7.1"   /* 1.1.0: ysp_gfx stimuli, lists, groups, textures, bindings; the slim frame; ysp_video movies;
                                   * 1.2.0: ysp_gfx text (fonts, texts laid out by Skribidi, glyph and word boxes);
                                   * 1.2.1: ysp_video paths in UTF-8 and error ids by the header's code (ysp/video.h 0.6.0);
                                   * 1.3.0: macOS arm64 (METAL; every call on the main thread), caps os_input_stamps and
@@ -53,7 +53,9 @@
                                   * 1.6.3: pack/layout 0.3.3, Skribidi patch 0008, eight hashes in the stamp;
                                   * 1.6.4: pack/layout 0.3.4, Skribidi patch 0009, nine hashes in the stamp;
                                   * 1.7.0: sub-frames (ysp/gfx.h 0.23.0, ysp/screen.h 0.21.0): ysp_gfx 'set_subframes',
-                                  *        'subframe', 'set_lut', the gfx option output; a record's subframes_ns */
+                                  *        'subframe', 'set_lut', the gfx option output; a record's subframes_ns;
+                                  * 1.7.1: ysp/gfx.h 0.23.1, M16 on an R32F scene, targets of format 0 RGBA32F
+                                  *        with mono_pp and color_pp */
 #define YV_CORE_ABI 1
 #define YV_CORE_SYMBOL "ysp_vis_core"
 

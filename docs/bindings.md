@@ -908,7 +908,9 @@ returns 1.0.0, and its second output is the version of `ysp/eye.h`.
 `ysp-dpx` 0.1.1 is `ysp/dpx.h` v0.1.1 (2026-12-13). `ysp_dpx('version')`
 returns 1.0.0, and its second output is the version of the header.
 
-`ysp-vis` is 0.21.0 (2026-12-13: `ysp/screen.h` 0.21.0 and `ysp/gfx.h`
+`ysp-vis` is 0.21.0.1 (2026-12-13: `ysp/gfx.h` 0.23.1, M16 (`mono_pp`) on an
+R32F scene, so `read_scene` gives green and blue 0 there; 0.21.0:
+`ysp/screen.h` 0.21.0 and `ysp/gfx.h`
 0.23.0, sub-frames for the PROPixx's QUAD4X and QUAD12X:
 `Gfx.set_subframes(n, period=None, latency=None)` (the QUAD layout of the
 scene, from `ygfx_subframes_quad()`; period and latency in seconds),
@@ -978,11 +980,11 @@ macOS arm64 wheel (`cp310-abi3-macosx_14_0_arm64`), `caps()`'s `margin`
 and `os_input_stamps`, the open options `backend="metal"` and
 `color_depth`, the main-thread refusal, and `ysp-audio` 0.8 as the
 dependency. The MEX files of ysp-vis (`ysp_vis`,
-`ysp_screen`, `ysp_gfx`, `ysp_video`) are 1.7.0 (1.0.0 was phase A, 1.1.0
+`ysp_screen`, `ysp_gfx`, `ysp_video`) are 1.7.1 (1.0.0 was phase A, 1.1.0
 phase B, 1.2.0 phase C, 1.2.1 UTF-8 paths, 1.3.0 macOS, 1.4.0 Linux X11,
 1.4.1 the layout's font fallback, 1.5.0 the extension phase: `'mark'`
 takes `'extension'`, a record's `phases` are 1 x 7 and the record row n x
-16; 1.6.0 color glyphs in the text; 1.6.1 pack/layout 0.3.1, whose stamp lists six Skribidi patches; 1.6.2 pack/layout 0.3.2, Skribidi patch 0007; 1.6.3 pack/layout 0.3.3, Skribidi patch 0008; 1.6.4 pack/layout 0.3.4, Skribidi patch 0009; syntax-checked only, no MEX build on the Linux desktop; 1.7.0 sub-frames: `ysp_gfx('set_subframes', g, n, period, latency)`, `'subframe'` (the slim frame of t_k), `'set_lut'` (3 x n, or n with `'grey'`), the gfx option `output`, and a record's `subframes_ns` (`[]` without a layout, so a record makes no array more); `gcc -fsyntax-only` against R2024a's headers only: MATLAB -batch did not start here (it opened its desktop sign-in) and Octave has no `mex`, so the new `test_mex_vis_gfx.m` block has not run), one number for the four, because the thin files refuse a core
+16; 1.6.0 color glyphs in the text; 1.6.1 pack/layout 0.3.1, whose stamp lists six Skribidi patches; 1.6.2 pack/layout 0.3.2, Skribidi patch 0007; 1.6.3 pack/layout 0.3.3, Skribidi patch 0008; 1.6.4 pack/layout 0.3.4, Skribidi patch 0009; syntax-checked only, no MEX build on the Linux desktop; 1.7.0 sub-frames: `ysp_gfx('set_subframes', g, n, period, latency)`, `'subframe'` (the slim frame of t_k), `'set_lut'` (3 x n, or n with `'grey'`), the gfx option `output`, and a record's `subframes_ns` (`[]` without a layout, so a record makes no array more); `gcc -fsyntax-only` against R2024a's headers only: MATLAB -batch did not start here (it opened its desktop sign-in) and Octave has no `mex`, so the new `test_mex_vis_gfx.m` block has not run; 1.7.1 ysp/gfx.h 0.23.1, M16 on an R32F scene and targets of format 0 RGBA32F under M16 and C48, syntax-checked only), one number for the four, because the thin files refuse a core
 of another build. 1.3.0 also fixes `ysp_gfx('free', obj)`, which read
 the handle's node after freeing it: on macOS the freed node's kind was
 gone, so the list or stimulus was not freed and its items kept their

@@ -6911,7 +6911,7 @@ static void p22_eval(const float* r, double x, double y, double out[4]) {
 /* v0.23: SUB-FRAMES, the grey CLUT, MONO_PP and COLOR_PP. */
 static struct { long quad_bad, place_bad, clip_bad, ch_bad, time_bad, target_bad, refused_ok, refused_n;
                 long dither_bad, dither_same, m16_bad, m16_n, c48_bad, c48_n, lut16_bad, grey_bad, rec_bad, ties;
-                long c48_ties, fmt_bad, deep_bad, deep_distinct, seg_bad, text_bad, text_n, query_bad, query_n, n1_bad, ttime_bad, eotf_bad, img_bad; } S23;
+                long c48_ties, fmt_bad, deep_bad, deep_distinct, tdeep_bad, tdeep_distinct, t16_distinct, tfmt_bad, seg_bad, text_bad, text_n, query_bad, query_n, n1_bad, ttime_bad, eotf_bad, img_bad; } S23;
 
 #define V23_REFUSE(cond) do { S23.refused_n++; if (cond) S23.refused_ok++; else fprintf(stderr, "gfx_test [v0.23]: refusal line %d: %s\n", __LINE__, ygfx_error(&R->g)); } while (0)
 
@@ -7493,7 +7493,14 @@ static void gl_v23_subframes(stats* st) {
 
     /* the default scene: RGBA16F at 8-bit output, RGBA32F for M16 and C48 */
     if (v23_open(YGFX_OUT_8, YGFX_DITHER_NONE, 2)) {
+        ygfx_target_desc td;
+        ygfx_tex t;
         S23.fmt_bad += R->g.scene_format != YGFX_RGBA16F;
+        memset(&td, 0, sizeof td);
+        td.w = 8; td.h = 8;
+        t = ygfx_target(&R->g, &td);   /* format 0 at 8-bit output: RGBA16F, as before v0.23.1 */
+        S23.tfmt_bad += !t.id || R->g.tex[t.id - 1].format != YGFX_RGBA16F;
+        ygfx_texture_free(&R->g, t);
         ygfx_close(&R->g);
     }
 
@@ -7507,7 +7514,7 @@ static void gl_v23_subframes(stats* st) {
         ygfx_tex t;
         ygfx_stim s;
         int pass;
-        S23.fmt_bad += R->g.scene_format != YGFX_RGBA32F;
+        S23.fmt_bad += R->g.scene_format != YGFX_R32F;   /* M16 reads red only (v0.23.1) */
         for (k = 0; k < 64; k++) v[k] = (float)((58982.0 + (double)k + 0.25) / 65535.0);
         s = ramp_image(&t, v, 64);
         gl_frame(&s, 1);
@@ -7516,6 +7523,50 @@ static void gl_v23_subframes(stats* st) {
             int code = o[0] << 8 | o[1];
             S23.deep_bad += code != 58982 + k;
             S23.deep_distinct += k == 0 || code != (o[-4] << 8 | o[-3]);
+        }
+        {   /* the same codes through a target (static content), format 0
+             * and then RGBA16F asked for: the default holds them, a
+             * half-float target does not */
+            int f;
+            for (f = 0; f < 2; f++) {
+                ygfx_target_desc tgd;
+                ygfx_image_desc tid;
+                ygfx_tex tt;
+                ygfx_stim ts;
+                memset(&tgd, 0, sizeof tgd);
+                tgd.w = 64; tgd.h = 16; tgd.format = f ? YGFX_RGBA16F : YGFX_FORMAT_NONE;
+                tt = ygfx_target(&R->g, &tgd);
+                CHECK(tt.id != 0);
+                if (!tt.id) break;
+                if (!f) S23.tfmt_bad += R->g.tex[tt.id - 1].format != YGFX_RGBA32F;
+                CHECK(ygfx_begin_setup(&R->g) == YGFX_OK);
+                CHECK(ygfx_begin_target(&R->g, tt, (const float[4]){ 0, 0, 0, 0 }) == YGFX_OK);
+                CHECK(ygfx_draw(&R->g, &s) == YGFX_OK);
+                CHECK(ygfx_end_target(&R->g) == YGFX_OK);
+                CHECK(ygfx_end_setup(&R->g) == YGFX_OK);
+                memset(&tid, 0, sizeof tid);
+                tid.tex = tt; tid.place = YGFX_TOP_LEFT; tid.anchor = YGFX_TOP_LEFT;
+                ts = ygfx_image(&R->g, &tid);
+                gl_frame(&ts, 1);
+                for (k = 0; k < 64; k++) {
+                    const uint8_t* o = R->out + ((size_t)5 * W + k) * 4;
+                    int code = o[0] << 8 | o[1];
+                    int dn = k == 0 || code != (o[-4] << 8 | o[-3]);
+                    if (f) S23.t16_distinct += dn;
+                    else { S23.tdeep_bad += code != 58982 + k; S23.tdeep_distinct += dn; }
+                }
+                ygfx_texture_free(&R->g, tt);
+            }
+        }
+        {   /* a blur of format 0 makes its targets with the same rule */
+            ygfx_blur_desc bd;
+            ygfx_blur bl;
+            memset(&bd, 0, sizeof bd);
+            bd.w = 32; bd.h = 32; bd.sigma = 2.0f;
+            CHECK(ygfx_blur_make(&R->g, &bl, &bd) == YGFX_OK);
+            S23.tfmt_bad += !bl.layer.id || !bl.result.id || R->g.tex[bl.layer.id - 1].format != YGFX_RGBA32F ||
+                            R->g.tex[bl.result.id - 1].format != YGFX_RGBA32F;
+            ygfx_blur_free(&R->g, &bl);
         }
         ygfx_texture_free(&R->g, t);
         for (k = 0; k < W; k++) v[k] = (float)(((double)k * 211.0 + 0.4) / (double)(W * 211));
@@ -7610,6 +7661,9 @@ static void gl_v23_subframes(stats* st) {
            "wrong %ld; a target pass's t_k wrong %ld; grey CLUT into the DEVICE transfer: codes wrong %ld\n",
            S23.fmt_bad, S23.deep_bad, S23.deep_distinct, S23.seg_bad, S23.text_bad, S23.text_n, S23.query_bad, S23.query_n,
            S23.img_bad, S23.n1_bad, S23.ttime_bad, S23.eotf_bad);
+    printf("  v0.23.1 targets: default target formats wrong %ld; the 64 M16 codes through a default target: wrong %ld, "
+           "distinct %ld; through an RGBA16F target: distinct %ld\n",
+           S23.tfmt_bad, S23.tdeep_bad, S23.tdeep_distinct, S23.t16_distinct);
     CHECK(S23.quad_bad == 0);
     CHECK(S23.place_bad == 0);
     CHECK(S23.clip_bad == 0);
@@ -7626,6 +7680,9 @@ static void gl_v23_subframes(stats* st) {
     CHECK(S23.c48_bad == 0 && S23.c48_n == W / 2);
     CHECK(S23.fmt_bad == 0);
     CHECK(S23.deep_bad == 0 && S23.deep_distinct == 64);
+    CHECK(S23.tfmt_bad == 0);
+    CHECK(S23.tdeep_bad == 0 && S23.tdeep_distinct == 64);
+    CHECK(S23.t16_distinct < 8);   /* the control: the check can see 11 bits */
     CHECK(S23.seg_bad == 0);
     CHECK(S23.text_bad == 0 && S23.text_n > 100);
     CHECK(S23.query_bad == 0 && S23.query_n > 100);

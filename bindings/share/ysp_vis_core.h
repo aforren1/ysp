@@ -81,14 +81,15 @@
 #endif
 
 /* The distribution's version tracks screen.h's, with a fourth number for a
- * change of the binding alone (docs/bindings.md, ysp-vis). 0.21.0: none
- * yet. The fourth number belongs to one screen.h; a new screen.h drops
+ * change of the binding alone (docs/bindings.md, ysp-vis). .1: ysp/gfx.h
+ * 0.23.1 (M16 on an R32F scene; targets of format 0 RGBA32F with M16 and
+ * C48). The fourth number belongs to one screen.h; a new screen.h drops
  * it, so the build stops here until someone does (the review of
  * 0.19.0.1). */
 #if YSCR_VERSION_MAJOR != 0 || YSCR_VERSION_MINOR != 21 || YSCR_VERSION_PATCH != 0
-#error "ysp-vis: YV_VERSION is for ysp/screen.h 0.21.0; screen.h moved: check the fourth number (docs/bindings.md, ysp-vis)"
+#error "ysp-vis: YV_VERSION's .1 is for ysp/screen.h 0.21.0; screen.h moved: drop it (docs/bindings.md, ysp-vis)"
 #endif
-#define YV_VERSION YSCR_VERSION_STRING
+#define YV_VERSION YSCR_VERSION_STRING ".1"
 
 #define YV_RECORDS 4096   /* flip records kept between records() calls */
 #define YV_EVENTS  1024   /* input events kept between poll() calls    */

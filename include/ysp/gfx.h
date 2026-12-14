@@ -1,4 +1,4 @@
-/* ysp/gfx.h - v0.23.0 - public domain single-header stimulus graphics library
+/* ysp/gfx.h - v0.23.1 - public domain single-header stimulus graphics library
  *   (with MIT-licensed parts: see below)
  *
  *   Stimuli on GL ES 3.0, on top of ysp/screen.h: signed-distance shapes
@@ -271,8 +271,13 @@
  *   ---------------------------------------------------------------------
  *   ygfx_target() makes a render target at setup (RGBA16F, RGBA8, R16F,
  *   or RGBA32F where the renderer has EXT_float_blend),
- *   cleared to transparent black. Between ygfx_begin() and ygfx_end()
- *   (or in a setup pass, below),
+ *   cleared to transparent black. Format 0 is RGBA16F at 8-bit output and
+ *   RGBA32F with MONO_PP or COLOR_PP (v0.23.1): RGBA16F holds 11 bits near
+ *   1, so content in it loses 5 of a 16-bit output's (64 consecutive M16
+ *   codes came out as 3). Ask for RGBA16F where 11 bits do; on the RX
+ *   6600 a full-screen RGBA32F target drawn as an image took 0.1 to 0.2
+ *   ms more GPU than an RGBA16F one (docs/gfx.md, v0.23.1).
+ *   Between ygfx_begin() and ygfx_end() (or in a setup pass, below),
  *   ygfx_begin_target(t, clear) and ygfx_end_target() draw into it with
  *   the normal calls (clear NULL keeps what it holds, so "draw once, sample
  *   every frame" works); then ygfx_image() draws it like any texture. The
@@ -1262,14 +1267,19 @@
  *            icmTransformColor). An odd width is refused. Both use a
  *            second output program, made at open; the 8-bit program's
  *            text is v0.22's.
- *            M16 and C48 take an RGBA32F scene: an RGBA16F scene holds 11
- *            bits near 1 (64 consecutive codes from 0.9 came out as 3).
- *            open() refuses them, with the reason, where
+ *            M16 takes an R32F scene and C48 an RGBA32F one: an RGBA16F
+ *            scene holds 11 bits near 1 (64 consecutive codes from 0.9
+ *            came out as 3). open() refuses them, with the reason, where
  *            GL_EXT_float_blend is missing: a 16-bit output with 11-bit
- *            values is a wrong stimulus, not a slower one. On the RX 6600
- *            the RGBA32F scene took 2 to 3 times RGBA16F's GPU p99 on
- *            blend-heavy frames, 0.1 ms more on an empty one (docs/gfx.md,
- *            v0.23.0); 8-bit output keeps RGBA16F.
+ *            values is a wrong stimulus, not a slower one. M16 reads red
+ *            only, so its scene keeps red only: ygfx_read_scene() gives
+ *            green and blue 0 and alpha 1 there. On the RX 6600 blended
+ *            draws into 128-bit pixels take 2.4 to 2.7 times the GPU time
+ *            of 64- or 32-bit ones at any scene size, so C48's RGBA32F
+ *            scene costs that on blend-heavy frames; M16's R32F scene
+ *            costs what RGBA16F does (docs/gfx.md, v0.23.1). Targets and
+ *            blurs of format 0 are RGBA32F with both (TARGETS). 8-bit
+ *            output keeps RGBA16F.
  *   GREY LUT ygfx_set_lut_grey() (v0.23): one table for all three channels,
  *            for a device that shows each channel as grey (QUAD12X).
  *   10 BIT, STEREO
@@ -1577,6 +1587,18 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.23.1 - THE 32-BIT SCENE'S COST (docs/gfx.md, v0.23.1). MONO_PP
+ *          draws into an R32F scene, not RGBA32F: on the RX 6600 blended
+ *          draws into 128-bit pixels take 2.4 to 2.7 times the GPU time
+ *          of 64- or 32-bit ones, whatever the scene's size, so 1000
+ *          gabors took 3.42 ms of GPU with RGBA32F and 1.30 ms with R32F
+ *          (RGBA16F 1.29 ms) at held clocks. M16 reads red only; the same 16-bit
+ *          codes. Targets and blurs of format 0 are RGBA32F with MONO_PP
+ *          or COLOR_PP: an RGBA16F target held 11 bits, so 64 consecutive
+ *          M16 codes drawn through one came out as 3. The v0.23.0 costs
+ *          left open (static content 1.4 to 3.8 ms p99, M16 up to 1.7 ms
+ *          above RGBA32F) were the blend rate and the GPU's clocks at 60
+ *          Hz, not the formats' work.
  *   v0.23.0 - SUB-FRAMES (docs/dpx.md; docs/gfx.md, v0.23.0): PROPixx
  *          QUAD4X and QUAD12X. ygfx_set_subframes() takes a
  *          yscr_subframes layout (ysp/screen.h v0.21.0) and gives it to
@@ -1980,6 +2002,12 @@
  *          source rectangle, not the sampler's.
  *   v0.1.0 - first release.
  *
+ *   STATUS: v0.23.1, 2026-12-13, the Linux desktop (GCC 12.2, Mesa
+ *   llvmpipe headless; the RX 6600 through GLX_OML): test_gfx part "v0.23
+ *   subframes" adds the scene formats (R32F for M16) and the 64
+ *   consecutive M16 codes through a target of format 0 (64 distinct) and
+ *   through an RGBA16F one (3, the control). Mutants sf-32 to sf-34. The
+ *   costs on the RX 6600 at 60 Hz and at held clocks (gfx_bench --reps).
  *   STATUS: v0.23.0, 2026-12-13, the Linux desktop (GCC 12.2, Mesa
  *   llvmpipe headless; the RX 6600 through GLX_OML): test_gfx part "v0.23
  *   subframes" (the QUAD table against ysp/dpx.h, placement bit for bit
@@ -2248,8 +2276,8 @@
 
 #define YGFX_VERSION_MAJOR 0
 #define YGFX_VERSION_MINOR 23
-#define YGFX_VERSION_PATCH 0
-#define YGFX_VERSION_STRING "0.23.0"
+#define YGFX_VERSION_PATCH 1
+#define YGFX_VERSION_STRING "0.23.1"
 
 #include "ysp/screen.h"
 #include "ysp/color.h"
@@ -2367,7 +2395,8 @@ typedef struct ygfx_planes { const void* data[3]; size_t stride[3]; } ygfx_plane
  * ygfx_begin_target() and ygfx_end_target(), then drawn as an IMAGE. */
 typedef struct ygfx_target_desc {
     int32_t       w, h;          /* required, pixels                             */
-    ygfx_format format;        /* 0 = YGFX_RGBA16F; or YGFX_RGBA8          */
+    ygfx_format format;        /* 0: RGBA16F, RGBA32F with MONO_PP or
+                                  * COLOR_PP (v0.23.1); RGBA8, R16F, RGBA32F    */
     bool          linear;        /* linear filtering when drawn scaled           */
 } ygfx_target_desc;
 
@@ -2855,7 +2884,8 @@ typedef enum ygfx_blur_source {
 
 typedef struct ygfx_blur_desc {
     int32_t w, h;             /* the result, px; required                        */
-    ygfx_format format;     /* 0 = RGBA16F; R16F (a coverage mask), RGBA32F    */
+    ygfx_format format;     /* 0 = a target's format 0 (TARGETS); R16F (a
+                               * coverage mask), RGBA16F, RGBA32F              */
     int32_t supersample;      /* 0, 1: none; 2: the layer is 2w x 2h (opt-in)    */
     ygfx_blur_source source;
     float   sigma;            /* the first sigma, px of the result              */
@@ -7212,17 +7242,19 @@ static bool ygfx__open_b(ygfx_gfx* g, const ygfx_desc* d) {
         ygfx__set_error(g->error, sizeof g->error, "ysp_gfx: GL_EXT_color_buffer_float is missing (%s)", g->caps.renderer);
         goto fail;
     }
-    /* RGBA16F: an RGBA32F scene took 1.4 to 1.7 times the GPU time on
+    /* RGBA16F: an RGBA32F scene took 2.4 to 2.7 times the GPU time on
      * blend-heavy frames and gives nothing at 8-bit output (docs/gfx.md).
      * MONO_PP and COLOR_PP write 16 bits, and half floats hold 11 near 1
-     * (v0.23: 64 codes from 0.9 gave 3 outputs), so they take RGBA32F; a
-     * renderer that cannot blend it refuses them rather than give 11 bits
-     * under a 16-bit name. The test reads RGBA32F to measure shader error
-     * below half precision. */
-    g->scene_format = ygfx__test_scene32 || d->output == YGFX_OUT_MONO_PP || d->output == YGFX_OUT_COLOR_PP
-                          ? YGFX_RGBA32F : YGFX_RGBA16F;
-    if (g->scene_format == YGFX_RGBA32F && !g->caps.float_blend && !ygfx__test_scene32) {
-        ygfx__set_error(g->error, sizeof g->error, "ysp_gfx: MONO_PP and COLOR_PP need an RGBA32F scene (16 bits; RGBA16F "
+     * (v0.23: 64 codes from 0.9 gave 3 outputs), so they take 32-bit
+     * floats; a renderer that cannot blend them refuses them rather than
+     * give 11 bits under a 16-bit name. MONO_PP reads red only, so R32F,
+     * which blends at RGBA16F's rate on the RX 6600; the cost is the
+     * 128-bit pixel, not the scene's size (v0.23.1). The test
+     * reads RGBA32F to measure shader error below half precision. */
+    g->scene_format = ygfx__test_scene32 || d->output == YGFX_OUT_COLOR_PP ? YGFX_RGBA32F
+                      : (d->output == YGFX_OUT_MONO_PP ? YGFX_R32F : YGFX_RGBA16F);
+    if (g->scene_format != YGFX_RGBA16F && !g->caps.float_blend && !ygfx__test_scene32) {
+        ygfx__set_error(g->error, sizeof g->error, "ysp_gfx: MONO_PP and COLOR_PP need a 32-bit float scene (16 bits; RGBA16F "
                         "holds 11), which needs GL_EXT_float_blend (%s)", g->caps.renderer);
         goto fail;
     }
@@ -7527,7 +7559,7 @@ YGFX_API int ygfx_describe(const ygfx_gfx* g, char* buf, size_t cap) {
                  g->sub.n > 1 ? (g->sub.s[0].channel != YSCR_SUB_RGB ? " (one channel each)" : " (RGB)") : "");
     return snprintf(buf, cap, "ysp_gfx %s: %s, %s, %dx%d, scene %s, CLUT %d%s, dither %s, %.4g px/unit, origin %s, program cache %s%s: %u hit / %u miss (%u rejected)%s%s",
                     YGFX_VERSION_STRING, g->be->name, g->caps.renderer, g->w, g->h,
-                    g->scene_format == YGFX_RGBA32F ? "RGBA32F" : "RGBA16F", g->lut_n,
+                    g->scene_format == YGFX_RGBA32F ? "RGBA32F" : (g->scene_format == YGFX_R32F ? "R32F" : "RGBA16F"), g->lut_n,
                     g->cal_crc ? " (calibration)" : " (identity)", dith[g->dither <= 2 ? g->dither : 0],
                     (double)g->ppu, g->origin_top ? "top" : "bottom", where, unused,
                     g->progs.loaded, g->progs.compiled, g->progs.rejected,
@@ -10226,6 +10258,13 @@ static int ygfx__read_output(ygfx_gfx* g, int x, int y, int w, int h, uint8_t* r
     return rc;
 }
 
+/* A target's or a blur's format 0: what the output needs. RGBA16F holds 11
+ * bits, so content drawn through it into a 16-bit output loses 5 (v0.23.1:
+ * 64 consecutive M16 codes through a default target came out as 3). */
+static ygfx_format ygfx__deep_format(const ygfx_gfx* g) {
+    return g->output == YGFX_OUT_MONO_PP || g->output == YGFX_OUT_COLOR_PP ? YGFX_RGBA32F : YGFX_RGBA16F;
+}
+
 static ygfx_tex ygfx__target(ygfx_gfx* g, const ygfx_target_desc* d) {
     ygfx_tex t;
     ygfx_texture_src src;
@@ -10234,7 +10273,7 @@ static ygfx_tex ygfx__target(ygfx_gfx* g, const ygfx_target_desc* d) {
     t.id = 0;
     if (!g || !g->open || !d) return t;
     if (g->in_frame) { ygfx__set_error(g->error, sizeof g->error, "ysp_gfx: a target made inside begin..end"); return t; }
-    fmt = d->format ? d->format : YGFX_RGBA16F;
+    fmt = d->format ? d->format : ygfx__deep_format(g);
     if (d->w <= 0 || d->h <= 0 || (fmt != YGFX_RGBA16F && fmt != YGFX_RGBA8 && fmt != YGFX_R16F && fmt != YGFX_RGBA32F)) {
         ygfx__set_error(g->error, sizeof g->error, "ysp_gfx: a target is RGBA16F, RGBA8, R16F or RGBA32F, with a size");
         return t;
@@ -11386,7 +11425,7 @@ static int ygfx__blur_make(ygfx_gfx* g, ygfx_blur* b, const ygfx_blur_desc* d) {
     if (!g || !g->open) return YGFX_ERR_CLOSED;
     if (!b || !d) { ygfx__set_error(g->error, sizeof g->error, "ysp_gfx: ygfx_blur_make needs a blur and a desc"); return YGFX_ERR_ARG; }
     memset(b, 0, sizeof *b);
-    f = d->format ? d->format : YGFX_RGBA16F;
+    f = d->format ? d->format : ygfx__deep_format(g);
     ss = d->supersample > 1 ? d->supersample : 1;
     if (d->w <= 0 || d->h <= 0 || (d->supersample != 0 && d->supersample != 1 && d->supersample != 2) ||
         (f != YGFX_R16F && f != YGFX_RGBA16F && f != YGFX_RGBA32F) ||
