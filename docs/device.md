@@ -345,6 +345,114 @@ the role and the key, so the profile may go before the instance. `yrig_source(&p
 source entry with tier 1 and its bounds only when its loopback file
 checked.
 
+## How-to: name an eye tracker and a VPixx device in the rig profile
+
+`ysp/rigfile.h` v0.7.0 keeps an eye tracker (`ysp/eye.h`) and a VPixx
+device (`ysp/dpx.h`) as roles, beside the serial boxes. The profile has
+the rig's facts (the address, the wiring, the mounting); the program
+keeps the experiment's (the calibration targets, the screen size, the
+sink).
+
+1. Bind each role. The family names the backend; the key is the address
+   or the VPixx serial:
+
+   ```sh
+   rigfile_profile --bind gaze eyelink eyelink:100.1.1.1
+   rigfile_profile --bind neon pupil_neon pupil_neon:192.168.1.20:8080/ABC123
+   rigfile_profile --bind core pupil_core pupil_core:127.0.0.1:50020
+   rigfile_profile --bind io dpx dpx:12345
+   ```
+
+   `dpx_info` prints the serial of the VPixx I/O device; `dpx:` takes the
+   device that libdpx finds. Give a Neon phone a fixed address on the
+   rig's network. The `/ABC123` after a Neon key is optional: the module
+   serial that `yeye_info.serial` reports (the Companion app's
+   `GET /api/status`, the Hardware component's `module_serial`).
+   `yrig_eye_desc()` puts it in `desc.serial`, so if another unit answers
+   at that address, at the open or at a reconnect, the tracker goes to
+   FAILED before a sample. EyeLink and Pupil Capture
+   report no serial, so their keys take none.
+2. Set the rig's options. `--option ROLE NAME VALUE` sets one; VALUE is
+   JSON, a bare word is a string, and `null` removes the option:
+
+   ```sh
+   rigfile_profile --option gaze clock sdk
+   rigfile_profile --option gaze max_width_s 0.002
+   rigfile_profile --option io din '{"box": 255, "sync": 256, "active_low": 0}'
+   rigfile_profile --option io model VIEWPixx
+   rigfile_profile --option io pixel_mode rgb
+   ```
+
+   The load's checks refuse a bad value before the write and name the
+   field (exit 1). In Python, `Profile.set_option("io", "din", {...})`
+   does the same; in MATLAB, `ysp_rigfile('set_option', p, 'io', 'din',
+   struct(...))`. Both call `yrig_set_option()`. A dpx `pulse_s` is not
+   an option: add it to the file in a text editor.
+3. Check the profile: `rigfile_profile`. It prints each role with its
+   options. A load refuses a bad value and names the field, for example
+   `roles.io.options.din: box and sync share a bit`.
+4. In the program, include `ysp/eye.h` or `ysp/dpx.h` before
+   `ysp/rigfile.h`. Then the glue functions are defined:
+
+   ```c
+   #include "ysp/eye.h"
+   #include "ysp/dpx.h"
+   #define YSP_RIGFILE_IMPLEMENTATION
+   #include "ysp/rigfile.h"
+
+   yeye_desc ed = { 0 };
+   if (yrig_eye_desc(&prof, "gaze", &ed, err, sizeof err) != YRIG_OK) die(err);
+   ed.screen_w = 1920; ed.screen_h = 1080;     /* the experiment's */
+   ed.sink = to_bridge;
+   if (!yeye_open(&tracker, &ed)) die(yeye_error(&tracker));
+   if (yeye_wait_running(&tracker, YRT_S(5)) != YEYE_RUNNING) die(yeye_error(&tracker));
+
+   ydpx_desc dd = { 0 };
+   if (yrig_dpx_desc(&prof, "io", &dd, err, sizeof err) != YRIG_OK) die(err);
+   if (!ydpx_open(&dpx, &dd)) die(ydpx_error(&dpx));
+   if (yrig_dpx_setup(&prof, "io", &dpx, err, sizeof err) != YRIG_OK) die(err);
+   ```
+
+   `yrig_dpx_setup()` refuses a device that is not the profile's model,
+   then sets the Pixel Mode and the PROPixx's orientation, `off` and
+   `false` too: the device keeps them across programs. Call it on the
+   thread that opened the device. The descs point into the profile, so
+   keep the profile until the open returns. Change a key with
+   `yrig_bind()`: `yrig_eye_desc()` parses the key again and refuses one
+   that no longer matches the host and port of the load or the bind.
+
+## Reference: eye tracker and VPixx roles
+
+The header's "OTHER HEADERS' FAMILIES" section is the full reference.
+
+| Family | Key | Options | Fills |
+|---|---|---|---|
+| `eyelink` | `eyelink:<IPv4>` | `clock` (`bracket` or `sdk`), `max_width_s` | `yeye_desc` `backend`, `address`, `role`, `clock`, `max_width_ns` |
+| `pupil_neon` | `pupil_neon:<host>:<port>[/<serial>]` | `max_width_s`, `tcp` | `backend`, `address`, `port`, `role`, `max_width_ns`, `neon_tcp`, `serial` |
+| `pupil_core` | `pupil_core:<host>:<port>` | `max_width_s` | `backend`, `address`, `port`, `role`, `max_width_ns` |
+| `dpx` | `dpx:` or `dpx:<serial>`, at most 79 bytes | `model`, `din` (`box`, `sync`, `active_low`), `debounce`, `pixel_mode` (`off`, `rgb`, `gb`, `b`), `rear`, `ceiling`, `buttons`, and `pulse_s` | `ydpx_desc` `role`, `key`, `din_custom` and its masks, `debounce`, `trigger_width_ns`; `yrig_dpx_setup()` the model check, `ydpx_pixel_mode()`, `ydpx_ppx_orient()` |
+
+`<IPv4>` is a dotted IPv4 address, four parts 0 to 255 with no leading
+zero: the only form that libeyelink_core's `set_eyelink_address()`
+parses. `<host>` is a name or an IPv4 address (A-Z a-z 0-9 . - _), 1 to
+63 bytes; for `pupil_core` also an IPv6 address in brackets, but not a
+link-local one (`fe80::/10` needs a zone, which the key does not take).
+`<port>` is 1 to 65535 with no leading zero. A dpx `pulse_s` is 100 ns to
+4.294967295 s, the widths `ydpx_out_pulse()` sends. A dpx button code is
+the DIN bit + 1, `1` to `16`. A dpx `din` with `box` 0 and `sync` 0 is a
+role with no DIN input (DOUT only). An option of another family, a
+`pulse_s` on an eye tracker and the serial options (`baud`, `latched`,
+`ftdi_latency_s`) on these families are refused by field. `yrig_desc()` and
+`yrig_open_device()` refuse these roles and name the header to use.
+`latency` and `bounds` keep their shapes:
+
+| Family | `latency` | `bounds` |
+|---|---|---|
+| eye trackers | a mark's: the tracker's time of a `yeye_mark()` minus its `t_ns` | a sample's `t` minus the light change that the camera saw |
+| `dpx` | a DOUT output's write to edge | a DIN event's `t` minus the TTL edge |
+
+No tool measures these yet, and no profile holds one.
+
 ## Decisions
 
 | Question | Decision | Why |
@@ -528,6 +636,38 @@ units through `view`).
 | Units | `yrig_units_factor()`: 1 for the same units; display_px, display_cm and display_deg convert through `view` (`width_px / width_mm` px per mm, `yrig_ppd()` px per degree, at the center); `workspace_cm` and `device` convert to nothing | The profile already holds the only rig fact the conversion needs. A workspace cm is not a screen cm: that needs a gain the profile does not have |
 | The hash | A profile without `signals` writes the bytes of v0.5.2; `"signals": {}` writes none | Existing profiles keep their hash; a data file's hash changes with the scale its positions came from |
 | What the header does | Read, check, write, find, add, remove, the factor. The checks against a definition, the lowering and the click binding are the player's | ysp/rigfile.h does not include ysp/sig.h or ysp/experiment.h |
+
+### Eye trackers and VPixx devices (`ysp/rigfile.h` v0.7.0, 2026-12-13)
+
+A rig with an EyeLink, a Neon, a Pupil Core or a VPixx device had no
+place to say so: `ysp/eye.h` v0.1.0 and `ysp/dpx.h` v0.1.1 open by a desc
+that each program filled by hand. The design follows the `lsl` family
+(v0.2.0) and `ysp/dpx.h`'s screen glue.
+
+| Question | Decision | Why |
+|---|---|---|
+| Family names | `eyelink`, `pupil_neon`, `pupil_core` (`yeye_backend_name()`), and `dpx` | The name in the profile is the name in the tracker's log and the bindings' `backend` argument. One family per eye backend, because each backend has its own key shape and options |
+| The match key of an eye tracker | The address: `eyelink:<IPv4>`, `pupil_neon:<host>:<port>[/<serial>]`, `pupil_core:<host>:<port>`. A Neon key's optional serial goes to `yeye_desc.serial` (decided 2026-12-13, user; moved into ysp/eye.h 2026-12-14) | The tracker reports its serial only after the connect, so the address finds it and the serial confirms it, as the dpx model check does. ysp/eye.h checks it after every connect, before a sample; `yrig_eye_check()`, a check after RUNNING, ran once, so a reconnect to another unit went unchecked, and it is removed. A phone's address can move to another phone on the rig's network. Only Neon reports a serial (`ysp/eye.h` v0.2.0: the module serial); EyeLink's SDK has no call for one and Pupil Remote names no unit, so their keys refuse a serial that could never match. The serial follows a `/`, which no host or port holds. `ysp/eye.h`'s EyeLink backend takes no port (`desc.port` is Neon's and Core's), so its key has none |
+| The host's grammar | What each backend can use. `eyelink`: a dotted IPv4 address, no leading zero. `pupil_neon`: a name or an IPv4 address. `pupil_core`: those, or an IPv6 address in brackets that is not link-local. 1 to 63 bytes (`desc.address` is 64) | libeyelink_core 2.0.0.548's `set_eyelink_address()` (core_expt.h: "a dotted 4-digit IP address") refused a name, an IPv6 address, three or five parts, 256 and a trailing space, measured on the Linux desktop; it took `01.2.3.4`, in a base it does not document, so the key takes one spelling. `ysp/eye.h`'s Neon client writes the bare host into its HTTP `Host` header and RTSP URL, which an IPv6 address breaks. The Core client calls `getaddrinfo()` with `AF_UNSPEC`, so names and both families work, but a link-local address needs a zone. A key that the backend cannot use would fail at the session's start, not at the load |
+| The dpx pulse width | 100 ns to 4.294967295 s; a bind to dpx drops a pulse outside it | `ydpx_out_pulse()` refuses other widths, and `ydpx_open()` does not check `trigger_width_ns`: a 5 s pulse loaded and opened, then every pulse failed, and the screen's trigger channel drops that result |
+| dpx button codes | `1` to `16` (the DIN bit + 1, the event's `control`); a bind to dpx from another family drops the buttons | A code above 16 names no button. Another family's codes name other buttons |
+| The match key of a VPixx device | `ysp/dpx.h`'s key as it is: `dpx:` or `dpx:<serial>`, at most 79 bytes | `ydpx_open()` already checks the serial. A second grammar here would drift from it |
+| A key's prefix and the family | A key that starts with `lsl:`, `eyelink:`, `pupil_neon:`, `pupil_core:` or `dpx:` needs that family, both ways; refused at the load and at `yrig_bind()` | As `lsl`: a key of one family on another would open the wrong backend or fail at the session's start |
+| What the profile carries | The rig's facts: the address and port, EyeLink's clock map, the widest bracket on this network, Neon's TCP, the VPixx model, the DIN wiring, the debounce, the DOUT pulse width, the Pixel Mode, the PROPixx's mounting, button names | Each is fixed by the rig's wiring, network or room. The clock map and the bracket width come from this rig's loopback (docs/eye.md) |
+| What stays the experiment's | Calibration targets, `screen_w` and `screen_h`, gaze events, the stream, `desc.map`, the sink, the ring, the sequencer program, the video mode, the CLUT | They change with the experiment or the display mode. The CLUT is the display's calibration. Sub-frame layouts follow the sequencer program, which the experiment picks |
+| The vendor library's path | Not in the profile; `YSP_EYELINK_PATH` and `YSP_DPX_PATH` stay | A profile that names a library would make a program load the code that the file names. The profile is data |
+| The VPixx model | Optional; one of the five I/O devices `ydpx_open()` selects (DATAPixx, DATAPixx2, DATAPixx3, VIEWPixx, PROPixx controller), checked by `yrig_dpx_setup()` against `ydpx_identity()` | `dpx:` takes any device, so a moved device would run with another device's wiring. The name is checked at the load, so a misspelling fails there and not in every session. The check runs after `ydpx_open()`, which has already written the DIN log, the DOUT table and the debounce: `ydpx_desc` has no expected model. With a `dpx:<serial>` key the wrong device does not open |
+| `din` | `box`, `sync` and `active_low` together, each 0 to 65535, `box` and `sync` apart; `box` 0 and `sync` 0 is a DOUT-only role | `din_custom` replaces all three masks; a partial object would need a hidden default. `ydpx_open()` refuses an overlap, so the load does too |
+| `pixel_mode`, `rear`, `ceiling` | In the profile (kept there, decided 2026-12-13, user: they are the rig's cable and room, the same for every experiment on it), applied by `yrig_dpx_setup()` after the open, `off` and `false` too; without a PROPixx, front and floor are skipped and rear or ceiling refused | Which video lines drive DOUT and how the projector is mounted are wiring and room. The calls need an open device, so they cannot be desc fields. The device keeps its registers across programs, so skipping `off` would leave the last program's mode. Writing `off` on a device without a DATAPixx3 needs `ysp/dpx.h` 0.1.2: 0.1.1 also called libdpx's DATAPixx3-only Pixel Mode B functions, which failed with -1012 there, and on a DATAPixx it also called the RGB and GB functions, which take devsel 20 to 59 only (fixed 2026-12-14, still 0.1.2). `ydpx_ppx_orient()` refuses any orientation without a PROPixx, so writing front and floor there would fail every DATAPixx-only role |
+| Setting an option | One function, `yrig_set_option(p, role, name, value)`, for every family's options; value is JSON text, a bare word a string, `null` removes the option. It builds the role as the writer would, puts it through the reader's role check, and on success copies back the options only. The CLI (`--option`), Python (`set_option()`, value through `json.dumps()`) and the MEX (`'set_option'`, a char value as it is, a struct, a logical or a scalar converted) call it | One set of checks and messages, the load's: a setter with its own checks would drift from the reader, as each new option would need a third and fourth copy. A refused value changes nothing, as `set_signal()`. The key, family and loopbacks are not copied back, so a key edited in memory still meets `yrig_eye_desc()`'s check. The messages carry no line and column, which would point into text that the user never saw |
+| What a setter refuses besides the reader (2026-12-14) | A name the role's family does not have, `null` too, with the reader's message (`roles.core.options: unknown key "bogus"`, `roles.core.options.tcp: family pupil_core has no tcp`). A value larger than `YRIG_MAX_BYTES` (1 MB), and a value whose parse fills the check's 16 MB arena: `YRIG_ERR_FORMAT` naming the field | A `null` for a name that is not there removes nothing, and the reader then passes, so a misspelled removal returned OK. A value no profile can hold is the caller's to fix: "out of memory" (`YRIG_ERR_IO`) read as the machine's fault, and the CLI and bindings report an I/O error for it |
+| An in-memory dpx pulse (2026-12-14) | `yrig_dpx_desc()` refuses a `pulse_ns` outside 100 ns to 4.294967295 s (`roles.<role>.pulse_s: ...`), the desc unchanged | The load checks the file's `pulse_s`, but a program can set `pulse_ns` in memory. `ydpx_open()` takes any width, and every pulse outside the range then fails |
+| A key edited in memory | `yrig_eye_desc()` parses `r->key` again and refuses a bad key or one that no longer matches `r->eye` | The hash covers the key. Using the host of the load or the bind would connect to one device while the data file names another |
+| The binding | Static inline glue outside the include guard: `yrig_eye_desc()`, `yrig_dpx_desc()`, `yrig_dpx_setup()`, defined when `ysp/eye.h` or `ysp/dpx.h` is included first (or this header again after them) | `ysp/rigfile.h` stays dependency-free past `ysp/device.h`; `ysp/dpx.h` uses the same pattern for its screen glue. `yrig_desc()` refuses these roles and names the header, as for `lsl` |
+| The tier | `yrig_source_role()` gives tier 1 with the bounds for these families when the bounds file checked | Each maps a device clock, so a checked range holds, as for `lsl` |
+| `latency` and `bounds` | The same shapes and loopback files, with the meanings in the reference table | The tier rule and the checks need nothing new. No tool measures them yet, so no value is stored and none is invented |
+| Older profiles | A profile without these families writes the v0.6.0 bytes and hash. A v0.6.0 reader refuses a new family by name | Existing data files keep their profile hash. A reader that skipped the role would run without the tracker |
+| The version | 0.7.0 | `yrig_role` grows (`eye`, `dpx`), a layout change |
 
 ### Open, close and the wait for RUNNING (v0.3.0)
 
@@ -1010,13 +1150,44 @@ arithmetic; the player's runs are in docs/player.md.
 | Mutants (`tests/mutate/rigfile.toml`) | `rig-55` to `rig-87`: 33 of 33 killed. The first `rig-77` (the writer's units range) survived: past the table, the read is undefined and found a NULL by luck. The writer now takes the name from `yrig_units_name()`, which checks the range, and `rig-77` mutates that check. The anchors of `rig-03`, `rig-38` and `rig-44` moved with the code. On Linux `rig-47` to `rig-51` survive as before: they mutate Windows code and have no `platform` |
 | `ysp.rigfile` 0.6.0.1 | `signals`, `set_signal()` (a refused value changes nothing and raises `ValueError` with the reader's message), `remove_signal()`, `units_factor()`; 10 pass and 1 skipped (CPython 3.12, Linux) |
 
+### Eye trackers and VPixx devices (v0.7.0)
+
+On 2026-12-13, gcc 12.2 on Debian 12 (Linux 6.11, x86-64, Core
+i5-14500). Files, arithmetic and `ysp/dpx.h`'s fake libdpx; no tracker or
+VPixx device was attached.
+
+| Check | Result |
+|---|---|
+| `tests/adapt/rigfile_test.c` (`check_eye_dpx()`, `check_glue()`) | 1050 checks pass (977 before the review fixes) (`-std=c11 -Wall -Wextra -Wpedantic -Wshadow -Werror`; as C++17; ASan with UBSan under `setarch -R`). GOLDEN keeps its v0.6.0 bytes and hash. A profile with one role of each new family: its exact canonical bytes and hash, parsed back to the same values; stated defaults (`"clock": "bracket"`, `"pixel_mode": "off"`, `false` flags) give the same hash as none. 53 edits refused, each by field: each family's key grammar (no host, a trailing space, an unclosed or empty bracket, an IPv4 address or a bad digit in brackets, a host above 63 bytes, a port on `eyelink`, no port, port 0, 65536, 123456, a leading zero, a letter, a dpx key of 80 bytes), a key of one family on another (both ways), `pulse_s`, `baud` and `buttons` on an eye tracker, each option on a family that does not have it, each option's type and range, `din` with a key missing, unknown, above 65535, negative or not an integer, `box` and `sync` sharing a bit, an unknown or miscased model, an unknown Pixel Mode. `yrig_desc()` refuses each new family and names its header. Tier 1 by role name only with checked bounds. `yrig_bind()`: the key's family, a host and port, options of another family dropped. Values in memory that the file refuses are not written. Damage: 20,000 random edits of the new profile, 1671 still valid, each canonical and stable |
+| The review fixes (2026-12-13) | The EyeLink key: 2 dotted addresses taken, 12 forms refused (a name, IPv6, 3 and 5 parts, 256, leading zeros, 4 digits, a letter, empty parts). An IPv6 `pupil_neon` key refused; `pupil_core` takes `[2001:db8::1]`, `[fe8::1]` and `[fec0::1]` and refuses `[fe80::1:2]`, `[FEBF::1]` and a zone. dpx `pulse_s`: 1e-7 and 4.294967295 taken, 5e-8, 9.9e-8, 4.294967296 and 5 refused. dpx button codes: `9` and `16` taken, `0`, `01`, `17`, `99` and `A` refused. A bind from a box to dpx drops a 5 s pulse and the buttons, and keeps 2 ms. An edited key in memory: refused by `yrig_eye_desc()`, which then fills nothing. Against the fake libdpx, with a Pixel Mode, rear and ceiling left in the device's registers: the open leaves them, `yrig_dpx_setup()` writes off and false; without a PROPixx, front and floor are skipped |
+| `tests/adapt/rigfile_eye_test.c` (ctest `test_rigfile_eye`) | The glue's desc into a real `yeye_open()` (eye.h's implementation, the fake libeyelink_core compiled in): refused without the caller's `device`; RUNNING with it, and `set_eyelink_address()` got the profile's address; after an edited key, refused before the library is called, then a bind and the new address; no `desc.serial` from a key without one. A Pupil Core desc on `[::1]` and `127.0.0.1` to a port with no listener: opened, not RUNNING in 300 ms, closed in under 2 s. 28 checks, also under ASan and UBSan |
+| A Neon key's serial (2026-12-13, with ysp/eye.h v0.2.0) | 1084 checks. `/MOCK-MODULE-1` and a 63-byte serial taken; on `eyelink` and `pupil_core` refused ("takes no serial"), and an empty serial, a space, a second `/`, a serial before the port and a 64-byte serial refused. `yrig_eye_check()`: a key without a serial takes any unit; the mock's serial passes; another serial and none are refused, naming `roles.neon.key`, both serials and the model. A serial edited into the key in memory: `yrig_eye_desc()` refuses. A bind sets and clears it. `test_rigfile_eye`: the EyeLink role's check passes on the fake (no serial in the key or the device). Mutants `rig-146` to `rig-151`: 6 of 6 killed; the anchors of `rig-88`, `rig-93`, `rig-134`, `rig-144` and `rig-145` moved, all killed. The profile seed with a serial, mutated 10,000,000 times through target 2 under ASan and UBSan (87 s): no report. `ysp.rigfile`: 13 pass, 1 skipped |
+| The serial into `desc.serial` (2026-12-14) | `yrig_eye_check()` removed. `yrig_eye_desc()`: `desc.serial` NULL from a key without a serial, `MOCK-MODULE-1` after a bind with it, NULL for an EyeLink role; a serial edited into the key in memory still refused. The check itself is ysp/eye.h's (docs/eye.md, "The expected unit"). `rig-146` (the key's serial not passed) killed; `rig-147` (a check of `yrig_eye_check()`) removed with the function |
+| `yrig_set_option()` (2026-12-13) | 1198 checks. Each new family's options set, removed with `null` and set back to the parsed profile's hash; a bare word and a quoted string both taken. 21 calls refused, each with the reader's message, no line and column, and the profile unchanged byte for byte (`memcmp`): an option of another family, a type, a range, a malformed JSON value (its column), a `din` key missing or unknown, `box` and `sync` sharing a bit, a dpx button code 17, an unknown option, no such role (`YRIG_ERR_MISSING`), a name that is not 1 to 31 of A-Z a-z 0-9 _ - (`YRIG_ERR_ARG`). A key edited in memory stays edited. A ysp/box.h family's `baud` and `ftdi_latency_s` set, `latched` on an XID refused. `rigfile_profile --option`: 8 sets taken, 3 refused (exit 1), 1 malformed name (exit 2), the CI steps. `ysp.rigfile`: `test_set_option`, 14 pass, 1 skipped. Fuzzing: target 2 of `tests/fuzz/json_fuzz.c` takes `profile\0name\0value` and calls `yrig_set_option()` (a refusal must leave the profile byte for byte, a value set must write and read back); with no clang here, a driver mutated only the option bytes of the two new seeds, 1,000,000 inputs each under ASan and UBSan (87 s and 74 s), and the whole input 4,000,000 times each (57 s and 41 s): no report. Mutants `rig-152` to `rig-161`: 10 of 10 killed; the full list, 161 mutants: 152 killed, `rig-46` to `rig-51` survive (Windows code), 3 skipped (macOS only) |
+| Second review (2026-12-14) | 1256 checks. `null` for `tcp` on `pupil_core`, for `clock` on `pupil_neon` and for `bogus`: refused with the reader's messages, the profile unchanged. A bare word and a quoted string of 1 MB + 1 byte: "larger than 1048576 bytes"; a bare word of exactly 1 MB: the model check's own message; a 1 MB array of numbers: "too large to check", `YRIG_ERR_FORMAT`. `yrig_dpx_desc()` with `pulse_ns` 0, 99 and 2^32 set in memory: refused, naming `roles.vpixx.pulse_s`, the desc unchanged; 100 and 2^32 - 1 taken. `rigfile_profile --option io bogus null` and `--option io tcp null`: exit 1 with those messages. `ysp.rigfile`: 15 pass (with `ysp.device` installed). Mutants `rig-147` (reused id) and `rig-162` to `rig-166`: 6 of 6 killed; the anchor of `rig-98` moved (the option table is file scope now), killed |
+| The glue against the fake libdpx | `yrig_eye_desc()` fills each field and leaves the caller's; `yrig_dpx_desc()` fills the masks, the debounce and the trigger width; `yrig_dpx_setup()` refuses a VIEWPixx role on a DATAPixx3 (the message names both models and the serial), names `options.pixel_mode` with `ysp/dpx.h`'s reason when the fake refuses the mode, and `options.rear` when there is no PROPixx. Unbound roles, another family and a missing role are refused |
+| Compile checks (`tests/compile/rigfile.c`, `.cpp`) | `yrig_family_name()`, `yrig_family_id()`, `yrig_eye_key()`, `yrig_set_option()` and the glue functions in the tables; C99 `-pedantic`, C11 and C++17 with `-Werror` |
+| `rigfile_profile --bind` | `eyelink`, `pupil_neon` with an IPv6 host and `dpx` bound, written and shown with their options; `pupil_core` without a port and a `dpx:` key on `line` refused (exit 2). The CI steps |
+| Fuzzing | A seed with the four families added to target 2 of `tests/fuzz/json_fuzz.c`. This machine has no clang, so no libFuzzer run: a driver that mutates the profile seeds ran target 2 on 5,000,000 inputs under ASan and UBSan (45.6 s) with no report |
+| Mutants (`tests/mutate/rigfile.toml`) | `rig-88` to `rig-126`: 39 of 39 killed; after the review fixes, `rig-127` to `rig-145`: 19 of 19 (the first `rig-141`, Pixel Mode off skipped, survived: the fake recomputed the register at each write, so the test now sets the register and its cache both, and checks that the open leaves them); the anchors of `rig-88`, `rig-91` and `rig-120` moved; the anchors of `rig-03`, `rig-04`, `rig-14` and `rig-27` moved with the code, and those mutants are killed. The rig test links `-pthread` now (the fake libdpx). On Linux `rig-46` to `rig-51` survive as before: they mutate Windows code. At `-j 6` some of them can show as killed on Linux, because parallel runs share the test's cache folder; at `-j 1` they survive on `main` too |
+| `ysp.rigfile` 0.7.0 | `role()` gives `eye` and `dpx`, `bind()` takes the new families, `FAMILY_*`; 13 pass and 1 skipped (`ysp.device` not installed; CPython 3.12, Linux) |
+| MEX `ysp_rigfile` 1.2.0 | The role struct's `eye` and `dpx`, `'bind'` with the new families, `'set_option'` (cases in `test_mex_device.m`, not run); syntax-checked with gcc against MATLAB R2024a's headers only |
+
+`sizeof(yrig_profile)` went from 48,072 to 52,680 bytes (x86-64 gcc).
+`examples/rigfile/bench.c` (gcc 12.2 -O2, 21 rounds, two runs each, load
+average 2.8 from other sessions): `yrig_parse()` of its 4-role profile
+12.5 us on `main`, 13.6 to 13.7 us on v0.7.0 (+9 %); `yrig_write()` 8.4 to
+8.6 us and `yrig_hash()` 40 to 41 us on both.
+
 ## Bindings
 
 `ysp/device.h` and `ysp/rigfile.h` have Python and MATLAB/Octave bindings
 (2026-10-25): the distributions `ysp-device` 0.5.1 (`ysp.device`) and
 `ysp-rigfile` 0.5.1 (`ysp.rigfile`; 0.6.0.1 since 2026-11-16, with the
-signal adapters), and the MEX functions `ysp_device` 1.0.1 and
-`ysp_rigfile` 1.0.0 (1.1.0 since 2026-11-16: `info.signals`). The user is a PsychoPy or Psychtoolbox experiment:
+signal adapters; 0.7.0 since 2026-12-13, with the eye tracker and VPixx
+roles), and the MEX functions `ysp_device` 1.0.1 and
+`ysp_rigfile` 1.0.0 (1.1.0 since 2026-11-16: `info.signals`; 1.2.0 since
+2026-12-13: a role's `eye` and `dpx`, `'set_option'`). The user is a PsychoPy or Psychtoolbox experiment:
 it loads the rig profile, opens a role's device, reads its events on the
 ysp_rt clock, sends trigger codes, reads the device's status, and logs the
 profile's notes and the tiers. The packages' READMEs
@@ -1030,8 +1201,8 @@ reference.
 | Binding | Surface |
 |---|---|
 | `ysp.device` | `Device` (open, `wait_running`, `poll`, `wait`, `clear`, `pending`, `set`, `pulse`, `mark`, `last_out`, `stats`, `source`, `state`, `error`, `close`), `Rule` (`arm`, `window`, `disarm`, `info`, `fires`, `close`), `Sim`, `Event`, `now`, `list_ports`, `key_match`, `family`, `roles`, and the constants of ysp/device.h, ysp/box.h's families and ysp/input.h |
-| `ysp.rigfile` | `load`, `load_file`, `parse`, `dir`, `path`, `Profile` (`notes`, `roles`, `role`, `desc`, `source`, `display`, `view`, `ppd`, `signals`, `text`, `hash`, `bind`, `remove`, `set_view`, `clear_view`, `set_signal`, `remove_signal`, `units_factor`, `save`, `save_file`) |
-| `ysp_device`, `ysp_rigfile` (MEX) | The same commands, with handles; `ysp_rigfile('desc', p, role)` is the struct that `ysp_device('open', ...)` takes. `ysp_rigfile` 1.1.0: `info.signals` (read only; no setters yet) |
+| `ysp.rigfile` | `load`, `load_file`, `parse`, `dir`, `path`, `Profile` (`notes`, `roles`, `role`, `desc`, `source`, `display`, `view`, `ppd`, `signals`, `text`, `hash`, `bind`, `remove`, `set_view`, `clear_view`, `set_signal`, `remove_signal`, `set_option`, `units_factor`, `save`, `save_file`); `role()` gives `eye` and `dpx` (0.7.0), `set_option()` (0.7.0), `FAMILY_*` |
+| `ysp_device`, `ysp_rigfile` (MEX) | The same commands, with handles; `ysp_rigfile('desc', p, role)` is the struct that `ysp_device('open', ...)` takes. `ysp_rigfile` 1.1.0: `info.signals` (read only; no setters yet). 1.2.0: a role's `eye` and `dpx` structs (`[]` off those families), `'bind'` with their families, `'set_option'` |
 
 ### Decisions
 
@@ -1044,7 +1215,7 @@ reference.
 | Close order | `close()` of an output raises while an open `Rule` writes to it; `Rule.close()` raises while an open `Device` feeds it. A `Device` holds its `Rule`, a `Rule` its output, so the garbage collector closes them in the header's order. The MEX `clear` closes inputs with rules, then rules, then the rest | `ydev_rule_input()` on a closed output would take a freed lock. The header's contract is "close the box, then the rule, then the output" |
 | Calls during `close()` | A call that takes the handle's locks counts itself; `close()` waits for those calls, then closes. After it, the state, the stats and the error stay readable | Outputs come from any thread, and `ydev_close()` frees the locks they take |
 | Errors | `Error` with `args == (message, code)`; `Closed` for a closed handle; `wait_running()` returns `False` on a timeout | The output calls return a code and write no message (README.md, Conventions); the code is in the exception |
-| MEX versions | `ysp_device` and `ysp_rigfile` 1.0.0, their own numbers; the second output of `'version'` is the header's. `ysp_rigfile` 1.1.0 (2026-11-16) adds `info.signals`. `ysp_device` 1.0.1 (2026-10-27) passes `Inf` to `'wait_running'` as `INT64_MAX` (1.0.0 passed `INT64_MAX / 2`, because ysp/device.h 0.5.0 overflowed on `INT64_MAX`) | As `ysp_serial` |
+| MEX versions | `ysp_device` and `ysp_rigfile` 1.0.0, their own numbers; the second output of `'version'` is the header's. `ysp_rigfile` 1.1.0 (2026-11-16) adds `info.signals`, 1.2.0 (2026-12-13) a role's `eye` and `dpx` and `'set_option'`. `ysp_device` 1.0.1 (2026-10-27) passes `Inf` to `'wait_running'` as `INT64_MAX` (1.0.0 passed `INT64_MAX / 2`, because ysp/device.h 0.5.0 overflowed on `INT64_MAX`) | As `ysp_serial` |
 
 ### What is not bound, and why
 
@@ -1122,6 +1293,10 @@ compared: pair a reading of each clock before you mix their times.
 - The parallel transport (`ydev_parallel_transport()`): compiled with
   MSVC, MinGW and gcc, never run (no LPT port here; devices_spec 16,
   decision 12).
+- The rig profile's eye tracker and VPixx roles (v0.7.0): no device run,
+  no loopback tool for their `latency` and `bounds`, no CLI or binding
+  setter for their options (edit the file), and no player step that opens
+  them (docs/eye.md, docs/dpx.md).
 - The rig profile: `rigfile_bounds` and `rigfile_onset` (v0.4.0) ran on
   simulated boards and a generated CSV only. Not built: bounds of an `lsl`
   role (the LabStreamer), the line-in as the bounds' reference, one onset

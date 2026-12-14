@@ -70,5 +70,10 @@ int main(void) {
     ok = ok && g_api.state(&e) == YEYE_CLOSED;
     ok = ok && g_api.stream_init(&s, mem, sizeof mem) == 0 && g_api.stream_capacity(&s) == 64;
     ok = ok && sizeof(yeye_sample) == 64 && strcmp(g_api.version(), YEYE_VERSION_STRING) == 0;
+    {   /* v0.2.0: the unit's serial; "" before a connect */
+        yeye_info info;
+        g_api.info_get(&e, &info);
+        ok = ok && sizeof info.serial == 64 && info.serial[0] == '\0';
+    }
     return ok ? 0 : 1;
 }

@@ -627,11 +627,12 @@ and loop.
 | Command | Returns | Notes |
 |---|---|---|
 | `'load' [, name]`, `'load_file', path`, `'parse', text [, dir]`, `'new' [, rig]` | handle | `ysp_rigfile:missing` (no file), `:folder` (no rig folder, or one that another user can write), `:json`, `:format` (the message names the field) |
-| `'info', p` | struct | `rig`, `written`, `dir`, `notes` (cell), `hash`, `ppd`, `view`, `display`, `roles` (a struct array; times in seconds, `[]` for none), `signals` (1.1.0: a struct array of `name`, `adapter`, `units`, `per_count` `[x y]`, `device`, `lo` and `hi` (`[]` for no bounds), `late` (seconds, `[]` for none)) |
-| `'role', p, name`, `'desc', p, role` | struct | `desc` is the struct for `ysp_device('open', ...)`. It raises `:format` for an unbound or `lsl` role |
+| `'info', p` | struct | `rig`, `written`, `dir`, `notes` (cell), `hash`, `ppd`, `view`, `display`, `roles` (a struct array; times in seconds, `[]` for none; 1.2.0: `eye` with `host`, `port`, `serial`, `clock`, `max_width`, `tcp`, and `dpx` with `model`, `din` (`box`, `sync`, `active_low`, or `[]`), `debounce`, `pixel_mode`, `rear`, `ceiling`, each `[]` off its families), `signals` (1.1.0: a struct array of `name`, `adapter`, `units`, `per_count` `[x y]`, `device`, `lo` and `hi` (`[]` for no bounds), `late` (seconds, `[]` for none)) |
+| `'role', p, name`, `'desc', p, role` | struct | `desc` is the struct for `ysp_device('open', ...)`. It raises `:format` for an unbound, `lsl`, eye tracker or `dpx` role (ysp/net.h, ysp/eye.h, ysp/dpx.h open those) |
 | `'source', p, role_or_info` | struct | The tier rule by role name, or for `ysp_device('info', h)` |
 | `'text', p`, `'hash', p` | string | The canonical JSON and its SHA-256 |
-| `'bind', p, role, family, key`, `'remove', p, role`, `'set_view', p, dist_mm, width_mm, width_px`, `'clear_view', p` | none, logical | Changes in memory |
+| `'bind', p, role, family, key`, `'remove', p, role`, `'set_view', p, dist_mm, width_mm, width_px`, `'clear_view', p` | none, logical | Changes in memory. `family` is a name (a ysp/box.h family, `lsl`, `eyelink`, `pupil_neon`, `pupil_core`, `dpx`) or a number |
+| `'set_option', p, role, name, value` | none | One option of the role (1.2.0). A char value is JSON text, a bare word a string (`'sdk'`, `'{"16": "blue"}'`); `[]` removes the option; a logical, a real scalar or a scalar struct of those (`struct('box', 255, 'sync', 256, 'active_low', 0)`) is converted. A value the file refuses raises `:format` with the reader's message and changes nothing; no such role `:missing` |
 | `'save', p [, name]`, `'save_file', p, path`, `'close', p` | none | |
 | `'dir'`, `'path' [, name]`, `'check_name', c`, `'version'` | string | |
 
@@ -713,7 +714,7 @@ draw the target at `c.x`, `c.y` while `c.visible`; at `RESULT`,
 
 | Command | Returns | Notes |
 |---|---|---|
-| `'open', desc` | handle | `desc`: `backend` (`'eyelink'`, `'neon'`, `'core'` or the number; required), `address`, `port`, `role`, `device` (default 1), `lib_path`, `dummy`, `screen` `[w h]`, `gaze_events`, `stream` (samples, a power of two, default 16384; 0 for none), `queue` (events, default 4096), `clock` (`'bracket'`, `'sdk'`), `msg_offset` (`'text'`, `'exectime'`), `probe`, `max_width`, `retry`, `silent` (`Inf`: never LOST), `poll`, `no_elevate`, `neon_tcp`, `fake` (the fake libeyelink_core). Times in seconds. An unknown field raises `ysp_eye:arg` |
+| `'open', desc` | handle | `desc`: `backend` (`'eyelink'`, `'neon'`, `'core'` or the number; required), `address`, `port`, `role`, `device` (default 1), `lib_path`, `dummy`, `screen` `[w h]`, `gaze_events`, `stream` (samples, a power of two, default 16384; 0 for none), `queue` (events, default 4096), `clock` (`'bracket'`, `'sdk'`), `msg_offset` (`'text'`, `'exectime'`), `probe`, `max_width`, `retry`, `silent` (`Inf`: never LOST), `poll`, `no_elevate`, `neon_tcp`, `fake` (the fake libeyelink_core), `serial` (Neon only: the module serial to accept; another unit makes the tracker FAILED before a sample; on EyeLink or Core, `ysp_eye:open`). Times in seconds. An unknown field raises `ysp_eye:arg` |
 | `'wait_running', h, timeout` | logical | `Inf` waits without end. `ysp_eye:failed` when the tracker ends FAILED |
 | `'newest_row', h` | 1x14 double, or `[]` | `[t x_l y_l x_r y_r pupil_l pupil_r q_l q_r ppd_x ppd_y seq flags unc]`. The frame loop's form |
 | `'newest', h` | struct, or `[]` | `t`, `t_ns` and `dev_ns` (int64), `x`, `y`, `pupil`, `q` (1x2, `[left right]`), `ppd` (`[x y]`), `seq`, `flags`, `unc` |
@@ -726,10 +727,10 @@ draw the target at `c.x`, `c.y` while `c.visible`; at `RESULT`,
 | `'file_open', h, name [, timeout]`, `'file_close', h [, timeout]`, `'file_receive', h, src, dest [, timeout]` | none, double | The tracker's data file; `file_receive` returns the bytes written (default timeout 120 s, > 0) |
 | `'cal_start', h, what [, x, y]`, `'cal_poll', h`, `'cal_accept', h`, `'cal_key', h, key`, `'cal_stop', h` | none, struct | `what`: `'calibrate'`, `'validate'`, `'drift'`. `cal_poll`: `state`, `state_name`, `what`, `visible`, `x`, `y`, `target_seq`, `result`, `err_mean`, `err_max`, `message` |
 | `'map_time', h, dev_ns` | double, or `[]` | A device time on the ysp_rt clock; `[]` before the fit |
-| `'stats', h`, `'info', h`, `'source', h`, `'state', h`, `'error', h` | struct, struct, struct, `[state, name]`, string | |
+| `'stats', h`, `'info', h`, `'source', h`, `'state', h`, `'error', h` | struct, struct, struct, `[state, name]`, string | `info.serial` (1.1.0): Neon's module serial, `''` for EyeLink and Core, which report none |
 | `'close', h` | none | Stops a recording, closes the file and the link, ends the reader |
 | `'fake_reset' [, knobs]`, `'fake_set', knobs`, `'fake_state'`, `'fake_messages'` | none, struct | The fake's controls, for tests. `fake_reset` raises `:busy` while a tracker is open on the fake |
-| `'now'`, `'constants'`, `'strerror', code`, `'version'` | | `version`: the MEX function's (1.0.0); the second output is ysp/eye.h's |
+| `'now'`, `'constants'`, `'strerror', code`, `'version'` | | `version`: the MEX function's (1.1.0); the second output is ysp/eye.h's |
 
 Error ids: `ysp_eye:arg`, `:state`, `:tracker`, `:timeout`, `:na` (not on
 this backend), `:full`, `:busy`, `:open`, `:failed`, `:handle`, `:usage`.

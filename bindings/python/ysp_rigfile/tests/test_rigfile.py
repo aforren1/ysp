@@ -326,3 +326,131 @@ def test_signals():
     p.clear_view()
     assert p.remove_signal("left") and p.remove_signal("right") and not p.remove_signal("right")
     assert p.hash == h0
+
+
+EYEDPX = (
+    '{"format": "ysp-rig 1", "rig": "eye-rig", "written": "2026-12-13T10:00:00Z", "roles": {\n'
+    ' "eye": {"family": "eyelink", "key": "eyelink:100.1.1.1",\n'
+    '         "options": {"clock": "sdk", "max_width_s": 0.002}},\n'
+    ' "neon": {"family": "pupil_neon", "key": "pupil_neon:192.168.1.20:8080/MOD-7", "options": {"tcp": true}},\n'
+    ' "core": {"family": "pupil_core", "key": "pupil_core:[2001:db8::1]:50020"},\n'
+    ' "vpixx": {"family": "dpx", "key": "dpx:", "pulse_s": 0.001,\n'
+    '           "options": {"model": "VIEWPixx", "din": {"box": 255, "sync": 256, "active_low": 0},\n'
+    '                       "debounce": true, "pixel_mode": "gb", "ceiling": true}}\n'
+    '}}\n')
+
+
+def test_eye_and_dpx_roles():
+    p = yr.parse(EYEDPX)
+    assert p.role("eye")["family_id"] == yr.FAMILY_EYELINK and p.role("eye")["dpx"] is None
+    assert p.role("eye")["eye"] == {"host": "100.1.1.1", "port": 0, "serial": "", "clock": "sdk",
+                                    "max_width": 0.002, "tcp": False}
+    assert p.role("neon")["eye"] == {"host": "192.168.1.20", "port": 8080, "serial": "MOD-7", "clock": "bracket",
+                                     "max_width": None,
+                                     "tcp": True}
+    assert p.role("core")["family_id"] == yr.FAMILY_PUPIL_CORE and p.role("core")["eye"]["port"] == 50020
+    v = p.role("vpixx")
+    assert v["family_id"] == yr.FAMILY_DPX and v["eye"] is None and v["pulse"] == 0.001
+    assert v["dpx"] == {"model": "VIEWPixx", "din": {"box": 255, "sync": 256, "active_low": 0},
+                        "debounce": True, "pixel_mode": "gb", "rear": False, "ceiling": True}
+    t = yr.parse(profile_text("0" * 64, "1" * 64)).role("trig")
+    assert t["eye"] is None and t["dpx"] is None
+    for role, header in (("eye", "ysp/eye.h"), ("neon", "ysp/eye.h"), ("vpixx", "ysp/dpx.h")):
+        with pytest.raises(yr.Error) as ei:
+            p.desc(role)
+        assert header in ei.value.args[0] and ei.value.args[1] == yr.ERR_FORMAT
+    q = yr.parse(p.text)                          # round trip keeps the bytes and the hash
+    assert q.text == p.text and q.hash == p.hash
+
+
+def test_eye_and_dpx_refusals_name_the_field():
+    bad = (
+        (EYEDPX.replace('"clock": "sdk"', '"clock": "host"'), "roles.eye.options.clock"),
+        (EYEDPX.replace('"tcp": true', '"clock": "sdk"'), "roles.neon.options.clock"),
+        (EYEDPX.replace('"sync": 256', '"sync": 1'), "roles.vpixx.options.din"),
+        (EYEDPX.replace('"pixel_mode": "gb"', '"pixel_mode": "r"'), "roles.vpixx.options.pixel_mode"),
+        (EYEDPX.replace(':50020"', ':0"'), "roles.core.key"),
+        (EYEDPX.replace('"family": "dpx"', '"family": "line"'), "roles.vpixx.key"),
+    )
+    for text, field in bad:
+        with pytest.raises(yr.Error) as ei:
+            yr.parse(text)
+        assert field in ei.value.args[0], ei.value.args[0]
+
+
+def test_set_option():
+    p = yr.parse(EYEDPX)
+    h0 = p.hash
+    p.set_option("eye", "clock", "bracket")
+    p.set_option("eye", "max_width_s", None)
+    assert p.role("eye")["eye"]["clock"] == "bracket" and p.role("eye")["eye"]["max_width"] is None
+    p.set_option("neon", "tcp", False)
+    p.set_option("core", "max_width_s", 0.01)
+    assert not p.role("neon")["eye"]["tcp"] and p.role("core")["eye"]["max_width"] == 0.01
+    p.set_option("vpixx", "din", {"box": 1, "sync": 2, "active_low": 0})
+    p.set_option("vpixx", "pixel_mode", "b")
+    p.set_option("vpixx", "rear", True)
+    p.set_option("vpixx", "model", None)
+    p.set_option("vpixx", "buttons", {"16": "blue"})
+    d = p.role("vpixx")["dpx"]
+    assert d["din"] == {"box": 1, "sync": 2, "active_low": 0} and d["pixel_mode"] == "b" and d["rear"]
+    assert d["model"] == "" and p.role("vpixx")["buttons"] == {"16": "blue"}
+    assert yr.parse(p.text).hash == p.hash != h0
+    # refused with the reader's message, and nothing changes
+    h1 = p.hash
+    with pytest.raises(ValueError, match="roles.neon.options.clock: family pupil_neon has no clock"):
+        p.set_option("neon", "clock", "sdk")
+    with pytest.raises(ValueError, match="box and sync share a bit"):
+        p.set_option("vpixx", "din", {"box": 3, "sync": 2, "active_low": 0})
+    with pytest.raises(ValueError, match="must be true or false"):
+        p.set_option("vpixx", "rear", 1)
+    with pytest.raises(ValueError, match="a dpx button code is a DIN bit"):
+        p.set_option("vpixx", "buttons", {"17": "x"})
+    with pytest.raises(ValueError, match="unknown key"):
+        p.set_option("vpixx", "colour", "red")
+    # a removal of a name the family lacks is refused too, as the reader would
+    with pytest.raises(ValueError, match=r'roles.vpixx.options: unknown key "bogus"'):
+        p.set_option("vpixx", "bogus", None)
+    with pytest.raises(ValueError, match="family pupil_core has no tcp"):
+        p.set_option("core", "tcp", None)
+    with pytest.raises(ValueError, match="roles.vpixx.options.model: larger than 1048576 bytes"):
+        p.set_option("vpixx", "model", "a" * (1 << 20))
+    with pytest.raises(ValueError, match="not an option name"):
+        p.set_option("vpixx", "pixel mode", "b")
+    with pytest.raises(yr.Missing):
+        p.set_option("nope", "tcp", True)
+    with pytest.raises(TypeError):
+        p.set_option("neon", "tcp", object())
+    assert p.hash == h1
+    # back to the file's options, back to its hash
+    p.set_option("eye", "clock", "sdk")
+    p.set_option("eye", "max_width_s", 0.002)
+    p.set_option("neon", "tcp", True)
+    p.set_option("core", "max_width_s", None)
+    for k, v in (("din", {"box": 255, "sync": 256, "active_low": 0}), ("pixel_mode", "gb"), ("rear", None),
+                 ("model", "VIEWPixx"), ("buttons", None)):
+        p.set_option("vpixx", k, v)
+    assert p.hash == h0
+
+
+def test_bind_eye_and_dpx():
+    p = yr.Profile("r")
+    p.bind("eye", "eyelink", "eyelink:100.1.1.1")
+    p.bind("neon", yr.FAMILY_PUPIL_NEON, "pupil_neon:neon.local:8080")
+    p.bind("io", "dpx", "dpx:")
+    assert p.role("neon")["eye"]["host"] == "neon.local" and p.role("io")["dpx"]["din"] is None
+    with pytest.raises(yr.Error):
+        p.bind("e", "pupil_core", "pupil_core:host")          # no port
+    with pytest.raises(yr.Error):
+        p.bind("e", "eyelink", "eyelink:tracker.lab")         # libeyelink_core takes dotted IPv4 only
+    with pytest.raises(yr.Error):
+        p.bind("e", "pupil_neon", "pupil_neon:[2001:db8::1]:8080")   # eye.h's Neon client: no IPv6
+    with pytest.raises(yr.Error):
+        p.bind("e", "pupil_core", "pupil_core:[fe80::1]:50020")      # link-local needs a zone
+    with pytest.raises(yr.Error):
+        p.bind("e", "eyelink", "eyelink:100.1.1.1/SN1")       # EyeLink reports no serial
+    with pytest.raises(yr.Error):
+        p.bind("e", "dpx", "eyelink:100.1.1.1")               # the key names another family
+    with pytest.raises(ValueError):
+        p.bind("e", 69, "dpx:")
+    assert yr.parse(p.text).hash == p.hash

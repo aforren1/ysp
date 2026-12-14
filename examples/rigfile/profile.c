@@ -17,7 +17,18 @@
  *       numbers, and writes the profile. device_out_latency --list gives
  *       the keys of the serial ports. FAMILY lsl binds ROLE to a Lab
  *       Streaming Layer stream (ysp/net.h); net_stream_view --list gives
- *       the keys of the streams.
+ *       the keys of the streams. FAMILY eyelink, pupil_neon or pupil_core
+ *       binds ROLE to an eye tracker (ysp/eye.h; KEY eyelink:IPV4 or
+ *       pupil_neon:HOST:PORT), dpx to a VPixx device (ysp/dpx.h; KEY dpx:
+ *       or dpx:SERIAL). A binding to another family drops the options it
+ *       refuses.
+ *   rigfile_profile --option ROLE NAME VALUE [--rig NAME | --file PATH] [--dir DIR]
+ *       Sets option NAME of ROLE (ysp/rigfile.h v0.7.0, yrig_set_option()):
+ *       for example clock sdk, max_width_s 0.002 or tcp true on an eye
+ *       tracker; model VIEWPixx, pixel_mode rgb, rear true, debounce true
+ *       or din '{"box": 31, "sync": 256, "active_low": 31}' on a dpx role;
+ *       baud 115200 on a serial box. VALUE is JSON, a bare word a string;
+ *       null removes the option. The load's checks refuse a value (1).
  *   rigfile_profile --view DISTANCE_MM WIDTH_MM WIDTH_PX [--rig NAME | --file PATH] [--dir DIR]
  *       Sets the viewing geometry (ysp/rigfile.h v0.5.0, VIEWING
  *       GEOMETRY): the eye to the screen's center, the lit image's width,
@@ -59,6 +70,7 @@ static void usage(void) {
                     "       rigfile_profile --list [--dir DIR]\n"
                     "       rigfile_profile --new RIGNAME [--rig NAME | --file PATH] [--dir DIR]\n"
                     "       rigfile_profile --bind ROLE FAMILY KEY [--rig NAME | --file PATH] [--dir DIR]\n"
+                    "       rigfile_profile --option ROLE NAME VALUE [--rig NAME | --file PATH] [--dir DIR]\n"
                     "       rigfile_profile --view DISTANCE_MM WIDTH_MM WIDTH_PX [--rig NAME | --file PATH] [--dir DIR]\n"
                     "       rigfile_profile --signal ROLE UNITS PER_COUNT DEVICE [--rig NAME | --file PATH] [--dir DIR]\n"
                     "       rigfile_profile --unsignal ROLE [--rig NAME | --file PATH] [--dir DIR]\n");
@@ -123,6 +135,22 @@ static int show(const yrig_profile* p, const char* path) {
         if (r->latched) printf("  latched");
         if (r->ftdi_latency_ns >= 0) printf("  ftdi %lld ms", (long long)(r->ftdi_latency_ns / 1000000));
         if (r->pulse_ns >= 0) { secs(a, sizeof a, r->pulse_ns); printf("  pulse %s s", a); }
+        if (r->family_id >= YRIG_FAMILY_EYELINK && r->family_id <= YRIG_FAMILY_PUPIL_CORE) {
+            if (r->eye.clock == YRIG_CLOCK_SDK) printf("  clock sdk");
+            if (r->eye.max_width_ns >= 0) { secs(a, sizeof a, r->eye.max_width_ns); printf("  max_width %s s", a); }
+            if (r->eye.tcp) printf("  tcp");
+        }
+        if (r->family_id == YRIG_FAMILY_DPX) {
+            static const char* const pm[4] = { "off", "rgb", "gb", "b" };
+            if (r->dpx.model[0]) printf("  model %s", r->dpx.model);
+            if (r->dpx.din_set)
+                printf("  din box 0x%04x sync 0x%04x active_low 0x%04x", (unsigned)r->dpx.box_bits,
+                       (unsigned)r->dpx.sync_bits, (unsigned)r->dpx.active_low);
+            if (r->dpx.debounce) printf("  debounce");
+            if (r->dpx.pixel_mode > 0 && r->dpx.pixel_mode < 4) printf("  pixel_mode %s", pm[r->dpx.pixel_mode]);
+            if (r->dpx.rear) printf("  rear");
+            if (r->dpx.ceiling) printf("  ceiling");
+        }
         printf("\n");
         for (k = 0; k < r->n_buttons; k++) printf("               button %s = %s\n", r->buttons[k].code, r->buttons[k].name);
         if (r->latency.set) {
@@ -180,6 +208,7 @@ int main(int argc, char** argv) {
     const char* new_rig = NULL;
     const char* bind[3] = { NULL, NULL, NULL };
     const char* view[3] = { NULL, NULL, NULL };
+    const char* opt[3] = { NULL, NULL, NULL };
     const char* sig[4] = { NULL, NULL, NULL, NULL };
     const char* unsig = NULL;
     int changes, i, do_list = 0, canonical = 0, rc;
@@ -194,6 +223,7 @@ int main(int argc, char** argv) {
         else if (strcmp(a, "--canonical") == 0) canonical = 1;
         else if (strcmp(a, "--new") == 0 && v) { new_rig = v; i++; }
         else if (strcmp(a, "--bind") == 0 && i + 3 < argc) { bind[0] = argv[i + 1]; bind[1] = argv[i + 2]; bind[2] = argv[i + 3]; i += 3; }
+        else if (strcmp(a, "--option") == 0 && i + 3 < argc) { opt[0] = argv[i + 1]; opt[1] = argv[i + 2]; opt[2] = argv[i + 3]; i += 3; }
         else if (strcmp(a, "--view") == 0 && i + 3 < argc) { view[0] = argv[i + 1]; view[1] = argv[i + 2]; view[2] = argv[i + 3]; i += 3; }
         else if (strcmp(a, "--signal") == 0 && i + 4 < argc) {
             sig[0] = argv[i + 1]; sig[1] = argv[i + 2]; sig[2] = argv[i + 3]; sig[3] = argv[i + 4];
@@ -202,7 +232,7 @@ int main(int argc, char** argv) {
         else if (strcmp(a, "--unsignal") == 0 && v) { unsig = v; i++; }
         else { usage(); return 2; }
     }
-    changes = (bind[0] != NULL) + (view[0] != NULL) + (sig[0] != NULL) + (unsig != NULL);
+    changes = (bind[0] != NULL) + (opt[0] != NULL) + (view[0] != NULL) + (sig[0] != NULL) + (unsig != NULL);
     if ((name && file) || (new_rig && changes) || changes > 1 || (do_list && (file || new_rig || changes))) {
         usage();
         return 2;
@@ -230,22 +260,29 @@ int main(int argc, char** argv) {
         return 1;
     }
     if (bind[0]) {
-        int fam = 0, k;
-        for (k = 1; k <= YBOX_FAMILY_LAST; k++)
-            if (strcmp(ybox_family_name(k), bind[1]) == 0) fam = k;
-        if (strcmp(bind[1], "lsl") == 0) fam = YRIG_FAMILY_LSL;   /* a stream for ysp/net.h */
+        int fam = yrig_family_id(bind[1]), k;
         if (!fam) {
-            fprintf(stderr, "rigfile_profile: \"%s\" is not a ysp/box.h family or lsl:", bind[1]);
+            fprintf(stderr, "rigfile_profile: \"%s\" is not a family:", bind[1]);
             for (k = 1; k <= YBOX_FAMILY_LAST; k++) fprintf(stderr, " %s", ybox_family_name(k));
-            fprintf(stderr, " lsl\n");
+            for (k = YRIG_FAMILY_LSL; k <= YRIG_FAMILY_DPX; k++) fprintf(stderr, " %s", yrig_family_name(k));
+            fprintf(stderr, "\n");
             return 2;
         }
         rc = yrig_bind(&g_p, bind[0], fam, bind[2]);
         if (rc != YRIG_OK) {
             fprintf(stderr, "rigfile_profile: cannot bind \"%s\": %s\n", bind[0],
                     rc == YRIG_ERR_FULL ? "the profile has its 32 roles" : "a role is 1 to 31 of A-Z a-z 0-9 _ . -, a key 1 to 159 bytes; "
-                    "an lsl key starts with lsl: and a serial key does not");
+                    "a key that starts with lsl:, eyelink:, pupil_neon:, pupil_core: or dpx: needs that family, "
+                    "an eyelink key a dotted IPv4 address, a pupil_neon or pupil_core key a host and port "
+                    "(IPv6 for pupil_core only), a dpx key at most 79 bytes");
             return 2;
+        }
+    }
+    if (opt[0]) {
+        rc = yrig_set_option(&g_p, opt[0], opt[1], opt[2], err, sizeof err);
+        if (rc != YRIG_OK) {
+            fprintf(stderr, "rigfile_profile: --option: %s\n", err);
+            return rc == YRIG_ERR_ARG ? 2 : 1;
         }
     }
     if (view[0]) {

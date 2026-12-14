@@ -1,4 +1,4 @@
-/* ysp/rigfile.h - v0.6.0 - public domain single-header rig profile
+/* ysp/rigfile.h - v0.7.0 - public domain single-header rig profile
  *
  *   The file on a rig that says which device plays each role and what the
  *   rig's loopbacks measured, kept outside every pack (docs/devices_spec.md
@@ -57,17 +57,22 @@
  *   A role:
  *     family    a ysp/box.h family name: xid, line, photo, triggerbox,
  *               biosemi, mmbts, lines, parallel; or lsl, a Lab
- *               Streaming Layer stream (ysp/net.h)             required
+ *               Streaming Layer stream (ysp/net.h); or eyelink,
+ *               pupil_neon, pupil_core, an eye tracker (ysp/eye.h,
+ *               v0.7.0); or dpx, a VPixx device (ysp/dpx.h, v0.7.0)
+ *                                                              required
  *     key       the match key (ysp/device.h, MATCH KEYS; for lsl,
  *               ysp/net.h's "lsl:<name>:<type>:<source_id>:<hostname>",
- *               no quote)                                      required
+ *               no quote; the others in OTHER HEADERS' FAMILIES)
+ *                                                              required
  *     options   { baud, latched, ftdi_latency_s, buttons }: baud 1 to
  *               10,000,000; latched (MMBT-S at switch S) for mmbts only;
  *               ftdi_latency_s 0.001 to 0.255 as measured; buttons
  *               { CODE: NAME }, at most 16, CODE 1 to 15 bytes, NAME 1
- *               to 31; an lsl role takes buttons only
+ *               to 31; an lsl role takes buttons only; the eye tracker
+ *               and dpx options are in OTHER HEADERS' FAMILIES
  *     pulse_s   the rig's fixed pulse width, above 0, at most 10; not
- *               for lsl
+ *               for lsl or an eye tracker
  *     latency   an output's write to edge: { n, p5_s, median_s, p95_s,
  *               max_s, date, sha256 }, all required, p5 <= median <= p95
  *               <= max
@@ -93,7 +98,82 @@
  *   the whitespace or number spelling of a hand edit. A profile without
  *   view has the bytes, and so the hash, that v0.4.0 gave it; adding or
  *   changing view changes the hash, as it changes every size in degrees.
- *   A profile without signals has the bytes that v0.5.2 gave it.
+ *   A profile without signals has the bytes that v0.5.2 gave it, and a
+ *   profile with no eyelink, pupil_neon, pupil_core or dpx role the bytes
+ *   that v0.6.0 gave it.
+ *
+ *   ---------------------------------------------------------------------
+ *   OTHER HEADERS' FAMILIES (v0.7.0)
+ *   ---------------------------------------------------------------------
+ *   An eye tracker of ysp/eye.h or a VPixx device of ysp/dpx.h is a role
+ *   as a serial box is, with the family that names the backend. This
+ *   header includes neither: it reads, checks and writes the role, and
+ *   fills that header's desc when the caller includes it (GLUE).
+ *     eyelink     key "eyelink:<IPv4>": the EyeLink Host PC's address,
+ *                 desc.address (SR Research's default is 100.1.1.1),
+ *                 dotted, four parts 0 to 255 with no leading zero: the
+ *                 only form set_eyelink_address() parses
+ *     pupil_neon  key "pupil_neon:<host>:<port>[/<serial>]": the Neon
+ *                 Companion phone's address and its API port (8080);
+ *                 no IPv6, as ysp/eye.h writes the host bare into its
+ *                 HTTP Host header and RTSP URL. <serial>, optional, is
+ *                 the module serial yeye_info.serial reports, 1 to 63 of
+ *                 A-Z a-z 0-9 . - _ (yeye_desc.serial: another unit at
+ *                 the address ends FAILED)
+ *     pupil_core  key "pupil_core:<host>:<port>": Pupil Capture's host
+ *                 and Pupil Remote's port (50020)
+ *     dpx         key "dpx:" (the system libdpx finds) or "dpx:<serial>"
+ *                 (its I/O device's serial), ysp/dpx.h's MATCH KEYS, at
+ *                 most 79 bytes
+ *   <host> is a name or an IPv4 address of A-Z a-z 0-9 . - _, or, for
+ *   pupil_core, an IPv6 address in brackets ("[2001:db8::1]"), 1 to 63
+ *   bytes without the brackets. A link-local IPv6 address needs a zone
+ *   ("%eth0"), which the key does not take. <port> is 1 to 65535 with no
+ *   leading zero. The parts are in yrig_role.eye (host, port, serial)
+ *   after a load or a bind. The address is the match key; a Neon key's
+ *   serial also names the unit, because a phone's address can move to
+ *   another phone. EyeLink and Pupil Capture report no serial
+ *   (yeye_info.serial ""), so their keys take none.
+ *   Options: an eye tracker has no serial options, no pulse_s and no
+ *   buttons; dpx has no serial options. Each option below is refused on
+ *   another family:
+ *     clock         eyelink: "bracket" (the default) or "sdk", the map
+ *                   that stamps samples (desc.clock), as this rig's
+ *                   loopback chose it (docs/eye.md)
+ *     max_width_s   an eye tracker: the widest BRACKET pair the fit takes
+ *                   on this rig's network (desc.max_width_ns), above 0,
+ *                   at most 1; unset, the backend's
+ *     tcp           pupil_neon: RTP over the RTSP connection, for a
+ *                   network that blocks UDP (desc.neon_tcp)
+ *     model         dpx: the I/O device ydpx_identity() must report:
+ *                   "DATAPixx", "DATAPixx2", "DATAPixx3", "VIEWPixx" or
+ *                   "PROPixx controller"; unset, any
+ *     din           dpx: { box, sync, active_low }, all required, each 0
+ *                   to 65535 (DIN 15:0), box and sync apart: the wiring
+ *                   (desc.din_custom and its masks); unset, ysp/dpx.h's
+ *                   RESPONSEPixx default. box 0 and sync 0 is a role
+ *                   with no DIN input (DOUT only)
+ *     debounce      dpx: the device's 30 ms DIN debounce
+ *     pixel_mode    dpx: "off" (the default), "rgb", "gb" or "b": which
+ *                   video lines drive DOUT (ydpx_pixel_mode())
+ *     rear, ceiling dpx: the PROPixx's mounting (ydpx_ppx_orient())
+ *     buttons       dpx: CODE is the DIN bit + 1, as the event's control,
+ *                   "1" to "16"
+ *   pulse_s of a dpx role is desc.trigger_width_ns, 100 ns to
+ *   4.294967295 s (ydpx_out_pulse()'s range; ydpx_open() does not check
+ *   it). A bind to dpx from another family drops the buttons and a pulse
+ *   outside that range. latency and bounds
+ *   keep their shapes and loopback files: an eye tracker's latency is a
+ *   mark's (the tracker's time of a yeye_mark() minus its t_ns), its
+ *   bounds a sample's t minus the light change the camera saw; a dpx
+ *   role's latency is a DOUT output's write to edge, its bounds a DIN
+ *   event's t minus the TTL edge (docs/devices_spec.md 12). No device run
+ *   has made one yet. What stays the experiment's: calibration targets,
+ *   screen_w and screen_h, gaze events, the stream, desc.map, the
+ *   sequencer program, the video mode and the CLUT (the display's
+ *   calibration has the CLUT). A path to the vendor library is not in the
+ *   profile: YSP_EYELINK_PATH and YSP_DPX_PATH name one, so a profile never
+ *   makes a program load code.
  *
  *   ---------------------------------------------------------------------
  *   VIEWING GEOMETRY
@@ -195,11 +275,15 @@
  *   a load error: the rig can still run, with the tier it can prove.
  *   TIER. yrig_source() gives YIN_TIER_1 and the bounds (lo_ns, hi_ns)
  *   only for a role whose bounds' check is OK and whose family maps a
- *   device clock (an input family: xid, line, photo; and lsl, whose
- *   sender's clock ysp/net.h maps), as ysp/input.h defines tier 1; else
- *   the device's own source with YIN_TIER_UNKNOWN. yrig_source_role() is
- *   the same rule by role name, for an instance of another header (an
- *   LSL inlet's ynet_inlet_source()).
+ *   device clock (an input family: xid, line, photo; lsl, whose sender's
+ *   clock ysp/net.h maps; eyelink, pupil_neon, pupil_core and dpx, whose
+ *   device clocks ysp/eye.h and ysp/dpx.h map by BRACKET fits), as
+ *   ysp/input.h defines tier 1; else the device's own source with
+ *   YIN_TIER_UNKNOWN. yrig_source_role() is the same rule by role name,
+ *   for an instance of another header (an LSL inlet's
+ *   ynet_inlet_source(), yeye_source(), ydpx_source()). An eye tracker's
+ *   bounds hold for the clock option they were measured with: measure
+ *   again after a change.
  *
  *   ---------------------------------------------------------------------
  *   BINDING
@@ -214,17 +298,73 @@
  *   device opens; ydev_close(dev) is safe after it either way. Both
  *   refuse an lsl role (YRIG_ERR_FORMAT, the message names ysp/net.h):
  *   give its key to a ysp/net.h inlet or outlet instead (yrig_find(p,
- *   role)->key). yrig_init() is an init (no file, no close); yrig_load*()
- *   and yrig_save*() write their message into the caller's err buffer,
- *   which may be NULL. yrig_bind() sets a role's
- *   family and key
- *   (a binder by activity, the designer's Run view) and clears its
- *   latency and bounds, which belonged to the old device; yrig_save()
- *   writes it.
+ *   role)->key). They refuse an eye tracker and a dpx role the same way,
+ *   naming ysp/eye.h or ysp/dpx.h: open those with GLUE. yrig_init() is
+ *   an init (no file, no close); yrig_load*() and yrig_save*() write
+ *   their message into the caller's err buffer, which may be NULL.
+ *   yrig_bind() sets a role's family and key (a binder by activity, the
+ *   designer's Run view), clears its latency and bounds, which belonged to
+ *   the old device, and clears the options the new family refuses;
+ *   yrig_save() writes it. yrig_set_option(p, role, name, value, err,
+ *   cap) sets one option of a role (the options above and in OTHER
+ *   HEADERS' FAMILIES): value is JSON text, a bare word is a string
+ *   ("sdk"), null removes the option. It puts the role through the
+ *   reader, so a refused value gets the load's message (no line and
+ *   column) and changes nothing; it returns YRIG_ERR_MISSING for no such
+ *   role, YRIG_ERR_ARG for a name not 1 to 31 of A-Z a-z 0-9 _ -, and
+ *   YRIG_ERR_FORMAT for a refused value, a name the role's family does
+ *   not have (a null too), and a value larger than YRIG_MAX_BYTES or
+ *   too large for the check to parse (the message names the field). yrig_family_name() and
+ *   yrig_family_id() map a family between its number and its name, for
+ *   every family above.
+ *
+ *   ---------------------------------------------------------------------
+ *   GLUE (v0.7.0)
+ *   ---------------------------------------------------------------------
+ *   Include ysp/eye.h or ysp/dpx.h before this header, or this header
+ *   again after them, and these static inline functions are defined:
+ *     yrig_eye_desc(p, role, &d, err, cap)   fills a yeye_desc's backend,
+ *         address, port, role, clock, max_width_ns (when set), neon_tcp
+ *         and serial (a Neon key's, else NULL: ysp/eye.h checks it at
+ *         every connect and ends FAILED on another unit); address, role
+ *         and serial point into p (yeye_open() copies them). It parses
+ *         r->key again (yrig_eye_key()) and refuses a key that is bad or
+ *         no longer matches r->eye: change a key with yrig_bind()
+ *     yrig_dpx_desc(p, role, &d, err, cap)   fills a ydpx_desc's role,
+ *         key, din_custom and its masks (when din is set), debounce and
+ *         trigger_width_ns (when pulse_s is set); role and key point
+ *         into p (ydpx_open() copies them). A pulse_ns set in memory
+ *         outside the load's range is refused, d unchanged
+ *     yrig_dpx_setup(p, role, dev, err, cap) after ydpx_open(), on the
+ *         thread that opened: refuses a device whose model is not the
+ *         role's model, then sets pixel_mode and the PROPixx's
+ *         orientation, "off" and false too, because the device keeps
+ *         them across programs (no PROPixx: front and floor are
+ *         skipped, rear or ceiling refused). ydpx_open() has already
+ *         written the DIN log, the DOUT table and the debounce when the
+ *         model check runs: with a "dpx:" key a wrong device gets them
+ *         before the refusal. A refused value is
+ *         YRIG_ERR_FORMAT with a message that names the option and gives
+ *         ysp/dpx.h's reason
+ *   Each returns YRIG_OK, or YRIG_ERR_MISSING (no such role) or
+ *   YRIG_ERR_FORMAT (unbound, another family, or refused) with the
+ *   message in err; every other desc field stays the caller's (device,
+ *   sink, ring, stream, lib, screen_w, ...).
  *
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.7.0 - Families eyelink, pupil_neon, pupil_core (ysp/eye.h) and dpx
+ *          (ysp/dpx.h): their keys, options and refusals (OTHER HEADERS'
+ *          FAMILIES), the tier rule counts their device clocks, GLUE
+ *          fills their descs (yrig_eye_desc(), yrig_dpx_desc(),
+ *          yrig_dpx_setup(); a Neon key's optional serial goes to
+ *          yeye_desc.serial, ysp/eye.h v0.2.0).
+ *          yrig_family_name(), yrig_family_id(), yrig_eye_key(),
+ *          yrig_set_option().
+ *          yrig_role grows (eye, dpx). A profile without these families
+ *          writes and hashes as in v0.6.0; a v0.6.0 reader refuses them
+ *          (an unknown family, an unknown option).
  *   v0.6.0 - signals: one adapter per signal role (SIGNALS; yrig_signal,
  *          yrig_find_signal(), yrig_add_signal(), yrig_remove_signal(),
  *          yrig_units_factor(), yrig_units_name(), yrig_adapter_name()).
@@ -280,6 +420,10 @@
  *   v0.1.0 - first version: the "ysp-rig 1" format, load, check, write,
  *          hash, bind, store a loopback result.
  *
+ *   STATUS: v0.7.0, 2026-12-13 (docs/device.md, "Eye trackers and VPixx
+ *   devices"): tests/adapt/rigfile_test.c on Linux (GCC 12), the GLUE
+ *   against ysp/dpx.h's fake libdpx; no tracker or VPixx device attached,
+ *   and no player reads these families yet.
  *   STATUS: v0.6.0, 2026-11-16 (docs/device.md, "The signal adapters"):
  *   tests/adapt/rigfile_test.c on Linux (GCC 12), Release and ASan with
  *   UBSan. The player (0.13.0) reads them: docs/player.md, "Signal roles
@@ -304,9 +448,9 @@
 #define YSP_RIGFILE_H_INCLUDED
 
 #define YRIG_VERSION_MAJOR 0
-#define YRIG_VERSION_MINOR 6
+#define YRIG_VERSION_MINOR 7
 #define YRIG_VERSION_PATCH 0
-#define YRIG_VERSION_STRING "0.6.0"
+#define YRIG_VERSION_STRING "0.7.0"
 
 #include "ysp/device.h"
 #include "ysp/json.h"
@@ -330,9 +474,25 @@ extern "C" {
 #define YRIG_MAX_SIGNALS 16
 #define YRIG_MAX_BYTES   ((size_t)1 << 20)
 
-/* The family id of "lsl": a Lab Streaming Layer stream, started with
- * ysp/net.h. Not a YBOX_ family, so no ysp/box.h number can take it. */
-#define YRIG_FAMILY_LSL  64
+/* The family ids of the roles another header opens: no YBOX_ family, so
+ * no ysp/box.h number can take them. "lsl", a Lab Streaming Layer stream
+ * (ysp/net.h); "eyelink", "pupil_neon", "pupil_core", an eye tracker
+ * (ysp/eye.h's backends, named as yeye_backend_name() names them); "dpx",
+ * a VPixx device (ysp/dpx.h). */
+#define YRIG_FAMILY_LSL         64
+#define YRIG_FAMILY_EYELINK     65
+#define YRIG_FAMILY_PUPIL_NEON  66
+#define YRIG_FAMILY_PUPIL_CORE  67
+#define YRIG_FAMILY_DPX         68
+
+/* An eye tracker's clock option: ysp/eye.h's YEYE_CLOCK_* numbers. */
+#define YRIG_CLOCK_BRACKET 0
+#define YRIG_CLOCK_SDK     1
+/* A dpx role's pixel_mode: ysp/dpx.h's YDPX_PIXEL_* numbers. */
+#define YRIG_PIXEL_OFF 0
+#define YRIG_PIXEL_RGB 1
+#define YRIG_PIXEL_GB  2
+#define YRIG_PIXEL_B   3
 
 /* Results */
 #define YRIG_OK          0
@@ -387,10 +547,30 @@ typedef struct yrig_button {
     char name[32];
 } yrig_button;
 
+/* An eye tracker's part of a role (v0.7.0, OTHER HEADERS' FAMILIES). */
+typedef struct yrig_eye {
+    char     host[64];           /* from the key, without brackets            */
+    int32_t  port;               /* from the key; 0 for eyelink               */
+    char     serial[64];         /* from the key; "" = any unit (pupil_neon)  */
+    int      clock;              /* YRIG_CLOCK_*: eyelink                     */
+    int64_t  max_width_ns;       /* -1 = the backend's                        */
+    bool     tcp;                /* pupil_neon                                */
+} yrig_eye;
+
+/* A VPixx device's part of a role (v0.7.0). */
+typedef struct yrig_dpx {
+    char     model[24];          /* ydpx_model_name() of the I/O device; "" = any */
+    bool     din_set;            /* the three masks hold                      */
+    uint32_t box_bits, sync_bits, active_low;
+    bool     debounce;
+    int      pixel_mode;         /* YRIG_PIXEL_*                              */
+    bool     rear, ceiling;
+} yrig_dpx;
+
 typedef struct yrig_role {
     char          name[32];
-    char          family[16];    /* ybox_family_name(), or "lsl"             */
-    int           family_id;     /* YBOX_*, or YRIG_FAMILY_LSL               */
+    char          family[16];    /* ybox_family_name(), or yrig_family_name() */
+    int           family_id;     /* YBOX_*, or YRIG_FAMILY_*                 */
     char          key[160];
     uint32_t      baud;          /* 0 = the family's                         */
     bool          latched;
@@ -400,6 +580,8 @@ typedef struct yrig_role {
     yrig_button   buttons[YRIG_MAX_BUTTONS];
     yrig_loopback latency;       /* an output: write to edge                 */
     yrig_loopback bounds;        /* an input: stamp minus event              */
+    yrig_eye      eye;           /* eyelink, pupil_neon, pupil_core (v0.7.0) */
+    yrig_dpx      dpx;           /* dpx (v0.7.0)                             */
 } yrig_role;
 
 typedef struct yrig_display {
@@ -449,6 +631,14 @@ typedef struct yrig_profile {
 
 YRIG_API const char* yrig_version(void);
 YRIG_API const char* yrig_check_name(int check);
+/* A family's name ("xid", ..., "lsl", "eyelink", "dpx"), "" for an unknown
+ * number; its number, 0 for an unknown name. */
+YRIG_API const char* yrig_family_name(int family);
+YRIG_API int         yrig_family_id(const char* name);
+/* An eye tracker's key (OTHER HEADERS' FAMILIES): its host, without
+ * brackets, port (0 for eyelink) and serial ("" for none); false for a
+ * key the family refuses. Each output may be NULL. */
+YRIG_API bool        yrig_eye_key(int family, const char* key, char host[64], int32_t* port, char serial[64]);
 
 /* --- files ------------------------------------------------------------------- */
 /* The user's rig folder (WHERE IT LIVES); YRIG_ERR_FOLDER when refused. */
@@ -477,6 +667,10 @@ YRIG_API yrig_role* yrig_add(yrig_profile* p, const char* role);
 YRIG_API bool yrig_remove(yrig_profile* p, const char* role);
 /* Binds role to a device: family, key; clears its latency and bounds. */
 YRIG_API int  yrig_bind(yrig_profile* p, const char* role, int family, const char* key);
+/* Sets option name of role to value, JSON text ("sdk" may go unquoted;
+ * null removes the option), with the reader's checks and messages; a
+ * refused value changes nothing (v0.7.0). */
+YRIG_API int  yrig_set_option(yrig_profile* p, const char* role, const char* name, const char* value, char* err, size_t cap);
 /* Pixels per degree of visual angle at the screen's center, from view;
  * 0 when the profile has none (VIEWING GEOMETRY). */
 YRIG_API double yrig_ppd(const yrig_profile* p);
@@ -518,11 +712,191 @@ YRIG_API yin_source yrig_source(const yrig_profile* p, const ydev_device* dev);
  * UNKNOWN and no bounds. */
 YRIG_API yin_source yrig_source_role(const yrig_profile* p, const char* role, yin_source src);
 
+/* ysp/dpx.h's pulse widths (ydpx_out_pulse()): 100 ns to UINT32_MAX ns.
+ * Here, not in the implementation, for yrig_dpx_desc()'s check. */
+#define YRIG__DPX_PULSE_OK(ns) ((ns) >= 100 && (ns) <= (int64_t)4294967295LL)
+
 #ifdef __cplusplus
 }
 #endif
 
 #endif /* YSP_RIGFILE_H_INCLUDED */
+
+/* GLUE. Outside the include guard: including this header again after
+ * ysp/eye.h or ysp/dpx.h adds it. This header includes neither, so a
+ * program without them never needs their libraries. */
+#if (defined(YSP_EYE_H_INCLUDED) && !defined(YRIG__EYE_GLUE)) || (defined(YSP_DPX_H_INCLUDED) && !defined(YRIG__DPX_GLUE))
+#include <stdio.h>
+#include <string.h>
+#ifndef YRIG__GLUE_ROLE
+#define YRIG__GLUE_ROLE
+/* The role, bound to a family of [lo, hi]; NULL with the message. what
+ * names the header the caller asked for. */
+static inline const yrig_role* yrig__glue_role(const yrig_profile* p, const char* role, int lo, int hi, const char* what, int* rc,
+                                               char* err, size_t cap) {
+    const yrig_role* r;
+    int fam;
+    if (!p || !role) {
+        if (err && cap) snprintf(err, cap, "yrig_%s_desc: NULL", what);
+        *rc = YRIG_ERR_ARG;
+        return NULL;
+    }
+    r = yrig_find(p, role);
+    if (!r) {
+        if (err && cap) snprintf(err, cap, "the rig profile \"%s\" has no role \"%.31s\"", p->rig, role);
+        *rc = YRIG_ERR_MISSING;
+        return NULL;
+    }
+    /* by its name, which is what the file holds, as yrig_desc() */
+    fam = yrig_family_id(r->family);
+    if (!fam || !r->key[0]) {
+        if (err && cap) snprintf(err, cap, "roles.%s: no device is bound", r->name);
+        *rc = YRIG_ERR_FORMAT;
+        return NULL;
+    }
+    if (fam < lo || fam > hi) {
+        if (err && cap) snprintf(err, cap, "roles.%s is family %s, not one of ysp/%s.h's", r->name, r->family, what);
+        *rc = YRIG_ERR_FORMAT;
+        return NULL;
+    }
+    *rc = YRIG_OK;
+    return r;
+}
+#endif
+#endif
+
+#if defined(YSP_EYE_H_INCLUDED) && !defined(YRIG__EYE_GLUE)
+#define YRIG__EYE_GLUE
+#if YEYE_VERSION_MAJOR == 0 && YEYE_VERSION_MINOR < 2
+#error "ysp/rigfile.h's eye glue needs ysp/eye.h v0.2.0 or later (yeye_desc.serial)"
+#endif
+/* A yeye_desc's backend, address, port, role, clock, max_width_ns,
+ * neon_tcp and serial from the role (GLUE); the rest is the caller's. */
+static inline int yrig_eye_desc(const yrig_profile* p, const char* role, yeye_desc* d, char* err, size_t cap) {
+    int rc, fam;
+    char host[64], serial[64];
+    int32_t port = 0;
+    const yrig_role* r = yrig__glue_role(p, role, YRIG_FAMILY_EYELINK, YRIG_FAMILY_PUPIL_CORE, "eye", &rc, err, cap);
+    if (!r) return rc;
+    if (!d) {
+        if (err && cap) snprintf(err, cap, "yrig_eye_desc: NULL");
+        return YRIG_ERR_ARG;
+    }
+    /* the key is what the hash covers: a key edited in memory must not
+     * open the host a load or a bind left in r->eye */
+    fam = yrig_family_id(r->family);
+    if (!yrig_eye_key(fam, r->key, host, &port, serial)) {
+        if (err && cap) snprintf(err, cap, "roles.%s.key: \"%.80s\" is not a %s key (OTHER HEADERS' FAMILIES)", r->name, r->key, r->family);
+        return YRIG_ERR_FORMAT;
+    }
+    if (strcmp(host, r->eye.host) != 0 || port != r->eye.port || strcmp(serial, r->eye.serial) != 0) {
+        if (err && cap)
+            snprintf(err, cap, "roles.%s.key: changed in memory since the load or the bind; bind it with yrig_bind()", r->name);
+        return YRIG_ERR_FORMAT;
+    }
+    switch (fam) {
+    case YRIG_FAMILY_EYELINK:    d->backend = YEYE_BACKEND_EYELINK; break;
+    case YRIG_FAMILY_PUPIL_NEON: d->backend = YEYE_BACKEND_PUPIL_NEON; break;
+    default:                     d->backend = YEYE_BACKEND_PUPIL_CORE; break;
+    }
+    d->address = r->eye.host;
+    d->port = r->eye.port;
+    d->role = r->name;
+    d->clock = r->eye.clock == YRIG_CLOCK_SDK ? YEYE_CLOCK_SDK : YEYE_CLOCK_BRACKET;
+    if (r->eye.max_width_ns >= 0) d->max_width_ns = r->eye.max_width_ns;
+    d->neon_tcp = r->eye.tcp;
+    /* ysp/eye.h checks it at every connect, a reconnect too, before any
+     * sample: an address can move to another phone on the rig's network */
+    d->serial = r->eye.serial[0] ? r->eye.serial : NULL;
+    return YRIG_OK;
+}
+
+#endif
+
+#if defined(YSP_DPX_H_INCLUDED) && !defined(YRIG__DPX_GLUE)
+#define YRIG__DPX_GLUE
+/* A ydpx_desc's role, key, DIN wiring, debounce and trigger width from the
+ * role (GLUE); the rest is the caller's. */
+static inline int yrig_dpx_desc(const yrig_profile* p, const char* role, ydpx_desc* d, char* err, size_t cap) {
+    int rc;
+    const yrig_role* r = yrig__glue_role(p, role, YRIG_FAMILY_DPX, YRIG_FAMILY_DPX, "dpx", &rc, err, cap);
+    if (!r) return rc;
+    if (!d) {
+        if (err && cap) snprintf(err, cap, "yrig_dpx_desc: NULL");
+        return YRIG_ERR_ARG;
+    }
+    /* a width set in memory skips the load's check; ydpx_open() takes any
+     * width and every pulse outside the range then fails */
+    if (r->pulse_ns >= 0 && !YRIG__DPX_PULSE_OK(r->pulse_ns)) {
+        if (err && cap) snprintf(err, cap, "roles.%s.pulse_s: a dpx pulse is 100 ns to 4.294967295 s (ysp/dpx.h)", r->name);
+        return YRIG_ERR_FORMAT;
+    }
+    d->role = r->name;
+    d->key = r->key;
+    if (r->dpx.din_set) {
+        d->din_custom = true;
+        d->box_bits = r->dpx.box_bits;
+        d->sync_bits = r->dpx.sync_bits;
+        d->active_low = r->dpx.active_low;
+    }
+    d->debounce = r->dpx.debounce;
+    if (r->pulse_ns >= 0) d->trigger_width_ns = r->pulse_ns;
+    return YRIG_OK;
+}
+
+/* After ydpx_open(): the model check, then pixel_mode and the orientation
+ * (GLUE). On the thread that opened, as ysp/dpx.h's configuration calls. */
+static inline int yrig_dpx_setup(const yrig_profile* p, const char* role, ydpx_dev* dev, char* err, size_t cap) {
+    int rc;
+    const yrig_role* r = yrig__glue_role(p, role, YRIG_FAMILY_DPX, YRIG_FAMILY_DPX, "dpx", &rc, err, cap);
+    if (!r) return rc;
+    if (!dev) {
+        if (err && cap) snprintf(err, cap, "yrig_dpx_setup: NULL");
+        return YRIG_ERR_ARG;
+    }
+    if (r->dpx.model[0]) {
+        ydpx_ident id;
+        memset(&id, 0, sizeof id);
+        ydpx_identity(dev, &id);
+        /* a key that matches the wrong kind of device fails before the
+         * session (docs/devices_spec.md 4.6) */
+        if (strcmp(ydpx_model_name(id.model), r->dpx.model) != 0) {
+            if (err && cap)
+                snprintf(err, cap, "roles.%s.options.model: the profile names a %s, the device is a %s (serial %s)", r->name,
+                         r->dpx.model, ydpx_model_name(id.model), id.serial[0] ? id.serial : "unknown");
+            return YRIG_ERR_FORMAT;
+        }
+    }
+    /* off and false too: the device keeps its registers across programs,
+     * so a mode the last program set would outlive a profile that says off */
+    {
+        int m = r->dpx.pixel_mode == YRIG_PIXEL_RGB ? YDPX_PIXEL_RGB : r->dpx.pixel_mode == YRIG_PIXEL_GB ? YDPX_PIXEL_GB
+              : r->dpx.pixel_mode == YRIG_PIXEL_B ? YDPX_PIXEL_B : YDPX_PIXEL_OFF;
+        rc = ydpx_pixel_mode(dev, m);
+        if (rc != YDPX_OK) {
+            if (err && cap) snprintf(err, cap, "roles.%s.options.pixel_mode: %s (%s)", r->name, ydpx_strerror(rc), ydpx_error(dev));
+            return YRIG_ERR_FORMAT;
+        }
+    }
+    {
+        ydpx_ident id;
+        memset(&id, 0, sizeof id);
+        ydpx_identity(dev, &id);
+        /* without a PROPixx there is no mounting to put back; ysp/dpx.h
+         * refuses any orientation there, so a front, floor setting is
+         * skipped and only rear or ceiling fails */
+        if (!(id.has & YDPX_HAS_PROPIXX) && !r->dpx.rear && !r->dpx.ceiling) return YRIG_OK;
+        rc = ydpx_ppx_orient(dev, (r->dpx.rear ? YDPX_ORIENT_REAR : 0u) | (r->dpx.ceiling ? YDPX_ORIENT_CEILING : 0u));
+        if (rc != YDPX_OK) {
+            if (err && cap)
+                snprintf(err, cap, "roles.%s.options.%s: %s (%s)", r->name, r->dpx.ceiling && !r->dpx.rear ? "ceiling" : "rear", ydpx_strerror(rc),
+                         ydpx_error(dev));
+            return YRIG_ERR_FORMAT;
+        }
+    }
+    return YRIG_OK;
+}
+#endif
 
 /* ======================================================================= *
  *                            IMPLEMENTATION                               *
@@ -584,6 +958,150 @@ static const char* const yrig__adapters[2] = { "", "raw_mouse" };
 
 YRIG_API const char* yrig_units_name(int units) { return units >= 1 && units <= 5 ? yrig__units[units] : ""; }
 YRIG_API const char* yrig_adapter_name(int adapter) { return adapter == YRIG_ADAPTER_RAW_MOUSE ? yrig__adapters[1] : ""; }
+
+/* The families another header opens (YRIG_FAMILY_LSL and on): their
+ * names, which are their keys' prefixes too. */
+static const char* const yrig__xfam[5] = { "lsl", "eyelink", "pupil_neon", "pupil_core", "dpx" };
+#define YRIG__XFAM(f) ((f) >= YRIG_FAMILY_LSL && (f) <= YRIG_FAMILY_DPX)
+#define YRIG__EYE(f)  ((f) >= YRIG_FAMILY_EYELINK && (f) <= YRIG_FAMILY_PUPIL_CORE)
+/* A dpx button code: the event's control, a DIN bit + 1, "1" to "16". */
+static bool yrig__dpx_code(const char* c, size_t n) {
+    if (n == 1) return c[0] >= '1' && c[0] <= '9';
+    return n == 2 && c[0] == '1' && c[1] >= '0' && c[1] <= '6';
+}
+
+YRIG_API const char* yrig_family_name(int family) {
+    if (family >= 1 && family <= YBOX_FAMILY_LAST) return ybox_family_name(family);
+    return YRIG__XFAM(family) ? yrig__xfam[family - YRIG_FAMILY_LSL] : "";
+}
+
+YRIG_API int yrig_family_id(const char* name) {
+    int k;
+    if (!name || !name[0]) return 0;
+    for (k = 1; k <= YBOX_FAMILY_LAST; k++)
+        if (strcmp(ybox_family_name(k), name) == 0) return k;
+    for (k = YRIG_FAMILY_LSL; k <= YRIG_FAMILY_DPX; k++)
+        if (strcmp(yrig__xfam[k - YRIG_FAMILY_LSL], name) == 0) return k;
+    return 0;
+}
+
+/* The family a key's prefix ("lsl:", "eyelink:", ...) names; 0 for a key
+ * of a ysp/box.h family. */
+static int yrig__key_family(const char* key) {
+    int k;
+    for (k = YRIG_FAMILY_LSL; k <= YRIG_FAMILY_DPX; k++) {
+        size_t n = strlen(yrig__xfam[k - YRIG_FAMILY_LSL]);
+        if (strncmp(key, yrig__xfam[k - YRIG_FAMILY_LSL], n) == 0 && key[n] == ':') return k;
+    }
+    return 0;
+}
+
+/* A dotted IPv4 address: four parts 0 to 255, no leading zero, the only
+ * form libeyelink_core's set_eyelink_address() parses (2.0.0.548 refused
+ * a name, an IPv6 address and a trailing space; a leading zero it took,
+ * but in which base is not documented). */
+static bool yrig__ipv4(const char* s, size_t n) {
+    size_t i = 0;
+    int part;
+    for (part = 0; part < 4; part++) {
+        size_t d = 0;
+        int v = 0;
+        if (part && (i >= n || s[i++] != '.')) return false;
+        while (i < n && s[i] >= '0' && s[i] <= '9' && d < 4) { v = v * 10 + (s[i] - '0'); i++; d++; }
+        if (d == 0 || d > 3 || v > 255 || (d > 1 && s[i - d] == '0')) return false;
+    }
+    return i == n;
+}
+
+/* <host> (OTHER HEADERS' FAMILIES) of n bytes into out, without brackets;
+ * IPv6 only where the backend can use it. */
+static bool yrig__host(const char* s, size_t n, bool v6, char out[64]) {
+    size_t i;
+    bool colon = false;
+    if (n >= 2 && s[0] == '[' && s[n - 1] == ']') {
+        if (!v6) return false;
+        s++;
+        n -= 2;
+        for (i = 0; i < n; i++) {
+            char c = s[i];
+            if (c == ':') colon = true;
+            else if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') || c == '.')) return false;
+        }
+        if (!colon) return false;   /* an IPv6 address has one at least */
+        /* fe80::/10 needs a zone ("%eth0") to be reached, which the key
+         * does not take */
+        if (n > 4 && s[4] == ':' && s[3] != ':' && s[3] != '.' && (s[0] == 'f' || s[0] == 'F') &&
+            (s[1] == 'e' || s[1] == 'E') && (s[2] == '8' || s[2] == '9' || (s[2] >= 'a' && s[2] <= 'b') ||
+                                             (s[2] >= 'A' && s[2] <= 'B')))
+            return false;
+    } else {
+        for (i = 0; i < n; i++) {
+            char c = s[i];
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '.' || c == '-' || c == '_'))
+                return false;
+        }
+    }
+    if (n == 0 || n > 63) return false;
+    memcpy(out, s, n);
+    out[n] = '\0';
+    return true;
+}
+
+/* An eye tracker's key: its host, port (0 for eyelink, whose library
+ * takes an address only) and the unit's serial after a '/' ("" for none;
+ * pupil_neon only, the one backend that reports a serial). */
+static bool yrig__eye_key(int fam, const char* key, char host[64], int32_t* port, char serial[64]) {
+    const char* rest;
+    const char* colon;
+    const char* slash;
+    size_t i, pn, rn;
+    int32_t v = 0;
+    if (!YRIG__EYE(fam) || yrig__key_family(key) != fam) return false;
+    rest = key + strlen(yrig__xfam[fam - YRIG_FAMILY_LSL]) + 1;
+    slash = strchr(rest, '/');
+    rn = slash ? (size_t)(slash - rest) : strlen(rest);
+    serial[0] = '\0';
+    if (slash) {
+        size_t sn = strlen(slash + 1);
+        if (fam != YRIG_FAMILY_PUPIL_NEON || sn < 1 || sn > 63) return false;
+        for (i = 1; i <= sn; i++) {
+            char c = slash[i];
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '.' || c == '-' || c == '_'))
+                return false;
+        }
+        memcpy(serial, slash + 1, sn + 1);
+    }
+    if (fam == YRIG_FAMILY_EYELINK) {
+        *port = 0;
+        return yrig__ipv4(rest, rn) && yrig__host(rest, rn, false, host);
+    }
+    /* the last colon: an IPv6 host has its own inside the brackets */
+    for (colon = rest + rn; colon > rest && colon[-1] != ':'; colon--) { }
+    if (colon == rest) return false;
+    colon--;
+    pn = rn - (size_t)(colon + 1 - rest);
+    if (pn < 1 || pn > 5 || colon[1] == '0') return false;
+    for (i = 1; i <= pn; i++) {
+        if (colon[i] < '0' || colon[i] > '9') return false;
+        v = v * 10 + (colon[i] - '0');
+    }
+    if (v > 65535) return false;
+    /* ysp/eye.h's Neon client writes the host bare into its HTTP Host
+     * header and RTSP URL, which an IPv6 address breaks */
+    if (!yrig__host(rest, (size_t)(colon - rest), fam == YRIG_FAMILY_PUPIL_CORE, host)) return false;
+    *port = v;
+    return true;
+}
+
+YRIG_API bool yrig_eye_key(int family, const char* key, char host[64], int32_t* port, char serial[64]) {
+    char h[64], sr[64];
+    int32_t pt = 0;
+    if (!key || !yrig__eye_key(family, key, h, &pt, sr)) return false;
+    if (host) memcpy(host, h, sizeof h);
+    if (port) *port = pt;
+    if (serial) memcpy(serial, sr, sizeof sr);
+    return true;
+}
 
 static int yrig__err(char* err, size_t cap, int code, const char* fmt, ...) {
     va_list ap;
@@ -905,7 +1423,7 @@ static int yrig__bad(yrig__rd* r, const yjs_value* at, const char* field, const 
     va_start(ap, fmt);
     vsnprintf(msg, sizeof msg, fmt, ap);
     va_end(ap);
-    if (at) {
+    if (at && r->text) {   /* no text: a tree built in memory (yrig_set_option()) */
         uint32_t line, col;
         yjs_line_col(r->text, r->n, at->pos, &line, &col);
         return yrig__err(r->err, r->cap, YRIG_ERR_FORMAT, "%s: %s: %s (line %u, column %u)", r->what, field, msg, (unsigned)line,
@@ -923,6 +1441,7 @@ static int yrig__keys(yrig__rd* r, const yjs_value* o, const char* field, const 
         bool ok = false;
         for (k = 0; allowed[k]; k++)
             if (strlen(allowed[k]) == m->key_len && memcmp(allowed[k], m->key, m->key_len) == 0) ok = true;
+        if (!ok && !r->text) return yrig__err(r->err, r->cap, YRIG_ERR_FORMAT, "%s: %s: unknown key \"%.40s\"", r->what, field, m->key);
         if (!ok) {
             uint32_t line, col;
             yjs_line_col(r->text, r->n, m->key_pos, &line, &col);
@@ -1041,21 +1560,26 @@ static int yrig__loopback(yrig__rd* r, const yjs_value* o, const char* field, yr
     return YRIG_OK;
 }
 
-static int yrig__family_id(const char* name) {
-    int k;
-    for (k = 1; k <= YBOX_FAMILY_LAST; k++)
-        if (strcmp(ybox_family_name(k), name) == 0) return k;
-    if (strcmp(name, "lsl") == 0) return YRIG_FAMILY_LSL;
-    return 0;
-}
+static int yrig__family_id(const char* name) { return yrig_family_id(name); }
+
+/* A role's option names, and the families that take each: 1 a ysp/box.h
+ * family, 2 lsl, 4 eyelink, 8 pupil_neon, 16 pupil_core, 32 dpx. The
+ * reader and yrig_set_option() share them. */
+static const char* const yrig__okeys[] = { "baud", "latched", "ftdi_latency_s", "buttons", "clock", "max_width_s", "tcp", "model",
+                                           "din", "debounce", "pixel_mode", "rear", "ceiling", NULL };
+static const int yrig__oallow[] = { 1, 1, 1, 1 | 2 | 32, 4, 4 | 8 | 16, 8, 32, 32, 32, 32, 32, 32 };
+static int yrig__fbit(int family_id) { return YRIG__XFAM(family_id) ? 2 << (family_id - YRIG_FAMILY_LSL) : 1; }
 
 static int yrig__role(yrig__rd* r, const yjs_member* m, yrig_role* ro) {
     static const char* const keys[] = { "family", "key", "options", "pulse_s", "latency", "bounds", NULL };
-    static const char* const okeys[] = { "baud", "latched", "ftdi_latency_s", "buttons", NULL };
+    const char* const* okeys = yrig__okeys;
+    const int* oallow = yrig__oallow;
+    static const char* const models[] = { "DATAPixx", "DATAPixx2", "DATAPixx3", "VIEWPixx", "PROPixx controller", NULL };
+    static const char* const pmodes[] = { "off", "rgb", "gb", "b", NULL };
     const yjs_value* o = m->value;
     const yjs_value* opt;
     char f[96];
-    int rc;
+    int rc, kfam, fbit;
     if (!yrig__name_ok(m->key, 31, true)) {
         uint32_t line, col;
         yjs_line_col(r->text, r->n, m->key_pos, &line, &col);
@@ -1066,32 +1590,70 @@ static int yrig__role(yrig__rd* r, const yjs_member* m, yrig_role* ro) {
     memset(ro, 0, sizeof *ro);
     ro->ftdi_latency_ns = -1;
     ro->pulse_ns = -1;
+    ro->eye.max_width_ns = -1;
     yrig__copy(ro->name, sizeof ro->name, m->key, m->key_len);
     snprintf(f, sizeof f, "roles.%s", ro->name);
     if ((rc = yrig__keys(r, o, f, keys)) != YRIG_OK) return rc;
     snprintf(f, sizeof f, "roles.%s.family", ro->name);
     if ((rc = yrig__str(r, o, "family", f, ro->family, 15, true)) != YRIG_OK) return rc;
     ro->family_id = yrig__family_id(ro->family);
-    if (!ro->family_id) return yrig__bad(r, yjs_get(o, "family"), f, "\"%s\" is not a ysp/box.h family or lsl", ro->family);
+    if (!ro->family_id)
+        return yrig__bad(r, yjs_get(o, "family"), f, "\"%s\" is not a ysp/box.h family, lsl, eyelink, pupil_neon, pupil_core or dpx",
+                         ro->family);
+    fbit = yrig__fbit(ro->family_id);
     snprintf(f, sizeof f, "roles.%s.key", ro->name);
     if ((rc = yrig__str(r, o, "key", f, ro->key, sizeof ro->key - 1, true)) != YRIG_OK) return rc;
+    kfam = yrig__key_family(ro->key);
     if (ro->family_id == YRIG_FAMILY_LSL && (strncmp(ro->key, "lsl:", 4) != 0 || strchr(ro->key, '\'')))
         return yrig__bad(r, yjs_get(o, "key"), f, "an lsl key is lsl:<name>:<type>:<source_id>:<hostname>, no quote");
     if (ro->family_id != YRIG_FAMILY_LSL && strncmp(ro->key, "lsl:", 4) == 0)
         return yrig__bad(r, yjs_get(o, "key"), f, "an lsl key needs the family lsl");
+    if (kfam && kfam != ro->family_id)
+        return yrig__bad(r, yjs_get(o, "key"), f, "a key that starts with %s: needs the family %s", yrig_family_name(kfam),
+                         yrig_family_name(kfam));
+    if (YRIG__EYE(ro->family_id) && ro->family_id != YRIG_FAMILY_PUPIL_NEON && strchr(ro->key, '/'))
+        return yrig__bad(r, yjs_get(o, "key"), f, "a %s key takes no serial: the tracker reports none (ysp/eye.h)", ro->family);
+    if (YRIG__EYE(ro->family_id) && !yrig__eye_key(ro->family_id, ro->key, ro->eye.host, &ro->eye.port, ro->eye.serial)) {
+        if (ro->family_id == YRIG_FAMILY_EYELINK)
+            return yrig__bad(r, yjs_get(o, "key"), f, "an eyelink key is eyelink:<IPv4 address> (dotted, as libeyelink_core takes it)");
+        if (ro->family_id == YRIG_FAMILY_PUPIL_NEON)
+            return yrig__bad(r, yjs_get(o, "key"), f, "a pupil_neon key is pupil_neon:<host>:<port>[/<serial>] (a name or an IPv4 "
+                             "address; 1 to 65535; the module serial, 1 to 63 of A-Z a-z 0-9 . - _)");
+        return yrig__bad(r, yjs_get(o, "key"), f, "a pupil_core key is pupil_core:<host>:<port> (a name, an IPv4 address or "
+                         "[an IPv6 address, not link-local]; 1 to 65535)");
+    }
+    if (ro->family_id == YRIG_FAMILY_DPX && (kfam != YRIG_FAMILY_DPX || strlen(ro->key) >= 80))
+        return yrig__bad(r, yjs_get(o, "key"), f, "a dpx key is dpx: or dpx:<serial>, at most 79 bytes (ysp/dpx.h)");
     snprintf(f, sizeof f, "roles.%s.pulse_s", ro->name);
     if (ro->family_id == YRIG_FAMILY_LSL && yjs_get(o, "pulse_s"))
         return yrig__bad(r, yjs_get(o, "pulse_s"), f, "an lsl role has no pulse");
+    if (YRIG__EYE(ro->family_id) && yjs_get(o, "pulse_s"))
+        return yrig__bad(r, yjs_get(o, "pulse_s"), f, "family %s has no pulse", ro->family);
     if ((rc = yrig__secs(r, o, "pulse_s", f, &ro->pulse_ns, 1, (int64_t)10000000000LL, false)) != YRIG_OK) return rc;
+    /* ydpx_open() does not check the width; every pulse outside it fails,
+     * and the screen's trigger channel drops that result */
+    if (ro->family_id == YRIG_FAMILY_DPX && ro->pulse_ns >= 0 && !YRIG__DPX_PULSE_OK(ro->pulse_ns))
+        return yrig__bad(r, yjs_get(o, "pulse_s"), f, "a dpx pulse is 100 ns to 4.294967295 s (ysp/dpx.h)");
     opt = yjs_get(o, "options");
     if (opt) {
         const yjs_value* v;
         int64_t baud = 0;
+        uint32_t oi;
         snprintf(f, sizeof f, "roles.%s.options", ro->name);
         if ((rc = yrig__keys(r, opt, f, okeys)) != YRIG_OK) return rc;
         snprintf(f, sizeof f, "roles.%s.options", ro->name);
         if (ro->family_id == YRIG_FAMILY_LSL && (yjs_get(opt, "baud") || yjs_get(opt, "ftdi_latency_s") || yjs_get(opt, "latched")))
             return yrig__bad(r, opt, f, "an lsl role has no serial options (baud, ftdi_latency_s, latched)");
+        for (oi = 0; oi < opt->n; oi++) {   /* each option on the families that take it */
+            const yjs_member* om = &opt->u.members[oi];
+            int k;
+            for (k = 0; okeys[k]; k++)
+                if (strlen(okeys[k]) == om->key_len && memcmp(okeys[k], om->key, om->key_len) == 0) break;
+            if (okeys[k] && !(oallow[k] & fbit)) {
+                snprintf(f, sizeof f, "roles.%s.options.%s", ro->name, okeys[k]);
+                return yrig__bad(r, om->value, f, "family %s has no %s", ro->family, okeys[k]);
+            }
+        }
         snprintf(f, sizeof f, "roles.%s.options.baud", ro->name);
         if ((rc = yrig__int(r, opt, "baud", f, &baud, 1, 10000000, false)) != YRIG_OK) return rc;
         ro->baud = (uint32_t)baud;
@@ -1115,10 +1677,73 @@ static int yrig__role(yrig__rd* r, const yjs_member* m, yrig_role* ro) {
                 if (b->key_len == 0 || b->key_len > 15) return yrig__bad(r, b->value, bf, "a button code is 1 to 15 bytes");
                 for (k = 0; k < b->key_len; k++)
                     if ((unsigned char)b->key[k] < 0x20) return yrig__bad(r, b->value, bf, "a button code has a control character");
+                if (ro->family_id == YRIG_FAMILY_DPX && !yrig__dpx_code(b->key, b->key_len))
+                    return yrig__bad(r, b->value, bf, "a dpx button code is a DIN bit + 1, 1 to 16");
                 if ((rc = yrig__str(r, v, b->key, bf, ro->buttons[i].name, 31, true)) != YRIG_OK) return rc;
                 yrig__copy(ro->buttons[i].code, sizeof ro->buttons[i].code, b->key, b->key_len);
             }
             ro->n_buttons = (int)v->n;
+        }
+        if ((v = yjs_get(opt, "clock")) != NULL) {
+            snprintf(f, sizeof f, "roles.%s.options.clock", ro->name);
+            if (v->type != YJS_STRING || (strcmp(v->u.s, "bracket") != 0 && strcmp(v->u.s, "sdk") != 0))
+                return yrig__bad(r, v, f, "must be \"bracket\" or \"sdk\"");
+            ro->eye.clock = strcmp(v->u.s, "sdk") == 0 ? YRIG_CLOCK_SDK : YRIG_CLOCK_BRACKET;
+        }
+        snprintf(f, sizeof f, "roles.%s.options.max_width_s", ro->name);
+        if ((rc = yrig__secs(r, opt, "max_width_s", f, &ro->eye.max_width_ns, 1, 1000000000, false)) != YRIG_OK) return rc;
+        if ((v = yjs_get(opt, "tcp")) != NULL) {
+            snprintf(f, sizeof f, "roles.%s.options.tcp", ro->name);
+            if (yjs_bool(v, &ro->eye.tcp) != YJS_OK) return yrig__bad(r, v, f, "must be true or false");
+        }
+        if ((v = yjs_get(opt, "model")) != NULL) {
+            int k = 0;
+            snprintf(f, sizeof f, "roles.%s.options.model", ro->name);
+            if (v->type == YJS_STRING)
+                for (k = 0; models[k] && strcmp(models[k], v->u.s) != 0; k++) { }
+            if (v->type != YJS_STRING || !models[k])
+                return yrig__bad(r, v, f, "must be DATAPixx, DATAPixx2, DATAPixx3, VIEWPixx or PROPixx controller (ysp/dpx.h's I/O devices)");
+            yrig__copy(ro->dpx.model, sizeof ro->dpx.model, models[k], strlen(models[k]));
+        }
+        if ((v = yjs_get(opt, "din")) != NULL) {
+            static const char* const dkeys[] = { "box", "sync", "active_low", NULL };
+            int64_t mk[3];
+            int k;
+            snprintf(f, sizeof f, "roles.%s.options.din", ro->name);
+            if ((rc = yrig__keys(r, v, f, dkeys)) != YRIG_OK) return rc;
+            for (k = 0; k < 3; k++) {
+                snprintf(f, sizeof f, "roles.%s.options.din.%s", ro->name, dkeys[k]);
+                if ((rc = yrig__int(r, v, dkeys[k], f, &mk[k], 0, 65535, true)) != YRIG_OK) return rc;
+            }
+            if (mk[0] & mk[1]) {   /* ysp/dpx.h refuses a bit that is both */
+                snprintf(f, sizeof f, "roles.%s.options.din", ro->name);
+                return yrig__bad(r, v, f, "box and sync share a bit");
+            }
+            ro->dpx.din_set = true;
+            ro->dpx.box_bits = (uint32_t)mk[0];
+            ro->dpx.sync_bits = (uint32_t)mk[1];
+            ro->dpx.active_low = (uint32_t)mk[2];
+        }
+        if ((v = yjs_get(opt, "pixel_mode")) != NULL) {
+            int k = 0;
+            snprintf(f, sizeof f, "roles.%s.options.pixel_mode", ro->name);
+            if (v->type == YJS_STRING)
+                for (k = 0; pmodes[k] && strcmp(pmodes[k], v->u.s) != 0; k++) { }
+            if (v->type != YJS_STRING || !pmodes[k]) return yrig__bad(r, v, f, "must be \"off\", \"rgb\", \"gb\" or \"b\"");
+            ro->dpx.pixel_mode = k;   /* YRIG_PIXEL_* in pmodes' order */
+        }
+        {
+            static const char* const bkeys[] = { "debounce", "rear", "ceiling" };
+            bool* dst[3];
+            int k;
+            dst[0] = &ro->dpx.debounce;
+            dst[1] = &ro->dpx.rear;
+            dst[2] = &ro->dpx.ceiling;
+            for (k = 0; k < 3; k++) {
+                if ((v = yjs_get(opt, bkeys[k])) == NULL) continue;
+                snprintf(f, sizeof f, "roles.%s.options.%s", ro->name, bkeys[k]);
+                if (yjs_bool(v, dst[k]) != YJS_OK) return yrig__bad(r, v, f, "must be true or false");
+            }
         }
     }
     if (yjs_get(o, "latency")) {
@@ -1643,6 +2268,25 @@ static yjs_value* yrig__json(yjs_arena* a, const yrig_profile* p) {
             for (k = 0; ok && k < ro->n_buttons; k++) ok = yrig__set_str(a, b, ro->buttons[k].code, ro->buttons[k].name);
             if (ok) ok = yjs_set(a, opt, "buttons", b) == YJS_OK;
         }
+        /* v0.7.0's options, defaults left out; the read-back in
+         * yrig__bytes() refuses one on a family that has none */
+        if (ok && ro->eye.clock == YRIG_CLOCK_SDK) ok = yrig__set_str(a, opt, "clock", "sdk");
+        if (ok && ro->eye.max_width_ns >= 0) ok = yrig__set_secs(a, opt, "max_width_s", ro->eye.max_width_ns);
+        if (ok && ro->eye.tcp) ok = yjs_set(a, opt, "tcp", yjs_new(a, YJS_TRUE)) == YJS_OK;
+        if (ok && ro->dpx.model[0]) ok = yrig__set_str(a, opt, "model", ro->dpx.model);
+        if (ok && ro->dpx.din_set) {
+            yjs_value* dn = yjs_new(a, YJS_OBJECT);
+            ok = dn && yjs_set(a, dn, "box", yjs_new_int(a, ro->dpx.box_bits)) == YJS_OK &&
+                 yjs_set(a, dn, "sync", yjs_new_int(a, ro->dpx.sync_bits)) == YJS_OK &&
+                 yjs_set(a, dn, "active_low", yjs_new_int(a, ro->dpx.active_low)) == YJS_OK && yjs_set(a, opt, "din", dn) == YJS_OK;
+        }
+        if (ok && ro->dpx.debounce) ok = yjs_set(a, opt, "debounce", yjs_new(a, YJS_TRUE)) == YJS_OK;
+        if (ok && ro->dpx.pixel_mode != YRIG_PIXEL_OFF) {
+            static const char* const pm[4] = { "off", "rgb", "gb", "b" };
+            ok = ro->dpx.pixel_mode > 0 && ro->dpx.pixel_mode <= YRIG_PIXEL_B && yrig__set_str(a, opt, "pixel_mode", pm[ro->dpx.pixel_mode]);
+        }
+        if (ok && ro->dpx.rear) ok = yjs_set(a, opt, "rear", yjs_new(a, YJS_TRUE)) == YJS_OK;
+        if (ok && ro->dpx.ceiling) ok = yjs_set(a, opt, "ceiling", yjs_new(a, YJS_TRUE)) == YJS_OK;
         if (ok && opt->n) ok = yjs_set(a, o, "options", opt) == YJS_OK;
         if (ok && ro->pulse_ns >= 0) ok = yrig__set_secs(a, o, "pulse_s", ro->pulse_ns);
         if (ok && ro->latency.set) ok = yjs_set(a, o, "latency", yrig__lb_json(a, &ro->latency, true)) == YJS_OK;
@@ -1799,6 +2443,7 @@ YRIG_API yrig_role* yrig_add(yrig_profile* p, const char* role) {
     yrig__copy(r->name, sizeof r->name, role, strlen(role));
     r->ftdi_latency_ns = -1;
     r->pulse_ns = -1;
+    r->eye.max_width_ns = -1;
     return r;
 }
 
@@ -1815,26 +2460,141 @@ YRIG_API bool yrig_remove(yrig_profile* p, const char* role) {
 YRIG_API int yrig_bind(yrig_profile* p, const char* role, int family, const char* key) {
     yrig_role* r;
     const char* fname;
-    if (!p || !role || !key || !key[0] || strlen(key) >= sizeof r->key ||
-        ((family < 1 || family > YBOX_FAMILY_LAST) && family != YRIG_FAMILY_LSL))
-        return YRIG_ERR_ARG;
-    if ((family == YRIG_FAMILY_LSL) != (strncmp(key, "lsl:", 4) == 0) || strchr(key, '\'')) return YRIG_ERR_ARG;
+    char host[64], serial[64];
+    int32_t port = 0;
+    if (!p || !role || !key || !key[0] || strlen(key) >= sizeof r->key || !yrig_family_name(family)[0]) return YRIG_ERR_ARG;
+    /* the key's prefix names the family, or none for a ysp/box.h family */
+    if (yrig__key_family(key) != (YRIG__XFAM(family) ? family : 0) || strchr(key, '\'')) return YRIG_ERR_ARG;
+    host[0] = serial[0] = '\0';
+    if (YRIG__EYE(family) && !yrig__eye_key(family, key, host, &port, serial)) return YRIG_ERR_ARG;
+    if (family == YRIG_FAMILY_DPX && strlen(key) >= 80) return YRIG_ERR_ARG;
     r = yrig_find(p, role);
     if (!r && p->n_roles >= YRIG_MAX_ROLES) return YRIG_ERR_FULL;
     if (!r && !(r = yrig_add(p, role))) return YRIG_ERR_ARG;
-    fname = family == YRIG_FAMILY_LSL ? "lsl" : ybox_family_name(family);
+    /* another family's button codes mean other buttons, and its pulse may
+     * be one ysp/dpx.h cannot send */
+    if (family == YRIG_FAMILY_DPX && r->family_id != YRIG_FAMILY_DPX) {
+        r->n_buttons = 0;
+        if (r->pulse_ns >= 0 && !YRIG__DPX_PULSE_OK(r->pulse_ns)) r->pulse_ns = -1;
+    }
+    fname = yrig_family_name(family);
     yrig__copy(r->family, sizeof r->family, fname, strlen(fname));
     r->family_id = family;
     yrig__copy(r->key, sizeof r->key, key, strlen(key));
+    /* the options the new family refuses go; the others stay, as a
+     * rebinding to another box of the same wiring keeps its button map */
     if (family != YBOX_MMBTS) r->latched = false;
-    if (family == YRIG_FAMILY_LSL) {   /* no serial options, no pulse */
+    if (YRIG__XFAM(family)) {   /* no serial options */
         r->baud = 0;
         r->ftdi_latency_ns = -1;
-        r->pulse_ns = -1;
     }
+    if (family == YRIG_FAMILY_LSL || YRIG__EYE(family)) r->pulse_ns = -1;
+    if (YRIG__EYE(family)) r->n_buttons = 0;
+    memcpy(r->eye.host, host, sizeof host);
+    memcpy(r->eye.serial, serial, sizeof serial);
+    r->eye.port = port;
+    if (family != YRIG_FAMILY_EYELINK) r->eye.clock = YRIG_CLOCK_BRACKET;
+    if (!YRIG__EYE(family)) r->eye.max_width_ns = -1;
+    if (family != YRIG_FAMILY_PUPIL_NEON) r->eye.tcp = false;
+    if (family != YRIG_FAMILY_DPX) memset(&r->dpx, 0, sizeof r->dpx);
     memset(&r->latency, 0, sizeof r->latency);   /* measured on the old device */
     memset(&r->bounds, 0, sizeof r->bounds);
     return YRIG_OK;
+}
+
+YRIG_API int yrig_set_option(yrig_profile* p, const char* role, const char* name, const char* value, char* err, size_t cap) {
+    yjs_arena a;
+    yjs_value *root, *ro, *opt, *v = NULL;
+    yjs_error je;
+    yjs_opts jo;
+    yrig__rd rd;
+    yrig_role* r;
+    yrig_role* nr;
+    yjs_member m;
+    size_t k;
+    int rc;
+    if (!p || !role || !name || !value) return yrig__err(err, cap, YRIG_ERR_ARG, "yrig_set_option: NULL");
+    if (err && cap) err[0] = '\0';
+    if (!(r = yrig_find(p, role))) return yrig__err(err, cap, YRIG_ERR_MISSING, "the profile has no role \"%.40s\"", role);
+    if (!yrig__name_ok(name, 31, false)) return yrig__err(err, cap, YRIG_ERR_ARG, "\"%.40s\" is not an option name", name);
+    /* the reader's messages; checked here as well because a null for a
+     * name the role cannot hold removes nothing, and the reader then
+     * passes */
+    for (k = 0; yrig__okeys[k] && strcmp(yrig__okeys[k], name) != 0; k++) {}
+    if (!yrig__okeys[k])
+        return yrig__err(err, cap, YRIG_ERR_FORMAT, "the profile in memory: roles.%s.options: unknown key \"%s\"", r->name, name);
+    if (!(yrig__oallow[k] & yrig__fbit(yrig_family_id(r->family))))
+        return yrig__err(err, cap, YRIG_ERR_FORMAT, "the profile in memory: roles.%s.options.%s: family %s has no %s", r->name, name,
+                         r->family, name);
+    /* a profile holds at most YRIG_MAX_BYTES, so a larger value can never
+     * be written; below it, a value can still fill the check's arena */
+    if (strlen(value) > YRIG_MAX_BYTES)
+        return yrig__err(err, cap, YRIG_ERR_FORMAT, "roles.%s.options.%s: larger than %u bytes, a profile's limit", r->name, name,
+                         (unsigned)YRIG_MAX_BYTES);
+    nr = (yrig_role*)malloc(sizeof *nr);
+    if (!nr) return yrig__err(err, cap, YRIG_ERR_IO, "out of memory");
+    yjs_arena_init_heap(&a, (size_t)16 << 20);
+#define YRIG__SO_BIG() yrig__err(err, cap, YRIG_ERR_FORMAT, "roles.%s.options.%s: too large to check (16 MB of parsed JSON)", r->name, name)
+    /* the reader's own checks on the role as it would be written, so a
+     * setter cannot hold a value the next load refuses */
+    root = yrig__json(&a, p);
+    ro = root ? yjs_get(yjs_get(root, "roles"), role) : NULL;
+    rc = ro ? YRIG_OK : yrig__err(err, cap, YRIG_ERR_FORMAT, "the profile has a value its format cannot hold");
+    if (rc == YRIG_OK) {
+        memset(&jo, 0, sizeof jo);
+        jo.max_depth = 4;
+        if (yjs_parse(&a, value, strlen(value), &jo, &v, &je) != YJS_OK) {
+            v = NULL;
+            /* a bare word is the string itself; broken JSON is refused */
+            if (!strchr("{[\"", value[strspn(value, " \t\r\n")]) || !value[strspn(value, " \t\r\n")])
+                v = yjs_new_stringz(&a, value);
+            else if (je.code == YJS_ERR_NOMEM) rc = YRIG__SO_BIG();
+            else rc = yrig__err(err, cap, YRIG_ERR_FORMAT, "roles.%s.options.%s: column %u: %s", r->name, name, (unsigned)je.column, je.msg);
+        }
+    }
+    if (rc == YRIG_OK) {
+        opt = yjs_get(ro, "options");
+        if (!opt && v && v->type != YJS_NULL && ((opt = yjs_new(&a, YJS_OBJECT)) == NULL || yjs_set(&a, ro, "options", opt) != YJS_OK)) opt = NULL;
+        /* the arena's limit, not the machine's memory: the value's fault */
+        if (!v || (!opt && v->type != YJS_NULL)) rc = YRIG__SO_BIG();
+        else if (v->type != YJS_NULL) rc = yjs_set(&a, opt, name, v) == YJS_OK ? YRIG_OK : YRIG__SO_BIG();
+        else if (opt)
+            for (k = 0; k < opt->n; k++)
+                if (strcmp(opt->u.members[k].key, name) == 0) {
+                    memmove(&opt->u.members[k], &opt->u.members[k + 1], (opt->n - k - 1) * sizeof(yjs_member));
+                    opt->n--;
+                    break;
+                }
+    }
+    if (rc == YRIG_OK) {
+        memset(&rd, 0, sizeof rd);
+        rd.what = "the profile in memory";
+        rd.err = err;
+        rd.cap = cap;
+        memset(&m, 0, sizeof m);
+        m.key = r->name;
+        m.key_len = (uint32_t)strlen(r->name);
+        m.value = ro;
+        memset(nr, 0, sizeof *nr);
+        rc = yrig__role(&rd, &m, nr);
+    }
+    yjs_arena_free(&a);
+#undef YRIG__SO_BIG
+    if (rc == YRIG_OK) {
+        /* the options only: the key, family and loopbacks stay as they
+         * are, so an edited key still meets yrig_eye_desc()'s check */
+        r->baud = nr->baud;
+        r->latched = nr->latched;
+        r->ftdi_latency_ns = nr->ftdi_latency_ns;
+        r->n_buttons = nr->n_buttons;
+        memcpy(r->buttons, nr->buttons, sizeof r->buttons);
+        r->eye.clock = nr->eye.clock;
+        r->eye.max_width_ns = nr->eye.max_width_ns;
+        r->eye.tcp = nr->eye.tcp;
+        r->dpx = nr->dpx;
+    }
+    free(nr);
+    return rc;
 }
 
 YRIG_API double yrig_ppd(const yrig_profile* p) {
@@ -1925,6 +2685,11 @@ YRIG_API int yrig_desc(const yrig_profile* p, const char* role, ydev_desc* d, ch
     if (fam == YRIG_FAMILY_LSL)
         return yrig__err(err, cap, YRIG_ERR_FORMAT, "roles.%s is an LSL stream: start it with ysp/net.h and the role's key",
                          r->name);
+    if (YRIG__EYE(fam))
+        return yrig__err(err, cap, YRIG_ERR_FORMAT, "roles.%s is an eye tracker (%s): open it with ysp/eye.h (yrig_eye_desc())", r->name,
+                         r->family);
+    if (fam == YRIG_FAMILY_DPX)
+        return yrig__err(err, cap, YRIG_ERR_FORMAT, "roles.%s is a VPixx device: open it with ysp/dpx.h (yrig_dpx_desc())", r->name);
     d->role = r->name;
     d->family = fam;
     d->key = r->key;
@@ -1954,7 +2719,9 @@ YRIG_API bool yrig_open_device(ydev_device* dev, const yrig_profile* p, const ch
 /* Tier 1 with the role's bounds when they checked and fam maps a device
  * clock; else tier UNKNOWN. */
 static yin_source yrig__tier(const yrig_role* r, int fam, yin_source s) {
-    bool clock = fam == YRIG_FAMILY_LSL || (fam >= 1 && fam <= YBOX_FAMILY_LAST && (ybox_caps(fam) & YBOX_CAP_IN));
+    /* lsl: the sender's clock, mapped by ysp/net.h; eye trackers and dpx:
+     * the device's clock, mapped by ysp/eye.h's and ysp/dpx.h's fits */
+    bool clock = YRIG__XFAM(fam) || (fam >= 1 && fam <= YBOX_FAMILY_LAST && (ybox_caps(fam) & YBOX_CAP_IN));
     s.tier = (uint8_t)YIN_TIER_UNKNOWN;
     s.lo_ns = s.hi_ns = 0;
     if (r && r->bounds.set && r->bounds.check == YRIG_CHECK_OK && clock && yrig__family_id(r->family) == fam) {

@@ -3,7 +3,7 @@
  *   eye_pupil_test unit
  *       the wire formats on fixed vectors (no network)
  *   eye_pupil_test core PORT OUT.tsv normal|die|freeze|big|negative|hostile|slowclose
- *   eye_pupil_test neon PORT OUT.tsv tcp|udp normal|die|freeze|unplugged|noevents|slowclose
+ *   eye_pupil_test neon PORT OUT.tsv tcp|udp normal|die|freeze|unplugged|noevents|slowclose|swap|wrongunit|longserial
  *       the backend through the public API (yeye_open ... yeye_close)
  *       against tests/eye/mock_pupil_core.py or mock_neon.py;
  *       tests/eye/run_pupil_tests.py starts the mocks and compares OUT.tsv
@@ -324,6 +324,48 @@ static void unit_rtp(void) {
     /* era 1: 2036-02-08 */
     CHECK(yeye__pl_ntp_unix_ns(100u, 0) == (100LL + 4294967296LL - 2208988800LL) * 1000000000LL);
     CHECK(yeye__pl_rtcp_sr(c, 35, &sr) == YEYE__PL_E_SHORT);
+}
+
+/* desc.serial (v0.2.0): refused at open where the backend reports no
+ * serial; a module serial that does not fit 63 characters is dropped. */
+static void unit_serial(void) {
+    static yeye_tracker e;
+    static const char* const fmt = "{\"message\": \"Success\", \"result\": [{\"model\": \"Phone\", \"data\": "
+        "{\"device_id\": \"x\"}}, {\"model\": \"Hardware\", \"data\": {\"module_serial\": \"%s\"}}]}";
+    char body[512], ser[80];
+    yeye__pl_neon_status st;
+    yeye_desc d;
+    memset(&d, 0, sizeof d);
+    d.backend = YEYE_BACKEND_PUPIL_CORE;
+    d.device = 1;
+    d.manual = true;
+    d.serial = "ABC";
+    CHECK(!yeye_open(&e, &d));
+    CHECK(strstr(yeye_error(&e), "desc.serial: pupil_core reports no serial") != NULL);
+    d.serial = "";   /* empty: any unit */
+    CHECK(yeye_open(&e, &d));
+    yeye_close(&e);
+    d.backend = YEYE_BACKEND_PUPIL_NEON;
+    d.address = "127.0.0.1";
+    memset(ser, 'A', 64);
+    ser[64] = '\0';
+    d.serial = ser;
+    CHECK(!yeye_open(&e, &d));
+    CHECK(strstr(yeye_error(&e), "desc.serial: at most 63 characters") != NULL);
+    ser[63] = '\0';
+    CHECK(yeye_open(&e, &d));
+    yeye_close(&e);
+    /* the status: 63 characters kept, 64 and 70 dropped, not cut */
+    ser[63] = '\0';
+    snprintf(body, sizeof body, fmt, ser);
+    CHECK(yeye__pl_neon_status_parse(body, strlen(body), &st) == 0 && strcmp(st.module_serial, ser) == 0 && !st.serial_long);
+    memset(ser, 'B', 70);
+    ser[70] = '\0';
+    snprintf(body, sizeof body, fmt, ser);
+    CHECK(yeye__pl_neon_status_parse(body, strlen(body), &st) == 0 && st.module_serial[0] == 0 && st.serial_long);
+    ser[64] = '\0';
+    snprintf(body, sizeof body, fmt, ser);
+    CHECK(yeye__pl_neon_status_parse(body, strlen(body), &st) == 0 && st.module_serial[0] == 0 && st.serial_long);
 }
 
 static void unit_neon(void) {
@@ -887,6 +929,7 @@ static int run_core(int port, const char* sc) {
     CHECK(strcmp(info.model, "Pupil Capture 3.5.1") == 0);
     CHECK(info.units == YEYE_UNITS_SCENE_NORM && info.pupil_unit == YEYE_PUPIL_MM && info.calibration);
     CHECK(info.scene_w == 0 && info.backend == YEYE_BACKEND_PUPIL_CORE);
+    CHECK(info.serial[0] == '\0');   /* Pupil Remote reports no unit (v0.2.0) */
     CHECK(yeye_file_open(&e, "S01", YRT_S(1)) == YEYE_ERR_NA);
     CHECK(yeye_cal_key(&e, 'c') == YEYE_OK);   /* queued; the backend refuses it */
     if (strcmp(sc, "hostile") == 0) {
@@ -964,6 +1007,82 @@ static int run_core(int port, const char* sc) {
     return 0;
 }
 
+/* desc.serial (v0.2.0) against the mock's module serial: "wrongunit" names
+ * another unit, "longserial" the first 63 of a 70-character serial (the
+ * mock runs with --serial of 70), "swap" the mock's own until the mock
+ * reports another after a freeze: each ends FAILED before any sample of
+ * the other unit. */
+static int run_neon_unit(int port, int tcp, const char* sc) {
+    static yeye_tracker e;
+    static const char long70[] = "LONG-SERIAL-0123456789012345678901234567890123456789012345678901234567";
+    char want[64];
+    yeye_stream st;
+    yeye_desc d;
+    yeye_info info;
+    yeye_stats stats;
+    uint64_t at_lost = 0;
+    int64_t end;
+    int saw_lost = 0, rc;
+    yeye_stream_init(&st, g_mem, sizeof g_mem);
+    base(&d, YEYE_BACKEND_PUPIL_NEON, port, &st);
+    d.neon_tcp = tcp != 0;
+    d.silent_ns = YRT_MS(500);
+    d.retry_ns = YRT_MS(200);
+    if (strcmp(sc, "longserial") == 0) {
+        CHECK(strlen(long70) == 70);
+        memcpy(want, long70, 63);
+        want[63] = '\0';
+        d.serial = want;
+    } else {
+        d.serial = strcmp(sc, "swap") == 0 ? "MOCK-MODULE-1" : "NOT-THIS-UNIT";
+    }
+    CHECK(yeye_open(&e, &d));
+    if (strcmp(sc, "swap") == 0) {
+        rc = yeye_wait_running(&e, YRT_S(5));
+        CHECK(rc == YEYE_RUNNING);
+        yeye_info_get(&e, &info);
+        CHECK(strcmp(info.serial, "MOCK-MODULE-1") == 0);
+    }
+    end = yrt_now_ns() + YRT_S(10);
+    while (yrt_now_ns() < end && yeye_state(&e) != YEYE_FAILED) {
+        if (!saw_lost && yeye_state(&e) == YEYE_LOST) {
+            saw_lost = 1;
+            yeye_stats_get(&e, &stats);
+            at_lost = stats.samples;
+        }
+        yrt_sleep_ns(YRT_MS(2));
+    }
+    yeye_stats_get(&e, &stats);
+    printf("neon %s: %s; samples %llu (%llu at LOST), opens %u\n", sc, yeye_error(&e), (unsigned long long)stats.samples,
+           (unsigned long long)at_lost, (unsigned)stats.opens);
+    CHECK(yeye_state(&e) == YEYE_FAILED);
+    CHECK(yeye_wait_running(&e, 0) == YEYE_ERR_STATE);
+    /* the info names the unit that answered, as the error does */
+    yeye_info_get(&e, &info);
+    printf("neon %s: info.serial \"%s\" after FAILED\n", sc, info.serial);
+    CHECK(strcmp(info.serial, strcmp(sc, "swap") == 0 ? "MOCK-MODULE-2" : strcmp(sc, "longserial") == 0 ? "" : "MOCK-MODULE-1") == 0);
+    if (strcmp(sc, "swap") == 0) {
+        CHECK(saw_lost && stats.samples == at_lost && stats.opens == 1);
+        CHECK(strstr(yeye_error(&e), "is unit MOCK-MODULE-2; desc.serial names MOCK-MODULE-1") != NULL);
+    } else {
+        CHECK(stats.samples == 0 && stats.opens == 0);
+        CHECK(strstr(yeye_error(&e), strcmp(sc, "longserial") == 0 ? "is unit (no serial of 1 to 63 characters)"
+                                                                     : "is unit MOCK-MODULE-1; desc.serial names NOT-THIS-UNIT") != NULL);
+    }
+    yeye_close(&e);
+    if (strcmp(sc, "longserial") == 0) {
+        /* without desc.serial the unit runs, with no serial kept */
+        d.serial = NULL;
+        CHECK(yeye_open(&e, &d));
+        CHECK(yeye_wait_running(&e, YRT_S(5)) == YEYE_RUNNING);
+        yeye_info_get(&e, &info);
+        CHECK(info.serial[0] == '\0');
+        yeye_close(&e);
+    }
+    put_events();
+    return 0;
+}
+
 static int run_neon(int port, int tcp, const char* sc) {
     static yeye_tracker e;
     yeye_stream st;
@@ -973,6 +1092,8 @@ static int run_neon(int port, int tcp, const char* sc) {
     int n = 0, host_time = 0, back = 0, rc;
     int64_t prev = INT64_MIN, start;
     int normal = strcmp(sc, "normal") == 0;
+    if (strcmp(sc, "swap") == 0 || strcmp(sc, "wrongunit") == 0 || strcmp(sc, "longserial") == 0)
+        return run_neon_unit(port, tcp, sc);
     yeye_stream_init(&st, g_mem, sizeof g_mem);
     base(&d, YEYE_BACKEND_PUPIL_NEON, port, &st);
     d.neon_tcp = tcp != 0;
@@ -993,6 +1114,7 @@ static int run_neon(int port, int tcp, const char* sc) {
            info.units, info.scene_w, info.scene_h);
     CHECK(info.units == YEYE_UNITS_SCENE_PX && info.scene_w == 1600 && info.scene_h == 1200);
     CHECK(info.pupil_unit == YEYE_PUPIL_MM && !info.calibration && strstr(info.model, "Neon") == info.model);
+    CHECK(strcmp(info.serial, "MOCK-MODULE-1") == 0);   /* the mock's module serial (v0.2.0) */
     CHECK(yeye_cal_start(&e, YEYE_CAL_CALIBRATE, 0.0f, 0.0f) == YEYE_ERR_NA);
     CHECK(yeye_command(&e, "x", NULL, 0, YRT_S(1)) == YEYE_ERR_NA);
     if (strcmp(sc, "noevents") == 0) {
@@ -1104,6 +1226,7 @@ int main(int argc, char** argv) {
         unit_sdp_url();
         unit_rtp();
         unit_neon();
+        unit_serial();
         unit_merge();
         unit_hostile_rep();
         unit_http_keep();

@@ -3,8 +3,15 @@
  * ysp/rt.h, ysp/box.h and ysp/serial.h). CMake and CI build this as C11
  * with warnings as errors; rigfile.cpp builds the same source as C++17. It
  * reads a profile from text, writes it back, fills a desc and opens and
- * closes a manual instance whose port never opens, and returns 0. */
+ * closes a manual instance whose port never opens, and returns 0. v0.7.0:
+ * ysp/dpx.h (with its implementation, which yrig_dpx_setup() calls) and
+ * ysp/eye.h (declarations: its glue fills a desc only) come after it, and
+ * this header again adds the glue, which fills both descs. */
 #define YSP_RIGFILE_IMPLEMENTATION
+#include "ysp/rigfile.h"
+#define YSP_DPX_IMPLEMENTATION
+#include "ysp/dpx.h"
+#include "ysp/eye.h"
 #include "ysp/rigfile.h"
 
 #include <string.h>
@@ -15,6 +22,9 @@
 typedef struct rigfile_api {
     const char* (*version)(void);
     const char* (*check_name)(int);
+    const char* (*family_name)(int);
+    int  (*family_id)(const char*);
+    bool (*eye_key)(int, const char*, char*, int32_t*, char*);
     int  (*dir)(char*, size_t);
     int  (*path)(const char*, const char*, char*, size_t);
     int  (*load)(yrig_profile*, const char*, char*, size_t);
@@ -29,6 +39,7 @@ typedef struct rigfile_api {
     yrig_role* (*add)(yrig_profile*, const char*);
     bool (*remove)(yrig_profile*, const char*);
     int  (*bind)(yrig_profile*, const char*, int, const char*);
+    int  (*set_option)(yrig_profile*, const char*, const char*, const char*, char*, size_t);
     int  (*store_loopback)(const char*, const void*, size_t, char[65], char*, size_t);
     int  (*read_latency)(const char*, size_t, yrig_loopback*, char*, size_t);
     int  (*read_loopback)(const char*, size_t, yrig_loopback*, char*, size_t);
@@ -46,10 +57,20 @@ typedef struct rigfile_api {
     const char* (*adapter_name)(int);
 } rigfile_api;
 
+/* The glue (v0.7.0), the same way. */
+typedef struct rigfile_glue {
+    int (*eye_desc)(const yrig_profile*, const char*, yeye_desc*, char*, size_t);
+    int (*dpx_desc)(const yrig_profile*, const char*, ydpx_desc*, char*, size_t);
+    int (*dpx_setup)(const yrig_profile*, const char*, ydpx_dev*, char*, size_t);
+} rigfile_glue;
+
+static const rigfile_glue g_glue = { yrig_eye_desc, yrig_dpx_desc, yrig_dpx_setup };
+
 static const rigfile_api g_api = {
-    yrig_version, yrig_check_name, yrig_dir, yrig_path, yrig_load, yrig_load_file,
+    yrig_version, yrig_check_name, yrig_family_name, yrig_family_id, yrig_eye_key, yrig_dir, yrig_path, yrig_load,
+    yrig_load_file,
     yrig_parse, yrig_save, yrig_save_file, yrig_init, yrig_write, yrig_hash,
-    yrig_find, yrig_add, yrig_remove, yrig_bind, yrig_store_loopback,
+    yrig_find, yrig_add, yrig_remove, yrig_bind, yrig_set_option, yrig_store_loopback,
     yrig_read_latency, yrig_read_loopback, yrig_sha256, yrig_desc, yrig_open_device, yrig_source,
     yrig_source_role, yrig_ppd, yrig_find_signal, yrig_add_signal, yrig_remove_signal, yrig_units_factor,
     yrig_units_name, yrig_adapter_name
@@ -68,6 +89,23 @@ int main(void) {
     if (g_api.parse(&g_prof, text, sizeof text - 1, NULL, err, sizeof err) != YRIG_OK) return 1;
     if (g_api.write(&g_prof, out, sizeof out) == 0 || g_api.hash(&g_prof, hash) != YRIG_OK) return 2;
     if (g_api.ppd(&g_prof) != 0.0) return 6;   /* v0.5.0: no view, no degrees */
+    {   /* v0.7.0: an eye tracker and a VPixx device, their descs filled */
+        yeye_desc e;
+        ydpx_desc x;
+        memset(&e, 0, sizeof e);
+        memset(&x, 0, sizeof x);
+        if (g_api.bind(&g_prof, "eye", g_api.family_id("pupil_core"), "pupil_core:127.0.0.1:50020") != YRIG_OK ||
+            g_api.bind(&g_prof, "vpixx", YRIG_FAMILY_DPX, "dpx:") != YRIG_OK || strcmp(g_api.family_name(YRIG_FAMILY_DPX), "dpx") != 0 ||
+            !g_api.eye_key(YRIG_FAMILY_PUPIL_NEON, "pupil_neon:10.0.0.2:8080/M1", NULL, NULL, NULL) ||
+            g_api.set_option(&g_prof, "vpixx", "pixel_mode", "gb", err, sizeof err) != YRIG_OK ||
+            g_api.set_option(&g_prof, "eye", "clock", "sdk", err, sizeof err) != YRIG_ERR_FORMAT)
+            return 8;
+        if (g_glue.eye_desc(&g_prof, "eye", &e, err, sizeof err) != YRIG_OK || e.backend != YEYE_BACKEND_PUPIL_CORE || e.port != 50020 ||
+            g_glue.dpx_desc(&g_prof, "vpixx", &x, err, sizeof err) != YRIG_OK || strcmp(x.key, "dpx:") != 0 ||
+            g_glue.dpx_setup(&g_prof, "eye", NULL, err, sizeof err) != YRIG_ERR_FORMAT)
+            return 8;
+        if (!g_api.remove(&g_prof, "eye") || !g_api.remove(&g_prof, "vpixx")) return 8;
+    }
     {   /* v0.6.0: a signal, written and hashed */
         yrig_signal* s = g_api.add_signal(&g_prof, "hand");
         if (!s || g_api.find_signal(&g_prof, "hand") != s) return 7;

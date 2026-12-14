@@ -447,11 +447,18 @@ static void test_run(int rate, double ppm, int seconds, int newest_readers) {
     d.ring = &g_ring;
     d.stream = &g_stream;
     d.sink = sink;
+    /* desc.serial on a backend that reports none: refused at open, before
+     * the library connects (v0.2.0) */
+    d.serial = "SN-1";
+    CHECK(!yeye_open(e, &d));
+    CHECK(strstr(yeye_error(e), "desc.serial: eyelink reports no serial") != NULL && F->opens == 0);
+    d.serial = NULL;
     CHECK(yeye_open(e, &d));
     CHECK(yeye_wait_running(e, YRT_S(2)) == YEYE_RUNNING);
     yeye_info_get(e, &info);
     CHECK(info.kind == 3);
     CHECK(strcmp(info.model, "EYELINK CL 6.12") == 0);
+    CHECK(info.serial[0] == '\0');   /* libeyelink_core reports no serial (v0.2.0) */
     CHECK(strcmp(info.lib, "2.0.0.fake") == 0);
     CHECK(info.units == YEYE_UNITS_SCREEN_PX);
     CHECK(info.pupil_unit == YEYE_PUPIL_ARBITRARY);

@@ -116,7 +116,7 @@ quality of both. Feeding an event allocates nothing.
 ### Eye trackers: ysp.eye, ysp_eye
 
 This section is reference and explanation. `ysp-eye` and the MEX function
-`ysp_eye` wrap [ysp/eye.h](../include/ysp/eye.h) v0.1.0: EyeLink, Pupil
+`ysp_eye` wrap [ysp/eye.h](../include/ysp/eye.h) v0.2.0: EyeLink, Pupil
 Labs Neon and Pupil Labs Core on the ysp_rt clock. Both include
 `bindings/python/ysp_eye/ysp_eye_bind.h` (the event queue, the open with
 its buffers, and the controls of the fake libeyelink_core) and compile the
@@ -903,9 +903,10 @@ v0.8.1), and `ysp-audio` is 0.7.2, the header's. The adaptive MEX
 functions and `ysp_color` have no number of their own: `'version'`
 returns the header's.
 
-`ysp-eye` is 0.1.0, the header's (2026-12-13). `ysp_eye('version')`
-returns 1.0.0, and its second output is the version of `ysp/eye.h`.
-`ysp-dpx` 0.1.1 is `ysp/dpx.h` v0.1.1 (2026-12-13). `ysp_dpx('version')`
+`ysp-eye` is 0.2.0, the header's (2026-12-13; `info()["serial"]`).
+`ysp_eye('version')` returns 1.1.0 (`info.serial`), and its second
+output is the version of `ysp/eye.h`.
+`ysp-dpx` 0.1.2 is `ysp/dpx.h` v0.1.2 (2026-12-13: Pixel Mode on each device; 0.1.1 the M16 words). `ysp_dpx('version')`
 returns 1.0.0, and its second output is the version of the header.
 
 `ysp-vis` is 0.21.0.1 (2026-12-13: `ysp/gfx.h` 0.23.1, M16 (`mono_pp`) on an

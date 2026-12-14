@@ -91,6 +91,7 @@ def test_neon(neon):
         info = eye.info()
         assert info["units"] == ye.UNITS_SCENE_PX and (info["scene_w"], info["scene_h"]) == (1600, 1200)
         assert not info["calibration"]
+        assert info["serial"] == "MOCK-MODULE-1"   # the mock's module serial
         # Pupil devices send samples without a recording
         assert wait_for(lambda: eye.newest() is not None, 5.0)
         time.sleep(0.5)
@@ -116,6 +117,23 @@ def test_neon(neon):
         assert all(e.device == 4 and e.kind == ye.KIND_EYE for e in ev)
     paths = [r["path"] for r in jsonl(log) if r.get("kind") == "http"]
     assert "/api/recording:start" in paths and "/api/recording:stop_and_save" in paths
+
+
+def test_neon_serial(neon):
+    ports, _ = neon
+    with ye.Tracker("neon", address="127.0.0.1", port=ports["http"], no_elevate=True,
+                    serial="MOCK-MODULE-1") as eye:
+        assert eye.wait_running(10.0), eye.error
+        assert eye.info()["serial"] == "MOCK-MODULE-1"
+    # another unit at the address: FAILED before a sample, no retry
+    with ye.Tracker("neon", address="127.0.0.1", port=ports["http"], no_elevate=True,
+                    serial="MOCK-MODULE-2") as eye:
+        with pytest.raises(ye.Error, match="MOCK-MODULE-1"):
+            eye.wait_running(10.0)
+        assert eye.state == ye.FAILED
+        assert eye.newest() is None
+    with pytest.raises(ye.Error, match="63"):
+        ye.Tracker("neon", address="127.0.0.1", port=ports["http"], no_elevate=True, serial="S" * 64)
 
 
 def test_neon_lost(tmp_path):

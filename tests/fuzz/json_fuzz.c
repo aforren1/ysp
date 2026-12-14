@@ -7,7 +7,11 @@
  *   1  the same into a heap arena with a 64 KB limit and max_depth from
  *      the second byte
  *   2  yrig_parse() of a rig profile; on success its canonical bytes are
- *      parsed again and must give the same bytes
+ *      parsed again and must give the same bytes. An input
+ *      "profile\0name\0value" also calls yrig_set_option() (ysp/rigfile.h
+ *      v0.7.0) on the role that the second byte picks: a refusal must
+ *      leave the profile as it was, a value set must write and read back
+ *      (a profile holds no NUL, so other inputs are the profile alone)
  *   3  yrig_read_latency() of an output latency file and
  *      yrig_read_loopback() of any loopback file (ysp/rigfile.h v0.4.0),
  *      which must agree on an output latency file; and
@@ -135,6 +139,34 @@ static void round_trip(const yjs_value* v) {
     if (n2 == 0 || n2 > n1) abort();
 }
 
+static yrig_profile g_q;
+static char g_opt[4096];
+
+static void fuzz_option(uint8_t pick, const char* s, size_t n) {
+    const char* z = (const char*)memchr(s, 0, n);
+    char name[64], err[256];
+    size_t nn, vn, n1, n2;
+    int rc;
+    if (!z || (size_t)(z - s) >= sizeof name) return;
+    nn = (size_t)(z - s);
+    memcpy(name, s, nn);
+    name[nn] = '\0';
+    vn = n - nn - 1;
+    if (vn >= sizeof g_opt) return;
+    memcpy(g_opt, z + 1, vn);   /* the value ends at its first NUL */
+    g_opt[vn] = '\0';
+    memcpy(&g_q, &g_p, sizeof g_p);
+    rc = yrig_set_option(&g_p, g_p.role[pick % g_p.n_roles].name, name, g_opt, err, sizeof err);
+    if (rc != YRIG_OK) {
+        if (!err[0] || memcmp(&g_q, &g_p, sizeof g_p) != 0) abort();
+        return;
+    }
+    n1 = yrig_write(&g_p, g_t1, sizeof g_t1);
+    if (n1 == 0 || n1 >= sizeof g_t1 || yrig_parse(&g_q, g_t1, n1, NULL, err, sizeof err) != YRIG_OK) abort();
+    n2 = yrig_write(&g_q, g_t2, sizeof g_t2);
+    if (n1 != n2 || memcmp(g_t1, g_t2, n1) != 0) abort();
+}
+
 int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size);
 int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     const char* t;
@@ -168,16 +200,19 @@ int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         }
         yjs_arena_free(&a);
     } break;
-    case 2:
-        if (yrig_parse(&g_p, t, n, NULL, err, sizeof err) == YRIG_OK) {
+    case 2: {
+        const char* z = (const char*)memchr(t, 0, n);
+        size_t pn = z ? (size_t)(z - t) : n;
+        if (yrig_parse(&g_p, t, pn, NULL, err, sizeof err) == YRIG_OK) {
             size_t n1 = yrig_write(&g_p, g_t1, sizeof g_t1), n2;
             if (n1 == 0 || n1 >= sizeof g_t1 || yrig_parse(&g_p, g_t1, n1, NULL, err, sizeof err) != YRIG_OK) abort();
             n2 = yrig_write(&g_p, g_t2, sizeof g_t2);
             if (n1 != n2 || memcmp(g_t1, g_t2, n1) != 0) abort();
+            if (z && g_p.n_roles > 0) fuzz_option(data[1], z + 1, n - pn - 1);
         } else if (!err[0] || g_p.n_roles != 0) {
             abort();
         }
-        break;
+    } break;
     default: {
         yrig_loopback lb;
         int64_t i;
@@ -231,6 +266,21 @@ static void put(const char* dir, const char* name, uint8_t a, uint8_t b, const c
     fclose(f);
 }
 
+/* "profile\0name\0value", for target 2's yrig_set_option() */
+static void put_option(const char* dir, const char* name, uint8_t role, const char* p, const char* opt, const char* value) {
+    char path[1024];
+    FILE* f;
+    snprintf(path, sizeof path, "%s/%s", dir, name);
+    f = fopen(path, "wb");
+    if (!f) { perror(path); exit(1); }
+    fputc(2, f);
+    fputc(role, f);
+    fwrite(p, 1, strlen(p) + 1, f);
+    fwrite(opt, 1, strlen(opt) + 1, f);
+    fwrite(value, 1, strlen(value), f);
+    fclose(f);
+}
+
 int main(int argc, char** argv) {
     static const char* const docs[] = {
         "{\"a\": [1, -2.5e3, true, false, null, \"x\\u00e9\\ud83d\\ude00\"], \"b\": {\"c\": {}}, \"\": []}",
@@ -262,6 +312,14 @@ int main(int argc, char** argv) {
         "\"bounds\": {\"hi\": [20, 15.5], \"lo\": [-20, -15]}, \"device\": \"click\", \"late_s\": 0.004, \"per_count\": "
         "[0.0078125, -0.0078125], \"units\": \"display_cm\"}}, \"view\": {\"distance_mm\": 570, \"width_mm\": 518.4, "
         "\"width_px\": 1920}, \"written\": \"2026-11-16T10:00:00Z\"}";
+    static const char profile7[] =   /* ysp/rigfile.h v0.7.0: eye trackers and a VPixx device */
+        "{\"format\": \"ysp-rig 1\", \"rig\": \"v07\", \"roles\": {\"core\": {\"family\": \"pupil_core\", \"key\": "
+        "\"pupil_core:[::1]:50020\"}, \"eye\": {\"family\": \"eyelink\", \"key\": \"eyelink:100.1.1.1\", \"options\": "
+        "{\"clock\": \"sdk\", \"max_width_s\": 0.002}}, \"neon\": {\"family\": \"pupil_neon\", \"key\": "
+        "\"pupil_neon:neon-phone.lab:8080/MOD-1\", \"options\": {\"max_width_s\": 0.02, \"tcp\": true}}, \"vpixx\": {\"family\": \"dpx\", "
+        "\"key\": \"dpx:DP3-123456\", \"options\": {\"buttons\": {\"1\": \"red\"}, \"ceiling\": true, \"debounce\": true, "
+        "\"din\": {\"active_low\": 31, \"box\": 31, \"sync\": 256}, \"model\": \"DATAPixx3\", \"pixel_mode\": \"rgb\", "
+        "\"rear\": true}, \"pulse_s\": 0.001}}, \"written\": \"2026-12-13T10:00:00Z\"}";
     static const char bnd[] = "format ysp-in-bounds 1\ndate 2026-10-13T10:00:00Z\nn 398\nlo_s -0.000312000\nhi_s 0.001104000\n";
     static const char ons[] = "format ysp-display-onset 1\ndate 2026-10-13T10:05:00Z\nn 1180\np5_s 0.012010000\nmedian_s 0.012300000\n"
                               "p95_s 0.012610000\nmax_s 0.013000000\nonset_offset_s 0.012300000\n";
@@ -287,7 +345,10 @@ int main(int argc, char** argv) {
     put(argv[1], "onset", 3, 9, ons);
     put(argv[1], "profile5", 2, 0, profile5);
     put(argv[1], "profile6", 2, 0, profile6);
-    printf("json_fuzz: wrote %u seeds to %s\n", (unsigned)(2 * (sizeof docs / sizeof docs[0]) + 11), argv[1]);
+    put(argv[1], "profile7", 2, 0, profile7);
+    put_option(argv[1], "profile7_din", 3, profile7, "din", "{\"box\": 1, \"sync\": 2, \"active_low\": 0}");
+    put_option(argv[1], "profile7_clock", 1, profile7, "clock", "bracket");
+    printf("json_fuzz: wrote %u seeds to %s\n", (unsigned)(2 * (sizeof docs / sizeof docs[0]) + 14), argv[1]);
     return 0;
 }
 #elif defined(YSP_FUZZ_REPLAY)

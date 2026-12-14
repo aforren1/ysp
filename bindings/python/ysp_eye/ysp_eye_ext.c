@@ -425,7 +425,7 @@ static int ey_opt_s(PyObject* o, const char* what, int flags, int64_t* out) {
 static int Tracker_init(PyObject* self, PyObject* args, PyObject* kwds) {
     static char* kw[] = { "backend", "address", "port", "role", "device", "lib_path", "dummy", "screen",
                           "gaze_events", "stream", "queue", "clock", "msg_offset", "probe", "max_width", "retry",
-                          "silent", "poll", "no_elevate", "neon_tcp", "fake", NULL };
+                          "silent", "poll", "no_elevate", "neon_tcp", "fake", "serial", NULL };
     static const char* const bnames[] = { "eyelink", "neon", "core", "pupil_neon", "pupil_core" };
     static const int bvals[] = { YEYE_BACKEND_EYELINK, YEYE_BACKEND_PUPIL_NEON, YEYE_BACKEND_PUPIL_CORE,
                                  YEYE_BACKEND_PUPIL_NEON, YEYE_BACKEND_PUPIL_CORE };
@@ -436,7 +436,7 @@ static int Tracker_init(PyObject* self, PyObject* args, PyObject* kwds) {
     TrackerObject* t = TR(self);
     PyObject *backend_o, *screen_o = NULL, *clock_o = NULL, *msg_o = NULL, *probe_o = NULL, *mw_o = NULL,
              *retry_o = NULL, *silent_o = NULL, *poll_o = NULL;
-    const char *address = NULL, *role = NULL, *lib_path = NULL;
+    const char *address = NULL, *role = NULL, *lib_path = NULL, *serial = NULL;
     int port = 0, dummy = 0, gaze_events = 0, no_elevate = 0, neon_tcp = 0, fake = 0, rc;
     unsigned int device = 1, stream = YEB_STREAM_DEFAULT, queue = YEB_QUEUE_DEFAULT;
     PyObject *device_o = NULL, *stream_o = NULL, *queue_o = NULL;
@@ -444,10 +444,10 @@ static int Tracker_init(PyObject* self, PyObject* args, PyObject* kwds) {
     yeb_eye* b;
     char err[300];
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|$zizOzpOpOOOOOOOOOppp", kw, &backend_o, &address, &port, &role,
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|$zizOzpOpOOOOOOOOOpppz", kw, &backend_o, &address, &port, &role,
                                      &device_o, &lib_path, &dummy, &screen_o, &gaze_events, &stream_o, &queue_o, &clock_o,
                                      &msg_o, &probe_o, &mw_o, &retry_o, &silent_o, &poll_o, &no_elevate, &neon_tcp,
-                                     &fake))
+                                     &fake, &serial))
         return -1;
     if (t->b) { PyErr_SetString(EyError, "Tracker: already opened; make a new Tracker"); return -1; }
     memset(&d, 0, sizeof d);
@@ -476,6 +476,7 @@ static int Tracker_init(PyObject* self, PyObject* args, PyObject* kwds) {
     d.gaze_events = gaze_events ? true : false;
     d.no_elevate = no_elevate ? true : false;
     d.neon_tcp = neon_tcp ? true : false;
+    d.serial = serial;
     if (screen_o && screen_o != Py_None) {
         int w, h;
         if (!PyArg_ParseTuple(screen_o, "ii;screen: a (width, height) tuple of display pixels", &w, &h)) return -1;
@@ -1001,12 +1002,12 @@ static PyObject* Tracker_info(PyObject* self, PyObject* Py_UNUSED(a)) {
     if (!t->b) return ey_fail(EyClosed, YEYE_ERR_STATE, "ysp_eye: the tracker is not open");
     tr_settle(t);
     yeye_info_get(t->b->e, &i);
-    return Py_BuildValue("{s:i,s:s,s:i,s:i,s:i,s:i,s:i,s:O,s:O,s:s,s:s,s:s,s:i,s:i}",
+    return Py_BuildValue("{s:i,s:s,s:i,s:i,s:i,s:i,s:i,s:O,s:O,s:s,s:s,s:s,s:i,s:i,s:s}",
                          "backend", i.backend, "backend_name", yeye_backend_name(t->b->e->d.backend),
                          "kind", i.kind, "eyes", i.eyes, "rate_hz", i.rate_hz, "units", i.units,
                          "pupil_unit", i.pupil_unit, "calibration", i.calibration ? Py_True : Py_False,
                          "dummy", i.dummy ? Py_True : Py_False, "model", i.model, "lib", i.lib,
-                         "lib_path", i.lib_path, "scene_w", i.scene_w, "scene_h", i.scene_h);
+                         "lib_path", i.lib_path, "scene_w", i.scene_w, "scene_h", i.scene_h, "serial", i.serial);
 }
 
 static PyObject* Tracker_source(PyObject* self, PyObject* Py_UNUSED(a)) {
@@ -1163,8 +1164,9 @@ static PyType_Slot Tracker_slots[] = {
     { Py_tp_doc, (void*)"Tracker(backend, *, address=None, port=0, role=None, device=1, lib_path=None, dummy=False, "
                         "screen=None, gaze_events=False, stream=16384, queue=4096, clock='bracket', "
                         "msg_offset='text', probe=None, max_width=None, retry=None, silent=None, poll=None, "
-                        "no_elevate=False, neon_tcp=False, fake=False): an eye tracker (ysp/eye.h). backend "
-                        "'eyelink', 'neon' or 'core'. Returns while the reader connects (OPENING); "
+                        "no_elevate=False, neon_tcp=False, fake=False, serial=None): an eye tracker (ysp/eye.h). backend "
+                        "'eyelink', 'neon' or 'core'. serial (Neon): the module serial to accept; another unit, at "
+                        "a connect or a reconnect, ends the tracker 'failed' before any sample. Returns while the reader connects (OPENING); "
                         "wait_running() waits for RUNNING. fake=True: the tests' fake libeyelink_core (samples, "
                         "events, calibration) instead of the real library." },
     { Py_tp_new, (void*)PyType_GenericNew },

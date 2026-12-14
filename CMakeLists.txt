@@ -726,6 +726,9 @@ if(TARGET test_eye)
     # skips; about 25 s on loopback).
     ysp_add_program(test_eye_pupil tests/adapt/eye_pupil_test.c devices)
     add_test(NAME test_eye_pupil COMMAND test_eye_pupil)
+    # ysp/rigfile.h's eye glue into a real yeye_open() (the fake compiled in).
+    ysp_add_program(test_rigfile_eye tests/adapt/rigfile_eye_test.c devices)
+    add_test(NAME test_rigfile_eye COMMAND test_rigfile_eye)
     add_test(NAME test_eye_pupil_mocks COMMAND test_eye_pupil live)
     set_tests_properties(test_eye_pupil_mocks PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900
         ENVIRONMENT "YEYE_PUPIL_TESTS=${PROJECT_SOURCE_DIR}/tests/eye;YEYE_PUPIL_WORK=${CMAKE_CURRENT_BINARY_DIR}/eye_pupil_work")

@@ -159,6 +159,53 @@ function test_mex_device()
     expect_error('ysp_rigfile:missing', @() ysp_rigfile('desc', p, 'nope'));
     ysp_rigfile('bind', p, 'eeg', 'lsl', 'lsl:EEG:EEG:abc:host');
     expect_error('ysp_rigfile:format', @() ysp_rigfile('desc', p, 'eeg'));
+    % eye tracker and VPixx roles (ysp_rigfile 1.2.0): read only, opened by ysp_eye and ysp_dpx
+    ep = ysp_rigfile('parse', ['{"format": "ysp-rig 1", "rig": "r", "written": "2026-12-13T00:00:00Z", "roles": {' ...
+        '"gaze": {"family": "eyelink", "key": "eyelink:100.1.1.7", "options": {"clock": "sdk", "max_width_s": 0.002}}, ' ...
+        '"core": {"family": "pupil_core", "key": "pupil_core:[2001:db8::1]:50020"}, ' ...
+        '"io": {"family": "dpx", "key": "dpx:", "pulse_s": 0.001, "options": {"din": {"box": 255, "sync": 256, ' ...
+        '"active_low": 0}, "pixel_mode": "rgb", "rear": true, "buttons": {"1": "left"}}}}}']);
+    ei = ysp_rigfile('info', ep);
+    g = ei.roles(strcmp({ei.roles.name}, 'gaze'));
+    check(strcmp(g.family, 'eyelink') && strcmp(g.eye.host, '100.1.1.7') && g.eye.port == 0 && ...
+          isempty(g.eye.serial) && strcmp(g.eye.clock, 'sdk') && abs(g.eye.max_width - 0.002) < 1e-12 && ~g.eye.tcp && isempty(g.dpx), 'eyelink role');
+    cr = ysp_rigfile('role', ep, 'core');
+    check(strcmp(cr.eye.host, '2001:db8::1') && cr.eye.port == 50020 && isempty(cr.eye.max_width), 'pupil_core role');
+    io = ysp_rigfile('role', ep, 'io');
+    check(isempty(io.eye) && io.dpx.din.box == 255 && io.dpx.din.sync == 256 && strcmp(io.dpx.pixel_mode, 'rgb') && ...
+          io.dpx.rear && ~io.dpx.ceiling && isempty(io.dpx.model) && abs(io.pulse - 0.001) < 1e-12, 'dpx role');
+    expect_error('ysp_rigfile:format', @() ysp_rigfile('desc', ep, 'gaze'));
+    expect_error('ysp_rigfile:format', @() ysp_rigfile('desc', ep, 'io'));
+    ysp_rigfile('bind', ep, 'neon', 'pupil_neon', 'pupil_neon:192.168.1.20:8080');
+    expect_error('ysp_rigfile:arg', @() ysp_rigfile('bind', ep, 'x', 'eyelink', 'eyelink:tracker.lab'));
+    % their options (ysp_rigfile 1.2.0, 'set_option'): the file's checks, nothing changed on a refusal
+    h0 = ysp_rigfile('hash', ep);
+    ysp_rigfile('set_option', ep, 'gaze', 'clock', 'bracket');
+    ysp_rigfile('set_option', ep, 'gaze', 'max_width_s', []);
+    ysp_rigfile('set_option', ep, 'neon', 'tcp', true);
+    ysp_rigfile('set_option', ep, 'io', 'din', struct('box', 1, 'sync', 2, 'active_low', 0));
+    ysp_rigfile('set_option', ep, 'io', 'pixel_mode', 'b');
+    ysp_rigfile('set_option', ep, 'io', 'model', 'VIEWPixx');
+    ysp_rigfile('set_option', ep, 'io', 'buttons', '{"16": "blue"}');
+    g = ysp_rigfile('role', ep, 'gaze');
+    io = ysp_rigfile('role', ep, 'io');
+    ne = ysp_rigfile('role', ep, 'neon');
+    check(strcmp(g.eye.clock, 'bracket') && isempty(g.eye.max_width) && ne.eye.tcp && io.dpx.din.box == 1 && ...
+          io.dpx.din.sync == 2 && strcmp(io.dpx.pixel_mode, 'b') && strcmp(io.dpx.model, 'VIEWPixx'), 'set_option');
+    h1 = ysp_rigfile('hash', ep);
+    check(~strcmp(h1, h0), 'set_option changes the hash');
+    expect_error('ysp_rigfile:format', @() ysp_rigfile('set_option', ep, 'neon', 'clock', 'sdk'));
+    expect_error('ysp_rigfile:format', @() ysp_rigfile('set_option', ep, 'io', 'din', struct('box', 3, 'sync', 2, 'active_low', 0)));
+    expect_error('ysp_rigfile:format', @() ysp_rigfile('set_option', ep, 'io', 'rear', 1));
+    expect_error('ysp_rigfile:missing', @() ysp_rigfile('set_option', ep, 'nope', 'tcp', true));
+    expect_error('ysp_rigfile:format', @() ysp_rigfile('set_option', ep, 'io', 'bogus', []));   % a name the family lacks: refused for a removal too
+    expect_error('ysp_rigfile:format', @() ysp_rigfile('set_option', ep, 'neon', 'clock', []));
+    expect_error('ysp_rigfile:arg', @() ysp_rigfile('set_option', ep, 'io', 'pixel mode', 'b'));
+    expect_error('ysp_rigfile:arg', @() ysp_rigfile('set_option', ep, 'io', 'rear', {true}));
+    check(strcmp(ysp_rigfile('hash', ep), h1), 'a refused set_option changes nothing');
+    expect_error('ysp_rigfile:format', @() ysp_rigfile('parse', ['{"format": "ysp-rig 1", "rig": "r", ' ...
+        '"written": "2026-12-13T00:00:00Z", "roles": {"io": {"family": "dpx", "key": "dpx:", "pulse_s": 5}}}']));
+    ysp_rigfile('close', ep);
     expect_error('ysp_rigfile:json', @() ysp_rigfile('parse', '{'));
     rs = ysp_device('sim_open', 'line', struct('key', 'serial:16C0:0483:B1:1-1'));
     d.sim = rs;
