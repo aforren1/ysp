@@ -4,17 +4,22 @@
  * trajectories, blinks and loss, the clock fit with an offset and a drift,
  * calibration, validation and drift checks, marks, recording and commands,
  * a full feed ring, noise and dropout; then real threads: 1 kHz with two
- * feeders, close during a run, the fit under real scheduling.
- * Self-checking: exit 0 on pass. About 10 s.
+ * feeders, close during a run, the fit under real scheduling. Then the
+ * review's cases: a feed parked across a close and a reopen (as MOUSE and
+ * as EyeLink), the longest latency at the highest rate with 8 kHz feeds,
+ * out-of-order feed times, the latency's warm-up with a recording, a
+ * calibration under a latency, reconnects, the reader's item cap, and a
+ * slow drag fed at 30 Hz. Self-checking: exit 0 on pass. About 8 s.
  *
  * `test_eye_mouse --measure` adds the numbers docs/eye.md quotes: the
- * backend's cost per sample, a whole reader step's cost per sample, and the
- * reader's CPU at 1000 Hz (10 s). */
+ * backend's cost per sample, a whole reader step's cost per sample, the
+ * reader's take of feeds per feed, and the reader's CPU at 1000 Hz (10 s). */
 #if defined(_MSC_VER) && !defined(_CRT_SECURE_NO_WARNINGS)
 #define _CRT_SECURE_NO_WARNINGS
 #endif
 #define YSP_EYE_IMPLEMENTATION
 #include "ysp/eye.h"
+#include "eye_fake_eyelink.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -306,7 +311,11 @@ static void test_samples(void) {
     CHECK(open_manual(&d));
     CHECK(yeye_mouse_feed(&g_e, 100, 100, T0, 0) == YEYE_OK);
     run_to(T0 + YRT_MS(500) + YRT_US(500), YRT_US(500));
-    CHECKF(g_ns == 451, "%d samples by 500.5 ms with 50 ms latency", g_ns);
+    /* the latency's warm-up: samples from 50 ms before the connect, no eye */
+    CHECKF(g_ns == 501, "%d samples by 500.5 ms with 50 ms latency", g_ns);
+    CHECK(g_s[0].t == T0 - YRT_MS(50) && g_s[0].flags == 0 && g_s[49].flags == 0);
+    s = sample_at(T0);
+    CHECK(s && s->x[0] == 100.0f && s->flags == (YEYE_LEFT | YEYE_RIGHT));
     CHECK(yeye_mouse_feed(&g_e, 300, 300, T0 + YRT_MS(500) + YRT_US(250), 0) == YEYE_OK);
     run_to(T0 + YRT_S(1), YRT_US(500));
     s = sample_at(T0 + YRT_MS(500));
@@ -875,6 +884,446 @@ static void test_threads(void) {
            g_ns, st.measured_hz, worst, ppm, g_rt_close_ms, f[0].ok, f[1].ok, f[0].busy + f[1].busy);
 }
 
+/* --- a feed across a close and a reopen --------------------------------------------------- */
+
+/* The feeder parks in desc.now, inside its claim, until released: the
+ * point where a close that does not wait would let it write into the next
+ * instance. Only the thread that marks itself parks. */
+#if defined(_MSC_VER)
+static __declspec(thread) int t_parker = 0;
+#else
+static __thread int t_parker = 0;
+#endif
+static volatile int g_park_armed = 0, g_parked = 0, g_park_go = 0, g_park_rc = 0;
+static int64_t park_now(void* ctx) {
+    if (t_parker && LDI(&g_park_armed)) {
+        STI(&g_park_armed, 0);
+        STI(&g_parked, 1);
+        while (!LDI(&g_park_go)) real_sleep_ms(1);
+    }
+    return clk_now(ctx);
+}
+
+#if defined(_WIN32)
+static DWORD WINAPI parker_thread(LPVOID arg)
+#else
+static void* parker_thread(void* arg)
+#endif
+{
+    (void)arg;
+    t_parker = 1;
+    STI(&g_park_rc, yeye_mouse_feed(&g_e, 700, 700, 0, 0));
+#if defined(_WIN32)
+    return 0;
+#else
+    return NULL;
+#endif
+}
+
+#if defined(_WIN32)
+static DWORD WINAPI releaser_thread(LPVOID arg)
+#else
+static void* releaser_thread(void* arg)
+#endif
+{
+    (void)arg;
+    real_sleep_ms(50);
+    STI(&g_park_go, 1);
+#if defined(_WIN32)
+    return 0;
+#else
+    return NULL;
+#endif
+}
+
+typedef struct thr2 {
+#if defined(_WIN32)
+    HANDLE h;
+#else
+    pthread_t t;
+#endif
+} thr2;
+#if defined(_WIN32)
+static void thr2_start(thr2* t, LPTHREAD_START_ROUTINE fn) { t->h = CreateThread(NULL, 0, fn, NULL, 0, NULL); }
+static void thr2_join(thr2* t) { WaitForSingleObject(t->h, INFINITE); CloseHandle(t->h); }
+#else
+static void thr2_start(thr2* t, void* (*fn)(void*)) { pthread_create(&t->t, NULL, fn, NULL); }
+static void thr2_join(thr2* t) { pthread_join(t->t, NULL); }
+#endif
+
+/* Park a feed in an open MOUSE instance, then close: the close waits for
+ * the feed (released after about 50 ms by another thread). The caller
+ * reopens, then park_join(): a close that did not wait would let the feed
+ * write into the reopened instance. */
+static thr2 g_park_p, g_park_r;
+static double park_and_close(void) {
+    yeye_desc d;
+    yeye_mouse_desc m;
+    int i;
+    int64_t t0;
+    double ms;
+    mdesc(&d, &m);
+    d.now = park_now;
+    CHECK(open_manual(&d));
+    CHECK(yeye_mouse_feed(&g_e, 100, 100, T0, 0) == YEYE_OK);
+    run_to(T0 + YRT_MS(10), YRT_US(500));
+    STI(&g_parked, 0);
+    STI(&g_park_go, 0);
+    STI(&g_park_rc, -999);
+    STI(&g_park_armed, 1);
+    thr2_start(&g_park_p, parker_thread);
+    for (i = 0; i < 2000 && !LDI(&g_parked); i++) real_sleep_ms(1);
+    CHECK(LDI(&g_parked));
+    thr2_start(&g_park_r, releaser_thread);
+    t0 = yrt_now_ns();
+    yeye_close(&g_e);
+    ms = (double)(yrt_now_ns() - t0) / 1e6;
+    CHECKF(ms >= 40.0, "the close took %.1f ms: it did not wait for the parked feed", ms);
+    return ms;
+}
+static void park_join(void) {
+    thr2_join(&g_park_r);
+    thr2_join(&g_park_p);
+    CHECKF(LDI(&g_park_rc) == YEYE_OK, "the parked feed: %d", LDI(&g_park_rc));
+}
+
+static double g_park_close_ms = 0.0;
+
+static void test_park(void) {
+    yeye_desc d;
+    yeye_mouse_desc m;
+    yeye__mb* b;
+    int i, valid = 0, wrong = 0;
+
+    /* close and reopen as MOUSE: the new instance starts empty and shows
+     * only its own feeds */
+    g_park_close_ms = park_and_close();
+    mdesc(&d, &m);
+    CHECK(open_manual(&d));
+    b = yeye__mb_of(&g_e);
+    CHECK(b->head == 0 && b->tail == 0 && b->pn == 0);
+    park_join();
+    CHECK(yeye_mouse_feed(&g_e, 200, 200, T0, 0) == YEYE_OK);
+    run_to(T0 + YRT_MS(100), YRT_US(500));
+    for (i = 0; i < g_ns; i++) {
+        if (!(g_s[i].flags & YEYE_LEFT)) continue;
+        valid++;
+        if (g_s[i].x[0] != 200.0f || g_s[i].y[0] != 200.0f) wrong++;
+    }
+    CHECKF(valid == 101 && wrong == 0, "%d valid, %d not at the new feed", valid, wrong);
+    CHECK(count_ev(YIN_EYE_SACCADE, YIN_PRESS) == 0);
+    CHECK(b->head == 1);
+    yeye_close(&g_e);
+
+    /* close and reopen as EyeLink: a feed is NA and leaves bmem as it was */
+    (void)park_and_close();
+    {
+        static unsigned char before[YEYE_BACKEND_BYTES];
+        static yeye_eyelink_fns fns;
+        fake_el* fk;
+        fake_el_fill(&fns);
+        fake_el_reset();
+        fk = fake_el_get_state();
+        fk->now = yrt_now_ns;
+        memset(&d, 0, sizeof d);
+        d.backend = YEYE_BACKEND_EYELINK;
+        d.device = 3;
+        d.eyelink_fns = &fns;
+        d.manual = true;
+        d.no_elevate = true;
+        CHECK(yeye_open(&g_e, &d));
+        memcpy(before, g_e.bmem.b, sizeof before);
+        park_join();
+        CHECK(yeye_mouse_feed(&g_e, 300, 300, 0, 0) == YEYE_ERR_NA);
+        CHECK(yeye_mouse_feed(&g_e, 300, 300, 0, YEYE_FEED_BLINK) == YEYE_ERR_NA);
+        CHECK(memcmp(before, g_e.bmem.b, sizeof before) == 0);
+        yeye_close(&g_e);
+        CHECK(yeye_mouse_feed(&g_e, 300, 300, 0, 0) == YEYE_ERR_STATE);
+    }
+}
+
+/* --- the latency's feeds, out-of-order times, the warm-up ------------------------------- */
+
+static void test_latency_feeds(void) {
+    yeye_desc d;
+    yeye_mouse_desc m;
+    yeye__mb* b;
+    int i, valid = 0, wrong = 0, refused = 0;
+    /* the longest latency at the highest rate, a feed every 125 us (8 kHz):
+     * none refused, each sample at the newest feed at or before its time */
+    mdesc(&d, &m);
+    m.rate_hz = 2000;
+    m.latency_ns = YRT_S(1);
+    CHECK(open_manual(&d));
+    b = yeye__mb_of(&g_e);
+    for (i = 0; i <= 24000; i++) {
+        clk_set(T0 + (int64_t)i * YRT_US(125));
+        if (yeye_mouse_feed(&g_e, (float)i, (float)(2 * i), 0, 0) != YEYE_OK) refused++;
+        if (i % 4 == 0) {
+            (void)yeye_poll(&g_e);
+            drain();
+        }
+    }
+    run_to(T0 + YRT_S(4) + YRT_MS(1), YRT_US(500));
+    for (i = 0; i < g_ns; i++) {
+        int64_t h = g_s[i].t;
+        float want = h >= T0 ? (float)((h - T0) / YRT_US(125) < 24000 ? (h - T0) / YRT_US(125) : 24000) : NAN;
+        if (h < T0) { if (g_s[i].flags) wrong++; continue; }
+        valid++;
+        if (g_s[i].flags != (YEYE_LEFT | YEYE_RIGHT) || g_s[i].x[0] != want || g_s[i].y[0] != 2.0f * want) {
+            if (!wrong) printf("  sample at %lld: x %g, want %g\n", (long long)(h - T0), g_s[i].x[0], want);
+            wrong++;
+        }
+    }
+    CHECKF(refused == 0 && b->refused == 0, "%d feeds refused", refused);
+    CHECKF(valid == 6003 && wrong == 0 && g_ns == 8003, "%d samples, %d valid, %d wrong", g_ns, valid, wrong);
+    yeye_close(&g_e);
+
+    /* a feed whose time is before the previous feed's takes the previous
+     * one's time: the later feed shows from there */
+    mdesc(&d, &m);
+    m.latency_ns = YRT_MS(50);
+    CHECK(open_manual(&d));
+    CHECK(yeye_mouse_feed(&g_e, 0, 0, T0, 0) == YEYE_OK);
+    run_to(T0 + YRT_MS(30), YRT_US(500));
+    CHECK(yeye_mouse_feed(&g_e, 1, 1, T0 + YRT_MS(20), 0) == YEYE_OK);
+    CHECK(yeye_mouse_feed(&g_e, 2, 2, T0 + YRT_MS(5), 0) == YEYE_OK);
+    CHECK(yeye__mb_of(&g_e)->ring[2].t == T0 + YRT_MS(20));
+    run_to(T0 + YRT_MS(100), YRT_US(500));
+    CHECK(sample_at(T0 + YRT_MS(5)) && sample_at(T0 + YRT_MS(5))->x[0] == 0.0f);
+    CHECK(sample_at(T0 + YRT_MS(19)) && sample_at(T0 + YRT_MS(19))->x[0] == 0.0f);
+    CHECK(sample_at(T0 + YRT_MS(20)) && sample_at(T0 + YRT_MS(20))->x[0] == 2.0f);
+    yeye_close(&g_e);
+
+    /* times that alternate by 400 ms under a 1 s latency at 2 kHz: taken
+     * as time-ordered, they collapse and none is refused */
+    mdesc(&d, &m);
+    m.rate_hz = 2000;
+    m.latency_ns = YRT_S(1);
+    CHECK(open_manual(&d));
+    b = yeye__mb_of(&g_e);
+    refused = 0;
+    for (i = 0; i <= 16000; i++) {
+        int64_t t = T0 + YRT_S(1) + (int64_t)i * YRT_US(125);
+        clk_set(t);
+        if (yeye_mouse_feed(&g_e, (float)i, 0, i & 1 ? t - YRT_MS(400) : t, 0) != YEYE_OK) refused++;
+        if (i % 4 == 0) {
+            (void)yeye_poll(&g_e);
+            drain();
+        }
+    }
+    CHECKF(refused == 0 && b->refused == 0, "%d alternating feeds refused", refused);
+    yeye_close(&g_e);
+}
+
+static int64_t drop_and_reconnect(float feed_x);
+
+/* A recording from the connect with a latency above silent_ns stays up:
+ * the warm-up's samples come at once, without an eye. */
+static void test_warmup(void) {
+    yeye_desc d;
+    yeye_mouse_desc m;
+    int i, down = 0, early_valid = 0, late_invalid = 0;
+    mdesc(&d, &m);
+    d.silent_ns = YRT_MS(300);
+    d.retry_ns = YRT_MS(20);
+    m.latency_ns = YRT_MS(500);
+    CHECK(open_manual(&d));
+    CHECK(yeye_record_start(&g_e, 0) == YEYE_OK);
+    CHECK(yeye_mouse_feed(&g_e, 100, 100, T0, 0) == YEYE_OK);
+    for (i = 1; i <= 4000; i++) {
+        clk_set(T0 + (int64_t)i * YRT_US(500));
+        if (yeye_poll(&g_e) != YEYE_RUNNING) down++;
+        drain();
+        ring_drain();
+    }
+    CHECKF(down == 0, "%d polls not RUNNING", down);
+    CHECK(yeye_record_state(&g_e) == YEYE_RECORD_ON);
+    for (i = 0; i < g_ns; i++) {
+        if (g_s[i].t < T0 && g_s[i].flags) early_valid++;
+        if (g_s[i].t >= T0 && g_s[i].flags != (YEYE_LEFT | YEYE_RIGHT)) late_invalid++;
+    }
+    CHECKF(g_ns == 2001 && g_s[0].t == T0 - YRT_MS(500) && early_valid == 0 && late_invalid == 0,
+           "%d samples, first at %lld, %d valid in the warm-up, %d invalid after", g_ns,
+           (long long)(g_ns ? g_s[0].t - T0 : 0), early_valid, late_invalid);
+    /* a reconnect's warm-up: no eye, though a position is held */
+    {
+        int64_t up = drop_and_reconnect(NAN);
+        int warm = 0, warm_valid = 0, after_invalid = 0;
+        run_to(clk_now(NULL) + YRT_S(1), YRT_US(500));
+        for (i = 0; i < g_ns; i++) {
+            if (g_s[i].t >= up - YRT_MS(500) && g_s[i].t < up) { warm++; if (g_s[i].flags) warm_valid++; }
+            if (g_s[i].t >= up && g_s[i].flags != (YEYE_LEFT | YEYE_RIGHT)) after_invalid++;
+        }
+        CHECKF(warm == 500 && warm_valid == 0 && after_invalid == 0 && sample_at(up) && sample_at(up)->x[0] == 100.0f,
+               "reconnect: %d warm-up samples, %d valid; %d invalid after", warm, warm_valid, after_invalid);
+    }
+    yeye_close(&g_e);
+}
+
+/* With a latency, a target's gaze is where the mouse was at the accept. */
+static void test_cal_latency(void) {
+    yeye_desc d;
+    yeye_mouse_desc m;
+    yeye_cal c;
+    int n, st;
+    mdesc(&d, &m);
+    m.offset_x = 36.0f;
+    m.latency_ns = YRT_MS(300);
+    CHECK(open_manual(&d));
+    CHECK(yeye_mouse_feed(&g_e, 960, 540, T0, 0) == YEYE_OK);
+    run_to(T0 + YRT_MS(10), YRT_US(500));
+    st = run_cal(YEYE_CAL_CALIBRATE, 0, 0, 0, 0, 0, &c, &n);
+    CHECKF(st == YEYE_CAL_RESULT && n == 9 && c.result == 0 && c.err_mean < 1e-4f && c.err_max < 1e-4f,
+           "state %d targets %d result %d err %g %g", st, n, c.result, c.err_mean, c.err_max);
+    CHECKF(strstr(c.message, "OFFSET 36.0,0.0") != NULL, "%s", c.message);
+    finish_cal(1);
+    /* a drift check 10 px off, its noise from its own stream */
+    st = run_cal(YEYE_CAL_DRIFT, 960, 540, 10, 0, 0, &c, &n);
+    CHECKF(st == YEYE_CAL_RESULT && fabsf(c.err_mean - 10.0f / 36.0f) < 1e-4f, "err %g", c.err_mean);
+    finish_cal(0);
+    yeye_close(&g_e);
+
+    /* noise and dropout under a latency: what remains is the noise's */
+    mdesc(&d, &m);
+    m.noise_px = 20.0f;
+    m.dropout = 0.2f;
+    m.latency_ns = YRT_MS(300);
+    CHECK(open_manual(&d));
+    CHECK(yeye_mouse_feed(&g_e, 960, 540, T0, 0) == YEYE_OK);
+    run_to(T0 + YRT_MS(10), YRT_US(500));
+    st = run_cal(YEYE_CAL_CALIBRATE, 0, 0, 0, 0, 0, &c, &n);
+    CHECKF(st == YEYE_CAL_RESULT && c.result == 0 && c.err_mean > 0.01f && c.err_mean < 0.2f, "err %g", c.err_mean);
+    yeye_close(&g_e);
+}
+
+/* --- a reconnect ----------------------------------------------------------------------- */
+
+/* The emulation's link drops (up = 0, as alive() then says); poll until
+ * RUNNING again. The connect helper answers in real time. */
+static int64_t g_t_drop = 0;
+static int64_t drop_and_reconnect(float feed_x) {
+    int i;
+    g_t_drop = clk_now(NULL);
+    yeye__mb_of(&g_e)->up = 0;
+    for (i = 0; i < 200 && yeye_state(&g_e) == YEYE_RUNNING; i++) run_to(clk_now(NULL) + YRT_MS(1), YRT_US(500));
+    CHECK(yeye_state(&g_e) == YEYE_LOST);
+    if (feed_x == feed_x) CHECK(yeye_mouse_feed(&g_e, feed_x, 300, 0, 0) == YEYE_OK);
+    for (i = 0; i < 5000; i++) {
+        clk_set(clk_now(NULL) + YRT_MS(1));
+        if (yeye_poll(&g_e) == YEYE_RUNNING) break;
+        drain();
+        ring_drain();
+        real_sleep_ms(1);
+    }
+    CHECK(yeye_state(&g_e) == YEYE_RUNNING);
+    return yeye__mb_of(&g_e)->t_up;
+}
+
+/* Samples with a time in (from, to): none in a disconnect's gap. */
+static int count_between(int64_t from, int64_t to) {
+    int i, n = 0;
+    for (i = 0; i < g_ns; i++)
+        if (g_s[i].t > from && g_s[i].t < to) n++;
+    return n;
+}
+
+static void test_reconnect(void) {
+    yeye_desc d;
+    yeye_mouse_desc m;
+    int i, back = 0, gap_bad = 0, in_gap = 0;
+    int64_t up1, up2;
+    const yeye_sample* s;
+    mdesc(&d, &m);
+    d.retry_ns = YRT_MS(20);
+    CHECK(open_manual(&d));
+    CHECK(yeye_mouse_feed(&g_e, 300, 300, T0, 0) == YEYE_OK);
+    run_to(T0 + YRT_MS(100), YRT_US(500));
+    CHECK(count_ev(YIN_EYE_FIXATION, YIN_PRESS) == 1 && count_ev(YIN_EYE_FIXATION, YIN_RELEASE) == 0);
+    /* no feed while lost: the held position stays */
+    up1 = drop_and_reconnect(NAN);
+    run_to(clk_now(NULL) + YRT_MS(50), YRT_US(500));
+    in_gap += count_between(g_t_drop, up1);
+    CHECK(count_ev(YIN_EYE_FIXATION, YIN_RELEASE) == 1 && count_ev(YIN_EYE_FIXATION, YIN_PRESS) == 2);
+    CHECK(find_ev(YIN_EYE_FIXATION, YIN_RELEASE, 0) && find_ev(YIN_EYE_FIXATION, YIN_RELEASE, 0)->t < up1);
+    s = sample_at(up1);
+    CHECK(s && s->x[0] == 300.0f);
+    /* a feed while lost waits in the ring and shows after it */
+    up2 = drop_and_reconnect(777.0f);
+    run_to(clk_now(NULL) + YRT_MS(50), YRT_US(500));
+    in_gap += count_between(g_t_drop, up2);
+    s = sample_at(up2);
+    CHECK(s && s->x[0] == 777.0f);
+    CHECK(count_ev(YIN_EYE_FIXATION, YIN_RELEASE) == 2 && count_ev(YIN_EYE_SACCADE, YIN_PRESS) == 0);
+    /* the device time only goes on; no sample in a gap */
+    for (i = 1; i < g_ns; i++) {
+        int64_t dd = g_s[i].dev_ns - g_s[i - 1].dev_ns;
+        if (dd <= 0) back++;
+        if (dd != YRT_MS(1) && g_s[i].t != up1 && g_s[i].t != up2) gap_bad++;
+    }
+    CHECKF(back == 0 && gap_bad == 0 && in_gap == 0 && up1 < up2, "%d steps back, %d odd steps, %d samples in a gap",
+           back, gap_bad, in_gap);
+    yeye_close(&g_e);
+}
+
+/* A slow drag fed at 30 Hz: 25 px steps, 750 px/s (20.8 deg/s at 36 px per
+ * degree, under the 30 deg/s threshold). A window shorter than the feeds'
+ * interval sees each step as a jump; one as long sees the drag. */
+static int g_drag_sacc_20ms = 0;
+static void test_slow_drag(void) {
+    yeye_desc d;
+    yeye_mouse_desc m;
+    int pass, i;
+    for (pass = 0; pass < 2; pass++) {
+        mdesc(&d, &m);
+        m.vel_window_ns = pass ? YRT_MS(100) : 0;
+        CHECK(open_manual(&d));
+        for (i = 0; i < 60; i++) {
+            int64_t t = T0 + (int64_t)i * 1000000000LL / 30;
+            run_to(t, YRT_US(500));
+            CHECK(yeye_mouse_feed(&g_e, 100.0f + 25.0f * (float)i, 500, t, 0) == YEYE_OK);
+        }
+        run_to(T0 + YRT_S(2) + YRT_MS(100), YRT_US(500));
+        if (pass == 0) {
+            g_drag_sacc_20ms = count_ev(YIN_EYE_SACCADE, YIN_PRESS);
+            CHECKF(g_drag_sacc_20ms > 50, "20 ms window: %d saccades", g_drag_sacc_20ms);
+        } else {
+            CHECKF(count_ev(YIN_EYE_SACCADE, YIN_PRESS) == 0 && count_ev(YIN_EYE_FIXATION, YIN_PRESS) == 1,
+                   "100 ms window: %d saccades", count_ev(YIN_EYE_SACCADE, YIN_PRESS));
+        }
+        yeye_close(&g_e);
+    }
+}
+
+/* --- the reader's item cap ---------------------------------------------------------------- */
+
+/* A blink's first sample makes 3 items: the reader stops short of a cap it
+ * would cross. */
+static void test_cap(void) {
+    yeye_desc d;
+    yeye_mouse_desc m;
+    yeye__item buf[6];
+    int i, n, intact = 1;
+    mdesc(&d, &m);
+    CHECK(open_manual(&d));
+    CHECK(yeye_mouse_feed(&g_e, 100, 100, T0, 0) == YEYE_OK);
+    run_to(T0 + YRT_MS(50), YRT_US(500));
+    clk_set(T0 + YRT_MS(52));
+    CHECK(yeye_mouse_feed(&g_e, 0, 0, T0 + YRT_MS(52), YEYE_FEED_BLINK) == YEYE_OK);
+    memset(buf, 0x5A, sizeof buf);
+    n = yeye__mb_read(&g_e, buf, 3);
+    for (i = 3; i < 6; i++) {
+        const unsigned char* p = (const unsigned char*)&buf[i];
+        size_t j;
+        for (j = 0; j < sizeof buf[i]; j++)
+            if (p[j] != 0x5A) intact = 0;
+    }
+    CHECKF(n == 1 && intact, "%d items, past the cap %s", n, intact ? "intact" : "written");
+    n = yeye__mb_read(&g_e, buf, 3);
+    CHECK(n == 3 && buf[1].kind == YEYE__ITEM_EVENT && buf[2].control == YIN_EYE_BLINK);
+    yeye_close(&g_e);
+}
+
 /* --- measurements ------------------------------------------------------------------------- */
 
 static int64_t cpu_ns(void) {
@@ -935,6 +1384,31 @@ static void measure(void) {
             yeye_close(&g_e);
         }
     }
+    /* the reader's take of feeds into the pending ones: 1000 feeds 125 us
+     * apart under a 1 s latency at 2 kHz, so no sample is due */
+    for (rep = 0; rep < 3; rep++) {
+        int64_t t0, t1, best = INT64_MAX;
+        int k, round;
+        mdesc(&d, &m);
+        d.sink = count_sink;
+        m.rate_hz = 2000;
+        m.latency_ns = YRT_S(1);
+        CHECK(open_manual(&d));
+        for (round = 0; round < 20; round++) {
+            for (k = 0; k < 1000; k++) {
+                clk_set(clk_now(NULL) + YRT_US(125));
+                CHECK(yeye_mouse_feed(&g_e, (float)k, 0, 0, 0) == YEYE_OK);
+            }
+            t0 = yrt_now_ns();
+            (void)yeye__mb_read(&g_e, items, 64);
+            t1 = yrt_now_ns();
+            if (t1 - t0 < best) best = t1 - t0;
+            while (yeye__mb_read(&g_e, items, 64) > 0) {}   /* the samples due */
+        }
+        printf("measure: the reader's take of 1000 feeds, 125 us apart, 1 s latency at 2 kHz: %.1f ns per feed "
+               "(best of 20)\n", (double)best / 1000.0);
+        yeye_close(&g_e);
+    }
     /* the reader at 1000 Hz, 10 s, real time; the main thread sleeps */
     for (rep = 0; rep < 3; rep++) {
         int64_t c0, w0, c1, w1;
@@ -977,6 +1451,15 @@ int main(int argc, char** argv) {
     test_marks();
     test_noise();
     test_threads();
+    test_park();
+    test_latency_feeds();
+    test_warmup();
+    test_cal_latency();
+    test_reconnect();
+    test_cap();
+    test_slow_drag();
+    printf("slow drag at 30 Hz feeds, 20.8 deg/s: %d saccades with the 20 ms window, 0 with 100 ms\n", g_drag_sacc_20ms);
+    printf("close with a parked feed: %.1f ms (the feed released after 50 ms)\n", g_park_close_ms);
     printf("fit with +100 ppm and a -900 s offset (test clock): worst %.1f ns after 10 s, %.1f ns before; fitted %.4f ppm\n",
            g_fit_err_ns, g_fit_err_early_ns, g_fit_ppm);
     if (do_measure) measure();

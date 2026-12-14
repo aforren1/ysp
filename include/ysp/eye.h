@@ -108,19 +108,30 @@
  *   Feed what moves the gaze: ysp/screen.h's mouse events with their times
  *   (examples/eye/mouse_gaze.c), a script, a recorded trace. t_ns 0 is
  *   now; a time after now is taken as now (it would hold back the feeds
- *   after it). Feed in time order. YEYE_FEED_BLINK: the eyes are closed (a
- *   blink); YEYE_FEED_LOST: they are out of view (no blink). With either,
- *   x and y are ignored and may be NaN; both last until a feed without
- *   them. Feeds wait in a ring of 1024 (YEYE_ERR_FULL when it is full).
- *   Any thread may feed, one at a time: a feed while another thread's is
- *   in progress tries 64 times, then returns YEYE_ERR_BUSY. It never blocks
- *   and never allocates.
+ *   after it), and one before the previous feed's as the previous feed's.
+ *   YEYE_FEED_BLINK: the eyes are closed (a blink); YEYE_FEED_LOST: they
+ *   are out of view (no blink). With either, x and y are ignored and may
+ *   be NaN; both last until a feed without them. Feeds wait in a ring of
+ *   1024 until the reader's next step takes them (YEYE_ERR_FULL when it is
+ *   full); the reader keeps one per sample period until its sample is due
+ *   (4096 periods; latency_ns x rate_hz is at most 2000), so no latency
+ *   refuses a feed: only more than 1024 feeds between two steps do. Any
+ *   thread may feed, one at a time: a feed while another thread's is in
+ *   progress tries 64 times, then returns YEYE_ERR_BUSY. It never blocks
+ *   and never allocates. A feeder may run across yeye_close() and a later
+ *   yeye_open() of the instance: a close waits for a feed in progress, and
+ *   a feed never writes into another instance's or backend's state.
  *     Samples   rate_hz (1000) on the device clock. Each sample holds the
  *               newest feed at or before its time (sample and hold, no
  *               interpolation: no delay and no invented positions). A feed
  *               that comes after its sample left moves the next sample.
  *               Before the first feed no eye is valid; after the last one
- *               the position holds. Gaze in YEYE_UNITS_SCREEN_PX, pupil
+ *               the position holds. At a connect the samples start
+ *               latency_ns before it, without an eye (the warm-up), so they
+ *               come at once. A reconnect keeps the position and the feeds,
+ *               ends the events open at the disconnect at their last
+ *               sample, and starts the samples again after the last one
+ *               sent. Gaze in YEYE_UNITS_SCREEN_PX, pupil
  *               4.0 (YEYE_PUPIL_MM), ppd_x and ppd_y the knob ppd, q NaN.
  *     Knobs     desc.mouse (a yeye_mouse_desc, copied at open; NULL: the
  *               defaults). Every realism knob is off at 0: noise_px
@@ -143,6 +154,9 @@
  *               deg/s; BLINK from the first to the last BLINK sample. LOST
  *               samples end a fixation or a saccade and make no event; the
  *               core's PROXIMITY events follow the valid eyes (dropout too).
+ *               Feeds farther apart than vel_window_ns split a slow drag
+ *               into saccades (each step reads as step / window): set the
+ *               window to at least the feed interval.
  *     Time      probe() reads the device clock at once: BRACKET pairs as
  *               wide as two clock reads, which the fit takes as a real
  *               tracker's. No SDK pairs: with YEYE_CLOCK_SDK the BRACKET
@@ -153,14 +167,16 @@
  *               center, top, bottom, left, right, then the corners. DRIFT:
  *               the one target given. At each accept the target's gaze is
  *               the mean raw gaze (noise and offset in, the correction out)
- *               of the last 100 ms of samples. A target with no valid gaze
+ *               of the samples in the 100 ms up to the accept: those sent,
+ *               and those the latency holds back, from the feeds (where the
+ *               eye was at the accept). A target with no valid gaze
  *               there ends FAILED (result -1). The correction model is an
  *               offset: CALIBRATE's is the mean of gaze minus target, its
  *               errors the residuals; VALIDATE's errors are under the
  *               correction in use; DRIFT's offset is its gaze minus target
  *               (err_max NaN). err_mean and err_max in degrees (ppd);
  *               result 1 (poor) at a mean of 1.0 or a maximum of 1.5
- *               degrees, else 0. Keeping a CALIBRATE or DRIFT result sets
+ *               degrees, else 0 (this backend's own rule). Keeping a CALIBRATE or DRIFT result sets
  *               its correction for the next samples; discarding it, or a
  *               validation, keeps the old one. Keys from yeye_cal_key() do
  *               nothing.
@@ -551,7 +567,10 @@
  *          yeye_desc): rate, eyes, noise, offset, dropout, latency, a
  *          device clock with offset and drift, the I-VT detector's
  *          threshold and window, a seed. Its calibration has nine targets
- *          and an offset correction; its source is tier SIM.
+ *          and an offset correction; its source is tier SIM. yeye_tracker
+ *          gains feed_claim and feed_gate after bmem: a feeder checks them
+ *          before it touches the backend's state, and a close waits for a
+ *          feed in progress.
  *   v0.1.0 - first version: the backend dispatch, the EyeLink backend
  *          (run-time loading, kept loaded; lifecycle with reconnect, each
  *          connect on a helper thread under a seccomp filter that refuses
@@ -1022,6 +1041,11 @@ typedef struct yeye_tracker {
     char             path_buf[YEYE_PATH_MAX];
     char             err[256];
     union { unsigned char b[YEYE_BACKEND_BYTES]; int64_t i; double f; void* p; } bmem;
+    /* yeye_mouse_feed()'s, outside bmem: a feeder on another thread must
+     * know whose state bmem holds before it touches it (docs/eye.md, "The
+     * mouse emulation") */
+    volatile int32_t  feed_claim;
+    volatile uint32_t feed_gate;     /* 0 closed, 1 open as MOUSE, 2 open as another */
 } yeye_tracker;
 
 /* --- functions -------------------------------------------------------------- */
@@ -1082,8 +1106,8 @@ YEYE_API int  yeye_cal_stop(yeye_tracker* e);
 
 /* MOUSE: the position (x, y in display pixels) at the ysp_rt time t_ns (0:
  * now), with YEYE_FEED_* flags. Any thread, one at a time; never blocks.
- * YEYE_OK, YEYE_ERR_FULL (1024 feeds wait), _BUSY (another thread feeds),
- * _ARG, _NA (another backend), _STATE (closed). */
+ * YEYE_OK, YEYE_ERR_FULL (1024 feeds since the reader's last step), _BUSY
+ * (another thread feeds), _ARG, _NA (another backend), _STATE (closed). */
 YEYE_API int  yeye_mouse_feed(yeye_tracker* e, float x, float y, int64_t t_ns, uint32_t flags);
 
 #ifdef __cplusplus
@@ -5912,7 +5936,8 @@ static const yeye__backend yeye__pupil_core = {
  *   MOUSE: an emulated tracker driven by a fed position (docs/eye.md)     *
  * ======================================================================= */
 
-#define YEYE__MB_FEEDS   1024u           /* feeds that wait for the reader   */
+#define YEYE__MB_FEEDS   1024u           /* feeds between two reader steps   */
+#define YEYE__MB_PEND    4096u           /* sample periods waiting for their time */
 #define YEYE__MB_HIST    256u            /* the detector's window, samples   */
 #define YEYE__MB_RAW     256u            /* samples a target's gaze comes from */
 #define YEYE__MB_CAL_NS  YRT_MS(100)     /* a target's gaze: the last 100 ms  */
@@ -5927,32 +5952,40 @@ static const yeye__backend yeye__pupil_core = {
 #define YEYE__MBC_RESULT 3
 
 typedef struct yeye__mb_feed { int64_t t; float x, y; uint32_t flags, pad_; } yeye__mb_feed;
+/* a feed the reader took, keyed by the first sample it shows in */
+typedef struct yeye__mb_pend { uint64_t k; float x, y; uint32_t flags, pad_; } yeye__mb_pend;
 
 typedef struct yeye__mb {
-    /* the feed ring: feeders take the claim one at a time, the reader (or
-     * the connect helper, never both) takes from the tail */
-    volatile int32_t  claim;
-    unsigned char     pad0_[60];
+    /* the shared ring: feeders put at the head one at a time, under
+     * e->feed_claim; the reader, or the connect helper while the reader
+     * waits, takes from the tail */
     volatile uint32_t head;
-    unsigned char     pad1_[60];
+    uint32_t          pad0_;
+    int64_t           last_t;           /* the newest feed's time, under the claim */
+    unsigned char     pad1_[48];
     volatile uint32_t tail;
     unsigned char     pad2_[60];
     volatile uint32_t refused;          /* feeds a full ring refused        */
-    volatile uint32_t live;             /* load to unload: feeds are taken  */
-    unsigned char     pad3_[56];
+    unsigned char     pad3_[60];
     yeye__mb_feed     ring[YEYE__MB_FEEDS];
+    /* the reader's from here on. Feeds taken but not yet due: one per
+     * sample period, so a latency's worth of feeds at any rate fits */
+    yeye__mb_pend     pend[YEYE__MB_PEND];
+    uint32_t          ph, pn;           /* the oldest; the count            */
     yeye_mouse_desc   k;                /* the knobs, defaults filled       */
     int               ev_eye;           /* YIN_EYE_* of the events          */
     int               nwin;             /* the velocity window, samples     */
     float             thr_px_s;         /* the saccade threshold, px/s      */
     int64_t           t_open;           /* the device clock's reference     */
     /* the generator */
-    int               up, recording;
+    int               up, recording, closing, sent;
+    int64_t           t_up;             /* the connect: samples before it see no eye */
     int64_t           dev_first;        /* sample k is at dev_first + k / rate */
     uint64_t          k_next;
-    yeye__mb_feed     held;             /* the newest feed at or before a sample */
+    int64_t           dev_sent;         /* the newest sample's device time  */
+    yeye__mb_pend     held;             /* the newest feed at or before a sample */
     int               have_held;
-    uint64_t          rng;
+    uint64_t          rng, crng;        /* the samples' noise; a target measurement's */
     uint32_t          refused_logged;
     int64_t           next_refused_rec;
     /* the detector: on the noise-free position */
@@ -5963,8 +5996,8 @@ typedef struct yeye__mb {
     float             last_x, last_y, peak;
     double            sum_x, sum_y;
     uint32_t          sum_n;
-    /* the raw gaze of the newest samples, for the calibration */
-    int64_t           rdev[YEYE__MB_RAW];
+    /* the raw gaze of the newest samples sent, for the calibration */
+    int64_t           rh[YEYE__MB_RAW]; /* host times                       */
     float             rx[YEYE__MB_RAW], ry[YEYE__MB_RAW];
     uint8_t           rok[YEYE__MB_RAW];
     uint32_t          rn;
@@ -5987,17 +6020,31 @@ static int64_t yeye__mb_host(const yeye__mb* b, int64_t dev) {
     double u = (double)(dev - b->k.clock_offset_ns - b->t_open) / (1.0 + b->k.drift_ppm * 1e-6);
     return b->t_open + (int64_t)llround(u);
 }
+static int64_t yeye__mb_devk(const yeye__mb* b, uint64_t k) {
+    return b->dev_first + (int64_t)((k * 1000000000ull) / (uint64_t)b->k.rate_hz);
+}
+static int64_t yeye__mb_hostk(const yeye__mb* b, uint64_t k) { return yeye__mb_host(b, yeye__mb_devk(b, k)); }
 
-static uint64_t yeye__mb_next(yeye__mb* b) {   /* splitmix64 */
-    uint64_t z = (b->rng += 0x9E3779B97F4A7C15ull);
+/* The first sample at or after host time t, and not one already sent. */
+static uint64_t yeye__mb_kof(const yeye__mb* b, int64_t t) {
+    double u = (double)(yeye__mb_dev(b, t) - b->dev_first) * b->k.rate_hz * 1e-9;
+    uint64_t k = u <= (double)b->k_next ? b->k_next : (uint64_t)ceil(u);
+    /* the estimate is off by the clocks' rounding: a step either way */
+    while (k > b->k_next && yeye__mb_hostk(b, k - 1u) >= t) k--;
+    while (yeye__mb_hostk(b, k) < t) k++;
+    return k;
+}
+
+static uint64_t yeye__mb_next(uint64_t* s) {   /* splitmix64 */
+    uint64_t z = (*s += 0x9E3779B97F4A7C15ull);
     z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
     z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
     return z ^ (z >> 31);
 }
-static double yeye__mb_unit(yeye__mb* b) { return (double)(yeye__mb_next(b) >> 11) * (1.0 / 9007199254740992.0); }
+static double yeye__mb_unit(uint64_t* s) { return (double)(yeye__mb_next(s) >> 11) * (1.0 / 9007199254740992.0); }
 /* Two independent normal deviates (Box-Muller). */
-static void yeye__mb_gauss(yeye__mb* b, float* g0, float* g1) {
-    double u = 1.0 - yeye__mb_unit(b), v = yeye__mb_unit(b), r = sqrt(-2.0 * log(u));
+static void yeye__mb_gauss(uint64_t* s, float* g0, float* g1) {
+    double u = 1.0 - yeye__mb_unit(s), v = yeye__mb_unit(s), r = sqrt(-2.0 * log(u));
     *g0 = (float)(r * cos(6.283185307179586 * v));
     *g1 = (float)(r * sin(6.283185307179586 * v));
 }
@@ -6019,6 +6066,7 @@ static int yeye__mb_load(yeye_tracker* e) {
     if (!(k.offset_x >= -1e5f && k.offset_x <= 1e5f && k.offset_y >= -1e5f && k.offset_y <= 1e5f))
         YEYE__MB_BAD("offset_x, offset_y: -1e5 to 1e5 px");
     if (!(k.dropout >= 0.0f && k.dropout <= 1.0f)) YEYE__MB_BAD("dropout: 0 to 1");
+    /* 1 s at 2 kHz: 2000 sample periods wait, half of YEYE__MB_PEND */
     if (k.latency_ns < 0 || k.latency_ns > YRT_S(1)) YEYE__MB_BAD("latency_ns: 0 to 1 s");
     if (k.clock_offset_ns < -((int64_t)1 << 61) || k.clock_offset_ns > ((int64_t)1 << 61))
         YEYE__MB_BAD("clock_offset_ns: within +-2^61");
@@ -6038,26 +6086,54 @@ static int yeye__mb_load(yeye_tracker* e) {
     b->thr_px_s = k.sacc_deg_s * k.ppd;
     b->t_open = yeye__now(e);
     b->rng = k.seed ? k.seed : 0x5EED5EED5EED5EEDull;
+    /* its own stream: a measurement leaves the samples' noise as the seed made it */
+    b->crng = b->rng ^ 0xC2B2AE3D27D4EB4Full;
     e->info.lib_path[0] = '\0';
-    yeye__st(&b->live, 1u);
+    yeye__st(&e->feed_gate, 1u);
     return YEYE_OK;
 }
 
 static void yeye__mb_unload(yeye_tracker* e) {
-    yeye__mb* b = yeye__mb_of(e);
-    b->up = 0;
-    yeye__st(&b->live, 0u);
+    int i;
+    yeye__mb_of(e)->up = 0;
+    /* a feed that saw the gate open holds the claim until it is done with
+     * bmem: once the claim is had here, no feed can touch bmem again */
+    yeye__st(&e->feed_gate, 0u);
+    for (i = 0; yeye__xchg(&e->feed_claim, 1) != 0; i++)
+        if (i >= 64) yeye__nap(YRT_US(50));
+    (void)yeye__xchg(&e->feed_claim, 0);
 }
 
 /* The connect helper's: the feed ring's consumer while the reader waits. */
 static int yeye__mb_connect(yeye_tracker* e, yeye_info* info) {
     yeye__mb* b = yeye__mb_of(e);
+    int64_t now = yeye__now(e);
+    uint32_t head = yeye__ld(&b->head), tail = b->tail;
     b->up = 1;
     b->recording = 0;
-    b->dev_first = yeye__mb_dev(b, yeye__now(e));
+    /* the first samples are due at once: a recording started at the
+     * connect sees samples, not silence, through the latency */
+    b->t_up = now;
+    b->dev_first = yeye__mb_dev(b, now - b->k.latency_ns);
+    if (b->sent && b->dev_first <= b->dev_sent) b->dev_first = b->dev_sent + 1;
     b->k_next = 0;
-    b->ds = YEYE__MB_NONE;
-    b->run_n = 0;
+    /* the old grid's feeds: the newest is the position from now on */
+    if (b->pn > 0) {
+        b->held = b->pend[(b->ph + b->pn - 1u) % YEYE__MB_PEND];
+        b->have_held = 1;
+        b->ph += b->pn;
+        b->pn = 0;
+    }
+    while (tail != head) {
+        const yeye__mb_feed* f = &b->ring[tail % YEYE__MB_FEEDS];
+        b->held.x = f->x;
+        b->held.y = f->y;
+        b->held.flags = f->flags;
+        b->have_held = 1;
+        tail++;
+    }
+    yeye__st(&b->tail, tail);
+    b->closing = 1;
     b->rn = 0;
     b->cal_phase = YEYE__MBC_NONE;
     info->kind = 0;
@@ -6183,6 +6259,31 @@ static int yeye__mb_detect(yeye__mb* b, int64_t dev, int valid, int blink, float
     return n;
 }
 
+/* Takes the shared ring's feeds into the pending ones. Feeds in one sample
+ * period collapse to the newest, as the hold rule would show them: the
+ * pending feeds span the latency in sample periods, not in feeds. Stops
+ * when they span YEYE__MB_PEND periods; the rest wait in the ring. */
+static void yeye__mb_drain(yeye__mb* b) {
+    uint32_t head = yeye__ld(&b->head), tail = b->tail;
+    while (tail != head) {
+        const yeye__mb_feed* f = &b->ring[tail % YEYE__MB_FEEDS];
+        uint64_t k = yeye__mb_kof(b, f->t);
+        yeye__mb_pend* p;
+        if (b->pn > 0 && b->pend[(b->ph + b->pn - 1u) % YEYE__MB_PEND].k == k)
+            p = &b->pend[(b->ph + b->pn - 1u) % YEYE__MB_PEND];
+        else if (b->pn < YEYE__MB_PEND)
+            p = &b->pend[(b->ph + b->pn++) % YEYE__MB_PEND];
+        else
+            break;
+        p->k = k;
+        p->x = f->x;
+        p->y = f->y;
+        p->flags = f->flags;
+        tail++;
+    }
+    yeye__st(&b->tail, tail);
+}
+
 /* Every sample whose time is latency_ns past, each from the newest feed at
  * or before its time (held, not interpolated), with its events. */
 static int yeye__mb_read(yeye_tracker* e, yeye__item* out, int cap) {
@@ -6191,23 +6292,29 @@ static int yeye__mb_read(yeye_tracker* e, yeye__item* out, int cap) {
     uint32_t refused;
     int n = 0;
     if (!b->up) return 0;
+    if (b->closing) {
+        /* a reconnect: events open at the disconnect end at their last sample */
+        if (cap < 2) return 0;
+        n = yeye__mb_detect(b, 0, 0, 0, 0.0f, 0.0f, out);
+        b->closing = 0;
+    }
     while (n + 3 <= cap) {
-        int64_t dev = b->dev_first + (int64_t)((b->k_next * 1000000000ull) / (uint64_t)b->k.rate_hz);
-        int64_t h = yeye__mb_host(b, dev);
-        uint32_t head = yeye__ld(&b->head), tail = b->tail;
+        int64_t dev = yeye__mb_devk(b, b->k_next), h = yeye__mb_host(b, dev);
         yeye__item* it;
-        int valid, blink, k;
+        int seen, valid, blink, k;
         float px, py, rsx = 0.0f, rsy = 0.0f;
         int rk = 0;
+        yeye__mb_drain(b);
         if (h > due) break;
-        while (tail != head && b->ring[tail % YEYE__MB_FEEDS].t <= h) {
-            b->held = b->ring[tail % YEYE__MB_FEEDS];
+        while (b->pn > 0 && b->pend[b->ph % YEYE__MB_PEND].k <= b->k_next) {
+            b->held = b->pend[b->ph % YEYE__MB_PEND];
             b->have_held = 1;
-            tail++;
+            b->ph++;
+            b->pn--;
         }
-        yeye__st(&b->tail, tail);
-        valid = b->have_held && !(b->held.flags & (YEYE_FEED_BLINK | YEYE_FEED_LOST));
-        blink = b->have_held && (b->held.flags & YEYE_FEED_BLINK) && !(b->held.flags & YEYE_FEED_LOST);
+        seen = b->have_held && h >= b->t_up && !(b->held.flags & (YEYE_FEED_BLINK | YEYE_FEED_LOST));
+        blink = b->have_held && h >= b->t_up && (b->held.flags & YEYE_FEED_BLINK) && !(b->held.flags & YEYE_FEED_LOST);
+        valid = seen;
         px = b->held.x + b->k.offset_x;   /* before the calibration's correction */
         py = b->held.y + b->k.offset_y;
         it = &out[n++];
@@ -6217,13 +6324,13 @@ static int yeye__mb_read(yeye_tracker* e, yeye__item* out, int cap) {
         it->tracked = b->k.eyes;
         it->s.ppd_x = it->s.ppd_y = b->k.ppd;
         it->s.q[0] = it->s.q[1] = NAN;
-        if (valid && b->k.dropout > 0.0f && yeye__mb_unit(b) < (double)b->k.dropout) valid = 0;
+        if (valid && b->k.dropout > 0.0f && yeye__mb_unit(&b->rng) < (double)b->k.dropout) valid = 0;
         for (k = 0; k < 2; k++) {
             uint16_t mine = (uint16_t)(k == 0 ? YEYE_LEFT : YEYE_RIGHT);
             it->s.x[k] = it->s.y[k] = it->s.pupil[k] = NAN;
             if (valid && (b->k.eyes & mine)) {
                 float gx = 0.0f, gy = 0.0f;
-                if (b->k.noise_px > 0.0f) yeye__mb_gauss(b, &gx, &gy);
+                if (b->k.noise_px > 0.0f) yeye__mb_gauss(&b->rng, &gx, &gy);
                 gx = px + gx * b->k.noise_px;
                 gy = py + gy * b->k.noise_px;
                 rsx += gx;
@@ -6238,14 +6345,15 @@ static int yeye__mb_read(yeye_tracker* e, yeye__item* out, int cap) {
         /* the raw gaze, for a target's measurement */
         {
             uint32_t r = b->rn++ % YEYE__MB_RAW;
-            b->rdev[r] = dev;
+            b->rh[r] = h;
             b->rok[r] = (uint8_t)(rk > 0);
             b->rx[r] = rk ? rsx / (float)rk : 0.0f;
             b->ry[r] = rk ? rsy / (float)rk : 0.0f;
         }
         /* the detector sees the eye, not the noise or the dropout */
-        n += yeye__mb_detect(b, dev, b->have_held && !(b->held.flags & (YEYE_FEED_BLINK | YEYE_FEED_LOST)), blink,
-                             px - b->corr_x, py - b->corr_y, &out[n]);
+        n += yeye__mb_detect(b, dev, seen, blink, px - b->corr_x, py - b->corr_y, &out[n]);
+        b->dev_sent = dev;
+        b->sent = 1;
         b->k_next++;
         e->st.items++;
     }
@@ -6290,20 +6398,52 @@ static int yeye__mb_command_poll(yeye_tracker* e, char* reply, size_t cap) {
     return YEYE_OK;
 }
 
-/* The mean raw gaze of the last 100 ms of samples. 0 when none was valid. */
-static int yeye__mb_measure(yeye__mb* b, float* x, float* y) {
-    uint32_t i, n = b->rn < YEYE__MB_RAW ? b->rn : YEYE__MB_RAW, m = 0;
-    int64_t newest;
+/* The mean raw gaze of the samples in the 100 ms up to now: those sent,
+ * then those latency_ns has not yet let out, from the feeds as their
+ * samples will show them (offset, noise and dropout; the noise from its
+ * own stream). A late sample says where the eye was, and the eye was on
+ * the target at the accept. 0 when none is valid. */
+static int yeye__mb_measure(yeye_tracker* e, yeye__mb* b, float* x, float* y) {
+    int64_t a = yeye__now(e), from = a - YEYE__MB_CAL_NS;
+    uint32_t i, n = b->rn < YEYE__MB_RAW ? b->rn : YEYE__MB_RAW, m = 0, j = 0;
     double sx = 0.0, sy = 0.0;
-    if (n == 0) return 0;
-    newest = b->rdev[(b->rn - 1u) % YEYE__MB_RAW];
     for (i = 0; i < n; i++) {
         uint32_t r = (b->rn - 1u - i) % YEYE__MB_RAW;
-        if (newest - b->rdev[r] >= YEYE__MB_CAL_NS) break;
+        if (b->rh[r] < from) break;
         if (!b->rok[r]) continue;
         sx += b->rx[r];
         sy += b->ry[r];
         m++;
+    }
+    if (b->up) {
+        yeye__mb_pend hold = b->held;
+        int have = b->have_held;
+        uint64_t k;
+        yeye__mb_drain(b);
+        for (k = yeye__mb_kof(b, from);; k++) {
+            int64_t h = yeye__mb_hostk(b, k);
+            float rsx = 0.0f, rsy = 0.0f;
+            int rk = 0, q;
+            if (h > a) break;
+            while (j < b->pn && b->pend[(b->ph + j) % YEYE__MB_PEND].k <= k) {
+                hold = b->pend[(b->ph + j) % YEYE__MB_PEND];
+                have = 1;
+                j++;
+            }
+            if (!have || h < b->t_up || (hold.flags & (YEYE_FEED_BLINK | YEYE_FEED_LOST))) continue;
+            if (b->k.dropout > 0.0f && yeye__mb_unit(&b->crng) < (double)b->k.dropout) continue;
+            for (q = 0; q < 2; q++) {
+                float g0 = 0.0f, g1 = 0.0f;
+                if (!(b->k.eyes & (q ? YEYE_RIGHT : YEYE_LEFT))) continue;
+                if (b->k.noise_px > 0.0f) yeye__mb_gauss(&b->crng, &g0, &g1);
+                rsx += hold.x + b->k.offset_x + g0 * b->k.noise_px;
+                rsy += hold.y + b->k.offset_y + g1 * b->k.noise_px;
+                rk++;
+            }
+            sx += rsx / (float)rk;
+            sy += rsy / (float)rk;
+            m++;
+        }
     }
     if (m == 0) return 0;
     *x = (float)(sx / m);
@@ -6340,7 +6480,7 @@ static int yeye__mb_cal(yeye_tracker* e, int op, int arg, float x, float y) {
         return YEYE_OK;
     case YEYE__CAL_ACCEPT:
         if (b->cal_phase == YEYE__MBC_RUN) {
-            b->mok[b->cal_idx] = yeye__mb_measure(b, &b->mx[b->cal_idx], &b->my[b->cal_idx]);
+            b->mok[b->cal_idx] = yeye__mb_measure(e, b, &b->mx[b->cal_idx], &b->my[b->cal_idx]);
             if (++b->cal_idx >= b->cal_n) b->cal_phase = YEYE__MBC_END;
             return YEYE_OK;
         }
@@ -6414,7 +6554,7 @@ static int yeye__mb_cal_poll(yeye_tracker* e, yeye_cal* c) {
     }
     c->err_mean = (float)(se / b->cal_n);
     c->err_max = b->cal_what == YEYE_CAL_DRIFT ? NAN : (float)emax;
-    /* poor: this header's threshold, 1 degree mean or 1.5 maximum */
+    /* poor: this backend's own rule, 1 degree mean or 1.5 maximum */
     c->result = c->err_mean >= 1.0f || (b->cal_what != YEYE_CAL_DRIFT && c->err_max >= 1.5f) ? 1 : 0;
     if (b->cal_what == YEYE_CAL_DRIFT)
         snprintf(c->message, sizeof c->message, "mouse: drift check OFFSET %.2f deg. %.1f,%.1f pix.", c->err_mean,
@@ -6431,39 +6571,48 @@ static int yeye__mb_cal_poll(yeye_tracker* e, yeye_cal* c) {
 
 YEYE_API int yeye_mouse_feed(yeye_tracker* e, float x, float y, int64_t t_ns, uint32_t flags) {
     yeye__mb* b;
-    uint32_t head;
-    int64_t now;
-    int i;
+    uint32_t head, gate;
+    int64_t now, t;
+    int i, rc = YEYE_OK;
     if (!e) return YEYE_ERR_STATE;
-    if (e->d.backend != YEYE_BACKEND_MOUSE) return e->started ? YEYE_ERR_NA : YEYE_ERR_STATE;
-    /* the backend's own flag, not e->started: a feeder thread may still run
-     * while another thread closes the tracker */
-    if (!yeye__ld(&yeye__mb_of(e)->live)) return YEYE_ERR_STATE;
-    if (t_ns < 0 || (flags & ~(uint32_t)(YEYE_FEED_BLINK | YEYE_FEED_LOST))) return YEYE_ERR_ARG;
+    /* the claim is held for a few stores: a second feeder tries briefly,
+     * then gives up rather than wait for a preempted one */
+    for (i = 0; yeye__xchg(&e->feed_claim, 1) != 0; i++)
+        if (i >= 64) return YEYE_ERR_BUSY;
+    /* nothing of the instance is read before this: under the claim, a
+     * close or an open waits for this feed, and only a MOUSE load opens
+     * the gate */
+    gate = yeye__ld(&e->feed_gate);
+    if (gate != 1u) rc = gate == 2u ? YEYE_ERR_NA : YEYE_ERR_STATE;
+    else if (t_ns < 0 || (flags & ~(uint32_t)(YEYE_FEED_BLINK | YEYE_FEED_LOST))) rc = YEYE_ERR_ARG;
     /* a position only matters when the eyes are seen */
-    if (!(flags & (YEYE_FEED_BLINK | YEYE_FEED_LOST)) && !(x >= -1e7f && x <= 1e7f && y >= -1e7f && y <= 1e7f))
-        return YEYE_ERR_ARG;
+    else if (!(flags & (YEYE_FEED_BLINK | YEYE_FEED_LOST)) && !(x >= -1e7f && x <= 1e7f && y >= -1e7f && y <= 1e7f))
+        rc = YEYE_ERR_ARG;
+    if (rc != YEYE_OK) {
+        (void)yeye__xchg(&e->feed_claim, 0);
+        return rc;
+    }
     if (!(x >= -1e7f && x <= 1e7f)) x = 0.0f;
     if (!(y >= -1e7f && y <= 1e7f)) y = 0.0f;
     b = yeye__mb_of(e);
-    /* the claim is held for a few stores: a second feeder tries briefly,
-     * then gives up rather than wait for a preempted one */
-    for (i = 0; yeye__xchg(&b->claim, 1) != 0; i++)
-        if (i >= 64) return YEYE_ERR_BUSY;
     head = b->head;
     if (head - yeye__ld(&b->tail) >= YEYE__MB_FEEDS) {
         yeye__st(&b->refused, b->refused + 1u);
-        (void)yeye__xchg(&b->claim, 0);
+        (void)yeye__xchg(&e->feed_claim, 0);
         return YEYE_ERR_FULL;
     }
-    /* a time ahead of now would hold back every feed after it */
+    /* a time ahead of now would hold back every feed after it; one before
+     * the previous feed's would reorder the ring */
     now = yeye__now(e);
-    b->ring[head % YEYE__MB_FEEDS].t = t_ns > 0 && t_ns < now ? t_ns : now;
+    t = t_ns > 0 && t_ns < now ? t_ns : now;
+    if (t < b->last_t) t = b->last_t;
+    b->last_t = t;
+    b->ring[head % YEYE__MB_FEEDS].t = t;
     b->ring[head % YEYE__MB_FEEDS].x = x;
     b->ring[head % YEYE__MB_FEEDS].y = y;
     b->ring[head % YEYE__MB_FEEDS].flags = flags;
     yeye__st(&b->head, head + 1u);
-    (void)yeye__xchg(&b->claim, 0);
+    (void)yeye__xchg(&e->feed_claim, 0);
     return YEYE_OK;
 }
 
@@ -7525,7 +7674,17 @@ YEYE_API bool yeye_open(yeye_tracker* e, const yeye_desc* desc) {
     const yeye__backend* be;
     int rc;
     if (!e) return false;
-    memset(e, 0, sizeof *e);
+    {
+        /* a feeder may run across a close and this open: the gate shuts
+         * first, a feed in progress ends, and the claim is never cleared
+         * under it. Only a handle never zeroed waits out its time-out. */
+        int i;
+        yeye__st(&e->feed_gate, 0u);
+        for (i = 0; yeye__xchg(&e->feed_claim, 1) != 0 && i < 200; i++)
+            if (i >= 64) yeye__nap(YRT_US(50));
+        (void)yeye__xchg(&e->feed_claim, 0);
+    }
+    memset(e, 0, offsetof(yeye_tracker, feed_claim));
 #define YEYE__FAIL(...) do { snprintf(e->err, sizeof e->err, "ysp_eye: " __VA_ARGS__); return false; } while (0)
     if (!desc) YEYE__FAIL("NULL desc");
     be = yeye__backend_of(desc->backend);
@@ -7590,6 +7749,7 @@ YEYE_API bool yeye_open(yeye_tracker* e, const yeye_desc* desc) {
     yeye__set_state(e, YEYE_OPENING, YEYE_WHY_START);
     e->next_try = yeye__now(e);
     e->started = 1;
+    if (desc->backend != YEYE_BACKEND_MOUSE) yeye__st(&e->feed_gate, 2u);
     yeye__publish(e);
     if (e->d.manual) return true;
 #if defined(_WIN32)
@@ -7624,6 +7784,7 @@ YEYE_API bool yeye_open(yeye_tracker* e, const yeye_desc* desc) {
         yeye__lock_free(yeye__qmx(e));
         yeye__lock_free(yeye__mx(e));
         be->unload(e);
+        yeye__st(&e->feed_gate, 0u);
         e->started = 0;
         YEYE__FAIL("the reader thread did not start");
     }
@@ -7667,6 +7828,7 @@ YEYE_API void yeye_close(yeye_tracker* e) {
     yeye__set_state(e, YEYE_CLOSED, YEYE_WHY_STOP);
     yeye__publish(e);
     be->unload(e);
+    yeye__st(&e->feed_gate, 0u);
     e->started = 0;
     yeye__lock_free(yeye__qmx(e));
     yeye__lock_free(yeye__mx(e));

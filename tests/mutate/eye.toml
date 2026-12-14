@@ -816,8 +816,8 @@ id = "mouse-01"
 name = "a feed at a sample's time misses it"
 test = "mouse"
 why = "A sample holds the newest feed at or before its time; a feed stamped at the sample's time is that position."
-find = '        while (tail != head && b->ring[tail % YEYE__MB_FEEDS].t <= h) {'
-replace = '        while (tail != head && b->ring[tail % YEYE__MB_FEEDS].t < h) {'
+find = '    while (yeye__mb_hostk(b, k) < t) k++;'
+replace = '    while (yeye__mb_hostk(b, k) <= t) k++;'
 
 [[mutant]]
 id = "mouse-02"
@@ -856,7 +856,7 @@ id = "mouse-06"
 name = "a target's gaze from the whole raw ring"
 test = "mouse"
 why = "The gaze at a target is the last 100 ms; older samples are on the previous target."
-find = '        if (newest - b->rdev[r] >= YEYE__MB_CAL_NS) break;'
+find = '        if (b->rh[r] < from) break;'
 replace = '        if (0) break;'
 
 [[mutant]]
@@ -864,16 +864,16 @@ id = "mouse-07"
 name = "a blink sample stays valid"
 test = "mouse"
 why = "BLINK and LOST mean no gaze."
-find = '        valid = b->have_held && !(b->held.flags & (YEYE_FEED_BLINK | YEYE_FEED_LOST));'
-replace = '        valid = b->have_held;'
+find = '        seen = b->have_held && h >= b->t_up && !(b->held.flags & (YEYE_FEED_BLINK | YEYE_FEED_LOST));'
+replace = '        seen = b->have_held && h >= b->t_up;'
 
 [[mutant]]
 id = "mouse-08"
 name = "LOST makes a blink"
 test = "mouse"
 why = "Out of view is not a blink; the detector must tell them apart."
-find = '        blink = b->have_held && (b->held.flags & YEYE_FEED_BLINK) && !(b->held.flags & YEYE_FEED_LOST);'
-replace = '        blink = b->have_held && (b->held.flags & (YEYE_FEED_BLINK | YEYE_FEED_LOST));'
+find = '        blink = b->have_held && h >= b->t_up && (b->held.flags & YEYE_FEED_BLINK) && !(b->held.flags & YEYE_FEED_LOST);'
+replace = '        blink = b->have_held && h >= b->t_up && (b->held.flags & (YEYE_FEED_BLINK | YEYE_FEED_LOST));'
 
 [[mutant]]
 id = "mouse-09"
@@ -944,8 +944,8 @@ id = "mouse-16"
 name = "a feed ahead of now kept"
 test = "mouse"
 why = "A future time would hold back every feed after it."
-find = '    b->ring[head % YEYE__MB_FEEDS].t = t_ns > 0 && t_ns < now ? t_ns : now;'
-replace = '    b->ring[head % YEYE__MB_FEEDS].t = t_ns > 0 ? t_ns : now;'
+find = '    t = t_ns > 0 && t_ns < now ? t_ns : now;'
+replace = '    t = t_ns > 0 ? t_ns : now;'
 
 [[mutant]]
 id = "mouse-17"
@@ -961,7 +961,7 @@ name = "the claim kept after a full ring"
 test = "mouse"
 why = "Every exit must release the claim, else every later feed is BUSY."
 find = '''        yeye__st(&b->refused, b->refused + 1u);
-        (void)yeye__xchg(&b->claim, 0);'''
+        (void)yeye__xchg(&e->feed_claim, 0);'''
 replace = '        yeye__st(&b->refused, b->refused + 1u);'
 
 [[mutant]]
@@ -985,7 +985,7 @@ id = "mouse-21"
 name = "no dropout"
 test = "mouse"
 why = "The knob must drop the fraction it asks for."
-find = '        if (valid && b->k.dropout > 0.0f && yeye__mb_unit(b) < (double)b->k.dropout) valid = 0;'
+find = '        if (valid && b->k.dropout > 0.0f && yeye__mb_unit(&b->rng) < (double)b->k.dropout) valid = 0;'
 replace = '        (void)0;'
 
 [[mutant]]
@@ -1017,16 +1017,145 @@ id = "mouse-25"
 name = "the detector on the noisy gaze"
 test = "mouse"
 why = "Noise at 5 px SD crosses the threshold every few samples; the detector reads the eye."
-find = '''        n += yeye__mb_detect(b, dev, b->have_held && !(b->held.flags & (YEYE_FEED_BLINK | YEYE_FEED_LOST)), blink,
-                             px - b->corr_x, py - b->corr_y, &out[n]);'''
+find = '''        n += yeye__mb_detect(b, dev, seen, blink, px - b->corr_x, py - b->corr_y, &out[n]);'''
 replace = '''        n += yeye__mb_detect(b, dev, valid, blink,
                              it->s.x[0] == it->s.x[0] ? it->s.x[0] : px, it->s.y[0] == it->s.y[0] ? it->s.y[0] : py, &out[n]);'''
 
 [[mutant]]
 id = "mouse-26"
-name = "the feed open after the close"
+name = "the feed gate left open after a close"
 test = "mouse"
-why = "A feeder thread may outlive the tracker; after the close its feeds must return STATE, not fill a dead ring."
-find = '''    b->up = 0;
-    yeye__st(&b->live, 0u);'''
-replace = '''    b->up = 0;'''
+why = "A feeder thread may outlive the tracker; after the close its feeds must return STATE, whatever the backend was."
+find = '''    be->unload(e);
+    yeye__st(&e->feed_gate, 0u);
+    e->started = 0;
+    yeye__lock_free(yeye__qmx(e));'''
+replace = '''    be->unload(e);
+    e->started = 0;
+    yeye__lock_free(yeye__qmx(e));'''
+
+[[mutant]]
+id = "mouse-27"
+name = "the reader's cap checked for one item"
+test = "mouse"
+why = "A sample makes up to 3 items (a blink's first: the sample, a fixation's end, the blink's start); the reader must stop before it would cross the cap."
+find = '    while (n + 3 <= cap) {'
+replace = '    while (n + 1 <= cap) {'
+
+[[mutant]]
+id = "mouse-28"
+name = "a validation's errors under the new correction"
+test = "mouse"
+why = "A validation measures the correction in use; new_x is a calibration's or a drift check's."
+find = '        float cx = b->cal_what == YEYE_CAL_CALIBRATE ? b->new_x : b->corr_x;'
+replace = '        float cx = b->new_x;'
+
+[[mutant]]
+id = "mouse-29"
+name = "a drift check's x correction not found"
+test = "mouse"
+why = "A kept drift check moves the gaze by what it measured."
+find = """        b->new_x = b->mx[0] - b->tx[0];
+"""
+replace = ""
+
+[[mutant]]
+id = "mouse-30"
+name = "a reconnect keeps the old sample grid"
+test = "mouse"
+why = "After a reconnect the samples start at the connect; the old grid would send the gap's samples in a burst."
+find = """    b->dev_first = yeye__mb_dev(b, now - b->k.latency_ns);
+    if (b->sent && b->dev_first <= b->dev_sent) b->dev_first = b->dev_sent + 1;
+    b->k_next = 0;
+"""
+replace = """    if (!b->sent) b->dev_first = yeye__mb_dev(b, now - b->k.latency_ns);
+"""
+
+[[mutant]]
+id = "mouse-31"
+name = "a feed without the gate check"
+test = "mouse"
+why = "Only the gate, read under the claim, says bmem is a MOUSE instance's; without it a feed writes into a closed instance or another backend's state."
+find = """    if (gate != 1u) rc = gate == 2u ? YEYE_ERR_NA : YEYE_ERR_STATE;
+    else if (t_ns < 0"""
+replace = """    if (0) rc = 0;
+    else if (t_ns < 0"""
+
+[[mutant]]
+id = "mouse-32"
+name = "the unload does not wait for a feed in progress"
+test = "mouse"
+why = "A feed that saw the gate open would write into the next instance after a reopen (the review's 50 of 61 samples at 0, 0)."
+find = """    for (i = 0; yeye__xchg(&e->feed_claim, 1) != 0; i++)
+        if (i >= 64) yeye__nap(YRT_US(50));
+    (void)yeye__xchg(&e->feed_claim, 0);
+}
+
+/* The connect helper's"""
+replace = """    (void)i;
+}
+
+/* The connect helper's"""
+
+[[mutant]]
+id = "mouse-33"
+name = "a feed before the previous one keeps its time"
+test = "mouse"
+why = "Times out of order make the pending feeds out of order: they no longer collapse, and alternating times fill them and refuse feeds."
+find = '    if (t < b->last_t) t = b->last_t;'
+replace = '    (void)0;'
+
+[[mutant]]
+id = "mouse-34"
+name = "feeds in one sample period do not collapse"
+test = "mouse"
+why = "One pending feed per feed: a 1 s latency at 8 kHz feeds needs 8000, more than the 4096 kept."
+find = """        if (b->pn > 0 && b->pend[(b->ph + b->pn - 1u) % YEYE__MB_PEND].k == k)
+            p = &b->pend[(b->ph + b->pn - 1u) % YEYE__MB_PEND];
+        else if"""
+replace = """        if (0)
+            p = &b->pend[(b->ph + b->pn - 1u) % YEYE__MB_PEND];
+        else if"""
+
+[[mutant]]
+id = "mouse-35"
+name = "the warm-up's samples show the eye"
+test = "mouse"
+why = "Before the connect there was no tracker: the samples that cover the latency have no eye."
+find = '        seen = b->have_held && h >= b->t_up && !'
+replace = '        seen = b->have_held && !'
+
+[[mutant]]
+id = "mouse-36"
+name = "the first samples wait for the latency"
+test = "mouse"
+why = "A recording started at the connect would see no sample for latency_ns, and go LOST when that is above silent_ns."
+find = '    b->dev_first = yeye__mb_dev(b, now - b->k.latency_ns);'
+replace = '    b->dev_first = yeye__mb_dev(b, now);'
+
+[[mutant]]
+id = "mouse-37"
+name = "a target's gaze only from the samples sent"
+test = "mouse"
+why = "Under a latency the samples sent are from before the mouse reached the target."
+find = """    if (b->up) {
+        yeye__mb_pend hold = b->held;"""
+replace = """    if (0) {
+        yeye__mb_pend hold = b->held;"""
+
+[[mutant]]
+id = "mouse-38"
+name = "a reconnect leaves events open"
+test = "mouse"
+why = "A fixation open at the disconnect must end, at its last sample, before the next one starts."
+find = """        n = yeye__mb_detect(b, 0, 0, 0, 0.0f, 0.0f, out);"""
+replace = """        b->ds = YEYE__MB_NONE;
+        b->run_n = 0;"""
+
+[[mutant]]
+id = "mouse-39"
+name = "a pending feed taken one sample early"
+test = "mouse"
+why = "A sample shows the newest feed at or before its time, not one from the next period."
+find = '        while (b->pn > 0 && b->pend[b->ph % YEYE__MB_PEND].k <= b->k_next) {'
+replace = '        while (b->pn > 0 && b->pend[b->ph % YEYE__MB_PEND].k <= b->k_next + 1u) {'

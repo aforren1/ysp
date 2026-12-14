@@ -217,6 +217,8 @@ function test_mex_eye()
     expect_error('ysp_eye:arg', @() ysp_eye('open', struct('backend', 'mouse', 'mouse', struct('rate', 500))));
     expect_error('ysp_eye:arg', @() ysp_eye('open', struct('backend', 'eyelink', 'fake', true, 'mouse', struct())));
     expect_error('ysp_eye:open', @() ysp_eye('open', struct('backend', 'mouse', 'mouse', struct('rate_hz', 5000))));
+    expect_error('ysp_eye:arg', @() ysp_eye('open', struct('backend', 'mouse', 'mouse', struct('ppd', 1e-50))));
+    expect_error('ysp_eye:arg', @() ysp_eye('open', struct('backend', 'mouse', 'mouse', struct('vel_window', 1e-12))));
     h = ysp_eye('open', struct('backend', 'mouse', 'screen', [1024 768], 'no_elevate', true, ...
                                'mouse', struct('offset_x', 30, 'offset_y', -20, 'clock_offset', -5)));
     check(ysp_eye('wait_running', h, 2), 'mouse: RUNNING: %s', ysp_eye('error', h));

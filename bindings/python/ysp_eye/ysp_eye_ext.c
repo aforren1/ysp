@@ -470,15 +470,26 @@ static int ey_mouse(PyObject* o, yeye_mouse_desc* m) {
         }
         f = PyFloat_AsDouble(v);
         if (f == -1.0 && PyErr_Occurred()) return -1;
+        /* a value that converts to 0 would run with the knob's default */
         if (i == 7 || i == 8 || i == 11) {   /* seconds */
+            int64_t ns;
             if (!(fabs(f) < 1e9)) { PyErr_Format(PyExc_ValueError, "mouse['%s']: seconds, finite", name); return -1; }
-            if (i == 7) m->latency_ns = (int64_t)llround(f * 1e9);
-            else if (i == 8) m->clock_offset_ns = (int64_t)llround(f * 1e9);
-            else m->vel_window_ns = (int64_t)llround(f * 1e9);
+            ns = (int64_t)llround(f * 1e9);
+            if (f != 0.0 && ns == 0) {
+                PyErr_Format(PyExc_ValueError, "mouse['%s']: 0 or at least 1 ns", name);
+                return -1;
+            }
+            if (i == 7) m->latency_ns = ns;
+            else if (i == 8) m->clock_offset_ns = ns;
+            else m->vel_window_ns = ns;
         } else if (i == 9) m->drift_ppm = f;
         else {
             float* dst = i == 2 ? &m->ppd : i == 3 ? &m->noise_px : i == 4 ? &m->offset_x : i == 5 ? &m->offset_y
                        : i == 6 ? &m->dropout : &m->sacc_deg_s;
+            if (f != 0.0 && (float)f == 0.0f) {
+                PyErr_Format(PyExc_ValueError, "mouse['%s']: below a float's range (0 or at least 1e-38)", name);
+                return -1;
+            }
             *dst = (float)f;
         }
     }

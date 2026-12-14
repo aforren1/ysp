@@ -430,6 +430,19 @@ static mxArray* em_source(const yin_source* src) {
 
 /* ---- open ------------------------------------------------------------------ */
 
+/* A MOUSE knob's float. One that converts to 0 would run with the knob's
+ * default: refused. */
+static float em_mouse_f(const mxArray* v, const char* name) {
+    double x = pm_scalar(v, name);
+    if (x != 0.0 && (float)x == 0.0f) pm_err("arg", "%s: below a float's range (0 or at least 1e-38)", name);
+    return (float)x;
+}
+static int64_t em_mouse_s(const mxArray* v, const char* name) {
+    int64_t ns = em_seconds(v, name, 0);
+    if (ns == 0 && pm_scalar(v, name) != 0.0) pm_err("arg", "%s: 0 or at least 1 ns", name);
+    return ns;
+}
+
 /* The MOUSE knobs: yeye_mouse_desc's fields, the times in seconds. The
  * header checks the ranges. */
 static void em_mouse(const mxArray* s, yeye_mouse_desc* m) {
@@ -443,20 +456,20 @@ static void em_mouse(const mxArray* s, yeye_mouse_desc* m) {
     pm_check_fields(s, fields, (int)(sizeof fields / sizeof fields[0]), "mouse");
     if ((v = pm_field(s, "rate_hz"))) m->rate_hz = pm_int(v, "mouse.rate_hz");
     if ((v = pm_field(s, "eyes"))) m->eyes = (uint32_t)em_choice(v, "mouse.eyes", enames, evals, 3);
-    if ((v = pm_field(s, "ppd"))) m->ppd = (float)pm_scalar(v, "mouse.ppd");
-    if ((v = pm_field(s, "noise_px"))) m->noise_px = (float)pm_scalar(v, "mouse.noise_px");
-    if ((v = pm_field(s, "offset_x"))) m->offset_x = (float)pm_scalar(v, "mouse.offset_x");
-    if ((v = pm_field(s, "offset_y"))) m->offset_y = (float)pm_scalar(v, "mouse.offset_y");
-    if ((v = pm_field(s, "dropout"))) m->dropout = (float)pm_scalar(v, "mouse.dropout");
-    if ((v = pm_field(s, "latency"))) m->latency_ns = em_seconds(v, "mouse.latency", 0);
+    if ((v = pm_field(s, "ppd"))) m->ppd = em_mouse_f(v, "mouse.ppd");
+    if ((v = pm_field(s, "noise_px"))) m->noise_px = em_mouse_f(v, "mouse.noise_px");
+    if ((v = pm_field(s, "offset_x"))) m->offset_x = em_mouse_f(v, "mouse.offset_x");
+    if ((v = pm_field(s, "offset_y"))) m->offset_y = em_mouse_f(v, "mouse.offset_y");
+    if ((v = pm_field(s, "dropout"))) m->dropout = em_mouse_f(v, "mouse.dropout");
+    if ((v = pm_field(s, "latency"))) m->latency_ns = em_mouse_s(v, "mouse.latency");
     if ((v = pm_field(s, "clock_offset"))) {   /* signed: em_seconds takes no negative time */
         x = pm_finite(v, "mouse.clock_offset");
         if (!(fabs(x) < 1e9)) pm_err("arg", "mouse.clock_offset: seconds, within +-1e9");
         m->clock_offset_ns = (int64_t)llround(x * 1e9);
     }
     if ((v = pm_field(s, "drift_ppm"))) m->drift_ppm = pm_scalar(v, "mouse.drift_ppm");
-    if ((v = pm_field(s, "sacc_deg_s"))) m->sacc_deg_s = (float)pm_scalar(v, "mouse.sacc_deg_s");
-    if ((v = pm_field(s, "vel_window"))) m->vel_window_ns = em_seconds(v, "mouse.vel_window", 0);
+    if ((v = pm_field(s, "sacc_deg_s"))) m->sacc_deg_s = em_mouse_f(v, "mouse.sacc_deg_s");
+    if ((v = pm_field(s, "vel_window"))) m->vel_window_ns = em_mouse_s(v, "mouse.vel_window");
     if ((v = pm_field(s, "seed"))) {
         x = pm_scalar(v, "mouse.seed");
         if (!(x >= 0 && x <= 9007199254740992.0) || x != floor(x)) pm_err("arg", "mouse.seed: an integer, 0 to 2^53");

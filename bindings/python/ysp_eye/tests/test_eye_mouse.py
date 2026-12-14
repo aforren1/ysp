@@ -160,6 +160,11 @@ def test_errors():
     assert ex.value.args[1] == ye.ERR_ARG and "rate_hz" in ex.value.args[0]
     with pytest.raises(ye.Error):
         ye.Tracker("mouse", mouse={"dropout": 2.0})
+    # a value that converts to 0 would run with the knob's default
+    with pytest.raises(ValueError):
+        ye.Tracker("mouse", mouse={"ppd": 1e-50})
+    with pytest.raises(ValueError):
+        ye.Tracker("mouse", mouse={"vel_window": 1e-12})
     eye = open_mouse()
     with pytest.raises(ye.Error) as ex:
         eye.mouse_feed(float("nan"), 1.0)                 # a position must be finite
