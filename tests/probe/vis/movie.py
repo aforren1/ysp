@@ -70,7 +70,7 @@ try:
         if au and e["kind"] is yvid.RecordKind.SOUND and e["action"] is yvid.SoundAction.START:
             o = au.wait(e["play_id"], 2.0)
             lines.append(f"sound onset: target {o.target_ns:d} ns, onset {o.onset_ns:d} ns, residual {o.residual_ns:d} ns, "
-                         f"tier {o.tier:d}, flags 0x{o.flags:x}")
+                         f"tier {o.tier.name.lower()}, flags {'|'.join(f.name.lower() for f in yau.OnsetFlag if f in o.flags)}")
 finally:
     if au:
         au.close()

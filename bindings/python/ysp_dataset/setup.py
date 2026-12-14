@@ -8,7 +8,13 @@ REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 # stale staged copy cannot shadow it. Isolated builds (sdist / cibuildwheel see
 # only this directory) get the headers staged in include/ysp/ next to this file first:
 # ysp/dataset.h, ysp/trials.h, ysp/table.h and ysp/json.h, which it includes.
-HEADER_DIR = os.path.join(REPO_ROOT, "include") if os.path.exists(os.path.join(REPO_ROOT, "include", "ysp", "dataset.h")) else os.path.join(HERE, "include")
+# The enum tables' helpers (bindings/share/: ysp_enum.h, ysp_enum_py.h)
+# follow the same rule, staged in include/share/; ysp_dataset_bind.h (this
+# module's table, which the MEX file reads too) sits next to this file.
+if os.path.exists(os.path.join(REPO_ROOT, "include", "ysp", "dataset.h")):
+    INCLUDE_DIRS = [os.path.join(REPO_ROOT, "include"), os.path.join(REPO_ROOT, "bindings", "share")]
+else:
+    INCLUDE_DIRS = [os.path.join(HERE, "include"), os.path.join(HERE, "include", "share")]
 
 # Target the CPython 3.10+ stable ABI (Limited API): one .abi3.so works across
 # Python versions. The macro must match Py_LIMITED_API in the C source.
@@ -20,7 +26,7 @@ PY_LIMITED = 0x030A0000
 ext = Extension(
     name="ysp.dataset",
     sources=["ysp_dataset_ext.c"],
-    include_dirs=[HEADER_DIR],
+    include_dirs=INCLUDE_DIRS,
     define_macros=[("Py_LIMITED_API", hex(PY_LIMITED))],
     py_limited_api=True,
 )
@@ -29,13 +35,16 @@ ext = Extension(
 # in pyproject.toml only. setuptools >= 77 ignores a setup.py copy of a field
 # pyproject.toml also declares, and warns about it, so two sources of truth here
 # would silently drift. This call carries only what pyproject.toml cannot say:
-# the C extension and the abi3 wheel tag.
+# the C extension, the type stub and the abi3 wheel tag.
 setup(
     ext_modules=[ext],
-    # `ysp` is a PEP 420 namespace: no __init__.py, nothing to package. An
-    # explicit empty list also stops setuptools auto-discovery from treating
-    # the ysp/ directory (kept for in-place builds) as a package.
-    packages=[],
+    # `ysp` is a PEP 420 namespace: no __init__.py, nothing to package there.
+    # The stub is PEP 561's stub-only layout, ysp-stubs/dataset.pyi from
+    # tools/gen_stubs.py (docs/bindings.md, "Type stubs"). An explicit list
+    # also stops setuptools auto-discovery from treating the ysp/ directory
+    # (kept for in-place builds) as a package.
+    packages=["ysp-stubs"],
+    package_data={"ysp-stubs": ["dataset.pyi"]},
     # Build a cp310-abi3 wheel rather than a version-specific one.
     options={"bdist_wheel": {"py_limited_api": "cp310"}},
 )

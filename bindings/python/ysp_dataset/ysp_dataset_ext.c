@@ -6,9 +6,10 @@
  * API (CPython 3.10+), so the type is a heap type made with PyType_FromSpec.
  *
  *     import ysp.dataset as yds
+ *     T = yds.ColType
  *     ds = yds.Dataset("data/P07_20261021T140312Z",
- *                      [("participant", "const", "P07"), ("trial_index", "int"),
- *                       ("response", "string"), ("correct", "bool"), ("rt_s", "time")],
+ *                      [("participant", T.CONST, "P07"), ("trial_index", T.INT),
+ *                       ("response", T.STRING), ("correct", T.BOOL), ("rt_s", T.TIME)],
  *                      session={"experiment": "gabor-2afc", "seed": 20261021})
  *     ds.write_frame(frame=k, trial_index=i, onset_s=t_flip)
  *     ds.write_event(t_s=t_key, trial_index=i, kind="keyboard", text="left")
@@ -22,7 +23,7 @@
  * missing value (an empty cell), as pandas reads them.
  *
  * ROWS. Every column of trials.csv and of a stream is a YTR_COL_SET column
- * (or YTR_COL_TEXT for "const"): the binding sets each value the row has
+ * (or YTR_COL_TEXT for ColType.CONST): the binding sets each value the row has
  * with ytr_data_set_*() and writes the row, so a column the row does not
  * name is empty, BOOL included, which a bound struct field cannot say.
  * frames.csv, events.csv and clock.csv fill the header's structs after
@@ -53,6 +54,8 @@
 
 #define YSP_DATASET_IMPLEMENTATION
 #include "ysp/dataset.h"
+#include "ysp_enum_py.h"
+#include "ysp_dataset_bind.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -60,9 +63,10 @@
 
 /* The distribution's version is the header's (docs/bindings.md, Versions);
  * tests/test_dataset.py checks that this and pyproject.toml agree. */
-#define DS_VERSION YDS_VERSION_STRING   /* no binding change since v0.2.1.1 (.1: the CPython 3.10 floor) */
+#define DS_VERSION YDS_VERSION_STRING ".1"   /* .1: ColType, members only (binding change 1, 2026-12-14) */
 
 static PyObject* DsError;
+static ysp_penum ds_pe_col_type;   /* ColType (ysp_dataset_bind.h): a column's type */
 static PyObject* DsArgumentError;
 static PyObject* DsExistsError;
 static PyObject* DsWriteError;
@@ -523,16 +527,11 @@ static void ds_table_free(ds_table* t) {
 }
 
 /* A list of (name, type[, decimals | text]) into the header's columns and
- * the binding's table. The ytr_col names point into `hold`, a list of bytes
- * kept until the header has copied them. */
+ * the binding's table; type is a ColType member. The ytr_col names point
+ * into `hold`, a list of bytes kept until the header has copied them. */
 static int ds_parse_cols(PyObject* spec, ytr_col* cols, ds_table* t, PyObject* hold, const char* what) {
-    static const struct { const char* name; int type; } types[] = {
-        { "int", YTR_COL_INT }, { "int64", YTR_COL_INT64 }, { "double", YTR_COL_DOUBLE }, { "float", YTR_COL_DOUBLE },
-        { "bool", YTR_COL_BOOL }, { "string", YTR_COL_STRING }, { "str", YTR_COL_STRING }, { "time", YTR_COL_TIME_NS },
-        { "const", YTR_COL_CONST },
-    };
     Py_ssize_t n, i;
-    PyObject* seq = PySequence_Fast(spec, "columns: a list of (name, type) tuples");
+    PyObject* seq = PySequence_Fast(spec, "columns: a list of (name, ColType) tuples");
     if (!seq) return -1;
     n = PySequence_Size(seq);
     if (n < 1 || n > YTR_DATA_MAX_COLS) {
@@ -544,10 +543,9 @@ static int ds_parse_cols(PyObject* spec, ytr_col* cols, ds_table* t, PyObject* h
     if (!t->key || !t->type) { PyErr_NoMemory(); goto fail; }
     for (i = 0; i < n; i++) {
         PyObject* it = PySequence_GetItem(seq, i);
-        PyObject *nm, *ty, *ex = NULL, *nb = NULL, *tb = NULL;
+        PyObject *nm, *ty, *ex = NULL, *nb = NULL;
         Py_ssize_t m;
-        size_t k;
-        const char* tname;
+        char tw[160];
         int type = -1;
         if (!it) goto fail;
         m = PyTuple_Check(it) || PyList_Check(it) ? PySequence_Size(it) : -1;
@@ -560,27 +558,22 @@ static int ds_parse_cols(PyObject* spec, ytr_col* cols, ds_table* t, PyObject* h
         ty = PySequence_GetItem(it, 1);
         if (m == 3) ex = PySequence_GetItem(it, 2);
         Py_DECREF(it);
-        if (!nm || !ty || (m == 3 && !ex) || !PyUnicode_Check(nm) || !PyUnicode_Check(ty)) {
+        if (!nm || !ty || (m == 3 && !ex) || !PyUnicode_Check(nm)) {
             Py_XDECREF(nm); Py_XDECREF(ty); Py_XDECREF(ex);
-            if (!PyErr_Occurred()) PyErr_Format(DsArgumentError, "%s: column %zd: the name and the type are str", what, i);
+            if (!PyErr_Occurred()) PyErr_Format(DsArgumentError, "%s: column %zd: the name is a str", what, i);
             goto fail;
         }
         nb = PyUnicode_AsUTF8String(nm);
-        tb = PyUnicode_AsUTF8String(ty);
-        if (!nb || !tb || PyList_Append(hold, nb) < 0) {
-            Py_XDECREF(nm); Py_XDECREF(ty); Py_XDECREF(ex); Py_XDECREF(nb); Py_XDECREF(tb);
+        if (!nb || PyList_Append(hold, nb) < 0) {
+            Py_XDECREF(nm); Py_XDECREF(ty); Py_XDECREF(ex); Py_XDECREF(nb);
             goto fail;
         }
-        tname = PyBytes_AsString(tb);
-        for (k = 0; k < sizeof types / sizeof types[0]; k++)
-            if (strcmp(tname, types[k].name) == 0) type = types[k].type;
         memset(&cols[i], 0, sizeof cols[i]);
         cols[i].name = PyBytes_AsString(nb);
-        cols[i].type = (ytr_col_type)type;
         cols[i].offset = YTR_UNBOUND;
-        if (type < 0) {
-            PyErr_Format(DsArgumentError, "%s: column %s: type '%s' is not int, int64, double, bool, string, time or const",
-                         what, cols[i].name, tname);
+        PyOS_snprintf(tw, sizeof tw, "%s: column %s: type", what, cols[i].name);
+        if (ysp_penum_arg(&ds_pe_col_type, ty, tw, &type) < 0) {
+            type = -1;
         } else if (type == YTR_COL_TIME_NS) {
             size_t len = strlen(cols[i].name);
             /* The header also takes "_ns" and writes "_s"; here every value
@@ -589,6 +582,7 @@ static int ds_parse_cols(PyObject* spec, ytr_col* cols, ds_table* t, PyObject* h
                 PyErr_Format(DsArgumentError, "%s: column %s: a time column's name ends in _s (its values are seconds)",
                              what, cols[i].name);
         }
+        cols[i].type = (ytr_col_type)(type < 0 ? 0 : type);
         if (!PyErr_Occurred() && ex) {
             if (type == YTR_COL_CONST) {
                 PyObject* xb = PyUnicode_Check(ex) ? PyUnicode_AsUTF8String(ex) : NULL;
@@ -607,11 +601,11 @@ static int ds_parse_cols(PyObject* spec, ytr_col* cols, ds_table* t, PyObject* h
                     cols[i].decimals = (int)d;
                 }
             } else {
-                PyErr_Format(DsArgumentError, "%s: column %s: only double and time take decimals, only const a text",
+                PyErr_Format(DsArgumentError, "%s: column %s: only DOUBLE and TIME take decimals, only CONST a text",
                              what, cols[i].name);
             }
         } else if (!PyErr_Occurred() && type == YTR_COL_CONST) {
-            PyErr_Format(DsArgumentError, "%s: column %s: a const column is (name, \"const\", text)", what, cols[i].name);
+            PyErr_Format(DsArgumentError, "%s: column %s: a const column is (name, ColType.CONST, text)", what, cols[i].name);
         }
         t->type[i] = (uint8_t)(type < 0 ? 0 : type);
         if (!PyErr_Occurred()) {
@@ -621,7 +615,7 @@ static int ds_parse_cols(PyObject* spec, ytr_col* cols, ds_table* t, PyObject* h
             t->key[i] = key;
             t->n = (int)i + 1;
         }
-        Py_DECREF(nm); Py_DECREF(ty); Py_XDECREF(ex); Py_DECREF(nb); Py_DECREF(tb);
+        Py_DECREF(nm); Py_DECREF(ty); Py_XDECREF(ex); Py_DECREF(nb);
         if (PyErr_Occurred()) goto fail;
     }
     Py_DECREF(seq);
@@ -1049,21 +1043,35 @@ static PyObject* Ds_get_trial_columns(PyObject* o, void* c) {
 
 #define KWF(f) (PyCFunction)(void (*)(void))(f), METH_VARARGS | METH_KEYWORDS
 static PyMethodDef Ds_methods[] = {
-    { "write_trial", KWF(Ds_write_trial), "write_trial(row=None, **values): one row of trials.csv. A column not named is empty." },
-    { "write_frame", KWF(Ds_write_frame), "write_frame(row=None, **values): one row of frames.csv (FRAME_COLUMNS)." },
-    { "write_event", KWF(Ds_write_event), "write_event(row=None, **values): one row of events.csv (EVENT_COLUMNS)." },
-    { "write_clock", KWF(Ds_write_clock), "write_clock(row=None, **values): one row of clock.csv (CLOCK_COLUMNS)." },
-    { "stream", Ds_stream, METH_VARARGS, "stream(name, cols) -> id: make streams/<name>.csv with these columns." },
-    { "write_stream", KWF(Ds_write_stream), "write_stream(stream, row=None, **values): one row of a stream (its id or name)." },
-    { "session_set", Ds_session_set, METH_VARARGS, "session_set(key, value): session.json's key := value; rewrites session.json atomically." },
-    { "session_push", Ds_session_push, METH_VARARGS, "session_push(key, value): appends value to the list at key; rewrites session.json atomically." },
-    { "rows", Ds_rows, METH_NOARGS, "rows() -> dict: rows written per table, as session.json's \"rows\" at the finish." },
-    { "finish", Ds_finish, METH_NOARGS, "finish() -> rows: close every table; session.json says \"closed\": true." },
-    { "close", Ds_close, METH_NOARGS, "close(): finish an open data set; safe twice." },
-    { "abandon", Ds_abandon, METH_NOARGS, "abandon(): an abnormal end: close the files, leave session.json \"closed\": false." },
-    { "zip", KWF(Ds_zip), "zip(path=None) -> bytes or None: the finished folder as one stored zip." },
-    { "__enter__", Ds_enter, METH_NOARGS, NULL },
-    { "__exit__", Ds_exit, METH_VARARGS, NULL },
+    { "write_trial", KWF(Ds_write_trial),
+      "write_trial($self, row=None, /, **values)\n--\n\nOne row of trials.csv. A column not named is empty." },
+    { "write_frame", KWF(Ds_write_frame),
+      "write_frame($self, row=None, /, **values)\n--\n\nOne row of frames.csv (FRAME_COLUMNS)." },
+    { "write_event", KWF(Ds_write_event),
+      "write_event($self, row=None, /, **values)\n--\n\nOne row of events.csv (EVENT_COLUMNS)." },
+    { "write_clock", KWF(Ds_write_clock),
+      "write_clock($self, row=None, /, **values)\n--\n\nOne row of clock.csv (CLOCK_COLUMNS)." },
+    { "stream", Ds_stream, METH_VARARGS,
+      "stream($self, name, cols, /)\n--\n\nMake streams/<name>.csv with these columns, (name, ColType[, decimals "
+      "| text]) each; returns its id." },
+    { "write_stream", KWF(Ds_write_stream),
+      "write_stream($self, stream, row=None, /, **values)\n--\n\nOne row of a stream (its id or name)." },
+    { "session_set", Ds_session_set, METH_VARARGS,
+      "session_set($self, key, value, /)\n--\n\nsession.json's key := value; rewrites session.json atomically." },
+    { "session_push", Ds_session_push, METH_VARARGS,
+      "session_push($self, key, value, /)\n--\n\nAppends value to the list at key; rewrites session.json atomically." },
+    { "rows", Ds_rows, METH_NOARGS,
+      "rows($self, /)\n--\n\nA dict: rows written per table, as session.json's \"rows\" at the finish." },
+    { "finish", Ds_finish, METH_NOARGS,
+      "finish($self, /)\n--\n\nClose every table; session.json says \"closed\": true. Returns rows()." },
+    { "close", Ds_close, METH_NOARGS, "close($self, /)\n--\n\nFinish an open data set; safe twice." },
+    { "abandon", Ds_abandon, METH_NOARGS,
+      "abandon($self, /)\n--\n\nAn abnormal end: close the files, leave session.json \"closed\": false." },
+    { "zip", KWF(Ds_zip),
+      "zip($self, /, path=None)\n--\n\nThe finished folder as one stored zip: bytes, or None when written to path." },
+    { "__enter__", Ds_enter, METH_NOARGS, "__enter__($self, /)\n--\n\nThe Dataset itself." },
+    { "__exit__", Ds_exit, METH_VARARGS,
+      "__exit__($self, /, *args)\n--\n\nclose(), or abandon() when the block raised; returns False." },
     { NULL }
 };
 
@@ -1079,7 +1087,8 @@ static PyGetSetDef Ds_getset[] = {
 static PyType_Slot Ds_slots[] = {
     { Py_tp_new, (void*)Ds_new }, { Py_tp_init, (void*)Ds_init }, { Py_tp_dealloc, (void*)Ds_dealloc },
     { Py_tp_methods, Ds_methods }, { Py_tp_getset, Ds_getset },
-    { Py_tp_doc, (void*)"Dataset(dir, trial_cols, *, session=None, sync=False): a session's data set (yds_dataset)." },
+    { Py_tp_doc, (void*)"Dataset(dir, trial_cols, *, session=None, sync=False)\n--\n\nA session's data set "
+                        "(yds_dataset). trial_cols: (name, ColType[, decimals | text]) each." },
     { 0, NULL }
 };
 
@@ -1109,8 +1118,10 @@ static PyObject* mod_version(PyObject* m, PyObject* unused) {
 }
 
 static PyMethodDef module_methods[] = {
-    { "seed_text", mod_seed_text, METH_O, "seed_text(seed) -> \"x\" and 16 hex digits: a trial_seed column's text, as ysp/trials.h writes it." },
-    { "version", mod_version, METH_NOARGS, "version() -> the header's version string." },
+    { "seed_text", mod_seed_text, METH_O,
+      "seed_text($module, seed, /)\n--\n\n\"x\" and 16 hex digits: a trial_seed column's text, as ysp/trials.h "
+      "writes it." },
+    { "version", mod_version, METH_NOARGS, "version($module, /)\n--\n\nThe header's version string." },
     { NULL }
 };
 
@@ -1167,6 +1178,12 @@ PyMODINIT_FUNC PyInit_dataset(void) {
     if (ds_add_names(m, "FRAME_COLUMNS", ds_frame_f, YDS_FRAME_COLS) < 0) goto fail;
     if (ds_add_names(m, "EVENT_COLUMNS", ds_event_f, YDS_EVENT_COLS) < 0) goto fail;
     if (ds_add_names(m, "CLOCK_COLUMNS", ds_clock_f, YDS_CLOCK_COLS) < 0) goto fail;
+    {
+        PyObject* enum_mod = PyImport_ImportModule("enum");
+        int bad = !enum_mod || ysp_penum_init(&ds_pe_col_type, &ydsb_e_col_type, m, "ysp.dataset", enum_mod) < 0;
+        Py_XDECREF(enum_mod);
+        if (bad) goto fail;
+    }
     if (PyModule_AddStringConstant(m, "__version__", DS_VERSION) < 0) goto fail;
     if (PyModule_AddStringConstant(m, "FORMAT", YDS_FORMAT) < 0) goto fail;
     PyModule_AddIntConstant(m, "FORMAT_VERSION", YDS_FORMAT_VERSION);

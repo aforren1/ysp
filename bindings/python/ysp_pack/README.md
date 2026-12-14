@@ -13,6 +13,9 @@ The distribution is `ysp-pack` and the module is `ysp.pack`. `ysp` is a
 `__init__.py`), so `ysp-pack` installs alone or next to the other `ysp-*`
 distributions.
 
+The wheel carries the type stub `ysp-stubs/pack.pyi` (docs/bindings.md,
+"Type stubs"), so mypy, pyright and editors check and complete the calls.
+
 ## How to install
 
 From this directory:
@@ -26,10 +29,12 @@ python setup.py build_ext --inplace
 In a development tree, setup.py finds `ysp/pack.h` in the repository's
 `include/` directory. An isolated build (an sdist or a cibuildwheel run)
 sees only this directory. Copy the header and `ysp/json.h`, which it
-requires, into `include/ysp/` next to `setup.py` first:
+requires, into `include/ysp/` next to `setup.py`, and the enum helpers into
+`include/share/`, first:
 
 ```sh
-mkdir -p include/ysp && cp ../../../include/ysp/pack.h ../../../include/ysp/json.h include/ysp/
+mkdir -p include/ysp include/share && cp ../../../include/ysp/pack.h ../../../include/ysp/json.h include/ysp/
+cp ../../../bindings/share/ysp_enum.h ../../../bindings/share/ysp_enum_py.h include/share/
 uv build --sdist
 ```
 
@@ -42,7 +47,7 @@ import ysp.pack as yp
 with yp.Pack("study.ysppak") as pk:          # mapped read-only
     print(pk.describe())                     # format, pack ID, entries, policy
     for e in pk.entries():
-        print(e.name, e.kind, e.size)
+        print(e.name, e.kind.name, e.size)   # kind: a yp.Kind member
     table = pk.read("conditions.pstb")       # bytes; the entry is hashed first
     head = pk.read("video/intro.mp4", 0, 4096)   # a range: only its 1 MiB chunk is hashed
     definition = json.loads(pk.definition()) # the EXPERIMENT entry, or None
@@ -56,7 +61,7 @@ not copied; a `bytearray` or `memoryview` is copied once.
 
 ```python
 try:
-    pk = yp.Pack(path, verify="open")        # every entry hashed at open
+    pk = yp.Pack(path, verify=yp.Verify.OPEN)   # every entry hashed at open
 except yp.CorruptError as ex:
     print(ex)    # ysp_pack: 'readme.txt': does not match its entry hash (corrupt)
 
@@ -83,24 +88,41 @@ signature: they find corruption, not forgery.
 
 ## Reference
 
-`Pack(path, verify="use")` and `Pack.from_bytes(data, verify="use")`.
-`verify` is `"use"` (an entry is hashed when it is first read), `"open"`
-(every entry at open) or `"none"` (no hashes after open; `verify()` and
-`verify(name)` still hash).
+`Pack(path, verify=Verify.USE)` and `Pack.from_bytes(data,
+verify=Verify.USE)`. `verify` is `Verify.USE` (an entry is hashed when it is
+first read), `Verify.OPEN` (every entry at open) or `Verify.NONE` (no hashes
+after open; `verify()` and `verify(name)` still hash).
 
 | Member | What it gives |
 |---|---|
 | `entries()`, `names()` | Every entry, or its name, in pack order; the manifest is first |
-| `entry(name)` | An `Entry`: `name`, `index`, `kind` (`"table"`, ...), `size`, `stream`, `flags`, `header_off`, `data_off`, `xxh64`, `crc32` |
+| `entry(name)` | An `Entry`: `name`, `index`, `kind` (a `Kind`), `size`, `stream`, `header_off`, `data_off`, `xxh64`, `crc32` |
 | `read(name, offset=0, size=-1)`, `pk[name]` | The bytes, a copy. `name` can be an `Entry` |
 | `verify(name=None)` | Hashes every entry, or one, whatever the policy; raises on a mismatch |
 | `definition()`, `experiment` | The EXPERIMENT entry's bytes and its `Entry`, or `None` |
 | `manifest()` | The manifest, parsed by the standard library's `json` |
-| `id`, `format`, `file_size`, `zip_start`, `n_chunks`, `policy`, `hashed_bytes`, `closed` | The pack's properties |
+| `id`, `format`, `file_size`, `zip_start`, `n_chunks`, `policy` (a `Verify`), `hashed_bytes`, `closed` | The pack's properties |
 | `describe()` | One line for a log |
 | `len(pk)`, `name in pk`, `iter(pk)` | The entry count, a lookup, the names |
 | `close()`, `with` | Unmaps the file |
 | `xxh64(data, seed=0)`, `entry_hash(data)` | The hashes; `entry_hash` is the manifest's `"xxh64"` |
+
+### Enums
+
+Each set is one `enum.IntEnum` class. `verify` takes a member of `Verify`
+only: a string, a bare int, `None` or a member of another class raises
+`TypeError` that names the class (docs/bindings.md, "One way: enums").
+Leave it out for the default, `Verify.USE`.
+
+| Class | Members | Where |
+|---|---|---|
+| `Verify` | `USE`, `OPEN`, `NONE` | `verify=`, the `policy` property |
+| `Kind` | `MANIFEST`, `CHUNKS`, `EXPERIMENT`, `FILE`, `TABLE`, `CALIBRATION`, `FONT`, `CURVESET`, `GLYPHRUNS`, `ARTWORK`, `AUDIO`, `SHADER`, `TEXTURE`, `VIDEO`, `VIDEO_INDEX`, `FRAMESEQ`, `ALPHA` | `Entry.kind` |
+
+A member's name in lower case is the manifest's `"kind"` string
+(`Kind.VIDEO_INDEX` is `"video_index"`). `Entry` has no `flags` field and
+the module no `F_STREAM`: the pack format has one flag, and `Entry.stream`
+says it.
 
 `read()` returns a copy, so its bytes stay valid after `close()`. A
 `memoryview` of the mapping would avoid the copy, but the Limited API

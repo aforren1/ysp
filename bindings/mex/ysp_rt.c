@@ -9,7 +9,7 @@
  *     late = ysp_rt('sleep_until', t + 0.5)       % seconds late
  *     c    = ysp_rt('correlate', @GetSecs)        % struct t, other, width, tries, t_ns
  *     h    = ysp_rt('fit_open', struct('mode', 'late', 'tick', 1e-6, 'bits', 32));
- *     ysp_rt('fit_add', h, us, t);                % vectors of pairs are fine
+ *     flags = ysp_rt('fit_add', h, us, t);        % vectors of pairs are fine; FitFlag bits
  *     [s, ns] = ysp_rt('fit_map', h, event_us);   % event times on the ysp clock
  *     ysp_rt('fit_close', h);
  *
@@ -31,10 +31,13 @@
 
 #define YSP_RT_IMPLEMENTATION
 #include "ysp/rt.h"
+#include "../python/ysp_rt/ysp_rt_bind.h"
+#include "ysp_mex_enum.h"
 
 /* The binding's own version (README.md); the second output of 'version'
- * is the header's. */
-#define RT_BINDING_VERSION "1.0.0"
+ * is the header's. 2.0.0: names only for the mode and the kind (no number);
+ * 'constants' gives FitFlag, the bits of 'fit_add', as a struct. */
+#define RT_BINDING_VERSION "2.0.0"
 
 static void rt_destroy(void* obj) { free(obj); }
 
@@ -180,7 +183,6 @@ static void cmd_correlate(int nlhs, mxArray* plhs[], int nrhs, const mxArray* pr
 
 static const char* const rt_fit_fields[] = { "mode", "tick", "bits", "bucket", "slope_span",
                                              "restart", "restart_hold", "max_width" };
-static const char* const rt_fit_modes[] = { "late", "bracket", "unbiased" };
 
 static void cmd_fit_open(mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
     yrt_fit_desc d;
@@ -190,7 +192,7 @@ static void cmd_fit_open(mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
     pm_nargs(nrhs, 2, "h = ysp_rt('fit_open', struct('mode', 'late', 'tick', 1e-6, 'bits', 32))");
     pm_check_fields(prhs[1], rt_fit_fields, 8, "fit_open");
     memset(&d, 0, sizeof d);
-    if ((v = pm_field(prhs[1], "mode"))) d.mode = pm_enum(v, "mode", rt_fit_modes, 3);
+    if ((v = pm_field(prhs[1], "mode"))) d.mode = pm_enum_arg(v, &yrtb_e_fit_mode, "mode");
     if (!(v = pm_field(prhs[1], "tick"))) pm_err("arg", "fit_open: tick (the device's nominal tick in seconds) is required");
     tick = pm_finite(v, "tick");
     if (!(tick > 0)) pm_err("arg", "tick: seconds, > 0 (1e-3 for a ms timer)");
@@ -232,7 +234,9 @@ static void cmd_fit_add(mxArray* plhs[], int nrhs, const mxArray* prhs[], yrt_fi
             pm_err("arg", "fit_add: width must be one double or one per tick");
         w = mxGetPr(prhs[4]);
     }
-    /* Every value is checked before the first pair goes in, so a refusal
+    /* The bits stay numbers, one per pair: a cell of names per pair would
+     * cost an array per pair. Compare them with 'constants' FitFlag.
+     * Every value is checked before the first pair goes in, so a refusal
      * leaves the fit as it was. */
     for (i = 0; i < n; i++)
         if (!(t[i] >= 0) || !(t[i] < 9223372036.0)) pm_err("arg", "t(%d): seconds, >= 0 and finite", (int)i + 1);
@@ -350,17 +354,14 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         return;
     }
     if (strcmp(cmd, "constants") == 0) {
-        static const char* f[] = { "default_spin", "virtual_t0", "fit_points", "fit_point", "fit_refit",
-                                   "fit_restart", "fit_rejected", "fit_pending" };
-        mxArray* s = mxCreateStructMatrix(1, 1, 8, f);
+        /* FitFlag (the bits of 'fit_add'), then the scalars */
+        mxArray* s = pm_enum_constants(yrtb_sets, YRTB_N_SETS);
+        mxAddField(s, "default_spin");
         mxSetField(s, 0, "default_spin", mxCreateDoubleScalar(rt_s(YRT_DEFAULT_SPIN_NS)));
+        mxAddField(s, "virtual_t0");
         mxSetField(s, 0, "virtual_t0", mxCreateDoubleScalar(rt_s(YRT_VIRTUAL_T0_NS)));
+        mxAddField(s, "fit_points");
         mxSetField(s, 0, "fit_points", mxCreateDoubleScalar(YRT_FIT_POINTS));
-        mxSetField(s, 0, "fit_point", mxCreateDoubleScalar(YRT_FIT_POINT));
-        mxSetField(s, 0, "fit_refit", mxCreateDoubleScalar(YRT_FIT_REFIT));
-        mxSetField(s, 0, "fit_restart", mxCreateDoubleScalar(YRT_FIT_RESTART));
-        mxSetField(s, 0, "fit_rejected", mxCreateDoubleScalar(YRT_FIT_REJECTED));
-        mxSetField(s, 0, "fit_pending", mxCreateDoubleScalar(YRT_FIT_PENDING));
         plhs[0] = s;
         return;
     }
@@ -382,15 +383,14 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
     if (strcmp(cmd, "is_virtual") == 0) { plhs[0] = mxCreateLogicalScalar(yrt_is_virtual()); return; }
     if (strcmp(cmd, "correlate") == 0) { cmd_correlate(nlhs, plhs, nrhs, prhs); return; }
     if (strcmp(cmd, "user_dir") == 0) {
-        static const char* const kinds[] = { "cache", "config" };
         char out[1024];
         char* sub = NULL;
         int k;
         pm_nargs(nrhs, 2, "dir = ysp_rt('user_dir', 'cache' | 'config', [subdir])");
-        k = pm_enum(prhs[1], "kind", kinds, 2);
+        k = pm_enum_arg(prhs[1], &yrtb_e_dir_kind, "kind");
         if (nrhs > 2 && !mxIsEmpty(prhs[2])) sub = pm_string(prhs[2], "subdir");
         /* '' and not an error: the header's rule is "use no folder". */
-        plhs[0] = mxCreateString(yrt_user_dir(k == 0 ? YRT_DIR_CACHE : YRT_DIR_CONFIG, sub, out, sizeof out) == YRT_OK
+        plhs[0] = mxCreateString(yrt_user_dir(k, sub, out, sizeof out) == YRT_OK
                                      ? out : "");
         return;
     }

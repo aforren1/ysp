@@ -4,11 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ysp-parallel"
-version = "0.4.1.1"  # ysp/parallel.h v0.4.1, binding change 1 (the CPython 3.10 floor; 0.4.0.1 was times in seconds); tests/test_parallel.py checks it against __version__
+version = "0.4.1.2"  # ysp/parallel.h v0.4.1, binding change 2: enums as members only, Policy from ysp.rt, the stub (0.4.1.1 was the CPython 3.10 floor; 0.4.0.1 was times in seconds); tests/test_parallel.py checks it against __version__
 description = "Parallel-port access (data/status/control, blocking and async pulses)"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT-0"
+# Port.async_policy is ysp.rt's Policy (docs/bindings.md, "Shared sets")
+dependencies = ["ysp-rt>=0.10.3.1"]
 
 # The C extension is declared in setup.py (Extension) as ysp.parallel; this file
 # just pins the build backend so `pip install .` works. `ysp` is a PEP 420
@@ -24,6 +26,8 @@ build = "cp310-* cp314-*"
 # macOS has no parallel port and the library #errors there; CI runs Linux + Windows.
 skip = "*-musllinux_*"
 # The tests need no port: the argument checks run before any device call.
+# ysp-rt is this repository's, not on an index yet
+before-test = "pip install {project}/bindings/python/ysp_rt"
 test-requires = ["pytest"]
 test-command = "pytest {package}/tests -q"
 

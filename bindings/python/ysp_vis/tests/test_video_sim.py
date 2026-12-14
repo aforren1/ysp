@@ -248,7 +248,7 @@ def test_unicode_paths(sim, mpeg_or_none, tmp_path):
     with pytest.raises(yvid.NotFoundError):                      # an index named by path
         yvid.Movie(g, data=data, index=str(d / "missing.yspvi"))
     # the soundtrack's WAV, opened by ysp/video.h (not audio.h's ANSI open)
-    a = yau.Audio(backend="null")
+    a = yau.Audio(backend=yau.Backend.NULL)
     try:
         wav = write_wav(str(d / "s.wav"), a.caps()["rate"] // 3)  # 10 frames at 30 fps
         with yvid.Movie(g, p) as m:
@@ -610,7 +610,7 @@ def write_wav(path, frames, rate=48000, channels=2):
 
 def test_soundtrack_null_device(sim, clips, tmp_path):
     s, g = sim
-    a = yau.Audio(backend="null")
+    a = yau.Audio(backend=yau.Backend.NULL)
     try:
         rate = a.caps()["rate"]
         wav = write_wav(str(tmp_path / "s30.wav"), 3 * rate)            # 90 frames at 30 fps: 3 s
@@ -648,7 +648,7 @@ def test_soundtrack_null_device(sim, clips, tmp_path):
 
 
 def test_soundtrack_released_when_screen_closes(clips, tmp_path):
-    a = yau.Audio(backend="null")
+    a = yau.Audio(backend=yau.Backend.NULL)
     try:
         wav = write_wav(str(tmp_path / "s.wav"), 3 * a.caps()["rate"])
         s = yscr.Screen(backend=yscr.Backend.SIM, sim_period=PERIOD)

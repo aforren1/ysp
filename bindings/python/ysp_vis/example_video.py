@@ -60,7 +60,7 @@ def main():
     ap.add_argument("--null", action="store_true", help="miniaudio's null device")
     a = ap.parse_args()
 
-    with yau.Audio(backend="null" if a.null else None) as au, tempfile.TemporaryDirectory() as d:
+    with yau.Audio(backend=yau.Backend.NULL if a.null else yau.Backend.AUTO) as au, tempfile.TemporaryDirectory() as d:
         caps = au.caps()
         clip, wav = (a.clip, a.wav) if a.clip else make_clip(d, caps["rate"], caps["channels"])
         opts = {"backend": yscr.Backend.SIM} if a.sim else {"windowed": not a.full, "size": (960, 540)}

@@ -18,10 +18,11 @@
  * values in the header's order. A Gamut and a Shown are namedtuples too.
  *
  * ENUMS: this module owns Space and Cones (bindings/share/ysp_color_enums.h),
- * which ysp.gfx takes too. An argument of either takes a member only
- * (Space.DKL, not "dkl" or 16), checked with PyObject_IsInstance; results
- * are members (docs/bindings.md, "One way: enums"). The other sets (adapt,
- * method, map, plane) still take names, until their own turn.
+ * which ysp.gfx takes too, and its own sets (ysp_color_bind.h, which the MEX
+ * file reads too). An argument takes a member only (Space.DKL, not "dkl" or
+ * 16), checked with PyObject_IsInstance; a result is a member, flags an
+ * IntFlag member (docs/bindings.md, "One way: enums"). convert_n()'s flag
+ * bytes stay numbers; ConvertFlag names their bits.
  *
  * THREADING: none. Every call is arithmetic on objects the GIL guards; a
  * Context holds references to its Calibration and Lum, so the pointers the
@@ -37,12 +38,14 @@
 #include "ysp/color.h"
 #include "ysp_enum_py.h"
 #include "ysp_color_enums.h"
+#include "ysp_color_bind.h"
 
 #include <string.h>
 
 /* The distribution's version: the header's, and a fourth number for a
- * change of the binding alone (.1: Space and Cones as IntEnum members). */
-#define COL_VERSION YCOL_VERSION_STRING ".1"
+ * change of the binding alone (.1: Space and Cones as IntEnum members; .2:
+ * every other set as members, the flat constants gone). */
+#define COL_VERSION YCOL_VERSION_STRING ".2"
 
 static PyObject* ColError;
 static PyObject* ColArgumentError;
@@ -65,7 +68,7 @@ static PyObject* col_fail(int code, const char* msg) {
     return NULL;
 }
 
-/* --- names ------------------------------------------------------------------ */
+/* --- enums and strings -------------------------------------------------------- */
 
 /* A str's UTF-8 into buf (PyUnicode_AsUTF8 is Limited API only from 3.10). */
 static int col_utf8(PyObject* o, char* buf, size_t cap) {
@@ -77,6 +80,8 @@ static int col_utf8(PyObject* o, char* buf, size_t cap) {
 }
 
 static ysp_penum col_pe_space, col_pe_cones;
+static ysp_penum col_pe[YCB_N_SETS];   /* ycb_sets' order */
+#define COL_PE(k) (&col_pe[YCB_##k])
 
 /* A Space member, or -1 with TypeError naming the class. */
 static int col_space(PyObject* o) {
@@ -88,24 +93,8 @@ static int col_space(PyObject* o) {
 /* A Cones member into *out; omitted (NULL) keeps it. */
 static int col_cones(PyObject* o, int* out) { return ysp_penum_arg_opt(&col_pe_cones, o, "cones", out); }
 
-static int col_named(PyObject* o, const char* const* names, int n, const char* what) {
-    int i;
-    if (PyLong_Check(o)) {
-        long v = PyLong_AsLong(o);
-        if (v >= 0 && v < n) return (int)v;
-    } else if (PyUnicode_Check(o)) {
-        char s[64];
-        if (col_utf8(o, s, sizeof s) == 0)
-            for (i = 0; i < n; i++) if (names[i] && strcmp(s, names[i]) == 0) return i;
-    }
-    if (!PyErr_Occurred()) PyErr_Format(ColArgumentError, "not a known %s", what);
-    return -1;
-}
-
-static const char* const col_adapt_names[] = { "none", "bradford" };
-static const char* const col_method_names[] = { NULL, "hfp", "min_motion", "min_border", "other" };
-static const char* const col_map_names[] = { NULL, "scale", "chroma_oklch", "chroma_cielch", "chroma_dkl", "clip" };
-static const char* const col_plane_names[] = { NULL, "dkl", "cone", "oklch", "cielch" };
+/* A member of set k into *out, or -1 with TypeError naming the class. */
+static int col_arg(int k, PyObject* o, const char* what, int* out) { return ysp_penum_arg(&col_pe[k], o, what, out); }
 
 /* --- colors and triples ------------------------------------------------------ */
 
@@ -155,8 +144,9 @@ static int col_triple(PyObject* o, double v[3], const char* name) {
 static PyObject* col_tuple3(const double* v) { return Py_BuildValue("(ddd)", v[0], v[1], v[2]); }
 
 static PyObject* col_gamut(const ycol_gamut* g) {
-    return PyObject_CallFunction(GamutType, "iOkk(ddd)dddz", g->status, g->in ? Py_True : Py_False,
-                                 (unsigned long)g->below, (unsigned long)g->above, g->margin[0], g->margin[1],
+    return PyObject_CallFunction(GamutType, "NONN(ddd)dddz", ysp_penum_out(COL_PE(ERR), g->status),
+                                 g->in ? Py_True : Py_False, ysp_penum_out(COL_PE(CHANNEL), (long)g->below),
+                                 ysp_penum_out(COL_PE(CHANNEL), (long)g->above), g->margin[0], g->margin[1],
                                  g->margin[2], g->distance, g->scale, g->kept, g->why);
 }
 
@@ -277,11 +267,13 @@ static PyObject* Cal_nominal(PyObject* cls, PyObject* args, PyObject* kwds) {
 
 static PyObject* Cal_add(PyObject* self, PyObject* args, PyObject* kwds) {
     static char* kw[] = { "gun", "level", "Y", "x", "y", NULL };
+    PyObject* go;
     int gun, rc;
     double level, Y, x = 0, y = 0;
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "idd|dd", kw, &gun, &level, &Y, &x, &y)) return NULL;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "Odd|dd", kw, &go, &level, &Y, &x, &y)) return NULL;
+    if (col_arg(YCB_GUN, go, "gun", &gun) < 0) return NULL;
     rc = ycol_cal_add(AS_CAL(self), gun, (float)level, (float)Y, (float)x, (float)y);
-    if (rc < 0) return col_fail(rc, "a reading: gun -1 (black), 0, 1, 2 or 3 (white); level 0..1; Y >= 0");
+    if (rc < 0) return col_fail(rc, "a reading: level 0..1; Y >= 0; 256 readings at most");
     Py_RETURN_NONE;
 }
 
@@ -351,7 +343,7 @@ static PyObject* Cal_describe(PyObject* self, PyObject* Py_UNUSED(a)) {
 static PyObject* Cal_get(PyObject* self, void* which) {
     const ycol_cal* c = AS_CAL(self);
     switch ((int)(intptr_t)which) {
-    case 0: return PyLong_FromUnsignedLong(c->flags);
+    case 0: return ysp_penum_out(COL_PE(CAL_FLAG), (long)c->flags);
     case 1: return PyLong_FromUnsignedLong(c->crc);
     case 2: return Py_BuildValue("(ddddddddd)", c->rgb_to_xyz[0], c->rgb_to_xyz[1], c->rgb_to_xyz[2], c->rgb_to_xyz[3],
                                  c->rgb_to_xyz[4], c->rgb_to_xyz[5], c->rgb_to_xyz[6], c->rgb_to_xyz[7], c->rgb_to_xyz[8]);
@@ -376,21 +368,24 @@ static PyObject* Cal_get(PyObject* self, void* which) {
 }
 
 static PyMethodDef Cal_methods[] = {
-    { "load", (PyCFunction)Cal_load, METH_O | METH_CLASS, "Calibration.load(data) -> Calibration: the bytes of a .yspcal file, checked." },
+    { "load", (PyCFunction)Cal_load, METH_O | METH_CLASS, "load($type, data, /)\n--\n\nA Calibration from the bytes of a .yspcal file, checked." },
     { "nominal", (PyCFunction)(void (*)(void))Cal_nominal, METH_VARARGS | METH_KEYWORDS | METH_CLASS,
-      "Calibration.nominal(xy, white_Y, gamma) -> Calibration from stated chromaticities (R, G, B, white), flagged NOMINAL." },
-    { "add", (PyCFunction)(void (*)(void))Cal_add, METH_VARARGS | METH_KEYWORDS, "add(gun, level, Y, x=0, y=0): one reading." },
+      "nominal($type, /, xy, white_Y, gamma)\n--\n\nA Calibration from stated chromaticities (R, G, B, white), flagged "
+      "CalFlag.NOMINAL." },
+    { "add", (PyCFunction)(void (*)(void))Cal_add, METH_VARARGS | METH_KEYWORDS, "add($self, /, gun, level, Y, x=0, y=0)\n--\n\nOne reading: gun is a Gun (BLACK: all at 0; R, G, B; WHITE: "
+      "all at the level), Y in cd/m2, x and y its chromaticity (0 when not measured)." },
     { "set_spectra", (PyCFunction)(void (*)(void))Cal_set_spectra, METH_VARARGS | METH_KEYWORDS,
-      "set_spectra(wl_start, wl_step, r, g, b, black=None, nominal=False): the primaries' spectra." },
-    { "derive", Cal_derive, METH_NOARGS, "derive(): the CLUT and the matrices from the readings; seals the CRC." },
-    { "check", Cal_check, METH_NOARGS, "check(): the CRC and the derived fields against the readings." },
-    { "save", Cal_save, METH_NOARGS, "save() -> bytes: the canonical .yspcal bytes." },
-    { "describe", Cal_describe, METH_NOARGS, "describe() -> str: one line for the log." },
+      "set_spectra($self, /, wl_start, wl_step, r, g, b, black=None, nominal=False)\n--\n\nThe primaries' spectra; "
+      "nominal=True flags them CalFlag.SPECTRA_NOMINAL (a datasheet's)." },
+    { "derive", Cal_derive, METH_NOARGS, "derive($self, /)\n--\n\nThe CLUT and the matrices from the readings; seals the CRC." },
+    { "check", Cal_check, METH_NOARGS, "check($self, /)\n--\n\nThe CRC and the derived fields against the readings." },
+    { "save", Cal_save, METH_NOARGS, "save($self, /)\n--\n\nThe canonical .yspcal bytes." },
+    { "describe", Cal_describe, METH_NOARGS, "describe($self, /)\n--\n\nOne line for the log." },
     { NULL }
 };
 
 static PyGetSetDef Cal_getset[] = {
-    { "flags", Cal_get, NULL, "CAL_* flags", (void*)0 },
+    { "flags", Cal_get, NULL, "a CalFlag", (void*)0 },
     { "crc", Cal_get, NULL, "the CRC-32", (void*)1 },
     { "rgb_to_xyz", Cal_get, NULL, "9 numbers, row-major, black removed", (void*)2 },
     { "rgb_to_lms", Cal_get, NULL, "9 numbers, row-major, black removed (2 degree cones)", (void*)3 },
@@ -424,8 +419,7 @@ static int Lum_init(PyObject* self, PyObject* args, PyObject* kwds) {
     if (!PyArg_ParseTupleAndKeywords(args, kwds, "|$OOsdddp", kw, &cones_o, &method_o, &who, &field, &ecc, &freq, &fit_s))
         return -1;
     if (col_cones(cones_o, &cones) < 0) return -1;
-    if (method_o && (method = col_named(method_o, col_method_names, 5, "method (\"hfp\", \"min_motion\", \"min_border\", \"other\")")) < 0)
-        return -1;
+    if (method_o && col_arg(YCB_LUM_METHOD, method_o, "method", &method) < 0) return -1;
     ycol_lum_init(AS_LUM(self), cones, method);
     PyOS_snprintf(AS_LUM(self)->participant, sizeof AS_LUM(self)->participant, "%s", who);
     AS_LUM(self)->field_deg = (float)field; AS_LUM(self)->ecc_deg = (float)ecc; AS_LUM(self)->freq_hz = (float)freq;
@@ -516,7 +510,7 @@ static PyObject* Lum_get(PyObject* self, void* which) {
         for (i = 0; t && i < l->n_settings; i++) PyTuple_SetItem(t, i, PyFloat_FromDouble(l->resid[i]));
         return t;
     }
-    case 2: return PyLong_FromUnsignedLong(l->flags);
+    case 2: return ysp_penum_out(COL_PE(LUM_FLAG), (long)l->flags);
     case 3: return PyLong_FromUnsignedLong(l->crc);
     case 4: return PyLong_FromUnsignedLong(l->cal_crc);
     case 5: return ysp_penum_out(&col_pe_cones, l->cones);
@@ -526,22 +520,22 @@ static PyObject* Lum_get(PyObject* self, void* which) {
 }
 
 static PyMethodDef Lum_methods[] = {
-    { "load", (PyCFunction)Lum_load, METH_O | METH_CLASS, "Lum.load(data) -> Lum: the bytes of a .ysplum file." },
+    { "load", (PyCFunction)Lum_load, METH_O | METH_CLASS, "load($type, data, /)\n--\n\nA Lum from the bytes of a .ysplum file." },
     { "stated", (PyCFunction)(void (*)(void))Lum_stated, METH_VARARGS | METH_KEYWORDS | METH_CLASS,
-      "Lum.stated(w, cones=Cones.SS2) -> Lum: published weights, flagged STATED." },
+      "stated($type, /, w, cones=ysp.color.Cones.SS2)\n--\n\nA Lum of published weights, flagged LumFlag.STATED." },
     { "add", (PyCFunction)(void (*)(void))Lum_add, METH_VARARGS | METH_KEYWORDS,
-      "add(a, b, bg=None, sd=0, n=1): the two lights at a null, linear device RGB." },
-    { "derive", Lum_derive, METH_O, "derive(cal): fit the weights on the settings' calibration." },
-    { "check", Lum_check, METH_VARARGS, "check(cal=None): the CRC, and with cal the fit again." },
-    { "save", Lum_save, METH_NOARGS, "save() -> bytes: the canonical .ysplum bytes." },
-    { "describe", Lum_describe, METH_NOARGS, "describe() -> str: one line for the log." },
+      "add($self, /, a, b, bg=None, sd=0, n=1)\n--\n\nThe two lights at a null, linear device RGB." },
+    { "derive", Lum_derive, METH_O, "derive($self, cal, /)\n--\n\nFit the weights on the settings' calibration." },
+    { "check", Lum_check, METH_VARARGS, "check($self, cal=None, /)\n--\n\nThe CRC, and with cal the fit again." },
+    { "save", Lum_save, METH_NOARGS, "save($self, /)\n--\n\nThe canonical .ysplum bytes." },
+    { "describe", Lum_describe, METH_NOARGS, "describe($self, /)\n--\n\nOne line for the log." },
     { NULL }
 };
 
 static PyGetSetDef Lum_getset[] = {
     { "w", Lum_get, NULL, "the luminance weights (L, M, S)", (void*)0 },
     { "resid", Lum_get, NULL, "each setting's luminance contrast left", (void*)1 },
-    { "flags", Lum_get, NULL, "LUM_* flags", (void*)2 },
+    { "flags", Lum_get, NULL, "a LumFlag", (void*)2 },
     { "crc", Lum_get, NULL, "the CRC-32", (void*)3 },
     { "cal_crc", Lum_get, NULL, "the settings' calibration", (void*)4 },
     { "cones", Lum_get, NULL, "a Cones", (void*)5 },
@@ -552,7 +546,8 @@ static PyGetSetDef Lum_getset[] = {
 static PyType_Slot Lum_slots[] = {
     { Py_tp_init, (void*)Lum_init }, { Py_tp_dealloc, (void*)col_dealloc }, { Py_tp_methods, Lum_methods },
     { Py_tp_getset, Lum_getset }, { Py_tp_new, (void*)PyType_GenericNew },
-    { Py_tp_doc, (void*)"Lum(*, cones=Cones.SS2, method=\"hfp\", participant=\"\", field_deg=0.0, ecc_deg=0.0, freq_hz=0.0, fit_s=False)\n--\n\nA participant's luminance from flicker photometry (ycol_lum)." },
+    { Py_tp_doc, (void*)"Lum(*, cones=ysp.color.Cones.SS2, method=ysp.color.LumMethod.HFP, participant=\"\", field_deg=0.0, ecc_deg=0.0, "
+                        "freq_hz=0.0, fit_s=False)\n--\n\nA participant's luminance from flicker photometry (ycol_lum)." },
     { 0, NULL }
 };
 static PyType_Spec Lum_spec = { "ysp.color.Lum", sizeof(LumObject), 0, Py_TPFLAGS_DEFAULT, Lum_slots };
@@ -575,7 +570,7 @@ static int Ctx_init(PyObject* self, PyObject* args, PyObject* kwds) {
     if (bg && col_triple(bg, d.background, "background") < 0) return -1;
     if (white != Py_None && col_triple(white, d.white, "white") < 0) return -1;
     if (col_cones(cones_o, &d.cones) < 0) return -1;
-    if (adapt_o && (d.adapt = col_named(adapt_o, col_adapt_names, 2, "adapt (\"none\", \"bradford\")")) < 0) return -1;
+    if (adapt_o && col_arg(YCB_ADAPT, adapt_o, "adapt", &d.adapt) < 0) return -1;
     d.cal = AS_CAL(cal);
     d.lum = lum != Py_None ? AS_LUM(lum) : NULL;
     if (!ycol_ctx_open(&o->cx, &d)) { col_fail(o->cx.status, ycol_ctx_error(&o->cx)); return -1; }
@@ -659,7 +654,7 @@ static PyObject* Ctx_convert(PyObject* self, PyObject* args) {
     cc = col_color(&out);
     gg = col_gamut(&g);
     if (!cc || !gg) { Py_XDECREF(cc); Py_XDECREF(gg); return NULL; }
-    return Py_BuildValue("(NNk)", cc, gg, (unsigned long)out.flags);
+    return Py_BuildValue("(NNN)", cc, gg, ysp_penum_out(COL_PE(COLOR_FLAG), (long)out.flags));
 }
 
 static PyObject* Ctx_convert_n(PyObject* self, PyObject* args) {
@@ -706,7 +701,7 @@ static PyObject* Ctx_ring(PyObject* self, PyObject* args, PyObject* kwds) {
     double fixed, *out;
     int n, sym = 0, plane, rc, i;
     if (col_ready(self) < 0 || !PyArg_ParseTupleAndKeywords(args, kwds, "Odi|p", kw, &po, &fixed, &n, &sym)) return NULL;
-    if ((plane = col_named(po, col_plane_names, 5, "plane (\"dkl\", \"cone\", \"oklch\", \"cielch\")")) < 0) return NULL;
+    if (col_arg(YCB_PLANE, po, "plane", &plane) < 0) return NULL;
     if (n < 1 || n > 1000000) return col_fail(YCOL_ERR_ARG, "n: 1 to 1000000");
     out = (double*)PyMem_Malloc((size_t)n * sizeof(double));
     if (!out) return PyErr_NoMemory();
@@ -726,8 +721,7 @@ static PyObject* Ctx_map(PyObject* self, PyObject* args) {
     int m;
     if (col_ready(self) < 0 || !PyArg_ParseTuple(args, "OO", &co, &mo)) return NULL;
     if (col_parse_color(co, &c) < 0) return NULL;
-    if ((m = col_named(mo, col_map_names, 6, "map method (\"scale\", \"chroma_oklch\", \"chroma_cielch\", \"chroma_dkl\", \"clip\")")) < 0)
-        return NULL;
+    if (col_arg(YCB_MAP, mo, "method", &m) < 0) return NULL;
     r = ycol_map(AS_CTX(self), c, m, &g);
     return col_rgb_gamut(r, &g);
 }
@@ -781,7 +775,7 @@ static PyObject* Ctx_get(PyObject* self, void* which) {
     if (col_ready(self) < 0) return NULL;
     switch ((int)(intptr_t)which) {
     case 0: return PyLong_FromUnsignedLong(cx->id);
-    case 1: return PyLong_FromUnsignedLong(cx->can);
+    case 1: return ysp_penum_out(COL_PE(CAN), (long)cx->can);
     case 2: return col_tuple3(cx->bg);
     case 3: return col_tuple3(cx->w);
     case 4: return col_tuple3(cx->white_xyz);
@@ -796,30 +790,32 @@ static PyObject* Ctx_get(PyObject* self, void* which) {
 }
 
 static PyMethodDef Ctx_methods[] = {
-    { "to_rgb", Ctx_to_rgb, METH_O, "to_rgb(color) -> ((r, g, b), Gamut): linear device RGB, unclipped." },
-    { "to_dir", Ctx_to_dir, METH_O, "to_dir(color) -> ((r, g, b), Gamut): the color minus the background; the gamut of bg +- dir." },
-    { "from_rgb", Ctx_from_rgb, METH_VARARGS, "from_rgb(rgb, space) -> Color." },
-    { "convert", Ctx_convert, METH_VARARGS, "convert(color, space) -> (Color, Gamut, flags)." },
+    { "to_rgb", Ctx_to_rgb, METH_O, "to_rgb($self, color, /)\n--\n\n((r, g, b), Gamut): linear device RGB, unclipped." },
+    { "to_dir", Ctx_to_dir, METH_O, "to_dir($self, color, /)\n--\n\n((r, g, b), Gamut): the color minus the background; the gamut of bg +- dir." },
+    { "from_rgb", Ctx_from_rgb, METH_VARARGS, "from_rgb($self, rgb, space, /)\n--\n\nA Color in space." },
+    { "convert", Ctx_convert, METH_VARARGS, "convert($self, color, space, /)\n--\n\n(Color, Gamut, ColorFlag)." },
     { "convert_n", Ctx_convert_n, METH_VARARGS,
-      "convert_n(values, src, dst) -> (memoryview('d') of 3n, bytes of n flags: bit 0 in gamut, bit 1 refused)." },
+      "convert_n($self, values, src, dst, /)\n--\n\n(memoryview('d') of 3n, bytes of n flags): each flag byte holds "
+      "ConvertFlag bits (IN_GAMUT, REFUSED)." },
     { "max_scale", (PyCFunction)(void (*)(void))Ctx_max_scale, METH_VARARGS | METH_KEYWORDS,
-      "max_scale(color, symmetric=False) -> float: the largest factor of the offset from the background in gamut." },
+      "max_scale($self, /, color, symmetric=False)\n--\n\nThe largest factor of the offset from the background in "
+      "gamut; symmetric=True checks both signs, as a grating swings." },
     { "ring", (PyCFunction)(void (*)(void))Ctx_ring, METH_VARARGS | METH_KEYWORDS,
-      "ring(plane, fixed, n, symmetric=False) -> tuple of n radii: the gamut boundary in a plane." },
-    { "map", Ctx_map, METH_VARARGS, "map(color, method) -> ((r, g, b), Gamut): the color brought inside by a stated method." },
+      "ring($self, /, plane, fixed, n, symmetric=False)\n--\n\nA tuple of n radii: the gamut boundary in a Plane." },
+    { "map", Ctx_map, METH_VARARGS, "map($self, color, method, /)\n--\n\n((r, g, b), Gamut): the color brought inside by a MapMethod." },
     { "michelson", (PyCFunction)(void (*)(void))Ctx_michelson, METH_VARARGS | METH_KEYWORDS,
-      "michelson(michelson, dir=(0, 0, 0), bits=8) -> Shown: a Michelson contrast in light as ysp/gfx.h's contrast "
+      "michelson($self, /, michelson, dir=(0, 0, 0), bits=8)\n--\n\nShown: a Michelson contrast in light as ysp/gfx.h's contrast "
       "along dir (0 = the background), the output codes of the peak and trough, and the contrast they show." },
-    { "set_background", Ctx_set_background, METH_O, "set_background((r, g, b))." },
+    { "set_background", Ctx_set_background, METH_O, "set_background($self, bg, /)\n--\n\nThe background (r, g, b), linear device RGB." },
     { "lum_pair", (PyCFunction)(void (*)(void))Ctx_lum_pair, METH_VARARGS | METH_KEYWORDS,
-      "lum_pair(azim, elev, contrast) -> (a, b): the two lights of a flicker probe." },
-    { "describe", Ctx_describe, METH_NOARGS, "describe() -> str: one line for the log." },
+      "lum_pair($self, /, azim, elev, contrast)\n--\n\n(a, b): the two lights of a flicker probe." },
+    { "describe", Ctx_describe, METH_NOARGS, "describe($self, /)\n--\n\nOne line for the log." },
     { NULL }
 };
 
 static PyGetSetDef Ctx_getset[] = {
     { "id", Ctx_get, NULL, "a CRC-32 of every input", (void*)0 },
-    { "can", Ctx_get, NULL, "CAN_* levels", (void*)1 },
+    { "can", Ctx_get, NULL, "a Can: what the context can convert", (void*)1 },
     { "background", Ctx_get, NULL, "the background", (void*)2 },
     { "w", Ctx_get, NULL, "the luminance weights", (void*)3 },
     { "white", Ctx_get, NULL, "the reference white, XYZ", (void*)4 },
@@ -833,7 +829,9 @@ static PyGetSetDef Ctx_getset[] = {
 static PyType_Slot Ctx_slots[] = {
     { Py_tp_init, (void*)Ctx_init }, { Py_tp_dealloc, (void*)Ctx_dealloc }, { Py_tp_methods, Ctx_methods },
     { Py_tp_getset, Ctx_getset }, { Py_tp_new, (void*)PyType_GenericNew },
-    { Py_tp_doc, (void*)"Context(cal, background=(0, 0, 0), *, cones=Cones.SS2, lum=None, white=None, src_white_Y=0, adapt=\"none\")\n--\n\nA conversion context: a calibration, a background and the derived matrices (ycol_ctx)." },
+    { Py_tp_doc, (void*)"Context(cal, background=(0, 0, 0), *, cones=ysp.color.Cones.SS2, lum=None, white=None, src_white_Y=0, "
+                        "adapt=ysp.color.Adapt.NONE)\n--\n\nA conversion context: a calibration, a background and the derived "
+                        "matrices (ycol_ctx)." },
     { 0, NULL }
 };
 static PyType_Spec Ctx_spec = { "ysp.color.Context", sizeof(CtxObject), 0, Py_TPFLAGS_DEFAULT, Ctx_slots };
@@ -901,11 +899,11 @@ static PyObject* mod_spaces(PyObject* Py_UNUSED(m), PyObject* Py_UNUSED(a)) {
     const ycol_space_info* si = ycol_spaces(&n);
     PyObject* t = PyTuple_New(n);
     for (i = 0; t && i < n; i++)
-        PyTuple_SetItem(t, i, Py_BuildValue("{s:N,s:(sss),s:(sss),s:(ddd),s:(ddd),s:k}", "name",
+        PyTuple_SetItem(t, i, Py_BuildValue("{s:N,s:(sss),s:(sss),s:(ddd),s:(ddd),s:N}", "name",
                                             ysp_penum_out(&col_pe_space, si[i].space), "comp", si[i].comp[0],
                                             si[i].comp[1], si[i].comp[2], "unit", si[i].unit[0], si[i].unit[1], si[i].unit[2], "lo",
                                             si[i].lo[0], si[i].lo[1], si[i].lo[2], "hi", si[i].hi[0], si[i].hi[1], si[i].hi[2], "needs",
-                                            (unsigned long)si[i].needs));
+                                            ysp_penum_out(COL_PE(CAN), (long)si[i].needs)));
     return t;
 }
 
@@ -950,32 +948,32 @@ static PyObject* mod_version(PyObject* Py_UNUSED(m), PyObject* Py_UNUSED(a)) { r
 
 #define KWF(f) (PyCFunction)(void (*)(void))(f), METH_VARARGS | METH_KEYWORDS
 static PyMethodDef module_methods[] = {
-    { "rgb", KWF(mk_rgb), "rgb(r=0, g=0, b=0) -> Color: linear device RGB." },
-    { "device", KWF(mk_device), "device(r, g, b) -> Color: drive values 0..1." },
-    { "srgb", KWF(mk_srgb), "srgb(r, g, b) -> Color: IEC 61966-2-1 encoded values." },
-    { "display_p3", KWF(mk_p3), "display_p3(r, g, b) -> Color." },
-    { "rec2020", KWF(mk_2020), "rec2020(r, g, b) -> Color." },
-    { "xyz", KWF(mk_xyz), "xyz(X, Y, Z) -> Color: CIE 1931, cd/m2." },
-    { "xyy", KWF(mk_xyy), "xyy(x, y, Y) -> Color." },
-    { "cielab", KWF(mk_cielab), "cielab(L, a, b) -> Color." },
-    { "cielch", KWF(mk_cielch), "cielch(L, C, h) -> Color." },
-    { "cieluv", KWF(mk_cieluv), "cieluv(L, u, v) -> Color." },
-    { "cielchuv", KWF(mk_cielchuv), "cielchuv(L, C, h) -> Color." },
-    { "oklab", KWF(mk_oklab), "oklab(L, a, b) -> Color." },
-    { "oklch", KWF(mk_oklch), "oklch(L, C, h) -> Color." },
-    { "lms", KWF(mk_lms), "lms(l, m, s) -> Color: cone excitations." },
-    { "cone", KWF(mk_cone), "cone(l, m, s) -> Color: cone contrast about the background." },
-    { "dkl", KWF(mk_dkl), "dkl(elev=0, azim=0, contrast=0) -> Color: DKL spherical, degrees." },
-    { "dkl_cart", KWF(mk_dkl_cart), "dkl_cart(lum, lm, s) -> Color." },
-    { "mb", KWF(mk_mb), "mb(l, s, lum) -> Color: MacLeod-Boynton." },
-    { "hex", mod_hex, METH_O, "hex(\"#3366cc\") -> Color in srgb." },
-    { "hex_format", mod_hex_format, METH_O, "hex_format(srgb color) -> \"#rrggbb\"." },
-    { "format", mod_format, METH_O, "format(color) -> \"dkl(0 90 0.1)\" for logs." },
-    { "spaces", mod_spaces, METH_NOARGS, "spaces() -> tuple of dicts: name (a Space), comp, unit, lo, hi, needs." },
-    { "cone_fundamentals", KWF(mod_cone_fundamentals), "cone_fundamentals(nm, cones=Cones.SS2) -> (l, m, s)." },
-    { "cone_luminance", mod_cone_luminance, METH_VARARGS, "cone_luminance(cones=Cones.SS2) -> (wL, wM, wS)." },
-    { "output_code", KWF(mod_output_code), "output_code(cal, rgb, bits=8) -> the codes ysp/gfx.h's output stage writes." },
-    { "version", mod_version, METH_NOARGS, "version() -> the header's version string." },
+    { "rgb", KWF(mk_rgb), "rgb($module, /, r=0, g=0, b=0)\n--\n\nA Color: linear device RGB." },
+    { "device", KWF(mk_device), "device($module, /, r=0, g=0, b=0)\n--\n\nA Color: drive values 0..1." },
+    { "srgb", KWF(mk_srgb), "srgb($module, /, r=0, g=0, b=0)\n--\n\nA Color: IEC 61966-2-1 encoded values." },
+    { "display_p3", KWF(mk_p3), "display_p3($module, /, r=0, g=0, b=0)\n--\n\nA Color in Display P3." },
+    { "rec2020", KWF(mk_2020), "rec2020($module, /, r=0, g=0, b=0)\n--\n\nA Color in Rec. 2020." },
+    { "xyz", KWF(mk_xyz), "xyz($module, /, X=0, Y=0, Z=0)\n--\n\nA Color: CIE 1931, cd/m2." },
+    { "xyy", KWF(mk_xyy), "xyy($module, /, x=0, y=0, Y=0)\n--\n\nA Color in xyY." },
+    { "cielab", KWF(mk_cielab), "cielab($module, /, L=0, a=0, b=0)\n--\n\nA Color in CIELAB." },
+    { "cielch", KWF(mk_cielch), "cielch($module, /, L=0, C=0, h=0)\n--\n\nA Color in CIE LCh(ab)." },
+    { "cieluv", KWF(mk_cieluv), "cieluv($module, /, L=0, u=0, v=0)\n--\n\nA Color in CIELUV." },
+    { "cielchuv", KWF(mk_cielchuv), "cielchuv($module, /, L=0, C=0, h=0)\n--\n\nA Color in CIE LCh(uv)." },
+    { "oklab", KWF(mk_oklab), "oklab($module, /, L=0, a=0, b=0)\n--\n\nA Color in Oklab." },
+    { "oklch", KWF(mk_oklch), "oklch($module, /, L=0, C=0, h=0)\n--\n\nA Color in OkLCh." },
+    { "lms", KWF(mk_lms), "lms($module, /, l=0, m=0, s=0)\n--\n\nA Color: cone excitations." },
+    { "cone", KWF(mk_cone), "cone($module, /, l=0, m=0, s=0)\n--\n\nA Color: cone contrast about the background." },
+    { "dkl", KWF(mk_dkl), "dkl($module, /, elev=0, azim=0, contrast=0)\n--\n\nA Color: DKL spherical, degrees." },
+    { "dkl_cart", KWF(mk_dkl_cart), "dkl_cart($module, /, lum=0, lm=0, s=0)\n--\n\nA Color in DKL Cartesian." },
+    { "mb", KWF(mk_mb), "mb($module, /, l=0, s=0, lum=0)\n--\n\nA Color: MacLeod-Boynton." },
+    { "hex", mod_hex, METH_O, "hex($module, s, /)\n--\n\nA Color in Space.SRGB from \"#3366cc\" or \"#36c\"." },
+    { "hex_format", mod_hex_format, METH_O, "hex_format($module, color, /)\n--\n\n\"#rrggbb\" of a Space.SRGB color." },
+    { "format", mod_format, METH_O, "format($module, color, /)\n--\n\n\"dkl(0 90 0.1)\" for logs." },
+    { "spaces", mod_spaces, METH_NOARGS, "spaces($module, /)\n--\n\nA tuple of dicts: name (a Space), comp, unit, lo, hi, needs (a Can)." },
+    { "cone_fundamentals", KWF(mod_cone_fundamentals), "cone_fundamentals($module, /, nm, cones=ysp.color.Cones.SS2)\n--\n\n(l, m, s) at nm." },
+    { "cone_luminance", mod_cone_luminance, METH_VARARGS, "cone_luminance($module, cones=ysp.color.Cones.SS2, /)\n--\n\n(wL, wM, wS): the standard luminance in cone units." },
+    { "output_code", KWF(mod_output_code), "output_code($module, /, cal, rgb, bits=8)\n--\n\nThe codes ysp/gfx.h's output stage writes." },
+    { "version", mod_version, METH_NOARGS, "version($module, /)\n--\n\nThe header's version string." },
     { NULL }
 };
 #undef KWF
@@ -1020,6 +1018,14 @@ PyMODINIT_FUNC PyInit_color(void) {
         Py_DECREF(enum_mod);
         goto fail;
     }
+    {
+        int k;
+        for (k = 0; k < YCB_N_SETS; k++)
+            if (ysp_penum_init(&col_pe[k], ycb_sets[k], m, "ysp.color", enum_mod) < 0) {
+                Py_DECREF(enum_mod);
+                goto fail;
+            }
+    }
     Py_DECREF(enum_mod);
     if (!(CalType = PyType_FromSpec(&Cal_spec))) goto fail;
     Py_INCREF(CalType);
@@ -1042,20 +1048,6 @@ PyMODINIT_FUNC PyInit_color(void) {
     if (!(GamutType = col_namedtuple(m, "Gamut", "status in_gamut below above margin distance scale kept why"))) goto fail;
     if (!(ShownType = col_namedtuple(m, "Shown", "gain scene max shown Y_bg Y_peak Y_trough peak trough gamut"))) goto fail;
     if (PyModule_AddStringConstant(m, "__version__", COL_VERSION) < 0) goto fail;
-    PyModule_AddIntConstant(m, "CAN_RGB", YCOL_CAN_RGB);
-    PyModule_AddIntConstant(m, "CAN_XYZ", YCOL_CAN_XYZ);
-    PyModule_AddIntConstant(m, "CAN_LMS", YCOL_CAN_LMS);
-    PyModule_AddIntConstant(m, "CAN_BG", YCOL_CAN_BG);
-    PyModule_AddIntConstant(m, "CAL_NOMINAL", YCOL_CAL_NOMINAL);
-    PyModule_AddIntConstant(m, "CAL_HAS_XY", YCOL_CAL_HAS_XY);
-    PyModule_AddIntConstant(m, "CAL_HAS_SPECTRA", YCOL_CAL_HAS_SPECTRA);
-    PyModule_AddIntConstant(m, "CAL_SPECTRA_NOMINAL", YCOL_CAL_SPECTRA_NOMINAL);
-    PyModule_AddIntConstant(m, "GUN_BLACK", YCOL_GUN_BLACK);
-    PyModule_AddIntConstant(m, "GUN_WHITE", YCOL_GUN_WHITE);
-    PyModule_AddIntConstant(m, "LUM_STATED", YCOL_LUM_STATED);
-    PyModule_AddIntConstant(m, "LUM_FIT_S", YCOL_LUM_FIT_S);
-    PyModule_AddIntConstant(m, "F_ACHROMATIC", YCOL_F_ACHROMATIC);
-    PyModule_AddIntConstant(m, "F_VIA_DEVICE", YCOL_F_VIA_DEVICE);
     PyModule_AddObject(m, "GAMUT_EPS", PyFloat_FromDouble(YCOL_GAMUT_EPS));
     return m;
 fail:

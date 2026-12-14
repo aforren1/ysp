@@ -25,7 +25,7 @@ with pk:
     print(pk.describe())
     for e in pk.entries():
         stream = "  (stream)" if e.stream else ""
-        print(f"  {e.name!s:<24} {e.kind!s:<10} {e.size:8d} bytes{stream}")
+        print(f"  {e.name!s:<24} {e.kind.name.lower():<10} {e.size:8d} bytes{stream}")
 
     m = pk.manifest()
     if "tool" in m:

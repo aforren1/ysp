@@ -9,7 +9,7 @@
  *     with yp.Pack("study.ysppak") as pk:
  *         print(pk.id, len(pk), pk.describe())
  *         for e in pk.entries():
- *             print(e.name, e.kind, e.size)
+ *             print(e.name, e.kind.name, e.size)      # kind: a yp.Kind member
  *         table = pk.read("conditions.pstb")      # bytes, verified
  *         definition = pk.definition()             # the EXPERIMENT entry's bytes
  *         pk.verify()                              # every entry, now
@@ -36,6 +36,8 @@
  * gives the header's mmap() and fstat() without its own feature macro. */
 #define YSP_PACK_IMPLEMENTATION
 #include "ysp/pack.h"
+#include "ysp_enum_py.h"
+#include "ysp_pack_bind.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -48,8 +50,8 @@ static PyObject* PkCorruptError;
 static PyObject* PkVersionError;
 static PyObject* PkNotFoundError;
 static PyObject* EntryType;   /* namedtuple Entry(...) */
-
-static const char* const pk_policy_names[3] = { "use", "open", "none" };
+/* ysp.pack's own sets (ysp_pack_bind.h): verify=, the policy, Entry.kind */
+static ysp_penum pk_pe_verify, pk_pe_kind;
 
 typedef struct {
     PyObject_HEAD
@@ -115,27 +117,14 @@ static void pk_leave(PackObject* s) {
     if (--s->busy == 0 && s->closing) pk_release(s);
 }
 
+/* verify=: a Verify member; left out, USE. */
 static int pk_policy(PyObject* o, int* out) {
-    char buf[16];
-    PyObject* b;
-    int i;
-    if (!o || o == Py_None) { *out = YPAK_VERIFY_USE; return 0; }
-    if (!PyUnicode_Check(o)) {
-        PyErr_SetString(PyExc_TypeError, "verify must be \"use\", \"open\" or \"none\"");
-        return -1;
-    }
-    b = PyUnicode_AsUTF8String(o);
-    if (!b) return -1;
-    PyOS_snprintf(buf, sizeof buf, "%s", PyBytes_AsString(b));
-    Py_DECREF(b);
-    for (i = 0; i < 3; i++)
-        if (strcmp(buf, pk_policy_names[i]) == 0) { *out = i; return 0; }
-    PyErr_SetString(PkArgumentError, "verify must be \"use\" (hash an entry on first use), \"open\" (hash every entry at open) or \"none\"");
-    return -1;
+    *out = YPAK_VERIFY_USE;
+    return ysp_penum_arg_opt(&pk_pe_verify, o, "verify", out);
 }
 
 /* Opens s from d with the GIL released: an open hashes the manifest, and
- * with verify="open" every entry. */
+ * with Verify.OPEN every entry. */
 static int pk_open_desc(PackObject* s, ypak_desc* d) {
     bool ok;
     s->busy++;   /* keeps a second __init__ on this object out */
@@ -262,11 +251,13 @@ static PyObject* Pack_exit(PyObject* self, PyObject* Py_UNUSED(args)) {
 
 /* --- entries ------------------------------------------------------------------- */
 
+/* The open refuses an entry whose kind or flags the header does not know,
+ * so kind is always a member and stream is all the flags say. */
 static PyObject* pk_entry_obj(const ypak_entry* e) {
-    const char* kind = ypak_kind_name(e->kind);
-    return PyObject_CallFunction(EntryType, "s#IsLOIKKKk", e->name, (Py_ssize_t)e->name_len, (unsigned int)e->index,
-                                 kind ? kind : "unknown", (long long)e->size,
-                                 (e->flags & YPAK_F_STREAM) ? Py_True : Py_False, (unsigned int)e->flags,
+    PyObject* kind = ysp_penum_out(&pk_pe_kind, (long)e->kind);
+    if (!kind) return NULL;
+    return PyObject_CallFunction(EntryType, "s#INLOKKKk", e->name, (Py_ssize_t)e->name_len, (unsigned int)e->index,
+                                 kind, (long long)e->size, (e->flags & YPAK_F_STREAM) ? Py_True : Py_False,
                                  (unsigned long long)e->header_off, (unsigned long long)e->data_off,
                                  (unsigned long long)e->hash, (unsigned long)e->crc32);
 }
@@ -431,7 +422,7 @@ static PyObject* Pack_verify(PyObject* self, PyObject* args, PyObject* kwds) {
     if (name != Py_None && pk_lookup(s, name, &e) < 0) return NULL;
     pk_enter(s);
     Py_BEGIN_ALLOW_THREADS
-    /* both hash whatever the policy, "none" included (ysp/pack.h 0.4.0) */
+    /* both hash whatever the policy, Verify.NONE included (ysp/pack.h 0.4.0) */
     if (name == Py_None) rc = ypak_verify_all(&s->pk);
     else rc = ypak_verify_entry(&s->pk, &e);
     Py_END_ALLOW_THREADS
@@ -501,7 +492,7 @@ PK_GETTER(Pack_get_file_size, PyLong_FromLongLong(p->file_size))
 PK_GETTER(Pack_get_zip_start, PyLong_FromLongLong(p->zip_start))
 PK_GETTER(Pack_get_n_chunks, PyLong_FromUnsignedLong(p->n_chunks))
 PK_GETTER(Pack_get_hashed_bytes, PyLong_FromUnsignedLongLong(p->hashed_bytes))
-PK_GETTER(Pack_get_policy, ((void)p, PyUnicode_FromString(pk_policy_names[AS_PACK(self)->policy])))
+PK_GETTER(Pack_get_policy, ((void)p, ysp_penum_out(&pk_pe_verify, AS_PACK(self)->policy)))
 #undef PK_GETTER
 
 static PyObject* Pack_get_closed(PyObject* self, void* Py_UNUSED(c)) {
@@ -511,24 +502,28 @@ static PyObject* Pack_get_closed(PyObject* self, void* Py_UNUSED(c)) {
 
 static PyMethodDef Pack_methods[] = {
     { "from_bytes", (PyCFunction)(void (*)(void))Pack_from_bytes, METH_VARARGS | METH_KEYWORDS | METH_CLASS,
-      "Pack.from_bytes(data, verify=\"use\") -> a Pack read from memory. bytes are kept, not copied; "
+      "from_bytes($type, /, data, verify=Verify.USE)\n--\n\nA Pack read from memory. bytes are kept, not copied; "
       "bytearray and memoryview are copied once." },
-    { "close", Pack_close, METH_NOARGS, "close() -> unmaps the file. Safe twice. Bytes read() returned stay valid." },
-    { "entries", Pack_entries, METH_NOARGS, "entries() -> every Entry in pack order; the manifest is first." },
-    { "names", Pack_names, METH_NOARGS, "names() -> every entry's name in pack order." },
-    { "entry", Pack_entry, METH_O, "entry(name) -> the Entry; NotFoundError when absent." },
+    { "close", Pack_close, METH_NOARGS,
+      "close($self, /)\n--\n\nUnmaps the file. Safe twice. Bytes read() returned stay valid." },
+    { "entries", Pack_entries, METH_NOARGS,
+      "entries($self, /)\n--\n\nEvery Entry in pack order; the manifest is first." },
+    { "names", Pack_names, METH_NOARGS, "names($self, /)\n--\n\nEvery entry's name in pack order." },
+    { "entry", Pack_entry, METH_O, "entry($self, name, /)\n--\n\nThe Entry; NotFoundError when absent." },
     { "read", (PyCFunction)(void (*)(void))Pack_read, METH_VARARGS | METH_KEYWORDS,
-      "read(name, offset=0, size=-1) -> bytes. The whole entry is hashed on first use (verify=\"use\"); "
+      "read($self, /, name, offset=0, size=-1)\n--\n\nbytes. The whole entry is hashed on first use (Verify.USE); "
       "a range hashes the 1 MiB chunks it touches. CorruptError names the entry and the chunk." },
     { "verify", (PyCFunction)(void (*)(void))Pack_verify, METH_VARARGS | METH_KEYWORDS,
-      "verify(name=None) -> None. Hashes every entry now (ypak_verify_all), or one (ypak_verify_entry), "
+      "verify($self, /, name=None)\n--\n\nHashes every entry now (ypak_verify_all), or one (ypak_verify_entry), "
       "whatever the policy; raises on a mismatch." },
     { "definition", Pack_definition, METH_NOARGS,
-      "definition() -> the EXPERIMENT entry's bytes (a definition's canonical bytes), or None." },
-    { "manifest", Pack_manifest, METH_NOARGS, "manifest() -> ysp/manifest.json parsed with the json module." },
-    { "describe", Pack_describe, METH_NOARGS, "describe() -> one line for a log: format, pack ID, entries, policy." },
-    { "__enter__", Pack_enter, METH_NOARGS, NULL },
-    { "__exit__", Pack_exit, METH_VARARGS, NULL },
+      "definition($self, /)\n--\n\nThe EXPERIMENT entry's bytes (a definition's canonical bytes), or None." },
+    { "manifest", Pack_manifest, METH_NOARGS,
+      "manifest($self, /)\n--\n\nysp/manifest.json parsed with the json module." },
+    { "describe", Pack_describe, METH_NOARGS,
+      "describe($self, /)\n--\n\nOne line for a log: format, pack ID, entries, policy." },
+    { "__enter__", Pack_enter, METH_NOARGS, "__enter__($self, /)\n--\n\nThe Pack itself." },
+    { "__exit__", Pack_exit, METH_VARARGS, "__exit__($self, /, *args)\n--\n\nclose(); returns False." },
     { NULL }
 };
 
@@ -539,7 +534,7 @@ static PyGetSetDef Pack_getset[] = {
     { "zip_start", Pack_get_zip_start, NULL, "Offset of the first local header: 0, or past a player the pack was appended to.", NULL },
     { "n_chunks", Pack_get_n_chunks, NULL, "Chunk hashes in ysp/chunks.", NULL },
     { "hashed_bytes", Pack_get_hashed_bytes, NULL, "Entry bytes hashed so far (approximate while threads hash).", NULL },
-    { "policy", Pack_get_policy, NULL, "The verify policy: \"use\", \"open\" or \"none\".", NULL },
+    { "policy", Pack_get_policy, NULL, "The verify policy the pack was opened with, a Verify member.", NULL },
     { "experiment", Pack_experiment, NULL, "The EXPERIMENT Entry, or None.", NULL },
     { "closed", Pack_get_closed, NULL, "True after close().", NULL },
     { NULL }
@@ -555,9 +550,9 @@ static PyType_Slot Pack_slots[] = {
     { Py_mp_length, (void*)Pack_len },
     { Py_mp_subscript, (void*)Pack_getitem },
     { Py_sq_contains, (void*)Pack_contains },
-    { Py_tp_doc, (void*)"Pack(path, verify=\"use\"): a ysp pack, mapped read-only (ypak_pack). "
-                        "verify: \"use\" hashes an entry on first read, \"open\" every entry at open, "
-                        "\"none\" none after open. pk[name] is pk.read(name)." },
+    { Py_tp_doc, (void*)"Pack(path, verify=Verify.USE)\n--\n\nA ysp pack, mapped read-only (ypak_pack). "
+                        "verify: Verify.USE hashes an entry on first read, Verify.OPEN every entry at open, "
+                        "Verify.NONE none after open. pk[name] is pk.read(name)." },
     { 0, NULL }
 };
 static PyType_Spec Pack_spec = { "ysp.pack.Pack", sizeof(PackObject), 0, Py_TPFLAGS_DEFAULT, Pack_slots };
@@ -606,10 +601,12 @@ static PyObject* mod_version(PyObject* m, PyObject* Py_UNUSED(ignored)) {
 }
 
 static PyMethodDef module_methods[] = {
-    { "xxh64", (PyCFunction)(void (*)(void))mod_xxh64, METH_VARARGS | METH_KEYWORDS, "xxh64(data, seed=0) -> int." },
+    { "xxh64", (PyCFunction)(void (*)(void))mod_xxh64, METH_VARARGS | METH_KEYWORDS,
+      "xxh64($module, /, data, seed=0)\n--\n\nThe XXH64 of data, an int." },
     { "entry_hash", mod_entry_hash, METH_O,
-      "entry_hash(data) -> int: the pack's entry hash (XXH64 over 1 MiB chunk hashes), the manifest's \"xxh64\"." },
-    { "version", mod_version, METH_NOARGS, "version() -> the header's version string." },
+      "entry_hash($module, data, /)\n--\n\nThe pack's entry hash (XXH64 over 1 MiB chunk hashes), the manifest's "
+      "\"xxh64\", an int." },
+    { "version", mod_version, METH_NOARGS, "version($module, /)\n--\n\nThe header's version string." },
     { NULL }
 };
 
@@ -650,18 +647,33 @@ PyMODINIT_FUNC PyInit_pack(void) {
     if (!(PkNotFoundError = pk_add_exc2(m, "ysp.pack.NotFoundError", "NotFoundError", PyExc_KeyError, "YPAK_ERR_NOT_FOUND: no entry of that name."))) goto fail;
     coll = PyImport_ImportModule("collections");
     if (coll) nt = PyObject_GetAttrString(coll, "namedtuple");
-    a = Py_BuildValue("(ss)", "Entry", "name index kind size stream flags header_off data_off xxh64 crc32");
+    a = Py_BuildValue("(ss)", "Entry", "name index kind size stream header_off data_off xxh64 crc32");
     k = Py_BuildValue("{s:s}", "module", "ysp.pack");
     if (nt && a && k) EntryType = PyObject_Call(nt, a, k);
     Py_XDECREF(coll); Py_XDECREF(nt); Py_XDECREF(a); Py_XDECREF(k);
     if (!EntryType) goto fail;
     Py_INCREF(EntryType);
     if (PyModule_AddObject(m, "Entry", EntryType) < 0) { Py_DECREF(EntryType); goto fail; }
-    if (PyModule_AddStringConstant(m, "__version__", YPAK_VERSION_STRING ".1") < 0) goto fail;   /* .1: the CPython 3.10 floor (2026-10-27) */
+    {
+        char err[160];
+        PyObject* enum_mod;
+        int bad;
+        if (ypb_kinds_check(err, sizeof err) < 0) {
+            PyErr_SetString(PyExc_ImportError, err);
+            goto fail;
+        }
+        enum_mod = PyImport_ImportModule("enum");
+        bad = !enum_mod || ysp_penum_init(&pk_pe_verify, &ypb_e_verify, m, "ysp.pack", enum_mod) < 0 ||
+              ysp_penum_init(&pk_pe_kind, &ypb_e_kind, m, "ysp.pack", enum_mod) < 0;
+        Py_XDECREF(enum_mod);
+        if (bad) goto fail;
+    }
+    /* .2: Verify and Kind, members only (binding change 2, 2026-12-14); .1
+     * was the CPython 3.10 floor (2026-10-27) */
+    if (PyModule_AddStringConstant(m, "__version__", YPAK_VERSION_STRING ".2") < 0) goto fail;
     PyModule_AddIntConstant(m, "FORMAT", YPAK_FORMAT);
     PyModule_AddIntConstant(m, "ALIGN", YPAK_ALIGN);
     PyModule_AddIntConstant(m, "CHUNK", (long)YPAK_CHUNK);
-    PyModule_AddIntConstant(m, "F_STREAM", YPAK_F_STREAM);
     PyModule_AddStringConstant(m, "MANIFEST", YPAK_MANIFEST);
     PyModule_AddStringConstant(m, "CHUNKS", YPAK_CHUNKS);
     return m;

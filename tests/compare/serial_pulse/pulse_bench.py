@@ -39,8 +39,9 @@ class YspPort:
         import ysp.serial as yser
         self.yser = yser
         self.p = yser.Port(device=dev)
-        names = {getattr(yser, k): k[6:] for k in dir(yser) if k.startswith("ASYNC_")}
-        self.policy = names.get(self.p.async_policy, str(self.p.async_policy))
+        # a ysp.rt.Policy member (ysp-serial 0.7.1.1); an older binding gave an int
+        pol = self.p.async_policy
+        self.policy = getattr(pol, "name", str(pol))
 
     def now(self):
         return round(self.yser.now() * 1e9)

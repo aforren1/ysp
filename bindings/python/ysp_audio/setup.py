@@ -13,8 +13,10 @@ REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 # in include/ysp/ next to this file first.
 HEADER_DIR = os.path.join(REPO_ROOT, "include") if os.path.exists(os.path.join(REPO_ROOT, "include", "ysp", "audio.h")) else os.path.join(HERE, "include")
 
-# The shared table (bindings/share/ysp_audio_api.h): the same rule, staged in
-# include/share/.
+# The shared table (bindings/share/ysp_audio_api.h) and the enum tables'
+# helpers (ysp_enum.h, ysp_enum_py.h): the same rule, staged in include/share/.
+# ysp_audio_bind.h (this module's enum tables, which the MEX file reads too)
+# sits next to this file.
 SHARE_DIR = os.path.join(REPO_ROOT, "bindings", "share") if os.path.exists(os.path.join(REPO_ROOT, "bindings", "share", "ysp_audio_api.h")) else os.path.join(HERE, "include", "share")
 
 # miniaudio.h 0.11.25, the pin of CMakeLists.txt's YSP_FETCH_MINIAUDIO. From
@@ -76,10 +78,15 @@ ext = Extension(
     extra_link_args=extra_link_args,
 )
 
-# Metadata lives in pyproject.toml only; this call carries the C extension and
-# the abi3 wheel tag.
+# Metadata lives in pyproject.toml only; this call carries the C extension, the
+# type stub and the abi3 wheel tag.
 setup(
     ext_modules=[ext],
-    packages=[],
+    # `ysp` is a PEP 420 namespace: no __init__.py. The only package is the
+    # stub-only ysp-stubs/ (PEP 561), ysp-stubs/audio.pyi from
+    # tools/gen_stubs.py (docs/bindings.md, "Type stubs"); an explicit list
+    # also stops setuptools auto-discovery from treating ysp/ as a package.
+    packages=["ysp-stubs"],
+    package_data={"ysp-stubs": ["audio.pyi"]},
     options={"bdist_wheel": {"py_limited_api": "cp310"}},
 )

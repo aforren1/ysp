@@ -44,10 +44,15 @@
 
 /* The MEX function's own version (docs/bindings.md, Versions); the
  * header's is the second output of 'version'. */
-#define MEX_BINDING_VERSION "1.1.0"   /* 1.1.0: frames.csv's extension_s (ysp/dataset.h 0.3.0) */
+/* 2.0.0: a column's type by its one name, matched without case ('float',
+ * 'logical', 'str' and 'char' are gone). 1.1.0: frames.csv's extension_s
+ * (ysp/dataset.h 0.3.0). */
+#define MEX_BINDING_VERSION "2.0.0"
 
 #define YSP_DATASET_IMPLEMENTATION
 #include "ysp/dataset.h"
+#include "../python/ysp_dataset/ysp_dataset_bind.h"
+#include "ysp_mex_enum.h"
 
 /* MATLAB R2018a's interleaved-complex API does not change char storage;
  * mxChar is a UTF-16 code unit in MATLAB and a byte in Octave. */
@@ -386,12 +391,7 @@ static void ds_write_table(ds_handle* h, ds_table* t, const ds_row* r) {
  * mxMalloc'd for this call, so an error leaks nothing; the header copies
  * the columns at the open, and ds_keep() copies t->col for the handle. */
 static int ds_parse_cols(const mxArray* spec, ytr_col* cols, ds_table* t, const char* what) {
-    static const struct { const char* name; int type; } types[] = {
-        { "int", YTR_COL_INT }, { "int64", YTR_COL_INT64 }, { "double", YTR_COL_DOUBLE }, { "float", YTR_COL_DOUBLE },
-        { "bool", YTR_COL_BOOL }, { "logical", YTR_COL_BOOL }, { "string", YTR_COL_STRING }, { "char", YTR_COL_STRING },
-        { "time", YTR_COL_TIME_NS }, { "const", YTR_COL_CONST },
-    };
-    size_t n, m, i, k;
+    size_t n, m, i;
     if (!mxIsCell(spec) || (mxGetN(spec) != 2 && mxGetN(spec) != 3) || mxGetM(spec) < 1)
         pm_err("arg", "%s: an N x 2 or N x 3 cell, {name, type[, decimals | text]} per row", what);
     n = mxGetM(spec);
@@ -403,17 +403,14 @@ static int ds_parse_cols(const mxArray* spec, ytr_col* cols, ds_table* t, const 
         const mxArray* nm = mxGetCell(spec, i);
         const mxArray* ty = mxGetCell(spec, i + n);
         const mxArray* ex = m == 3 ? mxGetCell(spec, i + 2 * n) : NULL;
-        char tname[16];
-        int type = -1;
+        char tw[160];
+        int type;
         if (ex && mxIsEmpty(ex)) ex = NULL;
         if (!nm || !mxIsChar(nm) || mxGetString(nm, t->col[i].name, sizeof t->col[i].name) != 0)
             pm_err("arg", "%s: row %d: the name is a char row of at most %d bytes", what, (int)i + 1, YTB_MAX_NAME);
-        if (!ty || !mxIsChar(ty) || mxGetString(ty, tname, sizeof tname) != 0) tname[0] = '\0';
-        for (k = 0; k < sizeof types / sizeof types[0]; k++)
-            if (strcmp(tname, types[k].name) == 0) type = types[k].type;
-        if (type < 0)
-            pm_err("arg", "%s: column %s: the type is 'int', 'int64', 'double', 'bool', 'string', 'time' or 'const'", what,
-                   t->col[i].name);
+        snprintf(tw, sizeof tw, "%s: column %s: type", what, t->col[i].name);
+        if (!ty) pm_err("arg", "%s: an empty cell", tw);
+        type = pm_enum_arg(ty, &ydsb_e_col_type, tw);
         t->col[i].type = type;
         memset(&cols[i], 0, sizeof cols[i]);
         cols[i].name = t->col[i].name;

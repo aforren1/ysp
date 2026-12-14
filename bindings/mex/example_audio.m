@@ -18,9 +18,11 @@ for k = 1:5
     ids(k) = ysp_audio('play_at', h, beep, t + 0.25 * (k - 1));
 end
 r = ysp_audio('wait', h, ids(end));
-fprintf('onset %.6f s, residual %d ns, tier %d, flags 0x%x\n', r.onset, r.residual_ns, r.tier, r.flags);
+fprintf('onset %.6f s, residual %d ns, tier %s, flags %s\n', r.onset, r.residual_ns, r.tier, strjoin(r.flags, ', '));
 for k = 1:5
     r = ysp_audio('result', h, ids(k));
-    fprintf('  play %d: start frame %d, residual %+6d ns\n', r.id, r.start_frame, r.residual_ns);
+    late = '';
+    if any(strcmp(r.flags, 'late')), late = ' late'; end
+    fprintf('  play %d: start frame %d, residual %+6d ns%s\n', r.id, r.start_frame, r.residual_ns, late);
 end
 ysp_audio('close', h);

@@ -4,10 +4,10 @@
  * argument is a command string, the second (when needed) is an opaque uint64
  * port handle returned by 'open'.
  *
- *     h = ysp_parallel('open')                 % platform defaults
- *     h = ysp_parallel('open', '/dev/parport1')% ppdev device (Linux)
- *     h = ysp_parallel('open', 'direct', 888)  % raw x86 I/O @ base (root)
- *     h = ysp_parallel('open', 'inpout', 888)  % Windows inpout @ base
+ *     h = ysp_parallel('open')                          % platform defaults
+ *     h = ysp_parallel('open', 'ppdev', '/dev/parport1') % ppdev device (Linux)
+ *     h = ysp_parallel('open', 'direct', 888)           % raw x86 I/O @ base (root)
+ *     h = ysp_parallel('open', 'inpout', 888)           % Windows inpout @ base
  *     % optional trailing struct tunes the async-worker RT reservation (s):
  *     h = ysp_parallel('open', struct('runtime',5e-4,'deadline',2e-3))
  *
@@ -16,12 +16,21 @@
  *     ysp_parallel('setdir',     h, isInput)   % data direction
  *     ysp_parallel('pulse',      h, value, width)      % blocking, width in s
  *     ysp_parallel('pulseasync', h, value, width)      % non-blocking
- *     s = ysp_parallel('status', h)            % status register
- *     c = ysp_parallel('control',h)            % read control register
- *     ysp_parallel('control',    h, value)     % write control register
+ *     s = ysp_parallel('status', h)            % {'ack', 'busy'}: status bits set
+ *     c = ysp_parallel('control',h)            % control bits set, a cell
+ *     ysp_parallel('control',    h, {'init', 'select'})  % write control register
  *     rt = ysp_parallel('sched', h)            % effective RT params struct (s)
  *     t  = ysp_parallel('now')                 % library clock (s), no handle
+ *     [v, hv] = ysp_parallel('version')        % binding and header versions
  *     ysp_parallel('close',      h)
+ *
+ * Enums: the backend, the status and control bits and the worker's policy
+ * are lower-case names, in any case; a set of bits is a cell of names ({}
+ * for none). The names come from the tables that ysp.parallel uses
+ * (bindings/python/ysp_parallel/ysp_parallel_bind.h) and, for the policy,
+ * ysp.rt's (bindings/share/ysp_rt_enums.h): docs/bindings.md, "One way:
+ * enums". A register's bits that ysp/parallel.h does not name are dropped
+ * on a read and written as 0. The data byte stays a number.
  *
  * Every time is seconds, as in every ysp binding; the C API takes int64 ns,
  * and this file converts once, at the boundary.
@@ -48,6 +57,17 @@
 
 #define YSP_PARALLEL_IMPLEMENTATION
 #include "ysp/parallel.h"
+
+#define PM_MOD "ysp_parallel"
+#include "ysp_mex_util.h"
+#include "ysp_rt_enums.h"
+#include "../python/ysp_parallel/ysp_parallel_bind.h"
+#include "ysp_mex_enum.h"
+
+/* The binding's own version, apart from ysp/parallel.h's (the second output
+ * of 'version'): 2.0.0 takes and gives names (docs/bindings.md, "One way:
+ * enums"); before it, the binding had no number of its own. */
+#define PP_BINDING_VERSION "2.0.0"
 
 /* ---- handle table: tracks every open port for cleanup ------------------ */
 /* The handle is `id`, not the port address. malloc happily hands a new port
@@ -164,21 +184,6 @@ static mxArray* pp_scalar_u8(uint8_t v) {
     return a;
 }
 
-/* The policy the worker obtained, as a string, so a log is readable without a
- * lookup table. ysp/rt.h owns the names; it spells them in capitals, and this
- * binding has always published lower case, so fold the case here rather than
- * keep a second table that ysp/rt.h could outgrow. */
-static mxArray* pp_policy_string(yrt_policy pol) {
-    const char* name = yrt_policy_name(pol);
-    char buf[32];
-    size_t i = 0;
-    for (; name[i] != 0 && i + 1 < sizeof(buf); i++)
-        buf[i] = (name[i] >= 'A' && name[i] <= 'Z')
-               ? (char)(name[i] - 'A' + 'a') : name[i];
-    buf[i] = 0;
-    return mxCreateString(buf);
-}
-
 static void check(ypar_port* port, int ok) {
     if (!ok) mexErrMsgIdAndTxt("ysp_parallel:io", "%s", ypar_error(port));
 }
@@ -214,24 +219,23 @@ static void cmd_open(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[])
         nrhs--; /* consume it before parsing device/mode/base */
     }
 
-    if (nrhs >= 2) {
-        if (!mxIsChar(prhs[1]))
-            mexErrMsgIdAndTxt("ysp_parallel:arg",
-                "open: expected a device path, 'direct'/'inpout', or an RT-params struct");
-        char* s = mxArrayToString(prhs[1]);
-        if (strcmp(s, "direct") == 0) {
-            desc.backend = YPAR_BACKEND_DIRECT;
-            if (nrhs >= 3) desc.base_addr = (uint16_t)pp_u32(prhs[2], "base address");
-        } else if (strcmp(s, "inpout") == 0) {
-            desc.backend = YPAR_BACKEND_INPOUT;
-            if (nrhs >= 3) desc.base_addr = (uint16_t)pp_u32(prhs[2], "base address");
-        } else {
-            /* treat the string as a ppdev device path */
-            devbuf = s; s = NULL;
+    /* 'open', backend, [where]: the backend is a name ('ppdev', 'direct',
+     * ...), where a device path (a string) or a base address (a number).
+     * One form: a bare path is refused with the backend names, not taken
+     * for a device, so a misspelled backend cannot open a device of that
+     * name. */
+    if (nrhs >= 2) desc.backend = (ypar_backend)pm_enum_arg(prhs[1], &ypb_e_backend, "backend");
+    if (nrhs >= 3) {
+        if (mxIsChar(prhs[2])) {
+            devbuf = mxArrayToString(prhs[2]);
             desc.device = devbuf;
+        } else {
+            uint32_t base = pp_u32(prhs[2], "base address");
+            if (base > 0xFFFFu) mexErrMsgIdAndTxt("ysp_parallel:arg", "base address must fit in 16 bits");
+            desc.base_addr = (uint16_t)base;
         }
-        if (s) mxFree(s);
     }
+    if (nrhs >= 4) mexErrMsgIdAndTxt("ysp_parallel:usage", "open: ysp_parallel('open', [backend], [device or base], [rt struct])");
 
     ypar_port* port = (ypar_port*)calloc(1, sizeof(*port));
     if (!port) mexErrMsgIdAndTxt("ysp_parallel:mem", "out of memory");
@@ -276,11 +280,18 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         mxArray* s = mxCreateStructMatrix(n ? 1 : 0, n ? (size_t)n : 0, 3, fields);
         for (int i = 0; i < n; i++) {
             mxSetField(s, i, "name", mxCreateString(v[i].name));
-            mxSetField(s, i, "backend", mxCreateDoubleScalar((double)v[i].backend));
+            mxSetField(s, i, "backend", pm_enum_out(&ypb_e_backend, (int)v[i].backend));
             mxSetField(s, i, "base_addr", mxCreateDoubleScalar((double)v[i].base_addr));
         }
         if (v) mxFree(v);
         plhs[0] = s;
+        mxFree(cmd);
+        return;
+    }
+
+    if (strcmp(cmd, "version") == 0) {
+        plhs[0] = mxCreateString(PP_BINDING_VERSION);
+        if (nlhs >= 2) plhs[1] = mxCreateString(YPAR_VERSION_STRING);
         mxFree(cmd);
         return;
     }
@@ -313,7 +324,7 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
     } else if (strcmp(cmd, "status") == 0) {
         int v = ypar_read_status(port);
         check(port, v >= 0);
-        plhs[0] = pp_scalar_u8((uint8_t)v);
+        plhs[0] = pm_flags_out(&ypb_e_status, v);
 
     } else if (strcmp(cmd, "sched") == 0) {
         /* effective async-worker RT params (seconds) plus the policy the
@@ -323,16 +334,17 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         mxSetField(s, 0, "runtime",  mxCreateDoubleScalar((double)port->sched.runtime_ns / 1e9));
         mxSetField(s, 0, "deadline", mxCreateDoubleScalar((double)port->sched.deadline_ns / 1e9));
         mxSetField(s, 0, "period",   mxCreateDoubleScalar((double)port->sched.period_ns / 1e9));
-        mxSetField(s, 0, "policy", pp_policy_string(port->async_policy));
+        mxSetField(s, 0, "policy", pm_enum_out(&ysp_rt_policy, (int)port->async_policy));
         plhs[0] = s;
 
     } else if (strcmp(cmd, "control") == 0) {
-        if (nrhs >= 3) {                       /* write control */
-            check(port, ypar_write_control(port, pp_byte(prhs[2], "value")) >= 0);
+        if (nrhs >= 3) {                       /* write control: a cell of names */
+            int v = pm_flags_arg(prhs[2], &ypb_e_control, "control");
+            check(port, ypar_write_control(port, (uint8_t)v) >= 0);
         } else {                               /* read control */
             int v = ypar_read_control(port);
             check(port, v >= 0);
-            plhs[0] = pp_scalar_u8((uint8_t)v);
+            plhs[0] = pm_flags_out(&ypb_e_control, v);
         }
 
     } else if (strcmp(cmd, "setdir") == 0) {

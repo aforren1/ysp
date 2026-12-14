@@ -4,11 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ysp-serial"
-version = "0.7.1"  # ysp/serial.h v0.7.1, no binding revision (0.7.0.1 and 0.6.2.1: the CPython 3.10 floor; 0.5.0.1: times in seconds, 0.5.0.2: the async reader); tests/test_serial.py checks it against __version__
+version = "0.7.1.1"  # ysp/serial.h v0.7.1, binding change 1: enums as members only, Policy from ysp.rt, the stub (0.7.0.1 and 0.6.2.1: the CPython 3.10 floor; 0.5.0.1: times in seconds, 0.5.0.2: the async reader); tests/test_serial.py checks it against __version__
 description = "Serial-port byte I/O for trigger and response boxes"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT-0"
+# Port.async_policy is ysp.rt's Policy (docs/bindings.md, "Shared sets")
+dependencies = ["ysp-rt>=0.10.3.1"]
 
 # The C extension is declared in setup.py (Extension) as ysp.serial; this file
 # just pins the build backend so `pip install .` works. `ysp` is a PEP 420
@@ -23,6 +25,8 @@ license = "MIT-0"
 build = "cp310-* cp314-*"
 skip = "*-musllinux_*"
 # The tests need no port: the argument checks run before any device call.
+# ysp-rt is this repository's, not on an index yet
+before-test = "pip install {project}/bindings/python/ysp_rt"
 test-requires = ["pytest"]
 test-command = "pytest {package}/tests -q"
 

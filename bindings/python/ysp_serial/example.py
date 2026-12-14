@@ -40,9 +40,15 @@ def main():
         print(f"  {info['name']}  {info['description']}  "
               f"{info['vid']:04X}:{info['pid']:04X}")
 
-    with yser.Port(device, baud=115200, low_latency=True) as port:
-        print(f"open: {port.device} at {port.baud} baud "
-              f"(low latency {port.low_latency}, async policy {port.async_policy})")
+    # 8N1 written out: each setting is a member of its class (or 1 or 2 stop bits)
+    with yser.Port(device, baud=115200, parity=yser.Parity.NONE, stop_bits=1, flow=yser.Flow.NONE,
+                   low_latency=True) as port:
+        print(f"open: {port.device} at {port.baud} baud, parity {port.parity.name} "
+              f"(low latency {port.low_latency}, async policy {port.async_policy.name})")
+        try:
+            print(f"input lines: {port.get_lines()!r}")   # a yser.Line, Line(0) for none
+        except yser.Error as e:
+            print(f"input lines: not available ({e})")
 
         # The box may have sent a boot banner before we opened; drop it.
         port.purge(rx=True)

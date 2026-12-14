@@ -15,5 +15,8 @@ include include/ysp/rt.h
 include include/share/*.h
 include include/miniaudio.h
 include ysp_audio_ext.c
+include ysp_audio_bind.h
+include ysp-stubs/audio.pyi
+include audio.pyi.in
 include example.py
 recursive-include tests *.py

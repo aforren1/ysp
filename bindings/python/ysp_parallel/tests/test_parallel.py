@@ -89,3 +89,85 @@ def test_open_without_a_port():
     with port:
         s = port.sched
         assert 0 < s["runtime"] <= s["deadline"] <= s["period"] < 1
+
+
+# --- one way: enums (docs/bindings.md, "One way: enums") -----------------------
+
+def test_classes():
+    import enum
+    want = {
+        ypar.Backend: [("DEFAULT", 0), ("PPDEV", 1), ("DIRECT", 2), ("INPOUT", 3)],
+        ypar.Status: [("ERROR", 0x08), ("SELECT", 0x10), ("PAPER", 0x20), ("ACK", 0x40), ("BUSY", 0x80)],
+        ypar.Control: [("STROBE", 0x01), ("AUTOFEED", 0x02), ("INIT", 0x04), ("SELECT", 0x08), ("DIR", 0x20)],
+    }
+    for c, members in want.items():
+        assert c.__module__ == "ysp.parallel" and c.__doc__
+        assert issubclass(c, enum.IntEnum if c is ypar.Backend else enum.IntFlag)
+        assert [(m.name, int(m)) for m in c] == members
+
+
+def test_base_addresses_stay_ints():
+    # base_addr takes any address; LPT1 to LPT3 are three common ones
+    assert (ypar.LPT1, ypar.LPT2, ypar.LPT3) == (0x378, 0x278, 0x3BC)
+    assert all(type(a) is int for a in (ypar.LPT1, ypar.LPT2, ypar.LPT3))
+
+
+def test_policy_is_ysp_rt_policy():
+    import ysp.rt
+    assert not hasattr(ypar, "Policy")
+    assert unopened().async_policy is ysp.rt.Policy.NONE
+
+
+@pytest.mark.parametrize("bad", ["direct", "DIRECT", 2, True, None])
+def test_backend_takes_members_only(bad):
+    with pytest.raises(TypeError, match=r"backend: expected ysp\.parallel\.Backend"):
+        ypar.Port(backend=bad)
+
+
+def test_backend_refuses_another_class():
+    with pytest.raises(TypeError, match=r"backend: expected ysp\.parallel\.Backend, got Status"):
+        ypar.Port(backend=ypar.Status.BUSY)
+
+
+def test_register_masks_take_members_only():
+    p = unopened()
+    for bad in (0x04, "init", None, True, ypar.Status.ERROR):
+        with pytest.raises(TypeError, match=r"value: expected ysp\.parallel\.Control"):
+            p.write_control(bad)
+        with pytest.raises(TypeError, match=r"mask: expected ysp\.parallel\.Control"):
+            p.set_control_bit(bad, True)
+    for bad in (0x80, "busy", None, ypar.Control.INIT):
+        with pytest.raises(TypeError, match=r"mask: expected ysp\.parallel\.Status"):
+            p.get_status_bit(bad)
+    # members (and combinations, and the empty set) reach the library, which
+    # refuses the closed handle
+    for call in (lambda: p.write_control(ypar.Control.INIT | ypar.Control.SELECT),
+                 lambda: p.write_control(ypar.Control(0)),
+                 lambda: p.set_control_bit(ypar.Control.STROBE, True),
+                 lambda: p.get_status_bit(ypar.Status.BUSY),
+                 p.read_status, p.read_control):
+        with pytest.raises(ypar.Error):
+            call()
+
+
+def test_data_byte_is_a_number():
+    p = unopened()
+    with pytest.raises(ypar.Error):
+        p.write_data(0x55)
+    with pytest.raises(ValueError):
+        p.write_data(256)
+
+
+def test_unopened_backend_is_a_member():
+    assert unopened().backend is ypar.Backend.DEFAULT
+
+
+def test_list_ports_backend_is_a_member():
+    for info in ypar.list_ports():
+        assert isinstance(info["backend"], ypar.Backend)
+
+
+def test_no_flat_constants():
+    public = sorted(n for n in vars(ypar) if not n.startswith("_"))
+    assert public == ["Backend", "Control", "DEFAULT_RT_DEADLINE", "DEFAULT_RT_PERIOD", "DEFAULT_RT_RUNTIME",
+                      "Error", "LPT1", "LPT2", "LPT3", "Port", "Status", "list_ports", "now"]

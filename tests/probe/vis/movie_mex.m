@@ -63,8 +63,8 @@ function movie_mex(clip, varargin)
         lines{end + 1} = sprintf('event %s at %d ns', e.kind, e.t_ns); %#ok<AGROW>
         if ~isempty(a) && strcmp(e.kind, 'sound') && strcmp(e.action, 'start')
             r = ysp_audio('wait', a, e.play_id, 2.0);
-            lines{end + 1} = sprintf('sound onset: target %d ns, onset %d ns, residual %d ns, tier %d, flags 0x%x', ...
-                                     r.target_ns, r.onset_ns, r.residual_ns, r.tier, r.flags); %#ok<AGROW>
+            lines{end + 1} = sprintf('sound onset: target %d ns, onset %d ns, residual %d ns, tier %s, flags %s', ...
+                                     r.target_ns, r.onset_ns, r.residual_ns, r.tier, strjoin(r.flags, '|')); %#ok<AGROW>
         end
     end
     if ~isempty(a), ysp_audio('close', a); end

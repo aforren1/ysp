@@ -1,14 +1,10 @@
 function test_mex()
-%TEST_MEX  Key checks of the ysp_stair, ysp_quest, ysp_aep, ysp_trials and
-%   ysp_serial MEX functions, and the time units of ysp_parallel (no port
-%   needed). Runs in MATLAB and in Octave. Prints PASS, or stops with the
-%   error of the first check that failed.
+%TEST_MEX  Key checks of the ysp_stair, ysp_quest, ysp_aep and ysp_trials
+%   MEX functions. Runs in MATLAB and in Octave. Prints PASS, or stops with
+%   the error of the first check that failed. ysp_serial and ysp_parallel
+%   have their own files: test_mex_serial and test_mex_parallel.
 %
 %   Build first (run build.m), then from this directory:  test_mex
-%
-%   ysp_serial needs no port for its argument and handle checks. With the
-%   environment variable YSP_TEST_ECHO_PORT set to the port of an echo board
-%   (firmware/ysp_echo), it also runs the async reader on a 2000-line stream.
 %
 %   Every random draw comes from ysp_trials('splitmix'), so both interpreters
 %   see the same stream and the same numbers.
@@ -30,8 +26,6 @@ function test_mex()
     test_trials_jitter();
     test_trials_v06();
     test_trials_enums(here);
-    test_serial();
-    test_parallel();
     fprintf('PASS (%d checks)\n', YSP_TEST_CHECKS);
 end
 
@@ -1168,138 +1162,4 @@ function ent = trials_sig_entry(txt, k)
         if depth == 0, break; end
     end
     ent = txt(b:i);
-end
-
-% ---------------------------------------------------------------------------
-
-function test_serial()
-    [v, hv] = ysp_serial('version');
-    check(strcmp(v, '2.2.0') && ischar(hv) && ~isempty(hv), 'ysp_serial version');
-    lst = ysp_serial('list');
-    check(isempty(lst) || isfield(lst, 'driver'), 'list has driver');
-    % Seconds: 'now' advances by about the pause, not by 1e3 or 1e6 of it.
-    t1 = ysp_serial('now');
-    pause(0.05);
-    t2 = ysp_serial('now');
-    check(t2 - t1 > 0.04 && t2 - t1 < 1, 'now is not in seconds: %g for a 0.05 s pause', t2 - t1);
-    expect_error('ysp_serial:usage', @() ysp_serial('now_us'));
-    % v1 settings are refused, not dropped; NaN, negative and Inf where it
-    % is not allowed are refused before any port is touched.
-    expect_error('ysp_serial:arg', @() ysp_serial('open', 'COM250', struct('write_timeout_ms', 100)));
-    expect_error('ysp_serial:arg', @() ysp_serial('open', 'COM250', struct('write_timeout', NaN)));
-    expect_error('ysp_serial:arg', @() ysp_serial('open', 'COM250', struct('write_timeout', -1)));
-    expect_error('ysp_serial:arg', @() ysp_serial('open', 'COM250', struct('rt_runtime', Inf)));
-    % A handle that was never opened: every async call refuses.
-    bad = uint64(2^40);
-    expect_error('ysp_serial:handle', @() ysp_serial('async_start', bad));
-    expect_error('ysp_serial:handle', @() ysp_serial('async_read', bad));
-    expect_error('ysp_serial:handle', @() ysp_serial('async_stop', bad));
-    expect_error('ysp_serial:usage', @() ysp_serial('async_read'));
-    port = getenv('YSP_TEST_ECHO_PORT');
-    if isempty(port)
-        fprintf('ysp_serial %s: no port (set YSP_TEST_ECHO_PORT for the async stream check): ok\n', v);
-        return;
-    end
-    h = ysp_serial('open', port);
-    c = onCleanup(@() ysp_serial('close', h));
-    % 2.2.0: the driver, and the extra DTR request on usbser.sys only
-    inf0 = ysp_serial('info', h);
-    if ispc
-        check(~isempty(inf0.driver) && inf0.rts_via_dtr == strcmpi(inf0.driver, 'usbser'), ...
-              'driver %s, rts_via_dtr %d', inf0.driver, inf0.rts_via_dtr);
-    else
-        check(isempty(inf0.driver) && ~inf0.rts_via_dtr, 'driver on POSIX');
-    end
-    ysp_serial('write', h, uint8(sprintf('x\n')));
-    pause(0.05);
-    ysp_serial('purge', h, 'rx');
-    expect_error('ysp_serial:arg', @() ysp_serial('read', h, 1, NaN));
-    expect_error('ysp_serial:arg', @() ysp_serial('read', h, 1, -0.5));
-    tr = ysp_serial('now');
-    check(isempty(ysp_serial('read', h, 1, 0.05)), 'read with nothing sent');
-    tr = ysp_serial('now') - tr;
-    check(tr > 0.04 && tr < 0.5, 'read timeout of 0.05 s took %g s', tr);
-    expect_error('ysp_serial:async', @() ysp_serial('async_read', h));
-    expect_error('ysp_serial:async', @() ysp_serial('async_stop', h));
-    expect_error('ysp_serial:arg', @() ysp_serial('async_start', h, 10, 0));
-    ysp_serial('async_start', h, 10, 4096, 64);
-    expect_error('ysp_serial:async', @() ysp_serial('async_start', h));
-    expect_error('ysp_serial:async', @() ysp_serial('read', h, 1, 0));
-    expect_error('ysp_serial:arg', @() ysp_serial('pulse', h, 1, 0, NaN));
-    expect_error('ysp_serial:arg', @() ysp_serial('pulse', h, 1, 0, Inf));
-    expect_error('ysp_serial:async', @() ysp_serial('available', h));
-    expect_error('ysp_serial:async', @() ysp_serial('purge', h, 'rx'));
-    ysp_serial('purge', h, 'tx');                 % writer role: allowed
-    n = 2000;
-    t0 = ysp_serial('now');
-    ysp_serial('write', h, uint8(sprintf('s 1000 %d\n', n)));
-    lines = {}; te = []; tf = [];
-    while numel(lines) < n && ysp_serial('now') - t0 < 5
-        pause(0.05);
-        [L, a, b] = ysp_serial('async_read', h);
-        lines = [lines; L]; te = [te; a]; tf = [tf; b]; %#ok<AGROW>
-    end
-    st = ysp_serial('async_stop', h);
-    check(numel(lines) == n, 'async lines %d of %d', numel(lines), n);
-    check(all(cellfun(@numel, lines) == 26) && all(cellfun(@(r) r(1) == uint8('A') && r(end) == 10, lines)), ...
-          'async line contents');
-    k = cellfun(@(r) str2double(char(r(16:25))), lines);
-    check(isequal(k(:)', 1:n), 'async line order');
-    check(all(diff(te) >= 0) && all(tf <= te) && all(te > t0), 'async stamps');
-    check(st.dropped == 0 && st.overlong == 0 && st.pending == 0 && isempty(st.error), 'async_stop stats');
-    expect_error('ysp_serial:async', @() ysp_serial('async_read', h));
-    % After the stop the MATLAB thread is the reader again, with no latched
-    % wake left behind: a read times out quietly.
-    r = ysp_serial('read', h, 1, 0.02);
-    check(isempty(r), 'read after async_stop');
-    % Too small a ring: lines are dropped and counted, never overwritten.
-    ysp_serial('async_start', h, 10, 16, 64);
-    ysp_serial('write', h, uint8(sprintf('s 1000 200\n')));
-    pause(0.5);
-    L = ysp_serial('async_read', h);
-    st = ysp_serial('async_stop', h);
-    check(numel(L) == 16 && st.dropped == 184, 'ring overflow: %d kept, %d dropped', numel(L), st.dropped);
-    % close stops a running reader.
-    ysp_serial('async_start', h);
-    clear c;
-    fprintf('ysp_serial %s async on %s: ok\n', v, port);
-end
-
-% ---------------------------------------------------------------------------
-
-function test_parallel()
-    % Times are seconds. No port is needed: the times in the open struct are
-    % checked before the open, and without a port the open fails with
-    % ysp_parallel:open. With a port, the pulse widths are checked too.
-    if exist('ysp_parallel', 'file') ~= 3
-        fprintf('ysp_parallel: not built on this platform, skipped\n');
-        return;
-    end
-    t0 = ysp_parallel('now');
-    pause(0.05);
-    t1 = ysp_parallel('now');
-    check(t1 - t0 > 0.04 && t1 - t0 < 1, 'ysp_parallel(''now'') is not in seconds: %g', t1 - t0);
-    expect_error('ysp_parallel:usage', @() ysp_parallel('now_us'));
-    expect_error('ysp_parallel:arg', @() ysp_parallel('open', struct('runtime', -1e-3)));
-    expect_error('ysp_parallel:arg', @() ysp_parallel('open', struct('deadline', Inf)));
-    expect_error('ysp_parallel:arg', @() ysp_parallel('open', struct('period', NaN)));
-    expect_error('ysp_parallel:arg', @() ysp_parallel('open', struct('period', 1e10)));
-    expect_error('ysp_parallel:arg', @() ysp_parallel('open', struct('runtime_ns', 5e5)));
-    try
-        h = ysp_parallel('open', struct('runtime', 5e-4, 'deadline', 2e-3, 'period', 2e-3));
-    catch e
-        check(strcmp(e.identifier, 'ysp_parallel:open'), ...
-            'expected ysp_parallel:open without a port, got %s (%s)', e.identifier, e.message);
-        fprintf('ysp_parallel seconds: ok (no port)\n');
-        return;
-    end
-    closer = onCleanup(@() ysp_parallel('close', h));   %#ok<NASGU>
-    s = ysp_parallel('sched', h);
-    check(s.runtime > 0 && s.runtime <= s.deadline && s.deadline <= s.period && s.period < 1, ...
-        'sched is not in seconds: %g %g %g', s.runtime, s.deadline, s.period);
-    expect_error('ysp_parallel:arg', @() ysp_parallel('pulse', h, 0, -1e-3));
-    expect_error('ysp_parallel:arg', @() ysp_parallel('pulse', h, 0, Inf));
-    expect_error('ysp_parallel:arg', @() ysp_parallel('pulseasync', h, 0, NaN));
-    ysp_parallel('pulse', h, 0, 1e-4);
-    fprintf('ysp_parallel seconds: ok (port open)\n');
 end

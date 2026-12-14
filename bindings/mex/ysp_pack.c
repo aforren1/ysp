@@ -27,9 +27,13 @@
 
 #define YSP_PACK_IMPLEMENTATION
 #include "ysp/pack.h"
+#include "../python/ysp_pack/ysp_pack_bind.h"
+#include "ysp_mex_enum.h"
 
-/* This MEX function's own version (docs/bindings.md, Versions). */
-#define PK_MEX_VERSION "1.1.0"   /* 1.1.0: verify of one entry under 'none' */
+/* This MEX function's own version (docs/bindings.md, Versions). 2.0.0: the
+ * verify policy by name only (no number); an entry's 'flags' field is gone
+ * ('stream' says it). 1.1.0: verify of one entry under 'none'. */
+#define PK_MEX_VERSION "2.0.0"
 
 typedef struct pk_handle {
     ypak_pack pk;
@@ -37,7 +41,6 @@ typedef struct pk_handle {
     int       policy;   /* the ypak_verify it was opened with */
 } pk_handle;
 
-static const char* const pk_policy_names[] = { "use", "open", "none" };
 
 static void pk_destroy(void* obj) {
     pk_handle* h = (pk_handle*)obj;
@@ -143,8 +146,7 @@ static mxArray* pk_utf8_out(const char* s, size_t n) {
 
 static int pk_policy(const mxArray* a) {
     if (!a) return YPAK_VERIFY_USE;
-    if (!mxIsChar(a)) pm_err("arg", "verify must be 'use', 'open' or 'none'");
-    return pm_enum(a, "verify", pk_policy_names, 3);
+    return pm_enum_arg(a, &ypb_e_verify, "verify");
 }
 
 /* A byte count or offset: a nonnegative integer below 2^53. Inf, where
@@ -166,19 +168,19 @@ static void pk_find(pk_handle* h, const mxArray* a, ypak_entry* e) {
 
 /* ---- results ------------------------------------------------------------------ */
 
-static const char* pk_entry_fields[] = { "name", "index", "kind", "size", "stream", "flags",
+/* The open refuses an entry whose kind or flags the header does not know,
+ * so kind is always a name and stream is all the flags say. */
+static const char* pk_entry_fields[] = { "name", "index", "kind", "size", "stream",
                                                "header_off", "data_off", "xxh64", "crc32" };
 
 static void pk_entry_set(mxArray* s, mwIndex i, const ypak_entry* e) {
-    const char* kind = ypak_kind_name(e->kind);
     mxArray* crc = mxCreateNumericMatrix(1, 1, mxUINT32_CLASS, mxREAL);
     *(uint32_t*)mxGetData(crc) = e->crc32;
     mxSetField(s, i, "name", pk_utf8_out(e->name, e->name_len));
     mxSetField(s, i, "index", mxCreateDoubleScalar((double)e->index + 1));   /* 1-based */
-    mxSetField(s, i, "kind", mxCreateString(kind ? kind : "unknown"));
+    mxSetField(s, i, "kind", pm_enum_out(&ypb_e_kind, (int)e->kind));
     mxSetField(s, i, "size", mxCreateDoubleScalar((double)e->size));
     mxSetField(s, i, "stream", mxCreateLogicalScalar((e->flags & YPAK_F_STREAM) != 0));
-    mxSetField(s, i, "flags", mxCreateDoubleScalar((double)e->flags));
     mxSetField(s, i, "header_off", mxCreateDoubleScalar((double)e->header_off));
     mxSetField(s, i, "data_off", mxCreateDoubleScalar((double)e->data_off));
     mxSetField(s, i, "xxh64", pm_u64_out(e->hash));
@@ -315,7 +317,7 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
             mxSetField(s, 0, "experiment", pk_utf8_out(e.name, e.name_len));
         else
             mxSetField(s, 0, "experiment", mxCreateString(""));
-        mxSetField(s, 0, "policy", mxCreateString(pk_policy_names[h->policy]));
+        mxSetField(s, 0, "policy", pm_enum_out(&ypb_e_verify, h->policy));
         mxSetField(s, 0, "hashed_bytes", mxCreateDoubleScalar((double)h->pk.hashed_bytes));
         mxSetField(s, 0, "describe", mxCreateString(line));
         plhs[0] = s;
@@ -325,7 +327,7 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         mxArray* s;
         uint32_t i;
         h = pk_get(nrhs, prhs, "L = ysp_pack('list', h)");
-        s = mxCreateStructMatrix(h->pk.n, 1, 10, pk_entry_fields);
+        s = mxCreateStructMatrix(h->pk.n, 1, 9, pk_entry_fields);
         for (i = 0; i < h->pk.n; i++) {
             ypak_entry e;
             ypak_at(&h->pk, i, &e);
@@ -339,7 +341,7 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         h = pk_get(nrhs, prhs, "e = ysp_pack('entry', h, name)");
         pm_nargs(nrhs, 3, "e = ysp_pack('entry', h, name)");
         pk_find(h, prhs[2], &e);
-        plhs[0] = mxCreateStructMatrix(1, 1, 10, pk_entry_fields);
+        plhs[0] = mxCreateStructMatrix(1, 1, 9, pk_entry_fields);
         pk_entry_set(plhs[0], 0, &e);
         return;
     }

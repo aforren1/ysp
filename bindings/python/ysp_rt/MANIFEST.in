@@ -13,6 +13,7 @@ include include/share/*.h
 # setup.py names the extension source by absolute path, which sdist does not
 # pick up on its own.
 include ysp_rt_ext.c
+include ysp_rt_bind.h
 include ysp-stubs/rt.pyi
 include rt.pyi.in
 include example.py

@@ -85,3 +85,45 @@ checks on MSVC 19.44 and MinGW-w64 gcc 16.1 (2026-10-27), 7 on WSL2 gcc
 11.4 (the deadline only; a ppdev or I/O port write cannot be faked), also
 with ASan and UBSan. Mutants (`tests/mutate/parallel.toml`, new): 4 of 4
 killed.
+
+## Bindings
+
+### Enums
+
+Since `ysp-parallel` 0.4.1.2 and MEX `ysp_parallel` 2.0.0 (2026-12-14),
+each set has one spelling per binding ([bindings.md](bindings.md), "One
+way: enums"). One table in
+[ysp_parallel_bind.h](../bindings/python/ysp_parallel/ysp_parallel_bind.h)
+gives the names to both.
+
+- Python: each set is a class of `ysp.parallel`. `IntEnum`: `Backend`
+  (`DEFAULT`, `PPDEV`, `DIRECT`, `INPOUT`). `IntFlag`: `Status` (`ERROR`,
+  `SELECT`, `PAPER`, `ACK`, `BUSY`), `Control` (`STROBE`, `AUTOFEED`,
+  `INIT`, `SELECT`, `DIR`). `Port()`'s `backend`, `get_status_bit()`,
+  `write_control()` and `set_control_bit()` take a member of their class
+  only: a name, a bare int or a member of another class gives `TypeError`
+  that names the class. `read_status()`, `read_control()`, `backend` and
+  `list_ports()`'s `backend` give members. `async_policy` gives a
+  `ysp.rt.Policy` member; `ysp.parallel` does not re-export that class.
+  The wheel ships the stub `ysp-stubs/parallel.pyi` and depends on
+  `ysp-rt`.
+- MEX: the backend and the register lines are lower-case names, matched
+  without case. A number gives `ysp_parallel:arg`. `'status'` and
+  `'control'` give a cell row of the names that are set; a control write
+  takes a cell of names or one name. `'list'` gives the backend as a name.
+  `'open'` has one form, `[backend], [device | base], [rt struct]`: a bare
+  device path is refused with the backend names, so a misspelled backend
+  cannot open a device of that name. Use `'open', 'ppdev', path`.
+  `'version'` is new and gives 2.0.0.
+- Register reads drop the bits without a name (status bits 0 to 2,
+  control bits 4, 6 and 7), so a result is always a member or a cell of
+  names. A control write sets the named lines and writes 0 to the others.
+  The bindings cannot set an unnamed bit; the C API still can. No caller
+  in this repo uses one (searched 2026-12-14).
+- The data byte (`write_data()`, `read_data()`, the pulse value) stays an
+  int: a trigger code is a number. `LPT1`, `LPT2` and `LPT3` stay int
+  constants: they are base addresses, not a set.
+- Removed: the flat constants `BACKEND_*`, `STATUS_*`, `CONTROL_*` and
+  `ASYNC_*` (the policy ints, now `ysp.rt.Policy`), the MEX numeric
+  registers and backend, and the MEX bare-path `'open'`.
+- Not shared: no other module takes these sets.

@@ -514,6 +514,824 @@
       }
     ]
   },
+  "ysp_audio": {
+    "inputs": [
+      {
+        "mutuallyExclusiveGroup": [
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'version','now'}"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'db'}"
+              ]
+            },
+            {
+              "name": "x",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'devices'}"
+              ]
+            },
+            {
+              "name": "backend",
+              "kind": "ordered",
+              "type": [
+                "char",
+                "choices={'auto','wasapi','coreaudio','alsa','pulse','web','null'}"
+              ]
+            },
+            {
+              "name": "capture",
+              "kind": "ordered",
+              "type": [
+                "logical",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'open','capture_open'}"
+              ]
+            },
+            {
+              "name": "desc",
+              "kind": "ordered",
+              "type": "struct"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'wav_info'}"
+              ]
+            },
+            {
+              "name": "path",
+              "kind": "required",
+              "type": "char"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'samples'}"
+              ]
+            },
+            {
+              "name": "b",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'stream_end','stream_info','stream_close'}"
+              ]
+            },
+            {
+              "name": "s",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'stream_write'}"
+              ]
+            },
+            {
+              "name": "s",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "samples",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'stream_reset'}"
+              ]
+            },
+            {
+              "name": "s",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "first",
+              "kind": "ordered",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'sample_at'}"
+              ]
+            },
+            {
+              "name": "s",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "t",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'stream_time_of'}"
+              ]
+            },
+            {
+              "name": "s",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "sample",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'wav_close','wav_wants'}"
+              ]
+            },
+            {
+              "name": "w",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'wav_feed'}"
+              ]
+            },
+            {
+              "name": "w",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "max_frames",
+              "kind": "ordered",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'wav_seek'}"
+              ]
+            },
+            {
+              "name": "w",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "sample",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'capture_close','capture_info','capture_describe'}"
+              ]
+            },
+            {
+              "name": "c",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'capture_read'}"
+              ]
+            },
+            {
+              "name": "c",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "max_frames",
+              "kind": "ordered",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'capture_time_of'}"
+              ]
+            },
+            {
+              "name": "c",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "frame",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'capture_frame_at'}"
+              ]
+            },
+            {
+              "name": "c",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "t",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'close','pins','is_open','error','caps','describe','lead','update','arena_reset'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'frame_at'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "t",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'time_of'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "frame",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'tone','noise','click'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "desc",
+              "kind": "required",
+              "type": "struct"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'buffer'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "samples",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "id",
+              "kind": "ordered",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'load_wav'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "path",
+              "kind": "required",
+              "type": "char"
+            },
+            {
+              "name": "id",
+              "kind": "ordered",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'play_at'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "b",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "t",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'play'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "sound",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "options",
+              "kind": "ordered",
+              "type": "struct"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'cancel','result'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "id",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'wait'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "id",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            },
+            {
+              "name": "timeout",
+              "kind": "ordered",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'stop'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "id",
+              "kind": "ordered",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            },
+            {
+              "name": "at",
+              "kind": "ordered",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            },
+            {
+              "name": "ramp",
+              "kind": "ordered",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'gain'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "id",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            },
+            {
+              "name": "db",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            },
+            {
+              "name": "at",
+              "kind": "ordered",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            },
+            {
+              "name": "ramp",
+              "kind": "ordered",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'stream_open'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "options",
+              "kind": "ordered",
+              "type": "struct"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'wav_open'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "path",
+              "kind": "required",
+              "type": "char"
+            },
+            {
+              "name": "options",
+              "kind": "ordered",
+              "type": "struct"
+            }
+          ]
+        ]
+      }
+    ]
+  },
   "ysp_box": {
     "inputs": [
       {
@@ -682,6 +1500,788 @@
               "name": "seq",
               "kind": "ordered",
               "type": "numeric"
+            }
+          ]
+        ]
+      }
+    ]
+  },
+  "ysp_color": {
+    "inputs": [
+      {
+        "mutuallyExclusiveGroup": [
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'version','constants'}"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'cal_nominal'}"
+              ]
+            },
+            {
+              "name": "xy",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "white_Y",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            },
+            {
+              "name": "gamma",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'cal_derive'}"
+              ]
+            },
+            {
+              "name": "readings",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "spectra",
+              "kind": "ordered",
+              "type": "numeric"
+            },
+            {
+              "name": "nominal_spectra",
+              "kind": "ordered",
+              "type": [
+                [
+                  "logical",
+                  "scalar"
+                ],
+                [
+                  "numeric",
+                  "scalar"
+                ]
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'cal_info'}"
+              ]
+            },
+            {
+              "name": "cal",
+              "kind": "required",
+              "type": "uint8"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'lum_derive'}"
+              ]
+            },
+            {
+              "name": "settings",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "cal",
+              "kind": "required",
+              "type": "uint8"
+            },
+            {
+              "name": "opts",
+              "kind": "ordered",
+              "type": "struct"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'lum_stated'}"
+              ]
+            },
+            {
+              "name": "w",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "cones",
+              "kind": "ordered",
+              "type": [
+                "char",
+                "choices={'ss2','ss10'}"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'lum_info'}"
+              ]
+            },
+            {
+              "name": "lum",
+              "kind": "required",
+              "type": "uint8"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'output_code'}"
+              ]
+            },
+            {
+              "name": "cal",
+              "kind": "required",
+              "type": "uint8"
+            },
+            {
+              "name": "RGB",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "bits",
+              "kind": "ordered",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'cone_fundamentals'}"
+              ]
+            },
+            {
+              "name": "nm",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "cones",
+              "kind": "ordered",
+              "type": [
+                "char",
+                "choices={'ss2','ss10'}"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'open'}"
+              ]
+            },
+            {
+              "name": "desc",
+              "kind": "required",
+              "type": "struct"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'close','describe','info'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'to_rgb','to_dir'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "space",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'rgb','device','xyz','xyy','cielab','cielch','cieluv','cielchuv','oklab','oklch','srgb','display_p3','rec2020','lms','cone','dkl','dkl_cart','mb'}"
+              ]
+            },
+            {
+              "name": "X",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'map'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "space",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'rgb','device','xyz','xyy','cielab','cielch','cieluv','cielchuv','oklab','oklch','srgb','display_p3','rec2020','lms','cone','dkl','dkl_cart','mb'}"
+              ]
+            },
+            {
+              "name": "X",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "method",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'scale','chroma_oklch','chroma_cielch','chroma_dkl','clip'}"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'convert'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "src",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'rgb','device','xyz','xyy','cielab','cielch','cieluv','cielchuv','oklab','oklch','srgb','display_p3','rec2020','lms','cone','dkl','dkl_cart','mb'}"
+              ]
+            },
+            {
+              "name": "dst",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'rgb','device','xyz','xyy','cielab','cielch','cieluv','cielchuv','oklab','oklch','srgb','display_p3','rec2020','lms','cone','dkl','dkl_cart','mb'}"
+              ]
+            },
+            {
+              "name": "X",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'max_scale'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "space",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'rgb','device','xyz','xyy','cielab','cielch','cieluv','cielchuv','oklab','oklch','srgb','display_p3','rec2020','lms','cone','dkl','dkl_cart','mb'}"
+              ]
+            },
+            {
+              "name": "X",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "symmetric",
+              "kind": "ordered",
+              "type": [
+                [
+                  "logical",
+                  "scalar"
+                ],
+                [
+                  "numeric",
+                  "scalar"
+                ]
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'ring'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "plane",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'dkl','cone','oklch','cielch'}"
+              ]
+            },
+            {
+              "name": "fixed",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            },
+            {
+              "name": "n",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            },
+            {
+              "name": "symmetric",
+              "kind": "ordered",
+              "type": [
+                [
+                  "logical",
+                  "scalar"
+                ],
+                [
+                  "numeric",
+                  "scalar"
+                ]
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'michelson'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "m",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            },
+            {
+              "name": "dir",
+              "kind": "ordered",
+              "type": "numeric"
+            },
+            {
+              "name": "bits",
+              "kind": "ordered",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'set_background'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "bg",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'lum_pair'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "azim",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            },
+            {
+              "name": "elev",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            },
+            {
+              "name": "contrast",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ]
+        ]
+      }
+    ],
+    "description": "Color on calibrated displays (ysp/color.h): calibrations, conversions, gamut questions. An enum argument or desc field is its name; symmetric is a logical."
+  },
+  "ysp_dataset": {
+    "inputs": [
+      {
+        "mutuallyExclusiveGroup": [
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'version'}"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'seed_text'}"
+              ]
+            },
+            {
+              "name": "seed",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'columns'}"
+              ]
+            },
+            {
+              "name": "table",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'frames','events','clock'}"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'open'}"
+              ]
+            },
+            {
+              "name": "desc",
+              "kind": "required",
+              "type": "struct"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'rows','finish','info','abandon','close'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'write_trial','write_frame','write_event','write_clock'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "row",
+              "kind": "ordered"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'write_stream'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "stream",
+              "kind": "required",
+              "type": [
+                [
+                  "numeric",
+                  "scalar"
+                ],
+                [
+                  "char"
+                ]
+              ]
+            },
+            {
+              "name": "row",
+              "kind": "ordered"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'stream'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "name",
+              "kind": "required",
+              "type": "char"
+            },
+            {
+              "name": "cols",
+              "kind": "required",
+              "type": "cell"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'session_set','session_push'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "key",
+              "kind": "required",
+              "type": "char"
+            },
+            {
+              "name": "value",
+              "kind": "required"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'zip'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "path",
+              "kind": "ordered",
+              "type": "char"
             }
           ]
         ]
@@ -3590,6 +5190,399 @@
       }
     ]
   },
+  "ysp_pack": {
+    "inputs": [
+      {
+        "mutuallyExclusiveGroup": [
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'version'}"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'xxh64'}"
+              ]
+            },
+            {
+              "name": "bytes",
+              "kind": "required",
+              "type": "uint8"
+            },
+            {
+              "name": "seed",
+              "kind": "ordered",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'entry_hash'}"
+              ]
+            },
+            {
+              "name": "bytes",
+              "kind": "required",
+              "type": "uint8"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'open'}"
+              ]
+            },
+            {
+              "name": "source",
+              "kind": "required",
+              "type": [
+                [
+                  "char"
+                ],
+                [
+                  "uint8"
+                ]
+              ]
+            },
+            {
+              "name": "verify",
+              "kind": "ordered",
+              "type": [
+                "char",
+                "choices={'use','open','none'}"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'close','info','list','manifest','definition'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'entry','has'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "name",
+              "kind": "required",
+              "type": "char"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'read'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "name",
+              "kind": "required",
+              "type": "char"
+            },
+            {
+              "name": "offset",
+              "kind": "ordered",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            },
+            {
+              "name": "n",
+              "kind": "ordered",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'verify'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "name",
+              "kind": "ordered",
+              "type": "char"
+            }
+          ]
+        ]
+      }
+    ]
+  },
+  "ysp_parallel": {
+    "inputs": [
+      {
+        "mutuallyExclusiveGroup": [
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'list','now','version'}"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'open'}"
+              ]
+            },
+            {
+              "name": "backend",
+              "kind": "ordered",
+              "type": [
+                "char",
+                "choices={'default','ppdev','direct','inpout'}"
+              ]
+            },
+            {
+              "name": "where",
+              "kind": "ordered",
+              "type": [
+                [
+                  "char"
+                ],
+                [
+                  "numeric"
+                ]
+              ]
+            },
+            {
+              "name": "rt",
+              "kind": "ordered",
+              "type": "struct"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'open'}"
+              ]
+            },
+            {
+              "name": "rt",
+              "kind": "required",
+              "type": "struct"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'close','read','status','sched'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'write'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "value",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'setdir'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "input",
+              "kind": "required",
+              "type": [
+                [
+                  "logical"
+                ],
+                [
+                  "numeric"
+                ]
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'pulse','pulseasync'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "value",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            },
+            {
+              "name": "width",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'control'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "bits",
+              "kind": "ordered",
+              "type": [
+                [
+                  "cell"
+                ],
+                [
+                  "char",
+                  "choices={'strobe','autofeed','init','select','dir'}"
+                ]
+              ]
+            }
+          ]
+        ]
+      }
+    ]
+  },
   "ysp_quest": {
     "inputs": [
       {
@@ -5030,6 +7023,226 @@
       }
     ]
   },
+  "ysp_rt": {
+    "inputs": [
+      {
+        "mutuallyExclusiveGroup": [
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'now','now_ns','real_now','version','clock_info','constants','describe','virtual_end','is_virtual'}"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'sleep_until','spin_until'}"
+              ]
+            },
+            {
+              "name": "t",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            },
+            {
+              "name": "spin",
+              "kind": "ordered",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'sleep'}"
+              ]
+            },
+            {
+              "name": "duration",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            },
+            {
+              "name": "spin",
+              "kind": "ordered",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'virtual_begin'}"
+              ]
+            },
+            {
+              "name": "t0",
+              "kind": "ordered",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'correlate'}"
+              ]
+            },
+            {
+              "name": "clockfn",
+              "kind": "required",
+              "type": "function_handle"
+            },
+            {
+              "name": "opts",
+              "kind": "ordered",
+              "type": "struct"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'user_dir'}"
+              ]
+            },
+            {
+              "name": "kind",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'cache','config'}"
+              ]
+            },
+            {
+              "name": "subdir",
+              "kind": "ordered",
+              "type": "char"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'fit_open'}"
+              ]
+            },
+            {
+              "name": "desc",
+              "kind": "required",
+              "type": "struct"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'fit_info','fit_close'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'fit_add'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "ticks",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "t",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "width",
+              "kind": "ordered",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'fit_map','fit_unwrap'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "ticks",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ]
+        ]
+      }
+    ]
+  },
   "ysp_screen": {
     "description": "ysp/screen.h: open a display, the frame loop, flip records and input events",
     "inputs": [
@@ -5570,6 +7783,360 @@
               "name": "v",
               "kind": "required",
               "type": "numeric"
+            }
+          ]
+        ]
+      }
+    ]
+  },
+  "ysp_serial": {
+    "inputs": [
+      {
+        "mutuallyExclusiveGroup": [
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'list','now','version'}"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'open'}"
+              ]
+            },
+            {
+              "name": "device",
+              "kind": "required",
+              "type": "char"
+            },
+            {
+              "name": "settings",
+              "kind": "ordered",
+              "type": "struct"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'find'}"
+              ]
+            },
+            {
+              "name": "filter",
+              "kind": "ordered",
+              "type": "struct"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'close','info','available','drain','interrupt','lines','async_stop'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'async_start'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "terminator",
+              "kind": "ordered",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            },
+            {
+              "name": "lines",
+              "kind": "ordered",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            },
+            {
+              "name": "max_len",
+              "kind": "ordered",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'async_read'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "max_lines",
+              "kind": "ordered",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'write'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "data",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'writebyte'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "value",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'read'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "n",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            },
+            {
+              "name": "timeout",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            },
+            {
+              "name": "mode",
+              "kind": "ordered",
+              "type": [
+                "char",
+                "choices={'all'}"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'purge'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "which",
+              "kind": "ordered",
+              "type": [
+                "char",
+                "choices={'rx','tx','both'}"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'pulse','pulseasync'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "on",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            },
+            {
+              "name": "off",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            },
+            {
+              "name": "width",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'setdtr','setrts'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "on",
+              "kind": "required",
+              "type": [
+                [
+                  "logical"
+                ],
+                [
+                  "numeric"
+                ]
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'break'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "duration",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
             }
           ]
         ]

@@ -132,7 +132,7 @@ def test_timeline_lifetime():
 
 @pytest.fixture
 def audio():
-    a = yau.Audio(backend="null")
+    a = yau.Audio(backend=yau.Backend.NULL)
     yield a
     if a.pins == 0:
         a.close()
@@ -142,13 +142,13 @@ def test_audio_play_through_the_shims(audio):
     i = c.hold_audio(audio)
     try:
         info = c.au_info(i)
-        assert info["open"] and info["rate"] == 48000 and info["version"] == yau.__version__
+        assert info["open"] and info["rate"] == 48000 and yau.__version__.startswith(info["version"] + ".")   # the header's; __version__ adds the binding's change
         assert "backend=Null" in info["describe"]
         t = yau.now_ns() + 100_000_000
         sid = c.au_play_at(i, t)
         r = c.au_wait(i, sid)
         assert r["rc"] == 0 and r["target"] == t and r["buffer_id"] == 77
-        assert r["tier"] == yau.TIER_SIM and abs(r["onset"] - t) < 5_000_000   # null device: see test_audio.py
+        assert r["tier"] == yau.Tier.SIM and abs(r["onset"] - t) < 5_000_000   # null device: see test_audio.py
         # The record is the owner's: Python reads it too.
         assert audio.result(sid).onset_ns == r["onset"]
     finally:
@@ -156,7 +156,7 @@ def test_audio_play_through_the_shims(audio):
 
 
 def test_audio_lifetime():
-    a = yau.Audio(backend="null")
+    a = yau.Audio(backend=yau.Backend.NULL)
     i = c.hold_audio(a)
     assert a.pins == 1
     with pytest.raises(yau.BusyError, match="other module"):

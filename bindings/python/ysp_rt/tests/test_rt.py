@@ -37,19 +37,50 @@ def test_constants():
     assert rt.DEFAULT_SPIN in (0.0012, 0.0002)
     assert rt.VIRTUAL_T0 == 1000.0
     assert rt.FIT_POINTS == 1024
-    assert (rt.FIT_POINT, rt.FIT_REFIT, rt.FIT_RESTART, rt.FIT_REJECTED, rt.FIT_PENDING) == (1, 2, 4, 8, 16)
+    for name in ("FIT_POINT", "FIT_REFIT", "FIT_RESTART", "FIT_REJECTED", "FIT_PENDING"):
+        assert not hasattr(rt, name)     # FitFlag's members are the one spelling
+
+
+def test_own_classes():
+    import enum
+    assert issubclass(rt.DirKind, enum.IntEnum) and issubclass(rt.FitMode, enum.IntEnum)
+    assert issubclass(rt.FitFlag, enum.IntFlag)
+    assert [(m.name, int(m)) for m in rt.DirKind] == [("CACHE", 0), ("CONFIG", 1)]
+    assert [(m.name, int(m)) for m in rt.FitMode] == [("LATE", 0), ("BRACKET", 1), ("UNBIASED", 2)]
+    assert [(m.name, int(m)) for m in rt.FitFlag] == [
+        ("POINT", 1), ("REFIT", 2), ("RESTART", 4), ("REJECTED", 8), ("PENDING", 16)]
+    for c in (rt.DirKind, rt.FitMode, rt.FitFlag):
+        assert c.__module__ == "ysp.rt" and c.__doc__
+
+
+@pytest.mark.parametrize("bad", ["late", 0, True, None, 0.0])
+def test_fit_mode_takes_a_member_only(bad):
+    with pytest.raises(TypeError, match=r"mode: expected ysp\.rt\.FitMode"):
+        rt.Fit(bad, tick=1e-3)
+
+
+def test_fit_mode_refuses_another_enum():
+    with pytest.raises(TypeError, match=r"expected ysp\.rt\.FitMode, got DirKind"):
+        rt.Fit(rt.DirKind.CACHE, tick=1e-3)
+
+
+@pytest.mark.parametrize("bad", ["config", 1, False, None, rt.FitMode.BRACKET])
+def test_user_dir_kind_takes_a_member_only(bad):
+    with pytest.raises(TypeError, match=r"kind: expected ysp\.rt\.DirKind"):
+        rt.user_dir(bad)
 
 
 def test_policy_class():
-    # ysp.rt owns Policy (bindings/share/ysp_rt_enums.h): ysp.quest and
-    # ysp.aep return these members, and do not have a class of their own
+    # ysp.rt owns Policy (bindings/share/ysp_rt_enums.h): ysp.quest,
+    # ysp.aep, ysp.serial and ysp.parallel return these members, and do not
+    # have a class of their own
     import enum
     assert issubclass(rt.Policy, enum.IntEnum)
     assert rt.Policy.__module__ == "ysp.rt" and rt.Policy.__doc__
     assert [(m.name, int(m)) for m in rt.Policy] == [
         ("NONE", 0), ("DEADLINE", 1), ("TIME_CONSTRAINT", 2), ("FIFO", 3), ("TIME_CRITICAL", 4), ("NORMAL", 5),
         ("BELOW_NORMAL", 6)]
-    for name in ("ysp.quest", "ysp.aep"):
+    for name in ("ysp.quest", "ysp.aep", "ysp.serial", "ysp.parallel"):
         try:
             other = __import__(name, fromlist=["_"])
         except ImportError:
@@ -262,7 +293,7 @@ def synthetic_device(fit, *, seconds, rate_ppm, offset_ticks, wrap_bits=0, seed=
 
 
 def test_fit_late_tracks_a_drifting_clock():
-    f = rt.Fit("late", tick=1e-6)
+    f = rt.Fit(rt.FitMode.LATE, tick=1e-6)
     with pytest.raises(rt.Error):
         f.map(0)
     truth = synthetic_device(f, seconds=30, rate_ppm=100, offset_ticks=12345678)
@@ -280,7 +311,7 @@ def test_fit_late_tracks_a_drifting_clock():
 
 
 def test_fit_wraps_a_32_bit_counter():
-    f = rt.Fit("late", tick=1e-6, bits=32)
+    f = rt.Fit(rt.FitMode.LATE, tick=1e-6, bits=32)
     start = (1 << 32) - 5_000_000      # wraps 5 s in
     truth = synthetic_device(f, seconds=10, rate_ppm=-80, offset_ticks=start, wrap_bits=32)
     unwrapped = f.unwrap(1000)
@@ -289,19 +320,22 @@ def test_fit_wraps_a_32_bit_counter():
 
 
 def test_fit_bracket_refuses_wide_pairs():
-    f = rt.Fit("bracket", tick=1e-3, max_width=0.002)
-    assert f.add(5, 10.0, 0.0005) & rt.FIT_POINT
-    assert f.add(6, 10.001, 0.003) == rt.FIT_REJECTED
+    f = rt.Fit(rt.FitMode.BRACKET, tick=1e-3, max_width=0.002)
+    first = f.add(5, 10.0, 0.0005)
+    assert type(first) is rt.FitFlag and first & rt.FitFlag.POINT
+    second = f.add(6, 10.001, 0.003)
+    assert second is rt.FitFlag.REJECTED
     assert f.info()["rejected"] == 1
 
 
 def test_fit_restart_after_a_reset():
-    f = rt.Fit("late", tick=1e-3, restart=0.05, restart_hold=1.0)
-    flags = 0
+    f = rt.Fit(rt.FitMode.LATE, tick=1e-3, restart=0.05, restart_hold=1.0)
+    flags = rt.FitFlag(0)
     for i in range(1000):           # 10 s at 100 pairs a second, then a reset
         ticks = i * 10 if i < 500 else (i - 500) * 10
         flags |= f.add(ticks, 50.0 + i * 0.01)
-    assert flags & rt.FIT_RESTART and f.info()["epoch"] == 1
+    assert type(flags) is rt.FitFlag
+    assert flags & rt.FitFlag.RESTART and f.info()["epoch"] == 1
 
 
 def test_fit_numpy_like_ints_and_refusals():
@@ -309,7 +343,7 @@ def test_fit_numpy_like_ints_and_refusals():
         def __index__(self):
             return 7
 
-    f = rt.Fit("unbiased", tick=1e-3)
+    f = rt.Fit(rt.FitMode.UNBIASED, tick=1e-3)
     f.add(Idx(), 1.0)
     assert isinstance(f.map(Idx()), float)
     with pytest.raises(TypeError):
@@ -319,18 +353,14 @@ def test_fit_numpy_like_ints_and_refusals():
     with pytest.raises(ValueError):
         f.add(1, -1.0)
     with pytest.raises(ValueError):
-        rt.Fit("fast", tick=1e-3)
+        rt.Fit(rt.FitMode.LATE, tick=0.0)
     with pytest.raises(ValueError):
-        rt.Fit("late", tick=0.0)
-    with pytest.raises(ValueError):
-        rt.Fit("late", tick=1e-3, bits=65)
+        rt.Fit(rt.FitMode.LATE, tick=1e-3, bits=65)
 
 
 def test_user_dir():
-    d = rt.user_dir("config")
+    d = rt.user_dir(rt.DirKind.CONFIG)
     assert d is None or d.endswith("ysp")
-    r = rt.user_dir("cache", "rig/x")
+    r = rt.user_dir(rt.DirKind.CACHE, "rig/x")
     assert r is None or r.replace("\\", "/").endswith("ysp/rig/x")
-    assert rt.user_dir("config", "..") is None
-    with pytest.raises(ValueError):
-        rt.user_dir("temp")
+    assert rt.user_dir(rt.DirKind.CONFIG, "..") is None

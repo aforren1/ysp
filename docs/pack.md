@@ -2387,7 +2387,7 @@ ysp/json.h it requires; neither needs a library.
 
 | Need | Python | MATLAB and Octave |
 |---|---|---|
-| Open | `Pack(path, verify="use")`, `Pack.from_bytes(data)` | `ysp_pack('open', path_or_uint8 [, verify])` |
+| Open | `Pack(path, verify=Verify.USE)`, `Pack.from_bytes(data)` | `ysp_pack('open', path_or_uint8 [, verify])` |
 | List | `entries()`, `names()`, `entry(name)`, `len`, `in` | `'list'`, `'entry'`, `'has'` |
 | Read | `read(name, offset=0, size=-1)`, `pk[name]` | `'read', h, name [, offset, n]` |
 | Manifest, definition | `manifest()` (a dict), `definition()`, `experiment` | `'manifest'`, `'definition'` (char), `'info'` |
@@ -2399,8 +2399,30 @@ The whole entry goes through `ypak_data()`, so the policy hashes it on
 first use; a range goes through a cursor, which hashes only the 1 MiB
 chunks it touches. `verify()` is `ypak_verify_all()`. `verify(name)` is
 `ypak_verify_entry()` (header 0.4.0), which hashes the entry under every
-policy, `"none"` included. Up to header 0.3.0 it was `ypak_data()` and was
-refused under `"none"`, because no header call hashed one entry there.
+policy, `Verify.NONE` included. Up to header 0.3.0 it was `ypak_data()` and
+was refused under `"none"`, because no header call hashed one entry there.
+
+### Enums
+
+Python takes and gives the members of two `IntEnum` classes only (a string,
+a bare int, `None` or another class's member raises `TypeError` that names
+the class); MEX takes and gives their lower-case names, matched without
+case, and refuses a number with `ysp_pack:arg` (docs/bindings.md, "One way:
+enums"). `ysp-pack` 0.5.0.2 and MEX `ysp_pack` 2.0.0, 2026-12-14.
+
+| Class | Members | Python | MEX |
+|---|---|---|---|
+| `Verify` (`ypak_verify`) | `USE`, `OPEN`, `NONE` | `verify=`, the `policy` property | `'open'`'s `verify`, `'info'`'s `policy` |
+| `Kind` (`YPAK_KIND_*`) | `MANIFEST` (1) to `ALPHA` (17), 17 members | `Entry.kind` | `'list'`'s and `'entry'`'s `kind` |
+
+The tables are in `bindings/python/ysp_pack/ysp_pack_bind.h`, which the
+MEX file reads too. A kind's lower-case name is `ypak_kind_name()`'s, the
+manifest's `"kind"`; the module checks the two lists against each other at
+import. The open refuses an entry whose kind the header does not know, so
+`Entry.kind` is always a member. The strings (`"use"`), MEX's 0-based
+numbers, `Entry.flags`, MEX's `flags` field and `F_STREAM` are gone: the
+format has one entry flag, and `stream` says it. The wheel ships the stub
+`ysp-stubs/pack.pyi`.
 
 ### Copies and lifetime
 

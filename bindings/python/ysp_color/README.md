@@ -59,11 +59,9 @@ header's field names: `rgb`, `device`, `srgb`, `display_p3`, `rec2020`,
 too. `Space.CIELAB` is the CIE's Lab about the display's white; CSS's
 `lab()` has a D50 white and is not the same.
 
-A space argument takes a `Space` member only, and cones a `Cones` member
-only: a name or a number raises `TypeError` naming the class. Results are
-members. ysp.gfx takes the same classes (`Gfx.color(Space.DKL, ...)`,
-`space=`, `cones=`). The other choices (`adapt`, `method`, `map`, `plane`)
-still take names.
+Each closed set is an `enum.IntEnum` or `enum.IntFlag` class (see
+[Enums](#enums)). ysp.gfx takes the same `Space` and `Cones` classes
+(`Gfx.color(Space.DKL, ...)`, `space=`, `cones=`).
 
 A conversion the calibration cannot support raises `RefusedError` with the
 reason ("needs the primaries' spectra"). A color outside the gamut is not an
@@ -90,13 +88,47 @@ codes give. A direction with no luminance raises `RangeError`.
 ## How to measure a participant's luminance
 
 ```python
-lum = ycol.Lum(participant="P01", method="hfp", freq_hz=15)
+lum = ycol.Lum(participant="P01", method=ycol.LumMethod.HFP, freq_hz=15)
 a, b = cx.lum_pair(azim=0, elev=elev_at_null, contrast=0.1)
 lum.add(a, b, bg=(0.5, 0.5, 0.5), sd=0.8, n=6)
 lum.derive(cal)
 open("P01.ysplum", "wb").write(lum.save())
 cx_p01 = ycol.Context(cal, (0.5, 0.5, 0.5), lum=lum)   # DKL with P01's isoluminance
 ```
+
+## Enums
+
+Each set is one `enum.IntEnum` or `enum.IntFlag` class, and each argument
+takes a member of that class only: a string, a bare int, a `bool`, `None`
+or a member of another class raises `TypeError` that names the class
+(docs/bindings.md, "One way: enums"). Leave an argument out for its
+default. A result is a member; a set of flags is an `IntFlag` member
+(`Can(0)` when no bit is set).
+
+| Class | Members | Where |
+|---|---|---|
+| `Space` | `RGB`, `DEVICE`, `XYZ`, `XYY`, `CIELAB`, `CIELCH`, `CIELUV`, `CIELCHUV`, `OKLAB`, `OKLCH`, `SRGB`, `DISPLAY_P3`, `REC2020`, `LMS`, `CONE`, `DKL`, `DKL_CART`, `MB` | a `Color`'s space, `from_rgb()`, `convert()`, `convert_n()`, `spaces()`'s `name`; also `ysp.gfx` |
+| `Cones` | `SS2` (default), `SS10` | `cones=`, `Lum.cones`; also `ysp.gfx` |
+| `LumMethod` | `HFP` (default), `MIN_MOTION`, `MIN_BORDER`, `OTHER` | `Lum(method=)` |
+| `Adapt` | `NONE` (default), `BRADFORD` | `Context(adapt=)` |
+| `Plane` | `DKL`, `CONE`, `OKLCH`, `CIELCH` | `ring(plane)` |
+| `MapMethod` | `SCALE`, `CHROMA_OKLCH`, `CHROMA_CIELCH`, `CHROMA_DKL`, `CLIP` | `map(color, method)` |
+| `Gun` | `BLACK` (-1), `R`, `G`, `B`, `WHITE` (3) | `Calibration.add(gun)` |
+| `ErrorCode` | `OK`, `ARG`, `FULL`, `REFUSED`, `FORMAT`, `RANGE` | `Gamut.status` |
+| `Channel` (flag) | `R`, `G`, `B` | `Gamut.below`, `Gamut.above` |
+| `ColorFlag` (flag) | `ACHROMATIC`, `VIA_DEVICE` | `convert()`'s third result |
+| `ConvertFlag` (flag) | `IN_GAMUT`, `REFUSED` | the bits of `convert_n()`'s flag bytes |
+| `CalFlag` (flag) | `NOMINAL`, `HAS_XY`, `HAS_SPECTRA`, `SPECTRA_NOMINAL` | `Calibration.flags` |
+| `LumFlag` (flag) | `STATED`, `FIT_S` | `Lum.flags` |
+| `Can` (flag) | `RGB`, `XYZ`, `LMS`, `BG` | `Context.can`, `spaces()`'s `needs` |
+
+`symmetric=` of `max_scale()` and `ring()` is a `bool`, not a set.
+`convert_n()`'s flags stay bytes, one per triple: compare them with the
+members (`flags[i] & ycol.ConvertFlag.REFUSED`). `GAMUT_EPS` is a float
+constant.
+
+The wheel carries the type stub `ysp-stubs/color.pyi` (docs/bindings.md,
+"Type stubs"), so mypy, pyright and editors check and complete the calls.
 
 ## Reference
 
@@ -105,15 +137,15 @@ cx_p01 = ycol.Context(cal, (0.5, 0.5, 0.5), lum=lum)   # DKL with P01's isolumin
 | `Calibration()`, `.load(data)`, `.nominal(xy, white_Y, gamma)` | a calibration: empty, from a `.yspcal` file, or from stated primaries |
 | `.add(gun, level, Y, x=0, y=0)`, `.set_spectra(start, step, r, g, b, black=None, nominal=False)`, `.derive()`, `.check()`, `.save()`, `.describe()` | ysp/color.h's calibration calls |
 | `.flags`, `.crc`, `.rgb_to_xyz`, `.rgb_to_lms`, `.black_xyz`, `.black_lms`, `.lut`, `.n_readings`, `.white_err` | what derive() made |
-| `Context(cal, background, *, cones=Cones.SS2, lum=None, white=None, src_white_Y=0, adapt="none")` | the conversion context |
+| `Context(cal, background, *, cones=Cones.SS2, lum=None, white=None, src_white_Y=0, adapt=Adapt.NONE)` | the conversion context |
 | `.to_rgb(c)`, `.to_dir(c)`, `.from_rgb(rgb, space)`, `.convert(c, space)`, `.convert_n(values, src, dst)` | conversions |
 | `.max_scale(c, symmetric=False)`, `.ring(plane, fixed, n, symmetric=False)`, `.map(c, method)` | gamut questions and mapping |
 | `.michelson(m, dir=(0, 0, 0), bits=8)` | a Michelson contrast in light as ysp/gfx.h's contrast, and the contrast the output codes show |
 | `.set_background(bg)`, `.lum_pair(azim, elev, contrast)`, `.describe()`, `.id`, `.can` | the rest |
 | `Lum(cones, method, participant, field_deg, ecc_deg, freq_hz, fit_s)`, `.stated(w, cones)`, `.load(data)` | a participant's luminance |
 | `.add(a, b, bg=None, sd=0, n=1)`, `.derive(cal)`, `.check(cal=None)`, `.save()`, `.describe()`, `.w`, `.resid` | its calls |
-| `Space`, `Cones` | `IntEnum`s: the color spaces (`Space.DKL`) and the cone fundamentals (`Cones.SS2`, `Cones.SS10`) |
-| `spaces()` | each space's row: `name` (a `Space`), `comp`, `unit`, `lo`, `hi`, `needs` |
+| `Space`, `Cones`, `LumMethod`, `Adapt`, `Plane`, `MapMethod`, `Gun`, `ErrorCode`, `Channel`, `ColorFlag`, `ConvertFlag`, `CalFlag`, `LumFlag`, `Can` | the enum classes ([Enums](#enums)) |
+| `spaces()` | each space's row: `name` (a `Space`), `comp`, `unit`, `lo`, `hi`, `needs` (a `Can`) |
 | `Gamut(status, in_gamut, below, above, margin, distance, scale, kept, why)` | the gamut of a result |
 | `Shown(gain, scene, max, shown, Y_bg, Y_peak, Y_trough, peak, trough, gamut)` | `michelson()`'s result |
 | `Error`, `ArgumentError`, `RefusedError`, `FormatError`, `RangeError` | the last four are also `ValueError` |

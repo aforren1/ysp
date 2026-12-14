@@ -1,15 +1,14 @@
 # The typed surface of ysp.rt: the source of ysp-stubs/rt.pyi.
 #
 # tools/gen_stubs.py writes ysp-stubs/rt.pyi from this file and the built
-# module: the enum class and the constants at "# @generated" (Policy from
-# bindings/share/ysp_rt_enums.h), the docstrings. This file has only the
-# types. docs/bindings.md, "Type stubs". ysp.rt owns Policy, which ysp.quest
-# and ysp.aep return; its own choices (user_dir's kind, Fit's mode and the
-# FIT_* bits of Fit.add) take and give strings and ints until ysp.rt's own
-# turn, so they are Literal and int here.
+# module: the enum classes and the constants at "# @generated" (Policy from
+# bindings/share/ysp_rt_enums.h; DirKind, FitMode and FitFlag from
+# ysp_rt_bind.h), the docstrings. This file has only the types.
+# docs/bindings.md, "Type stubs". ysp.rt owns Policy, which other modules
+# return.
 import enum
 from collections.abc import Callable, Iterable
-from typing import Any, Final, Literal, NamedTuple, TypedDict, final, overload
+from typing import Any, Final, NamedTuple, TypedDict, final, overload
 
 # @generated
 
@@ -56,14 +55,14 @@ def virtual_begin(t0: float = 0) -> float: ...
 def virtual_end() -> None: ...
 def is_virtual() -> bool: ...
 def correlate(read: Callable[[], int | float], *, edge: bool = False, tries: int = 0, timeout: float = 0.1) -> Corr: ...
-def user_dir(kind: Literal["cache", "config"], subdir: str | None = None) -> str | None: ...
+def user_dir(kind: DirKind, subdir: str | None = None) -> str | None: ...
 
 @final
 class Fit:
-    def __init__(self, mode: Literal["late", "bracket", "unbiased"], *, tick: float, bits: int = 0,
+    def __init__(self, mode: FitMode, *, tick: float, bits: int = 0,
                  bucket: float = 0.2, slope_span: float = 5, restart: float = 0.05, restart_hold: float = 1,
                  max_width: float = 0.0013) -> None: ...
-    def add(self, ticks: int, t: float, width: float = 0) -> int: ...
+    def add(self, ticks: int, t: float, width: float = 0) -> FitFlag: ...
     @overload
     def map(self, ticks: int, /) -> float: ...
     @overload

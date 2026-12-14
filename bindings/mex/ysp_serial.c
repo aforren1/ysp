@@ -8,7 +8,8 @@
  *     ports = ysp_serial('find', struct('vid', 1027))
  *
  *     h = ysp_serial('open', '/dev/ttyUSB0')        % defaults (115200 8N1)
- *     h = ysp_serial('open', 'COM3', struct('baud', 9600, 'parity', 'even'))
+ *     h = ysp_serial('open', 'COM3', struct('baud', 9600, 'parity', 'even', 'stop_bits', 2))
+ *     lines = ysp_serial('lines', h)                % {'cts', 'dsr'}: the asserted inputs
  *
  *     n    = ysp_serial('write',     h, uint8([1 2 3]))
  *     n    = ysp_serial('writebyte', h, 85)
@@ -28,6 +29,13 @@
  * timeout is >= 0 (0 polls) or Inf (forever); NaN and negative values are
  * refused rather than mapped, so a sign error cannot turn into a poll or a
  * hang. Binding v2.0.0 made this change; v1 took ms and us.
+ *
+ * Enums: a setting or an argument from a closed set is its lower-case name,
+ * in any case ('even', 'RTSCTS'); a result is the name, and the input lines
+ * a cell of names. The names come from the tables that ysp.serial uses
+ * (bindings/python/ysp_serial/ysp_serial_bind.h) and, for the async policy,
+ * ysp.rt's (bindings/share/ysp_rt_enums.h): docs/bindings.md, "One way:
+ * enums". Binding v3.0.0 made this change.
  *
  * Build with build.m (MATLAB or Octave). See README.md.
  *
@@ -62,11 +70,20 @@
 #define YSP_SERIAL_IMPLEMENTATION
 #include "ysp/serial.h"
 
+#define PM_MOD "ysp_serial"
+#include "ysp_mex_util.h"
+#include "ysp_rt_enums.h"
+#include "../python/ysp_serial/ysp_serial_bind.h"
+#include "ysp_mex_enum.h"
+
 /* The binding's own version, apart from ysp/serial.h's: 2.0.0 moved every
  * time to seconds (v1 took ms and us) and added the async reader; 2.1.0
  * adds the min_hold setting of ysp/serial.h v0.6.0; 2.2.0 adds the port's
- * driver and rts_via_dtr ('info', 'list', 'find') of v0.6.1. */
-#define PS_BINDING_VERSION "2.2.0"
+ * driver and rts_via_dtr ('info', 'list', 'find') of v0.6.1; 3.0.0 takes
+ * and gives the names of ysp_serial_bind.h's tables in any case, and
+ * 'lines' gives a cell of the asserted lines' names (the mask and the
+ * logical fields are gone). */
+#define PS_BINDING_VERSION "3.0.0"
 
 #if defined(_WIN32)
     #ifndef WIN32_LEAN_AND_MEAN
@@ -329,43 +346,6 @@ static bool ps_bool(const mxArray* a, const char* what) {
     return mxGetScalar(a) != 0;
 }
 
-/* Map a field of `s` that holds one of `names` to its index, or leave *out
- * untouched when the field is absent. Strings beat enum numbers here: a
- * struct written by hand reads better as 'even' than as 2, and 'info' returns
- * the same spellings. */
-static void ps_field_enum(const mxArray* s, const char* field,
-                          const char* const* names, int count, int* out) {
-    const mxArray* f = mxGetField(s, 0, field);
-    if (!f) return;
-    if (!mxIsChar(f))
-        mexErrMsgIdAndTxt("ysp_serial:arg", "%s must be a string", field);
-    char* v = mxArrayToString(f);
-    for (int i = 0; i < count; i++) {
-        if (strcmp(v, names[i]) == 0) { *out = i; mxFree(v); return; }
-    }
-    char msg[160];
-    snprintf(msg, sizeof(msg), "unknown %s '%s'", field, v);
-    mxFree(v);
-    mexErrMsgIdAndTxt("ysp_serial:arg", "%s", msg);
-}
-
-static const char* const ps_parity_names[] = { "none", "odd", "even", "mark", "space" };
-static const char* const ps_flow_names[]   = { "none", "rtscts", "xonxoff" };
-/* The policy the worker obtained, as a string, so a log is readable without a
- * lookup table. ysp/rt.h owns the names; it spells them in capitals, and this
- * binding has always published lower case, so fold the case here rather than
- * keep a second table that ysp/rt.h could outgrow. */
-static mxArray* ps_policy_string(yrt_policy pol) {
-    const char* name = yrt_policy_name(pol);
-    char buf[32];
-    size_t i = 0;
-    for (; name[i] != 0 && i + 1 < sizeof(buf); i++)
-        buf[i] = (name[i] >= 'A' && name[i] <= 'Z')
-               ? (char)(name[i] - 'A' + 'a') : name[i];
-    buf[i] = 0;
-    return mxCreateString(buf);
-}
-
 /* Turn a negative YSER_ERR_* code into a MATLAB error. The identifier names
  * the code so a script can branch on it (a listener catching
  * ysp_serial:interrupted is the shutdown path, not a failure). */
@@ -506,11 +486,9 @@ static void ps_read_desc(const mxArray* s, yser_desc* d) {
         if (sb != 1 && sb != 2) mexErrMsgIdAndTxt("ysp_serial:arg", "stop_bits must be 1 or 2");
         d->stop_bits = (sb == 2) ? YSER_STOP_BITS_2 : YSER_STOP_BITS_1;
     }
-    int parity = (int)d->parity, flow = (int)d->flow;
-    ps_field_enum(s, "parity", ps_parity_names, 5, &parity);
-    ps_field_enum(s, "flow",   ps_flow_names,   3, &flow);
-    d->parity = (yser_parity)parity;
-    d->flow = (yser_flow)flow;
+    /* Names only, in any case: 'even', 'rtscts' (ysp_serial_bind.h). */
+    if ((f = mxGetField(s, 0, "parity"))) d->parity = (yser_parity)pm_enum_arg(f, &ysb_e_parity, "parity");
+    if ((f = mxGetField(s, 0, "flow")))   d->flow = (yser_flow)pm_enum_arg(f, &ysb_e_flow, "flow");
 
     if ((f = mxGetField(s, 0, "exclusive")))         d->exclusive = ps_bool(f, "exclusive");
     if ((f = mxGetField(s, 0, "low_latency")))       d->low_latency = ps_bool(f, "low_latency");
@@ -603,7 +581,7 @@ static void cmd_read(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[],
         if (!mxIsChar(prhs[4]))
             mexErrMsgIdAndTxt("ysp_serial:arg", "read: the 4th argument must be 'all'");
         char* mode = mxArrayToString(prhs[4]);
-        int all = (strcmp(mode, "all") == 0);
+        int all = pm_lower_eq(mode, "all");
         mxFree(mode);
         if (!all) mexErrMsgIdAndTxt("ysp_serial:arg", "read: the 4th argument must be 'all'");
         flags = YSER_READ_ALL;
@@ -630,16 +608,13 @@ static mxArray* ps_info(const yser_port* p) {
                              "rd_oserr", "wr_oserr", "misc_oserr",
                              "driver", "rts_via_dtr" };
     mxArray* s = mxCreateStructMatrix(1, 1, 16, fields);
-    int parity = (int)p->parity, flow = (int)p->flow;
-    if (parity < 0 || parity > 4) parity = 0;
-    if (flow < 0 || flow > 2) flow = 0;
     mxSetField(s, 0, "device",            mxCreateString(p->device));
     mxSetField(s, 0, "baud",              mxCreateDoubleScalar((double)p->baud));
     mxSetField(s, 0, "data_bits",         mxCreateDoubleScalar((double)p->data_bits));
-    mxSetField(s, 0, "parity",            mxCreateString(ps_parity_names[parity]));
+    mxSetField(s, 0, "parity",            pm_enum_out(&ysb_e_parity, (int)p->parity));
     mxSetField(s, 0, "stop_bits",
                mxCreateDoubleScalar(p->stop_bits == YSER_STOP_BITS_2 ? 2.0 : 1.0));
-    mxSetField(s, 0, "flow",              mxCreateString(ps_flow_names[flow]));
+    mxSetField(s, 0, "flow",              pm_enum_out(&ysb_e_flow, (int)p->flow));
     mxSetField(s, 0, "write_timeout",
                mxCreateDoubleScalar(p->write_timeout_ns == YSER_TIMEOUT_INFINITE
                                         ? mxGetInf()
@@ -647,7 +622,7 @@ static mxArray* ps_info(const yser_port* p) {
     mxSetField(s, 0, "min_hold",          mxCreateDoubleScalar(ps_ns_to_s(p->min_hold_ns)));
     mxSetField(s, 0, "low_latency",       mxCreateLogicalScalar(p->low_latency));
     mxSetField(s, 0, "keep_dtr_on_close", mxCreateLogicalScalar(p->keep_dtr_on_close));
-    mxSetField(s, 0, "async_policy",      ps_policy_string(p->async_policy));
+    mxSetField(s, 0, "async_policy",      pm_enum_out(&ysp_rt_policy, (int)p->async_policy));
     mxSetField(s, 0, "rd_oserr",          mxCreateDoubleScalar((double)p->rd_oserr));
     mxSetField(s, 0, "wr_oserr",          mxCreateDoubleScalar((double)p->wr_oserr));
     mxSetField(s, 0, "misc_oserr",        mxCreateDoubleScalar((double)p->misc_oserr));
@@ -765,9 +740,10 @@ static mxArray* ps_async_stop(ps_node* node) {
 
 /* A TX purge is writer role and stays allowed while the reader runs. */
 static int ps_is_tx_purge(int nrhs, const mxArray* prhs[]) {
+    int which = 0;
     if (nrhs < 3 || !mxIsChar(prhs[2])) return 0;
     char* w = mxArrayToString(prhs[2]);
-    int tx = w && strcmp(w, "tx") == 0;
+    int tx = w && ysp_enum_value(&ysb_e_purge, w, &which) == 0 && which == YSER_PURGE_TX;
     mxFree(w);
     return tx;
 }
@@ -878,16 +854,7 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
 
     } else if (strcmp(cmd, "purge") == 0) {
         int which = YSER_PURGE_RX;
-        if (nrhs >= 3) {
-            if (!mxIsChar(prhs[2]))
-                mexErrMsgIdAndTxt("ysp_serial:arg", "purge takes 'rx', 'tx' or 'both'");
-            char* w = mxArrayToString(prhs[2]);
-            if (strcmp(w, "rx") == 0)        which = YSER_PURGE_RX;
-            else if (strcmp(w, "tx") == 0)   which = YSER_PURGE_TX;
-            else if (strcmp(w, "both") == 0) which = YSER_PURGE_RX | YSER_PURGE_TX;
-            else { mxFree(w); mexErrMsgIdAndTxt("ysp_serial:arg", "purge takes 'rx', 'tx' or 'both'"); }
-            mxFree(w);
-        }
+        if (nrhs >= 3) which = pm_enum_arg(prhs[2], &ysb_e_purge, "purge");
         ps_check(yser_purge(port, which));
 
     } else if (strcmp(cmd, "interrupt") == 0) {
@@ -914,15 +881,8 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         ps_check(yser_set_rts(port, ps_bool(prhs[2], "on")));
 
     } else if (strcmp(cmd, "lines") == 0) {
-        int mask = ps_check(yser_get_lines(port));
-        const char* fields[] = { "mask", "cts", "dsr", "ri", "dcd" };
-        mxArray* s = mxCreateStructMatrix(1, 1, 5, fields);
-        mxSetField(s, 0, "mask", mxCreateDoubleScalar((double)mask));
-        mxSetField(s, 0, "cts",  mxCreateLogicalScalar((mask & YSER_LINE_CTS) != 0));
-        mxSetField(s, 0, "dsr",  mxCreateLogicalScalar((mask & YSER_LINE_DSR) != 0));
-        mxSetField(s, 0, "ri",   mxCreateLogicalScalar((mask & YSER_LINE_RI) != 0));
-        mxSetField(s, 0, "dcd",  mxCreateLogicalScalar((mask & YSER_LINE_DCD) != 0));
-        plhs[0] = s;
+        /* A cell of the asserted lines' names, {} for none: any(strcmp(L, 'cts')). */
+        plhs[0] = pm_flags_out(&ysb_e_line, ps_check(yser_get_lines(port)));
 
     } else if (strcmp(cmd, "break") == 0) {
         if (nrhs < 3) mexErrMsgIdAndTxt("ysp_serial:usage", "break needs a duration (seconds)");

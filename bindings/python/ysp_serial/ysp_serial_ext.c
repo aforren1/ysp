@@ -44,6 +44,9 @@
  * header asks for when it is not the first include. */
 #define YSP_SERIAL_IMPLEMENTATION
 #include "ysp/serial.h"
+#include "ysp_enum_py.h"
+#include "ysp_rt_enums.h"
+#include "ysp_serial_bind.h"
 
 #include <limits.h>
 #include <stdlib.h>
@@ -79,13 +82,19 @@ static PyObject* PsClosed;
 
 #define AS_PORT(self) (&((PortObject*)(self))->port)
 
+/* The enum classes (ysp_serial_bind.h), and ysp.rt's Policy for the async
+ * workers (bindings/share/ysp_rt_enums.h; docs/bindings.md, "Shared sets"). */
+static ysp_penum ps_enum[YSB_N_SETS];
+static ysp_penum ps_policy;
+#define PS_E(i) (&ps_enum[i])
+
 /* The distribution's version is the header's. A change to this binding
  * alone adds a fourth component (0.5.0.1: times in seconds, 0.5.0.2: the
  * async reader), so such a change gets a new version without naming a
  * header that does not exist. When the header's version moves, the suffix
  * goes, here and in pyproject.toml (0.6.0 has none);
  * tests/test_serial.py checks that the two agree. */
-#define PS_VERSION YSER_VERSION_STRING
+#define PS_VERSION YSER_VERSION_STRING ".1"   /* .1: enums as members only, Policy from ysp.rt (2026-12-14) */
 
 /* ps_seconds() flags. */
 #define PS_S_INF  1  /* math.inf means "forever" (YSER_TIMEOUT_INFINITE) */
@@ -428,17 +437,39 @@ static int Port_init(PyObject* self, PyObject* args, PyObject* kwds) {
     const char* device = NULL;
     unsigned int baud = 0;
     unsigned char data_bits = 0;
-    int parity = YSER_PARITY_NONE, stop_bits = YSER_STOP_BITS_1, flow = YSER_FLOW_NONE;
+    int parity = YSER_PARITY_NONE, flow = YSER_FLOW_NONE;
+    yser_stop_bits stop_bits = YSER_STOP_BITS_1;
     int exclusive = 0, low_latency = 0, dtr_low = 0, rts_low = 0, keep_dtr = 0;
+    PyObject *parity_obj = NULL, *stop_obj = NULL, *flow_obj = NULL;
     PyObject *wt_obj = NULL, *rt_obj[3] = { NULL, NULL, NULL }, *mh_obj = NULL;
     int64_t write_timeout_ns = 0, rt_ns[3] = { 0, 0, 0 }, min_hold_ns = 0;
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "s|IbiiiOpppppOOOO", kw,
-                                     &device, &baud, &data_bits, &parity, &stop_bits,
-                                     &flow, &wt_obj, &exclusive, &low_latency,
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "s|IbOOOOpppppOOOO", kw,
+                                     &device, &baud, &data_bits, &parity_obj, &stop_obj,
+                                     &flow_obj, &wt_obj, &exclusive, &low_latency,
                                      &dtr_low, &rts_low, &keep_dtr,
                                      &rt_obj[0], &rt_obj[1], &rt_obj[2], &mh_obj))
         return -1;
+    if (ysp_penum_arg_opt(PS_E(YSB_PARITY), parity_obj, "parity", &parity) < 0 ||
+        ysp_penum_arg_opt(PS_E(YSB_FLOW), flow_obj, "flow", &flow) < 0)
+        return -1;
+    /* A count, as data_bits is: 1 or 2. Not a bool, which is an int too. */
+    if (stop_obj) {
+        long sb;
+        if (!PyLong_Check(stop_obj) || PyBool_Check(stop_obj)) {
+            PyObject* tn = PyObject_GetAttrString((PyObject*)Py_TYPE(stop_obj), "__name__");
+            if (tn) PyErr_Format(PyExc_TypeError, "stop_bits: an int, 1 or 2, got %S", tn);
+            Py_XDECREF(tn);
+            return -1;
+        }
+        sb = PyLong_AsLong(stop_obj);
+        if (sb == -1 && PyErr_Occurred()) return -1;
+        if (sb != 1 && sb != 2) {
+            PyErr_Format(PyExc_ValueError, "stop_bits: 1 or 2, got %ld", sb);
+            return -1;
+        }
+        stop_bits = sb == 2 ? YSER_STOP_BITS_2 : YSER_STOP_BITS_1;
+    }
     /* Checked before anything is closed or opened, so a bad argument leaves a
      * live Port as it was. The C write timeout has no poll: 0 there means
      * the 1 s default, so a Python 0 is refused instead of silently waiting
@@ -467,7 +498,7 @@ static int Port_init(PyObject* self, PyObject* args, PyObject* kwds) {
     desc.baud = baud;
     desc.data_bits = data_bits;
     desc.parity = (yser_parity)parity;
-    desc.stop_bits = (yser_stop_bits)stop_bits;
+    desc.stop_bits = stop_bits;
     desc.flow = (yser_flow)flow;
     desc.write_timeout_ns = write_timeout_ns;
     desc.exclusive = exclusive ? true : false;
@@ -708,7 +739,7 @@ static PyObject* Port_set_rts(PyObject* self, PyObject* args, PyObject* kwds) {
 static PyObject* Port_get_lines(PyObject* self, PyObject* Py_UNUSED(ignored)) {
     int mask = yser_get_lines(AS_PORT(self));
     if (mask < 0) return ps_fail(mask, AS_PORT(self)->misc_oserr);
-    return PyLong_FromLong(mask);
+    return ysp_penum_out(PS_E(YSB_LINE), mask);
 }
 
 /* --- async reader: Python side ------------------------------------------ */
@@ -968,13 +999,13 @@ static PyObject* ps_async_stats(PyObject* self) {
     PyObject* error = err < 0 ? PyUnicode_FromString(yser_strerror(err)) : Py_None;
     if (!error) return NULL;
     if (error == Py_None) Py_INCREF(error);
-    return Py_BuildValue("{s:O,s:k,s:k,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:N,s:l}",
+    return Py_BuildValue("{s:O,s:k,s:k,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:N,s:N}",
                          "running", running ? Py_True : Py_False,
                          "capacity", capacity, "max_len", maxlen,
                          "pending", pending, "max_used", max_used,
                          "lines", lines, "overflows", dropped, "overlong", overlong,
                          "bytes", bytes, "reads", reads,
-                         "error", error, "policy", policy);
+                         "error", error, "policy", ysp_penum_out(&ps_policy, policy));
 }
 
 static PyObject* Port_async_stop(PyObject* self, PyObject* Py_UNUSED(ignored)) {
@@ -1029,13 +1060,13 @@ static PyObject* Port_get_data_bits(PyObject* self, void* Py_UNUSED(closure)) {
     return PyLong_FromLong(AS_PORT(self)->data_bits);
 }
 static PyObject* Port_get_parity(PyObject* self, void* Py_UNUSED(closure)) {
-    return PyLong_FromLong((long)AS_PORT(self)->parity);
+    return ysp_penum_out(PS_E(YSB_PARITY), (long)AS_PORT(self)->parity);
 }
 static PyObject* Port_get_stop_bits(PyObject* self, void* Py_UNUSED(closure)) {
-    return PyLong_FromLong((long)AS_PORT(self)->stop_bits);
+    return PyLong_FromLong(AS_PORT(self)->stop_bits == YSER_STOP_BITS_2 ? 2 : 1);
 }
 static PyObject* Port_get_flow(PyObject* self, void* Py_UNUSED(closure)) {
-    return PyLong_FromLong((long)AS_PORT(self)->flow);
+    return ysp_penum_out(PS_E(YSB_FLOW), (long)AS_PORT(self)->flow);
 }
 static PyObject* Port_get_write_timeout(PyObject* self, void* Py_UNUSED(closure)) {
     return ps_ns_to_seconds(AS_PORT(self)->write_timeout_ns);
@@ -1063,7 +1094,7 @@ static PyObject* Port_get_rts_via_dtr(PyObject* self, void* Py_UNUSED(closure)) 
     return PyBool_FromLong(AS_PORT(self)->rts_via_dtr);
 }
 static PyObject* Port_get_async_policy(PyObject* self, void* Py_UNUSED(closure)) {
-    return PyLong_FromLong((long)AS_PORT(self)->async_policy);
+    return ysp_penum_out(&ps_policy, (long)AS_PORT(self)->async_policy);
 }
 static PyObject* Port_get_rd_oserr(PyObject* self, void* Py_UNUSED(closure)) {
     return PyLong_FromLong(AS_PORT(self)->rd_oserr);
@@ -1080,9 +1111,9 @@ static PyGetSetDef Port_getset[] = {
     { "device",           Port_get_device,           NULL, "Device name as opened.", NULL },
     { "baud",             Port_get_baud,             NULL, "Effective baud rate.", NULL },
     { "data_bits",        Port_get_data_bits,        NULL, "Effective data bits (5..8).", NULL },
-    { "parity",           Port_get_parity,           NULL, "Effective parity (PARITY_*).", NULL },
-    { "stop_bits",        Port_get_stop_bits,        NULL, "Effective stop bits (STOP_BITS_*).", NULL },
-    { "flow",             Port_get_flow,             NULL, "Effective flow control (FLOW_*).", NULL },
+    { "parity",           Port_get_parity,           NULL, "Effective parity, a Parity.", NULL },
+    { "stop_bits",        Port_get_stop_bits,        NULL, "Effective stop bits: 1 or 2.", NULL },
+    { "flow",             Port_get_flow,             NULL, "Effective flow control, a Flow.", NULL },
     { "write_timeout",    Port_get_write_timeout,    NULL,
       "Write timeout in seconds (math.inf: none); immutable while the port is "
       "open. The OS waits in whole ms, so it rounds up to the next ms.", NULL },
@@ -1103,7 +1134,7 @@ static PyGetSetDef Port_getset[] = {
       "True if set_rts() also sends a DTR request: Windows' usbser.sys sends "
       "an RTS change to the device only with one.", NULL },
     { "async_policy",     Port_get_async_policy,     NULL,
-      "Scheduling policy the async-pulse worker obtained (ASYNC_*). Log it "
+      "Scheduling policy the async-pulse worker obtained, a ysp.rt.Policy. Log it "
       "with timing data: DEADLINE is refused without CAP_SYS_NICE or under "
       "CPU pinning, and the library falls back silently.", NULL },
     { "rd_oserr",         Port_get_rd_oserr,         NULL,
@@ -1117,55 +1148,59 @@ static PyGetSetDef Port_getset[] = {
       "async_start(): running, capacity, max_len, pending, max_used (the "
       "largest ring fill), lines (records cut), overflows (records lost to a "
       "full ring), overlong (lines cut at max_len), bytes, reads, error (the "
-      "message that ended the reader, or None) and policy (ASYNC_*, what the "
-      "reader thread's elevation obtained). Kept after async_stop() until the "
+      "message that ended the reader, or None) and policy (a ysp.rt.Policy, what "
+      "the reader thread's elevation obtained). Kept after async_stop() until the "
       "next async_start().", NULL },
     { NULL }
 };
 
 static PyMethodDef Port_methods[] = {
-    { "read",        (PyCFunction)Port_read,        METH_VARARGS | METH_KEYWORDS,
-      "read(n, timeout, all=False) -> bytes: read up to n bytes. all=False "
+    { "read",        (PyCFunction)(void (*)(void))Port_read, METH_VARARGS | METH_KEYWORDS,
+      "read($self, /, n, timeout, all=False)\n--\n\n"
+      "Read up to n bytes; returns bytes. all=False "
       "returns on the first bytes available (b'' on timeout); all=True keeps "
       "reading until n bytes or the timeout. timeout is in seconds: 0 polls, "
       "TIMEOUT_INFINITE (math.inf) blocks, a negative value raises ValueError; "
       "a wait rounds up to the next ms. Releases the GIL." },
-    { "write",       (PyCFunction)Port_write,       METH_VARARGS | METH_KEYWORDS,
-      "write(data) -> int: write a bytes-like object (or any iterable of ints "
+    { "write",       (PyCFunction)(void (*)(void))Port_write, METH_VARARGS | METH_KEYWORDS,
+      "write($self, /, data)\n--\n\n"
+      "Write a bytes-like object (or any iterable of ints "
       "0..255); returns the count the driver accepted (< len on write "
       "timeout). Releases the GIL." },
     { "write_byte",  Port_write_byte,               METH_O,
-      "write_byte(value) -> int: write one byte (0..255); returns 1, or 0 on "
-      "write timeout." },
-    { "pulse",       (PyCFunction)Port_pulse,       METH_VARARGS | METH_KEYWORDS,
-      "pulse(on, off, width) -> int: write on, block until width seconds "
+      "write_byte($self, value, /)\n--\n\n"
+      "Write one byte (0..255); returns 1, or 0 on write timeout." },
+    { "pulse",       (PyCFunction)(void (*)(void))Port_pulse, METH_VARARGS | METH_KEYWORDS,
+      "pulse($self, /, on, off, width)\n--\n\n"
+      "Write on, block until width seconds "
       "after that write started (at least min_hold after it returned), write "
       "off. Returns 2 on success. Releases the GIL." },
-    { "pulse_async", (PyCFunction)Port_pulse_async, METH_VARARGS | METH_KEYWORDS,
-      "pulse_async(on, off, width) -> int: queue the pulse and return; the "
+    { "pulse_async", (PyCFunction)(void (*)(void))Port_pulse_async, METH_VARARGS | METH_KEYWORDS,
+      "pulse_async($self, /, on, off, width)\n--\n\n"
+      "Queue the pulse and return; the "
       "worker thread writes on, then off width seconds after that write "
       "started. Returns 1 when queued, 0 when the queue is full or an earlier "
       "async write timed out; raises for an earlier async write's error." },
     { "available",   Port_available,                METH_NOARGS,
-      "available() -> int: bytes waiting in the driver's receive buffer." },
+      "available($self, /)\n--\n\nBytes waiting in the driver's receive buffer." },
     { "drain",       Port_drain,                    METH_NOARGS,
-      "drain(): block until the driver's transmit buffer is empty." },
-    { "purge",       (PyCFunction)Port_purge,       METH_VARARGS | METH_KEYWORDS,
-      "purge(rx=True, tx=False): discard buffered bytes." },
+      "drain($self, /)\n--\n\nBlock until the driver's transmit buffer is empty." },
+    { "purge",       (PyCFunction)(void (*)(void))Port_purge, METH_VARARGS | METH_KEYWORDS,
+      "purge($self, /, rx=True, tx=False)\n--\n\nDiscard buffered bytes: received (rx), unsent (tx)." },
     { "interrupt",   Port_interrupt,                METH_NOARGS,
-      "interrupt(): wake a read() blocked on another thread; that read raises "
+      "interrupt($self, /)\n--\n\nWake a read() blocked on another thread; that read raises "
       "Interrupted. The wake is latched until one read consumes it." },
-    { "set_dtr",     (PyCFunction)Port_set_dtr,     METH_VARARGS | METH_KEYWORDS,
-      "set_dtr(on): drive the DTR output line." },
-    { "set_rts",     (PyCFunction)Port_set_rts,     METH_VARARGS | METH_KEYWORDS,
-      "set_rts(on): drive the RTS output line (ignored under FLOW_RTSCTS)." },
+    { "set_dtr",     (PyCFunction)(void (*)(void))Port_set_dtr, METH_VARARGS | METH_KEYWORDS,
+      "set_dtr($self, /, on)\n--\n\nDrive the DTR output line." },
+    { "set_rts",     (PyCFunction)(void (*)(void))Port_set_rts, METH_VARARGS | METH_KEYWORDS,
+      "set_rts($self, /, on)\n--\n\nDrive the RTS output line (ignored under Flow.RTSCTS)." },
     { "get_lines",   Port_get_lines,                METH_NOARGS,
-      "get_lines() -> int: input lines as a LINE_* mask." },
-    { "send_break",  (PyCFunction)Port_send_break,  METH_VARARGS | METH_KEYWORDS,
-      "send_break(duration): hold TX in the break state for duration seconds." },
-    { "async_start", (PyCFunction)Port_async_start, METH_VARARGS | METH_KEYWORDS,
-      "async_start(terminator=b'\\n', capacity=4096, max_len=256, record_size=0): "
-      "start a C thread that reads the port, stamps each read with now() when "
+      "get_lines($self, /)\n--\n\nThe input lines that are asserted, a Line (Line(0): none)." },
+    { "send_break",  (PyCFunction)(void (*)(void))Port_send_break, METH_VARARGS | METH_KEYWORDS,
+      "send_break($self, /, duration)\n--\n\nHold TX in the break state for duration seconds." },
+    { "async_start", (PyCFunction)(void (*)(void))Port_async_start, METH_VARARGS | METH_KEYWORDS,
+      "async_start($self, /, terminator=b'\\n', capacity=4096, max_len=256, record_size=0)\n--\n\n"
+      "Start a C thread that reads the port, stamps each read with now() when "
       "it returns, cuts records and keeps them in a ring of `capacity` "
       "records. terminator: one byte (bytes or int); a record ends with it, "
       "and a longer one is cut at max_len bytes. record_size > 0: fixed "
@@ -1174,38 +1209,42 @@ static PyMethodDef Port_methods[] = {
       "and counts it in async_stats. The thread owns the reader role: read, "
       "available, interrupt and purge(rx=True) raise until async_stop(). "
       "Writes stay allowed." },
-    { "async_read",  (PyCFunction)Port_async_read,  METH_VARARGS | METH_KEYWORDS,
-      "async_read(max=0, first=False) -> list: take the records in the ring "
-      "without waiting, oldest first, at most max (0: all). Each is "
+    { "async_read",  (PyCFunction)(void (*)(void))Port_async_read, METH_VARARGS | METH_KEYWORDS,
+      "async_read($self, /, max=0, first=False)\n--\n\n"
+      "Take the records in the ring "
+      "without waiting, oldest first, at most max (0: all), as a list. Each is "
       "(data, t): bytes and the now() seconds of the read that brought its "
       "last byte; first=True adds the stamp of the read that brought its "
       "first byte. Raises the reader's error (Disconnected, ...) once the "
       "ring is empty if the reader died." },
-    { "async_wait",  (PyCFunction)Port_async_wait,  METH_VARARGS | METH_KEYWORDS,
-      "async_wait(timeout) -> int: wait up to timeout seconds (0 polls, "
+    { "async_wait",  (PyCFunction)(void (*)(void))Port_async_wait, METH_VARARGS | METH_KEYWORDS,
+      "async_wait($self, /, timeout)\n--\n\n"
+      "Wait up to timeout seconds (0 polls, "
       "math.inf forever) for a record; returns the number in the ring, 0 on "
       "timeout. Releases the GIL. Raises Interrupted when async_stop() or "
       "close() ends the wait, and the reader's error if it died." },
     { "async_stop",  Port_async_stop,               METH_NOARGS,
-      "async_stop() -> dict | None: stop and join the reader and free the "
+      "async_stop($self, /)\n--\n\n"
+      "Stop and join the reader and free the "
       "ring (records not read are lost). Returns async_stats, or None when "
       "no reader was running. Idempotent; close() calls it." },
     { "close",       Port_close,                    METH_NOARGS,
-      "close(): release the port (idempotent). Both roles must have returned; "
+      "close($self, /)\n--\n\nRelease the port (idempotent). Both roles must have returned; "
       "the async reader is stopped first." },
-    { "__enter__",   Port_enter,                    METH_NOARGS, NULL },
-    { "__exit__",    Port_exit,                     METH_VARARGS, NULL },
+    { "__enter__",   Port_enter,                    METH_NOARGS, "__enter__($self, /)\n--\n\nThe Port itself." },
+    { "__exit__",    Port_exit,                     METH_VARARGS,
+      "__exit__($self, /, *args)\n--\n\nclose(); returns False." },
     { NULL }
 };
 
 static PyType_Slot Port_slots[] = {
-    { Py_tp_doc,     (void*)"Serial port handle. Port(device, baud=0, data_bits=0, "
-                            "parity=PARITY_NONE, stop_bits=STOP_BITS_1, flow=FLOW_NONE, "
-                            "write_timeout=DEFAULT_WRITE_TIMEOUT, exclusive=False, "
-                            "low_latency=False, dtr_low_on_open=False, "
-                            "rts_low_on_open=False, keep_dtr_on_close=False, "
-                            "rt_runtime=0, rt_deadline=0, rt_period=0, min_hold=0). Times are "
-                            "seconds; write_timeout=math.inf never times out. A zero "
+    { Py_tp_doc,     (void*)"Port(device, baud=0, data_bits=0, parity=Parity.NONE, stop_bits=1, "
+                            "flow=Flow.NONE, write_timeout=DEFAULT_WRITE_TIMEOUT, exclusive=False, "
+                            "low_latency=False, dtr_low_on_open=False, rts_low_on_open=False, "
+                            "keep_dtr_on_close=False, rt_runtime=0, rt_deadline=0, rt_period=0, "
+                            "min_hold=0)\n--\n\n"
+                            "Serial port handle. parity: a Parity; stop_bits: 1 or 2; flow: a Flow. "
+                            "Times are seconds; write_timeout=math.inf never times out. A zero "
                             "field means the library default." },
     { Py_tp_new,     (void*)PyType_GenericNew },
     { Py_tp_init,    (void*)Port_init },
@@ -1302,18 +1341,18 @@ static PyObject* mod_now(PyObject* Py_UNUSED(self), PyObject* Py_UNUSED(args)) {
 
 static PyMethodDef module_methods[] = {
     { "now", mod_now, METH_NOARGS,
-      "now() -> float: monotonic seconds from the clock the library uses for "
+      "now($module, /)\n--\n\nMonotonic seconds from the clock the library uses for "
       "its own deadlines (yrt_now_ns: CLOCK_MONOTONIC / "
       "QueryPerformanceCounter). Bracket a write with it: the physical onset "
       "lies after the first reading, and the difference bounds the syscall "
       "cost." },
     { "list_ports", mod_list_ports, METH_NOARGS,
-      "list_ports() -> list[dict]: enumerate serial ports without opening them. "
+      "list_ports($module, /)\n--\n\nEnumerate serial ports without opening them, as a list of dicts. "
       "Each dict has 'name', 'description', 'serial_number', 'location', "
       "'driver', 'vid', 'pid'; fields the platform cannot determine are '' or 0." },
-    { "find_ports", (PyCFunction)mod_find_ports, METH_VARARGS | METH_KEYWORDS,
-      "find_ports(vid=0, pid=0, serial_number=None, location=None, "
-      "description=None, name=None) -> list[dict]: the subset of list_ports() "
+    { "find_ports", (PyCFunction)(void (*)(void))mod_find_ports, METH_VARARGS | METH_KEYWORDS,
+      "find_ports($module, /, vid=0, pid=0, serial_number=None, location=None, description=None, "
+      "name=None)\n--\n\nThe subset of list_ports() "
       "that matches. Zero/None matches anything; serial_number is an exact "
       "match, location a prefix, description and name substrings, all "
       "case-insensitive." },
@@ -1376,46 +1415,20 @@ PyMODINIT_FUNC PyInit_serial(void) {
     PsClosed = ps_add_exc(m, "ysp.serial.Closed", "Closed", PsError);
     if (!PsClosed) { Py_DECREF(m); return NULL; }
 
-    /* parity */
-    PyModule_AddIntConstant(m, "PARITY_NONE",  YSER_PARITY_NONE);
-    PyModule_AddIntConstant(m, "PARITY_ODD",   YSER_PARITY_ODD);
-    PyModule_AddIntConstant(m, "PARITY_EVEN",  YSER_PARITY_EVEN);
-    PyModule_AddIntConstant(m, "PARITY_MARK",  YSER_PARITY_MARK);
-    PyModule_AddIntConstant(m, "PARITY_SPACE", YSER_PARITY_SPACE);
-    /* stop bits */
-    PyModule_AddIntConstant(m, "STOP_BITS_1", YSER_STOP_BITS_1);
-    PyModule_AddIntConstant(m, "STOP_BITS_2", YSER_STOP_BITS_2);
-    /* flow control */
-    PyModule_AddIntConstant(m, "FLOW_NONE",    YSER_FLOW_NONE);
-    PyModule_AddIntConstant(m, "FLOW_RTSCTS",  YSER_FLOW_RTSCTS);
-    PyModule_AddIntConstant(m, "FLOW_XONXOFF", YSER_FLOW_XONXOFF);
-    /* input line mask (get_lines) */
-    PyModule_AddIntConstant(m, "LINE_CTS", YSER_LINE_CTS);
-    PyModule_AddIntConstant(m, "LINE_DSR", YSER_LINE_DSR);
-    PyModule_AddIntConstant(m, "LINE_RI",  YSER_LINE_RI);
-    PyModule_AddIntConstant(m, "LINE_DCD", YSER_LINE_DCD);
-    /* purge flags (purge() takes rx/tx booleans; these name the raw bits) */
-    PyModule_AddIntConstant(m, "PURGE_RX", YSER_PURGE_RX);
-    PyModule_AddIntConstant(m, "PURGE_TX", YSER_PURGE_TX);
-    /* read flags (read() takes all=; these name the raw values) */
-    PyModule_AddIntConstant(m, "READ_ANY", YSER_READ_ANY);
-    PyModule_AddIntConstant(m, "READ_ALL", YSER_READ_ALL);
-    /* error codes, as carried by the exceptions' yser_strerror text */
-    PyModule_AddIntConstant(m, "ERR_IO",           YSER_ERR_IO);
-    PyModule_AddIntConstant(m, "ERR_DISCONNECTED", YSER_ERR_DISCONNECTED);
-    PyModule_AddIntConstant(m, "ERR_CLOSED",       YSER_ERR_CLOSED);
-    PyModule_AddIntConstant(m, "ERR_INTERRUPTED",  YSER_ERR_INTERRUPTED);
-    PyModule_AddIntConstant(m, "ERR_ARG",          YSER_ERR_ARG);
-    /* async-worker policy actually obtained (Port.async_policy). The values
-     * are ysp/rt.h's yrt_policy, which ysp.parallel reports too, so one
-     * constant means the same thing in both modules. TIME_CONSTRAINT is the
-     * macOS rung. */
-    PyModule_AddIntConstant(m, "ASYNC_NONE",            YRT_POLICY_NONE);
-    PyModule_AddIntConstant(m, "ASYNC_DEADLINE",        YRT_POLICY_DEADLINE);
-    PyModule_AddIntConstant(m, "ASYNC_TIME_CONSTRAINT", YRT_POLICY_TIME_CONSTRAINT);
-    PyModule_AddIntConstant(m, "ASYNC_FIFO",            YRT_POLICY_FIFO);
-    PyModule_AddIntConstant(m, "ASYNC_TIME_CRITICAL",   YRT_POLICY_TIME_CRITICAL);
-    PyModule_AddIntConstant(m, "ASYNC_NORMAL",          YRT_POLICY_NORMAL);
+    /* The enum classes; Policy is ysp.rt's (an older ysp-rt without it fails
+     * here, at the import). The flat PARITY_*, STOP_BITS_*, FLOW_*, LINE_*
+     * and ASYNC_* constants are gone (docs/bindings.md, "One way: enums"), and
+     * so are PURGE_*, READ_* and ERR_*: purge() and read() take bools, and
+     * no call returns a code (the exceptions carry the text). */
+    {
+        PyObject* enum_mod = PyImport_ImportModule("enum");
+        int bad = !enum_mod;
+        for (int i = 0; !bad && i < YSB_N_SETS; i++)
+            bad = ysp_penum_init(&ps_enum[i], ysb_sets[i], m, "ysp.serial", enum_mod) < 0;
+        if (!bad) bad = ysp_penum_init(&ps_policy, &ysp_rt_policy, m, "ysp.serial", enum_mod) < 0;
+        Py_XDECREF(enum_mod);
+        if (bad) { Py_DECREF(m); return NULL; }
+    }
     if (PyModule_AddStringConstant(m, "__version__", PS_VERSION) < 0) {
         Py_DECREF(m);
         return NULL;

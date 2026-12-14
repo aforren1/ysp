@@ -1120,8 +1120,8 @@ full rig's load of about 100 records a frame.
 
 ## Bindings
 
-`ysp-rt` (Python, `import ysp.rt`) and `ysp_rt` (MATLAB and Octave, MEX
-1.0.0) give a PsychoPy or Psychtoolbox experiment the clock of the ysp data
+`ysp-rt` (Python, `import ysp.rt`, 0.10.3.2) and `ysp_rt` (MATLAB and
+Octave, MEX 2.0.0) give a PsychoPy or Psychtoolbox experiment the clock of the ysp data
 and devices, and give analysis code the device clock fit. Times are seconds;
 `now_ns()`, `Corr.t_ns`, `Fit.map_ns()` and their MEX equivalents give the
 exact ns. The reference is in
@@ -1138,20 +1138,42 @@ exact ns. The reference is in
 | Device clock fit | `Fit(mode, tick=, bits=, ...)`: `add()`, `map()`, `map_ns()`, `unwrap()`, `info()` | `'fit_open'`, `'fit_add'`, `'fit_map'`, `'fit_unwrap'`, `'fit_info'`, `'fit_close'`; vectors |
 | Virtual clock | `virtual_begin(t0)`, `virtual_end()`, `is_virtual()` | `'virtual_begin'`, `'virtual_end'`, `'is_virtual'` |
 | Per-user folders | `user_dir(kind, subdir)` | `'user_dir'` |
-| Scheduling rung | `Policy` (an `IntEnum` of `yrt_policy`, for `ysp.quest` and `ysp.aep`) | none |
+| Scheduling rung | `Policy` (an `IntEnum` of `yrt_policy`, for `ysp.quest`, `ysp.aep`, `ysp.serial` and `ysp.parallel`) | none |
+
+### Enums
+
+Python takes and gives the members of these classes only; MEX takes and
+gives their lower-case names, matched without case, and refuses a number
+with `ysp_rt:arg` (docs/bindings.md, "One way: enums").
+
+| Class | Members | Python | MEX |
+|---|---|---|---|
+| `DirKind` (`yrt_dir_kind`) | `CACHE`, `CONFIG` | `user_dir(kind)` | `'user_dir'`'s kind |
+| `FitMode` (`yrt_fit_mode`) | `LATE`, `BRACKET`, `UNBIASED` | `Fit(mode)` | `'fit_open'`'s `mode` field |
+| `FitFlag` (flag, `YRT_FIT_*`) | `POINT`, `REFIT`, `RESTART`, `REJECTED`, `PENDING` | `Fit.add()`'s result | `'fit_add'`'s numbers, one per pair; `'constants'` gives the set |
+| `Policy` (`yrt_policy`, shared) | `NONE`, `DEADLINE`, `TIME_CONSTRAINT`, `FIFO`, `TIME_CRITICAL`, `NORMAL`, `BELOW_NORMAL` | the result of other modules' `Async.policy` | their lower-case names |
+
+The tables of the first three are in `bindings/python/ysp_rt/ysp_rt_bind.h`,
+which the MEX file reads too. The flat `FIT_POINT` to `FIT_PENDING`
+constants, the strings (`"late"`, `"cache"`) and MEX's 0-based numbers are
+gone (`ysp-rt` 0.10.3.2, MEX 2.0.0). `FIT_POINTS` (1024) is a count and
+stays an int constant.
 
 Decisions:
 
 - **`ysp.rt` owns `Policy`** (`ysp-rt` 0.10.3.1, 2026-12-14). `ysp.quest`
   and `ysp.aep` return a worker's rung as a `ysp.rt.Policy` member, and
-  `ysp.serial` and `ysp.parallel` will at their turn: one class for one C
+  so do `ysp.serial` and `ysp.parallel`: one class for one C
   set, so a member from one module equals and is the member of the other
   (docs/bindings.md, "Shared sets"). The table is
   `bindings/share/ysp_rt_enums.h`; the MEX functions give its lower-case
   names (`'below_normal'`). `ysp.rt` binds no ladder call, so no `ysp.rt`
-  function returns a `Policy`. The wheel ships `ysp-stubs/rt.pyi`; the
-  choices of `user_dir()` and `Fit()` stay strings until `ysp-rt`'s own
-  turn of the enum rollout.
+  function returns a `Policy`. The wheel ships `ysp-stubs/rt.pyi`.
+- **MEX `'fit_add'` gives numbers.** It takes a vector of pairs and gives
+  one value of bits per pair. A cell of names per pair costs an array per
+  pair, and the convention keeps a numeric array as numbers; `'constants'`
+  gives `FitFlag` to compare with (`bitand(f, c.FitFlag.RESTART)`).
+  Python's `Fit.add()` takes one pair and gives a `FitFlag` member.
 - **One counter, separate copies.** Each extension and each MEX file
   compiles its own copy of `ysp/rt.h`. The copies read one counter, so
   `ysp.rt.now()`, `ysp.serial.now()` and `ysp.parallel.now()` agree: the

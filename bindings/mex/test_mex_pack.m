@@ -14,7 +14,7 @@ function test_mex_pack()
     sources = fullfile(here, '..', '..', 'tests', 'pack', 'fixtures', 'small');
     [v, hv] = ysp_pack('version');
     fprintf('ysp_pack %s (ysp/pack.h %s)\n', v, hv);
-    check(ischar(v) && ischar(hv), 'version');
+    check(strcmp(v, '2.0.0') && ischar(hv), 'version');
 
     % ---- the tool's pack, mapped ----
     h = ysp_pack('open', fixture);
@@ -31,6 +31,7 @@ function test_mex_pack()
     check(isequal({L.kind}, {'manifest', 'table', 'experiment', 'file', 'chunks'}), 'kinds');
     check(all(mod([L.data_off], 4096) == 0) && all(~[L.stream]), 'aligned data');
     check(isa(L(1).xxh64, 'uint64') && isa(L(1).crc32, 'uint32'), 'hash classes');
+    check(~isfield(L, 'flags'), 'no flags field: stream says it');
 
     readme = read_file(fullfile(sources, 'readme.txt'));
     b = ysp_pack('read', h, 'readme.txt');
@@ -72,6 +73,8 @@ function test_mex_pack()
     expect_error('ysp_pack:arg', @() ysp_pack('read', h, 'readme.txt', 0, -1));
     expect_error('ysp_pack:arg', @() ysp_pack('read', h, 5));
     expect_error('ysp_pack:arg', @() ysp_pack('open', fixture, 'later'));
+    expect_error('ysp_pack:arg', @() ysp_pack('open', fixture, 1), 'one of');   % names only, no number
+    expect_error('ysp_pack:arg', @() ysp_pack('open', fixture, 0));
     expect_error('ysp_pack:arg', @() ysp_pack('open', 42));
     expect_error('ysp_pack:arg', @() ysp_pack('xxh64', 'abc'));
     expect_error('ysp_pack:io', @() ysp_pack('open', fullfile(tempdir, 'no_such_pack.ysppak')), 'cannot open');
@@ -85,7 +88,7 @@ function test_mex_pack()
 
     % ---- from memory, the three policies, damage ----
     raw = read_file(fixture);
-    h = ysp_pack('open', raw, 'open');
+    h = ysp_pack('open', raw, 'OPEN');   % a name in any case
     info = ysp_pack('info', h);
     check(strcmp(info.policy, 'open') && isequal(ysp_pack('read', h, 'readme.txt'), readme), 'open from uint8');
     ysp_pack('close', h);
@@ -146,7 +149,50 @@ function test_mex_pack()
     end
     check(flips == numel(1:7:n), 'every flipped byte refused (%d of %d)', flips, numel(1:7:n));
 
+    check_signatures(here, fixture);
     fprintf('PASS (%d checks)\n', YSP_PACK_CHECKS);
+end
+
+function check_signatures(here, fixture)
+    % functionSignatures.json (MATLAB's tab completion) matches the MEX
+    txt = fileread(fullfile(here, 'functionSignatures.json'));
+    jsondecode(txt);   % parses
+    k0 = strfind(txt, '"ysp_pack": {');
+    check(~isempty(k0), 'signatures: a ysp_pack entry');
+    ent = entry(txt, k0(1));
+    tok = regexp(ent, '"name": "command",\s*"kind": "required",\s*"type": \[\s*"char",\s*"choices=\{([^}]*)\}"', 'tokens');
+    cmds = {};
+    for i = 1:numel(tok), cmds = [cmds, choices(tok{i}{1})]; end %#ok<AGROW>
+    check(numel(cmds) == 13 && numel(unique(cmds)) == numel(cmds), 'signatures: %d commands', numel(cmds));
+    for i = 1:numel(cmds)
+        try
+            ysp_pack(cmds{i});
+        catch e
+            check(isempty(strfind(e.message, 'unknown command')), 'signatures: %s is a command', cmds{i}); %#ok<STREMP>
+        end
+    end
+    % the verify names are the ones the MEX lists when it refuses one
+    tok = regexp(ent, '"name": "verify",\s*"kind": "ordered",\s*"type": \[\s*"char",\s*"choices=\{([^}]*)\}"', 'tokens');
+    msg = '';
+    try, ysp_pack('open', fixture, 'x'); catch e, msg = e.message; end
+    check(numel(tok) == 1 && isequal(choices(tok{1}{1}), choices(msg(strfind(msg, 'one of'):end))), 'signatures: verify names (%s)', msg);
+end
+
+function c = choices(list)
+    % "'a','b'" to {'a', 'b'}
+    c = cellfun(@(t) t{1}, regexp(list, '''([a-z0-9_]+)''', 'tokens'), 'UniformOutput', false);
+end
+
+function ent = entry(txt, k)
+    % the text of the JSON object that starts at the first brace after k
+    b = k - 1 + strfind(txt(k:end), '{');
+    b = b(1);
+    depth = 0;
+    for i = b:numel(txt)
+        if txt(i) == '{', depth = depth + 1; elseif txt(i) == '}', depth = depth - 1; end
+        if depth == 0, break; end
+    end
+    ent = txt(b:i);
 end
 
 function r = flip_outcome(x, names, raw, L)

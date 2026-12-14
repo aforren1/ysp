@@ -10,7 +10,7 @@
  *     h   = ysp_color('open', struct('cal', cal, 'background', [.5 .5 .5]));
  *     [rgb, g] = ysp_color('to_rgb', h, 'dkl', [0 90 0.1]);    % rows of colors
  *     X   = ysp_color('convert', h, 'rgb', 'cielab', RGB);       % N x 3
- *     k   = ysp_color('max_scale', h, 'dkl', [0 90 1], 'symmetric');
+ *     k   = ysp_color('max_scale', h, 'dkl', [0 90 1], true);   % symmetric
  *     sh  = ysp_color('michelson', h, 0.03);   % gfx's contrast, codes, contrast shown
  *     ysp_color('close', h);
  *
@@ -19,6 +19,17 @@
  * above, margin, distance, scale, kept). A refusal raises ysp_color:refused
  * with the header's reason. 'michelson' returns ycol_shown as a struct.
  *
+ * ENUMS: names only, in and out, matched without case (docs/bindings.md,
+ * "One way: enums"): a space is a ysp.color.Space name ('dkl', 'display_p3',
+ * 'dkl_cart'), cones, adapt, plane, map and lum method are names from the
+ * same tables as Python (bindings/share/ysp_color_enums.h,
+ * ../python/ysp_color/ysp_color_bind.h). A number is refused with
+ * ysp_color:arg. A scalar set of flags (cal_info.flags, lum_info.flags,
+ * info.can) is a cell of names. The numeric arrays stay numbers: the gun
+ * column of cal_derive's readings, a gamut's below and above, convert's
+ * flags; 'constants' gives their sets (Gun, Channel, ColorFlag). The
+ * symmetric argument of max_scale and ring is a logical.
+ *
  * Build with build.m. See README.md for the command reference.
  */
 #define PM_MOD "ysp_color"
@@ -26,6 +37,13 @@
 
 #define YSP_COLOR_IMPLEMENTATION
 #include "ysp/color.h"
+#include "ysp_color_enums.h"
+#include "../python/ysp_color/ysp_color_bind.h"
+#include "ysp_mex_enum.h"
+
+/* The binding's own version (README.md); the header's is the second output
+ * of 'version'. */
+#define MEX_BINDING_VERSION "2.0.0"   /* 2.0.0: enums as names only, in and out; symmetric a logical (2026-12-14) */
 
 /* A handle: the calibration and the lum record live beside the context that
  * points at them, so they cannot go away under it. */
@@ -37,12 +55,17 @@ typedef struct col_handle {
 
 static void col_destroy(void* obj) { free(obj); }
 
-static const char* const col_cones_names[] = { "ss2", "ss10" };
-static const char* const col_adapt_names[] = { "none", "bradford" };
-static const char* const col_method_names[] = { "", "hfp", "min_motion", "min_border", "other" };
-static const char* const col_map_names[] = { "", "scale", "chroma_oklch", "chroma_cielch", "chroma_dkl", "clip" };
-static const char* const col_plane_names[] = { "", "dkl", "cone", "oklch", "cielch" };
-static const char* const col_sides_names[] = { "one", "symmetric" };
+/* Every set, for 'constants' (which keeps the YSP_ENUM_ARRAY ones). */
+static const ysp_enum* const col_sets[] = { &ysp_color_space, &ysp_color_cones, &ycb_e_lum_method, &ycb_e_adapt,
+                                            &ycb_e_plane, &ycb_e_map, &ycb_e_gun, &ycb_e_err, &ycb_e_channel,
+                                            &ycb_e_color_flag, &ycb_e_convert_flag, &ycb_e_cal_flag, &ycb_e_lum_flag,
+                                            &ycb_e_can };
+
+/* max_scale's and ring's last argument: a logical, as Python's symmetric=. */
+static int col_symmetric(const mxArray* a) {
+    if (!mxIsLogical(a) && !mxIsNumeric(a)) pm_err("arg", "symmetric: true or false (a logical)");
+    return pm_bool(a, "symmetric") ? YCOL_SYMMETRIC : YCOL_ONE_SIDED;
+}
 
 static void col_check(int rc, const char* why) {
     if (rc >= 0) return;
@@ -55,12 +78,7 @@ static void col_check(int rc, const char* why) {
     }
 }
 
-static int col_space(const mxArray* a) {
-    char* s = pm_string(a, "space");
-    int sp = ycol_space_from_name(s);
-    if (!sp) pm_err("arg", "unknown space '%s' (\"rgb\", \"dkl\", \"cielab\", ...)", s);
-    return sp;
-}
+static int col_space(const mxArray* a) { return pm_enum_arg(a, &ysp_color_space, "space"); }
 
 /* An N x 3 real double matrix (or one row): its row count and data. */
 static const double* col_rows(const mxArray* a, size_t* n, const char* what) {
@@ -125,8 +143,7 @@ static void col_rows_to_rgb(col_handle* h, int nlhs, mxArray* plhs[], int nrhs, 
     pm_nargs(nrhs, what == 2 ? 5 : 4, what == 2 ? "[rgb, g] = ysp_color('map', h, space, X, method)" : "[rgb, g] = ysp_color(cmd, h, space, X)");
     sp = col_space(prhs[2]);
     v = col_rows(prhs[3], &n, "X");
-    if (what == 2) method = pm_enum(prhs[4], "method", col_map_names, 6);
-    if (what == 2 && method == 0) pm_err("arg", "method: 'scale', 'chroma_oklch', 'chroma_cielch', 'chroma_dkl' or 'clip'");
+    if (what == 2) method = pm_enum_arg(prhs[4], &ycb_e_map, "method");
     plhs[0] = mxCreateDoubleMatrix(n, 3, mxREAL);
     out = mxGetPr(plhs[0]);
     g = (ycol_gamut*)mxMalloc((n ? n : 1) * sizeof *g);
@@ -148,7 +165,15 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
     cmd = mxArrayToString(prhs[0]);
 
     /* ---- commands without a handle ---- */
-    if (strcmp(cmd, "version") == 0) { plhs[0] = mxCreateString(ycol_version()); return; }
+    if (strcmp(cmd, "version") == 0) {
+        plhs[0] = mxCreateString(MEX_BINDING_VERSION);
+        if (nlhs > 1) plhs[1] = mxCreateString(ycol_version());
+        return;
+    }
+    if (strcmp(cmd, "constants") == 0) {
+        plhs[0] = pm_enum_constants(col_sets, (int)(sizeof col_sets / sizeof col_sets[0]));
+        return;
+    }
     if (strcmp(cmd, "cal_nominal") == 0) {
         static ycol_cal c;
         double xy[8];
@@ -164,7 +189,8 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         return;
     }
     if (strcmp(cmd, "cal_derive") == 0) {
-        /* readings: N x 5 [gun level Y x y]; spectra: M x 4 or 5 [nm r g b (black)],
+        /* readings: N x 5 [gun level Y x y], gun a number of the Gun set
+         * ('constants'); spectra: M x 4 or 5 [nm r g b (black)],
          * evenly spaced; nominal_spectra: true for a datasheet's */
         static ycol_cal c;
         char err[256];
@@ -177,7 +203,7 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         ycol_cal_init(&c);
         for (i = 0; i < n; i++)
             col_check(ycol_cal_add(&c, (int)r[i], (float)r[i + n], (float)r[i + 2 * n], (float)r[i + 3 * n], (float)r[i + 4 * n]),
-                      "a reading: gun -1 (black), 0, 1, 2 or 3 (white); level 0..1; Y >= 0");
+                      "a reading: gun -1 (black), 0, 1, 2 or 3 (white), c.Gun of 'constants'; level 0..1; Y >= 0");
         if (nrhs > 2 && !mxIsEmpty(prhs[2])) {
             size_t m = mxGetM(prhs[2]), k = mxGetN(prhs[2]), j;
             const double* s = mxGetPr(prhs[2]);
@@ -208,7 +234,7 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         pm_nargs(nrhs, 2, "info = ysp_color('cal_info', cal)");
         col_load_cal(prhs[1], &c);
         s = mxCreateStructMatrix(1, 1, 10, f);
-        mxSetField(s, 0, "flags", mxCreateDoubleScalar(c.flags));
+        mxSetField(s, 0, "flags", pm_flags_out(&ycb_e_cal_flag, (int)c.flags));
         mxSetField(s, 0, "crc", mxCreateDoubleScalar(c.crc));
         mxSetField(s, 0, "n_readings", mxCreateDoubleScalar(c.n_readings));
         mxSetField(s, 0, "rgb_to_xyz", col_mat3(c.rgb_to_xyz));
@@ -245,8 +271,8 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         col_load_cal(prhs[2], &c);
         if (nrhs > 3) {
             pm_check_fields(prhs[3], allowed, 7, "opts");
-            if ((f = pm_field(prhs[3], "cones"))) cones = pm_enum(f, "cones", col_cones_names, 2);
-            if ((f = pm_field(prhs[3], "method"))) method = pm_enum(f, "method", col_method_names, 5);
+            if ((f = pm_field(prhs[3], "cones"))) cones = pm_enum_arg(f, &ysp_color_cones, "cones");
+            if ((f = pm_field(prhs[3], "method"))) method = pm_enum_arg(f, &ycb_e_lum_method, "method");
         }
         ycol_lum_init(&l, cones, method);
         if (nrhs > 3) {
@@ -272,7 +298,7 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         int cones = 0;
         pm_nargs(nrhs, 2, "lum = ysp_color('lum_stated', w, [cones])");
         pm_vector_n(prhs[1], "w", w, 3);
-        if (nrhs > 2) cones = pm_enum(prhs[2], "cones", col_cones_names, 2);
+        if (nrhs > 2) cones = pm_enum_arg(prhs[2], &ysp_color_cones, "cones");
         memset(&l, 0, sizeof l);
         col_check(ycol_lum_stated(&l, cones, w), "stated weights: L and M above 0");
         plhs[0] = pm_bytes_out(&l, sizeof l);
@@ -290,7 +316,7 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         mxSetField(s, 0, "resid", pm_row(l.resid, l.n_settings));
         mxSetField(s, 0, "crc", mxCreateDoubleScalar(l.crc));
         mxSetField(s, 0, "cal_crc", mxCreateDoubleScalar(l.cal_crc));
-        mxSetField(s, 0, "flags", mxCreateDoubleScalar(l.flags));
+        mxSetField(s, 0, "flags", pm_flags_out(&ycb_e_lum_flag, (int)l.flags));
         ycol_lum_describe(&l, line, sizeof line);
         mxSetField(s, 0, "describe", mxCreateString(line));
         plhs[0] = s;
@@ -325,7 +351,7 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         if (!mxIsDouble(prhs[1])) pm_err("arg", "nm must be double");
         n = mxGetNumberOfElements(prhs[1]);
         nm = mxGetPr(prhs[1]);
-        if (nrhs > 2) cones = pm_enum(prhs[2], "cones", col_cones_names, 2);
+        if (nrhs > 2) cones = pm_enum_arg(prhs[2], &ysp_color_cones, "cones");
         plhs[0] = mxCreateDoubleMatrix(n, 3, mxREAL);
         for (i = 0; i < n; i++) {
             double l[3];
@@ -352,8 +378,8 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         memset(&d, 0, sizeof d);
         d.cal = &h->cal;
         if ((f = pm_field(prhs[1], "background"))) pm_vector_n(f, "background", d.background, 3);
-        if ((f = pm_field(prhs[1], "cones"))) d.cones = pm_enum(f, "cones", col_cones_names, 2);
-        if ((f = pm_field(prhs[1], "adapt"))) d.adapt = pm_enum(f, "adapt", col_adapt_names, 2);
+        if ((f = pm_field(prhs[1], "cones"))) d.cones = pm_enum_arg(f, &ysp_color_cones, "cones");
+        if ((f = pm_field(prhs[1], "adapt"))) d.adapt = pm_enum_arg(f, &ycb_e_adapt, "adapt");
         if ((f = pm_field(prhs[1], "white"))) pm_vector_n(f, "white", d.white, 3);
         if ((f = pm_field(prhs[1], "src_white_Y"))) d.src_white_Y = pm_finite(f, "src_white_Y");
         if ((f = pm_field(prhs[1], "lum"))) {
@@ -416,10 +442,10 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         size_t n, i;
         const double* v;
         int sp, sides = 0;
-        pm_nargs(nrhs, 4, "k = ysp_color('max_scale', h, space, X, ['one' | 'symmetric'])");
+        pm_nargs(nrhs, 4, "k = ysp_color('max_scale', h, space, X, [symmetric])");
         sp = col_space(prhs[2]);
         v = col_rows(prhs[3], &n, "X");
-        if (nrhs > 4) sides = pm_enum(prhs[4], "sides", col_sides_names, 2);
+        if (nrhs > 4) sides = col_symmetric(prhs[4]);
         plhs[0] = mxCreateDoubleMatrix(n, 1, mxREAL);
         for (i = 0; i < n; i++) {
             double k = ycol_max_scale(&h->cx, ycol_make(sp, v[i], v[i + n], v[i + 2 * n]), sides);
@@ -432,11 +458,11 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         }
     } else if (strcmp(cmd, "ring") == 0) {
         int plane, n, sides = 0;
-        pm_nargs(nrhs, 5, "r = ysp_color('ring', h, plane, fixed, n, ['one' | 'symmetric'])");
-        plane = pm_enum(prhs[2], "plane", col_plane_names, 5);
+        pm_nargs(nrhs, 5, "r = ysp_color('ring', h, plane, fixed, n, [symmetric])");
+        plane = pm_enum_arg(prhs[2], &ycb_e_plane, "plane");
         n = pm_int(prhs[4], "n");
-        if (plane == 0 || n < 1 || n > 1000000) pm_err("arg", "plane 'dkl', 'cone', 'oklch' or 'cielch'; n 1 to 1000000");
-        if (nrhs > 5) sides = pm_enum(prhs[5], "sides", col_sides_names, 2);
+        if (n < 1 || n > 1000000) pm_err("arg", "n: 1 to 1000000");
+        if (nrhs > 5) sides = col_symmetric(prhs[5]);
         plhs[0] = mxCreateDoubleMatrix(1, (size_t)n, mxREAL);
         col_check(ycol_max_ring(&h->cx, plane, pm_finite(prhs[3], "fixed"), sides, n, mxGetPr(plhs[0])),
                   h->cx.why_no_bg ? h->cx.why_no_bg : NULL);
@@ -473,7 +499,7 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         static const char* f[] = { "id", "can", "background", "bg_lms", "w", "white", "dkl", "rgb_to_lms", "rgb_to_xyz", "mb_k" };
         mxArray* s = mxCreateStructMatrix(1, 1, 10, f);
         mxSetField(s, 0, "id", mxCreateDoubleScalar(h->cx.id));
-        mxSetField(s, 0, "can", mxCreateDoubleScalar(h->cx.can));
+        mxSetField(s, 0, "can", pm_flags_out(&ycb_e_can, (int)h->cx.can));
         mxSetField(s, 0, "background", pm_row(h->cx.bg, 3));
         mxSetField(s, 0, "bg_lms", pm_row(h->cx.bg_lms, 3));
         mxSetField(s, 0, "w", pm_row(h->cx.w, 3));

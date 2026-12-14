@@ -15,7 +15,8 @@ distributions. Every time is seconds as a `float`.
 
 The wheel ships a type stub (`ysp-stubs/rt.pyi`), so mypy, pyright and
 editors check and complete the calls. `ysp.rt` owns the `Policy` class that
-`ysp.quest` and `ysp.aep` return (docs/bindings.md, "Shared sets").
+`ysp.quest`, `ysp.aep`, `ysp.serial` and `ysp.parallel` return
+(docs/bindings.md, "Shared sets").
 
 ## How to install
 
@@ -90,16 +91,18 @@ includes the cost of the Python call: about 1 us for `time.perf_counter`.
 ## How to fit a device's clock
 
 ```python
-fit = rt.Fit("late", tick=1e-6, bits=32)   # a board's micros(), 32 bits
+fit = rt.Fit(rt.FitMode.LATE, tick=1e-6, bits=32)   # a board's micros(), 32 bits
 fit.add(device_us, rt.now())               # per sync report: its counter, when it came
 t = fit.map(event_us)                      # an event's time on the ysp clock
 ts = fit.map(list_of_event_us)             # many at once; map_ns() for exact ns
 print(fit.info())                          # ppm, spread, points, epoch, ...
 ```
 
-Modes: `"late"` (report times are late, never early), `"bracket"` (the
-device's time was read between `t - width` and `t`: `fit.add(ticks, t1,
-t1 - t0)`), `"unbiased"` (stamps scatter both ways). The keyword arguments
+Modes: `FitMode.LATE` (report times are late, never early),
+`FitMode.BRACKET` (the device's time was read between `t - width` and `t`:
+`fit.add(ticks, t1, t1 - t0)`), `FitMode.UNBIASED` (stamps scatter both
+ways). `add()` returns a `FitFlag`: test it with `&`
+(`fit.add(...) & rt.FitFlag.RESTART`). The keyword arguments
 `bucket`, `slope_span`, `restart`, `restart_hold` and `max_width` are the
 desc's times in seconds. A counter wraps at `2**bits`; `unwrap()` gives the
 unwrapped value. `map()` raises `ysp.rt.Error` before the first pair. A fit
@@ -130,10 +133,27 @@ The virtual clock is in this module's copy of `ysp/rt.h` only:
 | `correlate(read, *, edge=False, tries=0, timeout=0.1)` | `Corr(t, other, width, tries, t_ns)` |
 | `Fit(mode, *, tick, bits=0, ...)` | `add()`, `map()`, `map_ns()`, `unwrap()`, `info()` |
 | `virtual_begin(t0=0)`, `virtual_end()`, `is_virtual()` | the virtual clock |
-| `user_dir(kind, subdir=None)` | `<base>/ysp/<subdir>` for `"cache"` or `"config"`, or `None` |
-| `DEFAULT_SPIN`, `VIRTUAL_T0`, `FIT_*` | constants; `FIT_*` are `Fit.add()`'s bits |
+| `user_dir(kind, subdir=None)` | `<base>/ysp/<subdir>` for `DirKind.CACHE` or `DirKind.CONFIG`, or `None` |
+| `DEFAULT_SPIN`, `VIRTUAL_T0`, `FIT_POINTS` | constants; `FIT_POINTS` is the count of points a fit keeps |
 | `Error` | a refusal from the header |
 | `Policy` | a worker's scheduling rung (`yrt_policy`), an `IntEnum`: what `ysp.quest`'s and `ysp.aep`'s `Async.policy` return |
+
+## Enums
+
+Each set is one `enum.IntEnum` or `enum.IntFlag` class, and each argument
+takes a member of that class only: a string, a bare int, `None` or a
+member of another class raises `TypeError` that names the class
+(docs/bindings.md, "One way: enums").
+
+| Class | Members | Where |
+|---|---|---|
+| `DirKind` | `CACHE`, `CONFIG` | `user_dir(kind)` |
+| `FitMode` | `LATE`, `BRACKET`, `UNBIASED` | `Fit(mode)` |
+| `FitFlag` (flag) | `POINT`, `REFIT`, `RESTART`, `REJECTED`, `PENDING` | `Fit.add()`'s result |
+| `Policy` | `NONE`, `DEADLINE`, `TIME_CONSTRAINT`, `FIFO`, `TIME_CRITICAL`, `NORMAL`, `BELOW_NORMAL` | the result of other modules' `Async.policy` |
+
+`Policy` is shared: other modules import this class and do not re-export
+it. The other three are this module's own.
 
 What is not bound, and why, is in [docs/rt.md](../../../docs/rt.md#bindings).
 
