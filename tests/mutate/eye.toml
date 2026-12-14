@@ -1884,8 +1884,8 @@ id = "cam-70"
 name = "GetApi's NULL not checked"
 test = "cam_unit"
 why = "A runtime older than 1.16 returns NULL for API version 16 (the unit run's fake OrtGetApiBase does)."
-find = "    const void* api = base ? base->get_api(YEYE__ORT_API_VERSION) : NULL;\n    if (!api) {"
-replace = "    const void* api = base ? base->get_api(YEYE__ORT_API_VERSION) : NULL;\n    if (0) {"
+find = "    api = base->get_api(YEYE__ORT_API_VERSION);\n    if (!api) {"
+replace = "    api = base->get_api(YEYE__ORT_API_VERSION);\n    if (0) {"
 
 [[mutant]]
 id = "cam-71"
@@ -2137,3 +2137,43 @@ test = "cam_unit"
 why = "\"12\" is CPU 12, not 2 (or 1, as a cut buffer read it)."
 find = "            v = (v < 0 ? 0 : v) * 10 + (ch - '0');"
 replace = "            v = ch - '0';"
+
+[[mutant]]
+id = "cam-102"
+name = "desc.cam.ort_api_base ignored"
+test = "cam_unit"
+why = "A table handed in (a static runtime, the browser's shim) must replace the load; the unit run hands one in with a lib_path that does not exist, so a load fails the open."
+find = "    if (given) {\n        /* no library to load or keep"
+replace = "    if (0 && given) {\n        /* no library to load or keep"
+
+[[mutant]]
+id = "cam-103"
+name = "a base without GetApi called"
+test = "cam_unit"
+why = "A caller's table may lack GetApi; calling its NULL ends the process instead of failing the connect with the reason."
+find = "    if (!base || !base->get_api) {"
+replace = "    if (!base) {"
+
+[[mutant]]
+id = "cam-104"
+name = "the table taken is not marked"
+test = "cam_unit"
+why = "The close releases the environment, the sessions and the values only for a table it took; unmarked, every one leaks at each connect (the unit run counts makes against releases)."
+find = "    memcpy(o->fn, api, sizeof o->fn);\n    o->have = 1;\n"
+replace = "    memcpy(o->fn, api, sizeof o->fn);\n"
+
+[[mutant]]
+id = "cam-105"
+name = "the environment released only for a loaded library"
+test = "cam_unit"
+why = "v0.2.0 keyed the release on o->lib; a table handed in has no library, so its environment and memory info would leak at each close."
+find = "YEYE__CAM_FN void yeye__ort_env_close(yeye__ort* o) {\n    if (!o->have) return;"
+replace = "YEYE__CAM_FN void yeye__ort_env_close(yeye__ort* o) {\n    if (!o->lib) return;"
+
+[[mutant]]
+id = "cam-106"
+name = "the sessions released only for a loaded library"
+test = "cam_unit"
+why = "As cam-105 for the three sessions and ten values: a browser page that reconnects would keep every old session in onnxruntime-web's worker."
+find = "    int i;\n    if (!o->have) return;\n    v[0] = nt->v_det_in;"
+replace = "    int i;\n    if (!o->lib) return;\n    v[0] = nt->v_det_in;"

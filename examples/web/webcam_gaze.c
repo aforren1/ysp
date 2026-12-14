@@ -98,7 +98,9 @@ enum { PH_LOADING, PH_PREVIEW, PH_PROC, PH_GAZE };
 
 typedef struct sample_row { int64_t t; float x, y, q; uint8_t valid, phase; } sample_row;
 typedef struct ring_t { float v[RING]; uint32_t n; } ring_t;
-typedef struct cal_row { int what, result; float err_mean, err_max; char message[160]; } cal_row;
+/* no desc.cam.ppd here (the display's size and distance are unknown), so the
+ * errors are in pixels, in the message only */
+typedef struct cal_row { int what, result; char message[160]; } cal_row;
 
 static yeye_tracker g_eye;
 static unsigned char g_stream_mem[YEYE_STREAM_BYTES(1024)];
@@ -262,10 +264,8 @@ static size_t stats_json(char* b, size_t cap, double rate_hz, double valid_hz, i
         k = put_str(b, cap, k, describe);
         k = put(b, cap, k, ",\"calibrations\":[");
         for (i = 0; i < g_ncal; i++) {
-            k = put(b, cap, k, "%s{\"what\":\"%s\",\"result\":%d,\"err_mean_px_or_deg\":%.3f,\"err_max\":%.3f,\"message\":",
-                    i ? "," : "", g_cals[i].what == YEYE_CAL_CALIBRATE ? "calibrate" : "validate", g_cals[i].result,
-                    isnan(g_cals[i].err_mean) ? -1.0 : (double)g_cals[i].err_mean,
-                    isnan(g_cals[i].err_max) ? -1.0 : (double)g_cals[i].err_max);
+            k = put(b, cap, k, "%s{\"what\":\"%s\",\"result\":%d,\"message\":",
+                    i ? "," : "", g_cals[i].what == YEYE_CAL_CALIBRATE ? "calibrate" : "validate", g_cals[i].result);
             k = put_str(b, cap, k, g_cals[i].message);
             k = put(b, cap, k, "}");
         }
@@ -455,14 +455,11 @@ int main(int argc, char** argv) {
         if (g_phase == PH_PROC) {
             if (c.state == YEYE_CAL_TARGET && c.visible) { show_target = 1; tx = c.x * k_px; ty = c.y * k_px; }
             if (c.state == YEYE_CAL_RESULT) {
-                printf("%s: result %d, error %.2f mean, %.2f max: %s\n", c.what == YEYE_CAL_CALIBRATE ? "calibration" : "validation",
-                       c.result, (double)c.err_mean, (double)c.err_max, c.message);
+                printf("%s: result %d: %s\n", c.what == YEYE_CAL_CALIBRATE ? "calibration" : "validation", c.result, c.message);
                 if (g_ncal < 32) {
                     cal_row* cr = &g_cals[g_ncal++];
                     cr->what = c.what;
                     cr->result = c.result;
-                    cr->err_mean = c.err_mean;
-                    cr->err_max = c.err_max;
                     snprintf(cr->message, sizeof cr->message, "%s", c.message);
                 }
                 if (c.result >= 0) yeye_cal_accept(&g_eye);

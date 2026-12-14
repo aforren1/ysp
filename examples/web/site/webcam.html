@@ -100,8 +100,9 @@ const $ = (id) => document.getElementById(id);
 const P = new URLSearchParams(location.search);
 // ?auto=S runs with no input (docs/web.md's headless checks); ?threads=N
 // sets onnxruntime-web's threads, ?proxy=0 runs it on the main thread,
-// ?cam=WxH asks the camera for a size, ?fakecam=URL&fw=W&fh=H plays raw
-// RGB frames from URL in place of the camera.
+// ?cam=WxH asks the camera for a size, ?fakecam=URL&fw=W&fh=H&fps=F plays
+// raw RGB frames from URL in place of the camera, ?debug=1 logs errors and
+// the video element's counters each second.
 const AUTO = Math.max(0, P.get('auto') | 0);
 window.yspPage = { name: 'webcam_gaze',
                    args: () => ['--cam', P.get('cam') || '640x480', ...(AUTO ? ['--auto', String(AUTO)] : [])],

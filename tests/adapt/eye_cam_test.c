@@ -2513,6 +2513,13 @@ static void unit_ort_given(void) {
         CHECK(!yeye_open(&g_eye_given, &d) && strstr(yeye_error(&g_eye_given), "1.15.1 is older than 1.16") != NULL);
         yeye_close(&g_eye_given);
     }
+    /* a base with no GetApi: refused, never called */
+    {
+        static const yeye__ort_base none = { NULL, fake_ver_old };
+        cd.ort_api_base = &none;
+        CHECK(!yeye_open(&g_eye_given, &d) && strstr(yeye_error(&g_eye_given), "without GetApi") != NULL);
+        yeye_close(&g_eye_given);
+    }
     cd.ort_api_base = &g_gv_base;
     d.lib_path = "/nonexistent/libonnxruntime.so";   /* not read */
     memset(g_gv_made, 0, sizeof g_gv_made);
