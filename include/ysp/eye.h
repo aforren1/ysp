@@ -1,4 +1,4 @@
-/* ysp/eye.h - v0.4.0 - public domain single-header eye-tracker glue
+/* ysp/eye.h - v0.4.1 - public domain single-header eye-tracker glue
  *
  *   One API for eye trackers, with backends: SR Research EyeLink, Pupil
  *   Labs Neon, Pupil Labs Core, a mouse emulation and a webcam. A tracker instance connects, says
@@ -612,7 +612,11 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
- *   v0.4.0 - The webcam backend runs two workers: the face stages (the
+ *   v0.4.1 - The webcam backend names the float16 eye embedding that
+ *          examples/web serves to WebGPU (tools/eye_cam_fp16.py, from the
+ *          published file): yeye_info.model "eye-embedding@1.0.0+fp16".
+ *          The TEXT records keep each model's full SHA-256.
+ *   v0.4.0 -The webcam backend runs two workers: the face stages (the
  *          detector, the landmarks, the strip) on one, the eye embedding
  *          on the other, handed over one frame at a time, so a frame's
  *          embedding overlaps the next frame's face stages. Gaze samples
@@ -714,6 +718,10 @@
  *          eye-event stream leaves gaze running; a close during a connect
  *          waits for one step only; WSAStartup paired on failed opens.
  *
+ *   STATUS: v0.4.1, 2026-12-14: the float16 embedding's name against
+ *   tests/adapt/eye_cam_test.c (unit; ort with ONNX Runtime 1.32.0 and
+ *   the copy tools/vendor_eye_cam.py --test-data writes) and in headless
+ *   Chrome 159 on WebGPU (docs/web.md). No camera.
  *   STATUS: v0.4.0, 2026-12-14: the two webcam workers against
  *   tests/adapt/eye_cam_test.c (unit and api, ONNX Runtime 1.32.0) and in
  *   headless Chrome 159 and Firefox 128 through examples/web/ort_web.h
@@ -757,8 +765,8 @@
 
 #define YEYE_VERSION_MAJOR 0
 #define YEYE_VERSION_MINOR 4
-#define YEYE_VERSION_PATCH 0
-#define YEYE_VERSION_STRING "0.4.0"
+#define YEYE_VERSION_PATCH 1
+#define YEYE_VERSION_STRING "0.4.1"
 
 #include "ysp/rt.h"
 #include "ysp/input.h"
@@ -8739,6 +8747,25 @@ static void yeye__cam_hex(const uint8_t* d, int n, char* out) {
     out[2 * n] = '\0';
 }
 
+/* yeye_info.model from the embedding's SHA-256: a name for the files we
+ * know (the published one, and the float16 copy tools/eye_cam_fp16.py
+ * writes from it for examples/web), else "sha256:" and 12 hex digits. */
+YEYE__CAM_FN void yeye__cam_model_name(const uint8_t sha[32], char* out, size_t n) {
+    static const uint8_t emb_100[32] = { 0x5a, 0x1a, 0x11, 0x1e, 0x37, 0xf9, 0x7b, 0xd5, 0x0f, 0xcf, 0xfc,
+                                         0xcb, 0xf6, 0x49, 0x8b, 0xf3, 0x77, 0x70, 0x0d, 0x27, 0xcd, 0x4e,
+                                         0x3e, 0xa5, 0xbc, 0x5d, 0x23, 0x75, 0x41, 0xa3, 0xc7, 0x3a };
+    static const uint8_t emb_100_fp16[32] = { 0x53, 0x34, 0x1c, 0x53, 0x2f, 0x61, 0x73, 0x7b, 0xbd, 0xd3, 0x31,
+                                              0xa3, 0xec, 0x4e, 0x84, 0xb0, 0xd5, 0xa5, 0xdf, 0xd7, 0x81, 0xa9,
+                                              0x1a, 0x80, 0x9a, 0x89, 0x3e, 0x66, 0xa4, 0x3b, 0x7b, 0x63 };
+    char hex[13];
+    if (memcmp(sha, emb_100, 32) == 0) snprintf(out, n, "eye-embedding@1.0.0");
+    else if (memcmp(sha, emb_100_fp16, 32) == 0) snprintf(out, n, "eye-embedding@1.0.0+fp16");
+    else {
+        yeye__cam_hex(sha, 6, hex);
+        snprintf(out, n, "sha256:%s", hex);
+    }
+}
+
 #if defined(__linux__)
 /* A CPU list as the kernel writes it ("0-3,8\n") into m, read one byte at
  * a time: no buffer to cut a number at its end. CPUs past words x bits are
@@ -8839,9 +8866,6 @@ static int yeye__cam_affinity(const uint64_t* want, char* txt, size_t n) {
 #endif
 
 static int yeye__cam_connect(yeye_tracker* e, yeye_info* info) {
-    static const uint8_t emb_100[32] = { 0x5a, 0x1a, 0x11, 0x1e, 0x37, 0xf9, 0x7b, 0xd5, 0x0f, 0xcf, 0xfc,
-                                         0xcb, 0xf6, 0x49, 0x8b, 0xf3, 0x77, 0x70, 0x0d, 0x27, 0xcd, 0x4e,
-                                         0x3e, 0xa5, 0xbc, 0x5d, 0x23, 0x75, 0x41, 0xa3, 0xc7, 0x3a };
     static const char* const names[3] = { "face_detector.onnx", "face_landmarks.onnx", "eye_embedding.onnx" };
     yeye__camb_t* b = yeye__camb(e);
     yeye__cam_net* nt = (yeye__cam_net*)calloc(1, sizeof *nt);
@@ -8908,12 +8932,7 @@ static int yeye__cam_connect(yeye_tracker* e, yeye_info* info) {
     info->pupil_unit = YEYE_PUPIL_ARBITRARY;
     info->calibration = b->have_kernel != 0;
     info->dummy = false;
-    if (memcmp(nt->sha[2], emb_100, 32) == 0) snprintf(info->model, sizeof info->model, "eye-embedding@1.0.0");
-    else {
-        char hex[13];
-        yeye__cam_hex(nt->sha[2], 6, hex);
-        snprintf(info->model, sizeof info->model, "sha256:%s", hex);
-    }
+    yeye__cam_model_name(nt->sha[2], info->model, sizeof info->model);
     snprintf(info->lib, sizeof info->lib, "onnxruntime %s", nt->ort.version);
     return YEYE_OK;
 }

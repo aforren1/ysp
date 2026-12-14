@@ -1785,8 +1785,8 @@ id = "cam-58"
 name = "the model identity from the wrong file"
 test = "cam_api"
 why = "info.model names the embedding model, saccade.js's formatModelIdentity."
-find = "    if (memcmp(nt->sha[2], emb_100, 32) == 0) snprintf(info->model, sizeof info->model, \"eye-embedding@1.0.0\");"
-replace = "    if (memcmp(nt->sha[1], emb_100, 32) == 0) snprintf(info->model, sizeof info->model, \"eye-embedding@1.0.0\");"
+find = "    yeye__cam_model_name(nt->sha[2], info->model, sizeof info->model);"
+replace = "    yeye__cam_model_name(nt->sha[1], info->model, sizeof info->model);"
 
 # cam-59 and later: the review's fixes and the paths the first list missed.
 # cam-60 needs the api run's default of 2 threads (a pool thread to spin).
@@ -2249,3 +2249,29 @@ test = "cam_unit"
 why = "v0.4.0: the last bucket has no top; a fixed one clamps p99 under the mean, as 102.4 ms did."
 find = "    /* the last bucket has no top: the largest time bounds it */\n    return (double)h->max_ns / 1e6;"
 replace = "    return 562.2;"
+
+# cam-116 and later: v0.4.1, the float16 embedding's name.
+
+[[mutant]]
+id = "cam-116"
+name = "the float16 embedding unnamed"
+test = "cam_unit"
+why = "v0.4.1: examples/web runs the float16 copy on WebGPU; its data would name it by 12 hex digits only."
+find = "    else if (memcmp(sha, emb_100_fp16, 32) == 0) snprintf(out, n, \"eye-embedding@1.0.0+fp16\");\n"
+replace = ""
+
+[[mutant]]
+id = "cam-117"
+name = "the float16 embedding named as the published one"
+test = "cam_unit"
+why = "v0.4.1: float16 compute moves the embedding (0.013 on a GPU); the data must say which model ran."
+find = "snprintf(out, n, \"eye-embedding@1.0.0+fp16\");"
+replace = "snprintf(out, n, \"eye-embedding@1.0.0\");"
+
+[[mutant]]
+id = "cam-118"
+name = "an unknown model's hash cut to 10 hex digits"
+test = "cam_unit"
+why = "saccade.js's formatModelIdentity gives sha256: and 12 hex digits; records compared across tools must agree."
+find = "        yeye__cam_hex(sha, 6, hex);"
+replace = "        yeye__cam_hex(sha, 5, hex);"
