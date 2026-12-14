@@ -117,7 +117,7 @@ int main(int argc, char** argv) {
     SDL_free(cams);
     /* SDL's time of a frame is its tick at the first frame plus the device's
      * time since; one offset maps it to ysp_rt (docs/eye.md) */
-    yeye_sdl_camera_sync(&sync);
+    yeye_sdl_camera_sync(&sync, cam);
     memset(&cd, 0, sizeof cd);
     cd.model_dir = models;
     cd.threads = threads;
@@ -154,7 +154,12 @@ int main(int argc, char** argv) {
         while (SDL_PollEvent(&ev)) {
             if (ev.type == SDL_EVENT_QUIT) quit = 1;
             if (ev.type == SDL_EVENT_CAMERA_DEVICE_APPROVED) approved = 1;
-            if (ev.type == SDL_EVENT_CAMERA_DEVICE_DENIED) { fprintf(stderr, "camera: access denied\n"); quit = 1; }
+            /* removed or denied: SDL's frames after that are black stand-ins;
+             * the glue stops feeding and the tracker goes LOST, then FAILED */
+            if (yeye_sdl_camera_event(&g_eye, &sync, &ev)) {
+                fprintf(stderr, "camera: %s\n", ev.type == SDL_EVENT_CAMERA_DEVICE_DENIED ? "access denied" : "removed");
+                quit = 1;
+            }
             if (ev.type == SDL_EVENT_KEY_DOWN) {
                 yeye_cal_poll(&g_eye, &c);
                 if (ev.key.key == SDLK_ESCAPE) {

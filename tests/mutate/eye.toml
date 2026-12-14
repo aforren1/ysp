@@ -806,7 +806,8 @@ replace = '''    if (0) {
 # checks, the saccade.js fixtures and the crop.ts differential when
 # tools/vendor_eye_cam.py --write --test-data has run and Node is there,
 # and the ONNX Runtime pipeline against tests/eye/cam_reference.py's
-# references when those are there too (about 25 s). "cam_native" builds it with -O3 -march=native and FMA
+# references when those are there too (about 40 s); not the public-API
+# run (YSP_EYE_CAM_NO_API), which "cam_api" has. "cam_native" builds it with -O3 -march=native and FMA
 # contraction on, where a fused multiply-add moves CLAHE's levels.
 
 [test.cam]
@@ -815,7 +816,7 @@ compiler = "gcc"
 flags = ["-std=c11", "-O2", "-w", "-DYEYE_CAM_SCRIPTS=\"{repo}/tests/eye\""]
 libs = ["-lm", "-ldl", "-lpthread"]
 timeout = 300
-env = { YSP_EYE_CAM_DATA = "{repo}/third_party/eye_cam/testdata", YSP_EYE_CAM_MODELS = "{repo}/third_party/eye_cam/models", YSP_ONNXRUNTIME_PATH = "{repo}/third_party/onnxruntime/linux_x64/libonnxruntime.so" }
+env = { YSP_EYE_CAM_NO_API = "1", YSP_EYE_CAM_DATA = "{repo}/third_party/eye_cam/testdata", YSP_EYE_CAM_MODELS = "{repo}/third_party/eye_cam/models", YSP_ONNXRUNTIME_PATH = "{repo}/third_party/onnxruntime/linux_x64/libonnxruntime.so" }
 
 [test.cam_native]
 source = "tests/adapt/eye_cam_test.c"
@@ -823,7 +824,7 @@ compiler = "gcc"
 flags = ["-std=gnu11", "-O3", "-march=native", "-ffp-contract=fast", "-w", "-DYEYE_CAM_SCRIPTS=\"{repo}/tests/eye\""]
 libs = ["-lm", "-ldl", "-lpthread"]
 timeout = 300
-env = { YSP_EYE_CAM_DATA = "{repo}/third_party/eye_cam/testdata", YSP_EYE_CAM_MODELS = "{repo}/third_party/eye_cam/models", YSP_ONNXRUNTIME_PATH = "{repo}/third_party/onnxruntime/linux_x64/libonnxruntime.so" }
+env = { YSP_EYE_CAM_NO_API = "1", YSP_EYE_CAM_DATA = "{repo}/third_party/eye_cam/testdata", YSP_EYE_CAM_MODELS = "{repo}/third_party/eye_cam/models", YSP_ONNXRUNTIME_PATH = "{repo}/third_party/onnxruntime/linux_x64/libonnxruntime.so" }
 
 [[mutant]]
 id = "cam-01"
@@ -1398,20 +1399,18 @@ replace = ""
 [[mutant]]
 id = "cam-69"
 name = "an error status not released"
-test = "cam_api"
-expect = "survived"
-why = "A leak of one status per failed call. Expected to survive: no run here makes ONNX Runtime fail a call (a missing model fails before the runtime), and the mutants run without LeakSanitizer."
+test = "cam_unit"
+why = "A leak of one status per failed call (a model ONNX Runtime refuses fails one). The unit run counts the releases on a faked table; the api run's garbage models show it to LeakSanitizer."
 find = "    YEYE__ORT(o, yeye__ort_release_t, RELEASE_STATUS)(st);\n    return 0;"
 replace = "    return 0;"
 
 [[mutant]]
 id = "cam-70"
 name = "GetApi's NULL not checked"
-test = "cam_api"
-expect = "survived"
-why = "A runtime older than 1.16 returns NULL for API version 16. Expected to survive: only 1.32.0 is here; the check is read, not run."
-find = "    api = base ? base->get_api(YEYE__ORT_API_VERSION) : NULL;\n    if (!api) {"
-replace = "    api = base ? base->get_api(YEYE__ORT_API_VERSION) : NULL;\n    if (0) {"
+test = "cam_unit"
+why = "A runtime older than 1.16 returns NULL for API version 16 (the unit run's fake OrtGetApiBase does)."
+find = "    const void* api = base ? base->get_api(YEYE__ORT_API_VERSION) : NULL;\n    if (!api) {"
+replace = "    const void* api = base ? base->get_api(YEYE__ORT_API_VERSION) : NULL;\n    if (0) {"
 
 [[mutant]]
 id = "cam-71"
@@ -1442,8 +1441,8 @@ id = "cam-74"
 name = "the feed ignores the gate"
 test = "cam_unit"
 why = "After a close the instance's memory is gone; a feed must see the gate shut and touch nothing."
-find = "    if (gate == 1u && e->be == (const void*)&yeye__webcam) return YEYE_OK;"
-replace = "    if (e->be == (const void*)&yeye__webcam) return YEYE_OK;"
+find = "    if (gate == 3u) return YEYE_OK;"
+replace = "    if (1) return YEYE_OK;"
 
 [[mutant]]
 id = "cam-75"
@@ -1490,8 +1489,8 @@ id = "cam-80"
 name = "the pools keep the pinned opener's CPU"
 test = "cam_api"
 why = "Pinned to the frame thread's CPU, the worker and four pool threads would compete with the frame loop."
-find = "    if (syscall(SYS_sched_setaffinity, 0, sizeof f, f) < 0) {"
-replace = "    if (1) {"
+find = "    if (syscall(SYS_sched_setaffinity, 0, sizeof f, f) < 0) {\n        snprintf(txt, n, \"inherited: the kernel refused %d CPUs\", nf);"
+replace = "    if (1) {\n        snprintf(txt, n, \"inherited: the kernel refused %d CPUs\", nf);"
 
 [[mutant]]
 id = "cam-81"
@@ -1540,3 +1539,126 @@ test = "cam_api"
 why = "The fit runs on the worker between frames; without it a calibration never reaches RESULT."
 find = "        yeye__cam_fit_run(e);\n        if (!(m & YEYE__CAM_FRESH)) {"
 replace = "        if (!(m & YEYE__CAM_FRESH)) {"
+
+# cam-87 and later: the re-check's fixes.
+
+[[mutant]]
+id = "cam-87"
+name = "the feed takes another backend's gate"
+test = "cam_unit"
+why = "Gate 1 is the mouse's and 2 a feedless backend's: bmem is not the webcam's."
+find = "    if (gate == 3u) return YEYE_OK;"
+replace = "    if (gate != 0u) return YEYE_OK;"
+
+[[mutant]]
+id = "cam-88"
+name = "the core opens the webcam's gate as a feedless backend's"
+test = "cam_api"
+why = "Only the core sets the gate, after the locks; with 2 every feed is YEYE_ERR_NA."
+find = "    case YEYE_BACKEND_WEBCAM:     return 3u;"
+replace = "    case YEYE_BACKEND_WEBCAM:     return 2u;"
+
+[[mutant]]
+id = "cam-89"
+name = "the locks freed before the unload on a failed thread start"
+test = "cam_unit"
+expect = "survived"
+why = "A feed in progress would take yeye__mx after it is freed. Expected to survive: pthread_create's failure cannot be made on demand here; the order is read, not run."
+find = "        be->unload(e);   /* it waits for a feed in progress, before the locks go */\n        yeye__st(&e->feed_gate, 0u);\n        yeye__lock_free(yeye__qmx(e));\n        yeye__lock_free(yeye__mx(e));"
+replace = "        yeye__lock_free(yeye__qmx(e));\n        yeye__lock_free(yeye__mx(e));\n        be->unload(e);\n        yeye__st(&e->feed_gate, 0u);"
+
+[[mutant]]
+id = "cam-90"
+name = "a NULL handle is YEYE_ERR_NA"
+test = "cam_api"
+why = "As yeye_mouse_feed(): no instance is a closed one."
+find = "    size_t row;\n    if (!e) return YEYE_ERR_STATE;"
+replace = "    size_t row;\n    if (!e) return YEYE_ERR_NA;"
+
+[[mutant]]
+id = "cam-91"
+name = "a stall seen only when frames come back"
+test = "cam_unit"
+why = "A camera that is gone sends no next frame: RUNNING with 0 stalls hides it."
+find = "    } else if (!b->stalled_since && b->stall_ns > 0 && now - b->seen_fed_t > b->stall_ns) {"
+replace = "    } else if (0) {"
+
+[[mutant]]
+id = "cam-92"
+name = "a stall never cleared"
+test = "cam_unit"
+why = "stalled_since must go back to 0 when frames flow again."
+find = "        if (b->stalled_since) { b->stalled_since = 0; changed = 1; }"
+replace = ""
+
+[[mutant]]
+id = "cam-93"
+name = "a stall counted twice"
+test = "cam_unit"
+why = "A stall seen while it lasted is counted then; its GAP adds no second count."
+find = "            if (!b->gap_counted) b->stalls++;   /* ended before the reader saw it */"
+replace = "            b->stalls++;"
+
+[[mutant]]
+id = "cam-94"
+name = "the stats not updated without a frame"
+test = "cam_unit"
+why = "During a stall no result comes: the stats must show it anyway."
+find = "    if (n > 0 || changed) {"
+replace = "    if (n > 0) {"
+
+[[mutant]]
+id = "cam-95"
+name = "feeds after the camera is gone"
+test = "cam_unit"
+why = "SDL's zombie frames, or a caller's, must not reach a backend that is ending."
+find = "    if (yeye__ld(&b->gone)) {\n        (void)yeye__xchg(&e->feed_claim, 0);\n        return YEYE_ERR_STATE;\n    }"
+replace = ""
+
+[[mutant]]
+id = "cam-96"
+name = "a gone camera keeps the link"
+test = "cam_unit"
+why = "yeye_cam_lost() must end the session: the reader sees it through alive()."
+find = "    if (yeye__ld(&b->gone)) {\n        if (!b->told_gone) {"
+replace = "    if (0) {\n        if (!b->told_gone) {"
+
+[[mutant]]
+id = "cam-97"
+name = "a gone camera reloads the models"
+test = "cam_unit"
+why = "After yeye_cam_lost() the connect must refuse at once (FAILED), not load three sessions again and again."
+find = "    if (yeye__ld(&b->gone)) {\n        /* yeye_cam_lost(): nothing to reload the models for */"
+replace = "    if (0) {\n        /* yeye_cam_lost(): nothing to reload the models for */"
+
+[[mutant]]
+id = "cam-98"
+name = "the pools may take the opener's CPU"
+test = "cam_unit"
+why = "The default leaves the opener's CPUs out: on {2,3} with main on 2, the pools get 3, not 2 and 3."
+find = "        f[i] &= ~(self[i] | iso[i]);"
+replace = "        f[i] &= ~iso[i];"
+
+[[mutant]]
+id = "cam-99"
+name = "CPUs from outside the process"
+test = "cam_unit"
+why = "A taskset at launch confines the process; the default may take only CPUs its threads have."
+find = "        if (syscall(SYS_sched_getaffinity, (long)tids[k], sizeof t, t) < 0) continue;"
+replace = "        memset(t, 0xff, sizeof t);"
+
+[[mutant]]
+id = "cam-100"
+name = "desc.cam.cpus ignored"
+test = "cam_unit"
+why = "The caller's CPU set wins over the default."
+find = "    if (have_want) {"
+replace = "    if (0) {"
+
+[[mutant]]
+id = "cam-101"
+name = "a CPU list's number cut to its last digit"
+test = "cam_unit"
+why = "\"12\" is CPU 12, not 2 (or 1, as a cut buffer read it)."
+find = "            v = (v < 0 ? 0 : v) * 10 + (ch - '0');"
+replace = "            v = ch - '0';"

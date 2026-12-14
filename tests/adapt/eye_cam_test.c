@@ -45,6 +45,7 @@
 #include <direct.h>
 #define YEYE__CAM_DEVNULL "NUL"
 #else
+#include <sys/stat.h>
 #include <unistd.h>
 #define YEYE__CAM_DEVNULL "/dev/null"
 #endif
@@ -57,6 +58,14 @@
 #endif
 
 static int g_fail = 0, g_checks = 0;
+
+static int write_file(const char* path, const char* text) {
+    FILE* f = fopen(path, "wb");
+    if (!f) return 0;
+    fputs(text, f);
+    fclose(f);
+    return 1;
+}
 
 #define CHECK(c) do { g_checks++; if (!(c)) { g_fail++; printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
 
@@ -1101,7 +1110,7 @@ static int api_mode(const char* dir, int threads) {
     CHECK(!yeye_open(&g_eye, &d));
     CHECK(strstr(yeye_error(&g_eye), "screen_w") != NULL);
     yeye_close(&g_eye);
-    CHECK(yeye_cam_feed(NULL, NULL) == YEYE_ERR_NA);
+    CHECK(yeye_cam_feed(NULL, NULL) == YEYE_ERR_STATE && yeye_cam_stats_get(NULL, NULL) == YEYE_ERR_STATE);
     CHECK(yeye_cam_feed(&g_eye, NULL) == YEYE_ERR_STATE);
     CHECK(yeye_cam_stats_get(&g_eye, &cs) == YEYE_ERR_STATE);
     CHECK(strcmp(yeye_backend_name(YEYE_BACKEND_WEBCAM), "webcam") == 0);
@@ -1123,6 +1132,33 @@ static int api_mode(const char* dir, int threads) {
     CHECK(strstr(yeye_error(&g_eye), "face_detector.onnx") != NULL);
     printf("api: no models: %s\n", yeye_error(&g_eye));
     yeye_close(&g_eye);
+#if !defined(_WIN32)
+    /* models that are not ONNX: ONNX Runtime refuses the first; FAILED
+     * with its message (its status released: LeakSanitizer's runs) */
+    {
+        static const char* const names[3] = { "face_detector.onnx", "face_landmarks.onnx", "eye_embedding.onnx" };
+        char bad[96], file[160];
+        int i;
+        snprintf(bad, sizeof bad, "/tmp/ysp_eye_cam_bad_%d", (int)getpid());
+        CHECK(mkdir(bad, 0700) == 0);
+        for (i = 0; i < 3; i++) {
+            snprintf(file, sizeof file, "%s/%s", bad, names[i]);
+            CHECK(write_file(file, "not a model, not protobuf either\n"));
+        }
+        cd.model_dir = bad;
+        CHECK(yeye_open(&g_eye, &d));
+        CHECK(yeye_wait_running(&g_eye, YRT_S(10)) == YEYE_ERR_STATE && yeye_state(&g_eye) == YEYE_FAILED);
+        printf("api: models that are not ONNX: %s\n", yeye_error(&g_eye));
+        CHECK(strstr(yeye_error(&g_eye), "ONNX Runtime: loading") != NULL);
+        yeye_close(&g_eye);
+        for (i = 0; i < 3; i++) {
+            snprintf(file, sizeof file, "%s/%s", bad, names[i]);
+            remove(file);
+        }
+        rmdir(bad);
+        cd.model_dir = dir;
+    }
+#endif
     /* the bounds of desc.cam */
     cd.model_dir = models_dir();
     cd.threads = 65;
@@ -1215,6 +1251,19 @@ static int api_mode(const char* dir, int threads) {
     printf("api: a 2 s stall: state %s, opens %u, record %d, stalls %llu\n", yeye_state_name(yeye_state(&g_eye)), st.opens,
            yeye_record_state(&g_eye), (unsigned long long)cs.stalls);
     CHECK(yeye_state(&g_eye) == YEYE_RUNNING && st.opens == 1 && yeye_record_state(&g_eye) == YEYE_RECORD_ON && cs.stalls == 1);
+    CHECK(cs.stalled_since == 0);
+    /* frames that stop and do not come back: seen while it lasts */
+    {
+        int64_t t_stop = yrt_now_ns();
+        yrt_sleep_ns(YRT_MS(1600));
+        CHECK(yeye_cam_stats_get(&g_eye, &cs) == YEYE_OK);
+        printf("api: frames stopped 1.6 s ago: stalled since %.2f s before the stop, stalls %llu\n",
+               (double)(t_stop - cs.stalled_since) / 1e9, (unsigned long long)cs.stalls);
+        CHECK(cs.stalls == 2 && cs.stalled_since > 0 && cs.stalled_since <= t_stop && t_stop - cs.stalled_since < YRT_MS(100));
+        CHECK(yeye_state(&g_eye) == YEYE_RUNNING);
+        api_run(rgb, w, h, n, dt, YRT_MS(1000), &fi, &c, &targets, -1);
+        CHECK(yeye_cam_stats_get(&g_eye, &cs) == YEYE_OK && cs.stalls == 2 && cs.stalled_since == 0);
+    }
     /* validation needs a map; a drift check is not this backend's: both
      * end FAILED, with the backend's answer as the request's result */
     CHECK(yeye_cal_start(&g_eye, YEYE_CAL_VALIDATE, 0, 0) == YEYE_OK);
@@ -1290,15 +1339,14 @@ static int api_mode(const char* dir, int threads) {
     CHECK(cs.stage[YEYE_CAM_DETECTOR].n >= 1 && cs.stage[YEYE_CAM_LANDMARKS].n == cs.processed && cs.calibrated);
     yeye_close(&g_eye);
     {
-        int rc = yeye_cam_feed(&g_eye, NULL);
-        CHECK(rc == YEYE_ERR_NA || rc == YEYE_ERR_STATE);
+        CHECK(yeye_cam_feed(&g_eye, NULL) == YEYE_ERR_STATE);
     }
     /* the records: a CAM record per frame, the models' hashes */
     {
         static yrt_event ev[4096];
         static char mtext[2048];
         size_t mt = 0;
-        int m, i, cams = 0, models = 0, cals = 0, gaps = 0, cpus = 0;
+        int m, i, cams = 0, models = 0, cals = 0, gaps = 0, cpus = 0, stalls = 0;
         uint64_t last_seq = 0;
         while ((m = yrt_ring_drain(&g_ring, ev, 4096)) > 0)
             for (i = 0; i < m; i++) {
@@ -1314,11 +1362,12 @@ static int api_mode(const char* dir, int threads) {
                     models++;
                 }
                 if (ev[i].kind == YEYE_REC_TEXT && strncmp(ev[i].u.text, "cpus ", 5) == 0) cpus++;
+                if (ev[i].kind == YEYE_REC_TEXT && strncmp(ev[i].u.text, "stall ", 6) == 0) stalls++;
                 if (ev[i].kind == YEYE_REC_GAP && ev[i].u.i64[1] - ev[i].u.i64[0] > YRT_S(1)) gaps++;
                 if (ev[i].kind == YEYE_REC_CAL) cals++;
             }
-        printf("api: records: %d CAM, %d model text, %d CAL, %d GAP\n", cams, models, cals, gaps);
-        CHECK((uint64_t)cams == cs.processed && models >= 3 && cals >= 5 && gaps == 2 && cpus == 1);
+        printf("api: records: %d CAM, %d model text, %d CAL, %d GAP, %d stall text\n", cams, models, cals, gaps, stalls);
+        CHECK((uint64_t)cams == cs.processed && models >= 3 && cals >= 5 && gaps == 3 && cpus >= 1 && stalls == 3);
         /* each model's full SHA-256, as the test computes it from the file */
         {
             static const char* const files[3] = { "face_detector.onnx", "face_landmarks.onnx", "eye_embedding.onnx" };
@@ -1374,6 +1423,22 @@ static int api_mode(const char* dir, int threads) {
             printf("api: the reader held %.1f s: processed %llu, lost %llu\n", held / 1e9, (unsigned long long)hs.processed,
                    (unsigned long long)hs.lost);
             CHECK(hs.lost > 0 && hs.processed >= 32);
+        }
+        /* the camera gone for good, the feeder still running: LOST at once,
+         * FAILED at the next try with the reason, no reload */
+        {
+            int64_t t0 = yrt_now_ns();
+            int saw_lost = 0, sv;
+            yeye_stats gs;
+            CHECK(yeye_cam_lost(&g_eye, "test: unplugged") == YEYE_OK);
+            while ((sv = yeye_state(&g_eye)) != YEYE_FAILED && yrt_now_ns() - t0 < YRT_S(5)) {
+                if (sv == YEYE_LOST) saw_lost = 1;
+                yrt_sleep_ns(YRT_MS(2));
+            }
+            yeye_stats_get(&g_eye, &gs);
+            printf("api: the camera gone: %s after %.0f ms (LOST seen %d), opens %u: %s\n", yeye_state_name(sv),
+                   (yrt_now_ns() - t0) / 1e6, saw_lost, gs.opens, yeye_error(&g_eye));
+            CHECK(sv == YEYE_FAILED && saw_lost && gs.opens == 1 && strstr(yeye_error(&g_eye), "test: unplugged") != NULL);
         }
         yeye_close(&g_eye);
         yeye__st(&g_api_feed_stop, 1u);
@@ -1890,8 +1955,12 @@ static void unit_cal(void) {
     }
     /* a stall: a GAP between frames longer than stall_ns, counted once */
     {
-        uint64_t st0 = b->stalls;
+        uint64_t st0;
         int64_t t1 = g_fake_t;
+        /* a feed now: the fake clock ran on without any */
+        b->fed++;
+        CHECK(yeye__cam_read(e, items, YEYE__CAM_RING) == 0 && b->stalled_since == 0 && b->seen_fed_t == g_fake_t);
+        st0 = b->stalls;
         for (i = 0; i < 3; i++) {
             yeye__cam_res* r = &b->ring[b->r_head % YEYE__CAM_RING];
             memset(r, 0, sizeof *r);
@@ -1910,6 +1979,28 @@ static void unit_cal(void) {
         }
         CHECK(yeye__cam_read(e, items, YEYE__CAM_RING) == 1 && b->stalls == st0 + 1);
         b->stall_ns = YRT_S(1);
+        /* seen while it lasts: no feed for more than stall_ns is a stall at
+         * once, in the stats too; the frame that ends it adds a GAP and no
+         * second count */
+        b->fed++;
+        CHECK(yeye__cam_read(e, items, YEYE__CAM_RING) == 0);
+        g_fake_t += YRT_MS(900);
+        CHECK(yeye__cam_read(e, items, YEYE__CAM_RING) == 0 && b->stalled_since == 0 && b->stalls == st0 + 1);
+        g_fake_t += YRT_MS(200);
+        CHECK(yeye__cam_read(e, items, YEYE__CAM_RING) == 0 && b->stalled_since == g_fake_t - YRT_MS(1100) &&
+              b->stalls == st0 + 2 && b->snap.stalled_since == b->stalled_since && b->snap.stalls == st0 + 2);
+        g_fake_t += YRT_S(5);
+        CHECK(yeye__cam_read(e, items, YEYE__CAM_RING) == 0 && b->stalls == st0 + 2);
+        b->fed++;
+        {
+            yeye__cam_res* r = &b->ring[b->r_head % YEYE__CAM_RING];
+            memset(r, 0, sizeof *r);
+            r->t_ns = b->last_cap + YRT_S(2);   /* a gap past stall_ns: the GAP's frame */
+            b->r_head++;
+        }
+        CHECK(yeye__cam_read(e, items, YEYE__CAM_RING) == 1 && b->stalled_since == 0 && b->snap.stalled_since == 0 &&
+              b->stalls == st0 + 2 && b->gap_counted == 0);
+        b->fed = 0;   /* the mailbox's checks count from 0 */
     }
     /* accept on a target starts its capture now */
     CHECK(yeye__cam_cal(e, YEYE__CAL_START, YEYE_CAL_CALIBRATE, 0, 0) == YEYE_OK);
@@ -1970,7 +2061,7 @@ static void unit_cal(void) {
         for (i = 0; i < 3; i++) b->slot[i].px = px[i];
         b->back = 0; b->mid = 1; b->front = 2;
         b->cd.max_w = 16; b->cd.max_h = 16;
-        e->feed_gate = 1;
+        e->feed_gate = 3;
         for (i = 0; i < (int)sizeof src; i++) src[i] = (uint8_t)i;
         memset(&f, 0, sizeof f);
         f.pixels = src; f.w = 16; f.h = 16; f.pitch = 20 * 3; f.format = YEYE_PIX_BGR24;
@@ -2003,18 +2094,36 @@ static void unit_cal(void) {
         {
             yeye_cam_stats cs;
             CHECK(yeye_cam_stats_get(e, &cs) == YEYE_OK && cs.fed == 4 && cs.dropped == 2 && cs.refused == 6);
-            /* another backend open: not the webcam's state; closed */
+            /* another backend open (a feedless one, the mouse): not the
+             * webcam's state; closed */
             e->feed_gate = 2;
             CHECK(yeye_cam_feed(e, &f) == YEYE_ERR_NA && yeye_cam_stats_get(e, &cs) == YEYE_ERR_NA);
+            e->feed_gate = 1;
+            CHECK(yeye_cam_feed(e, &f) == YEYE_ERR_NA && yeye_cam_stats_get(e, &cs) == YEYE_ERR_NA);
+            CHECK(yeye_cam_stats_get(e, NULL) == YEYE_ERR_ARG);
             e->feed_gate = 0;
             CHECK(yeye_cam_feed(e, &f) == YEYE_ERR_STATE && yeye_cam_stats_get(e, &cs) == YEYE_ERR_STATE);
             CHECK(b->fed == 4 && b->refused == 6 && e->feed_claim == 0);
             /* a claim held elsewhere: the feed gives up, the claim stays */
-            e->feed_gate = 1;
+            e->feed_gate = 3;
             e->feed_claim = 1;
             CHECK(yeye_cam_feed(e, &f) == YEYE_ERR_BUSY && e->feed_claim == 1 && b->fed == 4);
             e->feed_claim = 0;
+            /* the camera gone: no more feeds, the link dead, no reload */
+            CHECK(yeye_cam_lost(NULL, "x") == YEYE_ERR_STATE);
+            CHECK(yeye_cam_lost(e, "unplugged") == YEYE_OK && b->gone && e->feed_claim == 0);
+            CHECK(yeye_cam_lost(e, "again") == YEYE_OK && strcmp(b->gone_why, "unplugged") == 0);
+            CHECK(yeye_cam_feed(e, &f) == YEYE_ERR_STATE && b->fed == 4 && b->refused == 6);
+            CHECK(yeye__cam_alive(e) == 0 && b->told_gone == 1);
+            {
+                yeye_info inf;
+                memset(&inf, 0, sizeof inf);
+                CHECK(yeye__cam_connect(e, &inf) == YEYE__FATAL && strstr(e->err, "the camera is gone: unplugged") != NULL);
+            }
+            b->gone = 0;
+            b->told_gone = 0;
             e->feed_gate = 0;
+            CHECK(yeye_cam_lost(e, "x") == YEYE_ERR_STATE && !b->gone);
         }
         for (i = 0; i < 3; i++) b->slot[i].px = NULL;
     }
@@ -2101,11 +2210,181 @@ static void park_setup(void) {
     b->mem = (unsigned char*)malloc(3 * 16 * 16 * 4);
     for (i = 0; i < 3; i++) b->slot[i].px = b->mem + i * 16 * 16 * 4;
     b->back = 0; b->mid = 1; b->front = 2;
-    g_pe.feed_gate = 1;
+    g_pe.feed_gate = 3;
     yeye__st(&g_park_go, 0u);
     g_park_feeds = 0;
 }
 #endif
+
+#if defined(__linux__)
+#include <sys/wait.h>
+/* The affinity rule in a child process, so its masks do not touch this one:
+ * the helper thread (made by the opener, with its mask) runs it. */
+static uint64_t g_aff_want[16];
+static unsigned long g_aff_got[1024 / (8 * sizeof(unsigned long))];
+static int g_aff_rc;
+static char g_aff_txt[160];
+static volatile uint32_t g_aff_stop;
+
+static void* aff_helper(void* arg) {
+    (void)arg;
+    g_aff_rc = yeye__cam_affinity(g_aff_want, g_aff_txt, sizeof g_aff_txt);
+    memset(g_aff_got, 0, sizeof g_aff_got);
+    (void)syscall(SYS_sched_getaffinity, 0, sizeof g_aff_got, g_aff_got);
+    return NULL;
+}
+
+static void* aff_bystander(void* arg) {
+    (void)arg;
+    while (!yeye__ld(&g_aff_stop)) yrt_sleep_ns(YRT_MS(1));
+    return NULL;
+}
+
+static void aff_set(unsigned long* m, const int* cpus, int n) {
+    int i;
+    memset(m, 0, sizeof g_aff_got);
+    for (i = 0; i < n; i++) m[cpus[i] / (8 * sizeof(unsigned long))] |= 1ul << (cpus[i] % (8 * sizeof(unsigned long)));
+}
+
+/* proc: the process's (the main thread's) CPUs at launch; pin: main's own
+ * after the bystander thread starts (none: -1); want: desc.cam.cpus, or
+ * -1. The child exits 0 when the helper ends on expect (rc 0), 2 when the
+ * rule refused (rc -1), else 1. */
+static int aff_child(const int* proc, int nproc, int pin, int want, const int* expect, int nexp) {
+    pid_t pid;
+    int st = 0;
+    fflush(stdout); /* else the child prints the parent's buffer again */
+    pid = fork();
+    if (pid < 0) return -1;
+    if (pid == 0) {
+        unsigned long m[1024 / (8 * sizeof(unsigned long))];
+        int32_t tids[64];
+        int nt, i;
+        pthread_t by, h;
+        aff_set(m, proc, nproc);
+        /* every thread, as taskset's exec gives: a sanitizer's own thread
+         * (TSan restarts one in the child) is one of the process's */
+        nt = yeye__tids(tids, 64);
+        if (nt < 1) _exit(3);
+        for (i = 0; i < nt; i++)
+            if (syscall(SYS_sched_setaffinity, (pid_t)tids[i], sizeof m, m) < 0) _exit(3);
+        pthread_create(&by, NULL, aff_bystander, NULL);
+        if (pin >= 0) {
+            aff_set(m, &pin, 1);
+            if (syscall(SYS_sched_setaffinity, 0, sizeof m, m) < 0) _exit(3);
+        }
+        memset(g_aff_want, 0, sizeof g_aff_want);
+        if (want >= 0) g_aff_want[want / 64] = 1ull << (want % 64);
+        pthread_create(&h, NULL, aff_helper, NULL);
+        pthread_join(h, NULL);
+        yeye__st(&g_aff_stop, 1u);
+        pthread_join(by, NULL);
+        printf("unit: affinity, the process on");
+        for (i = 0; i < nproc; i++) printf(" %d", proc[i]);
+        printf(", main pinned %d, want %d: %s\n", pin, want, g_aff_txt);
+        fflush(stdout);
+        if (g_aff_rc != 0) _exit(2);
+        aff_set(m, expect, nexp);
+        _exit(memcmp(m, g_aff_got, sizeof m) == 0 ? 0 : 1);
+    }
+    while (waitpid(pid, &st, 0) < 0) {}
+    return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+}
+
+#endif
+
+/* ONNX Runtime's table, faked: the status of a failed call released once;
+ * a runtime older than 1.16 refused by its GetApi's NULL. */
+static int g_rel;
+static yeye__ort_fn g_tab[YEYE__ORT_NFN];
+static const char* YEYE__ORTCALL fake_msg(const void* st) { (void)st; return "fake failure"; }
+static void YEYE__ORTCALL fake_release(void* st) { (void)st; g_rel++; }
+static const void* YEYE__ORTCALL fake_api_old(uint32_t v) { (void)v; return NULL; }
+static const void* YEYE__ORTCALL fake_api_new(uint32_t v) { return v == YEYE__ORT_API_VERSION ? (const void*)g_tab : NULL; }
+static const char* YEYE__ORTCALL fake_ver_old(void) { return "1.15.1"; }
+static const char* YEYE__ORTCALL fake_ver_new(void) { return "1.99.0"; }
+static const yeye__ort_base g_base_old = { fake_api_old, fake_ver_old };
+static const yeye__ort_base g_base_new = { fake_api_new, fake_ver_new };
+static const yeye__ort_base* YEYE__ORTCALL fake_base_old(void) { return &g_base_old; }
+static const yeye__ort_base* YEYE__ORTCALL fake_base_new(void) { return &g_base_new; }
+static const yeye__ort_base* YEYE__ORTCALL fake_base_none(void) { return NULL; }
+
+static void unit_ort_fakes(void) {
+    yeye__ort o;
+    yeye__ort_errmsg_t m = fake_msg;
+    yeye__ort_release_t r = fake_release;
+    char err[256];
+    memset(&o, 0, sizeof o);
+    memcpy(&o.fn[YEYE__ORT_GET_ERROR_MESSAGE], &m, sizeof m);
+    memcpy(&o.fn[YEYE__ORT_RELEASE_STATUS], &r, sizeof r);
+    g_rel = 0;
+    CHECK(yeye__ort_ok(&o, NULL, "x", err, sizeof err) == 1 && g_rel == 0);
+    CHECK(yeye__ort_ok(&o, (void*)&o, "loading", err, sizeof err) == 0 && g_rel == 1);
+    CHECK(strstr(err, "ONNX Runtime: loading: fake failure") != NULL);
+    memset(&o, 0, sizeof o);
+    err[0] = '\0';
+    CHECK(yeye__ort_take(&o, fake_base_old, err, sizeof err) == YEYE_ERR_SYMBOL);
+    CHECK(strstr(err, "1.15.1 is older than 1.16") != NULL && o.fn[0] == NULL);
+    CHECK(yeye__ort_take(&o, fake_base_none, err, sizeof err) == YEYE_ERR_SYMBOL);
+    memcpy(&g_tab[YEYE__ORT_RELEASE_STATUS], &r, sizeof r);
+    CHECK(yeye__ort_take(&o, fake_base_new, err, sizeof err) == YEYE_OK && strcmp(o.version, "1.99.0") == 0 &&
+          memcmp(&o.fn[YEYE__ORT_RELEASE_STATUS], &r, sizeof r) == 0);
+}
+
+static void unit_affinity(void) {
+#if defined(__linux__)
+    enum { W = 1024 / (8 * sizeof(unsigned long)) };
+    const int bits = 8 * (int)sizeof(unsigned long);
+    unsigned long m[W];
+    char path[64], big[4096];
+    size_t k = 0;
+    int i, ok = 1;
+    /* the list parser: ranges, a number at the end not cut, a list longer
+     * than any buffer, bad input */
+    snprintf(path, sizeof path, "/tmp/ysp_eye_cam_cpulist_%d", (int)getpid());
+    CHECK(write_file(path, "0-3,8\n"));
+    memset(m, 0, sizeof m);
+    CHECK(yeye__cam_cpulist(path, m, W) == 1 && m[0] == 0x10Ful);
+    CHECK(write_file(path, "12"));
+    memset(m, 0, sizeof m);
+    CHECK(yeye__cam_cpulist(path, m, W) == 1 && m[0] == 1ul << 12);
+    for (i = 0; i < 1024; i += 2) k += (size_t)snprintf(big + k, sizeof big - k, i ? ",%d" : "%d", i);
+    snprintf(big + k, sizeof big - k, "\n");
+    CHECK(k > 2000 && write_file(path, big));
+    memset(m, 0, sizeof m);
+    CHECK(yeye__cam_cpulist(path, m, W) == 1);
+    for (i = 0; i < 1024; i++) ok = ok && ((m[i / bits] >> (i % bits) & 1ul) == (unsigned long)(i % 2 == 0));
+    CHECK(ok);
+    CHECK(write_file(path, "1020-1030\n"));
+    memset(m, 0, sizeof m);
+    CHECK(yeye__cam_cpulist(path, m, W) == 1 && m[W - 1] == 0xFul << (bits - 4));
+    CHECK(write_file(path, "\n"));
+    memset(m, 0, sizeof m);
+    CHECK(yeye__cam_cpulist(path, m, W) == 1 && m[0] == 0);
+    CHECK(write_file(path, "3-,x"));
+    CHECK(yeye__cam_cpulist(path, m, W) == 0);
+    remove(path);
+    CHECK(yeye__cam_cpulist(path, m, W) == 0);
+    /* the rule, taskset-style */
+    if (sysconf(_SC_NPROCESSORS_ONLN) < 6) {
+        printf("unit: fewer than 6 CPUs online; the affinity cases skipped\n");
+    } else {
+        static const int p5[1] = { 5 }, p23[2] = { 2, 3 }, p2[1] = { 2 }, p3[1] = { 3 }, p4[1] = { 4 };
+        /* the process on CPU 5 alone: nothing else to take, the mask stays */
+        CHECK(aff_child(p5, 1, -1, -1, p5, 1) == 0);
+        /* the process on 2 and 3, main pinned to 2, another thread on both:
+         * 3, and never a CPU outside the two */
+        CHECK(aff_child(p23, 2, 2, -1, p3, 1) == 0);
+        /* launched on 2 and 3, every thread pinned to 2 before the open: 3
+         * cannot be seen any more; the mask stays */
+        CHECK(aff_child(p2, 1, -1, -1, p2, 1) == 0);
+        /* desc.cam.cpus wins: CPU 4, outside the process's threads' */
+        CHECK(aff_child(p23, 2, 2, 4, p4, 1) == 0);
+        /* a CPU this machine lacks: refused, and said so */
+        CHECK(aff_child(p23, 2, 2, 1000, p23, 2) == 2);
+    }
+#endif
+}
 
 static void unit_park(void) {
 #if !defined(_WIN32)
@@ -2213,6 +2492,8 @@ int main(int argc, char** argv) {
         unit_smooth();
         unit_cal();
         unit_park();
+        unit_affinity();
+        unit_ort_fakes();
         printf("unit: %d checks, %d failed\n", g_checks, g_fail);
     }
     if (argc < 2 || strcmp(mode, "fixtures") == 0) {
@@ -2242,7 +2523,8 @@ int main(int argc, char** argv) {
             if (rc == 77 && argc >= 2) return 77;
         }
     }
-    if (argc < 2 || strcmp(mode, "api") == 0) {
+    /* the "cam" mutants' run: the api has its own (cam_api) */
+    if ((argc < 2 && !getenv("YSP_EYE_CAM_NO_API")) || strcmp(mode, "api") == 0) {
         /* 2 by default: a pool thread, so its spinning shows */
         int threads = argc >= 4 ? atoi(argv[3]) : 2;
         if (!have_data(dir)) {

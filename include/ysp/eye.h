@@ -99,9 +99,10 @@
  *                              desc.device is the role's index, desc.address
  *                              unused. Gaze in display px in both eye
  *                              slots, q the model's per-frame weight.
- *                              desc.silent_ns: frames apart longer than
- *                              this are a stall, a GAP record, not LOST
- *                              (the caller's loop stopped, not a link).
+ *                              desc.silent_ns: no frame fed for longer
+ *                              is a stall, seen at once, not LOST (the
+ *                              caller's loop stopped, not a link). A
+ *                              camera gone for good: yeye_cam_lost().
  *   No device of either Pupil type and no camera was attached: the Pupil backends ran against
  *   tests/eye's mocks, which the vendors' own clients check (docs/eye.md).
  *   yeye_backend_name() names one. What a backend provides is in docs/eye.md,
@@ -418,9 +419,10 @@
  *   u32[1] bits 1 face, 2 strip, 4 detector ran, 8 gaze; u16[4..9] the
  *   YEYE_CAM_* stage times in 10 us, saturated; f32[5] the face score,
  *   f32[6] the frame's weight, u32[7] frames dropped in all, i64[4] the
- *   capture time); the webcam's stalls are GAP records (i64[0] the last
- *   frame's capture time, i64[1] the next one's) and TEXT "cpus" gives the
- *   worker's CPUs. The fits' CLOCK and FIT records go to the same ring
+ *   capture time); a webcam stall is a TEXT "stall" when seen and a GAP
+ *   record when frames come back (i64[0] the last frame's capture time,
+ *   i64[1] the next one's); TEXT "cpus" gives the worker's CPUs and TEXT
+ *   "camera" the reason of yeye_cam_lost(). The fits' CLOCK and FIT records go to the same ring
  *   (YRT_SRC_RT).
  *
  *   ---------------------------------------------------------------------
@@ -464,7 +466,8 @@
  *   The webcam backend adds one worker thread per instance, which runs the
  *   models and the calibration's fit. The connect helper starts it, and
  *   ONNX Runtime's pool threads, so they run SCHED_OTHER under the filter,
- *   on CPUs without a pinned opener's (Linux; docs/eye.md); the worker
+ *   on desc.cam.cpus, else on the process's threads' CPUs without the
+ *   opener's (Linux; never outside the process's set; docs/eye.md); the worker
  *   never elevates, and it runs with desc.manual too.
  *
  *   ---------------------------------------------------------------------
@@ -488,7 +491,8 @@
  *   gives a trigger channel whose callback marks "TRIG <code>" stamped with
  *   the planned vblank. With SDL3/SDL_camera.h included first:
  *   yeye_sdl_camera_sync() once after SDL_OpenCamera(), then
- *   yeye_sdl_camera_feed() per SDL_AcquireCameraFrame() (examples/eye/
+ *   yeye_sdl_camera_event() per event and yeye_sdl_camera_feed() per
+ *   SDL_AcquireCameraFrame() (examples/eye/
  *   webcam.c).
  *
  *   ---------------------------------------------------------------------
@@ -511,6 +515,15 @@
  *          NaN weight handled; the library closed on a failed load; the
  *          three models' hashes and the worker's CPUs in TEXT records; the
  *          filter's rate from the first frame pair (the reset value -1).
+ *          Re-check fixes: the CPUs of the process's threads, never
+ *          outside the process's set, or desc.cam.cpus (yeye_cam_desc grew
+ *          a field); a stall seen while it lasts (stalled_since, a "stall"
+ *          TEXT record); yeye_cam_lost() and the glue's
+ *          yeye_sdl_camera_event() for a camera that is gone, the glue
+ *          feeds no zombie frames (yeye_sdl_camera_sync() takes the
+ *          camera); feed gate 3 for WEBCAM, set by the core after the
+ *          locks, the locks freed after the unload; a NULL handle is
+ *          YEYE_ERR_STATE; Windows paths UTF-8 through the W functions.
  *   v0.1.0 - first version: the backend dispatch, the EyeLink backend
  *          (run-time loading, kept loaded; lifecycle with reconnect, each
  *          connect on a helper thread under a seccomp filter that refuses
@@ -961,7 +974,9 @@ typedef struct yeye_tracker {
      * know whose state bmem holds before it touches it (docs/eye.md, "The
      * webcam backend") */
     volatile int32_t  feed_claim;
-    volatile uint32_t feed_gate;     /* 0 closed, 1 open as WEBCAM, 2 open as another */
+    volatile uint32_t feed_gate;     /* 0 closed, 1 open as MOUSE, 2 open as a
+                                      * backend without a feed, 3 open as
+                                      * WEBCAM */
 } yeye_tracker;
 
 /* --- functions -------------------------------------------------------------- */
@@ -1060,6 +1075,12 @@ typedef struct yeye_cam_desc {
                                 * 8192 (the fit's time grows with it)    */
     bool        image_mode;    /* MediaPipe's IMAGE mode: the detector on
                                 * every frame, no smoothing                */
+    uint64_t    cpus[16];      /* Linux: the CPUs of the worker and the
+                                * runtime's pools, CPU c at bit c % 64 of
+                                * cpus[c / 64]; all 0: the CPUs of the
+                                * process's threads without the opener's
+                                * (docs/eye.md, "CPU affinity"). Ignored
+                                * elsewhere                                */
 } yeye_cam_desc;
 
 /* One camera frame. pixels: rows of w pixels, pitch bytes apart. t_ns: the
@@ -1085,7 +1106,11 @@ typedef struct yeye_cam_stats {
     uint64_t       faces;        /* ... with a face and a strip              */
     uint64_t       lost;         /* results the reader had no room for       */
     uint64_t       stalls;       /* gaps between frames longer than
-                                  * desc.silent_ns: a GAP record each        */
+                                  * desc.silent_ns, counted when seen: a
+                                  * "stall" TEXT record then, a GAP record
+                                  * when frames come back                    */
+    int64_t        stalled_since; /* 0, or the time (ysp_rt) of the last frame
+                                  * fed before the stall in progress         */
     uint32_t       rows;         /* calibration frames of the current procedure */
     bool           calibrated;   /* a map is in use                          */
     int64_t        latency_ns;   /* the newest result: its reading minus the capture */
@@ -1095,12 +1120,20 @@ typedef struct yeye_cam_stats {
 /* Any thread, one at a time (a second waits up to about 5 ms, then
  * YEYE_ERR_BUSY), and across yeye_close() and a reopen (the feed gate,
  * docs/eye.md): copies the frame (the caller keeps its buffer) and returns.
- * YEYE_OK, YEYE_ERR_ARG (format, size, NULL), YEYE_ERR_NA (another backend
- * is open), YEYE_ERR_STATE (closed). */
+ * YEYE_OK, YEYE_ERR_ARG (format, size, NULL frame), YEYE_ERR_NA (another
+ * backend is open), YEYE_ERR_STATE (closed, or e NULL). */
 YEYE_API int  yeye_cam_feed(yeye_tracker* e, const yeye_frame* f);
-/* Any thread, as yeye_cam_feed(): YEYE_OK, YEYE_ERR_NA (another backend),
- * YEYE_ERR_STATE (closed), YEYE_ERR_BUSY. */
+/* Any thread, as yeye_cam_feed(): YEYE_OK, YEYE_ERR_ARG (out NULL),
+ * YEYE_ERR_NA (another backend), YEYE_ERR_STATE (closed, or e NULL),
+ * YEYE_ERR_BUSY. */
 YEYE_API int  yeye_cam_stats_get(yeye_tracker* e, yeye_cam_stats* out);
+/* The camera is gone for good (unplugged, access revoked; the SDL glue's
+ * yeye_sdl_camera_event() calls it): any thread, as yeye_cam_feed(). The
+ * state goes LOST at once and FAILED at the next connect try (desc.retry_ns),
+ * with why in yeye_error() and a "camera" TEXT record; the models are not
+ * loaded again, and feeds return YEYE_ERR_STATE. A new yeye_open() clears
+ * it. why: copied, at most 127 bytes. */
+YEYE_API int  yeye_cam_lost(yeye_tracker* e, const char* why);
 
 #ifdef __cplusplus
 }
@@ -1135,16 +1168,22 @@ static inline yscr_trigger_desc yeye_trigger_channel(yeye_tracker* e, int64_t of
  * SDL_camera.h adds the glue for the webcam backend (docs/eye.md). */
 #if defined(SDL_camera_h_) && defined(YSP_EYE_H_INCLUDED) && !defined(YEYE__SDL_CAMERA_GLUE)
 #define YEYE__SDL_CAMERA_GLUE
-/* SDL's frame times on the ysp_rt clock. */
-typedef struct yeye_sdl_camera { int64_t offset_ns, width_ns; } yeye_sdl_camera;
+/* SDL's frame times on the ysp_rt clock, and the camera's ID. */
+typedef struct yeye_sdl_camera {
+    int64_t      offset_ns, width_ns;
+    SDL_CameraID id;
+    int          gone;     /* removed or denied: its frames are SDL's zombie ones */
+} yeye_sdl_camera;
 /* Once, after SDL_OpenCamera() and before the first frame: the offset of
  * SDL's tick from ysp_rt, the narrowest of 32 bracketed reads. SDL stamps
  * each frame with its tick at the first frame plus the device's time since
  * that frame (SDL_camera.c), so one offset serves the whole open. */
-static inline void yeye_sdl_camera_sync(yeye_sdl_camera* c) {
+static inline void yeye_sdl_camera_sync(yeye_sdl_camera* c, SDL_Camera* cam) {
     int i;
     c->width_ns = INT64_MAX;
     c->offset_ns = 0;
+    c->id = cam ? SDL_GetCameraID(cam) : 0;
+    c->gone = 0;
     for (i = 0; i < 32; i++) {
         int64_t t0 = yrt_now_ns(), s = (int64_t)SDL_GetTicksNS(), t1 = yrt_now_ns();
         if (t1 - t0 < c->width_ns) { c->width_ns = t1 - t0; c->offset_ns = t0 + (t1 - t0) / 2 - s; }
@@ -1157,6 +1196,9 @@ static inline void yeye_sdl_camera_sync(yeye_sdl_camera* c) {
 static inline int yeye_sdl_camera_feed(yeye_tracker* e, const yeye_sdl_camera* c, const SDL_Surface* s,
                                        Uint64 timestamp_ns) {
     yeye_frame f;
+    /* after a removal SDL hands out black frames at the requested rate,
+     * stamped with SDL_GetTicksNS(): not the camera's */
+    if (c->gone) return YEYE_ERR_STATE;
     if (!s) return YEYE_ERR_ARG;
     switch (s->format) {
     case SDL_PIXELFORMAT_RGB24:  f.format = YEYE_PIX_RGB24; break;
@@ -1174,6 +1216,22 @@ static inline int yeye_sdl_camera_feed(yeye_tracker* e, const yeye_sdl_camera* c
     f.t_ns = timestamp_ns ? (int64_t)timestamp_ns + c->offset_ns : 0;
     return yeye_cam_feed(e, &f);
 }
+#if defined(SDL_events_h_)
+/* Every event of the caller's loop: true when ev ends this camera
+ * (SDL_EVENT_CAMERA_DEVICE_REMOVED or _DENIED for its ID). Then the feeds
+ * stop and yeye_cam_lost() ends the session: LOST, then FAILED. */
+static inline bool yeye_sdl_camera_event(yeye_tracker* e, yeye_sdl_camera* c, const SDL_Event* ev) {
+    const char* why;
+    if (!ev || c->gone || c->id == 0) return false;
+    if (ev->type == SDL_EVENT_CAMERA_DEVICE_REMOVED) why = "SDL: the camera was removed";
+    else if (ev->type == SDL_EVENT_CAMERA_DEVICE_DENIED) why = "SDL: access to the camera was denied";
+    else return false;
+    if (ev->cdevice.which != c->id) return false;
+    c->gone = 1;
+    (void)yeye_cam_lost(e, why);
+    return true;
+}
+#endif
 #endif
 
 /* ======================================================================= *
@@ -1535,18 +1593,42 @@ static void yeye__map_point(yeye_tracker* e, int eye, float* x, float* y) {
 
 /* --- the loader ---------------------------------------------------------------------- */
 
+#if defined(_WIN32)
+/* A UTF-8 path as UTF-16 for the W functions (the A ones take the ANSI code
+ * page), malloc'd; NULL when it is not UTF-8. */
+static wchar_t* yeye__wide(const char* s) {
+    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s, -1, NULL, 0);
+    wchar_t* w;
+    if (n <= 0) return NULL;
+    w = (wchar_t*)malloc((size_t)n * sizeof *w);
+    if (w && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s, -1, w, n) != n) {
+        free(w);
+        w = NULL;
+    }
+    return w;
+}
+#endif
+
+/* p: UTF-8 on Windows. */
 static void* yeye__dlopen(const char* p) {
 #if defined(_WIN32)
     /* never the current folder, where a data file's neighbor could be
      * planted: a bare name by the safe search, a path with its own folder
      * for its dependencies (as ysp/net.h loads liblsl) */
-    if (strchr(p, '\\') || strchr(p, '/')) {
-        char full[MAX_PATH];
-        DWORD n = GetFullPathNameA(p, (DWORD)sizeof full, full, NULL);
-        if (n == 0 || n >= sizeof full) return NULL;
-        return (void*)LoadLibraryExA(full, NULL, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS | LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR);
+    wchar_t* w = yeye__wide(p);
+    void* h = NULL;
+    if (!w) return NULL;
+    if (wcschr(w, L'\\') || wcschr(w, L'/')) {
+        DWORD n = GetFullPathNameW(w, 0, NULL, NULL);
+        wchar_t* full = n ? (wchar_t*)malloc((size_t)n * sizeof *full) : NULL;
+        if (full && GetFullPathNameW(w, n, full, NULL) < n)
+            h = (void*)LoadLibraryExW(full, NULL, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS | LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR);
+        free(full);
+    } else {
+        h = (void*)LoadLibraryExW(w, NULL, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
     }
-    return (void*)LoadLibraryExA(p, NULL, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+    free(w);
+    return h;
 #else
     return dlopen(p, RTLD_NOW | RTLD_LOCAL);
 #endif
@@ -1572,11 +1654,20 @@ static void* yeye__dlsym(void* h, const char* name) {
 }
 
 /* $name into buf, or NULL. */
+/* The variable as UTF-8 (Windows: read as UTF-16), or NULL. */
 static const char* yeye__env(const char* name, char* buf, size_t cap) {
 #if defined(_WIN32)
-    /* not getenv(): MSVC deprecates it */
-    DWORD n = GetEnvironmentVariableA(name, buf, (DWORD)cap);
-    return n > 0 && n < cap ? buf : NULL;
+    /* not getenv(): MSVC deprecates it, and it gives the ANSI code page */
+    wchar_t wname[64];
+    wchar_t* w;
+    DWORD n;
+    int k;
+    if (MultiByteToWideChar(CP_UTF8, 0, name, -1, wname, 64) <= 0) return NULL;
+    n = GetEnvironmentVariableW(wname, NULL, 0);
+    if (n == 0 || !(w = (wchar_t*)malloc((size_t)n * sizeof *w))) return NULL;
+    k = GetEnvironmentVariableW(wname, w, n) < n ? WideCharToMultiByte(CP_UTF8, 0, w, -1, buf, (int)cap, NULL, NULL) : 0;
+    free(w);
+    return k > 1 ? buf : NULL;
 #else
     const char* v = getenv(name);
     if (!v || !v[0] || strlen(v) >= cap) return NULL;
@@ -6503,6 +6594,22 @@ YEYE__CAM_FN void yeye__ort_env_close(yeye__ort* o) {
     o->mem = o->env = NULL;
 }
 
+/* The table from OrtGetApiBase's answer: YEYE_ERR_SYMBOL for a runtime older
+ * than 1.16 (GetApi(16) gives NULL). o->lib is the caller's. */
+YEYE__CAM_FN int yeye__ort_take(yeye__ort* o, yeye__ort_get_base_t get_base, char* err, size_t n) {
+    const yeye__ort_base* base = get_base();
+    const void* api = base ? base->get_api(YEYE__ORT_API_VERSION) : NULL;
+    if (!api) {
+        snprintf(err, n, "ysp_eye: ONNX Runtime %.20s is older than 1.16 (API version 16), which the webcam backend needs",
+                 base && base->get_version ? base->get_version() : "?");
+        return YEYE_ERR_SYMBOL;
+    }
+    snprintf(o->version, sizeof o->version, "%s", base->get_version ? base->get_version() : "?");
+    /* the table as an array of slots: every member is a function pointer */
+    memcpy(o->fn, api, sizeof o->fn);
+    return YEYE_OK;
+}
+
 /* Loads the library (path, else $YSP_ONNXRUNTIME_PATH, else the platform's
  * names) and its table. lib_out gets the path that loaded. Windows: the
  * name only in the program's own folder, by its full path. System32 has
@@ -6510,7 +6617,8 @@ YEYE__CAM_FN void yeye__ort_env_close(yeye__ort* o) {
  * the safe search finds for a bare name. Any version from 1.16 on: the
  * OrtApi table only grows and keeps its slots, GetApi(16) refuses an older
  * library, and the models' operators are older than 1.16 (only 1.32.0 ran:
- * docs/eye.md). */
+ * docs/eye.md). Paths are UTF-8 on Windows (the W functions; a path over
+ * MAX_PATH loads only in a long-path-aware program). */
 YEYE__CAM_FN int yeye__ort_load(yeye__ort* o, const char* path, char* lib_out, size_t lib_n, char* err, size_t n) {
     static const char* const names[] = {
 #if defined(_WIN32)
@@ -6525,13 +6633,11 @@ YEYE__CAM_FN int yeye__ort_load(yeye__ort* o, const char* path, char* lib_out, s
     const char* tried[6];
     char envbuf[YEYE_PATH_MAX];
     const char* env = yeye__env("YSP_ONNXRUNTIME_PATH", envbuf, sizeof envbuf);
-    int nt = 0, i;
+    int nt = 0, i, rc;
     void* sym;
     yeye__ort_get_base_t get_base;
-    const yeye__ort_base* base;
-    const void* api;
 #if defined(_WIN32)
-    char appdir[MAX_PATH + 32];
+    char* appdir = NULL;
 #endif
     memset(o, 0, sizeof *o);
     if (path && path[0]) tried[nt++] = path;
@@ -6540,12 +6646,32 @@ YEYE__CAM_FN int yeye__ort_load(yeye__ort* o, const char* path, char* lib_out, s
         for (i = 0; names[i]; i++) tried[nt++] = names[i];
 #if defined(_WIN32)
         {
-            DWORD k = GetModuleFileNameA(NULL, appdir, MAX_PATH);
-            char* slash;
-            if (k > 0 && k < MAX_PATH && (slash = strrchr(appdir, '\\')) != NULL) {
-                snprintf(slash + 1, sizeof appdir - (size_t)(slash + 1 - appdir), "onnxruntime.dll");
-                tried[nt++] = appdir;
+            /* the program's folder as UTF-8, however long its path */
+            DWORD cap = MAX_PATH, k = 0;
+            wchar_t* w = NULL;
+            for (;;) {
+                wchar_t* g = (wchar_t*)realloc(w, (size_t)cap * sizeof *w);
+                if (!g) { k = 0; break; }
+                w = g;
+                k = GetModuleFileNameW(NULL, w, cap);
+                if (k == 0 || k < cap) break;
+                if (cap >= 32768) { k = 0; break; }
+                cap *= 2;
             }
+            if (k > 0) {
+                wchar_t* slash = wcsrchr(w, L'\\');
+                int m;
+                if (slash) {
+                    slash[1] = L'\0';
+                    m = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
+                    if (m > 0 && (appdir = (char*)malloc((size_t)m + 16)) != NULL &&
+                        WideCharToMultiByte(CP_UTF8, 0, w, -1, appdir, m, NULL, NULL) == m) {
+                        memcpy(appdir + m - 1, "onnxruntime.dll", 16);
+                        tried[nt++] = appdir;
+                    }
+                }
+            }
+            free(w);
         }
 #endif
     }
@@ -6557,8 +6683,11 @@ YEYE__CAM_FN int yeye__ort_load(yeye__ort* o, const char* path, char* lib_out, s
         size_t k = (size_t)snprintf(err, n, "ysp_eye: ONNX Runtime not found (tried");
         for (i = 0; i < nt && k < n; i++) k += (size_t)snprintf(err + k, n - k, " %s", tried[i]);
         if (k < n) snprintf(err + k, n - k, "); set YSP_ONNXRUNTIME_PATH or run tools/vendor_eye_cam.py");
-        return YEYE_ERR_NOLIB;
     }
+#if defined(_WIN32)
+    free(appdir);
+#endif
+    if (!o->lib) return YEYE_ERR_NOLIB;
     sym = yeye__dlsym(o->lib, "OrtGetApiBase");
     if (!sym) {
         snprintf(err, n, "ysp_eye: %.200s has no OrtGetApiBase: not ONNX Runtime", lib_out ? lib_out : "the library");
@@ -6567,19 +6696,29 @@ YEYE__CAM_FN int yeye__ort_load(yeye__ort* o, const char* path, char* lib_out, s
         return YEYE_ERR_SYMBOL;
     }
     memcpy(&get_base, &sym, sizeof get_base);
-    base = get_base();
-    api = base ? base->get_api(YEYE__ORT_API_VERSION) : NULL;
-    if (!api) {
-        snprintf(err, n, "ysp_eye: ONNX Runtime %.20s is older than 1.16 (API version 16), which the webcam backend needs",
-                 base && base->get_version ? base->get_version() : "?");
+    rc = yeye__ort_take(o, get_base, err, n);
+    if (rc != YEYE_OK) {
         yeye__dlclose(o->lib);
         memset(o, 0, sizeof *o);
-        return YEYE_ERR_SYMBOL;
     }
-    snprintf(o->version, sizeof o->version, "%s", base->get_version ? base->get_version() : "?");
-    /* the table as an array of slots: every member is a function pointer */
-    memcpy(o->fn, api, sizeof o->fn);
-    return YEYE_OK;
+    return rc;
+}
+
+/* path: UTF-8 on Windows, as every path of desc. */
+static FILE* yeye__fopen_rb(const char* path) {
+#if defined(_WIN32)
+    wchar_t* w = yeye__wide(path);
+    FILE* f = NULL;
+#if defined(_MSC_VER)
+    if (w && _wfopen_s(&f, w, L"rb") != 0) f = NULL;   /* fopen() is C4996 under /W4 */
+#else
+    if (w) f = _wfopen(w, L"rb");
+#endif
+    free(w);
+    return f;
+#else
+    return fopen(path, "rb");
+#endif
 }
 
 /* A session from a model file, with `threads` intra-op threads that do not
@@ -6587,7 +6726,7 @@ YEYE__CAM_FN int yeye__ort_load(yeye__ort* o, const char* path, char* lib_out, s
  * would keep a core busy for nothing). sha gets the file's SHA-256. */
 YEYE__CAM_FN int yeye__ort_session(yeye__ort* o, const char* file, int threads, void** session, uint8_t sha[32], char* err,
                                    size_t n) {
-    FILE* f = fopen(file, "rb");
+    FILE* f = yeye__fopen_rb(file);
     long len;
     void* bytes = NULL;
     void* opt = NULL;
@@ -7168,6 +7307,8 @@ typedef struct yeye__camb_t {
     unsigned char  pad0_[64];
     volatile int32_t mid;
     volatile uint32_t fed, refused, dropped;
+    volatile uint32_t gone;        /* yeye_cam_lost(): the camera will not come back */
+    char           gone_why[128];  /* written under the claim before gone      */
     unsigned char  pad1_[64];
     /* the worker */
     yeye__mem64    th;
@@ -7195,6 +7336,10 @@ typedef struct yeye__camb_t {
     int64_t        latency_ns;
     int64_t        stall_ns;       /* desc.silent_ns: a gap this long is a stall */
     int64_t        last_cap;       /* the newest result's capture time          */
+    uint32_t       seen_fed;       /* fed as the reader last saw it, and when   */
+    int64_t        seen_fed_t;
+    int64_t        stalled_since;  /* 0, or seen_fed_t when the stall was seen   */
+    int            gap_counted, told_gone;
     yeye_cam_stats snap;           /* under yeye__mx(e)                        */
 } yeye__camb_t;
 
@@ -7429,7 +7574,6 @@ static int yeye__cam_load(yeye_tracker* e) {
      * the models, the recording and a calibration kept) */
     b->stall_ns = e->d.silent_ns;
     e->d.silent_ns = -1;
-    yeye__st(&e->feed_gate, 1u);
     return YEYE_OK;
 }
 
@@ -7456,66 +7600,101 @@ static void yeye__cam_hex(const uint8_t* d, int n, char* out) {
 }
 
 #if defined(__linux__)
-/* CPU lists as the kernel writes them ("0-3,8"), into a mask. */
-static void yeye__cam_cpulist(const char* path, unsigned long* m, int words) {
-    char buf[512];
-    const char* q = buf;
+/* A CPU list as the kernel writes it ("0-3,8\n") into m, read one byte at
+ * a time: no buffer to cut a number at its end. CPUs past words x bits are
+ * left out. 0 when the file cannot be read or is not a list. */
+static int yeye__cam_cpulist(const char* path, unsigned long* m, int words) {
+    const long bits = 8 * (long)sizeof(unsigned long), cap = (long)words * bits;
     FILE* f = fopen(path, "r");
-    size_t k;
-    if (!f) return;
-    k = fread(buf, 1, sizeof buf - 1, f);
-    fclose(f);
-    buf[k] = '\0';
-    while (*q >= '0' && *q <= '9') {
-        long a = strtol(q, (char**)&q, 10), z = a, c;
-        if (*q == '-') z = strtol(q + 1, (char**)&q, 10);
-        for (c = a; c <= z && c < (long)(words * 8 * (int)sizeof(long)); c++)
-            m[c / (8 * (long)sizeof(long))] |= 1ul << (c % (8 * (long)sizeof(long)));
-        if (*q == ',') q++;
+    long a = -1, v = -1, c;
+    int ch, ok = 1;
+    if (!f) return 0;
+    for (;;) {
+        ch = fgetc(f);
+        if (ch >= '0' && ch <= '9') {
+            v = (v < 0 ? 0 : v) * 10 + (ch - '0');
+            if (v > 1L << 20) { ok = 0; break; }
+        } else if (ch == '-' && v >= 0 && a < 0) {
+            a = v;
+            v = -1;
+        } else if (ch == ',' || ch == '\n' || ch == EOF) {
+            if (v >= 0) {
+                long lo = a >= 0 ? a : v;
+                for (c = lo; c <= v && c < cap; c++) m[c / bits] |= 1ul << (c % bits);
+            } else if (a >= 0) {
+                ok = 0;
+            }
+            a = v = -1;
+            if (ch != ',') break;
+        } else {
+            ok = 0;
+            break;
+        }
     }
+    fclose(f);
+    return ok;
 }
+
+static int yeye__tids(int32_t* out, int cap);
 
 /* The connect helper's CPUs before it makes the worker and the runtime's
  * pools, which inherit them (Linux only: Windows gives a new thread the
  * process's mask; macOS pins nothing). The helper has the opener's mask.
- * An opener narrower than the main thread (a frame thread pinned with
- * yrt_thread_pin()) is left alone: the helper takes the main thread's CPUs
- * without the opener's. An opener that is the main thread and pinned to
- * one CPU: every online CPU but that one and the isolated ones. Else the
- * mask stays. Writes what it chose into txt. */
-static void yeye__cam_affinity(char* txt, size_t n) {
+ * want (desc.cam.cpus), when it has a CPU, is taken as it is: -1 when the
+ * kernel refuses it. Else the CPUs of the process's threads, without the
+ * opener's and the isolated ones: never a CPU the process was not given (a
+ * taskset at launch, a cgroup), only ones some thread of it may run on.
+ * None left: the mask stays. Writes what it chose into txt. */
+static int yeye__cam_affinity(const uint64_t* want, char* txt, size_t n) {
     enum { W = 1024 / (8 * sizeof(unsigned long)) };
-    unsigned long self[W], mainm[W], f[W], iso[W];
-    int i, nself = 0, nf = 0, narrow = 0;
+    const int bits = 8 * (int)sizeof(unsigned long);
+    unsigned long self[W], f[W], iso[W], t[W];
+    int32_t tids[1024];
+    int i, k, nself = 0, nf = 0, nt, have_want = 0, iso_ok;
+    const char* note;
     memset(self, 0, sizeof self);
-    memset(mainm, 0, sizeof mainm);
+    memset(f, 0, sizeof f);
     memset(iso, 0, sizeof iso);
-    snprintf(txt, n, "inherited");
-    if (syscall(SYS_sched_getaffinity, 0, sizeof self, self) < 0 ||
-        syscall(SYS_sched_getaffinity, (long)getpid(), sizeof mainm, mainm) < 0)
-        return;
-    for (i = 0; i < W; i++) {
-        unsigned long u = self[i];
-        for (; u; u &= u - 1) nself++;
-        if (mainm[i] & ~self[i]) narrow = 1;
-    }
-    if (narrow) {
-        for (i = 0; i < W; i++) f[i] = (mainm[i] | self[i]) & ~self[i];
-    } else if (nself == 1) {
+    for (i = 0; i < 1024; i++)
+        if (want[i / 64] >> (i % 64) & 1u) { f[i / bits] |= 1ul << (i % bits); have_want = 1; }
+    if (have_want) {
+        if (syscall(SYS_sched_setaffinity, 0, sizeof f, f) < 0) {
+            snprintf(txt, n, "desc.cam.cpus: the kernel refused it (none of its CPUs allowed)");
+            return -1;
+        }
         memset(f, 0, sizeof f);
-        yeye__cam_cpulist("/sys/devices/system/cpu/online", f, W);
-        yeye__cam_cpulist("/sys/devices/system/cpu/isolated", iso, W);
-        for (i = 0; i < W; i++) f[i] &= ~(self[i] | iso[i]);
-    } else {
-        return;
+        if (syscall(SYS_sched_getaffinity, 0, sizeof f, f) > 0)
+            for (i = 0; i < W; i++) for (t[0] = f[i]; t[0]; t[0] &= t[0] - 1) nf++;
+        snprintf(txt, n, "%d CPUs, desc.cam.cpus as the kernel allows it", nf);
+        return 0;
     }
+    snprintf(txt, n, "inherited");
+    if (syscall(SYS_sched_getaffinity, 0, sizeof self, self) < 0) return 0;
+    for (i = 0; i < W; i++) for (t[0] = self[i]; t[0]; t[0] &= t[0] - 1) nself++;
+    /* the union of the threads' masks; more threads than tids holds only
+     * leaves CPUs out */
+    nt = yeye__tids(tids, 1024);
+    for (k = 0; k < nt; k++) {
+        memset(t, 0, sizeof t);
+        if (syscall(SYS_sched_getaffinity, (long)tids[k], sizeof t, t) < 0) continue;
+        for (i = 0; i < W; i++) f[i] |= t[i];
+    }
+    iso_ok = yeye__cam_cpulist("/sys/devices/system/cpu/isolated", iso, W);
+    note = iso_ok ? "; cgroup-v2 isolated partitions not checked" : "; isolated CPUs unreadable";
     for (i = 0; i < W; i++) {
-        unsigned long u = f[i];
-        for (; u; u &= u - 1) nf++;
+        f[i] &= ~(self[i] | iso[i]);
+        for (t[0] = f[i]; t[0]; t[0] &= t[0] - 1) nf++;
     }
-    if (nf == 0) { snprintf(txt, n, "inherited: no CPU besides the opener's"); return; }
-    if (syscall(SYS_sched_setaffinity, 0, sizeof f, f) < 0) { snprintf(txt, n, "inherited: the kernel refused"); return; }
-    snprintf(txt, n, "%d CPUs, without the opener's %d", nf, nself);
+    if (nf == 0) {
+        snprintf(txt, n, "inherited: no CPU of the process's threads besides the opener's %d%s", nself, note);
+        return 0;
+    }
+    if (syscall(SYS_sched_setaffinity, 0, sizeof f, f) < 0) {
+        snprintf(txt, n, "inherited: the kernel refused %d CPUs", nf);
+        return 0;
+    }
+    snprintf(txt, n, "%d CPUs: the process's threads', without the opener's %d%s", nf, nself, note);
+    return 0;
 }
 #endif
 
@@ -7528,13 +7707,23 @@ static int yeye__cam_connect(yeye_tracker* e, yeye_info* info) {
     yeye__cam_net* nt = (yeye__cam_net*)calloc(1, sizeof *nt);
     int64_t t;
     int rc, i;
-    char aff[96];
+    char aff[160];
+    if (yeye__ld(&b->gone)) {
+        /* yeye_cam_lost(): nothing to reload the models for */
+        snprintf(e->err, sizeof e->err, "ysp_eye: the camera is gone: %.200s", b->gone_why);
+        free(nt);
+        return YEYE__FATAL;
+    }
     if (!nt) { snprintf(e->err, sizeof e->err, "ysp_eye: no memory for the webcam's models"); return YEYE_ERR_STATE; }
 #if defined(__linux__)
     /* before the runtime makes its pools: they and the worker inherit it */
-    yeye__cam_affinity(aff, sizeof aff);
+    if (yeye__cam_affinity(b->cd.cpus, aff, sizeof aff) != 0) {
+        snprintf(e->err, sizeof e->err, "ysp_eye: %s", aff);
+        free(nt);
+        return YEYE__FATAL;
+    }
 #else
-    snprintf(aff, sizeof aff, "the process's");
+    snprintf(aff, sizeof aff, "%s", "the process's (desc.cam.cpus is Linux only)");
 #endif
     nt->ort = b->ort;
     rc = yeye__ort_env_open(&nt->ort, e->err, sizeof e->err);
@@ -7560,6 +7749,10 @@ static int yeye__cam_connect(yeye_tracker* e, yeye_info* info) {
     yeye__cam_smooth_reset(&b->tr.sm);
     b->r_head = b->r_tail = 0;
     b->told = 0;
+    b->seen_fed = yeye__ld(&b->fed);
+    b->seen_fed_t = yeye__now(e);
+    b->stalled_since = 0;
+    b->gap_counted = 0;
     if (!yeye__cam_start(e)) {
         snprintf(e->err, sizeof e->err, "ysp_eye: the webcam's worker thread did not start");
         b->net = NULL;
@@ -7610,6 +7803,13 @@ static int yeye__cam_alive(yeye_tracker* e) {
         b->told = 1;
         yeye__text(e, yeye__now(e), "error", b->werr);
     }
+    if (yeye__ld(&b->gone)) {
+        if (!b->told_gone) {
+            b->told_gone = 1;
+            yeye__text(e, yeye__now(e), "camera", b->gone_why);
+        }
+        return 0;
+    }
     return yeye__ld(&b->running) && !yeye__ld(&b->failed);
 }
 
@@ -7638,10 +7838,25 @@ static int yeye__cam_point_of(const yeye__camb_t* b, int64_t t) {
 
 static int yeye__cam_read(yeye_tracker* e, yeye__item* out, int cap) {
     yeye__camb_t* b = yeye__camb(e);
-    uint32_t head = yeye__ld(&b->r_head);
+    uint32_t head = yeye__ld(&b->r_head), fed = yeye__ld(&b->fed);
     int64_t now = yeye__now(e);
     float nan = NAN;
-    int n = 0;
+    int n = 0, changed = 0;
+    /* a stall is seen while it lasts, from the feeds (a camera that is gone
+     * sends no next frame to end it) */
+    if (fed != b->seen_fed) {
+        b->seen_fed = fed;
+        b->seen_fed_t = now;
+        if (b->stalled_since) { b->stalled_since = 0; changed = 1; }
+    } else if (!b->stalled_since && b->stall_ns > 0 && now - b->seen_fed_t > b->stall_ns) {
+        char line[96];
+        b->stalled_since = b->seen_fed_t;
+        b->stalls++;
+        b->gap_counted = 1;
+        changed = 1;
+        snprintf(line, sizeof line, "no frame fed for %.1f s", (double)(now - b->seen_fed_t) / 1e9);
+        yeye__text(e, now, "stall", line);
+    }
     while (b->r_tail != head && n < cap) {
         const yeye__cam_res* r = &b->ring[b->r_tail % YEYE__CAM_RING];
         yeye__item* it = &out[n++];
@@ -7674,8 +7889,9 @@ static int yeye__cam_read(yeye_tracker* e, yeye__item* out, int cap) {
             g.i64[0] = b->last_cap;
             g.i64[1] = r->t_ns;
             yeye__rec(e, (uint16_t)YEYE_REC_GAP, now, &g);
-            b->stalls++;
+            if (!b->gap_counted) b->stalls++;   /* ended before the reader saw it */
         }
+        b->gap_counted = 0;
         if (r->t_ns > b->last_cap) b->last_cap = r->t_ns;
         it->tracked = b->have_kernel ? (uint32_t)(YEYE_LEFT | YEYE_RIGHT) : 0u;
         /* the calibration's frames, placed by their capture time */
@@ -7727,10 +7943,11 @@ static int yeye__cam_read(yeye_tracker* e, yeye__item* out, int cap) {
         b->latency_ns = now - r->t_ns;
         yeye__st(&b->r_tail, b->r_tail + 1u);
     }
-    if (n > 0) {
+    if (n > 0 || changed) {
         yeye_cam_stats* o = &b->snap;
         int k;
         yeye__lock(yeye__mx(e));
+        o->stalled_since = b->stalled_since;
         o->processed = b->processed;
         o->faces = b->faces;
         o->lost = yeye__ld(&b->r_lost);
@@ -7972,9 +8189,10 @@ static int yeye__cam_claim(yeye_tracker* e) {
         if (i >= 64) yeye__nap(YRT_US(50));
     }
     /* nothing of the instance is read before this: under the claim, a
-     * close or an open waits, and only a WEBCAM load opens the gate */
+     * close waits for this call, and the core sets 3 only for an open
+     * WEBCAM instance */
     gate = yeye__ld(&e->feed_gate);
-    if (gate == 1u && e->be == (const void*)&yeye__webcam) return YEYE_OK;
+    if (gate == 3u) return YEYE_OK;
     (void)yeye__xchg(&e->feed_claim, 0);
     return gate == 0u ? YEYE_ERR_STATE : YEYE_ERR_NA;
 }
@@ -7984,9 +8202,13 @@ YEYE_API int yeye_cam_feed(yeye_tracker* e, const yeye_frame* f) {
     yeye__cam_slot* s;
     int r, g, bl, bpp, y, rc;
     size_t row;
-    if (!e) return YEYE_ERR_NA;
+    if (!e) return YEYE_ERR_STATE;
     if ((rc = yeye__cam_claim(e)) != YEYE_OK) return rc;
     b = yeye__camb(e);
+    if (yeye__ld(&b->gone)) {
+        (void)yeye__xchg(&e->feed_claim, 0);
+        return YEYE_ERR_STATE;
+    }
     rc = yeye__cam_frame_check(f, b->cd.max_w, b->cd.max_h);
     if (rc != YEYE_OK) {
         yeye__st(&b->refused, b->refused + 1u);
@@ -8015,7 +8237,8 @@ YEYE_API int yeye_cam_feed(yeye_tracker* e, const yeye_frame* f) {
 YEYE_API int yeye_cam_stats_get(yeye_tracker* e, yeye_cam_stats* out) {
     yeye__camb_t* b;
     int rc;
-    if (!e || !out) return YEYE_ERR_NA;
+    if (!e) return YEYE_ERR_STATE;
+    if (!out) return YEYE_ERR_ARG;
     if ((rc = yeye__cam_claim(e)) != YEYE_OK) return rc;
     b = yeye__camb(e);
     yeye__lock(yeye__mx(e));
@@ -8028,6 +8251,20 @@ YEYE_API int yeye_cam_stats_get(yeye_tracker* e, yeye_cam_stats* out) {
     return YEYE_OK;
 }
 
+YEYE_API int yeye_cam_lost(yeye_tracker* e, const char* why) {
+    yeye__camb_t* b;
+    int rc;
+    if (!e) return YEYE_ERR_STATE;
+    if ((rc = yeye__cam_claim(e)) != YEYE_OK) return rc;
+    b = yeye__camb(e);
+    if (!yeye__ld(&b->gone)) {
+        snprintf(b->gone_why, sizeof b->gone_why, "%s", why && why[0] ? why : "yeye_cam_lost()");
+        yeye__st(&b->gone, 1u);
+    }
+    (void)yeye__xchg(&e->feed_claim, 0);
+    return YEYE_OK;
+}
+
 static const yeye__backend* yeye__backend_of(int backend) {
     switch (backend) {
     case YEYE_BACKEND_EYELINK:    return &yeye__eyelink;
@@ -8035,6 +8272,16 @@ static const yeye__backend* yeye__backend_of(int backend) {
     case YEYE_BACKEND_PUPIL_CORE: return &yeye__pupil_core;
     case YEYE_BACKEND_WEBCAM:     return &yeye__webcam;
     default:                      return NULL;
+    }
+}
+
+/* The feed gate's value while open (docs/eye.md, "The feed gate"): each
+ * backend with a feed function has its own, the rest share 2. The core
+ * sets it once the instance is whole (after its locks), never the load. */
+static uint32_t yeye__gate_of(int backend) {
+    switch (backend) {
+    case YEYE_BACKEND_WEBCAM:     return 3u;
+    default:                      return 2u;
     }
 }
 
@@ -9082,7 +9329,7 @@ YEYE_API bool yeye_open(yeye_tracker* e, const yeye_desc* desc) {
     if (!e) return false;
     /* A feeder may run across a close and this open, so the claim is not
      * touched: a feeder that holds it reads only the gate, which stays 0
-     * until a WEBCAM load has finished, and a feeder that then sees 1 holds
+     * until the open below has finished, and a feeder that then sees 3 holds
      * the claim alone. The claim's 0 comes from a zeroed or closed handle. */
     yeye__st(&e->feed_gate, 0u);
     memset(e, 0, offsetof(yeye_tracker, feed_claim));
@@ -9149,7 +9396,7 @@ YEYE_API bool yeye_open(yeye_tracker* e, const yeye_desc* desc) {
     yeye__set_state(e, YEYE_OPENING, YEYE_WHY_START);
     e->next_try = yeye__now(e);
     e->started = 1;
-    if (desc->backend != YEYE_BACKEND_WEBCAM) yeye__st(&e->feed_gate, 2u);
+    yeye__st(&e->feed_gate, yeye__gate_of(desc->backend));
     yeye__publish(e);
     if (e->d.manual) return true;
 #if defined(_WIN32)
@@ -9181,10 +9428,10 @@ YEYE_API bool yeye_open(yeye_tracker* e, const yeye_desc* desc) {
     }
 #endif
     if (!e->have_thread) {
+        be->unload(e);   /* it waits for a feed in progress, before the locks go */
+        yeye__st(&e->feed_gate, 0u);
         yeye__lock_free(yeye__qmx(e));
         yeye__lock_free(yeye__mx(e));
-        be->unload(e);
-        yeye__st(&e->feed_gate, 0u);
         e->started = 0;
         YEYE__FAIL("the reader thread did not start");
     }

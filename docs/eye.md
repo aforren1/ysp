@@ -688,7 +688,12 @@ At open, the backend loads the runtime from `desc.lib_path`, else
 `libonnxruntime.so`; `libonnxruntime.dylib`). On Windows the name is only
 tried in the program's own folder, by its full path: System32 has Windows
 ML's own `onnxruntime.dll`, another build of another version, which a
-search by name finds. It reads the models from `cam.model_dir`, else
+search by name finds. Windows paths (`desc.lib_path`,
+`$YSP_ONNXRUNTIME_PATH`, `cam.model_dir`) are UTF-8 and go through the W
+functions; the program's folder comes from `GetModuleFileNameW()` with a
+buffer that grows. A DLL path longer than `MAX_PATH` still loads only in
+a long-path-aware program. This code compiles in CI only; no Windows
+machine ran it. It reads the models from `cam.model_dir`, else
 `$YSP_EYE_CAM_MODELS`. The runtime must be 1.16 or later (the backend asks
 for API version 16; `GetApi(16)` refuses an older library). A later one is
 accepted: the `OrtApi` table only grows and keeps every slot, and the
@@ -712,12 +717,13 @@ than 1.16. Only 1.32.0 ran. The version goes into `yeye_info.lib`.
 | The clock | The capture time is on the ysp_rt clock. The SDL glue converts SDL's `timestampNS` with one offset: the narrowest of 32 bracketed reads of `SDL_GetTicksNS()` against `yrt_now_ns()`, which `yeye_sdl_camera_sync()` takes once after `SDL_OpenCamera()` | SDL 3.4.18 (`src/camera/SDL_camera.c`, `SDL_CameraThreadIterate`) rebases every device time on its own tick: `timestampNS = (device_time - base) + adjust`, where `adjust` is `SDL_GetTicksNS()` when the first frame was acquired and `base` that frame's device time. On Linux the device time is V4L2's `buf.timestamp` (CLOCK_MONOTONIC for uvcvideo), and `SDL_GetTicksNS()` reads CLOCK_MONOTONIC_RAW (`src/timer/unix/SDL_systimer.c`); ysp_rt reads CLOCK_MONOTONIC. The differences between frames are on CLOCK_MONOTONIC, so the glue converts only the base, once. Windows (Media Foundation's sample time in 100 ns) and macOS (CoreMedia's presentation time) go through the same rebase |
 | What the clock does not see | Every SDL time stamp is late by the first frame's delivery delay (its acquisition minus its V4L2 time), a constant per open | SDL keeps no other copy of the device time. The flash loopback measures the sum of this, the camera's exposure and transfer, and the display's lag, per open. The constant includes how long the first frame sat in V4L2's queue before SDL took it |
 | Where SDL stamps at acquisition | Three paths have no device time: V4L2's read() I/O fallback (`SDL_camera_v4l2.c`:153, "oh well, close enough"), PipeWire before 1.0.5 (`SDL_camera_pipewire.c`:600-602) and a disconnected camera's zombie frames (`SDL_camera.c`:207). There every stamp is `SDL_GetTicksNS()` when SDL took the frame (the rebase is then the identity), so each frame carries its own delivery jitter, and the stamps are on CLOCK_MONOTONIC_RAW. The glue's one offset then drifts against ysp_rt (CLOCK_MONOTONIC) by NTP's frequency correction: 10 ppm is 36 ms an hour | Not fixed in the glue: on the usual path (V4L2 with mmap) the differences are on CLOCK_MONOTONIC, and a second sync would add the drift it removes elsewhere. A run on such a path calls `yeye_sdl_camera_sync()` again at each block, or reopens the camera |
-| A stalled feed | A gap between frames longer than `desc.silent_ns` (1 s) is a stall: a GAP record (i64[0] the last frame's capture time, i64[1] the next one's) and `yeye_cam_stats.stalls`. The state stays RUNNING: no LOST, no reconnect, the models stay loaded, the recording stays on, and a calibration goes on (targets whose windows fell in the stall get fewer frames or none, and RESULT says so: result 1, or "too few frames" under 7 of 13). LOST is left for the worker's failure (an ONNX Runtime error) | The frames stop when the caller's loop or camera does, not a link. As v0.2.0 first had it, a 2 s pause reloaded the three sessions (about a second), aborted the calibration and left the recording off. A stall is visible in the data as the GAP |
+| A stalled feed | No frame fed for longer than `desc.silent_ns` (1 s) is a stall, seen while it lasts: the reader counts it in `yeye_cam_stats.stalls`, sets `yeye_cam_stats.stalled_since` (the time of the last frame fed) and writes a "stall" TEXT record at once; when frames come back it writes a GAP record (i64[0] the last frame's capture time, i64[1] the next one's) and clears `stalled_since`, with no second count. The state stays RUNNING: no LOST, no reconnect, the models stay loaded, the recording stays on, and a calibration goes on. A stall during a calibration costs targets: those whose windows fell in it get fewer frames or none, and the caller sees only RESULT's result 1 and its message ("too few frames with a face: 7 of 13 targets" when the fit fails under 7). LOST is left for the worker's failure (an ONNX Runtime error) and for a camera that is gone (next row) | The frames stop when the caller's loop or camera does, not a link. As v0.2.0 first had it, a 2 s pause reloaded the three sessions (about a second), aborted the calibration and left the recording off. The first fix wrote the GAP only when the next frame came, so a camera that never came back left RUNNING with 0 stalls: the stall is now seen from the feed count, not from the next frame |
+| A camera that is gone | `yeye_cam_lost(e, why)` from any thread (the caller, or the SDL glue's `yeye_sdl_camera_event()` on `SDL_EVENT_CAMERA_DEVICE_REMOVED` or `_DENIED` for its camera's ID): feeds return `YEYE_ERR_STATE`, the state goes LOST at the next reader step (a "camera" TEXT record with why) and FAILED at the next connect try (`desc.retry_ns`, 1 s; measured 1016 ms), with why in `yeye_error()`. The connect refuses at once, so the models are not loaded again. A new `yeye_open()` clears it. After a removal, the glue feeds nothing more: SDL hands out black zombie frames at the requested rate, stamped with `SDL_GetTicksNS()` (SDL 3.4.18 `SDL_camera.c`, `ZombieAcquireFrame`) | SDL keeps a removed camera alive with zombie frames so an app that ignores the event keeps running; fed to the backend, they would read as a camera with no face, and no stall would show. A stall alone cannot tell a camera that is gone from one that pauses |
 | Threads | One worker thread per instance runs the four stages. The connect helper (SCHED_OTHER, under the no-real-time filter on Linux) creates the ONNX Runtime environment and sessions and starts the worker with explicit SCHED_OTHER attributes. Each session has 2 intra-op threads by default (`cam.threads`; with 1 a frame takes 46 ms, over a 30 fps camera's 33 ms: "Webcam: results"), inter-op 1, and `session.intra_op.allow_spinning` 0 | `read()` must return at once, so inference cannot run on the reader. ONNX Runtime starts its pool threads when it creates a session; they inherit the creator's policy, and a busy inherited SCHED_FIFO thread froze the Linux rig once (CLAUDE.md). On the helper they inherit SCHED_OTHER and the filter. The worker never elevates: inference is throughput work, and on an elevated worker the runtime's pool threads would compete with the frame thread. Spinning off: a spinning pool thread holds a core between frames |
-| CPU affinity | Linux: the connect helper sets its own CPUs before it makes the runtime's pools and the worker, which inherit them. An opener narrower than the main thread (a frame thread after `yrt_thread_pin()`) is left out: the helper takes the main thread's CPUs without the opener's. An opener that is the main thread and pinned to one CPU: every online CPU but that one and the isolated ones (`/sys/devices/system/cpu/isolated`). An opener with the main thread's mask: unchanged. A TEXT record "cpus" says which. The reader keeps the opener's CPUs (it did before; every backend's reader does). Windows: a new thread gets the process's mask, not its creator's, so nothing is done. macOS pins nothing | `PTHREAD_EXPLICIT_SCHED` sets the policy, not the CPUs: before this, a pinned opener put the worker and both pools on the frame thread's core. ONNX Runtime's own affinity option takes one list per pool thread; inheritance needs none. Left open: the reader on the frame thread's CPU. It is elevated and runs a few microseconds per 500 us poll (with the fit moved off it); moving it is a change for every backend, so it waits for a measurement on the rig. The fallback for a pinned main thread can widen a `taskset` mask given at launch, which the kernel does not keep apart from the thread's own |
+| CPU affinity | Linux: the connect helper sets its own CPUs before it makes the runtime's pools and the worker, which inherit them. `cam.cpus` (a CPU set) wins when it names a CPU; a set the kernel refuses (no CPU of it allowed) fails the connect. Else the default: the union of the CPUs of the process's threads (`/proc/self/task`), without the opener's and the isolated ones (`/sys/devices/system/cpu/isolated`). None left: the opener's CPUs stay. A TEXT record "cpus" says which, and says so when the isolated list cannot be read; cgroup-v2 isolated partitions are not in that list and are not checked. The reader keeps the opener's CPUs (it did before; every backend's reader does). Windows: a new thread gets the process's mask, not its creator's, so nothing is done; macOS pins nothing; `cam.cpus` is ignored there | `PTHREAD_EXPLICIT_SCHED` sets the policy, not the CPUs: before this, a pinned opener put the worker and both pools on the frame thread's core. The first fix took every online CPU when the main thread was pinned to one, which left a launch-time restriction: `taskset -c 5` put the pools on 0-4,6-19, and `taskset -c 2,3` with main pinned to 2 on 0-1,3-19. Once main is pinned, the header cannot see the launch mask; the threads' masks are the CPUs it knows the process may use. So the default never leaves the process's set, and `cam.cpus` is there for the caller who knows better. A thread pinned to a CPU for other work (an audio thread) adds that CPU to the union. Tested in child processes: the process on {5}: {5} kept; on {2,3} with main pinned to 2 and another thread on both: {3}; every thread on {2}: {2} kept; `cam.cpus` {4}: {4}; a CPU the machine lacks: refused. Left open: the reader on the frame thread's CPU. It is elevated and runs a few microseconds per 500 us poll (with the fit moved off it); moving it is a change for every backend, so it waits for a measurement on the rig |
 | Memory | The frame buffers (three of `cam.max_w` x `max_h` x 4 bytes: 11 MB at the default 1280 x 720), the tensors, the calibration rows and the model bytes come from one allocation at `yeye_open()` (load) and one at each connect (the runtime's sessions); nothing allocates per frame in the header. ONNX Runtime's CPU arena reuses its buffers after the first run; the inputs and outputs are bound to the backend's own buffers | Minimize allocations in the hot loop. The 256 KB backend block cannot hold three frames |
 | Profiling | Each frame's stage times (wait, detector, landmarks, strip, embedding, and the worker's total) go into a `YEYE_REC_CAM` record and into per-stage histograms (`yeye_cam_stats_get()`: mean, p50, p99, max) | The pipeline's cost decides the frame rate, and the frame budget is measured, not assumed |
-| Calibration | Through the `yeye_cal` API, no drawing here. CALIBRATE shows saccade.js's 13 targets (a 3 x 3 grid at 5, 50 and 95 % and four at 27.5 and 72.5 %) in display pixels of `desc.screen_w` x `screen_h`; each target 1 s to settle and 0.5 s to capture (`cam.settle_ns`, `cam.capture_ns`). A frame belongs to a target by its capture time. At the end the ridge is fitted (every frame a row, the weights rescaled to mean 1, targets centered, lambda 3) on the worker, between frames, and the state is RESULT; a new procedure asked for while a fit runs ends FAILED with `YEYE_ERR_BUSY`. `cam.max_rows` is at most 8192: the fit is 128 x 128 / 2 multiply-adds a row, 21.2 to 22.3 ms at 8192 rows on an i5-14500 (unit test, -O2, 8 runs, load average 2): the worker's one pause, about one frame at 30 fps. A frame whose embedding is not finite is left out; a weight that is not finite counts 0 for its frame; `yeye_cal_accept()` puts the map in use (DONE), `yeye_cal_stop()` keeps the old one | saccade.js's defaults (`grids.ts`: `defaultGrid13`, `FRAME_LAMBDA`, `fitRidge`). The capture time, not the arrival, places a frame: the camera's latency would otherwise put a saccade's frames on the next target. The fit ran on the elevated reader first: at the old bound of a million rows, seconds of SCHED_FIFO compute on a kernel without RT throttling. A NaN weight that reset its target's weights would let one bad frame change how the others count |
+| Calibration | Through the `yeye_cal` API, no drawing here. CALIBRATE shows saccade.js's 13 targets (a 3 x 3 grid at 5, 50 and 95 % and four at 27.5 and 72.5 %) in display pixels of `desc.screen_w` x `screen_h`; each target 1 s to settle and 0.5 s to capture (`cam.settle_ns`, `cam.capture_ns`). A frame belongs to a target by its capture time. At the end the ridge is fitted (every frame a row, the weights rescaled to mean 1, targets centered, lambda 3) on the worker, between frames, and the state is RESULT; a new procedure asked for while a fit runs is refused by the backend with `YEYE_ERR_BUSY`, which the core turns into a FAILED procedure (`yeye_cal.state` FAILED, result -1, `yeye_stats.last_result` `YEYE_ERR_BUSY`); `yeye_cal_start()` itself returned `YEYE_OK`, as it only queues the request. `cam.max_rows` is at most 8192: the fit is 128 x 128 / 2 multiply-adds a row, 21.2 to 22.3 ms at 8192 rows on an i5-14500 (unit test, -O2, 8 runs, load average 2): the worker's one pause, about one frame at 30 fps. A frame whose embedding is not finite is left out; a weight that is not finite counts 0 for its frame; `yeye_cal_accept()` puts the map in use (DONE), `yeye_cal_stop()` keeps the old one | saccade.js's defaults (`grids.ts`: `defaultGrid13`, `FRAME_LAMBDA`, `fitRidge`). The capture time, not the arrival, places a frame: the camera's latency would otherwise put a saccade's frames on the next target. The fit ran on the elevated reader first: at the old bound of a million rows, seconds of SCHED_FIFO compute on a kernel without RT throttling. A NaN weight that reset its target's weights would let one bad frame change how the others count |
 | Validation | VALIDATE shows saccade.js's separate 9-point grid (15, 50 and 85 %) with the same timing, and reports at RESULT the error of each target's mean gaze: `err_mean` and `err_max` in degrees when `cam.ppd` (display pixels per degree) is set, the pixels in the message | `yeye_cal` has the fields. saccade.js reports the error of the mean gaze too (`scorePoint`) |
 | Gaze | One point per frame, in both eye slots, display pixels (`YEYE_UNITS_SCREEN_PX`), `q` the frame's weight, `t` the capture time; NaN with the eye flags clear when there is no face or no map | The strip spans both eyes; the model gives one point. A sample per frame with or without gaze keeps the frame rate and the face's loss visible in the stream |
 | `desc` | One new field, `desc.cam`, a pointer to a `yeye_cam_desc`; NULL takes its defaults | The contract says a backend adds no field to a public struct. The webcam needs a model folder, a frame size bound and calibration timing, which no other backend has; one pointer keeps the rest out of `yeye_desc` |
@@ -725,47 +731,58 @@ than 1.16. Only 1.32.0 ran. The version goes into `yeye_info.lib`.
 
 ### The feed gate
 
-`yeye_cam_feed()` and `yeye_cam_stats_get()` reach into the backend's
-state from the caller's threads, across `yeye_close()` and a reopen. They
-follow the rules the mouse backend (branch `eye-mouse`) uses, so the two
-share one mechanism when the branches merge:
+`yeye_cam_feed()`, `yeye_cam_stats_get()` and `yeye_cam_lost()` reach into
+the backend's state from the caller's threads, across `yeye_close()` and a
+reopen. They follow the rules the mouse backend (branch `eye-mouse`) uses,
+in the same code shape, so the two share one mechanism when the branches
+merge:
 
 1. Two fields outside `bmem`, last in `yeye_tracker`: `feed_claim` (an
    `int32_t`, taken with an atomic exchange) and `feed_gate` (a
-   `uint32_t`: 0 closed, 1 open as WEBCAM, 2 open as another backend).
+   `uint32_t`: 0 closed, 1 open as MOUSE, 2 open as a backend without a
+   feed, 3 open as WEBCAM).
 2. The caller takes the claim first (64 tries, then 50 us naps, about 5 ms
    in all, then `YEYE_ERR_BUSY`: a feed holds it for its copy), then reads
-   the gate. It reads nothing else of the instance before the gate says
-   that `bmem` is the webcam's. On any other value it gives the claim back
-   and returns (`YEYE_ERR_NA` for 2, `YEYE_ERR_STATE` for 0).
-3. The webcam's load sets the gate to 1 as its last step. The core sets 2
-   for every other backend when an open succeeds.
+   the gate. It reads nothing else of the instance before the gate has its
+   own value, 3 (not `e->be` either). On any other value it gives the
+   claim back and returns (`YEYE_ERR_STATE` for 0, `YEYE_ERR_NA` else).
+   A NULL handle is `YEYE_ERR_STATE`, as for the mouse.
+3. The core, not the backend's load, sets the gate (`yeye__gate_of()`)
+   once the instance is whole: after the load and after its locks are
+   made. `yeye_cam_stats_get()` takes `yeye__mx` under the claim, so a
+   gate set before the lock existed would let it lock a mutex that
+   `pthread_mutex_init()` is still writing (on Windows, a zeroed
+   CRITICAL_SECTION reads as held).
 4. The unload sets the gate to 0, then takes the claim (spinning, then
    50 us naps, with no time-out) and gives it back, then frees the
-   frames. The core sets 0 after every unload.
+   frames. The core sets 0 after every unload, and frees the locks only
+   after it: on the reader-thread failure path too.
 5. `yeye_open()` sets the gate to 0 and clears the instance up to
    `feed_claim`. It never writes the claim and does not wait for it: a
    feeder that holds the claim reads only the gate, which stays 0 until
-   the WEBCAM load ends, and a feeder that then reads 1 holds the claim
-   alone, with the load's stores visible (release on the gate, acquire
-   on the claim and the gate).
+   the open has finished, and a feeder that then reads 3 holds the claim
+   alone, with the open's stores visible (release on the gate, acquire on
+   the claim and the gate).
 6. The handle is zeroed before its first open (static storage, calloc)
    or was closed. Only then is the claim 0 with no feeder. An open
    cannot tell uninitialized memory from a held claim, so it does not
    try; on a handle that was never zeroed, feeds may return
-   `YEYE_ERR_BUSY` forever, and no state is written.
+   `YEYE_ERR_BUSY` forever, no state is written, and a WEBCAM close (rule
+   4) spins forever on the garbage claim.
 7. The close waits for a feed in progress without a limit (rule 4).
 
-A feed that saw 1 under the claim is done before the unload holds the
+A feed that saw 3 under the claim is done before the unload holds the
 claim, and any later feed sees 0: the claim's exchanges are in one total
 order. `test_eye_cam` parks a feed across a close (the close waits 50 ms
-for it), races about 150,000 feeds against a close under ASan, holds the
+for it), races about 200,000 feeds against a close under ASan, holds the
 claim across an open (an open refused before the load returns at once
 and leaves the claim to its holder; a failed WEBCAM load's unload waits
-200 ms for the holder, rule 4), and runs a feeder across a close and a reopen on ONNX
-Runtime. A first version of rule 5 held the claim while it cleared the
-instance and failed after 1 s on a claim it could not get; eye-mouse's
-rule replaced it, so one `yeye_open()` serves both backends.
+200 ms for the holder, rule 4), and runs a feeder across a close and a
+reopen on ONNX Runtime. Earlier versions: rule 5 first held the claim
+while it cleared the instance and failed after 1 s on a claim it could
+not get; the WEBCAM load set the gate (to 1) itself, before the core made
+the locks; and the feed checked `e->be` beside the gate. The re-checks of
+eye-mouse and of this branch replaced all three.
 
 ### How-to: run the example
 
@@ -786,9 +803,13 @@ build/linux/eye_webcam --lib third_party/onnxruntime/linux_x64/libonnxruntime.so
    when `--ppd` is set.
 4. Push Esc to stop a procedure, and again to quit. The frame counts and
    the stage times print.
+5. If the camera is unplugged, the example prints "camera: removed" and
+   quits; the tracker has gone LOST (then FAILED, "A camera that is
+   gone").
 
-In C, the same steps are `yeye_sdl_camera_sync()` once after
-`SDL_OpenCamera()`, then `yeye_sdl_camera_feed()` for each frame from
+In C, the same steps are `yeye_sdl_camera_sync(&c, cam)` once after
+`SDL_OpenCamera()`, `yeye_sdl_camera_event()` for each event (true: the
+camera is gone), `yeye_sdl_camera_feed()` for each frame from
 `SDL_AcquireCameraFrame()`, and the `yeye_cal` poll loop of "How-to:
 calibrate from the frame loop". Include `SDL3/SDL.h` before including
 `ysp/eye.h` a second time; the glue is outside the include guard.
@@ -809,13 +830,13 @@ saccade.js fixtures and two clips of a face (384 and 768 px wide) that
 | The embedding against Python's ONNX Runtime | max 4.98e-10 on 7 strips, `cal_weight` 4.98e-11 (bounds: 1e-6 and 1e-7) |
 | Strips from MediaPipe's landmarks against ours | box edges within 1 px; strip mean 0.26 levels; embedding relative difference mean 0.002, max 0.089 |
 | The legacy FaceMesh's indices against the Tasks model | Landmarks 0 to 467 lie 0.76 px apart on average (face 384 px wide), against 1.83 px from each point to its nearest other landmark; 79.8 % are nearest their own index. The indices match, as saccade.js's export notes say |
-| `test_eye_cam` (unit) | 3315 checks, no runtime, 1.6 s: the strip, the ridge, SHA-256, the face geometry (a box of no width and NaN keypoints refused), the warp (NaN and huge centers), the filter, and the reader's side on a fake clock (13 and 9 targets, the frames each window takes, the wait for the last target, the thresholds, keep and discard, NaN embeddings and weights, the fit on the worker and `YEYE_ERR_BUSY` while it runs, a stall's GAP, the mailbox, the histograms, the probe). The feed gate: a close waited 50.0 ms for a feed parked on the claim; about 200,000 feeds raced a close and the last one got `YEYE_ERR_STATE`; an open refused before the load returned at once on a held claim and left it to its holder; a failed load's unload waited 200 ms for the holder. `max_rows` 8193 refused. A worker made by a SCHED_FIFO thread runs SCHED_OTHER (needs an `rtprio` grant; it skips without one) |
-| `test_eye_cam_api` | About 1,000 to 1,300 checks (the count follows the frames fed), 33 s, 2 threads: open, the refused arguments, FAILED without models, the feed's checks, uncalibrated samples, calibration, validation, a discarded result, a stop on a target, the counts, a CAM record per frame, the three models' hashes in TEXT records, the threads under the filter. The opener pinned to CPU 0: 4 threads under the filter, none may run on CPU 0, one `cpus` record. The pools' CPU time 0.71 to 0.82 of the worker's (1 to 6 runs at once; 2.2 with spinning on). A 2 s stall while recording: RUNNING, 1 open, the recording on, 1 GAP. A calibration across a 2 s stall: 13 targets, DONE, result 1, 1 open. The reader held until the worker lost a result (2.4 s under ThreadSanitizer): the loss counted. A feeder thread across a close and a reopen |
+| `test_eye_cam` (unit) | 3356 checks, no runtime, 0.3 s (Release): the strip, the ridge, SHA-256, the face geometry (a box of no width and NaN keypoints refused), the warp (NaN and huge centers), the filter, and the reader's side on a fake clock (13 and 9 targets, the frames each window takes, the wait for the last target, the thresholds, keep and discard, NaN embeddings and weights, the fit on the worker and `YEYE_ERR_BUSY` while it runs, a stall's GAP, a stall seen while it lasts (one count, a "stall" record, `stalled_since`), `yeye_cam_lost`, the mailbox, the histograms, the probe). The feed gate: a close waited 50.0 ms for a feed parked on the claim; about 160,000 feeds raced a close and the last one got `YEYE_ERR_STATE`; an open refused before the load returned at once on a held claim and left it to its holder; a failed load's unload waited 200 ms for the holder. `max_rows` 8193 refused. Affinity, in forked children with taskset-style masks on every thread: the process on {5} keeps {5} (inherited, said in the record); on {2,3} with the opener pinned to 2, the pools get {3}; on {2}, {2}; `desc.cam.cpus` {4} wins; {1000} is refused and the connect fails. The CPU-list parser on a list of over 2,000 characters, a range past 1023, an empty and a malformed list. ONNX Runtime's table faked: a failed call's status released once; GetApi's NULL (a runtime older than 1.16) refused. A worker made by a SCHED_FIFO thread runs SCHED_OTHER (needs an `rtprio` grant; it skips without one) |
+| `test_eye_cam_api` | About 1,000 to 1,350 checks (the count follows the frames fed), 34 s, 2 threads: open, the refused arguments, FAILED without models, FAILED with models that are not ONNX ("Failed to load model because protobuf parsing failed"; the error status released, LeakSanitizer clean), the feed's checks, uncalibrated samples, calibration, validation, a discarded result, a stop on a target, the counts, a CAM record per frame, the three models' hashes in TEXT records, the threads under the filter. The opener pinned to CPU 0: 4 threads under the filter, none may run on CPU 0, one `cpus` record. The pools' CPU time 0.71 to 0.82 of the worker's (1 to 6 runs at once; 2.2 with spinning on). A 2 s stall while recording: RUNNING, 1 open, the recording on, 1 GAP. Frames stopped for 1.6 s: `stalled_since` 0.04 s before the stop while no frame comes, cleared by the next frame; 3 GAP and 3 "stall" records in the run. `yeye_cam_lost`: LOST, then FAILED after 1,016 to 1,056 ms (`retry_ns` 1 s), 1 open, the reason in the message. A calibration across a 2 s stall: 13 targets, DONE, result 1, 1 open. The reader held until the worker lost a result (2.4 s under ThreadSanitizer): the loss counted. A feeder thread across a close and a reopen |
 | Compile checks | `tests/compile/eye.c` as C99, C11 and C++17; `tests/compile/eye_sdl_camera.c` (the SDL glue); `tests/compile/onnxruntime_abi.cpp` |
-| Sanitizers | `setarch -R`. ASan with UBSan and LeakSanitizer: unit, fixtures, node, ort and api clean. ThreadSanitizer (races and thread reports from inside `libonnxruntime.so` suppressed): unit clean; api with 2 threads: 10 "unlock of an unlocked mutex" reports, all in `std::condition_variable::wait` called from ONNX Runtime's own threads (uninstrumented libstdc++); none on the header's memory |
-| Fuzz (`tests/fuzz/eye_cam_fuzz.c`) | 6 targets (the strip, the decode, the geometry, the frame check, the ridge, the resize and CLAHE), 220,000 inputs each under ASan and UBSan, then 50,000 each (seed 11) after the review's fixes, no report. `eye_fuzz` (the core's parsers): 100,000 each, no report |
-| Mutants | 86: 84 killed (`cam-74` and `cam-75` by the time-out), 2 survive as expected: `cam-69` (an error status not released: no run here makes ONNX Runtime fail a call, and the mutants run without LeakSanitizer) and `cam-70` (GetApi's NULL not checked: only 1.32.0 is here). `cam-23` to `cam-28` and `cam-32` to `cam-34` ran outside `mutate.py`, the same edit and build, under a 150 s limit: each failed checks |
-| Release `ctest -j8` | 143 of 143 passed, 79.8 s, with the runtime, the models, the clips and the references vendored |
+| Sanitizers | `setarch -R`. ASan with UBSan and LeakSanitizer: unit, fixtures, node, ort and api clean. ThreadSanitizer: unit clean; api with 2 threads clean with these suppressions: `called_from_lib`, `race`, `mutex` and `thread` for `libonnxruntime.so`, and `mutex` for `libstdc++.so` (10 reports: `std::condition_variable::wait` on ONNX Runtime's threads, its mutex locked in uninstrumented code) and `libc.so.6` (1 report: an ONNX Runtime global unlocked by libc at exit). None on the header's memory |
+| Fuzz (`tests/fuzz/eye_cam_fuzz.c`) | 6 targets (the strip, the decode, the geometry, the frame check, the ridge, the resize and CLAHE), 220,000 inputs each under ASan and UBSan, then 50,000 each after each review's fixes, no report. `eye_fuzz` (the core's parsers): 100,000 each, no report |
+| Mutants | 101, all through `mutate.py`: 100 killed (`cam-74` and `cam-75` by the time-out), 1 survives as expected: `cam-89` (the locks freed before the unload on a failed thread start; `pthread_create` cannot be made to fail on demand). `cam-69` and `cam-70` are killed by the faked runtime table. The `cam` test's run leaves out the api part (`YSP_EYE_CAM_NO_API`; the `cam_api` mutants run it), so a run takes about 43 s and none reaches the 300 s time-out. Times: 57 `cam_unit` 77 s at `-j 12`; 10 `cam_api` 191 s at `-j 5`; 34 `cam` and `cam_native` 360 s at `-j 5` to `-j 11` |
+| Release `ctest -j8` | 143 of 143 passed, 62.7 s, with the runtime, the models, the clips and the references vendored |
 
 Stage times per frame, from `test_eye_cam ort DIR THREADS 30` on the
 face clips (2,250 frames a run; the detector runs once per clip in VIDEO
@@ -861,6 +882,12 @@ None of this ran. On the rig, with the example:
 4. **The CAM records.** Save the ring and check that the stage times
    match those above for that machine, and that `u32[7]` (drops in all)
    grows as `dropped` does.
+5. **An unplug.** Pull the camera's cable while the example runs. SDL's
+   `SDL_EVENT_CAMERA_DEVICE_REMOVED` must come, the glue must stop
+   feeding (no zombie frame in the CAM records), and the state must go
+   LOST, then FAILED with "SDL: the camera was removed". Also cover the
+   lens for 2 s (a stall only if the driver stops sending frames; a dark
+   frame is a frame).
 
 ## Not done
 
