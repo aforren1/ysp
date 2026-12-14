@@ -1,18 +1,35 @@
 /* ysp_rigfile_ext.c - CPython extension wrapping ysp/rigfile.h (module ysp.rigfile)
  *
- *     import ysp.rigfile as yrig, ysp.device as yd
+ *     import ysp.rigfile as yrig, ysp.device as yd, ysp.eye as ye, ysp.dpx as ydpx
  *     prof = yrig.load()                       # the user's profile.json
  *     for note in prof.notes: print(note)     # what the checks found
  *     print(prof.hash)                         # for the data file's header
  *     trig = yd.Device(**prof.desc("trig"))    # the role's device
  *     resp = yd.Device(**prof.desc("resp"))
- *     print(prof.source(resp)["tier"])         # TIER_1 only with checked bounds
+ *     print(prof.source(resp)["tier"])         # Tier.T1 only with checked bounds
+ *     eye = ye.Tracker(**prof.desc("eye"))     # an eye role: Tracker's arguments
+ *     vp = ydpx.Dpx(**prof.desc("vpixx"))      # a dpx role: Dpx's arguments
+ *     vp.pixel_mode(prof.role("vpixx")["dpx"]["pixel_mode"])
  *
- * The rig profile is one distribution and the device layer another: a
- * role's device opens through Profile.desc(), a dict of ysp.device.Device's
- * keyword arguments (yrig_desc()), so neither extension links the other.
- * yrig_open_device() is yrig_desc() and ydev_open() with the role in the
- * message, and is not bound: Device(**prof.desc(role)) is the same call.
+ * The rig profile is one distribution and the device layers others: a
+ * role's device opens through Profile.desc(), a dict of the keyword
+ * arguments of ysp.device.Device, ysp.eye.Tracker or ysp.dpx.Dpx
+ * (yrig_desc(), yrig_eye_desc(), yrig_dpx_desc()), so no extension links
+ * another. yrig_open_device() is yrig_desc() and ydev_open() with the role
+ * in the message, and is not bound: Device(**prof.desc(role)) is the same
+ * call. yrig_dpx_setup() needs the open ydpx_dev, which ysp.dpx holds: the
+ * caller makes its calls (pixel_mode(), orient()) with the role's values.
+ *
+ * ENUMS: a value another module takes is that module's member, so desc()
+ * and role() pass straight in (docs/bindings.md, "Shared sets"): a box
+ * family is ysp.box.Family, a source's kind and tier ysp.input's, an eye
+ * role's backend and clock ysp.eye's, a dpx role's pixel_mode and model
+ * ysp.dpx's. ysp-box and ysp-input are dependencies; ysp.eye and ysp.dpx
+ * are imported at the first eye or dpx role read, so a rig without them
+ * needs neither, and reading such a role without the distribution raises
+ * ImportError naming it. This module's own sets (Family of the other
+ * headers, Check, ErrorCode, Units, SignalDevice, Adapter) are in
+ * ysp_rigfile_bind.h, which the MEX binding reads too.
  *
  * UNITS: every time is float seconds; the C struct keeps int64 ns. Lengths
  * are mm, as in the file.
@@ -23,14 +40,23 @@
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
 
+/* ysp/eye.h and ysp/dpx.h first, declarations only: ysp/rigfile.h then
+ * defines its glue, yrig_eye_desc() and yrig_dpx_desc() */
+#include "ysp/eye.h"
+#include "ysp/dpx.h"
 #define YSP_RIGFILE_IMPLEMENTATION
 #include "ysp/rigfile.h"
+#include "ysp_enum_py.h"
+#include "ysp_input_enums.h"
+#include "ysp_box_enums.h"
+#include "ysp_rigfile_bind.h"
 
 #include <math.h>
 #include <string.h>
 #include <stdlib.h>
 
-#define RG_VERSION YRIG_VERSION_STRING
+/* .1: binding change 1, enums as members only, desc() for eye and dpx roles, the stub (2026-12-14) */
+#define RG_VERSION YRIG_VERSION_STRING ".1"
 
 static PyObject* RgError;
 static PyObject* RgMissing;
@@ -44,11 +70,58 @@ typedef struct {
 
 #define PROF(self) (((ProfileObject*)(self))->p)
 
+/* ---- enums ------------------------------------------------------------------ */
+
+enum { RG_FAMILY, RG_CHECK, RG_ERR, RG_UNITS, RG_SIGDEV, RG_ADAPTER, RG_BOX_FAMILY, RG_KIND, RG_TIER, RG_N_ENUMS };
+static const ysp_enum* const rg_sets[RG_N_ENUMS] = { &yrb_family, &yrb_check, &yrb_err, &yrb_units, &yrb_sigdev,
+                                                     &yrb_adapter, &ysp_box_family, &ysp_input_kind, &ysp_input_tier };
+static ysp_penum rg_enum[RG_N_ENUMS];
+
+/* ysp.eye's and ysp.dpx's classes, imported at the first eye or dpx role:
+ * a rig without them needs neither distribution. */
+enum { RG_BACKEND, RG_CLOCK, RG_PIXEL, RG_MODEL, RG_N_LAZY };
+static const ysp_enum* const rg_lazy_sets[RG_N_LAZY] = { &yrb_backend, &yrb_clock, &yrb_pixel, &yrb_model };
+static ysp_penum rg_lazy[RG_N_LAZY];
+static int rg_lazy_ready[RG_N_LAZY];
+
+/* NULL with ImportError naming the distribution when it is not installed. */
+static ysp_penum* rg_lazy_get(int k) {
+    PyObject* enum_mod;
+    int rc;
+    if (rg_lazy_ready[k]) return &rg_lazy[k];
+    enum_mod = PyImport_ImportModule("enum");
+    if (!enum_mod) return NULL;
+    rc = ysp_penum_init(&rg_lazy[k], rg_lazy_sets[k], NULL, "ysp.rigfile", enum_mod);
+    Py_DECREF(enum_mod);
+    if (rc < 0) {
+        int i;
+        if (rg_lazy[k].by)
+            for (i = 0; i < rg_lazy[k].count; i++) Py_CLEAR(rg_lazy[k].by[i]);
+        PyMem_Free(rg_lazy[k].by);
+        Py_CLEAR(rg_lazy[k].cls);
+        memset(&rg_lazy[k], 0, sizeof rg_lazy[k]);
+        return NULL;
+    }
+    rg_lazy_ready[k] = 1;
+    return &rg_lazy[k];
+}
+
+static PyObject* rg_lazy_out(int k, long v) {
+    ysp_penum* e = rg_lazy_get(k);
+    return e ? ysp_penum_out(e, v) : NULL;
+}
+
+/* A role's family: a ysp.box.Family member for a box device, else a
+ * Family member. */
+static PyObject* rg_family_out(int family) {
+    return ysp_penum_out(&rg_enum[yrb_family_set(family) == &ysp_box_family ? RG_BOX_FAMILY : RG_FAMILY], family);
+}
+
 /* An error with (message, code) as its args: Missing for no file, Folder
  * for a refused rig folder, Error for the rest. */
 static PyObject* rg_fail(int code, const char* msg) {
     PyObject* exc = code == YRIG_ERR_MISSING ? RgMissing : code == YRIG_ERR_FOLDER ? RgFolder : RgError;
-    PyObject* v = Py_BuildValue("(si)", msg && msg[0] ? msg : "ysp_rig: error", code);
+    PyObject* v = Py_BuildValue("(sN)", msg && msg[0] ? msg : "ysp_rig: error", ysp_penum_out(&rg_enum[RG_ERR], code));
     if (v) { PyErr_SetObject(exc, v); Py_DECREF(v); }
     return NULL;
 }
@@ -92,14 +165,12 @@ static yrig_profile* rg_prof(PyObject* self) {
 static PyObject* rg_lb(const yrig_loopback* lb, int latency) {
     if (!lb->set) Py_RETURN_NONE;
     if (latency)
-        return Py_BuildValue("{s:i,s:N,s:N,s:N,s:N,s:s,s:s,s:i,s:s}", "n", (int)lb->n, "p5", rg_s(lb->p5_ns),
+        return Py_BuildValue("{s:i,s:N,s:N,s:N,s:N,s:s,s:s,s:N}", "n", (int)lb->n, "p5", rg_s(lb->p5_ns),
                              "median", rg_s(lb->median_ns), "p95", rg_s(lb->p95_ns), "max", rg_s(lb->max_ns),
-                             "date", lb->date, "sha256", lb->sha256, "check", lb->check,
-                             "check_name", yrig_check_name(lb->check));
-    return Py_BuildValue("{s:i,s:N,s:N,s:L,s:L,s:s,s:s,s:i,s:s}", "n", (int)lb->n, "lo", rg_s(lb->lo_ns),
+                             "date", lb->date, "sha256", lb->sha256, "check", ysp_penum_out(&rg_enum[RG_CHECK], lb->check));
+    return Py_BuildValue("{s:i,s:N,s:N,s:L,s:L,s:s,s:s,s:N}", "n", (int)lb->n, "lo", rg_s(lb->lo_ns),
                          "hi", rg_s(lb->hi_ns), "lo_ns", (long long)lb->lo_ns, "hi_ns", (long long)lb->hi_ns,
-                         "date", lb->date, "sha256", lb->sha256, "check", lb->check,
-                         "check_name", yrig_check_name(lb->check));
+                         "date", lb->date, "sha256", lb->sha256, "check", ysp_penum_out(&rg_enum[RG_CHECK], lb->check));
 }
 
 static PyObject* rg_opt_s(int64_t ns) {
@@ -109,29 +180,36 @@ static PyObject* rg_opt_s(int64_t ns) {
 
 /* None off the eye families, so a caller can test the family by the key. */
 static PyObject* rg_eye(const yrig_role* r) {
+    PyObject* clock;
     if (r->family_id < YRIG_FAMILY_EYELINK || r->family_id > YRIG_FAMILY_PUPIL_CORE) Py_RETURN_NONE;
-    return Py_BuildValue("{s:s,s:i,s:s,s:s,s:N,s:O}", "host", r->eye.host, "port", (int)r->eye.port, "serial",
-                         r->eye.serial, "clock", r->eye.clock == YRIG_CLOCK_SDK ? "sdk" : "bracket", "max_width",
-                         rg_opt_s(r->eye.max_width_ns), "tcp", r->eye.tcp ? Py_True : Py_False);
+    clock = rg_lazy_out(RG_CLOCK, r->eye.clock == YRIG_CLOCK_SDK ? YEYE_CLOCK_SDK : YEYE_CLOCK_BRACKET);
+    if (!clock) return NULL;
+    return Py_BuildValue("{s:s,s:i,s:s,s:N,s:N,s:O}", "host", r->eye.host, "port", (int)r->eye.port, "serial",
+                         r->eye.serial, "clock", clock, "max_width", rg_opt_s(r->eye.max_width_ns), "tcp",
+                         r->eye.tcp ? Py_True : Py_False);
 }
 
 static PyObject* rg_dpx(const yrig_role* r) {
-    static const char* const pm[4] = { "off", "rgb", "gb", "b" };
     const yrig_dpx* d = &r->dpx;
-    PyObject* din;
+    PyObject *din, *pixel, *model;
+    int mv;
     if (r->family_id != YRIG_FAMILY_DPX) Py_RETURN_NONE;
+    pixel = rg_lazy_out(RG_PIXEL, yrb_pixel_value(d->pixel_mode));
+    if (!pixel) return NULL;
+    mv = yrb_model_value(d->model);
+    model = mv < 0 ? (Py_INCREF(Py_None), Py_None) : rg_lazy_out(RG_MODEL, mv);
+    if (!model) { Py_DECREF(pixel); return NULL; }
     if (d->din_set) {
         din = Py_BuildValue("{s:k,s:k,s:k}", "box", (unsigned long)d->box_bits, "sync", (unsigned long)d->sync_bits,
                             "active_low", (unsigned long)d->active_low);
-        if (!din) return NULL;
+        if (!din) { Py_DECREF(pixel); Py_DECREF(model); return NULL; }
     } else {
         din = Py_None;
         Py_INCREF(din);
     }
-    return Py_BuildValue("{s:s,s:N,s:O,s:s,s:O,s:O}", "model", d->model, "din", din, "debounce",
-                         d->debounce ? Py_True : Py_False, "pixel_mode",
-                         pm[d->pixel_mode >= 0 && d->pixel_mode < 4 ? d->pixel_mode : 0], "rear",
-                         d->rear ? Py_True : Py_False, "ceiling", d->ceiling ? Py_True : Py_False);
+    return Py_BuildValue("{s:N,s:N,s:O,s:N,s:O,s:O}", "model", model, "din", din, "debounce",
+                         d->debounce ? Py_True : Py_False, "pixel_mode", pixel, "rear", d->rear ? Py_True : Py_False,
+                         "ceiling", d->ceiling ? Py_True : Py_False);
 }
 
 static PyObject* rg_role(const yrig_role* r) {
@@ -147,8 +225,8 @@ static PyObject* rg_role(const yrig_role* r) {
         }
         Py_DECREF(v);
     }
-    return Py_BuildValue("{s:s,s:s,s:i,s:s,s:k,s:O,s:N,s:N,s:N,s:N,s:N,s:N,s:N}", "name", r->name, "family", r->family,
-                         "family_id", r->family_id, "key", r->key, "baud", (unsigned long)r->baud,
+    return Py_BuildValue("{s:s,s:N,s:s,s:k,s:O,s:N,s:N,s:N,s:N,s:N,s:N,s:N}", "name", r->name, "family",
+                         rg_family_out(r->family_id), "key", r->key, "baud", (unsigned long)r->baud,
                          "latched", r->latched ? Py_True : Py_False, "ftdi_latency", rg_opt_s(r->ftdi_latency_ns),
                          "pulse", rg_opt_s(r->pulse_ns), "buttons", buttons, "latency", rg_lb(&r->latency, 1),
                          "bounds", rg_lb(&r->bounds, 0), "eye", rg_eye(r), "dpx", rg_dpx(r));
@@ -168,32 +246,95 @@ static PyObject* Profile_role(PyObject* self, PyObject* args) {
     return rg_role(r);
 }
 
-/* The keyword arguments of ysp.device.Device for a role (yrig_desc()). */
+/* A key the dict gets only when the value is set: v is stolen. */
+static int rg_put(PyObject* d, const char* k, PyObject* v) {
+    int rc;
+    if (!v) return -1;
+    rc = PyDict_SetItemString(d, k, v);
+    Py_DECREF(v);
+    return rc;
+}
+
+/* The keyword arguments of ysp.eye.Tracker for an eye role (yrig_eye_desc()). */
+static PyObject* rg_desc_eye(yrig_profile* p, const char* name) {
+    yeye_desc d;
+    char err[256];
+    PyObject *out, *backend, *clock;
+    int rc;
+    memset(&d, 0, sizeof d);
+    err[0] = '\0';
+    rc = yrig_eye_desc(p, name, &d, err, sizeof err);
+    if (rc != YRIG_OK) return rg_fail(rc, err);
+    backend = rg_lazy_out(RG_BACKEND, d.backend);
+    clock = backend ? rg_lazy_out(RG_CLOCK, d.clock) : NULL;
+    if (!clock) { Py_XDECREF(backend); return NULL; }
+    out = Py_BuildValue("{s:N,s:s,s:i,s:s,s:N,s:O}", "backend", backend, "address", d.address ? d.address : "", "port",
+                        (int)d.port, "role", d.role ? d.role : "", "clock", clock, "neon_tcp", d.neon_tcp ? Py_True : Py_False);
+    if (!out) return NULL;
+    /* the Tracker's own default where the rig names none */
+    if ((d.serial && rg_put(out, "serial", PyUnicode_FromString(d.serial)) < 0) ||
+        (d.max_width_ns > 0 && rg_put(out, "max_width", rg_s(d.max_width_ns)) < 0)) {
+        Py_DECREF(out);
+        return NULL;
+    }
+    return out;
+}
+
+/* The keyword arguments of ysp.dpx.Dpx for a dpx role (yrig_dpx_desc()).
+ * The trigger width (trigger_width_ns) has no Dpx argument: it is
+ * role()['pulse'], for Dpx.pulse(). */
+static PyObject* rg_desc_dpx(yrig_profile* p, const char* name) {
+    ydpx_desc d;
+    char err[256];
+    PyObject* out;
+    int rc;
+    memset(&d, 0, sizeof d);
+    err[0] = '\0';
+    rc = yrig_dpx_desc(p, name, &d, err, sizeof err);
+    if (rc != YRIG_OK) return rg_fail(rc, err);
+    out = Py_BuildValue("{s:s,s:s,s:O}", "role", d.role ? d.role : "", "key", d.key ? d.key : "dpx:", "debounce",
+                        d.debounce ? Py_True : Py_False);
+    if (out && d.din_custom &&
+        (rg_put(out, "box_bits", PyLong_FromUnsignedLong(d.box_bits)) < 0 ||
+         rg_put(out, "sync_bits", PyLong_FromUnsignedLong(d.sync_bits)) < 0 ||
+         rg_put(out, "active_low", PyLong_FromUnsignedLong(d.active_low)) < 0)) {
+        Py_DECREF(out);
+        return NULL;
+    }
+    return out;
+}
+
+/* The keyword arguments of the class that opens the role: ysp.device.Device
+ * (yrig_desc()), ysp.eye.Tracker or ysp.dpx.Dpx. */
 static PyObject* Profile_desc(PyObject* self, PyObject* args) {
     const char* name;
     yrig_profile* p = rg_prof(self);
+    const yrig_role* r;
     ydev_desc d;
     char err[256];
     int rc;
     PyObject* out;
     if (!p || !PyArg_ParseTuple(args, "s", &name)) return NULL;
+    r = yrig_find(p, name);
+    if (r && r->family_id >= YRIG_FAMILY_EYELINK && r->family_id <= YRIG_FAMILY_PUPIL_CORE) return rg_desc_eye(p, name);
+    if (r && r->family_id == YRIG_FAMILY_DPX) return rg_desc_dpx(p, name);
     memset(&d, 0, sizeof d);
     err[0] = '\0';
     rc = yrig_desc(p, name, &d, err, sizeof err);
     if (rc != YRIG_OK) return rg_fail(rc, err);
-    out = Py_BuildValue("{s:s,s:i,s:s,s:k,s:O}", "role", d.role, "family", d.family, "key", d.key,
-                        "baud", (unsigned long)d.baud, "latched", d.latched ? Py_True : Py_False);
-    if (out && d.pulse_ns > 0) {
-        PyObject* v = rg_s(d.pulse_ns);
-        if (!v || PyDict_SetItemString(out, "pulse", v) < 0) { Py_XDECREF(v); Py_DECREF(out); return NULL; }
-        Py_DECREF(v);
+    out = Py_BuildValue("{s:s,s:N,s:s,s:k,s:O}", "role", d.role, "family", ysp_penum_out(&rg_enum[RG_BOX_FAMILY], d.family),
+                        "key", d.key, "baud", (unsigned long)d.baud, "latched", d.latched ? Py_True : Py_False);
+    if (out && d.pulse_ns > 0 && rg_put(out, "pulse", rg_s(d.pulse_ns)) < 0) {
+        Py_DECREF(out);
+        return NULL;
     }
     return out;
 }
 
 static PyObject* rg_source(const yin_source* s) {
-    return Py_BuildValue("{s:i,s:i,s:i,s:k,s:N,s:N,s:L,s:L,s:s}", "kind", (int)s->kind, "tier", (int)s->tier,
-                         "partial", (int)s->partial, "device", (unsigned long)s->device, "lo", rg_s(s->lo_ns),
+    return Py_BuildValue("{s:N,s:N,s:O,s:k,s:N,s:N,s:L,s:L,s:s}", "kind", ysp_penum_out(&rg_enum[RG_KIND], s->kind),
+                         "tier", ysp_penum_out(&rg_enum[RG_TIER], s->tier), "partial", s->partial ? Py_True : Py_False,
+                         "device", (unsigned long)s->device, "lo", rg_s(s->lo_ns),
                          "hi", rg_s(s->hi_ns), "lo_ns", (long long)s->lo_ns, "hi_ns", (long long)s->hi_ns,
                          "note", s->note ? s->note : "");
 }
@@ -263,21 +404,21 @@ static PyObject* Profile_bind(PyObject* self, PyObject* args) {
     PyObject* fam_o;
     int fam = 0, rc;
     yrig_profile* p = rg_prof(self);
+    int is_box, is_other;
     if (!p || !PyArg_ParseTuple(args, "sOs", &role, &fam_o, &key)) return NULL;
-    if (PyLong_Check(fam_o)) {
-        fam = (int)PyLong_AsLong(fam_o);
-        if (fam == -1 && PyErr_Occurred()) return NULL;
-    } else if (PyUnicode_Check(fam_o)) {
-        PyObject* b = PyUnicode_AsUTF8String(fam_o);
-        if (!b) return NULL;
-        fam = yrig_family_id(PyBytes_AsString(b));
-        Py_DECREF(b);
-    }
-    if (!yrig_family_name(fam)[0]) {
-        PyErr_SetString(PyExc_ValueError, "family: a ysp/box.h family name or number, or 'lsl', 'eyelink', "
-                                          "'pupil_neon', 'pupil_core' or 'dpx'");
+    /* a family has one class: ysp.box.Family for a box device, Family for
+     * the others; the two hold different values */
+    if ((is_box = PyObject_IsInstance(fam_o, rg_enum[RG_BOX_FAMILY].cls)) < 0 ||
+        (is_other = PyObject_IsInstance(fam_o, rg_enum[RG_FAMILY].cls)) < 0)
+        return NULL;
+    if (!is_box && !is_other) {
+        PyObject* tn = PyObject_GetAttrString((PyObject*)Py_TYPE(fam_o), "__name__");
+        if (!tn) return NULL;
+        PyErr_Format(PyExc_TypeError, "family: expected ysp.box.Family or ysp.rigfile.Family, got %S", tn);
+        Py_DECREF(tn);
         return NULL;
     }
+    if (ysp_penum_arg(&rg_enum[is_box ? RG_BOX_FAMILY : RG_FAMILY], fam_o, "family", &fam) < 0) return NULL;
     rc = yrig_bind(p, role, fam, key);
     if (rc == YRIG_ERR_FULL) return rg_fail(rc, "bind: the profile has 32 roles (YRIG_MAX_ROLES)");
     if (rc != YRIG_OK)
@@ -364,25 +505,19 @@ static int rg_check(const yrig_profile* p, char* err, size_t cap) {
 
 static PyObject* Profile_set_signal(PyObject* self, PyObject* args, PyObject* kwds) {
     static char* kw[] = { "role", "units", "per_count", "device", "bounds", "late_s", NULL };
-    const char *role, *units, *device = "any";
-    PyObject *pc, *bounds = Py_None, *late = Py_None;
+    const char* role;
+    PyObject *units_o, *device_o = NULL, *pc, *bounds = Py_None, *late = Py_None;
     yrig_profile* p = rg_prof(self);
     yrig_signal old, *s;
     double xy[2], lo[2] = { 0, 0 }, hi[2] = { 0, 0 };
-    int k, u = 0, existed;
+    int u = 0, dev = YRIG_DEVICE_ANY, existed;
     int64_t late_ns = -1;
     char err[512];
-    if (!p || !PyArg_ParseTupleAndKeywords(args, kwds, "ssO|sOO", kw, &role, &units, &pc, &device, &bounds, &late)) return NULL;
-    for (k = 1; k <= 5; k++)
-        if (strcmp(yrig_units_name(k), units) == 0) u = k;
-    if (!u) {
-        PyErr_SetString(PyExc_ValueError, "set_signal: units is display_px, display_cm, display_deg, workspace_cm or device");
+    if (!p || !PyArg_ParseTupleAndKeywords(args, kwds, "sOO|OOO", kw, &role, &units_o, &pc, &device_o, &bounds, &late))
         return NULL;
-    }
-    if (strcmp(device, "any") != 0 && strcmp(device, "click") != 0) {
-        PyErr_SetString(PyExc_ValueError, "set_signal: device is 'any' or 'click'");
+    if (ysp_penum_arg(&rg_enum[RG_UNITS], units_o, "units", &u) < 0 ||
+        ysp_penum_arg_opt(&rg_enum[RG_SIGDEV], device_o, "device", &dev) < 0)
         return NULL;
-    }
     if (rg_xy(pc, xy, "per_count") < 0) return NULL;
     if (bounds != Py_None) {
         PyObject *l = PyDict_Check(bounds) ? PyDict_GetItemString(bounds, "lo") : NULL;
@@ -413,7 +548,7 @@ static PyObject* Profile_set_signal(PyObject* self, PyObject* args, PyObject* kw
     old = *s;
     s->adapter = YRIG_ADAPTER_RAW_MOUSE;
     s->units = u;
-    s->device = strcmp(device, "click") == 0 ? YRIG_DEVICE_CLICK : YRIG_DEVICE_ANY;
+    s->device = dev;
     s->per_count[0] = xy[0];
     s->per_count[1] = xy[1];
     s->bounded = bounds != Py_None;
@@ -464,18 +599,13 @@ static PyObject* Profile_remove_signal(PyObject* self, PyObject* args) {
 }
 
 static PyObject* Profile_units_factor(PyObject* self, PyObject* args) {
-    const char *from, *to;
-    int k, f = 0, t = 0;
+    PyObject *from_o, *to_o;
+    int f = 0, t = 0;
     yrig_profile* p = rg_prof(self);
-    if (!p || !PyArg_ParseTuple(args, "ss", &from, &to)) return NULL;
-    for (k = 1; k <= 5; k++) {
-        if (strcmp(yrig_units_name(k), from) == 0) f = k;
-        if (strcmp(yrig_units_name(k), to) == 0) t = k;
-    }
-    if (!f || !t) {
-        PyErr_SetString(PyExc_ValueError, "units_factor: units are display_px, display_cm, display_deg, workspace_cm or device");
+    if (!p || !PyArg_ParseTuple(args, "OO", &from_o, &to_o)) return NULL;
+    if (ysp_penum_arg(&rg_enum[RG_UNITS], from_o, "from_units", &f) < 0 ||
+        ysp_penum_arg(&rg_enum[RG_UNITS], to_o, "to_units", &t) < 0)
         return NULL;
-    }
     return PyFloat_FromDouble(yrig_units_factor(p, f, t));
 }
 
@@ -491,9 +621,11 @@ static PyObject* Profile_get_signals(PyObject* self, void* c) {
         const yrig_signal* s = &p->signal[i];
         PyObject* b = s->bounded ? Py_BuildValue("{s:N,s:N}", "lo", rg_pair(s->lo), "hi", rg_pair(s->hi)) : (Py_INCREF(Py_None), Py_None);
         PyObject* late = s->late_ns >= 0 ? rg_s(s->late_ns) : (Py_INCREF(Py_None), Py_None);
-        PyObject* v = b && late ? Py_BuildValue("{s:s,s:s,s:N,s:s,s:N,s:N}", "adapter", yrig_adapter_name(s->adapter), "units",
-                                                yrig_units_name(s->units), "per_count", rg_pair(s->per_count), "device",
-                                                s->device == YRIG_DEVICE_CLICK ? "click" : "any", "bounds", b, "late", late)
+        PyObject* v = b && late ? Py_BuildValue("{s:N,s:N,s:N,s:N,s:N,s:N}", "adapter",
+                                                ysp_penum_out(&rg_enum[RG_ADAPTER], s->adapter), "units",
+                                                ysp_penum_out(&rg_enum[RG_UNITS], s->units), "per_count",
+                                                rg_pair(s->per_count), "device", ysp_penum_out(&rg_enum[RG_SIGDEV], s->device),
+                                                "bounds", b, "late", late)
                                 : NULL;
         if (!v || PyDict_SetItemString(d, s->name, v) < 0) {
             Py_XDECREF(v);
@@ -593,10 +725,10 @@ static PyObject* Profile_get_display(PyObject* self, void* c) {
     if (!p) return NULL;
     d = &p->display;
     if (!d->set) Py_RETURN_NONE;
-    return Py_BuildValue("{s:N,s:L,s:N,s:s,s:s,s:i,s:s}", "onset_offset", rg_s(d->onset_offset_ns),
+    return Py_BuildValue("{s:N,s:L,s:N,s:s,s:s,s:N}", "onset_offset", rg_s(d->onset_offset_ns),
                          "onset_offset_ns", (long long)d->onset_offset_ns, "latency", rg_lb(&d->latency, 1),
                          "calibration", d->calibration, "calibration_sha256", d->calibration_sha256,
-                         "calibration_check", d->check, "calibration_check_name", yrig_check_name(d->check));
+                         "calibration_check", ysp_penum_out(&rg_enum[RG_CHECK], d->check));
 }
 
 static PyObject* Profile_get_view(PyObject* self, void* c) {
@@ -633,12 +765,12 @@ static PyGetSetDef Profile_getset[] = {
     { "roles", Profile_get_roles, NULL, "list[str]: the role names, in file order.", NULL },
     { "display", Profile_get_display, NULL,
       "dict or None: onset_offset (seconds; yscr_desc.onset_offset_ns), onset_offset_ns, latency (the photodiode "
-      "run, or None), calibration (a file name), calibration_sha256, calibration_check(_name).", NULL },
+      "run, or None), calibration (a file name), calibration_sha256, calibration_check (a Check).", NULL },
     { "view", Profile_get_view, NULL, "dict or None: distance_mm, width_mm, width_px (VIEWING GEOMETRY).", NULL },
     { "ppd", Profile_get_ppd, NULL, "Pixels per degree at the screen's center from view; 0 without one.", NULL },
     { "signals", Profile_get_signals, NULL,
-      "dict {role: dict}: each signal role's adapter ('raw_mouse'), units, per_count (x, y), device ('any' or "
-      "'click'), bounds ({'lo': (x, y), 'hi': (x, y)} or None) and late (seconds or None) (SIGNALS).", NULL },
+      "dict {role: dict}: each signal role's adapter (an Adapter), units (Units), per_count (x, y), device "
+      "(SignalDevice), bounds ({'lo': (x, y), 'hi': (x, y)} or None) and late (seconds or None) (SIGNALS).", NULL },
     { "text", Profile_get_text, NULL, "The canonical JSON text (yrig_write).", NULL },
     { "hash", Profile_get_hash, NULL, "The SHA-256 of the canonical text, hex: name it in the data file's header.", NULL },
     { NULL }
@@ -646,51 +778,62 @@ static PyGetSetDef Profile_getset[] = {
 
 static PyMethodDef Profile_methods[] = {
     { "role", Profile_role, METH_VARARGS,
-      "role(name) -> dict: name, family ('xid', ..., 'lsl', 'eyelink', 'pupil_neon', 'pupil_core', 'dpx'), "
-      "family_id, key, baud (0: the family's), latched, ftdi_latency and pulse (seconds or None), buttons "
-      "{code: name}, latency and bounds (dicts with times in seconds and check/check_name, or None), eye (host, "
-      "port, serial ('' for any unit), clock, max_width in seconds or None, tcp; None off the eye families) and dpx (model, din {box, "
-      "sync, active_low} or None, debounce, pixel_mode, rear, ceiling; None off dpx). Raises Missing for no "
-      "such role." },
+      "role($self, name, /)\n--\n\n"
+      "A dict: name, family (a ysp.box.Family for a box device, else a Family), key, baud (0: the family's), "
+      "latched, ftdi_latency and pulse (seconds or None), buttons {code: name}, latency and bounds (dicts with times "
+      "in seconds and check, a Check, or None), eye (host, port, serial ('' for any unit), clock (a ysp.eye.Clock), "
+      "max_width in seconds or None, tcp; None off the eye families) and dpx (model (a ysp.dpx.Model, None for any), "
+      "din {box, sync, active_low} or None, debounce, pixel_mode (a ysp.dpx.PixelMode), rear, ceiling; None off "
+      "dpx). Raises Missing for no such role; ImportError for an eye or dpx role without ysp-eye or ysp-dpx." },
     { "desc", Profile_desc, METH_VARARGS,
-      "desc(role) -> dict: the keyword arguments of ysp.device.Device for the role (role, family, key, baud, "
-      "latched, and pulse when the rig fixes it): ysp.device.Device(**prof.desc('trig')). Raises Missing for no "
-      "such role, Error for an unbound role, an lsl role (start it with ysp/net.h), an eye tracker (ysp/eye.h) "
-      "or a VPixx device (ysp/dpx.h)." },
+      "desc($self, role, /)\n--\n\n"
+      "The keyword arguments of the class that opens the role: ysp.device.Device(**prof.desc('trig')) for a box "
+      "device (role, family, key, baud, latched, and pulse when the rig fixes it); ysp.eye.Tracker for an eye "
+      "tracker (backend, address, port, role, clock, neon_tcp, and serial and max_width when the rig names them); "
+      "ysp.dpx.Dpx for a VPixx device (role, key, debounce, and box_bits, sync_bits, active_low when the rig "
+      "names its DIN wiring; then call pixel_mode() and orient() with role()['dpx']). Raises Missing for no such "
+      "role, Error for an unbound role or an lsl role (start it with ysp/net.h)." },
     { "source", Profile_source, METH_O,
-      "source(role or device) -> dict: kind, tier, partial, device, lo, hi, lo_ns, hi_ns, note. TIER_1 with the "
-      "role's bounds only when its bounds file checked and its family maps a device clock; else TIER_UNKNOWN. "
-      "With a ysp.device.Device, the device's family must be the role's." },
+      "source($self, role_or_device, /)\n--\n\n"
+      "A dict: kind (a ysp.input.Kind), tier (a ysp.input.Tier), partial, device, lo, hi, lo_ns, hi_ns, note. "
+      "Tier.T1 with the role's bounds only when its bounds file checked and its family maps a device clock; else "
+      "Tier.UNKNOWN. With a ysp.device.Device, the device's family must be the role's." },
     { "bind", Profile_bind, METH_VARARGS,
-      "bind(role, family, key): bind a role (added when new) to a device; drops its latency and bounds, which "
-      "belonged to the old device and options of another family. family: a name ('lsl', 'eyelink', "
-      "'pupil_neon', 'pupil_core', 'dpx' or a ysp/box.h family) or a number." },
-    { "remove", Profile_remove, METH_VARARGS, "remove(role) -> bool." },
+      "bind($self, role, family, key, /)\n--\n\n"
+      "Bind a role (added when new) to a device; drops its latency and bounds, which belonged to the old device, "
+      "and options of another family. family: a ysp.box.Family, or a Family (lsl, eyelink, pupil_neon, "
+      "pupil_core, dpx)." },
+    { "remove", Profile_remove, METH_VARARGS, "remove($self, role, /)\n--\n\nRemove a role; whether it was there." },
     { "set_view", (PyCFunction)(void (*)(void))Profile_set_view, METH_VARARGS | METH_KEYWORDS,
-      "set_view(distance_mm, width_mm, width_px): the viewing geometry. It changes the hash." },
-    { "clear_view", Profile_clear_view, METH_NOARGS, "clear_view(): no viewing geometry." },
+      "set_view($self, /, distance_mm, width_mm, width_px)\n--\n\nThe viewing geometry. It changes the hash." },
+    { "clear_view", Profile_clear_view, METH_NOARGS, "clear_view($self, /)\n--\n\nNo viewing geometry." },
     { "set_signal", (PyCFunction)(void (*)(void))Profile_set_signal, METH_VARARGS | METH_KEYWORDS,
-      "set_signal(role, units, per_count, device='any', bounds=None, late_s=None): a raw mouse adapter for the signal "
-      "role (added when new). per_count is a number or (x, y); bounds {'lo': (x, y), 'hi': (x, y)}. Raises "
-      "ValueError, and changes nothing, for a value the file refuses (0, a range, 'any' beside another mouse)." },
+      "set_signal($self, /, role, units, per_count, device=ysp.rigfile.SignalDevice.ANY, bounds=None, late_s=None)\n--\n\n"
+      "A raw mouse adapter for the signal role (added when new). units: a Units; per_count a number or (x, y); "
+      "device a SignalDevice; bounds {'lo': (x, y), 'hi': (x, y)}. Raises ValueError, and changes nothing, for a "
+      "value the file refuses (0, a range, ANY beside another mouse)." },
     { "set_option", Profile_set_option, METH_VARARGS,
-      "set_option(role, name, value): one option of the role, value as in the file: set_option('eye', 'clock', "
-      "'sdk'), set_option('io', 'din', {'box': 31, 'sync': 256, 'active_low': 31}); None removes it. Raises "
-      "ValueError with the reader's message, and changes nothing, for a value the file refuses (another family's "
-      "option, a range); Missing for no such role." },
-    { "remove_signal", Profile_remove_signal, METH_VARARGS, "remove_signal(role) -> bool." },
+      "set_option($self, role, name, value, /)\n--\n\n"
+      "One option of the role, value as in the file: set_option('eye', 'clock', 'sdk'), set_option('io', 'din', "
+      "{'box': 31, 'sync': 256, 'active_low': 31}); None removes it. Raises ValueError with the reader's message, "
+      "and changes nothing, for a value the file refuses (another family's option, a range); Missing for no such "
+      "role." },
+    { "remove_signal", Profile_remove_signal, METH_VARARGS,
+      "remove_signal($self, role, /)\n--\n\nRemove a signal role; whether it was there." },
     { "units_factor", Profile_units_factor, METH_VARARGS,
-      "units_factor(from_units, to_units) -> float: 1 for the same units, through view for two display units, "
-      "else 0 (no conversion)." },
+      "units_factor($self, from_units, to_units, /)\n--\n\n"
+      "The factor between two Units: 1 for the same units, through view for two display units, else 0 (no "
+      "conversion)." },
     { "save", (PyCFunction)(void (*)(void))Profile_save, METH_VARARGS | METH_KEYWORDS,
-      "save(name=None): set written to now and write the profile to the user's rig folder (profile.json, or "
-      "<name>.json), through a temporary file. Raises Folder when the folder is refused." },
-    { "save_file", Profile_save_file, METH_VARARGS, "save_file(path): the same, to a path of your own." },
+      "save($self, /, name=None)\n--\n\n"
+      "Set written to now and write the profile to the user's rig folder (profile.json, or <name>.json), through "
+      "a temporary file. Raises Folder when the folder is refused." },
+    { "save_file", Profile_save_file, METH_VARARGS, "save_file($self, path, /)\n--\n\nThe same, to a path of your own." },
     { NULL }
 };
 
 static PyType_Slot Profile_slots[] = {
-    { Py_tp_doc, (void*)"Profile(rig='rig'): a rig profile (ysp/rigfile.h). Profile(name) makes an empty one; "
+    { Py_tp_doc, (void*)"Profile(rig='rig')\n--\n\nA rig profile (ysp/rigfile.h). Profile(name) makes an empty one; "
                         "ysp.rigfile.load(), load_file() and parse() read one." },
     { Py_tp_new, (void*)PyType_GenericNew },
     { Py_tp_init, (void*)Profile_init },
@@ -778,27 +921,20 @@ static PyObject* mod_path(PyObject* m, PyObject* args, PyObject* kwds) {
     return PyUnicode_FromString(p);
 }
 
-static PyObject* mod_check_name(PyObject* m, PyObject* arg) {
-    long c = PyLong_AsLong(arg);
-    (void)m;
-    if (c == -1 && PyErr_Occurred()) return NULL;
-    return PyUnicode_FromString(yrig_check_name((int)c));
-}
-
 static PyMethodDef module_methods[] = {
     { "load", (PyCFunction)(void (*)(void))mod_load, METH_VARARGS | METH_KEYWORDS,
-      "load(name=None) -> Profile: the user's rig profile (profile.json, or <name>.json for a machine with two "
-      "rigs) from dir(), with every loopback file checked (Profile.notes). Raises Missing when there is none, "
-      "Folder when the folder is refused (another user can write it), Error for a bad file (the message names "
-      "the field, line and column)." },
-    { "load_file", mod_load_file, METH_VARARGS, "load_file(path) -> Profile: a profile anywhere; its loopback/ beside it." },
+      "load($module, /, name=None)\n--\n\n"
+      "The user's rig profile (profile.json, or <name>.json for a machine with two rigs) from dir(), with every "
+      "loopback file checked (Profile.notes). Raises Missing when there is none, Folder when the folder is "
+      "refused (another user can write it), Error for a bad file (the message names the field, line and column)." },
+    { "load_file", mod_load_file, METH_VARARGS,
+      "load_file($module, path, /)\n--\n\nA profile anywhere; its loopback/ beside it." },
     { "parse", (PyCFunction)(void (*)(void))mod_parse, METH_VARARGS | METH_KEYWORDS,
-      "parse(text, dir=None) -> Profile: from text; dir is the folder for the checks (None: none run)." },
+      "parse($module, /, text, dir=None)\n--\n\nA profile from text; dir is the folder for the checks (None: none run)." },
     { "dir", mod_dir, METH_NOARGS,
-      "dir() -> str: the user's rig folder (%APPDATA%\\ysp\\rig, ~/.config/ysp/rig). Raises Folder when refused." },
+      "dir($module, /)\n--\n\nThe user's rig folder (%APPDATA%\\ysp\\rig, ~/.config/ysp/rig). Raises Folder when refused." },
     { "path", (PyCFunction)(void (*)(void))mod_path, METH_VARARGS | METH_KEYWORDS,
-      "path(name=None) -> str: dir()/profile.json or dir()/<name>.json." },
-    { "check_name", mod_check_name, METH_O, "check_name(check) -> str: 'ok', 'missing', 'changed', ..." },
+      "path($module, /, name=None)\n--\n\ndir()/profile.json or dir()/<name>.json." },
     { NULL }
 };
 
@@ -809,9 +945,15 @@ static PyModuleDef ysp_rigfile_module = {
 };
 
 PyMODINIT_FUNC PyInit_rigfile(void) {
-    PyObject* m = PyModule_Create(&ysp_rigfile_module);
-    int ok = 1;
+    PyObject *m = PyModule_Create(&ysp_rigfile_module), *enum_mod;
+    int ok = 1, i;
     if (!m) return NULL;
+    /* the enums first: the errors and the results use them */
+    enum_mod = PyImport_ImportModule("enum");
+    if (!enum_mod) goto fail;
+    for (i = 0; i < RG_N_ENUMS; i++)
+        if (ysp_penum_init(&rg_enum[i], rg_sets[i], m, "ysp.rigfile", enum_mod) < 0) { Py_DECREF(enum_mod); goto fail; }
+    Py_DECREF(enum_mod);
     RgProfileType = PyType_FromSpec(&Profile_spec);
     if (!RgProfileType) goto fail;
     Py_INCREF(RgProfileType);
@@ -826,32 +968,7 @@ PyMODINIT_FUNC PyInit_rigfile(void) {
         goto fail;
     if (PyModule_AddStringConstant(m, "__version__", RG_VERSION) < 0) goto fail;
     ok &= PyModule_AddStringConstant(m, "FORMAT", YRIG_FORMAT) == 0;
-    ok &= PyModule_AddIntConstant(m, "FAMILY_LSL", YRIG_FAMILY_LSL) == 0;
-    ok &= PyModule_AddIntConstant(m, "FAMILY_EYELINK", YRIG_FAMILY_EYELINK) == 0;
-    ok &= PyModule_AddIntConstant(m, "FAMILY_PUPIL_NEON", YRIG_FAMILY_PUPIL_NEON) == 0;
-    ok &= PyModule_AddIntConstant(m, "FAMILY_PUPIL_CORE", YRIG_FAMILY_PUPIL_CORE) == 0;
-    ok &= PyModule_AddIntConstant(m, "FAMILY_DPX", YRIG_FAMILY_DPX) == 0;
     ok &= PyModule_AddIntConstant(m, "MAX_ROLES", YRIG_MAX_ROLES) == 0;
-    ok &= PyModule_AddIntConstant(m, "OK", YRIG_OK) == 0;
-    ok &= PyModule_AddIntConstant(m, "ERR_ARG", YRIG_ERR_ARG) == 0;
-    ok &= PyModule_AddIntConstant(m, "ERR_IO", YRIG_ERR_IO) == 0;
-    ok &= PyModule_AddIntConstant(m, "ERR_FOLDER", YRIG_ERR_FOLDER) == 0;
-    ok &= PyModule_AddIntConstant(m, "ERR_JSON", YRIG_ERR_JSON) == 0;
-    ok &= PyModule_AddIntConstant(m, "ERR_FORMAT", YRIG_ERR_FORMAT) == 0;
-    ok &= PyModule_AddIntConstant(m, "ERR_MISSING", YRIG_ERR_MISSING) == 0;
-    ok &= PyModule_AddIntConstant(m, "ERR_FULL", YRIG_ERR_FULL) == 0;
-    ok &= PyModule_AddIntConstant(m, "CHECK_NONE", YRIG_CHECK_NONE) == 0;
-    ok &= PyModule_AddIntConstant(m, "CHECK_OK", YRIG_CHECK_OK) == 0;
-    ok &= PyModule_AddIntConstant(m, "CHECK_MISSING", YRIG_CHECK_MISSING) == 0;
-    ok &= PyModule_AddIntConstant(m, "CHECK_CHANGED", YRIG_CHECK_CHANGED) == 0;
-    ok &= PyModule_AddIntConstant(m, "CHECK_DIFFERS", YRIG_CHECK_DIFFERS) == 0;
-    ok &= PyModule_AddIntConstant(m, "CHECK_NOT_RUN", YRIG_CHECK_NOT_RUN) == 0;
-    /* ysp/input.h tiers, the source()'s tier */
-    ok &= PyModule_AddIntConstant(m, "TIER_UNKNOWN", YIN_TIER_UNKNOWN) == 0;
-    ok &= PyModule_AddIntConstant(m, "TIER_1", YIN_TIER_1) == 0;
-    ok &= PyModule_AddIntConstant(m, "TIER_2", YIN_TIER_2) == 0;
-    ok &= PyModule_AddIntConstant(m, "TIER_3", YIN_TIER_3) == 0;
-    ok &= PyModule_AddIntConstant(m, "TIER_SIM", YIN_TIER_SIM) == 0;
     if (!ok) goto fail;
     return m;
 fail:

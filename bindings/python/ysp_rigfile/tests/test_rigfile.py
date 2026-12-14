@@ -1,6 +1,9 @@
 """Tests for ysp.rigfile: the binding's surface on profiles it writes and
 reads, the loopback checks, the user folder and its planted-folder refusal
-(POSIX). tests/adapt/rigfile_test.c checks the header itself."""
+(POSIX), the enums (members of one class each, refused in any other form)
+and the round trips into ysp.device, ysp.eye and ysp.dpx.
+tests/adapt/rigfile_test.c checks the header itself."""
+import enum
 import hashlib
 import math
 import os
@@ -11,6 +14,8 @@ import sys
 
 import pytest
 
+import ysp.box as yb
+import ysp.input as yin
 import ysp.rigfile as yr
 
 LATFILE = (
@@ -83,10 +88,10 @@ def test_version_matches_pyproject():
 def test_new_profile_canonical_text_and_hash():
     p = yr.Profile("booth-2")
     assert p.rig == "booth-2" and p.roles == [] and p.view is None and p.ppd == 0.0
-    p.bind("resp", "line", "serial:16C0:0483:B1:")
-    p.bind("trig", 4, "serial:0403:6001:TB0123:")   # a TriggerBox by its number
+    p.bind("resp", yb.Family.LINE, "serial:16C0:0483:B1:")
+    p.bind("trig", yb.Family.TRIGGERBOX, "serial:0403:6001:TB0123:")
     assert p.roles == ["resp", "trig"]
-    assert p.role("trig")["family"] == "triggerbox"
+    assert p.role("trig")["family"] is yb.Family.TRIGGERBOX
     h0 = p.hash
     p.set_view(570, 518.4, 1920)
     assert p.view == {"distance_mm": 570.0, "width_mm": 518.4, "width_px": 1920}
@@ -102,24 +107,31 @@ def test_new_profile_canonical_text_and_hash():
     with pytest.raises(ValueError):
         p.set_view(0, 518.4, 1920)
     with pytest.raises(yr.Error):
-        p.bind("bad name", "line", "serial:::")
+        p.bind("bad name", yb.Family.LINE, "serial:::")
     with pytest.raises(yr.Error):
-        p.bind("e", "lsl", "serial:1:2::")       # lsl needs an lsl: key
-    with pytest.raises(ValueError):
-        p.bind("e", "nofamily", "serial:1:2::")
+        p.bind("e", yr.Family.LSL, "serial:1:2::")       # lsl needs an lsl: key
+
+
+def test_bind_takes_a_family_member_only():
+    p = yr.Profile("r")
+    for bad in ("line", "LINE", 2, 4, 65, True, None, yin.Kind.BOX, yr.Check.OK, 2.0):
+        with pytest.raises(TypeError, match="family: expected ysp.box.Family or ysp.rigfile.Family"):
+            p.bind("e", bad, "serial:16C0:0483:B1:")
+    assert p.roles == []
 
 
 def test_desc_is_device_kwargs():
     p = yr.parse(profile_text("0" * 64, "1" * 64))
     d = p.desc("trig")
-    assert d == {"role": "trig", "family": 4, "key": "serial:0403:6001:TB0123:", "baud": 0, "latched": False,
-                 "pulse": 0.002}
+    assert d == {"role": "trig", "family": yb.Family.TRIGGERBOX, "key": "serial:0403:6001:TB0123:", "baud": 0,
+                 "latched": False, "pulse": 0.002}
+    assert d["family"] is yb.Family.TRIGGERBOX
     assert "pulse" not in p.desc("resp")
     with pytest.raises(yr.Missing):
         p.desc("nope")
     with pytest.raises(yr.Error) as ei:
         p.desc("eeg")
-    assert "ysp/net.h" in ei.value.args[0] and ei.value.args[1] == yr.ERR_FORMAT
+    assert "ysp/net.h" in ei.value.args[0] and ei.value.args[1] is yr.ErrorCode.FORMAT
 
 
 def test_role_dict_in_seconds():
@@ -128,11 +140,11 @@ def test_role_dict_in_seconds():
     assert r["pulse"] == 0.002 and r["ftdi_latency"] is None and r["bounds"] is None
     lat = r["latency"]
     assert lat["n"] == 200 and lat["median"] == 0.000577 and lat["max"] == 0.0021
-    assert lat["check"] == yr.CHECK_NOT_RUN and lat["check_name"] == "not run"
+    assert lat["check"] is yr.Check.NOT_RUN and "check_name" not in lat
     r = p.role("resp")
     assert r["buttons"] == {"1": "left", "2": "right"} and r["pulse"] is None
     assert r["bounds"]["lo"] == -0.000312 and r["bounds"]["lo_ns"] == -312000
-    assert p.role("eeg")["family"] == "lsl" and p.role("eeg")["family_id"] == yr.FAMILY_LSL
+    assert p.role("eeg")["family"] is yr.Family.LSL and "family_id" not in p.role("eeg")
     with pytest.raises(yr.Missing):
         p.role("nope")
 
@@ -140,39 +152,40 @@ def test_role_dict_in_seconds():
 def test_parse_errors_name_the_field():
     with pytest.raises(yr.Error) as ei:
         yr.parse("{")
-    assert ei.value.args[1] == yr.ERR_JSON
+    assert ei.value.args[1] is yr.ErrorCode.JSON
     bad = profile_text("0" * 64, "1" * 64).replace('"pulse_s"', '"pulse_ms"')
     with pytest.raises(yr.Error) as ei:
         yr.parse(bad)
-    assert ei.value.args[1] == yr.ERR_FORMAT and "pulse_ms" in ei.value.args[0]
+    assert ei.value.args[1] is yr.ErrorCode.FORMAT and "pulse_ms" in ei.value.args[0]
 
 
 def test_checks_at_load_and_tiers(rigdir):
     p = yr.load_file(str(rigdir / "profile.json"))
     assert p.notes == [], p.notes
-    assert p.role("trig")["latency"]["check_name"] == "ok"
-    assert p.role("resp")["bounds"]["check_name"] == "ok"
+    assert p.role("trig")["latency"]["check"] is yr.Check.OK
+    assert p.role("resp")["bounds"]["check"] is yr.Check.OK
     s = p.source("resp")
-    assert s["tier"] == yr.TIER_1 and s["lo"] == -0.000312 and s["hi"] == 0.001104
-    assert p.source("trig")["tier"] == yr.TIER_UNKNOWN    # an output has no tier
-    assert p.source("nope")["tier"] == yr.TIER_UNKNOWN
+    assert s["tier"] is yin.Tier.T1 and s["lo"] == -0.000312 and s["hi"] == 0.001104
+    assert s["partial"] is False
+    assert p.source("trig")["tier"] is yin.Tier.UNKNOWN    # an output has no tier
+    assert p.source("nope")["tier"] is yin.Tier.UNKNOWN
     # a changed bounds file: a note, and tier UNKNOWN; the numbers stay
     with open(rigdir / "loopback" / (sha(BNDFILE) + ".txt"), "a", newline="\n") as f:
         f.write("# edited\n")
     q = yr.load_file(str(rigdir / "profile.json"))
     assert len(q.notes) == 1 and "resp" in q.notes[0]
-    assert q.role("resp")["bounds"]["check_name"] == "changed"
-    assert q.source("resp")["tier"] == yr.TIER_UNKNOWN
+    assert q.role("resp")["bounds"]["check"] is yr.Check.CHANGED
+    assert q.source("resp")["tier"] is yin.Tier.UNKNOWN
     os.remove(rigdir / "loopback" / (sha(LATFILE) + ".txt"))
     q = yr.load_file(str(rigdir / "profile.json"))
-    assert q.role("trig")["latency"]["check_name"] == "missing" and len(q.notes) == 2
+    assert q.role("trig")["latency"]["check"] is yr.Check.MISSING and len(q.notes) == 2
     # without a folder no check runs
-    assert yr.parse((rigdir / "profile.json").read_text()).role("resp")["bounds"]["check"] == yr.CHECK_NOT_RUN
+    assert yr.parse((rigdir / "profile.json").read_text()).role("resp")["bounds"]["check"] is yr.Check.NOT_RUN
 
 
 def test_save_file_round_trip(tmp_path):
     p = yr.Profile("booth-3")
-    p.bind("trig", "mmbts", "serial:2341:0043::")
+    p.bind("trig", yb.Family.MMBTS, "serial:2341:0043::")
     path = str(tmp_path / "x.json")
     p.save_file(path)
     q = yr.load_file(path)
@@ -212,7 +225,7 @@ def test_user_folder(tmp_path, monkeypatch):
         with pytest.raises(yr.Missing):
             yr.load()
         p = yr.Profile("booth-2")
-        p.bind("resp", "xid", "serial:0403:6001:FT4ABC12:")
+        p.bind("resp", yb.Family.XID, "serial:0403:6001:FT4ABC12:")
         # save() stamps `written` (whole seconds, in the hash): two saves can
         # straddle a second, so each file is compared with its own save's hash
         p.save()
@@ -239,7 +252,7 @@ def test_planted_folder_is_refused(tmp_path, monkeypatch):
         point_config(monkeypatch, planted)
         with pytest.raises(yr.Folder) as ei:
             yr.dir()
-        assert ei.value.args[1] == yr.ERR_FOLDER
+        assert ei.value.args[1] is yr.ErrorCode.FOLDER
         with pytest.raises(yr.Folder) as ei:
             yr.load()
         assert "another user can write it" in ei.value.args[0]
@@ -264,33 +277,38 @@ def test_planted_folder_is_refused(tmp_path, monkeypatch):
 def test_source_of_a_device(rigdir):
     yd = pytest.importorskip("ysp.device")
     p = yr.load_file(str(rigdir / "profile.json"))
-    sim = yd.Sim("line", key="serial:16C0:0483:B1:1-1")
+    sim = yd.Sim(yb.Family.LINE, key="serial:16C0:0483:B1:1-1")
     with yd.Device(**p.desc("resp"), sim=sim) as dev:
         assert dev.wait_running(3.0), dev.error
         s = p.source(dev)
-        assert s["tier"] == yr.TIER_1 and s["device"] == dev.device and s["kind"] == yd.KIND_BOX
+        assert s["tier"] is yin.Tier.T1 and s["device"] == dev.device and s["kind"] is yin.Kind.BOX
         assert s["lo_ns"] == -312000
     # a device of another family than the role's gets no tier
-    ts = yd.Sim("triggerbox")
-    with yd.Device("resp", "triggerbox", ts.key, sim=ts) as dev:
-        assert p.source(dev)["tier"] == yr.TIER_UNKNOWN
+    ts = yd.Sim(yb.Family.TRIGGERBOX)
+    with yd.Device("resp", yb.Family.TRIGGERBOX, ts.key, sim=ts) as dev:
+        assert p.source(dev)["tier"] is yin.Tier.UNKNOWN
     with pytest.raises(TypeError):
         p.source(42)
 
 
 def test_signals():
+    U = yr.Units
     p = yr.Profile("booth-2")
     h0 = p.hash
     assert p.signals == {}
-    p.set_signal("left", "display_cm", 0.0078125, device="click")
-    p.set_signal("right", "display_cm", (0.0078125, -0.0078125), device="click",
+    p.set_signal("left", U.DISPLAY_CM, 0.0078125, device=yr.SignalDevice.CLICK)
+    p.set_signal("right", U.DISPLAY_CM, (0.0078125, -0.0078125), device=yr.SignalDevice.CLICK,
                  bounds={"lo": (-20, -15), "hi": (20, 15.5)}, late_s=0.004)
     assert p.signals == {
-        "left": {"adapter": "raw_mouse", "units": "display_cm", "per_count": (0.0078125, 0.0078125),
-                 "device": "click", "bounds": None, "late": None},
-        "right": {"adapter": "raw_mouse", "units": "display_cm", "per_count": (0.0078125, -0.0078125),
-                  "device": "click", "bounds": {"lo": (-20.0, -15.0), "hi": (20.0, 15.5)}, "late": 0.004},
+        "left": {"adapter": yr.Adapter.RAW_MOUSE, "units": U.DISPLAY_CM, "per_count": (0.0078125, 0.0078125),
+                 "device": yr.SignalDevice.CLICK, "bounds": None, "late": None},
+        "right": {"adapter": yr.Adapter.RAW_MOUSE, "units": U.DISPLAY_CM, "per_count": (0.0078125, -0.0078125),
+                  "device": yr.SignalDevice.CLICK, "bounds": {"lo": (-20.0, -15.0), "hi": (20.0, 15.5)},
+                  "late": 0.004},
     }
+    sig = p.signals["left"]
+    assert sig["adapter"] is yr.Adapter.RAW_MOUSE and sig["units"] is U.DISPLAY_CM
+    assert sig["device"] is yr.SignalDevice.CLICK
     assert p.hash != h0
     assert '"per_count": 0.0078125,' in p.text and '"late_s": 0.004,' in p.text
     q = yr.parse(p.text)
@@ -298,31 +316,36 @@ def test_signals():
     # refused with the reader's message, and nothing changes
     h1 = p.hash
     with pytest.raises(ValueError, match="device \"any\" takes every mouse"):
-        p.set_signal("hand", "display_px", 0.25)
+        p.set_signal("hand", U.DISPLAY_PX, 0.25)
     with pytest.raises(ValueError, match="per_count: must not be 0"):
-        p.set_signal("left", "display_cm", (1, 0), device="click")
+        p.set_signal("left", U.DISPLAY_CM, (1, 0), device=yr.SignalDevice.CLICK)
     with pytest.raises(ValueError, match="lo below hi"):
-        p.set_signal("left", "display_cm", 1, device="click", bounds={"lo": (1, 0), "hi": (0, 1)})
+        p.set_signal("left", U.DISPLAY_CM, 1, device=yr.SignalDevice.CLICK, bounds={"lo": (1, 0), "hi": (0, 1)})
+    for bad in ("display_cm", "cm", 2, yr.SignalDevice.CLICK, None):
+        with pytest.raises(TypeError, match="units: expected ysp.rigfile.Units"):
+            p.set_signal("left", bad, 1)
+    for bad in ("click", 1, U.DISPLAY_CM, None):
+        with pytest.raises(TypeError, match="device: expected ysp.rigfile.SignalDevice"):
+            p.set_signal("left", U.DISPLAY_CM, 1, device=bad)
     with pytest.raises(ValueError):
-        p.set_signal("left", "cm", 1)
-    with pytest.raises(ValueError):
-        p.set_signal("left", "display_cm", 1, device="first")
-    with pytest.raises(ValueError):
-        p.set_signal("left", "display_cm", 1, late_s=2)
+        p.set_signal("left", U.DISPLAY_CM, 1, late_s=2)
     with pytest.raises(TypeError):
-        p.set_signal("left", "display_cm", (1, 2, 3))
+        p.set_signal("left", U.DISPLAY_CM, (1, 2, 3))
     with pytest.raises(yr.Error):
-        p.set_signal("bad name", "display_cm", 1, device="click")
+        p.set_signal("bad name", U.DISPLAY_CM, 1, device=yr.SignalDevice.CLICK)
     assert p.hash == h1 and sorted(p.signals) == ["left", "right"]
     # the factors: the same units 1; display units through view only
-    assert p.units_factor("display_cm", "display_cm") == 1.0
-    assert p.units_factor("display_cm", "display_px") == 0.0
+    assert p.units_factor(U.DISPLAY_CM, U.DISPLAY_CM) == 1.0
+    assert p.units_factor(U.DISPLAY_CM, U.DISPLAY_PX) == 0.0
     p.set_view(570, 518.4, 1920)
-    assert p.units_factor("display_cm", "display_px") == 10 * 1920 / 518.4
-    assert p.units_factor("display_deg", "display_px") == p.ppd
-    assert p.units_factor("workspace_cm", "display_cm") == 0.0
-    with pytest.raises(ValueError):
-        p.units_factor("cm", "display_px")
+    assert p.units_factor(U.DISPLAY_CM, U.DISPLAY_PX) == 10 * 1920 / 518.4
+    assert p.units_factor(U.DISPLAY_DEG, U.DISPLAY_PX) == p.ppd
+    assert p.units_factor(U.WORKSPACE_CM, U.DISPLAY_CM) == 0.0
+    for bad in ("display_cm", 2, yr.Check.OK):
+        with pytest.raises(TypeError, match="from_units: expected ysp.rigfile.Units"):
+            p.units_factor(bad, U.DISPLAY_PX)
+        with pytest.raises(TypeError, match="to_units: expected ysp.rigfile.Units"):
+            p.units_factor(U.DISPLAY_PX, bad)
     p.clear_view()
     assert p.remove_signal("left") and p.remove_signal("right") and not p.remove_signal("right")
     assert p.hash == h0
@@ -341,24 +364,31 @@ EYEDPX = (
 
 
 def test_eye_and_dpx_roles():
+    ye = pytest.importorskip("ysp.eye")
+    ydpx = pytest.importorskip("ysp.dpx")
     p = yr.parse(EYEDPX)
-    assert p.role("eye")["family_id"] == yr.FAMILY_EYELINK and p.role("eye")["dpx"] is None
-    assert p.role("eye")["eye"] == {"host": "100.1.1.1", "port": 0, "serial": "", "clock": "sdk",
+    assert p.role("eye")["family"] is yr.Family.EYELINK and p.role("eye")["dpx"] is None
+    assert p.role("eye")["eye"] == {"host": "100.1.1.1", "port": 0, "serial": "", "clock": ye.Clock.SDK,
                                     "max_width": 0.002, "tcp": False}
-    assert p.role("neon")["eye"] == {"host": "192.168.1.20", "port": 8080, "serial": "MOD-7", "clock": "bracket",
-                                     "max_width": None,
-                                     "tcp": True}
-    assert p.role("core")["family_id"] == yr.FAMILY_PUPIL_CORE and p.role("core")["eye"]["port"] == 50020
+    assert p.role("eye")["eye"]["clock"] is ye.Clock.SDK
+    assert p.role("neon")["eye"] == {"host": "192.168.1.20", "port": 8080, "serial": "MOD-7",
+                                     "clock": ye.Clock.BRACKET, "max_width": None, "tcp": True}
+    assert p.role("core")["family"] is yr.Family.PUPIL_CORE and p.role("core")["eye"]["port"] == 50020
     v = p.role("vpixx")
-    assert v["family_id"] == yr.FAMILY_DPX and v["eye"] is None and v["pulse"] == 0.001
-    assert v["dpx"] == {"model": "VIEWPixx", "din": {"box": 255, "sync": 256, "active_low": 0},
-                        "debounce": True, "pixel_mode": "gb", "rear": False, "ceiling": True}
+    assert v["family"] is yr.Family.DPX and v["eye"] is None and v["pulse"] == 0.001
+    assert v["dpx"] == {"model": ydpx.Model.VIEWPIXX, "din": {"box": 255, "sync": 256, "active_low": 0},
+                        "debounce": True, "pixel_mode": ydpx.PixelMode.GB, "rear": False, "ceiling": True}
+    assert v["dpx"]["model"] is ydpx.Model.VIEWPIXX and v["dpx"]["pixel_mode"] is ydpx.PixelMode.GB
     t = yr.parse(profile_text("0" * 64, "1" * 64)).role("trig")
     assert t["eye"] is None and t["dpx"] is None
-    for role, header in (("eye", "ysp/eye.h"), ("neon", "ysp/eye.h"), ("vpixx", "ysp/dpx.h")):
-        with pytest.raises(yr.Error) as ei:
-            p.desc(role)
-        assert header in ei.value.args[0] and ei.value.args[1] == yr.ERR_FORMAT
+    # desc(): the keyword arguments of Tracker and Dpx, the members theirs
+    assert p.desc("eye") == {"backend": ye.Backend.EYELINK, "address": "100.1.1.1", "port": 0, "role": "eye",
+                             "clock": ye.Clock.SDK, "neon_tcp": False, "max_width": 0.002}
+    assert p.desc("neon") == {"backend": ye.Backend.PUPIL_NEON, "address": "192.168.1.20", "port": 8080,
+                              "role": "neon", "clock": ye.Clock.BRACKET, "neon_tcp": True, "serial": "MOD-7"}
+    assert p.desc("core")["backend"] is ye.Backend.PUPIL_CORE
+    assert p.desc("vpixx") == {"role": "vpixx", "key": "dpx:", "debounce": True, "box_bits": 255,
+                               "sync_bits": 256, "active_low": 0}
     q = yr.parse(p.text)                          # round trip keeps the bytes and the hash
     assert q.text == p.text and q.hash == p.hash
 
@@ -379,11 +409,13 @@ def test_eye_and_dpx_refusals_name_the_field():
 
 
 def test_set_option():
+    pytest.importorskip("ysp.eye")
+    pytest.importorskip("ysp.dpx")
     p = yr.parse(EYEDPX)
     h0 = p.hash
     p.set_option("eye", "clock", "bracket")
     p.set_option("eye", "max_width_s", None)
-    assert p.role("eye")["eye"]["clock"] == "bracket" and p.role("eye")["eye"]["max_width"] is None
+    assert p.role("eye")["eye"]["clock"].name == "BRACKET" and p.role("eye")["eye"]["max_width"] is None
     p.set_option("neon", "tcp", False)
     p.set_option("core", "max_width_s", 0.01)
     assert not p.role("neon")["eye"]["tcp"] and p.role("core")["eye"]["max_width"] == 0.01
@@ -393,8 +425,8 @@ def test_set_option():
     p.set_option("vpixx", "model", None)
     p.set_option("vpixx", "buttons", {"16": "blue"})
     d = p.role("vpixx")["dpx"]
-    assert d["din"] == {"box": 1, "sync": 2, "active_low": 0} and d["pixel_mode"] == "b" and d["rear"]
-    assert d["model"] == "" and p.role("vpixx")["buttons"] == {"16": "blue"}
+    assert d["din"] == {"box": 1, "sync": 2, "active_low": 0} and d["pixel_mode"].name == "B" and d["rear"]
+    assert d["model"] is None and p.role("vpixx")["buttons"] == {"16": "blue"}
     assert yr.parse(p.text).hash == p.hash != h0
     # refused with the reader's message, and nothing changes
     h1 = p.hash
@@ -434,23 +466,104 @@ def test_set_option():
 
 
 def test_bind_eye_and_dpx():
+    pytest.importorskip("ysp.eye")
+    pytest.importorskip("ysp.dpx")
+    F = yr.Family
     p = yr.Profile("r")
-    p.bind("eye", "eyelink", "eyelink:100.1.1.1")
-    p.bind("neon", yr.FAMILY_PUPIL_NEON, "pupil_neon:neon.local:8080")
-    p.bind("io", "dpx", "dpx:")
+    p.bind("eye", F.EYELINK, "eyelink:100.1.1.1")
+    p.bind("neon", F.PUPIL_NEON, "pupil_neon:neon.local:8080")
+    p.bind("io", F.DPX, "dpx:")
     assert p.role("neon")["eye"]["host"] == "neon.local" and p.role("io")["dpx"]["din"] is None
     with pytest.raises(yr.Error):
-        p.bind("e", "pupil_core", "pupil_core:host")          # no port
+        p.bind("e", F.PUPIL_CORE, "pupil_core:host")          # no port
     with pytest.raises(yr.Error):
-        p.bind("e", "eyelink", "eyelink:tracker.lab")         # libeyelink_core takes dotted IPv4 only
+        p.bind("e", F.EYELINK, "eyelink:tracker.lab")         # libeyelink_core takes dotted IPv4 only
     with pytest.raises(yr.Error):
-        p.bind("e", "pupil_neon", "pupil_neon:[2001:db8::1]:8080")   # eye.h's Neon client: no IPv6
+        p.bind("e", F.PUPIL_NEON, "pupil_neon:[2001:db8::1]:8080")   # eye.h's Neon client: no IPv6
     with pytest.raises(yr.Error):
-        p.bind("e", "pupil_core", "pupil_core:[fe80::1]:50020")      # link-local needs a zone
+        p.bind("e", F.PUPIL_CORE, "pupil_core:[fe80::1]:50020")      # link-local needs a zone
     with pytest.raises(yr.Error):
-        p.bind("e", "eyelink", "eyelink:100.1.1.1/SN1")       # EyeLink reports no serial
+        p.bind("e", F.EYELINK, "eyelink:100.1.1.1/SN1")       # EyeLink reports no serial
     with pytest.raises(yr.Error):
-        p.bind("e", "dpx", "eyelink:100.1.1.1")               # the key names another family
-    with pytest.raises(ValueError):
-        p.bind("e", 69, "dpx:")
+        p.bind("e", F.DPX, "eyelink:100.1.1.1")               # the key names another family
     assert yr.parse(p.text).hash == p.hash
+
+
+# ---- enums: one class each, the members of the module that takes them -----------
+
+
+def test_enum_classes():
+    assert issubclass(yr.Family, enum.IntEnum) and issubclass(yr.Check, enum.IntEnum)
+    assert [m.name for m in yr.Family] == ["LSL", "EYELINK", "PUPIL_NEON", "PUPIL_CORE", "DPX"]
+    assert yr.Family.LSL == 64 and yr.Family.DPX == 68
+    assert [m.name for m in yr.Check] == ["NONE", "OK", "MISSING", "CHANGED", "DIFFERS", "NOT_RUN"]
+    assert yr.ErrorCode.OK == 0 and yr.ErrorCode.FULL == -7
+    assert [m.name for m in yr.Units] == ["DISPLAY_PX", "DISPLAY_CM", "DISPLAY_DEG", "WORKSPACE_CM", "DEVICE"]
+    assert [m.name for m in yr.SignalDevice] == ["ANY", "CLICK"] and [m.name for m in yr.Adapter] == ["RAW_MOUSE"]
+    # no value in both family classes: a role's family is a member of one
+    assert not {int(m) for m in yr.Family} & {int(m) for m in yb.Family}
+
+
+def test_one_spelling():
+    """The sets other modules own are theirs, not re-exported; no flat
+    constants, no *_name twins (docs/bindings.md, "One way: enums")."""
+    public = {n for n in dir(yr) if not n.startswith("_")}
+    assert public == {"Adapter", "Check", "Error", "ErrorCode", "FORMAT", "Family", "Folder", "MAX_ROLES",
+                      "Missing", "Profile", "SignalDevice", "Units", "dir", "load", "load_file", "parse", "path"}
+
+
+def test_error_args_carry_a_code_member():
+    with pytest.raises(yr.Missing) as ei:
+        yr.Profile("r").role("nope")
+    assert ei.value.args[1] is yr.ErrorCode.MISSING
+
+
+# ---- round trips: desc() straight into the class that opens the role -------------
+
+
+def test_round_trip_eye_desc_to_tracker():
+    ye = pytest.importorskip("ysp.eye")
+    p = yr.parse(EYEDPX)
+    with ye.Tracker(**p.desc("eye"), fake=True) as t:
+        assert t.wait_running(3.0)
+        assert t.source()["kind"] is yin.Kind.EYE
+
+
+def test_round_trip_dpx_desc_to_dpx():
+    ydpx = pytest.importorskip("ysp.dpx")
+    p = yr.parse(EYEDPX)
+    # pixel mode GB needs VIEWPixx firmware 48 or later; ceiling, a PROPixx
+    sim = ydpx.Sim(models=[ydpx.Model.VIEWPIXX, ydpx.Model.PROPIXX], firmware={ydpx.Model.VIEWPIXX: 48})
+    role = p.role("vpixx")["dpx"]
+    with ydpx.Dpx(**p.desc("vpixx"), lib=sim) as dev:
+        # yrig_dpx_setup()'s calls, with the role's members as they come
+        assert role["model"] is dev.identity()["model"]
+        dev.pixel_mode(role["pixel_mode"])
+        dev.orient(rear=role["rear"], ceiling=role["ceiling"])
+
+
+def test_missing_eye_or_dpx_distribution_is_named():
+    """Without ysp-eye (or ysp-dpx), reading such a role raises ImportError
+    that names the distribution; box roles still read, and so does a dpx
+    role's desc(), which holds nothing of ysp.dpx's. In a child
+    interpreter: a class imported once stays cached in this one."""
+    import subprocess
+    code = (
+        "import sys\n"
+        "sys.modules['ysp.eye'] = sys.modules['ysp.dpx'] = None   # as if not installed\n"
+        "import ysp.rigfile as yr\n"
+        "p = yr.parse(sys.argv[1])\n"
+        "assert p.role('trig')['family'].name == 'TRIGGERBOX'\n"
+        "assert p.desc('vpixx')['key'] == 'dpx:'\n"
+        "for f, role, dist in ((p.role, 'eye', 'ysp-eye'), (p.desc, 'eye', 'ysp-eye'), (p.role, 'vpixx', 'ysp-dpx')):\n"
+        "    if True:\n"
+        "        try:\n"
+        "            f(role)\n"
+        "        except ImportError as e:\n"
+        "            assert dist in str(e), str(e)\n"
+        "        else:\n"
+        "            raise SystemExit('no ImportError for ' + role)\n"
+        "print('ok')\n")
+    text = EYEDPX.replace(' "eye":', ' "trig": {"family": "triggerbox", "key": "serial:0403:6001:TB0123:"},\n "eye":', 1)
+    r = subprocess.run([sys.executable, "-c", code, text], capture_output=True, text=True)
+    assert r.returncode == 0 and r.stdout.strip() == "ok", r.stderr + r.stdout
