@@ -1,0 +1,268 @@
+# The typed surface of ysp.eye: the source of ysp/eye.pyi.
+#
+# tools/gen_stubs.py writes ysp/eye.pyi from this file and the built
+# module: it puts the enum classes and the constants at "# @generated"
+# (their members and values from the module, so from ysp_eye_bind.h's
+# table), expands each structseq class below into a typed tuple with its
+# fields in the module's order, copies the module's docstrings in, and
+# fails when a public name is in one and not in the other. This file has
+# only what the module cannot tell: the types. docs/bindings.md, "Type
+# stubs".
+import enum
+from array import array
+from os import PathLike
+from typing import Any, Final, Literal, TypedDict, final
+
+from _typeshed import structseq
+
+# @generated
+
+class Sample(structseq):
+    t: float
+    t_ns: int
+    dev_ns: int
+    x_left: float
+    y_left: float
+    x_right: float
+    y_right: float
+    pupil_left: float
+    pupil_right: float
+    q_left: float
+    q_right: float
+    ppd_x: float
+    ppd_y: float
+    seq: int
+    flags: SampleFlag
+    unc: float
+
+class Event(structseq):
+    t: float
+    t_ns: int
+    device: int
+    control: int
+    code: int
+    mods: int
+    kind: int
+    type: int
+    flags: int
+    stamp: int
+    unc: float
+    x: float
+    y: float
+    value: float
+    aux: float
+    ticks: int
+
+class Cal(structseq):
+    state: CalState
+    what: CalWhat | None
+    visible: bool
+    x: float
+    y: float
+    target_seq: int
+    result: int
+    err_mean: float
+    err_max: float
+    message: str
+
+class _Samples(TypedDict):
+    t: array[float]
+    t_ns: array[int]
+    dev_ns: array[int]
+    x_left: array[float]
+    y_left: array[float]
+    x_right: array[float]
+    y_right: array[float]
+    pupil_left: array[float]
+    pupil_right: array[float]
+    q_left: array[float]
+    q_right: array[float]
+    ppd_x: array[float]
+    ppd_y: array[float]
+    seq: array[int]
+    flags: array[int]
+    unc: array[float]
+
+class _Fit(TypedDict):
+    t0: float
+    ticks0: int
+    ns_per_tick: float
+    ppm: float
+    spread: float
+    width: float
+    span: float
+    points: int
+    pairs: int
+    epoch: int
+    rejected: int
+    pending: int
+    ready: bool
+    slope: bool
+
+class _Stats(TypedDict):
+    state: State
+    record: RecordState
+    opens: int
+    open_fails: int
+    demoted: int
+    rt_filter: bool
+    samples: int
+    events: int
+    items: int
+    link_gaps: int
+    dropped: int
+    clamped: int
+    no_sink: int
+    marks: int
+    marks_failed: int
+    probes: int
+    probe_timeouts: int
+    stream_dropped: int
+    last_rx: float
+    latency: float
+    latency_max: float
+    busy: float
+    bracket_minus_sdk: float
+    measured_hz: float
+    last_result: ErrorCode
+    bracket: _Fit
+    sdk: _Fit
+    queued: int
+    queue_events: int
+    queue_dropped: int
+    queue_max_used: int
+    queue_capacity: int
+    stream_capacity: int
+    stream_pending: int
+
+class _Info(TypedDict):
+    backend: Backend
+    kind: int
+    eyes: Eye | None
+    rate_hz: int
+    units: Units | None
+    pupil_unit: PupilUnit | None
+    calibration: bool
+    dummy: bool
+    model: str
+    lib: str
+    lib_path: str
+    scene_w: int
+    scene_h: int
+    serial: str
+
+class _Source(TypedDict):
+    kind: Kind
+    tier: Tier
+    partial: bool
+    device: int
+    lo: float
+    hi: float
+    lo_ns: int
+    hi_ns: int
+    note: str
+
+class _MouseKnobs(TypedDict, total=False):
+    rate_hz: int
+    eyes: Eye
+    ppd: float
+    noise_px: float
+    offset_x: float
+    offset_y: float
+    dropout: float
+    latency: float
+    clock_offset: float
+    drift_ppm: float
+    sacc_deg_s: float
+    vel_window: float
+    seed: int
+
+class Error(Exception): ...
+class Closed(Error): ...
+
+@final
+class Tracker:
+    def __init__(
+        self,
+        backend: Backend,
+        *,
+        address: str | None = None,
+        port: int = 0,
+        role: str | None = None,
+        device: int | None = 1,
+        lib_path: str | None = None,
+        dummy: bool = False,
+        screen: tuple[int, int] | None = None,
+        gaze_events: bool = False,
+        stream: int | None = 16384,
+        queue: int | None = 4096,
+        clock: Clock = Clock.BRACKET,
+        msg_offset: MsgOffset = MsgOffset.TEXT,
+        probe: float | None = None,
+        max_width: float | None = None,
+        retry: float | None = None,
+        silent: float | None = None,
+        poll: float | None = None,
+        no_elevate: bool = False,
+        neon_tcp: bool = False,
+        fake: bool = False,
+        serial: str | None = None,
+        mouse: _MouseKnobs | None = None,
+    ) -> None: ...
+    def close(self) -> None: ...
+    def __enter__(self) -> Tracker: ...
+    def __exit__(self, *args: object) -> Literal[False]: ...
+    def wait_running(self, timeout: float) -> bool: ...
+    def newest(self) -> Sample | None: ...
+    def samples(self, max: int = 0) -> _Samples: ...
+    def events(self, max: int = 0) -> list[Event]: ...
+    def wait(self, timeout: float, max: int = 0) -> list[Event]: ...
+    def clear(self) -> int: ...
+    def mark(self, text: str, t: float | None = None) -> int: ...
+    def command(self, text: str, timeout: float | None = 1.0) -> str | None: ...
+    def record_start(self, timeout: float | None = 2.0) -> None: ...
+    def record_stop(self, timeout: float | None = 2.0) -> None: ...
+    def file_open(self, name: str, timeout: float | None = 5.0) -> None: ...
+    def file_close(self, timeout: float | None = 5.0) -> None: ...
+    def file_receive(self, src: str, dest: str | bytes | PathLike[str] | PathLike[bytes],
+                     timeout: float | None = 120.0) -> int: ...
+    def cal_start(self, what: CalWhat, x: float = 0.0, y: float = 0.0) -> None: ...
+    def cal_poll(self) -> Cal: ...
+    def cal_accept(self) -> None: ...
+    def cal_key(self, key: int, /) -> None: ...
+    def cal_stop(self) -> None: ...
+    def mouse_feed(self, x: float, y: float, t: float | None = None, *, blink: bool = False,
+                   lost: bool = False) -> None: ...
+    def map_time(self, dev_ns: int, /) -> float | None: ...
+    def stats(self) -> _Stats: ...
+    def info(self) -> _Info: ...
+    def source(self) -> _Source: ...
+    @property
+    def state(self) -> State: ...
+    @property
+    def record_state(self) -> RecordState: ...
+    @property
+    def error(self) -> str: ...
+    @property
+    def is_open(self) -> bool: ...
+    @property
+    def pending(self) -> int: ...
+    @property
+    def backend(self) -> Backend: ...
+    @property
+    def role(self) -> str: ...
+    @property
+    def address(self) -> str: ...
+    @property
+    def device(self) -> int: ...
+    @property
+    def fake(self) -> bool: ...
+
+__version__: str
+
+def now() -> float: ...
+def _close_all() -> None: ...
+def fake_reset(**settings: float) -> None: ...
+def fake_set(**settings: float) -> None: ...
+def fake_state() -> dict[str, int | float]: ...
+def fake_messages() -> list[tuple[float, int, str]]: ...

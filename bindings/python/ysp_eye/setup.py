@@ -45,10 +45,13 @@ ext = Extension(
     extra_link_args=extra_link_args,
 )
 
-# Metadata lives in pyproject.toml only; this call carries the extension and
-# the abi3 wheel tag.
+# Metadata lives in pyproject.toml only; this call carries the extension, the
+# type stub beside it with the PEP 561 marker (tools/gen_stubs.py writes both;
+# listing `ysp` as a package ships them and adds no __init__.py), and the abi3
+# wheel tag.
 setup(
     ext_modules=[ext],
-    packages=[],
+    packages=["ysp"],
+    package_data={"ysp": ["eye.pyi", "py.typed"]},
     options={"bdist_wheel": {"py_limited_api": "cp310"}},
 )
