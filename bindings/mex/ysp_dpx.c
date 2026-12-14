@@ -51,7 +51,7 @@
 #include "../python/ysp_dpx/ysp_dpx_bind.h"
 
 /* The binding's own version; the second output of 'version' is the header's. */
-#define DX_BINDING_VERSION "1.0.0"
+#define DX_BINDING_VERSION "1.0.1"   /* 1.0.1: constants ORIENT_REAR, ORIENT_CEILING */
 #define DX_QUEUE_DEFAULT 1024u
 #define DX_QUEUE_MAX (1u << 20)
 #define DX_RECORDS_DEFAULT 4096u
@@ -720,6 +720,7 @@ static mxArray* dx_constants(void) {
         { "VIEW_BOTH", YDPX_VIEW_BOTH }, { "VIEW_LEFT", YDPX_VIEW_LEFT }, { "VIEW_RIGHT", YDPX_VIEW_RIGHT },
         { "SF_EQUAL_SLOTS", YDPX_SF_EQUAL_SLOTS }, { "SF_DOC_120HZ", YDPX_SF_DOC_120HZ },
         { "SF_FLIP_X", YDPX_SF_FLIP_X }, { "SF_FLIP_Y", YDPX_SF_FLIP_Y }, { "SF_PARTIAL", YDPX_SF_PARTIAL },
+        { "ORIENT_REAR", YDPX_ORIENT_REAR }, { "ORIENT_CEILING", YDPX_ORIENT_CEILING },
         { "KIND_BOX", YIN_KIND_BOX }, { "KIND_SYNC", YIN_KIND_SYNC }, { "PRESS", YIN_PRESS },
         { "RELEASE", YIN_RELEASE }, { "DEVTICKS", YIN_DEVTICKS }, { "TIER_UNKNOWN", YIN_TIER_UNKNOWN },
     };

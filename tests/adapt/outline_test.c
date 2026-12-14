@@ -1960,7 +1960,7 @@ static void t11_allocs(void) {
         z.err[0] = '\0';
         CHECK(yol_cset_add(&sz, 0, &q) == YOL_ERR_ARG);   /* no context: the code only */
         /* a specific message is kept, not replaced by the generic one */
-        yol_move(&q, 0, 0); yol_line(&q, zero / zero, 0);
+        yol_move(&q, 0, 0); { double z0 = zero, z1 = zero; yol_line(&q, z0 / z1, 0); }
         CHECK(yol_path_end(&q) == YOL_ERR_ARG && strstr(yol_error(&z), "not finite") != NULL);
         yol_path_free(&q);
         yol_path_free(&e);

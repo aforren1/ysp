@@ -910,7 +910,7 @@ mouse emulation's `"mouse"` backend, `mouse=` and `mouse_feed()`).
 `serial` and `mouse`, and `'mouse_feed'`), and its second output is the
 version of `ysp/eye.h`.
 `ysp-dpx` 0.1.2 is `ysp/dpx.h` v0.1.2 (2026-12-13: Pixel Mode on each device; 0.1.1 the M16 words). `ysp_dpx('version')`
-returns 1.0.0, and its second output is the version of the header.
+returns 1.0.1 (1.0.1: the constants `ORIENT_REAR` and `ORIENT_CEILING`, which `test_mex_dpx.m` used and the table lacked), and its second output is the version of the header.
 
 `ysp-vis` is 0.21.0.1 (2026-12-13: `ysp/gfx.h` 0.23.1, M16 (`mono_pp`) on an
 R32F scene, so `read_scene` gives green and blue 0 there; 0.21.0:

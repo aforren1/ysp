@@ -7157,7 +7157,7 @@ static void gl_v23_subframes(stats* st) {
             ygfx_blur_desc bd;
             ygfx_blur bl;
             ygfx_tex t;
-            ygfx_stim small = v23_rect(20, 10, 0, 0, 0.75f, 0.5f, 0.125f);
+            ygfx_stim patch = v23_rect(20, 10, 0, 0, 0.75f, 0.5f, 0.125f);
             ygfx_stim fill = v23_rect(400, 400, 0, 0, 0.5f, 0.5f, 0.5f);
             memset(&td, 0, sizeof td);
             td.w = 8; td.h = 8;
@@ -7172,9 +7172,9 @@ static void gl_v23_subframes(stats* st) {
             CHECK(ygfx_subframe(&R->g, 3, NULL) == YGFX_OK);
             CHECK(ygfx_begin_target(&R->g, t, (const float[4]){ 0, 0, 0, 0 }) == YGFX_OK);
             V23_REFUSE(ygfx_subframe(&R->g, 1, NULL) == YGFX_ERR_ORDER);
-            CHECK(ygfx_draw(&R->g, &small) == YGFX_OK);
+            CHECK(ygfx_draw(&R->g, &patch) == YGFX_OK);
             CHECK(ygfx_end_target(&R->g) == YGFX_OK);
-            CHECK(ygfx_draw(&R->g, &small) == YGFX_OK);
+            CHECK(ygfx_draw(&R->g, &patch) == YGFX_OK);
             CHECK(ygfx_subframe(&R->g, 2, NULL) == YGFX_OK);
             CHECK(ygfx_begin_target(&R->g, bl.layer, (const float[4]){ 0, 0, 0, 0 }) == YGFX_OK);
             CHECK(ygfx_end_target(&R->g) == YGFX_OK);
@@ -7240,7 +7240,7 @@ static void gl_v23_subframes(stats* st) {
         {
             ygfx_target_desc td;
             ygfx_tex t;
-            ygfx_stim small = v23_rect(20, 10, 0, 0, 0.75f, 0.5f, 0.125f);
+            ygfx_stim patch = v23_rect(20, 10, 0, 0, 0.75f, 0.5f, 0.125f);
             int calls_ok = 1, rc;
             memset(&td, 0, sizeof td);
             td.w = 8; td.h = 8;
@@ -7257,11 +7257,11 @@ static void gl_v23_subframes(stats* st) {
             for (k = 0; k < YGFX_MAX_PASSES; k++) {
                 rc = ygfx_begin_target(&R->g, t, (const float[4]){ 0, 0, 0, 0 });
                 S23.seg_bad += rc != YGFX_OK;
-                if (rc == YGFX_OK) S23.seg_bad += ygfx_draw(&R->g, &small) != YGFX_OK || ygfx_end_target(&R->g) != YGFX_OK;
+                if (rc == YGFX_OK) S23.seg_bad += ygfx_draw(&R->g, &patch) != YGFX_OK || ygfx_end_target(&R->g) != YGFX_OK;
             }
             V23_REFUSE(ygfx_begin_target(&R->g, t, (const float[4]){ 0, 0, 0, 0 }) == YGFX_ERR_ORDER);
             S23.seg_bad += R->g.n_targets != YGFX_MAX_PASSES;
-            CHECK(ygfx_draw(&R->g, &small) == YGFX_OK);   /* in sub-frame 3, the last called */
+            CHECK(ygfx_draw(&R->g, &patch) == YGFX_OK);   /* in sub-frame 3, the last called */
             CHECK(ygfx_end(&R->g) == YGFX_OK);
             CHECK(ygfx_read_scene(&R->g, 0, 0, W, H, R->scene) == YGFX_OK);
             CHECK(yscr_flip(&R->scr) == YSCR_OK);

@@ -474,8 +474,11 @@ jobs:
         with:
           msystem: MINGW64
           update: false
+          # make is not in the toolchain group any more (2026-12): "MinGW
+          # Makefiles" needs mingw32-make
           install: >-
             mingw-w64-x86_64-toolchain
+            mingw-w64-x86_64-make
             mingw-w64-x86_64-cmake
 
       - uses: actions/checkout@v7
@@ -1413,7 +1416,8 @@ jobs:
           set -eu
           curl -sfLo electron.zip "https://github.com/electron/electron/releases/download/$ELECTRON_VERSION/electron-$ELECTRON_VERSION-win32-x64.zip"
           echo "366ae2b4aa9e6bc89b98c8b5831d46303e45cd49b2970c2b3921de5f2fcfc2e1  electron.zip" | sha256sum -c -
-          unzip -q -o electron.zip libEGL.dll libGLESv2.dll d3dcompiler_47.dll vk_swiftshader.dll vk_swiftshader_icd.json vulkan-1.dll -d ~/angle
+          # the runner images have no unzip (2026-12)
+          python -I -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2], sys.argv[3:] or None)" electron.zip "$(cygpath -w ~/angle)" libEGL.dll libGLESv2.dll d3dcompiler_47.dll vk_swiftshader.dll vk_swiftshader_icd.json vulkan-1.dll
           rm electron.zip
 
       - name: ANGLE path (Windows)
@@ -1433,8 +1437,9 @@ jobs:
           curl -sfLo sdl-mingw.zip "$base/SDL3-devel-$SDL_VERSION-mingw.zip"
           echo "78d84602ae616cfe26b33a73b7d3b9b6b56e8a6650e53d92c9c6ca938f747acd  sdl-vc.zip" | sha256sum -c -
           echo "cd98158c8d025a816f430a600b4e9526524e6219ee884ec72bd498b80fd3bf58  sdl-mingw.zip" | sha256sum -c -
-          unzip -q sdl-vc.zip -d "$RUNNER_TEMP/vc"
-          unzip -q sdl-mingw.zip -d "$RUNNER_TEMP/mingw"
+          # the runner images have no unzip (2026-12)
+          python -I -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2], sys.argv[3:] or None)" sdl-vc.zip "$RUNNER_TEMP/vc"
+          python -I -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2], sys.argv[3:] or None)" sdl-mingw.zip "$RUNNER_TEMP/mingw"
           echo "SDL3_DIR=$RUNNER_TEMP/vc/SDL3-$SDL_VERSION/cmake" >> "$GITHUB_ENV"
           echo "SDL3_MINGW=$RUNNER_TEMP/mingw/SDL3-$SDL_VERSION/x86_64-w64-mingw32" >> "$GITHUB_ENV"
 
@@ -1851,7 +1856,8 @@ jobs:
           set -eu
           curl -sfLo sdl-vc.zip "https://github.com/libsdl-org/SDL/releases/download/release-$SDL_VERSION/SDL3-devel-$SDL_VERSION-VC.zip"
           echo "78d84602ae616cfe26b33a73b7d3b9b6b56e8a6650e53d92c9c6ca938f747acd  sdl-vc.zip" | sha256sum -c -
-          unzip -q sdl-vc.zip -d "$RUNNER_TEMP/vc"
+          # the runner images have no unzip (2026-12)
+          python -I -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2], sys.argv[3:] or None)" sdl-vc.zip "$RUNNER_TEMP/vc"
           rm sdl-vc.zip
           echo "SDL3_DIR=$RUNNER_TEMP/vc/SDL3-$SDL_VERSION/cmake" >> "$GITHUB_ENV"
 

@@ -78,7 +78,7 @@ static void fail_s(int line, const char* what, const char* got, const char* want
 
 /* Built at run time: MSVC rejects 0.0/0.0 as a constant expression. */
 static volatile double g_zero = 0.0;
-static double make_nan(void) { return g_zero / g_zero; }
+static double make_nan(void) { double z0 = g_zero, z1 = g_zero; return z0 / z1; }   /* one volatile read per operand: clang -Wunsequenced-volatile */
 static double make_inf(void) { return 1.0 / g_zero; }
 
 #define S_NS  YRT_S(1)

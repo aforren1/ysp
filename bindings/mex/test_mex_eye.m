@@ -95,7 +95,11 @@ function test_mex_eye()
     check(isstruct(ev) && isempty(ev) && isfield(ev, 't'), 'events: an empty struct with the fields');
     ysp_eye('record_start', h);
     t1 = tic;
-    while toc(t1) < 3 && ~any([ev.type] == c.RELEASE & [ev.control] == c.EYE_SACCADE)
+    % the recording starts anywhere in the fake's 250 ms fixation and
+    % saccade cycle: wait for a whole fixation and a saccade's end
+    while toc(t1) < 3 && ~(any([ev.type] == c.PRESS & [ev.control] == c.EYE_FIXATION) && ...
+                           any([ev.type] == c.RELEASE & [ev.control] == c.EYE_FIXATION) && ...
+                           any([ev.type] == c.RELEASE & [ev.control] == c.EYE_SACCADE))
         ev = [ev, ysp_eye('wait', h, 0.2)]; %#ok<AGROW>
     end
     ysp_eye('record_stop', h);
@@ -267,18 +271,21 @@ function test_mex_eye()
     expect_error('ysp_eye:handle', @() ysp_eye('mouse_feed', h, 1, 1));
 
     % ---- clear closes what is open ----
-    % MATLAB unloads the MEX file at the clear, and the fake's state with it,
-    % so only Octave (which keeps the library loaded) can read what the
-    % close did; in both the old handle is gone and a new open runs.
+    % MATLAB, and Octave 7.3 too (measured 2026-12-14), unloads the MEX file
+    % at the clear, and the fake's state with it: what the close did can be
+    % read only where the file stays loaded (the fake's opens survive). In
+    % all of them the old handle is gone and a new open runs.
     ysp_eye('fake_reset');
     h = open_fake(struct());
     check(ysp_eye('wait_running', h, 3), 'RUNNING before the clear');
     ysp_eye('record_start', h);
     clear ysp_eye;   % mexAtExit: every handle closed
-    if exist('OCTAVE_VERSION', 'builtin') ~= 0
-        fs = ysp_eye('fake_state');
+    fs = ysp_eye('fake_state');
+    if fs.opens > 0
         check(fs.lib_alive == 0 && fs.connected == 0 && fs.recording == 0 && fs.closes == 1, ...
               'clear ysp_eye closes the tracker');
+    else
+        disp('clear ysp_eye: the MEX file was unloaded, so the close is not visible here');
     end
     expect_error('ysp_eye:handle', @() ysp_eye('state', h));
     ysp_eye('fake_reset');

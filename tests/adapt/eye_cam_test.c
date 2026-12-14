@@ -974,6 +974,18 @@ static volatile long g_api_fed, g_api_closed;
 static const uint8_t* g_api_rgb;
 static int g_api_w, g_api_h;
 
+/* A thread with the launch mask, idle until told: a program's other
+ * threads, whose CPUs the worker may take when the opener is pinned. Without
+ * one, the process's threads are the pinned opener alone, and the worker
+ * keeps its CPU by design (docs/eye.md, "CPU affinity"); a runner whose
+ * earlier opens left no thread showed exactly that. */
+static volatile uint32_t g_api_idle_stop;
+static void* api_idle(void* arg) {
+    (void)arg;
+    while (!yeye__ld(&g_api_idle_stop)) yeye__nap(YRT_MS(5));
+    return NULL;
+}
+
 static void* api_feeder(void* arg) {
     yeye_frame f;
     int rc;
@@ -1102,6 +1114,8 @@ static int api_mode(const char* dir, int threads) {
     int32_t old_tids[64];
 #if defined(__linux__)
     unsigned long pin_mask[16];
+    pthread_t idle_th;
+    int idle_up = 0;
 #endif
     /* the arguments, before any runtime: no screen size, not a webcam */
     memset(&d, 0, sizeof d);
@@ -1185,6 +1199,8 @@ static int api_mode(const char* dir, int threads) {
         if (syscall(SYS_sched_getaffinity, 0, sizeof pin_mask, pin_mask) > 0)
             for (cpu = 0; cpu < 1024 && pin_cpu < 0; cpu++)
                 if (pin_mask[cpu / (8 * sizeof(long))] & (1ul << (cpu % (8 * sizeof(long))))) pin_cpu = cpu;
+        yeye__st(&g_api_idle_stop, 0u);
+        idle_up = pin_cpu >= 0 && pthread_create(&idle_th, NULL, api_idle, NULL) == 0;
         if (pin_cpu >= 0 && yrt_thread_pin(pin_cpu) != 0) pin_cpu = -1;
         /* the runtime's threads left by the earlier opens are not this one's */
         n_old = filtered_on(0, &on0, NULL, 0, old_tids);
@@ -1208,6 +1224,10 @@ static int api_mode(const char* dir, int threads) {
         printf("api: the opener pinned to CPU %d: %d threads under the filter, %d of them may run there\n", pin_cpu, nf, on);
         CHECK(!st.rt_filter || (nf >= threads && on == 0));
         (void)syscall(SYS_sched_setaffinity, 0, sizeof pin_mask, pin_mask);
+    }
+    if (idle_up) {
+        yeye__st(&g_api_idle_stop, 1u);
+        pthread_join(idle_th, NULL);
     }
 #endif
     /* feed checks: a frame too large, a bad format, a short pitch */

@@ -40,7 +40,9 @@ function test_mex_dpx()
     % k * period overflowed int64 before ysp/dpx.h 0.1.1
     expect_error('ysp_dpx:arg', @() ysp_dpx('subframes', 'QUAD12X', 1920, 1080, intmax('int64')));
     expect_error('ysp_dpx:arg', @() ysp_dpx('subframes', 'QUAD12X', 1920, 1080, int64(0)));
-    sf = ysp_dpx('subframes', 'QUAD12X', 1920, 1080, idivide(intmax('int64'), int64(13)));
+    % INT64_MAX / 13 exactly: Octave 7.3's idivide gives one more
+    % (709490156681136601), so the value is built from its 32-bit halves
+    sf = ysp_dpx('subframes', 'QUAD12X', 1920, 1080, typecast(uint32([3634203096 165191049]), 'int64'));
     check(sf.subframes(12).onset_ns + sf.subframes(12).dur_ns == sf.period_ns, 'QUAD12X largest period');
 
     % ---- encoders: planes of a MATLAB image ----

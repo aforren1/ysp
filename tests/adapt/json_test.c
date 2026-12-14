@@ -628,8 +628,11 @@ static void check_builder(void) {
     CHECK(yjs_new_double(&a, HUGE_VAL) == NULL);
     CHECK(yjs_new_double(&a, -HUGE_VAL) == NULL);
     {
+        /* a NaN the compiler cannot fold; one read of the volatile per
+         * operand keeps clang's -Wunsequenced-volatile quiet */
         volatile double z = 0.0;
-        CHECK(yjs_new_double(&a, z / z) == NULL);
+        double z0 = z, z1 = z;
+        CHECK(yjs_new_double(&a, z0 / z1) == NULL);
     }
     CHECK(yjs_new_fixed(&a, 1, 19) == NULL);
     CHECK(yjs_new_fixed(&a, 1, -1) == NULL);

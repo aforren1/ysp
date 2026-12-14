@@ -1495,6 +1495,8 @@ static void test_connect(void) {
 #ifndef SCHED_BATCH
 #define SCHED_BATCH 3
 #endif
+
+#if defined(__linux__)
 static int lib_policy0(void) {
     int64_t end = yrt_now_ns() + YRT_MS(200);
     int p;
@@ -1502,7 +1504,6 @@ static int lib_policy0(void) {
     return p;
 }
 
-#if defined(__linux__)
 static volatile int g_rt_stop = 0, g_rt_up = 0;
 static void* rt_thread(void* arg) {
     struct sched_param sp;
