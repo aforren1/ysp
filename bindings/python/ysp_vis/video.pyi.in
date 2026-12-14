@@ -1,0 +1,142 @@
+# The typed surface of ysp.video: the source of ysp-stubs/video.pyi.
+#
+# tools/gen_stubs.py writes ysp-stubs/video.pyi from this file and the built
+# module: the enum classes and the constants at "# @generated" (from
+# bindings/share/ysp_vis_enums.h), the Record structseq as a typed tuple,
+# the docstrings. This file has only the types. docs/bindings.md, "Type
+# stubs". A Record's enum fields stay ints (a numeric array); events(),
+# result(), info and probe() give members.
+import enum
+from os import PathLike
+from typing import Any, Final, final
+
+from _typeshed import structseq
+
+import ysp.gfx
+import ysp.input
+from ysp.screen import ArgumentError as ArgumentError
+from ysp.screen import BusyError as BusyError
+from ysp.screen import ClosedError as ClosedError
+from ysp.screen import Error as Error
+from ysp.screen import NotImplementedError as NotImplementedError
+from ysp.screen import OrderError as OrderError
+from ysp.screen import RefusedError as RefusedError
+
+# @generated
+
+_Path = str | bytes | PathLike[str] | PathLike[bytes]
+# ysp.audio and ysp.timeline ship no stubs yet: an Audio and a Timeline are Any here
+_Audio = Any
+_Timeline = Any
+
+class FormatError(ArgumentError): ...
+class NotFoundError(Error, FileNotFoundError): ...
+class IOError(Error, OSError): ...
+
+class Record(structseq):
+    display: int
+    frame: int
+    onset: float
+    onset_ns: int
+    due: float
+    due_ns: int
+    residual: float
+    residual_ns: int
+    movie_t: float
+    movie_t_ns: int
+    decision: int
+    why: int
+    tier: int
+    path: int
+    flags: int
+    ahead: int
+    shows: int
+
+@final
+class Movie:
+    def __init__(
+        self,
+        gfx: ysp.gfx.Gfx,
+        /,
+        path: _Path | None = None,
+        *,
+        data: bytes | None = None,
+        index: _Path | bytes | None = None,
+        timeline: _Timeline | None = None,
+        records: int = 36000,
+        loop: bool | None = None,
+        ahead: int | None = None,
+        preroll: int | None = None,
+        lead: float | None = None,
+        light: Light = ...,
+        chroma: Chroma = ...,
+        backend: Backend = ...,
+        hw_decode: HwDecode = ...,
+        strict_cadence: bool | None = None,
+        inline_decode: bool | None = None,
+        inline_budget: int | None = None,
+        base: int | None = None,
+        refresh_num: int | None = None,
+        refresh_den: int | None = None,
+        movie_index: int | None = None,
+        min_tier: ysp.input.Tier = ...,
+        pin_cpu: int | None = None,
+    ) -> None: ...
+    def close(self) -> None: ...
+    def __enter__(self) -> Movie: ...
+    def __exit__(self, *args: object) -> None: ...
+    def update(self) -> bool: ...
+    def draw(self, x: float = 0, y: float = 0, w: float = 0, h: float = 0, ori: float = 0, opacity: float = 1,
+             linear: bool = False, place: ysp.gfx.Align = ..., anchor: ysp.gfx.Align = ...) -> None: ...
+    def play(self, at: float | None = None) -> int: ...
+    def pause(self, at: float | None = None) -> int: ...
+    def seek(self, t: float, resume: float | None = None, *, paused: bool = False) -> int: ...
+    def seek_frame(self, frame: int, resume: float | None = None, *, paused: bool = False) -> int: ...
+    def show(self, frame: int, /) -> None: ...
+    def result(self, id: int, /) -> dict[str, Any] | None: ...
+    def last(self) -> Record | None: ...
+    def records(self) -> list[Record]: ...
+    def events(self) -> list[dict[str, Any]]: ...
+    def movie_time(self, t: float, /) -> float: ...
+    def soundtrack(self, audio: _Audio, path: _Path | None = None, data: bytes | None = None, db: float = 0,
+                   channels: int = 0, ramp: float | None = None, ring: float | None = None,
+                   follow: bool = True) -> None: ...
+    def follow_audio(self, audio: _Audio | None, /) -> None: ...
+    def describe(self) -> str: ...
+    @property
+    def info(self) -> dict[str, Any]: ...
+    @property
+    def open(self) -> bool: ...
+    @property
+    def error(self) -> str: ...
+    @property
+    def records_lost(self) -> int: ...
+    @property
+    def events_lost(self) -> int: ...
+    @property
+    def gfx(self) -> ysp.gfx.Gfx: ...
+
+@final
+class SeqWriter:
+    def __init__(self, path: _Path, w: int, h: int, fps: int | tuple[int, int], format: FrameFormat = ...,
+                 compression: Compression = ..., matrix: Matrix = ..., range: Range = ..., transfer: Transfer = ...,
+                 primaries: Primaries = ..., siting: Siting = ..., max_frames: int = 0) -> None: ...
+    def write(self, frame: bytes | bytearray | memoryview, /) -> None: ...
+    def finish(self) -> None: ...
+    def close(self) -> None: ...
+    def __enter__(self) -> SeqWriter: ...
+    def __exit__(self, *args: object) -> None: ...
+    @property
+    def frames(self) -> int: ...
+    @property
+    def frame_bytes(self) -> int: ...
+
+def probe(path: _Path | None = None, *, data: bytes | None = None,
+          index: _Path | bytes | None = None) -> dict[str, Any]: ...
+def make_index(media: _Path | bytes, index: _Path | None = None, *, matrix: Matrix = ..., range: Range = ...,
+               transfer: Transfer = ..., primaries: Primaries = ..., siting: Siting = ..., backend: Backend = ...,
+               hw: HwDecode = ..., note: str | None = None, no_seek_check: bool = False) -> int: ...
+def options() -> dict[str, str]: ...
+def from_pack(gfx: ysp.gfx.Gfx, pack: Any, name: str, **options: Any) -> Movie: ...
+
+__version__: str

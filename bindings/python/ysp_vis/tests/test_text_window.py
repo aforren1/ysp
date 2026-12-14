@@ -47,9 +47,9 @@ def twins(g):
     f = g.font([SEGOE, YAHEI])
     return [
         g.text("Hello, world", size=40, x=-120, y=-80, color=(0.9, 0.6, 0.2)),
-        g.text("Ab 中文 مرحبا 12", font=f, size=36, width=220, align="start", line_height=1.2,
-               spans=[(0, 2, (0.1, 0.8, 0.2))], color=(0.8, 0.8, 0.8), ori=20, place="top_left",
-               anchor="top_left", x=60, y=300),
+        g.text("Ab 中文 مرحبا 12", font=f, size=36, width=220, align=ygfx.TextAlign.START, line_height=1.2,
+               spans=[(0, 2, (0.1, 0.8, 0.2))], color=(0.8, 0.8, 0.8), ori=20, place=ygfx.Align.TOP_LEFT,
+               anchor=ygfx.Align.TOP_LEFT, x=60, y=300),
     ]
 
 

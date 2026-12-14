@@ -46,18 +46,24 @@ if not g.in_gamut:
 
 d, g = cx.to_dir(ycol.dkl(azim=0, contrast=0.05))   # a grating's direction
 k = cx.max_scale(ycol.dkl(azim=90, contrast=1), symmetric=True)
-lab, g, flags = cx.convert(ycol.hex("#3366cc"), "cielab")
-values, flags = cx.convert_n(rgb_array, "rgb", "oklch")   # N x 3 in, memoryview('d') out
+lab, g, flags = cx.convert(ycol.hex("#3366cc"), ycol.Space.CIELAB)
+values, flags = cx.convert_n(rgb_array, ycol.Space.RGB, ycol.Space.OKLCH)   # N x 3 in, memoryview('d') out
 ```
 
-A color is a `Color` namedtuple `(space, a, b, c)`: the space's name and its
-three values in the header's order. Each space has a constructor with the
+A color is a `Color` namedtuple `(space, a, b, c)`: a `Space` member and
+its three values in the header's order. Each space has a constructor with the
 header's field names: `rgb`, `device`, `srgb`, `display_p3`, `rec2020`,
 `xyz`, `xyy`, `cielab`, `cielch`, `cieluv`, `cielchuv`, `oklab`, `oklch`,
 `lms`, `cone`, `dkl(elev, azim, contrast)`, `dkl_cart(lum, lm, s)`,
-`mb(l, s, lum)`, and `hex("#3366cc")`. Any `(space, a, b, c)` tuple works
-too. "cielab" is the CIE's Lab about the display's white; CSS's `lab()` has
-a D50 white and is not the same.
+`mb(l, s, lum)`, and `hex("#3366cc")`. Any `(Space, a, b, c)` tuple works
+too. `Space.CIELAB` is the CIE's Lab about the display's white; CSS's
+`lab()` has a D50 white and is not the same.
+
+A space argument takes a `Space` member only, and cones a `Cones` member
+only: a name or a number raises `TypeError` naming the class. Results are
+members. ysp.gfx takes the same classes (`Gfx.color(Space.DKL, ...)`,
+`space=`, `cones=`). The other choices (`adapt`, `method`, `map`, `plane`)
+still take names.
 
 A conversion the calibration cannot support raises `RefusedError` with the
 reason ("needs the primaries' spectra"). A color outside the gamut is not an
@@ -99,13 +105,15 @@ cx_p01 = ycol.Context(cal, (0.5, 0.5, 0.5), lum=lum)   # DKL with P01's isolumin
 | `Calibration()`, `.load(data)`, `.nominal(xy, white_Y, gamma)` | a calibration: empty, from a `.yspcal` file, or from stated primaries |
 | `.add(gun, level, Y, x=0, y=0)`, `.set_spectra(start, step, r, g, b, black=None, nominal=False)`, `.derive()`, `.check()`, `.save()`, `.describe()` | ysp/color.h's calibration calls |
 | `.flags`, `.crc`, `.rgb_to_xyz`, `.rgb_to_lms`, `.black_xyz`, `.black_lms`, `.lut`, `.n_readings`, `.white_err` | what derive() made |
-| `Context(cal, background, *, cones="ss2", lum=None, white=None, src_white_Y=0, adapt="none")` | the conversion context |
+| `Context(cal, background, *, cones=Cones.SS2, lum=None, white=None, src_white_Y=0, adapt="none")` | the conversion context |
 | `.to_rgb(c)`, `.to_dir(c)`, `.from_rgb(rgb, space)`, `.convert(c, space)`, `.convert_n(values, src, dst)` | conversions |
 | `.max_scale(c, symmetric=False)`, `.ring(plane, fixed, n, symmetric=False)`, `.map(c, method)` | gamut questions and mapping |
 | `.michelson(m, dir=(0, 0, 0), bits=8)` | a Michelson contrast in light as ysp/gfx.h's contrast, and the contrast the output codes show |
 | `.set_background(bg)`, `.lum_pair(azim, elev, contrast)`, `.describe()`, `.id`, `.can` | the rest |
 | `Lum(cones, method, participant, field_deg, ecc_deg, freq_hz, fit_s)`, `.stated(w, cones)`, `.load(data)` | a participant's luminance |
 | `.add(a, b, bg=None, sd=0, n=1)`, `.derive(cal)`, `.check(cal=None)`, `.save()`, `.describe()`, `.w`, `.resid` | its calls |
+| `Space`, `Cones` | `IntEnum`s: the color spaces (`Space.DKL`) and the cone fundamentals (`Cones.SS2`, `Cones.SS10`) |
+| `spaces()` | each space's row: `name` (a `Space`), `comp`, `unit`, `lo`, `hi`, `needs` |
 | `Gamut(status, in_gamut, below, above, margin, distance, scale, kept, why)` | the gamut of a result |
 | `Shown(gain, scene, max, shown, Y_bg, Y_peak, Y_trough, peak, trough, gamut)` | `michelson()`'s result |
 | `Error`, `ArgumentError`, `RefusedError`, `FormatError`, `RangeError` | the last four are also `ValueError` |

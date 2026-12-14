@@ -18,11 +18,12 @@ import random
 import sys
 
 import ysp.gfx as ygfx
+import ysp.input
 import ysp.screen as yscr
 import ysp.timeline as ytl
 
 SIM = "--sim" in sys.argv
-opts = {"backend": "sim"} if SIM else {} if "--full" in sys.argv else {"windowed": True, "size": (1280, 720)}
+opts = {"backend": yscr.Backend.SIM} if SIM else {} if "--full" in sys.argv else {"windowed": True, "size": (1280, 720)}
 LEFT, RIGHT = 0x40000050, 0x4000004F           # SDL keycodes of the arrow keys
 TRIAL = 1                                       # the timeline's base: trial time
 BASE = 0.2                                      # the lower contrast; the other is BASE + DELTA
@@ -30,10 +31,10 @@ BASE = 0.2                                      # the lower contrast; the other 
 with yscr.Screen(gfx={"background": 0.5}, **opts) as s:
     g = ygfx.Gfx(s)
     pair = g.group()                            # the two gratings: one gate for both
-    left = g.grating(x=-200, w=200, sf=1 / 20, aperture="circle", edge="cosine", edge_width=12, group=pair)
+    left = g.grating(x=-200, w=200, sf=1 / 20, aperture=ygfx.Aperture.CIRCLE, edge=ygfx.Edge.COSINE, edge_width=12, group=pair)
     right = left.copy()
     right.x = 200
-    fix = g.shape("circle", w=10, color=0.0)
+    fix = g.shape(ygfx.Shape.CIRCLE, w=10, color=0.0)
     scene = g.list([left, right, fix])
 
     tl = ytl.Timeline(["gate", "c_left", "c_right"])
@@ -66,7 +67,7 @@ with yscr.Screen(gfx={"background": 0.5}, **opts) as s:
                     if r.index == onset_frame:
                         onset = r                   # the measured onset of the stimulus frame
                 for e in s.poll():
-                    if e.kind == yscr.KIND_KEYBOARD and e.type == yscr.PRESS and e.code in (LEFT, RIGHT) and onset:
+                    if e.kind == ysp.input.Kind.KEYBOARD and e.type == ysp.input.EventType.PRESS and e.code in (LEFT, RIGHT) and onset:
                         answer = (0 if e.code == LEFT else 1, e.t)
                 if SIM and onset and f.onset - onset.onset > 0.4:
                     answer = (random.choice((0, 1)), f.onset)

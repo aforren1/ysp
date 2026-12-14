@@ -13,6 +13,7 @@ and, with YSP_VIDEO_PLAY set to a video_play executable, against the C
 path line by line.
 """
 import array
+import enum
 import csv
 import math
 import os
@@ -24,6 +25,7 @@ import wave
 import pytest
 
 import ysp.audio as yau
+import ysp.input
 import ysp.gfx as ygfx
 import ysp.screen as yscr
 import ysp.timeline as ytl
@@ -34,11 +36,11 @@ FFMPEG = shutil.which("ffmpeg")
 PERIOD = 0.004    # a fast simulated display keeps the real-clock tests short
 
 
-def write_seq(path, w, h, fps, n, fmt="rgba8", **kw):
+def write_seq(path, w, h, fps, n, fmt=yvid.FrameFormat.RGBA8, **kw):
     """Frame i carries i in its first bytes, so a frame is recognizable."""
     with yvid.SeqWriter(path, w, h, fps, format=fmt, **kw) as wr:
         for i in range(n):
-            if fmt == "rgba8":
+            if fmt is yvid.FrameFormat.RGBA8:
                 wr.write(bytes([i & 255, (i >> 8) & 255, 0, 255]) * (w * h))
             else:
                 wr.write(bytes([i & 255]) * wr.frame_bytes)
@@ -56,9 +58,9 @@ def clips(tmp_path_factory):
         "s30": write_seq(str(d / "s30.yspseq"), 64, 36, 30, 90),
         "s60": write_seq(str(d / "s60.yspseq"), 64, 36, 60, 60),
         "s2398": write_seq(str(d / "s2398.yspseq"), 64, 36, (24000, 1001), 48),
-        "q25": write_seq(str(d / "q25.yspseq"), 64, 36, 25, 25, compression="qoi"),
-        "y30": write_seq(str(d / "y30.yspseq"), 64, 36, 30, 30, fmt="i420", matrix="bt709", range="limited",
-                         transfer="bt1886", primaries="bt709", siting="left"),
+        "q25": write_seq(str(d / "q25.yspseq"), 64, 36, 25, 25, compression=yvid.Compression.QOI),
+        "y30": write_seq(str(d / "y30.yspseq"), 64, 36, 30, 30, fmt=yvid.FrameFormat.I420, matrix=yvid.Matrix.BT709, range=yvid.Range.LIMITED,
+                         transfer=yvid.Transfer.BT1886, primaries=yvid.Primaries.BT709, siting=yvid.Siting.LEFT),
         "dir": str(d),
     }
     return c
@@ -81,7 +83,7 @@ def mpeg(tmp_path_factory):
 
 @pytest.fixture
 def sim():
-    with yscr.Screen(backend="sim", sim_period=PERIOD) as s, ygfx.Gfx(s, background=0.5) as g:
+    with yscr.Screen(backend=yscr.Backend.SIM, sim_period=PERIOD) as s, ygfx.Gfx(s, background=0.5) as g:
         yield s, g
 
 
@@ -112,13 +114,18 @@ def due_frame(movie_t_ns, lead_ns, num, den):
 
 def test_names_and_constants():
     assert yvid.HEADER_VERSION == yvid._vis.VIDEO_VERSION
-    assert (yvid.SHOWN, yvid.REPEATED, yvid.DROPPED) == (1, 2, 3)
-    assert yvid.WHY_NAMES[yvid.WHY_CADENCE] == "cadence" and yvid.WHY_NAMES[yvid.WHY_DECODE_LATE] == "decode_late"
-    assert yvid.F_AUDIO_CLOCK == 0x10 and yvid.F_PENDING == 1
+    assert (yvid.Decision.SHOWN, yvid.Decision.REPEATED, yvid.Decision.DROPPED) == (1, 2, 3)
+    assert yvid.Why(1) is yvid.Why.CADENCE and yvid.Why.DECODE_LATE.name == "DECODE_LATE"
+    assert yvid.FrameFlag.AUDIO_CLOCK == 0x10 and yvid.FrameFlag.PENDING == 1
+    assert issubclass(yvid.FrameFlag, enum.IntFlag) and yvid.Path.UPLOAD == 1
+    # one way: no flat constants, no name tables
+    for name in ("SHOWN", "WHY_DUE", "F_PENDING", "PATH_UPLOAD", "WHY_NAMES", "DECISION_NAMES"):
+        assert not hasattr(yvid, name), name
+    assert not hasattr(yvid._vis, "_video_constants")
     assert issubclass(yvid.NotFoundError, FileNotFoundError) and issubclass(yvid.NotFoundError, yvid.Error)
     assert issubclass(yvid.FormatError, ValueError) and issubclass(yvid.IOError, OSError)
-    # the video constants do not leak into ysp.screen
-    assert not hasattr(yscr, "SHOWN") and not hasattr(yscr, "WHY_DUE")
+    # the video classes do not leak into ysp.screen (each owner has its own Backend, Path)
+    assert not hasattr(yscr, "Decision") and yscr.Backend is not yvid.Backend
     o = yvid.options()
     for k in ("loop", "ahead", "lead", "light", "backend", "hw_decode", "timeline", "base", "index", "data", "records"):
         assert k in o
@@ -134,12 +141,14 @@ def test_seqwriter_and_probe(clips):
     i = yvid.probe(clips["s30"])
     assert (i["w"], i["h"], i["fps_num"], i["fps_den"], i["frames"]) == (64, 36, 30, 1, 90)
     assert i["duration"] == 3.0 and i["duration_ns"] == 3_000_000_000
-    assert i["codec"] == "seq" and i["format"] == "rgba8" and i["gop"] == 1
+    assert i["codec"] is yvid.Codec.SEQ and i["format"] is yvid.FrameFormat.RGBA8 and i["gop"] == 1
+    assert i["matrix"] is yvid.Matrix.RGB and i["worst_tier"] is ysp.input.Tier.UNKNOWN
     j = yvid.probe(clips["s2398"])
     assert (j["fps_num"], j["fps_den"]) == (24000, 1001)
     assert j["duration_ns"] == math.ceil(48 * 1001 * 10**9 / 24000)    # t(N), the ceiling
     y = yvid.probe(clips["y30"])
-    assert (y["format"], y["matrix"], y["range"], y["siting"]) == ("i420", "bt709", "limited", "left")
+    assert (y["format"], y["matrix"], y["range"], y["siting"]) == (yvid.FrameFormat.I420, yvid.Matrix.BT709,
+                                                                   yvid.Range.LIMITED, yvid.Siting.LEFT)
     with open(clips["q25"], "rb") as f:
         assert yvid.probe(data=f.read())["frames"] == 25
 
@@ -158,17 +167,20 @@ def test_seqwriter_refusals(clips, tmp_path):
         w.write(b"\1" * 32)
     w.close()                                        # twice is safe
     assert yvid.probe(p)["frames"] == 1
-    with pytest.raises(yvid.ArgumentError):
-        yvid.SeqWriter(p, 4, 2, 30, format="nosuch")
+    for bad in ("rgba8", 3, None, ygfx.TextureFormat.RGBA8):
+        with pytest.raises(TypeError, match="ysp.video.FrameFormat"):
+            yvid.SeqWriter(p, 4, 2, 30, format=bad)
+    with pytest.raises(TypeError, match="ysp.video.Compression"):
+        yvid.SeqWriter(p, 4, 2, 30, compression="qoi")
     with pytest.raises(yvid.ArgumentError):
         yvid.SeqWriter(p, 4, 2, 0)
     with pytest.raises(yvid.ArgumentError):          # QOI is for RGBA8
-        yvid.SeqWriter(p, 4, 2, 30, format="r8", compression="qoi")
+        yvid.SeqWriter(p, 4, 2, 30, format=yvid.FrameFormat.R8, compression=yvid.Compression.QOI)
     with pytest.raises(yvid.ArgumentError):          # YUV states its color
-        yvid.SeqWriter(p, 4, 2, 30, format="i420")
-    with pytest.raises(yvid.ArgumentError):
-        yvid.SeqWriter(p, 4, 2, 30, format="i420", matrix="bt709", range="nosuch")
-    with yvid.SeqWriter(str(tmp_path / "r8.yspseq"), 3, 3, (30000, 1001), format="r8") as w:
+        yvid.SeqWriter(p, 4, 2, 30, format=yvid.FrameFormat.I420)
+    with pytest.raises(TypeError, match="ysp.video.Range"):
+        yvid.SeqWriter(p, 4, 2, 30, format=yvid.FrameFormat.I420, matrix=yvid.Matrix.BT709, range="limited")
+    with yvid.SeqWriter(str(tmp_path / "r8.yspseq"), 3, 3, (30000, 1001), format=yvid.FrameFormat.R8) as w:
         assert w.frame_bytes == 9
         w.write(bytes(range(9)))
 
@@ -192,8 +204,13 @@ def test_probe_and_open_errors(sim, clips, tmp_path):
         yvid.Movie(g, clips["s30"], data=b"x")       # both
     with pytest.raises(TypeError):
         yvid.Movie(g, clips["s30"], nosuch=1)
-    with pytest.raises(yvid.ArgumentError):
-        yvid.Movie(g, clips["s30"], light="nosuch")
+    for bad in ("codes", 1, None):
+        with pytest.raises(TypeError, match="ysp.video.Light"):
+            yvid.Movie(g, clips["s30"], light=bad)
+    with pytest.raises(TypeError, match="ysp.video.Backend"):
+        yvid.Movie(g, clips["s30"], backend=yscr.Backend.AUTO)   # the screen's class, not the movie's
+    with pytest.raises(TypeError, match="ysp.input.Tier"):
+        yvid.Movie(g, clips["s30"], min_tier=2)
     with pytest.raises(yvid.Error):                  # the header refuses a lead outside [0, 1)
         yvid.Movie(g, clips["s30"], lead=2.0)
     with pytest.raises(TypeError):
@@ -247,7 +264,7 @@ def test_unicode_paths(sim, mpeg_or_none, tmp_path):
         assert yvid.make_index(q) == 60 and os.path.exists(q + ".yspvi")
         assert yvid.probe(q)["frames"] == 60
         with yvid.Movie(g, q) as m:
-            assert m.info["backend"] == "plmpeg"
+            assert m.info["backend"] is yvid.Backend.PLMPEG
         with yvid.Movie(g, data=open(q, "rb").read(), index=q + ".yspvi") as m:
             assert m.info["frames"] == 60
 
@@ -265,7 +282,7 @@ def test_play_to_end(sim, clips):
     with yvid.Movie(g, clips["s30"]) as m:
         i = m.info
         assert (i["w"], i["h"], i["frames"], i["fps"]) == (64, 36, 90, 30.0)
-        assert i["duration"] == 3.0 and i["backend"] == "seq" and i["path"] == "upload"
+        assert i["duration"] == 3.0 and i["backend"] is yvid.Backend.SEQ and i["path"] is yvid.Path.UPLOAD
         assert "frame sequence" in m.describe() and m.gfx is g and m.open
         assert m.last() is None
         pid = m.play()
@@ -277,22 +294,22 @@ def test_play_to_end(sim, clips):
         # the decode thread's first frames) to the last before the end
         assert len(r) <= len(got) - 1 and [x.display for x in r] == list(range(r[0].display, r[0].display + len(r)))
         assert r[-1].display == len(got) - 2         # a fresh screen: display index = loop index
-        assert [x.frame for x in r if x.decision == yvid.SHOWN][:3] == [0, 1, 2]
+        assert [x.frame for x in r if x.decision == yvid.Decision.SHOWN][:3] == [0, 1, 2]
         assert r[-1].frame == 89 and m.records() == []
         for x in r:
-            assert x.onset_ns > 0 and x.flags & yvid.F_PENDING == 0
+            assert x.onset_ns > 0 and x.flags & yvid.FrameFlag.PENDING == 0
             assert x.residual_ns == x.onset_ns - x.due_ns and x.onset == x.onset_ns / 1e9
-            assert x.tier == yscr.TIER_SIM and x.path == yvid.PATH_UPLOAD
-            assert x.frame == due_frame(x.movie_t_ns, int(PERIOD * 1e9) // 2, 30, 1) or x.why != yvid.WHY_DUE
+            assert x.tier == ysp.input.Tier.SIM and x.path == yvid.Path.UPLOAD
+            assert x.frame == due_frame(x.movie_t_ns, int(PERIOD * 1e9) // 2, 30, 1) or x.why != yvid.Why.DUE
         res = m.result(pid)
-        assert res["kind"] == "play" and res["id"] == pid and res["frame"] == 0 and res["requested"] == 0.0
+        assert res["kind"] is yvid.RecordKind.PLAY and res["id"] == pid and res["frame"] == 0 and res["requested"] == 0.0
         ev = m.events()
         kinds = [e["kind"] for e in ev]
-        assert kinds[0] == "open" and "play" in kinds and kinds[-1] == "end"
-        assert ev[-1]["frame"] == 89 and ev[0]["fps_num"] == 30 and ev[0]["codec"] == "seq"
+        assert kinds[0] is yvid.RecordKind.OPEN and yvid.RecordKind.PLAY in kinds and kinds[-1] is yvid.RecordKind.END
+        assert ev[-1]["frame"] == 89 and ev[0]["fps_num"] == 30 and ev[0]["codec"] is yvid.Codec.SEQ
         info = m.info
         assert info["shown"] + info["repeated"] == len(r) and info["shown"] >= 1
-        assert set(info["repeats_by"]) == set(yvid.WHY_NAMES)
+        assert list(info["repeats_by"]) == list(yvid.Why) and list(info["drops_by"]) == list(yvid.Why)
         assert m.records_lost == 0 and m.events_lost == 0
         last = m.last()
         assert last.frame == 89
@@ -348,9 +365,9 @@ def test_order_errors(sim, clips):
         g.begin()
         with pytest.raises(yvid.OrderError):
             m.update()                               # a texture changes only between frames
-        m.draw(10, -5, 32, 18, ori=15, opacity=0.5, linear=True, place="top_left", anchor="center")
-        with pytest.raises(yvid.ArgumentError):
-            m.draw(place="nowhere")
+        m.draw(10, -5, 32, 18, ori=15, opacity=0.5, linear=True, place=ygfx.Align.TOP_LEFT, anchor=ygfx.Align.CENTER)
+        with pytest.raises(TypeError, match="ysp.gfx.Align"):
+            m.draw(place="top_left")
         g.end()
         s.flip()
 
@@ -372,34 +389,36 @@ def test_controls(sim, clips):
         pz = m.pause()
         frames(s, g, m, 5)
         p = m.result(pz)
-        assert p["kind"] == "pause" and p["movie_t"] > 0 and p["id"] == pz
+        assert p["kind"] is yvid.RecordKind.PAUSE and p["movie_t"] > 0 and p["id"] == pz
         m.records()
-        sk = m.seek(2.0, resume="paused")
+        sk = m.seek(2.0, paused=True)
         frames(s, g, m, 10)
         r = m.result(sk)
-        assert r["kind"] == "seek" and r["target"] == 60 and r["id"] == sk
+        assert r["kind"] is yvid.RecordKind.SEEK and r["target"] == 60 and r["id"] == sk
         assert m.movie_time(yscr.now()) == pytest.approx(2.0)      # paused at t(60)
         assert m.records() == []                     # no FRAME records while paused
         m.play()
         frames(s, g, m, 10)
         r = m.records()
         assert r[0].frame == 60                      # the paused seek showed it; play goes on from it
-        assert [x.frame for x in r if x.decision == yvid.SHOWN][0] == 61
+        assert [x.frame for x in r if x.decision == yvid.Decision.SHOWN][0] == 61
         sf = m.seek_frame(15)                        # resume as soon as ready
         frames(s, g, m, 10)
         assert m.result(sf)["target"] == 15
-        shown = [x.frame for x in m.records() if x.decision == yvid.SHOWN]
+        shown = [x.frame for x in m.records() if x.decision == yvid.Decision.SHOWN]
         assert 15 in shown and all(f >= 15 for f in shown[shown.index(15):])
         s.begin()
         m.show(40)                                   # manual: this display frame shows frame 40
         m.update()
         g.begin(); m.draw(); g.end()
         s.flip()
-        assert m.last().frame == 40 and m.last().why == yvid.WHY_MANUAL
+        assert m.last().frame == 40 and m.last().why == yvid.Why.MANUAL
         with pytest.raises(yvid.ArgumentError):
             m.seek(-1.0)
-        with pytest.raises(yvid.ArgumentError):
-            m.seek(1.0, resume="later")
+        with pytest.raises(TypeError):
+            m.seek(1.0, resume="paused")             # paused=True says it
+        with pytest.raises(TypeError, match="not both"):
+            m.seek(1.0, resume=yscr.now() + 1, paused=True)
         with pytest.raises(yvid.NotFoundError):
             m.result(10_000)
 
@@ -411,14 +430,14 @@ def test_loop(sim, clips, tmp_path):
         m.play()
         got = play_all(s, g, m, limit=25)           # 2.5 cycles
         assert all(got)
-        loops = [e for e in m.events() if e["kind"] == "loop"]
+        loops = [e for e in m.events() if e["kind"] is yvid.RecordKind.LOOP]
         assert [e["cycle"] for e in loops] == [1, 2]
         f = [x.frame for x in m.records()]
         assert max(f) == 9 and f[-1] < 9            # the third cycle
 
 
 def test_close_with_gfx_and_screen(clips):
-    with yscr.Screen(backend="sim", sim_period=PERIOD) as s:
+    with yscr.Screen(backend=yscr.Backend.SIM, sim_period=PERIOD) as s:
         g = ygfx.Gfx(s)
         m = yvid.Movie(g, clips["s30"], inline_decode=True)   # inline: the first frame is ready at once
         m.play()
@@ -472,12 +491,12 @@ def check_rule(rows, num, den, frames):
         i = due_frame(movie_t, period // 2, num, den)
         assert frame == i < frames
         if i != shown:
-            assert decision == yvid.SHOWN and why == yvid.WHY_DUE
+            assert decision == yvid.Decision.SHOWN and why == yvid.Why.DUE
             shown, shows = i, 1
         else:
             shows += 1
-            assert decision == yvid.REPEATED
-            assert why == (yvid.WHY_CADENCE if shows > limit else yvid.WHY_DUE)
+            assert decision == yvid.Decision.REPEATED
+            assert why == (yvid.Why.CADENCE if shows > limit else yvid.Why.DUE)
     assert shown == frames - 1
 
 
@@ -489,7 +508,7 @@ def test_frames_per_predicted_onset(clips, tmp_path, name, num, den, n):
     assert a == b                                    # the virtual clock: the same run each time
     check_rule(a, num, den, n)
     if name == "s2398":
-        assert sum(1 for r in a if r[4] == yvid.WHY_CADENCE) == n // 2   # 3, 2, 3, 2 on 60 Hz
+        assert sum(1 for r in a if r[4] == yvid.Why.CADENCE) == n // 2   # 3, 2, 3, 2 on 60 Hz
     play = os.environ.get("YSP_VIDEO_PLAY")
     if play:
         c = str(tmp_path / "c.csv")
@@ -514,8 +533,8 @@ def test_mpeg1_frames_per_predicted_onset(mpeg, tmp_path, name, num, den, n):
 def test_mpeg1(sim, mpeg):
     s, g = sim
     i = yvid.probe(mpeg["m30"])
-    assert (i["codec"], i["format"], i["frames"], i["fps_num"], i["w"]) == ("mpeg1", "i420", 60, 30, 160)
-    assert (i["matrix"], i["range"], i["siting"]) == ("bt601", "limited", "center")
+    assert (i["codec"], i["format"], i["frames"], i["fps_num"], i["w"]) == (yvid.Codec.MPEG1, yvid.FrameFormat.I420, 60, 30, 160)
+    assert (i["matrix"], i["range"], i["siting"]) == (yvid.Matrix.BT601, yvid.Range.LIMITED, yvid.Siting.CENTER)
     with open(mpeg["m30"] + ".yspvi", "rb") as f:
         idx = f.read()
     with open(mpeg["m30"], "rb") as f:
@@ -523,7 +542,7 @@ def test_mpeg1(sim, mpeg):
     for m in (yvid.Movie(g, mpeg["m30"]), yvid.Movie(g, data=data, index=idx),
               yvid.Movie(g, mpeg["m30"], index=mpeg["m30"] + ".yspvi")):
         with m:
-            assert m.info["backend"] == "plmpeg"
+            assert m.info["backend"] is yvid.Backend.PLMPEG
             m.play()
             play_all(s, g, m)
             r = m.records()
@@ -549,7 +568,7 @@ def mp4(tmp_path_factory):
     except subprocess.CalledProcessError:
         pytest.skip("ffmpeg has no libx264")
     try:
-        n = yvid.make_index(p, matrix="bt709", range="limited", transfer="bt1886", primaries="bt709", siting="left")
+        n = yvid.make_index(p, matrix=yvid.Matrix.BT709, range=yvid.Range.LIMITED, transfer=yvid.Transfer.BT1886, primaries=yvid.Primaries.BT709, siting=yvid.Siting.LEFT)
     except yvid.Error as e:
         pytest.skip("this build's MP4 backend: %s" % e)
     assert n == 60
@@ -558,16 +577,16 @@ def mp4(tmp_path_factory):
 
 # The MP4 backend of each platform (ysp/video.h, BACKENDS); on Linux only
 # in a build with FFmpeg (setup.py, YSP_VIS_FFMPEG).
-MP4_BACKEND = {"win32": "mf", "darwin": "avf"}.get(sys.platform, "ffmpeg")
+MP4_BACKEND = {"win32": yvid.Backend.MF, "darwin": yvid.Backend.AVF}.get(sys.platform, yvid.Backend.FFMPEG)
 
 
 def test_mp4(sim, mp4):
     s, g = sim
     i = yvid.probe(mp4)
-    assert (i["codec"], i["format"], i["frames"], i["fps_num"], i["fps_den"]) == ("h264", "nv12", 60, 30, 1)
-    for hw in ("off", "auto"):
+    assert (i["codec"], i["format"], i["frames"], i["fps_num"], i["fps_den"]) == (yvid.Codec.H264, yvid.FrameFormat.NV12, 60, 30, 1)
+    for hw in (yvid.HwDecode.OFF, yvid.HwDecode.AUTO):
         with yvid.Movie(g, mp4, hw_decode=hw) as m:
-            assert m.info["backend"] == MP4_BACKEND
+            assert m.info["backend"] is MP4_BACKEND
             m.play()
             play_all(s, g, m)
             assert m.records()[-1].frame == 59
@@ -612,10 +631,10 @@ def test_soundtrack_null_device(sim, clips, tmp_path):
         play_all(s, g, m)
         r = m.records()
         assert r and r[-1].frame == 89
-        followed = [x for x in r if x.flags & yvid.F_AUDIO_CLOCK]
+        followed = [x for x in r if x.flags & yvid.FrameFlag.AUDIO_CLOCK]
         assert followed                              # the movie clock followed the sound
-        snd = [e for e in m.events() if e["kind"] == "sound"]
-        assert snd and snd[0]["action"] == "start" and snd[0]["sample"] == 0 and snd[0]["play_id"] > 0
+        snd = [e for e in m.events() if e["kind"] is yvid.RecordKind.SOUND]
+        assert snd and snd[0]["action"] is yvid.SoundAction.START and snd[0]["sample"] == 0 and snd[0]["play_id"] > 0
         on = a.wait(snd[0]["play_id"], 2.0)
         assert on.target_ns == snd[0]["target_ns"]
         m.follow_audio(None)
@@ -632,7 +651,7 @@ def test_soundtrack_released_when_screen_closes(clips, tmp_path):
     a = yau.Audio(backend="null")
     try:
         wav = write_wav(str(tmp_path / "s.wav"), 3 * a.caps()["rate"])
-        s = yscr.Screen(backend="sim", sim_period=PERIOD)
+        s = yscr.Screen(backend=yscr.Backend.SIM, sim_period=PERIOD)
         g = ygfx.Gfx(s)
         m = yvid.Movie(g, clips["s30"])
         m.soundtrack(a, wav, follow=False)
@@ -656,8 +675,8 @@ def test_soundtrack_default_device(sim, clips, tmp_path):
             m.play()
             play_all(s, g, m)
             r = m.records()
-            assert r[-1].frame == 89 and any(x.flags & yvid.F_AUDIO_CLOCK for x in r)
-            snd = [e for e in m.events() if e["kind"] == "sound"]
+            assert r[-1].frame == 89 and any(x.flags & yvid.FrameFlag.AUDIO_CLOCK for x in r)
+            snd = [e for e in m.events() if e["kind"] is yvid.RecordKind.SOUND]
             on = a.wait(snd[0]["play_id"], 2.0)
             assert abs(on.residual) < 0.001
 

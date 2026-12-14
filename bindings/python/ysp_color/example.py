@@ -24,7 +24,7 @@ print(cx.describe())
 
 for h in ("#3366cc", "#ff8800", "#808080"):
     rgb, gam = cx.to_rgb(ycol.hex(h))
-    lch, _, _ = cx.convert(ycol.hex(h), "oklch")
+    lch, _, _ = cx.convert(ycol.hex(h), ycol.Space.OKLCH)
     print(h, f"rgb {rgb[0]:.4f} {rgb[1]:.4f} {rgb[2]:.4f}", "in gamut" if gam.in_gamut else "OUT", ycol.format(lch))
 
 for azim in range(0, 360, 45):

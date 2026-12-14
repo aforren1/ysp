@@ -202,49 +202,6 @@ static int yv_movie_draw(yv_movie* mv, const yvid_stim_desc* sd, const char** wh
     return ygfx_draw(&mv->gfx->g, &st);
 }
 
-/* ---- names --------------------------------------------------------------------- */
-
-static const yv_name yvv_lights[] = { { "auto", YVID_LIGHT_AUTO }, { "codes", YVID_LIGHT_CODES }, { "eotf", YVID_LIGHT_EOTF }, { NULL, 0 } };
-static const yv_name yvv_chromas[] = { { "sited", YVID_CHROMA_SITED }, { "nearest", YVID_CHROMA_NEAREST }, { NULL, 0 } };
-static const yv_name yvv_backends[] = {
-    { "auto", YVID_BACKEND_AUTO }, { "seq", YVID_BACKEND_SEQ }, { "plmpeg", YVID_BACKEND_PLMPEG }, { "mf", YVID_BACKEND_MF },
-    { "avf", YVID_BACKEND_AVF }, { "ffmpeg", YVID_BACKEND_FFMPEG }, { NULL, 0 } };
-static const yv_name yvv_hws[] = { { "auto", YVID_HW_AUTO }, { "off", YVID_HW_OFF }, { "dxva", YVID_HW_DXVA },
-                                    { "videotoolbox", YVID_HW_VIDEOTOOLBOX }, { "vaapi", YVID_HW_VAAPI },
-                                    { NULL, 0 } };
-static const yv_name yvv_paths[] = {
-    { "auto", YVID_PATH_AUTO }, { "upload", YVID_PATH_UPLOAD }, { "shared", YVID_PATH_SHARED }, { "gpu", YVID_PATH_GPU }, { NULL, 0 } };
-static const yv_name yvv_aligns[] = {
-    { "center", YGFX_CENTER }, { "top_left", YGFX_TOP_LEFT }, { "top", YGFX_TOP }, { "top_right", YGFX_TOP_RIGHT },
-    { "left", YGFX_LEFT }, { "right", YGFX_RIGHT }, { "bottom_left", YGFX_BOTTOM_LEFT }, { "bottom", YGFX_BOTTOM },
-    { "bottom_right", YGFX_BOTTOM_RIGHT }, { NULL, 0 } };
-static const yv_name yvv_formats[] = {
-    { "r8", YVID_FMT_R8 }, { "rg8", YVID_FMT_RG8 }, { "rgba8", YVID_FMT_RGBA8 }, { "r16f", YVID_FMT_R16F },
-    { "rgba16f", YVID_FMT_RGBA16F }, { "r32f", YVID_FMT_R32F }, { "rgba32f", YVID_FMT_RGBA32F }, { "r16", YVID_FMT_R16 },
-    { "i420", YVID_FMT_I420 }, { "nv12", YVID_FMT_NV12 }, { "p010", YVID_FMT_P010 }, { NULL, 0 } };
-static const yv_name yvv_codecs[] = {
-    { "seq", YVID_CODEC_SEQ }, { "mpeg1", YVID_CODEC_MPEG1 }, { "h264", YVID_CODEC_H264 }, { "hevc", YVID_CODEC_HEVC },
-    { "custom", YVID_CODEC_CUSTOM }, { NULL, 0 } };
-static const yv_name yvv_matrices[] = {
-    { "rgb", YVID_MATRIX_RGB }, { "bt601", YVID_MATRIX_BT601 }, { "bt709", YVID_MATRIX_BT709 }, { "bt2020", YVID_MATRIX_BT2020 },
-    { NULL, 0 } };
-static const yv_name yvv_ranges[] = { { "limited", YVID_RANGE_LIMITED }, { "full", YVID_RANGE_FULL }, { NULL, 0 } };
-static const yv_name yvv_transfers[] = {
-    { "device", YVID_TRC_DEVICE }, { "bt1886", YVID_TRC_BT1886 }, { "srgb", YVID_TRC_SRGB }, { "linear", YVID_TRC_LINEAR },
-    { "gamma22", YVID_TRC_GAMMA22 }, { NULL, 0 } };
-static const yv_name yvv_primaries[] = {
-    { "device", YVID_PRIM_DEVICE }, { "bt709", YVID_PRIM_BT709 }, { "bt601_525", YVID_PRIM_BT601_525 },
-    { "bt601_625", YVID_PRIM_BT601_625 }, { "bt2020", YVID_PRIM_BT2020 }, { NULL, 0 } };
-static const yv_name yvv_sitings[] = { { "none", YVID_SITING_NONE }, { "left", YVID_SITING_LEFT }, { "center", YVID_SITING_CENTER }, { NULL, 0 } };
-static const char* const yvv_whys[YVID_WHY_COUNT] = { "due", "cadence", "display_late", "decode_late", "drift", "seek", "loop", "manual" };
-static const char* const yvv_decisions[4] = { "none", "shown", "repeated", "dropped" };
-
-static const char* yvv_name(const yv_name* t, int v) {
-    int i;
-    for (i = 0; t[i].name; i++) if (t[i].value == v) return t[i].name;
-    return v == 0 ? "unspecified" : "?";
-}
-
 /* ---- open options ---------------------------------------------------------------- */
 /* yvid_desc fields by name. The host handles path, data, index, timeline
  * (an object) and records itself. */
@@ -255,7 +212,7 @@ typedef struct yvv_opt {
     const char*    name;
     int            type;
     size_t         off;      /* in yvid_desc */
-    const yv_name* names;    /* YVV_ENUM */
+    const ysp_enum* e;       /* YVV_ENUM */
     const char*    doc;
 } yvv_opt;
 
@@ -265,10 +222,10 @@ static const yvv_opt yvv_opts[] = {
     { "ahead", YVV_I32, YVV_OFF(ahead), NULL, "frames decoded ahead; 0 = 6" },
     { "preroll", YVV_I32, YVV_OFF(preroll), NULL, "frames ready before an ASAP start; 0 = ahead" },
     { "lead", YVV_F64, YVV_OFF(lead), NULL, "the due rule's lead, a fraction of the period; 0 = 0.5, -1 = never early" },
-    { "light", YVV_ENUM, YVV_OFF(light), yvv_lights, "auto, codes or eotf" },
-    { "chroma", YVV_ENUM, YVV_OFF(chroma), yvv_chromas, "sited or nearest" },
-    { "backend", YVV_ENUM, YVV_OFF(backend), yvv_backends, "auto (from the file), seq, plmpeg or mf" },
-    { "hw_decode", YVV_ENUM, YVV_OFF(hw_decode), yvv_hws, "the decoder: auto, off, dxva (Windows), videotoolbox (macOS) or vaapi (Linux, FFmpeg)" },
+    { "light", YVV_ENUM, YVV_OFF(light), &yv_e_light, "a Light: AUTO, CODES or EOTF" },
+    { "chroma", YVV_ENUM, YVV_OFF(chroma), &yv_e_chroma, "a Chroma: SITED or NEAREST" },
+    { "backend", YVV_ENUM, YVV_OFF(backend), &yv_e_vbackend, "a Backend: AUTO (from the file), SEQ, PLMPEG, MF, AVF or FFMPEG" },
+    { "hw_decode", YVV_ENUM, YVV_OFF(hw_decode), &yv_e_hw, "a HwDecode: AUTO, OFF, DXVA (Windows), VIDEOTOOLBOX (macOS) or VAAPI (Linux, FFmpeg)" },
     { "strict_cadence", YVV_BOOL, YVV_OFF(strict_cadence), NULL, "refuse a refresh that is not a multiple of the rate" },
     { "inline_decode", YVV_BOOL, YVV_OFF(inline_decode), NULL, "decode inside update() (tests)" },
     { "inline_budget", YVV_I32, YVV_OFF(inline_budget), NULL, "decodes per update inline; 0 = no limit" },
@@ -276,7 +233,7 @@ static const yvv_opt yvv_opts[] = {
     { "refresh_num", YVV_I32, YVV_OFF(refresh_num), NULL, "the refresh as num/den Hz for the cadence; 0 = the screen's" },
     { "refresh_den", YVV_I32, YVV_OFF(refresh_den), NULL, "" },
     { "movie_index", YVV_U32, YVV_OFF(movie_index), NULL, "aux of every record" },
-    { "min_tier", YVV_I32, YVV_OFF(min_tier), NULL, "flag FRAME records whose tier is worse; 0 = off" },
+    { "min_tier", YVV_ENUM, YVV_OFF(min_tier), &ysp_input_tier, "a ysp.input.Tier (T1 to T3): flag FRAME records whose tier is worse; left out = off" },
     { "pin_cpu", YVV_I32, YVV_OFF(pin_cpu), NULL, "the decode thread's CPU; 0 = no pin" },
     { NULL, 0, 0, NULL, NULL },
 };
@@ -312,30 +269,13 @@ static int yvv_opt_num(yvid_desc* d, const yvv_opt* o, double v, char* err, size
     }
 }
 
-static int yvv_opt_enum(yvid_desc* d, const yvv_opt* o, const char* s, char* err, size_t cap) {
-    int v, i;
-    size_t len = 0;
-    char list[160];
-    if (o->type != YVV_ENUM) { snprintf(err, cap, "%s: a number, not a name", o->name); return -1; }
-    if (yv_name_value(o->names, s, &v) == 0) { *(int*)((char*)d + o->off) = v; return 0; }
-    list[0] = 0;
-    for (i = 0; o->names[i].name && len + 1 < sizeof list; i++)
-        len += (size_t)snprintf(list + len, sizeof list - len, "%s%s", i ? ", " : "", o->names[i].name);
-    snprintf(err, cap, "%s: '%s' is not one of %s", o->name, s, list);
-    return -1;
-}
-
-/* A name from a table, or -1 with err. */
-static int yvv_lookup(const yv_name* t, const char* what, const char* s, int* out, char* err, size_t cap) {
-    int i;
-    size_t len = 0;
-    char list[200];
-    if (yv_name_value(t, s, out) == 0) return 0;
-    list[0] = 0;
-    for (i = 0; t[i].name && len + 1 < sizeof list; i++)
-        len += (size_t)snprintf(list + len, sizeof list - len, "%s%s", i ? ", " : "", t[i].name);
-    snprintf(err, cap, "%s: '%s' is not one of %s", what, s, list);
-    return -1;
+/* An enum option's value, a member of o->e (the host took the member or
+ * the name). */
+static int yvv_opt_enum(yvid_desc* d, const yvv_opt* o, int v, char* err, size_t cap) {
+    if (o->type != YVV_ENUM) { snprintf(err, cap, "%s: a number, not a %s", o->name, "name"); return -1; }
+    if (!ysp_enum_has(o->e, v)) { snprintf(err, cap, "%s: %d is not a %s", o->name, v, o->e->cls); return -1; }
+    *(int*)((char*)d + o->off) = v;
+    return 0;
 }
 
 /* A whole file into malloc'd memory: an index named by path when the movie
@@ -385,16 +325,17 @@ static int yvv_read_file(const char* path, void** out, size_t* n, char* err, siz
 /* ---- records as fields --------------------------------------------------------------- */
 /* A record, an info or a result as a list of named values, which each host
  * turns into a dict or a struct. A time is two fields: name in seconds and
- * name_ns exact. */
+ * name_ns exact. An enum field is i of set e: Python's member, MEX's name;
+ * 0 outside the set is "not known" (None, ''). */
 
-enum { YVF_S, YVF_NS, YVF_INT, YVF_NUM, YVF_STR, YVF_BOOL };
+enum { YVF_S, YVF_NS, YVF_INT, YVF_NUM, YVF_ENUM, YVF_BOOL };
 
 typedef struct yv_field {
-    const char* name;
-    int         type;
-    int64_t     i;
-    double      d;
-    const char* s;
+    const char*     name;
+    int             type;
+    int64_t         i;
+    double          d;
+    const ysp_enum* e;
 } yv_field;
 
 #define YVF_MAX 48
@@ -410,8 +351,8 @@ static void yvf_num(yv_fields* o, const char* name, double v) {
 static void yvf_bool(yv_fields* o, const char* name, int v) {
     if (o->n < YVF_MAX) { yv_field* f = &o->f[o->n++]; f->name = name; f->type = YVF_BOOL; f->i = v != 0; }
 }
-static void yvf_str(yv_fields* o, const char* name, const char* v) {
-    if (o->n < YVF_MAX) { yv_field* f = &o->f[o->n++]; f->name = name; f->type = YVF_STR; f->s = v; }
+static void yvf_enum(yv_fields* o, const char* name, const ysp_enum* e, int v) {
+    if (o->n < YVF_MAX) { yv_field* f = &o->f[o->n++]; f->name = name; f->type = YVF_ENUM; f->e = e; f->i = v; }
 }
 /* name (seconds) and name_ns (exact) */
 static void yvf_time(yv_fields* o, const char* name, const char* name_ns, int64_t ns) {
@@ -423,48 +364,40 @@ static void yvf_time(yv_fields* o, const char* name, const char* name_ns, int64_
     }
 }
 
-static const char* yvv_kind_name(unsigned k) {
-    static const char* const n[] = { "?", "frame", "drop", "open", "play", "pause", "seek", "loop", "end", "clock",
-                                     "decode", "sound", "rate" };
-    return k < sizeof n / sizeof n[0] ? n[k] : "?";
-}
-
-static const char* yvv_why(unsigned w) { return w < YVID_WHY_COUNT ? yvv_whys[w] : "?"; }
-
 /* A record other than FRAME (or a control's result) as fields. */
 static void yvv_event_fields(const yrt_event* e, yv_fields* o) {
     const yrt_payload* u = &e->u;
     o->n = 0;
-    yvf_str(o, "kind", yvv_kind_name(e->kind));
+    yvf_enum(o, "kind", &yv_e_record_kind, e->kind);
     yvf_time(o, "t", "t_ns", e->t_ns);
     switch (e->kind) {
     case YVID_EV_FRAME:
         yvf_int(o, "frame", u->i64[0]);
         yvf_time(o, "due", "due_ns", u->i64[1]);
         yvf_time(o, "movie_t", "movie_t_ns", u->i64[2]);
-        yvf_str(o, "decision", yvv_decisions[YVID_EV_DECISION_OF(u->u16[14])]);
-        yvf_str(o, "why", yvv_why(YVID_EV_WHY_OF(u->u16[14])));
+        yvf_enum(o, "decision", &yv_e_decision, YVID_EV_DECISION_OF(u->u16[14]));
+        yvf_enum(o, "why", &yv_e_why, YVID_EV_WHY_OF(u->u16[14]));
         yvf_int(o, "flags", u->u32[6]);
         break;
     case YVID_EV_DROP:
         yvf_int(o, "frame", u->i64[0]);
         yvf_int(o, "count", u->i64[1]);
-        yvf_str(o, "why", yvv_why(u->u16[14]));
+        yvf_enum(o, "why", &yv_e_why, u->u16[14]);
         yvf_int(o, "display", u->u32[9]);
         break;
     case YVID_EV_OPEN:
         yvf_int(o, "w", u->i32[0]);
         yvf_int(o, "h", u->i32[1]);
-        yvf_str(o, "format", yvv_name(yvv_formats, u->i32[2]));
+        yvf_enum(o, "format", &yv_e_frame_format, u->i32[2]);
         yvf_int(o, "fps_num", u->i32[3]);
         yvf_int(o, "fps_den", u->i32[4]);
-        yvf_str(o, "codec", yvv_name(yvv_codecs, u->i32[5]));
-        yvf_str(o, "backend", yvv_name(yvv_backends, u->i32[6]));
+        yvf_enum(o, "codec", &yv_e_codec, u->i32[5]);
+        yvf_enum(o, "backend", &yv_e_vbackend, u->i32[6]);
         yvf_int(o, "multiple", u->i32[7]);
-        yvf_str(o, "matrix", yvv_name(yvv_matrices, (int)(u->u32[8] & 0xFF)));
-        yvf_str(o, "range", yvv_name(yvv_ranges, (int)(u->u32[8] >> 8 & 0xFF)));
-        yvf_str(o, "transfer", yvv_name(yvv_transfers, (int)(u->u32[8] >> 16 & 0xFF)));
-        yvf_str(o, "primaries", yvv_name(yvv_primaries, (int)(u->u32[8] >> 24 & 0xFF)));
+        yvf_enum(o, "matrix", &yv_e_matrix, (int)(u->u32[8] & 0xFF));
+        yvf_enum(o, "range", &yv_e_range, (int)(u->u32[8] >> 8 & 0xFF));
+        yvf_enum(o, "transfer", &yv_e_transfer, (int)(u->u32[8] >> 16 & 0xFF));
+        yvf_enum(o, "primaries", &yv_e_primaries, (int)(u->u32[8] >> 24 & 0xFF));
         yvf_int(o, "ahead", u->i32[9]);
         break;
     case YVID_EV_PLAY:
@@ -493,7 +426,7 @@ static void yvv_event_fields(const yrt_event* e, yv_fields* o) {
         yvf_int(o, "frame", u->i64[1]);
         break;
     case YVID_EV_SOUND:
-        yvf_str(o, "action", u->u32[8] == 1 ? "start" : u->u32[8] == 2 ? "stop" : "?");
+        yvf_enum(o, "action", &yv_e_sound_action, (int)u->u32[8]);
         yvf_int(o, "play_id", u->i64[0]);
         yvf_int(o, "sample", u->i64[1]);   /* -1 for a stop */
         yvf_time(o, "target", "target_ns", u->i64[2]);
@@ -521,13 +454,13 @@ static void yvv_info_fields(const yvid_info* i, yv_fields* o) {
     yvf_int(o, "frames", i->frames);
     yvf_time(o, "duration", "duration_ns", i->duration);
     yvf_int(o, "gop", i->gop);
-    yvf_str(o, "codec", yvv_name(yvv_codecs, i->codec));
-    yvf_str(o, "format", yvv_name(yvv_formats, i->format));
-    yvf_str(o, "matrix", yvv_name(yvv_matrices, i->matrix));
-    yvf_str(o, "range", yvv_name(yvv_ranges, i->range));
-    yvf_str(o, "transfer", yvv_name(yvv_transfers, i->transfer));
-    yvf_str(o, "primaries", yvv_name(yvv_primaries, i->primaries));
-    yvf_str(o, "siting", yvv_name(yvv_sitings, i->siting));
+    yvf_enum(o, "codec", &yv_e_codec, i->codec);
+    yvf_enum(o, "format", &yv_e_frame_format, i->format);
+    yvf_enum(o, "matrix", &yv_e_matrix, i->matrix);
+    yvf_enum(o, "range", &yv_e_range, i->range);
+    yvf_enum(o, "transfer", &yv_e_transfer, i->transfer);
+    yvf_enum(o, "primaries", &yv_e_primaries, i->primaries);
+    yvf_enum(o, "siting", &yv_e_siting, i->siting);
     yvf_int(o, "refresh_num", i->refresh_num);
     yvf_int(o, "refresh_den", i->refresh_den);
     yvf_num(o, "per_frame", i->per_frame);
@@ -537,11 +470,11 @@ static void yvv_info_fields(const yvid_info* i, yv_fields* o) {
     yvf_int(o, "ahead", i->ahead);
     yvf_int(o, "slots", i->slots);
     yvf_int(o, "slot_bytes", (int64_t)i->slot_bytes);
-    yvf_str(o, "backend", yvv_name(yvv_backends, i->backend));
-    yvf_str(o, "path", yvv_name(yvv_paths, i->path));
-    yvf_str(o, "light", yvv_name(yvv_lights, i->light));
-    yvf_str(o, "hw", yvv_name(yvv_hws, i->hw));
-    yvf_int(o, "worst_tier", i->worst_tier);
+    yvf_enum(o, "backend", &yv_e_vbackend, i->backend);
+    yvf_enum(o, "path", &yv_e_vpath, i->path);
+    yvf_enum(o, "light", &yv_e_light, i->light);
+    yvf_enum(o, "hw", &yv_e_hw, i->hw);
+    yvf_enum(o, "worst_tier", &ysp_input_tier, i->worst_tier);
     yvf_int(o, "shown", (int64_t)i->shown);
     yvf_int(o, "repeated", (int64_t)i->repeated);
     yvf_int(o, "dropped", (int64_t)i->dropped);

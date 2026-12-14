@@ -42,11 +42,98 @@
 
 #define YSP_SHARE_PYTHON
 #include "ysp_vis_core.h"
+#include "ysp_enum_py.h"
 
 static PyObject *VsError, *VsArgumentError, *VsClosedError, *VsOrderError, *VsTimeoutError, *VsLostError,
     *VsRefusedError, *VsNotImplementedError, *VsBusyError, *VsAbort;
 static PyObject *ScreenType, *GfxType;
 static PyTypeObject *FrameType, *RecordType, *EventType, *DisplayType, *ModeType;
+
+/* --- enums --------------------------------------------------------------------- */
+/* One ysp_penum per table of yv_enums (ysp_vis_enums.h). This one extension
+ * serves three owners, whose class names collide (screen's and video's
+ * Backend and Path), so each owner's classes go to a module object of its
+ * own, and ysp/screen.py, gfx.py and video.py take them from _screen_enums,
+ * _gfx_enums and _video_enums. The sets of ysp.input and ysp.color are
+ * imported from their owners and not re-exported (docs/bindings.md, "Shared
+ * sets"). */
+
+static ysp_penum vs_pe[YV_N_ENUMS];
+
+static const ysp_penum* vs_pen(const ysp_enum* d) {
+    int i;
+    for (i = 0; i < YV_N_ENUMS; i++) if (yv_enums[i] == d) return &vs_pe[i];
+    return NULL;
+}
+
+/* A result's member (new reference). */
+static PyObject* vs_eout(const ysp_enum* d, long v) { return ysp_penum_out(vs_pen(d), v); }
+
+/* A result's member, None for 0 outside the set (the field's "not known"). */
+static PyObject* vs_eout0(const ysp_enum* d, long v) {
+    if (v == 0 && !ysp_enum_has(d, 0)) Py_RETURN_NONE;
+    return ysp_penum_out(vs_pen(d), v);
+}
+
+/* An argument: a member of d's class only (TypeError naming it). */
+static int vs_earg(const ysp_enum* d, PyObject* o, const char* what, int* out) {
+    return ysp_penum_arg(vs_pen(d), o, what, out);
+}
+
+/* The set o is a member of, or NULL: an IntEnum member's type is its class. */
+static const ysp_enum* vs_eof(PyObject* o) {
+    int i;
+    if (!PyLong_Check(o) || PyBool_Check(o) || PyLong_CheckExact(o)) return NULL;
+    for (i = 0; i < YV_N_ENUMS; i++) if ((PyObject*)Py_TYPE(o) == vs_pe[i].cls) return yv_enums[i];
+    return NULL;
+}
+
+/* A tuple of the members of d (params()' values). */
+static PyObject* vs_emembers(const ysp_enum* d) {
+    PyObject* t = PyTuple_New(d->n);
+    int i;
+    for (i = 0; t && i < d->n; i++) {
+        PyObject* x = vs_eout(d, d->m[i].value);
+        if (!x) { Py_DECREF(t); return NULL; }
+        PyTuple_SetItem(t, i, x);
+    }
+    return t;
+}
+
+static int vs_enums_init(PyObject* m) {
+    static const char* const owners[3] = { "ysp.screen", "ysp.gfx", "ysp.video" };
+    static const char* const attrs[3] = { "_screen_enums", "_gfx_enums", "_video_enums" };
+    PyObject *tm[3] = { NULL, NULL, NULL }, *enum_mod;
+    char err[256];
+    int i, k, rc = -1;
+    if (yv_enums_check(err, sizeof err) < 0) {
+        PyErr_Format(PyExc_ImportError, "ysp._vis: the enum tables do not match the headers: %s", err);
+        return -1;
+    }
+    enum_mod = PyImport_ImportModule("enum");
+    if (!enum_mod) return -1;
+    for (k = 0; k < 3; k++) if (!(tm[k] = PyModule_New(owners[k]))) goto done;
+    for (i = 0; i < YV_N_ENUMS; i++) {
+        const ysp_enum* e = yv_enums[i];
+        for (k = 0; k < 3 && strcmp(e->owner, owners[k]); k++) {}
+        if (ysp_penum_init(&vs_pe[i], e, k < 3 ? tm[k] : m, k < 3 ? owners[k] : "ysp._vis", enum_mod) < 0) goto done;
+    }
+    for (k = 0; k < 3; k++) {
+        PyObject *dd = PyDict_New(), *key, *val, *src = PyModule_GetDict(tm[k]);
+        Py_ssize_t pos = 0;
+        if (!dd) goto done;
+        while (PyDict_Next(src, &pos, &key, &val)) {
+            if (PyUnicode_Check(key) && PyUnicode_ReadChar(key, 0) == '_') continue;
+            if (PyDict_SetItem(dd, key, val) < 0) { Py_DECREF(dd); goto done; }
+        }
+        if (PyModule_AddObject(m, attrs[k], dd) < 0) { Py_DECREF(dd); goto done; }
+    }
+    rc = 0;
+done:
+    for (k = 0; k < 3; k++) Py_XDECREF(tm[k]);
+    Py_DECREF(enum_mod);
+    return rc;
+}
 
 /* --- errors ------------------------------------------------------------------ */
 
@@ -65,6 +152,7 @@ static PyObject* vs_exc(int code) {
 
 static PyObject* vs_gfx_exc(int code) {
     switch (code) {
+    case YV_ERR_TYPE: return PyExc_TypeError;
     case YGFX_ERR_ARG: case YGFX_ERR_RANGE: case YGFX_ERR_FORMAT: return VsArgumentError;
     case YGFX_ERR_CLOSED: return VsClosedError;
     case YGFX_ERR_ORDER: return VsOrderError;
@@ -124,12 +212,12 @@ static PyStructSequence_Field vs_record_fields[] = {
     { "residual_ns", "the same, exact int ns" },
     { "dropped", "vblanks between planned and shown: the system's lateness" },
     { "missed", "dropped > 0" },
-    { "late", "FLIP_LATE_TARGET: the caller asked for a vblank it could no longer make" },
-    { "path", "PATH_COMPOSED, PATH_OVERLAY, PATH_INDEPENDENT, PATH_SIMULATED" },
-    { "tier", "TIER_1 to TIER_3, TIER_SIM: how far the onset can be trusted" },
-    { "flags", "FLIP_* bits" },
-    { "phases", "seconds charged to PHASE_EVALUATE, _SCRIPT, _DRAW, _UPLOAD, _SWAP, _GPU, _EXTENSION; None: unknown" },
-    { "code_risk", "CODE_RISK_* bits; 0 without codes" },
+    { "late", "FlipFlag.LATE_TARGET: the caller asked for a vblank it could no longer make" },
+    { "path", "a Path value (an int): COMPOSED, OVERLAY, INDEPENDENT, SIMULATED" },
+    { "tier", "a ysp.input.Tier value (an int), T1 to T3, SIM: how far the onset can be trusted" },
+    { "flags", "FlipFlag bits (an int)" },
+    { "phases", "seconds charged to each Phase, indexed by Phase.EVALUATE ... Phase.EXTENSION; None: unknown" },
+    { "code_risk", "CodeRisk bits (an int); 0 without codes" },
     { "subframes_ns", "each sub-frame's onset, int ns (Gfx.set_subframes); () without a layout, or after another one was set" },
     { NULL, NULL }
 };
@@ -237,10 +325,10 @@ static PyStructSequence_Field vs_event_fields[] = {
     { "control", "button, channel or scancode" },
     { "code", "keyboard: SDL keycode; pen: SDL's pen_state; else the device's" },
     { "mods", "keyboard: SDL_Keymod" },
-    { "kind", "KIND_*" },
-    { "type", "PRESS, RELEASE, SAMPLE, PROXIMITY" },
-    { "flags", "REPEAT, SYNTHETIC, ERASER, UNLISTED, DEVTICKS" },
-    { "stamp", "TIER_*; 0: the source's" },
+    { "kind", "a ysp.input.Kind value (an int)" },
+    { "type", "a ysp.input.EventType value (an int): PRESS, RELEASE, SAMPLE, PROXIMITY" },
+    { "flags", "ysp.input.EventFlag bits (an int): REPEAT, SYNTHETIC, ERASER, UNLISTED, DEVTICKS" },
+    { "stamp", "a ysp.input.Tier value (an int); 0: the source's" },
     { "unc", "this event's uncertainty, seconds (unc_us); 0: the source's" },
     { "x", "position or axis" },
     { "y", "position or axis" },
@@ -383,14 +471,14 @@ static int sc_option(yscr_desc* d, const char* name, PyObject* val) {
         PyErr_Format(PyExc_TypeError, "Screen() got an unexpected keyword argument '%s' (options(): the list)", name);
         return -1;
     }
-    if (val == Py_None) return 0;
+    /* an enum's default has one spelling, leaving it out: None is refused */
     if (opt->type == YV_ENUM) {
-        char s[64];
-        if (!PyUnicode_Check(val)) { PyErr_Format(PyExc_TypeError, "%s: a name", name); return -1; }
-        if (vs_utf8(val, s, sizeof s) < 0) return -1;
-        if (yv_opt_enum(d, opt, s, err, sizeof err) < 0) { PyErr_SetString(VsArgumentError, err); return -1; }
+        int v;
+        if (vs_earg(opt->e, val, name, &v) < 0) return -1;
+        if (yv_opt_enum(d, opt, v, err, sizeof err) < 0) { PyErr_SetString(VsArgumentError, err); return -1; }
         return 0;
     }
+    if (val == Py_None) return 0;
     if (opt->type == YV_STR) {
         char s[512];
         if (!PyUnicode_Check(val)) { PyErr_Format(PyExc_TypeError, "%s: a str", name); return -1; }
@@ -512,7 +600,7 @@ static PyObject* vs_abort(const yscr_frame* f) {
     int i, bad = 0;
     e = PyObject_CallFunction(VsAbort, "s", msg);
     if (!e) return NULL;
-    v[0] = PyLong_FromUnsignedLong(f->abort);
+    v[0] = vs_eout(&yv_e_abort, (long)f->abort);
     v[1] = PyLong_FromLong(f->abort_presses);
     v[2] = PyFloat_FromDouble(yv_s(f->abort_ns));
     v[3] = PyLong_FromLongLong(f->abort_ns);
@@ -583,10 +671,10 @@ static PyObject* Screen_wait_flip(PyObject* self, PyObject* unused) {
 
 static PyObject* Screen_mark(PyObject* self, PyObject* arg) {
     ScreenObject* o = SC_OF(self);
-    long ph = PyLong_AsLong(arg);
-    if (ph == -1 && PyErr_Occurred()) return NULL;
+    int ph;
+    if (vs_earg(&yv_e_phase, arg, "mark(phase)", &ph) < 0) return NULL;
     if ((ph < YSCR_PHASE_EVALUATE || ph > YSCR_PHASE_UPLOAD) && ph != YSCR_PHASE_EXTENSION) {
-        PyErr_SetString(VsArgumentError, "mark(phase): PHASE_EVALUATE, PHASE_SCRIPT, PHASE_DRAW, PHASE_UPLOAD or PHASE_EXTENSION");
+        PyErr_SetString(VsArgumentError, "mark(phase): Phase.EVALUATE, SCRIPT, DRAW, UPLOAD or EXTENSION (the screen times SWAP and GPU)");
         return NULL;
     }
     if (!sc_ready(o)) return NULL;
@@ -675,22 +763,18 @@ static PyObject* Screen_describe(PyObject* self, PyObject* unused) {
     return PyUnicode_FromString(line);
 }
 
-static const char* vs_kind_name(int k) {
-    return k == YSCR_FIXED_GRID ? "fixed_grid" : k == YSCR_CONTINUOUS ? "continuous" : k == YSCR_CALLBACK ? "callback" : "?";
-}
-
 static PyObject* Screen_caps(PyObject* self, PyObject* unused) {
     ScreenObject* o = SC_OF(self);
     yscr_caps c;
     (void)unused;
     if (!sc_ready(o)) return NULL;
     yscr_get_caps(&o->v->s, &c);
-    return Py_BuildValue("{s:s,s:s,s:d,s:L,s:N,s:O,s:O,s:O,s:i,s:i,s:O,s:O,s:d,s:L}", "kind", vs_kind_name(c.kind),
-                         "backend", c.backend == YSCR_BACKEND_SIM ? "sim" : yv_value_name(yv_backends, c.backend),
+    return Py_BuildValue("{s:N,s:N,s:d,s:L,s:N,s:O,s:O,s:O,s:i,s:N,s:O,s:O,s:d,s:L}", "kind", vs_eout(&yv_e_timing, c.kind),
+                         "backend", vs_eout(&yv_e_backend, c.backend),
                          "period", yv_s(c.period_ns), "period_ns", (long long)c.period_ns, "mode", vs_mode(&c.mode),
                          "native_target", c.native_target ? Py_True : Py_False, "hw_onset",
                          c.hw_onset ? Py_True : Py_False, "vrr_capable", c.vrr_capable ? Py_True : Py_False,
-                         "max_in_flight", (int)c.max_in_flight, "worst_tier", (int)c.worst_tier, "raw_keyboard",
+                         "max_in_flight", (int)c.max_in_flight, "worst_tier", vs_eout(&ysp_input_tier, c.worst_tier), "raw_keyboard",
                          c.raw_keyboard ? Py_True : Py_False, "os_input_stamps",
                          c.os_input_stamps ? Py_True : Py_False, "margin", yv_s(c.margin_ns), "margin_ns",
                          (long long)c.margin_ns);
@@ -702,9 +786,12 @@ static PyObject* Screen_settle(PyObject* self, PyObject* unused) {
     (void)unused;
     if (!sc_ready(o)) return NULL;
     yscr_settle_check(&o->v->s, &i);
-    return Py_BuildValue("{s:I,s:I,s:I,s:I,s:d,s:i,s:i,s:i,s:I,s:d,s:d,s:L,s:L,s:d,s:s}", "result", i.result, "mode",
-                         i.mode, "source", i.source, "condition", i.condition, "time", yv_s(i.ns), "flips", i.flips,
-                         "run", i.run, "need", i.need, "foreground", i.foreground, "min", yv_s(i.min_ns), "max",
+    return Py_BuildValue("{s:N,s:N,s:N,s:N,s:d,s:i,s:i,s:i,s:N,s:d,s:d,s:L,s:L,s:d,s:s}", "result",
+                         vs_eout(&yv_e_settle_result, (long)i.result), "mode", vs_eout(&yv_e_settle, (long)i.mode),
+                         "source", vs_eout(&yv_e_settle_source, (long)i.source), "condition",
+                         vs_eout(&yv_e_settle_condition, (long)i.condition), "time", yv_s(i.ns), "flips", i.flips,
+                         "run", i.run, "need", i.need, "foreground", vs_eout(&yv_e_foreground_result, (long)i.foreground),
+                         "min", yv_s(i.min_ns), "max",
                          yv_s(i.max_ns), "spread_sd_ns", (long long)i.spread_sd_ns, "spread_mean_ns",
                          (long long)i.spread_mean_ns, "hook", yv_s(i.hook_ns), "message", i.message);
 }
@@ -715,8 +802,8 @@ static PyObject* Screen_sync(PyObject* self, PyObject* unused) {
     (void)unused;
     if (!sc_ready(o)) return NULL;
     yscr_sync_check(&o->v->s, &i);
-    return Py_BuildValue("{s:O,s:I,s:L,s:i,s:i,s:i,s:I,s:s}", "untimed", i.untimed ? Py_True : Py_False, "rule",
-                         i.rule, "fired_index", (long long)i.fired_index, "window", i.window, "evidence", i.evidence,
+    return Py_BuildValue("{s:O,s:N,s:L,s:i,s:i,s:i,s:I,s:s}", "untimed", i.untimed ? Py_True : Py_False, "rule",
+                         vs_eout0(&yv_e_sync_rule, (long)i.rule), "fired_index", (long long)i.fired_index, "window", i.window, "evidence", i.evidence,
                          "peak", i.peak, "observed", i.observed, "message", i.message);
 }
 
@@ -757,30 +844,30 @@ static PyObject* Screen_get_size(PyObject* self, void* c) {
 }
 
 static PyMethodDef Screen_methods[] = {
-    { "close", Screen_close, METH_NOARGS, "close(): lets the last flip complete, then closes the window (and a Gfx on it)." },
-    { "__enter__", Screen_enter, METH_NOARGS, NULL },
-    { "__exit__", Screen_exit, METH_VARARGS, NULL },
+    { "close", Screen_close, METH_NOARGS, "close($self, /)\n--\n\nLets the last flip complete, then closes the window (and a Gfx on it)." },
+    { "__enter__", Screen_enter, METH_NOARGS, "__enter__($self, /)\n--\n\nThe object itself." },
+    { "__exit__", Screen_exit, METH_VARARGS, "__exit__($self, /, *args)\n--\n\nclose(); returns None." },
     { "begin", Screen_begin, METH_NOARGS,
-      "begin() -> Frame: waits until the swap path takes a frame (GIL released) and predicts its onset. Raises "
+      "begin($self, /)\n--\n\nReturns Frame: waits until the swap path takes a frame (GIL released) and predicts its onset. Raises "
       "Abort once for each abort (Shift+Esc, the close button, Alt+F4, request_abort(), the panic's release)." },
-    { "flip", Screen_flip, METH_NOARGS, "flip(): presents the frame at the onset begin() predicted (GIL released)." },
+    { "flip", Screen_flip, METH_NOARGS, "flip($self, /)\n--\n\nPresents the frame at the onset begin() predicted (GIL released)." },
     { "flip_at", Screen_flip_at, METH_O,
-      "flip_at(t): presents the frame for the vblank t (seconds, ysp_rt clock) snaps to; never before the first it can make." },
+      "flip_at($self, t, /)\n--\n\nPresents the frame for the vblank t (seconds, ysp_rt clock) snaps to; never before the first it can make." },
     { "wait_flip", Screen_wait_flip, METH_NOARGS,
-      "wait_flip() -> Record: blocks until every flip so far has its record (as Psychtoolbox's Flip); GIL released." },
-    { "mark", Screen_mark, METH_O, "mark(phase): the time since begin() or the last mark goes to phase (PHASE_*)." },
+      "wait_flip($self, /)\n--\n\nReturns Record: blocks until every flip so far has its record (as Psychtoolbox's Flip); GIL released." },
+    { "mark", Screen_mark, METH_O, "mark($self, phase, /)\n--\n\nThe time since begin() or the last mark goes to phase (a Phase)." },
     { "records", Screen_records, METH_NOARGS,
-      "records() -> list[Record]: every flip record completed since the last call, oldest first (records_lost counts overflow)." },
+      "records($self, /)\n--\n\nReturns list[Record]: every flip record completed since the last call, oldest first (records_lost counts overflow)." },
     { "poll", (PyCFunction)(void (*)(void))Screen_poll, METH_VARARGS | METH_KEYWORDS,
-      "poll(max=0) -> list[Event]: the input events since the last poll, oldest first, each with its own time." },
-    { "title", Screen_title, METH_O, "title(text): the window's title (through the window thread)." },
-    { "cursor", Screen_cursor, METH_O, "cursor(show): shows or hides the cursor (through the window thread)." },
-    { "grab", Screen_grab, METH_O, "grab(on): confines the mouse to the window (through the window thread)." },
-    { "describe", Screen_describe, METH_NOARGS, "describe() -> str: the log line (backend, adapter, ANGLE, mode, path, depth, warnings)." },
-    { "caps", Screen_caps, METH_NOARGS, "caps() -> dict: the kind, backend, period, mode obtained, worst tier." },
-    { "settle", Screen_settle, METH_NOARGS, "settle() -> dict: what open's settling did (yscr_settle_check)." },
-    { "sync", Screen_sync, METH_NOARGS, "sync() -> dict: the sync guard's state (yscr_sync_check)." },
-    { "set_patch", Screen_set_patch, METH_O, "set_patch(v): the photodiode patch's gray level, 0..1, for this and later frames." },
+      "poll($self, /, max=0)\n--\n\nReturns list[Event]: the input events since the last poll, oldest first, each with its own time." },
+    { "title", Screen_title, METH_O, "title($self, text, /)\n--\n\nThe window's title (through the window thread)." },
+    { "cursor", Screen_cursor, METH_O, "cursor($self, show, /)\n--\n\nShows or hides the cursor (through the window thread)." },
+    { "grab", Screen_grab, METH_O, "grab($self, on, /)\n--\n\nConfines the mouse to the window (through the window thread)." },
+    { "describe", Screen_describe, METH_NOARGS, "describe($self, /)\n--\n\nReturns str: the log line (backend, adapter, ANGLE, mode, path, depth, warnings)." },
+    { "caps", Screen_caps, METH_NOARGS, "caps($self, /)\n--\n\nReturns dict: the kind (a TimingKind), backend (a Backend), period, mode obtained, worst tier (a ysp.input.Tier)." },
+    { "settle", Screen_settle, METH_NOARGS, "settle($self, /)\n--\n\nReturns dict: what open's settling did (yscr_settle_check); result, mode, source, condition and foreground are members." },
+    { "sync", Screen_sync, METH_NOARGS, "sync($self, /)\n--\n\nReturns dict: the sync guard's state (yscr_sync_check); rule is the SyncRule that fired, or None." },
+    { "set_patch", Screen_set_patch, METH_O, "set_patch($self, v, /)\n--\n\nThe photodiode patch's gray level, 0..1, for this and later frames." },
     { NULL, NULL, 0, NULL }
 };
 
@@ -794,7 +881,7 @@ static PyGetSetDef Screen_getset[] = {
 };
 
 static PyType_Slot Screen_slots[] = {
-    { Py_tp_doc, "Screen(**options): a stimulus display (ysp/screen.h) with flip at a time and a record of every flip. "
+    { Py_tp_doc, "Screen(**options)\n--\n\nA stimulus display (ysp/screen.h) with flip at a time and a record of every flip. "
                  "Keyword options only; options() lists them (times in seconds). Opening settles the display: about "
                  "0.5 to 0.8 s fullscreen, 2.5 s in a window. Shift+Esc aborts (begin() raises Abort)." },
     { Py_tp_new, PyType_GenericNew },
@@ -945,17 +1032,17 @@ static PyObject* m_shared(PyObject* m, PyObject* unused) {
 }
 
 static PyMethodDef module_methods[] = {
-    { "displays", m_displays, METH_NOARGS, "displays() -> list[Display]: the connected displays (call at setup: about 0.1 s)." },
+    { "displays", m_displays, METH_NOARGS, "displays($module, /)\n--\n\nReturns list[Display]: the connected displays (call at setup: about 0.1 s)." },
     { "modes", (PyCFunction)(void (*)(void))m_modes, METH_VARARGS | METH_KEYWORDS,
-      "modes(display=0) -> list[Mode]: the fullscreen modes of a display, largest and fastest first." },
+      "modes($module, /, display=0)\n--\n\nReturns list[Mode]: the fullscreen modes of a display, largest and fastest first." },
     { "mode_multiple", (PyCFunction)(void (*)(void))m_mode_multiple, METH_VARARGS | METH_KEYWORDS,
-      "mode_multiple(num, den=1, w=0, h=0, tol_ppm=0, display=0) -> (k, Mode, err_ppm): the mode whose refresh is k "
+      "mode_multiple($module, /, num, den=1, w=0, h=0, tol_ppm=0, display=0)\n--\n\nReturns (k, Mode, err_ppm): the mode whose refresh is k "
       "times num/den Hz; k 0 when none qualifies (Mode is then the nearest)." },
-    { "request_abort", m_request_abort, METH_NOARGS, "request_abort(): the next begin() of every open screen raises Abort." },
-    { "input_stats", m_input_stats, METH_NOARGS, "input_stats() -> dict: the input bridge's counters." },
-    { "now", m_now, METH_NOARGS, "now() -> seconds on the ysp_rt clock, the clock of every time here." },
-    { "now_ns", m_now_ns, METH_NOARGS, "now_ns() -> int: the same, exact ns." },
-    { "options", m_options, METH_NOARGS, "options() -> dict: Screen()'s keyword options and what each does." },
+    { "request_abort", m_request_abort, METH_NOARGS, "request_abort($module, /)\n--\n\nThe next begin() of every open screen raises Abort." },
+    { "input_stats", m_input_stats, METH_NOARGS, "input_stats($module, /)\n--\n\nReturns dict: the input bridge's counters." },
+    { "now", m_now, METH_NOARGS, "now($module, /)\n--\n\nReturns seconds on the ysp_rt clock, the clock of every time here." },
+    { "now_ns", m_now_ns, METH_NOARGS, "now_ns($module, /)\n--\n\nReturns int: the same, exact ns." },
+    { "options", m_options, METH_NOARGS, "options($module, /)\n--\n\nReturns dict: Screen()'s keyword options and what each does." },
     { "_close_all", m_close_all, METH_NOARGS, "Closes every open Screen (atexit)." },
     { "_shared", m_shared, METH_NOARGS, "The versions of the shared tables and of the headers compiled here." },
     VV_MODULE_METHODS
@@ -1002,40 +1089,13 @@ static PyTypeObject* vs_add_seq(PyObject* m, PyStructSequence_Desc* d, const cha
 
 PyMODINIT_FUNC PyInit__vis(void) {
     PyObject* m;
-    int i;
-    static const struct { const char* name; long v; } consts[] = {
-        { "PATH_UNKNOWN", YSCR_PATH_UNKNOWN }, { "PATH_COMPOSED", YSCR_PATH_COMPOSED },
-        { "PATH_OVERLAY", YSCR_PATH_OVERLAY }, { "PATH_INDEPENDENT", YSCR_PATH_INDEPENDENT },
-        { "PATH_SIMULATED", YSCR_PATH_SIMULATED },
-        { "TIER_UNKNOWN", YSCR_TIER_UNKNOWN }, { "TIER_1", YSCR_TIER_1 }, { "TIER_2", YSCR_TIER_2 },
-        { "TIER_3", YSCR_TIER_3 }, { "TIER_SIM", YSCR_TIER_SIM },
-        { "FLIP_PENDING", YSCR_FLIP_PENDING }, { "FLIP_ESTIMATED", YSCR_FLIP_ESTIMATED },
-        { "FLIP_LATE_TARGET", YSCR_FLIP_LATE_TARGET }, { "FLIP_OCCLUDED", YSCR_FLIP_OCCLUDED },
-        { "FLIP_GRID_UNSTABLE", YSCR_FLIP_GRID_UNSTABLE }, { "FLIP_EARLY", YSCR_FLIP_EARLY },
-        { "FLIP_SKIPPED", YSCR_FLIP_SKIPPED }, { "FLIP_CANCELED", YSCR_FLIP_CANCELED },
-        { "FLIP_ONSET_PLANNED", YSCR_FLIP_ONSET_PLANNED }, { "FLIP_BELOW_TIER", YSCR_FLIP_BELOW_TIER },
-        { "FLIP_CODE_AT_RISK", YSCR_FLIP_CODE_AT_RISK }, { "FLIP_TEXT_INPUT", YSCR_FLIP_TEXT_INPUT },
-        { "FLIP_UNSYNCED", YSCR_FLIP_UNSYNCED },
-        { "ABORT_KEY", YSCR_ABORT_KEY }, { "ABORT_CLOSE", YSCR_ABORT_CLOSE }, { "ABORT_ALT_F4", YSCR_ABORT_ALT_F4 },
-        { "ABORT_QUIT", YSCR_ABORT_QUIT }, { "ABORT_REQUEST", YSCR_ABORT_REQUEST }, { "ABORT_PANIC", YSCR_ABORT_PANIC },
-        { "PHASE_EVALUATE", YSCR_PHASE_EVALUATE }, { "PHASE_SCRIPT", YSCR_PHASE_SCRIPT },
-        { "PHASE_DRAW", YSCR_PHASE_DRAW }, { "PHASE_UPLOAD", YSCR_PHASE_UPLOAD }, { "PHASE_SWAP", YSCR_PHASE_SWAP },
-        { "PHASE_GPU", YSCR_PHASE_GPU }, { "PHASE_EXTENSION", YSCR_PHASE_EXTENSION },
-        { "SETTLED", YSCR_SETTLED }, { "SETTLE_FAILED", YSCR_SETTLE_FAILED }, { "SETTLE_SKIPPED", YSCR_SETTLE_SKIPPED },
-        { "SETTLE_ABORTED", YSCR_SETTLE_ABORTED },
-        { "PANIC_EXIT_CODE", YSCR_PANIC_EXIT_CODE },
-        /* the input event (ysp/input.h), named as ysp.device and ysp.response name them */
-        { "KIND_KEYBOARD", YIN_KIND_KEYBOARD }, { "KIND_MOUSE", YIN_KIND_MOUSE }, { "KIND_TOUCH", YIN_KIND_TOUCH },
-        { "KIND_PEN", YIN_KIND_PEN }, { "KIND_GAMEPAD", YIN_KIND_GAMEPAD },
-        { "PRESS", YIN_PRESS }, { "RELEASE", YIN_RELEASE }, { "SAMPLE", YIN_SAMPLE }, { "PROXIMITY", YIN_PROXIMITY },
-        { "REPEAT", YIN_REPEAT }, { "SYNTHETIC", YIN_SYNTHETIC },
-    };
     /* The tables first: a missing or mismatched ysp.audio or ysp.timeline
      * refuses the import with the reason (VERSIONS in ysp_share.h). */
     if (ysp_audio_api_import_py() < 0) return NULL;
     if (ysp_timeline_api_import_py() < 0) return NULL;
     m = PyModule_Create(&vis_module);
     if (!m) return NULL;
+    if (vs_enums_init(m) < 0) goto fail;
     if (!(ScreenType = vs_add_type(m, &Screen_spec, "Screen"))) goto fail;
     if (vg_init(m) < 0) goto fail;   /* ysp.gfx: Gfx, Stim, DrawList, Group, Texture */
     if (!(FrameType = vs_add_seq(m, &vs_frame_desc, "Frame"))) goto fail;
@@ -1056,8 +1116,7 @@ PyMODINIT_FUNC PyInit__vis(void) {
     /* Not an Error: the operator asked to stop. */
     if (!(VsAbort = vs_add_exc(m, "ysp.screen.Abort", "Abort", NULL))) goto fail;
     if (vv_init(m) < 0) goto fail;
-    for (i = 0; i < (int)(sizeof consts / sizeof consts[0]); i++)
-        if (PyModule_AddIntConstant(m, consts[i].name, consts[i].v) < 0) goto fail;
+    if (PyModule_AddIntConstant(m, "PANIC_EXIT_CODE", YSCR_PANIC_EXIT_CODE) < 0) goto fail;
     if (PyModule_AddStringConstant(m, "__version__", YV_VERSION) < 0) goto fail;
     if (PyModule_AddStringConstant(m, "SCREEN_VERSION", YSCR_VERSION_STRING) < 0) goto fail;
     if (PyModule_AddStringConstant(m, "GFX_VERSION", YGFX_VERSION_STRING) < 0) goto fail;

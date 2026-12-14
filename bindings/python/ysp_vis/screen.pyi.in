@@ -1,0 +1,186 @@
+# The typed surface of ysp.screen: the source of ysp-stubs/screen.pyi.
+#
+# tools/gen_stubs.py writes ysp-stubs/screen.pyi from this file and the
+# built module: the enum classes and the constants at "# @generated" (from
+# bindings/share/ysp_vis_enums.h), each structseq class below as a typed
+# tuple, the docstrings. This file has only the types. docs/bindings.md,
+# "Type stubs". A record's and an event's enum fields stay ints (a numeric
+# array); their docs name the class.
+import builtins
+import enum
+from typing import Any, Final, final
+
+from _typeshed import structseq
+
+import ysp.input
+
+# @generated
+
+ANGLE_DIR: str
+
+class Mode(structseq):
+    w: int
+    h: int
+    refresh_num: int
+    refresh_den: int
+    refresh: float
+    period: float
+    period_ns: int
+    format: int
+    density: float
+
+class Display(structseq):
+    id: int
+    name: str
+    x: int
+    y: int
+    w: int
+    h: int
+    primary: bool
+    desktop: Mode
+
+class Record(structseq):
+    index: int
+    target: float
+    target_ns: int
+    planned: float
+    planned_ns: int
+    onset: float
+    onset_ns: int
+    residual: float
+    residual_ns: int
+    dropped: int
+    missed: bool
+    late: bool
+    path: int
+    tier: int
+    flags: int
+    phases: tuple[float, ...] | None
+    code_risk: int
+    subframes_ns: tuple[int, ...]
+
+class Frame(structseq):
+    onset: float
+    onset_ns: int
+    period: float
+    period_ns: int
+    index: int
+    vblank: int
+    done: tuple[Record, ...]
+    last: Record | None
+    done_lost: int
+
+class Event(structseq):
+    t: float
+    t_ns: int
+    device: int
+    control: int
+    code: int
+    mods: int
+    kind: int
+    type: int
+    flags: int
+    stamp: int
+    unc: float
+    x: float
+    y: float
+    value: float
+    aux: float
+    ticks: int
+
+class Error(Exception): ...
+class ArgumentError(Error, ValueError): ...
+class BusyError(Error): ...
+class ClosedError(Error): ...
+class LostError(Error): ...
+class OrderError(Error): ...
+class RefusedError(Error): ...
+class NotImplementedError(Error, builtins.NotImplementedError): ...
+class TimeoutError(Error, builtins.TimeoutError): ...
+
+# set on the instance when begin() raises it
+class Abort(Exception):
+    reasons: AbortReason
+    presses: int
+    t: float
+    t_ns: int
+    panic: bool
+
+@final
+class Screen:
+    def __init__(
+        self,
+        *,
+        windowed: bool | None = None,
+        size: tuple[int, int] | None = None,
+        display: int | None = None,
+        mode: Mode | tuple[int, int, int, int] | None = None,
+        backend: Backend = ...,
+        lead: float | None = None,
+        show_cursor: bool | None = None,
+        min_tier: ysp.input.Tier = ...,
+        onset_offset: float | None = None,
+        sim_period: float | None = None,
+        depth: int | None = None,
+        depth_learn: bool | None = None,
+        settle: Settle = ...,
+        settle_flips: int | None = None,
+        settle_min: float | None = None,
+        settle_max: float | None = None,
+        foreground: Foreground = ...,
+        window_thread: WindowThread = ...,
+        panic: bool | None = None,
+        panic_presses: int | None = None,
+        panic_window: float | None = None,
+        panic_grace: float | None = None,
+        keep_os_gamma: bool | None = None,
+        color_depth: int | None = None,
+        key_dedup: float | None = None,
+        gamepads: bool | None = None,
+        patch: bool | None = None,
+        patch_size: int | None = None,
+        patch_corner: Corner = ...,
+        x_display: str | None = None,
+        x11_override_redirect: bool | None = None,
+        gfx: dict[str, Any] | None = None,
+    ) -> None: ...
+    def close(self) -> None: ...
+    def __enter__(self) -> Screen: ...
+    def __exit__(self, *args: object) -> None: ...
+    def begin(self) -> Frame: ...
+    def flip(self) -> None: ...
+    def flip_at(self, t: float, /) -> None: ...
+    def wait_flip(self) -> Record: ...
+    def mark(self, phase: Phase, /) -> None: ...
+    def records(self) -> list[Record]: ...
+    def poll(self, max: int = 0) -> list[Event]: ...
+    def title(self, text: str, /) -> None: ...
+    def cursor(self, show: bool, /) -> None: ...
+    def grab(self, on: bool, /) -> None: ...
+    def describe(self) -> str: ...
+    def caps(self) -> dict[str, Any]: ...
+    def settle(self) -> dict[str, Any]: ...
+    def sync(self) -> dict[str, Any]: ...
+    def set_patch(self, v: float, /) -> None: ...
+    @property
+    def open(self) -> bool: ...
+    @property
+    def error(self) -> str: ...
+    @property
+    def records_lost(self) -> int: ...
+    @property
+    def events_lost(self) -> int: ...
+    @property
+    def size(self) -> tuple[int, int]: ...
+
+def displays() -> list[Display]: ...
+def modes(display: int = 0) -> list[Mode]: ...
+def mode_multiple(num: int, den: int = 1, w: int = 0, h: int = 0, tol_ppm: float = 0,
+                  display: int = 0) -> tuple[int, Mode, float]: ...
+def now() -> float: ...
+def now_ns() -> int: ...
+def options() -> dict[str, str]: ...
+def request_abort() -> None: ...
+def input_stats() -> dict[str, Any]: ...
+
+__version__: str
