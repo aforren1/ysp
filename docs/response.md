@@ -1180,12 +1180,13 @@ final onset, the next arm, the errors, the saturated sums) and one in
 
 ## Bindings
 
-`ysp-response` 0.8.0 (Python, `bindings/python/ysp_response`, the module
-`ysp.response`) and the MEX `ysp_response` (`bindings/mex/ysp_response.c`)
-bind the collector for a PsychoPy or Psychtoolbox experiment and for an
-analysis script. Each compiles this header and `ysp/input.h`, nothing
-else. The Python README and the MEX README have the reference; this
-section has the decisions.
+`ysp-response` 0.9.0.1 (Python, `bindings/python/ysp_response`, the module
+`ysp.response`) and the MEX `ysp_response` 2.0.0
+(`bindings/mex/ysp_response.c`) bind the collector for a PsychoPy or
+Psychtoolbox experiment and for an analysis script. Each compiles this
+header and `ysp/input.h`, nothing else; the Python module imports
+`ysp.input` for the input classes. The Python README and the MEX README
+have the reference; this section has the decisions.
 
 | Decision | Why |
 |---|---|
@@ -1193,12 +1194,16 @@ section has the decisions.
 | The event is one layout in `ysp.response`, `ysp.box` and `ysp.device`: a structseq `Event` (`t`, `t_ns`, `device`, `control`, `code`, `mods`, `kind`, `type`, `flags`, `stamp`, `unc`, `x`, `y`, `value`, `aux`, `ticks`); in MATLAB a struct array with those fields | `feed()` takes any 16-tuple in that order (a structseq is a tuple) or any object with those attributes, so the other packages' events go in without an import, and a log read back into a namedtuple or a `SimpleNamespace` goes in too |
 | `t_ns` wins over `t` when it is an int | A log keeps the exact ns; the seconds are for a person |
 | `unc` is seconds, `unc_us / 1e6`; 0.065535 means "65.5 ms or more" | The one non-ns time in ysp (docs/conventions.md); the binding keeps its range and states its cap |
-| No allocation per fed event | A tuple's items are borrowed; an object's attributes are looked up with names interned once; the status is a small int. `tracemalloc` shows no growth over 4,000 feeds of each form. A MEX `feed` reads a struct array in place, so one call per frame takes every event of the frame |
+| No allocation per fed event | A tuple's items are borrowed; an object's attributes are looked up with names interned once; the status is a `Status` member made at import. `tracemalloc` shows no growth over 4,000 feeds of each form. A MEX `feed` reads a struct array in place, so one call per frame takes every event of the frame |
 | The result's "none" is `None` in Python; in MATLAB `NaN` in seconds and `intmin('int64')` (`YRSP_NO_TIME`) in ns, and an index 0 | A vector of RTs over trials keeps its rows in MATLAB; `None` is Python's null |
 | `Result.response` is the choice's name; `choice` its index | The data column `response` is the name (`YRSP_DATA_COLS`), as jsPsych's is |
 | `score(events, onset, arm=, end=)`: one trial from a log | Rescoring under other rules is an analysis's task. It is a sequence of this header's calls: the events stamped before `arm` at the start of the list go in before `yrsp_arm()` (a key held from before the window stays held), the rest after the arm and the onset; then `update(end)` when given, and `finish()`. The test checks that it gives the live loop's result |
 | `data_row()` (Python) and the second output of `finish` (MEX): the `YRSP_DATA_COLS` columns by `yrsp_data_set()`'s rules | `yrsp_data_set()` writes into a `ysp/trials.h` writer, which a PsychoPy experiment does not have; the twelve columns, with the onset's tier and source in every row, are what a row needs. The Python test reads the names from this header's `YRSP_DATA_COLS` |
-| An enum takes its name from `yrsp_params()`'s `values` (`"box"`, `"keycode"`, `"rising"`, `"list"`) or its number | One source for the names, as the loader uses |
+| One way for an enum (2026-12-14, `ysp-response` 0.9.0.1, MEX 2.0.0): Python takes the member of its class only (`ysp.input.Kind`, `EventType`, `EventFlag`, `Tier`; this module's `Status`, `Mode`, `Match`, `Cross`, `OnsetSource`, `EntryFlag`, `ResultFlag`, `KindMask`), and a name or a bare int raises `TypeError` with the class; MEX takes the lower-case name only. Scalar results are members (MEX: names; flags a cell of names): the status, the result's `kind`, tiers, `onset_src` and `flags`, an entry's `kind`, `flags`, `stamp`, `arrival_class` | [docs/bindings.md](bindings.md#one-way-enums). The names are `yrsp_params()`'s `values` (`"keycode"`, `"rising"`, `"list"`), which the loader uses too. Before, a name and a number both worked, and a number was checked against 0..15 or 0..255, wider than the sets, so an invalid value passed to the header |
+| An event's fields (`Event`, `trace()`, `event()`'s result, MEX event structs) and `data_row()` stay numbers | An event is the shared numeric layout of `ysp.box` and `ysp.device`; a data row is what a data file holds, and an `IntEnum` member would print as its name on CPython 3.10. The members compare equal to them; MEX's `'constants'` gives `Kind`, `EventType`, `EventFlag`, `Tier`, `OnsetSource` and `ResultFlag` for them |
+| `kinds=` and `trace_kinds=` take a `KindMask` (MEX: a cell of names, or `'all'`), not `Kind` | A mask bit is `1 << kind`, a set of its own. Its `ALL` is the header's 0xFFFF: every bit, the caller's kinds 9 to 15 too, and in `kinds` the header leaves SYNC out of it. So it is not the union of the other members and no second spelling. An empty mask is refused: 0 means the keyboard in `kinds` and every kind in `trace_kinds`, which leaving the argument out says |
+| `YRSP_E_CLASS_MASK` has no member | It is the union of `VALID`, `EARLY`, `ANTICIPATION` and `LATE`, not a flag an entry carries; `arrival_class` gives the class bit |
+| The `AXIS_*` bases stay int constants; the `EYE_*` codes are gone from `ysp.response` | A control is a base plus an SDL axis (`AXIS_GAMEPAD + 5`), an open set, and `AXIS_PEN` equals `AXIS_PEN_PRESSURE`: no enum holds them. The eye codes are `ysp.eye`'s classes (`Eye`, `EyeControl`), which an eye-tracker script has |
 | A choice or desc field that the header does not have is refused | A typo would leave a default in force without a word |
 
 Not bound, and why:

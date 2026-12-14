@@ -23,7 +23,7 @@ coordinator on 2026-10-06; "Decisions" records the answers.
 | CI | Not run yet: the Linux and macOS arm64 runs of the golden digests are the first on those platforms. |
 | `examples/rdk/gfx_rdk.c` | Done: 4 pages; `--sim` in CI replays two trials from their logs. |
 | `examples/rdk/bench.c`, `examples/rdk/gfx_rdk_bench.c` | Done: see "Cost". |
-| Python binding (`bindings/python/ysp_rdk`, `ysp.rdk`) | Done 2026-10-07: see "Bindings". 25 tests pass on Windows (CPython 3.14 and 3.9, MSVC) and on Linux (WSL2, CPython 3.10, gcc 11.4, an isolated build with the header staged as CI does). CI builds and tests it on Linux, macOS arm64 and Windows. 0.2.0.1 (2026-10-11): times in seconds, see "Bindings"; 28 tests pass on Windows (CPython 3.14.3, MSVC). |
+| Python binding (`bindings/python/ysp_rdk`, `ysp.rdk`) | Done 2026-10-07: see "Bindings". 25 tests pass on Windows (CPython 3.14 and 3.9, MSVC) and on Linux (WSL2, CPython 3.10, gcc 11.4, an isolated build with the header staged as CI does). CI builds and tests it on Linux, macOS arm64 and Windows. 0.2.0.1 (2026-10-11): times in seconds, see "Bindings"; 28 tests pass on Windows (CPython 3.14.3, MSVC). 0.3.1.1 and MEX 2.0.0 (2026-12-14): one spelling per enum, see "Enums"; 32 tests pass on the Linux desktop (CPython 3.12, gcc 12); stub checked by stubtest; `test_mex_rdk.m` 83 checks in MATLAB R2024a and Octave 7.3. |
 
 ## Decisions
 
@@ -470,17 +470,44 @@ Its test (`bindings/python/ysp_rdk/tests/test_rdk.py`) checks:
 | a live run's `Field.last` log replayed | the same digest |
 | seconds in, ns out (0.2.0.1): 6,584 ns values from 0 to 2^23 s, near 10^14 ns among them, given as `ns / 1e9`; a live run logged and replayed at 10^9 and 10^14 ns | every ns exact; the same digest and positions; `Field.last.ns` equal to the time given |
 | frozen noise, coherence 0.2 and 0.55, three noise rules | the signal sets nested; a dot that is noise in both lands on the same point (POSITION) or takes the same direction (WALK, DIRECTION) |
-| snapshot and restore, outputs, the names of the enums, the refusals | as the header |
+| snapshot and restore, outputs, the enum classes and their refusals, the refusals | as the header |
 
 The wheel's NumPy dependency is the one cost: the outputs are
 `numpy.frombuffer` views of bytes that the C code fills.
+
+### Enums
+
+Since `ysp-rdk` 0.3.1.1 and MEX `ysp_rdk` 2.0.0 (2026-12-14), each set has
+one spelling per binding ([bindings.md](bindings.md), "One way: enums").
+One table in [ysp_rdk_bind.h](../bindings/python/ysp_rdk/ysp_rdk_bind.h)
+gives the names to both.
+
+- Python: each set is a class of `ysp.rdk`. `IntEnum`: `Algorithm`
+  (`CUSTOM`, `WN`, `MN`, `LL`, `BM`), `Aperture` (`CIRCLE`, `RECT`),
+  `Signal` (`SAME`, `DIFFERENT`, `LEAST_RECENT`), `Select` (`EXACT`,
+  `BERNOULLI`), `Noise` (`DIRECTION`, `POSITION`, `WALK`), `Edge` (`WRAP`,
+  `REPLOT`), `Clock` (`ONSET`, `FRAMES`). `IntFlag`: `Event` (`SIGNAL`,
+  `WRAPPED`, `PLACED`). A `Field()` argument takes a member of its class
+  only: a name, a bare int, `None` or a member of another class gives
+  `TypeError` that names the class. Leave the argument out for the
+  header's 0. `events()` stays a `uint8` array; compare it with the
+  `Event` members. The wheel ships the stub `ysp-stubs/rdk.pyi`.
+- MEX: a desc's enum field is its lower-case name, in any case (`'ll'`,
+  `'rect'`, `'walk'`). A number gives `ysp_rdk:arg`. `'constants'` has
+  only `Event`, the bits of the `'events'` array.
+- Removed: the flat constants (`MN`, `RECT`, `NOISE_WALK`, `CLOCK_FRAMES`,
+  `EV_SIGNAL`, ...; MEX `'constants'`'s fields of the same names) and the
+  name-or-number form of every enum argument.
+- Not shared: no other module takes these sets. `ysp.gfx.Aperture` is
+  `ysp/gfx.h`'s set, with other members and values, so `ysp.rdk.Aperture`
+  is a class of its own.
 
 ### MATLAB and Octave (`ysp_rdk`)
 
 The MEX function `ysp_rdk` (`bindings/mex/ysp_rdk.c`, added 2026-10-25)
 has the surface of `ysp.rdk` in command form. `'open'` takes the desc as
 a struct with the keyword names of `Field()` (`lifetime` and
-`frame_period` in seconds; an enum by name or value), and
+`frame_period` in seconds; an enum by its lower-case name, since 2.0.0), and
 `'trajectory'` gives `xy` as n x 2 x K `single`, the directions as n x K
 `single` and the signal flags as n x K `uint8`. The steps are a K x 4
 double matrix `[t coherence direction speed]` with `t` in seconds, or a
@@ -492,7 +519,9 @@ the Python attributes. Not bound: `yrdk_params()` (a designer's table, not
 an analysis call) and caller memory (`desc.mem`).
 
 `bindings/mex/test_mex_rdk.m` (57 checks; MATLAB R2023a with MSVC 19.44 and
-Octave 10.1 with MinGW-w64 on Windows 11, 2026-10-25) checks:
+Octave 10.1 with MinGW-w64 on Windows 11, 2026-10-25; 83 checks at 2.0.0,
+MATLAB R2024a with gcc and Octave 7.3 on the Linux desktop, 2026-12-14)
+checks:
 
 | Check | Result |
 |---|---|
@@ -500,3 +529,5 @@ Octave 10.1 with MinGW-w64 on Windows 11, 2026-10-25) checks:
 | `tests/c_trial.bin` (in `bindings/python/ysp_rdk/tests/`) replayed by `'trajectory'` | x, y, direction and signal equal bit for bit on all 150 updates; the digest equal |
 | a live run's `'get'` log | `last.ns` equal to the C log's ns and `last.t == ns / 1e9`; the log replays to the digest with and without `ns` |
 | the exact pieces, snapshot and restore, outputs, the refusals and their ids (`ysp_rdk:arg`, `:order`, `:handle`, `:usage`) | as the header |
+| 2.0.0: an enum as a number, an unknown name, a name in any case; `'constants'` | refused (`ysp_rdk:arg`); the same field; `Event` only |
+| 2.0.0: `functionSignatures.json` | its 21 commands exist; the `'set'` names are the ones the MEX takes |

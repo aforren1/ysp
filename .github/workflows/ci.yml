@@ -753,6 +753,14 @@ jobs:
           - { package: ysp_eye, modules: ysp.eye }
           - { package: ysp_rigfile, modules: ysp.rigfile }
           - { package: ysp_color, modules: ysp.color }
+          - { package: ysp_rt, modules: ysp.rt }
+          - { package: ysp_rdk, modules: ysp.rdk }
+          - { package: ysp_response, modules: ysp.response }
+          - { package: ysp_timeline, modules: ysp.timeline }
+          - { package: ysp_trials, modules: ysp.trials }
+          - { package: ysp_stair, modules: ysp.stair }
+          - { package: ysp_quest, modules: ysp.quest }
+          - { package: ysp_aep, modules: ysp.aep }
           - { package: ysp_vis, modules: ysp.screen ysp.gfx ysp.video }
     runs-on: ubuntu-latest
     env:
@@ -800,18 +808,21 @@ jobs:
           curl -sSfL -o bindings/python/ysp_audio/include/miniaudio.h https://raw.githubusercontent.com/mackron/miniaudio/0.11.25/miniaudio.h
           echo "ac7af4de748b7e26b777f37e01cee313a308a7296a3eb080e2906b320cc55c89  bindings/python/ysp_audio/include/miniaudio.h" | sha256sum -c -
       # All of them: a stub names the classes of the modules it imports from
-      # (ysp.input, ysp.box, ysp.color; ysp.rigfile also ysp.device, ysp.eye,
-      # ysp.dpx), and the dependencies are not on an index
+      # (ysp.input, ysp.box, ysp.color, ysp.rt; ysp.rigfile also ysp.device,
+      # ysp.eye, ysp.dpx), and the dependencies are not on an index. NumPy:
+      # ysp.rdk returns arrays, and stubtest imports it
       - name: Build and install
         run: >-
-          python -m pip install mypy==2.4.1 ./bindings/python/ysp_input ./bindings/python/ysp_box
+          python -m pip install mypy==2.4.1 numpy ./bindings/python/ysp_input ./bindings/python/ysp_box
           ./bindings/python/ysp_device ./bindings/python/ysp_dpx ./bindings/python/ysp_eye
-          ./bindings/python/ysp_rigfile ./bindings/python/ysp_color
+          ./bindings/python/ysp_rigfile ./bindings/python/ysp_color ./bindings/python/ysp_rt
+          ./bindings/python/ysp_rdk ./bindings/python/ysp_response ./bindings/python/ysp_timeline
+          ./bindings/python/ysp_trials ./bindings/python/ysp_stair ./bindings/python/ysp_quest
+          ./bindings/python/ysp_aep
       - name: Build and install ysp-vis
         if: matrix.package == 'ysp_vis'
         run: >-
-          python -m pip install ./bindings/python/ysp_audio ./bindings/python/ysp_timeline
-          ./bindings/python/ysp_vis
+          python -m pip install ./bindings/python/ysp_audio ./bindings/python/ysp_vis
       - name: Stub up to date (regenerate and diff)
         run: python tools/gen_stubs.py --check $MODS
       # from outside the checkout: stubtest imports from the working

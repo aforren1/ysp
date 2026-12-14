@@ -619,6 +619,39 @@ fields and the rules text, and adds the commands `table`, `latin`,
 `balance`, `chunk`, `followed_by`, `preceded_by`, `values`, `table_info`
 and `format_rules`. Both builds stage ysp/table.h beside ysp/trials.h.
 
+### Bindings: enums (ysp-trials 0.8.1.1, MEX 2.0.0)
+
+Since 2026-12-14 each closed set has one spelling per language
+([bindings.md](bindings.md), "One way: enums"). The header is unchanged.
+
+| Set (C) | Python class | MEX names |
+|---|---|---|
+| `ytr_order` | `Order` | `'sequential'`, `'random'`, `'full_random'`, `'constrained'`, `'list'`, `'with_replacement'` |
+| `ytr_interleave` | `Interleave` | `'random'`, `'round_robin'` |
+| `ytr_rule` | `Rule` (a constraint's `rule`) | the constraint commands' names |
+| `ytr_group_mode` | `GroupMode` | `'none'`, `'blocked'`, `'alternate'` |
+| `ytr_group_order` | `GroupOrder` | `'sequential'`, `'random'`, `'latin'`, `'balanced_latin'`, `'list'` |
+| `ytr_jitter_dist` | `JitterDist` (a jitter's `dist`) | `'uniform'`, `'choice'`, `'exponential'` |
+| `ytb_type` (ysp/table.h) | `ColumnType` | `'auto'`, `'integer'`, `'number'`, `'string'` |
+
+One table per set, `bindings/python/ysp_trials/ysp_trials_bind.h`, serves
+both. Python takes the `IntEnum` member only (a name, an int or another
+class's member raises `TypeError`) and gives members (`Table.types`, the
+helpers' dicts). MEX takes the name in any case and refuses a number with
+`ysp_trials:arg`; it gives names. No other binding takes these sets, so
+`ysp.trials` owns them. `ytb_type` is not the dataset's column type
+(`ytr_col_type`, which ysp-dataset carries: int, int64, double, bool, string, chars, time, const).
+
+| Decision | Why |
+|---|---|
+| Removed: the flat aliases (`ORDER_*`, `INTERLEAVE_*`, `RULE_*`, `GROUPS_*`, `GROUP_ORDER_*`), the string and int forms of every enum argument | A second spelling of a member |
+| Removed: `FLAG_*`, `Trial.flags` and the MEX history's numeric `flags` column | The history has one bool (a logical column in MEX) per flag, as `TrialInfo` and the data line do; an `IntFlag` beside them would be a second spelling |
+| Removed: `BALANCE_*` | `balance(factor, no_repeat=, no_leadin=)` (MEX: the `'no_repeat'` and `'no_leadin'` options) is the one spelling |
+| Removed: `DONE`, `ERR_*`, `strerror()` and the MEX `'strerror'` | No call returns a code: `next()` gives None at the end, an error raises (MEX: an identifier) |
+| Kept as ints: `INVALID`, `REQUEUE`, `CONDITION`, `ANY_LEVEL`; the `MAX_*` bounds | A sentinel in an int (an outcome, a factor, a level), not a set; a bound is a count. MEX keeps its names `'condition'` and `'any'` |
+| Kept: a jitter's `rate="display"` | One value beside a number or a `(num, den)` pair, not a set; no other spelling |
+| MEX `'version'` gives the binding's version (2.0.0) and the header's as a second output | As the other MEX functions under the convention |
+
 ### v0.2.1: jitter in the trial handler
 
 A foreperiod, an inter-trial interval or an SOA that varies from trial
