@@ -177,12 +177,16 @@ function test_mex_timeline()
         expect_error('ysp_timeline:arg', @() ysp_timeline('check_ops', h, TRIAL, {{bad{1}, 4, 1}}));
     end
     ysp_timeline('check_ops', h, TRIAL, {{'set_value', 4, 1}});
-    for bad = {5, 15, 256, 16.5, 'user', 'set_value', 0}
+    % a user kind is 'user' or 'user+1' to 'user+239' (16 to 255), names only
+    for bad = {5, 15, 16, 200, 256, 16.5, 'user+0', 'user+240', 'user+04', 'user4', 'user+', 'set_value', 0}
         expect_error('ysp_timeline:arg', @() ysp_timeline('add', h, struct('time', 1, 'kind', bad{1})));
     end
-    ysp_timeline('add', h, struct('time', {1, 2}, 'kind', {16, 'MARK'}, 'base', TRIAL));
+    try, ysp_timeline('add', h, struct('time', 1, 'kind', 'nokind')); catch e, msg = e.message; end
+    check(~isempty(strfind(msg, '''user'', ''user+1'' to ''user+239''')), 'the refusal names the user range (%s)', msg); %#ok<STREMP>
+    ysp_timeline('add', h, struct('time', {1, 2, 3, 4}, 'kind', {'user', 'MARK', 'user+184', 'USER+239'}, 'base', TRIAL));
     rec = ysp_timeline('events', h, TRIAL);
-    check(numel(rec) == 2 && isequal(sort([rec.kind]), [K.Kind.MARK 16]), 'a user kind is a number, a header kind a name');
+    check(numel(rec) == 4 && isequal(sort([rec.kind]), [K.Kind.MARK 16 200 255]) && K.Kind.USER == 16, ...
+          'a user kind in by name, out as a number (a record is numeric)');
     for bad = {0, 'catmull'}
         expect_error('ysp_timeline:arg', @() ysp_timeline('set_track', h, 4, TRIAL, struct('samples', [0 1], 'rate', 10, 'interp', bad{1})));
     end

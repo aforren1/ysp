@@ -166,7 +166,11 @@ KindMask.BOX`, or `KindMask.ALL`. Left out, `kinds` is the keyboard and
 every bit, the caller's kinds 9 to 15 too, and in `kinds` the header
 leaves SYNC out of it: name `KindMask.SYNC` to wait for a scanner pulse.
 A `KindMask` bit is `1 << Kind`, so it is a class of its own, not
-`ysp.input.Kind`. `trace_cap` allocates the trace array once, here.
+`ysp.input.Kind`. `KindMask.user(n)` is the bit of `Kind.user(n)`, the
+caller's kind `USER + n` (`n` 0 to 7), named `USER+n`:
+`KindMask.BOX | KindMask.user(4)` is `<KindMask.BOX|USER+4: 4128>`. A
+choice's or a source's `kind` and `event(kind=)` take `Kind.user(n)`, and
+a result's kind is that member. `trace_cap` allocates the trace array once, here.
 
 | Method | Does |
 |---|---|

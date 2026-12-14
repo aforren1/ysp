@@ -16,7 +16,7 @@ function test_mex_rigfile()
     addpath(here);
     [bv, hv] = ysp_rigfile('version');
     fprintf('ysp_rigfile %s (ysp/rigfile.h %s)\n', bv, hv);
-    check(strcmp(bv, '2.0.0'), 'version');
+    check(strcmp(bv, '2.1.0'), 'version');
 
     % ---- names in ----
     p = ysp_rigfile('new', 'booth-2');
@@ -97,6 +97,11 @@ function test_mex_rigfile()
     else
         disp('skip: ysp_device is not built');
     end
+    % a caller's kind (9 to 15) is 'user+1' to 'user+7', in and out (2.1.0)
+    src = ysp_rigfile('source', p, struct('role', 'resp', 'family', 'line', 'kind', 'user+4', 'device', 1));
+    check(strcmp(src.kind, 'user+4'), 'source: kind ''user+4'' in and out (%s)', src.kind);
+    expect_error('ysp_rigfile:arg', @() ysp_rigfile('source', p, struct('role', 'resp', 'family', 'line', ...
+                                                                       'kind', 'user+8', 'device', 1)));
     if exist('ysp_eye', 'file') == 3
         ysp_eye('fake_reset');
         ge.fake = true;

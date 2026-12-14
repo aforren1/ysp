@@ -7,6 +7,10 @@
  * values come in numeric arrays (YSP_ENUM_ARRAY): one struct per set, named
  * as the Python class, with the upper-case names as fields, so
  * c.Kind.BOX is ysp.input.Kind.BOX (docs/bindings.md, "One way: enums").
+ *
+ * A set with a caller-reserved range (ysp_enum.h) takes and gives its values
+ * without a member as "user+n" (n from 1; "user" is the member), the name
+ * of Python's Kind.user(n) in lower case. 'constants' has only the members.
  */
 #ifndef YSP_MEX_ENUM_H
 #define YSP_MEX_ENUM_H
@@ -47,23 +51,33 @@ PM_FN int pm_flags_arg(const mxArray* a, const ysp_enum* e, const char* what) {
     return v;
 }
 
-/* A scalar result: the name; '' for a value outside the table (the field's
- * "not known" value, or a header newer than the table). */
+/* A scalar result: the name ("user+n" in a caller-reserved range); '' for a
+ * value outside the table (the field's "not known" value, or a header newer
+ * than the table). */
 PM_FN mxArray* pm_enum_out(const ysp_enum* e, int v) {
-    const char* n = ysp_enum_name(e, v);
+    char buf[48];
+    const char* n = ysp_enum_format(e, v, buf, sizeof buf);
     return mxCreateString(n ? n : "");
 }
 
 /* A set of flags: a 1 x n cell of the names of the bits set, in the table's
- * order. A bit outside the table is left out. */
+ * order, then the caller's range's bits ("user+n") in order. A bit outside
+ * the table is left out. */
 PM_FN mxArray* pm_flags_out(const ysp_enum* e, int v) {
     mxArray* c;
     int i, n = 0, k = 0;
     for (i = 0; i < e->n; i++)
         if (e->m[i].value && (v & e->m[i].value) == e->m[i].value) n++;
+    for (i = 1; i < e->user_n; i++)
+        if (v & ysp_enum_user_value(e, i)) n++;
     c = mxCreateCellMatrix(1, (size_t)n);
     for (i = 0; i < e->n; i++)
         if (e->m[i].value && (v & e->m[i].value) == e->m[i].value) mxSetCell(c, (size_t)k++, mxCreateString(e->m[i].name));
+    for (i = 1; i < e->user_n; i++)
+        if (v & ysp_enum_user_value(e, i)) {
+            char buf[48];
+            mxSetCell(c, (size_t)k++, mxCreateString(ysp_enum_format(e, ysp_enum_user_value(e, i), buf, sizeof buf)));
+        }
     return c;
 }
 

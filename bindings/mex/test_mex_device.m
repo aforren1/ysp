@@ -111,6 +111,28 @@ function test_mex_device()
     ki = ysp_device('info', kt);
     check(strcmp(ki.family, 'triggerbox') && strcmp(ki.kind, 'user'), 'names match without case');
     ysp_device('close', kt);
+    % the caller's kinds 9 to 15 are 'user+1' to 'user+7', in and out
+    for bad = {'user+0', 'user+8', 'user+04', 'user4', 12}
+        expect_error('ysp_device:arg', @() ysp_device('rule_open', t, struct('kind', bad{1}, 'code', 1)));
+    end
+    ur = ysp_device('rule_open', t, struct('kind', 'user+4', 'control', 2, 'code', 104));
+    us = ysp_device('sim_open', 'line', struct('key', 'serial:16C0:0483:USERBOX:1-8'));
+    ub = ysp_device('open', struct('role', 'ubox', 'family', 'line', 'key', 'serial:16C0:0483:USERBOX:', ...
+                                   'sim', us, 'kind', 'USER+4', 'rule', ur));
+    check(ysp_device('wait_running', ub, 3), 'user kind box: RUNNING');
+    ui = ysp_device('info', ub);
+    usrc = ysp_device('source', ub);
+    check(strcmp(ui.kind, 'user+4') && strcmp(usrc.kind, 'user+4'), 'info and source: kind ''user+4'' (%s)', ui.kind);
+    ysp_device('rule_arm', ur, ysp_device('now'), Inf);
+    ysp_device('sim_press', us, ysp_device('now') + 0.05, 0.02, 2);
+    uev = collect(ub, 2);
+    check(numel(uev) == 2 && all([uev.kind] == c.Kind.USER + 4), 'events: kind a number, USER + 4');
+    pause(0.05);
+    urf = ysp_device('rule_fires', ur);
+    check(numel(urf) == 1 && strcmp(urf(1).kind, 'user+4') && urf(1).code == 104, 'rule fires: kind ''user+4''');
+    ysp_device('close', ub);
+    ysp_device('rule_close', ur);
+    ysp_device('sim_close', us);
 
     r = ysp_device('rule_open', t, struct('kind', {'box', 'box'}, 'control', {1, 2}, 'code', {101, 102}));
     bs = ysp_device('sim_open', 'line', struct('key', 'serial:16C0:0483:RULEBOX:1-9'));
@@ -239,6 +261,14 @@ function test_mex_device()
     check(ysp_device('wait_running', rh, 3), 'a role from the profile: RUNNING');
     src = ysp_rigfile('source', p, ysp_device('info', rh));
     check(~isempty(src.note) && strcmp(src.kind, 'box'), 'source: no loopback, no tier');
+    ysp_device('close', rh);
+    ysp_device('sim_close', rs);
+    d.kind = 'user+4';
+    rs = ysp_device('sim_open', 'line', struct('key', 'serial:16C0:0483:B1:1-1'));
+    d.sim = rs;
+    rh = ysp_device('open', d);
+    src = ysp_rigfile('source', p, ysp_device('info', rh));
+    check(strcmp(src.kind, 'user+4'), 'rigfile source of a device of kind ''user+4'' (%s)', src.kind);
     ysp_device('close', rh);
     ysp_device('sim_close', rs);
     src = ysp_rigfile('source', p, 'resp');

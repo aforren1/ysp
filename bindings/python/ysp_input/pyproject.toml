@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ysp-input"
-version = "0.7.0"  # ysp/input.h v0.7.0; tests/test_input.py checks it against __version__
+version = "0.7.0.1"  # ysp/input.h v0.7.0, binding change 1 (Kind.user(n), the caller's kinds 9 to 15); tests/test_input.py checks it against __version__
 description = "The input event's enum classes (kind, type, flags, tier) that the ysp bindings share"
 readme = "README.md"
 requires-python = ">=3.10"

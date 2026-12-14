@@ -44,8 +44,9 @@ PyMODINIT_FUNC PyInit_input(void) {
     for (i = 0; i < IN_N_SETS; i++)
         if (ysp_penum_init(&in_enum[i], in_sets[i], m, "ysp.input", enum_mod) < 0) { Py_DECREF(enum_mod); goto fail; }
     Py_DECREF(enum_mod);
-    /* the header's version; a change to this binding alone adds a fourth number */
-    if (PyModule_AddStringConstant(m, "__version__", YIN_VERSION_STRING) < 0) goto fail;
+    /* the header's version; a change to this binding alone adds a fourth number
+     * (.1: Kind.user(n), the caller's kinds 9 to 15, 2026-12-14) */
+    if (PyModule_AddStringConstant(m, "__version__", YIN_VERSION_STRING ".1") < 0) goto fail;
     return m;
 fail:
     Py_DECREF(m);

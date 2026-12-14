@@ -11,9 +11,10 @@
  * second name for one curve would be a second way to write it. README.md
  * and docs/timeline.md give the GSAP names beside these.
  *
- * Kind has the header's kinds 0 to 7. A user kind (YTL_KIND_USER, 16, to
- * 255) is the caller's own number and has no member: a binding takes it as
- * a number in that range, and an event's kind stays a number.
+ * Kind has the header's kinds 0 to 7 and USER (YTL_KIND_USER, 16), the
+ * first of the caller's range 16 to 255 (ysp_enum.h, a caller-reserved
+ * range): 17 to 255 are "user+1" to "user+239", Kind.user(n) in Python. An
+ * event's kind stays a number.
  * YTL_OP_NONE (0) is not in Op: the header refuses it in a table.
  */
 #ifndef YSP_TIMELINE_BIND_H
@@ -33,7 +34,7 @@ static const ysp_enum_member ytb_m_interp[] = {
 static const ysp_enum_member ytb_m_kind[] = {
     { "mark", YTL_MARK }, { "trigger", YTL_TRIGGER }, { "onset", YTL_ONSET }, { "offset", YTL_OFFSET },
     { "set", YTL_SET }, { "call_start", YTL_CALL_START }, { "call_complete", YTL_CALL_COMPLETE },
-    { "target_set", YTL_TARGET_SET }
+    { "target_set", YTL_TARGET_SET }, { "user", YTL_KIND_USER }
 };
 static const ysp_enum_member ytb_m_flag[] = {
     { "fired", YTL_EV_FIRED }, { "late", YTL_EV_LATE }, { "skipped", YTL_EV_SKIPPED }
@@ -57,9 +58,11 @@ static const ysp_enum ytb_e_ease = YTB_E("Ease", YSP_ENUM_ARRAY, ytb_m_ease,
                                          "as (x1, y1, x2, y2), not as BEZIER.");
 static const ysp_enum ytb_e_interp = YTB_E("Interp", 0, ytb_m_interp,
                                            "How a sampled track reads between two samples (ytl_interp).");
-static const ysp_enum ytb_e_kind = YTB_E("Kind", YSP_ENUM_ARRAY, ytb_m_kind,
-                                         "An event's kind (ytl_kind). A user kind is a number, KIND_USER (16) "
-                                         "to 255; Event.kind is a number that compares equal to these.");
+static const ysp_enum ytb_e_kind =
+    YSP_ENUM_DEF_USER("ysp.timeline", "Kind", YSP_ENUM_ARRAY, ytb_m_kind,
+                      "An event's kind (ytl_kind). USER to USER+239 (16 to 255) are the caller's: Kind.user(n). "
+                      "Event.kind is a number that compares equal to these.",
+                      YTL_KIND_USER, 256 - YTL_KIND_USER);
 static const ysp_enum ytb_e_flag = YTB_E("EventFlag", YSP_ENUM_FLAG | YSP_ENUM_ARRAY, ytb_m_flag,
                                          "An event's flags (YTL_EV_*), set by the header; Event.flags is a "
                                          "number.");

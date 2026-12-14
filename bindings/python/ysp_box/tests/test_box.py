@@ -152,6 +152,19 @@ def test_line_protocol_fields():
     assert r.garbage == len(b"X nonsense\n")
 
 
+def test_user_kind_round_trip():
+    # a caller's kind (ysp/input.h 9 to 15) goes into C and comes back as
+    # the same Kind.user(n) member; the event field stays an int
+    d = box.Decoder(F.LINE, kind=K.user(4), device=3)
+    assert d.kind is K.user(4) and repr(d.kind) == "<Kind.USER+4: 12>"
+    e, = d.decode(b"E 100 4 1\n", 1.0).events
+    assert type(e.kind) is int and e.kind == 12 and K(e.kind) is K.user(4)
+    e, = box.decode(F.LINE, b"E 100 4 1\n", kind=K.user(7)).events
+    assert K(e.kind) is K.user(7)
+    with pytest.raises(TypeError, match=r"kind: expected ysp\.input\.Kind, got int"):
+        box.Decoder(F.LINE, kind=12)
+
+
 def test_line_output_reports_all_come_back():
     # the header returns after each O report; the binding calls it again
     data = b"".join(b"O %d %d\n" % (1000 + k, k) for k in range(50))

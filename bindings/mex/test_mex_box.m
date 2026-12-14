@@ -158,6 +158,15 @@ function test_mex_box()
     expect_error(@() ysp_box('open', 'xid', 256), 'ysp_box:arg', 'kind 256');
     expect_error(@() ysp_box('open', 'xid', 5), 'ysp_box:arg', 'kind as a number');
     expect_error(@() ysp_box('open', 'xid', 'nope'), 'ysp_box:arg', 'unknown kind');
+    for bad = {'user+0', 'user+8', 'user+04', 'user4', 'user+'}
+        expect_error(@() ysp_box('open', 'xid', bad{1}), 'ysp_box:arg', ['kind ' bad{1}]);
+    end
+    % the caller's kinds 9 to 15 are 'user+1' to 'user+7', in and out
+    h = ysp_box('open', 'line', 'user+4', 3);
+    ev = ysp_box('decode', h, uint8(sprintf('E 100 4 1\n')), 1.0);
+    s = ysp_box('stats', h);
+    check(numel(ev) == 1 && ev.kind == c.Kind.USER + 4 && strcmp(s.kind, 'user+4'), 'kind ''user+4'' in and out (%s)', s.kind);
+    ysp_box('close', h);
     expect_error(@() ysp_box('open', 1), 'ysp_box:arg', 'family as a number');
     expect_error(@() ysp_box('family', 5), 'ysp_box:arg', 'family as a number');
     expect_error(@() ysp_box('encode', 'xid', 1, 1), 'ysp_box:arg', 'op as a number');
@@ -210,6 +219,12 @@ function test_mex_box()
                    'tokens', 'once');
     try, ysp_box('open', 'line', 1); catch e, msg = e.message; end
     check(isequal(choices(kinds{1}), choices(msg(strfind(msg, 'one of'):end))), 'signatures: kind choices (%s)', msg);
+    % and 'user+1' to 'user+7', which the refusal gives as a range
+    ukinds = regexp(kinds{1}, '''(user\+\d)''', 'tokens');
+    ukinds = cellfun(@(t) t{1}, ukinds, 'UniformOutput', false);
+    check(isequal(ukinds, arrayfun(@(n) sprintf('user+%d', n), 1:7, 'UniformOutput', false)) && ...
+          ~isempty(strfind(msg, '''user+1'' to ''user+7''')), 'signatures: kinds user+1 to user+7'); %#ok<STREMP>
+    for i = 1:numel(ukinds), ysp_box('close', ysp_box('open', 'line', ukinds{i})); end
 
     fprintf('PASS (%d checks)\n', YSP_BOX_CHECKS);
 end
