@@ -1,16 +1,22 @@
 /* ysp_eye_ext.c - CPython extension wrapping ysp/eye.h (module ysp.eye)
  *
  *     import ysp.eye as ye
- *     eye = ye.Tracker("eyelink", screen=(1920, 1080))   # or "neon", "core"
+ *     eye = ye.Tracker(ye.Backend.EYELINK, screen=(1920, 1080))   # or PUPIL_NEON, ...
  *     if not eye.wait_running(10.0): raise SystemExit(eye.error)
  *     eye.file_open("S01.edf"); eye.record_start()
  *     s = eye.newest()                     # the newest Sample, or None
- *     if s and s.flags & ye.LEFT: place(s.x_left, s.y_left)
+ *     if s and s.flags & ye.SampleFlag.LEFT: place(s.x_left, s.y_left)
  *     eye.mark("TARGET_ON", flip_onset)    # seconds on ye.now()
  *     cols = eye.samples()                 # every sample since the last call
  *     for e in eye.events(): ...           # fixations, saccades, blinks
  *     eye.record_stop(); eye.file_close()
  *     eye.file_receive("", "data/S01.edf"); eye.close()
+ *
+ * ENUMS: every closed set is an enum.IntEnum or IntFlag made from
+ * ysp_eye_bind.h's table, which the MEX binding reads too. An argument
+ * takes the member only; a scalar result is the member; the numeric
+ * columns and the event fields stay plain ints (docs/bindings.md, "One
+ * way").
  *
  * UNITS: every time is float seconds, as in every ysp binding; the C API
  * takes int64 ns, and the conversion happens here, rounded to the nearest
@@ -64,6 +70,35 @@ static PyObject* EyArrayType;   /* array.array */
 /* Trackers open on the fake (the GIL's). */
 static int g_fake_users = 0;
 
+/* ---- enums ------------------------------------------------------------------ */
+
+/* The classes of ysp_eye_bind.h's table, and each one's members by value
+ * (an IntFlag: every combination of its bits), made at import, so that a
+ * result costs a lookup, not a call into enum: newest() gives
+ * SampleFlag members at the cost of an int. */
+static PyObject* ey_enum_cls[YEB_N_ENUMS];
+static PyObject** ey_enum_by[YEB_N_ENUMS];
+static int ey_enum_lo[YEB_N_ENUMS], ey_enum_count[YEB_N_ENUMS];
+
+/* A result's member (new reference). A value outside the table can come
+ * only from a header newer than the table; it is given as the int it is,
+ * which still compares equal to a member of that value, rather than as an
+ * exception from a status call. */
+static PyObject* ey_out(int e, long v) {
+    long i = v - ey_enum_lo[e];
+    if (i >= 0 && i < ey_enum_count[e] && ey_enum_by[e][i]) {
+        Py_INCREF(ey_enum_by[e][i]);
+        return ey_enum_by[e][i];
+    }
+    return PyLong_FromLong(v);
+}
+
+/* As ey_out, with None for the field's "not known yet" value. */
+static PyObject* ey_out_opt(int e, long v, long none) {
+    if (v == none) Py_RETURN_NONE;
+    return ey_out(e, v);
+}
+
 /* ---- seconds ---------------------------------------------------------------- */
 
 #define EY_S_INF 1   /* math.inf is allowed; *out = INT64_MAX */
@@ -104,7 +139,7 @@ static PyObject* ey_s(int64_t ns) {
 
 /* An error with (message, code) as its args. */
 static PyObject* ey_fail(PyObject* exc, int code, const char* msg) {
-    PyObject* v = Py_BuildValue("(si)", msg && msg[0] ? msg : yeye_strerror(code), code);
+    PyObject* v = Py_BuildValue("(sN)", msg && msg[0] ? msg : yeye_strerror(code), ey_out(YEB_ERROR_CODE, code));
     if (v) { PyErr_SetObject(exc, v); Py_DECREF(v); }
     return NULL;
 }
@@ -126,7 +161,7 @@ static PyStructSequence_Field ey_sample_fields[] = {
     { "ppd_x",       "EyeLink and the mouse emulation: pixels per degree at the gaze; NaN otherwise" },
     { "ppd_y",       "EyeLink and the mouse emulation: pixels per degree at the gaze; NaN otherwise" },
     { "seq",         "the sample's number since the open, from 1" },
-    { "flags",       "LEFT, RIGHT, MAPPED, SDK_TIME, HOST_TIME" },
+    { "flags",       "a SampleFlag: LEFT, RIGHT, MAPPED, SDK_TIME, HOST_TIME" },
     { "unc",         "the time's uncertainty, seconds (unc_us)" },
     { NULL, NULL }
 };
@@ -160,7 +195,7 @@ static PyObject* ey_sample(const yeye_sample* s) {
     v[11] = PyFloat_FromDouble((double)s->ppd_x);
     v[12] = PyFloat_FromDouble((double)s->ppd_y);
     v[13] = PyLong_FromUnsignedLong((unsigned long)s->seq);
-    v[14] = PyLong_FromLong((long)s->flags);
+    v[14] = ey_out(YEB_SAMPLE_FLAG, (long)s->flags);
     v[15] = PyFloat_FromDouble((double)s->unc_us * 1e-6);
     for (i = 0; i < EY_NSAMPLE; i++) {
         if (!v[i]) {
@@ -180,13 +215,13 @@ static PyStructSequence_Field ey_event_fields[] = {
     { "t",       "the event's time, seconds on the ysp_rt clock (now())" },
     { "t_ns",    "the same time, exact int ns" },
     { "device",  "the tracker's device index (yin_event.device)" },
-    { "control", "EYE_GAZE, EYE_FIXATION, EYE_SACCADE, EYE_BLINK" },
-    { "code",    "the eye: EYE_LEFT, EYE_RIGHT, EYE_BOTH" },
-    { "mods",    "EV_ONLINE: the tracker's online detector (Pupil Core)" },
-    { "kind",    "KIND_EYE" },
-    { "type",    "PRESS (start), RELEASE (end), SAMPLE, PROXIMITY" },
-    { "flags",   "DEVTICKS" },
-    { "stamp",   "TIER_*; 0: the source's" },
+    { "control", "an EyeControl value: GAZE, FIXATION, SACCADE, BLINK (a plain int)" },
+    { "code",    "the eye, an Eye value: LEFT, RIGHT, BOTH (a plain int)" },
+    { "mods",    "EventMods values; ONLINE: the tracker's online detector (Pupil Core) (a plain int)" },
+    { "kind",    "a Kind value: EYE (a plain int)" },
+    { "type",    "an EventType value: PRESS (start), RELEASE (end), SAMPLE, PROXIMITY (a plain int)" },
+    { "flags",   "EventFlag values: DEVTICKS (a plain int)" },
+    { "stamp",   "a Tier value; 0: the source's (a plain int)" },
     { "unc",     "this event's uncertainty, seconds (unc_us)" },
     { "x",       "gaze x (FIXATION PRESS: start; RELEASE: mean)" },
     { "y",       "gaze y" },
@@ -237,9 +272,8 @@ static PyObject* ey_event(const yin_event* e) {
 }
 
 static PyStructSequence_Field ey_cal_fields[] = {
-    { "state",      "CAL_IDLE, CAL_STARTING, CAL_SETUP, CAL_TARGET, CAL_RESULT, CAL_DONE, CAL_FAILED, CAL_ABORTED" },
-    { "state_name", "the state's name" },
-    { "what",       "CAL_CALIBRATE, CAL_VALIDATE, CAL_DRIFT" },
+    { "state",      "a CalState" },
+    { "what",       "a CalWhat; None before the first cal_start()" },
     { "visible",    "a target to draw at x, y" },
     { "x",          "the target, through the tracker's map (display px with screen=)" },
     { "y",          "the target" },
@@ -253,37 +287,36 @@ static PyStructSequence_Field ey_cal_fields[] = {
 
 static PyStructSequence_Desc ey_cal_desc = {
     "ysp.eye.Cal",
-    "The calibration's state (yeye_cal). At CAL_RESULT keep the result with cal_accept() or discard it with "
+    "The calibration's state (yeye_cal). At CalState.RESULT keep the result with cal_accept() or discard it with "
     "cal_stop().",
     ey_cal_fields,
-    11
+    10
 };
 
 static PyObject* ey_cal(const yeye_cal* c) {
     PyObject* o = PyStructSequence_New(EyCalType);
-    PyObject* v[11];
+    PyObject* v[10];
     int i;
     if (!o) return NULL;
-    v[0] = PyLong_FromLong(c->state);
-    v[1] = PyUnicode_FromString(yeb_cal_state_name(c->state));
-    v[2] = PyLong_FromLong(c->what);
-    v[3] = PyBool_FromLong(c->visible);
-    v[4] = PyFloat_FromDouble((double)c->x);
-    v[5] = PyFloat_FromDouble((double)c->y);
-    v[6] = PyLong_FromUnsignedLong((unsigned long)c->target_seq);
-    v[7] = PyLong_FromLong(c->result);
-    v[8] = PyFloat_FromDouble((double)c->err_mean);
-    v[9] = PyFloat_FromDouble((double)c->err_max);
-    v[10] = PyUnicode_DecodeUTF8(c->message, (Py_ssize_t)strnlen(c->message, sizeof c->message), "replace");
-    for (i = 0; i < 11; i++) {
+    v[0] = ey_out(YEB_CAL_STATE, c->state);
+    v[1] = ey_out_opt(YEB_CAL_WHAT, c->what, 0);
+    v[2] = PyBool_FromLong(c->visible);
+    v[3] = PyFloat_FromDouble((double)c->x);
+    v[4] = PyFloat_FromDouble((double)c->y);
+    v[5] = PyLong_FromUnsignedLong((unsigned long)c->target_seq);
+    v[6] = PyLong_FromLong(c->result);
+    v[7] = PyFloat_FromDouble((double)c->err_mean);
+    v[8] = PyFloat_FromDouble((double)c->err_max);
+    v[9] = PyUnicode_DecodeUTF8(c->message, (Py_ssize_t)strnlen(c->message, sizeof c->message), "replace");
+    for (i = 0; i < 10; i++) {
         if (!v[i]) {
             int k;
-            for (k = 0; k < 11; k++) Py_XDECREF(v[k]);
+            for (k = 0; k < 10; k++) Py_XDECREF(v[k]);
             Py_DECREF(o);
             return NULL;
         }
     }
-    for (i = 0; i < 11; i++) PyStructSequence_SetItem(o, i, v[i]);
+    for (i = 0; i < 10; i++) PyStructSequence_SetItem(o, i, v[i]);
     return o;
 }
 
@@ -370,28 +403,25 @@ static void tr_close(TrackerObject* t) {
     t->closing = 0;
 }
 
-static int ey_choice(PyObject* o, const char* what, const char* const* names, const int* values, int n, int* out) {
-    int i;
-    if (PyLong_Check(o)) {
-        long v = PyLong_AsLong(o);
-        if (v == -1 && PyErr_Occurred()) return -1;
-        for (i = 0; i < n; i++)
-            if (values[i] == v) { *out = (int)v; return 0; }
-    } else if (PyUnicode_Check(o)) {
-        const char* s = PyUnicode_AsUTF8AndSize(o, NULL);
-        if (!s) return -1;
-        for (i = 0; i < n; i++)
-            if (strcmp(s, names[i]) == 0) { *out = values[i]; return 0; }
+/* An enum argument: a member of the enum's class only. A bare int or a name
+ * is refused, so a script has one spelling, the one a type checker sees
+ * (docs/bindings.md, "One way"). A member's value is in the table by
+ * construction, so no range check follows. */
+static int ey_arg(PyObject* o, int e, const char* what, int* out) {
+    int is = PyObject_IsInstance(o, ey_enum_cls[e]);
+    long v;
+    if (is < 0) return -1;
+    if (!is) {
+        PyObject* tn = PyObject_GetAttrString((PyObject*)Py_TYPE(o), "__name__");
+        if (!tn) return -1;
+        PyErr_Format(PyExc_TypeError, "%s: expected ysp.eye.%s, got %S", what, yeb_enums[e].cls, tn);
+        Py_DECREF(tn);
+        return -1;
     }
-    {
-        char list[160];
-        size_t len = 0;
-        list[0] = '\0';
-        for (i = 0; i < n && len + 1 < sizeof list; i++)
-            len += (size_t)snprintf(list + len, sizeof list - len, "%s'%s'", i ? ", " : "", names[i]);
-        PyErr_Format(PyExc_ValueError, "%s: one of %s, or its constant", what, list);
-    }
-    return -1;
+    v = PyLong_AsLong(o);
+    if (v == -1 && PyErr_Occurred()) return -1;
+    *out = (int)v;
+    return 0;
 }
 
 /* An optional unsigned 32-bit integer: None or omitted keeps *out. The
@@ -428,8 +458,6 @@ static int ey_opt_s(PyObject* o, const char* what, int flags, int64_t* out) {
 static int ey_mouse(PyObject* o, yeye_mouse_desc* m) {
     static const char* const keys[] = { "rate_hz", "eyes", "ppd", "noise_px", "offset_x", "offset_y", "dropout",
                                         "latency", "clock_offset", "drift_ppm", "sacc_deg_s", "vel_window", "seed" };
-    static const char* const enames[] = { "both", "left", "right" };
-    static const int evals[] = { YEYE_LEFT | YEYE_RIGHT, YEYE_LEFT, YEYE_RIGHT };
     PyObject *k, *v;
     Py_ssize_t pos = 0;
     int i;
@@ -450,8 +478,8 @@ static int ey_mouse(PyObject* o, yeye_mouse_desc* m) {
         }
         if (i == 1) {
             int e;
-            if (ey_choice(v, "mouse['eyes']", enames, evals, 3, &e) < 0) return -1;
-            m->eyes = (uint32_t)e;
+            if (ey_arg(v, YEB_EYE, "mouse['eyes']", &e) < 0) return -1;
+            m->eyes = yeb_mouse_eyes(e);
             continue;
         }
         if (i == 0 || i == 12) {
@@ -500,13 +528,6 @@ static int Tracker_init(PyObject* self, PyObject* args, PyObject* kwds) {
     static char* kw[] = { "backend", "address", "port", "role", "device", "lib_path", "dummy", "screen",
                           "gaze_events", "stream", "queue", "clock", "msg_offset", "probe", "max_width", "retry",
                           "silent", "poll", "no_elevate", "neon_tcp", "fake", "serial", "mouse", NULL };
-    static const char* const bnames[] = { "eyelink", "neon", "core", "pupil_neon", "pupil_core", "mouse" };
-    static const int bvals[] = { YEYE_BACKEND_EYELINK, YEYE_BACKEND_PUPIL_NEON, YEYE_BACKEND_PUPIL_CORE,
-                                 YEYE_BACKEND_PUPIL_NEON, YEYE_BACKEND_PUPIL_CORE, YEYE_BACKEND_MOUSE };
-    static const char* const cnames[] = { "bracket", "sdk" };
-    static const int cvals[] = { YEYE_CLOCK_BRACKET, YEYE_CLOCK_SDK };
-    static const char* const mnames[] = { "text", "exectime" };
-    static const int mvals[] = { YEYE_MSG_TEXT, YEYE_MSG_EXECTIME };
     TrackerObject* t = TR(self);
     PyObject *backend_o, *screen_o = NULL, *clock_o = NULL, *msg_o = NULL, *probe_o = NULL, *mw_o = NULL,
              *retry_o = NULL, *silent_o = NULL, *poll_o = NULL, *mouse_o = NULL;
@@ -526,17 +547,17 @@ static int Tracker_init(PyObject* self, PyObject* args, PyObject* kwds) {
         return -1;
     if (t->b) { PyErr_SetString(EyError, "Tracker: already opened; make a new Tracker"); return -1; }
     memset(&d, 0, sizeof d);
-    if (ey_choice(backend_o, "backend", bnames, bvals, 6, &d.backend) < 0) return -1;
+    if (ey_arg(backend_o, YEB_BACKEND, "backend", &d.backend) < 0) return -1;
     if (mouse_o && mouse_o != Py_None) {
         if (d.backend != YEYE_BACKEND_MOUSE) {
-            PyErr_SetString(PyExc_ValueError, "mouse: only with backend 'mouse'");
+            PyErr_SetString(PyExc_ValueError, "mouse: only with Backend.MOUSE");
             return -1;
         }
         if (ey_mouse(mouse_o, &md) < 0) return -1;
         d.mouse = &md;   /* the header copies the knobs at open */
     }
-    if (clock_o && clock_o != Py_None && ey_choice(clock_o, "clock", cnames, cvals, 2, &d.clock) < 0) return -1;
-    if (msg_o && msg_o != Py_None && ey_choice(msg_o, "msg_offset", mnames, mvals, 2, &d.msg_offset) < 0) return -1;
+    if (clock_o && ey_arg(clock_o, YEB_CLOCK, "clock", &d.clock) < 0) return -1;
+    if (msg_o && ey_arg(msg_o, YEB_MSG_OFFSET, "msg_offset", &d.msg_offset) < 0) return -1;
     if (ey_u32(device_o, "device", &device) < 0 || ey_u32(stream_o, "stream", &stream) < 0 ||
         ey_u32(queue_o, "queue", &queue) < 0)
         return -1;
@@ -580,7 +601,7 @@ static int Tracker_init(PyObject* self, PyObject* args, PyObject* kwds) {
         d.silent_ns = v == INT64_MAX ? -1 : v;
     }
     if (fake && d.backend != YEYE_BACKEND_EYELINK) {
-        PyErr_SetString(PyExc_ValueError, "fake: only with backend 'eyelink' (the fake is a libeyelink_core)");
+        PyErr_SetString(PyExc_ValueError, "fake: only with Backend.EYELINK (the fake is a libeyelink_core)");
         return -1;
     }
     if (fake && lib_path) { PyErr_SetString(PyExc_ValueError, "fake: no lib_path with the fake"); return -1; }
@@ -858,7 +879,7 @@ static PyObject* Tracker_mouse_feed(PyObject* self, PyObject* args, PyObject* kw
     if (rc == YEYE_OK) Py_RETURN_NONE;
     /* the feed writes no message (any thread may call it) */
     snprintf(msg, sizeof msg, "mouse_feed: ysp_eye: %s%s", yeye_strerror(rc),
-             rc == YEYE_ERR_NA ? " (the backend is not 'mouse')"
+             rc == YEYE_ERR_NA ? " (the backend is not Backend.MOUSE)"
              : rc == YEYE_ERR_ARG ? " (x, y finite and within 1e7 px unless blink or lost)"
              : rc == YEYE_ERR_FULL ? " (1024 feeds wait for the reader)" : "");
     return ey_fail(EyError, rc, msg);
@@ -989,14 +1010,12 @@ static PyObject* Tracker_file_receive(PyObject* self, PyObject* args, PyObject* 
 
 static PyObject* Tracker_cal_start(PyObject* self, PyObject* args, PyObject* kwds) {
     static char* kw[] = { "what", "x", "y", NULL };
-    static const char* const names[] = { "calibrate", "validate", "drift" };
-    static const int vals[] = { YEYE_CAL_CALIBRATE, YEYE_CAL_VALIDATE, YEYE_CAL_DRIFT };
     TrackerObject* t = TR(self);
     PyObject* what_o;
     double x = 0.0, y = 0.0;
     int what;
     if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|dd", kw, &what_o, &x, &y)) return NULL;
-    if (ey_choice(what_o, "what", names, vals, 3, &what) < 0) return NULL;
+    if (ey_arg(what_o, YEB_CAL_WHAT, "what", &what) < 0) return NULL;
     if (!isfinite(x) || !isfinite(y)) { PyErr_SetString(PyExc_ValueError, "x, y: finite"); return NULL; }
     if (tr_check(t) < 0) return NULL;
     return ey_rc(t, yeye_cal_start(t->b->e, what, (float)x, (float)y), "cal_start");
@@ -1078,10 +1097,10 @@ static PyObject* Tracker_stats(PyObject* self, PyObject* Py_UNUSED(a)) {
     br = ey_fit(&s.bracket);
     sd = br ? ey_fit(&s.sdk) : NULL;
     if (!sd) { Py_XDECREF(br); return NULL; }
-    out = Py_BuildValue("{s:i,s:s,s:i,s:s,s:I,s:I,s:I,s:O,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,"
-                        "s:N,s:N,s:N,s:N,s:N,s:d,s:i,s:N,s:N,s:K,s:K,s:K,s:K,s:k,s:k,s:k}",
-                        "state", s.state, "state_name", yeye_state_name(s.state), "record", s.record,
-                        "record_name", yeb_record_name(s.record), "opens", (unsigned)s.opens,
+    out = Py_BuildValue("{s:N,s:N,s:I,s:I,s:I,s:O,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,"
+                        "s:N,s:N,s:N,s:N,s:N,s:d,s:N,s:N,s:N,s:K,s:K,s:K,s:K,s:k,s:k,s:k}",
+                        "state", ey_out(YEB_STATE, s.state), "record", ey_out(YEB_RECORD_STATE, s.record),
+                        "opens", (unsigned)s.opens,
                         "open_fails", (unsigned)s.open_fails, "demoted", (unsigned)s.demoted,
                         "rt_filter", s.rt_filter ? Py_True : Py_False,
                         "samples", (unsigned long long)s.samples, "events", (unsigned long long)s.events,
@@ -1094,7 +1113,7 @@ static PyObject* Tracker_stats(PyObject* self, PyObject* Py_UNUSED(a)) {
                         "last_rx", ey_s(s.last_rx_ns), "latency", ey_sns(s.latency_ns),
                         "latency_max", ey_sns(s.latency_max_ns), "busy", ey_sns(s.busy_ns),
                         "bracket_minus_sdk", ey_sns(s.bracket_minus_sdk_ns), "measured_hz", s.measured_hz,
-                        "last_result", s.last_result, "bracket", br, "sdk", sd,
+                        "last_result", ey_out(YEB_ERROR_CODE, s.last_result), "bracket", br, "sdk", sd,
                         "queued", (unsigned long long)qn, "queue_events", (unsigned long long)qev,
                         "queue_dropped", (unsigned long long)qdrop, "queue_max_used", (unsigned long long)qmax,
                         "queue_capacity", (unsigned long)q->cap, "stream_capacity", (unsigned long)t->b->stream_n,
@@ -1105,13 +1124,19 @@ static PyObject* Tracker_stats(PyObject* self, PyObject* Py_UNUSED(a)) {
 static PyObject* Tracker_info(PyObject* self, PyObject* Py_UNUSED(a)) {
     TrackerObject* t = TR(self);
     yeye_info i;
+    int filled;
     if (!t->b) return ey_fail(EyClosed, YEYE_ERR_STATE, "ysp_eye: the tracker is not open");
     tr_settle(t);
     yeye_info_get(t->b->e, &i);
-    return Py_BuildValue("{s:i,s:s,s:i,s:i,s:i,s:i,s:i,s:O,s:O,s:s,s:s,s:s,s:i,s:i,s:s}",
-                         "backend", i.backend, "backend_name", yeye_backend_name(t->b->e->d.backend),
-                         "kind", i.kind, "eyes", i.eyes, "rate_hz", i.rate_hz, "units", i.units,
-                         "pupil_unit", i.pupil_unit, "calibration", i.calibration ? Py_True : Py_False,
+    /* the backend fills units at RUNNING; before it eyes 0 would read as
+     * LEFT, so the three fields it fills then are None */
+    filled = i.units != 0;
+    return Py_BuildValue("{s:N,s:i,s:N,s:i,s:N,s:N,s:O,s:O,s:s,s:s,s:s,s:i,s:i,s:s}",
+                         "backend", ey_out(YEB_BACKEND, t->b->e->d.backend), "kind", i.kind,
+                         "eyes", filled ? ey_out_opt(YEB_EYE, i.eyes, -1) : (Py_INCREF(Py_None), Py_None),
+                         "rate_hz", i.rate_hz, "units", ey_out_opt(YEB_UNITS, i.units, 0),
+                         "pupil_unit", filled ? ey_out_opt(YEB_PUPIL_UNIT, i.pupil_unit, 0) : (Py_INCREF(Py_None), Py_None),
+                         "calibration", i.calibration ? Py_True : Py_False,
                          "dummy", i.dummy ? Py_True : Py_False, "model", i.model, "lib", i.lib,
                          "lib_path", i.lib_path, "scene_w", i.scene_w, "scene_h", i.scene_h, "serial", i.serial);
 }
@@ -1121,8 +1146,9 @@ static PyObject* Tracker_source(PyObject* self, PyObject* Py_UNUSED(a)) {
     yin_source s;
     if (!t->b) return ey_fail(EyClosed, YEYE_ERR_STATE, "ysp_eye: the tracker is not open");
     s = yeye_source(t->b->e);
-    return Py_BuildValue("{s:i,s:i,s:i,s:k,s:N,s:N,s:L,s:L,s:s}",
-                         "kind", (int)s.kind, "tier", (int)s.tier, "partial", (int)s.partial,
+    return Py_BuildValue("{s:N,s:N,s:O,s:k,s:N,s:N,s:L,s:L,s:s}",
+                         "kind", ey_out(YEB_KIND, s.kind), "tier", ey_out(YEB_TIER, s.tier),
+                         "partial", s.partial ? Py_True : Py_False,
                          "device", (unsigned long)s.device, "lo", ey_sns(s.lo_ns), "hi", ey_sns(s.hi_ns),
                          "lo_ns", (long long)s.lo_ns, "hi_ns", (long long)s.hi_ns, "note", s.note ? s.note : "");
 }
@@ -1130,25 +1156,17 @@ static PyObject* Tracker_source(PyObject* self, PyObject* Py_UNUSED(a)) {
 static PyObject* Tracker_get_state(PyObject* self, void* c) {
     TrackerObject* t = TR(self);
     (void)c;
-    if (!t->b) return PyLong_FromLong(YEYE_CLOSED);
+    if (!t->b) return ey_out(YEB_STATE, YEYE_CLOSED);
     tr_settle(t);
-    return PyLong_FromLong(yeye_state(t->b->e));
-}
-
-static PyObject* Tracker_get_state_name(PyObject* self, void* c) {
-    TrackerObject* t = TR(self);
-    (void)c;
-    if (!t->b) return PyUnicode_FromString(yeye_state_name(YEYE_CLOSED));
-    tr_settle(t);
-    return PyUnicode_FromString(yeye_state_name(yeye_state(t->b->e)));
+    return ey_out(YEB_STATE, yeye_state(t->b->e));
 }
 
 static PyObject* Tracker_get_record_state(PyObject* self, void* c) {
     TrackerObject* t = TR(self);
     (void)c;
-    if (!t->b) return PyLong_FromLong(YEYE_RECORD_OFF);
+    if (!t->b) return ey_out(YEB_RECORD_STATE, YEYE_RECORD_OFF);
     tr_settle(t);
-    return PyLong_FromLong(yeye_record_state(t->b->e));
+    return ey_out(YEB_RECORD_STATE, yeye_record_state(t->b->e));
 }
 
 static PyObject* Tracker_get_error(PyObject* self, void* c) {
@@ -1182,23 +1200,24 @@ static PyObject* Tracker_get_pending(PyObject* self, void* c) {
         if (!b) return ey_fail(EyClosed, YEYE_ERR_STATE, "ysp_eye: the tracker is not open"); \
         return expr;                                                                   \
     }
-EY_GET(backend, PyLong_FromLong(b->e->d.backend))
-EY_GET(backend_name, PyUnicode_FromString(yeye_backend_name(b->e->d.backend)))
+EY_GET(backend, ey_out(YEB_BACKEND, b->e->d.backend))
 EY_GET(role, PyUnicode_FromString(b->e->role_buf))
 EY_GET(address, PyUnicode_FromString(b->e->addr_buf))
 EY_GET(device, PyLong_FromUnsignedLong((unsigned long)b->e->d.device))
 EY_GET(fake, PyBool_FromLong(b->fake))
 #undef EY_GET
 
+/* Each docstring starts with its signature in CPython's __text_signature__
+ * form ("name($self, ...)\n--\n\n"), so inspect.signature() and mypy's
+ * stubtest see the parameters; the types are in ysp/eye.pyi
+ * (eye.pyi.in, tools/gen_stubs.py). */
 static PyGetSetDef Tracker_getset[] = {
-    { "state", Tracker_get_state, NULL, "CLOSED, OPENING, RUNNING, LOST or FAILED.", NULL },
-    { "state_name", Tracker_get_state_name, NULL, "The state's name.", NULL },
-    { "record_state", Tracker_get_record_state, NULL, "RECORD_OFF, RECORD_STARTING, RECORD_ON, RECORD_STOPPING.", NULL },
+    { "state", Tracker_get_state, NULL, "The tracker's State.", NULL },
+    { "record_state", Tracker_get_record_state, NULL, "The recording's RecordState.", NULL },
     { "error", Tracker_get_error, NULL, "The last error message (yeye_error()).", NULL },
     { "is_open", Tracker_get_is_open, NULL, "False after close().", NULL },
     { "pending", Tracker_get_pending, NULL, "Events waiting in the queue.", NULL },
-    { "backend", Tracker_get_backend, NULL, "EYELINK, PUPIL_NEON, PUPIL_CORE or MOUSE.", NULL },
-    { "backend_name", Tracker_get_backend_name, NULL, "The backend's name.", NULL },
+    { "backend", Tracker_get_backend, NULL, "The Backend.", NULL },
     { "role", Tracker_get_role, NULL, "The role (logged; 'eye' by default).", NULL },
     { "address", Tracker_get_address, NULL, "The tracker's address, the default filled in.", NULL },
     { "device", Tracker_get_device, NULL, "The device index of the events (yin_event.device).", NULL },
@@ -1206,83 +1225,103 @@ static PyGetSetDef Tracker_getset[] = {
     { NULL }
 };
 
+#define EY_KW (METH_VARARGS | METH_KEYWORDS)
+#define EY_FN(f) ((PyCFunction)(void (*)(void))(f))
+
 static PyMethodDef Tracker_methods[] = {
     { "close", Tracker_close, METH_NOARGS,
-      "close(): stop the reader: a recording stops, a file the session opened closes, the link closes. Waits for "
+      "close($self, /)\n--\n\n"
+      "Stop the reader: a recording stops, a file the session opened closes, the link closes. Waits for "
       "a connect in progress (EyeLink without a tracker: up to 3 s), and for other threads' requests in progress "
       "(command, record_*, file_*) up to their timeouts; wait() and wait_running() on other threads end at once "
       "(wait_running raises Closed). The GIL is released meanwhile. Twice is harmless." },
-    { "__enter__", Tracker_enter, METH_NOARGS, NULL },
-    { "__exit__", Tracker_exit, METH_VARARGS, NULL },
-    { "wait_running", (PyCFunction)(void (*)(void))Tracker_wait_running, METH_VARARGS | METH_KEYWORDS,
-      "wait_running(timeout) -> bool: wait for RUNNING (seconds; math.inf: no end). False on a timeout; raises "
-      "Error when the tracker ends FAILED." },
+    { "__enter__", Tracker_enter, METH_NOARGS, "__enter__($self, /)\n--\n\nThe Tracker itself." },
+    { "__exit__", Tracker_exit, METH_VARARGS, "__exit__($self, /, *args)\n--\n\nclose(); returns False." },
+    { "wait_running", EY_FN(Tracker_wait_running), EY_KW,
+      "wait_running($self, /, timeout)\n--\n\n"
+      "Wait for State.RUNNING (seconds; math.inf: no end). False on a timeout; raises Error when the tracker "
+      "ends State.FAILED." },
     { "newest", Tracker_newest, METH_NOARGS,
-      "newest() -> Sample | None: the newest sample, from the header's lock-free slot; None before the first "
-      "sample, or when the reader held the slot for 50 us (keep the last one for that frame)." },
-    { "samples", (PyCFunction)(void (*)(void))Tracker_samples, METH_VARARGS | METH_KEYWORDS,
-      "samples(max=0) -> dict: the stream ring's samples since the last call, oldest first, as columns: "
-      "array.array per Sample field (t and unc 'd' seconds, t_ns and dev_ns 'q', the gaze, pupil, q and ppd "
-      "'f' float32, seq 'I', flags 'H'). numpy.asarray(col) views a column without a copy." },
-    { "events", (PyCFunction)(void (*)(void))Tracker_events, METH_VARARGS | METH_KEYWORDS,
-      "events(max=0) -> list[Event]: the queued eye events, oldest first; does not wait." },
-    { "wait", (PyCFunction)(void (*)(void))Tracker_wait, METH_VARARGS | METH_KEYWORDS,
-      "wait(timeout, max=0) -> list[Event]: wait up to timeout seconds for an event, then take the queued ones." },
-    { "clear", Tracker_clear, METH_NOARGS, "clear() -> int: drop the queued events; how many." },
-    { "mark", (PyCFunction)(void (*)(void))Tracker_mark, METH_VARARGS | METH_KEYWORDS,
-      "mark(text, t=None) -> int: a message for the tracker's data file about an event at t (seconds on now(); "
-      "None: now), for example a flip's onset. Queues and returns the mark's number; never waits." },
-    { "command", (PyCFunction)(void (*)(void))Tracker_command, METH_VARARGS | METH_KEYWORDS,
-      "command(text, timeout=1.0) -> str | None: a raw command and the tracker's reply. timeout 0 queues it and "
-      "returns None. Raises Error (code ERR_TRACKER) when the tracker refuses it." },
-    { "record_start", (PyCFunction)(void (*)(void))Tracker_record_start, METH_VARARGS | METH_KEYWORDS,
-      "record_start(timeout=2.0): wait until the tracker records. timeout 0 queues it (watch record_state)." },
-    { "record_stop", (PyCFunction)(void (*)(void))Tracker_record_stop, METH_VARARGS | METH_KEYWORDS,
-      "record_stop(timeout=2.0): wait until the tracker stops recording." },
-    { "file_open", (PyCFunction)(void (*)(void))Tracker_file_open, METH_VARARGS | METH_KEYWORDS,
-      "file_open(name, timeout=5.0): open the tracker's data file (EyeLink: 1 to 8 letters, digits or "
-      "underscores, then .edf or nothing)." },
-    { "file_close", (PyCFunction)(void (*)(void))Tracker_file_close, METH_VARARGS | METH_KEYWORDS,
-      "file_close(timeout=5.0): close the tracker's data file." },
-    { "file_receive", (PyCFunction)(void (*)(void))Tracker_file_receive, METH_VARARGS | METH_KEYWORDS,
-      "file_receive(src, dest, timeout=120.0) -> int: copy the tracker's file src ('': the last one) to the local "
-      "path dest; its size in bytes. Holds the reader (no samples, no marks) until it ends: stop recording first." },
-    { "cal_start", (PyCFunction)(void (*)(void))Tracker_cal_start, METH_VARARGS | METH_KEYWORDS,
-      "cal_start(what, x=0, y=0): 'calibrate', 'validate' or 'drift' (at the target x, y in the tracker's "
-      "coordinates). Queues and returns; drive it with cal_poll() from the frame loop." },
-    { "cal_poll", Tracker_cal_poll, METH_NOARGS, "cal_poll() -> Cal: the calibration's state and target." },
+      "newest($self, /)\n--\n\n"
+      "The newest Sample, from the header's lock-free slot; None before the first sample, or when the reader "
+      "held the slot for 50 us (keep the last one for that frame)." },
+    { "samples", EY_FN(Tracker_samples), EY_KW,
+      "samples($self, /, max=0)\n--\n\n"
+      "The stream ring's samples since the last call, oldest first, as columns: an array.array per Sample "
+      "field (t and unc 'd' seconds, t_ns and dev_ns 'q', the gaze, pupil, q and ppd 'f' float32, seq 'I', "
+      "flags 'H' with SampleFlag values). numpy.asarray(col) views a column without a copy." },
+    { "events", EY_FN(Tracker_events), EY_KW,
+      "events($self, /, max=0)\n--\n\nThe queued eye Events, oldest first; does not wait." },
+    { "wait", EY_FN(Tracker_wait), EY_KW,
+      "wait($self, /, timeout, max=0)\n--\n\n"
+      "Wait up to timeout seconds for an event, then take the queued Events." },
+    { "clear", Tracker_clear, METH_NOARGS, "clear($self, /)\n--\n\nDrop the queued events; how many." },
+    { "mark", EY_FN(Tracker_mark), EY_KW,
+      "mark($self, /, text, t=None)\n--\n\n"
+      "A message for the tracker's data file about an event at t (seconds on now(); None: now), for example a "
+      "flip's onset. Queues and returns the mark's number; never waits." },
+    { "command", EY_FN(Tracker_command), EY_KW,
+      "command($self, /, text, timeout=1.0)\n--\n\n"
+      "A raw command and the tracker's reply. timeout 0 queues it and returns None. Raises Error (code "
+      "ErrorCode.TRACKER) when the tracker refuses it." },
+    { "record_start", EY_FN(Tracker_record_start), EY_KW,
+      "record_start($self, /, timeout=2.0)\n--\n\n"
+      "Wait until the tracker records. timeout 0 queues it (watch record_state)." },
+    { "record_stop", EY_FN(Tracker_record_stop), EY_KW,
+      "record_stop($self, /, timeout=2.0)\n--\n\nWait until the tracker stops recording." },
+    { "file_open", EY_FN(Tracker_file_open), EY_KW,
+      "file_open($self, /, name, timeout=5.0)\n--\n\n"
+      "Open the tracker's data file (EyeLink: 1 to 8 letters, digits or underscores, then .edf or nothing)." },
+    { "file_close", EY_FN(Tracker_file_close), EY_KW,
+      "file_close($self, /, timeout=5.0)\n--\n\nClose the tracker's data file." },
+    { "file_receive", EY_FN(Tracker_file_receive), EY_KW,
+      "file_receive($self, /, src, dest, timeout=120.0)\n--\n\n"
+      "Copy the tracker's file src ('': the last one) to the local path dest; its size in bytes. Holds the "
+      "reader (no samples, no marks) until it ends: stop recording first." },
+    { "cal_start", EY_FN(Tracker_cal_start), EY_KW,
+      "cal_start($self, /, what, x=0.0, y=0.0)\n--\n\n"
+      "Start a CalWhat procedure (DRIFT at the target x, y in the tracker's coordinates). Queues and returns; "
+      "drive it with cal_poll() from the frame loop." },
+    { "cal_poll", Tracker_cal_poll, METH_NOARGS,
+      "cal_poll($self, /)\n--\n\nThe calibration's state and target (Cal)." },
     { "cal_accept", Tracker_cal_accept, METH_NOARGS,
-      "cal_accept(): CAL_TARGET: accept the fixation on the target; CAL_RESULT: keep the result (CAL_DONE)." },
-    { "cal_key", Tracker_cal_key, METH_O, "cal_key(key): a key to the tracker (EyeLink: 'c' 99, 'v' 118, Enter 13, "
-                                          "Escape 27)." },
+      "cal_accept($self, /)\n--\n\n"
+      "CalState.TARGET: accept the fixation on the target; CalState.RESULT: keep the result (CalState.DONE)." },
+    { "cal_key", Tracker_cal_key, METH_O,
+      "cal_key($self, key, /)\n--\n\nA key to the tracker (EyeLink: 'c' 99, 'v' 118, Enter 13, Escape 27)." },
     { "cal_stop", Tracker_cal_stop, METH_NOARGS,
-      "cal_stop(): end the procedure; at CAL_RESULT discard the result (CAL_ABORTED)." },
-    { "mouse_feed", (PyCFunction)(void (*)(void))Tracker_mouse_feed, METH_VARARGS | METH_KEYWORDS,
-      "mouse_feed(x, y, t=None, *, blink=False, lost=False): backend 'mouse': the position in display pixels at t "
-      "(seconds on now(); None: now). blink: the eyes are closed; lost: out of view (with either, x and y may be NaN). "
-      "The samples hold the newest position until the next feed. Raises Error (ERR_FULL when 1024 feeds wait, "
-      "ERR_NA for another backend)." },
+      "cal_stop($self, /)\n--\n\nEnd the procedure; at CalState.RESULT discard the result (CalState.ABORTED)." },
+    { "mouse_feed", EY_FN(Tracker_mouse_feed), EY_KW,
+      "mouse_feed($self, /, x, y, t=None, *, blink=False, lost=False)\n--\n\n"
+      "Backend.MOUSE: the position in display pixels at t (seconds on now(); None: now). blink: the eyes are "
+      "closed; lost: out of view (with either, x and y may be NaN). The samples hold the newest position until "
+      "the next feed. Raises Error (ErrorCode.FULL when 1024 feeds wait, ErrorCode.NA for another backend)." },
     { "map_time", Tracker_map_time, METH_O,
-      "map_time(dev_ns) -> float | None: the ysp_rt time (seconds) of a device time in ns; None without a map." },
-    { "stats", Tracker_stats, METH_NOARGS, "stats() -> dict: the reader's counters, the two clock fits, the queue "
-                                           "and the stream ring." },
-    { "info", Tracker_info, METH_NOARGS, "info() -> dict: who the tracker is (filled at RUNNING)." },
-    { "source", Tracker_source, METH_NOARGS, "source() -> dict: the events' timing tier (ysp/input.h yin_source)." },
+      "map_time($self, dev_ns, /)\n--\n\n"
+      "The ysp_rt time (seconds) of a device time in ns; None without a map." },
+    { "stats", Tracker_stats, METH_NOARGS,
+      "stats($self, /)\n--\n\nThe reader's counters, the two clock fits, the queue and the stream ring." },
+    { "info", Tracker_info, METH_NOARGS,
+      "info($self, /)\n--\n\nWho the tracker is: eyes, units and pupil_unit are None until State.RUNNING." },
+    { "source", Tracker_source, METH_NOARGS,
+      "source($self, /)\n--\n\nThe events' timing tier (ysp/input.h yin_source)." },
     { NULL }
 };
 
 static PyType_Slot Tracker_slots[] = {
-    { Py_tp_doc, (void*)"Tracker(backend, *, address=None, port=0, role=None, device=1, lib_path=None, dummy=False, "
-                        "screen=None, gaze_events=False, stream=16384, queue=4096, clock='bracket', "
-                        "msg_offset='text', probe=None, max_width=None, retry=None, silent=None, poll=None, "
-                        "no_elevate=False, neon_tcp=False, fake=False, serial=None, mouse=None): an eye tracker (ysp/eye.h). backend "
-                        "'eyelink', 'neon', 'core' or 'mouse' (the emulation: gaze from mouse_feed()). serial (Neon): the "
-                        "module serial to accept; another unit, at a connect or a reconnect, ends the tracker 'failed' before "
-                        "any sample. Returns while the reader connects (OPENING); wait_running() waits for RUNNING. fake=True: "
-                        "the tests' fake libeyelink_core (samples, events, calibration) instead of the real library. "
-                        "mouse: a dict of the emulation's knobs (rate_hz, eyes 'both'/'left'/'right', ppd, "
-                        "noise_px, offset_x, offset_y, dropout, latency, clock_offset, drift_ppm, sacc_deg_s, "
-                        "vel_window, seed; times in seconds), all off by default." },
+    { Py_tp_doc, (void*)"Tracker(backend, *, address=None, port=0, role=None, device=1, lib_path=None, "
+                        "dummy=False, screen=None, gaze_events=False, stream=16384, queue=4096, "
+                        "clock=Clock.BRACKET, msg_offset=MsgOffset.TEXT, probe=None, max_width=None, retry=None, "
+                        "silent=None, poll=None, no_elevate=False, neon_tcp=False, fake=False, serial=None, "
+                        "mouse=None)\n--\n\n"
+                        "An eye tracker (ysp/eye.h). backend: a Backend (MOUSE: the emulation, gaze from "
+                        "mouse_feed()). serial (Neon): the module serial to accept; another unit, at a connect or "
+                        "a reconnect, ends the tracker State.FAILED before any sample. Returns while the reader "
+                        "connects (State.OPENING); wait_running() waits for State.RUNNING. fake=True: the tests' "
+                        "fake libeyelink_core (samples, events, calibration) instead of the real library. mouse: a "
+                        "dict of the emulation's knobs (rate_hz, eyes an Eye, ppd, noise_px, offset_x, offset_y, "
+                        "dropout, latency, clock_offset, drift_ppm, sacc_deg_s, vel_window, seed; times in "
+                        "seconds), all off by default." },
     { Py_tp_new, (void*)PyType_GenericNew },
     { Py_tp_init, (void*)Tracker_init },
     { Py_tp_dealloc, (void*)Tracker_dealloc },
@@ -1298,34 +1337,6 @@ static PyType_Spec Tracker_spec = { "ysp.eye.Tracker", sizeof(TrackerObject), 0,
 static PyObject* mod_now(PyObject* m, PyObject* Py_UNUSED(a)) {
     (void)m;
     return PyFloat_FromDouble((double)yrt_now_ns() / 1e9);
-}
-
-static PyObject* mod_strerror(PyObject* m, PyObject* arg) {
-    long c = PyLong_AsLong(arg);
-    (void)m;
-    if (c == -1 && PyErr_Occurred()) return NULL;
-    return PyUnicode_FromString(yeye_strerror((int)c));
-}
-
-static PyObject* mod_state_name(PyObject* m, PyObject* arg) {
-    long s = PyLong_AsLong(arg);
-    (void)m;
-    if (s == -1 && PyErr_Occurred()) return NULL;
-    return PyUnicode_FromString(yeye_state_name((int)s));
-}
-
-static PyObject* mod_backend_name(PyObject* m, PyObject* arg) {
-    long s = PyLong_AsLong(arg);
-    (void)m;
-    if (s == -1 && PyErr_Occurred()) return NULL;
-    return PyUnicode_FromString(yeye_backend_name((int)s));
-}
-
-static PyObject* mod_cal_state_name(PyObject* m, PyObject* arg) {
-    long s = PyLong_AsLong(arg);
-    (void)m;
-    if (s == -1 && PyErr_Occurred()) return NULL;
-    return PyUnicode_FromString(yeb_cal_state_name((int)s));
 }
 
 static PyObject* mod_close_all(PyObject* m, PyObject* Py_UNUSED(a)) {
@@ -1406,22 +1417,23 @@ static PyObject* mod_fake_messages(PyObject* m, PyObject* Py_UNUSED(a)) {
 
 static PyMethodDef module_methods[] = {
     { "now", mod_now, METH_NOARGS,
-      "now() -> float: seconds on the ysp_rt clock (QueryPerformanceCounter, CLOCK_MONOTONIC), the clock of every "
-      "sample's and event's t." },
-    { "strerror", mod_strerror, METH_O, "strerror(code) -> str: the name of an ERR_* code." },
-    { "state_name", mod_state_name, METH_O, "state_name(state) -> str." },
-    { "backend_name", mod_backend_name, METH_O, "backend_name(backend) -> str." },
-    { "cal_state_name", mod_cal_state_name, METH_O, "cal_state_name(state) -> str: a CAL_* state's name." },
-    { "_close_all", mod_close_all, METH_NOARGS, "Closes every open Tracker (atexit)." },
-    { "fake_reset", (PyCFunction)(void (*)(void))mod_fake_reset, METH_VARARGS | METH_KEYWORDS,
-      "fake_reset(**settings): the fake libeyelink_core's defaults (1 kHz, both eyes, 5 targets), then the "
-      "settings. Only while no Tracker is open on the fake." },
-    { "fake_set", (PyCFunction)(void (*)(void))mod_fake_set, METH_VARARGS | METH_KEYWORDS,
-      "fake_set(**settings): change the fake while it runs: link_down=1 (the link drops), quiet=1 (no samples), "
-      "open_block_ms, rate_hz, cal_targets, ..." },
-    { "fake_state", mod_fake_state, METH_NOARGS, "fake_state() -> dict: the fake's settings and counters." },
+      "now($module, /)\n--\n\n"
+      "Seconds on the ysp_rt clock (QueryPerformanceCounter, CLOCK_MONOTONIC), the clock of every sample's and "
+      "event's t." },
+    { "_close_all", mod_close_all, METH_NOARGS, "_close_all($module, /)\n--\n\nCloses every open Tracker (atexit)." },
+    { "fake_reset", EY_FN(mod_fake_reset), EY_KW,
+      "fake_reset($module, /, **settings)\n--\n\n"
+      "The fake libeyelink_core's defaults (1 kHz, both eyes, 5 targets), then the settings. Only while no "
+      "Tracker is open on the fake." },
+    { "fake_set", EY_FN(mod_fake_set), EY_KW,
+      "fake_set($module, /, **settings)\n--\n\n"
+      "Change the fake while it runs: link_down=1 (the link drops), quiet=1 (no samples), open_block_ms, "
+      "rate_hz, cal_targets, ..." },
+    { "fake_state", mod_fake_state, METH_NOARGS,
+      "fake_state($module, /)\n--\n\nThe fake's settings and counters." },
     { "fake_messages", mod_fake_messages, METH_NOARGS,
-      "fake_messages() -> list of (t, exectime, text): the messages the fake tracker got (t: seconds on now())." },
+      "fake_messages($module, /)\n--\n\n"
+      "The messages the fake tracker got, as (t, exectime, text) (t: seconds on now())." },
     { NULL }
 };
 
@@ -1432,42 +1444,63 @@ static PyModuleDef ysp_eye_module = {
     -1, module_methods, NULL, NULL, NULL, NULL
 };
 
+/* One class of the table: enum.IntEnum or enum.IntFlag through the
+ * functional API, the members upper case, and its members by value. */
+static int ey_add_enum(PyObject* m, PyObject* enum_mod, int e) {
+    const yeb_enum* d = &yeb_enums[e];
+    PyObject *base, *members, *args, *kwargs, *cls, *doc;
+    int i, lo = 0, hi = 0, mask = 0;
+    base = PyObject_GetAttrString(enum_mod, (d->kind & YEB_FLAG) ? "IntFlag" : "IntEnum");
+    if (!base) return -1;
+    members = PyList_New(d->n);
+    for (i = 0; members && i < d->n; i++) {
+        char up[32];
+        size_t k;
+        PyObject* t;
+        for (k = 0; d->m[i].name[k] && k + 1 < sizeof up; k++)
+            up[k] = (char)(d->m[i].name[k] >= 'a' && d->m[i].name[k] <= 'z' ? d->m[i].name[k] - 'a' + 'A' : d->m[i].name[k]);
+        up[k] = '\0';
+        t = Py_BuildValue("(si)", up, d->m[i].value);
+        if (!t) { Py_CLEAR(members); break; }
+        PyList_SetItem(members, i, t);
+    }
+    args = members ? Py_BuildValue("(sO)", d->cls, members) : NULL;
+    kwargs = Py_BuildValue("{s:s,s:s}", "module", "ysp.eye", "qualname", d->cls);
+    cls = args && kwargs ? PyObject_Call(base, args, kwargs) : NULL;
+    Py_DECREF(base);
+    Py_XDECREF(members);
+    Py_XDECREF(args);
+    Py_XDECREF(kwargs);
+    if (!cls) return -1;
+    doc = PyUnicode_FromString(d->doc);
+    if (!doc || PyObject_SetAttrString(cls, "__doc__", doc) < 0) { Py_XDECREF(doc); Py_DECREF(cls); return -1; }
+    Py_DECREF(doc);
+    for (i = 0; i < d->n; i++) {
+        int v = d->m[i].value;
+        if (i == 0 || v < lo) lo = v;
+        if (i == 0 || v > hi) hi = v;
+        mask |= v;
+    }
+    if (d->kind & YEB_FLAG) { lo = 0; hi = mask; }
+    ey_enum_lo[e] = lo;
+    ey_enum_count[e] = hi - lo + 1;
+    ey_enum_by[e] = (PyObject**)PyMem_Calloc((size_t)ey_enum_count[e], sizeof(PyObject*));
+    if (!ey_enum_by[e]) { Py_DECREF(cls); PyErr_NoMemory(); return -1; }
+    for (i = 0; i < ey_enum_count[e]; i++) {
+        int v = lo + i;
+        if (!(d->kind & YEB_FLAG) && !yeb_enum_name(e, v)) continue;   /* a gap in the values */
+        ey_enum_by[e][i] = PyObject_CallFunction(cls, "i", v);
+        if (!ey_enum_by[e][i]) { Py_DECREF(cls); return -1; }
+    }
+    ey_enum_cls[e] = cls;   /* the module's reference keeps it too */
+    Py_INCREF(cls);
+    if (PyModule_AddObject(m, d->cls, cls) < 0) { Py_DECREF(cls); return -1; }
+    return 0;
+}
+
 PyMODINIT_FUNC PyInit_eye(void) {
-    static const struct { const char* name; long v; } c[] = {
-        { "EYELINK", YEYE_BACKEND_EYELINK }, { "PUPIL_NEON", YEYE_BACKEND_PUPIL_NEON },
-        { "PUPIL_CORE", YEYE_BACKEND_PUPIL_CORE }, { "MOUSE", YEYE_BACKEND_MOUSE },
-        { "CLOSED", YEYE_CLOSED }, { "OPENING", YEYE_OPENING }, { "RUNNING", YEYE_RUNNING }, { "LOST", YEYE_LOST },
-        { "FAILED", YEYE_FAILED },
-        { "OK", YEYE_OK }, { "ERR_ARG", YEYE_ERR_ARG }, { "ERR_NOLIB", YEYE_ERR_NOLIB },
-        { "ERR_SYMBOL", YEYE_ERR_SYMBOL }, { "ERR_STATE", YEYE_ERR_STATE }, { "ERR_TRACKER", YEYE_ERR_TRACKER },
-        { "ERR_TIMEOUT", YEYE_ERR_TIMEOUT }, { "ERR_NA", YEYE_ERR_NA }, { "ERR_FULL", YEYE_ERR_FULL },
-        { "ERR_BUSY", YEYE_ERR_BUSY },
-        { "LEFT", YEYE_LEFT }, { "RIGHT", YEYE_RIGHT }, { "MAPPED", YEYE_MAPPED }, { "SDK_TIME", YEYE_SDK_TIME },
-        { "HOST_TIME", YEYE_HOST_TIME },
-        { "UNITS_SCREEN_PX", YEYE_UNITS_SCREEN_PX }, { "UNITS_SCENE_PX", YEYE_UNITS_SCENE_PX },
-        { "UNITS_SCENE_NORM", YEYE_UNITS_SCENE_NORM },
-        { "PUPIL_ARBITRARY", YEYE_PUPIL_ARBITRARY }, { "PUPIL_MM", YEYE_PUPIL_MM }, { "PUPIL_PX", YEYE_PUPIL_PX },
-        { "CLOCK_BRACKET", YEYE_CLOCK_BRACKET }, { "CLOCK_SDK", YEYE_CLOCK_SDK },
-        { "MSG_TEXT", YEYE_MSG_TEXT }, { "MSG_EXECTIME", YEYE_MSG_EXECTIME },
-        { "RECORD_OFF", YEYE_RECORD_OFF }, { "RECORD_STARTING", YEYE_RECORD_STARTING },
-        { "RECORD_ON", YEYE_RECORD_ON }, { "RECORD_STOPPING", YEYE_RECORD_STOPPING },
-        { "CAL_CALIBRATE", YEYE_CAL_CALIBRATE }, { "CAL_VALIDATE", YEYE_CAL_VALIDATE }, { "CAL_DRIFT", YEYE_CAL_DRIFT },
-        { "CAL_IDLE", YEYE_CAL_IDLE }, { "CAL_STARTING", YEYE_CAL_STARTING }, { "CAL_SETUP", YEYE_CAL_SETUP },
-        { "CAL_TARGET", YEYE_CAL_TARGET }, { "CAL_DONE", YEYE_CAL_DONE }, { "CAL_FAILED", YEYE_CAL_FAILED },
-        { "CAL_ABORTED", YEYE_CAL_ABORTED }, { "CAL_RESULT", YEYE_CAL_RESULT },
-        { "EV_ONLINE", YEYE_EV_ONLINE }, { "TEXT_MAX", YEYE_TEXT_MAX }, { "QUEUE", YEYE_QUEUE },
-        /* ysp/input.h: the C names without YIN_ */
-        { "KIND_EYE", YIN_KIND_EYE },
-        { "NONE", YIN_NONE }, { "PRESS", YIN_PRESS }, { "RELEASE", YIN_RELEASE }, { "SAMPLE", YIN_SAMPLE },
-        { "PROXIMITY", YIN_PROXIMITY }, { "DEVTICKS", YIN_DEVTICKS },
-        { "EYE_GAZE", YIN_EYE_GAZE }, { "EYE_FIXATION", YIN_EYE_FIXATION }, { "EYE_SACCADE", YIN_EYE_SACCADE },
-        { "EYE_BLINK", YIN_EYE_BLINK }, { "EYE_LEFT", YIN_EYE_LEFT }, { "EYE_RIGHT", YIN_EYE_RIGHT },
-        { "EYE_BOTH", YIN_EYE_BOTH },
-        { "TIER_UNKNOWN", YIN_TIER_UNKNOWN }, { "TIER_1", YIN_TIER_1 }, { "TIER_2", YIN_TIER_2 },
-        { "TIER_3", YIN_TIER_3 }, { "TIER_SIM", YIN_TIER_SIM },
-    };
-    PyObject *m, *arr_mod, *atexit_mod, *fn, *r;
-    size_t i;
+    PyObject *m, *arr_mod, *enum_mod, *atexit_mod, *fn, *r;
+    int e;
     yeb_fake_reset();
     m = PyModule_Create(&ysp_eye_module);
     if (!m) return NULL;
@@ -1476,6 +1509,12 @@ PyMODINIT_FUNC PyInit_eye(void) {
     EyArrayType = PyObject_GetAttrString(arr_mod, "array");
     Py_DECREF(arr_mod);
     if (!EyArrayType) goto fail;
+    /* the enums first: the results below and the error codes use them */
+    enum_mod = PyImport_ImportModule("enum");
+    if (!enum_mod) goto fail;
+    for (e = 0; e < YEB_N_ENUMS; e++)
+        if (ey_add_enum(m, enum_mod, e) < 0) { Py_DECREF(enum_mod); goto fail; }
+    Py_DECREF(enum_mod);
     EySampleType = PyStructSequence_NewType(&ey_sample_desc);
     EyEventType = PyStructSequence_NewType(&ey_event_desc);
     EyCalType = PyStructSequence_NewType(&ey_cal_desc);
@@ -1489,15 +1528,17 @@ PyMODINIT_FUNC PyInit_eye(void) {
     if (!EyTrackerType) goto fail;
     Py_INCREF(EyTrackerType);
     if (PyModule_AddObject(m, "Tracker", EyTrackerType) < 0) goto fail;
-    EyError = PyErr_NewException("ysp.eye.Error", NULL, NULL);
+    EyError = PyErr_NewExceptionWithDoc("ysp.eye.Error", "A failed call: args are (message, ErrorCode).", NULL, NULL);
     if (!EyError) goto fail;
-    EyClosed = PyErr_NewException("ysp.eye.Closed", EyError, NULL);
+    EyClosed = PyErr_NewExceptionWithDoc("ysp.eye.Closed", "The tracker is closed.", EyError, NULL);
     if (!EyClosed) goto fail;
     Py_INCREF(EyError); Py_INCREF(EyClosed);
     if (PyModule_AddObject(m, "Error", EyError) < 0 || PyModule_AddObject(m, "Closed", EyClosed) < 0) goto fail;
-    if (PyModule_AddStringConstant(m, "__version__", YEYE_VERSION_STRING) < 0) goto fail;
-    for (i = 0; i < sizeof c / sizeof c[0]; i++)
-        if (PyModule_AddIntConstant(m, c[i].name, c[i].v) < 0) goto fail;
+    /* .1: binding change 1, the enums as IntEnum members only and the stub (2026-12-14) */
+    if (PyModule_AddStringConstant(m, "__version__", YEYE_VERSION_STRING ".1") < 0) goto fail;
+    /* limits, not closed sets, so plain ints */
+    if (PyModule_AddIntConstant(m, "TEXT_MAX", YEYE_TEXT_MAX) < 0 || PyModule_AddIntConstant(m, "QUEUE", YEYE_QUEUE) < 0)
+        goto fail;
     /* every open Tracker closes at the exit: the reader stops a recording
      * and closes the tracker's file, which a process that just ends leaves
      * open on the Host PC */

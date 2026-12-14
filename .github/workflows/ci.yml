@@ -727,6 +727,39 @@ jobs:
           path: wheelhouse/*.whl
 
   # --------------------------------------------------------------------- #
+  # Type stubs (docs/bindings.md, "Type stubs"): each binding that ships   #
+  # ysp-stubs/<name>.pyi is built and installed; tools/gen_stubs.py       #
+  # regenerates the stub from the module and the template and fails on a  #
+  # difference, and mypy's stubtest checks the stub against the module    #
+  # (names, parameters from the text signatures). Add a package to the    #
+  # list when it ships a stub. Python 3.12: ast.unparse writes the stubs, #
+  # and its output may change between versions.                           #
+  # --------------------------------------------------------------------- #
+  python-stubs:
+    name: Python stubs ${{ matrix.package }}
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [ysp_eye]
+    runs-on: ubuntu-latest
+    env:
+      MOD: ${{ matrix.package }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Build and install
+        run: python -m pip install mypy==2.4.1 ./bindings/python/$MOD
+      - name: Stub up to date (regenerate and diff)
+        run: python tools/gen_stubs.py --check ysp.${MOD#ysp_}
+      # from outside the checkout: stubtest imports from the working
+      # directory first, and the installed module is the one to check
+      - name: Stub matches the module (stubtest)
+        working-directory: ${{ runner.temp }}
+        run: python -m mypy.stubtest ysp.${MOD#ysp_}
+
+  # --------------------------------------------------------------------- #
   # The shared C tables (docs/bindings.md, "Sharing one implementation   #
   # across modules"): ysp-audio and ysp-timeline, and the test consumer   #
   # bindings/python/share_test built against them, in one environment.    #
@@ -1212,7 +1245,11 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: octave-mex-bookworm
-          path: bindings/mex/ysp_*.mex*
+          # functionSignatures.json: MATLAB's tab completion, read from the
+          # MEX files' folder (Octave ignores it)
+          path: |
+            bindings/mex/ysp_*.mex*
+            bindings/mex/functionSignatures.json
 
   # --------------------------------------------------------------------- #
   # MATLAB: install MATLAB, build every MEX, and smoke-test.              #
@@ -1334,7 +1371,11 @@ jobs:
       - name: Eye tracker binding test (test_mex_eye.m)
         uses: matlab-actions/run-command@v3
         with:
-          command: cd('bindings/mex'); test_mex_eye
+          # validateFunctionSignaturesJSON prints what is wrong and returns
+          command: |
+            cd('bindings/mex'); test_mex_eye
+            out = evalc('validateFunctionSignaturesJSON(''functionSignatures.json'')');
+            if ~isempty(strtrim(out)), error('ysp:sig', 'functionSignatures.json: %s', out); end
       - name: Timeline binding test (test_mex_timeline.m)
         uses: matlab-actions/run-command@v3
         with:
@@ -1359,7 +1400,9 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: matlab-mex-linux
-          path: bindings/mex/ysp_*.mex*
+          path: |
+            bindings/mex/ysp_*.mex*
+            bindings/mex/functionSignatures.json
 
   # --------------------------------------------------------------------- #
   # ysp/screen.h: the one header with an external dependency, SDL3. The   #

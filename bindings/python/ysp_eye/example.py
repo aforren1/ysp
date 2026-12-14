@@ -16,23 +16,23 @@ import ysp.eye as ye
 
 real = "--eyelink" in sys.argv
 if real:
-    eye = ye.Tracker("eyelink", address=sys.argv[sys.argv.index("--eyelink") + 1], screen=(1920, 1080))
+    eye = ye.Tracker(ye.Backend.EYELINK, address=sys.argv[sys.argv.index("--eyelink") + 1], screen=(1920, 1080))
 else:
-    eye = ye.Tracker("eyelink", fake=True, screen=(1920, 1080), no_elevate=True)
+    eye = ye.Tracker(ye.Backend.EYELINK, fake=True, screen=(1920, 1080), no_elevate=True)
 if not eye.wait_running(10.0):
     raise SystemExit("tracker: %s" % eye.error)
 print(eye.info()["model"], eye.info()["lib"])
 
 # Calibration: the caller draws the target and polls; the tracker decides.
-eye.cal_start("calibrate")
+eye.cal_start(ye.CalWhat.CALIBRATE)
 seen = 0
 while True:
     c = eye.cal_poll()
-    if c.state == ye.CAL_RESULT:
+    if c.state == ye.CalState.RESULT:
         print("calibration result:", c.message or c.result)
         eye.cal_accept()              # keep; cal_stop() discards
-    elif c.state in (ye.CAL_DONE, ye.CAL_FAILED, ye.CAL_ABORTED):
-        print("calibration:", c.state_name)
+    elif c.state in (ye.CalState.DONE, ye.CalState.FAILED, ye.CalState.ABORTED):
+        print("calibration:", c.state.name)
         break
     elif c.visible and c.target_seq != seen:
         seen = c.target_seq
@@ -49,7 +49,7 @@ for trial in range(3):
     end = onset + 0.5
     while ye.now() < end:
         s = eye.newest()              # about 0.13 us: call it every frame
-        if s is not None and s.flags & ye.LEFT:
+        if s is not None and s.flags & ye.SampleFlag.LEFT:
             pass                      # gaze-contingent drawing uses s.x_left, s.y_left here
         time.sleep(0.016)
     print("trial", trial + 1, "last gaze", None if s is None else (round(s.x_left), round(s.y_left)))

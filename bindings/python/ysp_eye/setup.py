@@ -45,10 +45,15 @@ ext = Extension(
     extra_link_args=extra_link_args,
 )
 
-# Metadata lives in pyproject.toml only; this call carries the extension and
-# the abi3 wheel tag.
+# Metadata lives in pyproject.toml only; this call carries the extension, the
+# type stub (tools/gen_stubs.py) and the abi3 wheel tag. The stub goes to
+# ysp-stubs/, PEP 561's stub-only layout, not beside the module: there a
+# type checker reads it only with ysp/py.typed, a file every ysp-* wheel
+# would ship and the first uninstall would remove for all of them
+# (docs/bindings.md, "Type stubs").
 setup(
     ext_modules=[ext],
-    packages=[],
+    packages=["ysp-stubs"],
+    package_data={"ysp-stubs": ["eye.pyi"]},
     options={"bdist_wheel": {"py_limited_api": "cp310"}},
 )

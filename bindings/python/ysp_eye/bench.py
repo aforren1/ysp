@@ -22,7 +22,7 @@ def main():
     n = int(sys.argv[1]) if len(sys.argv) > 1 else 1_000_000
     runs = int(sys.argv[2]) if len(sys.argv) > 2 else 5
     ye.fake_reset(rate_hz=2000)
-    with ye.Tracker("eyelink", fake=True, screen=(1920, 1080), no_elevate=True) as eye:
+    with ye.Tracker(ye.Backend.EYELINK, fake=True, screen=(1920, 1080), no_elevate=True) as eye:
         if not eye.wait_running(5.0):
             raise SystemExit(eye.error)
         eye.record_start()

@@ -1,0 +1,467 @@
+{
+  "_schemaVersion": "1.0.0",
+  "ysp_eye": {
+    "inputs": [
+      {
+        "mutuallyExclusiveGroup": [
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'version','now','constants','fake_state','fake_messages'}"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'fake_reset'}"
+              ]
+            },
+            {
+              "name": "settings",
+              "kind": "ordered",
+              "type": "struct"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'fake_set'}"
+              ]
+            },
+            {
+              "name": "settings",
+              "kind": "required",
+              "type": "struct"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'open'}"
+              ]
+            },
+            {
+              "name": "desc",
+              "kind": "required",
+              "type": "struct"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'close','newest','newest_row','cal_poll','pending','clear','record_state','cal_accept','cal_stop','state','error','stats','info','source'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'samples','events'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "max",
+              "kind": "ordered",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'wait'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "timeout",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            },
+            {
+              "name": "max",
+              "kind": "ordered",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'wait_running'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "timeout",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'record_start','record_stop','file_close'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "timeout",
+              "kind": "ordered",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'mark'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "text",
+              "kind": "required",
+              "type": "char"
+            },
+            {
+              "name": "t",
+              "kind": "ordered",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'command'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "text",
+              "kind": "required",
+              "type": "char"
+            },
+            {
+              "name": "timeout",
+              "kind": "ordered",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'file_open'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "name",
+              "kind": "required",
+              "type": "char"
+            },
+            {
+              "name": "timeout",
+              "kind": "ordered",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'file_receive'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "src",
+              "kind": "required",
+              "type": "char"
+            },
+            {
+              "name": "dest",
+              "kind": "required",
+              "type": "char"
+            },
+            {
+              "name": "timeout",
+              "kind": "ordered",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'cal_start'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "what",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'calibrate','validate','drift'}"
+              ]
+            },
+            {
+              "name": "x",
+              "kind": "ordered",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            },
+            {
+              "name": "y",
+              "kind": "ordered",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'cal_key'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "key",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'map_time'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "dev_ns",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'mouse_feed'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "x",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            },
+            {
+              "name": "y",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            },
+            {
+              "name": "t",
+              "kind": "ordered",
+              "type": "numeric"
+            },
+            {
+              "name": "state",
+              "kind": "ordered",
+              "type": [
+                "char",
+                "choices={'blink','lost'}"
+              ]
+            }
+          ]
+        ]
+      }
+    ],
+    "description": "Eye trackers on the ysp_rt clock (ysp/eye.h). An enum argument is its name."
+  }
+}

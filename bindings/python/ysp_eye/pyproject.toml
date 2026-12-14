@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ysp-eye"
-version = "0.2.0"  # ysp/eye.h v0.2.0; tests/test_eye.py checks it against __version__
+version = "0.2.0.1"  # ysp/eye.h v0.2.0, binding change 1 (enums as IntEnum members only, ysp/eye.pyi); tests/test_eye.py checks it against __version__
 description = "Eye trackers (EyeLink, Pupil Labs Neon, Pupil Labs Core, a mouse emulation) on the ysp_rt clock: newest sample, stream, events, marks, recording, calibration"
 readme = "README.md"
 requires-python = ">=3.10"

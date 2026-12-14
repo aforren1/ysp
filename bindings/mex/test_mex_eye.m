@@ -13,10 +13,14 @@ function test_mex_eye()
     addpath(here);
     [bv, hv] = ysp_eye('version');
     fprintf('ysp_eye %s (ysp/eye.h %s)\n', bv, hv);
+    % 'constants' holds only the numbers of the numeric arrays (2.0.0), one
+    % struct per set, named as ysp.eye's classes
     c = ysp_eye('constants');
-    check(c.EYELINK == 1 && c.RUNNING == 2 && c.CAL_RESULT == 7 && c.KIND_EYE == 6 && c.EYE_FIXATION == 1 && ...
-          c.EYE_SACCADE == 2 && c.DEVTICKS == 16, 'constants');
-    check(strcmp(ysp_eye('strerror', c.ERR_NA), 'not applicable to this tracker'), 'strerror');
+    check(c.Kind.EYE == 6 && c.EyeControl.FIXATION == 1 && c.EyeControl.SACCADE == 2 && c.EventFlag.DEVTICKS == 16 && ...
+          c.SampleFlag.LEFT == 1 && c.SampleFlag.RIGHT == 2 && c.EventType.PRESS == 1 && c.Eye.BOTH == 2 && ...
+          c.Tier.SIM == 4 && c.EventMods.ONLINE == 1, 'constants');
+    check(isequal(sort(fieldnames(c))', sort({'Eye', 'SampleFlag', 'Kind', 'EventType', 'EventFlag', 'EyeControl', ...
+          'EventMods', 'Tier'})), 'constants: the array sets only');
     t0 = ysp_eye('now');
     check(t0 > 0 && abs(ysp_eye('now') - t0) < 1, 'now');
 
@@ -25,23 +29,28 @@ function test_mex_eye()
     expect_error('ysp_eye:arg', @() ysp_eye('open', struct('backend', 'tobii')));
     expect_error('ysp_eye:arg', @() ysp_eye('open', struct('backend', 'eyelink', 'fake', true, 'device', 0)));
     expect_error('ysp_eye:arg', @() ysp_eye('open', struct('backend', 'eyelink', 'fake', true, 'stream', 1000)));
-    expect_error('ysp_eye:arg', @() ysp_eye('open', struct('backend', 'neon', 'fake', true)));
+    expect_error('ysp_eye:arg', @() ysp_eye('open', struct('backend', 'pupil_neon', 'fake', true)));
+    % an enum is its name only (2.0.0): no number, no second name
+    expect_error('ysp_eye:arg', @() ysp_eye('open', struct('backend', 1, 'fake', true)));
+    expect_error('ysp_eye:arg', @() ysp_eye('open', struct('backend', 'neon')));
+    expect_error('ysp_eye:arg', @() ysp_eye('open', struct('backend', 'eyelink', 'fake', true, 'clock', 0)));
+    expect_error('ysp_eye:arg', @() ysp_eye('open', struct('backend', 'eyelink', 'fake', true, 'msg_offset', 'texts')));
     expect_error('ysp_eye:arg', @() ysp_eye('open', struct('backend', 'eyelink', 'fake', true, 'probe', -1)));
     expect_error('ysp_eye:arg', @() ysp_eye('open', struct('backend', 'eyelink', 'colour', 1)));
-    expect_error('ysp_eye:open', @() ysp_eye('open', struct('backend', 'neon')));   % no address
+    expect_error('ysp_eye:open', @() ysp_eye('open', struct('backend', 'pupil_neon')));   % no address
     expect_error('ysp_eye:open', @() ysp_eye('open', struct('backend', 'eyelink', 'fake', true, 'serial', 'SN-1')));   % EyeLink reports no serial (1.1.0)
 
     % ---- open, RUNNING, info ----
-    h = open_fake(struct());
+    h = open_fake(struct('clock', 'SDK', 'msg_offset', 'Text'));   % names in any case
     check(ysp_eye('wait_running', h, 3), 'RUNNING: %s', ysp_eye('error', h));
-    [st, sn] = ysp_eye('state', h);
-    check(st == c.RUNNING && strcmp(sn, 'running'), 'state');
+    check(strcmp(ysp_eye('state', h), 'running'), 'state');
     info = ysp_eye('info', h);
-    check(info.units == c.UNITS_SCREEN_PX && info.calibration && info.fake && info.backend == c.EYELINK, 'info');
+    check(strcmp(info.units, 'screen_px') && info.calibration && info.fake && strcmp(info.backend, 'eyelink'), 'info');
+    check(~isfield(info, 'backend_name') && isempty(info.eyes), 'info: no *_name; eyes empty until the recording');
     check(ischar(info.serial) && isempty(info.serial), 'info.serial (1.1.0): libeyelink_core reports none');
     check(numel(info.lib) >= 4 && strcmp(info.lib(end-3:end), 'fake'), 'info.lib: %s', info.lib);
     src = ysp_eye('source', h);
-    check(src.tier == c.TIER_UNKNOWN, 'source');
+    check(strcmp(src.tier, 'unknown') && strcmp(src.kind, 'eye') && islogical(src.partial), 'source');
     expect_error('ysp_eye:open', @() open_fake(struct()));   % one EyeLink connection
     expect_error('ysp_eye:busy', @() ysp_eye('fake_reset'));   % a tracker is open on the fake
     check(ysp_eye('wait_running', h, Inf), 'wait_running with Inf');
@@ -51,15 +60,14 @@ function test_mex_eye()
     % ---- newest and the stream ----
     check(isempty(ysp_eye('newest_row', h)) && isempty(ysp_eye('newest', h)), 'no samples before the recording');
     ysp_eye('record_start', h);
-    [r, rn] = ysp_eye('record_state', h);
-    check(r == c.RECORD_ON && strcmp(rn, 'ON'), 'record_state: %s', rn);
+    check(strcmp(ysp_eye('record_state', h), 'on'), 'record_state: %s', ysp_eye('record_state', h));
     check(wait_until(@() ~isempty(ysp_eye('newest_row', h)), 3), 'a sample');
     pause(0.5);
     g = ysp_eye('newest_row', h);
     check(numel(g) == 14, 'newest_row: 14 values');
     % the fake's gaze encodes its own time: a torn copy shows
     check(g(4) == g(2) + 1 && g(5) == g(3) + 2, 'newest_row: right = left + (1, 2)');
-    check(bitand(g(13), c.LEFT) > 0 && bitand(g(13), c.RIGHT) > 0, 'flags: both eyes');
+    check(bitand(g(13), c.SampleFlag.LEFT) > 0 && bitand(g(13), c.SampleFlag.RIGHT) > 0, 'flags: both eyes');
     check(ysp_eye('now') - g(1) >= 0 && ysp_eye('now') - g(1) < 0.1, 'newest_row: t is recent');
     s = ysp_eye('newest', h);
     check(isa(s.t_ns, 'int64') && isa(s.dev_ns, 'int64') && abs(double(s.t_ns) / 1e9 - s.t) < 1e-6, 'newest: t_ns');
@@ -86,6 +94,8 @@ function test_mex_eye()
     check(isempty(getfield(ysp_eye('samples', h), 't')), 'samples: drained');
     stats = ysp_eye('stats', h);
     check(stats.stream_dropped == 0 && stats.samples >= m && stats.stream_capacity == 16384, 'stats');
+    check(strcmp(stats.state, 'running') && strcmp(stats.record, 'off') && strcmp(stats.last_result, 'ok') && ...
+          ~isfield(stats, 'state_name') && ~isfield(stats, 'record_name'), 'stats: names');
 
     % ---- events ----
     % the recordings above queued events; the fake sends none while it does not record
@@ -97,9 +107,9 @@ function test_mex_eye()
     t1 = tic;
     % the recording starts anywhere in the fake's 250 ms fixation and
     % saccade cycle: wait for a whole fixation and a saccade's end
-    while toc(t1) < 3 && ~(any([ev.type] == c.PRESS & [ev.control] == c.EYE_FIXATION) && ...
-                           any([ev.type] == c.RELEASE & [ev.control] == c.EYE_FIXATION) && ...
-                           any([ev.type] == c.RELEASE & [ev.control] == c.EYE_SACCADE))
+    while toc(t1) < 3 && ~(any([ev.type] == c.EventType.PRESS & [ev.control] == c.EyeControl.FIXATION) && ...
+                           any([ev.type] == c.EventType.RELEASE & [ev.control] == c.EyeControl.FIXATION) && ...
+                           any([ev.type] == c.EventType.RELEASE & [ev.control] == c.EyeControl.SACCADE))
         ev = [ev, ysp_eye('wait', h, 0.2)]; %#ok<AGROW>
     end
     ysp_eye('record_stop', h);
@@ -107,10 +117,10 @@ function test_mex_eye()
     names = fieldnames(ev);
     check(isequal(names', {'t', 't_ns', 'device', 'control', 'code', 'mods', 'kind', 'type', 'flags', 'stamp', ...
                            'unc', 'x', 'y', 'value', 'aux', 'ticks'}), 'event field order');
-    check(all([ev.kind] == c.KIND_EYE) && all([ev.device] == 1) && all(bitand([ev.flags], c.DEVTICKS) > 0), ...
+    check(all([ev.kind] == c.Kind.EYE) && all([ev.device] == 1) && all(bitand([ev.flags], c.EventFlag.DEVTICKS) > 0), ...
           'event fields');
-    check(any([ev.control] == c.EYE_FIXATION & [ev.type] == c.PRESS) && ...
-          any([ev.control] == c.EYE_FIXATION & [ev.type] == c.RELEASE), 'fixation start and end');
+    check(any([ev.control] == c.EyeControl.FIXATION & [ev.type] == c.EventType.PRESS) && ...
+          any([ev.control] == c.EyeControl.FIXATION & [ev.type] == c.EventType.RELEASE), 'fixation start and end');
     check(ysp_eye('clear', h) >= 0 && ysp_eye('pending', h) == 0, 'clear');
 
     % ---- marks ----
@@ -135,7 +145,7 @@ function test_mex_eye()
     check(strcmp(ysp_eye('command', h, 'x = 1'), 'ok x = 1'), 'command');
     expect_error('ysp_eye:tracker', @() ysp_eye('command', h, 'bad thing'));
     check(isempty(ysp_eye('command', h, 'y = 2', 0)), 'command queued');
-    check(wait_until(@() getfield(ysp_eye('stats', h), 'last_result') == c.OK, 2), 'queued command done');
+    check(wait_until(@() strcmp(getfield(ysp_eye('stats', h), 'last_result'), 'ok'), 2), 'queued command done');
     expect_error('ysp_eye:arg', @() ysp_eye('file_open', h, 'toolongname.edf'));
     ysp_eye('file_open', h, 'S01.edf');
     check(getfield(ysp_eye('fake_state'), 'file_open') == 1, 'file open');
@@ -149,24 +159,27 @@ function test_mex_eye()
 
     % ---- calibration: a poll loop to RESULT, then keep or discard ----
     expect_error('ysp_eye:arg', @() ysp_eye('cal_start', h, 'dance'));
-    [cr, targets] = cal_run(h, c, 'calibrate', 0, 0, true);
-    check(cr.state == c.CAL_RESULT && strcmp(cr.state_name, 'RESULT') && cr.result == 0, 'calibrate: RESULT');
+    expect_error('ysp_eye:arg', @() ysp_eye('cal_start', h, 1));   % a name only (2.0.0)
+    cr = ysp_eye('cal_poll', h);
+    check(strcmp(cr.state, 'idle') && isempty(cr.what) && ~isfield(cr, 'state_name'), 'cal_poll before cal_start');
+    [cr, targets] = cal_run(h, 'calibrate', 0, 0, true);
+    check(strcmp(cr.state, 'result') && strcmp(cr.what, 'calibrate') && cr.result == 0, 'calibrate: RESULT');
     check(size(targets, 1) == 5 && any(targets(:, 1) == 960 & targets(:, 2) == 540), 'calibrate: 5 targets');
     fs = ysp_eye('fake_state');
     check(fs.accepts == 5 && fs.cal_applied == 0, 'calibrate: nothing applied before the keep');
     ysp_eye('cal_accept', h);   % keep: Enter at the result screen
-    check(cal_next(h, c.CAL_RESULT).state == c.CAL_DONE && getfield(ysp_eye('fake_state'), 'cal_applied') == 1, 'keep');
-    [cr, targets] = cal_run(h, c, 'validate', 0, 0, true);
-    check(cr.state == c.CAL_RESULT && size(targets, 1) == 5 && abs(cr.err_mean - 0.35) < 1e-6 && ...
+    check(strcmp(cal_next(h, 'result').state, 'done') && getfield(ysp_eye('fake_state'), 'cal_applied') == 1, 'keep');
+    [cr, targets] = cal_run(h, 'validate', 0, 0, true);
+    check(strcmp(cr.state, 'result') && size(targets, 1) == 5 && abs(cr.err_mean - 0.35) < 1e-6 && ...
           abs(cr.err_max - 0.81) < 1e-6 && ~isempty(strfind(cr.message, 'GOOD')), 'validate: RESULT'); %#ok<STREMP>
     ysp_eye('cal_stop', h);   % discard: Escape
-    check(cal_next(h, c.CAL_RESULT).state == c.CAL_ABORTED && getfield(ysp_eye('fake_state'), 'cal_discards') == 1, 'discard');
-    [cr, targets] = cal_run(h, c, 'drift', 960, 540, true);
-    check(cr.state == c.CAL_RESULT && isequal(targets, [960 540]) && abs(cr.err_mean - 0.11) < 1e-6, 'drift');
+    check(strcmp(cal_next(h, 'result').state, 'aborted') && getfield(ysp_eye('fake_state'), 'cal_discards') == 1, 'discard');
+    [cr, targets] = cal_run(h, 'Drift', 960, 540, true);
+    check(strcmp(cr.state, 'result') && isequal(targets, [960 540]) && abs(cr.err_mean - 0.11) < 1e-6, 'drift');
     ysp_eye('cal_accept', h);
-    check(cal_next(h, c.CAL_RESULT).state == c.CAL_DONE && getfield(ysp_eye('fake_state'), 'applies') == 1, 'drift: applied');
-    [cr, targets] = cal_run(h, c, c.CAL_CALIBRATE, 0, 0, false);
-    check(cr.state == c.CAL_ABORTED && cr.result == 27 && size(targets, 1) == 2, 'cal_stop at a target');
+    check(strcmp(cal_next(h, 'result').state, 'done') && getfield(ysp_eye('fake_state'), 'applies') == 1, 'drift: applied');
+    [cr, targets] = cal_run(h, 'CALIBRATE', 0, 0, false);
+    check(strcmp(cr.state, 'aborted') && cr.result == 27 && size(targets, 1) == 2, 'cal_stop at a target');
     expect_error('ysp_eye:arg', @() ysp_eye('cal_key', h, 0));
 
     % ---- map_time ----
@@ -178,8 +191,8 @@ function test_mex_eye()
 
     % ---- LOST and back ----
     ysp_eye('fake_set', struct('link_down', 1));
-    check(wait_until(@() ysp_eye('state', h) == c.LOST, 2), 'LOST');
-    check(ysp_eye('record_state', h) == c.RECORD_OFF, 'LOST: recording off');
+    check(wait_until(@() strcmp(ysp_eye('state', h), 'lost'), 2), 'LOST');
+    check(strcmp(ysp_eye('record_state', h), 'off'), 'LOST: recording off');
     expect_error('ysp_eye:state', @() ysp_eye('record_start', h, 0.5));
     ysp_eye('fake_set', struct('link_down', 0));
     check(ysp_eye('wait_running', h, 3), 'back: %s', ysp_eye('error', h));
@@ -197,21 +210,21 @@ function test_mex_eye()
     % ---- not running, FAILED ----
     ysp_eye('fake_reset', struct('link_down', 1));
     h = open_fake(struct());
-    check(~ysp_eye('wait_running', h, 0.3) && ysp_eye('state', h) == c.OPENING, 'not running: OPENING');
+    check(~ysp_eye('wait_running', h, 0.3) && strcmp(ysp_eye('state', h), 'opening'), 'not running: OPENING');
     ysp_eye('close', h);
     fs = ysp_eye('fake_state');
     check(fs.open_calls >= 1 && fs.open_calls == fs.closes, 'every failed open closed');
     ysp_eye('fake_reset', struct('wrong_link', 1));
     h = open_fake(struct());
     expect_error('ysp_eye:failed', @() ysp_eye('wait_running', h, 3));
-    check(ysp_eye('state', h) == c.FAILED, 'FAILED');
+    check(strcmp(ysp_eye('state', h), 'failed'), 'FAILED');
     ysp_eye('close', h);
 
     % ---- close during OPENING: waits for the connect, then closes its link ----
     ysp_eye('fake_reset', struct('open_block_ms', 600));
     h = open_fake(struct());
     pause(0.1);
-    check(ysp_eye('state', h) == c.OPENING, 'OPENING');
+    check(strcmp(ysp_eye('state', h), 'opening'), 'OPENING');
     t1 = tic;
     ysp_eye('close', h);
     dt = toc(t1);
@@ -229,8 +242,11 @@ function test_mex_eye()
                                'mouse', struct('offset_x', 30, 'offset_y', -20, 'clock_offset', -5)));
     check(ysp_eye('wait_running', h, 2), 'mouse: RUNNING: %s', ysp_eye('error', h));
     info = ysp_eye('info', h);
-    check(info.backend == c.MOUSE && info.rate_hz == 1000 && info.units == c.UNITS_SCREEN_PX, 'mouse: info');
-    check(getfield(ysp_eye('source', h), 'tier') == c.TIER_SIM, 'mouse: tier SIM');
+    check(strcmp(info.backend, 'mouse') && info.rate_hz == 1000 && strcmp(info.units, 'screen_px') && ...
+          strcmp(info.eyes, 'both') && strcmp(info.pupil_unit, 'mm'), 'mouse: info');
+    check(strcmp(getfield(ysp_eye('source', h), 'tier'), 'sim'), 'mouse: tier SIM');
+    expect_error('ysp_eye:arg', @() ysp_eye('mouse_feed', h, 1, 1, [], 'blinks'));
+    expect_error('ysp_eye:arg', @() ysp_eye('mouse_feed', h, 1, 1, [], 1));
     ysp_eye('mouse_feed', h, 100, 200);
     pause(0.1);
     g = ysp_eye('newest_row', h);
@@ -243,12 +259,12 @@ function test_mex_eye()
     ysp_eye('mouse_feed', h, 100, 200);
     pause(0.05);
     ev = ysp_eye('events', h);
-    check(sum([ev.control] == c.EYE_BLINK) == 2, 'mouse: a blink, its start and end');
+    check(sum([ev.control] == c.EyeControl.BLINK) == 2, 'mouse: a blink, its start and end');
     % the calibration: look at each target for 150 ms, then accept it
     ysp_eye('cal_start', h, 'calibrate');
     seen = 0; n = 0; t1 = tic;
     cr = ysp_eye('cal_poll', h);
-    while cr.state ~= c.CAL_RESULT && cr.state ~= c.CAL_FAILED && toc(t1) < 10
+    while ~any(strcmp(cr.state, {'result', 'failed'})) && toc(t1) < 10
         if cr.visible && cr.target_seq ~= seen
             seen = cr.target_seq; n = n + 1;
             ysp_eye('mouse_feed', h, cr.x, cr.y);
@@ -258,14 +274,36 @@ function test_mex_eye()
         pause(0.002);
         cr = ysp_eye('cal_poll', h);
     end
-    check(cr.state == c.CAL_RESULT && cr.result == 0 && cr.err_max < 0.01 && n == 9, 'mouse: calibration %s', cr.message);
+    check(strcmp(cr.state, 'result') && cr.result == 0 && cr.err_max < 0.01 && n == 9, 'mouse: calibration %s', cr.message);
     ysp_eye('cal_accept', h);
-    check(cal_next(h, c.CAL_RESULT).state == c.CAL_DONE, 'mouse: kept');
+    check(strcmp(cal_next(h, 'result').state, 'done'), 'mouse: kept');
     ysp_eye('mouse_feed', h, 300, 300);
     pause(0.05);
     g = ysp_eye('newest_row', h);
     check(g(2) == 300 && g(3) == 300, 'mouse: the offset corrected');
     check(strcmp(ysp_eye('command', h, 'x = 1'), 'ignored by the mouse emulation'), 'mouse: command');
+    % ---- functionSignatures.json (MATLAB's tab completion) matches the MEX ----
+    txt = fileread(fullfile(here, 'functionSignatures.json'));
+    jsondecode(txt);   % parses
+    tok = regexp(txt, '"name": "command",\s*"kind": "required",\s*"type": \[\s*"char",\s*"choices=\{([^}]*)\}"', 'tokens');
+    cmds = {};
+    for i = 1:numel(tok), cmds = [cmds, choices(tok{i}{1})]; end %#ok<AGROW>
+    check(numel(cmds) == 37 && numel(unique(cmds)) == numel(cmds), 'signatures: %d commands', numel(cmds));
+    for i = 1:numel(cmds)
+        try
+            ysp_eye(cmds{i});
+        catch e
+            check(isempty(strfind(e.message, 'unknown command')), 'signatures: %s is a command', cmds{i}); %#ok<STREMP>
+        end
+    end
+    % the choices are the table's names: the MEX's own refusal lists them
+    what = regexp(txt, '"name": "what",\s*"kind": "required",\s*"type": \[\s*"char",\s*"choices=\{([^}]*)\}"', 'tokens', 'once');
+    try, ysp_eye('cal_start', h, 'x'); catch e, msg = e.message; end
+    check(isequal(choices(what{1}), choices(msg(strfind(msg, 'one of'):end))), 'signatures: cal_start choices (%s)', msg);
+    st = regexp(txt, '"name": "state",\s*"kind": "ordered",\s*"type": \[\s*"char",\s*"choices=\{([^}]*)\}"', 'tokens', 'once');
+    try, ysp_eye('mouse_feed', h, 1, 1, [], 'x'); catch e, msg = e.message; end
+    check(isequal(choices(st{1}), choices(msg)), ...
+          'signatures: mouse_feed choices (%s)', msg);
     expect_error('ysp_eye:na', @() ysp_eye('file_open', h, 'S01'));
     ysp_eye('close', h);
     expect_error('ysp_eye:handle', @() ysp_eye('mouse_feed', h, 1, 1));
@@ -298,12 +336,17 @@ function test_mex_eye()
 end
 
 function h = open_fake(d)
-    d.backend = 'eyelink';
+    d.backend = 'EyeLink';
     d.fake = true;
     d.screen = [1920 1080];
     d.no_elevate = true;
     d.retry = 0.1;
     h = ysp_eye('open', d);
+end
+
+function c = choices(list)
+    % "'a','b'" to {'a', 'b'}
+    c = cellfun(@(t) t{1}, regexp(list, '''([a-z_]+)''', 'tokens'), 'UniformOutput', false);
 end
 
 function ok = wait_until(f, timeout)
@@ -315,16 +358,16 @@ function ok = wait_until(f, timeout)
     end
 end
 
-function [cr, targets] = cal_run(h, c, what, x, y, accept_all)
+function [cr, targets] = cal_run(h, what, x, y, accept_all)
     ysp_eye('cal_start', h, what, x, y);
     cr = ysp_eye('cal_poll', h);
-    check(any(cr.state == [c.CAL_STARTING c.CAL_SETUP c.CAL_TARGET]), 'cal_start: %s', cr.state_name);
+    check(any(strcmp(cr.state, {'starting', 'setup', 'target'})), 'cal_start: %s', cr.state);
     seen = 0;
     targets = zeros(0, 2);
     t = tic;
     while toc(t) < 3
         cr = ysp_eye('cal_poll', h);
-        if any(cr.state == [c.CAL_RESULT c.CAL_DONE c.CAL_FAILED c.CAL_ABORTED])
+        if any(strcmp(cr.state, {'result', 'done', 'failed', 'aborted'}))
             return;
         end
         if cr.visible && cr.target_seq ~= seen
@@ -338,13 +381,13 @@ function [cr, targets] = cal_run(h, c, what, x, y, accept_all)
         end
         pause(0.002);
     end
-    error('test_mex_eye:fail', 'FAIL: the calibration did not end (%s)', cr.state_name);
+    error('test_mex_eye:fail', 'FAIL: the calibration did not end (%s)', cr.state);
 end
 
 function cr = cal_next(h, state)
     t = tic;
     cr = ysp_eye('cal_poll', h);
-    while cr.state == state && toc(t) < 1
+    while strcmp(cr.state, state) && toc(t) < 1
         pause(0.001);
         cr = ysp_eye('cal_poll', h);
     end

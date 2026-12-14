@@ -15,6 +15,8 @@ include include/ysp/input.h
 include include/eye_fake_eyelink.h
 include ysp_eye_ext.c
 include ysp_eye_bind.h
+include ysp-stubs/eye.pyi
+include eye.pyi.in
 include example.py
 include bench.py
 recursive-include tests *.py

@@ -627,6 +627,16 @@ measurements and the plan for a share table with ysp-vis are in
 [docs/bindings.md](bindings.md#eye-trackers-yspeye-ysp_eye). In short:
 
 - Every time is seconds; `t_ns` and `dev_ns` are the exact ns beside.
+- An enum has one spelling ([bindings.md](bindings.md#one-way-enums),
+  "One way"). Python: an `enum.IntEnum` or `IntFlag` member in
+  (`Tracker(ye.Backend.EYELINK)`; a name or a bare int raises
+  `TypeError`) and out (`eye.state is ye.State.RUNNING`). MEX: the
+  lower-case name in and out (`'eyelink'`, `'running'`). Both come from
+  one table in `ysp_eye_bind.h`. The numeric columns and the event fields
+  stay numbers. The Python wheel ships a type stub
+  (`ysp-stubs/eye.pyi`); MATLAB gets tab completion from
+  `bindings/mex/functionSignatures.json`. `ysp-eye` 0.2.0.1 and MEX
+  `ysp_eye` 2.0.0 (2026-12-14).
 - `newest()` costs 126.9 ns from CPython 3.12 (i5-14500, Linux; the C
   call is 6.6 ns), so the frame loop calls it each frame. MEX has a
   1 x 14 row (`'newest_row'`) for the frame loop and a struct.
@@ -642,7 +652,7 @@ measurements and the plan for a share table with ysp-vis are in
 - The fake libeyelink_core is compiled into both, so their tests run on
   CI with no tracker and no vendor kit. The Python tests also run the
   Neon and Core mocks of `tests/eye`.
-- The mouse emulation: backend `"mouse"`, its knobs as one `mouse=` dict
+- The mouse emulation: `Backend.MOUSE` (MEX `'mouse'`), its knobs as one `mouse=` dict
   (MEX: a `mouse` struct; times in seconds), and `mouse_feed(x, y, t,
   blink=, lost=)` (MEX: `'mouse_feed'`). `test_eye_mouse.py` (8 tests)
   and a block of `test_mex_eye.m` run it.
@@ -742,6 +752,18 @@ that reports none), `pupil-46` (a 64-character `desc.serial` cut) killed
 by `pupil`. The anchor of `eye-41` moved; killed. `pupil-47` (`yeye_info` left at the last good unit at FAILED) killed by `pupil_live`.
 `ysp-eye` 0.2.0: 34 Python tests pass (CPython 3.12, the fake and both
 mocks).
+
+Bindings, 2026-12-14 (`ysp-eye` 0.2.0.1, MEX `ysp_eye` 2.0.0: the enums
+as members and names, the stub; ysp/eye.h unchanged): 56 Python tests
+pass on CPython 3.10, 3.12 and 3.14 (the fake and both mocks); mypy's
+stubtest finds no issue; `test_mex_eye.m` passes 158 checks in Octave
+7.3 (Linux desktop; MATLAB not run here). `Tracker.newest()` with
+`Sample.flags` a `SampleFlag` member: 201.2 and 199.4 ns against 201.4
+and 204.0 ns before the change (i5-14500, Linux 6.11.5 liquorix,
+CPython 3.12.14 from uv, `bench.py` 1,000,000 calls x 5 runs, the two
+builds run in turn twice, load average 0.17): no cost measured. Both are
+above the 126.9 ns of 2026-12-13; the cause (the interpreter's build, the
+CPU's clock) was not looked into.
 
 The EyeLink part, 51 mutants, `-j 2`, 861 s (2026-12-13, after the
 review's fixes): 50 killed, `eye-51` (`yeye_newest()` without its bound)
