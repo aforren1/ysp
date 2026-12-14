@@ -987,7 +987,7 @@ static void park_join(void) {
     CHECKF(LDI(&g_park_rc) == YEYE_OK, "the parked feed: %d", LDI(&g_park_rc));
 }
 
-static double g_park_close_ms = 0.0;
+static double g_park_close_ms = 0.0, g_open_claim_ms = 0.0;
 
 static void test_park(void) {
     yeye_desc d;
@@ -1295,6 +1295,53 @@ static void test_slow_drag(void) {
     }
 }
 
+/* A claim held across an open (a feeder that took it and has not yet
+ * read the gate): the open neither clears nor waits for it, and no second
+ * feeder gets in until the holder gives it back. */
+static void test_open_claim(void) {
+    yeye_desc d;
+    yeye_mouse_desc m;
+    int64_t t0;
+    double ms;
+    CHECK(yeye__ld(&g_e.feed_gate) == 0u && g_e.feed_claim == 0);   /* closed */
+    CHECK(yeye__xchg(&g_e.feed_claim, 1) == 0);                      /* feeder A */
+    mdesc(&d, &m);
+    t0 = yrt_now_ns();
+    CHECK(open_manual(&d));
+    ms = (double)(yrt_now_ns() - t0) / 1e6;
+    CHECK(g_e.feed_claim == 1);
+    CHECK(yeye_mouse_feed(&g_e, 50, 50, 0, 0) == YEYE_ERR_BUSY);    /* feeder B */
+    CHECK(yeye__ld(&g_e.feed_gate) == 1u);                          /* what A reads */
+    (void)yeye__xchg(&g_e.feed_claim, 0);
+    CHECK(yeye_mouse_feed(&g_e, 60, 60, T0, 0) == YEYE_OK);
+    run_to(T0 + YRT_MS(5), YRT_US(500));
+    CHECK(sample_at(T0 + YRT_MS(5)) && sample_at(T0 + YRT_MS(5))->x[0] == 60.0f);
+    yeye_close(&g_e);
+    g_open_claim_ms = ms;
+}
+
+/* A reconnect at the time of the last sample sent: the next sample one
+ * period after it, not 1 ns. */
+static void test_reconnect_spacing(void) {
+    yeye_desc d;
+    yeye_mouse_desc m;
+    yeye_info info;
+    int i, close_steps = 0;
+    mdesc(&d, &m);
+    CHECK(open_manual(&d));
+    CHECK(yeye_mouse_feed(&g_e, 10, 10, T0, 0) == YEYE_OK);
+    run_to(T0 + YRT_MS(100), YRT_US(500));
+    CHECK(yeye__mb_of(&g_e)->dev_sent == T0 + YRT_MS(100));
+    yeye__mb_disconnect(&g_e, 0);
+    CHECK(yeye__mb_connect(&g_e, &info) == YEYE_OK);
+    run_to(T0 + YRT_MS(110), YRT_US(500));
+    for (i = 1; i < g_ns; i++)
+        if (g_s[i].dev_ns - g_s[i - 1].dev_ns < YRT_MS(1)) close_steps++;
+    CHECKF(close_steps == 0 && sample_at(T0 + YRT_MS(101)) && !sample_at(T0 + YRT_MS(100) + 1),
+           "%d steps under a period", close_steps);
+    yeye_close(&g_e);
+}
+
 /* --- the reader's item cap ---------------------------------------------------------------- */
 
 /* A blink's first sample makes 3 items: the reader stops short of a cap it
@@ -1457,9 +1504,12 @@ int main(int argc, char** argv) {
     test_cal_latency();
     test_reconnect();
     test_cap();
+    test_open_claim();
+    test_reconnect_spacing();
     test_slow_drag();
     printf("slow drag at 30 Hz feeds, 20.8 deg/s: %d saccades with the 20 ms window, 0 with 100 ms\n", g_drag_sacc_20ms);
-    printf("close with a parked feed: %.1f ms (the feed released after 50 ms)\n", g_park_close_ms);
+    printf("close with a parked feed: %.1f ms (the feed released after 50 ms); open with a held claim: %.1f ms to "
+           "RUNNING, the claim left held\n", g_park_close_ms, g_open_claim_ms);
     printf("fit with +100 ppm and a -900 s offset (test clock): worst %.1f ns after 10 s, %.1f ns before; fitted %.4f ppm\n",
            g_fit_err_ns, g_fit_err_early_ns, g_fit_ppm);
     if (do_measure) measure();

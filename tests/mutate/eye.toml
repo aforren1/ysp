@@ -1065,7 +1065,9 @@ name = "a reconnect keeps the old sample grid"
 test = "mouse"
 why = "After a reconnect the samples start at the connect; the old grid would send the gap's samples in a burst."
 find = """    b->dev_first = yeye__mb_dev(b, now - b->k.latency_ns);
-    if (b->sent && b->dev_first <= b->dev_sent) b->dev_first = b->dev_sent + 1;
+    /* a reconnect soon after the last sample: one period after it */
+    if (b->sent && b->dev_first < b->dev_sent + 1000000000 / b->k.rate_hz)
+        b->dev_first = b->dev_sent + 1000000000 / b->k.rate_hz;
     b->k_next = 0;
 """
 replace = """    if (!b->sent) b->dev_first = yeye__mb_dev(b, now - b->k.latency_ns);
@@ -1159,3 +1161,24 @@ test = "mouse"
 why = "A sample shows the newest feed at or before its time, not one from the next period."
 find = '        while (b->pn > 0 && b->pend[b->ph % YEYE__MB_PEND].k <= b->k_next) {'
 replace = '        while (b->pn > 0 && b->pend[b->ph % YEYE__MB_PEND].k <= b->k_next + 1u) {'
+
+[[mutant]]
+id = "mouse-40"
+name = "an open clears a held claim"
+test = "mouse"
+why = "A feeder that holds the claim then reads the gate open while a second feeder takes the cleared claim: two writers on one slot (the re-check's run)."
+find = """    yeye__st(&e->feed_gate, 0u);
+    memset(e, 0, offsetof(yeye_tracker, feed_claim));"""
+replace = """    yeye__st(&e->feed_gate, 0u);
+    (void)yeye__xchg(&e->feed_claim, 0);
+    memset(e, 0, offsetof(yeye_tracker, feed_claim));"""
+
+[[mutant]]
+id = "mouse-41"
+name = "a reconnect's first sample 1 ns after the last"
+test = "mouse"
+why = "Samples are a period apart; a reconnect at the last sample's time must not make a 1 ns step."
+find = """    if (b->sent && b->dev_first < b->dev_sent + 1000000000 / b->k.rate_hz)
+        b->dev_first = b->dev_sent + 1000000000 / b->k.rate_hz;"""
+replace = """    if (b->sent && b->dev_first <= b->dev_sent)
+        b->dev_first = b->dev_sent + 1;"""

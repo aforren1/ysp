@@ -120,7 +120,10 @@
  *   progress tries 64 times, then returns YEYE_ERR_BUSY. It never blocks
  *   and never allocates. A feeder may run across yeye_close() and a later
  *   yeye_open() of the instance: a close waits for a feed in progress, and
- *   a feed never writes into another instance's or backend's state.
+ *   a feed never writes into another instance's or backend's state. While
+ *   the tracker is not RUNNING (OPENING, LOST) the reader takes no feeds:
+ *   1024 wait, later ones are refused, and the newest of those that waited
+ *   is the position after the connect.
  *     Samples   rate_hz (1000) on the device clock. Each sample holds the
  *               newest feed at or before its time (sample and hold, no
  *               interpolation: no delay and no invented positions). A feed
@@ -1055,10 +1058,14 @@ YEYE_API const char* yeye_strerror(int code);
 YEYE_API const char* yeye_state_name(int state);
 YEYE_API const char* yeye_backend_name(int backend);
 
+/* e: zeroed before its first open (static storage, calloc) or closed; a
+ * feeder may run across a close and the next open (yeye_mouse_feed()). */
 YEYE_API bool yeye_open(yeye_tracker* e, const yeye_desc* desc);
 /* Stops the reader (a recording, a file it opened, the link); waits for a
- * connect in progress. The vendor library stays loaded (docs/eye.md). Safe
- * on a zeroed handle, after a failed open, and twice. */
+ * connect in progress, and, without a limit, for a yeye_mouse_feed() in
+ * progress (a desc.now that blocks on the closing thread deadlocks it).
+ * The vendor library stays loaded (docs/eye.md). Safe on a zeroed handle,
+ * after a failed open, and twice. */
 YEYE_API void yeye_close(yeye_tracker* e);
 /* Manual mode: one step of the reader, no sleep, no wait for a connect
  * (THREADS says what a step may hold). The state. */
@@ -6115,7 +6122,9 @@ static int yeye__mb_connect(yeye_tracker* e, yeye_info* info) {
      * connect sees samples, not silence, through the latency */
     b->t_up = now;
     b->dev_first = yeye__mb_dev(b, now - b->k.latency_ns);
-    if (b->sent && b->dev_first <= b->dev_sent) b->dev_first = b->dev_sent + 1;
+    /* a reconnect soon after the last sample: one period after it */
+    if (b->sent && b->dev_first < b->dev_sent + 1000000000 / b->k.rate_hz)
+        b->dev_first = b->dev_sent + 1000000000 / b->k.rate_hz;
     b->k_next = 0;
     /* the old grid's feeds: the newest is the position from now on */
     if (b->pn > 0) {
@@ -7674,16 +7683,11 @@ YEYE_API bool yeye_open(yeye_tracker* e, const yeye_desc* desc) {
     const yeye__backend* be;
     int rc;
     if (!e) return false;
-    {
-        /* a feeder may run across a close and this open: the gate shuts
-         * first, a feed in progress ends, and the claim is never cleared
-         * under it. Only a handle never zeroed waits out its time-out. */
-        int i;
-        yeye__st(&e->feed_gate, 0u);
-        for (i = 0; yeye__xchg(&e->feed_claim, 1) != 0 && i < 200; i++)
-            if (i >= 64) yeye__nap(YRT_US(50));
-        (void)yeye__xchg(&e->feed_claim, 0);
-    }
+    /* A feeder may run across a close and this open, so the claim is not
+     * touched: a feeder that holds it reads only the gate, which stays 0
+     * until a MOUSE load has finished, and a feeder that then sees 1 holds
+     * the claim alone. The claim's 0 comes from a zeroed or closed handle. */
+    yeye__st(&e->feed_gate, 0u);
     memset(e, 0, offsetof(yeye_tracker, feed_claim));
 #define YEYE__FAIL(...) do { snprintf(e->err, sizeof e->err, "ysp_eye: " __VA_ARGS__); return false; } while (0)
     if (!desc) YEYE__FAIL("NULL desc");
