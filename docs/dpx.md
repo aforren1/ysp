@@ -729,7 +729,11 @@ with its server running, no VPixx device.
 - A sub-frame layout of the caller's own in the Python and MEX bindings
   (they take n 4 or 12). Render targets are not bound, so a binding
   draws static content again in each sub-frame.
-- A parameter table, a rig-profile family.
+- A parameter table. The rig-profile family is `dpx` in
+  `ysp/rigfile.h` v0.7.0 (`yrig_dpx_desc()`, `yrig_dpx_setup()`;
+  docs/device.md, "How-to: name an eye tracker and a VPixx device in the
+  rig profile"); no loopback tool for a role's DOUT latency or DIN bounds,
+  and no player step that opens the role.
 - The trigger channel of the bindings for ysp-vis (section Bindings,
   "Flip-locked outputs: the plan").
 

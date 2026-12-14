@@ -30,7 +30,7 @@
 #include <string.h>
 #include <stdlib.h>
 
-#define RG_VERSION YRIG_VERSION_STRING ".1"   /* .1: the CPython 3.10 floor (2026-10-27) */
+#define RG_VERSION YRIG_VERSION_STRING
 
 static PyObject* RgError;
 static PyObject* RgMissing;
@@ -107,6 +107,33 @@ static PyObject* rg_opt_s(int64_t ns) {
     return rg_s(ns);
 }
 
+/* None off the eye families, so a caller can test the family by the key. */
+static PyObject* rg_eye(const yrig_role* r) {
+    if (r->family_id < YRIG_FAMILY_EYELINK || r->family_id > YRIG_FAMILY_PUPIL_CORE) Py_RETURN_NONE;
+    return Py_BuildValue("{s:s,s:i,s:s,s:N,s:O}", "host", r->eye.host, "port", (int)r->eye.port, "clock",
+                         r->eye.clock == YRIG_CLOCK_SDK ? "sdk" : "bracket", "max_width",
+                         rg_opt_s(r->eye.max_width_ns), "tcp", r->eye.tcp ? Py_True : Py_False);
+}
+
+static PyObject* rg_dpx(const yrig_role* r) {
+    static const char* const pm[4] = { "off", "rgb", "gb", "b" };
+    const yrig_dpx* d = &r->dpx;
+    PyObject* din;
+    if (r->family_id != YRIG_FAMILY_DPX) Py_RETURN_NONE;
+    if (d->din_set) {
+        din = Py_BuildValue("{s:k,s:k,s:k}", "box", (unsigned long)d->box_bits, "sync", (unsigned long)d->sync_bits,
+                            "active_low", (unsigned long)d->active_low);
+        if (!din) return NULL;
+    } else {
+        din = Py_None;
+        Py_INCREF(din);
+    }
+    return Py_BuildValue("{s:s,s:N,s:O,s:s,s:O,s:O}", "model", d->model, "din", din, "debounce",
+                         d->debounce ? Py_True : Py_False, "pixel_mode",
+                         pm[d->pixel_mode >= 0 && d->pixel_mode < 4 ? d->pixel_mode : 0], "rear",
+                         d->rear ? Py_True : Py_False, "ceiling", d->ceiling ? Py_True : Py_False);
+}
+
 static PyObject* rg_role(const yrig_role* r) {
     PyObject* buttons = PyDict_New();
     int i;
@@ -120,11 +147,11 @@ static PyObject* rg_role(const yrig_role* r) {
         }
         Py_DECREF(v);
     }
-    return Py_BuildValue("{s:s,s:s,s:i,s:s,s:k,s:O,s:N,s:N,s:N,s:N,s:N}", "name", r->name, "family", r->family,
+    return Py_BuildValue("{s:s,s:s,s:i,s:s,s:k,s:O,s:N,s:N,s:N,s:N,s:N,s:N,s:N}", "name", r->name, "family", r->family,
                          "family_id", r->family_id, "key", r->key, "baud", (unsigned long)r->baud,
                          "latched", r->latched ? Py_True : Py_False, "ftdi_latency", rg_opt_s(r->ftdi_latency_ns),
                          "pulse", rg_opt_s(r->pulse_ns), "buttons", buttons, "latency", rg_lb(&r->latency, 1),
-                         "bounds", rg_lb(&r->bounds, 0));
+                         "bounds", rg_lb(&r->bounds, 0), "eye", rg_eye(r), "dpx", rg_dpx(r));
 }
 
 static PyObject* Profile_role(PyObject* self, PyObject* args) {
@@ -242,21 +269,22 @@ static PyObject* Profile_bind(PyObject* self, PyObject* args) {
         if (fam == -1 && PyErr_Occurred()) return NULL;
     } else if (PyUnicode_Check(fam_o)) {
         PyObject* b = PyUnicode_AsUTF8String(fam_o);
-        const char* n;
-        int f;
         if (!b) return NULL;
-        n = PyBytes_AsString(b);
-        if (strcmp(n, "lsl") == 0) fam = YRIG_FAMILY_LSL;
-        for (f = YBOX_XID; f <= YBOX_FAMILY_LAST && !fam; f++)
-            if (strcmp(n, ybox_family_name(f)) == 0) fam = f;
+        fam = yrig_family_id(PyBytes_AsString(b));
         Py_DECREF(b);
     }
-    if (!fam) { PyErr_SetString(PyExc_ValueError, "family: a ysp/box.h family name or number, or 'lsl'"); return NULL; }
+    if (!yrig_family_name(fam)[0]) {
+        PyErr_SetString(PyExc_ValueError, "family: a ysp/box.h family name or number, or 'lsl', 'eyelink', "
+                                          "'pupil_neon', 'pupil_core' or 'dpx'");
+        return NULL;
+    }
     rc = yrig_bind(p, role, fam, key);
     if (rc == YRIG_ERR_FULL) return rg_fail(rc, "bind: the profile has 32 roles (YRIG_MAX_ROLES)");
     if (rc != YRIG_OK)
         return rg_fail(rc, "bind: a role name of 1 to 31 of A-Z a-z 0-9 _ . -, a key below 160 bytes "
-                           "without a quote, and 'lsl:' keys for the lsl family only");
+                           "without a quote; 'lsl:', 'eyelink:', 'pupil_neon:', 'pupil_core:' and 'dpx:' keys "
+                           "for their own family only, an eye tracker's key with a valid host (and port), a "
+                           "dpx key below 80 bytes");
     Py_RETURN_NONE;
 }
 
@@ -592,20 +620,25 @@ static PyGetSetDef Profile_getset[] = {
 
 static PyMethodDef Profile_methods[] = {
     { "role", Profile_role, METH_VARARGS,
-      "role(name) -> dict: name, family ('xid', ..., 'lsl'), family_id, key, baud (0: the family's), latched, "
-      "ftdi_latency and pulse (seconds or None), buttons {code: name}, latency and bounds (dicts with times in "
-      "seconds and check/check_name, or None). Raises Missing for no such role." },
+      "role(name) -> dict: name, family ('xid', ..., 'lsl', 'eyelink', 'pupil_neon', 'pupil_core', 'dpx'), "
+      "family_id, key, baud (0: the family's), latched, ftdi_latency and pulse (seconds or None), buttons "
+      "{code: name}, latency and bounds (dicts with times in seconds and check/check_name, or None), eye (host, "
+      "port, clock, max_width in seconds or None, tcp; None off the eye families) and dpx (model, din {box, "
+      "sync, active_low} or None, debounce, pixel_mode, rear, ceiling; None off dpx). Raises Missing for no "
+      "such role." },
     { "desc", Profile_desc, METH_VARARGS,
       "desc(role) -> dict: the keyword arguments of ysp.device.Device for the role (role, family, key, baud, "
       "latched, and pulse when the rig fixes it): ysp.device.Device(**prof.desc('trig')). Raises Missing for no "
-      "such role, Error for an unbound role or an lsl role (start it with ysp/net.h)." },
+      "such role, Error for an unbound role, an lsl role (start it with ysp/net.h), an eye tracker (ysp/eye.h) "
+      "or a VPixx device (ysp/dpx.h)." },
     { "source", Profile_source, METH_O,
       "source(role or device) -> dict: kind, tier, partial, device, lo, hi, lo_ns, hi_ns, note. TIER_1 with the "
       "role's bounds only when its bounds file checked and its family maps a device clock; else TIER_UNKNOWN. "
       "With a ysp.device.Device, the device's family must be the role's." },
     { "bind", Profile_bind, METH_VARARGS,
       "bind(role, family, key): bind a role (added when new) to a device; drops its latency and bounds, which "
-      "belonged to the old device. family: a name, a number, or 'lsl'." },
+      "belonged to the old device and options of another family. family: a name ('lsl', 'eyelink', "
+      "'pupil_neon', 'pupil_core', 'dpx' or a ysp/box.h family) or a number." },
     { "remove", Profile_remove, METH_VARARGS, "remove(role) -> bool." },
     { "set_view", (PyCFunction)(void (*)(void))Profile_set_view, METH_VARARGS | METH_KEYWORDS,
       "set_view(distance_mm, width_mm, width_px): the viewing geometry. It changes the hash." },
@@ -763,6 +796,10 @@ PyMODINIT_FUNC PyInit_rigfile(void) {
     if (PyModule_AddStringConstant(m, "__version__", RG_VERSION) < 0) goto fail;
     ok &= PyModule_AddStringConstant(m, "FORMAT", YRIG_FORMAT) == 0;
     ok &= PyModule_AddIntConstant(m, "FAMILY_LSL", YRIG_FAMILY_LSL) == 0;
+    ok &= PyModule_AddIntConstant(m, "FAMILY_EYELINK", YRIG_FAMILY_EYELINK) == 0;
+    ok &= PyModule_AddIntConstant(m, "FAMILY_PUPIL_NEON", YRIG_FAMILY_PUPIL_NEON) == 0;
+    ok &= PyModule_AddIntConstant(m, "FAMILY_PUPIL_CORE", YRIG_FAMILY_PUPIL_CORE) == 0;
+    ok &= PyModule_AddIntConstant(m, "FAMILY_DPX", YRIG_FAMILY_DPX) == 0;
     ok &= PyModule_AddIntConstant(m, "MAX_ROLES", YRIG_MAX_ROLES) == 0;
     ok &= PyModule_AddIntConstant(m, "OK", YRIG_OK) == 0;
     ok &= PyModule_AddIntConstant(m, "ERR_ARG", YRIG_ERR_ARG) == 0;

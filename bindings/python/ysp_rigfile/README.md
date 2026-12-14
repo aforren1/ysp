@@ -43,8 +43,8 @@ A build outside the repository (an sdist, cibuildwheel) needs copies of
 | `dir()`, `path(name=None)` | The user's rig folder, and a profile's path in it |
 | `Profile(rig='rig')` | An empty profile |
 | `.rig`, `.written`, `.dir`, `.notes`, `.roles` | The file's fields; `notes` lists what the checks found |
-| `.role(name)` | A dict: `family`, `family_id`, `key`, `baud`, `latched`, `ftdi_latency` and `pulse` (seconds or `None`), `buttons`, `latency` and `bounds` (seconds, with `check` and `check_name`) |
-| `.desc(role)` | The keyword arguments of `ysp.device.Device`: `role`, `family`, `key`, `baud`, `latched`, and `pulse` when the rig fixes it. Raises for an `lsl` role: give its key to ysp/net.h |
+| `.role(name)` | A dict: `family`, `family_id`, `key`, `baud`, `latched`, `ftdi_latency` and `pulse` (seconds or `None`), `buttons`, `latency` and `bounds` (seconds, with `check` and `check_name`), `eye` (`host`, `port`, `clock`, `max_width` in seconds or `None`, `tcp`; `None` off `eyelink`, `pupil_neon` and `pupil_core`) and `dpx` (`model`, `din` `{box, sync, active_low}` or `None`, `debounce`, `pixel_mode`, `rear`, `ceiling`; `None` off `dpx`) |
+| `.desc(role)` | The keyword arguments of `ysp.device.Device`: `role`, `family`, `key`, `baud`, `latched`, and `pulse` when the rig fixes it. Raises for an `lsl` role (give its key to ysp/net.h), an eye tracker (ysp/eye.h) and a VPixx device (ysp/dpx.h) |
 | `.source(role)`, `.source(device)` | The tier rule: `tier` 1 with the role's bounds (`lo`, `hi`) only when its bounds file checked and its family maps a device clock |
 | `.display`, `.view`, `.ppd` | The display's onset offset and its photodiode run; the viewing geometry; pixels per degree at the center |
 | `.signals` | A dict per signal role: `adapter` (`'raw_mouse'`), `units`, `per_count` `(x, y)`, `device` (`'any'` or `'click'`), `bounds` (`{'lo': (x, y), 'hi': (x, y)}` or `None`), `late` (seconds or `None`) |
@@ -53,7 +53,7 @@ A build outside the repository (an sdist, cibuildwheel) needs copies of
 | `.bind(role, family, key)`, `.remove(role)`, `.set_view(distance_mm, width_mm, width_px)`, `.clear_view()` | Changes in memory; a new binding drops the role's latency and bounds |
 | `.set_signal(role, units, per_count, device='any', bounds=None, late_s=None)`, `.remove_signal(role)` | A raw mouse adapter for a signal role, in memory. A value the file refuses raises `ValueError` with the reader's message and changes nothing |
 | `.save(name=None)`, `.save_file(path)` | Write it (the user's folder through a temporary file, or a path) |
-| `check_name(check)`, `CHECK_*`, `ERR_*`, `TIER_*`, `FAMILY_LSL`, `FORMAT` | Names and constants |
+| `check_name(check)`, `CHECK_*`, `ERR_*`, `TIER_*`, `FAMILY_LSL`, `FAMILY_EYELINK`, `FAMILY_PUPIL_NEON`, `FAMILY_PUPIL_CORE`, `FAMILY_DPX`, `FORMAT` | Names and constants |
 | `Error`, `Missing`, `Folder` | Exceptions; `args == (message, ERR_*)` |
 
 The loopback tools (`device_out_latency`, `rigfile_bounds`,

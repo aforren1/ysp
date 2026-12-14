@@ -661,8 +661,13 @@ from the newest slot.
 - **The MEX binding.** Syntax-checked with gcc against MATLAB R2024a's
   headers only; no MEX build runs on the Linux desktop. CI builds it and
   runs `test_mex_eye.m` in MATLAB and Octave.
-- **`ysp/rigfile.h`.** No family `eyelink` yet: a role cannot name a
-  tracker in the rig profile.
+- **The rig profile.** `ysp/rigfile.h` v0.7.0 names a tracker in a role
+  (families `eyelink`, `pupil_neon`, `pupil_core`; the key is the
+  address) and fills the desc (`yrig_eye_desc()`; docs/device.md, "How-to:
+  name an eye tracker and a VPixx device in the rig profile"). Not done: a
+  serial in the key, because `yeye_info` has no serial field (a Neon's
+  module serial is only in `model`); a loopback tool for a role's mark
+  latency and gaze bounds; the player step that opens the role.
 - **The SDK's thread under an `rtprio` 99 grant or as root.** The
   seccomp filter refused SCHED_RR here (priority 1, under a grant of 50,
   as the fake asks), so the library's own 99 request must fail the same

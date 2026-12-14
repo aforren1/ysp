@@ -29,7 +29,7 @@
 #define YSP_RIGFILE_IMPLEMENTATION
 #include "ysp/rigfile.h"
 
-#define RM_BINDING_VERSION "1.1.0"   /* 1.1.0: info.signals (ysp/rigfile.h v0.6.0) */
+#define RM_BINDING_VERSION "1.2.0"   /* 1.2.0: role eye and dpx (ysp/rigfile.h v0.7.0); 1.1.0: info.signals (v0.6.0) */
 
 static void rm_destroy(void* p) { free(p); }
 
@@ -69,6 +69,45 @@ static mxArray* rm_lb(const yrig_loopback* lb, int latency) {
 
 static mxArray* rm_opt_s(int64_t ns) { return ns < 0 ? rm_empty() : rm_d(rm_s(ns)); }
 
+/* [] off the eye families, so a script can test the family with isempty. */
+static mxArray* rm_eye(const yrig_role* r) {
+    static const char* f[] = { "host", "port", "clock", "max_width", "tcp" };
+    mxArray* s;
+    if (r->family_id < YRIG_FAMILY_EYELINK || r->family_id > YRIG_FAMILY_PUPIL_CORE) return rm_empty();
+    s = mxCreateStructMatrix(1, 1, 5, f);
+    mxSetField(s, 0, "host", mxCreateString(r->eye.host));
+    mxSetField(s, 0, "port", rm_d(r->eye.port));
+    mxSetField(s, 0, "clock", mxCreateString(r->eye.clock == YRIG_CLOCK_SDK ? "sdk" : "bracket"));
+    mxSetField(s, 0, "max_width", rm_opt_s(r->eye.max_width_ns));
+    mxSetField(s, 0, "tcp", mxCreateLogicalScalar(r->eye.tcp));
+    return s;
+}
+
+static mxArray* rm_dpx(const yrig_role* r) {
+    static const char* f[] = { "model", "din", "debounce", "pixel_mode", "rear", "ceiling" };
+    static const char* fd[] = { "box", "sync", "active_low" };
+    static const char* pm[4] = { "off", "rgb", "gb", "b" };
+    const yrig_dpx* d = &r->dpx;
+    mxArray* s;
+    if (r->family_id != YRIG_FAMILY_DPX) return rm_empty();
+    s = mxCreateStructMatrix(1, 1, 6, f);
+    mxSetField(s, 0, "model", mxCreateString(d->model));
+    if (d->din_set) {
+        mxArray* din = mxCreateStructMatrix(1, 1, 3, fd);
+        mxSetField(din, 0, "box", rm_d(d->box_bits));
+        mxSetField(din, 0, "sync", rm_d(d->sync_bits));
+        mxSetField(din, 0, "active_low", rm_d(d->active_low));
+        mxSetField(s, 0, "din", din);
+    } else {
+        mxSetField(s, 0, "din", rm_empty());
+    }
+    mxSetField(s, 0, "debounce", mxCreateLogicalScalar(d->debounce));
+    mxSetField(s, 0, "pixel_mode", mxCreateString(pm[d->pixel_mode >= 0 && d->pixel_mode < 4 ? d->pixel_mode : 0]));
+    mxSetField(s, 0, "rear", mxCreateLogicalScalar(d->rear));
+    mxSetField(s, 0, "ceiling", mxCreateLogicalScalar(d->ceiling));
+    return s;
+}
+
 static void rm_role_into(mxArray* s, size_t k, const yrig_role* r) {
     static const char* fbtn[] = { "code", "name" };
     mxArray* b = mxCreateStructMatrix(1, (size_t)r->n_buttons, 2, fbtn);
@@ -88,10 +127,12 @@ static void rm_role_into(mxArray* s, size_t k, const yrig_role* r) {
     mxSetField(s, k, "buttons", b);
     mxSetField(s, k, "latency", rm_lb(&r->latency, 1));
     mxSetField(s, k, "bounds", rm_lb(&r->bounds, 0));
+    mxSetField(s, k, "eye", rm_eye(r));
+    mxSetField(s, k, "dpx", rm_dpx(r));
 }
 
 static const char* rm_role_fields[] = { "name", "family", "family_id", "key", "baud", "latched", "ftdi_latency", "pulse",
-                                        "buttons", "latency", "bounds" };
+                                        "buttons", "latency", "bounds", "eye", "dpx" };
 
 static mxArray* rm_info(const yrig_profile* p) {
     static const char* f[] = { "rig", "written", "dir", "notes", "hash", "ppd", "view", "display", "roles", "signals" };
@@ -132,7 +173,7 @@ static mxArray* rm_info(const yrig_profile* p) {
     } else {
         mxSetField(s, 0, "display", rm_empty());
     }
-    roles = mxCreateStructMatrix(1, (size_t)p->n_roles, 11, rm_role_fields);
+    roles = mxCreateStructMatrix(1, (size_t)p->n_roles, 13, rm_role_fields);
     for (i = 0; i < p->n_roles && i < YRIG_MAX_ROLES; i++) rm_role_into(roles, (size_t)i, &p->role[i]);
     mxSetField(s, 0, "roles", roles);
     sigs = mxCreateStructMatrix(1, (size_t)p->n_signals, 8, fs);
@@ -180,9 +221,10 @@ static int rm_family(const mxArray* a) {
     int f;
     if (mxIsChar(a)) {
         char* n = pm_string(a, "family");
-        if (pm_lower_eq(n, "lsl")) return YRIG_FAMILY_LSL;
         for (f = YBOX_XID; f <= YBOX_FAMILY_LAST; f++)
             if (pm_lower_eq(n, ybox_family_name(f))) return f;
+        for (f = YRIG_FAMILY_LSL; f <= YRIG_FAMILY_DPX; f++)
+            if (pm_lower_eq(n, yrig_family_name(f))) return f;
         pm_err("arg", "family: unknown name '%s'", n);
     }
     return pm_int(a, "family");
@@ -272,7 +314,7 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         name = pm_string(prhs[2], "name");
         r = yrig_find(p, name);
         if (!r) pm_err("missing", "the rig profile \"%s\" has no role \"%.31s\"", p->rig, name);
-        plhs[0] = mxCreateStructMatrix(1, 1, 11, rm_role_fields);
+        plhs[0] = mxCreateStructMatrix(1, 1, 13, rm_role_fields);
         rm_role_into(plhs[0], 0, r);
         return;
     }
@@ -324,8 +366,9 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         rc = yrig_bind(p, pm_string(prhs[2], "role"), rm_family(prhs[3]), pm_string(prhs[4], "key"));
         if (rc == YRIG_ERR_FULL) rm_fail(rc, "bind: the profile has 32 roles (YRIG_MAX_ROLES)");
         if (rc != YRIG_OK)
-            rm_fail(rc, "bind: a role name of 1 to 31 of A-Z a-z 0-9 _ . -, a key below 160 bytes without a quote, "
-                        "and 'lsl:' keys for the lsl family only");
+            rm_fail(rc, "bind: a role name of 1 to 31 of A-Z a-z 0-9 _ . -, a key below 160 bytes without a quote; "
+                        "'lsl:', 'eyelink:', 'pupil_neon:', 'pupil_core:' and 'dpx:' keys for their own family only, "
+                        "an eye tracker's key with a valid host (and port), a dpx key below 80 bytes");
         return;
     }
     if (strcmp(cmd, "remove") == 0) {

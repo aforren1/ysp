@@ -262,6 +262,14 @@ int main(int argc, char** argv) {
         "\"bounds\": {\"hi\": [20, 15.5], \"lo\": [-20, -15]}, \"device\": \"click\", \"late_s\": 0.004, \"per_count\": "
         "[0.0078125, -0.0078125], \"units\": \"display_cm\"}}, \"view\": {\"distance_mm\": 570, \"width_mm\": 518.4, "
         "\"width_px\": 1920}, \"written\": \"2026-11-16T10:00:00Z\"}";
+    static const char profile7[] =   /* ysp/rigfile.h v0.7.0: eye trackers and a VPixx device */
+        "{\"format\": \"ysp-rig 1\", \"rig\": \"v07\", \"roles\": {\"core\": {\"family\": \"pupil_core\", \"key\": "
+        "\"pupil_core:[::1]:50020\"}, \"eye\": {\"family\": \"eyelink\", \"key\": \"eyelink:100.1.1.1\", \"options\": "
+        "{\"clock\": \"sdk\", \"max_width_s\": 0.002}}, \"neon\": {\"family\": \"pupil_neon\", \"key\": "
+        "\"pupil_neon:neon-phone.lab:8080\", \"options\": {\"max_width_s\": 0.02, \"tcp\": true}}, \"vpixx\": {\"family\": \"dpx\", "
+        "\"key\": \"dpx:DP3-123456\", \"options\": {\"buttons\": {\"1\": \"red\"}, \"ceiling\": true, \"debounce\": true, "
+        "\"din\": {\"active_low\": 31, \"box\": 31, \"sync\": 256}, \"model\": \"DATAPixx3\", \"pixel_mode\": \"rgb\", "
+        "\"rear\": true}, \"pulse_s\": 0.001}}, \"written\": \"2026-12-13T10:00:00Z\"}";
     static const char bnd[] = "format ysp-in-bounds 1\ndate 2026-10-13T10:00:00Z\nn 398\nlo_s -0.000312000\nhi_s 0.001104000\n";
     static const char ons[] = "format ysp-display-onset 1\ndate 2026-10-13T10:05:00Z\nn 1180\np5_s 0.012010000\nmedian_s 0.012300000\n"
                               "p95_s 0.012610000\nmax_s 0.013000000\nonset_offset_s 0.012300000\n";
@@ -287,7 +295,8 @@ int main(int argc, char** argv) {
     put(argv[1], "onset", 3, 9, ons);
     put(argv[1], "profile5", 2, 0, profile5);
     put(argv[1], "profile6", 2, 0, profile6);
-    printf("json_fuzz: wrote %u seeds to %s\n", (unsigned)(2 * (sizeof docs / sizeof docs[0]) + 11), argv[1]);
+    put(argv[1], "profile7", 2, 0, profile7);
+    printf("json_fuzz: wrote %u seeds to %s\n", (unsigned)(2 * (sizeof docs / sizeof docs[0]) + 12), argv[1]);
     return 0;
 }
 #elif defined(YSP_FUZZ_REPLAY)
