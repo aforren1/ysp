@@ -40,6 +40,23 @@ def test_constants():
     assert (rt.FIT_POINT, rt.FIT_REFIT, rt.FIT_RESTART, rt.FIT_REJECTED, rt.FIT_PENDING) == (1, 2, 4, 8, 16)
 
 
+def test_policy_class():
+    # ysp.rt owns Policy (bindings/share/ysp_rt_enums.h): ysp.quest and
+    # ysp.aep return these members, and do not have a class of their own
+    import enum
+    assert issubclass(rt.Policy, enum.IntEnum)
+    assert rt.Policy.__module__ == "ysp.rt" and rt.Policy.__doc__
+    assert [(m.name, int(m)) for m in rt.Policy] == [
+        ("NONE", 0), ("DEADLINE", 1), ("TIME_CONSTRAINT", 2), ("FIFO", 3), ("TIME_CRITICAL", 4), ("NORMAL", 5),
+        ("BELOW_NORMAL", 6)]
+    for name in ("ysp.quest", "ysp.aep"):
+        try:
+            other = __import__(name, fromlist=["_"])
+        except ImportError:
+            continue
+        assert not hasattr(other, "Policy")
+
+
 @pytest.mark.parametrize("name", ["ysp.serial", "ysp.parallel"])
 def test_same_clock_as_other_modules(name):
     """Each ysp extension compiles its own copy of ysp/rt.h. They read one

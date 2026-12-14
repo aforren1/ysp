@@ -35,11 +35,15 @@
  * asks for when it is not the first include. */
 #define YSP_RT_IMPLEMENTATION
 #include "ysp/rt.h"
+#include "ysp_enum_py.h"
+#include "ysp_rt_enums.h"
 
 #include <math.h>
 #include <string.h>
 
 static PyObject* RtError;
+/* ysp.rt owns Policy: ysp.quest and ysp.aep import it (bindings/share/ysp_rt_enums.h) */
+static ysp_penum rt_policy;
 static PyObject* CorrType;   /* namedtuple Corr(t, other, width, tries, t_ns) */
 
 /* --- seconds <-> ns -------------------------------------------------------- */
@@ -466,16 +470,16 @@ static PyObject* Fit_info(PyObject* self, PyObject* args) {
 
 static PyMethodDef Fit_methods[] = {
     { "add", (PyCFunction)(void (*)(void))Fit_add, METH_VARARGS | METH_KEYWORDS,
-      "add(ticks, t, width=0) -> int: one pair, the device's counter as it sent it (wrapped) and "
+      "add($self, /, ticks, t, width=0)\n--\n\nOne pair, the device's counter as it sent it (wrapped) and "
       "the now() seconds that go with it; for \"bracket\", t is the bracket's end and width its "
       "length. Returns FIT_* bits." },
     { "map", Fit_map, METH_O,
-      "map(ticks) -> float or list: the now() seconds of a counter value, or of each value of an "
+      "map($self, ticks, /)\n--\n\nA float or a list: the now() seconds of a counter value, or of each value of an "
       "iterable. Error before the first pair." },
-    { "map_ns", Fit_map_ns, METH_O, "map_ns(ticks) -> int or list: map() in exact int ns." },
-    { "unwrap", Fit_unwrap, METH_O, "unwrap(ticks) -> int: a wrapped counter value unwrapped against the newest pair." },
+    { "map_ns", Fit_map_ns, METH_O, "map_ns($self, ticks, /)\n--\n\nmap() in exact int ns: an int or a list." },
+    { "unwrap", Fit_unwrap, METH_O, "unwrap($self, ticks, /)\n--\n\nA wrapped counter value unwrapped against the newest pair." },
     { "info", Fit_info, METH_NOARGS,
-      "info() -> dict: t0 (and t0_ns) at ticks0, the fitted tick (s), ppm, spread (p99 distance of "
+      "info($self, /)\n--\n\nA dict: t0 (and t0_ns) at ticks0, the fitted tick (s), ppm, spread (p99 distance of "
       "the points from the map, s), width, span, points, pairs, epoch, rejected, pending, ready, slope." },
     { NULL }
 };
@@ -486,7 +490,7 @@ static PyType_Slot Fit_slots[] = {
     { Py_tp_methods, Fit_methods },
     { Py_tp_new, (void*)PyType_GenericNew },
     { Py_tp_doc, (void*)"Fit(mode, *, tick, bits=0, bucket=0.2, slope_span=5, restart=0.05, "
-                        "restart_hold=1, max_width=0.0013): map a device's clock to now() seconds "
+                        "restart_hold=1, max_width=0.0013)\n--\n\nMap a device's clock to now() seconds "
                         "(yrt_fit). mode is \"late\", \"bracket\" or \"unbiased\"; tick is the "
                         "nominal tick in seconds; bits the counter's width (32 for a uint32 timer, "
                         "0 = no wrap). One thread at a time." },
@@ -501,41 +505,41 @@ static PyType_Spec Fit_spec = {
 
 static PyMethodDef module_methods[] = {
     { "now", mod_now, METH_NOARGS,
-      "now() -> float: seconds on the ysp clock (yrt_now_ns: QueryPerformanceCounter / "
+      "now($module, /)\n--\n\nSeconds on the ysp clock (yrt_now_ns: QueryPerformanceCounter / "
       "CLOCK_MONOTONIC), the clock of ysp.serial.now(), ysp.parallel.now() and every ysp stamp." },
-    { "now_ns", mod_now_ns, METH_NOARGS, "now_ns() -> int: now() in exact int ns." },
+    { "now_ns", mod_now_ns, METH_NOARGS, "now_ns($module, /)\n--\n\nnow() in exact int ns." },
     { "real_now", mod_real_now, METH_NOARGS,
-      "real_now() -> float: the real clock, also while the clock is virtual. For a cost, never "
+      "real_now($module, /)\n--\n\nSeconds on the real clock, also while the clock is virtual. For a cost, never "
       "for a time that feeds a plan." },
     { "sleep_until", (PyCFunction)(void (*)(void))mod_sleep_until, METH_VARARGS | METH_KEYWORDS,
-      "sleep_until(t, spin=DEFAULT_SPIN) -> float: wait until now() reaches t, the OS wait first "
+      "sleep_until($module, /, t, spin=DEFAULT_SPIN)\n--\n\nWait until now() reaches t, the OS wait first "
       "and the last `spin` seconds spun; returns how late the wake was (s). Releases the GIL." },
     { "sleep", (PyCFunction)(void (*)(void))mod_sleep, METH_VARARGS | METH_KEYWORDS,
-      "sleep(duration, spin=DEFAULT_SPIN) -> float: sleep_until(now() + duration). For a "
+      "sleep($module, /, duration, spin=DEFAULT_SPIN)\n--\n\nsleep_until(now() + duration). For a "
       "sequence of frames, use sleep_until() against a running deadline." },
     { "spin_until", mod_spin_until, METH_O,
-      "spin_until(t) -> float: spin on the clock until t (a whole core); returns the lateness. "
+      "spin_until($module, t, /)\n--\n\nSpin on the clock until t (a whole core); returns the lateness. "
       "Releases the GIL." },
     { "thread_cleanup", mod_thread_cleanup, METH_NOARGS,
-      "thread_cleanup(): release the calling thread's wait timer (Windows), for a thread that "
+      "thread_cleanup($module, /)\n--\n\nRelease the calling thread's wait timer (Windows), for a thread that "
       "is about to end. Optional." },
     { "clock_info", mod_clock_info, METH_NOARGS,
-      "clock_info() -> dict: resolution (s, the clock's tick) and hires_timer." },
+      "clock_info($module, /)\n--\n\nA dict: resolution (s, the clock's tick) and hires_timer." },
     { "describe", mod_describe, METH_NOARGS,
-      "describe() -> str: the yrt_describe() line for the calling thread; log it beside timing data." },
+      "describe($module, /)\n--\n\nThe yrt_describe() line for the calling thread; log it beside timing data." },
     { "virtual_begin", (PyCFunction)(void (*)(void))mod_virtual_begin, METH_VARARGS | METH_KEYWORDS,
-      "virtual_begin(t0=0) -> float: put this module's clock on a virtual clock (t0 = 0 starts "
+      "virtual_begin($module, /, t0=0)\n--\n\nPut this module's clock on a virtual clock (t0 = 0 starts "
       "at VIRTUAL_T0); the calling thread's waits move it. Returns now(). Error if already "
       "virtual. Other ysp modules keep the real clock." },
-    { "virtual_end", mod_virtual_end, METH_NOARGS, "virtual_end(): back to the real clock." },
-    { "is_virtual", mod_is_virtual, METH_NOARGS, "is_virtual() -> bool" },
+    { "virtual_end", mod_virtual_end, METH_NOARGS, "virtual_end($module, /)\n--\n\nBack to the real clock." },
+    { "is_virtual", mod_is_virtual, METH_NOARGS, "is_virtual($module, /)\n--\n\nWhether this module's clock is virtual." },
     { "correlate", (PyCFunction)(void (*)(void))mod_correlate, METH_VARARGS | METH_KEYWORDS,
-      "correlate(read, *, edge=False, tries=0, timeout=0.1) -> Corr(t, other, width, tries, t_ns): "
-      "read another clock between two reads of this one and keep the tightest bracket. read() "
+      "correlate($module, /, read, *, edge=False, tries=0, timeout=0.1)\n--\n\n"
+      "Corr(t, other, width, tries, t_ns): read another clock between two reads of this one and keep the tightest bracket. read() "
       "returns an int (a counter) or a float (seconds). The true time of `other` is within "
       "width / 2 of t. edge=True times a change of a coarse clock." },
     { "user_dir", (PyCFunction)(void (*)(void))mod_user_dir, METH_VARARGS | METH_KEYWORDS,
-      "user_dir(kind, subdir=None) -> str or None: <base>/ysp/<subdir> for kind \"cache\" or "
+      "user_dir($module, /, kind, subdir=None)\n--\n\nA str or None: <base>/ysp/<subdir> for kind \"cache\" or "
       "\"config\", or None (then use no folder). Makes no folder." },
     { NULL }
 };
@@ -580,7 +584,14 @@ PyMODINIT_FUNC PyInit_rt(void) {
     }
     Py_INCREF(CorrType);
     if (PyModule_AddObject(m, "Corr", CorrType) < 0) { Py_DECREF(CorrType); goto fail; }
-    if (PyModule_AddStringConstant(m, "__version__", YRT_VERSION_STRING) < 0) goto fail;
+    {
+        PyObject* enum_mod = PyImport_ImportModule("enum");
+        int bad = !enum_mod || ysp_penum_init(&rt_policy, &ysp_rt_policy, m, "ysp.rt", enum_mod) < 0;
+        Py_XDECREF(enum_mod);
+        if (bad) goto fail;
+    }
+    /* .1: the Policy class (binding change 1, 2026-12-14) */
+    if (PyModule_AddStringConstant(m, "__version__", YRT_VERSION_STRING ".1") < 0) goto fail;
     if (rt_add_obj(m, "DEFAULT_SPIN", rt_s(YRT_DEFAULT_SPIN_NS)) < 0 ||
         rt_add_obj(m, "VIRTUAL_T0", rt_s(YRT_VIRTUAL_T0_NS)) < 0)
         goto fail;

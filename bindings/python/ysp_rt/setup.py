@@ -8,7 +8,11 @@ REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 # ysp/rt.h lives in include/ under the repo root; that copy always wins in a dev tree so a
 # stale staged copy cannot shadow it. Isolated builds (sdist / cibuildwheel see
 # only this directory) get the header staged in include/ysp/ next to this file first.
-HEADER_DIR = os.path.join(REPO_ROOT, "include") if os.path.exists(os.path.join(REPO_ROOT, "include", "ysp", "rt.h")) else os.path.join(HERE, "include")
+# The shared enum tables (bindings/share/) likewise, staged in include/share/.
+if os.path.exists(os.path.join(REPO_ROOT, "include", "ysp", "rt.h")):
+    INCLUDE_DIRS = [os.path.join(REPO_ROOT, "include"), os.path.join(REPO_ROOT, "bindings", "share")]
+else:
+    INCLUDE_DIRS = [os.path.join(HERE, "include"), os.path.join(HERE, "include", "share")]
 
 extra_compile_args = []
 extra_link_args = []
@@ -27,7 +31,7 @@ PY_LIMITED = 0x030A0000
 ext = Extension(
     name="ysp.rt",
     sources=["ysp_rt_ext.c"],
-    include_dirs=[HEADER_DIR],
+    include_dirs=INCLUDE_DIRS,
     define_macros=[("Py_LIMITED_API", hex(PY_LIMITED))],
     py_limited_api=True,
     extra_compile_args=extra_compile_args,
@@ -41,10 +45,13 @@ ext = Extension(
 # the C extension and the abi3 wheel tag.
 setup(
     ext_modules=[ext],
-    # `ysp` is a PEP 420 namespace: no __init__.py, nothing to package. An
-    # explicit empty list also stops setuptools auto-discovery from treating
-    # the ysp/ directory (kept for in-place builds) as a package.
-    packages=[],
+    # `ysp` is a PEP 420 namespace: no __init__.py. The one package is the
+    # type stub (tools/gen_stubs.py, PEP 561's stub-only layout:
+    # docs/bindings.md, "Type stubs"); naming it also stops setuptools
+    # auto-discovery from treating the ysp/ directory (kept for in-place
+    # builds) as a package.
+    packages=["ysp-stubs"],
+    package_data={"ysp-stubs": ["rt.pyi"]},
     # Build a cp310-abi3 wheel rather than a version-specific one.
     options={"bdist_wheel": {"py_limited_api": "cp310"}},
 )
