@@ -11,7 +11,7 @@ loads the runtime at run time and reads three ONNX models from a folder.
 This script puts them where the tests and the example look:
 
   third_party/onnxruntime/<platform>/   the runtime library and its C header
-                                        (tests/compile/eye_ort_abi.cpp checks
+                                        (tests/compile/onnxruntime_abi.cpp checks
                                         the header's table indices against it)
   third_party/eye_cam/models/           face_detector.onnx, face_landmarks.onnx,
                                         eye_embedding.onnx
@@ -23,7 +23,7 @@ What it fetches, each by its exact URL and compared with the SHA-256 below:
 
   ONNX Runtime 1.32.0 (MIT, Microsoft), the release archive for the platform
     (https://github.com/microsoft/onnxruntime/releases/tag/v1.32.0). Only the
-    shared library and onnxruntime_c_api.h are taken out, by exact path.
+    shared library and the three C API headers are taken out, by exact path.
   MediaPipe face_landmarker.task, float16, version 1 (Apache-2.0, Google; the
     model card: https://huggingface.co/litert-community/MediaPipe-FaceLandmarker).
     The face detector (BlazeFace short range) and the 478-point face landmark
@@ -38,6 +38,7 @@ What it fetches, each by its exact URL and compared with the SHA-256 below:
 
 With --test-data, also:
 
+  face_landmarker.task itself, for MediaPipe in tests/eye/cam_reference.py.
   saccade.js at commit ab632f9e (MIT): packages/core/src/crop.ts, ridge.ts,
     types.ts and the fixtures of test/fixtures/preproc (OpenCV's output, as
     their crop.test.ts uses them). The PNG fixtures are decoded here and
@@ -83,6 +84,10 @@ ORT = {
                                              "4213d6d8c42ac4754865849cb139d31fc39127db6a326babf90bbc81a6eb52fc"),
             "include/onnxruntime_c_api.h": ("onnxruntime_c_api.h",
                                             "4a8df643e1667147db6a9de16570aac452cc17fb2423984530c964363d6ff5f8"),
+            "include/onnxruntime_error_code.h": ("onnxruntime_error_code.h",
+                                                 "5ce3b054e798eced8d14f5b86e98692fd33470463f96194ce0700a2d53dd8721"),
+            "include/onnxruntime_ep_c_api.h": ("onnxruntime_ep_c_api.h",
+                                               "7ca769301114baeb8cb7e0aed901b44a0b3726079fd908daada68fb47bd33bb2"),
         },
     },
     # The archives' own SHA-256 pins them; the members' were not computed here
@@ -94,6 +99,8 @@ ORT = {
         "files": {
             "lib/onnxruntime.dll": ("onnxruntime.dll", None),
             "include/onnxruntime_c_api.h": ("onnxruntime_c_api.h", None),
+            "include/onnxruntime_error_code.h": ("onnxruntime_error_code.h", None),
+            "include/onnxruntime_ep_c_api.h": ("onnxruntime_ep_c_api.h", None),
         },
     },
     "osx_arm64": {
@@ -102,6 +109,8 @@ ORT = {
         "files": {
             "lib/libonnxruntime.1.32.0.dylib": ("libonnxruntime.dylib", None),
             "include/onnxruntime_c_api.h": ("onnxruntime_c_api.h", None),
+            "include/onnxruntime_error_code.h": ("onnxruntime_error_code.h", None),
+            "include/onnxruntime_ep_c_api.h": ("onnxruntime_ep_c_api.h", None),
         },
     },
 }
@@ -311,6 +320,8 @@ def do_models(dest, cache):
 
 
 def do_test_data(dest, cache):
+    # MediaPipe's own task file, for tests/eye/cam_reference.py
+    write(os.path.join(dest, "face_landmarker.task"), fetch(TASK_URL, TASK_SHA, cache, "face_landmarker.task"))
     for rel, want in SAC_FILES.items():
         data = fetch(SAC_URL % (SAC_COMMIT, rel), want, cache, "saccadejs_" + rel.replace("/", "_"))
         base = os.path.basename(rel)

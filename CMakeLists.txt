@@ -744,7 +744,36 @@ if(TARGET test_eye)
     add_test(NAME test_eye_cam COMMAND test_eye_cam unit)
     add_test(NAME test_eye_cam_fixtures COMMAND test_eye_cam fixtures)
     add_test(NAME test_eye_cam_node COMMAND test_eye_cam node)
-    set_tests_properties(test_eye_cam_fixtures test_eye_cam_node PROPERTIES SKIP_RETURN_CODE 77)
+    # ONNX Runtime and the models from tools/vendor_eye_cam.py --write: the
+    # embedding and the face pipeline against Python's and MediaPipe's
+    # outputs (tests/eye/cam_reference.py writes them; without them the
+    # comparison is skipped and the pipeline still runs). Skips without the
+    # runtime or the models.
+    if(WIN32)
+        set(_ort_plat win_x64)
+        set(_ort_lib onnxruntime.dll)
+    elseif(APPLE)
+        set(_ort_plat osx_arm64)
+        set(_ort_lib libonnxruntime.dylib)
+    else()
+        set(_ort_plat linux_x64)
+        set(_ort_lib libonnxruntime.so)
+    endif()
+    set(_ort_dir ${PROJECT_SOURCE_DIR}/third_party/onnxruntime/${_ort_plat})
+    target_compile_definitions(test_eye_cam PRIVATE
+        YEYE_CAM_ORT="${_ort_dir}/${_ort_lib}"
+        YEYE_CAM_MODELS="${PROJECT_SOURCE_DIR}/third_party/eye_cam/models")
+    add_test(NAME test_eye_cam_ort COMMAND test_eye_cam ort)
+    set_tests_properties(test_eye_cam_fixtures test_eye_cam_node test_eye_cam_ort PROPERTIES SKIP_RETURN_CODE 77)
+    set_tests_properties(test_eye_cam_ort PROPERTIES TIMEOUT 600)
+    # tests/compile/onnxruntime_abi.cpp checks the OrtApi slots ysp/eye.h
+    # calls against the vendored header (C++17, as the header needs).
+    if(EXISTS ${_ort_dir}/onnxruntime_c_api.h)
+        ysp_add_program(compile_onnxruntime_abi tests/compile/onnxruntime_abi.cpp devices)
+        target_include_directories(compile_onnxruntime_abi SYSTEM PRIVATE ${_ort_dir})
+        set_target_properties(compile_onnxruntime_abi PROPERTIES CXX_STANDARD 17)
+        add_test(NAME compile_onnxruntime_abi COMMAND compile_onnxruntime_abi)
+    endif()
 endif()
 set(YSP_EYELINK_DIR "" CACHE PATH "EyeLink Developers Kit for ysp/eye.h's tests: a folder with libeyelink_core and include/EyeLink")
 if(YSP_BUILD_TESTS AND CMAKE_SYSTEM_NAME IN_LIST YSP_PLATFORMS_eye)

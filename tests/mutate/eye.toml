@@ -804,8 +804,9 @@ replace = '''    if (0) {
 
 # The cam- mutants: the webcam backend. "cam" runs eye_cam_test: the unit
 # checks, the saccade.js fixtures and the crop.ts differential when
-# tools/vendor_eye_cam.py --write --test-data has run and Node is there
-# (about 2 s). "cam_native" builds it with -O3 -march=native and FMA
+# tools/vendor_eye_cam.py --write --test-data has run and Node is there,
+# and the ONNX Runtime pipeline against tests/eye/cam_reference.py's
+# references when those are there too (about 25 s). "cam_native" builds it with -O3 -march=native and FMA
 # contraction on, where a fused multiply-add moves CLAHE's levels.
 
 [test.cam]
@@ -813,16 +814,16 @@ source = "tests/adapt/eye_cam_test.c"
 compiler = "gcc"
 flags = ["-std=c11", "-O2", "-w", "-DYEYE_CAM_SCRIPTS=\"{repo}/tests/eye\""]
 libs = ["-lm", "-ldl", "-lpthread"]
-timeout = 120
-env = { YSP_EYE_CAM_DATA = "{repo}/third_party/eye_cam/testdata" }
+timeout = 300
+env = { YSP_EYE_CAM_DATA = "{repo}/third_party/eye_cam/testdata", YSP_EYE_CAM_MODELS = "{repo}/third_party/eye_cam/models", YSP_ONNXRUNTIME_PATH = "{repo}/third_party/onnxruntime/linux_x64/libonnxruntime.so" }
 
 [test.cam_native]
 source = "tests/adapt/eye_cam_test.c"
 compiler = "gcc"
 flags = ["-std=gnu11", "-O3", "-march=native", "-ffp-contract=fast", "-w", "-DYEYE_CAM_SCRIPTS=\"{repo}/tests/eye\""]
 libs = ["-lm", "-ldl", "-lpthread"]
-timeout = 120
-env = { YSP_EYE_CAM_DATA = "{repo}/third_party/eye_cam/testdata" }
+timeout = 300
+env = { YSP_EYE_CAM_DATA = "{repo}/third_party/eye_cam/testdata", YSP_EYE_CAM_MODELS = "{repo}/third_party/eye_cam/models", YSP_ONNXRUNTIME_PATH = "{repo}/third_party/onnxruntime/linux_x64/libonnxruntime.so" }
 
 [[mutant]]
 id = "cam-01"
@@ -969,3 +970,131 @@ test = "cam"
 why = "crop.ts's contrast is the population standard deviation."
 find = '    if (sd) *sd = (float)sqrt(s2 / n - mu * mu > 0.0 ? s2 / n - mu * mu : 0.0);'
 replace = '    if (sd) *sd = (float)sqrt(s2 / n);'
+
+[[mutant]]
+id = "cam-19"
+name = "the coarse grid with 2 anchors a cell"
+test = "cam"
+why = "Strides 16, 16, 16 share one 8 x 8 grid: 3 layers of 2 anchors make 6 a cell, 896 in all."
+find = "            for (k = 0; k < 6; k++) { a[2 * n] = (x + 0.5f) / 8.0f; a[2 * n + 1] = (y + 0.5f) / 8.0f; n++; }"
+replace = "            for (k = 0; k < 2; k++) { a[2 * n] = (x + 0.5f) / 8.0f; a[2 * n + 1] = (y + 0.5f) / 8.0f; n++; }"
+
+[[mutant]]
+id = "cam-20"
+name = "boxes kept at any score"
+test = "cam"
+why = "MediaPipe's face detector keeps boxes that score 0.5 or more."
+find = "        if (sc < 0.5f) continue;"
+replace = ""
+
+[[mutant]]
+id = "cam-21"
+name = "no weighted average of overlapping boxes"
+test = "cam"
+why = "MediaPipe's suppression is WEIGHTED: boxes over IoU 0.3 with the best are averaged by score."
+find = "        if (yeye__cam_iou(c, nt->cand[best]) > 0.3f) {"
+replace = "        if (yeye__cam_iou(c, nt->cand[best]) > 0.999f) {"
+
+[[mutant]]
+id = "cam-22"
+name = "the letterbox undone on the frame's height"
+test = "cam"
+why = "The letterbox scales the long side to the tensor; y comes back over that side, not the height."
+find = "        acc[j + 1] = ((acc[j + 1] - 0.5f) * S + 0.5f * (float)H) / (float)H;"
+replace = "        acc[j + 1] = ((acc[j + 1] - 0.5f) * (float)H + 0.5f * (float)H) / (float)H;"
+
+[[mutant]]
+id = "cam-23"
+name = "the detector's rotation with the wrong sign"
+test = "cam"
+why = "DetectionsToRects: target angle minus atan2(-(y1 - y0), x1 - x0); y points down."
+find = "    r->rot = yeye__cam_norm_rad(0.0f - atan2f(-(acc[7] - acc[5]) * (float)H, (acc[6] - acc[4]) * (float)W));"
+replace = "    r->rot = yeye__cam_norm_rad(0.0f + atan2f(-(acc[7] - acc[5]) * (float)H, (acc[6] - acc[4]) * (float)W));"
+
+[[mutant]]
+id = "cam-24"
+name = "the detector's rectangle not enlarged"
+test = "cam"
+why = "The face detector graph scales the face's box by 1.5 for the landmark model."
+find = "    r->w = (acc[2] - acc[0]) * 1.5f;"
+replace = "    r->w = (acc[2] - acc[0]);"
+
+[[mutant]]
+id = "cam-25"
+name = "the tracking rectangle not square"
+test = "cam"
+why = "The landmark graph's RectTransformation has square_long: the long side in pixels, both ways."
+find = "    ls = lw > lh ? lw : lh;"
+replace = "    ls = lw;"
+
+[[mutant]]
+id = "cam-26"
+name = "the projection without the rotation"
+test = "cam"
+why = "LandmarkProjection rotates the model's points about the rectangle's center before scaling."
+find = "    float c = cosf(r->rot), s = sinf(r->rot);"
+replace = "    float c = 1.0f, s = 0.0f;"
+
+[[mutant]]
+id = "cam-27"
+name = "the landmark input padded with zeros"
+test = "cam"
+why = "The landmark model's ImageToTensor uses BORDER_REPLICATE; only the detector's letterbox is zero."
+find = "        if (!replicate) return 0;"
+replace = "        return 0;"
+
+[[mutant]]
+id = "cam-28"
+name = "the remap's sub-pixel grid at 1/16"
+test = "cam"
+why = "OpenCV's remap puts positions on a 1/32 pixel grid (INTER_BITS 5)."
+find = "            X = lrint(sx * 32.0);"
+replace = "            X = lrint(sx * 16.0) * 2;"
+
+[[mutant]]
+id = "cam-29"
+name = "the smoothing's rate fixed at 30 Hz"
+test = "cam"
+why = "OneEuroFilter takes the rate from the timestamps; the clips run at 25 fps."
+find = "    if (s->last_ns != 0 && t_ns != 0) s->freq = 1.0 / ((double)(t_ns - s->last_ns) * 1e-9);"
+replace = ""
+
+[[mutant]]
+id = "cam-30"
+name = "the smoothing not scaled by the face's size"
+test = "cam"
+why = "The speed that opens the filter is in face sizes per second, so a near face is not smoothed less."
+find = "    vs = 1.0f / scale;"
+replace = "    vs = 1.0f;"
+
+[[mutant]]
+id = "cam-31"
+name = "the strip as 0 to 1"
+test = "cam"
+why = "The embedding model rescales its 0 to 255 input itself (its first node)."
+find = "    for (i = 0; i < YEYE__CAM_STRIP; i++) nt->emb_in[i] = (float)strip[i];"
+replace = "    for (i = 0; i < YEYE__CAM_STRIP; i++) nt->emb_in[i] = (float)strip[i] / 255.0f;"
+
+[[mutant]]
+id = "cam-32"
+name = "the detector's input as 0 to 1"
+test = "cam"
+why = "BlazeFace's metadata asks for -1 to 1 (mean 127.5, std 127.5)."
+find = "    yeye__cam_warp(im, im->w / 2.0, im->h / 2.0, S, S, 0.0, YEYE__CAM_DET_SZ, 0, 2.0f / 255.0f, -1.0f, nt->det_in);"
+replace = "    yeye__cam_warp(im, im->w / 2.0, im->h / 2.0, S, S, 0.0, YEYE__CAM_DET_SZ, 0, 1.0f / 255.0f, 0.0f, nt->det_in);"
+
+[[mutant]]
+id = "cam-33"
+name = "SHA-256 without the message length"
+test = "cam"
+why = "FIPS 180-4 pads with the length in bits; without it the digest names no file."
+find = "    for (i = 0; i < 8; i++) s.buf[56 + i] = (uint8_t)(bits >> (56 - 8 * i));"
+replace = ""
+
+[[mutant]]
+id = "cam-34"
+name = "the smoothing's derivative from the smoothed value"
+test = "cam"
+why = "MediaPipe's OneEuroFilter takes the speed from the last raw value (use_filtered_derivative off)."
+find = "            double dv = f->x.init ? ((double)v - f->x.raw) * vs * s->freq : 0.0;"
+replace = "            double dv = f->x.init ? ((double)v - f->x.stored) * vs * s->freq : 0.0;"
