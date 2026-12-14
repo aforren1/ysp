@@ -21,6 +21,17 @@
  *     ysp_eye('mouse_feed', h, x, y);             % display px, now
  *     ysp_eye('mouse_feed', h, x, y, t, 'blink'); % at t; 'lost': out of view
  *
+ * An enum is its lower-case name, in any case, in and out: 'backend',
+ * 'clock', 'msg_offset', mouse.eyes and cal_start's what take the name only
+ * (a number is ysp_eye:arg), and 'state', 'record_state', the stats, info,
+ * source and cal_poll fields give the name ('' for "not known yet"). The
+ * names come from ysp_eye_bind.h's table, as Python's IntEnum members do.
+ * The numeric arrays (newest_row, the samples, the events) keep numbers;
+ * 'constants' gives those numbers only, one struct per set
+ * (c.EyeControl.FIXATION). functionSignatures.json, beside this file and
+ * the built MEX file, gives MATLAB's tab completion of the commands and
+ * the choices.
+ *
  * Every time is seconds as a double; the C API takes int64 ns, rounded to
  * the nearest ns here; t_ns and dev_ns are int64. The reader thread never
  * calls into MATLAB or Octave: events wait in a C ring
@@ -50,7 +61,10 @@
 #include "../python/ysp_eye/ysp_eye_bind.h"
 
 /* The binding's own version; the second output of 'version' is the header's. */
-#define EM_BINDING_VERSION "1.1.0"   /* 1.1.0: info.serial, open fields serial and mouse, 'mouse_feed' (ysp/eye.h v0.2.0) */
+/* 2.0.0: an enum is its name only, in and out (docs/bindings.md, "One way");
+ * 'constants' only for the numeric arrays; no 'strerror', no *_name fields.
+ * 1.1.0: info.serial, open fields serial and mouse, 'mouse_feed' (ysp/eye.h v0.2.0) */
+#define EM_BINDING_VERSION "2.0.0"
 
 typedef struct em_eye {
     yeb_eye b;
@@ -135,33 +149,38 @@ static mxArray* em_i64(int64_t v) {
 
 static void em_set(mxArray* s, const char* name, mxArray* v) { mxSetField(s, 0, name, v); }
 
-/* A result code to an error id: arg, state, tracker, timeout, na, full, busy. */
+/* A result code to an error id: its ErrorCode name (arg, state, tracker,
+ * timeout, na, full, busy), the spelling Python's Error carries. */
+static const char* em_id(int rc) {
+    const char* n = yeb_enum_name(YEB_ERROR_CODE, rc);
+    return n && rc < 0 ? n : "error";
+}
+
 static void em_fail(em_eye* t, const char* what, int rc) {
-    const char* id = rc == YEYE_ERR_ARG ? "arg" : rc == YEYE_ERR_STATE ? "state" : rc == YEYE_ERR_TRACKER ? "tracker"
-                   : rc == YEYE_ERR_TIMEOUT ? "timeout" : rc == YEYE_ERR_NA ? "na" : rc == YEYE_ERR_FULL ? "full"
-                   : rc == YEYE_ERR_BUSY ? "busy" : "error";
+    const char* id = em_id(rc);
     if (t && t->b.e && (rc == YEYE_ERR_TRACKER || rc == YEYE_ERR_TIMEOUT || rc == YEYE_ERR_BUSY ||
                         rc == YEYE_ERR_STATE || rc == YEYE_ERR_ARG))
         pm_err(id, "%s: %s", what, yeye_error(t->b.e));
     pm_err(id, "%s: ysp_eye: %s", what, yeye_strerror(rc));
 }
 
-static int em_choice(const mxArray* a, const char* what, const char* const* names, const int* values, int n) {
-    int i;
-    if (mxIsChar(a)) {
-        char* s = pm_string(a, what);
-        for (i = 0; i < n; i++)
-            if (pm_lower_eq(s, names[i])) return values[i];
-        pm_err("arg", "%s: unknown name '%s'", what, s);
-    }
-    i = pm_int(a, what);
-    {
-        int k;
-        for (k = 0; k < n; k++)
-            if (values[k] == i) return i;
-    }
-    pm_err("arg", "%s: %d is not a valid value", what, i);
-    return 0;
+/* An enum argument: its name from ysp_eye_bind.h's table, in any case. A
+ * number is refused: one spelling, the one the results use too. */
+static int em_enum(const mxArray* a, int e, const char* what) {
+    char list[200];
+    int v = 0;
+    yeb_enum_list(e, list, sizeof list);
+    if (!mxIsChar(a)) pm_err("arg", "%s: a name, one of %s", what, list);
+    if (yeb_enum_value(e, pm_string(a, what), &v) < 0)
+        pm_err("arg", "%s: unknown name '%s'; one of %s", what, pm_string(a, what), list);
+    return v;
+}
+
+/* A scalar result: the member's name; '' for the field's "not known yet"
+ * value or a value outside the table (a header newer than the table). */
+static mxArray* em_name(int e, int v) {
+    const char* n = yeb_enum_name(e, v);
+    return mxCreateString(n ? n : "");
 }
 
 /* ---- results -------------------------------------------------------------- */
@@ -289,15 +308,14 @@ static mxArray* em_take(em_eye* t, uint64_t max) {
 }
 
 static mxArray* em_cal(const yeye_cal* c) {
-    static const char* f[] = { "state", "state_name", "what", "visible", "x", "y", "target_seq", "result",
-                               "err_mean", "err_max", "message" };
-    mxArray* s = mxCreateStructMatrix(1, 1, 11, f);
+    static const char* f[] = { "state", "what", "visible", "x", "y", "target_seq", "result", "err_mean", "err_max",
+                               "message" };
+    mxArray* s = mxCreateStructMatrix(1, 1, 10, f);
     char msg[sizeof c->message + 1];
     memcpy(msg, c->message, sizeof c->message);
     msg[sizeof c->message] = '\0';
-    em_set(s, "state", em_d(c->state));
-    em_set(s, "state_name", mxCreateString(yeb_cal_state_name(c->state)));
-    em_set(s, "what", em_d(c->what));
+    em_set(s, "state", em_name(YEB_CAL_STATE, c->state));
+    em_set(s, "what", em_name(YEB_CAL_WHAT, c->what));   /* '' before the first cal_start */
     em_set(s, "visible", mxCreateLogicalScalar(c->visible));
     em_set(s, "x", em_d(c->x));
     em_set(s, "y", em_d(c->y));
@@ -331,7 +349,7 @@ static mxArray* em_fit(const yrt_fit_info* fi) {
 }
 
 static mxArray* em_stats(em_eye* t) {
-    static const char* f[] = { "state", "state_name", "record", "record_name", "opens", "open_fails", "demoted",
+    static const char* f[] = { "state", "record", "opens", "open_fails", "demoted",
                                "rt_filter", "samples", "events", "items", "link_gaps", "dropped", "clamped",
                                "no_sink", "marks", "marks_failed", "probes", "probe_timeouts", "last_rx", "latency",
                                "latency_max", "busy", "bracket_minus_sdk", "measured_hz", "last_result", "bracket",
@@ -342,10 +360,8 @@ static mxArray* em_stats(em_eye* t) {
     mxArray* s;
     yeye_stats_get(t->b.e, &st);
     s = mxCreateStructMatrix(1, 1, (int)(sizeof f / sizeof f[0]), f);
-    em_set(s, "state", em_d(st.state));
-    em_set(s, "state_name", mxCreateString(yeye_state_name(st.state)));
-    em_set(s, "record", em_d(st.record));
-    em_set(s, "record_name", mxCreateString(yeb_record_name(st.record)));
+    em_set(s, "state", em_name(YEB_STATE, st.state));
+    em_set(s, "record", em_name(YEB_RECORD_STATE, st.record));
     em_set(s, "opens", em_d(st.opens));
     em_set(s, "open_fails", em_d(st.open_fails));
     em_set(s, "demoted", em_d(st.demoted));
@@ -367,7 +383,7 @@ static mxArray* em_stats(em_eye* t) {
     em_set(s, "busy", em_d((double)st.busy_ns / 1e9));
     em_set(s, "bracket_minus_sdk", em_d((double)st.bracket_minus_sdk_ns / 1e9));
     em_set(s, "measured_hz", em_d(st.measured_hz));
-    em_set(s, "last_result", em_d(st.last_result));
+    em_set(s, "last_result", em_name(YEB_ERROR_CODE, st.last_result));
     em_set(s, "bracket", em_fit(&st.bracket));
     em_set(s, "sdk", em_fit(&st.sdk));
     yeb_lock(&q->lock);
@@ -384,20 +400,21 @@ static mxArray* em_stats(em_eye* t) {
 }
 
 static mxArray* em_info(em_eye* t) {
-    static const char* f[] = { "backend", "backend_name", "kind", "eyes", "rate_hz", "units", "pupil_unit",
+    static const char* f[] = { "backend", "kind", "eyes", "rate_hz", "units", "pupil_unit",
                                "calibration", "dummy", "model", "lib", "lib_path", "scene_w", "scene_h", "serial", "role",
                                "address", "device", "fake", "is_open" };
     yeye_info i;
     mxArray* s;
     yeye_info_get(t->b.e, &i);
     s = mxCreateStructMatrix(1, 1, (int)(sizeof f / sizeof f[0]), f);
-    em_set(s, "backend", em_d(t->b.e->d.backend));
-    em_set(s, "backend_name", mxCreateString(yeye_backend_name(t->b.e->d.backend)));
+    em_set(s, "backend", em_name(YEB_BACKEND, t->b.e->d.backend));
     em_set(s, "kind", em_d(i.kind));
-    em_set(s, "eyes", em_d(i.eyes));
+    /* the backend fills units at RUNNING; before it eyes 0 would read as
+     * 'left', so the three fields it fills then are '' */
+    em_set(s, "eyes", em_name(YEB_EYE, i.units ? i.eyes : -1));
     em_set(s, "rate_hz", em_d(i.rate_hz));
-    em_set(s, "units", em_d(i.units));
-    em_set(s, "pupil_unit", em_d(i.pupil_unit));
+    em_set(s, "units", em_name(YEB_UNITS, i.units));
+    em_set(s, "pupil_unit", em_name(YEB_PUPIL_UNIT, i.units ? i.pupil_unit : 0));
     em_set(s, "calibration", mxCreateLogicalScalar(i.calibration));
     em_set(s, "dummy", mxCreateLogicalScalar(i.dummy));
     em_set(s, "model", mxCreateString(i.model));
@@ -417,9 +434,9 @@ static mxArray* em_info(em_eye* t) {
 static mxArray* em_source(const yin_source* src) {
     static const char* f[] = { "kind", "tier", "partial", "device", "lo", "hi", "lo_ns", "hi_ns", "note" };
     mxArray* s = mxCreateStructMatrix(1, 1, 9, f);
-    em_set(s, "kind", em_d(src->kind));
-    em_set(s, "tier", em_d(src->tier));
-    em_set(s, "partial", em_d(src->partial));
+    em_set(s, "kind", em_name(YEB_KIND, src->kind));
+    em_set(s, "tier", em_name(YEB_TIER, src->tier));
+    em_set(s, "partial", mxCreateLogicalScalar(src->partial != 0));
     em_set(s, "device", em_d(src->device));
     em_set(s, "lo", em_d((double)src->lo_ns / 1e9));
     em_set(s, "hi", em_d((double)src->hi_ns / 1e9));
@@ -449,14 +466,12 @@ static int64_t em_mouse_s(const mxArray* v, const char* name) {
 static void em_mouse(const mxArray* s, yeye_mouse_desc* m) {
     static const char* const fields[] = { "rate_hz", "eyes", "ppd", "noise_px", "offset_x", "offset_y", "dropout",
                                           "latency", "clock_offset", "drift_ppm", "sacc_deg_s", "vel_window", "seed" };
-    static const char* const enames[] = { "both", "left", "right" };
-    static const int evals[] = { YEYE_LEFT | YEYE_RIGHT, YEYE_LEFT, YEYE_RIGHT };
     const mxArray* v;
     double x;
     memset(m, 0, sizeof *m);
     pm_check_fields(s, fields, (int)(sizeof fields / sizeof fields[0]), "mouse");
     if ((v = pm_field(s, "rate_hz"))) m->rate_hz = pm_int(v, "mouse.rate_hz");
-    if ((v = pm_field(s, "eyes"))) m->eyes = (uint32_t)em_choice(v, "mouse.eyes", enames, evals, 3);
+    if ((v = pm_field(s, "eyes"))) m->eyes = yeb_mouse_eyes(em_enum(v, YEB_EYE, "mouse.eyes"));
     if ((v = pm_field(s, "ppd"))) m->ppd = em_mouse_f(v, "mouse.ppd");
     if ((v = pm_field(s, "noise_px"))) m->noise_px = em_mouse_f(v, "mouse.noise_px");
     if ((v = pm_field(s, "offset_x"))) m->offset_x = em_mouse_f(v, "mouse.offset_x");
@@ -483,13 +498,6 @@ static void cmd_open(mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
                                           "screen", "gaze_events", "stream", "queue", "clock", "msg_offset", "probe",
                                           "max_width", "retry", "silent", "poll", "no_elevate", "neon_tcp", "fake",
                                           "serial", "mouse" };
-    static const char* const bnames[] = { "eyelink", "neon", "core", "pupil_neon", "pupil_core", "mouse" };
-    static const int bvals[] = { YEYE_BACKEND_EYELINK, YEYE_BACKEND_PUPIL_NEON, YEYE_BACKEND_PUPIL_CORE,
-                                 YEYE_BACKEND_PUPIL_NEON, YEYE_BACKEND_PUPIL_CORE, YEYE_BACKEND_MOUSE };
-    static const char* const cnames[] = { "bracket", "sdk" };
-    static const int cvals[] = { YEYE_CLOCK_BRACKET, YEYE_CLOCK_SDK };
-    static const char* const mnames[] = { "text", "exectime" };
-    static const int mvals[] = { YEYE_MSG_TEXT, YEYE_MSG_EXECTIME };
     const mxArray* s;
     const mxArray* v;
     yeye_desc d;
@@ -498,12 +506,12 @@ static void cmd_open(mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
     uint32_t stream = YEB_STREAM_DEFAULT, queue = YEB_QUEUE_DEFAULT;
     int fake = 0;
     char err[300];
-    pm_nargs(nrhs, 2, "h = ysp_eye('open', struct('backend', 'eyelink' | 'neon' | 'core' | 'mouse', ...))");
+    pm_nargs(nrhs, 2, "h = ysp_eye('open', struct('backend', 'eyelink' | 'pupil_neon' | 'pupil_core' | 'mouse', ...))");
     s = prhs[1];
     pm_check_fields(s, fields, (int)(sizeof fields / sizeof fields[0]), "open");
     memset(&d, 0, sizeof d);
-    if (!(v = pm_field(s, "backend"))) pm_err("arg", "open: backend is required ('eyelink', 'neon', 'core' or 'mouse')");
-    d.backend = em_choice(v, "backend", bnames, bvals, 6);
+    if (!(v = pm_field(s, "backend"))) pm_err("arg", "open: backend is required ('eyelink', 'pupil_neon', 'pupil_core' or 'mouse')");
+    d.backend = em_enum(v, YEB_BACKEND, "backend");
     if ((v = pm_field(s, "mouse"))) {
         if (d.backend != YEYE_BACKEND_MOUSE) pm_err("arg", "mouse: only with backend 'mouse'");
         em_mouse(v, &md);
@@ -541,8 +549,8 @@ static void cmd_open(mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         queue = em_u32(v, "queue");
         if (queue < 1 || queue > YEB_QUEUE_MAX) pm_err("arg", "queue: 1 to %u events", YEB_QUEUE_MAX);
     }
-    if ((v = pm_field(s, "clock"))) d.clock = em_choice(v, "clock", cnames, cvals, 2);
-    if ((v = pm_field(s, "msg_offset"))) d.msg_offset = em_choice(v, "msg_offset", mnames, mvals, 2);
+    if ((v = pm_field(s, "clock"))) d.clock = em_enum(v, YEB_CLOCK, "clock");
+    if ((v = pm_field(s, "msg_offset"))) d.msg_offset = em_enum(v, YEB_MSG_OFFSET, "msg_offset");
     if ((v = pm_field(s, "probe")) && (d.probe_ns = em_seconds(v, "probe", EM_POS)) == 0) pm_err("arg", "probe: > 0");
     if ((v = pm_field(s, "max_width")) && (d.max_width_ns = em_seconds(v, "max_width", EM_POS)) == 0)
         pm_err("arg", "max_width: > 0");
@@ -574,45 +582,36 @@ static void cmd_open(mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
 
 /* ---- constants and the fake ---------------------------------------------------- */
 
+/* The numbers of the numeric arrays only ('newest_row', the samples' flags,
+ * the events' fields): every other enum is a name in and out. One struct per
+ * set, named as the Python class, its fields the upper-case names, so
+ * c.EyeControl.FIXATION is ysp.eye.EyeControl.FIXATION. */
 static mxArray* em_constants(void) {
-    static const struct { const char* name; double v; } c[] = {
-        { "EYELINK", YEYE_BACKEND_EYELINK }, { "PUPIL_NEON", YEYE_BACKEND_PUPIL_NEON },
-        { "PUPIL_CORE", YEYE_BACKEND_PUPIL_CORE }, { "MOUSE", YEYE_BACKEND_MOUSE },
-        { "CLOSED", YEYE_CLOSED }, { "OPENING", YEYE_OPENING }, { "RUNNING", YEYE_RUNNING }, { "LOST", YEYE_LOST },
-        { "FAILED", YEYE_FAILED },
-        { "OK", YEYE_OK }, { "ERR_ARG", YEYE_ERR_ARG }, { "ERR_NOLIB", YEYE_ERR_NOLIB },
-        { "ERR_SYMBOL", YEYE_ERR_SYMBOL }, { "ERR_STATE", YEYE_ERR_STATE }, { "ERR_TRACKER", YEYE_ERR_TRACKER },
-        { "ERR_TIMEOUT", YEYE_ERR_TIMEOUT }, { "ERR_NA", YEYE_ERR_NA }, { "ERR_FULL", YEYE_ERR_FULL },
-        { "ERR_BUSY", YEYE_ERR_BUSY },
-        { "LEFT", YEYE_LEFT }, { "RIGHT", YEYE_RIGHT }, { "MAPPED", YEYE_MAPPED }, { "SDK_TIME", YEYE_SDK_TIME },
-        { "HOST_TIME", YEYE_HOST_TIME },
-        { "UNITS_SCREEN_PX", YEYE_UNITS_SCREEN_PX }, { "UNITS_SCENE_PX", YEYE_UNITS_SCENE_PX },
-        { "UNITS_SCENE_NORM", YEYE_UNITS_SCENE_NORM },
-        { "PUPIL_ARBITRARY", YEYE_PUPIL_ARBITRARY }, { "PUPIL_MM", YEYE_PUPIL_MM }, { "PUPIL_PX", YEYE_PUPIL_PX },
-        { "CLOCK_BRACKET", YEYE_CLOCK_BRACKET }, { "CLOCK_SDK", YEYE_CLOCK_SDK },
-        { "MSG_TEXT", YEYE_MSG_TEXT }, { "MSG_EXECTIME", YEYE_MSG_EXECTIME },
-        { "RECORD_OFF", YEYE_RECORD_OFF }, { "RECORD_STARTING", YEYE_RECORD_STARTING },
-        { "RECORD_ON", YEYE_RECORD_ON }, { "RECORD_STOPPING", YEYE_RECORD_STOPPING },
-        { "CAL_CALIBRATE", YEYE_CAL_CALIBRATE }, { "CAL_VALIDATE", YEYE_CAL_VALIDATE }, { "CAL_DRIFT", YEYE_CAL_DRIFT },
-        { "CAL_IDLE", YEYE_CAL_IDLE }, { "CAL_STARTING", YEYE_CAL_STARTING }, { "CAL_SETUP", YEYE_CAL_SETUP },
-        { "CAL_TARGET", YEYE_CAL_TARGET }, { "CAL_DONE", YEYE_CAL_DONE }, { "CAL_FAILED", YEYE_CAL_FAILED },
-        { "CAL_ABORTED", YEYE_CAL_ABORTED }, { "CAL_RESULT", YEYE_CAL_RESULT },
-        { "EV_ONLINE", YEYE_EV_ONLINE }, { "TEXT_MAX", YEYE_TEXT_MAX }, { "QUEUE", YEYE_QUEUE },
-        { "KIND_EYE", YIN_KIND_EYE },
-        { "NONE", YIN_NONE }, { "PRESS", YIN_PRESS }, { "RELEASE", YIN_RELEASE }, { "SAMPLE", YIN_SAMPLE },
-        { "PROXIMITY", YIN_PROXIMITY }, { "DEVTICKS", YIN_DEVTICKS },
-        { "EYE_GAZE", YIN_EYE_GAZE }, { "EYE_FIXATION", YIN_EYE_FIXATION }, { "EYE_SACCADE", YIN_EYE_SACCADE },
-        { "EYE_BLINK", YIN_EYE_BLINK }, { "EYE_LEFT", YIN_EYE_LEFT }, { "EYE_RIGHT", YIN_EYE_RIGHT },
-        { "EYE_BOTH", YIN_EYE_BOTH },
-        { "TIER_UNKNOWN", YIN_TIER_UNKNOWN }, { "TIER_1", YIN_TIER_1 }, { "TIER_2", YIN_TIER_2 },
-        { "TIER_3", YIN_TIER_3 }, { "TIER_SIM", YIN_TIER_SIM },
-    };
-    const char* names[96];
-    int n = (int)(sizeof c / sizeof c[0]), i;
+    const char* sets[YEB_N_ENUMS];
+    int idx[YEB_N_ENUMS], n = 0, e, i;
     mxArray* s;
-    for (i = 0; i < n; i++) names[i] = c[i].name;
-    s = mxCreateStructMatrix(1, 1, n, names);
-    for (i = 0; i < n; i++) mxSetFieldByNumber(s, 0, i, em_d(c[i].v));
+    for (e = 0; e < YEB_N_ENUMS; e++)
+        if (yeb_enums[e].kind & YEB_ARRAY) { idx[n] = e; sets[n++] = yeb_enums[e].cls; }
+    s = mxCreateStructMatrix(1, 1, n, sets);
+    for (i = 0; i < n; i++) {
+        const yeb_enum* d = &yeb_enums[idx[i]];
+        char up[16][32];
+        const char* names[16];
+        mxArray* m;
+        int k;
+        if (d->n > 16) pm_err("error", "constants: %s has more than 16 members", d->cls);
+        for (k = 0; k < d->n; k++) {
+            size_t c;
+            for (c = 0; d->m[k].name[c] && c + 1 < sizeof up[k]; c++)
+                up[k][c] = (char)(d->m[k].name[c] >= 'a' && d->m[k].name[c] <= 'z' ? d->m[k].name[c] - 'a' + 'A'
+                                                                                   : d->m[k].name[c]);
+            up[k][c] = '\0';
+            names[k] = up[k];
+        }
+        m = mxCreateStructMatrix(1, 1, d->n, names);
+        for (k = 0; k < d->n; k++) mxSetFieldByNumber(m, 0, k, em_d(d->m[k].value));
+        mxSetFieldByNumber(s, 0, i, m);
+    }
     return s;
 }
 
@@ -673,11 +672,6 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
     }
     if (strcmp(cmd, "now") == 0) { plhs[0] = em_d((double)yrt_now_ns() / 1e9); return; }
     if (strcmp(cmd, "constants") == 0) { plhs[0] = em_constants(); return; }
-    if (strcmp(cmd, "strerror") == 0) {
-        pm_nargs(nrhs, 2, "s = ysp_eye('strerror', code)");
-        plhs[0] = mxCreateString(yeye_strerror(pm_int(prhs[1], "code")));
-        return;
-    }
     if (strcmp(cmd, "open") == 0) { cmd_open(plhs, nrhs, prhs); return; }
     if (strcmp(cmd, "fake_reset") == 0) {
         if (em_fake_users > 0) pm_err("busy", "fake_reset: a tracker is open on the fake; close it first");
@@ -717,8 +711,7 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         pm_nargs(nrhs, 3, "n = ysp_eye('mark', h, text, [t])");
         rc = yeye_mark(t->b.e, pm_string(prhs[2], "text"), nrhs > 3 ? em_seconds(prhs[3], "t", 0) : 0);
         if (rc < 1) {
-            const char* id = rc == YEYE_ERR_ARG ? "arg" : rc == YEYE_ERR_FULL ? "full" : rc == YEYE_ERR_NA ? "na" : "state";
-            pm_err(id, "mark: ysp_eye: %s%s", yeye_strerror(rc),
+            pm_err(em_id(rc), "mark: ysp_eye: %s%s", yeye_strerror(rc),
                    rc == YEYE_ERR_ARG ? " (1 to 240 characters; EyeLink 232)" : rc == YEYE_ERR_FULL ? " (32 queued)" : "");
         }
         plhs[0] = em_d(rc);
@@ -732,15 +725,14 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         pm_nargs(nrhs, 4, "ysp_eye('mouse_feed', h, x, y, [t], ['blink' | 'lost'])");
         if (nrhs > 4 && !mxIsEmpty(prhs[4])) at = em_seconds(prhs[4], "t", 0);
         if (nrhs > 5 && !mxIsEmpty(prhs[5])) {
-            static const char* const fnames[] = { "blink", "lost" };
-            static const int fvals[] = { (int)YEYE_FEED_BLINK, (int)YEYE_FEED_LOST };
-            flags = (uint32_t)em_choice(prhs[5], "state", fnames, fvals, 2);
+            char* st = mxIsChar(prhs[5]) ? pm_string(prhs[5], "state") : NULL;
+            if (st && pm_lower_eq(st, "blink")) flags = YEYE_FEED_BLINK;
+            else if (st && pm_lower_eq(st, "lost")) flags = YEYE_FEED_LOST;
+            else pm_err("arg", "state: a name, 'blink' or 'lost'");
         }
         rc = yeye_mouse_feed(t->b.e, (float)pm_scalar(prhs[2], "x"), (float)pm_scalar(prhs[3], "y"), at, flags);
         if (rc < 0) {   /* the feed writes no message (any thread may call it) */
-            const char* id = rc == YEYE_ERR_ARG ? "arg" : rc == YEYE_ERR_FULL ? "full" : rc == YEYE_ERR_NA ? "na"
-                           : rc == YEYE_ERR_BUSY ? "busy" : "state";
-            pm_err(id, "mouse_feed: ysp_eye: %s%s", yeye_strerror(rc),
+            pm_err(em_id(rc), "mouse_feed: ysp_eye: %s%s", yeye_strerror(rc),
                    rc == YEYE_ERR_NA ? " (the backend is not 'mouse')"
                    : rc == YEYE_ERR_ARG ? " (x, y finite and within 1e7 px unless 'blink' or 'lost')"
                    : rc == YEYE_ERR_FULL ? " (1024 feeds wait for the reader)" : "");
@@ -834,9 +826,7 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
     }
     if (strcmp(cmd, "record_state") == 0) {
         em_eye* t = em_get(prhs[1]);
-        int r = t->opened ? yeye_record_state(t->b.e) : YEYE_RECORD_OFF;
-        plhs[0] = em_d(r);
-        if (nlhs > 1) plhs[1] = mxCreateString(yeb_record_name(r));
+        plhs[0] = em_name(YEB_RECORD_STATE, t->opened ? yeye_record_state(t->b.e) : YEYE_RECORD_OFF);
         return;
     }
     if (strcmp(cmd, "file_open") == 0) {
@@ -869,13 +859,11 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         return;
     }
     if (strcmp(cmd, "cal_start") == 0) {
-        static const char* const names[] = { "calibrate", "validate", "drift" };
-        static const int vals[] = { YEYE_CAL_CALIBRATE, YEYE_CAL_VALIDATE, YEYE_CAL_DRIFT };
         em_eye* t = em_open_get(prhs[1]);
         double x = 0.0, y = 0.0;
         int what, rc;
         pm_nargs(nrhs, 3, "ysp_eye('cal_start', h, what, [x, y])");
-        what = em_choice(prhs[2], "what", names, vals, 3);
+        what = em_enum(prhs[2], YEB_CAL_WHAT, "what");
         if (nrhs > 3) x = pm_finite(prhs[3], "x");
         if (nrhs > 4) y = pm_finite(prhs[4], "y");
         rc = yeye_cal_start(t->b.e, what, (float)x, (float)y);
@@ -914,9 +902,7 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
     }
     if (strcmp(cmd, "state") == 0) {
         em_eye* t = em_get(prhs[1]);
-        int s = yeye_state(t->b.e);
-        plhs[0] = em_d(s);
-        if (nlhs > 1) plhs[1] = mxCreateString(yeye_state_name(s));
+        plhs[0] = em_name(YEB_STATE, yeye_state(t->b.e));
         return;
     }
     if (strcmp(cmd, "error") == 0) {

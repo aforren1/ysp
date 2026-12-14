@@ -7,7 +7,8 @@
 % Calibrate, record three trials with marks, read the gaze each frame,
 % drain the samples and events, and receive the EDF file. The frame loop
 % here is a pause; in an experiment it is the display's flip. Every time is
-% seconds on ysp_eye('now').
+% seconds on ysp_eye('now'). An enum is its name, in and out ('eyelink',
+% 'calibrate', c.state 'result').
 
 function example_eye(address)
     real = nargin > 0;
@@ -29,11 +30,11 @@ function example_eye(address)
     seen = 0;
     while true
         c = ysp_eye('cal_poll', h);
-        if strcmp(c.state_name, 'RESULT')
+        if strcmp(c.state, 'result')
             fprintf('calibration result %d %s\n', c.result, c.message);
             ysp_eye('cal_accept', h);          % keep; 'cal_stop' discards
-        elseif any(strcmp(c.state_name, {'DONE', 'FAILED', 'ABORTED'}))
-            fprintf('calibration: %s\n', c.state_name);
+        elseif any(strcmp(c.state, {'done', 'failed', 'aborted'}))
+            fprintf('calibration: %s\n', c.state);
             break;
         elseif c.visible && c.target_seq ~= seen
             seen = c.target_seq;
