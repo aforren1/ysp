@@ -14,7 +14,8 @@
  * Usage: gfx_bench [--device hardware|warp|swiftshader|mesa|llvmpipe]
  *                  [--size W H] [--frames N] [--only NAME] [--scene 16|32]
  *                  [--cache DIR] [--no-cache] [--open-only] [--capture-dir DIR]
- *                  [--window [--output 8|mono_pp|color_pp]]
+ *                  [--window [--output 8|mono_pp|color_pp] [--reps N] [--clocks FILE] [--dump FILE]
+ *                   [--target-format 16|32]]
  *   --scene  the scene format of the workloads after the empty frames; with
  *            --window, 32 gives the RGBA32F scene at 8-bit output
  *   --cache  a program cache in DIR (ygfx_file_cache_init); :mem: one in memory;
@@ -26,8 +27,17 @@
  *            display's GPU (yscr_begin to yscr_flip), GPU time from
  *            GL_EXT_disjoint_timer_query; headless picks Mesa's first render
  *            node, which may be another GPU
- *   --output  (v0.23) the window's output stage; mono_pp and color_pp take
- *            an RGBA32F scene, and QUAD12X refuses them
+ *   --output  (v0.23) the window's output stage; mono_pp takes an R32F
+ *            scene and color_pp an RGBA32F one (v0.23.1), and QUAD12X
+ *            refuses them
+ *   --reps   (v0.23.1) frames drawn per screen frame, each timed: enough
+ *            work to keep the GPU busy holds its clocks up, which isolates
+ *            the work from the clock the power manager picks at 60 Hz
+ *   --clocks  (v0.23.1, Linux, amdgpu) a gpu_metrics file, such as
+ *            /sys/class/drm/card1/device/gpu_metrics: each row also gives
+ *            p50 and p99 by the memory clock read after each flip
+ *   --dump   (v0.23.1) appends each frame's GPU time and clocks to FILE
+ *   --target-format  (v0.23.1) the static rows' target; default format 0
  * Exit code: 0, 1 when no GL ES 3.0 context opened, 2 for a bad argument.
  * On Windows set YSCR_ANGLE_DIR to ANGLE's directory.
  */
@@ -1581,36 +1591,80 @@ static void (GLCALL *glGenQueries_)(int, GLu*);
 static void (GLCALL *glBeginQuery_)(GLu, GLu);
 static void (GLCALL *glEndQuery_)(GLu);
 static void (GLCALL *glGetQueryObjectui64v_)(GLu, GLu, uint64_t*);
-static double gpu_ms[MAXF];
+static double gpu_ms[MAXF], gpu_raw[MAXF];
+#if defined(__linux__)
+#include <fcntl.h>
+#include <unistd.h>
+/* amdgpu's gpu_metrics (v1.3): the current gfx and memory clocks in MHz. A
+ * timer query measures at whatever clock DPM chose, so each frame's time is
+ * kept with the clocks read just after its flip. */
+static int clk_fd = -1;
+static int read_clocks(int* gfx_mhz, int* mem_mhz) {
+    unsigned char b[128];
+    *gfx_mhz = *mem_mhz = 0;
+    if (clk_fd < 0) return 0;
+    if (pread(clk_fd, b, sizeof b, 0) < 68) return 0;
+    *gfx_mhz = b[54] | (b[55] << 8);
+    *mem_mhz = b[58] | (b[59] << 8);
+    return 1;
+}
+#else
+static int clk_fd = -1;
+static int read_clocks(int* gfx_mhz, int* mem_mhz) { *gfx_mhz = *mem_mhz = 0; return 0; }
+#endif
+static int win_reps = 1;                  /* --reps */
+static const char* dump_path = NULL;      /* --dump */
+static ygfx_format target_fmt = YGFX_FORMAT_NONE;   /* --target-format */
+static int clk_g[MAXF + 8], clk_m[MAXF + 8];
+typedef struct { double ms; int g, m; } fclk_row;
+static int cmp_fr(const void* a, const void* b) {
+    double x = ((const fclk_row*)a)->ms, y = ((const fclk_row*)b)->ms;
+    return x < y ? -1 : x > y;
+}
 
 /* --window: the frame loop on the display (yscr_begin to yscr_flip); host
  * time from ygfx_begin() to ygfx_end()'s return, GPU time from a timer
  * query around them, read 4 frames later (emoji_bench's method). */
 static void bench_sub_window(const char* name, int n, const ygfx_stim* s, int count, void (*prep)(int)) {
     yscr_frame f;
-    GLu qy[4];
-    int i, k, ng = 0, nf = FRAMES < MAXF ? FRAMES : MAXF;
-    glGenQueries_(4, qy);
-    for (i = 0; i < nf + 4; i++) {
+    static GLu qy[4 * 160];
+    static int qy_made = 0;   /* made once for every row: the most any row uses */
+    int reps = win_reps;
+    int i, k, r, ng = 0, nf = FRAMES < MAXF ? FRAMES : MAXF;
+    if (reps < 1) reps = 1;
+    if (reps > 160) reps = 160;
+    nf = nf / reps * reps;
+    if (!qy_made) { glGenQueries_(4 * 160, qy); qy_made = 1; }
+    for (i = 0; i < nf / reps + 4; i++) {
         uint64_t a, b;
         if (yscr_begin(&scr, &f) != YSCR_OK) break;
-        if (i < nf) glBeginQuery_(GL_TIME_ELAPSED_EXT, qy[i & 3]);
-        a = yrt_now_ns();
-        if (prep) prep(i);
-        ygfx_begin(&gfx, &f);
-        for (k = 0; k < (n > 1 ? n : 1); k++) {
-            if (n > 1) ygfx_subframe(&gfx, k, NULL);
-            ygfx_draw_n(&gfx, s, count);
+        for (r = 0; r < reps; r++) {
+            int fi = i * reps + r;
+            if (i < nf / reps) glBeginQuery_(GL_TIME_ELAPSED_EXT, qy[(i & 3) * reps + r]);
+            a = yrt_now_ns();
+            if (prep) prep(fi);
+            ygfx_begin(&gfx, &f);
+            for (k = 0; k < (n > 1 ? n : 1); k++) {
+                if (n > 1) ygfx_subframe(&gfx, k, NULL);
+                ygfx_draw_n(&gfx, s, count);
+            }
+            ygfx_end(&gfx);
+            b = yrt_now_ns();
+            if (i < nf / reps) { glEndQuery_(GL_TIME_ELAPSED_EXT); cpu_us[fi] = (double)(b - a) * 1e-3; }
         }
-        ygfx_end(&gfx);
-        b = yrt_now_ns();
-        if (i < nf) { glEndQuery_(GL_TIME_ELAPSED_EXT); cpu_us[i] = (double)(b - a) * 1e-3; }
         if (i >= 4) {
-            uint64_t ns_ = 0;
-            glGetQueryObjectui64v_(qy[(i - 4) & 3], GL_QUERY_RESULT_EXT, &ns_);
-            gpu_ms[ng++] = (double)ns_ * 1e-6;
+            for (r = 0; r < reps; r++) {
+                uint64_t ns_ = 0;
+                glGetQueryObjectui64v_(qy[((i - 4) & 3) * reps + r], GL_QUERY_RESULT_EXT, &ns_);
+                gpu_raw[ng] = (double)ns_ * 1e-6;
+                gpu_ms[ng++] = (double)ns_ * 1e-6;
+            }
         }
         yscr_flip(&scr);
+        if (i < nf / reps) {
+            read_clocks(&clk_g[i * reps], &clk_m[i * reps]);
+            for (r = 1; r < reps; r++) { clk_g[i * reps + r] = clk_g[i * reps]; clk_m[i * reps + r] = clk_m[i * reps]; }
+        }
     }
     {
         double mean = 0, g50, g99;
@@ -1620,6 +1674,35 @@ static void bench_sub_window(const char* name, int n, const ygfx_stim* s, int co
         g50 = ng ? gpu_ms[ng / 2] : 0;
         g99 = ng ? gpu_ms[(int)(0.99 * (ng - 1))] : 0;
         printf("| %-52s | %9.1f | %9.1f | %9.3f | %9.3f |\n", name, mean, p99(cpu_us, nf), g50, g99);
+        if (dump_path) {   /* each frame: time, clocks */
+            FILE* df = fopen(dump_path, "a");
+            if (df) {
+                for (i = 0; i < ng; i++) fprintf(df, "%s\t%d\t%.4f\t%d\t%d\n", name, i, gpu_raw[i], clk_g[i], clk_m[i]);
+                fclose(df);
+            }
+        }
+        if (clk_fd >= 0) {   /* by memory clock (the RX 6600's four): n, p50, p99, mean gfx clock */
+            static fclk_row fr[MAXF];
+            static const int mems[4] = { 96, 541, 675, 875 };
+            int m;
+            for (i = 0; i < ng; i++) { fr[i].ms = gpu_raw[i]; fr[i].g = clk_g[i]; fr[i].m = clk_m[i]; }
+            qsort(fr, (size_t)ng, sizeof fr[0], cmp_fr);
+            printf("|   clocks:");
+            for (m = 0; m < 4; m++) {
+                int c = 0, j, seen = 0, k50, k99;
+                double gs = 0, v50 = 0, v99 = 0;
+                for (j = 0; j < ng; j++) if (fr[j].m == mems[m]) { c++; gs += fr[j].g; }
+                if (!c) continue;
+                k50 = c / 2; k99 = (int)(0.99 * (c - 1));
+                for (j = 0; j < ng; j++) if (fr[j].m == mems[m]) {
+                    if (seen == k50) v50 = fr[j].ms;
+                    if (seen == k99) v99 = fr[j].ms;
+                    seen++;
+                }
+                printf(" mem %d: n %d p50 %.3f p99 %.3f gfx %.0f;", mems[m], c, v50, v99, gs / c);
+            }
+            printf("\n");
+        }
         fflush(stdout);
     }
 }
@@ -1709,6 +1792,7 @@ static void bench_v23_subframes(void) {
             int tw = ns[k] == 1 ? W : W / 2, th = ns[k] == 1 ? H : H / 2;
             memset(&td, 0, sizeof td);
             td.w = tw; td.h = th;
+            td.format = target_fmt;
             t = ygfx_target(&gfx, &td);
             if (!t.id) { fprintf(stderr, "gfx_bench: %s\n", ygfx_error(&gfx)); break; }
             if (ns[k] > 1) {   /* the setup pass fills it in the sub-frames' units */
@@ -1769,6 +1853,27 @@ int main(int argc, char** argv) {
         } else if (!strcmp(argv[i], "--output") && i + 1 < argc) {
             i++;
             win_output = !strcmp(argv[i], "mono_pp") ? YGFX_OUT_MONO_PP : (!strcmp(argv[i], "color_pp") ? YGFX_OUT_COLOR_PP : YGFX_OUT_8);
+        } else if (!strcmp(argv[i], "--reps") && i + 1 < argc) {
+            win_reps = atoi(argv[++i]);
+        } else if (!strcmp(argv[i], "--clocks") && i + 1 < argc) {
+#if defined(__linux__)
+            unsigned char hd[4] = { 0, 0, 0, 0 };
+            clk_fd = open(argv[++i], O_RDONLY);
+            if (clk_fd < 0) { fprintf(stderr, "gfx_bench: cannot read %s\n", argv[i]); return 2; }
+            /* the clocks' offsets are those of gpu_metrics v1.3 (structure
+             * size, format revision 1, content revision 3) */
+            if (pread(clk_fd, hd, 4, 0) != 4 || hd[2] != 1 || hd[3] != 3) {
+                fprintf(stderr, "gfx_bench: %s is not gpu_metrics v1.3 (got v%u.%u)\n", argv[i], hd[2], hd[3]);
+                return 2;
+            }
+#else
+            ++i;
+#endif
+        } else if (!strcmp(argv[i], "--dump") && i + 1 < argc) {
+            dump_path = argv[++i];
+        } else if (!strcmp(argv[i], "--target-format") && i + 1 < argc) {
+            ++i;
+            target_fmt = !strcmp(argv[i], "32") ? YGFX_RGBA32F : (!strcmp(argv[i], "16") ? YGFX_RGBA16F : YGFX_FORMAT_NONE);
         } else if (!strcmp(argv[i], "--open-only")) {
             open_only = 1;
         } else if (!strcmp(argv[i], "--scene") && i + 1 < argc) {
@@ -1777,7 +1882,7 @@ int main(int argc, char** argv) {
         } else {
             fprintf(stderr, "usage: gfx_bench [--device hardware|warp|swiftshader|mesa|llvmpipe] [--size W H] "
                             "[--frames N] [--only NAME] [--scene 16|32] [--cache DIR] [--no-cache] [--open-only] "
-                            "[--capture-dir DIR] [--window [--output 8|mono_pp|color_pp]]\n");
+                            "[--capture-dir DIR] [--window [--output 8|mono_pp|color_pp] [--reps N] [--clocks FILE] [--dump FILE] [--target-format 16|32]]\n");
             return 2;
         }
     }
@@ -1812,7 +1917,7 @@ int main(int argc, char** argv) {
         printf("%s\n", line);
         ygfx_describe(&gfx, line, sizeof line);
         printf("%s\n%d x %d window, %d frames per row, scene %s\n\n", line, gfx.w, gfx.h, FRAMES,
-               gfx.scene_format == YGFX_RGBA32F ? "RGBA32F" : "RGBA16F");
+               gfx.scene_format == YGFX_RGBA32F ? "RGBA32F" : (gfx.scene_format == YGFX_R32F ? "R32F" : "RGBA16F"));
         printf("| %-52s | %9s | %9s | %9s | %9s |\n", "workload", "cpu us", "cpu p99", "gpu p50", "gpu p99");
         printf("|%s|%s|%s|%s|%s|\n", "------------------------------------------------------", "-----------", "-----------",
                "-----------", "-----------");

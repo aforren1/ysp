@@ -2302,5 +2302,71 @@ name = "M16 and C48 on a half-float scene"
 test = "gfx_linux"
 env = { YGFX_TEST_PARTS = "v0.23 subframes", YGFX_TEST_DEVICES = "mesa" }
 why = "Half floats hold 11 bits near 1: 64 consecutive codes from 0.9 collapse to 3, under a 16-bit name."
-find = "    g->scene_format = ygfx__test_scene32 || d->output == YGFX_OUT_MONO_PP || d->output == YGFX_OUT_COLOR_PP\n"
-replace = "    g->scene_format = ygfx__test_scene32\n"
+find = "    g->scene_format = ygfx__test_scene32 || d->output == YGFX_OUT_COLOR_PP ? YGFX_RGBA32F\n                      : (d->output == YGFX_OUT_MONO_PP ? YGFX_R32F : YGFX_RGBA16F);\n"
+replace = "    g->scene_format = ygfx__test_scene32 ? YGFX_RGBA32F : YGFX_RGBA16F;\n"
+
+# v0.23.1 (docs/gfx.md, "v0.23.1: the 32-bit scene's cost"): sf-31 took
+# the new scene choice as its anchor.
+[[mutant]]
+id = "sf-32"
+name = "M16 on an RGBA32F scene"
+test = "gfx_linux"
+env = { YGFX_TEST_PARTS = "v0.23 subframes", YGFX_TEST_DEVICES = "mesa" }
+why = "The same codes at 2.3 to 2.9 times the GPU time on blend-heavy frames (RX 6600): M16 reads red only, so its scene is R32F. Only the scene-format checks can see it."
+find = "                      : (d->output == YGFX_OUT_MONO_PP ? YGFX_R32F : YGFX_RGBA16F);\n"
+replace = "                      : (d->output == YGFX_OUT_MONO_PP ? YGFX_RGBA32F : YGFX_RGBA16F);\n"
+
+[[mutant]]
+id = "sf-33"
+name = "a target of format 0 is RGBA16F with M16"
+test = "gfx_linux"
+env = { YGFX_TEST_PARTS = "v0.23 subframes", YGFX_TEST_DEVICES = "mesa" }
+why = "Static content drawn through an RGBA16F target keeps 11 bits: 64 consecutive M16 codes come out as 3."
+find = "    fmt = d->format ? d->format : ygfx__deep_format(g);\n"
+replace = "    fmt = d->format ? d->format : YGFX_RGBA16F;\n"
+
+[[mutant]]
+id = "sf-34"
+name = "a blur of format 0 is RGBA16F with M16"
+test = "gfx_linux"
+env = { YGFX_TEST_PARTS = "v0.23 subframes", YGFX_TEST_DEVICES = "mesa" }
+why = "A blur's targets take a target's format 0: an RGBA16F layer would give 11 bits to a 16-bit output."
+find = "    f = d->format ? d->format : ygfx__deep_format(g);\n"
+replace = "    f = d->format ? d->format : YGFX_RGBA16F;\n"
+
+# After the review of v0.23.1: sf-35 to sf-38.
+[[mutant]]
+id = "sf-35"
+name = "a C48 target of format 0 is RGBA16F"
+test = "gfx_linux"
+env = { YGFX_TEST_PARTS = "v0.23 subframes", YGFX_TEST_DEVICES = "mesa" }
+why = "C48 writes 16 bits a channel too: static content through an RGBA16F target loses 5 of them."
+find = "    return g->output == YGFX_OUT_MONO_PP || g->output == YGFX_OUT_COLOR_PP ? YGFX_RGBA32F : YGFX_RGBA16F;\n"
+replace = "    return g->output == YGFX_OUT_MONO_PP ? YGFX_RGBA32F : YGFX_RGBA16F;\n"
+
+[[mutant]]
+id = "sf-36"
+name = "the 32-bit float refusal tests only RGBA32F"
+test = "gfx_linux"
+env = { YGFX_TEST_PARTS = "v0.23 subframes", YGFX_TEST_DEVICES = "mesa" }
+why = "Blending into R32F needs GL_EXT_float_blend as RGBA32F does: without it M16 must be refused, not opened."
+find = "    if (g->scene_format != YGFX_RGBA16F && !g->caps.float_blend && !ygfx__test_scene32) {\n"
+replace = "    if (g->scene_format == YGFX_RGBA32F && !g->caps.float_blend && !ygfx__test_scene32) {\n"
+
+[[mutant]]
+id = "sf-37"
+name = "a 32-bit float target keeps LINEAR without OES_texture_float_linear"
+test = "gfx_linux"
+env = { YGFX_TEST_PARTS = "v0.23 subframes", YGFX_TEST_DEVICES = "mesa" }
+why = "LINEAR filters on an RGBA32F texture without the extension make it incomplete, and every read gives (0, 0, 0, 1): static content draws black."
+find = "    src.linear = d->linear && (fmt != YGFX_RGBA32F || g->caps.float_linear);\n"
+replace = "    src.linear = d->linear;\n"
+
+[[mutant]]
+id = "sf-38"
+name = "M16 on an R16F scene"
+test = "gfx_linux"
+env = { YGFX_TEST_PARTS = "v0.23 subframes", YGFX_TEST_DEVICES = "mesa" }
+why = "Red only, but 11 bits: the mixed frame's codes differ from RGBA32F's, and the 64 codes collapse."
+find = "                      : (d->output == YGFX_OUT_MONO_PP ? YGFX_R32F : YGFX_RGBA16F);\n"
+replace = "                      : (d->output == YGFX_OUT_MONO_PP ? YGFX_R16F : YGFX_RGBA16F);\n"

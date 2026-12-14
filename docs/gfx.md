@@ -4758,7 +4758,7 @@ of a sub-frame is not measured (see [dpx.md](dpx.md#what-a-propixx-and-a-photodi
 | The grey CLUT | `ygfx_set_lut_grey()`: one table to the three CLUT rows and the transfer table | At QUAD12X each channel is shown as grey light, so there is one transfer function, the grey mode's |
 | M16 | The red channel's 16-bit code, high byte in R, low byte in G, B 0; the dither at 16 bits | ydpx_m16_encode()'s layout; the test compares every pixel, through the identity and through a CLUT |
 | C48 | A full-size scene; each output column pair is the mean of two scene pixels in linear light, then 16 bits per channel, the even column the high bytes, the odd column the low bytes | The plan said a w/2 scene. A w/2 scene makes a scene pixel twice as wide as high, so every stimulus would need anisotropic coordinates. The mean in linear light is the box filter the half resolution implies, and it is what Psychtoolbox's Color++ mode 2 does: `Bits++_Color++_BilinearFormattingShader` averages the pair before `icmTransformColor`. The test compares against ydpx_c48_encode() of the mean |
-| The scene for M16 and C48 | RGBA32F, always; open refuses M16 and C48 where GL_EXT_float_blend is missing, with the reason | An RGBA16F scene has an 11-bit significand: near 1 a step is 2^-11, 32 codes of 16 bits. 64 consecutive codes from 0.9 (58982 + 0.25 to 59045 + 0.25) came out as 3 outputs from a half-float scene and as 64 from RGBA32F. A first build used RGBA16F unless the test's private flag was set, and the code-for-code test set it, so the test passed on a path no user got (an independent review found it). Refusing is the choice over opening at 11 bits: a 16-bit output with 11-bit values is a wrong stimulus that the describe line would not show. The 32F scene's cost is under Cost |
+| The scene for M16 and C48 | RGBA32F, always (v0.23.1: R32F for M16); open refuses M16 and C48 where GL_EXT_float_blend is missing, with the reason | An RGBA16F scene has an 11-bit significand: near 1 a step is 2^-11, 32 codes of 16 bits. 64 consecutive codes from 0.9 (58982 + 0.25 to 59045 + 0.25) came out as 3 outputs from a half-float scene and as 64 from RGBA32F. A first build used RGBA16F unless the test's private flag was set, and the code-for-code test set it, so the test passed on a path no user got (an independent review found it). Refusing is the choice over opening at 11 bits: a 16-bit output with 11-bit values is a wrong stimulus that the describe line would not show. The 32F scene's cost is under Cost |
 | Time | `ygfx_subframe(k, &fk)` gives fk.onset = f.onset + latency_ns + onset_ns[k], fk.period = dur_ns[k], fk.index = f.index * n + k, and writes a frame block for sub-frame k; a target pass inside sub-frame k gets the same block | "Nothing reads a clock" holds: t_k is a function of the frame and the layout. Only user shaders read the frame block (`ysp_time`, `ysp_seed`); no built-in stimulus does, and the output stage's dither keys on the input frame's index. `ysp_time.x` is float seconds since open: 2^-12 s (0.24 ms) steps from 2048 s (34 min) to 4096 s, against 0.69 ms QUAD12X slots, so a phase should come from fk.onset (int64 ns) on the CPU into `ysp_param()`, as the manual says for every frame. 12 frame blocks more |
 | Targets | A target pass or a blur inside a sub-frame returns to that sub-frame at its end | Static content goes into a target at setup or once a frame and is drawn as an image in each sub-frame, PsychProPixx's reuse without its n textures. The first build returned a blur to the whole scene |
 | Limits a frame | 96 `subframe()` calls (`YGFX_MAX_SUBFRAME_CALLS`, 8 per sub-frame at QUAD12X) and 16 target passes (`YGFX_MAX_PASSES`, blur passes included); past them refused, the frame unchanged. The pass array holds 1 + 2 x 16 + 96 segments, the most both limits allow | The first build sized the array for one call a sub-frame and checked it only in `subframe()`: target passes inside sub-frames could write past it (the review found it). Each call is cheap, so a caller may switch between sub-frames several times a frame; 96 covers 5 stimuli a sub-frame drawn in separate calls at QUAD4X and 8 calls a sub-frame at QUAD12X. 129 segments of 68 bytes are 8.8 kB of the handle |
@@ -4905,60 +4905,18 @@ gabors x 100 3.9 (n = 1), 4.0 (n = 4) and 10.9 ms (n = 12), so n = 12
 misses 8.33 ms; gabors x 100 in a target 1.8, 1.8 and 4.2 ms; gabors x
 1000 34 to 104 ms at any n.
 
-#### The RGBA32F scene of M16 and C48
+#### The 32-bit scene of M16 and C48
 
-The same machine, display and bench, after the review fixes
-(2026-12-13): `--scene 16` (the 8-bit default), `--scene 32` (an RGBA32F
-scene at 8-bit output: the scene's cost alone) and `--output mono_pp`
-(M16: the RGBA32F scene and the second output program). 3 rounds of
-each, run one at a time; load average (1 min) 0.1 to 0.4; radeontop,
-x11vnc and Firefox idle; no other measuring job. GPU p50 / p99 in ms, the
-ranges over the rounds. M16 refuses QUAD12X (its channels are bytes of
-one value), so it has no n = 12 rows.
-
-| Workload (each sub-frame) | n | RGBA16F | RGBA32F | M16 |
-|---|---|---|---|---|
-| empty | 1 | 0.15 to 0.17 / 0.32 | 0.15 to 0.23 / 0.41 to 0.42 | 0.21 to 0.23 / 0.43 |
-| empty | 4 | 0.16 / 0.31 | 0.17 to 0.23 / 0.41 to 0.42 | 0.22 to 0.23 / 0.43 |
-| empty | 12 | 0.11 to 0.16 / 0.31 to 0.33 | 0.17 to 0.22 / 0.41 to 0.42 | refused |
-| gabors x 10 | 1 | 0.16 to 0.17 / 0.35 | 0.26 to 0.27 / 0.53 | 0.28 to 0.29 / 0.55 |
-| gabors x 10 | 4 | 0.16 to 0.17 / 0.35 | 0.26 to 0.27 / 0.52 to 0.53 | 0.27 to 0.28 / 0.54 to 0.55 |
-| gabors x 10 | 12 | 0.21 to 0.22 / 0.41 to 0.44 | 0.37 to 0.40 / 0.76 to 0.77 | refused |
-| gabors x 100 | 1 | 0.27 to 0.36 / 0.61 to 0.62 | 0.82 to 1.08 / 1.82 to 1.83 | 1.45 to 1.48 / 2.29 to 2.30 |
-| gabors x 100 | 4 | 0.28 to 0.36 / 0.64 | 0.99 to 1.15 / 1.83 to 1.84 | 1.44 to 1.50 / 2.54 to 2.57 |
-| gabors x 100 | 12 | 0.77 to 0.78 / 1.47 | 2.29 to 2.40 / 4.17 to 4.28 | refused |
-| gabors x 1000 | 1 | 1.26 to 1.97 / 3.54 to 3.57 | 5.14 to 5.26 / 8.34 to 8.44 | 3.61 to 5.08 / 7.91 to 8.44 |
-| gabors x 1000 | 4 | 2.01 to 2.26 / 3.99 to 4.20 | 3.98 to 5.42 / 8.32 to 8.55 | 3.93 to 4.23 / 8.18 to 8.42 |
-| gabors x 1000 | 12 | 5.33 to 5.49 / 8.52 to 8.65 | 9.70 to 9.88 / 12.42 to 13.46 | refused |
-| dots x 10000, 4 px | 1 | 0.10 / 0.29 to 0.30 | 0.28 / 0.51 to 0.55 | 0.37 to 0.38 / 0.63 to 0.64 |
-| dots x 10000, 4 px | 4 | 0.14 to 0.16 / 0.36 to 0.37 | 0.29 / 0.56 to 0.57 | 0.41 to 0.43 / 0.65 to 0.67 |
-| dots x 10000, 4 px | 12 | 0.25 to 0.26 / 0.59 to 0.60 | 0.48 to 0.50 / 0.90 | refused |
-| gabors x 100 in a target | 1 | 0.23 to 0.25 / 0.45 to 0.46 | 1.06 to 1.29 / 1.75 to 1.78 | 0.67 to 1.79 / 2.37 to 2.38 |
-| gabors x 100 in a target | 4 | 0.21 to 0.24 / 0.43 to 0.44 | 0.75 to 1.08 / 1.41 to 1.42 | 0.66 to 0.67 / 2.48 to 2.50 |
-| gabors x 100 in a target | 12 | 0.38 to 0.48 / 0.79 | 0.98 to 1.53 / 2.05 to 2.07 | refused |
-| gabors x 1000 in a target | 1 | 0.25 to 0.26 / 0.46 | 0.65 to 1.60 / 2.20 to 2.22 | 0.68 to 0.69 / 3.08 to 3.12 |
-| gabors x 1000 in a target | 4 | 0.20 to 0.26 / 0.45 to 0.47 | 1.14 to 1.55 / 2.06 to 2.08 | 0.51 to 0.69 / 3.73 to 3.76 |
-| gabors x 1000 in a target | 12 | 0.35 to 0.46 / 0.81 | 1.02 to 1.33 / 3.34 to 3.38 | refused |
-
-- The empty frame costs 0.1 ms more at p99 with an RGBA32F scene (the
-  clear and the output stage's read of twice the bytes).
-- Blending costs 2 to 3 times more at p99: gabors x 100, 0.61 to 0.64 ms
-  against 1.82 to 1.84 ms; gabors x 1000, 3.54 to 4.20 ms against 8.32 to
-  8.55 ms, which misses a 120 Hz input frame (8.33 ms) at p99. With M16
-  or C48, gabors x 1000 a sub-frame at QUAD4X does not fit; x 100 does
-  (2.5 ms p99 with M16).
-- Static content in a target costs more at p99 (1.4 to 3.8 ms against
-  0.43 to 0.47 ms with RGBA16F); the cause was not measured.
-- The M16 rows' p99 is 0.0 to 1.7 ms above the RGBA32F rows' and their
-  p50 is not higher in every row; the second output program alone does
-  not explain 1.7 ms, and it was not investigated further. C48 was not
-  timed.
-- RGBA16F stays the default at 8-bit output: there it gives the same
-  codes at a third of the blend cost.
+v0.23.0 measured M16 on an RGBA32F scene at 2 to 3 times RGBA16F's GPU
+p99 on blend-heavy frames, static content in a target at 1.4 to 3.8 ms
+p99, and M16 up to 1.7 ms above the RGBA32F rows, and left the last two
+unexplained. [v0.23.1](#v0231-the-cost-of-the-32-bit-scene) found the
+causes and replaced M16's scene with R32F; its tables replace this
+section's.
 
 Not measured: a PROPixx's input (the bench ran in a window at 60 Hz, so
 the 120 Hz input frame's timing is the arithmetic above, not a run),
-Windows (ANGLE), C48's output program, and QUAD12X with NOISE's.
+Windows (ANGLE), and QUAD12X with NOISE's output program.
 
 ### Frame-counted windows
 
@@ -4981,6 +4939,249 @@ change drove them by sub-frame (not changed here):
 
 A response changes the stimulus from the next input frame at the
 earliest: the decision step stays T plus the latency, at any n.
+
+## v0.23.1: the cost of the 32-bit scene
+
+v0.23.0 gave M16 and C48 an RGBA32F scene and measured its cost (2 to 3
+times RGBA16F's GPU p99 on blend-heavy frames), but left two costs
+unexplained: static content in a target (1.4 to 3.8 ms p99 against 0.45
+ms with RGBA16F) and M16's p99 up to 1.7 ms above the RGBA32F rows. One
+cause is measured below: a blended 128-bit pixel costs 2.3 to 2.9 times
+a 64-bit one on the RX 6600, at every scene size measured. The rest is
+the GPU's state at 60 Hz: its clocks or its cache state (not separated).
+At 60 Hz the power manager picks low clocks for light work, and the GPU
+idles between frames; the held mode below changes both at once. The fix: M16
+draws into an R32F scene. Targets and blurs of format 0 became RGBA32F
+under M16 and C48, for precision.
+
+### Conditions
+
+The Linux desktop: i5-14500, AMD Radeon RX 6600 (Mesa 22.3.6, radeonsi,
+LLVM 15.0.6), Debian 12, kernel 6.11.5-1-liquorix-amd64; GLX_OML in a 1920
+x 1080 window on the 1920 x 1080 display at 59.9992 Hz; gcc 12.2 `-O3`;
+2026-12-13. Load average (1 min) 0.04 to 0.48 before each run (the held
+runs' own CPU raised it to 0.90 once; those rows were run again at 0.48
+and 0.39 and agree); radeontop (it polls the GPU), x11vnc and Firefox
+idle; no other measuring job. `gfx_bench --window --size 1920 1080` with
+the v0.23 sub-frame rows, in two modes:
+
+- **60 Hz**: one frame a refresh, as v0.23.0 measured: 300 frames a row,
+  3 rounds of each configuration, the rounds interleaved. GPU p50 / p99 in
+  ms, the ranges over the rounds.
+- **Held clocks** (`--reps 120`): 120 frames back to back in each refresh,
+  each timed by its own query, 1920 frames a row, 1 round (C48: 2). The
+  GPU is busy, so the power manager holds its clocks high. It also runs
+  the same frame again while the scene and its targets are still in the
+  32 MB Infinity Cache, and the frames overlap. So held minus 60 Hz is
+  the clocks and the cache state together. GPU p50 in ms.
+
+To separate the two: pin the clocks (`power_dpm_force_performance_level`
+high, which needs root; not done) and run the 60 Hz rows again. If they
+then match the held rows, the clocks were the cause; if they stay slow,
+the cache state was. The cache's hit rate by GPU counters would show it
+directly; that also needs root.
+
+`--clocks /sys/class/drm/card1/device/gpu_metrics` reads the gfx and
+memory clocks after each flip and splits each row by memory clock.
+
+### Causes
+
+| Hypothesis | Test | Result |
+|---|---|---|
+| The target inherits RGBA32F from the scene | The code | Ruled out: in v0.23.0 a target of format 0 was RGBA16F at any output (`ygfx__target`) |
+| Linear filtering of a 32-bit float texture, or its fallback | The code | Ruled out: the bench's targets are nearest (linear false), and the RGBA16F target is not a 32-bit float texture |
+| The scene does not fit the 32 MB Infinity Cache (1920 x 1080 x 16 bytes is 33.2 MB) | 1000 gabors at held clocks (`--reps 20`), n = 1, at three window sizes, RGBA32F over RGBA16F | Ruled out as the cause of the blend-heavy cost at held clocks: 960 x 540 1.18 / 0.42 ms (2.8 times; the RGBA32F scene is 8.3 MB), 1280 x 720 2.07 / 0.71 ms (2.9 times; 14.7 MB), 1920 x 1080 3.27 / 1.21 ms (2.7 times). The ratio does not fall where the scene fits. In the 1920 x 1080 held tables below the blend-heavy rows give 2.3 to 2.6 times; together 2.3 to 2.9 |
+| The 128-bit pixel: the shader's export and the blend | 1000 gabors at held clocks, n = 1, 1920 x 1080, with blending turned off in the backend (a temporary build; the image is wrong, the time is the work) | The cause: RGBA16F 1.22 ms blended, 1.21 ms not; R32F 1.20 and 1.16 ms; RGBA32F 3.28 and 1.87 ms. Writing 128-bit pixels costs 1.5 times, blending them 1.75 times more again; blending 64- and 32-bit ones costs nothing measurable |
+| Writing the scene's alpha, which nothing reads | The same row with the color mask on R, G, B only (temporary build) | Ruled out: RGBA16F 1.23 ms, RGBA32F 3.29 ms |
+| An opaque copy blends where it need not | Static content (1000 gabors in a target, one full-screen ADD image) at held clocks, n = 1: the image's cost over the empty frame | RGBA16F 0.116 against 0.076 ms; RGBA32F 0.209 against 0.102 ms; with blending off 0.114 and 0.124 ms. The image's cost is the 128-bit blend again (2 M pixels). The bench's image is ADD, which must read the scene; gfx cannot know that a COLOR image is opaque, so blending stays |
+| The 32-bit clear or the output stage's read | The empty frame at held clocks | RGBA16F 0.08 ms, RGBA32F 0.10 ms, R32F 0.07 ms: 0.02 ms for twice the bytes |
+| p99 from the GPU's state at 60 Hz, not work | The same rows at 60 Hz and at held clocks; the memory clock of each frame | The cause of the p99s, with clocks and cache state not separated (Conditions): static content with RGBA32F, 60 Hz 0.39 to 0.40 / 1.42 to 1.64 ms, held 0.21 ms. With RGBA16F 243 to 248 of 300 static frames ran at a memory clock of 96 MHz; with RGBA32F 225 to 250 ran at 541 MHz and the rest at 675 to 875 MHz, so the 32-bit scene keeps the memory busy where the 16-bit one runs from the cache. Gabors x 1000 with RGBA32F ran at 875 MHz and a mean gfx clock near 2160 MHz, and still took 4.9 to 5.1 ms p50 at 60 Hz against 3.39 ms held |
+| The footprint sets the 60 Hz tail | Static content (x 1000) at 60 Hz, 600 frames, at three window sizes | 1280 x 720: RGBA16F 0.12 / 0.28, RGBA32F 0.20 / 0.38 ms (scene and target 22 MB, in the cache); 1600 x 900: 0.18 / 0.35 and 0.65 / 1.16 ms (34.5 MB); 1920 x 1080: 0.25 / 0.54 and 0.38 / 0.94 ms (one round; the 3 rounds below give 1.42 to 1.64 ms). Slow RGBA32F frames are two-valued: in one 600-frame run 42 took 1.0 to 2.1 ms, most of them 1.5 to 1.6 ms, and none matched a memory clock change read at the flip, which argues against the clocks alone, as does gabors x 1000 at 875 MHz memory and about 2160 MHz gfx (4.9 to 5.1 ms p50 at 60 Hz against 3.39 ms held). Which state they meet is not known: the counters that would tell need root |
+| M16's output program | M16 (v0.23.0, RGBA32F) against 8-bit output on RGBA32F, held clocks | Not the cause: 0.00 to 0.04 ms (empty 0.11 against 0.10 ms; gabors x 1000 3.42 against 3.39 ms; static x 1000 0.25 against 0.21 ms). The 1.7 ms of v0.23.0 was the GPU's state at 60 Hz (clocks or cache, not separated): at 60 Hz in this run M16's static p99 was below the RGBA32F rows' (0.69 to 0.98 against 1.42 to 1.64 ms), the reverse of v0.23.0's order |
+
+### The fix
+
+M16 reads the red channel only, so its scene is R32F: 32 bits a pixel,
+red's 24-bit significand (near 1 a step is 2^-24, 1/256 of a 16-bit
+code), at RGBA16F's blend rate. The codes are those of RGBA32F: the
+code-for-code test against `ydpx_m16_encode()` and the 64 consecutive
+codes pass unchanged. `ygfx_read_scene()` gives green and blue 0 and
+alpha 1 under M16. C48 keeps RGBA32F: it needs three channels, and GL ES
+has no 3-channel float format to render into. A 16-bit unsigned
+normalized format (EXT_texture_norm16) would hold the codes but clamps
+each draw's value to 0 to 1 before the blend, which drops an ADD
+stimulus's negative half; it was not tried.
+
+A target or a blur of format 0 is RGBA32F under M16 and C48. Static
+content was drawn through an RGBA16F target in v0.23.0, so it had 11
+bits: 64 consecutive M16 codes from 0.9 drawn through a default target
+came out as 64 distinct codes after the change, and as 3 through a
+target that asks for RGBA16F (the test's control). An RGBA32F target
+costs more to draw as an image: static content at held clocks, n = 1,
+0.21 to 0.23 ms with M16 (the R32F scene's saving pays for the target),
+0.34 to 0.40 ms against 0.20 to 0.23 ms with C48. A caller for whom 11
+bits do asks for RGBA16F. These costs are at held clocks with n = 1
+(a full-screen target) and n = 4 (a quadrant): 0.04 to 0.17 ms more
+with C48.
+
+At 8-bit output nothing changed: RGBA16F scene, RGBA16F targets.
+Memory and the linear filter of an RGBA32F target: below, under Tests
+and mutants.
+
+### Tests and mutants
+
+`test_gfx` part "v0.23 subframes" (Mesa llvmpipe): the default scene is
+RGBA16F at 8-bit output, R32F with M16 and RGBA32F with C48; a target of
+format 0 is RGBA16F at 8-bit output and RGBA32F with M16, and a blur of
+format 0 makes RGBA32F targets with M16; the 64 consecutive M16 codes
+through a target of format 0 come out as 64 correct codes, and through
+an RGBA16F target as 3 (the control, so the check can see 11 bits). The
+M16 and C48 code-for-code checks and the 64 codes on the scene pass
+unchanged. The full `test_gfx` passes. ASan and UBSan (gcc 12, `setarch
+-R`): the CPU checks and `gfx_subframes --sim` (4 and 12) are clean; the
+GL parts on Mesa report 112 bytes leaked in 2 allocations from an
+unnamed module, and so does part "v0.18 paths", which this change does
+not reach: Mesa's, not gfx's.
+
+Mutants in `tests/mutate/gfx.toml`: `sf-32` (M16 on an RGBA32F scene),
+`sf-33` (a target of format 0 RGBA16F with M16), `sf-34` (the same for a
+blur); `sf-31` took the new scene choice as its anchor. After an
+independent review: `sf-35` (a C48 target of format 0 RGBA16F), `sf-36`
+(the float_blend refusal tests only RGBA32F), `sf-37` (an RGBA32F target
+keeps LINEAR without OES_texture_float_linear), `sf-38` (M16 on an R16F
+scene). 8 of 8 killed. By functional checks: `sf-31`, `sf-33`
+and `sf-38` (the 64 codes; `sf-38` also the mixed frame), `sf-34` (the
+codes through a blur), `sf-35` (C48 through a target), `sf-36` (M16
+opened where it must be refused). By state checks only: `sf-32` dies at
+the scene-format checks alone, as it must: on R32F and on RGBA32F the
+codes are the same, so only the format and the cost tell them apart;
+`sf-37` dies at the filters read back from GL, because Mesa samples the
+incomplete texture anyway, so no pixel on this machine shows it.
+
+The tests added after the review: C48 against the input values, not the
+read-back scene, direct and through targets of format 0 (0 wrong) and
+RGBA16F (478 of 480 channel values wrong, the control); the 64 codes
+through a blur of format 0 (0 of 32 wrong) and of RGBA16F (32 of 32
+wrong); M16 on R32F against M16 on RGBA32F for one frame of OVER soft
+and hard, ADD, MULTIPLY soft and hard, a grating, a gabor, a
+straight-alpha bilinear image, an ADD image, a target with partial alpha
+and a blur, at n = 1 and QUAD4X with ORDERED dither (NOISE keys on the
+frame index, which differs between the two opens): 0 of 128,000 px
+differ, 36,918 px off the background; M16 and C48 refused without
+GL_EXT_float_blend (a seam, `ygfx__test_no_float_blend`; also checked by
+hand on the RX 6600 with `MESA_EXTENSION_OVERRIDE=-GL_EXT_float_blend`,
+which gives the same message); the filters of an RGBA32F target with
+linear filtering, NEAREST without OES_texture_float_linear and LINEAR
+with it.
+
+#### An RGBA32F target with linear filtering
+
+`target_desc.linear` sets the GL filter. With RGBA32F and no
+OES_texture_float_linear, LINEAR filters make the texture incomplete, and
+every read of it, texelFetch too, gives (0, 0, 0, 1) (ES 3.0, 3.8.13 and
+2.11.9): static content would draw black. This could happen from v0.23.1
+on with format 0 under M16 or C48. A target there gets NEAREST filters.
+The built-in programs interpolate a target by hand from texelFetch
+(`ysp_bilinear`), so every built-in draw is unchanged; only a user
+shader's `texture()` sees NEAREST. Refusing, as `ygfx_texture()` does
+for a linear 32-bit float texture, would refuse a target that v0.23.0
+made under M16 and C48. Mesa samples the incomplete texture anyway, so
+the fault does not show on this machine; the test reads the filters
+back from GL.
+
+#### Memory
+
+An RGBA32F target holds 16 bytes a pixel, twice RGBA16F. Under M16 and
+C48 a blur of format 0 at 1920 x 1080 with supersample 2 holds a 3840 x
+2160 layer (132.7 MB), a 1920 x 2160 scratch target (66.4 MB) and a 1920
+x 1080 result (33.2 MB): 232.2 MB, against 116.1 MB with RGBA16F. A
+full-screen target of format 0 is 33.2 MB. Ask for RGBA16F where 11 bits
+do.
+
+### Before and after
+
+Each sub-frame gets the workload; for n > 1 the gabors are half size
+(v0.23.0, Cost). "In a target": the gabors drawn into a quadrant-size
+target (n = 1: full size) of format 0 at setup, then one ADD image a
+sub-frame; in v0.23.0 that target was RGBA16F, in v0.23.1 RGBA32F under
+M16 and C48. "RGBA32F" is 8-bit output on a forced RGBA32F scene (the
+bench's `--scene 32`). M16 and C48 refuse QUAD12X.
+
+60 Hz, GPU p50 / p99 in ms, 3 rounds:
+
+| Workload (each sub-frame) | n | RGBA16F | RGBA32F | M16 0.23.0 | M16 0.23.1 | C48 0.23.0 | C48 0.23.1 |
+|---|---|---|---|---|---|---|---|
+| empty | 1 | 0.11 to 0.16 / 0.32 to 0.42 | 0.17 to 0.23 / 0.41 to 0.45 | 0.16 to 0.22 / 0.43 to 0.49 | 0.12 to 0.14 / 0.27 to 0.43 | 0.19 to 0.22 / 0.46 to 0.49 | 0.21 to 0.25 / 0.46 to 0.57 |
+| empty | 4 | 0.16 to 0.17 / 0.31 | 0.22 to 0.24 / 0.41 to 0.47 | 0.17 to 0.24 / 0.47 to 0.56 | 0.12 to 0.13 / 0.27 | 0.25 to 0.26 / 0.46 to 0.61 | 0.17 to 0.25 / 0.46 to 0.56 |
+| empty | 12 | 0.16 to 0.17 / 0.31 to 0.32 | 0.22 to 0.23 / 0.42 | refused | refused | refused | refused |
+| gabors x 10 | 1 | 0.17 / 0.35 | 0.26 to 0.28 / 0.53 to 0.57 | 0.28 to 0.29 / 0.55 to 0.61 | 0.15 / 0.32 | 0.28 to 0.30 / 0.57 to 0.71 | 0.28 to 0.30 / 0.57 to 0.68 |
+| gabors x 10 | 4 | 0.17 to 0.18 / 0.35 to 0.38 | 0.25 to 0.28 / 0.53 to 0.58 | 0.28 / 0.55 to 0.68 | 0.14 to 0.16 / 0.32 to 0.45 | 0.28 to 0.29 / 0.57 to 0.69 | 0.29 to 0.30 / 0.57 to 0.72 |
+| gabors x 10 | 12 | 0.21 to 0.22 / 0.42 to 0.55 | 0.39 to 0.40 / 0.77 to 1.04 | refused | refused | refused | refused |
+| gabors x 100 | 1 | 0.26 to 0.35 / 0.61 to 0.62 | 0.56 to 0.85 / 1.75 to 1.81 | 0.77 to 0.82 / 1.76 to 1.79 | 0.28 to 0.36 / 0.61 to 0.71 | 0.53 to 0.86 / 1.79 to 1.88 | 0.53 to 0.81 / 1.77 to 1.93 |
+| gabors x 100 | 4 | 0.35 to 0.38 / 0.64 to 0.67 | 0.66 to 0.86 / 1.75 to 1.80 | 0.65 to 0.87 / 1.79 to 1.82 | 0.29 to 0.39 / 0.69 to 0.72 | 0.53 to 0.83 / 1.80 to 1.83 | 0.64 to 0.91 / 1.80 to 1.86 |
+| gabors x 100 | 12 | 0.62 to 0.82 / 1.74 to 1.75 | 1.36 to 1.90 / 3.62 to 3.77 | refused | refused | refused | refused |
+| gabors x 1000 | 1 | 1.68 to 2.12 / 3.86 to 4.12 | 4.93 to 5.14 / 8.00 to 8.30 | 3.96 to 5.18 / 8.00 to 8.28 | 1.62 to 2.18 / 3.53 to 3.85 | 5.02 to 5.12 / 8.02 to 8.26 | 4.08 to 5.08 / 8.00 to 8.38 |
+| gabors x 1000 | 4 | 1.94 to 2.13 / 4.03 to 4.28 | 3.83 to 4.79 / 7.93 to 8.21 | 3.65 to 5.35 / 8.07 to 8.35 | 2.17 to 2.50 / 3.75 to 4.03 | 3.70 to 4.96 / 8.25 to 8.39 | 4.01 to 5.16 / 8.10 to 8.51 |
+| gabors x 1000 | 12 | 3.80 to 5.43 / 8.33 to 8.59 | 9.88 / 12.92 to 13.08 | refused | refused | refused | refused |
+| dots x 10000, 4 px | 1 | 0.10 / 0.32 to 0.38 | 0.26 to 0.27 / 0.55 to 0.56 | 0.35 to 0.37 / 0.62 to 0.65 | 0.09 to 0.10 / 0.31 to 0.38 | 0.33 to 0.35 / 0.61 to 0.64 | 0.32 to 0.33 / 0.61 |
+| dots x 10000, 4 px | 4 | 0.13 to 0.15 / 0.37 to 0.55 | 0.28 to 0.29 / 0.57 to 0.58 | 0.39 / 0.69 to 0.71 | 0.14 to 0.16 / 0.36 to 0.40 | 0.35 to 0.36 / 0.67 to 0.90 | 0.35 to 0.37 / 0.67 to 0.74 |
+| dots x 10000, 4 px | 12 | 0.21 to 0.27 / 0.60 to 0.76 | 0.34 to 0.36 / 0.81 to 1.08 | refused | refused | refused | refused |
+| gabors x 100 in a target | 1 | 0.20 to 0.23 / 0.46 to 0.61 | 0.33 to 0.36 / 1.42 to 1.54 | 0.36 to 0.40 / 1.29 to 1.60 | 0.36 to 0.37 / 0.51 to 1.47 | 0.36 to 0.39 / 1.61 to 1.75 | 0.47 to 0.49 / 0.68 |
+| gabors x 100 in a target | 4 | 0.21 to 0.22 / 0.44 to 0.59 | 0.32 to 0.33 / 1.28 to 1.35 | 0.36 to 0.37 / 0.97 to 1.27 | 0.34 to 0.36 / 0.61 to 0.75 | 0.35 to 0.38 / 1.28 to 1.33 | 0.40 to 0.41 / 0.68 to 0.91 |
+| gabors x 100 in a target | 12 | 0.38 to 0.44 / 0.86 to 1.06 | 0.62 to 0.65 / 1.51 to 1.52 | refused | refused | refused | refused |
+| gabors x 1000 in a target | 1 | 0.21 to 0.24 / 0.46 to 0.61 | 0.39 to 0.40 / 1.42 to 1.64 | 0.41 to 0.42 / 0.69 to 0.98 | 0.35 to 0.40 / 0.52 to 0.53 | 0.34 / 0.70 to 1.07 | 0.49 to 0.54 / 0.70 |
+| gabors x 1000 in a target | 4 | 0.21 to 0.24 / 0.45 to 0.52 | 0.29 to 0.39 / 1.04 to 1.34 | 0.40 to 0.41 / 0.70 to 0.99 | 0.45 to 0.46 / 0.71 to 0.97 | 0.33 to 0.40 / 0.76 to 1.31 | 0.43 to 0.49 / 0.69 to 0.94 |
+| gabors x 1000 in a target | 12 | 0.48 to 0.52 / 1.09 | 0.59 to 0.74 / 1.60 | refused | refused | refused | refused |
+
+Held clocks, GPU p50 in ms (p99 within 0.05 ms of p50 in most rows; the
+first frames after each flip, before the clocks rise, give p99s up to
+0.3 ms above it):
+
+| Workload (each sub-frame) | n | RGBA16F | RGBA32F | M16 0.23.0 | M16 0.23.1 | C48 0.23.0 | C48 0.23.1 |
+|---|---|---|---|---|---|---|---|
+| empty | 1 | 0.08 | 0.10 | 0.11 | 0.07 | 0.11 | 0.11 |
+| empty | 4 | 0.08 | 0.10 | 0.11 | 0.07 | 0.11 | 0.11 |
+| empty | 12 | 0.08 | 0.11 | refused | refused | refused | refused |
+| gabors x 10 | 1 | 0.09 | 0.13 | 0.14 | 0.08 | 0.14 | 0.14 |
+| gabors x 10 | 4 | 0.09 | 0.13 | 0.14 | 0.08 | 0.14 | 0.14 |
+| gabors x 10 | 12 | 0.11 | 0.20 | refused | refused | refused | refused |
+| gabors x 100 | 1 | 0.17 | 0.40 | 0.42 | 0.17 | 0.41 to 0.42 | 0.41 |
+| gabors x 100 | 4 | 0.18 | 0.41 | 0.43 | 0.18 | 0.42 to 0.43 | 0.43 |
+| gabors x 100 | 12 | 0.45 | 1.10 | refused | refused | refused | refused |
+| gabors x 1000 | 1 | 1.29 | 3.39 | 3.42 | 1.30 | 3.41 to 3.42 | 3.42 |
+| gabors x 1000 | 4 | 1.38 | 3.50 | 3.53 | 1.39 | 3.52 to 3.53 | 3.52 to 3.53 |
+| gabors x 1000 | 12 | 4.15 | 10.28 | refused | refused | refused | refused |
+| dots x 10000, 4 px | 1 | 0.08 | 0.11 | 0.12 | 0.07 | 0.12 | 0.12 |
+| dots x 10000, 4 px | 4 | 0.09 | 0.12 | 0.16 | 0.09 | 0.14 | 0.14 |
+| dots x 10000, 4 px | 12 | 0.17 | 0.23 | refused | refused | refused | refused |
+| gabors x 100 in a target | 1 | 0.11 | 0.18 | 0.22 | 0.21 | 0.20 | 0.34 |
+| gabors x 100 in a target | 4 | 0.11 | 0.18 | 0.20 | 0.12 | 0.20 | 0.24 |
+| gabors x 100 in a target | 12 | 0.21 | 0.39 | refused | refused | refused | refused |
+| gabors x 1000 in a target | 1 | 0.11 | 0.21 | 0.25 | 0.23 | 0.23 | 0.40 |
+| gabors x 1000 in a target | 4 | 0.11 | 0.20 | 0.23 | 0.13 | 0.21 | 0.31 |
+| gabors x 1000 in a target | 12 | 0.23 | 0.41 | refused | refused | refused | refused |
+
+- M16 now costs what 8-bit output costs, within 0.01 ms at held clocks,
+  in every row but static content. Gabors x 1000 a sub-frame at QUAD4X
+  went from 8.07 to 8.35 ms p99 (a miss against a 120 Hz input frame's
+  8.33 ms) to 3.75 to 4.03 ms; x 100 from 1.79 to 1.82 to 0.69 to 0.72
+  ms.
+- Static content with M16 costs about what it did at held clocks (0.21
+  to 0.23 against 0.22 to 0.25 ms at n = 1; at n = 4 0.12 to 0.13
+  against 0.20 to 0.23 ms), now with 16-bit precision. Its 60 Hz p99
+  fell from 0.69 to 1.60 ms to 0.51 to 0.53 ms at n = 1, but one round
+  gave 1.47 ms for x 100: the clock tail is smaller, not gone.
+- C48 costs what RGBA32F costs: 2.4 to 2.7 times RGBA16F on blend-heavy
+  frames at held clocks, and gabors x 1000 a sub-frame at QUAD4X misses
+  8.33 ms at p99 (8.10 to 8.51 ms). Its static content costs 0.04 to
+  0.17 ms more at held clocks for the RGBA32F target, and its 60 Hz p99 fell (0.68 to 0.94
+  against 0.70 to 1.75 ms).
+- At 60 Hz every row is slower than at held clocks: RGBA16F gabors x
+  1000 take 1.68 to 2.12 ms p50 against 1.29 ms. Whether held clocks
+  alone would give the held numbers is not known (Conditions says what
+  would tell); on Linux holding the clocks takes root
+  (`power_dpm_force_performance_level` high or a compute power profile)
+  and was not measured.
 
 ## Bindings
 
