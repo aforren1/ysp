@@ -21,6 +21,10 @@
  *     simulation (desc.dummy) sends no samples and runs no calibration, so
  *     the fake is how a script, a test or CI runs without a tracker. It is
  *     one per process, as the library keeps one connection.
+ *   - yeb_enums: every closed set of values, as lower-case names and C
+ *     values. Python builds its IntEnum and IntFlag classes from it and
+ *     MEX matches and returns the names, so the two languages cannot
+ *     spell a value differently (docs/bindings.md, "One way: enums").
  */
 #ifndef YSP_EYE_BIND_H
 #define YSP_EYE_BIND_H

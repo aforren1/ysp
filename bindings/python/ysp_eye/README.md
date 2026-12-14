@@ -8,7 +8,10 @@ and blink events, marks, commands, recording, the tracker's data file and
 calibration. It uses the Limited API (one abi3 wheel per platform for
 CPython 3.10+) and has no run-time dependencies. The distribution is
 `ysp-eye`, the module `ysp.eye` (PEP 420 namespace `ysp`, no
-`__init__.py`). Its version is the header's.
+`__init__.py`). Its version is the header's, with a fourth number for a
+change of the binding alone (docs/bindings.md, "Versions"). It ships a type
+stub, so mypy, pyright and editors check and complete the calls (see
+"Types" below).
 
 The design decisions and the measurements are in
 [docs/bindings.md](../../../docs/bindings.md#eye-trackers-yspeye-ysp_eye).
@@ -24,7 +27,8 @@ libeyelink_core in `tests/adapt/`. A build outside the tree (an sdist,
 cibuildwheel) needs copies next to `setup.py`: `eye.h`, `rt.h` and
 `input.h` in `include/ysp/`, and `eye_fake_eyelink.h` in `include/` (see
 `MANIFEST.in`). The extension also compiles `ysp_eye_bind.h`, the event
-queue and the fake's controls that the MEX binding shares.
+queue, the fake's controls and the enum table that the MEX binding
+shares.
 
 An EyeLink needs the SR Research EyeLink Developers Kit (libeyelink_core),
 loaded at run time; `lib_path` gives its path when the default search does
@@ -35,7 +39,7 @@ not find it. A Pupil device needs only its network address.
 ```python
 import ysp.eye as ye
 
-eye = ye.Tracker("eyelink", address="100.1.1.1", screen=(1920, 1080))
+eye = ye.Tracker(ye.Backend.EYELINK, address="100.1.1.1", screen=(1920, 1080))
 if not eye.wait_running(10.0):
     raise SystemExit(eye.error)
 eye.file_open("S01.edf")             # 8.3 name on the Host PC
@@ -49,8 +53,8 @@ eye.file_receive("", "data/S01.edf") # "" is the file opened last
 eye.close()
 ```
 
-A Neon opens with `ye.Tracker("neon", address="192.168.1.20")`, a Core
-with `ye.Tracker("core", address="127.0.0.1")`. Both send samples without
+A Neon opens with `ye.Tracker(ye.Backend.PUPIL_NEON, address="192.168.1.20")`,
+a Core with `ye.Tracker(ye.Backend.PUPIL_CORE, address="127.0.0.1")`. Both send samples without
 a recording; EyeLink sends them only while it records.
 
 ## How-to: draw at the gaze
@@ -58,7 +62,7 @@ a recording; EyeLink sends them only while it records.
 ```python
 while running:
     s = eye.newest()                 # None until the first sample
-    if s is not None and s.flags & ye.LEFT:
+    if s is not None and s.flags & ye.SampleFlag.LEFT:
         draw_cursor(s.x_left, s.y_left)
     flip()
 ```
@@ -90,14 +94,14 @@ The caller draws the targets and drives a poll loop. The tracker decides
 when a target is done.
 
 ```python
-eye.cal_start("calibrate")           # "validate", "drift" (with x, y)
+eye.cal_start(ye.CalWhat.CALIBRATE)  # VALIDATE, DRIFT (with x, y)
 seen = 0
 while True:
     c = eye.cal_poll()
-    if c.state == ye.CAL_RESULT:     # EyeLink: the result screen
+    if c.state is ye.CalState.RESULT:  # EyeLink: the result screen
         print(c.err_mean, c.err_max, c.message)
         eye.cal_accept()             # keep; cal_stop() discards
-    elif c.state in (ye.CAL_DONE, ye.CAL_FAILED, ye.CAL_ABORTED):
+    elif c.state in (ye.CalState.DONE, ye.CalState.FAILED, ye.CalState.ABORTED):
         break
     elif c.visible and c.target_seq != seen:
         seen = c.target_seq
@@ -108,16 +112,16 @@ while True:
 `cal_accept()` at a target accepts it (the operator's space bar);
 `cal_key(code)` sends any other key. A Core calibration ends DONE without
 a RESULT. A Neon has no calibration: `cal_start` queues, and `cal_poll`
-reports `CAL_FAILED` with `stats()["last_result"] == ERR_NA`.
+reports `CalState.FAILED` with `stats()["last_result"]` `ErrorCode.NA`.
 
 ## How-to: run without a tracker
 
-The `"mouse"` backend makes a tracker from positions that you feed: samples,
+The `Backend.MOUSE` backend makes a tracker from positions that you feed: samples,
 events, clock pairs and a calibration, with no device. A program written
 for a tracker runs on it unchanged.
 
 ```python
-eye = ye.Tracker("mouse", screen=(1920, 1080),
+eye = ye.Tracker(ye.Backend.MOUSE, screen=(1920, 1080),
                  mouse={"offset_x": 30, "noise_px": 2, "latency": 0.002})
 eye.wait_running(1.0)
 for x, y, t in pointer_events():     # display pixels, seconds on ye.now()
@@ -126,41 +130,77 @@ eye.mouse_feed(float("nan"), float("nan"), blink=True)   # the eyes close
 ```
 
 Each sample holds the newest feed at or before its time. The knobs, all
-off by default: `rate_hz` (1000), `eyes` (`"both"`, `"left"`, `"right"`),
+off by default: `rate_hz` (1000), `eyes` (an `Eye`: `BOTH`, `LEFT`, `RIGHT`),
 `ppd` (36), `noise_px`, `offset_x`, `offset_y`, `dropout`, `latency`,
 `clock_offset`, `drift_ppm`, `sacc_deg_s` (30), `vel_window` (0.02),
 `seed`. Times are in seconds. A calibration needs `screen=`: nine targets,
 and the result keeps an offset correction. The rules are in
 [docs/eye.md](../../../docs/eye.md), "The mouse emulation".
 
+## Types
+
+Every closed set of values is an `enum.IntEnum` (`IntFlag` for a set of
+flags) of the module, made from the table in `ysp_eye_bind.h` that the MEX
+binding reads too. There is one spelling for each value:
+
+- An argument takes the member only: `Tracker(ye.Backend.EYELINK)`,
+  `clock=ye.Clock.SDK`, `cal_start(ye.CalWhat.DRIFT, x, y)`,
+  `mouse={"eyes": ye.Eye.LEFT}`. A name (`"eyelink"`), a bare int or a
+  member of another enum raises `TypeError`, for example
+  `backend: expected ysp.eye.Backend, got str`.
+- A scalar result is the member: `state`, `record_state`, `backend`,
+  `info()["backend"]`, `"eyes"`, `"units"`, `"pupil_unit"`,
+  `stats()["state"]`, `"record"`, `"last_result"`, `source()["kind"]`,
+  `"tier"`, `Cal.state`, `Cal.what`, `Sample.flags`, `Error.args[1]`.
+  Compare with the member (`eye.state is ye.State.RUNNING`); the name is
+  `member.name`.
+- The numeric columns and the event fields stay plain ints, for speed:
+  the `flags` column of `samples()` has `SampleFlag` values, an `Event`'s
+  `control` `EyeControl`, `code` `Eye`, `mods` `EventMods`, `kind` `Kind`,
+  `type` `EventType`, `flags` `EventFlag` and `stamp` `Tier` values. An
+  IntEnum member equals its int, so `e.control == ye.EyeControl.SACCADE`
+  works.
+
+`info()["eyes"]`, `"units"` and `"pupil_unit"` are `None` until RUNNING,
+and `Cal.what` is `None` before the first `cal_start()`.
+
+The wheel installs `ysp-stubs/eye.pyi` (PEP 561's stub-only layout), with
+the types of every class, method and result, and the docstrings. mypy and
+pyright then refuse `Tracker("eyelink")` before the script runs, and an
+editor completes `ye.Backend.` and the keys of `info()`. The dicts of
+`stats()`, `info()`, `source()` and `samples()` are `TypedDict`s in the stub
+(`_Stats` and the others: names of the stub only, not of the module).
+
 ## Reference
 
 | Name | What it is |
 |---|---|
-| `Tracker(backend, *, address=None, port=0, role=None, device=1, lib_path=None, dummy=False, screen=None, gaze_events=False, stream=16384, queue=4096, clock="bracket", msg_offset="text", probe=None, max_width=None, retry=None, silent=None, poll=None, no_elevate=False, neon_tcp=False, fake=False, serial=None, mouse=None)` | Opens a tracker and starts its reader thread. `backend`: `"eyelink"`, `"neon"`, `"core"`, `"mouse"` or the constant. `screen=(w, h)` in display pixels. `stream=0`: no ring. `fake=True`: the fake libeyelink_core (EyeLink only). `serial` (Neon only): the module serial to accept; another unit at the address makes the tracker FAILED before a sample. EyeLink, Core and the emulation report no serial, so `serial` on those raises `Error`. `mouse=`: a dict of the emulation's knobs (`"mouse"` only) |
-| `Tracker.wait_running(timeout)` | `True` when RUNNING, `False` on timeout; raises `Error` when the tracker ends FAILED |
+| `Tracker(backend, *, address=None, port=0, role=None, device=1, lib_path=None, dummy=False, screen=None, gaze_events=False, stream=16384, queue=4096, clock=Clock.BRACKET, msg_offset=MsgOffset.TEXT, probe=None, max_width=None, retry=None, silent=None, poll=None, no_elevate=False, neon_tcp=False, fake=False, serial=None, mouse=None)` | Opens a tracker and starts its reader thread. `backend`: a `Backend`. `screen=(w, h)` in display pixels. `stream=0`: no ring. `fake=True`: the fake libeyelink_core (`EYELINK` only). `serial` (Neon only): the module serial to accept; another unit at the address makes the tracker `FAILED` before a sample. EyeLink, Core and the emulation report no serial, so `serial` on those raises `Error`. `mouse=`: a dict of the emulation's knobs (`MOUSE` only) |
+| `Tracker.wait_running(timeout)` | `True` when `RUNNING`, `False` on timeout; raises `Error` when the tracker ends `FAILED` |
 | `Tracker.newest()` | The newest `Sample`, or `None` |
 | `Tracker.samples(max=0)` | The stream's samples as a dict of `array.array` columns |
 | `Tracker.events(max=0)`, `Tracker.wait(timeout, max=0)` | The queued events as a list of `Event`; `wait` blocks until one is there, the timeout, or `close()` |
 | `Tracker.clear()`, `Tracker.pending` | Drop the queued events; the count queued |
 | `Tracker.mark(text, t=None)` | Queues a mark stamped at `t` (default now); returns its number. Any thread |
 | `Tracker.command(text, timeout=1.0)` | Sends a tracker command; returns the reply, or `None` with `timeout=0` (queued) |
-| `Tracker.record_start(timeout=2.0)`, `.record_stop(timeout=2.0)`, `.record_state` | The recording |
+| `Tracker.record_start(timeout=2.0)`, `.record_stop(timeout=2.0)`, `.record_state` | The recording; `record_state` is a `RecordState` |
 | `Tracker.file_open(name, timeout=5.0)`, `.file_close(timeout=5.0)`, `.file_receive(src, dest, timeout=120.0)` | The tracker's data file; `file_receive` returns the bytes written |
-| `Tracker.cal_start(what, x=0, y=0)`, `.cal_poll()`, `.cal_accept()`, `.cal_key(key)`, `.cal_stop()` | Calibration, validation and drift check; `cal_poll` returns a `Cal` |
-| `Tracker.mouse_feed(x, y, t=None, *, blink=False, lost=False)` | `"mouse"`: the position in display pixels at `t` (default now). `blink`: the eyes are closed; `lost`: out of view. Any thread |
+| `Tracker.cal_start(what, x=0.0, y=0.0)`, `.cal_poll()`, `.cal_accept()`, `.cal_key(key)`, `.cal_stop()` | Calibration, validation and drift check (`what`: a `CalWhat`); `cal_poll` returns a `Cal` |
+| `Tracker.mouse_feed(x, y, t=None, *, blink=False, lost=False)` | `MOUSE`: the position in display pixels at `t` (default now). `blink`: the eyes are closed; `lost`: out of view. Any thread |
 | `Tracker.map_time(dev_ns)` | A device time (ns) on the ysp_rt clock in seconds, or `None` before the fit |
 | `Tracker.stats()`, `.info()`, `.source()` | Counters and clock fits; the tracker's model, units, rate and `serial` (Neon's module serial; `""` for EyeLink and Core, which report none); the events' source entry |
 | `Tracker.close()` | Stops a recording, closes the file and the link, and ends the reader. Twice is harmless |
-| `Tracker.state`, `.state_name`, `.error`, `.is_open`, `.backend`, `.backend_name`, `.role`, `.address`, `.device`, `.fake` | Status and the opened desc |
-| `Sample` | A structseq: `t`, `t_ns`, `dev_ns`, `x_left`, `y_left`, `x_right`, `y_right`, `pupil_left`, `pupil_right`, `q_left`, `q_right`, `ppd_x`, `ppd_y`, `seq`, `flags`, `unc` |
-| `Event` | A structseq: `t`, `t_ns`, `device`, `control`, `code`, `mods`, `kind`, `type`, `flags`, `stamp`, `unc`, `x`, `y`, `value`, `aux`, `ticks` |
-| `Cal` | A structseq: `state`, `state_name`, `what`, `visible`, `x`, `y`, `target_seq`, `result`, `err_mean`, `err_max`, `message` |
-| `now()`, `strerror()`, `state_name()`, `backend_name()`, `cal_state_name()` | Module functions |
+| `Tracker.state`, `.error`, `.is_open`, `.backend`, `.role`, `.address`, `.device`, `.fake` | Status and the opened desc; `state` is a `State`, `backend` a `Backend` |
+| `Sample` | A structseq: `t`, `t_ns`, `dev_ns`, `x_left`, `y_left`, `x_right`, `y_right`, `pupil_left`, `pupil_right`, `q_left`, `q_right`, `ppd_x`, `ppd_y`, `seq`, `flags` (a `SampleFlag`), `unc` |
+| `Event` | A structseq: `t`, `t_ns`, `device`, `control`, `code`, `mods`, `kind`, `type`, `flags`, `stamp`, `unc`, `x`, `y`, `value`, `aux`, `ticks` (plain ints; see "Types") |
+| `Cal` | A structseq: `state` (a `CalState`), `what` (a `CalWhat` or `None`), `visible`, `x`, `y`, `target_seq`, `result`, `err_mean`, `err_max`, `message` |
+| `now()` | Seconds on the ysp_rt clock |
 | `fake_reset(**knobs)`, `fake_set(**knobs)`, `fake_state()`, `fake_messages()` | The fake's controls, for tests |
-| `EYELINK`, `PUPIL_NEON`, `PUPIL_CORE`, `MOUSE`, `CLOSED` ... `FAILED`, `OK`, `ERR_*`, `LEFT`, `RIGHT`, `UNITS_*`, `PUPIL_*`, `RECORD_*`, `CAL_*` | ysp/eye.h constants (the C names without `YEYE_`) |
-| `KIND_EYE`, `PRESS`, `RELEASE`, `SAMPLE`, `EYE_*`, `DEVTICKS`, `TIER_*` | ysp/input.h constants (the C names without `YIN_`) |
-| `Error`, `Closed` | Exceptions; `Error.args == (message, code)`; `Closed` is a call on a closed tracker |
+| `Backend`, `Clock`, `MsgOffset`, `CalWhat`, `Eye` | The argument enums (`Eye` is also an event's `code` and `info()["eyes"]`) |
+| `State`, `RecordState`, `CalState`, `Units`, `PupilUnit`, `ErrorCode`, `SampleFlag` | The result enums of ysp/eye.h |
+| `Kind`, `EventType`, `EventFlag`, `EyeControl`, `EventMods`, `Tier` | The values of the event fields (ysp/input.h; `EventMods` and `ErrorCode` are ysp/eye.h's) |
+| `TEXT_MAX`, `QUEUE` | Limits: a mark's bytes with the NUL (241), the marks queued before `ErrorCode.FULL` (32) |
+| `Error`, `Closed` | Exceptions; `Error.args == (message, ErrorCode)`; `Closed` is a call on a closed tracker |
 
 ## Units
 
@@ -204,8 +244,22 @@ and so is a `Tracker` the garbage collector frees.
 pytest tests
 ```
 
-`test_eye.py` runs on the fake libeyelink_core: no tracker.
+`test_eye.py` runs on the fake libeyelink_core: no tracker. It also checks
+that a name, a bare int or a member of another enum is refused with
+`TypeError`.
 `test_eye_mouse.py` runs the mouse emulation.
 `test_eye_pupil.py` starts the Neon and Core mocks in `tests/eye/` of the
 repository; it skips without the checkout, on Windows, and for Core
 without pyzmq and msgpack (or uv to get them).
+
+## The stub
+
+`ysp-stubs/eye.pyi` is generated; do not edit it. Change `eye.pyi.in` (the
+types) or the C (the enum table, the docstrings), build and install, then
+from the repository root:
+
+```sh
+python tools/gen_stubs.py ysp.eye           # writes ysp-stubs/eye.pyi
+python tools/gen_stubs.py --check ysp.eye   # what CI runs
+python -m mypy.stubtest ysp.eye             # run outside the checkout
+```
