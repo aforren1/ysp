@@ -639,6 +639,82 @@ thread reads in `recvfrom()`; the library is not instrumented). The
 seqlock's fences are not modeled by TSan (gcc's `-Wtsan`); no report came
 from the newest slot.
 
+## The webcam backend
+
+`YEYE_BACKEND_WEBCAM` estimates gaze from an ordinary camera. It follows
+saccade.js (jsPsych's browser webcam tracker, MIT,
+https://github.com/jspsych/saccadejs, read at commit `ab632f9e`,
+2026-12-13) and runs its models natively. Per camera frame:
+
+1. MediaPipe's face detector (BlazeFace short range) finds the face when
+   no face is tracked. MediaPipe's face landmark model gives 478
+   landmarks. As MediaPipe's FaceLandmarker in its VIDEO mode, the next
+   frame's region comes from these landmarks, and a one-euro filter
+   smooths them.
+2. The eye strip: a box from landmarks 226 and 446 (x), 27 and 257 (top),
+   23 and 253 (bottom), padded by 0.01; BT.601 gray; OpenCV's bilinear
+   resize to 144 x 36; OpenCV's CLAHE (clip 2, 8 x 8 tiles). saccade.js's
+   `crop.ts`, ported line by line.
+3. saccade.js's eye-embedding model 1.0.0: a 128-value embedding and a
+   per-frame weight (`cal_weight`, 0 to 1).
+4. A per-participant ridge map from the embedding to the screen.
+
+No camera was attached to the machine this was built on. No gaze accuracy
+is claimed. What ran is in "Webcam: results"; what a camera run must
+measure is in "Webcam: what a camera run must measure".
+
+### How-to: get the runtime and the models
+
+`ysp/eye.h` does not link ONNX Runtime and contains no model. Fetch them
+once:
+
+```sh
+uv run --no-project python tools/vendor_eye_cam.py --write
+```
+
+The script writes the runtime to `third_party/onnxruntime/<platform>/` and
+the three models to `third_party/eye_cam/models/`. It checks the SHA-256
+of every download and of every converted model. Nothing it writes is
+committed.
+
+| File | Source | License |
+|---|---|---|
+| `libonnxruntime.so`, `onnxruntime.dll`, `libonnxruntime.dylib` | ONNX Runtime 1.32.0, the release archive for the platform | MIT (Microsoft) |
+| `face_detector.onnx`, `face_landmarks.onnx` | MediaPipe `face_landmarker.task` (float16, version 1), converted by `tools/eye_cam_convert.py` | Apache-2.0 (Google; the model card at huggingface.co/litert-community/MediaPipe-FaceLandmarker) |
+| `eye_embedding.onnx` | saccade.js eye-embedding 1.0.0, https://saccade.jspsych.org/models/eye-embedding/1.0.0/ | MIT, the saccade.js repository's license, which contains the file. The training data ("a large collection of webcam images") is not named |
+
+At open, the backend loads the runtime from `desc.lib_path`, else
+`$YSP_ONNXRUNTIME_PATH`, else the platform's names (`libonnxruntime.so.1`,
+`libonnxruntime.so`; `onnxruntime.dll` by the safe search;
+`libonnxruntime.dylib`). It reads the models from `cam.model_dir`, else
+`$YSP_EYE_CAM_MODELS`. The runtime must be 1.16 or later (the backend asks
+for API version 16).
+
+### Webcam: decisions
+
+| Question | Decision | Why |
+|---|---|---|
+| The runtime | ONNX Runtime, loaded at run time; the backend reads 36 functions from the `OrtApi` table by their index and declares their types itself. `tests/compile/eye_ort_abi.c` checks every index, type and constant against the vendored `onnxruntime_c_api.h` | The header stays dependency-free (devices_spec principle 4). The C API is one exported symbol, `OrtGetApiBase`, and the table only grows at its end, so an index stays valid in later versions |
+| The face landmarker | MediaPipe's own TFLite models, converted to ONNX when they are fetched, by a converter of about 480 lines in the standard library (`tools/eye_cam_convert.py`) that knows the 11 operators these two models use. The output is deterministic, so the script pins its SHA-256 | One runtime for the three models. The converted models match the TFLite interpreter (LiteRT 2.x, XNNPACK) on random inputs: the detector's outputs within 4.6e-5 (relative 1.5e-6), the landmarks within 6.3e-4 px of the 256 px input (relative 2.9e-6), the face score within 3.1e-5 |
+| Rejected: tf2onnx | | It needs TensorFlow (a download of hundreds of MB) at vendor time; its output depends on the TensorFlow and tf2onnx versions, so a hash pin breaks on an upgrade |
+| Rejected: tflite2onnx | | Not maintained since 2021; not tried |
+| Rejected: a published ONNX conversion (PINTO0309's model zoo and others) | | Third-party conversions of the Apache-2.0 models, served from a personal bucket, of a FaceMesh version that their pages do not always name. Converting MediaPipe's own file keeps the provenance one step long |
+| Rejected: a TFLite interpreter in the header | | A parser of model files and 11 kernels in `ysp/eye.h`, all of it fuzz surface, to save one conversion at vendor time |
+| Which landmarker | The FaceLandmarker of MediaPipe Tasks (`face_landmarker.task`), as saccade.js uses in the browser | saccade.js's model was trained on crops from the legacy `mp.solutions` FaceMesh with `refine_landmarks` (its export manifest: "Indices match but coordinates differ slightly"). The browser, and so every published saccade.js result, uses the Tasks model |
+| The landmark pipeline | MediaPipe's FaceLandmarker graph in VIDEO mode, ported from its source (google-ai-edge/mediapipe at `d9471982`): the detector only when no face is tracked; the next region from the landmarks (rotation from landmarks 33 to 263, square, scale 1.5); a face score below 0.5 drops the track; the one-euro filter (min cutoff 0.05, beta 80, derivative cutoff 1, values in pixels scaled by the face's size) on the frames' capture times | The crop depends on the landmarks, and the embedding on the crop. The closer the landmarks are to the browser's, the closer the input is to what the published results used. `cam.image_mode` runs MediaPipe's IMAGE mode instead (the detector on each frame, no filter), for comparisons with a still-image reference |
+| The camera | The caller feeds frames (`yeye_cam_feed()`): RGB or BGR, 24 or 32 bits, with the capture time on the ysp_rt clock. Glue for SDL3's camera, `static inline` outside the include guard, when `SDL3/SDL_camera.h` came first | No SDL in the header. A frame source the caller already has (a video file, another camera library, a test) uses the same call |
+| The frame queue | Three buffers in the instance (a triple buffer): a frame the worker has not taken when the next one comes is replaced and counted (`dropped`). The worker always takes the newest frame | Gaze from an old frame is worth less than gaze from the newest one, and a queue that grows when inference is slower than the camera only adds latency. saccade.js drops the same way (a busy pipeline skips frames) |
+| The clock | The capture time is on the ysp_rt clock. The SDL glue converts SDL's `timestampNS` with one bracketed read of `SDL_GetTicksNS()` against `yrt_now_ns()` at open | SDL 3.4.18 (`src/camera/SDL_camera.c`, `SDL_CameraThreadIterate`) rebases every device time on its own tick: `timestampNS = (device_time - base) + adjust`, where `adjust` is `SDL_GetTicksNS()` when the first frame was acquired and `base` that frame's device time. On Linux the device time is V4L2's `buf.timestamp` (CLOCK_MONOTONIC for uvcvideo), and `SDL_GetTicksNS()` reads CLOCK_MONOTONIC_RAW (`src/timer/unix/SDL_systimer.c`); ysp_rt reads CLOCK_MONOTONIC. The differences between frames are on CLOCK_MONOTONIC, so the glue converts only the base, once. Windows (Media Foundation's sample time in 100 ns) and macOS (CoreMedia's presentation time) go through the same rebase |
+| What the clock does not see | Every SDL time stamp is late by the first frame's delivery delay (its acquisition minus its V4L2 time), a constant per open | SDL keeps no other copy of the device time. The flash loopback measures the sum of this, the camera's exposure and transfer, and the display's lag, per open |
+| Threads | One worker thread per instance runs the four stages. The connect helper (SCHED_OTHER, under the no-real-time filter on Linux) creates the ONNX Runtime environment and sessions and starts the worker with explicit SCHED_OTHER attributes. Each session has 1 intra-op thread by default (`cam.threads`), inter-op 1, and `session.intra_op.allow_spinning` 0 | `read()` must return at once, so inference cannot run on the reader. ONNX Runtime starts its pool threads when it creates a session; they inherit the creator's policy, and a busy inherited SCHED_FIFO thread froze the Linux rig once (CLAUDE.md). On the helper they inherit SCHED_OTHER and the filter. The worker never elevates: inference is throughput work, and on an elevated worker the runtime's pool threads would compete with the frame thread. Spinning off: a spinning pool thread holds a core between frames |
+| Memory | The frame buffers, the tensors, the calibration rows and the model bytes come from one allocation at `yeye_open()` (load) and one at each connect (the runtime's sessions); nothing allocates per frame in the header. ONNX Runtime's CPU arena reuses its buffers after the first run; the inputs and outputs are bound to the backend's own buffers | Minimize allocations in the hot loop. The 256 KB backend block cannot hold three frames |
+| Profiling | Each frame's stage times (wait, detector, landmarks, crop, embedding, ridge) go into a `YEYE_REC_CAM` record and into per-stage histograms (`yeye_cam_stats_get()`: mean, p50, p99, max) | The pipeline's cost decides the frame rate, and the frame budget is measured, not assumed |
+| Calibration | Through the `yeye_cal` API, no drawing here. CALIBRATE shows saccade.js's 13 targets (a 3 x 3 grid at 5, 50 and 95 % and four at 27.5 and 72.5 %) in display pixels of `desc.screen_w` x `screen_h`; each target 1 s to settle and 0.5 s to capture (`cam.settle_ns`, `cam.capture_ns`). A frame belongs to a target by its capture time. At the end the ridge is fitted (every frame a row, the weights rescaled to mean 1, targets centered, lambda 3), and the state is RESULT; `yeye_cal_accept()` puts the map in use (DONE), `yeye_cal_stop()` keeps the old one | saccade.js's defaults (`grids.ts`: `defaultGrid13`, `FRAME_LAMBDA`, `fitRidge`). The capture time, not the arrival, places a frame: the camera's latency would otherwise put a saccade's frames on the next target |
+| Validation | VALIDATE shows saccade.js's separate 9-point grid (15, 50 and 85 %) with the same timing, and reports at RESULT the error of each target's mean gaze: `err_mean` and `err_max` in degrees when `cam.ppd` (display pixels per degree) is set, the pixels in the message | `yeye_cal` has the fields. saccade.js reports the error of the mean gaze too (`scorePoint`) |
+| Gaze | One point per frame, in both eye slots, display pixels (`YEYE_UNITS_SCREEN_PX`), `q` the frame's weight, `t` the capture time; NaN with the eye flags clear when there is no face or no map | The strip spans both eyes; the model gives one point. A sample per frame with or without gaze keeps the frame rate and the face's loss visible in the stream |
+| `desc` | One new field, `desc.cam`, a pointer to a `yeye_cam_desc`; NULL takes its defaults | The contract says a backend adds no field to a public struct. The webcam needs a model folder, a frame size bound and calibration timing, which no other backend has; one pointer keeps the rest out of `yeye_desc` |
+| Model identity | At each connect the backend computes each model's SHA-256 and writes it in a TEXT record; `yeye_info.model` is `eye-embedding@1.0.0` when the embedding model's hash is the published one, else `sha256:` and its first 12 hex digits | saccade.js records the same (`formatModelIdentity`). The model is the part of the method to name exactly |
+
 ## Not done
 
 - **A tracker.** None was attached. Every behavior of the link, the
