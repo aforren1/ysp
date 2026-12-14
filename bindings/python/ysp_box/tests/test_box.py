@@ -16,6 +16,9 @@ import struct
 import pytest
 
 import ysp.box as box
+import ysp.input as yin
+
+F, O, K, ET, EF = box.Family, box.Op, yin.Kind, yin.EventType, yin.EventFlag
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 EVENT_FIELDS = ("t", "t_ns", "device", "control", "code", "mods", "kind", "type", "flags", "stamp", "unc",
@@ -35,15 +38,55 @@ def test_event_is_a_structseq_in_the_shared_order():
     assert len(e) == 16 and e[0] == 0 and e[15] == 15
 
 
-def test_constants_are_the_headers():
-    assert (box.XID, box.LINE, box.PHOTO, box.TRIGGERBOX, box.BIOSEMI, box.MMBTS, box.LINES, box.PARALLEL) == \
-        tuple(range(1, 9))
-    assert (box.KIND_KEYBOARD, box.KIND_BOX, box.KIND_SYNC, box.KIND_USER) == (0, 5, 7, 8)
-    assert (box.PRESS, box.RELEASE, box.SAMPLE, box.PROXIMITY) == (1, 2, 3, 4)
-    assert (box.REPEAT, box.SYNTHETIC, box.ERASER, box.UNLISTED, box.DEVTICKS) == (1, 2, 4, 8, 16)
-    assert (box.TIER_UNKNOWN, box.TIER_1, box.TIER_2, box.TIER_3, box.TIER_SIM) == (0, 1, 2, 3, 4)
+def test_enums_are_the_headers():
+    assert [(m.name, int(m)) for m in F] == [("XID", 1), ("LINE", 2), ("PHOTO", 3), ("TRIGGERBOX", 4), ("BIOSEMI", 5),
+                                             ("MMBTS", 6), ("LINES", 7), ("PARALLEL", 8)]
+    assert [(m.name, int(m)) for m in O] == [("SET", 1), ("PULSE", 2), ("WIDTH", 3), ("CLOSE", 4)]
+    assert [(m.name, int(m)) for m in box.Cap] == [("IN", 1), ("OUT", 2), ("LINES", 4), ("PULSE", 8), ("FIXED", 16),
+                                                   ("IDENT", 32)]
+    assert issubclass(box.Cap, __import__("enum").IntFlag)
+    assert F.__module__ == "ysp.box" and box.Cap.__module__ == "ysp.box"
     assert box.UNC_MAX == 0.065535
     assert box.SLOW_WRITE == 0.001
+
+
+def test_one_spelling():
+    # no flat constants, no name function, and the input sets are ysp.input's
+    public = sorted(n for n in vars(box) if not n.startswith("_"))
+    assert public == ["ArgumentError", "Cap", "Decoded", "Decoder", "Error", "Event", "Family", "Op", "Output", "Pair",
+                      "SLOW_WRITE", "UNC_MAX", "caps", "code_max", "decode", "default_baud", "encode", "fixed_pulse",
+                      "identify", "probe", "slow_write", "tick", "version"]
+
+
+def test_members_out():
+    d = box.Decoder(F.LINE, kind=K.SYNC)
+    assert d.family is F.LINE and d.kind is K.SYNC
+    assert box.Decoder(F.XID).kind is K.BOX
+    assert box.caps(F.XID) is box.Cap.IN | box.Cap.OUT | box.Cap.PULSE | box.Cap.IDENT
+    assert isinstance(box.caps(F.PHOTO), box.Cap)
+
+
+@pytest.mark.parametrize("call", [
+    lambda: box.Decoder("xid"), lambda: box.Decoder(1), lambda: box.Decoder(K.BOX), lambda: box.Decoder(True),
+    lambda: box.Decoder(F.XID, kind=5), lambda: box.Decoder(F.XID, kind="box"), lambda: box.Decoder(F.XID, kind=F.LINE),
+    lambda: box.Decoder(F.XID, kind=None), lambda: box.decode("photo", b""), lambda: box.decode(3, b""),
+    lambda: box.encode(F.XID, "set", 1), lambda: box.encode(F.XID, 1, 1), lambda: box.encode(F.XID, F.XID, 1),
+    lambda: box.encode("xid", O.SET, 1), lambda: box.caps("xid"), lambda: box.caps(1), lambda: box.caps(O.SET),
+    lambda: box.tick(K.BOX), lambda: box.probe(2), lambda: box.identify("line"),
+])
+def test_enum_arguments_take_members_only(call):
+    with pytest.raises(TypeError) as e:
+        call()
+    assert "expected ysp." in str(e.value)
+
+
+def test_refusal_names_the_class():
+    with pytest.raises(TypeError, match=r"family: expected ysp\.box\.Family, got str"):
+        box.caps("xid")
+    with pytest.raises(TypeError, match=r"kind: expected ysp\.input\.Kind, got int"):
+        box.Decoder(F.XID, kind=5)
+    with pytest.raises(TypeError, match=r"op: expected ysp\.box\.Op, got Family"):
+        box.encode(F.XID, F.XID)
 
 
 # --- frames ---------------------------------------------------------------------
@@ -66,28 +109,28 @@ def photo_sync(us):
 
 
 def test_xid_key_frame_fields():
-    d = box.Decoder("xid", kind=box.KIND_BOX, device=7)
+    d = box.Decoder(F.XID, kind=K.BOX, device=7)
     r = d.decode(xid_key(1, 3, True, 1234) + xid_key(0, 8, False, 0xFFFFFFFF), 2.5)
     assert r.garbage == 0 and r.outputs == [] and r.text == []
     a, b = r.events
     assert (a.t, a.t_ns, a.device, a.control, a.code, a.kind, a.type, a.flags, a.value, a.ticks) == \
-        (2.5, 2500000000, 7, 3, 1, box.KIND_BOX, box.PRESS, box.DEVTICKS, 1.0, 1234)
+        (2.5, 2500000000, 7, 3, 1, K.BOX, ET.PRESS, EF.DEVTICKS, 1.0, 1234)
     assert (a.mods, a.stamp, a.unc, a.x, a.y, a.aux) == (0, 0, 0.0, 0.0, 0.0, 0.0)
-    assert (b.control, b.code, b.type, b.value, b.ticks) == (8, 0, box.RELEASE, 0.0, 0xFFFFFFFF)
+    assert (b.control, b.code, b.type, b.value, b.ticks) == (8, 0, ET.RELEASE, 0.0, 0xFFFFFFFF)
     assert r.pairs == [box.Pair(1234, 0), box.Pair(0xFFFFFFFF, 0)]
     assert d.frames == 2 and d.garbage == 0
 
 
 def test_xid_timer_answer_and_stimtracker():
-    r = box.decode("xid", b"_e5" + struct.pack("<I", 777) + xid_st2(2, 0, True, 99))
+    r = box.decode(F.XID, b"_e5" + struct.pack("<I", 777) + xid_st2(2, 0, True, 99))
     assert r.pairs == [(777, 1), (99, 0)]
     (e,) = r.events
-    assert (e.control, e.code, e.type, e.ticks) == (8, 2, box.PRESS, 99)
+    assert (e.control, e.code, e.type, e.ticks) == (8, 2, ET.PRESS, 99)
 
 
 def test_xid_broken_frame_is_garbage_and_the_next_frame_is_found():
     # port bits 2 and 3 set: broken (pyxid2 flushes on them)
-    r = box.decode("xid", b"k\x0c" + xid_key(1, 1, True, 5))
+    r = box.decode(F.XID, b"k\x0c" + xid_key(1, 1, True, 5))
     assert r.garbage == 2 and len(r.events) == 1 and r.events[0].ticks == 5
 
 
@@ -99,12 +142,12 @@ def test_line_protocol_fields():
             b"I ysp-line 1 teensy41 left\n"
             b"# comment\n"
             b"X nonsense\n")
-    d = box.Decoder("line", kind=box.KIND_SYNC, device=3)
+    d = box.Decoder(F.LINE, kind=K.SYNC, device=3)
     r = d.decode(data, 1.0)
     assert r.pairs == [(100, 0), (2**64 - 1, 0), (300, 0), (400, 9)]
     e, s = r.events
-    assert (e.kind, e.device, e.control, e.type, e.value, e.ticks) == (box.KIND_SYNC, 3, 4, box.PRESS, 1.0, 0xFFFFFFFF)
-    assert (s.control, s.type, s.value, s.ticks) == (2, box.SAMPLE, -1.5, 300)
+    assert (e.kind, e.device, e.control, e.type, e.value, e.ticks) == (K.SYNC, 3, 4, ET.PRESS, 1.0, 0xFFFFFFFF)
+    assert (s.control, s.type, s.value, s.ticks) == (2, ET.SAMPLE, -1.5, 300)
     assert r.text == ["ysp-line 1 teensy41 left"]
     assert r.garbage == len(b"X nonsense\n")
 
@@ -112,28 +155,28 @@ def test_line_protocol_fields():
 def test_line_output_reports_all_come_back():
     # the header returns after each O report; the binding calls it again
     data = b"".join(b"O %d %d\n" % (1000 + k, k) for k in range(50))
-    r = box.decode("line", data)
+    r = box.decode(F.LINE, data)
     assert r.outputs == [box.Output(1000 + k, k) for k in range(50)]
     assert len(r.pairs) == 50 and r.garbage == 0
 
 
 def test_photo_frames():
-    r = box.decode("photo", photo(1, 10) + photo_sync(20) + photo(0, 30), kind=box.KIND_SYNC)
-    assert [(e.control, e.type, e.value, e.ticks) for e in r.events] == [(1, box.PRESS, 1.0, 10), (1, box.RELEASE, 0.0, 30)]
+    r = box.decode(F.PHOTO, photo(1, 10) + photo_sync(20) + photo(0, 30), kind=K.SYNC)
+    assert [(e.control, e.type, e.value, e.ticks) for e in r.events] == [(1, ET.PRESS, 1.0, 10), (1, ET.RELEASE, 0.0, 30)]
     assert [p.ticks for p in r.pairs] == [10, 20, 30]
 
 
 @pytest.mark.parametrize("fam", ["triggerbox", "biosemi", "mmbts", "lines", "parallel"])
 def test_output_only_families_count_every_byte_as_garbage(fam):
-    d = box.Decoder(fam)
+    d = box.Decoder(F[fam.upper()])
     r = d.decode(bytes(range(256)) * 4)
     assert r.events == [] and r.pairs == [] and r.garbage == 1024 and d.garbage == 1024
 
 
 def test_two_identity_lines_in_one_call():
     # ysp/box.h v0.3.1: ybox_decode() returns after each identity line
-    assert box.decode("line", b"I first\nI second\n").text == ["first", "second"]
-    r = box.decode("line", b"I a\nS 5\nI b\nO 7 1\nI\n")
+    assert box.decode(F.LINE, b"I first\nI second\n").text == ["first", "second"]
+    r = box.decode(F.LINE, b"I a\nS 5\nI b\nO 7 1\nI\n")
     assert r.text == ["a", "b", ""]
     assert [p.ticks for p in r.pairs] == [5, 7] and len(r.outputs) == 1
 
@@ -173,7 +216,7 @@ def stream(fam, rng, n):
 
 
 def chunked(fam, data, sizes):
-    d = box.Decoder(fam, device=1)
+    d = box.Decoder(F[fam.upper()], device=1)
     ev, pr, out, garbage, i = [], [], [], 0, 0
     for n in sizes:
         r = d.decode(data[i:i + n], 1.0)
@@ -218,8 +261,8 @@ def test_random_bytes(fam):
     ev, pr, out, garbage, frames, total = chunked(fam, data, sizes)
     assert garbage == total <= len(data)
     for e in ev:
-        assert e.flags == box.DEVTICKS and e.device == 1 and e.kind == box.KIND_BOX and e.t_ns == 10**9
-        assert e.type in (box.PRESS, box.RELEASE, box.SAMPLE)
+        assert e.flags == EF.DEVTICKS and e.device == 1 and e.kind == K.BOX and e.t_ns == 10**9
+        assert e.type in (ET.PRESS, ET.RELEASE, ET.SAMPLE)
         assert 0 <= e.ticks < 2**32
         if fam == "xid":
             assert 1 <= e.control <= 255 and e.value in (0.0, 1.0)
@@ -237,7 +280,7 @@ def test_random_bytes(fam):
 
 
 def test_partial_frame_waits_and_reset_forgets_it():
-    d = box.Decoder("xid")
+    d = box.Decoder(F.XID)
     f = xid_key(1, 2, True, 42)
     assert d.decode(f[:4]).events == [] and d.pending == 4
     assert len(d.decode(f[4:]).events) == 1 and d.pending == 0
@@ -250,7 +293,7 @@ def test_partial_frame_waits_and_reset_forgets_it():
 
 def test_read_time_is_exact_ns():
     rng = random.Random(5)
-    d = box.Decoder("photo")
+    d = box.Decoder(F.PHOTO)
     for _ in range(3000):
         ns = rng.randrange(0, 2**23 * 10**9)
         (e,) = d.decode(photo(1, 0), ns / 1e9).events
@@ -262,51 +305,51 @@ def test_read_time_is_exact_ns():
 def test_data_types_accepted():
     f = photo(1, 7)
     for data in (f, bytearray(f), memoryview(f), list(f), tuple(f)):
-        assert box.decode("photo", data).events[0].ticks == 7
-    assert box.decode("photo", b"") == box.Decoded([], [], [], [], 0)
+        assert box.decode(F.PHOTO, data).events[0].ticks == 7
+    assert box.decode(F.PHOTO, b"") == box.Decoded([], [], [], [], 0)
 
 
 # --- families and output bytes ----------------------------------------------------
 
 
 def test_family_facts():
-    assert box.family_name(1) == "xid" and box.family_name("XID") == "xid"
-    assert box.caps("xid") == box.CAP_IN | box.CAP_OUT | box.CAP_PULSE | box.CAP_IDENT
-    assert box.caps("photo") == box.CAP_IN
-    assert box.caps("lines") == box.CAP_OUT | box.CAP_LINES
-    assert box.caps("biosemi") == box.CAP_OUT | box.CAP_FIXED
-    assert (box.code_max("xid"), box.code_max("lines"), box.code_max("triggerbox"), box.code_max("photo")) == \
+    assert F.XID.name == "XID"
+    assert box.caps(F.XID) == box.Cap.IN | box.Cap.OUT | box.Cap.PULSE | box.Cap.IDENT
+    assert box.caps(F.PHOTO) == box.Cap.IN
+    assert box.caps(F.LINES) == box.Cap.OUT | box.Cap.LINES
+    assert box.caps(F.BIOSEMI) == box.Cap.OUT | box.Cap.FIXED
+    assert (box.code_max(F.XID), box.code_max(F.LINES), box.code_max(F.TRIGGERBOX), box.code_max(F.PHOTO)) == \
         (65535, 3, 255, 0)
-    assert box.fixed_pulse("biosemi") == box.fixed_pulse("mmbts") == 0.008 and box.fixed_pulse("xid") == 0.0
-    assert box.default_baud("mmbts") == 9600 and box.default_baud("line") == 115200
-    assert box.tick("xid") == 0.001 and box.tick("line") == 1e-6
-    assert box.slow_write("xid") is True and box.slow_write("line") is False
+    assert box.fixed_pulse(F.BIOSEMI) == box.fixed_pulse(F.MMBTS) == 0.008 and box.fixed_pulse(F.XID) == 0.0
+    assert box.default_baud(F.MMBTS) == 9600 and box.default_baud(F.LINE) == 115200
+    assert box.tick(F.XID) == 0.001 and box.tick(F.LINE) == 1e-6
+    assert box.slow_write(F.XID) is True and box.slow_write(F.LINE) is False
 
 
 def test_queries():
-    assert box.probe("xid") == b"_e5" and box.probe("line", 42) == b"q 42\n"
-    assert box.probe("line", 2**32 - 1) == b"q 4294967295\n"
-    assert box.probe("line", 0) == b"" and box.probe("photo") == b""
-    assert box.identify("xid") == b"_c1" and box.identify("line") == b"i\n" and box.identify("photo") == b""
+    assert box.probe(F.XID) == b"_e5" and box.probe(F.LINE, 42) == b"q 42\n"
+    assert box.probe(F.LINE, 2**32 - 1) == b"q 4294967295\n"
+    assert box.probe(F.LINE, 0) == b"" and box.probe(F.PHOTO) == b""
+    assert box.identify(F.XID) == b"_c1" and box.identify(F.LINE) == b"i\n" and box.identify(F.PHOTO) == b""
 
 
 def test_encode_bytes():
-    assert box.encode("xid", "set", 0x1234) == b"mh\x34\x12"
-    assert box.encode("xid", "pulse", 3, 0.002) == b"mp" + struct.pack("<I", 2) + b"mh\x03\x00"
-    assert box.encode("xid", "pulse", 3, 0.0001) == b"mp" + struct.pack("<I", 1) + b"mh\x03\x00"
-    assert box.encode("xid", box.OP_WIDTH, 0, 0.0) == b"mp\0\0\0\0"
-    assert box.encode("line", "set", 5) == b"o 5\n"
-    assert box.encode("line", "pulse", 5, 0.0015) == b"p 5 1500\n"
-    assert box.encode("line", "pulse", 5, 0.0000015) == b"p 5 2\n"
-    assert box.encode("triggerbox", "set", 200) == b"\xc8" and box.encode("triggerbox", "close") == b"\xff"
-    assert box.encode("biosemi", "set", 7) == b"\x07" and box.encode("biosemi", "pulse", 7, 0.01) == b""
-    assert box.encode("mmbts", "set", 1) == b"\x01" and box.encode("parallel", "set", 255) == b"\xff"
-    assert box.encode("lines", "set", 3) == b"" and box.encode("xid", "close") == b""
+    assert box.encode(F.XID, O.SET, 0x1234) == b"mh\x34\x12"
+    assert box.encode(F.XID, O.PULSE, 3, 0.002) == b"mp" + struct.pack("<I", 2) + b"mh\x03\x00"
+    assert box.encode(F.XID, O.PULSE, 3, 0.0001) == b"mp" + struct.pack("<I", 1) + b"mh\x03\x00"
+    assert box.encode(F.XID, O.WIDTH, 0, 0.0) == b"mp\0\0\0\0"
+    assert box.encode(F.LINE, O.SET, 5) == b"o 5\n"
+    assert box.encode(F.LINE, O.PULSE, 5, 0.0015) == b"p 5 1500\n"
+    assert box.encode(F.LINE, O.PULSE, 5, 0.0000015) == b"p 5 2\n"
+    assert box.encode(F.TRIGGERBOX, O.SET, 200) == b"\xc8" and box.encode(F.TRIGGERBOX, O.CLOSE) == b"\xff"
+    assert box.encode(F.BIOSEMI, O.SET, 7) == b"\x07" and box.encode(F.BIOSEMI, O.PULSE, 7, 0.01) == b""
+    assert box.encode(F.MMBTS, O.SET, 1) == b"\x01" and box.encode(F.PARALLEL, O.SET, 255) == b"\xff"
+    assert box.encode(F.LINES, O.SET, 3) == b"" and box.encode(F.XID, O.CLOSE) == b""
 
 
 @pytest.mark.parametrize("args", [
-    ("xid", "set", 65536), ("lines", "set", 4), ("triggerbox", "set", 256), ("photo", "set", 0),
-    ("line", "pulse", 1, 0.0000004), ("xid", "pulse", 1, (2**32) * 1e-6 + 1),
+    (F.XID, O.SET, 65536), (F.LINES, O.SET, 4), (F.TRIGGERBOX, O.SET, 256), (F.PHOTO, O.SET, 0),
+    (F.LINE, O.PULSE, 1, 0.0000004), (F.XID, O.PULSE, 1, (2**32) * 1e-6 + 1),
 ])
 def test_encode_refusals_from_the_header(args):
     with pytest.raises(box.ArgumentError):
@@ -319,20 +362,21 @@ def test_encode_refusals_from_the_header(args):
 @pytest.mark.parametrize("call", [
     lambda: box.Decoder(None), lambda: box.Decoder("nope"), lambda: box.Decoder(0), lambda: box.Decoder(9),
     lambda: box.Decoder(-1), lambda: box.Decoder(2**70), lambda: box.Decoder(1.0), lambda: box.Decoder(b"xid"),
-    lambda: box.Decoder("x" * 1000), lambda: box.Decoder("xid", kind=256), lambda: box.Decoder("xid", kind=-1),
-    lambda: box.Decoder("xid", kind=1.5), lambda: box.Decoder("xid", kind=True), lambda: box.Decoder("xid", device=2**32),
-    lambda: box.Decoder("xid", device="a"), lambda: box.Decoder(), lambda: box.Decoder("xid", 5, 1, 2),
-    lambda: box.decode("xid", "text"), lambda: box.decode("xid", 5), lambda: box.decode("xid", [256]),
-    lambda: box.decode("xid", [-1]), lambda: box.decode("xid", None), lambda: box.decode("xid", b"", -1.0),
-    lambda: box.decode("xid", b"", math.nan), lambda: box.decode("xid", b"", math.inf), lambda: box.decode("xid", b"", "1"),
-    lambda: box.decode("xid", b"", 1e10), lambda: box.decode("xid", b"", kind=300),
-    lambda: box.encode("xid", "hold", 1), lambda: box.encode("xid", 0, 1), lambda: box.encode("xid", 5, 1),
-    lambda: box.encode("xid", None, 1), lambda: box.encode("xid", "set", -1), lambda: box.encode("xid", "set", 2**32),
-    lambda: box.encode("xid", "set", 1.0), lambda: box.encode("xid", "pulse", 1, -0.001),
-    lambda: box.encode("xid", "pulse", 1, math.nan), lambda: box.encode("xid", "pulse", 1, math.inf),
-    lambda: box.probe("line", -1), lambda: box.probe("line", 2**32), lambda: box.probe("line", "1"),
+    lambda: box.Decoder("x" * 1000), lambda: box.Decoder(F.XID, kind=256), lambda: box.Decoder(F.XID, kind=-1),
+    lambda: box.Decoder(F.XID, kind=1.5), lambda: box.Decoder(F.XID, kind=True), lambda: box.Decoder(F.XID, device=2**32),
+    lambda: box.Decoder(F.XID, device="a"), lambda: box.Decoder(F.XID, device=None), lambda: box.Decoder(),
+    lambda: box.Decoder(F.XID, K.BOX, 1, 2),
+    lambda: box.decode(F.XID, "text"), lambda: box.decode(F.XID, 5), lambda: box.decode(F.XID, [256]),
+    lambda: box.decode(F.XID, [-1]), lambda: box.decode(F.XID, None), lambda: box.decode(F.XID, b"", -1.0),
+    lambda: box.decode(F.XID, b"", math.nan), lambda: box.decode(F.XID, b"", math.inf), lambda: box.decode(F.XID, b"", "1"),
+    lambda: box.decode(F.XID, b"", 1e10), lambda: box.decode(F.XID, b"", kind=300),
+    lambda: box.encode(F.XID, "hold", 1), lambda: box.encode(F.XID, 0, 1), lambda: box.encode(F.XID, 5, 1),
+    lambda: box.encode(F.XID, None, 1), lambda: box.encode(F.XID, O.SET, -1), lambda: box.encode(F.XID, O.SET, 2**32),
+    lambda: box.encode(F.XID, O.SET, 1.0), lambda: box.encode(F.XID, O.PULSE, 1, -0.001),
+    lambda: box.encode(F.XID, O.PULSE, 1, math.nan), lambda: box.encode(F.XID, O.PULSE, 1, math.inf),
+    lambda: box.probe(F.LINE, -1), lambda: box.probe(F.LINE, 2**32), lambda: box.probe(F.LINE, "1"),
     lambda: box.caps(0), lambda: box.tick("none"), lambda: box.code_max(None), lambda: box.fixed_pulse([]),
-    lambda: box.default_baud(99), lambda: box.slow_write(-5), lambda: box.identify(""), lambda: box.family_name(3.0),
+    lambda: box.default_baud(99), lambda: box.slow_write(-5), lambda: box.identify(""), lambda: box.caps(3.0),
 ])
 def test_bad_arguments_are_refused(call):
     with pytest.raises((TypeError, ValueError)):
@@ -342,8 +386,9 @@ def test_bad_arguments_are_refused(call):
 def test_random_arguments_never_crash():
     rng = random.Random(9)
     pool = [None, 0, 1, 2, 8, 9, -1, 2**31, 2**64, -2**63, 0.5, math.nan, math.inf, -math.inf, "", "xid", "LINE",
-            "set", "pulse", "\x00", "é", b"", b"k", bytearray(b"\x00" * 9), [1, 2], [300], (), {}, object(), True]
-    funcs = [box.decode, box.family_name, box.caps, box.code_max, box.fixed_pulse, box.default_baud, box.tick,
+            "set", "pulse", "\x00", "é", b"", b"k", bytearray(b"\x00" * 9), [1, 2], [300], (), {}, object(), True,
+            F.XID, F.LINE, F.PHOTO, O.SET, O.PULSE, K.BOX, box.Cap.IN]
+    funcs = [box.decode, box.caps, box.code_max, box.fixed_pulse, box.default_baud, box.tick,
              box.slow_write, box.probe, box.identify, box.encode, box.Decoder]
     for _ in range(20000):
         f = rng.choice(funcs)
@@ -352,7 +397,7 @@ def test_random_arguments_never_crash():
             f(*args)
         except (TypeError, ValueError, OverflowError):
             pass
-    d = box.Decoder("line")
+    d = box.Decoder(F.LINE)
     for _ in range(5000):
         try:
             d.decode(*[rng.choice(pool) for _ in range(rng.randrange(0, 4))])

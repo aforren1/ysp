@@ -1,0 +1,17 @@
+# An sdist must carry everything the build needs. setup.py compiles
+# ysp/input.h and the shared tables of bindings/share/; they live under the
+# repository root, which an sdist cannot reach, so stage copies next to
+# setup.py first:
+#
+#     mkdir -p include/ysp include/share && cp ../../../include/ysp/input.h include/ysp/
+#     cp ../../../bindings/share/ysp_enum.h ../../../bindings/share/ysp_enum_py.h ../../../bindings/share/ysp_input_enums.h include/share/
+#     uv build --sdist
+#
+# CI stages every header in .github/workflows/ci.yml. The copies are
+# gitignored; setup.py prefers the repository root when it is present.
+include include/ysp/input.h
+include include/share/*.h
+include ysp_input_ext.c
+include ysp-stubs/input.pyi
+include input.pyi.in
+recursive-include tests *.py

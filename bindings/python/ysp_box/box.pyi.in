@@ -1,0 +1,85 @@
+# The typed surface of ysp.box: the source of ysp-stubs/box.pyi.
+#
+# tools/gen_stubs.py writes ysp-stubs/box.pyi from this file and the built
+# module: the enum classes and the constants at "# @generated" (from
+# bindings/share/ysp_box_enums.h), the structseq's fields, the docstrings.
+# This file has only the types. docs/bindings.md, "Type stubs".
+import enum
+from collections.abc import Sequence
+from typing import Any, Final, NamedTuple, final
+
+from _typeshed import structseq
+
+import ysp.input
+
+# @generated
+
+class Event(structseq):
+    t: float
+    t_ns: int
+    device: int
+    control: int
+    code: int
+    mods: int
+    kind: int
+    type: int
+    flags: int
+    stamp: int
+    unc: float
+    x: float
+    y: float
+    value: float
+    aux: float
+    ticks: int
+
+class Pair(NamedTuple):
+    ticks: int
+    probe: int
+
+class Output(NamedTuple):
+    ticks: int
+    code: int
+
+class Decoded(NamedTuple):
+    events: list[Event]
+    pairs: list[Pair]
+    outputs: list[Output]
+    text: list[str]
+    garbage: int
+
+class Error(Exception): ...
+class ArgumentError(Error, ValueError): ...
+
+_Data = bytes | bytearray | memoryview | Sequence[int]
+
+@final
+class Decoder:
+    def __init__(self, family: Family, kind: ysp.input.Kind = ..., device: int = 0) -> None: ...
+    def decode(self, data: _Data, t: float = 0.0) -> Decoded: ...
+    def reset(self) -> None: ...
+    @property
+    def family(self) -> Family: ...
+    @property
+    def kind(self) -> ysp.input.Kind: ...
+    @property
+    def device(self) -> int: ...
+    @property
+    def frames(self) -> int: ...
+    @property
+    def garbage(self) -> int: ...
+    @property
+    def pending(self) -> int: ...
+
+__version__: str
+
+def decode(family: Family, data: _Data, t: float = 0.0, kind: ysp.input.Kind = ..., device: int = 0) -> Decoded: ...
+def caps(family: Family, /) -> Cap: ...
+def code_max(family: Family, /) -> int: ...
+def fixed_pulse(family: Family, /) -> float: ...
+def default_baud(family: Family, /) -> int: ...
+def tick(family: Family, /) -> float: ...
+def slow_write(family: Family, /) -> bool: ...
+def probe(family: Family, seq: int = 1, /) -> bytes: ...
+def identify(family: Family, /) -> bytes: ...
+def encode(family: Family, op: Op, code: int = 0, width: float = 0.0) -> bytes: ...
+def version() -> str: ...

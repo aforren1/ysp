@@ -1,0 +1,10 @@
+# The typed surface of ysp.input: the source of ysp-stubs/input.pyi.
+#
+# tools/gen_stubs.py puts the enum classes at "# @generated", their members
+# and values from the built module, so from bindings/share/ysp_input_enums.h.
+# docs/bindings.md, "Type stubs".
+import enum
+
+# @generated
+
+__version__: str
