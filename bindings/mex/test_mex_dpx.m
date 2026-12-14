@@ -156,10 +156,10 @@ function test_mex_dpx()
 
     % LOST and reconnect
     ysp_dpx('sim_unplug');
-    check(until(@() ysp_dpx('state', h) == c.LOST), 'lost');
+    check(wait_until(@() ysp_dpx('state', h) == c.LOST), 'lost');
     expect_error('ysp_dpx:state', @() ysp_dpx('pulse', h, 1, 0.001));
     ysp_dpx('sim_replug');
-    check(until(@() ysp_dpx('state', h) == c.RUNNING), 'reconnected');
+    check(wait_until(@() ysp_dpx('state', h) == c.RUNNING), 'reconnected');
     s = ysp_dpx('stats', h);
     check(s.opens == 2, 'opens');
 
@@ -211,7 +211,7 @@ function waitfor_marks(h, n)
     end
 end
 
-function ok = until(f)
+function ok = wait_until(f)
     t = tic;
     ok = f();
     while ~ok && toc(t) < 2
