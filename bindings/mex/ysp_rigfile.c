@@ -71,12 +71,13 @@ static mxArray* rm_opt_s(int64_t ns) { return ns < 0 ? rm_empty() : rm_d(rm_s(ns
 
 /* [] off the eye families, so a script can test the family with isempty. */
 static mxArray* rm_eye(const yrig_role* r) {
-    static const char* f[] = { "host", "port", "clock", "max_width", "tcp" };
+    static const char* f[] = { "host", "port", "serial", "clock", "max_width", "tcp" };
     mxArray* s;
     if (r->family_id < YRIG_FAMILY_EYELINK || r->family_id > YRIG_FAMILY_PUPIL_CORE) return rm_empty();
-    s = mxCreateStructMatrix(1, 1, 5, f);
+    s = mxCreateStructMatrix(1, 1, 6, f);
     mxSetField(s, 0, "host", mxCreateString(r->eye.host));
     mxSetField(s, 0, "port", rm_d(r->eye.port));
+    mxSetField(s, 0, "serial", mxCreateString(r->eye.serial));
     mxSetField(s, 0, "clock", mxCreateString(r->eye.clock == YRIG_CLOCK_SDK ? "sdk" : "bracket"));
     mxSetField(s, 0, "max_width", rm_opt_s(r->eye.max_width_ns));
     mxSetField(s, 0, "tcp", mxCreateLogicalScalar(r->eye.tcp));

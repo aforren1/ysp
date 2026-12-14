@@ -358,15 +358,18 @@ sink).
 
    ```sh
    rigfile_profile --bind gaze eyelink eyelink:100.1.1.1
-   rigfile_profile --bind neon pupil_neon pupil_neon:192.168.1.20:8080
+   rigfile_profile --bind neon pupil_neon pupil_neon:192.168.1.20:8080/ABC123
    rigfile_profile --bind core pupil_core pupil_core:127.0.0.1:50020
    rigfile_profile --bind io dpx dpx:12345
    ```
 
    `dpx_info` prints the serial of the VPixx I/O device; `dpx:` takes the
    device that libdpx finds. Give a Neon phone a fixed address on the
-   rig's network: `ysp/eye.h` checks no serial at open, so the address
-   is the match key.
+   rig's network. The `/ABC123` after a Neon key is optional: the module
+   serial that `yeye_info.serial` reports (the Companion app's
+   `GET /api/status`, the Hardware component's `module_serial`), so
+   another unit at that address is refused. EyeLink and Pupil Capture
+   report no serial, so their keys take none.
 2. Add the rig's options to the file in a text editor. `rigfile_profile`
    has no options for them. For example:
 
@@ -405,6 +408,10 @@ sink).
    ed.screen_w = 1920; ed.screen_h = 1080;     /* the experiment's */
    ed.sink = to_bridge;
    if (!yeye_open(&tracker, &ed)) die(yeye_error(&tracker));
+   if (yeye_wait_running(&tracker, YRT_S(5)) != YEYE_RUNNING) die(yeye_error(&tracker));
+   yeye_info info;
+   yeye_info_get(&tracker, &info);
+   if (yrig_eye_check(&prof, "gaze", &info, err, sizeof err) != YRIG_OK) die(err);   /* the key's serial */
 
    ydpx_desc dd = { 0 };
    if (yrig_dpx_desc(&prof, "io", &dd, err, sizeof err) != YRIG_OK) die(err);
@@ -427,7 +434,7 @@ The header's "OTHER HEADERS' FAMILIES" section is the full reference.
 | Family | Key | Options | Fills |
 |---|---|---|---|
 | `eyelink` | `eyelink:<IPv4>` | `clock` (`bracket` or `sdk`), `max_width_s` | `yeye_desc` `backend`, `address`, `role`, `clock`, `max_width_ns` |
-| `pupil_neon` | `pupil_neon:<host>:<port>` | `max_width_s`, `tcp` | `backend`, `address`, `port`, `role`, `max_width_ns`, `neon_tcp` |
+| `pupil_neon` | `pupil_neon:<host>:<port>[/<serial>]` | `max_width_s`, `tcp` | `backend`, `address`, `port`, `role`, `max_width_ns`, `neon_tcp` |
 | `pupil_core` | `pupil_core:<host>:<port>` | `max_width_s` | `backend`, `address`, `port`, `role`, `max_width_ns` |
 | `dpx` | `dpx:` or `dpx:<serial>`, at most 79 bytes | `model`, `din` (`box`, `sync`, `active_low`), `debounce`, `pixel_mode` (`off`, `rgb`, `gb`, `b`), `rear`, `ceiling`, `buttons`, and `pulse_s` | `ydpx_desc` `role`, `key`, `din_custom` and its masks, `debounce`, `trigger_width_ns`; `yrig_dpx_setup()` the model check, `ydpx_pixel_mode()`, `ydpx_ppx_orient()` |
 
@@ -646,7 +653,7 @@ that each program filled by hand. The design follows the `lsl` family
 | Question | Decision | Why |
 |---|---|---|
 | Family names | `eyelink`, `pupil_neon`, `pupil_core` (`yeye_backend_name()`), and `dpx` | The name in the profile is the name in the tracker's log and the bindings' `backend` argument. One family per eye backend, because each backend has its own key shape and options |
-| The match key of an eye tracker | The address: `eyelink:<host>`, `pupil_neon:<host>:<port>`, `pupil_core:<host>:<port>` | `ysp/eye.h` v0.1.0 checks no serial at open. `yeye_info.model` has a Neon's module serial, but only after the open, and an EyeLink or Capture reports a version, not a unit. `ysp/eye.h`'s EyeLink backend takes no port (`desc.port` is Neon's and Core's), so its key has none |
+| The match key of an eye tracker | The address: `eyelink:<IPv4>`, `pupil_neon:<host>:<port>[/<serial>]`, `pupil_core:<host>:<port>`. A Neon key's optional serial is checked against `yeye_info.serial` by `yrig_eye_check()` after RUNNING (decided 2026-12-13, user) | The tracker reports its serial only after the connect, so the address finds it and the serial confirms it, as the dpx model check does. A phone's address can move to another phone on the rig's network. Only Neon reports a serial (`ysp/eye.h` v0.2.0: the module serial); EyeLink's SDK has no call for one and Pupil Remote names no unit, so their keys refuse a serial that could never match. The serial follows a `/`, which no host or port holds. `ysp/eye.h`'s EyeLink backend takes no port (`desc.port` is Neon's and Core's), so its key has none |
 | The host's grammar | What each backend can use. `eyelink`: a dotted IPv4 address, no leading zero. `pupil_neon`: a name or an IPv4 address. `pupil_core`: those, or an IPv6 address in brackets that is not link-local. 1 to 63 bytes (`desc.address` is 64) | libeyelink_core 2.0.0.548's `set_eyelink_address()` (core_expt.h: "a dotted 4-digit IP address") refused a name, an IPv6 address, three or five parts, 256 and a trailing space, measured on the Linux desktop; it took `01.2.3.4`, in a base it does not document, so the key takes one spelling. `ysp/eye.h`'s Neon client writes the bare host into its HTTP `Host` header and RTSP URL, which an IPv6 address breaks. The Core client calls `getaddrinfo()` with `AF_UNSPEC`, so names and both families work, but a link-local address needs a zone. A key that the backend cannot use would fail at the session's start, not at the load |
 | The dpx pulse width | 100 ns to 4.294967295 s; a bind to dpx drops a pulse outside it | `ydpx_out_pulse()` refuses other widths, and `ydpx_open()` does not check `trigger_width_ns`: a 5 s pulse loaded and opened, then every pulse failed, and the screen's trigger channel drops that result |
 | dpx button codes | `1` to `16` (the DIN bit + 1, the event's `control`); a bind to dpx from another family drops the buttons | A code above 16 names no button. Another family's codes name other buttons |
@@ -1157,6 +1164,7 @@ VPixx device was attached.
 | `tests/adapt/rigfile_test.c` (`check_eye_dpx()`, `check_glue()`) | 1050 checks pass (977 before the review fixes) (`-std=c11 -Wall -Wextra -Wpedantic -Wshadow -Werror`; as C++17; ASan with UBSan under `setarch -R`). GOLDEN keeps its v0.6.0 bytes and hash. A profile with one role of each new family: its exact canonical bytes and hash, parsed back to the same values; stated defaults (`"clock": "bracket"`, `"pixel_mode": "off"`, `false` flags) give the same hash as none. 53 edits refused, each by field: each family's key grammar (no host, a trailing space, an unclosed or empty bracket, an IPv4 address or a bad digit in brackets, a host above 63 bytes, a port on `eyelink`, no port, port 0, 65536, 123456, a leading zero, a letter, a dpx key of 80 bytes), a key of one family on another (both ways), `pulse_s`, `baud` and `buttons` on an eye tracker, each option on a family that does not have it, each option's type and range, `din` with a key missing, unknown, above 65535, negative or not an integer, `box` and `sync` sharing a bit, an unknown or miscased model, an unknown Pixel Mode. `yrig_desc()` refuses each new family and names its header. Tier 1 by role name only with checked bounds. `yrig_bind()`: the key's family, a host and port, options of another family dropped. Values in memory that the file refuses are not written. Damage: 20,000 random edits of the new profile, 1671 still valid, each canonical and stable |
 | The review fixes (2026-12-13) | The EyeLink key: 2 dotted addresses taken, 12 forms refused (a name, IPv6, 3 and 5 parts, 256, leading zeros, 4 digits, a letter, empty parts). An IPv6 `pupil_neon` key refused; `pupil_core` takes `[2001:db8::1]`, `[fe8::1]` and `[fec0::1]` and refuses `[fe80::1:2]`, `[FEBF::1]` and a zone. dpx `pulse_s`: 1e-7 and 4.294967295 taken, 5e-8, 9.9e-8, 4.294967296 and 5 refused. dpx button codes: `9` and `16` taken, `0`, `01`, `17`, `99` and `A` refused. A bind from a box to dpx drops a 5 s pulse and the buttons, and keeps 2 ms. An edited key in memory: refused by `yrig_eye_desc()`, which then fills nothing. Against the fake libdpx, with a Pixel Mode, rear and ceiling left in the device's registers: the open leaves them, `yrig_dpx_setup()` writes off and false; without a PROPixx, front and floor are skipped |
 | `tests/adapt/rigfile_eye_test.c` (ctest `test_rigfile_eye`) | The glue's desc into a real `yeye_open()` (eye.h's implementation, the fake libeyelink_core compiled in): refused without the caller's `device`; RUNNING with it, and `set_eyelink_address()` got the profile's address; after an edited key, refused before the library is called, then a bind and the new address. A Pupil Core desc on `[::1]` and `127.0.0.1` to a port with no listener: opened, not RUNNING in 300 ms, closed in under 2 s. 27 checks, also under ASan and UBSan |
+| A Neon key's serial (2026-12-13, with ysp/eye.h v0.2.0) | 1084 checks. `/MOCK-MODULE-1` and a 63-byte serial taken; on `eyelink` and `pupil_core` refused ("takes no serial"), and an empty serial, a space, a second `/`, a serial before the port and a 64-byte serial refused. `yrig_eye_check()`: a key without a serial takes any unit; the mock's serial passes; another serial and none are refused, naming `roles.neon.key`, both serials and the model. A serial edited into the key in memory: `yrig_eye_desc()` refuses. A bind sets and clears it. `test_rigfile_eye`: the EyeLink role's check passes on the fake (no serial in the key or the device). Mutants `rig-146` to `rig-151`: 6 of 6 killed; the anchors of `rig-88`, `rig-93`, `rig-134`, `rig-144` and `rig-145` moved, all killed. The profile seed with a serial, mutated 10,000,000 times through target 2 under ASan and UBSan (87 s): no report. `ysp.rigfile`: 13 pass, 1 skipped |
 | The glue against the fake libdpx | `yrig_eye_desc()` fills each field and leaves the caller's; `yrig_dpx_desc()` fills the masks, the debounce and the trigger width; `yrig_dpx_setup()` refuses a VIEWPixx role on a DATAPixx3 (the message names both models and the serial), names `options.pixel_mode` with `ysp/dpx.h`'s reason when the fake refuses the mode, and `options.rear` when there is no PROPixx. Unbound roles, another family and a missing role are refused |
 | Compile checks (`tests/compile/rigfile.c`, `.cpp`) | `yrig_family_name()`, `yrig_family_id()`, `yrig_eye_key()` and the three glue functions in the tables; C99 `-pedantic`, C11 and C++17 with `-Werror` |
 | `rigfile_profile --bind` | `eyelink`, `pupil_neon` with an IPv6 host and `dpx` bound, written and shown with their options; `pupil_core` without a port and a `dpx:` key on `line` refused (exit 2). The CI steps |

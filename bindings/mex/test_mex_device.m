@@ -168,7 +168,7 @@ function test_mex_device()
     ei = ysp_rigfile('info', ep);
     g = ei.roles(strcmp({ei.roles.name}, 'gaze'));
     check(strcmp(g.family, 'eyelink') && strcmp(g.eye.host, '100.1.1.7') && g.eye.port == 0 && ...
-          strcmp(g.eye.clock, 'sdk') && abs(g.eye.max_width - 0.002) < 1e-12 && ~g.eye.tcp && isempty(g.dpx), 'eyelink role');
+          isempty(g.eye.serial) && strcmp(g.eye.clock, 'sdk') && abs(g.eye.max_width - 0.002) < 1e-12 && ~g.eye.tcp && isempty(g.dpx), 'eyelink role');
     cr = ysp_rigfile('role', ep, 'core');
     check(strcmp(cr.eye.host, '2001:db8::1') && cr.eye.port == 50020 && isempty(cr.eye.max_width), 'pupil_core role');
     io = ysp_rigfile('role', ep, 'io');

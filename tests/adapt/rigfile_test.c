@@ -2089,8 +2089,27 @@ static void check_eye_dpx(void) {
     ED_REFUSE("\"key\": \"eyelink:100.1.1.1\"", "\"key\": \"eyelink:1..3.4\"", "roles.eye.key: an eyelink key is");
     ED_REFUSE("\"key\": \"eyelink:100.1.1.1\"", "\"key\": \"eyelink:.1.2.3.4\"", "roles.eye.key: an eyelink key is");
     /* ysp/eye.h's Neon client cannot put an IPv6 host in its requests */
+    /* the unit's serial: a Neon key's only (eye.h v0.2.0) */
+    ED_TAKES("\"key\": \"pupil_neon:neon-phone.lab:8080\"", "\"key\": \"pupil_neon:neon-phone.lab:8080/MOCK-MODULE-1\"");
+    ED_TAKES("\"key\": \"pupil_neon:neon-phone.lab:8080\"",
+             "\"key\": \"pupil_neon:n:1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"");   /* 63 */
+    ED_REFUSE("\"key\": \"eyelink:100.1.1.1\"", "\"key\": \"eyelink:100.1.1.1/SN1\"",
+              "roles.eye.key: a eyelink key takes no serial: the tracker reports none (ysp/eye.h)");
+    ED_REFUSE("\"key\": \"pupil_core:[::1]:50020\"", "\"key\": \"pupil_core:[::1]:50020/SN1\"",
+              "roles.core.key: a pupil_core key takes no serial");
+    ED_REFUSE("\"key\": \"pupil_neon:neon-phone.lab:8080\"", "\"key\": \"pupil_neon:neon-phone.lab:8080/\"",
+              "roles.neon.key: a pupil_neon key is pupil_neon:<host>:<port>[/<serial>]");
+    ED_REFUSE("\"key\": \"pupil_neon:neon-phone.lab:8080\"", "\"key\": \"pupil_neon:neon-phone.lab:8080/a b\"",
+              "roles.neon.key: a pupil_neon key is");
+    ED_REFUSE("\"key\": \"pupil_neon:neon-phone.lab:8080\"", "\"key\": \"pupil_neon:neon-phone.lab:8080/a/b\"",
+              "roles.neon.key: a pupil_neon key is");
+    ED_REFUSE("\"key\": \"pupil_neon:neon-phone.lab:8080\"", "\"key\": \"pupil_neon:neon-phone.lab/S:8080\"",
+              "roles.neon.key: a pupil_neon key is");
+    ED_REFUSE("\"key\": \"pupil_neon:neon-phone.lab:8080\"",
+              "\"key\": \"pupil_neon:n:1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"",   /* 64 */
+              "roles.neon.key: a pupil_neon key is");
     ED_REFUSE("\"key\": \"pupil_neon:neon-phone.lab:8080\"", "\"key\": \"pupil_neon:[2001:db8::1]:8080\"",
-              "roles.neon.key: a pupil_neon key is pupil_neon:<host>:<port> (a name or an IPv4 address; 1 to 65535)");
+              "roles.neon.key: a pupil_neon key is pupil_neon:<host>:<port>[/<serial>] (a name or an IPv4 address; 1 to 65535");
     /* link-local needs a zone */
     ED_REFUSE("\"key\": \"pupil_core:[::1]:50020\"", "\"key\": \"pupil_core:[fe80::1:2]:1\"",
               "roles.core.key: a pupil_core key is pupil_core:<host>:<port> (a name, an IPv4 address or [an IPv6 address, not link-local]");
@@ -2212,10 +2231,14 @@ static void check_eye_dpx(void) {
     CHECK_S(ROLE(&g_q, "eye")->key, "eyelink:100.1.1.1");   /* the refused binds changed nothing */
     ROLE(&g_q, "eye")->eye.clock = YRIG_CLOCK_SDK;
     ROLE(&g_q, "eye")->eye.max_width_ns = 3000000;
-    CHECK_I(yrig_bind(&g_q, "eye", YRIG_FAMILY_PUPIL_NEON, "pupil_neon:192.168.1.20:8080"), YRIG_OK);
+    CHECK_I(yrig_bind(&g_q, "eye", YRIG_FAMILY_PUPIL_NEON, "pupil_neon:192.168.1.20:8080/MOD-7"), YRIG_OK);
     r = ROLE(&g_q, "eye");
     CHECK(r->eye.clock == YRIG_CLOCK_BRACKET && r->eye.max_width_ns == 3000000 && r->eye.port == 8080);
     CHECK_S(r->eye.host, "192.168.1.20");
+    CHECK_S(r->eye.serial, "MOD-7");
+    CHECK_I(yrig_bind(&g_q, "eye", YRIG_FAMILY_PUPIL_CORE, "pupil_core:h:1/MOD-7"), YRIG_ERR_ARG);
+    CHECK_I(yrig_bind(&g_q, "eye", YRIG_FAMILY_PUPIL_NEON, "pupil_neon:192.168.1.20:8080"), YRIG_OK);
+    CHECK_S(r->eye.serial, "");
     r->eye.tcp = true;
     CHECK_I(yrig_bind(&g_q, "eye", YRIG_FAMILY_PUPIL_CORE, "pupil_core:localhost:50020"), YRIG_OK);
     CHECK(!r->eye.tcp && r->eye.max_width_ns == 3000000 && r->eye.port == 50020);
@@ -2349,12 +2372,47 @@ static void check_glue(void) {
         strcpy(ROLE(&g_q, "core")->key, "pupil_core:[::1]:50021");
         CHECK_I(yrig_eye_desc(&g_q, "core", &e, g_err, sizeof g_err), YRIG_ERR_FORMAT);
         CHECK_HAS(g_err, "roles.core.key: changed in memory");
-        CHECK(yrig_eye_key(YRIG_FAMILY_PUPIL_CORE, "pupil_core:[2001:db8::1]:50020", host, &port));
+        CHECK(yrig_eye_key(YRIG_FAMILY_PUPIL_CORE, "pupil_core:[2001:db8::1]:50020", host, &port, NULL));
         CHECK(strcmp(host, "2001:db8::1") == 0 && port == 50020);
-        CHECK(yrig_eye_key(YRIG_FAMILY_EYELINK, "eyelink:100.1.1.1", NULL, NULL));
-        CHECK(!yrig_eye_key(YRIG_FAMILY_PUPIL_NEON, "pupil_core:h:1", host, &port));
-        CHECK(!yrig_eye_key(YRIG_FAMILY_DPX, "dpx:", host, &port));
-        CHECK(!yrig_eye_key(YRIG_FAMILY_EYELINK, NULL, host, &port));
+        CHECK(yrig_eye_key(YRIG_FAMILY_EYELINK, "eyelink:100.1.1.1", NULL, NULL, NULL));
+        CHECK(!yrig_eye_key(YRIG_FAMILY_PUPIL_NEON, "pupil_core:h:1", host, &port, NULL));
+        CHECK(!yrig_eye_key(YRIG_FAMILY_DPX, "dpx:", host, &port, NULL));
+        CHECK(!yrig_eye_key(YRIG_FAMILY_EYELINK, NULL, host, &port, NULL));
+        {
+            char serial[64];
+            CHECK(yrig_eye_key(YRIG_FAMILY_PUPIL_NEON, "pupil_neon:10.0.0.2:8080/MOCK-MODULE-1", host, &port, serial));
+            CHECK(strcmp(host, "10.0.0.2") == 0 && port == 8080 && strcmp(serial, "MOCK-MODULE-1") == 0);
+            CHECK(yrig_eye_key(YRIG_FAMILY_PUPIL_NEON, "pupil_neon:10.0.0.2:8080", host, &port, serial) && serial[0] == '\0');
+            CHECK(!yrig_eye_key(YRIG_FAMILY_PUPIL_CORE, "pupil_core:10.0.0.2:50020/M1", host, &port, serial));
+            CHECK(!yrig_eye_key(YRIG_FAMILY_EYELINK, "eyelink:100.1.1.1/M1", host, &port, serial));
+            CHECK(!yrig_eye_key(YRIG_FAMILY_PUPIL_NEON, "pupil_neon:10.0.0.2/M1:8080", host, &port, serial));
+        }
+        CHECK_I(yrig_parse(&g_q, EYEDPX, strlen(EYEDPX), NULL, g_err, sizeof g_err), YRIG_OK);
+    }
+    {   /* the unit's serial against what the tracker reports */
+        yeye_info info;
+        memset(&info, 0, sizeof info);
+        strcpy(info.model, "Neon MOCK-MODULE-1 phone");
+        strcpy(info.serial, "MOCK-MODULE-1");
+        CHECK_I(yrig_eye_check(&g_q, "neon", &info, g_err, sizeof g_err), YRIG_OK);   /* no serial: any unit */
+        CHECK_I(yrig_bind(&g_q, "neon", YRIG_FAMILY_PUPIL_NEON, "pupil_neon:neon-phone.lab:8080/MOCK-MODULE-1"), YRIG_OK);
+        CHECK_I(yrig_eye_check(&g_q, "neon", &info, g_err, sizeof g_err), YRIG_OK);
+        memset(&e, 0, sizeof e);
+        CHECK_I(yrig_eye_desc(&g_q, "neon", &e, g_err, sizeof g_err), YRIG_OK);
+        CHECK_S(e.address, "neon-phone.lab");
+        strcpy(info.serial, "OTHER-2");
+        CHECK_I(yrig_eye_check(&g_q, "neon", &info, g_err, sizeof g_err), YRIG_ERR_FORMAT);
+        CHECK_HAS(g_err, "roles.neon.key: the profile names unit MOCK-MODULE-1, the tracker reports OTHER-2 (Neon MOCK-MODULE-1 phone)");
+        info.serial[0] = '\0';
+        CHECK_I(yrig_eye_check(&g_q, "neon", &info, g_err, sizeof g_err), YRIG_ERR_FORMAT);
+        CHECK_HAS(g_err, "the tracker reports no serial");
+        CHECK_I(yrig_eye_check(&g_q, "neon", NULL, g_err, sizeof g_err), YRIG_ERR_ARG);
+        CHECK_I(yrig_eye_check(&g_q, "vpixx", &info, g_err, sizeof g_err), YRIG_ERR_FORMAT);
+        CHECK_I(yrig_eye_check(&g_q, "nobody", &info, g_err, sizeof g_err), YRIG_ERR_MISSING);
+        /* a serial edited into the key in memory */
+        strcpy(ROLE(&g_q, "neon")->key, "pupil_neon:neon-phone.lab:8080/OTHER-2");
+        CHECK_I(yrig_eye_desc(&g_q, "neon", &e, g_err, sizeof g_err), YRIG_ERR_FORMAT);
+        CHECK_HAS(g_err, "roles.neon.key: changed in memory");
         CHECK_I(yrig_parse(&g_q, EYEDPX, strlen(EYEDPX), NULL, g_err, sizeof g_err), YRIG_OK);
     }
 

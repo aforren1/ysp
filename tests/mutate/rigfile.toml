@@ -783,8 +783,8 @@ id = "rig-88"
 name = "any eyelink key"
 test = "rig"
 why = "A key the library cannot reach fails at the session's start, not at load."
-find = '''        return yrig__ipv4(rest, strlen(rest)) && yrig__host(rest, strlen(rest), false, host);'''
-replace = '''        (void)yrig__host(rest, strlen(rest), false, host);
+find = '''        return yrig__ipv4(rest, rn) && yrig__host(rest, rn, false, host);'''
+replace = '''        (void)yrig__host(rest, rn, false, host);
         return true;'''
 
 [[mutant]]
@@ -828,8 +828,9 @@ id = "rig-93"
 name = "the port after the first colon"
 test = "rig"
 why = "An IPv6 host has colons of its own; the port is after the last one."
-find = '''    colon = strrchr(rest, ':');'''
-replace = '''    colon = strchr(rest, ':');'''
+find = '''    for (colon = rest + rn; colon > rest && colon[-1] != ':'; colon--) { }'''
+replace = '''    colon = (const char*)memchr(rest, ':', rn);
+    colon = colon ? colon + 1 : rest;'''
 
 [[mutant]]
 id = "rig-94"
@@ -1169,8 +1170,8 @@ id = "rig-134"
 name = "an eyelink key takes a name"
 test = "rig"
 why = "set_eyelink_address() refused \"tracker.lab\" (libeyelink_core 2.0.0.548): the session would fail at its start."
-find = '''        return yrig__ipv4(rest, strlen(rest)) && yrig__host(rest, strlen(rest), false, host);'''
-replace = '''        return yrig__host(rest, strlen(rest), false, host);'''
+find = '''        return yrig__ipv4(rest, rn) && yrig__host(rest, rn, false, host);'''
+replace = '''        return yrig__host(rest, rn, false, host);'''
 
 [[mutant]]
 id = "rig-135"
@@ -1249,7 +1250,7 @@ id = "rig-144"
 name = "the eye glue trusts the cached host"
 test = "rig"
 why = "A key edited in memory would open the old host while the hash records the new key."
-find = '''    if (strcmp(host, r->eye.host) != 0 || port != r->eye.port) {'''
+find = '''    if (strcmp(host, r->eye.host) != 0 || port != r->eye.port || strcmp(serial, r->eye.serial) != 0) {'''
 replace = '''    if (0) {'''
 
 [[mutant]]
@@ -1257,11 +1258,66 @@ id = "rig-145"
 name = "the eye glue does not parse the key"
 test = "rig"
 why = "A key the family refuses, set in memory, would reach the backend."
-find = '''    if (!yrig_eye_key(fam, r->key, host, &port)) {
+find = '''    if (!yrig_eye_key(fam, r->key, host, &port, serial)) {
         if (err && cap) snprintf(err, cap, "roles.%s.key: \"%.80s\" is not a %s key (OTHER HEADERS' FAMILIES)", r->name, r->key, r->family);
         return YRIG_ERR_FORMAT;
     }'''
-replace = '''    if (!yrig_eye_key(fam, r->key, host, &port)) {
+replace = '''    if (!yrig_eye_key(fam, r->key, host, &port, serial)) {
         memcpy(host, r->eye.host, sizeof host);
+        memcpy(serial, r->eye.serial, sizeof serial);
         port = r->eye.port;
     }'''
+
+# v0.7.0: a Neon key's serial (yrig_eye_check(), ysp/eye.h v0.2.0).
+
+[[mutant]]
+id = "rig-146"
+name = "the serial not compared"
+test = "rig"
+why = "Another Neon at the profile's address (a phone swapped on the network) would run as the rig's."
+find = '''    if (strcmp(info->serial, r->eye.serial) != 0) {'''
+replace = '''    if (0) {'''
+
+[[mutant]]
+id = "rig-147"
+name = "a key without a serial checks one"
+test = "rig"
+why = "A key without a serial takes any unit; EyeLink and Core report none and would always be refused."
+find = '''    if (!r->eye.serial[0]) return YRIG_OK;'''
+replace = ''''''
+
+[[mutant]]
+id = "rig-148"
+name = "a serial on any eye family"
+test = "rig"
+why = "EyeLink and Pupil Capture report no serial: such a key could never match."
+find = '''        if (fam != YRIG_FAMILY_PUPIL_NEON || sn < 1 || sn > 63) return false;'''
+replace = '''        if (sn < 1 || sn > 63) return false;'''
+
+[[mutant]]
+id = "rig-149"
+name = "any serial characters"
+test = "rig"
+why = "A space or a second '/' in the serial would never equal a reported one, found at the session's start."
+find = '''            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '.' || c == '-' || c == '_'))
+                return false;
+        }
+        memcpy(serial, slash + 1, sn + 1);'''
+replace = '''        }
+        memcpy(serial, slash + 1, sn + 1);'''
+
+[[mutant]]
+id = "rig-150"
+name = "an edited serial not seen by the glue"
+test = "rig"
+why = "The hash would record one unit while the check expects another."
+find = '''    if (strcmp(host, r->eye.host) != 0 || port != r->eye.port || strcmp(serial, r->eye.serial) != 0) {'''
+replace = '''    if (strcmp(host, r->eye.host) != 0 || port != r->eye.port) {'''
+
+[[mutant]]
+id = "rig-151"
+name = "a bind keeps the old serial"
+test = "rig"
+why = "A rebinding to another phone would check the old unit's serial."
+find = '''    memcpy(r->eye.serial, serial, sizeof serial);'''
+replace = ''''''

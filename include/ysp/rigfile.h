@@ -113,10 +113,12 @@
  *                 desc.address (SR Research's default is 100.1.1.1),
  *                 dotted, four parts 0 to 255 with no leading zero: the
  *                 only form set_eyelink_address() parses
- *     pupil_neon  key "pupil_neon:<host>:<port>": the Neon Companion
- *                 phone's address and its API port (8080); no IPv6, as
- *                 ysp/eye.h v0.1.0 writes the host bare into its HTTP
- *                 Host header and RTSP URL
+ *     pupil_neon  key "pupil_neon:<host>:<port>[/<serial>]": the Neon
+ *                 Companion phone's address and its API port (8080);
+ *                 no IPv6, as ysp/eye.h writes the host bare into its
+ *                 HTTP Host header and RTSP URL. <serial>, optional, is
+ *                 the module serial yeye_info.serial reports, 1 to 63 of
+ *                 A-Z a-z 0-9 . - _ (yrig_eye_check())
  *     pupil_core  key "pupil_core:<host>:<port>": Pupil Capture's host
  *                 and Pupil Remote's port (50020)
  *     dpx         key "dpx:" (the system libdpx finds) or "dpx:<serial>"
@@ -126,12 +128,11 @@
  *   pupil_core, an IPv6 address in brackets ("[2001:db8::1]"), 1 to 63
  *   bytes without the brackets. A link-local IPv6 address needs a zone
  *   ("%eth0"), which the key does not take. <port> is 1 to 65535 with no
- *   leading zero. The parts are in
- *   yrig_role.eye (host, port) after a load or a bind. A tracker reports
- *   no serial that ysp/eye.h v0.1.0 checks at open (yeye_info.model holds
- *   EyeLink's version string, Neon's module serial and phone name, or
- *   Capture's version), so the address is the match key: give the Neon
- *   phone a fixed address on the rig's network.
+ *   leading zero. The parts are in yrig_role.eye (host, port, serial)
+ *   after a load or a bind. The address is the match key; a Neon key's
+ *   serial also names the unit, because a phone's address can move to
+ *   another phone. EyeLink and Pupil Capture report no serial
+ *   (yeye_info.serial ""), so their keys take none.
  *   Options: an eye tracker has no serial options, no pulse_s and no
  *   buttons; dpx has no serial options. Each option below is refused on
  *   another family:
@@ -317,6 +318,10 @@
  *         them). It parses r->key again (yrig_eye_key()) and refuses a
  *         key that is bad or no longer matches r->eye: change a key
  *         with yrig_bind()
+ *     yrig_eye_check(p, role, &info, err, cap)   after RUNNING, with
+ *         yeye_info_get()'s info: refuses a unit whose serial is not the
+ *         key's (YRIG_ERR_FORMAT, the message names roles.<role>.key);
+ *         a key without a serial takes any unit
  *     yrig_dpx_desc(p, role, &d, err, cap)   fills a ydpx_desc's role,
  *         key, din_custom and its masks (when din is set), debounce and
  *         trigger_width_ns (when pulse_s is set); role and key point
@@ -344,8 +349,9 @@
  *          (ysp/dpx.h): their keys, options and refusals (OTHER HEADERS'
  *          FAMILIES), the tier rule counts their device clocks, GLUE
  *          fills their descs (yrig_eye_desc(), yrig_dpx_desc(),
- *          yrig_dpx_setup()). yrig_family_name(), yrig_family_id(),
- *          yrig_eye_key().
+ *          yrig_dpx_setup(), yrig_eye_check(): a Neon key's optional
+ *          serial against yeye_info.serial, ysp/eye.h v0.2.0).
+ *          yrig_family_name(), yrig_family_id(), yrig_eye_key().
  *          yrig_role grows (eye, dpx). A profile without these families
  *          writes and hashes as in v0.6.0; a v0.6.0 reader refuses them
  *          (an unknown family, an unknown option).
@@ -535,6 +541,7 @@ typedef struct yrig_button {
 typedef struct yrig_eye {
     char     host[64];           /* from the key, without brackets            */
     int32_t  port;               /* from the key; 0 for eyelink               */
+    char     serial[64];         /* from the key; "" = any unit (pupil_neon)  */
     int      clock;              /* YRIG_CLOCK_*: eyelink                     */
     int64_t  max_width_ns;       /* -1 = the backend's                        */
     bool     tcp;                /* pupil_neon                                */
@@ -619,8 +626,9 @@ YRIG_API const char* yrig_check_name(int check);
 YRIG_API const char* yrig_family_name(int family);
 YRIG_API int         yrig_family_id(const char* name);
 /* An eye tracker's key (OTHER HEADERS' FAMILIES): its host, without
- * brackets, and port (0 for eyelink); false for a key the family refuses. */
-YRIG_API bool        yrig_eye_key(int family, const char* key, char host[64], int32_t* port);
+ * brackets, port (0 for eyelink) and serial ("" for none); false for a
+ * key the family refuses. Each output may be NULL. */
+YRIG_API bool        yrig_eye_key(int family, const char* key, char host[64], int32_t* port, char serial[64]);
 
 /* --- files ------------------------------------------------------------------- */
 /* The user's rig folder (WHERE IT LIVES); YRIG_ERR_FOLDER when refused. */
@@ -741,11 +749,14 @@ static inline const yrig_role* yrig__glue_role(const yrig_profile* p, const char
 
 #if defined(YSP_EYE_H_INCLUDED) && !defined(YRIG__EYE_GLUE)
 #define YRIG__EYE_GLUE
+#if YEYE_VERSION_MAJOR == 0 && YEYE_VERSION_MINOR < 2
+#error "ysp/rigfile.h's eye glue needs ysp/eye.h v0.2.0 or later (yeye_info.serial)"
+#endif
 /* A yeye_desc's backend, address, port, role, clock, max_width_ns and
  * neon_tcp from the role (GLUE); the rest is the caller's. */
 static inline int yrig_eye_desc(const yrig_profile* p, const char* role, yeye_desc* d, char* err, size_t cap) {
     int rc, fam;
-    char host[64];
+    char host[64], serial[64];
     int32_t port = 0;
     const yrig_role* r = yrig__glue_role(p, role, YRIG_FAMILY_EYELINK, YRIG_FAMILY_PUPIL_CORE, "eye", &rc, err, cap);
     if (!r) return rc;
@@ -756,11 +767,11 @@ static inline int yrig_eye_desc(const yrig_profile* p, const char* role, yeye_de
     /* the key is what the hash covers: a key edited in memory must not
      * open the host a load or a bind left in r->eye */
     fam = yrig_family_id(r->family);
-    if (!yrig_eye_key(fam, r->key, host, &port)) {
+    if (!yrig_eye_key(fam, r->key, host, &port, serial)) {
         if (err && cap) snprintf(err, cap, "roles.%s.key: \"%.80s\" is not a %s key (OTHER HEADERS' FAMILIES)", r->name, r->key, r->family);
         return YRIG_ERR_FORMAT;
     }
-    if (strcmp(host, r->eye.host) != 0 || port != r->eye.port) {
+    if (strcmp(host, r->eye.host) != 0 || port != r->eye.port || strcmp(serial, r->eye.serial) != 0) {
         if (err && cap)
             snprintf(err, cap, "roles.%s.key: changed in memory since the load or the bind; bind it with yrig_bind()", r->name);
         return YRIG_ERR_FORMAT;
@@ -776,6 +787,28 @@ static inline int yrig_eye_desc(const yrig_profile* p, const char* role, yeye_de
     d->clock = r->eye.clock == YRIG_CLOCK_SDK ? YEYE_CLOCK_SDK : YEYE_CLOCK_BRACKET;
     if (r->eye.max_width_ns >= 0) d->max_width_ns = r->eye.max_width_ns;
     d->neon_tcp = r->eye.tcp;
+    return YRIG_OK;
+}
+
+/* After RUNNING, with yeye_info_get()'s info: refuses a unit whose serial
+ * is not the key's (GLUE). A key without a serial takes any unit. */
+static inline int yrig_eye_check(const yrig_profile* p, const char* role, const yeye_info* info, char* err, size_t cap) {
+    int rc;
+    const yrig_role* r = yrig__glue_role(p, role, YRIG_FAMILY_EYELINK, YRIG_FAMILY_PUPIL_CORE, "eye", &rc, err, cap);
+    if (!r) return rc;
+    if (!info) {
+        if (err && cap) snprintf(err, cap, "yrig_eye_check: NULL");
+        return YRIG_ERR_ARG;
+    }
+    if (!r->eye.serial[0]) return YRIG_OK;
+    /* an address can move to another unit (a phone swapped on the rig's
+     * network): the serial is what names the glasses */
+    if (strcmp(info->serial, r->eye.serial) != 0) {
+        if (err && cap)
+            snprintf(err, cap, "roles.%.31s.key: the profile names unit %.63s, the tracker reports %.63s (%.32s)", r->name, r->eye.serial,
+                     info->serial[0] ? info->serial : "no serial", info->model);
+        return YRIG_ERR_FORMAT;
+    }
     return YRIG_OK;
 }
 #endif
@@ -1011,23 +1044,39 @@ static bool yrig__host(const char* s, size_t n, bool v6, char out[64]) {
     return true;
 }
 
-/* An eye tracker's key: its host and port (0 for eyelink, whose library
- * takes an address only). */
-static bool yrig__eye_key(int fam, const char* key, char host[64], int32_t* port) {
+/* An eye tracker's key: its host, port (0 for eyelink, whose library
+ * takes an address only) and the unit's serial after a '/' ("" for none;
+ * pupil_neon only, the one backend that reports a serial). */
+static bool yrig__eye_key(int fam, const char* key, char host[64], int32_t* port, char serial[64]) {
     const char* rest;
     const char* colon;
-    size_t i, pn;
+    const char* slash;
+    size_t i, pn, rn;
     int32_t v = 0;
     if (!YRIG__EYE(fam) || yrig__key_family(key) != fam) return false;
     rest = key + strlen(yrig__xfam[fam - YRIG_FAMILY_LSL]) + 1;
+    slash = strchr(rest, '/');
+    rn = slash ? (size_t)(slash - rest) : strlen(rest);
+    serial[0] = '\0';
+    if (slash) {
+        size_t sn = strlen(slash + 1);
+        if (fam != YRIG_FAMILY_PUPIL_NEON || sn < 1 || sn > 63) return false;
+        for (i = 1; i <= sn; i++) {
+            char c = slash[i];
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '.' || c == '-' || c == '_'))
+                return false;
+        }
+        memcpy(serial, slash + 1, sn + 1);
+    }
     if (fam == YRIG_FAMILY_EYELINK) {
         *port = 0;
-        return yrig__ipv4(rest, strlen(rest)) && yrig__host(rest, strlen(rest), false, host);
+        return yrig__ipv4(rest, rn) && yrig__host(rest, rn, false, host);
     }
     /* the last colon: an IPv6 host has its own inside the brackets */
-    colon = strrchr(rest, ':');
-    if (!colon) return false;
-    pn = strlen(colon + 1);
+    for (colon = rest + rn; colon > rest && colon[-1] != ':'; colon--) { }
+    if (colon == rest) return false;
+    colon--;
+    pn = rn - (size_t)(colon + 1 - rest);
     if (pn < 1 || pn > 5 || colon[1] == '0') return false;
     for (i = 1; i <= pn; i++) {
         if (colon[i] < '0' || colon[i] > '9') return false;
@@ -1041,12 +1090,13 @@ static bool yrig__eye_key(int fam, const char* key, char host[64], int32_t* port
     return true;
 }
 
-YRIG_API bool yrig_eye_key(int family, const char* key, char host[64], int32_t* port) {
-    char h[64];
+YRIG_API bool yrig_eye_key(int family, const char* key, char host[64], int32_t* port, char serial[64]) {
+    char h[64], sr[64];
     int32_t pt = 0;
-    if (!key || !yrig__eye_key(family, key, h, &pt)) return false;
+    if (!key || !yrig__eye_key(family, key, h, &pt, sr)) return false;
     if (host) memcpy(host, h, sizeof h);
     if (port) *port = pt;
+    if (serial) memcpy(serial, sr, sizeof sr);
     return true;
 }
 
@@ -1552,11 +1602,14 @@ static int yrig__role(yrig__rd* r, const yjs_member* m, yrig_role* ro) {
     if (kfam && kfam != ro->family_id)
         return yrig__bad(r, yjs_get(o, "key"), f, "a key that starts with %s: needs the family %s", yrig_family_name(kfam),
                          yrig_family_name(kfam));
-    if (YRIG__EYE(ro->family_id) && !yrig__eye_key(ro->family_id, ro->key, ro->eye.host, &ro->eye.port)) {
+    if (YRIG__EYE(ro->family_id) && ro->family_id != YRIG_FAMILY_PUPIL_NEON && strchr(ro->key, '/'))
+        return yrig__bad(r, yjs_get(o, "key"), f, "a %s key takes no serial: the tracker reports none (ysp/eye.h)", ro->family);
+    if (YRIG__EYE(ro->family_id) && !yrig__eye_key(ro->family_id, ro->key, ro->eye.host, &ro->eye.port, ro->eye.serial)) {
         if (ro->family_id == YRIG_FAMILY_EYELINK)
             return yrig__bad(r, yjs_get(o, "key"), f, "an eyelink key is eyelink:<IPv4 address> (dotted, as libeyelink_core takes it)");
         if (ro->family_id == YRIG_FAMILY_PUPIL_NEON)
-            return yrig__bad(r, yjs_get(o, "key"), f, "a pupil_neon key is pupil_neon:<host>:<port> (a name or an IPv4 address; 1 to 65535)");
+            return yrig__bad(r, yjs_get(o, "key"), f, "a pupil_neon key is pupil_neon:<host>:<port>[/<serial>] (a name or an IPv4 "
+                             "address; 1 to 65535; the module serial, 1 to 63 of A-Z a-z 0-9 . - _)");
         return yrig__bad(r, yjs_get(o, "key"), f, "a pupil_core key is pupil_core:<host>:<port> (a name, an IPv4 address or "
                          "[an IPv6 address, not link-local]; 1 to 65535)");
     }
@@ -2398,13 +2451,13 @@ YRIG_API bool yrig_remove(yrig_profile* p, const char* role) {
 YRIG_API int yrig_bind(yrig_profile* p, const char* role, int family, const char* key) {
     yrig_role* r;
     const char* fname;
-    char host[64];
+    char host[64], serial[64];
     int32_t port = 0;
     if (!p || !role || !key || !key[0] || strlen(key) >= sizeof r->key || !yrig_family_name(family)[0]) return YRIG_ERR_ARG;
     /* the key's prefix names the family, or none for a ysp/box.h family */
     if (yrig__key_family(key) != (YRIG__XFAM(family) ? family : 0) || strchr(key, '\'')) return YRIG_ERR_ARG;
-    host[0] = '\0';
-    if (YRIG__EYE(family) && !yrig__eye_key(family, key, host, &port)) return YRIG_ERR_ARG;
+    host[0] = serial[0] = '\0';
+    if (YRIG__EYE(family) && !yrig__eye_key(family, key, host, &port, serial)) return YRIG_ERR_ARG;
     if (family == YRIG_FAMILY_DPX && strlen(key) >= 80) return YRIG_ERR_ARG;
     r = yrig_find(p, role);
     if (!r && p->n_roles >= YRIG_MAX_ROLES) return YRIG_ERR_FULL;
@@ -2429,6 +2482,7 @@ YRIG_API int yrig_bind(yrig_profile* p, const char* role, int family, const char
     if (family == YRIG_FAMILY_LSL || YRIG__EYE(family)) r->pulse_ns = -1;
     if (YRIG__EYE(family)) r->n_buttons = 0;
     memcpy(r->eye.host, host, sizeof host);
+    memcpy(r->eye.serial, serial, sizeof serial);
     r->eye.port = port;
     if (family != YRIG_FAMILY_EYELINK) r->eye.clock = YRIG_CLOCK_BRACKET;
     if (!YRIG__EYE(family)) r->eye.max_width_ns = -1;

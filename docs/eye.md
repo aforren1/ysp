@@ -670,9 +670,9 @@ from the newest slot.
 - **The rig profile.** `ysp/rigfile.h` v0.7.0 names a tracker in a role
   (families `eyelink`, `pupil_neon`, `pupil_core`; the key is the
   address) and fills the desc (`yrig_eye_desc()`; docs/device.md, "How-to:
-  name an eye tracker and a VPixx device in the rig profile"). Not done: a
-  serial in the key, because `yeye_info` has no serial field (a Neon's
-  module serial is only in `model`); a loopback tool for a role's mark
+  name an eye tracker and a VPixx device in the rig profile"); a Neon
+  key's optional serial is checked against `yeye_info.serial`
+  (`yrig_eye_check()`). Not done: a loopback tool for a role's mark
   latency and gaze bounds; the player step that opens the role.
 - **The TRACKPixx.** No backend and no rig-profile family: it needs an
   `ysp/eye.h` backend on libdpx's TPx functions first (decided

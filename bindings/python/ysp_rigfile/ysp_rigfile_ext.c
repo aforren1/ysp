@@ -110,8 +110,8 @@ static PyObject* rg_opt_s(int64_t ns) {
 /* None off the eye families, so a caller can test the family by the key. */
 static PyObject* rg_eye(const yrig_role* r) {
     if (r->family_id < YRIG_FAMILY_EYELINK || r->family_id > YRIG_FAMILY_PUPIL_CORE) Py_RETURN_NONE;
-    return Py_BuildValue("{s:s,s:i,s:s,s:N,s:O}", "host", r->eye.host, "port", (int)r->eye.port, "clock",
-                         r->eye.clock == YRIG_CLOCK_SDK ? "sdk" : "bracket", "max_width",
+    return Py_BuildValue("{s:s,s:i,s:s,s:s,s:N,s:O}", "host", r->eye.host, "port", (int)r->eye.port, "serial",
+                         r->eye.serial, "clock", r->eye.clock == YRIG_CLOCK_SDK ? "sdk" : "bracket", "max_width",
                          rg_opt_s(r->eye.max_width_ns), "tcp", r->eye.tcp ? Py_True : Py_False);
 }
 
@@ -623,7 +623,7 @@ static PyMethodDef Profile_methods[] = {
       "role(name) -> dict: name, family ('xid', ..., 'lsl', 'eyelink', 'pupil_neon', 'pupil_core', 'dpx'), "
       "family_id, key, baud (0: the family's), latched, ftdi_latency and pulse (seconds or None), buttons "
       "{code: name}, latency and bounds (dicts with times in seconds and check/check_name, or None), eye (host, "
-      "port, clock, max_width in seconds or None, tcp; None off the eye families) and dpx (model, din {box, "
+      "port, serial ('' for any unit), clock, max_width in seconds or None, tcp; None off the eye families) and dpx (model, din {box, "
       "sync, active_low} or None, debounce, pixel_mode, rear, ceiling; None off dpx). Raises Missing for no "
       "such role." },
     { "desc", Profile_desc, METH_VARARGS,

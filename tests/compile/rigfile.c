@@ -24,7 +24,7 @@ typedef struct rigfile_api {
     const char* (*check_name)(int);
     const char* (*family_name)(int);
     int  (*family_id)(const char*);
-    bool (*eye_key)(int, const char*, char*, int32_t*);
+    bool (*eye_key)(int, const char*, char*, int32_t*, char*);
     int  (*dir)(char*, size_t);
     int  (*path)(const char*, const char*, char*, size_t);
     int  (*load)(yrig_profile*, const char*, char*, size_t);
@@ -61,9 +61,10 @@ typedef struct rigfile_glue {
     int (*eye_desc)(const yrig_profile*, const char*, yeye_desc*, char*, size_t);
     int (*dpx_desc)(const yrig_profile*, const char*, ydpx_desc*, char*, size_t);
     int (*dpx_setup)(const yrig_profile*, const char*, ydpx_dev*, char*, size_t);
+    int (*eye_check)(const yrig_profile*, const char*, const yeye_info*, char*, size_t);
 } rigfile_glue;
 
-static const rigfile_glue g_glue = { yrig_eye_desc, yrig_dpx_desc, yrig_dpx_setup };
+static const rigfile_glue g_glue = { yrig_eye_desc, yrig_dpx_desc, yrig_dpx_setup, yrig_eye_check };
 
 static const rigfile_api g_api = {
     yrig_version, yrig_check_name, yrig_family_name, yrig_family_id, yrig_eye_key, yrig_dir, yrig_path, yrig_load,
@@ -95,7 +96,7 @@ int main(void) {
         memset(&x, 0, sizeof x);
         if (g_api.bind(&g_prof, "eye", g_api.family_id("pupil_core"), "pupil_core:127.0.0.1:50020") != YRIG_OK ||
             g_api.bind(&g_prof, "vpixx", YRIG_FAMILY_DPX, "dpx:") != YRIG_OK || strcmp(g_api.family_name(YRIG_FAMILY_DPX), "dpx") != 0 ||
-            !g_api.eye_key(YRIG_FAMILY_PUPIL_CORE, "pupil_core:127.0.0.1:50020", NULL, NULL))
+            !g_api.eye_key(YRIG_FAMILY_PUPIL_NEON, "pupil_neon:10.0.0.2:8080/M1", NULL, NULL, NULL))
             return 8;
         if (g_glue.eye_desc(&g_prof, "eye", &e, err, sizeof err) != YRIG_OK || e.backend != YEYE_BACKEND_PUPIL_CORE || e.port != 50020 ||
             g_glue.dpx_desc(&g_prof, "vpixx", &x, err, sizeof err) != YRIG_OK || strcmp(x.key, "dpx:") != 0 ||

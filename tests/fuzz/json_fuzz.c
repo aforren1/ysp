@@ -266,7 +266,7 @@ int main(int argc, char** argv) {
         "{\"format\": \"ysp-rig 1\", \"rig\": \"v07\", \"roles\": {\"core\": {\"family\": \"pupil_core\", \"key\": "
         "\"pupil_core:[::1]:50020\"}, \"eye\": {\"family\": \"eyelink\", \"key\": \"eyelink:100.1.1.1\", \"options\": "
         "{\"clock\": \"sdk\", \"max_width_s\": 0.002}}, \"neon\": {\"family\": \"pupil_neon\", \"key\": "
-        "\"pupil_neon:neon-phone.lab:8080\", \"options\": {\"max_width_s\": 0.02, \"tcp\": true}}, \"vpixx\": {\"family\": \"dpx\", "
+        "\"pupil_neon:neon-phone.lab:8080/MOD-1\", \"options\": {\"max_width_s\": 0.02, \"tcp\": true}}, \"vpixx\": {\"family\": \"dpx\", "
         "\"key\": \"dpx:DP3-123456\", \"options\": {\"buttons\": {\"1\": \"red\"}, \"ceiling\": true, \"debounce\": true, "
         "\"din\": {\"active_low\": 31, \"box\": 31, \"sync\": 256}, \"model\": \"DATAPixx3\", \"pixel_mode\": \"rgb\", "
         "\"rear\": true}, \"pulse_s\": 0.001}}, \"written\": \"2026-12-13T10:00:00Z\"}";

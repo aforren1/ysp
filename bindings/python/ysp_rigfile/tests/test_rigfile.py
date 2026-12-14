@@ -332,7 +332,7 @@ EYEDPX = (
     '{"format": "ysp-rig 1", "rig": "eye-rig", "written": "2026-12-13T10:00:00Z", "roles": {\n'
     ' "eye": {"family": "eyelink", "key": "eyelink:100.1.1.1",\n'
     '         "options": {"clock": "sdk", "max_width_s": 0.002}},\n'
-    ' "neon": {"family": "pupil_neon", "key": "pupil_neon:192.168.1.20:8080", "options": {"tcp": true}},\n'
+    ' "neon": {"family": "pupil_neon", "key": "pupil_neon:192.168.1.20:8080/MOD-7", "options": {"tcp": true}},\n'
     ' "core": {"family": "pupil_core", "key": "pupil_core:[2001:db8::1]:50020"},\n'
     ' "vpixx": {"family": "dpx", "key": "dpx:", "pulse_s": 0.001,\n'
     '           "options": {"model": "VIEWPixx", "din": {"box": 255, "sync": 256, "active_low": 0},\n'
@@ -343,9 +343,10 @@ EYEDPX = (
 def test_eye_and_dpx_roles():
     p = yr.parse(EYEDPX)
     assert p.role("eye")["family_id"] == yr.FAMILY_EYELINK and p.role("eye")["dpx"] is None
-    assert p.role("eye")["eye"] == {"host": "100.1.1.1", "port": 0, "clock": "sdk", "max_width": 0.002,
-                                    "tcp": False}
-    assert p.role("neon")["eye"] == {"host": "192.168.1.20", "port": 8080, "clock": "bracket", "max_width": None,
+    assert p.role("eye")["eye"] == {"host": "100.1.1.1", "port": 0, "serial": "", "clock": "sdk",
+                                    "max_width": 0.002, "tcp": False}
+    assert p.role("neon")["eye"] == {"host": "192.168.1.20", "port": 8080, "serial": "MOD-7", "clock": "bracket",
+                                     "max_width": None,
                                      "tcp": True}
     assert p.role("core")["family_id"] == yr.FAMILY_PUPIL_CORE and p.role("core")["eye"]["port"] == 50020
     v = p.role("vpixx")
@@ -391,6 +392,8 @@ def test_bind_eye_and_dpx():
         p.bind("e", "pupil_neon", "pupil_neon:[2001:db8::1]:8080")   # eye.h's Neon client: no IPv6
     with pytest.raises(yr.Error):
         p.bind("e", "pupil_core", "pupil_core:[fe80::1]:50020")      # link-local needs a zone
+    with pytest.raises(yr.Error):
+        p.bind("e", "eyelink", "eyelink:100.1.1.1/SN1")       # EyeLink reports no serial
     with pytest.raises(yr.Error):
         p.bind("e", "dpx", "eyelink:100.1.1.1")               # the key names another family
     with pytest.raises(ValueError):
