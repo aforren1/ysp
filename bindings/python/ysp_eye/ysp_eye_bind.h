@@ -423,45 +423,138 @@ YEB_FN double yeb_fake_get(const yeb_knob* k) {
 YEB_FN int yeb_fake_messages(void) { return FAKE_LD(&fake_el_s.n_msgs); }
 YEB_FN const fake_el_msg* yeb_fake_message(int i) { return &fake_el_s.msgs[i]; }
 
-/* ---- names ----------------------------------------------------------------------- */
+/* ---- enums ------------------------------------------------------------------------ */
 
-YEB_FN int yeb_backend_of(const char* s) {
-    if (strcmp(s, "eyelink") == 0) return YEYE_BACKEND_EYELINK;
-    if (strcmp(s, "neon") == 0 || strcmp(s, "pupil_neon") == 0) return YEYE_BACKEND_PUPIL_NEON;
-    if (strcmp(s, "core") == 0 || strcmp(s, "pupil_core") == 0) return YEYE_BACKEND_PUPIL_CORE;
-    if (strcmp(s, "mouse") == 0) return YEYE_BACKEND_MOUSE;
-    return 0;
+/* Every closed set of values the bindings take or give, in one table that
+ * both read, so the two cannot disagree (docs/bindings.md, "One way").
+ * Python makes an enum.IntEnum (IntFlag for YEB_FLAG) per entry, named
+ * cls, with the upper-case names as members; MEX takes and gives the names
+ * as written here, lower case. YEB_ARRAY marks a set whose values also
+ * come in numeric arrays (the sample flags, the event fields): Python and
+ * MEX give those as plain numbers, and MEX's 'constants' lists only these
+ * sets, because a MEX caller needs the numbers only to read the arrays. */
+
+typedef struct yeb_member { const char* name; int value; } yeb_member;
+
+#define YEB_FLAG  1
+#define YEB_ARRAY 2
+
+typedef struct yeb_enum {
+    const char*       cls;
+    int               kind;   /* YEB_FLAG, YEB_ARRAY */
+    const yeb_member* m;
+    int               n;
+    const char*       doc;
+} yeb_enum;
+
+enum {
+    YEB_BACKEND, YEB_CLOCK, YEB_MSG_OFFSET, YEB_CAL_WHAT, YEB_EYE, YEB_STATE, YEB_RECORD_STATE, YEB_CAL_STATE,
+    YEB_UNITS, YEB_PUPIL_UNIT, YEB_ERROR_CODE, YEB_SAMPLE_FLAG, YEB_KIND, YEB_EVENT_TYPE, YEB_EVENT_FLAG,
+    YEB_EYE_CONTROL, YEB_EVENT_MODS, YEB_TIER, YEB_N_ENUMS
+};
+
+/* WEBCAM is left out: no binding opens it yet (docs/eye.md). */
+static const yeb_member yeb_m_backend[] = { { "eyelink", YEYE_BACKEND_EYELINK }, { "pupil_neon", YEYE_BACKEND_PUPIL_NEON },
+                                            { "pupil_core", YEYE_BACKEND_PUPIL_CORE }, { "mouse", YEYE_BACKEND_MOUSE } };
+static const yeb_member yeb_m_clock[] = { { "bracket", YEYE_CLOCK_BRACKET }, { "sdk", YEYE_CLOCK_SDK } };
+static const yeb_member yeb_m_msg[] = { { "text", YEYE_MSG_TEXT }, { "exectime", YEYE_MSG_EXECTIME } };
+static const yeb_member yeb_m_cal_what[] = { { "calibrate", YEYE_CAL_CALIBRATE }, { "validate", YEYE_CAL_VALIDATE },
+                                             { "drift", YEYE_CAL_DRIFT } };
+/* ysp/input.h's eye codes: an event's code, yeye_info.eyes, and (through
+ * yeb_mouse_eyes) the mouse emulation's eyes, one spelling for all three */
+static const yeb_member yeb_m_eye[] = { { "left", YIN_EYE_LEFT }, { "right", YIN_EYE_RIGHT }, { "both", YIN_EYE_BOTH } };
+static const yeb_member yeb_m_state[] = { { "closed", YEYE_CLOSED }, { "opening", YEYE_OPENING },
+                                          { "running", YEYE_RUNNING }, { "lost", YEYE_LOST }, { "failed", YEYE_FAILED } };
+static const yeb_member yeb_m_record[] = { { "off", YEYE_RECORD_OFF }, { "starting", YEYE_RECORD_STARTING },
+                                           { "on", YEYE_RECORD_ON }, { "stopping", YEYE_RECORD_STOPPING } };
+static const yeb_member yeb_m_cal_state[] = { { "idle", YEYE_CAL_IDLE }, { "starting", YEYE_CAL_STARTING },
+                                              { "setup", YEYE_CAL_SETUP }, { "target", YEYE_CAL_TARGET },
+                                              { "done", YEYE_CAL_DONE }, { "failed", YEYE_CAL_FAILED },
+                                              { "aborted", YEYE_CAL_ABORTED }, { "result", YEYE_CAL_RESULT } };
+static const yeb_member yeb_m_units[] = { { "screen_px", YEYE_UNITS_SCREEN_PX }, { "scene_px", YEYE_UNITS_SCENE_PX },
+                                          { "scene_norm", YEYE_UNITS_SCENE_NORM } };
+static const yeb_member yeb_m_pupil[] = { { "arbitrary", YEYE_PUPIL_ARBITRARY }, { "mm", YEYE_PUPIL_MM },
+                                          { "px", YEYE_PUPIL_PX } };
+/* the names are the MEX error ids' last part too (ysp_eye:timeout) */
+static const yeb_member yeb_m_err[] = { { "ok", YEYE_OK }, { "arg", YEYE_ERR_ARG }, { "nolib", YEYE_ERR_NOLIB },
+                                        { "symbol", YEYE_ERR_SYMBOL }, { "state", YEYE_ERR_STATE },
+                                        { "tracker", YEYE_ERR_TRACKER }, { "timeout", YEYE_ERR_TIMEOUT },
+                                        { "na", YEYE_ERR_NA }, { "full", YEYE_ERR_FULL }, { "busy", YEYE_ERR_BUSY } };
+static const yeb_member yeb_m_sflag[] = { { "left", YEYE_LEFT }, { "right", YEYE_RIGHT }, { "mapped", YEYE_MAPPED },
+                                          { "sdk_time", YEYE_SDK_TIME }, { "host_time", YEYE_HOST_TIME } };
+/* ysp/input.h's whole sets, not only what a tracker sends: the other
+ * bindings' events use the same values */
+static const yeb_member yeb_m_kind[] = { { "keyboard", YIN_KIND_KEYBOARD }, { "mouse", YIN_KIND_MOUSE },
+                                         { "touch", YIN_KIND_TOUCH }, { "pen", YIN_KIND_PEN },
+                                         { "gamepad", YIN_KIND_GAMEPAD }, { "box", YIN_KIND_BOX },
+                                         { "eye", YIN_KIND_EYE }, { "sync", YIN_KIND_SYNC } };
+static const yeb_member yeb_m_type[] = { { "none", YIN_NONE }, { "press", YIN_PRESS }, { "release", YIN_RELEASE },
+                                         { "sample", YIN_SAMPLE }, { "proximity", YIN_PROXIMITY } };
+static const yeb_member yeb_m_eflag[] = { { "repeat", YIN_REPEAT }, { "synthetic", YIN_SYNTHETIC },
+                                          { "eraser", YIN_ERASER }, { "unlisted", YIN_UNLISTED },
+                                          { "devticks", YIN_DEVTICKS } };
+static const yeb_member yeb_m_control[] = { { "gaze", YIN_EYE_GAZE }, { "fixation", YIN_EYE_FIXATION },
+                                            { "saccade", YIN_EYE_SACCADE }, { "blink", YIN_EYE_BLINK } };
+static const yeb_member yeb_m_mods[] = { { "online", YEYE_EV_ONLINE } };
+static const yeb_member yeb_m_tier[] = { { "unknown", YIN_TIER_UNKNOWN }, { "t1", YIN_TIER_1 }, { "t2", YIN_TIER_2 },
+                                         { "t3", YIN_TIER_3 }, { "sim", YIN_TIER_SIM } };
+
+#define YEB_E(cls, kind, m, doc) { cls, kind, m, (int)(sizeof m / sizeof m[0]), doc }
+static const yeb_enum yeb_enums[YEB_N_ENUMS] = {
+    YEB_E("Backend", 0, yeb_m_backend, "The tracker's backend (yeye_desc.backend)."),
+    YEB_E("Clock", 0, yeb_m_clock, "Which fit stamps a sample's t (yeye_desc.clock)."),
+    YEB_E("MsgOffset", 0, yeb_m_msg, "How a mark's delay reaches EyeLink (yeye_desc.msg_offset)."),
+    YEB_E("CalWhat", 0, yeb_m_cal_what, "The procedure of cal_start()."),
+    YEB_E("Eye", YEB_ARRAY, yeb_m_eye, "An eye, or both: an event's code, info()['eyes'] and the mouse emulation's eyes."),
+    YEB_E("State", 0, yeb_m_state, "The tracker's state."),
+    YEB_E("RecordState", 0, yeb_m_record, "The recording's state."),
+    YEB_E("CalState", 0, yeb_m_cal_state, "The calibration's state (Cal.state)."),
+    YEB_E("Units", 0, yeb_m_units, "The raw gaze's coordinates (info()['units'])."),
+    YEB_E("PupilUnit", 0, yeb_m_pupil, "The pupil's unit (info()['pupil_unit'])."),
+    YEB_E("ErrorCode", 0, yeb_m_err, "A result code: Error.args[1], stats()['last_result']."),
+    YEB_E("SampleFlag", YEB_FLAG | YEB_ARRAY, yeb_m_sflag, "A sample's flags (Sample.flags, the flags column)."),
+    YEB_E("Kind", YEB_ARRAY, yeb_m_kind, "An input event's kind (ysp/input.h)."),
+    YEB_E("EventType", YEB_ARRAY, yeb_m_type, "An input event's type (ysp/input.h)."),
+    YEB_E("EventFlag", YEB_FLAG | YEB_ARRAY, yeb_m_eflag, "An input event's flags (ysp/input.h)."),
+    YEB_E("EyeControl", YEB_ARRAY, yeb_m_control, "An eye event's control (ysp/input.h)."),
+    YEB_E("EventMods", YEB_FLAG | YEB_ARRAY, yeb_m_mods, "An eye event's mods."),
+    YEB_E("Tier", YEB_ARRAY, yeb_m_tier, "A timing tier (ysp/input.h): source()['tier'], an event's stamp."),
+};
+#undef YEB_E
+
+/* The member's name, or NULL when v is not in the set. */
+YEB_FN const char* yeb_enum_name(int e, int v) {
+    int i;
+    for (i = 0; i < yeb_enums[e].n; i++)
+        if (yeb_enums[e].m[i].value == v) return yeb_enums[e].m[i].name;
+    return NULL;
 }
 
-YEB_FN int yeb_cal_what_of(const char* s) {
-    if (strcmp(s, "calibrate") == 0) return YEYE_CAL_CALIBRATE;
-    if (strcmp(s, "validate") == 0) return YEYE_CAL_VALIDATE;
-    if (strcmp(s, "drift") == 0) return YEYE_CAL_DRIFT;
-    return 0;
-}
-
-YEB_FN const char* yeb_cal_state_name(int s) {
-    switch (s) {
-    case YEYE_CAL_IDLE: return "IDLE";
-    case YEYE_CAL_STARTING: return "STARTING";
-    case YEYE_CAL_SETUP: return "SETUP";
-    case YEYE_CAL_TARGET: return "TARGET";
-    case YEYE_CAL_DONE: return "DONE";
-    case YEYE_CAL_FAILED: return "FAILED";
-    case YEYE_CAL_ABORTED: return "ABORTED";
-    case YEYE_CAL_RESULT: return "RESULT";
-    default: return "?";
+/* A name in any case to its value: 0, or -1 when no member has it. */
+YEB_FN int yeb_enum_value(int e, const char* s, int* out) {
+    int i;
+    for (i = 0; i < yeb_enums[e].n; i++) {
+        const char* a = s;
+        const char* b = yeb_enums[e].m[i].name;
+        for (; *a && *b; a++, b++)
+            if ((*a >= 'A' && *a <= 'Z' ? *a - 'A' + 'a' : *a) != *b) break;
+        if (!*a && !*b) { *out = yeb_enums[e].m[i].value; return 0; }
     }
+    return -1;
 }
 
-YEB_FN const char* yeb_record_name(int s) {
-    switch (s) {
-    case YEYE_RECORD_OFF: return "OFF";
-    case YEYE_RECORD_STARTING: return "STARTING";
-    case YEYE_RECORD_ON: return "ON";
-    case YEYE_RECORD_STOPPING: return "STOPPING";
-    default: return "?";
-    }
+/* "'a', 'b', 'c'" for an error message. */
+YEB_FN void yeb_enum_list(int e, char* buf, size_t cap) {
+    size_t len = 0;
+    int i;
+    buf[0] = '\0';
+    for (i = 0; i < yeb_enums[e].n && len + 1 < cap; i++)
+        len += (size_t)snprintf(buf + len, cap - len, "%s'%s'", i ? ", " : "", yeb_enums[e].m[i].name);
+}
+
+/* An Eye value to yeye_mouse_desc.eyes, which takes the sample flags. */
+YEB_FN uint32_t yeb_mouse_eyes(int eye) {
+    return eye == YIN_EYE_LEFT ? YEYE_LEFT : eye == YIN_EYE_RIGHT ? YEYE_RIGHT : YEYE_LEFT | YEYE_RIGHT;
 }
 
 #endif /* YSP_EYE_BIND_H */

@@ -29,7 +29,7 @@ def open_fake(**kw):
     kw.setdefault("screen", (1920, 1080))
     kw.setdefault("no_elevate", True)
     kw.setdefault("retry", 0.1)
-    return ye.Tracker("eyelink", fake=True, **kw)
+    return ye.Tracker(ye.Backend.EYELINK, fake=True, **kw)
 
 
 @pytest.fixture(autouse=True)
@@ -80,15 +80,23 @@ def test_serial_refused_on_eyelink():
 
 
 def test_open_close(eye):
-    assert eye.state == ye.RUNNING and eye.state_name == "running"
-    assert eye.is_open and eye.fake and eye.backend == ye.EYELINK
+    assert eye.state is ye.State.RUNNING and eye.record_state is ye.RecordState.OFF
+    assert eye.is_open and eye.fake and eye.backend == ye.Backend.EYELINK
     info = eye.info()
-    assert info["units"] == ye.UNITS_SCREEN_PX and info["calibration"]
+    assert info["units"] == ye.Units.SCREEN_PX and info["calibration"]
     assert info["lib"].endswith("fake")
     assert info["serial"] == ""   # libeyelink_core reports no serial
-    assert eye.source()["tier"] == ye.TIER_UNKNOWN
+    src = eye.source()
+    assert src["tier"] is ye.Tier.UNKNOWN and src["kind"] is ye.Kind.EYE and src["partial"] in (True, False)
+    assert info["backend"] is ye.Backend.EYELINK and info["pupil_unit"] in list(ye.PupilUnit)
+    assert info["eyes"] is None   # EyeLink reports the eyes while it records
+    assert info["units"] is ye.Units.SCREEN_PX
+    st = eye.stats()
+    assert st["state"] is ye.State.RUNNING and st["record"] is ye.RecordState.OFF
+    assert st["last_result"] is ye.ErrorCode.OK
+    assert eye.cal_poll().state is ye.CalState.IDLE and eye.cal_poll().what is None
     eye.close()
-    assert eye.state == ye.CLOSED and not eye.is_open
+    assert eye.state == ye.State.CLOSED and not eye.is_open
     eye.close()   # twice is harmless
     with pytest.raises(ye.Closed):
         eye.newest()
@@ -96,27 +104,62 @@ def test_open_close(eye):
         eye.record_start()
     with pytest.raises(ye.Closed):
         eye.mark("x")
-    assert eye.stats()["state"] == ye.CLOSED   # readable after the close
+    assert eye.stats()["state"] == ye.State.CLOSED   # readable after the close
     st = ye.fake_state()
     assert st["opens"] == st["closes"] == 1
 
 
 def test_arguments():
     with pytest.raises(ValueError):
-        ye.Tracker("tobii")
+        ye.Tracker(ye.Backend.EYELINK, fake=True, device=0)
     with pytest.raises(ValueError):
-        ye.Tracker("eyelink", fake=True, device=0)
+        ye.Tracker(ye.Backend.EYELINK, fake=True, stream=1000)   # not a power of two
     with pytest.raises(ValueError):
-        ye.Tracker("eyelink", fake=True, stream=1000)   # not a power of two
-    with pytest.raises(ValueError):
-        ye.Tracker("neon", fake=True)
+        ye.Tracker(ye.Backend.PUPIL_NEON, fake=True)
     with pytest.raises(ye.Error):
-        ye.Tracker("neon")   # no address
+        ye.Tracker(ye.Backend.PUPIL_NEON)   # no address
     with pytest.raises(ValueError):
-        ye.Tracker("eyelink", fake=True, probe=-1.0)
+        ye.Tracker(ye.Backend.EYELINK, fake=True, probe=-1.0)
     with pytest.raises(ye.Error) as ex:
-        ye.Tracker("eyelink", lib_path="/no/such/libeyelink_core.so")
-    assert ex.value.args[1] == ye.ERR_ARG and "libeyelink_core" in ex.value.args[0]
+        ye.Tracker(ye.Backend.EYELINK, lib_path="/no/such/libeyelink_core.so")
+    assert ex.value.args[1] is ye.ErrorCode.ARG and "libeyelink_core" in ex.value.args[0]
+
+
+# docs/bindings.md, "One way": an enum argument takes its class's member only
+@pytest.mark.parametrize("bad, got", [("eyelink", "str"), (1, "int"), (True, "bool"), (1.0, "float"),
+                                      (ye.Clock.SDK, "Clock"), (None, "NoneType")])
+def test_backend_takes_the_member_only(bad, got):
+    with pytest.raises(TypeError, match=r"^backend: expected ysp\.eye\.Backend, got %s$" % got):
+        ye.Tracker(bad, fake=True)
+    assert ye.fake_state()["opens"] == 0
+
+
+@pytest.mark.parametrize("kw, cls", [("clock", "Clock"), ("msg_offset", "MsgOffset")])
+@pytest.mark.parametrize("bad", ["sdk", 0, None])
+def test_enum_keywords_take_the_member_only(kw, cls, bad):
+    with pytest.raises(TypeError, match=r"^%s: expected ysp\.eye\.%s, got " % (kw, cls)):
+        open_fake(**{kw: bad})
+
+
+def test_enum_members_open(eye):
+    eye.close()
+    t = open_fake(clock=ye.Clock.SDK, msg_offset=ye.MsgOffset.EXECTIME)
+    assert t.wait_running(3.0), t.error
+    t.close()
+
+
+def test_enum_classes():
+    # one table in ysp_eye_bind.h: the values are the header's
+    assert [(m.name, int(m)) for m in ye.Backend] == [("EYELINK", 1), ("PUPIL_NEON", 2), ("PUPIL_CORE", 3),
+                                                       ("MOUSE", 4)]
+    assert issubclass(ye.SampleFlag, __import__("enum").IntFlag) and issubclass(ye.State, __import__("enum").IntEnum)
+    assert ye.Backend.__module__ == "ysp.eye" and ye.Backend.__qualname__ == "Backend"
+    assert int(ye.Tier.T1) == 1 and int(ye.Eye.BOTH) == 2 and int(ye.ErrorCode.BUSY) == -10
+    # the flat constants the classes replace are gone: one spelling
+    for gone in ("EYELINK", "RUNNING", "LEFT", "ERR_ARG", "CAL_RESULT", "KIND_EYE", "PRESS", "TIER_1",
+                 "state_name", "backend_name", "cal_state_name", "strerror"):
+        assert not hasattr(ye, gone), gone
+    assert ye.TEXT_MAX == 241 and ye.QUEUE == 32   # limits stay ints
 
 
 def test_one_eyelink_instance(eye):
@@ -129,11 +172,11 @@ def test_one_eyelink_instance(eye):
 def test_newest_and_stream(eye):
     assert eye.newest() is None   # EyeLink sends samples only while recording
     eye.record_start()
-    assert eye.record_state == ye.RECORD_ON
+    assert eye.record_state == ye.RecordState.ON
     assert wait_for(lambda: eye.newest() is not None)
     time.sleep(0.5)
     s = eye.newest()
-    assert s.flags & ye.LEFT and s.flags & ye.RIGHT
+    assert s.flags & ye.SampleFlag.LEFT and s.flags & ye.SampleFlag.RIGHT
     # the fake's gaze encodes its own time: a torn copy shows
     assert s.x_right == s.x_left + 1 and s.y_right == s.y_left + 2
     assert 0.0 <= ye.now() - s.t < 0.1
@@ -188,15 +231,15 @@ def test_events(eye):
     eye.record_start()
     ev = []
     end = time.monotonic() + 3.0
-    while time.monotonic() < end and not any(e.type == ye.RELEASE and e.control == ye.EYE_SACCADE for e in ev):
+    while time.monotonic() < end and not any(e.type == ye.EventType.RELEASE and e.control == ye.EyeControl.SACCADE for e in ev):
         ev += eye.wait(0.2)
     eye.record_stop()
     assert ev, "no events"
-    assert all(e.kind == ye.KIND_EYE and e.device == 1 for e in ev)
+    assert all(e.kind == ye.Kind.EYE and e.device == 1 for e in ev)
     ctl = {(e.control, e.type) for e in ev}
-    assert (ye.EYE_FIXATION, ye.PRESS) in ctl and (ye.EYE_FIXATION, ye.RELEASE) in ctl
-    assert (ye.EYE_SACCADE, ye.RELEASE) in ctl
-    assert all(e.flags & ye.DEVTICKS for e in ev)
+    assert (ye.EyeControl.FIXATION, ye.EventType.PRESS) in ctl and (ye.EyeControl.FIXATION, ye.EventType.RELEASE) in ctl
+    assert (ye.EyeControl.SACCADE, ye.EventType.RELEASE) in ctl
+    assert all(e.flags & ye.EventFlag.DEVTICKS for e in ev)
     t = [e.t for e in ev]
     assert all(abs(x - ye.now()) < 10 for x in t)
 
@@ -208,7 +251,7 @@ def test_gaze_events():
     time.sleep(0.2)
     eye.record_stop()
     ev = eye.events()
-    g = [e for e in ev if e.control == ye.EYE_GAZE and e.type == ye.SAMPLE]
+    g = [e for e in ev if e.control == ye.EyeControl.GAZE and e.type == ye.EventType.SAMPLE]
     assert len(g) > 200 and all(e.device == 7 for e in g)
     assert eye.clear() >= 0 and eye.pending == 0
     eye.close()
@@ -233,7 +276,7 @@ def test_marks(eye):
     assert texts[3].endswith("AHEAD") and msgs[3][0] >= ahead - 0.001
     with pytest.raises(ye.Error) as ex:
         eye.mark("x" * 233)
-    assert ex.value.args[1] == ye.ERR_ARG
+    assert ex.value.args[1] == ye.ErrorCode.ARG
     with pytest.raises(ValueError):
         eye.mark("x", -1.0)
     assert eye.stats()["marks"] >= 4
@@ -243,15 +286,15 @@ def test_command(eye):
     assert eye.command("x = 1") == "ok x = 1"
     with pytest.raises(ye.Error) as ex:
         eye.command("bad thing")
-    assert ex.value.args[1] == ye.ERR_TRACKER and "bad thing" in ex.value.args[0]
+    assert ex.value.args[1] == ye.ErrorCode.TRACKER and "bad thing" in ex.value.args[0]
     assert eye.command("y = 2", timeout=0) is None   # queued
-    assert wait_for(lambda: eye.stats()["last_result"] == ye.OK)
+    assert wait_for(lambda: eye.stats()["last_result"] == ye.ErrorCode.OK)
 
 
 def test_files(eye, tmp_path):
     with pytest.raises(ye.Error) as ex:
         eye.file_open("toolongname.edf")
-    assert ex.value.args[1] == ye.ERR_ARG
+    assert ex.value.args[1] == ye.ErrorCode.ARG
     eye.file_open("S01.edf")
     assert ye.fake_state()["file_open"] == 1
     with pytest.raises(ye.Error):
@@ -266,12 +309,12 @@ def test_files(eye, tmp_path):
 
 def cal_run(eye, what, x=0.0, y=0.0, accept_all=True, timeout=3.0):
     eye.cal_start(what, x, y)
-    assert eye.cal_poll().state in (ye.CAL_STARTING, ye.CAL_SETUP, ye.CAL_TARGET)
+    assert eye.cal_poll().state in (ye.CalState.STARTING, ye.CalState.SETUP, ye.CalState.TARGET)
     seen, targets = 0, []
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         c = eye.cal_poll()
-        if c.state in (ye.CAL_RESULT, ye.CAL_DONE, ye.CAL_FAILED, ye.CAL_ABORTED):
+        if c.state in (ye.CalState.RESULT, ye.CalState.DONE, ye.CalState.FAILED, ye.CalState.ABORTED):
             return c, targets
         if c.visible and c.target_seq != seen:
             seen = c.target_seq
@@ -294,35 +337,36 @@ def cal_next(eye, state, timeout=1.0):
 
 
 def test_calibration_keep_and_discard(eye):
-    with pytest.raises(ValueError):
-        eye.cal_start("dance")
-    c, targets = cal_run(eye, "calibrate")
-    assert c.state == ye.CAL_RESULT and c.state_name == "RESULT" and c.result == 0
+    for bad in ("calibrate", 1, ye.Backend.EYELINK):
+        with pytest.raises(TypeError, match=r"^what: expected ysp\.eye\.CalWhat, got "):
+            eye.cal_start(bad)
+    c, targets = cal_run(eye, ye.CalWhat.CALIBRATE)
+    assert c.state is ye.CalState.RESULT and c.what is ye.CalWhat.CALIBRATE and c.result == 0
     assert len(targets) == 5 and (960.0, 540.0) in targets
     st = ye.fake_state()
     assert st["accepts"] == 5 and st["cal_applied"] == 0 and st["cal_discards"] == 0
     eye.cal_accept()   # keep: Enter at the result screen
-    c = cal_next(eye, ye.CAL_RESULT)
-    assert c.state == ye.CAL_DONE and ye.fake_state()["cal_applied"] == 1
-    c, targets = cal_run(eye, ye.CAL_VALIDATE)
-    assert c.state == ye.CAL_RESULT and len(targets) == 5
+    c = cal_next(eye, ye.CalState.RESULT)
+    assert c.state == ye.CalState.DONE and ye.fake_state()["cal_applied"] == 1
+    c, targets = cal_run(eye, ye.CalWhat.VALIDATE)
+    assert c.state == ye.CalState.RESULT and len(targets) == 5
     assert abs(c.err_mean - 0.35) < 1e-6 and abs(c.err_max - 0.81) < 1e-6 and "GOOD" in c.message
     eye.cal_stop()   # discard: Escape
-    c = cal_next(eye, ye.CAL_RESULT)
-    assert c.state == ye.CAL_ABORTED and abs(c.err_mean - 0.35) < 1e-6
+    c = cal_next(eye, ye.CalState.RESULT)
+    assert c.state == ye.CalState.ABORTED and abs(c.err_mean - 0.35) < 1e-6
     st = ye.fake_state()
     assert st["cal_applied"] == 1 and st["cal_discards"] == 1
 
 
 def test_calibration_drift_and_stop(eye):
-    c, targets = cal_run(eye, "drift", 960, 540)
-    assert c.state == ye.CAL_RESULT and targets == [(960.0, 540.0)]
+    c, targets = cal_run(eye, ye.CalWhat.DRIFT, 960, 540)
+    assert c.state == ye.CalState.RESULT and targets == [(960.0, 540.0)]
     assert abs(c.err_mean - 0.11) < 1e-6 and ye.fake_state()["applies"] == 0
     eye.cal_accept()
-    assert cal_next(eye, ye.CAL_RESULT).state == ye.CAL_DONE
+    assert cal_next(eye, ye.CalState.RESULT).state == ye.CalState.DONE
     assert ye.fake_state()["applies"] == 1
-    c, targets = cal_run(eye, "calibrate", accept_all=False)
-    assert c.state == ye.CAL_ABORTED and c.result == 27 and len(targets) == 2
+    c, targets = cal_run(eye, ye.CalWhat.CALIBRATE, accept_all=False)
+    assert c.state == ye.CalState.ABORTED and c.result == 27 and len(targets) == 2
     eye.cal_key(27)
     with pytest.raises(ValueError):
         eye.cal_key(0)
@@ -332,22 +376,22 @@ def test_lost_and_back(eye):
     eye.record_start()
     assert wait_for(lambda: eye.newest() is not None)
     ye.fake_set(link_down=1)
-    assert wait_for(lambda: eye.state == ye.LOST, 2.0), eye.state_name
-    assert eye.record_state == ye.RECORD_OFF
+    assert wait_for(lambda: eye.state == ye.State.LOST, 2.0), eye.state
+    assert eye.record_state == ye.RecordState.OFF
     with pytest.raises(ye.Error) as ex:
         eye.record_start(0.5)
-    assert ex.value.args[1] == ye.ERR_STATE
+    assert ex.value.args[1] == ye.ErrorCode.STATE
     ye.fake_set(link_down=0)
     assert eye.wait_running(3.0), eye.error
     assert eye.stats()["opens"] >= 2
     eye.record_start()   # the caller starts the recording again
-    assert eye.record_state == ye.RECORD_ON
+    assert eye.record_state == ye.RecordState.ON
 
 
 def test_not_running():
     ye.fake_set(link_down=1)
     eye = open_fake()
-    assert eye.wait_running(0.3) is False and eye.state == ye.OPENING
+    assert eye.wait_running(0.3) is False and eye.state == ye.State.OPENING
     eye.close()
     st = ye.fake_state()
     assert st["open_calls"] >= 1 and st["open_calls"] == st["closes"], st   # every failed open closed
@@ -355,7 +399,7 @@ def test_not_running():
     eye = open_fake()
     with pytest.raises(ye.Error):
         eye.wait_running(3.0)
-    assert eye.state == ye.FAILED
+    assert eye.state == ye.State.FAILED
     eye.close()
 
 
@@ -363,12 +407,12 @@ def test_close_during_opening():
     ye.fake_reset(open_block_ms=600)
     eye = open_fake()
     time.sleep(0.1)
-    assert eye.state == ye.OPENING
+    assert eye.state == ye.State.OPENING
     t0 = time.monotonic()
     eye.close()   # waits for the connect in progress, then closes its link
     dt = time.monotonic() - t0
     assert 0.3 <= dt <= 3.0, dt
-    assert eye.state == ye.CLOSED
+    assert eye.state == ye.State.CLOSED
     st = ye.fake_state()
     assert st["lib_alive"] == 0 and st["connected"] == 0 and st["open_calls"] == st["closes"] == 1
 
@@ -412,7 +456,7 @@ def test_realtime_guard():
     import resource
     grant = resource.getrlimit(resource.RLIMIT_RTPRIO)[1]
     ye.fake_reset(lib_thread_rt=1)   # the library's thread asks for SCHED_RR itself
-    eye = ye.Tracker("eyelink", fake=True)
+    eye = ye.Tracker(ye.Backend.EYELINK, fake=True)
     try:
         assert eye.wait_running(3.0), eye.error
         st, fk = eye.stats(), ye.fake_state()
@@ -446,7 +490,7 @@ def test_close_at_exit(tmp_path):
             print("AFTER", st["connected"], st["recording"], st["file_open"], st["lib_alive"], st["file_closes"])
         atexit.register(after)
         import ysp.eye as ye
-        eye = ye.Tracker("eyelink", fake=True, no_elevate=True)
+        eye = ye.Tracker(ye.Backend.EYELINK, fake=True, no_elevate=True)
         assert eye.wait_running(3.0)
         eye.file_open("EXIT.edf")
         eye.record_start()
@@ -487,7 +531,7 @@ def test_exit_with_a_daemon_thread_in_wait_running():
         import threading, time
         import ysp.eye as ye
         ye.fake_set(link_down=1)
-        eye = ye.Tracker("eyelink", fake=True, no_elevate=True, retry=0.1)
+        eye = ye.Tracker(ye.Backend.EYELINK, fake=True, no_elevate=True, retry=0.1)
         threading.Thread(target=lambda: eye.wait_running(float("inf")), daemon=True).start()
         time.sleep(0.2)
         print("EXITING")

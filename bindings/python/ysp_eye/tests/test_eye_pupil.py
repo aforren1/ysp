@@ -86,17 +86,17 @@ def neon(tmp_path):
 
 def test_neon(neon):
     ports, log = neon
-    with ye.Tracker("neon", address="127.0.0.1", port=ports["http"], no_elevate=True, device=4) as eye:
+    with ye.Tracker(ye.Backend.PUPIL_NEON, address="127.0.0.1", port=ports["http"], no_elevate=True, device=4) as eye:
         assert eye.wait_running(10.0), eye.error
         info = eye.info()
-        assert info["units"] == ye.UNITS_SCENE_PX and (info["scene_w"], info["scene_h"]) == (1600, 1200)
+        assert info["units"] == ye.Units.SCENE_PX and (info["scene_w"], info["scene_h"]) == (1600, 1200)
         assert not info["calibration"]
         assert info["serial"] == "MOCK-MODULE-1"   # the mock's module serial
         # Pupil devices send samples without a recording
         assert wait_for(lambda: eye.newest() is not None, 5.0)
         time.sleep(0.5)
         s = eye.newest()
-        assert s.flags & ye.LEFT and 0 <= s.x_left <= 1600
+        assert s.flags & ye.SampleFlag.LEFT and 0 <= s.x_left <= 1600
         assert 0.0 <= ye.now() - s.t < 0.5
         cols = eye.samples()
         assert len(cols["t"]) > 50
@@ -106,45 +106,45 @@ def test_neon(neon):
         k = eye.mark("TRIAL_1")
         assert k >= 1
         with pytest.raises(ye.Error) as ex:
-            eye.cal_start("calibrate")
-        assert ex.value.args[1] == ye.ERR_NA
+            eye.cal_start(ye.CalWhat.CALIBRATE)
+        assert ex.value.args[1] == ye.ErrorCode.NA
         with pytest.raises(ye.Error) as ex:
             eye.command("v")
-        assert ex.value.args[1] == ye.ERR_NA
+        assert ex.value.args[1] == ye.ErrorCode.NA
         assert wait_for(lambda: any(r.get("kind") == "event" and r.get("name") == "TRIAL_1" for r in jsonl(log)), 3.0)
         eye.record_stop()
         ev = eye.wait(1.0)
-        assert all(e.device == 4 and e.kind == ye.KIND_EYE for e in ev)
+        assert all(e.device == 4 and e.kind == ye.Kind.EYE for e in ev)
     paths = [r["path"] for r in jsonl(log) if r.get("kind") == "http"]
     assert "/api/recording:start" in paths and "/api/recording:stop_and_save" in paths
 
 
 def test_neon_serial(neon):
     ports, _ = neon
-    with ye.Tracker("neon", address="127.0.0.1", port=ports["http"], no_elevate=True,
+    with ye.Tracker(ye.Backend.PUPIL_NEON, address="127.0.0.1", port=ports["http"], no_elevate=True,
                     serial="MOCK-MODULE-1") as eye:
         assert eye.wait_running(10.0), eye.error
         assert eye.info()["serial"] == "MOCK-MODULE-1"
     # another unit at the address: FAILED before a sample, no retry
-    with ye.Tracker("neon", address="127.0.0.1", port=ports["http"], no_elevate=True,
+    with ye.Tracker(ye.Backend.PUPIL_NEON, address="127.0.0.1", port=ports["http"], no_elevate=True,
                     serial="MOCK-MODULE-2") as eye:
         with pytest.raises(ye.Error, match="MOCK-MODULE-1"):
             eye.wait_running(10.0)
-        assert eye.state == ye.FAILED
+        assert eye.state == ye.State.FAILED
         assert eye.newest() is None
     with pytest.raises(ye.Error, match="63"):
-        ye.Tracker("neon", address="127.0.0.1", port=ports["http"], no_elevate=True, serial="S" * 64)
+        ye.Tracker(ye.Backend.PUPIL_NEON, address="127.0.0.1", port=ports["http"], no_elevate=True, serial="S" * 64)
 
 
 def test_neon_lost(tmp_path):
     log = str(tmp_path / "neon.jsonl")
     p, ports = start_mock([sys.executable, "-I", os.path.join(MOCKS, "mock_neon.py"), "--duration", "60"], log)
     try:
-        eye = ye.Tracker("neon", address="127.0.0.1", port=ports["http"], no_elevate=True, silent=0.5)
+        eye = ye.Tracker(ye.Backend.PUPIL_NEON, address="127.0.0.1", port=ports["http"], no_elevate=True, silent=0.5)
         assert eye.wait_running(10.0), eye.error
         assert wait_for(lambda: eye.newest() is not None, 5.0)
         stop(p)
-        assert wait_for(lambda: eye.state in (ye.LOST, ye.OPENING), 5.0), eye.state_name
+        assert wait_for(lambda: eye.state in (ye.State.LOST, ye.State.OPENING), 5.0), eye.state
         t0 = time.monotonic()
         eye.close()
         assert time.monotonic() - t0 < 5.0
@@ -159,30 +159,30 @@ def test_core(tmp_path):
     log = str(tmp_path / "core.jsonl")
     p, ports = start_mock(py + ["-I", os.path.join(MOCKS, "mock_pupil_core.py"), "--duration", "60"], log)
     try:
-        with ye.Tracker("core", port=ports["rep_port"], no_elevate=True) as eye:
+        with ye.Tracker(ye.Backend.PUPIL_CORE, port=ports["rep_port"], no_elevate=True) as eye:
             assert eye.wait_running(10.0), eye.error
-            assert eye.info()["units"] == ye.UNITS_SCENE_NORM
+            assert eye.info()["units"] == ye.Units.SCENE_NORM
             assert wait_for(lambda: eye.newest() is not None, 5.0)
             s = eye.newest()
-            assert (s.flags & (ye.LEFT | ye.RIGHT)) and 0.0 <= ye.now() - s.t < 0.5
+            assert (s.flags & (ye.SampleFlag.LEFT | ye.SampleFlag.RIGHT)) and 0.0 <= ye.now() - s.t < 0.5
             assert eye.command("v") == "3.5.1"
             with pytest.raises(ye.Error) as ex:
                 eye.command("nonsense")
-            assert ex.value.args[1] == ye.ERR_TRACKER
+            assert ex.value.args[1] == ye.ErrorCode.TRACKER
             # Capture applies a calibration that succeeded: DONE, no RESULT
-            eye.cal_start("calibrate")
+            eye.cal_start(ye.CalWhat.CALIBRATE)
             end = time.monotonic() + 5.0
             c = eye.cal_poll()
-            while c.state not in (ye.CAL_DONE, ye.CAL_FAILED, ye.CAL_ABORTED) and time.monotonic() < end:
-                assert c.state != ye.CAL_RESULT and not c.visible
+            while c.state not in (ye.CalState.DONE, ye.CalState.FAILED, ye.CalState.ABORTED) and time.monotonic() < end:
+                assert c.state != ye.CalState.RESULT and not c.visible
                 time.sleep(0.01)
                 c = eye.cal_poll()
-            assert c.state == ye.CAL_DONE, c
+            assert c.state == ye.CalState.DONE, c
             # cal_start() queues: Capture's refusal of a drift check comes
             # back as CAL_FAILED, with the code in stats()["last_result"]
-            eye.cal_start("drift", 0.5, 0.5)
-            assert wait_for(lambda: eye.cal_poll().state == ye.CAL_FAILED, 2.0), eye.cal_poll()
-            assert eye.stats()["last_result"] == ye.ERR_NA
+            eye.cal_start(ye.CalWhat.DRIFT, 0.5, 0.5)
+            assert wait_for(lambda: eye.cal_poll().state == ye.CalState.FAILED, 2.0), eye.cal_poll()
+            assert eye.stats()["last_result"] == ye.ErrorCode.NA
             eye.mark("TRIAL_1")
             assert wait_for(lambda: any(r.get("kind") == "annotation" and r["payload"].get("label") == "TRIAL_1"
                                         for r in jsonl(log)), 3.0)
