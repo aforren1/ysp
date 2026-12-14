@@ -4,7 +4,8 @@
  * opens libeyelink_core from a path that does not exist (the loader must
  * report it, not crash), opens Neon without the phone's address
  * (refused), opens the mouse emulation with a rate it refuses, opens the
- * webcam without ONNX Runtime (refused), and lays out a stream ring.
+ * webcam without ONNX Runtime (refused) and with an OrtApiBase without
+ * GetApi (refused), and lays out a stream ring.
  * Returns 0. */
 #define YSP_EYE_IMPLEMENTATION
 #include "ysp/eye.h"
@@ -87,8 +88,16 @@ static int cam_check(yeye_tracker* e) {
     f.w = f.h = 1;
     f.pitch = 3;
     f.format = YEYE_PIX_RGB24;
-    return !yeye_open(e, &d) && strstr(yeye_error(e), "ONNX Runtime not found") != NULL &&
-           g_cam_api.feed(e, &f) != YEYE_OK && strcmp(yeye_backend_name(YEYE_BACKEND_WEBCAM), "webcam") == 0;
+    if (!(!yeye_open(e, &d) && strstr(yeye_error(e), "ONNX Runtime not found") != NULL &&
+          g_cam_api.feed(e, &f) != YEYE_OK && strcmp(yeye_backend_name(YEYE_BACKEND_WEBCAM), "webcam") == 0))
+        return 0;
+    /* v0.3.0: an OrtApiBase handed in replaces the load (lib_path is not
+     * read); one without GetApi is refused at the open */
+    {
+        static void* const no_api[2] = { NULL, NULL };
+        cd.ort_api_base = no_api;
+        return !yeye_open(e, &d) && strstr(yeye_error(e), "without GetApi") != NULL;
+    }
 }
 
 int main(void) {

@@ -1,7 +1,8 @@
 # ysp/eye.h
 
-Status: v0.2.0, 2026-12-13. One header for eye trackers, with four
-backends: SR Research EyeLink, Pupil Labs Neon, Pupil Labs Core, and a
+Status: v0.3.0, 2026-12-14. One header for eye trackers, with five
+backends: SR Research EyeLink, Pupil Labs Neon, Pupil Labs Core, a webcam
+(v0.2.0; in a browser from v0.3.0, see [web.md](web.md#inference-in-the-browser)), and a
 mouse emulation that needs no device (v0.2.0). This is step 6 of
 `docs/devices_spec.md` section 14.2 (rank 4 of section 14.1). The
 header's manual is the reference. This page has the how-to guides, the
@@ -952,6 +953,7 @@ than 1.16. Only 1.32.0 ran. The version goes into `yeye_info.lib`.
 | Question | Decision | Why |
 |---|---|---|
 | The runtime | ONNX Runtime, loaded at run time; the backend reads 21 functions from the `OrtApi` table by their index and declares their types itself. `tests/compile/onnxruntime_abi.cpp` (C++17, as the vendored header needs) checks every index, type and constant against the vendored `onnxruntime_c_api.h` | The header stays dependency-free (devices_spec principle 4). The C API is one exported symbol, `OrtGetApiBase`, and the table only grows at its end, so an index stays valid in later versions |
+| A runtime handed in (v0.3.0) | `yeye_cam_desc.ort_api_base`, an `OrtApiBase*`, in place of the load; the release of the environment and the sessions keys on "a table was taken" (`yeye__ort.have`), not on a loaded library | A browser has no `dlopen`: the web demo forwards the 19 calls the backend makes to onnxruntime-web (`examples/web/ort_web.h`). A program that links ONNX Runtime statically has the base already. One pointer in `yeye_cam_desc`, so the core and the other backends do not change. Rejected: a table of 21 function pointers in the desc (the version check and `GetApi`'s contract would move to each caller) |
 | The face landmarker | MediaPipe's own TFLite models, converted to ONNX when they are fetched, by a converter of about 480 lines in the standard library (`tools/eye_cam_convert.py`) that knows the 11 operators these two models use. The output is deterministic, so the script pins its SHA-256 | One runtime for the three models. The converted models match the TFLite interpreter (LiteRT 2.x, XNNPACK) on random inputs: the detector's outputs within 4.6e-5 (relative 1.5e-6), the landmarks within 6.3e-4 px of the 256 px input (relative 2.9e-6), the face score within 3.1e-5 |
 | Rejected: tf2onnx | | It needs TensorFlow (a download of hundreds of MB) at vendor time; its output depends on the TensorFlow and tf2onnx versions, so a hash pin breaks on an upgrade |
 | Rejected: tflite2onnx | | Not maintained since 2021; not tried |
@@ -1060,6 +1062,31 @@ camera is gone), `yeye_sdl_camera_feed()` for each frame from
 calibrate from the frame loop". Include `SDL3/SDL.h` before including
 `ysp/eye.h` a second time; the glue is outside the include guard.
 
+### How-to: hand in the runtime
+
+From v0.3.0, `desc.cam.ort_api_base` takes an `OrtApiBase*`. The backend
+then uses that table and does not load a library. Use it when ONNX
+Runtime is linked into the program, or when the program forwards the
+calls to another runtime.
+
+1. Get the base: `OrtGetApiBase()` from a linked runtime, or a table of
+   your own whose `GetApi(16)` returns an `OrtApi` with the 19 entries the
+   backend calls (`examples/web/ort_web.h` fills the same 19; the other 2
+   of the 21 it names, the input and output counts, are not called).
+2. Set `cam.ort_api_base` to it before `yeye_open()`. Keep it valid until
+   `yeye_close()`. `desc.lib_path` and `$YSP_ONNXRUNTIME_PATH` are not
+   read.
+3. Open and connect as usual. `yeye_info.lib_path` is
+   `(desc.cam.ort_api_base)`; `yeye_info.lib` names the version that the
+   table's `GetVersionString` gives.
+
+A base without `GetApi`, or a runtime older than 1.16 (`GetApi(16)`
+returns NULL), fails the connect with the reason in `yeye_error()`.
+
+In a browser, `examples/web/ort_web.h` is such a table: it forwards each
+call to onnxruntime-web on the page's main thread. The web demo
+`webcam.html` uses it ([web.md](web.md#inference-in-the-browser)).
+
 ### Webcam: results
 
 On 2026-12-14, the Linux desktop (Intel Core i5-14500, Debian 12, kernel
@@ -1076,12 +1103,12 @@ saccade.js fixtures and two clips of a face (384 and 768 px wide) that
 | The embedding against Python's ONNX Runtime | max 4.98e-10 on 7 strips, `cal_weight` 4.98e-11 (bounds: 1e-6 and 1e-7) |
 | Strips from MediaPipe's landmarks against ours | box edges within 1 px; strip mean 0.26 levels; embedding relative difference mean 0.002, max 0.089 |
 | The legacy FaceMesh's indices against the Tasks model | Landmarks 0 to 467 lie 0.76 px apart on average (face 384 px wide), against 1.83 px from each point to its nearest other landmark; 79.8 % are nearest their own index. The indices match, as saccade.js's export notes say |
-| `test_eye_cam` (unit) | 3356 checks, no runtime, 0.3 s (Release): the strip, the ridge, SHA-256, the face geometry (a box of no width and NaN keypoints refused), the warp (NaN and huge centers), the filter, and the reader's side on a fake clock (13 and 9 targets, the frames each window takes, the wait for the last target, the thresholds, keep and discard, NaN embeddings and weights, the fit on the worker and `YEYE_ERR_BUSY` while it runs, a stall's GAP, a stall seen while it lasts (one count, a "stall" record, `stalled_since`), `yeye_cam_lost`, the mailbox, the histograms, the probe). The feed gate: a close waited 50.0 ms for a feed parked on the claim; about 160,000 feeds raced a close and the last one got `YEYE_ERR_STATE`; an open refused before the load returned at once on a held claim and left it to its holder; a failed load's unload waited 200 ms for the holder. `max_rows` 8193 refused. Affinity, in forked children with taskset-style masks on every thread: the process on {5} keeps {5} (inherited, said in the record); on {2,3} with the opener pinned to 2, the pools get {3}; on {2}, {2}; `desc.cam.cpus` {4} wins; {1000} is refused and the connect fails. The CPU-list parser on a list of over 2,000 characters, a range past 1023, an empty and a malformed list. ONNX Runtime's table faked: a failed call's status released once; GetApi's NULL (a runtime older than 1.16) refused. A worker made by a SCHED_FIFO thread runs SCHED_OTHER (needs an `rtprio` grant; it skips without one) |
-| `test_eye_cam_api` | About 1,000 to 1,350 checks (the count follows the frames fed), 34 s, 2 threads: open, the refused arguments, FAILED without models, FAILED with models that are not ONNX ("Failed to load model because protobuf parsing failed"; the error status released, LeakSanitizer clean), the feed's checks, uncalibrated samples, calibration, validation, a discarded result, a stop on a target, the counts, a CAM record per frame, the three models' hashes in TEXT records, the threads under the filter. The opener pinned to CPU 0: 4 threads under the filter, none may run on CPU 0, one `cpus` record. The pools' CPU time 0.71 to 0.82 of the worker's (1 to 6 runs at once; 2.2 with spinning on). A 2 s stall while recording: RUNNING, 1 open, the recording on, 1 GAP. Frames stopped for 1.6 s: `stalled_since` 0.04 s before the stop while no frame comes, cleared by the next frame; 3 GAP and 3 "stall" records in the run. `yeye_cam_lost`: LOST, then FAILED after 1,016 to 1,056 ms (`retry_ns` 1 s), 1 open, the reason in the message. A calibration across a 2 s stall: 13 targets, DONE, result 1, 1 open. The reader held until the worker lost a result (2.4 s under ThreadSanitizer): the loss counted. A feeder thread across a close and a reopen |
+| `test_eye_cam` (unit) | 3382 checks (v0.3.0; 3356 before), no runtime, 0.3 s (Release): the strip, the ridge, SHA-256, the face geometry (a box of no width and NaN keypoints refused), the warp (NaN and huge centers), the filter, and the reader's side on a fake clock (13 and 9 targets, the frames each window takes, the wait for the last target, the thresholds, keep and discard, NaN embeddings and weights, the fit on the worker and `YEYE_ERR_BUSY` while it runs, a stall's GAP, a stall seen while it lasts (one count, a "stall" record, `stalled_since`), `yeye_cam_lost`, the mailbox, the histograms, the probe). The feed gate: a close waited 50.0 ms for a feed parked on the claim; about 160,000 feeds raced a close and the last one got `YEYE_ERR_STATE`; an open refused before the load returned at once on a held claim and left it to its holder; a failed load's unload waited 200 ms for the holder. `max_rows` 8193 refused. Affinity, in forked children with taskset-style masks on every thread: the process on {5} keeps {5} (inherited, said in the record); on {2,3} with the opener pinned to 2, the pools get {3}; on {2}, {2}; `desc.cam.cpus` {4} wins; {1000} is refused and the connect fails. The CPU-list parser on a list of over 2,000 characters, a range past 1023, an empty and a malformed list. ONNX Runtime's table faked: a failed call's status released once; GetApi's NULL (a runtime older than 1.16) refused. A whole faked table handed in through `desc.cam.ort_api_base` (v0.3.0): RUNNING, `info.lib_path` `(desc.cam.ort_api_base)`, 3 sessions, and every environment, option set, session and value it made released once; a base of version 1.15.1 refused. A worker made by a SCHED_FIFO thread runs SCHED_OTHER (needs an `rtprio` grant; it skips without one) |
+| `test_eye_cam_api` | About 1,000 to 1,400 checks (the count follows the frames fed), 34 s, 2 threads: open, the refused arguments, FAILED without models, FAILED with models that are not ONNX ("Failed to load model because protobuf parsing failed"; the error status released, LeakSanitizer clean), the feed's checks, uncalibrated samples, calibration, validation, a discarded result, a stop on a target, the counts, a CAM record per frame, the three models' hashes in TEXT records, the threads under the filter. The opener pinned to CPU 0: 4 threads under the filter, none may run on CPU 0, one `cpus` record. The pools' CPU time 0.71 to 0.82 of the worker's (1 to 6 runs at once; 2.2 with spinning on). A 2 s stall while recording: RUNNING, 1 open, the recording on, 1 GAP. Frames stopped for 1.6 s: `stalled_since` 0.04 s before the stop while no frame comes, cleared by the next frame; 3 GAP and 3 "stall" records in the run. `yeye_cam_lost`: LOST, then FAILED after 1,016 to 1,056 ms (`retry_ns` 1 s), 1 open, the reason in the message. A calibration across a 2 s stall: 13 targets, DONE, result 1, 1 open. The reader held until the worker lost a result (2.4 s under ThreadSanitizer): the loss counted. A feeder thread across a close and a reopen. ONNX Runtime 1.32.0 handed in by `dlsym` through `desc.cam.ort_api_base` (v0.3.0): RUNNING, a face on each of 25 frames |
 | Compile checks | `tests/compile/eye.c` as C99, C11 and C++17; `tests/compile/eye_sdl_camera.c` (the SDL glue); `tests/compile/onnxruntime_abi.cpp` |
 | Sanitizers | `setarch -R`. ASan with UBSan and LeakSanitizer: unit, fixtures, node, ort and api clean. ThreadSanitizer: unit clean; api with 2 threads clean with these suppressions: `called_from_lib`, `race`, `mutex` and `thread` for `libonnxruntime.so`, and `mutex` for `libstdc++.so` (10 reports: `std::condition_variable::wait` on ONNX Runtime's threads, its mutex locked in uninstrumented code) and `libc.so.6` (1 report: an ONNX Runtime global unlocked by libc at exit). None on the header's memory |
 | Fuzz (`tests/fuzz/eye_cam_fuzz.c`) | 6 targets (the strip, the decode, the geometry, the frame check, the ridge, the resize and CLAHE), 220,000 inputs each under ASan and UBSan, then 50,000 each after each review's fixes, no report. `eye_fuzz` (the core's parsers): 100,000 each, no report |
-| Mutants | 101, all through `mutate.py`: 100 killed (`cam-74` and `cam-75` by the time-out), 1 survives as expected: `cam-89` (the locks freed before the unload on a failed thread start; `pthread_create` cannot be made to fail on demand). `cam-69` and `cam-70` are killed by the faked runtime table. The `cam` test's run leaves out the api part (`YSP_EYE_CAM_NO_API`; the `cam_api` mutants run it), so a run takes about 43 s and none reaches the 300 s time-out. Times: 57 `cam_unit` 77 s at `-j 12`; 10 `cam_api` 191 s at `-j 5`; 34 `cam` and `cam_native` 360 s at `-j 5` to `-j 11` |
+| Mutants | 106, all through `mutate.py`: 105 killed (`cam-74` and `cam-75` by the time-out), 1 survives as expected: `cam-89` (the locks freed before the unload on a failed thread start; `pthread_create` cannot be made to fail on demand). `cam-69` and `cam-70` are killed by the faked runtime table. v0.3.0: `cam-102` to `cam-106` (the table handed in: ignored, a base without GetApi called, the table not marked, the environment and the sessions released only for a loaded library) are killed by the unit run; with `cam-69` and `cam-70` (its anchor moved), 7 of 7 killed in 14 s at `-j 7`. The `cam` test's run leaves out the api part (`YSP_EYE_CAM_NO_API`; the `cam_api` mutants run it), so a run takes about 43 s and none reaches the 300 s time-out. Times: 57 `cam_unit` 77 s at `-j 12`; 10 `cam_api` 191 s at `-j 5`; 34 `cam` and `cam_native` 360 s at `-j 5` to `-j 11` |
 | Release `ctest -j8` | 143 of 143 passed, 62.7 s, with the runtime, the models, the clips and the references vendored |
 
 Stage times per frame, from `test_eye_cam ort DIR THREADS 30` on the
@@ -1215,3 +1242,7 @@ None of this ran. On the rig, with the example:
   transposed to rows or passed with a pitch); the stats as a dict or
   struct; and the runtime and the models found as in C. The frame source
   stays the caller's (OpenCV, PsychoPy, MATLAB's webcam).
+- **The webcam in a real browser with a camera.** `webcam.html` ran in
+  headless Firefox 128 only, on Firefox's fake camera and on a clip of a
+  face drawn to a canvas (web.md, "Inference in the browser"). Chrome,
+  Safari, a phone, WebGPU and a real face were not tried.

@@ -595,7 +595,7 @@ jobs:
           # ysp/gfx.h without SDL: the compile check on the simulated display
           # and the test's CPU half run; node has no GL, so its GL half says so.
           emcc $W -DYSCR_NO_SDL -o compile_gfx.js tests/compile/gfx.c && node compile_gfx.js
-          emcc $W -o test_gfx.js tests/adapt/gfx_test.c && node test_gfx.js
+          emcc $W -sINITIAL_MEMORY=128MB -o test_gfx.js tests/adapt/gfx_test.c && node test_gfx.js
           # ysp/video.h on the simulated display: with a decode thread, without
           # one (it decodes inside the frame call), and with pl_mpeg compiled.
           emcc $W $T -DYSCR_NO_SDL -DYVID_NO_PL_MPEG -o compile_video.js tests/compile/video.c && node compile_video.js

@@ -6,7 +6,9 @@
 # Run from the repository root with emcc on PATH (emsdk 6.0.12, the
 # version .github/workflows/pages.yml pins). Copies examples/web/site,
 # fetches coi-serviceworker.js at a pinned commit and checks its hash,
-# and compiles each demo to OUTDIR/<name>.js and .wasm.
+# fetches onnxruntime-web and the eye-tracking models for webcam.html (each
+# checked by its SHA-256; none is committed), and compiles each demo to
+# OUTDIR/<name>.js and .wasm.
 set -eu
 out=${1:?usage: sh examples/web/build.sh OUTDIR}
 mkdir -p "$out"
@@ -65,3 +67,49 @@ emcc $common -std=gnu11 -I"$ma" -pthread -Wno-pthreads-mem-growth -DMA_ENABLE_AU
      -sAUDIO_WORKLET=1 -sWASM_WORKERS=1 -o "$out/av_sync_mt.js" examples/web/av_sync.c
 size av_sync_mt
 rm -rf "$ma"
+
+# The webcam gaze demo (docs/web.md, "Inference in the browser"): one
+# threaded build, as ysp/eye.h's backend always runs a worker thread; a page
+# that is not isolated says so and does not start. onnxruntime-web 1.31.1
+# from npm, checked, and of it only the wasm execution provider's three
+# files; its license and third-party notices at the release's commit. The
+# three models from tools/vendor_eye_cam.py, which checks every download
+# and every converted model; the MediaPipe (Apache-2.0) and saccade.js
+# (MIT) licenses beside them. Nothing fetched here is committed.
+ow=$(mktemp -d)
+curl -fsSL -o "$ow/ort.tgz" https://registry.npmjs.org/onnxruntime-web/-/onnxruntime-web-1.31.1.tgz
+check "$ow/ort.tgz" bdccdb9fbb9ab537247c0c734e9b1d2b1b338b4f2a09faa58f0dc1cfa27c312c
+tar -xzf "$ow/ort.tgz" -C "$ow" package/dist/ort.wasm.min.js package/dist/ort-wasm-simd-threaded.mjs \
+    package/dist/ort-wasm-simd-threaded.wasm
+mkdir -p "$out/ort" "$out/models"
+cp "$ow/package/dist/ort.wasm.min.js" "$ow/package/dist/ort-wasm-simd-threaded.mjs" \
+   "$ow/package/dist/ort-wasm-simd-threaded.wasm" "$out/ort/"
+ortgh=https://raw.githubusercontent.com/microsoft/onnxruntime/6af1a932e2286d5c58166085d24c68783033edee
+curl -fsSL -o "$out/ort/LICENSE.txt" "$ortgh/LICENSE"
+curl -fsSL -o "$out/ort/ThirdPartyNotices.txt" "$ortgh/ThirdPartyNotices.txt"
+check "$out/ort/LICENSE.txt" 2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c
+check "$out/ort/ThirdPartyNotices.txt" 143764b952fdb1a7c69ce653bfba74a7744d6a8a573bfb73e235fba356c83de3
+python3 tools/vendor_eye_cam.py --write --no-runtime --models-dir "$out/models"
+curl -fsSL -o "$out/models/LICENSE-MediaPipe.txt" \
+     https://raw.githubusercontent.com/google-ai-edge/mediapipe/d94719827cf7103eea9af86968f8112acfba0251/LICENSE
+curl -fsSL -o "$out/models/LICENSE-saccadejs.txt" \
+     https://raw.githubusercontent.com/jspsych/saccadejs/ab632f9e84177e40612a0b04f120a4396e797879/LICENSE
+check "$out/models/LICENSE-MediaPipe.txt" 8707eef0533987efc5b155d64761eeb6e20793f50b9bd1a68dad1cf4719d0ed8
+check "$out/models/LICENSE-saccadejs.txt" abd99bee1e55c8a3929d214ee696a0f41b235967533cf29e97e6e5e69a7a1d9f
+cat > "$out/models/README.txt" <<'EOF'
+The models of webcam.html (ysp/eye.h's webcam backend; docs/eye.md, "How-to:
+get the runtime and the models"), written by tools/vendor_eye_cam.py:
+
+face_detector.onnx, face_landmarks.onnx: MediaPipe face_landmarker.task
+  (float16, version 1), converted to ONNX by tools/eye_cam_convert.py.
+  Apache-2.0, Google: LICENSE-MediaPipe.txt.
+eye_embedding.onnx: saccade.js eye-embedding 1.0.0. MIT, Josh de Leeuw and
+  saccade.js contributors (the repository's license, which covers the
+  file): LICENSE-saccadejs.txt.
+EOF
+rm -rf "$ow"
+# shellcheck disable=SC2086
+emcc $common -std=gnu11 -pthread -Wno-pthreads-mem-growth -sPTHREAD_POOL_SIZE=6 -sINITIAL_MEMORY=128MB \
+     -sFORCE_FILESYSTEM=1 -sEXPORTED_FUNCTIONS=_main,_yscr_request_abort,_web_cam_frame,_wort_done \
+     -sEXPORTED_RUNTIME_METHODS=callMain,FS -o "$out/webcam_gaze.js" examples/web/webcam_gaze.c
+size webcam_gaze

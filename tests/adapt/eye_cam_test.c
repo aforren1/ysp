@@ -59,6 +59,7 @@
 
 static int g_fail = 0, g_checks = 0;
 
+#if !defined(_WIN32)
 static int write_file(const char* path, const char* text) {
     FILE* f = fopen(path, "wb");
     if (!f) return 0;
@@ -66,6 +67,7 @@ static int write_file(const char* path, const char* text) {
     fclose(f);
     return 1;
 }
+#endif
 
 #define CHECK(c) do { g_checks++; if (!(c)) { g_fail++; printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
 
@@ -865,7 +867,7 @@ static int ort_mode(const char* dir, int threads, int reps) {
     }
     c = (cam_ctx*)calloc(1, sizeof *c);
     c->net = (yeye__cam_net*)calloc(1, sizeof *c->net);
-    rc = yeye__ort_load(&c->net->ort, ort_path(), lib, sizeof lib, c->err, sizeof c->err);
+    rc = yeye__ort_load(&c->net->ort, NULL, ort_path(), lib, sizeof lib, c->err, sizeof c->err);
     if (rc != YEYE_OK) {
         printf("ort: %s, skipped\n", c->err);
         free(c->net);
@@ -1006,6 +1008,7 @@ static void* api_feeder(void* arg) {
 /* a stalled camera: no frame between these ysp_rt times */
 static int64_t g_pause_from, g_pause_to;
 
+#if defined(__linux__)
 /* The CPUs a thread may run on (Cpus_allowed_list of its status). */
 static int cpu_allowed(const char* status, int cpu) {
     const char* q = strstr(status, "\nCpus_allowed_list:");
@@ -1025,7 +1028,6 @@ static int cpu_allowed(const char* status, int cpu) {
  * pools) that are not in old[0..nold), and how many of them may run on
  * cpu. old NULL: the filtered threads' ids into keep (up to 64). */
 static int filtered_on(int cpu, int* on, const int32_t* old, int nold, int32_t* keep) {
-#if defined(__linux__)
     int32_t tids[256];
     int n = yeye__tids(tids, 256), i, k = 0, j, seen;
     *on = 0;
@@ -1048,12 +1050,8 @@ static int filtered_on(int cpu, int* on, const int32_t* old, int nold, int32_t* 
         if (cpu_allowed(buf, cpu) != 0) (*on)++;
     }
     return k;
-#else
-    (void)cpu; (void)old; (void)nold; (void)keep;
-    *on = 0;
-    return -1;
-#endif
 }
+#endif
 
 static int api_run(const uint8_t* rgb, int w, int h, int n, int64_t dt, int64_t dur_ns, int* frame_i, yeye_cal* last,
                    uint32_t* targets, int accept_result) {
@@ -1099,7 +1097,7 @@ static int api_mode(const char* dir, int threads) {
     yeye__ort probe;
     yeye_desc d;
     yeye_cam_desc cd;
-    yeye_cam_stats cs;
+    yeye_cam_stats cs = {0}; /* MinGW's GCC: maybe-uninitialized after a failed get */
     yeye_stats st;
     yeye_info info;
     yeye_cal c;
@@ -1128,7 +1126,7 @@ static int api_mode(const char* dir, int threads) {
     CHECK(yeye_cam_feed(&g_eye, NULL) == YEYE_ERR_STATE);
     CHECK(yeye_cam_stats_get(&g_eye, &cs) == YEYE_ERR_STATE);
     CHECK(strcmp(yeye_backend_name(YEYE_BACKEND_WEBCAM), "webcam") == 0);
-    if (yeye__ort_load(&probe, ort_path(), lib, sizeof lib, err, sizeof err) != YEYE_OK) {
+    if (yeye__ort_load(&probe, NULL, ort_path(), lib, sizeof lib, err, sizeof err) != YEYE_OK) {
         printf("api: %s, skipped\n", err);
         return 77;
     }
@@ -1410,6 +1408,40 @@ static int api_mode(const char* dir, int threads) {
         }
     }
     yrt_ring_close(&g_ring);
+    /* v0.3.0: the runtime's own OrtApiBase handed in (desc.cam.ort_api_base),
+     * as a program that links ONNX Runtime statically does: nothing loaded,
+     * desc.lib_path not read, the same pipeline */
+    {
+        void* lib_h = yeye__dlopen(ort_path());
+        void* sym = lib_h ? yeye__dlsym(lib_h, "OrtGetApiBase") : NULL;
+        yeye__ort_get_base_t gb;
+        yeye_desc gd = d;
+        yeye_cam_desc gc = cd;
+        CHECK(sym != NULL);
+        if (sym) {
+            int64_t until;
+            memcpy(&gb, &sym, sizeof gb);
+            gc.ort_api_base = gb();
+            gd.cam = &gc;
+            gd.lib_path = "/nonexistent/libonnxruntime.so";
+            gd.ring = NULL;
+            CHECK(yeye_open(&g_eye, &gd) && yeye_wait_running(&g_eye, YRT_S(20)) == YEYE_RUNNING);
+            yeye_info_get(&g_eye, &info);
+            api_run(rgb, w, h, n, dt, YRT_MS(1000), &fi, &c, &targets, -1);
+            until = yrt_now_ns() + YRT_S(10);
+            do {
+                if (yeye_cam_stats_get(&g_eye, &cs) != YEYE_OK || cs.fed == cs.processed + cs.dropped + cs.lost) break;
+                yrt_sleep_ns(YRT_MS(5));
+            } while (yrt_now_ns() < until);
+            CHECK(yeye_cam_stats_get(&g_eye, &cs) == YEYE_OK);
+            printf("api: the runtime's OrtApiBase handed in: %s, %s; processed %llu, with a strip %llu\n", info.lib,
+                   info.lib_path, (unsigned long long)cs.processed, (unsigned long long)cs.faces);
+            CHECK(strcmp(info.lib_path, "(desc.cam.ort_api_base)") == 0 && strncmp(info.lib, "onnxruntime 1.", 14) == 0);
+            CHECK(cs.processed > 0 && cs.faces == cs.processed);
+            yeye_close(&g_eye);
+        }
+        /* lib_h stays loaded: the runtime's statics outlive its sessions */
+    }
 #if !defined(_WIN32)
     /* a feeder running across a close and a reopen (the sanitizers' runs
      * check the memory) */
@@ -2351,6 +2383,184 @@ static void unit_ort_fakes(void) {
           memcmp(&o.fn[YEYE__ORT_RELEASE_STATUS], &r, sizeof r) == 0);
 }
 
+#if !defined(_WIN32)
+/* A whole runtime faked and handed in through desc.cam.ort_api_base
+ * (v0.3.0): every slot the backend calls, each handle its own allocation
+ * (a double release shows under ASan), creates and releases counted. Run
+ * writes -100 to every output: no face. */
+enum { GV_ENV, GV_MEM, GV_OPT, GV_SES, GV_VAL, GV_N };
+static int g_gv_made[GV_N], g_gv_freed[GV_N], g_gv_runs;
+static yeye_tracker g_eye_given;
+static yeye__ort_fn g_gtab[YEYE__ORT_NFN];
+typedef struct gv_obj { int kind; void* data; size_t bytes; } gv_obj;
+static void* gv_new(int kind) {
+    gv_obj* o = (gv_obj*)calloc(1, sizeof *o);
+    o->kind = kind;
+    __atomic_fetch_add(&g_gv_made[kind], 1, __ATOMIC_RELAXED);
+    return o;
+}
+static void gv_free(void* p, int kind) {
+    gv_obj* o = (gv_obj*)p;
+    if (!o || o->kind != kind) { g_fail++; printf("FAIL: a fake handle released as another kind\n"); return; }
+    __atomic_fetch_add(&g_gv_freed[kind], 1, __ATOMIC_RELAXED);
+    free(o);
+}
+static yeye__ort_st YEYE__ORTCALL gv_env(int lv, const char* id, void** out) { (void)lv; (void)id; *out = gv_new(GV_ENV); return NULL; }
+static yeye__ort_st YEYE__ORTCALL gv_mem(int a, int b, void** out) { (void)a; (void)b; *out = gv_new(GV_MEM); return NULL; }
+static yeye__ort_st YEYE__ORTCALL gv_opt(void** out) { *out = gv_new(GV_OPT); return NULL; }
+static yeye__ort_st YEYE__ORTCALL gv_opt_int(void* o, int v) { (void)o; (void)v; return NULL; }
+static yeye__ort_st YEYE__ORTCALL gv_cfg(void* o, const char* k, const char* v) { (void)o; (void)k; (void)v; return NULL; }
+static yeye__ort_st YEYE__ORTCALL gv_ses(const void* env, const void* bytes, size_t n, const void* opt, void** out) {
+    (void)env; (void)bytes; (void)n; (void)opt;
+    *out = gv_new(GV_SES);
+    return NULL;
+}
+static yeye__ort_st YEYE__ORTCALL gv_tensor(const void* mem, void* data, size_t bytes, const int64_t* shape, size_t rank,
+                                            int type, void** out) {
+    gv_obj* o = (gv_obj*)gv_new(GV_VAL);
+    (void)mem; (void)shape; (void)rank; (void)type;
+    o->data = data;
+    o->bytes = bytes;
+    *out = o;
+    return NULL;
+}
+static yeye__ort_st YEYE__ORTCALL gv_run(void* s, const void* ro, const char* const* in_names, const void* const* ins,
+                                         size_t n_in, const char* const* out_names, size_t n_out, void** outs) {
+    size_t i, k;
+    (void)s; (void)ro; (void)in_names; (void)ins; (void)n_in; (void)out_names;
+    for (i = 0; i < n_out; i++) {
+        gv_obj* o = (gv_obj*)outs[i];
+        for (k = 0; k < o->bytes / sizeof(float); k++) ((float*)o->data)[k] = -100.0f;
+    }
+    __atomic_fetch_add(&g_gv_runs, 1, __ATOMIC_RELAXED);
+    return NULL;
+}
+static void YEYE__ORTCALL gv_rel_env(void* p) { gv_free(p, GV_ENV); }
+static void YEYE__ORTCALL gv_rel_mem(void* p) { gv_free(p, GV_MEM); }
+static void YEYE__ORTCALL gv_rel_opt(void* p) { gv_free(p, GV_OPT); }
+static void YEYE__ORTCALL gv_rel_ses(void* p) { gv_free(p, GV_SES); }
+static void YEYE__ORTCALL gv_rel_val(void* p) { gv_free(p, GV_VAL); }
+static const void* YEYE__ORTCALL gv_api(uint32_t v) { return v <= YEYE__ORT_API_VERSION ? (const void*)g_gtab : NULL; }
+static const char* YEYE__ORTCALL gv_ver(void) { return "1.99.0-fake"; }
+static const yeye__ort_base g_gv_base = { gv_api, gv_ver };
+#define GV_SET(slot, f) do { void (*fp_)(void); memcpy(&fp_, &(f), sizeof fp_); g_gtab[YEYE__ORT_##slot] = fp_; } while (0)
+
+static void unit_ort_given(void) {
+    static const char* const names[3] = { "face_detector.onnx", "face_landmarks.onnx", "eye_embedding.onnx" };
+    yeye__ort_create_env_t f_env = gv_env;
+    yeye__ort_meminfo_t f_mem = gv_mem;
+    yeye__ort_out_t f_opt = gv_opt;
+    yeye__ort_opt_int_t f_int = gv_opt_int;
+    yeye__ort_config_t f_cfg = gv_cfg;
+    yeye__ort_session_array_t f_ses = gv_ses;
+    yeye__ort_tensor_t f_ten = gv_tensor;
+    yeye__ort_run_t f_run = gv_run;
+    yeye__ort_errmsg_t f_msg = fake_msg;
+    yeye__ort_release_t r_st = fake_release, r_env = gv_rel_env, r_mem = gv_rel_mem, r_opt = gv_rel_opt, r_ses = gv_rel_ses,
+                        r_val = gv_rel_val;
+    static uint8_t px[64 * 48 * 3];
+    yeye_desc d;
+    yeye_cam_desc cd;
+    yeye_info info;
+    yeye_cam_stats cs;
+    yeye_frame f;
+    char dir[96], file[160];
+    int i, k;
+    int64_t until;
+    GV_SET(GET_ERROR_MESSAGE, f_msg);
+    GV_SET(CREATE_ENV, f_env);
+    GV_SET(CREATE_SESSION_FROM_ARRAY, f_ses);
+    GV_SET(RUN, f_run);
+    GV_SET(CREATE_SESSION_OPTIONS, f_opt);
+    GV_SET(SET_SESSION_EXECUTION_MODE, f_int);
+    GV_SET(SET_SESSION_LOG_SEVERITY_LEVEL, f_int);
+    GV_SET(SET_SESSION_GRAPH_OPTIMIZATION_LEVEL, f_int);
+    GV_SET(SET_INTRA_OP_NUM_THREADS, f_int);
+    GV_SET(SET_INTER_OP_NUM_THREADS, f_int);
+    GV_SET(CREATE_TENSOR_WITH_DATA_AS_ORT_VALUE, f_ten);
+    GV_SET(CREATE_CPU_MEMORY_INFO, f_mem);
+    GV_SET(RELEASE_ENV, r_env);
+    GV_SET(RELEASE_STATUS, r_st);
+    GV_SET(RELEASE_MEMORY_INFO, r_mem);
+    GV_SET(RELEASE_SESSION, r_ses);
+    GV_SET(RELEASE_VALUE, r_val);
+    GV_SET(RELEASE_SESSION_OPTIONS, r_opt);
+    GV_SET(ADD_SESSION_CONFIG_ENTRY, f_cfg);
+    /* the backend reads the model files itself; their bytes go to the table */
+    snprintf(dir, sizeof dir, "/tmp/ysp_eye_cam_given_%d", (int)getpid());
+    CHECK(mkdir(dir, 0700) == 0);
+    for (i = 0; i < 3; i++) {
+        snprintf(file, sizeof file, "%s/%s", dir, names[i]);
+        CHECK(write_file(file, "the fake runtime reads nothing of this\n"));
+    }
+    memset(&d, 0, sizeof d);
+    memset(&cd, 0, sizeof cd);
+    cd.model_dir = dir;
+    cd.max_w = 64;
+    cd.max_h = 48;
+    d.backend = YEYE_BACKEND_WEBCAM;
+    d.device = 1;
+    d.screen_w = 800;
+    d.screen_h = 600;
+    d.cam = &cd;
+    /* a table older than 1.16 handed in: the open fails at once, as a
+     * loaded one would */
+    {
+        static const yeye__ort_base old = { fake_api_old, fake_ver_old };
+        cd.ort_api_base = &old;
+        CHECK(!yeye_open(&g_eye_given, &d) && strstr(yeye_error(&g_eye_given), "1.15.1 is older than 1.16") != NULL);
+        yeye_close(&g_eye_given);
+    }
+    /* a base with no GetApi: refused, never called */
+    {
+        static const yeye__ort_base none = { NULL, fake_ver_old };
+        cd.ort_api_base = &none;
+        CHECK(!yeye_open(&g_eye_given, &d) && strstr(yeye_error(&g_eye_given), "without GetApi") != NULL);
+        yeye_close(&g_eye_given);
+    }
+    cd.ort_api_base = &g_gv_base;
+    d.lib_path = "/nonexistent/libonnxruntime.so";   /* not read */
+    memset(g_gv_made, 0, sizeof g_gv_made);
+    memset(g_gv_freed, 0, sizeof g_gv_freed);
+    g_gv_runs = 0;
+    CHECK(yeye_open(&g_eye_given, &d));
+    k = yeye_wait_running(&g_eye_given, YRT_S(10));
+    CHECK(k == YEYE_RUNNING);
+    yeye_info_get(&g_eye_given, &info);
+    printf("unit: a table handed in: %s, %s, %s\n", yeye_state_name(k), info.lib, info.lib_path);
+    CHECK(strcmp(info.lib, "onnxruntime 1.99.0-fake") == 0 && strcmp(info.lib_path, "(desc.cam.ort_api_base)") == 0);
+    memset(&f, 0, sizeof f);
+    memset(px, 128, sizeof px);
+    memset(&cs, 0, sizeof cs);
+    f.pixels = px;
+    f.w = 64;
+    f.h = 48;
+    f.pitch = 64 * 3;
+    f.format = YEYE_PIX_RGB24;
+    until = yrt_now_ns() + YRT_S(5);
+    do {
+        CHECK(yeye_cam_feed(&g_eye_given, &f) == YEYE_OK);
+        yrt_sleep_ns(YRT_MS(20));
+        CHECK(yeye_cam_stats_get(&g_eye_given, &cs) == YEYE_OK);
+    } while (cs.processed < 5 && yrt_now_ns() < until);
+    printf("unit: a table handed in: %llu frames processed, %llu with a face, %d runs\n", (unsigned long long)cs.processed,
+           (unsigned long long)cs.faces, __atomic_load_n(&g_gv_runs, __ATOMIC_RELAXED));
+    CHECK(cs.processed >= 5 && cs.faces == 0 && __atomic_load_n(&g_gv_runs, __ATOMIC_RELAXED) >= 5);
+    yeye_close(&g_eye_given);
+    /* every handle made through the table went back through it, once */
+    printf("unit: a table handed in: made env %d mem %d opt %d ses %d val %d; freed %d %d %d %d %d\n", g_gv_made[GV_ENV],
+           g_gv_made[GV_MEM], g_gv_made[GV_OPT], g_gv_made[GV_SES], g_gv_made[GV_VAL], g_gv_freed[GV_ENV],
+           g_gv_freed[GV_MEM], g_gv_freed[GV_OPT], g_gv_freed[GV_SES], g_gv_freed[GV_VAL]);
+    CHECK(g_gv_made[GV_SES] == 3 && g_gv_made[GV_VAL] == 10 && g_gv_made[GV_ENV] == 1);
+    for (i = 0; i < GV_N; i++) CHECK(g_gv_made[i] == g_gv_freed[i]);
+    for (i = 0; i < 3; i++) {
+        snprintf(file, sizeof file, "%s/%s", dir, names[i]);
+        remove(file);
+    }
+    rmdir(dir);
+}
+#endif
+
 static void unit_affinity(void) {
 #if defined(__linux__)
     enum { W = 1024 / (8 * sizeof(unsigned long)) };
@@ -2514,6 +2724,9 @@ int main(int argc, char** argv) {
         unit_park();
         unit_affinity();
         unit_ort_fakes();
+#if !defined(_WIN32)
+        unit_ort_given();
+#endif
         printf("unit: %d checks, %d failed\n", g_checks, g_fail);
     }
     if (argc < 2 || strcmp(mode, "fixtures") == 0) {
