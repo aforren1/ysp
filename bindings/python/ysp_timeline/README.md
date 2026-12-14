@@ -101,7 +101,7 @@ early. A channel argument is an int or a name.
 | `anchor(base, rt, bt=0)`, `pause`, `resume`, `stop`, `skip(base, rt, bt)` | Base clocks: run, freeze, seek without firing. |
 | `rate(base, rt, num, den=1)`, `get_rate(base)` | An exact rational rate from `rt` on. |
 | `base_time`, `rt_time`, `window`, `next_due`, `horizon`, `clamped`, `lead` | Queries; `None` where the header answers false. |
-| `add(time, kind=Kind.MARK, *, base, target, value, code, user)`, `add_many([dict])` | Raw events; `kind` is `Kind.MARK`, `TRIGGER`, `ONSET`, `OFFSET` or `SET`, or a user kind, an int from `KIND_USER` (16) to 255. |
+| `add(time, kind=Kind.MARK, *, base, target, value, code, user)`, `add_many([dict])` | Raw events; `kind` is `Kind.MARK`, `TRIGGER`, `ONSET`, `OFFSET` or `SET`, or a user kind, `Kind.USER` (16) or `Kind.user(n)` (16 + n, `n` 0 to 239). A bare int is refused. |
 | `remove(id)`, `prune(base)`, `clear(base)` | Delete events (and tracks and target tweens for `clear`). |
 | `events(base)`, `find(id)`, `peek(base, start, end)` | The record; the pending events of an RT window (for sound). |
 | `set_keys(ch, base, keys)` | Keys are `(t, v)` or `(t, v, ease)`, an ease an `Ease` member or `(x1, y1, x2, y2)`, CSS `cubic-bezier()`. |
@@ -153,7 +153,7 @@ members (`e.kind == Kind.ONSET`).
 |---|---|---|
 | `Ease` | `LINEAR`, `STEP`, `COSINE`, `QUAD_IN`, `QUAD_OUT`, `QUAD_IN_OUT`, `CUBIC_IN`, `CUBIC_OUT`, `CUBIC_IN_OUT`, `LOG`, `BEZIER` | the `ease` option, a key's third item, `keyframes()`. `BEZIER` is given as its curve, `(x1, y1, x2, y2)`; the member alone is refused |
 | `Interp` | `LINEAR`, `STEP`, `CUBIC` | `set_track(interp=)` |
-| `Kind` | `MARK`, `TRIGGER`, `ONSET`, `OFFSET`, `SET`, `CALL_START`, `CALL_COMPLETE`, `TARGET_SET` | `add()`, `add_many()`; `Event.kind`. A user kind is an int, 16 to 255 |
+| `Kind` | `MARK`, `TRIGGER`, `ONSET`, `OFFSET`, `SET`, `CALL_START`, `CALL_COMPLETE`, `TARGET_SET`, `USER` | `add()`, `add_many()`; `Event.kind`. A user kind, 16 to 255, is `Kind.user(n)`: `USER`, then `USER+1` to `USER+239`, each made when first used. `Kind(e.kind)` gives the member of an event's kind, `Kind(200) is Kind.user(184)` |
 | `EventFlag` (flag) | `FIRED`, `LATE`, `SKIPPED` | `Event.flags` |
 | `Op` | `ON`, `OFF`, `SET_VALUE`, `TRIGGER`, `MARK`, `WAIT`, `AT`, `TO`, `THEN` | the first item of an op (`Seq.run()`, `check_ops()`) |
 | `ErrorCode` | `OK`, `ARG`, `CLOSED`, `ORDER`, `FULL`, `BOUND`, `NOT_FOUND` | `Seq.error` |
@@ -173,8 +173,8 @@ for the same curves:
 | `"power2.inOut"`, `"cubic.inOut"` | `CUBIC_IN_OUT` |
 
 The module's other constants are numbers, not sets: `BASE_RT` (0, the RT
-clock), `ALL_BASES` (-1), `MAX_BASES`, `MAX_CHANNELS`, `KIND_USER` (16, the
-first user kind) and `LEAD_NONE` (-1.0, a `lead`).
+clock), `ALL_BASES` (-1), `MAX_BASES`, `MAX_CHANNELS` and `LEAD_NONE` (-1.0, a
+`lead`). `KIND_USER` is gone: the first user kind is `Kind.USER`.
 
 `on_start` and `on_complete` take a callable, called with no arguments
 after the frame's fields are written, or `True`, which only adds the

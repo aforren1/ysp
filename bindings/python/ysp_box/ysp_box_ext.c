@@ -46,7 +46,7 @@
 /* The distribution's version is the header's; a change to this binding
  * alone adds a fourth number. tests/test_box.py checks it against
  * pyproject.toml. */
-#define BOX_VERSION YBOX_VERSION_STRING ".2"   /* .2: enums as members only, the stub (2026-12-14); .1: the CPython 3.10 floor */
+#define BOX_VERSION YBOX_VERSION_STRING ".3"   /* .3: Kind.user(n) in and out (2026-12-14); .2: enums as members only, the stub (2026-12-14); .1: the CPython 3.10 floor */
 
 /* Entries the decoder fills per ybox_decode() call. The header needs 1;
  * more means fewer calls per chunk. 64 events are 3 KB in the object. */

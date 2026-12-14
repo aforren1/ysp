@@ -6,6 +6,7 @@ import collections
 import enum
 import math
 import os
+import pickle
 import re
 import tracemalloc
 import types
@@ -66,8 +67,10 @@ def test_classes_and_no_flat_constants():
     for n in ("Kind", "EventType", "EventFlag", "Tier"):
         assert not hasattr(yr, n)
     # a KindMask bit is 1 << Kind; ALL is the header's 0xFFFF, not their union (no SYNC strip, user kinds)
-    assert [int(m) for m in yr.KindMask] == [1 << int(k) for k in K]
-    assert [m.name for m in yr.KindMask] == [k.name for k in K] and yr.KindMask.ALL == 0xFFFF
+    # (3.10 iterates ALL too, 3.11 and later the single bits only)
+    bits = [m for m in yr.KindMask if m is not yr.KindMask.ALL]
+    assert [int(m) for m in bits] == [1 << int(k) for k in K]
+    assert [m.name for m in bits] == [k.name for k in K] and yr.KindMask.ALL == 0xFFFF
     public = sorted(n for n in vars(yr) if not n.startswith("_"))
     assert public == sorted([
         "ArgumentError", "Collector", "Cross", "DATA_COLS", "Entry", "EntryFlag", "Error", "Event", "INPUT_VERSION",
@@ -406,6 +409,44 @@ def test_kinds_modes_and_devices():
     assert box.feed(yr.event(0.2, kind=K.BOX, control=2, device=3)) == S.OPEN   # another box
     assert box.feed(yr.event(0.3, kind=K.BOX, control=2, device=2)) == S.ENDED
     assert box.finish().response == "right"
+
+
+def test_user_kinds():
+    # the caller's kinds 9 to 15: Kind.user(n) in an event, a choice and a
+    # source, KindMask.user(n) in a mask; the result's kind is the member
+    M = yr.KindMask
+    assert M.user(0) is M.USER and M.user(4) == 1 << 12 and M.user(4) is M(1 << 12)
+    assert M.user(4).name == "USER+4" and repr(M.user(4)) == "<KindMask.USER+4: 4096>"
+    assert (M.BOX | M.user(4)).name == "BOX|USER+4" and (M.BOX | M.user(4)) is M(4128)
+    assert int(M.user(7)) == 1 << int(K.user(7))
+    for m in (M.user(4), M.BOX | M.user(4)):
+        assert pickle.loads(pickle.dumps(m)) is m
+    for bad in (-1, 8):
+        with pytest.raises(ValueError, match=r"ysp\.response\.KindMask\.user: n is 0 to 7"):
+            M.user(bad)
+    with pytest.raises(TypeError):
+        M.user(K.BOX)
+    e = yr.event(0.2, kind=K.user(4), control=1)
+    assert type(e.kind) is int and K(e.kind) is K.user(4)
+    every = yr.Collector(kinds=M.user(4))
+    every.arm(0.0)
+    every.set_onset(0.0)
+    assert every.feed(yr.event(0.1, kind=K.user(3), control=1)) == S.OPEN
+    assert every.feed(e) == S.ENDED
+    assert every.finish().kind is K.user(4)
+    c = yr.Collector([{"name": "u", "kind": K.user(4), "control": 1}], kinds=M.BOX | M.user(4),
+                     sources=[{"kind": K.user(4), "tier": TIER.T2}])
+    c.arm(0.0)
+    c.set_onset(0.0)
+    assert c.feed(yr.event(0.2, kind=K.user(5), control=1)) == S.OPEN
+    assert c.feed(yr.event(0.3, kind=K.user(4), control=1)) == S.ENDED
+    r = c.finish()
+    assert r.response == "u" and r.kind is K.user(4)
+    for bad in (12, "user+4"):
+        with pytest.raises(TypeError, match=r"ysp\.input\.Kind"):
+            yr.event(0.1, kind=bad)
+        with pytest.raises(TypeError, match=r"ysp\.response\.KindMask"):
+            yr.Collector(kinds=bad)
 
 
 def test_keycode_and_crossing_choices():

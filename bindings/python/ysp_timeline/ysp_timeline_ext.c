@@ -43,8 +43,9 @@
  * ENUMS: one way (docs/bindings.md, "One way: enums"). An ease, an interp,
  * an op and a kind are members of Ease, Interp, Op and Kind
  * (ysp_timeline_bind.h), checked with isinstance; a name or a bare int is a
- * TypeError. A user kind (16 to 255) is the one int an argument takes: it
- * has no member. An Event's fields stay numbers.
+ * TypeError. A user kind (16 to 255) is a member too, Kind.user(n) (a
+ * caller-reserved range, bindings/share/ysp_enum_py.h). An Event's fields
+ * stay numbers.
  */
 #ifndef Py_LIMITED_API
 #define Py_LIMITED_API 0x030A0000
@@ -72,7 +73,7 @@
 /* The distribution's version is the header's; a change to this binding
  * alone adds a fourth number. tests/test_timeline.py checks this against
  * pyproject.toml. */
-#define TL_VERSION YTL_VERSION_STRING ".1"   /* .1: enums as members only (2026-12-14); 0.8.1.1 the shared table, 0.8.1.2 the CPython 3.10 floor */
+#define TL_VERSION YTL_VERSION_STRING ".2"   /* .2: Kind.USER and Kind.user(n), no int kinds (2026-12-14); .1: enums as members only (2026-12-14); 0.8.1.1 the shared table, 0.8.1.2 the CPython 3.10 floor */
 
 /* Seconds at or above this are refused: the header's range is |t| < 2^62
  * ns (TIME), and 4611686018 s is the largest whole second below it. */
@@ -283,28 +284,6 @@ static int tl_ease(PyObject* o, int* ease, ytl_curve* curve) {
         return -1;
     }
     return 0;
-}
-
-/* An event's kind: a member of Kind, or a user kind, an int 16 to 255 (the
- * caller's own; no member names it). */
-static int tl_kind(PyObject* o, int* out) {
-    int is = PyObject_IsInstance(o, tl_kind_e.cls);
-    if (is < 0) return -1;
-    if (is) return ysp_penum_arg(&tl_kind_e, o, "kind", out);
-    if (PyLong_CheckExact(o)) {
-        long v = PyLong_AsLong(o);
-        if (v == -1 && PyErr_Occurred()) return -1;
-        if (v >= YTL_KIND_USER && v <= 255) { *out = (int)v; return 0; }
-        PyErr_Format(PyExc_TypeError, "kind: expected ysp.timeline.Kind, or a user kind (an int 16 to 255), got %ld", v);
-        return -1;
-    }
-    {
-        PyObject* tn = PyObject_GetAttrString((PyObject*)Py_TYPE(o), "__name__");
-        if (!tn) return -1;
-        PyErr_Format(PyExc_TypeError, "kind: expected ysp.timeline.Kind, or a user kind (an int 16 to 255), got %S", tn);
-        Py_DECREF(tn);
-    }
-    return -1;
 }
 
 /* A channel: an int, or a name given to Timeline(). */
@@ -940,7 +919,7 @@ static int tl_event_in(TimelineObject* o, PyObject* time, PyObject* kw, ytl_even
         }
         if (strcmp(s, "time") == 0) { if (tl_obj_to_ns(v, "time", &e->time_ns) < 0) return -1; }
         else if (strcmp(s, "kind") == 0) {
-            if (tl_kind(v, &x) < 0) return -1;
+            if (ysp_penum_arg(&tl_kind_e, v, "kind", &x) < 0) return -1;
             e->kind = (uint8_t)x;
         }
         else if (strcmp(s, "base") == 0) {
@@ -1731,7 +1710,7 @@ static PyMethodDef Timeline_methods[] = {
       "horizon($self, base, /)\n--\n\nReturns the oldest time a rewind replays exactly after a prune, or None." },
     { "add", (PyCFunction)(void(*)(void))Timeline_add, METH_VARARGS | METH_KEYWORDS,
       "add($self, time, /, kind=ysp.timeline.Kind.MARK, **event)\n--\n\nReturns the id. kind: Kind.MARK, TRIGGER, "
-      "ONSET, OFFSET or SET, or a user kind, an int 16 (KIND_USER) to 255; event: base=0, target=0 (the channel, "
+      "ONSET, OFFSET or SET, or a user kind, Kind.USER or Kind.user(n) (16 + n, n 0 to 239); event: base=0, target=0 (the channel, "
       "an int or a name; for a trigger its trigger channel), value=0.0, code=0, user=0." },
     { "add_many", Timeline_add_many, METH_O,
       "add_many($self, events, /)\n--\n\nReturns the first id: each event a dict of add()'s keywords and time, "
@@ -2377,7 +2356,7 @@ PyMODINIT_FUNC PyInit_timeline(void) {
     static const struct { const char* name; long v; } consts[] = {
         /* counts and a base's numbers, not sets: they stay ints */
         { "BASE_RT", YTL_BASE_RT }, { "ALL_BASES", YTL_ALL_BASES }, { "MAX_BASES", YTL_MAX_BASES },
-        { "MAX_CHANNELS", YTL_MAX_CHANNELS }, { "KIND_USER", YTL_KIND_USER },
+        { "MAX_CHANNELS", YTL_MAX_CHANNELS },
     };
     static const ysp_enum* const sets[] = { &ytb_e_ease, &ytb_e_interp, &ytb_e_kind, &ytb_e_flag, &ytb_e_op, &ytb_e_err };
     ysp_penum* const pens[] = { &tl_ease_e, &tl_interp_e, &tl_kind_e, &tl_flag_e, &tl_op_e, &tl_err_e };

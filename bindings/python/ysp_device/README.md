@@ -81,7 +81,7 @@ box.close(); rule.close(); trig.close()  # this order: the input, the rule, the 
 
 | Name | What it is |
 |---|---|
-| `Device(role, family, key, *, device=0, kind=..., baud=0, pulse=None, latched=False, min_hold=None, probe=None, retry=None, silent=None, max_width=None, no_identify=False, no_elevate=False, queue=1024, rule=None, sim=None)` | One instance with its reader thread. `family`: a `ysp.box.Family` member. `kind`: a `ysp.input.Kind` member for the events; leave it out for the family's kind (`BOX`, or `SYNC` for `PHOTO`). `Kind.KEYBOARD` is refused. `device=0` takes the role's index from the process's role table. |
+| `Device(role, family, key, *, device=0, kind=..., baud=0, pulse=None, latched=False, min_hold=None, probe=None, retry=None, silent=None, max_width=None, no_identify=False, no_elevate=False, queue=1024, rule=None, sim=None)` | One instance with its reader thread. `family`: a `ysp.box.Family` member. `kind`: a `ysp.input.Kind` member for the events, `Kind.user(n)` for a caller's kind 9 to 15; leave it out for the family's kind (`BOX`, or `SYNC` for `PHOTO`). `Kind.KEYBOARD` is refused. `device=0` takes the role's index from the process's role table. |
 | `Device.wait_running(timeout)` | `True` when RUNNING, `False` on timeout; raises `Error` when the device ends FAILED (a wrong device at the key) |
 | `Device.poll(max=0)`, `Device.wait(timeout, max=0)` | The queued events as a list of `Event`; `wait` blocks until one is there, the timeout, or `close()` |
 | `Device.clear()`, `Device.pending` | Drop the queued events; the count queued |

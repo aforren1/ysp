@@ -76,9 +76,10 @@ events need no import. The fields are plain ints. Their sets are
 `ysp.input`'s classes `Kind`, `EventType`, `EventFlag` and `Tier`
 ([Shared sets](#shared-sets)), which `ysp.box`, `ysp.device`, `ysp.dpx`,
 `ysp.eye` and `ysp.rigfile` take and return; compare a field with a member
-(`e.type == ysp.input.EventType.PRESS`). `ysp.response` still has the C
-names without `YIN_` (`KIND_BOX`, `PRESS`, `TIER_1`) until its turn in
-[the rollout](#the-rollout-plan).
+(`e.type == ysp.input.EventType.PRESS`). `ysp.response` takes and returns
+them too. A caller's kind (9 to 15) is `Kind.user(n)`, and
+`Kind(e.kind)` gives the member of any kind field
+([Caller-reserved ranges](#caller-reserved-ranges)).
 
 ### Clock: ysp.rt, ysp_rt
 
@@ -892,17 +893,17 @@ case-sensitive.
 | `ysp-vis`, `ysp.video` | about 13, strings only: `light`, `chroma`, `backend`, `hw_decode`, `SeqWriter` `format`, `matrix`, `range`, `transfer`, `primaries`, `siting` (ci), `compression` (cs), `index(backend=, hw=)` | codec, format, color fields, backend, path, light, hw, and a record's kind, decision and why, as strings | Done 2026-12-14: `ysp-vis` 0.21.0.2, MEX `ysp_video` 2.0.0. Python: `paused=True`. MEX keeps `'paused'` as `resume`'s one name. A FRAME record's `decision` and `why` are numbers in both (MEX gave names) |
 | `ysp-vis`, `ysp.screen` | 5, strings only, ci: `backend`, `settle`, `foreground`, `window_thread`, `patch_corner`; `mark(phase)` takes a checked int | `caps()` kind and backend as strings; `worst_tier`, `settle()` and `sync()` fields as ints | Done 2026-12-14: `ysp-vis` 0.21.0.2, MEX `ysp_screen` 2.0.0. Records and events stay numbers; MEX `'constants'` gives their sets as structs. The number form of the MEX options is gone (`ysp_mex_enum.h`) |
 | `ysp-rdk` | 7, strings or unchecked ints, ci: `algorithm`, `aperture`, `signal`, `select`, `noise`, `edge`, `clock` | `events()` bits as an int | Done 2026-12-14: `ysp-rdk` 0.3.1.1, MEX `ysp_rdk` 2.0.0 (docs/rdk.md, "Enums"). `Event` is an `IntFlag` for the bits of `events()`, which stays a uint8 array. `ysp.rdk.Aperture` is not `ysp.gfx.Aperture` (other members and values). MEX `'constants'` gives `Event` only |
-| `ysp-response` | 7, names (cs) or ints checked only against 0..15 or 0..255: `event(kind=)`, a choice's `kind`, `match`, `cross`, a source's `kind`, `Collector(mode=)`, `set_onset(src=)`; `kinds=` and `trace_kinds=` take a mask, `"all"` or a list | result kind, tiers, onset source and flags as ints | Done 2026-12-14: `ysp-response` 0.9.0.1, MEX `ysp_response` 2.0.0. `Kind`, `EventType`, `EventFlag` and `Tier` are `ysp.input`'s. `kinds=` and `trace_kinds=` take a `KindMask` (`IntFlag`, one bit per kind; `ALL` is 0xFFFF, the caller's kinds 9 to 15 too, not the union of the members). Events and `data_row()` stay numbers. `AXIS_*` stay int constants: a base that an SDL axis number is added to (`PEN` equals `PEN_PRESSURE`), not a set. The eye codes are `ysp.eye`'s `Eye` and `EyeControl` |
+| `ysp-response` | 7, names (cs) or ints checked only against 0..15 or 0..255: `event(kind=)`, a choice's `kind`, `match`, `cross`, a source's `kind`, `Collector(mode=)`, `set_onset(src=)`; `kinds=` and `trace_kinds=` take a mask, `"all"` or a list | result kind, tiers, onset source and flags as ints | Done 2026-12-14: `ysp-response` 0.9.0.1, MEX `ysp_response` 2.0.0. `Kind`, `EventType`, `EventFlag` and `Tier` are `ysp.input`'s. `kinds=` and `trace_kinds=` take a `KindMask` (`IntFlag`, one bit per kind; `ALL` is 0xFFFF, the caller's kinds 9 to 15 too, not the union of the members). `ysp-response` 0.9.0.2 and MEX 2.1.0 add the caller's kinds and their bits: `Kind.user(n)`, `KindMask.user(n)`, `'user+n'` ([Caller-reserved ranges](#caller-reserved-ranges)). Events and `data_row()` stay numbers. `AXIS_*` stay int constants: a base that an SDL axis number is added to (`PEN` equals `PEN_PRESSURE`), not a set. The eye codes are `ysp.eye`'s `Eye` and `EyeControl` |
 | `ysp-color` | 6 or 7, strings, cs: `cones`, `method`, `adapt`, `plane`, `map`; `space` a checked int; `Cal.add(gun)` a checked int | `Color.space` and `Lum.cones` as strings; gamut status and flags as ints | `col_named` takes int 0 where the name slot is empty: two ways. MEX `sides` (`'one'`, `'symmetric'`) is a bool in Python: pick one |
 | `ysp-aep` | 6, strings (ci) or checked ints: `lik`, `kernel`, `link`, `model`, `acq`, `dim_kind[]` | `Snapshot.stop`, `stop_reason`, `Async.policy` as ints | Done 2026-12-14: `ysp-aep` 0.17.0.1, MEX `ysp_aep` 2.0.0 (docs/adapt.md, "Enums in the aep bindings"). `Async.policy` is `ysp.rt.Policy` ([Shared sets](#shared-sets)). `ErrorCode` for `Error.code`, `Snapshot.update_rc` and `threshold_rc`; `Snapshot.proposed` stays an int (an index or a code). MEX: `'strerror'` gone, no `'constants'` (no set in a numeric array) |
-| `ysp-timeline` | 5, strings (ci, `-` and space read as `_`) or unchecked ints: `ease` (with the GSAP aliases), `interp`, an event's `kind`, an op's `op` | event kind, flags, base as ints; MEX gives kind as a name | Done 2026-12-14: `ysp-timeline` 0.8.2.1, MEX `ysp_timeline` 2.0.0. `Ease` keeps the header's names, one per curve. The GSAP names are a table in the READMEs, not members: an `IntEnum` alias is a second name for one member, which completion offers twice, and `power2.inOut` is not an identifier. A Bezier ease is the 4-tuple only (no `BEZIER` alone, no MEX `'curve'`). `ease=None`, `cycles="forever"` (now `math.inf`, `Inf`), `lead="none"`, the `overwrite` strings and op `'set'` (now `SET_VALUE`) are gone. An event's kind and flags stay numbers: a user kind (16 to 255) has no name, so `add(kind=)` takes a `Kind` member or an int from 16 to 255 |
+| `ysp-timeline` | 5, strings (ci, `-` and space read as `_`) or unchecked ints: `ease` (with the GSAP aliases), `interp`, an event's `kind`, an op's `op` | event kind, flags, base as ints; MEX gives kind as a name | Done 2026-12-14: `ysp-timeline` 0.8.2.1, MEX `ysp_timeline` 2.0.0. `Ease` keeps the header's names, one per curve. The GSAP names are a table in the READMEs, not members: an `IntEnum` alias is a second name for one member, which completion offers twice, and `power2.inOut` is not an identifier. A Bezier ease is the 4-tuple only (no `BEZIER` alone, no MEX `'curve'`). `ease=None`, `cycles="forever"` (now `math.inf`, `Inf`), `lead="none"`, the `overwrite` strings and op `'set'` (now `SET_VALUE`) are gone. An event's kind and flags stay numbers. A user kind (16 to 255) was an int argument in 0.8.2.1; 0.8.2.2 and MEX 3.0.0 take `Kind.USER` and `Kind.user(n)` (MEX `'user+n'`) and refuse the int ([Caller-reserved ranges](#caller-reserved-ranges)) |
 | `ysp-dpx` | 5, upper-case names in any case or unchecked ints: `pixel_mode`, `vid_mode`, `seq_set`, `subframes(prog)`, `seq_name`; `cap(feature)` a checked int | state, model, mode and seq as an int and a `*_name` string; `cap()` as `"yes"`/`"try"`/`"no"` | Done 2026-12-14: `ysp-dpx` 0.1.3.1, MEX `ysp_dpx` 2.0.0 (docs/dpx.md, "Enums") |
 | `ysp-trials` | `order=`, `interleave=` (unchecked ints), `groups` mode and order (cs strings or unchecked ints; `groups()` strings only), `Table(types=)` (cs strings or unchecked ints), jitter `dist` (strings) | `Table.types` as strings | Done 2026-12-14: `ysp-trials` 0.8.1.1, MEX `ysp_trials` 2.0.0 (docs/trials.md). Adds `JitterDist` and `ColumnType` (ysp/table.h's `ytb_type`, not `ysp-dataset`'s column types). The aliases, `FLAG_*` and `Trial.flags` (the eight bools say the same), `BALANCE_*` (`balance()`'s keywords), `DONE`, `ERR_*` and `strerror` (no call returns a code) are gone; `INVALID`, `REQUEUE`, `CONDITION` and `ANY_LEVEL` stay int values: one special value of an int field each |
 | `ysp-audio` | 3, strings only, ci: `backend`, `sample`, `noise(dist)` | caps backend and position source, stream state as strings; WAV format, tier, flags as ints | `preroll='none'` becomes `None` or a member |
 | `ysp-rigfile` | `bind(family)` (strings or checked ints), `set_signal(units=, device=)` and `units_factor` (cs strings) | `check` and `check_name`; a role's `family` and `family_id`; signal fields as strings | Done 2026-12-14: `ysp-rigfile` 0.7.0.1, MEX `ysp_rigfile` 2.0.0. The values that other modules take are their members ([Shared sets](#shared-sets)); `desc()` covers eye and dpx roles. `set_option()` takes the file's spelling and stays |
 | `ysp-box` | 2, strings (ci) or checked ints: `family`, `encode(op)` | `Decoder.family` and `family_name()` as strings, `caps()` and `Decoder.kind` as ints | Done 2026-12-14: `ysp-box` 0.3.1.2, MEX `ysp_box` 2.0.0. `ysp.box` owns `Family`, `Op` and `Cap`, which `ysp.device` and `ysp.rigfile` use |
 | `ysp-rt` | 2, strings, cs: `user_dir(kind)`, `Fit(mode)` | `Fit.add` bits as an int | `Policy` is in `ysp.rt` since 2026-12-14 (`ysp-rt` 0.10.3.1, with its stub), for `ysp.quest` and `ysp.aep`; the sets of this row wait for its own turn |
-| `ysp-device` | `family` (cs strings or checked ints; MEX ci), `Device(kind=)` (unchecked int), a rule choice's `kind` (int, 0..15) | state and `state_name`, family and `family_name`, kind | Done 2026-12-14: `ysp-device` 0.5.2.1, MEX `ysp_device` 2.0.0 (docs/device.md, "Decisions") |
+| `ysp-device` | `family` (cs strings or checked ints; MEX ci), `Device(kind=)` (unchecked int), a rule choice's `kind` (int, 0..15) | state and `state_name`, family and `family_name`, kind | Done 2026-12-14: `ysp-device` 0.5.2.1, MEX `ysp_device` 2.0.0 (docs/device.md, "Decisions"). The caller's kinds 9 to 15, refused there, came in `ysp-device` 0.5.2.2 and MEX 2.1.0 as `Kind.user(n)` and `'user+n'` |
 | `ysp-pack` | `verify` (`use`, `open`, `none`; cs strings) | the `policy` getter and `Entry.kind` as strings | |
 | `ysp-dataset` | column types (cs strings: `int`, `int64`, `double` or `float`, `bool`, `string` or `str`, `time`, `const`) | none | `float` and `str` are second spellings: keep one |
 | `ysp-stair`, `ysp-quest` | stair `rule`, `step_type`; quest `pf`, `select`, `tiebreak`: unchecked ints | wrapped in the classes, except quest's `policy` | Done 2026-12-14: `ysp-stair` 0.3.0.2, `ysp-quest` 0.7.0.2, MEX `ysp_stair` and `ysp_quest` 2.0.0 (docs/adapt.md). The aliases are gone. stair's `Event` is an `IntFlag` (`update()`); stair has no error-code set (no call returns one), and `strerror` is gone. quest's `Async.policy` is `ysp.rt.Policy`; `ErrorCode` for `Snapshot.update_rc` |
@@ -916,11 +917,11 @@ other modules import the owner's class and do not re-export it.
 
 | Owner (distribution) | Classes | Used by |
 |---|---|---|
-| `ysp.input` (`ysp-input` 0.7.0) | `Kind`, `EventType`, `EventFlag` (flag), `Tier` | `ysp.box`, `ysp.device`, `ysp.dpx`, `ysp.eye`, `ysp.response`, `ysp.rigfile`, `ysp.screen`, `ysp.video` |
+| `ysp.input` (`ysp-input` 0.7.0.1) | `Kind` (with a caller-reserved range), `EventType`, `EventFlag` (flag), `Tier` | `ysp.box`, `ysp.device`, `ysp.dpx`, `ysp.eye`, `ysp.response`, `ysp.rigfile`, `ysp.screen`, `ysp.video` |
 | `ysp.rt` (`ysp-rt` 0.10.3.1) | `Policy` | `ysp.quest`, `ysp.aep` (`Async.policy`); `ysp.serial` and `ysp.parallel` at their turn |
 | `ysp.color` (`ysp-color` 0.4.1.1) | `Space`, `Cones` | `ysp.gfx` (`space=`, `cones=`, `color()`, `dir()`) |
 | `ysp.gfx` (`ysp-vis`) | `Align` | `ysp.video` (`Movie.draw(place=, anchor=)`) |
-| `ysp.box` (`ysp-box` 0.3.1.2) | `Family`, `Op`, `Cap` (flag) | `ysp.device`, `ysp.rigfile` |
+| `ysp.box` (`ysp-box` 0.3.1.3) | `Family`, `Op`, `Cap` (flag) | `ysp.device`, `ysp.rigfile` |
 | `ysp.eye` | `Backend`, `Clock` | `ysp.rigfile` (an eye role) |
 | `ysp.dpx` | `Model`, `PixelMode` | `ysp.rigfile` (a dpx role) |
 
@@ -943,7 +944,9 @@ box device and a `ysp.rigfile.Family` (`LSL`, `EYELINK`, `PUPIL_NEON`,
   import with `ImportError` ("upgrade ysp-input"), not later at a call.
   A missing owner fails with `ImportError` that names the distribution.
 - **Dependencies.** The owner is a dependency in `pyproject.toml`
-  (`ysp-input>=0.7.0`, `ysp-box>=0.3.1.2`, `ysp-color>=0.4.1.1`, `ysp-rt>=0.10.3.1`). `ysp.input` is a module with
+  (`ysp-input>=0.7.0`, `ysp-box>=0.3.1.2`, `ysp-color>=0.4.1.1`, `ysp-rt>=0.10.3.1`;
+  `ysp-input>=0.7.0.1` for a module that takes or gives a caller's kind,
+  [Caller-reserved ranges](#caller-reserved-ranges)). `ysp.input` is a module with
   only these classes and `__version__`, so a module that needs them does
   not need `ysp.box` or `ysp.device`. The direction is from the sets to
   their users: `ysp.input` imports nothing, `ysp.box` imports `ysp.input`,
@@ -976,6 +979,77 @@ ints until `ysp-rt`'s own turn; its stub types them as `Literal` and
 `ycol_space_from_name()` spellings except one: `display_p3`, where the
 header reads `display-p3` (a member name cannot hold a hyphen).
 
+### Caller-reserved ranges
+
+This section is reference and explanation. Two headers keep a range of a
+set's values for the caller and name only the range's first value,
+`USER`. The bindings give each value of the range one spelling:
+
+| Set | Range | Python | MEX |
+|---|---|---|---|
+| `ysp.input.Kind` (ysp/input.h) | 8 to 15 | `Kind.USER`, `Kind.user(1)` to `Kind.user(7)` | `'user'`, `'user+1'` to `'user+7'` |
+| `ysp.response.KindMask` (bits of the kinds) | `1 << 8` to `1 << 15` | `KindMask.USER`, `KindMask.user(1)` to `KindMask.user(7)` | the same names, in a cell |
+| `ysp.timeline.Kind` (ysp/timeline.h) | 16 to 255 | `Kind.USER`, `Kind.user(1)` to `Kind.user(239)` | `'user'`, `'user+1'` to `'user+239'` |
+
+```python
+import ysp.input as yin
+
+k = yin.Kind.user(4)                     # <Kind.USER+4: 12>
+assert k is yin.Kind(12) and k.name == "USER+4"
+# ysp.device.Device(..., kind=k): the events' kind field is 12, Device.kind is k
+```
+
+- **Python.** `user(n)` is a classmethod. It returns the member for
+  `USER + n` (`USER << n` in `KindMask`), so `user(0)` is `USER`. An `n`
+  outside the range raises `ValueError` with the range; an `n` that is
+  not an `int` (a `bool`, a member of an enum) raises `TypeError`. The
+  values without a header name are pseudo-members: the class's
+  `_missing_` makes one at its first use, as `enum` makes the
+  combinations of an `IntFlag`, and keeps it in `_value2member_map_`. So
+  `Kind(12)`, `Kind.user(4)` and a result of 12 are one object. It is an
+  instance of the class, so the `isinstance` check of an argument passes
+  and a type checker sees `Kind`. Its name is `USER+4` and its repr
+  `<Kind.USER+4: 12>`. `list(Kind)` does not hold it, `Kind["USER+4"]`
+  raises `KeyError`, and a pickle holds the value. A value outside the
+  members and outside the range still raises `ValueError` (`Kind(16)` in
+  `ysp.input`).
+- **`KindMask`.** `KindMask.user(n)` is the bit of `Kind.user(n)`. A
+  mask with a caller's bit is named from its bits, the same on CPython
+  3.10 to 3.14: `KindMask.BOX | KindMask.user(4)` is
+  `<KindMask.BOX|USER+4: 4128>`. A `KindMask.of(kind)` was the other
+  choice; it would be a second spelling of every named bit.
+- **MEX.** The name is `'user+n'`: `n` in decimal from 1, without a sign
+  or a leading zero, and `'user'` for `n` 0, as Python's `user(0)` is
+  `USER`. A name matches without case. A refusal lists the range as
+  `'user+1' to 'user+7'`. A scalar result is the name; a set of flags is
+  a cell that holds it. `'constants'` has only the members. A numeric
+  array (an event, a record) stays numbers: compare with
+  `c.Kind.USER + n`.
+- **The tables.** `YSP_ENUM_DEF_USER(owner, cls, kind, members, doc,
+  first, count)` in `bindings/share/ysp_enum.h` gives a set its range:
+  `first` is the value of the member that the header names, `count` the
+  count of values from it. `ysp_enum_py.h` adds `user()` and `_missing_`
+  to the owner's class; `ysp_mex_enum.h` reads and writes the names. A
+  module that imports the class needs nothing more.
+- **Versions.** The import does not check the range. An owner older than
+  the range has no `user()`, and a result in the range is then the int,
+  as for a value that the table does not have. So a module whose results
+  stay out of the range (`ysp.eye`'s kind is `EYE`) works with an older
+  `ysp-input`, and a module that takes or gives a caller's kind
+  (`ysp.box`, `ysp.device`, `ysp.response`, `ysp.rigfile`) requires
+  `ysp-input>=0.7.0.1`.
+- **Stubs.** `tools/gen_stubs.py` declares `def user(cls, n: int) ->
+  Self` on a class with a range, so an editor completes `Kind.user` and
+  a type checker refuses a bare int; the template imports `Self` from
+  `typing_extensions`.
+
+Why pseudo-members: a member for each value (`USER_1` to `USER_239`)
+puts 239 names in completion and in `list(Kind)`. A plain int for the
+range (`ysp.timeline` 0.8.2.1) is a second spelling, which the type
+checker cannot check, and `ysp.device` 0.5.2.1 refused 9 to 15 for the
+lack of a member. `user(n)` keeps one spelling for each value, keeps the
+static type `Kind`, and makes nothing until a value is used.
+
 ## Type stubs
 
 This section is reference and explanation. A Python module with a stub
@@ -1005,8 +1079,9 @@ sources: a template that a person writes, `bindings/python/<dist>/<name>.pyi.in`
 which holds the types only, and the installed module, which holds what
 has a value at run time. From the module it takes:
 
-- each enum class with its members and values (from the C table), at the
-  template's `# @generated` line, and the int constants;
+- each enum class with its members and values (from the C table), and
+  `user(n)` for a class with a caller-reserved range, at the template's
+  `# @generated` line, and the int constants;
 - each structseq's fields, their order (checked against
   `__match_args__`) and their docstrings; a `NamedTuple` keeps the fields
   of the template;
@@ -1204,6 +1279,17 @@ and `ysp_timeline` go from 1.0.0, 1.1.0 and 1.1.0 to 2.0.0; `ysp_trials`,
 start at 2.0.0 (results changed type, so the major number of the
 version they would have had moves): `'version'` returns it, and its
 second output is the version of the header.
+
+The caller-reserved ranges (2026-12-14,
+[Caller-reserved ranges](#caller-reserved-ranges)) are one more binding
+change: `ysp-input` 0.7.0.1, `ysp-box` 0.3.1.3, `ysp-device` 0.5.2.2,
+`ysp-rigfile` 0.7.0.2, `ysp-response` 0.9.0.2 and `ysp-timeline` 0.8.2.2.
+`ysp-dpx`, `ysp-eye`, `ysp-vis` and the other modules that compile
+`ysp_enum_py.h` recompile it with no change of behavior and keep their
+numbers. The MEX `ysp_box`, `ysp_device`, `ysp_response` and
+`ysp_rigfile` go to 2.1.0: they take more names, and a result that was
+`''` is now `'user+n'`, still a name. `ysp_timeline` goes to 3.0.0: it
+refuses the numbers 16 to 255 that 2.0.0 took as a user kind.
 
 The enum change of 2026-12-14 ([One way: enums](#one-way-enums),
 [Shared sets](#shared-sets)) changed no header, so each Python

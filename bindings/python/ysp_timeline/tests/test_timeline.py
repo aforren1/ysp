@@ -526,19 +526,40 @@ def test_values_view_and_names():
 
 def test_add_many_and_user_kinds():
     tl = new_tl()
-    first = tl.add_many([{"time": 0.1, "kind": ytl.KIND_USER, "code": 3, "user": 2 ** 63},
+    first = tl.add_many([{"time": 0.1, "kind": Kind.USER, "code": 3, "user": 2 ** 63},
                          {"time": 0.2, "kind": Kind.SET, "target": "contrast", "value": 0.7, "base": TRIAL},
-                         {"time": 0.3, "kind": 255, "base": TRIAL}])
+                         {"time": 0.3, "kind": Kind.user(239), "base": TRIAL}])
     rec = tl.events()
     assert [e.id for e in rec] == [first, first + 1, first + 2] and rec[0].user == 2 ** 63
     assert [e.kind for e in rec] == [16, Kind.SET, 255]
     assert type(rec[1].kind) is int                                # an Event's fields stay numbers
+    assert Kind(rec[0].kind) is Kind.USER and Kind(rec[2].kind) is Kind.user(239)
     with pytest.raises(ytl.ArgumentError):
         tl.add_many([{"time": 0.3}, {"time": 0.4, "kind": Kind.CALL_START}])   # the header's own kinds
-    for bad in (5, 15, 256, -1, "set", Ease.STEP, True):
+    for bad in (5, 15, 16, 200, 256, -1, "set", "user+4", Ease.STEP, True):
         with pytest.raises(TypeError, match="ysp.timeline.Kind"):
             tl.add_many([{"time": 0.3}, {"time": 0.4, "kind": bad}])        # all or none
     assert len(tl.events()) == 3
+    # a user kind through C and back: 200 is Kind.user(184), one object
+    i = tl.add(0.5, Kind.user(184), base=TRIAL, code=9)
+    e, = [e for e in tl.events() if e.id == i]
+    assert e.kind == 200 and type(e.kind) is int and Kind(e.kind) is Kind.user(184)
+    tl.anchor(TRIAL, onset(0))
+    fired = [x for f in range(40) for x in tl.evaluate(onset(f), s(P), f) if x.id == i]
+    assert [Kind(x.kind) for x in fired] == [Kind.user(184)]
+
+
+def test_user_kind_member():
+    # 16 to 255 are the caller's: USER and USER+1 to USER+239, made on demand
+    assert Kind.user(0) is Kind.USER and Kind.USER == 16
+    assert Kind.user(184) is Kind(200) and repr(Kind.user(184)) == "<Kind.USER+184: 200>"
+    assert Kind.user(239) == 255 and Kind.user(239).name == "USER+239" and isinstance(Kind.user(1), Kind)
+    for bad in (-1, 240):
+        with pytest.raises(ValueError, match=r"ysp\.timeline\.Kind\.user: n is 0 to 239"):
+            Kind.user(bad)
+    for v in (8, 15, 256):
+        with pytest.raises(ValueError):
+            Kind(v)                     # 8 to 15: the header's reserve, no member
 
 
 def _played(n_fields=0):
@@ -587,7 +608,7 @@ def test_enum_classes():
                               ("CUBIC_IN_OUT", 10)]),
         ytl.Interp: (enum.IntEnum, [("LINEAR", 0), ("STEP", 1), ("CUBIC", 2)]),
         Kind: (enum.IntEnum, [("MARK", 0), ("TRIGGER", 1), ("ONSET", 2), ("OFFSET", 3), ("SET", 4),
-                              ("CALL_START", 5), ("CALL_COMPLETE", 6), ("TARGET_SET", 7)]),
+                              ("CALL_START", 5), ("CALL_COMPLETE", 6), ("TARGET_SET", 7), ("USER", 16)]),
         EventFlag: (enum.IntFlag, [("FIRED", 1), ("LATE", 2), ("SKIPPED", 4)]),
         Op: (enum.IntEnum, [("ON", 1), ("OFF", 2), ("SET_VALUE", 3), ("TRIGGER", 4), ("MARK", 5), ("WAIT", 6),
                             ("AT", 7), ("TO", 8), ("THEN", 9)]),
@@ -602,8 +623,8 @@ def test_enum_classes():
 
 def test_no_flat_constants():
     public = sorted(n for n in vars(ytl) if not n.startswith("_") and n[0].isupper() and n.isupper())
-    # counts and base numbers only; LEAD_NONE is a number (a lead), KIND_USER the first user kind
-    assert public == ["ALL_BASES", "BASE_RT", "KIND_USER", "LEAD_NONE", "MAX_BASES", "MAX_CHANNELS"]
+    # counts and base numbers only; LEAD_NONE is a number (a lead). The first user kind is Kind.USER
+    assert public == ["ALL_BASES", "BASE_RT", "LEAD_NONE", "MAX_BASES", "MAX_CHANNELS"]
 
 
 def test_one_spelling_each():

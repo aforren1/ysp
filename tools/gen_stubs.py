@@ -11,7 +11,9 @@ is bindings/python/ysp_<m>, except for a distribution of several modules
 
 - "# @generated" in the template becomes the module's enum classes (every
   enum.IntEnum and IntFlag, members and values as the module has them, so as
-  the C table has them) and its int, float and str constants. A constant
+  the C table has them, and the classmethod user(n) of a class with a
+  caller-reserved range, which needs "from typing_extensions import Self" in
+  the template) and its int, float and str constants. A constant
   the template annotates itself (a path known only at run time) is left
   to the template.
 - A template class whose module class is a structseq lists its fields with
@@ -93,6 +95,13 @@ def enum_block(mod, own=()):
                 out.append("    %r" % d)
             for m in v.__members__.values():
                 out.append("    %s = %d" % (m.name, int(m)))
+            # a caller-reserved range (bindings/share/ysp_enum_py.h): its
+            # values without a member come from user(n)
+            if "user" in vars(v):
+                out.append("    @classmethod")
+                out.append("    def user(cls, n: int) -> Self:")
+                d = runtime_doc(getattr(v, "user"))
+                out.append("        %r" % d if d else "        ...")
             out.append("")
         elif type(v) in (int, float, str):
             out.append("%s: Final = %r" % (name, v))
@@ -148,7 +157,10 @@ def build(modname):
     if tpl.count(MARK + "\n") != 1:
         raise StubError("%s: one line '%s'" % (tpl_path, MARK))
     own = {n.target.id for n in ast.parse(tpl).body if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name)}
-    tree = ast.parse(tpl.replace(MARK + "\n", enum_block(mod, own)))
+    block = enum_block(mod, own)
+    if "-> Self:" in block and not re.search(r"^from typing_extensions import .*\bSelf\b", tpl, re.M):
+        raise StubError("%s: an enum has user(n); import Self from typing_extensions" % tpl_path)
+    tree = ast.parse(tpl.replace(MARK + "\n", block))
     errors = []
     body = []
     for node in tree.body:

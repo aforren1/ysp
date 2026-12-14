@@ -10,6 +10,7 @@ from collections.abc import Iterable
 from typing import Any, Final, Literal, Protocol, TypedDict, final
 
 from _typeshed import structseq
+from typing_extensions import Self
 
 import ysp.input
 

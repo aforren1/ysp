@@ -5,6 +5,8 @@
 # docs/bindings.md, "Type stubs".
 import enum
 
+from typing_extensions import Self
+
 # @generated
 
 __version__: str

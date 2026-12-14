@@ -2065,10 +2065,14 @@ gives the names to both. No other module takes these sets, so
   `[x1 y1 x2 y2]`. `Ease.BEZIER` alone (MEX `'bezier'`) has no curve and
   is refused; MEX's `'curve'` tween option, a second spelling of the same
   curve, is gone.
-- An event's `kind` and `flags` stay numbers in both bindings: a user
-  kind (16 to 255) has no name, and the record is a numeric array. A
-  user kind is the one int an argument takes (`add(kind=16)`). MEX drops
-  the record's `kind_name` field.
+- An event's `kind` and `flags` stay numbers in both bindings: the
+  record is a numeric array. MEX drops the record's `kind_name` field.
+- A user kind (16 to 255) is `Kind.USER` or `Kind.user(n)`, 16 + n, in
+  Python and `'user'` or `'user+n'` in MEX (`ysp-timeline` 0.8.2.2, MEX
+  3.0.0; docs/bindings.md, "Caller-reserved ranges"). 0.8.2.1 and MEX
+  2.0.0 took it as an int, the one int an argument took; that second
+  spelling is gone, and so is the constant `KIND_USER`.
+  `Kind(e.kind)` gives an event's member: `Kind(200)` is `Kind.user(184)`.
 - Removed: the flat constants (`EASE_*`, `INTERP_*`, `ONSET`, `EV_*`,
   `FOREVER`, ...); `ease=None` (leave it out); the GSAP and `"power2.out"`
   style strings; `"forever"` (`cycles` takes `math.inf` or `Inf`; an op
@@ -2076,8 +2080,8 @@ gives the names to both. No other module takes these sets, so
   -1 in MEX); `overwrite` strings (a bool); MEX numbers for every enum and
   op `'set'` (now `'set_value'`, the member's name). The sequence
   method and MEX command `set` keep their names.
-- Kept as numbers: `BASE_RT`, `ALL_BASES`, `MAX_BASES`, `MAX_CHANNELS`,
-  `KIND_USER` and `LEAD_NONE`, which are values, not sets. `_C_API` and
+- Kept as numbers: `BASE_RT`, `ALL_BASES`, `MAX_BASES`, `MAX_CHANNELS`
+  and `LEAD_NONE`, which are values, not sets. `_C_API` and
   the MEX share table did not change.
 
 ### Measured cost

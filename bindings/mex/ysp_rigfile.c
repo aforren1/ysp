@@ -50,8 +50,9 @@
 /* 2.0.0: enums as names in and out (family, check, kind, tier, clock,
  * pixel_mode, model), no family_id, *_name or 'check_name'; 'desc' for eye
  * and dpx roles. 1.2.0: role eye and dpx, 'set_option' (ysp/rigfile.h
- * v0.7.0); 1.1.0: info.signals (v0.6.0) */
-#define RM_BINDING_VERSION "2.0.0"
+ * v0.7.0); 1.1.0: info.signals (v0.6.0). 2.1.0: kinds 'user+1' to 'user+7'
+ * in and out (the caller's 9 to 15). */
+#define RM_BINDING_VERSION "2.1.0"
 
 static void rm_destroy(void* p) { free(p); }
 

@@ -4,14 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ysp-rigfile"
-version = "0.7.0.1"  # ysp/rigfile.h v0.7.0, binding change 1 (enums as members only, desc() for eye and dpx roles, the stub); tests/test_rigfile.py checks it against __version__
+version = "0.7.0.2"  # ysp/rigfile.h v0.7.0, binding change 2 (a source's kind may be Kind.user(n); 1: enums as members only, desc() for eye and dpx roles, the stub); tests/test_rigfile.py checks it against __version__
 description = "The rig profile: the device of each role, loopback results, viewing geometry"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT-0"
 # A box role's family is ysp.box.Family, a source's kind and tier ysp.input's
 # (docs/bindings.md, "Shared sets")
-dependencies = ["ysp-input>=0.7.0", "ysp-box>=0.3.1.2"]
+dependencies = ["ysp-input>=0.7.0.1", "ysp-box>=0.3.1.2"]
 
 # The C extension is declared in setup.py as ysp.rigfile. ysp-device opens a
 # role's device (ysp.device.Device(**profile.desc(role))), ysp-eye an eye

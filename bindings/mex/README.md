@@ -617,7 +617,7 @@ Without a profile, give the desc yourself:
 
 | Command | Returns | Notes |
 |---|---|---|
-| `'open', desc` | handle | `desc`: `role`, `family` (a ysp/box.h family name: `'xid'`, `'line'`, `'photo'`, `'triggerbox'`, `'biosemi'`, `'mmbts'`, `'lines'`, `'parallel'`), `key` (required); `device`, `kind` (a ysp/input.h kind name; leave it out for the family's kind; `'keyboard'` is refused), `baud`, `pulse`, `latched`, `min_hold`, `probe`, `retry`, `silent`, `max_width`, `no_identify`, `no_elevate`, `queue`, `rule`, `sim`. Times in seconds; `probe` and `silent` take `Inf` for none. An unknown field raises `ysp_device:arg`. `device` 0 takes the role's index from the module's role table |
+| `'open', desc` | handle | `desc`: `role`, `family` (a ysp/box.h family name: `'xid'`, `'line'`, `'photo'`, `'triggerbox'`, `'biosemi'`, `'mmbts'`, `'lines'`, `'parallel'`), `key` (required); `device`, `kind` (a ysp/input.h kind name, `'user+1'` to `'user+7'` for the caller's 9 to 15; leave it out for the family's kind; `'keyboard'` is refused), `baud`, `pulse`, `latched`, `min_hold`, `probe`, `retry`, `silent`, `max_width`, `no_identify`, `no_elevate`, `queue`, `rule`, `sim`. Times in seconds; `probe` and `silent` take `Inf` for none. An unknown field raises `ysp_device:arg`. `device` 0 takes the role's index from the module's role table |
 | `'wait_running', h, timeout` | logical | Call it before the first output. `Inf` waits without end (1.0.1). `ysp_device:failed` when the device ends FAILED |
 | `'poll', h [, max]`, `'wait', h, timeout [, max]` | struct array | Events, oldest first: `t` (s), `t_ns` (int64), `device`, `control`, `code`, `mods`, `kind`, `type`, `flags`, `stamp`, `unc` (s), `x`, `y`, `value`, `aux`, `ticks`. A 1x0 struct with these fields when there is none |
 | `'pending', h`, `'clear', h` | double | The events queued; drop them |
@@ -636,11 +636,11 @@ Without a profile, give the desc yourself:
 `ysp_device` 2.0.0 (2026-12-14) takes and gives each enum as its name. A
 number is refused with `ysp_device:arg`. The `family_name` field, the
 second output of `'state'`, `stats.state_name` and the `'family'` command
-are gone. The event fields stay numbers. Until `ysp_rigfile` gives
-`desc.family` as a name, `ysp_device('open', ysp_rigfile('desc', p,
-role))` raises `ysp_device:arg`, and `ysp_rigfile('source', p,
-ysp_device('info', h))` does not read the names; use
-`ysp_rigfile('source', p, role)`.
+are gone. The event fields stay numbers. 2.1.0 adds the caller's kinds
+9 to 15 as `'user+1'` to `'user+7'` (`'user'` is 8), in a desc's and a
+rule choice's `kind` and in `'info'`, `'source'` and `'rule_fires'`
+([Caller-reserved ranges](../../docs/bindings.md#caller-reserved-ranges)).
+`ysp_rigfile` 2.1.0 takes and gives the same names.
 
 Close in this order: the input that a rule watches, the rule, then the
 output. `clear ysp_device` and interpreter exit close the rest in that
@@ -662,7 +662,7 @@ and loop.
 | `'bind', p, role, family, key`, `'remove', p, role`, `'set_view', p, dist_mm, width_mm, width_px`, `'clear_view', p` | none, logical | Changes in memory. `family` is a name (a ysp/box.h family, `lsl`, `eyelink`, `pupil_neon`, `pupil_core`, `dpx`); a number is refused (2.0.0) |
 | `'set_option', p, role, name, value` | none | One option of the role (1.2.0). A char value is JSON text, a bare word a string (`'sdk'`, `'{"16": "blue"}'`); `[]` removes the option; a logical, a real scalar or a scalar struct of those (`struct('box', 255, 'sync', 256, 'active_low', 0)`) is converted. A value the file refuses raises `:format` with the reader's message and changes nothing; no such role `:missing` |
 | `'save', p [, name]`, `'save_file', p, path`, `'close', p` | none | |
-| `'dir'`, `'path' [, name]`, `'version'` | string | `'version'` is 2.0.0 (enums as names; `'check_name'`, `family_id` and the `*_name` fields removed) |
+| `'dir'`, `'path' [, name]`, `'version'` | string | `'version'` is 2.1.0 (2.1.0: a kind `'user+1'` to `'user+7'`; 2.0.0: enums as names; `'check_name'`, `family_id` and the `*_name` fields removed) |
 
 Under Octave, `clear` runs the exit hook of a MEX file but keeps the
 library loaded. Since 2026-10-25 `ysp_mex_util.h` hooks again after a
@@ -1345,7 +1345,10 @@ is seconds; a landing record also gives the exact ns as `int64`.
 of checks. [docs/timeline.md](../../docs/timeline.md#bindings) has the
 per-frame cost. Version 2.0.0 (2026-12-14): an ease, an interp, an op and
 a header event kind are names only
-([One way: enums](../../docs/bindings.md#one-way-enums)).
+([One way: enums](../../docs/bindings.md#one-way-enums)). Version 3.0.0
+(2026-12-14): a user kind is a name too, `'user'` (16) or `'user+1'` to
+`'user+239'` (17 to 255); a number is refused
+([Caller-reserved ranges](../../docs/bindings.md#caller-reserved-ranges)).
 
 ```matlab
 h = ysp_timeline('open', struct('channels', 3));        % FIX, GRATING, CONTRAST
@@ -1371,7 +1374,7 @@ of its own; `close` of the timeline also closes its sequences.
 | `'skip', h, base, rt, bt` | count | a seek; the events passed over never fire |
 | `'rate', h, base, rt, num [, den]`, `'get_rate', h, base` | none, `[num den]` | an exact rational rate |
 | `'base_time'`, `'rt_time'`, `'window'`, `'next_due'`, `'horizon'`, `'clamped'`, `'lead'` | seconds, or `[]` | queries |
-| `'add', h, events` | first id | a struct (array), all or none: `time`, `kind` (a name, or a user kind: a number 16 to 255), `base`, `target`, `value`, `code`, `user` |
+| `'add', h, events` | first id | a struct (array), all or none: `time`, `kind` (a name; a user kind is `'user'` or `'user+1'` to `'user+239'`, 16 to 255), `base`, `target`, `value`, `code`, `user` |
 | `'remove', h, id`, `'prune', h [, base]`, `'clear', h [, base]` | none, count | |
 | `'events', h [, base]`, `'find', h, id`, `'peek', h, base, from, to` | struct column | the record; the pending events of an RT window |
 | `'set_keys', h, ch, base, K [, curves]` | none | `K` is N x 2..4 `[t value ease curve]` (`ease` a number of `c.Ease`), `curve` a 1-based row of `curves` (M x 4) for BEZIER; `[]` removes |
@@ -1389,7 +1392,7 @@ of its own; `close` of the timeline also closes its sequences.
 | `'tween_to', q, f, to, dur [, ease]`, `'tween_from'`, `'tween_from_to', q, f, from, to, dur [, ease]`, `'tween_set', q, f, v` | tween id | GSAP's `to()`, `from()`, `fromTo()`, `set()` (one form each: `animate` takes its options as name-value pairs) |
 | `'animate', q, f, name, value, ...` | tween id | `to`, `from`, `to_current`, `duration`, `delay`, `stagger`, `ease`, `cycles`, `yoyo`, `keep_velocity`, `immediate`, `overwrite` (logical), `on_start`, `on_complete` (logical: the event goes in the report), `user` |
 | `'kill', h, f`, `'kill_tween', h, id`, `'tween_count', h` | count | |
-| `'error', h`, `'version'`, `'constants'` | string, struct | `version`: the binding's (2.0.0), and the header's as a second output. `constants`: the numbers of the numeric arrays' sets, `c.Ease`, `c.Kind`, `c.EventFlag` (`ev(1).kind == c.Kind.TRIGGER`) |
+| `'error', h`, `'version'`, `'constants'` | string, struct | `version`: the binding's (3.0.0), and the header's as a second output. `constants`: the numbers of the numeric arrays' sets, `c.Ease`, `c.Kind`, `c.EventFlag` (`ev(1).kind == c.Kind.TRIGGER`) |
 | `'pins', h` | count | objects of other MEX files that hold the timeline (SHARING) |
 | `'close', h` | none | `ysp_timeline:busy` while another MEX file holds it |
 
@@ -1404,8 +1407,9 @@ without case; a number is refused. The names are the header's, one per
 curve. GSAP's names are not taken (each would be a second name for one
 curve); the Python README's "Reference: the enums" maps them (GSAP
 `power1.in` is `'quad_in'`, `power2.out` is `'cubic_out'`, `sine.inOut`
-is `'cosine'`). An event's `kind` and `flags` stay numbers, because a
-user kind (16 to 255) has no name; `'constants'` names the header's.
+is `'cosine'`). An event's `kind` and `flags` stay numbers, as a numeric
+array holds them; `'constants'` names the members (`c.Kind.USER` is 16, and
+`'user+n'` is 16 + n).
 
 2.0.0 removed: numbers for an ease, an interp and an op; `'bezier'` alone
 and the `'curve'` option (the curve is the ease); `'forever'` (`cycles`
@@ -1518,7 +1522,8 @@ Decode a response box's, a trigger box's or a line board's captured bytes
 into events and clock pairs, without a port or a thread; and get the bytes
 of queries and trigger codes. It compiles `ysp/box.h` and `ysp/input.h`.
 Version 2.0.0 (2026-12-14): a family, an op and a kind are names only, in
-and out ([One way: enums](../../docs/bindings.md#one-way-enums)).
+and out ([One way: enums](../../docs/bindings.md#one-way-enums)). Version
+2.1.0: the caller's kinds 9 to 15 are `'user+1'` to `'user+7'`.
 
 ```matlab
 c = ysp_box('constants');                         % c.Kind.BOX, c.EventType.PRESS, c.EventFlag.DEVTICKS, ...
@@ -1668,7 +1673,7 @@ a choice `struct('name', 'left', 'control', KbName('f'))` and events whose
 **Desc** (`open`): `choices` (a cell of key names, or a struct array with
 the header's choice fields `key`, `name`, `kind`, `match`, `cross`,
 `device`, `control`, `code`, `level`, `hysteresis`), `mode` (`'all'`,
-`'list'`, `'none'`), `kinds` (a cell of kind names, or `'all'`: every
+`'list'`, `'none'`), `kinds` (a cell of kind names, `'user+1'` to `'user+7'` among them, or `'all'`: every
 kind but SYNC; left out, the keyboard), `min_rt` (v0.8: negative makes
 presses before the onset responses, with a negative `rt`), `duration`
 (`Inf`: no deadline), `persist`, `max_responses`, `allow_held_key`,
@@ -1676,7 +1681,7 @@ presses before the onset responses, with a negative `rt`), `duration`
 `device`, `tier`, `partial`, `lo`, `hi`, `note`), `trace_cap`,
 `trace_kinds` (as `kinds`; left out, every kind). An enum is its
 lower-case name, in any case: a choice's `kind` (`'keyboard'` to
-`'user'`), `match` (`'scancode'`, `'keycode'`), `cross` (`'none'`,
+`'user'`, then `'user+1'` to `'user+7'` for the caller's 9 to 15; 2.1.0), `match` (`'scancode'`, `'keycode'`), `cross` (`'none'`,
 `'rising'`, `'falling'`, `'distance'`), a source's `kind` and `tier`
 (`'unknown'`, `'t1'`, `'t2'`, `'t3'`, `'sim'`). A number is refused with
 `ysp_response:arg`, and the message lists the names (2.0.0). An unknown
@@ -1717,10 +1722,10 @@ axis base plus the SDL axis (`K.AXIS_GAMEPAD + 5`).
 | `ev = ysp_response('event', s)` | A full event struct from some of its fields (type PRESS by default) |
 | `ysp_response('scancode', name)`, `ysp_response('key_name', sc)` | Key names |
 | `K = ysp_response('constants')` | The numbers of the sets in numeric arrays: `K.Kind`, `K.EventType`, `K.EventFlag`, `K.Tier` (an event's fields), `K.OnsetSource`, `K.ResultFlag` (the data row's `onset_src` and `rsp_flags`); the axis bases `AXIS_*`; the sizes `UNC_MAX_US`, `MAX_CHOICES`, `MAX_SOURCES`, `LOG_CAP`, `LOG_RESERVE`, `MAX_SENT` |
-| `[v, vh] = ysp_response('version')` | the MEX function's version (2.0.0) and ysp/response.h's |
+| `[v, vh] = ysp_response('version')` | the MEX function's version (2.1.0) and ysp/response.h's |
 
 A result gives its `kind`, `stamp_tier`, `onset_src` and `onset_tier`
-as names (`''` for a kind above `'user'`) and its `flags` as a cell of
+as names (a caller's kind is `'user+n'`) and its `flags` as a cell of
 names (`{'responded'}`). An entry gives its `kind` and `stamp` as names,
 and `flags` and `arrival_class` as cells of names (`'valid'`, `'early'`,
 `'anticipation'`, `'late'`, `'after_end'`, `'not_choice'`, `'held'`,
