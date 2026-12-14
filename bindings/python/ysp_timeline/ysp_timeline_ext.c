@@ -10,8 +10,8 @@
  *     tl = ytl.Timeline(["fix", "grating", "contrast"])
  *     q = tl.seq(1)                                        # base 1: the trial
  *     q.on("fix").wait(0.5).off("fix").on("grating").trigger(12)
- *     q.to("contrast", 0.5, duration=0.1, ease="cosine")
- *     q.wait(0.6).then("contrast", 0.0, duration=0.1, ease="cosine").off("grating")
+ *     q.to("contrast", 0.5, duration=0.1, ease=ytl.Ease.COSINE)
+ *     q.wait(0.6).then("contrast", 0.0, duration=0.1, ease=ytl.Ease.COSINE).off("grating")
  *     tl.anchor(1, first_onset)                            # trial time 0
  *     fired = tl.evaluate(onset, period, frame)            # each frame
  *     v = tl.values                                        # float32 view, n_channels
@@ -39,6 +39,12 @@
  * another extension (ysp-vis) drives a Timeline built here; acquire() pins
  * it and close() refuses while it is pinned (BusyError). The table's
  * ytl_evaluate is tl_api_evaluate(): Timeline.evaluate() without the report.
+ *
+ * ENUMS: one way (docs/bindings.md, "One way: enums"). An ease, an interp,
+ * an op and a kind are members of Ease, Interp, Op and Kind
+ * (ysp_timeline_bind.h), checked with isinstance; a name or a bare int is a
+ * TypeError. A user kind (16 to 255) is the one int an argument takes: it
+ * has no member. An Event's fields stay numbers.
  */
 #ifndef Py_LIMITED_API
 #define Py_LIMITED_API 0x030A0000
@@ -55,6 +61,8 @@
 /* The table ysp-vis calls through (bindings/share/ysp_timeline_api.h). */
 #define YSP_TIMELINE_API_OWNER
 #include "ysp_timeline_api.h"
+#include "ysp_enum_py.h"
+#include "ysp_timeline_bind.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -64,7 +72,7 @@
 /* The distribution's version is the header's; a change to this binding
  * alone adds a fourth number. tests/test_timeline.py checks this against
  * pyproject.toml. */
-#define TL_VERSION YTL_VERSION_STRING   /* no binding change since v0.8.1.2 (.1: the shared table, pins, BusyError; .2: the CPython 3.10 floor) */
+#define TL_VERSION YTL_VERSION_STRING ".1"   /* .1: enums as members only (2026-12-14); 0.8.1.1 the shared table, 0.8.1.2 the CPython 3.10 floor */
 
 /* Seconds at or above this are refused: the header's range is |t| < 2^62
  * ns (TIME), and 4611686018 s is the largest whole second below it. */
@@ -83,6 +91,7 @@ static ysp_timeline_api g_api;
 static PyObject* EventType;   /* namedtuple Event(...) */
 static PyObject* SeqType;
 static PyObject* FieldType;
+static ysp_penum tl_ease_e, tl_interp_e, tl_kind_e, tl_flag_e, tl_op_e, tl_err_e;
 
 /* --- times ------------------------------------------------------------------ */
 
@@ -246,68 +255,17 @@ static int tl_utf8(PyObject* o, char* buf, size_t cap) {
     return 0;
 }
 
-/* Lower case, '-' and ' ' as '_'. */
-static void tl_norm(char* s) {
-    for (; *s; s++) {
-        if (*s >= 'A' && *s <= 'Z') *s = (char)(*s + 32);
-        else if (*s == '-' || *s == ' ') *s = '_';
-    }
-}
-
-typedef struct tl_name { const char* name; int value; } tl_name;
-
-/* The header's names, then GSAP's for the same curves. */
-static const tl_name EASES[] = {
-    { "linear", YTL_EASE_LINEAR }, { "step", YTL_EASE_STEP }, { "cosine", YTL_EASE_COSINE },
-    { "quad_in", YTL_EASE_QUAD_IN }, { "quad_out", YTL_EASE_QUAD_OUT }, { "log", YTL_EASE_LOG },
-    { "bezier", YTL_EASE_BEZIER }, { "quad_in_out", YTL_EASE_QUAD_IN_OUT }, { "cubic_in", YTL_EASE_CUBIC_IN },
-    { "cubic_out", YTL_EASE_CUBIC_OUT }, { "cubic_in_out", YTL_EASE_CUBIC_IN_OUT },
-    { "none", YTL_EASE_LINEAR }, { "sine.inout", YTL_EASE_COSINE },
-    { "power1.in", YTL_EASE_QUAD_IN }, { "power1.out", YTL_EASE_QUAD_OUT }, { "power1.inout", YTL_EASE_QUAD_IN_OUT },
-    { "quad.in", YTL_EASE_QUAD_IN }, { "quad.out", YTL_EASE_QUAD_OUT }, { "quad.inout", YTL_EASE_QUAD_IN_OUT },
-    { "power2.in", YTL_EASE_CUBIC_IN }, { "power2.out", YTL_EASE_CUBIC_OUT }, { "power2.inout", YTL_EASE_CUBIC_IN_OUT },
-    { "cubic.in", YTL_EASE_CUBIC_IN }, { "cubic.out", YTL_EASE_CUBIC_OUT }, { "cubic.inout", YTL_EASE_CUBIC_IN_OUT },
-    { NULL, 0 }
-};
-static const tl_name INTERPS[] = { { "linear", YTL_INTERP_LINEAR }, { "step", YTL_INTERP_STEP },
-                                   { "cubic", YTL_INTERP_CUBIC }, { NULL, 0 } };
-static const tl_name KINDS[] = { { "mark", YTL_MARK }, { "trigger", YTL_TRIGGER }, { "onset", YTL_ONSET },
-                                 { "offset", YTL_OFFSET }, { "set", YTL_SET }, { NULL, 0 } };
-static const tl_name OPS[] = { { "on", YTL_OP_ON }, { "off", YTL_OP_OFF }, { "set", YTL_OP_SET_VALUE },
-                               { "set_value", YTL_OP_SET_VALUE }, { "trigger", YTL_OP_TRIGGER },
-                               { "mark", YTL_OP_MARK }, { "wait", YTL_OP_WAIT }, { "at", YTL_OP_AT },
-                               { "to", YTL_OP_TO }, { "then", YTL_OP_THEN }, { NULL, 0 } };
-
-/* An enum: an int as it is (the header checks it), or a name. */
-static int tl_enum(PyObject* o, const tl_name* names, const char* what, int* out) {
-    char s[64];
-    int i;
-    if (PyLong_Check(o)) {
-        long v = PyLong_AsLong(o);
-        if (v == -1 && PyErr_Occurred()) return -1;
-        if (v < INT32_MIN || v > INT32_MAX) { PyErr_Format(TlArgumentError, "%s: out of range", what); return -1; }
-        *out = (int)v;
-        return 0;
-    }
-    if (!PyUnicode_Check(o)) { PyErr_Format(PyExc_TypeError, "%s: a name or an int", what); return -1; }
-    if (tl_utf8(o, s, sizeof s) < 0) return -1;
-    tl_norm(s);
-    for (i = 0; names[i].name; i++)
-        if (strcmp(s, names[i].name) == 0) { *out = names[i].value; return 0; }
-    PyErr_Format(TlArgumentError, "%s: unknown name '%s'", what, s);
-    return -1;
-}
-
-/* An ease: None (LINEAR), a name or an int, or (x1, y1, x2, y2), which is
- * BEZIER with that curve (CSS cubic-bezier()). */
+/* An ease: omitted (NULL) is LINEAR; a member of Ease; or (x1, y1, x2, y2),
+ * which is BEZIER with that curve (CSS cubic-bezier()). BEZIER alone has no
+ * curve, so the tuple is its one spelling. */
 static int tl_ease(PyObject* o, int* ease, ytl_curve* curve) {
     memset(curve, 0, sizeof *curve);
     *ease = YTL_EASE_LINEAR;
-    if (!o || o == Py_None) return 0;
+    if (!o) return 0;
     if (PyTuple_Check(o) || PyList_Check(o)) {
         double v[4];
         int i;
-        if (PySequence_Size(o) != 4) { PyErr_SetString(TlArgumentError, "ease: a name, or (x1, y1, x2, y2)"); return -1; }
+        if (PySequence_Size(o) != 4) { PyErr_SetString(TlArgumentError, "ease: an Ease, or (x1, y1, x2, y2)"); return -1; }
         for (i = 0; i < 4; i++) {
             PyObject* x = PySequence_GetItem(o, i);
             if (!x) return -1;
@@ -319,7 +277,34 @@ static int tl_ease(PyObject* o, int* ease, ytl_curve* curve) {
         *ease = YTL_EASE_BEZIER;
         return 0;
     }
-    return tl_enum(o, EASES, "ease", ease);
+    if (ysp_penum_arg(&tl_ease_e, o, "ease", ease) < 0) return -1;
+    if (*ease == YTL_EASE_BEZIER) {
+        PyErr_SetString(TlArgumentError, "ease: a Bezier curve is (x1, y1, x2, y2), not Ease.BEZIER");
+        return -1;
+    }
+    return 0;
+}
+
+/* An event's kind: a member of Kind, or a user kind, an int 16 to 255 (the
+ * caller's own; no member names it). */
+static int tl_kind(PyObject* o, int* out) {
+    int is = PyObject_IsInstance(o, tl_kind_e.cls);
+    if (is < 0) return -1;
+    if (is) return ysp_penum_arg(&tl_kind_e, o, "kind", out);
+    if (PyLong_CheckExact(o)) {
+        long v = PyLong_AsLong(o);
+        if (v == -1 && PyErr_Occurred()) return -1;
+        if (v >= YTL_KIND_USER && v <= 255) { *out = (int)v; return 0; }
+        PyErr_Format(PyExc_TypeError, "kind: expected ysp.timeline.Kind, or a user kind (an int 16 to 255), got %ld", v);
+        return -1;
+    }
+    {
+        PyObject* tn = PyObject_GetAttrString((PyObject*)Py_TYPE(o), "__name__");
+        if (!tn) return -1;
+        PyErr_Format(PyExc_TypeError, "kind: expected ysp.timeline.Kind, or a user kind (an int 16 to 255), got %S", tn);
+        Py_DECREF(tn);
+    }
+    return -1;
 }
 
 /* A channel: an int, or a name given to Timeline(). */
@@ -357,17 +342,25 @@ static int tl_int32(PyObject* x, int32_t* out, const char* what) {
     return 0;
 }
 
-/* cycles: an int, or "forever" (YTL_FOREVER). */
+/* cycles: a count, or math.inf (YTL_FOREVER), as every binding spells
+ * "forever" (docs/bindings.md, "Units"). */
 static int tl_cycles(PyObject* x, int* out) {
-    if (PyUnicode_Check(x)) {
-        char s[16];
-        if (tl_utf8(x, s, sizeof s) < 0) return -1;
-        tl_norm(s);
-        if (strcmp(s, "forever") == 0) { *out = YTL_FOREVER; return 0; }
-        PyErr_SetString(TlArgumentError, "cycles: an int, or \"forever\"");
+    if (PyFloat_Check(x)) {
+        double d = PyFloat_AsDouble(x);
+        if (d > 0 && d * 0.5 == d) { *out = YTL_FOREVER; return 0; }   /* +inf: no isinf() under MinGW's -Wfloat-conversion */
+        PyErr_SetString(TlArgumentError, "cycles: an int >= 0, or math.inf");
         return -1;
     }
-    return tl_int32(x, (int32_t*)out, "cycles");
+    if (!PyLong_Check(x)) {
+        PyObject* tn = PyObject_GetAttrString((PyObject*)Py_TYPE(x), "__name__");
+        if (!tn) return -1;
+        PyErr_Format(PyExc_TypeError, "cycles: expected an int >= 0, or math.inf, got %S", tn);
+        Py_DECREF(tn);
+        return -1;
+    }
+    if (tl_int32(x, (int32_t*)out, "cycles") < 0) return -1;
+    if (*out < 0) { PyErr_SetString(TlArgumentError, "cycles: an int >= 0, or math.inf"); return -1; }
+    return 0;
 }
 
 /* --- events out ------------------------------------------------------------- */
@@ -501,14 +494,9 @@ static int tl_tw_parse(PyObject* kw, int allow, tl_tw* t) {
             if (v != Py_None && tl_truth(v, &t->immediate) < 0) return -1;
         }
         else if (strcmp(s, "overwrite") == 0 && (allow & TW_FIELD)) {
-            if (PyUnicode_Check(v)) {
-                char w[16];
-                if (tl_utf8(v, w, sizeof w) < 0) return -1;
-                tl_norm(w);
-                if (strcmp(w, "all") == 0) t->overwrite = YTL_OVERWRITE_ALL;
-                else if (strcmp(w, "none") == 0) t->overwrite = YTL_OVERWRITE_NONE;
-                else { PyErr_SetString(TlArgumentError, "overwrite: True, False, \"all\" or \"none\""); return -1; }
-            } else if (tl_truth(v, &t->overwrite) < 0) return -1;
+            /* a bool only: a leftover string would be true, and kill */
+            if (!PyBool_Check(v)) { PyErr_SetString(PyExc_TypeError, "overwrite: True or False"); return -1; }
+            t->overwrite = v == Py_True ? YTL_OVERWRITE_ALL : YTL_OVERWRITE_NONE;
         }
         else if (strcmp(s, "on_start") == 0 && (allow & TW_FIELD)) { t->on_start = v; }
         else if (strcmp(s, "on_complete") == 0 && (allow & TW_FIELD)) { t->on_complete = v; }
@@ -669,17 +657,10 @@ static int Timeline_init(PyObject* self, PyObject* args, PyObject* kw) {
     if (!PyArg_ParseTupleAndKeywords(args, kw, "|O$OiiiiO", kwlist, &chans, &initial, &events, &keys, &fields,
                                      &tweens, &leadobj))
         return -1;
-    if (leadobj && leadobj != Py_None) {
-        if (PyUnicode_Check(leadobj)) {
-            char s[16];
-            if (tl_utf8(leadobj, s, sizeof s) < 0) return -1;
-            tl_norm(s);
-            if (strcmp(s, "none") != 0) { PyErr_SetString(TlArgumentError, "lead: a fraction of a period, or \"none\""); return -1; }
-            lead = YTL_LEAD_NONE;
-        } else {
-            lead = PyFloat_AsDouble(leadobj);
-            if (lead == -1.0 && PyErr_Occurred()) return -1;
-        }
+    if (leadobj) {
+        /* a number: LEAD_NONE (-1.0) is never early */
+        lead = PyFloat_AsDouble(leadobj);
+        if (lead == -1.0 && PyErr_Occurred()) return -1;
     }
     if (events < 0 || keys < 0 || fields < 0 || tweens < 0) {
         PyErr_SetString(TlArgumentError, "events, keys, fields and tweens are counts, >= 0");
@@ -959,8 +940,7 @@ static int tl_event_in(TimelineObject* o, PyObject* time, PyObject* kw, ytl_even
         }
         if (strcmp(s, "time") == 0) { if (tl_obj_to_ns(v, "time", &e->time_ns) < 0) return -1; }
         else if (strcmp(s, "kind") == 0) {
-            if (tl_enum(v, KINDS, "kind", &x) < 0) return -1;
-            if (x < 0 || x > 255) { PyErr_SetString(TlArgumentError, "kind: 0 to 255"); return -1; }
+            if (tl_kind(v, &x) < 0) return -1;
             e->kind = (uint8_t)x;
         }
         else if (strcmp(s, "base") == 0) {
@@ -1107,8 +1087,8 @@ static void* tl_keys_in(PyObject* rows, int* n_keys, ytl_key** keys, ytl_curve**
             ytl_curve c;
             if (t && v && tl_obj_to_ns(t, "key time", &k->time_ns) == 0 && tl_float(v, &k->value, "key value") == 0
                 && tl_ease(e, &ease, &c) == 0) {
-                k->ease = (uint8_t)(ease < 0 || ease > 255 ? 255 : ease);
-                if (ease == YTL_EASE_BEZIER && e && (PyTuple_Check(e) || PyList_Check(e))) {
+                k->ease = (uint8_t)ease;
+                if (ease == YTL_EASE_BEZIER) {
                     (*curves)[*n_curves] = c;
                     k->curve = (uint16_t)*n_curves;
                     (*n_curves)++;
@@ -1217,7 +1197,7 @@ static PyObject* Timeline_set_track(PyObject* self, PyObject* args, PyObject* kw
     if ((!rows || rows == Py_None) && (!samples || samples == Py_None))
         return tl_track_done(o, ch, base, NULL, ytl_set_track(&o->box->tl, ch, base, NULL));
     memset(&tr, 0, sizeof tr);
-    if (interp && interp != Py_None && tl_enum(interp, INTERPS, "interp", &iv) < 0) return NULL;
+    if (ysp_penum_arg_opt(&tl_interp_e, interp, "interp", &iv) < 0) return NULL;
     if (tl_s_to_ns(t0, "t0", &tr.t0_ns) < 0 || tl_s_to_ns(period, "period", &tr.period_ns) < 0) return NULL;
     if (rows && rows != Py_None && samples && samples != Py_None) {
         PyErr_SetString(TlArgumentError, "set_track: keys or samples, not both");
@@ -1599,7 +1579,7 @@ static int tl_op_in(TimelineObject* o, PyObject* t, ytl_op* op) {
     memset(op, 0, sizeof *op);
     if (m < 1 || m > 4) { PyErr_SetString(TlArgumentError, "an op is a tuple such as (\"wait\", 0.5)"); return -1; }
     for (i = 0; i < m; i++) if (!(it[i] = PySequence_GetItem(t, i))) goto done;
-    if (tl_enum(it[0], OPS, "op", &kind) < 0) goto done;
+    if (ysp_penum_arg(&tl_op_e, it[0], "op", &kind) < 0) goto done;
     op->op = kind;
     switch (kind) {
     case YTL_OP_ON: case YTL_OP_OFF:
@@ -1719,65 +1699,92 @@ static PyObject* Timeline_get_frames(PyObject* self, void* c) {
 }
 
 static PyMethodDef Timeline_methods[] = {
-    { "close", Timeline_close, METH_NOARGS, "close(): end the use of the timeline; drops callbacks and bindings." },
-    { "__enter__", Timeline_enter, METH_NOARGS, NULL },
-    { "__exit__", Timeline_exit, METH_VARARGS, NULL },
+    { "close", Timeline_close, METH_NOARGS,
+      "close($self, /)\n--\n\nEnd the use of the timeline; drops callbacks and bindings. BusyError while another "
+      "module holds it." },
+    { "__enter__", Timeline_enter, METH_NOARGS, "__enter__($self, /)\n--\n\nThe Timeline itself." },
+    { "__exit__", Timeline_exit, METH_VARARGS, "__exit__($self, /, *args)\n--\n\nclose(); returns None." },
     { "anchor", (PyCFunction)(void(*)(void))Timeline_anchor, METH_VARARGS | METH_KEYWORDS,
-      "anchor(base, rt, bt=0.0): run base with base time bt at RT time rt (seconds). At or before the furthest "
-      "evaluated base time this rewinds: the events from bt on fire again (REWIND)." },
-    { "pause", Timeline_pause, METH_VARARGS, "pause(base, rt): freeze the base at its time at rt." },
-    { "resume", Timeline_resume, METH_VARARGS, "resume(base, rt): run a paused base again from rt." },
-    { "stop", Timeline_stop, METH_VARARGS, "stop(base): nothing on the base fires or writes until an anchor." },
-    { "skip", Timeline_skip, METH_VARARGS, "skip(base, rt, bt) -> int: seek to bt at rt; the events passed over are "
-                                           "marked skipped and never fire. Returns how many." },
-    { "rate", Timeline_rate, METH_VARARGS, "rate(base, rt, num, den=1): from rt on, run the base at num/den." },
-    { "get_rate", Timeline_get_rate, METH_VARARGS, "get_rate(base) -> (num, den)." },
-    { "base_time", Timeline_base_time, METH_VARARGS, "base_time(base, rt) -> seconds, or None when stopped." },
-    { "rt_time", Timeline_rt_time, METH_VARARGS, "rt_time(base, bt) -> the first RT time the running base reaches bt, or None." },
-    { "window", Timeline_window, METH_VARARGS, "window(base, onset, period=0) -> the base time a frame's window reaches, or None." },
-    { "clamped", Timeline_clamped, METH_VARARGS, "clamped(base) -> how many evaluates met a time past 2^62 ns." },
-    { "next_due", Timeline_next_due, METH_NOARGS, "next_due() -> the earliest RT time of a pending event, or None." },
-    { "horizon", Timeline_horizon, METH_VARARGS, "horizon(base) -> the oldest time a rewind replays exactly after a prune, or None." },
+      "anchor($self, /, base, rt, bt=0.0)\n--\n\nRun base with base time bt at RT time rt (seconds). At or before "
+      "the furthest evaluated base time this rewinds: the events from bt on fire again (REWIND)." },
+    { "pause", Timeline_pause, METH_VARARGS, "pause($self, base, rt, /)\n--\n\nFreeze the base at its time at rt." },
+    { "resume", Timeline_resume, METH_VARARGS, "resume($self, base, rt, /)\n--\n\nRun a paused base again from rt." },
+    { "stop", Timeline_stop, METH_VARARGS,
+      "stop($self, base, /)\n--\n\nNothing on the base fires or writes until an anchor." },
+    { "skip", Timeline_skip, METH_VARARGS,
+      "skip($self, base, rt, bt, /)\n--\n\nReturns int: seek to bt at rt; the events passed over are marked "
+      "skipped and never fire. Returns how many." },
+    { "rate", Timeline_rate, METH_VARARGS,
+      "rate($self, base, rt, num, den=1, /)\n--\n\nFrom rt on, run the base at num/den." },
+    { "get_rate", Timeline_get_rate, METH_VARARGS, "get_rate($self, base, /)\n--\n\nReturns (num, den)." },
+    { "base_time", Timeline_base_time, METH_VARARGS,
+      "base_time($self, base, rt, /)\n--\n\nReturns the base time at RT time rt in seconds, or None when stopped." },
+    { "rt_time", Timeline_rt_time, METH_VARARGS,
+      "rt_time($self, base, bt, /)\n--\n\nReturns the first RT time the running base reaches bt, or None." },
+    { "window", Timeline_window, METH_VARARGS,
+      "window($self, base, onset, period=0.0, /)\n--\n\nReturns the base time a frame's window reaches, or None." },
+    { "clamped", Timeline_clamped, METH_VARARGS,
+      "clamped($self, base, /)\n--\n\nReturns how many evaluates met a time past 2^62 ns." },
+    { "next_due", Timeline_next_due, METH_NOARGS,
+      "next_due($self, /)\n--\n\nReturns the earliest RT time of a pending event, or None." },
+    { "horizon", Timeline_horizon, METH_VARARGS,
+      "horizon($self, base, /)\n--\n\nReturns the oldest time a rewind replays exactly after a prune, or None." },
     { "add", (PyCFunction)(void(*)(void))Timeline_add, METH_VARARGS | METH_KEYWORDS,
-      "add(time, kind='mark', *, base=0, target=0, value=0.0, code=0, user=0) -> id. kind: 'mark', 'trigger', "
-      "'onset', 'offset', 'set' or an int (16 to 255 are yours); target is the channel (an int or a name), or "
-      "for a trigger its trigger channel." },
-    { "add_many", Timeline_add_many, METH_O, "add_many([dict, ...]) -> first id: add()'s keywords and time, all or none." },
-    { "remove", Timeline_remove, METH_VARARGS, "remove(id): delete one event." },
-    { "prune", Timeline_prune, METH_VARARGS, "prune(base=ALL_BASES) -> int: delete fired and skipped events; log them first." },
-    { "clear", Timeline_clear, METH_VARARGS, "clear(base=ALL_BASES) -> int: delete every event, track and target tween of the base." },
-    { "events", Timeline_events, METH_VARARGS, "events(base=ALL_BASES) -> [Event]: the storage, the record of where each landed." },
-    { "find", Timeline_find, METH_VARARGS, "find(id) -> Event or None." },
-    { "peek", Timeline_peek, METH_VARARGS, "peek(base, start, end) -> [Event]: the pending events whose RT time is in "
-                                           "[start, end), onset = that RT time; changes nothing (for sound)." },
-    { "set_keys", Timeline_set_keys, METH_VARARGS, "set_keys(channel, base, keys): keys are (time, value) or (time, value, "
-                                                   "ease) rows; an ease may be (x1, y1, x2, y2). [] removes the track." },
+      "add($self, time, /, kind=ysp.timeline.Kind.MARK, **event)\n--\n\nReturns the id. kind: Kind.MARK, TRIGGER, "
+      "ONSET, OFFSET or SET, or a user kind, an int 16 (KIND_USER) to 255; event: base=0, target=0 (the channel, "
+      "an int or a name; for a trigger its trigger channel), value=0.0, code=0, user=0." },
+    { "add_many", Timeline_add_many, METH_O,
+      "add_many($self, events, /)\n--\n\nReturns the first id: each event a dict of add()'s keywords and time, "
+      "all or none." },
+    { "remove", Timeline_remove, METH_VARARGS, "remove($self, id, /)\n--\n\nDelete one event." },
+    { "prune", Timeline_prune, METH_VARARGS,
+      "prune($self, base=-1, /)\n--\n\nReturns int: delete fired and skipped events (base ALL_BASES: every base); "
+      "log them first." },
+    { "clear", Timeline_clear, METH_VARARGS,
+      "clear($self, base=-1, /)\n--\n\nReturns int: delete every event, track and target tween of the base "
+      "(ALL_BASES: every base)." },
+    { "events", Timeline_events, METH_VARARGS,
+      "events($self, base=-1, /)\n--\n\nReturns [Event]: the storage, the record of where each landed." },
+    { "find", Timeline_find, METH_VARARGS, "find($self, id, /)\n--\n\nReturns the Event, or None." },
+    { "peek", Timeline_peek, METH_VARARGS,
+      "peek($self, base, start, end, /)\n--\n\nReturns [Event]: the pending events whose RT time is in [start, end), "
+      "onset = that RT time; changes nothing (for sound)." },
+    { "set_keys", Timeline_set_keys, METH_VARARGS,
+      "set_keys($self, channel, base, keys, /)\n--\n\nKeys are (time, value) or (time, value, ease) rows; an ease "
+      "is an Ease or a Bezier curve (x1, y1, x2, y2). [] removes the track." },
     { "set_track", (PyCFunction)(void(*)(void))Timeline_set_track, METH_VARARGS | METH_KEYWORDS,
-      "set_track(channel, base, *, keys=None, samples=None, t0=0.0, rate=0, interp='linear', period=0.0, repeats=0): "
-      "keys, or samples (float32 buffer or sequence) at `rate` per second from t0; a period repeats it. Neither removes." },
+      "set_track($self, /, channel, base, *, keys=None, samples=None, t0=0.0, rate=0, interp=ysp.timeline.Interp.LINEAR, "
+      "period=0.0, repeats=0)\n--\n\nKeys, or samples (float32 buffer or sequence) at `rate` per second from t0, "
+      "read by interp (an Interp); a period repeats it. Neither removes the track." },
     { "tween", (PyCFunction)(void(*)(void))Timeline_tween, METH_VARARGS | METH_KEYWORDS,
-      "tween(channel, to, *, base=0, duration=0, start=None, delay=0, from_=None, ease=None, cycles=1, yoyo=False, "
-      "keep_velocity=False): a channel tween from 'now' (or start); it takes over from the channel's value there." },
+      "tween($self, channel, to, /, **options)\n--\n\nA channel tween from 'now' (or start); it takes over from the "
+      "channel's value there. options: base=0, duration=0.0, start, delay=0.0, from_, ease (an Ease or "
+      "(x1, y1, x2, y2); left out: LINEAR), cycles=1 (math.inf: forever), yoyo=False, keep_velocity=False." },
     { "seq", (PyCFunction)(void(*)(void))Timeline_seq, METH_VARARGS | METH_KEYWORDS,
-      "seq(base, now=False) -> Seq: a cursor on the base at 0 (or at its 'now')." },
-    { "check_ops", Timeline_check_ops, METH_VARARGS, "check_ops(base, ops): raise as Seq.run(ops) on a new sequence would; changes nothing." },
+      "seq($self, /, base, now=False)\n--\n\nReturns a Seq: a cursor on the base at 0 (or at its 'now')." },
+    { "check_ops", Timeline_check_ops, METH_VARARGS,
+      "check_ops($self, base, ops, /)\n--\n\nRaise as Seq.run(ops) on a new sequence would; changes nothing." },
     { "field", (PyCFunction)(void(*)(void))Timeline_field, METH_VARARGS | METH_KEYWORDS,
-      "field(value=0.0, *, n=0, int=False) -> Field: a value target tweens write, 1 to 4 float32 (or int32) components." },
+      "field($self, /, value=0.0, *, n=0, int=False)\n--\n\nReturns a Field: a value target tweens write, 1 to 4 "
+      "float32 (or int32) components." },
     { "fields", (PyCFunction)(void(*)(void))Timeline_fields, METH_VARARGS | METH_KEYWORDS,
-      "fields(count, value=0.0, *, n=0, int=False) -> [Field]: count fields in adjacent slots, for a stagger." },
-    { "kill", Timeline_kill, METH_O, "kill(field) -> int: kill the field's tweens; it keeps its value." },
-    { "kill_tween", Timeline_kill_tween, METH_VARARGS, "kill_tween(id): kill one target tween." },
-    { "tween_count", Timeline_tween_count, METH_NOARGS, "tween_count() -> (live target tweens, targets)." },
+      "fields($self, /, count, value=0.0, *, n=0, int=False)\n--\n\nReturns [Field]: count fields in adjacent "
+      "slots, for a stagger." },
+    { "kill", Timeline_kill, METH_O, "kill($self, field, /)\n--\n\nReturns int: kill the field's tweens; it keeps its value." },
+    { "kill_tween", Timeline_kill_tween, METH_VARARGS, "kill_tween($self, id, /)\n--\n\nKill one target tween." },
+    { "tween_count", Timeline_tween_count, METH_NOARGS,
+      "tween_count($self, /)\n--\n\nReturns (live target tweens, targets)." },
     { "evaluate", Timeline_evaluate, METH_VARARGS,
-      "evaluate(onset, period=0.0, index=None) -> (Event, ...): the frame at its predicted onset (seconds). Fills "
-      "values and field_values, applies bind(), and returns the events that fired, in RT order. index defaults to "
-      "the count of evaluates so far." },
-    { "value", Timeline_value, METH_O, "value(channel) -> float." },
-    { "channel", Timeline_channel, METH_O, "channel(name) -> its index." },
+      "evaluate($self, onset, period=0.0, index=None, /)\n--\n\nReturns (Event, ...): the frame at its predicted "
+      "onset (seconds). Fills values and field_values, applies bind(), and returns the events that fired, in RT "
+      "order. index defaults to the count of evaluates so far." },
+    { "value", Timeline_value, METH_O, "value($self, channel, /)\n--\n\nReturns the channel's value (float)." },
+    { "channel", Timeline_channel, METH_O, "channel($self, name, /)\n--\n\nReturns the channel's index." },
     { "bind", (PyCFunction)(void(*)(void))Timeline_bind, METH_VARARGS | METH_KEYWORDS,
-      "bind(obj, attr, source, component=-1): after each evaluate, setattr(obj, attr, value of source), a channel "
-      "or a Field (a tuple when it has several components, unless component is given)." },
-    { "unbind", Timeline_unbind, METH_VARARGS, "unbind(obj=None) -> int: drop the bindings of obj, or all." },
+      "bind($self, /, obj, attr, source, component=-1)\n--\n\nAfter each evaluate, setattr(obj, attr, value of "
+      "source), a channel or a Field (a tuple when it has several components, unless component is given)." },
+    { "unbind", Timeline_unbind, METH_VARARGS,
+      "unbind($self, obj=None, /)\n--\n\nReturns int: drop the bindings of obj, or all." },
     { NULL }
 };
 
@@ -1785,7 +1792,7 @@ static PyGetSetDef Timeline_getset[] = {
     { "values", Timeline_get_values, NULL, "memoryview of float32: the channel values, written by evaluate()", NULL },
     { "field_values", Timeline_get_field_values, NULL, "memoryview of float32: 4 words per field slot, in slot order", NULL },
     { "channels", Timeline_get_channels, NULL, "the channel names, or their count", NULL },
-    { "lead", Timeline_get_lead, NULL, "the lead in use: 0.5 by default, 0 for 'none'", NULL },
+    { "lead", Timeline_get_lead, NULL, "the lead in use: 0.5 by default, 0 for LEAD_NONE", NULL },
     { "error", Timeline_get_error, NULL, "the message of the last failure", NULL },
     { "is_open", Timeline_get_is_open, NULL, "False after close()", NULL },
     { "frames", Timeline_get_frames, NULL, "the next default frame index", NULL },
@@ -1798,9 +1805,9 @@ static PyType_Slot Timeline_slots[] = {
     { Py_tp_traverse, (void*)Timeline_traverse }, { Py_tp_clear, (void*)Timeline_clear_refs },
     { Py_tp_methods, Timeline_methods }, { Py_tp_getset, Timeline_getset }, { Py_tp_new, (void*)PyType_GenericNew },
     { Py_tp_doc, (void*)"Timeline(channels=0, *, initial=None, events=1024, keys=1024, fields=64, tweens=256, "
-                        "lead=0.0): one ytl_timeline. channels is a count or a list of names; events, keys, fields "
-                        "and tweens size the pools; lead is the fraction of a period an event may land early "
-                        "(0: half a frame; 'none': never early). Times are seconds." },
+                        "lead=0.0)\n--\n\nOne ytl_timeline. channels is a count or a list of names; events, keys, "
+                        "fields and tweens size the pools; lead is the fraction of a period an event may land early "
+                        "(0: half a frame; LEAD_NONE: never early). Times are seconds." },
     { 0, NULL }
 };
 static PyType_Spec Timeline_spec = { "ysp.timeline.Timeline", sizeof(TimelineObject), 0,
@@ -2143,33 +2150,44 @@ static PyObject* Seq_get_ps_ns(PyObject* self, void* c) { (void)c; return PyLong
 static PyObject* Seq_get_pe_ns(PyObject* self, void* c) { (void)c; return PyLong_FromLongLong(SEQ_OF(self)->q.prev_end); }
 static PyObject* Seq_get_base(PyObject* self, void* c) { (void)c; return PyLong_FromLong(SEQ_OF(self)->q.base); }
 static PyObject* Seq_get_last_id(PyObject* self, void* c) { (void)c; return PyLong_FromLong(SEQ_OF(self)->last_id); }
-static PyObject* Seq_get_error(PyObject* self, void* c) { (void)c; return PyLong_FromLong(SEQ_OF(self)->q.err); }
+static PyObject* Seq_get_error(PyObject* self, void* c) { (void)c; return ysp_penum_out(&tl_err_e, SEQ_OF(self)->q.err); }
 
 static PyMethodDef Seq_methods[] = {
-    { "on", Seq_on, METH_O, "on(channel): ONSET at the cursor (the channel becomes 1)." },
-    { "off", Seq_off, METH_O, "off(channel): OFFSET at the cursor (0)." },
+    { "on", Seq_on, METH_O, "on($self, channel, /)\n--\n\nONSET at the cursor (the channel becomes 1)." },
+    { "off", Seq_off, METH_O, "off($self, channel, /)\n--\n\nOFFSET at the cursor (0)." },
     { "set", (PyCFunction)(void(*)(void))Seq_set, METH_VARARGS | METH_KEYWORDS,
-      "set(target, value): a SET event on a channel, or a Field's set (gsap .set()), which lands where an event lands." },
-    { "trigger", (PyCFunction)(void(*)(void))Seq_trigger, METH_VARARGS | METH_KEYWORDS, "trigger(code, ch=0): a TRIGGER at the cursor." },
-    { "mark", (PyCFunction)(void(*)(void))Seq_mark, METH_VARARGS | METH_KEYWORDS, "mark(code, user=0): a MARK at the cursor." },
-    { "wait", Seq_wait, METH_O, "wait(dt): move the cursor dt seconds on (gsap \"+=dt\")." },
-    { "at", Seq_at, METH_O, "at(t): move the cursor to base time t (a label is a saved Seq.t)." },
+      "set($self, target, value, /, **options)\n--\n\nA SET event on a channel, or a Field's set (gsap .set()), "
+      "which lands where an event lands. A channel's set takes no options." },
+    { "trigger", (PyCFunction)(void(*)(void))Seq_trigger, METH_VARARGS | METH_KEYWORDS,
+      "trigger($self, /, code, ch=0)\n--\n\nA TRIGGER at the cursor." },
+    { "mark", (PyCFunction)(void(*)(void))Seq_mark, METH_VARARGS | METH_KEYWORDS,
+      "mark($self, /, code, user=0)\n--\n\nA MARK at the cursor." },
+    { "wait", Seq_wait, METH_O, "wait($self, dt, /)\n--\n\nMove the cursor dt seconds on (gsap \"+=dt\")." },
+    { "at", Seq_at, METH_O, "at($self, t, /)\n--\n\nMove the cursor to base time t (a label is a saved Seq.t)." },
     { "to", (PyCFunction)(void(*)(void))Seq_to, METH_VARARGS | METH_KEYWORDS,
-      "to(target, value, *, duration=0, delay=0, ease=None, from_=None, cycles=1, yoyo=False, keep_velocity=False, "
-      "[Field only:] immediate=None, overwrite=False, on_start=None, on_complete=None, user=0, stagger=0): a tween "
-      "from the cursor (gsap .to(target, vars, \"<\")); the cursor stays. target: a channel, a Field or a list from "
-      "Timeline.fields()." },
-    { "then", (PyCFunction)(void(*)(void))Seq_then, METH_VARARGS | METH_KEYWORDS, "then(target, value, **options): to(), and the cursor moves to its end." },
+      "to($self, target, value, /, **options)\n--\n\nA tween from the cursor (gsap .to(target, vars, \"<\")); the "
+      "cursor stays. target: a channel, a Field or a list from Timeline.fields(). options: duration=0.0, "
+      "delay=0.0, ease (an Ease or (x1, y1, x2, y2); left out: LINEAR), from_, cycles=1 (math.inf: forever), "
+      "yoyo=False, keep_velocity=False; for a Field also immediate, overwrite=False (True kills the field's other "
+      "tweens), on_start, on_complete, user=0, stagger=0.0." },
+    { "then", (PyCFunction)(void(*)(void))Seq_then, METH_VARARGS | METH_KEYWORDS,
+      "then($self, target, value, /, **options)\n--\n\nto(), and the cursor moves to its end." },
     { "from_", (PyCFunction)(void(*)(void))Seq_from, METH_VARARGS | METH_KEYWORDS,
-      "from_(field, value, **options): gsap.from(): from value to the field's value at the start, showing value until then." },
-    { "from_to", (PyCFunction)(void(*)(void))Seq_from_to, METH_VARARGS | METH_KEYWORDS, "from_to(target, a, b, **options): gsap.fromTo()." },
+      "from_($self, target, value, /, **options)\n--\n\ngsap.from(): from value to the field's value at the start, "
+      "showing value until then." },
+    { "from_to", (PyCFunction)(void(*)(void))Seq_from_to, METH_VARARGS | METH_KEYWORDS,
+      "from_to($self, target, a, b, /, **options)\n--\n\ngsap.fromTo(): from a to b." },
     { "keyframes", (PyCFunction)(void(*)(void))Seq_keyframes, METH_VARARGS | METH_KEYWORDS,
-      "keyframes(channel, values, offsets, ease=None): values[i] at the cursor + offsets[i] (seconds, rising)." },
-    { "on_n", Seq_on_n, METH_VARARGS, "on_n(channels, stagger=0.0): ONSET on each, stagger seconds apart, all or none." },
-    { "run", Seq_run, METH_O, "run(ops): an op table, all or none: (\"on\", ch), (\"off\", ch), (\"set\", ch, v), "
-                              "(\"trigger\", code[, ch]), (\"mark\", code[, user]), (\"wait\", dt), (\"at\", t), "
-                              "(\"to\" | \"then\", ch, value[, options dict])." },
-    { "cancel", Seq_cancel, METH_NOARGS, "cancel() -> int: delete what the sequence added; the sequence does nothing more." },
+      "keyframes($self, /, channel, values, offsets, ease=ysp.timeline.Ease.LINEAR)\n--\n\nvalues[i] at the cursor "
+      "+ offsets[i] (seconds, rising); ease is an Ease or (x1, y1, x2, y2)." },
+    { "on_n", Seq_on_n, METH_VARARGS,
+      "on_n($self, channels, stagger=0.0, /)\n--\n\nONSET on each, stagger seconds apart, all or none." },
+    { "run", Seq_run, METH_O,
+      "run($self, ops, /)\n--\n\nAn op table, all or none: (Op.ON, ch), (Op.OFF, ch), (Op.SET_VALUE, ch, v), "
+      "(Op.TRIGGER, code[, ch]), (Op.MARK, code[, user]), (Op.WAIT, dt), (Op.AT, t), (Op.TO or Op.THEN, ch, "
+      "value[, options dict])." },
+    { "cancel", Seq_cancel, METH_NOARGS,
+      "cancel($self, /)\n--\n\nReturns int: delete what the sequence added; the sequence does nothing more." },
     { NULL }
 };
 
@@ -2182,7 +2200,7 @@ static PyGetSetDef Seq_getset[] = {
     { "prev_end_ns", Seq_get_pe_ns, NULL, "prev_end, exact ns", NULL },
     { "base", Seq_get_base, NULL, "the base", NULL },
     { "last_id", Seq_get_last_id, NULL, "the id of the last field tween, for kill_tween(); -1 before one", NULL },
-    { "error", Seq_get_error, NULL, "0, or the sticky error code", NULL },
+    { "error", Seq_get_error, NULL, "ErrorCode.OK, or the sticky error's code", NULL },
     { NULL }
 };
 
@@ -2296,9 +2314,9 @@ static PyObject* Field_float(PyObject* self) {
 }
 
 static PyMethodDef Field_methods[] = {
-    { "kill", Field_kill, METH_NOARGS, "kill() -> int: kill this field's tweens (gsap.killTweensOf)." },
-    { "free", Field_free, METH_NOARGS, "free(): kill its tweens and give its slot back; the Timeline keeps a field "
-                                       "until this or close()." },
+    { "kill", Field_kill, METH_NOARGS, "kill($self, /)\n--\n\nReturns int: kill this field's tweens (gsap.killTweensOf)." },
+    { "free", Field_free, METH_NOARGS,
+      "free($self, /)\n--\n\nKill its tweens and give its slot back; the Timeline keeps a field until this or close()." },
     { NULL }
 };
 static PyGetSetDef Field_getset[] = {
@@ -2326,7 +2344,7 @@ static PyObject* mod_version(PyObject* m, PyObject* unused) {
 }
 
 static PyMethodDef module_methods[] = {
-    { "version", mod_version, METH_NOARGS, "version() -> the header's version string." },
+    { "version", mod_version, METH_NOARGS, "version($module, /)\n--\n\nReturns the header's version string." },
     { NULL }
 };
 
@@ -2357,21 +2375,21 @@ PyMODINIT_FUNC PyInit_timeline(void) {
     PyObject *m, *coll, *nt, *a, *k, *base2;
     int i;
     static const struct { const char* name; long v; } consts[] = {
+        /* counts and a base's numbers, not sets: they stay ints */
         { "BASE_RT", YTL_BASE_RT }, { "ALL_BASES", YTL_ALL_BASES }, { "MAX_BASES", YTL_MAX_BASES },
-        { "MAX_CHANNELS", YTL_MAX_CHANNELS }, { "FOREVER", YTL_FOREVER },
-        { "MARK", YTL_MARK }, { "TRIGGER", YTL_TRIGGER }, { "ONSET", YTL_ONSET }, { "OFFSET", YTL_OFFSET },
-        { "SET", YTL_SET }, { "CALL_START", YTL_CALL_START }, { "CALL_COMPLETE", YTL_CALL_COMPLETE },
-        { "TARGET_SET", YTL_TARGET_SET }, { "KIND_USER", YTL_KIND_USER },
-        { "EV_FIRED", YTL_EV_FIRED }, { "EV_LATE", YTL_EV_LATE }, { "EV_SKIPPED", YTL_EV_SKIPPED },
-        { "EASE_LINEAR", YTL_EASE_LINEAR }, { "EASE_STEP", YTL_EASE_STEP }, { "EASE_COSINE", YTL_EASE_COSINE },
-        { "EASE_QUAD_IN", YTL_EASE_QUAD_IN }, { "EASE_QUAD_OUT", YTL_EASE_QUAD_OUT }, { "EASE_LOG", YTL_EASE_LOG },
-        { "EASE_BEZIER", YTL_EASE_BEZIER }, { "EASE_QUAD_IN_OUT", YTL_EASE_QUAD_IN_OUT },
-        { "EASE_CUBIC_IN", YTL_EASE_CUBIC_IN }, { "EASE_CUBIC_OUT", YTL_EASE_CUBIC_OUT },
-        { "EASE_CUBIC_IN_OUT", YTL_EASE_CUBIC_IN_OUT },
-        { "INTERP_LINEAR", YTL_INTERP_LINEAR }, { "INTERP_STEP", YTL_INTERP_STEP }, { "INTERP_CUBIC", YTL_INTERP_CUBIC },
+        { "MAX_CHANNELS", YTL_MAX_CHANNELS }, { "KIND_USER", YTL_KIND_USER },
     };
+    static const ysp_enum* const sets[] = { &ytb_e_ease, &ytb_e_interp, &ytb_e_kind, &ytb_e_flag, &ytb_e_op, &ytb_e_err };
+    ysp_penum* const pens[] = { &tl_ease_e, &tl_interp_e, &tl_kind_e, &tl_flag_e, &tl_op_e, &tl_err_e };
     m = PyModule_Create(&ysp_timeline_module);
     if (!m) return NULL;
+    {
+        PyObject* enum_mod = PyImport_ImportModule("enum");
+        if (!enum_mod) goto fail;
+        for (i = 0; i < (int)(sizeof sets / sizeof sets[0]); i++)
+            if (ysp_penum_init(pens[i], sets[i], m, "ysp.timeline", enum_mod) < 0) { Py_DECREF(enum_mod); goto fail; }
+        Py_DECREF(enum_mod);
+    }
     if (!(TimelineType = tl_add_type(m, &Timeline_spec, "Timeline"))) goto fail;
     if (!(SeqType = tl_add_type(m, &Seq_spec, "Seq"))) goto fail;
     if (!(FieldType = tl_add_type(m, &Field_spec, "Field"))) goto fail;

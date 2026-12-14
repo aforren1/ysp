@@ -1,4 +1,4 @@
-"""Tests for ysp.rdk: the binding regenerates ysp/yrdk.h's fields bit for bit.
+"""Tests for ysp.rdk: the binding regenerates ysp/rdk.h's fields bit for bit.
 
 tests/adapt/rdk_test.c checks the header itself. Here: the 8 golden
 digests (the same numbers as the C test and tests/compare/rdk_ref.py), a
@@ -56,23 +56,23 @@ VARY_C, VARY_DIR, VARY_SPEED = 1, 2, 4
 GOLDEN = [
     ("same_dir_circle", dict(w=10, count=200, coherence=0.3125, direction=30, speed=7.5),
      1, 50, -1, 0, 240, 0x46C7ADD13BEA5555),
-    ("wn", dict(algorithm="WN", w=8, density=2.5, coherence=0.25, direction=200, speed=6),
+    ("wn", dict(algorithm=yrdk.Algorithm.WN, w=8, density=2.5, coherence=0.25, direction=200, speed=6),
      2, -1, -1, 0, 240, 0xAB0C3CE3AD1B3C70),
-    ("mn_frames", dict(algorithm="MN", w=12, count=100, coherence=0.5, direction=45, speed=10,
-                       clock="frames", frame_period=s(P), lifetime_frames=6),
+    ("mn_frames", dict(algorithm=yrdk.Algorithm.MN, w=12, count=100, coherence=0.5, direction=45, speed=10,
+                       clock=yrdk.Clock.FRAMES, frame_period=s(P), lifetime_frames=6),
      3, 70, -1, 0, 300, 0x890DE1AB1D616C84),
-    ("ll", dict(algorithm="LL", w=9, count=90, coherence=0.6875, direction=-30, speed=4),
+    ("ll", dict(algorithm=yrdk.Algorithm.LL, w=9, count=90, coherence=0.6875, direction=-30, speed=4),
      4, -1, -1, 0, 300, 0x9FE3C4CA6FE8ED6D),
-    ("bm_rect", dict(algorithm="BM", aperture="rect", w=12, h=5, count=150, coherence=0.4375, direction=100,
+    ("bm_rect", dict(algorithm=yrdk.Algorithm.BM, aperture=yrdk.Aperture.RECT, w=12, h=5, count=150, coherence=0.4375, direction=100,
                      speed=9, stream=7),
      5, -1, 120, 0, 240, 0x34079EB0FE076C8F),
-    ("replot_life", dict(signal="different", noise="position", edge="replot", w=10, count=120, lifetime=0.25,
+    ("replot_life", dict(signal=yrdk.Signal.DIFFERENT, noise=yrdk.Noise.POSITION, edge=yrdk.Edge.REPLOT, w=10, count=120, lifetime=0.25,
                          coherence=0.5, speed=12),
      6, -1, -1, VARY_C, 240, 0xD4F6228848132C60),
-    ("walk_rect_life", dict(select="bernoulli", noise="walk", aperture="rect", w=7, h=11, edge="replot",
+    ("walk_rect_life", dict(select=yrdk.Select.BERNOULLI, noise=yrdk.Noise.WALK, aperture=yrdk.Aperture.RECT, w=7, h=11, edge=yrdk.Edge.REPLOT,
                             lifetime_frames=5, frame_period=s(P), count=80, coherence=0.375, speed=5),
      7, -1, -1, VARY_DIR | VARY_SPEED, 300, 0xEB8733EF39ECA7DA),
-    ("stall_circle", dict(signal="different", w=6, count=64, lifetime=1.3, coherence=0.5, direction=77.25,
+    ("stall_circle", dict(signal=yrdk.Signal.DIFFERENT, w=6, count=64, lifetime=1.3, coherence=0.5, direction=77.25,
                           speed=3.25),
      0xDEADBEEFCAFEF00D, 40, 60, 0, 200, 0x1749463C5A7DD3E8),
 ]
@@ -127,7 +127,7 @@ def test_golden_digest_by_replay(g):
 
 # --- a trial logged by C --------------------------------------------------------
 
-C_DESC = dict(algorithm="LL", aperture="rect", w=8, h=6, count=60, lifetime=0.3, coherence=0.5, speed=4)
+C_DESC = dict(algorithm=yrdk.Algorithm.LL, aperture=yrdk.Aperture.RECT, w=8, h=6, count=60, lifetime=0.3, coherence=0.5, speed=4)
 
 
 def load_c_trial():
@@ -190,10 +190,10 @@ def test_c_trial_replays_to_identical_arrays():
 
 # --- frozen noise ---------------------------------------------------------------
 
-@pytest.mark.parametrize("noise", ["position", "walk", "direction"])
+@pytest.mark.parametrize("noise", [yrdk.Noise.POSITION, yrdk.Noise.WALK, yrdk.Noise.DIRECTION])
 def test_frozen_noise_across_coherence(noise):
-    a = yrdk.Field(w=10, count=500, signal="different", noise=noise, coherence=0.2, speed=3, direction=10)
-    b = yrdk.Field(w=10, count=500, signal="different", noise=noise, coherence=0.55, speed=3, direction=10)
+    a = yrdk.Field(w=10, count=500, signal=yrdk.Signal.DIFFERENT, noise=noise, coherence=0.2, speed=3, direction=10)
+    b = yrdk.Field(w=10, count=500, signal=yrdk.Signal.DIFFERENT, noise=noise, coherence=0.55, speed=3, direction=10)
     steps = [(s(T0 + k * P), 0.0, 10.0, 3.0) for k in range(1, 201)]
     sa = [(t, 0.2, d, s) for t, _, d, s in steps]
     sb = [(t, 0.55, d, s) for t, _, d, s in steps]
@@ -202,7 +202,7 @@ def test_frozen_noise_across_coherence(noise):
     assert not np.any(ga & ~gb), "the signal set at 0.2 must be inside the one at 0.55"
     both_noise = (ga == 0) & (gb == 0)
     assert both_noise.sum() > 10000
-    if noise == "position":
+    if noise == yrdk.Noise.POSITION:
         assert np.array_equal(xa[both_noise].view(np.uint32), xb[both_noise].view(np.uint32))
     else:
         assert np.array_equal(da[both_noise].view(np.uint32), db[both_noise].view(np.uint32))
@@ -211,7 +211,7 @@ def test_frozen_noise_across_coherence(noise):
 # --- snapshots, outputs, refusals -----------------------------------------------
 
 def test_snapshot_restore():
-    f = yrdk.Field(algorithm="WN", w=8, count=100, coherence=0.5, speed=5, lifetime=0.3)
+    f = yrdk.Field(algorithm=yrdk.Algorithm.WN, w=8, count=100, coherence=0.5, speed=5, lifetime=0.3)
     f.start(7, s(T0))
     for k in range(1, 31):
         f.update(s(T0 + k * P))
@@ -219,7 +219,7 @@ def test_snapshot_restore():
     for k in range(31, 91):
         f.update(s(T0 + k * P))
     want, want_xy = f.digest(), f.xy()
-    g = yrdk.Field(algorithm="WN", w=8, count=100, coherence=0.5, speed=5, lifetime=0.3)
+    g = yrdk.Field(algorithm=yrdk.Algorithm.WN, w=8, count=100, coherence=0.5, speed=5, lifetime=0.3)
     g.restore(snap)
     for k in range(31, 91):
         g.update(s(T0 + k * P))
@@ -239,14 +239,14 @@ def test_outputs():
     assert d.shape == a.shape == (50,) and d.dtype == a.dtype == np.float32
     assert sg.dtype == e.dtype == np.uint8
     assert int(sg.sum()) == 25
-    assert np.all(sg == (e & yrdk.EV_SIGNAL))
+    assert np.all(sg == (e & yrdk.Event.SIGNAL))
     assert np.allclose(d[sg == 1], 315.0)
     assert np.all((a >= 0) & (a <= 0.5 + 1e-6))
     assert np.all(np.hypot(xy[:, 0], xy[:, 1]) <= 5.0 + 1e-5)
     assert f.n == 50 and f.total == 50
     assert f.last.ns == T0 + 20 * P and f.last.t == s(T0 + 20 * P) and f.last.set == 0
     assert f.stats["updates"] == 20
-    m = yrdk.Field(algorithm=yrdk.MN, w=10, count=30)
+    m = yrdk.Field(algorithm=yrdk.Algorithm.MN, w=10, count=30)
     assert m.n == 30 and m.total == 90
 
 
@@ -254,9 +254,7 @@ def test_refusals():
     with pytest.raises(yrdk.ArgumentError, match="w"):
         yrdk.Field(count=10)
     with pytest.raises(yrdk.ArgumentError, match="preset"):
-        yrdk.Field(algorithm="MN", noise="walk", w=10, count=10)
-    with pytest.raises(yrdk.ArgumentError, match="noise"):
-        yrdk.Field(noise="sideways", w=10, count=10)
+        yrdk.Field(algorithm=yrdk.Algorithm.MN, noise=yrdk.Noise.WALK, w=10, count=10)
     f = yrdk.Field(w=10, count=10)
     with pytest.raises(yrdk.OrderError):
         f.update(0)
@@ -264,6 +262,65 @@ def test_refusals():
     with pytest.raises(yrdk.OrderError):
         f.update(s(99))
     assert f.update(s(100)) == 10
+
+
+# --- one way: enums (docs/bindings.md, "One way: enums") -----------------------
+
+def test_classes():
+    import enum
+    want = {
+        yrdk.Algorithm: [("CUSTOM", 0), ("WN", 1), ("MN", 2), ("LL", 3), ("BM", 4)],
+        yrdk.Aperture: [("CIRCLE", 0), ("RECT", 1)],
+        yrdk.Signal: [("SAME", 0), ("DIFFERENT", 1), ("LEAST_RECENT", 2)],
+        yrdk.Select: [("EXACT", 0), ("BERNOULLI", 1)],
+        yrdk.Noise: [("DIRECTION", 0), ("POSITION", 1), ("WALK", 2)],
+        yrdk.Edge: [("WRAP", 0), ("REPLOT", 1)],
+        yrdk.Clock: [("ONSET", 0), ("FRAMES", 1)],
+        yrdk.Event: [("SIGNAL", 1), ("WRAPPED", 2), ("PLACED", 4)],
+    }
+    for c, members in want.items():
+        assert c.__module__ == "ysp.rdk" and c.__doc__
+        assert issubclass(c, enum.IntFlag if c is yrdk.Event else enum.IntEnum)
+        assert [(m.name, int(m)) for m in c] == members
+
+
+def test_enum_arguments_take_members_only():
+    # a name, a bare int, a bool, None or another class's member: TypeError
+    # naming the class
+    for bad in ("MN", "mn", 2, True, None, yrdk.Noise.WALK):
+        with pytest.raises(TypeError, match=r"algorithm: expected ysp\.rdk\.Algorithm"):
+            yrdk.Field(algorithm=bad, w=10, count=10)
+    for field, cls in (("aperture", "Aperture"), ("signal", "Signal"), ("select", "Select"), ("noise", "Noise"),
+                       ("edge", "Edge"), ("clock", "Clock")):
+        with pytest.raises(TypeError, match=rf"{field}: expected ysp\.rdk\.{cls}, got int"):
+            yrdk.Field(w=10, count=10, **{field: 0})
+    # the same field from a member, and from leaving the argument out
+    a = yrdk.Field(w=10, count=10, aperture=yrdk.Aperture.CIRCLE, edge=yrdk.Edge.WRAP)
+    b = yrdk.Field(w=10, count=10)
+    for x in (a, b):
+        x.start(3, 1.0)
+        x.update(1.02)
+    assert a.digest() == b.digest()
+
+
+def test_events_compare_with_event():
+    f = yrdk.Field(w=10, count=50, coherence=0.5, speed=40, lifetime=0.05)
+    f.start(4, 1.0)
+    for k in range(1, 30):
+        f.update(1.0 + k / 60)
+    e = f.events()
+    assert e.dtype == np.uint8   # a numeric array stays numbers
+    every = yrdk.Event.SIGNAL | yrdk.Event.WRAPPED | yrdk.Event.PLACED
+    assert np.all((e & every) == e)
+    assert np.any(e & yrdk.Event.PLACED) and np.any(e & yrdk.Event.WRAPPED)
+    # an element reads back as a member set
+    assert yrdk.Event(int(e.max())) & every == int(e.max())
+
+
+def test_no_flat_constants():
+    public = sorted(n for n in vars(yrdk) if not n.startswith("_"))
+    assert public == ["Algorithm", "Aperture", "ArgumentError", "Clock", "Edge", "Error", "Event", "Field", "Noise",
+                      "OrderError", "Select", "Signal", "Step", "angle", "philox", "sincos", "version"]
 
 
 # --- seconds ------------------------------------------------------------------
@@ -296,8 +353,8 @@ def test_seconds_in_ns_out_exact():
             bad.append((ns, f.last.ns))
     assert not bad, bad[:5]
     # frame_period crosses the same way: 0.016666667 s is 16,666,667 ns
-    g = yrdk.Field(w=10, count=10, clock="frames", frame_period=s(P), lifetime_frames=18)
-    h = yrdk.Field(w=10, count=10, clock="frames", frame_period=0.016666667, lifetime_frames=18)
+    g = yrdk.Field(w=10, count=10, clock=yrdk.Clock.FRAMES, frame_period=s(P), lifetime_frames=18)
+    h = yrdk.Field(w=10, count=10, clock=yrdk.Clock.FRAMES, frame_period=0.016666667, lifetime_frames=18)
     for x in (g, h):
         x.start(5, s(T0))
         for k in range(1, 40):
@@ -309,7 +366,7 @@ def test_logged_trial_replays_through_seconds():
     # a live run in seconds, its Field.last log, and the replay from it: the
     # same digest and positions, near 1e14 ns as near 1e9 ns
     for base in (T0, 10**14 + 12345):
-        f = yrdk.Field(algorithm="WN", w=8, count=100, coherence=0.5, speed=5, lifetime=0.3)
+        f = yrdk.Field(algorithm=yrdk.Algorithm.WN, w=8, count=100, coherence=0.5, speed=5, lifetime=0.3)
         f.start(11, s(base))
         log = []
         for k in range(1, 121):
@@ -317,7 +374,7 @@ def test_logged_trial_replays_through_seconds():
             f.update(s(base + k * P + (k * 7919) % 101))
             log.append(f.last)
         want, want_xy = f.digest(), f.xy()
-        g = yrdk.Field(algorithm="WN", w=8, count=100, coherence=0.5, speed=5, lifetime=0.3)
+        g = yrdk.Field(algorithm=yrdk.Algorithm.WN, w=8, count=100, coherence=0.5, speed=5, lifetime=0.3)
         xy, _, _ = g.trajectory(11, s(base), log)
         assert g.digest() == want
         assert np.array_equal(xy[-1].view(np.uint32), want_xy.view(np.uint32))
@@ -338,6 +395,6 @@ def test_seconds_refusals():
     with pytest.raises(yrdk.ArgumentError, match="ns / 1e9"):
         f.replay(1, 1.0, [(1.5, 0.5, 0.0, 1.0, 0, 1_500_000_001)])
     with pytest.raises(yrdk.ArgumentError, match="frame_period"):
-        yrdk.Field(w=10, count=10, clock="frames", frame_period=-0.01)
+        yrdk.Field(w=10, count=10, clock=yrdk.Clock.FRAMES, frame_period=-0.01)
     with pytest.raises(TypeError):
         yrdk.Field(w=10, count=10, frame_ns=P)

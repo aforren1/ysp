@@ -197,10 +197,11 @@ def run_ysp(method, rep, args):
     field = Field(args.pheno, args.beta)
     u = stream(args.seed, rep, args.trials)
     init, _ = sobol_init(rep)
-    g = yaep.GP(lo=list(LO), hi=list(HI), intensity_dim=1, kernel=yaep.KERNEL_RBF,
-              acq=method, target_p=TARGET_P, grid=list(args.grid), n_init=N_INIT,
+    # the command line's names to members at the binding (one way: enums)
+    g = yaep.GP(lo=list(LO), hi=list(HI), intensity_dim=1, kernel=yaep.Kernel.RBF,
+              acq=yaep.Acq[method.upper()], target_p=TARGET_P, grid=list(args.grid), n_init=N_INIT,
               fit=True, fit_every=args.fit_every, stop_trials=args.trials,
-              max_trials=args.trials, refine_steps=args.refine, model=args.model)
+              max_trials=args.trials, refine_steps=args.refine, model=yaep.Model[args.model.upper()])
     rows, spent, numeric = [], 0.0, 0
     for t in range(args.trials):
         t0 = time.perf_counter()
@@ -322,7 +323,7 @@ def same_sequence(source, rep, args):
     # adaptive protocol, replayed as they were answered.
     import ysp.aep as yaep
     init, _ = sobol_init(rep)
-    g = yaep.GP(lo=list(LO), hi=list(HI), intensity_dim=1, acq="lse",
+    g = yaep.GP(lo=list(LO), hi=list(HI), intensity_dim=1, acq=yaep.Acq.LSE,
               target_p=TARGET_P, grid=list(args.grid), n_init=N_INIT, fit=True,
               fit_every=args.fit_every, stop_trials=args.trials,
               max_trials=args.trials, refine_steps=2)

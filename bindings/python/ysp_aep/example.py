@@ -36,7 +36,7 @@ def observe(x, u):
 DESC = dict(
     lo=[0.0, 0.0], hi=[1.0, 1.0],   # context, intensity
     intensity_dim=1,
-    acq=yaep.ACQ_EAVC,                # look-ahead level set
+    acq=yaep.Acq.EAVC,                # look-ahead level set
     target_p=0.75,
     grid=[15, 25],                  # 375 candidates
     n_init=8,                       # Halton trials first
@@ -80,7 +80,7 @@ def frame_loop():
     frame = 1.0 / 60.0
     late = 0
     with yaep.Async(g, context=[0.5], fit_in_idle=True, below_normal=True) as a:
-        print(f"async: thread policy {a.policy}")
+        print(f"async: thread policy {a.policy.name}")   # a ysp.rt.Policy
         _, snap = a.poll()                      # seq 0: the first stimulus
         while not snap.done:
             x = snap.x

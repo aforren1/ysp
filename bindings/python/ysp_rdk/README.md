@@ -1,6 +1,6 @@
 # ysp.rdk Python binding
 
-A CPython extension for the [ysp/yrdk.h](../../../include/ysp/yrdk.h) single-header
+A CPython extension for the [ysp/rdk.h](../../../include/ysp/rdk.h) single-header
 library: random dot kinematograms whose dots regenerate bit for bit from
 a seed and the logged inputs of each update. Use it in an analysis to get
 back the exact dots a participant saw, for reverse correlation, motion
@@ -10,7 +10,7 @@ the rig (C, MSVC) and the analysis (Python, any platform) compute the same
 bits.
 
 The extension uses the **Limited API / stable ABI**
-(`Py_LIMITED_API = 0x030A0000`), so one `ysp/yrdk.abi3.so` works on
+(`Py_LIMITED_API = 0x030A0000`), so one `ysp/rdk.abi3.so` works on
 CPython 3.10 and later. It needs NumPy at run time: the outputs are NumPy
 arrays (`numpy.frombuffer` over bytes that the C code fills, with no
 Python work per dot).
@@ -28,15 +28,43 @@ From this directory:
 uv pip install .                    # build and install an abi3 wheel
 ```
 
-In a development tree, setup.py finds `ysp/yrdk.h` in the repository's
+In a development tree, setup.py finds `ysp/rdk.h` in the repository's
 `include/` directory.
 An isolated build (an sdist or a cibuildwheel run) sees only this
 directory. Copy the header into `include/ysp/` next to `setup.py` first:
 
 ```sh
-mkdir -p include/ysp && cp ../../../include/ysp/yrdk.h include/ysp/
+mkdir -p include/ysp include/share && cp ../../../include/ysp/rdk.h include/ysp/
+cp ../../../bindings/share/ysp_enum.h ../../../bindings/share/ysp_enum_py.h include/share/
 uv build --sdist
 ```
+
+The wheel carries the type stub `ysp-stubs/rdk.pyi` (docs/bindings.md,
+"Type stubs"), so mypy, pyright and editors check and complete the calls.
+
+## Enums
+
+Each set is one `enum.IntEnum` or `enum.IntFlag` class, and each argument
+takes a member of that class only: a string, a bare int, `None` or a
+member of another class raises `TypeError` that names the class
+(docs/bindings.md, "One way: enums"). Leave an argument out for its
+default, the header's 0.
+
+| Class | Members | `Field()` argument |
+|---|---|---|
+| `Algorithm` | `CUSTOM` (default), `WN`, `MN`, `LL`, `BM` | `algorithm` |
+| `Aperture` | `CIRCLE` (default), `RECT` | `aperture` |
+| `Signal` | `SAME` (default), `DIFFERENT`, `LEAST_RECENT` | `signal` |
+| `Select` | `EXACT` (default), `BERNOULLI` | `select` |
+| `Noise` | `DIRECTION` (default), `POSITION`, `WALK` | `noise` |
+| `Edge` | `WRAP` (default), `REPLOT` | `edge` |
+| `Clock` | `ONSET` (default), `FRAMES` | `clock` |
+| `Event` (flag) | `SIGNAL`, `WRAPPED`, `PLACED` | none: the bits of `events()` |
+
+The classes are this module's own; no other module takes these sets
+(`ysp.gfx.Aperture` is `ysp/gfx.h`'s set, with other values). The arrays
+stay numbers: `events()` is a `uint8` array, so compare it with the
+members (`f.events() & yrdk.Event.PLACED`).
 
 ## How to regenerate a logged trial
 
@@ -49,7 +77,7 @@ Open a field with the same desc as keyword arguments, then replay:
 ```python
 import ysp.rdk as yrdk
 
-f = yrdk.Field(algorithm="MN", w=10, count=100, coherence=0.256, speed=5)
+f = yrdk.Field(algorithm=yrdk.Algorithm.MN, w=10, count=100, coherence=0.256, speed=5)
 steps = [(t_ns / 1e9, c, d, s) for t_ns, c, d, s in log]   # yrdk.last of each update
 xy, direction, signal = f.trajectory(seed, t0_ns / 1e9, steps)
 # xy: (updates, n, 2) float32, units from the center, y down
@@ -79,7 +107,7 @@ snap = f.snapshot()                  # bytes: resume later with restore()
 ```
 
 `directions()`, `ages()`, `signals()` and `events()` give the other outputs
-of the shown set. `digest()` is the header's FNV-1a 64 of the state.
+of the shown set; `events()` holds each dot's `Event` bits. `digest()` is the header's FNV-1a 64 of the state.
 
 ## Times
 
@@ -109,36 +137,42 @@ Log both. A row with `ns` replays from it at any magnitude.
 
 | Name | What it is |
 |---|---|
-| `Field(**desc)` | `yrdk_desc`'s fields as keyword arguments. An enum takes its name, in any case, or its value: `algorithm` "custom", "WN", "MN", "LL", "BM"; `aperture` "circle", "rect"; `signal` "same", "different", "least_recent"; `select` "exact", "bernoulli"; `noise` "direction", "position", "walk"; `edge` "wrap", "replot"; `clock` "onset", "frames". A float is rounded to float32, as a C float literal is. `lifetime` and `frame_period` are seconds (`frame_period` sets `frame_ns`). |
+| `Field(**desc)` | `yrdk_desc`'s fields as keyword arguments. An enum field takes a member of its class ([Enums](#enums)): `algorithm=Algorithm.MN`, `aperture=Aperture.RECT`, `signal`, `select`, `noise`, `edge`, `clock`. A float is rounded to float32, as a C float literal is. `lifetime` and `frame_period` are seconds (`frame_period` sets `frame_ns`). |
 | `start(seed, t)` | `yrdk_start()`; `t` in seconds. |
 | `update(t)` | `yrdk_update()`; `t` in seconds; returns the dots shown. |
 | `replay(seed, t0, steps)` | `yrdk_replay()`; `t0` and each step's `t` in seconds. |
 | `trajectory(seed, t0, steps)` | the replay, with the shown set's x, y, direction and signal after each step. |
-| `xy()`, `directions()`, `ages()`, `signals()`, `events()` | `yrdk_write()` of the shown set, as NumPy arrays. |
+| `xy()`, `directions()`, `ages()`, `signals()`, `events()` | `yrdk_write()` of the shown set, as NumPy arrays; `events()` is `uint8` `Event` bits. |
 | `digest()`, `snapshot()`, `restore(bytes)` | the header's calls of the same names. |
 | `coherence`, `direction`, `speed` | the field's floats, read at each update. |
 | `n`, `total`, `last`, `stats` | dots shown, dots in the field, the last update's inputs (`Step`, with `t` in seconds and its exact `ns`), counts since start. |
 | `philox(seed, ctr)`, `angle(deg)`, `sincos(angle)` | the exact pieces of REPRODUCIBILITY. |
-| `Error`, `ArgumentError`, `OrderError` | the header's codes; `ArgumentError` and `OrderError` are also `ValueError`. |
+| `Algorithm`, `Aperture`, `Signal`, `Select`, `Noise`, `Edge`, `Clock`, `Event` | the enum classes ([Enums](#enums)). |
+| `Error`, `ArgumentError`, `OrderError` | the header's codes; `ArgumentError` and `OrderError` are also `ValueError`. A wrong type, an enum argument that is not a member of its class among them, raises `TypeError`. |
 
 ## Tests
 
 ```sh
 uv build --wheel -o dist
-uv run --no-project --with pytest --with numpy --with dist/ysp_rdk-0.3.1-cp310-abi3-<platform>.whl pytest tests
+uv run --no-project --with pytest --with numpy --with dist/ysp_rdk-0.3.1.1-cp310-abi3-<platform>.whl pytest tests
 ```
 
 The tests check the 8 golden digests of `tests/adapt/rdk_test.c` and
 `tests/compare/rdk_ref.py`, a trial logged by the C header
 (`tests/c_trial.bin`, written by `tests/make_c_trial.c`) replayed into
 equal arrays bit for bit, frozen noise across coherence levels,
-snapshots, the outputs and the refusals. The seconds tests convert about
+snapshots, the outputs and the refusals, and that an enum argument takes
+its class's member only. The seconds tests convert about
 6,600 ns values from 0 to the bound, near 10^14 ns among them, and replay
 a logged trial through the seconds API at 10^9 and 10^14 ns. CI runs them
 on Linux, macOS arm64 and Windows.
 
 ## Version
 
+0.3.1.1 is `ysp/rdk.h` v0.3.1 with one binding change (2026-12-14): an
+enum argument takes a member of its class only (`Algorithm.MN`, not
+`"MN"` or `2`), and the flat constants (`MN`, `NOISE_WALK`, `EV_SIGNAL`,
+...) are gone; the classes replace them. The wheel ships the type stub.
 0.3.1 is `ysp/rdk.h` v0.3.1, which builds under GCC 12 again and changes
 no dot. 0.3.0.1 was v0.3.0 with the CPython 3.10 floor; 0.3.0 was
 `ysp/rdk.h` v0.3.0 (2026-10-21: the parameter table's row shape; the

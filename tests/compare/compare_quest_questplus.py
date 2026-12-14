@@ -128,7 +128,7 @@ def run(label, guess, lapse, nuisance, rng):
         dpost = float(np.max(np.abs(post_ours - post_ref)))
         rows.append((trial, i, j, kind, k_ours, k_ref, dpost, abs(eh[i] - eh[j])))
     return dict(label=label, rows=rows, P=q.n_param, t_ours=t_ours, t_qp=t_qp,
-                est_ours=q.estimate(yqst.EST_MEAN),
+                est_ours=q.estimate(yqst.Estimator.MEAN),
                 est_ref=[ref.param_estimate[k] for k in
                          ("threshold", "slope", "lower_asymptote", "lapse_rate")])
 

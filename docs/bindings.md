@@ -871,7 +871,10 @@ under the convention. `ysp.box`, `ysp.device`, `ysp.dpx` and
 `ysp.input` for the shared input sets, and then `ysp.screen`, `ysp.gfx`
 and `ysp.video` (`ysp-vis` 0.21.0.2, MEX `ysp_screen`, `ysp_gfx` and
 `ysp_video` 2.0.0), with `ysp.color`'s `Space` and `Cones` (`ysp-color`
-0.4.1.1). The other modules follow the plan below.
+0.4.1.1). Group 3 followed the same day: `ysp.rdk`, `ysp.response`,
+`ysp.timeline`, `ysp.trials`, `ysp.stair`, `ysp.quest` and `ysp.aep` and
+their MEX functions (2.0.0 each), with `ysp.rt`'s `Policy` (`ysp-rt`
+0.10.3.1). The other modules follow the plan below.
 
 ### The rollout plan
 
@@ -888,21 +891,21 @@ case-sensitive.
 | `ysp-vis`, `ysp.gfx` and `ysp.text` | about 19 sets, strings only, ci: `units`, `dither`, `output`, `cones`, `place`, `anchor`, `shape`, `aperture` (two sets), `edge`, `dist`, `stroke_align`, `join`, `cap`, `blend`, texture `format`, `params(kind)` (cs), `space` (the `ysp.color` set, cs), text `align`, `dir` | stimulus attributes, `Stim.kind`, text `align`, `dir`, `resolved_dir` as strings | Done 2026-12-14: `ysp-vis` 0.21.0.2, MEX `ysp_gfx` 2.0.0. Text is in `ysp.gfx` (no `ysp.text` module). `space` and `cones` are `ysp.color`'s classes. `anchor` also takes an `(ax, ay)` pair: a point, not an enum, so it stays |
 | `ysp-vis`, `ysp.video` | about 13, strings only: `light`, `chroma`, `backend`, `hw_decode`, `SeqWriter` `format`, `matrix`, `range`, `transfer`, `primaries`, `siting` (ci), `compression` (cs), `index(backend=, hw=)` | codec, format, color fields, backend, path, light, hw, and a record's kind, decision and why, as strings | Done 2026-12-14: `ysp-vis` 0.21.0.2, MEX `ysp_video` 2.0.0. Python: `paused=True`. MEX keeps `'paused'` as `resume`'s one name. A FRAME record's `decision` and `why` are numbers in both (MEX gave names) |
 | `ysp-vis`, `ysp.screen` | 5, strings only, ci: `backend`, `settle`, `foreground`, `window_thread`, `patch_corner`; `mark(phase)` takes a checked int | `caps()` kind and backend as strings; `worst_tier`, `settle()` and `sync()` fields as ints | Done 2026-12-14: `ysp-vis` 0.21.0.2, MEX `ysp_screen` 2.0.0. Records and events stay numbers; MEX `'constants'` gives their sets as structs. The number form of the MEX options is gone (`ysp_mex_enum.h`) |
-| `ysp-rdk` | 7, strings or unchecked ints, ci: `algorithm`, `aperture`, `signal`, `select`, `noise`, `edge`, `clock` | `events()` bits as an int | `EV_*` becomes an `IntFlag` |
-| `ysp-response` | 7, names (cs) or ints checked only against 0..15 or 0..255: `event(kind=)`, a choice's `kind`, `match`, `cross`, a source's `kind`, `Collector(mode=)`, `set_onset(src=)`; `kinds=` and `trace_kinds=` take a mask, `"all"` or a list | result kind, tiers, onset source and flags as ints | The int range is wider than the set: an invalid value passes. `kinds=` becomes an `IntFlag` value only |
+| `ysp-rdk` | 7, strings or unchecked ints, ci: `algorithm`, `aperture`, `signal`, `select`, `noise`, `edge`, `clock` | `events()` bits as an int | Done 2026-12-14: `ysp-rdk` 0.3.1.1, MEX `ysp_rdk` 2.0.0 (docs/rdk.md, "Enums"). `Event` is an `IntFlag` for the bits of `events()`, which stays a uint8 array. `ysp.rdk.Aperture` is not `ysp.gfx.Aperture` (other members and values). MEX `'constants'` gives `Event` only |
+| `ysp-response` | 7, names (cs) or ints checked only against 0..15 or 0..255: `event(kind=)`, a choice's `kind`, `match`, `cross`, a source's `kind`, `Collector(mode=)`, `set_onset(src=)`; `kinds=` and `trace_kinds=` take a mask, `"all"` or a list | result kind, tiers, onset source and flags as ints | Done 2026-12-14: `ysp-response` 0.9.0.1, MEX `ysp_response` 2.0.0. `Kind`, `EventType`, `EventFlag` and `Tier` are `ysp.input`'s. `kinds=` and `trace_kinds=` take a `KindMask` (`IntFlag`, one bit per kind; `ALL` is 0xFFFF, the caller's kinds 9 to 15 too, not the union of the members). Events and `data_row()` stay numbers. `AXIS_*` stay int constants: a base that an SDL axis number is added to (`PEN` equals `PEN_PRESSURE`), not a set. The eye codes are `ysp.eye`'s `Eye` and `EyeControl` |
 | `ysp-color` | 6 or 7, strings, cs: `cones`, `method`, `adapt`, `plane`, `map`; `space` a checked int; `Cal.add(gun)` a checked int | `Color.space` and `Lum.cones` as strings; gamut status and flags as ints | `col_named` takes int 0 where the name slot is empty: two ways. MEX `sides` (`'one'`, `'symmetric'`) is a bool in Python: pick one |
-| `ysp-aep` | 6, strings (ci) or checked ints: `lik`, `kernel`, `link`, `model`, `acq`, `dim_kind[]` | `Snapshot.stop`, `stop_reason`, `Async.policy` as ints | `POLICY_*` is `ysp/rt.h`'s set, also in `ysp.quest`, and `ASYNC_*` in `ysp.serial` and `ysp.parallel`: one class name (`Policy`) in each |
-| `ysp-timeline` | 5, strings (ci, `-` and space read as `_`) or unchecked ints: `ease` (with the GSAP aliases), `interp`, an event's `kind`, an op's `op` | event kind, flags, base as ints; MEX gives kind as a name | An ease's 4-tuple is a Bezier curve, not an enum: it stays. The aliases are a second spelling: keep one name per curve, or document them as members with the same value (an `IntEnum` alias) |
+| `ysp-aep` | 6, strings (ci) or checked ints: `lik`, `kernel`, `link`, `model`, `acq`, `dim_kind[]` | `Snapshot.stop`, `stop_reason`, `Async.policy` as ints | Done 2026-12-14: `ysp-aep` 0.17.0.1, MEX `ysp_aep` 2.0.0 (docs/adapt.md, "Enums in the aep bindings"). `Async.policy` is `ysp.rt.Policy` ([Shared sets](#shared-sets)). `ErrorCode` for `Error.code`, `Snapshot.update_rc` and `threshold_rc`; `Snapshot.proposed` stays an int (an index or a code). MEX: `'strerror'` gone, no `'constants'` (no set in a numeric array) |
+| `ysp-timeline` | 5, strings (ci, `-` and space read as `_`) or unchecked ints: `ease` (with the GSAP aliases), `interp`, an event's `kind`, an op's `op` | event kind, flags, base as ints; MEX gives kind as a name | Done 2026-12-14: `ysp-timeline` 0.8.2.1, MEX `ysp_timeline` 2.0.0. `Ease` keeps the header's names, one per curve. The GSAP names are a table in the READMEs, not members: an `IntEnum` alias is a second name for one member, which completion offers twice, and `power2.inOut` is not an identifier. A Bezier ease is the 4-tuple only (no `BEZIER` alone, no MEX `'curve'`). `ease=None`, `cycles="forever"` (now `math.inf`, `Inf`), `lead="none"`, the `overwrite` strings and op `'set'` (now `SET_VALUE`) are gone. An event's kind and flags stay numbers: a user kind (16 to 255) has no name, so `add(kind=)` takes a `Kind` member or an int from 16 to 255 |
 | `ysp-dpx` | 5, upper-case names in any case or unchecked ints: `pixel_mode`, `vid_mode`, `seq_set`, `subframes(prog)`, `seq_name`; `cap(feature)` a checked int | state, model, mode and seq as an int and a `*_name` string; `cap()` as `"yes"`/`"try"`/`"no"` | Done 2026-12-14: `ysp-dpx` 0.1.3.1, MEX `ysp_dpx` 2.0.0 (docs/dpx.md, "Enums") |
-| `ysp-trials` | `order=`, `interleave=` (unchecked ints), `groups` mode and order (cs strings or unchecked ints; `groups()` strings only), `Table(types=)` (cs strings or unchecked ints), jitter `dist` (strings) | `Table.types` as strings | Has `IntEnum` classes (`Order`, `Interleave`, `Rule`, `GroupMode`, `GroupOrder`) and the flat aliases beside them: remove the aliases, check membership |
+| `ysp-trials` | `order=`, `interleave=` (unchecked ints), `groups` mode and order (cs strings or unchecked ints; `groups()` strings only), `Table(types=)` (cs strings or unchecked ints), jitter `dist` (strings) | `Table.types` as strings | Done 2026-12-14: `ysp-trials` 0.8.1.1, MEX `ysp_trials` 2.0.0 (docs/trials.md). Adds `JitterDist` and `ColumnType` (ysp/table.h's `ytb_type`, not `ysp-dataset`'s column types). The aliases, `FLAG_*` and `Trial.flags` (the eight bools say the same), `BALANCE_*` (`balance()`'s keywords), `DONE`, `ERR_*` and `strerror` (no call returns a code) are gone; `INVALID`, `REQUEUE`, `CONDITION` and `ANY_LEVEL` stay int values: one special value of an int field each |
 | `ysp-audio` | 3, strings only, ci: `backend`, `sample`, `noise(dist)` | caps backend and position source, stream state as strings; WAV format, tier, flags as ints | `preroll='none'` becomes `None` or a member |
 | `ysp-rigfile` | `bind(family)` (strings or checked ints), `set_signal(units=, device=)` and `units_factor` (cs strings) | `check` and `check_name`; a role's `family` and `family_id`; signal fields as strings | Done 2026-12-14: `ysp-rigfile` 0.7.0.1, MEX `ysp_rigfile` 2.0.0. The values that other modules take are their members ([Shared sets](#shared-sets)); `desc()` covers eye and dpx roles. `set_option()` takes the file's spelling and stays |
 | `ysp-box` | 2, strings (ci) or checked ints: `family`, `encode(op)` | `Decoder.family` and `family_name()` as strings, `caps()` and `Decoder.kind` as ints | Done 2026-12-14: `ysp-box` 0.3.1.2, MEX `ysp_box` 2.0.0. `ysp.box` owns `Family`, `Op` and `Cap`, which `ysp.device` and `ysp.rigfile` use |
-| `ysp-rt` | 2, strings, cs: `user_dir(kind)`, `Fit(mode)` | `Fit.add` bits as an int | |
+| `ysp-rt` | 2, strings, cs: `user_dir(kind)`, `Fit(mode)` | `Fit.add` bits as an int | `Policy` is in `ysp.rt` since 2026-12-14 (`ysp-rt` 0.10.3.1, with its stub), for `ysp.quest` and `ysp.aep`; the sets of this row wait for its own turn |
 | `ysp-device` | `family` (cs strings or checked ints; MEX ci), `Device(kind=)` (unchecked int), a rule choice's `kind` (int, 0..15) | state and `state_name`, family and `family_name`, kind | Done 2026-12-14: `ysp-device` 0.5.2.1, MEX `ysp_device` 2.0.0 (docs/device.md, "Decisions") |
 | `ysp-pack` | `verify` (`use`, `open`, `none`; cs strings) | the `policy` getter and `Entry.kind` as strings | |
 | `ysp-dataset` | column types (cs strings: `int`, `int64`, `double` or `float`, `bool`, `string` or `str`, `time`, `const`) | none | `float` and `str` are second spellings: keep one |
-| `ysp-stair`, `ysp-quest` | stair `rule`, `step_type`; quest `pf`, `select`, `tiebreak`: unchecked ints | wrapped in the classes, except quest's `policy` | Have `IntEnum` classes and flat aliases. Check membership, remove the aliases, add the stub |
+| `ysp-stair`, `ysp-quest` | stair `rule`, `step_type`; quest `pf`, `select`, `tiebreak`: unchecked ints | wrapped in the classes, except quest's `policy` | Done 2026-12-14: `ysp-stair` 0.3.0.2, `ysp-quest` 0.7.0.2, MEX `ysp_stair` and `ysp_quest` 2.0.0 (docs/adapt.md). The aliases are gone. stair's `Event` is an `IntFlag` (`update()`); stair has no error-code set (no call returns one), and `strerror` is gone. quest's `Async.policy` is `ysp.rt.Policy`; `ErrorCode` for `Snapshot.update_rc` |
 | `ysp-serial`, `ysp-parallel` | serial `parity`, `stop_bits`, `flow`; parallel `backend`: unchecked ints (MEX serial takes names) | serial `get_lines()` and parallel `read_status()`, `read_control()` masks; policy ints | Classes for each; the masks become `IntFlag` members. `base_addr` takes an address, so `LPT1` to `LPT3` stay int constants |
 
 ### Shared sets
@@ -913,7 +916,8 @@ other modules import the owner's class and do not re-export it.
 
 | Owner (distribution) | Classes | Used by |
 |---|---|---|
-| `ysp.input` (`ysp-input` 0.7.0) | `Kind`, `EventType`, `EventFlag` (flag), `Tier` | `ysp.box`, `ysp.device`, `ysp.dpx`, `ysp.eye`, `ysp.rigfile`, `ysp.screen`, `ysp.video` |
+| `ysp.input` (`ysp-input` 0.7.0) | `Kind`, `EventType`, `EventFlag` (flag), `Tier` | `ysp.box`, `ysp.device`, `ysp.dpx`, `ysp.eye`, `ysp.response`, `ysp.rigfile`, `ysp.screen`, `ysp.video` |
+| `ysp.rt` (`ysp-rt` 0.10.3.1) | `Policy` | `ysp.quest`, `ysp.aep` (`Async.policy`); `ysp.serial` and `ysp.parallel` at their turn |
 | `ysp.color` (`ysp-color` 0.4.1.1) | `Space`, `Cones` | `ysp.gfx` (`space=`, `cones=`, `color()`, `dir()`) |
 | `ysp.gfx` (`ysp-vis`) | `Align` | `ysp.video` (`Movie.draw(place=, anchor=)`) |
 | `ysp.box` (`ysp-box` 0.3.1.2) | `Family`, `Op`, `Cap` (flag) | `ysp.device`, `ysp.rigfile` |
@@ -928,7 +932,7 @@ box device and a `ysp.rigfile.Family` (`LSL`, `EYELINK`, `PUPIL_NEON`,
 `PUPIL_CORE`, `DPX`) for the others; the two classes hold no common value.
 
 - **The tables.** `bindings/share/ysp_input_enums.h`,
-  `ysp_box_enums.h` and `ysp_color_enums.h` hold the shared tables
+  `ysp_box_enums.h`, `ysp_color_enums.h` and `ysp_rt_enums.h` hold the shared tables
   (`ysp_vis_enums.h` holds the three ysp-vis modules' own); each `ysp_enum` names its
   owner. A module's own tables stay in its `_bind.h`. MEX reads the same
   tables, so a name is the same in every MEX function.
@@ -939,7 +943,7 @@ box device and a `ysp.rigfile.Family` (`LSL`, `EYELINK`, `PUPIL_NEON`,
   import with `ImportError` ("upgrade ysp-input"), not later at a call.
   A missing owner fails with `ImportError` that names the distribution.
 - **Dependencies.** The owner is a dependency in `pyproject.toml`
-  (`ysp-input>=0.7.0`, `ysp-box>=0.3.1.2`, `ysp-color>=0.4.1.1`). `ysp.input` is a module with
+  (`ysp-input>=0.7.0`, `ysp-box>=0.3.1.2`, `ysp-color>=0.4.1.1`, `ysp-rt>=0.10.3.1`). `ysp.input` is a module with
   only these classes and `__version__`, so a module that needs them does
   not need `ysp.box` or `ysp.device`. The direction is from the sets to
   their users: `ysp.input` imports nothing, `ysp.box` imports `ysp.input`,
@@ -950,8 +954,8 @@ box device and a `ysp.rigfile.Family` (`LSL`, `EYELINK`, `PUPIL_NEON`,
   `ImportError` that names it (`ysp.rigfile needs ysp.eye (the ysp-eye
   distribution) for ysp.eye.Clock`). Those two are not dependencies: a
   rig with no eye tracker should not need the EyeLink binding.
-- **Not on an index yet.** `ysp-input` and `ysp-box` come from this
-  repository. CI installs them from the checkout: cibuildwheel's
+- **Not on an index yet.** `ysp-input`, `ysp-box` and `ysp-rt` come from
+  this repository. CI installs them from the checkout: cibuildwheel's
   `before-test` (the precedent of `ysp-vis`) and the `python-stubs`
   job's install step.
 
@@ -962,9 +966,11 @@ at each call. Why a separate `ysp.input` and not `ysp.box` as the owner
 of the input sets: `ysp.eye` and `ysp.dpx` have no use for the box
 protocols.
 
-Sets in more than one module that are not shared yet (the policy;
-`Kind` and `Tier` in `ysp-response`) move to an owner when their modules
-adopt the convention. `ysp.color`'s other sets (`method`, `adapt`,
+`ysp.serial` and `ysp.parallel` still give the policy as ints
+(`ASYNC_*`); they take `ysp.rt.Policy` at their turn. `ysp.rt`'s own sets
+(`user_dir`'s kind, `Fit`'s mode, the bits of `Fit.add`) stay strings and
+ints until `ysp-rt`'s own turn; its stub types them as `Literal` and
+`int`. `ysp.color`'s other sets (`method`, `adapt`,
 `plane`, `map`) and the MEX `ysp_color` stay as they are until
 `ysp-color`'s own turn. Its names are the C header's
 `ycol_space_from_name()` spellings except one: `display_p3`, where the
@@ -978,7 +984,9 @@ method, argument and result, with the docstrings. mypy and pyright check
 calls with it before a script runs, and an editor completes members and
 dict keys. `ysp.eye` was the first (2026-12-14); `ysp.input`,
 `ysp.box`, `ysp.device`, `ysp.dpx` and `ysp.rigfile` followed the same
-day, then `ysp.color`, `ysp.screen`, `ysp.gfx` and `ysp.video`; the plan above adds the others. A stub imports the owners of the
+day, then `ysp.color`, `ysp.screen`, `ysp.gfx` and `ysp.video`, then
+`ysp.rt`, `ysp.rdk`, `ysp.response`, `ysp.timeline`, `ysp.trials`,
+`ysp.stair`, `ysp.quest` and `ysp.aep`; the plan above adds the others. A stub imports the owners of the
 classes it names (`import ysp.input`), so the owner's stub must be
 installed too.
 
@@ -1014,9 +1022,11 @@ exits 1 if the committed file differs.
 
 **The checks.** `python-stubs` in `.github/workflows/ci.yml`, one matrix
 entry per distribution (`ysp_input`, `ysp_box`, `ysp_device`, `ysp_dpx`,
-`ysp_eye`, `ysp_rigfile`, `ysp_color`, and `ysp_vis` for its three
-modules): build and install the seven pure-C modules on CPython 3.12 (a
-stub names the classes of the modules it imports); the `ysp_vis` entry
+`ysp_eye`, `ysp_rigfile`, `ysp_color`, `ysp_rt`, `ysp_rdk`,
+`ysp_response`, `ysp_timeline`, `ysp_trials`, `ysp_stair`, `ysp_quest`,
+`ysp_aep`, and `ysp_vis` for its three modules): build and install the
+fifteen pure-C distributions on CPython 3.12 (a stub names the classes of
+the modules it imports); the `ysp_vis` entry
 also builds the ysp-vis natives (as `vis-linux` does, without FFmpeg),
 `ysp-audio` and `ysp-timeline`; run `gen_stubs.py --check`, then mypy's stubtest from
 outside the checkout (it imports from the working folder first). stubtest
@@ -1157,9 +1167,9 @@ ysp/audio.h 0.7.3). It was 1.0.1 since
 0.5.1; 1.0.0 passed `INT64_MAX / 2`). `ysp_timeline` is 1.1.0 since 2026-10-26: the shared table,
 `'pins'`, `ysp_timeline:busy`, and handles from `0x544C * 2^32 + 1`. The
 Python `ysp-timeline` of the same change is 0.8.1.1 (ysp/timeline.h
-v0.8.1), and `ysp-audio` is 0.7.2, the header's. The adaptive MEX
-functions and `ysp_color` have no number of their own: `'version'`
-returns the header's.
+v0.8.1), and `ysp-audio` is 0.7.2, the header's. `ysp_color` has
+no number of its own: `'version'` returns the header's. The adaptive MEX
+functions and `ysp_trials` had none either until 2.0.0 (group 3, below).
 
 `ysp-eye` is 0.3.1 (2026-12-14: the header's v0.3.1, a fix in the
 EyeLink waits under `desc.now`; no binding change). 0.3.0 (2026-12-14:
@@ -1182,6 +1192,18 @@ numeric arrays; the major number moved because results changed type, as
 version of `ysp/eye.h`.
 `ysp-dpx` is 0.1.3.1 (2026-12-14: enums as members only, the stub; 0.1.3 is `ysp/dpx.h` v0.1.3, libdpx loaded with `RTLD_DEEPBIND` on glibc; 0.1.2 Pixel Mode on each device; 0.1.1 the M16 words). `ysp_dpx('version')`
 returns 2.0.0 (2026-12-14: enums as names only, in and out; 1.0.1: the constants `ORIENT_REAR` and `ORIENT_CEILING`, which `test_mex_dpx.m` used and the table lacked), and its second output is the version of the header.
+
+Group 3 of the enum rollout (2026-12-14, [One way: enums](#one-way-enums))
+is binding change 1 of each header's version: `ysp-rdk` 0.3.1.1,
+`ysp-response` 0.9.0.1, `ysp-timeline` 0.8.2.1, `ysp-trials` 0.8.1.1,
+`ysp-aep` 0.17.0.1 and `ysp-rt` 0.10.3.1 (the `Policy` class and the
+stub); `ysp-stair` 0.3.0.2 and `ysp-quest` 0.7.0.2 (their second binding
+change, after the CPython 3.10 floor). The MEX `ysp_rdk`, `ysp_response`
+and `ysp_timeline` go from 1.0.0, 1.1.0 and 1.1.0 to 2.0.0; `ysp_trials`,
+`ysp_stair`, `ysp_quest` and `ysp_aep` had no number of their own and
+start at 2.0.0 (results changed type, so the major number of the
+version they would have had moves): `'version'` returns it, and its
+second output is the version of the header.
 
 The enum change of 2026-12-14 ([One way: enums](#one-way-enums),
 [Shared sets](#shared-sets)) changed no header, so each Python

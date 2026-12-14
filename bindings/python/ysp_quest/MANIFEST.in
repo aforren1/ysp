@@ -1,18 +1,24 @@
 # An sdist must carry everything the build needs. setup.py compiles
 # ysp/quest.h straight into the extension with YQST_ASYNC defined, and under
-# YQST_ASYNC that header includes ysp/rt.h. Both live in include/ysp/ under the repository root,
-# which an sdist cannot reach, so stage a copy of the two in include/ysp/ next
-# to setup.py first:
+# YQST_ASYNC that header includes ysp/rt.h; it also reads the enum tables of
+# bindings/share/. They live under the repository root, which an sdist cannot
+# reach, so stage copies next to setup.py first:
 #
-#     mkdir -p include/ysp && cp ../../../include/ysp/quest.h ../../../include/ysp/rt.h include/ysp/
+#     mkdir -p include/ysp include/share && cp ../../../include/ysp/quest.h ../../../include/ysp/rt.h include/ysp/
+#     cp ../../../bindings/share/ysp_enum.h ../../../bindings/share/ysp_enum_py.h ../../../bindings/share/ysp_rt_enums.h include/share/
 #     uv build --sdist
 #
-# The staged copies are gitignored; setup.py prefers the repository root when
-# it is present, so a copy cannot shadow a newer header in a development tree.
+# CI stages every header in .github/workflows/ci.yml. The staged copies are
+# gitignored; setup.py prefers the repository root when it is present, so a
+# copy cannot shadow a newer header in a development tree.
 include include/ysp/quest.h
 include include/ysp/rt.h
+include include/share/*.h
 # setup.py names the extension source by absolute path, which sdist does not
 # pick up on its own.
 include ysp_quest_ext.c
+include ysp_quest_bind.h
+include ysp-stubs/quest.pyi
+include quest.pyi.in
 include example.py
 recursive-include tests *.py

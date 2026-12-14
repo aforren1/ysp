@@ -4,11 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ysp-aep"
-version = "0.17.0"  # ysp/aep.h v0.17.0 (hyper is hyperparams); tests/test_aep.py checks it against __version__
-description = "Gaussian-process adaptive psychophysics (AEPsych-style) with no dependencies"
+version = "0.17.0.1"  # ysp/aep.h v0.17.0, binding change 1: one way for enums (IntEnum members only), the stub; tests/test_aep.py checks it against __version__
+description = "Gaussian-process adaptive psychophysics (AEPsych-style) with no third-party dependencies"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT-0"
+# ysp.rt owns Policy (Async.policy); ysp.aep imports it and checks its
+# members at import (docs/bindings.md, "Shared sets")
+dependencies = ["ysp-rt>=0.10.3.1"]
 
 # The C extension is declared in setup.py (Extension) as ysp.aep; this file
 # just pins the build backend so `pip install .` works. `ysp` is a PEP 420
@@ -23,6 +26,8 @@ license = "MIT-0"
 # the later versions it is asked for instead of building again.
 build = "cp310-* cp314-*"
 skip = "*-musllinux_*"
+# ysp-rt is this repository's, not on an index yet
+before-test = "pip install {project}/bindings/python/ysp_rt"
 # Smoke test: the module imports, a GP opens, and the async thread starts.
 test-command = "python -c \"import ysp.aep as g; m = g.GP(lo=[0], hi=[1], target_p=0.75, stop_trials=5); a = g.Async(m); a.start(); a.stop(); print('ysp.aep', g.__version__, m.next())\""
 

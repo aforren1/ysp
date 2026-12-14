@@ -35,8 +35,11 @@ typedef struct ysp_penum {
     int             lo, count;
 } ysp_penum;
 
-/* by[] from the class: every member, and every combination of an IntFlag's
- * bits. */
+/* by[] from the class: every member now; an IntFlag's combinations of bits
+ * at their first result (ysp_penum_out). Making all of them at import cost
+ * ysp.response 15.5 ms of its import for two sets of 11 and 12 bits (Linux
+ * desktop, CPython 3.12, 2026-12-14), against about 1 ms for a module
+ * without such a set. */
 YSP_ENUM_FN int ysp_penum__table(ysp_penum* p) {
     const ysp_enum* d = p->d;
     int i, lo = 0, hi = 0, mask = 0;
@@ -54,7 +57,7 @@ YSP_ENUM_FN int ysp_penum__table(ysp_penum* p) {
     if (!p->by) { PyErr_NoMemory(); return -1; }
     for (i = 0; i < p->count; i++) {
         int v = lo + i;
-        if (!(d->kind & YSP_ENUM_FLAG) && !ysp_enum_name(d, v)) continue;   /* a gap in the values */
+        if (!ysp_enum_name(d, v)) continue;   /* a gap in the values, or a combination of flags */
         p->by[i] = PyObject_CallFunction(p->cls, "i", v);
         if (!p->by[i]) return -1;
     }
@@ -168,13 +171,21 @@ YSP_ENUM_FN int ysp_penum_init(ysp_penum* p, const ysp_enum* d, PyObject* m, con
     return ysp_penum__table(p);
 }
 
-/* A result's member (new reference). */
+/* A result's member (new reference). An IntFlag's combination is made at
+ * its first result and kept in by[] (the GIL serializes the fill). */
 YSP_ENUM_FN PyObject* ysp_penum_out(const ysp_penum* p, long v) {
     long i = v - p->lo;
     if (p->by) {
-        if (i >= 0 && i < p->count && p->by[i]) {
-            Py_INCREF(p->by[i]);
-            return p->by[i];
+        if (i >= 0 && i < p->count) {
+            if (!p->by[i] && (p->d->kind & YSP_ENUM_FLAG)) {
+                PyObject* o = PyObject_CallFunction(p->cls, "l", v);
+                if (!o) return NULL;
+                p->by[i] = o;   /* by points at non-const storage; p is const for the callers */
+            }
+            if (p->by[i]) {
+                Py_INCREF(p->by[i]);
+                return p->by[i];
+            }
         }
     } else if (ysp_enum_has(p->d, (int)v)) {
         PyObject* o = PyObject_CallFunction(p->cls, "l", v);

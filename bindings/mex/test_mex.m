@@ -29,6 +29,7 @@ function test_mex()
     test_trials_v02();
     test_trials_jitter();
     test_trials_v06();
+    test_trials_enums(here);
     test_serial();
     test_parallel();
     fprintf('PASS (%d checks)\n', YSP_TEST_CHECKS);
@@ -97,6 +98,48 @@ function test_stair()
     expect_error('ysp_stair:arg', @() ysp_stair('open', struct('start', 1, 'steps', 1, 'stop_trial', 3)));
     expect_error('ysp_stair:usage', @() ysp_stair('nosuchcommand'));
 
+    % Enums are names only, in and out (docs/bindings.md, "One way: enums")
+    [v, hv] = ysp_stair('version');
+    check(strcmp(v, '2.0.0') && ~isempty(regexp(hv, '^0\.3\.', 'once')), 'stair version %s, header %s', v, hv);
+    h = ysp_stair('open', struct('start', 10, 'steps', 1, 'stop_trials', 3, 'rule', 'UpDown', 'step_type', 'lin'));
+    check(strcmp(ysp_stair('stop_reason', h), 'none'), 'stair stop reason none while running');
+    ev = ysp_stair('update', h, ysp_stair('next', h), 1);
+    check(iscell(ev) && isequal(ev, {'step'}), 'stair update events: a cell of names');
+    ev = ysp_stair('update', h, ysp_stair('next', h), 0);
+    check(isequal(ev, {'step', 'reversal'}), 'stair update events: step and reversal');
+    ev = ysp_stair('update', h, ysp_stair('next', h), 1);
+    check(any(strcmp(ev, 'done')), 'stair update events: done');
+    check(ysp_stair('estimate', h, 'LAST') == ysp_stair('next', h), 'stair estimator name in any case');
+    expect_error('ysp_stair:arg', @() ysp_stair('estimate', h, 3));
+    expect_error('ysp_stair:arg', @() ysp_stair('estimate', h, 'mean'));
+    expect_error('ysp_stair:arg', @() ysp_stair('open', struct('start', 1, 'steps', 1, 'stop_trials', 3, 'rule', 1)));
+    expect_error('ysp_stair:arg', @() ysp_stair('open', struct('start', 1, 'steps', 1, 'stop_trials', 3, 'step_type', 1)));
+    expect_error('ysp_stair:usage', @() ysp_stair('strerror', h));   % gone: no call gives a code
+    ysp_stair('close', h);
+
+    % functionSignatures.json (MATLAB's tab completion) names the commands
+    % the MEX takes and the estimator names it takes
+    txt = fileread(fullfile(fileparts(mfilename('fullpath')), 'functionSignatures.json'));
+    jsondecode(txt);
+    k0 = strfind(txt, '"ysp_stair": {');
+    check(~isempty(k0), 'signatures: a ysp_stair entry');
+    ent = stq_sig_entry(txt, k0(1));
+    cmds = stq_sig_commands(ent);
+    check(numel(cmds) == 19 && numel(unique(cmds)) == numel(cmds), 'signatures: %d ysp_stair commands', numel(cmds));
+    for i = 1:numel(cmds)
+        try
+            ysp_stair(cmds{i});
+        catch e
+            check(isempty(strfind(e.message, 'unknown command')), 'signatures: %s is a command', cmds{i}); %#ok<STREMP>
+        end
+    end
+    h = ysp_stair('open', struct('start', 1, 'steps', 1, 'stop_trials', 3));
+    msg = '';
+    try, ysp_stair('estimate', h, 1); catch e, msg = e.message; end
+    check(isequal(stq_sig_choices(ent, 'estimator'), stq_choices(msg(strfind(msg, 'one of'):end))), ...
+          'signatures: estimator choices (%s)', msg);
+    ysp_stair('close', h);
+
     % A 1-up-3-down log staircase against a simulated observer converges.
     d = struct('start', 0.5, 'n_down', 3, 'step_type', 'log', 'steps', [0.3 0.15 0.075], ...
                'min', 0.001, 'max', 1, 'stop_reversals', 14);
@@ -133,6 +176,37 @@ function test_stair()
     ysp_stair('close', h1);
     ysp_stair('close', h3);
     fprintf('ysp_stair: ok\n');
+end
+
+function c = stq_choices(list)
+    % "'a','b'" to {'a', 'b'}
+    c = cellfun(@(t) t{1}, regexp(list, '''([a-z0-9_]+)''', 'tokens'), 'UniformOutput', false);
+end
+
+function ent = stq_sig_entry(txt, k)
+    % the text of the JSON object that starts at the first brace after k
+    b = k - 1 + strfind(txt(k:end), '{');
+    b = b(1);
+    depth = 0;
+    for i = b:numel(txt)
+        if txt(i) == '{', depth = depth + 1; elseif txt(i) == '}', depth = depth - 1; end
+        if depth == 0, break; end
+    end
+    ent = txt(b:i);
+end
+
+function cmds = stq_sig_commands(ent)
+    % every command an entry names
+    tok = regexp(ent, '"name": "command",\s*"kind": "required",\s*"type": \[\s*"char",\s*"choices=\{([^}]*)\}"', 'tokens');
+    cmds = {};
+    for i = 1:numel(tok), cmds = [cmds, stq_choices(tok{i}{1})]; end %#ok<AGROW>
+end
+
+function c = stq_sig_choices(ent, name)
+    % the choices of the argument called name
+    tok = regexp(ent, ['"name": "' name '",\s*"kind": "[a-z]+",\s*"type": \[\s*"char",\s*"choices=\{([^}]*)\}"'], ...
+                 'tokens', 'once');
+    c = stq_choices(tok{1});
 end
 
 % ---------------------------------------------------------------------------
@@ -245,6 +319,62 @@ function test_quest()
     ysp_quest('close', ha);
     ysp_quest('close', h1);
     expect_error('ysp_quest:handle', @() ysp_quest('next', h1));
+
+    % Enums are names only, in and out (docs/bindings.md, "One way: enums")
+    [v, hv] = ysp_quest('version');
+    check(strcmp(v, '2.0.0') && ~isempty(regexp(hv, '^0\.7\.', 'once')), 'quest version %s, header %s', v, hv);
+    dq = psi_desc();
+    dq.stop_trials = 5;
+    dq.pf = 'Logistic';
+    dq.select = 'entropy';
+    dq.tiebreak = 'NEAREST';
+    hq = ysp_quest('open', dq);
+    check(strcmp(ysp_quest('stop_reason', hq), 'none'), 'quest stop reason none while running');
+    check(strcmp(ysp_quest('async_policy', hq), 'none'), 'quest policy none before start');
+    ysp_quest('async_start', hq, struct('estimator', 'Mode'));
+    pol = ysp_quest('async_policy', hq);
+    check(any(strcmp(pol, {'normal', 'below_normal'})), 'quest policy while running: %s', pol);
+    snap = ysp_quest('async_wait', hq, ysp_quest('async_submit', hq, 1, 1), 5);
+    check(strcmp(snap.update_rc, 'ok') && strcmp(snap.stop, 'none'), 'quest snapshot names (%s, %s)', ...
+          snap.update_rc, snap.stop);
+    ysp_quest('async_stop', hq);
+    check(numel(ysp_quest('estimate', hq, 'MEDIAN')) == 4, 'quest estimator name in any case');
+    check(strcmp(ysp_quest('strerror', 'full'), 'trial history is full'), 'quest strerror takes a name');
+    expect_error('ysp_quest:arg', @() ysp_quest('strerror', -3));
+    expect_error('ysp_quest:arg', @() ysp_quest('estimate', hq, 0));
+    expect_error('ysp_quest:arg', @() ysp_quest('async_start', hq, struct('estimator', 1)));
+    for f = {'pf', 'select', 'tiebreak'}
+        db = psi_desc();
+        db.(f{1}) = 1;
+        expect_error('ysp_quest:arg', @() ysp_quest('open', db));
+        db.(f{1}) = 'nosuchname';
+        expect_error('ysp_quest:arg', @() ysp_quest('open', db));
+    end
+
+    % functionSignatures.json names the commands and the names the MEX takes
+    txt = fileread(fullfile(fileparts(mfilename('fullpath')), 'functionSignatures.json'));
+    jsondecode(txt);
+    k0 = strfind(txt, '"ysp_quest": {');
+    check(~isempty(k0), 'signatures: a ysp_quest entry');
+    ent = stq_sig_entry(txt, k0(1));
+    cmds = stq_sig_commands(ent);
+    check(numel(cmds) == 48 && numel(unique(cmds)) == numel(cmds), 'signatures: %d ysp_quest commands', numel(cmds));
+    for i = 1:numel(cmds)
+        try
+            ysp_quest(cmds{i});
+        catch e
+            check(isempty(strfind(e.message, 'unknown command')), 'signatures: %s is a command', cmds{i}); %#ok<STREMP>
+        end
+    end
+    msg = '';
+    try, ysp_quest('estimate', hq, 1); catch e, msg = e.message; end
+    check(isequal(stq_sig_choices(ent, 'estimator'), stq_choices(msg(strfind(msg, 'one of'):end))), ...
+          'signatures: estimator choices (%s)', msg);
+    msg = '';
+    try, ysp_quest('strerror', 1); catch e, msg = e.message; end
+    check(isequal(stq_sig_choices(ent, 'code'), stq_choices(msg(strfind(msg, 'one of'):end))), ...
+          'signatures: code choices (%s)', msg);
+    ysp_quest('close', hq);
     fprintf('ysp_quest: ok\n');
 end
 
@@ -284,8 +414,31 @@ function test_aep()
     check(size(hist.x, 1) == 60 && islogical(hist.init), 'GP history');
     expect_error('ysp_aep:arg', @() ysp_aep('update', h, [0 0], 1));
     expect_error('ysp_aep:arg', @() ysp_aep('open', struct('lo', 0, 'hi', 1, 'stop_trials', 5, 'lik', 'nosuch')));
+    % one way (MEX 2.0.0): names out, names in, no number form
+    r = ysp_aep('stop_reason', h);
+    check(ischar(r) && any(strcmp(r, {'trials', 'full'})), 'stop_reason is a name (%s)', r);
+    [mv, hv] = ysp_aep('version');
+    check(strcmp(mv, '2.0.0') && ischar(hv) && ~isempty(hv), 'version: binding %s, header %s', mv, hv);
+    expect_error('ysp_aep:usage', @() ysp_aep('strerror', h));   % gone: the error id is the name
     ysp_aep('close', h);
     ysp_aep('close', h2);
+    e1 = struct('lo', 0, 'hi', 1, 'stop_trials', 5, 'target_p', 0.75);
+    for f = {'lik', 'kernel', 'link', 'model', 'acq'}
+        expect_error('ysp_aep:arg', @() ysp_aep('open', setfield(e1, f{1}, 0))); %#ok<SFLD>
+    end
+    he = ysp_aep('open', setfield(setfield(e1, 'acq', 'EAVC'), 'kernel', 'rbf')); %#ok<SFLD>
+    check(strcmp(ysp_aep('stop_reason', he), 'none'), 'stop_reason none before a stop');
+    rc = ysp_aep('update', he, 0.5, 1);
+    check(strcmp(rc, 'ok'), 'an update''s code is a name (%s)', rc);
+    ysp_aep('close', he);
+    e2 = struct('lo', [0 0], 'hi', [2 1], 'intensity_dim', 2, 'stop_trials', 5, 'target_p', 0.75, 'dim_levels', [3 0]);
+    hk = ysp_aep('open', setfield(e2, 'dim_kind', {'categorical', 'continuous'})); %#ok<SFLD>
+    ysp_aep('close', hk);
+    expect_error('ysp_aep:arg', @() ysp_aep('open', setfield(e2, 'dim_kind', {2, 0}))); %#ok<SFLD>
+    try, ysp_aep('open', setfield(e1, 'acq', 1)); catch e, msg = e.message; end %#ok<SFLD>
+    acq_names = aep_choices(msg(strfind(msg, 'one of'):end));
+    check(isequal(acq_names, {'lse', 'eavc', 'localmi', 'balv', 'bald', 'random', 'ucb', 'ei', 'thompson'}), ...
+          'acq names (%s)', msg);
 
     % The fixed values are desc.hyperparams (ysp/aep.h 0.17.0); the old name
     % hyper is an unknown field.
@@ -304,8 +457,12 @@ function test_aep()
     ha = ysp_aep('open', d);
     hs = ysp_aep('open', d);
     ysp_aep('async_start', ha);
+    pol = ysp_aep('async_policy', ha);
+    check(any(strcmp(pol, {'normal', 'below_normal'})), 'async_policy is a name of ysp/rt.h''s set (%s)', pol);
     snap = ysp_aep('async_poll', ha);
     check(isfield(snap, 'hyperparams') && ~isfield(snap, 'hyper'), 'the snapshot names hyperparams');
+    check(strcmp(snap.stop, 'none') && strcmp(snap.update_rc, 'ok') && ischar(snap.threshold_rc), ...
+          'snapshot stop, update_rc and threshold_rc are names');
     for t = 1:10
         xs = ysp_aep('next', hs);
         check(isequal(xs, snap.x), 'GP async proposal differs at trial %d', t);
@@ -318,7 +475,44 @@ function test_aep()
     check(ysp_aep('log_marginal', ha) == ysp_aep('log_marginal', hs), 'GP async posterior differs');
     ysp_aep('close', ha);
     ysp_aep('close', hs);
+
+    % functionSignatures.json (MATLAB's tab completion) names the commands
+    % the MEX takes; a desc's enum names are struct fields, which MATLAB
+    % does not complete
+    txt = fileread(fullfile(fileparts(mfilename('fullpath')), 'functionSignatures.json'));
+    jsondecode(txt);
+    k0 = strfind(txt, '"ysp_aep": {');
+    check(~isempty(k0), 'signatures: a ysp_aep entry');
+    ent = aep_sig_entry(txt, k0(1));
+    tok = regexp(ent, '"name": "command",\s*"kind": "required",\s*"type": \[\s*"char",\s*"choices=\{([^}]*)\}"', 'tokens');
+    cmds = {};
+    for i = 1:numel(tok), cmds = [cmds, aep_choices(tok{i}{1})]; end %#ok<AGROW>
+    check(numel(cmds) == 48 && numel(unique(cmds)) == numel(cmds), 'signatures: %d ysp_aep commands', numel(cmds));
+    for i = 1:numel(cmds)
+        try
+            ysp_aep(cmds{i});
+        catch e
+            check(isempty(strfind(e.message, 'unknown command')), 'signatures: %s is a command', cmds{i}); %#ok<STREMP>
+        end
+    end
     fprintf('ysp_aep: ok\n');
+end
+
+function c = aep_choices(list)
+    % "'a','b'" to {'a', 'b'}
+    c = cellfun(@(t) t{1}, regexp(list, '''([a-z0-9_]+)''', 'tokens'), 'UniformOutput', false);
+end
+
+function ent = aep_sig_entry(txt, k)
+    % the text of the JSON object that starts at the first brace after k
+    b = k - 1 + strfind(txt(k:end), '{');
+    b = b(1);
+    depth = 0;
+    for i = b:numel(txt)
+        if txt(i) == '{', depth = depth + 1; elseif txt(i) == '}', depth = depth - 1; end
+        if depth == 0, break; end
+    end
+    ent = txt(b:i);
 end
 
 % ---------------------------------------------------------------------------
@@ -856,6 +1050,124 @@ function test_trials_v06()
     csv = [strjoin(names, ',') nl strjoin(repmat({'1'}, 1, nc + 1), ',') nl];
     expect_error('ysp_trials:table', @() ysp_trials('table', csv));
     fprintf('ysp_trials v0.6: ok\n');
+end
+
+% ---------------------------------------------------------------------------
+% ysp_trials 2.0.0: enums as names only, in and out (docs/bindings.md, "One
+% way: enums"), and functionSignatures.json against the function.
+
+function test_trials_enums(here)
+    [v, vh] = ysp_trials('version');
+    check(strcmp(v, '2.0.0') && ischar(vh) && ~isempty(vh), 'ysp_trials version %s (%s)', v, vh);
+    base = struct('n_conditions', 2, 'reps', 1, 'rng', 1);
+    % a name in any case is the value; a number is refused, with the names
+    d = base; d.order = 'FULL_Random';
+    h = ysp_trials('open', d);
+    check(isequal(sort(ysp_trials('schedule', h)).', [1 2]), 'order by name');
+    ysp_trials('close', h);
+    d.order = 1;
+    expect_error_msg('ysp_trials:arg', '''sequential'', ''random'', ''full_random'', ''constrained'', ''list'', ''with_replacement''', ...
+                     @() ysp_trials('open', d));
+    d.order = 'shuffled';
+    expect_error_msg('ysp_trials:arg', 'unknown name ''shuffled''', @() ysp_trials('open', d));
+    d = base; d.interleave = 0;
+    expect_error_msg('ysp_trials:arg', '''random'', ''round_robin''', @() ysp_trials('open', d));
+    g = sprintf('block,item\nA,1\nA,2\nB,1\nB,2\n');
+    d = struct('table', g, 'reps', 1, 'rng', 1, 'groups', struct('factor', 'block', 'mode', 2));
+    expect_error_msg('ysp_trials:arg', '''none'', ''blocked'', ''alternate''', @() ysp_trials('open', d));
+    d.groups = struct('factor', 'block', 'mode', 'alternate', 'order', 3);
+    expect_error_msg('ysp_trials:arg', '''sequential'', ''random'', ''latin'', ''balanced_latin'', ''list''', @() ysp_trials('open', d));
+    d.groups = struct('factor', 'block', 'mode', 'alternate');
+    h = ysp_trials('open', d);
+    check(isequal(ceil(ysp_trials('schedule', h).' / 2), [1 2 1 2]), 'groups mode alternate by name');
+    ysp_trials('close', h);
+    expect_error_msg('ysp_trials:arg', '''auto'', ''integer'', ''number'', ''string''', ...
+                     @() ysp_trials('table', struct('csv', sprintf('x\n1\n'), 'types', struct('x', 1))));
+    info = ysp_trials('table', struct('csv', sprintf('x,y\n1,a\n'), 'types', struct('x', 'STRING', 'y', 'auto')));
+    check(isequal(info.types, {'string', 'string'}), 'table types by name');
+    % results are names
+    c = ysp_trials('max_run', 'condition', 'any', 2);
+    check(strcmp(c.rule, 'max_run'), 'a constraint''s rule is its name');
+    b = ysp_trials('balance', 'x');
+    k = ysp_trials('chunk', 'x');
+    check(strcmp(b.rule, 'balance') && strcmp(k.rule, 'chunk'), 'rule names');
+    j = ysp_trials('exponential', 'fp', 0.5, 2.0, 0.4);
+    jc = ysp_trials('choice', 'c', [0.1 0.2]);
+    check(strcmp(j.dist, 'exponential') && strcmp(jc.dist, 'choice'), 'a jitter''s dist is its name');
+    c.rule = 0;
+    expect_error_msg('ysp_trials:arg', '''max_run'', ''max_in_window''', @() ysp_trials('open', ...
+        struct('n_conditions', 2, 'reps', 2, 'order', 'constrained', 'rng', 1, 'constraints', c)));
+    j.dist = 2;
+    expect_error_msg('ysp_trials:arg', '''uniform'', ''choice'', ''exponential''', @() ysp_trials('jitter_map', j, 0.5));
+    % the history's flags are its logical columns; no numeric flags column
+    h = ysp_trials('open', base);
+    ysp_trials('next', h); ysp_trials('update', h, 1);
+    H = ysp_trials('history', h);
+    check(~isfield(H, 'flags') && islogical(H.practice) && islogical(H.leadin) && H.done(1), 'history flags as logicals');
+    expect_error_msg('ysp_trials:usage', 'unknown command ''strerror''', @() ysp_trials('strerror', h));
+    ysp_trials('close', h);
+
+    % ---- functionSignatures.json (MATLAB's tab completion) matches the MEX ----
+    txt = fileread(fullfile(here, 'functionSignatures.json'));
+    jsondecode(txt);   % parses
+    k0 = strfind(txt, '"ysp_trials": {');
+    check(~isempty(k0), 'signatures: a ysp_trials entry');
+    ent = trials_sig_entry(txt, k0(1));
+    pat = '"name": "command",\s*"kind": "required",\s*"type": \[\s*"char",\s*"choices=\{([^}]*)\}"';
+    tok = regexp(ent, pat, 'tokens');
+    cmds = {};
+    for i = 1:numel(tok), cmds = [cmds, trials_sig_choices(tok{i}{1})]; end %#ok<AGROW>
+    tok = regexp(ent, [pat '\s*\]\s*\},\s*\{\s*"name": "h"'], 'tokens');
+    hcmds = {};
+    for i = 1:numel(tok), hcmds = [hcmds, trials_sig_choices(tok{i}{1})]; end %#ok<AGROW>
+    check(numel(cmds) == 59 && numel(unique(cmds)) == numel(cmds) && numel(hcmds) == 38, ...
+          'signatures: %d commands, %d on a handle', numel(cmds), numel(hcmds));
+    % a module command is known without a handle; a handle command reaches
+    % the dispatch on a live handle ('close' last)
+    for i = 1:numel(cmds)
+        if any(strcmp(cmds{i}, hcmds)), continue; end
+        msg = '';
+        try, ysp_trials(cmds{i}); catch e, msg = e.message; end
+        check(isempty(strfind(msg, 'needs a handle')), 'signatures: %s is a module command (%s)', cmds{i}, msg); %#ok<STREMP>
+    end
+    msg = '';
+    try, ysp_trials('nosuch'); catch e, msg = e.message; end
+    check(~isempty(strfind(msg, 'needs a handle')), 'signatures: the control for module commands'); %#ok<STREMP>
+    h = ysp_trials('open', base);
+    hcmds = [setdiff(hcmds, {'close'}), {'close'}];
+    for i = 1:numel(hcmds)
+        msg = '';
+        try, ysp_trials(hcmds{i}, h); catch e, msg = e.message; end
+        check(isempty(strfind(msg, 'unknown command')), 'signatures: %s is a handle command (%s)', hcmds{i}, msg); %#ok<STREMP>
+    end
+    h = ysp_trials('open', base);
+    msg = '';
+    try, ysp_trials('nosuch', h); catch e, msg = e.message; end
+    check(~isempty(strfind(msg, 'unknown command')), 'signatures: the control for handle commands'); %#ok<STREMP>
+    ysp_trials('close', h);
+    % the balance options are the ones the function takes
+    opt = regexp(ent, '"name": "option",\s*"kind": "ordered",\s*"type": \[\s*"char",\s*"choices=\{([^}]*)\}"', 'tokens', 'once');
+    msg = '';
+    try, ysp_trials('balance', 'x', 'bad'); catch e, msg = e.message; end
+    check(isequal(trials_sig_choices(opt{1}), trials_sig_choices(msg)), 'signatures: balance options (%s)', msg);
+    fprintf('ysp_trials enums and signatures: ok\n');
+end
+
+function c = trials_sig_choices(list)
+    % "'a','b'" to {'a', 'b'}
+    c = cellfun(@(t) t{1}, regexp(list, '''([a-z0-9_]+)''', 'tokens'), 'UniformOutput', false);
+end
+
+function ent = trials_sig_entry(txt, k)
+    % the text of the JSON object that starts at the first brace after k
+    b = k - 1 + strfind(txt(k:end), '{');
+    b = b(1);
+    depth = 0;
+    for i = b:numel(txt)
+        if txt(i) == '{', depth = depth + 1; elseif txt(i) == '}', depth = depth - 1; end
+        if depth == 0, break; end
+    end
+    ent = txt(b:i);
 end
 
 % ---------------------------------------------------------------------------

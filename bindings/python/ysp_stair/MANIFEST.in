@@ -1,16 +1,21 @@
 # An sdist must carry everything the build needs. setup.py compiles
-# ysp/stair.h straight into the extension, and the header lives in
-# include/ysp/ under the repository root, which an sdist cannot reach, so
-# stage a copy in include/ysp/ next to setup.py first:
+# ysp/stair.h straight into the extension with the enum tables of
+# bindings/share/; they live under the repository root, which an sdist cannot
+# reach, so stage copies next to setup.py first:
 #
-#     mkdir -p include/ysp && cp ../../../include/ysp/stair.h include/ysp/
+#     mkdir -p include/ysp include/share && cp ../../../include/ysp/stair.h include/ysp/
+#     cp ../../../bindings/share/ysp_enum.h ../../../bindings/share/ysp_enum_py.h include/share/
 #     uv build --sdist
 #
-# The staged copy is gitignored; setup.py prefers the repository root when it
-# is present, so a copy cannot shadow a newer header in a development tree.
+# CI stages every header in .github/workflows/ci.yml. The copies are
+# gitignored; setup.py prefers the repository root when it is present.
 include include/ysp/stair.h
+include include/share/*.h
 # setup.py names the extension source by absolute path, which sdist does not
 # pick up on its own.
 include ysp_stair_ext.c
+include ysp_stair_bind.h
+include ysp-stubs/stair.pyi
+include stair.pyi.in
 include example.py
 recursive-include tests *.py

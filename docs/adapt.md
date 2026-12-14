@@ -991,6 +991,56 @@ cell (see
 `Async` in `ysp.quest` and `ysp.aep`, and `async_*` in the MEX functions,
 wrap the headers' async layers.
 
+### Enums in the aep bindings
+
+`ysp-aep` 0.17.0.1 and the MEX `ysp_aep` 2.0.0 (2026-12-14) follow
+[One way: enums](bindings.md#one-way-enums). One table in
+[ysp_aep_bind.h](../bindings/python/ysp_aep/ysp_aep_bind.h) gives the
+names to both bindings.
+
+- Python: each set is an `IntEnum` of `ysp.aep`: `Lik`, `Kernel`, `Link`,
+  `Model`, `DimKind`, `Acq` for the desc, and `Stop` and `ErrorCode` for
+  the results (`stop_reason`, `Error.code`, a snapshot's `stop`,
+  `update_rc` and `threshold_rc`). A keyword takes a member of its class
+  only (`dim_kind` a list of `DimKind`); a name, a bare int or `None`
+  gives `TypeError`. `Async.policy` is a `ysp.rt.Policy`: `ysp.rt` owns
+  the set of `ysp/rt.h`, `ysp-aep` depends on `ysp-rt` and does not
+  re-export the class. The module ships `ysp-stubs/aep.pyi`.
+- MEX: a desc's `lik`, `kernel`, `link`, `model`, `acq` and `dim_kind`
+  are lower-case names, in any case; a number gives `ysp_aep:arg`. A
+  result is the name: `stop_reason`, an update's code, a snapshot's
+  `stop`, `update_rc` and `threshold_rc`, and `async_policy`. The error
+  ids are the code names (`ysp_aep:nocross`); `'strerror'` is gone. No
+  set is in a numeric array (a snapshot's `proposed` is an index or a
+  code), so there is no `'constants'`.
+
+### Enums in the stair and quest bindings
+
+`ysp-stair` 0.3.0.2, `ysp-quest` 0.7.0.2 and the MEX `ysp_stair` and
+`ysp_quest` 2.0.0 (2026-12-14) follow the same rules. The tables are
+[ysp_stair_bind.h](../bindings/python/ysp_stair/ysp_stair_bind.h) and
+[ysp_quest_bind.h](../bindings/python/ysp_quest/ysp_quest_bind.h).
+
+- `ysp.stair`: `Rule`, `StepType` and `Estimator` for the arguments,
+  `Stop` for `stop_reason`, and `Event`, an `IntFlag`, for what `update`
+  returns. There is no error-code class and no `strerror`: no call returns
+  a code, and each failure raises its own exception. The MEX `update`
+  returns a cell of event names (`{'step', 'reversal'}`), and
+  `'strerror'` is gone there too.
+- `ysp.quest`: `PF`, `Select`, `Tiebreak` and `Estimator` for the
+  arguments, `Stop` for `stop_reason` and a snapshot's `stop`, and
+  `ErrorCode` for a snapshot's `update_rc` and for `strerror`. The code is
+  a class here because a snapshot carries one: the async thread cannot
+  raise into the caller. `Async.policy` is a `ysp.rt.Policy`, as in
+  `ysp.aep`; `ysp-quest` depends on `ysp-rt`. In MATLAB the same values
+  are lower-case names, and `'strerror'` takes a name.
+- Both: an argument takes a member of its class only (in MATLAB a name, in
+  any case); a string, a bare int or `None` gives `TypeError` (in MATLAB a
+  number gives `ysp_<name>:arg`). The `MAX_*` sizes and `ASYNC_QUEUE` stay
+  int constants. The stair, quest and aep sets have the same class names
+  in places (`Stop`, `Estimator`) but different members and values, so
+  each module owns its own; only `Policy` is shared.
+
 The point is comparison. Each binding came with the comparison script that
 runs it beside its reference implementation on one response stream; see
 [Verification](#verification).

@@ -506,7 +506,7 @@ def test_trial_rows_from_ysp_trials(tmp_path):
     # the trials writer's columns as its own: they must equal ysp.trials'
     # data line, text for text.
     ytr = pytest.importorskip("ysp.trials")
-    t = ytr.Trials(n_conditions=2, reps=3, order=ytr.ORDER_FULL_RANDOM, rng=1, seed=7,
+    t = ytr.Trials(n_conditions=2, reps=3, order=ytr.Order.FULL_RANDOM, rng=1, seed=7,
                    vars=[ytr.var_choice("side", ["left", "right"])], jitters=[ytr.uniform("fp_s", 0.5, 1.0)])
     names = t.format_header().strip().split(",")
     types = {"index": "int", "block": "int", "rep": "int", "condition": "int", "track": "int", "practice": "bool",

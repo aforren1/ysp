@@ -4,11 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ysp-quest"
-version = "0.7.0.1"  # ysp/quest.h v0.7.0, binding change 1 (the CPython 3.10 floor); tests/test_quest.py checks it against __version__
+version = "0.7.0.2"  # ysp/quest.h v0.7.0, binding change 2 (enums as members only, Policy from ysp.rt, the stub; 0.7.0.1 was the CPython 3.10 floor); tests/test_quest.py checks it against __version__
 description = "QUEST+ Bayesian adaptive psychophysics on a grid, with a background inference thread"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT-0"
+# Async.policy is ysp.rt's Policy (docs/bindings.md, "Shared sets")
+dependencies = ["ysp-rt>=0.10.3.1"]
 
 # The C extension is declared in setup.py (Extension) as ysp.quest; this file
 # just pins the build backend so `pip install .` works. `ysp` is a PEP 420
@@ -22,6 +24,8 @@ license = "MIT-0"
 # the later versions it is asked for instead of building again.
 build = "cp310-* cp314-*"
 skip = "*-musllinux_*"
+# ysp-rt is this repository's, not on an index yet
+before-test = "pip install {project}/bindings/python/ysp_rt"
 # Smoke test: a Psi grid opens, selects, and the Async thread starts and stops.
 test-command = "python -c \"import ysp.quest as pq; q = pq.Quest([(-3.0, 0.0, 31)], [(-3.0, 0.0, 61), (0.5, 6.0, 12), 0.5, 0.02], stop_trials=5); a = pq.Async(q); a.start(); print('ok', a.poll()[1].proposed); a.stop()\""
 

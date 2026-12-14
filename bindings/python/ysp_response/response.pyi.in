@@ -1,0 +1,194 @@
+# The typed surface of ysp.response: the source of ysp-stubs/response.pyi.
+#
+# tools/gen_stubs.py writes ysp-stubs/response.pyi from this file and the
+# built module: the enum classes and the constants at "# @generated" (from
+# ysp_response_bind.h), the structseqs' fields, the docstrings. This file has
+# only the types. The input classes are ysp.input's. docs/bindings.md,
+# "Type stubs".
+import enum
+from collections.abc import Iterable
+from typing import Any, Final, Literal, Protocol, TypedDict, final
+
+from _typeshed import structseq
+
+import ysp.input
+
+# @generated
+
+DATA_COLS: Final[tuple[str, ...]]
+
+class Event(structseq):
+    t: float
+    t_ns: int
+    device: int
+    control: int
+    code: int
+    mods: int
+    kind: int
+    type: int
+    flags: int
+    stamp: int
+    unc: float
+    x: float
+    y: float
+    value: float
+    aux: float
+    ticks: int
+
+class Result(structseq):
+    rt: float | None
+    rt_ns: int | None
+    rt_key_duration: float | None
+    rt_key_duration_ns: int | None
+    response: str | None
+    choice: int | None
+    entry: int | None
+    t_response: float | None
+    t_response_ns: int | None
+    kind: ysp.input.Kind | int
+    device: int
+    control: int
+    code: int
+    stamp_tier: ysp.input.Tier
+    stamp_partial: bool
+    stamp_lo: float
+    stamp_hi: float
+    t_onset: float | None
+    t_onset_ns: int | None
+    onset_src: OnsetSource
+    onset_tier: ysp.input.Tier
+    onset_residual: float
+    onset_uncertainty: float
+    onset_frame: int | None
+    plan_residual: float | None
+    flags: ResultFlag
+    n_responses: int
+    n_early: int
+    n_anticipations: int
+    n_late: int
+    n_after_end: int
+    n_not_choice: int
+    n_held: int
+    n_entries: int
+    n_lost: int
+    n_trace: int
+    n_sent: int
+
+class Entry(structseq):
+    t: float
+    t_ns: int
+    t_release: float | None
+    t_release_ns: int | None
+    kind: ysp.input.Kind | int
+    device: int
+    control: int
+    code: int
+    choice: int | None
+    flags: EntryFlag
+    stamp: ysp.input.Tier
+    mods: int
+    value: float
+    arrival_class: EntryFlag
+
+class Error(Exception): ...
+class ArgumentError(Error, ValueError): ...
+class StateError(Error): ...
+
+class _Choice(TypedDict, total=False):
+    key: str
+    name: str
+    kind: ysp.input.Kind
+    match: Match
+    cross: Cross
+    device: int
+    control: int | str
+    code: int
+    level: float
+    hysteresis: float
+
+class _Source(TypedDict, total=False):
+    kind: ysp.input.Kind
+    device: int
+    tier: ysp.input.Tier
+    partial: bool
+    lo: float
+    hi: float
+    note: str
+
+class _DataRow(TypedDict):
+    response: str | None
+    rt_s: float | None
+    rt_key_duration_s: float | None
+    onset_src: int | None
+    onset_tier: int | None
+    onset_residual_s: float | None
+    landing_residual_s: float | None
+    onset_frame: int | None
+    rsp_tier: int | None
+    rsp_flags: int
+    n_anticipations: int
+    n_early: int
+
+class _Sent(Protocol):
+    @property
+    def t(self) -> float: ...
+    @property
+    def kind(self) -> ysp.input.Kind: ...
+    @property
+    def device(self) -> int: ...
+    @property
+    def control(self) -> int: ...
+    @property
+    def choice(self) -> int | None: ...
+    @property
+    def written(self) -> bool: ...
+
+_SentTuple = tuple[float, ysp.input.Kind, int, int, int | None, bool]
+_EventLike = Event | tuple[Any, ...] | object
+
+@final
+class Collector:
+    def __init__(self, choices: Iterable[str | _Choice] | None = None, *, mode: Mode = ...,
+                 kinds: KindMask = ..., min_rt: float = 0.0, duration: float | None = None, persist: bool = False,
+                 max_responses: int = 0, allow_held_key: bool = False, wait_for_key_release: bool = False,
+                 max_hold: float = 0.0, sources: Iterable[_Source] | None = None, trace_cap: int = 0,
+                 trace_kinds: KindMask = ...) -> None: ...
+    def arm(self, t: float, /) -> None: ...
+    def set_onset(self, t: float | None = None, *, final: bool = True, src: OnsetSource = ...,
+                  tier: ysp.input.Tier = ..., residual: float = 0.0, uncertainty: float = 0.0, frame: int | None = None,
+                  t_ns: int | None = None) -> Status: ...
+    def feed(self, event: _EventLike, /) -> Status: ...
+    def feed_many(self, events: Iterable[_EventLike], /) -> Status: ...
+    def key(self, t: float | None, key: str | int, down: bool = True, *, device: int = 0, repeat: bool = False,
+            stamp: ysp.input.Tier = ..., code: int = 0, t_ns: int | None = None) -> Status: ...
+    def set_window(self, min_rt: float, duration: float | None = None) -> Status: ...
+    def update(self, now: float, /) -> Status: ...
+    def finish(self) -> Result: ...
+    def entries(self) -> tuple[Entry, ...]: ...
+    def trace(self) -> tuple[Event, ...]: ...
+    def set_sent(self, sent: Iterable[_SentTuple | _Sent], total: int | None = None) -> None: ...
+    def score(self, events: Iterable[_EventLike], onset: float, *, arm: float | None = None, end: float | None = None,
+              final: bool = True, src: OnsetSource = ..., tier: ysp.input.Tier = ..., residual: float = 0.0,
+              uncertainty: float = 0.0, frame: int | None = None) -> Result: ...
+    def data_row(self) -> _DataRow: ...
+    def close(self) -> None: ...
+    def __enter__(self) -> Collector: ...
+    def __exit__(self, *args: object) -> Literal[False]: ...
+    @property
+    def error(self) -> str: ...
+    @property
+    def plan_frame(self) -> int | None: ...
+    @property
+    def closed(self) -> bool: ...
+    @property
+    def choices(self) -> tuple[str | None, ...]: ...
+
+__version__: str
+
+def event(t: float | None = None, kind: ysp.input.Kind = ..., type: ysp.input.EventType = ..., control: int | str = 0,
+          device: int = 0, code: int = 0, mods: int = 0, flags: ysp.input.EventFlag = ..., stamp: ysp.input.Tier = ...,
+          unc: float = 0.0, x: float = 0.0, y: float = 0.0, value: float | None = None, aux: float = 0.0,
+          ticks: int = 0, t_ns: int | None = None) -> Event: ...
+def scancode(name: str, /) -> int | None: ...
+def key_name(scancode: int, /) -> str | None: ...
+def version() -> str: ...

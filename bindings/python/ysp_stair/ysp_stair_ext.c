@@ -10,13 +10,18 @@
  * type is a heap type created with PyType_FromSpec.
  *
  *     import ysp.stair as st
- *     s = st.Staircase(start=0.5, n_down=3, step_type=st.STEP_LOG,
+ *     s = st.Staircase(start=0.5, n_down=3, step_type=st.StepType.LOG,
  *                      steps=[0.3, 0.15, 0.075], min=0.001, max=1.0,
  *                      stop_reversals=10)
  *     while not s.done:
  *         level = s.next()
  *         s.update(level, run_trial(level))
- *     print(s.estimate(st.EST_REVERSALS))
+ *     print(s.estimate(st.Estimator.REVERSALS))
+ *
+ * ENUMS (docs/bindings.md, "One way: enums"): an enum argument takes a member
+ * of its class only (Rule, StepType, Estimator), checked with isinstance; a
+ * result is a member (Stop, Event). The tables are ysp_stair_bind.h, which
+ * the MEX file reads too.
  *
  * THREADING: none. The header is pure arithmetic on an inline handle, every
  * call is O(1) or O(reversals), so no call releases the GIL: the GIL is what
@@ -30,6 +35,8 @@
 
 #define YSP_STAIR_IMPLEMENTATION
 #include "ysp/stair.h"
+#include "ysp_enum_py.h"
+#include "ysp_stair_bind.h"
 
 #include <string.h>
 
@@ -47,9 +54,15 @@ static PyObject* StArgumentError;
 static PyObject* StClosed;
 static PyObject* StFull;
 
-/* The enum classes, kept so return values can be wrapped in them. */
-static PyObject* StStopEnum;
-static PyObject* StEventFlag;
+/* The enum classes, from ysp_stair_bind.h's tables. */
+static const ysp_enum* const st_sets[] = { &ysb_e_rule, &ysb_e_step, &ysb_e_est, &ysb_e_stop, &ysb_e_event };
+#define ST_N_SETS ((int)(sizeof st_sets / sizeof st_sets[0]))
+static ysp_penum st_enum[ST_N_SETS];
+#define ST_RULE  (&st_enum[0])
+#define ST_STEP  (&st_enum[1])
+#define ST_EST   (&st_enum[2])
+#define ST_STOP  (&st_enum[3])
+#define ST_EVENT (&st_enum[4])
 static PyObject* StTrialType;   /* collections.namedtuple for history() */
 
 static PyObject* st_fail(int code) {
@@ -59,14 +72,6 @@ static PyObject* st_fail(int code) {
     else if (code == YST_ERR_FULL)   exc = StFull;
     PyErr_SetString(exc, yst_strerror(code));
     return NULL;
-}
-
-/* Wrap a plain int in one of the enum classes; falls back to the int if the
- * class rejects it, so an unexpected value is still visible. */
-static PyObject* st_enum(PyObject* cls, long v) {
-    PyObject* r = PyObject_CallFunction(cls, "l", v);
-    if (!r) { PyErr_Clear(); r = PyLong_FromLong(v); }
-    return r;
 }
 
 static int st_require_open(PyObject* self) {
@@ -119,16 +124,19 @@ static int st_setup(PyObject* self, PyObject* args, PyObject* kwds,
                           "stop_reversals", "stop_trials", "stop_at_limit",
                           "est_reversals", "est_trials", NULL };
     yst_desc d;
-    int rule = 0, step_type = 0, use_limits = 0, harder_is_up = 0, initial_rule = 0;
-    PyObject* steps = NULL;
+    int rule = YST_RULE_UPDOWN, step_type = YST_STEP_LIN, use_limits = 0, harder_is_up = 0, initial_rule = 0;
+    PyObject *steps = NULL, *rule_o = NULL, *step_o = NULL;
 
     memset(&d, 0, sizeof(d));
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|$diiiiOddddpppiiiii", kw,
-                                     &d.start, &rule, &d.n_up, &d.n_down, &step_type,
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|$dOiiOOddddpppiiiii", kw,
+                                     &d.start, &rule_o, &d.n_up, &d.n_down, &step_o,
                                      &steps, &d.step_down_scale, &d.target_p,
                                      &d.min, &d.max, &use_limits, &harder_is_up,
                                      &initial_rule, &d.stop_reversals, &d.stop_trials,
                                      &d.stop_at_limit, &d.est_reversals, &d.est_trials))
+        return -1;
+    if (ysp_penum_arg_opt(ST_RULE, rule_o, "rule", &rule) < 0 ||
+        ysp_penum_arg_opt(ST_STEP, step_o, "step_type", &step_type) < 0)
         return -1;
     if (st_parse_steps(steps, &d) < 0) return -1;
     d.rule = (yst_rule)rule;
@@ -208,30 +216,26 @@ static PyObject* Stair_update(PyObject* self, PyObject* args, PyObject* kwds) {
     if (!PyArg_ParseTupleAndKeywords(args, kwds, "di", kw, &level, &response)) return NULL;
     int rc = yst_update(AS_STAIR(self), level, response);
     if (rc < 0) return st_fail(rc);
-    return st_enum(StEventFlag, rc);
+    return ysp_penum_out(ST_EVENT, rc);
 }
 
 static PyObject* Stair_estimate(PyObject* self, PyObject* args, PyObject* kwds) {
     static char* kw[] = { "how", NULL };
     int how = YST_EST_REVERSALS;
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|i", kw, &how)) return NULL;
+    PyObject* how_o = NULL;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|O", kw, &how_o)) return NULL;
+    if (ysp_penum_arg_opt(ST_EST, how_o, "how", &how) < 0) return NULL;
     if (st_require_open(self) < 0) return NULL;
-    if (how < YST_EST_REVERSALS || how > YST_EST_LAST) {
-        PyErr_SetString(StArgumentError, "how must be one of the EST_* values");
-        return NULL;
-    }
     return PyFloat_FromDouble(yst_estimate(AS_STAIR(self), (yst_estimator)how));
 }
 
 static PyObject* Stair_estimate_count(PyObject* self, PyObject* args, PyObject* kwds) {
     static char* kw[] = { "how", NULL };
     int how = YST_EST_REVERSALS;
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|i", kw, &how)) return NULL;
+    PyObject* how_o = NULL;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|O", kw, &how_o)) return NULL;
+    if (ysp_penum_arg_opt(ST_EST, how_o, "how", &how) < 0) return NULL;
     if (st_require_open(self) < 0) return NULL;
-    if (how < YST_EST_REVERSALS || how > YST_EST_LAST) {
-        PyErr_SetString(StArgumentError, "how must be one of the EST_* values");
-        return NULL;
-    }
     return PyLong_FromLong(yst_estimate_count(AS_STAIR(self), (yst_estimator)how));
 }
 
@@ -300,7 +304,7 @@ static PyObject* Stair_get_done(PyObject* self, void* Py_UNUSED(c)) {
     return PyBool_FromLong(yst_done(AS_STAIR(self)));
 }
 static PyObject* Stair_get_stop_reason(PyObject* self, void* Py_UNUSED(c)) {
-    return st_enum(StStopEnum, (long)yst_stop_reason(AS_STAIR(self)));
+    return ysp_penum_out(ST_STOP, (long)yst_stop_reason(AS_STAIR(self)));
 }
 static PyObject* Stair_get_n_trials(PyObject* self, void* Py_UNUSED(c)) {
     return PyLong_FromLong(yst_n_trials(AS_STAIR(self)));
@@ -329,34 +333,34 @@ static PyGetSetDef Stair_getset[] = {
 
 static PyMethodDef Stair_methods[] = {
     { "next", Stair_next, METH_NOARGS,
-      "next() -> float: the level the rule proposes for the next trial. "
+      "next($self, /)\n--\n\nThe level the rule proposes for the next trial. "
       "Calling it twice without an update returns the same value." },
     { "update", (PyCFunction)Stair_update, METH_VARARGS | METH_KEYWORDS,
-      "update(level, response) -> Event: record a trial shown at `level` with "
+      "update($self, /, level, response)\n--\n\nRecord a trial shown at `level` with "
       "`response` (1 correct / detected, 0 not) and advance the rule. Returns "
-      "the Event mask (0 when only the counters moved). The rule steps from its "
+      "the Event mask (Event(0) when only the counters moved). The rule steps from its "
       "own proposal, not from `level`." },
     { "estimate", (PyCFunction)Stair_estimate, METH_VARARGS | METH_KEYWORDS,
-      "estimate(how=EST_REVERSALS) -> float: threshold estimate; NaN when the "
+      "estimate($self, /, how=Estimator.REVERSALS)\n--\n\nThe threshold estimate; NaN when the "
       "window is empty." },
     { "estimate_count", (PyCFunction)Stair_estimate_count, METH_VARARGS | METH_KEYWORDS,
-      "estimate_count(how=EST_REVERSALS) -> int: reversals or trials the "
+      "estimate_count($self, /, how=Estimator.REVERSALS)\n--\n\nReversals or trials the "
       "estimate averages right now; 0 means the estimate is NaN." },
     { "history", Stair_history, METH_NOARGS,
-      "history() -> list[Trial]: every recorded trial, oldest first, as Trial "
+      "history($self, /)\n--\n\nEvery recorded trial, oldest first, as Trial "
       "named tuples (proposed, shown, response, reversal, direction, step_index)." },
     { "reversal_level", Stair_reversal_level, METH_O,
-      "reversal_level(i) -> float: the proposed level at reversal i. "
+      "reversal_level($self, i, /)\n--\n\nThe proposed level at reversal i. "
       "IndexError past the count or past MAX_REVERSALS." },
     { "reversal_trial", Stair_reversal_trial, METH_O,
-      "reversal_trial(i) -> int: the trial index of reversal i." },
+      "reversal_trial($self, i, /)\n--\n\nThe trial index of reversal i." },
     { "reversals", Stair_reversals, METH_NOARGS,
-      "reversals() -> list[(trial, level)]: every recorded reversal." },
+      "reversals($self, /)\n--\n\nEvery recorded reversal as (trial, level)." },
     { "save", Stair_save, METH_NOARGS,
-      "save() -> bytes: a snapshot of the staircase; load() resumes it without "
+      "save($self, /)\n--\n\nA snapshot of the staircase as bytes; load() resumes it without "
       "replaying the updates." },
     { "load", (PyCFunction)(void (*)(void))Stair_load, METH_VARARGS | METH_KEYWORDS | METH_CLASS,
-      "Staircase.load(data, **desc) -> Staircase: resume from save(). The desc "
+      "load($type, data, /, **desc)\n--\n\nA new Staircase resumed from save(). The desc "
       "keywords are the constructor's and must open the same staircase; a "
       "mismatch, or a corrupt or truncated snapshot, raises ArgumentError with "
       "the library's message." },
@@ -365,11 +369,11 @@ static PyMethodDef Stair_methods[] = {
 
 static PyType_Slot Stair_slots[] = {
     { Py_tp_doc, (void*)
-      "Staircase(*, start=0.0, rule=RULE_UPDOWN, n_up=0, n_down=0, "
-      "step_type=STEP_LIN, steps=None, step_down_scale=0.0, target_p=0.0, "
+      "Staircase(*, start=0.0, rule=Rule.UPDOWN, n_up=0, n_down=0, "
+      "step_type=StepType.LIN, steps=None, step_down_scale=0.0, target_p=0.0, "
       "min=0.0, max=0.0, use_limits=False, harder_is_up=False, "
       "initial_rule=False, stop_reversals=0, stop_trials=0, stop_at_limit=0, "
-      "est_reversals=0, est_trials=0)\n\n"
+      "est_reversals=0, est_trials=0)\n--\n\n"
       "One ysp/stair.h staircase. Every argument is a yst_desc field and a "
       "zero means the library default, as in C. `steps` is one number or a "
       "sequence of up to MAX_STEPS numbers (the step schedule). An invalid "
@@ -414,25 +418,17 @@ static PyObject* mod_simulate_response(PyObject* Py_UNUSED(m), PyObject* args, P
     return PyLong_FromLong(yst_simulate_response(p, u));
 }
 
-static PyObject* mod_strerror(PyObject* Py_UNUSED(m), PyObject* arg) {
-    long c = PyLong_AsLong(arg);
-    if (c == -1 && PyErr_Occurred()) return NULL;
-    return PyUnicode_FromString(yst_strerror((int)c));
-}
-
 static PyMethodDef module_methods[] = {
     { "weighted_scale", mod_weighted_scale, METH_O,
-      "weighted_scale(p) -> float: the step_down_scale that makes a 1-up-1-down "
+      "weighted_scale($module, p, /)\n--\n\nThe step_down_scale that makes a 1-up-1-down "
       "weighted staircase converge on p, (1 - p) / p (Kaernbach 1991). NaN "
       "outside (0, 1)." },
     { "convergence_p", (PyCFunction)mod_convergence_p, METH_VARARGS | METH_KEYWORDS,
-      "convergence_p(n_up, n_down, scale=0.0) -> float: the proportion correct "
+      "convergence_p($module, /, n_up, n_down, scale=0.0)\n--\n\nThe proportion correct "
       "a transformed staircase converges on. NaN when n_up > 1 and n_down > 1." },
     { "simulate_response", (PyCFunction)mod_simulate_response, METH_VARARGS | METH_KEYWORDS,
-      "simulate_response(p, u) -> int: 1 when u < p, else 0. `u` is a uniform "
+      "simulate_response($module, /, p, u)\n--\n\n1 when u < p, else 0. `u` is a uniform "
       "variate in [0, 1) from your own generator." },
-    { "strerror", mod_strerror, METH_O,
-      "strerror(code) -> str: the library's text for an ERR_* code." },
     { NULL }
 };
 
@@ -454,64 +450,9 @@ static PyObject* st_add_exc(PyObject* m, const char* qualname, const char* attr,
     return e;
 }
 
-typedef struct { const char* name; long value; } st_member;
-
-/* Build an enum.IntEnum / enum.IntFlag with the functional API, add it to the
- * module as `cls_name`, and add each member again as PREFIX_NAME so C-style
- * code reads the same as the header. Returns a new reference. */
-static PyObject* st_add_enum(PyObject* m, PyObject* enum_mod, const char* kind,
-                             const char* cls_name, const char* prefix,
-                             const st_member* mem, int n) {
-    PyObject *base = NULL, *members = NULL, *args = NULL, *kwargs = NULL, *cls = NULL;
-    int i;
-    base = PyObject_GetAttrString(enum_mod, kind);
-    if (!base) goto fail;
-    members = PyList_New(n);
-    if (!members) goto fail;
-    for (i = 0; i < n; i++) {
-        PyObject* t = Py_BuildValue("(sl)", mem[i].name, mem[i].value);
-        if (!t) goto fail;
-        PyList_SetItem(members, i, t);
-    }
-    args = Py_BuildValue("(sO)", cls_name, members);
-    kwargs = Py_BuildValue("{s:s}", "module", "ysp.stair");
-    if (!args || !kwargs) goto fail;
-    cls = PyObject_Call(base, args, kwargs);
-    if (!cls) goto fail;
-    Py_INCREF(cls);
-    if (PyModule_AddObject(m, cls_name, cls) < 0) { Py_DECREF(cls); goto fail; }
-    for (i = 0; i < n; i++) {
-        char full[64];
-        PyObject* v = PyObject_GetAttrString(cls, mem[i].name);
-        if (!v) goto fail;
-        PyOS_snprintf(full, sizeof(full), "%s_%s", prefix, mem[i].name);
-        if (PyModule_AddObject(m, full, v) < 0) { Py_DECREF(v); goto fail; }
-    }
-    Py_DECREF(base); Py_DECREF(members); Py_DECREF(args); Py_DECREF(kwargs);
-    return cls;
-fail:
-    Py_XDECREF(base); Py_XDECREF(members); Py_XDECREF(args); Py_XDECREF(kwargs);
-    Py_XDECREF(cls);
-    return NULL;
-}
-
 PyMODINIT_FUNC PyInit_stair(void) {
-    static const st_member rule_m[] = { { "UPDOWN", YST_RULE_UPDOWN }, { "ASA", YST_RULE_ASA } };
-    static const st_member step_m[] = { { "LIN", YST_STEP_LIN }, { "LOG", YST_STEP_LOG },
-                                        { "DB", YST_STEP_DB } };
-    static const st_member est_m[] = { { "REVERSALS", YST_EST_REVERSALS },
-                                       { "TRIALS", YST_EST_TRIALS },
-                                       { "MEDIAN_REV", YST_EST_MEDIAN_REV },
-                                       { "LAST", YST_EST_LAST } };
-    static const st_member stop_m[] = { { "NONE", YST_STOP_NONE },
-                                        { "REVERSALS", YST_STOP_REVERSALS },
-                                        { "TRIALS", YST_STOP_TRIALS },
-                                        { "LIMIT", YST_STOP_LIMIT },
-                                        { "FULL", YST_STOP_FULL } };
-    static const st_member event_m[] = { { "STEP", YST_EVENT_STEP },
-                                         { "REVERSAL", YST_EVENT_REVERSAL },
-                                         { "DONE", YST_EVENT_DONE } };
-    PyObject *m, *type, *enum_mod = NULL, *coll = NULL, *cls, *arg_bases;
+    PyObject *m, *type, *enum_mod = NULL, *coll = NULL, *arg_bases;
+    int i;
 
     m = PyModule_Create(&ysp_stair_module);
     if (!m) return NULL;
@@ -535,14 +476,8 @@ PyMODINIT_FUNC PyInit_stair(void) {
     /* enum is the standard library, so this adds no dependency. */
     enum_mod = PyImport_ImportModule("enum");
     if (!enum_mod) goto fail;
-    if (!(cls = st_add_enum(m, enum_mod, "IntEnum", "Rule", "RULE", rule_m, 2))) goto fail;
-    Py_DECREF(cls);
-    if (!(cls = st_add_enum(m, enum_mod, "IntEnum", "StepType", "STEP", step_m, 3))) goto fail;
-    Py_DECREF(cls);
-    if (!(cls = st_add_enum(m, enum_mod, "IntEnum", "Estimator", "EST", est_m, 4))) goto fail;
-    Py_DECREF(cls);
-    if (!(StStopEnum = st_add_enum(m, enum_mod, "IntEnum", "Stop", "STOP", stop_m, 5))) goto fail;
-    if (!(StEventFlag = st_add_enum(m, enum_mod, "IntFlag", "Event", "EVENT", event_m, 3))) goto fail;
+    for (i = 0; i < ST_N_SETS; i++)
+        if (ysp_penum_init(&st_enum[i], st_sets[i], m, "ysp.stair", enum_mod) < 0) goto fail;
     Py_CLEAR(enum_mod);
 
     coll = PyImport_ImportModule("collections");
@@ -562,10 +497,8 @@ PyMODINIT_FUNC PyInit_stair(void) {
 
     /* From the compiled implementation, so it names the header actually built
      * in; the tests check pyproject.toml against it. */
-    if (PyModule_AddStringConstant(m, "__version__", YST_VERSION_STRING ".1") < 0) goto fail;   /* .1: the CPython 3.10 floor (2026-10-27) */
-    PyModule_AddIntConstant(m, "ERR_ARG", YST_ERR_ARG);
-    PyModule_AddIntConstant(m, "ERR_CLOSED", YST_ERR_CLOSED);
-    PyModule_AddIntConstant(m, "ERR_FULL", YST_ERR_FULL);
+    /* .2: enums as members only, the stub (2026-12-14); .1 was the CPython 3.10 floor */
+    if (PyModule_AddStringConstant(m, "__version__", YST_VERSION_STRING ".2") < 0) goto fail;
     PyModule_AddIntConstant(m, "MAX_TRIALS", YST_MAX_TRIALS);
     PyModule_AddIntConstant(m, "MAX_REVERSALS", YST_MAX_REVERSALS);
     PyModule_AddIntConstant(m, "MAX_STEPS", YST_MAX_STEPS);

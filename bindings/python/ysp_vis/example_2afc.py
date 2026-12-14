@@ -51,14 +51,14 @@ with yscr.Screen(gfx={"background": 0.5}, **opts) as s:
             q = tl.seq(TRIAL)
             q.set("c_left", BASE + (delta if side == 0 else 0)).set("c_right", BASE + (delta if side == 1 else 0))
             q.wait(0.5).mark(1)                 # mark 1: the stimulus onset
-            q.then("gate", 1.0, duration=0.05, ease="cosine").wait(0.1).then("gate", 0.0, duration=0.05, ease="cosine")
+            q.then("gate", 1.0, duration=0.05, ease=ytl.Ease.COSINE).wait(0.1).then("gate", 0.0, duration=0.05, ease=ytl.Ease.COSINE)
             fix.color = 0.0
             f = s.begin()
             tl.anchor(TRIAL, f.onset)
             onset_frame, onset, answer = None, None, None
             while answer is None:
                 for e in tl.evaluate(f.onset, f.period):
-                    if e.kind == ytl.MARK and e.code == 1:
+                    if e.kind == ytl.Kind.MARK and e.code == 1:
                         onset_frame = f.index      # the flip record of this frame gives the onset
                 g.frame(scene)
                 s.flip()

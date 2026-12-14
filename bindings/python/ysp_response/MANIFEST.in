@@ -4,15 +4,21 @@
 # an sdist cannot reach, so stage copies in include/ysp/ next to setup.py
 # first:
 #
-#     mkdir -p include/ysp && cp ../../../include/ysp/response.h ../../../include/ysp/input.h include/ysp/
+#     mkdir -p include/ysp include/share && cp ../../../include/ysp/response.h ../../../include/ysp/input.h include/ysp/
+#     cp ../../../bindings/share/ysp_enum.h ../../../bindings/share/ysp_enum_py.h \
+#        ../../../bindings/share/ysp_input_enums.h include/share/
 #     uv build --sdist
 #
 # The staged copies are gitignored; setup.py prefers the repository root when
 # it is present, so a copy cannot shadow a newer header in a development tree.
 include include/ysp/response.h
 include include/ysp/input.h
+include include/share/*.h
 # setup.py names the extension source by absolute path, which sdist does not
 # pick up on its own.
 include ysp_response_ext.c
+include ysp_response_bind.h
+include ysp-stubs/response.pyi
+include response.pyi.in
 include example.py
 recursive-include tests *.py

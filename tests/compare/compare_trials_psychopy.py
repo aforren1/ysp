@@ -97,13 +97,13 @@ def main():
                      "-" if theirs is None else f"{theirs}/{n_seeds}", "ok" if ok else "FAIL", note))
 
     for name, n, reps in DESIGNS:
-        same = sum(our_order(n, reps, ytr.ORDER_SEQUENTIAL, s)[0] == pp_order(n, reps, "sequential", s)
+        same = sum(our_order(n, reps, ytr.Order.SEQUENTIAL, s)[0] == pp_order(n, reps, "sequential", s)
                    for s in SEEDS)
         add("sequential: identical order", name, same, same)
 
         ours = theirs = 0
         for s in SEEDS:
-            seq, rep = our_order(n, reps, ytr.ORDER_RANDOM, s)
+            seq, rep = our_order(n, reps, ytr.Order.RANDOM, s)
             # The rep of every trial in block k is k: blocks in repetition order.
             ours += blocks_ok(seq, n, reps) and rep == [k for k in range(reps) for _ in range(n)]
             theirs += blocks_ok(pp_order(n, reps, "random", s), n, reps)
@@ -113,7 +113,7 @@ def main():
         first_ours, first_pp = collections.Counter(), collections.Counter()
         want = {c: reps for c in range(n)}
         for s in SEEDS:
-            seq = our_order(n, reps, ytr.ORDER_FULL_RANDOM, s)[0]
+            seq = our_order(n, reps, ytr.Order.FULL_RANDOM, s)[0]
             pp = pp_order(n, reps, "fullRandom", s)
             ours += collections.Counter(seq) == want
             theirs += collections.Counter(pp) == want
@@ -131,10 +131,10 @@ def main():
         want = {c: cond_reps[c] for c in range(len(w))}
         ours = theirs = 0
         for s in SEEDS:
-            ours += collections.Counter(our_order(len(w), 0, ytr.ORDER_FULL_RANDOM, s, cond_reps)[0]) == want
+            ours += collections.Counter(our_order(len(w), 0, ytr.Order.FULL_RANDOM, s, cond_reps)[0]) == want
             theirs += collections.Counter(pp_order(len(w), reps, "fullRandom", s, w)) == want
         add("weights: exact counts (fullRandom)", name, ours, theirs)
-        seq = our_order(len(w), 0, ytr.ORDER_SEQUENTIAL, 0, cond_reps)[0]
+        seq = our_order(len(w), 0, ytr.Order.SEQUENTIAL, 0, cond_reps)[0]
         pp = pp_order(len(w), reps, "sequential", 0, w)
         same_counts = collections.Counter(seq) == collections.Counter(pp) == want
         add("weights: sequential counts", name, len(SEEDS) if same_counts else 0, None,

@@ -13,6 +13,10 @@ The distribution is `ysp-rt` and the module is `ysp.rt`. `ysp` is a
 `__init__.py`), so `ysp-rt` installs alone or next to the other `ysp-*`
 distributions. Every time is seconds as a `float`.
 
+The wheel ships a type stub (`ysp-stubs/rt.pyi`), so mypy, pyright and
+editors check and complete the calls. `ysp.rt` owns the `Policy` class that
+`ysp.quest` and `ysp.aep` return (docs/bindings.md, "Shared sets").
+
 ## How to install
 
 From this directory:
@@ -129,6 +133,7 @@ The virtual clock is in this module's copy of `ysp/rt.h` only:
 | `user_dir(kind, subdir=None)` | `<base>/ysp/<subdir>` for `"cache"` or `"config"`, or `None` |
 | `DEFAULT_SPIN`, `VIRTUAL_T0`, `FIT_*` | constants; `FIT_*` are `Fit.add()`'s bits |
 | `Error` | a refusal from the header |
+| `Policy` | a worker's scheduling rung (`yrt_policy`), an `IntEnum`: what `ysp.quest`'s and `ysp.aep`'s `Async.policy` return |
 
 What is not bound, and why, is in [docs/rt.md](../../../docs/rt.md#bindings).
 

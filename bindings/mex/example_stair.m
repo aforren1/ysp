@@ -14,11 +14,15 @@ h = ysp_stair('open', struct( ...
 while ~ysp_stair('done', h)
     x = ysp_stair('next', h);             % what the rule proposes
     r = ysp_stair('simulate_response', pc(x), rand());
-    ysp_stair('update', h, x, r);         % what was shown, and the response
+    ev = ysp_stair('update', h, x, r);    % what was shown, and the response
+    if any(strcmp(ev, 'reversal'))        % events are names: 'step', 'reversal', 'done'
+        fprintf('reversal at trial %d, level %.4f\n', ysp_stair('n_trials', h), x);
+    end
 end
 
 thr = ysp_stair('estimate', h, 'reversals');
-fprintf('ysp_stair %s: %d trials, %d reversals, stop: %s\n', ysp_stair('version'), ...
+[v, hv] = ysp_stair('version');          % the binding's, and ysp/stair.h's
+fprintf('ysp_stair %s (stair.h %s): %d trials, %d reversals, stop: %s\n', v, hv, ...
         ysp_stair('n_trials', h), ysp_stair('n_reversals', h), ysp_stair('stop_reason', h));
 fprintf('estimate %.4f (log10 %.3f) from %d reversals; converges on p = %.3f\n', thr, log10(thr), ...
         ysp_stair('estimate_count', h, 'reversals'), ysp_stair('convergence_p', 1, 3));

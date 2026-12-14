@@ -1,0 +1,78 @@
+# The typed surface of ysp.rt: the source of ysp-stubs/rt.pyi.
+#
+# tools/gen_stubs.py writes ysp-stubs/rt.pyi from this file and the built
+# module: the enum class and the constants at "# @generated" (Policy from
+# bindings/share/ysp_rt_enums.h), the docstrings. This file has only the
+# types. docs/bindings.md, "Type stubs". ysp.rt owns Policy, which ysp.quest
+# and ysp.aep return; its own choices (user_dir's kind, Fit's mode and the
+# FIT_* bits of Fit.add) take and give strings and ints until ysp.rt's own
+# turn, so they are Literal and int here.
+import enum
+from collections.abc import Callable, Iterable
+from typing import Any, Final, Literal, NamedTuple, TypedDict, final, overload
+
+# @generated
+
+class Error(Exception): ...
+
+class Corr(NamedTuple):
+    t: float
+    other: int | float
+    width: float
+    tries: int
+    t_ns: int
+
+class _ClockInfo(TypedDict):
+    resolution: float
+    hires_timer: bool
+
+class _FitInfo(TypedDict):
+    t0: float
+    t0_ns: int
+    ticks0: int
+    tick: float
+    ppm: float
+    spread: float
+    width: float
+    span: float
+    points: int
+    pairs: int
+    epoch: int
+    rejected: int
+    pending: int
+    ready: bool
+    slope: bool
+
+def now() -> float: ...
+def now_ns() -> int: ...
+def real_now() -> float: ...
+def sleep_until(t: float, spin: float = ...) -> float: ...
+def sleep(duration: float, spin: float = ...) -> float: ...
+def spin_until(t: float, /) -> float: ...
+def thread_cleanup() -> None: ...
+def clock_info() -> _ClockInfo: ...
+def describe() -> str: ...
+def virtual_begin(t0: float = 0) -> float: ...
+def virtual_end() -> None: ...
+def is_virtual() -> bool: ...
+def correlate(read: Callable[[], int | float], *, edge: bool = False, tries: int = 0, timeout: float = 0.1) -> Corr: ...
+def user_dir(kind: Literal["cache", "config"], subdir: str | None = None) -> str | None: ...
+
+@final
+class Fit:
+    def __init__(self, mode: Literal["late", "bracket", "unbiased"], *, tick: float, bits: int = 0,
+                 bucket: float = 0.2, slope_span: float = 5, restart: float = 0.05, restart_hold: float = 1,
+                 max_width: float = 0.0013) -> None: ...
+    def add(self, ticks: int, t: float, width: float = 0) -> int: ...
+    @overload
+    def map(self, ticks: int, /) -> float: ...
+    @overload
+    def map(self, ticks: Iterable[int], /) -> list[float]: ...
+    @overload
+    def map_ns(self, ticks: int, /) -> int: ...
+    @overload
+    def map_ns(self, ticks: Iterable[int], /) -> list[int]: ...
+    def unwrap(self, ticks: int, /) -> int: ...
+    def info(self) -> _FitInfo: ...
+
+__version__: str

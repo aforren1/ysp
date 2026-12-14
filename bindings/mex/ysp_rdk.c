@@ -5,7 +5,7 @@
  * participant saw, bit for bit. Command dispatch in the style of the other
  * ysp MEX files; 'open' returns an opaque uint64 handle to a field.
  *
- *     h = ysp_rdk('open', struct('algorithm', 'LL', 'w', 10, 'count', 100, ...
+ *     h = ysp_rdk('open', struct('algorithm', 'll', 'w', 10, 'count', 100, ...
  *                                'coherence', 0.5, 'speed', 5));
  *     [xy, dir, sig] = ysp_rdk('trajectory', h, seed, t0, steps);
  *     %  xy: n x 2 x K single, dir: n x K single, sig: n x K uint8
@@ -20,6 +20,11 @@
  * 'get' gives the last update's t in seconds with its exact ns beside it,
  * and a steps row with ns replays from the ns.
  *
+ * ENUMS: a desc's enum field is its lower-case name, matched without case
+ * ('ll', 'rect', 'walk'), from the tables of ysp_rdk_bind.h, which ysp.rdk
+ * makes its classes from; a number is refused (docs/bindings.md, "One way:
+ * enums"). 'constants' gives the Event bits of the 'events' array.
+ *
  * Build with build.m. See README.md for the command reference.
  */
 #define PM_MOD "ysp_rdk"
@@ -27,10 +32,12 @@
 
 /* The MEX function's own version (docs/bindings.md, Versions); the
  * header's is the second output of 'version'. */
-#define MEX_BINDING_VERSION "1.0.0"
+#define MEX_BINDING_VERSION "2.0.0"   /* 2.0.0: enums as names only (2026-12-14) */
 
 #define YSP_RDK_IMPLEMENTATION
 #include "ysp/rdk.h"
+#include "../python/ysp_rdk/ysp_rdk_bind.h"
+#include "ysp_mex_enum.h"
 
 /* ysp.rdk's bound (docs/rdk.md "Bindings"): below 2^23 s, the double
  * nearest ns / 1e9 converts back to ns. */
@@ -77,33 +84,15 @@ static mxArray* rdk_int64(int64_t v) {
 
 /* ---- open --------------------------------------------------------------------- */
 
-static const char* const rdk_alg[] = { "custom", "WN", "MN", "LL", "BM" };
-static const char* const rdk_sig[] = { "same", "different", "least_recent" };
-static const char* const rdk_sel[] = { "exact", "bernoulli" };
-static const char* const rdk_noise[] = { "direction", "position", "walk" };
-static const char* const rdk_shape[] = { "circle", "rect" };
-static const char* const rdk_edge[] = { "wrap", "replot" };
-static const char* const rdk_clock[] = { "onset", "frames" };
-
 static const char* const rdk_open_fields[] = { "algorithm", "aperture", "w", "h", "count", "density", "coherence",
                                                "direction", "speed", "signal", "select", "noise", "edge", "sets",
                                                "lifetime", "lifetime_frames", "clock", "frame_period", "seed",
                                                "stream" };
 
-/* pm_enum compares in lower case; the algorithm names are upper case. */
-static int rdk_enum(const mxArray* s, const char* field, const char* const* names, int n) {
+/* An enum field: its name only; absent, the header's 0 default. */
+static int rdk_enum(const mxArray* s, const char* field, int set) {
     const mxArray* a = pm_field(s, field);
-    char low[8][16];
-    const char* lp[8];
-    int i, j;
-    if (!a) return 0;
-    for (i = 0; i < n; i++) {
-        for (j = 0; names[i][j] && j < 15; j++)
-            low[i][j] = (char)(names[i][j] >= 'A' && names[i][j] <= 'Z' ? names[i][j] + 32 : names[i][j]);
-        low[i][j] = 0;
-        lp[i] = low[i];
-    }
-    return pm_enum(a, field, lp, n);
+    return a ? pm_enum_arg(a, yrb_sets[set], field) : 0;
 }
 
 static float rdk_float(const mxArray* s, const char* field) {
@@ -125,13 +114,13 @@ static void rdk_open(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[])
     s = prhs[1];
     pm_check_fields(s, rdk_open_fields, (int)(sizeof rdk_open_fields / sizeof rdk_open_fields[0]), "desc");
     memset(&d, 0, sizeof d);
-    d.algorithm = (yrdk_algorithm)rdk_enum(s, "algorithm", rdk_alg, 5);
-    d.aperture = (yrdk_shape)rdk_enum(s, "aperture", rdk_shape, 2);
-    d.signal = (yrdk_signal)rdk_enum(s, "signal", rdk_sig, 3);
-    d.select = (yrdk_select)rdk_enum(s, "select", rdk_sel, 2);
-    d.noise = (yrdk_noise)rdk_enum(s, "noise", rdk_noise, 3);
-    d.edge = (yrdk_edge)rdk_enum(s, "edge", rdk_edge, 2);
-    d.clock = (yrdk_clock)rdk_enum(s, "clock", rdk_clock, 2);
+    d.algorithm = (yrdk_algorithm)rdk_enum(s, "algorithm", YRB_ALGORITHM);
+    d.aperture = (yrdk_shape)rdk_enum(s, "aperture", YRB_APERTURE);
+    d.signal = (yrdk_signal)rdk_enum(s, "signal", YRB_SIGNAL);
+    d.select = (yrdk_select)rdk_enum(s, "select", YRB_SELECT);
+    d.noise = (yrdk_noise)rdk_enum(s, "noise", YRB_NOISE);
+    d.edge = (yrdk_edge)rdk_enum(s, "edge", YRB_EDGE);
+    d.clock = (yrdk_clock)rdk_enum(s, "clock", YRB_CLOCK);
     /* The desc's floats are float32: a double rounds to the nearest, as a C
      * float literal does, so the same numbers give the same field. */
     d.w = rdk_float(s, "w");
@@ -326,27 +315,6 @@ static void rdk_trajectory(yrdk_field* f, uint64_t seed, int64_t t0, const yrdk_
     }
 }
 
-static mxArray* rdk_constants(void) {
-    static const struct { const char* name; double v; } c[] = {
-        { "CUSTOM", YRDK_CUSTOM }, { "WN", YRDK_WN }, { "MN", YRDK_MN }, { "LL", YRDK_LL }, { "BM", YRDK_BM },
-        { "SIGNAL_SAME", YRDK_SIGNAL_SAME }, { "SIGNAL_DIFFERENT", YRDK_SIGNAL_DIFFERENT },
-        { "SIGNAL_LEAST_RECENT", YRDK_SIGNAL_LEAST_RECENT }, { "EXACT", YRDK_EXACT }, { "BERNOULLI", YRDK_BERNOULLI },
-        { "NOISE_DIRECTION", YRDK_NOISE_DIRECTION }, { "NOISE_POSITION", YRDK_NOISE_POSITION },
-        { "NOISE_WALK", YRDK_NOISE_WALK }, { "CIRCLE", YRDK_CIRCLE }, { "RECT", YRDK_RECT },
-        { "WRAP", YRDK_WRAP }, { "REPLOT", YRDK_REPLOT }, { "CLOCK_ONSET", YRDK_CLOCK_ONSET },
-        { "CLOCK_FRAMES", YRDK_CLOCK_FRAMES }, { "EV_SIGNAL", YRDK_EV_SIGNAL }, { "EV_WRAPPED", YRDK_EV_WRAPPED },
-        { "EV_PLACED", YRDK_EV_PLACED },
-    };
-    const int n = (int)(sizeof c / sizeof c[0]);
-    const char* names[32];
-    mxArray* s;
-    int i;
-    for (i = 0; i < n; i++) names[i] = c[i].name;
-    s = mxCreateStructMatrix(1, 1, n, names);
-    for (i = 0; i < n; i++) mxSetFieldByNumber(s, 0, i, mxCreateDoubleScalar(c[i].v));
-    return s;
-}
-
 /* ---- dispatch ----------------------------------------------------------------- */
 
 void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
@@ -356,7 +324,7 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
     if (mxGetString(prhs[0], cmd, sizeof cmd)) pm_err("usage", "unknown command");
 
     if (strcmp(cmd, "version") == 0) { plhs[0] = mxCreateString(MEX_BINDING_VERSION); if (nlhs > 1) plhs[1] = mxCreateString(yrdk_version()); return; }
-    if (strcmp(cmd, "constants") == 0) { plhs[0] = rdk_constants(); return; }
+    if (strcmp(cmd, "constants") == 0) { plhs[0] = pm_enum_constants(yrb_sets, YRB_N_SETS); return; }
     if (strcmp(cmd, "open") == 0) { rdk_open(nlhs, plhs, nrhs, prhs); return; }
     if (strcmp(cmd, "philox") == 0) {
         double c[4];

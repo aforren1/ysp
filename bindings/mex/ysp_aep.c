@@ -20,6 +20,14 @@
  * A MATLAB rng runs on the interpreter thread through mexCallMATLABWithTrap;
  * an error in it is raised after the header call returns. The async thread is
  * C and never enters the interpreter, so async_start refuses a MATLAB rng.
+ *
+ * Enums (docs/bindings.md, "One way: enums"): a desc's lik, kernel, link,
+ * model, acq and dim_kind are lower-case names only, matched without case;
+ * a number is refused (ysp_aep:arg) with the names listed. 'stop_reason', a
+ * snapshot's stop, update_rc and threshold_rc, an update's code and
+ * 'async_policy' are names. The tables are ../python/ysp_aep/ysp_aep_bind.h,
+ * which the Python binding builds its IntEnum classes from, and
+ * bindings/share/ysp_rt_enums.h for the policy.
  */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
@@ -30,6 +38,15 @@
 
 #define PM_MOD "ysp_aep"
 #include "ysp_mex_util.h"
+#include "ysp_mex_enum.h"
+#include "ysp_rt_enums.h"
+#include "../python/ysp_aep/ysp_aep_bind.h"
+
+/* The MEX function's own version (docs/bindings.md, Versions); the header's
+ * is the second output of 'version'.
+ * 2.0.0: enums as names only, in and out (a number is refused); update_rc,
+ * threshold_rc and an update's code are names; no 'strerror' (2026-12-14). */
+#define MEX_BINDING_VERSION "2.0.0"
 
 typedef struct gn {
     yaep_gp    g;
@@ -53,27 +70,12 @@ static void gn_destroy(void* obj) {
     free(n);
 }
 
-static const char* const g_lik_names[]   = { "bernoulli", "ordinal", "categorical", "gaussian", "pairwise" };
-static const char* const g_kern_names[]  = { "rbf", "semip" };
-static const char* const g_link_names[]  = { "probit", "logit" };
-static const char* const g_model_names[] = { "gp", "psychometric" };
-static const char* const g_dim_names[]   = { "continuous", "integer", "categorical" };
-static const char* const g_acq_names[]   = { "lse", "eavc", "localmi", "balv", "bald", "random", "ucb", "ei", "thompson" };
-static const char* const g_stop_names[]  = { "none", "trials", "threshold_sd", "full" };
-
+/* A negative code raises ysp_aep:<its name> (ysp_aep:nocross). */
 static void g_check(int rc) {
+    const char* id;
     if (rc >= 0) return;
-    switch (rc) {
-        case YAEP_ERR_ARG:     pm_err("arg", "%s", yaep_strerror(rc)); break;
-        case YAEP_ERR_CLOSED:  pm_err("closed", "%s", yaep_strerror(rc)); break;
-        case YAEP_ERR_FULL:    pm_err("full", "%s", yaep_strerror(rc)); break;
-        case YAEP_ERR_MEMORY:  pm_err("memory", "%s", yaep_strerror(rc)); break;
-        case YAEP_ERR_NOCROSS: pm_err("nocross", "%s", yaep_strerror(rc)); break;
-        case YAEP_ERR_NUMERIC: pm_err("numeric", "%s", yaep_strerror(rc)); break;
-        case YAEP_ERR_BUSY:    pm_err("busy", "%s", yaep_strerror(rc)); break;
-        case YAEP_ERR_TIMEOUT: pm_err("timeout", "%s", yaep_strerror(rc)); break;
-        default:                pm_err("error", "%s", yaep_strerror(rc)); break;
-    }
+    id = ysp_enum_name(&yab_e_err, rc);
+    pm_err(id ? id : "error", "%s", yaep_strerror(rc));
 }
 
 /* ---- desc --------------------------------------------------------------- */
@@ -160,11 +162,11 @@ static const mxArray* g_read_desc(const mxArray* s, yaep_desc* d) {
     if ((f = pm_field(s, "n_dims")) && pm_int(f, "n_dims") != nd)
         pm_err("arg", "desc.n_dims disagrees with numel(desc.lo)");
     if ((f = pm_field(s, "intensity_dim")))  d->intensity_dim = pm_index(f, "intensity_dim", nd);
-    if ((f = pm_field(s, "lik")))            d->lik = (yaep_lik)pm_enum(f, "lik", g_lik_names, 5);
+    if ((f = pm_field(s, "lik")))            d->lik = (yaep_lik)pm_enum_arg(f, &yab_e_lik, "lik");
     if ((f = pm_field(s, "n_outcomes")))     d->n_outcomes = pm_int(f, "n_outcomes");
-    if ((f = pm_field(s, "kernel")))         d->kernel = (yaep_kernel)pm_enum(f, "kernel", g_kern_names, 2);
-    if ((f = pm_field(s, "link")))           d->link = (yaep_link)pm_enum(f, "link", g_link_names, 2);
-    if ((f = pm_field(s, "model")))          d->model = (yaep_model)pm_enum(f, "model", g_model_names, 2);
+    if ((f = pm_field(s, "kernel")))         d->kernel = (yaep_kernel)pm_enum_arg(f, &yab_e_kernel, "kernel");
+    if ((f = pm_field(s, "link")))           d->link = (yaep_link)pm_enum_arg(f, &yab_e_link, "link");
+    if ((f = pm_field(s, "model")))          d->model = (yaep_model)pm_enum_arg(f, &yab_e_model, "model");
     if ((f = pm_field(s, "guess")))          d->guess = pm_scalar(f, "guess");
     if ((f = pm_field(s, "lapse")))          d->lapse = pm_scalar(f, "lapse");
     if ((f = pm_field(s, "hyperparams"))) g_read_hyper(f, "hyperparams", &d->hyperparams);
@@ -176,7 +178,7 @@ static const mxArray* g_read_desc(const mxArray* s, yaep_desc* d) {
     if ((f = pm_field(s, "no_hyper_prior"))) d->no_hyper_prior = pm_bool(f, "no_hyper_prior") != 0;
     if ((f = pm_field(s, "refit_every")))    d->refit_every = pm_int(f, "refit_every");
     if ((f = pm_field(s, "jitter")))         d->jitter = pm_scalar(f, "jitter");
-    if ((f = pm_field(s, "acq")))            d->acq = (yaep_acq)pm_enum(f, "acq", g_acq_names, 9);
+    if ((f = pm_field(s, "acq")))            d->acq = (yaep_acq)pm_enum_arg(f, &yab_e_acq, "acq");
     if ((f = pm_field(s, "target_p")))       d->target_p = pm_scalar(f, "target_p");
     if ((f = pm_field(s, "target_value")))   d->target_value = pm_scalar(f, "target_value");
     if ((f = pm_field(s, "target_outcome"))) d->target_outcome = pm_int(f, "target_outcome");
@@ -207,7 +209,7 @@ static const mxArray* g_read_desc(const mxArray* s, yaep_desc* d) {
         if (!mxIsCell(f) || (int)mxGetNumberOfElements(f) != nd)
             pm_err("arg", "desc.dim_kind must be a cell with one name per dimension");
         for (i = 0; i < nd; i++)
-            d->dim_kind[i] = (yaep_dim_kind)pm_enum(mxGetCell(f, (size_t)i), "dim_kind", g_dim_names, 3);
+            d->dim_kind[i] = (yaep_dim_kind)pm_enum_arg(mxGetCell(f, (size_t)i), &yab_e_dim, "dim_kind");
     }
     if ((f = pm_field(s, "dim_levels"))) {
         double v[YAEP_MAX_DIMS];
@@ -344,36 +346,25 @@ static mxArray* g_history(const yaep_gp* g, int nd) {
     return out;
 }
 
-static mxArray* g_policy_string(yrt_policy pol) {
-    const char* name = yrt_policy_name(pol);
-    char buf[32];
-    size_t i = 0;
-    for (; name[i] != 0 && i + 1 < sizeof(buf); i++)
-        buf[i] = (name[i] >= 'A' && name[i] <= 'Z') ? (char)(name[i] - 'A' + 'a') : name[i];
-    buf[i] = 0;
-    return mxCreateString(buf);
-}
-
 static mxArray* g_snapshot(const yaep_snapshot* s, const yaep_gp* g, int nd) {
     static const char* fields[] = { "seq", "x", "proposed", "update_rc", "n_trials", "done",
                                     "stop", "threshold", "threshold_lo", "threshold_hi",
                                     "threshold_rc", "multi_cross", "hyperparams", "log_marginal",
                                     "numeric", "fitting" };
     mxArray* out = mxCreateStructMatrix(1, 1, 16, fields);
-    int st = (int)s->stop;
     mxSetField(out, 0, "seq", mxCreateDoubleScalar((double)s->seq));
     mxSetField(out, 0, "x", pm_row(s->x, nd));
     /* 1-based candidate, 0 for a Halton, rng or refined point, else the
      * negative code of a refused selection. */
     mxSetField(out, 0, "proposed", mxCreateDoubleScalar(s->proposed >= -1 ? s->proposed + 1.0 : (double)s->proposed));
-    mxSetField(out, 0, "update_rc", mxCreateDoubleScalar((double)s->update_rc));
+    mxSetField(out, 0, "update_rc", pm_enum_out(&yab_e_err, s->update_rc));
     mxSetField(out, 0, "n_trials", mxCreateDoubleScalar((double)s->n_trials));
     mxSetField(out, 0, "done", mxCreateLogicalScalar(s->done));
-    mxSetField(out, 0, "stop", mxCreateString(st >= 0 && st < 4 ? g_stop_names[st] : "none"));
+    mxSetField(out, 0, "stop", pm_enum_out(&yab_e_stop, (int)s->stop));
     mxSetField(out, 0, "threshold", mxCreateDoubleScalar(s->threshold));
     mxSetField(out, 0, "threshold_lo", mxCreateDoubleScalar(s->threshold_lo));
     mxSetField(out, 0, "threshold_hi", mxCreateDoubleScalar(s->threshold_hi));
-    mxSetField(out, 0, "threshold_rc", mxCreateDoubleScalar((double)s->threshold_rc));
+    mxSetField(out, 0, "threshold_rc", pm_enum_out(&yab_e_err, s->threshold_rc));
     mxSetField(out, 0, "multi_cross", mxCreateLogicalScalar(s->multi_cross));
     mxSetField(out, 0, "hyperparams", g_hyper_out(&s->hyperparams, nd, g_n_cut(g)));
     mxSetField(out, 0, "log_marginal", mxCreateDoubleScalar(s->log_marginal));
@@ -419,12 +410,12 @@ static void g_async_cmd(const char* cmd, int nlhs, mxArray* plhs[], int nrhs, co
 
 /* An update's code: NUMERIC means the trial was recorded and the previous
  * posterior stays in force, which is not a failure of the call. With an output
- * requested it is returned; without one it is raised, so it cannot pass
- * unnoticed. */
+ * requested it is returned ('ok' or 'numeric'); without one it is raised, so
+ * it cannot pass unnoticed. */
 static void g_update_rc(int nlhs, mxArray* plhs[], int rc) {
-    if (rc == YAEP_ERR_NUMERIC && nlhs >= 1) { plhs[0] = mxCreateDoubleScalar((double)rc); return; }
+    if (rc == YAEP_ERR_NUMERIC && nlhs >= 1) { plhs[0] = pm_enum_out(&yab_e_err, rc); return; }
     g_check(rc);
-    if (nlhs >= 1) plhs[0] = mxCreateDoubleScalar((double)rc);
+    if (nlhs >= 1) plhs[0] = pm_enum_out(&yab_e_err, rc);
 }
 
 /* ---- dispatch ----------------------------------------------------------- */
@@ -455,10 +446,9 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         plhs[0] = pm_handle_out(pm_register(n));
         return;
     }
-    if (strcmp(cmd, "version") == 0) { plhs[0] = mxCreateString(yaep_version()); return; }
-    if (strcmp(cmd, "strerror") == 0) {
-        pm_nargs(nrhs, 2, "ysp_aep('strerror', code)");
-        plhs[0] = mxCreateString(yaep_strerror(pm_int(prhs[1], "code")));
+    if (strcmp(cmd, "version") == 0) {
+        plhs[0] = mxCreateString(MEX_BINDING_VERSION);
+        if (nlhs > 1) plhs[1] = mxCreateString(yaep_version());
         return;
     }
     if (strcmp(cmd, "simulate_outcome") == 0) {
@@ -600,8 +590,7 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
     } else if (strcmp(cmd, "done") == 0) {
         plhs[0] = mxCreateLogicalScalar(yaep_done(g));
     } else if (strcmp(cmd, "stop_reason") == 0) {
-        int r = (int)yaep_stop_reason(g);
-        plhs[0] = mxCreateString(r >= 0 && r < 4 ? g_stop_names[r] : "none");
+        plhs[0] = pm_enum_out(&yab_e_stop, (int)yaep_stop_reason(g));
     } else if (strcmp(cmd, "predict_f") == 0) {
         double x[YAEP_MAX_DIMS], mu = 0, sd = 0;
         pm_nargs(nrhs, 3, "[mu, sd] = ysp_aep('predict_f', h, x [, latent])");
@@ -675,7 +664,7 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         n->busy = 0;
         pm_rethrow();
         g_check(rc);
-        if (cmd[0] == 'r') { if (nlhs >= 1) plhs[0] = mxCreateDoubleScalar((double)rc); }
+        if (cmd[0] == 'r') { if (nlhs >= 1) plhs[0] = pm_enum_out(&yab_e_err, rc); }
         else plhs[0] = mxCreateLogicalScalar(rc != 0);
     } else if (strcmp(cmd, "fit_delta") == 0) {
         plhs[0] = mxCreateDoubleScalar(yaep_fit_delta(g));
@@ -764,7 +753,7 @@ static void g_async_cmd(const char* cmd, int nlhs, mxArray* plhs[], int nrhs, co
         return;
     }
     if (strcmp(cmd, "async_policy") == 0) {
-        plhs[0] = g_policy_string(yaep_async_policy(&n->a));
+        plhs[0] = pm_enum_out(&ysp_rt_policy, (int)yaep_async_policy(&n->a));
         return;
     }
     if (strcmp(cmd, "async_running") == 0) {

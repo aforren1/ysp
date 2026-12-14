@@ -1138,9 +1138,20 @@ exact ns. The reference is in
 | Device clock fit | `Fit(mode, tick=, bits=, ...)`: `add()`, `map()`, `map_ns()`, `unwrap()`, `info()` | `'fit_open'`, `'fit_add'`, `'fit_map'`, `'fit_unwrap'`, `'fit_info'`, `'fit_close'`; vectors |
 | Virtual clock | `virtual_begin(t0)`, `virtual_end()`, `is_virtual()` | `'virtual_begin'`, `'virtual_end'`, `'is_virtual'` |
 | Per-user folders | `user_dir(kind, subdir)` | `'user_dir'` |
+| Scheduling rung | `Policy` (an `IntEnum` of `yrt_policy`, for `ysp.quest` and `ysp.aep`) | none |
 
 Decisions:
 
+- **`ysp.rt` owns `Policy`** (`ysp-rt` 0.10.3.1, 2026-12-14). `ysp.quest`
+  and `ysp.aep` return a worker's rung as a `ysp.rt.Policy` member, and
+  `ysp.serial` and `ysp.parallel` will at their turn: one class for one C
+  set, so a member from one module equals and is the member of the other
+  (docs/bindings.md, "Shared sets"). The table is
+  `bindings/share/ysp_rt_enums.h`; the MEX functions give its lower-case
+  names (`'below_normal'`). `ysp.rt` binds no ladder call, so no `ysp.rt`
+  function returns a `Policy`. The wheel ships `ysp-stubs/rt.pyi`; the
+  choices of `user_dir()` and `Fit()` stay strings until `ysp-rt`'s own
+  turn of the enum rollout.
 - **One counter, separate copies.** Each extension and each MEX file
   compiles its own copy of `ysp/rt.h`. The copies read one counter, so
   `ysp.rt.now()`, `ysp.serial.now()` and `ysp.parallel.now()` agree: the

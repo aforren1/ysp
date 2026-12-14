@@ -9,7 +9,7 @@
  * views (no per-dot Python work). NumPy is imported on the first output.
  *
  *     import ysp.rdk as rdk
- *     f = rdk.Field(algorithm="MN", w=10, count=100, coherence=0.256, speed=5)
+ *     f = rdk.Field(algorithm=rdk.Algorithm.MN, w=10, count=100, coherence=0.256, speed=5)
  *     f.start(seed, t0)                             # t0 in seconds
  *     for t in onsets: f.update(t); xy = f.xy()     # (n, 2) float32
  *     xy, sig = f.trajectory(seed, t0, steps)       # the whole trial
@@ -18,6 +18,11 @@
  * counts int64 ns, and a replay is exact only if the ns are, so each time
  * converts once at the boundary, to the nearest ns (rdk_s_to_ns). Step rows
  * carry the exact ns beside the seconds.
+ *
+ * ENUMS: one IntEnum or IntFlag class per set, from ysp_rdk_bind.h's
+ * tables, which the MEX file reads too; an enum argument takes its class's
+ * member only (docs/bindings.md, "One way: enums"). events() stays a uint8
+ * array of Event bits.
  *
  * THREADING: none. A Field is used under the GIL; trajectory() and
  * replay() release it while the C loop runs, as the field is the object's
@@ -31,16 +36,19 @@
 
 #define YSP_RDK_IMPLEMENTATION
 #include "ysp/rdk.h"
+#include "ysp_enum_py.h"
+#include "ysp_rdk_bind.h"
 
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
 /* The distribution's version is the header's. A change to this binding
- * alone adds a fourth number (0.3.0.1 was the CPython 3.10 floor), which goes
- * when the header's version moves; tests/test_rdk.py checks that this and
- * pyproject.toml agree. */
-#define RDK_VERSION YRDK_VERSION_STRING
+ * alone adds a fourth number (0.3.0.1 was the CPython 3.10 floor; 0.3.1.1
+ * the enum classes, one spelling per value), which goes when the header's
+ * version moves; tests/test_rdk.py checks that this and pyproject.toml
+ * agree. */
+#define RDK_VERSION YRDK_VERSION_STRING ".1"
 
 /* The largest time in seconds that converts back to its ns exactly. With
  * s the double nearest n / 1e9, |s 1e9 - n| <= 1e9 ulp(s) / 2, which is
@@ -99,56 +107,16 @@ static int rdk_obj_to_ns(PyObject* o, const char* what, int64_t* out) {
  * and (double)ns is exact below 2^53. */
 static double rdk_ns_to_s(int64_t ns) { return (double)ns / 1e9; }
 
-/* --- names ------------------------------------------------------------------ */
+/* --- enums ------------------------------------------------------------------ */
 
-typedef struct rdk_name { const char* name; int value; } rdk_name;
+/* The classes from ysp_rdk_bind.h's tables, made at import. An enum field
+ * takes its class's member only (ysp_penum_arg); left out, it is the
+ * header's 0 default. */
+static ysp_penum rdk_enum[YRB_N_SETS];
 
-static const rdk_name ALGORITHMS[] = { { "custom", YRDK_CUSTOM }, { "WN", YRDK_WN }, { "MN", YRDK_MN },
-                                       { "LL", YRDK_LL }, { "BM", YRDK_BM }, { NULL, 0 } };
-static const rdk_name SIGNALS[] = { { "same", YRDK_SIGNAL_SAME }, { "different", YRDK_SIGNAL_DIFFERENT },
-                                    { "least_recent", YRDK_SIGNAL_LEAST_RECENT }, { NULL, 0 } };
-static const rdk_name SELECTS[] = { { "exact", YRDK_EXACT }, { "bernoulli", YRDK_BERNOULLI }, { NULL, 0 } };
-static const rdk_name NOISES[] = { { "direction", YRDK_NOISE_DIRECTION }, { "position", YRDK_NOISE_POSITION },
-                                   { "walk", YRDK_NOISE_WALK }, { NULL, 0 } };
-static const rdk_name SHAPES[] = { { "circle", YRDK_CIRCLE }, { "rect", YRDK_RECT }, { NULL, 0 } };
-static const rdk_name EDGES[] = { { "wrap", YRDK_WRAP }, { "replot", YRDK_REPLOT }, { NULL, 0 } };
-static const rdk_name CLOCKS[] = { { "onset", YRDK_CLOCK_ONSET }, { "frames", YRDK_CLOCK_FRAMES }, { NULL, 0 } };
-
-/* A str's UTF-8 into buf (PyUnicode_AsUTF8 is Limited API only from 3.10). */
-static int rdk_utf8(PyObject* o, char* buf, size_t cap) {
-    PyObject* b = PyUnicode_AsUTF8String(o);
-    if (!b) return -1;
-    PyOS_snprintf(buf, cap, "%s", PyBytes_AsString(b));
-    Py_DECREF(b);
-    return 0;
-}
-
-static int rdk_ieq(const char* a, const char* b) {
-    for (; *a && *b; a++, b++) {
-        char x = *a >= 'A' && *a <= 'Z' ? (char)(*a + 32) : *a, y = *b >= 'A' && *b <= 'Z' ? (char)(*b + 32) : *b;
-        if (x != y) return 0;
-    }
-    return *a == *b;
-}
-
-/* An enum field: None (0), an int, or one of the names (any case). */
-static int rdk_enum(PyObject* o, const rdk_name* names, const char* field, int* out) {
-    if (!o || o == Py_None) { *out = 0; return 0; }
-    if (PyLong_Check(o)) {
-        long v = PyLong_AsLong(o);
-        if (v == -1 && PyErr_Occurred()) return -1;
-        *out = (int)v;
-        return 0;
-    }
-    if (PyUnicode_Check(o)) {
-        char s[64];
-        int i;
-        if (rdk_utf8(o, s, sizeof s) < 0) return -1;
-        for (i = 0; names[i].name; i++)
-            if (rdk_ieq(s, names[i].name)) { *out = names[i].value; return 0; }
-    }
-    PyErr_Format(RdkArgumentError, "%s: not one of its names or values", field);
-    return -1;
+static int rdk_enum_arg(PyObject* o, int set, const char* field, int* out) {
+    *out = 0;
+    return ysp_penum_arg_opt(&rdk_enum[set], o, field, out);
 }
 
 /* --- the Field type ------------------------------------------------------------ */
@@ -186,19 +154,19 @@ static int Field_init(PyObject* self, PyObject* args, PyObject* kw) {
                                      &lifetime_frames, &clk, &fp, &seed, &stream))
         return -1;
     memset(&d, 0, sizeof d);
-    if (rdk_enum(alg, ALGORITHMS, "algorithm", &v) < 0) return -1;
+    if (rdk_enum_arg(alg, YRB_ALGORITHM, "algorithm", &v) < 0) return -1;
     d.algorithm = (yrdk_algorithm)v;
-    if (rdk_enum(ap, SHAPES, "aperture", &v) < 0) return -1;
+    if (rdk_enum_arg(ap, YRB_APERTURE, "aperture", &v) < 0) return -1;
     d.aperture = (yrdk_shape)v;
-    if (rdk_enum(sig, SIGNALS, "signal", &v) < 0) return -1;
+    if (rdk_enum_arg(sig, YRB_SIGNAL, "signal", &v) < 0) return -1;
     d.signal = (yrdk_signal)v;
-    if (rdk_enum(sel, SELECTS, "select", &v) < 0) return -1;
+    if (rdk_enum_arg(sel, YRB_SELECT, "select", &v) < 0) return -1;
     d.select = (yrdk_select)v;
-    if (rdk_enum(noi, NOISES, "noise", &v) < 0) return -1;
+    if (rdk_enum_arg(noi, YRB_NOISE, "noise", &v) < 0) return -1;
     d.noise = (yrdk_noise)v;
-    if (rdk_enum(edg, EDGES, "edge", &v) < 0) return -1;
+    if (rdk_enum_arg(edg, YRB_EDGE, "edge", &v) < 0) return -1;
     d.edge = (yrdk_edge)v;
-    if (rdk_enum(clk, CLOCKS, "clock", &v) < 0) return -1;
+    if (rdk_enum_arg(clk, YRB_CLOCK, "clock", &v) < 0) return -1;
     d.clock = (yrdk_clock)v;
     /* The desc's floats are float32: a Python float rounds to the nearest,
      * as a C float literal does, so the same numbers give the same field. */
@@ -508,22 +476,23 @@ static PyObject* Field_get_stats(PyObject* s, void* c) {
 }
 
 static PyMethodDef Field_methods[] = {
-    { "start", Field_start, METH_VARARGS, "start(seed, t): a trial; every dot placed from seed, the clock at t (seconds)." },
-    { "update", Field_update, METH_O, "update(t) -> n: the next set at time t (seconds), with the field's coherence, "
+    { "start", Field_start, METH_VARARGS, "start($self, seed, t, /)\n--\n\nStarts a trial: every dot placed from seed, the clock at t (seconds)." },
+    { "update", Field_update, METH_O, "update($self, t, /)\n--\n\nReturns n: the next set at time t (seconds), with the field's coherence, "
                                       "direction and speed." },
-    { "replay", Field_replay, METH_VARARGS, "replay(seed, t0, steps): start(seed, t0), then each step's coherence, "
+    { "replay", Field_replay, METH_VARARGS, "replay($self, seed, t0, steps, /)\n--\n\nRuns start(seed, t0), then each step's coherence, "
                                             "direction and speed and update(t). t0 in seconds; steps: rows such as Field.last." },
-    { "trajectory", Field_trajectory, METH_VARARGS, "trajectory(seed, t0, steps) -> (xy, direction, signal): replay, "
+    { "trajectory", Field_trajectory, METH_VARARGS, "trajectory($self, seed, t0, steps, /)\n--\n\nReturns (xy, direction, signal): replay, "
                                                     "with the shown set after each step: (k, n, 2) float32, (k, n) "
                                                     "float32, (k, n) uint8." },
-    { "xy", Field_xy, METH_NOARGS, "xy() -> (n, 2) float32: the shown set, units from the center, y down." },
-    { "directions", Field_dir, METH_NOARGS, "directions() -> (n,) float32: degrees, clockwise on the screen." },
-    { "ages", Field_age, METH_NOARGS, "ages() -> (n,) float32: seconds since the last birth (or start)." },
-    { "signals", Field_signal, METH_NOARGS, "signals() -> (n,) uint8: 1 for a signal dot on the last update." },
-    { "events", Field_event, METH_NOARGS, "events() -> (n,) uint8: EV_SIGNAL, EV_WRAPPED and EV_PLACED bits." },
-    { "digest", Field_digest, METH_NOARGS, "digest() -> int: FNV-1a 64 of the state (the header's DIGEST)." },
-    { "snapshot", Field_snapshot, METH_NOARGS, "snapshot() -> bytes: the state after an update." },
-    { "restore", Field_restore, METH_O, "restore(bytes): a snapshot of a field opened with the same desc." },
+    { "xy", Field_xy, METH_NOARGS, "xy($self, /)\n--\n\nReturns (n, 2) float32: the shown set, units from the center, y down." },
+    { "directions", Field_dir, METH_NOARGS, "directions($self, /)\n--\n\nReturns (n,) float32: degrees, clockwise on the screen." },
+    { "ages", Field_age, METH_NOARGS, "ages($self, /)\n--\n\nReturns (n,) float32: seconds since the last birth (or start)." },
+    { "signals", Field_signal, METH_NOARGS, "signals($self, /)\n--\n\nReturns (n,) uint8: 1 for a signal dot on the last update." },
+    { "events", Field_event, METH_NOARGS, "events($self, /)\n--\n\nReturns (n,) uint8: each dot's Event bits (SIGNAL, WRAPPED, PLACED); "
+                                         "compare with the Event members." },
+    { "digest", Field_digest, METH_NOARGS, "digest($self, /)\n--\n\nReturns int: FNV-1a 64 of the state (the header's DIGEST)." },
+    { "snapshot", Field_snapshot, METH_NOARGS, "snapshot($self, /)\n--\n\nReturns bytes: the state after an update." },
+    { "restore", Field_restore, METH_O, "restore($self, snapshot, /)\n--\n\nRestores the bytes of snapshot() from a field opened with the same desc." },
     { NULL }
 };
 
@@ -541,9 +510,13 @@ static PyGetSetDef Field_getset[] = {
 static PyType_Slot Field_slots[] = {
     { Py_tp_init, (void*)Field_init }, { Py_tp_dealloc, (void*)Field_dealloc }, { Py_tp_methods, Field_methods },
     { Py_tp_getset, Field_getset }, { Py_tp_new, (void*)PyType_GenericNew },
-    { Py_tp_doc, (void*)"Field(**desc): one random dot kinematogram (yrdk_field). The keyword arguments are "
-                        "yrdk_desc's fields; enums take their names (\"MN\", \"walk\", \"rect\") or values. Times are "
-                        "seconds: lifetime, frame_period (desc.frame_ns)." },
+    { Py_tp_doc, (void*)"Field(*, algorithm=Algorithm.CUSTOM, aperture=Aperture.CIRCLE, w=0, h=0, count=0, density=0, "
+                        "coherence=0, direction=0, speed=0, signal=Signal.SAME, select=Select.EXACT, "
+                        "noise=Noise.DIRECTION, edge=Edge.WRAP, sets=0, lifetime=0, lifetime_frames=0, "
+                        "clock=Clock.ONSET, frame_period=None, seed=0, stream=0)\n--\n\n"
+                        "One random dot kinematogram (yrdk_field). The keyword arguments are yrdk_desc's fields; "
+                        "an enum field takes a member of its class (Algorithm.MN, Noise.WALK, Aperture.RECT). Times "
+                        "are seconds: lifetime, frame_period (desc.frame_ns)." },
     { 0, NULL }
 };
 
@@ -584,10 +557,10 @@ static PyObject* mod_version(PyObject* m, PyObject* unused) {
 }
 
 static PyMethodDef module_methods[] = {
-    { "philox", mod_philox, METH_VARARGS, "philox(seed, (c0, c1, c2, c3)) -> 4 words: Philox4x32-10, the header's generator." },
-    { "angle", mod_angle, METH_O, "angle(deg) -> int: the binary angle of a float32 direction (REPRODUCIBILITY)." },
-    { "sincos", mod_sincos, METH_O, "sincos(angle) -> (s, c): Q30 sine and cosine of a binary angle." },
-    { "version", mod_version, METH_NOARGS, "version() -> the header's version string." },
+    { "philox", mod_philox, METH_VARARGS, "philox($module, seed, counter, /)\n--\n\nReturns 4 words from seed and counter (c0, c1, c2, c3): Philox4x32-10, the header's generator." },
+    { "angle", mod_angle, METH_O, "angle($module, deg, /)\n--\n\nReturns int: the binary angle of a float32 direction (REPRODUCIBILITY)." },
+    { "sincos", mod_sincos, METH_O, "sincos($module, angle, /)\n--\n\nReturns (s, c): Q30 sine and cosine of a binary angle." },
+    { "version", mod_version, METH_NOARGS, "version($module, /)\n--\n\nReturns the header's version string." },
     { NULL }
 };
 
@@ -608,16 +581,6 @@ static PyObject* rdk_add_exc(PyObject* m, const char* qual, const char* attr, Py
 PyMODINIT_FUNC PyInit_rdk(void) {
     PyObject *m, *t, *coll, *nt, *a, *k, *base2;
     int i;
-    static const struct { const char* name; long v; } consts[] = {
-        { "CUSTOM", YRDK_CUSTOM }, { "WN", YRDK_WN }, { "MN", YRDK_MN }, { "LL", YRDK_LL }, { "BM", YRDK_BM },
-        { "SIGNAL_SAME", YRDK_SIGNAL_SAME }, { "SIGNAL_DIFFERENT", YRDK_SIGNAL_DIFFERENT },
-        { "SIGNAL_LEAST_RECENT", YRDK_SIGNAL_LEAST_RECENT }, { "EXACT", YRDK_EXACT }, { "BERNOULLI", YRDK_BERNOULLI },
-        { "NOISE_DIRECTION", YRDK_NOISE_DIRECTION }, { "NOISE_POSITION", YRDK_NOISE_POSITION },
-        { "NOISE_WALK", YRDK_NOISE_WALK }, { "CIRCLE", YRDK_CIRCLE }, { "RECT", YRDK_RECT },
-        { "WRAP", YRDK_WRAP }, { "REPLOT", YRDK_REPLOT }, { "CLOCK_ONSET", YRDK_CLOCK_ONSET },
-        { "CLOCK_FRAMES", YRDK_CLOCK_FRAMES }, { "EV_SIGNAL", YRDK_EV_SIGNAL }, { "EV_WRAPPED", YRDK_EV_WRAPPED },
-        { "EV_PLACED", YRDK_EV_PLACED },
-    };
     m = PyModule_Create(&ysp_rdk_module);
     if (!m) return NULL;
     if (!(t = PyType_FromSpec(&Field_spec))) goto fail;
@@ -639,8 +602,13 @@ PyMODINIT_FUNC PyInit_rdk(void) {
     if (!StepType) goto fail;
     Py_INCREF(StepType);
     if (PyModule_AddObject(m, "Step", StepType) < 0) { Py_DECREF(StepType); goto fail; }
-    for (i = 0; i < (int)(sizeof consts / sizeof consts[0]); i++)
-        if (PyModule_AddIntConstant(m, consts[i].name, consts[i].v) < 0) goto fail;
+    {
+        PyObject* enum_mod = PyImport_ImportModule("enum");
+        if (!enum_mod) goto fail;
+        for (i = 0; i < YRB_N_SETS; i++)
+            if (ysp_penum_init(&rdk_enum[i], yrb_sets[i], m, "ysp.rdk", enum_mod) < 0) { Py_DECREF(enum_mod); goto fail; }
+        Py_DECREF(enum_mod);
+    }
     if (PyModule_AddStringConstant(m, "__version__", RDK_VERSION) < 0) goto fail;
     return m;
 fail:

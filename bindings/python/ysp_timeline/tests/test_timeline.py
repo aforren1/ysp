@@ -6,9 +6,11 @@ records against the quantization rule, eases against their formulas, a
 rewind and a seek that replay a trial bit for bit, two timelines given the
 same calls, fields (to, from, fromTo, set, int, stagger, overwrite, kill,
 callbacks), tracks (keys, Bezier keys, samples, a repeat), the times in
-seconds, the refusals, peek, rates, bind() and the default frame index.
+seconds, the refusals, peek, rates, bind() and the default frame index;
+the enums: members only, one name per value.
 """
 import array
+import enum
 import math
 import os
 import re
@@ -17,6 +19,7 @@ import struct
 import pytest
 
 import ysp.timeline as ytl
+from ysp.timeline import Ease, Kind, EventFlag, Op
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 P = 16666667            # a 60 Hz period, ns
@@ -35,15 +38,15 @@ def onset(i):
 def build_trial(tl, base=TRIAL):
     q = tl.seq(base)
     q.on("fix").wait(0.5).off("fix").on("grating").trigger(12)
-    q.to("contrast", 0.5, duration=0.1, ease="cosine")
-    q.wait(0.6).then("contrast", 0.0, duration=0.1, ease="cosine").off("grating")
+    q.to("contrast", 0.5, duration=0.1, ease=Ease.COSINE)
+    q.wait(0.6).then("contrast", 0.0, duration=0.1, ease=Ease.COSINE).off("grating")
     return q
 
 
 TRIAL_OPS = [
-    ("on", "fix"), ("wait", 0.5), ("off", "fix"), ("on", "grating"), ("trigger", 12),
-    ("to", "contrast", 0.5, {"duration": 0.1, "ease": "cosine"}), ("wait", 0.6),
-    ("then", "contrast", 0.0, {"duration": 0.1, "ease": "cosine"}), ("off", "grating"),
+    (Op.ON, "fix"), (Op.WAIT, 0.5), (Op.OFF, "fix"), (Op.ON, "grating"), (Op.TRIGGER, 12),
+    (Op.TO, "contrast", 0.5, {"duration": 0.1, "ease": Ease.COSINE}), (Op.WAIT, 0.6),
+    (Op.THEN, "contrast", 0.0, {"duration": 0.1, "ease": Ease.COSINE}), (Op.OFF, "grating"),
 ]
 
 
@@ -87,21 +90,21 @@ def test_manual_trial_values_and_records():
     # fixation goes, the grating comes, the trigger fires
     assert vals[0][:2] == (1.0, 0.0) and vals[29][:2] == (1.0, 0.0) and vals[30][:2] == (0.0, 1.0)
     kinds = [(e.kind, e.target, e.code) for e in fired[30]]
-    assert kinds == [(ytl.OFFSET, 0, 0), (ytl.ONSET, 1, 0), (ytl.TRIGGER, 0, 12)]
+    assert kinds == [(Kind.OFFSET, 0, 0), (Kind.ONSET, 1, 0), (Kind.TRIGGER, 0, 12)]
     for e in fired[30]:
         assert e.frame == 30 and e.residual_ns == 30 * P - 500_000_000 == 10
         assert e.onset_ns == T0 + 30 * P and e.onset == onset(30) and e.time_ns == 500_000_000
-        assert e.flags == ytl.EV_FIRED
+        assert e.flags == EventFlag.FIRED
     # the ramp is read at the onset: (1 - cos(pi u)) / 2 x 0.5
     for i in range(30, 37):
         u = min(max((i * P - 500_000_000) / 100_000_000, 0.0), 1.0)
         want = 0.5 * (1 - math.cos(math.pi * u)) / 2
         assert abs(vals[i][2] - want) < 1e-6
     # the grating goes at 1.2 s: 72 x P = 1.200000024 s, the nearest frame
-    assert vals[71][1] == 1.0 and vals[72][1] == 0.0 and [e.kind for e in fired[72]] == [ytl.OFFSET]
+    assert vals[71][1] == 1.0 and vals[72][1] == 0.0 and [e.kind for e in fired[72]] == [Kind.OFFSET]
     assert vals[72][2] == 0.0
     rec = tl.events(TRIAL)
-    assert len(rec) == 5 and all(e.flags & ytl.EV_FIRED for e in rec)
+    assert len(rec) == 5 and all(e.flags & EventFlag.FIRED for e in rec)
 
 
 def test_op_table_equals_calls():
@@ -117,10 +120,10 @@ def test_op_table_equals_calls():
 
 def test_check_ops_and_run_report_the_index():
     tl = new_tl()
-    bad = TRIAL_OPS[:3] + [("to", "contrast", 0.5, {"duration": 0.1, "start": 1.0})]
+    bad = TRIAL_OPS[:3] + [(Op.TO, "contrast", 0.5, {"duration": 0.1, "start": 1.0})]
     with pytest.raises(TypeError):
         tl.check_ops(TRIAL, bad)            # start is not an op table field
-    bad = TRIAL_OPS[:3] + [("to", "contrast", 0.5, {"duration": 0.1, "cycles": "forever"})]
+    bad = TRIAL_OPS[:3] + [(Op.TO, "contrast", 0.5, {"duration": 0.1, "cycles": math.inf})]   # forever: not in a table
     with pytest.raises(ytl.ArgumentError) as ei:
         tl.check_ops(TRIAL, bad)
     assert ei.value.index == 3
@@ -135,9 +138,9 @@ def test_rewind_replays_bit_for_bit():
     dot, alpha = tl.field((0.0, 0.0)), tl.field(0.0)
     build_trial(tl)
     r = tl.seq(TRIAL)
-    r.to(dot, (300, 120), duration=0.4, ease="power2.out")
+    r.to(dot, (300, 120), duration=0.4, ease=Ease.CUBIC_OUT)
     r.from_(alpha, 1.0, duration=0.25, ease=(0.42, 0.0, 0.58, 1.0))
-    r.at(0.45).to(dot, (0, 0), duration=0.3, ease="quad_in_out", yoyo=True, cycles=2)
+    r.at(0.45).to(dot, (0, 0), duration=0.3, ease=Ease.QUAD_IN_OUT, yoyo=True, cycles=2)
     r.at(0.8).set(alpha, 0.25)
     tl.anchor(TRIAL, onset(0))
     first = run(tl, 0, 100)
@@ -147,7 +150,7 @@ def test_rewind_replays_bit_for_bit():
     assert first == second
     assert any(f[2] for f in first)
     # the set's record names the field's slot
-    sets = [e for e in tl.events(TRIAL) if e.kind == ytl.TARGET_SET]
+    sets = [e for e in tl.events(TRIAL) if e.kind == Kind.TARGET_SET]
     assert len(sets) == 1 and sets[0].user == alpha.index and sets[0].value == 0.25
 
 
@@ -157,8 +160,8 @@ def test_seek_gives_continuous_play():
         dot = tl.field((5.0, 5.0))
         build_trial(tl)
         r = tl.seq(TRIAL)
-        r.to(dot, (300, 120), duration=0.4, ease="power2.out")
-        r.at(0.6).to(dot, (10, 10), duration=0.3, ease="cosine")
+        r.to(dot, (300, 120), duration=0.4, ease=Ease.CUBIC_OUT)
+        r.at(0.6).to(dot, (10, 10), duration=0.3, ease=Ease.COSINE)
         r.at(0.65).set(dot, (7, 7))
         return tl
     ref = make()
@@ -174,7 +177,7 @@ def test_seek_gives_continuous_play():
     # a skip passes over the events before its time and fires none of them
     tl = make()
     assert tl.skip(TRIAL, onset(40), s(40 * P)) == 5    # 4 events and the set's record
-    assert all(e.flags == ytl.EV_SKIPPED for e in tl.events(TRIAL) if e.time_ns < 40 * P)
+    assert all(e.flags == EventFlag.SKIPPED for e in tl.events(TRIAL) if e.time_ns < 40 * P)
 
 
 def test_two_timelines_same_bytes():
@@ -188,16 +191,17 @@ def test_two_timelines_same_bytes():
 
 def test_eases_against_formulas():
     forms = {
-        "linear": lambda u: u, "quad_in": lambda u: u * u, "quad_out": lambda u: 1 - (1 - u) ** 2,
-        "cubic_in": lambda u: u ** 3, "cubic_out": lambda u: 1 - (1 - u) ** 3,
-        "power2.out": lambda u: 1 - (1 - u) ** 3, "sine.inOut": lambda u: (1 - math.cos(math.pi * u)) / 2,
-        "quad_in_out": lambda u: 2 * u * u if u < 0.5 else 1 - 2 * (1 - u) ** 2,
-        "cubic_in_out": lambda u: 4 * u ** 3 if u < 0.5 else 1 - 4 * (1 - u) ** 3,
-        ytl.EASE_COSINE: lambda u: (1 - math.cos(math.pi * u)) / 2,
+        Ease.LINEAR: lambda u: u, Ease.QUAD_IN: lambda u: u * u, Ease.QUAD_OUT: lambda u: 1 - (1 - u) ** 2,
+        Ease.CUBIC_IN: lambda u: u ** 3, Ease.CUBIC_OUT: lambda u: 1 - (1 - u) ** 3,
+        Ease.QUAD_IN_OUT: lambda u: 2 * u * u if u < 0.5 else 1 - 2 * (1 - u) ** 2,
+        Ease.CUBIC_IN_OUT: lambda u: 4 * u ** 3 if u < 0.5 else 1 - 4 * (1 - u) ** 3,
+        Ease.COSINE: lambda u: (1 - math.cos(math.pi * u)) / 2,
+        None: lambda u: u,      # left out: LINEAR
     }
     for name, f in forms.items():
         tl = ytl.Timeline(1)
-        tl.seq(TRIAL).to(0, 10.0, duration=1.0, ease=name)
+        opts = {} if name is None else {"ease": name}
+        tl.seq(TRIAL).to(0, 10.0, duration=1.0, **opts)
         tl.anchor(TRIAL, onset(0))
         for i in range(0, 61):
             tl.evaluate(onset(i), s(P), i)
@@ -205,18 +209,18 @@ def test_eases_against_formulas():
             assert abs(tl.value(0) - 10 * f(u)) < 2e-5, (name, i)
     # a step lands with events: at the end of the lead window
     tl = ytl.Timeline(1)
-    tl.seq(TRIAL).at(0.5).to(0, 1.0, duration=0.0, ease="step")
+    tl.seq(TRIAL).at(0.5).to(0, 1.0, duration=0.0, ease=Ease.STEP)
     tl.anchor(TRIAL, onset(0))
     got = [(tl.evaluate(onset(i), s(P), i), tl.value(0))[1] for i in range(40)]
     assert got.index(1.0) == 30
-    with pytest.raises(ytl.ArgumentError):
+    with pytest.raises(TypeError, match="expected ysp.timeline.Ease, got str"):
         tl.seq(TRIAL).to(0, 1.0, ease="bounce")
 
 
 def test_log_and_bezier_ease():
     tl = ytl.Timeline(2)
     q = tl.seq(TRIAL)
-    q.to(0, 8.0, from_=1.0, duration=1.0, ease="log")
+    q.to(0, 8.0, from_=1.0, duration=1.0, ease=Ease.LOG)
     q.to(1, 1.0, from_=0.0, duration=1.0, ease=(0.0, 0.0, 1.0, 1.0))   # the Bezier of a line
     tl.anchor(TRIAL, onset(0))
     for i in range(0, 61, 6):
@@ -313,8 +317,8 @@ def test_set_lands_with_events_and_leaves_a_record():
         ev = tl.evaluate(onset(i), s(P), i)
         if ev:
             assert i == 30 and f.value == 1.0 and tl.value(0) == 1.0
-            assert sorted(e.kind for e in ev) == [ytl.SET, ytl.TARGET_SET]
-            rec = [e for e in ev if e.kind == ytl.TARGET_SET][0]
+            assert sorted(e.kind for e in ev) == [Kind.SET, Kind.TARGET_SET]
+            rec = [e for e in ev if e.kind == Kind.TARGET_SET][0]
             assert rec.user == f.index and rec.code == q.last_id
         else:
             assert (f.value == 1.0) == (i > 30)
@@ -333,7 +337,7 @@ def test_callbacks():
     for i in range(40):
         kinds += [(i, e.kind) for e in tl.evaluate(onset(i), s(P), i)]
     assert calls == [("start", 0.0), ("done", 1.0)]          # after the fields are written
-    assert kinds == [(0, ytl.CALL_START), (12, ytl.CALL_COMPLETE), (36, ytl.CALL_COMPLETE)]
+    assert kinds == [(0, Kind.CALL_START), (12, Kind.CALL_COMPLETE), (36, Kind.CALL_COMPLETE)]
     # a rewind calls them again
     tl.anchor(TRIAL, onset(40))
     tl.evaluate(onset(40), s(P), 40)
@@ -348,15 +352,15 @@ def test_callbacks():
     with pytest.raises(RuntimeError):
         tl2.evaluate(onset(0), s(P), 0)
     assert tl2.evaluate(onset(1), s(P), 1) == ()          # the frame after goes on
-    assert tl2.events(TRIAL)[0].flags & ytl.EV_FIRED      # the record holds the frame
+    assert tl2.events(TRIAL)[0].flags & EventFlag.FIRED   # the record holds the frame
 
 
 def test_tracks():
     tl = ytl.Timeline(["x", "path", "flicker"])
     tl.set_keys("x", TRIAL, [(0.0, 0.0), (1.0, 10.0, (0.0, 0.0, 1.0, 1.0)), (2.0, 20.0)])
     xs = array.array("f", [float(i) for i in range(121)])     # 1 per sample at 120/s
-    tl.set_track("path", TRIAL, samples=xs, rate=120, interp="linear")
-    tl.set_track("flicker", TRIAL, keys=[(0.0, 1.0, "step"), (s(2 * P), 0.0, "step")], period=s(4 * P))
+    tl.set_track("path", TRIAL, samples=xs, rate=120, interp=ytl.Interp.LINEAR)
+    tl.set_track("flicker", TRIAL, keys=[(0.0, 1.0, Ease.STEP), (s(2 * P), 0.0, Ease.STEP)], period=s(4 * P))
     tl.anchor(TRIAL, onset(0))
     flick = []
     for i in range(0, 61):
@@ -371,7 +375,7 @@ def test_tracks():
     with pytest.raises(ytl.ArgumentError):
         tl.set_keys("x", TRIAL, [(1.0, 0.0), (0.5, 1.0)])   # unsorted
     with pytest.raises(ytl.BoundError):
-        tl.add(1.0, "onset", base=TRIAL, target="x")
+        tl.add(1.0, Kind.ONSET, base=TRIAL, target="x")
     assert tl.clear(TRIAL) == 0
 
 
@@ -424,12 +428,12 @@ def test_errors():
     q.on("fix").on("grating")
     with pytest.raises(ytl.ArgumentError) as ei:
         q.on(99)
-    assert ei.value.index == 2 and q.error == -1
+    assert ei.value.index == 2 and q.error is ytl.ErrorCode.ARG
     with pytest.raises(ytl.ArgumentError):
         q.on("fix")                          # sticky
     assert q.cancel() == 2
     with pytest.raises(ytl.ArgumentError):
-        tl.add(1.0, "trigger", target=-1)
+        tl.add(1.0, Kind.TRIGGER, target=-1)
     for i in range(4):
         tl.add(1.0 + i)
     with pytest.raises(ytl.FullError):
@@ -455,10 +459,10 @@ def test_late_event_peek_rate_pause():
     tl.anchor(TRIAL, onset(0))
     for i in range(10):
         tl.evaluate(onset(i), s(P), i)
-    tl.add(0.05, "mark", base=TRIAL, code=7)                  # behind the reach: late
+    tl.add(0.05, Kind.MARK, base=TRIAL, code=7)                  # behind the reach: late
     ev = tl.evaluate(onset(10), s(P), 10)
-    assert ev[0].code == 7 and ev[0].flags == ytl.EV_FIRED | ytl.EV_LATE
-    ids = [tl.add(t, "trigger", base=TRIAL, code=1) for t in (0.5, 0.6, 0.7)]
+    assert ev[0].code == 7 and ev[0].flags == EventFlag.FIRED | EventFlag.LATE
+    ids = [tl.add(t, Kind.TRIGGER, base=TRIAL, code=1) for t in (0.5, 0.6, 0.7)]
     pk = tl.peek(TRIAL, onset(10), onset(10) + 0.45)   # base times to 0.6167
     assert [e.id for e in pk] == ids[:2] and pk[0].onset_ns == T0 + 500_000_000
     assert tl.peek(ytl.ALL_BASES, onset(10), onset(10)) == []
@@ -513,20 +517,28 @@ def test_values_view_and_names():
     v = tl.values
     assert v.format == "f" and list(v) == [0.0, 0.5] and v.readonly
     assert tl.channels == ("a", "b") and tl.channel("b") == 1 and tl.lead == 0.5
-    assert ytl.Timeline(3, lead="none").lead == 0.0
+    assert ytl.Timeline(3, lead=ytl.LEAD_NONE).lead == 0.0
+    with pytest.raises(TypeError):
+        ytl.Timeline(3, lead="none")        # LEAD_NONE is the one spelling
     with pytest.raises(ytl.ArgumentError):
         ytl.Timeline(["a", "a"])
 
 
 def test_add_many_and_user_kinds():
     tl = new_tl()
-    first = tl.add_many([{"time": 0.1, "kind": 16, "code": 3, "user": 2 ** 63},
-                         {"time": 0.2, "kind": "set", "target": "contrast", "value": 0.7, "base": TRIAL}])
+    first = tl.add_many([{"time": 0.1, "kind": ytl.KIND_USER, "code": 3, "user": 2 ** 63},
+                         {"time": 0.2, "kind": Kind.SET, "target": "contrast", "value": 0.7, "base": TRIAL},
+                         {"time": 0.3, "kind": 255, "base": TRIAL}])
     rec = tl.events()
-    assert [e.id for e in rec] == [first, first + 1] and rec[0].user == 2 ** 63 and rec[0].kind == 16
+    assert [e.id for e in rec] == [first, first + 1, first + 2] and rec[0].user == 2 ** 63
+    assert [e.kind for e in rec] == [16, Kind.SET, 255]
+    assert type(rec[1].kind) is int                                # an Event's fields stay numbers
     with pytest.raises(ytl.ArgumentError):
-        tl.add_many([{"time": 0.3}, {"time": 0.4, "kind": 5}])   # header kinds are refused, all or none
-    assert len(tl.events()) == 2
+        tl.add_many([{"time": 0.3}, {"time": 0.4, "kind": Kind.CALL_START}])   # the header's own kinds
+    for bad in (5, 15, 256, -1, "set", Ease.STEP, True):
+        with pytest.raises(TypeError, match="ysp.timeline.Kind"):
+            tl.add_many([{"time": 0.3}, {"time": 0.4, "kind": bad}])        # all or none
+    assert len(tl.events()) == 3
 
 
 def _played(n_fields=0):
@@ -566,3 +578,80 @@ def test_views_outlive_the_timeline(end):
     fv[0] = 123.0
     assert fv[0] == 123.0
     del junk
+
+
+def test_enum_classes():
+    want = {
+        Ease: (enum.IntEnum, [("LINEAR", 0), ("STEP", 1), ("COSINE", 2), ("QUAD_IN", 3), ("QUAD_OUT", 4),
+                              ("LOG", 5), ("BEZIER", 6), ("QUAD_IN_OUT", 7), ("CUBIC_IN", 8), ("CUBIC_OUT", 9),
+                              ("CUBIC_IN_OUT", 10)]),
+        ytl.Interp: (enum.IntEnum, [("LINEAR", 0), ("STEP", 1), ("CUBIC", 2)]),
+        Kind: (enum.IntEnum, [("MARK", 0), ("TRIGGER", 1), ("ONSET", 2), ("OFFSET", 3), ("SET", 4),
+                              ("CALL_START", 5), ("CALL_COMPLETE", 6), ("TARGET_SET", 7)]),
+        EventFlag: (enum.IntFlag, [("FIRED", 1), ("LATE", 2), ("SKIPPED", 4)]),
+        Op: (enum.IntEnum, [("ON", 1), ("OFF", 2), ("SET_VALUE", 3), ("TRIGGER", 4), ("MARK", 5), ("WAIT", 6),
+                            ("AT", 7), ("TO", 8), ("THEN", 9)]),
+        ytl.ErrorCode: (enum.IntEnum, [("OK", 0), ("ARG", -1), ("CLOSED", -2), ("ORDER", -3), ("FULL", -4),
+                                       ("BOUND", -5), ("NOT_FOUND", -6)]),
+    }
+    for cls, (base, members) in want.items():
+        assert issubclass(cls, base) and cls.__module__ == "ysp.timeline" and cls.__doc__
+        # one name per value: no aliases (GSAP's names are not members)
+        assert [(m.name, int(m)) for m in cls] == members and len(cls.__members__) == len(members)
+
+
+def test_no_flat_constants():
+    public = sorted(n for n in vars(ytl) if not n.startswith("_") and n[0].isupper() and n.isupper())
+    # counts and base numbers only; LEAD_NONE is a number (a lead), KIND_USER the first user kind
+    assert public == ["ALL_BASES", "BASE_RT", "KIND_USER", "LEAD_NONE", "MAX_BASES", "MAX_CHANNELS"]
+
+
+def test_one_spelling_each():
+    tl = ytl.Timeline(1, fields=2)
+    q = tl.seq(TRIAL)
+    for bad in ("cosine", 2, None, "power2.out", ytl.Interp.STEP, True):
+        with pytest.raises(TypeError, match="ease: expected ysp.timeline.Ease"):
+            q.to(0, 1.0, duration=0.1, ease=bad)
+        with pytest.raises(TypeError, match="ease: expected ysp.timeline.Ease"):
+            tl.set_keys(0, TRIAL, [(0.0, 0.0, bad), (1.0, 1.0)])
+        with pytest.raises(TypeError, match="ease: expected ysp.timeline.Ease"):
+            tl.tween(0, 1.0, base=TRIAL, ease=bad)
+    # BEZIER's one spelling is its curve
+    with pytest.raises(ytl.ArgumentError):
+        q.to(0, 1.0, duration=0.1, ease=Ease.BEZIER)
+    with pytest.raises(ytl.ArgumentError):
+        q.to(0, 1.0, duration=0.1, ease=(0.1, 0.2, 0.3))
+    for bad in ("linear", 0, None):
+        with pytest.raises(TypeError, match="interp: expected ysp.timeline.Interp"):
+            tl.set_track(0, TRIAL, samples=[0.0, 1.0], rate=10, interp=bad)
+    for bad in ("on", "set", 1, None):
+        with pytest.raises(TypeError, match="op: expected ysp.timeline.Op"):
+            tl.check_ops(TRIAL, [(bad, 0)])
+    with pytest.raises(TypeError, match="op: expected ysp.timeline.Op"):
+        tl.check_ops(TRIAL, [(Kind.SET, 0, 1.0)])
+    tl.check_ops(TRIAL, [(Op.SET_VALUE, 0, 1.0)])
+    for bad in ("onset", 2, None):
+        with pytest.raises(TypeError, match="ysp.timeline.Kind"):
+            tl.add(0.1, bad)
+    # cycles: a count or math.inf; overwrite: a bool
+    f = tl.field(0.0)
+    q.to(f, 1.0, duration=0.1, cycles=math.inf)
+    for bad in ("forever", None):
+        with pytest.raises(TypeError, match="cycles: expected an int"):
+            q.to(f, 1.0, duration=0.1, cycles=bad)
+    for bad in (-1, 1.5, -math.inf):
+        with pytest.raises(ytl.ArgumentError, match="cycles"):
+            q.to(f, 1.0, duration=0.1, cycles=bad)
+    for bad in ("all", "none", 1):
+        with pytest.raises(TypeError, match="overwrite"):
+            q.to(f, 1.0, duration=0.1, overwrite=bad)
+    assert q.error is ytl.ErrorCode.OK
+
+
+def test_results_are_members():
+    tl = ytl.Timeline(1)
+    q = tl.seq(TRIAL)
+    assert type(q.error) is ytl.ErrorCode and q.error == 0
+    with pytest.raises(ytl.ArgumentError):
+        q.on(5)
+    assert q.error is ytl.ErrorCode.ARG

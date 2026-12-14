@@ -35,7 +35,7 @@ def p_correct(contrast, threshold=0.04, slope=3.0):
 
 def constant_stimuli(seed, rng):
     t = ytr.Trials(factors=[("orientation", 2), ("contrast", len(CONTRASTS))], reps=20,
-                  order=ytr.ORDER_CONSTRAINED,
+                  order=ytr.Order.CONSTRAINED,
                   constraints=[ytr.max_run("orientation", ytr.ANY_LEVEL, 3)],
                   rng=seed)               # the header's splitmix64; log the seed
     print(t.format_meta(), end="")
@@ -54,11 +54,11 @@ def interleaved(seed, rng):
     except ImportError:
         print("ysp-stair is not installed; skipping the interleaved example")
         return
-    stairs = [yst.Staircase(start=0.3, n_down=n_down, step_type=yst.STEP_LOG, steps=[0.2, 0.1],
+    stairs = [yst.Staircase(start=0.3, n_down=n_down, step_type=yst.StepType.LOG, steps=[0.2, 0.1],
                            min=0.001, max=1.0, stop_reversals=8)
               for n_down in (2, 3, 4)]   # 70.7%, 79.4%, 84.1% correct
     t = ytr.Trials(n_conditions=1, reps=10,            # the catch trial
-                  order=ytr.ORDER_CONSTRAINED,
+                  order=ytr.Order.CONSTRAINED,
                   constraints=[ytr.min_gap(ytr.CONDITION, 0, 1)],
                   tracks=stairs,                      # a Staircase is a track as is
                   track_rate=0.9, rng=seed, record_size=8)
@@ -84,7 +84,7 @@ def interleaved(seed, rng):
 
 
 def sides(seed):
-    desc = dict(n_conditions=len(CONTRASTS), reps=4, order=ytr.ORDER_RANDOM, rng=seed, seed=seed,
+    desc = dict(n_conditions=len(CONTRASTS), reps=4, order=ytr.Order.RANDOM, rng=seed, seed=seed,
                 vars=[ytr.var_choice("side", ["left", "right"])])
     t = ytr.Trials(**desc)
     print()

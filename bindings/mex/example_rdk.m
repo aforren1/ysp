@@ -4,7 +4,7 @@
 % update, then regenerate the trial from the seed and the log, and check
 % that the dots are the same, bit for bit. Build first (run build.m).
 
-desc = struct('algorithm', 'MN', 'w', 10, 'count', 100, 'coherence', 0.256, ...
+desc = struct('algorithm', 'mn', 'w', 10, 'count', 100, 'coherence', 0.256, ...
               'direction', 0, 'speed', 5, 'lifetime', 0.2);
 seed = uint64(20261025);
 t0 = 1.0;                                        % seconds
@@ -28,6 +28,8 @@ ysp_rdk('close', h);
 g = ysp_rdk('open', desc);
 [xy, dir, sig] = ysp_rdk('trajectory', g, seed, t0, trial_log);
 fprintf('%d updates of %d dots; signal dots on the last update: %d\n', size(xy, 3), size(xy, 1), sum(sig(:, end)));
+c = ysp_rdk('constants');                        % the bits of the 'events' array
+fprintf('dots placed at random on the last update: %d\n', sum(bitand(ysp_rdk('events', g), c.Event.PLACED) ~= 0));
 fprintf('same digest: %d; last positions equal bit for bit: %d\n', ysp_rdk('digest', g) == digest, ...
         isequal(typecast(reshape(xy(:, :, end), [], 1), 'uint32'), typecast(shown(:), 'uint32')));
 ysp_rdk('close', g);

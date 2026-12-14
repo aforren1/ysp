@@ -9,7 +9,7 @@
  *
  *     import ysp.trials as pt
  *     t = pt.Trials(factors=[("orientation", 2), ("contrast", 5)], reps=20,
- *                   order=pt.ORDER_CONSTRAINED,
+ *                   order=pt.Order.CONSTRAINED,
  *                   constraints=[pt.max_run(0, pt.ANY_LEVEL, 3)], rng=20260923)
  *     while (ti := t.next()) is not None:
  *         t.update(run_trial(t.level(ti.condition, 0), t.level(ti.condition, 1)))
@@ -39,6 +39,8 @@
 
 #define YSP_TRIALS_IMPLEMENTATION
 #include "ysp/trials.h"
+#include "ysp_enum_py.h"
+#include "ysp_trials_bind.h"
 
 #include <string.h>
 
@@ -52,6 +54,10 @@ static PyObject* TInfoType;     /* namedtuple TrialInfo */
 static PyObject* TTrialType;    /* namedtuple Trial     */
 static PyObject* TTableType;    /* ysp.trials.Table     */
 static PyObject* TJitterType;   /* namedtuple Jitter    */
+
+/* The enum classes (ysp_trials_bind.h): an argument is a member of its class
+ * only, and a result is the member (docs/bindings.md, "One way: enums"). */
+static ysp_penum t_order, t_interleave, t_rule, t_group_mode, t_group_order, t_dist, t_column_type;
 
 /* Heap-type instances visit their type in tp_traverse from 3.9 on only. */
 static int g_visit_type = 1;
@@ -272,17 +278,9 @@ static int tb_adopt(TableObject* o, const void* block, size_t size) {
 }
 
 static int t_type_name(PyObject* v, ytb_type* out) {
-    PyObject* keep = NULL;
-    const char* s;
-    if (PyLong_Check(v)) { *out = (ytb_type)PyLong_AsLong(v); return 0; }
-    s = PyUnicode_Check(v) ? t_utf8(v, &keep) : NULL;
-    if (!s) { PyErr_SetString(PyExc_TypeError, "a column type is 'integer', 'number', 'string' or 'auto'"); return -1; }
-    if (strcmp(s, "integer") == 0) *out = YTB_INTEGER;
-    else if (strcmp(s, "number") == 0) *out = YTB_NUMBER;
-    else if (strcmp(s, "string") == 0) *out = YTB_STRING;
-    else if (strcmp(s, "auto") == 0) *out = YTB_AUTO;
-    else { Py_XDECREF(keep); PyErr_Format(TArgumentError, "unknown column type '%s'", s); return -1; }
-    Py_XDECREF(keep);
+    int t;
+    if (ysp_penum_arg(&t_column_type, v, "types", &t) < 0) return -1;
+    *out = (ytb_type)t;
     return 0;
 }
 
@@ -513,7 +511,7 @@ static PyObject* Table_get_types(PyObject* self, void* Py_UNUSED(c)) {
     int c;
     if (!list) return NULL;
     for (c = 0; c < o->tab.n_cols; c++)
-        PyList_SetItem(list, c, PyUnicode_FromString(ytb_type_name(ytb_col_type(&o->tab, c))));
+        PyList_SetItem(list, c, ysp_penum_out(&t_column_type, (long)ytb_col_type(&o->tab, c)));
     return list;
 }
 
@@ -525,7 +523,7 @@ static PyObject* Table_get_hash(PyObject* self, void* Py_UNUSED(c)) {
 
 static PyGetSetDef Table_getset[] = {
     { "columns", Table_get_columns, NULL, "Column names.", NULL },
-    { "types", Table_get_types, NULL, "Column types: 'integer', 'number' or 'string'.", NULL },
+    { "types", Table_get_types, NULL, "Column types: ColumnType.INTEGER, NUMBER or STRING.", NULL },
     { "n_rows", Table_get_n_rows, NULL, "Data rows.", NULL },
     { "n_skipped", Table_get_n_skipped, NULL, "CSV rows with every field empty, skipped.", NULL },
     { "hash", Table_get_hash, NULL, "The block's content hash.", NULL },
@@ -533,23 +531,23 @@ static PyGetSetDef Table_getset[] = {
 };
 
 static PyMethodDef Table_methods[] = {
-    { "value", Table_value, METH_VARARGS, "value(row, col) -> int | float | str | None" },
-    { "row", Table_row, METH_O, "row(i) -> dict: column name to value." },
-    { "levels", Table_levels, METH_O, "levels(col) -> list[str]: the level texts in order." },
-    { "level", Table_level, METH_VARARGS, "level(row, col) -> int" },
-    { "find", Table_find, METH_VARARGS, "find(col, value) -> int: the level of a value, or -1." },
-    { "col", Table_col, METH_O, "col(name) -> int" },
-    { "to_bytes", Table_to_bytes, METH_NOARGS, "to_bytes() -> bytes: the block, as a pack stores it." },
+    { "value", Table_value, METH_VARARGS, "value($self, row, col, /)\n--\n\nThe cell: int, float, str, or None for an empty number." },
+    { "row", Table_row, METH_O, "row($self, i, /)\n--\n\nA dict: column name to value." },
+    { "levels", Table_levels, METH_O, "levels($self, col, /)\n--\n\nThe level texts in order." },
+    { "level", Table_level, METH_VARARGS, "level($self, row, col, /)\n--\n\nThe cell's level index." },
+    { "find", Table_find, METH_VARARGS, "find($self, col, value, /)\n--\n\nThe level of a value, or -1." },
+    { "col", Table_col, METH_O, "col($self, name, /)\n--\n\nThe column's index." },
+    { "to_bytes", Table_to_bytes, METH_NOARGS, "to_bytes($self, /)\n--\n\nThe block, as a pack stores it." },
     { "from_bytes", Table_from_bytes, METH_O | METH_CLASS,
-      "Table.from_bytes(b) -> Table: check a block and keep a copy." },
+      "from_bytes($type, b, /)\n--\n\nCheck a block and keep a copy: a new Table." },
     { NULL }
 };
 
 static PyType_Slot Table_slots[] = {
     { Py_tp_doc, (void*)
-      "Table(csv, *, types=None, delimiter=',', allow_empty=False)\n\n"
+      "Table(csv, *, types=None, delimiter=',', allow_empty=False)\n--\n\n"
       "A ysp/table.h table parsed from CSV text (str or bytes). types maps column "
-      "names to 'integer', 'number' or 'string'; other columns are inferred. "
+      "names to ColumnType members; other columns (and AUTO) are inferred. "
       "Raises ArgumentError with the line, row and column of a fault." },
     { Py_tp_new, (void*)PyType_GenericNew },
     { Py_tp_init, (void*)Table_init },
@@ -658,7 +656,11 @@ static int t_parse_constraint(PyObject* c, const ytr_desc* d, ytr_constraint* ou
         return -1;
     }
     memset(out, 0, sizeof(*out));
-    if (t_dict_int(c, "rule", &rule, -1) < 0) return -1;
+    {
+        PyObject* r = PyDict_GetItemString(c, "rule");
+        if (!r) { PyErr_Format(TArgumentError, "constraints[%d] has no rule", ci); return -1; }
+        if (ysp_penum_arg(&t_rule, r, "rule", &rule) < 0) return -1;
+    }
     out->rule = (ytr_rule)rule;
     f = PyDict_GetItemString(c, "factor");
     if (f && PyUnicode_Check(f)) {
@@ -714,7 +716,6 @@ static int t_jit_num(PyObject* dict, const char* key, int64_t* out, const char**
 /* {"name", "dist", "lo", "hi", "scale", "values", "rate"} from uniform(),
  * choice() or exponential() into j. Strings in `names`, values in vals. */
 static int t_jitter_desc(PyObject* dict, ytr_jitter_desc* j, int64_t* vals, PyObject* names) {
-    static const char* const dists[] = { "uniform", "choice", "exponential" };
     PyObject *v, *b;
     Py_ssize_t n, i;
     int k;
@@ -730,16 +731,9 @@ static int t_jitter_desc(PyObject* dict, ytr_jitter_desc* j, int64_t* vals, PyOb
         Py_DECREF(b);
     }
     v = PyDict_GetItemString(dict, "dist");
-    if (!v || !PyUnicode_Check(v)) { PyErr_SetString(TArgumentError, "a jitter needs dist 'uniform', 'choice' or 'exponential'"); return -1; }
-    {
-        PyObject* keep;
-        const char* nm = t_utf8(v, &keep);
-        if (!nm) return -1;
-        for (k = 0; k < 3 && strcmp(nm, dists[k]) != 0; k++) {}
-        Py_DECREF(keep);
-        if (k == 3) { PyErr_SetString(TArgumentError, "dist is 'uniform', 'choice' or 'exponential'"); return -1; }
-        j->dist = (ytr_jitter_dist)k;
-    }
+    if (!v) { PyErr_SetString(TArgumentError, "a jitter needs a dist"); return -1; }
+    if (ysp_penum_arg(&t_dist, v, "dist", &k) < 0) return -1;
+    j->dist = (ytr_jitter_dist)k;
     if (t_jit_num(dict, "lo", &j->lo_ns, &j->lo_column, names) < 0) return -1;
     if (t_jit_num(dict, "hi", &j->hi_ns, &j->hi_column, names) < 0) return -1;
     if (t_jit_num(dict, "scale", &j->scale_ns, &j->scale_column, names) < 0) return -1;
@@ -812,18 +806,22 @@ static int t_build(TrialsObject* o, PyObject* args, PyObject* kwds, ytr_desc* d)
              *tracks = Py_None, *warmup = Py_None, *rng = Py_None, *table = Py_None,
              *order_list = Py_None, *weights = Py_None, *groups = Py_None, *rules = Py_None,
              *jitters = Py_None, *seed = Py_None, *vars = Py_None, *display_rate = Py_None;
-    int order = 0, interleave = 0, span = 0, participant = 0;
+    PyObject *order_o = NULL, *interleave_o = NULL;
+    int order = YTR_ORDER_SEQUENTIAL, interleave = YTR_INTERLEAVE_RANDOM, span = 0, participant = 0;
     Py_ssize_t record_size = 0, n, i;
 
     memset(d, 0, sizeof(*d));
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|$iOiOiOiOidipiiOiOnOOiOiOOiOOOO", kw,
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|$iOiOOOiOOdipiiOiOnOOiOiOOiOOOO", kw,
                                      &d->n_conditions, &factors, &d->reps, &cond_reps,
-                                     &order, &constraints, &d->max_swaps, &tracks,
-                                     &interleave, &d->track_rate, &d->block_size, &span,
+                                     &order_o, &constraints, &d->max_swaps, &tracks,
+                                     &interleave_o, &d->track_rate, &d->block_size, &span,
                                      &d->n_practice, &d->n_warmup, &warmup,
                                      &d->requeue_gap, &rng, &record_size, &table, &order_list,
                                      &d->draws, &weights, &d->subset, &groups, &rules,
                                      &participant, &jitters, &seed, &vars, &display_rate))
+        return -1;
+    if (ysp_penum_arg_opt(&t_order, order_o, "order", &order) < 0 ||
+        ysp_penum_arg_opt(&t_interleave, interleave_o, "interleave", &interleave) < 0)
         return -1;
     if (table != Py_None) {
         if (!PyObject_TypeCheck(table, (PyTypeObject*)TTableType)) {
@@ -966,8 +964,6 @@ static int t_build(TrialsObject* o, PyObject* args, PyObject* kwds, ytr_desc* d)
             /* {"factor": name or index, "mode": "blocked" | "alternate",
              *  "order": "sequential" | "random" | "latin" | "balanced_latin"
              *  | "list", "participant": int, "list": [values]} */
-            static const char* const modes[] = { "none", "blocked", "alternate" };
-            static const char* const orders[] = { "sequential", "random", "latin", "balanced_latin", "list" };
             PyObject *v;
             int k;
             if (!PyDict_Check(groups)) { PyErr_SetString(PyExc_TypeError, "groups must be a dict (see groups())"); return -1; }
@@ -983,33 +979,14 @@ static int t_build(TrialsObject* o, PyObject* args, PyObject* kwds, ytr_desc* d)
             } else if (t_dict_int(groups, "factor", &d->groups.factor, 0) < 0) {
                 return -1;
             }
-            d->groups.mode = YTR_GROUPS_BLOCKED;
-            v = PyDict_GetItemString(groups, "mode");
-            if (v) {
-                if (PyLong_Check(v)) d->groups.mode = (ytr_group_mode)PyLong_AsLong(v);
-                else {
-                    PyObject* keep;
-                    const char* nm = t_utf8(v, &keep);
-                    if (!nm) return -1;
-                    for (k = 0; k < 3 && strcmp(nm, modes[k]) != 0; k++) {}
-                    Py_DECREF(keep);
-                    if (k == 3) { PyErr_SetString(TArgumentError, "groups mode is 'blocked' or 'alternate'"); return -1; }
-                    d->groups.mode = (ytr_group_mode)k;
-                }
-            }
-            v = PyDict_GetItemString(groups, "order");
-            if (v) {
-                if (PyLong_Check(v)) d->groups.order = (ytr_group_order)PyLong_AsLong(v);
-                else {
-                    PyObject* keep;
-                    const char* nm = t_utf8(v, &keep);
-                    if (!nm) return -1;
-                    for (k = 0; k < 5 && strcmp(nm, orders[k]) != 0; k++) {}
-                    Py_DECREF(keep);
-                    if (k == 5) { PyErr_SetString(TArgumentError, "unknown groups order"); return -1; }
-                    d->groups.order = (ytr_group_order)k;
-                }
-            }
+            k = YTR_GROUPS_BLOCKED;
+            if (ysp_penum_arg_opt(&t_group_mode, PyDict_GetItemString(groups, "mode"), "groups mode", &k) < 0)
+                return -1;
+            d->groups.mode = (ytr_group_mode)k;
+            k = YTR_GROUP_ORDER_SEQUENTIAL;
+            if (ysp_penum_arg_opt(&t_group_order, PyDict_GetItemString(groups, "order"), "groups order", &k) < 0)
+                return -1;
+            d->groups.order = (ytr_group_order)k;
             if (t_dict_int(groups, "participant", &d->groups.participant, participant) < 0) return -1;
             v = PyDict_GetItemString(groups, "list");
             if (v && v != Py_None) {
@@ -1496,8 +1473,8 @@ static PyObject* Trials_history(PyObject* self, PyObject* Py_UNUSED(ignored)) {
     for (i = 0; i < n; i++) {
         unsigned f = h[i].flags;
         PyObject* tr = PyObject_CallFunction(
-            TTrialType, "iiiiiiIOOOOOOOO", i, (int)h[i].condition, (int)h[i].track,
-            (int)h[i].rep, (int)h[i].block, (int)h[i].outcome, f,
+            TTrialType, "iiiiiiOOOOOOOO", i, (int)h[i].condition, (int)h[i].track,
+            (int)h[i].rep, (int)h[i].block, (int)h[i].outcome,
             (f & YTR_FLAG_PRACTICE) ? Py_True : Py_False,
             (f & YTR_FLAG_WARMUP) ? Py_True : Py_False,
             (f & YTR_FLAG_REQUEUED) ? Py_True : Py_False,
@@ -1855,67 +1832,67 @@ static PyGetSetDef Trials_getset[] = {
 
 static PyMethodDef Trials_methods[] = {
     { "next", Trials_next, METH_NOARGS,
-      "next() -> TrialInfo | None: the next trial, or None when the session is "
+      "next($self, /)\n--\n\nThe next trial (a TrialInfo), or None when the session is "
       "done. Repeats the pending trial until update() or requeue()." },
     { "update", (PyCFunction)(void (*)(void))Trials_update, METH_VARARGS | METH_KEYWORDS,
-      "update(outcome, rec=None): record the pending trial's outcome (>= 0, or "
+      "update($self, /, outcome, rec=None)\n--\n\nRecord the pending trial's outcome (>= 0, or "
       "INVALID) and its record_size-byte record (None zero-fills)." },
     { "requeue", Trials_requeue, METH_NOARGS,
-      "requeue(): instead of update(), record REQUEUE and schedule the "
+      "requeue($self, /)\n--\n\nInstead of update(), record REQUEUE and schedule the "
       "condition again. Scheduled trials only." },
     { "mark_break", Trials_mark_break, METH_NOARGS,
-      "mark_break(): a break was taken; flags the pending or next trial and "
+      "mark_break($self, /)\n--\n\nA break was taken: flags the pending or next trial and "
       "starts a constraint segment." },
     { "level", (PyCFunction)(void (*)(void))Trials_level, METH_VARARGS | METH_KEYWORDS,
-      "level(condition, factor) -> int: the factor's level index in that row." },
+      "level($self, /, condition, factor)\n--\n\nThe factor's level index in that row." },
     { "levels", Trials_levels, METH_O,
-      "levels(condition) -> tuple[int]: every factor's level in that row." },
+      "levels($self, condition, /)\n--\n\nEvery factor's level in that row, a tuple." },
     { "condition_from_levels", Trials_condition_from_levels, METH_O,
-      "condition_from_levels(levels) -> int: the row with these level indices." },
+      "condition_from_levels($self, levels, /)\n--\n\nThe row with these level indices." },
     { "condition_at", Trials_condition_at, METH_O,
-      "condition_at(slot) -> int: the condition in schedule slot `slot`." },
+      "condition_at($self, slot, /)\n--\n\nThe condition in schedule slot `slot`." },
     { "schedule", Trials_schedule, METH_NOARGS,
-      "schedule() -> list[int]: condition_at() for every slot." },
+      "schedule($self, /)\n--\n\ncondition_at() for every slot, a list." },
     { "n_valid", Trials_n_valid, METH_O,
-      "n_valid(condition) -> int: valid, non-practice, non-warmup trials." },
+      "n_valid($self, condition, /)\n--\n\nValid, non-practice, non-warmup trials." },
     { "count", (PyCFunction)(void (*)(void))Trials_count, METH_VARARGS | METH_KEYWORDS,
-      "count(condition, outcome=1) -> int" },
+      "count($self, /, condition, outcome=1)\n--\n\nValid trials of the condition with that outcome." },
     { "proportion", (PyCFunction)(void (*)(void))Trials_proportion, METH_VARARGS | METH_KEYWORDS,
-      "proportion(condition, outcome=1) -> float: count / n_valid; NaN when "
+      "proportion($self, /, condition, outcome=1)\n--\n\ncount / n_valid; NaN when "
       "n_valid is 0." },
     { "history", Trials_history, METH_NOARGS,
-      "history() -> list[Trial]: every trial handed out, a pending one included." },
-    { "record", Trials_record, METH_O, "record(i) -> bytes: trial i's record." },
+      "history($self, /)\n--\n\nEvery trial handed out (a list of Trial), a pending one included." },
+    { "record", Trials_record, METH_O, "record($self, i, /)\n--\n\nTrial i's record (bytes)." },
     { "format_row", Trials_format_row, METH_O,
-      "format_row(i) -> str: one newline-terminated CSV line." },
+      "format_row($self, i, /)\n--\n\nOne newline-terminated CSV line." },
     { "format_header", Trials_format_header, METH_NOARGS,
-      "format_header() -> str: the matching CSV header line." },
+      "format_header($self, /)\n--\n\nThe matching CSV header line." },
     { "format_meta", Trials_format_meta, METH_NOARGS,
-      "format_meta() -> str: one key=value line describing the session." },
+      "format_meta($self, /)\n--\n\nOne key=value line describing the session." },
     { "format_rules", Trials_format_rules, METH_NOARGS,
-      "format_rules() -> str: the order settings as rules text, which pastes "
+      "format_rules($self, /)\n--\n\nThe order settings as rules text, which pastes "
       "back as rules=." },
     { "jitter", Trials_jitter, METH_VARARGS,
-      "jitter(trial, j) -> Jitter(s, ns, frames): trial's draw of jitter j (an index "
+      "jitter($self, trial, j, /)\n--\n\nJitter(s, ns, frames): trial's draw of jitter j (an index "
       "or a name). frames is -1 unless the jitter snaps to frames." },
     { "var", Trials_var, METH_VARARGS,
-      "var(trial, j) -> str: trial's value of variable j (an index or a name), "
+      "var($self, trial, j, /)\n--\n\nTrial's value (str) of variable j (an index or a name), "
       "drawn from the trial's own stream, so restore and load give it again." },
     { "var_index", Trials_var_index, METH_VARARGS,
-      "var_index(trial, j) -> int: the index of that value in the var's values." },
+      "var_index($self, trial, j, /)\n--\n\nThe index of that value in the var's values." },
     { "trial_seed", Trials_trial_seed, METH_O,
-      "trial_seed(trial) -> int: the trial's 64-bit seed, from seed= and the "
+      "trial_seed($self, trial, /)\n--\n\nThe trial's 64-bit seed, from seed= and the "
       "trial index only, for a stimulus generator of the trial's own." },
     { "values", Trials_values, METH_O,
-      "values(condition) -> dict: the table row of a condition." },
-    { "save", Trials_save, METH_NOARGS, "save() -> bytes: a snapshot of the session." },
+      "values($self, condition, /)\n--\n\nThe table row of a condition, a dict." },
+    { "save", Trials_save, METH_NOARGS, "save($self, /)\n--\n\nA snapshot of the session (bytes)." },
     { "load", (PyCFunction)(void (*)(void))Trials_load, METH_VARARGS | METH_KEYWORDS | METH_CLASS,
-      "Trials.load(data, **desc) -> Trials: rebuild a session from save()'s "
+      "load($type, data, /, **desc)\n--\n\nRebuild a session (a new Trials) from save()'s "
       "bytes. The desc must match the saved one; it re-supplies the tracks, "
       "the rng (for an int seed, pass the rng_state saved with the snapshot) "
       "and record_size. Raises Error with the header's message on a mismatch." },
     { "restore", (PyCFunction)(void (*)(void))Trials_restore, METH_VARARGS | METH_KEYWORDS,
-      "restore(outcomes, records=None): replay outcomes on a fresh session "
+      "restore($self, /, outcomes, records=None)\n--\n\nReplay outcomes on a fresh session "
       "with the same desc and seed. REQUEUE re-queues." },
     { NULL }
 };
@@ -1923,13 +1900,13 @@ static PyMethodDef Trials_methods[] = {
 static PyType_Slot Trials_slots[] = {
     { Py_tp_doc, (void*)
       "Trials(*, n_conditions=0, factors=None, reps=0, cond_reps=None, "
-      "order=ORDER_SEQUENTIAL, constraints=None, max_swaps=0, tracks=None, "
-      "interleave=INTERLEAVE_RANDOM, track_rate=0.0, block_size=0, "
+      "order=Order.SEQUENTIAL, constraints=None, max_swaps=0, tracks=None, "
+      "interleave=Interleave.RANDOM, track_rate=0.0, block_size=0, "
       "constraints_span_blocks=False, n_practice=0, n_warmup=0, "
       "warmup_conditions=None, requeue_gap=0, rng=None, record_size=0, "
       "table=None, order_list=None, draws=0, weights=None, subset=0, "
       "groups=None, rules=None, participant=0, jitters=None, seed=None, "
-      "vars=None, display_rate=None)\n\n"
+      "vars=None, display_rate=None)\n--\n\n"
       "One ysp/trials.h session. factors is a list of (name, n_levels); "
       "table is a Table whose rows are the conditions (names then resolve "
       "against its columns and levels); rules is rules text (ytr_rules) "
@@ -1967,9 +1944,10 @@ static PyType_Spec Trials_spec = {
  * level a column value, resolved at open. */
 static PyObject* t_constraint_o(const ytr_constraint* c, PyObject* factor, PyObject* level,
                                 PyObject* level2) {
-    PyObject* d = Py_BuildValue("{s:i,s:O,s:O,s:O,s:i,s:i}", "rule", (int)c->rule,
-                                "factor", factor, "level", level, "level2", level2,
-                                "n", c->n, "window", c->window);
+    PyObject *rule = ysp_penum_out(&t_rule, (long)c->rule), *d;
+    if (!rule) return NULL;
+    d = Py_BuildValue("{s:N,s:O,s:O,s:O,s:i,s:i}", "rule", rule, "factor", factor, "level", level, "level2", level2,
+                      "n", c->n, "window", c->window);
     return d;
 }
 
@@ -2075,12 +2053,14 @@ static PyObject* mod_balance(PyObject* Py_UNUSED(m), PyObject* args, PyObject* k
 
 static PyObject* mod_groups(PyObject* Py_UNUSED(m), PyObject* args, PyObject* kwds) {
     static char* kw[] = { "factor", "mode", "order", "participant", "list", NULL };
-    PyObject *f, *lst = Py_None;
-    const char *mode = "blocked", *order = "sequential";
-    int p = 0;
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|ss$iO", kw, &f, &mode, &order, &p, &lst)) return NULL;
-    return Py_BuildValue("{s:O,s:s,s:s,s:i,s:O}", "factor", f, "mode", mode, "order", order,
-                         "participant", p, "list", lst);
+    PyObject *f, *lst = Py_None, *mode_o = NULL, *order_o = NULL;
+    int mode = YTR_GROUPS_BLOCKED, order = YTR_GROUP_ORDER_SEQUENTIAL, p = 0;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|OO$iO", kw, &f, &mode_o, &order_o, &p, &lst)) return NULL;
+    if (ysp_penum_arg_opt(&t_group_mode, mode_o, "mode", &mode) < 0 ||
+        ysp_penum_arg_opt(&t_group_order, order_o, "order", &order) < 0)
+        return NULL;
+    return Py_BuildValue("{s:O,s:N,s:N,s:i,s:O}", "factor", f, "mode", ysp_penum_out(&t_group_mode, mode), "order",
+                         ysp_penum_out(&t_group_order, order), "participant", p, "list", lst);
 }
 
 static PyObject* mod_latin(PyObject* Py_UNUSED(m), PyObject* args, PyObject* kwds) {
@@ -2112,10 +2092,10 @@ static PyObject* mod_latin_rows(PyObject* Py_UNUSED(m), PyObject* args, PyObject
     return PyLong_FromLong((bal && n % 2) ? 2 * n : n);
 }
 
-static PyObject* t_jit_dict(const char* name, const char* dist, PyObject* lo, PyObject* hi,
+static PyObject* t_jit_dict(const char* name, int dist, PyObject* lo, PyObject* hi,
                             PyObject* scale, PyObject* values, PyObject* rate) {
-    return Py_BuildValue("{s:s,s:s,s:O,s:O,s:O,s:O,s:O}", "name", name, "dist", dist, "lo", lo,
-                         "hi", hi, "scale", scale, "values", values, "rate", rate);
+    return Py_BuildValue("{s:s,s:N,s:O,s:O,s:O,s:O,s:O}", "name", name, "dist", ysp_penum_out(&t_dist, dist), "lo",
+                         lo, "hi", hi, "scale", scale, "values", values, "rate", rate);
 }
 
 static PyObject* mod_uniform(PyObject* Py_UNUSED(m), PyObject* args, PyObject* kwds) {
@@ -2123,7 +2103,7 @@ static PyObject* mod_uniform(PyObject* Py_UNUSED(m), PyObject* args, PyObject* k
     const char* name;
     PyObject *lo, *hi, *rate = Py_None;
     if (!PyArg_ParseTupleAndKeywords(args, kwds, "sOO|$O", kw, &name, &lo, &hi, &rate)) return NULL;
-    return t_jit_dict(name, "uniform", lo, hi, Py_None, Py_None, rate);
+    return t_jit_dict(name, YTR_JITTER_UNIFORM, lo, hi, Py_None, Py_None, rate);
 }
 
 static PyObject* mod_choice(PyObject* Py_UNUSED(m), PyObject* args, PyObject* kwds) {
@@ -2133,7 +2113,7 @@ static PyObject* mod_choice(PyObject* Py_UNUSED(m), PyObject* args, PyObject* kw
     if (!PyArg_ParseTupleAndKeywords(args, kwds, "sO|$O", kw, &name, &vals, &rate)) return NULL;
     lst = PySequence_List(vals);
     if (!lst) return NULL;
-    r = t_jit_dict(name, "choice", Py_None, Py_None, Py_None, lst, rate);
+    r = t_jit_dict(name, YTR_JITTER_CHOICE, Py_None, Py_None, Py_None, lst, rate);
     Py_DECREF(lst);
     return r;
 }
@@ -2143,7 +2123,7 @@ static PyObject* mod_exponential(PyObject* Py_UNUSED(m), PyObject* args, PyObjec
     const char* name;
     PyObject *lo, *hi, *scale, *rate = Py_None;
     if (!PyArg_ParseTupleAndKeywords(args, kwds, "sOOO|$O", kw, &name, &lo, &hi, &scale, &rate)) return NULL;
-    return t_jit_dict(name, "exponential", lo, hi, scale, Py_None, rate);
+    return t_jit_dict(name, YTR_JITTER_EXPONENTIAL, lo, hi, scale, Py_None, rate);
 }
 
 static PyObject* mod_var_choice(PyObject* Py_UNUSED(m), PyObject* args, PyObject* kwds) {
@@ -2186,68 +2166,61 @@ static PyObject* mod_splitmix(PyObject* Py_UNUSED(m), PyObject* arg) {
     return Py_BuildValue("(dK)", u, (unsigned long long)st);
 }
 
-static PyObject* mod_strerror(PyObject* Py_UNUSED(m), PyObject* arg) {
-    long c = PyLong_AsLong(arg);
-    if (c == -1 && PyErr_Occurred()) return NULL;
-    return PyUnicode_FromString(ytr_strerror((int)c));
-}
-
 static PyMethodDef module_methods[] = {
     { "max_run", (PyCFunction)(void (*)(void))mod_max_run, METH_VARARGS | METH_KEYWORDS,
-      "max_run(factor, level, n): no more than n consecutive trials with that "
+      "max_run($module, /, factor, level, n)\n--\n\nA constraint dict: no more than n consecutive trials with that "
       "level. factor is an index, a factor name, or CONDITION; level may be "
       "ANY_LEVEL." },
     { "max_in_window", (PyCFunction)(void (*)(void))mod_max_in_window, METH_VARARGS | METH_KEYWORDS,
-      "max_in_window(factor, level, window, n): at most n in any window trials." },
+      "max_in_window($module, /, factor, level, window, n)\n--\n\nA constraint dict: at most n in any window trials." },
     { "min_gap", (PyCFunction)(void (*)(void))mod_min_gap, METH_VARARGS | METH_KEYWORDS,
-      "min_gap(factor, level, gap): at least gap other trials between two." },
+      "min_gap($module, /, factor, level, gap)\n--\n\nA constraint dict: at least gap other trials between two." },
     { "no_transition", (PyCFunction)(void (*)(void))mod_no_transition, METH_VARARGS | METH_KEYWORDS,
-      "no_transition(factor, from_level, to_level): from_level never directly "
+      "no_transition($module, /, factor, from_level, to_level)\n--\n\nA constraint dict: from_level never directly "
       "followed by to_level." },
     { "first_not", (PyCFunction)(void (*)(void))mod_first_not, METH_VARARGS | METH_KEYWORDS,
-      "first_not(factor, level): the first main trial does not have it." },
+      "first_not($module, /, factor, level)\n--\n\nA constraint dict: the first main trial does not have it." },
     { "followed_by", (PyCFunction)(void (*)(void))mod_followed_by, METH_VARARGS | METH_KEYWORDS,
-      "followed_by(factor, level, next_level): every trial with level is "
+      "followed_by($module, /, factor, level, next_level)\n--\n\nA constraint dict: every trial with level is "
       "directly followed by one with next_level (units)." },
     { "preceded_by", (PyCFunction)(void (*)(void))mod_preceded_by, METH_VARARGS | METH_KEYWORDS,
-      "preceded_by(factor, level, prev_level): every trial with level is "
+      "preceded_by($module, /, factor, level, prev_level)\n--\n\nA constraint dict: every trial with level is "
       "directly preceded by one with prev_level (units)." },
     { "chunk", (PyCFunction)(void (*)(void))mod_chunk, METH_VARARGS | METH_KEYWORDS,
-      "chunk(factor): contiguous rows with one value run as one unit." },
+      "chunk($module, /, factor)\n--\n\nA constraint dict: contiguous rows with one value run as one unit." },
     { "balance", (PyCFunction)(void (*)(void))mod_balance, METH_VARARGS | METH_KEYWORDS,
-      "balance(factor, *, no_repeat=False, no_leadin=False): every ordered pair "
+      "balance($module, /, factor, *, no_repeat=False, no_leadin=False)\n--\n\nA constraint dict: every ordered pair "
       "of levels adjacent equally often." },
     { "groups", (PyCFunction)(void (*)(void))mod_groups, METH_VARARGS | METH_KEYWORDS,
-      "groups(factor, mode='blocked', order='sequential', *, participant=0, "
-      "list=None) -> dict for Trials(groups=)." },
+      "groups($module, /, factor, mode=GroupMode.BLOCKED, order=GroupOrder.SEQUENTIAL, *, participant=0, "
+      "list=None)\n--\n\nA dict for Trials(groups=)." },
     { "latin", (PyCFunction)(void (*)(void))mod_latin, METH_VARARGS | METH_KEYWORDS,
-      "latin(n, row, balanced=False) -> list[int]: row of a cyclic or "
+      "latin($module, /, n, row, balanced=False)\n--\n\nRow `row` (a list) of a cyclic or "
       "Williams Latin square (row taken modulo the design's rows)." },
     { "latin_rows", (PyCFunction)(void (*)(void))mod_latin_rows, METH_VARARGS | METH_KEYWORDS,
-      "latin_rows(n, balanced=False) -> int: rows of the design (2n for a "
+      "latin_rows($module, /, n, balanced=False)\n--\n\nRows of the design (2n for a "
       "balanced square of odd n)." },
     { "uniform", (PyCFunction)(void (*)(void))mod_uniform, METH_VARARGS | METH_KEYWORDS,
-      "uniform(name, lo, hi, *, rate=None) -> dict for Trials(jitters=): a duration "
+      "uniform($module, /, name, lo, hi, *, rate=None)\n--\n\nA dict for Trials(jitters=): a duration "
       "uniform on [lo, hi] s. lo and hi are seconds or a table column's name; rate "
       "is an int or (num, den) Hz to snap to whole frames, or 'display' for "
       "Trials(display_rate=)." },
     { "choice", (PyCFunction)(void (*)(void))mod_choice, METH_VARARGS | METH_KEYWORDS,
-      "choice(name, values, *, rate=None) -> dict: one of the values (s), each "
+      "choice($module, /, name, values, *, rate=None)\n--\n\nA jitter dict: one of the values (s), each "
       "equally likely." },
     { "exponential", (PyCFunction)(void (*)(void))mod_exponential, METH_VARARGS | METH_KEYWORDS,
-      "exponential(name, lo, hi, scale, *, rate=None) -> dict: lo + an exponential "
+      "exponential($module, /, name, lo, hi, scale, *, rate=None)\n--\n\nA jitter dict: lo + an exponential "
       "of mean scale, truncated at hi (a non-aging foreperiod)." },
     { "var_choice", (PyCFunction)(void (*)(void))mod_var_choice, METH_VARARGS | METH_KEYWORDS,
-      "var_choice(name, values) -> dict for Trials(vars=): one of the str values "
+      "var_choice($module, /, name, values)\n--\n\nA dict for Trials(vars=): one of the str values "
       "per trial, each equally likely (repeat one to weight it), logged in the "
       "data line." },
     { "jitter_map", mod_jitter_map, METH_VARARGS,
-      "jitter_map(spec, u) -> Jitter(s, ns, frames): the duration for a variate u "
+      "jitter_map($module, spec, u, /)\n--\n\nJitter(s, ns, frames): the duration for a variate u "
       "in [0, 1), with no session (ytr_jitter_map)." },
     { "splitmix", mod_splitmix, METH_O,
-      "splitmix(state) -> (u, new_state): one ytr_splitmix step, for a "
+      "splitmix($module, state, /)\n--\n\n(u, new_state): one ytr_splitmix step, for a "
       "caller that wants to reproduce the header's generator." },
-    { "strerror", mod_strerror, METH_O, "strerror(code) -> str" },
     { NULL }
 };
 
@@ -2270,43 +2243,6 @@ static PyObject* t_add_exc(PyObject* m, const char* qualname, const char* attr, 
     return e;
 }
 
-typedef struct { const char* name; long value; } t_member;
-
-static PyObject* t_add_enum(PyObject* m, PyObject* enum_mod, const char* cls_name,
-                            const char* prefix, const t_member* mem, int n) {
-    PyObject *base = NULL, *members = NULL, *args = NULL, *kwargs = NULL, *cls = NULL;
-    int i;
-    base = PyObject_GetAttrString(enum_mod, "IntEnum");
-    if (!base) goto fail;
-    members = PyList_New(n);
-    if (!members) goto fail;
-    for (i = 0; i < n; i++) {
-        PyObject* t = Py_BuildValue("(sl)", mem[i].name, mem[i].value);
-        if (!t) goto fail;
-        PyList_SetItem(members, i, t);
-    }
-    args = Py_BuildValue("(sO)", cls_name, members);
-    kwargs = Py_BuildValue("{s:s}", "module", "ysp.trials");
-    if (!args || !kwargs) goto fail;
-    cls = PyObject_Call(base, args, kwargs);
-    if (!cls) goto fail;
-    Py_INCREF(cls);
-    if (PyModule_AddObject(m, cls_name, cls) < 0) { Py_DECREF(cls); goto fail; }
-    for (i = 0; i < n; i++) {
-        char full[64];
-        PyObject* v = PyObject_GetAttrString(cls, mem[i].name);
-        if (!v) goto fail;
-        PyOS_snprintf(full, sizeof(full), "%s_%s", prefix, mem[i].name);
-        if (PyModule_AddObject(m, full, v) < 0) { Py_DECREF(v); goto fail; }
-    }
-    Py_DECREF(base); Py_DECREF(members); Py_DECREF(args); Py_DECREF(kwargs);
-    return cls;
-fail:
-    Py_XDECREF(base); Py_XDECREF(members); Py_XDECREF(args); Py_XDECREF(kwargs);
-    Py_XDECREF(cls);
-    return NULL;
-}
-
 static PyObject* t_namedtuple(PyObject* coll, const char* name, PyObject* fields) {
     PyObject *nt, *a, *k, *r = NULL;
     nt = PyObject_GetAttrString(coll, "namedtuple");
@@ -2318,32 +2254,12 @@ static PyObject* t_namedtuple(PyObject* coll, const char* name, PyObject* fields
 }
 
 PyMODINIT_FUNC PyInit_trials(void) {
-    static const t_member order_m[] = { { "SEQUENTIAL", YTR_ORDER_SEQUENTIAL },
-                                        { "RANDOM", YTR_ORDER_RANDOM },
-                                        { "FULL_RANDOM", YTR_ORDER_FULL_RANDOM },
-                                        { "CONSTRAINED", YTR_ORDER_CONSTRAINED },
-                                        { "LIST", YTR_ORDER_LIST },
-                                        { "WITH_REPLACEMENT", YTR_ORDER_WITH_REPLACEMENT } };
-    static const t_member il_m[] = { { "RANDOM", YTR_INTERLEAVE_RANDOM },
-                                     { "ROUND_ROBIN", YTR_INTERLEAVE_ROUND_ROBIN } };
-    static const t_member rule_m[] = { { "MAX_RUN", YTR_RULE_MAX_RUN },
-                                       { "MAX_IN_WINDOW", YTR_RULE_MAX_IN_WINDOW },
-                                       { "MIN_GAP", YTR_RULE_MIN_GAP },
-                                       { "NO_TRANSITION", YTR_RULE_NO_TRANSITION },
-                                       { "FIRST_NOT", YTR_RULE_FIRST_NOT },
-                                       { "FOLLOWED_BY", YTR_RULE_FOLLOWED_BY },
-                                       { "PRECEDED_BY", YTR_RULE_PRECEDED_BY },
-                                       { "CHUNK", YTR_RULE_CHUNK },
-                                       { "BALANCE", YTR_RULE_BALANCE } };
-    static const t_member gm_m[] = { { "NONE", YTR_GROUPS_NONE },
-                                     { "BLOCKED", YTR_GROUPS_BLOCKED },
-                                     { "ALTERNATE", YTR_GROUPS_ALTERNATE } };
-    static const t_member go_m[] = { { "SEQUENTIAL", YTR_GROUP_ORDER_SEQUENTIAL },
-                                     { "RANDOM", YTR_GROUP_ORDER_RANDOM },
-                                     { "LATIN", YTR_GROUP_ORDER_LATIN },
-                                     { "BALANCED_LATIN", YTR_GROUP_ORDER_BALANCED_LATIN },
-                                     { "LIST", YTR_GROUP_ORDER_LIST } };
-    PyObject *m, *type, *mod = NULL, *cls, *fields, *bases;
+    static const ysp_enum* const sets[] = { &ytrb_e_order, &ytrb_e_interleave, &ytrb_e_rule, &ytrb_e_group_mode,
+                                            &ytrb_e_group_order, &ytrb_e_dist, &ytrb_e_column_type };
+    ysp_penum* const pens[] = { &t_order, &t_interleave, &t_rule, &t_group_mode, &t_group_order, &t_dist,
+                                &t_column_type };
+    PyObject *m, *type, *mod = NULL, *fields, *bases;
+    int i;
 
     m = PyModule_Create(&ysp_trials_module);
     if (!m) return NULL;
@@ -2380,16 +2296,8 @@ PyMODINIT_FUNC PyInit_trials(void) {
 
     mod = PyImport_ImportModule("enum");
     if (!mod) goto fail;
-    if (!(cls = t_add_enum(m, mod, "Order", "ORDER", order_m, 6))) goto fail;
-    Py_DECREF(cls);
-    if (!(cls = t_add_enum(m, mod, "Interleave", "INTERLEAVE", il_m, 2))) goto fail;
-    Py_DECREF(cls);
-    if (!(cls = t_add_enum(m, mod, "Rule", "RULE", rule_m, 9))) goto fail;
-    Py_DECREF(cls);
-    if (!(cls = t_add_enum(m, mod, "GroupMode", "GROUPS", gm_m, 3))) goto fail;
-    Py_DECREF(cls);
-    if (!(cls = t_add_enum(m, mod, "GroupOrder", "GROUP_ORDER", go_m, 5))) goto fail;
-    Py_DECREF(cls);
+    for (i = 0; i < (int)(sizeof sets / sizeof sets[0]); i++)
+        if (ysp_penum_init(pens[i], sets[i], m, "ysp.trials", mod) < 0) goto fail;
     Py_CLEAR(mod);
 
     mod = PyImport_ImportModule("collections");
@@ -2401,8 +2309,8 @@ PyMODINIT_FUNC PyInit_trials(void) {
     if (!TInfoType) goto fail;
     Py_INCREF(TInfoType);
     if (PyModule_AddObject(m, "TrialInfo", TInfoType) < 0) { Py_DECREF(TInfoType); goto fail; }
-    fields = Py_BuildValue("[sssssssssssssss]", "index", "condition", "track", "rep", "block",
-                           "outcome", "flags", "practice", "warmup", "requeued", "after_break",
+    fields = Py_BuildValue("[ssssssssssssss]", "index", "condition", "track", "rep", "block",
+                           "outcome", "practice", "warmup", "requeued", "after_break",
                            "first_in_block", "violation", "done", "leadin");
     TTrialType = fields ? t_namedtuple(mod, "Trial", fields) : NULL;
     Py_XDECREF(fields);
@@ -2419,12 +2327,8 @@ PyMODINIT_FUNC PyInit_trials(void) {
 
     /* From the compiled implementation, so it names the header actually built
      * in; the tests check pyproject.toml against it. */
-    if (PyModule_AddStringConstant(m, "__version__", YTR_VERSION_STRING) < 0) goto fail;   /* no binding change since v0.7.0.1 (the CPython 3.10 floor) */
-    PyModule_AddIntConstant(m, "DONE", YTR_DONE);
-    PyModule_AddIntConstant(m, "ERR_ARG", YTR_ERR_ARG);
-    PyModule_AddIntConstant(m, "ERR_CLOSED", YTR_ERR_CLOSED);
-    PyModule_AddIntConstant(m, "ERR_ORDER", YTR_ERR_ORDER);
-    PyModule_AddIntConstant(m, "ERR_FULL", YTR_ERR_FULL);
+    /* .1: binding change 1, the enum classes only (2026-12-14) */
+    if (PyModule_AddStringConstant(m, "__version__", YTR_VERSION_STRING ".1") < 0) goto fail;
     PyModule_AddIntConstant(m, "INVALID", YTR_INVALID);
     PyModule_AddIntConstant(m, "REQUEUE", YTR_REQUEUE);
     PyModule_AddIntConstant(m, "CONDITION", YTR_CONDITION);
@@ -2437,16 +2341,6 @@ PyMODINIT_FUNC PyInit_trials(void) {
     PyModule_AddIntConstant(m, "MAX_TRACKS", YTR_MAX_TRACKS);
     PyModule_AddIntConstant(m, "MAX_JITTERS", YTR_MAX_JITTERS);
     PyModule_AddIntConstant(m, "MAX_JITTER_VALUES", YTR_MAX_JITTER_VALUES);
-    PyModule_AddIntConstant(m, "FLAG_PRACTICE", YTR_FLAG_PRACTICE);
-    PyModule_AddIntConstant(m, "FLAG_REQUEUED", YTR_FLAG_REQUEUED);
-    PyModule_AddIntConstant(m, "FLAG_DONE", YTR_FLAG_DONE);
-    PyModule_AddIntConstant(m, "FLAG_WARMUP", YTR_FLAG_WARMUP);
-    PyModule_AddIntConstant(m, "FLAG_AFTER_BREAK", YTR_FLAG_AFTER_BREAK);
-    PyModule_AddIntConstant(m, "FLAG_FIRST_IN_BLOCK", YTR_FLAG_FIRST_IN_BLOCK);
-    PyModule_AddIntConstant(m, "FLAG_VIOLATION", YTR_FLAG_VIOLATION);
-    PyModule_AddIntConstant(m, "FLAG_LEADIN", YTR_FLAG_LEADIN);
-    PyModule_AddIntConstant(m, "BALANCE_NO_REPEAT", YTR_BALANCE_NO_REPEAT);
-    PyModule_AddIntConstant(m, "BALANCE_NO_LEADIN", YTR_BALANCE_NO_LEADIN);
     if (PyModule_AddStringConstant(m, "table_version", ytb_version()) < 0) goto fail;
     return m;
 

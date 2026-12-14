@@ -825,7 +825,10 @@ stream ring, the newest sample in the header's lock-free slot.
   C desc's fields, with the same names. A missing field, or `[]`, is the
   library default, as a zero is in C. An unknown field name raises
   `ysp_<name>:arg`, so a typo cannot leave a default in force. An enum field
-  is a string, and case does not matter: `'log'`, `'gumbel'`, `'eavc'`.
+  is its name, and case does not matter: `'log'`, `'gumbel'`, `'eavc'`. A
+  number is refused with `ysp_<name>:arg`, which lists the names. An enum
+  result is its lower-case name (a stop reason, a code, the async policy)
+  ([One way: enums](../../docs/bindings.md#one-way-enums)).
 - **Indices are 1-based.** Stimuli, parameter axes, candidates, conditions,
   factors, levels, tracks, trials and reversals are numbered from 1. Where C
   uses -1 for "none", the binding uses 0. `rep` and `block` follow the same
@@ -893,11 +896,16 @@ schedule), `step_down_scale`, `target_p`, `min`, `max`, `use_limits`,
 `stop_at_limit`, `est_reversals`, `est_trials`. The manual of
 [ysp/stair.h](../../include/ysp/stair.h) gives the semantics.
 
+Enums go in and come out as names only (version 2.0.0). A number for
+`rule`, `step_type` or `how` raises `ysp_stair:arg`. The binding has no
+error-code command: no command returns a code, and each failure raises its
+own identifier.
+
 | Command | Returns | Notes |
 |---|---|---|
 | `'open', desc` | handle | |
 | `'next', h` | double | the proposed level; the same until `update` |
-| `'update', h, level, response` | event mask (optional) | bit 1 step, bit 2 reversal, bit 4 done |
+| `'update', h, level, response` | cell of event names (optional) | `'step'`, `'reversal'`, `'done'` in that order; `{}` (1 x 0) when nothing happened |
 | `'done', h` | logical | |
 | `'stop_reason', h` | string | `'none'`, `'reversals'`, `'trials'`, `'limit'`, `'full'` |
 | `'estimate', h [, how]` | double | `how`: `'reversals'` (default), `'trials'`, `'median_rev'`, `'last'`; NaN when the window is empty |
@@ -912,7 +920,7 @@ schedule), `step_down_scale`, `target_p`, `min`, `max`, `use_limits`,
 | `'weighted_scale', p` | double | `(1 - p) / p` |
 | `'convergence_p', n_up, n_down [, scale]` | double | NaN when both counts are above 1 |
 | `'simulate_response', p, u` | 0 or 1 | 1 when `u < p` |
-| `'version'`, `'strerror', code` | string | |
+| `'version'` | string [, string] | the binding's version (2.0.0), and as a second output ysp/stair.h's |
 
 ## ysp_quest
 
@@ -945,6 +953,10 @@ returns), `pf` (`'gumbel'`, `'weibull'`, `'logistic'`, `'normal'`,
 `'random'`), `tie_tolerance`, `rng`, `subset_size`, `stop_trials`,
 `stop_entropy`, `stop_sd`, `stop_sd_param` (1-based), `no_table`. The
 binding does not expose `desc.memory`.
+
+Enums go in and come out as names only (version 2.0.0). A number for `pf`,
+`select`, `tiebreak`, `estimator`, `how` or a `strerror` code raises
+`ysp_quest:arg`.
 
 For Psi-marginal, give the nuisance axes a few points and flag them:
 
@@ -1012,7 +1024,8 @@ defaults to 2. The binding does not expose the per-cell `pf_fn`.
 | `'close', h` | none | stops a running async session first |
 | `'memory_size', desc` | double | arena bytes; 0 for a desc that `open` refuses; calls no callback |
 | `'prior_normal', axis, mean, sd` | row | Gaussian weights over the points of an axis |
-| `'version'`, `'strerror', code` | string | |
+| `'version'` | string [, string] | the binding's version (2.0.0), and as a second output ysp/quest.h's |
+| `'strerror', code` | string | `code` is a name: `'ok'`, `'arg'`, `'closed'`, `'full'`, `'memory'`, `'busy'`, `'timeout'` |
 
 Async commands (see
 [How to run the inference on a thread](#how-to-run-the-inference-on-a-thread)):
@@ -1022,10 +1035,10 @@ Async commands (see
 | `'async_start', h [, opts]` | none | `opts`: `estimator`, `below_normal`, `pin_cpu`, `queue_depth` |
 | `'async_submit', h, i, outcome` | seq | `ysp_quest:busy` when the queue is full |
 | `'async_submit_values', h, stim, outcome` | seq | refused with a MATLAB `pf_batch` |
-| `'async_poll', h` | snapshot struct | `seq`, `proposed` (1-based), `stim`, `update_rc`, `n_trials`, `done`, `stop`, `estimate`, `entropy`, `sd` (of parameter 1) |
+| `'async_poll', h` | snapshot struct | `seq`, `proposed` (1-based), `stim`, `update_rc` (a code name, `'ok'` when the update took), `n_trials`, `done`, `stop` (a `stop_reason` name), `estimate`, `entropy`, `sd` (of parameter 1) |
 | `'async_wait', h, seq [, timeout_s]` | snapshot struct | the default timeout is 1 s; `ysp_quest:timeout` |
 | `'async_pending', h` | double | queued responses; takes the queue mutex |
-| `'async_policy', h` | string | `'normal'`, `'below_normal'`, `'none'` |
+| `'async_policy', h` | string | `'normal'`, `'below_normal'`, `'none'`: the names of ysp/rt.h's policy set, as `ysp_aep` gives them |
 | `'async_running', h` | logical | |
 | `'async_stop', h` | none | drains the queue and joins the thread |
 
@@ -1043,6 +1056,13 @@ end
 [thr, lo, hi] = ysp_aep('threshold', h, 0.7);   % at log10 SF 0.7
 ysp_aep('close', h);
 ```
+
+Version 2.0.0 (2026-12-14): an enum is its lower-case name only, in and
+out, matched without case; a number is refused with `ysp_aep:arg` and the
+names listed ([One way: enums](../../docs/bindings.md#one-way-enums)). The
+names come from the table that the Python classes come from
+(`bindings/python/ysp_aep/ysp_aep_bind.h`). `[v, header] =
+ysp_aep('version')` gives the binding's version and `ysp/aep.h`'s.
 
 The desc fields are those of `yaep_desc`. `n_dims` is `numel(lo)`.
 
@@ -1074,11 +1094,11 @@ The binding does not expose `desc.memory`.
 | `'next', h` | `[x, i]` | `i` is the 1-based candidate, 0 for a Halton, rng or refined point |
 | `'next_subset', h, indices` | `[x, i]` | skips the init phase |
 | `'acq_score', h [, indices]` | column | NaN in the init phase; every candidate when `indices` is not given |
-| `'update', h, x, outcome`, `'update_real', h, x, y` | rc (optional) | see the note on `numeric` below |
+| `'update', h, x, outcome`, `'update_real', h, x, y` | code name (optional) | `'ok'`, or see the note on `numeric` below |
 | `'next_pair', h` | `[x1, x2]` | `'pairwise'` |
-| `'update_pair', h, x1, x2, outcome` | rc (optional) | 1 when `x1` was preferred |
+| `'update_pair', h, x1, x2, outcome` | code name (optional) | 1 when `x1` was preferred |
 | `'predict_pair', h, x1, x2` | double | P(`x1` is preferred) |
-| `'done', h`, `'stop_reason', h` | logical, string | `'none'`, `'trials'`, `'threshold_sd'`, `'full'`. `done` runs a threshold search when `stop_threshold_sd` is set |
+| `'done', h`, `'stop_reason', h` | logical, name | `'none'`, `'trials'`, `'threshold_sd'`, `'full'`. `done` runs a threshold search when `stop_threshold_sd` is set |
 | `'predict_f', h, x [, latent]` | `[mu, sd]` | `latent` is 1-based: a categorical class, or 1 = threshold and 2 = log slope under `'psychometric'` |
 | `'predict_p', h, x`, `'predict_p_var', h, x` | double | the target quantity and its variance |
 | `'predict_outcomes', h, x` | row of K | |
@@ -1098,13 +1118,15 @@ The binding does not expose `desc.memory`.
 | `'rng_state', h [, state]` | `uint64` | seed generators only |
 | `'close', h` | none | |
 | `'simulate_outcome', p, u` | outcome | the smallest k with cumulative p > u |
-| `'memory_size', desc`, `'version'`, `'strerror', code` | | |
+| `'memory_size', desc` | double | bytes `'open'` allocates |
+| `'version'` | `[v, header]` | the binding's version and `ysp/aep.h`'s |
 
 `update` records the trial also when the Cholesky fails
 (`YAEP_ERR_NUMERIC`), and the previous posterior stays in force. With an
-output (`rc = ysp_aep('update', ...)`) the binding returns that code, -6.
-Without an output it raises `ysp_aep:numeric`, so the failure cannot pass
-unnoticed.
+output (`rc = ysp_aep('update', ...)`) the binding returns that code's name,
+`'numeric'`. Without an output it raises `ysp_aep:numeric`, so the failure
+cannot pass unnoticed. Every library error raises `ysp_aep:<the code's
+name>` (`ysp_aep:nocross`); there is no `'strerror'`.
 
 The async commands are those of `ysp_quest`, with these differences.
 `async_start` takes the `opts` fields `context` (n_dims - 1 values),
@@ -1112,7 +1134,11 @@ The async commands are those of `ysp_quest`, with these differences.
 `async_submit(h, x, outcome)` and `async_submit_real(h, x, y)`. The
 snapshot has `seq`, `x`, `proposed`, `update_rc`, `n_trials`, `done`,
 `stop`, `threshold`, `threshold_lo`, `threshold_hi`, `threshold_rc`,
-`multi_cross`, `hyperparams`, `log_marginal`, `numeric` and `fitting`.
+`multi_cross`, `hyperparams`, `log_marginal`, `numeric` and `fitting`;
+`stop` is a name of `stop_reason`'s set, and `update_rc` and `threshold_rc`
+are code names (`'ok'`, `'nocross'`, ...). `proposed` stays a number: the
+1-based candidate, 0, or a negative code. `async_policy` gives a name of
+`ysp/rt.h`'s set: `'normal'`, `'below_normal'`, or `'none'` when stopped.
 `async_start` refuses a `'pairwise'` GP.
 
 ## ysp_trials
@@ -1140,6 +1166,19 @@ or an n x 2 cell), `reps`, `cond_reps`, `order` (`'sequential'`,
 `weights`, `subset`, `groups`, `rules` and `participant`; from v0.2.1,
 `jitters`; from v0.6, `seed`, `vars` and `display_rate`. `order` also
 takes `'list'` and `'with_replacement'`.
+
+**Enums (2.0.0).** An enum value is its lower-case name, matched without
+case: `order`, `interleave`, `groups.mode`, `groups.order`, a column type
+in `table.types`, and the `rule` and `dist` fields of the structs that the
+constraint and jitter commands make. A number is refused with
+`ysp_trials:arg`, and the message lists the names. A result is the name:
+a constraint's `rule`, a jitter's `dist`, the `types` of `'table'` and
+`'table_info'`. The `history` flags are its logical columns only; the
+numeric `flags` column and `'strerror'` are gone (an error carries its
+identifier). Python's `ysp.trials` has the same names in the same tables
+(`bindings/python/ysp_trials/ysp_trials_bind.h`; docs/bindings.md, "One
+way: enums"). `functionSignatures.json` completes the commands and the
+`'balance'` options; MATLAB does not complete a struct field's value.
 
 **Tables and rules (v0.2).** `desc.table` is CSV text, or
 `struct('csv', text, 'types', struct('n', 'integer'), 'delimiter', ';',
@@ -1273,7 +1312,7 @@ level = typecast(ysp_trials('record', h, i), 'double');
 | `'condition_from_levels', h, levels` | double | |
 | `'condition_at', h, slot`, `'schedule', h`, `'n_scheduled', h` | | the schedule, for preloading stimuli |
 | `'n_valid', h, c`, `'count', h, c [, outcome]`, `'proportion', h, c [, outcome]` | double | tallies; `outcome` defaults to 1 |
-| `'history', h` | struct of columns | `condition`, `track`, `rep`, `block`, `outcome`, `flags`, and the logicals `practice`, `requeued`, `done`, `warmup`, `after_break`, `first_in_block`, `violation`, `leadin` |
+| `'history', h` | struct of columns | `condition`, `track`, `rep`, `block`, `outcome`, and the flags as logicals: `practice`, `requeued`, `done`, `warmup`, `after_break`, `first_in_block`, `violation`, `leadin` |
 | `'record', h, i` | `uint8` row | |
 | `'format_header', h`, `'format_row', h, i`, `'format_meta', h` | string with a newline | the header's CSV, in the header's own numbering (0-based, -1 for none) |
 | `'save', h`, `'load', bytes, desc` | `uint8` row, handle | |
@@ -1292,7 +1331,7 @@ level = typecast(ysp_trials('record', h, i), 'double');
 | `'table_info', h`, `'table', csv` | struct | `columns`, `types`, `n_rows`, `n_skipped`, `levels`, `values` (a cell), `hash` (v0.2). At most 256 columns (64 before v0.6) |
 | `'latin', n, row [, balanced]` | `[items, rows]` | row `row` (0-based, taken modulo `rows`) of a cyclic or Williams square, 1-based items (v0.2) |
 | `'splitmix', state` | `[u, state]` | one step of the seed generator |
-| `'version'`, `'strerror', code` | string | |
+| `'version'` | `[v, header]` | the binding's version (2.0.0) and ysp/trials.h's |
 
 ## ysp_timeline
 
@@ -1304,7 +1343,9 @@ is seconds; a landing record also gives the exact ns as `int64`.
 [example_timeline.m](example_timeline.m) runs a trial and a rewind;
 [test_mex_timeline.m](test_mex_timeline.m) prints `PASS` with the number
 of checks. [docs/timeline.md](../../docs/timeline.md#bindings) has the
-per-frame cost.
+per-frame cost. Version 2.0.0 (2026-12-14): an ease, an interp, an op and
+a header event kind are names only
+([One way: enums](../../docs/bindings.md#one-way-enums)).
 
 ```matlab
 h = ysp_timeline('open', struct('channels', 3));        % FIX, GRATING, CONTRAST
@@ -1323,32 +1364,32 @@ of its own; `close` of the timeline also closes its sequences.
 
 | Command | Returns | Notes |
 |---|---|---|
-| `'open' [, opts]` | `uint64` handle | `channels`, `initial`, `events` (1024), `keys` (1024), `fields` (64), `tweens` (256), `lead` (a fraction of a period, or `'none'`) |
-| `'evaluate', h, onset [, period [, index]]` | `[values, events, fields]` | `values` 1 x channels; `events` a struct column (`id`, `kind`, `kind_name`, `base`, `time`, `target`, `value`, `code`, `user`, `flags`, `frame`, `onset`, `residual`, `time_ns`, `onset_ns`, `residual_ns`); `fields` 4 x slots. `index` defaults to the count of evaluates |
+| `'open' [, opts]` | `uint64` handle | `channels`, `initial`, `events` (1024), `keys` (1024), `fields` (64), `tweens` (256), `lead` (a fraction of a period; -1: never early) |
+| `'evaluate', h, onset [, period [, index]]` | `[values, events, fields]` | `values` 1 x channels; `events` a struct column (`id`, `kind`, `base`, `time`, `target`, `value`, `code`, `user`, `flags`, `frame`, `onset`, `residual`, `time_ns`, `onset_ns`, `residual_ns`); `fields` 4 x slots. `index` defaults to the count of evaluates |
 | `'values', h`, `'field_values', h` | matrix | the last evaluate's |
 | `'anchor', h, base, rt [, bt]`, `'pause'`/`'resume', h, base, rt`, `'stop', h, base` | none | base clocks; an anchor at or before the furthest evaluated time rewinds |
 | `'skip', h, base, rt, bt` | count | a seek; the events passed over never fire |
 | `'rate', h, base, rt, num [, den]`, `'get_rate', h, base` | none, `[num den]` | an exact rational rate |
 | `'base_time'`, `'rt_time'`, `'window'`, `'next_due'`, `'horizon'`, `'clamped'`, `'lead'` | seconds, or `[]` | queries |
-| `'add', h, events` | first id | a struct (array), all or none: `time`, `kind` (name or number), `base`, `target`, `value`, `code`, `user` |
+| `'add', h, events` | first id | a struct (array), all or none: `time`, `kind` (a name, or a user kind: a number 16 to 255), `base`, `target`, `value`, `code`, `user` |
 | `'remove', h, id`, `'prune', h [, base]`, `'clear', h [, base]` | none, count | |
 | `'events', h [, base]`, `'find', h, id`, `'peek', h, base, from, to` | struct column | the record; the pending events of an RT window |
-| `'set_keys', h, ch, base, K [, curves]` | none | `K` is N x 2..4 `[t value ease curve]`, `curve` a 1-based row of `curves` (M x 4) for BEZIER; `[]` removes |
-| `'set_track', h, ch, base [, track]` | none | `keys`, `curves`, `samples`, `t0`, `rate`, `interp`, `period`, `repeats`; none removes |
-| `'tween', h, ch, base, to, name, value, ...` | none | a channel tween from "now": `duration`, `start`, `delay`, `from`, `ease`, `curve`, `cycles`, `yoyo`, `keep_velocity` |
+| `'set_keys', h, ch, base, K [, curves]` | none | `K` is N x 2..4 `[t value ease curve]` (`ease` a number of `c.Ease`), `curve` a 1-based row of `curves` (M x 4) for BEZIER; `[]` removes |
+| `'set_track', h, ch, base [, track]` | none | `keys`, `curves`, `samples`, `t0`, `rate`, `interp` (`'linear'`, `'step'`, `'cubic'`), `period`, `repeats`; none removes |
+| `'tween', h, ch, base, to, name, value, ...` | none | a channel tween from "now": `duration`, `start`, `delay`, `from`, `ease`, `cycles` (a count, or `Inf`), `yoyo`, `keep_velocity` |
 | `'seq', h, base [, 'now']` | `uint64` sequence | a cursor on the base |
-| `'on'`, `'off', q, ch`; `'set', q, ch, v`; `'trigger', q, code [, ch]`; `'mark', q, code [, user]` | none | events at the cursor |
-| `'wait', q, dt`, `'at', q, t`, `'cursor', q` | none, struct | `cursor`: `t`, `prev_start`, `prev_end`, `t_ns`, `base`, `err`, `err_call` |
+| `'on'`, `'off', q, ch`; `'set', q, ch, v` (op `'set_value'`); `'trigger', q, code [, ch]`; `'mark', q, code [, user]` | none | events at the cursor |
+| `'wait', q, dt`, `'at', q, t`, `'cursor', q` | none, struct | `cursor`: `t`, `prev_start`, `prev_end`, `t_ns`, `base`, `err` (a name: `'ok'`, `'arg'`, `'closed'`, `'order'`, `'full'`, `'bound'`, `'not_found'`), `err_call` |
 | `'to'`, `'then', q, ch, value, name, value, ...` | end time | a channel tween; `then` also moves the cursor to its end |
 | `'keyframes', q, ch, values, offsets [, ease]`, `'on_n', q, chs [, stagger]` | none | |
-| `'run', q, ops`, `'check_ops', h, base, ops` | none | an op table, all or none: `{{'on', 1}, {'wait', 0.5}, {'to', 3, 0.5, 'duration', 0.1}}`; an error names the op (1-based) |
+| `'run', q, ops`, `'check_ops', h, base, ops` | none | an op table, all or none: `{{'on', 1}, {'wait', 0.5}, {'to', 3, 0.5, 'duration', 0.1}}`; ops `on`, `off`, `set_value`, `trigger`, `mark`, `wait`, `at`, `to`, `then`; `cycles` is a count (no `Inf` in a table); an error names the op (1-based) |
 | `'cancel', q`, `'release', q` | count, none | undo what the sequence added; drop the sequence handle |
 | `'field', h [, value [, 'int']]`, `'fields', h, count [, value [, 'int']]` | index, indices | a value target tweens write, 1 to 4 components; `fields` makes adjacent ones for a stagger |
 | `'field_value', h, f [, value]`, `'field_free', h, f` | value | |
-| `'tween_to', q, f, to, dur [, ease]`, `'tween_from'`, `'tween_from_to', q, f, from, to, dur [, ease]`, `'tween_set', q, f, v` | tween id | GSAP's `to()`, `from()`, `fromTo()`, `set()` |
-| `'animate', q, f, name, value, ...` | tween id | `to`, `from`, `to_current`, `duration`, `delay`, `stagger`, `ease`, `curve`, `cycles`, `yoyo`, `keep_velocity`, `immediate`, `overwrite`, `on_start`, `on_complete` (logical: the event goes in the report), `user` |
+| `'tween_to', q, f, to, dur [, ease]`, `'tween_from'`, `'tween_from_to', q, f, from, to, dur [, ease]`, `'tween_set', q, f, v` | tween id | GSAP's `to()`, `from()`, `fromTo()`, `set()` (one form each: `animate` takes its options as name-value pairs) |
+| `'animate', q, f, name, value, ...` | tween id | `to`, `from`, `to_current`, `duration`, `delay`, `stagger`, `ease`, `cycles`, `yoyo`, `keep_velocity`, `immediate`, `overwrite` (logical), `on_start`, `on_complete` (logical: the event goes in the report), `user` |
 | `'kill', h, f`, `'kill_tween', h, id`, `'tween_count', h` | count | |
-| `'error', h`, `'version'` | string | `version`: the binding's (1.1.0), and the header's as a second output |
+| `'error', h`, `'version'`, `'constants'` | string, struct | `version`: the binding's (2.0.0), and the header's as a second output. `constants`: the numbers of the numeric arrays' sets, `c.Ease`, `c.Kind`, `c.EventFlag` (`ev(1).kind == c.Kind.TRIGGER`) |
 | `'pins', h` | count | objects of other MEX files that hold the timeline (SHARING) |
 | `'close', h` | none | `ysp_timeline:busy` while another MEX file holds it |
 
@@ -1358,8 +1399,27 @@ in the `ysp_audio` section), and a timeline handle is a number from
 
 An ease is a name (`'linear'`, `'step'`, `'cosine'`, `'quad_in'`,
 `'quad_out'`, `'quad_in_out'`, `'cubic_in'`, `'cubic_out'`,
-`'cubic_in_out'`, `'log'`, `'bezier'` with `'curve'`), its number, or
-`[x1 y1 x2 y2]`. Errors are `ysp_timeline:arg`, `:closed`, `:order`,
+`'cubic_in_out'`, `'log'`) or a Bezier curve `[x1 y1 x2 y2]`. Names match
+without case; a number is refused. The names are the header's, one per
+curve. GSAP's names are not taken (each would be a second name for one
+curve); the Python README's "Reference: the enums" maps them (GSAP
+`power1.in` is `'quad_in'`, `power2.out` is `'cubic_out'`, `sine.inOut`
+is `'cosine'`). An event's `kind` and `flags` stay numbers, because a
+user kind (16 to 255) has no name; `'constants'` names the header's.
+
+2.0.0 removed: numbers for an ease, an interp and an op; `'bezier'` alone
+and the `'curve'` option (the curve is the ease); `'forever'` (`cycles`
+takes `Inf`); `lead` `'none'` (-1); `'overwrite'` strings; the op `'set'`
+(now `'set_value'`, the member's name); the `kind_name` field.
+
+`functionSignatures.json`, in this folder, gives MATLAB R2018a and later
+tab completion of the commands and of the ease names. MATLAB cannot
+complete the field values of a struct, so the choices of the `'open'` and
+`'set_track'` structs and of the op table are not completed; the error
+message lists them. Octave ignores the file. `test_mex_timeline.m` checks
+it against the MEX function.
+
+Errors are `ysp_timeline:arg`, `:closed`, `:order`,
 `:full`, `:bound`, `:not_found`, `:handle` and `:usage`, with the
 header's message.
 
@@ -1499,7 +1559,7 @@ with the rig's desc, replay a logged trial, and get the dots a participant
 saw, bit for bit.
 
 ```matlab
-h = ysp_rdk('open', struct('algorithm', 'LL', 'aperture', 'rect', 'w', 8, 'h', 6, ...
+h = ysp_rdk('open', struct('algorithm', 'll', 'aperture', 'rect', 'w', 8, 'h', 6, ...
             'count', 60, 'lifetime', 0.3, 'coherence', 0.5, 'speed', 4));
 [xy, dir, sig] = ysp_rdk('trajectory', h, seed, t0, steps);
 %   xy n x 2 x K single, dir n x K single (deg), sig n x K uint8
@@ -1514,8 +1574,14 @@ b = ysp_rdk('snapshot', h);  ysp_rdk('restore', h, b);
 ysp_rdk('close', h);
 ```
 
-The desc fields are the keyword names of `ysp.rdk.Field`; an enum takes
-its name or its value. `seed` is a uint64 (a double only below 2^53).
+The desc fields are the keyword names of `ysp.rdk.Field`; an enum field
+takes its lower-case name, in any case: `algorithm` `'custom'`, `'wn'`,
+`'mn'`, `'ll'`, `'bm'`; `aperture` `'circle'`, `'rect'`; `signal`
+`'same'`, `'different'`, `'least_recent'`; `select` `'exact'`,
+`'bernoulli'`; `noise` `'direction'`, `'position'`, `'walk'`; `edge`
+`'wrap'`, `'replot'`; `clock` `'onset'`, `'frames'`. A number is
+`ysp_rdk:arg` (since 2.0.0). `'constants'` gives `Event`, the bits of the
+`'events'` array (`c.Event.PLACED`). `seed` is a uint64 (a double only below 2^53).
 `steps` is a K x 4 double matrix `[t coherence direction speed]`, or a
 struct array such as the `last` of `'get'` after each update; a row with
 `ns` replays from it. Every time is seconds, below 2^23 s (about 97 days):
@@ -1589,7 +1655,7 @@ ysp_response('set_onset', h, tStim, struct('src', 'flip'));    % the stimulus's 
 % each frame:
 [evt, n] = KbQueueGetEvent;                                     % or a ysp_box / ysp_device read
 if n > 0, ysp_response('key', h, evt.Time, KbName(evt.Keycode), evt.Pressed); end
-if ysp_response('update', h, GetSecs) == 2, ... end            % 2: ended
+if strcmp(ysp_response('update', h, GetSecs), 'ended'), ... end
 [r, row] = ysp_response('finish', h);   % r.response, r.rt (NaN: none), r.onset_tier; row: the data columns
 ysp_response('close', h);
 ```
@@ -1602,13 +1668,19 @@ a choice `struct('name', 'left', 'control', KbName('f'))` and events whose
 **Desc** (`open`): `choices` (a cell of key names, or a struct array with
 the header's choice fields `key`, `name`, `kind`, `match`, `cross`,
 `device`, `control`, `code`, `level`, `hysteresis`), `mode` (`'all'`,
-`'list'`, `'none'`), `kinds` (a mask, `'all'`, or a cell of kinds),
-`min_rt` (v0.8: negative makes presses before the onset responses, with
-a negative `rt`), `duration` (`Inf`: no deadline), `persist`, `max_responses`,
-`allow_held_key`, `wait_for_key_release`, `max_hold`, `sources` (a struct
-array: `kind`, `device`, `tier`, `partial`, `lo`, `hi`, `note`),
-`trace_cap`, `trace_kinds`. An enum takes its name or its number. An
-unknown field raises `ysp_response:arg`.
+`'list'`, `'none'`), `kinds` (a cell of kind names, or `'all'`: every
+kind but SYNC; left out, the keyboard), `min_rt` (v0.8: negative makes
+presses before the onset responses, with a negative `rt`), `duration`
+(`Inf`: no deadline), `persist`, `max_responses`, `allow_held_key`,
+`wait_for_key_release`, `max_hold`, `sources` (a struct array: `kind`,
+`device`, `tier`, `partial`, `lo`, `hi`, `note`), `trace_cap`,
+`trace_kinds` (as `kinds`; left out, every kind). An enum is its
+lower-case name, in any case: a choice's `kind` (`'keyboard'` to
+`'user'`), `match` (`'scancode'`, `'keycode'`), `cross` (`'none'`,
+`'rising'`, `'falling'`, `'distance'`), a source's `kind` and `tier`
+(`'unknown'`, `'t1'`, `'t2'`, `'t3'`, `'sim'`). A number is refused with
+`ysp_response:arg`, and the message lists the names (2.0.0). An unknown
+field raises `ysp_response:arg`.
 
 **Events** are struct arrays with the fields of `yin_event`: `t`
 (seconds), `t_ns` (int64), `device`, `control`, `code`, `mods`, `kind`,
@@ -1616,7 +1688,11 @@ unknown field raises `ysp_response:arg`.
 `ticks`, the layout of the `ysp_box` and `ysp_device` events. `'feed'`
 reads a missing field as 0, `t_ns` before `t`, and a key name as a
 keyboard's `control`. Give it every event of a frame in one call: it reads
-them in place.
+them in place. An event's `kind`, `type`, `flags` and `stamp` are numbers,
+in and out (`'feed'`, `'score'`, `'event'`, `'trace'`), as in `ysp_box`
+and `ysp_device`: `K = ysp_response('constants')` names them (`K.Kind.BOX`,
+`K.EventType.PRESS`, `K.Tier.T1`). A control of an analog channel is an
+axis base plus the SDL axis (`K.AXIS_GAMEPAD + 5`).
 
 ### Commands
 
@@ -1625,26 +1701,32 @@ them in place.
 | `h = ysp_response('open', desc)` | `yrsp_open()` |
 | `ysp_response('close', h)` | |
 | `ysp_response('arm', h, t)` | Starts a window |
-| `st = ysp_response('set_onset', h, t, [opts])` | `opts`: `final` (default true), `src` (`'flip'`, `'audio'`, `'plan'`, `'other'`), `tier`, `residual`, `uncertainty`, `frame`. `t` may be an int64 ns |
+| `st = ysp_response('set_onset', h, t, [opts])` | `opts`: `final` (default true), `src` (`'flip'`, `'audio'`, `'plan'`, `'other'`), `tier` (`'t1'` and the others), `residual`, `uncertainty`, `frame`. `t` may be an int64 ns |
 | `st = ysp_response('feed', h, events)` | Input events, in order |
 | `st = ysp_response('key', h, t, key, [down], [device])` | One keyboard event; `key` is a name or a scancode |
 | `st = ysp_response('set_window', h, min_rt, duration)` | This window's `min_rt` and `duration` (`Inf`: none), after `arm`; the next `arm` goes back to the desc's (1.1.0) |
-| `st = ysp_response('update', h, now)` | The deadline; 0 idle, 1 open, 2 ended. `R_TIMEOUT` only when the deadline ended the window (ysp/response.h v0.8) |
+| `st = ysp_response('update', h, now)` | The deadline; `'idle'`, `'open'` or `'ended'`, as every `st`. The flag `'timeout'` only when the deadline ended the window (ysp/response.h v0.8) |
 | `[r, row] = ysp_response('finish', h)` | The result and its data columns (`YRSP_DATA_COLS`, NaN or `''` for an empty field) |
 | `[r, row] = ysp_response('score', h, events, onset, [opts])` | Offline: one logged trial. `opts` also takes `arm` (default: the onset) and `end`. Events stamped before `arm` at the start are fed before the arm |
 | `e = ysp_response('entries', h)` | Every press of the window |
 | `ev = ysp_response('trace', h)` | The traced events up to the last finish |
-| `ysp_response('set_sent', h, sent, [total])` | Codes sent at presses: a struct array (`t`, `kind`, `device`, `control`, `choice`, `written`) |
+| `ysp_response('set_sent', h, sent, [total])` | Codes sent at presses: a struct array (`t`, `kind` a name, `device`, `control`, `choice`, `written`) |
 | `row = ysp_response('data_row', h)` | The last finish's data columns |
 | `k = ysp_response('plan_frame', h)` | `[]` when the onset is final or not tied to a frame |
 | `msg = ysp_response('error', h)` | The last failure's message |
 | `ev = ysp_response('event', s)` | A full event struct from some of its fields (type PRESS by default) |
 | `ysp_response('scancode', name)`, `ysp_response('key_name', sc)` | Key names |
-| `K = ysp_response('constants')` | `KIND_*`, `PRESS`, `TIER_*`, `E_*`, `R_*` and the others |
-| `[v, vh] = ysp_response('version')` | the MEX function's version (1.1.0) and ysp/response.h's |
+| `K = ysp_response('constants')` | The numbers of the sets in numeric arrays: `K.Kind`, `K.EventType`, `K.EventFlag`, `K.Tier` (an event's fields), `K.OnsetSource`, `K.ResultFlag` (the data row's `onset_src` and `rsp_flags`); the axis bases `AXIS_*`; the sizes `UNC_MAX_US`, `MAX_CHOICES`, `MAX_SOURCES`, `LOG_CAP`, `LOG_RESERVE`, `MAX_SENT` |
+| `[v, vh] = ysp_response('version')` | the MEX function's version (2.0.0) and ysp/response.h's |
 
-The result's `choice` and `entry`, and an entry's `choice`, are 1-based,
-0 for none. A missing time is `NaN` in seconds and `intmin('int64')`
+A result gives its `kind`, `stamp_tier`, `onset_src` and `onset_tier`
+as names (`''` for a kind above `'user'`) and its `flags` as a cell of
+names (`{'responded'}`). An entry gives its `kind` and `stamp` as names,
+and `flags` and `arrival_class` as cells of names (`'valid'`, `'early'`,
+`'anticipation'`, `'late'`, `'after_end'`, `'not_choice'`, `'held'`,
+`'crossing'`, `'reclassified'`, `'released'`, `'ended'`). The data row
+stays numbers, as a data file holds them. The result's `choice` and
+`entry`, and an entry's `choice`, are 1-based, 0 for none. A missing time is `NaN` in seconds and `intmin('int64')`
 (`YRSP_NO_TIME`) in its `_ns` field. [test_mex_response.m](test_mex_response.m)
 runs the key checks in MATLAB or Octave and prints `PASS` with the number
 of checks. The binding's scope and what is left out are in

@@ -32,7 +32,7 @@ with yscr.Screen(gfx={"background": 0.5}, **opts) as s:
     assert all(t.missing == 0 for t in shown)
     tl = ytl.Timeline(len(words))
     for k in range(len(words)):
-        tl.set_keys(k, 1, [(k * SOA, 1.0, "step"), ((k + 1) * SOA, 0.0, "step")])
+        tl.set_keys(k, 1, [(k * SOA, 1.0, ytl.Ease.STEP), ((k + 1) * SOA, 0.0, ytl.Ease.STEP)])
     g.bind(shown, "visible", tl, list(range(len(words))))     # one channel per word
     sentence = g.text(SENTENCE, font=font, size=32, color=0.0, width=0.9 * g.size[0])
     g.prime()

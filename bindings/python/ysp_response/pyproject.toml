@@ -4,11 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ysp-response"
-version = "0.9.0"  # ysp/response.h v0.9.0 (0.7.0.1 was v0.7.0 plus binding change 1, the CPython 3.10 floor); tests/test_response.py checks it against __version__
+version = "0.9.0.1"  # ysp/response.h v0.9.0, binding change 1: one way for enums (0.7.0.1 was v0.7.0 plus binding change 1, the CPython 3.10 floor); tests/test_response.py checks it against __version__
 description = "The response of a trial from any input device: choices, the window, RT from the stimulus onset and the timing quality of both"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT-0"
+# ysp.input owns the input classes (Kind, EventType, EventFlag, Tier) that
+# this module takes and returns (docs/bindings.md, "Shared sets")
+dependencies = ["ysp-input>=0.7.0"]
 
 # The C extension is declared in setup.py (Extension) as ysp.response; this file
 # just pins the build backend so `pip install .` works. `ysp` is a PEP 420
@@ -22,6 +25,8 @@ license = "MIT-0"
 # the later versions it is asked for instead of building again.
 build = "cp310-* cp314-*"
 skip = "*-musllinux_*"
+# ysp-input is this repository's, not on an index yet
+before-test = "pip install {project}/bindings/python/ysp_input"
 test-command = "python -c \"import ysp.response as yr; c = yr.Collector(['f', 'j'], duration=1.5); c.arm(1.0); c.set_onset(1.0); c.key(1.4, 'j'); print('ok', c.finish().rt)\""
 
 [tool.cibuildwheel.windows]

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ysp-stair"
-version = "0.3.0.1"  # ysp/stair.h v0.3.0, binding change 1 (the CPython 3.10 floor); tests/test_stair.py checks it against __version__
+version = "0.3.0.2"  # ysp/stair.h v0.3.0, binding change 2 (enums as members only, the stub; 0.3.0.1 was the CPython 3.10 floor); tests/test_stair.py checks it against __version__
 description = "Adaptive staircases (up/down, weighted, ASA) for psychophysics"
 readme = "README.md"
 requires-python = ">=3.10"

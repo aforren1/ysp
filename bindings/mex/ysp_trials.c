@@ -28,7 +28,15 @@
  *     side = ysp_trials('var', h, ti.index, 'side');     % 'left' or 'right'
  *     s = ysp_trials('trial_seed', h, ti.index);         % uint64
  *
- * Build with build.m. See README.md for the command reference.
+ * Build with build.m; it needs ../python/ysp_trials/ysp_trials_bind.h (the
+ * enum tables, which ysp.trials uses too). See README.md for the command
+ * reference.
+ *
+ * ENUMS. An order, interleave, rule, groups mode and order, jitter dist and
+ * column type is its lower-case name, matched without case; a number is
+ * refused with ysp_trials:arg and the names listed. A result (a constraint's
+ * rule, a jitter's dist, a table's types) is the name (docs/bindings.md,
+ * "One way: enums").
  *
  * TRACKS. A track is {'stair', h}, {'quest', h} or {'aep', h}, a handle of one
  * of the other MEX modules, or a function handle that returns true when the
@@ -46,6 +54,10 @@
 
 #define PM_MOD "ysp_trials"
 #include "ysp_mex_util.h"
+#include "../python/ysp_trials/ysp_trials_bind.h"
+#include "ysp_mex_enum.h"
+
+#define MEX_BINDING_VERSION "2.0.0"   /* 2.0.0: enums as names only, in and out (2026-12-14) */
 
 struct tn;
 typedef struct tn_track {
@@ -110,14 +122,6 @@ static void tn_destroy(void* obj) {
     free(n);
 }
 
-static const char* const t_order_names[] = { "sequential", "random", "full_random", "constrained",
-                                              "list", "with_replacement" };
-static const char* const t_inter_names[] = { "random", "round_robin" };
-static const char* const t_rule_names[]  = { "max_run", "max_in_window", "min_gap", "no_transition", "first_not",
-                                              "followed_by", "preceded_by", "chunk", "balance" };
-static const char* const t_gmode_names[] = { "none", "blocked", "alternate" };
-static const char* const t_gorder_names[] = { "sequential", "random", "latin", "balanced_latin", "list" };
-
 static void t_check(int rc) {
     if (rc >= 0 || rc == YTR_DONE) return;
     switch (rc) {
@@ -164,7 +168,7 @@ static const char* const t_con_fields[] = { "rule", "factor", "level", "level2",
 static mxArray* t_con_make(int rule, const mxArray* factor, const mxArray* level,
                            const mxArray* level2, double nval, double window) {
     mxArray* s = mxCreateStructMatrix(1, 1, 6, (const char**)t_con_fields);
-    mxSetField(s, 0, "rule", mxCreateString(t_rule_names[rule]));
+    mxSetField(s, 0, "rule", pm_enum_out(&ytrb_e_rule, rule));
     mxSetField(s, 0, "factor", mxDuplicateArray(factor));
     mxSetField(s, 0, "level", mxDuplicateArray(level));
     mxSetField(s, 0, "level2", level2 ? mxDuplicateArray(level2) : mxCreateDoubleMatrix(0, 0, mxREAL));
@@ -218,7 +222,7 @@ static void t_constraint(const mxArray* s, size_t e, const ytr_desc* d, tn* n, y
     const mxArray* f;
     memset(c, 0, sizeof(*c));
     if (!(f = mxGetField(s, e, "rule"))) pm_err("arg", "a constraint needs a rule; build it with ysp_trials('max_run', ...)");
-    c->rule = (ytr_rule)pm_enum(f, "rule", t_rule_names, 9);
+    c->rule = (ytr_rule)pm_enum_arg(f, &ytrb_e_rule, "rule");
     if (!(f = mxGetField(s, e, "factor"))) pm_err("arg", "a constraint needs a factor");
     c->factor = t_factor(f, d, n);
     if (c->rule != YTR_RULE_CHUNK && c->rule != YTR_RULE_BALANCE) {
@@ -243,7 +247,6 @@ static const char* const t_fields[] = {
 
 /* ---- jitter ------------------------------------------------------------- */
 
-static const char* const t_jit_dists[] = { "uniform", "choice", "exponential" };
 static const char* t_jit_fields[] = { "name", "dist", "lo", "hi", "scale", "values", "rate" };
 
 /* Text as UTF-8, the header's encoding; mxMalloc'd. HAVE_OCTAVE as
@@ -298,7 +301,7 @@ static void t_jitter_desc(const mxArray* s, size_t e, ytr_jitter_desc* j, char**
     if (!mxIsStruct(s)) pm_err("arg", "a jitter is a struct from ysp_trials('uniform', ...), 'choice' or 'exponential'");
     if ((f = mxGetField(s, e, "name")) && !mxIsEmpty(f)) { str[0] = t_dup(f, "jitter name"); j->name = str[0]; }
     if (!(f = mxGetField(s, e, "dist"))) pm_err("arg", "a jitter needs a dist");
-    j->dist = (ytr_jitter_dist)pm_enum(f, "jitter dist", t_jit_dists, 3);
+    j->dist = (ytr_jitter_dist)pm_enum_arg(f, &ytrb_e_dist, "jitter dist");
     num[0] = &j->lo_ns; num[1] = &j->hi_ns; num[2] = &j->scale_ns;
     col[0] = &j->lo_column; col[1] = &j->hi_column; col[2] = &j->scale_column;
     for (k = 0; k < 3; k++) {
@@ -349,7 +352,7 @@ static mxArray* t_jitter_make(int dist, const mxArray* name, const mxArray* lo, 
                               const mxArray* scale, const mxArray* values, const mxArray* rate) {
     mxArray* s = mxCreateStructMatrix(1, 1, 7, t_jit_fields);
     mxSetField(s, 0, "name", mxDuplicateArray(name));
-    mxSetField(s, 0, "dist", mxCreateString(t_jit_dists[dist]));
+    mxSetField(s, 0, "dist", pm_enum_out(&ytrb_e_dist, dist));
     if (lo) mxSetField(s, 0, "lo", mxDuplicateArray(lo));
     if (hi) mxSetField(s, 0, "hi", mxDuplicateArray(hi));
     if (scale) mxSetField(s, 0, "scale", mxDuplicateArray(scale));
@@ -363,7 +366,6 @@ static mxArray* t_jitter_make(int dist, const mxArray* name, const mxArray* lo, 
  * viewed in *out. Temporary memory is mxMalloc'd, freed on an error. */
 static uint64_t* t_parse_table(const mxArray* a, ytb_table* out) {
     static const char* const tfields[] = { "csv", "types", "delimiter", "allow_empty" };
-    static const char* const tnames[] = { "auto", "integer", "number", "string" };
     ytb_csv_desc cd;
     ytb_table t;
     const mxArray* f = a;
@@ -382,7 +384,7 @@ static uint64_t* t_parse_table(const mxArray* a, ytb_table* out) {
                 if (nk > YTB_MAX_COLUMNS) pm_err("arg", "too many table.types");
                 for (k = 0; k < nk; k++) {
                     cd.types[k].name = mxGetFieldNameByNumber(ty, k);
-                    cd.types[k].type = (ytb_type)pm_enum(mxGetFieldByNumber(ty, 0, k), "type", tnames, 4);
+                    cd.types[k].type = (ytb_type)pm_enum_arg(mxGetFieldByNumber(ty, 0, k), &ytrb_e_column_type, "type");
                 }
                 cd.n_types = nk;
             }
@@ -475,7 +477,7 @@ static void t_read_desc(const mxArray* s, ytr_desc* d, tn* n, int** cond_reps, i
         *cond_reps = c;
         d->cond_reps = c;
     }
-    if ((f = pm_field(s, "order")))     d->order = (ytr_order)pm_enum(f, "order", t_order_names, 6);
+    if ((f = pm_field(s, "order")))     d->order = (ytr_order)pm_enum_arg(f, &ytrb_e_order, "order");
     if ((f = pm_field(s, "max_swaps"))) d->max_swaps = pm_int(f, "max_swaps");
     if ((f = pm_field(s, "constraints"))) {
         /* A struct array from the helpers, or a cell of them. */
@@ -540,7 +542,7 @@ static void t_read_desc(const mxArray* s, ytr_desc* d, tn* n, int** cond_reps, i
         pm_vector_n(f, "track_weights", w, d->n_tracks);
         for (i = 0; i < d->n_tracks; i++) d->tracks[i].weight = w[i];
     }
-    if ((f = pm_field(s, "interleave")))  d->interleave = (ytr_interleave)pm_enum(f, "interleave", t_inter_names, 2);
+    if ((f = pm_field(s, "interleave")))  d->interleave = (ytr_interleave)pm_enum_arg(f, &ytrb_e_interleave, "interleave");
     if ((f = pm_field(s, "track_rate")))  d->track_rate = pm_scalar(f, "track_rate");
     if ((f = pm_field(s, "block_size")))  d->block_size = pm_int(f, "block_size");
     if ((f = pm_field(s, "constraints_span_blocks"))) d->constraints_span_blocks = pm_bool(f, "constraints_span_blocks") != 0;
@@ -595,9 +597,9 @@ static void t_read_desc(const mxArray* s, ytr_desc* d, tn* n, int** cond_reps, i
         d->groups.factor = t_factor(g, d, n);
         d->groups.mode = YTR_GROUPS_BLOCKED;
         if ((g = mxGetField(f, 0, "mode")) && !mxIsEmpty(g))
-            d->groups.mode = (ytr_group_mode)pm_enum(g, "groups.mode", t_gmode_names, 3);
+            d->groups.mode = (ytr_group_mode)pm_enum_arg(g, &ytrb_e_group_mode, "groups.mode");
         if ((g = mxGetField(f, 0, "order")) && !mxIsEmpty(g))
-            d->groups.order = (ytr_group_order)pm_enum(g, "groups.order", t_gorder_names, 5);
+            d->groups.order = (ytr_group_order)pm_enum_arg(g, &ytrb_e_group_order, "groups.order");
         if ((g = mxGetField(f, 0, "participant")) && !mxIsEmpty(g))
             d->groups.participant = pm_int(g, "groups.participant");
         if ((g = mxGetField(f, 0, "list")) && !mxIsEmpty(g)) {
@@ -749,7 +751,10 @@ static mxArray* t_info(const tn* n, const ytr_trial_info* ti) {
 }
 
 static mxArray* t_history(const ytr_trials* t) {
-    static const char* fields[] = { "condition", "track", "rep", "block", "outcome", "flags",
+    /* the flags as one logical column per bit: one spelling, as TrialInfo's
+     * and the data line's bools (no numeric flags column, which would need
+     * the bit values to read) */
+    static const char* fields[] = { "condition", "track", "rep", "block", "outcome",
                                     "practice", "requeued", "done", "warmup", "after_break",
                                     "first_in_block", "violation", "leadin" };
     static const int bits[] = { YTR_FLAG_PRACTICE, YTR_FLAG_REQUEUED, YTR_FLAG_DONE,
@@ -757,10 +762,10 @@ static mxArray* t_history(const ytr_trials* t) {
                                 YTR_FLAG_FIRST_IN_BLOCK, YTR_FLAG_VIOLATION, YTR_FLAG_LEADIN };
     int n = 0, i, b;
     const ytr_trial* h = ytr_history(t, &n);
-    mxArray* s = mxCreateStructMatrix(1, 1, 14, fields);
-    mxArray* col[6];
+    mxArray* s = mxCreateStructMatrix(1, 1, 13, fields);
+    mxArray* col[5];
     mxArray* flag[8];
-    for (i = 0; i < 6; i++) col[i] = mxCreateDoubleMatrix((size_t)n, 1, mxREAL);
+    for (i = 0; i < 5; i++) col[i] = mxCreateDoubleMatrix((size_t)n, 1, mxREAL);
     for (b = 0; b < 8; b++) flag[b] = mxCreateLogicalMatrix((size_t)n, 1);
     for (i = 0; i < n; i++) {
         mxGetPr(col[0])[i] = h[i].condition + 1.0;   /* 0 = a track trial     */
@@ -768,11 +773,10 @@ static mxArray* t_history(const ytr_trials* t) {
         mxGetPr(col[2])[i] = h[i].rep + 1.0;         /* 0 = none              */
         mxGetPr(col[3])[i] = h[i].block + 1.0;       /* 0 = practice          */
         mxGetPr(col[4])[i] = h[i].outcome;           /* a value, not an index */
-        mxGetPr(col[5])[i] = h[i].flags;
         for (b = 0; b < 8; b++) mxGetLogicals(flag[b])[i] = (h[i].flags & bits[b]) != 0;
     }
-    for (i = 0; i < 6; i++) mxSetField(s, 0, fields[i], col[i]);
-    for (b = 0; b < 8; b++) mxSetField(s, 0, fields[6 + b], flag[b]);
+    for (i = 0; i < 5; i++) mxSetField(s, 0, fields[i], col[i]);
+    for (b = 0; b < 8; b++) mxSetField(s, 0, fields[5 + b], flag[b]);
     return s;
 }
 
@@ -811,7 +815,7 @@ static mxArray* t_table_info(const ytb_table* tb) {
         int nl = ytb_n_levels(tb, c);
         mxArray* lv = mxCreateCellMatrix(1, (size_t)nl);
         mxSetCell(cols, (size_t)c, mxCreateString(ytb_col_name(tb, c)));
-        mxSetCell(types, (size_t)c, mxCreateString(ytb_type_name(ytb_col_type(tb, c))));
+        mxSetCell(types, (size_t)c, pm_enum_out(&ytrb_e_column_type, (int)ytb_col_type(tb, c)));
         for (l = 0; l < nl; l++) mxSetCell(lv, (size_t)l, mxCreateString(ytb_level_text(tb, c, l)));
         mxSetCell(levels, (size_t)c, lv);
         for (r = 0; r < tb->n_rows; r++)
@@ -896,10 +900,9 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         plhs[0] = pm_handle_out(pm_register(n));
         return;
     }
-    if (strcmp(cmd, "version") == 0) { plhs[0] = mxCreateString(ytr_version()); return; }
-    if (strcmp(cmd, "strerror") == 0) {
-        pm_nargs(nrhs, 2, "ysp_trials('strerror', code)");
-        plhs[0] = mxCreateString(ytr_strerror(pm_int(prhs[1], "code")));
+    if (strcmp(cmd, "version") == 0) {
+        plhs[0] = mxCreateString(MEX_BINDING_VERSION);
+        if (nlhs > 1) plhs[1] = mxCreateString(ytr_version());
         return;
     }
     if (strcmp(cmd, "splitmix") == 0) {
@@ -1017,7 +1020,7 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         return;
     }
     for (r = 0; r < 7; r++) {
-        if (strcmp(cmd, t_rule_names[r]) == 0) {
+        if (strcmp(cmd, ytrb_m_rule[r].name) == 0) {
             static const int need[] = { 4, 5, 4, 4, 3, 4, 4 };
             pm_nargs(nrhs, need[r], t_con_usage[r]);
             switch (r) {

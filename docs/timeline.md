@@ -2033,6 +2033,53 @@ While another module holds a timeline, `close` raises `BusyError`
 binding's evaluate: tween callbacks run and `bind()` targets are written.
 A MEX timeline handle is a number from `0x544C * 2^32 + 1` up.
 
+### Enums (2026-12-14)
+
+Since `ysp-timeline` 0.8.2.1 and MEX `ysp_timeline` 2.0.0, each set has
+one spelling per binding ([bindings.md](bindings.md), "One way: enums").
+One table in
+[ysp_timeline_bind.h](../bindings/python/ysp_timeline/ysp_timeline_bind.h)
+gives the names to both. No other module takes these sets, so
+`ysp.timeline` owns them.
+
+- Python: each set is a class of `ysp.timeline`. `IntEnum`: `Ease`
+  (`LINEAR`, `STEP`, `COSINE`, `QUAD_IN`, `QUAD_OUT`, `LOG`, `BEZIER`,
+  `QUAD_IN_OUT`, `CUBIC_IN`, `CUBIC_OUT`, `CUBIC_IN_OUT`), `Interp`
+  (`LINEAR`, `STEP`, `CUBIC`), `Kind` (`MARK` to `TARGET_SET`), `Op`
+  (`ON`, `OFF`, `SET_VALUE`, `TRIGGER`, `MARK`, `WAIT`, `AT`, `TO`,
+  `THEN`), `ErrorCode` (`OK` to `NOT_FOUND`, for `Seq.error`). `IntFlag`:
+  `EventFlag` (`FIRED`, `LATE`, `SKIPPED`). An argument takes a member of
+  its class only; a string, a bare int or `None` gives `TypeError`. Leave
+  an argument out for its default. The wheel ships the stub
+  `ysp-stubs/timeline.pyi`, and every method has a text signature.
+- MEX: an ease, an interp, an op and a header kind are lower-case names,
+  in any case. A number gives `ysp_timeline:arg`. The cursor's `err` is a
+  name. `'constants'` has `Ease`, `Kind` and `EventFlag`, the sets of the
+  numeric arrays (the record's `kind` and `flags`, the ease column of a
+  keys matrix).
+- Ease names are the header's, one per curve: the name states the
+  formula. GSAP's names (`"power1.in"`, `"sine.inOut"`, ...) are a table
+  in the Python README, not aliases, because an alias is a second name
+  for one member.
+- A Bezier ease is given as its curve only, `(x1, y1, x2, y2)` or
+  `[x1 y1 x2 y2]`. `Ease.BEZIER` alone (MEX `'bezier'`) has no curve and
+  is refused; MEX's `'curve'` tween option, a second spelling of the same
+  curve, is gone.
+- An event's `kind` and `flags` stay numbers in both bindings: a user
+  kind (16 to 255) has no name, and the record is a numeric array. A
+  user kind is the one int an argument takes (`add(kind=16)`). MEX drops
+  the record's `kind_name` field.
+- Removed: the flat constants (`EASE_*`, `INTERP_*`, `ONSET`, `EV_*`,
+  `FOREVER`, ...); `ease=None` (leave it out); the GSAP and `"power2.out"`
+  style strings; `"forever"` (`cycles` takes `math.inf` or `Inf`; an op
+  table takes a count only, as the header); `lead="none"` (`LEAD_NONE`, or
+  -1 in MEX); `overwrite` strings (a bool); MEX numbers for every enum and
+  op `'set'` (now `'set_value'`, the member's name). The sequence
+  method and MEX command `set` keep their names.
+- Kept as numbers: `BASE_RT`, `ALL_BASES`, `MAX_BASES`, `MAX_CHANNELS`,
+  `KIND_USER` and `LEAD_NONE`, which are values, not sets. `_C_API` and
+  the MEX share table did not change.
+
 ### Measured cost
 
 The per-frame cost through the binding of an evaluate and a read of N
@@ -2105,6 +2152,12 @@ What the tables show:
 - The Linux build first failed two queries: `tl_time_out(call(&out), out)`
   read `out` before the call wrote it under gcc. MSVC evaluated the call
   first. Both bindings now make the call in its own statement.
+- Enums (2026-12-14), on Debian 12 (gcc 12.2): Python, 29 tests pass
+  (CPython 3.12.14); the stub passes `tools/gen_stubs.py --check`, mypy
+  stubtest, and pyright flags each of 25 misuses and none of the correct
+  uses. MEX, `test_mex_timeline.m`, 151 checks (the enum refusals and the
+  `functionSignatures.json` check added): pass in MATLAB R2024a and
+  Octave 7.3. `test_mex_share.m`, 26 checks: pass in both.
 
 ## Not done
 

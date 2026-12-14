@@ -51,7 +51,7 @@ import ysp.trials as ytr
 
 t = ytr.Trials(factors=[("orientation", 2), ("contrast", 5)],   # 10 conditions
               reps=20,                                           # 200 trials
-              order=ytr.ORDER_CONSTRAINED,
+              order=ytr.Order.CONSTRAINED,
               constraints=[ytr.max_run("orientation", ytr.ANY_LEVEL, 3)],
               rng=20260923)                                      # log the seed
 
@@ -100,7 +100,7 @@ its own copy of the block; `to_bytes()` is the block a pack stores, and
 ## How to jitter a foreperiod and an ITI
 
 ```python
-t = ytr.Trials(n_conditions=4, reps=25, order=ytr.ORDER_FULL_RANDOM, rng=20261007,
+t = ytr.Trials(n_conditions=4, reps=25, order=ytr.Order.FULL_RANDOM, rng=20261007,
               jitters=[ytr.exponential("fp_s", 0.5, 2.0, 0.4, rate=(60000, 1001)),  # non-aging
                        ytr.uniform("iti_s", 0.8, 1.2)])
 while (ti := t.next()) is not None:
@@ -149,11 +149,11 @@ each row the column's count times N.
 import struct
 import ysp.stair as yst
 
-stairs = [yst.Staircase(start=0.3, n_down=k, step_type=yst.STEP_LOG,
+stairs = [yst.Staircase(start=0.3, n_down=k, step_type=yst.StepType.LOG,
                        steps=[0.2, 0.1], min=0.001, max=1.0, stop_reversals=8)
           for k in (2, 3, 4)]
 t = ytr.Trials(n_conditions=1, reps=10,                 # a catch condition
-              order=ytr.ORDER_CONSTRAINED,
+              order=ytr.Order.CONSTRAINED,
               constraints=[ytr.min_gap(ytr.CONDITION, 0, 1)],
               tracks=stairs, track_rate=0.9, rng=seed, record_size=8)
 
@@ -205,10 +205,10 @@ default.
 | `n_conditions` | plain rows; 0 with `factors` |
 | `factors` | a list of `(name, n_levels)`; `name` may be None. Rows are the product, last factor fastest. |
 | `reps`, `cond_reps` | repetitions of every row, or a list with one count per row (a weighted design) |
-| `order` | `ORDER_SEQUENTIAL` (default), `ORDER_RANDOM`, `ORDER_FULL_RANDOM`, `ORDER_CONSTRAINED`, `ORDER_LIST`, `ORDER_WITH_REPLACEMENT` |
+| `order` | an `Order`: `SEQUENTIAL` (leave `order` out for it), `RANDOM`, `FULL_RANDOM`, `CONSTRAINED`, `LIST`, `WITH_REPLACEMENT` |
 | `constraints`, `max_swaps` | constraints from the helpers below; the repair budget (0 = 100000) |
 | `tracks` | a list of tracks, or of `(track, weight)` |
-| `interleave` | `INTERLEAVE_RANDOM` (default) or `INTERLEAVE_ROUND_ROBIN` |
+| `interleave` | an `Interleave`: `RANDOM` (leave `interleave` out for it) or `ROUND_ROBIN` |
 | `track_rate` | probability of a track trial while a track runs; required with both conditions and tracks |
 | `block_size`, `constraints_span_blocks` | main trials per block; whether runs count across blocks and breaks |
 | `n_practice`, `n_warmup`, `warmup_conditions` | practice trials before the schedule; warmup trials after each break; the rows to draw them from |
@@ -216,8 +216,8 @@ default.
 | `rng` | a callable that returns a float in [0, 1), or an int seed for the header's splitmix64 |
 | `record_size` | bytes of caller data per trial; the binding owns the buffer |
 | `table` | a `Table`; its rows are the conditions (v0.2) |
-| `order_list` | condition rows in play order, for `ORDER_LIST` (v0.2) |
-| `draws`, `weights` | draws and per-row weights for `ORDER_WITH_REPLACEMENT` (v0.2) |
+| `order_list` | condition rows in play order, for `Order.LIST` (v0.2) |
+| `draws`, `weights` | draws and per-row weights for `Order.WITH_REPLACEMENT` (v0.2) |
 | `subset` | keep this many rows, chosen uniformly, before any order (v0.2) |
 | `groups` | from `groups()`: blocked or alternating groups of one factor (v0.2) |
 | `rules` | rules text, applied after the other arguments (v0.2) |
@@ -237,7 +237,7 @@ default.
 | `level(c, f)`, `levels(c)`, `condition_from_levels(levels)` | the factorial table |
 | `condition_at(slot)`, `schedule()`, `n_scheduled` | the schedule, for preloading stimuli |
 | `n_valid(c)`, `count(c, outcome=1)`, `proportion(c, outcome=1)` | tallies over valid, non-practice, non-warmup trials |
-| `history()` | a list of `Trial` named tuples: `index, condition, track, rep, block, outcome, flags`, and one bool per flag (`practice, warmup, requeued, after_break, first_in_block, violation, done, leadin`) |
+| `history()` | a list of `Trial` named tuples: `index, condition, track, rep, block, outcome`, and one bool per flag of the header (`practice, warmup, requeued, after_break, first_in_block, violation, done, leadin`) |
 | `record(i)` | trial `i`'s record as bytes |
 | `format_header()`, `format_row(i)`, `format_meta()` | CSV lines and a `key=value` line, as str with the newline |
 | `format_rules()` | the session's settings as rules text (v0.2) |
@@ -267,10 +267,11 @@ and `track` is -1 on a condition trial.
 | `chunk(factor)` | each run of rows with one value of `factor` runs as a unit (v0.2) |
 | `balance(factor, *, no_repeat=False, no_leadin=False)` | every ordered pair of levels adjacent equally often (v0.2) |
 
-`groups(factor, mode='blocked', order='sequential', *, participant=0,
-list=None)` makes the `groups` argument: `mode` is `'blocked'` or
-`'alternate'`, `order` is `'sequential'`, `'random'`, `'latin'`,
-`'balanced_latin'` or `'list'`. `latin(n, row, balanced=False)` returns row
+`groups(factor, mode=GroupMode.BLOCKED, order=GroupOrder.SEQUENTIAL, *,
+participant=0, list=None)` makes the `groups` argument: `mode` is a
+`GroupMode` (`BLOCKED` or `ALTERNATE`), `order` a `GroupOrder`
+(`SEQUENTIAL`, `RANDOM`, `LATIN`, `BALANCED_LATIN` or `LIST`). The dict
+holds the members. `latin(n, row, balanced=False)` returns row
 `row` (taken modulo the design's rows) of a cyclic or Williams square, and
 `latin_rows(n, balanced=False)` the row count (2n for a balanced square of
 odd n).
@@ -280,24 +281,48 @@ odd n).
 (v0.2.1): seconds, or a table column's name for `lo`, `hi` or `scale`; `rate`
 is an int or `(num, den)` Hz that snaps the draws to whole frames, or
 `"display"` for the session's `display_rate` (v0.6). `frames` is -1 for a
-jitter that does not snap. `jitter_map(spec, u)` maps a variate in [0, 1)
-with no session.
+jitter that does not snap. An entry is a dict whose `dist` is a
+`JitterDist` member. `jitter_map(spec, u)` maps a variate in [0, 1) with no
+session.
+
+A constraint is the dict a helper returns; its `rule` is a `Rule` member.
 
 `var_choice(name, values)` makes a `vars` entry (v0.6): 1 to 32 str values of
 1 to 63 bytes each.
 
 `Table(csv, *, types=None, delimiter=',', allow_empty=False)` parses CSV text
-(str or bytes); `types` maps column names to `'integer'`, `'number'` or
-`'string'`. A `Table` has `columns`, `types`, `n_rows`, `n_skipped`, `hash`,
+(str or bytes); `types` maps column names to `ColumnType` members
+(`INTEGER`, `NUMBER`, `STRING`, or `AUTO` to infer). A `Table` has
+`columns`, `types` (a list of `ColumnType`), `n_rows`, `n_skipped`, `hash`,
 and `value(row, col)`, `row(i)`, `levels(col)`, `level(row, col)`,
 `find(col, value)`, `col(name)`, `to_bytes()` and `Table.from_bytes(b)`.
 
 `splitmix(state)` returns `(u, new_state)`: one step of the header's
-generator. `strerror(code)` names an `ERR_*` code. Enums (standard-library
-`IntEnum`): `Order`, `Interleave`, `Rule`, also as `ORDER_*`, `INTERLEAVE_*`,
-`RULE_*`. Constants: `INVALID` (-1), `REQUEUE` (-2), `CONDITION`,
-`ANY_LEVEL`, `FLAG_*`, `ERR_*`, `MAX_TRIALS` (4096), `MAX_CONDITIONS`,
-`MAX_FACTORS`, `MAX_CONSTRAINTS`, `MAX_TRACKS`, `MAX_VARS`.
+generator.
+
+### Enums
+
+Each closed set is a standard-library `IntEnum` of the module: `Order`,
+`Interleave`, `Rule`, `GroupMode`, `GroupOrder`, `JitterDist` and
+`ColumnType`. An argument takes the member only: a name, a bare int, a
+`bool` or a member of another class raises `TypeError` with the class
+(`order: expected ysp.trials.Order, got str`). A result (`Table.types`, the
+dicts of the helpers) is the member. To get the default, leave the argument
+out. One spelling for each value ([docs/bindings.md](../../../docs/bindings.md),
+"One way: enums"); since 0.8.1.1 the flat aliases (`ORDER_*`,
+`INTERLEAVE_*`, `RULE_*`, `GROUPS_*`, `GROUP_ORDER_*`), the string forms,
+`FLAG_*` with `Trial.flags` (the bools are the flags), `BALANCE_*` (the
+keywords of `balance()`), `DONE`, `ERR_*` and `strerror()` (no call returns
+a code: an error raises) are gone.
+
+Constants: `INVALID` (-1) and `REQUEUE` (-2) are outcomes, `CONDITION` a
+factor and `ANY_LEVEL` a level: sentinels in an int, not sets. The bounds
+`MAX_TRIALS` (4096), `MAX_CONDITIONS`, `MAX_FACTORS`, `MAX_CONSTRAINTS`,
+`MAX_TRACKS`, `MAX_JITTERS`, `MAX_JITTER_VALUES` and `MAX_VARS`.
+`table_version` is ysp/table.h's version.
+
+The wheel ships `ysp-stubs/trials.pyi` (PEP 561), so mypy, pyright and
+editors check and complete the calls.
 
 `__version__` is `ytr_version()` from the compiled header, and the tests
 check that `pyproject.toml` carries the same string.
