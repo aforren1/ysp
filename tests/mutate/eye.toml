@@ -1948,8 +1948,8 @@ id = "cam-78"
 name = "a stall not recorded"
 test = "cam_unit"
 why = "The file must show where frames stopped: a GAP with the last capture before and the first after."
-find = "        if (b->last_cap > 0 && b->stall_ns > 0 && r->t_ns - b->last_cap > b->stall_ns) {"
-replace = "        if (0) {"
+find = "        yeye__rec(e, (uint16_t)YEYE_REC_GAP, now, &g);\n        /* one seen while it lasted was counted then */"
+replace = "        /* one seen while it lasted was counted then */"
 
 [[mutant]]
 id = "cam-79"
@@ -2071,8 +2071,8 @@ id = "cam-93"
 name = "a stall counted twice"
 test = "cam_unit"
 why = "A stall seen while it lasted is counted then; its GAP adds no second count."
-find = "            if (!b->gap_counted) b->stalls++;   /* ended before the reader saw it */"
-replace = "            b->stalls++;"
+find = "        b->stalls += ng - (b->gap_counted ? 1u : 0u);"
+replace = "        b->stalls += ng;"
 
 [[mutant]]
 id = "cam-94"
@@ -2275,3 +2275,69 @@ test = "cam_unit"
 why = "saccade.js's formatModelIdentity gives sha256: and 12 hex digits; records compared across tools must agree."
 find = "        yeye__cam_hex(sha, 6, hex);"
 replace = "        yeye__cam_hex(sha, 5, hex);"
+
+# cam-119 and later: v0.4.2, a stall's GAP from the feed's capture times.
+
+[[mutant]]
+id = "cam-119"
+name = "the GAP from the results' capture times (v0.4.1)"
+test = "cam_unit"
+why = "v0.4.2: frames the worker dropped or results the reader lost leave holes while the feed runs; a loaded machine wrote 14 GAPs for 4 feed gaps."
+find = "        it->tracked = b->have_kernel ? (uint32_t)(YEYE_LEFT | YEYE_RIGHT) : 0u;"
+replace = "        { static int64_t lc; if (lc > 0 && b->stall_ns > 0 && r->t_ns - lc > b->stall_ns) { yrt_payload g; memset(&g, 0, sizeof g); g.i64[0] = lc; g.i64[1] = r->t_ns; yeye__rec(e, (uint16_t)YEYE_REC_GAP, now, &g); b->stalls++; } if (r->t_ns > lc) lc = r->t_ns; }\n        it->tracked = b->have_kernel ? (uint32_t)(YEYE_LEFT | YEYE_RIGHT) : 0u;"
+
+[[mutant]]
+id = "cam-120"
+name = "the feed's gap not taken"
+test = "cam_api"
+why = "v0.4.2: the feed is where a gap is seen by capture time; without it no GAP marks where frames stopped."
+find = "    yeye__cam_feed_gap(b, s->t_ns);\n"
+replace = ""
+
+[[mutant]]
+id = "cam-121"
+name = "two gaps between reader steps counted once"
+test = "cam_unit"
+why = "v0.4.2: a reader held off for seconds still owes each stall its count."
+find = "        ng = (s1 - b->gap_seen) / 2u;"
+replace = "        ng = 1u;"
+
+[[mutant]]
+id = "cam-122"
+name = "a gap read while it is written"
+test = "cam_unit"
+why = "v0.4.2: an odd gap_seq is the feeder inside its write; the times read then can be torn."
+find = "        if ((s1 & 1u) != 0u) continue;   /* the feeder is inside its write */\n        memset(&g, 0, sizeof g);"
+replace = "        memset(&g, 0, sizeof g);"
+
+[[mutant]]
+id = "cam-123"
+name = "a stall's mark kept after frames came back without a gap"
+test = "cam_unit"
+why = "v0.4.2: a camera that queued its frames ends a stall with no gap by capture time; the next gap is a new stall."
+find = "    if (fed_moved && yeye__ld(&b->gap_seq) == b->gap_seen) b->gap_counted = 0;\n"
+replace = ""
+
+[[mutant]]
+id = "cam-124"
+name = "the GAP's first time the gap's end"
+test = "cam_unit"
+why = "v0.4.2: the GAP gives the last capture before the gap and the first after."
+find = "        yeye__st64r(&b->gap_w[0], (uint64_t)b->feed_last_t);"
+replace = "        yeye__st64r(&b->gap_w[0], (uint64_t)t);"
+
+[[mutant]]
+id = "cam-125"
+name = "a capture time that goes back taken as the newest"
+test = "cam_unit"
+why = "v0.4.2: one frame stamped early would make the next on-time frame a gap."
+find = "    if (t > b->feed_last_t) b->feed_last_t = t;"
+replace = "    b->feed_last_t = t;"
+
+[[mutant]]
+id = "cam-126"
+name = "a gap of exactly silent_ns a stall"
+test = "cam_unit"
+why = "v0.4.2: the reader's stall is longer than desc.silent_ns; the feed's gap must agree."
+find = "t - b->feed_last_t > b->stall_ns) {"
+replace = "t - b->feed_last_t >= b->stall_ns) {"
