@@ -333,7 +333,7 @@ analysis code's tests (the knobs make data with known errors).
 | Units | Display pixels in, `YEYE_UNITS_SCREEN_PX` out; `ppd` (36 px per degree: a 53 cm wide 1920 px display at 57 cm) for the degrees | The mouse is in display pixels, as EyeLink's gaze is with `desc.screen_w` set |
 | Thread safety | Any thread feeds; one at a time takes a claim (an atomic exchange), else `YEYE_ERR_BUSY` after 64 tries. Feeds go into a shared ring of 1024; at each step the reader takes them all into its own pending list, one entry per sample period: a feed in the same period as the newest entry replaces it (`YEYE_ERR_FULL` when the shared ring is full, counted, one TEXT record "feed" a second at most) | The feed must never block a frame thread or an input thread. Two feeders, about 2 kHz each, for 8 s: 31,700 feeds, none BUSY, no torn position (under ThreadSanitizer, which runs slower: 3 BUSY of 31,500) |
 | How many feeds wait | The bound: a feed is refused only when more than 1024 feeds arrive between two reader steps, whatever the knobs. The pending list holds 4096 sample periods; `latency_ns` x `rate_hz` is at most 2000 (1 s at 2 kHz), so it fills only when a step is more than about 1 s late at 2 kHz, and then the rest wait in the shared ring. The bound holds while RUNNING. In OPENING and LOST the reader takes no feeds: 1024 wait, later ones are refused, and the connect takes the newest that waited as the position. A LOST between tries (backing off to 8 s) can refuse feeds, and the position after the reconnect is then the last one accepted until the next feed | A ring of feeds must hold a latency's worth of feeds: 1 s at 8 kHz feeds is 8000. The first version did that with 1024 and refused 3,904 of 8,000 feeds (the review's count). Feeds in one period collapse exactly as sample and hold shows them. Now: 1 s, 2 kHz, a feed every 125 us for 3 s, a step every 500 us: none of 24,001 refused, each of the 6,003 valid samples at the newest feed at or before its time |
-| A feed during a close or a reopen | The feed takes `e->feed_claim` first, then reads `e->feed_gate` (0 closed, 1 open as MOUSE, 2 open as another backend) and reads nothing else of the instance before it. Only the MOUSE load opens the gate. The unload shuts the gate, then takes the claim (spinning, then 50 us naps) and gives it back. `yeye_open()` shuts the gate and clears the instance up to the two fields; it never writes the claim | Why this is sufficient: the claim's exchanges are atomic read-modify-writes on one variable, so they are in one total order. A feed that holds the claim and saw the gate at 1 is done with `bmem` before the unload gets the claim; a feed that gets the claim after the unload sees 0 (acquire on the claim, release on the gate). The gate is never 1 under another backend, because only the MOUSE load sets it and every close or failed open shuts it. The first version checked its flag in `bmem` before the claim and the unload did not wait: a feed parked in `desc.now` across a close and a reopen wrote head 701 into the new instance (50 of 61 samples at 0, 0, and a false saccade; the review's run). Now the same park makes the close wait (51.0 ms for a feed released after 50 ms); the reopened MOUSE instance starts empty and shows only its own feed, and a reopened EyeLink instance's `bmem` is unchanged by a feed (`YEYE_ERR_NA`). The second version's open took the claim with a 7 ms time-out and then cleared it anyway: with the claim held, a second feeder got in at once (the re-check's run). Now an open never writes the claim; with the claim held across an open, a second feed is `YEYE_ERR_BUSY` until the holder gives it back. The close waits for a feed in progress without a limit: a `desc.now` that blocks on the closing thread deadlocks the close |
+| A feed during a close or a reopen | The feed takes `e->feed_claim` first, then reads `e->feed_gate` (0 closed, 1 open as MOUSE, 2 open as a backend without a feed) and reads nothing else of the instance before it. The core opens the gate when the open is complete. The unload shuts the gate, then takes the claim (spinning, then 50 us naps) and gives it back. `yeye_open()` shuts the gate and clears the instance up to the two fields; it never writes the claim | Why this is sufficient: the claim's exchanges are atomic read-modify-writes on one variable, so they are in one total order. A feed that holds the claim and saw the gate at 1 is done with `bmem` before the unload gets the claim; a feed that gets the claim after the unload sees 0 (acquire on the claim, release on the gate). The gate is never 1 under another backend, because the core sets it from the backend and every close or failed open shuts it. The first version checked its flag in `bmem` before the claim and the unload did not wait: a feed parked in `desc.now` across a close and a reopen wrote head 701 into the new instance (50 of 61 samples at 0, 0, and a false saccade; the review's run). Now the same park makes the close wait (51.0 ms for a feed released after 50 ms); the reopened MOUSE instance starts empty and shows only its own feed, and a reopened EyeLink instance's `bmem` is unchanged by a feed (`YEYE_ERR_NA`). The second version's open took the claim with a 7 ms time-out and then cleared it anyway: with the claim held, a second feeder got in at once (the re-check's run). Now an open never writes the claim; with the claim held across an open, a second feed is `YEYE_ERR_BUSY` until the holder gives it back. The close waits for a feed in progress without a limit: a `desc.now` that blocks on the closing thread deadlocks the close |
 | Blink and loss | `YEYE_FEED_BLINK` (a blink: BLINK events and no gaze) and `YEYE_FEED_LOST` (no gaze, no event); a button maps to either | A real tracker tells them apart (EyeLink's blink against a lost pupil), and analysis code must handle both |
 | Realism knobs | All off at 0: Gaussian noise per axis and eye, a gaze offset, dropout (a whole sample), a delivery latency, a device clock with an offset and a drift | Off by default, so the emulation is exact for tests; each knob is a property of a real tracker that a program or an analysis must tolerate |
 | The device clock | dev = t + offset + (t - t_open) x drift; `probe()` reads it at once, a BRACKET pair as wide as two clock reads | The core's BRACKET fit then runs as for a tracker. With +100 ppm and an offset of -900 s the map is within 0.5 ns after 10 s (Results) |
@@ -359,22 +359,27 @@ reuses the two fields; it does not add its own.
 
 1. Two fields outside `bmem`, last in `yeye_tracker`: `feed_claim` (an
    `int32_t`, taken with an atomic exchange) and `feed_gate` (a
-   `uint32_t`: 0 closed, 1 open as MOUSE, 2 open as another backend).
+   `uint32_t`). Its values: 0 closed, 1 open as MOUSE, 2 open as a
+   backend without a feed function, 3 open as WEBCAM (the eye-webcam
+   branch). A backend with a feed function has a value of its own.
 2. The caller takes the claim first (64 tries, then `YEYE_ERR_BUSY`),
-   then reads the gate. It reads nothing else of the instance before the
-   gate says that `bmem` is its backend's (`desc.now` too). On any other
-   value it gives the claim back and returns (`YEYE_ERR_NA` for 2,
-   `YEYE_ERR_STATE` for 0).
-3. The backend's load sets the gate to 1 as its last step. The core sets
-   2 for every other backend when an open succeeds.
+   then reads the gate. It checks only its own backend's value, and it
+   reads nothing else of the instance before the gate has that value
+   (`desc.now` too). On any other value it gives the claim back and
+   returns: `YEYE_ERR_STATE` for 0, `YEYE_ERR_NA` for any other.
+3. The core sets the gate, never the backend's load: `yeye_open()`
+   stores `yeye__gate_of(backend)` once the instance is whole, after
+   its locks are made (`yeye__lock_init`) and the load has ended. A feed
+   function may then take the core's locks.
 4. The backend's unload sets the gate to 0, then takes the claim
    (spinning, then 50 us naps, with no time-out) and gives it back. The
-   core sets 0 after every unload.
+   core sets 0 after every unload, and frees the locks only after the
+   unload (the close, and an open whose reader thread did not start).
 5. `yeye_open()` sets the gate to 0 and clears the instance up to
    `feed_claim`. It never writes the claim and does not wait for it: a
    feeder that holds the claim reads only the gate, which stays 0 until
-   the MOUSE load ends, and a feeder that then reads 1 holds the claim
-   alone, with the load's stores visible (release on the gate, acquire
+   the open has made the instance whole, and a feeder that then reads
+   its value holds the claim alone, with the open's stores visible (release on the gate, acquire
    on the claim and the gate).
 6. The handle is zeroed before its first open (static storage, calloc)
    or was closed. Only then is the claim 0 with no feeder. An open
@@ -795,7 +800,9 @@ pending feed taken one sample early (`39`). After the re-check: an
 open that clears a held claim (`40`, the second version's behavior)
 and a reconnect's first sample 1 ns after the last (`41`). All 41 run
 again (2026-12-14, `-j 2` in batches): 40 killed, `mouse-18` a timeout,
-all as expected. The anchors of `01`, `06`
+all as expected. Then the gate moved from the MOUSE load into the
+core (`yeye__gate_of()`, after the locks): `mouse-42` (no MOUSE value)
+killed, and `26`, `31`, `32` and `40` killed again. The anchors of `01`, `06`
 to `08`, `16`, `18`, `21`, `25` and `26` moved with the code. Not a
 mutant: the gate read before the claim. The window is between two
 instructions, and no test can hold a thread there.

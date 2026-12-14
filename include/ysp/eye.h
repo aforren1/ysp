@@ -1048,7 +1048,8 @@ typedef struct yeye_tracker {
      * know whose state bmem holds before it touches it (docs/eye.md, "The
      * mouse emulation") */
     volatile int32_t  feed_claim;
-    volatile uint32_t feed_gate;     /* 0 closed, 1 open as MOUSE, 2 open as another */
+    volatile uint32_t feed_gate;     /* 0 closed, 1 open as MOUSE, 2 open as a
+                                      * backend without a feed */
 } yeye_tracker;
 
 /* --- functions -------------------------------------------------------------- */
@@ -6096,7 +6097,6 @@ static int yeye__mb_load(yeye_tracker* e) {
     /* its own stream: a measurement leaves the samples' noise as the seed made it */
     b->crng = b->rng ^ 0xC2B2AE3D27D4EB4Full;
     e->info.lib_path[0] = '\0';
-    yeye__st(&e->feed_gate, 1u);
     return YEYE_OK;
 }
 
@@ -6589,10 +6589,10 @@ YEYE_API int yeye_mouse_feed(yeye_tracker* e, float x, float y, int64_t t_ns, ui
     for (i = 0; yeye__xchg(&e->feed_claim, 1) != 0; i++)
         if (i >= 64) return YEYE_ERR_BUSY;
     /* nothing of the instance is read before this: under the claim, a
-     * close or an open waits for this feed, and only a MOUSE load opens
-     * the gate */
+     * close waits for this feed, and the core sets 1 only for an open
+     * MOUSE instance */
     gate = yeye__ld(&e->feed_gate);
-    if (gate != 1u) rc = gate == 2u ? YEYE_ERR_NA : YEYE_ERR_STATE;
+    if (gate != 1u) rc = gate == 0u ? YEYE_ERR_STATE : YEYE_ERR_NA;
     else if (t_ns < 0 || (flags & ~(uint32_t)(YEYE_FEED_BLINK | YEYE_FEED_LOST))) rc = YEYE_ERR_ARG;
     /* a position only matters when the eyes are seen */
     else if (!(flags & (YEYE_FEED_BLINK | YEYE_FEED_LOST)) && !(x >= -1e7f && x <= 1e7f && y >= -1e7f && y <= 1e7f))
@@ -6638,6 +6638,16 @@ static const yeye__backend* yeye__backend_of(int backend) {
     case YEYE_BACKEND_PUPIL_CORE: return &yeye__pupil_core;
     case YEYE_BACKEND_MOUSE:      return &yeye__mouse;
     default:                      return NULL;
+    }
+}
+
+/* The feed gate's value while open (docs/eye.md, "The feed gate"): each
+ * backend with a feed function has its own, the rest share 2. The core
+ * sets it once the instance is whole (after its locks), never the load. */
+static uint32_t yeye__gate_of(int backend) {
+    switch (backend) {
+    case YEYE_BACKEND_MOUSE:      return 1u;
+    default:                      return 2u;
     }
 }
 
@@ -7685,7 +7695,7 @@ YEYE_API bool yeye_open(yeye_tracker* e, const yeye_desc* desc) {
     if (!e) return false;
     /* A feeder may run across a close and this open, so the claim is not
      * touched: a feeder that holds it reads only the gate, which stays 0
-     * until a MOUSE load has finished, and a feeder that then sees 1 holds
+     * until the open below has finished, and a feeder that then sees 1 holds
      * the claim alone. The claim's 0 comes from a zeroed or closed handle. */
     yeye__st(&e->feed_gate, 0u);
     memset(e, 0, offsetof(yeye_tracker, feed_claim));
@@ -7753,7 +7763,7 @@ YEYE_API bool yeye_open(yeye_tracker* e, const yeye_desc* desc) {
     yeye__set_state(e, YEYE_OPENING, YEYE_WHY_START);
     e->next_try = yeye__now(e);
     e->started = 1;
-    if (desc->backend != YEYE_BACKEND_MOUSE) yeye__st(&e->feed_gate, 2u);
+    yeye__st(&e->feed_gate, yeye__gate_of(desc->backend));
     yeye__publish(e);
     if (e->d.manual) return true;
 #if defined(_WIN32)
@@ -7785,10 +7795,10 @@ YEYE_API bool yeye_open(yeye_tracker* e, const yeye_desc* desc) {
     }
 #endif
     if (!e->have_thread) {
+        be->unload(e);   /* it waits for a feed in progress, before the locks go */
+        yeye__st(&e->feed_gate, 0u);
         yeye__lock_free(yeye__qmx(e));
         yeye__lock_free(yeye__mx(e));
-        be->unload(e);
-        yeye__st(&e->feed_gate, 0u);
         e->started = 0;
         YEYE__FAIL("the reader thread did not start");
     }

@@ -1078,7 +1078,7 @@ id = "mouse-31"
 name = "a feed without the gate check"
 test = "mouse"
 why = "Only the gate, read under the claim, says bmem is a MOUSE instance's; without it a feed writes into a closed instance or another backend's state."
-find = """    if (gate != 1u) rc = gate == 2u ? YEYE_ERR_NA : YEYE_ERR_STATE;
+find = """    if (gate != 1u) rc = gate == 0u ? YEYE_ERR_STATE : YEYE_ERR_NA;
     else if (t_ns < 0"""
 replace = """    if (0) rc = 0;
     else if (t_ns < 0"""
@@ -1182,3 +1182,12 @@ find = """    if (b->sent && b->dev_first < b->dev_sent + 1000000000 / b->k.rate
         b->dev_first = b->dev_sent + 1000000000 / b->k.rate_hz;"""
 replace = """    if (b->sent && b->dev_first <= b->dev_sent)
         b->dev_first = b->dev_sent + 1;"""
+
+[[mutant]]
+id = "mouse-42"
+name = "the core opens no feed gate for MOUSE"
+test = "mouse"
+why = "The core, not the load, opens the gate once the instance is whole; with the other backends' value every feed is NA."
+find = """    case YEYE_BACKEND_MOUSE:      return 1u;
+"""
+replace = ""
