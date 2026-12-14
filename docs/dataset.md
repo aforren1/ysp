@@ -312,6 +312,29 @@ instead of refusing it as an argument.
 | `yds_open()`'s failure class | `ds.error_code` (v0.2) | 0.1.0 matched the message text; the header now keeps the code |
 | An abnormal end (0.2.0) | Python: a `with` block left by an exception, `abandon()`, and the teardown of a `Dataset` never finished or closed (with a `ResourceWarning`, as an unclosed file) call `yds_abandon()`; `finish()`, `close()` and a `with` block that ends normally finish. MEX: `'abandon'`, and the end of a handle still open at `clear mex` or at the exit of MATLAB or Octave, abandon; `'finish'` and `'close'` finish | `"closed": true` means a normal end. 0.1.0 finished the data set on every teardown, so a script that failed at trial 40 left `"closed": true` |
 
+### Enums
+
+A column's type is one set, ysp/trials.h's `ytr_col_type` less `CHARS`
+(a fixed char array in a bound struct). Python: the members of
+`ysp.dataset.ColType` only (`INT`, `INT64`, `DOUBLE`, `BOOL`, `STRING`,
+`TIME`, `CONST`), checked with `isinstance`; a string, a bare int, `None`
+or another class's member raises `TypeError` that names the class. MEX:
+the lower-case names (`'int'`, ..., `'const'`), matched without case; a
+number is refused with `ysp_dataset:arg`. The table is
+`bindings/python/ysp_dataset/ysp_dataset_bind.h`, which both read
+(docs/bindings.md, "One way: enums"). `ysp-dataset` 0.4.0.1 and MEX
+`ysp_dataset` 2.0.0, 2026-12-14.
+
+| Decision | Why |
+|---|---|
+| `"float"` and `"str"` (Python), `'float'`, `'str'`, `'logical'` and `'char'` (MEX) are gone; `double`, `string`, `bool` stay | One name per value. The kept ones are the C names (`YTR_COL_DOUBLE`, `YTR_COL_STRING`, `YTR_COL_BOOL`) |
+| `TIME` for `YTR_COL_TIME_NS` | The binding's values are seconds and the name ends in `_s`; `TIME_NS` would say the opposite |
+| `ColType` is `ysp.dataset`'s own class, not `ysp.trials.ColumnType` | `ColumnType` is ysp/table.h's `ytb_type` (`AUTO`, `INTEGER`, `NUMBER`, `STRING`), a conditions table's column: other members and values. The name follows the C name, `ytr_col_type`, and the docstring says it is not `ColumnType` |
+| MEX `'columns'` keeps its table names (`'frames'`, `'events'`, `'clock'`) | They are names already, and no other language takes them: Python has `FRAME_COLUMNS`, `EVENT_COLUMNS` and `CLOCK_COLUMNS` |
+| The data values (an event's `kind`, a frame's `path` and `tier`) stay strings and numbers | They are a row's data, written as they are, not arguments |
+
+The wheel ships the stub `ysp-stubs/dataset.pyi`.
+
 Not bound: the adapters (`yds_frame_from_screen()` and the others take
 structs of headers that have no binding; the row keywords are their
 fields), `yds_trials_writer()` and `yds_stream_writer()` (used inside

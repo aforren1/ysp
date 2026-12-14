@@ -2621,7 +2621,8 @@ Done, both of them.
   `async_policy` and the three `*_oserr` slots. Module level: `now()`,
   `list_ports()`, `find_ports(vid=0,
   pid=0, serial_number=None, location=None, description=None, name=None)`,
-  and a constant per `YSER_*` enum, flag and default. Errors are `Error` with
+  the classes `Parity`, `Flow` and `Line` (see [Enums](#enums)), and the
+  constants `TIMEOUT_INFINITE` and `DEFAULT_*`. Errors are `Error` with
   `Disconnected`, `Interrupted` and `Closed` derived from it, carrying the
   `yser_strerror()` text and the OS error of the failing role. `read`,
   `write`, `drain`, `pulse`, `send_break` and `pulse_async`'s onset release
@@ -2644,3 +2645,38 @@ Done, both of them.
   [Python async reader](#python-async-reader-ysp-serial-0502)): a Python
   thread can block in `read`, but it stamps a line only when it gets the
   GIL.
+
+### Enums
+
+Since `ysp-serial` 0.7.1.1 and MEX `ysp_serial` 3.0.0 (2026-12-14), each
+set has one spelling per binding ([bindings.md](bindings.md), "One way:
+enums"). One table in
+[ysp_serial_bind.h](../bindings/python/ysp_serial/ysp_serial_bind.h) gives
+the names to both.
+
+- Python: each set is a class of `ysp.serial`. `IntEnum`: `Parity`
+  (`NONE`, `ODD`, `EVEN`, `MARK`, `SPACE`), `Flow` (`NONE`, `RTSCTS`,
+  `XONXOFF`). `IntFlag`: `Line` (`CTS`, `DSR`, `RI`, `DCD`). `Port()`'s
+  `parity` and `flow` take a member of their class only: a name, a bare
+  int or a member of another class gives `TypeError` that names the class.
+  `parity`, `flow` and `get_lines()` give members. `async_policy` and
+  `async_stats["policy"]` give `ysp.rt.Policy` members; `ysp.serial` does
+  not re-export that class. The wheel ships the stub
+  `ysp-stubs/serial.pyi` and depends on `ysp-rt`.
+- MEX: `parity`, `flow`, the `purge` direction (`'rx'`, `'tx'`, `'both'`)
+  and the modem lines are lower-case names, matched without case. A
+  number, a cell or an unknown name gives `ysp_serial:arg`, and the
+  message lists the names. `'lines'` gives a cell row of the names that
+  are set (2.x gave a struct of a mask and four logicals).
+- `stop_bits` stays an int, `1` or `2`, in both bindings: it is a count,
+  as `data_bits` is. The header has no 1.5, and `1` and `2` are not names.
+  A `bool` gives `TypeError` in Python; another int gives `ValueError`.
+- The data bytes (`write`, `write_byte`, the pulse values) stay ints: a
+  trigger code is a number.
+- Removed: the flat constants `PARITY_*`, `STOP_BITS_*` (`STOP_BITS_1` was
+  0, not 1), `FLOW_*`, `LINE_*`, `PURGE_*`, `READ_*`, `ERR_*` and
+  `ASYNC_*` (the policy ints, now `ysp.rt.Policy`). `purge()` and `read()`
+  take bools, and no call returns a code, so `PURGE_*`, `READ_*` and
+  `ERR_*` had no use. The MEX names matched with case before.
+- Not shared: `ysp.device`, `ysp.rigfile` and `ysp.box` have no parity or
+  flow argument, so these classes belong to `ysp.serial` alone.

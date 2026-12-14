@@ -2898,8 +2898,8 @@ conditions).
 
 ## Bindings
 
-`ysp-audio` 0.7.3 (Python `ysp.audio`) and the MEX function `ysp_audio`
-1.0.2 bind this header for a PsychoPy or Psychtoolbox experiment, and own
+`ysp-audio` 0.9.1.1 (Python `ysp.audio`) and the MEX function `ysp_audio`
+2.0.0 bind this header for a PsychoPy or Psychtoolbox experiment, and own
 the one audio implementation that `ysp-vis` shares through a C table
 ([bindings.md](bindings.md#sharing-one-implementation-across-modules)).
 Both compile miniaudio 0.11.25 in. The Python reference is
@@ -2933,6 +2933,50 @@ the MEX commands are in [bindings/mex/README.md](../bindings/mex/README.md#ysp_a
   channels and the capture frame of the first row), `time_of()` (an int
   frame, or a float from a detector), `frame_at()`, `info()`.
 - `wav_info()` (`yau_wav_probe()`), `db()`, `now()`.
+
+### Enums
+
+`ysp-audio` 0.9.1.1 and `ysp_audio` 2.0.0 follow the bindings' rule of
+one spelling per value ([bindings.md](bindings.md#one-way-enums)). Python
+takes and gives members of `ysp.audio`'s classes; MEX takes and gives
+their names in lower case. Both read one table,
+`bindings/python/ysp_audio/ysp_audio_bind.h`.
+
+| Class (MEX set) | Members | C |
+|---|---|---|
+| `Backend` (backend) | `AUTO`, `WASAPI`, `COREAUDIO`, `ALSA`, `PULSE`, `WEB`, `NULL` | `yau_backend` without `CUSTOM` |
+| `Sample` (sample) | `F32`, `S16`, `S24` | `yau_sample` |
+| `Dist` (dist) | `GAUSS`, `UNIFORM` | `YAU_GAUSS`, `YAU_UNIFORM` |
+| `Tier` (tier) | `UNKNOWN`, `T1`, `T2`, `T3`, `SIM`, `WEB` | `yau_tier` |
+| `OnsetFlag` (flags; an `IntFlag`, a MEX cell) | `PENDING`, `LATE`, `CANCELED`, `STOPPED`, `XRUN`, `CLIPPED`, `UNCONFIRMED`, `BELOW_TIER`, `LOST`, `GAP` | `YAU_ONSET_*` |
+| `PosSource` (pos_source) | `CALLBACK`, `DEVICE` | `YAU_POS_*` |
+| `StreamState` (state) | `IDLE`, `QUEUED`, `WAITING`, `PLAYING`, `ENDED` | `YAU_STREAM_*` |
+| `WavFormat` (format) | `S16`, `S24`, `S24_32`, `F32` | `YAU_WAV_*` |
+
+Decisions:
+
+- `Tier` is this module's own class, not `ysp.input.Tier`. `yau_tier` has
+  `WEB` (a browser's estimate), which `yin_tier` does not, and an owner's
+  class must hold every member of a user's table. The names agree where
+  the sets do (`T1`, `SIM`). No other module takes or gives these sets:
+  ysp-vis reaches an `Audio` through the C table and passes no enum value.
+- `min_tier` takes `T1`, `T2` or `T3`; left out, it is off. `desc.min_tier`
+  is 1 to 3, with 0 for off ([Enum values in the parameter
+  table](#enum-values-in-the-parameter-table-v070)), so `UNKNOWN` as "off"
+  would be a second spelling of leaving it out, and `SIM` and `WEB` are
+  refused there.
+- `preroll` is seconds only. `0` starts at once (`YAU_PREROLL_NONE`), as
+  it did before; `'none'` was a second spelling of `0` and is gone. Left
+  out (Python: or `None`) it is the header's default, a quarter of the
+  ring.
+- `devices()` gives each device's backend as a member, or `None` (MEX:
+  `''`) for a miniaudio backend that the header does not drive (JACK,
+  DirectSound), which miniaudio can pick for the list under `AUTO`.
+  Before, it was miniaudio's own name (`"PulseAudio"`).
+- `Backend` leaves out `CUSTOM`: it needs a C device table (`desc.dev`),
+  which is not bound.
+- `FOREVER` (a `loops` value), `MAX_VOICES` and `MAX_CHANNELS` stay ints.
+  MEX has no `'constants'`: no set comes in a numeric array.
 
 ### What is not bound, and why
 
@@ -2976,6 +3020,8 @@ On miniaudio's null device, so CI needs no sound card:
 | MATLAB R2023a, Windows 11, MSVC 19.44 | `test_mex_audio` 58 checks: pass (1.0.2); `test_mex_share` 26 checks: pass (1.0.1) |
 | Octave 10.1, Windows 11, MinGW-w64 gcc | `test_mex_audio` 58 checks: pass (1.0.2; its UTF-8 folder has no character outside the BMP, which Octave's `fopen` refuses); `test_mex_share` 26: pass (1.0.1) |
 | Octave 6.4, Ubuntu 22.04 on WSL2 | 54 and 22 checks: pass (1.0.0; not run for 1.0.1) |
+| Python 3.12.14, Linux desktop (Debian 12, liquorix 6.11.5), gcc 12 | `ysp_audio` 26 tests, `share_test` 23 tests: pass (0.9.1.1); stub: `gen_stubs --check` and stubtest clean |
+| Octave 7.3.0, the same desktop | `test_mex_audio` 132 checks: pass (2.0.0) |
 
 One manual run on the default device (Speakers (Realtek(R) Audio), WASAPI
 shared, 48 kHz): `example.py --device` and the same tone from MATLAB

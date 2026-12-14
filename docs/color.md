@@ -631,15 +631,66 @@ values against their definitions, the gamut's edge, 16 bits, the opposite
 phase, a colored and an isoluminant dir); all pass on CPython 3.14
 (Windows, MSVC).
 
-Enums (`ysp-color` 0.4.1.1, 2026-12-14): `Space` and `Cones` are
-`IntEnum` classes of `ysp.color`, and the only spelling of a space or a
-cone set in `Color.space`, `Lum(cones=)`, `Lum.cones` and the `Context` calls that take a space (`convert()`, `convert_n()`); a
-string raises `TypeError`. `ysp.color` owns them for `ysp.gfx`, which
-imports the classes ([bindings.md](bindings.md#shared-sets)); the table is
-`bindings/share/ysp_color_enums.h`. A member's name is the header's
-`ycol_space_from_name()` name, except `DISPLAY_P3` (the header:
-`display-p3`). The other sets (`method`, `adapt`, `plane`, `map`) are
-strings until `ysp-color`'s own turn. The wheel ships a type stub.
+#### Enums
+
+Each closed set of the header is one class of `ysp.color` (`ysp-color`
+0.4.1.2 and MEX `ysp_color` 2.0.0, 2026-12-14; docs/bindings.md, "One way:
+enums"). Python takes a member only, checked with `isinstance`: a string,
+a bare int, a `bool`, `None` or a member of another class raises
+`TypeError` that names the class. A result is a member, a set of flags an
+`IntFlag` member. MEX takes and gives the lower-case names, matched
+without case; a number is refused with `ysp_color:arg`. The tables are
+`bindings/share/ysp_color_enums.h` (`Space`, `Cones`) and
+`bindings/python/ysp_color/ysp_color_bind.h` (the others); both bindings
+read them.
+
+| Class | Members (C values) | Python | MEX |
+|---|---|---|---|
+| `Space` | `RGB` (1) to `MB` (18): the header's `ycol_space_from_name()` names, `-` read as `_` (`DISPLAY_P3`, `DKL_CART`) | a `Color`'s space, `from_rgb()`, `convert()`, `convert_n()`, `spaces()`'s `name` | every `space`, `src`, `dst` |
+| `Cones` | `SS2` (0), `SS10` (1) | `cones=`, `Lum.cones` | `cones` |
+| `LumMethod` | `HFP` (1), `MIN_MOTION`, `MIN_BORDER`, `OTHER` | `Lum(method=)` | `lum_derive`'s `opts.method` |
+| `Adapt` | `NONE` (0), `BRADFORD` (1) | `Context(adapt=)` | `open`'s `adapt` |
+| `Plane` | `DKL` (1), `CONE`, `OKLCH`, `CIELCH` | `ring(plane)` | `ring`'s plane |
+| `MapMethod` | `SCALE` (1), `CHROMA_OKLCH`, `CHROMA_CIELCH`, `CHROMA_DKL`, `CLIP` | `map(color, method)` | `map`'s method |
+| `Gun` | `BLACK` (-1), `R` (0), `G` (1), `B` (2), `WHITE` (3) | `Calibration.add(gun)` | the first column of `cal_derive`'s readings (a number; `'constants'`) |
+| `ErrorCode` | `OK` (0), `ARG` (-1), `FULL` (-4), `REFUSED` (-7), `FORMAT` (-8), `RANGE` (-9) | `Gamut.status` | none (the error ids) |
+| `Channel` (flag) | `R` (1), `G` (2), `B` (4) | `Gamut.below`, `Gamut.above` | a gamut's `below`, `above` columns (numbers; `'constants'`) |
+| `ColorFlag` (flag) | `ACHROMATIC` (1), `VIA_DEVICE` (2) | `convert()`'s third result | `convert`'s flags column (numbers, -1 for a refused row; `'constants'`) |
+| `ConvertFlag` (flag) | `IN_GAMUT` (1), `REFUSED` (2) | the bits of `convert_n()`'s flag bytes, which stay bytes | none |
+| `CalFlag` (flag) | `NOMINAL`, `HAS_XY`, `HAS_SPECTRA`, `SPECTRA_NOMINAL` | `Calibration.flags` | `cal_info`'s `flags`, a cell of names |
+| `LumFlag` (flag) | `STATED`, `FIT_S` | `Lum.flags` | `lum_info`'s `flags`, a cell of names |
+| `Can` (flag) | `RGB`, `XYZ`, `LMS`, `BG` | `Context.can`, `spaces()`'s `needs` | `info`'s `can`, a cell of names |
+
+Decisions:
+
+- **`Gun` is a set.** A reading is of all guns at 0, of one gun, or of all
+  guns at the level (the additivity check). The header names two of the
+  five values (`YCOL_GUN_BLACK`, `YCOL_GUN_WHITE`) and numbers the others;
+  an int for three and a constant for two is two spellings in one
+  argument. MEX keeps the number in the readings matrix, a numeric array.
+- **`symmetric` is a `bool` in both languages.** The header's `sides` has
+  two values, one-sided and symmetric: a yes or no, not a set. Python
+  keeps `symmetric=False`; MEX takes a logical in place of the names
+  `'one'` and `'symmetric'` (1.x), and refuses a name.
+- **No empty name slot.** The name tables of 1.x and 0.4.1.1 held an
+  empty name (Python: int 0) at value 0 of `method`, `map` and `plane`,
+  which the header does not define. The default is the argument left out
+  (`Lum` defaults to `HFP`); `map` and `ring` require their argument.
+- **The header's hyphens.** `ycol_space_from_name()` reads `display-p3`
+  and `dkl-cart`; the MEX took those through it in 1.x. A member name
+  cannot hold a hyphen, so both languages now spell them `display_p3` and
+  `dkl_cart`, and MEX refuses the hyphen. `ysp_color_enums_check()` holds
+  the table to the header's list at import.
+- Removed: Python's `CAN_*`, `CAL_*`, `GUN_BLACK`, `GUN_WHITE`, `LUM_*`
+  and `F_*` int constants (`GAMUT_EPS` stays, a float), the strings of
+  `method`, `adapt`, `plane` and `map`, and the int flags and status of
+  results.
+
+`ysp.color` owns `Space` and `Cones` for `ysp.gfx`, which imports the
+classes ([bindings.md](bindings.md#shared-sets)); no other module takes
+the other sets. Every method has a text signature, and the wheel ships
+the type stub `ysp-stubs/color.pyi`. `tests/test_color.py`: 13 tests, all
+pass on CPython 3.12.14 (Linux desktop, GCC 12, 2026-12-14).
 
 ### MATLAB and Octave: `ysp_color` MEX
 
@@ -650,24 +701,29 @@ Calibrations and luminance records travel as their canonical bytes.
 |---|---|
 | `cal = ysp_color('cal_derive', readings, [spectra], [nominal_spectra])` | readings N x 5 (gun, level, Y, x, y); spectra M x 4 or 5 (nm, r, g, b, black), each gun at full output, the black's light included |
 | `cal = ysp_color('cal_nominal', xy, white_Y, gamma)` | xy 4 x 2 (R, G, B, white) |
-| `info = ysp_color('cal_info', cal)` | flags, CRC, matrices (3 x 3), black, CLUT (n x 3), describe |
+| `info = ysp_color('cal_info', cal)` | flags (a cell of `CalFlag` names), CRC, matrices (3 x 3), black, CLUT (n x 3), describe |
 | `h = ysp_color('open', struct('cal', cal, 'background', bg, 'cones', 'ss2', 'lum', lum, 'white', w, 'src_white_Y', y, 'adapt', 'none'))` | a context |
-| `[rgb, g] = ysp_color('to_rgb' or 'to_dir', h, space, X)` | rows of colors; g a struct of columns (in, below, above, margin, distance, scale, kept) |
-| `[Y, in, flags] = ysp_color('convert', h, src, dst, X)` | a row out of range is NaN (in 0, flags -1); any other refusal raises |
-| `k = ysp_color('max_scale', h, space, X, 'one' or 'symmetric')` | per row |
-| `r = ysp_color('ring', h, plane, fixed, n, sides)` | 'dkl', 'cone', 'oklch', 'cielch' |
+| `[rgb, g] = ysp_color('to_rgb' or 'to_dir', h, space, X)` | rows of colors; g a struct of columns (in, below, above, margin, distance, scale, kept); below and above hold `Channel` bits |
+| `[Y, in, flags] = ysp_color('convert', h, src, dst, X)` | flags hold `ColorFlag` bits; a row out of range is NaN (in 0, flags -1); any other refusal raises |
+| `k = ysp_color('max_scale', h, space, X, [symmetric])` | per row; symmetric a logical, default false |
+| `r = ysp_color('ring', h, plane, fixed, n, [symmetric])` | plane 'dkl', 'cone', 'oklch', 'cielch' |
 | `[rgb, g] = ysp_color('map', h, space, X, method)` | 'scale', 'chroma_oklch', 'chroma_cielch', 'chroma_dkl', 'clip' |
 | `lum = ysp_color('lum_derive', settings, cal, opts)`, `ysp_color('lum_stated', w, cones)`, `ysp_color('lum_info', lum)` | settings N x 6 (a, b) |
 | `sh = ysp_color('michelson', h, m, [dir], [bits])` | a Michelson contrast in light (v0.4.0): a struct with `gain`, `scene` (ysp/gfx.h's contrast), `max`, `shown`, `Y_bg`, `Y_peak`, `Y_trough`, `peak` and `trough` (1 x 3 output codes) and `gamut` (as `to_dir`'s). `dir` defaults to `[0 0 0]` (the background), `bits` to 8. Past the gamut it is reported, not clipped; a `dir` with no luminance raises `ysp_color:range` |
 | `ysp_color('lum_pair', h, azim, elev, contrast)`, `'info'`, `'describe'`, `'set_background'`, `'close'` | the rest |
-| `ysp_color('output_code', cal, RGB, bits)`, `ysp_color('cone_fundamentals', nm, cones)`, `ysp_color('version')` | without a handle |
+| `ysp_color('output_code', cal, RGB, bits)`, `ysp_color('cone_fundamentals', nm, cones)` | without a handle |
+| `[v, hv] = ysp_color('version')` | the binding's version (2.0.0) and the header's |
+| `c = ysp_color('constants')` | the sets of the numeric arrays as structs of numbers: `c.Gun`, `c.Channel`, `c.ColorFlag` |
 
 Errors carry `ysp_color:arg`, `:refused`, `:format`, `:range`, `:handle`.
 `bindings/mex/test_mex_color.m` passes in MATLAB R2023a and Octave 10.1
 (Windows); CI runs it on Octave 7.3 and MATLAB. Its `michelson` checks
 (v0.4.0, the Python test's cases, and the codes against `output_code`;
 70 checks in all, 53 before) passed in Octave 10.1 and MATLAB R2023a
-(MSVC 2022) on Windows on 2026-10-22.
+(MSVC 2022) on Windows on 2026-10-22. MEX 2.0.0 (names only): 128
+checks, including the refusals of numbers and old spellings and the
+`functionSignatures.json` entry, pass in Octave 7.3.0 (Linux desktop, GCC
+12, 2026-12-14).
 
 ### Against Psychtoolbox
 

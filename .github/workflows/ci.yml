@@ -761,6 +761,11 @@ jobs:
           - { package: ysp_stair, modules: ysp.stair }
           - { package: ysp_quest, modules: ysp.quest }
           - { package: ysp_aep, modules: ysp.aep }
+          - { package: ysp_pack, modules: ysp.pack }
+          - { package: ysp_dataset, modules: ysp.dataset }
+          - { package: ysp_serial, modules: ysp.serial }
+          - { package: ysp_parallel, modules: ysp.parallel }
+          - { package: ysp_audio, modules: ysp.audio }
           - { package: ysp_vis, modules: ysp.screen ysp.gfx ysp.video }
     runs-on: ubuntu-latest
     env:
@@ -800,8 +805,8 @@ jobs:
       - name: Natives (ysp-vis)
         if: matrix.package == 'ysp_vis' && steps.viscache.outputs.cache-hit != 'true'
         run: python tools/vendor_vis.py --write --sdl gcc --pl-mpeg --layout gcc --cache ~/ysp-vis-downloads
-      - name: miniaudio.h for ysp-audio (ysp-vis)
-        if: matrix.package == 'ysp_vis'
+      - name: miniaudio.h for ysp-audio (ysp-audio, ysp-vis)
+        if: matrix.package == 'ysp_audio' || matrix.package == 'ysp_vis'
         run: |
           set -eu
           mkdir -p bindings/python/ysp_audio/include
@@ -810,7 +815,8 @@ jobs:
       # All of them: a stub names the classes of the modules it imports from
       # (ysp.input, ysp.box, ysp.color, ysp.rt; ysp.rigfile also ysp.device,
       # ysp.eye, ysp.dpx), and the dependencies are not on an index. NumPy:
-      # ysp.rdk returns arrays, and stubtest imports it
+      # ysp.rdk returns arrays, and stubtest imports it. ysp-audio needs
+      # miniaudio.h, so only its own entry and ysp-vis's build it
       - name: Build and install
         run: >-
           python -m pip install mypy==2.4.1 numpy ./bindings/python/ysp_input ./bindings/python/ysp_box
@@ -818,7 +824,11 @@ jobs:
           ./bindings/python/ysp_rigfile ./bindings/python/ysp_color ./bindings/python/ysp_rt
           ./bindings/python/ysp_rdk ./bindings/python/ysp_response ./bindings/python/ysp_timeline
           ./bindings/python/ysp_trials ./bindings/python/ysp_stair ./bindings/python/ysp_quest
-          ./bindings/python/ysp_aep
+          ./bindings/python/ysp_aep ./bindings/python/ysp_pack ./bindings/python/ysp_dataset
+          ./bindings/python/ysp_serial ./bindings/python/ysp_parallel
+      - name: Build and install ysp-audio
+        if: matrix.package == 'ysp_audio'
+        run: python -m pip install ./bindings/python/ysp_audio
       - name: Build and install ysp-vis
         if: matrix.package == 'ysp_vis'
         run: >-
@@ -1281,6 +1291,13 @@ jobs:
       - name: Clock binding test (test_mex_rt.m)
         working-directory: bindings/mex
         run: octave-cli -q --eval "test_mex_rt"
+      # No port on the runner: argument refusals, names and signatures only
+      - name: Serial binding test (test_mex_serial.m)
+        working-directory: bindings/mex
+        run: octave-cli -q --eval "test_mex_serial"
+      - name: Parallel binding test (test_mex_parallel.m)
+        working-directory: bindings/mex
+        run: octave-cli -q --eval "test_mex_parallel"
       # Simulated boards (ysp_device('sim_open', ...)): no hardware.
       - name: Device and rig profile binding test (test_mex_device.m)
         working-directory: bindings/mex
@@ -1438,6 +1455,14 @@ jobs:
         uses: matlab-actions/run-command@v3
         with:
           command: cd('bindings/mex'); test_mex_rt
+      - name: Serial binding test (test_mex_serial.m)
+        uses: matlab-actions/run-command@v3
+        with:
+          command: cd('bindings/mex'); test_mex_serial
+      - name: Parallel binding test (test_mex_parallel.m)
+        uses: matlab-actions/run-command@v3
+        with:
+          command: cd('bindings/mex'); test_mex_parallel
       - name: Device and rig profile binding test (test_mex_device.m)
         uses: matlab-actions/run-command@v3
         with:
