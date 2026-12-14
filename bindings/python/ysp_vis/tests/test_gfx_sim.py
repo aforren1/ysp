@@ -583,6 +583,14 @@ def test_subframes(sg):
     assert s.wait_flip().subframes_ns == ()
 
 
+def test_subframes_odd_size():
+    # an odd scene has no quadrants: the reason, not a layout of w - 1
+    with yscr.Screen(backend="sim", sim_period=PERIOD, size=(641, 480)) as s:
+        with ygfx.Gfx(s) as g:
+            with pytest.raises(yscr.ArgumentError, match="641 x 480.*even width and height"):
+                g.set_subframes(4)
+
+
 def test_output_option():
     with yscr.Screen(backend="sim", sim_period=PERIOD) as s:
         with pytest.raises(yscr.ArgumentError, match="output"):

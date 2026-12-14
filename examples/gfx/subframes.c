@@ -95,7 +95,8 @@ int main(int argc, char** argv) {
     gd.background[0] = gd.background[1] = gd.background[2] = 0.2f;
     if (!ygfx_open_screen(&gfx, &scr, &sd, &gd)) return fail("open", ygfx_error(&gfx));
     if (!period) period = scr.caps.mode.period_ns;
-    if (ygfx_subframes_quad(n, gfx.w & ~1, gfx.h & ~1, period, &q) < 0) return fail("layout", "odd size or no period");
+    if ((gfx.w | gfx.h) & 1) return fail("layout", "the quadrants need an even scene width and height");
+    if (ygfx_subframes_quad(n, gfx.w, gfx.h, period, &q) < 0) return fail("layout", "the screen has no fixed period: give --period-ns");
     if (ygfx_set_subframes(&gfx, &q) < 0) return fail("set_subframes", ygfx_error(&gfx));
 
     /* the static part: a cross and a border, once, in a target the size of

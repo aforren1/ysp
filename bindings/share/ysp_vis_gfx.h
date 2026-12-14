@@ -1877,8 +1877,11 @@ static int yv_gfx_set_subframes(yv_gfx* g, int n, int64_t period_ns, int64_t lat
     if (!period_ns) period_ns = g->scr->s.caps.mode.period_ns;
     if (n != 4 && n != 12) return yv_fail(err, cap, YGFX_ERR_ARG, "set_subframes: n 4 (QUAD4X), 12 (QUAD12X), or 0 for none");
     if (period_ns <= 0) return yv_fail(err, cap, YGFX_ERR_ARG, "set_subframes: the screen has no fixed period; give period");
-    if (ygfx_subframes_quad(n, g->g.w & ~1, g->g.h & ~1, period_ns, &q) < 0)
-        return yv_fail(err, cap, YGFX_ERR_ARG, "set_subframes: the scene is too small");
+    if ((g->g.w | g->g.h) & 1)
+        return yv_fail(err, cap, YGFX_ERR_ARG, "set_subframes: the scene is %d x %d; the quadrants of QUAD4X and QUAD12X need an "
+                       "even width and height", g->g.w, g->g.h);
+    if (ygfx_subframes_quad(n, g->g.w, g->g.h, period_ns, &q) < 0)
+        return yv_fail(err, cap, YGFX_ERR_ARG, "set_subframes: ygfx_subframes_quad() refused the scene's size or the period");
     if (latency_ns >= 0) q.latency_ns = latency_ns;
     rc = ygfx_set_subframes(&g->g, &q);
     return rc < 0 ? yv_gfx_err(g, rc, err, cap) : 0;

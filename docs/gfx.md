@@ -4757,13 +4757,20 @@ of a sub-frame is not measured (see [dpx.md](dpx.md#what-a-propixx-and-a-photodi
 | NOISE at QUAD12X | The hash key takes the channel (dither code 3, a third key bit), only with one-channel sub-frames | The R, G and B sub-frames of a pixel are three images. One key for the three gives one offset to all three, so the noise is correlated across sub-frames. ORDERED keeps one pattern in all sub-frames, as the design says |
 | The grey CLUT | `ygfx_set_lut_grey()`: one table to the three CLUT rows and the transfer table | At QUAD12X each channel is shown as grey light, so there is one transfer function, the grey mode's |
 | M16 | The red channel's 16-bit code, high byte in R, low byte in G, B 0; the dither at 16 bits | ydpx_m16_encode()'s layout; the test compares every pixel, through the identity and through a CLUT |
-| C48 | A full-size scene; each output column pair is the mean of two scene pixels in linear light, then 16 bits per channel, the even column the high bytes, the odd column the low bytes | The plan said a w/2 scene. A w/2 scene makes a scene pixel twice as wide as high, so every stimulus would need anisotropic coordinates. The mean in linear light is the box filter the half resolution implies. The test compares against ydpx_c48_encode() of the mean |
-| Time | `ygfx_subframe(k, &fk)` gives fk.onset = f.onset + latency_ns + onset_ns[k], fk.period = dur_ns[k], fk.index = f.index * n + k, and writes a frame block for sub-frame k | "Nothing reads a clock" holds: t_k is a function of the frame and the layout. A stimulus that reads the frame block (a drifting carrier, dynamic noise) gets sub-frame k's time and index. 12 frame blocks more |
-| Targets | A target pass inside a sub-frame returns to that sub-frame at its end | Static content goes into a target at setup or once a frame and is drawn as an image in each sub-frame, PsychProPixx's reuse without its n textures |
+| C48 | A full-size scene; each output column pair is the mean of two scene pixels in linear light, then 16 bits per channel, the even column the high bytes, the odd column the low bytes | The plan said a w/2 scene. A w/2 scene makes a scene pixel twice as wide as high, so every stimulus would need anisotropic coordinates. The mean in linear light is the box filter the half resolution implies, and it is what Psychtoolbox's Color++ mode 2 does: `Bits++_Color++_BilinearFormattingShader` averages the pair before `icmTransformColor`. The test compares against ydpx_c48_encode() of the mean |
+| The scene for M16 and C48 | RGBA32F, always; open refuses M16 and C48 where GL_EXT_float_blend is missing, with the reason | An RGBA16F scene has an 11-bit significand: near 1 a step is 2^-11, 32 codes of 16 bits. 64 consecutive codes from 0.9 (58982 + 0.25 to 59045 + 0.25) came out as 3 outputs from a half-float scene and as 64 from RGBA32F. A first build used RGBA16F unless the test's private flag was set, and the code-for-code test set it, so the test passed on a path no user got (an independent review found it). Refusing is the choice over opening at 11 bits: a 16-bit output with 11-bit values is a wrong stimulus that the describe line would not show. The 32F scene's cost is under Cost |
+| Time | `ygfx_subframe(k, &fk)` gives fk.onset = f.onset + latency_ns + onset_ns[k], fk.period = dur_ns[k], fk.index = f.index * n + k, and writes a frame block for sub-frame k; a target pass inside sub-frame k gets the same block | "Nothing reads a clock" holds: t_k is a function of the frame and the layout. Only user shaders read the frame block (`ysp_time`, `ysp_seed`); no built-in stimulus does, and the output stage's dither keys on the input frame's index. `ysp_time.x` is float seconds since open: 2^-12 s (0.24 ms) steps from 2048 s (34 min) to 4096 s, against 0.69 ms QUAD12X slots, so a phase should come from fk.onset (int64 ns) on the CPU into `ysp_param()`, as the manual says for every frame. 12 frame blocks more |
+| Targets | A target pass or a blur inside a sub-frame returns to that sub-frame at its end | Static content goes into a target at setup or once a frame and is drawn as an image in each sub-frame, PsychProPixx's reuse without its n textures. The first build returned a blur to the whole scene |
+| Limits a frame | 96 `subframe()` calls (`YGFX_MAX_SUBFRAME_CALLS`, 8 per sub-frame at QUAD12X) and 16 target passes (`YGFX_MAX_PASSES`, blur passes included); past them refused, the frame unchanged. The pass array holds 1 + 2 x 16 + 96 segments, the most both limits allow | The first build sized the array for one call a sub-frame and checked it only in `subframe()`: target passes inside sub-frames could write past it (the review found it). Each call is cheap, so a caller may switch between sub-frames several times a frame; 96 covers 5 stimuli a sub-frame drawn in separate calls at QUAD4X and 8 calls a sub-frame at QUAD12X. 129 segments of 68 bytes are 8.8 kB of the handle |
+| Queries | `ygfx_resolve()`, `_bounds()`, `_local()`, `_hit()`, `ygfx_hit_index()` and `ygfx_inst_resolve()` answer in a sub-frame's px from its top-left (the same box for every k), at the px per unit in force; `ygfx_center()` and `ygfx_size()` stay the scene's | The first build mixed the halved px per unit with the scene's w and h: a centered stimulus resolved to the scene's center, which no sub-frame has. A sub-frame's own px is where its draws land, the same for every k, so a hit test needs no k. The projected screen shows the box at 2 x |
+| Image size | `ygfx_image()` with w or h 0 takes the texture's px at the px per unit in force when it runs; not recomputed at draw time | Computing at draw time changes what a stimulus's w means after it is made, and the bindings read w back. In degrees, an image made before `set_subframes()` shows one texel per projected screen px; made after, one per scene px (2 x 2 on the screen). The manual says so; give w and h for an order-free size |
+| A layout of one | `n < 2` is none, for gfx and for the screen (ysp/dpx.h gives n = 1 for RGB240 and RGB180) | The first build gave a layout of one to the screen, so its records carried n = 1 while gfx drew the whole scene |
 | Refused | A rectangle outside the scene; rectangles of different sizes or another aspect than the scene's; one-channel and RGB sub-frames mixed; an onset or length not known; one-channel sub-frames with M16 or C48 (their channels are bytes of one value); a backend before version 6; a draw into the scene before the first `subframe()` | Each would draw a frame the device does not show as the code says |
 
-The handle grows from 24,832 to 27,680 bytes (x86-64, gcc 12): 24 more
-segments, 12 more frame blocks, the layout.
+The handle grows from 24,832 to 32,576 bytes (x86-64, gcc 12): 96 more
+segments (each 20 bytes larger for the scissor box and the mask), 12
+more frame blocks, the layout. The first build had 24 more segments
+(27,680 bytes); the review's segment fix added the rest.
 
 ### Tests and mutants
 
@@ -4772,12 +4779,29 @@ scene): the QUAD table against ysp/dpx.h (5 sizes, 6 periods, both
 modes) and 4 refusals; at QUAD4X a gabor in each sub-frame against the
 same gabor drawn on the whole scene at the quadrant's offset, bit for bit
 inside the quadrant, nothing outside it; t_k and the index; a target pass
-inside a sub-frame; the records' sub-frame onsets; 17 refusals by name;
+inside a sub-frame; the records' sub-frame onsets; 19 refusals by name;
 the describe line's warning at 300 ppm; the px per unit halved in
 degrees; at QUAD12X each sub-frame writes its channel only, and the
 per-channel NOISE dither against a CPU mirror of the hash; the grey LUT
 against three copies of it; M16 against `ydpx_m16_encode()` (identity
-and a CLUT) and C48 against `ydpx_c48_encode()`. `test_desc_params`
+and a CLUT) and C48 against `ydpx_c48_encode()`. After the review, on
+the default scene a user gets (not the test's RGBA32F flag): RGBA16F at
+8-bit output, RGBA32F for M16 and C48; 64 consecutive M16 codes from 0.9
+come out as 64 distinct, correct codes; C48's pairs are each u + 0.25
++- d codes, so all 160 are compared and none is skipped as a tie. Also: 96
+`subframe()` calls and 16 target passes in one frame, the next of each
+refused, the frame drawn right; a text run in each sub-frame against the
+whole-scene run shifted to it, bit for bit (956 px); in degrees under
+QUAD4X, `ygfx_hit()` against the GPU's pixels in all four quadrants (0
+of 1724 differ), `ygfx_bounds()` and `ygfx_resolve()` against the drawn
+pixels, `ygfx_inst_resolve()` about the sub-frame's center; an image's
+native size before and after the layout; ysp/dpx.h's RGB240 and RGB180
+(n = 1) and a hand-made n = 1 leave the screen without a layout and draw
+the whole scene; a user shader in a target pass inside sub-frame 2 reads
+that sub-frame's index and length; a blur inside a sub-frame returns to
+it; DEVICE codes through the grey CLUT come out as themselves (the
+transfer table). The binding refuses an odd scene with its size and the
+reason. `test_desc_params`
 takes backend version 6 and refuses 7. The C and C++ compile checks take
 the new calls and types. `gfx_subframes --sim` (CI) checks 240 frames'
 records against the t_k each was drawn for: 0 differ. ASan and UBSan
@@ -4796,7 +4820,18 @@ a target pass that ends in the whole scene, a draw into the scene
 allowed, the QUAD onsets truncated, no frame block for a sub-frame, the
 region not reset at a pass's start, RGB and one-channel mixed, the layout
 not given to the screen: 21 of 21 killed (`sf-04` after the test drew
-instances in each sub-frame). `pa-05` (its anchor took the offset) is
+instances in each sub-frame). After the review, `sf-22` to `sf-31`: text
+placed without the offset, one `subframe()` call past the limit, no
+bounds check on the segment array, the array one short, a target pass
+with the input frame's time, a layout of one given to the screen, the
+queries in the scene's box, the grey table not in the transfer table, a
+blur that ends in the whole scene, M16 and C48 on a half-float scene. 9
+of 10 killed; `sf-24` (no bounds check) survives as expected: the two
+limits keep the count at or below the array's size, so the check cannot
+be reached through the API (`sf-23` and `sf-25` show the limits fill the
+array exactly). `sf-06`, `sf-07`, `sf-15` and `sf-21` took new anchors.
+All 31 ran again: 30 killed, every kill by a functional check (none by
+a timing check). `pa-05` (its anchor took the offset) is
 killed again. `v09-00` now changes 3 copies of the key (the second output
 program has one) and `os-09`'s anchor took the describe line's new
 argument; both run on the Windows machine's `gfx` test, not run here.
@@ -4870,10 +4905,60 @@ gabors x 100 3.9 (n = 1), 4.0 (n = 4) and 10.9 ms (n = 12), so n = 12
 misses 8.33 ms; gabors x 100 in a target 1.8, 1.8 and 4.2 ms; gabors x
 1000 34 to 104 ms at any n.
 
+#### The RGBA32F scene of M16 and C48
+
+The same machine, display and bench, after the review fixes
+(2026-12-13): `--scene 16` (the 8-bit default), `--scene 32` (an RGBA32F
+scene at 8-bit output: the scene's cost alone) and `--output mono_pp`
+(M16: the RGBA32F scene and the second output program). 3 rounds of
+each, run one at a time; load average (1 min) 0.1 to 0.4; radeontop,
+x11vnc and Firefox idle; no other measuring job. GPU p50 / p99 in ms, the
+ranges over the rounds. M16 refuses QUAD12X (its channels are bytes of
+one value), so it has no n = 12 rows.
+
+| Workload (each sub-frame) | n | RGBA16F | RGBA32F | M16 |
+|---|---|---|---|---|
+| empty | 1 | 0.15 to 0.17 / 0.32 | 0.15 to 0.23 / 0.41 to 0.42 | 0.21 to 0.23 / 0.43 |
+| empty | 4 | 0.16 / 0.31 | 0.17 to 0.23 / 0.41 to 0.42 | 0.22 to 0.23 / 0.43 |
+| empty | 12 | 0.11 to 0.16 / 0.31 to 0.33 | 0.17 to 0.22 / 0.41 to 0.42 | refused |
+| gabors x 10 | 1 | 0.16 to 0.17 / 0.35 | 0.26 to 0.27 / 0.53 | 0.28 to 0.29 / 0.55 |
+| gabors x 10 | 4 | 0.16 to 0.17 / 0.35 | 0.26 to 0.27 / 0.52 to 0.53 | 0.27 to 0.28 / 0.54 to 0.55 |
+| gabors x 10 | 12 | 0.21 to 0.22 / 0.41 to 0.44 | 0.37 to 0.40 / 0.76 to 0.77 | refused |
+| gabors x 100 | 1 | 0.27 to 0.36 / 0.61 to 0.62 | 0.82 to 1.08 / 1.82 to 1.83 | 1.45 to 1.48 / 2.29 to 2.30 |
+| gabors x 100 | 4 | 0.28 to 0.36 / 0.64 | 0.99 to 1.15 / 1.83 to 1.84 | 1.44 to 1.50 / 2.54 to 2.57 |
+| gabors x 100 | 12 | 0.77 to 0.78 / 1.47 | 2.29 to 2.40 / 4.17 to 4.28 | refused |
+| gabors x 1000 | 1 | 1.26 to 1.97 / 3.54 to 3.57 | 5.14 to 5.26 / 8.34 to 8.44 | 3.61 to 5.08 / 7.91 to 8.44 |
+| gabors x 1000 | 4 | 2.01 to 2.26 / 3.99 to 4.20 | 3.98 to 5.42 / 8.32 to 8.55 | 3.93 to 4.23 / 8.18 to 8.42 |
+| gabors x 1000 | 12 | 5.33 to 5.49 / 8.52 to 8.65 | 9.70 to 9.88 / 12.42 to 13.46 | refused |
+| dots x 10000, 4 px | 1 | 0.10 / 0.29 to 0.30 | 0.28 / 0.51 to 0.55 | 0.37 to 0.38 / 0.63 to 0.64 |
+| dots x 10000, 4 px | 4 | 0.14 to 0.16 / 0.36 to 0.37 | 0.29 / 0.56 to 0.57 | 0.41 to 0.43 / 0.65 to 0.67 |
+| dots x 10000, 4 px | 12 | 0.25 to 0.26 / 0.59 to 0.60 | 0.48 to 0.50 / 0.90 | refused |
+| gabors x 100 in a target | 1 | 0.23 to 0.25 / 0.45 to 0.46 | 1.06 to 1.29 / 1.75 to 1.78 | 0.67 to 1.79 / 2.37 to 2.38 |
+| gabors x 100 in a target | 4 | 0.21 to 0.24 / 0.43 to 0.44 | 0.75 to 1.08 / 1.41 to 1.42 | 0.66 to 0.67 / 2.48 to 2.50 |
+| gabors x 100 in a target | 12 | 0.38 to 0.48 / 0.79 | 0.98 to 1.53 / 2.05 to 2.07 | refused |
+| gabors x 1000 in a target | 1 | 0.25 to 0.26 / 0.46 | 0.65 to 1.60 / 2.20 to 2.22 | 0.68 to 0.69 / 3.08 to 3.12 |
+| gabors x 1000 in a target | 4 | 0.20 to 0.26 / 0.45 to 0.47 | 1.14 to 1.55 / 2.06 to 2.08 | 0.51 to 0.69 / 3.73 to 3.76 |
+| gabors x 1000 in a target | 12 | 0.35 to 0.46 / 0.81 | 1.02 to 1.33 / 3.34 to 3.38 | refused |
+
+- The empty frame costs 0.1 ms more at p99 with an RGBA32F scene (the
+  clear and the output stage's read of twice the bytes).
+- Blending costs 2 to 3 times more at p99: gabors x 100, 0.61 to 0.64 ms
+  against 1.82 to 1.84 ms; gabors x 1000, 3.54 to 4.20 ms against 8.32 to
+  8.55 ms, which misses a 120 Hz input frame (8.33 ms) at p99. With M16
+  or C48, gabors x 1000 a sub-frame at QUAD4X does not fit; x 100 does
+  (2.5 ms p99 with M16).
+- Static content in a target costs more at p99 (1.4 to 3.8 ms against
+  0.43 to 0.47 ms with RGBA16F); the cause was not measured.
+- The M16 rows' p99 is 0.0 to 1.7 ms above the RGBA32F rows' and their
+  p50 is not higher in every row; the second output program alone does
+  not explain 1.7 ms, and it was not investigated further. C48 was not
+  timed.
+- RGBA16F stays the default at 8-bit output: there it gives the same
+  codes at a third of the blend cost.
+
 Not measured: a PROPixx's input (the bench ran in a window at 60 Hz, so
 the 120 Hz input frame's timing is the arithmetic above, not a run),
-Windows (ANGLE), and the cost of the second output program (M16, C48,
-QUAD12X with NOISE), which the bench did not time.
+Windows (ANGLE), C48's output program, and QUAD12X with NOISE's.
 
 ### Frame-counted windows
 

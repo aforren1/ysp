@@ -14,8 +14,9 @@
  * Usage: gfx_bench [--device hardware|warp|swiftshader|mesa|llvmpipe]
  *                  [--size W H] [--frames N] [--only NAME] [--scene 16|32]
  *                  [--cache DIR] [--no-cache] [--open-only] [--capture-dir DIR]
- *                  [--window]
- *   --scene  the scene format of the workloads after the empty frames
+ *                  [--window [--output 8|mono_pp|color_pp]]
+ *   --scene  the scene format of the workloads after the empty frames; with
+ *            --window, 32 gives the RGBA32F scene at 8-bit output
  *   --cache  a program cache in DIR (ygfx_file_cache_init); :mem: one in memory;
  *            the default is the per-user folder of ygfx_default_cache_dir()
  *   --no-cache  compile every program; read and write no cache file
@@ -25,6 +26,8 @@
  *            display's GPU (yscr_begin to yscr_flip), GPU time from
  *            GL_EXT_disjoint_timer_query; headless picks Mesa's first render
  *            node, which may be another GPU
+ *   --output  (v0.23) the window's output stage; mono_pp and color_pp take
+ *            an RGBA32F scene, and QUAD12X refuses them
  * Exit code: 0, 1 when no GL ES 3.0 context opened, 2 for a bad argument.
  * On Windows set YSCR_ANGLE_DIR to ANGLE's directory.
  */
@@ -1571,6 +1574,7 @@ static void bench_v03(void) {
 static ygfx_stim sub_g[1000];
 static int win_mode = 0;          /* --window: a window on the display, timer queries */
 static int64_t sub_period = 1000000;   /* the layout's period: the display's */
+static ygfx_output win_output = YGFX_OUT_8;   /* --output: M16 and C48 take an RGBA32F scene */
 #define GL_TIME_ELAPSED_EXT 0x88BF
 #define GL_QUERY_RESULT_EXT 0x8866
 static void (GLCALL *glGenQueries_)(int, GLu*);
@@ -1762,6 +1766,9 @@ int main(int argc, char** argv) {
             cap_dir = argv[++i];
         } else if (!strcmp(argv[i], "--window")) {
             win_mode = 1;
+        } else if (!strcmp(argv[i], "--output") && i + 1 < argc) {
+            i++;
+            win_output = !strcmp(argv[i], "mono_pp") ? YGFX_OUT_MONO_PP : (!strcmp(argv[i], "color_pp") ? YGFX_OUT_COLOR_PP : YGFX_OUT_8);
         } else if (!strcmp(argv[i], "--open-only")) {
             open_only = 1;
         } else if (!strcmp(argv[i], "--scene") && i + 1 < argc) {
@@ -1770,7 +1777,7 @@ int main(int argc, char** argv) {
         } else {
             fprintf(stderr, "usage: gfx_bench [--device hardware|warp|swiftshader|mesa|llvmpipe] [--size W H] "
                             "[--frames N] [--only NAME] [--scene 16|32] [--cache DIR] [--no-cache] [--open-only] "
-                            "[--capture-dir DIR]\n");
+                            "[--capture-dir DIR] [--window [--output 8|mono_pp|color_pp]]\n");
             return 2;
         }
     }
@@ -1788,6 +1795,8 @@ int main(int argc, char** argv) {
         wd.background[0] = wd.background[1] = wd.background[2] = 0.5f;
         wd.max_draws = 12100;
         wd.cache = cache_desc;
+        wd.output = win_output;
+        ygfx__test_scene32 = scene_fmt == YGFX_RGBA32F;   /* --scene 32 at 8-bit output: the cost of the M16 scene alone */
         if (!ygfx_open_screen(&gfx, &scr, &d, &wd)) { fprintf(stderr, "gfx_bench: %s\n", ygfx_error(&gfx)); return 1; }
         load_one(&glFinish_, "glFinish");
         load_one(&glGenQueries_, "glGenQueriesEXT");
@@ -1802,7 +1811,8 @@ int main(int argc, char** argv) {
         yscr_describe(&scr, line, sizeof line);
         printf("%s\n", line);
         ygfx_describe(&gfx, line, sizeof line);
-        printf("%s\n%d x %d window, %d frames per row\n\n", line, gfx.w, gfx.h, FRAMES);
+        printf("%s\n%d x %d window, %d frames per row, scene %s\n\n", line, gfx.w, gfx.h, FRAMES,
+               gfx.scene_format == YGFX_RGBA32F ? "RGBA32F" : "RGBA16F");
         printf("| %-52s | %9s | %9s | %9s | %9s |\n", "workload", "cpu us", "cpu p99", "gpu p50", "gpu p99");
         printf("|%s|%s|%s|%s|%s|\n", "------------------------------------------------------", "-----------", "-----------",
                "-----------", "-----------");

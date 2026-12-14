@@ -405,7 +405,11 @@
  *     the onsets were computed for; the latency to the first sub-frame's
  *     light. The onsets are only as good as that period: one more than 1%
  *     from the measured period is refused, and over 200 ppm the describe
- *     line says WARNING=subframe-period. Records from the next flip carry
+ *     line says WARNING=subframe-period. Both are computed at the call,
+ *     and the measured period is the mode's nominal one until 64 vblanks
+ *     have been fitted after open or a restart (0.53 s at 120 Hz): set the
+ *     layout after that for a ppm against the display's own rate.
+ *     Records from the next flip carry
  *     n and the layout's generation; yscr_subframe_onset(s, r, k) gives
  *     sub-frame k's onset, r->onset + latency_ns + onset_ns[k], and 0 for
  *     a record of another layout (the generation wraps at 256 calls). The

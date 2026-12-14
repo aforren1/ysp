@@ -737,9 +737,15 @@ scene, from `ygfx_subframes_quad()`; period and latency in seconds),
 `Gfx.subframe(k)` (a `Frame` whose onset is t_k), `Gfx.set_lut(lut,
 grey=False)`, the gfx option `output` (`'8'`, `'mono_pp'`, `'color_pp'`),
 and `Record.subframes_ns`, each sub-frame's onset, `()` for a record of
-another layout. A layout other than the QUAD ones is not bound: no
+another layout. `subframes_ns` is computed when the record is read, from
+the layout in force: `Screen.records()` called after `set_subframes()`
+gives `()` for the records flipped under the layout before, so read a
+block's records before the layout changes. An odd scene width or height
+is refused with the size (the quadrants need even ones); `mono_pp` and
+`color_pp` take an RGBA32F scene and are refused where the GPU cannot
+blend it. A layout other than the QUAD ones is not bound: no
 other device has one yet. `tests/test_gfx_sim.py` (`test_subframes`,
-`test_output_option`) and `tests/test_window.py`
+`test_output_option`, `test_subframes_odd_size`) and `tests/test_window.py`
 (`test_subframes_in_a_window`: each square in its quadrant and channel,
 read back on the RX 6600). 0.20.0.5 was 2026-11-19: pack/layout 0.3.4, Skribidi patch
 0009: End in Skribidi's editor, which the binding does not call; the

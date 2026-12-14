@@ -6910,7 +6910,8 @@ static void p22_eval(const float* r, double x, double y, double out[4]) {
 
 /* v0.23: SUB-FRAMES, the grey CLUT, MONO_PP and COLOR_PP. */
 static struct { long quad_bad, place_bad, clip_bad, ch_bad, time_bad, target_bad, refused_ok, refused_n;
-                long dither_bad, dither_same, m16_bad, m16_n, c48_bad, c48_n, lut16_bad, grey_bad, rec_bad, ties; } S23;
+                long dither_bad, dither_same, m16_bad, m16_n, c48_bad, c48_n, lut16_bad, grey_bad, rec_bad, ties;
+                long c48_ties, fmt_bad, deep_bad, deep_distinct, seg_bad, text_bad, text_n, query_bad, query_n, n1_bad, ttime_bad, eotf_bad, img_bad; } S23;
 
 #define V23_REFUSE(cond) do { S23.refused_n++; if (cond) S23.refused_ok++; else fprintf(stderr, "gfx_test [v0.23]: refusal line %d: %s\n", __LINE__, ygfx_error(&R->g)); } while (0)
 
@@ -6919,12 +6920,12 @@ static int v23_open(ygfx_output out, ygfx_dither dither, int units) {
     memset(&gd, 0, sizeof gd);
     gd.screen = &R->scr;
     gd.background[0] = gd.background[1] = gd.background[2] = 0.25f;
-    ygfx__test_scene32 = 1;
+    ygfx__test_scene32 = !(units & 2);   /* bit 1: the default scene, as a user gets it */
     gd.dither = dither;
     gd.seed = 99;
     gd.output = out;
     gd.cache = test_cache();
-    if (units) { gd.units = YGFX_DEG; gd.view.distance_mm = 570.0f; gd.view.width_mm = 300.0f; }
+    if (units & 1) { gd.units = YGFX_DEG; gd.view.distance_mm = 570.0f; gd.view.width_mm = 300.0f; }
     if (!ygfx_open(&R->g, &gd)) {
         fprintf(stderr, "gfx_test [%s]: open: %s\n", g_where, ygfx_error(&R->g));
         g_failures++;
@@ -7059,15 +7060,22 @@ static void gl_v23_subframes(stats* st) {
                 for (i = q.s[k].x; i < q.s[k].x + q.s[k].w; i++)
                     for (c = 0; c < 3; c++) S23.place_bad += R->scene[((size_t)j * W + i) * 4 + c] != ref[((size_t)j * W + i) * 4 + c];
         }
-        /* a target pass inside a sub-frame: the draw after it stays in that sub-frame */
+        /* a target pass and a blur inside a sub-frame: the draws after
+         * each stay in that sub-frame, clipped to it */
         {
             ygfx_target_desc td;
+            ygfx_blur_desc bd;
+            ygfx_blur bl;
             ygfx_tex t;
             ygfx_stim small = v23_rect(20, 10, 0, 0, 0.75f, 0.5f, 0.125f);
+            ygfx_stim fill = v23_rect(400, 400, 0, 0, 0.5f, 0.5f, 0.5f);
             memset(&td, 0, sizeof td);
             td.w = 8; td.h = 8;
             t = ygfx_target(&R->g, &td);
             CHECK(t.id != 0);
+            memset(&bd, 0, sizeof bd);
+            bd.w = 16; bd.h = 16; bd.sigma = 1.5f;
+            CHECK(ygfx_blur_make(&R->g, &bl, &bd) == YGFX_OK);
             CHECK(ygfx_set_subframes(&R->g, &q) == YGFX_OK);
             CHECK(yscr_begin(&R->scr, &R->f) == YSCR_OK);
             CHECK(ygfx_begin(&R->g, &R->f) == YGFX_OK);
@@ -7077,15 +7085,163 @@ static void gl_v23_subframes(stats* st) {
             CHECK(ygfx_draw(&R->g, &small) == YGFX_OK);
             CHECK(ygfx_end_target(&R->g) == YGFX_OK);
             CHECK(ygfx_draw(&R->g, &small) == YGFX_OK);
+            CHECK(ygfx_subframe(&R->g, 2, NULL) == YGFX_OK);
+            CHECK(ygfx_begin_target(&R->g, bl.layer, (const float[4]){ 0, 0, 0, 0 }) == YGFX_OK);
+            CHECK(ygfx_end_target(&R->g) == YGFX_OK);
+            CHECK(ygfx_blur_apply(&R->g, &bl) == YGFX_OK);
+            CHECK(ygfx_draw(&R->g, &fill) == YGFX_OK);
             CHECK(ygfx_end(&R->g) == YGFX_OK);
             CHECK(ygfx_read_scene(&R->g, 0, 0, W, H, R->scene) == YGFX_OK);
             CHECK(yscr_flip(&R->scr) == YSCR_OK);
             for (j = 0; j < H; j++)
                 for (i = 0; i < W; i++) {
                     int in = i >= 3 * W / 4 - 10 && i < 3 * W / 4 + 10 && j >= 3 * H / 4 - 5 && j < 3 * H / 4 + 5;
-                    S23.target_bad += R->scene[((size_t)j * W + i) * 4] != (in ? 0.75f : 0.25f);
+                    int q2 = i < W / 2 && j >= H / 2;
+                    S23.target_bad += R->scene[((size_t)j * W + i) * 4] != (in ? 0.75f : q2 ? 0.5f : 0.25f);
+                }
+            ygfx_blur_free(&R->g, &bl);
+            ygfx_texture_free(&R->g, t);
+        }
+        /* a target pass inside sub-frame 2 gets t_k: its index and slot
+         * length, read by a user shader there and in the scene */
+        {
+            ygfx_target_desc td;
+            ygfx_pipeline_desc pd;
+            ygfx_user_desc ud;
+            ygfx_pipe pp;
+            ygfx_tex t;
+            ygfx_stim us;
+            static float tb[8 * 8 * 4];
+            memset(&td, 0, sizeof td);
+            td.w = 8; td.h = 8;
+            t = ygfx_target(&R->g, &td);
+            CHECK(t.id != 0);
+            memset(&pd, 0, sizeof pd);
+            pd.mode = YGFX_COLOR;
+            pd.body = "vec4 ysp_main(vec2 p) { return vec4(float(ysp_seed.x & 255u) / 255.0, ysp_time.y * 100.0, 0.0, 1.0); }\n";
+            pp = ygfx_pipeline(&R->g, &pd);
+            if (!pp.id) fprintf(stderr, "gfx_test [v0.23]: user pipeline: %s\n", ygfx_error(&R->g));
+            CHECK(pp.id != 0);
+            memset(&ud, 0, sizeof ud);
+            ud.pipe = pp; ud.w = 400; ud.h = 400;
+            us = ygfx_user(&ud);
+            CHECK(yscr_begin(&R->scr, &R->f) == YSCR_OK);
+            CHECK(ygfx_begin(&R->g, &R->f) == YGFX_OK);
+            CHECK(ygfx_subframe(&R->g, 2, &sf) == YGFX_OK);
+            CHECK(ygfx_begin_target(&R->g, t, (const float[4]){ 0, 0, 0, 0 }) == YGFX_OK);
+            CHECK(ygfx_draw(&R->g, &us) == YGFX_OK);
+            CHECK(ygfx_end_target(&R->g) == YGFX_OK);
+            CHECK(ygfx_draw(&R->g, &us) == YGFX_OK);
+            CHECK(ygfx_end(&R->g) == YGFX_OK);
+            CHECK(ygfx_read_scene(&R->g, 0, 0, W, H, R->scene) == YGFX_OK);
+            CHECK(yscr_flip(&R->scr) == YSCR_OK);
+            CHECK(ygfx_read_target(&R->g, t, 0, 0, 8, 8, tb) == YGFX_OK);
+            {
+                const float wi = (float)(sf.index & 255) / 255.0f, wp = (float)((double)q.s[2].dur_ns * 1e-7);
+                const float* sc = R->scene + ((size_t)(3 * H / 4) * W + W / 4) * 4;
+                for (k = 0; k < 64; k++) S23.ttime_bad += fabsf(tb[4 * k] - wi) > 1e-3f || fabsf(tb[4 * k + 1] - wp) > 1e-4f;
+                S23.ttime_bad += fabsf(sc[0] - wi) > 1e-6f || fabsf(sc[1] - wp) > 1e-6f;
+            }
+            ygfx_pipeline_free(&R->g, pp);
+            ygfx_texture_free(&R->g, t);
+        }
+        /* the per-frame limits: 96 subframe() calls, then 16 target passes,
+         * refused past them with nothing changed; the frame draws */
+        {
+            ygfx_target_desc td;
+            ygfx_tex t;
+            ygfx_stim small = v23_rect(20, 10, 0, 0, 0.75f, 0.5f, 0.125f);
+            int calls_ok = 1, rc;
+            memset(&td, 0, sizeof td);
+            td.w = 8; td.h = 8;
+            t = ygfx_target(&R->g, &td);
+            CHECK(t.id != 0);
+            CHECK(yscr_begin(&R->scr, &R->f) == YSCR_OK);
+            CHECK(ygfx_begin(&R->g, &R->f) == YGFX_OK);
+            for (k = 0; k < YGFX_MAX_SUBFRAME_CALLS; k++) {
+                calls_ok &= ygfx_subframe(&R->g, k % 4, NULL) == YGFX_OK;
+                if (k < 4) calls_ok &= ygfx_draw(&R->g, &big[k]) == YGFX_OK;
+            }
+            S23.seg_bad += !calls_ok;
+            V23_REFUSE(ygfx_subframe(&R->g, 1, NULL) == YGFX_ERR_FULL && strstr(ygfx_error(&R->g), "YGFX_MAX_SUBFRAME_CALLS"));
+            for (k = 0; k < YGFX_MAX_PASSES; k++) {
+                rc = ygfx_begin_target(&R->g, t, (const float[4]){ 0, 0, 0, 0 });
+                S23.seg_bad += rc != YGFX_OK;
+                if (rc == YGFX_OK) S23.seg_bad += ygfx_draw(&R->g, &small) != YGFX_OK || ygfx_end_target(&R->g) != YGFX_OK;
+            }
+            V23_REFUSE(ygfx_begin_target(&R->g, t, (const float[4]){ 0, 0, 0, 0 }) == YGFX_ERR_ORDER);
+            S23.seg_bad += R->g.n_targets != YGFX_MAX_PASSES;
+            CHECK(ygfx_draw(&R->g, &small) == YGFX_OK);   /* in sub-frame 3, the last called */
+            CHECK(ygfx_end(&R->g) == YGFX_OK);
+            CHECK(ygfx_read_scene(&R->g, 0, 0, W, H, R->scene) == YGFX_OK);
+            CHECK(yscr_flip(&R->scr) == YSCR_OK);
+            for (j = 0; j < H; j++)
+                for (i = 0; i < W; i++) {
+                    int qk = (i >= W / 2) + 2 * (j >= H / 2);
+                    int in = i >= 3 * W / 4 - 10 && i < 3 * W / 4 + 10 && j >= 3 * H / 4 - 5 && j < 3 * H / 4 + 5;
+                    S23.seg_bad += R->scene[((size_t)j * W + i) * 4] != (in ? 0.75f : big[qk].color[0]);
                 }
             ygfx_texture_free(&R->g, t);
+        }
+        /* text: a run in each sub-frame against the whole-scene run
+         * shifted to it (the text program places by b[24], b[25]) */
+        {
+            static const double sq[16] = { 0, 0, 0, 0, 1, 0, 1, 0, 1, 1, 1, 1, 0, 1, 0, 1 };
+            tcs_set ts;
+            tcs_contour tc;
+            ygfx_cset_desc cd;
+            ygfx_cset set;
+            ygfx_citem it[2];
+            ygfx_crun_desc rd;
+            ygfx_stim run[4], rref;
+            tc.pts = sq; tc.n = 8;
+            tcs_init(&ts, 2);
+            CHECK(tcs_glyph(&ts, 0, &tc, 1, 1, 1, YGFX_CSET_RESOLVED) == 0);
+            memset(&cd, 0, sizeof cd);
+            cd.texels = ts.texels; cd.n_texels = ts.n_texels; cd.words = ts.words; cd.n_words = ts.n_words;
+            set = ygfx_cset_make(&R->g, &cd);
+            CHECK(set.id != 0);
+            memset(it, 0, sizeof it);
+            it[0].x = 0.13f; it[0].y = 0.29f; it[0].scale = 1; it[0].gate = 1;
+            it[1] = it[0]; it[1].x = 1.41f; it[1].y = 0.77f;
+            rd = cs_rd(set, it, 2, 13.7f);
+            rd.place = YGFX_CENTER; rd.anchor = YGFX_CENTER; rd.w = 40; rd.h = 30;
+            for (k = 0; k < 4; k++) {
+                rd.x = 3.3f - 2.1f * (float)k; rd.y = -2.6f + 1.7f * (float)k;
+                rd.color[0] = 0.2f + 0.15f * (float)k; rd.color[1] = 0.9f - 0.2f * (float)k; rd.color[2] = 0.6f;
+                run[k] = ygfx_crun(&R->g, &rd);
+            }
+            CHECK(yscr_begin(&R->scr, &R->f) == YSCR_OK);
+            CHECK(ygfx_begin(&R->g, &R->f) == YGFX_OK);
+            for (k = 0; k < 4; k++) {
+                CHECK(ygfx_subframe(&R->g, k, NULL) == YGFX_OK);
+                CHECK(ygfx_draw(&R->g, &run[k]) == YGFX_OK);
+            }
+            CHECK(ygfx_end(&R->g) == YGFX_OK);
+            CHECK(ygfx_read_scene(&R->g, 0, 0, W, H, R->scene) == YGFX_OK);
+            CHECK(yscr_flip(&R->scr) == YSCR_OK);
+            CHECK(ygfx_set_subframes(&R->g, NULL) == YGFX_OK);
+            for (k = 0; k < 4; k++) {
+                rref = run[k];
+                rref.x += (float)(q.s[k].x + q.s[k].w / 2 - W / 2);
+                rref.y += (float)(q.s[k].y + q.s[k].h / 2 - H / 2);
+                CHECK(yscr_begin(&R->scr, &R->f) == YSCR_OK);
+                CHECK(ygfx_begin(&R->g, &R->f) == YGFX_OK);
+                CHECK(ygfx_draw(&R->g, &rref) == YGFX_OK);
+                CHECK(ygfx_end(&R->g) == YGFX_OK);
+                CHECK(ygfx_read_scene(&R->g, 0, 0, W, H, ref) == YGFX_OK);
+                CHECK(yscr_flip(&R->scr) == YSCR_OK);
+                for (j = q.s[k].y; j < q.s[k].y + q.s[k].h; j++)
+                    for (i = q.s[k].x; i < q.s[k].x + q.s[k].w; i++) {
+                        const float* a = R->scene + ((size_t)j * W + i) * 4;
+                        const float* b = ref + ((size_t)j * W + i) * 4;
+                        S23.text_n += b[0] != 0.25f;
+                        for (c = 0; c < 3; c++) S23.text_bad += a[c] != b[c];
+                    }
+            }
+            ygfx_cset_free(&R->g, set);
+            tcs_free(&ts);
+            CHECK(ygfx_set_subframes(&R->g, &q) == YGFX_OK);
         }
         /* the flip records carry the layout, and t_k from a record */
         {
@@ -7133,13 +7289,114 @@ static void gl_v23_subframes(stats* st) {
     }
     ygfx_close(&R->g);
 
-    /* degrees: a sub-frame is the whole screen, so a degree is half its px */
+    /* degrees: a sub-frame is the whole screen, so a degree is half its
+     * px. The queries answer in a sub-frame's px from its top-left, the
+     * same for every k: against the drawn pixels of each quadrant */
     if (v23_open(YGFX_OUT_8, YGFX_DITHER_NONE, 1)) {
-        float full = R->g.ppu;
+        float full = R->g.ppu, x0, y0, x1, y1, rx, ry, ix[2], iy[2];
+        ygfx_shape_desc sd;
+        ygfx_stim box, im0, im1, tpl, ins;
+        ygfx_texture_desc td;
+        ygfx_image_desc idd;
+        ygfx_instances_desc id;
+        static ygfx_inst el[2];
+        static float px8[8 * 4];
+        ygfx_tex tx;
+        int mn[2] = { W, H }, mx[2] = { -1, -1 };
+        memset(&td, 0, sizeof td);
+        td.w = 8; td.h = 1; td.format = YGFX_RGBA32F; td.data = px8;
+        tx = ygfx_texture(&R->g, &td);
+        CHECK(tx.id != 0);
+        memset(&idd, 0, sizeof idd);
+        idd.tex = tx;
+        im0 = ygfx_image(&R->g, &idd);
+        memset(&sd, 0, sizeof sd);
+        sd.shape = YGFX_RECT; sd.edge = YGFX_EDGE_HARD; sd.w = 5.3f; sd.h = 2.9f; sd.x = 1.7f; sd.y = -1.1f; sd.ori = 17.0f;
+        sd.color[0] = 0.9f; sd.color[1] = 0.1f; sd.color[2] = 0.1f;
+        box = ygfx_shape(&sd);
+        sd.w = 0.4f; sd.h = 0.4f; sd.x = 0; sd.y = 0; sd.ori = 0;
+        tpl = ygfx_shape(&sd);
+        ygfx_inst_grid(el, 2, 1, 3.0f, 0.0f);
+        memset(&id, 0, sizeof id);
+        id.inst = el; id.n = 2; id.fields = YGFX_I_XY;
+        ins = ygfx_instances(&R->g, &tpl, &id);
         CHECK(ygfx_set_subframes(&R->g, &q) == YGFX_OK);
         CHECK(fabsf(R->g.ppu - 0.5f * full) <= 1e-6f * full);
+        im1 = ygfx_image(&R->g, &idd);
+        /* an image's w = 0 takes its px at the px per unit in force when made */
+        S23.img_bad += fabsf(im0.w - 8.0f / full) > 1e-6f * im0.w || fabsf(im1.w - 16.0f / full) > 1e-6f * im1.w;
+        ygfx_bounds(&R->g, &box, &x0, &y0, &x1, &y1);
+        ygfx_resolve(&R->g, &box, &rx, &ry);
+        ygfx_inst_resolve(&R->g, &ins, 0, &ix[0], &iy[0]);
+        ygfx_inst_resolve(&R->g, &ins, 1, &ix[1], &iy[1]);
+        /* the instances sit 3 deg apart about the sub-frame's center */
+        S23.query_bad += fabsf(0.5f * (ix[0] + ix[1]) - (float)(W / 4)) > 1e-3f || fabsf(iy[0] - (float)(H / 4)) > 1e-3f ||
+                         fabsf(ix[1] - ix[0] - 3.0f * R->g.ppu) > 1e-3f;
+        CHECK(yscr_begin(&R->scr, &R->f) == YSCR_OK);
+        CHECK(ygfx_begin(&R->g, &R->f) == YGFX_OK);
+        for (k = 0; k < 4; k++) {
+            CHECK(ygfx_subframe(&R->g, k, NULL) == YGFX_OK);
+            CHECK(ygfx_draw(&R->g, &box) == YGFX_OK);
+        }
+        CHECK(ygfx_end(&R->g) == YGFX_OK);
+        CHECK(ygfx_read_scene(&R->g, 0, 0, W, H, R->scene) == YGFX_OK);
+        CHECK(yscr_flip(&R->scr) == YSCR_OK);
+        for (j = 0; j < H; j++)
+            for (i = 0; i < W; i++) {
+                int qk = (i >= W / 2) + 2 * (j >= H / 2), li = i - q.s[qk].x, lj = j - q.s[qk].y;
+                int gpu = R->scene[((size_t)j * W + i) * 4] > 0.5f;
+                int cpu = ygfx_hit(&R->g, &box, (float)li + 0.5f, (float)lj + 0.5f);
+                S23.query_bad += gpu != cpu;
+                S23.query_n += gpu;
+                if (gpu && qk == 1) {
+                    if (li < mn[0]) mn[0] = li;
+                    if (lj < mn[1]) mn[1] = lj;
+                    if (li > mx[0]) mx[0] = li;
+                    if (lj > mx[1]) mx[1] = lj;
+                }
+            }
+        /* the bounds hold the drawn pixels' centers, within 2 px of them
+         * (a turned corner's nearest pixel center can be over 1 px in) */
+        S23.query_bad += !((float)mn[0] + 0.5f >= x0 && (float)mn[0] - 1.5f < x0 && (float)mx[0] + 0.5f <= x1 && (float)mx[0] + 2.5f > x1);
+        S23.query_bad += !((float)mn[1] + 0.5f >= y0 && (float)mn[1] - 1.5f < y0 && (float)mx[1] + 0.5f <= y1 && (float)mx[1] + 2.5f > y1);
+        S23.query_bad += fabsf(0.5f * (x0 + x1) - rx) > 1e-3f || fabsf(0.5f * (y0 + y1) - ry) > 1e-3f;
+        S23.query_bad += fabsf(rx - ((float)(W / 4) + 1.7f * R->g.ppu)) > 1e-3f;
         CHECK(ygfx_set_subframes(&R->g, NULL) == YGFX_OK);
         CHECK(R->g.ppu == full);
+        ygfx_texture_free(&R->g, tx);
+        ygfx_close(&R->g);
+    }
+
+    /* a layout of one (ysp/dpx.h's RGB240 and RGB180, or one rectangle)
+     * is none: the screen gets none and draws go to the whole scene */
+    if (v23_open(YGFX_OUT_8, YGFX_DITHER_NONE, 0)) {
+        static const int seqs[2] = { YDPX_SEQ_RGB240, YDPX_SEQ_RGB180 };
+        static const int64_t pers[2] = { 8333333, 1000000 };
+        yscr_subframes one, back;
+        ygfx_stim fill = v23_rect(400, 400, 0, 0, 0.5f, 0.5f, 0.5f);
+        int si, pi;
+        for (si = 0; si < 3; si++)
+            for (pi = 0; pi < 2; pi++) {
+                memset(&one, 0, sizeof one);
+                if (si < 2) {
+                    S23.n1_bad += ydpx_subframes_get(seqs[si], W, H, pers[pi], 0, &d) != YDPX_OK || d.n != 1;
+                    one.n = d.n; one.period_ns = d.period_ns; one.latency_ns = d.latency_ns;
+                    one.s[0].x = d.s[0].x; one.s[0].y = d.s[0].y; one.s[0].w = d.s[0].w; one.s[0].h = d.s[0].h;
+                    one.s[0].channel = d.s[0].channel; one.s[0].onset_ns = d.s[0].onset_ns; one.s[0].dur_ns = d.s[0].dur_ns;
+                } else {
+                    one.n = 1; one.period_ns = 1000000; one.s[0].w = W; one.s[0].h = H; one.s[0].dur_ns = 1000000;
+                }
+                S23.n1_bad += ygfx_set_subframes(&R->g, &one) != YGFX_OK;
+                S23.n1_bad += yscr_subframes_get(&R->scr, &back, NULL) != YSCR_OK || back.n != 0;
+                CHECK(yscr_begin(&R->scr, &R->f) == YSCR_OK);
+                CHECK(ygfx_begin(&R->g, &R->f) == YGFX_OK);
+                S23.n1_bad += ygfx_subframe(&R->g, 0, NULL) != YGFX_ERR_ORDER;
+                S23.n1_bad += ygfx_draw(&R->g, &fill) != YGFX_OK;
+                CHECK(ygfx_end(&R->g) == YGFX_OK);
+                CHECK(ygfx_read_scene(&R->g, 0, 0, W, H, R->scene) == YGFX_OK);
+                CHECK(yscr_flip(&R->scr) == YSCR_OK);
+                for (k = 0; k < W * H; k++) S23.n1_bad += R->scene[4 * k] != 0.5f;
+            }
         ygfx_close(&R->g);
     }
 
@@ -7204,17 +7461,63 @@ static void gl_v23_subframes(stats* st) {
         for (k = 0; k < 256 * 4; k++) S23.grey_bad += a[k] != R->out[5 * W * 4 + k];
         V23_REFUSE(ygfx_set_lut_grey(&R->g, grey, 1) == YGFX_ERR_ARG);
         ygfx_texture_free(&R->g, t);
+        {   /* the grey table goes into the display's transfer too: DEVICE
+             * codes come out as themselves through it */
+            static uint8_t codes[256 * 4];
+            ygfx_texture_desc td;
+            ygfx_image_desc idd;
+            for (i = 0; i < 256; i++) { codes[i * 4] = codes[i * 4 + 1] = codes[i * 4 + 2] = (uint8_t)i; codes[i * 4 + 3] = 255; }
+            memset(&td, 0, sizeof td);
+            td.w = 256; td.h = 1; td.format = YGFX_RGBA8; td.data = codes;
+            td.enc.matrix = YGFX_MATRIX_RGB; td.enc.range = YGFX_RANGE_FULL; td.enc.transfer = YGFX_TRC_DEVICE;
+            td.enc.primaries = YGFX_PRIM_DEVICE;
+            t = ygfx_texture(&R->g, &td);
+            CHECK(t.id != 0);
+            CHECK(ygfx_set_lut(&R->g, (const float[6]){ 0, 1, 0, 1, 0, 1 }, 2) == YGFX_OK);   /* identity first */
+            CHECK(ygfx_set_lut_grey(&R->g, grey, 5) == YGFX_OK);
+            for (k = 0; k < 2; k++) {
+                memset(&idd, 0, sizeof idd);
+                idd.tex = t; idd.place = YGFX_TOP_LEFT; idd.anchor = YGFX_TOP_LEFT; idd.y = 3;
+                idd.src[0] = (float)(128 * k); idd.src[2] = 128; idd.src[3] = 1;
+                s = ygfx_image(&R->g, &idd);
+                gl_frame(&s, 1);
+                for (i = 0; i < 128; i++) {
+                    const uint8_t* o = &R->out[(3 * W + i) * 4];
+                    S23.eotf_bad += o[0] != 128 * k + i || o[1] != 128 * k + i || o[2] != 128 * k + i;
+                }
+            }
+            ygfx_texture_free(&R->g, t);
+        }
         ygfx_close(&R->g);
     }
 
-    /* MONO_PP (M16): code for code against ysp/dpx.h's encoder, with the
-     * identity CLUT and through a CLUT */
-    if (v23_open(YGFX_OUT_MONO_PP, YGFX_DITHER_NONE, 0)) {
+    /* the default scene: RGBA16F at 8-bit output, RGBA32F for M16 and C48 */
+    if (v23_open(YGFX_OUT_8, YGFX_DITHER_NONE, 2)) {
+        S23.fmt_bad += R->g.scene_format != YGFX_RGBA16F;
+        ygfx_close(&R->g);
+    }
+
+    /* MONO_PP (M16), on the default scene: code for code against
+     * ysp/dpx.h's encoder, with the identity CLUT and through a CLUT; 64
+     * consecutive codes from 0.9 come out distinct (a half-float scene
+     * holds 11 bits there: 3 outputs) */
+    if (v23_open(YGFX_OUT_MONO_PP, YGFX_DITHER_NONE, 2)) {
         static float v[W];
         static const float lut[3 * 5] = { 0, 0.1f, 0.35f, 0.7f, 1, 0, 0.5f, 0.7f, 0.86f, 1, 0, 0.25f, 0.5f, 0.75f, 1 };
         ygfx_tex t;
         ygfx_stim s;
         int pass;
+        S23.fmt_bad += R->g.scene_format != YGFX_RGBA32F;
+        for (k = 0; k < 64; k++) v[k] = (float)((58982.0 + (double)k + 0.25) / 65535.0);
+        s = ramp_image(&t, v, 64);
+        gl_frame(&s, 1);
+        for (k = 0; k < 64; k++) {
+            const uint8_t* o = R->out + ((size_t)5 * W + k) * 4;
+            int code = o[0] << 8 | o[1];
+            S23.deep_bad += code != 58982 + k;
+            S23.deep_distinct += k == 0 || code != (o[-4] << 8 | o[-3]);
+        }
+        ygfx_texture_free(&R->g, t);
         for (k = 0; k < W; k++) v[k] = (float)(((double)k * 211.0 + 0.4) / (double)(W * 211));
         s = ramp_image(&t, v, W);
         CHECK(ygfx_subframes_quad(12, W, H, 1000000, &q) == YGFX_OK);
@@ -7246,20 +7549,25 @@ static void gl_v23_subframes(stats* st) {
         ygfx_close(&R->g);
     }
 
-    /* COLOR_PP (C48): a pair of columns holds the pair's mean light, the
-     * even column the high bytes; against ysp/dpx.h's encoder */
-    if (v23_open(YGFX_OUT_COLOR_PP, YGFX_DITHER_NONE, 0)) {
+    /* COLOR_PP (C48), on the default scene: a pair of columns holds the
+     * pair's mean light, the even column the high bytes; against
+     * ysp/dpx.h's encoder. Each pair is u + 0.25 +- d codes, so its mean
+     * is a quarter code from a tie */
+    if (v23_open(YGFX_OUT_COLOR_PP, YGFX_DITHER_NONE, 2)) {
         static float v[W * 4];
         ygfx_texture_desc td;
         ygfx_image_desc idd;
         ygfx_tex t;
         ygfx_stim s;
-        for (k = 0; k < W; k++) {
-            v[4 * k] = (float)(((double)k * 7919.0 + 0.3) / (double)(W * 7919));
-            v[4 * k + 1] = 1.0f - v[4 * k];
-            v[4 * k + 2] = (float)((k * 37) % W) / (float)W + 0.0007f;
-            v[4 * k + 3] = 1.0f;
-        }
+        S23.fmt_bad += R->g.scene_format != YGFX_RGBA32F;
+        for (k = 0; k < W; k += 2)
+            for (c = 0; c < 3; c++) {
+                uint32_t h = ygfx_hash((uint32_t)(k * 3 + c) + 7u);
+                double u = 3000.0 + (double)(h % 59000u), dd = (double)((h >> 16) % 2900u) + 0.37;
+                v[4 * k + c] = (float)((u + 0.25 + dd) / 65535.0);
+                v[4 * (k + 1) + c] = (float)((u + 0.25 - dd) / 65535.0);
+                v[4 * k + 3] = v[4 * (k + 1) + 3] = 1.0f;
+            }
         memset(&td, 0, sizeof td);
         td.w = W; td.h = 1; td.format = YGFX_RGBA32F; td.data = v;
         t = ygfx_texture(&R->g, &td);
@@ -7277,7 +7585,7 @@ static void gl_v23_subframes(stats* st) {
                 tie |= v23_tie(m, 65535.0);
                 u[c] = ydpx_u16_from_unit(m);
             }
-            if (tie) { S23.ties++; continue; }
+            if (tie) { S23.c48_ties++; continue; }
             ydpx_c48_encode(u, 1, e);
             S23.c48_n++;
             for (c = 0; c < 3; c++)
@@ -7293,8 +7601,15 @@ static void gl_v23_subframes(stats* st) {
            S23.refused_ok, S23.refused_n);
     printf("  v0.23 output: noise dither by channel wrong %ld (pixels with one offset in all three: %ld of %d); grey CLUT "
            "against three copies wrong %ld; M16 against ydpx_m16_encode wrong %ld of %ld, through a CLUT wrong %ld; C48 "
-           "against ydpx_c48_encode wrong %ld of %ld pairs (ties skipped %ld)\n",
-           S23.dither_bad, S23.dither_same, W * H, S23.grey_bad, S23.m16_bad, S23.m16_n, S23.lut16_bad, S23.c48_bad, S23.c48_n, S23.ties);
+           "against ydpx_c48_encode wrong %ld of %ld pairs (ties skipped %ld; in the dither and M16 checks %ld)\n",
+           S23.dither_bad, S23.dither_same, W * H, S23.grey_bad, S23.m16_bad, S23.m16_n, S23.lut16_bad, S23.c48_bad, S23.c48_n,
+           S23.c48_ties, S23.ties);
+    printf("  v0.23 review: default scene formats wrong %ld; 64 consecutive M16 codes from 0.9 on the default scene: wrong %ld, "
+           "distinct %ld; per-frame limits wrong %ld; text in each sub-frame against the shifted run: values differ %ld (%ld px "
+           "drawn); hit, bounds, resolve under QUAD4X wrong %ld (%ld px drawn); image native size wrong %ld; one-sub-frame layouts "
+           "wrong %ld; a target pass's t_k wrong %ld; grey CLUT into the DEVICE transfer: codes wrong %ld\n",
+           S23.fmt_bad, S23.deep_bad, S23.deep_distinct, S23.seg_bad, S23.text_bad, S23.text_n, S23.query_bad, S23.query_n,
+           S23.img_bad, S23.n1_bad, S23.ttime_bad, S23.eotf_bad);
     CHECK(S23.quad_bad == 0);
     CHECK(S23.place_bad == 0);
     CHECK(S23.clip_bad == 0);
@@ -7308,7 +7623,16 @@ static void gl_v23_subframes(stats* st) {
     CHECK(S23.grey_bad == 0);
     CHECK(S23.m16_bad == 0 && S23.m16_n > W / 2);
     CHECK(S23.lut16_bad == 0);
-    CHECK(S23.c48_bad == 0 && S23.c48_n > W / 4);
+    CHECK(S23.c48_bad == 0 && S23.c48_n == W / 2);
+    CHECK(S23.fmt_bad == 0);
+    CHECK(S23.deep_bad == 0 && S23.deep_distinct == 64);
+    CHECK(S23.seg_bad == 0);
+    CHECK(S23.text_bad == 0 && S23.text_n > 100);
+    CHECK(S23.query_bad == 0 && S23.query_n > 100);
+    CHECK(S23.img_bad == 0);
+    CHECK(S23.n1_bad == 0);
+    CHECK(S23.ttime_bad == 0);
+    CHECK(S23.eotf_bad == 0);
 }
 
 static void gl_v22_paint(stats* st) {
