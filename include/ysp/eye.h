@@ -1,4 +1,4 @@
-/* ysp/eye.h - v0.2.0 - public domain single-header eye-tracker glue
+/* ysp/eye.h - v0.3.0 - public domain single-header eye-tracker glue
  *
  *   One API for eye trackers, with backends: SR Research EyeLink, Pupil
  *   Labs Neon, Pupil Labs Core, a mouse emulation and a webcam. A tracker instance connects, says
@@ -700,9 +700,9 @@
 #define YSP_EYE_H_INCLUDED
 
 #define YEYE_VERSION_MAJOR 0
-#define YEYE_VERSION_MINOR 2
+#define YEYE_VERSION_MINOR 3
 #define YEYE_VERSION_PATCH 0
-#define YEYE_VERSION_STRING "0.2.0"
+#define YEYE_VERSION_STRING "0.3.0"
 
 #include "ysp/rt.h"
 #include "ysp/input.h"
@@ -1256,6 +1256,14 @@ typedef struct yeye_cam_desc {
                                 * process's threads without the opener's
                                 * (docs/eye.md, "CPU affinity"). Ignored
                                 * elsewhere                                */
+    const void* ort_api_base;  /* v0.3.0: an OrtApiBase* (what OrtGetApiBase()
+                                * returns) to use in place of loading the
+                                * runtime: ONNX Runtime linked statically, or
+                                * a table of one's own (examples/web/ forwards
+                                * it to onnxruntime-web). desc.lib_path and
+                                * $YSP_ONNXRUNTIME_PATH are then not read.
+                                * Must stay valid until yeye_close().
+                                * NULL: load the runtime                   */
 } yeye_cam_desc;
 
 /* One camera frame. pixels: rows of w pixels, pitch bytes apart. t_ns: the
@@ -7441,7 +7449,8 @@ typedef const yeye__ort_base* (YEYE__ORTCALL* yeye__ort_get_base_t)(void);
 #define YEYE__ORT(o, T, i) ((T)(o)->fn[YEYE__ORT_##i])
 
 typedef struct yeye__ort {
-    void* lib;
+    void* lib;                 /* the loaded library; NULL for a given table */
+    int   have;                /* fn holds a table                            */
     yeye__ort_fn fn[YEYE__ORT_NFN];
     void* env;
     void* mem;
@@ -7471,26 +7480,36 @@ YEYE__CAM_FN int yeye__ort_env_open(yeye__ort* o, char* err, size_t n) {
 /* The library stays loaded: ORT's own threads and statics outlive a
  * session's release, and a dlclose under them is not safe. */
 YEYE__CAM_FN void yeye__ort_env_close(yeye__ort* o) {
-    if (!o->lib) return;
+    if (!o->have) return;
     if (o->mem) YEYE__ORT(o, yeye__ort_release_t, RELEASE_MEMORY_INFO)(o->mem);
     if (o->env) YEYE__ORT(o, yeye__ort_release_t, RELEASE_ENV)(o->env);
     o->mem = o->env = NULL;
 }
 
-/* The table from OrtGetApiBase's answer: YEYE_ERR_SYMBOL for a runtime older
- * than 1.16 (GetApi(16) gives NULL). o->lib is the caller's. */
-YEYE__CAM_FN int yeye__ort_take(yeye__ort* o, yeye__ort_get_base_t get_base, char* err, size_t n) {
-    const yeye__ort_base* base = get_base();
-    const void* api = base ? base->get_api(YEYE__ORT_API_VERSION) : NULL;
+/* The table from an OrtApiBase: YEYE_ERR_SYMBOL for a runtime older than
+ * 1.16 (GetApi(16) gives NULL) and for no base. o->lib is the caller's. */
+YEYE__CAM_FN int yeye__ort_take_base(yeye__ort* o, const yeye__ort_base* base, char* err, size_t n) {
+    const void* api;
+    if (!base || !base->get_api) {
+        snprintf(err, n, "ysp_eye: ONNX Runtime: no OrtApiBase, or one without GetApi");
+        return YEYE_ERR_SYMBOL;
+    }
+    api = base->get_api(YEYE__ORT_API_VERSION);
     if (!api) {
         snprintf(err, n, "ysp_eye: ONNX Runtime %.20s is older than 1.16 (API version 16), which the webcam backend needs",
-                 base && base->get_version ? base->get_version() : "?");
+                 base->get_version ? base->get_version() : "?");
         return YEYE_ERR_SYMBOL;
     }
     snprintf(o->version, sizeof o->version, "%s", base->get_version ? base->get_version() : "?");
     /* the table as an array of slots: every member is a function pointer */
     memcpy(o->fn, api, sizeof o->fn);
+    o->have = 1;
     return YEYE_OK;
+}
+
+/* The same from OrtGetApiBase itself. */
+YEYE__CAM_FN int yeye__ort_take(yeye__ort* o, yeye__ort_get_base_t get_base, char* err, size_t n) {
+    return yeye__ort_take_base(o, get_base(), err, n);
 }
 
 /* Loads the library (path, else $YSP_ONNXRUNTIME_PATH, else the platform's
@@ -7501,8 +7520,10 @@ YEYE__CAM_FN int yeye__ort_take(yeye__ort* o, yeye__ort_get_base_t get_base, cha
  * OrtApi table only grows and keeps its slots, GetApi(16) refuses an older
  * library, and the models' operators are older than 1.16 (only 1.32.0 ran:
  * docs/eye.md). Paths are UTF-8 on Windows (the W functions; a path over
- * MAX_PATH loads only in a long-path-aware program). */
-YEYE__CAM_FN int yeye__ort_load(yeye__ort* o, const char* path, char* lib_out, size_t lib_n, char* err, size_t n) {
+ * MAX_PATH loads only in a long-path-aware program). given: the caller's
+ * OrtApiBase (desc.cam.ort_api_base), which replaces all of that. */
+YEYE__CAM_FN int yeye__ort_load(yeye__ort* o, const void* given, const char* path, char* lib_out, size_t lib_n, char* err,
+                                size_t n) {
     static const char* const names[] = {
 #if defined(_WIN32)
         NULL,   /* the program's folder, below */
@@ -7523,6 +7544,13 @@ YEYE__CAM_FN int yeye__ort_load(yeye__ort* o, const char* path, char* lib_out, s
     char* appdir = NULL;
 #endif
     memset(o, 0, sizeof *o);
+    if (given) {
+        /* no library to load or keep: a static runtime or the caller's shim */
+        if (lib_out) snprintf(lib_out, lib_n, "%s", "(desc.cam.ort_api_base)");
+        rc = yeye__ort_take_base(o, (const yeye__ort_base*)given, err, n);
+        if (rc != YEYE_OK) memset(o, 0, sizeof *o);
+        return rc;
+    }
     if (path && path[0]) tried[nt++] = path;
     else {
         if (env) tried[nt++] = env;
@@ -7990,7 +8018,7 @@ YEYE__CAM_FN void yeye__cam_net_close(yeye__cam_net* nt) {
     yeye__ort* o = &nt->ort;
     void* v[10];
     int i;
-    if (!o->lib) return;
+    if (!o->have) return;
     v[0] = nt->v_det_in; v[1] = nt->v_det_box; v[2] = nt->v_det_score; v[3] = nt->v_lm_in; v[4] = nt->v_lm_out;
     v[5] = nt->v_lm_pres; v[6] = nt->v_lm_tongue; v[7] = nt->v_emb_in; v[8] = nt->v_emb_out; v[9] = nt->v_emb_w;
     for (i = 0; i < 10; i++) if (v[i]) YEYE__ORT(o, yeye__ort_release_t, RELEASE_VALUE)(v[i]);
@@ -8419,7 +8447,8 @@ static int yeye__cam_load(yeye_tracker* e) {
                                         "capture_ns > 0, lambda > 0, max_rows 16 to 8192, ppd >= 0");
         return YEYE_ERR_ARG;
     }
-    rc = yeye__ort_load(&b->ort, e->d.lib_path, e->info.lib_path, sizeof e->info.lib_path, e->err, sizeof e->err);
+    rc = yeye__ort_load(&b->ort, b->cd.ort_api_base, e->d.lib_path, e->info.lib_path, sizeof e->info.lib_path, e->err,
+                        sizeof e->err);
     if (rc != YEYE_OK) return rc;
     snprintf(e->info.lib, sizeof e->info.lib, "onnxruntime %s", b->ort.version);
     /* one allocation for the instance's life: 64-byte aligned pieces */

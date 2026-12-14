@@ -5,6 +5,7 @@
     uv run --no-project python tools/vendor_eye_cam.py --write      # fetch, convert, write
     uv run --no-project python tools/vendor_eye_cam.py --write --test-data   # also the test data
     uv run --no-project python tools/vendor_eye_cam.py --write --cache DIR   # keep downloads (CI)
+    python3 tools/vendor_eye_cam.py --write --no-runtime --models-dir DIR    # the models only (examples/web)
 
 ysp/eye.h never links ONNX Runtime and ships no model. YEYE_BACKEND_WEBCAM
 loads the runtime at run time and reads three ONNX models from a folder.
@@ -379,9 +380,10 @@ def main():
     ap.add_argument("--cache", help="a folder that keeps the downloads between runs")
     ap.add_argument("--platform", choices=sorted(ORT), help="the runtime's platform (default: the host's)")
     ap.add_argument("--no-runtime", action="store_true", help="skip ONNX Runtime (models only)")
+    ap.add_argument("--models-dir", help="write and verify the models here (default: third_party/eye_cam/models)")
     a = ap.parse_args()
     plat = a.platform or host_platform()
-    models = os.path.join(ROOT, "third_party", "eye_cam", "models")
+    models = os.path.abspath(a.models_dir) if a.models_dir else os.path.join(ROOT, "third_party", "eye_cam", "models")
     tdata = os.path.join(ROOT, "third_party", "eye_cam", "testdata")
     ort_dir = os.path.join(ROOT, "third_party", "onnxruntime", plat or "none")
     want = [(os.path.join(models, o), s) for (_, o, s) in TASK_MODELS.values()]
