@@ -563,3 +563,60 @@ test = "dpx"
 why = "Above INT64_MAX / 13, (k + 1) * period overflows int64 (UB; the onsets come out wrong)."
 find = '''    if (w <= 0 || h <= 0 || period_ns <= 0 || period_ns > INT64_MAX / 13) return YDPX_ERR_ARG;'''
 replace = '''    if (w <= 0 || h <= 0 || period_ns <= 0) return YDPX_ERR_ARG;'''
+
+[[mutant]]
+id = "dpx-63"
+name = "off disables Pixel Mode B on every device"
+test = "dpx"
+why = "libdpx's Pixel Mode B functions select a DATAPixx3; without one, off fails with -1012 on a VIEWPixx, DATAPixx, DATAPixx2 or PROPixx controller."
+find = '''        if (have & YDPX_FEAT_PIXEL_B) L->DisableDoutPixelModeB();'''
+replace = '''        L->DisableDoutPixelModeB();'''
+
+[[mutant]]
+id = "dpx-64"
+name = "the read back asks Pixel Mode B on every device"
+test = "dpx"
+why = "The same -1012 from the read back: every Pixel Mode call fails without a DATAPixx3."
+find = '''    if ((have & YDPX_FEAT_PIXEL_B) && L->IsDoutPixelModeB()) got = YDPX_PIXEL_B;'''
+replace = '''    if (L->IsDoutPixelModeB()) got = YDPX_PIXEL_B;'''
+
+[[mutant]]
+id = "dpx-65"
+name = "Pixel Mode B TRY off the DATAPixx3"
+test = "dpx"
+why = "A B mode on another device calls libdpx's DATAPixx3-only functions and fails with libdpx's error, not the reason."
+find = '''        return ydpx__cap_ret(why, "libdpx's Pixel Mode B functions act on a DATAPixx3 only", YDPX_CAP_NO);'''
+replace = '''        if (ydpx__video_io(m)) return ydpx__cap_ret(why, "the read back decides", YDPX_CAP_TRY);
+        return ydpx__cap_ret(why, "libdpx's Pixel Mode B functions act on a DATAPixx3 only", YDPX_CAP_NO);'''
+
+[[mutant]]
+id = "dpx-66"
+name = "off disables RGB where libdpx.h does not document it"
+test = "dpx"
+why = "A VIEWPixx before rev 31 has no Pixel Mode; the write goes to a register bit that libdpx.h does not document there."
+find = '''        if (have & YDPX_FEAT_PIXEL) L->DisableDoutPixelMode();'''
+replace = '''        L->DisableDoutPixelMode();'''
+
+[[mutant]]
+id = "dpx-67"
+name = "off disables GB where libdpx.h does not document it"
+test = "dpx"
+why = "As RGB: GB needs VIEWPixx rev 48."
+find = '''        if (have & YDPX_FEAT_PIXEL_GB) L->DisableDoutPixelModeGB();'''
+replace = '''        L->DisableDoutPixelModeGB();'''
+
+[[mutant]]
+id = "dpx-68"
+name = "a missing Pixel Mode function still called"
+test = "dpx"
+why = "A libdpx without one function of a group may lack the others: a NULL call."
+find = '''        if (!(dev->d.lib->missing & f[k]) && ydpx_cap(&dev->id, f[k], NULL) != YDPX_CAP_NO) have |= f[k];'''
+replace = '''        if (ydpx_cap(&dev->id, f[k], NULL) != YDPX_CAP_NO) have |= f[k];'''
+
+[[mutant]]
+id = "dpx-69"
+name = "TRY counted as absent"
+test = "dpx"
+why = "VPixx documents Pixel Mode for one model each; on the others the read back decides, so they must still be written."
+find = '''        if (!(dev->d.lib->missing & f[k]) && ydpx_cap(&dev->id, f[k], NULL) != YDPX_CAP_NO) have |= f[k];'''
+replace = '''        if (!(dev->d.lib->missing & f[k]) && ydpx_cap(&dev->id, f[k], NULL) == YDPX_CAP_YES) have |= f[k];'''

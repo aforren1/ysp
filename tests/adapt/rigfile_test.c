@@ -2491,6 +2491,34 @@ static void check_glue(void) {
     CHECK_I(yrig_dpx_setup(&g_q, "vpixx", &g_ddev, g_err, sizeof g_err), YRIG_OK);
     CHECK_I(f->d_pixel, 0);
     ydpx_close(&g_ddev);
+    /* a VIEWPixx, a DATAPixx2 and a PROPixx controller alone, with no
+     * Pixel Mode in the profile: libdpx's Pixel Mode B functions act on a
+     * DATAPixx3 only, and dpx.h 0.1.2 calls them on nothing else */
+    {
+        static const int alone[3] = { 4, 2, 5 };
+        int k;
+        ROLE(&g_q, "vpixx")->dpx.rear = false;
+        ROLE(&g_q, "vpixx")->dpx.ceiling = false;
+        ROLE(&g_q, "vpixx")->dpx.pixel_mode = YRIG_PIXEL_OFF;
+        for (k = 0; k < 3; k++) {
+            ydpxfake_reset();
+            f->models = (1u << alone[k]) | (alone[k] == 5 ? 1u << 6 : 0u);
+            f->fw[alone[k]] = 50;
+            strcpy(f->serial[alone[k]], "DP3-123456");   /* the profile's key */
+            CHECK(ydpx_open(&g_ddev, &d));
+            CHECK_I(yrig_dpx_setup(&g_q, "vpixx", &g_ddev, g_err, sizeof g_err), YRIG_OK);
+            CHECK_I(f->pixel_b_refused, 0);
+            ROLE(&g_q, "vpixx")->dpx.pixel_mode = YRIG_PIXEL_RGB;
+            CHECK_I(yrig_dpx_setup(&g_q, "vpixx", &g_ddev, g_err, sizeof g_err), YRIG_OK);
+            CHECK_I(f->d_pixel, 1);
+            ROLE(&g_q, "vpixx")->dpx.pixel_mode = YRIG_PIXEL_B;
+            CHECK_I(yrig_dpx_setup(&g_q, "vpixx", &g_ddev, g_err, sizeof g_err), YRIG_ERR_FORMAT);
+            CHECK_HAS(g_err, "roles.vpixx.options.pixel_mode: ");
+            ROLE(&g_q, "vpixx")->dpx.pixel_mode = YRIG_PIXEL_OFF;
+            CHECK_I(f->pixel_b_refused, 0);
+            ydpx_close(&g_ddev);
+        }
+    }
     /* no PROPixx: the orientation is refused, naming the option */
     ydpxfake_reset();
     f->models = (1u << 3) | (1u << 7);

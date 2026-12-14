@@ -1,4 +1,4 @@
-/* ysp/dpx.h - v0.1.1 - public domain single-header VPixx device glue
+/* ysp/dpx.h - v0.1.2 - public domain single-header VPixx device glue
  *
  *   The device side of VPixx hardware (DATAPixx 1, 2 and 3, VIEWPixx,
  *   PROPixx and its controller, the TRACKPixx host device) on the ysp_rt
@@ -267,6 +267,13 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.1.2 - Pixel Mode calls only the variants the device has:
+ *          libdpx's DPx*DoutPixelModeB select a DATAPixx3 themselves
+ *          and fail with -1012 without one, so off, every mode and its
+ *          read back failed on a VIEWPixx, DATAPixx, DATAPixx2 or PROPixx
+ *          controller. ydpx_cap(YDPX_FEAT_PIXEL_B) is NO off the
+ *          DATAPixx3 (was TRY); RGB and GB are not called where
+ *          ydpx_cap() gives NO.
  *   v0.1.1 - ydpx_m16_encode() writes four pixels as three words: GCC 12
  *          -O3 vectorized the byte loop through the stack, 13.9 ms a
  *          1920 x 1080 frame on an i5-14500 E-core, now 0.87 ms; the
@@ -280,7 +287,7 @@
  *          sub-frame layouts and the M16 and C48 encoders; the
  *          ysp/screen.h trigger channel and sink, the ysp/device.h role.
  *
- *   STATUS: v0.1.1, 2026-12-13. Built with gcc 12.2 on Debian 12 (C99,
+ *   STATUS: v0.1.2, 2026-12-13. Built with gcc 12.2 on Debian 12 (C99,
  *   C11, C++17, -Werror). tests/adapt/dpx_test.c runs every path against
  *   a fake libdpx (tests/adapt/dpx_fake.h): a device clock with offset,
  *   drift and round-trip jitter, the DIN log, the DOUT schedule, Pixel
@@ -298,8 +305,8 @@
 
 #define YDPX_VERSION_MAJOR 0
 #define YDPX_VERSION_MINOR 1
-#define YDPX_VERSION_PATCH 1
-#define YDPX_VERSION_STRING "0.1.1"
+#define YDPX_VERSION_PATCH 2
+#define YDPX_VERSION_STRING "0.1.2"
 
 #include "ysp/rt.h"
 #include "ysp/input.h"
@@ -1226,13 +1233,14 @@ YDPX_API int ydpx_cap(const ydpx_ident* id, unsigned feat, const char** why) {
         if (ydpx__video_io(m))
             return ydpx__cap_ret(why, "libdpx.h names VIEWPixx only; the read back decides", YDPX_CAP_TRY);
         return ydpx__cap_ret(why, "not a video processor with digital outputs", YDPX_CAP_NO);
+    /* libdpx's DPx{Enable,Disable,Is}DoutPixelModeB select the DATAPixx3
+     * themselves (devsel 30, disassembled): without one they print
+     * "Invalid device" and set -1012, whatever the user selected */
     case YDPX_FEAT_PIXEL_B:
         if (m == YDPX_MODEL_DATAPIXX3)
             return fw >= 27 ? ydpx__cap_ret(why, "libdpx.h: DATAPixx3 rev >= 27", YDPX_CAP_YES)
                             : ydpx__cap_ret(why, "libdpx.h: DATAPixx3 rev >= 27 only", YDPX_CAP_NO);
-        if (ydpx__video_io(m))
-            return ydpx__cap_ret(why, "libdpx.h names DATAPixx3 only; the read back decides", YDPX_CAP_TRY);
-        return ydpx__cap_ret(why, "not a video processor with digital outputs", YDPX_CAP_NO);
+        return ydpx__cap_ret(why, "libdpx's Pixel Mode B functions act on a DATAPixx3 only", YDPX_CAP_NO);
     case YDPX_FEAT_PSYNC:
     case YDPX_FEAT_VIDEO:
         if (m == YDPX_MODEL_DATAPIXX || m == YDPX_MODEL_DATAPIXX2 || m == YDPX_MODEL_DATAPIXX3 ||
@@ -1545,16 +1553,30 @@ static void ydpx__write_dout_table(ydpx_dev* dev) {
     ydpx__count(dev, YDPX_RT_RAM, ydpx__now(dev) - a);
 }
 
+/* The Pixel Mode variants this device has (YDPX_FEAT_PIXEL*): a call of
+ * one it lacks is a libdpx error (-1012 for B), which would fail "off"
+ * on every device without the DATAPixx3's B mode. TRY counts: the read
+ * back decides. */
+static unsigned ydpx__pixel_have(const ydpx_dev* dev) {
+    static const unsigned f[3] = { YDPX_FEAT_PIXEL, YDPX_FEAT_PIXEL_GB, YDPX_FEAT_PIXEL_B };
+    unsigned have = 0;
+    int k;
+    for (k = 0; k < 3; k++)
+        if (!(dev->d.lib->missing & f[k]) && ydpx_cap(&dev->id, f[k], NULL) != YDPX_CAP_NO) have |= f[k];
+    return have;
+}
+
 /* The stored configuration into the register cache (no round trip). */
 static void ydpx__apply_io_cfg(ydpx_dev* dev) {
     const ydpx_lib* L = dev->d.lib;
     if (dev->cfg.set & (1u << YDPX_CFG_PIXEL)) {
-        if (L->DisableDoutPixelMode) L->DisableDoutPixelMode();
-        if (L->DisableDoutPixelModeGB) L->DisableDoutPixelModeGB();
-        if (L->DisableDoutPixelModeB) L->DisableDoutPixelModeB();
-        if (dev->cfg.pixel == YDPX_PIXEL_RGB && L->EnableDoutPixelMode) L->EnableDoutPixelMode();
-        if (dev->cfg.pixel == YDPX_PIXEL_GB && L->EnableDoutPixelModeGB) L->EnableDoutPixelModeGB();
-        if (dev->cfg.pixel == YDPX_PIXEL_B && L->EnableDoutPixelModeB) L->EnableDoutPixelModeB();
+        unsigned have = ydpx__pixel_have(dev);
+        if (have & YDPX_FEAT_PIXEL) L->DisableDoutPixelMode();
+        if (have & YDPX_FEAT_PIXEL_GB) L->DisableDoutPixelModeGB();
+        if (have & YDPX_FEAT_PIXEL_B) L->DisableDoutPixelModeB();
+        if (dev->cfg.pixel == YDPX_PIXEL_RGB && (have & YDPX_FEAT_PIXEL)) L->EnableDoutPixelMode();
+        if (dev->cfg.pixel == YDPX_PIXEL_GB && (have & YDPX_FEAT_PIXEL_GB)) L->EnableDoutPixelModeGB();
+        if (dev->cfg.pixel == YDPX_PIXEL_B && (have & YDPX_FEAT_PIXEL_B)) L->EnableDoutPixelModeB();
     }
     if ((dev->cfg.set & (1u << YDPX_CFG_PSYNC)) && !(L->missing & YDPX_FEAT_PSYNC)) {
         L->SetVidPsyncRasterLine(dev->cfg.psync_line);
@@ -2470,7 +2492,7 @@ static int ydpx__cfg_leave(ydpx_dev* dev, const ydpx__cfg_t* old, unsigned what,
 
 YDPX_API int ydpx_pixel_mode(ydpx_dev* dev, int mode) {
     const ydpx_lib* L;
-    unsigned feat;
+    unsigned feat, have;
     ydpx__cfg_t old;
     uint32_t got;
     int rc;
@@ -2495,9 +2517,10 @@ YDPX_API int ydpx_pixel_mode(ydpx_dev* dev, int mode) {
     ydpx__apply_io_cfg(dev);
     ydpx__update(dev);
     got = 0;
-    if (L->IsDoutPixelModeB && L->IsDoutPixelModeB()) got = YDPX_PIXEL_B;
-    else if (L->IsDoutPixelModeGB && L->IsDoutPixelModeGB()) got = YDPX_PIXEL_GB;
-    else if (L->IsDoutPixelMode && L->IsDoutPixelMode()) got = YDPX_PIXEL_RGB;
+    have = ydpx__pixel_have(dev);
+    if ((have & YDPX_FEAT_PIXEL_B) && L->IsDoutPixelModeB()) got = YDPX_PIXEL_B;
+    else if ((have & YDPX_FEAT_PIXEL_GB) && L->IsDoutPixelModeGB()) got = YDPX_PIXEL_GB;
+    else if ((have & YDPX_FEAT_PIXEL) && L->IsDoutPixelMode()) got = YDPX_PIXEL_RGB;
     return ydpx__cfg_leave(dev, &old, YDPX_CFG_PIXEL, (uint32_t)mode, got, "Pixel Mode");
 }
 

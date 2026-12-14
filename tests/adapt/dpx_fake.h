@@ -67,6 +67,8 @@ typedef struct ydpxfake {
     int      selected;       /* the user's devsel (libdpx's dpxUsrDevsel)     */
     int      sys_sel;        /* dpxSysDevsel: -2 after a failed select         */
     unsigned select_errors;  /* the lines libdpx would print to stderr         */
+    unsigned pixel_b_refused;   /* Pixel Mode B calls with no DATAPixx3       */
+    unsigned pixel_undocumented;   /* RGB or GB calls libdpx.h does not document */
     unsigned serial_oob;     /* DPxGetSerialNumber() read outside the table    */
     uint32_t din_torn;       /* bytes of a record being written: the write
                               * address read back is inside it                */
@@ -488,15 +490,42 @@ YDPXFAKE_API void DPxSetDoutSched(unsigned onset, unsigned rate, int units, unsi
 }
 YDPXFAKE_API void DPxStartDoutSched(void) { ydpxfake_g.calls++; ydpxfake_g.c_sched_start = 1; }
 YDPXFAKE_API void DPxStopDoutSched(void) { ydpxfake_g.calls++; ydpxfake_g.c_sched_start = 0; }
-YDPXFAKE_API void DPxEnableDoutPixelMode(void) { ydpxfake_g.calls++; ydpxfake_g.c_pixel |= 1; }
-YDPXFAKE_API void DPxDisableDoutPixelMode(void) { ydpxfake_g.calls++; ydpxfake_g.c_pixel &= ~1; }
-YDPXFAKE_API int DPxIsDoutPixelMode(void) { ydpxfake_g.calls++; return ydpxfake_g.c_pixel & 1; }
-YDPXFAKE_API void DPxEnableDoutPixelModeGB(void) { ydpxfake_g.calls++; ydpxfake_g.c_pixel |= 2; }
-YDPXFAKE_API void DPxDisableDoutPixelModeGB(void) { ydpxfake_g.calls++; ydpxfake_g.c_pixel &= ~2; }
-YDPXFAKE_API int DPxIsDoutPixelModeGB(void) { ydpxfake_g.calls++; return (ydpxfake_g.c_pixel >> 1) & 1; }
-YDPXFAKE_API void DPxEnableDoutPixelModeB(void) { ydpxfake_g.calls++; ydpxfake_g.c_pixel |= 4; }
-YDPXFAKE_API void DPxDisableDoutPixelModeB(void) { ydpxfake_g.calls++; ydpxfake_g.c_pixel &= ~4; }
-YDPXFAKE_API int DPxIsDoutPixelModeB(void) { ydpxfake_g.calls++; return (ydpxfake_g.c_pixel >> 2) & 1; }
+/* libdpx does not refuse these on any device (no devsel of their own);
+ * a call where libdpx.h does not document the mode (VIEWPixx rev < 31 for
+ * RGB, < 48 for GB, a device without video and DOUT) is counted, so the
+ * tests see that the header keeps to the table. */
+static void ydpxfake__pixel_doc(int gb) {
+    ydpxfake* f = &ydpxfake_g;
+    int m = ydpxfake__sel_model();
+    f->calls++;
+    if (m == 6 || m == 7 || m == 8 || m == 0 || (m == 4 && f->fw[4] < (gb ? 48u : 31u))) f->pixel_undocumented++;
+}
+YDPXFAKE_API void DPxEnableDoutPixelMode(void) { ydpxfake__pixel_doc(0); ydpxfake_g.c_pixel |= 1; }
+YDPXFAKE_API void DPxDisableDoutPixelMode(void) { ydpxfake__pixel_doc(0); ydpxfake_g.c_pixel &= ~1; }
+YDPXFAKE_API int DPxIsDoutPixelMode(void) { ydpxfake__pixel_doc(0); return ydpxfake_g.c_pixel & 1; }
+YDPXFAKE_API void DPxEnableDoutPixelModeGB(void) { ydpxfake__pixel_doc(1); ydpxfake_g.c_pixel |= 2; }
+YDPXFAKE_API void DPxDisableDoutPixelModeGB(void) { ydpxfake__pixel_doc(1); ydpxfake_g.c_pixel &= ~2; }
+YDPXFAKE_API int DPxIsDoutPixelModeGB(void) { ydpxfake__pixel_doc(1); return (ydpxfake_g.c_pixel >> 1) & 1; }
+/* libdpx 2024-10-23 (disassembled): the Pixel Mode B functions select the
+ * DATAPixx3 themselves (devsel 30), whatever the user selected; without
+ * one they print "Invalid device for current operation", set -1012 and
+ * leave the system selection at -2. */
+static int ydpxfake__dp3(void) {
+    ydpxfake* f = &ydpxfake_g;
+    f->calls++;
+    if (ydpxfake__present(30)) {
+        f->sys_sel = 30;
+        return 1;
+    }
+    f->select_errors++;
+    f->error = -1012;
+    f->sys_sel = -2;
+    f->pixel_b_refused++;
+    return 0;
+}
+YDPXFAKE_API void DPxEnableDoutPixelModeB(void) { if (ydpxfake__dp3()) ydpxfake_g.c_pixel |= 4; }
+YDPXFAKE_API void DPxDisableDoutPixelModeB(void) { if (ydpxfake__dp3()) ydpxfake_g.c_pixel &= ~4; }
+YDPXFAKE_API int DPxIsDoutPixelModeB(void) { return ydpxfake__dp3() ? (ydpxfake_g.c_pixel >> 2) & 1 : 0; }
 YDPXFAKE_API void DPxSetVidPsyncRasterLine(int line) { ydpxfake_g.calls++; ydpxfake_g.c_psync_line = line; }
 YDPXFAKE_API int DPxGetVidPsyncRasterLine(void) { ydpxfake_g.calls++; return ydpxfake_g.c_psync_line; }
 YDPXFAKE_API void DPxEnableVidPsyncSingleLine(void) { ydpxfake_g.calls++; ydpxfake_g.c_psync_single = 1; }

@@ -454,6 +454,8 @@ def test_capability_table():
     ans, why = dpx.cap(i, dpx.FEAT_PIXEL_B)
     assert ans == "yes" and "27" in why
     assert dpx.cap(i, "PIXEL")[0] == "try"
+    ans, why = dpx.cap({"model": "VIEWPIXX", "firmware": 60}, "PIXEL_B")   # 0.1.2: libdpx selects a DATAPixx3
+    assert ans == "no" and "DATAPixx3 only" in why
     assert dpx.cap(i, "SEQ")[0] == "no"   # no PROPixx
     i.update(has=dpx.HAS_PROPIXX, ppx_firmware=5)
     assert dpx.cap(i, "SEQ")[0] == "no"

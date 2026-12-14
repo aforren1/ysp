@@ -906,7 +906,7 @@ returns the header's.
 `ysp-eye` is 0.2.0, the header's (2026-12-13; `info()["serial"]`).
 `ysp_eye('version')` returns 1.1.0 (`info.serial`), and its second
 output is the version of `ysp/eye.h`.
-`ysp-dpx` 0.1.1 is `ysp/dpx.h` v0.1.1 (2026-12-13). `ysp_dpx('version')`
+`ysp-dpx` 0.1.2 is `ysp/dpx.h` v0.1.2 (2026-12-13: Pixel Mode on each device; 0.1.1 the M16 words). `ysp_dpx('version')`
 returns 1.0.0, and its second output is the version of the header.
 
 `ysp-vis` is 0.21.0.1 (2026-12-13: `ysp/gfx.h` 0.23.1, M16 (`mono_pp`) on an

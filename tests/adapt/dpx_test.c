@@ -196,7 +196,8 @@ static void test_caps(void) {
     CHECK_I(ydpx_cap(&id, YDPX_FEAT_PIXEL_GB, NULL), YDPX_CAP_NO);
     id.firmware = 48;
     CHECK_I(ydpx_cap(&id, YDPX_FEAT_PIXEL_GB, NULL), YDPX_CAP_YES);
-    CHECK_I(ydpx_cap(&id, YDPX_FEAT_PIXEL_B, NULL), YDPX_CAP_TRY);
+    CHECK_I(ydpx_cap(&id, YDPX_FEAT_PIXEL_B, &why), YDPX_CAP_NO);   /* libdpx selects a DATAPixx3 */
+    CHECK(why && strstr(why, "DATAPixx3 only"));
     id.model = YDPX_MODEL_DATAPIXX3;
     id.firmware = 26;
     CHECK_I(ydpx_cap(&id, YDPX_FEAT_PIXEL_B, NULL), YDPX_CAP_NO);
@@ -214,8 +215,14 @@ static void test_caps(void) {
     id.model = YDPX_MODEL_DATAPIXX;   /* video in and DOUT: TRY, as the others */
     CHECK_I(ydpx_cap(&id, YDPX_FEAT_PIXEL, NULL), YDPX_CAP_TRY);
     id.model = YDPX_MODEL_DATAPIXX2;
-    CHECK_I(ydpx_cap(&id, YDPX_FEAT_PIXEL, NULL), ydpx_cap(&id, YDPX_FEAT_PIXEL_B, NULL));
+    CHECK_I(ydpx_cap(&id, YDPX_FEAT_PIXEL, NULL), YDPX_CAP_TRY);
+    CHECK_I(ydpx_cap(&id, YDPX_FEAT_PIXEL_B, NULL), YDPX_CAP_NO);
     CHECK_I(ydpx_cap(&id, YDPX_FEAT_PIXEL_GB, NULL), YDPX_CAP_TRY);
+    id.model = YDPX_MODEL_PROPIXX_CTRL;
+    CHECK_I(ydpx_cap(&id, YDPX_FEAT_PIXEL_B, NULL), YDPX_CAP_NO);
+    CHECK_I(ydpx_cap(&id, YDPX_FEAT_PIXEL_GB, NULL), YDPX_CAP_TRY);
+    id.model = YDPX_MODEL_DATAPIXX;
+    CHECK_I(ydpx_cap(&id, YDPX_FEAT_PIXEL_B, NULL), YDPX_CAP_NO);
     id.model = YDPX_MODEL_PROPIXX;
     CHECK_I(ydpx_cap(&id, YDPX_FEAT_PIXEL_B, NULL), YDPX_CAP_NO);
     id.model = YDPX_MODEL_TRACKPIXX;
@@ -1207,6 +1214,7 @@ static void test_config(void) {
     ydpx_close(&g_dev);
     fake_setup();
     g_lib.EnableDoutPixelModeGB = NULL;
+    g_lib.DisableDoutPixelModeGB = NULL;   /* a group with one missing is not called at all */
     g_lib.GetVidVActive = NULL;
     g_lib.ready = 0;
     ydpx__lock_free(ydpx__lmx(&g_lib));
@@ -1638,6 +1646,76 @@ static void test_glue(void) {
     CHECK_I(ydpx_role(NULL, "x"), 0);
 }
 
+/* --- Pixel Mode on each I/O device ---------------------------------------------------------- */
+
+/* libdpx's Pixel Mode B functions select the DATAPixx3 themselves, so on a
+ * device without one they fail with -1012 (the fake models it). Off, and
+ * each mode, on each kind of I/O device alone: no B call where there is
+ * no DATAPixx3, and no call of a mode the device lacks. */
+static void test_pixel_models(void) {
+    static const struct { int model; unsigned fw; int rgb, gb, b; } k[] = {
+        { YDPX_MODEL_DATAPIXX, 20, YDPX_OK, YDPX_OK, YDPX_ERR_UNSUPPORTED },
+        { YDPX_MODEL_DATAPIXX2, 20, YDPX_OK, YDPX_OK, YDPX_ERR_UNSUPPORTED },
+        { YDPX_MODEL_DATAPIXX3, 30, YDPX_OK, YDPX_OK, YDPX_OK },
+        { YDPX_MODEL_DATAPIXX3, 26, YDPX_OK, YDPX_OK, YDPX_ERR_UNSUPPORTED },
+        { YDPX_MODEL_VIEWPIXX, 30, YDPX_ERR_UNSUPPORTED, YDPX_ERR_UNSUPPORTED, YDPX_ERR_UNSUPPORTED },
+        { YDPX_MODEL_VIEWPIXX, 40, YDPX_OK, YDPX_ERR_UNSUPPORTED, YDPX_ERR_UNSUPPORTED },
+        { YDPX_MODEL_VIEWPIXX, 50, YDPX_OK, YDPX_OK, YDPX_ERR_UNSUPPORTED },
+        { YDPX_MODEL_PROPIXX_CTRL, 20, YDPX_OK, YDPX_OK, YDPX_ERR_UNSUPPORTED },
+    };
+    ydpxfake* f = ydpxfake_ctl();
+    ydpx_desc d;
+    size_t i;
+    ring_open();
+    for (i = 0; i < sizeof k / sizeof k[0]; i++) {
+        int line_fail = g_failures;
+        fake_setup();
+        f->models = 1u << k[i].model;
+        if (k[i].model == YDPX_MODEL_PROPIXX_CTRL) f->models |= 1u << YDPX_MODEL_PROPIXX;
+        f->fw[k[i].model] = k[i].fw;
+        d = base_desc();
+        CHECK(ydpx_open(&g_dev, &d));
+        CHECK_I(ydpx_pixel_mode(&g_dev, YDPX_PIXEL_OFF), YDPX_OK);
+        CHECK_I(ydpx_pixel_mode(&g_dev, YDPX_PIXEL_RGB), k[i].rgb);
+        if (k[i].rgb == YDPX_OK) CHECK_I(f->d_pixel, 1);
+        CHECK_I(ydpx_pixel_mode(&g_dev, YDPX_PIXEL_GB), k[i].gb);
+        if (k[i].gb == YDPX_OK) CHECK_I(f->d_pixel, 2);
+        CHECK_I(ydpx_pixel_mode(&g_dev, YDPX_PIXEL_B), k[i].b);
+        if (k[i].b == YDPX_OK) CHECK_I(f->d_pixel, 4);
+        CHECK_I(ydpx_pixel_mode(&g_dev, YDPX_PIXEL_OFF), YDPX_OK);
+        CHECK_I(f->d_pixel, 0);
+        /* a reconnect writes the stored off again, on the same variants */
+        f->present = 0;
+        run(&g_dev, 3000000000LL);
+        CHECK_I(ydpx_state(&g_dev), YDPX_LOST);
+        f->present = 1;
+        run(&g_dev, 2000000000LL);
+        CHECK_I(ydpx_state(&g_dev), YDPX_RUNNING);
+        CHECK_I(f->pixel_b_refused, 0);
+        CHECK_I(f->pixel_undocumented, 0);
+        CHECK_I(f->select_errors, 0);
+        ydpx_close(&g_dev);
+        if (g_failures != line_fail) fprintf(stderr, "dpx_test: Pixel Mode on %s rev %u\n", ydpx_model_name(k[i].model), k[i].fw);
+    }
+    /* a DATAPixx3 with B left in its register by another program: off clears it */
+    fake_setup();
+    d = base_desc();
+    CHECK(ydpx_open(&g_dev, &d));
+    f->c_pixel = f->d_pixel = 4;
+    CHECK_I(ydpx_pixel_mode(&g_dev, YDPX_PIXEL_OFF), YDPX_OK);
+    CHECK_I(f->d_pixel, 0);
+    ydpx_close(&g_dev);
+    /* the fake's rule itself: a B call with no DATAPixx3 is libdpx's -1012 */
+    fake_setup();
+    f->models = 1u << YDPX_MODEL_VIEWPIXX;
+    CHECK_I(g_lib.Open(), 0);
+    g_lib.DisableDoutPixelModeB();
+    CHECK_I(g_lib.GetError(), -1012);
+    CHECK_I(f->pixel_b_refused, 1);
+    g_lib.Close();
+    printf("  Pixel Mode on each I/O device: ok\n");
+}
+
 int main(void) {
     test_names();
     test_caps();
@@ -1652,6 +1730,7 @@ int main(void) {
     test_config();
     test_lifecycle();
     test_select();
+    test_pixel_models();
     test_thread();
     test_thread_outputs();
     test_glue();
