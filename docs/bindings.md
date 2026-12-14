@@ -117,7 +117,7 @@ quality of both. Feeding an event allocates nothing.
 
 This section is reference and explanation. `ysp-eye` and the MEX function
 `ysp_eye` wrap [ysp/eye.h](../include/ysp/eye.h) v0.2.0: EyeLink, Pupil
-Labs Neon and Pupil Labs Core on the ysp_rt clock. Both include
+Labs Neon, Pupil Labs Core and the mouse emulation on the ysp_rt clock. Both include
 `bindings/python/ysp_eye/ysp_eye_bind.h` (the event queue, the open with
 its buffers, and the controls of the fake libeyelink_core) and compile the
 fake from `tests/adapt/eye_fake_eyelink.h`, so the tests run on CI without
@@ -132,6 +132,7 @@ the EyeLink Developers Kit, as `ysp.device.Sim` does for boxes. Calls:
 | `samples()` drains the stream into a dict of `array.array` columns (`t` `'d'`, `t_ns` and `dev_ns` `'q'`, gaze `'f'`, `seq` `'I'`, `flags` `'H'`); MEX gives a struct of columns, n x 2 for the two eyes | No run-time dependency: only `ysp-rdk` needs NumPy, because its result is an array of millions of dots. `numpy.asarray(cols["x_left"])` is a view through the buffer protocol, with no copy. A list of structseqs would cost an object per sample (2000 a second) |
 | Events in the shared layout (`Event`, the 16 fields of [The input event](#the-input-event)) | `ysp.response` scores fixations and saccades with no import; `ysp.dataset` writes them as rows. `gaze_events=True` adds one `EYE_GAZE` event per sample, for a host that wants one queue |
 | Calibration is a poll loop that the caller drives: `cal_start`, then `cal_poll` each frame; the caller draws the target; at `CAL_RESULT`, `cal_accept` keeps and `cal_stop` discards | The header's design (docs/eye.md). A callback would need the reader to call into the interpreter. The tracker decides when a target is done; the binding only reports it |
+| The mouse emulation: backend `"mouse"`, its knobs as one `mouse=` dict (MEX: a `mouse` struct) with the C field names, times in seconds without `_ns`; the feed is `mouse_feed(x, y, t=None, blink=False, lost=False)` (MEX: `'mouse_feed', h, x, y, t, 'blink'`) and raises on every error code | The knobs belong to one backend, so one argument keeps the other backends' keywords clean; an unknown knob is refused like an unknown keyword. The feed raises on `ERR_FULL` as `mark()` does: under the GIL no second feeder exists (no `ERR_BUSY`), and the reader drains the ring every `poll` (500 us), so a full ring means a stalled reader |
 | `mark(text, t)` stamps at `t`, also after the fact; `command`, `record_*`, `file_*` take a timeout in seconds; timeout 0 queues and returns `None` (`[]`) | The header's request slot. A queued request reports only through `stats()["last_result"]`, `record_state` and `cal_poll`, as in C |
 | No share table yet; the plan is below | A C consumer gains freshness, not cost; the consumer side is in `ysp-vis` |
 | The binding starts no threads. The reader never takes the GIL and never calls into MATLAB or Octave: the sink copies events into a C ring (a priority-inheritance mutex, because the reader may run SCHED_FIFO), samples go to the header's stream ring, the newest sample to its seqlock slot. Results come back by polling only | The rule of every binding here. Every wait releases the GIL. `wait()` and `wait_running()` wait in 50 ms slices, so Ctrl+C and a `close()` on another thread end them. A request (`command`, `record_*`, `file_*`) cannot be cut short, because the header's request slot has no abort: Ctrl+C acts after it, and `close()` waits for it up to its timeout |
@@ -903,9 +904,11 @@ v0.8.1), and `ysp-audio` is 0.7.2, the header's. The adaptive MEX
 functions and `ysp_color` have no number of their own: `'version'`
 returns the header's.
 
-`ysp-eye` is 0.2.0, the header's (2026-12-13; `info()["serial"]`).
-`ysp_eye('version')` returns 1.1.0 (`info.serial`), and its second
-output is the version of `ysp/eye.h`.
+`ysp-eye` is 0.2.0, the header's (2026-12-13; `info()["serial"]`, the
+mouse emulation's `"mouse"` backend, `mouse=` and `mouse_feed()`).
+`ysp_eye('version')` returns 1.1.0 (`info.serial`, the open fields
+`serial` and `mouse`, and `'mouse_feed'`), and its second output is the
+version of `ysp/eye.h`.
 `ysp-dpx` 0.1.2 is `ysp/dpx.h` v0.1.2 (2026-12-13: Pixel Mode on each device; 0.1.1 the M16 words). `ysp_dpx('version')`
 returns 1.0.0, and its second output is the version of the header.
 

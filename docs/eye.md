@@ -1,11 +1,12 @@
 # ysp/eye.h
 
-Status: v0.1.0, 2026-12-13. One header for eye trackers, with three
-backends: SR Research EyeLink, Pupil Labs Neon and Pupil Labs Core. This
-is step 6 of `docs/devices_spec.md` section 14.2 (rank 4 of section
-14.1). The header's manual is the reference. This page has the how-to
-guides, the backend contract, the decisions, the Pupil Labs protocols,
-the library's measured behavior and the results.
+Status: v0.2.0, 2026-12-13. One header for eye trackers, with four
+backends: SR Research EyeLink, Pupil Labs Neon, Pupil Labs Core, and a
+mouse emulation that needs no device (v0.2.0). This is step 6 of
+`docs/devices_spec.md` section 14.2 (rank 4 of section 14.1). The
+header's manual is the reference. This page has the how-to guides, the
+backend contract, the decisions, the mouse emulation, the Pupil Labs
+protocols, the library's measured behavior and the results.
 
 No tracker was attached. Every EyeLink number below comes from a fake
 libeyelink_core or from the real library's simulation mode. Every Pupil
@@ -172,16 +173,61 @@ For a tracker whose gaze is not in display pixels (a scene camera), set
 homography to the display surface. It runs on the reader thread for each
 valid point and each calibration target.
 
+## How-to: run a program without a tracker
+
+The mouse emulation gives the program a tracker that follows a position
+you feed. Samples, events, the clock fits, marks, recording and the
+calibration all work, so the program does not change when the real
+tracker comes back.
+
+1. Open with `YEYE_BACKEND_MOUSE` and the display's size:
+
+   ```c
+   yeye_mouse_desc m = { 0 };      /* every realism knob off */
+   m.offset_x = 30;                /* a gaze error for the calibration to find */
+   d.backend = YEYE_BACKEND_MOUSE;
+   d.screen_w = 1920; d.screen_h = 1080;
+   d.mouse = &m;                   /* copied at open */
+   ```
+
+2. Feed each mouse position with its time. With ysp/screen.h:
+
+   ```c
+   if (yscr_event_input(&scr, &ev, &in) && in.kind == YIN_KIND_MOUSE &&
+       in.type == YIN_SAMPLE && in.control == YIN_AXIS_POSITION)
+       yeye_mouse_feed(&eye, in.x, in.y, in.t, 0);
+   ```
+
+   For a blink, feed `YEYE_FEED_BLINK` (x and y may be NaN) until the
+   eyes open again; `YEYE_FEED_LOST` is out of view.
+
+3. Run the program as for a tracker. The calibration's targets are where
+   the frame loop draws them; the procedure accepts a target when you
+   call `yeye_cal_accept()`, so the fixation test of the calibration
+   how-to works with the mouse on the target.
+
+On any other backend `yeye_mouse_feed()` returns `YEYE_ERR_NA` and does
+nothing, so a program may feed the mouse always. `examples/eye/mouse_gaze.c`
+is a whole program: a window, the feed, a calibration and a gaze dot
+(`eye_mouse_gaze --sim` runs it headless).
+
 ## The backend contract
 
 A backend is a table of functions, `yeye__backend`, and a block of
 `YEYE_BACKEND_BYTES` (262144) bytes in the instance, `e->bmem`, for its
-state. A new backend adds no field to a public struct. Its internal names
-start with `yeye__<tag>_` (EyeLink: `yeye__el_`; Pupil Labs: `yeye__pl_`
-for the protocols, `yeye__plb_` for the backend functions). To add one,
-add a table beside `yeye__eyelink`, `yeye__pupil_neon` and
-`yeye__pupil_core`, and check the state's size at compile time, as
-`yeye__el_fits` and `yeye__pl_fits` do.
+state. A new backend adds no field to a public struct, with two
+exceptions, both v0.2.0: a pointer to its own options struct, last in
+`yeye_desc` (`desc.mouse`), because knobs for one backend do not belong
+in every caller's desc; and the feed's claim and gate, last in
+`yeye_tracker` after `bmem` (`feed_claim`, `feed_gate`), because a
+feeder on another thread must know whose state `bmem` holds before it
+touches it (see "The mouse emulation"). Its internal names start with `yeye__<tag>_`
+(EyeLink: `yeye__el_`; Pupil Labs: `yeye__pl_` for the protocols,
+`yeye__plb_` for the backend functions; the mouse emulation: `yeye__mb_`).
+To add one, add a table beside `yeye__eyelink`, `yeye__pupil_neon`,
+`yeye__pupil_core` and `yeye__mouse`, and check the state's size at
+compile time, as `yeye__el_fits`, `yeye__pl_fits` and `yeye__mb_fits`
+do.
 
 All times are int64 ns. A device time (`dev_ns`) is the device's own
 clock in ns, unwrapped and never decreasing for samples: EyeLink's ms
@@ -273,6 +319,91 @@ helper with its scheduling guard.
 | The expected unit (v0.2.0, 2026-12-14) | `desc.serial`, copied at open (at most 63 characters). The core compares it with `info.serial` after every connect, before the state goes to RUNNING. Another unit: the backend disconnects and the state goes to FAILED (`YEYE_WHY_WRONG_DEVICE`), the error names both serials; no retry. A connect, first or later, that reports no serial is FAILED too, for the rest of the session: no proof of the unit counts as another unit. At FAILED, `yeye_info` is the unit that answered (`info.serial` as reported, `""` for none), so it agrees with the error. Refused at open on EyeLink and Core. A module serial of 64 characters or more is dropped, not cut, with a TEXT record "serial" | A check after RUNNING (rigfile.h 0.7.0's `yrig_eye_check()`, removed) ran once: after a LOST, a reconnect to another phone at the address went to RUNNING and its samples reached the sink, the stream and the ring. In the core, no sample of another unit is read. FAILED, not a retry: a phone at the address does not become the expected one, and every retry would start its streams again; EyeLink's wrong link version and ysp/dpx.h's other device are FAILED too. A serial cut at 63 characters could match a prefix of another unit's. A status without the Hardware component (a phone with no glasses module, or an app that changed its JSON) cannot show that the expected unit is there, and the experiment asked for that unit. `yeye_info` kept the last good unit before, which disagreed with the error |
 
 | Core message size | 192 KB; a larger message is skipped and counted (`dropped`) | A blink carries its pupil history: 15 KB for the mock's 40 data (half of them 3D). Real data and plugins' messages may be larger (a device run checks). The state must fit the 256 KB backend block with the other buffers |
+
+## The mouse emulation
+
+`YEYE_BACKEND_MOUSE` (v0.2.0) is a tracker without a device: the caller
+feeds a position, and the backend makes everything a tracker gives from
+it. The header's MOUSE section is the reference. The goal: a program
+written against `ysp/eye.h` runs unchanged on it, for development
+without a tracker, for the CI runs of an experiment, and for the
+analysis code's tests (the knobs make data with known errors).
+
+| Question | Decision | Why |
+|---|---|---|
+| Where the position comes from | A public function, `yeye_mouse_feed(e, x, y, t_ns, flags)`; the caller reads the mouse | The header stays free of dependencies (no SDL, no OS mouse API), and a script or a recorded trace feeds the same way as a mouse |
+| Between feeds | Each sample holds the newest feed at or before its time (sample and hold) | Interpolation needs the next feed, so it adds a feed period of delay, and it invents positions that the mouse never had |
+| A late feed | It moves the next sample, not the one already sent | A sample that left is in the stream and the sink; the `latency_ns` knob gives late feeds time to reach their own sample |
+| A feed time after now | Taken as now | Feeds go in order, so one future time would hold back every later feed |
+| A feed time before the previous feed's | Taken as the previous feed's time, under the claim | The pending feeds stay in time order, so feeds in one sample period collapse and the bound below holds. The samples are the same either way: the later feed wins at the earlier one's sample. Without the clamp, times that alternate by 400 ms (1 s latency, 2 kHz, 8 kHz feeds) refuse feeds (mutant `mouse-33`) |
+| The latency's warm-up | At a connect, the sample grid starts `latency_ns` before the connect; those samples have no eye | The first samples are due at once, so a recording started at the connect sees samples, not silence. Before, a latency above `silent_ns` made such a recording LOST (`YEYE_WHY_SILENT`). The samples say "no eye" because there was no tracker yet. With 500 ms latency and `silent_ns` 300 ms: RUNNING for 2 s, recording on, 500 samples without an eye, then every sample valid |
+| When feeds stop | The last position holds; before the first feed no eye is valid | A still mouse is a fixation, not a lost eye. Samples flow from RUNNING, so a program sees the rate at once |
+| Units | Display pixels in, `YEYE_UNITS_SCREEN_PX` out; `ppd` (36 px per degree: a 53 cm wide 1920 px display at 57 cm) for the degrees | The mouse is in display pixels, as EyeLink's gaze is with `desc.screen_w` set |
+| Thread safety | Any thread feeds; one at a time takes a claim (an atomic exchange), else `YEYE_ERR_BUSY` after 64 tries. Feeds go into a shared ring of 1024; at each step the reader takes them all into its own pending list, one entry per sample period: a feed in the same period as the newest entry replaces it (`YEYE_ERR_FULL` when the shared ring is full, counted, one TEXT record "feed" a second at most) | The feed must never block a frame thread or an input thread. Two feeders, about 2 kHz each, for 8 s: 31,700 feeds, none BUSY, no torn position (under ThreadSanitizer, which runs slower: 3 BUSY of 31,500) |
+| How many feeds wait | The bound: a feed is refused only when more than 1024 feeds arrive between two reader steps, whatever the knobs. The pending list holds 4096 sample periods; `latency_ns` x `rate_hz` is at most 2000 (1 s at 2 kHz), so it fills only when a step is more than about 1 s late at 2 kHz, and then the rest wait in the shared ring. The bound holds while RUNNING. In OPENING and LOST the reader takes no feeds: 1024 wait, later ones are refused, and the connect takes the newest that waited as the position. A LOST between tries (backing off to 8 s) can refuse feeds, and the position after the reconnect is then the last one accepted until the next feed | A ring of feeds must hold a latency's worth of feeds: 1 s at 8 kHz feeds is 8000. The first version did that with 1024 and refused 3,904 of 8,000 feeds (the review's count). Feeds in one period collapse exactly as sample and hold shows them. Now: 1 s, 2 kHz, a feed every 125 us for 3 s, a step every 500 us: none of 24,001 refused, each of the 6,003 valid samples at the newest feed at or before its time |
+| A feed during a close or a reopen | The feed takes `e->feed_claim` first, then reads `e->feed_gate` (0 closed, 1 open as MOUSE, 2 open as a backend without a feed) and reads nothing else of the instance before it. The core opens the gate when the open is complete. The unload shuts the gate, then takes the claim (spinning, then 50 us naps) and gives it back. `yeye_open()` shuts the gate and clears the instance up to the two fields; it never writes the claim | Why this is sufficient: the claim's exchanges are atomic read-modify-writes on one variable, so they are in one total order. A feed that holds the claim and saw the gate at 1 is done with `bmem` before the unload gets the claim; a feed that gets the claim after the unload sees 0 (acquire on the claim, release on the gate). The gate is never 1 under another backend, because the core sets it from the backend and every close or failed open shuts it. The first version checked its flag in `bmem` before the claim and the unload did not wait: a feed parked in `desc.now` across a close and a reopen wrote head 701 into the new instance (50 of 61 samples at 0, 0, and a false saccade; the review's run). Now the same park makes the close wait (51.0 ms for a feed released after 50 ms); the reopened MOUSE instance starts empty and shows only its own feed, and a reopened EyeLink instance's `bmem` is unchanged by a feed (`YEYE_ERR_NA`). The second version's open took the claim with a 7 ms time-out and then cleared it anyway: with the claim held, a second feeder got in at once (the re-check's run). Now an open never writes the claim; with the claim held across an open, a second feed is `YEYE_ERR_BUSY` until the holder gives it back. The close waits for a feed in progress without a limit: a `desc.now` that blocks on the closing thread deadlocks the close |
+| Blink and loss | `YEYE_FEED_BLINK` (a blink: BLINK events and no gaze) and `YEYE_FEED_LOST` (no gaze, no event); a button maps to either | A real tracker tells them apart (EyeLink's blink against a lost pupil), and analysis code must handle both |
+| Realism knobs | All off at 0: Gaussian noise per axis and eye, a gaze offset, dropout (a whole sample), a delivery latency, a device clock with an offset and a drift | Off by default, so the emulation is exact for tests; each knob is a property of a real tracker that a program or an analysis must tolerate |
+| The device clock | dev = t + offset + (t - t_open) x drift; `probe()` reads it at once, a BRACKET pair as wide as two clock reads | The core's BRACKET fit then runs as for a tracker. With +100 ppm and an offset of -900 s the map is within 0.5 ns after 10 s (Results) |
+| Events | I-VT on the eye without noise or dropout: the speed over 20 ms of samples, a saccade at 30 deg/s or more, a fixation below it; an event starts at its first sample and ends at its last | A detector on the noisy gaze makes events from noise (5 px SD crosses 30 deg/s often; mutant `mouse-25`). A 125 Hz mouse steps every 8 ms: over 1 sample a slow drag reads 1600 px/s in steps and 0 between, over 20 ms within 20 % of its speed. Threshold and window are knobs |
+| The limit of the velocity window | Feeds farther apart than `vel_window_ns` split a slow drag into saccades: each step reads as step / window. Set `vel_window_ns` to at least the feed interval (100 ms, the maximum, covers 10 Hz feeds) | Measured: 30 Hz feeds of 25 px (20.8 deg/s at 36 px per degree): 59 saccades in 2 s with the 20 ms window, none with 100 ms. Not done: a speed across the last two distinct feeds. It would read a scripted step after stillness as slow and miss the saccade, and a script's step is what an analysis test feeds |
+| A reconnect | The held position and the shared ring are kept; the pending feeds fold into the held position; the sample grid starts again at the connect (minus the latency), after the last sample sent; events open at the disconnect end, at their last sample, before the first new sample | The device time never goes back, and no sample is made for the gap. A fixation open at a disconnect gets its RELEASE, as a sample without an eye would end it (mutant `mouse-38`) |
+| Calibration | Nine targets on the middle 88 % by 83 % of the display, accepted only on `yeye_cal_accept()`; a target's gaze is the mean raw gaze of the samples in the 100 ms up to the accept (when the reader takes it, within `poll_ns` of the call): the samples sent, then those the latency holds back, made from the feeds with the offset, noise and dropout the samples get (the noise from a stream of its own); the model is one offset (CALIBRATE: the mean of gaze minus target); poor at 1.0 degree mean or 1.5 maximum | The caller's accept is the program's own fixation test, as for EyeLink. 100 ms is 100 samples at 1 kHz and shorter than any sensible hold. Under a latency the samples sent show where the mouse was before it reached the target: with 300 ms the first version measured a 17.26 degree mean and a -98.6 px offset (the review's run); now 0 error and OFFSET 36.0. Its own noise stream leaves the samples' noise as the seed made it. The offset model removes the offset knob exactly and leaves the noise in the errors, so the result reflects the knobs. The thresholds are this backend's own rule, close to EyeLink's FAIR/POOR boundary as commonly cited, not checked against SR Research's manual |
+| Drift check | One target at the given point; its offset replaces the correction when kept | As EyeLink's drift correction: a one-point offset |
+| Marks | Accepted at once; the MARK record has the device time of `t_ns` (`YEYE_MARK_DEVTIME`) | As the Pupil backends: the device's own time of the event |
+| Recording | A state only; samples flow either way | There is no file to record into. Programs that wait for RECORD_ON still run |
+| Commands | Accepted, logged, and ignored; the reply says "ignored by the mouse emulation" | A program's tracker set-up (EyeLink commands) then runs unchanged. `YEYE_ERR_NA` would end such programs at their first command |
+| The tracker's file | `YEYE_ERR_NA` (the backend has no `file` entry) | No file exists. Pretending to receive a file would give a program a file that is not data |
+| Keys | `yeye_cal_key()` is queued and ignored | The emulation has no operator screen |
+| Timing tier | `YIN_TIER_SIM` | The times are exact by construction, not measured from a device |
+| Real-time safety | No thread of its own, no allocation, no lock; the feed is a few stores; the reader's step generates the samples that are due | The reader's cost at 1 kHz is 0.14 % of a core in its steps (Measurements) |
+| Not EyeLink's dummy mode | A different thing | `desc.dummy` opens the library's simulation, which sends no samples, answers no time probes and has no calibration; the emulation has all of them |
+
+### The feed gate
+
+A function that another thread calls into a backend's state, as
+`yeye_mouse_feed()` does, follows these rules. A second such function
+reuses the two fields; it does not add its own.
+
+1. Two fields outside `bmem`, last in `yeye_tracker`: `feed_claim` (an
+   `int32_t`, taken with an atomic exchange) and `feed_gate` (a
+   `uint32_t`). Its values: 0 closed, 1 open as MOUSE, 2 open as a
+   backend without a feed function, 3 open as WEBCAM (the eye-webcam
+   branch). A backend with a feed function has a value of its own.
+2. The caller takes the claim first (64 tries, then `YEYE_ERR_BUSY`),
+   then reads the gate. It checks only its own backend's value, and it
+   reads nothing else of the instance before the gate has that value
+   (`desc.now` too). On any other value it gives the claim back and
+   returns: `YEYE_ERR_STATE` for 0, `YEYE_ERR_NA` for any other.
+3. The core sets the gate, never the backend's load: `yeye_open()`
+   stores `yeye__gate_of(backend)` once the instance is whole, after
+   its locks are made (`yeye__lock_init`) and the load has ended. A feed
+   function may then take the core's locks.
+4. The backend's unload sets the gate to 0, then takes the claim
+   (spinning, then 50 us naps, with no time-out) and gives it back. The
+   core sets 0 after every unload, and frees the locks only after the
+   unload (the close, and an open whose reader thread did not start).
+5. `yeye_open()` sets the gate to 0 and clears the instance up to
+   `feed_claim`. It never writes the claim and does not wait for it: a
+   feeder that holds the claim reads only the gate, which stays 0 until
+   the open has made the instance whole, and a feeder that then reads
+   its value holds the claim alone, with the open's stores visible (release on the gate, acquire
+   on the claim and the gate).
+6. The handle is zeroed before its first open (static storage, calloc)
+   or was closed. Only then is the claim 0 with no feeder. An open
+   cannot tell uninitialized memory from a held claim, so it does not
+   try; on a handle that was never zeroed, feeds may return
+   `YEYE_ERR_BUSY` forever, and no state is written.
+7. The close waits for a feed in progress without a limit (rule 4). A
+   `desc.now` that blocks on the closing thread deadlocks the close.
+
+It is a gate, not a generation counter: a feed never compares two
+reads, so no count can wrap. Rule 4 makes it sufficient. The claim's
+exchanges are in one total order, so a feed that saw 1 under the claim
+is done before the unload holds the claim, and any later feed sees 0.
+Rule 3 keeps the gate at 1 under no other backend. Rule 5 adds no
+second way in: only a feeder that holds the claim reads the gate, and
+nothing but the holder clears the claim.
 
 ## The Pupil Labs protocols
 
@@ -511,6 +642,10 @@ measurements and the plan for a share table with ysp-vis are in
 - The fake libeyelink_core is compiled into both, so their tests run on
   CI with no tracker and no vendor kit. The Python tests also run the
   Neon and Core mocks of `tests/eye`.
+- The mouse emulation: backend `"mouse"`, its knobs as one `mouse=` dict
+  (MEX: a `mouse` struct; times in seconds), and `mouse_feed(x, y, t,
+  blink=, lost=)` (MEX: `'mouse_feed'`). `test_eye_mouse.py` (8 tests)
+  and a block of `test_mex_eye.m` run it.
 
 ## Results
 
@@ -542,13 +677,16 @@ fit) were checked the same day on the same machine.
 | Loader | A missing path: NOLIB with the paths tried; `libm.so.6`: SYMBOL, "has no open_eyelink_connection", the kit version named; a table with a hole names the function; a second instance refused, then allowed after close |
 | `tests/adapt/eye_sdk_test.c` (ctest `test_eye_sdk`, registered when CMake finds libeyelink_core) | Passes against libeyelink_core 2.0.0.548 in its simulation: every symbol resolved, RUNNING in 1.2 to 2.2 ms, record mode, a mark, a file, close; a manual-mode open from a SCHED_BATCH caller: the caller stays SCHED_BATCH, no other thread on SCHED_BATCH, the filter on. `--no-tracker` gives the connect time-out above |
 | `eye_sdk_test --failed-connect` (ctest `test_eye_sdk_noconnect`, 8 s) | 127.0.0.2: two tries fail, close, 2 s later the thread count is what it was before the open (1) and the process lives. Against the old code (no close after a failed open, the library unloaded at close): SIGSEGV, exit 139 |
-| Compile checks | `tests/compile/eye.c` as C99, C11 and C++17 with warnings as errors (ctest `compile_eye_c99`, `_c`, `_cxx`); `tests/compile/eyelink_abi.cpp` against the kit's headers (ctest `compile_eyelink_abi`, registered when CMake finds `core_expt.h`) |
+| Compile checks | `tests/compile/eye.c` as C99, C11 and C++17 with warnings as errors (ctest `compile_eye_c99`, `_c`, `_cxx`; v0.2.0 adds `yeye_mouse_feed` to its table and a MOUSE open with a refused rate; it also builds as C++17 with `YRT_NO_THREADS`, the `nothreads-cxx` preset's flags); `tests/compile/eyelink_abi.cpp` against the kit's headers (ctest `compile_eyelink_abi`, registered when CMake finds `core_expt.h`) |
 | `eye_check` | Without the library: exit 2 with the paths tried; `--dummy --seconds 2`: runs, no samples, exit 0 (1 with `--edf`, because the simulation receives nothing) |
 | `tests/adapt/eye_pupil_test.c` (ctest `test_eye_pupil`) | 610 checks of the Pupil decoders and writers on fixed vectors: msgpack, ZMTP framing (whole and in pieces), HTTP and chunked bodies, SDP and the SETUP URL, RTP, RTCP and the NTP eras, the six gaze formats and the eye events, Time Echo, the status JSON, Capture's `t` reply, fixation tracking, notifications, and a BRACKET fit across device time 0 (worst error 0 ns). From the review: a REP peer that answers `t` with 200 digits, then exactly 64 (refused, the socket kept), the device-time bounds (a fixation at 9e9 s with 1e12 ms, an end past 2^62, `t` of `5e9`, Neon events past the bound or ending before their start, an RTP time past it dropped), SDP levels and a missing or zero-clock `rtpmap`, a new SSRC, a receiver report's bytes, and an HTTP peer on a thread (3 requests on 1 kept connection, `Content-Length: 0` on the body-less POST, a server's `Connection: close` obeyed). Under a second |
 | The Pupil backends (ctest `test_eye_pupil_mocks`: `--quick`, 33 s; skips without uv) | `tests/eye/run_pupil_tests.py` runs the mocks and `eye_pupil_test` through the public API and compares its samples, events and MARK records with the mock's log. Core: 561 of 561 samples equal (slots, confidence, the 3D pupil of 528), the device times to the ns; fixation PRESS 8 of 8 and RELEASE 7 of 7 at their times and positions, blinks 4 of 4, all ONLINE; no PROXIMITY; the mark's annotation at the MARK record's time to the ns; record, `v`, a refused command, CALIBRATE to DONE, VALIDATE to DONE, DRIFT refused. Neon, formats 105 (UDP) and 17 (TCP): 661 of 661 samples equal, times within one RTP tick (worst 10.4 us at 90 kHz), 40 of 40 eye events (positions, the saccade's deg/s), PROXIMITY at each change of the worn flag, the mark's event at the MARK record's time. From the review: Core with `t` answered by 200 digits goes LOST (2.5 ms after the last arrival); a close 0.3 s into a connect whose every step the mock answers after 1.5 s takes 1.2 s (Core and Neon); Neon over UDP sends 5 warm-up datagrams to each server port and a receiver report on each stream, over TCP a report on channel 1; a mock that ends a session 2 s after its last request keeps it (GET_PARAMETER at 1.8 s); an eye-event stream whose SETUP fails leaves gaze RUNNING (401 samples in 2 s, `yeye_info.lib` "...; no eye events") |
 | The expected unit (`desc.serial`, 2026-12-14; `run_pupil_tests.py`, UDP and TCP, 72 s for Neon; ctest's `--quick`: UDP) | `swap`: the mock takes the serial `MOCK-MODULE-2` after 200 gaze packets and freezes 1.5 s; LOST, then the reconnect: FAILED, the error names both serials, 200 samples at LOST and 200 after FAILED, `stats.opens` 1 (the second connect never counts as open). `wrongunit`: FAILED at the first connect, 0 samples, `stats.opens` 0. `longserial`: a 70-character module serial is dropped; a `desc.serial` of its first 63 characters: FAILED, 0 samples. After FAILED, `info.serial` is the reported one: `MOCK-MODULE-2`, `MOCK-MODULE-1` and `""` (2026-12-14, 71 s). `eye_pupil_test` unit (610 checks): on Core refused at open, `""` taken, 64 characters refused and 63 taken on Neon; the status parser keeps 63 characters and drops 64 and 70. `test_eye`: on EyeLink refused at open, the library not opened |
 | The full run (`run_pupil_tests.py --official`, 100 s) | Also: the official clients decode the mocks' streams to the mocks' logs (Core: 1114 messages through pyzmq and msgpack; Neon: 50 gaze, 6 eye events, Time Echo and an event per format through `pupil-labs-realtime-api`); all six Neon formats on UDP and TCP; Core with 600 KB messages (2 skipped and counted, the rest equal) and pupil time from -1.5 s across 0 (the map straight: host minus device spread 0.19 ms); Neon and Core die and freeze on both transports; the review's Neon scenarios on both transports. The official client's own warm-up reaches the mock too (5 datagrams a port, as ysp's) |
 | Loss | A mock that dies: LOST 22 to 33 ms after the last arrival (alive() is polled every 50 ms). A mock that freezes, `silent_ns` 500 ms: LOST 519 to 534 ms after. Neon with the glasses unplugged: OPENING, and a TEXT record "connect" with "stream not available" |
+| `tests/adapt/eye_mouse_test.c` (ctest `test_eye_mouse`, 8 s) | The mouse emulation, manual mode on a test clock, then real threads. Knobs out of range refused by name; the feed's argument checks, STATE closed, NA on Core. 1000 Hz for 1 s: 1001 samples, each at T0 + k ms, the device time 5 s ahead, the held position switching at the feed's time; 300 Hz: every sample within 1 ns of k / 300 s; latency 50 ms: 501 samples by 500.5 ms, the first 50 (the warm-up, from 50 ms before the connect) without an eye, each with the position at its own time; before the first feed no eye valid; a late feed in the next sample; a feed ahead of now taken as now. Detector: a 500 px step at 300.25 ms gives FIXATION RELEASE at 300 ms (500, 500), SACCADE PRESS at 301 ms from (500, 500), RELEASE at 320 ms at (1000, 500) with 694.4 deg/s, the next FIXATION at 321 ms; 21 px in one step makes no saccade, 22 px one (the threshold is 21.6 px over 20 ms); a 200 px/s drag from a 125 Hz mouse: no saccade over 20 ms, 100 or more over 1 ms. Blink: no gaze from 201 to 400 ms, BLINK 201 to 400 ms, PROXIMITY per eye; LOST the same without BLINK; a blink that ends in a loss ends at its last blink sample. Clock: +100 ppm, offset -900 s, 30 s: every sample after 10 s within 0.5 ns of the truth, before it within 2,945 ns; fitted -99.9900 ppm (the truth -99.99000 ppm); `yeye_map_time()` within 50 ns; latency max under 1 ms. Calibration: a validation before any calibration 1.00 degree mean and max, poor (1); CALIBRATE finds the 36 px offset, errors 0, applied only when kept; the nine targets in order; a drift check 10 px off, 0.28 degree, kept; a blink at target 3 FAILED (-1); a stop ABORTED, the correction kept; noise 20 px: error 0.01 to 0.2 degree; no display size: FAILED. Marks with the device time, one held for its time; recording on and off; a command logged with its reply; 1024 feeds then FULL, logged. Noise 5 px: SD 4.85 to 5.15; dropout 10 %: 9.3 to 10.7 %; the detector unaffected; one seed repeats the run. Threads: 1000 Hz with two feeders for 8 s, 8,002 samples, no gap, no torn position, the map within 1 to 2 ns after 6 s (offset 7 s, -50 ppm), the close 0.05 to 0.5 ms while both feed, then STATE. v0.2.0's review cases: a feed parked in `desc.now` (inside its claim) across a close: the close waits for it (51.0 ms, released after 50 ms), the feed lands in the old instance; a reopen as MOUSE starts with an empty ring and 101 of 101 samples at its own feed, no saccade; a reopen as EyeLink (the fake): a feed is NA and `bmem` byte for byte unchanged, STATE after its close. 1 s latency at 2 kHz with a feed every 125 us for 3 s: none of 24,001 refused, 8,003 samples, the 6,003 after the connect each at the newest feed at or before its time. A feed timed before the previous one takes its time (the sample at 19 ms keeps the old position, the one at 20 ms the later feed); times alternating by 400 ms: none refused. Latency 500 ms with `silent_ns` 300 ms and a recording from the connect: RUNNING at all 4,000 polls, the recording on, 2,001 samples, none valid before the connect and all valid after. Calibration with 300 ms latency: 0 error, OFFSET 36.0; a drift check 10 px off: 0.28 degree; with noise 20 px and dropout 20 %: 0.01 to 0.2 degree. Two reconnects during a fixation: one FIXATION RELEASE each, before the connect; the held position (300) and a feed made while LOST (777) show from the first new sample; the device time always increases, no sample has a time in a disconnect's gap, and the only steps other than 1 ms are at the two connects; after a reconnect under 500 ms latency, 500 warm-up samples without an eye though a position is held, then all valid. A blink's first sample makes 3 items: `read()` with a cap of 3 stops after 1 and writes nothing past the cap. 30 Hz feeds at 20.8 deg/s: 59 saccades with the 20 ms window, none with 100 ms. A claim held across a close and an open: the open runs to RUNNING (1 to 2 ms) and leaves the claim held, a second feed is BUSY, and after the holder gives the claim back a feed shows. A reconnect at the time of the last sample sent: the next sample 1 ms after it |
+| `tests/fuzz/eye_mouse_fuzz.c` (ctest `eye_mouse_fuzz_seeds`) | The emulation with fuzzed knobs, feeds, clock steps, calibration, marks and recording on a test clock. Checked each step: sample numbers in order, device steps of floor or ceil of 1e9 / rate, `t` not after the clock, with no drift `t` equal to the device time's host time within 1 ns, finite valid positions, event fields. 32 seeds in ctest; CI runs 300,000 inputs under ASan and UBSan (9 s here). Here, gcc 12 -O1, ASan and UBSan, `setarch -R`: 1,000,000 inputs in 33 s, 850,202 with knobs the backend took, 87 million samples, 13 million events, no report. After the review fixes (2026-12-14, another job's `eye_test` busy on about 1.5 cores): 1,000,000 inputs in 35 to 41 s, 99.6 million samples (the warm-up adds samples), 13.8 million events, no report; 300,000 in 8.9 to 14.7 s |
+| `examples/eye/mouse_gaze.c` (`eye_mouse_gaze --sim`) | The simulated display, the tracker in manual mode, a scripted pointer: the calibration RESULT 0 with 0.00 degree error and OFFSET 30.0,-20.0, kept; after it the gaze equals the pointer (0.000 px); one 150 ms blink gives one BLINK pair; the validation 0.00 degree. About 5 s, real clock. The window mode was built, not run |
 | Fuzz (`tests/fuzz/eye_fuzz.c`) | Every parser of network bytes, 10 targets (the review added a REP peer's replies as `yeye__pl_core_request` and `_time` take them, and decoded data into backend items through `yeye__plb_take`); 160 seeds as ctest `eye_fuzz_seeds`; a bounded run under ASan and UBSan in CI (1,000,000 inputs a target). Here, gcc 12 -O1, ASan and UBSan, `setarch -R`: 2,000,000 inputs a target, 20 million in 43 s, no report; the parsers accepted 5.8 % (REP replies) to 64 % (Neon payloads) of them |
 
 ### Measurements
@@ -567,6 +705,24 @@ sink that counts:
 | Map error, 1 kHz, +50 ppm, the last 10 to 20 s of 30 s, two runs | probes every 100 ms: mean +40 and +73 us, p99 +124 and +95 us; 20 ms: mean +33 and +5, p1 +5 and -25, p99 +44 and +41; 10 ms: mean -18 and +22, p1 -52 and +5, p99 +8 and +26 |
 | Map error, the first 6 s (20 ms probes), four runs | mean +76 to +126 us, p1 -45 to +6 us, p99 +277 to +310 us, max +476 us |
 | BRACKET minus SDK, 2 kHz, the SDK estimate biased +300 us | +358 to +475 us (BRACKET's own lateness on top) |
+
+The mouse emulation (`test_eye_mouse --measure`; Release -O3; a load
+average of 1.4 to 1.8 from another job busy on one core; not a quiet machine, nothing else
+measuring), three runs each. Again after the review fixes (2026-12-14,
+gcc 12 Release -O3, another job's `eye_test` busy on about 1.5 cores, a
+load average of 1.4 to 2.2, nothing else measuring): the backend 19.0 to
+19.3 ns a sample (70.2 to 70.8 ns with noise and dropout), a whole step
+152.1 to 152.9 ns (206.2 to 207.5 ns), the reader's steps 0.11 to 0.14 %
+of a core at 1 kHz; the new step, the reader's take of feeds into its
+pending list, 17.4 ns a feed (1000 feeds 125 us apart, 1 s latency at
+2 kHz, best of 20, three runs):
+
+| What | Result |
+|---|---|
+| The backend's `read()` per sample, no knobs | 18.4 to 18.9 ns |
+| The same with noise 2 px and dropout 1 % | 69.2 to 69.4 ns (two Box-Muller deviates per sample: `log`, `sqrt`, `cos`, `sin`) |
+| A whole reader step per sample (stamp, stream ring, newest slot, PROXIMITY, the sink), one poll per sample | 155.1 to 155.3 ns; with noise and dropout 209.7 to 211.0 ns |
+| The reader at 1000 Hz, poll 500 us, 10 s (process CPU, the main thread asleep) | 0.87 to 0.90 % of one core; the reader's steps 0.13 to 0.14 %; the rest is the 2,000 wake-ups a second. 999.8 to 1000.7 Hz, latency at most 1.49 ms |
 
 ### Mutants
 
@@ -639,7 +795,53 @@ on demand. The run shared the machine with another mutant run, so the
 live kills that could come from a timing check (`pupil-18`, `21`, `34`
 to `38`) were run again alone on a quiet machine: all 7 killed (309 s).
 
+The mouse emulation, 26 mutants (`mouse`: `eye_mouse_test`, 8 s a run),
+`-j 2`: 26 killed. They cover the hold (a feed at a sample's time), the
+latency, the offset, the correction, a kept validation, the 100 ms
+measurement window, blink and loss, the velocity window and the
+threshold's units, the saccade's start, the ends of fixations and
+blinks, the device clock and its inverse (killed by the latency check
+added for it), a feed ahead of now, the full ring and its claim, a
+target without gaze, the poor rule's edge, dropout, noise, the marks'
+device time, the refused-feed record, the detector on the noisy gaze,
+and the feed after the close.
+
+After the review (2026-12-14), 39 mutants, all run again, `-j 2`: 38
+killed and 1 timeout (`mouse-18`: a claim never released makes the
+close wait for it forever, as it must wait for a feed in progress), all
+as expected; 278 s, then `mouse-30` and `mouse-35` again after the
+tests that kill them. The new ones: the reader's cap checked for one
+item (`mouse-27`), a validation's errors under the new correction
+(`28`), a drift check's x correction dropped (`29`), a reconnect that
+keeps the old sample grid (`30`), the feed without its gate check
+(`31`), an unload that does not wait for a feed in progress (`32`), a
+feed time before the previous one kept (`33`), feeds in one period not
+collapsed (`34`), the warm-up's samples with an eye (`35`), the first
+samples waiting for the latency (`36`), a target's gaze only from the
+samples sent (`37`), a reconnect that leaves events open (`38`), and a
+pending feed taken one sample early (`39`). After the re-check: an
+open that clears a held claim (`40`, the second version's behavior)
+and a reconnect's first sample 1 ns after the last (`41`). All 41 run
+again (2026-12-14, `-j 2` in batches): 40 killed, `mouse-18` a timeout,
+all as expected. Then the gate moved from the MOUSE load into the
+core (`yeye__gate_of()`, after the locks): `mouse-42` (no MOUSE value)
+killed, and `26`, `31`, `32` and `40` killed again. The anchors of `01`, `06`
+to `08`, `16`, `18`, `21`, `25` and `26` moved with the code. Not a
+mutant: the gate read before the claim. The window is between two
+instructions, and no test can hold a thread there.
+
 ### Sanitizers
+
+`test_eye_mouse` under `setarch -R`, gcc 12, -O1: ASan and UBSan, all
+checks pass, no report. ThreadSanitizer: all checks pass, no report; the
+first run had 4 reports, two of them the test reading its feeders'
+counters before the join, and two the feed's read of `e->started`
+against the close's write, then the backend's own atomic flag (now the
+gate and the claim). After the review fixes (2026-12-14), with the park
+across a close and a reopen: ASan and UBSan, and ThreadSanitizer, all
+checks pass, no report (TSan: 2 BUSY of 31,400 feeds; the park's close
+50.9 ms). Again after the re-check's fixes: both clean (TSan: 17 BUSY or
+FULL of 31,550 feeds).
 
 `test_eye` built with `-fsanitize=address,undefined` (gcc 12, -O1, the
 fake as a shared library, run under `setarch -R`): all checks pass, no
@@ -697,6 +899,14 @@ from the newest slot.
   `Host` header and its RTSP URL (`Host: %s:%d`, `rtsp://%s:%d/`), so an
   IPv6 address gives a malformed request. The rig profile refuses an IPv6
   `pupil_neon` key. Brackets around an IPv6 host would fix it.
+- **The mouse emulation in the rig profile.** No family yet. It fits as
+  a backend choice of the eye-tracker families (its knobs as keys): a
+  development machine's profile then gives the emulation where the rig's
+  gives the tracker, and the program, which may feed the mouse always,
+  does not change.
+- **The mouse emulation in a window.** `eye_mouse_gaze` was built and
+  run with `--sim` only; its window mode, with a real mouse and SDL's
+  event times, was not run. Windows and macOS: compiled by CI only.
 - **The SDK's thread under an `rtprio` 99 grant or as root.** The
   seccomp filter refused SCHED_RR here (priority 1, under a grant of 50,
   as the fake asks), so the library's own 99 request must fail the same

@@ -264,6 +264,7 @@ set(YSP_EXAMPLES_ACROSS
     video/trial_movie.c        -
     video/soundtrack.c         -
     color/patch.c              -
+    eye/mouse_gaze.c           -
     layout/trial_instructions.c -)
 
 set(YSP_PREFIX_rt          YRT)
@@ -737,6 +738,13 @@ if(TARGET test_eye)
     ysp_add_program(eye_fuzz tests/fuzz/eye_fuzz.c devices)
     target_compile_definitions(eye_fuzz PRIVATE YSP_FUZZ_SELF)
     add_test(NAME eye_fuzz_seeds COMMAND eye_fuzz 0)
+    # The mouse emulation backend: a test clock for exact times, then real
+    # threads (about 10 s); its feed and knobs fuzzed the same way.
+    ysp_add_program(test_eye_mouse tests/adapt/eye_mouse_test.c devices)
+    add_test(NAME test_eye_mouse COMMAND test_eye_mouse)
+    ysp_add_program(eye_mouse_fuzz tests/fuzz/eye_mouse_fuzz.c devices)
+    target_compile_definitions(eye_mouse_fuzz PRIVATE YSP_FUZZ_SELF)
+    add_test(NAME eye_mouse_fuzz_seeds COMMAND eye_mouse_fuzz 0)
 endif()
 set(YSP_EYELINK_DIR "" CACHE PATH "EyeLink Developers Kit for ysp/eye.h's tests: a folder with libeyelink_core and include/EyeLink")
 if(YSP_BUILD_TESTS AND CMAKE_SYSTEM_NAME IN_LIST YSP_PLATFORMS_eye)
@@ -972,6 +980,9 @@ if(TARGET SDL3::SDL3 AND YSP_BUILD_EXAMPLES)
     # The LabStreamer against flip records over LSL (docs/net.md): the hand
     # test of ysp/net.h.
     ysp_add_program(net_labstreamer_flip examples/net/labstreamer_flip.c rig devices)
+    # ysp/eye.h's mouse emulation in a window: the mouse as the gaze, a
+    # calibration the frame loop draws, a gaze-contingent dot.
+    ysp_add_program(eye_mouse_gaze examples/eye/mouse_gaze.c rig devices)
 endif()
 
 # ysp/video.h: ysp::rig carries pl_mpeg when it was found, else these build

@@ -8,6 +8,8 @@
 # checks (no network, under a second); "pupil_live" runs them, then
 # tests/eye/run_pupil_tests.py --quick on the mutant (uv, Python 3.12,
 # pyzmq: about 30 s).
+# The mouse- mutants: "mouse" runs eye_mouse_test (the test clock, then
+# 8 s of real threads: about 10 s).
 # docs/eye.md lists the results.
 header = "ysp/eye.h"
 
@@ -32,6 +34,13 @@ flags = ["-std=c11", "-O2", "-w"]
 libs = ["-lm", "-ldl", "-lpthread"]
 timeout = 300
 env = { YEYE_PUPIL_LIVE = "1", YEYE_PUPIL_TESTS = "{repo}/tests/eye" }
+
+[test.mouse]
+source = "tests/adapt/eye_mouse_test.c"
+compiler = "gcc"
+flags = ["-std=c11", "-O2", "-w"]
+libs = ["-lm", "-ldl", "-lpthread"]
+timeout = 120
 
 [[mutant]]
 id = "eye-01"
@@ -886,3 +895,383 @@ find = '''        e->info = info;
         yeye__text(e, yeye__now(e), "failed", e->err);'''
 replace = '''        yeye__text(e, yeye__now(e), "failed", e->err);'''
 
+[[mutant]]
+id = "mouse-01"
+name = "a feed at a sample's time misses it"
+test = "mouse"
+why = "A sample holds the newest feed at or before its time; a feed stamped at the sample's time is that position."
+find = '    while (yeye__mb_hostk(b, k) < t) k++;'
+replace = '    while (yeye__mb_hostk(b, k) <= t) k++;'
+
+[[mutant]]
+id = "mouse-02"
+name = "no latency"
+test = "mouse"
+why = "latency_ns delays each sample's delivery, so a late feed still reaches its own sample."
+find = '    int64_t now = yeye__now(e), due = now - b->k.latency_ns;'
+replace = '    int64_t now = yeye__now(e), due = now;'
+
+[[mutant]]
+id = "mouse-03"
+name = "no gaze offset"
+test = "mouse"
+why = "The offset is the error a calibration must find and remove."
+find = '''        px = b->held.x + b->k.offset_x;   /* before the calibration's correction */'''
+replace = '        px = b->held.x;'
+
+[[mutant]]
+id = "mouse-04"
+name = "the kept correction not applied"
+test = "mouse"
+why = "A kept calibration must move the gaze; otherwise the procedure has no effect."
+find = '                it->s.x[k] = gx - b->corr_x;'
+replace = '                it->s.x[k] = gx;'
+
+[[mutant]]
+id = "mouse-05"
+name = "a kept validation resets the correction"
+test = "mouse"
+why = "A validation measures the correction in use and must not change it."
+find = '            if (b->cal_what != YEYE_CAL_VALIDATE) {'
+replace = '            if (1) {'
+
+[[mutant]]
+id = "mouse-06"
+name = "a target's gaze from the whole raw ring"
+test = "mouse"
+why = "The gaze at a target is the last 100 ms; older samples are on the previous target."
+find = '        if (b->rh[r] < from) break;'
+replace = '        if (0) break;'
+
+[[mutant]]
+id = "mouse-07"
+name = "a blink sample stays valid"
+test = "mouse"
+why = "BLINK and LOST mean no gaze."
+find = '        seen = b->have_held && h >= b->t_up && !(b->held.flags & (YEYE_FEED_BLINK | YEYE_FEED_LOST));'
+replace = '        seen = b->have_held && h >= b->t_up;'
+
+[[mutant]]
+id = "mouse-08"
+name = "LOST makes a blink"
+test = "mouse"
+why = "Out of view is not a blink; the detector must tell them apart."
+find = '        blink = b->have_held && h >= b->t_up && (b->held.flags & YEYE_FEED_BLINK) && !(b->held.flags & YEYE_FEED_LOST);'
+replace = '        blink = b->have_held && h >= b->t_up && (b->held.flags & (YEYE_FEED_BLINK | YEYE_FEED_LOST));'
+
+[[mutant]]
+id = "mouse-09"
+name = "the velocity over one sample"
+test = "mouse"
+why = "A 125 Hz mouse steps every 8 ms; the 20 ms window keeps a slow drag below the threshold."
+find = '        uint32_t j = b->run_n - 1u < (uint32_t)b->nwin ? b->run_n - 1u : (uint32_t)b->nwin;'
+replace = '        uint32_t j = b->run_n > 1u ? 1u : 0u;'
+
+[[mutant]]
+id = "mouse-10"
+name = "the threshold in px/s without ppd"
+test = "mouse"
+why = "sacc_deg_s is degrees per second; the samples are pixels."
+find = '    b->thr_px_s = k.sacc_deg_s * k.ppd;'
+replace = '    b->thr_px_s = k.sacc_deg_s;'
+
+[[mutant]]
+id = "mouse-11"
+name = "a saccade starts at its first sample's position"
+test = "mouse"
+why = "The saccade leaves from where the eye was before it moved."
+find = '                float sx = b->run_n > 1 ? b->last_x : x, sy = b->run_n > 1 ? b->last_y : y;'
+replace = '                float sx = x, sy = y;'
+
+[[mutant]]
+id = "mouse-12"
+name = "a fixation ends at the first invalid sample"
+test = "mouse"
+why = "An event ends at its last sample, as EyeLink's end events do."
+find = '''        if (b->ds == YEYE__MB_FIX)
+            yeye__mb_event(b, &out[n++], YIN_EYE_FIXATION, YIN_RELEASE, b->last_dev,'''
+replace = '''        if (b->ds == YEYE__MB_FIX)
+            yeye__mb_event(b, &out[n++], YIN_EYE_FIXATION, YIN_RELEASE, dev,'''
+
+[[mutant]]
+id = "mouse-13"
+name = "a blink ends at the first valid sample"
+test = "mouse"
+why = "A blink ends at its last blink sample."
+find = '''        yeye__mb_event(b, &out[n++], YIN_EYE_BLINK, YIN_RELEASE, b->blink_last, NAN, NAN, 0.0f);
+        b->ds = YEYE__MB_NONE;
+    }
+    b->hi'''
+replace = '''        yeye__mb_event(b, &out[n++], YIN_EYE_BLINK, YIN_RELEASE, dev, NAN, NAN, 0.0f);
+        b->ds = YEYE__MB_NONE;
+    }
+    b->hi'''
+
+[[mutant]]
+id = "mouse-14"
+name = "the device clock without drift"
+test = "mouse"
+why = "The fit must see the drift the knob asks for."
+find = '    return t + b->k.clock_offset_ns + (int64_t)llround((double)(t - b->t_open) * b->k.drift_ppm * 1e-6);'
+replace = '    return t + b->k.clock_offset_ns;'
+
+[[mutant]]
+id = "mouse-15"
+name = "the inverse clock without drift"
+test = "mouse"
+why = "Samples must leave at their own ysp_rt time; without the inverse, a drifting clock's samples leave late."
+find = '    double u = (double)(dev - b->k.clock_offset_ns - b->t_open) / (1.0 + b->k.drift_ppm * 1e-6);'
+replace = '    double u = (double)(dev - b->k.clock_offset_ns - b->t_open);'
+
+[[mutant]]
+id = "mouse-16"
+name = "a feed ahead of now kept"
+test = "mouse"
+why = "A future time would hold back every feed after it."
+find = '    t = t_ns > 0 && t_ns < now ? t_ns : now;'
+replace = '    t = t_ns > 0 ? t_ns : now;'
+
+[[mutant]]
+id = "mouse-17"
+name = "a full ring overwrites"
+test = "mouse"
+why = "The feed must never overwrite a slot the reader has not taken."
+find = '    if (head - yeye__ld(&b->tail) >= YEYE__MB_FEEDS) {'
+replace = '    if (0) {'
+
+[[mutant]]
+id = "mouse-18"
+name = "the claim kept after a full ring"
+test = "mouse"
+why = "Every exit must release the claim, else every later feed is BUSY."
+find = '''        yeye__st(&b->refused, b->refused + 1u);
+        (void)yeye__xchg(&e->feed_claim, 0);'''
+replace = '        yeye__st(&b->refused, b->refused + 1u);'
+
+[[mutant]]
+id = "mouse-19"
+name = "a target without gaze accepted"
+test = "mouse"
+why = "A target with no valid gaze has no measurement; the result would be garbage."
+find = '        if (!b->mok[i]) {'
+replace = '        if (0) {'
+
+[[mutant]]
+id = "mouse-20"
+name = "poor only above the thresholds"
+test = "mouse"
+why = "The rule is at 1.0 degree mean or 1.5 maximum, inclusive."
+find = '    c->result = c->err_mean >= 1.0f || (b->cal_what != YEYE_CAL_DRIFT && c->err_max >= 1.5f) ? 1 : 0;'
+replace = '    c->result = c->err_mean > 1.0f || (b->cal_what != YEYE_CAL_DRIFT && c->err_max > 1.5f) ? 1 : 0;'
+
+[[mutant]]
+id = "mouse-21"
+name = "no dropout"
+test = "mouse"
+why = "The knob must drop the fraction it asks for."
+find = '        if (valid && b->k.dropout > 0.0f && yeye__mb_unit(&b->rng) < (double)b->k.dropout) valid = 0;'
+replace = '        (void)0;'
+
+[[mutant]]
+id = "mouse-22"
+name = "no noise"
+test = "mouse"
+why = "The knob must add the SD it asks for."
+find = '                gx = px + gx * b->k.noise_px;'
+replace = '                gx = px;'
+
+[[mutant]]
+id = "mouse-23"
+name = "marks without the device time"
+test = "mouse"
+why = "A mark carries the device time of its t, as the Pupil backends' do."
+find = '    *dev = yeye__mb_dev(yeye__mb_of(e), t_ns);'
+replace = '    *dev = 0;'
+
+[[mutant]]
+id = "mouse-24"
+name = "refused feeds not logged"
+test = "mouse"
+why = "A full ring loses positions; the log must say so."
+find = '    if (refused != b->refused_logged && now >= b->next_refused_rec) {'
+replace = '    if (0) {'
+
+[[mutant]]
+id = "mouse-25"
+name = "the detector on the noisy gaze"
+test = "mouse"
+why = "Noise at 5 px SD crosses the threshold every few samples; the detector reads the eye."
+find = '''        n += yeye__mb_detect(b, dev, seen, blink, px - b->corr_x, py - b->corr_y, &out[n]);'''
+replace = '''        n += yeye__mb_detect(b, dev, valid, blink,
+                             it->s.x[0] == it->s.x[0] ? it->s.x[0] : px, it->s.y[0] == it->s.y[0] ? it->s.y[0] : py, &out[n]);'''
+
+[[mutant]]
+id = "mouse-26"
+name = "the feed gate left open after a close"
+test = "mouse"
+why = "A feeder thread may outlive the tracker; after the close its feeds must return STATE, whatever the backend was."
+find = '''    be->unload(e);
+    yeye__st(&e->feed_gate, 0u);
+    e->started = 0;
+    yeye__lock_free(yeye__qmx(e));'''
+replace = '''    be->unload(e);
+    e->started = 0;
+    yeye__lock_free(yeye__qmx(e));'''
+
+[[mutant]]
+id = "mouse-27"
+name = "the reader's cap checked for one item"
+test = "mouse"
+why = "A sample makes up to 3 items (a blink's first: the sample, a fixation's end, the blink's start); the reader must stop before it would cross the cap."
+find = '    while (n + 3 <= cap) {'
+replace = '    while (n + 1 <= cap) {'
+
+[[mutant]]
+id = "mouse-28"
+name = "a validation's errors under the new correction"
+test = "mouse"
+why = "A validation measures the correction in use; new_x is a calibration's or a drift check's."
+find = '        float cx = b->cal_what == YEYE_CAL_CALIBRATE ? b->new_x : b->corr_x;'
+replace = '        float cx = b->new_x;'
+
+[[mutant]]
+id = "mouse-29"
+name = "a drift check's x correction not found"
+test = "mouse"
+why = "A kept drift check moves the gaze by what it measured."
+find = """        b->new_x = b->mx[0] - b->tx[0];
+"""
+replace = ""
+
+[[mutant]]
+id = "mouse-30"
+name = "a reconnect keeps the old sample grid"
+test = "mouse"
+why = "After a reconnect the samples start at the connect; the old grid would send the gap's samples in a burst."
+find = """    b->dev_first = yeye__mb_dev(b, now - b->k.latency_ns);
+    /* a reconnect soon after the last sample: one period after it */
+    if (b->sent && b->dev_first < b->dev_sent + 1000000000 / b->k.rate_hz)
+        b->dev_first = b->dev_sent + 1000000000 / b->k.rate_hz;
+    b->k_next = 0;
+"""
+replace = """    if (!b->sent) b->dev_first = yeye__mb_dev(b, now - b->k.latency_ns);
+"""
+
+[[mutant]]
+id = "mouse-31"
+name = "a feed without the gate check"
+test = "mouse"
+why = "Only the gate, read under the claim, says bmem is a MOUSE instance's; without it a feed writes into a closed instance or another backend's state."
+find = """    if (gate != 1u) rc = gate == 0u ? YEYE_ERR_STATE : YEYE_ERR_NA;
+    else if (t_ns < 0"""
+replace = """    if (0) rc = 0;
+    else if (t_ns < 0"""
+
+[[mutant]]
+id = "mouse-32"
+name = "the unload does not wait for a feed in progress"
+test = "mouse"
+why = "A feed that saw the gate open would write into the next instance after a reopen (the review's 50 of 61 samples at 0, 0)."
+find = """    for (i = 0; yeye__xchg(&e->feed_claim, 1) != 0; i++)
+        if (i >= 64) yeye__nap(YRT_US(50));
+    (void)yeye__xchg(&e->feed_claim, 0);
+}
+
+/* The connect helper's"""
+replace = """    (void)i;
+}
+
+/* The connect helper's"""
+
+[[mutant]]
+id = "mouse-33"
+name = "a feed before the previous one keeps its time"
+test = "mouse"
+why = "Times out of order make the pending feeds out of order: they no longer collapse, and alternating times fill them and refuse feeds."
+find = '    if (t < b->last_t) t = b->last_t;'
+replace = '    (void)0;'
+
+[[mutant]]
+id = "mouse-34"
+name = "feeds in one sample period do not collapse"
+test = "mouse"
+why = "One pending feed per feed: a 1 s latency at 8 kHz feeds needs 8000, more than the 4096 kept."
+find = """        if (b->pn > 0 && b->pend[(b->ph + b->pn - 1u) % YEYE__MB_PEND].k == k)
+            p = &b->pend[(b->ph + b->pn - 1u) % YEYE__MB_PEND];
+        else if"""
+replace = """        if (0)
+            p = &b->pend[(b->ph + b->pn - 1u) % YEYE__MB_PEND];
+        else if"""
+
+[[mutant]]
+id = "mouse-35"
+name = "the warm-up's samples show the eye"
+test = "mouse"
+why = "Before the connect there was no tracker: the samples that cover the latency have no eye."
+find = '        seen = b->have_held && h >= b->t_up && !'
+replace = '        seen = b->have_held && !'
+
+[[mutant]]
+id = "mouse-36"
+name = "the first samples wait for the latency"
+test = "mouse"
+why = "A recording started at the connect would see no sample for latency_ns, and go LOST when that is above silent_ns."
+find = '    b->dev_first = yeye__mb_dev(b, now - b->k.latency_ns);'
+replace = '    b->dev_first = yeye__mb_dev(b, now);'
+
+[[mutant]]
+id = "mouse-37"
+name = "a target's gaze only from the samples sent"
+test = "mouse"
+why = "Under a latency the samples sent are from before the mouse reached the target."
+find = """    if (b->up) {
+        yeye__mb_pend hold = b->held;"""
+replace = """    if (0) {
+        yeye__mb_pend hold = b->held;"""
+
+[[mutant]]
+id = "mouse-38"
+name = "a reconnect leaves events open"
+test = "mouse"
+why = "A fixation open at the disconnect must end, at its last sample, before the next one starts."
+find = """        n = yeye__mb_detect(b, 0, 0, 0, 0.0f, 0.0f, out);"""
+replace = """        b->ds = YEYE__MB_NONE;
+        b->run_n = 0;"""
+
+[[mutant]]
+id = "mouse-39"
+name = "a pending feed taken one sample early"
+test = "mouse"
+why = "A sample shows the newest feed at or before its time, not one from the next period."
+find = '        while (b->pn > 0 && b->pend[b->ph % YEYE__MB_PEND].k <= b->k_next) {'
+replace = '        while (b->pn > 0 && b->pend[b->ph % YEYE__MB_PEND].k <= b->k_next + 1u) {'
+
+[[mutant]]
+id = "mouse-40"
+name = "an open clears a held claim"
+test = "mouse"
+why = "A feeder that holds the claim then reads the gate open while a second feeder takes the cleared claim: two writers on one slot (the re-check's run)."
+find = """    yeye__st(&e->feed_gate, 0u);
+    memset(e, 0, offsetof(yeye_tracker, feed_claim));"""
+replace = """    yeye__st(&e->feed_gate, 0u);
+    (void)yeye__xchg(&e->feed_claim, 0);
+    memset(e, 0, offsetof(yeye_tracker, feed_claim));"""
+
+[[mutant]]
+id = "mouse-41"
+name = "a reconnect's first sample 1 ns after the last"
+test = "mouse"
+why = "Samples are a period apart; a reconnect at the last sample's time must not make a 1 ns step."
+find = """    if (b->sent && b->dev_first < b->dev_sent + 1000000000 / b->k.rate_hz)
+        b->dev_first = b->dev_sent + 1000000000 / b->k.rate_hz;"""
+replace = """    if (b->sent && b->dev_first <= b->dev_sent)
+        b->dev_first = b->dev_sent + 1;"""
+
+[[mutant]]
+id = "mouse-42"
+name = "the core opens no feed gate for MOUSE"
+test = "mouse"
+why = "The core, not the load, opens the gate once the instance is whole; with the other backends' value every feed is NA."
+find = """    case YEYE_BACKEND_MOUSE:      return 1u;
+"""
+replace = ""

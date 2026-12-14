@@ -73,6 +73,15 @@ jobs:
           gcc -std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -DYSP_FUZZ_SELF -Iinclude -o eye_self tests/fuzz/eye_fuzz.c -lm -ldl -lpthread
           ./eye_self 1000000
 
+      # ysp/eye.h's mouse emulation: its feed, knobs, calibration and marks
+      # under ASan and UBSan (ctest runs only the seeds). 300k inputs: 9 s
+      # on the Linux desktop.
+      - name: ysp/eye.h mouse emulation, fuzzed
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          gcc -std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -DYSP_FUZZ_SELF -Iinclude -o eye_mouse_self tests/fuzz/eye_mouse_fuzz.c -lm -ldl -lpthread
+          ./eye_mouse_self 300000
+
       # ysp/trials.h's jitter draws are integer arithmetic and must give the
       # same golden digests under any optimization (ctest above checks the
       # default build; MSVC /fp:fast was checked by hand).
@@ -1553,6 +1562,10 @@ jobs:
           # PsychoPy's color demos: a walk in CIELAB, xyY and DKL through a nominal calibration; 1 if a step is off (under a second, virtual clock).
           expect 0 "$bin/color_patch" --sim --out "$RUNNER_TEMP/color_patch.csv"
           expect 2 "$bin/color_patch" --space hsv
+          # ysp/eye.h's mouse emulation: a calibration, a blink and a validation from a scripted pointer; 1 if a
+          # result is off (about 5 s, real clock: the tracker connects on a thread).
+          expect 0 "$bin/eye_mouse_gaze" --sim
+          expect 2 "$bin/eye_mouse_gaze" --bogus
           # PsychoPy's Sternberg demo: digits from a font or the bitmap font, SOAs from flip records (about 27 s).
           expect 0 "$bin/trial_sternberg" --sim --out "$RUNNER_TEMP/trial_sternberg.csv"
           # PsychoPy's EEG demos: stimulus, response and end codes into the in-process box; 1 if a row,

@@ -676,7 +676,8 @@ gives a missing `bool`), and a reader (the header has none; use
 ## ysp_eye
 
 `ysp_eye` wraps [ysp/eye.h](../../include/ysp/eye.h): EyeLink, Pupil Labs
-Neon and Pupil Labs Core trackers on the ysp_rt clock. It includes
+Neon and Pupil Labs Core trackers, and a mouse emulation, on the ysp_rt
+clock. It includes
 `ysp_mex_util.h` and `../python/ysp_eye/ysp_eye_bind.h` (the event queue
 and the fake's controls, shared with the Python binding), and compiles the
 fake libeyelink_core from `tests/adapt/eye_fake_eyelink.h`, so `build.m`
@@ -710,11 +711,29 @@ draw the target at `c.x`, `c.y` while `c.visible`; at `RESULT`,
 `'cal_accept'` keeps the calibration and `'cal_stop'` discards it
 ([example_eye.m](example_eye.m)).
 
+### How-to: run without a tracker
+
+The `'mouse'` backend makes the samples, events and calibration from
+positions that you feed. A script written for a tracker runs on it
+unchanged:
+
+```matlab
+h = ysp_eye('open', struct('backend', 'mouse', 'screen', [1920 1080], ...
+                           'mouse', struct('offset_x', 30, 'noise_px', 2)));
+ysp_eye('wait_running', h, 1);
+[x, y] = GetMouse(win);                       % Psychtoolbox, for example
+ysp_eye('mouse_feed', h, x, y);               % display pixels, now
+ysp_eye('mouse_feed', h, NaN, NaN, [], 'blink');
+```
+
+The knobs and the rules are in [docs/eye.md](../../docs/eye.md), "The
+mouse emulation".
+
 ### Commands
 
 | Command | Returns | Notes |
 |---|---|---|
-| `'open', desc` | handle | `desc`: `backend` (`'eyelink'`, `'neon'`, `'core'` or the number; required), `address`, `port`, `role`, `device` (default 1), `lib_path`, `dummy`, `screen` `[w h]`, `gaze_events`, `stream` (samples, a power of two, default 16384; 0 for none), `queue` (events, default 4096), `clock` (`'bracket'`, `'sdk'`), `msg_offset` (`'text'`, `'exectime'`), `probe`, `max_width`, `retry`, `silent` (`Inf`: never LOST), `poll`, `no_elevate`, `neon_tcp`, `fake` (the fake libeyelink_core), `serial` (Neon only: the module serial to accept; another unit makes the tracker FAILED before a sample; on EyeLink or Core, `ysp_eye:open`). Times in seconds. An unknown field raises `ysp_eye:arg` |
+| `'open', desc` | handle | `desc`: `backend` (`'eyelink'`, `'neon'`, `'core'` or the number; required), `address`, `port`, `role`, `device` (default 1), `lib_path`, `dummy`, `screen` `[w h]`, `gaze_events`, `stream` (samples, a power of two, default 16384; 0 for none), `queue` (events, default 4096), `clock` (`'bracket'`, `'sdk'`), `msg_offset` (`'text'`, `'exectime'`), `probe`, `max_width`, `retry`, `silent` (`Inf`: never LOST), `poll`, `no_elevate`, `neon_tcp`, `fake` (the fake libeyelink_core), `serial` (Neon only: the module serial to accept; another unit makes the tracker FAILED before a sample; on EyeLink, Core or the mouse emulation, `ysp_eye:open`), `mouse` (backend `'mouse'`: a struct of knobs, `rate_hz`, `eyes` (`'both'`, `'left'`, `'right'`), `ppd`, `noise_px`, `offset_x`, `offset_y`, `dropout`, `latency`, `clock_offset`, `drift_ppm`, `sacc_deg_s`, `vel_window`, `seed`). Times in seconds. An unknown field raises `ysp_eye:arg` |
 | `'wait_running', h, timeout` | logical | `Inf` waits without end. `ysp_eye:failed` when the tracker ends FAILED |
 | `'newest_row', h` | 1x14 double, or `[]` | `[t x_l y_l x_r y_r pupil_l pupil_r q_l q_r ppd_x ppd_y seq flags unc]`. The frame loop's form |
 | `'newest', h` | struct, or `[]` | `t`, `t_ns` and `dev_ns` (int64), `x`, `y`, `pupil`, `q` (1x2, `[left right]`), `ppd` (`[x y]`), `seq`, `flags`, `unc` |
@@ -726,6 +745,7 @@ draw the target at `c.x`, `c.y` while `c.visible`; at `RESULT`,
 | `'record_start', h [, timeout]`, `'record_stop', h [, timeout]`, `'record_state', h` | none, `[state, name]` | Default timeout 2 s |
 | `'file_open', h, name [, timeout]`, `'file_close', h [, timeout]`, `'file_receive', h, src, dest [, timeout]` | none, double | The tracker's data file; `file_receive` returns the bytes written (default timeout 120 s, > 0) |
 | `'cal_start', h, what [, x, y]`, `'cal_poll', h`, `'cal_accept', h`, `'cal_key', h, key`, `'cal_stop', h` | none, struct | `what`: `'calibrate'`, `'validate'`, `'drift'`. `cal_poll`: `state`, `state_name`, `what`, `visible`, `x`, `y`, `target_seq`, `result`, `err_mean`, `err_max`, `message` |
+| `'mouse_feed', h, x, y [, t [, state]]` | none | Backend `'mouse'`: the position in display pixels at `t` (`[]` or omitted: now). `state` `'blink'` (the eyes are closed) or `'lost'` (out of view); `x`, `y` may then be `NaN`. `:na` on another backend, `:full` when 1024 feeds wait |
 | `'map_time', h, dev_ns` | double, or `[]` | A device time on the ysp_rt clock; `[]` before the fit |
 | `'stats', h`, `'info', h`, `'source', h`, `'state', h`, `'error', h` | struct, struct, struct, `[state, name]`, string | `info.serial` (1.1.0): Neon's module serial, `''` for EyeLink and Core, which report none |
 | `'close', h` | none | Stops a recording, closes the file and the link, ends the reader |

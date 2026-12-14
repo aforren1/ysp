@@ -3,7 +3,8 @@
  * with warnings as errors; eye.cpp builds the same source as C++17. It
  * opens libeyelink_core from a path that does not exist (the loader must
  * report it, not crash), opens Neon without the phone's address
- * (refused), and lays out a stream ring. Returns 0. */
+ * (refused), opens the mouse emulation with a rate it refuses, and lays
+ * out a stream ring. Returns 0. */
 #define YSP_EYE_IMPLEMENTATION
 #include "ysp/eye.h"
 
@@ -44,6 +45,7 @@ typedef struct eye_api {
     int  (*stream_read)(yeye_stream*, yeye_sample*, int);
     uint32_t (*stream_capacity)(const yeye_stream*);
     uint32_t (*stream_dropped)(yeye_stream*);
+    int  (*mouse_feed)(yeye_tracker*, float, float, int64_t, uint32_t);
 } eye_api;
 
 static const eye_api g_api = {
@@ -51,7 +53,8 @@ static const eye_api g_api = {
     yeye_wait_running, yeye_state, yeye_stats_get, yeye_info_get, yeye_source, yeye_error, yeye_newest,
     yeye_map_time, yeye_mark, yeye_command, yeye_record_start, yeye_record_stop, yeye_record_state,
     yeye_file_open, yeye_file_close, yeye_file_receive, yeye_cal_start, yeye_cal_poll, yeye_cal_accept,
-    yeye_cal_key, yeye_cal_stop, yeye_stream_init, yeye_stream_read, yeye_stream_capacity, yeye_stream_dropped
+    yeye_cal_key, yeye_cal_stop, yeye_stream_init, yeye_stream_read, yeye_stream_capacity, yeye_stream_dropped,
+    yeye_mouse_feed
 };
 
 int main(void) {
@@ -59,6 +62,7 @@ int main(void) {
     static unsigned char mem[YEYE_STREAM_BYTES(64)];
     static yeye_stream s;
     yeye_desc d;
+    yeye_mouse_desc md;
     int ok;
     memset(&d, 0, sizeof d);
     d.backend = YEYE_BACKEND_EYELINK;
@@ -68,6 +72,12 @@ int main(void) {
     d.backend = YEYE_BACKEND_PUPIL_NEON;
     ok = ok && !g_api.open(&e, &d) && strstr(g_api.error(&e), "desc.address") != NULL;   /* the phone's */
     ok = ok && g_api.state(&e) == YEYE_CLOSED;
+    memset(&md, 0, sizeof md);
+    md.rate_hz = 5000;
+    d.backend = YEYE_BACKEND_MOUSE;
+    d.mouse = &md;
+    ok = ok && !g_api.open(&e, &d) && strstr(g_api.error(&e), "desc.mouse") != NULL;
+    ok = ok && g_api.mouse_feed(&e, 1, 1, 0, 0) == YEYE_ERR_STATE;
     ok = ok && g_api.stream_init(&s, mem, sizeof mem) == 0 && g_api.stream_capacity(&s) == 64;
     ok = ok && sizeof(yeye_sample) == 64 && strcmp(g_api.version(), YEYE_VERSION_STRING) == 0;
     {   /* v0.2.0: the unit's serial; "" before a connect */
