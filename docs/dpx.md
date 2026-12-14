@@ -264,12 +264,25 @@ blocks the next round trip on real hardware, as libdpx.h implies.
   v0.1.1 disabled all three variants before each mode and read all three
   back, so off, RGB and GB failed with `YDPX_ERR_DPX` on a VIEWPixx,
   DATAPixx, DATAPixx2 or PROPixx controller, and `yrig_dpx_setup()`
-  failed on those devices even with no Pixel Mode in the profile. The RGB
-  and GB functions have no devsel of their own (they use the selected
-  device), so libdpx does not refuse them; the header still keeps them
-  to libdpx.h's table, as a write to an undocumented register bit is not
-  a read-back test. The fake libdpx refuses a B call without a DATAPixx3
-  and counts RGB and GB calls outside the table.
+  failed on those devices even with no Pixel Mode in the profile. The six
+  RGB and GB functions act on the selected device only when its devsel
+  is 20 to 59 (DATAPixx2, DATAPixx3, VIEWPixx, PROPixx controller; a
+  range test against a constant in the library, disassembled), or with
+  devsel -1 on the first present of 50, 20, 30 and 40. On a DATAPixx
+  (devsel 10) they print the same line and set -1012, so `ydpx_cap()`
+  gives NO for RGB and GB on a DATAPixx (2026-12-14; before, TRY, and
+  off failed there). On the other models the header keeps them to
+  libdpx.h's table, as a write to an undocumented register bit is not a
+  read-back test. The fake libdpx models both rules (B without a
+  DATAPixx3, RGB and GB outside 20 to 59) and counts RGB and GB calls
+  outside the table.
+- What else selects or refuses a device (libdpx.so 2024-10-23, the 71
+  functions the header loads, disassembled 2026-12-14): the PROPixx
+  sequencer and orientation functions select devsel 60; the DIN and DOUT
+  functions call `DPxSelectSysDevice(-4)`, which takes devsel 10 to 59
+  and 80 to 89 (every I/O device); the video getters and setters take
+  any present device. None of these refuses an I/O device that
+  `ydpx_open()` selects.
 - Analog input (the ADC) is not built. It is a stub in the manual.
 - The tier is UNKNOWN until a loopback. The Python and MATLAB bindings
   are in section Bindings.
@@ -284,8 +297,8 @@ for the other two; the header uses 27 for all three.
 
 | Feature | libdpx functions | YES | TRY | NO |
 |---|---|---|---|---|
-| `PIXEL` (Pixel Mode, RGB) | `DPxEnableDoutPixelMode` | VIEWPixx rev 31 and later | DATAPixx, DATAPixx2, DATAPixx3, PROPixx controller | the PROPixx, TRACKPixx and IO-Hub (no video processor with DOUT) |
-| `PIXEL_GB` | `DPxEnableDoutPixelModeGB` | VIEWPixx rev 48 and later | DATAPixx, DATAPixx2, DATAPixx3, PROPixx controller | as `PIXEL` |
+| `PIXEL` (Pixel Mode, RGB) | `DPxEnableDoutPixelMode` | VIEWPixx rev 31 and later | DATAPixx2, DATAPixx3, PROPixx controller | the DATAPixx (libdpx's RGB and GB functions take devsel 20 to 59 only and fail with -1012 on it; TRY before 2026-12-14); the PROPixx, TRACKPixx and IO-Hub (no video processor with DOUT) |
+| `PIXEL_GB` | `DPxEnableDoutPixelModeGB` | VIEWPixx rev 48 and later | DATAPixx2, DATAPixx3, PROPixx controller | as `PIXEL` |
 | `PIXEL_B` | `DPxEnableDoutPixelModeB` | DATAPixx3 rev 27 and later | | every other device: libdpx's B functions select a DATAPixx3 themselves and fail with -1012 without one (v0.1.2; v0.1.1 gave TRY) |
 | `PSYNC` | `DPxSetVidPsyncRasterLine`, `DPxEnableVidPsyncSingleLine`, `DPxEnableVidPsyncBlankLine` | the video processors: DATAPixx 1 to 3, VIEWPixx, PROPixx controller | | others |
 | `VIDEO` | `DPxSetVidMode`, `DPxSetVidClut`, `DPxGetVidVPeriod` | as `PSYNC` | | others |
@@ -736,6 +749,7 @@ with its server running, no VPixx device.
 | Mutants (`tests/mutate/dpx.toml`) | 62 of 62 killed. The first run left `dpx-09` (a second error check) and `dpx-46` (selection restores) alive: both were dead code, now removed. `dpx-47` to `dpx-57` (2026-12-13, after a review) cover the detect before each select, the serial read, whole DIN records, a read across the ring's end, the CLUT after a reconnect, a refused value, an output outside the lock and an output while LOST. `dpx-58` to `dpx-62` (v0.1.1) cover the M16 word order, its tail loop, the overlay in the tail and in the last word, and the period limit |
 | `dpx_info` | Exit 1 here (no device), exit 2 in CI (no libdpx) |
 | v0.1.2, Pixel Mode on each I/O device | 1099 checks. libdpx.so's 70 functions that the header loads, disassembled: only the 3 Pixel Mode B functions (devsel 30) and the 6 PROPixx sequencer and orientation functions (devsel 60) select a device of their own; `DPxSetVidMode`, `DPxSetVidPsyncRasterLine` and `DPxSetVidClut` branch by device type but do not refuse one. On the fake with that rule: off, RGB, GB, B and off again on a DATAPixx, a DATAPixx2, a DATAPixx3 at rev 30 and 26, a VIEWPixx at rev 30, 40 and 50 and a PROPixx controller alone, each mode taken or refused as the capability table says, then an unplug and a reconnect: no B call without a DATAPixx3, no RGB or GB call outside the table, no ERROR line. A DATAPixx3 with B left in its register: off clears it. In `ysp/rigfile.h`'s test, `yrig_dpx_setup()` on a VIEWPixx, a DATAPixx2 and a PROPixx controller alone: off and RGB pass, B is refused naming `options.pixel_mode`. Mutants `dpx-63` to `dpx-69`: 7 of 7 killed |
+| v0.1.2, RGB and GB on a DATAPixx (2026-12-14) | 1119 checks. The RGB and GB functions' range test read from the library: `paddd` of {-30, -20, -50, -40}, then an unsigned compare below 10, so devsel 20 to 59. On the fake with that rule: a DATAPixx alone gives UNSUPPORTED for RGB, GB and B, off passes, and no call is refused (no ERROR line) through an unplug and a reconnect; the fake's rule itself: devsel 10 refused (-1012), devsel 40 and devsel -1 taken. In `ysp/rigfile.h`'s test (1272 checks), `yrig_dpx_setup()` on a DATAPixx alone: off passes, RGB and B are refused naming `options.pixel_mode`. Mutants `dpx-70` and `dpx-71` (TRY on a DATAPixx for RGB and for GB): killed; `dpx.toml` 71 of 71 |
 
 ## Not built
 
@@ -766,6 +780,7 @@ with its server running, no VPixx device.
 - The ABI of libdpx's device table.
 - Whether the ceiling and rear flips change the quadrant order.
 - Whether the vsync write blocks the next round trip on real hardware.
-- Pixel Mode RGB and GB on models other than VIEWPixx (TRY), and B on a
+- Pixel Mode RGB and GB on the DATAPixx2, DATAPixx3 and PROPixx
+  controller (TRY), and B on a
   DATAPixx3 below rev 28 (libdpx.h's two revisions for B disagree).
 - The value of `GREY_480`.

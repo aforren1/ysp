@@ -68,6 +68,7 @@ typedef struct ydpxfake {
     int      sys_sel;        /* dpxSysDevsel: -2 after a failed select         */
     unsigned select_errors;  /* the lines libdpx would print to stderr         */
     unsigned pixel_b_refused;   /* Pixel Mode B calls with no DATAPixx3       */
+    unsigned pixel_refused;  /* RGB or GB calls outside devsel 20 to 59     */
     unsigned pixel_undocumented;   /* RGB or GB calls libdpx.h does not document */
     unsigned serial_oob;     /* DPxGetSerialNumber() read outside the table    */
     uint32_t din_torn;       /* bytes of a record being written: the write
@@ -490,22 +491,41 @@ YDPXFAKE_API void DPxSetDoutSched(unsigned onset, unsigned rate, int units, unsi
 }
 YDPXFAKE_API void DPxStartDoutSched(void) { ydpxfake_g.calls++; ydpxfake_g.c_sched_start = 1; }
 YDPXFAKE_API void DPxStopDoutSched(void) { ydpxfake_g.calls++; ydpxfake_g.c_sched_start = 0; }
-/* libdpx does not refuse these on any device (no devsel of their own);
- * a call where libdpx.h does not document the mode (VIEWPixx rev < 31 for
- * RGB, < 48 for GB, a device without video and DOUT) is counted, so the
- * tests see that the header keeps to the table. */
-static void ydpxfake__pixel_doc(int gb) {
+/* libdpx 2024-10-23 (disassembled): the six RGB and GB functions act on
+ * the user's devsel only in 20 to 59 (DATAPixx2, DATAPixx3, VIEWPixx,
+ * PROPixx controller; a SIMD range test), or with devsel -1 on the first
+ * present of 50, 20, 30, 40. Otherwise (a DATAPixx, devsel 10, too) they
+ * print "Invalid device for current operation", set -1012 and leave the
+ * system selection at -2. A call that acts where libdpx.h does not
+ * document the mode (VIEWPixx rev < 31 for RGB, < 48 for GB) is counted,
+ * so the tests see that the header keeps to the table. */
+static int ydpxfake__pixel_sel(int gb) {
     ydpxfake* f = &ydpxfake_g;
-    int m = ydpxfake__sel_model();
+    int d = f->selected;
     f->calls++;
-    if (m == 6 || m == 7 || m == 8 || m == 0 || (m == 4 && f->fw[4] < (gb ? 48u : 31u))) f->pixel_undocumented++;
+    f->sys_sel = -2;
+    if (d == -1) {
+        static const int order[4] = { 50, 20, 30, 40 };
+        int i;
+        for (i = 0; i < 4 && d == -1; i++)
+            if (ydpxfake__present(order[i])) d = order[i];
+    }
+    if (d < 20 || d > 59 || !ydpxfake__present(d)) {
+        f->select_errors++;
+        f->error = -1012;
+        f->pixel_refused++;
+        return 0;
+    }
+    f->sys_sel = d;
+    if (d == 40 && f->fw[4] < (gb ? 48u : 31u)) f->pixel_undocumented++;
+    return 1;
 }
-YDPXFAKE_API void DPxEnableDoutPixelMode(void) { ydpxfake__pixel_doc(0); ydpxfake_g.c_pixel |= 1; }
-YDPXFAKE_API void DPxDisableDoutPixelMode(void) { ydpxfake__pixel_doc(0); ydpxfake_g.c_pixel &= ~1; }
-YDPXFAKE_API int DPxIsDoutPixelMode(void) { ydpxfake__pixel_doc(0); return ydpxfake_g.c_pixel & 1; }
-YDPXFAKE_API void DPxEnableDoutPixelModeGB(void) { ydpxfake__pixel_doc(1); ydpxfake_g.c_pixel |= 2; }
-YDPXFAKE_API void DPxDisableDoutPixelModeGB(void) { ydpxfake__pixel_doc(1); ydpxfake_g.c_pixel &= ~2; }
-YDPXFAKE_API int DPxIsDoutPixelModeGB(void) { ydpxfake__pixel_doc(1); return (ydpxfake_g.c_pixel >> 1) & 1; }
+YDPXFAKE_API void DPxEnableDoutPixelMode(void) { if (ydpxfake__pixel_sel(0)) ydpxfake_g.c_pixel |= 1; }
+YDPXFAKE_API void DPxDisableDoutPixelMode(void) { if (ydpxfake__pixel_sel(0)) ydpxfake_g.c_pixel &= ~1; }
+YDPXFAKE_API int DPxIsDoutPixelMode(void) { return ydpxfake__pixel_sel(0) ? ydpxfake_g.c_pixel & 1 : 0; }
+YDPXFAKE_API void DPxEnableDoutPixelModeGB(void) { if (ydpxfake__pixel_sel(1)) ydpxfake_g.c_pixel |= 2; }
+YDPXFAKE_API void DPxDisableDoutPixelModeGB(void) { if (ydpxfake__pixel_sel(1)) ydpxfake_g.c_pixel &= ~2; }
+YDPXFAKE_API int DPxIsDoutPixelModeGB(void) { return ydpxfake__pixel_sel(1) ? (ydpxfake_g.c_pixel >> 1) & 1 : 0; }
 /* libdpx 2024-10-23 (disassembled): the Pixel Mode B functions select the
  * DATAPixx3 themselves (devsel 30), whatever the user selected; without
  * one they print "Invalid device for current operation", set -1012 and

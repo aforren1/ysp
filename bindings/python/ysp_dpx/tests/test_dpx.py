@@ -456,6 +456,9 @@ def test_capability_table():
     assert dpx.cap(i, "PIXEL")[0] == "try"
     ans, why = dpx.cap({"model": "VIEWPIXX", "firmware": 60}, "PIXEL_B")   # 0.1.2: libdpx selects a DATAPixx3
     assert ans == "no" and "DATAPixx3 only" in why
+    for f in ("PIXEL", "PIXEL_GB"):   # libdpx's RGB and GB functions take devsel 20 to 59
+        ans, why = dpx.cap({"model": "DATAPIXX", "firmware": 60}, f)
+        assert ans == "no" and "refuse a DATAPixx" in why
     assert dpx.cap(i, "SEQ")[0] == "no"   # no PROPixx
     i.update(has=dpx.HAS_PROPIXX, ppx_firmware=5)
     assert dpx.cap(i, "SEQ")[0] == "no"

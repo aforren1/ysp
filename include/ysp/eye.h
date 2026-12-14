@@ -109,8 +109,9 @@
  *              the loss and the time it ran again. No sample is invented
  *     FAILED   the library refused the tracker (EyeLink: wrong link
  *              version), or a connect found another unit than desc.serial
- *              (v0.2.0; checked at each connect, before any sample). No
- *              retry
+ *              (v0.2.0; checked at each connect, before any sample; a unit
+ *              that reports no serial counts as another unit). No retry;
+ *              yeye_info then names the unit that answered
  *     CLOSED   closed
  *   yeye_wait_running(e, timeout_ns) waits for RUNNING. A loss during a
  *   recording ends the recording (record state OFF, reason LOST); after
@@ -472,8 +473,8 @@
  *          has one. desc.serial: the unit to accept (Neon only; EyeLink
  *          and Core refuse one at open), checked after every connect,
  *          reconnects too, before any sample; another unit, or a serial
- *          longer than 63 characters (dropped, not cut), is FAILED.
- *          yeye_info and yeye_desc grow (a minor bump). ysp/rigfile.h
+ *          longer than 63 characters (dropped, not cut), is FAILED, and
+ *          yeye_info then names that unit. yeye_info and yeye_desc grow (a minor bump). ysp/rigfile.h
  *          v0.7.0 fills desc.serial from a Neon key.
  *   v0.1.0 - first version: the backend dispatch, the EyeLink backend
  *          (run-time loading, kept loaded; lifecycle with reconnect, each
@@ -6433,6 +6434,9 @@ static void yeye__connected(yeye_tracker* e) {
         snprintf(e->err, sizeof e->err, "ysp_eye: the tracker at %.63s is unit %.63s; desc.serial names %.63s", e->d.address,
                  info.serial[0] ? info.serial : "(no serial of 1 to 63 characters)", e->serial_buf);
         yeye__unlock(yeye__mx(e));
+        /* yeye_info_get() names the unit the error names, not the last
+         * good one; published with the state */
+        e->info = info;
         yeye__text(e, yeye__now(e), "failed", e->err);
         yeye__set_state(e, YEYE_FAILED, YEYE_WHY_WRONG_DEVICE);
         return;

@@ -1218,11 +1218,16 @@ YDPX_API int ydpx_cap(const ydpx_ident* id, unsigned feat, const char** why) {
         return ydpx__cap_ret(why, "not an I/O device", YDPX_CAP_NO);
     /* Pixel Mode needs a device with both video and DOUT: the video
      * processors with an I/O subsystem. libdpx.h names one model for each
-     * mode; the others of that group are TRY alike. */
+     * mode; the others of that group are TRY alike. libdpx's six RGB and
+     * GB functions take the user's devsel only in 20 to 59 (DATAPixx2,
+     * DATAPixx3, VIEWPixx, PROPixx controller; disassembled): on a
+     * DATAPixx (10) they print "Invalid device" and set -1012. */
     case YDPX_FEAT_PIXEL:
         if (m == YDPX_MODEL_VIEWPIXX)
             return fw >= 31 ? ydpx__cap_ret(why, "libdpx.h: VIEWPixx rev >= 31", YDPX_CAP_YES)
                             : ydpx__cap_ret(why, "libdpx.h: VIEWPixx rev >= 31 only", YDPX_CAP_NO);
+        if (m == YDPX_MODEL_DATAPIXX)
+            return ydpx__cap_ret(why, "libdpx's Pixel Mode functions refuse a DATAPixx (devsel 20 to 59 only)", YDPX_CAP_NO);
         if (ydpx__video_io(m))
             return ydpx__cap_ret(why, "libdpx.h names VIEWPixx only; the read back decides", YDPX_CAP_TRY);
         return ydpx__cap_ret(why, "not a video processor with digital outputs", YDPX_CAP_NO);
@@ -1230,6 +1235,8 @@ YDPX_API int ydpx_cap(const ydpx_ident* id, unsigned feat, const char** why) {
         if (m == YDPX_MODEL_VIEWPIXX)
             return fw >= 48 ? ydpx__cap_ret(why, "libdpx.h: VIEWPixx rev >= 48", YDPX_CAP_YES)
                             : ydpx__cap_ret(why, "libdpx.h: VIEWPixx rev >= 48 only", YDPX_CAP_NO);
+        if (m == YDPX_MODEL_DATAPIXX)
+            return ydpx__cap_ret(why, "libdpx's Pixel Mode GB functions refuse a DATAPixx (devsel 20 to 59 only)", YDPX_CAP_NO);
         if (ydpx__video_io(m))
             return ydpx__cap_ret(why, "libdpx.h names VIEWPixx only; the read back decides", YDPX_CAP_TRY);
         return ydpx__cap_ret(why, "not a video processor with digital outputs", YDPX_CAP_NO);

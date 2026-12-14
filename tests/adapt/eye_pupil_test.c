@@ -1057,6 +1057,10 @@ static int run_neon_unit(int port, int tcp, const char* sc) {
            (unsigned long long)at_lost, (unsigned)stats.opens);
     CHECK(yeye_state(&e) == YEYE_FAILED);
     CHECK(yeye_wait_running(&e, 0) == YEYE_ERR_STATE);
+    /* the info names the unit that answered, as the error does */
+    yeye_info_get(&e, &info);
+    printf("neon %s: info.serial \"%s\" after FAILED\n", sc, info.serial);
+    CHECK(strcmp(info.serial, strcmp(sc, "swap") == 0 ? "MOCK-MODULE-2" : strcmp(sc, "longserial") == 0 ? "" : "MOCK-MODULE-1") == 0);
     if (strcmp(sc, "swap") == 0) {
         CHECK(saw_lost && stats.samples == at_lost && stats.opens == 1);
         CHECK(strstr(yeye_error(&e), "is unit MOCK-MODULE-2; desc.serial names MOCK-MODULE-1") != NULL);

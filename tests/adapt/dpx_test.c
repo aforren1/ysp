@@ -212,8 +212,12 @@ static void test_caps(void) {
     CHECK_I(ydpx_cap(&id, YDPX_FEAT_SEQ, NULL), YDPX_CAP_NO);
     id.ppx_firmware = 6;
     CHECK_I(ydpx_cap(&id, YDPX_FEAT_SEQ, NULL), YDPX_CAP_YES);
-    id.model = YDPX_MODEL_DATAPIXX;   /* video in and DOUT: TRY, as the others */
-    CHECK_I(ydpx_cap(&id, YDPX_FEAT_PIXEL, NULL), YDPX_CAP_TRY);
+    id.model = YDPX_MODEL_DATAPIXX;   /* libdpx's RGB and GB functions refuse devsel 10 */
+    CHECK_I(ydpx_cap(&id, YDPX_FEAT_PIXEL, &why), YDPX_CAP_NO);
+    CHECK(why && strstr(why, "refuse a DATAPixx"));
+    CHECK_I(ydpx_cap(&id, YDPX_FEAT_PIXEL_GB, &why), YDPX_CAP_NO);
+    CHECK(why && strstr(why, "refuse a DATAPixx"));
+    CHECK_I(ydpx_cap(&id, YDPX_FEAT_VIDEO, NULL), YDPX_CAP_YES);
     id.model = YDPX_MODEL_DATAPIXX2;
     CHECK_I(ydpx_cap(&id, YDPX_FEAT_PIXEL, NULL), YDPX_CAP_TRY);
     CHECK_I(ydpx_cap(&id, YDPX_FEAT_PIXEL_B, NULL), YDPX_CAP_NO);
@@ -1649,12 +1653,13 @@ static void test_glue(void) {
 /* --- Pixel Mode on each I/O device ---------------------------------------------------------- */
 
 /* libdpx's Pixel Mode B functions select the DATAPixx3 themselves, so on a
- * device without one they fail with -1012 (the fake models it). Off, and
- * each mode, on each kind of I/O device alone: no B call where there is
- * no DATAPixx3, and no call of a mode the device lacks. */
+ * device without one they fail with -1012; its RGB and GB functions do
+ * the same outside devsel 20 to 59, so on a DATAPixx (the fake models
+ * both). Off, and each mode, on each kind of I/O device alone: no call
+ * libdpx refuses, and no call of a mode the device lacks. */
 static void test_pixel_models(void) {
     static const struct { int model; unsigned fw; int rgb, gb, b; } k[] = {
-        { YDPX_MODEL_DATAPIXX, 20, YDPX_OK, YDPX_OK, YDPX_ERR_UNSUPPORTED },
+        { YDPX_MODEL_DATAPIXX, 20, YDPX_ERR_UNSUPPORTED, YDPX_ERR_UNSUPPORTED, YDPX_ERR_UNSUPPORTED },
         { YDPX_MODEL_DATAPIXX2, 20, YDPX_OK, YDPX_OK, YDPX_ERR_UNSUPPORTED },
         { YDPX_MODEL_DATAPIXX3, 30, YDPX_OK, YDPX_OK, YDPX_OK },
         { YDPX_MODEL_DATAPIXX3, 26, YDPX_OK, YDPX_OK, YDPX_ERR_UNSUPPORTED },
@@ -1692,6 +1697,7 @@ static void test_pixel_models(void) {
         run(&g_dev, 2000000000LL);
         CHECK_I(ydpx_state(&g_dev), YDPX_RUNNING);
         CHECK_I(f->pixel_b_refused, 0);
+        CHECK_I(f->pixel_refused, 0);
         CHECK_I(f->pixel_undocumented, 0);
         CHECK_I(f->select_errors, 0);
         ydpx_close(&g_dev);
@@ -1712,6 +1718,28 @@ static void test_pixel_models(void) {
     g_lib.DisableDoutPixelModeB();
     CHECK_I(g_lib.GetError(), -1012);
     CHECK_I(f->pixel_b_refused, 1);
+    g_lib.Close();
+    /* and an RGB or GB call outside devsel 20 to 59: a DATAPixx refused,
+     * a VIEWPixx (40) and devsel -1 on it taken */
+    fake_setup();
+    f->models = 1u << YDPX_MODEL_DATAPIXX | 1u << YDPX_MODEL_VIEWPIXX;
+    f->fw[YDPX_MODEL_VIEWPIXX] = 50;
+    CHECK_I(g_lib.Open(), 0);
+    g_lib.SelectDevice(10);
+    g_lib.DisableDoutPixelMode();
+    CHECK_I(g_lib.GetError(), -1012);
+    g_lib.ClearError();
+    CHECK_I(g_lib.IsDoutPixelModeGB(), 0);
+    CHECK_I(g_lib.GetError(), -1012);
+    CHECK_I(f->pixel_refused, 2);
+    g_lib.ClearError();
+    g_lib.SelectDevice(40);
+    g_lib.EnableDoutPixelModeGB();
+    CHECK_I(g_lib.GetError(), 0);
+    CHECK_I(f->c_pixel, 2);
+    g_lib.SelectDevice(-1);
+    CHECK_I(g_lib.IsDoutPixelModeGB(), 1);
+    CHECK_I(f->pixel_refused, 2);
     g_lib.Close();
     printf("  Pixel Mode on each I/O device: ok\n");
 }

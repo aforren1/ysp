@@ -72,6 +72,8 @@ function test_mex_dpx()
     check(strcmp(ysp_dpx('cap', struct('model', 'DATAPIXX3', 'firmware', 26), 'PIXEL_B'), 'no'), 'cap no');
     check(strcmp(ysp_dpx('cap', struct('model', 'DATAPIXX3', 'firmware', 27), 'PIXEL'), 'try'), 'cap try');
     check(strcmp(ysp_dpx('cap', struct('model', 'VIEWPIXX', 'firmware', 60), 'PIXEL_B'), 'no'), 'cap B: a DATAPixx3 only (0.1.2)');
+    check(strcmp(ysp_dpx('cap', struct('model', 'DATAPIXX', 'firmware', 60), 'PIXEL'), 'no'), 'cap RGB: not on a DATAPixx (0.1.2)');
+    check(strcmp(ysp_dpx('cap', struct('model', 'DATAPIXX', 'firmware', 60), 'PIXEL_GB'), 'no'), 'cap GB: not on a DATAPixx (0.1.2)');
     caps = ysp_dpx('caps', struct('model', 'DATAPIXX3', 'has', c.HAS_PROPIXX, 'ppx_firmware', 6));
     check(strcmp(caps.seq.answer, 'yes') && isfield(caps, 'dout_sched'), 'caps');
 

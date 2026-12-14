@@ -620,3 +620,22 @@ test = "dpx"
 why = "VPixx documents Pixel Mode for one model each; on the others the read back decides, so they must still be written."
 find = '''        if (!(dev->d.lib->missing & f[k]) && ydpx_cap(&dev->id, f[k], NULL) != YDPX_CAP_NO) have |= f[k];'''
 replace = '''        if (!(dev->d.lib->missing & f[k]) && ydpx_cap(&dev->id, f[k], NULL) == YDPX_CAP_YES) have |= f[k];'''
+
+[[mutant]]
+id = "dpx-70"
+name = "Pixel Mode RGB TRY on a DATAPixx"
+test = "dpx"
+why = "libdpx's RGB functions take devsel 20 to 59 only; on a DATAPixx (10) they set -1012, so off fails and so does every yrig_dpx_setup() on a DATAPixx rig."
+find = '''        if (m == YDPX_MODEL_DATAPIXX)
+            return ydpx__cap_ret(why, "libdpx's Pixel Mode functions refuse a DATAPixx (devsel 20 to 59 only)", YDPX_CAP_NO);'''
+replace = ''''''
+
+[[mutant]]
+id = "dpx-71"
+name = "Pixel Mode GB TRY on a DATAPixx"
+test = "dpx"
+why = "libdpx's GB functions take devsel 20 to 59 only, as the RGB ones."
+find = '''        if (m == YDPX_MODEL_DATAPIXX)
+            return ydpx__cap_ret(why, "libdpx's Pixel Mode GB functions refuse a DATAPixx (devsel 20 to 59 only)", YDPX_CAP_NO);'''
+replace = ''''''
+

@@ -876,3 +876,13 @@ test = "pupil"
 why = "v0.2.0: a serial cut to 63 characters would accept a unit whose serial differs past them."
 find = '''    if (desc->serial && strlen(desc->serial) >= sizeof e->serial_buf) YEYE__FAIL("desc.serial: at most 63 characters");'''
 replace = ''''''
+
+[[mutant]]
+id = "pupil-47"
+name = "yeye_info left at the last good unit when another unit is FAILED"
+test = "pupil_live"
+why = "yeye_info_get() would name MOCK-MODULE-1 while the error names MOCK-MODULE-2: a log of the session would credit the wrong unit."
+find = '''        e->info = info;
+        yeye__text(e, yeye__now(e), "failed", e->err);'''
+replace = '''        yeye__text(e, yeye__now(e), "failed", e->err);'''
+
