@@ -196,8 +196,9 @@ function test_mex_device()
     io = ysp_rigfile('role', ep, 'io');
     check(isempty(io.eye) && io.dpx.din.box == 255 && io.dpx.din.sync == 256 && strcmp(io.dpx.pixel_mode, 'rgb') && ...
           io.dpx.rear && ~io.dpx.ceiling && isempty(io.dpx.model) && abs(io.pulse - 0.001) < 1e-12, 'dpx role');
-    expect_error('ysp_rigfile:format', @() ysp_rigfile('desc', ep, 'gaze'));
-    expect_error('ysp_rigfile:format', @() ysp_rigfile('desc', ep, 'io'));
+    % 'desc' of an eye or dpx role is ysp_eye's or ysp_dpx's open struct (2.0.0; test_mex_rigfile.m opens them)
+    check(strcmp(getfield(ysp_rigfile('desc', ep, 'gaze'), 'backend'), 'eyelink'), 'desc: eye role');
+    check(strcmp(getfield(ysp_rigfile('desc', ep, 'io'), 'key'), 'dpx:'), 'desc: dpx role');
     ysp_rigfile('bind', ep, 'neon', 'pupil_neon', 'pupil_neon:192.168.1.20:8080');
     expect_error('ysp_rigfile:arg', @() ysp_rigfile('bind', ep, 'x', 'eyelink', 'eyelink:tracker.lab'));
     % their options (ysp_rigfile 1.2.0, 'set_option'): the file's checks, nothing changed on a refusal
@@ -213,7 +214,7 @@ function test_mex_device()
     io = ysp_rigfile('role', ep, 'io');
     ne = ysp_rigfile('role', ep, 'neon');
     check(strcmp(g.eye.clock, 'bracket') && isempty(g.eye.max_width) && ne.eye.tcp && io.dpx.din.box == 1 && ...
-          io.dpx.din.sync == 2 && strcmp(io.dpx.pixel_mode, 'b') && strcmp(io.dpx.model, 'VIEWPixx'), 'set_option');
+          io.dpx.din.sync == 2 && strcmp(io.dpx.pixel_mode, 'b') && strcmp(io.dpx.model, 'viewpixx'), 'set_option');
     h1 = ysp_rigfile('hash', ep);
     check(~strcmp(h1, h0), 'set_option changes the hash');
     expect_error('ysp_rigfile:format', @() ysp_rigfile('set_option', ep, 'neon', 'clock', 'sdk'));
@@ -229,22 +230,19 @@ function test_mex_device()
         '"written": "2026-12-13T00:00:00Z", "roles": {"io": {"family": "dpx", "key": "dpx:", "pulse_s": 5}}}']));
     ysp_rigfile('close', ep);
     expect_error('ysp_rigfile:json', @() ysp_rigfile('parse', '{'));
-    % ysp_device 2.0.0 takes and gives names: the desc and info round trips
-    % need ysp_rigfile to do the same, so they wait for its conversion
-    if ischar(d.family)
-        rs = ysp_device('sim_open', 'line', struct('key', 'serial:16C0:0483:B1:1-1'));
-        d.sim = rs;
-        rh = ysp_device('open', d);
-        check(ysp_device('wait_running', rh, 3), 'a role from the profile: RUNNING');
-        src = ysp_rigfile('source', p, ysp_device('info', rh));
-        check(~isempty(src.note), 'source: no loopback, no tier');
-        ysp_device('close', rh);
-        ysp_device('sim_close', rs);
-    else
-        disp('skip: ysp_rigfile(''desc'') gives family as a number; ysp_device(''open'') takes names');
-    end
+    % ysp_device 2.0.0 and ysp_rigfile 2.0.0 both take and give names: the
+    % desc and info round trips need no conversion
+    check(strcmp(d.family, 'line'), 'desc: family a name');
+    rs = ysp_device('sim_open', 'line', struct('key', 'serial:16C0:0483:B1:1-1'));
+    d.sim = rs;
+    rh = ysp_device('open', d);
+    check(ysp_device('wait_running', rh, 3), 'a role from the profile: RUNNING');
+    src = ysp_rigfile('source', p, ysp_device('info', rh));
+    check(~isempty(src.note) && strcmp(src.kind, 'box'), 'source: no loopback, no tier');
+    ysp_device('close', rh);
+    ysp_device('sim_close', rs);
     src = ysp_rigfile('source', p, 'resp');
-    check(isequal(src.tier, c.Tier.UNKNOWN) || isequal(src.tier, 'unknown'), 'source by role');   % either until ysp_rigfile converts
+    check(strcmp(src.tier, 'unknown'), 'source by role');
     f = [tempname() '.json'];
     ysp_rigfile('save_file', p, f);
     l = ysp_rigfile('load_file', f);

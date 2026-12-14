@@ -32,7 +32,7 @@ function example_device(mode)
     if ~ysp_device('wait_running', box, 3), error('resp: %s', ysp_device('error', box)); end
     if ~simulated
         src = ysp_rigfile('source', p, ysp_device('info', box));
-        fprintf('resp: tier %d (%s)\n', src.tier, src.note);
+        fprintf('resp: tier %s (%s)\n', src.tier, src.note);
     end
 
     for trial = 1:3

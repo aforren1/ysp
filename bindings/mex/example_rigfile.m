@@ -28,9 +28,9 @@ function example_rigfile(mode)
     for i = 1:numel(info.roles)
         r = info.roles(i);
         src = ysp_rigfile('source', p, r.name);
-        fprintf('%-6s %-10s %-28s tier %d\n', r.name, r.family, r.key, src.tier);
+        fprintf('%-6s %-10s %-28s tier %s\n', r.name, r.family, r.key, src.tier);
     end
     d = ysp_rigfile('desc', p, 'trig');
-    fprintf('ysp_device(''open'', ...) gets: role %s, family %d, key %s\n', d.role, d.family, d.key);
+    fprintf('ysp_device(''open'', ...) gets: role %s, family %s, key %s\n', d.role, d.family, d.key);
     ysp_rigfile('close', p);
 end

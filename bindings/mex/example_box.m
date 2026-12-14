@@ -10,13 +10,15 @@ reads = {                         % read time (s), the bytes of that read
     10.070, sprintf('62000 1 0\nQ 7 1070500\n');
     10.100, sprintf('S 1100000\nO 1100200 5\n')};
 
-c = ysp_box('constants');
-h = ysp_box('open', 'line', c.KIND_BOX, 1);
+c = ysp_box('constants');                  % the numbers in the events' fields
+h = ysp_box('open', 'line', 'box', 1);
 pairs = zeros(0, 3);
 for k = 1:size(reads, 1)
     [ev, pr, info] = ysp_box('decode', h, uint8(reads{k, 2}), reads{k, 1});
     for e = ev'
-        fprintf('read at %.3f s: type %d of channel %d at board tick %d\n', e.t, e.type, e.control, e.ticks);
+        types = fieldnames(c.EventType);
+        what = lower(types{structfun(@(v) v == e.type, c.EventType)});
+        fprintf('read at %.3f s: %s of channel %d at board tick %d\n', e.t, what, e.control, e.ticks);
     end
     for j = 1:numel(info.outputs.code)
         fprintf('the board set its outputs to %d at tick %d\n', info.outputs.code(j), info.outputs.ticks(j));

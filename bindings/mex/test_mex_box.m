@@ -184,7 +184,51 @@ function test_mex_box()
     expect_error(@() ysp_box('nonsense'), 'ysp_box:usage', 'unknown command');
     expect_error(@() ysp_box(), 'ysp_box:usage', 'no command');
 
+    % ---- functionSignatures.json (MATLAB's tab completion) matches the MEX ----
+    txt = fileread(fullfile(here, 'functionSignatures.json'));
+    jsondecode(txt);   % parses
+    k0 = strfind(txt, '"ysp_box": {');
+    check(~isempty(k0), 'signatures: a ysp_box entry');
+    ent = entry(txt, k0(1));
+    tok = regexp(ent, '"name": "command",\s*"kind": "required",\s*"type": \[\s*"char",\s*"choices=\{([^}]*)\}"', 'tokens');
+    cmds = {};
+    for i = 1:numel(tok), cmds = [cmds, choices(tok{i}{1})]; end %#ok<AGROW>
+    check(numel(cmds) == 11 && numel(unique(cmds)) == numel(cmds), 'signatures: %d commands', numel(cmds));
+    for i = 1:numel(cmds)
+        try
+            ysp_box(cmds{i});
+        catch e
+            check(isempty(strfind(e.message, 'unknown command')), 'signatures: %s is a command', cmds{i}); %#ok<STREMP>
+        end
+    end
+    % the family choices are the table's names: the MEX's own refusal lists them
+    fam = regexp(ent, '"name": "family",\s*"kind": "required",\s*"type": \[\s*"char",\s*"choices=\{([^}]*)\}"', ...
+                 'tokens', 'once');
+    try, ysp_box('family', 1); catch e, msg = e.message; end
+    check(isequal(choices(fam{1}), choices(msg(strfind(msg, 'one of'):end))), 'signatures: family choices (%s)', msg);
+    kinds = regexp(ent, '"name": "kind",\s*"kind": "ordered",\s*"type": \[\s*"char",\s*"choices=\{([^}]*)\}"', ...
+                   'tokens', 'once');
+    try, ysp_box('open', 'line', 1); catch e, msg = e.message; end
+    check(isequal(choices(kinds{1}), choices(msg(strfind(msg, 'one of'):end))), 'signatures: kind choices (%s)', msg);
+
     fprintf('PASS (%d checks)\n', YSP_BOX_CHECKS);
+end
+
+function c = choices(list)
+    % "'a','b'" to {'a', 'b'}
+    c = cellfun(@(t) t{1}, regexp(list, '''([a-z0-9_]+)''', 'tokens'), 'UniformOutput', false);
+end
+
+function ent = entry(txt, k)
+    % the text of the JSON object that starts at the first brace after k
+    b = k - 1 + strfind(txt(k:end), '{');
+    b = b(1);
+    depth = 0;
+    for i = b:numel(txt)
+        if txt(i) == '{', depth = depth + 1; elseif txt(i) == '}', depth = depth - 1; end
+        if depth == 0, break; end
+    end
+    ent = txt(b:i);
 end
 
 function b = le32(v)
