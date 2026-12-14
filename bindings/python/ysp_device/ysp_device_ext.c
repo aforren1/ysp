@@ -1,11 +1,11 @@
 /* ysp_device_ext.c - CPython extension wrapping ysp/device.h (module ysp.device)
  *
- *     import ysp.device as yd
- *     box = yd.Device("resp", "line", "serial:16C0:0483::")
+ *     import ysp.device as yd, ysp.box as ybox, ysp.input as yin
+ *     box = yd.Device("resp", ybox.Family.LINE, "serial:16C0:0483::")
  *     if not box.wait_running(3.0): raise SystemExit(box.error)
  *     for e in box.wait(1.0):              # Events, t in seconds on now()
- *         print(e.t, e.control, e.type == yd.PRESS)
- *     trig = yd.Device("trig", "triggerbox", "serial:0403:6001:TB0123:")
+ *         print(e.t, e.control, e.type == yin.EventType.PRESS)
+ *     trig = yd.Device("trig", ybox.Family.TRIGGERBOX, "serial:0403:6001:TB0123:")
  *     trig.wait_running(3.0)
  *     trig.pulse(12, 0.002)                # 12 for 2 ms, then 0
  *     box.close(); trig.close()
@@ -26,6 +26,13 @@
  * and error the header keeps readable. A Rule holds its output Device, and
  * a Device holds its Rule and Sim, so the garbage collector closes them in
  * the order the header needs (box, rule, output).
+ *
+ * ENUMS: an argument takes the member only, a result is the member
+ * (docs/bindings.md, "One way: enums"). State, ErrorCode and OutFlag are this
+ * module's (ysp_device_bind.h's table, which the MEX file reads too); Family
+ * is ysp.box's and Kind and Tier ysp.input's, imported at import, so a
+ * Device's family passes to ysp.box.caps() and a rig profile's desc() passes
+ * to Device(). An Event's fields stay plain ints.
  */
 #ifndef Py_LIMITED_API
 #define Py_LIMITED_API 0x030A0000   /* the CPython 3.10+ stable ABI */
@@ -48,7 +55,11 @@
 #include <math.h>
 #include <string.h>
 
-#define DV_VERSION YDEV_VERSION_STRING
+#include "ysp_enum_py.h"
+
+/* The distribution's version is the header's; a change to this binding
+ * alone adds a fourth number. tests/test_device.py checks it. */
+#define DV_VERSION YDEV_VERSION_STRING ".1"   /* .1: enums as members only, the stub (2026-12-14) */
 #define DV_QUEUE_DEFAULT 1024
 #define DV_QUEUE_MAX (1u << 20)
 
@@ -64,6 +75,31 @@ static PyObject* DvSimType;
  * both run under this lock. */
 static ydev_roles g_roles;
 static ybd_mutex  g_roles_lock;
+
+/* ---- enums ------------------------------------------------------------------ */
+
+enum { DV_FAMILY, DV_KIND, DV_TIER, DV_STATE, DV_ERR, DV_OUT, DV_N_ENUMS };
+static const ysp_enum* const dv_sets[DV_N_ENUMS] = { &ysp_box_family, &ysp_input_kind, &ysp_input_tier,
+                                                     &ybd_state, &ybd_error_code, &ybd_out_flag };
+static ysp_penum dv_enum[DV_N_ENUMS];
+
+#define DV_OUT_E(e, v) ysp_penum_out(&dv_enum[e], (long)(v))
+
+/* An unsigned 32-bit int argument. A bool, a float and a value out of range
+ * are refused: format 'I' would wrap 2**32 + 5 to 5. */
+static int dv_u32(PyObject* o, const char* what, unsigned long long max, uint32_t* out) {
+    unsigned long long v;
+    if (!PyLong_Check(o) || PyBool_Check(o)) { PyErr_Format(PyExc_TypeError, "%s: an int", what); return -1; }
+    v = PyLong_AsUnsignedLongLong(o);
+    if (v == (unsigned long long)-1 && PyErr_Occurred()) {
+        if (!PyErr_ExceptionMatches(PyExc_OverflowError)) return -1;
+        PyErr_Clear();
+        v = max + 1;
+    }
+    if (v > max) { PyErr_Format(PyExc_ValueError, "%s: 0 to %llu", what, max); return -1; }
+    *out = (uint32_t)v;
+    return 0;
+}
 
 /* ---- seconds ---------------------------------------------------------------- */
 
@@ -103,9 +139,9 @@ static PyObject* dv_s(int64_t ns) {
     return PyFloat_FromDouble((double)ns / 1e9);
 }
 
-/* An error with (message, code) as its args. */
+/* An error with (message, ErrorCode) as its args. */
 static PyObject* dv_fail(PyObject* exc, const char* what, int code, const char* msg) {
-    PyObject* v = Py_BuildValue("(si)", msg && msg[0] ? msg : ydev_strerror(code), code);
+    PyObject* v = Py_BuildValue("(sN)", msg && msg[0] ? msg : ydev_strerror(code), DV_OUT_E(DV_ERR, code));
     (void)what;
     if (v) { PyErr_SetObject(exc, v); Py_DECREF(v); }
     return NULL;
@@ -138,28 +174,8 @@ static int dv_str(PyObject* o, const char* what, char* buf, size_t cap) {
     return 0;
 }
 
-/* A family: a YBOX_ number or its name ("xid", "line", ...). */
-static int dv_family(PyObject* o, int* out) {
-    int f;
-    if (PyLong_Check(o)) {
-        long v = PyLong_AsLong(o);
-        if (v == -1 && PyErr_Occurred()) return -1;
-        if (v < YBOX_XID || v > YBOX_FAMILY_LAST) {
-            PyErr_Format(PyExc_ValueError, "family: %ld is not a ysp/box.h family", v);
-            return -1;
-        }
-        *out = (int)v;
-        return 0;
-    }
-    {
-        char name[32];
-        if (dv_str(o, "family", name, sizeof name) < 0) return -1;
-        for (f = YBOX_XID; f <= YBOX_FAMILY_LAST; f++)
-            if (strcmp(name, ybox_family_name(f)) == 0) { *out = f; return 0; }
-        PyErr_Format(PyExc_ValueError, "family: unknown name '%s' (xid, line, photo, triggerbox, biosemi, mmbts, lines, parallel)", name);
-        return -1;
-    }
-}
+/* A family: a ysp.box.Family member. */
+static int dv_family(PyObject* o, int* out) { return ysp_penum_arg(&dv_enum[DV_FAMILY], o, "family", out); }
 
 /* ---- the Event --------------------------------------------------------------- */
 
@@ -170,10 +186,10 @@ static PyStructSequence_Field dv_event_fields[] = {
     { "control", "button, channel or scancode" },
     { "code",    "keyboard: SDL keycode; else the device's" },
     { "mods",    "keyboard: SDL_Keymod" },
-    { "kind",    "KIND_*" },
-    { "type",    "PRESS, RELEASE, SAMPLE, PROXIMITY" },
-    { "flags",   "REPEAT, SYNTHETIC, ERASER, UNLISTED, DEVTICKS" },
-    { "stamp",   "TIER_*; 0: the source's" },
+    { "kind",    "a ysp.input.Kind value (a plain int)" },
+    { "type",    "a ysp.input.EventType value: PRESS, RELEASE, SAMPLE, PROXIMITY (a plain int)" },
+    { "flags",   "ysp.input.EventFlag bits: REPEAT, SYNTHETIC, ERASER, UNLISTED, DEVTICKS (a plain int)" },
+    { "stamp",   "a ysp.input.Tier value; 0: the source's (a plain int)" },
     { "unc",     "this event's uncertainty, seconds (unc_us); 0: the source's" },
     { "x",       "position or axis" },
     { "y",       "position or axis" },
@@ -270,34 +286,40 @@ static ybd_sim* dv_sim(PyObject* self) {
     return so->sim;
 }
 
+/* A board channel: 1 to 255 (XID: 1 to 8). */
+static int dv_channel(PyObject* o, const ybd_sim* s, int* ch) {
+    uint32_t v = 1;
+    if (o && dv_u32(o, "channel", 0xFFFFFFFFull, &v) < 0) return -1;
+    if (v < 1 || v > (uint32_t)(s->family == YBOX_XID ? 8 : 255)) {
+        PyErr_SetString(PyExc_ValueError, "channel: 1 to 255 (XID: 1 to 8)");
+        return -1;
+    }
+    *ch = (int)v;
+    return 0;
+}
+
 static PyObject* Sim_edge(PyObject* self, PyObject* args, PyObject* kwds) {
     static char* kw[] = { "t", "level", "channel", NULL };
-    PyObject* t_o;
+    PyObject *t_o, *ch_o = NULL;
     int level, ch = 1;
     int64_t t;
     ybd_sim* s = dv_sim(self);
-    if (!s || !PyArg_ParseTupleAndKeywords(args, kwds, "Op|i", kw, &t_o, &level, &ch)) return NULL;
+    if (!s || !PyArg_ParseTupleAndKeywords(args, kwds, "Op|O", kw, &t_o, &level, &ch_o)) return NULL;
     if (dv_seconds(t_o, "t", 0, &t) < 0) return NULL;
-    if (ch < 1 || ch > (s->family == YBOX_XID ? 8 : 255)) {
-        PyErr_SetString(PyExc_ValueError, "channel: 1 to 255 (XID: 1 to 8)");
-        return NULL;
-    }
+    if (dv_channel(ch_o, s, &ch) < 0) return NULL;
     if (ybd_sim_add_edge(s, t, ch, level) < 0) { PyErr_SetString(DvError, "Sim: the edge list is full"); return NULL; }
     Py_RETURN_NONE;
 }
 
 static PyObject* Sim_press(PyObject* self, PyObject* args, PyObject* kwds) {
     static char* kw[] = { "t", "duration", "channel", NULL };
-    PyObject *t_o, *d_o;
+    PyObject *t_o, *d_o, *ch_o = NULL;
     int ch = 1;
     int64_t t, d;
     ybd_sim* s = dv_sim(self);
-    if (!s || !PyArg_ParseTupleAndKeywords(args, kwds, "OO|i", kw, &t_o, &d_o, &ch)) return NULL;
+    if (!s || !PyArg_ParseTupleAndKeywords(args, kwds, "OO|O", kw, &t_o, &d_o, &ch_o)) return NULL;
     if (dv_seconds(t_o, "t", 0, &t) < 0 || dv_seconds(d_o, "duration", DV_S_POS, &d) < 0) return NULL;
-    if (ch < 1 || ch > (s->family == YBOX_XID ? 8 : 255)) {
-        PyErr_SetString(PyExc_ValueError, "channel: 1 to 255 (XID: 1 to 8)");
-        return NULL;
-    }
+    if (dv_channel(ch_o, s, &ch) < 0) return NULL;
     if (ybd_sim_add_edge(s, t, ch, 1) < 0 || ybd_sim_add_edge(s, t + d, ch, 0) < 0) {
         PyErr_SetString(DvError, "Sim: the edge list is full");
         return NULL;
@@ -363,7 +385,7 @@ static PyObject* Sim_get_key(PyObject* self, void* c) {
 static PyObject* Sim_get_family(PyObject* self, void* c) {
     ybd_sim* s = dv_sim(self);
     (void)c;
-    return s ? PyLong_FromLong(s->family) : NULL;
+    return s ? DV_OUT_E(DV_FAMILY, s->family) : NULL;
 }
 static PyObject* Sim_get_opens(PyObject* self, void* c) {
     ybd_sim* s = dv_sim(self);
@@ -378,31 +400,33 @@ static PyObject* Sim_get_opens(PyObject* self, void* c) {
 
 static PyGetSetDef Sim_getset[] = {
     { "key", Sim_get_key, NULL, "The key the simulated port lists as; a Device key must match it.", NULL },
-    { "family", Sim_get_family, NULL, "The board's family (XID, LINE, ...).", NULL },
+    { "family", Sim_get_family, NULL, "The board's ysp.box.Family.", NULL },
     { "opens", Sim_get_opens, NULL, "How many times a Device opened the board.", NULL },
     { NULL }
 };
 
 static PyMethodDef Sim_methods[] = {
     { "edge", (PyCFunction)(void (*)(void))Sim_edge, METH_VARARGS | METH_KEYWORDS,
-      "edge(t, level, channel=1): the board's input changes at t (seconds on now()): "
-      "level True on (pressed, light), False off. XID keys 1 to 8." },
+      "edge($self, /, t, level, channel=1)\n--\n\n"
+      "The board's input changes at t (seconds on now()): level True on (pressed, light), False off. XID keys "
+      "1 to 8." },
     { "press", (PyCFunction)(void (*)(void))Sim_press, METH_VARARGS | METH_KEYWORDS,
-      "press(t, duration, channel=1): an edge on at t and off at t + duration." },
+      "press($self, /, t, duration, channel=1)\n--\n\nAn edge on at t and off at t + duration." },
     { "unplug", Sim_unplug, METH_VARARGS,
-      "unplug(start, stop): the board is gone from start to stop (seconds on now(); "
-      "stop math.inf: for good)." },
-    { "ticks", Sim_ticks, METH_O, "ticks(t) -> int: the board's clock at t, unwrapped (the truth)." },
+      "unplug($self, start, stop, /)\n--\n\n"
+      "The board is gone from start to stop (seconds on now(); stop math.inf: for good)." },
+    { "ticks", Sim_ticks, METH_O, "ticks($self, t, /)\n--\n\nThe board's clock at t, unwrapped (the truth)." },
     { "writes", Sim_writes, METH_NOARGS,
-      "writes() -> list of (t, data): each byte write of the host, its time and its first 16 bytes "
-      "(the first 4096 writes)." },
-    { "lines", Sim_lines, METH_NOARGS, "lines() -> list of (t, code, changed): each modem-line change (LINES)." },
+      "writes($self, /)\n--\n\n"
+      "Each byte write of the host as (t, data): its time and its first 16 bytes (the first 4096 writes)." },
+    { "lines", Sim_lines, METH_NOARGS,
+      "lines($self, /)\n--\n\nEach modem-line change as (t, code, changed) (ysp.box.Family.LINES)." },
     { NULL }
 };
 
 static PyType_Slot Sim_slots[] = {
-    { Py_tp_doc, (void*)"Sim(family, ppm=20.0, frame=125e-6, tail=50e-6, key=None, identify=True): "
-                        "a simulated board for Device(sim=...), on the real clock: a line board, an XID box, "
+    { Py_tp_doc, (void*)"Sim(family, ppm=20.0, frame=0.000125, tail=5e-05, key=None, identify=True)\n--\n\n"
+                        "A simulated board for Device(sim=...), on the real clock: a line board, an XID box, "
                         "a photodiode board, or an output-only box. Its clock runs ppm fast; its bytes reach "
                         "the host after a uniform delay over frame seconds plus an exponential tail. For tests "
                         "and examples without hardware." },
@@ -490,20 +514,31 @@ static int Device_init(PyObject* self, PyObject* args, PyObject* kwds) {
     DeviceObject* d = DEV(self);
     const char *role, *key;
     PyObject *fam_o, *pulse_o = NULL, *hold_o = NULL, *probe_o = NULL, *retry_o = NULL, *silent_o = NULL,
-             *mw_o = NULL, *rule_o = NULL, *sim_o = NULL;
-    unsigned int device = 0, baud = 0, queue = DV_QUEUE_DEFAULT;
+             *mw_o = NULL, *rule_o = NULL, *sim_o = NULL, *dev_o = NULL, *kind_o = NULL, *baud_o = NULL,
+             *queue_o = NULL;
+    uint32_t device = 0, baud = 0, queue = DV_QUEUE_DEFAULT;
     int kind = 0, latched = 0, no_identify = 0, no_elevate = 0, family;
     int64_t v;
     ydev_desc desc;
     bool ok;
     char err[200];
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "sOs|$IiIOpOOOOOppIOO", kw, &role, &fam_o, &key, &device, &kind,
-                                     &baud, &pulse_o, &latched, &hold_o, &probe_o, &retry_o, &silent_o, &mw_o,
-                                     &no_identify, &no_elevate, &queue, &rule_o, &sim_o))
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "sOs|$OOOOpOOOOOppOOO", kw, &role, &fam_o, &key, &dev_o, &kind_o,
+                                     &baud_o, &pulse_o, &latched, &hold_o, &probe_o, &retry_o, &silent_o, &mw_o,
+                                     &no_identify, &no_elevate, &queue_o, &rule_o, &sim_o))
         return -1;
     if (d->dev) { PyErr_SetString(DvError, "Device: already opened; make a new Device"); return -1; }
     if (dv_family(fam_o, &family) < 0) return -1;
+    if (dev_o && dv_u32(dev_o, "device", 0xFFFFFFFFull, &device) < 0) return -1;
+    if (baud_o && dv_u32(baud_o, "baud", 0xFFFFFFFFull, &baud) < 0) return -1;
+    if (queue_o && dv_u32(queue_o, "queue", 0xFFFFFFFFull, &queue) < 0) return -1;
+    if (ysp_penum_arg_opt(&dv_enum[DV_KIND], kind_o, "kind", &kind) < 0) return -1;
+    /* the C desc reads kind 0 as "the family's" (BOX, SYNC for PHOTO), so
+     * KEYBOARD would not be what it says: leaving kind out is the default */
+    if (kind_o && kind == YIN_KIND_KEYBOARD) {
+        PyErr_SetString(PyExc_ValueError, "kind: KEYBOARD is ysp/device.h's 'the family's kind'; leave kind out for it");
+        return -1;
+    }
     memset(&desc, 0, sizeof desc);
     desc.role = role;
     desc.family = family;
@@ -746,22 +781,31 @@ static PyObject* dv_take(PyObject* self, Py_ssize_t max) {
     return out;
 }
 
+/* max= of poll and wait: a bool or a negative count is a caller's mistake, not 'all'. */
+static int dv_max(PyObject* o, Py_ssize_t* out) {
+    uint32_t v;
+    *out = 0;
+    if (!o) return 0;
+    if (dv_u32(o, "max", 0xFFFFFFFFull, &v) < 0) return -1;
+    *out = (Py_ssize_t)v;
+    return 0;
+}
+
 static PyObject* Device_poll(PyObject* self, PyObject* args, PyObject* kwds) {
     static char* kw[] = { "max", NULL };
-    Py_ssize_t max = 0;
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|n", kw, &max)) return NULL;
-    if (max < 0) { PyErr_SetString(PyExc_ValueError, "max: events, >= 0 (0: all)"); return NULL; }
+    PyObject* m_o = NULL;
+    Py_ssize_t max;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|O", kw, &m_o) || dv_max(m_o, &max) < 0) return NULL;
     return dv_take(self, max);
 }
 
 static PyObject* Device_wait(PyObject* self, PyObject* args, PyObject* kwds) {
     static char* kw[] = { "timeout", "max", NULL };
-    PyObject* t_o;
-    Py_ssize_t max = 0;
+    PyObject *t_o, *m_o = NULL;
+    Py_ssize_t max;
     int64_t timeout, end;
     DeviceObject* d = DEV(self);
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|n", kw, &t_o, &max)) return NULL;
-    if (max < 0) { PyErr_SetString(PyExc_ValueError, "max: events, >= 0 (0: all)"); return NULL; }
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|O", kw, &t_o, &m_o) || dv_max(m_o, &max) < 0) return NULL;
     if (dv_seconds(t_o, "timeout", DV_S_INF, &timeout) < 0) return NULL;
     if (!d->q.ev) return PyList_New(0);
     end = timeout == INT64_MAX ? INT64_MAX : yrt_now_ns() + timeout;
@@ -800,13 +844,7 @@ static PyObject* Device_get_pending(PyObject* self, void* c) {
 
 /* ---- outputs ---- */
 
-static int dv_code(PyObject* o, uint32_t* out) {
-    unsigned long long v = PyLong_AsUnsignedLongLong(o);
-    if (v == (unsigned long long)-1 && PyErr_Occurred()) return -1;
-    if (v > 0xFFFFFFFFull) { PyErr_SetString(PyExc_OverflowError, "code: 0 to 2**32 - 1"); return -1; }
-    *out = (uint32_t)v;
-    return 0;
-}
+static int dv_code(PyObject* o, uint32_t* out) { return dv_u32(o, "code", 0xFFFFFFFFull, out); }
 
 static PyObject* Device_set(PyObject* self, PyObject* args, PyObject* kwds) {
     static char* kw[] = { "code", NULL };
@@ -857,11 +895,12 @@ static PyObject* Device_mark(PyObject* self, PyObject* args, PyObject* kwds) {
 }
 
 static PyObject* dv_out_info(const ydev_out_info* o) {
-    return Py_BuildValue("{s:N,s:N,s:N,s:N,s:k,s:k,s:k,s:i}",
+    return Py_BuildValue("{s:N,s:N,s:N,s:N,s:k,s:k,s:N,s:N}",
                          "t_before", dv_s(o->t_before), "t_after", dv_s(o->t_after),
                          "t_before_ns", PyLong_FromLongLong((long long)o->t_before),
                          "width", dv_s(o->width_ns), "code", (unsigned long)o->code,
-                         "seq", (unsigned long)o->seq, "flags", (unsigned long)o->flags, "result", o->result);
+                         "seq", (unsigned long)o->seq, "flags", DV_OUT_E(DV_OUT, o->flags),
+                         "result", DV_OUT_E(DV_ERR, o->result));
 }
 
 static PyObject* Device_last_out(PyObject* self, PyObject* Py_UNUSED(a)) {
@@ -904,9 +943,9 @@ static PyObject* Device_stats(PyObject* self, PyObject* Py_UNUSED(a)) {
                         "pending", (unsigned)s.fit.pending, "ready", s.fit.ready ? Py_True : Py_False,
                         "slope", s.fit.slope ? Py_True : Py_False);
     if (!fit) return NULL;
-    out = Py_BuildValue("{s:i,s:s,s:I,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:N,s:N,s:s,s:s,"
+    out = Py_BuildValue("{s:N,s:I,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:N,s:N,s:s,s:s,"
                         "s:K,s:K,s:K,s:K,s:k}",
-                        "state", s.state, "state_name", ydev_state_name(s.state), "opens", (unsigned)s.opens,
+                        "state", DV_OUT_E(DV_STATE, s.state), "opens", (unsigned)s.opens,
                         "reads", (unsigned long long)s.reads, "bytes", (unsigned long long)s.bytes,
                         "events", (unsigned long long)s.events, "pairs", (unsigned long long)s.pairs,
                         "probes", (unsigned long long)s.probes, "answers", (unsigned long long)s.answers,
@@ -921,8 +960,9 @@ static PyObject* Device_stats(PyObject* self, PyObject* Py_UNUSED(a)) {
 }
 
 static PyObject* dv_source_dict(const yin_source* s) {
-    return Py_BuildValue("{s:i,s:i,s:i,s:k,s:N,s:N,s:L,s:L,s:s}",
-                         "kind", (int)s->kind, "tier", (int)s->tier, "partial", (int)s->partial,
+    return Py_BuildValue("{s:N,s:N,s:O,s:k,s:N,s:N,s:L,s:L,s:s}",
+                         "kind", DV_OUT_E(DV_KIND, s->kind), "tier", DV_OUT_E(DV_TIER, s->tier),
+                         "partial", s->partial ? Py_True : Py_False,
                          "device", (unsigned long)s->device, "lo", dv_s(s->lo_ns), "hi", dv_s(s->hi_ns),
                          "lo_ns", (long long)s->lo_ns, "hi_ns", (long long)s->hi_ns,
                          "note", s->note ? s->note : "");
@@ -940,16 +980,7 @@ static PyObject* Device_get_state(PyObject* self, void* c) {
     (void)c;
     if (st < 0) return NULL;
     if (st) { s = ydev_state(DEV(self)->dev); dv_leave(self); }
-    return PyLong_FromLong(s);
-}
-
-static PyObject* Device_get_state_name(PyObject* self, void* c) {
-    PyObject* s = Device_get_state(self, c);
-    long v;
-    if (!s) return NULL;
-    v = PyLong_AsLong(s);
-    Py_DECREF(s);
-    return PyUnicode_FromString(ydev_state_name((int)v));
+    return DV_OUT_E(DV_STATE, s);
 }
 
 static PyObject* Device_get_is_open(PyObject* self, void* c) {
@@ -987,29 +1018,24 @@ static PyObject* Device_get_error(PyObject* self, void* c) {
     }
 DV_GET(role, PyUnicode_FromString(dv->role_buf))
 DV_GET(key, PyUnicode_FromString(dv->key_buf))
-DV_GET(family, PyLong_FromLong(dv->d.family))
-DV_GET(family_name, PyUnicode_FromString(ybox_family_name(dv->d.family)))
+DV_GET(family, DV_OUT_E(DV_FAMILY, dv->d.family))
 DV_GET(device, PyLong_FromUnsignedLong((unsigned long)dv->d.device))
-DV_GET(kind, PyLong_FromLong(dv->d.kind))
+DV_GET(kind, DV_OUT_E(DV_KIND, dv->d.kind))
 DV_GET(baud, PyLong_FromUnsignedLong((unsigned long)dv->d.baud))
-DV_GET(pulse, dv_s(dv->d.pulse_ns))
 DV_GET(min_hold, dv_s(dv->d.min_hold_ns))
 DV_GET(latched, PyBool_FromLong(dv->d.latched))
 
 static PyGetSetDef Device_getset[] = {
     { "role", Device_get_role, NULL, "The role (the experiment's name for the device).", NULL },
     { "key", Device_get_key, NULL, "The match key.", NULL },
-    { "family", Device_get_family, NULL, "The family (XID, LINE, ...).", NULL },
-    { "family_name", Device_get_family_name, NULL, "The family's name ('xid', 'line', ...).", NULL },
+    { "family", Device_get_family, NULL, "The ysp.box.Family.", NULL },
     { "device", Device_get_device, NULL, "The events' device field: the role's index in the process's role table, "
                                          "or the device= given.", NULL },
-    { "kind", Device_get_kind, NULL, "The events' kind (KIND_*).", NULL },
+    { "kind", Device_get_kind, NULL, "The events' ysp.input.Kind (the family's when kind= was left out).", NULL },
     { "baud", Device_get_baud, NULL, "The serial rate opened (0 for the parallel port).", NULL },
-    { "pulse", Device_get_pulse, NULL, "The pulse width of mark() in seconds; 0: a set.", NULL },
     { "min_hold", Device_get_min_hold, NULL, "A host-timed pulse's least hold after its leading write returned, seconds.", NULL },
     { "latched", Device_get_latched, NULL, "MMBT-S with its switch at S.", NULL },
-    { "state", Device_get_state, NULL, "CLOSED, OPENING, RUNNING, LOST or FAILED.", NULL },
-    { "state_name", Device_get_state_name, NULL, "The state's name.", NULL },
+    { "state", Device_get_state, NULL, "The State: CLOSED, OPENING, RUNNING, LOST or FAILED.", NULL },
     { "is_open", Device_get_is_open, NULL, "True until close().", NULL },
     { "error", Device_get_error, NULL, "The last failure's message (ydev_error), '' for none.", NULL },
     { "pending", Device_get_pending, NULL, "Events waiting in the queue.", NULL },
@@ -1018,52 +1044,60 @@ static PyGetSetDef Device_getset[] = {
 
 static PyMethodDef Device_methods[] = {
     { "wait_running", (PyCFunction)(void (*)(void))Device_wait_running, METH_VARARGS | METH_KEYWORDS,
-      "wait_running(timeout) -> bool: wait up to timeout seconds (math.inf: forever) until the device is "
-      "RUNNING. Call it before the first output, or the output raises. False on timeout; raises Error when "
-      "the device ends FAILED (a wrong device at the key). Releases the GIL." },
+      "wait_running($self, /, timeout)\n--\n\n"
+      "Wait up to timeout seconds (math.inf: forever) until the device is State.RUNNING. Call it before the "
+      "first output, or the output raises. False on timeout; raises Error when the device ends FAILED (a "
+      "wrong device at the key). Releases the GIL." },
     { "poll", (PyCFunction)(void (*)(void))Device_poll, METH_VARARGS | METH_KEYWORDS,
-      "poll(max=0) -> list[Event]: take the queued events without waiting, oldest first, at most max "
-      "(0: all)." },
+      "poll($self, /, max=0)\n--\n\n"
+      "Take the queued Events without waiting, oldest first, at most max (0: all)." },
     { "wait", (PyCFunction)(void (*)(void))Device_wait, METH_VARARGS | METH_KEYWORDS,
-      "wait(timeout, max=0) -> list[Event]: wait up to timeout seconds (0 polls, math.inf forever) for an "
-      "event, then take them as poll(). [] on timeout or after close(). Releases the GIL; Ctrl+C ends it." },
-    { "clear", Device_clear, METH_NOARGS, "clear() -> int: drop the queued events; returns how many." },
+      "wait($self, /, timeout, max=0)\n--\n\n"
+      "Wait up to timeout seconds (0 polls, math.inf forever) for an event, then take them as poll(). [] on "
+      "timeout or after close(). Releases the GIL; Ctrl+C ends it." },
+    { "clear", Device_clear, METH_NOARGS, "clear($self, /)\n--\n\nDrop the queued events; returns how many." },
     { "set", (PyCFunction)(void (*)(void))Device_set, METH_VARARGS | METH_KEYWORDS,
-      "set(code): hold code on the outputs (0 is idle). Raises Error (args: message, code) when it was not "
-      "written: ERR_STATE before RUNNING, ERR_ARG for a code the family cannot give, ERR_IO. Releases the GIL." },
+      "set($self, /, code)\n--\n\n"
+      "Hold code on the outputs (0 is idle). Raises Error (args: message, ErrorCode) when it was not written: "
+      "ErrorCode.STATE before RUNNING, ARG for a code the family cannot give, IO. Releases the GIL." },
     { "pulse", (PyCFunction)(void (*)(void))Device_pulse, METH_VARARGS | METH_KEYWORDS,
-      "pulse(code, width): code for width seconds, then 0. The device times the end (XID, line board), or "
-      "the family's fixed 8 ms (BioSemi, MMBT-S at P: width must be 0.008), or the instance's worker from "
-      "the start of the leading write. Raises as set()." },
+      "pulse($self, /, code, width)\n--\n\n"
+      "code for width seconds, then 0. The device times the end (XID, line board), or the family's fixed "
+      "8 ms (BioSemi, MMBT-S at P: width must be 0.008), or the instance's worker from the start of the "
+      "leading write. Raises as set()." },
     { "mark", (PyCFunction)(void (*)(void))Device_mark, METH_VARARGS | METH_KEYWORDS,
-      "mark(code, text=None): the code as pulse= says (a pulse, or a set when 0), and the text in the "
-      "device's log. Raises as set()." },
+      "mark($self, /, code, text=None)\n--\n\n"
+      "The code as pulse= says (a pulse, or a set when 0), and the text in the device's log. Raises as set()." },
     { "last_out", Device_last_out, METH_NOARGS,
-      "last_out() -> dict: the last output call of any thread: t_before and t_after (the write's bracket, "
-      "seconds), t_before_ns, width, code, seq, flags (OUT_*), result (OK or ERR_*)." },
+      "last_out($self, /)\n--\n\n"
+      "The last output call of any thread: t_before and t_after (the write's bracket, seconds), t_before_ns, "
+      "width, code, seq, flags (an OutFlag), result (an ErrorCode)." },
     { "stats", Device_stats, METH_NOARGS,
-      "stats() -> dict: the reader's counters (state, opens, reads, bytes, events, pairs, probes, answers, "
-      "refused, garbage, clamped, outs, out_errors, reports, last_rx), the clock fit (fit: a dict, times in "
-      "seconds), found (the port), ident (the device's answer), and the binding's queue (queued, "
-      "queue_events, queue_dropped, queue_max_used, queue_capacity). Readable after close()." },
+      "stats($self, /)\n--\n\n"
+      "The reader's counters (state a State, opens, reads, bytes, events, pairs, probes, answers, refused, "
+      "garbage, clamped, outs, out_errors, reports, last_rx), the clock fit (fit: a dict, times in seconds), "
+      "found (the port), ident (the device's answer), and the binding's queue (queued, queue_events, "
+      "queue_dropped, queue_max_used, queue_capacity). Readable after close()." },
     { "source", Device_source, METH_NOARGS,
-      "source() -> dict: the events' source entry (ydev_source): kind, tier (TIER_UNKNOWN: no loopback "
-      "checked this layer), partial, device, lo, hi, note. ysp.rigfile's Profile.source(device) gives tier 1 "
-      "when the rig profile's bounds checked." },
+      "source($self, /)\n--\n\n"
+      "The events' source entry (ydev_source): kind (ysp.input.Kind), tier (ysp.input.Tier; UNKNOWN: no "
+      "loopback checked this layer), partial, device, lo, hi, lo_ns, hi_ns, note. ysp.rigfile's "
+      "Profile.source(device) gives T1 when the rig profile's bounds checked." },
     { "close", Device_close, METH_NOARGS,
-      "close(): stop the reader, end a pending pulse, write 0 if a code is held, close the port. Idempotent. "
-      "Raises while an open Rule writes to this device. Releases the GIL." },
-    { "__enter__", Device_enter, METH_NOARGS, NULL },
-    { "__exit__", Device_exit, METH_VARARGS, NULL },
+      "close($self, /)\n--\n\n"
+      "Stop the reader, end a pending pulse, write 0 if a code is held, close the port. Idempotent. Raises "
+      "while an open Rule writes to this device. Releases the GIL." },
+    { "__enter__", Device_enter, METH_NOARGS, "__enter__($self, /)\n--\n\nThe Device itself." },
+    { "__exit__", Device_exit, METH_VARARGS, "__exit__($self, /, *args)\n--\n\nclose(); returns False." },
     { NULL }
 };
 
 static PyType_Slot Device_slots[] = {
-    { Py_tp_doc, (void*)"Device(role, family, key, *, device=0, kind=0, baud=0, pulse=None, latched=False, "
+    { Py_tp_doc, (void*)"Device(role, family, key, *, device=0, kind=..., baud=0, pulse=None, latched=False, "
                         "min_hold=None, probe=None, retry=None, silent=None, max_width=None, no_identify=False, "
-                        "no_elevate=False, queue=1024, rule=None, sim=None): one ysp/device.h instance with its "
-                        "reader thread. family: a number (XID, LINE, ...) or a name ('xid', 'line', 'photo', "
-                        "'triggerbox', 'biosemi', 'mmbts', 'lines', 'parallel'). key: the match key "
+                        "no_elevate=False, queue=1024, rule=None, sim=None)\n--\n\n"
+                        "One ysp/device.h instance with its reader thread. family: a ysp.box.Family. kind: a "
+                        "ysp.input.Kind for the events; left out, the family's (BOX; SYNC for PHOTO). key: the match key "
                         "('serial:<vid>:<pid>:<serial>:<location>', 'port:COM5', 'parallel:'). device=0 takes "
                         "the role's index from the process's role table. Times are seconds; probe and silent "
                         "take math.inf for none. queue: the events kept for poll() and wait(); a full queue "
@@ -1088,8 +1122,8 @@ static PyType_Spec Device_spec = { "ysp.device.Device", sizeof(DeviceObject), 0,
 
 static int dv_choice(PyObject* o, ydev_rule_choice* c) {
     static const char* const names[4] = { "kind", "device", "control", "code" };
-    unsigned long v[4] = { YIN_KIND_BOX, 0, 0, 0 };
-    int i;
+    uint32_t v[4] = { 0, 0, 0, 0 };
+    int i, kind = YIN_KIND_BOX;
     PyObject* item;
     if (!PyDict_Check(o)) {
         PyErr_SetString(PyExc_TypeError, "choices: dicts with kind, device, control and code");
@@ -1110,21 +1144,23 @@ static int dv_choice(PyObject* o, ydev_rule_choice* c) {
             if (!known) { PyErr_SetString(PyExc_ValueError, "choices: unknown key (kind, device, control, code)"); return -1; }
         }
     }
-    for (i = 0; i < 4; i++) {
+    item = PyDict_GetItemString(o, "kind");   /* borrowed */
+    if (item && ysp_penum_arg(&dv_enum[DV_KIND], item, "choices: kind", &kind) < 0) return -1;
+    for (i = 1; i < 4; i++) {
+        char what[32];
         item = PyDict_GetItemString(o, names[i]);   /* borrowed */
         if (!item) {
             if (i == 3) { PyErr_SetString(PyExc_ValueError, "choices: each needs a code"); return -1; }
             continue;
         }
-        v[i] = PyLong_AsUnsignedLong(item);
-        if (v[i] == (unsigned long)-1 && PyErr_Occurred()) return -1;
+        snprintf(what, sizeof what, "choices: %s", names[i]);
+        if (dv_u32(item, what, 0xFFFFFFFFull, &v[i]) < 0) return -1;
     }
-    if (v[0] > 15) { PyErr_SetString(PyExc_ValueError, "choices: kind is a KIND_* (0 to 15)"); return -1; }
     memset(c, 0, sizeof *c);
-    c->kind = (uint8_t)v[0];
-    c->device = (uint32_t)v[1];
-    c->control = (uint32_t)v[2];
-    c->code = (uint32_t)v[3];
+    c->kind = (uint8_t)kind;
+    c->device = v[1];
+    c->control = v[2];
+    c->code = v[3];
     return 0;
 }
 
@@ -1164,9 +1200,9 @@ static int Rule_init(PyObject* self, PyObject* args, PyObject* kwds) {
     rd.max_fires = 0;   /* 1 */
     if (mf_o == Py_None) rd.max_fires = -1;
     else if (mf_o) {
-        long m = PyLong_AsLong(mf_o);
-        if (m == -1 && PyErr_Occurred()) return -1;
-        if (m < 1 || m > INT_MAX) { PyErr_SetString(PyExc_ValueError, "max_fires: >= 1, or None for no limit"); return -1; }
+        uint32_t m;
+        if (dv_u32(mf_o, "max_fires", INT_MAX, &m) < 0) return -1;
+        if (m < 1) { PyErr_SetString(PyExc_ValueError, "max_fires: >= 1, or None for no limit"); return -1; }
         rd.max_fires = (int)m;
     }
     rd.choices = ch;
@@ -1290,9 +1326,9 @@ static PyObject* Rule_info(PyObject* self, PyObject* Py_UNUSED(a)) {
     if (!r) return NULL;
     ydev_rule_get(r, &i);
     have = i.choice >= 0;
-    return Py_BuildValue("{s:O,s:i,s:i,s:i,s:N,s:N,s:N,s:k,s:k,s:k,s:k,s:N}",
+    return Py_BuildValue("{s:O,s:i,s:i,s:N,s:N,s:N,s:N,s:k,s:k,s:k,s:k,s:N}",
                          "armed", i.armed ? Py_True : Py_False, "fired", i.fired, "over", i.over,
-                         "result", i.result, "t_event", dv_opt_s(i.t_event, have),
+                         "result", DV_OUT_E(DV_ERR, i.result), "t_event", dv_opt_s(i.t_event, have),
                          "t_before", dv_opt_s(i.t_before, have), "t_after", dv_opt_s(i.t_after, have),
                          "device", (unsigned long)i.device, "control", (unsigned long)i.control,
                          "code", (unsigned long)i.code, "seq", (unsigned long)i.seq,
@@ -1309,11 +1345,11 @@ static PyObject* Rule_fires(PyObject* self, PyObject* Py_UNUSED(a)) {
     k = n < YDEV_RULE_FIRES ? n : YDEV_RULE_FIRES;
     out = PyList_New(k);
     for (i = 0; out && i < k; i++) {
-        PyObject* d = Py_BuildValue("{s:N,s:L,s:k,s:k,s:k,s:i,s:i,s:i}",
+        PyObject* d = Py_BuildValue("{s:N,s:L,s:k,s:k,s:k,s:N,s:i,s:N}",
                                     "t", dv_s(f[i].t), "t_ns", (long long)f[i].t,
                                     "device", (unsigned long)f[i].device, "control", (unsigned long)f[i].control,
-                                    "code", (unsigned long)f[i].code, "kind", (int)f[i].kind,
-                                    "choice", f[i].choice, "result", f[i].result);
+                                    "code", (unsigned long)f[i].code, "kind", DV_OUT_E(DV_KIND, f[i].kind),
+                                    "choice", f[i].choice, "result", DV_OUT_E(DV_ERR, f[i].result));
         if (!d) { Py_CLEAR(out); break; }
         PyList_SetItem(out, i, d);
     }
@@ -1338,29 +1374,32 @@ static PyGetSetDef Rule_getset[] = {
 
 static PyMethodDef Rule_methods[] = {
     { "arm", (PyCFunction)(void (*)(void))Rule_arm, METH_VARARGS | METH_KEYWORDS,
-      "arm(start, until=math.inf): a new window [start, until) on the press's t (seconds on now()), its fire "
-      "count 0. start=math.inf: closed." },
+      "arm($self, /, start, until=...)\n--\n\n"
+      "A new window [start, until) on the press's t (seconds on now()), its fire count 0. until defaults to "
+      "math.inf (open-ended); start=math.inf: closed." },
     { "window", (PyCFunction)(void (*)(void))Rule_window, METH_VARARGS | METH_KEYWORDS,
-      "window(start, until=math.inf): move the armed window (the onset moved); the count is kept." },
-    { "disarm", Rule_disarm, METH_NOARGS, "disarm(): no fire until the next arm; info and fires stay." },
+      "window($self, /, start, until=...)\n--\n\nMove the armed window (the onset moved); the count is kept." },
+    { "disarm", Rule_disarm, METH_NOARGS, "disarm($self, /)\n--\n\nNo fire until the next arm; info and fires stay." },
     { "info", Rule_info, METH_NOARGS,
-      "info() -> dict: armed, fired (since the arm), over, result, and the last fire's t_event (the press), "
+      "info($self, /)\n--\n\n"
+      "armed, fired (since the arm), over, result (an ErrorCode), and the last fire's t_event (the press), "
       "t_before and t_after (its write), device, control, code, seq, choice (None: no fire yet)." },
     { "fires", Rule_fires, METH_NOARGS,
-      "fires() -> list[dict]: this arm's fires in order (at most 8 kept): t, t_ns, device, control, code, kind, "
-      "choice, result (OK, ERR_*, or RULE_PENDING while the write runs)." },
+      "fires($self, /)\n--\n\n"
+      "This arm's fires in order (at most 8 kept): t, t_ns, device, control, code, kind (ysp.input.Kind), "
+      "choice, result (an ErrorCode; RULE_PENDING while the write runs)." },
     { "close", Rule_close, METH_NOARGS,
-      "close(): after every Device that feeds it is closed; raises otherwise. Idempotent." },
-    { "__enter__", Rule_enter, METH_NOARGS, NULL },
-    { "__exit__", Rule_exit, METH_VARARGS, NULL },
+      "close($self, /)\n--\n\nAfter every Device that feeds it is closed; raises otherwise. Idempotent." },
+    { "__enter__", Rule_enter, METH_NOARGS, "__enter__($self, /)\n--\n\nThe Rule itself." },
+    { "__exit__", Rule_exit, METH_VARARGS, "__exit__($self, /, *args)\n--\n\nclose(); returns False." },
     { NULL }
 };
 
 static PyType_Slot Rule_slots[] = {
-    { Py_tp_doc, (void*)"Rule(out, choices, width=None, max_fires=1): a response rule (ysp/device.h RESPONSE "
-                        "RULES). The input Device given rule=this tries each event on its reader thread and writes "
+    { Py_tp_doc, (void*)"Rule(out, choices, width=None, max_fires=1)\n--\n\n"
+                        "A response rule (ysp/device.h RESPONSE RULES). The input Device given rule=this tries each event on its reader thread and writes "
                         "the code of the first matching choice to out at once, not a frame later. choices: dicts "
-                        "{kind=KIND_BOX, device=0 (any), control=0 (any), code}. width: the pulse in seconds "
+                        "{'kind': ysp.input.Kind (BOX when left out), 'device': 0 (any), 'control': 0 (any), 'code'}. width: the pulse in seconds "
                         "(None: out's pulse=, a set when 0). max_fires: per arm, None for no limit. Close order: "
                         "the input Device, the Rule, then out." },
     { Py_tp_new, (void*)PyType_GenericNew },
@@ -1416,35 +1455,6 @@ static PyObject* mod_key_match(PyObject* m, PyObject* args) {
     return PyBool_FromLong(ydev_key_match(p, k));
 }
 
-static PyObject* mod_family(PyObject* m, PyObject* arg) {
-    int f;
-    (void)m;
-    if (dv_family(arg, &f) < 0) return NULL;
-    return PyLong_FromLong(f);
-}
-
-static PyObject* mod_family_name(PyObject* m, PyObject* arg) {
-    long f = PyLong_AsLong(arg);
-    (void)m;
-    if (f == -1 && PyErr_Occurred()) return NULL;
-    if (f < YBOX_XID || f > YBOX_FAMILY_LAST) { PyErr_SetString(PyExc_ValueError, "not a ysp/box.h family"); return NULL; }
-    return PyUnicode_FromString(ybox_family_name((int)f));
-}
-
-static PyObject* mod_state_name(PyObject* m, PyObject* arg) {
-    long s = PyLong_AsLong(arg);
-    (void)m;
-    if (s == -1 && PyErr_Occurred()) return NULL;
-    return PyUnicode_FromString(ydev_state_name((int)s));
-}
-
-static PyObject* mod_strerror(PyObject* m, PyObject* arg) {
-    long c = PyLong_AsLong(arg);
-    (void)m;
-    if (c == -1 && PyErr_Occurred()) return NULL;
-    return PyUnicode_FromString(ydev_strerror((int)c));
-}
-
 static PyObject* mod_roles(PyObject* m, PyObject* Py_UNUSED(a)) {
     PyObject* d = PyDict_New();
     int i, n;
@@ -1465,20 +1475,17 @@ static PyObject* mod_roles(PyObject* m, PyObject* Py_UNUSED(a)) {
 
 static PyMethodDef module_methods[] = {
     { "now", mod_now, METH_NOARGS,
-      "now() -> float: seconds on the ysp_rt clock (QueryPerformanceCounter, CLOCK_MONOTONIC), the clock of "
-      "every event's t." },
+      "now($module, /)\n--\n\n"
+      "Seconds on the ysp_rt clock (QueryPerformanceCounter, CLOCK_MONOTONIC), the clock of every event's t." },
     { "list_ports", mod_list_ports, METH_NOARGS,
-      "list_ports() -> list[dict]: the serial ports with their match key ('key') and name, description, "
-      "serial_number, location, driver, vid, pid." },
+      "list_ports($module, /)\n--\n\n"
+      "The serial ports with their match key ('key') and name, description, serial_number, location, driver, "
+      "vid, pid." },
     { "key_match", mod_key_match, METH_VARARGS,
-      "key_match(pattern, key) -> bool: whether a listed key matches a pattern (empty fields match anything, "
-      "case-insensitively)." },
-    { "family", mod_family, METH_O, "family(name) -> int: the family's number ('xid' -> XID)." },
-    { "family_name", mod_family_name, METH_O, "family_name(n) -> str: the family's name." },
-    { "state_name", mod_state_name, METH_O, "state_name(state) -> str." },
-    { "strerror", mod_strerror, METH_O, "strerror(code) -> str: the name of an ERR_* code." },
+      "key_match($module, pattern, key, /)\n--\n\n"
+      "Whether a listed key matches a pattern (empty fields match anything, case-insensitively)." },
     { "roles", mod_roles, METH_NOARGS,
-      "roles() -> dict: the process's role table, name -> index (each event's device field)." },
+      "roles($module, /)\n--\n\nThe process's role table, name -> index (each event's device field)." },
     { NULL }
 };
 
@@ -1488,14 +1495,18 @@ static PyModuleDef ysp_device_module = {
     -1, module_methods, NULL, NULL, NULL, NULL
 };
 
-static int dv_add_int(PyObject* m, const char* name, long v) { return PyModule_AddIntConstant(m, name, v); }
-
 PyMODINIT_FUNC PyInit_device(void) {
-    PyObject* m;
-    int ok = 1;
+    PyObject *m, *enum_mod;
+    int i;
     ybd_sync_init(&g_roles_lock, NULL);
     m = PyModule_Create(&ysp_device_module);
     if (!m) return NULL;
+    /* the enums first: the errors and the getters give their members */
+    enum_mod = PyImport_ImportModule("enum");
+    if (!enum_mod) goto fail;
+    for (i = 0; i < DV_N_ENUMS; i++)
+        if (ysp_penum_init(&dv_enum[i], dv_sets[i], m, "ysp.device", enum_mod) < 0) { Py_DECREF(enum_mod); goto fail; }
+    Py_DECREF(enum_mod);
     DvEventType = PyStructSequence_NewType(&dv_event_desc);
     if (!DvEventType) goto fail;
     Py_INCREF(DvEventType);
@@ -1516,67 +1527,8 @@ PyMODINIT_FUNC PyInit_device(void) {
     if (PyModule_AddObject(m, "Error", DvError) < 0 || PyModule_AddObject(m, "Closed", DvClosed) < 0) goto fail;
     if (PyModule_AddStringConstant(m, "__version__", DV_VERSION) < 0) goto fail;
 
-    /* families (ysp/box.h) */
-    ok &= dv_add_int(m, "XID", YBOX_XID) == 0;
-    ok &= dv_add_int(m, "LINE", YBOX_LINE) == 0;
-    ok &= dv_add_int(m, "PHOTO", YBOX_PHOTO) == 0;
-    ok &= dv_add_int(m, "TRIGGERBOX", YBOX_TRIGGERBOX) == 0;
-    ok &= dv_add_int(m, "BIOSEMI", YBOX_BIOSEMI) == 0;
-    ok &= dv_add_int(m, "MMBTS", YBOX_MMBTS) == 0;
-    ok &= dv_add_int(m, "LINES", YBOX_LINES) == 0;
-    ok &= dv_add_int(m, "PARALLEL", YBOX_PARALLEL) == 0;
-    /* states */
-    ok &= dv_add_int(m, "CLOSED", YDEV_CLOSED) == 0;
-    ok &= dv_add_int(m, "OPENING", YDEV_OPENING) == 0;
-    ok &= dv_add_int(m, "RUNNING", YDEV_RUNNING) == 0;
-    ok &= dv_add_int(m, "LOST", YDEV_LOST) == 0;
-    ok &= dv_add_int(m, "FAILED", YDEV_FAILED) == 0;
-    /* results */
-    ok &= dv_add_int(m, "OK", YDEV_OK) == 0;
-    ok &= dv_add_int(m, "ERR_ARG", YDEV_ERR_ARG) == 0;
-    ok &= dv_add_int(m, "ERR_FAMILY", YDEV_ERR_FAMILY) == 0;
-    ok &= dv_add_int(m, "ERR_STATE", YDEV_ERR_STATE) == 0;
-    ok &= dv_add_int(m, "ERR_IO", YDEV_ERR_IO) == 0;
-    ok &= dv_add_int(m, "ERR_TIMEOUT", YDEV_ERR_TIMEOUT) == 0;
-    ok &= dv_add_int(m, "RULE_PENDING", YDEV_RULE_PENDING) == 0;
-    /* output flags (last_out()['flags']) */
-    ok &= dv_add_int(m, "OUT_DEVICE_TIMED", YDEV_OUT_DEVICE_TIMED) == 0;
-    ok &= dv_add_int(m, "OUT_FLUSHED", YDEV_OUT_FLUSHED) == 0;
-    ok &= dv_add_int(m, "OUT_TRAILING", YDEV_OUT_TRAILING) == 0;
-    ok &= dv_add_int(m, "OUT_FAILED", YDEV_OUT_FAILED) == 0;
-    ok &= dv_add_int(m, "OUT_MARK", YDEV_OUT_MARK) == 0;
-    ok &= dv_add_int(m, "OUT_FLIP", YDEV_OUT_FLIP) == 0;
-    ok &= dv_add_int(m, "OUT_REPORTED", YDEV_OUT_REPORTED) == 0;
-    ok &= dv_add_int(m, "OUT_REPLACED", YDEV_OUT_REPLACED) == 0;
-    ok &= dv_add_int(m, "OUT_PULSE", YDEV_OUT_PULSE) == 0;
-    ok &= dv_add_int(m, "OUT_RULE", YDEV_OUT_RULE) == 0;
-    ok &= dv_add_int(m, "MAX_ROLES", YDEV_MAX_ROLES) == 0;
-    /* ysp/input.h: kinds, types, flags, tiers (the C names without YIN_) */
-    ok &= dv_add_int(m, "KIND_KEYBOARD", YIN_KIND_KEYBOARD) == 0;
-    ok &= dv_add_int(m, "KIND_MOUSE", YIN_KIND_MOUSE) == 0;
-    ok &= dv_add_int(m, "KIND_TOUCH", YIN_KIND_TOUCH) == 0;
-    ok &= dv_add_int(m, "KIND_PEN", YIN_KIND_PEN) == 0;
-    ok &= dv_add_int(m, "KIND_GAMEPAD", YIN_KIND_GAMEPAD) == 0;
-    ok &= dv_add_int(m, "KIND_BOX", YIN_KIND_BOX) == 0;
-    ok &= dv_add_int(m, "KIND_EYE", YIN_KIND_EYE) == 0;
-    ok &= dv_add_int(m, "KIND_SYNC", YIN_KIND_SYNC) == 0;
-    ok &= dv_add_int(m, "KIND_USER", YIN_KIND_USER) == 0;
-    ok &= dv_add_int(m, "NONE", YIN_NONE) == 0;
-    ok &= dv_add_int(m, "PRESS", YIN_PRESS) == 0;
-    ok &= dv_add_int(m, "RELEASE", YIN_RELEASE) == 0;
-    ok &= dv_add_int(m, "SAMPLE", YIN_SAMPLE) == 0;
-    ok &= dv_add_int(m, "PROXIMITY", YIN_PROXIMITY) == 0;
-    ok &= dv_add_int(m, "REPEAT", YIN_REPEAT) == 0;
-    ok &= dv_add_int(m, "SYNTHETIC", YIN_SYNTHETIC) == 0;
-    ok &= dv_add_int(m, "ERASER", YIN_ERASER) == 0;
-    ok &= dv_add_int(m, "UNLISTED", YIN_UNLISTED) == 0;
-    ok &= dv_add_int(m, "DEVTICKS", YIN_DEVTICKS) == 0;
-    ok &= dv_add_int(m, "TIER_UNKNOWN", YIN_TIER_UNKNOWN) == 0;
-    ok &= dv_add_int(m, "TIER_1", YIN_TIER_1) == 0;
-    ok &= dv_add_int(m, "TIER_2", YIN_TIER_2) == 0;
-    ok &= dv_add_int(m, "TIER_3", YIN_TIER_3) == 0;
-    ok &= dv_add_int(m, "TIER_SIM", YIN_TIER_SIM) == 0;
-    if (!ok) goto fail;
+    /* a count, not a closed set */
+    if (PyModule_AddIntConstant(m, "MAX_ROLES", YDEV_MAX_ROLES) < 0) goto fail;
     return m;
 fail:
     Py_DECREF(m);

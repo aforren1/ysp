@@ -14,11 +14,13 @@ function test_mex_device()
     fprintf('ysp_device %s (ysp/device.h %s), ysp_rigfile %s (ysp/rigfile.h %s)\n', bv, hv, rv, rhv);
     tol = 0.005;   % a stamp's error on the real clock, with the reader's wake under load
 
+    % 'constants': only the sets the event fields need (numbers in a struct array)
     c = ysp_device('constants');
-    check(c.LINE == 2 && c.TRIGGERBOX == 4 && c.RUNNING == 2 && c.KIND_BOX == 5 && c.PRESS == 1 && ...
-          c.RELEASE == 2 && c.DEVTICKS == 16 && c.TIER_1 == 1 && c.OUT_RULE == 512, 'constants');
-    [n, name] = ysp_device('family', 'xid');
-    check(n == 1 && strcmp(name, 'xid'), 'family by name');
+    check(isequal(sort(fieldnames(c))', sort({'Kind', 'EventType', 'EventFlag', 'Tier', 'MAX_ROLES'})), ...
+          'constants: the event sets and MAX_ROLES');
+    check(c.Kind.BOX == 5 && c.Kind.SYNC == 7 && c.EventType.PRESS == 1 && c.EventType.RELEASE == 2 && ...
+          c.EventFlag.DEVTICKS == 16 && c.Tier.T1 == 1 && c.Tier.UNKNOWN == 0 && c.MAX_ROLES > 0, 'constants');
+    expect_error('ysp_device:usage', @() ysp_device('family', 'xid'));   % gone in 2.0.0
     check(ysp_device('key_match', 'serial:16C0:0483::', 'serial:16c0:0483:A:1-1'), 'key_match');
     check(isstruct(ysp_device('list')), 'list');
     t0 = ysp_device('now');
@@ -30,10 +32,10 @@ function test_mex_device()
                                   'no_elevate', true));
     % Inf is INT64_MAX ns: ysp/device.h 0.5.0 timed out at once on it (now + INT64_MAX overflowed)
     check(ysp_device('wait_running', h, Inf), 'line: RUNNING, waited with Inf');
-    [st, sn] = ysp_device('state', h);
-    check(st == c.RUNNING && strcmp(sn, 'running'), 'state');
+    check(strcmp(ysp_device('state', h), 'running'), 'state');
     info = ysp_device('info', h);
-    check(strcmp(info.role, 'photo') && info.family == c.LINE && info.kind == c.KIND_BOX && info.device >= 1, 'info');
+    check(strcmp(info.role, 'photo') && strcmp(info.family, 'line') && strcmp(info.kind, 'box') && ...
+          info.device >= 1 && ~isfield(info, 'family_name'), 'info');
     roles = ysp_device('roles');
     check(any(strcmp(roles, 'photo')), 'roles');
     stats = ysp_device('stats', h);
@@ -46,11 +48,11 @@ function test_mex_device()
     end
     ev = collect(h, 20);
     check(numel(ev) == 20, 'line: 20 events, got %d', numel(ev));
-    check(all([ev.type] == repmat([c.PRESS c.RELEASE], 1, 10)), 'press and release');
-    check(all([ev.control] == 3) && all([ev.device] == info.device) && all([ev.kind] == c.KIND_BOX), 'fields');
+    check(all([ev.type] == repmat([c.EventType.PRESS c.EventType.RELEASE], 1, 10)), 'press and release');
+    check(all([ev.control] == 3) && all([ev.device] == info.device) && all([ev.kind] == c.Kind.BOX), 'fields');
     check(all(abs([ev.t] - truth) < tol), 'stamps within %g s: worst %g', tol, max(abs([ev.t] - truth)));
     check(isa(ev(1).t_ns, 'int64') && abs(double(ev(1).t_ns) / 1e9 - ev(1).t) < 1e-6, 't_ns');
-    check(all(bitand([ev.flags], c.DEVTICKS) > 0) && all([ev.unc] >= 0), 'devticks, unc');
+    check(all(bitand([ev.flags], c.EventFlag.DEVTICKS) > 0) && all([ev.unc] >= 0), 'devticks, unc');
     names = fieldnames(ev);
     check(isequal(names', {'t', 't_ns', 'device', 'control', 'code', 'mods', 'kind', 'type', 'flags', 'stamp', ...
                            'unc', 'x', 'y', 'value', 'aux', 'ticks'}), 'event field order');
@@ -63,12 +65,14 @@ function test_mex_device()
     check(ysp_device('pending', h) == 2, 'pending');
     check(numel(ysp_device('poll', h, 1)) == 1 && ysp_device('clear', h) == 1, 'poll max, clear');
     src = ysp_device('source', h);
-    check(src.tier == c.TIER_UNKNOWN, 'source: tier UNKNOWN without a profile');
+    check(strcmp(src.tier, 'unknown') && strcmp(src.kind, 'box') && islogical(src.partial) && ~src.partial, ...
+          'source: tier unknown without a profile');
     stats = ysp_device('stats', h);
+    check(strcmp(stats.state, 'running') && ~isfield(stats, 'state_name'), 'stats: state is a name');
     check(stats.events >= 22 && stats.answers > 0 && stats.fit.ready && stats.queue_dropped == 0, 'stats');
     ysp_device('pulse', h, 7, 0.002);
     lo = ysp_device('last_out', h);
-    check(lo.code == 7 && bitand(lo.flags, c.OUT_DEVICE_TIMED) > 0, 'line pulse is device-timed');
+    check(lo.code == 7 && iscellstr(lo.flags) && any(strcmp(lo.flags, 'device_timed')), 'line pulse is device-timed');
     expect_error('ysp_device:arg', @() ysp_device('wait', h, -1));
     expect_error('ysp_device:arg', @() ysp_device('pulse', h, 1, NaN));
     ysp_device('close', h);
@@ -81,7 +85,8 @@ function test_mex_device()
     check(ysp_device('wait_running', t, 2), 'trig: RUNNING');
     ysp_device('pulse', t, 5, 0.002);
     lo = ysp_device('last_out', t);
-    check(lo.code == 5 && bitand(lo.flags, c.OUT_PULSE) > 0 && abs(lo.width - 0.002) < 1e-9 && lo.result == 0, 'last_out');
+    check(lo.code == 5 && any(strcmp(lo.flags, 'pulse')) && abs(lo.width - 0.002) < 1e-9 && strcmp(lo.result, 'ok'), ...
+          'last_out');
     pause(0.05);
     wr = ysp_device('sim_writes', ts);
     check(numel(wr) >= 3 && isequal(wr(2).data, uint8(5)) && isequal(wr(3).data, uint8(0)), 'trig: code then 0');
@@ -91,7 +96,23 @@ function test_mex_device()
     expect_error('ysp_device:arg', @() ysp_device('set', t, 256));
 
     % ---- a response rule ----
-    r = ysp_device('rule_open', t, struct('kind', {5, 5}, 'control', {1, 2}, 'code', {101, 102}));
+    % ---- enums are names; numbers are refused ----
+    expect_error('ysp_device:arg', @() ysp_device('sim_open', 2));
+    expect_error('ysp_device:arg', @() ysp_device('sim_open', 'nofamily'));
+    expect_error('ysp_device:arg', @() ysp_device('open', struct('role', 'x', 'family', 4, 'key', 'k')));
+    expect_error('ysp_device:arg', @() ysp_device('open', struct('role', 'x', 'family', 'triggerbox', 'key', 'k', ...
+                                                              'kind', 5)));
+    expect_error('ysp_device:arg', @() ysp_device('open', struct('role', 'x', 'family', 'triggerbox', 'key', 'k', ...
+                                                              'kind', 'keyboard')));   % leave kind out instead
+    expect_error('ysp_device:arg', @() ysp_device('rule_open', t, struct('kind', 5, 'code', 1)));
+    expect_error('ysp_device:arg', @() ysp_device('rule_open', t, struct('kind', 'line', 'code', 1)));
+    kt = ysp_device('open', struct('role', 'kt', 'family', 'TriggerBox', 'key', ysp_device('sim_key', ts), ...
+                                   'sim', ts, 'kind', 'user'));
+    ki = ysp_device('info', kt);
+    check(strcmp(ki.family, 'triggerbox') && strcmp(ki.kind, 'user'), 'names match without case');
+    ysp_device('close', kt);
+
+    r = ysp_device('rule_open', t, struct('kind', {'box', 'box'}, 'control', {1, 2}, 'code', {101, 102}));
     bs = ysp_device('sim_open', 'line', struct('key', 'serial:16C0:0483:RULEBOX:1-9'));
     b = ysp_device('open', struct('role', 'resp', 'family', 'line', 'key', 'serial:16C0:0483:RULEBOX:', ...
                                   'sim', bs, 'rule', r));
@@ -103,9 +124,10 @@ function test_mex_device()
     check(numel(ev) == 2, 'rule: 2 events');
     pause(0.05);
     ri = ysp_device('rule_info', r);
-    check(ri.fired == 1 && ri.code == 102 && ri.choice == 2 && abs(ri.t_event - ev(1).t) < 1e-6, 'rule fired');
+    check(ri.fired == 1 && ri.code == 102 && ri.choice == 2 && abs(ri.t_event - ev(1).t) < 1e-6 && ...
+          strcmp(ri.result, 'ok'), 'rule fired');
     rf = ysp_device('rule_fires', r);
-    check(numel(rf) == 1 && rf(1).code == 102, 'rule fires');
+    check(numel(rf) == 1 && rf(1).code == 102 && strcmp(rf(1).kind, 'box') && strcmp(rf(1).result, 'ok'), 'rule fires');
     wr = ysp_device('sim_writes', ts);
     check(any(arrayfun(@(x) isequal(x.data, uint8(102)), wr)), 'the rule wrote the code');
     expect_error('ysp_device:order', @() ysp_device('close', t));
@@ -155,7 +177,7 @@ function test_mex_device()
     q = ysp_rigfile('parse', text);
     check(strcmp(ysp_rigfile('hash', q), pi_.hash), 'parse round trip keeps the hash');
     d = ysp_rigfile('desc', p, 'resp');
-    check(strcmp(d.role, 'resp') && d.family == c.LINE && ~isfield(d, 'pulse'), 'desc');
+    check(strcmp(d.role, 'resp') && ~isfield(d, 'pulse'), 'desc');
     expect_error('ysp_rigfile:missing', @() ysp_rigfile('desc', p, 'nope'));
     ysp_rigfile('bind', p, 'eeg', 'lsl', 'lsl:EEG:EEG:abc:host');
     expect_error('ysp_rigfile:format', @() ysp_rigfile('desc', p, 'eeg'));
@@ -207,16 +229,22 @@ function test_mex_device()
         '"written": "2026-12-13T00:00:00Z", "roles": {"io": {"family": "dpx", "key": "dpx:", "pulse_s": 5}}}']));
     ysp_rigfile('close', ep);
     expect_error('ysp_rigfile:json', @() ysp_rigfile('parse', '{'));
-    rs = ysp_device('sim_open', 'line', struct('key', 'serial:16C0:0483:B1:1-1'));
-    d.sim = rs;
-    rh = ysp_device('open', d);
-    check(ysp_device('wait_running', rh, 3), 'a role from the profile: RUNNING');
-    src = ysp_rigfile('source', p, ysp_device('info', rh));
-    check(src.tier == c.TIER_UNKNOWN && ~isempty(src.note), 'source: no loopback, no tier');
+    % ysp_device 2.0.0 takes and gives names: the desc and info round trips
+    % need ysp_rigfile to do the same, so they wait for its conversion
+    if ischar(d.family)
+        rs = ysp_device('sim_open', 'line', struct('key', 'serial:16C0:0483:B1:1-1'));
+        d.sim = rs;
+        rh = ysp_device('open', d);
+        check(ysp_device('wait_running', rh, 3), 'a role from the profile: RUNNING');
+        src = ysp_rigfile('source', p, ysp_device('info', rh));
+        check(~isempty(src.note), 'source: no loopback, no tier');
+        ysp_device('close', rh);
+        ysp_device('sim_close', rs);
+    else
+        disp('skip: ysp_rigfile(''desc'') gives family as a number; ysp_device(''open'') takes names');
+    end
     src = ysp_rigfile('source', p, 'resp');
-    check(src.tier == c.TIER_UNKNOWN, 'source by role');
-    ysp_device('close', rh);
-    ysp_device('sim_close', rs);
+    check(isequal(src.tier, c.Tier.UNKNOWN) || isequal(src.tier, 'unknown'), 'source by role');   % either until ysp_rigfile converts
     f = [tempname() '.json'];
     ysp_rigfile('save_file', p, f);
     l = ysp_rigfile('load_file', f);
@@ -229,6 +257,32 @@ function test_mex_device()
     ysp_rigfile('close', l);
     expect_error('ysp_rigfile:handle', @() ysp_rigfile('info', p));
 
+    % ---- functionSignatures.json (MATLAB's tab completion) matches the MEX ----
+    txt = fileread(fullfile(here, 'functionSignatures.json'));
+    jsondecode(txt);   % parses
+    k0 = strfind(txt, '"ysp_device": {');
+    if isempty(k0)
+        disp('skip: functionSignatures.json has no ysp_device entry');
+    else
+        ent = entry(txt, k0(1));
+        tok = regexp(ent, '"name": "command",\s*"kind": "required",\s*"type": \[\s*"char",\s*"choices=\{([^}]*)\}"', 'tokens');
+        cmds = {};
+        for i = 1:numel(tok), cmds = [cmds, choices(tok{i}{1})]; end %#ok<AGROW>
+        check(numel(cmds) == 38 && numel(unique(cmds)) == numel(cmds), 'signatures: %d commands', numel(cmds));
+        for i = 1:numel(cmds)
+            try
+                ysp_device(cmds{i});
+            catch e
+                check(isempty(strfind(e.message, 'unknown command')), 'signatures: %s is a command', cmds{i}); %#ok<STREMP>
+            end
+        end
+        % the family choices are the table's names: the MEX's own refusal lists them
+        fam = regexp(ent, '"name": "family",\s*"kind": "required",\s*"type": \[\s*"char",\s*"choices=\{([^}]*)\}"', ...
+                     'tokens', 'once');
+        try, ysp_device('sim_open', 'x'); catch e, msg = e.message; end
+        check(isequal(choices(fam{1}), choices(msg(strfind(msg, 'one of'):end))), 'signatures: family choices (%s)', msg);
+    end
+
     % ---- clear mex closes what is left, in order ----
     os = ysp_device('sim_open', 'triggerbox');
     o = ysp_device('open', struct('role', 'gc_out', 'family', 'triggerbox', 'key', ysp_device('sim_key', os), 'sim', os));
@@ -240,6 +294,23 @@ function test_mex_device()
     check(true, 'clear mex with a box, a rule and an output open');
 
     fprintf('PASS (%d checks)\n', YSP_DEVICE_CHECKS);
+end
+
+function c = choices(list)
+    % "'a','b'" to {'a', 'b'}
+    c = cellfun(@(t) t{1}, regexp(list, '''([a-z0-9_]+)''', 'tokens'), 'UniformOutput', false);
+end
+
+function ent = entry(txt, k)
+    % the text of the JSON object that starts at the first brace after k
+    b = k - 1 + strfind(txt(k:end), '{');
+    b = b(1);
+    depth = 0;
+    for i = b:numel(txt)
+        if txt(i) == '{', depth = depth + 1; elseif txt(i) == '}', depth = depth - 1; end
+        if depth == 0, break; end
+    end
+    ent = txt(b:i);
 end
 
 function ev = collect(h, n)

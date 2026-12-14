@@ -10,6 +10,8 @@ import time
 import pytest
 
 import ysp.device as yd
+from ysp.box import Family
+from ysp.input import EventFlag, EventType, Kind, Tier
 
 # Events on the real clock: the simulated USB delay is about 0.2 ms, and a
 # loaded machine adds the reader thread's wake. The checks of a stamp's
@@ -36,8 +38,8 @@ def wait_for(pred, timeout=5.0):
 
 @pytest.fixture
 def line():
-    sim = yd.Sim("line")
-    dev = yd.Device("photo", "line", "serial:16C0:0483::", sim=sim, no_elevate=True)
+    sim = yd.Sim(Family.LINE)
+    dev = yd.Device("photo", Family.LINE, "serial:16C0:0483::", sim=sim, no_elevate=True)
     assert dev.wait_running(3.0), dev.error
     yield sim, dev
     dev.close()
@@ -53,31 +55,76 @@ def test_version_matches_pyproject():
 def test_wait_running_forever():
     # math.inf is INT64_MAX ns; ysp/device.h 0.5.1 waits on it (0.5.0's
     # now + INT64_MAX overflowed; the binding's 50 ms slices hid that here)
-    sim = yd.Sim("line")
-    with yd.Device("photo", "line", "serial:16C0:0483::", sim=sim, no_elevate=True) as dev:
+    sim = yd.Sim(Family.LINE)
+    with yd.Device("photo", Family.LINE, "serial:16C0:0483::", sim=sim, no_elevate=True) as dev:
         assert dev.wait_running(math.inf), dev.error
 
 
-def test_constants():
-    assert (yd.XID, yd.LINE, yd.PHOTO, yd.TRIGGERBOX, yd.BIOSEMI, yd.MMBTS, yd.LINES, yd.PARALLEL) == tuple(range(1, 9))
-    assert (yd.CLOSED, yd.OPENING, yd.RUNNING, yd.LOST, yd.FAILED) == (0, 1, 2, 3, 4)
-    assert (yd.KIND_KEYBOARD, yd.KIND_BOX, yd.KIND_SYNC, yd.KIND_USER) == (0, 5, 7, 8)
-    assert (yd.NONE, yd.PRESS, yd.RELEASE, yd.SAMPLE, yd.PROXIMITY) == (0, 1, 2, 3, 4)
-    assert (yd.REPEAT, yd.SYNTHETIC, yd.ERASER, yd.UNLISTED, yd.DEVTICKS) == (1, 2, 4, 8, 16)
-    assert (yd.TIER_UNKNOWN, yd.TIER_1, yd.TIER_2, yd.TIER_3, yd.TIER_SIM) == (0, 1, 2, 3, 4)
-    assert yd.ERR_STATE == -3 and yd.ERR_TIMEOUT == -5
-    assert yd.OUT_PULSE == 0x100 and yd.OUT_RULE == 0x200
-    for f in range(yd.XID, yd.PARALLEL + 1):
-        assert yd.family(yd.family_name(f)) == f
-    assert yd.family("triggerbox") == yd.TRIGGERBOX
-    with pytest.raises(ValueError):
-        yd.family("nope")
-    assert yd.state_name(yd.RUNNING) == "running"
-    assert yd.strerror(yd.ERR_STATE)
+def test_enums():
+    assert [m.value for m in yd.State] == [0, 1, 2, 3, 4]
+    assert yd.State.RUNNING.name == "RUNNING" and isinstance(yd.State.RUNNING, int)
+    assert yd.ErrorCode.STATE == -3 and yd.ErrorCode.TIMEOUT == -5 and yd.ErrorCode.RULE_PENDING == 1
+    assert yd.OutFlag.PULSE == 0x100 and yd.OutFlag.RULE == 0x200
+    assert yd.OutFlag(0x101) == yd.OutFlag.DEVICE_TIMED | yd.OutFlag.PULSE
+    assert yd.MAX_ROLES > 0
     assert yd.key_match("serial:16C0:0483::", "serial:16c0:0483:ABC:1-1")
     assert not yd.key_match("serial:0403:6001::", "serial:16C0:0483:ABC:1-1")
     assert isinstance(yd.list_ports(), list)
     assert abs(yd.now() - yd.now()) < 1.0
+
+
+def test_public_names():
+    # Family, Kind and Tier belong to ysp.box and ysp.input: not re-exported
+    public = {n for n in dir(yd) if not n.startswith("_")}
+    assert public == {"Closed", "Device", "Error", "ErrorCode", "Event", "MAX_ROLES", "OutFlag", "Rule", "Sim",
+                      "State", "key_match", "list_ports", "now", "roles"}
+
+
+def test_members_only():
+    sim = yd.Sim(Family.TRIGGERBOX)
+    for bad in ("triggerbox", 4, True, Kind.BOX, None):
+        with pytest.raises(TypeError):
+            yd.Sim(bad)
+        with pytest.raises(TypeError):
+            yd.Device("t", bad, sim.key, sim=sim)
+    for bad in ("box", 5, Family.LINE):
+        with pytest.raises(TypeError):
+            yd.Device("t", Family.TRIGGERBOX, sim.key, sim=sim, kind=bad)
+    with pytest.raises(ValueError):
+        yd.Device("t", Family.TRIGGERBOX, sim.key, sim=sim, kind=Kind.KEYBOARD)   # leave kind out instead
+    # ints are checked, not wrapped or read from a bool
+    for kw, bad in (("device", 2**32 + 5), ("device", -1), ("baud", 2**40), ("queue", 2**32)):
+        with pytest.raises(ValueError):
+            yd.Device("t", Family.TRIGGERBOX, sim.key, sim=sim, **{kw: bad})
+    for kw in ("device", "baud", "queue"):
+        with pytest.raises(TypeError):
+            yd.Device("t", Family.TRIGGERBOX, sim.key, sim=sim, **{kw: True})
+    with pytest.raises(TypeError):
+        yd.Device("t", Family.TRIGGERBOX, sim.key, sim=sim, device=1.0)
+    with yd.Device("t", Family.TRIGGERBOX, sim.key, sim=sim, kind=Kind.USER) as d:
+        assert d.kind is Kind.USER and d.family is Family.TRIGGERBOX
+        assert d.wait_running(2.0)
+        for bad in (True, 1.0, "1"):
+            with pytest.raises(TypeError):
+                d.set(bad)
+            with pytest.raises(TypeError):
+                d.poll(max=bad)
+        with pytest.raises(ValueError):
+            d.set(2**32 + 1)                    # not wrapped to 1
+        for bad in (5, "box", Family.LINE):
+            with pytest.raises(TypeError):
+                yd.Rule(d, [{"kind": bad, "code": 1}])
+        with pytest.raises(ValueError):
+            yd.Rule(d, [{"control": 2**32 + 1, "code": 1}])
+        with pytest.raises(TypeError):
+            yd.Rule(d, [{"code": True}])
+        with pytest.raises(TypeError):
+            yd.Rule(d, [{"code": 1}], max_fires=True)
+    line = yd.Sim(Family.LINE)
+    with pytest.raises(TypeError):
+        line.press(0.0, 0.01, channel=True)
+    with pytest.raises(ValueError):
+        line.press(0.0, 0.01, channel=256)
 
 
 def test_event_fields():
@@ -89,23 +136,21 @@ def test_event_fields():
 
 
 def test_arguments_are_seconds():
-    sim = yd.Sim("triggerbox")
+    sim = yd.Sim(Family.TRIGGERBOX)
     for bad in (-1.0, math.nan):
         with pytest.raises(ValueError):
-            yd.Device("t", "triggerbox", sim.key, sim=sim, pulse=bad)
+            yd.Device("t", Family.TRIGGERBOX, sim.key, sim=sim, pulse=bad)
     with pytest.raises(ValueError):
-        yd.Device("t", "triggerbox", sim.key, sim=sim, min_hold=0)
+        yd.Device("t", Family.TRIGGERBOX, sim.key, sim=sim, min_hold=0)
     with pytest.raises(ValueError):
-        yd.Device("t", "triggerbox", sim.key, sim=sim, probe=0)
+        yd.Device("t", Family.TRIGGERBOX, sim.key, sim=sim, probe=0)
     with pytest.raises(ValueError):
-        yd.Device("t", "triggerbox", sim.key, sim=sim, queue=0)
+        yd.Device("t", Family.TRIGGERBOX, sim.key, sim=sim, queue=0)
     with pytest.raises(ValueError):
-        yd.Device("t", "nofamily", sim.key, sim=sim)
-    with pytest.raises(ValueError):
-        yd.Device("t", "line", sim.key, sim=sim)    # a Sim of another family
+        yd.Device("t", Family.LINE, sim.key, sim=sim)    # a Sim of another family
     with pytest.raises(yd.Error):
-        yd.Device("t", "line", "COM5")             # not a key
-    with yd.Device("t", "triggerbox", sim.key, sim=sim) as d:
+        yd.Device("t", Family.LINE, "COM5")             # not a key
+    with yd.Device("t", Family.TRIGGERBOX, sim.key, sim=sim) as d:
         assert d.wait_running(2.0)
         with pytest.raises(ValueError):
             d.wait(-0.1)
@@ -118,8 +163,8 @@ def test_arguments_are_seconds():
 
 def test_events_on_the_rt_clock(line):
     sim, dev = line
-    assert dev.state == yd.RUNNING and dev.state_name == "running"
-    assert dev.family == yd.LINE and dev.family_name == "line" and dev.kind == yd.KIND_BOX
+    assert dev.state is yd.State.RUNNING
+    assert dev.family is Family.LINE and dev.kind is Kind.BOX
     assert dev.role == "photo" and dev.key == "serial:16C0:0483::"
     assert dev.device == yd.roles()["photo"]
     st = dev.stats()
@@ -133,11 +178,11 @@ def test_events_on_the_rt_clock(line):
     assert len(evs) == 40
     for i, (e, t) in enumerate(zip(evs, truth)):
         assert isinstance(e, yd.Event)
-        assert e.type == (yd.PRESS if i % 2 == 0 else yd.RELEASE)
-        assert e.control == 3 and e.kind == yd.KIND_BOX and e.device == dev.device
+        assert e.type == (EventType.PRESS if i % 2 == 0 else EventType.RELEASE)
+        assert e.control == 3 and e.kind == Kind.BOX and e.device == dev.device
         assert e.t_ns == int(e.t_ns) and abs(e.t - e.t_ns / 1e9) < 1e-6
         assert abs(e.t - t) < STAMP_TOL, (i, e.t - t)
-        assert e.flags & yd.DEVTICKS
+        assert e.flags & EventFlag.DEVTICKS
         assert e.unc >= 0
     assert all(b.t >= a.t for a, b in zip(evs, evs[1:]))
     # the reader publishes its counters after the step that called the sink
@@ -145,7 +190,9 @@ def test_events_on_the_rt_clock(line):
     st = dev.stats()
     assert st["queue_events"] == 40 and st["queue_dropped"] == 0
     assert st["probes"] > 0 and st["answers"] > 0 and st["fit"]["ready"]
-    assert dev.source()["tier"] == yd.TIER_UNKNOWN and dev.source()["device"] == dev.device
+    src = dev.source()
+    assert src["tier"] is Tier.UNKNOWN and src["kind"] is Kind.BOX and src["device"] == dev.device
+    assert src["partial"] is False
 
 
 def test_poll_max_clear_and_pending(line):
@@ -186,8 +233,8 @@ def test_wait_times_out_and_releases_the_gil(line):
 
 
 def test_full_queue_drops_and_counts():
-    sim = yd.Sim("line")
-    with yd.Device("q", "line", sim.key, sim=sim, queue=4, no_elevate=True) as dev:
+    sim = yd.Sim(Family.LINE)
+    with yd.Device("q", Family.LINE, sim.key, sim=sim, queue=4, no_elevate=True) as dev:
         assert dev.wait_running(3.0)
         t0 = yd.now() + 0.05
         for i in range(5):
@@ -199,39 +246,39 @@ def test_full_queue_drops_and_counts():
 
 
 def test_key_that_matches_nothing_stays_opening():
-    sim = yd.Sim("line")
-    with yd.Device("k", "line", "serial:16C0:0483:OTHER:", sim=sim) as dev:
+    sim = yd.Sim(Family.LINE)
+    with yd.Device("k", Family.LINE, "serial:16C0:0483:OTHER:", sim=sim) as dev:
         t = time.monotonic()
         assert dev.wait_running(0.3) is False
         assert time.monotonic() - t >= 0.25
-        assert dev.state == yd.OPENING
+        assert dev.state == yd.State.OPENING
 
 
 def test_wrong_device_fails():
-    sim = yd.Sim("line", identify=False)
-    with yd.Device("w", "line", sim.key, sim=sim) as dev:
+    sim = yd.Sim(Family.LINE, identify=False)
+    with yd.Device("w", Family.LINE, sim.key, sim=sim) as dev:
         with pytest.raises(yd.Error) as ei:
             dev.wait_running(5.0)
         assert "line device" in str(ei.value.args[0])
-        assert ei.value.args[1] == yd.ERR_STATE
-        assert dev.state == yd.FAILED
+        assert ei.value.args[1] is yd.ErrorCode.STATE
+        assert dev.state is yd.State.FAILED
 
 
 def test_unplug_lost_and_back():
-    sim = yd.Sim("line")
-    with yd.Device("u", "line", sim.key, sim=sim, retry=0.1, no_elevate=True) as dev:
+    sim = yd.Sim(Family.LINE)
+    with yd.Device("u", Family.LINE, sim.key, sim=sim, retry=0.1, no_elevate=True) as dev:
         assert dev.wait_running(3.0)
         now = yd.now()
         sim.unplug(now + 0.1, now + 0.4)
-        assert wait_for(lambda: dev.state == yd.LOST, 3.0)
-        assert wait_for(lambda: dev.state == yd.RUNNING, 5.0)
+        assert wait_for(lambda: dev.state == yd.State.LOST, 3.0)
+        assert wait_for(lambda: dev.state == yd.State.RUNNING, 5.0)
         assert dev.stats()["opens"] == 2 and sim.opens == 2
 
 
 def test_xid_and_photo():
-    xs = yd.Sim("xid")
-    ps = yd.Sim("photo")
-    with yd.Device("x", "xid", xs.key, sim=xs) as x, yd.Device("p", "photo", ps.key, sim=ps) as p:
+    xs = yd.Sim(Family.XID)
+    ps = yd.Sim(Family.PHOTO)
+    with yd.Device("x", Family.XID, xs.key, sim=xs) as x, yd.Device("p", Family.PHOTO, ps.key, sim=ps) as p:
         assert x.wait_running(5.0), x.error
         assert p.wait_running(3.0), p.error
         assert x.stats()["ident"].startswith("xid product")
@@ -240,22 +287,23 @@ def test_xid_and_photo():
         ps.press(t0, 0.05)
         ex = collect(x, 2)
         ep = collect(p, 2)
-        assert [e.type for e in ex] == [yd.PRESS, yd.RELEASE] and ex[0].kind == yd.KIND_BOX
+        assert [e.type for e in ex] == [EventType.PRESS, EventType.RELEASE] and ex[0].kind == Kind.BOX
         assert ex[0].control == 2
-        assert [e.type for e in ep] == [yd.PRESS, yd.RELEASE] and ep[0].kind == yd.KIND_SYNC
+        assert [e.type for e in ep] == [EventType.PRESS, EventType.RELEASE] and ep[0].kind == Kind.SYNC
         # XID ticks are 1 ms: an event lies anywhere in its tick
         assert abs(ex[0].t - t0) < STAMP_TOL + 0.001
         assert abs(ep[0].t - t0) < STAMP_TOL
 
 
 def test_triggerbox_outputs():
-    sim = yd.Sim("triggerbox")
-    with yd.Device("trig", "triggerbox", sim.key, sim=sim) as dev:
+    sim = yd.Sim(Family.TRIGGERBOX)
+    with yd.Device("trig", Family.TRIGGERBOX, sim.key, sim=sim) as dev:
         assert dev.wait_running(2.0)
         t = yd.now()
         dev.pulse(5, 0.002)
         o = dev.last_out()
-        assert o["code"] == 5 and o["flags"] & yd.OUT_PULSE and o["result"] == yd.OK
+        assert o["code"] == 5 and yd.OutFlag.PULSE in o["flags"] and o["result"] is yd.ErrorCode.OK
+        assert isinstance(o["flags"], yd.OutFlag)
         assert t <= o["t_before"] <= o["t_after"] and abs(o["width"] - 0.002) < 1e-9
         assert wait_for(lambda: len(sim.writes()) >= 3)
         w = sim.writes()
@@ -266,80 +314,81 @@ def test_triggerbox_outputs():
         dev.mark(9, "stimulus on")
         with pytest.raises(yd.Error) as ei:
             dev.set(256)               # a TriggerBox code is a byte
-        assert ei.value.args[1] == yd.ERR_ARG
+        assert ei.value.args[1] == yd.ErrorCode.ARG
         assert dev.stats()["outs"] >= 4
     # close writes 0 for the held code, then the close byte 0xFF
     w = [d for _, d in sim.writes()]
     assert w[-1] == b"\xff"
     with pytest.raises(yd.Closed):
         dev.pulse(1, 0.002)
-    assert dev.state == yd.CLOSED and dev.stats()["state_name"] == "closed"
+    assert dev.state is yd.State.CLOSED and dev.stats()["state"] is yd.State.CLOSED
+    assert "state_name" not in dev.stats()
     dev.close()   # twice
 
 
 def test_line_board_pulse_is_device_timed(line):
     sim, dev = line
     dev.pulse(7, 0.002)
-    assert dev.last_out()["flags"] & yd.OUT_DEVICE_TIMED
+    assert dev.last_out()["flags"] & yd.OutFlag.DEVICE_TIMED
     assert wait_for(lambda: any(d.startswith(b"p 7 2000") for _, d in sim.writes()))
 
 
 def test_lines_and_fixed_width_families():
-    ls = yd.Sim("lines")
-    with yd.Device("dtr", "lines", ls.key, sim=ls) as dev:
+    ls = yd.Sim(Family.LINES)
+    with yd.Device("dtr", Family.LINES, ls.key, sim=ls) as dev:
         assert dev.wait_running(2.0)
         dev.set(1)
         dev.set(3)
         assert wait_for(lambda: len(ls.lines()) >= 3)
         assert [(c, ch) for _, c, ch in ls.lines()][-2:] == [(1, 1), (3, 2)]
-    bs = yd.Sim("biosemi")
-    with yd.Device("bio", "biosemi", bs.key, sim=bs) as dev:
+    bs = yd.Sim(Family.BIOSEMI)
+    with yd.Device("bio", Family.BIOSEMI, bs.key, sim=bs) as dev:
         assert dev.wait_running(2.0)
         with pytest.raises(yd.Error) as ei:
             dev.pulse(1, 0.002)        # BioSemi ends every code after 8 ms
-        assert ei.value.args[1] == yd.ERR_ARG
+        assert ei.value.args[1] == yd.ErrorCode.ARG
         dev.pulse(1, 0.008)
 
 
 def test_output_before_running_and_input_only():
-    sim = yd.Sim("triggerbox")
-    with yd.Device("tb", "triggerbox", "serial:0403:6001:NOTHERE:", sim=sim) as dev:
+    sim = yd.Sim(Family.TRIGGERBOX)
+    with yd.Device("tb", Family.TRIGGERBOX, "serial:0403:6001:NOTHERE:", sim=sim) as dev:
         with pytest.raises(yd.Error) as ei:
             dev.pulse(1, 0.002)
-        assert ei.value.args[1] == yd.ERR_STATE
-    ps = yd.Sim("photo")
-    with yd.Device("ph", "photo", ps.key, sim=ps) as dev:
+        assert ei.value.args[1] == yd.ErrorCode.STATE
+    ps = yd.Sim(Family.PHOTO)
+    with yd.Device("ph", Family.PHOTO, ps.key, sim=ps) as dev:
         assert dev.wait_running(3.0)
         with pytest.raises(yd.Error) as ei:
             dev.set(1)
-        assert ei.value.args[1] == yd.ERR_FAMILY
+        assert ei.value.args[1] == yd.ErrorCode.FAMILY
 
 
 def test_roles_keep_their_index():
-    a = yd.Sim("triggerbox")
-    d1 = yd.Device("role_a", "triggerbox", a.key, sim=a)
-    d2 = yd.Device("role_b", "triggerbox", a.key, sim=a)
+    a = yd.Sim(Family.TRIGGERBOX)
+    d1 = yd.Device("role_a", Family.TRIGGERBOX, a.key, sim=a)
+    d2 = yd.Device("role_b", Family.TRIGGERBOX, a.key, sim=a)
     assert d1.device != d2.device
     ia = d1.device
     with pytest.raises(yd.Error):
-        yd.Device("role_a", "triggerbox", a.key, sim=a)    # a role has one open instance
+        yd.Device("role_a", Family.TRIGGERBOX, a.key, sim=a)    # a role has one open instance
     d1.close()
-    d3 = yd.Device("role_a", "triggerbox", a.key, sim=a)
+    d3 = yd.Device("role_a", Family.TRIGGERBOX, a.key, sim=a)
     assert d3.device == ia
     d3.close()
     d2.close()
-    with yd.Device("explicit", "triggerbox", a.key, sim=a, device=200) as d4:
+    with yd.Device("explicit", Family.TRIGGERBOX, a.key, sim=a, device=200) as d4:
         assert d4.device == 200
 
 
 def test_response_rule_writes_at_the_press():
-    os_ = yd.Sim("triggerbox")
-    out = yd.Device("eeg", "triggerbox", os_.key, sim=os_, pulse=0.005)
+    os_ = yd.Sim(Family.TRIGGERBOX)
+    out = yd.Device("eeg", Family.TRIGGERBOX, os_.key, sim=os_, pulse=0.005)
     assert out.wait_running(2.0)
-    rule = yd.Rule(out, [{"kind": yd.KIND_BOX, "control": 1, "code": 101},
-                         {"kind": yd.KIND_BOX, "control": 2, "code": 102}])
-    bs = yd.Sim("line")
-    box = yd.Device("resp", "line", bs.key, sim=bs, rule=rule, no_elevate=True)
+    rule = yd.Rule(out, [{"kind": Kind.BOX, "control": 1, "code": 101},
+                         {"kind": Kind.BOX, "control": 2, "code": 102}])
+    bs = yd.Sim(Family.LINE)
+    box = yd.Device("resp", Family.LINE, bs.key, sim=bs, rule=rule, no_elevate=True)
     assert box.wait_running(3.0)
     now = yd.now()
     rule.arm(now, math.inf)
@@ -348,11 +397,12 @@ def test_response_rule_writes_at_the_press():
     assert len(ev) == 2
     assert wait_for(lambda: rule.info()["fired"] == 1)
     info = rule.info()
-    assert info["code"] == 102 and info["choice"] == 1 and info["result"] == yd.OK
+    assert info["code"] == 102 and info["choice"] == 1 and info["result"] is yd.ErrorCode.OK
     assert abs(info["t_event"] - ev[0].t) < 1e-6
     assert info["t_before"] >= info["t_event"]
     f = rule.fires()
     assert len(f) == 1 and f[0]["code"] == 102 and f[0]["t_ns"] == ev[0].t_ns
+    assert f[0]["kind"] is Kind.BOX and f[0]["result"] is yd.ErrorCode.OK
     assert wait_for(lambda: any(d == bytes([102]) for _, d in os_.writes()))
     assert info["seq"] > 0 and out.stats()["outs"] >= 2   # the code and its trailing 0
     # one fire per arm by default
@@ -374,12 +424,12 @@ def test_response_rule_writes_at_the_press():
 
 
 def test_rule_arguments():
-    sim = yd.Sim("triggerbox")
-    with yd.Device("r_out", "triggerbox", sim.key, sim=sim) as out:
+    sim = yd.Sim(Family.TRIGGERBOX)
+    with yd.Device("r_out", Family.TRIGGERBOX, sim.key, sim=sim) as out:
         with pytest.raises(ValueError):
             yd.Rule(out, [])
         with pytest.raises(ValueError):
-            yd.Rule(out, [{"kind": 5}])           # no code
+            yd.Rule(out, [{"kind": Kind.BOX}])    # no code
         with pytest.raises(ValueError):
             yd.Rule(out, [{"code": 1, "button": 2}])
         with pytest.raises(yd.Error):
@@ -414,12 +464,12 @@ def test_close_wakes_a_waiter(line):
 
 
 def test_garbage_collection_closes_in_order():
-    os_ = yd.Sim("triggerbox")
-    out = yd.Device("gc_out", "triggerbox", os_.key, sim=os_)
+    os_ = yd.Sim(Family.TRIGGERBOX)
+    out = yd.Device("gc_out", Family.TRIGGERBOX, os_.key, sim=os_)
     assert out.wait_running(2.0)
     rule = yd.Rule(out, [{"code": 1}])
-    bs = yd.Sim("line")
-    box = yd.Device("gc_box", "line", bs.key, sim=bs, rule=rule)
+    bs = yd.Sim(Family.LINE)
+    box = yd.Device("gc_box", Family.LINE, bs.key, sim=bs, rule=rule)
     del out, rule
     del box     # box, then the rule it held, then the output the rule held
     assert os_.writes()[-1][1] == b"\xff"

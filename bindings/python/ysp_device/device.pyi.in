@@ -1,0 +1,248 @@
+# The typed surface of ysp.device: the source of ysp-stubs/device.pyi.
+#
+# tools/gen_stubs.py writes ysp-stubs/device.pyi from this file and the
+# built module: the enum classes and the constants at "# @generated" (from
+# ysp_device_bind.h's tables), the structseq's fields, the docstrings. This
+# file has only the types. Family comes from ysp.box, Kind and Tier from
+# ysp.input. docs/bindings.md, "Type stubs".
+import enum
+from typing import Any, Final, Literal, TypedDict, final
+
+from _typeshed import structseq
+
+import ysp.box
+import ysp.input
+
+# @generated
+
+class Event(structseq):
+    t: float
+    t_ns: int
+    device: int
+    control: int
+    code: int
+    mods: int
+    kind: int
+    type: int
+    flags: int
+    stamp: int
+    unc: float
+    x: float
+    y: float
+    value: float
+    aux: float
+    ticks: int
+
+class _OutInfo(TypedDict):
+    t_before: float
+    t_after: float
+    t_before_ns: int
+    width: float
+    code: int
+    seq: int
+    flags: OutFlag
+    result: ErrorCode
+
+class _Fit(TypedDict):
+    t0: float
+    ticks0: int
+    ns_per_tick: float
+    ppm: float
+    spread: float
+    width: float
+    span: float
+    points: int
+    pairs: int
+    epoch: int
+    rejected: int
+    pending: int
+    ready: bool
+    slope: bool
+
+class _Stats(TypedDict):
+    state: State
+    opens: int
+    reads: int
+    bytes: int
+    events: int
+    pairs: int
+    probes: int
+    answers: int
+    refused: int
+    garbage: int
+    clamped: int
+    outs: int
+    out_errors: int
+    reports: int
+    last_rx: float
+    fit: _Fit
+    found: str
+    ident: str
+    queued: int
+    queue_events: int
+    queue_dropped: int
+    queue_max_used: int
+    queue_capacity: int
+
+class _Source(TypedDict):
+    kind: ysp.input.Kind
+    tier: ysp.input.Tier
+    partial: bool
+    device: int
+    lo: float
+    hi: float
+    lo_ns: int
+    hi_ns: int
+    note: str
+
+class _RuleInfo(TypedDict):
+    armed: bool
+    fired: int
+    over: int
+    result: ErrorCode
+    t_event: float | None
+    t_before: float | None
+    t_after: float | None
+    device: int
+    control: int
+    code: int
+    seq: int
+    choice: int | None
+
+class _Fire(TypedDict):
+    t: float
+    t_ns: int
+    device: int
+    control: int
+    code: int
+    kind: ysp.input.Kind
+    choice: int
+    result: ErrorCode
+
+class _Choice(TypedDict, total=False):
+    kind: ysp.input.Kind
+    device: int
+    control: int
+    code: int
+
+class _Port(TypedDict):
+    key: str
+    name: str
+    description: str
+    serial_number: str
+    location: str
+    driver: str
+    vid: int
+    pid: int
+
+class Error(Exception): ...
+class Closed(Error): ...
+
+@final
+class Sim:
+    def __init__(
+        self,
+        family: ysp.box.Family,
+        ppm: float = 20.0,
+        frame: float = 0.000125,
+        tail: float = 5e-05,
+        key: str | None = None,
+        identify: bool = True,
+    ) -> None: ...
+    def edge(self, t: float, level: bool, channel: int = 1) -> None: ...
+    def press(self, t: float, duration: float, channel: int = 1) -> None: ...
+    def unplug(self, start: float, stop: float, /) -> None: ...
+    def ticks(self, t: float, /) -> int: ...
+    def writes(self) -> list[tuple[float, bytes]]: ...
+    def lines(self) -> list[tuple[float, int, int]]: ...
+    @property
+    def key(self) -> str: ...
+    @property
+    def family(self) -> ysp.box.Family: ...
+    @property
+    def opens(self) -> int: ...
+
+@final
+class Rule:
+    def __init__(
+        self, out: Device, choices: list[_Choice], width: float | None = None, max_fires: int | None = 1
+    ) -> None: ...
+    def arm(self, start: float, until: float = ...) -> None: ...
+    def window(self, start: float, until: float = ...) -> None: ...
+    def disarm(self) -> None: ...
+    def info(self) -> _RuleInfo: ...
+    def fires(self) -> list[_Fire]: ...
+    def close(self) -> None: ...
+    def __enter__(self) -> Rule: ...
+    def __exit__(self, *args: object) -> Literal[False]: ...
+    @property
+    def is_open(self) -> bool: ...
+
+@final
+class Device:
+    def __init__(
+        self,
+        role: str,
+        family: ysp.box.Family,
+        key: str,
+        *,
+        device: int = 0,
+        kind: ysp.input.Kind = ...,
+        baud: int = 0,
+        pulse: float | None = None,
+        latched: bool = False,
+        min_hold: float | None = None,
+        probe: float | None = None,
+        retry: float | None = None,
+        silent: float | None = None,
+        max_width: float | None = None,
+        no_identify: bool = False,
+        no_elevate: bool = False,
+        queue: int = 1024,
+        rule: Rule | None = None,
+        sim: Sim | None = None,
+    ) -> None: ...
+    def wait_running(self, timeout: float) -> bool: ...
+    def poll(self, max: int = 0) -> list[Event]: ...
+    def wait(self, timeout: float, max: int = 0) -> list[Event]: ...
+    def clear(self) -> int: ...
+    def set(self, code: int) -> None: ...
+    def pulse(self, code: int, width: float) -> None: ...
+    def mark(self, code: int, text: str | None = None) -> None: ...
+    def last_out(self) -> _OutInfo: ...
+    def stats(self) -> _Stats: ...
+    def source(self) -> _Source: ...
+    def close(self) -> None: ...
+    def __enter__(self) -> Device: ...
+    def __exit__(self, *args: object) -> Literal[False]: ...
+    @property
+    def role(self) -> str: ...
+    @property
+    def key(self) -> str: ...
+    @property
+    def family(self) -> ysp.box.Family: ...
+    @property
+    def device(self) -> int: ...
+    @property
+    def kind(self) -> ysp.input.Kind: ...
+    @property
+    def baud(self) -> int: ...
+    @property
+    def min_hold(self) -> float: ...
+    @property
+    def latched(self) -> bool: ...
+    @property
+    def state(self) -> State: ...
+    @property
+    def is_open(self) -> bool: ...
+    @property
+    def error(self) -> str: ...
+    @property
+    def pending(self) -> int: ...
+
+__version__: Final[str]
+
+def now() -> float: ...
+def list_ports() -> list[_Port]: ...
+def key_match(pattern: str, key: str, /) -> bool: ...
+def roles() -> dict[str, int]: ...
