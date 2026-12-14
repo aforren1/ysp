@@ -187,6 +187,8 @@ function test_mex_vis_text()
     % ---- refusals
     expect_error('ysp_gfx:arg', @() ysp_gfx('text', g, 'x', 'w', 100));
     expect_error('ysp_gfx:arg', @() ysp_gfx('text', g, 'x', 'align', 'left'));
+    expect_error('ysp_gfx:arg', @() ysp_gfx('text', g, 'x', 'align', 1));      % names only (2.0.0)
+    expect_error('ysp_gfx:arg', @() ysp_gfx('text', g, 'x', 'dir', 2));
     expect_error('ysp_gfx:arg', @() ysp_gfx('text', g, 'x', 'colour', 1));
     expect_error('ysp_gfx:arg', @() ysp_gfx('copy', t));
     expect_error('ysp_gfx:arg', @() ysp_gfx('instances', g, t, 3));

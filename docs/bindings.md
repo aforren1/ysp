@@ -391,7 +391,8 @@ clock the binding's frames and decisions equal the C path's line by line
   (Python and MATLAB), and `--sdl mingw --layout mingw --mingw-bin <Octave>/mingw64/bin`
   for Octave. On macOS:
   `uv run --no-project python tools/vendor_vis.py --write --angle --pl-mpeg --sdl clang --layout clang`
-  (CMake, Ninja and Apple clang). Then Python: `uv pip install ./bindings/python/ysp_audio
+  (CMake, Ninja and Apple clang). Then Python: `uv pip install ./bindings/python/ysp_input
+  ./bindings/python/ysp_color ./bindings/python/ysp_audio
   ./bindings/python/ysp_timeline ./bindings/python/ysp_vis`; MATLAB or
   Octave: `build` in `bindings/mex/` (ysp_audio, ysp_timeline, ysp_vis,
   ysp_screen, ysp_gfx, ysp_video). Everything sits in one directory: the
@@ -551,10 +552,13 @@ clock the binding's frames and decisions equal the C path's line by line
   `ysp/gfx.h` or `ysp/video.h` alone that changes the binding adds the
   fourth number, as a binding-only change does (0.17.0.1: the binding on
   Linux X11). The MEX files have the
-  number 1.6.4 of their own (1.0.0 was phase A; 1.1.0 adds `ysp_gfx`'s stimuli and `ysp_video`'s movies; 1.2.0 the text; 1.2.1 `ysp_video`'s UTF-8 paths and its error ids by the header's code; 1.3.0 macOS, `caps` with `os_input_stamps` and `margin`, the open options `backend` `'metal'` and `color_depth`; 1.4.0 Linux X11, the open options `backend` `'glx_oml'`, `x_display` and `x11_override_redirect`, and the movie backends `'avf'` and `'ffmpeg'` in `info`; 1.4.1 the layout's font fallback; 1.5.0 the extension phase; 1.6.0 color glyphs in the text; 1.6.1 pack/layout 0.3.1; 1.6.2 pack/layout 0.3.2; 1.6.3 pack/layout 0.3.3; 1.6.4 pack/layout 0.3.4; 1.7.0 sub-frames); their `'version'` gives it
+  number 2.0.0 of their own (1.0.0 was phase A; 1.1.0 adds `ysp_gfx`'s stimuli and `ysp_video`'s movies; 1.2.0 the text; 1.2.1 `ysp_video`'s UTF-8 paths and its error ids by the header's code; 1.3.0 macOS, `caps` with `os_input_stamps` and `margin`, the open options `backend` `'metal'` and `color_depth`; 1.4.0 Linux X11, the open options `backend` `'glx_oml'`, `x_display` and `x11_override_redirect`, and the movie backends `'avf'` and `'ffmpeg'` in `info`; 1.4.1 the layout's font fallback; 1.5.0 the extension phase; 1.6.0 color glyphs in the text; 1.6.1 pack/layout 0.3.1; 1.6.2 pack/layout 0.3.2; 1.6.3 pack/layout 0.3.3; 1.6.4 pack/layout 0.3.4; 1.7.0 sub-frames; 1.7.1 `ysp/gfx.h` 0.23.1; 2.0.0 enums as names only, in and out ([One way: enums](#one-way-enums))); their `'version'` gives it
   and the header's as the second output. `ysp-audio` and `ysp-timeline` are dependencies
   of the same major.minor as the headers ysp-vis was built against
-  (`>=0.8,<0.9` and `>=0.8.1,<0.9`), the rule of the tables (below).
+  (`>=0.9,<0.10` and `>=0.8.1,<0.9`), the rule of the tables (below), and
+  `ysp-input` (`>=0.7.0`) and `ysp-color` (`>=0.4.1.1`) as the owners of
+  the sets ysp-vis takes ([Shared sets](#shared-sets)). 0.21.0.2 put the
+  three modules under [One way: enums](#one-way-enums), with type stubs.
 - **caps.** `caps()` (`ysp_screen('caps', h)`) gives `ysp/screen.h`
   0.12.0's `margin` (seconds, with `margin_ns`: the presenter's least time
   before a vblank; 0 means the core's, 2 ms on METAL) and 0.15.0's
@@ -864,8 +868,10 @@ is a member of the module that takes it ([Shared sets](#shared-sets)).
 `ysp.eye` (`ysp-eye` 0.2.0.1, MEX `ysp_eye` 2.0.0) was the first module
 under the convention. `ysp.box`, `ysp.device`, `ysp.dpx` and
 `ysp.rigfile` and their MEX functions followed on 2026-12-14, with
-`ysp.input` for the shared input sets. The other modules follow the plan
-below.
+`ysp.input` for the shared input sets, and then `ysp.screen`, `ysp.gfx`
+and `ysp.video` (`ysp-vis` 0.21.0.2, MEX `ysp_screen`, `ysp_gfx` and
+`ysp_video` 2.0.0), with `ysp.color`'s `Space` and `Cones` (`ysp-color`
+0.4.1.1). The other modules follow the plan below.
 
 ### The rollout plan
 
@@ -879,9 +885,9 @@ case-sensitive.
 
 | Module | Enum arguments now | Enum results now | Notes |
 |---|---|---|---|
-| `ysp-vis`, `ysp.gfx` and `ysp.text` | about 19 sets, strings only, ci: `units`, `dither`, `output`, `cones`, `place`, `anchor`, `shape`, `aperture` (two sets), `edge`, `dist`, `stroke_align`, `join`, `cap`, `blend`, texture `format`, `params(kind)` (cs), `space` (the `ysp.color` set, cs), text `align`, `dir` | stimulus attributes, `Stim.kind`, text `align`, `dir`, `resolved_dir` as strings | A stimulus attribute also takes an int, checked: two ways. `anchor` also takes an `(ax, ay)` pair: a point, not an enum, so it stays |
-| `ysp-vis`, `ysp.video` | about 13, strings only: `light`, `chroma`, `backend`, `hw_decode`, `SeqWriter` `format`, `matrix`, `range`, `transfer`, `primaries`, `siting` (ci), `compression` (cs), `index(backend=, hw=)` | codec, format, color fields, backend, path, light, hw, and a record's kind, decision and why, as strings | `resume='paused'` becomes a member or a bool |
-| `ysp-vis`, `ysp.screen` | 5, strings only, ci: `backend`, `settle`, `foreground`, `window_thread`, `patch_corner`; `mark(phase)` takes a checked int | `caps()` kind and backend as strings; `worst_tier`, `settle()` and `sync()` fields as ints | Records and events are numeric arrays: they stay numbers. MEX `pm_enum` (`ysp_mex_util.h`) also takes a number as a 0-based index into the names: remove it |
+| `ysp-vis`, `ysp.gfx` and `ysp.text` | about 19 sets, strings only, ci: `units`, `dither`, `output`, `cones`, `place`, `anchor`, `shape`, `aperture` (two sets), `edge`, `dist`, `stroke_align`, `join`, `cap`, `blend`, texture `format`, `params(kind)` (cs), `space` (the `ysp.color` set, cs), text `align`, `dir` | stimulus attributes, `Stim.kind`, text `align`, `dir`, `resolved_dir` as strings | Done 2026-12-14: `ysp-vis` 0.21.0.2, MEX `ysp_gfx` 2.0.0. Text is in `ysp.gfx` (no `ysp.text` module). `space` and `cones` are `ysp.color`'s classes. `anchor` also takes an `(ax, ay)` pair: a point, not an enum, so it stays |
+| `ysp-vis`, `ysp.video` | about 13, strings only: `light`, `chroma`, `backend`, `hw_decode`, `SeqWriter` `format`, `matrix`, `range`, `transfer`, `primaries`, `siting` (ci), `compression` (cs), `index(backend=, hw=)` | codec, format, color fields, backend, path, light, hw, and a record's kind, decision and why, as strings | Done 2026-12-14: `ysp-vis` 0.21.0.2, MEX `ysp_video` 2.0.0. Python: `paused=True`. MEX keeps `'paused'` as `resume`'s one name. A FRAME record's `decision` and `why` are numbers in both (MEX gave names) |
+| `ysp-vis`, `ysp.screen` | 5, strings only, ci: `backend`, `settle`, `foreground`, `window_thread`, `patch_corner`; `mark(phase)` takes a checked int | `caps()` kind and backend as strings; `worst_tier`, `settle()` and `sync()` fields as ints | Done 2026-12-14: `ysp-vis` 0.21.0.2, MEX `ysp_screen` 2.0.0. Records and events stay numbers; MEX `'constants'` gives their sets as structs. The number form of the MEX options is gone (`ysp_mex_enum.h`) |
 | `ysp-rdk` | 7, strings or unchecked ints, ci: `algorithm`, `aperture`, `signal`, `select`, `noise`, `edge`, `clock` | `events()` bits as an int | `EV_*` becomes an `IntFlag` |
 | `ysp-response` | 7, names (cs) or ints checked only against 0..15 or 0..255: `event(kind=)`, a choice's `kind`, `match`, `cross`, a source's `kind`, `Collector(mode=)`, `set_onset(src=)`; `kinds=` and `trace_kinds=` take a mask, `"all"` or a list | result kind, tiers, onset source and flags as ints | The int range is wider than the set: an invalid value passes. `kinds=` becomes an `IntFlag` value only |
 | `ysp-color` | 6 or 7, strings, cs: `cones`, `method`, `adapt`, `plane`, `map`; `space` a checked int; `Cal.add(gun)` a checked int | `Color.space` and `Lum.cones` as strings; gamut status and flags as ints | `col_named` takes int 0 where the name slot is empty: two ways. MEX `sides` (`'one'`, `'symmetric'`) is a bool in Python: pick one |
@@ -907,7 +913,9 @@ other modules import the owner's class and do not re-export it.
 
 | Owner (distribution) | Classes | Used by |
 |---|---|---|
-| `ysp.input` (`ysp-input` 0.7.0) | `Kind`, `EventType`, `EventFlag` (flag), `Tier` | `ysp.box`, `ysp.device`, `ysp.dpx`, `ysp.eye`, `ysp.rigfile` |
+| `ysp.input` (`ysp-input` 0.7.0) | `Kind`, `EventType`, `EventFlag` (flag), `Tier` | `ysp.box`, `ysp.device`, `ysp.dpx`, `ysp.eye`, `ysp.rigfile`, `ysp.screen`, `ysp.video` |
+| `ysp.color` (`ysp-color` 0.4.1.1) | `Space`, `Cones` | `ysp.gfx` (`space=`, `cones=`, `color()`, `dir()`) |
+| `ysp.gfx` (`ysp-vis`) | `Align` | `ysp.video` (`Movie.draw(place=, anchor=)`) |
 | `ysp.box` (`ysp-box` 0.3.1.2) | `Family`, `Op`, `Cap` (flag) | `ysp.device`, `ysp.rigfile` |
 | `ysp.eye` | `Backend`, `Clock` | `ysp.rigfile` (an eye role) |
 | `ysp.dpx` | `Model`, `PixelMode` | `ysp.rigfile` (a dpx role) |
@@ -919,8 +927,9 @@ because it is the same class. A role's family is a `ysp.box.Family` for a
 box device and a `ysp.rigfile.Family` (`LSL`, `EYELINK`, `PUPIL_NEON`,
 `PUPIL_CORE`, `DPX`) for the others; the two classes hold no common value.
 
-- **The tables.** `bindings/share/ysp_input_enums.h` and
-  `ysp_box_enums.h` hold the shared tables; each `ysp_enum` names its
+- **The tables.** `bindings/share/ysp_input_enums.h`,
+  `ysp_box_enums.h` and `ysp_color_enums.h` hold the shared tables
+  (`ysp_vis_enums.h` holds the three ysp-vis modules' own); each `ysp_enum` names its
   owner. A module's own tables stay in its `_bind.h`. MEX reads the same
   tables, so a name is the same in every MEX function.
 - **The import.** At import, `ysp_penum_init()` builds the class when the
@@ -930,7 +939,7 @@ box device and a `ysp.rigfile.Family` (`LSL`, `EYELINK`, `PUPIL_NEON`,
   import with `ImportError` ("upgrade ysp-input"), not later at a call.
   A missing owner fails with `ImportError` that names the distribution.
 - **Dependencies.** The owner is a dependency in `pyproject.toml`
-  (`ysp-input>=0.7.0`, `ysp-box>=0.3.1.2`). `ysp.input` is a module with
+  (`ysp-input>=0.7.0`, `ysp-box>=0.3.1.2`, `ysp-color>=0.4.1.1`). `ysp.input` is a module with
   only these classes and `__version__`, so a module that needs them does
   not need `ysp.box` or `ysp.device`. The direction is from the sets to
   their users: `ysp.input` imports nothing, `ysp.box` imports `ysp.input`,
@@ -953,10 +962,13 @@ at each call. Why a separate `ysp.input` and not `ysp.box` as the owner
 of the input sets: `ysp.eye` and `ysp.dpx` have no use for the box
 protocols.
 
-Sets in more than one module that are not shared yet (the policy, the
-align set of `ysp.gfx` and `ysp.video`, the color spaces of `ysp.color`
-and `ysp.gfx`, `Kind` and `Tier` in `ysp-vis` and `ysp-response`) move to
-an owner when their modules adopt the convention.
+Sets in more than one module that are not shared yet (the policy;
+`Kind` and `Tier` in `ysp-response`) move to an owner when their modules
+adopt the convention. `ysp.color`'s other sets (`method`, `adapt`,
+`plane`, `map`) and the MEX `ysp_color` stay as they are until
+`ysp-color`'s own turn. Its names are the C header's
+`ycol_space_from_name()` spellings except one: `display_p3`, where the
+header reads `display-p3` (a member name cannot hold a hyphen).
 
 ## Type stubs
 
@@ -966,7 +978,7 @@ method, argument and result, with the docstrings. mypy and pyright check
 calls with it before a script runs, and an editor completes members and
 dict keys. `ysp.eye` was the first (2026-12-14); `ysp.input`,
 `ysp.box`, `ysp.device`, `ysp.dpx` and `ysp.rigfile` followed the same
-day; the plan above adds the others. A stub imports the owners of the
+day, then `ysp.color`, `ysp.screen`, `ysp.gfx` and `ysp.video`; the plan above adds the others. A stub imports the owners of the
 classes it names (`import ysp.input`), so the owner's stub must be
 installed too.
 
@@ -1001,9 +1013,12 @@ version. `--check` regenerates in memory, prints a unified diff and
 exits 1 if the committed file differs.
 
 **The checks.** `python-stubs` in `.github/workflows/ci.yml`, one matrix
-entry per module (`ysp_input`, `ysp_box`, `ysp_device`, `ysp_dpx`,
-`ysp_eye`, `ysp_rigfile`): build and install the six modules on CPython
-3.12 (a stub names the classes of the modules it imports), run `gen_stubs.py --check`, then mypy's stubtest from
+entry per distribution (`ysp_input`, `ysp_box`, `ysp_device`, `ysp_dpx`,
+`ysp_eye`, `ysp_rigfile`, `ysp_color`, and `ysp_vis` for its three
+modules): build and install the seven pure-C modules on CPython 3.12 (a
+stub names the classes of the modules it imports); the `ysp_vis` entry
+also builds the ysp-vis natives (as `vis-linux` does, without FFmpeg),
+`ysp-audio` and `ysp-timeline`; run `gen_stubs.py --check`, then mypy's stubtest from
 outside the checkout (it imports from the working folder first). stubtest
 compares each parameter's name and kind with the function's
 `__text_signature__`, so every method of a module with a stub has a text
@@ -1146,8 +1161,10 @@ v0.8.1), and `ysp-audio` is 0.7.2, the header's. The adaptive MEX
 functions and `ysp_color` have no number of their own: `'version'`
 returns the header's.
 
-`ysp-eye` is 0.3.0 (2026-12-14: the header's v0.3.0, whose new
-`desc.cam.ort_api_base` the binding does not bind). 0.2.1.1 (2026-12-14:
+`ysp-eye` is 0.3.1 (2026-12-14: the header's v0.3.1, a fix in the
+EyeLink waits under `desc.now`; no binding change). 0.3.0 (2026-12-14:
+the header's v0.3.0, whose new `desc.cam.ort_api_base` the binding does
+not bind). 0.2.1.1 (2026-12-14:
 the header's v0.2.1, casts only, and
 binding change 1: `Kind`, `EventType`, `EventFlag` and `Tier` are
 `ysp.input`'s classes; 0.2.1 was the header's alone). 0.2.0.1 (2026-12-14): the enums as `IntEnum` and `IntFlag`
@@ -1174,16 +1191,22 @@ version of `ysp/input.h`, whose sets it holds), `ysp-box` 0.3.1.2,
 `ysp-device` 0.5.2.1, `ysp-dpx` 0.1.3.1, `ysp-rigfile` 0.7.0.1 and
 `ysp-eye` 0.2.1.1; MEX `ysp_box` 2.0.0, `ysp_device` 2.0.0, `ysp_dpx`
 2.0.0, `ysp_rigfile` 2.0.0 and `ysp_eye` 2.1.0 (its names were already
-names; `Kind` in `'constants'` gained `USER`).
+names; `Kind` in `'constants'` gained `USER`). The ysp-vis turn of the
+same day: `ysp-vis` 0.21.0.2, `ysp-color` 0.4.1.1 (the owner of `Space`
+and `Cones`), and the MEX `ysp_screen`, `ysp_gfx`, `ysp_video` and
+`ysp_vis` 2.0.0 (from 1.7.1: results changed type, and a movie record's
+`decision` and `why` became numbers).
 
-`ysp-vis` is 0.21.0.1 (2026-12-13: `ysp/gfx.h` 0.23.1, M16 (`mono_pp`) on an
+`ysp-vis` is 0.21.0.2 (2026-12-14: enums as `IntEnum` and `IntFlag`
+members only, `Space` and `Cones` from `ysp.color`, the stubs
+`ysp-stubs/screen.pyi`, `gfx.pyi` and `video.pyi`). 0.21.0.1 (2026-12-13: `ysp/gfx.h` 0.23.1, M16 (`mono_pp`) on an
 R32F scene, so `read_scene` gives green and blue 0 there; 0.21.0:
 `ysp/screen.h` 0.21.0 and `ysp/gfx.h`
 0.23.0, sub-frames for the PROPixx's QUAD4X and QUAD12X:
 `Gfx.set_subframes(n, period=None, latency=None)` (the QUAD layout of the
 scene, from `ygfx_subframes_quad()`; period and latency in seconds),
 `Gfx.subframe(k)` (a `Frame` whose onset is t_k), `Gfx.set_lut(lut,
-grey=False)`, the gfx option `output` (`'8'`, `'mono_pp'`, `'color_pp'`),
+grey=False)`, the gfx option `output` (`'8'`, `'mono_pp'`, `'color_pp'`; `Output.BITS8`, `MONO_PP`, `COLOR_PP` since 0.21.0.2),
 and `Record.subframes_ns`, each sub-frame's onset, `()` for a record of
 another layout. `subframes_ns` is computed when the record is read, from
 the layout in force: `Screen.records()` called after `set_subframes()`

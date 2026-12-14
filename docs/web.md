@@ -780,8 +780,8 @@ s with WebGPU, 1.1 to 1.3 s with wasm. saccade.js loaded in 0.9 s on the
 laptop stand-in. The page's status line and the JSON give the first load
 (`first_load`).
 
-Smaller embedding models (`tools/eye_cam_shrink`, docs/eye_cam_models.md
-on its branch) were measured and are not served. Float16 throughout
+Smaller embedding models (`tools/eye_cam_shrink`,
+[eye_cam_models.md](eye_cam_models.md)) were measured and are not served. Float16 throughout
 (`fp16`) ran the embedding in 23.7 ms against 34.4 on the Intel GPU (JSEP)
 and in about the same time on the AMD GPU (11.1 ms, asyncify build); in the demo on the laptop stand-in
 it reached the camera's 30 Hz (embedding 27.7 ms p50), with embeddings

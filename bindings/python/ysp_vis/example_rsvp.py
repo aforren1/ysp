@@ -18,11 +18,12 @@ import sys
 import numpy as np
 
 import ysp.gfx as ygfx
+import ysp.input
 import ysp.screen as yscr
 import ysp.timeline as ytl
 
 SIM = "--sim" in sys.argv
-opts = {"backend": "sim"} if SIM else {} if "--full" in sys.argv else {"windowed": True, "size": (1280, 720)}
+opts = {"backend": yscr.Backend.SIM} if SIM else {} if "--full" in sys.argv else {"windowed": True, "size": (1280, 720)}
 N, SIDE, SOA = 20, 64, 0.1
 SPACE = 0x20                                   # SDL keycode
 
@@ -42,7 +43,7 @@ with yscr.Screen(gfx={"background": 0.5}, **opts) as s:
     gfx = ygfx.Gfx(s)
     tex = gfx.texture(atlas)
     item = gfx.image(tex, src=(0, 0, SIDE, SIDE), w=4 * SIDE, h=4 * SIDE)   # nearest: each texel 4 x 4 px
-    fix = gfx.shape("circle", w=6, color=0.0)
+    fix = gfx.shape(ygfx.Shape.CIRCLE, w=6, color=0.0)
     scene = gfx.list([item, fix])
     tl = ytl.Timeline(["src_x", "on"])
     tl.set_keys("src_x", 1, [(k * SOA, float(k * SIDE), "step") for k in range(N)])
@@ -62,7 +63,7 @@ with yscr.Screen(gfx={"background": 0.5}, **opts) as s:
             s.flip()
             f = s.begin()
             records.extend(f.done)
-            presses += [e.t for e in s.poll() if e.kind == yscr.KIND_KEYBOARD and e.type == yscr.PRESS and e.code == SPACE]
+            presses += [e.t for e in s.poll() if e.kind == ysp.input.Kind.KEYBOARD and e.type == ysp.input.EventType.PRESS and e.code == SPACE]
         gfx.frame(scene)
         s.flip()
         s.wait_flip()

@@ -171,7 +171,8 @@ ext = Extension(
     # ysp.gfx and ysp.video, included by ysp_vis_ext.c, and the shared core:
     # a change to a header there rebuilds the extension
     depends=["vis_gfx.c", "vis_text.c", "vis_video.c"] + [os.path.join(SHARE_DIR, n) for n in (
-        "ysp_vis_core.h", "ysp_vis_gfx.h", "ysp_vis_text.h", "ysp_vis_video.h", "ysp_share.h", "ysp_audio_api.h",
+        "ysp_vis_core.h", "ysp_vis_gfx.h", "ysp_vis_text.h", "ysp_vis_video.h", "ysp_vis_enums.h", "ysp_enum.h",
+        "ysp_enum_py.h", "ysp_input_enums.h", "ysp_color_enums.h", "ysp_share.h", "ysp_audio_api.h",
         "ysp_timeline_api.h")],
     include_dirs=include_dirs,
     define_macros=define_macros,
@@ -183,10 +184,14 @@ ext = Extension(
 )
 
 # Metadata lives in pyproject.toml; this call carries the extension, the
-# thin modules, the natives and the abi3 tag.
+# thin modules, the stubs, the natives and the abi3 tag. The type stubs go to
+# ysp-stubs/, PEP 561's stub-only layout (tools/gen_stubs.py;
+# docs/bindings.md, "Type stubs"); ysp's own files have no py.typed, as the
+# namespace is shared.
 setup(
     ext_modules=[ext],
-    packages=["ysp"],
+    packages=["ysp", "ysp-stubs"],
+    package_data={"ysp-stubs": ["screen.pyi", "gfx.pyi", "video.pyi"]},
     cmdclass={"build_ext": BuildExt},
     options={"bdist_wheel": {"py_limited_api": "cp310"}},
 )

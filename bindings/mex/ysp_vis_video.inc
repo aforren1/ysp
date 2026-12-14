@@ -107,7 +107,7 @@ static mxArray* vx_fields(const yv_fields* f) {
         case YVF_INT: v = vx_d((double)x->i); break;
         case YVF_NUM: v = vx_d(x->d); break;
         case YVF_BOOL: v = mxCreateLogicalScalar(x->i != 0); break;
-        default: v = mxCreateString(x->s ? x->s : ""); break;
+        default: v = pm_enum_out(x->e, (int)x->i); break;   /* YVF_ENUM: '' outside the set */
         }
         mxSetFieldByNumber(s, 0, i, v);
     }
@@ -130,8 +130,9 @@ static void vx_vrec_set(mxArray* s, size_t k, int64_t display, int64_t frame, in
     mxSetFieldByNumber(s, k, 7, vx_i64(onset - due));
     mxSetFieldByNumber(s, k, 8, vx_d(yv_s(movie_t)));
     mxSetFieldByNumber(s, k, 9, vx_i64(movie_t));
-    mxSetFieldByNumber(s, k, 10, mxCreateString(decision < 4 ? yvv_decisions[decision] : "?"));
-    mxSetFieldByNumber(s, k, 11, mxCreateString(yvv_why(why)));
+    /* a record is numbers, as the screen's: 'constants' has Decision and Why */
+    mxSetFieldByNumber(s, k, 10, vx_d(decision));
+    mxSetFieldByNumber(s, k, 11, vx_d(why));
     mxSetFieldByNumber(s, k, 12, vx_d(tier));
     mxSetFieldByNumber(s, k, 13, vx_d(path));
     mxSetFieldByNumber(s, k, 14, vx_d(flags));
@@ -195,9 +196,7 @@ static void vx_movie_option(yvid_desc* d, vx_open_args* a, const char* name, con
         if (!o) vx_err("arg", "open: unknown option '%s' (ysp_video('options') lists them)", name);
         if (mxIsEmpty(v)) return;
         if (o->type == YVV_ENUM) {
-            char s[64];
-            vx_string(v, s, sizeof s, name);
-            if (yvv_opt_enum(d, o, s, err, sizeof err) < 0) vx_err("arg", "%s", err);
+            if (yvv_opt_enum(d, o, pm_enum_arg(v, o->e, name), err, sizeof err) < 0) vx_err("arg", "%s", err);
         } else if (yvv_opt_num(d, o, vx_scalar(v, name), err, sizeof err) < 0) {
             vx_err("arg", "%s", err);
         }
@@ -239,13 +238,7 @@ static mxArray* vx_id(yv_movie* mv, int64_t id) {
     return vx_d((double)id);
 }
 
-static uint8_t vx_color_opt(const mxArray* v, const yv_name* t, const char* what) {
-    char s[32], err[256];
-    int x;
-    vx_string(v, s, sizeof s, what);
-    if (yvv_lookup(t, what, s, &x, err, sizeof err) < 0) vx_err("arg", "%s", err);
-    return (uint8_t)x;
-}
+static uint8_t vx_color_opt(const mxArray* v, const ysp_enum* e, const char* what) { return (uint8_t)pm_enum_arg(v, e, what); }
 
 /* 'write_seq': a whole movie from a MATLAB array, column-major to the rows
  * of a frame. [h w n] or [h w 1 n] one channel, [h w 4 n] RGBA; uint8 (R8,
@@ -575,7 +568,8 @@ static void vx_video_cmd(const char* cmd, int nlhs, mxArray* plhs[], int nrhs, c
         yvid_get_info(&vx_movie(prhs[1])->m, &i);
         yvv_info_fields(&i, &f);
         plhs[0] = vx_fields(&f);
-        for (k = 0; k < YVID_WHY_COUNT; k++) wn[k] = yvv_whys[k];
+        /* the counts by Why, its names the fields */
+        for (k = 0; k < YVID_WHY_COUNT; k++) wn[k] = ysp_enum_name(&yv_e_why, k);
         rb = mxCreateStructMatrix(1, 1, YVID_WHY_COUNT, wn);
         db = mxCreateStructMatrix(1, 1, YVID_WHY_COUNT, wn);
         for (k = 0; k < YVID_WHY_COUNT; k++) {
@@ -611,7 +605,7 @@ static void vx_video_cmd(const char* cmd, int nlhs, mxArray* plhs[], int nrhs, c
     } else if (!strcmp(cmd, "make_index")) {
         yvid_index_desc d;
         const char *media, *index = "";
-        int i, v;
+        int i;
         int64_t k;
         vx_nargs(nrhs, 2, "n = ysp_video('make_index', media, index, name, value, ...)  (index '' = media + '.yspvi')");
         media = vx_utf8(prhs[1], NULL, "make_index: media");
@@ -619,22 +613,16 @@ static void vx_video_cmd(const char* cmd, int nlhs, mxArray* plhs[], int nrhs, c
         memset(&d, 0, sizeof d);
         if (nrhs > 3 && (nrhs - 3) % 2) vx_err("usage", "make_index: name-value pairs after the index");
         for (i = 3; i < nrhs; i += 2) {
-            char name[32], s[32];
+            char name[32];
             vx_string(prhs[i], name, sizeof name, "an option name");
-            if (!strcmp(name, "matrix")) d.matrix = vx_color_opt(prhs[i + 1], yvv_matrices, "matrix");
-            else if (!strcmp(name, "range")) d.range = vx_color_opt(prhs[i + 1], yvv_ranges, "range");
-            else if (!strcmp(name, "transfer")) d.transfer = vx_color_opt(prhs[i + 1], yvv_transfers, "transfer");
-            else if (!strcmp(name, "primaries")) d.primaries = vx_color_opt(prhs[i + 1], yvv_primaries, "primaries");
-            else if (!strcmp(name, "siting")) d.siting = vx_color_opt(prhs[i + 1], yvv_sitings, "siting");
-            else if (!strcmp(name, "backend")) {
-                vx_string(prhs[i + 1], s, sizeof s, "backend");
-                if (yvv_lookup(yvv_backends, "backend", s, &v, err, sizeof err) < 0) vx_err("arg", "%s", err);
-                d.backend = (yvid_backend)v;
-            } else if (!strcmp(name, "hw")) {
-                vx_string(prhs[i + 1], s, sizeof s, "hw");
-                if (yvv_lookup(yvv_hws, "hw", s, &v, err, sizeof err) < 0) vx_err("arg", "%s", err);
-                d.hw = (yvid_hw)v;
-            } else if (!strcmp(name, "no_seek_check")) d.no_seek_check = vx_bool(prhs[i + 1], "no_seek_check");
+            if (!strcmp(name, "matrix")) d.matrix = vx_color_opt(prhs[i + 1], &yv_e_matrix, "matrix");
+            else if (!strcmp(name, "range")) d.range = vx_color_opt(prhs[i + 1], &yv_e_range, "range");
+            else if (!strcmp(name, "transfer")) d.transfer = vx_color_opt(prhs[i + 1], &yv_e_transfer, "transfer");
+            else if (!strcmp(name, "primaries")) d.primaries = vx_color_opt(prhs[i + 1], &yv_e_primaries, "primaries");
+            else if (!strcmp(name, "siting")) d.siting = vx_color_opt(prhs[i + 1], &yv_e_siting, "siting");
+            else if (!strcmp(name, "backend")) d.backend = (yvid_backend)pm_enum_arg(prhs[i + 1], &yv_e_vbackend, "backend");
+            else if (!strcmp(name, "hw")) d.hw = (yvid_hw)pm_enum_arg(prhs[i + 1], &yv_e_hw, "hw");
+            else if (!strcmp(name, "no_seek_check")) d.no_seek_check = vx_bool(prhs[i + 1], "no_seek_check");
             else vx_err("arg", "make_index: unknown option '%s' (matrix, range, transfer, primaries, siting, backend, hw, no_seek_check)", name);
         }
         err[0] = 0;
@@ -654,12 +642,7 @@ static void vx_video_cmd(const char* cmd, int nlhs, mxArray* plhs[], int nrhs, c
         if (mxGetNumberOfElements(prhs[3]) == 2) fps[1] = mxGetPr(prhs[3])[1];
         if (fps[0] < 1 || fps[1] < 1 || fps[0] != floor(fps[0]) || fps[1] != floor(fps[1]) || fps[0] > 2147483647.0 || fps[1] > 2147483647.0)
             vx_err("arg", "write_seq: fps, whole numbers > 0");
-        if (nrhs > 4) {
-            char s[8];
-            vx_string(prhs[4], s, sizeof s, "write_seq: compression");
-            if (!strcmp(s, "qoi")) qoi = 1;
-            else if (strcmp(s, "raw") != 0) vx_err("arg", "write_seq: 'raw' or 'qoi'");
-        }
+        if (nrhs > 4) qoi = pm_enum_arg(prhs[4], &yv_e_compression, "write_seq: compression") == YVID_SEQ_QOI;
         vx_write_seq(path, prhs[2], (int32_t)fps[0], (int32_t)fps[1], qoi, &n);
         plhs[0] = vx_d((double)n);
     } else if (!strcmp(cmd, "options")) {
@@ -678,16 +661,9 @@ static void vx_video_cmd(const char* cmd, int nlhs, mxArray* plhs[], int nrhs, c
         for (i = 0; i < 4; i++) mxSetFieldByNumber(s, 0, n - 4 + i, mxCreateString(extra[i][1]));
         plhs[0] = s;
     } else if (!strcmp(cmd, "constants")) {
-        static const struct { const char* name; double v; } c[] = {
-            { "F_PENDING", YVID_F_PENDING }, { "F_LATE", YVID_F_LATE }, { "F_ESTIMATED", YVID_F_ESTIMATED },
-            { "F_BELOW_TIER", YVID_F_BELOW_TIER }, { "F_AUDIO_CLOCK", YVID_F_AUDIO_CLOCK },
-            { "F_TS_MISMATCH", YVID_F_TS_MISMATCH }, { "F_HASH_MISMATCH", YVID_F_HASH_MISMATCH },
-            { "F_NOT_SHOWN", YVID_F_NOT_SHOWN } };
-        const char* names[8];
-        int i, n = (int)(sizeof c / sizeof c[0]);
-        for (i = 0; i < n; i++) names[i] = c[i].name;
-        plhs[0] = mxCreateStructMatrix(1, 1, n, names);
-        for (i = 0; i < n; i++) mxSetFieldByNumber(plhs[0], 0, i, vx_d(c[i].v));
+        /* the sets of a record's decision, why, tier, path and flags */
+        static const ysp_enum* const sets[] = { &yv_e_decision, &yv_e_why, &yv_e_frame_flag, &yv_e_vpath, &ysp_input_tier };
+        plhs[0] = pm_enum_constants(sets, (int)(sizeof sets / sizeof sets[0]));
     } else {
         vx_err("usage", "unknown command '%s'", cmd);
     }

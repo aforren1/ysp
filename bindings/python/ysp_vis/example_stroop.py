@@ -21,10 +21,11 @@ import sys
 import time
 
 import ysp.gfx as ygfx
+import ysp.input
 import ysp.screen as yscr
 
 SIM = "--sim" in sys.argv
-opts = {"backend": "sim"} if SIM else {} if "--full" in sys.argv else {"windowed": True, "size": (1280, 720)}
+opts = {"backend": yscr.Backend.SIM} if SIM else {} if "--full" in sys.argv else {"windowed": True, "size": (1280, 720)}
 INK = {"red": (0.6, 0.05, 0.05), "green": (0.05, 0.45, 0.05), "blue": (0.08, 0.1, 0.7)}
 KEYS = {ord("r"): "red", ord("g"): "green", ord("b"): "blue"}   # SDL keycodes
 FIX, LIMIT = 0.5, 2.0
@@ -35,7 +36,7 @@ rng.shuffle(trials)
 
 with yscr.Screen(gfx={"background": 0.5}, **opts) as s:
     g = ygfx.Gfx(s)
-    fix = g.shape("cross", w=24, h=24, width=3, color=0.0)
+    fix = g.shape(ygfx.Shape.CROSS, w=24, h=24, width=3, color=0.0)
     word = g.text("RED GREEN BLUE", size=64)            # builds every glyph the trials use
     g.prime()
     gc.freeze()
@@ -61,7 +62,7 @@ with yscr.Screen(gfx={"background": 0.5}, **opts) as s:
             while True:
                 f = s.begin()
                 for e in s.poll():
-                    if response is None and e.kind == yscr.KIND_KEYBOARD and e.type == yscr.PRESS and e.code in KEYS:
+                    if response is None and e.kind == ysp.input.Kind.KEYBOARD and e.type == ysp.input.EventType.PRESS and e.code in KEYS:
                         response, rt = KEYS[e.code], e.t - onset
                 if response is not None or f.onset > onset + LIMIT:
                     break

@@ -68,6 +68,8 @@
 #define YSP_OUTLINE_IMPLEMENTATION
 #include "ysp/outline.h"
 #include "ysp/layout.h"
+/* The enum tables of both hosts (docs/bindings.md, "One way: enums"). */
+#include "ysp_vis_enums.h"
 
 #include <math.h>
 #include <stddef.h>
@@ -81,15 +83,17 @@
 #endif
 
 /* The distribution's version tracks screen.h's, with a fourth number for a
- * change of the binding alone (docs/bindings.md, ysp-vis). .1: ysp/gfx.h
- * 0.23.1 (M16 on an R32F scene; targets of format 0 RGBA32F with M16 and
- * C48). The fourth number belongs to one screen.h; a new screen.h drops
+ * change of the binding alone (docs/bindings.md, ysp-vis). .2: enums as
+ * IntEnum and IntFlag members only (ysp_vis_enums.h; docs/bindings.md,
+ * "One way: enums"), the stubs. .1: ysp/gfx.h 0.23.1 (M16 on an R32F
+ * scene; targets of format 0 RGBA32F with M16 and C48). The fourth number
+ * belongs to one screen.h; a new screen.h drops
  * it, so the build stops here until someone does (the review of
  * 0.19.0.1). */
 #if YSCR_VERSION_MAJOR != 0 || YSCR_VERSION_MINOR != 21 || YSCR_VERSION_PATCH != 0
-#error "ysp-vis: YV_VERSION's .1 is for ysp/screen.h 0.21.0; screen.h moved: drop it (docs/bindings.md, ysp-vis)"
+#error "ysp-vis: YV_VERSION's .2 is for ysp/screen.h 0.21.0; screen.h moved: drop it (docs/bindings.md, ysp-vis)"
 #endif
-#define YV_VERSION YSCR_VERSION_STRING ".1"
+#define YV_VERSION YSCR_VERSION_STRING ".2"
 
 #define YV_RECORDS 4096   /* flip records kept between records() calls */
 #define YV_EVENTS  1024   /* input events kept between poll() calls    */
@@ -191,30 +195,11 @@ static const char* yv_screen_thread_refusal(const struct yv_screen* v);
 
 enum { YV_BOOL, YV_I32, YV_U32, YV_F64, YV_SEC, YV_SEC_SIGNED, YV_ENUM, YV_SIZE, YV_MODE, YV_STR };
 
-typedef struct yv_name { const char* name; int value; } yv_name;
-
-static const yv_name yv_backends[] = {
-    { "auto", YSCR_BACKEND_AUTO }, { "dxgi_flip", YSCR_BACKEND_DXGI_FLIP },
-    { "composition", YSCR_BACKEND_COMPOSITION }, { "glx_oml", YSCR_BACKEND_GLX_OML }, { "metal", YSCR_BACKEND_METAL },
-    { "sim", YSCR_BACKEND_SIM }, { NULL, 0 } };
-static const yv_name yv_settles[] = {
-    { "auto", YSCR_SETTLE_AUTO }, { "strict", YSCR_SETTLE_STRICT }, { "warn", YSCR_SETTLE_WARN },
-    { "off", YSCR_SETTLE_OFF }, { NULL, 0 } };
-static const yv_name yv_foregrounds[] = {
-    { "auto", YSCR_FOREGROUND_AUTO }, { "honor", YSCR_FOREGROUND_HONOR }, { "force", YSCR_FOREGROUND_FORCE },
-    { NULL, 0 } };
-static const yv_name yv_window_threads[] = {
-    { "auto", YSCR_WINDOW_THREAD_AUTO }, { "on", YSCR_WINDOW_THREAD_ON }, { "off", YSCR_WINDOW_THREAD_OFF },
-    { NULL, 0 } };
-static const yv_name yv_corners[] = {
-    { "top_left", YSCR_TOP_LEFT }, { "top_right", YSCR_TOP_RIGHT }, { "bottom_left", YSCR_BOTTOM_LEFT },
-    { "bottom_right", YSCR_BOTTOM_RIGHT }, { NULL, 0 } };
-
 typedef struct yv_opt {
     const char*    name;
     int            type;
     size_t         off;     /* in yscr_desc */
-    const yv_name* names;   /* YV_ENUM */
+    const ysp_enum* e;      /* YV_ENUM: the set (ysp_vis_enums.h)          */
     const char*    doc;
 } yv_opt;
 
@@ -224,20 +209,20 @@ static const yv_opt yv_opts[] = {
     { "size", YV_SIZE, 0, NULL, "the window's (w, h) in pixels; (0, 0) = 800 x 600" },
     { "display", YV_U32, YV_OFF(display), NULL, "a display's id from displays(); 0 = the primary" },
     { "mode", YV_MODE, 0, NULL, "a listed mode (w, h, refresh_num, refresh_den) to switch to; none = the desktop's" },
-    { "backend", YV_ENUM, YV_OFF(backend), yv_backends, "auto, dxgi_flip, composition (Windows), glx_oml (Linux X11), metal (macOS) or sim" },
+    { "backend", YV_ENUM, YV_OFF(backend), &yv_e_backend, "a Backend: AUTO, DXGI_FLIP, COMPOSITION (Windows), GLX_OML (Linux X11), METAL (macOS) or SIM" },
     { "lead", YV_F64, YV_OFF(lead), NULL, "flip_at's snap: 0 = 0.5 (the nearest vblank); -1 = never early" },
     { "show_cursor", YV_BOOL, YV_OFF(show_cursor), NULL, "keep the cursor over the window" },
-    { "min_tier", YV_I32, YV_OFF(min_tier), NULL, "flag records whose tier is worse; 0 = off" },
+    { "min_tier", YV_ENUM, YV_OFF(min_tier), &ysp_input_tier, "a ysp.input.Tier (T1 to T3): flag records whose tier is worse; left out = off" },
     { "onset_offset", YV_SEC_SIGNED, YV_OFF(onset_offset_ns), NULL, "seconds added to every onset (photodiode)" },
     { "sim_period", YV_SEC, YV_OFF(sim_period_ns), NULL, "the sim backend's period; 0 = 1/60 s" },
     { "depth", YV_I32, YV_OFF(depth), NULL, "0 = from the path; 1 to 8 pins it" },
     { "depth_learn", YV_BOOL, YV_OFF(depth_learn), NULL, "misses raise the depth (opt-in)" },
-    { "settle", YV_ENUM, YV_OFF(settle), yv_settles, "auto, strict, warn or off" },
+    { "settle", YV_ENUM, YV_OFF(settle), &yv_e_settle, "a Settle: AUTO, STRICT, WARN or OFF" },
     { "settle_flips", YV_I32, YV_OFF(settle_flips), NULL, "clean flips in a row; 0 = 6" },
     { "settle_min", YV_SEC_SIGNED, YV_OFF(settle_min_ns), NULL, "seconds from open; 0 = default, < 0 = none" },
     { "settle_max", YV_SEC, YV_OFF(settle_max_ns), NULL, "the cap in seconds; 0 = default" },
-    { "foreground", YV_ENUM, YV_OFF(foreground), yv_foregrounds, "auto, honor or force" },
-    { "window_thread", YV_ENUM, YV_OFF(window_thread), yv_window_threads, "auto, on or off" },
+    { "foreground", YV_ENUM, YV_OFF(foreground), &yv_e_foreground, "a Foreground: AUTO, HONOR or FORCE" },
+    { "window_thread", YV_ENUM, YV_OFF(window_thread), &yv_e_window_thread, "a WindowThread: AUTO, ON or OFF" },
     { "panic", YV_BOOL, YV_OFF(panic), NULL, "arm the panic watchdog (fullscreen)" },
     { "panic_presses", YV_I32, YV_OFF(panic_presses), NULL, "presses that panic; 0 = 3" },
     { "panic_window", YV_SEC, YV_OFF(panic_window_ns), NULL, "within this time; 0 = 2 s" },
@@ -248,7 +233,7 @@ static const yv_opt yv_opts[] = {
     { "gamepads", YV_BOOL, YV_OFF(gamepads), NULL, "open every gamepad" },
     { "patch", YV_BOOL, YV_OFF(patch.on), NULL, "the photodiode patch" },
     { "patch_size", YV_I32, YV_OFF(patch.size), NULL, "the patch's side in pixels; 0 = 32" },
-    { "patch_corner", YV_ENUM, YV_OFF(patch.corner), yv_corners, "top_left, top_right, bottom_left or bottom_right" },
+    { "patch_corner", YV_ENUM, YV_OFF(patch.corner), &yv_e_corner, "a Corner: TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT or BOTTOM_RIGHT" },
     { "x_display", YV_STR, YV_OFF(x_display), NULL, "Linux X11: the X display and screen, ':0.1'; none = $DISPLAY (one X screen per process)" },
     { "x11_override_redirect", YV_BOOL, YV_OFF(x11_override_redirect), NULL, "Linux X11, fullscreen: a window the window manager does not manage" },
     { NULL, 0, 0, NULL, NULL },
@@ -259,26 +244,6 @@ static const yv_opt* yv_find_opt(const char* name) {
     int i;
     for (i = 0; yv_opts[i].name; i++) if (strcmp(yv_opts[i].name, name) == 0) return &yv_opts[i];
     return NULL;
-}
-
-static int yv_lower_eq(const char* a, const char* b) {
-    for (; *a && *b; a++, b++) {
-        char c = (*a >= 'A' && *a <= 'Z') ? (char)(*a + 32) : *a;
-        if (c != *b) return 0;
-    }
-    return *a == 0 && *b == 0;
-}
-
-static int yv_name_value(const yv_name* t, const char* s, int* out) {
-    int i;
-    for (i = 0; t[i].name; i++) if (yv_lower_eq(s, t[i].name)) { *out = t[i].value; return 0; }
-    return -1;
-}
-
-static const char* yv_value_name(const yv_name* t, int v) {
-    int i;
-    for (i = 0; t[i].name; i++) if (t[i].value == v) return t[i].name;
-    return "?";
 }
 
 /* A number for a scalar option; 0, or -1 with the reason in err. */
@@ -316,17 +281,13 @@ static int yv_opt_num(yscr_desc* d, const yv_opt* o, double v, char* err, size_t
     }
 }
 
-static int yv_opt_enum(yscr_desc* d, const yv_opt* o, const char* s, char* err, size_t cap) {
-    int v, i;
-    size_t len = 0;
-    char list[160];
-    if (o->type != YV_ENUM) { snprintf(err, cap, "%s: not a name option", o->name); return -1; }
-    if (yv_name_value(o->names, s, &v) == 0) { *(int32_t*)((char*)d + o->off) = v; return 0; }
-    list[0] = 0;
-    for (i = 0; o->names[i].name && len + 1 < sizeof list; i++)
-        len += (size_t)snprintf(list + len, sizeof list - len, "%s%s", i ? ", " : "", o->names[i].name);
-    snprintf(err, cap, "%s: '%s' is not one of %s", o->name, s, list);
-    return -1;
+/* An enum option's value, which the host took from its argument by the
+ * option's set (Python: a member; MEX: a name). 0, or -1 with err. */
+static int yv_opt_enum(yscr_desc* d, const yv_opt* o, int v, char* err, size_t cap) {
+    if (o->type != YV_ENUM) { snprintf(err, cap, "%s: not an enum option", o->name); return -1; }
+    if (!ysp_enum_has(o->e, v)) { snprintf(err, cap, "%s: %d is not a %s", o->name, v, o->e->cls); return -1; }
+    *(int32_t*)((char*)d + o->off) = v;
+    return 0;
 }
 
 /* A text option (x_display, the only one). The desc holds a pointer that

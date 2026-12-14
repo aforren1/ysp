@@ -307,11 +307,45 @@ static int vg_doubles(PyObject* o, vg_arena* a, const double** out, int* n, cons
     return 0;
 }
 
-/* One keyword to a yv_kv. 0, 1 to skip (None), -1 with an error. */
+/* The name of v's type, for a TypeError (in the arena). */
+static const char* vg_type_name(PyObject* v, vg_arena* a) {
+    PyObject* n;
+    const char* s;
+    if (PyUnicode_Check(v)) return "str";
+    if (PyBool_Check(v)) return "bool";
+    if (PyLong_CheckExact(v)) return "int";
+    if (PyFloat_Check(v)) return "float";
+    if (PyTuple_Check(v)) return "tuple";
+    if (PyList_Check(v)) return "list";
+    n = PyObject_GetAttrString((PyObject*)Py_TYPE(v), "__name__");
+    if (!n) { PyErr_Clear(); return "object"; }
+    s = PyUnicode_Check(n) ? vg_str(n, a) : NULL;
+    Py_DECREF(n);
+    if (!s) PyErr_Clear();
+    return s ? s : "object";
+}
+
+/* One keyword to a yv_kv. 0, 1 to skip (None), -1 with an error. An enum
+ * member goes as its set and name (k->e, k->s): the core takes it for an
+ * enum key only, and a str for an enum key raises TypeError there. */
 static int vg_kv(const char* name, PyObject* v, yv_kv* k, vg_arena* a) {
+    const ysp_enum* e;
     memset(k, 0, sizeof *k);
     k->name = name;
     if (v == Py_None) return 1;
+    k->py_type = vg_type_name(v, a);
+    if ((e = vs_eof(v))) {
+        long x = PyLong_AsLong(v);
+        if (x == -1 && PyErr_Occurred()) return -1;
+        k->e = e;
+        k->py_type = e->cls;
+        k->s = ysp_enum_name(e, (int)x);
+        if (!k->s) {   /* an IntFlag's combination, or a newer owner's member */
+            PyErr_Format(PyExc_ValueError, "%s: %R is not one member of %s.%s", name, v, e->owner, e->cls);
+            return -1;
+        }
+        return 0;
+    }
     if (FontType && PyObject_TypeCheck(v, (PyTypeObject*)FontType)) {
         k->obj = vt_font_obj(v);
         return k->obj ? 0 : -1;
@@ -871,10 +905,6 @@ static PyObject* Gfx_group(PyObject* self, PyObject* args, PyObject* kw) {
 
 /* ---- textures: pixels from a buffer (rows top first) ----------------------------------- */
 
-static const struct { const char* name; int f; } vg_formats[] = {
-    { "r8", YGFX_R8 }, { "rg8", YGFX_RG8 }, { "rgba8", YGFX_RGBA8 }, { "r16f", YGFX_R16F }, { "rgba16f", YGFX_RGBA16F },
-    { "r32f", YGFX_R32F }, { "rgba32f", YGFX_RGBA32F }, { "r16ui", YGFX_R16UI }, { NULL, 0 } };
-
 /* The pixels of obj in the texture's layout (a PyMem copy, *out), with w,
  * h, format from its shape and item format when not given: (h, w) or (h,
  * w, c), uint8 c 1, 2, 3 (to rgba8, alpha 255) or 4, float32 or float64
@@ -991,14 +1021,10 @@ done:
     return rc;
 }
 
-static int vg_format_name(PyObject* o, int* f) {
-    char s[16];
-    int i;
-    if (!o || o == Py_None) { *f = 0; return 0; }
-    if (vs_utf8(o, s, sizeof s) < 0) return -1;
-    for (i = 0; vg_formats[i].name; i++) if (yv_lower_eq(s, vg_formats[i].name)) { *f = vg_formats[i].f; return 0; }
-    PyErr_SetString(VsArgumentError, "format: r8, rg8, rgba8, r16f, rgba16f, r32f, rgba32f or r16ui");
-    return -1;
+/* format=: a TextureFormat; left out, the pixels' layout decides. */
+static int vg_format_arg(PyObject* o, int* f) {
+    *f = 0;
+    return ysp_penum_arg_opt(vs_pen(&yv_e_tex_format), o, "format", f);
 }
 
 static PyObject* Gfx_texture(PyObject* self, PyObject* args, PyObject* kw) {
@@ -1011,7 +1037,7 @@ static PyObject* Gfx_texture(PyObject* self, PyObject* args, PyObject* kw) {
     yv_tex* t;
     if (!PyArg_ParseTupleAndKeywords(args, kw, "O|iiOpp", kwlist, &pix, &w, &h, &fo, &linear, &srgb)) return NULL;
     if (!gf_ready(o)) return NULL;
-    if (vg_format_name(fo, &f) < 0) return NULL;
+    if (vg_format_arg(fo, &f) < 0) return NULL;
     if (vg_pixels(pix, &w, &h, &f, &data) < 0) return NULL;
     t = yv_tex_make(o->g, w, h, f, data, linear, srgb, &code, err, sizeof err);
     PyMem_Free(data);
@@ -1211,14 +1237,14 @@ static PyObject* Gfx_c_scene(PyObject* self, PyObject* arg) {
  * context (the calibration, background, cones and luminance of open);
  * dir(...) gives a modulation direction. */
 static PyObject* vg_color(GfxObject* o, PyObject* args, int is_dir) {
-    const char* sp;
+    PyObject* sp;
     double v[3];
     float in[3], out[3];
     int space, rc;
     char err[512];
-    if (!PyArg_ParseTuple(args, "sddd", &sp, &v[0], &v[1], &v[2])) return NULL;
+    if (!PyArg_ParseTuple(args, "Oddd", &sp, &v[0], &v[1], &v[2])) return NULL;
+    if (vs_earg(&ysp_color_space, sp, is_dir ? "dir(space)" : "color(space)", &space) < 0) return NULL;
     if (!gf_ready(o)) return NULL;
-    if (yv_space_id(sp, &space, err, sizeof err) < 0) return vg_raise(YGFX_ERR_ARG, err);
     in[0] = (float)v[0]; in[1] = (float)v[1]; in[2] = (float)v[2];
     rc = yv_space_rgb(o->g, space, is_dir, in, out, err, sizeof err);
     if (rc < 0) return vg_raise(rc, err);
@@ -1346,74 +1372,75 @@ static PyObject* Gfx_get_calibrated(PyObject* self, void* c) {
 static PyObject* Gfx_get_in_frame(PyObject* self, void* c) { (void)c; return PyBool_FromLong(GF_OF(self)->g && GF_OF(self)->g->in_frame); }
 
 static PyMethodDef Gfx_methods[] = {
-    { "close", Gfx_close, METH_NOARGS, "close(): frees the GL objects; the Screen stays open, and the stimuli of this Gfx raise ClosedError." },
-    { "__enter__", Gfx_enter, METH_NOARGS, NULL },
-    { "__exit__", Gfx_exit, METH_VARARGS, NULL },
+    { "close", Gfx_close, METH_NOARGS, "close($self, /)\n--\n\nFrees the GL objects; the Screen stays open, and the stimuli of this Gfx raise ClosedError." },
+    { "__enter__", Gfx_enter, METH_NOARGS, "__enter__($self, /)\n--\n\nThe object itself." },
+    { "__exit__", Gfx_exit, METH_VARARGS, "__exit__($self, /, *args)\n--\n\nclose(); returns None." },
     { "begin", Gfx_begin, METH_NOARGS,
-      "begin(): starts drawing the Screen's current frame (after Screen.begin()): evaluates the timelines given to "
+      "begin($self, /)\n--\n\nStarts drawing the Screen's current frame (after Screen.begin()): evaluates the timelines given to "
       "timeline() at the frame's predicted onset and writes every binding first." },
-    { "draw", Gfx_draw, METH_VARARGS, "draw(*items): each Stim or DrawList, in order (between begin() and end())." },
-    { "end", Gfx_end, METH_NOARGS, "end(): draws the queue and the output stage into the back buffer; then Screen.flip()." },
-    { "frame", Gfx_frame, METH_VARARGS, "frame(*items): begin(), the bindings, draw(*items) and end() in one call." },
+    { "draw", Gfx_draw, METH_VARARGS, "draw($self, /, *items)\n--\n\nEach Stim or DrawList, in order (between begin() and end())." },
+    { "end", Gfx_end, METH_NOARGS, "end($self, /)\n--\n\nDraws the queue and the output stage into the back buffer; then Screen.flip()." },
+    { "frame", Gfx_frame, METH_VARARGS, "frame($self, /, *items)\n--\n\nbegin(), the bindings, draw(*items) and end() in one call." },
     { "set_subframes", (PyCFunction)(void (*)(void))Gfx_set_subframes, METH_VARARGS | METH_KEYWORDS,
-      "set_subframes(n, period=None, latency=None): the PROPixx QUAD4X (n=4, 480 Hz) or QUAD12X (n=12, 1440 Hz, one "
+      "set_subframes($self, /, n, period=None, latency=None)\n--\n\nThe PROPixx QUAD4X (n=4, 480 Hz) or QUAD12X (n=12, 1440 Hz, one "
       "channel each) layout of each frame, or none (n=0); between frames. period: the input period, seconds (None: the "
       "screen's); latency: seconds to the first sub-frame's light (None: one period)." },
     { "subframe", Gfx_subframe, METH_O,
-      "subframe(k) -> Frame: the draws after it go to sub-frame k, placed and clipped to its quadrant; the Frame's "
+      "subframe($self, k, /)\n--\n\nReturns Frame: the draws after it go to sub-frame k, placed and clipped to its quadrant; the Frame's "
       "onset is t_k (draw for it), index frame * n + k. Between begin() and end()." },
     { "set_lut", (PyCFunction)(void (*)(void))Gfx_set_lut, METH_VARARGS | METH_KEYWORDS,
-      "set_lut(lut, grey=False): the output stage's table, linear to device 0..1: 3 x n floats, red first, or with "
+      "set_lut($self, /, lut, grey=False)\n--\n\nThe output stage's table, linear to device 0..1: 3 x n floats, red first, or with "
       "grey=True n floats for all three channels (QUAD12X); between frames." },
     { "rect", (PyCFunction)(void (*)(void))Gfx_rect, METH_VARARGS | METH_KEYWORDS,
-      "rect(x, y, w, h, color=1.0): draws a filled rectangle now (phase A): center x, y in units from the screen's center." },
+      "rect($self, /, x, y, w, h, color=1.0)\n--\n\nDraws a filled rectangle now (phase A): center x, y in units from the screen's center." },
     { "shape", (PyCFunction)(void (*)(void))Gfx_shape, METH_VARARGS | METH_KEYWORDS,
-      "shape(shape='rect', **params) -> Stim: rect, circle, annulus, line, polygon (vertices), cross, rrect, arc, pie, "
-      "capsule, ngon, star, ellipse, qbezier or polyline (path)." },
-    { "grating", (PyCFunction)(void (*)(void))Gfx_grating, METH_VARARGS | METH_KEYWORDS, "grating(**params) -> Stim: a sine or square grating in an aperture." },
-    { "gabor", (PyCFunction)(void (*)(void))Gfx_gabor, METH_VARARGS | METH_KEYWORDS, "gabor(**params) -> Stim: sf, phase, sigma, size (0: 8 sigma), contrast, ..." },
-    { "noise", (PyCFunction)(void (*)(void))Gfx_noise, METH_VARARGS | METH_KEYWORDS, "noise(**params) -> Stim: hash noise per check (dist uniform, binary, gaussian, simplex)." },
-    { "image", (PyCFunction)(void (*)(void))Gfx_image, METH_VARARGS | METH_KEYWORDS, "image(tex, **params) -> Stim: a Texture, color or modulation." },
+      "shape($self, /, shape=ysp.gfx.Shape.RECT, **params)\n--\n\nReturns Stim: a Shape: RECT, CIRCLE, ANNULUS, LINE, POLYGON (vertices), CROSS, RRECT, "
+      "ARC, PIE, CAPSULE, NGON, STAR, ELLIPSE, QBEZIER or POLYLINE (path)." },
+    { "grating", (PyCFunction)(void (*)(void))Gfx_grating, METH_VARARGS | METH_KEYWORDS, "grating($self, /, **params)\n--\n\nReturns Stim: a sine or square grating in an aperture." },
+    { "gabor", (PyCFunction)(void (*)(void))Gfx_gabor, METH_VARARGS | METH_KEYWORDS, "gabor($self, /, **params)\n--\n\nReturns Stim: sf, phase, sigma, size (0: 8 sigma), contrast, ..." },
+    { "noise", (PyCFunction)(void (*)(void))Gfx_noise, METH_VARARGS | METH_KEYWORDS, "noise($self, /, **params)\n--\n\nReturns Stim: hash noise per check (dist: a Dist)." },
+    { "image", (PyCFunction)(void (*)(void))Gfx_image, METH_VARARGS | METH_KEYWORDS, "image($self, /, tex, **params)\n--\n\nReturns Stim: a Texture, color or modulation." },
     { "dots", (PyCFunction)(void (*)(void))Gfx_dots, METH_VARARGS | METH_KEYWORDS,
-      "dots(n=, positions=, **params) -> Stim: a dot field; positions (x, y pairs, units from its center) update between frames." },
+      "dots($self, /, **params)\n--\n\nReturns Stim: a dot field; positions (x, y pairs, units from its center) update between frames." },
     { "instances", (PyCFunction)(void (*)(void))Gfx_instances, METH_VARARGS | METH_KEYWORDS,
-      "instances(template, n, fields=('xy',), palette=None) -> Stim: n elements of the template in one draw; "
+      "instances($self, /, template, n, fields=('xy',), palette=None)\n--\n\nReturns Stim: n elements of the template in one draw; "
       "elements is a float32 (n, 8) view: x, y, ori, phase, contrast, scale, gate, color." },
     { "font", (PyCFunction)(void (*)(void))Gfx_font, METH_VARARGS | METH_KEYWORDS,
-      "font(source, face=0, name=None) -> Font: a font file's path or bytes, or a list of them (a fallback list, in "
+      "font($self, /, source, face=0, name=None)\n--\n\nReturns Font: a font file's path or bytes, or a list of them (a fallback list, in "
       "order; an item may be (source, face))." },
     { "text", (PyCFunction)(void (*)(void))Gfx_text, METH_VARARGS | METH_KEYWORDS,
-      "text(text='', font=None, size=32 px or 1 deg, width=0, align='center', line_height=0, dir='auto', lang='', "
-      "spans=None, **params) -> Text: laid out by Skribidi and HarfBuzz. font: a Font, a path or a list of paths "
+      "text($self, /, text='', **params)\n--\n\n"
+      "Returns Text: laid out by Skribidi and HarfBuzz. params: font=None, size (32 px or 1 deg), width=0, "
+      "align=TextAlign.CENTER, line_height=0, dir=TextDir.AUTO, lang='', spans=None and the stimulus's. font: a Font, a path or a list of paths "
       "(made once per Gfx), or None for the system's sans font (Segoe UI, Arial)." },
-    { "list", Gfx_list, METH_VARARGS, "list(items=()) -> DrawList: stimuli drawn in order by one call." },
+    { "list", Gfx_list, METH_VARARGS, "list($self, items=(), /)\n--\n\nReturns DrawList: stimuli drawn in order by one call." },
     { "group", (PyCFunction)(void (*)(void))Gfx_group, METH_VARARGS | METH_KEYWORDS,
-      "group(**fields) -> Group: place, anchor, x, y, w, h, ori, scale, opacity, visible; a stimulus joins with group=." },
+      "group($self, /, **fields)\n--\n\nReturns Group: place, anchor, x, y, w, h, ori, scale, opacity, visible; a stimulus joins with group=." },
     { "texture", (PyCFunction)(void (*)(void))Gfx_texture, METH_VARARGS | METH_KEYWORDS,
-      "texture(pixels, w=0, h=0, format=None, linear=False, srgb=False) -> Texture: pixels (h, w[, c]) uint8, uint16 or float, rows top first." },
+      "texture($self, /, pixels, w=0, h=0, format=..., linear=False, srgb=False)\n--\n\nReturns Texture: pixels (h, w[, c]) uint8, uint16 or float, rows top first; format: a TextureFormat (left out: from the pixels)." },
     { "bind", (PyCFunction)(void (*)(void))Gfx_bind, METH_VARARGS | METH_KEYWORDS,
-      "bind(target, name, timeline, channel, element=None): the timeline's channel(s) write target's name in each begin(). "
+      "bind($self, /, target, name, timeline, channel, element=None)\n--\n\nThe timeline's channel(s) write target's name in each begin(). "
       "target: a Stim (color takes 3 channels), DrawList (a channel per item, or one), Group, or Instances elements from element." },
     { "unbind", (PyCFunction)(void (*)(void))Gfx_unbind, METH_VARARGS | METH_KEYWORDS,
-      "unbind(target=None, name=None, timeline=None) -> int: removes the matching bindings (None matches all); a timeline left with none is released." },
+      "unbind($self, /, target=None, name=None, timeline=None)\n--\n\nReturns int: removes the matching bindings (None matches all); a timeline left with none is released." },
     { "timeline", (PyCFunction)(void (*)(void))Gfx_timeline, METH_VARARGS | METH_KEYWORDS,
-      "timeline(tl, evaluate=True): begin() evaluates tl at the frame's predicted onset (its events land in tl's record)." },
-    { "prime", Gfx_prime, METH_NOARGS, "prime() -> int: draws every program once (open did; again after new kinds: instances, images)." },
-    { "describe", Gfx_describe, METH_NOARGS, "describe() -> str: the gfx's log line." },
-    { "read_scene", Gfx_read_scene, METH_VARARGS, "read_scene(x, y, w, h) -> memoryview float32 (h, w, 4): linear scene values; waits for the GPU." },
-    { "read_output", Gfx_read_output, METH_VARARGS, "read_output(x, y, w, h) -> memoryview uint8 (h, w, 4): the codes, after end() and before the flip." },
+      "timeline($self, /, timeline, evaluate=True)\n--\n\nbegin() evaluates the timeline at the frame's predicted onset (its events land in its record)." },
+    { "prime", Gfx_prime, METH_NOARGS, "prime($self, /)\n--\n\nReturns int: draws every program once (open did; again after new kinds: instances, images)." },
+    { "describe", Gfx_describe, METH_NOARGS, "describe($self, /)\n--\n\nReturns str: the gfx's log line." },
+    { "read_scene", Gfx_read_scene, METH_VARARGS, "read_scene($self, x, y, w, h, /)\n--\n\nReturns memoryview float32 (h, w, 4): linear scene values; waits for the GPU." },
+    { "read_output", Gfx_read_output, METH_VARARGS, "read_output($self, x, y, w, h, /)\n--\n\nReturns memoryview uint8 (h, w, 4): the codes, after end() and before the flip." },
     { "_c_scene", Gfx_c_scene, METH_O, "test: draws scene k made by ysp/gfx.h's constructors in C." },
     { "_c_text_setup", Gfx_c_text_setup, METH_NOARGS, "test: lays out the C path's two texts (pack/layout, ygfx_crun) outside a frame." },
     { "_c_text", Gfx_c_text, METH_O, "test: draws the C path's text k (0 or 1)." },
-    { "color", Gfx_color, METH_VARARGS, "color(space, a, b, c) -> (r, g, b): linear device RGB through the calibration." },
-    { "dir", Gfx_dir, METH_VARARGS, "dir(space, a, b, c) -> (r, g, b): a modulation direction about the background." },
+    { "color", Gfx_color, METH_VARARGS, "color($self, space, a, b, c, /)\n--\n\nReturns (r, g, b): linear device RGB through the calibration; space: a ysp.color.Space." },
+    { "dir", Gfx_dir, METH_VARARGS, "dir($self, space, a, b, c, /)\n--\n\nReturns (r, g, b): a modulation direction about the background; space: a ysp.color.Space." },
     { "capture_start", (PyCFunction)(void (*)(void))Gfx_capture_start, METH_VARARGS | METH_KEYWORDS,
-      "capture_start(path=None, every=0, rect=None, slots=0, manual=False): the output of every Nth or marked frame to <path><index>.ppm." },
-    { "capture_mark", Gfx_capture_mark, METH_NOARGS, "capture_mark(): capture this frame too (between begin() and end())." },
-    { "capture_pump", Gfx_capture_pump, METH_VARARGS, "capture_pump(max=0) -> int: collects and (manual) writes, outside a frame." },
-    { "capture_stop", Gfx_capture_stop, METH_NOARGS, "capture_stop() -> dict: waits, writes the rest, the counts." },
-    { "capture_stats", Gfx_capture_stats, METH_NOARGS, "capture_stats() -> dict." },
-    { "programs", Gfx_programs, METH_NOARGS, "programs() -> dict: what the open did with the program cache." },
+      "capture_start($self, /, path=None, every=0, rect=None, slots=0, manual=False)\n--\n\nThe output of every Nth or marked frame to <path><index>.ppm." },
+    { "capture_mark", Gfx_capture_mark, METH_NOARGS, "capture_mark($self, /)\n--\n\nCapture this frame too (between begin() and end())." },
+    { "capture_pump", Gfx_capture_pump, METH_VARARGS, "capture_pump($self, max=0, /)\n--\n\nReturns int: collects and (manual) writes, outside a frame." },
+    { "capture_stop", Gfx_capture_stop, METH_NOARGS, "capture_stop($self, /)\n--\n\nReturns dict: waits, writes the rest, the counts." },
+    { "capture_stats", Gfx_capture_stats, METH_NOARGS, "capture_stats($self, /)\n--\n\nReturns dict." },
+    { "programs", Gfx_programs, METH_NOARGS, "programs($self, /)\n--\n\nReturns dict: what the open did with the program cache." },
     { NULL, NULL, 0, NULL }
 };
 static PyGetSetDef Gfx_getset[] = {
@@ -1428,8 +1455,8 @@ static PyGetSetDef Gfx_getset[] = {
     { NULL, NULL, NULL, NULL, NULL }
 };
 static PyType_Slot Gfx_slots[] = {
-    { Py_tp_doc, "Gfx(screen, **options): stimuli on a Screen (ysp/gfx.h). options: background, units ('px' or 'deg'), "
-                 "view (distance_mm, width_mm), dither, seed, cones, cal and lum (the bytes of .yspcal and .ysplum files), "
+    { Py_tp_doc, "Gfx(screen, **options)\n--\n\nStimuli on a Screen (ysp/gfx.h). options: background, units (a Units), "
+                 "view (distance_mm, width_mm), dither (a Dither), output (an Output), seed, cones (a ysp.color.Cones), cal and lum (the bytes of .yspcal and .ysplum files), "
                  "max_draws, max_instances, cache (True: the per-user program cache; False; or a folder), prime." },
     { Py_tp_new, PyType_GenericNew },
     { Py_tp_init, Gfx_init },
@@ -1458,11 +1485,11 @@ static void Stim_dealloc(PyObject* self) {
 }
 
 static const char* vg_kind_name(const yv_stim* st) {
-    static const char* names[] = { "?", "shape", "grating", "gabor", "noise", "image", "dots", "instances", "text" };
-    return st->vkind >= 1 && st->vkind <= 8 ? names[st->vkind] : "?";
+    const char* n = ysp_enum_name(&yv_e_stim_kind, st->vkind);
+    return n ? n : "?";
 }
 
-/* A value as Python: one number, a tuple, or an enum's name. */
+/* A value as Python: one number, a tuple, or an enum's member. */
 static PyObject* vg_attr_value(const yv_stim* st, const yv_attr* a) {
     double v[32];
     int n, i;
@@ -1470,10 +1497,10 @@ static PyObject* vg_attr_value(const yv_stim* st, const yv_attr* a) {
     if (yv_attr_get(st, a, v, &n, err, sizeof err) < 0) return vg_raise(YGFX_ERR_ARG, err);
     if (a->type == YV_A_ENUM) {
         const ygfx_param* t = ygfx_enum_params(NULL);
-        char buf[48];
+        const ysp_enum* e = yv_row_enum(a->row);
         if (!strcmp(t[a->row].type, "bool")) return PyBool_FromLong(v[0] != 0);
-        if (!t[a->row].values) return PyLong_FromLong((long)v[0]);
-        return PyUnicode_FromString(yv_enum_name(t[a->row].values, (int)v[0], buf, sizeof buf));
+        if (!e) return PyLong_FromLong((long)v[0]);
+        return vs_eout(e, (long)v[0]);
     }
     if (n == 1 && a->type == YV_A_FLOAT) return PyFloat_FromDouble(v[0]);
     if (n == 1) return PyFloat_FromDouble(v[0]);
@@ -1514,7 +1541,7 @@ static PyObject* Stim_getattro(PyObject* self, PyObject* name) {
     b = PyUnicode_AsUTF8String(name);
     if (!b) return NULL;
     s = PyBytes_AsString(b);
-    if (!strcmp(s, "kind")) r = PyUnicode_FromString(vg_kind_name(o->st));
+    if (!strcmp(s, "kind")) r = vs_eout(&yv_e_stim_kind, o->st->vkind);
     else if (!strcmp(s, "group")) { r = o->group ? o->group : Py_None; Py_INCREF(r); }
     else if (!strcmp(s, "tex")) { r = o->tex ? o->tex : Py_None; Py_INCREF(r); }
     else if (!strcmp(s, "gfx")) { r = o->gfx; Py_INCREF(r); }
@@ -1522,10 +1549,8 @@ static PyObject* Stim_getattro(PyObject* self, PyObject* name) {
     else if (!strcmp(s, "n")) r = PyLong_FromUnsignedLong(o->st->vkind == YV_K_DOTS ? o->st->dots_cap : o->st->s.n_inst);
     else if (!strcmp(s, "count") && o->st->vkind == YV_K_DOTS) r = PyLong_FromUnsignedLong(o->st->s.count);
     else if (!strcmp(s, "anchor")) r = Py_BuildValue("(dd)", (double)o->st->s.ax, (double)o->st->s.ay);
-    else if (!strcmp(s, "shape") && o->st->s.kind == YGFX_SHAPE) {
-        char buf[32];
-        r = PyUnicode_FromString(yv_enum_name(ygfx_enum_params(NULL)[YGFX_E_SHAPE].values, o->st->s.shape, buf, sizeof buf));
-    } else if (!strcmp(s, "path") && o->st->path) {
+    else if (!strcmp(s, "shape") && o->st->s.kind == YGFX_SHAPE) r = vs_eout(&yv_e_shape, o->st->s.shape);
+    else if (!strcmp(s, "path") && o->st->path) {
         uint32_t i;
         r = PyList_New((Py_ssize_t)o->st->s.n_path);
         for (i = 0; r && i < o->st->s.n_path; i++)
@@ -1730,16 +1755,22 @@ static PyObject* Stim_dir(PyObject* self, PyObject* unused) {
     return l;
 }
 
+/* The parameters are attributes by the header's names, found by tp_getattro;
+ * __getattr__ names that lookup so the type stubs can declare it (a stub
+ * with no __getattr__ makes every parameter a type error). */
+static PyObject* vg_getattr_m(PyObject* self, PyObject* name) { return PyObject_GetAttr(self, name); }
+
 static PyMethodDef Stim_methods[] = {
-    { "set", (PyCFunction)(void (*)(void))Stim_set, METH_VARARGS | METH_KEYWORDS, "set(**params): several parameters at once (space= converts color and dir)." },
-    { "copy", Stim_copy, METH_NOARGS, "copy() -> Stim: the same parameters, its own path." },
-    { "hit", Stim_hit, METH_VARARGS, "hit(x, y) -> bool: screen px (top-left origin) inside, where the GPU's coverage is 0.5 or more." },
-    { "hit_index", Stim_hit_index, METH_VARARGS, "hit_index(x, y) -> int: instances: the topmost element there, -1 for none." },
-    { "bounds", Stim_bounds, METH_NOARGS, "bounds() -> (x0, y0, x1, y1): the turned box's bounds, screen px." },
-    { "resolve", Stim_resolve, METH_VARARGS, "resolve(i=-1) -> (x, y): the anchor on the screen (instances: element i's)." },
+    { "__getattr__", vg_getattr_m, METH_O, "__getattr__($self, name, /)\n--\n\nA parameter by ysp/gfx.h's name (params(kind) lists them)." },
+    { "set", (PyCFunction)(void (*)(void))Stim_set, METH_VARARGS | METH_KEYWORDS, "set($self, /, **params)\n--\n\nSeveral parameters at once (space= converts color and dir)." },
+    { "copy", Stim_copy, METH_NOARGS, "copy($self, /)\n--\n\nReturns Stim: the same parameters, its own path." },
+    { "hit", Stim_hit, METH_VARARGS, "hit($self, x, y, /)\n--\n\nReturns bool: screen px (top-left origin) inside, where the GPU's coverage is 0.5 or more." },
+    { "hit_index", Stim_hit_index, METH_VARARGS, "hit_index($self, x, y, /)\n--\n\nReturns int: instances: the topmost element there, -1 for none." },
+    { "bounds", Stim_bounds, METH_NOARGS, "bounds($self, /)\n--\n\nReturns (x0, y0, x1, y1): the turned box's bounds, screen px." },
+    { "resolve", Stim_resolve, METH_VARARGS, "resolve($self, i=-1, /)\n--\n\nReturns (x, y): the anchor on the screen (instances: element i's)." },
     { "set_elements", (PyCFunction)(void (*)(void))Stim_set_elements, METH_VARARGS | METH_KEYWORDS,
-      "set_elements(name, values, first=0): instances: an element field for each element from first (one value: all)." },
-    { "length", Stim_length, METH_NOARGS, "length() -> float: px along the boundary or center line (dashes, trim)." },
+      "set_elements($self, /, name, values, first=0)\n--\n\nInstances: an element field for each element from first (one value: all)." },
+    { "length", Stim_length, METH_NOARGS, "length($self, /)\n--\n\nReturns float: px along the boundary or center line (dashes, trim)." },
     { "__dir__", Stim_dir, METH_NOARGS, NULL },
     { NULL, NULL, 0, NULL }
 };
@@ -1819,20 +1850,20 @@ static PyObject* List_pop(PyObject* self, PyObject* args) {
     return x;
 }
 
-/* set(name, values, space=None): values for every item (n, or n x k), or
+/* set(name, values, space=...): values for every item (n, or n x k), or
  * one value (k) for all. */
 static PyObject* List_set(PyObject* self, PyObject* args, PyObject* kw) {
     static char* kwlist[] = { "name", "values", "space", NULL };
     ListObject* o = LS_OF(self);
-    const char *name, *sp = NULL;
-    PyObject* vals;
+    const char* name;
+    PyObject *vals, *sp = NULL;
     const double* v;
     int n, rc, space = 0;
     vg_arena a;
     char err[512];
-    if (!PyArg_ParseTupleAndKeywords(args, kw, "sO|z", kwlist, &name, &vals, &sp)) return NULL;
+    if (!PyArg_ParseTupleAndKeywords(args, kw, "sO|O", kwlist, &name, &vals, &sp)) return NULL;
+    if (ysp_penum_arg_opt(vs_pen(&ysp_color_space), sp, "space", &space) < 0) return NULL;
     if (!vg_obj_ready(o->gfx)) return NULL;
-    if (sp && yv_space_id(sp, &space, err, sizeof err) < 0) return vg_raise(YGFX_ERR_ARG, err);
     memset(&a, 0, sizeof a);
     if (vg_doubles(vals, &a, &v, &n, name) < 0) { vg_arena_free(&a); return NULL; }
     rc = yv_list_set(o->l, name, v, n, space, err, sizeof err);
@@ -1898,15 +1929,15 @@ static PyObject* List_item(PyObject* self, Py_ssize_t i) {
 static PyObject* List_iter(PyObject* self) { return PyObject_GetIter(LS_OF(self)->items); }
 
 static PyMethodDef List_methods[] = {
-    { "append", List_append, METH_O, "append(stim)." },
-    { "extend", List_extend, METH_O, "extend(stims)." },
-    { "clear", List_clear, METH_NOARGS, "clear()." },
-    { "pop", List_pop, METH_VARARGS, "pop(i=-1) -> Stim." },
+    { "append", List_append, METH_O, "append($self, stim, /)\n--\n\n" },
+    { "extend", List_extend, METH_O, "extend($self, stims, /)\n--\n\n" },
+    { "clear", List_clear, METH_NOARGS, "clear($self, /)\n--\n\n" },
+    { "pop", List_pop, METH_VARARGS, "pop($self, i=-1, /)\n--\n\nReturns Stim." },
     { "set", (PyCFunction)(void (*)(void))List_set, METH_VARARGS | METH_KEYWORDS,
-      "set(name, values, space=None): name of every item in one call: n values (n x k for color and the like), or one for all." },
-    { "get", List_get, METH_VARARGS, "get(name) -> memoryview float64 (n,) or (n, k): every item's value." },
-    { "hit", List_hit, METH_VARARGS, "hit(x, y) -> int: the topmost visible item under screen px x, y; -1 for none." },
-    { "hit_element", List_hit_element, METH_VARARGS, "hit_element(x, y) -> (item, element): with the instances' element." },
+      "set($self, /, name, values, space=...)\n--\n\nName of every item in one call: n values (n x k for color and the like), or one for all; space: a ysp.color.Space the values are in (left out: linear device RGB)." },
+    { "get", List_get, METH_VARARGS, "get($self, name, /)\n--\n\nReturns memoryview float64 (n,) or (n, k): every item's value." },
+    { "hit", List_hit, METH_VARARGS, "hit($self, x, y, /)\n--\n\nReturns int: the topmost visible item under screen px x, y; -1 for none." },
+    { "hit_element", List_hit_element, METH_VARARGS, "hit_element($self, x, y, /)\n--\n\nReturns (item, element): with the instances' element." },
     { NULL, NULL, 0, NULL }
 };
 static PyType_Slot List_slots[] = {
@@ -1974,7 +2005,12 @@ static int Group_setattro(PyObject* self, PyObject* name, PyObject* v) {
     return rc < 0 ? -1 : 0;
 }
 
+static PyMethodDef Group_methods[] = {
+    { "__getattr__", vg_getattr_m, METH_O, "__getattr__($self, name, /)\n--\n\nA group field: place, anchor, x, y, w, h, ori, scale, opacity, visible." },
+    { NULL, NULL, 0, NULL }
+};
 static PyType_Slot Group_slots[] = {
+    { Py_tp_methods, Group_methods },
     { Py_tp_doc, "Group: a flat group (ysp/gfx.h GROUPS): place, anchor, x, y, w, h, ori, scale, opacity, visible. "
                  "A member's place, x, y and ori are in the group's frame; bind its fields to move every member." },
     { Py_tp_dealloc, Group_dealloc },
@@ -2018,25 +2054,22 @@ static PyObject* Tex_update(PyObject* self, PyObject* args, PyObject* kw) {
 
 static PyObject* Tex_get(PyObject* self, void* c) {
     TexObject* o = TX_OF(self);
-    int i;
     switch ((int)(intptr_t)c) {
     case 0: return PyLong_FromLong(o->t->w);
     case 1: return PyLong_FromLong(o->t->h);
-    default:
-        for (i = 0; vg_formats[i].name; i++) if (vg_formats[i].f == o->t->format) return PyUnicode_FromString(vg_formats[i].name);
-        return PyUnicode_FromString("?");
+    default: return vs_eout(&yv_e_tex_format, o->t->format);
     }
 }
 
 static PyMethodDef Tex_methods[] = {
     { "update", (PyCFunction)(void (*)(void))Tex_update, METH_VARARGS | METH_KEYWORDS,
-      "update(pixels, x=0, y=0): new texels (the texture's format), between frames." },
+      "update($self, /, pixels, x=0, y=0, w=0, h=0)\n--\n\nNew texels (the texture's format) at x, y, between frames; w, h 0: from the pixels." },
     { NULL, NULL, 0, NULL }
 };
 static PyGetSetDef Tex_getset[] = {
     { "w", Tex_get, NULL, "texels", (void*)0 },
     { "h", Tex_get, NULL, "texels", (void*)1 },
-    { "format", Tex_get, NULL, "r8, rg8, rgba8, r16f, rgba16f, r32f, rgba32f or r16ui", (void*)2 },
+    { "format", Tex_get, NULL, "a TextureFormat", (void*)2 },
     { NULL, NULL, NULL, NULL, NULL }
 };
 static PyType_Slot Tex_slots[] = {
@@ -2050,34 +2083,41 @@ static PyType_Spec Tex_spec = { "ysp.gfx.Texture", sizeof(TexObject), 0, Py_TPFL
 
 /* ---- module functions -------------------------------------------------------------------------- */
 
-static const struct { const char* name; int kind; } vg_kinds[] = {
-    { "shape", YGFX_SHAPE }, { "grating", YGFX_GRATING }, { "gabor", YGFX_GABOR }, { "dots", YGFX_DOTS },
-    { "image", YGFX_IMAGE }, { "noise", YGFX_NOISE }, { "instances", -1 }, { NULL, 0 } };
-
 /* params(kind=None) -> list of dicts: ysp/gfx.h's parameter rows (the
- * floats and the enums) a kind reads, with unit, range, default and doc. */
+ * floats and the enums) a kind (a StimKind; None: every kind) reads, with
+ * unit, range, default, doc and an enum row's members. */
 static PyObject* m_gfx_params(PyObject* m, PyObject* args) {
-    const char* kind = NULL;
+    PyObject* kind = Py_None;
     uint32_t mask = 0xFFFFFFFFu;
     const ygfx_param* t;
     int n, i, pass;
     PyObject* l;
     (void)m;
-    if (!PyArg_ParseTuple(args, "|z", &kind)) return NULL;
-    if (kind) {
-        for (i = 0; vg_kinds[i].name; i++)
-            if (!strcmp(kind, vg_kinds[i].name)) { mask = vg_kinds[i].kind < 0 ? 0xFFFFFFFFu : YV_KB(vg_kinds[i].kind); break; }
-        if (!vg_kinds[i].name) { PyErr_SetString(VsArgumentError, "params: shape, grating, gabor, dots, image, noise"); return NULL; }
+    if (!PyArg_ParseTuple(args, "|O", &kind)) return NULL;
+    if (kind != Py_None) {
+        int k;
+        if (vs_earg(&yv_e_stim_kind, kind, "params(kind)", &k) < 0) return NULL;
+        switch (k) {
+        case YV_K_SHAPE: mask = YV_KB(YGFX_SHAPE); break;
+        case YV_K_GRATING: mask = YV_KB(YGFX_GRATING); break;
+        case YV_K_GABOR: mask = YV_KB(YGFX_GABOR); break;
+        case YV_K_NOISE: mask = YV_KB(YGFX_NOISE); break;
+        case YV_K_IMAGE: mask = YV_KB(YGFX_IMAGE); break;
+        case YV_K_DOTS: mask = YV_KB(YGFX_DOTS); break;
+        case YV_K_TEXT: mask = YV_KB(YGFX_TEXT); break;
+        default: break;   /* instances: an instance takes any kind's rows */
+        }
     }
     l = PyList_New(0);
     for (pass = 0; l && pass < 2; pass++) {
         t = pass ? ygfx_enum_params(&n) : ygfx_params(&n);
         for (i = 0; i < n; i++) {
             PyObject* d;
+            const ysp_enum* e = pass ? yv_row_enum(i) : NULL;
             if (!(t[i].kinds & mask)) continue;
-            d = Py_BuildValue("{s:s,s:s,s:d,s:d,s:d,s:s,s:s,s:s}", "name", t[i].name, "type", t[i].type, "min", t[i].min,
-                              "max", t[i].max, "default", t[i].def, "unit", t[i].unit, "doc", t[i].doc, "values",
-                              t[i].values ? t[i].values : "");
+            d = Py_BuildValue("{s:s,s:s,s:d,s:d,s:N,s:s,s:s,s:N}", "name", t[i].name, "type", t[i].type, "min", t[i].min,
+                              "max", t[i].max, "default", e ? vs_eout(e, (long)t[i].def) : PyFloat_FromDouble(t[i].def),
+                              "unit", t[i].unit, "doc", t[i].doc, "values", e ? vs_emembers(e) : PyTuple_New(0));
             if (!d || PyList_Append(l, d) < 0) { Py_XDECREF(d); Py_DECREF(l); return NULL; }
             Py_DECREF(d);
         }

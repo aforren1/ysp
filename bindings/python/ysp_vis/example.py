@@ -17,7 +17,7 @@ opts = {"windowed": True, "size": (1280, 720)}
 if "--full" in sys.argv:
     opts = {}
 if "--sim" in sys.argv:
-    opts = {"backend": "sim"}
+    opts = {"backend": yscr.Backend.SIM}
 
 with yscr.Screen(**opts) as s, ygfx.Gfx(s, background=0.5) as g:
     print(s.describe())

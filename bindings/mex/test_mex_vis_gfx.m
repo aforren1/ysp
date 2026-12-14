@@ -20,7 +20,7 @@ function test_mex_vis_gfx()
 
     % ---- the frame: no records unless asked; the row form
     [bv, gv] = ysp_gfx('version');
-    check(strcmp(bv, '1.7.1') && ~isempty(regexp(gv, '^\d+\.\d+\.\d+$', 'once')), 'version: binding %s, gfx.h %s', bv, gv);
+    check(strcmp(bv, '2.0.0') && ~isempty(regexp(gv, '^\d+\.\d+\.\d+$', 'once')), 'version: binding %s, gfx.h %s', bv, gv);
     h = ysp_screen('open', sim{:});
     for i = 1:3, ysp_screen('begin', h); ysp_screen('flip', h); end
     [f, quit, done] = ysp_screen('begin', h);
@@ -86,6 +86,11 @@ function test_mex_vis_gfx()
     expect_error('ysp_gfx:arg', @() ysp_gfx('set', r, 'x', NaN));
     expect_error('ysp_gfx:arg', @() ysp_gfx('set', r, 'color', [1 0]));
     expect_error('ysp_gfx:arg', @() ysp_gfx('set', r, 'edge', 'blurry'));
+    % an enum is its name only: a number is refused (2.0.0)
+    expect_error('ysp_gfx:arg', @() ysp_gfx('set', r, 'edge', 1));
+    expect_error('ysp_gfx:arg', @() ysp_gfx('shape', g, 'circle', 'place', 2));
+    expect_error('ysp_gfx:arg', @() ysp_gfx('color', g, 1, [0.5 0.25 0]));
+    expect_error('ysp_gfx:arg', @() ysp_gfx('texture', g, zeros(4, 4, 'uint8'), 'format', 1));
     expect_error('ysp_gfx:arg', @() ysp_gfx('shape', g, 'hexagon'));
     expect_error('ysp_gfx:arg', @() ysp_gfx('shape', g, 'polygon'));
     expect_error('ysp_gfx:arg', @() ysp_gfx('gabor', g, 'sigma', 10, 'w', 50));
@@ -231,6 +236,12 @@ function test_mex_vis_gfx()
     p = ysp_gfx('params', 'gabor');
     names = {p.name};
     check(any(strcmp(names, 'sigma')) && ~any(strcmp(names, 'stroke')), 'params: the rows a gabor reads');
+    pl = p(strcmp(names, 'place'));
+    sg = p(strcmp(names, 'sigma'));
+    check(strcmp(pl.default, 'center') && iscell(pl.values) && any(strcmp(pl.values, 'top_left')) && ...
+          isnumeric(sg.default) && iscell(sg.values) && isempty(sg.values), 'params: an enum row''s default and values are names (2.0.0)');
+    check(numel(ysp_gfx('params', 'instances')) == numel(ysp_gfx('params')), 'params: instances read every row');
+    expect_error('ysp_gfx:arg', @() ysp_gfx('params', 3));
     dir0 = tempname();
     ysp_gfx('capture_start', g, 'path', fullfile(dir0, 'f'), 'every', 2);
     for i = 1:4, ysp_screen('begin', h); ysp_gfx('frame', g, a); ysp_screen('flip', h); end
@@ -298,6 +309,23 @@ function test_mex_vis_gfx()
     ysp_gfx('close', g);
     ysp_screen('close', h);
 
+    % ---- functionSignatures.json (MATLAB's tab completion) matches the MEX
+    [cmds, ent] = sig_entry(here, 'ysp_gfx');
+    u = unique(cmds);
+    check(numel(u) == 57, 'signatures: %d commands', numel(u));
+    check(sig_commands_ok(@ysp_gfx, u, {}) == numel(u), 'signatures: every command is one');
+    h = ysp_screen('open', sim{:});
+    g = ysp_gfx('open', h, 'cache', false);
+    check(isequal(sig_choices(ent, 'kind'), refused(@() ysp_gfx('params', 'zz'))), 'signatures: params kinds');
+    check(isequal(sig_choices(ent, 'shape'), refused(@() ysp_gfx('shape', g, 'zz'))), 'signatures: shapes');
+    check(isequal(sig_choices(ent, 'space'), refused(@() ysp_gfx('color', g, 'zz', [1 1 1]))), 'signatures: spaces');
+    check(isequal(sig_choices(ent, 'format'), refused(@() ysp_gfx('texture', g, uint8(1), 'format', 'zz'))), ...
+          'signatures: texture formats');
+    check(isequal(sig_choices(ent, 'align'), refused(@() ysp_gfx('text', g, 'a', 'align', 'zz'))), 'signatures: text align');
+    ysp_gfx('close', g);
+    check(isequal(sig_choices(ent, 'units'), refused(@() ysp_gfx('open', h, 'units', 'zz'))), 'signatures: units');
+    ysp_screen('close', h);
+
     % ---- the last clear: every gfx, its objects and its pins
     tl = ysp_timeline('open', struct('channels', 1));
     h = ysp_screen('open', sim{:});
@@ -357,4 +385,62 @@ function expect_error(id, f)
         return;
     end
     error('test_mex_vis_gfx:fail', 'FAIL: expected %s, nothing was raised', id);
+end
+
+function [cmds, ent] = sig_entry(here, fn)
+    % the commands of fn's entry in functionSignatures.json, and the entry's text
+    txt = fileread(fullfile(here, 'functionSignatures.json'));
+    jsondecode(txt);   % parses
+    k0 = strfind(txt, ['"' fn '": {']);
+    ent = entry(txt, k0(1));
+    tok = regexp(ent, '"name": "command",\s*"kind": "required",\s*"type": \[\s*"char",\s*"choices=\{([^}]*)\}"', 'tokens');
+    cmds = {};
+    for i = 1:numel(tok), cmds = [cmds, choices(tok{i}{1})]; end %#ok<AGROW>
+end
+
+function c = sig_choices(ent, name)
+    % the choices of the first argument called name in an entry
+    t = regexp(ent, ['"name": "' name '",\s*"kind": "\w+",\s*"type": \[\s*"char",\s*"choices=\{([^}]*)\}"'], 'tokens', 'once');
+    c = choices(t{1});
+end
+
+function c = refused(f)
+    % the names a MEX refusal lists after "one of"
+    c = {};
+    try
+        f();
+    catch e
+        c = choices(e.message(strfind(e.message, 'one of'):end));
+    end
+end
+
+function n = sig_commands_ok(f, cmds, skip)
+    % calls each command with a handle of nothing; counts those that are not "unknown command"
+    n = 0;
+    for i = 1:numel(cmds)
+        if any(strcmp(cmds{i}, skip)), n = n + 1; continue; end
+        try
+            f(cmds{i}, uint64(0));
+            n = n + 1;
+        catch e
+            if isempty(strfind(e.message, 'unknown command')), n = n + 1; end %#ok<STREMP>
+        end
+    end
+end
+
+function c = choices(list)
+    % "'a','b'" to {'a', 'b'}
+    c = cellfun(@(t) t{1}, regexp(list, '''([a-z0-9_]+)''', 'tokens'), 'UniformOutput', false);
+end
+
+function ent = entry(txt, k)
+    % the text of the JSON object that starts at the first brace after k
+    b = k - 1 + strfind(txt(k:end), '{');
+    b = b(1);
+    depth = 0;
+    for i = b:numel(txt)
+        if txt(i) == '{', depth = depth + 1; elseif txt(i) == '}', depth = depth - 1; end
+        if depth == 0, break; end
+    end
+    ent = txt(b:i);
 end

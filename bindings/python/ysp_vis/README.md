@@ -82,8 +82,11 @@ another package in the process cannot take its place
 
 ## Dependencies
 
-`ysp-audio` and `ysp-timeline`, of the same major and minor version as the
-headers that ysp-vis was built against. ysp/video.h calls ysp/audio.h and
+`ysp-audio`, `ysp-timeline` and `ysp-color`, of the same major and minor
+version as the headers that ysp-vis was built against, and `ysp-input`.
+ysp.color owns the `Space` and `Cones` sets and ysp.input the `Tier`,
+`Kind`, `EventType` and `EventFlag` sets that ysp-vis takes and returns
+([Enums](#enums)). ysp/video.h calls ysp/audio.h and
 ysp/timeline.h through their tables, so a movie's soundtrack plays on the
 experiment's `ysp.audio.Audio` and a `ysp.timeline.Timeline` drives gfx
 ([docs/bindings.md](../../../docs/bindings.md#sharing-one-implementation-across-modules)).
@@ -97,7 +100,7 @@ packages:
 ```sh
 uv run --no-project python tools/vendor_layout.py --write
 uv run --no-project python tools/vendor_vis.py --write --angle --sdl msvc --pl-mpeg --layout msvc
-uv pip install ./bindings/python/ysp_audio ./bindings/python/ysp_timeline ./bindings/python/ysp_vis
+uv pip install ./bindings/python/ysp_input ./bindings/python/ysp_color ./bindings/python/ysp_audio ./bindings/python/ysp_timeline ./bindings/python/ysp_vis
 ```
 
 On macOS, the second line is
@@ -172,7 +175,7 @@ with yau.Audio() as au, yscr.Screen() as s, ygfx.Gfx(s, background=0.45) as g, \
             break
     s.wait_flip()                                # the last flips' records
     for r in m.records():                        # one per display frame
-        print(r.display, r.frame, yvid.DECISION_NAMES[r.decision], yvid.WHY_NAMES[r.why], r.residual)
+        print(r.display, r.frame, yvid.Decision(r.decision).name, yvid.Why(r.why).name, r.residual)
 ```
 
 `update()` goes between the screen's `begin()` and the gfx's `begin()`,
@@ -183,9 +186,10 @@ be in the canonical form ([docs/video.md](../../../docs/video.md)): a frame
 sequence (`SeqWriter` writes one), MPEG-1 (pl_mpeg, built in) or an MP4
 with H.264 or HEVC (Media Foundation; AVFoundation on macOS, not run
 through the binding: no ffmpeg on the test Mac), each MPEG-1 and MP4 file
-with its index beside it: `ysp.video.make_index("clip.mp4", matrix="bt709",
-range="limited", transfer="bt1886", primaries="bt709", siting="left")` (an
-MPEG-1 file needs no color arguments). A WAV soundtrack must be at the
+with its index beside it: `yvid.make_index("clip.mp4", matrix=yvid.Matrix.BT709,
+range=yvid.Range.LIMITED, transfer=yvid.Transfer.BT1886,
+primaries=yvid.Primaries.BT709, siting=yvid.Siting.LEFT)` (an MPEG-1 file
+needs no color arguments). A WAV soundtrack must be at the
 device's rate and channel count and last as long as the movie, to the
 sample. `example_video.py` plays a movie it makes, with sound: `python
 example_video.py` (a window and the default output), `--full`, or `--sim
@@ -199,45 +203,47 @@ records=36000, **options)`: `data` is the file in memory (bytes; from
 a path or bytes (None: `path + ".yspvi"`), `timeline` a
 `ysp.timeline.Timeline` whose `base=` (1 to 7) is the movie clock. The
 options are the header's desc (`ysp.video.options()` lists them): `loop`,
-`ahead`, `preroll`, `lead`, `light` (`'auto'`, `'codes'`, `'eotf'`),
-`chroma`, `backend` (`'auto'`, `'seq'`, `'plmpeg'`, `'mf'`, `'avf'`, `'ffmpeg'`), `hw_decode`
-(`'auto'`, `'off'`, `'dxva'`, `'videotoolbox'` on macOS, `'vaapi'` on Linux with FFmpeg), `strict_cadence`, `inline_decode`,
-`inline_budget`, `refresh_num`, `refresh_den`, `movie_index`, `min_tier`,
-`pin_cpu`. Opening releases the GIL.
+`ahead`, `preroll`, `lead`, `light` (a `Light`: `AUTO`, `CODES`, `EOTF`),
+`chroma` (a `Chroma`), `backend` (a `Backend`: `AUTO`, `SEQ`, `PLMPEG`, `MF`, `AVF`, `FFMPEG`), `hw_decode`
+(a `HwDecode`: `AUTO`, `OFF`, `DXVA`, `VIDEOTOOLBOX` on macOS, `VAAPI` on Linux with FFmpeg), `strict_cadence`, `inline_decode`,
+`inline_budget`, `refresh_num`, `refresh_den`, `movie_index`, `min_tier` (a
+`ysp.input.Tier`), `pin_cpu`. Opening releases the GIL.
 
 | Call | Result |
 |---|---|
 | `m.update()` | `True` while playing, `False` from the first frame past the end; `OrderError` out of turn |
-| `m.draw(x=0, y=0, w=0, h=0, ori=0, opacity=1, linear=False, place='center', anchor='center')` | the movie as a ysp/gfx.h IMAGE; `w`, `h` 0 = the frame's pixels |
+| `m.draw(x=0, y=0, w=0, h=0, ori=0, opacity=1, linear=False, place=Align.CENTER, anchor=Align.CENTER)` (a `ysp.gfx.Align`) | the movie as a ysp/gfx.h IMAGE; `w`, `h` 0 = the frame's pixels |
 | `m.play(at=None)`, `m.pause(at=None)` | an id; `at` a time on the ysp_rt clock, None as soon as possible |
-| `m.seek(t, resume=None)`, `m.seek_frame(i, resume=None)` | an id; `t` a movie time; `resume` None, `'paused'` or a time |
+| `m.seek(t, resume=None, *, paused=False)`, `m.seek_frame(i, resume=None, *, paused=False)` | an id; `t` a movie time; `resume` None (as soon as ready) or a time; `paused=True` stays paused |
 | `m.show(i)` | this display frame shows frame `i` (manual mode); before `update()` |
 | `m.result(id)` | the PLAY, PAUSE or SEEK record as a dict, or None before it happened |
-| `m.last()` | the `Record` of the newest `update()` (its onset predicted, `F_PENDING`), or None |
+| `m.last()` | the `Record` of the newest `update()` (its onset predicted, `FrameFlag.PENDING`), or None |
 | `m.records()` | `list[Record]`: the FRAME records completed since the last call (`records_lost`) |
-| `m.events()` | `list[dict]`: the other records (`kind` open, play, pause, seek, loop, end, drop, clock, decode, sound, rate) with their times in seconds and `_ns` |
+| `m.events()` | `list[dict]`: the other records (`kind` a `RecordKind`: `OPEN`, `PLAY`, `PAUSE`, `SEEK`, `LOOP`, `END`, `DROP`, `CLOCK`, `DECODE`, `SOUND`, `RATE`; a SOUND record's `action` a `SoundAction`) with their times in seconds and `_ns` |
 | `m.soundtrack(audio, path=None, *, data=None, db=0, channels=0, ramp=None, ring=None, follow=True)` | the WAV as a ysp/audio.h stream on a `ysp.audio.Audio`; before the first play. `follow`: the movie clock follows the sound |
 | `m.follow_audio(audio)` | each `update()` takes the movie time from the audio clock; None stops it |
 | `m.movie_time(t)`, `m.info`, `m.describe()`, `m.close()` | the movie time at `t`; size, rate, frames, duration (s and ns), form, cadence, counts; the log line |
 
 A `Record` has `display`, `frame`, `onset`, `due`, `residual` (`onset -
 due`; with the audio clock the frame's A/V error), `movie_t` (each with
-`_ns`), `decision` (`SHOWN`, `REPEATED`; a dropped frame has a `drop`
-event), `why` (`WHY_DUE`, `WHY_CADENCE`, `WHY_DISPLAY_LATE`,
-`WHY_DECODE_LATE`, `WHY_DRIFT`, `WHY_SEEK`, `WHY_LOOP`, `WHY_MANUAL`;
-`WHY_NAMES` gives the names), `tier`, `path` (`PATH_UPLOAD`), `flags`
-(`F_*`), `ahead` and `shows`. The screen's flip records complete them, so
+`_ns`), `decision` (`Decision.SHOWN`, `REPEATED`; a dropped frame has a
+DROP event), `why` (`Why.DUE`, `CADENCE`, `DISPLAY_LATE`, `DECODE_LATE`,
+`DRIFT`, `SEEK`, `LOOP`, `MANUAL`), `tier` (`ysp.input.Tier`), `path`
+(`Path.UPLOAD`), `flags` (`FrameFlag` bits), `ahead` and `shows`. The
+fields are numbers, as a data file keeps them: they compare equal to the
+members, and `yvid.Why(r.why).name` gives a name. The screen's flip records complete them, so
 call `s.wait_flip()` before the last `records()`. A closed gfx or screen
 closes its movies first; their records stay readable.
 
-`SeqWriter(path, w, h, fps, format='rgba8', compression='raw', matrix,
-range, transfer, primaries, siting, max_frames=0)` writes a frame
+`SeqWriter(path, w, h, fps, format=FrameFormat.RGBA8,
+compression=Compression.RAW, matrix, range, transfer, primaries, siting,
+max_frames=0)` writes a frame
 sequence, value-exact: `write(bytes)` (the planes tight, in order;
 `frame_bytes` says how many), `finish()`, `close()`, a context manager.
 `probe(path=None, *, data=None, index=None)` reads a movie's description
 without opening it. `make_index(media, index=None, *, matrix, range,
-transfer, primaries, siting, backend='auto', hw='off', note=None,
-no_seek_check=False)` decodes every frame and writes the index (GIL
+transfer, primaries, siting, backend=Backend.AUTO, hw=HwDecode.OFF,
+note=None, no_seek_check=False)` decodes every frame and writes the index (GIL
 released). Errors: those of `ysp.screen`, and `ysp.video.FormatError` (an
 `ArgumentError`), `NotFoundError` (a `FileNotFoundError` too) and
 `IOError` (an `OSError` too), by the header's code: a file that is not
@@ -262,6 +268,22 @@ start a trial with a few frames that do not count.
 
 ## Reference
 
+### Enums
+
+Each set of names is an `IntEnum` (an `IntFlag` for a set of bits) of
+the module that owns it: `ysp.screen.Backend`, `ysp.gfx.Shape`,
+`ysp.video.HwDecode`. An argument takes a member and nothing else: a
+string, a bare int or a member of another set raises `TypeError` with the
+class's name. A result that is a set's value is a member (`caps()["kind"]`,
+`settle()["result"]`, `Stim.kind`, `info["path"]`); the fields of a
+`Record`, an `Event` and a `Frame` stay numbers, as a data file keeps
+them, and compare equal to the members. The sets that another module owns
+are that module's classes, not copies: `ysp.color.Space` and
+`ysp.color.Cones` (`space=`, `cones=`, `g.color()`), and `ysp.input.Tier`,
+`Kind`, `EventType` and `EventFlag` (`min_tier=`, `caps()["worst_tier"]`,
+`poll()`). The package ships type stubs (`ysp-stubs`), so a type checker
+flags a string where a member goes.
+
 `Screen(**options)` opens the display and settles it: about 0.5 to 0.8 s
 fullscreen, 2.5 s in a window. Keyword options only;
 `ysp.screen.options()` gives each with a line of text. Times are seconds.
@@ -271,19 +293,19 @@ fullscreen, 2.5 s in a window. Keyword options only;
 | `windowed`, `size` | a window of `(w, h)` pixels in place of the full screen |
 | `display` | a display's `id` from `displays()`; 0 = the primary |
 | `mode` | a `Mode` from `modes()` to switch to; none = the desktop mode |
-| `backend` | `'auto'` (Windows: COMPOSITION where it runs, else DXGI_FLIP; macOS: METAL; Linux: GLX_OML in an X session), `'dxgi_flip'`, `'composition'`, `'glx_oml'` (Linux X11), `'metal'` (macOS), `'sim'` (no window: tests) |
+| `backend` | a `Backend`: `AUTO` (Windows: COMPOSITION where it runs, else DXGI_FLIP; macOS: METAL; Linux: GLX_OML in an X session), `DXGI_FLIP`, `COMPOSITION`, `GLX_OML` (Linux X11), `METAL` (macOS), `SIM` (no window: tests) |
 | `x_display` | Linux X11: the X display and screen, `':0.1'`; none = `$DISPLAY`. One X screen per process: SDL 3 drives one |
 | `x11_override_redirect` | Linux X11, fullscreen: a window the window manager does not manage (ysp/screen.h, BACKENDS) |
 | `color_depth` | 8 (0 = 8), or 10 on METAL (a BGR10A2 layer) |
-| `window_thread` | `'auto'` (on Windows; off on macOS and Linux X11), `'on'`, `'off'` |
+| `window_thread` | a `WindowThread`: `AUTO` (on Windows; off on macOS and Linux X11), `ON`, `OFF` |
 | `lead` | `flip_at()`'s snap: 0.5 (the nearest vblank) by default; -1 never early |
 | `onset_offset` | seconds added to every onset (a photodiode's measured delay) |
 | `depth`, `depth_learn` | the depth pin (1 to 8) and the opt-in learner |
-| `settle`, `settle_flips`, `settle_min`, `settle_max` | open's settling: `'auto'`, `'strict'`, `'warn'`, `'off'` |
-| `foreground` | `'auto'`, `'honor'`, `'force'` |
+| `settle`, `settle_flips`, `settle_min`, `settle_max` | open's settling: a `Settle` (`AUTO`, `STRICT`, `WARN`, `OFF`) |
+| `foreground` | a `Foreground`: `AUTO`, `HONOR`, `FORCE` |
 | `panic`, `panic_presses`, `panic_window`, `panic_grace` | the panic watchdog (off by default) |
-| `patch`, `patch_size`, `patch_corner` | the photodiode patch; `set_patch(v)` sets its gray |
-| `show_cursor`, `keep_os_gamma`, `key_dedup`, `gamepads`, `min_tier`, `sim_period` | as the header's desc |
+| `patch`, `patch_size`, `patch_corner` | the photodiode patch (`patch_corner` a `Corner`); `set_patch(v)` sets its gray |
+| `show_cursor`, `keep_os_gamma`, `key_dedup`, `gamepads`, `min_tier` (a `ysp.input.Tier`), `sim_period` | as the header's desc |
 
 | Call | Result |
 |---|---|
@@ -292,7 +314,7 @@ fullscreen, 2.5 s in a window. Keyword options only;
 | `s.wait_flip()` | `Record` of the newest flip, after every flip has its record |
 | `s.records()` | `list[Record]`: every record completed since the last call (`records_lost` counts the overflow of 4096) |
 | `s.poll(max=0)` | `list[Event]`: the input events since the last poll, in the shared layout of `ysp.device` and `ysp.response` |
-| `s.mark(phase)` | charge the time since `begin()` or the last mark to `PHASE_EVALUATE`, `_SCRIPT`, `_DRAW`, `_UPLOAD` or `_EXTENSION` (a renderer extension's CPU time, since 0.20.0) |
+| `s.mark(phase)` | charge the time since `begin()` or the last mark to `Phase.EVALUATE`, `SCRIPT`, `DRAW`, `UPLOAD` or `EXTENSION` (a renderer extension's CPU time, since 0.20.0) |
 | `s.title(text)`, `s.cursor(show)`, `s.grab(on)` | through `yscr_window_call()`: the window thread does the SDL call |
 | `s.describe()`, `s.caps()`, `s.settle()`, `s.sync()` | the log line, the capabilities, open's settling, the sync guard. `caps()` has `os_input_stamps` (keys and mouse buttons get their OS event's time: METAL's NSEvent.timestamp) and `margin` (seconds, with `margin_ns`; 0 = the core's, 2 ms on METAL) since 0.15.0 |
 | `s.close()` | lets the last flip complete; closes a `Gfx` on the screen first |
@@ -300,26 +322,29 @@ fullscreen, 2.5 s in a window. Keyword options only;
 | `request_abort()`, `input_stats()`, `now()`, `now_ns()` | |
 
 A `Record` has `index`, `target`, `planned`, `onset`, `residual` (each with
-`_ns`), `dropped`, `missed` (`dropped > 0`), `late` (`FLIP_LATE_TARGET`:
-the caller asked for a vblank it could no longer make), `path`, `tier`,
-`flags`, `phases` (seconds per phase, indexed by `PHASE_*`, 7 of them since
-0.20.0; `None` for the GPU phase, which the header does not measure) and
-`code_risk`.
+`_ns`), `dropped`, `missed` (`dropped > 0`), `late` (`FlipFlag.LATE_TARGET`:
+the caller asked for a vblank it could no longer make), `path` (`Path`),
+`tier` (`ysp.input.Tier`), `flags` (`FlipFlag` bits), `phases` (seconds per
+phase, indexed by `Phase`, 7 of them since 0.20.0; `None` for the GPU phase,
+which the header does not measure) and `code_risk` (`CodeRisk` bits). The
+fields are numbers, as a data file keeps them; they compare equal to the
+members.
 
 `Abort` is not an `Error`: the operator asked to stop. It has `reasons`
-(`ABORT_*` bits), `presses`, `t`, `t_ns` and `panic`. After `begin()` raised
+(an `AbortReason`, a flag set), `presses`, `t`, `t_ns` and `panic`. After `begin()` raised
 it, the next `begin()` starts a frame: the program decides how to stop. With
 `panic` true, the panic released the display and only `close()` is left.
 
 Errors: `ysp.screen.Error` and its subclasses `ArgumentError`
 (`ValueError` too), `ClosedError`, `OrderError` (begin and flip out of
 turn), `TimeoutError`, `LostError`, `RefusedError`, `NotImplementedError`
-(a window call on the `'sim'` backend) and `BusyError` (a second thread's
+(a window call on the `SIM` backend) and `BusyError` (a second thread's
 call while one runs without the GIL). A message is the header's own.
 
 `ysp.gfx.Gfx(screen, **options)`: `background` (a gray level or linear
-`(r, g, b)`), `units`, `view`, `dither`, `output` (`'8'`, the default;
-`'mono_pp'` and `'color_pp'`: VPixx M16 and C48), `seed`, `cones`, `cal`, `lum`,
+`(r, g, b)`), `units` (a `Units`), `view`, `dither` (a `Dither`), `output`
+(an `Output`: `BITS8`, the default; `MONO_PP` and `COLOR_PP`: VPixx M16 and
+C48), `seed`, `cones` (a `ysp.color.Cones`), `cal`, `lum`,
 `max_draws`, `max_instances`, `cache` (True, the default: the per-user
 program cache, so a second open compiles nothing; False; or a folder) and
 `prime`. `Screen(gfx={...})` takes the same options and starts the gfx
@@ -340,10 +365,10 @@ import ysp.screen as yscr, ysp.gfx as ygfx, ysp.timeline as ytl
 
 with yscr.Screen(gfx={"background": 0.5}) as s:      # the programs compile while the screen settles
     g = ygfx.Gfx(s)
-    left = g.grating(x=-200, w=200, sf=1 / 20, aperture="circle", edge="cosine", edge_width=12)
+    left = g.grating(x=-200, w=200, sf=1 / 20, aperture=ygfx.Aperture.CIRCLE, edge=ygfx.Edge.COSINE, edge_width=12)
     right = left.copy()
     right.x = 200
-    fix = g.shape("circle", w=10, color=0.0)
+    fix = g.shape(ygfx.Shape.CIRCLE, w=10, color=0.0)
     scene = g.list([left, right, fix])                # drawn in order by one call
     tl = ytl.Timeline(["contrast"])
     g.bind(scene, "contrast", tl, "contrast")         # written in C at each frame
@@ -362,22 +387,23 @@ and returns a `Stim`:
 
 | Call | Kind |
 |---|---|
-| `g.shape(shape, **p)` | `'rect'` (`radius`), `'circle'`, `'annulus'` (`inner`), `'line'` (`width`), `'polygon'` (`vertices`: 3 to 16 `(x, y)`), `'cross'` (`width`), `'rrect'` (`radii`), `'arc'` (`sweep`, `thickness`, `start`), `'pie'` (`sweep`, `start`), `'capsule'` (`radii`), `'ngon'` (`sides`, `rounding`), `'star'` (`points`, `inner`, `rounding`), `'ellipse'`, `'qbezier'` and `'polyline'` (`path`, `width`; `join`, `cap`) |
-| `g.grating(**p)`, `g.gabor(**p)`, `g.noise(**p)` | modulation stimuli: `sf`, `phase`, `sigma`, `size` (gabor: 0 = 8 sigma), `aperture`, `dist` (`'uniform'`, `'binary'`, `'gaussian'`, `'simplex'`), `check`, `seed`, `contrast`, `dir` |
-| `g.texture(pixels, w=0, h=0, format=None, linear=False, srgb=False)`, `g.image(tex, **p)` | a `Texture` from a buffer (NumPy `(h, w)` or `(h, w, c)`: uint8 1 to 4 channels, uint16, float32 or float64; rows top first) and an image of it (`src` for a sprite of an atlas, `modulation`, `tint`); `tex.update(pixels, x=0, y=0)` between frames |
+| `g.shape(shape, **p)` | a `Shape`: `RECT` (`radius`), `CIRCLE`, `ANNULUS` (`inner`), `LINE` (`width`), `POLYGON` (`vertices`: 3 to 16 `(x, y)`), `CROSS` (`width`), `RRECT` (`radii`), `ARC` (`sweep`, `thickness`, `start`), `PIE` (`sweep`, `start`), `CAPSULE` (`radii`), `NGON` (`sides`, `rounding`), `STAR` (`points`, `inner`, `rounding`), `ELLIPSE`, `QBEZIER` and `POLYLINE` (`path`, `width`; `join` a `Join`, `cap` a `Cap`) |
+| `g.grating(**p)`, `g.gabor(**p)`, `g.noise(**p)` | modulation stimuli: `sf`, `phase`, `sigma`, `size` (gabor: 0 = 8 sigma), `aperture` (an `Aperture`), `dist` (a `Dist`: `UNIFORM`, `BINARY`, `GAUSSIAN`, `SIMPLEX`), `check`, `seed`, `contrast`, `dir` |
+| `g.texture(pixels, w=0, h=0, format=None, linear=False, srgb=False)` (`format` a `TextureFormat`; None: from the buffer), `g.image(tex, **p)` | a `Texture` from a buffer (NumPy `(h, w)` or `(h, w, c)`: uint8 1 to 4 channels, uint16, float32 or float64; rows top first) and an image of it (`src` for a sprite of an atlas, `modulation`, `tint`); `tex.update(pixels, x=0, y=0)` between frames |
 | `g.dots(n=, positions=, **p)` | a dot field; `d.positions = xy` (`(x, y)` rows, units from its center) between frames |
 | `g.instances(template, n, fields=("xy",), palette=None)` | n elements of a template in one draw; `elements` is a writable float32 `(n, 8)` view: x, y, ori, phase, contrast, scale, gate, color |
 | `g.list(items)`, `g.group(**p)` | a `DrawList`; a `Group` (`place`, `anchor`, `x`, `y`, `w`, `h`, `ori`, `scale`, `opacity`, `visible`) that a stimulus joins with `group=` |
 
 Every parameter is an attribute: `st.x = 10`, `st.color = (1, 0, 0)`,
-`st.edge = "gaussian"`, `st.anchor = "top_left"` or `(0, 0)`.
-`st.set(**p)` sets several. `ysp.gfx.params(kind)` lists the names a kind
-reads, with unit, range and default. Units: the gfx's (`units="px"`, or
-`"deg"` with `view=(distance_mm, width_mm)`); `x`, `y` from the place point
+`st.edge = ygfx.Edge.GAUSSIAN`, `st.anchor = ygfx.Align.TOP_LEFT` or
+`(0, 0)` (fractions of the box). `st.set(**p)` sets several.
+`ysp.gfx.params(kind)` (a `StimKind`) lists the names a kind reads, with
+unit, range and default. Units: the gfx's (`units=ygfx.Units.PX`, or
+`Units.DEG` with `view=(distance_mm, width_mm)`); `x`, `y` from the place point
 (the screen's center by default), y down, `ori` clockwise in degrees.
 Colors are linear device RGB, or, with a calibration (`Gfx(cal=...)`, a
 `ysp.color.Calibration` or the bytes of a .yspcal file), any ysp/color.h
-space: `space="dkl"` with `dir=(elevation, azimuth, contrast)`, a hex
+space: `space=ysp.color.Space.DKL` with `dir=(elevation, azimuth, contrast)`, a hex
 sRGB color `color="#ff8000"`, `g.color(space, a, b, c)` and
 `g.dir(space, a, b, c)`.
 
@@ -449,7 +475,7 @@ with yscr.Screen(gfx={"background": 0.5}) as s:
     fonts = g.font([r"C:\Windows\Fonts\segoeui.ttf", r"C:\Windows\Fonts\msyh.ttc"])   # a fallback list
     word = g.text("RED", font=fonts, size=64, color=(0.6, 0.05, 0.05))
     page = g.text(open("instructions.txt", encoding="utf-8").read(), font=fonts, size=24,
-                  width=900, align="start", line_height=1.3, y=-100)
+                  width=900, align=ygfx.TextAlign.START, line_height=1.3, y=-100)
     word.set(text="GREEN", color=(0.05, 0.45, 0.05))   # a new layout: between frames
     f = s.begin()
     g.frame(word, page)
@@ -493,11 +519,11 @@ own parameters:
 |---|---|---|
 | `text` | a str | `""` |
 | `font` | a `Font`, a path, a list of paths | the system's sans font |
-| `size` | units per em (px, or degrees with `units="deg"`) | 32 px, 1 deg |
+| `size` | units per em (px, or degrees with `units=Units.DEG`) | 32 px, 1 deg |
 | `width` | the wrap width in units; 0: no wrapping | 0 |
-| `align` | `"start"`, `"center"` or `"end"` (start and end follow the direction) | `"center"` |
+| `align` | a `TextAlign`: `START`, `CENTER` or `END` (start and end follow the direction) | `CENTER` |
 | `line_height` | times the fonts' own line; 0: 1 | 0 |
-| `dir` | `"auto"` (the first strong character), `"ltr"` or `"rtl"` | `"auto"` |
+| `dir` | a `TextDir`: `AUTO` (the first strong character), `LTR` or `RTL` | `AUTO` |
 | `lang` | a BCP 47 tag; `"ja"`, `"zh-Hans"`, `"zh-Hant"` and `"th"` break at BudouX phrases | `""` |
 | `spans` | `[(start, end, color=None, size=0), ...]`: str indices, end excluded, sorted, not overlapping; at most 15 colors | none |
 

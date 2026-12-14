@@ -527,6 +527,7 @@ int main(int argc, char** argv) {
         if (auto_s && auto_started && g_phase == PH_PREVIEW) auto_end = 1;   /* the calibration did not fit */
         ygfx_begin(&gfx, &fr);
         if (show_target) {
+            /* x, y is the shape's anchor, its center by default */
             ring_s.x = dot_s.x = tx;
             ring_s.y = dot_s.y = ty;
             ygfx_draw(&gfx, &ring_s);

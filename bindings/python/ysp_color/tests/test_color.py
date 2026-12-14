@@ -1,6 +1,7 @@
 """Tests for ysp.color: the binding's surface against ysp/color.h's own
 numbers (tests/adapt/color_test.c checks the header itself)."""
 import array
+import enum
 import math
 import os
 import re
@@ -39,7 +40,8 @@ def test_version_matches_pyproject():
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     text = open(os.path.join(here, "pyproject.toml")).read()
     assert re.search(r'^version = "([^"]+)"', text, re.M).group(1) == ycol.__version__
-    assert ycol.__version__ == ycol.version()   # the header's, while the binding has no change of its own
+    # the header's, and a fourth number for a change of the binding alone
+    assert ycol.__version__.startswith(ycol.version() + ".")
 
 
 def test_calibration_round_trip(cal):
@@ -70,11 +72,12 @@ def test_readings_refused():
 
 def test_conversions_and_gamut(cx):
     c = ycol.dkl(elev=0, azim=90, contrast=0.1)
-    assert c == ycol.Color("dkl", 0.0, 90.0, 0.1)
+    assert c == ycol.Color(ycol.Space.DKL, 0.0, 90.0, 0.1)
+    assert type(c.space) is ycol.Space
     rgb, g = cx.to_rgb(c)
     assert g.status == 0 and g.in_gamut
-    back = cx.from_rgb(rgb, "dkl")
-    assert back.space == "dkl" and abs(back.c - 0.1) < 1e-12 and abs(back.b - 90) < 1e-9
+    back = cx.from_rgb(rgb, ycol.Space.DKL)
+    assert back.space is ycol.Space.DKL and abs(back.c - 0.1) < 1e-12 and abs(back.b - 90) < 1e-9
     d, g = cx.to_dir(ycol.dkl(azim=0, contrast=0.05))
     assert all(abs(d[k] - (rgb[k] - 0.5)) < 1 for k in range(3))
     k = cx.max_scale(ycol.dkl(azim=90, contrast=1), symmetric=True)
@@ -82,10 +85,10 @@ def test_conversions_and_gamut(cx):
     assert g.in_gamut
     _, g = cx.to_dir(ycol.dkl(azim=90, contrast=k * 1.01))
     assert not g.in_gamut and g.distance > 0
-    lab, g, flags = cx.convert(ycol.hex("#3366cc"), "cielab")
-    assert lab.space == "cielab" and 40 < lab.a < 50
-    assert ycol.hex_format(cx.convert(ycol.hex("#3366cc"), "srgb")[0]) == "#3366cc"
-    _, _, flags = cx.convert(ycol.xyz(30, 30, 30), "lms")
+    lab, g, flags = cx.convert(ycol.hex("#3366cc"), ycol.Space.CIELAB)
+    assert lab.space is ycol.Space.CIELAB and 40 < lab.a < 50
+    assert ycol.hex_format(cx.convert(ycol.hex("#3366cc"), ycol.Space.SRGB)[0]) == "#3366cc"
+    _, _, flags = cx.convert(ycol.xyz(30, 30, 30), ycol.Space.LMS)
     assert flags & ycol.F_VIA_DEVICE
 
 
@@ -97,12 +100,12 @@ def test_srgb_primaries_in_gamut_on_nominal(cx):
 
 def test_convert_n_matches_single(cx):
     vals = array.array("d", [0.2, 0.4, 0.6, 0.9, 0.1, 0.3, 0.5, 0.5, 0.5])
-    out, flags = cx.convert_n(vals, "rgb", "oklch")
+    out, flags = cx.convert_n(vals, ycol.Space.RGB, ycol.Space.OKLCH)
     assert out.format == "d" and len(out) == 9 and len(flags) == 3
     for i in range(3):
-        one, _, _ = cx.convert(ycol.rgb(*vals[3 * i:3 * i + 3]), "oklch")
+        one, _, _ = cx.convert(ycol.rgb(*vals[3 * i:3 * i + 3]), ycol.Space.OKLCH)
         assert list(out[3 * i:3 * i + 3]) == [one.a, one.b, one.c]
-    out, flags = cx.convert_n([(2.0, 0, 0)], "device", "rgb")
+    out, flags = cx.convert_n([(2.0, 0, 0)], ycol.Space.DEVICE, ycol.Space.RGB)
     assert flags[0] == 2 and math.isnan(out[0])
 
 
@@ -120,9 +123,29 @@ def test_refusals():
         cx.to_rgb(ycol.dkl(azim=90, contrast=0.1))
     with pytest.raises(ycol.ArgumentError):
         ycol.hex("#12345")
-    with pytest.raises(ycol.ArgumentError):
-        cx.to_rgb(("lab", 50, 0, 0))   # "cielab", not CSS's "lab"
     assert isinstance(ycol.RefusedError("x"), ValueError)
+
+
+def test_space_and_cones_members_only(cal, cx):
+    # one way: a member of the class, not its name or its number
+    assert issubclass(ycol.Space, enum.IntEnum) and issubclass(ycol.Cones, enum.IntEnum)
+    assert ycol.Space.DKL == 16 and ycol.Space.DISPLAY_P3 == 12 and ycol.Cones.SS10 == 1
+    assert ycol.Space.__module__ == "ysp.color"
+    for bad in ("cielab", 4, True, 4.0, None):
+        with pytest.raises(TypeError, match="ysp.color.Space"):
+            cx.from_rgb((0.5, 0.5, 0.5), bad)
+    with pytest.raises(TypeError, match="ysp.color.Space"):
+        cx.to_rgb(("cielab", 50, 0, 0))
+    with pytest.raises(TypeError, match="ysp.color.Space"):
+        cx.convert_n([(0.5, 0.5, 0.5)], "rgb", ycol.Space.XYZ)
+    for bad in ("ss10", 1, None):
+        with pytest.raises(TypeError, match="ysp.color.Cones"):
+            ycol.cone_luminance(bad)
+        with pytest.raises(TypeError, match="ysp.color.Cones"):
+            ycol.Context(cal, (0.5, 0.5, 0.5), cones=bad)
+    assert ycol.Lum.stated((0.7, 0.33, 0), cones=ycol.Cones.SS10).cones is ycol.Cones.SS10
+    assert ycol.Lum().cones is ycol.Cones.SS2
+    assert not hasattr(ycol, "SPACE_DKL")
 
 
 def test_map_and_ring(cx):
@@ -159,15 +182,15 @@ def test_lum_fit(cal, cx):
     a, b = c2.lum_pair(0, 10, 0.05)
     assert all(abs((a[k] - 0.5) + (b[k] - 0.5)) < 1e-15 for k in range(3))
     with pytest.raises(ycol.RefusedError, match="SS10"):
-        ycol.Context(cal, (0.5, 0.5, 0.5), lum=ycol.Lum.stated((0.7, 0.33, 0), cones="ss10"))
+        ycol.Context(cal, (0.5, 0.5, 0.5), lum=ycol.Lum.stated((0.7, 0.33, 0), cones=ycol.Cones.SS10))
 
 
 def test_tables_and_helpers(cal):
     spaces = ycol.spaces()
-    assert [s["name"] for s in spaces][:3] == ["rgb", "device", "xyz"]
-    assert ycol.SPACE_DKL == 16 and ycol.SPACE_DISPLAY_P3 == 12
+    assert [s["name"] for s in spaces][:3] == [ycol.Space.RGB, ycol.Space.DEVICE, ycol.Space.XYZ]
+    assert [s["name"] for s in spaces] == list(ycol.Space)
     assert ycol.format(ycol.dkl(0, 90, 0.1)) == "dkl(0 90 0.10000000000000001)"
-    assert ycol.cone_luminance("ss10")[:2] == (0.69283932, 0.34967567)
+    assert ycol.cone_luminance(ycol.Cones.SS10)[:2] == (0.69283932, 0.34967567)
     l, m, s = ycol.cone_fundamentals(440)
     assert abs(l / 4.02563e-2 - 1) < 1e-7
     assert ycol.output_code(cal, (0.0, 1.0, 2.0)) == (0, 255, 255)

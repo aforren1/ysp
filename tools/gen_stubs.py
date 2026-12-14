@@ -1,19 +1,27 @@
-"""Write the type stubs of the Python bindings: bindings/python/ysp_<m>/ysp-stubs/<m>.pyi.
+"""Write the type stubs of the Python bindings: bindings/python/<dist>/ysp-stubs/<m>.pyi.
 
     python tools/gen_stubs.py ysp.eye           # write
     python tools/gen_stubs.py --check ysp.eye   # exit 1 with a diff when stale
 
 Run it with the interpreter that has the binding installed: it imports the
 built module. Its inputs are the module and the package's <m>.pyi.in, which
-holds only the types (docs/bindings.md, "Type stubs"):
+holds only the types (docs/bindings.md, "Type stubs"). The package of ysp.<m>
+is bindings/python/ysp_<m>, except for a distribution of several modules
+(ysp-vis: ysp.screen, ysp.gfx, ysp.video), listed in DISTS.
 
 - "# @generated" in the template becomes the module's enum classes (every
   enum.IntEnum and IntFlag, members and values as the module has them, so as
-  the C table has them) and its int, float and str constants.
+  the C table has them) and its int, float and str constants. A constant
+  the template annotates itself (a path known only at run time) is left
+  to the template.
 - A template class whose module class is a structseq lists its fields with
   their types; the stub gets a final tuple subclass with one read-only
-  property per field, in the module's order, and __match_args__.
+  property per field, in the module's order, and __match_args__. A field
+  named as a tuple method (index, count) gets "# type: ignore[override]".
 - Each class, function, method and property gets the module's docstring.
+- "from ysp.<m> import X as X" re-exports a class another module defines
+  (ysp.video's errors are ysp.screen's). An exception's "name: type" lines
+  are attributes set when it is raised, so they are not in the class.
 
 It fails when a public name is in the module and not in the stub or the
 reverse, when a structseq's fields differ from the module's, and when the
@@ -31,17 +39,22 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MARK = "# @generated"
+TUPLE_NAMES = sorted(n for n in vars(tuple) if not n.startswith("_"))
 
 
 class StubError(Exception):
     pass
 
 
+# ysp.<m> whose package is not bindings/python/ysp_<m>
+DISTS = {"screen": "ysp_vis", "gfx": "ysp_vis", "video": "ysp_vis"}
+
+
 def paths(modname):
     pkg, _, leaf = modname.partition(".")
     if pkg != "ysp" or not leaf or "." in leaf:
         raise StubError("%s: expected ysp.<name>" % modname)
-    d = os.path.join(ROOT, "bindings", "python", "ysp_" + leaf)
+    d = os.path.join(ROOT, "bindings", "python", DISTS.get(leaf, "ysp_" + leaf))
     # PEP 561's stub-only directory: each wheel owns its own file there, and
     # no shared ysp/py.typed is needed (docs/bindings.md, "Type stubs")
     return d, os.path.join(d, leaf + ".pyi.in"), os.path.join(d, "ysp-stubs", leaf + ".pyi")
@@ -60,11 +73,12 @@ def public(name):
     return not name.startswith("_") or name == "__version__"
 
 
-def enum_block(mod):
-    """The enum classes and constants, in the module's order."""
+def enum_block(mod, own=()):
+    """The enum classes and constants, in the module's order; not the names
+    in own (the template's)."""
     out = []
     for name, v in vars(mod).items():
-        if not public(name) or name == "__version__":
+        if not public(name) or name == "__version__" or name in own:
             continue
         if isinstance(v, type) and issubclass(v, enum.Enum):
             base = "enum.IntFlag" if issubclass(v, enum.IntFlag) else "enum.IntEnum"
@@ -130,7 +144,8 @@ def build(modname):
         tpl = f.read()
     if tpl.count(MARK + "\n") != 1:
         raise StubError("%s: one line '%s'" % (tpl_path, MARK))
-    tree = ast.parse(tpl.replace(MARK + "\n", enum_block(mod)))
+    own = {n.target.id for n in ast.parse(tpl).body if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name)}
+    tree = ast.parse(tpl.replace(MARK + "\n", enum_block(mod, own)))
     errors = []
     body = []
     for node in tree.body:
@@ -143,9 +158,12 @@ def build(modname):
             elif not issubclass(rt, enum.Enum):
                 have = {n for n in vars(rt) if not n.startswith("_")}
                 stub = set()
+                # an exception's 'name: type' lines are set on the instance
+                # when it is raised: not in the class
+                exc = issubclass(rt, BaseException)
                 for st in node.body:
                     # a NamedTuple's fields: 'name: type' in the template
-                    if isinstance(st, ast.AnnAssign) and isinstance(st.target, ast.Name):
+                    if isinstance(st, ast.AnnAssign) and isinstance(st.target, ast.Name) and not exc:
                         stub.add(st.target.id)
                     if isinstance(st, ast.FunctionDef):
                         stub.add(st.name)
@@ -163,6 +181,9 @@ def build(modname):
     for node in body:
         if isinstance(node, (ast.ClassDef, ast.FunctionDef)):
             stub_names.add(node.name)
+        elif isinstance(node, ast.ImportFrom):
+            # 'from m import X as X': the stub re-exports another module's class
+            stub_names.update(a.name for a in node.names if a.asname == a.name)
         elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
             stub_names.add(node.target.id)
     stub_names = {n for n in stub_names if public(n)}
@@ -175,6 +196,9 @@ def build(modname):
     src = ast.unparse(tree)
     # a blank line before each top-level class and def, for the reader
     src = re.sub(r"\n(?=(@|class |def ))", "\n\n", src)
+    # a structseq field named as a tuple method (Record.index) replaces it
+    src = re.sub(r"(\n    @property\n    def (?:%s)\(self\) -> [^\n]*:)(?=\n)" % "|".join(TUPLE_NAMES),
+                 r"\1  # type: ignore[override]", src)
     head = ("# Generated by tools/gen_stubs.py from %s and the built %s %s. Do not edit:\n"
             "# change the template or the C tables, then run the tool.\n"
             % (os.path.basename(tpl_path), modname, want))

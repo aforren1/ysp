@@ -628,6 +628,11 @@
  *          histograms reach 562.2 ms (1 ms buckets past 51.2 ms; 102.4 ms
  *          before, which put a browser's 88 ms embedding's p99 below its
  *          mean); p50 and p99 never exceed max_ms.
+ *   v0.3.1 - EyeLink with desc.now: a command's wait and a BRACKET probe
+ *          give up on a clock that does not move after their time on the
+ *          real clock, not at two equal reads. Windows' clock steps 100 ns,
+ *          so two quick reads of a moving clock could match: the connect
+ *          failed its commands and probes (test_eye's cal race on Windows).
  *   v0.3.0 - yeye_cam_desc.ort_api_base: an OrtApiBase* to use in place of
  *          loading ONNX Runtime (a runtime linked in, or a forwarding
  *          table such as examples/web/ort_web.h for onnxruntime-web).
@@ -713,7 +718,9 @@
  *   tests/adapt/eye_cam_test.c (unit and api, ONNX Runtime 1.32.0) and in
  *   headless Chrome 159 and Firefox 128 through examples/web/ort_web.h
  *   (docs/web.md). No camera.
- *   STATUS: v0.3.0, 2026-12-14: desc.cam.ort_api_base against a faked
+ *   STATUS: v0.3.1, 2026-12-14: as v0.3.0; test_eye's cal race (a
+ *   desc.now) passes on Linux; Windows is CI's.
+ *   v0.3.0, 2026-12-14: desc.cam.ort_api_base against a faked
  *   table (tests/adapt/eye_cam_test.c unit) and ONNX Runtime 1.32.0 handed
  *   in by dlsym (api), and in headless Firefox 128 through
  *   examples/web/ort_web.h and onnxruntime-web 1.31.1 on a clip of a face
@@ -2135,16 +2142,20 @@ static int64_t yeye__el_ms(yeye__el* b, uint32_t ms) {
 static int yeye__el_command_wait(yeye_tracker* e, const char* text, int64_t wait_ns) {
     yeye__el* b = yeye__elb(e);
     char buf[YEYE_TEXT_MAX];
-    int64_t end;
+    int64_t end, real_end;
     snprintf(buf, sizeof buf, "%.240s", text);
     if (b->f.eyelink_send_command(buf) != 0) return YEYE_ERR_TRACKER;
     end = yeye__after(yeye__now(e), wait_ns);
+    real_end = yeye__after(yrt_now_ns(), wait_ns);
     for (;;) {
         int r = b->f.eyelink_command_result();
         if (r != YEYE__EL_NO_REPLY) return r == YEYE__EL_OK_RESULT ? YEYE_OK : YEYE_ERR_TRACKER;
         if (yeye__now(e) >= end) return YEYE_ERR_TIMEOUT;
         if (!e->d.now) yeye__nap(200000);
-        else if (yeye__now(e) == end - wait_ns) return YEYE_ERR_TIMEOUT;   /* a clock that does not move */
+        /* a desc.now that does not move: the real clock ends the wait. Not
+         * two equal reads: Windows' clock steps 100 ns, so a moving clock
+         * read twice in a row can match */
+        else if (yrt_now_ns() >= real_end) return YEYE_ERR_TIMEOUT;
     }
 }
 
@@ -2216,18 +2227,19 @@ static int yeye__el_probe(yeye_tracker* e, int bracket, int64_t* dev_ns, int64_t
     yeye__el* b = yeye__elb(e);
     int bits = 0;
     uint32_t r = 0;
-    int64_t a, c, end;
+    int64_t a, c, end, real_end;
     double u;
     if (!bracket) goto sdk;
     (void)b->f.eyelink_read_time();   /* a late answer to an earlier request: not this one's */
     a = yeye__now(e);
     (void)b->f.eyelink_request_time();
     end = a + YRT_MS(5);
+    real_end = yrt_now_ns() + YRT_MS(5);
     for (;;) {
         r = b->f.eyelink_read_time();
         c = yeye__now(e);
         if (r != 0 || c >= end) break;
-        if (e->d.now && c == a) break;   /* a test clock that does not move */
+        if (e->d.now && yrt_now_ns() >= real_end) break;   /* a desc.now that does not move */
     }
     if (r != 0) {
         *dev_ns = yeye__el_ms(b, r) * 1000000;

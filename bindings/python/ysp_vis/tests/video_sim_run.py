@@ -23,7 +23,7 @@ clip, out = sys.argv[1], sys.argv[2]
 if "--index" in sys.argv:
     yvid.make_index(clip)
 rows = []
-with yscr.Screen(backend="sim", size=(640, 360)) as s, ygfx.Gfx(s, background=0.45) as g, yvid.Movie(g, clip) as m:
+with yscr.Screen(backend=yscr.Backend.SIM, size=(640, 360)) as s, ygfx.Gfx(s, background=0.45) as g, yvid.Movie(g, clip) as m:
     m.play()
     while True:
         f = s.begin()

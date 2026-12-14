@@ -825,9 +825,6 @@ static yv_font* yv_text_font_arg(yv_gfx* g, yv_kv* k, int* code, char* err, size
     return NULL;
 }
 
-static const char* const yv_text_align_values = "start=0,end=1,center=2";
-static const char* const yv_text_dir_values = "auto=0,ltr=1,rtl=2";
-
 /* Takes the text's own keys from kv into st (none applied to the layout
  * yet); *changed: whether a layout is due. */
 static int yv_text_take(yv_stim* st, yv_kv* kv, int n, int* changed, char* err, size_t cap) {
@@ -866,13 +863,13 @@ static int yv_text_take(yv_stim* st, yv_kv* kv, int n, int* changed, char* err, 
         *changed = 1;
     }
     if ((k = yv_take(kv, n, "align"))) {
-        if (!k->s || yv_enum_value(yv_text_align_values, k->s, &e) < 0) return yv_fail(err, cap, YGFX_ERR_ARG, "align: start, center or end");
-        t->style.align = e == 0 ? YLAY_ALIGN_START : e == 1 ? YLAY_ALIGN_END : YLAY_ALIGN_CENTER;
+        if ((code = yv_kv_enum(k, &yv_e_text_align, &e, err, cap)) < 0) return code;
+        t->style.align = e;
         *changed = 1;
     }
     if ((k = yv_take(kv, n, "dir"))) {
-        if (!k->s || yv_enum_value(yv_text_dir_values, k->s, &e) < 0) return yv_fail(err, cap, YGFX_ERR_ARG, "dir: auto, ltr or rtl");
-        t->style.dir = e == 0 ? YLAY_DIR_AUTO : e == 1 ? YLAY_DIR_LTR : YLAY_DIR_RTL;
+        if ((code = yv_kv_enum(k, &yv_e_text_dir, &e, err, cap)) < 0) return code;
+        t->style.dir = e;
         *changed = 1;
     }
     if ((k = yv_take(kv, n, "lang"))) {
@@ -945,7 +942,7 @@ static yv_stim* yv_text_make(yv_gfx* g, yv_kv* kv, int n, int* code, char* err, 
     *code = YGFX_ERR_ARG;
     if (!g->open) { *code = yv_fail(err, cap, YGFX_ERR_CLOSED, "ysp_gfx: the gfx (or its screen) is closed"); return NULL; }
     if (g->in_frame) { *code = yv_fail(err, cap, YGFX_ERR_ORDER, "text: make it between frames (a layout uploads glyphs)"); return NULL; }
-    if (yv_box_take(kv, n, &b, err, cap) < 0) return NULL;
+    if ((rc = yv_box_take(kv, n, &b, err, cap)) < 0) { *code = rc == YV_ERR_TYPE ? rc : YGFX_ERR_ARG; return NULL; }
     if (b.w != 0 || b.h != 0) { yv_fail(err, cap, YGFX_ERR_ARG, "text: width (the wrap width), not w and h: the box is the layout's"); return NULL; }
     st = yv_stim_alloc(g, YV_K_TEXT);
     t = st ? (yv_text*)calloc(1, sizeof *t) : NULL;
@@ -973,7 +970,7 @@ static yv_stim* yv_text_make(yv_gfx* g, yv_kv* kv, int n, int* code, char* err, 
     st->s = ygfx_crun(&g->g, &d);
     /* the stimulus's parameters before the layout: rays, aliased, ori and
      * group decide which programs ygfx_crun() makes for it */
-    if (yv_set_rest(st, kv, n, err, cap) < 0) goto fail;
+    if ((rc = yv_set_rest(st, kv, n, err, cap)) < 0) { *code = rc == YV_ERR_TYPE ? rc : YGFX_ERR_ARG; goto fail_code; }
     rc = yv_text_layout(st, err, cap);
     if (rc < 0) { *code = rc; goto fail_code; }
     return st;
@@ -984,20 +981,23 @@ fail_code:
     return NULL;
 }
 
-/* The text's own parameter as numbers or a string (*s), for a host's get. */
-static int yv_text_get(const yv_stim* st, const char* name, double* v, int* nv, const char** s, char* buf, size_t bcap) {
+/* The text's own parameter as numbers or a string (*s), for a host's get;
+ * an enum (align, dir, resolved_dir) is v[0] of set *e. */
+static int yv_text_get(const yv_stim* st, const char* name, double* v, int* nv, const char** s, const ysp_enum** e,
+                       char* buf, size_t bcap) {
     const yv_text* t = (const yv_text*)st->text;
     *nv = 0;
     *s = NULL;
+    *e = NULL;
     if (!strcmp(name, "text")) { *s = t->utf8 ? t->utf8 : ""; return 0; }
     if (!strcmp(name, "size")) { v[0] = t->style.size; *nv = 1; return 0; }
     if (!strcmp(name, "width")) { v[0] = t->style.width; *nv = 1; return 0; }
     if (!strcmp(name, "line_height")) { v[0] = t->style.line_height; *nv = 1; return 0; }
-    if (!strcmp(name, "align")) { *s = t->style.align == YLAY_ALIGN_END ? "end" : t->style.align == YLAY_ALIGN_CENTER ? "center" : "start"; return 0; }
-    if (!strcmp(name, "dir")) { *s = t->style.dir == YLAY_DIR_LTR ? "ltr" : t->style.dir == YLAY_DIR_RTL ? "rtl" : "auto"; return 0; }
+    if (!strcmp(name, "align")) { v[0] = t->style.align; *nv = 1; *e = &yv_e_text_align; return 0; }
+    if (!strcmp(name, "dir")) { v[0] = t->style.dir; *nv = 1; *e = &yv_e_text_dir; return 0; }
     if (!strcmp(name, "lang")) { *s = t->lang; return 0; }
     if (!strcmp(name, "box")) { v[0] = st->s.w; v[1] = st->s.h; *nv = 2; return 0; }
-    if (!strcmp(name, "resolved_dir")) { *s = t->b.dir == YLAY_DIR_RTL ? "rtl" : "ltr"; return 0; }
+    if (!strcmp(name, "resolved_dir")) { v[0] = t->b.dir == YLAY_DIR_RTL ? YLAY_DIR_RTL : YLAY_DIR_LTR; *nv = 1; *e = &yv_e_text_dir; return 0; }
     if (!strcmp(name, "n_lines")) { v[0] = t->b.n_lines; *nv = 1; return 0; }
     if (!strcmp(name, "n_glyphs")) { v[0] = t->b.n_items; *nv = 1; return 0; }
     if (!strcmp(name, "n_runs")) { v[0] = t->b.n_runs; *nv = 1; return 0; }

@@ -27,7 +27,7 @@ LOREM = ("Reading research shows text in short lines with clear spacing. The eye
 CASES = [
     ("word", dict(size=64), "GREEN", "BLUE"),
     ("sentence", dict(size=32), "The quick brown fox jumps over the lazy dog.", "A lazy dog sleeps under the old brown tree."),
-    ("paragraph", dict(size=20, width=600, align="start"), (LOREM * 3)[:520], (LOREM * 3)[40:560]),
+    ("paragraph", dict(size=20, width=600, align=ygfx.TextAlign.START), (LOREM * 3)[:520], (LOREM * 3)[40:560]),
     ("arabic", dict(size=32), "مرحبا بالعالم وأهلا بكم في القراءة", "القراءة السريعة للكلمات في الجملة"),
 ]
 
@@ -44,7 +44,7 @@ def stats(v):
 
 
 rows = []
-with yscr.Screen(backend="sim") as s:
+with yscr.Screen(backend=yscr.Backend.SIM) as s:
     g = ygfx.Gfx(s)
     f = g.font(os.path.join(FONTS, "segoeui.ttf"))
     texts = []

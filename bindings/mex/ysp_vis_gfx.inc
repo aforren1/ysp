@@ -268,10 +268,10 @@ static mxArray* vx_stim_value(const yv_stim* st, const yv_attr* a) {
     if (yv_attr_get(st, a, v, &n, err, sizeof err) < 0) vx_err("arg", "%s", err);
     if (a->type == YV_A_ENUM) {
         const ygfx_param* t = ygfx_enum_params(NULL);
-        char buf[48];
+        const ysp_enum* e = yv_row_enum(a->row);
         if (!strcmp(t[a->row].type, "bool")) return mxCreateLogicalScalar(v[0] != 0);
-        if (!t[a->row].values) return vx_d(v[0]);
-        return mxCreateString(yv_enum_name(t[a->row].values, (int)v[0], buf, sizeof buf));
+        if (!e) return vx_d(v[0]);
+        return pm_enum_out(e, (int)v[0]);
     }
     r = mxCreateDoubleMatrix(1, (size_t)n, mxREAL);
     for (i = 0; i < n; i++) mxGetPr(r)[i] = v[i];
@@ -392,17 +392,7 @@ static void* vx_pixels(const mxArray* a, int* w, int* h, int* format) {
     return NULL;
 }
 
-static int vx_format(const mxArray* a) {
-    static const struct { const char* n; int f; } fs[] = {
-        { "r8", YGFX_R8 }, { "rg8", YGFX_RG8 }, { "rgba8", YGFX_RGBA8 }, { "r16f", YGFX_R16F }, { "rgba16f", YGFX_RGBA16F },
-        { "r32f", YGFX_R32F }, { "rgba32f", YGFX_RGBA32F }, { "r16ui", YGFX_R16UI } };
-    char s[16];
-    int i;
-    vx_string(a, s, sizeof s, "format");
-    for (i = 0; i < 8; i++) if (yv_lower_eq(s, fs[i].n)) return fs[i].f;
-    vx_err("arg", "format: r8, rg8, rgba8, r16f, rgba16f, r32f, rgba32f or r16ui");
-    return 0;
-}
+static int vx_format(const mxArray* a) { return pm_enum_arg(a, &yv_e_tex_format, "format"); }
 
 /* ---- timelines ------------------------------------------------------------------------- */
 
@@ -820,7 +810,7 @@ static void vx_gfx_cmd(const char* cmd, int nlhs, mxArray* plhs[], int nrhs, con
             int space = 0;
             for (i = 0; i < n; i++)
                 if (!strcmp(kv[i].name, "space")) {
-                    if (!kv[i].s || yv_space_id(kv[i].s, &space, err, sizeof err) < 0) vx_err("arg", "space: a ysp/color.h space name");
+                    if (yv_space_id(&kv[i], &space, err, sizeof err) < 0) vx_err("arg", "%s", err);
                     kv[i].used = 1;
                 }
             for (i = 0; i < n; i++) {
@@ -850,11 +840,9 @@ static void vx_gfx_cmd(const char* cmd, int nlhs, mxArray* plhs[], int nrhs, con
             yv_stim* st = (yv_stim*)nd->obj;
             yv_attr a;
             if (!strcmp(name, "kind")) {
-                static const char* kn[] = { "?", "shape", "grating", "gabor", "noise", "image", "dots", "instances", "text" };
-                plhs[0] = mxCreateString(kn[st->vkind]);
+                plhs[0] = pm_enum_out(&yv_e_stim_kind, st->vkind);
             } else if (!strcmp(name, "shape") && st->s.kind == YGFX_SHAPE) {
-                char buf[32];
-                plhs[0] = mxCreateString(yv_enum_name(ygfx_enum_params(NULL)[YGFX_E_SHAPE].values, st->s.shape, buf, sizeof buf));
+                plhs[0] = pm_enum_out(&yv_e_shape, st->s.shape);
             } else if (!strcmp(name, "anchor")) {
                 plhs[0] = mxCreateDoubleMatrix(1, 2, mxREAL);
                 mxGetPr(plhs[0])[0] = st->s.ax;
@@ -1076,14 +1064,12 @@ static void vx_gfx_cmd(const char* cmd, int nlhs, mxArray* plhs[], int nrhs, con
     } else if (!strcmp(cmd, "color") || !strcmp(cmd, "dir")) {
         /* rgb = ysp_gfx('color', g, space, [a b c]) */
         yv_gfx* g;
-        char sp[32];
         int space, n;
         const double* v;
         float in[3], out[3];
         vx_nargs(nrhs, 4, "rgb = ysp_gfx('color', g, space, [a b c])");
         g = vx_gfx(prhs[1]);
-        vx_string(prhs[2], sp, sizeof sp, "space");
-        if (yv_space_id(sp, &space, err, sizeof err) < 0) vx_err("arg", "%s", err);
+        space = pm_enum_arg(prhs[2], &ysp_color_space, "space");
         v = vx_doubles(prhs[3], &n, "color");
         if (n != 3) vx_err("arg", "%s: three values in the space", cmd);
         in[0] = (float)v[0]; in[1] = (float)v[1]; in[2] = (float)v[2];
@@ -1178,19 +1164,21 @@ static void vx_gfx_cmd(const char* cmd, int nlhs, mxArray* plhs[], int nrhs, con
     } else if (!strcmp(cmd, "params")) {
         /* p = ysp_gfx('params', kind): the parameter rows a kind reads */
         static const char* f[] = { "name", "type", "min", "max", "default", "unit", "doc", "values" };
-        static const struct { const char* n; int k; } kinds[] = {
-            { "shape", YGFX_SHAPE }, { "grating", YGFX_GRATING }, { "gabor", YGFX_GABOR }, { "dots", YGFX_DOTS },
-            { "image", YGFX_IMAGE }, { "noise", YGFX_NOISE }, { "text", YGFX_TEXT } };
         uint32_t mask = 0xFFFFFFFFu;
         const ygfx_param* t;
         int n, i, pass, k = 0, total = 0;
         mxArray* s;
         if (nrhs > 1) {
-            char kn[16];
-            vx_string(prhs[1], kn, sizeof kn, "params: a kind");
-            for (i = 0; i < 7 && strcmp(kn, kinds[i].n); i++) {}
-            if (i == 7) vx_err("arg", "params: shape, grating, gabor, dots, image, noise or text");
-            mask = YV_KB(kinds[i].k);
+            switch (pm_enum_arg(prhs[1], &yv_e_stim_kind, "params: a kind")) {
+            case YV_K_SHAPE: mask = YV_KB(YGFX_SHAPE); break;
+            case YV_K_GRATING: mask = YV_KB(YGFX_GRATING); break;
+            case YV_K_GABOR: mask = YV_KB(YGFX_GABOR); break;
+            case YV_K_NOISE: mask = YV_KB(YGFX_NOISE); break;
+            case YV_K_IMAGE: mask = YV_KB(YGFX_IMAGE); break;
+            case YV_K_DOTS: mask = YV_KB(YGFX_DOTS); break;
+            case YV_K_TEXT: mask = YV_KB(YGFX_TEXT); break;
+            default: break;   /* instances: an instance takes any kind's rows */
+            }
         }
         for (pass = 0; pass < 2; pass++) {
             t = pass ? ygfx_enum_params(&n) : ygfx_params(&n);
@@ -1200,15 +1188,21 @@ static void vx_gfx_cmd(const char* cmd, int nlhs, mxArray* plhs[], int nrhs, con
         for (pass = 0; pass < 2; pass++) {
             t = pass ? ygfx_enum_params(&n) : ygfx_params(&n);
             for (i = 0; i < n; i++) {
+                const ysp_enum* e = pass ? yv_row_enum(i) : NULL;
+                mxArray* vals;
+                int j;
                 if (!(t[i].kinds & mask)) continue;
+                /* an enum row: its default a name, its values a cell of names */
+                vals = mxCreateCellMatrix(1, e ? (size_t)e->n : 0);
+                for (j = 0; e && j < e->n; j++) mxSetCell(vals, (size_t)j, mxCreateString(e->m[j].name));
                 mxSetFieldByNumber(s, k, 0, mxCreateString(t[i].name));
                 mxSetFieldByNumber(s, k, 1, mxCreateString(t[i].type));
                 mxSetFieldByNumber(s, k, 2, vx_d(t[i].min));
                 mxSetFieldByNumber(s, k, 3, vx_d(t[i].max));
-                mxSetFieldByNumber(s, k, 4, vx_d(t[i].def));
+                mxSetFieldByNumber(s, k, 4, e ? pm_enum_out(e, (int)t[i].def) : vx_d(t[i].def));
                 mxSetFieldByNumber(s, k, 5, mxCreateString(t[i].unit));
                 mxSetFieldByNumber(s, k, 6, mxCreateString(t[i].doc));
-                mxSetFieldByNumber(s, k, 7, mxCreateString(t[i].values ? t[i].values : ""));
+                mxSetFieldByNumber(s, k, 7, vals);
                 k++;
             }
         }

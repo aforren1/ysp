@@ -58,7 +58,7 @@ function test_mex_vis_window()
             check(sum([r.tier] == 2) >= 100, '%d of 120 flips shown (tier 2)', sum([r.tier] == 2));
         end
         if is_linux
-            % a window is a Present copy (PATH_COMPOSED) with Present's time
+            % a window is a Present copy (path COMPOSED, 1) with Present's time
             check(all([r.path] == 1) && all([r.tier] == 2), 'Present copies at tier 2');
         end
         fprintf('before the pause: paths %s, tiers %s\n', mat2str(unique([r.path])), mat2str(unique([r.tier])));

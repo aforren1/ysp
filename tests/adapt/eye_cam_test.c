@@ -59,6 +59,7 @@
 
 static int g_fail = 0, g_checks = 0;
 
+#if !defined(_WIN32)
 static int write_file(const char* path, const char* text) {
     FILE* f = fopen(path, "wb");
     if (!f) return 0;
@@ -66,6 +67,7 @@ static int write_file(const char* path, const char* text) {
     fclose(f);
     return 1;
 }
+#endif
 
 #define CHECK(c) do { g_checks++; if (!(c)) { g_fail++; printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
 
@@ -1014,6 +1016,7 @@ static void* api_feeder(void* arg) {
 /* a stalled camera: no frame between these ysp_rt times */
 static int64_t g_pause_from, g_pause_to;
 
+#if defined(__linux__)
 /* The CPUs a thread may run on (Cpus_allowed_list of its status). */
 static int cpu_allowed(const char* status, int cpu) {
     const char* q = strstr(status, "\nCpus_allowed_list:");
@@ -1033,7 +1036,6 @@ static int cpu_allowed(const char* status, int cpu) {
  * pools) that are not in old[0..nold), and how many of them may run on
  * cpu. old NULL: the filtered threads' ids into keep (up to 64). */
 static int filtered_on(int cpu, int* on, const int32_t* old, int nold, int32_t* keep) {
-#if defined(__linux__)
     int32_t tids[256];
     int n = yeye__tids(tids, 256), i, k = 0, j, seen;
     *on = 0;
@@ -1056,12 +1058,8 @@ static int filtered_on(int cpu, int* on, const int32_t* old, int nold, int32_t* 
         if (cpu_allowed(buf, cpu) != 0) (*on)++;
     }
     return k;
-#else
-    (void)cpu; (void)old; (void)nold; (void)keep;
-    *on = 0;
-    return -1;
-#endif
 }
+#endif
 
 static int api_run(const uint8_t* rgb, int w, int h, int n, int64_t dt, int64_t dur_ns, int* frame_i, yeye_cal* last,
                    uint32_t* targets, int accept_result) {
@@ -1107,7 +1105,7 @@ static int api_mode(const char* dir, int threads) {
     yeye__ort probe;
     yeye_desc d;
     yeye_cam_desc cd;
-    yeye_cam_stats cs;
+    yeye_cam_stats cs = {0}; /* MinGW's GCC: maybe-uninitialized after a failed get */
     yeye_stats st;
     yeye_info info;
     yeye_cal c;

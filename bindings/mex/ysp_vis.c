@@ -116,6 +116,22 @@ static void vx_err(const char* code, const char* fmt, ...) {
     mexErrMsgIdAndTxt(id, "%s", msg);
 }
 
+/* The enum names (bindings/share/ysp_vis_enums.h) through ysp_mex_enum.h,
+ * which raises with pm_err and reads with pm_string: here they go through
+ * vx_err, for the module of the call and the main-thread hop on macOS. */
+#define YSP_MEX_UTIL_H
+#if defined(__GNUC__) || defined(__clang__)
+#define PM_FN static __attribute__((unused))
+#else
+#define PM_FN static
+#endif
+#define pm_err vx_err
+PM_FN char* pm_string(const mxArray* a, const char* what) {
+    if (!mxIsChar(a)) vx_err("arg", "%s must be a string", what);
+    return mxArrayToString(a);
+}
+#include "ysp_mex_enum.h"
+
 static const char* vx_code(int code) {
     switch (code) {
     case YSCR_ERR_ARG: return "arg";
@@ -454,9 +470,7 @@ static void vx_option(yscr_desc* d, const char* name, const mxArray* v) {
     if (!o) vx_err("arg", "open: unknown option '%s' (ysp_screen('options') lists them)", name);
     if (mxIsEmpty(v)) return;   /* [] is the default, as 0 in the C desc */
     if (o->type == YV_ENUM) {
-        char s[64];
-        vx_string(v, s, sizeof s, name);
-        if (yv_opt_enum(d, o, s, err, sizeof err) < 0) vx_err("arg", "%s", err);
+        if (yv_opt_enum(d, o, pm_enum_arg(v, o->e, name), err, sizeof err) < 0) vx_err("arg", "%s", err);
         return;
     }
     if (o->type == YV_STR) {
@@ -552,7 +566,7 @@ static void vx_fail(yv_screen* v, int rc) {
 static mxArray* vx_abort(const yscr_frame* f) {
     static const char* fn[] = { "reasons", "presses", "t", "t_ns", "panic" };
     mxArray* s = mxCreateStructMatrix(1, 1, 5, fn);
-    mxSetFieldByNumber(s, 0, 0, vx_d(f->abort));
+    mxSetFieldByNumber(s, 0, 0, pm_flags_out(&yv_e_abort, (int)f->abort));
     mxSetFieldByNumber(s, 0, 1, vx_d(f->abort_presses));
     mxSetFieldByNumber(s, 0, 2, vx_d(yv_s(f->abort_ns)));
     mxSetFieldByNumber(s, 0, 3, vx_i64(f->abort_ns));
@@ -560,30 +574,12 @@ static mxArray* vx_abort(const yscr_frame* f) {
     return s;
 }
 
-typedef struct { const char* name; double v; } vx_const;
-static const vx_const vx_consts[] = {
-    { "PATH_UNKNOWN", YSCR_PATH_UNKNOWN }, { "PATH_COMPOSED", YSCR_PATH_COMPOSED }, { "PATH_OVERLAY", YSCR_PATH_OVERLAY },
-    { "PATH_INDEPENDENT", YSCR_PATH_INDEPENDENT }, { "PATH_SIMULATED", YSCR_PATH_SIMULATED },
-    { "TIER_UNKNOWN", YSCR_TIER_UNKNOWN }, { "TIER_1", YSCR_TIER_1 }, { "TIER_2", YSCR_TIER_2 }, { "TIER_3", YSCR_TIER_3 },
-    { "TIER_SIM", YSCR_TIER_SIM },
-    { "FLIP_ESTIMATED", YSCR_FLIP_ESTIMATED }, { "FLIP_LATE_TARGET", YSCR_FLIP_LATE_TARGET },
-    { "FLIP_OCCLUDED", YSCR_FLIP_OCCLUDED }, { "FLIP_GRID_UNSTABLE", YSCR_FLIP_GRID_UNSTABLE },
-    { "FLIP_EARLY", YSCR_FLIP_EARLY }, { "FLIP_SKIPPED", YSCR_FLIP_SKIPPED }, { "FLIP_CANCELED", YSCR_FLIP_CANCELED },
-    { "FLIP_ONSET_PLANNED", YSCR_FLIP_ONSET_PLANNED }, { "FLIP_BELOW_TIER", YSCR_FLIP_BELOW_TIER },
-    { "FLIP_UNSYNCED", YSCR_FLIP_UNSYNCED },
-    { "ABORT_KEY", YSCR_ABORT_KEY }, { "ABORT_CLOSE", YSCR_ABORT_CLOSE }, { "ABORT_ALT_F4", YSCR_ABORT_ALT_F4 },
-    { "ABORT_QUIT", YSCR_ABORT_QUIT }, { "ABORT_REQUEST", YSCR_ABORT_REQUEST }, { "ABORT_PANIC", YSCR_ABORT_PANIC },
-    { "SETTLED", YSCR_SETTLED }, { "SETTLE_FAILED", YSCR_SETTLE_FAILED }, { "SETTLE_SKIPPED", YSCR_SETTLE_SKIPPED },
-    { "SETTLE_ABORTED", YSCR_SETTLE_ABORTED }, { "PANIC_EXIT_CODE", YSCR_PANIC_EXIT_CODE },
-    { "KIND_KEYBOARD", YIN_KIND_KEYBOARD }, { "KIND_MOUSE", YIN_KIND_MOUSE }, { "KIND_TOUCH", YIN_KIND_TOUCH },
-    { "KIND_PEN", YIN_KIND_PEN }, { "KIND_GAMEPAD", YIN_KIND_GAMEPAD },
-    { "PRESS", YIN_PRESS }, { "RELEASE", YIN_RELEASE }, { "SAMPLE", YIN_SAMPLE }, { "PROXIMITY", YIN_PROXIMITY },
-    { "REPEAT", YIN_REPEAT }, { "SYNTHETIC", YIN_SYNTHETIC },
-};
-
-static const yv_name vx_phases[] = {
-    { "evaluate", YSCR_PHASE_EVALUATE }, { "script", YSCR_PHASE_SCRIPT }, { "draw", YSCR_PHASE_DRAW },
-    { "upload", YSCR_PHASE_UPLOAD }, { "extension", YSCR_PHASE_EXTENSION }, { NULL, 0 } };
+/* 'constants': the sets whose values come in numeric arrays (a record's
+ * path, tier, flags, code_risk and phases; an event's kind, type, flags and
+ * stamp), and the panic's exit code. */
+static const ysp_enum* const vx_screen_sets[] = { &yv_e_phase, &yv_e_path, &yv_e_flip_flag, &yv_e_code_risk,
+                                                  &ysp_input_kind, &ysp_input_event_type, &ysp_input_event_flag,
+                                                  &ysp_input_tier };
 
 static void vx_window(yv_screen* v, void (*fn)(void*), const char* text, int on) {
     int rc = yv_window(v, fn, text, on);
@@ -699,12 +695,12 @@ static void vx_screen_cmd(const char* cmd, int nlhs, mxArray* plhs[], int nrhs, 
         plhs[0] = vx_records(&r, 1, &v->s);
     } else if (!strcmp(cmd, "mark")) {
         yv_screen* v;
-        char ph[16];
         int p;
         vx_nargs(nrhs, 3, "ysp_screen('mark', h, 'evaluate' | 'script' | 'draw' | 'upload' | 'extension')");
         v = vx_scr(prhs[1]);
-        vx_string(prhs[2], ph, sizeof ph, "mark: the phase");
-        if (yv_name_value(vx_phases, ph, &p) < 0) vx_err("arg", "mark: 'evaluate', 'script', 'draw', 'upload' or 'extension'");
+        p = pm_enum_arg(prhs[2], &yv_e_phase, "mark: the phase");
+        if ((p < YSCR_PHASE_EVALUATE || p > YSCR_PHASE_UPLOAD) && p != YSCR_PHASE_EXTENSION)
+            vx_err("arg", "mark: 'evaluate', 'script', 'draw', 'upload' or 'extension' (the screen times swap and gpu)");
         yscr_mark(&v->s, p);
     } else if (!strcmp(cmd, "records")) {
         yv_screen* v;
@@ -769,8 +765,8 @@ static void vx_screen_cmd(const char* cmd, int nlhs, mxArray* plhs[], int nrhs, 
         vx_nargs(nrhs, 2, "c = ysp_screen('caps', h)");
         yscr_get_caps(&vx_scr(prhs[1])->s, &c);
         s = mxCreateStructMatrix(1, 1, 14, f);
-        mxSetFieldByNumber(s, 0, 0, mxCreateString(c.kind == YSCR_FIXED_GRID ? "fixed_grid" : c.kind == YSCR_CONTINUOUS ? "continuous" : "callback"));
-        mxSetFieldByNumber(s, 0, 1, mxCreateString(yv_value_name(yv_backends, c.backend)));
+        mxSetFieldByNumber(s, 0, 0, pm_enum_out(&yv_e_timing, c.kind));
+        mxSetFieldByNumber(s, 0, 1, pm_enum_out(&yv_e_backend, c.backend));
         mxSetFieldByNumber(s, 0, 2, vx_d(yv_s(c.period_ns)));
         mxSetFieldByNumber(s, 0, 3, vx_i64(c.period_ns));
         mxSetFieldByNumber(s, 0, 4, vx_mode(&c.mode));
@@ -778,7 +774,7 @@ static void vx_screen_cmd(const char* cmd, int nlhs, mxArray* plhs[], int nrhs, 
         mxSetFieldByNumber(s, 0, 6, mxCreateLogicalScalar(c.hw_onset));
         mxSetFieldByNumber(s, 0, 7, mxCreateLogicalScalar(c.vrr_capable));
         mxSetFieldByNumber(s, 0, 8, vx_d(c.max_in_flight));
-        mxSetFieldByNumber(s, 0, 9, vx_d(c.worst_tier));
+        mxSetFieldByNumber(s, 0, 9, pm_enum_out(&ysp_input_tier, c.worst_tier));
         mxSetFieldByNumber(s, 0, 10, mxCreateLogicalScalar(c.raw_keyboard));
         mxSetFieldByNumber(s, 0, 11, mxCreateLogicalScalar(c.os_input_stamps));
         mxSetFieldByNumber(s, 0, 12, vx_d(yv_s(c.margin_ns)));
@@ -792,15 +788,15 @@ static void vx_screen_cmd(const char* cmd, int nlhs, mxArray* plhs[], int nrhs, 
         vx_nargs(nrhs, 2, "s = ysp_screen('settle', h)");
         yscr_settle_check(&vx_scr(prhs[1])->s, &i);
         s = mxCreateStructMatrix(1, 1, 15, f);
-        mxSetFieldByNumber(s, 0, 0, vx_d(i.result));
-        mxSetFieldByNumber(s, 0, 1, vx_d(i.mode));
-        mxSetFieldByNumber(s, 0, 2, vx_d(i.source));
-        mxSetFieldByNumber(s, 0, 3, vx_d(i.condition));
+        mxSetFieldByNumber(s, 0, 0, pm_enum_out(&yv_e_settle_result, i.result));
+        mxSetFieldByNumber(s, 0, 1, pm_enum_out(&yv_e_settle, i.mode));
+        mxSetFieldByNumber(s, 0, 2, pm_enum_out(&yv_e_settle_source, i.source));
+        mxSetFieldByNumber(s, 0, 3, pm_enum_out(&yv_e_settle_condition, i.condition));
         mxSetFieldByNumber(s, 0, 4, vx_d(yv_s(i.ns)));
         mxSetFieldByNumber(s, 0, 5, vx_d(i.flips));
         mxSetFieldByNumber(s, 0, 6, vx_d(i.run));
         mxSetFieldByNumber(s, 0, 7, vx_d(i.need));
-        mxSetFieldByNumber(s, 0, 8, vx_d(i.foreground));
+        mxSetFieldByNumber(s, 0, 8, pm_enum_out(&yv_e_foreground_result, i.foreground));
         mxSetFieldByNumber(s, 0, 9, vx_d(yv_s(i.min_ns)));
         mxSetFieldByNumber(s, 0, 10, vx_d(yv_s(i.max_ns)));
         mxSetFieldByNumber(s, 0, 11, vx_i64(i.spread_sd_ns));
@@ -816,7 +812,7 @@ static void vx_screen_cmd(const char* cmd, int nlhs, mxArray* plhs[], int nrhs, 
         yscr_sync_check(&vx_scr(prhs[1])->s, &i);
         s = mxCreateStructMatrix(1, 1, 8, f);
         mxSetFieldByNumber(s, 0, 0, mxCreateLogicalScalar(i.untimed != 0));
-        mxSetFieldByNumber(s, 0, 1, vx_d(i.rule));
+        mxSetFieldByNumber(s, 0, 1, pm_enum_out(&yv_e_sync_rule, i.rule));   /* '' when none fired */
         mxSetFieldByNumber(s, 0, 2, vx_d((double)i.fired_index));
         mxSetFieldByNumber(s, 0, 3, vx_d(i.window));
         mxSetFieldByNumber(s, 0, 4, vx_d(i.evidence));
@@ -888,12 +884,8 @@ static void vx_screen_cmd(const char* cmd, int nlhs, mxArray* plhs[], int nrhs, 
         for (i = 0; i < n; i++) mxSetFieldByNumber(s, 0, i, mxCreateString(yv_opts[i].doc));
         plhs[0] = s;
     } else if (!strcmp(cmd, "constants")) {
-        int n = (int)(sizeof vx_consts / sizeof vx_consts[0]), i;
-        const char* names[64];
-        mxArray* s;
-        for (i = 0; i < n; i++) names[i] = vx_consts[i].name;
-        s = mxCreateStructMatrix(1, 1, n, names);
-        for (i = 0; i < n; i++) mxSetFieldByNumber(s, 0, i, vx_d(vx_consts[i].v));
+        mxArray* s = pm_enum_constants(vx_screen_sets, (int)(sizeof vx_screen_sets / sizeof vx_screen_sets[0]));
+        mxSetFieldByNumber(s, 0, mxAddField(s, "PANIC_EXIT_CODE"), vx_d(YSCR_PANIC_EXIT_CODE));
         plhs[0] = s;
     } else if (!strcmp(cmd, "request_abort")) {
         yscr_request_abort();
