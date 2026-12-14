@@ -744,6 +744,12 @@ if(TARGET test_eye)
     add_test(NAME test_eye_cam COMMAND test_eye_cam unit)
     add_test(NAME test_eye_cam_fixtures COMMAND test_eye_cam fixtures)
     add_test(NAME test_eye_cam_node COMMAND test_eye_cam node)
+    add_test(NAME test_eye_cam_api COMMAND test_eye_cam api)
+    # Its frame, landmark and model-output paths, self-driven
+    # (tests/fuzz/eye_cam_fuzz.c: eye_cam_fuzz N [seed]); the seeds are a test.
+    ysp_add_program(eye_cam_fuzz tests/fuzz/eye_cam_fuzz.c devices)
+    target_compile_definitions(eye_cam_fuzz PRIVATE YSP_FUZZ_SELF)
+    add_test(NAME eye_cam_fuzz_seeds COMMAND eye_cam_fuzz 0)
     # ONNX Runtime and the models from tools/vendor_eye_cam.py --write: the
     # embedding and the face pipeline against Python's and MediaPipe's
     # outputs (tests/eye/cam_reference.py writes them; without them the
@@ -764,8 +770,9 @@ if(TARGET test_eye)
         YEYE_CAM_ORT="${_ort_dir}/${_ort_lib}"
         YEYE_CAM_MODELS="${PROJECT_SOURCE_DIR}/third_party/eye_cam/models")
     add_test(NAME test_eye_cam_ort COMMAND test_eye_cam ort)
-    set_tests_properties(test_eye_cam_fixtures test_eye_cam_node test_eye_cam_ort PROPERTIES SKIP_RETURN_CODE 77)
-    set_tests_properties(test_eye_cam_ort PROPERTIES TIMEOUT 600)
+    set_tests_properties(test_eye_cam_fixtures test_eye_cam_node test_eye_cam_ort test_eye_cam_api PROPERTIES
+        SKIP_RETURN_CODE 77)
+    set_tests_properties(test_eye_cam_ort test_eye_cam_api PROPERTIES TIMEOUT 600)
     # tests/compile/onnxruntime_abi.cpp checks the OrtApi slots ysp/eye.h
     # calls against the vendored header (C++17, as the header needs).
     if(EXISTS ${_ort_dir}/onnxruntime_c_api.h)
@@ -846,6 +853,9 @@ endif()
 # it says so and returns 0.
 if(TARGET SDL3::SDL3 AND YSP_BUILD_TESTS)
     ysp_add_program(test_screen_window tests/adapt/screen_window_test.c rig)
+    # ysp/eye.h's SDL3 camera glue (the webcam backend)
+    ysp_add_program(compile_eye_sdl_camera tests/compile/eye_sdl_camera.c rig devices)
+    add_test(NAME compile_eye_sdl_camera COMMAND compile_eye_sdl_camera)
 endif()
 # ysp/screen.h's METAL backend on a real window: macOS, built and not
 # registered with ctest, because it needs a window server session and

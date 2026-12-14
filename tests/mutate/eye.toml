@@ -1098,3 +1098,216 @@ test = "cam"
 why = "MediaPipe's OneEuroFilter takes the speed from the last raw value (use_filtered_derivative off)."
 find = "            double dv = f->x.init ? ((double)v - f->x.raw) * vs * s->freq : 0.0;"
 replace = "            double dv = f->x.init ? ((double)v - f->x.stored) * vs * s->freq : 0.0;"
+
+# cam-35 and later: the backend's lifecycle, the mailbox and the
+# calibration. "cam_unit" runs only the unit checks (no runtime, a fake
+# clock: under a second); "cam_api" only the public-API run on ONNX
+# Runtime (about 20 s).
+
+[test.cam_unit]
+source = "tests/adapt/eye_cam_test.c"
+compiler = "gcc"
+flags = ["-std=c11", "-O2", "-w"]
+libs = ["-lm", "-ldl", "-lpthread"]
+timeout = 60
+env = { YSP_EYE_CAM_ONLY = "unit" }
+
+[test.cam_api]
+source = "tests/adapt/eye_cam_test.c"
+compiler = "gcc"
+flags = ["-std=c11", "-O2", "-w"]
+libs = ["-lm", "-ldl", "-lpthread"]
+timeout = 300
+env = { YSP_EYE_CAM_ONLY = "api", YSP_EYE_CAM_DATA = "{repo}/third_party/eye_cam/testdata", YSP_EYE_CAM_MODELS = "{repo}/third_party/eye_cam/models", YSP_ONNXRUNTIME_PATH = "{repo}/third_party/onnxruntime/linux_x64/libonnxruntime.so" }
+
+[[mutant]]
+id = "cam-35"
+name = "the feed without the pitch check"
+test = "cam_unit"
+why = "A pitch shorter than a row would make the copy read past each source row."
+find = "    if (!bpp || f->pitch < f->w * bpp) return YEYE_ERR_ARG;"
+replace = "    if (!bpp) return YEYE_ERR_ARG;"
+
+[[mutant]]
+id = "cam-36"
+name = "the feed without the width bound"
+test = "cam_unit"
+why = "The slots hold max_w x max_h; a wider frame would overrun its slot."
+find = "f->w < 1 || f->h < 1 || f->w > max_w || f->h > max_h)"
+replace = "f->w < 1 || f->h < 1 || f->h > max_h)"
+
+[[mutant]]
+id = "cam-37"
+name = "replaced frames not counted"
+test = "cam_unit"
+why = "dropped is the camera run's drop rate; a frame the worker never took must count."
+find = "    if (rc & YEYE__CAM_FRESH) yeye__st(&b->dropped, b->dropped + 1u);"
+replace = "    if (0) yeye__st(&b->dropped, b->dropped + 1u);"
+
+[[mutant]]
+id = "cam-38"
+name = "the feed does not mark the frame new"
+test = "cam_unit"
+why = "Without the bit the worker never takes a frame."
+find = "    rc = yeye__xchg(&b->mid, b->back | YEYE__CAM_FRESH);"
+replace = "    rc = yeye__xchg(&b->mid, b->back);"
+
+[[mutant]]
+id = "cam-39"
+name = "a frame without a time keeps 0"
+test = "cam_unit"
+why = "t_ns 0 means the call's time; a 0 capture time would put the frame in no calibration window."
+find = "    s->t_ns = f->t_ns > 0 ? f->t_ns : s->fed_ns;"
+replace = "    s->t_ns = f->t_ns;"
+
+[[mutant]]
+id = "cam-40"
+name = "the capture window closed at its end"
+test = "cam_unit"
+why = "The window is half-open: capture_ns long, a frame at its end is the settle's."
+find = "        if (t >= p->cap0[k] && t < p->cap0[k] + b->cd.capture_ns) return k;"
+replace = "        if (t >= p->cap0[k] && t <= p->cap0[k] + b->cd.capture_ns) return k;"
+
+[[mutant]]
+id = "cam-41"
+name = "frames placed only on the current target"
+test = "cam_unit"
+why = "The camera's latency delivers a window's last frames after the next target shows; they belong to the earlier one."
+find = "    for (k = 0; k <= last; k++)"
+replace = "    for (k = last; k <= last; k++)"
+
+[[mutant]]
+id = "cam-42"
+name = "no wait for the last target's frames"
+test = "cam_unit"
+why = "The last window's frames are still in the pipeline when it ends."
+find = "    if (p->phase == 2 && (p->last_t >= p->cap0[p->n - 1] + b->cd.capture_ns || now >= p->wait_until)) yeye__cam_finish(e);"
+replace = "    if (p->phase == 2) yeye__cam_finish(e);"
+
+[[mutant]]
+id = "cam-43"
+name = "the last target's wait without its bound"
+test = "cam_unit"
+why = "Without frames (a stopped camera) the procedure must still end, after a second."
+find = "    if (p->phase == 2 && (p->last_t >= p->cap0[p->n - 1] + b->cd.capture_ns || now >= p->wait_until)) yeye__cam_finish(e);"
+replace = "    if (p->phase == 2 && (p->last_t >= p->cap0[p->n - 1] + b->cd.capture_ns)) yeye__cam_finish(e);"
+
+[[mutant]]
+id = "cam-44"
+name = "the next target without its settle time"
+test = "cam_unit"
+why = "The eyes need settle_ns to reach the target; frames from the saccade would enter the fit."
+find = "            p->cap0[p->idx] = now + b->cd.settle_ns;"
+replace = "            p->cap0[p->idx] = now;"
+
+[[mutant]]
+id = "cam-45"
+name = "a fit from fewer than half the targets"
+test = "cam_unit"
+why = "A ridge map from 6 of 13 targets extrapolates over half the screen."
+find = "        if (with < (p->n + 1) / 2 || p->rows < 2) {"
+replace = "        if (with < p->n / 2 || p->rows < 2) {"
+
+[[mutant]]
+id = "cam-46"
+name = "a partial result reported as complete"
+test = "cam_unit"
+why = "result 1 tells the caller that targets had no frames."
+find = "        p->result = with == p->n ? 0 : 1;"
+replace = "        p->result = 0;"
+
+[[mutant]]
+id = "cam-47"
+name = "accept without installing the map"
+test = "cam_unit"
+why = "RESULT's accept puts the new map in use."
+find = "                memcpy(b->kernel, b->kernel_new, sizeof b->kernel);"
+replace = ""
+
+[[mutant]]
+id = "cam-48"
+name = "a failed result accepted"
+test = "cam_unit"
+why = "The caller must learn that nothing was kept."
+find = "            if (p->result < 0) return YEYE_ERR_TRACKER;"
+replace = ""
+
+[[mutant]]
+id = "cam-49"
+name = "eyes tracked without a map"
+test = "cam_unit"
+why = "tracked says the tracker sends gaze; without a map it sends none."
+find = "        it->tracked = b->have_kernel ? (uint32_t)(YEYE_LEFT | YEYE_RIGHT) : 0u;"
+replace = "        it->tracked = (uint32_t)(YEYE_LEFT | YEYE_RIGHT);"
+
+[[mutant]]
+id = "cam-50"
+name = "the calibration rows unbounded"
+test = "cam_unit"
+why = "The row arrays hold max_rows."
+find = "            if (p->what == YEYE_CAL_CALIBRATE && p->rows < b->cd.max_rows) {"
+replace = "            if (p->what == YEYE_CAL_CALIBRATE) {"
+
+[[mutant]]
+id = "cam-51"
+name = "the probe's device time not ysp_rt"
+test = "cam_unit"
+why = "The feed's times are on ysp_rt; the BRACKET fit must be the identity."
+find = "    *dev_ns = *t0 = *t1 = yeye__now(e);"
+replace = "    *t0 = *t1 = yeye__now(e); *dev_ns = 0;"
+
+[[mutant]]
+id = "cam-52"
+name = "a quantile at its bucket's bottom"
+test = "cam_unit"
+why = "p50 and p99 are upper bounds to 0.1 ms; the bottom understates them."
+find = "        if (seen >= want) return (k + 1) * 0.1;"
+replace = "        if (seen >= want) return k * 0.1;"
+
+[[mutant]]
+id = "cam-53"
+name = "negative stage times counted"
+test = "cam_unit"
+why = "A negative time (a clock that stepped) is no measurement."
+find = "    if (ns < 0) return;"
+replace = ""
+
+[[mutant]]
+id = "cam-54"
+name = "the error in pixels as degrees"
+test = "cam_unit"
+why = "err_mean and err_max are degrees through cam.ppd, NaN without it."
+find = "    return b->cd.ppd > 0.0f ? (float)(px / b->cd.ppd) : NAN;"
+replace = "    return (float)px;"
+
+[[mutant]]
+id = "cam-55"
+name = "the reader ignores the frames' times"
+test = "cam_unit"
+why = "The last target's wait ends at a frame captured after its window."
+find = "        if (r->t_ns > b->proc.last_t) b->proc.last_t = r->t_ns;"
+replace = ""
+
+[[mutant]]
+id = "cam-56"
+name = "the targets' y from the width"
+test = "cam_unit"
+why = "Targets are fractions of the display's own width and height."
+find = "            float tx = p->grid[2 * p->idx] * (float)e->d.screen_w, ty = p->grid[2 * p->idx + 1] * (float)e->d.screen_h;"
+replace = "            float tx = p->grid[2 * p->idx] * (float)e->d.screen_w, ty = p->grid[2 * p->idx + 1] * (float)e->d.screen_w;"
+
+[[mutant]]
+id = "cam-57"
+name = "the worker takes a frame that is not new"
+test = "cam_api"
+why = "It would run the models again on the frame it already did."
+find = "        if (!(m & YEYE__CAM_FRESH)) {"
+replace = "        if (0) {"
+
+[[mutant]]
+id = "cam-58"
+name = "the model identity from the wrong file"
+test = "cam_api"
+why = "info.model names the embedding model, saccade.js's formatModelIdentity."
+find = "    if (memcmp(nt->sha[2], emb_100, 32) == 0) snprintf(info->model, sizeof info->model, \"eye-embedding@1.0.0\");"
+replace = "    if (memcmp(nt->sha[1], emb_100, 32) == 0) snprintf(info->model, sizeof info->model, \"eye-embedding@1.0.0\");"

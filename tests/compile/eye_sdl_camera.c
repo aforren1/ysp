@@ -1,0 +1,34 @@
+/* Compile check: ysp/eye.h's SDL3 camera glue, which a second inclusion
+ * after SDL3/SDL_camera.h adds. It converts a surface of each 24- and 32-bit
+ * format and refuses one it does not take (YUY2) before it feeds; it times
+ * SDL's tick against ysp_rt. With no instance open the feed answers
+ * YEYE_ERR_NA. Returns 0. */
+#define YSP_EYE_IMPLEMENTATION
+#include "ysp/eye.h"
+#include <SDL3/SDL.h>
+#include "ysp/eye.h"   /* again, after SDL_camera.h: the glue */
+
+#include <stdio.h>
+
+int main(void) {
+    static yeye_tracker e;
+    static const SDL_PixelFormat ok_fmt[6] = { SDL_PIXELFORMAT_RGB24, SDL_PIXELFORMAT_BGR24, SDL_PIXELFORMAT_RGBA32,
+                                               SDL_PIXELFORMAT_RGBX32, SDL_PIXELFORMAT_BGRA32, SDL_PIXELFORMAT_BGRX32 };
+    yeye_sdl_camera c;
+    int i, ok = 1;
+    yeye_sdl_camera_sync(&c);
+    ok = ok && c.width_ns >= 0 && c.width_ns < YRT_MS(5);
+    for (i = 0; i < 6; i++) {
+        SDL_Surface* s = SDL_CreateSurface(8, 4, ok_fmt[i]);
+        ok = ok && s && yeye_sdl_camera_feed(&e, &c, s, 1000) == YEYE_ERR_NA;
+        SDL_DestroySurface(s);
+    }
+    {
+        SDL_Surface* s = SDL_CreateSurface(8, 4, SDL_PIXELFORMAT_YUY2);
+        ok = ok && s && yeye_sdl_camera_feed(&e, &c, s, 1000) == YEYE_ERR_ARG;
+        SDL_DestroySurface(s);
+    }
+    ok = ok && yeye_sdl_camera_feed(&e, &c, NULL, 0) == YEYE_ERR_ARG;
+    if (!ok) printf("eye_sdl_camera: FAIL\n");
+    return ok ? 0 : 1;
+}

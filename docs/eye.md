@@ -694,26 +694,120 @@ for API version 16).
 
 | Question | Decision | Why |
 |---|---|---|
-| The runtime | ONNX Runtime, loaded at run time; the backend reads 36 functions from the `OrtApi` table by their index and declares their types itself. `tests/compile/eye_ort_abi.c` checks every index, type and constant against the vendored `onnxruntime_c_api.h` | The header stays dependency-free (devices_spec principle 4). The C API is one exported symbol, `OrtGetApiBase`, and the table only grows at its end, so an index stays valid in later versions |
+| The runtime | ONNX Runtime, loaded at run time; the backend reads 21 functions from the `OrtApi` table by their index and declares their types itself. `tests/compile/onnxruntime_abi.cpp` (C++17, as the vendored header needs) checks every index, type and constant against the vendored `onnxruntime_c_api.h` | The header stays dependency-free (devices_spec principle 4). The C API is one exported symbol, `OrtGetApiBase`, and the table only grows at its end, so an index stays valid in later versions |
 | The face landmarker | MediaPipe's own TFLite models, converted to ONNX when they are fetched, by a converter of about 480 lines in the standard library (`tools/eye_cam_convert.py`) that knows the 11 operators these two models use. The output is deterministic, so the script pins its SHA-256 | One runtime for the three models. The converted models match the TFLite interpreter (LiteRT 2.x, XNNPACK) on random inputs: the detector's outputs within 4.6e-5 (relative 1.5e-6), the landmarks within 6.3e-4 px of the 256 px input (relative 2.9e-6), the face score within 3.1e-5 |
 | Rejected: tf2onnx | | It needs TensorFlow (a download of hundreds of MB) at vendor time; its output depends on the TensorFlow and tf2onnx versions, so a hash pin breaks on an upgrade |
 | Rejected: tflite2onnx | | Not maintained since 2021; not tried |
 | Rejected: a published ONNX conversion (PINTO0309's model zoo and others) | | Third-party conversions of the Apache-2.0 models, served from a personal bucket, of a FaceMesh version that their pages do not always name. Converting MediaPipe's own file keeps the provenance one step long |
 | Rejected: a TFLite interpreter in the header | | A parser of model files and 11 kernels in `ysp/eye.h`, all of it fuzz surface, to save one conversion at vendor time |
 | Which landmarker | The FaceLandmarker of MediaPipe Tasks (`face_landmarker.task`), as saccade.js uses in the browser | saccade.js's model was trained on crops from the legacy `mp.solutions` FaceMesh with `refine_landmarks` (its export manifest: "Indices match but coordinates differ slightly"). The browser, and so every published saccade.js result, uses the Tasks model |
-| The landmark pipeline | MediaPipe's FaceLandmarker graph in VIDEO mode, ported from its source (google-ai-edge/mediapipe at `d9471982`): the detector only when no face is tracked; the next region from the landmarks (rotation from landmarks 33 to 263, square, scale 1.5); a face score below 0.5 drops the track; the one-euro filter (min cutoff 0.05, beta 80, derivative cutoff 1, values in pixels scaled by the face's size) on the frames' capture times | The crop depends on the landmarks, and the embedding on the crop. The closer the landmarks are to the browser's, the closer the input is to what the published results used. `cam.image_mode` runs MediaPipe's IMAGE mode instead (the detector on each frame, no filter), for comparisons with a still-image reference |
+| The landmark pipeline | MediaPipe's FaceLandmarker graph in VIDEO mode, ported from its source (google-ai-edge/mediapipe at `d9471982`): the detector only when no face is tracked; the next region from the landmarks (rotation from landmarks 33 to 263, square, scale 1.5); a face score below 0.5 drops the track; the one-euro filter (min cutoff 0.05, beta 80, derivative cutoff 1, values in pixels scaled by the face's size) on the frames' capture times, reset when the face is lost and when the frame size changes (MediaPipe's `LandmarksSmoothingCalculator` resets on an empty input) | The crop depends on the landmarks, and the embedding on the crop. The closer the landmarks are to the browser's, the closer the input is to what the published results used. `cam.image_mode` runs MediaPipe's IMAGE mode instead (the detector on each frame, no filter), for comparisons with a still-image reference |
 | The camera | The caller feeds frames (`yeye_cam_feed()`): RGB or BGR, 24 or 32 bits, with the capture time on the ysp_rt clock. Glue for SDL3's camera, `static inline` outside the include guard, when `SDL3/SDL_camera.h` came first | No SDL in the header. A frame source the caller already has (a video file, another camera library, a test) uses the same call |
 | The frame queue | Three buffers in the instance (a triple buffer): a frame the worker has not taken when the next one comes is replaced and counted (`dropped`). The worker always takes the newest frame | Gaze from an old frame is worth less than gaze from the newest one, and a queue that grows when inference is slower than the camera only adds latency. saccade.js drops the same way (a busy pipeline skips frames) |
-| The clock | The capture time is on the ysp_rt clock. The SDL glue converts SDL's `timestampNS` with one bracketed read of `SDL_GetTicksNS()` against `yrt_now_ns()` at open | SDL 3.4.18 (`src/camera/SDL_camera.c`, `SDL_CameraThreadIterate`) rebases every device time on its own tick: `timestampNS = (device_time - base) + adjust`, where `adjust` is `SDL_GetTicksNS()` when the first frame was acquired and `base` that frame's device time. On Linux the device time is V4L2's `buf.timestamp` (CLOCK_MONOTONIC for uvcvideo), and `SDL_GetTicksNS()` reads CLOCK_MONOTONIC_RAW (`src/timer/unix/SDL_systimer.c`); ysp_rt reads CLOCK_MONOTONIC. The differences between frames are on CLOCK_MONOTONIC, so the glue converts only the base, once. Windows (Media Foundation's sample time in 100 ns) and macOS (CoreMedia's presentation time) go through the same rebase |
+| The clock | The capture time is on the ysp_rt clock. The SDL glue converts SDL's `timestampNS` with one offset: the narrowest of 32 bracketed reads of `SDL_GetTicksNS()` against `yrt_now_ns()`, which `yeye_sdl_camera_sync()` takes once after `SDL_OpenCamera()` | SDL 3.4.18 (`src/camera/SDL_camera.c`, `SDL_CameraThreadIterate`) rebases every device time on its own tick: `timestampNS = (device_time - base) + adjust`, where `adjust` is `SDL_GetTicksNS()` when the first frame was acquired and `base` that frame's device time. On Linux the device time is V4L2's `buf.timestamp` (CLOCK_MONOTONIC for uvcvideo), and `SDL_GetTicksNS()` reads CLOCK_MONOTONIC_RAW (`src/timer/unix/SDL_systimer.c`); ysp_rt reads CLOCK_MONOTONIC. The differences between frames are on CLOCK_MONOTONIC, so the glue converts only the base, once. Windows (Media Foundation's sample time in 100 ns) and macOS (CoreMedia's presentation time) go through the same rebase |
 | What the clock does not see | Every SDL time stamp is late by the first frame's delivery delay (its acquisition minus its V4L2 time), a constant per open | SDL keeps no other copy of the device time. The flash loopback measures the sum of this, the camera's exposure and transfer, and the display's lag, per open |
-| Threads | One worker thread per instance runs the four stages. The connect helper (SCHED_OTHER, under the no-real-time filter on Linux) creates the ONNX Runtime environment and sessions and starts the worker with explicit SCHED_OTHER attributes. Each session has 1 intra-op thread by default (`cam.threads`), inter-op 1, and `session.intra_op.allow_spinning` 0 | `read()` must return at once, so inference cannot run on the reader. ONNX Runtime starts its pool threads when it creates a session; they inherit the creator's policy, and a busy inherited SCHED_FIFO thread froze the Linux rig once (CLAUDE.md). On the helper they inherit SCHED_OTHER and the filter. The worker never elevates: inference is throughput work, and on an elevated worker the runtime's pool threads would compete with the frame thread. Spinning off: a spinning pool thread holds a core between frames |
-| Memory | The frame buffers, the tensors, the calibration rows and the model bytes come from one allocation at `yeye_open()` (load) and one at each connect (the runtime's sessions); nothing allocates per frame in the header. ONNX Runtime's CPU arena reuses its buffers after the first run; the inputs and outputs are bound to the backend's own buffers | Minimize allocations in the hot loop. The 256 KB backend block cannot hold three frames |
-| Profiling | Each frame's stage times (wait, detector, landmarks, crop, embedding, ridge) go into a `YEYE_REC_CAM` record and into per-stage histograms (`yeye_cam_stats_get()`: mean, p50, p99, max) | The pipeline's cost decides the frame rate, and the frame budget is measured, not assumed |
+| Threads | One worker thread per instance runs the four stages. The connect helper (SCHED_OTHER, under the no-real-time filter on Linux) creates the ONNX Runtime environment and sessions and starts the worker with explicit SCHED_OTHER attributes. Each session has 2 intra-op threads by default (`cam.threads`; with 1 a frame takes 46 ms, over a 30 fps camera's 33 ms: "Webcam: results"), inter-op 1, and `session.intra_op.allow_spinning` 0 | `read()` must return at once, so inference cannot run on the reader. ONNX Runtime starts its pool threads when it creates a session; they inherit the creator's policy, and a busy inherited SCHED_FIFO thread froze the Linux rig once (CLAUDE.md). On the helper they inherit SCHED_OTHER and the filter. The worker never elevates: inference is throughput work, and on an elevated worker the runtime's pool threads would compete with the frame thread. Spinning off: a spinning pool thread holds a core between frames |
+| Memory | The frame buffers (three of `cam.max_w` x `max_h` x 4 bytes: 11 MB at the default 1280 x 720), the tensors, the calibration rows and the model bytes come from one allocation at `yeye_open()` (load) and one at each connect (the runtime's sessions); nothing allocates per frame in the header. ONNX Runtime's CPU arena reuses its buffers after the first run; the inputs and outputs are bound to the backend's own buffers | Minimize allocations in the hot loop. The 256 KB backend block cannot hold three frames |
+| Profiling | Each frame's stage times (wait, detector, landmarks, strip, embedding, and the worker's total) go into a `YEYE_REC_CAM` record and into per-stage histograms (`yeye_cam_stats_get()`: mean, p50, p99, max) | The pipeline's cost decides the frame rate, and the frame budget is measured, not assumed |
 | Calibration | Through the `yeye_cal` API, no drawing here. CALIBRATE shows saccade.js's 13 targets (a 3 x 3 grid at 5, 50 and 95 % and four at 27.5 and 72.5 %) in display pixels of `desc.screen_w` x `screen_h`; each target 1 s to settle and 0.5 s to capture (`cam.settle_ns`, `cam.capture_ns`). A frame belongs to a target by its capture time. At the end the ridge is fitted (every frame a row, the weights rescaled to mean 1, targets centered, lambda 3), and the state is RESULT; `yeye_cal_accept()` puts the map in use (DONE), `yeye_cal_stop()` keeps the old one | saccade.js's defaults (`grids.ts`: `defaultGrid13`, `FRAME_LAMBDA`, `fitRidge`). The capture time, not the arrival, places a frame: the camera's latency would otherwise put a saccade's frames on the next target |
 | Validation | VALIDATE shows saccade.js's separate 9-point grid (15, 50 and 85 %) with the same timing, and reports at RESULT the error of each target's mean gaze: `err_mean` and `err_max` in degrees when `cam.ppd` (display pixels per degree) is set, the pixels in the message | `yeye_cal` has the fields. saccade.js reports the error of the mean gaze too (`scorePoint`) |
 | Gaze | One point per frame, in both eye slots, display pixels (`YEYE_UNITS_SCREEN_PX`), `q` the frame's weight, `t` the capture time; NaN with the eye flags clear when there is no face or no map | The strip spans both eyes; the model gives one point. A sample per frame with or without gaze keeps the frame rate and the face's loss visible in the stream |
 | `desc` | One new field, `desc.cam`, a pointer to a `yeye_cam_desc`; NULL takes its defaults | The contract says a backend adds no field to a public struct. The webcam needs a model folder, a frame size bound and calibration timing, which no other backend has; one pointer keeps the rest out of `yeye_desc` |
 | Model identity | At each connect the backend computes each model's SHA-256 and writes it in a TEXT record; `yeye_info.model` is `eye-embedding@1.0.0` when the embedding model's hash is the published one, else `sha256:` and its first 12 hex digits | saccade.js records the same (`formatModelIdentity`). The model is the part of the method to name exactly |
+
+### How-to: run the example
+
+`examples/eye/webcam.c` (CMake target `eye_webcam`, built when SDL3 is
+found) opens the first camera with SDL3, picks the format nearest
+1280 x 720 at 30 fps or more, and draws in a full-screen window.
+
+```sh
+build/linux/eye_webcam --lib third_party/onnxruntime/linux_x64/libonnxruntime.so \
+    --models third_party/eye_cam/models --ppd 40
+```
+
+1. Wait for the counters in the top-left corner to move. `face` must
+   grow with `processed`.
+2. Push C. Look at each dot until it moves (1.5 s each, 13 dots). The
+   result prints; the example keeps a calibration that fitted.
+3. Push V. Look at the 9 dots. The validation's error prints, in degrees
+   when `--ppd` is set.
+4. Push Esc to stop a procedure, and again to quit. The frame counts and
+   the stage times print.
+
+In C, the same steps are `yeye_sdl_camera_sync()` once after
+`SDL_OpenCamera()`, then `yeye_sdl_camera_feed()` for each frame from
+`SDL_AcquireCameraFrame()`, and the `yeye_cal` poll loop of "How-to:
+calibrate from the frame loop". Include `SDL3/SDL.h` before including
+`ysp/eye.h` a second time; the glue is outside the include guard.
+
+### Webcam: results
+
+On 2026-12-14, the Linux desktop (Intel Core i5-14500, Debian 12, kernel
+6.11 Liquorix, gcc 12.2), ONNX Runtime 1.32.0 (the release archive),
+the models of `tools/vendor_eye_cam.py`. No camera: the inputs are the
+saccade.js fixtures and two clips of a face (384 and 768 px wide) that
+`tools/vendor_eye_cam.py --test-data` writes.
+
+| Check | Result |
+|---|---|
+| The eye strip against saccade.js's `crop.ts` | Bit-exact: `tests/eye/cam_crop_diff.mjs` runs `crop.ts` under Node on 600 generated cases (seed 7) and on the fixtures; every pixel equal. Also with `-O3 -march=native -ffp-contract=fast` (the CLAHE code turns contraction off) |
+| The ridge against NumPy | Kernel within 2.7e-9 |
+| The landmarks against MediaPipe 0.10.21 (`tests/eye/cam_reference.py`) | IMAGE mode: mean 0.00 px, max 0.01 px. VIDEO mode (the default, with the filter): mean 0.01 px, max 0.12 to 0.14 px |
+| The embedding against Python's ONNX Runtime | max 5e-10 on 7 strips |
+| Strips from MediaPipe's landmarks against ours | box edges within 1 px; strip mean 0.26 levels; embedding relative difference mean 0.002, max 0.089 |
+| The legacy FaceMesh's indices against the Tasks model | Landmarks 0 to 467 lie 0.76 px apart on average (face 384 px wide), against 1.83 px from each point to its nearest other landmark; 79.8 % are nearest their own index. The indices match, as saccade.js's export notes say |
+| `test_eye_cam` (unit) | 1518 checks, no runtime: the strip, the ridge, SHA-256, the face geometry, the warp, the filter, and the reader's side on a fake clock (13 and 9 targets, the frames each window takes, the wait for the last target, the thresholds, keep and discard, the mailbox, the histograms, the probe) |
+| `test_eye_cam_api` | About 950 checks (the count follows the frames fed), 20 s: open, the refused arguments, FAILED without models, the feed's checks, uncalibrated samples, calibration, validation, a discarded result, a stop on a target, the counts, a CAM record per frame, the models' hashes, the threads under the filter |
+| Compile checks | `tests/compile/eye.c` as C99, C11 and C++17; `tests/compile/eye_sdl_camera.c` (the SDL glue); `tests/compile/onnxruntime_abi.cpp` |
+| Sanitizers | ASan with UBSan: unit and api clean. ThreadSanitizer: unit clean; api with 2 threads: 7 race reports and 4 mutex reports, all on memory and mutexes that ONNX Runtime allocates and synchronizes in its own uninstrumented code; none on the header's memory |
+| Fuzz (`tests/fuzz/eye_cam_fuzz.c`) | 6 targets (the strip, the decode, the geometry, the frame check, the ridge, the resize and CLAHE), 220,000 inputs each under ASan and UBSan, no report |
+| Mutants | 58 of 58 killed (`cam-01` to `cam-58`) |
+
+Stage times per frame, from `test_eye_cam ort DIR THREADS 30` on the
+face clips (2,250 frames a run; the detector runs once per clip in VIDEO
+mode), pinned with `taskset` to one thread of separate P-cores, machine
+load average 0.4 to 1.6 (other agents' builds started during the 4-thread run):
+
+| Intra-op threads | Detector | Landmarks | Strip | Embedding | A tracked frame (landmarks, strip, embedding; medians) |
+|---|---|---|---|---|---|
+| 1 | 1.5 ms | 9.8 ms (p95 10.0) | 0.18 ms | 36.1 ms (p95 36.5) | 46.0 ms |
+| 2 | 1.5 ms | 7.6 ms (p95 7.8) | 0.18 ms | 19.8 ms (p95 20.1) | 27.6 ms |
+| 4 | 1.5 ms | 7.5 ms (p95 9.2) | 0.18 ms | 13.9 ms (p95 17.0) | 21.6 ms |
+
+The detector is only on the first frame and after a loss, so a tracked
+frame costs landmarks, strip and embedding. With 1 thread a frame takes
+46 ms (`test_eye_cam api`, the worker's total, mean 46.1 ms, p99
+47.0 ms): a 30 fps camera loses about 3 frames in 10. With 2 threads it
+takes 27.6 ms, inside 33 ms with 5 ms to spare; that is the default. The E-cores were not
+measured on a quiet machine.
+
+### Webcam: what a camera run must measure
+
+None of this ran. On the rig, with the example:
+
+1. **The frame rate and the drops.** Run for 5 minutes with a face in
+   view. From the printed stats: `fed` divided by the run's time is the
+   camera's rate; `dropped` over `fed` is the drop rate; `processed`
+   and `faces` must agree within the frames without a face. Run it with
+   `--threads 1`, 2 and 4. Repeat with the camera at 60 fps if it has
+   that mode.
+2. **The latency, as `runLoopback`.** Point the camera at the display.
+   Flash a full-screen white field after a dark one at a known flip time
+   (`yscr_present()`'s record), and find the first frame whose mean level
+   crosses the midpoint. That frame's capture time (`yeye_frame.t_ns`
+   after the glue's conversion) minus the flip time is the latency the
+   clock does not see; its spread across 100 flashes is the jitter.
+   A photodiode on the display gives the display's own lag to subtract.
+   The capture time must never come before the flip: if it does, the
+   glue's offset or SDL's base is wrong.
+3. **A 9-point validation.** After a calibration, run V three times and
+   write down `err_mean` and `err_max` in degrees (`--ppd` from the
+   display's size and distance). saccade.js's own numbers are the
+   comparison; this header claims no accuracy.
+4. **The CAM records.** Save the ring and check that the stage times
+   match those above for that machine, and that `u32[7]` (drops in all)
+   grows as `dropped` does.
 
 ## Not done
 
@@ -751,3 +845,21 @@ for API version 16).
   class back, unmeasured.
 - **Close during a connect** waits for the library's time-out (up to
   3.0 s).
+- **A webcam.** None was attached; "Webcam: what a camera run must
+  measure" lists the run. No gaze accuracy is claimed.
+- **The webcam on Windows and macOS.** The backend and the glue compile
+  there in CI only; Media Foundation's and CoreMedia's time stamps go
+  through SDL's rebase unmeasured.
+- **The webcam's pipeline on two threads.** The worker runs the models
+  one after another; running the landmarks of frame n + 1 beside the
+  embedding of frame n would cut the latency on a machine where one
+  thread per model is too slow. Not built.
+- **Bindings for the webcam.** `ysp-eye` and `ysp_eye` do not expose
+  `yeye_desc.cam`, `yeye_cam_feed()` or `yeye_cam_stats_get()`. A
+  binding would need: a `cam` argument to open (a dict or struct of the
+  `yeye_cam_desc` fields); a feed that takes a buffer (Python: the buffer
+  protocol, so a NumPy array or an OpenCV frame goes in without a copy;
+  MEX: a uint8 H x W x 3 array, which is column-major and must be
+  transposed to rows or passed with a pitch); the stats as a dict or
+  struct; and the runtime and the models found as in C. The frame source
+  stays the caller's (OpenCV, PsychoPy, MATLAB's webcam).
