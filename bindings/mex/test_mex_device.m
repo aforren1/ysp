@@ -178,6 +178,29 @@ function test_mex_device()
     expect_error('ysp_rigfile:format', @() ysp_rigfile('desc', ep, 'io'));
     ysp_rigfile('bind', ep, 'neon', 'pupil_neon', 'pupil_neon:192.168.1.20:8080');
     expect_error('ysp_rigfile:arg', @() ysp_rigfile('bind', ep, 'x', 'eyelink', 'eyelink:tracker.lab'));
+    % their options (ysp_rigfile 1.2.0, 'set_option'): the file's checks, nothing changed on a refusal
+    h0 = ysp_rigfile('hash', ep);
+    ysp_rigfile('set_option', ep, 'gaze', 'clock', 'bracket');
+    ysp_rigfile('set_option', ep, 'gaze', 'max_width_s', []);
+    ysp_rigfile('set_option', ep, 'neon', 'tcp', true);
+    ysp_rigfile('set_option', ep, 'io', 'din', struct('box', 1, 'sync', 2, 'active_low', 0));
+    ysp_rigfile('set_option', ep, 'io', 'pixel_mode', 'b');
+    ysp_rigfile('set_option', ep, 'io', 'model', 'VIEWPixx');
+    ysp_rigfile('set_option', ep, 'io', 'buttons', '{"16": "blue"}');
+    g = ysp_rigfile('role', ep, 'gaze');
+    io = ysp_rigfile('role', ep, 'io');
+    ne = ysp_rigfile('role', ep, 'neon');
+    check(strcmp(g.eye.clock, 'bracket') && isempty(g.eye.max_width) && ne.eye.tcp && io.dpx.din.box == 1 && ...
+          io.dpx.din.sync == 2 && strcmp(io.dpx.pixel_mode, 'b') && strcmp(io.dpx.model, 'VIEWPixx'), 'set_option');
+    h1 = ysp_rigfile('hash', ep);
+    check(~strcmp(h1, h0), 'set_option changes the hash');
+    expect_error('ysp_rigfile:format', @() ysp_rigfile('set_option', ep, 'neon', 'clock', 'sdk'));
+    expect_error('ysp_rigfile:format', @() ysp_rigfile('set_option', ep, 'io', 'din', struct('box', 3, 'sync', 2, 'active_low', 0)));
+    expect_error('ysp_rigfile:format', @() ysp_rigfile('set_option', ep, 'io', 'rear', 1));
+    expect_error('ysp_rigfile:missing', @() ysp_rigfile('set_option', ep, 'nope', 'tcp', true));
+    expect_error('ysp_rigfile:arg', @() ysp_rigfile('set_option', ep, 'io', 'pixel mode', 'b'));
+    expect_error('ysp_rigfile:arg', @() ysp_rigfile('set_option', ep, 'io', 'rear', {true}));
+    check(strcmp(ysp_rigfile('hash', ep), h1), 'a refused set_option changes nothing');
     expect_error('ysp_rigfile:format', @() ysp_rigfile('parse', ['{"format": "ysp-rig 1", "rig": "r", ' ...
         '"written": "2026-12-13T00:00:00Z", "roles": {"io": {"family": "dpx", "key": "dpx:", "pulse_s": 5}}}']));
     ysp_rigfile('close', ep);

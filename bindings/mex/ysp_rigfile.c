@@ -29,7 +29,7 @@
 #define YSP_RIGFILE_IMPLEMENTATION
 #include "ysp/rigfile.h"
 
-#define RM_BINDING_VERSION "1.2.0"   /* 1.2.0: role eye and dpx (ysp/rigfile.h v0.7.0); 1.1.0: info.signals (v0.6.0) */
+#define RM_BINDING_VERSION "1.2.0"   /* 1.2.0: role eye and dpx, 'set_option' (ysp/rigfile.h v0.7.0); 1.1.0: info.signals (v0.6.0) */
 
 static void rm_destroy(void* p) { free(p); }
 
@@ -37,6 +37,57 @@ static void rm_fail(int rc, const char* msg) {
     const char* id = rc == YRIG_ERR_MISSING ? "missing" : rc == YRIG_ERR_FOLDER ? "folder" : rc == YRIG_ERR_JSON ? "json"
                    : rc == YRIG_ERR_FORMAT ? "format" : rc == YRIG_ERR_IO ? "io" : rc == YRIG_ERR_FULL ? "full" : "arg";
     pm_err(id, "%s", msg && msg[0] ? msg : "ysp_rig: error");
+}
+
+/* A value for 'set_option' as the JSON text yrig_set_option() takes: [] is
+ * null, a logical or real scalar a literal, a scalar struct of those an
+ * object (din). A char value goes as it is, so the option keeps the file's
+ * one set of checks. False when it does not fit in cap or has another
+ * type. */
+static bool rm_json(const mxArray* a, char* out, size_t cap, bool top) {
+    size_t n = strlen(out);
+    int k;
+    if (n >= cap) return false;
+    if (mxIsChar(a)) {
+        char* s = mxArrayToString(a);
+        const char* c;
+        bool ok = s != NULL;
+        if (ok && top) ok = (size_t)snprintf(out + n, cap - n, "%s", s) < cap - n;
+        else if (ok) {   /* a string inside a struct: quoted, escaped */
+            ok = n + 1 < cap;
+            if (ok) out[n++] = '"';
+            for (c = s; ok && *c; c++) {
+                int w = (unsigned char)*c < 0x20 ? snprintf(out + n, cap - n, "\\u%04x", (unsigned)(unsigned char)*c)
+                      : (*c == '"' || *c == '\\') ? snprintf(out + n, cap - n, "\\%c", *c) : snprintf(out + n, cap - n, "%c", *c);
+                ok = w > 0 && (size_t)w < cap - n;
+                n += ok ? (size_t)w : 0;
+            }
+            ok = ok && (size_t)snprintf(out + n, cap - n, "\"") < cap - n;
+        }
+        mxFree(s);
+        return ok;
+    }
+    if (mxIsEmpty(a)) return (size_t)snprintf(out + n, cap - n, "null") < cap - n;
+    if (mxGetNumberOfElements(a) != 1) return false;
+    if (mxIsLogical(a)) return (size_t)snprintf(out + n, cap - n, "%s", mxIsLogicalScalarTrue(a) ? "true" : "false") < cap - n;
+    if (mxIsNumeric(a) && !mxIsComplex(a)) {
+        double d = mxGetScalar(a);
+        return isfinite(d) && (size_t)snprintf(out + n, cap - n, "%.17g", d) < cap - n;
+    }
+    if (mxIsStruct(a) && top) {
+        int nf = mxGetNumberOfFields(a);
+        if ((size_t)snprintf(out + n, cap - n, "{") >= cap - n) return false;
+        for (k = 0; k < nf; k++) {
+            const mxArray* f = mxGetFieldByNumber(a, 0, k);
+            n = strlen(out);
+            if (!f || (size_t)snprintf(out + n, cap - n, "%s\"%s\": ", k ? ", " : "", mxGetFieldNameByNumber(a, k)) >= cap - n ||
+                mxIsStruct(f) || !rm_json(f, out, cap, false))
+                return false;
+        }
+        n = strlen(out);
+        return (size_t)snprintf(out + n, cap - n, "}") < cap - n;
+    }
+    return false;
 }
 
 static mxArray* rm_d(double v) { return mxCreateDoubleScalar(v); }
@@ -376,6 +427,17 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
     if (strcmp(cmd, "remove") == 0) {
         pm_nargs(nrhs, 3, "removed = ysp_rigfile('remove', p, role)");
         plhs[0] = mxCreateLogicalScalar(yrig_remove(p, pm_string(prhs[2], "role")));
+        return;
+    }
+    if (strcmp(cmd, "set_option") == 0) {
+        static char v[4096];
+        pm_nargs(nrhs, 5, "ysp_rigfile('set_option', p, role, name, value)");
+        v[0] = '\0';
+        if (!rm_json(prhs[4], v, sizeof v, true))
+            pm_err("arg", "set_option: value is a string (JSON, a bare word a string), [], a logical or real scalar, "
+                          "or a scalar struct of those, below 4096 bytes as JSON");
+        rc = yrig_set_option(p, pm_string(prhs[2], "role"), pm_string(prhs[3], "name"), v, err, sizeof err);
+        if (rc != YRIG_OK) rm_fail(rc, err);
         return;
     }
     if (strcmp(cmd, "set_view") == 0) {

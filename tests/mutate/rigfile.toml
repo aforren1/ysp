@@ -1321,3 +1321,88 @@ test = "rig"
 why = "A rebinding to another phone would check the old unit's serial."
 find = '''    memcpy(r->eye.serial, serial, sizeof serial);'''
 replace = ''''''
+
+[[mutant]]
+id = "rig-152"
+name = "a refused option copied back"
+test = "rig"
+why = "A setter would hold a value the next load refuses, and the save would fail later, far from the call."
+find = '''    if (rc == YRIG_OK) {
+        /* the options only:'''
+replace = '''    if (1) {
+        /* the options only:'''
+
+[[mutant]]
+id = "rig-153"
+name = "the whole role copied back"
+test = "rig"
+why = "A key edited in memory would get its host re-derived, and yrig_eye_desc() would stop seeing the edit."
+find = '''        r->baud = nr->baud;'''
+replace = '''        *r = *nr;
+        r->baud = nr->baud;'''
+
+[[mutant]]
+id = "rig-154"
+name = "null keeps the option"
+test = "rig"
+why = "An option could be set but never removed, short of an edit of the file."
+find = '''        else if (opt)
+            for (k = 0; k < opt->n; k++)'''
+replace = '''        else if (0)
+            for (k = 0; k < opt->n; k++)'''
+
+[[mutant]]
+id = "rig-155"
+name = "broken JSON taken as a string"
+test = "rig"
+why = "A typo in a din object would be refused as the wrong type, with no hint that the JSON was broken."
+find = '''            if (!strchr("{[\"", value[strspn(value, " \t\r\n")]) || !value[strspn(value, " \t\r\n")])'''
+replace = '''            if (1)'''
+
+[[mutant]]
+id = "rig-156"
+name = "a position in a tree with no text"
+test = "rig"
+why = "A setter's message would point at a line and column of text that the user never saw."
+find = '''    if (at && r->text) {'''
+replace = '''    if (at) {'''
+
+[[mutant]]
+id = "rig-157"
+name = "an unknown option's position with no text"
+test = "rig"
+why = "The same, for an unknown option name."
+find = '''        if (!ok && !r->text) return yrig__err(r->err, r->cap, YRIG_ERR_FORMAT, "%s: %s: unknown key \"%.40s\"", r->what, field, m->key);'''
+replace = ''''''
+
+[[mutant]]
+id = "rig-158"
+name = "dpx options not copied back"
+test = "rig"
+why = "A dpx setter would report success and change nothing."
+find = '''        r->dpx = nr->dpx;'''
+replace = ''''''
+
+[[mutant]]
+id = "rig-159"
+name = "tcp not copied back"
+test = "rig"
+why = "The Neon's transport would stay what the file said."
+find = '''        r->eye.tcp = nr->eye.tcp;'''
+replace = ''''''
+
+[[mutant]]
+id = "rig-160"
+name = "any option name"
+test = "rig"
+why = "A bad name is the caller's argument error, not a refused file; the CLI exits 2 for it."
+find = '''    if (!yrig__name_ok(name, 31, false)) return'''
+replace = '''    if (0) return'''
+
+[[mutant]]
+id = "rig-161"
+name = "no such role is an argument error"
+test = "rig"
+why = "The bindings raise Missing (ysp_rigfile:missing) for a role that is not there, as desc() does."
+find = '''    if (!(r = yrig_find(p, role))) return yrig__err(err, cap, YRIG_ERR_MISSING,'''
+replace = '''    if (!(r = yrig_find(p, role))) return yrig__err(err, cap, YRIG_ERR_ARG,'''

@@ -430,6 +430,32 @@ static PyObject* Profile_set_signal(PyObject* self, PyObject* args, PyObject* kw
     Py_RETURN_NONE;
 }
 
+/* value through json.dumps(): the reader takes the JSON text as a file's,
+ * so the option has one set of checks and messages. */
+static PyObject* Profile_set_option(PyObject* self, PyObject* args) {
+    const char *role, *name, *text;
+    PyObject *value, *json, *dumped;
+    char err[512];
+    int rc;
+    yrig_profile* p = rg_prof(self);
+    if (!p || !PyArg_ParseTuple(args, "ssO", &role, &name, &value)) return NULL;
+    json = PyImport_ImportModule("json");
+    if (!json) return NULL;
+    dumped = PyObject_CallMethod(json, "dumps", "O", value);
+    Py_DECREF(json);
+    if (!dumped) return NULL;
+    text = PyUnicode_AsUTF8AndSize(dumped, NULL);
+    if (!text) { Py_DECREF(dumped); return NULL; }
+    rc = yrig_set_option(p, role, name, text, err, sizeof err);
+    Py_DECREF(dumped);
+    if (rc == YRIG_OK) Py_RETURN_NONE;
+    if (rc == YRIG_ERR_FORMAT || rc == YRIG_ERR_ARG) {
+        PyErr_Format(PyExc_ValueError, "set_option: %s", err);
+        return NULL;
+    }
+    return rg_fail(rc, err);
+}
+
 static PyObject* Profile_remove_signal(PyObject* self, PyObject* args) {
     const char* role;
     yrig_profile* p = rg_prof(self);
@@ -647,6 +673,11 @@ static PyMethodDef Profile_methods[] = {
       "set_signal(role, units, per_count, device='any', bounds=None, late_s=None): a raw mouse adapter for the signal "
       "role (added when new). per_count is a number or (x, y); bounds {'lo': (x, y), 'hi': (x, y)}. Raises "
       "ValueError, and changes nothing, for a value the file refuses (0, a range, 'any' beside another mouse)." },
+    { "set_option", Profile_set_option, METH_VARARGS,
+      "set_option(role, name, value): one option of the role, value as in the file: set_option('eye', 'clock', "
+      "'sdk'), set_option('io', 'din', {'box': 31, 'sync': 256, 'active_low': 31}); None removes it. Raises "
+      "ValueError with the reader's message, and changes nothing, for a value the file refuses (another family's "
+      "option, a range); Missing for no such role." },
     { "remove_signal", Profile_remove_signal, METH_VARARGS, "remove_signal(role) -> bool." },
     { "units_factor", Profile_units_factor, METH_VARARGS,
       "units_factor(from_units, to_units) -> float: 1 for the same units, through view for two display units, "

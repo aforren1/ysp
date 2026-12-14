@@ -20,8 +20,15 @@
  *       the keys of the streams. FAMILY eyelink, pupil_neon or pupil_core
  *       binds ROLE to an eye tracker (ysp/eye.h; KEY eyelink:IPV4 or
  *       pupil_neon:HOST:PORT), dpx to a VPixx device (ysp/dpx.h; KEY dpx:
- *       or dpx:SERIAL). Their options (rigfile.h, OTHER HEADERS' FAMILIES)
- *       are edits of the file; a binding to another family drops them.
+ *       or dpx:SERIAL). A binding to another family drops the options it
+ *       refuses.
+ *   rigfile_profile --option ROLE NAME VALUE [--rig NAME | --file PATH] [--dir DIR]
+ *       Sets option NAME of ROLE (ysp/rigfile.h v0.7.0, yrig_set_option()):
+ *       for example clock sdk, max_width_s 0.002 or tcp true on an eye
+ *       tracker; model VIEWPixx, pixel_mode rgb, rear true, debounce true
+ *       or din '{"box": 31, "sync": 256, "active_low": 31}' on a dpx role;
+ *       baud 115200 on a serial box. VALUE is JSON, a bare word a string;
+ *       null removes the option. The load's checks refuse a value (1).
  *   rigfile_profile --view DISTANCE_MM WIDTH_MM WIDTH_PX [--rig NAME | --file PATH] [--dir DIR]
  *       Sets the viewing geometry (ysp/rigfile.h v0.5.0, VIEWING
  *       GEOMETRY): the eye to the screen's center, the lit image's width,
@@ -63,6 +70,7 @@ static void usage(void) {
                     "       rigfile_profile --list [--dir DIR]\n"
                     "       rigfile_profile --new RIGNAME [--rig NAME | --file PATH] [--dir DIR]\n"
                     "       rigfile_profile --bind ROLE FAMILY KEY [--rig NAME | --file PATH] [--dir DIR]\n"
+                    "       rigfile_profile --option ROLE NAME VALUE [--rig NAME | --file PATH] [--dir DIR]\n"
                     "       rigfile_profile --view DISTANCE_MM WIDTH_MM WIDTH_PX [--rig NAME | --file PATH] [--dir DIR]\n"
                     "       rigfile_profile --signal ROLE UNITS PER_COUNT DEVICE [--rig NAME | --file PATH] [--dir DIR]\n"
                     "       rigfile_profile --unsignal ROLE [--rig NAME | --file PATH] [--dir DIR]\n");
@@ -200,6 +208,7 @@ int main(int argc, char** argv) {
     const char* new_rig = NULL;
     const char* bind[3] = { NULL, NULL, NULL };
     const char* view[3] = { NULL, NULL, NULL };
+    const char* opt[3] = { NULL, NULL, NULL };
     const char* sig[4] = { NULL, NULL, NULL, NULL };
     const char* unsig = NULL;
     int changes, i, do_list = 0, canonical = 0, rc;
@@ -214,6 +223,7 @@ int main(int argc, char** argv) {
         else if (strcmp(a, "--canonical") == 0) canonical = 1;
         else if (strcmp(a, "--new") == 0 && v) { new_rig = v; i++; }
         else if (strcmp(a, "--bind") == 0 && i + 3 < argc) { bind[0] = argv[i + 1]; bind[1] = argv[i + 2]; bind[2] = argv[i + 3]; i += 3; }
+        else if (strcmp(a, "--option") == 0 && i + 3 < argc) { opt[0] = argv[i + 1]; opt[1] = argv[i + 2]; opt[2] = argv[i + 3]; i += 3; }
         else if (strcmp(a, "--view") == 0 && i + 3 < argc) { view[0] = argv[i + 1]; view[1] = argv[i + 2]; view[2] = argv[i + 3]; i += 3; }
         else if (strcmp(a, "--signal") == 0 && i + 4 < argc) {
             sig[0] = argv[i + 1]; sig[1] = argv[i + 2]; sig[2] = argv[i + 3]; sig[3] = argv[i + 4];
@@ -222,7 +232,7 @@ int main(int argc, char** argv) {
         else if (strcmp(a, "--unsignal") == 0 && v) { unsig = v; i++; }
         else { usage(); return 2; }
     }
-    changes = (bind[0] != NULL) + (view[0] != NULL) + (sig[0] != NULL) + (unsig != NULL);
+    changes = (bind[0] != NULL) + (opt[0] != NULL) + (view[0] != NULL) + (sig[0] != NULL) + (unsig != NULL);
     if ((name && file) || (new_rig && changes) || changes > 1 || (do_list && (file || new_rig || changes))) {
         usage();
         return 2;
@@ -266,6 +276,13 @@ int main(int argc, char** argv) {
                     "an eyelink key a dotted IPv4 address, a pupil_neon or pupil_core key a host and port "
                     "(IPv6 for pupil_core only), a dpx key at most 79 bytes");
             return 2;
+        }
+    }
+    if (opt[0]) {
+        rc = yrig_set_option(&g_p, opt[0], opt[1], opt[2], err, sizeof err);
+        if (rc != YRIG_OK) {
+            fprintf(stderr, "rigfile_profile: --option: %s\n", err);
+            return rc == YRIG_ERR_ARG ? 2 : 1;
         }
     }
     if (view[0]) {

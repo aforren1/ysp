@@ -304,8 +304,16 @@
  *   yrig_bind() sets a role's family and key (a binder by activity, the
  *   designer's Run view), clears its latency and bounds, which belonged to
  *   the old device, and clears the options the new family refuses;
- *   yrig_save() writes it. yrig_family_name() and yrig_family_id() map a
- *   family between its number and its name, for every family above.
+ *   yrig_save() writes it. yrig_set_option(p, role, name, value, err,
+ *   cap) sets one option of a role (the options above and in OTHER
+ *   HEADERS' FAMILIES): value is JSON text, a bare word is a string
+ *   ("sdk"), null removes the option. It puts the role through the
+ *   reader, so a refused value gets the load's message (no line and
+ *   column) and changes nothing; it returns YRIG_ERR_MISSING for no such
+ *   role, YRIG_ERR_ARG for a name not 1 to 31 of A-Z a-z 0-9 _ -, and
+ *   YRIG_ERR_FORMAT for a refused value. yrig_family_name() and
+ *   yrig_family_id() map a family between its number and its name, for
+ *   every family above.
  *
  *   ---------------------------------------------------------------------
  *   GLUE (v0.7.0)
@@ -351,7 +359,8 @@
  *          fills their descs (yrig_eye_desc(), yrig_dpx_desc(),
  *          yrig_dpx_setup(), yrig_eye_check(): a Neon key's optional
  *          serial against yeye_info.serial, ysp/eye.h v0.2.0).
- *          yrig_family_name(), yrig_family_id(), yrig_eye_key().
+ *          yrig_family_name(), yrig_family_id(), yrig_eye_key(),
+ *          yrig_set_option().
  *          yrig_role grows (eye, dpx). A profile without these families
  *          writes and hashes as in v0.6.0; a v0.6.0 reader refuses them
  *          (an unknown family, an unknown option).
@@ -657,6 +666,10 @@ YRIG_API yrig_role* yrig_add(yrig_profile* p, const char* role);
 YRIG_API bool yrig_remove(yrig_profile* p, const char* role);
 /* Binds role to a device: family, key; clears its latency and bounds. */
 YRIG_API int  yrig_bind(yrig_profile* p, const char* role, int family, const char* key);
+/* Sets option name of role to value, JSON text ("sdk" may go unquoted;
+ * null removes the option), with the reader's checks and messages; a
+ * refused value changes nothing (v0.7.0). */
+YRIG_API int  yrig_set_option(yrig_profile* p, const char* role, const char* name, const char* value, char* err, size_t cap);
 /* Pixels per degree of visual angle at the screen's center, from view;
  * 0 when the profile has none (VIEWING GEOMETRY). */
 YRIG_API double yrig_ppd(const yrig_profile* p);
@@ -1420,7 +1433,7 @@ static int yrig__bad(yrig__rd* r, const yjs_value* at, const char* field, const 
     va_start(ap, fmt);
     vsnprintf(msg, sizeof msg, fmt, ap);
     va_end(ap);
-    if (at) {
+    if (at && r->text) {   /* no text: a tree built in memory (yrig_set_option()) */
         uint32_t line, col;
         yjs_line_col(r->text, r->n, at->pos, &line, &col);
         return yrig__err(r->err, r->cap, YRIG_ERR_FORMAT, "%s: %s: %s (line %u, column %u)", r->what, field, msg, (unsigned)line,
@@ -1438,6 +1451,7 @@ static int yrig__keys(yrig__rd* r, const yjs_value* o, const char* field, const 
         bool ok = false;
         for (k = 0; allowed[k]; k++)
             if (strlen(allowed[k]) == m->key_len && memcmp(allowed[k], m->key, m->key_len) == 0) ok = true;
+        if (!ok && !r->text) return yrig__err(r->err, r->cap, YRIG_ERR_FORMAT, "%s: %s: unknown key \"%.40s\"", r->what, field, m->key);
         if (!ok) {
             uint32_t line, col;
             yjs_line_col(r->text, r->n, m->key_pos, &line, &col);
@@ -2491,6 +2505,83 @@ YRIG_API int yrig_bind(yrig_profile* p, const char* role, int family, const char
     memset(&r->latency, 0, sizeof r->latency);   /* measured on the old device */
     memset(&r->bounds, 0, sizeof r->bounds);
     return YRIG_OK;
+}
+
+YRIG_API int yrig_set_option(yrig_profile* p, const char* role, const char* name, const char* value, char* err, size_t cap) {
+    yjs_arena a;
+    yjs_value *root, *ro, *opt, *v = NULL;
+    yjs_error je;
+    yjs_opts jo;
+    yrig__rd rd;
+    yrig_role* r;
+    yrig_role* nr;
+    yjs_member m;
+    size_t k;
+    int rc;
+    if (!p || !role || !name || !value) return yrig__err(err, cap, YRIG_ERR_ARG, "yrig_set_option: NULL");
+    if (err && cap) err[0] = '\0';
+    if (!(r = yrig_find(p, role))) return yrig__err(err, cap, YRIG_ERR_MISSING, "the profile has no role \"%.40s\"", role);
+    if (!yrig__name_ok(name, 31, false)) return yrig__err(err, cap, YRIG_ERR_ARG, "\"%.40s\" is not an option name", name);
+    nr = (yrig_role*)malloc(sizeof *nr);
+    if (!nr) return yrig__err(err, cap, YRIG_ERR_IO, "out of memory");
+    yjs_arena_init_heap(&a, (size_t)16 << 20);
+    /* the reader's own checks on the role as it would be written, so a
+     * setter cannot hold a value the next load refuses */
+    root = yrig__json(&a, p);
+    ro = root ? yjs_get(yjs_get(root, "roles"), role) : NULL;
+    rc = ro ? YRIG_OK : yrig__err(err, cap, YRIG_ERR_FORMAT, "the profile has a value its format cannot hold");
+    if (rc == YRIG_OK) {
+        memset(&jo, 0, sizeof jo);
+        jo.max_depth = 4;
+        if (yjs_parse(&a, value, strlen(value), &jo, &v, &je) != YJS_OK) {
+            v = NULL;
+            /* a bare word is the string itself; broken JSON is refused */
+            if (!strchr("{[\"", value[strspn(value, " \t\r\n")]) || !value[strspn(value, " \t\r\n")])
+                v = yjs_new_stringz(&a, value);
+            else rc = yrig__err(err, cap, YRIG_ERR_FORMAT, "roles.%s.options.%s: column %u: %s", r->name, name, (unsigned)je.column, je.msg);
+        }
+    }
+    if (rc == YRIG_OK) {
+        opt = yjs_get(ro, "options");
+        if (!opt && v && v->type != YJS_NULL && ((opt = yjs_new(&a, YJS_OBJECT)) == NULL || yjs_set(&a, ro, "options", opt) != YJS_OK)) opt = NULL;
+        if (!v || (!opt && v->type != YJS_NULL)) rc = yrig__err(err, cap, YRIG_ERR_IO, "out of memory");
+        else if (v->type != YJS_NULL) rc = yjs_set(&a, opt, name, v) == YJS_OK ? YRIG_OK : yrig__err(err, cap, YRIG_ERR_IO, "out of memory");
+        else if (opt)
+            for (k = 0; k < opt->n; k++)
+                if (strcmp(opt->u.members[k].key, name) == 0) {
+                    memmove(&opt->u.members[k], &opt->u.members[k + 1], (opt->n - k - 1) * sizeof(yjs_member));
+                    opt->n--;
+                    break;
+                }
+    }
+    if (rc == YRIG_OK) {
+        memset(&rd, 0, sizeof rd);
+        rd.what = "the profile in memory";
+        rd.err = err;
+        rd.cap = cap;
+        memset(&m, 0, sizeof m);
+        m.key = r->name;
+        m.key_len = (uint32_t)strlen(r->name);
+        m.value = ro;
+        memset(nr, 0, sizeof *nr);
+        rc = yrig__role(&rd, &m, nr);
+    }
+    yjs_arena_free(&a);
+    if (rc == YRIG_OK) {
+        /* the options only: the key, family and loopbacks stay as they
+         * are, so an edited key still meets yrig_eye_desc()'s check */
+        r->baud = nr->baud;
+        r->latched = nr->latched;
+        r->ftdi_latency_ns = nr->ftdi_latency_ns;
+        r->n_buttons = nr->n_buttons;
+        memcpy(r->buttons, nr->buttons, sizeof r->buttons);
+        r->eye.clock = nr->eye.clock;
+        r->eye.max_width_ns = nr->eye.max_width_ns;
+        r->eye.tcp = nr->eye.tcp;
+        r->dpx = nr->dpx;
+    }
+    free(nr);
+    return rc;
 }
 
 YRIG_API double yrig_ppd(const yrig_profile* p) {

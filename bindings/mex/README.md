@@ -632,6 +632,7 @@ and loop.
 | `'source', p, role_or_info` | struct | The tier rule by role name, or for `ysp_device('info', h)` |
 | `'text', p`, `'hash', p` | string | The canonical JSON and its SHA-256 |
 | `'bind', p, role, family, key`, `'remove', p, role`, `'set_view', p, dist_mm, width_mm, width_px`, `'clear_view', p` | none, logical | Changes in memory. `family` is a name (a ysp/box.h family, `lsl`, `eyelink`, `pupil_neon`, `pupil_core`, `dpx`) or a number |
+| `'set_option', p, role, name, value` | none | One option of the role (1.2.0). A char value is JSON text, a bare word a string (`'sdk'`, `'{"16": "blue"}'`); `[]` removes the option; a logical, a real scalar or a scalar struct of those (`struct('box', 255, 'sync', 256, 'active_low', 0)`) is converted. A value the file refuses raises `:format` with the reader's message and changes nothing; no such role `:missing` |
 | `'save', p [, name]`, `'save_file', p, path`, `'close', p` | none | |
 | `'dir'`, `'path' [, name]`, `'check_name', c`, `'version'` | string | |
 

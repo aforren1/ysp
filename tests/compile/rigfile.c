@@ -39,6 +39,7 @@ typedef struct rigfile_api {
     yrig_role* (*add)(yrig_profile*, const char*);
     bool (*remove)(yrig_profile*, const char*);
     int  (*bind)(yrig_profile*, const char*, int, const char*);
+    int  (*set_option)(yrig_profile*, const char*, const char*, const char*, char*, size_t);
     int  (*store_loopback)(const char*, const void*, size_t, char[65], char*, size_t);
     int  (*read_latency)(const char*, size_t, yrig_loopback*, char*, size_t);
     int  (*read_loopback)(const char*, size_t, yrig_loopback*, char*, size_t);
@@ -70,7 +71,7 @@ static const rigfile_api g_api = {
     yrig_version, yrig_check_name, yrig_family_name, yrig_family_id, yrig_eye_key, yrig_dir, yrig_path, yrig_load,
     yrig_load_file,
     yrig_parse, yrig_save, yrig_save_file, yrig_init, yrig_write, yrig_hash,
-    yrig_find, yrig_add, yrig_remove, yrig_bind, yrig_store_loopback,
+    yrig_find, yrig_add, yrig_remove, yrig_bind, yrig_set_option, yrig_store_loopback,
     yrig_read_latency, yrig_read_loopback, yrig_sha256, yrig_desc, yrig_open_device, yrig_source,
     yrig_source_role, yrig_ppd, yrig_find_signal, yrig_add_signal, yrig_remove_signal, yrig_units_factor,
     yrig_units_name, yrig_adapter_name
@@ -96,7 +97,9 @@ int main(void) {
         memset(&x, 0, sizeof x);
         if (g_api.bind(&g_prof, "eye", g_api.family_id("pupil_core"), "pupil_core:127.0.0.1:50020") != YRIG_OK ||
             g_api.bind(&g_prof, "vpixx", YRIG_FAMILY_DPX, "dpx:") != YRIG_OK || strcmp(g_api.family_name(YRIG_FAMILY_DPX), "dpx") != 0 ||
-            !g_api.eye_key(YRIG_FAMILY_PUPIL_NEON, "pupil_neon:10.0.0.2:8080/M1", NULL, NULL, NULL))
+            !g_api.eye_key(YRIG_FAMILY_PUPIL_NEON, "pupil_neon:10.0.0.2:8080/M1", NULL, NULL, NULL) ||
+            g_api.set_option(&g_prof, "vpixx", "pixel_mode", "gb", err, sizeof err) != YRIG_OK ||
+            g_api.set_option(&g_prof, "eye", "clock", "sdk", err, sizeof err) != YRIG_ERR_FORMAT)
             return 8;
         if (g_glue.eye_desc(&g_prof, "eye", &e, err, sizeof err) != YRIG_OK || e.backend != YEYE_BACKEND_PUPIL_CORE || e.port != 50020 ||
             g_glue.dpx_desc(&g_prof, "vpixx", &x, err, sizeof err) != YRIG_OK || strcmp(x.key, "dpx:") != 0 ||

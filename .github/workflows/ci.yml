@@ -222,6 +222,22 @@ jobs:
           expect 0 "$bin/rigfile_profile" --dir "$rig" --rig eye --bind io dpx dpx:
           expect 2 "$bin/rigfile_profile" --dir "$rig" --rig eye --bind core pupil_core pupil_core:localhost
           expect 2 "$bin/rigfile_profile" --dir "$rig" --rig eye --bind io2 line dpx:
+          # Their options (yrig_set_option()): an option of another family, a
+          # din whose box and sync share a bit and no such role are refused
+          # by the load's checks (1); a malformed option name at the
+          # arguments (2).
+          expect 0 "$bin/rigfile_profile" --dir "$rig" --rig eye --option gaze clock sdk
+          expect 0 "$bin/rigfile_profile" --dir "$rig" --rig eye --option gaze max_width_s 0.002
+          expect 0 "$bin/rigfile_profile" --dir "$rig" --rig eye --option neon tcp true
+          expect 0 "$bin/rigfile_profile" --dir "$rig" --rig eye --option io model VIEWPixx
+          expect 0 "$bin/rigfile_profile" --dir "$rig" --rig eye --option io din '{"box": 31, "sync": 256, "active_low": 31}'
+          expect 0 "$bin/rigfile_profile" --dir "$rig" --rig eye --option io pixel_mode rgb
+          expect 0 "$bin/rigfile_profile" --dir "$rig" --rig eye --option io rear true
+          expect 0 "$bin/rigfile_profile" --dir "$rig" --rig eye --option io rear null
+          expect 1 "$bin/rigfile_profile" --dir "$rig" --rig eye --option neon clock sdk
+          expect 1 "$bin/rigfile_profile" --dir "$rig" --rig eye --option io din '{"box": 3, "sync": 2, "active_low": 0}'
+          expect 1 "$bin/rigfile_profile" --dir "$rig" --rig eye --option nope tcp true
+          expect 2 "$bin/rigfile_profile" --dir "$rig" --rig eye --option io "pixel mode" rgb
           expect 0 "$bin/rigfile_profile" --dir "$rig" --rig eye
           # Signal adapters (ysp/rigfile.h v0.6.0), in a profile of their own:
           # two click-bound mice; "any" beside them refused at the save (1);

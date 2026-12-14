@@ -52,6 +52,7 @@ A build outside the repository (an sdist, cibuildwheel) needs copies of
 | `.text`, `.hash` | The canonical JSON and its SHA-256 |
 | `.bind(role, family, key)`, `.remove(role)`, `.set_view(distance_mm, width_mm, width_px)`, `.clear_view()` | Changes in memory; a new binding drops the role's latency and bounds |
 | `.set_signal(role, units, per_count, device='any', bounds=None, late_s=None)`, `.remove_signal(role)` | A raw mouse adapter for a signal role, in memory. A value the file refuses raises `ValueError` with the reader's message and changes nothing |
+| `.set_option(role, name, value)` | One option of the role (0.7.0), the value as in the file: `set_option("gaze", "clock", "sdk")`, `set_option("io", "din", {"box": 255, "sync": 256, "active_low": 0})`; `None` removes it. A value the file refuses raises `ValueError` with the reader's message and changes nothing; no such role raises `Missing` |
 | `.save(name=None)`, `.save_file(path)` | Write it (the user's folder through a temporary file, or a path) |
 | `check_name(check)`, `CHECK_*`, `ERR_*`, `TIER_*`, `FAMILY_LSL`, `FAMILY_EYELINK`, `FAMILY_PUPIL_NEON`, `FAMILY_PUPIL_CORE`, `FAMILY_DPX`, `FORMAT` | Names and constants |
 | `Error`, `Missing`, `Folder` | Exceptions; `args == (message, ERR_*)` |

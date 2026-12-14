@@ -2504,6 +2504,126 @@ static void check_glue(void) {
     printf("  the glue for ysp/eye.h and ysp/dpx.h (v0.7.0): ok\n");
 }
 
+/* yrig_set_option(): the reader's checks and messages on one option, no
+ * change when refused, and only the options copied back. */
+static yrig_profile g_so;
+#define SO_OK(role, name, value) CHECK_I(yrig_set_option(&g_q, role, name, value, g_err, sizeof g_err), YRIG_OK)
+#define SO_REFUSE(role, name, value, code, says) so_refuse(__LINE__, role, name, value, code, says)
+static void so_refuse(int line, const char* role, const char* name, const char* value, int code, const char* says) {
+    int rc;
+    g_so = g_q;
+    g_err[0] = '\0';
+    rc = yrig_set_option(&g_q, role, name, value, g_err, sizeof g_err);
+    g_checks += 3;
+    if (rc != code) { g_failures++; fprintf(stderr, "rigfile_test.c:%d: set_option %s %s %s: rc %d, want %d (%s)\n", line, role, name, value, rc, code, g_err); }
+    if (!strstr(g_err, says) || strstr(g_err, "(line ")) {
+        g_failures++;
+        fprintf(stderr, "rigfile_test.c:%d: set_option %s %s %s: \"%s\" lacks \"%s\" or has a line\n", line, role, name, value, g_err, says);
+    }
+    if (memcmp(&g_so, &g_q, sizeof g_q) != 0) { g_failures++; fprintf(stderr, "rigfile_test.c:%d: a refused set_option changed the profile\n", line); }
+}
+
+static void check_set_option(void) {
+    char h0[65], h1[65];
+    static char t[8192];
+    size_t n;
+    yrig_role* r;
+    CHECK_I(yrig_parse(&g_q, EYEDPX, strlen(EYEDPX), NULL, g_err, sizeof g_err), YRIG_OK);
+    CHECK_I(yrig_hash(&g_q, h0), YRIG_OK);
+
+    /* eyelink: a bare word, a quoted string, back to the same hash */
+    r = ROLE(&g_q, "eye");
+    SO_OK("eye", "clock", "bracket");
+    CHECK_I(r->eye.clock, YRIG_CLOCK_BRACKET);
+    SO_OK("eye", "clock", " \"sdk\" ");
+    CHECK_I(r->eye.clock, YRIG_CLOCK_SDK);
+    SO_REFUSE("eye", "clock", "fast", YRIG_ERR_FORMAT, "the profile in memory: roles.eye.options.clock: must be \"bracket\" or \"sdk\"");
+    SO_REFUSE("eye", "clock", "\"sdk", YRIG_ERR_FORMAT, "roles.eye.options.clock: column");
+    SO_REFUSE("eye", "tcp", "true", YRIG_ERR_FORMAT, "roles.eye.options.tcp: family eyelink has no tcp");
+    SO_REFUSE("eye", "max_width_s", "2", YRIG_ERR_FORMAT, "roles.eye.options.max_width_s");
+    SO_OK("eye", "max_width_s", "null");
+    CHECK_I(r->eye.max_width_ns, -1);
+    SO_OK("eye", "max_width_s", "null");   /* not there: nothing to remove */
+    SO_OK("eye", "max_width_s", "0.002");
+    CHECK_I(r->eye.max_width_ns, 2000000);
+    CHECK_I(yrig_hash(&g_q, h1), YRIG_OK);
+    CHECK_S(h1, h0);
+
+    /* pupil_neon and pupil_core; the first option of a role with none */
+    r = ROLE(&g_q, "neon");
+    SO_OK("neon", "tcp", "false");
+    CHECK(!r->eye.tcp);
+    SO_REFUSE("neon", "tcp", "yes", YRIG_ERR_FORMAT, "roles.neon.options.tcp: must be true or false");
+    SO_REFUSE("neon", "clock", "sdk", YRIG_ERR_FORMAT, "family pupil_neon has no clock");
+    SO_OK("neon", "tcp", "true");
+    r = ROLE(&g_q, "core");
+    SO_OK("core", "max_width_s", "0.01");
+    CHECK_I(r->eye.max_width_ns, 10000000);
+    SO_OK("core", "max_width_s", "null");
+    CHECK_I(r->eye.max_width_ns, -1);
+    SO_OK("core", "tcp", "null");
+    CHECK_I(yrig_hash(&g_q, h1), YRIG_OK);
+    CHECK_S(h1, h0);
+
+    /* dpx: each option, and the reader's cross-checks */
+    r = ROLE(&g_q, "vpixx");
+    SO_OK("vpixx", "model", "PROPixx controller");
+    CHECK_S(r->dpx.model, "PROPixx controller");
+    SO_REFUSE("vpixx", "model", "PROPixx", YRIG_ERR_FORMAT, "roles.vpixx.options.model: must be DATAPixx");
+    SO_OK("vpixx", "model", "null");
+    CHECK_S(r->dpx.model, "");
+    SO_OK("vpixx", "din", "{\"box\": 1, \"sync\": 2, \"active_low\": 0}");
+    CHECK(r->dpx.din_set && r->dpx.box_bits == 1 && r->dpx.sync_bits == 2 && r->dpx.active_low == 0);
+    SO_REFUSE("vpixx", "din", "{\"box\": 3, \"sync\": 2, \"active_low\": 0}", YRIG_ERR_FORMAT, "roles.vpixx.options.din: box and sync share a bit");
+    SO_REFUSE("vpixx", "din", "{\"box\": 1, \"sync\": 2}", YRIG_ERR_FORMAT, "roles.vpixx.options.din.active_low");
+    SO_REFUSE("vpixx", "din", "{\"box\": 1", YRIG_ERR_FORMAT, "roles.vpixx.options.din: column");
+    SO_REFUSE("vpixx", "din", "{\"box\": 1, \"sync\": 2, \"active_low\": 0, \"x\": 1}", YRIG_ERR_FORMAT, "unknown key \"x\"");
+    SO_OK("vpixx", "pixel_mode", "b");
+    CHECK_I(r->dpx.pixel_mode, YRIG_PIXEL_B);
+    SO_REFUSE("vpixx", "pixel_mode", "rg", YRIG_ERR_FORMAT, "roles.vpixx.options.pixel_mode: must be \"off\"");
+    SO_OK("vpixx", "rear", "false");
+    SO_OK("vpixx", "ceiling", "null");
+    SO_OK("vpixx", "debounce", "false");
+    CHECK(!r->dpx.rear && !r->dpx.ceiling && !r->dpx.debounce);
+    SO_REFUSE("vpixx", "rear", "1", YRIG_ERR_FORMAT, "roles.vpixx.options.rear: must be true or false");
+    SO_OK("vpixx", "buttons", "{\"16\": \"blue\"}");
+    CHECK(r->n_buttons == 1 && strcmp(r->buttons[0].code, "16") == 0 && strcmp(r->buttons[0].name, "blue") == 0);
+    SO_REFUSE("vpixx", "buttons", "{\"17\": \"x\"}", YRIG_ERR_FORMAT, "a dpx button code is a DIN bit + 1, 1 to 16");
+    SO_REFUSE("vpixx", "baud", "9600", YRIG_ERR_FORMAT, "family dpx has no baud");
+    SO_REFUSE("vpixx", "colour", "red", YRIG_ERR_FORMAT, "roles.vpixx.options: unknown key \"colour\"");
+    /* what the setters left reads back the same */
+    n = yrig_write(&g_q, t, sizeof t);
+    CHECK(n > 0 && n < sizeof t);
+    CHECK_I(yrig_parse(&g_so, t, n, NULL, g_err, sizeof g_err), YRIG_OK);
+    r = ROLE(&g_so, "vpixx");
+    CHECK(r->dpx.pixel_mode == YRIG_PIXEL_B && r->dpx.din_set && r->dpx.sync_bits == 2 && r->n_buttons == 1 && !r->dpx.model[0]);
+
+    /* the arguments */
+    SO_REFUSE("nope", "tcp", "true", YRIG_ERR_MISSING, "no role \"nope\"");
+    SO_REFUSE("neon", "a b", "true", YRIG_ERR_ARG, "is not an option name");
+    SO_REFUSE("neon", "", "true", YRIG_ERR_ARG, "is not an option name");
+    CHECK_I(yrig_set_option(NULL, "neon", "tcp", "true", g_err, sizeof g_err), YRIG_ERR_ARG);
+    CHECK_I(yrig_set_option(&g_q, "neon", "tcp", NULL, NULL, 0), YRIG_ERR_ARG);
+    CHECK_I(yrig_set_option(&g_q, "neon", "tcp", "maybe", NULL, 0), YRIG_ERR_FORMAT);
+
+    /* a key edited in memory stays edited: yrig_eye_desc() still sees it */
+    r = ROLE(&g_q, "neon");
+    strcpy(r->key, "pupil_neon:other.lab:8080");
+    SO_OK("neon", "tcp", "false");
+    CHECK_S(r->eye.host, "neon-phone.lab");
+    CHECK_S(r->key, "pupil_neon:other.lab:8080");
+
+    /* the ysp/box.h families' options too */
+    CHECK_I(yrig_bind(&g_q, "resp", YBOX_XID, "serial:0403:6001:FT4ABC12:"), YRIG_OK);
+    SO_OK("resp", "baud", "115200");
+    CHECK_I(ROLE(&g_q, "resp")->baud, 115200);
+    SO_OK("resp", "ftdi_latency_s", "0.002");
+    CHECK_I(ROLE(&g_q, "resp")->ftdi_latency_ns, 2000000);
+    SO_REFUSE("resp", "latched", "true", YRIG_ERR_FORMAT, "roles.resp.options.latched: only an mmbts can be latched");
+    SO_REFUSE("resp", "baud", "0", YRIG_ERR_FORMAT, "roles.resp.options.baud");
+    printf("  yrig_set_option() (v0.7.0): ok\n");
+}
+
 int main(void) {
     printf("ysp_rig %s (ysp_json %s, ysp_device %s)\n", yrig_version(), yjs_version(), ydev_version());
     CHECK_S(yrig_version(), YRIG_VERSION_STRING);
@@ -2522,6 +2642,7 @@ int main(void) {
     check_signals();
     check_eye_dpx();
     check_glue();
+    check_set_option();
     if (g_failures) {
         fprintf(stderr, "rigfile_test: %d of %d checks FAILED\n", g_failures, g_checks);
         return 1;

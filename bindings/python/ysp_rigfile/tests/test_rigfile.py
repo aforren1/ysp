@@ -378,6 +378,54 @@ def test_eye_and_dpx_refusals_name_the_field():
         assert field in ei.value.args[0], ei.value.args[0]
 
 
+def test_set_option():
+    p = yr.parse(EYEDPX)
+    h0 = p.hash
+    p.set_option("eye", "clock", "bracket")
+    p.set_option("eye", "max_width_s", None)
+    assert p.role("eye")["eye"]["clock"] == "bracket" and p.role("eye")["eye"]["max_width"] is None
+    p.set_option("neon", "tcp", False)
+    p.set_option("core", "max_width_s", 0.01)
+    assert not p.role("neon")["eye"]["tcp"] and p.role("core")["eye"]["max_width"] == 0.01
+    p.set_option("vpixx", "din", {"box": 1, "sync": 2, "active_low": 0})
+    p.set_option("vpixx", "pixel_mode", "b")
+    p.set_option("vpixx", "rear", True)
+    p.set_option("vpixx", "model", None)
+    p.set_option("vpixx", "buttons", {"16": "blue"})
+    d = p.role("vpixx")["dpx"]
+    assert d["din"] == {"box": 1, "sync": 2, "active_low": 0} and d["pixel_mode"] == "b" and d["rear"]
+    assert d["model"] == "" and p.role("vpixx")["buttons"] == {"16": "blue"}
+    assert yr.parse(p.text).hash == p.hash != h0
+    # refused with the reader's message, and nothing changes
+    h1 = p.hash
+    with pytest.raises(ValueError, match="roles.neon.options.clock: family pupil_neon has no clock"):
+        p.set_option("neon", "clock", "sdk")
+    with pytest.raises(ValueError, match="box and sync share a bit"):
+        p.set_option("vpixx", "din", {"box": 3, "sync": 2, "active_low": 0})
+    with pytest.raises(ValueError, match="must be true or false"):
+        p.set_option("vpixx", "rear", 1)
+    with pytest.raises(ValueError, match="a dpx button code is a DIN bit"):
+        p.set_option("vpixx", "buttons", {"17": "x"})
+    with pytest.raises(ValueError, match="unknown key"):
+        p.set_option("vpixx", "colour", "red")
+    with pytest.raises(ValueError, match="not an option name"):
+        p.set_option("vpixx", "pixel mode", "b")
+    with pytest.raises(yr.Missing):
+        p.set_option("nope", "tcp", True)
+    with pytest.raises(TypeError):
+        p.set_option("neon", "tcp", object())
+    assert p.hash == h1
+    # back to the file's options, back to its hash
+    p.set_option("eye", "clock", "sdk")
+    p.set_option("eye", "max_width_s", 0.002)
+    p.set_option("neon", "tcp", True)
+    p.set_option("core", "max_width_s", None)
+    for k, v in (("din", {"box": 255, "sync": 256, "active_low": 0}), ("pixel_mode", "gb"), ("rear", None),
+                 ("model", "VIEWPixx"), ("buttons", None)):
+        p.set_option("vpixx", k, v)
+    assert p.hash == h0
+
+
 def test_bind_eye_and_dpx():
     p = yr.Profile("r")
     p.bind("eye", "eyelink", "eyelink:100.1.1.1")
