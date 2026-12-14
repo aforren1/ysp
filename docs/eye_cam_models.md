@@ -18,6 +18,11 @@ proposals.
 | Weights stored as float16 (all three models) | 13,053,451 | 11,903,889 | 19.5 ms | face models bit-exact; gaze 0.1 px median | Low |
 | Also the embedding's convolutions as static INT8 (QDQ) | 10,430,238 | 9,434,586 | 8.6 ms | gaze 3.7 to 5.6 px median, the same as 1 gray level of noise | Medium: needs a camera run |
 
+The runtime: a minimal ONNX Runtime with only these models' operators
+(`Release`) is 7,150,232 bytes against 34,824,680 (Linux x64), as fast,
+with outputs equal bit for bit, and eye.h loads it unchanged. It needs
+ORT format models and a build per platform and per model set.
+
 Times are the embedding model alone, median per frame, 2 intra-op
 threads, on an i5-14500 P-core pair. Gaze drift is on a synthetic
 calibration, not gaze accuracy: see "Gaze drift".
@@ -38,7 +43,8 @@ calibration, not gaze accuracy: see "Gaze drift".
 - Load: other agents ran builds and browser tests on the machine. The
   load average (1 minute) is given for each timed run. The timed process
   itself adds about 2 to it. Runs at a load of 1.1 to 2.2 (3 runs of each
-  main variant, interleaved) agree within 0.1 ms in the median.
+  main variant, interleaved) agree within 0.1 ms in the median; all `fp32`
+  runs of the day lie within 19.46 to 19.77 ms.
 - Tools: Python 3.12.14; onnx 1.23.2; onnxruntime 1.32.0 (its
   `quantization` and `transformers.float16` modules); onnxconverter-common
   1.16.0; onnx-ir 1.2.0; numpy 2.5.5; brotli 1.2.1; flatbuffers 26.12.11.
@@ -142,6 +148,10 @@ other main variants; the medians are per run.
 | `qdq8conv_fp16w` | 7,775,315 | 6,970,503 | 6,714,209 | 8.60, 8.67, 8.63 | 9.2 to 9.6 | 3, 1.6 to 2.1 |
 | `qdq8conv_nb8` | 5,742,360 | 5,255,777 | 5,269,898 | 9.67, 9.73, 9.64 | 10.2 to 11.8 | 3, 1.6 to 2.1 |
 | `qdq8conv_nb4` | 4,579,031 | 4,113,315 | 4,048,188 | 8.86 | 9.4 | 1, 2.2 |
+
+With 1 intra-op thread (`taskset -c 2`, load 2.0 to 2.6): `fp32` 35.85 ms
+(p99 37.1), `qdq8conv_fp16w` 14.16 ms (p99 15.0). docs/eye.md gives 36.1
+ms for `fp32` with 1 thread.
 
 What the times say:
 
@@ -336,7 +346,81 @@ only ORT format models (a FlatBuffers file that
 `python -m onnxruntime.tools.convert_onnx_models_to_ort` writes from the
 ONNX file, with the optimizations applied before it is saved).
 
-BUILD_RESULTS_PLACEHOLDER
+This was built and run on the Linux desktop
+(`tools/eye_cam_shrink/build_ort_minimal.sh`): ONNX Runtime v1.32.0
+(commit `fab30a46`), `--minimal_build --disable_ml_ops --disable_rtti
+--include_ops_by_config --enable_reduced_operator_type_support
+--build_shared_lib`, cmake 3.31.6 and ninja 1.13.0 from PyPI (the system's
+cmake 3.25 is older than the 3.28 the build needs), gcc 12.2. The
+operator list came from the float32 models and the `fp16w` and
+`qdq8conv_fp16w` variants together (31 operator entries by opset in 3 domains, among them
+`QLinearConv` and the NCHWc layout operators that the amd64 conversion
+writes). Exceptions stay on: with `--disable_exceptions`, a model that
+does not load calls `abort()` instead of returning a status to eye.h.
+
+| Library | Bytes (stripped) | gzip -9 |
+|---|---|---|
+| Release archive, full | 34,824,680 | 13,108,653 |
+| Minimal, reduced operators, `Release` | 7,150,232 | 3,234,236 |
+| Minimal, reduced operators, `MinSizeRel` | 4,721,432 | 2,158,798 |
+
+Speed and outputs (embedding: 815 strips, 2 runs each, interleaved,
+2 threads on CPUs 2 and 4, load 2.7 to 5.8 and falling after the build):
+
+| Library and models | Embedding ms median | Outputs against the full runtime |
+|---|---|---|
+| Full, `fp32` ONNX | 19.60, 19.77 | |
+| Minimal `Release`, `fp32` as ORT format | 19.73, 19.72 | Equal bit for bit (815 strips) |
+| Minimal `MinSizeRel`, `fp32` as ORT format | 23.98, 23.75 (22 % slower) | Equal bit for bit |
+| Full, `qdq8conv_fp16w` ONNX | 8.74, 8.68 | |
+| Minimal `Release`, the same as ORT format | 8.57, 8.60 | Equal bit for bit |
+| Minimal `MinSizeRel`, the same as ORT format | 18.77, 19.12 (2.2 times slower) | (not compared) |
+
+The whole pipeline (823 frames, VIDEO mode) with the minimal `Release`
+library and the three float32 models in ORT format: landmarks 8.35 ms,
+detector 1.24 ms, embedding 19.60 ms median (full runtime: 8.40, 1.32,
+19.77 ms), and landmarks, strips and embeddings equal bit for bit to the
+full runtime's on every frame.
+
+What the build means for eye.h:
+
+- **No code change is needed.** The library exports the same
+  `OrtGetApiBase` (and `OrtSessionOptionsAppendExecutionProvider_CPU`),
+  and the `OrtApi` table has every slot; eye.h's load, session options
+  (graph optimization level 99 included), `CreateSessionFromArray`,
+  tensors, `Run` and the releases all ran. `CreateSessionFromArray` tells
+  the format from the bytes, so ORT format files work under eye.h's
+  `.onnx` names. A name change (`.ort`) is cleaner, but it is not needed
+  to run.
+- An ONNX file is refused with a status, not a crash: "ONNX format model
+  is not supported in this build." eye.h reports it as a failed connect.
+- The library runs only the listed operators and types. Another model,
+  or another variant of these, needs another build, so the library and
+  the models must ship together, as one bundle.
+- The ORT format conversion applies the optimizations before it saves,
+  and constant folding turns float16 storage back into float32: the
+  `qdq8conv_fp16w` set is 18,183,624 bytes as ORT format against
+  10,430,238 as ONNX. The folded weights hold float16 values, so they
+  compress well: 11,359,297 bytes gzip against 9,434,586. Today's float32
+  set is 26,348,920 bytes (22,292,205 gzip) as ORT format.
+- Use `Release`, not `MinSizeRel`: the 2.4 MB it saves costs 22 % to
+  120 % of the embedding's time.
+- Build cost on this machine: the source 834 MB (shallow clone), the
+  build tree 1.3 GB for both configurations, 564 s (`MinSizeRel`) and
+  616 s (`Release`) on the 8 E-cores at `nice 19` while other agents used
+  the P-cores. The dependencies (protobuf, abseil, onnx and others) are
+  downloaded by CMake at configure time.
+- Windows and macOS were not built. Estimate, not measured: if the
+  reduced build keeps the same share as on Linux (20.5 % of the full
+  library), the Windows DLL would be about 4 MB and the macOS dylib about
+  10 MB (the macOS release also carries the CoreML provider, so its share
+  can differ). ONNX Runtime's mobile tutorial reports a similar ratio for
+  Android (x86_64 `libonnxruntime.so` 18,222,208 to 4,240,864 bytes for
+  ResNet50's operators, version 1.18.0).
+
+With the minimal `Release` library, a Linux bundle of runtime and the
+`qdq8conv_fp16w` models is 3.2 + 11.4 = 14.6 MB gzip, against 13.1 + 9.4
+= 22.5 MB with the full runtime and ONNX files.
 
 ### onnxruntime-web (the browser path)
 
@@ -432,7 +516,9 @@ about their deflate (gzip) size:
 These are sums of measured compressed sizes, not built packages. PyPI's
 default limit is 100 MB per file. A Python wheel does not need to carry
 the runtime (it can depend on `onnxruntime`, see above). A MATLAB toolbox
-must carry it.
+must carry it. With the minimal `Release` runtime and the
+`qdq8conv_fp16w` models as ORT format, the Linux x64 part is 14.6 MB
+(3.2 + 11.4); the other platforms' minimal builds were not made.
 
 ## Recommendations
 
@@ -462,8 +548,11 @@ Ranked by benefit against risk. None is applied.
 5. **Offer `qdq8conv_fp16w` as a second, faster embedding, not as the
    default.** 7.8 MB and 8.6 ms against 19.6 ms (2.3 times faster): a
    tracked frame would take about 17.5 ms instead of 28.5 ms with 2 threads,
-   so a 60 fps camera (16.7 ms) comes near and a 30 fps camera has room
-   for 1 thread. It needs a name in `yeye_info.model` and a camera run
+   so a 60 fps camera (16.7 ms) comes near; with 1 thread a tracked frame
+   would take about 24 ms (landmarks 9.8, strip 0.2, embedding 14.2;
+   the first two from docs/eye.md), inside a 30 fps camera's 33 ms, so the
+   default could drop to 1 thread and free a core.
+   It needs a name in `yeye_info.model` and a camera run
    with targets (below) before it can be a default: its drift equals 1
    gray level of noise. Its calibration data (204 strips of one person)
    is thin; recalibrate on strips from several people and cameras before
@@ -472,12 +561,16 @@ Ranked by benefit against risk. None is applied.
    through `DequantizeLinear` (27 % slower, more drift than
    `qdq8conv`), full static INT8 (drift twice sigma-2 noise), or 4-bit
    weights (a shift of the embedding as a whole).
-7. **A reduced-operator ONNX Runtime**: see the build results above. It
-   needs ORT format models, which eye.h's run-time loading accepts through
-   the same `CreateSessionFromArray` call, but the file names in
-   `yeye__cam_net_open()` are `.onnx`, and the ORT format file of a
-   float16-storage model is float32 again (the conversion folds the
-   casts), so the model bytes grow back unless they are compressed.
+7. **A reduced-operator ONNX Runtime, for a bundle that carries its own
+   runtime (the MATLAB toolbox, an offline rig).** The `Release` minimal
+   build is 7.2 MB instead of 34.8 MB (3.2 MB gzip instead of 13.1), as
+   fast, with outputs equal bit for bit, and eye.h runs it unchanged. The
+   costs: the library and the models must be built together (a new
+   operator means a new build per platform), the models must be ORT format
+   (float16 storage is lost, 1.9 MB more gzip for the fast set), and
+   Windows and macOS builds are still to be made and checked. Do not use
+   `MinSizeRel`. Not for the Python wheel: PyPI's `onnxruntime` is the
+   simpler runtime there.
 
 ## What a camera run must settle
 
@@ -509,5 +602,10 @@ The order: decode the clip (`ffmpeg -i medvedev_head.ogv -an -f rawvideo
 VIDEO mode (the strips) and in IMAGE mode with `CAM_RUN_DUMP` (the face
 crops); `shrink.py strips`; `shrink.py variants`, then `extra`;
 `time_emb.sh`; `shrink.py drift`; `time_face.sh`; `shrink.py facedrift`
-and `lmdrift`. Every downloaded file is read as data; Python runs with
-`-I`.
+and `lmdrift`. For the minimal runtime: copy the three float32 models and
+the three `qdq8conv_fp16w`, `lm_fp16w` and `det_fp16w` files into one
+folder tree, run `python -m onnxruntime.tools.convert_onnx_models_to_ort
+--optimization_style Fixed --enable_type_reduction --target_platform
+amd64 DIR` (with `--with flatbuffers==26.12.11`), then
+`build_ort_minimal.sh` with the `required_operators_and_types.config` it
+writes. Every downloaded file is read as data; Python runs with `-I`.
