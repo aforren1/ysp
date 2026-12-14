@@ -53,8 +53,9 @@ def test_headers_and_shared_tables():
     assert s["gfx"] == ygfx.HEADER_VERSION
     assert s["video"] == yvid.HEADER_VERSION
     # The owners this module calls through: the installed ysp.audio and
-    # ysp.timeline, of the major.minor it was built against.
-    assert s["audio"] == ysp.audio.__version__
+    # ysp.timeline, of the major.minor it was built against. ysp-audio's
+    # version is its header's, with a fourth number for a binding change.
+    assert ysp.audio.__version__ == s["audio"] or ysp.audio.__version__.startswith(s["audio"] + ".")
     assert s["timeline"].split(".")[:2] == ysp.timeline.__version__.split(".")[:2]
     assert s["audio"].split(".")[:2] == s["audio_built"].split(".")[:2]
     assert s["timeline"].split(".")[:2] == s["timeline_built"].split(".")[:2]
