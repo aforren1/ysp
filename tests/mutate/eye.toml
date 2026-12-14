@@ -1463,11 +1463,11 @@ replace = "    free(b->mem);"
 
 [[mutant]]
 id = "cam-77"
-name = "an open takes a claim it does not hold"
+name = "an open clears a claim it does not hold"
 test = "cam_unit"
 why = "The eye-mouse review's flaw: an open that clears a feeder's claim lets a second feeder in beside it."
-find = "                    snprintf(e->err, sizeof e->err, \"ysp_eye: a feed holds this handle (or it was never zeroed)\");\n                    return false;"
-replace = "                    break;"
+find = "    memset(e, 0, offsetof(yeye_tracker, feed_claim));\n"
+replace = "    memset(e, 0, offsetof(yeye_tracker, feed_claim));\n    (void)yeye__xchg(&e->feed_claim, 0);\n"
 
 [[mutant]]
 id = "cam-78"

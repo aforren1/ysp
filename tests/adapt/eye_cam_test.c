@@ -2059,7 +2059,7 @@ static void* park_long(void* arg) {
     (void)arg;
     while (yeye__xchg(&g_pe.feed_claim, 1) != 0) {}
     yeye__st(&g_park_go, 1u);
-    yrt_sleep_ns(YRT_MS(1500));
+    yrt_sleep_ns(YRT_MS(200));
     (void)yeye__xchg(&g_pe.feed_claim, 0);
     return NULL;
 }
@@ -2133,8 +2133,10 @@ static void unit_park(void) {
     pthread_join(th, &ret);
     printf("unit: %ld feeds raced the close\n", g_park_feeds);
     CHECK((int)(intptr_t)ret == YEYE_ERR_STATE && g_park_feeds > 0);
-    /* an open never clears a claim it does not hold: after a second it
-     * fails, and the claim stays the feeder's */
+    /* an open never writes the claim and does not wait for it: refused
+     * before a load, it returns at once with the claim still the
+     * feeder's; a WEBCAM load that fails unloads, and the unload waits for
+     * the holder (rule 4) */
     {
         yeye_desc d;
         yeye_cam_desc cd;
@@ -2147,18 +2149,22 @@ static void unit_park(void) {
         cd.model_dir = "/nonexistent";
         d.backend = YEYE_BACKEND_WEBCAM;
         d.device = 1;
+        d.cam = &cd;
+        d.screen_w = -1;   /* the core refuses it, before any load */
+        t0 = yrt_now_ns();
+        CHECK(!yeye_open(&g_pe, &d) && strstr(yeye_error(&g_pe), "screen_w") != NULL);
+        waited = yrt_now_ns() - t0;
+        CHECK(claim_of(&g_pe) == 1 && g_pe.feed_gate == 0 && waited < YRT_MS(100));
         d.screen_w = 100;
         d.screen_h = 100;
-        d.cam = &cd;
-        t0 = yrt_now_ns();
+        /* no runtime at this path, whatever the environment names */
+        d.lib_path = "/nonexistent/libonnxruntime.so";
         CHECK(!yeye_open(&g_pe, &d));
         waited = yrt_now_ns() - t0;
-        CHECK(claim_of(&g_pe) == 1 && strstr(yeye_error(&g_pe), "a feed holds") != NULL);
-        CHECK(waited >= YRT_MS(900) && waited < YRT_MS(1400));
+        printf("unit: a failed load's unload waited %.1f ms for a held claim\n", waited / 1e6);
+        CHECK(waited >= YRT_MS(150) && claim_of(&g_pe) == 0 && g_pe.feed_gate == 0);
         pthread_join(th, NULL);
-        /* free now: the bounds of desc.cam come before the runtime (none
-         * at this path, whatever the environment names) */
-        d.lib_path = "/nonexistent/libonnxruntime.so";
+        /* the bounds of desc.cam come before the runtime */
         cd.max_rows = 8193;
         CHECK(!yeye_open(&g_pe, &d) && strstr(yeye_error(&g_pe), "max_rows 16 to 8192") != NULL);
         cd.max_rows = 8192;

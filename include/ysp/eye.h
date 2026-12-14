@@ -971,9 +971,12 @@ YEYE_API const char* yeye_strerror(int code);
 YEYE_API const char* yeye_state_name(int state);
 YEYE_API const char* yeye_backend_name(int backend);
 
+/* e: zeroed before its first open (static storage, calloc) or closed; a
+ * feeder may run across a close and the next open (yeye_cam_feed()). */
 YEYE_API bool yeye_open(yeye_tracker* e, const yeye_desc* desc);
 /* Stops the reader (a recording, a file it opened, the link); waits for a
- * connect in progress. The vendor library stays loaded (docs/eye.md). Safe
+ * connect in progress, and for a yeye_cam_feed() in progress (a copy, a
+ * few ms). The vendor library stays loaded (docs/eye.md). Safe
  * on a zeroed handle, after a failed open, and twice. */
 YEYE_API void yeye_close(yeye_tracker* e);
 /* Manual mode: one step of the reader, no sleep, no wait for a connect
@@ -9077,28 +9080,12 @@ YEYE_API bool yeye_open(yeye_tracker* e, const yeye_desc* desc) {
     const yeye__backend* be;
     int rc;
     if (!e) return false;
-    {
-        /* a feeder may run across a close and this open: the gate shuts
-         * first, then the open holds the claim while it clears the rest,
-         * so no feed is inside. A claim it cannot get is never cleared:
-         * after a second (a held claim, or a handle never zeroed) the open
-         * fails and the handle stays as it was. */
-        int64_t until;
-        int i;
-        yeye__st(&e->feed_gate, 0u);
-        until = yrt_now_ns() + YRT_S(1);
-        for (i = 0; yeye__xchg(&e->feed_claim, 1) != 0; i++) {
-            if (i >= 64) {
-                if (yrt_now_ns() >= until) {
-                    snprintf(e->err, sizeof e->err, "ysp_eye: a feed holds this handle (or it was never zeroed)");
-                    return false;
-                }
-                yeye__nap(YRT_US(50));
-            }
-        }
-        memset(e, 0, offsetof(yeye_tracker, feed_claim));
-        (void)yeye__xchg(&e->feed_claim, 0);
-    }
+    /* A feeder may run across a close and this open, so the claim is not
+     * touched: a feeder that holds it reads only the gate, which stays 0
+     * until a WEBCAM load has finished, and a feeder that then sees 1 holds
+     * the claim alone. The claim's 0 comes from a zeroed or closed handle. */
+    yeye__st(&e->feed_gate, 0u);
+    memset(e, 0, offsetof(yeye_tracker, feed_claim));
 #define YEYE__FAIL(...) do { snprintf(e->err, sizeof e->err, "ysp_eye: " __VA_ARGS__); return false; } while (0)
     if (!desc) YEYE__FAIL("NULL desc");
     be = yeye__backend_of(desc->backend);

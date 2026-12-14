@@ -743,18 +743,29 @@ share one mechanism when the branches merge:
 4. The unload sets the gate to 0, then takes the claim (spinning, then
    50 us naps, with no time-out) and gives it back, then frees the
    frames. The core sets 0 after every unload.
-5. `yeye_open()` sets the gate to 0 and takes the claim. It clears the
-   instance up to `feed_claim` while it holds the claim, then gives it
-   back. It never clears a claim it does not hold: when the claim stays
-   taken for a second (a feeder that holds it, or a handle never zeroed),
-   the open fails and the handle is left as it was.
+5. `yeye_open()` sets the gate to 0 and clears the instance up to
+   `feed_claim`. It never writes the claim and does not wait for it: a
+   feeder that holds the claim reads only the gate, which stays 0 until
+   the WEBCAM load ends, and a feeder that then reads 1 holds the claim
+   alone, with the load's stores visible (release on the gate, acquire
+   on the claim and the gate).
+6. The handle is zeroed before its first open (static storage, calloc)
+   or was closed. Only then is the claim 0 with no feeder. An open
+   cannot tell uninitialized memory from a held claim, so it does not
+   try; on a handle that was never zeroed, feeds may return
+   `YEYE_ERR_BUSY` forever, and no state is written.
+7. The close waits for a feed in progress without a limit (rule 4).
 
 A feed that saw 1 under the claim is done before the unload holds the
 claim, and any later feed sees 0: the claim's exchanges are in one total
 order. `test_eye_cam` parks a feed across a close (the close waits 50 ms
 for it), races about 150,000 feeds against a close under ASan, holds the
-claim across an open (the open fails after 1 s and leaves the claim), and
-runs a feeder across a close and a reopen on ONNX Runtime.
+claim across an open (an open refused before the load returns at once
+and leaves the claim to its holder; a failed WEBCAM load's unload waits
+200 ms for the holder, rule 4), and runs a feeder across a close and a reopen on ONNX
+Runtime. A first version of rule 5 held the claim while it cleared the
+instance and failed after 1 s on a claim it could not get; eye-mouse's
+rule replaced it, so one `yeye_open()` serves both backends.
 
 ### How-to: run the example
 
@@ -798,7 +809,7 @@ saccade.js fixtures and two clips of a face (384 and 768 px wide) that
 | The embedding against Python's ONNX Runtime | max 4.98e-10 on 7 strips, `cal_weight` 4.98e-11 (bounds: 1e-6 and 1e-7) |
 | Strips from MediaPipe's landmarks against ours | box edges within 1 px; strip mean 0.26 levels; embedding relative difference mean 0.002, max 0.089 |
 | The legacy FaceMesh's indices against the Tasks model | Landmarks 0 to 467 lie 0.76 px apart on average (face 384 px wide), against 1.83 px from each point to its nearest other landmark; 79.8 % are nearest their own index. The indices match, as saccade.js's export notes say |
-| `test_eye_cam` (unit) | 3314 checks, no runtime, 1.6 s: the strip, the ridge, SHA-256, the face geometry (a box of no width and NaN keypoints refused), the warp (NaN and huge centers), the filter, and the reader's side on a fake clock (13 and 9 targets, the frames each window takes, the wait for the last target, the thresholds, keep and discard, NaN embeddings and weights, the fit on the worker and `YEYE_ERR_BUSY` while it runs, a stall's GAP, the mailbox, the histograms, the probe). The feed gate: a close waited 50.0 ms for a feed parked on the claim; about 200,000 feeds raced a close and the last one got `YEYE_ERR_STATE`; an open on a held claim failed after 1.0 s and left the claim alone. `max_rows` 8193 refused. A worker made by a SCHED_FIFO thread runs SCHED_OTHER (needs an `rtprio` grant; it skips without one) |
+| `test_eye_cam` (unit) | 3315 checks, no runtime, 1.6 s: the strip, the ridge, SHA-256, the face geometry (a box of no width and NaN keypoints refused), the warp (NaN and huge centers), the filter, and the reader's side on a fake clock (13 and 9 targets, the frames each window takes, the wait for the last target, the thresholds, keep and discard, NaN embeddings and weights, the fit on the worker and `YEYE_ERR_BUSY` while it runs, a stall's GAP, the mailbox, the histograms, the probe). The feed gate: a close waited 50.0 ms for a feed parked on the claim; about 200,000 feeds raced a close and the last one got `YEYE_ERR_STATE`; an open refused before the load returned at once on a held claim and left it to its holder; a failed load's unload waited 200 ms for the holder. `max_rows` 8193 refused. A worker made by a SCHED_FIFO thread runs SCHED_OTHER (needs an `rtprio` grant; it skips without one) |
 | `test_eye_cam_api` | About 1,000 to 1,300 checks (the count follows the frames fed), 33 s, 2 threads: open, the refused arguments, FAILED without models, the feed's checks, uncalibrated samples, calibration, validation, a discarded result, a stop on a target, the counts, a CAM record per frame, the three models' hashes in TEXT records, the threads under the filter. The opener pinned to CPU 0: 4 threads under the filter, none may run on CPU 0, one `cpus` record. The pools' CPU time 0.71 to 0.82 of the worker's (1 to 6 runs at once; 2.2 with spinning on). A 2 s stall while recording: RUNNING, 1 open, the recording on, 1 GAP. A calibration across a 2 s stall: 13 targets, DONE, result 1, 1 open. The reader held until the worker lost a result (2.4 s under ThreadSanitizer): the loss counted. A feeder thread across a close and a reopen |
 | Compile checks | `tests/compile/eye.c` as C99, C11 and C++17; `tests/compile/eye_sdl_camera.c` (the SDL glue); `tests/compile/onnxruntime_abi.cpp` |
 | Sanitizers | `setarch -R`. ASan with UBSan and LeakSanitizer: unit, fixtures, node, ort and api clean. ThreadSanitizer (races and thread reports from inside `libonnxruntime.so` suppressed): unit clean; api with 2 threads: 10 "unlock of an unlocked mutex" reports, all in `std::condition_variable::wait` called from ONNX Runtime's own threads (uninstrumented libstdc++); none on the header's memory |
