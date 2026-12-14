@@ -312,7 +312,9 @@
  *   reader, so a refused value gets the load's message (no line and
  *   column) and changes nothing; it returns YRIG_ERR_MISSING for no such
  *   role, YRIG_ERR_ARG for a name not 1 to 31 of A-Z a-z 0-9 _ -, and
- *   YRIG_ERR_FORMAT for a refused value. yrig_family_name() and
+ *   YRIG_ERR_FORMAT for a refused value, a name the role's family does
+ *   not have (a null too), and a value larger than YRIG_MAX_BYTES or
+ *   too large for the check to parse (the message names the field). yrig_family_name() and
  *   yrig_family_id() map a family between its number and its name, for
  *   every family above.
  *
@@ -331,7 +333,8 @@
  *     yrig_dpx_desc(p, role, &d, err, cap)   fills a ydpx_desc's role,
  *         key, din_custom and its masks (when din is set), debounce and
  *         trigger_width_ns (when pulse_s is set); role and key point
- *         into p (ydpx_open() copies them)
+ *         into p (ydpx_open() copies them). A pulse_ns set in memory
+ *         outside the load's range is refused, d unchanged
  *     yrig_dpx_setup(p, role, dev, err, cap) after ydpx_open(), on the
  *         thread that opened: refuses a device whose model is not the
  *         role's model, then sets pixel_mode and the PROPixx's
@@ -709,6 +712,10 @@ YRIG_API yin_source yrig_source(const yrig_profile* p, const ydev_device* dev);
  * UNKNOWN and no bounds. */
 YRIG_API yin_source yrig_source_role(const yrig_profile* p, const char* role, yin_source src);
 
+/* ysp/dpx.h's pulse widths (ydpx_out_pulse()): 100 ns to UINT32_MAX ns.
+ * Here, not in the implementation, for yrig_dpx_desc()'s check. */
+#define YRIG__DPX_PULSE_OK(ns) ((ns) >= 100 && (ns) <= (int64_t)4294967295LL)
+
 #ifdef __cplusplus
 }
 #endif
@@ -817,6 +824,12 @@ static inline int yrig_dpx_desc(const yrig_profile* p, const char* role, ydpx_de
     if (!d) {
         if (err && cap) snprintf(err, cap, "yrig_dpx_desc: NULL");
         return YRIG_ERR_ARG;
+    }
+    /* a width set in memory skips the load's check; ydpx_open() takes any
+     * width and every pulse outside the range then fails */
+    if (r->pulse_ns >= 0 && !YRIG__DPX_PULSE_OK(r->pulse_ns)) {
+        if (err && cap) snprintf(err, cap, "roles.%s.pulse_s: a dpx pulse is 100 ns to 4.294967295 s (ysp/dpx.h)", r->name);
+        return YRIG_ERR_FORMAT;
     }
     d->role = r->name;
     d->key = r->key;
@@ -951,9 +964,6 @@ YRIG_API const char* yrig_adapter_name(int adapter) { return adapter == YRIG_ADA
 static const char* const yrig__xfam[5] = { "lsl", "eyelink", "pupil_neon", "pupil_core", "dpx" };
 #define YRIG__XFAM(f) ((f) >= YRIG_FAMILY_LSL && (f) <= YRIG_FAMILY_DPX)
 #define YRIG__EYE(f)  ((f) >= YRIG_FAMILY_EYELINK && (f) <= YRIG_FAMILY_PUPIL_CORE)
-/* ysp/dpx.h's pulse widths (ydpx_out_pulse()): 100 ns to UINT32_MAX ns */
-#define YRIG__DPX_PULSE_OK(ns) ((ns) >= 100 && (ns) <= (int64_t)4294967295LL)
-
 /* A dpx button code: the event's control, a DIN bit + 1, "1" to "16". */
 static bool yrig__dpx_code(const char* c, size_t n) {
     if (n == 1) return c[0] >= '1' && c[0] <= '9';
@@ -1552,13 +1562,18 @@ static int yrig__loopback(yrig__rd* r, const yjs_value* o, const char* field, yr
 
 static int yrig__family_id(const char* name) { return yrig_family_id(name); }
 
+/* A role's option names, and the families that take each: 1 a ysp/box.h
+ * family, 2 lsl, 4 eyelink, 8 pupil_neon, 16 pupil_core, 32 dpx. The
+ * reader and yrig_set_option() share them. */
+static const char* const yrig__okeys[] = { "baud", "latched", "ftdi_latency_s", "buttons", "clock", "max_width_s", "tcp", "model",
+                                           "din", "debounce", "pixel_mode", "rear", "ceiling", NULL };
+static const int yrig__oallow[] = { 1, 1, 1, 1 | 2 | 32, 4, 4 | 8 | 16, 8, 32, 32, 32, 32, 32, 32 };
+static int yrig__fbit(int family_id) { return YRIG__XFAM(family_id) ? 2 << (family_id - YRIG_FAMILY_LSL) : 1; }
+
 static int yrig__role(yrig__rd* r, const yjs_member* m, yrig_role* ro) {
     static const char* const keys[] = { "family", "key", "options", "pulse_s", "latency", "bounds", NULL };
-    static const char* const okeys[] = { "baud", "latched", "ftdi_latency_s", "buttons", "clock", "max_width_s", "tcp", "model",
-                                         "din", "debounce", "pixel_mode", "rear", "ceiling", NULL };
-    /* the families that take each option of okeys: 1 a ysp/box.h family,
-     * 2 lsl, 4 eyelink, 8 pupil_neon, 16 pupil_core, 32 dpx */
-    static const int oallow[] = { 1, 1, 1, 1 | 2 | 32, 4, 4 | 8 | 16, 8, 32, 32, 32, 32, 32, 32 };
+    const char* const* okeys = yrig__okeys;
+    const int* oallow = yrig__oallow;
     static const char* const models[] = { "DATAPixx", "DATAPixx2", "DATAPixx3", "VIEWPixx", "PROPixx controller", NULL };
     static const char* const pmodes[] = { "off", "rgb", "gb", "b", NULL };
     const yjs_value* o = m->value;
@@ -1585,7 +1600,7 @@ static int yrig__role(yrig__rd* r, const yjs_member* m, yrig_role* ro) {
     if (!ro->family_id)
         return yrig__bad(r, yjs_get(o, "family"), f, "\"%s\" is not a ysp/box.h family, lsl, eyelink, pupil_neon, pupil_core or dpx",
                          ro->family);
-    fbit = YRIG__XFAM(ro->family_id) ? 2 << (ro->family_id - YRIG_FAMILY_LSL) : 1;
+    fbit = yrig__fbit(ro->family_id);
     snprintf(f, sizeof f, "roles.%s.key", ro->name);
     if ((rc = yrig__str(r, o, "key", f, ro->key, sizeof ro->key - 1, true)) != YRIG_OK) return rc;
     kfam = yrig__key_family(ro->key);
@@ -2502,9 +2517,24 @@ YRIG_API int yrig_set_option(yrig_profile* p, const char* role, const char* name
     if (err && cap) err[0] = '\0';
     if (!(r = yrig_find(p, role))) return yrig__err(err, cap, YRIG_ERR_MISSING, "the profile has no role \"%.40s\"", role);
     if (!yrig__name_ok(name, 31, false)) return yrig__err(err, cap, YRIG_ERR_ARG, "\"%.40s\" is not an option name", name);
+    /* the reader's messages; checked here as well because a null for a
+     * name the role cannot hold removes nothing, and the reader then
+     * passes */
+    for (k = 0; yrig__okeys[k] && strcmp(yrig__okeys[k], name) != 0; k++) {}
+    if (!yrig__okeys[k])
+        return yrig__err(err, cap, YRIG_ERR_FORMAT, "the profile in memory: roles.%s.options: unknown key \"%s\"", r->name, name);
+    if (!(yrig__oallow[k] & yrig__fbit(yrig_family_id(r->family))))
+        return yrig__err(err, cap, YRIG_ERR_FORMAT, "the profile in memory: roles.%s.options.%s: family %s has no %s", r->name, name,
+                         r->family, name);
+    /* a profile holds at most YRIG_MAX_BYTES, so a larger value can never
+     * be written; below it, a value can still fill the check's arena */
+    if (strlen(value) > YRIG_MAX_BYTES)
+        return yrig__err(err, cap, YRIG_ERR_FORMAT, "roles.%s.options.%s: larger than %u bytes, a profile's limit", r->name, name,
+                         (unsigned)YRIG_MAX_BYTES);
     nr = (yrig_role*)malloc(sizeof *nr);
     if (!nr) return yrig__err(err, cap, YRIG_ERR_IO, "out of memory");
     yjs_arena_init_heap(&a, (size_t)16 << 20);
+#define YRIG__SO_BIG() yrig__err(err, cap, YRIG_ERR_FORMAT, "roles.%s.options.%s: too large to check (16 MB of parsed JSON)", r->name, name)
     /* the reader's own checks on the role as it would be written, so a
      * setter cannot hold a value the next load refuses */
     root = yrig__json(&a, p);
@@ -2518,14 +2548,16 @@ YRIG_API int yrig_set_option(yrig_profile* p, const char* role, const char* name
             /* a bare word is the string itself; broken JSON is refused */
             if (!strchr("{[\"", value[strspn(value, " \t\r\n")]) || !value[strspn(value, " \t\r\n")])
                 v = yjs_new_stringz(&a, value);
+            else if (je.code == YJS_ERR_NOMEM) rc = YRIG__SO_BIG();
             else rc = yrig__err(err, cap, YRIG_ERR_FORMAT, "roles.%s.options.%s: column %u: %s", r->name, name, (unsigned)je.column, je.msg);
         }
     }
     if (rc == YRIG_OK) {
         opt = yjs_get(ro, "options");
         if (!opt && v && v->type != YJS_NULL && ((opt = yjs_new(&a, YJS_OBJECT)) == NULL || yjs_set(&a, ro, "options", opt) != YJS_OK)) opt = NULL;
-        if (!v || (!opt && v->type != YJS_NULL)) rc = yrig__err(err, cap, YRIG_ERR_IO, "out of memory");
-        else if (v->type != YJS_NULL) rc = yjs_set(&a, opt, name, v) == YJS_OK ? YRIG_OK : yrig__err(err, cap, YRIG_ERR_IO, "out of memory");
+        /* the arena's limit, not the machine's memory: the value's fault */
+        if (!v || (!opt && v->type != YJS_NULL)) rc = YRIG__SO_BIG();
+        else if (v->type != YJS_NULL) rc = yjs_set(&a, opt, name, v) == YJS_OK ? YRIG_OK : YRIG__SO_BIG();
         else if (opt)
             for (k = 0; k < opt->n; k++)
                 if (strcmp(opt->u.members[k].key, name) == 0) {
@@ -2547,6 +2579,7 @@ YRIG_API int yrig_set_option(yrig_profile* p, const char* role, const char* name
         rc = yrig__role(&rd, &m, nr);
     }
     yjs_arena_free(&a);
+#undef YRIG__SO_BIG
     if (rc == YRIG_OK) {
         /* the options only: the key, family and loopbacks stay as they
          * are, so an edited key still meets yrig_eye_desc()'s check */

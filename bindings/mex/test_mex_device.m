@@ -198,6 +198,8 @@ function test_mex_device()
     expect_error('ysp_rigfile:format', @() ysp_rigfile('set_option', ep, 'io', 'din', struct('box', 3, 'sync', 2, 'active_low', 0)));
     expect_error('ysp_rigfile:format', @() ysp_rigfile('set_option', ep, 'io', 'rear', 1));
     expect_error('ysp_rigfile:missing', @() ysp_rigfile('set_option', ep, 'nope', 'tcp', true));
+    expect_error('ysp_rigfile:format', @() ysp_rigfile('set_option', ep, 'io', 'bogus', []));   % a name the family lacks: refused for a removal too
+    expect_error('ysp_rigfile:format', @() ysp_rigfile('set_option', ep, 'neon', 'clock', []));
     expect_error('ysp_rigfile:arg', @() ysp_rigfile('set_option', ep, 'io', 'pixel mode', 'b'));
     expect_error('ysp_rigfile:arg', @() ysp_rigfile('set_option', ep, 'io', 'rear', {true}));
     check(strcmp(ysp_rigfile('hash', ep), h1), 'a refused set_option changes nothing');

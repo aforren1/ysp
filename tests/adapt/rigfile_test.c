@@ -2429,6 +2429,26 @@ static void check_glue(void) {
         CHECK_I(yrig_dpx_desc(&g_p, "v", &d, g_err, sizeof g_err), YRIG_OK);
         CHECK(!d.din_custom && d.box_bits == 0 && !d.debounce && d.trigger_width_ns == 9);
     }
+    {   /* a width set in memory: the load's range, and d left as it was */
+        static const int64_t bad[] = { 0, 99, (int64_t)4294967296LL };
+        static const int64_t good[] = { 100, (int64_t)4294967295LL };
+        yrig_role* vr = ROLE(&g_q, "vpixx");
+        int i;
+        for (i = 0; i < 3; i++) {
+            memset(&d, 0, sizeof d);
+            d.trigger_width_ns = 9;
+            vr->pulse_ns = bad[i];
+            CHECK_I(yrig_dpx_desc(&g_q, "vpixx", &d, g_err, sizeof g_err), YRIG_ERR_FORMAT);
+            CHECK_HAS(g_err, "roles.vpixx.pulse_s: a dpx pulse is 100 ns to 4.294967295 s");
+            CHECK(d.trigger_width_ns == 9 && d.role == NULL && !d.din_custom);
+        }
+        for (i = 0; i < 2; i++) {
+            vr->pulse_ns = good[i];
+            CHECK_I(yrig_dpx_desc(&g_q, "vpixx", &d, g_err, sizeof g_err), YRIG_OK);
+            CHECK(d.trigger_width_ns == good[i]);
+        }
+        vr->pulse_ns = 1000000;
+    }
 
     /* the setup against the fake libdpx: a DATAPixx3 (DP3-123456) with a
      * PROPixx and a TRACKPixx */
@@ -2581,7 +2601,11 @@ static void check_set_option(void) {
     CHECK_I(r->eye.max_width_ns, 10000000);
     SO_OK("core", "max_width_s", "null");
     CHECK_I(r->eye.max_width_ns, -1);
-    SO_OK("core", "tcp", "null");
+    /* null removes, but only a name the family has, as the reader */
+    SO_REFUSE("core", "tcp", "null", YRIG_ERR_FORMAT, "the profile in memory: roles.core.options.tcp: family pupil_core has no tcp");
+    SO_REFUSE("neon", "clock", "null", YRIG_ERR_FORMAT, "roles.neon.options.clock: family pupil_neon has no clock");
+    SO_REFUSE("core", "bogus", "null", YRIG_ERR_FORMAT, "the profile in memory: roles.core.options: unknown key \"bogus\"");
+    SO_REFUSE("core", "bogus", "1", YRIG_ERR_FORMAT, "roles.core.options: unknown key \"bogus\"");
     CHECK_I(yrig_hash(&g_q, h1), YRIG_OK);
     CHECK_S(h1, h0);
 
@@ -2625,6 +2649,30 @@ static void check_set_option(void) {
     CHECK_I(yrig_set_option(NULL, "neon", "tcp", "true", g_err, sizeof g_err), YRIG_ERR_ARG);
     CHECK_I(yrig_set_option(&g_q, "neon", "tcp", NULL, NULL, 0), YRIG_ERR_ARG);
     CHECK_I(yrig_set_option(&g_q, "neon", "tcp", "maybe", NULL, 0), YRIG_ERR_FORMAT);
+    {   /* too large: a format error naming the field, not out of memory */
+        size_t big = YRIG_MAX_BYTES, i;
+        char* v = (char*)malloc(big + 2);
+        CHECK(v != NULL);
+        if (v) {
+            memset(v, 'a', big + 1);
+            v[big + 1] = '\0';
+            SO_REFUSE("vpixx", "model", v, YRIG_ERR_FORMAT, "roles.vpixx.options.model: larger than 1048576 bytes, a profile's limit");
+            v[0] = '"';
+            v[big] = '"';
+            SO_REFUSE("vpixx", "model", v, YRIG_ERR_FORMAT, "roles.vpixx.options.model: larger than 1048576 bytes");
+            v[big] = '\0';   /* at the limit: its own check refuses it */
+            SO_REFUSE("vpixx", "model", v + 1, YRIG_ERR_FORMAT, "roles.vpixx.options.model: must be DATAPixx");
+            /* at the limit, more JSON values than the check's arena holds */
+            v[0] = '[';
+            for (i = 1; i + 1 < big; i += 2) { v[i] = '1'; v[i + 1] = ','; }
+            v[big - 2] = '1';   /* "...,11]": exactly big bytes */
+            v[big - 1] = ']';
+            v[big] = '\0';
+            CHECK(strlen(v) == big);
+            SO_REFUSE("vpixx", "din", v, YRIG_ERR_FORMAT, "roles.vpixx.options.din: too large to check (16 MB of parsed JSON)");
+            free(v);
+        }
+    }
 
     /* a key edited in memory stays edited: yrig_eye_desc() still sees it */
     r = ROLE(&g_q, "neon");

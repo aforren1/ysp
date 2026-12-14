@@ -869,8 +869,8 @@ id = "rig-98"
 name = "buttons on an eye tracker"
 test = "rig"
 why = "A tracker's events have no button codes; a map there would never apply."
-find = '''    static const int oallow[] = { 1, 1, 1, 1 | 2 | 32, 4, 4 | 8 | 16, 8, 32, 32, 32, 32, 32, 32 };'''
-replace = '''    static const int oallow[] = { 1, 1, 1, 1 | 2 | 4 | 32, 4, 4 | 8 | 16, 8, 32, 32, 32, 32, 32, 32 };'''
+find = '''static const int yrig__oallow[] = { 1, 1, 1, 1 | 2 | 32, 4, 4 | 8 | 16, 8, 32, 32, 32, 32, 32, 32 };'''
+replace = '''static const int yrig__oallow[] = { 1, 1, 1, 1 | 2 | 4 | 32, 4, 4 | 8 | 16, 8, 32, 32, 32, 32, 32, 32 };'''
 
 [[mutant]]
 id = "rig-99"
@@ -1279,6 +1279,14 @@ find = '''    d->serial = r->eye.serial[0] ? r->eye.serial : NULL;'''
 replace = '''    d->serial = NULL;'''
 
 [[mutant]]
+id = "rig-147"
+name = "an in-memory dpx pulse not checked by the glue"
+test = "rig"
+why = "ydpx_open() takes any width; a pulse_ns set in memory outside 100 ns to UINT32_MAX ns would make every pulse fail, and the screen's trigger channel drops that result."
+find = '''    if (r->pulse_ns >= 0 && !YRIG__DPX_PULSE_OK(r->pulse_ns)) {'''
+replace = '''    if (0) {'''
+
+[[mutant]]
 id = "rig-148"
 name = "a serial on any eye family"
 test = "rig"
@@ -1398,3 +1406,49 @@ test = "rig"
 why = "The bindings raise Missing (ysp_rigfile:missing) for a role that is not there, as desc() does."
 find = '''    if (!(r = yrig_find(p, role))) return yrig__err(err, cap, YRIG_ERR_MISSING,'''
 replace = '''    if (!(r = yrig_find(p, role))) return yrig__err(err, cap, YRIG_ERR_ARG,'''
+
+# v0.7.0 review 2: yrig_set_option() refuses a name the family lacks (a
+# null too) and a value too large, as format errors naming the field.
+
+[[mutant]]
+id = "rig-162"
+name = "set_option takes an unknown option name"
+test = "rig"
+why = "A null for a name no family has removed nothing and returned OK, so a misspelled removal looked done."
+find = '''    if (!yrig__okeys[k])
+        return'''
+replace = '''    if (0)
+        return'''
+
+[[mutant]]
+id = "rig-163"
+name = "set_option takes another family's option name"
+test = "rig"
+why = "A null for tcp on a pupil_core role returned OK; the reader refuses that name on the family."
+find = '''    if (!(yrig__oallow[k] & yrig__fbit(yrig_family_id(r->family))))'''
+replace = '''    if (0)'''
+
+[[mutant]]
+id = "rig-164"
+name = "no size limit on a set_option value"
+test = "rig"
+why = "A value larger than a profile can hold went to the parser; a bare word of 17 MB filled the arena and reported out of memory (YRIG_ERR_IO)."
+find = '''    if (strlen(value) > YRIG_MAX_BYTES)'''
+replace = '''    if (0)'''
+
+[[mutant]]
+id = "rig-165"
+name = "a full arena in the value's parse not named as too large"
+test = "rig"
+why = "The message said out of memory, which reads as the machine's fault, not the value's."
+find = '''            else if (je.code == YJS_ERR_NOMEM) rc = YRIG__SO_BIG();
+'''
+replace = ''''''
+
+[[mutant]]
+id = "rig-166"
+name = "a value too large is an I/O error"
+test = "rig"
+why = "The CLI and the bindings report YRIG_ERR_IO as an I/O failure; the value is the caller's to fix."
+find = '''#define YRIG__SO_BIG() yrig__err(err, cap, YRIG_ERR_FORMAT,'''
+replace = '''#define YRIG__SO_BIG() yrig__err(err, cap, YRIG_ERR_IO,'''

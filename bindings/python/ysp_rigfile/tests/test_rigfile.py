@@ -408,6 +408,13 @@ def test_set_option():
         p.set_option("vpixx", "buttons", {"17": "x"})
     with pytest.raises(ValueError, match="unknown key"):
         p.set_option("vpixx", "colour", "red")
+    # a removal of a name the family lacks is refused too, as the reader would
+    with pytest.raises(ValueError, match=r'roles.vpixx.options: unknown key "bogus"'):
+        p.set_option("vpixx", "bogus", None)
+    with pytest.raises(ValueError, match="family pupil_core has no tcp"):
+        p.set_option("core", "tcp", None)
+    with pytest.raises(ValueError, match="roles.vpixx.options.model: larger than 1048576 bytes"):
+        p.set_option("vpixx", "model", "a" * (1 << 20))
     with pytest.raises(ValueError, match="not an option name"):
         p.set_option("vpixx", "pixel mode", "b")
     with pytest.raises(yr.Missing):
