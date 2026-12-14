@@ -62,7 +62,7 @@ try
             end
             e = ysp_screen('poll', h);
             for k = 1:numel(e)
-                if e(k).kind == c.KIND_KEYBOARD && e(k).type == c.PRESS && any(e(k).code == [LEFT RIGHT]) && ~isempty(onset)
+                if e(k).kind == c.Kind.KEYBOARD && e(k).type == c.EventType.PRESS && any(e(k).code == [LEFT RIGHT]) && ~isempty(onset)
                     answer = [1 + (e(k).code == RIGHT), e(k).t];
                 end
             end

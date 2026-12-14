@@ -74,12 +74,10 @@ function movie_mex(clip, varargin)
     fclose(fid);
     fid = fopen([o.out '.frames.csv'], 'w');
     fprintf(fid, 'display,frame,decision,why,flags,onset_ns,due_ns,residual_ns,movie_t_ns,ahead,tier\n');
-    dn = {'none', 'shown', 'repeated', 'dropped'};
-    wn = {'due', 'cadence', 'display_late', 'decode_late', 'drift', 'seek', 'loop', 'manual'};
     for k = 1:numel(fr)
-        r = fr(k);
-        fprintf(fid, '%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n', r.display, r.frame, find(strcmp(dn, r.decision)) - 1, ...
-                find(strcmp(wn, r.why)) - 1, r.flags, r.onset_ns, r.due_ns, r.residual_ns, r.movie_t_ns, r.ahead, r.tier);
+        r = fr(k);   % decision and why are numbers (MEX 2.0.0), as in the Python CSV
+        fprintf(fid, '%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n', r.display, r.frame, r.decision, ...
+                r.why, r.flags, r.onset_ns, r.due_ns, r.residual_ns, r.movie_t_ns, r.ahead, r.tier);
     end
     fclose(fid);
     fid = fopen([o.out '.flips.csv'], 'w');

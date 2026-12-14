@@ -45,7 +45,7 @@ with yscr.Screen(gfx={"background": 0.5, "max_draws": 4096}, **opts) as s, ygfx.
             items.append(g.text(WORDS[i % len(WORDS)], font=font, size=28, color=0.1,
                                 x=(i % cols) * (w / cols) - w / 2 + w / cols / 2, y=(i // cols) * 40 - h / 2 + 40))
     else:
-        items.append(g.text(LOREM[:520], font=font, size=20, width=600, align="start", color=0.1))
+        items.append(g.text(LOREM[:520], font=font, size=20, width=600, align=ygfx.TextAlign.START, color=0.1))
     label = None
     if a.mode == "label":
         label = g.text("frame 0123456789", font=font, size=40, color=0.9, y=h / 2 - 60)
@@ -79,8 +79,8 @@ with open(a.csv, "w", newline="\n") as out:
     out.write("index,target_ns,planned_ns,onset_ns,residual_ns,dropped,path,tier,flags,draw_ns,swap_ns\n")
     for r in rows:
         ph = r.phases
-        draw = -1 if ph[yscr.PHASE_DRAW] is None else round(ph[yscr.PHASE_DRAW] * 1e9)
-        swap = -1 if ph[yscr.PHASE_SWAP] is None else round(ph[yscr.PHASE_SWAP] * 1e9)
+        draw = -1 if ph[yscr.Phase.DRAW] is None else round(ph[yscr.Phase.DRAW] * 1e9)
+        swap = -1 if ph[yscr.Phase.SWAP] is None else round(ph[yscr.Phase.SWAP] * 1e9)
         out.write(f"{r.index:d},{r.target_ns:d},{r.planned_ns:d},{r.onset_ns:d},{r.residual_ns:d},{r.dropped:d},"
                   f"{r.path:d},{r.tier:d},{r.flags:d},{draw:d},{swap:d}\n")
 print(f"{len(rows):d} records -> {a.csv}")

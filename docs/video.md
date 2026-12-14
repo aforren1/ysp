@@ -1719,6 +1719,19 @@ Phase A (2026-10-27) proved that path. Phase B (2026-10-27, `ysp-vis`
 c871f2b, fetched and checked by SHA-256 (`tools/vendor_vis.py --pl-mpeg`);
 Media Foundation is loaded at run time, as the header does.
 
+Enums (`ysp-vis` 0.21.0.2, MEX 2.0.0, 2026-12-14): one spelling each
+([bindings.md](bindings.md#one-way-enums)). Python takes and gives the
+members of `ysp.video`'s classes (`Light`, `Chroma`, `Backend`,
+`HwDecode`, `FrameFormat`, `Codec`, `Matrix`, `Range`, `Transfer`,
+`Primaries`, `Siting`, `Compression`; in results `RecordKind` and
+`SoundAction`), `ysp.gfx.Align` and `ysp.input.Tier`; MEX takes and gives
+the lower-case names. `seek(resume, paused=True)` replaces the string
+`'paused'` in Python; MEX keeps `'paused'` as the one name `resume`
+takes. A FRAME record's `decision`, `why`, `path`, `tier` and `flags` stay
+numbers in both hosts (`Decision`, `Why`, `Path`, `FrameFlag`; MEX
+`ysp_video('constants')`); MEX gave `decision` and `why` as names before
+2.0.0.
+
 ### What is bound
 
 - A movie on a gfx: open from a path or from bytes (`data`, with the index

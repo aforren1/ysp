@@ -79,11 +79,11 @@ def win():
 
 
 # The hardware decoder of each platform (ysp/video.h, desc.hw_decode).
-HW = {"win32": "dxva", "darwin": "videotoolbox"}.get(sys.platform, "vaapi")
+HW = {"win32": yvid.HwDecode.DXVA, "darwin": yvid.HwDecode.VIDEOTOOLBOX}.get(sys.platform, yvid.HwDecode.VAAPI)
 
 
 @pytest.mark.parametrize("name,opts", [("rgba", {}), ("i420", {}), ("mpeg1", {}), ("mp4", {"hw_decode": HW}),
-                                       ("mp4", {"hw_decode": "off"})])
+                                       ("mp4", {"hw_decode": yvid.HwDecode.OFF})])
 def test_movie_in_window(win, clips, name, opts):
     if name not in clips:
         pytest.skip("ffmpeg (or its libx264) is not available")

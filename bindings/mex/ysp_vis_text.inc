@@ -241,14 +241,15 @@ static int vx_text_get(yv_stim* st, const char* name, mxArray** out) {
     double v[2];
     int nv, rc;
     const char* s;
+    const ysp_enum* e = NULL;
     char buf[4096];
-    if (!strcmp(name, "kind")) { *out = mxCreateString("text"); return 1; }
+    if (!strcmp(name, "kind")) { *out = pm_enum_out(&yv_e_stim_kind, YV_K_TEXT); return 1; }
     if (!strcmp(name, "font")) {
         uint64_t id = vx_id_of(t->font);
         *out = id ? vx_handle_out(id) : mxCreateDoubleMatrix(0, 0, mxREAL);
         return 1;
     }
-    rc = yv_text_get(st, name, v, &nv, &s, buf, sizeof buf);
+    rc = yv_text_get(st, name, v, &nv, &s, &e, buf, sizeof buf);
     if (rc < 0) return 0;
     if (rc == 1) {   /* spans, back in host indices */
         uint32_t ncp, *h = vx_host_offsets(t->utf8, t->n_bytes, &ncp);
@@ -266,6 +267,7 @@ static int vx_text_get(yv_stim* st, const char* name, mxArray** out) {
         mxFree(h);
         return 1;
     }
+    if (e) { *out = pm_enum_out(e, (int)v[0]); return 1; }   /* align, dir, resolved_dir */
     if (!strcmp(name, "text")) { *out = vx_from_utf8(s, strlen(s)); return 1; }
     if (s) { *out = vx_from_utf8(s, strlen(s)); return 1; }
     *out = mxCreateDoubleMatrix(1, (size_t)nv, mxREAL);

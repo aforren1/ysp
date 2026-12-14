@@ -60,8 +60,8 @@ with open(a.csv, "w", newline="\n") as out:
     out.write("index,target_ns,planned_ns,onset_ns,residual_ns,dropped,path,tier,flags,draw_ns,swap_ns\n")
     for r in rows:
         ph = r.phases
-        draw = -1 if ph[yscr.PHASE_DRAW] is None else round(ph[yscr.PHASE_DRAW] * 1e9)
-        swap = -1 if ph[yscr.PHASE_SWAP] is None else round(ph[yscr.PHASE_SWAP] * 1e9)
+        draw = -1 if ph[yscr.Phase.DRAW] is None else round(ph[yscr.Phase.DRAW] * 1e9)
+        swap = -1 if ph[yscr.Phase.SWAP] is None else round(ph[yscr.Phase.SWAP] * 1e9)
         out.write(f"{r.index:d},{r.target_ns:d},{r.planned_ns:d},{r.onset_ns:d},{r.residual_ns:d},{r.dropped:d},"
                   f"{r.path:d},{r.tier:d},{r.flags:d},{draw:d},{swap:d}\n")
 print(f"{len(rows):d} records -> {a.csv}")

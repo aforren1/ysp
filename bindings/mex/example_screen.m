@@ -16,7 +16,7 @@ try
     while true
         [f, quit] = ysp_screen('begin', h);      % f.onset: when this frame shows
         if ~isempty(quit)
-            fprintf('aborted: reasons 0x%x\n', quit.reasons);
+            fprintf('aborted: %s\n', strjoin(quit.reasons, ', '));
             break;
         end
         if isempty(t_end), t_end = f.onset + 3; end

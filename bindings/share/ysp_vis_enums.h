@@ -113,7 +113,7 @@ static const ysp_enum yv_e_flip_flag = YSP_ENUM_DEF("ysp.screen", "FlipFlag", YS
     "A flip record's flags (YSCR_FLIP_*): Record.flags.");
 static const ysp_enum yv_e_code_risk = YSP_ENUM_DEF("ysp.screen", "CodeRisk", YSP_ENUM_FLAG | YSP_ENUM_ARRAY, yv_m_code_risk,
     "Why a code pixel may not reach the display exactly (YSCR_CODE_RISK_*): Record.code_risk.");
-static const ysp_enum yv_e_abort = YSP_ENUM_DEF("ysp.screen", "AbortReason", YSP_ENUM_FLAG | YSP_ENUM_ARRAY, yv_m_abort,
+static const ysp_enum yv_e_abort = YSP_ENUM_DEF("ysp.screen", "AbortReason", YSP_ENUM_FLAG, yv_m_abort,
     "Why begin() raised Abort (YSCR_ABORT_*): Abort.reasons.");
 static const ysp_enum yv_e_timing = YSP_ENUM_DEF("ysp.screen", "TimingKind", 0, yv_m_timing,
     "The presenter's timing model (yscr_kind): caps()['kind'].");

@@ -50,13 +50,13 @@ def test_window_frames_records_and_idle():
         line = s.describe()
         c = s.caps()
         if LINUX:
-            assert c["backend"] == "glx_oml" and "backend=glx_oml" in line, line
+            assert c["backend"] is yscr.Backend.GLX_OML and "backend=glx_oml" in line, line
             assert "window_thread=off" in line, line
         else:
             assert ANGLE in line, line
         if sys.platform == "darwin":
             # ysp/screen.h 0.12.0 and 0.15.0 (BACKENDS, METAL; INPUT)
-            assert c["backend"] == "metal" and "backend=metal" in line
+            assert c["backend"] is yscr.Backend.METAL and "backend=metal" in line
             assert c["max_in_flight"] == 2 and c["margin_ns"] == 2000000 and c["os_input_stamps"] is True
         s.title("ysp-vis test")
         s.cursor(True)
