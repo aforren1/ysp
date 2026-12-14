@@ -598,21 +598,30 @@ Without a profile, give the desc yourself:
 
 | Command | Returns | Notes |
 |---|---|---|
-| `'open', desc` | handle | `desc`: `role`, `family` (a name or a number), `key` (required); `device`, `kind`, `baud`, `pulse`, `latched`, `min_hold`, `probe`, `retry`, `silent`, `max_width`, `no_identify`, `no_elevate`, `queue`, `rule`, `sim`. Times in seconds; `probe` and `silent` take `Inf` for none. An unknown field raises `ysp_device:arg`. `device` 0 takes the role's index from the module's role table |
+| `'open', desc` | handle | `desc`: `role`, `family` (a ysp/box.h family name: `'xid'`, `'line'`, `'photo'`, `'triggerbox'`, `'biosemi'`, `'mmbts'`, `'lines'`, `'parallel'`), `key` (required); `device`, `kind` (a ysp/input.h kind name; leave it out for the family's kind; `'keyboard'` is refused), `baud`, `pulse`, `latched`, `min_hold`, `probe`, `retry`, `silent`, `max_width`, `no_identify`, `no_elevate`, `queue`, `rule`, `sim`. Times in seconds; `probe` and `silent` take `Inf` for none. An unknown field raises `ysp_device:arg`. `device` 0 takes the role's index from the module's role table |
 | `'wait_running', h, timeout` | logical | Call it before the first output. `Inf` waits without end (1.0.1). `ysp_device:failed` when the device ends FAILED |
 | `'poll', h [, max]`, `'wait', h, timeout [, max]` | struct array | Events, oldest first: `t` (s), `t_ns` (int64), `device`, `control`, `code`, `mods`, `kind`, `type`, `flags`, `stamp`, `unc` (s), `x`, `y`, `value`, `aux`, `ticks`. A 1x0 struct with these fields when there is none |
 | `'pending', h`, `'clear', h` | double | The events queued; drop them |
-| `'set', h, code`, `'pulse', h, code, width`, `'mark', h, code [, text]` | none | `ysp_device:state` before RUNNING, `:arg` for a code or width the family cannot give, `:family` without outputs, `:io` |
-| `'last_out', h` | struct | `t_before`, `t_after`, `width`, `code`, `seq`, `flags`, `result` |
-| `'stats', h`, `'state', h`, `'source', h`, `'info', h`, `'error', h` | struct, `[state, name]`, struct, struct, string | `info` has `role`, `family` and the rest of the opened desc, for `ysp_rigfile('source', ...)` |
+| `'set', h, code`, `'pulse', h, code, width`, `'mark', h, code [, text]` | none | The error id is the result's name: `ysp_device:state` before RUNNING, `:arg` for a code or width the family cannot give, `:family` without outputs, `:io`, `:timeout` |
+| `'last_out', h` | struct | `t_before`, `t_after`, `width`, `code`, `seq`, `flags` (a cell of names: `'device_timed'`, `'pulse'`, ...), `result` (a name: `'ok'`, `'arg'`, ...) |
+| `'stats', h`, `'state', h`, `'source', h`, `'info', h`, `'error', h` | struct, name, struct, struct, string | The state is a name (`'closed'`, `'opening'`, `'running'`, `'lost'`, `'failed'`), in `stats` too. `source`: `kind` and `tier` are names, `partial` is logical. `info` has `role`, `family` (a name), `kind` (a name) and the rest of the opened desc |
 | `'close', h` | none | `ysp_device:order` while an open rule writes to the device |
-| `'rule_open', out, choices [, opts]` | handle | `choices`: a struct array with `kind` (default 5, a box), `device`, `control`, `code`. `opts`: `width` (s), `max_fires` (`Inf`: no limit; default 1) |
+| `'rule_open', out, choices [, opts]` | handle | `choices`: a struct array with `kind` (a name; default `'box'`), `device`, `control`, `code`. `opts`: `width` (s), `max_fires` (`Inf`: no limit; default 1) |
 | `'rule_arm', r, start [, until]`, `'rule_window', ...`, `'rule_disarm', r` | none | The window `[start, until)` in seconds on `'now'`; `until` defaults to `Inf` |
-| `'rule_info', r`, `'rule_fires', r`, `'rule_close', r` | struct, struct array, none | `choice` is 1-based, `[]` before the first fire |
-| `'sim_open', family [, opts]` | handle | A simulated board for `desc.sim`: `ppm`, `frame`, `tail`, `key`, `identify` |
+| `'rule_info', r`, `'rule_fires', r`, `'rule_close', r` | struct, struct array, none | `choice` is 1-based, `[]` before the first fire. `result` is a name (`'rule_pending'` while the write runs); a fire's `kind` is a name |
+| `'sim_open', family [, opts]` | handle | A simulated board for `desc.sim` (`family` a name): `ppm`, `frame`, `tail`, `key`, `identify` |
 | `'sim_edge', s, t, level [, ch]`, `'sim_press', s, t, duration [, ch]`, `'sim_unplug', s, start, stop` | none | The board's input and faults, at times on `'now'` |
 | `'sim_writes', s`, `'sim_lines', s`, `'sim_key', s`, `'sim_opens', s`, `'sim_close', s` | | What the host wrote; the board's key |
-| `'now'`, `'list'`, `'key_match', p, k`, `'family', f`, `'roles'`, `'constants'`, `'version'` | | `constants` has the families, the states, `ERR_*`, `OUT_*`, `KIND_*`, `PRESS`, `RELEASE`, the flags and `TIER_*` |
+| `'now'`, `'list'`, `'key_match', p, k`, `'roles'`, `'constants'`, `'version'` | | `constants` has the numbers of the event fields' sets, `c.Kind`, `c.EventType`, `c.EventFlag`, `c.Tier` (`ev(1).type == c.EventType.PRESS`), and `MAX_ROLES` |
+
+`ysp_device` 2.0.0 (2026-12-14) takes and gives each enum as its name. A
+number is refused with `ysp_device:arg`. The `family_name` field, the
+second output of `'state'`, `stats.state_name` and the `'family'` command
+are gone. The event fields stay numbers. Until `ysp_rigfile` gives
+`desc.family` as a name, `ysp_device('open', ysp_rigfile('desc', p,
+role))` raises `ysp_device:arg`, and `ysp_rigfile('source', p,
+ysp_device('info', h))` does not read the names; use
+`ysp_rigfile('source', p, role)`.
 
 Close in this order: the input that a rule watches, the rule, then the
 output. `clear ysp_device` and interpreter exit close the rest in that
@@ -1706,12 +1715,23 @@ is in [docs/dpx.md](../../docs/dpx.md#bindings).
 h = ysp_dpx('open', struct('role', 'vpixx'));       % finds libdpx; ysp_dpx:dpx with the reason if no device
 ysp_dpx('pulse', h, 12, 0.001);                      % DOUT 15:0 = 12 for 1 ms, timed by the device
 ev = ysp_dpx('wait', h, 1.0);                        % RESPONSEPixx buttons: struct array, t in s
-ysp_dpx('seq_set', h, 'QUAD4X');                     % the PROPixx at 480 Hz
+ysp_dpx('seq_set', h, 'quad4x');                     % the PROPixx at 480 Hz
 v = ysp_dpx('video', h);
-sf = ysp_dpx('subframes', 'QUAD4X', v.w, v.h, v.period_ns);   % int64: exact ns
-rgb = ysp_dpx('m16_encode', uint16(img));            % h x w x 3 uint8 for VID_M16
+sf = ysp_dpx('subframes', 'quad4x', v.w, v.h, v.period_ns);   % int64: exact ns
+rgb = ysp_dpx('m16_encode', uint16(img));            % h x w x 3 uint8 for video mode 'm16'
 ysp_dpx('close', h);
 ```
+
+Since 2.0.0, an enum is its name only, in and out: `'pixel_mode'` takes
+`'off'`, `'rgb'`, `'gb'` or `'b'`, `'vid_mode'` a video mode name,
+`'seq_set'` and `'subframes'` a program name, `'cap'` a feature name, in
+any case. A number gives `ysp_dpx:arg`, and the message lists the names.
+A result is the name (`''` for "not known"); a set of flags is a cell of
+names. `'constants'` has only `Kind`, `EventType`, `EventFlag` and `Tier`
+(the numbers in an event's fields) and `MAX_SUBFRAMES`. `'strerror'`,
+`'seq_name'`, the `*_name` fields and `video.orient` are gone.
+`'subframes'` takes `rear` and `ceiling` (true or false) in place of an
+orient bit mask.
 
 Without a device: `ysp_dpx('sim_reset')`, then `struct('role', 'r', 'lib',
 '@sim')`. One handle can be open on the real libdpx and one on the

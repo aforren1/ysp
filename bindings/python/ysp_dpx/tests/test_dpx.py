@@ -18,6 +18,7 @@ import time
 import pytest
 
 import ysp.dpx as dpx
+import ysp.input as yin
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_INCLUDE = os.path.abspath(os.path.join(HERE, "..", "..", "..", "..", "include"))
@@ -61,19 +62,123 @@ def test_version_matches_pyproject():
         text = f.read()
     m = re.search(r'^version\s*=\s*"([^"]+)"', text, re.M)
     assert m and m.group(1) == dpx.__version__
-    assert dpx.__version__ == dpx.HEADER_VERSION
+    assert dpx.__version__.startswith(dpx.HEADER_VERSION + ".")
 
 
-def test_names_and_constants():
-    assert dpx.strerror(dpx.ERR_READBACK) == "the device did not take the value"
-    assert dpx.state_name(dpx.LOST) == "lost"
-    assert dpx.seq_name("quad4x") == dpx.seq_name(dpx.SEQ_QUAD4X)
-    assert dpx.model_name(dpx.MODEL_PROPIXX)
-    assert dpx.seq_min_rev(dpx.SEQ_QUAD4X) > 0
+def test_enum_classes():
+    import enum
+    assert issubclass(dpx.PixelMode, enum.IntEnum) and issubclass(dpx.Model, enum.IntEnum)
+    assert [m.name for m in dpx.PixelMode] == ["OFF", "RGB", "GB", "B"]
+    assert [m.name for m in dpx.Model] == ["DATAPIXX", "DATAPIXX2", "DATAPIXX3", "VIEWPIXX", "PROPIXX_CTRL",
+                                          "PROPIXX", "TRACKPIXX", "IOHUB"]
+    for c in (dpx.OutFlag, dpx.Has, dpx.Feature, dpx.SubframeFlag):
+        assert issubclass(c, enum.IntFlag)
+    for c in (dpx.ErrorCode, dpx.State, dpx.Why, dpx.RecordKind, dpx.Cap, dpx.VidMode, dpx.Seq, dpx.Config,
+              dpx.Channel, dpx.View):
+        assert issubclass(c, enum.IntEnum) and c.__module__ == "ysp.dpx"
+    assert dpx.Seq.QUAD4X == 32 and dpx.Seq.CUSTOM == 240 and dpx.VidMode.M16 == 2
+    assert dpx.RecordKind.LOSS == 6 and dpx.RecordKind.IDENT == 64
+    # Kind and Tier are ysp.input's, not copies
+    assert not hasattr(dpx, "Kind") and not hasattr(dpx, "Tier")
+    assert dpx.seq_min_rev(dpx.Seq.QUAD4X) > 0
     assert abs(dpx.now() - time.monotonic()) < 1e9   # a number on a monotonic clock
     assert dpx.Event.n_fields == 16
+
+
+def test_one_spelling():
+    # one way: no name functions, no *_name twins, no flat int constants
+    public = sorted(n for n in dir(dpx) if not n.startswith("_"))
+    assert public == ["Cap", "Channel", "Closed", "Config", "Dpx", "Error", "ErrorCode", "Event", "Feature",
+                      "HEADER_VERSION", "Has", "MAX_SUBFRAMES", "Model", "OutFlag", "PixelMode", "RecordKind", "SIM",
+                      "Seq", "Sim", "State", "SubframeFlag", "VidMode", "View", "Why", "c48_decode", "c48_encode",
+                      "cap", "caps", "devices", "lib_info", "m16_decode", "m16_encode", "now", "seq_min_rev",
+                      "subframes", "u16_from_unit"]
+    assert not [n for n in dir(dpx.Dpx) if n.endswith("_name")]
+
+
+def test_text_signatures():
+    import inspect
+    assert str(inspect.signature(dpx.subframes)).startswith("(prog, w, h, period=None, *, period_ns=None")
+    assert str(inspect.signature(dpx.Dpx.pixel_mode)) == "(self, mode, /)"
+    assert str(inspect.signature(dpx.Dpx)).startswith("(role, *, key='dpx:'")
+    assert str(inspect.signature(dpx.Sim)).startswith("(*, ppm=0.0")
+    for name in ("now", "devices", "lib_info", "cap", "caps", "m16_encode", "m16_decode", "c48_encode",
+                 "c48_decode", "u16_from_unit", "seq_min_rev"):
+        inspect.signature(getattr(dpx, name))
+    for cls in (dpx.Dpx, dpx.Sim):
+        for name, f in vars(cls).items():
+            if callable(f) and not name.startswith("__"):
+                inspect.signature(f)
+
+
+def _refused(f, *bad):
+    for b in bad:
+        with pytest.raises(TypeError):
+            f(b)
+
+
+def test_enum_arguments_take_members_only(dev):
+    _refused(dev.pixel_mode, "rgb", "RGB", 1, True, dpx.VidMode.M16, yin.Kind.BOX)
+    _refused(dev.vid_mode, "M16", 2, dpx.PixelMode.RGB, yin.Kind.BOX)
+    _refused(dev.seq_set, "QUAD4X", 32, dpx.VidMode.M16, yin.Kind.BOX)
+    _refused(dev.cap, "SEQ", 32, dpx.Seq.QUAD4X, yin.Kind.BOX)
+    _refused(dpx.seq_min_rev, "QUAD4X", 32, dpx.PixelMode.RGB)
+    _refused(lambda p: dpx.subframes(p, 1920, 1080, period_ns=T120), "QUAD4X", 32, dpx.VidMode.M16, yin.Kind.BOX)
+    _refused(lambda m: dpx.cap({"model": m}, dpx.Feature.SEQ), "DATAPIXX3", 3, dpx.Seq.RGB, yin.Kind.BOX)
+    _refused(lambda h: dpx.cap({"model": dpx.Model.VIEWPIXX, "has": h}, dpx.Feature.SEQ), 1, True)
     with pytest.raises(ValueError):
-        dpx.seq_name("QUAD5X")
+        dev.cap(dpx.Feature.SEQ | dpx.Feature.PIXEL)   # one group at a time
+    with pytest.raises(ValueError):
+        dev.cap(dpx.Feature(0))
+
+
+def test_sim_arguments_take_members_only():
+    _refused(lambda m: dpx.Sim(models=[m]), "DATAPIXX3", 3, dpx.Seq.RGB, yin.Kind.BOX)
+    _refused(lambda m: dpx.Sim(firmware={m: 10}), "PROPIXX", 6, dpx.Seq.RGB)
+    _refused(lambda p: dpx.Sim(accept_pixel=p), 7, [1], ["rgb"], [dpx.VidMode.C24])
+    _refused(lambda v: dpx.Sim(accept_vid=v), 0xFFFF, [2], [dpx.PixelMode.RGB])
+    with pytest.raises(ValueError):
+        dpx.Sim(accept_pixel=[dpx.PixelMode.OFF])   # always taken
+    with pytest.raises(TypeError):
+        dpx.Sim(ppm=True)
+
+
+def test_int_arguments_refuse_bool_and_wrap(dev, sim):
+    # each of these took a bool as 0 or 1, or wrapped, before 0.1.3.1
+    with pytest.raises(TypeError):
+        dev.psync(True)
+    with pytest.raises(OverflowError):
+        dev.psync(2**32 + 5)
+    with pytest.raises(TypeError):
+        dev.set(True)
+    with pytest.raises(TypeError):
+        dev.pulse(True, 0.001)
+    with pytest.raises(TypeError):
+        dev.pulse(1, True)   # True was 1 s
+    with pytest.raises(TypeError):
+        dev.wait(True)
+    with pytest.raises(TypeError):
+        dev.poll(True)
+    with pytest.raises(TypeError):
+        dev.records(max=True)
+    with pytest.raises(OverflowError):
+        dev.poll(2**64)
+    with pytest.raises(TypeError):
+        dev.map(True)
+    with pytest.raises(TypeError):
+        dev.din_drive(True, 0)
+    with pytest.raises(TypeError):
+        dpx.subframes(dpx.Seq.QUAD4X, True, 1080, period_ns=T120)
+    with pytest.raises(OverflowError):
+        dpx.subframes(dpx.Seq.QUAD4X, 2**32 + 1920, 1080, period_ns=T120)   # wrapped to 1920
+    with pytest.raises(TypeError):
+        dpx.subframes(dpx.Seq.QUAD4X, 1920, 1080, period_ns=True)
+    with pytest.raises(TypeError):
+        dpx.Dpx("x", lib=sim, queue=True)
+    with pytest.raises(TypeError):
+        sim.din(True)
+    with pytest.raises(TypeError):
+        dpx.cap({"model": dpx.Model.VIEWPIXX, "firmware": True}, dpx.Feature.SEQ)
 
 
 def test_u16_from_unit():
@@ -87,21 +192,21 @@ def test_u16_from_unit():
 
 
 def test_open_and_identify(dev, sim):
-    assert dev.state == dpx.RUNNING and dev.state_name == "running"
+    assert dev.state is dpx.State.RUNNING
     assert dev.is_open and dev.simulated and dev.lib_path == "@sim"
     assert dev.role == "rig" and dev.key == "dpx:" and dev.device == 1
     assert dev.box_bits == 0x1F and dev.active_low == 0x1F   # a RESPONSEPixx
     i = dev.identity()
-    assert i["model"] == dpx.MODEL_DATAPIXX3 and i["model_name"] == dpx.model_name(dpx.MODEL_DATAPIXX3)
+    assert i["model"] is dpx.Model.DATAPIXX3
     assert i["firmware"] == 30 and i["ppx_firmware"] == 60
     assert i["serial"] == "DP3-123456"
-    assert i["has_propixx"] and i["has_trackpixx"]
+    assert i["has"] is dpx.Has.PROPIXX | dpx.Has.TRACKPIXX
     assert sim.registers()["open"] == 1
 
 
 def test_key_with_serial(sim):
     with dpx.Dpx("rig", lib="@sim", key="dpx:DP3-123456") as d:
-        assert d.state == dpx.RUNNING
+        assert d.state == dpx.State.RUNNING
     with pytest.raises(dpx.Error) as e:
         dpx.Dpx("rig", lib=sim, key="dpx:OTHER-1")
     assert "OTHER-1" in e.value.args[0] or "serial" in e.value.args[0]
@@ -111,7 +216,7 @@ def test_one_instance_per_libdpx(dev, sim):
     with pytest.raises(dpx.Error) as e:
         dpx.Dpx("second", lib=sim)
     assert "one global state" in e.value.args[0] and "'rig'" in e.value.args[0]
-    assert e.value.args[1] == dpx.ERR_STATE
+    assert e.value.args[1] == dpx.ErrorCode.STATE
     with pytest.raises(dpx.Error):
         dpx.Sim()   # a reset under an open instance
     with pytest.raises(dpx.Error):
@@ -120,7 +225,7 @@ def test_one_instance_per_libdpx(dev, sim):
     assert info["sim_open"] and not info["open"]
     dev.close()
     with dpx.Dpx("second", lib=sim) as d:
-        assert d.state == dpx.RUNNING
+        assert d.state == dpx.State.RUNNING
 
 
 def test_sim_reset_refused_while_a_dpx_opens():
@@ -146,7 +251,7 @@ def test_sim_reset_refused_while_a_dpx_opens():
     th.join()
     assert "e" not in box, box.get("e")
     d = box["d"]
-    assert d.state == dpx.RUNNING and slow.counts()["opens"] == 1
+    assert d.state == dpx.State.RUNNING and slow.counts()["opens"] == 1
     d.close()
 
 
@@ -179,13 +284,13 @@ def test_init_twice_after_a_failed_open():
     assert "already ran" in e.value.args[0]
     s.server = True
     with dpx.Dpx("rig", lib=s) as d2:   # the failed open freed the slot
-        assert d2.state == dpx.RUNNING
+        assert d2.state == dpx.State.RUNNING
 
 
 def test_devices_on_the_sim(sim):
     ids = dpx.devices(lib=sim)
     models = {i["model"] for i in ids}
-    assert dpx.MODEL_DATAPIXX3 in models and dpx.MODEL_PROPIXX in models
+    assert dpx.Model.DATAPIXX3 in models and dpx.Model.PROPIXX in models
 
 
 def test_open_fails_with_the_reason():
@@ -204,13 +309,13 @@ def test_close_twice_and_closed_calls(sim):
     d = dpx.Dpx("rig", lib=sim)
     d.close()
     d.close()
-    assert not d.is_open and d.state == dpx.CLOSED
+    assert not d.is_open and d.state == dpx.State.CLOSED
     with pytest.raises(dpx.Closed):
         d.pulse(1, 0.001)
     with pytest.raises(dpx.Closed):
         d.seq_get()
     assert d.identity()["serial"] == "DP3-123456"   # the last identity
-    assert d.stats()["state"] == dpx.CLOSED
+    assert d.stats()["state"] == dpx.State.CLOSED
     assert sim.registers()["open"] == 0
 
 
@@ -236,7 +341,7 @@ def test_bad_arguments(sim):
             d.wait(float("nan"))
         with pytest.raises(ValueError):
             d.vid_clut([0] * 767)
-        with pytest.raises(ValueError):
+        with pytest.raises(TypeError):
             d.pixel_mode("cmyk")
 
 
@@ -251,12 +356,12 @@ def test_button_events_kinds_and_times(sim):
         sim.din(0xFEFF, t=t0 + 0.004)   # button 1 up, bit 8 low
         ev = []
         assert until(lambda: ev.extend(d.poll()) or len(ev) >= 3)
-        press, rel = [e for e in ev if e.kind == dpx.KIND_BOX]
-        sync = [e for e in ev if e.kind == dpx.KIND_SYNC]
-        assert press.type == dpx.PRESS and press.control == 1 and press.value == 1.0
-        assert rel.type == dpx.RELEASE and rel.value == 0.0
-        assert sync and sync[-1].control == 9 and sync[-1].type == dpx.RELEASE
-        assert press.flags & dpx.DEVTICKS and press.device == 1
+        press, rel = [e for e in ev if e.kind == yin.Kind.BOX]
+        sync = [e for e in ev if e.kind == yin.Kind.SYNC]
+        assert press.type == yin.EventType.PRESS and press.control == 1 and press.value == 1.0
+        assert rel.type == yin.EventType.RELEASE and rel.value == 0.0
+        assert sync and sync[-1].control == 9 and sync[-1].type == yin.EventType.RELEASE
+        assert press.flags & yin.EventFlag.DEVTICKS and press.device == 1
         assert press.x == 0xFFFE
         # times on now(): the fake's clock maps within the fit's uncertainty
         for e, t in ((press, t0), (rel, t0 + 0.004)):
@@ -342,12 +447,12 @@ def test_set_pulse_vsync_recorded(dev, sim):
     v = sim.dout()[-1]
     assert v["value"] == 0x123456 and not v["scheduled"]
     recs = dev.records()
-    outs = [r for r in recs if r["kind"] == "out"]
-    marks = [r for r in recs if r["kind"] == "mark"]
+    outs = [r for r in recs if r["kind"] is dpx.RecordKind.OUT]
+    marks = [r for r in recs if r["kind"] is dpx.RecordKind.MARK]
     assert [o["code"] for o in outs] == [0xA50000, 12, 0x123456]
     assert outs[1]["width"] == pytest.approx(0.002)
     assert abs(outs[2]["deadline_ns"] - round(deadline * 1e9)) <= 1   # a double holds ~0.5 ns at 3e6 s
-    assert outs[1]["flags"] & dpx.OUT_PULSE and outs[2]["flags"] & dpx.OUT_VSYNC
+    assert outs[1]["flags"] & dpx.OutFlag.PULSE and outs[2]["flags"] & dpx.OutFlag.VSYNC
     # every output has a device time; its map is the edge's true time
     mk = [m for m in marks if m["code"] == 12][0]
     pulse_edge = [e for e in edges if e["value"] == 0xA5000C][0]
@@ -385,31 +490,32 @@ def test_outputs_from_another_thread(dev, sim):
 
 def test_sequencer_set_get_refuse(sim):
     with dpx.Dpx("rig", lib=sim) as d:
-        d.seq_set("QUAD4X")
-        assert d.seq_get() == dpx.SEQ_QUAD4X
-        assert sim.registers()["seq"] == dpx.SEQ_QUAD4X
-        d.seq_set(dpx.SEQ_QUAD12X)
-        assert d.video()["seq"] == dpx.SEQ_QUAD12X and d.video()["seq_name"] == dpx.seq_name("QUAD12X")
+        d.seq_set(dpx.Seq.QUAD4X)
+        assert d.seq_get() is dpx.Seq.QUAD4X
+        assert sim.registers()["seq"] is dpx.Seq.QUAD4X
+        d.seq_set(dpx.Seq.QUAD12X)
+        assert d.video()["seq"] is dpx.Seq.QUAD12X
         d.orient(rear=True)
         v = d.video()
         assert v["rear"] and not v["ceiling"]
-    old = dpx.Sim(firmware={"PROPIXX": 10})
+    old = dpx.Sim(firmware={dpx.Model.PROPIXX: 10})
     with dpx.Dpx("rig", lib=old) as d:
         with pytest.raises(dpx.Error) as e:
-            d.seq_set("QUAD12X")
-        assert e.value.args[1] == dpx.ERR_UNSUPPORTED
+            d.seq_set(dpx.Seq.QUAD12X)
+        assert e.value.args[1] == dpx.ErrorCode.UNSUPPORTED
         assert "QUAD12X" in d.error or "firmware" in d.error or "rev" in d.error
-    bare = dpx.Sim(models=["DATAPIXX3"])
+    bare = dpx.Sim(models=[dpx.Model.DATAPIXX3])
     with dpx.Dpx("rig", lib=bare) as d:
         with pytest.raises(dpx.Error) as e:
             d.seq_get()
-        assert e.value.args[1] == dpx.ERR_UNSUPPORTED
-        assert d.cap("SEQ")[0] == "no"
+        assert e.value.args[1] == dpx.ErrorCode.UNSUPPORTED
+        assert d.cap(dpx.Feature.SEQ)[0] is dpx.Cap.NO
+        assert d.video()["seq"] is None
 
 
 def test_video_mode_and_clut(dev, sim):
-    dev.vid_mode("M16")
-    assert sim.registers()["vid"] == dpx.VID_M16 and dev.video()["mode"] == dpx.VID_M16
+    dev.vid_mode(dpx.VidMode.M16)
+    assert sim.registers()["vid"] is dpx.VidMode.M16 and dev.video()["mode"] is dpx.VidMode.M16
     clut = [(k * 257 + c) & 0xFFFF for k in range(256) for c in range(3)]
     dev.vid_clut(clut)
     assert sim.clut() == clut
@@ -418,24 +524,25 @@ def test_video_mode_and_clut(dev, sim):
     assert sim.clut()[:3] == rows[-1]
     dev.vid_clut(array.array("H", clut))
     assert sim.clut() == clut
-    sim.accept(vid=~(1 << dpx.VID_C48) & 0xFFFFFFFF)
+    sim.accept(vid=[m for m in dpx.VidMode if m is not dpx.VidMode.C48])
     with pytest.raises(dpx.Error) as e:
-        dev.vid_mode("C48")
-    assert e.value.args[1] == dpx.ERR_READBACK
-    assert dev.video()["mode"] == dpx.VID_M16
-    cfg = [r for r in dev.records() if r["kind"] == "config"]
-    assert cfg[-1]["what"] and cfg[-1]["result"] == dpx.ERR_READBACK
+        dev.vid_mode(dpx.VidMode.C48)
+    assert e.value.args[1] == dpx.ErrorCode.READBACK
+    assert dev.video()["mode"] == dpx.VidMode.M16
+    cfg = [r for r in dev.records() if r["kind"] is dpx.RecordKind.CONFIG]
+    assert cfg[-1]["what"] is dpx.Config.VID_MODE and cfg[-1]["result"] is dpx.ErrorCode.READBACK
+    assert cfg[-1]["asked"] is dpx.VidMode.C48 and cfg[-1]["got"] is dpx.VidMode.M16
 
 
 def test_pixel_mode_psync_drive(dev, sim):
-    dev.pixel_mode("b")
+    dev.pixel_mode(dpx.PixelMode.B)
     assert sim.registers()["pixel"] != 0
-    dev.pixel_mode(dpx.PIXEL_OFF)
-    sim.accept(pixel=0)
+    dev.pixel_mode(dpx.PixelMode.OFF)
+    sim.accept(pixel=[])
     with pytest.raises(dpx.Error) as e:
-        dev.pixel_mode("rgb")
-    assert e.value.args[1] == dpx.ERR_READBACK
-    sim.accept(pixel=7)
+        dev.pixel_mode(dpx.PixelMode.RGB)
+    assert e.value.args[1] is dpx.ErrorCode.READBACK
+    sim.accept(pixel=[dpx.PixelMode.RGB, dpx.PixelMode.GB, dpx.PixelMode.B])
     dev.psync(1079, single_line=True)
     r = sim.registers()
     assert r["psync_line"] == 1079 and r["psync_single"]
@@ -448,61 +555,60 @@ def test_pixel_mode_psync_drive(dev, sim):
 
 
 def test_capability_table():
-    i = {"model": "DATAPIXX3", "firmware": 26}
-    assert dpx.cap(i, "PIXEL_B")[0] == "no"
+    F, C = dpx.Feature, dpx.Cap
+    i = {"model": dpx.Model.DATAPIXX3, "firmware": 26}
+    assert dpx.cap(i, F.PIXEL_B)[0] is C.NO
     i["firmware"] = 27
-    ans, why = dpx.cap(i, dpx.FEAT_PIXEL_B)
-    assert ans == "yes" and "27" in why
-    assert dpx.cap(i, "PIXEL")[0] == "try"
-    ans, why = dpx.cap({"model": "VIEWPIXX", "firmware": 60}, "PIXEL_B")   # 0.1.2: libdpx selects a DATAPixx3
-    assert ans == "no" and "DATAPixx3 only" in why
-    for f in ("PIXEL", "PIXEL_GB"):   # libdpx's RGB and GB functions take devsel 20 to 59
-        ans, why = dpx.cap({"model": "DATAPIXX", "firmware": 60}, f)
-        assert ans == "no" and "refuse a DATAPixx" in why
-    assert dpx.cap(i, "SEQ")[0] == "no"   # no PROPixx
-    i.update(has=dpx.HAS_PROPIXX, ppx_firmware=5)
-    assert dpx.cap(i, "SEQ")[0] == "no"
+    ans, why = dpx.cap(i, F.PIXEL_B)
+    assert ans is C.YES and "27" in why
+    assert dpx.cap(i, F.PIXEL)[0] is C.TRY
+    ans, why = dpx.cap({"model": dpx.Model.VIEWPIXX, "firmware": 60}, F.PIXEL_B)   # 0.1.2: libdpx selects a DATAPixx3
+    assert ans is C.NO and "DATAPixx3 only" in why
+    for f in (F.PIXEL, F.PIXEL_GB):   # libdpx's RGB and GB functions take devsel 20 to 59
+        ans, why = dpx.cap({"model": dpx.Model.DATAPIXX, "firmware": 60}, f)
+        assert ans is C.NO and "refuse a DATAPixx" in why
+    assert dpx.cap(i, F.SEQ)[0] is C.NO   # no PROPixx
+    i.update(has=dpx.Has.PROPIXX, ppx_firmware=5)
+    assert dpx.cap(i, F.SEQ)[0] is C.NO
     i["ppx_firmware"] = 6
-    assert dpx.cap(i, "SEQ")[0] == "yes"
-    assert dpx.cap({"model": dpx.MODEL_TRACKPIXX}, "DOUT_SCHED")[0] == "no"
+    assert dpx.cap(i, F.SEQ)[0] is C.YES
+    assert dpx.cap({"model": dpx.Model.TRACKPIXX}, F.DOUT_SCHED)[0] is C.NO
     caps = dpx.caps(i)
-    assert set(caps) == {"pixel", "pixel_gb", "pixel_b", "psync", "video", "seq", "serial", "din_log", "dout_sched"}
+    assert list(caps) == list(F) and all(type(a) is C for a, _ in caps.values())
     with pytest.raises(ValueError):
-        dpx.cap(i, 0x8000)
-    with pytest.raises(ValueError):
-        dpx.cap({}, "SEQ")
+        dpx.cap({}, F.SEQ)
 
 
 def test_capabilities_of_the_open_device(dev):
     assert dev.caps() == dpx.caps(dev.identity())
-    assert dev.cap("DIN_LOG")[0] == "yes"
+    assert dev.cap(dpx.Feature.DIN_LOG)[0] is dpx.Cap.YES
 
 
 # ---- sub-frames ---------------------------------------------------------------------
 
 
 def test_subframes_quad4x():
-    sf = dpx.subframes("QUAD4X", 1920, 1080, period_ns=T120)
-    assert sf["prog"] == dpx.SEQ_QUAD4X and sf["n"] == 4 and len(sf["subframes"]) == 4
-    assert sf["flags"] & dpx.SF_EQUAL_SLOTS
+    sf = dpx.subframes(dpx.Seq.QUAD4X, 1920, 1080, period_ns=T120)
+    assert sf["prog"] == dpx.Seq.QUAD4X and sf["n"] == 4 and len(sf["subframes"]) == 4
+    assert sf["flags"] & dpx.SubframeFlag.EQUAL_SLOTS
     assert sf["latency_ns"] == T120 and sf["period_ns"] == T120
     assert [(s["x"], s["y"]) for s in sf["subframes"]] == [(0, 0), (960, 0), (0, 540), (960, 540)]
     for k, s in enumerate(sf["subframes"]):
-        assert (s["w"], s["h"], s["channel"], s["index"]) == (960, 540, dpx.CH_RGB, k)
+        assert (s["w"], s["h"], s["channel"], s["index"]) == (960, 540, dpx.Channel.RGB, k)
         assert s["onset_ns"] == (k * T120 + 2) // 4
         assert s["onset"] == s["onset_ns"] / 1e9
     assert sum(s["dur_ns"] for s in sf["subframes"]) == T120
     # a measured 119.96 Hz: onsets follow the period given
-    assert dpx.subframes("QUAD4X", 1920, 1080, 8336112e-9)["subframes"][3]["onset_ns"] == 6252084
-    rear = dpx.subframes("QUAD4X", 1920, 1080, period_ns=T120, rear=True)
-    assert rear["flags"] & dpx.SF_FLIP_X and not rear["flags"] & dpx.SF_FLIP_Y
+    assert dpx.subframes(dpx.Seq.QUAD4X, 1920, 1080, 8336112e-9)["subframes"][3]["onset_ns"] == 6252084
+    rear = dpx.subframes(dpx.Seq.QUAD4X, 1920, 1080, period_ns=T120, rear=True)
+    assert rear["flags"] & dpx.SubframeFlag.FLIP_X and not rear["flags"] & dpx.SubframeFlag.FLIP_Y
 
 
 def test_subframes_quad12x():
-    sf = dpx.subframes(dpx.SEQ_QUAD12X, 1920, 1080, period_ns=T120)
+    sf = dpx.subframes(dpx.Seq.QUAD12X, 1920, 1080, period_ns=T120)
     assert sf["n"] == 12
     for k, s in enumerate(sf["subframes"]):
-        assert s["channel"] == (dpx.CH_R if k < 4 else dpx.CH_G if k < 8 else dpx.CH_B)
+        assert s["channel"] == (dpx.Channel.R if k < 4 else dpx.Channel.G if k < 8 else dpx.Channel.B)
         assert s["x"] == (960 if k % 4 in (1, 3) else 0)
         assert s["y"] == (540 if k % 4 >= 2 else 0)
         assert s["onset_ns"] == (k * T120 + 6) // 12
@@ -512,26 +618,26 @@ def test_subframes_quad12x():
 
 def test_subframes_refusals_and_unknown_times():
     with pytest.raises(dpx.Error) as e:
-        dpx.subframes("QUAD4X", 1921, 1080, period_ns=T120)
-    assert e.value.args[1] == dpx.ERR_ARG
+        dpx.subframes(dpx.Seq.QUAD4X, 1921, 1080, period_ns=T120)
+    assert e.value.args[1] == dpx.ErrorCode.ARG
     with pytest.raises(dpx.Error) as e:
-        dpx.subframes("CUSTOM", 1920, 1080, period_ns=T120)
-    assert e.value.args[1] == dpx.ERR_UNSUPPORTED
+        dpx.subframes(dpx.Seq.CUSTOM, 1920, 1080, period_ns=T120)
+    assert e.value.args[1] == dpx.ErrorCode.UNSUPPORTED
     # (k + 1) * period overflowed int64 before ysp/dpx.h 0.1.1 (review item 5)
     for p in (2**62, 2**63 - 1, 2**63 // 13 + 1):
         with pytest.raises(dpx.Error) as e:
-            dpx.subframes("QUAD12X", 1920, 1080, period_ns=p)
-        assert e.value.args[1] == dpx.ERR_ARG and "INT64_MAX / 13" in e.value.args[0]
-    big = dpx.subframes("QUAD12X", 1920, 1080, period_ns=(2**63 - 1) // 13)
+            dpx.subframes(dpx.Seq.QUAD12X, 1920, 1080, period_ns=p)
+        assert e.value.args[1] == dpx.ErrorCode.ARG and "INT64_MAX / 13" in e.value.args[0]
+    big = dpx.subframes(dpx.Seq.QUAD12X, 1920, 1080, period_ns=(2**63 - 1) // 13)
     last = big["subframes"][-1]
     assert last["onset_ns"] + last["dur_ns"] == (2**63 - 1) // 13
     with pytest.raises(OverflowError):
-        dpx.subframes("QUAD12X", 1920, 1080, period_ns=2**64)
+        dpx.subframes(dpx.Seq.QUAD12X, 1920, 1080, period_ns=2**64)
     with pytest.raises(TypeError):
-        dpx.subframes("RGB", 1920, 1080)
+        dpx.subframes(dpx.Seq.RGB, 1920, 1080)
     with pytest.raises(TypeError):
-        dpx.subframes("RGB", 1920, 1080, 0.008, period_ns=T120)
-    sf = dpx.subframes("RGB180", 1920, 1080, period_ns=16666667)
+        dpx.subframes(dpx.Seq.RGB, 1920, 1080, 0.008, period_ns=T120)
+    sf = dpx.subframes(dpx.Seq.RGB180, 1920, 1080, period_ns=16666667)
     assert sf["subframes"][0]["dur"] is None and sf["subframes"][0]["dur_ns"] is None
 
 
@@ -589,8 +695,8 @@ def cref(tmp_path_factory):
 def test_subframes_equal_the_c_function(cref, prog, w, h, period, orient):
     n_max = dpx.MAX_SUBFRAMES
     out = (ctypes.c_longlong * (8 * n_max + 2))()
-    n = cref.ref_subframes(getattr(dpx, "SEQ_" + prog), w, h, ctypes.c_longlong(period), orient, out)
-    sf = dpx.subframes(prog, w, h, period_ns=period, rear=bool(orient & 1), ceiling=bool(orient & 2))
+    n = cref.ref_subframes(int(dpx.Seq[prog]), w, h, ctypes.c_longlong(period), orient, out)
+    sf = dpx.subframes(dpx.Seq[prog], w, h, period_ns=period, rear=bool(orient & 1), ceiling=bool(orient & 2))
     assert n == sf["n"]
     assert sf["flags"] == out[8 * n_max] and sf["latency_ns"] == out[8 * n_max + 1]
     for k, s in enumerate(sf["subframes"]):
@@ -708,30 +814,30 @@ def test_encoders_with_numpy():
 def test_lost_and_reconnect(dev, sim):
     dev.records()
     sim.unplug()
-    assert until(lambda: dev.state == dpx.LOST)
+    assert until(lambda: dev.state == dpx.State.LOST)
     with pytest.raises(dpx.Error) as e:
         dev.pulse(1, 0.001)
-    assert e.value.args[1] == dpx.ERR_STATE
+    assert e.value.args[1] == dpx.ErrorCode.STATE
     with pytest.raises(dpx.Error) as e:
-        dev.vid_mode("M16")
-    assert e.value.args[1] == dpx.ERR_STATE
+        dev.vid_mode(dpx.VidMode.M16)
+    assert e.value.args[1] is dpx.ErrorCode.STATE
     assert dev.map(1) is None or isinstance(dev.map(1), float)
     sim.replug()
-    assert until(lambda: dev.state == dpx.RUNNING)
-    states = [(r["new"], r["why"]) for r in dev.records() if r["kind"] == "state"]
-    assert (dpx.LOST, dpx.WHY_DISCONNECTED) in states and states[-1][0] == dpx.RUNNING
+    assert until(lambda: dev.state == dpx.State.RUNNING)
+    states = [(r["new"], r["why"]) for r in dev.records() if r["kind"] is dpx.RecordKind.STATE]
+    assert (dpx.State.LOST, dpx.Why.DISCONNECTED) in states and states[-1][0] == dpx.State.RUNNING
     assert dev.stats()["opens"] == 2
     sim.din(0xFFFE, t=dpx.now() - 0.001)
     ev = dev.wait(1.0)
-    assert ev and ev[0].type == dpx.PRESS
+    assert ev and ev[0].type == yin.EventType.PRESS
 
 
 def test_frozen_clock_goes_silent(sim):
     with dpx.Dpx("rig", lib=sim, stall=0.05, retry=0.05) as d:
         sim.frozen = True
-        assert until(lambda: d.state == dpx.LOST)
-        why = [r["why"] for r in d.records() if r["kind"] == "state" and r["new"] == dpx.LOST]
-        assert why == [dpx.WHY_SILENT]
+        assert until(lambda: d.state == dpx.State.LOST)
+        why = [r["why"] for r in d.records() if r["kind"] is dpx.RecordKind.STATE and r["new"] == dpx.State.LOST]
+        assert why == [dpx.Why.SILENT]
         sim.frozen = False
 
 
@@ -744,9 +850,9 @@ def test_map_and_stats(dev, sim):
     assert abs(dev.map(dn) - t / 1e9) < 1e-6
     st = dev.stats()
     assert st["polls"] > 0 and st["rt"]["update"]["count"] > 0
-    assert len(st["update_hist"]) > 0 and st["state_name"] == "running"
+    assert len(st["update_hist"]) > 0 and st["state"] is dpx.State.RUNNING
     src = dev.source()
-    assert src["tier"] == dpx.TIER_UNKNOWN
+    assert src["tier"] is yin.Tier.UNKNOWN and src["kind"] is yin.Kind.BOX
 
 
 # ---- the real libdpx and the process ---------------------------------------------------
@@ -758,7 +864,7 @@ def test_missing_libdpx_fails_cleanly():
         try:
             dpx.Dpx("rig", lib="/nonexistent/libdpx.so")
         except dpx.Error as e:
-            print("ERR", e.args[1] == dpx.ERR_NOLIB, "/nonexistent" in e.args[0])
+            print("ERR", e.args[1] == dpx.ErrorCode.NOLIB, "/nonexistent" in e.args[0])
         print("INFO", dpx.lib_info()["loaded"])
     """)
     assert r.returncode == 0, r.stderr
@@ -773,10 +879,10 @@ def test_real_libdpx_without_a_device_fails_cleanly():
             ids = dpx.devices()
             print("DEVICES", len(ids))
         except dpx.Error as e:
-            print("NOLIB", e.args[1] == dpx.ERR_NOLIB)
+            print("NOLIB", e.args[1] == dpx.ErrorCode.NOLIB)
         try:
             d = dpx.Dpx("rig")
-            print("OPEN", d.identity()["model_name"])
+            print("OPEN", d.identity()["model"])
             d.close()
         except dpx.Error as e:
             print("ERR", e.args[1], e.args[0])
