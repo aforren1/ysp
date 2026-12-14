@@ -22,6 +22,7 @@ import time
 import pytest
 
 import ysp.gfx as ygfx
+from ysp.input import Tier
 import ysp.screen as yscr
 
 pytestmark = pytest.mark.skipif(os.environ.get("YSP_VIS_WINDOW") != "1", reason="set YSP_VIS_WINDOW=1 (opens a window)")
@@ -49,13 +50,13 @@ def test_window_frames_records_and_idle():
         line = s.describe()
         c = s.caps()
         if LINUX:
-            assert c["backend"] == "glx_oml" and "backend=glx_oml" in line, line
+            assert c["backend"] is yscr.Backend.GLX_OML and "backend=glx_oml" in line, line
             assert "window_thread=off" in line, line
         else:
             assert ANGLE in line, line
         if sys.platform == "darwin":
             # ysp/screen.h 0.12.0 and 0.15.0 (BACKENDS, METAL; INPUT)
-            assert c["backend"] == "metal" and "backend=metal" in line
+            assert c["backend"] is yscr.Backend.METAL and "backend=metal" in line
             assert c["max_in_flight"] == 2 and c["margin_ns"] == 2000000 and c["os_input_stamps"] is True
         s.title("ysp-vis test")
         s.cursor(True)
@@ -64,9 +65,9 @@ def test_window_frames_records_and_idle():
         s.wait_flip()
         recs = s.records()
         assert len(recs) == 120
-        assert all(r.path in (yscr.PATH_COMPOSED, yscr.PATH_OVERLAY, yscr.PATH_INDEPENDENT) for r in recs)
+        assert all(r.path in (yscr.Path.COMPOSED, yscr.Path.OVERLAY, yscr.Path.INDEPENDENT) for r in recs)
         # The path and the tier are the system's (a small window is composed, tier 3); printed, not asserted.
-        assert all(r.tier in (yscr.TIER_1, yscr.TIER_2, yscr.TIER_3) for r in recs)
+        assert all(r.tier in (Tier.T1, Tier.T2, Tier.T3) for r in recs)
         before = recs
         time.sleep(6.0)                            # no call at all: the window thread keeps the window alive
         after = frames(s, g, 60, (0.0, 1.0, 0.0))
@@ -78,12 +79,12 @@ def test_window_frames_records_and_idle():
         if sys.platform == "darwin":
             # shown flips are tier 2 (presentedTime); a hidden or locked
             # screen gives estimated ones (tier 3)
-            shown = [r for r in before if r.tier == yscr.TIER_2]
+            shown = [r for r in before if r.tier == Tier.T2]
             assert len(shown) >= 100, collections.Counter(r.tier for r in before)
         if LINUX:
-            # a window is a Present copy (PATH_COMPOSED), each with Present's
+            # a window is a Present copy (Path.COMPOSED), each with Present's
             # time: tier 2, none estimated
-            assert all(r.path == yscr.PATH_COMPOSED and r.tier == yscr.TIER_2 for r in before + recs), \
+            assert all(r.path == yscr.Path.COMPOSED and r.tier == Tier.T2 for r in before + recs), \
                 collections.Counter((r.path, r.tier) for r in before + recs)
         print(line)
         print("before the gap:", collections.Counter((r.path, r.tier) for r in before))
@@ -118,12 +119,12 @@ def test_calls_off_the_main_thread_are_refused():
 def c_twins(g):
     return [
         g.gabor(x=-100, y=40, ori=30, sf=1 / 16, phase=0.25, sigma=12, contrast=0.4),
-        g.grating(x=80, y=-30, w=120, ori=-20, sf=1 / 20, contrast=0.3, aperture="circle", edge="cosine", edge_width=6),
-        g.shape("rect", w=160, h=90, ori=10, radius=12, color=(0.9, 0.2, 0.1), stroke=4, stroke_align="inside",
-                edge="gaussian", edge_width=1),
-        g.shape("star", place="top_left", anchor="top_left", x=20, y=20, w=100, points=5, inner=0.4,
+        g.grating(x=80, y=-30, w=120, ori=-20, sf=1 / 20, contrast=0.3, aperture=ygfx.Aperture.CIRCLE, edge=ygfx.Edge.COSINE, edge_width=6),
+        g.shape(ygfx.Shape.RECT, w=160, h=90, ori=10, radius=12, color=(0.9, 0.2, 0.1), stroke=4, stroke_align=ygfx.StrokeAlign.INSIDE,
+                edge=ygfx.Edge.GAUSSIAN, edge_width=1),
+        g.shape(ygfx.Shape.STAR, place=ygfx.Align.TOP_LEFT, anchor=ygfx.Align.TOP_LEFT, x=20, y=20, w=100, points=5, inner=0.4,
                 color=(0.1, 0.8, 0.3), opacity=0.75),
-        g.noise(x=150, y=60, w=64, check=4, seed=7, dist="binary", contrast=0.25, aperture="circle"),
+        g.noise(x=150, y=60, w=64, check=4, seed=7, dist=ygfx.Dist.BINARY, contrast=0.25, aperture=ygfx.Aperture.CIRCLE),
     ]
 
 
@@ -155,7 +156,7 @@ def test_subframes_in_a_window():
     with yscr.Screen(windowed=True, size=(800, 600)) as s, ygfx.Gfx(s, background=0.0) as g:
         w, h = (int(v) for v in g.size)
         for n in (4, 12):
-            sq = [g.shape("rect", w=20, h=20, color=20 * (k + 1) / 255) for k in range(n)]   # codes, not halves: the scene is half float
+            sq = [g.shape(ygfx.Shape.RECT, w=20, h=20, color=20 * (k + 1) / 255) for k in range(n)]   # codes, not halves: the scene is half float
             g.set_subframes(n)
             s.begin()
             g.begin()

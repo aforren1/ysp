@@ -631,6 +631,16 @@ values against their definitions, the gamut's edge, 16 bits, the opposite
 phase, a colored and an isoluminant dir); all pass on CPython 3.14
 (Windows, MSVC).
 
+Enums (`ysp-color` 0.4.1.1, 2026-12-14): `Space` and `Cones` are
+`IntEnum` classes of `ysp.color`, and the only spelling of a space or a
+cone set in `Color.space`, `Lum(cones=)`, `Lum.cones` and the `Context` calls that take a space (`convert()`, `convert_n()`); a
+string raises `TypeError`. `ysp.color` owns them for `ysp.gfx`, which
+imports the classes ([bindings.md](bindings.md#shared-sets)); the table is
+`bindings/share/ysp_color_enums.h`. A member's name is the header's
+`ycol_space_from_name()` name, except `DISPLAY_P3` (the header:
+`display-p3`). The other sets (`method`, `adapt`, `plane`, `map`) are
+strings until `ysp-color`'s own turn. The wheel ships a type stub.
+
 ### MATLAB and Octave: `ysp_color` MEX
 
 `bindings/mex/ysp_color.c`, command dispatch as the other ysp MEX files.

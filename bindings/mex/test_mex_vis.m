@@ -20,7 +20,7 @@ function test_mex_vis()
 
     % ---- versions and the core
     [bv, hv] = ysp_screen('version');
-    check(strcmp(bv, '1.7.1') && ~isempty(regexp(hv, '^\d+\.\d+\.\d+$', 'once')), 'version: binding %s, header %s', bv, hv);
+    check(strcmp(bv, '2.0.0') && ~isempty(regexp(hv, '^\d+\.\d+\.\d+$', 'once')), 'version: binding %s, header %s', bv, hv);
     [~, gv] = ysp_gfx('version');
     [~, vv] = ysp_video('version');
     info = ysp_vis('info');
@@ -44,8 +44,12 @@ function test_mex_vis()
           'no SDL3 library beside the MEX files (linked statically)');
     o = ysp_screen('options');
     check(isfield(o, 'windowed') && isfield(o, 'backend') && isfield(o, 'settle') && isfield(o, 'window_thread'), 'options');
+    % 'constants': the sets of the numeric records and events only (2.0.0)
     c = ysp_screen('constants');
-    check(c.TIER_SIM == 4 && c.PATH_SIMULATED == 4 && c.ABORT_PANIC == 32 && c.PRESS == 1, 'constants');
+    check(c.Tier.SIM == 4 && c.Path.SIMULATED == 4 && c.EventType.PRESS == 1 && c.Kind.KEYBOARD == 0 && ...
+          c.FlipFlag.LATE_TARGET == 4 && c.Phase.EXTENSION == 6 && c.PANIC_EXIT_CODE == 99, 'constants: the sets');
+    check(~isfield(c, 'TIER_SIM') && ~isfield(c, 'ABORT_PANIC') && ~isfield(c, 'SETTLED') && ~isfield(c, 'AbortReason') && ...
+          ~isfield(c, 'Backend'), 'constants: no flat names, no set that comes as a name');
 
     % ---- the shared tables (ysp_audio and ysp_timeline beside this directory)
     s = ysp_video('shared');
@@ -56,6 +60,12 @@ function test_mex_vis()
 
     % ---- refusals
     expect_error('ysp_screen:arg', @() ysp_screen('open', 'backend', 'nope'));
+    % an enum is its name only: a number is refused (2.0.0)
+    expect_error('ysp_screen:arg', @() ysp_screen('open', 'backend', 5));
+    expect_error('ysp_screen:arg', @() ysp_screen('open', 'backend', 'sim', 'settle', 3));
+    expect_error('ysp_screen:arg', @() ysp_screen('open', 'backend', 'sim', 'patch_corner', 1));
+    expect_error('ysp_screen:arg', @() ysp_screen('open', 'backend', 'sim', 'min_tier', 2));
+    expect_error('ysp_screen:arg', @() ysp_screen('open', 'backend', 'sim', 'min_tier', 'tier_2'));
     expect_error('ysp_screen:arg', @() ysp_screen('open', 'no_such_option', 1));
     expect_error('ysp_screen:arg', @() ysp_screen('open', 'backend', 'sim', 'sim_period', -1));
     expect_error('ysp_screen:arg', @() ysp_screen('open', 'backend', 'sim', 'sim_period', NaN));
@@ -65,10 +75,11 @@ function test_mex_vis()
     expect_error('ysp_screen:usage', @() ysp_screen('nope'));
 
     % ---- the frame loop
-    h = ysp_screen('open', sim{:});
+    h = ysp_screen('open', sim{:}, 'settle', 'OFF', 'min_tier', 't3');   % names in any case
     check(isa(h, 'uint64') && h > bitshift(uint64(1), 32), 'open: a uint64 handle of this module');
     caps = ysp_screen('caps', h);
     check(strcmp(caps.backend, 'sim') && caps.period_ns == int64(4000000), 'caps: sim, period');
+    check(strcmp(caps.kind, 'fixed_grid') && strcmp(caps.worst_tier, 'unknown'), 'caps: kind and worst tier as names');
     check(caps.margin_ns == int64(0) && caps.margin == 0 && ~caps.os_input_stamps, ...
           'caps: margin 0 (the core''s), no OS input stamps (METAL only)');
     check(~isempty(strfind(ysp_screen('describe', h), 'sim')), 'describe');
@@ -85,7 +96,7 @@ function test_mex_vis()
     check(r.index == 29, 'wait_flip: the newest record');
     recs = ysp_screen('records', h);
     check(numel(recs) == 30 && isequal([recs.index], 0:29), 'records: every flip, oldest first');
-    check(all([recs.path] == c.PATH_SIMULATED) && all([recs.tier] == c.TIER_SIM), 'records: path and tier');
+    check(all([recs.path] == c.Path.SIMULATED) && all([recs.tier] == c.Tier.SIM), 'records: path and tier, numbers');
     check(all(arrayfun(@(x) x.residual_ns == x.onset_ns - x.target_ns && x.onset == double(x.onset_ns) / 1e9, recs)), ...
           'records: seconds and exact ns');
     check(recs(1).target_ns == f1.onset_ns, 'flip targets the predicted onset');
@@ -99,12 +110,13 @@ function test_mex_vis()
     f = ysp_screen('begin', h);
     ysp_screen('flip_at', h, f.onset - 10 * f.period);
     r = ysp_screen('wait_flip', h);
-    check(r.late && bitand(r.flags, c.FLIP_LATE_TARGET) ~= 0, 'flip_at in the past: a late target');
+    check(r.late && bitand(r.flags, c.FlipFlag.LATE_TARGET) ~= 0, 'flip_at in the past: a late target');
     expect_error('ysp_screen:order', @() ysp_screen('flip', h));
     ysp_screen('begin', h);
     expect_error('ysp_screen:order', @() ysp_screen('begin', h));
     expect_error('ysp_screen:arg', @() ysp_screen('flip_at', h, -1));
     expect_error('ysp_screen:arg', @() ysp_screen('mark', h, 'swap'));
+    expect_error('ysp_screen:arg', @() ysp_screen('mark', h, 0));
     ysp_screen('mark', h, 'evaluate');
     ysp_screen('flip', h);
     r = ysp_screen('wait_flip', h);
@@ -120,7 +132,7 @@ function test_mex_vis()
     % ---- aborts
     ysp_screen('request_abort');
     [f, quit] = ysp_screen('begin', h);
-    check(isempty(f) && bitand(quit.reasons, c.ABORT_REQUEST) ~= 0 && ~quit.panic && isa(quit.t_ns, 'int64'), ...
+    check(isempty(f) && iscell(quit.reasons) && any(strcmp(quit.reasons, 'request')) && ~quit.panic && isa(quit.t_ns, 'int64'), ...
           'request_abort: [f, quit] returns it');
     ysp_screen('request_abort');
     expect_error('ysp_screen:abort', @() ysp_screen('begin', h));
@@ -135,9 +147,9 @@ function test_mex_vis()
     expect_error('ysp_screen:not_implemented', @() ysp_screen('cursor', h, true));
     expect_error('ysp_screen:not_implemented', @() ysp_screen('grab', h, false));
     st = ysp_screen('settle', h);
-    check(st.result == c.SETTLE_SKIPPED, 'settle: skipped on sim');
+    check(strcmp(st.result, 'skipped') && strcmp(st.mode, 'off'), 'settle: skipped on sim, the names');
     sy = ysp_screen('sync', h);
-    check(~sy.untimed, 'sync');
+    check(~sy.untimed && ischar(sy.rule) && isempty(sy.rule), 'sync: no rule fired, an empty name');
 
     % ---- gfx on a screen handle from ysp_screen: one table
     g = ysp_gfx('open', h, 0.5);
@@ -185,6 +197,21 @@ function test_mex_vis()
     info = ysp_vis('info');
     check(info.screens == 0 && info.gfx == 0, 'nothing open');
 
+    % ---- functionSignatures.json (MATLAB's tab completion) matches the MEX
+    [cmds, ent] = sig_entry(here, 'ysp_screen');
+    u = unique(cmds);
+    check(numel(u) == 27, 'signatures: %d commands', numel(u));
+    % request_abort would abort the next begin; displays and modes ask the OS
+    check(sig_commands_ok(@ysp_screen, u, {'request_abort', 'displays', 'modes'}) == numel(u), ...
+          'signatures: every command is one');
+    hs = ysp_screen('open', sim{:});
+    ph = refused(@() ysp_screen('mark', hs, 'zz'));
+    check(isequal(sig_choices(ent, 'phase'), ph(~strcmp(ph, 'swap') & ~strcmp(ph, 'gpu'))), 'signatures: mark phases');
+    ysp_screen('close', hs);
+    check(isequal(sig_choices(ent, 'backend'), refused(@() ysp_screen('open', 'backend', 'zz'))), 'signatures: backend');
+    check(isequal(sig_choices(ent, 'min_tier'), refused(@() ysp_screen('open', 'min_tier', 'zz'))), 'signatures: min_tier');
+    check(isequal(sig_choices(ent, 'settle'), refused(@() ysp_screen('open', 'settle', 'zz'))), 'signatures: settle');
+
     % ---- the last clear closes what is still open
     h2 = ysp_screen('open', sim{:});
     g2 = ysp_gfx('open', h2);   %#ok<NASGU>
@@ -217,4 +244,62 @@ function expect_error(id, f)
         return;
     end
     error('test_mex_vis:fail', 'FAIL: expected %s, nothing was raised', id);
+end
+
+function [cmds, ent] = sig_entry(here, fn)
+    % the commands of fn's entry in functionSignatures.json, and the entry's text
+    txt = fileread(fullfile(here, 'functionSignatures.json'));
+    jsondecode(txt);   % parses
+    k0 = strfind(txt, ['"' fn '": {']);
+    ent = entry(txt, k0(1));
+    tok = regexp(ent, '"name": "command",\s*"kind": "required",\s*"type": \[\s*"char",\s*"choices=\{([^}]*)\}"', 'tokens');
+    cmds = {};
+    for i = 1:numel(tok), cmds = [cmds, choices(tok{i}{1})]; end %#ok<AGROW>
+end
+
+function c = sig_choices(ent, name)
+    % the choices of the first argument called name in an entry
+    t = regexp(ent, ['"name": "' name '",\s*"kind": "\w+",\s*"type": \[\s*"char",\s*"choices=\{([^}]*)\}"'], 'tokens', 'once');
+    c = choices(t{1});
+end
+
+function c = refused(f)
+    % the names a MEX refusal lists after "one of"
+    c = {};
+    try
+        f();
+    catch e
+        c = choices(e.message(strfind(e.message, 'one of'):end));
+    end
+end
+
+function n = sig_commands_ok(f, cmds, skip)
+    % calls each command with a handle of nothing; counts those that are not "unknown command"
+    n = 0;
+    for i = 1:numel(cmds)
+        if any(strcmp(cmds{i}, skip)), n = n + 1; continue; end
+        try
+            f(cmds{i}, uint64(0));
+            n = n + 1;
+        catch e
+            if isempty(strfind(e.message, 'unknown command')), n = n + 1; end %#ok<STREMP>
+        end
+    end
+end
+
+function c = choices(list)
+    % "'a','b'" to {'a', 'b'}
+    c = cellfun(@(t) t{1}, regexp(list, '''([a-z0-9_]+)''', 'tokens'), 'UniformOutput', false);
+end
+
+function ent = entry(txt, k)
+    % the text of the JSON object that starts at the first brace after k
+    b = k - 1 + strfind(txt(k:end), '{');
+    b = b(1);
+    depth = 0;
+    for i = b:numel(txt)
+        if txt(i) == '{', depth = depth + 1; elseif txt(i) == '}', depth = depth - 1; end
+        if depth == 0, break; end
+    end
+    ent = txt(b:i);
 end

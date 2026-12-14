@@ -55,7 +55,7 @@ try
         R = [R done]; %#ok<AGROW>
         e = ysp_screen('poll', h);
         for k = 1:numel(e)
-            if e(k).kind == c.KIND_KEYBOARD && e(k).type == c.PRESS && e(k).code == SPACE, presses(end + 1) = e(k).t; end %#ok<AGROW>
+            if e(k).kind == c.Kind.KEYBOARD && e(k).type == c.EventType.PRESS && e(k).code == SPACE, presses(end + 1) = e(k).t; end %#ok<AGROW>
         end
     end
     ysp_gfx('frame', g, scene);

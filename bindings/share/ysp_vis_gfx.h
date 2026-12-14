@@ -48,6 +48,8 @@
 #define YV_MAX_TL      8     /* timelines one gfx binds to                  */
 #define YV_MAX_DEFER   64    /* GL frees put off to the end of a frame      */
 #define YV_ERR_HOST    YSP_SHARE_ERR_HOST   /* the host's error is set     */
+#define YV_ERR_TYPE    (-1001)   /* Python: an enum argument not a member of its class:
+                                  * TypeError (docs/bindings.md, "One way: enums") */
 
 enum { YV_O_STIM = 1, YV_O_LIST, YV_O_GROUP, YV_O_TEX, YV_O_FONT };
 
@@ -154,14 +156,20 @@ static int yv_gfx_err(yv_gfx* g, int code, char* err, size_t cap) {
 
 /* ---- names and values: what a host passes ------------------------------------ */
 
-/* One argument: numbers, a name, or an object the host resolved. */
+/* One argument: numbers, a name, or an object the host resolved. An enum
+ * argument has one spelling per host: MEX gives the member's name in s;
+ * Python gives a member, which the host turns into its set (e) and its name
+ * (s), and sets py_type for every argument, so yv_kv_enum() refuses a str,
+ * an int or another class's member there. */
 typedef struct yv_kv {
-    const char*   name;
-    const double* v;           /* numbers, row-major for a matrix              */
-    int           n;
-    const char*   s;           /* a name (or a hex color); NULL for numbers    */
-    yv_obj*       obj;         /* a group, a texture, a template               */
-    int           used;
+    const char*     name;
+    const double*   v;         /* numbers, row-major for a matrix              */
+    int             n;
+    const char*     s;         /* a name (or a hex color, a path); NULL for numbers */
+    yv_obj*         obj;       /* a group, a texture, a template               */
+    int             used;
+    const ysp_enum* e;         /* Python: the member's set; NULL otherwise     */
+    const char*     py_type;   /* Python: the argument's type, for the message; NULL in MEX */
 } yv_kv;
 
 static yv_kv* yv_take(yv_kv* kv, int n, const char* name) {
@@ -199,60 +207,32 @@ static int yv_floats(const yv_kv* k, float* out, int want, int fill, char* err, 
     return 0;
 }
 
-static int yv_lower_eq_n(const char* a, const char* b, size_t n) {
-    size_t i;
-    for (i = 0; i < n; i++) {
-        char c = (a[i] >= 'A' && a[i] <= 'Z') ? (char)(a[i] + 32) : a[i];
-        char d = (b[i] >= 'A' && b[i] <= 'Z') ? (char)(b[i] + 32) : b[i];
-        if (c != d || !d) return 0;
+/* An enum argument of set want: MEX's name in any case; Python's member of
+ * want's class only (YV_ERR_TYPE otherwise, a TypeError naming the class).
+ * 0 with the value, or the error. */
+static int yv_kv_enum(const yv_kv* k, const ysp_enum* want, int* out, char* err, size_t cap) {
+    char list[400];
+    if (k->py_type) {
+        if (k->e != want || !k->s)
+            return yv_fail(err, cap, YV_ERR_TYPE, "%s: expected %s.%s, got %s", k->name, want->owner, want->cls, k->py_type);
+        if (ysp_enum_value(want, k->s, out) < 0)
+            return yv_fail(err, cap, YGFX_ERR_ARG, "%s: %s is not in this build's %s", k->name, k->s, want->cls);
+        return 0;
     }
-    return 1;
-}
-
-/* A name in a "name=value,..." list (the parameter tables' values). */
-static int yv_enum_value(const char* values, const char* name, int* out) {
-    const char* p = values;
-    size_t len = strlen(name);
-    while (p && *p) {
-        const char* eq = strchr(p, '=');
-        const char* end;
-        if (!eq) return -1;
-        end = strchr(eq, ',');
-        if ((size_t)(eq - p) == len && yv_lower_eq_n(p, name, len)) { *out = atoi(eq + 1); return 0; }
-        p = end ? end + 1 : NULL;
-    }
-    return -1;
-}
-
-static const char* yv_enum_name(const char* values, int v, char* buf, size_t cap) {
-    const char* p = values;
-    while (p && *p) {
-        const char* eq = strchr(p, '=');
-        const char* end;
-        if (!eq) break;
-        end = strchr(eq, ',');
-        if (atoi(eq + 1) == v) {
-            size_t n = (size_t)(eq - p);
-            if (n >= cap) n = cap - 1;
-            memcpy(buf, p, n);
-            buf[n] = 0;
-            return buf;
-        }
-        p = end ? end + 1 : NULL;
-    }
-    snprintf(buf, cap, "%d", v);
-    return buf;
-}
-
-static const char* const yv_align_values =
-    "center=0,top_left=1,top=2,top_right=3,left=4,right=5,bottom_left=6,bottom=7,bottom_right=8";
-
-static int yv_align(const yv_kv* k, int* out, char* err, size_t cap) {
-    if (!k->s || yv_enum_value(yv_align_values, k->s, out) < 0)
-        return yv_fail(err, cap, YGFX_ERR_ARG, "%s: center, top_left, top, top_right, left, right, bottom_left, bottom "
-                                               "or bottom_right", k->name);
+    ysp_enum_list(want, list, sizeof list);
+    if (!k->s || k->obj) return yv_fail(err, cap, YGFX_ERR_ARG, "%s: a name, one of %s", k->name, list);
+    if (ysp_enum_value(want, k->s, out) < 0)
+        return yv_fail(err, cap, YGFX_ERR_ARG, "%s: unknown name '%s'; one of %s", k->name, k->s, list);
     return 0;
 }
+
+/* place and anchor: a point of a box (ysp.gfx.Align). */
+static int yv_align(const yv_kv* k, int* out, char* err, size_t cap) {
+    return yv_kv_enum(k, &yv_e_align, out, err, cap);
+}
+
+/* Whether k is meant as an enum: an anchor's (ax, ay) is numbers. */
+static int yv_kv_named(const yv_kv* k) { return k->s != NULL || k->e != NULL; }
 
 static const float yv_align_fx[9] = { 0.5f, 0.0f, 0.5f, 1.0f, 0.0f, 1.0f, 0.0f, 0.5f, 1.0f };
 static const float yv_align_fy[9] = { 0.5f, 0.0f, 0.0f, 0.0f, 0.5f, 0.5f, 1.0f, 1.0f, 1.0f };
@@ -326,30 +306,32 @@ static int yv_gfx_options(yv_gfx* g, yv_kv* kv, int n, char* err, size_t cap) {
         if (!strcmp(k->name, "background")) {
             if (yv_floats(k, g->desc.background, 3, 1, err, cap) < 0) return YGFX_ERR_ARG;
         } else if (!strcmp(k->name, "units")) {
-            if (!k->s || yv_enum_value("px=0,deg=1", k->s, &e) < 0) return yv_fail(err, cap, YGFX_ERR_ARG, "units: 'px' or 'deg'");
-            g->desc.units = (ygfx_units)e;
+            int v, rc = yv_kv_enum(k, &yv_e_units, &v, err, cap);
+            if (rc < 0) return rc;
+            g->desc.units = (ygfx_units)v;
         } else if (!strcmp(k->name, "view")) {
             float v[2];
             if (yv_floats(k, v, 2, 0, err, cap) < 0) return yv_fail(err, cap, YGFX_ERR_ARG, "view: (distance_mm, width_mm)");
             g->desc.view.distance_mm = v[0];
             g->desc.view.width_mm = v[1];
         } else if (!strcmp(k->name, "dither")) {
-            if (!k->s || yv_enum_value("none=0,ordered=1,noise=2", k->s, &e) < 0)
-                return yv_fail(err, cap, YGFX_ERR_ARG, "dither: 'none', 'ordered' or 'noise'");
-            g->desc.dither = (ygfx_dither)e;
+            int v, rc = yv_kv_enum(k, &yv_e_dither, &v, err, cap);
+            if (rc < 0) return rc;
+            g->desc.dither = (ygfx_dither)v;
         } else if (!strcmp(k->name, "output")) {
             /* mono_pp and color_pp: VPixx M16 and C48 (ysp/gfx.h v0.23, OUTPUT STAGE) */
-            if (!k->s || yv_enum_value("8=0,mono_pp=2,color_pp=3", k->s, &e) < 0)
-                return yv_fail(err, cap, YGFX_ERR_ARG, "output: '8', 'mono_pp' or 'color_pp'");
-            g->desc.output = (ygfx_output)e;
+            int v, rc = yv_kv_enum(k, &yv_e_output, &v, err, cap);
+            if (rc < 0) return rc;
+            g->desc.output = (ygfx_output)v;
         } else if (!strcmp(k->name, "seed")) {
             double d;
             if (yv_num(k, &d, err, cap) < 0 || d < 0 || d > 4294967295.0 || d != floor(d))
                 return yv_fail(err, cap, YGFX_ERR_ARG, "seed: an integer, 0 to 2^32 - 1");
             g->desc.seed = (uint32_t)d;
         } else if (!strcmp(k->name, "cones")) {
-            if (!k->s || yv_enum_value("ss2=0,ss10=1", k->s, &e) < 0) return yv_fail(err, cap, YGFX_ERR_ARG, "cones: 'ss2' or 'ss10'");
-            g->desc.cones = e;
+            int v, rc = yv_kv_enum(k, &ysp_color_cones, &v, err, cap);
+            if (rc < 0) return rc;
+            g->desc.cones = v;
         } else if (!strcmp(k->name, "max_draws")) {
             if (yv_int(k, 1, 65536, &e, err, cap) < 0) return YGFX_ERR_ARG;
             g->desc.max_draws = e;
@@ -619,11 +601,9 @@ static int yv_hex_rgb(yv_gfx* g, const char* hex, float out[3], char* err, size_
     return 0;
 }
 
-static int yv_space_id(const char* s, int* out, char* err, size_t cap) {
-    int sp = ycol_space_from_name(s);
-    if (sp <= 0) return yv_fail(err, cap, YGFX_ERR_ARG, "space: '%s' is not a ysp/color.h space (rgb, xyy, dkl, cone, ...)", s);
-    *out = sp;
-    return 0;
+/* space: a ysp/color.h space (ysp.color.Space). */
+static int yv_space_id(const yv_kv* k, int* out, char* err, size_t cap) {
+    return yv_kv_enum(k, &ysp_color_space, out, err, cap);
 }
 
 /* Writes v (n values) to attribute a of st. Numbers only (enums by their
@@ -662,9 +642,11 @@ static int yv_attr_set(yv_stim* st, const yv_attr* a, const double* v, int n, in
         memcpy((char*)&st->s + a->off, f, sizeof(float) * (size_t)a->width);
         return 0;
     case YV_A_ENUM: {
+        /* numbers: a bool row, or a bulk set (yv_list_set), whose values
+         * stay numbers; one enum argument comes through yv_set_kv() */
         double d;
         int rc;
-        if (n != 1 || (d = v[0], d != floor(d))) return yv_fail(err, cap, YGFX_ERR_ARG, "%s: a name, or its integer value", a->name);
+        if (n != 1 || (d = v[0], d != floor(d))) return yv_fail(err, cap, YGFX_ERR_ARG, "%s: one integer value", a->name);
         rc = ygfx_enum_set(&st->s, a->row, (int)d);
         if (rc < 0) return yv_fail(err, cap, YGFX_ERR_ARG, "%s: %d is not one of its values for this stimulus", a->name, (int)d);
         return 0;
@@ -732,8 +714,8 @@ static int yv_set_kv(yv_stim* st, yv_kv* k, int space, char* err, size_t cap) {
         if (!strcmp(k->name, "space")) return 0;   /* read by the caller */
         if (!strcmp(k->name, "anchor")) {
             int e;
-            if (k->s) {
-                if (yv_align(k, &e, err, cap) < 0) return YGFX_ERR_ARG;
+            if (yv_kv_named(k)) {
+                if ((rc = yv_align(k, &e, err, cap)) < 0) return rc;
                 st->s.ax = yv_align_fx[e];
                 st->s.ay = yv_align_fy[e];
                 return 0;
@@ -803,17 +785,16 @@ static int yv_set_kv(yv_stim* st, yv_kv* k, int space, char* err, size_t cap) {
         return yv_fail(err, cap, YGFX_ERR_ARG, "%s: not settable here", k->name);
     }
     if (k->obj) return yv_fail(err, cap, YGFX_ERR_ARG, "%s: numbers, not an object", k->name);
+    if (a.type == YV_A_ENUM && yv_row_enum(a.row)) {
+        /* an enum row: its member (Python) or its name (MEX), not a number */
+        int v;
+        if ((rc = yv_kv_enum(k, yv_row_enum(a.row), &v, err, cap)) < 0) return rc;
+        rc = ygfx_enum_set(&st->s, a.row, v);
+        if (rc < 0) return yv_fail(err, cap, YGFX_ERR_ARG, "%s: %s is refused for this stimulus", k->name, k->s);
+        return 0;
+    }
+    if (k->e) return yv_fail(err, cap, YGFX_ERR_ARG, "%s: numbers, not a %s", k->name, k->e->cls);
     if (k->s) {
-        if (a.type == YV_A_ENUM) {
-            const ygfx_param* t = ygfx_enum_params(NULL);
-            int v;
-            if (!t[a.row].values || yv_enum_value(t[a.row].values, k->s, &v) < 0)
-                return yv_fail(err, cap, YGFX_ERR_ARG, "%s: '%s' is not one of %s", k->name, k->s,
-                               t[a.row].values ? t[a.row].values : "its values (a number)");
-            rc = ygfx_enum_set(&st->s, a.row, v);
-            if (rc < 0) return yv_fail(err, cap, YGFX_ERR_ARG, "%s: '%s' is refused for this stimulus", k->name, k->s);
-            return 0;
-        }
         if (a.type == YV_A_VEC && a.off == YV_OFF(color)) return yv_hex_rgb(st->o.g, k->s, st->s.color, err, cap);
         return yv_fail(err, cap, YGFX_ERR_ARG, "%s: numbers, not a name", k->name);
     }
@@ -832,8 +813,8 @@ static int yv_set_rest(yv_stim* st, yv_kv* kv, int n, char* err, size_t cap) {
     int i, space = 0;
     yv_kv* sp = yv_take(kv, n, "space");
     if (sp) {
-        if (!sp->s) return yv_fail(err, cap, YGFX_ERR_ARG, "space: a name");
-        if (yv_space_id(sp->s, &space, err, cap) < 0) return YGFX_ERR_ARG;
+        int rc = yv_space_id(sp, &space, err, cap);
+        if (rc < 0) return rc;
     }
     for (i = 0; i < n; i++) {
         int rc;
@@ -871,15 +852,10 @@ static void yv_stim_free(yv_stim* st) {
     free(st);
 }
 
-/* The shape kinds a host names (ygfx_enum_params' shape row). */
-static int yv_shape_kind(const char* s, int* out, char* err, size_t cap) {
-    const ygfx_param* t = ygfx_enum_params(NULL);
-    if (!s || yv_enum_value(t[YGFX_E_SHAPE].values, s, out) < 0 || *out == YGFX_MASK_TEX || *out == YGFX_COMPOUND ||
-        *out == YGFX_NO_APERTURE)
-        return yv_fail(err, cap, YGFX_ERR_ARG,
-                       "shape: rect, circle, annulus, line, polygon, cross, rrect, arc, pie, capsule, ngon, star, "
-                       "ellipse, qbezier or polyline");
-    return 0;
+/* The shape kinds a host names (ysp.gfx.Shape: the shape row less
+ * mask_tex, compound and no_aperture). */
+static int yv_shape_kind(const yv_kv* k, int* out, char* err, size_t cap) {
+    return yv_kv_enum(k, &yv_e_shape, out, err, cap);
 }
 
 /* place, anchor, x, y, w, h, ori: the box every desc has. */
@@ -893,9 +869,10 @@ static int yv_box_take(yv_kv* kv, int n, yv_box* b, char* err, size_t cap) {
     int i;
     memset(b, 0, sizeof *b);
     f[0] = &b->x; f[1] = &b->y; f[2] = &b->w; f[3] = &b->h; f[4] = &b->ori;
-    if ((k = yv_take(kv, n, "place")) && yv_align(k, &b->place, err, cap) < 0) return YGFX_ERR_ARG;
+    int rc;
+    if ((k = yv_take(kv, n, "place")) && (rc = yv_align(k, &b->place, err, cap)) < 0) return rc;
     if ((k = yv_take(kv, n, "anchor"))) {
-        if (k->s) { if (yv_align(k, &b->anchor, err, cap) < 0) return YGFX_ERR_ARG; }
+        if (yv_kv_named(k)) { if ((rc = yv_align(k, &b->anchor, err, cap)) < 0) return rc; }
         else k->used = 0;   /* (ax, ay): set after the constructor */
     }
     for (i = 0; i < 5; i++)
@@ -915,14 +892,15 @@ static int yv_take_num(yv_kv* kv, int n, const char* name, float* out, char* err
     return 1;
 }
 
-/* An aperture name for GRATING, NOISE (dots have their own). */
+/* An aperture for GRATING, NOISE or DOTS (ysp.gfx.Aperture; mask_tex is
+ * not bound). 1 when given, 0 when not, or the error. */
 static int yv_take_aperture(yv_kv* kv, int n, int dots, int* out, char* err, size_t cap) {
     yv_kv* k = yv_take(kv, n, "aperture");
-    const ygfx_param* t = ygfx_enum_params(NULL);
-    const char* vals = t[dots ? YGFX_E_DOTS_APERTURE : YGFX_E_APERTURE].values;
+    int rc;
     if (!k) return 0;
-    if (!k->s || yv_enum_value(vals, k->s, out) < 0 || *out == YGFX_MASK_TEX)
-        return yv_fail(err, cap, YGFX_ERR_ARG, "aperture: one of %s (mask_tex is not bound)", vals);
+    if ((rc = yv_kv_enum(k, &yv_e_aperture, out, err, cap)) < 0) return rc;
+    if (dots && *out != YGFX_RECT && *out != YGFX_CIRCLE && *out != YGFX_NO_APERTURE)
+        return yv_fail(err, cap, YGFX_ERR_ARG, "aperture: a dot field takes rect, circle or no_aperture");
     return 1;
 }
 
@@ -979,7 +957,7 @@ static yv_stim* yv_stim_make(yv_gfx* g, int vkind, yv_kv* kv, int n, int* code, 
     int rc = 0;
     *code = YGFX_ERR_ARG;
     if (!g->open) { *code = yv_fail(err, cap, YGFX_ERR_CLOSED, "ysp_gfx: the gfx (or its screen) is closed"); return NULL; }
-    if (yv_box_take(kv, n, &b, err, cap) < 0) return NULL;
+    if ((rc = yv_box_take(kv, n, &b, err, cap)) < 0) { *code = rc == YV_ERR_TYPE ? rc : YGFX_ERR_ARG; return NULL; }
     st = yv_stim_alloc(g, vkind);
     if (!st) { *code = yv_fail(err, cap, YGFX_ERR_FULL, "out of memory"); return NULL; }
     switch (vkind) {
@@ -987,7 +965,7 @@ static yv_stim* yv_stim_make(yv_gfx* g, int vkind, yv_kv* kv, int n, int* code, 
         ygfx_shape_desc d;
         int shape = YGFX_RECT;
         memset(&d, 0, sizeof d);
-        if ((k = yv_take(kv, n, "shape")) && yv_shape_kind(k->s, &shape, err, cap) < 0) goto fail;
+        if ((k = yv_take(kv, n, "shape")) && (rc = yv_shape_kind(k, &shape, err, cap)) < 0) goto fail;
         d.shape = (ygfx_shape_kind)shape;
         d.place = (ygfx_align)b.place; d.anchor = (ygfx_align)b.anchor;
         d.x = b.x; d.y = b.y; d.w = b.w; d.h = b.h; d.ori = b.ori;
@@ -1014,7 +992,7 @@ static yv_stim* yv_stim_make(yv_gfx* g, int vkind, yv_kv* kv, int n, int* code, 
                 rc = yv_fail(err, cap, YGFX_ERR_ARG, "%s: path is required", shape == YGFX_POLYLINE ? "polyline" : "qbezier");
                 goto fail;
             }
-            if (yv_set_kv(st, k, 0, err, cap) < 0) goto fail;
+            if ((rc = yv_set_kv(st, k, 0, err, cap)) < 0) goto fail;
         }
         break;
     }
@@ -1024,7 +1002,7 @@ static yv_stim* yv_stim_make(yv_gfx* g, int vkind, yv_kv* kv, int n, int* code, 
         memset(&d, 0, sizeof d);
         d.place = (ygfx_align)b.place; d.anchor = (ygfx_align)b.anchor;
         d.x = b.x; d.y = b.y; d.w = b.w; d.h = b.h; d.ori = b.ori;
-        if (yv_take_aperture(kv, n, 0, &ap, err, cap) < 0) goto fail;
+        if ((rc = yv_take_aperture(kv, n, 0, &ap, err, cap)) < 0) goto fail;
         d.aperture = (ygfx_shape_kind)ap;
         if (yv_take_num(kv, n, "sf", &d.sf, err, cap) < 0 || yv_take_num(kv, n, "phase", &d.phase, err, cap) < 0) goto fail;
         if (yv_take_shape_p(kv, n, -1, d.shape_p, err, cap) < 0) goto fail;
@@ -1049,15 +1027,9 @@ static yv_stim* yv_stim_make(yv_gfx* g, int vkind, yv_kv* kv, int n, int* code, 
         memset(&d, 0, sizeof d);
         d.place = (ygfx_align)b.place; d.anchor = (ygfx_align)b.anchor;
         d.x = b.x; d.y = b.y; d.w = b.w; d.h = b.h; d.ori = b.ori;
-        if (yv_take_aperture(kv, n, 0, &ap, err, cap) < 0) goto fail;
+        if ((rc = yv_take_aperture(kv, n, 0, &ap, err, cap)) < 0) goto fail;
         d.aperture = (ygfx_shape_kind)ap;
-        if ((k = yv_take(kv, n, "dist"))) {
-            const ygfx_param* t = ygfx_enum_params(NULL);
-            if (!k->s || yv_enum_value(t[YGFX_E_DIST].values, k->s, &dist) < 0) {
-                rc = yv_fail(err, cap, YGFX_ERR_ARG, "dist: uniform, binary, gaussian or simplex");
-                goto fail;
-            }
-        }
+        if ((k = yv_take(kv, n, "dist")) && (rc = yv_kv_enum(k, &yv_e_dist, &dist, err, cap)) < 0) goto fail;
         d.dist = (ygfx_noise_dist)dist;
         if (yv_take_num(kv, n, "scale", &d.scale, err, cap) < 0 || yv_take_num(kv, n, "z", &d.z, err, cap) < 0) goto fail;
         if (yv_take_shape_p(kv, n, -1, d.shape_p, err, cap) < 0) goto fail;
@@ -1092,7 +1064,7 @@ static yv_stim* yv_stim_make(yv_gfx* g, int vkind, yv_kv* kv, int n, int* code, 
         memset(&d, 0, sizeof d);
         d.place = (ygfx_align)b.place; d.anchor = (ygfx_align)b.anchor;
         d.x = b.x; d.y = b.y; d.w = b.w; d.h = b.h; d.ori = b.ori;
-        if (yv_take_aperture(kv, n, 1, &ap, err, cap) < 0) goto fail;
+        if ((rc = yv_take_aperture(kv, n, 1, &ap, err, cap)) < 0) goto fail;
         d.aperture = (ygfx_shape_kind)ap;
         if ((k = yv_take(kv, n, "n")) && yv_int(k, 1, 1 << 24, &count, err, cap) < 0) goto fail;
         if (pos && (pos->s || pos->obj || pos->n % 2 || pos->n < 2)) {
@@ -1115,11 +1087,10 @@ static yv_stim* yv_stim_make(yv_gfx* g, int vkind, yv_kv* kv, int n, int* code, 
         rc = yv_fail(err, cap, YGFX_ERR_ARG, "no such kind");
         goto fail;
     }
-    if (yv_set_rest(st, kv, n, err, cap) < 0) goto fail;
+    if ((rc = yv_set_rest(st, kv, n, err, cap)) < 0) goto fail;
     return st;
 fail:
-    *code = YGFX_ERR_ARG;
-    (void)rc;
+    *code = rc == YV_ERR_TYPE ? YV_ERR_TYPE : YGFX_ERR_ARG;
 fail_code:
     yv_stim_free(st);
     return NULL;
@@ -1286,15 +1257,15 @@ static int yv_group_set(yv_group* gr, yv_kv* k, char* err, size_t cap) {
     const ygfx_param* t;
     int m, i;
     if (!strcmp(k->name, "place") || !strcmp(k->name, "anchor")) {
-        int e;
-        if (!k->s && !strcmp(k->name, "anchor")) {
+        int e, rc;
+        if (!yv_kv_named(k) && !strcmp(k->name, "anchor")) {
             float f[2];
             if (yv_floats(k, f, 2, 0, err, cap) < 0) return YGFX_ERR_ARG;
             gr->grp.ax = f[0];
             gr->grp.ay = f[1];
             return 0;
         }
-        if (yv_align(k, &e, err, cap) < 0) return YGFX_ERR_ARG;
+        if ((rc = yv_align(k, &e, err, cap)) < 0) return rc;
         if (k->name[0] == 'p') gr->grp.place = (uint8_t)e;
         else { gr->grp.ax = yv_align_fx[e]; gr->grp.ay = yv_align_fy[e]; }
         return 0;
@@ -1324,9 +1295,11 @@ static yv_group* yv_group_make(yv_gfx* g, yv_kv* kv, int n, int* code, char* err
     for (i = 0; i < n; i++) {
         if (kv[i].used) continue;
         kv[i].used = 1;
-        if (yv_group_set(gr, &kv[i], err, cap) < 0) {
+        int rc = yv_group_set(gr, &kv[i], err, cap);
+        if (rc < 0) {
             yv_unlink(&gr->o);
             free(gr);
+            *code = rc == YV_ERR_TYPE ? rc : YGFX_ERR_ARG;
             return NULL;
         }
     }

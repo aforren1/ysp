@@ -24,11 +24,13 @@ function test_mex_video()
 
     % ---- versions
     [bv, hv] = ysp_video('version');
-    check(strcmp(bv, '1.7.1') && ~isempty(regexp(hv, '^\d+\.\d+\.\d+$', 'once')), 'version: binding %s, header %s', bv, hv);
+    check(strcmp(bv, '2.0.0') && ~isempty(regexp(hv, '^\d+\.\d+\.\d+$', 'once')), 'version: binding %s, header %s', bv, hv);
     o = ysp_video('options');
     check(isfield(o, 'loop') && isfield(o, 'hw_decode') && isfield(o, 'timeline') && isfield(o, 'records'), 'options');
+    % 'constants': the sets of a record's numbers (2.0.0)
     c = ysp_video('constants');
-    check(c.F_AUDIO_CLOCK == 16 && c.F_PENDING == 1, 'constants');
+    check(c.FrameFlag.AUDIO_CLOCK == 16 && c.FrameFlag.PENDING == 1 && c.Decision.SHOWN == 1 && c.Why.MANUAL == 7 && ...
+          c.Path.UPLOAD == 1 && c.Tier.SIM == 4 && ~isfield(c, 'F_PENDING') && ~isfield(c, 'Light'), 'constants: the sets');
 
     % ---- the frame sequence writer and probe
     p30 = fullfile(d, 's30.yspseq');
@@ -50,6 +52,7 @@ function test_mex_video()
     expect_error('ysp_video:arg', @() ysp_video('write_seq', fullfile(d, 'x.yspseq'), zeros(8, 16, 3, 'int32'), 60));
     expect_error('ysp_video:arg', @() ysp_video('write_seq', fullfile(d, 'x.yspseq'), zeros(8, 16, 3, 'uint8'), 60, 'qoi'));
     expect_error('ysp_video:arg', @() ysp_video('write_seq', fullfile(d, 'x.yspseq'), fr, 0));
+    expect_error('ysp_video:arg', @() ysp_video('write_seq', fullfile(d, 'x.yspseq'), fr, 30, 1));   % names only (2.0.0)
     expect_error('ysp_video:not_found', @() ysp_video('probe', fullfile(d, 'missing.yspseq')));
 
     % ---- a movie played to its end
@@ -57,6 +60,8 @@ function test_mex_video()
     g = ysp_gfx('open', h, 0.5);
     expect_error('ysp_video:not_found', @() ysp_video('open', g, fullfile(d, 'missing.yspseq')));
     expect_error('ysp_video:arg', @() ysp_video('open', g, p30, 'light', 'nosuch'));
+    expect_error('ysp_video:arg', @() ysp_video('open', g, p30, 'light', 1));        % names only (2.0.0)
+    expect_error('ysp_video:arg', @() ysp_video('open', g, p30, 'min_tier', 2));
     expect_error('ysp_video:arg', @() ysp_video('open', g, p30, 'nosuch', 1));
     expect_error('ysp_video:arg', @() ysp_video('open', g, p30, 'lead', 2));   % the header's code (video.h 0.6.0)
     expect_error('ysp_video:handle', @() ysp_video('update', h));
@@ -78,17 +83,17 @@ function test_mex_video()
     % last frame's window drops it (an event, not a record), so the last
     % record can be an earlier frame. Every frame is shown or dropped.
     in = ysp_video('info', m);
-    shown = unique([r(strcmp({r.decision}, 'shown')).frame]);
+    shown = unique([r([r.decision] == c.Decision.SHOWN).frame]);
     check((r(end).frame == 89 || in.dropped > 0) && numel(shown) + in.dropped == 90, ...
           'records: frames 0..89 shown or dropped (last %d, %d shown, %d dropped)', r(end).frame, numel(shown), in.dropped);
     check(isa(r(1).onset_ns, 'int64') && r(1).onset == double(r(1).onset_ns) / 1e9 && ...
           r(1).residual_ns == r(1).onset_ns - r(1).due_ns, 'records: seconds and int64 ns');
-    check(strcmp(r(1).decision, 'shown') && strcmp(r(1).why, 'due') && r(1).frame == 0, 'records: the first frame shown, due');
+    check(r(1).decision == c.Decision.SHOWN && r(1).why == c.Why.DUE && r(1).frame == 0, 'records: the first frame shown, due (numbers)');
     lead = int64(P * 1e9 / 2);
     ok = true;
     for k = 1:numel(r)
         due = idivide((r(k).movie_t_ns + lead) * int64(30), int64(1e9), 'floor');
-        if r(k).frame ~= double(due) && strcmp(r(k).why, 'due'), ok = false; end
+        if r(k).frame ~= double(due) && r(k).why == c.Why.DUE, ok = false; end
     end
     check(ok, 'records: each frame is the due frame of its movie time (lead 0.5 period)');
     res = ysp_video('result', m, pid);
@@ -144,7 +149,7 @@ function test_mex_video()
     ysp_gfx('begin', g); ysp_video('draw', m); ysp_gfx('end', g);
     ysp_screen('flip', h);
     l = ysp_video('last', m);
-    check(l.frame == 40 && strcmp(l.why, 'manual'), 'show: frame 40, manual');
+    check(l.frame == 40 && l.why == c.Why.MANUAL, 'show: frame 40, manual');
     expect_error('ysp_video:arg', @() ysp_video('seek', m, -1));
     expect_error('ysp_video:arg', @() ysp_video('seek', m, 1, 'later'));
     expect_error('ysp_video:arg', @() ysp_video('play', m, 0));
@@ -184,7 +189,7 @@ function test_mex_video()
     ysp_video('play', m);
     play_all(h, g, m, 10000);
     r = ysp_video('records', m);
-    fl = arrayfun(@(x) bitand(x.flags, c.F_AUDIO_CLOCK) ~= 0, r);
+    fl = arrayfun(@(x) bitand(x.flags, c.FrameFlag.AUDIO_CLOCK) ~= 0, r);
     check(r(end).frame == 89 && any(fl), 'soundtrack: played; the movie clock followed the sound');
     e = ysp_video('events', m);
     snd = e(cellfun(@(x) strcmp(x.kind, 'sound'), e));
@@ -275,6 +280,17 @@ function test_mex_video()
         fprintf('skipped MPEG-1: ffmpeg is not on the path\n');
     end
 
+    % ---- functionSignatures.json (MATLAB's tab completion) matches the MEX
+    [cmds, ent] = sig_entry(here, 'ysp_video');
+    u = unique(cmds);
+    check(numel(u) == 25, 'signatures: %d commands', numel(u));
+    check(sig_commands_ok(@ysp_video, u, {}) == numel(u), 'signatures: every command is one');
+    check(isequal(sig_choices(ent, 'compression'), refused(@() ysp_video('write_seq', 'x', uint8(0), 30, 'zz'))), ...
+          'signatures: compression');
+    check(isequal(sig_choices(ent, 'backend'), refused(@() ysp_video('make_index', 'x', '', 'backend', 'zz'))), ...
+          'signatures: make_index backend');
+    check(isequal(sig_choices(ent, 'light'), refused(@() ysp_video('open', g, '', 'light', 'zz'))), 'signatures: light');
+
     ysp_screen('close', h);
     fprintf('PASS test_mex_video (%d checks)\n', YSP_VV_CHECKS);
 end
@@ -324,4 +340,62 @@ function expect_error(id, f)
         return;
     end
     error('test_mex_video:fail', 'FAIL: expected %s, nothing was raised', id);
+end
+
+function [cmds, ent] = sig_entry(here, fn)
+    % the commands of fn's entry in functionSignatures.json, and the entry's text
+    txt = fileread(fullfile(here, 'functionSignatures.json'));
+    jsondecode(txt);   % parses
+    k0 = strfind(txt, ['"' fn '": {']);
+    ent = entry(txt, k0(1));
+    tok = regexp(ent, '"name": "command",\s*"kind": "required",\s*"type": \[\s*"char",\s*"choices=\{([^}]*)\}"', 'tokens');
+    cmds = {};
+    for i = 1:numel(tok), cmds = [cmds, choices(tok{i}{1})]; end %#ok<AGROW>
+end
+
+function c = sig_choices(ent, name)
+    % the choices of the first argument called name in an entry
+    t = regexp(ent, ['"name": "' name '",\s*"kind": "\w+",\s*"type": \[\s*"char",\s*"choices=\{([^}]*)\}"'], 'tokens', 'once');
+    c = choices(t{1});
+end
+
+function c = refused(f)
+    % the names a MEX refusal lists after "one of"
+    c = {};
+    try
+        f();
+    catch e
+        c = choices(e.message(strfind(e.message, 'one of'):end));
+    end
+end
+
+function n = sig_commands_ok(f, cmds, skip)
+    % calls each command with a handle of nothing; counts those that are not "unknown command"
+    n = 0;
+    for i = 1:numel(cmds)
+        if any(strcmp(cmds{i}, skip)), n = n + 1; continue; end
+        try
+            f(cmds{i}, uint64(0));
+            n = n + 1;
+        catch e
+            if isempty(strfind(e.message, 'unknown command')), n = n + 1; end %#ok<STREMP>
+        end
+    end
+end
+
+function c = choices(list)
+    % "'a','b'" to {'a', 'b'}
+    c = cellfun(@(t) t{1}, regexp(list, '''([a-z0-9_]+)''', 'tokens'), 'UniformOutput', false);
+end
+
+function ent = entry(txt, k)
+    % the text of the JSON object that starts at the first brace after k
+    b = k - 1 + strfind(txt(k:end), '{');
+    b = b(1);
+    depth = 0;
+    for i = b:numel(txt)
+        if txt(i) == '{', depth = depth + 1; elseif txt(i) == '}', depth = depth - 1; end
+        if depth == 0, break; end
+    end
+    ent = txt(b:i);
 end

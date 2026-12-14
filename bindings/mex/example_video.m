@@ -76,7 +76,7 @@ fprintf('display frames %d; video frames shown %d, repeated %d, dropped %d\n', .
 c = ysp_video('constants');
 av = [];
 for k = 1:numel(r)
-    if bitand(r(k).flags, c.F_AUDIO_CLOCK) && strcmp(r(k).decision, 'shown')
+    if bitand(r(k).flags, c.FrameFlag.AUDIO_CLOCK) && r(k).decision == c.Decision.SHOWN
         av(end + 1) = r(k).residual * 1e3; %#ok<SAGROW>
     end
 end

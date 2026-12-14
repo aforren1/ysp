@@ -4640,6 +4640,18 @@ is not a host callback either: since phase B the binding sets it itself,
 to a C hook that starts the gfx while the screen settles (the open option
 `gfx`; [gfx.md](gfx.md#bindings)).
 
+Enums (`ysp-vis` 0.21.0.2, MEX 2.0.0, 2026-12-14): one spelling each
+([bindings.md](bindings.md#one-way-enums)). Python takes and gives the
+members of `ysp.screen`'s classes (`Backend`, `Settle`, `Foreground`,
+`WindowThread`, `Corner`, `Phase`; in results `TimingKind`,
+`SettleResult`, `SettleSource`, `SettleCondition`, `ForegroundResult`,
+`SyncRule` and the flag set `AbortReason`) and `ysp.input.Tier`; MEX takes
+and gives the lower-case names. A record's `path`, `tier`, `flags` and
+`code_risk` and an event's fields stay numbers: Python compares them with
+`Path`, `FlipFlag`, `CodeRisk` and the `ysp.input` classes, MEX with the
+structs of `ysp_screen('constants')`. One table per set, in
+`bindings/share/ysp_vis_enums.h`.
+
 Tests: 19 Python tests on the simulated display (CPython 3.12.11 and
 3.14.3, fresh `--no-cache` builds), `test_window.py` with a real window
 (both Pythons, local); 91 checks of `test_mex_vis.m` and 6 of

@@ -1,4 +1,4 @@
-"""Tests for ysp-vis on the simulated display (backend='sim'): no window, no GPU.
+"""Tests for ysp-vis on the simulated display (Backend.SIM): no window, no GPU.
 
 tests/adapt/ checks ysp/screen.h itself. Here: the binding drives it as the C
 API does. The package and its shared tables, the options and their refusals,
@@ -7,6 +7,7 @@ with exact ns, the record ring, the order errors, aborts, events, window
 calls without a window, the phase A draw path on gfx's null backend, close.
 tests/test_window.py opens a real window (local only).
 """
+import enum
 import math
 import os
 import re
@@ -17,7 +18,9 @@ import time
 import pytest
 
 import ysp.audio
+import ysp.color
 import ysp.gfx as ygfx
+import ysp.input
 import ysp.screen as yscr
 import ysp.timeline
 import ysp.video as yvid
@@ -29,7 +32,7 @@ PERIOD_NS = 4_000_000
 
 
 def sim(**kw):
-    kw.setdefault("backend", "sim")
+    kw.setdefault("backend", yscr.Backend.SIM)
     kw.setdefault("sim_period", PERIOD)
     return yscr.Screen(**kw)
 
@@ -111,12 +114,50 @@ def test_window_screen_off_the_main_thread_is_refused():
     assert "main thread" in str(out["displays"])
 
 
-def test_constants():
-    assert yscr.TIER_1 == 1 and yscr.TIER_SIM == 4
-    assert yscr.PATH_SIMULATED == 4
-    assert yscr.ABORT_KEY == 1 and yscr.ABORT_PANIC == 0x20
-    assert yscr.FLIP_LATE_TARGET == 4
-    assert yscr.PRESS == 1 and yscr.KIND_MOUSE == 1
+def test_enum_classes():
+    # one way (docs/bindings.md, "One way: enums"): a class per set, its
+    # members by the C table; no flat constants
+    assert yscr.Path.SIMULATED == 4 and yscr.AbortReason.KEY == 1 and yscr.AbortReason.PANIC == 0x20
+    assert yscr.FlipFlag.LATE_TARGET == 4 and yscr.Phase.EXTENSION == 6 and yscr.Backend.SIM == 7
+    assert issubclass(yscr.FlipFlag, enum.IntFlag) and issubclass(yscr.CodeRisk, enum.IntFlag)
+    assert issubclass(yscr.AbortReason, enum.IntFlag) and issubclass(yscr.Backend, enum.IntEnum)
+    for c in (yscr.Backend, yscr.Settle, yscr.Phase, yscr.Path, yscr.SyncRule):
+        assert c.__module__ == "ysp.screen"
+    assert ygfx.Align.__module__ == "ysp.gfx" and yvid.Backend.__module__ == "ysp.video"
+    assert yvid.Backend is not yscr.Backend and yvid.Path is not yscr.Path
+    # the shared sets have one owner and are not re-exported
+    assert ysp.input.Tier.SIM == 4 and ysp.input.Kind.MOUSE == 1 and ysp.input.EventType.PRESS == 1
+    for mod in (yscr, ygfx, yvid):
+        for name in ("Tier", "Kind", "EventType", "EventFlag", "Space", "Cones"):
+            assert not hasattr(mod, name), (mod.__name__, name)
+    for name in ("TIER_1", "PATH_SIMULATED", "ABORT_KEY", "FLIP_LATE_TARGET", "PHASE_GPU", "SETTLED", "PRESS",
+                 "KIND_MOUSE"):
+        assert not hasattr(yscr, name), name
+    assert yscr.PANIC_EXIT_CODE == _vis.PANIC_EXIT_CODE and type(yscr.PANIC_EXIT_CODE) is int
+
+
+def test_enum_arguments_members_only():
+    # a str, a bare int, a bool, None or another class's member: TypeError
+    # naming the class, before the screen opens
+    for bad in ("sim", 7, True, None, yvid.Backend.AUTO):
+        with pytest.raises(TypeError, match="ysp.screen.Backend"):
+            yscr.Screen(backend=bad, sim_period=PERIOD)
+    with pytest.raises(TypeError, match="ysp.screen.Settle"):
+        sim(settle="off")
+    with pytest.raises(TypeError, match="ysp.screen.Corner"):
+        sim(patch=True, patch_corner="bottom_left")
+    for bad in (1, "tier_1", yscr.Backend.SIM):          # ysp.input owns Tier
+        with pytest.raises(TypeError, match="ysp.input.Tier"):
+            sim(min_tier=bad)
+    with sim(min_tier=ysp.input.Tier.UNKNOWN) as s:
+        s.begin()
+        s.flip()
+    with sim() as s:
+        s.begin()
+        for bad in (0, "evaluate", ygfx.Align.CENTER):
+            with pytest.raises(TypeError, match="ysp.screen.Phase"):
+                s.mark(bad)
+        s.flip()
 
 
 def test_options_list():
@@ -127,30 +168,30 @@ def test_options_list():
 
 
 def test_option_refusals():
+    SIM = yscr.Backend.SIM
     with pytest.raises(TypeError):
-        yscr.Screen(backend="sim", no_such_option=1)
+        yscr.Screen(backend=SIM, no_such_option=1)
     with pytest.raises(TypeError):
-        yscr.Screen("sim")
+        yscr.Screen(SIM)
     with pytest.raises(yscr.ArgumentError):
-        yscr.Screen(backend="nope")
+        yscr.Screen(backend=SIM, sim_period=-0.01)
     with pytest.raises(yscr.ArgumentError):
-        yscr.Screen(backend="sim", sim_period=-0.01)
+        yscr.Screen(backend=SIM, sim_period=math.nan)
     with pytest.raises(yscr.ArgumentError):
-        yscr.Screen(backend="sim", sim_period=math.nan)
+        yscr.Screen(backend=SIM, size=(800,))
     with pytest.raises(yscr.ArgumentError):
-        yscr.Screen(backend="sim", size=(800,))
-    with pytest.raises(yscr.ArgumentError):
-        yscr.Screen(backend="sim", depth=1.5)
+        yscr.Screen(backend=SIM, depth=1.5)
     # The header's own refusals come back as Error with its message.
     with pytest.raises(yscr.Error, match="lead"):
-        yscr.Screen(backend="sim", lead=2.0)
+        yscr.Screen(backend=SIM, lead=2.0)
 
 
 def test_frame_loop_records():
     with sim() as s:
         assert s.open
         c = s.caps()
-        assert c["backend"] == "sim" and c["period_ns"] == PERIOD_NS
+        assert c["backend"] is yscr.Backend.SIM and c["period_ns"] == PERIOD_NS
+        assert c["kind"] is yscr.TimingKind.FIXED_GRID and type(c["worst_tier"]) is ysp.input.Tier
         assert abs(c["period"] - PERIOD) < 1e-12
         # ysp/screen.h 0.12.0 and 0.15.0: the presenter's margin (0 = the
         # core's) and whether keys get their OS event's time (METAL only)
@@ -176,10 +217,11 @@ def test_frame_loop_records():
         recs = s.records()
         assert [x.index for x in recs] == list(range(30))
         for x in recs:
-            assert x.path == yscr.PATH_SIMULATED and x.tier == yscr.TIER_SIM
+            assert x.path == yscr.Path.SIMULATED and x.tier == ysp.input.Tier.SIM
+            assert type(x.path) is int and type(x.flags) is int   # records stay numbers
             assert x.onset == x.onset_ns / 1e9 and x.residual_ns == x.onset_ns - x.target_ns
             assert x.missed == (x.dropped > 0)
-            assert len(x.phases) == 7 and x.phases[yscr.PHASE_GPU] is None
+            assert len(x.phases) == 7 and x.phases[yscr.Phase.GPU] is None
         # flip() targets the predicted onset: the record's target is the frame's.
         assert recs[5].target_ns == frames[5].onset_ns
         assert s.records() == []
@@ -201,7 +243,7 @@ def test_flip_at_later_and_late():
         f = s.begin()
         s.flip_at(f.onset - 10 * f.period)       # the caller was late
         r = s.wait_flip()
-        assert r.late and (r.flags & yscr.FLIP_LATE_TARGET)
+        assert r.late and (r.flags & yscr.FlipFlag.LATE_TARGET)
         with pytest.raises(yscr.ArgumentError):
             s.begin()
             s.flip_at(-1.0)
@@ -217,30 +259,29 @@ def test_order_errors():
             s.begin()
         s.flip()
         with pytest.raises(yscr.ArgumentError):
-            s.mark(yscr.PHASE_SWAP)
+            s.mark(yscr.Phase.SWAP)
 
 
 def test_marks_go_to_phases():
     with sim() as s:
         s.begin()
-        s.mark(yscr.PHASE_EVALUATE)
+        s.mark(yscr.Phase.EVALUATE)
         s.flip()
         r = s.wait_flip()
-        assert r.phases[yscr.PHASE_EVALUATE] is not None
+        assert r.phases[yscr.Phase.EVALUATE] is not None
         # screen.h 0.20.0: a renderer extension's time has its own phase
-        assert yscr.PHASE_EXTENSION == 6
         s.begin()
         t = time.perf_counter()
         while time.perf_counter() - t < 0.002:
             pass
-        s.mark(yscr.PHASE_EXTENSION)
+        s.mark(yscr.Phase.EXTENSION)
         s.flip()
         r = s.wait_flip()
-        assert r.phases[yscr.PHASE_EXTENSION] >= 0.002
-        assert r.phases[yscr.PHASE_SCRIPT] == 0
+        assert r.phases[yscr.Phase.EXTENSION] >= 0.002
+        assert r.phases[yscr.Phase.SCRIPT] == 0
         with pytest.raises(yscr.ArgumentError):
             s.begin()
-            s.mark(yscr.PHASE_GPU)
+            s.mark(yscr.Phase.GPU)
         s.flip()
 
 
@@ -251,7 +292,7 @@ def test_request_abort_raises_abort_once():
         yscr.request_abort()
         with pytest.raises(yscr.Abort) as e:
             s.begin()
-        assert e.value.reasons & yscr.ABORT_REQUEST
+        assert e.value.reasons is yscr.AbortReason.REQUEST
         assert e.value.panic is False
         assert isinstance(e.value.t, float) and isinstance(e.value.t_ns, int)
         assert not isinstance(e.value, yscr.Error)
@@ -273,10 +314,13 @@ def test_events_and_window_calls_without_a_window():
 
 
 def test_settle_sync_patch():
-    with sim(patch=True, patch_corner="bottom_left") as s:
+    with sim(patch=True, patch_corner=yscr.Corner.BOTTOM_LEFT) as s:
         st = s.settle()
-        assert st["result"] == yscr.SETTLE_SKIPPED
-        assert s.sync()["untimed"] is False
+        assert st["result"] is yscr.SettleResult.SKIPPED
+        assert type(st["mode"]) is yscr.Settle and type(st["source"]) is yscr.SettleSource
+        assert type(st["condition"]) is yscr.SettleCondition and type(st["foreground"]) is yscr.ForegroundResult
+        sy = s.sync()
+        assert sy["untimed"] is False and sy["rule"] is None   # no rule fired
         s.set_patch(1.0)
         s.begin()
         s.flip()

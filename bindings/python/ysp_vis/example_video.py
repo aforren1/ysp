@@ -63,7 +63,7 @@ def main():
     with yau.Audio(backend="null" if a.null else None) as au, tempfile.TemporaryDirectory() as d:
         caps = au.caps()
         clip, wav = (a.clip, a.wav) if a.clip else make_clip(d, caps["rate"], caps["channels"])
-        opts = {"backend": "sim"} if a.sim else {"windowed": not a.full, "size": (960, 540)}
+        opts = {"backend": yscr.Backend.SIM} if a.sim else {"windowed": not a.full, "size": (960, 540)}
         with yscr.Screen(**opts) as s, ygfx.Gfx(s, background=0.45) as g, yvid.Movie(g, clip) as m:
             print(m.describe())
             if wav:
@@ -86,18 +86,18 @@ def main():
             events = m.events()
             info = m.info
 
-    counts = collections.Counter((yvid.DECISION_NAMES[r.decision], yvid.WHY_NAMES[r.why]) for r in frames)
+    counts = collections.Counter((yvid.Decision(r.decision).name, yvid.Why(r.why).name) for r in frames)
     print(f"display frames {len(frames):d}; video frames shown {info['shown']:d}, repeated {info['repeated']:d}, "
           f"dropped {info['dropped']:d}")
     for (decision, why), n in sorted(counts.items()):
         print(f"  {decision!s:<8} {why!s:<12} {n:d}")
-    av = sorted(r.residual * 1e3 for r in frames if r.flags & yvid.F_AUDIO_CLOCK and r.decision == yvid.SHOWN)
+    av = sorted(r.residual * 1e3 for r in frames if r.flags & yvid.FrameFlag.AUDIO_CLOCK and r.decision == yvid.Decision.SHOWN)
     if av:
         p1, p50, p99 = av[len(av) // 100], av[len(av) // 2], av[(len(av) * 99) // 100]
         print(f"flip onset minus the frame's time on the audio clock, shown frames: p1 {p1:.3f}, p50 {p50:.3f}, p99 {p99:.3f} ms")
     for e in events:
-        if e["kind"] in ("play", "sound", "end"):
-            print(f"  {e['kind']} at {e['t']:.6f} s")
+        if e["kind"] in (yvid.RecordKind.PLAY, yvid.RecordKind.SOUND, yvid.RecordKind.END):
+            print(f"  {e['kind'].name} at {e['t']:.6f} s")
 
 
 if __name__ == "__main__":

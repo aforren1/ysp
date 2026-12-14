@@ -4,15 +4,20 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ysp-vis"
-version = "0.21.0.1"  # ysp/screen.h's YSCR_VERSION_STRING (0.21.0.1: ysp/gfx.h 0.23.1, M16 on an R32F scene, targets of format 0 RGBA32F with mono_pp and color_pp; 0.21.0: sub-frames, ysp/gfx.h 0.23.0: Gfx.set_subframes(), subframe(), set_lut(grey=), the output option mono_pp and color_pp, and Record.subframes_ns; 0.20.0.5: pack/layout 0.3.4, Skribidi patch 0009 (the editor only; the stamp lists nine patches); 0.20.0.4: pack/layout 0.3.3, Skribidi patch 0008 (the editor only; the stamp lists eight patches); 0.20.0.3: pack/layout 0.3.2, Skribidi patch 0007 (clusters out of order after U+202E; the stamp lists seven patches); 0.20.0.2: pack/layout 0.3.1, Skribidi patches 0005 and 0006 (editing only; the stamp lists six patches); 0.20.0.1: color glyphs, ysp/gfx.h 0.22.0 and pack/layout 0.3.0 in the text; 0.20.0: the extension phase, PHASE_EXTENSION, mark() and a record's 7 phases; ysp/gfx.h 0.21.0, rows and shared textures, not used by the binding; 0.19.0.3: pack/layout 0.2.0 and Skribidi patch 0003, font fallback past the script, in the text; 0.19.0.2: ysp/gfx.h 0.20.1, the uniform block size by glGetInteger64v; 0.19.0.1: ysp/gfx.h 0.20.0, YGFX_CM, not used by the binding; 0.19.0: Linux key tiers by stamp, not used by the binding; ysp/gfx.h 0.19.0, the shape attribute trim_set; a gfx on a simulated display takes the open option size; 0.18.0: desc.keep_synthetic, yscr_event_input_at() and the Linux raw_mice counts, none of them used by the binding; 0.17.0.1: the binding on Linux X11, GLX_OML; 0.17.0: the Linux X11 backend, GLX_OML, merged over 0.16.1, and ysp/video.h 0.8.0, FFmpeg on Linux; 0.16.1: the macOS raw mouse reader drops stale values; 0.16.0: the panic, raw mice, the gamma table and the code risk on macOS; 0.15.0 carried macOS arm64, ysp/gfx.h 0.17.3 and ysp/video.h 0.7.0); a fourth number for a change of the binding, gfx.h, video.h or the layout alone (docs/bindings.md, ysp-vis); tests/test_screen_sim.py checks it
+version = "0.21.0.2"  # ysp/screen.h's YSCR_VERSION_STRING (0.21.0.2: enums as IntEnum and IntFlag members only, Space and Cones from ysp.color, the type stubs; 0.21.0.1: ysp/gfx.h 0.23.1, M16 on an R32F scene, targets of format 0 RGBA32F with mono_pp and color_pp; 0.21.0: sub-frames, ysp/gfx.h 0.23.0: Gfx.set_subframes(), subframe(), set_lut(grey=), the output option mono_pp and color_pp, and Record.subframes_ns; 0.20.0.5: pack/layout 0.3.4, Skribidi patch 0009 (the editor only; the stamp lists nine patches); 0.20.0.4: pack/layout 0.3.3, Skribidi patch 0008 (the editor only; the stamp lists eight patches); 0.20.0.3: pack/layout 0.3.2, Skribidi patch 0007 (clusters out of order after U+202E; the stamp lists seven patches); 0.20.0.2: pack/layout 0.3.1, Skribidi patches 0005 and 0006 (editing only; the stamp lists six patches); 0.20.0.1: color glyphs, ysp/gfx.h 0.22.0 and pack/layout 0.3.0 in the text; 0.20.0: the extension phase, PHASE_EXTENSION, mark() and a record's 7 phases; ysp/gfx.h 0.21.0, rows and shared textures, not used by the binding; 0.19.0.3: pack/layout 0.2.0 and Skribidi patch 0003, font fallback past the script, in the text; 0.19.0.2: ysp/gfx.h 0.20.1, the uniform block size by glGetInteger64v; 0.19.0.1: ysp/gfx.h 0.20.0, YGFX_CM, not used by the binding; 0.19.0: Linux key tiers by stamp, not used by the binding; ysp/gfx.h 0.19.0, the shape attribute trim_set; a gfx on a simulated display takes the open option size; 0.18.0: desc.keep_synthetic, yscr_event_input_at() and the Linux raw_mice counts, none of them used by the binding; 0.17.0.1: the binding on Linux X11, GLX_OML; 0.17.0: the Linux X11 backend, GLX_OML, merged over 0.16.1, and ysp/video.h 0.8.0, FFmpeg on Linux; 0.16.1: the macOS raw mouse reader drops stale values; 0.16.0: the panic, raw mice, the gamma table and the code risk on macOS; 0.15.0 carried macOS arm64, ysp/gfx.h 0.17.3 and ysp/video.h 0.7.0); a fourth number for a change of the binding, gfx.h, video.h or the layout alone (docs/bindings.md, ysp-vis); tests/test_screen_sim.py checks it
 description = "A stimulus display with flip at a time and a record of every flip (ysp/screen.h), its stimuli (ysp/gfx.h) and movies (ysp/video.h)"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT-0"
 # The one audio and the one timeline of the process: ysp-vis calls them
 # through their tables, which accept another patch and refuse another
-# major.minor (docs/bindings.md, "Versions of a table").
-dependencies = ["ysp-audio>=0.9,<0.10", "ysp-timeline>=0.8.1,<0.9"]
+# major.minor (docs/bindings.md, "Versions of a table"). ysp.input owns the
+# Tier of a record and the Kind, EventType and EventFlag of an event;
+# ysp.color owns Space and Cones, which ysp.gfx takes. Their classes are
+# imported at load and checked member by member, so an older owner fails
+# the import with the distribution to upgrade (docs/bindings.md, "Shared
+# sets").
+dependencies = ["ysp-audio>=0.9,<0.10", "ysp-timeline>=0.8.1,<0.9", "ysp-input>=0.7.0", "ysp-color>=0.4.1.1"]
 classifiers = ["Operating System :: Microsoft :: Windows", "Operating System :: MacOS", "Operating System :: POSIX :: Linux"]
 
 # The C extension is declared in setup.py as ysp._vis; ysp/screen.py, gfx.py
@@ -26,8 +31,8 @@ classifiers = ["Operating System :: Microsoft :: Windows", "Operating System :: 
 # abi3: one cp310-abi3 wheel, built and tested on cp310 (CPython 3.10+).
 build = "cp310-*"
 # The dependencies are this repository's packages, not on an index yet.
-before-test = "pip install {project}/bindings/python/ysp_audio {project}/bindings/python/ysp_timeline {project}/bindings/python/ysp_color"
-test-requires = ["pytest", "numpy"]   # numpy: test_gfx_sim.py's arrays; ysp-color (before-test): its calibration test
+before-test = "pip install {project}/bindings/python/ysp_audio {project}/bindings/python/ysp_timeline {project}/bindings/python/ysp_input {project}/bindings/python/ysp_color"
+test-requires = ["pytest", "numpy"]   # numpy: test_gfx_sim.py's arrays
 # The simulated display: no window, no GPU (tests/test_window.py is local only).
 test-command = "pytest {package}/tests -q"
 

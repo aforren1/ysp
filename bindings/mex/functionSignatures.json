@@ -1883,6 +1883,1199 @@
     ],
     "description": "Eye trackers on the ysp_rt clock (ysp/eye.h). An enum argument is its name."
   },
+  "ysp_gfx": {
+    "description": "ysp/gfx.h: stimuli, draw lists, groups, textures, text and timeline bindings on a ysp_screen",
+    "inputs": [
+      {
+        "mutuallyExclusiveGroup": [
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'version'}"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'params'}"
+              ]
+            },
+            {
+              "name": "kind",
+              "kind": "ordered",
+              "type": [
+                "char",
+                "choices={'shape','grating','gabor','noise','image','dots','instances','text'}"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'open'}"
+              ]
+            },
+            {
+              "name": "screen",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "background",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "units",
+              "kind": "namevalue",
+              "type": [
+                "char",
+                "choices={'px','deg'}"
+              ]
+            },
+            {
+              "name": "view",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "dither",
+              "kind": "namevalue",
+              "type": [
+                "char",
+                "choices={'none','ordered','noise'}"
+              ]
+            },
+            {
+              "name": "output",
+              "kind": "namevalue",
+              "type": [
+                "char",
+                "choices={'bits8','mono_pp','color_pp'}"
+              ]
+            },
+            {
+              "name": "seed",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "cones",
+              "kind": "namevalue",
+              "type": [
+                "char",
+                "choices={'ss2','ss10'}"
+              ]
+            },
+            {
+              "name": "cal",
+              "kind": "namevalue",
+              "type": "uint8"
+            },
+            {
+              "name": "lum",
+              "kind": "namevalue",
+              "type": "uint8"
+            },
+            {
+              "name": "max_draws",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "max_instances",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "cache",
+              "kind": "namevalue",
+              "type": [
+                [
+                  "logical"
+                ],
+                [
+                  "char"
+                ]
+              ]
+            },
+            {
+              "name": "prime",
+              "kind": "namevalue",
+              "type": [
+                [
+                  "logical"
+                ],
+                [
+                  "numeric"
+                ]
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'close','begin','end','prime','capture_mark','capture_stop','capture_stats','describe','info'}"
+              ]
+            },
+            {
+              "name": "g",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'set_subframes'}"
+              ]
+            },
+            {
+              "name": "g",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "n",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "period",
+              "kind": "ordered",
+              "type": "numeric"
+            },
+            {
+              "name": "latency",
+              "kind": "ordered",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'subframe'}"
+              ]
+            },
+            {
+              "name": "g",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "k",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'set_lut'}"
+              ]
+            },
+            {
+              "name": "g",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "lut",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "grey",
+              "kind": "ordered",
+              "type": [
+                "char",
+                "choices={'grey'}"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'draw','frame'}"
+              ]
+            },
+            {
+              "name": "g",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "handles",
+              "kind": "required",
+              "type": "uint64",
+              "repeating": true
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'rect'}"
+              ]
+            },
+            {
+              "name": "g",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "rect",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "color",
+              "kind": "ordered",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'shape'}"
+              ]
+            },
+            {
+              "name": "g",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "shape",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'rect','circle','annulus','line','polygon','cross','rrect','arc','pie','capsule','ngon','star','ellipse','qbezier','polyline'}"
+              ]
+            },
+            {
+              "name": "name",
+              "kind": "required",
+              "type": "char",
+              "repeating": true
+            },
+            {
+              "name": "value",
+              "kind": "required",
+              "repeating": true
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'grating','gabor','noise','dots','group','capture_start'}"
+              ]
+            },
+            {
+              "name": "g",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "name",
+              "kind": "required",
+              "type": "char",
+              "repeating": true
+            },
+            {
+              "name": "value",
+              "kind": "required",
+              "repeating": true
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'image'}"
+              ]
+            },
+            {
+              "name": "g",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "texture",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "name",
+              "kind": "required",
+              "type": "char",
+              "repeating": true
+            },
+            {
+              "name": "value",
+              "kind": "required",
+              "repeating": true
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'instances'}"
+              ]
+            },
+            {
+              "name": "g",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "template",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "n",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "name",
+              "kind": "required",
+              "type": "char",
+              "repeating": true
+            },
+            {
+              "name": "value",
+              "kind": "required",
+              "repeating": true
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'elements'}"
+              ]
+            },
+            {
+              "name": "s",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "name",
+              "kind": "ordered",
+              "type": "char"
+            },
+            {
+              "name": "values",
+              "kind": "ordered",
+              "type": "numeric"
+            },
+            {
+              "name": "first",
+              "kind": "ordered",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'list'}"
+              ]
+            },
+            {
+              "name": "g",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "stimuli",
+              "kind": "ordered",
+              "type": "uint64"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'add'}"
+              ]
+            },
+            {
+              "name": "list",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "stimuli",
+              "kind": "required",
+              "type": "uint64"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'remove'}"
+              ]
+            },
+            {
+              "name": "list",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "i",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'clear','count'}"
+              ]
+            },
+            {
+              "name": "list",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'texture'}"
+              ]
+            },
+            {
+              "name": "g",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "pixels",
+              "kind": "required"
+            },
+            {
+              "name": "format",
+              "kind": "namevalue",
+              "type": [
+                "char",
+                "choices={'r8','rg8','rgba8','r16f','rgba16f','r32f','rgba32f','r16ui'}"
+              ]
+            },
+            {
+              "name": "linear",
+              "kind": "namevalue",
+              "type": [
+                [
+                  "logical"
+                ],
+                [
+                  "numeric"
+                ]
+              ]
+            },
+            {
+              "name": "srgb",
+              "kind": "namevalue",
+              "type": [
+                [
+                  "logical"
+                ],
+                [
+                  "numeric"
+                ]
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'update'}"
+              ]
+            },
+            {
+              "name": "texture",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "pixels",
+              "kind": "required"
+            },
+            {
+              "name": "xy",
+              "kind": "ordered",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'set'}"
+              ]
+            },
+            {
+              "name": "obj",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "name",
+              "kind": "required",
+              "type": "char",
+              "repeating": true
+            },
+            {
+              "name": "value",
+              "kind": "required",
+              "repeating": true
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'get'}"
+              ]
+            },
+            {
+              "name": "obj",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "name",
+              "kind": "ordered",
+              "type": "char"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'copy','free','bounds','length','font_info','glyphs','words','lines'}"
+              ]
+            },
+            {
+              "name": "obj",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'resolve'}"
+              ]
+            },
+            {
+              "name": "s",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "element",
+              "kind": "ordered",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'bind'}"
+              ]
+            },
+            {
+              "name": "g",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "target",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "name",
+              "kind": "required",
+              "type": "char"
+            },
+            {
+              "name": "timeline",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "channels",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "element",
+              "kind": "ordered",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'unbind'}"
+              ]
+            },
+            {
+              "name": "g",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "target",
+              "kind": "ordered"
+            },
+            {
+              "name": "name",
+              "kind": "ordered",
+              "type": "char"
+            },
+            {
+              "name": "timeline",
+              "kind": "ordered"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'timeline'}"
+              ]
+            },
+            {
+              "name": "g",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "timeline",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "evaluate",
+              "kind": "ordered",
+              "type": [
+                [
+                  "logical"
+                ],
+                [
+                  "numeric"
+                ]
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'hit'}"
+              ]
+            },
+            {
+              "name": "obj",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "x",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "y",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'read_scene','read_output'}"
+              ]
+            },
+            {
+              "name": "g",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "rect",
+              "kind": "ordered",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'color','dir'}"
+              ]
+            },
+            {
+              "name": "g",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "space",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'rgb','device','xyz','xyy','cielab','cielch','cieluv','cielchuv','oklab','oklch','srgb','display_p3','rec2020','lms','cone','dkl','dkl_cart','mb'}"
+              ]
+            },
+            {
+              "name": "abc",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'capture_pump'}"
+              ]
+            },
+            {
+              "name": "g",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "max",
+              "kind": "ordered",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'font'}"
+              ]
+            },
+            {
+              "name": "g",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "source",
+              "kind": "required",
+              "type": [
+                [
+                  "char"
+                ],
+                [
+                  "uint8"
+                ],
+                [
+                  "cell"
+                ]
+              ]
+            },
+            {
+              "name": "face",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "name",
+              "kind": "namevalue",
+              "type": "char"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'text'}"
+              ]
+            },
+            {
+              "name": "g",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "str",
+              "kind": "required",
+              "type": "char"
+            },
+            {
+              "name": "font",
+              "kind": "namevalue",
+              "type": [
+                [
+                  "uint64"
+                ],
+                [
+                  "char"
+                ],
+                [
+                  "cell"
+                ]
+              ]
+            },
+            {
+              "name": "size",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "width",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "align",
+              "kind": "namevalue",
+              "type": [
+                "char",
+                "choices={'start','end','center'}"
+              ]
+            },
+            {
+              "name": "line_height",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "dir",
+              "kind": "namevalue",
+              "type": [
+                "char",
+                "choices={'auto','ltr','rtl'}"
+              ]
+            },
+            {
+              "name": "lang",
+              "kind": "namevalue",
+              "type": "char"
+            },
+            {
+              "name": "spans",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "place",
+              "kind": "namevalue",
+              "type": [
+                "char",
+                "choices={'center','top_left','top','top_right','left','right','bottom_left','bottom','bottom_right'}"
+              ]
+            },
+            {
+              "name": "anchor",
+              "kind": "namevalue",
+              "type": [
+                "char",
+                "choices={'center','top_left','top','top_right','left','right','bottom_left','bottom','bottom_right'}"
+              ]
+            },
+            {
+              "name": "x",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "y",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "ori",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "color",
+              "kind": "namevalue",
+              "type": [
+                [
+                  "numeric"
+                ],
+                [
+                  "char"
+                ]
+              ]
+            },
+            {
+              "name": "space",
+              "kind": "namevalue",
+              "type": [
+                "char",
+                "choices={'rgb','device','xyz','xyy','cielab','cielch','cieluv','cielchuv','oklab','oklch','srgb','display_p3','rec2020','lms','cone','dkl','dkl_cart','mb'}"
+              ]
+            },
+            {
+              "name": "opacity",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "visible",
+              "kind": "namevalue",
+              "type": [
+                [
+                  "logical"
+                ],
+                [
+                  "numeric"
+                ]
+              ]
+            },
+            {
+              "name": "gate",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "group",
+              "kind": "namevalue",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "blend",
+              "kind": "namevalue",
+              "type": [
+                "char",
+                "choices={'over','add','multiply'}"
+              ]
+            },
+            {
+              "name": "rays",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "aliased",
+              "kind": "namevalue",
+              "type": [
+                [
+                  "logical"
+                ],
+                [
+                  "numeric"
+                ]
+              ]
+            }
+          ]
+        ]
+      }
+    ]
+  },
   "ysp_rigfile": {
     "inputs": [
       {
@@ -2168,6 +3361,1233 @@
               "name": "path",
               "kind": "required",
               "type": "char"
+            }
+          ]
+        ]
+      }
+    ]
+  },
+  "ysp_screen": {
+    "description": "ysp/screen.h: open a display, the frame loop, flip records and input events",
+    "inputs": [
+      {
+        "mutuallyExclusiveGroup": [
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'version','options','constants','displays','request_abort','input_stats','now','now_ns'}"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'modes'}"
+              ]
+            },
+            {
+              "name": "display",
+              "kind": "ordered",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'mode_multiple'}"
+              ]
+            },
+            {
+              "name": "num",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "den",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "size",
+              "kind": "ordered",
+              "type": "numeric"
+            },
+            {
+              "name": "tol_ppm",
+              "kind": "ordered",
+              "type": "numeric"
+            },
+            {
+              "name": "display",
+              "kind": "ordered",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'open'}"
+              ]
+            },
+            {
+              "name": "options",
+              "kind": "ordered",
+              "type": "struct"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'open'}"
+              ]
+            },
+            {
+              "name": "windowed",
+              "kind": "namevalue",
+              "type": [
+                [
+                  "logical"
+                ],
+                [
+                  "numeric"
+                ]
+              ]
+            },
+            {
+              "name": "size",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "display",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "mode",
+              "kind": "namevalue",
+              "type": [
+                [
+                  "struct"
+                ],
+                [
+                  "numeric"
+                ]
+              ]
+            },
+            {
+              "name": "backend",
+              "kind": "namevalue",
+              "type": [
+                "char",
+                "choices={'auto','dxgi_flip','composition','glx_oml','metal','sim'}"
+              ]
+            },
+            {
+              "name": "lead",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "show_cursor",
+              "kind": "namevalue",
+              "type": [
+                [
+                  "logical"
+                ],
+                [
+                  "numeric"
+                ]
+              ]
+            },
+            {
+              "name": "min_tier",
+              "kind": "namevalue",
+              "type": [
+                "char",
+                "choices={'unknown','t1','t2','t3','sim'}"
+              ]
+            },
+            {
+              "name": "onset_offset",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "sim_period",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "depth",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "depth_learn",
+              "kind": "namevalue",
+              "type": [
+                [
+                  "logical"
+                ],
+                [
+                  "numeric"
+                ]
+              ]
+            },
+            {
+              "name": "settle",
+              "kind": "namevalue",
+              "type": [
+                "char",
+                "choices={'auto','strict','warn','off'}"
+              ]
+            },
+            {
+              "name": "settle_flips",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "settle_min",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "settle_max",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "foreground",
+              "kind": "namevalue",
+              "type": [
+                "char",
+                "choices={'auto','honor','force'}"
+              ]
+            },
+            {
+              "name": "window_thread",
+              "kind": "namevalue",
+              "type": [
+                "char",
+                "choices={'auto','on','off'}"
+              ]
+            },
+            {
+              "name": "panic",
+              "kind": "namevalue",
+              "type": [
+                [
+                  "logical"
+                ],
+                [
+                  "numeric"
+                ]
+              ]
+            },
+            {
+              "name": "panic_presses",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "panic_window",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "panic_grace",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "keep_os_gamma",
+              "kind": "namevalue",
+              "type": [
+                [
+                  "logical"
+                ],
+                [
+                  "numeric"
+                ]
+              ]
+            },
+            {
+              "name": "color_depth",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "key_dedup",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "gamepads",
+              "kind": "namevalue",
+              "type": [
+                [
+                  "logical"
+                ],
+                [
+                  "numeric"
+                ]
+              ]
+            },
+            {
+              "name": "patch",
+              "kind": "namevalue",
+              "type": [
+                [
+                  "logical"
+                ],
+                [
+                  "numeric"
+                ]
+              ]
+            },
+            {
+              "name": "patch_size",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "patch_corner",
+              "kind": "namevalue",
+              "type": [
+                "char",
+                "choices={'top_left','top_right','bottom_left','bottom_right'}"
+              ]
+            },
+            {
+              "name": "x_display",
+              "kind": "namevalue",
+              "type": "char"
+            },
+            {
+              "name": "x11_override_redirect",
+              "kind": "namevalue",
+              "type": [
+                [
+                  "logical"
+                ],
+                [
+                  "numeric"
+                ]
+              ]
+            },
+            {
+              "name": "gfx",
+              "kind": "namevalue",
+              "type": [
+                [
+                  "logical"
+                ],
+                [
+                  "struct"
+                ]
+              ]
+            },
+            {
+              "name": "frame",
+              "kind": "namevalue",
+              "type": [
+                "char",
+                "choices={'struct','row'}"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'close','begin','flip','wait_flip','records','describe','caps','settle','sync'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'flip_at'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "t",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'mark'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "phase",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'evaluate','script','draw','upload','extension'}"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'poll'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "max",
+              "kind": "ordered",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'title'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "text",
+              "kind": "required",
+              "type": "char"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'cursor'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "show",
+              "kind": "required",
+              "type": [
+                [
+                  "logical"
+                ],
+                [
+                  "numeric"
+                ]
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'grab'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "on",
+              "kind": "required",
+              "type": [
+                [
+                  "logical"
+                ],
+                [
+                  "numeric"
+                ]
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'set_patch'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "v",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ]
+        ]
+      }
+    ]
+  },
+  "ysp_video": {
+    "description": "ysp/video.h: movies on a ysp_gfx, with a record per display frame",
+    "inputs": [
+      {
+        "mutuallyExclusiveGroup": [
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'version','constants','options','shared'}"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'open'}"
+              ]
+            },
+            {
+              "name": "g",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "path",
+              "kind": "required",
+              "type": "char"
+            },
+            {
+              "name": "options",
+              "kind": "ordered",
+              "type": "struct"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'open'}"
+              ]
+            },
+            {
+              "name": "g",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "path",
+              "kind": "required",
+              "type": "char"
+            },
+            {
+              "name": "data",
+              "kind": "namevalue",
+              "type": "uint8"
+            },
+            {
+              "name": "index",
+              "kind": "namevalue",
+              "type": [
+                [
+                  "char"
+                ],
+                [
+                  "uint8"
+                ]
+              ]
+            },
+            {
+              "name": "timeline",
+              "kind": "namevalue",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "records",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "loop",
+              "kind": "namevalue",
+              "type": [
+                [
+                  "logical"
+                ],
+                [
+                  "numeric"
+                ]
+              ]
+            },
+            {
+              "name": "ahead",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "preroll",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "lead",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "light",
+              "kind": "namevalue",
+              "type": [
+                "char",
+                "choices={'auto','codes','eotf'}"
+              ]
+            },
+            {
+              "name": "chroma",
+              "kind": "namevalue",
+              "type": [
+                "char",
+                "choices={'sited','nearest'}"
+              ]
+            },
+            {
+              "name": "backend",
+              "kind": "namevalue",
+              "type": [
+                "char",
+                "choices={'auto','seq','plmpeg','mf','avf','ffmpeg'}"
+              ]
+            },
+            {
+              "name": "hw_decode",
+              "kind": "namevalue",
+              "type": [
+                "char",
+                "choices={'auto','off','dxva','videotoolbox','vaapi'}"
+              ]
+            },
+            {
+              "name": "strict_cadence",
+              "kind": "namevalue",
+              "type": [
+                [
+                  "logical"
+                ],
+                [
+                  "numeric"
+                ]
+              ]
+            },
+            {
+              "name": "inline_decode",
+              "kind": "namevalue",
+              "type": [
+                [
+                  "logical"
+                ],
+                [
+                  "numeric"
+                ]
+              ]
+            },
+            {
+              "name": "inline_budget",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "base",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "refresh_num",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "refresh_den",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "movie_index",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "min_tier",
+              "kind": "namevalue",
+              "type": [
+                "char",
+                "choices={'unknown','t1','t2','t3','sim'}"
+              ]
+            },
+            {
+              "name": "pin_cpu",
+              "kind": "namevalue",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'close','update','last','records','events','describe','info'}"
+              ]
+            },
+            {
+              "name": "m",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'draw'}"
+              ]
+            },
+            {
+              "name": "m",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "rect",
+              "kind": "ordered",
+              "type": "numeric"
+            },
+            {
+              "name": "ori",
+              "kind": "ordered",
+              "type": "numeric"
+            },
+            {
+              "name": "opacity",
+              "kind": "ordered",
+              "type": "numeric"
+            },
+            {
+              "name": "linear",
+              "kind": "ordered",
+              "type": [
+                [
+                  "logical"
+                ],
+                [
+                  "numeric"
+                ]
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'play','pause'}"
+              ]
+            },
+            {
+              "name": "m",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "t",
+              "kind": "ordered",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'seek'}"
+              ]
+            },
+            {
+              "name": "m",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "t",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "resume",
+              "kind": "ordered",
+              "type": [
+                [
+                  "numeric"
+                ],
+                [
+                  "char",
+                  "choices={'paused'}"
+                ]
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'seek_frame'}"
+              ]
+            },
+            {
+              "name": "m",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "frame",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "resume",
+              "kind": "ordered",
+              "type": [
+                [
+                  "numeric"
+                ],
+                [
+                  "char",
+                  "choices={'paused'}"
+                ]
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'show'}"
+              ]
+            },
+            {
+              "name": "m",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "frame",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'result'}"
+              ]
+            },
+            {
+              "name": "m",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "id",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'movie_time'}"
+              ]
+            },
+            {
+              "name": "m",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "t",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'soundtrack'}"
+              ]
+            },
+            {
+              "name": "m",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "audio",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "wav",
+              "kind": "required",
+              "type": [
+                [
+                  "char"
+                ],
+                [
+                  "uint8"
+                ]
+              ]
+            },
+            {
+              "name": "db",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "channels",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "ramp",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "ring",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "follow",
+              "kind": "namevalue",
+              "type": [
+                [
+                  "logical"
+                ],
+                [
+                  "numeric"
+                ]
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'follow_audio'}"
+              ]
+            },
+            {
+              "name": "m",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "audio",
+              "kind": "required",
+              "type": "uint64"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'probe'}"
+              ]
+            },
+            {
+              "name": "path",
+              "kind": "required",
+              "type": "char"
+            },
+            {
+              "name": "index",
+              "kind": "ordered",
+              "type": "char"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'make_index'}"
+              ]
+            },
+            {
+              "name": "media",
+              "kind": "required",
+              "type": "char"
+            },
+            {
+              "name": "index",
+              "kind": "required",
+              "type": "char"
+            },
+            {
+              "name": "matrix",
+              "kind": "namevalue",
+              "type": [
+                "char",
+                "choices={'rgb','bt601','bt709','bt2020'}"
+              ]
+            },
+            {
+              "name": "range",
+              "kind": "namevalue",
+              "type": [
+                "char",
+                "choices={'limited','full'}"
+              ]
+            },
+            {
+              "name": "transfer",
+              "kind": "namevalue",
+              "type": [
+                "char",
+                "choices={'device','bt1886','srgb','linear','gamma22'}"
+              ]
+            },
+            {
+              "name": "primaries",
+              "kind": "namevalue",
+              "type": [
+                "char",
+                "choices={'device','bt709','bt601_525','bt601_625','bt2020'}"
+              ]
+            },
+            {
+              "name": "siting",
+              "kind": "namevalue",
+              "type": [
+                "char",
+                "choices={'none','left','center'}"
+              ]
+            },
+            {
+              "name": "backend",
+              "kind": "namevalue",
+              "type": [
+                "char",
+                "choices={'auto','seq','plmpeg','mf','avf','ffmpeg'}"
+              ]
+            },
+            {
+              "name": "hw",
+              "kind": "namevalue",
+              "type": [
+                "char",
+                "choices={'auto','off','dxva','videotoolbox','vaapi'}"
+              ]
+            },
+            {
+              "name": "no_seek_check",
+              "kind": "namevalue",
+              "type": [
+                [
+                  "logical"
+                ],
+                [
+                  "numeric"
+                ]
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'write_seq'}"
+              ]
+            },
+            {
+              "name": "path",
+              "kind": "required",
+              "type": "char"
+            },
+            {
+              "name": "frames",
+              "kind": "required"
+            },
+            {
+              "name": "fps",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "compression",
+              "kind": "ordered",
+              "type": [
+                "char",
+                "choices={'raw','qoi'}"
+              ]
             }
           ]
         ]

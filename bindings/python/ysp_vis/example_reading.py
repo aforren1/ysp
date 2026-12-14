@@ -20,7 +20,7 @@ import ysp.screen as yscr
 import ysp.timeline as ytl
 
 SIM = "--sim" in sys.argv
-opts = {"backend": "sim"} if SIM else {} if "--full" in sys.argv else {"windowed": True, "size": (1280, 720)}
+opts = {"backend": yscr.Backend.SIM} if SIM else {} if "--full" in sys.argv else {"windowed": True, "size": (1280, 720)}
 SENTENCE = "The quick brown fox jumps over the lazy dog near the riverbank"
 SOA, SIZE = 0.25, 48
 

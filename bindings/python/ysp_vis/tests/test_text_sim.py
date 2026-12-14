@@ -1,4 +1,4 @@
-"""ysp.gfx's text on the simulated display (backend='sim'): gfx's null backend
+"""ysp.gfx's text on the simulated display (backend=yscr.Backend.SIM): gfx's null backend
 draws nothing, so these tests check what the binding does: fonts (paths,
 bytes, fallback lists, the system's default), the layout (Skribidi with
 HarfBuzz: bidi, scripts, wrapping, spans), a change of text between
@@ -45,7 +45,7 @@ def need(*paths):
 @pytest.fixture
 def sg():
     need(SEGOE)
-    with yscr.Screen(backend="sim", sim_period=0.004) as s:
+    with yscr.Screen(backend=yscr.Backend.SIM, sim_period=0.004) as s:
         g = ygfx.Gfx(s, background=0.5)
         yield s, g
         g.close()
@@ -66,9 +66,9 @@ def inside(inner, outer, tol=1e-3):
 def test_a_text_and_its_layout(sg):
     s, g = sg
     t = g.text("Hello, world", size=40, color=(1.0, 0.0, 0.0))
-    assert isinstance(t, ygfx.Text) and isinstance(t, ygfx.Stim) and t.kind == "text"
-    assert t.text == "Hello, world" and t.size == 40 and t.width == 0 and t.align == "center"
-    assert t.dir == "auto" and t.resolved_dir == "ltr" and t.lang == "" and t.font is None
+    assert isinstance(t, ygfx.Text) and isinstance(t, ygfx.Stim) and t.kind is ygfx.StimKind.TEXT
+    assert t.text == "Hello, world" and t.size == 40 and t.width == 0 and t.align == ygfx.TextAlign.CENTER
+    assert t.dir == ygfx.TextDir.AUTO and t.resolved_dir is ygfx.TextDir.LTR and t.lang == "" and t.font is None
     assert t.n_lines == 1 and t.n_glyphs == 12 and t.n_chars == 12 and t.n_runs == 1 and t.missing == 0
     w, h = t.box
     assert 150 < w < 300 and 40 < h < 70                     # Segoe UI's line at 40 px per em
@@ -114,17 +114,17 @@ def test_bidi_scripts_and_wrapping(sg):
     s, g = sg
     ar = "مرحبا بالعالم"
     t = g.text(ar, size=40)
-    assert t.resolved_dir == "rtl" and t.missing == 0
+    assert t.resolved_dir is ygfx.TextDir.RTL and t.missing == 0
     words = t.words()
     assert [w[0] for w in words] == ["مرحبا", "بالعالم"]
     # right to left: the first word is to the right of the second
     assert words[0][4] > words[1][6] - 1e-3
     for w in words:
         assert w[0] == ar[w[1]:w[2]]
-    t.dir = "ltr"
-    assert t.resolved_dir == "ltr"
+    t.dir = ygfx.TextDir.LTR
+    assert t.resolved_dir is ygfx.TextDir.LTR
     # wrapping in a box of 200 px: more lines, each within the box
-    p = g.text("The quick brown fox jumps over the lazy dog " * 3, size=24, width=200, align="start")
+    p = g.text("The quick brown fox jumps over the lazy dog " * 3, size=24, width=200, align=ygfx.TextAlign.START)
     assert p.n_lines > 3 and p.box[0] == 200
     lines = p.lines()
     assert len(lines) == p.n_lines
@@ -135,9 +135,9 @@ def test_bidi_scripts_and_wrapping(sg):
     assert lines[0][0] == 0 and all(lines[i][1] <= lines[i + 1][0] for i in range(len(lines) - 1))
     p.line_height = 1.5
     assert p.lines()[1][3] - p.lines()[0][3] > lines[1][3] - lines[0][3]
-    for a in ("start", "center", "end"):
+    for a in ygfx.TextAlign:
         p.align = a
-        assert p.align == a
+        assert p.align is a
     frame(s, g, t, p)
 
 
@@ -234,7 +234,7 @@ def test_glyph_word_line_boxes_and_hits(sg):
     g2 = t.glyphs()[0]
     assert t.hit_index((g2[2] + g2[4]) / 2, (g2[3] + g2[5]) / 2) == 0
     # lists: the topmost item and the glyph's character
-    L = g.list([g.shape("rect", w=800, h=600, color=0.2), g.text("XYZ", size=60)])
+    L = g.list([g.shape(ygfx.Shape.RECT, w=800, h=600, color=0.2), g.text("XYZ", size=60)])
     item, ch = L.hit_element(400, 300)
     assert item == 1 and ch in (0, 1, 2)
 
@@ -278,10 +278,14 @@ def test_refusals(sg):
         g.text("x", w=100)
     with pytest.raises(yscr.ArgumentError):
         g.text("x", size=0)
-    with pytest.raises(yscr.ArgumentError, match="start, center or end"):
-        g.text("x", align="left")
-    with pytest.raises(yscr.ArgumentError):
-        g.text("x", dir="up")
+    with pytest.raises(TypeError, match="ysp.gfx.TextAlign"):
+        g.text("x", align="center")
+    with pytest.raises(TypeError, match="ysp.gfx.TextAlign"):
+        g.text("x", align=ygfx.Align.CENTER)     # the box's Align is another class
+    with pytest.raises(TypeError, match="ysp.gfx.TextDir"):
+        g.text("x", dir="rtl")
+    with pytest.raises(TypeError, match="ysp.gfx.TextDir"):
+        t.dir = 2
     with pytest.raises(yscr.ArgumentError, match="colour"):
         g.text("x", colour=1)
     with pytest.raises(yscr.ArgumentError):
@@ -302,8 +306,8 @@ def test_refusals(sg):
 def test_degrees(sg):
     s, _ = sg
     s2g = ygfx.Gfx  # noqa: F841
-    with yscr.Screen(backend="sim") as s2:
-        g = ygfx.Gfx(s2, units="deg", view=(570, 400))
+    with yscr.Screen(backend=yscr.Backend.SIM) as s2:
+        g = ygfx.Gfx(s2, units=ygfx.Units.DEG, view=(570, 400))
         t = g.text("1 deg per em")
         assert t.size == 1.0 and 0.5 < t.box[1] < 2.0
         p = g.text("wrapped at five degrees of visual angle", size=0.5, width=5)
@@ -348,7 +352,7 @@ def test_lifetime(sg):
 
 def test_texts_kept_after_the_screen_closes():
     need(SEGOE)
-    s = yscr.Screen(backend="sim")
+    s = yscr.Screen(backend=yscr.Backend.SIM)
     g = ygfx.Gfx(s)
     t = g.text("x", font=SEGOE)
     s.close()

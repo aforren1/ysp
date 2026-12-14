@@ -21,6 +21,12 @@ include ysp_vis_ext.c
 include vis_gfx.c
 include vis_text.c
 include vis_video.c
+include ysp-stubs/screen.pyi
+include ysp-stubs/gfx.pyi
+include ysp-stubs/video.pyi
+include screen.pyi.in
+include gfx.pyi.in
+include video.pyi.in
 include example.py
 include example_2afc.py
 include example_rsvp.py

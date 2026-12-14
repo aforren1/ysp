@@ -83,7 +83,7 @@ static PyObject* vv_fields(const yv_fields* f) {
         case YVF_INT: v = PyLong_FromLongLong(x->i); break;
         case YVF_NUM: v = PyFloat_FromDouble(x->d); break;
         case YVF_BOOL: v = PyBool_FromLong((long)x->i); break;
-        default: v = PyUnicode_FromString(x->s ? x->s : ""); break;
+        default: v = vs_eout0(x->e, (long)x->i); break;   /* YVF_ENUM */
         }
         if (!v || PyDict_SetItemString(d, x->name, v) < 0) { Py_XDECREF(v); Py_DECREF(d); return NULL; }
         Py_DECREF(v);
@@ -96,7 +96,7 @@ static PyObject* vv_fields(const yv_fields* f) {
 static PyStructSequence_Field vv_record_fields[] = {
     { "display", "the display frame's index (Frame.index), low 32 bits" },
     { "frame", "the video frame on screen" },
-    { "onset", "the flip's onset, seconds on the ysp_rt clock; the predicted onset with F_ESTIMATED, F_PENDING or F_NOT_SHOWN" },
+    { "onset", "the flip's onset, seconds on the ysp_rt clock; the predicted onset with FrameFlag.ESTIMATED, PENDING or NOT_SHOWN" },
     { "onset_ns", "the same, exact int ns" },
     { "due", "when the frame was due on the movie clock, seconds" },
     { "due_ns", "the same, exact int ns" },
@@ -104,11 +104,11 @@ static PyStructSequence_Field vv_record_fields[] = {
     { "residual_ns", "the same, exact int ns" },
     { "movie_t", "the movie time at the predicted onset, seconds" },
     { "movie_t_ns", "the same, exact int ns" },
-    { "decision", "SHOWN, REPEATED or DROPPED" },
-    { "why", "WHY_DUE, WHY_CADENCE, WHY_DISPLAY_LATE, WHY_DECODE_LATE, WHY_DRIFT, WHY_SEEK, WHY_LOOP, WHY_MANUAL" },
-    { "tier", "the flip's tier (ysp.screen.TIER_*)" },
-    { "path", "the movie's path: PATH_UPLOAD or PATH_GPU" },
-    { "flags", "F_* bits" },
+    { "decision", "a Decision value (an int): SHOWN, REPEATED or DROPPED" },
+    { "why", "a Why value (an int): DUE, CADENCE, DISPLAY_LATE, DECODE_LATE, DRIFT, SEEK, LOOP, MANUAL" },
+    { "tier", "the flip's tier, a ysp.input.Tier value (an int)" },
+    { "path", "the movie's path, a Path value (an int): UPLOAD or GPU" },
+    { "flags", "FrameFlag bits (an int)" },
     { "ahead", "frames decoded and ready after this one" },
     { "shows", "display frames this video frame has been on screen" },
     { NULL, NULL }
@@ -217,14 +217,14 @@ static int mv_option(yvid_desc* d, const char* name, PyObject* val) {
         PyErr_Format(PyExc_TypeError, "Movie() got an unexpected keyword argument '%s' (ysp.video.options(): the list)", name);
         return -1;
     }
-    if (val == Py_None) return 0;
+    /* an enum's default has one spelling, leaving it out: None is refused */
     if (opt->type == YVV_ENUM) {
-        char s[64];
-        if (!PyUnicode_Check(val)) { PyErr_Format(PyExc_TypeError, "%s: a name", name); return -1; }
-        if (vs_utf8(val, s, sizeof s) < 0) return -1;
-        if (yvv_opt_enum(d, opt, s, err, sizeof err) < 0) { PyErr_SetString(VsArgumentError, err); return -1; }
+        int v;
+        if (vs_earg(opt->e, val, name, &v) < 0) return -1;
+        if (yvv_opt_enum(d, opt, v, err, sizeof err) < 0) { PyErr_SetString(VsArgumentError, err); return -1; }
         return 0;
     }
+    if (val == Py_None) return 0;
     {
         double x;
         if (opt->type == YVV_BOOL) {
@@ -378,13 +378,13 @@ static PyObject* Movie_draw(PyObject* self, PyObject* args, PyObject* kw) {
     MovieObject* o = MV_OF(self);
     double x = 0, y = 0, w = 0, h = 0, ori = 0, op = 1.0;
     int linear = 0, pl = YGFX_CENTER, an = YGFX_CENTER, rc;
-    const char *place = NULL, *anchor = NULL, *why;
-    char err[256];
+    PyObject *place = NULL, *anchor = NULL;
+    const char* why;
     yvid_stim_desc sd;
-    if (!PyArg_ParseTupleAndKeywords(args, kw, "|ddddddpss", kwlist, &x, &y, &w, &h, &ori, &op, &linear, &place, &anchor))
+    if (!PyArg_ParseTupleAndKeywords(args, kw, "|ddddddpOO", kwlist, &x, &y, &w, &h, &ori, &op, &linear, &place, &anchor))
         return NULL;
-    if (place && yvv_lookup(yvv_aligns, "place", place, &pl, err, sizeof err) < 0) { PyErr_SetString(VsArgumentError, err); return NULL; }
-    if (anchor && yvv_lookup(yvv_aligns, "anchor", anchor, &an, err, sizeof err) < 0) { PyErr_SetString(VsArgumentError, err); return NULL; }
+    if (ysp_penum_arg_opt(vs_pen(&yv_e_align), place, "place", &pl) < 0) return NULL;
+    if (ysp_penum_arg_opt(vs_pen(&yv_e_align), anchor, "anchor", &an) < 0) return NULL;
     if (!mv_ready(o)) return NULL;
     memset(&sd, 0, sizeof sd);
     sd.place = (ygfx_align)pl;
@@ -409,12 +409,10 @@ static int mv_at(PyObject* a, const char* what, int64_t* out) {
     return 0;
 }
 
-/* resume: None = ASAP, "paused" = stay paused, else a time. */
-static int mv_resume(PyObject* a, int64_t* out) {
-    if (a && PyUnicode_Check(a)) {
-        char s[16];
-        if (vs_utf8(a, s, sizeof s) < 0) return -1;
-        if (strcmp(s, "paused") != 0) { PyErr_SetString(VsArgumentError, "resume: None (as soon as possible), 'paused' or a time"); return -1; }
+/* After a seek: paused stays paused; else resume, None = ASAP or a time. */
+static int mv_resume(PyObject* a, int paused, int64_t* out) {
+    if (paused) {
+        if (a && a != Py_None) { PyErr_SetString(PyExc_TypeError, "seek: resume= or paused=True, not both"); return -1; }
         *out = YVID_STAY_PAUSED;
         return 0;
     }
@@ -447,23 +445,25 @@ static PyObject* Movie_pause(PyObject* self, PyObject* args, PyObject* kw) {
 }
 
 static PyObject* Movie_seek(PyObject* self, PyObject* args, PyObject* kw) {
-    static char* kwlist[] = { "t", "resume", NULL };
+    static char* kwlist[] = { "t", "resume", "paused", NULL };
     MovieObject* o = MV_OF(self);
     PyObject *tt, *res = NULL;
+    int paused = 0;
     int64_t t, r;
-    if (!PyArg_ParseTupleAndKeywords(args, kw, "O|O", kwlist, &tt, &res)) return NULL;
-    if (vs_obj_s(tt, "seek(t): the movie time", 0, &t) < 0 || mv_resume(res, &r) < 0 || !mv_ready(o)) return NULL;
+    if (!PyArg_ParseTupleAndKeywords(args, kw, "O|O$p", kwlist, &tt, &res, &paused)) return NULL;
+    if (vs_obj_s(tt, "seek(t): the movie time", 0, &t) < 0 || mv_resume(res, paused, &r) < 0 || !mv_ready(o)) return NULL;
     return mv_id(o, yvid_seek(&o->mv->m, t, r));
 }
 
 static PyObject* Movie_seek_frame(PyObject* self, PyObject* args, PyObject* kw) {
-    static char* kwlist[] = { "frame", "resume", NULL };
+    static char* kwlist[] = { "frame", "resume", "paused", NULL };
     MovieObject* o = MV_OF(self);
     long long i;
     PyObject* res = NULL;
+    int paused = 0;
     int64_t r;
-    if (!PyArg_ParseTupleAndKeywords(args, kw, "L|O", kwlist, &i, &res)) return NULL;
-    if (mv_resume(res, &r) < 0 || !mv_ready(o)) return NULL;
+    if (!PyArg_ParseTupleAndKeywords(args, kw, "L|O$p", kwlist, &i, &res, &paused)) return NULL;
+    if (mv_resume(res, paused, &r) < 0 || !mv_ready(o)) return NULL;
     return mv_id(o, yvid_seek_frame(&o->mv->m, i, r));
 }
 
@@ -640,9 +640,11 @@ static PyObject* Movie_get_info(PyObject* self, void* c) {
     for (k = 0; rb && db && k < YVID_WHY_COUNT; k++) {
         PyObject* a = PyLong_FromUnsignedLongLong(i.repeats_by[k]);
         PyObject* b = PyLong_FromUnsignedLongLong(i.drops_by[k]);
-        int bad = !a || !b || PyDict_SetItemString(rb, yvv_whys[k], a) < 0 || PyDict_SetItemString(db, yvv_whys[k], b) < 0;
+        PyObject* why = vs_eout(&yv_e_why, k);
+        int bad = !a || !b || !why || PyDict_SetItem(rb, why, a) < 0 || PyDict_SetItem(db, why, b) < 0;
         Py_XDECREF(a);
         Py_XDECREF(b);
+        Py_XDECREF(why);
         if (bad) { Py_CLEAR(rb); break; }
     }
     if (!rb || !db || PyDict_SetItemString(d, "repeats_by", rb) < 0 || PyDict_SetItemString(d, "drops_by", db) < 0) {
@@ -677,40 +679,42 @@ static PyObject* Movie_get_gfx(PyObject* self, void* c) {
 }
 
 static PyMethodDef Movie_methods[] = {
-    { "close", Movie_close, METH_NOARGS, "close(): stops the decode thread and the soundtrack; the records stay readable." },
-    { "__enter__", Movie_enter, METH_NOARGS, NULL },
-    { "__exit__", Movie_exit, METH_VARARGS, NULL },
+    { "close", Movie_close, METH_NOARGS, "close($self, /)\n--\n\nStops the decode thread and the soundtrack; the records stay readable." },
+    { "__enter__", Movie_enter, METH_NOARGS, "__enter__($self, /)\n--\n\nThe object itself." },
+    { "__exit__", Movie_exit, METH_VARARGS, "__exit__($self, /, *args)\n--\n\nclose(); returns None." },
     { "update", Movie_update, METH_NOARGS,
-      "update() -> bool: the frame due at the Screen's current frame's predicted onset goes into the texture; "
+      "update($self, /)\n--\n\nReturns bool: the frame due at the Screen's current frame's predicted onset goes into the texture; "
       "between Screen.begin() and Gfx.begin(), once a frame. False from the first frame past the movie's end. Never waits." },
     { "draw", (PyCFunction)(void (*)(void))Movie_draw, METH_VARARGS | METH_KEYWORDS,
-      "draw(x=0, y=0, w=0, h=0, ori=0, opacity=1, linear=False, place='center', anchor='center'): the movie as an image "
+      "draw($self, /, x=0, y=0, w=0, h=0, ori=0, opacity=1, linear=False, place=ysp.gfx.Align.CENTER, anchor=ysp.gfx.Align.CENTER)\n--\n\nThe movie as an image "
       "between Gfx.begin() and Gfx.end(); w, h 0 = the frame's pixels (1:1)." },
     { "play", (PyCFunction)(void (*)(void))Movie_play, METH_VARARGS | METH_KEYWORDS,
-      "play(at=None) -> id: starts at a time on the ysp_rt clock (seconds), or as soon as the frames are ready." },
-    { "pause", (PyCFunction)(void (*)(void))Movie_pause, METH_VARARGS | METH_KEYWORDS, "pause(at=None) -> id." },
+      "play($self, /, at=None)\n--\n\nReturns id: starts at a time on the ysp_rt clock (seconds), or as soon as the frames are ready." },
+    { "pause", (PyCFunction)(void (*)(void))Movie_pause, METH_VARARGS | METH_KEYWORDS, "pause($self, /, at=None)\n--\n\nReturns id." },
     { "seek", (PyCFunction)(void (*)(void))Movie_seek, METH_VARARGS | METH_KEYWORDS,
-      "seek(t, resume=None) -> id: to movie time t (seconds); resume None = as soon as ready, 'paused', or a time." },
-    { "seek_frame", (PyCFunction)(void (*)(void))Movie_seek_frame, METH_VARARGS | METH_KEYWORDS, "seek_frame(frame, resume=None) -> id." },
-    { "show", Movie_show, METH_O, "show(frame): this display frame shows the frame (manual mode); before update()." },
-    { "result", Movie_result, METH_O, "result(id) -> dict, or None while the control has not happened (the PLAY, PAUSE or SEEK record)." },
-    { "last", Movie_last, METH_NOARGS, "last() -> Record of the newest update(), its onset predicted (F_PENDING), or None." },
-    { "records", Movie_records, METH_NOARGS, "records() -> list[Record]: the FRAME records completed since the last call, oldest first." },
+      "seek($self, /, t, resume=None, *, paused=False)\n--\n\nReturns id: to movie time t (seconds); resume None = as soon as ready, or a time; "
+      "paused=True stays paused." },
+    { "seek_frame", (PyCFunction)(void (*)(void))Movie_seek_frame, METH_VARARGS | METH_KEYWORDS,
+      "seek_frame($self, /, frame, resume=None, *, paused=False)\n--\n\nReturns id." },
+    { "show", Movie_show, METH_O, "show($self, frame, /)\n--\n\nThis display frame shows the frame (manual mode); before update()." },
+    { "result", Movie_result, METH_O, "result($self, id, /)\n--\n\nReturns dict, or None while the control has not happened (the PLAY, PAUSE or SEEK record)." },
+    { "last", Movie_last, METH_NOARGS, "last($self, /)\n--\n\nReturns Record of the newest update(), its onset predicted (FrameFlag.PENDING), or None." },
+    { "records", Movie_records, METH_NOARGS, "records($self, /)\n--\n\nReturns list[Record]: the FRAME records completed since the last call, oldest first." },
     { "events", Movie_events, METH_NOARGS,
-      "events() -> list[dict]: the other records since the last call (open, play, pause, seek, loop, end, drop, clock, decode, sound, rate)." },
-    { "movie_time", Movie_movie_time, METH_O, "movie_time(t) -> seconds: the movie time at t on the ysp_rt clock." },
+      "events($self, /)\n--\n\nReturns list[dict]: the other records since the last call; 'kind' is a RecordKind (OPEN, PLAY, PAUSE, SEEK, LOOP, END, DROP, CLOCK, DECODE, SOUND, RATE)." },
+    { "movie_time", Movie_movie_time, METH_O, "movie_time($self, t, /)\n--\n\nReturns seconds: the movie time at t on the ysp_rt clock." },
     { "soundtrack", (PyCFunction)(void (*)(void))Movie_soundtrack, METH_VARARGS | METH_KEYWORDS,
-      "soundtrack(audio, path=None, data=None, db=0, channels=0, ramp=None, ring=None, follow=True): a WAV at the "
+      "soundtrack($self, /, audio, path=None, data=None, db=0, channels=0, ramp=None, ring=None, follow=True)\n--\n\nA WAV at the "
       "device's rate played as a ysp.audio stream with the movie; before the first play. follow: the movie clock follows "
       "the sound (follow_audio). The Audio is held: its close() raises BusyError until the movie closes." },
     { "follow_audio", Movie_follow_audio, METH_O,
-      "follow_audio(audio): each update() takes the movie time from the audio clock (the soundtrack's sample, or the "
+      "follow_audio($self, audio, /)\n--\n\nEach update() takes the movie time from the audio clock (the soundtrack's sample, or the "
       "device's stream position); None stops it." },
-    { "describe", Movie_describe, METH_NOARGS, "describe() -> str: the log line (file, form, cadence, backend, counts)." },
+    { "describe", Movie_describe, METH_NOARGS, "describe($self, /)\n--\n\nReturns str: the log line (file, form, cadence, backend, counts)." },
     { NULL, NULL, 0, NULL }
 };
 static PyGetSetDef Movie_getset[] = {
-    { "info", Movie_get_info, NULL, "dict: size, rate, frames, duration (s and ns), form, cadence, counts", NULL },
+    { "info", Movie_get_info, NULL, "dict: size, rate, frames, duration (s and ns), form (members), cadence, counts (repeats_by, drops_by keyed by Why)", NULL },
     { "open", Movie_get_open, NULL, "True while open (a closed Gfx or Screen closes its movies)", NULL },
     { "error", Movie_get_error, NULL, "the message of the last call that failed", NULL },
     { "records_lost", Movie_get_records_lost, NULL, "FRAME records lost before records() read them", NULL },
@@ -719,8 +723,8 @@ static PyGetSetDef Movie_getset[] = {
     { NULL, NULL, NULL, NULL, NULL }
 };
 static PyType_Slot Movie_slots[] = {
-    { Py_tp_doc, "Movie(gfx, path=None, *, data=None, index=None, timeline=None, records=36000, **options): a movie as a "
-                 "stimulus (ysp/video.h). The file in the canonical form: a frame sequence, or MPEG-1 or MP4 with its "
+    { Py_tp_doc, "Movie(gfx, /, path=None, *, data=None, index=None, timeline=None, records=36000, **options)\n--\n\n"
+                 "A movie as a stimulus (ysp/video.h). The file in the canonical form: a frame sequence, or MPEG-1 or MP4 with its "
                  ".yspvi index (make_index()). options(): the keywords. Each display frame: update(), then draw()." },
     { Py_tp_new, PyType_GenericNew },
     { Py_tp_init, Movie_init },
@@ -750,13 +754,11 @@ static void Seq_dealloc(PyObject* self) {
     Py_DECREF(tp);
 }
 
-static int vv_color(PyObject* v, const yv_name* t, const char* what, uint8_t* out) {
-    char s[32], err[256];
+/* A color description keyword: a member of e, or left out (NULL). */
+static int vv_color(PyObject* v, const ysp_enum* e, const char* what, uint8_t* out) {
     int x;
-    if (!v || v == Py_None) return 0;
-    if (!PyUnicode_Check(v)) { PyErr_Format(PyExc_TypeError, "%s: a name", what); return -1; }
-    if (vs_utf8(v, s, sizeof s) < 0) return -1;
-    if (yvv_lookup(t, what, s, &x, err, sizeof err) < 0) { PyErr_SetString(VsArgumentError, err); return -1; }
+    if (!v) return 0;
+    if (vs_earg(e, v, what, &x) < 0) return -1;
     *out = (uint8_t)x;
     return 0;
 }
@@ -785,28 +787,26 @@ static int Seq_init(PyObject* self, PyObject* args, PyObject* kw) {
     static char* kwlist[] = { "path", "w", "h", "fps", "format", "compression", "matrix", "range", "transfer", "primaries",
                               "siting", "max_frames", NULL };
     SeqObject* o = SQ_OF(self);
-    PyObject *path, *fps, *pb, *mat = NULL, *rng = NULL, *trc = NULL, *pri = NULL, *sit = NULL;
-    const char *fmt = "rgba8", *comp = "raw";
-    int w, h, f;
+    PyObject *path, *fps, *pb, *fmt = NULL, *comp = NULL, *mat = NULL, *rng = NULL, *trc = NULL, *pri = NULL, *sit = NULL;
+    int w, h, f = YVID_FMT_RGBA8, c = YVID_SEQ_RAW;
     long long maxf = 0;
-    char err[256];
     yvid_seq_desc d;
     bool ok;
     if (o->w) { PyErr_SetString(VsError, "SeqWriter.__init__ called twice"); return -1; }
-    if (!PyArg_ParseTupleAndKeywords(args, kw, "OiiO|ssOOOOOL", kwlist, &path, &w, &h, &fps, &fmt, &comp, &mat, &rng, &trc,
+    if (!PyArg_ParseTupleAndKeywords(args, kw, "OiiO|OOOOOOOL", kwlist, &path, &w, &h, &fps, &fmt, &comp, &mat, &rng, &trc,
                                      &pri, &sit, &maxf))
         return -1;
     memset(&d, 0, sizeof d);
     d.w = w;
     d.h = h;
     if (vv_fps(fps, &d.fps_num, &d.fps_den) < 0) return -1;
-    if (yvv_lookup(yvv_formats, "format", fmt, &f, err, sizeof err) < 0) { PyErr_SetString(VsArgumentError, err); return -1; }
+    if (ysp_penum_arg_opt(vs_pen(&yv_e_frame_format), fmt, "format", &f) < 0) return -1;
     d.format = f;
-    if (!strcmp(comp, "qoi")) d.compression = YVID_SEQ_QOI;
-    else if (strcmp(comp, "raw") != 0) { PyErr_SetString(VsArgumentError, "compression: 'raw' or 'qoi' (RGBA8)"); return -1; }
-    if (vv_color(mat, yvv_matrices, "matrix", &d.matrix) < 0 || vv_color(rng, yvv_ranges, "range", &d.range) < 0 ||
-        vv_color(trc, yvv_transfers, "transfer", &d.transfer) < 0 || vv_color(pri, yvv_primaries, "primaries", &d.primaries) < 0 ||
-        vv_color(sit, yvv_sitings, "siting", &d.siting) < 0)
+    if (ysp_penum_arg_opt(vs_pen(&yv_e_compression), comp, "compression", &c) < 0) return -1;
+    d.compression = c;
+    if (vv_color(mat, &yv_e_matrix, "matrix", &d.matrix) < 0 || vv_color(rng, &yv_e_range, "range", &d.range) < 0 ||
+        vv_color(trc, &yv_e_transfer, "transfer", &d.transfer) < 0 ||
+        vv_color(pri, &yv_e_primaries, "primaries", &d.primaries) < 0 || vv_color(sit, &yv_e_siting, "siting", &d.siting) < 0)
         return -1;
     d.max_frames = maxf;
     if (!(pb = vv_path(path))) return -1;
@@ -846,7 +846,7 @@ static PyObject* Seq_write(PyObject* self, PyObject* arg) {
     need = yvv_frame_layout(o->w->d.format, o->w->d.w, o->w->d.h, (const uint8_t*)p, planes, strides);
     if (need == 0 || (size_t)n != need) {
         PyErr_Format(VsArgumentError, "write(frame): %zu bytes for a %dx%d %s frame (planes tight, in order), got %zd", need,
-                     (int)o->w->d.w, (int)o->w->d.h, yvv_name(yvv_formats, o->w->d.format), n);
+                     (int)o->w->d.w, (int)o->w->d.h, ysp_enum_name(&yv_e_frame_format, o->w->d.format) ? ysp_enum_name(&yv_e_frame_format, o->w->d.format) : "?", n);
         return NULL;
     }
     o->busy = 1;
@@ -912,11 +912,11 @@ static PyObject* Seq_get_frame_bytes(PyObject* self, void* c) {
 }
 
 static PyMethodDef Seq_methods[] = {
-    { "write", Seq_write, METH_O, "write(frame): appends a frame, bytes with its planes tight and in order (GIL released)." },
-    { "finish", Seq_finish, METH_NOARGS, "finish(): writes the index and the header; the file is complete only after it." },
-    { "close", Seq_close, METH_NOARGS, "close(): finishes a writer not finished, then releases it." },
-    { "__enter__", Seq_enter, METH_NOARGS, NULL },
-    { "__exit__", Seq_exit, METH_VARARGS, NULL },
+    { "write", Seq_write, METH_O, "write($self, frame, /)\n--\n\nAppends a frame, bytes with its planes tight and in order (GIL released)." },
+    { "finish", Seq_finish, METH_NOARGS, "finish($self, /)\n--\n\nWrites the index and the header; the file is complete only after it." },
+    { "close", Seq_close, METH_NOARGS, "close($self, /)\n--\n\nFinishes a writer not finished, then releases it." },
+    { "__enter__", Seq_enter, METH_NOARGS, "__enter__($self, /)\n--\n\nThe object itself." },
+    { "__exit__", Seq_exit, METH_VARARGS, "__exit__($self, /, *args)\n--\n\nclose(); returns None." },
     { NULL, NULL, 0, NULL }
 };
 static PyGetSetDef Seq_getset[] = {
@@ -925,10 +925,10 @@ static PyGetSetDef Seq_getset[] = {
     { NULL, NULL, NULL, NULL, NULL }
 };
 static PyType_Slot Seq_slots[] = {
-    { Py_tp_doc, "SeqWriter(path, w, h, fps, format='rgba8', compression='raw', matrix=None, range=None, transfer=None, "
-                 "primaries=None, siting=None, max_frames=0): writes a frame sequence (.yspseq), value-exact. fps an "
-                 "integer or (num, den); format r8, rg8, rgba8, r16f, rgba16f, r32f, rgba32f, r16, i420 or nv12 (YUV needs "
-                 "the five color names); compression 'qoi' for rgba8." },
+    { Py_tp_doc, "SeqWriter(path, w, h, fps, format=FrameFormat.RGBA8, compression=Compression.RAW, matrix=..., range=..., "
+                 "transfer=..., primaries=..., siting=..., max_frames=0)\n--\n\nWrites a frame sequence (.yspseq), value-exact. fps an "
+                 "integer or (num, den); format R8, RG8, RGBA8, R16F, RGBA16F, R32F, RGBA32F, R16, I420 or NV12 (YUV needs "
+                 "the five color keywords: a Matrix, Range, Transfer, Primaries and Siting); Compression.QOI for RGBA8." },
     { Py_tp_new, PyType_GenericNew },
     { Py_tp_init, Seq_init },
     { Py_tp_dealloc, Seq_dealloc },
@@ -995,24 +995,25 @@ static PyObject* vm_make_index(PyObject* m, PyObject* args, PyObject* kw) {
     static char* kwlist[] = { "media", "index", "matrix", "range", "transfer", "primaries", "siting", "backend", "hw", "note",
                               "no_seek_check", NULL };
     PyObject *media, *index = Py_None, *mat = NULL, *rng = NULL, *trc = NULL, *pri = NULL, *sit = NULL, *mb, *ib = NULL;
-    const char *backend = "auto", *hw = "off", *note = NULL;
-    int nsc = 0, v;
+    PyObject *backend = NULL, *hw = NULL;
+    const char* note = NULL;
+    int nsc = 0, be = YVID_BACKEND_AUTO, hv = YVID_HW_OFF;
     yvid_index_desc d;
     char err[512];
     int64_t k;
     (void)m;
-    if (!PyArg_ParseTupleAndKeywords(args, kw, "O|OOOOOOsszp", kwlist, &media, &index, &mat, &rng, &trc, &pri, &sit, &backend,
+    if (!PyArg_ParseTupleAndKeywords(args, kw, "O|OOOOOOOOzp", kwlist, &media, &index, &mat, &rng, &trc, &pri, &sit, &backend,
                                      &hw, &note, &nsc))
         return NULL;
     memset(&d, 0, sizeof d);
-    if (vv_color(mat, yvv_matrices, "matrix", &d.matrix) < 0 || vv_color(rng, yvv_ranges, "range", &d.range) < 0 ||
-        vv_color(trc, yvv_transfers, "transfer", &d.transfer) < 0 || vv_color(pri, yvv_primaries, "primaries", &d.primaries) < 0 ||
-        vv_color(sit, yvv_sitings, "siting", &d.siting) < 0)
+    if (vv_color(mat, &yv_e_matrix, "matrix", &d.matrix) < 0 || vv_color(rng, &yv_e_range, "range", &d.range) < 0 ||
+        vv_color(trc, &yv_e_transfer, "transfer", &d.transfer) < 0 ||
+        vv_color(pri, &yv_e_primaries, "primaries", &d.primaries) < 0 || vv_color(sit, &yv_e_siting, "siting", &d.siting) < 0)
         return NULL;
-    if (yvv_lookup(yvv_backends, "backend", backend, &v, err, sizeof err) < 0) { PyErr_SetString(VsArgumentError, err); return NULL; }
-    d.backend = (yvid_backend)v;
-    if (yvv_lookup(yvv_hws, "hw", hw, &v, err, sizeof err) < 0) { PyErr_SetString(VsArgumentError, err); return NULL; }
-    d.hw = (yvid_hw)v;
+    if (ysp_penum_arg_opt(vs_pen(&yv_e_vbackend), backend, "backend", &be) < 0) return NULL;
+    d.backend = (yvid_backend)be;
+    if (ysp_penum_arg_opt(vs_pen(&yv_e_hw), hw, "hw", &hv) < 0) return NULL;
+    d.hw = (yvid_hw)hv;
     d.note = note;
     d.no_seek_check = nsc != 0;
     if (!(mb = vv_path(media))) return NULL;
@@ -1073,41 +1074,20 @@ static PyObject* vm_virtual_clock(PyObject* m, PyObject* args) {
 
 #define VV_MODULE_METHODS \
     { "probe", (PyCFunction)(void (*)(void))vm_probe, METH_VARARGS | METH_KEYWORDS, \
-      "probe(path=None, *, data=None, index=None) -> dict: a movie's description without opening it (size, rate, frames, duration)." }, \
+      "probe($module, /, path=None, *, data=None, index=None)\n--\n\nReturns dict: a movie's description without opening it (size, rate, frames, duration)." }, \
     { "make_index", (PyCFunction)(void (*)(void))vm_make_index, METH_VARARGS | METH_KEYWORDS, \
-      "make_index(media, index=None, *, matrix, range, transfer, primaries, siting, backend='auto', hw='off', note=None, " \
-      "no_seek_check=False) -> frames: the .yspvi of an MPEG-1 or MP4 file; decodes every frame (GIL released)." }, \
-    { "video_options", vm_options, METH_NOARGS, "video_options() -> dict: Movie()'s keyword options." }, \
+      "make_index($module, /, media, index=None, *, matrix=..., range=..., transfer=..., primaries=..., siting=..., backend=ysp.video.Backend.AUTO, hw=ysp.video.HwDecode.OFF, note=None, no_seek_check=False)\n--\n\n" \
+      "Returns the frame count: the .yspvi of an MPEG-1 or MP4 file; decodes every frame (GIL released)." }, \
+    { "video_options", vm_options, METH_NOARGS, "video_options($module, /)\n--\n\nReturns dict: Movie()'s keyword options." }, \
     { "_virtual_clock", vm_virtual_clock, METH_VARARGS, "_virtual_clock(on, t0_ns=0): tests only (ysp/rt.h VIRTUAL CLOCK)." },
 
-/* Types, exceptions and constants of ysp.video; 0 or -1. */
+/* Types and exceptions of ysp.video; 0 or -1. */
 static int vv_init(PyObject* m) {
-    static const struct { const char* name; long v; } consts[] = {
-        { "SHOWN", YVID_SHOWN }, { "REPEATED", YVID_REPEATED }, { "DROPPED", YVID_DROPPED },
-        { "WHY_DUE", YVID_WHY_DUE }, { "WHY_CADENCE", YVID_WHY_CADENCE }, { "WHY_DISPLAY_LATE", YVID_WHY_DISPLAY_LATE },
-        { "WHY_DECODE_LATE", YVID_WHY_DECODE_LATE }, { "WHY_DRIFT", YVID_WHY_DRIFT }, { "WHY_SEEK", YVID_WHY_SEEK },
-        { "WHY_LOOP", YVID_WHY_LOOP }, { "WHY_MANUAL", YVID_WHY_MANUAL },
-        { "F_PENDING", YVID_F_PENDING }, { "F_LATE", YVID_F_LATE }, { "F_ESTIMATED", YVID_F_ESTIMATED },
-        { "F_BELOW_TIER", YVID_F_BELOW_TIER }, { "F_AUDIO_CLOCK", YVID_F_AUDIO_CLOCK }, { "F_TS_MISMATCH", YVID_F_TS_MISMATCH },
-        { "F_HASH_MISMATCH", YVID_F_HASH_MISMATCH }, { "F_NOT_SHOWN", YVID_F_NOT_SHOWN },
-        { "PATH_UPLOAD", YVID_PATH_UPLOAD }, { "PATH_GPU", YVID_PATH_GPU },
-    };
-    PyObject* c;
-    int i;
     if (!(MovieType = vs_add_type(m, &Movie_spec, "Movie"))) return -1;
     if (!(SeqWriterType = vs_add_type(m, &Seq_spec, "SeqWriter"))) return -1;
     if (!(VRecordType = vs_add_seq(m, &vv_record_desc, "MovieRecord"))) return -1;
     if (!(VvFormatError = vs_add_exc(m, "ysp.video.FormatError", "FormatError", VsArgumentError))) return -1;
     if (!(VvNotFoundError = vs_add_exc2(m, "ysp.video.NotFoundError", "NotFoundError", VsError, PyExc_FileNotFoundError))) return -1;
     if (!(VvIOError = vs_add_exc2(m, "ysp.video.IOError", "VideoIOError", VsError, PyExc_OSError))) return -1;
-    /* in a dict, not as attributes: ysp.screen re-exports _vis's upper-case names */
-    c = PyDict_New();
-    if (!c) return -1;
-    for (i = 0; i < (int)(sizeof consts / sizeof consts[0]); i++) {
-        PyObject* v = PyLong_FromLong(consts[i].v);
-        if (!v || PyDict_SetItemString(c, consts[i].name, v) < 0) { Py_XDECREF(v); Py_DECREF(c); return -1; }
-        Py_DECREF(v);
-    }
-    if (PyModule_AddObject(m, "_video_constants", c) < 0) { Py_DECREF(c); return -1; }
     return 0;
 }

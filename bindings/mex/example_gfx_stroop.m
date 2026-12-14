@@ -57,7 +57,7 @@ try
             if ~isempty(quit), error('example:abort', 'aborted'); end
             e = ysp_screen('poll', h);
             for j = 1:numel(e)
-                if resp == 0 && e(j).kind == c.KIND_KEYBOARD && e(j).type == c.PRESS && any(e(j).code == keys)
+                if resp == 0 && e(j).kind == c.Kind.KEYBOARD && e(j).type == c.EventType.PRESS && any(e(j).code == keys)
                     resp = find(e(j).code == keys); rt = e(j).t - onset;
                 end
             end

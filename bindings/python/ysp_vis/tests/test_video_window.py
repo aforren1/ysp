@@ -17,6 +17,7 @@ import sys
 import pytest
 
 import ysp.gfx as ygfx
+import ysp.input
 import ysp.screen as yscr
 import ysp.video as yvid
 
@@ -44,8 +45,8 @@ def clips(tmp_path_factory):
             w.write(low_contrast(320, 180, i))
     out["rgba"] = p
     p = str(d / "i420.yspseq")
-    with yvid.SeqWriter(p, 320, 180, 30, format="i420", matrix="bt709", range="limited", transfer="bt1886",
-                        primaries="bt709", siting="left") as w:
+    with yvid.SeqWriter(p, 320, 180, 30, format=yvid.FrameFormat.I420, matrix=yvid.Matrix.BT709, range=yvid.Range.LIMITED, transfer=yvid.Transfer.BT1886,
+                        primaries=yvid.Primaries.BT709, siting=yvid.Siting.LEFT) as w:
         for i in range(60):
             w.write(bytes([16 + (i * 3) % 200]) * (320 * 180) + bytes([128]) * (2 * 160 * 90))
     out["i420"] = p
@@ -65,7 +66,7 @@ def clips(tmp_path_factory):
                                  "bt709", "-colorspace", "bt709", "-color_range", "tv", "-video_track_timescale", "30000",
                                  "-an", p])
         if r.returncode == 0:
-            yvid.make_index(p, matrix="bt709", range="limited", transfer="bt1886", primaries="bt709", siting="left")
+            yvid.make_index(p, matrix=yvid.Matrix.BT709, range=yvid.Range.LIMITED, transfer=yvid.Transfer.BT1886, primaries=yvid.Primaries.BT709, siting=yvid.Siting.LEFT)
             out["mp4"] = p
     return out
 
@@ -78,11 +79,11 @@ def win():
 
 
 # The hardware decoder of each platform (ysp/video.h, desc.hw_decode).
-HW = {"win32": "dxva", "darwin": "videotoolbox"}.get(sys.platform, "vaapi")
+HW = {"win32": yvid.HwDecode.DXVA, "darwin": yvid.HwDecode.VIDEOTOOLBOX}.get(sys.platform, yvid.HwDecode.VAAPI)
 
 
 @pytest.mark.parametrize("name,opts", [("rgba", {}), ("i420", {}), ("mpeg1", {}), ("mp4", {"hw_decode": HW}),
-                                       ("mp4", {"hw_decode": "off"})])
+                                       ("mp4", {"hw_decode": yvid.HwDecode.OFF})])
 def test_movie_in_window(win, clips, name, opts):
     if name not in clips:
         pytest.skip("ffmpeg (or its libx264) is not available")
@@ -101,11 +102,11 @@ def test_movie_in_window(win, clips, name, opts):
         s.wait_flip()
         r = m.records()
         info = m.info
-    shown = {x.frame for x in r if x.decision == yvid.SHOWN}
+    shown = {x.frame for x in r if x.decision == yvid.Decision.SHOWN}
     dropped = info["dropped"]
     # every frame shown or dropped with a reason: a display that stalls
     # (another window over it, a composed path) drops the last frames too
     assert len(shown) + dropped == 60 and r[-1].frame == max(shown)
     assert sum(info["drops_by"].values()) == dropped
-    assert all(x.tier != yscr.TIER_SIM and x.onset_ns > 0 for x in r)
+    assert all(x.tier != ysp.input.Tier.SIM and x.onset_ns > 0 for x in r)
     assert info["ts_mismatch"] == 0 and info["hash_mismatch"] == 0

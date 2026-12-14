@@ -1861,17 +1861,17 @@ directory ANGLE is loaded from and the SDL version. Handles start at
 
 | Command | Returns | Notes |
 |---|---|---|
-| `ysp_screen('version')` | `'1.3.0'`, and the header's | the same for `ysp_gfx`, `ysp_video`, `ysp_vis`; 1.1.0 added `ysp_gfx`'s stimuli and `ysp_video`'s movies, 1.2.0 the text, 1.2.1 `ysp_video`'s UTF-8 paths and error ids, 1.3.0 macOS arm64, the caps `os_input_stamps` and `margin`, the options `backend` `'metal'` and `color_depth`, and a fix of `ysp_gfx('free')` |
+| `ysp_screen('version')` | `'2.0.0'`, and the header's | the same for `ysp_gfx`, `ysp_video`, `ysp_vis`; 1.1.0 added `ysp_gfx`'s stimuli and `ysp_video`'s movies, 1.2.0 the text, 1.2.1 `ysp_video`'s UTF-8 paths and error ids, 1.3.0 macOS arm64, the caps `os_input_stamps` and `margin`, the options `backend` `'metal'` and `color_depth`, and a fix of `ysp_gfx('free')`; 2.0.0 names only (Names, below) |
 | `'displays'`, `'modes' [, display]`, `'mode_multiple', num, den, [w h], tol_ppm, display` | struct rows; `[k, mode, err_ppm]` | `'open'` takes a display's `id` and a mode struct |
-| `'options'`, `'constants'` | struct | the options with a line each; `TIER_*`, `PATH_*`, `FLIP_*`, `ABORT_*`, `KIND_*`, `PRESS` ... |
-| `'open' [, opts]` | `uint64` handle | a struct or name-value pairs: `windowed`, `size`, `display`, `mode`, `backend` (`'auto'`, `'dxgi_flip'`, `'composition'`, `'metal'` (macOS), `'sim'`), `color_depth` (8, or 10 on `'metal'`), `window_thread`, `lead`, `onset_offset` (s), `depth`, `depth_learn`, `settle`, `settle_flips`, `settle_min`, `settle_max` (s), `foreground`, `panic`, `panic_presses`, `panic_window`, `panic_grace` (s), `patch`, `patch_size`, `patch_corner`, `show_cursor`, `keep_os_gamma`, `key_dedup` (s), `gamepads`, `min_tier`, `sim_period` (s). Settles: 0.5 to 0.8 s fullscreen, 2.5 s in a window. Two options of the binding: `gfx` (`true` or a struct of `ysp_gfx('open')` options: the gfx starts while the screen settles, and `ysp_gfx('open', h)` finishes it) and `frame` (`'struct'`, the default, or `'row'`: see `'begin'`) |
-| `[f, quit, done] = ('begin', h)` | frame | `f`: `onset`, `onset_ns`, `period`, `period_ns`, `index`, `vblank`, `n_done`, `done_lost` (`_ns` as `int64`); `done`: the records completed since the last begin, only when asked for (a third output). With `'frame', 'row'`: `f = [onset period index vblank n_done done_lost]` and `done` an n x 16 matrix (below). An abort raises `ysp_screen:abort`; `[f, quit] = ...` returns it in `quit` (`reasons`, `presses`, `t`, `t_ns`, `panic`) with `f` empty |
+| `'options'`, `'constants'` | struct | the options with a line each; the sets of the numeric records and events, one struct per set named as the Python classes (`c.Tier.SIM`, `c.Path.SIMULATED`, `c.FlipFlag.LATE_TARGET`, `c.CodeRisk`, `c.Phase.DRAW` (a column of `phases`, from 0), `c.Kind.KEYBOARD`, `c.EventType.PRESS`, `c.EventFlag`), and `PANIC_EXIT_CODE` |
+| `'open' [, opts]` | `uint64` handle | a struct or name-value pairs: `windowed`, `size`, `display`, `mode`, `backend` (`'auto'`, `'dxgi_flip'`, `'composition'`, `'glx_oml'` (Linux X11), `'metal'` (macOS), `'sim'`), `color_depth` (8, or 10 on `'metal'`), `window_thread`, `lead`, `onset_offset` (s), `depth`, `depth_learn`, `settle`, `settle_flips`, `settle_min`, `settle_max` (s), `foreground`, `panic`, `panic_presses`, `panic_window`, `panic_grace` (s), `patch`, `patch_size`, `patch_corner`, `show_cursor`, `keep_os_gamma`, `key_dedup` (s), `gamepads`, `min_tier` (`'t1'`, `'t2'`, `'t3'`), `sim_period` (s). Settles: 0.5 to 0.8 s fullscreen, 2.5 s in a window. Two options of the binding: `gfx` (`true` or a struct of `ysp_gfx('open')` options: the gfx starts while the screen settles, and `ysp_gfx('open', h)` finishes it) and `frame` (`'struct'`, the default, or `'row'`: see `'begin'`) |
+| `[f, quit, done] = ('begin', h)` | frame | `f`: `onset`, `onset_ns`, `period`, `period_ns`, `index`, `vblank`, `n_done`, `done_lost` (`_ns` as `int64`); `done`: the records completed since the last begin, only when asked for (a third output). With `'frame', 'row'`: `f = [onset period index vblank n_done done_lost]` and `done` an n x 16 matrix (below). An abort raises `ysp_screen:abort`; `[f, quit] = ...` returns it in `quit` (`reasons`, a cell of names such as `{'key'}`; `presses`, `t`, `t_ns`, `panic`) with `f` empty |
 | `'flip', h`, `'flip_at', h, t` | none | at the predicted onset, or at the vblank `t` snaps to |
 | `'wait_flip', h`, `'records', h` | record, record row | `records`: every record since the last call (4096 kept; the second output counts the overflow); an n x 16 matrix on a `'frame', 'row'` screen: `index target planned onset residual dropped path tier flags` and the seven phases (seconds; `NaN` unknown; the seventh, the extension phase, since 1.5.0) |
 | `'mark', h, phase` | none | `'evaluate'`, `'script'`, `'draw'`, `'upload'`, `'extension'` (1.5.0: a renderer extension's CPU time) |
 | `'poll', h [, max]` | event row | the shared event layout of `ysp_device` and `ysp_response` |
 | `'title', h, text`, `'cursor', h, show`, `'grab', h, on` | none | through the window thread; `:not_implemented` on `'sim'` |
-| `'describe', h`, `'caps', h`, `'settle', h`, `'sync', h`, `'set_patch', h, v` | | `caps`: `kind`, `backend`, `period`, `mode`, `native_target`, `hw_onset`, `vrr_capable`, `max_in_flight`, `worst_tier`, `raw_keyboard`, `os_input_stamps` (keys and mouse buttons get their OS event's time: METAL's NSEvent.timestamp), `margin` (s; 0 = the core's, 2 ms on METAL), with `period_ns` and `margin_ns` |
+| `'describe', h`, `'caps', h`, `'settle', h`, `'sync', h`, `'set_patch', h, v` | | names for the sets' values (`settle`: `result`, `mode`, `source`, `condition`, `foreground`; `sync`: `rule`, `''` when none fired); `caps`: `kind` (`'fixed_grid'` ...), `backend`, `period`, `mode`, `native_target`, `hw_onset`, `vrr_capable`, `max_in_flight`, `worst_tier` (`'t1'` ...), `raw_keyboard`, `os_input_stamps` (keys and mouse buttons get their OS event's time: METAL's NSEvent.timestamp), `margin` (s; 0 = the core's, 2 ms on METAL), with `period_ns` and `margin_ns` |
 | `'request_abort'`, `'input_stats'`, `'now'`, `'now_ns'` | | |
 | `'close', h` | record row | lets the last flip complete; the gfx on it closes too |
 | `ysp_gfx('open', h, name, value, ...)` | gfx handle | `background`, `units` (`'px'`, `'deg'`), `view` (`[distance_mm width_mm]`), `dither`, `output` (`'8'`, `'mono_pp'`, `'color_pp'`), `seed`, `cones`, `cal` and `lum` (the bytes of .yspcal and .ysplum files, uint8), `max_draws`, `max_instances`, `cache` (true: the per-user program cache, the default; false; or a folder), `prime`. One gfx per screen: its output stage writes every pixel. `ysp_gfx('open', h, 0.5)` (a background) works as in phase A |
@@ -1879,8 +1879,8 @@ directory ANGLE is loaded from and the SDL version. Handles start at
 | `ysp_video('shared')` | struct | loads `ysp_audio`'s and `ysp_timeline`'s tables and gives their versions |
 
 A record has `index`, `target`, `planned`, `onset`, `residual` (each with
-`_ns`, `int64`), `dropped`, `missed`, `late` (`FLIP_LATE_TARGET`), `path`,
-`tier`, `flags`, `phases` (1 x 7 seconds: evaluate, script, draw, upload,
+`_ns`, `int64`), `dropped`, `missed`, `late` (`FlipFlag.LATE_TARGET`), `path`,
+`tier`, `flags` (numbers: `'constants'` gives the sets), `phases` (1 x 7 seconds: evaluate, script, draw, upload,
 swap, GPU and, since 1.5.0, extension; `NaN` for the GPU phase) and
 `code_risk`. A frame number starts at 0, as the header's. Errors are
 `ysp_screen:arg`, `:closed`, `:order`, `:timeout`, `:lost`, `:refused`,
@@ -1916,6 +1916,23 @@ are 1-based.
 | `'set_subframes', g, n [, period, latency]`, `fk = ('subframe', g, k)`, `'set_lut', g, lut [, 'grey']` | `fk` | sub-frames for a PROPixx (n 4: QUAD4X, 12: QUAD12X, 0: none; seconds, `[]` for the screen's period and one period of latency); `'subframe'` sends the next draws to sub-frame k (from 0) and gives its frame, onset t_k; a record's `subframes_ns`; `lut` 3 x n, or n with `'grey'` (QUAD12X) |
 | `'capture_start', g, ...`, `'capture_mark'`, `'capture_pump'`, `'capture_stop'`, `'capture_stats'` | stats | chosen frames to PPM files off the frame thread |
 | `'prime', g`, `'read_scene', g, [x y w h]`, `'read_output', ...`, `'describe'`, `'info'`, `'params' [, kind]` | | the reads wait for the GPU: tests |
+
+**Names (2.0.0).** Every argument from a set takes its name, in any
+case (`'circle'`, `'DKL'`), and nothing else: a number is refused
+(`:arg`), and the message lists the names. A result from a set is a name
+(`'get'` of `shape`, `aperture`, `blend`, ...; `kind`; `'params'`'s
+`default` and `values`; `'caps'`, `'settle'`, `'sync'`, a movie's `info`
+and `events`); a set of flags given back is a cell of names. Numeric
+records and events (flip records, input events, movie FRAME records)
+keep numbers, and `'constants'` gives the sets for them. The names are
+those of the tables in `bindings/share` (`ysp_vis_enums.h`;
+`ysp_color_enums.h` for `space` and `cones`; `ysp_input_enums.h` for
+`min_tier`), the same as the Python members' names in lowercase.
+`functionSignatures.json` in this folder gives MATLAB tab completion of
+the commands of `ysp_screen`, `ysp_gfx` and `ysp_video` and of the names
+of their positional and name-value arguments; `test_mex_vis.m`,
+`test_mex_vis_gfx.m` and `test_mex_video.m` check it against the MEX
+refusals. Octave ignores the file.
 
 Not bound: compounds, effects, paint, glyph runs, curve sets and runs as
 handles of their own (a text holds its own), user shaders, render
@@ -2011,13 +2028,15 @@ ysp_video('close', m);                          % gives the ysp_audio handle bac
 | `'info', m`, `'describe', m`, `'movie_time', m, t`, `'close', m` | | `info`: size, rate, frames, `duration` (s, `duration_ns` int64), form, cadence, counts |
 | `'probe', path [, index]`, `'make_index', media, index [, opts]` | struct, frames | `make_index`: `''` writes `media.yspvi`; `matrix`, `range`, `transfer`, `primaries`, `siting`, `backend`, `hw`, `no_seek_check` |
 | `'write_seq', path, frames, fps [, 'qoi']` | frames | `[h w n]` or `[h w 4 n]`: uint8 (R8, RGBA8), uint16 (R16), single (R32F, RGBA32F); fps a number or `[num den]` |
-| `'options'`, `'constants'`, `'shared'` | struct | `F_*` flags; the owners' tables |
+| `'options'`, `'constants'`, `'shared'` | struct | `constants`: the sets of the numeric records (`Decision`, `Why`, `FrameFlag`, `Path`, `Tier`), one struct per set; `shared`: the owners' tables |
 
 A record has `display`, `frame`, `onset`, `due`, `residual` (`onset -
 due`: with the audio clock the frame's A/V error), `movie_t` (each with
-`_ns`, `int64`), `decision` (`'shown'`, `'repeated'`), `why` (`'due'`,
-`'cadence'`, `'display_late'`, `'decode_late'`, `'drift'`, `'seek'`,
-`'loop'`, `'manual'`), `tier`, `path`, `flags`, `ahead` and `shows`. A
+`_ns`, `int64`), `decision` (`c.Decision.SHOWN`, `REPEATED`), `why`
+(`c.Why.DUE`, `CADENCE`, `DISPLAY_LATE`, `DECODE_LATE`, `DRIFT`, `SEEK`,
+`LOOP`, `MANUAL`), `tier`, `path`, `flags` (`c.FrameFlag`), `ahead` and
+`shows`, all numbers (2.0.0: `decision` and `why` were names before), with
+`c = ysp_video('constants')`. A
 dropped frame has a `drop` event. Errors are `ysp_video:arg`, `:format`,
 `:closed`, `:order`, `:refused`, `:io`, `:not_found`, `:decoder`,
 `:not_implemented`, `:handle`, `:shared` and `:usage`, by the header's

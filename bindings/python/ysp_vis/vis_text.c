@@ -170,7 +170,7 @@ static PyObject* Font_stamp(PyObject* self, PyObject* unused) {
 }
 
 static PyMethodDef Font_methods[] = {
-    { "stamp", Font_stamp, METH_NOARGS, "stamp() -> str: the layout's versions and every file's name#face=sha256, for a log." },
+    { "stamp", Font_stamp, METH_NOARGS, "stamp($self, /)\n--\n\nReturns str: the layout's versions and every file's name#face=sha256, for a log." },
     { NULL, NULL, 0, NULL }
 };
 static PyGetSetDef Font_getset[] = {
@@ -383,13 +383,14 @@ static PyObject* Text_getattro(PyObject* self, PyObject* name) {
     TextObject* o = TT_OF(self);
     PyObject *b, *r = NULL;
     const char* s;
+    const ysp_enum* e;
     double v[2];
     int nv, rc;
     char buf[4096];
     b = PyUnicode_AsUTF8String(name);
     if (!b) return NULL;
     if (!o->base.st) { Py_DECREF(b); return Stim_getattro(self, name); }
-    rc = yv_text_get(o->base.st, PyBytes_AsString(b), v, &nv, &s, buf, sizeof buf);
+    rc = yv_text_get(o->base.st, PyBytes_AsString(b), v, &nv, &s, &e, buf, sizeof buf);
     if (!strcmp(PyBytes_AsString(b), "font")) {
         r = o->font ? o->font : Py_None;
         Py_INCREF(r);
@@ -404,6 +405,7 @@ static PyObject* Text_getattro(PyObject* self, PyObject* name) {
         }
     } else if (rc == 0) {
         if (s) r = PyUnicode_DecodeUTF8(s, (Py_ssize_t)strlen(s), "strict");
+        else if (e) r = vs_eout(e, (long)v[0]);
         else if (nv == 1) {
             const char* nm = PyBytes_AsString(b);
             r = (!strncmp(nm, "n_", 2) || !strcmp(nm, "missing") || !strcmp(nm, "new_glyphs")) ? PyLong_FromLong((long)v[0])
@@ -492,24 +494,24 @@ static PyObject* Text_hit_index(PyObject* self, PyObject* args) {
 
 static PyMethodDef Text_methods[] = {
     { "set", (PyCFunction)(void (*)(void))Text_set, METH_VARARGS | METH_KEYWORDS,
-      "set(**params): the text's parameters (text, font, size, width, align, line_height, dir, lang, spans: one layout) "
+      "set($self, /, **params)\n--\n\nThe text's parameters (text, font, size, width, align, line_height, dir, lang, spans: one layout) "
       "and the stimulus's (x, y, color, ...), between frames when a layout is due." },
     { "glyphs", Text_glyphs, METH_NOARGS,
-      "glyphs() -> [(index, line, x0, y0, x1, y1)]: each glyph's character (str index), line and ink box, screen px; "
+      "glyphs($self, /)\n--\n\nReturns [(index, line, x0, y0, x1, y1)]: each glyph's character (str index), line and ink box, screen px; "
       "a glyph with no ink gives its pen point." },
     { "words", Text_words, METH_NOARGS,
-      "words() -> [(word, start, end, line, x0, y0, x1, y1)]: the runs of characters between white space, their str "
+      "words($self, /)\n--\n\nReturns [(word, start, end, line, x0, y0, x1, y1)]: the runs of characters between white space, their str "
       "indices, line, and box in screen px: across, its glyphs' advances; down, its line." },
-    { "lines", Text_lines, METH_NOARGS, "lines() -> [(start, end, x0, y0, x1, y1)]: each line's characters and its box, screen px." },
-    { "hit_index", Text_hit_index, METH_VARARGS, "hit_index(x, y) -> int: the str index of the glyph under screen px x, y, or -1." },
+    { "lines", Text_lines, METH_NOARGS, "lines($self, /)\n--\n\nReturns [(start, end, x0, y0, x1, y1)]: each line's characters and its box, screen px." },
+    { "hit_index", Text_hit_index, METH_VARARGS, "hit_index($self, x, y, /)\n--\n\nReturns int: the str index of the glyph under screen px x, y, or -1." },
     { NULL, NULL, 0, NULL }
 };
 static PyType_Slot Text_slots[] = {
     { Py_tp_doc, "Text: a Stim laid out from a str (Gfx.text()) by Skribidi and HarfBuzz: scripts, bidi, line breaking. "
-                 "Its own parameters: text, font, size (units per em), width (wrap; 0 none), align (start, center, end), "
-                 "line_height, dir (auto, ltr, rtl), lang, spans; changing one lays it out again, between frames. The rest "
+                 "Its own parameters: text, font, size (units per em), width (wrap; 0 none), align (a TextAlign), "
+                 "line_height, dir (a TextDir), lang, spans; changing one lays it out again, between frames. The rest "
                  "are a stimulus's: place, anchor, x, y, ori, color, space, opacity, visible, group, ... Read-only: box, "
-                 "n_lines, n_glyphs, n_runs, n_chars, missing, resolved_dir, layout_time, build_time, upload_time (s), "
+                 "n_lines, n_glyphs, n_runs, n_chars, missing, resolved_dir (TextDir.LTR or RTL), layout_time, build_time, upload_time (s), "
                  "new_glyphs, stamp." },
     { Py_tp_dealloc, Text_dealloc },
     { Py_tp_getattro, Text_getattro },

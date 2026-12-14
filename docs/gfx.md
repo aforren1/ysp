@@ -5195,6 +5195,17 @@ for a PsychoPy or Psychtoolbox user. The host-independent part is
 are [the Python README](../bindings/python/ysp_vis/README.md#stimuli-yspgfx)
 and [the MEX README](../bindings/mex/README.md#ysp_gfx).
 
+Enums (`ysp-vis` 0.21.0.2, MEX 2.0.0, 2026-12-14): one spelling each
+([bindings.md](bindings.md#one-way-enums)). Python takes and gives the
+members of `ysp.gfx`'s classes (`Units`, `Dither`, `Output`, `Align`,
+`Shape`, `Aperture`, `Edge`, `Dist`, `StrokeAlign`, `Join`, `Cap`,
+`Blend`, `TextureFormat`, `StimKind`, `TextAlign`, `TextDir`) and
+`ysp.color`'s `Space` and `Cones`; a stimulus attribute no longer takes an
+int. MEX takes and gives the lower-case names. `Aperture` is one set for
+gratings, noise and dot fields; a dot field refuses `ANNULUS`, `LINE`,
+`POLYGON` and `CROSS` with the reason. `Align` is shared with `ysp.video`
+(`Movie.draw(place=, anchor=)`).
+
 ### What is bound
 
 - **Stimuli** as objects the binding owns: shapes (rect, circle, annulus,
@@ -5212,7 +5223,7 @@ and [the MEX README](../bindings/mex/README.md#ysp_gfx).
   the desc's default 1.
 - **Parameters by name**, from the header's tables (`ygfx_params()`,
   `ygfx_enum_params()`): every float field, the enums by their names
-  (`edge="gaussian"`), the vectors (`color`, `dir`, `tint`, `src`,
+  (`edge=Edge.GAUSSIAN`; MEX `'edge', 'gaussian'`), the vectors (`color`, `dir`, `tint`, `src`,
   `shape_p`, `trim`), `anchor` as a name or `(ax, ay)`, and the shape
   parameters by their meaning per kind (`radius`, `inner`, `sweep`,
   `points`, ...). A name the kind does not read is refused, so a typo is

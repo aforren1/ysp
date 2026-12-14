@@ -736,37 +736,89 @@ jobs:
   # difference, and mypy's stubtest checks the stub against the module    #
   # (names, parameters from the text signatures). Add a package to the    #
   # list when it ships a stub. Python 3.12: ast.unparse writes the stubs, #
-  # and its output may change between versions.                           #
+  # and its output may change between versions. ysp-vis (three modules)   #
+  # needs its natives: the static SDL3 3.4.18 and the text layout, built  #
+  # with gcc as in vis-linux, without FFmpeg (the API does not change).   #
   # --------------------------------------------------------------------- #
   python-stubs:
     name: Python stubs ${{ matrix.package }}
     strategy:
       fail-fast: false
       matrix:
-        package: [ysp_input, ysp_box, ysp_device, ysp_dpx, ysp_eye, ysp_rigfile]
+        include:
+          - { package: ysp_input, modules: ysp.input }
+          - { package: ysp_box, modules: ysp.box }
+          - { package: ysp_device, modules: ysp.device }
+          - { package: ysp_dpx, modules: ysp.dpx }
+          - { package: ysp_eye, modules: ysp.eye }
+          - { package: ysp_rigfile, modules: ysp.rigfile }
+          - { package: ysp_color, modules: ysp.color }
+          - { package: ysp_vis, modules: ysp.screen ysp.gfx ysp.video }
     runs-on: ubuntu-latest
     env:
-      MOD: ${{ matrix.package }}
+      MODS: ${{ matrix.modules }}
+      YSP_VIS_FFMPEG: "0"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      # All six: a stub names the classes of the modules it imports from
-      # (ysp.input, ysp.box; ysp.rigfile also ysp.device, ysp.eye, ysp.dpx),
-      # and the dependencies are not on an index
+      # SDL3's X11 driver needs these headers (tools/vendor_vis.py refuses a
+      # build without XRandR, XInput2 or XFixes; SDL's CMake one without XTest)
+      - name: X11 headers (ysp-vis)
+        if: matrix.package == 'ysp_vis'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build libx11-dev libxext-dev libxrandr-dev \
+            libxi-dev libxfixes-dev libxcursor-dev libxss-dev libxtst-dev
+      - name: Layout sources cache (ysp-vis)
+        if: matrix.package == 'ysp_vis'
+        uses: actions/cache@v6
+        with:
+          path: ~/ysp-layout-tarballs
+          key: layout-${{ hashFiles('third_party/MANIFEST.sha256', 'third_party/patches/*', 'tools/vendor_layout.py') }}
+      - name: Layout sources (ysp-vis)
+        if: matrix.package == 'ysp_vis'
+        run: python tools/vendor_layout.py --write --cache ~/ysp-layout-tarballs
+      - name: Natives cache (ysp-vis)
+        if: matrix.package == 'ysp_vis'
+        id: viscache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/ysp-vis-downloads
+            third_party/vis
+          key: vis-natives-stubs-${{ runner.os }}-${{ hashFiles('tools/vendor_vis.py', 'tools/vis_layout/CMakeLists.txt', 'third_party/CMakeLists.txt', 'third_party/MANIFEST.sha256', 'third_party/patches/*', 'pack/layout.c', 'pack/colr.c', 'pack/colr.h', 'pack/ysp/layout.h', 'include/ysp/outline.h') }}-v1
+      - name: Natives (ysp-vis)
+        if: matrix.package == 'ysp_vis' && steps.viscache.outputs.cache-hit != 'true'
+        run: python tools/vendor_vis.py --write --sdl gcc --pl-mpeg --layout gcc --cache ~/ysp-vis-downloads
+      - name: miniaudio.h for ysp-audio (ysp-vis)
+        if: matrix.package == 'ysp_vis'
+        run: |
+          set -eu
+          mkdir -p bindings/python/ysp_audio/include
+          curl -sSfL -o bindings/python/ysp_audio/include/miniaudio.h https://raw.githubusercontent.com/mackron/miniaudio/0.11.25/miniaudio.h
+          echo "ac7af4de748b7e26b777f37e01cee313a308a7296a3eb080e2906b320cc55c89  bindings/python/ysp_audio/include/miniaudio.h" | sha256sum -c -
+      # All of them: a stub names the classes of the modules it imports from
+      # (ysp.input, ysp.box, ysp.color; ysp.rigfile also ysp.device, ysp.eye,
+      # ysp.dpx), and the dependencies are not on an index
       - name: Build and install
         run: >-
           python -m pip install mypy==2.4.1 ./bindings/python/ysp_input ./bindings/python/ysp_box
           ./bindings/python/ysp_device ./bindings/python/ysp_dpx ./bindings/python/ysp_eye
-          ./bindings/python/ysp_rigfile
+          ./bindings/python/ysp_rigfile ./bindings/python/ysp_color
+      - name: Build and install ysp-vis
+        if: matrix.package == 'ysp_vis'
+        run: >-
+          python -m pip install ./bindings/python/ysp_audio ./bindings/python/ysp_timeline
+          ./bindings/python/ysp_vis
       - name: Stub up to date (regenerate and diff)
-        run: python tools/gen_stubs.py --check ysp.${MOD#ysp_}
+        run: python tools/gen_stubs.py --check $MODS
       # from outside the checkout: stubtest imports from the working
       # directory first, and the installed module is the one to check
       - name: Stub matches the module (stubtest)
         working-directory: ${{ runner.temp }}
-        run: python -m mypy.stubtest ysp.${MOD#ysp_}
+        run: python -m mypy.stubtest $MODS
 
   # --------------------------------------------------------------------- #
   # The shared C tables (docs/bindings.md, "Sharing one implementation   #
@@ -889,13 +941,13 @@ jobs:
 
       # cibuildwheel builds from the package directory: stage the headers,
       # the shared tables and the natives there, as for the other wheels.
-      # The tests install ysp-audio and ysp-timeline from this checkout
-      # (pyproject.toml, before-test), so they are staged too.
+      # The tests install ysp-audio, ysp-timeline, ysp-input and ysp-color from
+      # this checkout (pyproject.toml, before-test), so they are staged too.
       - name: Stage headers and natives
         shell: bash
         run: |
           set -eu
-          for p in ysp_vis ysp_audio ysp_timeline ysp_color; do
+          for p in ysp_vis ysp_audio ysp_timeline ysp_input ysp_color; do
             d=bindings/python/$p/include
             mkdir -p $d/ysp $d/share && cp include/ysp/*.h $d/ysp/ && cp bindings/share/*.h $d/share/
           done
@@ -984,7 +1036,7 @@ jobs:
       - name: Stage headers and natives
         run: |
           set -eu
-          for p in ysp_vis ysp_audio ysp_timeline ysp_color; do
+          for p in ysp_vis ysp_audio ysp_timeline ysp_input ysp_color; do
             d=bindings/python/$p/include
             mkdir -p $d/ysp $d/share && cp include/ysp/*.h $d/ysp/ && cp bindings/share/*.h $d/share/
           done
@@ -1095,7 +1147,7 @@ jobs:
           set -eu
           python3 -m venv /opt/venv
           /opt/venv/bin/pip install -q pytest numpy
-          /opt/venv/bin/pip install ./bindings/python/ysp_audio ./bindings/python/ysp_timeline ./bindings/python/ysp_color ./bindings/python/ysp_vis
+          /opt/venv/bin/pip install ./bindings/python/ysp_audio ./bindings/python/ysp_timeline ./bindings/python/ysp_input ./bindings/python/ysp_color ./bindings/python/ysp_vis
           /opt/venv/bin/python -m pytest -q bindings/python/ysp_vis/tests
 
       - name: Octave MEX build and test (simulated display)
