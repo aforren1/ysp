@@ -455,7 +455,7 @@ sends.
 | selftest | 1,075,629 | 323,835 | 215,729 | 48,804 |
 | av_sync (no threads) | 1,392,633 | 453,186 | 225,205 | 50,751 |
 | av_sync_mt (threads, AudioWorklet) | 1,458,322 | 470,922 | 260,100 | 57,603 |
-| webcam_gaze (threads, `ysp/eye.h` 0.4.0; 2026-12-14) | 1,546,550 | 505,077 | 270,138 | 60,487 |
+| webcam_gaze (threads, `ysp/eye.h` 0.4.1; 2026-12-14) | 1,547,104 | 505,250 | 270,138 | 60,489 |
 
 `webcam.html` also loads onnxruntime-web 1.31.1 and the three models.
 The page fetches the four large files itself, with a progress bar. Without
