@@ -1453,9 +1453,9 @@ PyMODINIT_FUNC PyInit_eye(void) {
     if (!EyClosed) goto fail;
     Py_INCREF(EyError); Py_INCREF(EyClosed);
     if (PyModule_AddObject(m, "Error", EyError) < 0 || PyModule_AddObject(m, "Closed", EyClosed) < 0) goto fail;
-    /* .1: binding change 1 on v0.2.1, Kind, EventType, EventFlag and Tier from ysp.input (2026-12-14); the
-     * enums as IntEnum members only and the stub came with 0.2.0.1 */
-    if (PyModule_AddStringConstant(m, "__version__", YEYE_VERSION_STRING ".1") < 0) goto fail;
+    /* no binding change on v0.3.0 (0.2.1.1 took Kind, EventType, EventFlag and Tier from ysp.input; the
+     * enums as IntEnum members only and the stub came with 0.2.0.1) */
+    if (PyModule_AddStringConstant(m, "__version__", YEYE_VERSION_STRING) < 0) goto fail;
     /* limits, not closed sets, so plain ints */
     if (PyModule_AddIntConstant(m, "TEXT_MAX", YEYE_TEXT_MAX) < 0 || PyModule_AddIntConstant(m, "QUEUE", YEYE_QUEUE) < 0)
         goto fail;

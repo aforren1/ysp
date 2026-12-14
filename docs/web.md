@@ -6,9 +6,11 @@ runs in a page: SDL3's Emscripten port gives the canvas and the input,
 the header makes a WebGL2 context, and `requestAnimationFrame` paces the
 frames. v0.7.1 stamps key, mouse, touch and pen presses with the DOM
 event's own time; v0.7.2 keeps SDL from leaving the page's fullscreen. `ysp/audio.h` v0.4.1 plays sound through Web Audio, with
-onset records from the browser's output timestamps. `examples/web/` has
-five demos and a static site that GitHub Pages serves; each demo works
-with a keyboard on a desktop and by touch alone on a phone or a tablet.
+onset records from the browser's output timestamps. `ysp/eye.h` v0.3.0 runs its
+webcam backend in a page, with onnxruntime-web for the models. `examples/web/` has
+six demos and a static site that GitHub Pages serves; each demo works
+with a keyboard on a desktop and by touch alone on a phone or a tablet
+(the webcam demo ran in headless Firefox only).
 
 Browser timing is not rig timing. A browser does not report when the
 display showed a frame or when the speaker played a sound, gives a page
@@ -46,6 +48,11 @@ You need [emsdk](https://emscripten.org/docs/getting_started/downloads.html)
    miniaudio 0.11.25 and checks their SHA-256, and compiles each demo to `web_site/<name>.js` and `web_site/<name>.wasm`;
    the sound demo twice, `av_sync` and `av_sync_mt`. The first build also
    compiles SDL3's port, without and with threads (about 40 s each).
+   For the webcam demo it also fetches onnxruntime-web 1.31.1 from npm
+   and its license from GitHub, and runs `tools/vendor_eye_cam.py
+   --write --no-runtime --models-dir web_site/models`, which fetches and
+   converts the three models. Each download is checked by its SHA-256.
+   Nothing that the script downloads is committed.
 
 3. Serve the directory and open <http://localhost:8000/>:
 
@@ -71,6 +78,48 @@ class H(http.server.SimpleHTTPRequestHandler):
 http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[2])),
     functools.partial(H, directory=sys.argv[1])).serve_forever()
 ```
+
+## How to track your gaze with the webcam demo
+
+`webcam.html` needs a camera, a cross-origin isolated page and about
+41 MB of downloads. The frames stay in the page.
+
+1. Open `webcam.html`. If the page says that it needs cross-origin
+   isolation, open it from the site (the service worker isolates it) or
+   from a server that sends the headers ("How to build and serve the
+   demos").
+2. Click **Download the models**. A bar shows the progress of the four
+   files.
+3. Click **Start** and let the page use the camera.
+4. Move until your face is in the oval and the line at the top of the
+   preview says "Face found".
+5. Push Space, or tap the canvas. Look at each dot until it moves: 13
+   dots, about 20 s. When the fit succeeds, the page keeps it.
+6. The dot shows your gaze. Push V for a 9-point validation; the error in
+   pixels goes to the log. Push C or Space to calibrate again, and Esc to
+   stop a calibration or a validation.
+7. Click **Stop**. Download the gaze samples (CSV), the session's numbers
+   (JSON) or the session log.
+
+The panel at the top left shows the camera's rate, the frames fed and
+dropped, each stage's time, each model's inference calls, the gaze rate
+and the display's frames while the page runs.
+
+To check the page with no camera and no person, use Firefox headless with
+a fake camera:
+
+1. Make a profile folder with a `user.js` that sets
+   `media.navigator.streams.fake`, `media.navigator.permission.disabled`
+   and `devtools.console.stdout.content` to `true`.
+2. Serve the site with the headers (`coi_server.py` above).
+3. Run `firefox --headless --no-remote --profile DIR
+   "http://127.0.0.1:8000/webcam.html?auto=8"`. The page downloads,
+   starts, calibrates and shows the gaze for 8 s with no input. It writes
+   `WG_LIVE` lines (the stats as JSON) every 2 s and one `WG_RESULT` line
+   at the end to standard output.
+4. To give it a face, put raw RGB frames on the site and add
+   `&fakecam=FILE&fw=W&fh=H&fps=F`. The clips of `tools/vendor_eye_cam.py
+   --test-data` work (`face768.rgb`: 768 x 576, 25 frames).
 
 ## How to publish the demos on GitHub Pages
 
@@ -306,7 +355,7 @@ reference. In short:
 | Hidden page | `yscr_begin()` waits until the page is shown; the frame in flight completes `OCCLUDED`; `YSCR_EV_VISIBILITY` records |
 | Input | SDL's events, stamped when SDL's handler ran. From v0.7.1 `yscr_event_input()` gives a key, mouse button, touch or pen press or release the DOM event's `timeStamp` where it finds its record; `yscr_poll()`'s time stays SDL's |
 | Touch | SDL's finger events from pointer events on the canvas: x, y 0..1 of its CSS box, finger id the `pointerId` + 1; SDL's mouse events made from touch are dropped |
-| Threads | the demos without sound build with `YRT_NO_THREADS`; `av_sync_mt` runs the screen with `-pthread` (checked in Chrome 154); triggers were not tested |
+| Threads | the demos without sound build with `YRT_NO_THREADS`; `av_sync_mt` runs the screen with `-pthread` (checked in Chrome 154), and so does `webcam_gaze` (checked in headless Firefox 128); triggers were not tested |
 | Describe line | `raf_period`, `raf_settle`, `coi`, `clock_step`, `corr`, `desync`, `skipped`, `late`, `hidden`, `vis_changes`, `canvas`, `dpr`, `dom_stamps` (found/tried) |
 
 ### The audio path
@@ -336,6 +385,7 @@ reference. In short:
 | `av.html` | `examples/web/av_sync.c` | A flash and a click planned for one time, 20 trials; the two records, sound minus light, the browser's latency figures, every audio callback; two builds |
 | `gallery.html` | `examples/gfx/gallery.c` | The `ysp/gfx.h` gallery, eight pages; a tap on the right half turns the page, on the left half turns back |
 | `selftest.html` | `examples/web/selftest.c` | The measured period, a histogram of callback intervals, the clock step, isolation, drops, and the delay of keys and taps against the DOM's `timeStamp` |
+| `webcam.html` | `examples/web/webcam_gaze.c` | `ysp/eye.h`'s webcam backend on onnxruntime-web: the camera preview with "Face found", a 13-point calibration, the gaze as a dot, a 9-point validation; the camera's rate, the frames fed and dropped, each stage's mean, p50 and p99, each model's inference calls, the gaze rate and the display's frames on the page; the samples (CSV) and the session (JSON). Isolated pages only |
 
 Each page shows, and each CSV or JSON result records, whether the page was
 cross-origin isolated (`coi`), the clock step, and the audio path (`none`
@@ -356,6 +406,26 @@ During a run, `ysp-web.js` and `style.css` give every page:
 | Targets | two labels for the canvas halves with `pointer-events: none`, as wide as the canvas: under it where the stage has room, else inside its bottom edge. Margin 5 % and text 4.5 % (12 to 24 px) of the canvas's shorter side; placed again at each viewport change. The Stop button in the stage's corner |
 | Ready | the canvas stays hidden ("Preparing...") until the program calls `web_ready()` after its prime |
 
+### The webcam page
+
+| Item | Behavior |
+|---|---|
+| Build | one, `-pthread` with `PTHREAD_POOL_SIZE=6`, 128 MB initial memory, `FORCE_FILESYSTEM`. A page that is not cross-origin isolated shows a note and loads neither the program nor the models |
+| Runtime | onnxruntime-web 1.31.1, `ort.wasm.min.js` (the wasm execution provider only), SIMD and threads; `env.wasm.proxy = true` (its own worker); `numThreads` half of `navigator.hardwareConcurrency`, at most 16; graph optimization `all` |
+| Models | written to the program's MEMFS at `/models` after the download; `ysp/eye.h` reads, hashes and hands them to `CreateSessionFromArray` as on a rig |
+| Camera | `getUserMedia` (640 x 480 at 30 fps asked, the user-facing camera); each new frame drawn to a 2D canvas, read with `getImageData`, copied into the program's buffer and fed as RGBA32 |
+| New frames | `requestVideoFrameCallback` where the browser has it; else a frame callback that compares the video's frame count (`totalVideoFrames`, else Firefox's `mozPaintedFrames`, else `currentTime`) |
+| Capture time | the first of the frame's `captureTime`, `receiveTime` and `presentationTime`, else the callback's time; `performance.now()` mapped to the ysp_rt clock by `yrt_correlate()` at open. The stats name the source (`clock`) |
+| Keys | Space or C, or a tap: calibrate; V: validate (gaze phase); Esc: stop a procedure; Shift+Esc or Stop: end |
+| Query | `?threads=N` onnxruntime-web's threads; `?proxy=0` onnxruntime-web on the main thread; `?cam=WxH` the camera size to ask for; `?fakecam=URL&fw=W&fh=H&fps=F` raw RGB frames from URL in place of the camera; `?auto=S` no input: download, start, calibrate when a face shows (or after 3 s), accept, show the gaze for S seconds, end; `?debug=1` errors and the video's counters to the console each second |
+| Stats (every 250 ms) | `cam_fps`, `cam_frames`, `clock`, `future_stamps` (clamped), `cam_interval_ms`, `grab_ms` (the copy on the main thread); `ysp/eye.h`'s `fed`, `dropped`, `processed`, `faces`, `stalls`, `latency_ms` and the stages (wait, detector, landmarks, strip, embedding, total: n, mean, p50, p99, max); per model `inference` (`create_ms`, and the queue, run, back and total times of the newest 1,024 calls); `gaze_hz`, `gaze_valid_hz`; `display` (frames, intervals over 1.5 periods, dropped, period, interval mean, p50, p99); `lib`, `model` |
+| CSV | `t_s` (the frame's capture time on the ysp_rt clock), `x_px`, `y_px` (canvas pixels; empty without gaze), `valid`, `weight` (the model's per-frame weight), `phase` (`preview`, `procedure`, `gaze`) |
+| JSON | the page's status (isolation, clock step, build, inference), the final stats, the screen's describe line and each calibration and validation (`what`, `result`, `message`; the errors are in pixels in the message, as the page sets no pixels per degree) |
+
+`ysp/eye.h`'s stage percentiles stop at 102.4 ms (its histogram's last
+bucket). The page's inference times come from a ring of the newest
+calls, so their p99 has no such limit.
+
 ### Sizes
 
 emsdk 6.0.12, `-O2`, ASYNCIFY. gzip -9 is what a server that compresses
@@ -369,6 +439,22 @@ sends.
 | selftest | 1,075,629 | 323,835 | 215,729 | 48,804 |
 | av_sync (no threads) | 1,392,633 | 453,186 | 225,205 | 50,751 |
 | av_sync_mt (threads, AudioWorklet) | 1,458,322 | 470,922 | 260,100 | 57,603 |
+| webcam_gaze (threads, `ysp/eye.h`; 2026-12-14) | 1,544,265 | 504,389 | 269,834 | 60,370 |
+
+`webcam.html` also loads onnxruntime-web 1.31.1 and the three models.
+The page fetches the four large files itself, with a progress bar:
+
+| File | Bytes | gzip -9 |
+|---|---|---|
+| `ort/ort.wasm.min.js` | 53,796 | 17,119 |
+| `ort/ort-wasm-simd-threaded.mjs` | 24,738 | 9,186 |
+| `ort/ort-wasm-simd-threaded.wasm` | 14,848,852 | 3,799,585 |
+| `models/face_detector.onnx` | 414,708 | 249,841 |
+| `models/face_landmarks.onnx` | 4,826,917 | 2,900,794 |
+| `models/eye_embedding.onnx` | 20,626,568 | 19,018,512 |
+| The four fetched with progress | 40,717,045 | 25,968,732 |
+
+Whether GitHub Pages compresses `.onnx` and `.wasm` files was not checked.
 
 Against the same demos built from main at 7316129 with the same emsdk, the
 input stamps, the touch choices and the priming added 1.7 to 4.1 KB of
@@ -463,7 +549,132 @@ needs a second build as the fallback. The sound demo has both:
 miniaudio's AudioWorklet path needs `SharedArrayBuffer`, and its
 ScriptProcessorNode path runs anywhere. `ysp-web.js` picks the build by
 `crossOriginIsolated` before it loads one. The page's status line says
-which.
+which. The webcam demo has only the threaded build, because `ysp/eye.h`'s
+webcam backend always runs a worker thread.
+
+### Inference in the browser
+
+`webcam.html` runs the rig's webcam pipeline, not a port of it.
+`ysp/eye.h` compiles to WebAssembly with the rest of the program, and its
+backend runs as on Linux: the reader, a worker thread per tracker, the
+feed gate, the stage histograms. Only the runtime differs.
+
+**The route.** The backend asks for ONNX Runtime through
+`desc.cam.ort_api_base` (v0.3.0). `examples/web/ort_web.h` fills that
+table with 19 functions, the ones the backend calls. Most of them are
+bookkeeping in C (session options, memory info, tensors that point at the
+backend's own buffers). Three of them need onnxruntime-web:
+`CreateSessionFromArray`, `Run` and `ReleaseSession`. Those block the
+calling pthread and run on the page's main thread
+(`emscripten_proxy_sync_with_ctx`), which calls
+`ort.InferenceSession.create()` or `session.run()`. When the promise
+settles, the outputs are copied into the program's heap and the calling
+thread goes on. onnxruntime-web runs with `env.wasm.proxy = true`, so
+the inference itself runs in its own worker, with its own WebAssembly
+module and threads. The main thread copies the inputs out and the
+outputs in.
+
+Why this route:
+
+- A pthread cannot call onnxruntime-web: its API lives in the page's
+  JavaScript, and a worker has none of it. Loading it in each worker
+  would load a second 14.8 MB runtime.
+- The header stays the same. The table is the one a rig loads from
+  `libonnxruntime.so`; the backend cannot tell them apart, and the tests
+  of the hook ("How-to: hand in the runtime" in eye.md) hold for both.
+- Not tried: ONNX Runtime built with the program's emsdk and linked into
+  the program. `desc.cam.ort_api_base` takes such a build too
+  (`OrtGetApiBase()`), but the build of ONNX Runtime for WebAssembly was
+  not done.
+
+**Rules the program keeps.** The main thread must yield often: a session
+is created and every `Run` is answered on it, between frames. So the
+program never calls `yeye_wait_running()`, which would block the main
+thread while the connect waits for it. It closes the tracker only when no
+call is in flight (`wort_busy()` is 0), because the close joins the
+worker on the main thread, and a worker that waits for the main thread
+would never end.
+
+**The camera.** The page reads frames with `getUserMedia`, a video
+element and a 2D canvas, and calls `yeye_cam_feed()` with RGBA32 pixels.
+SDL3's Emscripten camera driver (SDL 3.4.2 in emsdk 6.0.12) was not used:
+it stamps each frame with `SDL_GetTicksNS()` when it reads it (its comment:
+"best we can do here"), it reads on a timer at the camera's rate, which
+duplicates or skips frames against the video, and it allocates each frame.
+The copy on the main thread (`grab_ms`) took 1.5 ms mean (p99 2.3) for
+640 x 480 and 1.7 ms (p99 2.4) for 768 x 576.
+
+**The clock.** Each frame's time is the first of the frame metadata's
+`captureTime`, `receiveTime` and `presentationTime`, else the frame
+callback's time, mapped from `performance.now()` to the ysp_rt clock at
+open. Firefox 128 has no `requestVideoFrameCallback` (Firefox 132 added
+it). Headless, its `totalVideoFrames` stayed 0 for a camera stream while
+`mozPaintedFrames` counted 30 a second, so on Firefox 128 the page finds a
+new frame by `mozPaintedFrames` in each frame callback and stamps it with
+the callback's time: late by up to one display frame, plus the camera's
+and the browser's delays, which nothing here measures.
+
+**What it costs.** Measured on the Linux desktop (Intel Core i5-14500, 20
+logical CPUs, Debian 12, kernel 6.11 Liquorix), Firefox 128.3.1esr
+headless, isolated by headers from a local server, onnxruntime-web 1.31.1
+in its proxy worker. The input was the clip `face768.rgb` (768 x 576, 25
+frames in a loop) drawn to a canvas at 25 fps; the canvas stream gave
+14.6 to 14.8 frames a second. Other agents' jobs ran on the machine (load
+average 2 to 6). One run of 90 s per row (two at 4 threads), stage times
+from `yeye_cam_stats_get()`, p50 in ms:
+
+| onnxruntime-web threads | Detector (once) | Landmarks (p99) | Strip | Embedding (run p99) | A tracked frame | Gaze rate |
+|---|---|---|---|---|---|---|
+| 1 | 15.1 | 20.5 (83.5) | 0.3 | 211 (972) | over 102.4 (mean 292) | 4.9 Hz |
+| 4 | 6.4 to 6.9 | 9.4 (17.7) | 0.3 | 65.0 to 65.3 (142 to 148) | 74.5 to 74.7 | 13.5 Hz |
+| 8 | 5.6 to 6.0 | 8.2 to 9.1 (14.2 to 20.1) | 0.3 to 0.4 | 39.8 to 43.3 (75 to 112) | 48.2 to 52.4 | 13.7 to 14.8 Hz |
+| 12 | 6.1 | 8.0 (14.3) | 0.4 | 29.8 (74.5) | 37.6 | 14.8 Hz |
+
+The 1-thread embedding is the onnxruntime-web run's p50; the stage's p50
+was past the histogram's 102.4 ms. Against the native pipeline
+([eye.md](eye.md#webcam-results), ONNX Runtime 1.32.0, the same machine
+pinned and quieter): the landmarks cost about the same (7.5 to 9.8 ms
+native), the detector 4 times as much (1.5 ms native), and the embedding
+4.7 times as much at 4 threads (13.9 ms native) and 5.8 times at 1 thread
+(36.1 ms). Why the embedding loses most was not investigated. At 4
+threads a tracked frame takes 75 ms, so a 30 fps camera would lose more
+than half its frames; at 12 threads, 38 ms, about 1 in 8. ORT's own
+default is at most 4 threads, so the page takes half the logical CPUs,
+at most 16 (Firefox reported 16 here, so 8 threads). With the clip's
+14.7 frames a second, `dropped` (which also counts the frames fed while
+the models loaded) was 92 to 197 of 456 to 497 frames fed at 4 to 12
+threads, and 396 of 495 at 1 thread.
+
+The forwarding costs little. Per call, the wait for the main thread
+(`queue`) was 0.06 to 0.27 ms mean (p99 0.1 to 2.6 ms), and the return
+to the worker (`back`) 0.1 ms or less at p99. The first session took 4.1
+to 5.9 s to create. That includes the start of onnxruntime-web (its
+worker and its 14.8 MB module); the split was not measured. The other two
+took 26 to 46 ms and 63 to 93 ms.
+
+**The display during inference.** With the proxy on, the display kept its
+frames: 0 or 1 dropped of 1,783 to 2,015 per run, 3 to 5 intervals over
+1.5 periods, interval p99 17.1 ms, from the model load to the end. One
+run in nine (the first after a rebuild, on Firefox's own fake camera)
+had 106 long intervals and 3 drops during the load. With `?proxy=0`
+(onnxruntime-web on the main thread, 12 threads), the same run dropped
+505 of 1,353 frames, with 313 long intervals and an interval p99 of 83.3
+ms, and the camera's rate fell to 11.8 frames a second. The proxy stays
+on.
+
+**The execution provider.** Only the wasm execution provider was
+measured: the page loads onnxruntime-web's wasm-only bundle
+(`ort.wasm.min.js`), and Firefox 128 has no WebGPU. The 1.31.1 proxy
+refuses GPU input tensors and `preferredOutputLocation`
+(`lib/wasm/proxy-wrapper.ts`); whether the WebGPU execution provider runs
+in the proxy worker at all was not checked. WebNN was not tried.
+
+**Isolation.** The build needs `SharedArrayBuffer` for its threads, so
+the page needs cross-origin isolation. Without it, the page says so and
+loads nothing: measured in headless Firefox with service workers off and
+a server that sends no headers, the page fetched neither
+`webcam_gaze.js` nor a model. There is no build without threads:
+`ysp/eye.h`'s backend always runs a worker.
 
 ### Isolation and the service worker
 
@@ -813,3 +1024,15 @@ internal panel at 60 Hz), on AC.
 - Key and touch latency from a physical key or finger. The self-test
   reports SDL's stamp against the DOM event's `timeStamp`; the runs here
   pressed keys and tapped by script only.
+- The webcam page with a real camera and a real face. It ran in headless
+  Firefox 128 only, on Firefox's fake camera (no face: the detector on
+  each frame, 4.4 to 4.7 ms p50) and on a clip of a face drawn to a
+  canvas. No gaze accuracy, no validation and no camera latency were
+  measured; the calibrations fitted a still clip, so their errors (about
+  440 px mean) say nothing about accuracy.
+- The webcam page in Chrome, Edge, Safari or on a phone, and the
+  `requestVideoFrameCallback` path (`captureTime`, `receiveTime`,
+  `presentationTime`), which Firefox 128 lacks. A 30 fps camera against
+  the 14.7 frames a second of the canvas clip. WebGPU and WebNN.
+- The time of the webcam page's keys and taps, and its layout on a
+  touch screen. Its runs used `?auto` only.
