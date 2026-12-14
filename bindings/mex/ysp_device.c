@@ -19,6 +19,13 @@
  * call owns the interpreter, so a 'wait' cannot be interrupted with
  * Ctrl+C: give a finite timeout and loop.
  *
+ * ENUMS: names only, through ysp_mex_enum.h and the shared tables: family
+ * is a ysp.box Family name ('line'), kind a ysp.input Kind name ('box').
+ * A number is refused with ysp_device:arg. State, result and kind come
+ * out as names, an output's flags as a cell of names. The event fields
+ * stay numbers; 'constants' gives c.Kind, c.EventType, c.EventFlag and
+ * c.Tier to compare them with, and MAX_ROLES.
+ *
  * Build with build.m; it needs ../python/ysp_device/ysp_device_bind.h.
  */
 #ifndef _GNU_SOURCE
@@ -35,9 +42,12 @@
 #define YSP_DEVICE_IMPLEMENTATION
 #include "ysp/device.h"
 #include "../python/ysp_device/ysp_device_bind.h"
+#include "ysp_mex_enum.h"
 
-/* The binding's own version; the second output of 'version' is the header's. */
-#define DM_BINDING_VERSION "1.0.1"
+/* The binding's own version; the second output of 'version' is the header's.
+ * 2.0.0: enums are names in and out (numbers refused), the *_name twins and
+ * the 'family' command are gone, 'constants' has only the event sets. */
+#define DM_BINDING_VERSION "2.0.0"
 #define DM_QUEUE_DEFAULT 1024u
 #define DM_QUEUE_MAX (1u << 20)
 
@@ -157,18 +167,7 @@ static int64_t dm_seconds(const mxArray* a, const char* what, int flags) {
 
 static double dm_s(int64_t ns) { return ns == INT64_MAX ? HUGE_VAL : (double)ns / 1e9; }
 
-static int dm_family(const mxArray* a) {
-    int f;
-    if (mxIsChar(a)) {
-        char* n = pm_string(a, "family");
-        for (f = YBOX_XID; f <= YBOX_FAMILY_LAST; f++)
-            if (pm_lower_eq(n, ybox_family_name(f))) return f;
-        pm_err("arg", "family: unknown name '%s' (xid, line, photo, triggerbox, biosemi, mmbts, lines, parallel)", n);
-    }
-    f = pm_int(a, "family");
-    if (f < YBOX_XID || f > YBOX_FAMILY_LAST) pm_err("arg", "family: %d is not a ysp/box.h family", f);
-    return f;
-}
+static int dm_family(const mxArray* a) { return pm_enum_arg(a, &ysp_box_family, "family"); }
 
 static uint32_t dm_u32(const mxArray* a, const char* what) {
     double d = pm_scalar(a, what);
@@ -176,9 +175,11 @@ static uint32_t dm_u32(const mxArray* a, const char* what) {
     return (uint32_t)d;
 }
 
+/* The error id is the ErrorCode name, so a catch block matches the name it
+ * reads in last_out's result. */
 static void dm_out_fail(const char* what, int rc) {
-    const char* id = rc == YDEV_ERR_STATE ? "state" : rc == YDEV_ERR_ARG ? "arg" : rc == YDEV_ERR_FAMILY ? "family"
-                   : rc == YDEV_ERR_IO ? "io" : "error";
+    const char* id = ysp_enum_name(&ybd_error_code, rc);
+    if (!id) id = "error";
     pm_err(id, "ysp_device: %s: %s", what, ydev_strerror(rc));
 }
 
@@ -235,9 +236,9 @@ static mxArray* dm_d(double v) { return mxCreateDoubleScalar(v); }
 static mxArray* dm_source(const yin_source* src) {
     static const char* f[] = { "kind", "tier", "partial", "device", "lo", "hi", "note" };
     mxArray* s = mxCreateStructMatrix(1, 1, 7, f);
-    dm_set(s, "kind", dm_d(src->kind));
-    dm_set(s, "tier", dm_d(src->tier));
-    dm_set(s, "partial", dm_d(src->partial));
+    dm_set(s, "kind", pm_enum_out(&ysp_input_kind, src->kind));
+    dm_set(s, "tier", pm_enum_out(&ysp_input_tier, src->tier));
+    dm_set(s, "partial", mxCreateLogicalScalar(src->partial != 0));
     dm_set(s, "device", dm_d(src->device));
     dm_set(s, "lo", dm_d(dm_s(src->lo_ns)));
     dm_set(s, "hi", dm_d(dm_s(src->hi_ns)));
@@ -246,7 +247,7 @@ static mxArray* dm_source(const yin_source* src) {
 }
 
 static mxArray* dm_stats(dm_dev* d) {
-    static const char* f[] = { "state", "state_name", "opens", "reads", "bytes", "events", "pairs", "probes",
+    static const char* f[] = { "state", "opens", "reads", "bytes", "events", "pairs", "probes",
                                "answers", "refused", "garbage", "clamped", "outs", "out_errors", "reports", "last_rx",
                                "found", "ident", "fit", "queued", "queue_events", "queue_dropped", "queue_max_used",
                                "queue_capacity" };
@@ -255,9 +256,8 @@ static mxArray* dm_stats(dm_dev* d) {
     ydev_stats st;
     mxArray *s, *fit;
     ydev_get_stats(&d->dev, &st);
-    s = mxCreateStructMatrix(1, 1, 24, f);
-    dm_set(s, "state", dm_d(st.state));
-    dm_set(s, "state_name", mxCreateString(ydev_state_name(st.state)));
+    s = mxCreateStructMatrix(1, 1, 23, f);
+    dm_set(s, "state", pm_enum_out(&ybd_state, st.state));
     dm_set(s, "opens", dm_d(st.opens));
     dm_set(s, "reads", dm_d((double)st.reads));
     dm_set(s, "bytes", dm_d((double)st.bytes));
@@ -299,15 +299,14 @@ static mxArray* dm_stats(dm_dev* d) {
 }
 
 static mxArray* dm_info(dm_dev* d) {
-    static const char* f[] = { "role", "key", "family", "family_name", "device", "kind", "baud", "pulse", "min_hold",
-                               "latched", "is_open" };
-    mxArray* s = mxCreateStructMatrix(1, 1, 11, f);
+    static const char* f[] = { "role", "key", "family", "device", "kind", "baud", "pulse", "min_hold", "latched",
+                               "is_open" };
+    mxArray* s = mxCreateStructMatrix(1, 1, 10, f);
     dm_set(s, "role", mxCreateString(d->dev.role_buf));
     dm_set(s, "key", mxCreateString(d->dev.key_buf));
-    dm_set(s, "family", dm_d(d->dev.d.family));
-    dm_set(s, "family_name", mxCreateString(ybox_family_name(d->dev.d.family)));
+    dm_set(s, "family", pm_enum_out(&ysp_box_family, d->dev.d.family));
     dm_set(s, "device", dm_d(d->dev.d.device));
-    dm_set(s, "kind", dm_d(d->dev.d.kind));
+    dm_set(s, "kind", pm_enum_out(&ysp_input_kind, d->dev.d.kind));
     dm_set(s, "baud", dm_d(d->dev.d.baud));
     dm_set(s, "pulse", dm_d(dm_s(d->dev.d.pulse_ns)));
     dm_set(s, "min_hold", dm_d(dm_s(d->dev.d.min_hold_ns)));
@@ -324,8 +323,8 @@ static mxArray* dm_out_info(const ydev_out_info* o) {
     dm_set(s, "width", dm_d(dm_s(o->width_ns)));
     dm_set(s, "code", dm_d(o->code));
     dm_set(s, "seq", dm_d(o->seq));
-    dm_set(s, "flags", dm_d(o->flags));
-    dm_set(s, "result", dm_d(o->result));
+    dm_set(s, "flags", pm_flags_out(&ybd_out_flag, (int)o->flags));
+    dm_set(s, "result", pm_enum_out(&ybd_error_code, o->result));
     return s;
 }
 
@@ -359,7 +358,13 @@ static void cmd_open(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[])
     desc.key = key;
     if ((v = pm_field(s, "device"))) desc.device = dm_u32(v, "device");
     desc.roles = desc.device ? NULL : &dm_roles;
-    if ((v = pm_field(s, "kind"))) desc.kind = pm_int(v, "kind");
+    if ((v = pm_field(s, "kind"))) {
+        desc.kind = pm_enum_arg(v, &ysp_input_kind, "kind");
+        /* the C desc reads kind 0 as "the family's", so 'keyboard' would not be
+         * what it says: leaving kind out is the default */
+        if (desc.kind == YIN_KIND_KEYBOARD)
+            pm_err("arg", "kind: 'keyboard' is ysp/device.h's 'the family's kind'; leave kind out for it");
+    }
     if ((v = pm_field(s, "baud"))) desc.baud = dm_u32(v, "baud");
     if ((v = pm_field(s, "pulse"))) desc.pulse_ns = dm_seconds(v, "pulse", DM_POS);
     if ((v = pm_field(s, "latched"))) desc.latched = pm_bool(v, "latched") != 0;
@@ -461,9 +466,7 @@ static void cmd_rule_open(mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
     for (i = 0; i < n; i++) {
         const mxArray* v;
         v = mxGetField(c, i, "kind");
-        ch[i].kind = (uint8_t)((v && !mxIsEmpty(v)) ? (uint32_t)pm_int(v, "kind") : YIN_KIND_BOX);
-        if ((v = mxGetField(c, i, "kind")) && !mxIsEmpty(v) && (pm_int(v, "kind") < 0 || pm_int(v, "kind") > 15))
-            pm_err("arg", "choices: kind is 0 to 15");
+        ch[i].kind = (uint8_t)((v && !mxIsEmpty(v)) ? pm_enum_arg(v, &ysp_input_kind, "choices: kind") : YIN_KIND_BOX);
         if ((v = mxGetField(c, i, "device")) && !mxIsEmpty(v)) ch[i].device = dm_u32(v, "device");
         if ((v = mxGetField(c, i, "control")) && !mxIsEmpty(v)) ch[i].control = dm_u32(v, "control");
         v = mxGetField(c, i, "code");
@@ -527,7 +530,7 @@ static mxArray* dm_rule_info(dm_rule* r) {
     dm_set(s, "armed", mxCreateLogicalScalar(i.armed != 0));
     dm_set(s, "fired", dm_d(i.fired));
     dm_set(s, "over", dm_d(i.over));
-    dm_set(s, "result", dm_d(i.result));
+    dm_set(s, "result", pm_enum_out(&ybd_error_code, i.result));
     dm_set(s, "t_event", have ? dm_d(dm_s(i.t_event)) : mxCreateDoubleMatrix(0, 0, mxREAL));
     dm_set(s, "t_before", have ? dm_d(dm_s(i.t_before)) : mxCreateDoubleMatrix(0, 0, mxREAL));
     dm_set(s, "t_after", have ? dm_d(dm_s(i.t_after)) : mxCreateDoubleMatrix(0, 0, mxREAL));
@@ -552,9 +555,9 @@ static mxArray* dm_rule_fires(dm_rule* r) {
         mxSetField(s, (size_t)i, "device", dm_d(fr[i].device));
         mxSetField(s, (size_t)i, "control", dm_d(fr[i].control));
         mxSetField(s, (size_t)i, "code", dm_d(fr[i].code));
-        mxSetField(s, (size_t)i, "kind", dm_d(fr[i].kind));
+        mxSetField(s, (size_t)i, "kind", pm_enum_out(&ysp_input_kind, fr[i].kind));
         mxSetField(s, (size_t)i, "choice", dm_d(fr[i].choice + 1));
-        mxSetField(s, (size_t)i, "result", dm_d(fr[i].result));
+        mxSetField(s, (size_t)i, "result", pm_enum_out(&ybd_error_code, fr[i].result));
     }
     return s;
 }
@@ -617,35 +620,14 @@ static mxArray* dm_sim_log(dm_sim* s, int lines) {
 
 /* ---- constants ---------------------------------------------------------------- */
 
+/* The event sets only: an event's kind, type, flags and stamp stay numbers in
+ * a struct array, so they need the numbers to compare with. */
 static mxArray* dm_constants(void) {
-    static const struct { const char* name; double v; } c[] = {
-        { "XID", YBOX_XID }, { "LINE", YBOX_LINE }, { "PHOTO", YBOX_PHOTO }, { "TRIGGERBOX", YBOX_TRIGGERBOX },
-        { "BIOSEMI", YBOX_BIOSEMI }, { "MMBTS", YBOX_MMBTS }, { "LINES", YBOX_LINES }, { "PARALLEL", YBOX_PARALLEL },
-        { "CLOSED", YDEV_CLOSED }, { "OPENING", YDEV_OPENING }, { "RUNNING", YDEV_RUNNING }, { "LOST", YDEV_LOST },
-        { "FAILED", YDEV_FAILED },
-        { "OK", YDEV_OK }, { "ERR_ARG", YDEV_ERR_ARG }, { "ERR_FAMILY", YDEV_ERR_FAMILY },
-        { "ERR_STATE", YDEV_ERR_STATE }, { "ERR_IO", YDEV_ERR_IO }, { "ERR_TIMEOUT", YDEV_ERR_TIMEOUT },
-        { "RULE_PENDING", YDEV_RULE_PENDING },
-        { "OUT_DEVICE_TIMED", YDEV_OUT_DEVICE_TIMED }, { "OUT_FLUSHED", YDEV_OUT_FLUSHED },
-        { "OUT_TRAILING", YDEV_OUT_TRAILING }, { "OUT_FAILED", YDEV_OUT_FAILED }, { "OUT_MARK", YDEV_OUT_MARK },
-        { "OUT_FLIP", YDEV_OUT_FLIP }, { "OUT_REPORTED", YDEV_OUT_REPORTED }, { "OUT_REPLACED", YDEV_OUT_REPLACED },
-        { "OUT_PULSE", YDEV_OUT_PULSE }, { "OUT_RULE", YDEV_OUT_RULE }, { "MAX_ROLES", YDEV_MAX_ROLES },
-        { "KIND_KEYBOARD", YIN_KIND_KEYBOARD }, { "KIND_MOUSE", YIN_KIND_MOUSE }, { "KIND_TOUCH", YIN_KIND_TOUCH },
-        { "KIND_PEN", YIN_KIND_PEN }, { "KIND_GAMEPAD", YIN_KIND_GAMEPAD }, { "KIND_BOX", YIN_KIND_BOX },
-        { "KIND_EYE", YIN_KIND_EYE }, { "KIND_SYNC", YIN_KIND_SYNC }, { "KIND_USER", YIN_KIND_USER },
-        { "NONE", YIN_NONE }, { "PRESS", YIN_PRESS }, { "RELEASE", YIN_RELEASE }, { "SAMPLE", YIN_SAMPLE },
-        { "PROXIMITY", YIN_PROXIMITY },
-        { "REPEAT", YIN_REPEAT }, { "SYNTHETIC", YIN_SYNTHETIC }, { "ERASER", YIN_ERASER },
-        { "UNLISTED", YIN_UNLISTED }, { "DEVTICKS", YIN_DEVTICKS },
-        { "TIER_UNKNOWN", YIN_TIER_UNKNOWN }, { "TIER_1", YIN_TIER_1 }, { "TIER_2", YIN_TIER_2 },
-        { "TIER_3", YIN_TIER_3 }, { "TIER_SIM", YIN_TIER_SIM },
-    };
-    const char* names[64];
-    int n = (int)(sizeof c / sizeof c[0]), i;
-    mxArray* s;
-    for (i = 0; i < n; i++) names[i] = c[i].name;
-    s = mxCreateStructMatrix(1, 1, n, names);
-    for (i = 0; i < n; i++) mxSetFieldByNumber(s, 0, i, dm_d(c[i].v));
+    static const ysp_enum* const sets[] = { &ysp_input_kind, &ysp_input_event_type, &ysp_input_event_flag,
+                                            &ysp_input_tier };
+    mxArray* s = pm_enum_constants(sets, (int)(sizeof sets / sizeof sets[0]));
+    mxAddField(s, "MAX_ROLES");
+    mxSetField(s, 0, "MAX_ROLES", dm_d(YDEV_MAX_ROLES));
     return s;
 }
 
@@ -701,15 +683,6 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         int i;
         plhs[0] = mxCreateCellMatrix(1, (size_t)dm_roles.n);
         for (i = 0; i < dm_roles.n; i++) mxSetCell(plhs[0], (size_t)i, mxCreateString(dm_roles.name[i]));
-        return;
-    }
-    if (strcmp(cmd, "family") == 0) {
-        pm_nargs(nrhs, 2, "[n, name] = ysp_device('family', name_or_number)");
-        {
-            int f = dm_family(prhs[1]);
-            plhs[0] = dm_d(f);
-            if (nlhs > 1) plhs[1] = mxCreateString(ybox_family_name(f));
-        }
         return;
     }
     if (strcmp(cmd, "open") == 0) { cmd_open(nlhs, plhs, nrhs, prhs); return; }
@@ -800,9 +773,7 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
     if (strcmp(cmd, "info") == 0) { plhs[0] = dm_info((dm_dev*)dm_get(prhs[1], DM_DEV, "a device")); return; }
     if (strcmp(cmd, "state") == 0) {
         dm_dev* d = (dm_dev*)dm_get(prhs[1], DM_DEV, "a device");
-        int s = ydev_state(&d->dev);
-        plhs[0] = dm_d(s);
-        if (nlhs > 1) plhs[1] = mxCreateString(ydev_state_name(s));
+        plhs[0] = pm_enum_out(&ybd_state, ydev_state(&d->dev));
         return;
     }
     if (strcmp(cmd, "source") == 0) {

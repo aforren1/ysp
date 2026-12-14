@@ -559,14 +559,50 @@ ahead. A gaze-contingent change at 480 Hz is not possible this way.
 
 ## Bindings
 
-Python `ysp.dpx` (distribution `ysp-dpx` 0.1.2,
+Python `ysp.dpx` (distribution `ysp-dpx` 0.1.3.1,
 [bindings/python/ysp_dpx/](../bindings/python/ysp_dpx/)) and the MEX
 function `ysp_dpx` ([bindings/mex/ysp_dpx.c](../bindings/mex/ysp_dpx.c),
-1.0.0), 2026-12-13. The decisions and their reasons are in
+2.0.0), 2026-12-14. The decisions and their reasons are in
 [bindings.md](bindings.md#vpixx-yspdpx-ysp_dpx). Both compile the fake
 libdpx of `tests/adapt/dpx_fake.h` as a simulated system: a DATAPixx3
 (rev 30, serial DP3-123456) with a PROPixx controller, a PROPixx (rev 60)
 and a TRACKPixx, on the real clock.
+
+### Enums
+
+One table in
+[ysp_dpx_bind.h](../bindings/python/ysp_dpx/ysp_dpx_bind.h) gives the
+names to both bindings
+([bindings.md](bindings.md), "One way: enums").
+
+- Python: each set is a class of `ysp.dpx`. `IntEnum`: `ErrorCode`,
+  `State`, `Why`, `RecordKind`, `Model`, `Cap`, `PixelMode`, `VidMode`,
+  `Seq`, `Config`, `Channel`, `View`. `IntFlag`: `OutFlag`, `Has`,
+  `Feature`, `SubframeFlag`. An argument takes a member of its class
+  only: a name, a bare int or a member of another class gives
+  `TypeError`. A result is the member. `Kind` and `Tier` are
+  `ysp.input`'s classes; `ysp-dpx` depends on `ysp-input`. An `Event`'s
+  fields stay plain ints.
+- MEX: an enum argument is its lower-case name, in any case (`'rgb'`,
+  `'m16'`, `'quad4x'`, `'propixx'`). A number gives `ysp_dpx:arg`. A
+  result is the name (`''` for "not known", for example `video.seq`
+  without a PROPixx). A set of flags is a 1 x n cell of names.
+  `'constants'` has only the sets whose numbers the events carry (`Kind`,
+  `EventType`, `EventFlag`, `Tier`) and `MAX_SUBFRAMES`.
+- Removed in Python 0.1.3.1 and MEX 2.0.0: the flat int constants
+  (`SEQ_QUAD4X`, `ERR_READBACK`, ...), the name functions (`strerror`,
+  `state_name`, `model_name`, `seq_name`, `vid_mode_name`; MEX
+  `'strerror'`, `'seq_name'`), the `*_name` fields, `has_propixx`,
+  `has_trackpixx`, `video()['orient']` (use `rear` and `ceiling`) and a
+  record's `source` and `kind_id` (the kind is one `RecordKind`).
+- `Sim(accept_pixel=, accept_vid=)` and `Sim.accept()` take iterables of
+  `PixelMode` (not `OFF`, which the device always takes) and `VidMode`
+  members, not bit masks. MEX `'sim_accept'` takes cells of names.
+- A config record's `asked` and `got` are a `PixelMode`, `VidMode` or
+  `Seq` for those settings, else the register value.
+- Python refuses a `bool` for an int or seconds argument (`True` was
+  1 s), and an out-of-range int raises `OverflowError` instead of
+  wrapping (`subframes` `w` and `h`, `psync` `line`, `poll` `max`).
 
 ### The calls
 
@@ -582,12 +618,12 @@ Python first, then MEX. Times are seconds, with exact ns beside them.
 | `identity()`, `cap(feat)`, `caps()` | `'identity'`, `'cap'`, `'caps'` | identity, `ydpx_cap()` |
 | `map(device_ns)`, `map_ns(device_ns)` | `[t, t_ns] = ysp_dpx('map', h, device_ns)` | `ydpx_map()`; `None` (NaN, `int64(-1)`) before the fit has a map |
 | `stats()`, `source()`, `records(max)` | `'stats'`, `'source'`, `'records'` | stats, the source entry, the record ring |
-| `state`, `state_name`, `error`, `is_open`, `role`, `key`, `device`, `lib_path`, `simulated` | `'state'`, `'error'`, `'info'` | status |
+| `state`, `error`, `is_open`, `role`, `key`, `device`, `lib_path`, `simulated` | `'state'`, `'error'`, `'info'` | status |
 | `devices(lib)` | `[list, why] = ysp_dpx('devices', lib)` | `ydpx_list()` |
 | `cap(identity, feat)`, `caps(identity)` | `'cap'`, `'caps'` with a struct | the table without a device |
-| `subframes(prog, w, h, period, *, period_ns, rear, ceiling)` | `ysp_dpx('subframes', prog, w, h, period, orient)` | `ydpx_subframes_get()` as plain data |
+| `subframes(prog, w, h, period, *, period_ns, rear, ceiling)` | `ysp_dpx('subframes', prog, w, h, period, rear, ceiling)` | `ydpx_subframes_get()` as plain data |
 | `m16_encode(values, overlay, *, out)`, `m16_decode(rgb)`, `c48_encode(rgb16, *, out)`, `c48_decode(rgb)`, `u16_from_unit(x)` | the same names | the encodings |
-| `now()`, `lib_info()`, `strerror`, `state_name`, `model_name`, `seq_name`, `seq_min_rev`, `vid_mode_name` | `'now'`, `'lib_info'`, `'strerror'`, `'seq_name'`, `'seq_min_rev'`, `'constants'`, `'version'` | the module |
+| `now()`, `lib_info()`, `seq_min_rev(prog)`, `__version__`, `HEADER_VERSION`, `MAX_SUBFRAMES` | `'now'`, `'lib_info'`, `'seq_min_rev'`, `'constants'`, `'version'` | the module |
 | `Sim(*, ppm, write, read, jitter, period, models, firmware, serial, accept_pixel, accept_vid)` | `'sim_reset'` | reset the simulated system |
 | `Sim.din(datum, t)`, `unplug()`, `replug()`, `server`, `frozen`, `accept(pixel, vid)`, `dout()`, `registers()`, `counts()`, `clut()`, `device_ns(t)` | `'sim_din'`, `'sim_unplug'`, `'sim_replug'`, `'sim_server'`, `'sim_frozen'`, `'sim_accept'`, `'sim_dout'`, `'sim_registers'`, `'sim_clut'`, `'sim_device_ns'` | drive and read the simulated system |
 

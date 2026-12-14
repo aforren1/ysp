@@ -4,15 +4,20 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ysp-rigfile"
-version = "0.7.0"  # ysp/rigfile.h v0.7.0; tests/test_rigfile.py checks it against __version__
+version = "0.7.0.1"  # ysp/rigfile.h v0.7.0, binding change 1 (enums as members only, desc() for eye and dpx roles, the stub); tests/test_rigfile.py checks it against __version__
 description = "The rig profile: the device of each role, loopback results, viewing geometry"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT-0"
+# A box role's family is ysp.box.Family, a source's kind and tier ysp.input's
+# (docs/bindings.md, "Shared sets")
+dependencies = ["ysp-input>=0.7.0", "ysp-box>=0.3.1.2"]
 
 # The C extension is declared in setup.py as ysp.rigfile. ysp-device opens a
-# role's device (ysp.device.Device(**profile.desc(role))); this distribution
-# does not need it to read, check and write a profile.
+# role's device (ysp.device.Device(**profile.desc(role))), ysp-eye an eye
+# role's, ysp-dpx a dpx role's; this distribution does not need them to read,
+# check and write a profile, and imports ysp.eye or ysp.dpx at the first eye
+# or dpx role it reads (ImportError naming the distribution without it).
 
 [tool.cibuildwheel]
 # abi3 (Limited API): setup.py forces a cp310-abi3 wheel tag, so one build per
@@ -21,6 +26,10 @@ license = "MIT-0"
 # the later versions it is asked for instead of building again.
 build = "cp310-* cp314-*"
 skip = "*-musllinux_*"
+# ysp-input and ysp-box are this repository's, not on an index yet; the
+# tests' round trips open an eye role with ysp-eye and a dpx role with
+# ysp-dpx, and skip without them
+before-test = "pip install {project}/bindings/python/ysp_input {project}/bindings/python/ysp_box"
 test-requires = ["pytest"]
 test-command = "pytest {package}/tests -q"
 

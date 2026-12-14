@@ -54,6 +54,9 @@ ysp/rt.h and `ysp_mex_util.h`); it needs no device.
 [test_mex_device.m](test_mex_device.m) checks `ysp_device` and
 `ysp_rigfile` together on simulated boards (no hardware) and prints `PASS`
 with the number of checks.
+[test_mex_rigfile.m](test_mex_rigfile.m) checks `ysp_rigfile`'s names and
+opens a role from its `'desc'` in `ysp_device`, `ysp_eye` and `ysp_dpx`
+on their simulated devices (it skips a MEX file that is not built).
 [test_mex_dataset.m](test_mex_dataset.m) does the same for `ysp_dataset`
 (compiles ysp/dataset.h with the ysp/trials.h, ysp/table.h and
 ysp/json.h it includes, and `ysp_mex_util.h`). Its crash check starts a
@@ -564,8 +567,14 @@ for trigger codes. `ysp_rigfile` wraps
 [ysp/rigfile.h](../../include/ysp/rigfile.h): the rig profile, which says
 the device of each role, what the rig's loopbacks measured, and the
 viewing geometry. `ysp_rigfile('desc', p, role)` gives the struct that
-`ysp_device('open', ...)` takes, so the two MEX files stay apart, as the
-headers' Python distributions do. Both compile `ysp/serial.h` and the
+`ysp_device('open', ...)` takes, and for an eye tracker or a VPixx role
+the struct that `ysp_eye('open', ...)` or `ysp_dpx('open', ...)` takes, so
+the MEX files stay apart, as the headers' Python distributions do. Every
+enum is a name, in and out, from the tables the Python bindings read
+(`bindings/share/`; docs/bindings.md, "One way: enums"): a family, a
+check, a source's kind and tier, an eye role's backend and clock, a dpx
+role's model and pixel_mode are the names the MEX function that takes them
+uses. A number is refused with `:arg`. Both compile `ysp/serial.h` and the
 headers under it, and include `ysp_mex_util.h`. `ysp_device.c` also
 includes `../python/ysp_device/ysp_device_bind.h` (the event queue and the
 simulated boards, shared with the Python binding) and, except on macOS,
@@ -581,13 +590,23 @@ box = ysp_device('open', ysp_rigfile('desc', p, 'resp'));
 trig = ysp_device('open', ysp_rigfile('desc', p, 'trig'));
 if ~ysp_device('wait_running', box, 3), error(ysp_device('error', box)); end
 if ~ysp_device('wait_running', trig, 3), error(ysp_device('error', trig)); end
-src = ysp_rigfile('source', p, ysp_device('info', box));   % tier 1 only when checked
+src = ysp_rigfile('source', p, ysp_device('info', box));   % tier 't1' only when checked
 
 ysp_device('pulse', trig, 12, 0.002);         % 12 for 2 ms, then 0
 onset = ysp_device('now');
 ev = ysp_device('wait', box, 2.0);            % struct array, oldest first
 if ~isempty(ev), fprintf('button %d, rt %.4f s\n', ev(1).control, ev(1).t - onset); end
 ysp_device('close', box); ysp_device('close', trig); ysp_rigfile('close', p);
+```
+
+An eye tracker role and a VPixx role open the same way:
+
+```matlab
+eye = ysp_eye('open', ysp_rigfile('desc', p, 'gaze'));   % backend, address, port, role, clock, ...
+io = ysp_dpx('open', ysp_rigfile('desc', p, 'io'));      % role, key, debounce, the DIN wiring
+r = ysp_rigfile('role', p, 'io');
+ysp_dpx('pixel_mode', io, r.dpx.pixel_mode);              % 'rgb', 'gb', ...: ysp_dpx's names
+ysp_dpx('orient', io, r.dpx.rear, r.dpx.ceiling);
 ```
 
 Without a profile, give the desc yourself:
@@ -598,21 +617,30 @@ Without a profile, give the desc yourself:
 
 | Command | Returns | Notes |
 |---|---|---|
-| `'open', desc` | handle | `desc`: `role`, `family` (a name or a number), `key` (required); `device`, `kind`, `baud`, `pulse`, `latched`, `min_hold`, `probe`, `retry`, `silent`, `max_width`, `no_identify`, `no_elevate`, `queue`, `rule`, `sim`. Times in seconds; `probe` and `silent` take `Inf` for none. An unknown field raises `ysp_device:arg`. `device` 0 takes the role's index from the module's role table |
+| `'open', desc` | handle | `desc`: `role`, `family` (a ysp/box.h family name: `'xid'`, `'line'`, `'photo'`, `'triggerbox'`, `'biosemi'`, `'mmbts'`, `'lines'`, `'parallel'`), `key` (required); `device`, `kind` (a ysp/input.h kind name; leave it out for the family's kind; `'keyboard'` is refused), `baud`, `pulse`, `latched`, `min_hold`, `probe`, `retry`, `silent`, `max_width`, `no_identify`, `no_elevate`, `queue`, `rule`, `sim`. Times in seconds; `probe` and `silent` take `Inf` for none. An unknown field raises `ysp_device:arg`. `device` 0 takes the role's index from the module's role table |
 | `'wait_running', h, timeout` | logical | Call it before the first output. `Inf` waits without end (1.0.1). `ysp_device:failed` when the device ends FAILED |
 | `'poll', h [, max]`, `'wait', h, timeout [, max]` | struct array | Events, oldest first: `t` (s), `t_ns` (int64), `device`, `control`, `code`, `mods`, `kind`, `type`, `flags`, `stamp`, `unc` (s), `x`, `y`, `value`, `aux`, `ticks`. A 1x0 struct with these fields when there is none |
 | `'pending', h`, `'clear', h` | double | The events queued; drop them |
-| `'set', h, code`, `'pulse', h, code, width`, `'mark', h, code [, text]` | none | `ysp_device:state` before RUNNING, `:arg` for a code or width the family cannot give, `:family` without outputs, `:io` |
-| `'last_out', h` | struct | `t_before`, `t_after`, `width`, `code`, `seq`, `flags`, `result` |
-| `'stats', h`, `'state', h`, `'source', h`, `'info', h`, `'error', h` | struct, `[state, name]`, struct, struct, string | `info` has `role`, `family` and the rest of the opened desc, for `ysp_rigfile('source', ...)` |
+| `'set', h, code`, `'pulse', h, code, width`, `'mark', h, code [, text]` | none | The error id is the result's name: `ysp_device:state` before RUNNING, `:arg` for a code or width the family cannot give, `:family` without outputs, `:io`, `:timeout` |
+| `'last_out', h` | struct | `t_before`, `t_after`, `width`, `code`, `seq`, `flags` (a cell of names: `'device_timed'`, `'pulse'`, ...), `result` (a name: `'ok'`, `'arg'`, ...) |
+| `'stats', h`, `'state', h`, `'source', h`, `'info', h`, `'error', h` | struct, name, struct, struct, string | The state is a name (`'closed'`, `'opening'`, `'running'`, `'lost'`, `'failed'`), in `stats` too. `source`: `kind` and `tier` are names, `partial` is logical. `info` has `role`, `family` (a name), `kind` (a name) and the rest of the opened desc |
 | `'close', h` | none | `ysp_device:order` while an open rule writes to the device |
-| `'rule_open', out, choices [, opts]` | handle | `choices`: a struct array with `kind` (default 5, a box), `device`, `control`, `code`. `opts`: `width` (s), `max_fires` (`Inf`: no limit; default 1) |
+| `'rule_open', out, choices [, opts]` | handle | `choices`: a struct array with `kind` (a name; default `'box'`), `device`, `control`, `code`. `opts`: `width` (s), `max_fires` (`Inf`: no limit; default 1) |
 | `'rule_arm', r, start [, until]`, `'rule_window', ...`, `'rule_disarm', r` | none | The window `[start, until)` in seconds on `'now'`; `until` defaults to `Inf` |
-| `'rule_info', r`, `'rule_fires', r`, `'rule_close', r` | struct, struct array, none | `choice` is 1-based, `[]` before the first fire |
-| `'sim_open', family [, opts]` | handle | A simulated board for `desc.sim`: `ppm`, `frame`, `tail`, `key`, `identify` |
+| `'rule_info', r`, `'rule_fires', r`, `'rule_close', r` | struct, struct array, none | `choice` is 1-based, `[]` before the first fire. `result` is a name (`'rule_pending'` while the write runs); a fire's `kind` is a name |
+| `'sim_open', family [, opts]` | handle | A simulated board for `desc.sim` (`family` a name): `ppm`, `frame`, `tail`, `key`, `identify` |
 | `'sim_edge', s, t, level [, ch]`, `'sim_press', s, t, duration [, ch]`, `'sim_unplug', s, start, stop` | none | The board's input and faults, at times on `'now'` |
 | `'sim_writes', s`, `'sim_lines', s`, `'sim_key', s`, `'sim_opens', s`, `'sim_close', s` | | What the host wrote; the board's key |
-| `'now'`, `'list'`, `'key_match', p, k`, `'family', f`, `'roles'`, `'constants'`, `'version'` | | `constants` has the families, the states, `ERR_*`, `OUT_*`, `KIND_*`, `PRESS`, `RELEASE`, the flags and `TIER_*` |
+| `'now'`, `'list'`, `'key_match', p, k`, `'roles'`, `'constants'`, `'version'` | | `constants` has the numbers of the event fields' sets, `c.Kind`, `c.EventType`, `c.EventFlag`, `c.Tier` (`ev(1).type == c.EventType.PRESS`), and `MAX_ROLES` |
+
+`ysp_device` 2.0.0 (2026-12-14) takes and gives each enum as its name. A
+number is refused with `ysp_device:arg`. The `family_name` field, the
+second output of `'state'`, `stats.state_name` and the `'family'` command
+are gone. The event fields stay numbers. Until `ysp_rigfile` gives
+`desc.family` as a name, `ysp_device('open', ysp_rigfile('desc', p,
+role))` raises `ysp_device:arg`, and `ysp_rigfile('source', p,
+ysp_device('info', h))` does not read the names; use
+`ysp_rigfile('source', p, role)`.
 
 Close in this order: the input that a rule watches, the rule, then the
 output. `clear ysp_device` and interpreter exit close the rest in that
@@ -627,14 +655,14 @@ and loop.
 | Command | Returns | Notes |
 |---|---|---|
 | `'load' [, name]`, `'load_file', path`, `'parse', text [, dir]`, `'new' [, rig]` | handle | `ysp_rigfile:missing` (no file), `:folder` (no rig folder, or one that another user can write), `:json`, `:format` (the message names the field) |
-| `'info', p` | struct | `rig`, `written`, `dir`, `notes` (cell), `hash`, `ppd`, `view`, `display`, `roles` (a struct array; times in seconds, `[]` for none; 1.2.0: `eye` with `host`, `port`, `serial`, `clock`, `max_width`, `tcp`, and `dpx` with `model`, `din` (`box`, `sync`, `active_low`, or `[]`), `debounce`, `pixel_mode`, `rear`, `ceiling`, each `[]` off its families), `signals` (1.1.0: a struct array of `name`, `adapter`, `units`, `per_count` `[x y]`, `device`, `lo` and `hi` (`[]` for no bounds), `late` (seconds, `[]` for none)) |
-| `'role', p, name`, `'desc', p, role` | struct | `desc` is the struct for `ysp_device('open', ...)`. It raises `:format` for an unbound, `lsl`, eye tracker or `dpx` role (ysp/net.h, ysp/eye.h, ysp/dpx.h open those) |
-| `'source', p, role_or_info` | struct | The tier rule by role name, or for `ysp_device('info', h)` |
+| `'info', p` | struct | `rig`, `written`, `dir`, `notes` (cell), `hash`, `ppd`, `view`, `display` (`calibration_check` a check name), `roles` (a struct array: `name`, `family` (a name), `key`, ...; times in seconds, `[]` for none; `latency` and `bounds` with `check`, a name: `'none'`, `'ok'`, `'missing'`, `'changed'`, `'differs'`, `'not_run'`; 1.2.0: `eye` with `host`, `port`, `serial`, `clock` (`'bracket'` or `'sdk'`), `max_width`, `tcp`, and `dpx` with `model` (ysp_dpx's name, `'viewpixx'`; `''` for any), `din` (`box`, `sync`, `active_low`, or `[]`), `debounce`, `pixel_mode` (`'off'`, `'rgb'`, `'gb'`, `'b'`), `rear`, `ceiling`, each `[]` off its families), `signals` (1.1.0: a struct array of `name`, `adapter`, `units`, `per_count` `[x y]`, `device`, `lo` and `hi` (`[]` for no bounds), `late` (seconds, `[]` for none)) |
+| `'role', p, name`, `'desc', p, role` | struct | `desc` is the struct for `ysp_device('open', ...)` (`family` a name; `pulse` only when the rig fixes it); for an eye role the one for `ysp_eye('open', ...)` (`backend`, `address`, `port`, `role`, `clock`, `neon_tcp`, and `serial` and `max_width` when the rig names them); for a dpx role the one for `ysp_dpx('open', ...)` (`role`, `key`, `debounce`, and `box_bits`, `sync_bits`, `active_low` when the rig names its DIN wiring; the role's `pulse`, `pixel_mode`, `rear` and `ceiling` are for calls after the open). It raises `:format` for an unbound or `lsl` role (ysp/net.h opens that) |
+| `'source', p, role_or_info` | struct | The tier rule by role name, or for `ysp_device('info', h)`: `kind` and `tier` names, `partial` logical |
 | `'text', p`, `'hash', p` | string | The canonical JSON and its SHA-256 |
-| `'bind', p, role, family, key`, `'remove', p, role`, `'set_view', p, dist_mm, width_mm, width_px`, `'clear_view', p` | none, logical | Changes in memory. `family` is a name (a ysp/box.h family, `lsl`, `eyelink`, `pupil_neon`, `pupil_core`, `dpx`) or a number |
+| `'bind', p, role, family, key`, `'remove', p, role`, `'set_view', p, dist_mm, width_mm, width_px`, `'clear_view', p` | none, logical | Changes in memory. `family` is a name (a ysp/box.h family, `lsl`, `eyelink`, `pupil_neon`, `pupil_core`, `dpx`); a number is refused (2.0.0) |
 | `'set_option', p, role, name, value` | none | One option of the role (1.2.0). A char value is JSON text, a bare word a string (`'sdk'`, `'{"16": "blue"}'`); `[]` removes the option; a logical, a real scalar or a scalar struct of those (`struct('box', 255, 'sync', 256, 'active_low', 0)`) is converted. A value the file refuses raises `:format` with the reader's message and changes nothing; no such role `:missing` |
 | `'save', p [, name]`, `'save_file', p, path`, `'close', p` | none | |
-| `'dir'`, `'path' [, name]`, `'check_name', c`, `'version'` | string | |
+| `'dir'`, `'path' [, name]`, `'version'` | string | `'version'` is 2.0.0 (enums as names; `'check_name'`, `family_id` and the `*_name` fields removed) |
 
 Under Octave, `clear` runs the exit hook of a MEX file but keeps the
 library loaded. Since 2026-10-25 `ysp_mex_util.h` hooks again after a
@@ -678,8 +706,9 @@ gives a missing `bool`), and a reader (the header has none; use
 `ysp_eye` wraps [ysp/eye.h](../../include/ysp/eye.h): EyeLink, Pupil Labs
 Neon and Pupil Labs Core trackers, and a mouse emulation, on the ysp_rt
 clock. It includes
-`ysp_mex_util.h` and `../python/ysp_eye/ysp_eye_bind.h` (the event queue,
-the fake's controls and the enum table, shared with the Python binding),
+`ysp_mex_util.h`, `ysp_mex_enum.h` and `../python/ysp_eye/ysp_eye_bind.h`
+(the event queue, the fake's controls and the enum tables, shared with the
+Python binding; the input sets come from `bindings/share/`),
 and compiles the
 fake libeyelink_core from `tests/adapt/eye_fake_eyelink.h`, so `build.m`
 adds `tests/adapt/` to the include path. An EyeLink needs the SR Research
@@ -1428,10 +1457,12 @@ a table is permitted, because the table is built before the thread starts.
 Decode a response box's, a trigger box's or a line board's captured bytes
 into events and clock pairs, without a port or a thread; and get the bytes
 of queries and trigger codes. It compiles `ysp/box.h` and `ysp/input.h`.
+Version 2.0.0 (2026-12-14): a family, an op and a kind are names only, in
+and out ([One way: enums](../../docs/bindings.md#one-way-enums)).
 
 ```matlab
-c = ysp_box('constants');                         % KIND_BOX, PRESS, DEVTICKS, ...
-h = ysp_box('open', 'xid', c.KIND_BOX, 1);        % family, kind, device
+c = ysp_box('constants');                         % c.Kind.BOX, c.EventType.PRESS, c.EventFlag.DEVTICKS, ...
+h = ysp_box('open', 'xid', 'box', 1);             % family, kind, device
 [ev, pairs, info] = ysp_box('decode', h, bytes, t_read);   % bytes: uint8, t_read: s
 [ev, pairs] = ysp_box('decode', 'line', fread(fid, Inf, '*uint8'));  % one shot
 s = ysp_box('stats', h);                          % frames, garbage, pending
@@ -1440,7 +1471,7 @@ ysp_box('reset', h);  ysp_box('close', h);
 b = ysp_box('encode', 'triggerbox', 'set', 12);   % uint8 row: write it to the port
 b = ysp_box('encode', 'xid', 'pulse', 3, 0.002);  % the box ends the pulse
 q = ysp_box('probe', 'line', 7);  i = ysp_box('identify', 'xid');
-f = ysp_box('family', 'mmbts');                   % name, caps, code_max, fixed_pulse, baud, tick, slow_write
+f = ysp_box('family', 'mmbts');                   % name, caps (cell of names), code_max, fixed_pulse, baud, tick, slow_write
 ```
 
 `ev` is a 1 x N struct array (as in `ysp_device` and `ysp_response`). Its fields are those of `yin_event`, in the
@@ -1454,7 +1485,10 @@ no frame), `text` (a cell of identity lines) and `outputs` (columns
 `ticks` and `code`, a line board's `O` reports). A frame split across two
 calls waits in the decoder. A family is a name (`'xid'`, `'line'`,
 `'photo'`, `'triggerbox'`, `'biosemi'`, `'mmbts'`, `'lines'`,
-`'parallel'`) or its number. A negative, NaN or Inf time, a value out of
+`'parallel'`), in any case; a number is refused. The event fields are
+numbers: `'constants'` gives the sets they use (`Kind`, `EventType`,
+`EventFlag`, `Tier`) as structs of numbers, and `UNC_MAX` and
+`SLOW_WRITE`. `'stats'` gives `family` and `kind` as names. A negative, NaN or Inf time, a value out of
 range, a fraction where an integer is needed and bytes that are not uint8
 raise `ysp_box:arg`. [docs/box.md](../../docs/box.md) has the tests.
 
@@ -1706,12 +1740,23 @@ is in [docs/dpx.md](../../docs/dpx.md#bindings).
 h = ysp_dpx('open', struct('role', 'vpixx'));       % finds libdpx; ysp_dpx:dpx with the reason if no device
 ysp_dpx('pulse', h, 12, 0.001);                      % DOUT 15:0 = 12 for 1 ms, timed by the device
 ev = ysp_dpx('wait', h, 1.0);                        % RESPONSEPixx buttons: struct array, t in s
-ysp_dpx('seq_set', h, 'QUAD4X');                     % the PROPixx at 480 Hz
+ysp_dpx('seq_set', h, 'quad4x');                     % the PROPixx at 480 Hz
 v = ysp_dpx('video', h);
-sf = ysp_dpx('subframes', 'QUAD4X', v.w, v.h, v.period_ns);   % int64: exact ns
-rgb = ysp_dpx('m16_encode', uint16(img));            % h x w x 3 uint8 for VID_M16
+sf = ysp_dpx('subframes', 'quad4x', v.w, v.h, v.period_ns);   % int64: exact ns
+rgb = ysp_dpx('m16_encode', uint16(img));            % h x w x 3 uint8 for video mode 'm16'
 ysp_dpx('close', h);
 ```
+
+Since 2.0.0, an enum is its name only, in and out: `'pixel_mode'` takes
+`'off'`, `'rgb'`, `'gb'` or `'b'`, `'vid_mode'` a video mode name,
+`'seq_set'` and `'subframes'` a program name, `'cap'` a feature name, in
+any case. A number gives `ysp_dpx:arg`, and the message lists the names.
+A result is the name (`''` for "not known"); a set of flags is a cell of
+names. `'constants'` has only `Kind`, `EventType`, `EventFlag` and `Tier`
+(the numbers in an event's fields) and `MAX_SUBFRAMES`. `'strerror'`,
+`'seq_name'`, the `*_name` fields and `video.orient` are gone.
+`'subframes'` takes `rear` and `ceiling` (true or false) in place of an
+orient bit mask.
 
 Without a device: `ysp_dpx('sim_reset')`, then `struct('role', 'r', 'lib',
 '@sim')`. One handle can be open on the real libdpx and one on the

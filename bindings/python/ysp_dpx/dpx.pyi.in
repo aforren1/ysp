@@ -1,0 +1,355 @@
+# The typed surface of ysp.dpx: the source of ysp-stubs/dpx.pyi.
+#
+# tools/gen_stubs.py writes ysp-stubs/dpx.pyi from this file and the built
+# module: it puts the enum classes and the constants at "# @generated"
+# (their members and values from the module, so from ysp_dpx_bind.h's
+# table), expands the structseq class below into a typed tuple with its
+# fields in the module's order, copies the module's docstrings in, and
+# fails when a public name is in one and not in the other. This file has
+# only what the module cannot tell: the types. docs/bindings.md, "Type
+# stubs".
+import enum
+from collections.abc import Iterable, Mapping, Sequence
+from typing import Any, Final, Literal, TypedDict, final
+
+from _typeshed import structseq
+
+import ysp.input
+
+# @generated
+
+class Event(structseq):
+    t: float
+    t_ns: int
+    device: int
+    control: int
+    code: int
+    mods: int
+    kind: int
+    type: int
+    flags: int
+    stamp: int
+    unc: float
+    x: float
+    y: float
+    value: float
+    aux: float
+    ticks: int
+
+class Error(Exception): ...
+class Closed(Error): ...
+
+class _Identity(TypedDict):
+    model: Model | None
+    devsel: int
+    part: int
+    firmware: int
+    ram_bytes: int
+    ppx_firmware: int
+    has: Has
+    serial: str
+
+class _Video(TypedDict):
+    period: float
+    period_ns: int
+    w: int
+    h: int
+    vtotal: int
+    mode: VidMode
+    seq: Seq | None
+    rear: bool
+    ceiling: bool
+
+class _Fit(TypedDict):
+    ready: bool
+    t0: float
+    ticks0: int
+    ns_per_tick: float
+    ppm: float
+    spread: float
+    width: float
+    span: float
+    points: int
+    pairs: int
+    rejected: int
+    pending: int
+    epoch: int
+    slope: bool
+
+class _RoundTrips(TypedDict):
+    count: int
+    total: float
+    max: float
+
+class _RtKinds(TypedDict):
+    update: _RoundTrips
+    write: _RoundTrips
+    vsync: _RoundTrips
+    read: _RoundTrips
+    ram: _RoundTrips
+    other: _RoundTrips
+
+class _Stats(TypedDict):
+    state: State
+    opens: int
+    polls: int
+    events: int
+    queued: int
+    clamped: int
+    outs: int
+    outs_failed: int
+    marks: int
+    marks_lost: int
+    din_records: int
+    din_torn: int
+    last_device_ns: int
+    last_poll: float
+    last_poll_ns: int
+    poll_max: float
+    reader_cpu: float
+    rt: _RtKinds
+    update_hist: list[int]
+    fit: _Fit
+    queue_capacity: int
+    queue_events: int
+    queue_dropped: int
+    queue_max_used: int
+
+class _Source(TypedDict):
+    kind: ysp.input.Kind
+    tier: ysp.input.Tier
+    partial: bool
+    device: int
+    lo: float
+    hi: float
+    lo_ns: int
+    hi_ns: int
+    note: str
+
+class _LibInfo(TypedDict):
+    loaded: bool
+    path: str
+    shared: bool
+    missing: Feature
+    open: bool
+    sim_open: bool
+
+class _Subframe(TypedDict):
+    index: int
+    x: int
+    y: int
+    w: int
+    h: int
+    channel: Channel
+    view: View
+    onset: float | None
+    onset_ns: int | None
+    dur: float | None
+    dur_ns: int | None
+
+class _Subframes(TypedDict):
+    prog: Seq
+    n: int
+    in_w: int
+    in_h: int
+    period: float
+    period_ns: int
+    latency: float
+    latency_ns: int
+    flags: SubframeFlag
+    subframes: list[_Subframe]
+
+class _DoutEdge(TypedDict):
+    device_ns: int
+    t: float
+    t_ns: int
+    value: int
+    scheduled: bool
+
+class _Registers(TypedDict):
+    dout: int
+    din: int
+    pixel: int
+    psync_line: int
+    psync_single: bool
+    psync_blank: bool
+    vid: VidMode
+    seq: Seq
+    rear: bool
+    ceiling: bool
+    din_log: bool
+    din_dir: int
+    din_out: int
+    debounce: bool
+    open: int
+    present: bool
+    server: bool
+    din_base: int
+    din_bytes: int
+    frozen: bool
+    not_ready: bool
+    busy: bool
+    clut_writes: int
+
+class _Counts(TypedDict):
+    update: int
+    write: int
+    vsync: int
+    read: int
+    ram: int
+    open: int
+    clut: int
+    opens: int
+    closes: int
+    calls: int
+    select_errors: int
+    serial_oob: int
+    overlaps: int
+
+# A record's fields after kind, t, t_ns, seq and aux depend on its kind
+# (docs/dpx.md, "Python binding"); kind is None for a kind this build does
+# not know.
+_Record = dict[str, Any]
+
+# An identity for cap() and caps(): model is required; firmware,
+# ppx_firmware (ints) and has (a Has) are optional.
+_IdentityIn = Mapping[str, Any]
+
+_Buffer = bytes | bytearray | memoryview | Sequence[int] | Sequence[Sequence[int]]
+
+@final
+class Sim:
+    def __init__(
+        self,
+        *,
+        ppm: float = 0.0,
+        write: float | None = 0.0,
+        read: float | None = 0.0,
+        jitter: float | None = 0.0,
+        period: float | None = None,
+        models: Iterable[Model] | None = None,
+        firmware: Mapping[Model, int] | None = None,
+        serial: str | None = None,
+        accept_pixel: Iterable[PixelMode] | None = None,
+        accept_vid: Iterable[VidMode] | None = None,
+    ) -> None: ...
+    def din(self, datum: int, t: float | None = None) -> None: ...
+    def unplug(self) -> None: ...
+    def replug(self) -> None: ...
+    def accept(self, pixel: Iterable[PixelMode] | None = None, vid: Iterable[VidMode] | None = None) -> None: ...
+    def dout(self) -> list[_DoutEdge]: ...
+    def registers(self) -> _Registers: ...
+    def counts(self) -> _Counts: ...
+    def clut(self) -> list[int]: ...
+    def device_ns(self, t: float | None = None, /) -> int: ...
+    @property
+    def present(self) -> bool: ...
+    @property
+    def server(self) -> bool: ...
+    @server.setter
+    def server(self, value: bool) -> None: ...
+    @property
+    def frozen(self) -> bool: ...
+    @frozen.setter
+    def frozen(self, value: bool) -> None: ...
+
+@final
+class Dpx:
+    def __init__(
+        self,
+        role: str,
+        *,
+        key: str = "dpx:",
+        device: int = 1,
+        lib: str | Sim | None = None,
+        box_bits: int | None = None,
+        sync_bits: int | None = None,
+        active_low: int | None = None,
+        debounce: bool = False,
+        no_din: bool = False,
+        poll: float | None = None,
+        retry: float | None = None,
+        stall: float | None = None,
+        din_base: int | None = None,
+        din_bytes: int | None = None,
+        dout_base: int | None = None,
+        no_elevate: bool = False,
+        queue: int = 1024,
+        records: int = 4096,
+    ) -> None: ...
+    def close(self) -> None: ...
+    def __enter__(self) -> Dpx: ...
+    def __exit__(self, *exc: object) -> Literal[False]: ...
+    def poll(self, max: int = 0) -> list[Event]: ...
+    def wait(self, timeout: float, max: int = 0) -> list[Event]: ...
+    def clear(self) -> int: ...
+    def set(self, value: int, mask: int = 0xFFFFFF) -> None: ...
+    def pulse(self, code: int, width: float) -> None: ...
+    def vsync(self, code: int, width: float = 0, deadline: float | None = None) -> None: ...
+    def pixel_mode(self, mode: PixelMode, /) -> None: ...
+    def psync(self, line: int, *, single_line: bool = False, blank_line: bool = False) -> None: ...
+    def din_drive(self, dir: int, value: int) -> None: ...
+    def vid_mode(self, mode: VidMode, /) -> None: ...
+    def vid_clut(self, clut: _Buffer, /) -> None: ...
+    def seq_set(self, prog: Seq, /) -> None: ...
+    def seq_get(self) -> Seq: ...
+    def orient(self, rear: bool = False, ceiling: bool = False) -> None: ...
+    def video(self) -> _Video: ...
+    def identity(self) -> _Identity: ...
+    def cap(self, feature: Feature, /) -> tuple[Cap, str]: ...
+    def caps(self) -> dict[Feature, tuple[Cap, str]]: ...
+    def map(self, device_ns: int, /) -> float | None: ...
+    def map_ns(self, device_ns: int, /) -> int | None: ...
+    def stats(self) -> _Stats: ...
+    def source(self) -> _Source: ...
+    def records(self, max: int = 0) -> list[_Record]: ...
+    @property
+    def role(self) -> str: ...
+    @property
+    def key(self) -> str: ...
+    @property
+    def device(self) -> int: ...
+    @property
+    def lib_path(self) -> str: ...
+    @property
+    def simulated(self) -> bool: ...
+    @property
+    def box_bits(self) -> int: ...
+    @property
+    def sync_bits(self) -> int: ...
+    @property
+    def active_low(self) -> int: ...
+    @property
+    def poll_period(self) -> float: ...
+    @property
+    def state(self) -> State: ...
+    @property
+    def is_open(self) -> bool: ...
+    @property
+    def error(self) -> str: ...
+    @property
+    def pending(self) -> int: ...
+
+__version__: str
+
+def now() -> float: ...
+def devices(lib: str | Sim | None = None) -> list[_Identity]: ...
+def lib_info() -> _LibInfo: ...
+def cap(identity: _IdentityIn, feature: Feature, /) -> tuple[Cap, str]: ...
+def caps(identity: _IdentityIn, /) -> dict[Feature, tuple[Cap, str]]: ...
+def subframes(
+    prog: Seq,
+    w: int,
+    h: int,
+    period: float | None = None,
+    *,
+    period_ns: int | None = None,
+    rear: bool = False,
+    ceiling: bool = False,
+) -> _Subframes: ...
+def m16_encode(values: Any, overlay: Any = None, *, out: bytearray | None = None) -> memoryview: ...
+def m16_decode(rgb: Any, /) -> tuple[memoryview, memoryview]: ...
+def c48_encode(rgb16: Any, *, out: bytearray | None = None) -> memoryview: ...
+def c48_decode(rgb: Any, /) -> memoryview: ...
+def u16_from_unit(x: float, /) -> int: ...
+def seq_min_rev(prog: Seq, /) -> int: ...

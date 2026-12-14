@@ -15,6 +15,14 @@
  *     taken out: its own clock at a stated rate, syncs every 100 ms, answers
  *     to identity and timer queries, edges the caller schedules, a USB
  *     delivery delay, and a log of what the host wrote.
+ *   - ybd_state, ybd_error_code, ybd_out_flag: this module's closed sets,
+ *     as lower-case names and C values (bindings/share/ysp_enum.h). Python
+ *     makes its State, ErrorCode and OutFlag classes from them and MEX takes
+ *     and gives the names, so the two cannot spell a value differently. The
+ *     family is ysp/box.h's set and the kind and tier ysp/input.h's
+ *     (bindings/share/ysp_box_enums.h, ysp_input_enums.h): ysp.device
+ *     imports those classes from ysp.box and ysp.input (docs/bindings.md,
+ *     "Shared sets"). Include bindings/share/ on the include path.
  */
 #ifndef YSP_DEVICE_BIND_H
 #define YSP_DEVICE_BIND_H
@@ -34,6 +42,10 @@
     #include <pthread.h>
     #include <time.h>
 #endif
+
+#include "ysp_enum.h"
+#include "ysp_input_enums.h"
+#include "ysp_box_enums.h"
 
 #if defined(__GNUC__) || defined(__clang__)
 #define YBD_FN static __attribute__((unused))
@@ -582,5 +594,27 @@ YBD_FN uint64_t ybd_sim_ticks_at(ybd_sim* s, int64_t t) {
     ybd_unlock(&s->lock);
     return u;
 }
+
+/* ---- enums ------------------------------------------------------------------- */
+
+static const ysp_enum_member ybd_m_state[] = { { "closed", YDEV_CLOSED }, { "opening", YDEV_OPENING },
+                                               { "running", YDEV_RUNNING }, { "lost", YDEV_LOST },
+                                               { "failed", YDEV_FAILED } };
+/* the names are the MEX error ids' last part too (ysp_device:state) */
+static const ysp_enum_member ybd_m_error[] = { { "ok", YDEV_OK }, { "arg", YDEV_ERR_ARG }, { "family", YDEV_ERR_FAMILY },
+                                               { "state", YDEV_ERR_STATE }, { "io", YDEV_ERR_IO },
+                                               { "timeout", YDEV_ERR_TIMEOUT }, { "rule_pending", YDEV_RULE_PENDING } };
+static const ysp_enum_member ybd_m_out[] = { { "device_timed", YDEV_OUT_DEVICE_TIMED }, { "flushed", YDEV_OUT_FLUSHED },
+                                             { "trailing", YDEV_OUT_TRAILING }, { "failed", YDEV_OUT_FAILED },
+                                             { "mark", YDEV_OUT_MARK }, { "flip", YDEV_OUT_FLIP },
+                                             { "reported", YDEV_OUT_REPORTED }, { "replaced", YDEV_OUT_REPLACED },
+                                             { "pulse", YDEV_OUT_PULSE }, { "rule", YDEV_OUT_RULE } };
+
+static const ysp_enum ybd_state = YSP_ENUM_DEF("ysp.device", "State", 0, ybd_m_state, "A device's state (ydev_state()).");
+static const ysp_enum ybd_error_code =
+    YSP_ENUM_DEF("ysp.device", "ErrorCode", 0, ybd_m_error,
+                 "A result: Error.args[1], last_out()['result'], a rule's result (RULE_PENDING: the write runs).");
+static const ysp_enum ybd_out_flag =
+    YSP_ENUM_DEF("ysp.device", "OutFlag", YSP_ENUM_FLAG, ybd_m_out, "An output's flags (last_out()['flags']).");
 
 #endif /* YSP_DEVICE_BIND_H */

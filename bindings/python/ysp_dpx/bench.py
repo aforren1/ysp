@@ -95,4 +95,4 @@ with dpx.Dpx("bench", lib=sim) as d:
     show("pulse() on the sim (0 s round trip)", timed(lambda: d.pulse(1, 0.0001), 2000), 1e6, "us")
     show("set() on the sim", timed(lambda: d.set(1), 2000), 1e6, "us")
     show("stats()", timed(d.stats, 2000), 1e6, "us")
-    show("subframes('QUAD12X')", timed(lambda: dpx.subframes("QUAD12X", W, H, period_ns=8333333), 2000), 1e6, "us")
+    show("subframes('QUAD12X')", timed(lambda: dpx.subframes(dpx.Seq.QUAD12X, W, H, period_ns=8333333), 2000), 1e6, "us")

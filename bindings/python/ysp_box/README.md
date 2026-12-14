@@ -9,7 +9,10 @@ queries, and output codes for trigger lines.
 
 The extension uses the **Limited API / stable ABI**
 (`Py_LIMITED_API = 0x030A0000`), so one `ysp/box.abi3.so` works on
-CPython 3.10 and later. It has no run-time dependencies.
+CPython 3.10 and later. It needs `ysp-input`, which owns the input sets
+(`Kind`, `EventType`, `EventFlag`, `Tier`) that ysp/box.h shares with the
+other input headers. Its version is the header's, with a fourth number for
+a binding change on the same header (0.3.1.2).
 
 The distribution is `ysp-box` and the module is `ysp.box`. `ysp` is a
 [PEP 420](https://peps.python.org/pep-0420/) implicit namespace package (no
@@ -27,12 +30,34 @@ uv pip install .                    # build and install an abi3 wheel
 In a development tree, setup.py finds `ysp/box.h` in the repository's
 `include/` directory. An isolated build (an sdist or a cibuildwheel run)
 sees only this directory. Copy the header and the `ysp/input.h` it
-includes into `include/ysp/` next to `setup.py` first:
+includes into `include/ysp/`, and the enum tables of `bindings/share/` into
+`include/share/`, next to `setup.py` first (see `MANIFEST.in`):
 
 ```sh
-mkdir -p include/ysp && cp ../../../include/ysp/box.h ../../../include/ysp/input.h include/ysp/
+mkdir -p include/ysp include/share && cp ../../../include/ysp/box.h ../../../include/ysp/input.h include/ysp/
+cp ../../../bindings/share/ysp_enum*.h ../../../bindings/share/ysp_box_enums.h ../../../bindings/share/ysp_input_enums.h include/share/
 uv build --sdist
 ```
+
+The wheel carries the type stub `ysp-stubs/box.pyi` (docs/bindings.md,
+"Type stubs").
+
+## Enums
+
+Each set is one `enum.IntEnum` or `enum.IntFlag` class, and each argument
+takes a member of that class only: a string, a bare int or a member of
+another class raises `TypeError` (docs/bindings.md, "One way: enums").
+
+| Class | Members |
+|---|---|
+| `Family` | `XID`, `LINE`, `PHOTO`, `TRIGGERBOX`, `BIOSEMI`, `MMBTS`, `LINES`, `PARALLEL` |
+| `Op` | `SET`, `PULSE`, `WIDTH`, `CLOSE` |
+| `Cap` (flag) | `IN`, `OUT`, `LINES`, `PULSE`, `FIXED`, `IDENT` |
+
+This module owns `Family`, `Op` and `Cap`; `ysp.device` and `ysp.rigfile`
+take and return these classes. `kind` is a `ysp.input.Kind`. The event's
+fields stay plain ints for speed: compare them with `ysp.input` members
+(`e.type == ysp.input.EventType.PRESS`).
 
 ## How to decode a capture
 
@@ -41,8 +66,9 @@ split across two reads is kept until its rest comes.
 
 ```python
 import ysp.box as box
+import ysp.input as yin
 
-d = box.Decoder("xid", kind=box.KIND_BOX, device=1)
+d = box.Decoder(box.Family.XID, kind=yin.Kind.BOX, device=1)
 for t, chunk in capture:            # read time (s), the bytes of that read
     r = d.decode(chunk, t)
     for e in r.events:              # Event(t, t_ns, ..., ticks)
@@ -51,7 +77,7 @@ for t, chunk in capture:            # read time (s), the bytes of that read
 ```
 
 A capture with no read times decodes in one call:
-`box.decode("line", open("board.bin", "rb").read())`. Every event then has
+`box.decode(box.Family.LINE, open("board.bin", "rb").read())`. Every event then has
 `t` 0, and `ticks` and the pairs carry the device's times.
 
 `decode()` returns `Decoded(events, pairs, outputs, text, garbage)`:
@@ -74,13 +100,14 @@ since init or `reset()` and the bytes held for the next call.
 serial library:
 
 ```python
-port.write(box.encode("triggerbox", "set", 12))
-port.write(box.encode("triggerbox", "set", 0))
-port.write(box.encode("xid", "pulse", 3, 0.002))    # the box ends the pulse
-port.write(box.encode("triggerbox", "close"))       # before closing: 0xFF
+F, Op = box.Family, box.Op
+port.write(box.encode(F.TRIGGERBOX, Op.SET, 12))
+port.write(box.encode(F.TRIGGERBOX, Op.SET, 0))
+port.write(box.encode(F.XID, Op.PULSE, 3, 0.002))   # the box ends the pulse
+port.write(box.encode(F.TRIGGERBOX, Op.CLOSE))      # before closing: 0xFF
 ```
 
-For an XID box, write each byte 1 ms apart (`slow_write("xid")`,
+For an XID box, write each byte 1 ms apart (`slow_write(Family.XID)`,
 `SLOW_WRITE`) for queries, as pyxid2 does.
 
 ## The event
@@ -93,7 +120,7 @@ For an XID box, write each byte 1 ms apart (`slow_write("xid")`,
 | `t` | seconds on the ysp_rt clock; here the read time given to `decode()` |
 | `t_ns` | `t` as an int of ns, exact |
 | `device`, `control`, `code`, `mods` | the instance, the button or channel, the XID port, keyboard modifiers |
-| `kind`, `type`, `flags`, `stamp` | `KIND_*`; `PRESS`, `RELEASE`, `SAMPLE`, `PROXIMITY`; `DEVTICKS` and the other flag bits; `TIER_*` |
+| `kind`, `type`, `flags`, `stamp` | ints: `ysp.input.Kind`; `ysp.input.EventType` (`PRESS`, `RELEASE`, `SAMPLE`, `PROXIMITY`); `ysp.input.EventFlag` bits (`DEVTICKS` and others); `ysp.input.Tier` |
 | `unc` | the event's own uncertainty in seconds; 0 here |
 | `x`, `y`, `value`, `aux` | floats; `value` is 1 for a press, 0 for a release, the value of a sample |
 | `ticks` | with `DEVTICKS`: the low 32 bits of the device's clock |
@@ -114,12 +141,12 @@ photodiode frame).
 
 | Name | What it is |
 |---|---|
-| `Decoder(family, kind=KIND_BOX, device=0)` | `ybox_init()`. `family` is a name (`"xid"`, `"line"`, `"photo"`, `"triggerbox"`, `"biosemi"`, `"mmbts"`, `"lines"`, `"parallel"`, any case) or a family constant. `kind` and `device` go into every event. |
+| `Decoder(family, kind=ysp.input.Kind.BOX, device=0)` | `ybox_init()`. `family` is a `Family` member, `kind` a `ysp.input.Kind` member; `kind` and `device` go into every event. `Decoder.family` and `Decoder.kind` give the members back. |
 | `Decoder.decode(data, t=0.0)` | `ybox_decode()` on every byte of `data` (bytes, bytearray, memoryview or a sequence of ints 0 to 255) read at time `t`. |
 | `Decoder.reset()` | `ybox_init()` again. |
 | `decode(family, data, t=0.0, kind=, device=)` | a new `Decoder` and one `decode()`. |
-| `encode(family, op, code=0, width=0.0)` | `ybox_encode()`. `op` is `"set"`, `"pulse"`, `"width"`, `"close"` or `OP_*`. `b""` when the family has no bytes for the op. |
+| `encode(family, op, code=0, width=0.0)` | `ybox_encode()`. `op` is an `Op` member. `b""` when the family has no bytes for the op. |
 | `probe(family, seq=1)`, `identify(family)` | the bytes of a timer query and of an identity query; `b""` when the family has none (and for a line probe with `seq` 0). |
-| `caps`, `code_max`, `fixed_pulse`, `default_baud`, `tick`, `slow_write`, `family_name` | the header's facts about a family. |
-| constants | the families (`XID` ... `PARALLEL`), `CAP_*`, `OP_*`, and from ysp/input.h `KIND_*`, `PRESS`, `RELEASE`, `SAMPLE`, `PROXIMITY`, `REPEAT`, `SYNTHETIC`, `ERASER`, `UNLISTED`, `DEVTICKS`, `TIER_*`, `UNC_MAX` |
+| `caps`, `code_max`, `fixed_pulse`, `default_baud`, `tick`, `slow_write` | the header's facts about a family; `caps()` gives a `Cap`. The family's name is `Family.XID.name`. |
+| `version()`, `UNC_MAX`, `SLOW_WRITE` | the header's version string; the largest uncertainty a stamp holds and the XID byte spacing, in seconds |
 | `Error`, `ArgumentError` | `ArgumentError` is also a `ValueError`. A wrong type raises `TypeError`. |

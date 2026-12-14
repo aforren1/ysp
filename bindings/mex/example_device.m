@@ -26,13 +26,13 @@ function example_device(mode)
         box_desc = ysp_rigfile('desc', p, 'resp');
     end
     if ~ysp_device('wait_running', trig, 3), error('trig: %s', ysp_device('error', trig)); end
-    rule = ysp_device('rule_open', trig, struct('kind', {5, 5}, 'control', {1, 2}, 'code', {101, 102}));
+    rule = ysp_device('rule_open', trig, struct('kind', {'box', 'box'}, 'control', {1, 2}, 'code', {101, 102}));
     box_desc.rule = rule;
     box = ysp_device('open', box_desc);
     if ~ysp_device('wait_running', box, 3), error('resp: %s', ysp_device('error', box)); end
     if ~simulated
         src = ysp_rigfile('source', p, ysp_device('info', box));
-        fprintf('resp: tier %d (%s)\n', src.tier, src.note);
+        fprintf('resp: tier %s (%s)\n', src.tier, src.note);
     end
 
     for trial = 1:3

@@ -8,11 +8,17 @@
  * 3.10+): the Decoder is a heap type made with PyType_FromSpec, and an event
  * is a structseq made with PyStructSequence_NewType.
  *
- *     import ysp.box as box
- *     d = box.Decoder("line", kind=box.KIND_BOX)
+ *     import ysp.box as box, ysp.input as yin
+ *     d = box.Decoder(box.Family.LINE, kind=yin.Kind.BOX)
  *     for t, chunk in capture:              # t: the read time, seconds
  *         r = d.decode(chunk, t)            # Decoded(events, pairs, outputs, text, garbage)
- *     box.encode("triggerbox", "set", 12)   # b'\x0c'
+ *     box.encode(box.Family.TRIGGERBOX, box.Op.SET, 12)   # b'\x0c'
+ *
+ * ENUMS: an argument takes the member only (docs/bindings.md, "One way:
+ * enums"). Family, Op and Cap are this module's (bindings/share/
+ * ysp_box_enums.h; ysp.device and ysp.rigfile import Family from here). Kind
+ * is ysp.input's: this module imports it, so ysp-box depends on ysp-input.
+ * An Event's fields stay plain ints.
  *
  * TIMES: seconds (double), as every binding (docs/bindings.md). A read time
  * converts once, to the nearest ns, and an Event carries the exact ns
@@ -30,6 +36,9 @@
 
 #define YSP_BOX_IMPLEMENTATION
 #include "ysp/box.h"
+#include "ysp_enum_py.h"
+#include "ysp_input_enums.h"
+#include "ysp_box_enums.h"
 
 #include <math.h>
 #include <string.h>
@@ -37,7 +46,7 @@
 /* The distribution's version is the header's; a change to this binding
  * alone adds a fourth number. tests/test_box.py checks it against
  * pyproject.toml. */
-#define BOX_VERSION YBOX_VERSION_STRING ".1"   /* .1: the CPython 3.10 floor (2026-10-27) */
+#define BOX_VERSION YBOX_VERSION_STRING ".2"   /* .2: enums as members only, the stub (2026-12-14); .1: the CPython 3.10 floor */
 
 /* Entries the decoder fills per ybox_decode() call. The header needs 1;
  * more means fewer calls per chunk. 64 events are 3 KB in the object. */
@@ -78,74 +87,17 @@ static int box_s_to_ns(PyObject* o, const char* what, int64_t* out) {
     return 0;
 }
 
-/* --- names ------------------------------------------------------------------ */
+/* --- enums ------------------------------------------------------------------- */
 
-static int box_ieq(const char* a, const char* b) {
-    for (; *a && *b; a++, b++) {
-        char x = *a >= 'A' && *a <= 'Z' ? (char)(*a + 32) : *a, y = *b >= 'A' && *b <= 'Z' ? (char)(*b + 32) : *b;
-        if (x != y) return 0;
-    }
-    return *a == *b;
-}
+enum { BX_FAMILY, BX_OP, BX_CAP, BX_KIND, BX_N_ENUMS };
+static const ysp_enum* const bx_sets[BX_N_ENUMS] = { &ysp_box_family, &ysp_box_op, &ysp_box_cap, &ysp_input_kind };
+static ysp_penum bx_enum[BX_N_ENUMS];
 
-/* A str's UTF-8 into buf (PyUnicode_AsUTF8 is Limited API only from 3.10).
- * A name longer than buf cannot match, so it is cut, not refused. */
-static int box_utf8(PyObject* o, char* buf, size_t cap) {
-    PyObject* b = PyUnicode_AsUTF8String(o);
-    if (!b) return -1;
-    PyOS_snprintf(buf, cap, "%s", PyBytes_AsString(b));
-    Py_DECREF(b);
-    return 0;
-}
-
-/* A family: its name (ybox_family_name(), any case) or its value. An
- * unknown family is refused here, so no call below sees one. */
+/* A family: a Family member. The class holds only the header's families,
+ * so no call below sees another value. */
 static int box_family(PyObject* o) {
-    if (PyLong_Check(o)) {
-        long v = PyLong_AsLong(o);
-        if (v == -1 && PyErr_Occurred()) {
-            if (!PyErr_ExceptionMatches(PyExc_OverflowError)) return -1;
-            PyErr_Clear();
-        } else if (v >= YBOX_XID && v <= YBOX_FAMILY_LAST) {
-            return (int)v;
-        }
-    } else if (PyUnicode_Check(o)) {
-        char s[32];
-        int f;
-        if (box_utf8(o, s, sizeof s) < 0) return -1;
-        for (f = YBOX_XID; f <= YBOX_FAMILY_LAST; f++)
-            if (box_ieq(s, ybox_family_name(f))) return f;
-    } else {
-        PyErr_SetString(PyExc_TypeError, "family: a name (\"xid\", \"line\", ...) or a family constant");
-        return -1;
-    }
-    PyErr_SetString(BoxArgumentError, "family: not one of xid, line, photo, triggerbox, biosemi, mmbts, lines, parallel");
-    return -1;
-}
-
-static const char* const box_op_names[] = { NULL, "set", "pulse", "width", "close" };
-
-static int box_op(PyObject* o) {
-    if (PyLong_Check(o)) {
-        long v = PyLong_AsLong(o);
-        if (v == -1 && PyErr_Occurred()) {
-            if (!PyErr_ExceptionMatches(PyExc_OverflowError)) return -1;
-            PyErr_Clear();
-        } else if (v >= YBOX_OP_SET && v <= YBOX_OP_CLOSE) {
-            return (int)v;
-        }
-    } else if (PyUnicode_Check(o)) {
-        char s[16];
-        int i;
-        if (box_utf8(o, s, sizeof s) < 0) return -1;
-        for (i = YBOX_OP_SET; i <= YBOX_OP_CLOSE; i++)
-            if (box_ieq(s, box_op_names[i])) return i;
-    } else {
-        PyErr_SetString(PyExc_TypeError, "op: \"set\", \"pulse\", \"width\", \"close\" or an OP_* constant");
-        return -1;
-    }
-    PyErr_SetString(BoxArgumentError, "op: not one of set, pulse, width, close");
-    return -1;
+    int f;
+    return ysp_penum_arg(&bx_enum[BX_FAMILY], o, "family", &f) < 0 ? -1 : f;
 }
 
 /* An unsigned integer in [0, max]; a bool or a float is refused, since a
@@ -180,10 +132,10 @@ static PyStructSequence_Field box_event_fields[] = {
     { "control", "the button, key or channel" },
     { "code", "XID: the port; else yours" },
     { "mods", "keyboard modifiers" },
-    { "kind", "KIND_*" },
-    { "type", "PRESS, RELEASE, SAMPLE, PROXIMITY" },
-    { "flags", "REPEAT, SYNTHETIC, ERASER, UNLISTED, DEVTICKS bits" },
-    { "stamp", "the stamp's tier (TIER_*); 0 = the source table's" },
+    { "kind", "a ysp.input.Kind value (a plain int)" },
+    { "type", "a ysp.input.EventType value: PRESS, RELEASE, SAMPLE, PROXIMITY (a plain int)" },
+    { "flags", "ysp.input.EventFlag bits: DEVTICKS, ... (a plain int)" },
+    { "stamp", "the stamp's tier, a ysp.input.Tier value; 0 = the source table's (a plain int)" },
     { "unc", "the event's own uncertainty, seconds; 0 = the source's" },
     { "x", "position x" },
     { "y", "position y" },
@@ -239,7 +191,7 @@ typedef struct {
     ybox_pair pair[BOX_CAP];
 } DecObject;
 
-static int dec_setup(DecObject* o, int family, unsigned long long kind, unsigned long long device) {
+static int dec_setup(DecObject* o, int family, int kind, unsigned long long device) {
     if (ybox_init(&o->d, family, (uint8_t)kind, (uint32_t)device) < 0) {
         PyErr_SetString(BoxArgumentError, ybox_strerror(YBOX_ERR_ARG));
         return -1;
@@ -256,12 +208,12 @@ static int dec_setup(DecObject* o, int family, unsigned long long kind, unsigned
 static int Dec_init(PyObject* self, PyObject* args, PyObject* kw) {
     static char* kwlist[] = { "family", "kind", "device", NULL };
     PyObject *fo, *ko = NULL, *dvo = NULL;
-    unsigned long long kind = YIN_KIND_BOX, device = 0;
-    int family;
+    unsigned long long device = 0;
+    int family, kind = YIN_KIND_BOX;
     if (!PyArg_ParseTupleAndKeywords(args, kw, "O|OO", kwlist, &fo, &ko, &dvo)) return -1;
     if ((family = box_family(fo)) < 0) return -1;
-    if (ko && ko != Py_None && box_uint(ko, "kind", 255, &kind) < 0) return -1;
-    if (dvo && dvo != Py_None && box_uint(dvo, "device", 0xFFFFFFFFull, &device) < 0) return -1;
+    if (ysp_penum_arg_opt(&bx_enum[BX_KIND], ko, "kind", &kind) < 0) return -1;
+    if (dvo && box_uint(dvo, "device", 0xFFFFFFFFull, &device) < 0) return -1;
     return dec_setup((DecObject*)self, family, kind, device);
 }
 
@@ -358,11 +310,11 @@ static PyObject* Dec_reset(PyObject* self, PyObject* unused) {
 
 static PyObject* Dec_get_family(PyObject* s, void* c) {
     (void)c;
-    return Dec_ready((DecObject*)s) ? PyUnicode_FromString(ybox_family_name(((DecObject*)s)->d.family)) : NULL;
+    return Dec_ready((DecObject*)s) ? ysp_penum_out(&bx_enum[BX_FAMILY], ((DecObject*)s)->d.family) : NULL;
 }
 static PyObject* Dec_get_kind(PyObject* s, void* c) {
     (void)c;
-    return Dec_ready((DecObject*)s) ? PyLong_FromLong(((DecObject*)s)->d.kind) : NULL;
+    return Dec_ready((DecObject*)s) ? ysp_penum_out(&bx_enum[BX_KIND], ((DecObject*)s)->d.kind) : NULL;
 }
 static PyObject* Dec_get_device(PyObject* s, void* c) {
     (void)c;
@@ -383,15 +335,17 @@ static PyObject* Dec_get_pending(PyObject* s, void* c) {
 
 static PyMethodDef Dec_methods[] = {
     { "decode", (PyCFunction)(void (*)(void))Dec_decode, METH_VARARGS | METH_KEYWORDS,
-      "decode(data, t=0.0) -> Decoded(events, pairs, outputs, text, garbage): every byte of data, read at "
-      "time t (seconds). A frame split across calls is kept until its rest comes." },
-    { "reset", Dec_reset, METH_NOARGS, "reset(): forget a partial frame and zero the counts (ybox_init again)." },
+      "decode($self, /, data, t=0.0)\n--\n\n"
+      "Decoded(events, pairs, outputs, text, garbage): every byte of data, read at time t (seconds). A frame "
+      "split across calls is kept until its rest comes." },
+    { "reset", Dec_reset, METH_NOARGS,
+      "reset($self, /)\n--\n\nForget a partial frame and zero the counts (ybox_init again)." },
     { NULL }
 };
 
 static PyGetSetDef Dec_getset[] = {
-    { "family", Dec_get_family, NULL, "the family's name", NULL },
-    { "kind", Dec_get_kind, NULL, "Event.kind of every event", NULL },
+    { "family", Dec_get_family, NULL, "The Family.", NULL },
+    { "kind", Dec_get_kind, NULL, "Event.kind of every event, a ysp.input.Kind.", NULL },
     { "device", Dec_get_device, NULL, "Event.device of every event", NULL },
     { "frames", Dec_get_frames, NULL, "frames decoded since init or reset", NULL },
     { "garbage", Dec_get_garbage, NULL, "bytes that fit no frame since init or reset", NULL },
@@ -402,8 +356,9 @@ static PyGetSetDef Dec_getset[] = {
 static PyType_Slot Dec_slots[] = {
     { Py_tp_init, (void*)Dec_init }, { Py_tp_dealloc, (void*)Dec_dealloc }, { Py_tp_methods, Dec_methods },
     { Py_tp_getset, Dec_getset }, { Py_tp_new, (void*)PyType_GenericNew },
-    { Py_tp_doc, (void*)"Decoder(family, kind=KIND_BOX, device=0): a ybox_decoder. family: a name (\"xid\", "
-                        "\"line\", \"photo\", ...) or a family constant; kind and device go into every event." },
+    { Py_tp_doc, (void*)"Decoder(family, kind=ysp.input.Kind.BOX, device=0)\n--\n\n"
+                        "A ybox_decoder. family: a Family; kind (a ysp.input.Kind) and device go into every "
+                        "event." },
     { 0, NULL }
 };
 
@@ -430,16 +385,10 @@ static PyObject* mod_decode(PyObject* m, PyObject* args, PyObject* kw) {
     return res;
 }
 
-static PyObject* mod_family_name(PyObject* m, PyObject* arg) {
-    int f = box_family(arg);
-    (void)m;
-    return f < 0 ? NULL : PyUnicode_FromString(ybox_family_name(f));
-}
-
 static PyObject* mod_caps(PyObject* m, PyObject* arg) {
     int f = box_family(arg);
     (void)m;
-    return f < 0 ? NULL : PyLong_FromUnsignedLong((unsigned long)ybox_caps(f));
+    return f < 0 ? NULL : ysp_penum_out(&bx_enum[BX_CAP], (long)ybox_caps(f));
 }
 
 static PyObject* mod_code_max(PyObject* m, PyObject* arg) {
@@ -504,7 +453,7 @@ static PyObject* mod_encode(PyObject* m, PyObject* args, PyObject* kw) {
     int f, op, n;
     (void)m;
     if (!PyArg_ParseTupleAndKeywords(args, kw, "OO|OO", kwlist, &fo, &oo, &co, &wo)) return NULL;
-    if ((f = box_family(fo)) < 0 || (op = box_op(oo)) < 0) return NULL;
+    if ((f = box_family(fo)) < 0 || ysp_penum_arg(&bx_enum[BX_OP], oo, "op", &op) < 0) return NULL;
     if (co && box_uint(co, "code", 0xFFFFFFFFull, &code) < 0) return NULL;
     if (wo && wo != Py_None && box_s_to_ns(wo, "width", &width) < 0) return NULL;
     n = ybox_encode(f, op, (uint32_t)code, width, buf, (int)sizeof buf);
@@ -525,20 +474,28 @@ static PyObject* mod_version(PyObject* m, PyObject* unused) {
 
 static PyMethodDef module_methods[] = {
     { "decode", (PyCFunction)(void (*)(void))mod_decode, METH_VARARGS | METH_KEYWORDS,
-      "decode(family, data, t=0.0, kind=KIND_BOX, device=0) -> Decoded: a whole capture through a new Decoder." },
-    { "family_name", mod_family_name, METH_O, "family_name(family) -> str" },
-    { "caps", mod_caps, METH_O, "caps(family) -> CAP_* bits: what the family does." },
-    { "code_max", mod_code_max, METH_O, "code_max(family) -> the highest output code (0 without outputs)." },
-    { "fixed_pulse", mod_fixed_pulse, METH_O, "fixed_pulse(family) -> seconds: the width of a CAP_FIXED family's pulses, else 0." },
-    { "default_baud", mod_default_baud, METH_O, "default_baud(family) -> the baud rate the device expects." },
-    { "tick", mod_tick, METH_O, "tick(family) -> seconds: the nominal unit of the device clock (ticks)." },
-    { "slow_write", mod_slow_write, METH_O, "slow_write(family) -> bool: write commands one byte at a time, SLOW_WRITE apart." },
-    { "probe", mod_probe, METH_VARARGS, "probe(family, seq=1) -> bytes of a timer query (b'' when the family has none; LINE needs seq 1..2^32-1)." },
-    { "identify", mod_identify, METH_O, "identify(family) -> bytes of an identity query (b'' when none)." },
+      "decode($module, /, family, data, t=0.0, kind=..., device=0)\n--\n\n"
+      "A whole capture through a new Decoder(family, kind, device); kind defaults to ysp.input.Kind.BOX." },
+    { "caps", mod_caps, METH_O, "caps($module, family, /)\n--\n\nWhat the family does, a Cap." },
+    { "code_max", mod_code_max, METH_O,
+      "code_max($module, family, /)\n--\n\nThe highest output code (0 without outputs)." },
+    { "fixed_pulse", mod_fixed_pulse, METH_O,
+      "fixed_pulse($module, family, /)\n--\n\nSeconds: the width of a Cap.FIXED family's pulses, else 0." },
+    { "default_baud", mod_default_baud, METH_O,
+      "default_baud($module, family, /)\n--\n\nThe baud rate the device expects." },
+    { "tick", mod_tick, METH_O, "tick($module, family, /)\n--\n\nSeconds: the nominal unit of the device clock (ticks)." },
+    { "slow_write", mod_slow_write, METH_O,
+      "slow_write($module, family, /)\n--\n\nWrite commands one byte at a time, SLOW_WRITE apart." },
+    { "probe", mod_probe, METH_VARARGS,
+      "probe($module, family, seq=1, /)\n--\n\n"
+      "The bytes of a timer query (b'' when the family has none; LINE needs seq 1..2^32-1)." },
+    { "identify", mod_identify, METH_O,
+      "identify($module, family, /)\n--\n\nThe bytes of an identity query (b'' when none)." },
     { "encode", (PyCFunction)(void (*)(void))mod_encode, METH_VARARGS | METH_KEYWORDS,
-      "encode(family, op, code=0, width=0.0) -> bytes that put code on the outputs; op \"set\", \"pulse\", "
-      "\"width\" or \"close\"; width in seconds (pulse, width). b'' when the family has no bytes for the op." },
-    { "version", mod_version, METH_NOARGS, "version() -> the header's version string." },
+      "encode($module, /, family, op, code=0, width=0.0)\n--\n\n"
+      "The bytes that put code on the outputs; op an Op; width in seconds (Op.PULSE, Op.WIDTH). b'' when the "
+      "family has no bytes for the op." },
+    { "version", mod_version, METH_NOARGS, "version($module, /)\n--\n\nThe header's version string." },
     { NULL }
 };
 
@@ -573,25 +530,15 @@ static PyObject* box_namedtuple(PyObject* m, const char* name, const char* field
 PyMODINIT_FUNC PyInit_box(void) {
     PyObject *m, *base2;
     int i;
-    static const struct { const char* name; long v; } consts[] = {
-        { "XID", YBOX_XID }, { "LINE", YBOX_LINE }, { "PHOTO", YBOX_PHOTO }, { "TRIGGERBOX", YBOX_TRIGGERBOX },
-        { "BIOSEMI", YBOX_BIOSEMI }, { "MMBTS", YBOX_MMBTS }, { "LINES", YBOX_LINES }, { "PARALLEL", YBOX_PARALLEL },
-        { "CAP_IN", YBOX_CAP_IN }, { "CAP_OUT", YBOX_CAP_OUT }, { "CAP_LINES", YBOX_CAP_LINES },
-        { "CAP_PULSE", YBOX_CAP_PULSE }, { "CAP_FIXED", YBOX_CAP_FIXED }, { "CAP_IDENT", YBOX_CAP_IDENT },
-        { "OP_SET", YBOX_OP_SET }, { "OP_PULSE", YBOX_OP_PULSE }, { "OP_WIDTH", YBOX_OP_WIDTH },
-        { "OP_CLOSE", YBOX_OP_CLOSE },
-        /* ysp/input.h: the event's kinds, types, flags and tiers */
-        { "KIND_KEYBOARD", YIN_KIND_KEYBOARD }, { "KIND_MOUSE", YIN_KIND_MOUSE }, { "KIND_TOUCH", YIN_KIND_TOUCH },
-        { "KIND_PEN", YIN_KIND_PEN }, { "KIND_GAMEPAD", YIN_KIND_GAMEPAD }, { "KIND_BOX", YIN_KIND_BOX },
-        { "KIND_EYE", YIN_KIND_EYE }, { "KIND_SYNC", YIN_KIND_SYNC }, { "KIND_USER", YIN_KIND_USER },
-        { "PRESS", YIN_PRESS }, { "RELEASE", YIN_RELEASE }, { "SAMPLE", YIN_SAMPLE }, { "PROXIMITY", YIN_PROXIMITY },
-        { "REPEAT", YIN_REPEAT }, { "SYNTHETIC", YIN_SYNTHETIC }, { "ERASER", YIN_ERASER },
-        { "UNLISTED", YIN_UNLISTED }, { "DEVTICKS", YIN_DEVTICKS },
-        { "TIER_UNKNOWN", YIN_TIER_UNKNOWN }, { "TIER_1", YIN_TIER_1 }, { "TIER_2", YIN_TIER_2 },
-        { "TIER_3", YIN_TIER_3 }, { "TIER_SIM", YIN_TIER_SIM },
-    };
+    PyObject* enum_mod;
     m = PyModule_Create(&ysp_box_module);
     if (!m) return NULL;
+    /* the enums first: the getters and caps() give their members */
+    enum_mod = PyImport_ImportModule("enum");
+    if (!enum_mod) goto fail;
+    for (i = 0; i < BX_N_ENUMS; i++)
+        if (ysp_penum_init(&bx_enum[i], bx_sets[i], m, "ysp.box", enum_mod) < 0) { Py_DECREF(enum_mod); goto fail; }
+    Py_DECREF(enum_mod);
     if (!(DecType = PyType_FromSpec(&Dec_spec))) goto fail;
     Py_INCREF(DecType);
     if (PyModule_AddObject(m, "Decoder", DecType) < 0) { Py_DECREF(DecType); goto fail; }
@@ -607,8 +554,6 @@ PyMODINIT_FUNC PyInit_box(void) {
     if (!(PairType = box_namedtuple(m, "Pair", "ticks probe"))) goto fail;
     if (!(OutputType = box_namedtuple(m, "Output", "ticks code"))) goto fail;
     if (!(DecodedType = box_namedtuple(m, "Decoded", "events pairs outputs text garbage"))) goto fail;
-    for (i = 0; i < (int)(sizeof consts / sizeof consts[0]); i++)
-        if (PyModule_AddIntConstant(m, consts[i].name, consts[i].v) < 0) goto fail;
     if (PyModule_AddObject(m, "UNC_MAX", PyFloat_FromDouble((double)YIN_UNC_MAX / 1e6)) < 0) goto fail;
     if (PyModule_AddObject(m, "SLOW_WRITE", PyFloat_FromDouble((double)YBOX_SLOW_WRITE_NS / 1e9)) < 0) goto fail;
     if (PyModule_AddStringConstant(m, "__version__", BOX_VERSION) < 0) goto fail;

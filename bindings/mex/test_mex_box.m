@@ -19,24 +19,27 @@ function test_mex_box()
     rand('state', 7); %#ok<RAND> the same call in MATLAB and Octave
 
     c = ysp_box('constants');
-    check(c.XID == 1 && c.PARALLEL == 8 && c.KIND_BOX == 5 && c.KIND_SYNC == 7 && c.PRESS == 1 && ...
-          c.SAMPLE == 3 && c.DEVTICKS == 16 && c.TIER_SIM == 4 && c.UNC_MAX == 0.065535 && c.SLOW_WRITE == 0.001, ...
+    check(c.Kind.BOX == 5 && c.Kind.SYNC == 7 && c.EventType.PRESS == 1 && c.EventType.SAMPLE == 3 && ...
+          c.EventFlag.DEVTICKS == 16 && c.Tier.SIM == 4 && c.UNC_MAX == 0.065535 && c.SLOW_WRITE == 0.001, ...
           'constants');
+    % only the sets of the events' numeric fields: a family, an op and a kind are names
+    check(isequal(fieldnames(c)', {'Kind', 'EventType', 'EventFlag', 'Tier', 'UNC_MAX', 'SLOW_WRITE'}), ...
+          'constants: the sets the events need');
     fields = {'t', 't_ns', 'device', 'control', 'code', 'mods', 'kind', 'type', 'flags', 'stamp', 'unc', ...
               'x', 'y', 'value', 'aux', 'ticks'};
 
     % ---- frames to fields -------------------------------------------------------
-    h = ysp_box('open', 'xid', c.KIND_BOX, 7);
+    h = ysp_box('open', 'xid', 'box', 7);
     [ev, pr, info] = ysp_box('decode', h, [xid_key(1, 3, 1, 1234), xid_key(0, 8, 0, 4294967295)], 2.5);
     check(isequal(fieldnames(ev)', fields) && isequal(size(ev), [1 2]), 'event fields in the shared order');
     e = ev(1);
     check(e.t == 2.5 && isa(e.t_ns, 'int64') && e.t_ns == 2500000000 && e.device == 7 && e.control == 3 && ...
-          e.code == 1 && e.kind == c.KIND_BOX && e.type == c.PRESS && e.flags == c.DEVTICKS && e.value == 1 && ...
+          e.code == 1 && e.kind == c.Kind.BOX && e.type == c.EventType.PRESS && e.flags == c.EventFlag.DEVTICKS && e.value == 1 && ...
           e.ticks == 1234 && e.unc == 0 && e.stamp == 0, 'XID press fields');
-    check(ev(2).control == 8 && ev(2).type == c.RELEASE && ev(2).ticks == 4294967295, 'XID key 0 is 8, release');
+    check(ev(2).control == 8 && ev(2).type == c.EventType.RELEASE && ev(2).ticks == 4294967295, 'XID key 0 is 8, release');
     check(isequal(pr.ticks, uint64([1234; 4294967295])) && isequal(pr.probe, [0; 0]) && info.garbage == 0, 'XID pairs');
     s = ysp_box('stats', h);
-    check(s.frames == 2 && s.garbage == 0 && strcmp(s.family, 'xid'), 'stats');
+    check(s.frames == 2 && s.garbage == 0 && strcmp(s.family, 'xid') && strcmp(s.kind, 'box'), 'stats');
     [ev, pr] = ysp_box('decode', h, [uint8('_e5'), le32(777), xid_st2(2, 0, 1, 99)]);
     check(isequal(pr.ticks, uint64([777; 99])) && isequal(pr.probe, [1; 0]) && numel(ev) == 1 && ...
           ev.control == 8 && ev.code == 2 && ev.t == 0, 'timer answer and StimTracker 2');
@@ -48,7 +51,7 @@ function test_mex_box()
     [ev, pr, info] = ysp_box('decode', 'line', data, 1);
     check(isequal(pr.ticks, [uint64(100); intmax('uint64'); 300; 400; 5]) && isequal(pr.probe, [0; 0; 0; 9; 0]), ...
           'line pairs, 64 bits exact');
-    check(numel(ev) == 2 && ev(1).ticks == 4294967295 && ev(1).control == 4 && ev(2).type == c.SAMPLE && ...
+    check(numel(ev) == 2 && ev(1).ticks == 4294967295 && ev(1).control == 4 && ev(2).type == c.EventType.SAMPLE && ...
           ev(2).value == -1.5, 'line events');
     check(isequal(info.text, {'ysp-line 1 teensy41 left'}) && info.garbage == numel('X nonsense') + 1 && ...
           isequal(info.outputs.ticks, uint64(5)) && info.outputs.code == 9, 'line identity, garbage, outputs');
@@ -59,7 +62,7 @@ function test_mex_box()
     [~, pr, info] = ysp_box('decode', 'line', uint8(sprintf('O %d %d\n', [1000:1049; 0:49])));
     check(numel(pr.ticks) == 50 && isequal(info.outputs.code, (0:49)'), 'every O report comes back');
     [ev, pr] = ysp_box('decode', 'photo', [photo(1, 10), photo_sync(20), photo(0, 30)]);
-    check(isequal([ev.type], [c.PRESS c.RELEASE]) && isequal([ev.control], [1 1]) && isequal(pr.ticks, uint64([10; 20; 30])), ...
+    check(isequal([ev.type], [c.EventType.PRESS c.EventType.RELEASE]) && isequal([ev.control], [1 1]) && isequal(pr.ticks, uint64([10; 20; 30])), ...
           'photodiode frames');
     fams = {'triggerbox', 'biosemi', 'mmbts', 'lines', 'parallel'};
     for i = 1:numel(fams)
@@ -92,8 +95,8 @@ function test_mex_box()
         [ev, pr, n] = chunked(fams{i}, data, sizes);
         ok = n.garbage == n.total && n.total <= numel(data);
         if ~isempty(ev)
-            ok = ok && all([ev.flags] == c.DEVTICKS) && all([ev.kind] == c.KIND_BOX) && all([ev.device] == 1) && ...
-                 all(ismember([ev.type], [c.PRESS c.RELEASE c.SAMPLE])) && all([ev.ticks] < 2^32) && ...
+            ok = ok && all([ev.flags] == c.EventFlag.DEVTICKS) && all([ev.kind] == c.Kind.BOX) && all([ev.device] == 1) && ...
+                 all(ismember([ev.type], [c.EventType.PRESS c.EventType.RELEASE c.EventType.SAMPLE])) && all([ev.ticks] < 2^32) && ...
                  all([ev.control] >= 1 & [ev.control] <= 255) && all([ev.t_ns] == int64(1e9));
         end
         if i <= 3
@@ -125,10 +128,14 @@ function test_mex_box()
 
     % ---- families and output bytes -------------------------------------------------
     f = ysp_box('family', 'XID');
-    check(f.value == 1 && f.caps == 1 + 2 + 8 + 32 && f.code_max == 65535 && f.tick == 0.001 && f.slow_write && ...
-          f.baud == 115200 && f.fixed_pulse == 0, 'family xid');
-    f = ysp_box('family', 5);
-    check(strcmp(f.name, 'biosemi') && f.fixed_pulse == 0.008 && ~f.slow_write, 'family biosemi');
+    check(strcmp(f.name, 'xid') && isequal(f.caps, {'in', 'out', 'pulse', 'ident'}) && f.code_max == 65535 && ...
+          f.tick == 0.001 && f.slow_write && f.baud == 115200 && f.fixed_pulse == 0 && ~isfield(f, 'value'), ...
+          'family xid');
+    f = ysp_box('family', 'biosemi');
+    check(strcmp(f.name, 'biosemi') && isequal(f.caps, {'out', 'fixed'}) && f.fixed_pulse == 0.008 && ...
+          ~f.slow_write, 'family biosemi');
+    f = ysp_box('family', 'photo');
+    check(isequal(f.caps, {'in'}), 'family photo: caps a cell of names');
     f = ysp_box('family', 'mmbts');
     g = ysp_box('family', 'line');
     check(f.baud == 9600 && g.tick == 1e-6, 'baud and tick');
@@ -149,8 +156,13 @@ function test_mex_box()
     expect_error(@() ysp_box('open', 1.5), 'ysp_box:arg', 'family 1.5');
     expect_error(@() ysp_box('open', {}), 'ysp_box:arg', 'family a cell');
     expect_error(@() ysp_box('open', 'xid', 256), 'ysp_box:arg', 'kind 256');
-    expect_error(@() ysp_box('open', 'xid', 5, -1), 'ysp_box:arg', 'device -1');
-    expect_error(@() ysp_box('open', 'xid', 5, 2^32), 'ysp_box:arg', 'device 2^32');
+    expect_error(@() ysp_box('open', 'xid', 5), 'ysp_box:arg', 'kind as a number');
+    expect_error(@() ysp_box('open', 'xid', 'nope'), 'ysp_box:arg', 'unknown kind');
+    expect_error(@() ysp_box('open', 1), 'ysp_box:arg', 'family as a number');
+    expect_error(@() ysp_box('family', 5), 'ysp_box:arg', 'family as a number');
+    expect_error(@() ysp_box('encode', 'xid', 1, 1), 'ysp_box:arg', 'op as a number');
+    expect_error(@() ysp_box('open', 'xid', 'box', -1), 'ysp_box:arg', 'device -1');
+    expect_error(@() ysp_box('open', 'xid', 'box', 2^32), 'ysp_box:arg', 'device 2^32');
     expect_error(@() ysp_box('decode', 'xid', [1 2 3]), 'ysp_box:arg', 'double bytes');
     expect_error(@() ysp_box('decode', 'xid', 'abc'), 'ysp_box:arg', 'char bytes');
     expect_error(@() ysp_box('decode', 'xid', uint8(1), -1), 'ysp_box:arg', 'negative t');
@@ -172,7 +184,51 @@ function test_mex_box()
     expect_error(@() ysp_box('nonsense'), 'ysp_box:usage', 'unknown command');
     expect_error(@() ysp_box(), 'ysp_box:usage', 'no command');
 
+    % ---- functionSignatures.json (MATLAB's tab completion) matches the MEX ----
+    txt = fileread(fullfile(here, 'functionSignatures.json'));
+    jsondecode(txt);   % parses
+    k0 = strfind(txt, '"ysp_box": {');
+    check(~isempty(k0), 'signatures: a ysp_box entry');
+    ent = entry(txt, k0(1));
+    tok = regexp(ent, '"name": "command",\s*"kind": "required",\s*"type": \[\s*"char",\s*"choices=\{([^}]*)\}"', 'tokens');
+    cmds = {};
+    for i = 1:numel(tok), cmds = [cmds, choices(tok{i}{1})]; end %#ok<AGROW>
+    check(numel(cmds) == 11 && numel(unique(cmds)) == numel(cmds), 'signatures: %d commands', numel(cmds));
+    for i = 1:numel(cmds)
+        try
+            ysp_box(cmds{i});
+        catch e
+            check(isempty(strfind(e.message, 'unknown command')), 'signatures: %s is a command', cmds{i}); %#ok<STREMP>
+        end
+    end
+    % the family choices are the table's names: the MEX's own refusal lists them
+    fam = regexp(ent, '"name": "family",\s*"kind": "required",\s*"type": \[\s*"char",\s*"choices=\{([^}]*)\}"', ...
+                 'tokens', 'once');
+    try, ysp_box('family', 1); catch e, msg = e.message; end
+    check(isequal(choices(fam{1}), choices(msg(strfind(msg, 'one of'):end))), 'signatures: family choices (%s)', msg);
+    kinds = regexp(ent, '"name": "kind",\s*"kind": "ordered",\s*"type": \[\s*"char",\s*"choices=\{([^}]*)\}"', ...
+                   'tokens', 'once');
+    try, ysp_box('open', 'line', 1); catch e, msg = e.message; end
+    check(isequal(choices(kinds{1}), choices(msg(strfind(msg, 'one of'):end))), 'signatures: kind choices (%s)', msg);
+
     fprintf('PASS (%d checks)\n', YSP_BOX_CHECKS);
+end
+
+function c = choices(list)
+    % "'a','b'" to {'a', 'b'}
+    c = cellfun(@(t) t{1}, regexp(list, '''([a-z0-9_]+)''', 'tokens'), 'UniformOutput', false);
+end
+
+function ent = entry(txt, k)
+    % the text of the JSON object that starts at the first brace after k
+    b = k - 1 + strfind(txt(k:end), '{');
+    b = b(1);
+    depth = 0;
+    for i = b:numel(txt)
+        if txt(i) == '{', depth = depth + 1; elseif txt(i) == '}', depth = depth - 1; end
+        if depth == 0, break; end
+    end
+    ent = txt(b:i);
 end
 
 function b = le32(v)
@@ -230,7 +286,7 @@ function data = stream(fam, n)
 end
 
 function [ev, pr, n] = chunked(fam, data, sizes)
-    h = ysp_box('open', fam, 5, 1);
+    h = ysp_box('open', fam, 'box', 1);
     ev = []; pr = struct('ticks', zeros(0, 1, 'uint64'), 'probe', zeros(0, 1));
     n = struct('garbage', 0, 'outputs', zeros(0, 1, 'uint64'), 'total', 0);
     i = 0;

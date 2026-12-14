@@ -8,15 +8,25 @@
  *     info = ysp_rigfile('info', p);             % rig, notes, hash, roles, view, ppd, signals
  *     cellfun(@disp, info.notes);                % what the checks found
  *     h = ysp_device('open', ysp_rigfile('desc', p, 'resp'));
- *     src = ysp_rigfile('source', p, ysp_device('info', h));   % tier 1 only when checked
+ *     src = ysp_rigfile('source', p, ysp_device('info', h));   % tier 't1' only when checked
+ *     e = ysp_eye('open', ysp_rigfile('desc', p, 'gaze'));     % an eye tracker role
+ *     x = ysp_dpx('open', ysp_rigfile('desc', p, 'io'));       % a VPixx role
  *     ysp_rigfile('close', p);
  *
- * A role's device opens through ysp_device: 'desc' gives the struct that
- * ysp_device('open', ...) takes (yrig_desc()), so the two MEX files stay
- * apart, as their headers' Python distributions do. Every time is seconds;
- * lengths are mm, as in the file. Errors: ysp_rigfile:missing (no file, no
- * role), :folder (no rig folder, or one that another user can write),
- * :json, :format, :io, :arg, :full.
+ * A role's device opens through the MEX file of its header: 'desc' gives
+ * the struct that ysp_device('open', ...), ysp_eye('open', ...) or
+ * ysp_dpx('open', ...) takes (yrig_desc(), yrig_eye_desc(),
+ * yrig_dpx_desc()), so the MEX files stay apart, as their headers' Python
+ * distributions do. Every time is seconds; lengths are mm, as in the file.
+ * Errors: ysp_rigfile:missing (no file, no role), :folder (no rig folder,
+ * or one that another user can write), :json, :format, :io, :arg, :full.
+ *
+ * ENUMS: names in and out, from the tables ysp.rigfile's Python module
+ * reads (ysp_rigfile_bind.h, bindings/share/): a role's family is a
+ * ysp/box.h family name or 'lsl', 'eyelink', 'pupil_neon', 'pupil_core',
+ * 'dpx'; a check is 'ok', 'missing', ...; a source's kind and tier are
+ * ysp_device's names; an eye role's backend and clock ysp_eye's; a dpx
+ * role's pixel_mode and model ysp_dpx's. A number is refused.
  *
  * Build with build.m.
  */
@@ -25,18 +35,29 @@
 #endif
 #define PM_MOD "ysp_rigfile"
 #include "ysp_mex_util.h"
+#include "ysp_mex_enum.h"
 
+/* declarations only: ysp/rigfile.h then defines yrig_eye_desc() and
+ * yrig_dpx_desc(), and nothing of the two is linked */
+#include "ysp/eye.h"
+#include "ysp/dpx.h"
 #define YSP_RIGFILE_IMPLEMENTATION
 #include "ysp/rigfile.h"
+#include "ysp_input_enums.h"
+#include "ysp_box_enums.h"
+#include "../python/ysp_rigfile/ysp_rigfile_bind.h"
 
-#define RM_BINDING_VERSION "1.2.0"   /* 1.2.0: role eye and dpx, 'set_option' (ysp/rigfile.h v0.7.0); 1.1.0: info.signals (v0.6.0) */
+/* 2.0.0: enums as names in and out (family, check, kind, tier, clock,
+ * pixel_mode, model), no family_id, *_name or 'check_name'; 'desc' for eye
+ * and dpx roles. 1.2.0: role eye and dpx, 'set_option' (ysp/rigfile.h
+ * v0.7.0); 1.1.0: info.signals (v0.6.0) */
+#define RM_BINDING_VERSION "2.0.0"
 
 static void rm_destroy(void* p) { free(p); }
 
 static void rm_fail(int rc, const char* msg) {
-    const char* id = rc == YRIG_ERR_MISSING ? "missing" : rc == YRIG_ERR_FOLDER ? "folder" : rc == YRIG_ERR_JSON ? "json"
-                   : rc == YRIG_ERR_FORMAT ? "format" : rc == YRIG_ERR_IO ? "io" : rc == YRIG_ERR_FULL ? "full" : "arg";
-    pm_err(id, "%s", msg && msg[0] ? msg : "ysp_rig: error");
+    const char* id = rc != YRIG_OK ? ysp_enum_name(&yrb_err, rc) : NULL;
+    pm_err(id ? id : "arg", "%s", msg && msg[0] ? msg : "ysp_rig: error");
 }
 
 /* A value for 'set_option' as the JSON text yrig_set_option() takes: [] is
@@ -95,26 +116,25 @@ static mxArray* rm_empty(void) { return mxCreateDoubleMatrix(0, 0, mxREAL); }
 static double rm_s(int64_t ns) { return (double)ns / 1e9; }
 
 static mxArray* rm_lb(const yrig_loopback* lb, int latency) {
-    static const char* fl[] = { "n", "p5", "median", "p95", "max", "date", "sha256", "check", "check_name" };
-    static const char* fb[] = { "n", "lo", "hi", "date", "sha256", "check", "check_name" };
+    static const char* fl[] = { "n", "p5", "median", "p95", "max", "date", "sha256", "check" };
+    static const char* fb[] = { "n", "lo", "hi", "date", "sha256", "check" };
     mxArray* s;
     if (!lb->set) return rm_empty();
     if (latency) {
-        s = mxCreateStructMatrix(1, 1, 9, fl);
+        s = mxCreateStructMatrix(1, 1, 8, fl);
         mxSetField(s, 0, "p5", rm_d(rm_s(lb->p5_ns)));
         mxSetField(s, 0, "median", rm_d(rm_s(lb->median_ns)));
         mxSetField(s, 0, "p95", rm_d(rm_s(lb->p95_ns)));
         mxSetField(s, 0, "max", rm_d(rm_s(lb->max_ns)));
     } else {
-        s = mxCreateStructMatrix(1, 1, 7, fb);
+        s = mxCreateStructMatrix(1, 1, 6, fb);
         mxSetField(s, 0, "lo", rm_d(rm_s(lb->lo_ns)));
         mxSetField(s, 0, "hi", rm_d(rm_s(lb->hi_ns)));
     }
     mxSetField(s, 0, "n", rm_d(lb->n));
     mxSetField(s, 0, "date", mxCreateString(lb->date));
     mxSetField(s, 0, "sha256", mxCreateString(lb->sha256));
-    mxSetField(s, 0, "check", rm_d(lb->check));
-    mxSetField(s, 0, "check_name", mxCreateString(yrig_check_name(lb->check)));
+    mxSetField(s, 0, "check", pm_enum_out(&yrb_check, lb->check));
     return s;
 }
 
@@ -129,7 +149,7 @@ static mxArray* rm_eye(const yrig_role* r) {
     mxSetField(s, 0, "host", mxCreateString(r->eye.host));
     mxSetField(s, 0, "port", rm_d(r->eye.port));
     mxSetField(s, 0, "serial", mxCreateString(r->eye.serial));
-    mxSetField(s, 0, "clock", mxCreateString(r->eye.clock == YRIG_CLOCK_SDK ? "sdk" : "bracket"));
+    mxSetField(s, 0, "clock", pm_enum_out(&yrb_clock, r->eye.clock == YRIG_CLOCK_SDK ? YEYE_CLOCK_SDK : YEYE_CLOCK_BRACKET));
     mxSetField(s, 0, "max_width", rm_opt_s(r->eye.max_width_ns));
     mxSetField(s, 0, "tcp", mxCreateLogicalScalar(r->eye.tcp));
     return s;
@@ -138,12 +158,14 @@ static mxArray* rm_eye(const yrig_role* r) {
 static mxArray* rm_dpx(const yrig_role* r) {
     static const char* f[] = { "model", "din", "debounce", "pixel_mode", "rear", "ceiling" };
     static const char* fd[] = { "box", "sync", "active_low" };
-    static const char* pm[4] = { "off", "rgb", "gb", "b" };
     const yrig_dpx* d = &r->dpx;
     mxArray* s;
+    int mv;
     if (r->family_id != YRIG_FAMILY_DPX) return rm_empty();
     s = mxCreateStructMatrix(1, 1, 6, f);
-    mxSetField(s, 0, "model", mxCreateString(d->model));
+    /* ysp_dpx's model name ('viewpixx'); '' for any */
+    mv = yrb_model_value(d->model);
+    mxSetField(s, 0, "model", mv < 0 ? mxCreateString("") : pm_enum_out(&yrb_model, mv));
     if (d->din_set) {
         mxArray* din = mxCreateStructMatrix(1, 1, 3, fd);
         mxSetField(din, 0, "box", rm_d(d->box_bits));
@@ -154,7 +176,7 @@ static mxArray* rm_dpx(const yrig_role* r) {
         mxSetField(s, 0, "din", rm_empty());
     }
     mxSetField(s, 0, "debounce", mxCreateLogicalScalar(d->debounce));
-    mxSetField(s, 0, "pixel_mode", mxCreateString(pm[d->pixel_mode >= 0 && d->pixel_mode < 4 ? d->pixel_mode : 0]));
+    mxSetField(s, 0, "pixel_mode", pm_enum_out(&yrb_pixel, yrb_pixel_value(d->pixel_mode)));
     mxSetField(s, 0, "rear", mxCreateLogicalScalar(d->rear));
     mxSetField(s, 0, "ceiling", mxCreateLogicalScalar(d->ceiling));
     return s;
@@ -169,8 +191,8 @@ static void rm_role_into(mxArray* s, size_t k, const yrig_role* r) {
         mxSetField(b, (size_t)i, "name", mxCreateString(r->buttons[i].name));
     }
     mxSetField(s, k, "name", mxCreateString(r->name));
-    mxSetField(s, k, "family", mxCreateString(r->family));
-    mxSetField(s, k, "family_id", rm_d(r->family_id));
+    mxSetField(s, k, "family", pm_enum_out(yrb_family_set(r->family_id) ? yrb_family_set(r->family_id) : &yrb_family,
+                                           r->family_id));
     mxSetField(s, k, "key", mxCreateString(r->key));
     mxSetField(s, k, "baud", rm_d(r->baud));
     mxSetField(s, k, "latched", mxCreateLogicalScalar(r->latched));
@@ -183,15 +205,15 @@ static void rm_role_into(mxArray* s, size_t k, const yrig_role* r) {
     mxSetField(s, k, "dpx", rm_dpx(r));
 }
 
-static const char* rm_role_fields[] = { "name", "family", "family_id", "key", "baud", "latched", "ftdi_latency", "pulse",
+static const char* rm_role_fields[] = { "name", "family", "key", "baud", "latched", "ftdi_latency", "pulse",
                                         "buttons", "latency", "bounds", "eye", "dpx" };
+#define RM_ROLE_NF ((int)(sizeof rm_role_fields / sizeof rm_role_fields[0]))
 
 static mxArray* rm_info(const yrig_profile* p) {
     static const char* f[] = { "rig", "written", "dir", "notes", "hash", "ppd", "view", "display", "roles", "signals" };
     static const char* fs[] = { "name", "adapter", "units", "per_count", "device", "lo", "hi", "late" };
     static const char* fv[] = { "distance_mm", "width_mm", "width_px" };
-    static const char* fd[] = { "onset_offset", "latency", "calibration", "calibration_sha256", "calibration_check",
-                                "calibration_check_name" };
+    static const char* fd[] = { "onset_offset", "latency", "calibration", "calibration_sha256", "calibration_check" };
     mxArray* s = mxCreateStructMatrix(1, 1, 10, f);
     mxArray *notes, *roles, *sigs;
     char hex[65];
@@ -214,18 +236,17 @@ static mxArray* rm_info(const yrig_profile* p) {
         mxSetField(s, 0, "view", rm_empty());
     }
     if (p->display.set) {
-        mxArray* d = mxCreateStructMatrix(1, 1, 6, fd);
+        mxArray* d = mxCreateStructMatrix(1, 1, 5, fd);
         mxSetField(d, 0, "onset_offset", rm_d(rm_s(p->display.onset_offset_ns)));
         mxSetField(d, 0, "latency", rm_lb(&p->display.latency, 1));
         mxSetField(d, 0, "calibration", mxCreateString(p->display.calibration));
         mxSetField(d, 0, "calibration_sha256", mxCreateString(p->display.calibration_sha256));
-        mxSetField(d, 0, "calibration_check", rm_d(p->display.check));
-        mxSetField(d, 0, "calibration_check_name", mxCreateString(yrig_check_name(p->display.check)));
+        mxSetField(d, 0, "calibration_check", pm_enum_out(&yrb_check, p->display.check));
         mxSetField(s, 0, "display", d);
     } else {
         mxSetField(s, 0, "display", rm_empty());
     }
-    roles = mxCreateStructMatrix(1, (size_t)p->n_roles, 13, rm_role_fields);
+    roles = mxCreateStructMatrix(1, (size_t)p->n_roles, RM_ROLE_NF, rm_role_fields);
     for (i = 0; i < p->n_roles && i < YRIG_MAX_ROLES; i++) rm_role_into(roles, (size_t)i, &p->role[i]);
     mxSetField(s, 0, "roles", roles);
     sigs = mxCreateStructMatrix(1, (size_t)p->n_signals, 8, fs);
@@ -235,10 +256,10 @@ static mxArray* rm_info(const yrig_profile* p) {
         mxGetPr(pc)[0] = g->per_count[0];
         mxGetPr(pc)[1] = g->per_count[1];
         mxSetField(sigs, (size_t)i, "name", mxCreateString(g->name));
-        mxSetField(sigs, (size_t)i, "adapter", mxCreateString(yrig_adapter_name(g->adapter)));
-        mxSetField(sigs, (size_t)i, "units", mxCreateString(yrig_units_name(g->units)));
+        mxSetField(sigs, (size_t)i, "adapter", pm_enum_out(&yrb_adapter, g->adapter));
+        mxSetField(sigs, (size_t)i, "units", pm_enum_out(&yrb_units, g->units));
         mxSetField(sigs, (size_t)i, "per_count", pc);
-        mxSetField(sigs, (size_t)i, "device", mxCreateString(g->device == YRIG_DEVICE_CLICK ? "click" : "any"));
+        mxSetField(sigs, (size_t)i, "device", pm_enum_out(&yrb_sigdev, g->device));
         if (g->bounded) {
             mxArray* lo = mxCreateDoubleMatrix(1, 2, mxREAL);
             mxArray* hi = mxCreateDoubleMatrix(1, 2, mxREAL);
@@ -259,9 +280,9 @@ static mxArray* rm_info(const yrig_profile* p) {
 static mxArray* rm_source(const yin_source* src) {
     static const char* f[] = { "kind", "tier", "partial", "device", "lo", "hi", "note" };
     mxArray* s = mxCreateStructMatrix(1, 1, 7, f);
-    mxSetField(s, 0, "kind", rm_d(src->kind));
-    mxSetField(s, 0, "tier", rm_d(src->tier));
-    mxSetField(s, 0, "partial", rm_d(src->partial));
+    mxSetField(s, 0, "kind", pm_enum_out(&ysp_input_kind, src->kind));
+    mxSetField(s, 0, "tier", pm_enum_out(&ysp_input_tier, src->tier));
+    mxSetField(s, 0, "partial", mxCreateLogicalScalar(src->partial != 0));
     mxSetField(s, 0, "device", rm_d(src->device));
     mxSetField(s, 0, "lo", rm_d(rm_s(src->lo_ns)));
     mxSetField(s, 0, "hi", rm_d(rm_s(src->hi_ns)));
@@ -269,17 +290,84 @@ static mxArray* rm_source(const yin_source* src) {
     return s;
 }
 
+/* A family name from either table; a number is refused. */
 static int rm_family(const mxArray* a) {
+    char list[512];
+    size_t n;
     int f;
     if (mxIsChar(a)) {
-        char* n = pm_string(a, "family");
-        for (f = YBOX_XID; f <= YBOX_FAMILY_LAST; f++)
-            if (pm_lower_eq(n, ybox_family_name(f))) return f;
-        for (f = YRIG_FAMILY_LSL; f <= YRIG_FAMILY_DPX; f++)
-            if (pm_lower_eq(n, yrig_family_name(f))) return f;
-        pm_err("arg", "family: unknown name '%s'", n);
+        char* s = pm_string(a, "family");
+        if (yrb_family_value(s, &f) == 0) return f;
     }
-    return pm_int(a, "family");
+    ysp_enum_list(&ysp_box_family, list, sizeof list);
+    n = strlen(list);
+    if (n + 2 < sizeof list) {
+        list[n++] = ',';
+        list[n++] = ' ';
+        ysp_enum_list(&yrb_family, list + n, sizeof list - n);
+    }
+    pm_err("arg", "family: a name, one of %s", list);
+    return 0;
+}
+
+/* The struct of ysp_eye('open', ...) for an eye role (yrig_eye_desc()). */
+static mxArray* rm_desc_eye(yrig_profile* p, const char* name) {
+    static const char* f[] = { "backend", "address", "port", "role", "clock", "neon_tcp", "serial", "max_width" };
+    yeye_desc d;
+    char err[256];
+    mxArray* s;
+    int rc;
+    memset(&d, 0, sizeof d);
+    err[0] = '\0';
+    rc = yrig_eye_desc(p, name, &d, err, sizeof err);
+    if (rc != YRIG_OK) rm_fail(rc, err);
+    /* serial and max_width only when the rig names them: ysp_eye('open')
+     * refuses [] for them, so leave the fields out instead */
+    s = mxCreateStructMatrix(1, 1, 6, f);
+    mxSetField(s, 0, "backend", pm_enum_out(&yrb_backend, d.backend));
+    mxSetField(s, 0, "address", mxCreateString(d.address ? d.address : ""));
+    mxSetField(s, 0, "port", rm_d(d.port));
+    mxSetField(s, 0, "role", mxCreateString(d.role ? d.role : ""));
+    mxSetField(s, 0, "clock", pm_enum_out(&yrb_clock, d.clock));
+    mxSetField(s, 0, "neon_tcp", mxCreateLogicalScalar(d.neon_tcp));
+    if (d.serial) {
+        mxAddField(s, "serial");
+        mxSetField(s, 0, "serial", mxCreateString(d.serial));
+    }
+    if (d.max_width_ns > 0) {
+        mxAddField(s, "max_width");
+        mxSetField(s, 0, "max_width", rm_d(rm_s(d.max_width_ns)));
+    }
+    return s;
+}
+
+/* The struct of ysp_dpx('open', ...) for a dpx role (yrig_dpx_desc()). The
+ * trigger width has no open field: it is the role's pulse, for
+ * ysp_dpx('pulse', ...); pixel_mode, rear and ceiling are the role's too,
+ * for ysp_dpx('pixel_mode', ...) and ysp_dpx('orient', ...) after the open. */
+static mxArray* rm_desc_dpx(yrig_profile* p, const char* name) {
+    static const char* f[] = { "role", "key", "debounce" };
+    ydpx_desc d;
+    char err[256];
+    mxArray* s;
+    int rc;
+    memset(&d, 0, sizeof d);
+    err[0] = '\0';
+    rc = yrig_dpx_desc(p, name, &d, err, sizeof err);
+    if (rc != YRIG_OK) rm_fail(rc, err);
+    s = mxCreateStructMatrix(1, 1, 3, f);
+    mxSetField(s, 0, "role", mxCreateString(d.role ? d.role : ""));
+    mxSetField(s, 0, "key", mxCreateString(d.key ? d.key : "dpx:"));
+    mxSetField(s, 0, "debounce", mxCreateLogicalScalar(d.debounce));
+    if (d.din_custom) {
+        mxAddField(s, "box_bits");
+        mxSetField(s, 0, "box_bits", rm_d(d.box_bits));
+        mxAddField(s, "sync_bits");
+        mxSetField(s, 0, "sync_bits", rm_d(d.sync_bits));
+        mxAddField(s, "active_low");
+        mxSetField(s, 0, "active_low", rm_d(d.active_low));
+    }
+    return s;
 }
 
 static yrig_profile* rm_new(void) {
@@ -311,11 +399,6 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         rc = yrig_path(d, nrhs > 1 ? pm_string(prhs[1], "name") : NULL, path, sizeof path);
         if (rc != YRIG_OK) rm_fail(rc, "path: a profile name is 1 to 63 of A-Z a-z 0-9 _ -");
         plhs[0] = mxCreateString(path);
-        return;
-    }
-    if (strcmp(cmd, "check_name") == 0) {
-        pm_nargs(nrhs, 2, "name = ysp_rigfile('check_name', check)");
-        plhs[0] = mxCreateString(yrig_check_name(pm_int(prhs[1], "check")));
         return;
     }
     if (strcmp(cmd, "load") == 0 || strcmp(cmd, "load_file") == 0 || strcmp(cmd, "parse") == 0 ||
@@ -366,22 +449,34 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         name = pm_string(prhs[2], "name");
         r = yrig_find(p, name);
         if (!r) pm_err("missing", "the rig profile \"%s\" has no role \"%.31s\"", p->rig, name);
-        plhs[0] = mxCreateStructMatrix(1, 1, 13, rm_role_fields);
+        plhs[0] = mxCreateStructMatrix(1, 1, RM_ROLE_NF, rm_role_fields);
         rm_role_into(plhs[0], 0, r);
         return;
     }
     if (strcmp(cmd, "desc") == 0) {
         static const char* f[] = { "role", "family", "key", "baud", "latched", "pulse" };
         ydev_desc d;
+        const yrig_role* r;
+        char* name;
         pm_nargs(nrhs, 3, "desc = ysp_rigfile('desc', p, role)");
+        name = pm_string(prhs[2], "role");
+        r = yrig_find(p, name);
+        if (r && r->family_id >= YRIG_FAMILY_EYELINK && r->family_id <= YRIG_FAMILY_PUPIL_CORE) {
+            plhs[0] = rm_desc_eye(p, name);
+            return;
+        }
+        if (r && r->family_id == YRIG_FAMILY_DPX) {
+            plhs[0] = rm_desc_dpx(p, name);
+            return;
+        }
         memset(&d, 0, sizeof d);
-        rc = yrig_desc(p, pm_string(prhs[2], "role"), &d, err, sizeof err);
+        rc = yrig_desc(p, name, &d, err, sizeof err);
         if (rc != YRIG_OK) rm_fail(rc, err);
         /* pulse only when the rig fixes it: ysp_device('open') reads [] as
          * the default, so leave the field out instead */
         plhs[0] = mxCreateStructMatrix(1, 1, d.pulse_ns > 0 ? 6 : 5, f);
         mxSetField(plhs[0], 0, "role", mxCreateString(d.role));
-        mxSetField(plhs[0], 0, "family", rm_d(d.family));
+        mxSetField(plhs[0], 0, "family", pm_enum_out(&ysp_box_family, d.family));
         mxSetField(plhs[0], 0, "key", mxCreateString(d.key));
         mxSetField(plhs[0], 0, "baud", rm_d(d.baud));
         mxSetField(plhs[0], 0, "latched", mxCreateLogicalScalar(d.latched));
@@ -405,8 +500,8 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
                 pm_err("arg", "source: a role name, or the struct of ysp_device('info', h)");
             dev = (ydev_device*)mxCalloc(1, sizeof *dev);
             dev->d.role = pm_string(r, "role");
-            dev->d.family = pm_int(f, "family");
-            dev->d.kind = pm_int(k, "kind");
+            dev->d.family = pm_enum_arg(f, &ysp_box_family, "family");
+            dev->d.kind = pm_enum_arg(k, &ysp_input_kind, "kind");
             dev->d.device = (uint32_t)pm_int(dv, "device");
             s = yrig_source(p, dev);
         }

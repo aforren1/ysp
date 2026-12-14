@@ -8,6 +8,7 @@ import sys
 import time
 
 import ysp.device as yd
+from ysp.box import Family
 
 
 def pct(v, p):
@@ -22,8 +23,8 @@ def show(name, v, unit=1e6):
 
 print(sys.version.split()[0], sys.platform)
 # poll() building Events: 2000 events queued, then taken in one call
-sim = yd.Sim("line", frame=0.0, tail=1e-6)
-box = yd.Device("m_box", "line", sim.key, sim=sim, queue=4096)
+sim = yd.Sim(Family.LINE, frame=0.0, tail=1e-6)
+box = yd.Device("m_box", Family.LINE, sim.key, sim=sim, queue=4096)
 assert box.wait_running(3.0)
 costs = []
 for rep in range(10):
@@ -53,8 +54,8 @@ show("press t to wait() return", lat)
 box.close()
 
 # pulse(): the call on a simulated TriggerBox (host-timed end on the worker)
-ts = yd.Sim("triggerbox")
-trig = yd.Device("m_trig", "triggerbox", ts.key, sim=ts)
+ts = yd.Sim(Family.TRIGGERBOX)
+trig = yd.Device("m_trig", Family.TRIGGERBOX, ts.key, sim=ts)
 assert trig.wait_running(2.0)
 calls = []
 for i in range(600):

@@ -6,12 +6,20 @@
  *     h = ysp_dpx('open', struct('role', 'vpixx'));     % finds libdpx
  *     ysp_dpx('pulse', h, 12, 0.001);                    % DOUT 15:0 = 12 for 1 ms
  *     ev = ysp_dpx('wait', h, 1.0);                      % struct array, t in s
- *     ysp_dpx('seq_set', h, 'QUAD4X');                   % the PROPixx at 480 Hz
+ *     ysp_dpx('seq_set', h, 'quad4x');                   % the PROPixx at 480 Hz
  *     v = ysp_dpx('video', h);
- *     sf = ysp_dpx('subframes', 'QUAD4X', 1920, 1080, v.period_ns);
+ *     sf = ysp_dpx('subframes', 'quad4x', 1920, 1080, v.period_ns);
  *     ysp_dpx('close', h);
  *
  * Without a device: ysp_dpx('sim_reset') and struct('role', 'r', 'lib', '@sim').
+ *
+ * ENUMS: an enum argument is its lower-case name, matched without case
+ * ('rgb', 'm16', 'quad4x', 'propixx'); a number is refused. A scalar result
+ * is the name; a set of flags is a 1 x n cell of names. The names come from
+ * ../python/ysp_dpx/ysp_dpx_bind.h's table, as the Python classes do.
+ * 'constants' has only the sets whose numbers the events carry (Kind,
+ * EventType, EventFlag, Tier, ysp.input's) and MAX_SUBFRAMES
+ * (docs/bindings.md, "One way: enums").
  *
  * UNITS: every time is seconds as a double; the C API takes int64 ns,
  * rounded to the nearest ns here. An int64 argument where a period is asked
@@ -44,6 +52,7 @@
 #endif
 #define PM_MOD "ysp_dpx"
 #include "ysp_mex_util.h"
+#include "ysp_mex_enum.h"
 
 #define YSP_DPX_IMPLEMENTATION
 #include "ysp/dpx.h"
@@ -51,7 +60,11 @@
 #include "../python/ysp_dpx/ysp_dpx_bind.h"
 
 /* The binding's own version; the second output of 'version' is the header's. */
-#define DX_BINDING_VERSION "1.0.1"   /* 1.0.1: constants ORIENT_REAR, ORIENT_CEILING */
+/* 2.0.0: an enum is its name only, in and out (docs/bindings.md, "One way");
+ * 'constants' only for the events' numbers; no 'strerror', 'seq_name', no
+ * *_name fields; 'subframes' takes rear and ceiling, as 'orient'.
+ * 1.0.1: constants ORIENT_REAR, ORIENT_CEILING */
+#define DX_BINDING_VERSION "2.0.0"
 #define DX_QUEUE_DEFAULT 1024u
 #define DX_QUEUE_MAX (1u << 20)
 #define DX_RECORDS_DEFAULT 4096u
@@ -145,21 +158,17 @@ static uint32_t dx_u32(const mxArray* a, const char* what, uint32_t max) {
     return (uint32_t)d;
 }
 
-/* An integer constant or a name from t (case-insensitive). */
-static int dx_enum(const mxArray* a, const ydb_name* t, const char* what) {
-    char err[400];
-    int v;
-    if (!mxIsChar(a)) return pm_int(a, what);
-    if (ydb_parse(t, pm_string(a, what), what, &v, err, sizeof err) < 0) pm_err("arg", "%s", err);
-    return v;
-}
+#define DX_E(i) (ydb_enums[i])
 
-static unsigned dx_feat(const mxArray* a) {
-    int v = dx_enum(a, ydb_feat_names, "feature"), i;
-    for (i = 0; ydb_feat_names[i].name; i++)
-        if (ydb_feat_names[i].value == v) return (unsigned)v;
-    pm_err("arg", "feature: %d is not one FEAT_* bit", v);
-    return 0;
+/* One Feature name: cap() asks about one group. */
+static unsigned dx_feat(const mxArray* a) { return (unsigned)pm_enum_arg(a, DX_E(YDB_FEATURE), "feature"); }
+
+/* A flag argument as true or false (logical, or 0 or 1): an old orient
+ * bit mask (2, 3) is refused, not read as true. */
+static int dx_tf_arg(const mxArray* a, const char* what) {
+    double d = pm_scalar(a, what);
+    if (d != 0.0 && d != 1.0) pm_err("arg", "%s: true or false", what);
+    return d != 0.0;
 }
 
 static const char* dx_code_id(int rc) {
@@ -253,59 +262,48 @@ static mxArray* dx_take(dx_dev* d, uint64_t max) {
 }
 
 static mxArray* dx_ident(const ydpx_ident* id) {
-    static const char* f[] = { "model", "model_name", "devsel", "part", "firmware", "ram_bytes", "ppx_firmware",
-                               "has", "has_propixx", "has_trackpixx", "serial" };
-    mxArray* s = mxCreateStructMatrix(1, 1, 11, f);
-    dx_set(s, "model", dx_d(id->model));
-    dx_set(s, "model_name", mxCreateString(ydpx_model_name(id->model)));
+    static const char* f[] = { "model", "devsel", "part", "firmware", "ram_bytes", "ppx_firmware", "has", "serial" };
+    mxArray* s = mxCreateStructMatrix(1, 1, 8, f);
+    dx_set(s, "model", pm_enum_out(DX_E(YDB_MODEL), id->model));
     dx_set(s, "devsel", dx_d(id->devsel));
     dx_set(s, "part", dx_d(id->part));
     dx_set(s, "firmware", dx_d(id->firmware));
     dx_set(s, "ram_bytes", dx_d(id->ram_bytes));
     dx_set(s, "ppx_firmware", dx_d(id->ppx_firmware));
-    dx_set(s, "has", dx_d(id->has));
-    dx_set(s, "has_propixx", dx_tf(id->has & YDPX_HAS_PROPIXX));
-    dx_set(s, "has_trackpixx", dx_tf(id->has & YDPX_HAS_TRACKPIXX));
+    dx_set(s, "has", pm_flags_out(DX_E(YDB_HAS), (int)id->has));
     dx_set(s, "serial", mxCreateString(id->serial));
     return s;
 }
 
-/* An identity from a struct (model, firmware, ppx_firmware, has; model
- * required), or the open handle's. */
+/* An identity from a struct (model, a name; firmware, ppx_firmware,
+ * numbers; has, a cell of names; model required), or the open handle's. */
 static void dx_ident_in(const mxArray* a, ydpx_ident* id) {
     const mxArray* v;
     memset(id, 0, sizeof *id);
     if (!mxIsStruct(a)) { *id = dx_get(a)->dev->id; return; }
     if (mxGetNumberOfElements(a) != 1) pm_err("arg", "identity: a 1x1 struct");
     if (!(v = pm_field(a, "model"))) pm_err("arg", "identity: needs 'model'");
-    id->model = dx_enum(v, ydb_model_names, "model");
+    id->model = pm_enum_arg(v, DX_E(YDB_MODEL), "model");
     if ((v = pm_field(a, "firmware"))) id->firmware = dx_u32(v, "firmware", 0xFFFFFFFFu);
     if ((v = pm_field(a, "ppx_firmware"))) id->ppx_firmware = dx_u32(v, "ppx_firmware", 0xFFFFFFFFu);
-    if ((v = pm_field(a, "has"))) id->has = dx_u32(v, "has", 0xFFFFFFFFu);
+    if ((v = pm_field(a, "has"))) id->has = (unsigned)pm_flags_arg(v, DX_E(YDB_HAS), "has");
 }
 
+/* A struct with one field per feature, its lower-case name: a fixed field
+ * set, as identity's. */
 static mxArray* dx_caps(const ydpx_ident* id) {
-    int i, n = 0;
+    const ysp_enum* fe = DX_E(YDB_FEATURE);
     const char* names[16];
-    char lower[16][24];
+    int i, n = fe->n < 16 ? fe->n : 16;
     mxArray* s;
-    for (i = 0; ydb_feat_names[i].name && i < 16; i++) {
-        size_t k;
-        for (k = 0; ydb_feat_names[i].name[k] && k + 1 < sizeof lower[i]; k++) {
-            char c = ydb_feat_names[i].name[k];
-            lower[i][k] = (char)(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
-        }
-        lower[i][k] = 0;
-        names[i] = lower[i];
-        n++;
-    }
+    for (i = 0; i < n; i++) names[i] = fe->m[i].name;
     s = mxCreateStructMatrix(1, 1, n, names);
     for (i = 0; i < n; i++) {
         static const char* cf[] = { "answer", "why" };
         const char* why = NULL;
-        int c = ydpx_cap(id, (unsigned)ydb_feat_names[i].value, &why);
+        int c = ydpx_cap(id, (unsigned)fe->m[i].value, &why);
         mxArray* e = mxCreateStructMatrix(1, 1, 2, cf);
-        dx_set(e, "answer", mxCreateString(ydb_cap_name(c)));
+        dx_set(e, "answer", pm_enum_out(DX_E(YDB_CAP), c));
         dx_set(e, "why", mxCreateString(why ? why : ""));
         mxSetFieldByNumber(s, 0, i, e);
     }
@@ -333,7 +331,7 @@ static mxArray* dx_fit(const yrt_fit_info* f) {
 }
 
 static mxArray* dx_stats(dx_dev* d) {
-    static const char* f[] = { "state", "state_name", "opens", "polls", "din_records", "events", "clamped",
+    static const char* f[] = { "state", "opens", "polls", "din_records", "events", "clamped",
                                "din_torn", "outs", "outs_failed", "marks", "marks_lost", "rt", "update_hist",
                                "poll_max", "reader_cpu", "last_poll", "last_device_ns", "fit", "queued",
                                "queue_events", "queue_dropped", "queue_max_used", "queue_capacity" };
@@ -344,9 +342,8 @@ static mxArray* dx_stats(dx_dev* d) {
     memset(&st, 0, sizeof st);
     if (d->opened) ydpx_stats_get(d->dev, &st);
     else { st = d->dev->st; st.state = YDPX_CLOSED; }
-    s = mxCreateStructMatrix(1, 1, 24, f);
-    dx_set(s, "state", dx_d(st.state));
-    dx_set(s, "state_name", mxCreateString(ydpx_state_name(st.state)));
+    s = mxCreateStructMatrix(1, 1, 23, f);
+    dx_set(s, "state", pm_enum_out(DX_E(YDB_STATE), st.state));
     dx_set(s, "opens", dx_d(st.opens));
     dx_set(s, "polls", dx_d((double)st.polls));
     dx_set(s, "din_records", dx_d((double)st.din_records));
@@ -383,30 +380,26 @@ static mxArray* dx_stats(dx_dev* d) {
 }
 
 static mxArray* dx_video(const ydpx_video_info* v) {
-    static const char* f[] = { "period", "period_ns", "w", "h", "vtotal", "mode", "mode_name", "seq", "seq_name",
-                               "orient", "rear", "ceiling" };
-    mxArray* s = mxCreateStructMatrix(1, 1, 12, f);
+    static const char* f[] = { "period", "period_ns", "w", "h", "vtotal", "mode", "seq", "rear", "ceiling" };
+    mxArray* s = mxCreateStructMatrix(1, 1, 9, f);
     dx_set(s, "period", dx_d(dx_s(v->period_ns)));
     dx_set(s, "period_ns", dx_i64(v->period_ns));
     dx_set(s, "w", dx_d(v->w));
     dx_set(s, "h", dx_d(v->h));
     dx_set(s, "vtotal", dx_d(v->vtotal));
-    dx_set(s, "mode", dx_d(v->mode));
-    dx_set(s, "mode_name", mxCreateString(ydpx_vid_mode_name(v->mode)));
-    dx_set(s, "seq", dx_d(v->seq));
-    dx_set(s, "seq_name", mxCreateString(v->seq < 0 ? "" : ydpx_seq_name(v->seq)));
-    dx_set(s, "orient", dx_d(v->orient));
+    dx_set(s, "mode", pm_enum_out(DX_E(YDB_VID_MODE), v->mode));
+    dx_set(s, "seq", pm_enum_out(DX_E(YDB_SEQ), v->seq));   /* '': no PROPixx */
     dx_set(s, "rear", dx_tf(v->orient & YDPX_ORIENT_REAR));
     dx_set(s, "ceiling", dx_tf(v->orient & YDPX_ORIENT_CEILING));
     return s;
 }
 
 static mxArray* dx_subframes(const ydpx_subframes* sf) {
-    static const char* f[] = { "prog", "name", "n", "in_w", "in_h", "period", "period_ns", "latency", "latency_ns",
-                               "flags", "subframes" };
+    static const char* f[] = { "prog", "n", "in_w", "in_h", "period", "period_ns", "latency", "latency_ns", "flags",
+                               "subframes" };
     static const char* sff[] = { "index", "x", "y", "w", "h", "channel", "view", "onset", "onset_ns", "dur",
                                  "dur_ns" };
-    mxArray *s = mxCreateStructMatrix(1, 1, 11, f), *list = mxCreateStructMatrix(1, (size_t)sf->n, 11, sff);
+    mxArray *s = mxCreateStructMatrix(1, 1, 10, f), *list = mxCreateStructMatrix(1, (size_t)sf->n, 11, sff);
     int k;
     for (k = 0; k < sf->n; k++) {
         const ydpx_subframe* e = &sf->s[k];
@@ -415,15 +408,14 @@ static mxArray* dx_subframes(const ydpx_subframes* sf) {
         mxSetField(list, (size_t)k, "y", dx_d(e->y));
         mxSetField(list, (size_t)k, "w", dx_d(e->w));
         mxSetField(list, (size_t)k, "h", dx_d(e->h));
-        mxSetField(list, (size_t)k, "channel", dx_d(e->channel));
-        mxSetField(list, (size_t)k, "view", dx_d(e->view));
+        mxSetField(list, (size_t)k, "channel", pm_enum_out(DX_E(YDB_CHANNEL), e->channel));
+        mxSetField(list, (size_t)k, "view", pm_enum_out(DX_E(YDB_VIEW), e->view));
         mxSetField(list, (size_t)k, "onset", dx_d(e->onset_ns < 0 ? mxGetNaN() : dx_s(e->onset_ns)));
         mxSetField(list, (size_t)k, "onset_ns", dx_i64(e->onset_ns < 0 ? -1 : e->onset_ns));
         mxSetField(list, (size_t)k, "dur", dx_d(e->dur_ns < 0 ? mxGetNaN() : dx_s(e->dur_ns)));
         mxSetField(list, (size_t)k, "dur_ns", dx_i64(e->dur_ns < 0 ? -1 : e->dur_ns));
     }
-    dx_set(s, "prog", dx_d(sf->prog));
-    dx_set(s, "name", mxCreateString(ydpx_seq_name(sf->prog)));
+    dx_set(s, "prog", pm_enum_out(DX_E(YDB_SEQ), sf->prog));
     dx_set(s, "n", dx_d(sf->n));
     dx_set(s, "in_w", dx_d(sf->in_w));
     dx_set(s, "in_h", dx_d(sf->in_h));
@@ -431,21 +423,29 @@ static mxArray* dx_subframes(const ydpx_subframes* sf) {
     dx_set(s, "period_ns", dx_i64(sf->period_ns));
     dx_set(s, "latency", dx_d(dx_s(sf->latency_ns)));
     dx_set(s, "latency_ns", dx_i64(sf->latency_ns));
-    dx_set(s, "flags", dx_d(sf->flags));
+    dx_set(s, "flags", pm_flags_out(DX_E(YDB_SUBFRAME_FLAG), sf->flags));
     dx_set(s, "subframes", list);
     return s;
+}
+
+/* A config record's asked and got: the name for a setting that takes one,
+ * else the register value. */
+static mxArray* dx_cfg_value(uint32_t what, uint32_t v) {
+    int i = what == YDPX_CFG_PIXEL ? YDB_PIXEL_MODE : what == YDPX_CFG_VID ? YDB_VID_MODE
+          : what == YDPX_CFG_SEQ ? YDB_SEQ : -1;
+    return i < 0 ? dx_d(v) : pm_enum_out(DX_E(i), (int)v);
 }
 
 /* A record as a struct: kind, t, t_ns, seq, aux and the kind's fields. */
 static mxArray* dx_record(const yrt_event* e) {
     const yrt_payload* u = &e->u;
-    const char* kind = ydb_rec_name(e->source, e->kind);
+    int rk = ydb_rec_kind(e->source, e->kind);
     const char* f[16];
     mxArray* v[16];
     int n = 0, i;
     mxArray* s;
 #define DX_F(name, val) do { f[n] = (name); v[n] = (val); n++; } while (0)
-    DX_F("kind", mxCreateString(kind));
+    DX_F("kind", pm_enum_out(DX_E(YDB_RECORD_KIND), rk));   /* '': a kind this build does not know */
     DX_F("t", dx_d(dx_s(e->t_ns)));
     DX_F("t_ns", dx_i64(e->t_ns));
     DX_F("seq", dx_d(e->seq));
@@ -453,10 +453,9 @@ static mxArray* dx_record(const yrt_event* e) {
     if (e->source == YRT_SRC_DEVICE) {
         switch (e->kind) {
         case YDPX_REC_STATE:
-            DX_F("old", dx_d(u->u32[0]));
-            DX_F("new", dx_d(u->u32[1]));
-            DX_F("new_name", mxCreateString(ydpx_state_name((int)u->u32[1])));
-            DX_F("why", dx_d(u->u32[2]));
+            DX_F("old", pm_enum_out(DX_E(YDB_STATE), (int)u->u32[0]));
+            DX_F("new", pm_enum_out(DX_E(YDB_STATE), (int)u->u32[1]));
+            DX_F("why", pm_enum_out(DX_E(YDB_WHY), (int)u->u32[2]));
             DX_F("opens", dx_d(u->u32[3]));
             break;
         case YDPX_REC_GAP:
@@ -476,20 +475,20 @@ static mxArray* dx_record(const yrt_event* e) {
             DX_F("width", dx_d(dx_s(u->i64[2])));
             DX_F("deadline", dx_d(dx_s(u->i64[3])));
             DX_F("code", dx_d(u->u32[8]));
-            DX_F("flags", dx_d(u->u16[18]));
+            DX_F("flags", pm_flags_out(DX_E(YDB_OUT_FLAG), u->u16[18]));
             DX_F("out", dx_d(u->u16[19]));
             break;
         case YDPX_REC_IDENT:
-            DX_F("model", dx_d(u->u32[0]));
+            DX_F("model", pm_enum_out(DX_E(YDB_MODEL), (int)u->u32[0]));
             DX_F("firmware", dx_d(u->u32[2]));
             DX_F("ppx_firmware", dx_d(u->u32[4]));
-            DX_F("has", dx_d(u->u32[5]));
+            DX_F("has", pm_flags_out(DX_E(YDB_HAS), (int)u->u32[5]));
             break;
         case YDPX_REC_CONFIG:
-            DX_F("what", mxCreateString(ydb_cfg_name(u->u32[0])));
-            DX_F("asked", dx_d(u->u32[1]));
-            DX_F("got", dx_d(u->u32[2]));
-            DX_F("result", dx_d(u->i32[3]));
+            DX_F("what", pm_enum_out(DX_E(YDB_CONFIG), (int)u->u32[0]));
+            DX_F("asked", dx_cfg_value(u->u32[0], u->u32[1]));
+            DX_F("got", dx_cfg_value(u->u32[0], u->u32[2]));
+            DX_F("result", pm_enum_out(DX_E(YDB_ERROR_CODE), u->i32[3]));
             break;
         case YDPX_REC_MARK:
             DX_F("device_ns", pm_u64_out(u->u64[0]));
@@ -497,7 +496,7 @@ static mxArray* dx_record(const yrt_event* e) {
             DX_F("mapped_ns", dx_i64(u->i64[1] ? u->i64[1] : -1));
             DX_F("out_t_before", dx_d(dx_s(u->i64[2])));
             DX_F("code", dx_d(u->u32[6]));
-            DX_F("flags", dx_d(u->u16[14]));
+            DX_F("flags", pm_flags_out(DX_E(YDB_OUT_FLAG), u->u16[14]));
             DX_F("out", dx_d(u->u16[15]));
             break;
         default: break;
@@ -686,50 +685,9 @@ static mxArray* dx_c48_decode(const mxArray* a) {
 /* ---- constants ------------------------------------------------------------ */
 
 static mxArray* dx_constants(void) {
-    static const struct { const char* name; double v; } c[] = {
-        { "OK", YDPX_OK }, { "ERR_ARG", YDPX_ERR_ARG }, { "ERR_NOLIB", YDPX_ERR_NOLIB },
-        { "ERR_SYMBOL", YDPX_ERR_SYMBOL }, { "ERR_STATE", YDPX_ERR_STATE }, { "ERR_DPX", YDPX_ERR_DPX },
-        { "ERR_UNSUPPORTED", YDPX_ERR_UNSUPPORTED }, { "ERR_READBACK", YDPX_ERR_READBACK },
-        { "CLOSED", YDPX_CLOSED }, { "OPENING", YDPX_OPENING }, { "RUNNING", YDPX_RUNNING }, { "LOST", YDPX_LOST },
-        { "FAILED", YDPX_FAILED },
-        { "WHY_START", YDPX_WHY_START }, { "WHY_IDENTIFIED", YDPX_WHY_IDENTIFIED },
-        { "WHY_DISCONNECTED", YDPX_WHY_DISCONNECTED }, { "WHY_SILENT", YDPX_WHY_SILENT },
-        { "WHY_WRONG_DEVICE", YDPX_WHY_WRONG_DEVICE }, { "WHY_STOP", YDPX_WHY_STOP },
-        { "OUT_DEVICE_TIMED", YDPX_OUT_DEVICE_TIMED }, { "OUT_FAILED", YDPX_OUT_FAILED }, { "OUT_FLIP", YDPX_OUT_FLIP },
-        { "OUT_REPLACED", YDPX_OUT_REPLACED }, { "OUT_PULSE", YDPX_OUT_PULSE }, { "OUT_VSYNC", YDPX_OUT_VSYNC },
-        { "MODEL_DATAPIXX", YDPX_MODEL_DATAPIXX }, { "MODEL_DATAPIXX2", YDPX_MODEL_DATAPIXX2 },
-        { "MODEL_DATAPIXX3", YDPX_MODEL_DATAPIXX3 }, { "MODEL_VIEWPIXX", YDPX_MODEL_VIEWPIXX },
-        { "MODEL_PROPIXX_CTRL", YDPX_MODEL_PROPIXX_CTRL }, { "MODEL_PROPIXX", YDPX_MODEL_PROPIXX },
-        { "MODEL_TRACKPIXX", YDPX_MODEL_TRACKPIXX }, { "MODEL_IOHUB", YDPX_MODEL_IOHUB },
-        { "HAS_PROPIXX", YDPX_HAS_PROPIXX }, { "HAS_TRACKPIXX", YDPX_HAS_TRACKPIXX },
-        { "FEAT_PIXEL", YDPX_FEAT_PIXEL }, { "FEAT_PIXEL_GB", YDPX_FEAT_PIXEL_GB }, { "FEAT_PIXEL_B", YDPX_FEAT_PIXEL_B },
-        { "FEAT_PSYNC", YDPX_FEAT_PSYNC }, { "FEAT_VIDEO", YDPX_FEAT_VIDEO }, { "FEAT_SEQ", YDPX_FEAT_SEQ },
-        { "FEAT_SERIAL", YDPX_FEAT_SERIAL }, { "FEAT_DIN_LOG", YDPX_FEAT_DIN_LOG },
-        { "FEAT_DOUT_SCHED", YDPX_FEAT_DOUT_SCHED },
-        { "PIXEL_OFF", YDPX_PIXEL_OFF }, { "PIXEL_RGB", YDPX_PIXEL_RGB }, { "PIXEL_GB", YDPX_PIXEL_GB },
-        { "PIXEL_B", YDPX_PIXEL_B },
-        { "VID_C24", YDPX_VID_C24 }, { "VID_L48", YDPX_VID_L48 }, { "VID_M16", YDPX_VID_M16 }, { "VID_C48", YDPX_VID_C48 },
-        { "VID_L48D", YDPX_VID_L48D }, { "VID_M16D", YDPX_VID_M16D }, { "VID_C36D", YDPX_VID_C36D },
-        { "VID_RB24", YDPX_VID_RB24 }, { "VID_RB3D", YDPX_VID_RB3D }, { "VID_M16G", YDPX_VID_M16G },
-        { "SEQ_RGB", YDPX_SEQ_RGB }, { "SEQ_RB3D", YDPX_SEQ_RB3D }, { "SEQ_QUAD4X", YDPX_SEQ_QUAD4X },
-        { "SEQ_RGB240", YDPX_SEQ_RGB240 }, { "SEQ_RGB180", YDPX_SEQ_RGB180 }, { "SEQ_QUAD12X", YDPX_SEQ_QUAD12X },
-        { "SEQ_RGB_CAL_HBD", YDPX_SEQ_RGB_CAL_HBD }, { "SEQ_GREY3X", YDPX_SEQ_GREY3X },
-        { "SEQ_GREY720", YDPX_SEQ_GREY720 }, { "SEQ_RGB2", YDPX_SEQ_RGB2 }, { "SEQ_CUSTOM", YDPX_SEQ_CUSTOM },
-        { "MAX_SUBFRAMES", YDPX_MAX_SUBFRAMES },
-        { "CH_RGB", YDPX_CH_RGB }, { "CH_R", YDPX_CH_R }, { "CH_G", YDPX_CH_G }, { "CH_B", YDPX_CH_B },
-        { "VIEW_BOTH", YDPX_VIEW_BOTH }, { "VIEW_LEFT", YDPX_VIEW_LEFT }, { "VIEW_RIGHT", YDPX_VIEW_RIGHT },
-        { "SF_EQUAL_SLOTS", YDPX_SF_EQUAL_SLOTS }, { "SF_DOC_120HZ", YDPX_SF_DOC_120HZ },
-        { "SF_FLIP_X", YDPX_SF_FLIP_X }, { "SF_FLIP_Y", YDPX_SF_FLIP_Y }, { "SF_PARTIAL", YDPX_SF_PARTIAL },
-        { "ORIENT_REAR", YDPX_ORIENT_REAR }, { "ORIENT_CEILING", YDPX_ORIENT_CEILING },
-        { "KIND_BOX", YIN_KIND_BOX }, { "KIND_SYNC", YIN_KIND_SYNC }, { "PRESS", YIN_PRESS },
-        { "RELEASE", YIN_RELEASE }, { "DEVTICKS", YIN_DEVTICKS }, { "TIER_UNKNOWN", YIN_TIER_UNKNOWN },
-    };
-    const char* names[128];
-    size_t i, n = sizeof c / sizeof c[0];
-    mxArray* s;
-    for (i = 0; i < n; i++) names[i] = c[i].name;
-    s = mxCreateStructMatrix(1, 1, (int)n, names);
-    for (i = 0; i < n; i++) mxSetFieldByNumber(s, 0, (int)i, dx_d(c[i].v));
+    mxArray* s = pm_enum_constants(ydb_enums, YDB_N_ENUMS);
+    int f = mxAddField(s, "MAX_SUBFRAMES");
+    mxSetFieldByNumber(s, 0, f, dx_d(YDPX_MAX_SUBFRAMES));
     return s;
 }
 
@@ -813,6 +771,24 @@ static void cmd_open(mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
 
 /* ---- the simulated system ------------------------------------------------------ */
 
+/* The fake's accept mask from a cell of pixel mode names (1 << (mode - 1);
+ * 'off' is always taken) or video mode names (1 << mode); {} for none. */
+static uint32_t dx_accept(const mxArray* a, int e, const char* what) {
+    uint32_t mask = 0;
+    size_t i, n;
+    if (!mxIsCell(a)) pm_err("arg", "%s: a cell of names ({} for none)", what);
+    n = mxGetNumberOfElements(a);
+    for (i = 0; i < n; i++) {
+        const mxArray* c = mxGetCell(a, i);
+        int v;
+        if (!c) pm_err("arg", "%s: an empty cell", what);
+        v = pm_enum_arg(c, DX_E(e), what);
+        if (e == YDB_PIXEL_MODE && v == YDPX_PIXEL_OFF) pm_err("arg", "%s: 'off' is always taken", what);
+        mask |= e == YDB_PIXEL_MODE ? 1u << (v - 1) : 1u << v;
+    }
+    return mask;
+}
+
 static void cmd_sim_reset(int nrhs, const mxArray* prhs[]) {
     static const char* const fields[] = { "ppm", "write", "read", "jitter", "period", "models", "firmware", "serial",
                                           "accept_pixel", "accept_vid" };
@@ -837,9 +813,9 @@ static void cmd_sim_reset(int nrhs, const mxArray* prhs[]) {
         if ((v = pm_field(s, "models"))) {
             size_t i, n = mxIsCell(v) ? mxGetNumberOfElements(v) : 1;
             for (i = 0; i < n; i++) {
-                int m = dx_enum(mxIsCell(v) ? mxGetCell(v, i) : v, ydb_model_names, "models");
-                if (m < 1 || m > 8) pm_err("arg", "models: MODEL_* values");
-                o.models |= 1u << m;
+                const mxArray* x = mxIsCell(v) ? mxGetCell(v, i) : v;
+                if (!x) pm_err("arg", "models: an empty cell");
+                o.models |= 1u << pm_enum_arg(x, DX_E(YDB_MODEL), "models");
             }
         }
         if ((v = pm_field(s, "firmware"))) {
@@ -849,10 +825,11 @@ static void cmd_sim_reset(int nrhs, const mxArray* prhs[]) {
             nf = mxGetNumberOfFields(v);
             for (i = 0; i < nf; i++) {
                 int m;
-                char err[400];
-                if (ydb_parse(ydb_model_names, mxGetFieldNameByNumber(v, i), "firmware", &m, err, sizeof err) < 0)
-                    pm_err("arg", "%s", err);
-                if (m < 1 || m > 8) pm_err("arg", "firmware: MODEL_* names");
+                char list[400];
+                if (ysp_enum_value(DX_E(YDB_MODEL), mxGetFieldNameByNumber(v, i), &m) < 0) {
+                    ysp_enum_list(DX_E(YDB_MODEL), list, sizeof list);
+                    pm_err("arg", "firmware: unknown model '%s'; one of %s", mxGetFieldNameByNumber(v, i), list);
+                }
                 o.fw[m] = dx_u32(mxGetFieldByNumber(v, 0, i), "firmware revision", 0xFFFF);
             }
         }
@@ -861,8 +838,8 @@ static void cmd_sim_reset(int nrhs, const mxArray* prhs[]) {
             if (strlen(sn) >= sizeof o.serial) pm_err("arg", "serial: at most 63 bytes");
             snprintf(o.serial, sizeof o.serial, "%s", sn);
         }
-        if ((v = pm_field(s, "accept_pixel"))) { o.accept_pixel = dx_u32(v, "accept_pixel", 7); o.set_accept_pixel = 1; }
-        if ((v = pm_field(s, "accept_vid"))) { o.accept_vid = dx_u32(v, "accept_vid", 0xFFFFFFFFu); o.set_accept_vid = 1; }
+        if ((v = pm_field(s, "accept_pixel"))) { o.accept_pixel = dx_accept(v, YDB_PIXEL_MODE, "accept_pixel"); o.set_accept_pixel = 1; }
+        if ((v = pm_field(s, "accept_vid"))) { o.accept_vid = dx_accept(v, YDB_VID_MODE, "accept_vid"); o.set_accept_vid = 1; }
     }
     if (g_owner[1]) pm_err("state", "ysp_dpx: the handle '%s' is open on the simulated system: close it first",
                            g_owner[1]->dev->role_buf);
@@ -897,6 +874,7 @@ static mxArray* dx_sim_dout(void) {
 }
 
 static mxArray* dx_sim_registers(void) {
+    /* pixel is the register's bits (1 RGB, 2 GB, 4 B); vid and seq are names */
     static const char* f[] = { "dout", "din", "pixel", "psync_line", "psync_single", "psync_blank", "vid", "seq",
                                "rear", "ceiling", "din_log", "din_dir", "din_out", "open", "present", "server",
                                "frozen", "clut_writes" };
@@ -911,7 +889,10 @@ static mxArray* dx_sim_registers(void) {
     v[13] = fk->open; v[14] = fk->present; v[15] = fk->server; v[16] = fk->frozen; v[17] = fk->clut_writes;
     ydb_sim_unlock();
     s = mxCreateStructMatrix(1, 1, 18, f);
-    for (i = 0; i < 18; i++) mxSetFieldByNumber(s, 0, i, dx_d(v[i]));
+    for (i = 0; i < 18; i++)
+        mxSetFieldByNumber(s, 0, i, i == 6   ? pm_enum_out(DX_E(YDB_VID_MODE), (int)v[i])
+                                    : i == 7 ? pm_enum_out(DX_E(YDB_SEQ), (int)v[i])
+                                             : dx_d(v[i]));
     return s;
 }
 
@@ -931,16 +912,9 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
     }
     if (strcmp(cmd, "now") == 0) { plhs[0] = dx_d((double)yrt_now_ns() / 1e9); return; }
     if (strcmp(cmd, "constants") == 0) { plhs[0] = dx_constants(); return; }
-    if (strcmp(cmd, "strerror") == 0) {
-        pm_nargs(nrhs, 2, "s = ysp_dpx('strerror', code)");
-        plhs[0] = mxCreateString(ydpx_strerror(pm_int(prhs[1], "code")));
-        return;
-    }
-    if (strcmp(cmd, "seq_name") == 0 || strcmp(cmd, "seq_min_rev") == 0) {
-        int prog;
-        pm_nargs(nrhs, 2, "ysp_dpx('seq_name', prog)");
-        prog = dx_enum(prhs[1], ydb_seq_names, "program");
-        plhs[0] = cmd[4] == 'n' ? mxCreateString(ydpx_seq_name(prog)) : dx_d(ydpx_seq_min_rev(prog));
+    if (strcmp(cmd, "seq_min_rev") == 0) {
+        pm_nargs(nrhs, 2, "rev = ysp_dpx('seq_min_rev', prog)");
+        plhs[0] = dx_d(ydpx_seq_min_rev(pm_enum_arg(prhs[1], DX_E(YDB_SEQ), "prog")));
         return;
     }
     if (strcmp(cmd, "lib_info") == 0) {
@@ -959,36 +933,38 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         char err[160];
         int is_sim, n, i;
         ydpx_lib* L = dx_lib(nrhs >= 2 && !mxIsEmpty(prhs[1]) ? prhs[1] : NULL, &is_sim);
-        static const char* f[] = { "model", "model_name", "devsel", "part", "firmware", "ram_bytes", "ppx_firmware",
-                                   "has", "has_propixx", "has_trackpixx", "serial" };
+        static const char* f[] = { "model", "devsel", "part", "firmware", "ram_bytes", "ppx_firmware", "has",
+                                   "serial" };
         if (g_owner[is_sim])
             pm_err("state", "ysp_dpx: devices: the handle '%s' is open on this libdpx; use 'identity'",
                    g_owner[is_sim]->dev->role_buf);
         err[0] = 0;
         n = ydpx_list(L, ids, 8, err);
         if (n < 0) pm_err(dx_code_id(n), "%s", err);
-        plhs[0] = mxCreateStructMatrix(1, (size_t)n, 11, f);
+        plhs[0] = mxCreateStructMatrix(1, (size_t)n, 8, f);
         for (i = 0; i < n; i++) {
             mxArray* one = dx_ident(&ids[i]);
             int k;
-            for (k = 0; k < 11; k++) mxSetFieldByNumber(plhs[0], (size_t)i, k, mxDuplicateArray(mxGetFieldByNumber(one, 0, k)));
+            for (k = 0; k < 8; k++) mxSetFieldByNumber(plhs[0], (size_t)i, k, mxDuplicateArray(mxGetFieldByNumber(one, 0, k)));
             mxDestroyArray(one);
         }
         if (nlhs > 1) plhs[1] = mxCreateString(n ? "" : err);
         return;
     }
     if (strcmp(cmd, "subframes") == 0) {
-        /* sf = ysp_dpx('subframes', prog, w, h, period[, orient]) */
+        /* sf = ysp_dpx('subframes', prog, w, h, period[, rear[, ceiling]]) */
         ydpx_subframes sf;
         int prog, rc;
         unsigned orient = 0;
-        pm_nargs(nrhs, 5, "sf = ysp_dpx('subframes', prog, w, h, period[, orient])");
-        prog = dx_enum(prhs[1], ydb_seq_names, "program");
-        if (nrhs >= 6) orient = dx_u32(prhs[5], "orient", 3);
+        pm_nargs(nrhs, 5, "sf = ysp_dpx('subframes', prog, w, h, period[, rear[, ceiling]])");
+        prog = pm_enum_arg(prhs[1], DX_E(YDB_SEQ), "prog");
+        if (nrhs >= 6 && !mxIsEmpty(prhs[5]) && dx_tf_arg(prhs[5], "rear")) orient |= YDPX_ORIENT_REAR;
+        if (nrhs >= 7 && !mxIsEmpty(prhs[6]) && dx_tf_arg(prhs[6], "ceiling")) orient |= YDPX_ORIENT_CEILING;
         rc = ydpx_subframes_get(prog, pm_int(prhs[2], "w"), pm_int(prhs[3], "h"), dx_period(prhs[4], "period"),
                                 orient, &sf);
         if (rc == YDPX_ERR_UNSUPPORTED)
-            pm_err("unsupported", "ysp_dpx: subframes: VPixx does not document the layout of %s", ydpx_seq_name(prog));
+            pm_err("unsupported", "ysp_dpx: subframes: VPixx does not document the layout of %s",
+                   ysp_enum_name(DX_E(YDB_SEQ), prog));
         if (rc < 0) pm_err("arg", "ysp_dpx: subframes: a size > 0 and even w and h for a quadrant program");
         plhs[0] = dx_subframes(&sf);
         return;
@@ -1032,7 +1008,7 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         {
             const char* why = NULL;
             int c = ydpx_cap(&id, dx_feat(prhs[2]), &why);
-            plhs[0] = mxCreateString(ydb_cap_name(c));
+            plhs[0] = pm_enum_out(DX_E(YDB_CAP), c);
             if (nlhs > 1) plhs[1] = mxCreateString(why ? why : "");
         }
         return;
@@ -1075,11 +1051,12 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
             return;
         }
         if (strcmp(cmd, "sim_accept") == 0) {
-            /* ysp_dpx('sim_accept', pixel, vid): [] keeps a value */
+            /* ysp_dpx('sim_accept', pixel, vid): cells of names; [] keeps a set, {} takes none */
             uint32_t p = 0, vm = 0;
-            int sp = nrhs >= 2 && !mxIsEmpty(prhs[1]), sv = nrhs >= 3 && !mxIsEmpty(prhs[2]);
-            if (sp) p = dx_u32(prhs[1], "pixel", 7);
-            if (sv) vm = dx_u32(prhs[2], "vid", 0xFFFFFFFFu);
+            int sp = nrhs >= 2 && !(mxIsEmpty(prhs[1]) && !mxIsCell(prhs[1]));
+            int sv = nrhs >= 3 && !(mxIsEmpty(prhs[2]) && !mxIsCell(prhs[2]));
+            if (sp) p = dx_accept(prhs[1], YDB_PIXEL_MODE, "pixel");
+            if (sv) vm = dx_accept(prhs[2], YDB_VID_MODE, "vid");
             ydb_sim_lock();
             if (sp) fk->accept_pixel = p;
             if (sv) fk->accept_vid = vm;
@@ -1180,9 +1157,9 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         dx_dev* d = dx_open_dev(prhs[1]);
         int x, rc;
         pm_nargs(nrhs, 3, "ysp_dpx(command, h, value)");
-        if (cmd[0] == 'p') { x = dx_enum(prhs[2], ydb_pixel_names, "pixel mode"); rc = ydpx_pixel_mode(d->dev, x); }
-        else if (cmd[0] == 'v') { x = dx_enum(prhs[2], ydb_vid_names, "video mode"); rc = ydpx_vid_mode(d->dev, x); }
-        else { x = dx_enum(prhs[2], ydb_seq_names, "program"); rc = ydpx_seq_set(d->dev, x); }
+        if (cmd[0] == 'p') { x = pm_enum_arg(prhs[2], DX_E(YDB_PIXEL_MODE), "mode"); rc = ydpx_pixel_mode(d->dev, x); }
+        else if (cmd[0] == 'v') { x = pm_enum_arg(prhs[2], DX_E(YDB_VID_MODE), "mode"); rc = ydpx_vid_mode(d->dev, x); }
+        else { x = pm_enum_arg(prhs[2], DX_E(YDB_SEQ), "prog"); rc = ydpx_seq_set(d->dev, x); }
         dx_cfg_done(d, rc, cmd);
         return;
     }
@@ -1192,8 +1169,7 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         int line;
         unsigned fl = 0;
         pm_nargs(nrhs, 3, "ysp_dpx('psync', h, line[, single_line[, blank_line]])");
-        line = pm_int(prhs[2], "line");
-        if (line < 0 || line > 0xFFFF) pm_err("arg", "line: 0 to 65535");
+        line = (int)dx_u32(prhs[2], "line", 0xFFFF);
         if (nrhs >= 4 && pm_bool(prhs[3], "single_line")) fl |= YDPX_PSYNC_SINGLE_LINE;
         if (nrhs >= 5 && pm_bool(prhs[4], "blank_line")) fl |= YDPX_PSYNC_BLANK_LINE;
         dx_cfg_done(d, ydpx_psync(d->dev, line, fl), "psync");
@@ -1228,7 +1204,7 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         dx_dev* d = dx_open_dev(prhs[1]);
         int rc = ydpx_seq_get(d->dev);
         dx_cfg_done(d, rc, "seq_get");
-        plhs[0] = dx_d(rc);
+        plhs[0] = pm_enum_out(DX_E(YDB_SEQ), rc);
         return;
     }
     if (strcmp(cmd, "orient") == 0) {
@@ -1267,8 +1243,7 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
     if (strcmp(cmd, "state") == 0) {
         dx_dev* d = dx_get(prhs[1]);
         int st = d->opened ? ydpx_state(d->dev) : YDPX_CLOSED;
-        plhs[0] = dx_d(st);
-        if (nlhs > 1) plhs[1] = mxCreateString(ydpx_state_name(st));
+        plhs[0] = pm_enum_out(DX_E(YDB_STATE), st);
         return;
     }
     if (strcmp(cmd, "error") == 0) { plhs[0] = mxCreateString(ydpx_error(dx_get(prhs[1])->dev)); return; }
@@ -1276,9 +1251,9 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         static const char* f[] = { "kind", "tier", "partial", "device", "lo", "hi", "note" };
         yin_source src = ydpx_source(dx_get(prhs[1])->dev, YIN_KIND_BOX);
         plhs[0] = mxCreateStructMatrix(1, 1, 7, f);
-        dx_set(plhs[0], "kind", dx_d(src.kind));
-        dx_set(plhs[0], "tier", dx_d(src.tier));
-        dx_set(plhs[0], "partial", dx_d(src.partial));
+        dx_set(plhs[0], "kind", pm_enum_out(DX_E(YDB_KIND), src.kind));
+        dx_set(plhs[0], "tier", pm_enum_out(DX_E(YDB_TIER), src.tier));
+        dx_set(plhs[0], "partial", dx_tf(src.partial));
         dx_set(plhs[0], "device", dx_d(src.device));
         dx_set(plhs[0], "lo", dx_d(dx_s(src.lo_ns)));
         dx_set(plhs[0], "hi", dx_d(dx_s(src.hi_ns)));

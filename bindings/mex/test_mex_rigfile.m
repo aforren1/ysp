@@ -1,0 +1,186 @@
+function test_mex_rigfile()
+%TEST_MEX_RIGFILE  Key checks of the ysp_rigfile MEX function: names in and
+%   out (one spelling, numbers refused), and the round trips of a role's
+%   'desc' into ysp_device('open'), ysp_eye('open') and ysp_dpx('open')
+%   with no conversion. The round trips run on the simulated devices
+%   (ysp_device's sims, ysp_eye's fake libeyelink_core, ysp_dpx's simulated
+%   system) and skip a MEX file that is not built. test_mex_device.m has
+%   the rest of the profile checks.
+%   Runs in MATLAB and in Octave. Prints PASS with the number of checks, or
+%   stops with the error of the first check that failed. Build first (run
+%   build.m), then from this directory: test_mex_rigfile.
+
+    global YSP_RIGFILE_CHECKS %#ok<GVMIS>
+    YSP_RIGFILE_CHECKS = 0;
+    here = fileparts(mfilename('fullpath'));
+    addpath(here);
+    [bv, hv] = ysp_rigfile('version');
+    fprintf('ysp_rigfile %s (ysp/rigfile.h %s)\n', bv, hv);
+    check(strcmp(bv, '2.0.0'), 'version');
+
+    % ---- names in ----
+    p = ysp_rigfile('new', 'booth-2');
+    ysp_rigfile('bind', p, 'resp', 'line', 'serial:16C0:0483:B1:');
+    ysp_rigfile('bind', p, 'trig', 'TriggerBox', 'serial:0403:6001:TB0123:');   % without case, as every name
+    ysp_rigfile('bind', p, 'eeg', 'lsl', 'lsl:EEG:EEG:abc:host');
+    expect_error('ysp_rigfile:arg', @() ysp_rigfile('bind', p, 'x', 4, 'serial:0403:6001:TB0123:'));   % a number
+    expect_error('ysp_rigfile:arg', @() ysp_rigfile('bind', p, 'x', 65, 'eyelink:100.1.1.1'));
+    expect_error('ysp_rigfile:arg', @() ysp_rigfile('bind', p, 'x', 'nofamily', 'serial:1:2::'));
+    expect_error('ysp_rigfile:arg', @() ysp_rigfile('bind', p, 'x', {'line'}, 'serial:1:2::'));
+    try
+        ysp_rigfile('bind', p, 'x', 4, 'k');
+    catch e
+        check(~isempty(strfind(e.message, '''triggerbox''')) && ~isempty(strfind(e.message, '''dpx''')), ...
+              'the refusal lists both tables: %s', e.message); %#ok<STREMP>
+    end
+    expect_error('ysp_rigfile:usage', @() ysp_rigfile('check_name', 1));   % the *_name twin is gone
+
+    % ---- names out ----
+    r = ysp_rigfile('role', p, 'trig');
+    check(strcmp(r.family, 'triggerbox') && ~isfield(r, 'family_id'), 'role family: a name, no family_id');
+    r = ysp_rigfile('role', p, 'eeg');
+    check(strcmp(r.family, 'lsl') && isempty(r.eye) && isempty(r.dpx), 'role family lsl');
+    d = ysp_rigfile('desc', p, 'trig');
+    check(strcmp(d.family, 'triggerbox') && strcmp(d.role, 'trig') && ~isfield(d, 'pulse'), 'desc: family a name');
+    src = ysp_rigfile('source', p, 'resp');
+    check(strcmp(src.tier, 'unknown') && ischar(src.kind) && islogical(src.partial) && ~src.partial, ...
+          'source: tier and kind names, partial logical');
+    expect_error('ysp_rigfile:format', @() ysp_rigfile('desc', p, 'eeg'));   % lsl: ysp/net.h
+    expect_error('ysp_rigfile:missing', @() ysp_rigfile('desc', p, 'nope'));
+    sp = ysp_rigfile('parse', ['{"format": "ysp-rig 1", "rig": "r", "written": "2026-11-16T00:00:00Z", "roles": {' ...
+        '"trig": {"family": "triggerbox", "key": "serial:0403:6001:TB0123:", "latency": {"n": 200, "p5_s": 0.0002, ' ...
+        '"median_s": 0.0005, "p95_s": 0.0009, "max_s": 0.002, "date": "2026-10-09T13:58:12Z", "sha256": "' repmat('0', 1, 64) '"}}}, ' ...
+        '"signals": {"left": {"adapter": "raw_mouse", "device": "click", "per_count": [0.0078125, -0.0078125], ' ...
+        '"units": "display_cm"}}}']);
+    si = ysp_rigfile('info', sp);
+    t = si.roles(1);
+    check(strcmp(t.latency.check, 'not_run') && ~isfield(t.latency, 'check_name'), 'check: a name, no check_name');
+    check(strcmp(si.signals(1).adapter, 'raw_mouse') && strcmp(si.signals(1).units, 'display_cm') && ...
+          strcmp(si.signals(1).device, 'click'), 'signals: names');
+    ysp_rigfile('close', sp);
+
+    % ---- eye tracker and VPixx roles: ysp_eye's and ysp_dpx's names ----
+    ep = ysp_rigfile('parse', ['{"format": "ysp-rig 1", "rig": "r", "written": "2026-12-13T00:00:00Z", "roles": {' ...
+        '"gaze": {"family": "eyelink", "key": "eyelink:100.1.1.7", "options": {"clock": "sdk", "max_width_s": 0.002}}, ' ...
+        '"neon": {"family": "pupil_neon", "key": "pupil_neon:192.168.1.20:8080/MOD-7", "options": {"tcp": true}}, ' ...
+        '"io": {"family": "dpx", "key": "dpx:", "pulse_s": 0.001, "options": {"model": "VIEWPixx", ' ...
+        '"din": {"box": 255, "sync": 256, "active_low": 0}, "debounce": true, "pixel_mode": "gb", "ceiling": true}}}}']);
+    g = ysp_rigfile('role', ep, 'gaze');
+    check(strcmp(g.family, 'eyelink') && strcmp(g.eye.clock, 'sdk') && isempty(g.dpx), 'eye role: clock a name');
+    io = ysp_rigfile('role', ep, 'io');
+    check(strcmp(io.family, 'dpx') && strcmp(io.dpx.model, 'viewpixx') && strcmp(io.dpx.pixel_mode, 'gb') && ...
+          io.dpx.ceiling && ~io.dpx.rear, 'dpx role: model and pixel_mode ysp_dpx''s names');
+    ge = ysp_rigfile('desc', ep, 'gaze');
+    check(isequal(sort(fieldnames(ge))', sort({'backend', 'address', 'port', 'role', 'clock', 'neon_tcp', 'max_width'})) && ...
+          strcmp(ge.backend, 'eyelink') && strcmp(ge.address, '100.1.1.7') && strcmp(ge.clock, 'sdk') && ...
+          abs(ge.max_width - 0.002) < 1e-12 && ~ge.neon_tcp, 'desc: an eye role is ysp_eye(''open'')''s struct');
+    ne = ysp_rigfile('desc', ep, 'neon');
+    check(strcmp(ne.backend, 'pupil_neon') && ne.port == 8080 && strcmp(ne.serial, 'MOD-7') && ne.neon_tcp && ...
+          ~isfield(ne, 'max_width'), 'desc: neon');
+    de = ysp_rigfile('desc', ep, 'io');
+    check(isequal(sort(fieldnames(de))', sort({'role', 'key', 'debounce', 'box_bits', 'sync_bits', 'active_low'})) && ...
+          strcmp(de.key, 'dpx:') && de.debounce && de.box_bits == 255 && de.sync_bits == 256, ...
+          'desc: a dpx role is ysp_dpx(''open'')''s struct');
+
+    % ---- round trips: desc straight into the MEX file that opens the role ----
+    if exist('ysp_device', 'file') == 3
+        rs = ysp_device('sim_open', 'line', struct('key', 'serial:16C0:0483:B1:1-1'));
+        dd = ysp_rigfile('desc', p, 'resp');
+        dd.sim = rs;
+        rh = ysp_device('open', dd);
+        check(ysp_device('wait_running', rh, 3), 'ysp_device: a role from the profile RUNNING');
+        src = ysp_rigfile('source', p, ysp_device('info', rh));
+        check(strcmp(src.tier, 'unknown') && strcmp(src.kind, 'box') && ~isempty(src.note), ...
+              'source of ysp_device(''info''): names in and out');
+        ysp_device('close', rh);
+        ysp_device('sim_close', rs);
+    else
+        disp('skip: ysp_device is not built');
+    end
+    if exist('ysp_eye', 'file') == 3
+        ysp_eye('fake_reset');
+        ge.fake = true;
+        eh = ysp_eye('open', ge);
+        check(ysp_eye('wait_running', eh, 3), 'ysp_eye: an eye role from the profile RUNNING: %s', ysp_eye('error', eh));
+        ysp_eye('close', eh);
+    else
+        disp('skip: ysp_eye is not built');
+    end
+    if exist('ysp_dpx', 'file') == 3
+        % GB needs VIEWPixx firmware 48 or later; ceiling, a PROPixx
+        ysp_dpx('sim_reset', struct('models', {{'viewpixx', 'propixx'}}, 'firmware', struct('viewpixx', 48)));
+        de.lib = '@sim';
+        xh = ysp_dpx('open', de);
+        id = ysp_dpx('identity', xh);
+        check(strcmp(id.model, io.dpx.model), 'ysp_dpx: the role''s model is the identity''s name');
+        ysp_dpx('pixel_mode', xh, io.dpx.pixel_mode);
+        ysp_dpx('orient', xh, io.dpx.rear, io.dpx.ceiling);
+        check(true, 'ysp_dpx: pixel_mode and orient from the role');
+        ysp_dpx('close', xh);
+    else
+        disp('skip: ysp_dpx is not built');
+    end
+    ysp_rigfile('close', ep);
+    ysp_rigfile('close', p);
+
+    % ---- functionSignatures.json (MATLAB's tab completion) matches the MEX ----
+    txt = fileread(fullfile(here, 'functionSignatures.json'));
+    jsondecode(txt);   % parses
+    k0 = strfind(txt, '"ysp_rigfile": {');
+    check(~isempty(k0), 'signatures: a ysp_rigfile entry');
+    ent = entry(txt, k0(1));
+    tok = regexp(ent, '"name": "command",\s*"kind": "required",\s*"type": \[\s*"char",\s*"choices=\{([^}]*)\}"', 'tokens');
+    cmds = {};
+    for i = 1:numel(tok), cmds = [cmds, choices(tok{i}{1})]; end %#ok<AGROW>
+    check(numel(cmds) == 21 && numel(unique(cmds)) == numel(cmds), 'signatures: %d commands', numel(cmds));
+    for i = 1:numel(cmds)
+        try
+            ysp_rigfile(cmds{i});
+        catch e
+            check(isempty(strfind(e.message, 'unknown command')), 'signatures: %s is a command', cmds{i}); %#ok<STREMP>
+        end
+    end
+    fam = regexp(ent, '"name": "family",\s*"kind": "required",\s*"type": \[\s*"char",\s*"choices=\{([^}]*)\}"', ...
+                 'tokens', 'once');
+    pp = ysp_rigfile('new');
+    try, ysp_rigfile('bind', pp, 'x', 1, 'k'); catch e, msg = e.message; end
+    ysp_rigfile('close', pp);
+    check(isequal(choices(fam{1}), choices(msg(strfind(msg, 'one of'):end))), 'signatures: family choices (%s)', msg);
+
+    fprintf('PASS (%d checks)\n', YSP_RIGFILE_CHECKS);
+end
+
+function c = choices(list)
+    % "'a','b'" to {'a', 'b'}
+    c = cellfun(@(t) t{1}, regexp(list, '''([a-z0-9_]+)''', 'tokens'), 'UniformOutput', false);
+end
+
+function ent = entry(txt, k)
+    % the text of the JSON object that starts at the first brace after k
+    b = k - 1 + strfind(txt(k:end), '{');
+    b = b(1);
+    depth = 0;
+    for i = b:numel(txt)
+        if txt(i) == '{', depth = depth + 1; elseif txt(i) == '}', depth = depth - 1; end
+        if depth == 0, break; end
+    end
+    ent = txt(b:i);
+end
+
+function check(cond, msg, varargin)
+    global YSP_RIGFILE_CHECKS %#ok<GVMIS>
+    YSP_RIGFILE_CHECKS = YSP_RIGFILE_CHECKS + 1;
+    if ~cond
+        error('test_mex_rigfile:fail', ['FAIL: ' msg], varargin{:});
+    end
+end
+
+function expect_error(id, f)
+    try
+        f();
+    catch e
+        check(strcmp(e.identifier, id), 'expected %s, got %s: %s', id, e.identifier, e.message);
+        return;
+    end
+    check(false, 'expected the error %s', id);
+end
