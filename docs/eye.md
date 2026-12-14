@@ -668,6 +668,9 @@ from the newest slot.
   serial in the key, because `yeye_info` has no serial field (a Neon's
   module serial is only in `model`); a loopback tool for a role's mark
   latency and gaze bounds; the player step that opens the role.
+- **The TRACKPixx.** No backend and no rig-profile family: it needs an
+  `ysp/eye.h` backend on libdpx's TPx functions first (decided
+  2026-12-13, user).
 - **IPv6 on Neon.** The Neon client writes the host bare into its HTTP
   `Host` header and its RTSP URL (`Host: %s:%d`, `rtsp://%s:%d/`), so an
   IPv6 address gives a malformed request. The rig profile refuses an IPv6
