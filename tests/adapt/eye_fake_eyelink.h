@@ -219,6 +219,16 @@ static void fake_el_reset(void) {
 }
 #endif
 
+/* A string cut to the field, as the kit's fixed fields cut it. Not
+ * snprintf("%s"): GCC 16's -Wformat-truncation calls that an error when the
+ * source may be longer. */
+static void fake_el__copy(char* dst, size_t cap, const char* src) {
+    size_t n = src ? strlen(src) : 0;
+    if (n >= cap) n = cap - 1;
+    if (n) memcpy(dst, src, n);
+    dst[n] = '\0';
+}
+
 static void fake_el__push(int16_t type, const void* data, size_t n) {
     fake_el* f = &fake_el_s;
     fake_el_item* it;
@@ -480,7 +490,7 @@ FAKE_EL_API void YEYE_ELCALL FAKE_N(close_eyelink_connection)(void) {
 
 FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(set_eyelink_address)(char* addr) {
     FAKE_ENTER();
-    snprintf(fake_el_s.address, sizeof fake_el_s.address, "%s", addr);
+    fake_el__copy(fake_el_s.address, sizeof fake_el_s.address, addr);
     FAKE_LEAVE();
     return strcmp(addr, "bad") == 0 ? -1 : 0;
 }
@@ -638,7 +648,7 @@ FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_abort)(void) {
 FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_send_command)(char* text) {
     fake_el* f = &fake_el_s;
     FAKE_ENTER();
-    snprintf(f->cmd_last, sizeof f->cmd_last, "%s", text);
+    fake_el__copy(f->cmd_last, sizeof f->cmd_last, text);
     f->cmd_pending = 1;
     f->cmd_at = fake_el__host() + (int64_t)f->cmd_delay_ms * 1000000;
     f->cmd_result = strncmp(text, "bad", 3) == 0 ? -1 : 0;
@@ -671,7 +681,7 @@ FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_send_message_ex)(uint32_t exectim
         fake_el_msg* m = &f->msgs[f->n_msgs];
         m->host_ns = fake_el__host();
         m->exectime = exectime;
-        snprintf(m->text, sizeof m->text, "%s", msg);
+        fake_el__copy(m->text, sizeof m->text, msg);
         FAKE_ST(&f->n_msgs, f->n_msgs + 1);
     }
     FAKE_LEAVE();
@@ -681,7 +691,7 @@ FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_send_message_ex)(uint32_t exectim
 FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(open_data_file)(char* name) {
     fake_el* f = &fake_el_s;
     FAKE_ENTER();
-    snprintf(f->file_name, sizeof f->file_name, "%s", name);
+    fake_el__copy(f->file_name, sizeof f->file_name, name);
     f->file_open = 1;
     f->file_ever = 1;
     FAKE_LEAVE();

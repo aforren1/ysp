@@ -39,7 +39,7 @@ def test_version_matches_pyproject():
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     text = open(os.path.join(here, "pyproject.toml")).read()
     assert re.search(r'^version = "([^"]+)"', text, re.M).group(1) == ycol.__version__
-    assert ycol.__version__.startswith(ycol.version() + ".")
+    assert ycol.__version__ == ycol.version()   # the header's, while the binding has no change of its own
 
 
 def test_calibration_round_trip(cal):

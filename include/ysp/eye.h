@@ -1,4 +1,4 @@
-/* ysp/eye.h - v0.2.0 - public domain single-header eye-tracker glue
+/* ysp/eye.h - v0.2.1 - public domain single-header eye-tracker glue
  *
  *   One API for eye trackers, with backends: SR Research EyeLink, Pupil
  *   Labs Neon, Pupil Labs Core, a mouse emulation and a webcam. A tracker instance connects, says
@@ -601,6 +601,9 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.2.1 - Two casts in the Neon event decoder: MSVC's C++ build (/W4
+ *          /WX) refused an enum stored in a uint8_t (C4244). No change in
+ *          behavior.
  *   v0.2.0 - yeye_info.serial: the unit's serial where the device reports
  *          one (Neon's module serial; EyeLink's SDK and Pupil Remote have
  *          none, so ""), and a TEXT record "serial" at each connect that
@@ -670,6 +673,7 @@
  *          eye-event stream leaves gaze running; a close during a connect
  *          waits for one step only; WSAStartup paired on failed opens.
  *
+ *   STATUS: v0.2.1, 2026-12-14: as v0.2.0 (casts only).
  *   STATUS: v0.2.0, 2026-12-14: yeye_info.serial against tests/eye's
  *   Neon mock (MOCK-MODULE-1) and Capture mock (""), and the fake
  *   libeyelink_core (""); desc.serial against the Neon mock (another unit
@@ -701,8 +705,8 @@
 
 #define YEYE_VERSION_MAJOR 0
 #define YEYE_VERSION_MINOR 2
-#define YEYE_VERSION_PATCH 0
-#define YEYE_VERSION_STRING "0.2.0"
+#define YEYE_VERSION_PATCH 1
+#define YEYE_VERSION_STRING "0.2.1"
 
 #include "ysp/rt.h"
 #include "ysp/input.h"
@@ -4004,7 +4008,7 @@ YEYE__PL_FN int yeye__pl_neon_eye_event(const uint8_t* p, size_t n, yeye__pl_sam
     switch (type) {
     case 0: case 1:
         if (n != 60) return YEYE__PL_E_BAD;
-        s->kind = type == 0 ? YEYE__PL_K_SACCADE : YEYE__PL_K_FIXATION;
+        s->kind = (uint8_t)(type == 0 ? YEYE__PL_K_SACCADE : YEYE__PL_K_FIXATION);
         s->t_ns = (int64_t)yeye__pl_be64(p + 4);
         s->end_ns = (int64_t)yeye__pl_be64(p + 12);
         if (!yeye__pl_t_ok(s->t_ns) || !yeye__pl_t_ok(s->end_ns) || s->end_ns < s->t_ns) return YEYE__PL_E_BAD;
@@ -4015,7 +4019,7 @@ YEYE__PL_FN int yeye__pl_neon_eye_event(const uint8_t* p, size_t n, yeye__pl_sam
         return 1;
     case 2: case 3:
         if (n != 12) return YEYE__PL_E_BAD;
-        s->kind = type == 2 ? YEYE__PL_K_SAC_ONSET : YEYE__PL_K_FIX_ONSET;
+        s->kind = (uint8_t)(type == 2 ? YEYE__PL_K_SAC_ONSET : YEYE__PL_K_FIX_ONSET);
         s->t_ns = (int64_t)yeye__pl_be64(p + 4);
         return yeye__pl_t_ok(s->t_ns) ? 1 : YEYE__PL_E_BAD;
     case 4:
