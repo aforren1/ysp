@@ -5783,6 +5783,374 @@ static const yeye__backend yeye__pupil_core = {
     yeye__plb_command, yeye__plb_command_poll, NULL, yeye__plb_cal, yeye__plb_cal_poll
 };
 
+/* ======================================================================= *
+ *   WEBCAM: saccade.js's pipeline, natively (docs/eye.md, "The webcam     *
+ *   backend"). This part: the eye strip and the ridge, pure C.            *
+ * ======================================================================= */
+
+#if defined(__GNUC__)
+#define YEYE__CAM_FN static __attribute__((unused))
+#else
+#define YEYE__CAM_FN static
+#endif
+
+/* The strip and CLAHE are bit-exact with OpenCV only when each float
+ * operation rounds to float on its own: a fused multiply-add (GCC's default
+ * -ffp-contract=fast in GNU modes on an FMA target, clang's on) moves an
+ * output level now and then. MSVC's /fp:precise does not fuse. */
+#if defined(__clang__)
+#define YEYE__CAM_NOFMA
+#define YEYE__CAM_NOFMA_BODY _Pragma("clang fp contract(off)")
+#elif defined(__GNUC__)
+#define YEYE__CAM_NOFMA __attribute__((optimize("fp-contract=off")))
+#define YEYE__CAM_NOFMA_BODY
+#else
+#define YEYE__CAM_NOFMA
+#define YEYE__CAM_NOFMA_BODY
+#endif
+
+#define YEYE__CAM_EW    144                  /* the model's strip       */
+#define YEYE__CAM_EH    36
+#define YEYE__CAM_STRIP (YEYE__CAM_EW * YEYE__CAM_EH)
+#define YEYE__CAM_NLM   478                  /* MediaPipe's landmarks   */
+#define YEYE__CAM_CLAHE_MAXW 160             /* CLAHE's scratch bounds  */
+#define YEYE__CAM_CLAHE_MAXH 48
+
+typedef struct yeye__cam_box { int left, top, right, bottom; } yeye__cam_box;
+
+/* OpenCV's cvRound: to the nearest, half to even (crop.ts's cvRound). */
+static int yeye__cam_round(double v) {
+    double f = floor(v), d = v - f;
+    if (d > 0.5) return (int)f + 1;
+    if (d < 0.5) return (int)f;
+    return fmod(f, 2.0) == 0.0 ? (int)f : (int)f + 1;
+}
+
+static uint8_t yeye__cam_sat8(double v) {
+    int r = yeye__cam_round(v);
+    return (uint8_t)(r < 0 ? 0 : r > 255 ? 255 : r);
+}
+
+/* A landmark coordinate times the frame size as crop.ts's Math.trunc does:
+ * double arithmetic, toward zero. 0 when the value is not finite or far out
+ * of any frame (a crop then fails). */
+static int yeye__cam_trunc(double v, int* out) {
+    if (!(v > -1e8 && v < 1e8)) return 0;
+    *out = (int)v;
+    return 1;
+}
+
+/* crop.ts's cropBBox on landmarks normalized to the frame (x, y pairs, 478
+ * of them). 1 with the box clamped to the frame, 0 when it is empty. */
+YEYE__CAM_FN int yeye__cam_bbox(const float* lm, int W, int H, yeye__cam_box* b) {
+    const double pad = 0.01;
+    int l, r, t, bo;
+    double top = lm[2 * 27 + 1] < lm[2 * 257 + 1] ? lm[2 * 27 + 1] : lm[2 * 257 + 1];
+    double bot = lm[2 * 23 + 1] > lm[2 * 253 + 1] ? lm[2 * 23 + 1] : lm[2 * 253 + 1];
+    if (!yeye__cam_trunc(((double)lm[2 * 226] - pad) * W, &l) || !yeye__cam_trunc(((double)lm[2 * 446] + pad) * W, &r) ||
+        !yeye__cam_trunc((top - pad) * H, &t) || !yeye__cam_trunc((bot + pad) * H, &bo))
+        return 0;
+    if (r - l <= 0 || bo - t <= 0) return 0;
+    if (l < 0) l = 0;
+    if (t < 0) t = 0;
+    if (r > W) r = W;
+    if (bo > H) bo = H;
+    if (r - l <= 0 || bo - t <= 0) return 0;
+    b->left = l; b->top = t; b->right = r; b->bottom = bo;
+    return 1;
+}
+
+/* BT.601 gray of one RGB pixel, OpenCV's fixed point (cvtColor's coefficients
+ * 0.299, 0.587, 0.114 in 15 bits). */
+static uint8_t yeye__cam_gray(unsigned r, unsigned g, unsigned b) {
+    return (uint8_t)((r * 9798u + g * 19235u + b * 3735u + 16384u) >> 15);
+}
+
+/* The box of an RGB24 frame (pitch in bytes) as gray, row after row. */
+YEYE__CAM_FN void yeye__cam_gray_box(const uint8_t* rgb, int pitch, const yeye__cam_box* b, uint8_t* out) {
+    int x, y, cw = b->right - b->left;
+    for (y = b->top; y < b->bottom; y++) {
+        const uint8_t* p = rgb + (size_t)y * (size_t)pitch + (size_t)b->left * 3u;
+        for (x = 0; x < cw; x++, p += 3) *out++ = yeye__cam_gray(p[0], p[1], p[2]);
+    }
+}
+
+/* OpenCV's INTER_LINEAR coefficients (crop.ts's computeLinearCoeffs): the
+ * source position in double, kept as float, weights in 11 bits. */
+YEYE__CAM_NOFMA static void yeye__cam_lin_coeffs(int ssize, int dsize, int* ofs, int* alpha, int clamp_edge) {
+    YEYE__CAM_NOFMA_BODY
+    double scale = (double)ssize / (double)dsize;
+    int d;
+    for (d = 0; d < dsize; d++) {
+        float f = (float)(((double)d + 0.5) * scale - 0.5);
+        int s = (int)floorf(f);
+        int a0, a1;
+        f = f - (float)s;
+        if (clamp_edge) {
+            if (s < 0) { s = 0; f = 0.0f; }
+            if (s >= ssize - 1) { s = ssize - 1; f = 0.0f; }
+        }
+        ofs[d] = s;
+        a0 = yeye__cam_round((double)((1.0f - f) * 2048.0f));
+        a1 = yeye__cam_round((double)(f * 2048.0f));
+        alpha[2 * d] = a0 < -32768 ? -32768 : a0 > 32767 ? 32767 : a0;
+        alpha[2 * d + 1] = a1 < -32768 ? -32768 : a1 > 32767 ? 32767 : a1;
+    }
+}
+
+static void yeye__cam_hrow(const uint8_t* src, int sw, int srow, const int* xofs, const int* xalpha, int32_t* dst) {
+    const uint8_t* s = src + (size_t)srow * (size_t)sw;
+    int d;
+    for (d = 0; d < YEYE__CAM_EW; d++) {
+        int sx = xofs[d];
+        dst[d] = sx + 1 < sw ? (int32_t)s[sx] * xalpha[2 * d] + (int32_t)s[sx + 1] * xalpha[2 * d + 1] : (int32_t)s[sx] * 2048;
+    }
+}
+
+/* OpenCV's cv::resize INTER_LINEAR of 8-bit gray to 144 x 36, bit-exact
+ * (crop.ts's resizeBilinearCv; OpenCV's fixed-point path). sw, sh >= 1. */
+YEYE__CAM_FN void yeye__cam_resize(const uint8_t* src, int sw, int sh, uint8_t* out) {
+    int xofs[YEYE__CAM_EW], xalpha[2 * YEYE__CAM_EW], yofs[YEYE__CAM_EH], yalpha[2 * YEYE__CAM_EH];
+    int32_t rows[2][YEYE__CAM_EW];
+    int32_t *row0 = rows[0], *row1 = rows[1];
+    int c0 = -1, c1 = -1, dy, x;
+    yeye__cam_lin_coeffs(sw, YEYE__CAM_EW, xofs, xalpha, 1);
+    yeye__cam_lin_coeffs(sh, YEYE__CAM_EH, yofs, yalpha, 0);
+    for (dy = 0; dy < YEYE__CAM_EH; dy++) {
+        int raw = yofs[dy];
+        int sy0 = raw < 0 ? 0 : raw > sh - 1 ? sh - 1 : raw;
+        int sy1 = raw + 1 < 0 ? 0 : raw + 1 > sh - 1 ? sh - 1 : raw + 1;
+        int b0 = yalpha[2 * dy], b1 = yalpha[2 * dy + 1];
+        uint8_t* o = out + dy * YEYE__CAM_EW;
+        /* the rows already made are used again, as OpenCV does */
+        if (c1 == sy0 && c0 != sy0) {
+            int32_t* t = row0; int tc = c0;
+            row0 = row1; row1 = t; c0 = c1; c1 = tc;
+        }
+        if (c0 != sy0) { yeye__cam_hrow(src, sw, sy0, xofs, xalpha, row0); c0 = sy0; }
+        if (c1 != sy1) { yeye__cam_hrow(src, sw, sy1, xofs, xalpha, row1); c1 = sy1; }
+        for (x = 0; x < YEYE__CAM_EW; x++)
+            o[x] = (uint8_t)((((b0 * (row0[x] >> 4)) >> 16) + ((b1 * (row1[x] >> 4)) >> 16) + 2) >> 2);
+    }
+}
+
+static int yeye__cam_reflect101(int i, int n) {
+    int p = 2 * n - 2;
+    if (n == 1) return 0;
+    i = ((i % p) + p) % p;
+    return i < n ? i : p - i;
+}
+
+typedef struct yeye__cam_clahe_mem {
+    uint8_t lut[64 * 256];
+    uint8_t padded[(YEYE__CAM_CLAHE_MAXW + 8) * (YEYE__CAM_CLAHE_MAXH + 8)];
+    int     ind1[YEYE__CAM_CLAHE_MAXW], ind2[YEYE__CAM_CLAHE_MAXW];
+    float   xa[YEYE__CAM_CLAHE_MAXW], xa1[YEYE__CAM_CLAHE_MAXW];
+} yeye__cam_clahe_mem;
+
+/* OpenCV's CLAHE with clip 2 and 8 x 8 tiles, bit for bit (crop.ts's clahe,
+ * which says why each step is as it is: an image that does not divide into
+ * 8 x 8 tiles is padded by 8 - w % 8 and 8 - h % 8, by 8 where one of them
+ * divides, BORDER_REFLECT_101). w <= 160, h <= 48. 0, or -1 for a size out
+ * of those bounds. */
+YEYE__CAM_NOFMA YEYE__CAM_FN int yeye__cam_clahe(const uint8_t* src, int w, int h, uint8_t* out, yeye__cam_clahe_mem* m) {
+    YEYE__CAM_NOFMA_BODY
+    enum { TX = 8, TY = 8 };
+    int padded = (w % TX) != 0 || (h % TY) != 0;
+    int pw = padded ? w + (TX - w % TX) : w, ph = padded ? h + (TY - h % TY) : h;
+    int tw = pw / TX, th = ph / TY, tile_total = tw * th, clip_limit, x, y, tx, ty, i;
+    float lut_scale, inv_tw, inv_th;
+    const uint8_t* lsrc;
+    int lw;
+    if (w < 1 || h < 1 || w > YEYE__CAM_CLAHE_MAXW || h > YEYE__CAM_CLAHE_MAXH) return -1;
+    lut_scale = (float)(255.0 / tile_total); /* crop.ts rounds the double quotient */
+    clip_limit = (int)(2.0 * tile_total / 256.0);
+    if (clip_limit < 1) clip_limit = 1;
+    inv_tw = (float)(1.0 / tw);
+    for (x = 0; x < w; x++) {
+        float txf = (float)x * inv_tw - 0.5f;
+        int t1 = (int)floorf(txf), t2 = t1 + 1;
+        m->xa[x] = txf - (float)t1;
+        m->xa1[x] = 1.0f - m->xa[x];
+        if (t1 < 0) t1 = 0;
+        if (t2 > TX - 1) t2 = TX - 1;
+        m->ind1[x] = t1 * 256;
+        m->ind2[x] = t2 * 256;
+    }
+    if (padded) {
+        for (y = 0; y < ph; y++) {
+            int sy = y < h ? y : yeye__cam_reflect101(y, h);
+            for (x = 0; x < pw; x++) m->padded[y * pw + x] = src[sy * w + (x < w ? x : yeye__cam_reflect101(x, w))];
+        }
+        lsrc = m->padded;
+        lw = pw;
+    } else {
+        lsrc = src;
+        lw = w;
+    }
+    for (ty = 0; ty < TY; ty++) {
+        for (tx = 0; tx < TX; tx++) {
+            int hist[256], clipped = 0, batch, residual, sum = 0;
+            uint8_t* lut = m->lut + (ty * TX + tx) * 256;
+            memset(hist, 0, sizeof hist);
+            for (y = 0; y < th; y++) {
+                const uint8_t* p = lsrc + (ty * th + y) * lw + tx * tw;
+                for (x = 0; x < tw; x++) hist[p[x]]++;
+            }
+            for (i = 0; i < 256; i++)
+                if (hist[i] > clip_limit) { clipped += hist[i] - clip_limit; hist[i] = clip_limit; }
+            batch = clipped / 256;
+            residual = clipped - batch * 256;
+            for (i = 0; i < 256; i++) hist[i] += batch;
+            if (residual != 0) {
+                int step = 256 / residual;
+                if (step < 1) step = 1;
+                for (i = 0; i < 256 && residual > 0; i += step, residual--) hist[i]++;
+            }
+            for (i = 0; i < 256; i++) {
+                sum += hist[i];
+                lut[i] = yeye__cam_sat8((double)((float)sum * lut_scale));
+            }
+        }
+    }
+    inv_th = (float)(1.0 / th);
+    for (y = 0; y < h; y++) {
+        float tyf = (float)y * inv_th - 0.5f;
+        int t1 = (int)floorf(tyf), t2 = t1 + 1;
+        float ya = tyf - (float)t1, ya1 = 1.0f - ya;
+        const uint8_t *p1, *p2;
+        if (t1 < 0) t1 = 0;
+        if (t2 > TY - 1) t2 = TY - 1;
+        p1 = m->lut + t1 * TX * 256;
+        p2 = m->lut + t2 * TX * 256;
+        for (x = 0; x < w; x++) {
+            int v = src[y * w + x];
+            int i1 = m->ind1[x] + v, i2 = m->ind2[x] + v;
+            float r1 = (float)p1[i1] * m->xa1[x] + (float)p1[i2] * m->xa[x];
+            float r2 = (float)p2[i1] * m->xa1[x] + (float)p2[i2] * m->xa[x];
+            out[y * w + x] = yeye__cam_sat8((double)(r1 * ya1 + r2 * ya));
+        }
+    }
+    return 0;
+}
+
+/* The whole strip (crop.ts's extractEyeCrop) from an RGB24 frame and its
+ * landmarks: 1 with out[144 * 36] and the box, 0 when the box is empty.
+ * gray: scratch of at least W * H bytes. mean and sd: the raw box's gray
+ * level and its spread (crop.ts's brightness and contrast). */
+YEYE__CAM_FN int yeye__cam_strip(const uint8_t* rgb, int W, int H, int pitch, const float* lm, uint8_t* gray,
+                                 yeye__cam_clahe_mem* m, uint8_t* out, yeye__cam_box* box, float* mean, float* sd) {
+    uint8_t resized[YEYE__CAM_STRIP];
+    int cw, ch, i, n;
+    double s = 0.0, s2 = 0.0, mu;
+    if (!yeye__cam_bbox(lm, W, H, box)) return 0;
+    cw = box->right - box->left;
+    ch = box->bottom - box->top;
+    yeye__cam_gray_box(rgb, pitch, box, gray);
+    n = cw * ch;
+    for (i = 0; i < n; i++) { s += gray[i]; s2 += (double)gray[i] * gray[i]; }
+    mu = s / n;
+    if (mean) *mean = (float)mu;
+    if (sd) *sd = (float)sqrt(s2 / n - mu * mu > 0.0 ? s2 / n - mu * mu : 0.0);
+    yeye__cam_resize(gray, cw, ch, resized);
+    (void)yeye__cam_clahe(resized, YEYE__CAM_EW, YEYE__CAM_EH, out, m);
+    return 1;
+}
+
+/* --- the ridge (saccade.js ridge.ts, grids.ts) --------------------------------- */
+
+#define YEYE__CAM_RIDGE_EPS 1e-7
+#define YEYE__CAM_CENTER    0.5
+
+/* The rows' weights for the per-frame fit (grids.ts fitRidge, "frames"):
+ * a point whose frames' weights sum to 1e-6 or less weighs its frames 1;
+ * then every weight is divided by their mean, so lambda means the same with
+ * or without weights. w_raw NULL: every row 1. point[] numbers the rows'
+ * targets, from 0, below npoints. */
+YEYE__CAM_FN void yeye__cam_row_weights(const float* w_raw, const int* point, int n, int npoints, double* psum,
+                                        double* w) {
+    int i;
+    double mean = 0.0;
+    for (i = 0; i < npoints; i++) psum[i] = 0.0;
+    if (w_raw) for (i = 0; i < n; i++) psum[point[i]] += w_raw[i];
+    for (i = 0; i < n; i++) w[i] = w_raw && psum[point[i]] > 1e-6 ? (double)w_raw[i] : 1.0;
+    for (i = 0; i < n; i++) mean += w[i];
+    mean /= n > 0 ? n : 1;
+    if (mean > 0.0) for (i = 0; i < n; i++) w[i] /= mean;
+}
+
+/* ridge.ts's solveRidge: the weighted ridge from n embeddings (n x d floats,
+ * row after row) to the targets (tx, ty, viewport fractions) centered on
+ * `center`, by Cholesky in double. kernel[2 d], x and y interleaved, as
+ * floats (ridge.ts returns a Float32Array). scratch: d * d + 5 d doubles.
+ * 0, or -1 when the system is not positive definite (lambda <= 0 with too
+ * few rows) or a value is not finite. */
+YEYE__CAM_FN int yeye__cam_ridge(const float* e, const float* tx, const float* ty, const double* w, int n, int d,
+                                 double lambda, double center, double* scratch, float* kernel) {
+    double *a = scratch, *b = a + (size_t)d * d, *yv = b + 2 * d, *xw = yv + 2 * d;
+    int r, i, j, k;
+    for (i = 0; i < d * d; i++) a[i] = 0.0;
+    for (i = 0; i < 2 * d; i++) b[i] = 0.0;
+    for (r = 0; r < n; r++) {
+        const float* er = e + (size_t)r * d;
+        double s = sqrt(w[r] + YEYE__CAM_RIDGE_EPS);
+        double yx = ((double)tx[r] - center) * s, yy = ((double)ty[r] - center) * s;
+        for (i = 0; i < d; i++) xw[i] = (double)er[i] * s;
+        for (i = 0; i < d; i++) {
+            double v = xw[i];
+            if (v != 0.0) {
+                double* ro = a + (size_t)i * d;
+                for (j = i; j < d; j++) ro[j] += v * xw[j];
+            }
+            b[2 * i] += v * yx;
+            b[2 * i + 1] += v * yy;
+        }
+    }
+    for (i = 0; i < d; i++) {
+        a[(size_t)i * d + i] += lambda;
+        for (j = 0; j < i; j++) a[(size_t)i * d + j] = a[(size_t)j * d + i];
+    }
+    for (i = 0; i < d; i++) {
+        for (j = 0; j <= i; j++) {
+            double sum = a[(size_t)i * d + j];
+            for (k = 0; k < j; k++) sum -= a[(size_t)i * d + k] * a[(size_t)j * d + k];
+            if (i == j) {
+                if (!(sum > 0.0)) return -1;
+                a[(size_t)i * d + j] = sqrt(sum);
+            } else {
+                a[(size_t)i * d + j] = sum / a[(size_t)j * d + j];
+            }
+        }
+    }
+    for (i = 0; i < d; i++) {
+        double s0 = b[2 * i], s1 = b[2 * i + 1], l = a[(size_t)i * d + i];
+        for (k = 0; k < i; k++) { s0 -= a[(size_t)i * d + k] * yv[2 * k]; s1 -= a[(size_t)i * d + k] * yv[2 * k + 1]; }
+        yv[2 * i] = s0 / l;
+        yv[2 * i + 1] = s1 / l;
+    }
+    for (i = d - 1; i >= 0; i--) {
+        double s0 = yv[2 * i], s1 = yv[2 * i + 1], l = a[(size_t)i * d + i];
+        for (k = i + 1; k < d; k++) { s0 -= a[(size_t)k * d + i] * b[2 * k]; s1 -= a[(size_t)k * d + i] * b[2 * k + 1]; }
+        /* b holds the solution from the back: its entries above i are done */
+        b[2 * i] = s0 / l;
+        b[2 * i + 1] = s1 / l;
+    }
+    for (i = 0; i < 2 * d; i++) {
+        if (!(b[i] == b[i]) || b[i] > 1e30 || b[i] < -1e30) return -1;
+        kernel[i] = (float)b[i];
+    }
+    return 0;
+}
+
+/* ridge.ts's predict: the gaze, viewport fractions. */
+YEYE__CAM_FN void yeye__cam_predict(const float* e, const float* kernel, int d, double center, double* x, double* y) {
+    double sx = 0.0, sy = 0.0;
+    int i;
+    for (i = 0; i < d; i++) { sx += (double)e[i] * kernel[2 * i]; sy += (double)e[i] * kernel[2 * i + 1]; }
+    *x = sx + center;
+    *y = sy + center;
+}
+
 static const yeye__backend* yeye__backend_of(int backend) {
     switch (backend) {
     case YEYE_BACKEND_EYELINK:    return &yeye__eyelink;

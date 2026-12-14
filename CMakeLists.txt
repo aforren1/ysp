@@ -734,6 +734,17 @@ if(TARGET test_eye)
     ysp_add_program(eye_fuzz tests/fuzz/eye_fuzz.c devices)
     target_compile_definitions(eye_fuzz PRIVATE YSP_FUZZ_SELF)
     add_test(NAME eye_fuzz_seeds COMMAND eye_fuzz 0)
+    # The webcam backend (tests/adapt/eye_cam_test.c). The fixtures and the
+    # crop.ts differential need tools/vendor_eye_cam.py --write --test-data,
+    # and the differential needs Node 22.6 or later; without them they skip.
+    ysp_add_program(test_eye_cam tests/adapt/eye_cam_test.c devices)
+    target_compile_definitions(test_eye_cam PRIVATE
+        YEYE_CAM_DATA="${PROJECT_SOURCE_DIR}/third_party/eye_cam/testdata"
+        YEYE_CAM_SCRIPTS="${PROJECT_SOURCE_DIR}/tests/eye")
+    add_test(NAME test_eye_cam COMMAND test_eye_cam unit)
+    add_test(NAME test_eye_cam_fixtures COMMAND test_eye_cam fixtures)
+    add_test(NAME test_eye_cam_node COMMAND test_eye_cam node)
+    set_tests_properties(test_eye_cam_fixtures test_eye_cam_node PROPERTIES SKIP_RETURN_CODE 77)
 endif()
 set(YSP_EYELINK_DIR "" CACHE PATH "EyeLink Developers Kit for ysp/eye.h's tests: a folder with libeyelink_core and include/EyeLink")
 if(YSP_BUILD_TESTS AND CMAKE_SYSTEM_NAME IN_LIST YSP_PLATFORMS_eye)

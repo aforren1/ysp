@@ -801,3 +801,171 @@ find = '''    if (now >= r->keepalive_at) {
         char m[512];'''
 replace = '''    if (0) {
         char m[512];'''
+
+# The cam- mutants: the webcam backend. "cam" runs eye_cam_test: the unit
+# checks, the saccade.js fixtures and the crop.ts differential when
+# tools/vendor_eye_cam.py --write --test-data has run and Node is there
+# (about 2 s). "cam_native" builds it with -O3 -march=native and FMA
+# contraction on, where a fused multiply-add moves CLAHE's levels.
+
+[test.cam]
+source = "tests/adapt/eye_cam_test.c"
+compiler = "gcc"
+flags = ["-std=c11", "-O2", "-w", "-DYEYE_CAM_SCRIPTS=\"{repo}/tests/eye\""]
+libs = ["-lm", "-ldl", "-lpthread"]
+timeout = 120
+env = { YSP_EYE_CAM_DATA = "{repo}/third_party/eye_cam/testdata" }
+
+[test.cam_native]
+source = "tests/adapt/eye_cam_test.c"
+compiler = "gcc"
+flags = ["-std=gnu11", "-O3", "-march=native", "-ffp-contract=fast", "-w", "-DYEYE_CAM_SCRIPTS=\"{repo}/tests/eye\""]
+libs = ["-lm", "-ldl", "-lpthread"]
+timeout = 120
+env = { YSP_EYE_CAM_DATA = "{repo}/third_party/eye_cam/testdata" }
+
+[[mutant]]
+id = "cam-01"
+name = "rounding half up, not half to even"
+test = "cam"
+why = "OpenCV's cvRound rounds half to even; the 11-bit weights and CLAHE's levels hit exact halves."
+find = '    return fmod(f, 2.0) == 0.0 ? (int)f : (int)f + 1;'
+replace = '    return (int)f + 1;'
+
+[[mutant]]
+id = "cam-02"
+name = "gray without the rounding term"
+test = "cam"
+why = "cvtColor's fixed point adds half of 2^15 before the shift."
+find = '    return (uint8_t)((r * 9798u + g * 19235u + b * 3735u + 16384u) >> 15);'
+replace = '    return (uint8_t)((r * 9798u + g * 19235u + b * 3735u) >> 15);'
+
+[[mutant]]
+id = "cam-03"
+name = "horizontal coefficients not clamped at the edges"
+test = "cam"
+why = "OpenCV clamps x's source index and weight at both edges; y's it clamps in the row fetch."
+find = '    yeye__cam_lin_coeffs(sw, YEYE__CAM_EW, xofs, xalpha, 1);'
+replace = '    yeye__cam_lin_coeffs(sw, YEYE__CAM_EW, xofs, xalpha, 0);'
+
+[[mutant]]
+id = "cam-04"
+name = "the vertical pass without its rounding"
+test = "cam"
+why = "OpenCV's fixed-point vertical pass adds 2 before the last shift."
+find = '            o[x] = (uint8_t)((((b0 * (row0[x] >> 4)) >> 16) + ((b1 * (row1[x] >> 4)) >> 16) + 2) >> 2);'
+replace = '            o[x] = (uint8_t)((((b0 * (row0[x] >> 4)) >> 16) + ((b1 * (row1[x] >> 4)) >> 16)) >> 2);'
+
+[[mutant]]
+id = "cam-05"
+name = "CLAHE pads only the side that does not divide"
+test = "cam"
+why = "OpenCV pads both sides when either does not divide by 8 (144 x 36 becomes 152 x 40), whatever crop.ts's comment says."
+find = '    int pw = padded ? w + (TX - w % TX) : w, ph = padded ? h + (TY - h % TY) : h;'
+replace = '    int pw = w % TX ? w + (TX - w % TX) : w, ph = h % TY ? h + (TY - h % TY) : h;'
+
+[[mutant]]
+id = "cam-06"
+name = "no floor of 1 on the clip limit"
+test = "cam"
+why = "Clip 2 over a 95-pixel tile truncates to 0; OpenCV makes it 1, else the histogram is not clipped at all."
+find = '    if (clip_limit < 1) clip_limit = 1;'
+replace = ''
+
+[[mutant]]
+id = "cam-07"
+name = "the clipped residual not spread"
+test = "cam"
+why = "OpenCV hands the remainder of the clipped counts out one by one at a stride."
+find = '                for (i = 0; i < 256 && residual > 0; i += step, residual--) hist[i]++;'
+replace = ''
+
+[[mutant]]
+id = "cam-08"
+name = "CLAHE pads by replication, not reflection"
+test = "cam"
+why = "OpenCV's CLAHE pads with BORDER_REFLECT_101."
+find = '''    i = ((i % p) + p) % p;
+    return i < n ? i : p - i;'''
+replace = '''    (void)p;
+    return i < n ? i : n - 1;'''
+
+[[mutant]]
+id = "cam-09"
+name = "fused multiply-adds in CLAHE"
+test = "cam_native"
+why = "A fused multiply-add rounds once where crop.ts's Math.fround rounds twice, and moves a level now and then."
+find = '#define YEYE__CAM_NOFMA __attribute__((optimize("fp-contract=off")))'
+replace = '#define YEYE__CAM_NOFMA'
+
+[[mutant]]
+id = "cam-10"
+name = "the box without its padding"
+test = "cam"
+why = "crop.ts pads the eye region by 0.01 of the frame on each side; the model saw those crops."
+find = '    const double pad = 0.01;'
+replace = '    const double pad = 0.0;'
+
+[[mutant]]
+id = "cam-11"
+name = "the box's top from the lower landmark"
+test = "cam"
+why = "The top is the higher of landmarks 27 and 257 (the smaller y)."
+find = '    double top = lm[2 * 27 + 1] < lm[2 * 257 + 1] ? lm[2 * 27 + 1] : lm[2 * 257 + 1];'
+replace = '    double top = lm[2 * 27 + 1] > lm[2 * 257 + 1] ? lm[2 * 27 + 1] : lm[2 * 257 + 1];'
+
+[[mutant]]
+id = "cam-12"
+name = "rows scaled by the weight, not its root"
+test = "cam"
+why = "Weighted least squares scales each row by the root of its weight, so the normal equations carry the weight once."
+find = '        double s = sqrt(w[r] + YEYE__CAM_RIDGE_EPS);'
+replace = '        double s = w[r] + YEYE__CAM_RIDGE_EPS;'
+
+[[mutant]]
+id = "cam-13"
+name = "no ridge"
+test = "cam"
+why = "Without lambda on the diagonal a fit with fewer rows than dimensions is singular."
+find = '        a[(size_t)i * d + i] += lambda;'
+replace = ''
+
+[[mutant]]
+id = "cam-14"
+name = "a kernel that is not finite is kept"
+test = "cam"
+why = "One NaN embedding would make every gaze NaN for the session."
+find = '        if (!(b[i] == b[i]) || b[i] > 1e30 || b[i] < -1e30) return -1;'
+replace = ''
+
+[[mutant]]
+id = "cam-15"
+name = "targets not centered"
+test = "cam"
+why = "ridge.ts fits the offset from the screen's center, with no intercept; without it lambda pulls gaze to the corner."
+find = '        double yx = ((double)tx[r] - center) * s, yy = ((double)ty[r] - center) * s;'
+replace = '        double yx = (double)tx[r] * s, yy = (double)ty[r] * s;'
+
+[[mutant]]
+id = "cam-16"
+name = "a point with no weight drops out"
+test = "cam"
+why = "grids.ts weighs a point's frames 1 when the head gave them all 0, so no target is lost."
+find = '    for (i = 0; i < n; i++) w[i] = w_raw && psum[point[i]] > 1e-6 ? (double)w_raw[i] : 1.0;'
+replace = '    for (i = 0; i < n; i++) w[i] = w_raw ? (double)w_raw[i] : 1.0;'
+
+[[mutant]]
+id = "cam-17"
+name = "weights not rescaled to mean 1"
+test = "cam"
+why = "Without it lambda means more as the head's weights get smaller."
+find = '    if (mean > 0.0) for (i = 0; i < n; i++) w[i] /= mean;'
+replace = ''
+
+[[mutant]]
+id = "cam-18"
+name = "the box's spread without the mean"
+test = "cam"
+why = "crop.ts's contrast is the population standard deviation."
+find = '    if (sd) *sd = (float)sqrt(s2 / n - mu * mu > 0.0 ? s2 / n - mu * mu : 0.0);'
+replace = '    if (sd) *sd = (float)sqrt(s2 / n);'
