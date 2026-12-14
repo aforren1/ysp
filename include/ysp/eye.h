@@ -108,7 +108,9 @@
  *              have restarted); a GAP record gives the last arrival before
  *              the loss and the time it ran again. No sample is invented
  *     FAILED   the library refused the tracker (EyeLink: wrong link
- *              version). No retry
+ *              version), or a connect found another unit than desc.serial
+ *              (v0.2.0; checked at each connect, before any sample). No
+ *              retry
  *     CLOSED   closed
  *   yeye_wait_running(e, timeout_ns) waits for RUNNING. A loss during a
  *   recording ends the recording (record state OFF, reason LOST); after
@@ -467,8 +469,12 @@
  *   v0.2.0 - yeye_info.serial: the unit's serial where the device reports
  *          one (Neon's module serial; EyeLink's SDK and Pupil Remote have
  *          none, so ""), and a TEXT record "serial" at each connect that
- *          has one. yeye_info grows (a minor bump). A rig profile can
- *          check it (ysp/rigfile.h v0.7.0, yrig_eye_check()).
+ *          has one. desc.serial: the unit to accept (Neon only; EyeLink
+ *          and Core refuse one at open), checked after every connect,
+ *          reconnects too, before any sample; another unit, or a serial
+ *          longer than 63 characters (dropped, not cut), is FAILED.
+ *          yeye_info and yeye_desc grow (a minor bump). ysp/rigfile.h
+ *          v0.7.0 fills desc.serial from a Neon key.
  *   v0.1.0 - first version: the backend dispatch, the EyeLink backend
  *          (run-time loading, kept loaded; lifecycle with reconnect, each
  *          connect on a helper thread under a seccomp filter that refuses
@@ -493,9 +499,11 @@
  *          eye-event stream leaves gaze running; a close during a connect
  *          waits for one step only; WSAStartup paired on failed opens.
  *
- *   STATUS: v0.2.0, 2026-12-13: yeye_info.serial against tests/eye's
+ *   STATUS: v0.2.0, 2026-12-14: yeye_info.serial against tests/eye's
  *   Neon mock (MOCK-MODULE-1) and Capture mock (""), and the fake
- *   libeyelink_core (""). No device.
+ *   libeyelink_core (""); desc.serial against the Neon mock (another unit
+ *   at the first connect and after a reconnect, a 70-character serial).
+ *   No device.
  *   STATUS: v0.1.0, 2026-12-13. Linux desktop (i5-14500, gcc 12, Debian 12):
  *   tests/adapt/eye_test.c against a fake libeyelink_core (a shared
  *   library the test builds, and in-process), tests/adapt/eye_sdk_test.c
@@ -804,6 +812,11 @@ typedef struct yeye_desc {
     int64_t      (*now)(void* ctx);  /* the clock; NULL = yrt_now_ns()          */
     void*          now_ctx;
     const yeye_eyelink_fns* eyelink_fns; /* a filled table instead of loading   */
+    const char*    serial;           /* v0.2.0: the unit to accept; NULL or "" =
+                                      * any. Neon only (its module serial);
+                                      * checked after every connect, before a
+                                      * sample: another unit is FAILED. Copied,
+                                      * < 64 characters                         */
 } yeye_desc;
 
 /* Who the tracker is (RUNNING). */
@@ -914,6 +927,7 @@ typedef struct yeye_tracker {
     char             role_buf[YEYE_ROLE_MAX];
     char             addr_buf[YEYE_ADDR_MAX];
     char             path_buf[YEYE_PATH_MAX];
+    char             serial_buf[64];
     char             err[256];
     union { unsigned char b[YEYE_BACKEND_BYTES]; int64_t i; double f; void* p; } bmem;
 } yeye_tracker;
@@ -3805,6 +3819,7 @@ typedef struct yeye__pl_neon_status {
     int                  battery_level;
     char                 hardware_version[16];
     char                 module_serial[64];
+    int                  serial_long;      /* module_serial did not fit: ""   */
     yeye__pl_neon_sensor gaze, eye_events; /* conn_type DIRECT               */
     int                  recording;        /* a Recording component exists   */
     char                 recording_id[64];
@@ -3852,7 +3867,16 @@ YEYE__PL_FN int yeye__pl_neon_status_parse(const char* p, size_t n, yeye__pl_neo
             if (st->time_echo_port < 0 || st->time_echo_port > 65535) st->time_echo_port = 0;
         } else if (strcmp(model, "Hardware") == 0) {
             yeye__pl_js_copy_str(p, n, ds, "version", st->hardware_version, sizeof st->hardware_version);
-            yeye__pl_js_copy_str(p, n, ds, "module_serial", st->module_serial, sizeof st->module_serial);
+            {   /* a serial that does not fit is dropped, not cut: a prefix
+                 * would match desc.serial for another unit */
+                char ms[160];
+                size_t ms_s, ms_e;
+                int len = -1;
+                if (yeye__pl_js_get(p, n, ds, "module_serial", &ms_s, &ms_e) == 0) len = yeye__pl_js_string(p, ms_s, ms_e, ms, sizeof ms);
+                st->serial_long = len >= (int)sizeof st->module_serial;
+                if (len >= 0 && !st->serial_long) memcpy(st->module_serial, ms, (size_t)len + 1);
+                else st->module_serial[0] = 0;
+            }
         } else if (strcmp(model, "Sensor") == 0) {
             char name[32], conn[16];
             yeye__pl_neon_sensor* s = NULL;
@@ -5364,6 +5388,7 @@ static int yeye__plb_connect(yeye_tracker* e, yeye_info* info) {
         snprintf(info->model, sizeof info->model, "Neon %.24s %.24s", st->module_serial[0] ? st->module_serial : "?",
                  st->device_name);
         snprintf(info->serial, sizeof info->serial, "%s", st->module_serial);
+        if (st->serial_long) yeye__text(e, yeye__now(e), "serial", "the module serial is longer than 63 characters: not kept");
         snprintf(info->lib, sizeof info->lib, "ysp (HTTP, RTSP over %s, Time Echo%s)", e->d.neon_tcp ? "TCP" : "UDP",
                  b->u.n.events_rc < 0 ? "; no eye events" : "");
         info->units = YEYE_UNITS_SCENE_PX;
@@ -6397,6 +6422,21 @@ static void yeye__connected(yeye_tracker* e) {
         e->next_try = yeye__retry_at(e);
         return;
     }
+    /* desc.serial at every connect, a reconnect too, before RUNNING: no
+     * sample of another unit reaches the sink, the stream or the ring. A
+     * phone at the same address is not the expected one by trying again,
+     * so FAILED, as a wrong EyeLink link version (and ysp/dpx.h's wrong
+     * device) */
+    if (e->serial_buf[0] && strcmp(info.serial, e->serial_buf) != 0) {
+        be->disconnect(e, 0);
+        yeye__lock(yeye__mx(e));
+        snprintf(e->err, sizeof e->err, "ysp_eye: the tracker at %.63s is unit %.63s; desc.serial names %.63s", e->d.address,
+                 info.serial[0] ? info.serial : "(no serial of 1 to 63 characters)", e->serial_buf);
+        yeye__unlock(yeye__mx(e));
+        yeye__text(e, yeye__now(e), "failed", e->err);
+        yeye__set_state(e, YEYE_FAILED, YEYE_WHY_WRONG_DEVICE);
+        return;
+    }
     e->conn_fails = 0;
     e->info = info;
     e->st.opens++;
@@ -6861,6 +6901,12 @@ YEYE_API bool yeye_open(yeye_tracker* e, const yeye_desc* desc) {
     if (desc->role && strlen(desc->role) >= sizeof e->role_buf) YEYE__FAIL("desc.role: at most 31 characters");
     if (desc->address && strlen(desc->address) >= sizeof e->addr_buf) YEYE__FAIL("desc.address: at most 63 characters");
     if (desc->lib_path && strlen(desc->lib_path) >= sizeof e->path_buf) YEYE__FAIL("desc.lib_path: at most 259 characters");
+    if (desc->serial && strlen(desc->serial) >= sizeof e->serial_buf) YEYE__FAIL("desc.serial: at most 63 characters");
+    /* a serial that the backend never reports could never match: refused
+     * here, not as a FAILED after the first connect */
+    if (desc->serial && desc->serial[0] && desc->backend != YEYE_BACKEND_PUPIL_NEON)
+        YEYE__FAIL("desc.serial: %s reports no serial (EyeLink's SDK and Pupil Remote have none); leave it NULL",
+                   be->name);
     if (desc->clock != YEYE_CLOCK_BRACKET && desc->clock != YEYE_CLOCK_SDK) YEYE__FAIL("desc.clock: YEYE_CLOCK_BRACKET or _SDK");
     if (desc->msg_offset != YEYE_MSG_TEXT && desc->msg_offset != YEYE_MSG_EXECTIME)
         YEYE__FAIL("desc.msg_offset: YEYE_MSG_TEXT or _EXECTIME");
@@ -6880,9 +6926,11 @@ YEYE_API bool yeye_open(yeye_tracker* e, const yeye_desc* desc) {
              desc->address && desc->address[0] ? desc->address
              : desc->backend == YEYE_BACKEND_PUPIL_CORE ? "127.0.0.1" : "100.1.1.1");
     snprintf(e->path_buf, sizeof e->path_buf, "%s", desc->lib_path ? desc->lib_path : "");
+    snprintf(e->serial_buf, sizeof e->serial_buf, "%s", desc->serial ? desc->serial : "");
     e->d.role = e->role_buf;
     e->d.address = e->addr_buf;
     e->d.lib_path = e->path_buf;
+    e->d.serial = e->serial_buf;
     if (e->d.probe_ns == 0) e->d.probe_ns = YRT_MS(20);
     if (e->d.max_width_ns == 0) e->d.max_width_ns = be->width_ns;
     if (e->d.retry_ns == 0) e->d.retry_ns = YRT_S(1);
@@ -6912,6 +6960,7 @@ YEYE_API bool yeye_open(yeye_tracker* e, const yeye_desc* desc) {
         yeye__text(e, t, "role", e->d.role);
         yeye__text(e, t, "backend", be->name);
         yeye__text(e, t, "address", desc->backend == YEYE_BACKEND_EYELINK && e->d.dummy ? "(simulation)" : e->d.address);
+        if (e->serial_buf[0]) yeye__text(e, t, "unit", e->serial_buf);
     }
     yeye__set_state(e, YEYE_OPENING, YEYE_WHY_START);
     e->next_try = yeye__now(e);

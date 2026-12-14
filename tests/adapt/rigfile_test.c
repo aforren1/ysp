@@ -2389,26 +2389,18 @@ static void check_glue(void) {
         }
         CHECK_I(yrig_parse(&g_q, EYEDPX, strlen(EYEDPX), NULL, g_err, sizeof g_err), YRIG_OK);
     }
-    {   /* the unit's serial against what the tracker reports */
-        yeye_info info;
-        memset(&info, 0, sizeof info);
-        strcpy(info.model, "Neon MOCK-MODULE-1 phone");
-        strcpy(info.serial, "MOCK-MODULE-1");
-        CHECK_I(yrig_eye_check(&g_q, "neon", &info, g_err, sizeof g_err), YRIG_OK);   /* no serial: any unit */
+    {   /* the unit's serial into the desc: ysp/eye.h checks it at each connect */
+        memset(&e, 0, sizeof e);
+        CHECK_I(yrig_eye_desc(&g_q, "neon", &e, g_err, sizeof g_err), YRIG_OK);
+        CHECK(e.serial == NULL);   /* no serial in the key: any unit */
         CHECK_I(yrig_bind(&g_q, "neon", YRIG_FAMILY_PUPIL_NEON, "pupil_neon:neon-phone.lab:8080/MOCK-MODULE-1"), YRIG_OK);
-        CHECK_I(yrig_eye_check(&g_q, "neon", &info, g_err, sizeof g_err), YRIG_OK);
         memset(&e, 0, sizeof e);
         CHECK_I(yrig_eye_desc(&g_q, "neon", &e, g_err, sizeof g_err), YRIG_OK);
         CHECK_S(e.address, "neon-phone.lab");
-        strcpy(info.serial, "OTHER-2");
-        CHECK_I(yrig_eye_check(&g_q, "neon", &info, g_err, sizeof g_err), YRIG_ERR_FORMAT);
-        CHECK_HAS(g_err, "roles.neon.key: the profile names unit MOCK-MODULE-1, the tracker reports OTHER-2 (Neon MOCK-MODULE-1 phone)");
-        info.serial[0] = '\0';
-        CHECK_I(yrig_eye_check(&g_q, "neon", &info, g_err, sizeof g_err), YRIG_ERR_FORMAT);
-        CHECK_HAS(g_err, "the tracker reports no serial");
-        CHECK_I(yrig_eye_check(&g_q, "neon", NULL, g_err, sizeof g_err), YRIG_ERR_ARG);
-        CHECK_I(yrig_eye_check(&g_q, "vpixx", &info, g_err, sizeof g_err), YRIG_ERR_FORMAT);
-        CHECK_I(yrig_eye_check(&g_q, "nobody", &info, g_err, sizeof g_err), YRIG_ERR_MISSING);
+        CHECK(e.serial != NULL && strcmp(e.serial, "MOCK-MODULE-1") == 0);
+        memset(&e, 0, sizeof e);
+        CHECK_I(yrig_eye_desc(&g_q, "eye", &e, g_err, sizeof g_err), YRIG_OK);
+        CHECK(e.serial == NULL);   /* EyeLink: never a serial, which yeye_open() would refuse */
         /* a serial edited into the key in memory */
         strcpy(ROLE(&g_q, "neon")->key, "pupil_neon:neon-phone.lab:8080/OTHER-2");
         CHECK_I(yrig_eye_desc(&g_q, "neon", &e, g_err, sizeof g_err), YRIG_ERR_FORMAT);

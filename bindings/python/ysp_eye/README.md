@@ -113,7 +113,7 @@ reports `CAL_FAILED` with `stats()["last_result"] == ERR_NA`.
 
 | Name | What it is |
 |---|---|
-| `Tracker(backend, *, address=None, port=0, role=None, device=1, lib_path=None, dummy=False, screen=None, gaze_events=False, stream=16384, queue=4096, clock="bracket", msg_offset="text", probe=None, max_width=None, retry=None, silent=None, poll=None, no_elevate=False, neon_tcp=False, fake=False)` | Opens a tracker and starts its reader thread. `backend`: `"eyelink"`, `"neon"`, `"core"` or the constant. `screen=(w, h)` in display pixels. `stream=0`: no ring. `fake=True`: the fake libeyelink_core (EyeLink only) |
+| `Tracker(backend, *, address=None, port=0, role=None, device=1, lib_path=None, dummy=False, screen=None, gaze_events=False, stream=16384, queue=4096, clock="bracket", msg_offset="text", probe=None, max_width=None, retry=None, silent=None, poll=None, no_elevate=False, neon_tcp=False, fake=False, serial=None)` | Opens a tracker and starts its reader thread. `backend`: `"eyelink"`, `"neon"`, `"core"` or the constant. `screen=(w, h)` in display pixels. `stream=0`: no ring. `fake=True`: the fake libeyelink_core (EyeLink only). `serial` (Neon only): the module serial to accept; another unit at the address makes the tracker FAILED before a sample. EyeLink and Core report no serial, so `serial` on those raises `Error` |
 | `Tracker.wait_running(timeout)` | `True` when RUNNING, `False` on timeout; raises `Error` when the tracker ends FAILED |
 | `Tracker.newest()` | The newest `Sample`, or `None` |
 | `Tracker.samples(max=0)` | The stream's samples as a dict of `array.array` columns |

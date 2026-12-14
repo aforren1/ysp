@@ -1268,23 +1268,15 @@ replace = '''    if (!yrig_eye_key(fam, r->key, host, &port, serial)) {
         port = r->eye.port;
     }'''
 
-# v0.7.0: a Neon key's serial (yrig_eye_check(), ysp/eye.h v0.2.0).
+# v0.7.0: a Neon key's serial (into yeye_desc.serial, ysp/eye.h v0.2.0).
 
 [[mutant]]
 id = "rig-146"
-name = "the serial not compared"
+name = "the key's serial not given to ysp/eye.h"
 test = "rig"
 why = "Another Neon at the profile's address (a phone swapped on the network) would run as the rig's."
-find = '''    if (strcmp(info->serial, r->eye.serial) != 0) {'''
-replace = '''    if (0) {'''
-
-[[mutant]]
-id = "rig-147"
-name = "a key without a serial checks one"
-test = "rig"
-why = "A key without a serial takes any unit; EyeLink and Core report none and would always be refused."
-find = '''    if (!r->eye.serial[0]) return YRIG_OK;'''
-replace = ''''''
+find = '''    d->serial = r->eye.serial[0] ? r->eye.serial : NULL;'''
+replace = '''    d->serial = NULL;'''
 
 [[mutant]]
 id = "rig-148"

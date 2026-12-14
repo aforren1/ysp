@@ -119,6 +119,23 @@ def test_neon(neon):
     assert "/api/recording:start" in paths and "/api/recording:stop_and_save" in paths
 
 
+def test_neon_serial(neon):
+    ports, _ = neon
+    with ye.Tracker("neon", address="127.0.0.1", port=ports["http"], no_elevate=True,
+                    serial="MOCK-MODULE-1") as eye:
+        assert eye.wait_running(10.0), eye.error
+        assert eye.info()["serial"] == "MOCK-MODULE-1"
+    # another unit at the address: FAILED before a sample, no retry
+    with ye.Tracker("neon", address="127.0.0.1", port=ports["http"], no_elevate=True,
+                    serial="MOCK-MODULE-2") as eye:
+        with pytest.raises(ye.Error, match="MOCK-MODULE-1"):
+            eye.wait_running(10.0)
+        assert eye.state == ye.FAILED
+        assert eye.newest() is None
+    with pytest.raises(ye.Error, match="63"):
+        ye.Tracker("neon", address="127.0.0.1", port=ports["http"], no_elevate=True, serial="S" * 64)
+
+
 def test_neon_lost(tmp_path):
     log = str(tmp_path / "neon.jsonl")
     p, ports = start_mock([sys.executable, "-I", os.path.join(MOCKS, "mock_neon.py"), "--duration", "60"], log)

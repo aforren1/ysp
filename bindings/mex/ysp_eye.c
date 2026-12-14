@@ -42,7 +42,7 @@
 #include "../python/ysp_eye/ysp_eye_bind.h"
 
 /* The binding's own version; the second output of 'version' is the header's. */
-#define EM_BINDING_VERSION "1.1.0"   /* 1.1.0: info.serial (ysp/eye.h v0.2.0) */
+#define EM_BINDING_VERSION "1.1.0"   /* 1.1.0: info.serial, open field serial (ysp/eye.h v0.2.0) */
 
 typedef struct em_eye {
     yeb_eye b;
@@ -426,7 +426,8 @@ static mxArray* em_source(const yin_source* src) {
 static void cmd_open(mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
     static const char* const fields[] = { "backend", "address", "port", "role", "device", "lib_path", "dummy",
                                           "screen", "gaze_events", "stream", "queue", "clock", "msg_offset", "probe",
-                                          "max_width", "retry", "silent", "poll", "no_elevate", "neon_tcp", "fake" };
+                                          "max_width", "retry", "silent", "poll", "no_elevate", "neon_tcp", "fake",
+                                          "serial" };
     static const char* const bnames[] = { "eyelink", "neon", "core", "pupil_neon", "pupil_core" };
     static const int bvals[] = { YEYE_BACKEND_EYELINK, YEYE_BACKEND_PUPIL_NEON, YEYE_BACKEND_PUPIL_CORE,
                                  YEYE_BACKEND_PUPIL_NEON, YEYE_BACKEND_PUPIL_CORE };
@@ -493,6 +494,7 @@ static void cmd_open(mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
     }
     if ((v = pm_field(s, "no_elevate"))) d.no_elevate = pm_bool(v, "no_elevate") != 0;
     if ((v = pm_field(s, "neon_tcp"))) d.neon_tcp = pm_bool(v, "neon_tcp") != 0;
+    if ((v = pm_field(s, "serial"))) d.serial = pm_string(v, "serial");
     if ((v = pm_field(s, "fake"))) fake = pm_bool(v, "fake");
     if (fake && d.backend != YEYE_BACKEND_EYELINK) pm_err("arg", "fake: only with backend 'eyelink'");
     if (fake && d.lib_path) pm_err("arg", "fake: no lib_path with the fake");

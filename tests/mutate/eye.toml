@@ -387,11 +387,11 @@ find = '''        e->st.open_fails++;
         e->next_try = yeye__retry_at(e);
         return;
     }
-    e->conn_fails = 0;'''
+    /* desc.serial at every connect'''
 replace = '''        e->st.open_fails++;
         return;
     }
-    e->conn_fails = 0;'''
+    /* desc.serial at every connect'''
 
 [[mutant]]
 id = "eye-42"
@@ -819,3 +819,60 @@ test = "pupil_live"
 why = "v0.2.0: Pupil Remote reports no unit; a serial there would be another device's."
 find = '''        info->serial[0] = '\0';   /* Pupil Remote reports no unit */'''
 replace = '''        snprintf(info->serial, sizeof info->serial, "%s", "stale");'''
+
+[[mutant]]
+id = "pupil-41"
+name = "desc.serial checked at the first connect only"
+test = "pupil_live"
+why = "v0.2.0: after a LOST, a reconnect to another phone at the same address would run, and its samples would join the session under the first unit's name."
+find = '''    if (e->serial_buf[0] && strcmp(info.serial, e->serial_buf) != 0) {'''
+replace = '''    if (e->st.opens == 0 && e->serial_buf[0] && strcmp(info.serial, e->serial_buf) != 0) {'''
+
+[[mutant]]
+id = "pupil-42"
+name = "desc.serial not checked"
+test = "pupil_live"
+why = "v0.2.0: another unit at the address runs as the expected one."
+find = '''    if (e->serial_buf[0] && strcmp(info.serial, e->serial_buf) != 0) {'''
+replace = '''    if (0) {'''
+
+[[mutant]]
+id = "pupil-43"
+name = "another unit retried, not FAILED"
+test = "pupil_live"
+why = "v0.2.0: trying again connects to the same wrong phone, starting its streams each time, and the session waits in OPENING for a unit that is not there."
+find = '''        yeye__text(e, yeye__now(e), "failed", e->err);
+        yeye__set_state(e, YEYE_FAILED, YEYE_WHY_WRONG_DEVICE);
+        return;
+    }
+    e->conn_fails = 0;'''
+replace = '''        e->conn_fails++;
+        e->next_try = yeye__retry_at(e);
+        return;
+    }
+    e->conn_fails = 0;'''
+
+[[mutant]]
+id = "pupil-44"
+name = "a long module serial cut, not dropped"
+test = "pupil"
+why = "v0.2.0: the first 63 characters of another unit's serial would match desc.serial."
+find = '''                st->serial_long = len >= (int)sizeof st->module_serial;'''
+replace = '''                if (len >= (int)sizeof st->module_serial) { ms[sizeof st->module_serial - 1] = 0; len = (int)sizeof st->module_serial - 1; }
+                st->serial_long = 0;'''
+
+[[mutant]]
+id = "pupil-45"
+name = "desc.serial taken on a backend that reports none"
+test = "pupil"
+why = "v0.2.0: a Pupil Capture or EyeLink role with a serial would end FAILED at every connect, found at the session's start instead of at open."
+find = '''    if (desc->serial && desc->serial[0] && desc->backend != YEYE_BACKEND_PUPIL_NEON)'''
+replace = '''    if (0)'''
+
+[[mutant]]
+id = "pupil-46"
+name = "desc.serial of 64 characters cut"
+test = "pupil"
+why = "v0.2.0: a serial cut to 63 characters would accept a unit whose serial differs past them."
+find = '''    if (desc->serial && strlen(desc->serial) >= sizeof e->serial_buf) YEYE__FAIL("desc.serial: at most 63 characters");'''
+replace = ''''''

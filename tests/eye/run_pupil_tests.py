@@ -473,9 +473,14 @@ def neon_uplink(fmt, trs, mlog):
 
 def neon_fixes(args, work):
     trs = ("udp",) if args.quick else ("udp", "tcp")
+    long70 = "LONG-SERIAL-0123456789012345678901234567890123456789012345678901234567"
     for sc, cmd_sc, extra in (("keepalive", "normal", ["--session-timeout", "2"]),
                               ("noevents", "noevents", ["--events-fail"]),
-                              ("slowclose", "slowclose", ["--rtsp-delay-ms", "1500"])):
+                              ("slowclose", "slowclose", ["--rtsp-delay-ms", "1500"]),
+                              # desc.serial (ysp/eye.h v0.2.0)
+                              ("swap", "swap", ["--swap-after", "200"]),
+                              ("wrongunit", "wrongunit", []),
+                              ("longserial", "longserial", ["--serial", long70])):
         for tr in trs:
             log = os.path.join(work, "neon_%s_%s.jsonl" % (sc, tr))
             p, ports = start_mock("mock_neon.py", [], log, ["--duration", "30", "--gaze-format", "105"] + extra)

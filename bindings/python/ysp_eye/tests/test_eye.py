@@ -69,6 +69,16 @@ def test_event_layout_is_the_shared_one():
     assert [getattr(e, n) for n in names] == list(range(16))
 
 
+def test_serial_refused_on_eyelink():
+    # libeyelink_core reports no serial, so an expected one can never match
+    with pytest.raises(ye.Error, match="desc.serial"):
+        open_fake(serial="SN-1")
+    assert ye.fake_state()["opens"] == 0
+    t = open_fake(serial="")   # "" accepts any unit
+    assert t.wait_running(3.0), t.error
+    t.close()
+
+
 def test_open_close(eye):
     assert eye.state == ye.RUNNING and eye.state_name == "running"
     assert eye.is_open and eye.fake and eye.backend == ye.EYELINK

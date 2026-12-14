@@ -118,7 +118,8 @@
  *                 no IPv6, as ysp/eye.h writes the host bare into its
  *                 HTTP Host header and RTSP URL. <serial>, optional, is
  *                 the module serial yeye_info.serial reports, 1 to 63 of
- *                 A-Z a-z 0-9 . - _ (yrig_eye_check())
+ *                 A-Z a-z 0-9 . - _ (yeye_desc.serial: another unit at
+ *                 the address ends FAILED)
  *     pupil_core  key "pupil_core:<host>:<port>": Pupil Capture's host
  *                 and Pupil Remote's port (50020)
  *     dpx         key "dpx:" (the system libdpx finds) or "dpx:<serial>"
@@ -321,15 +322,12 @@
  *   Include ysp/eye.h or ysp/dpx.h before this header, or this header
  *   again after them, and these static inline functions are defined:
  *     yrig_eye_desc(p, role, &d, err, cap)   fills a yeye_desc's backend,
- *         address, port, role, clock, max_width_ns (when set) and
- *         neon_tcp; address and role point into p (yeye_open() copies
- *         them). It parses r->key again (yrig_eye_key()) and refuses a
- *         key that is bad or no longer matches r->eye: change a key
- *         with yrig_bind()
- *     yrig_eye_check(p, role, &info, err, cap)   after RUNNING, with
- *         yeye_info_get()'s info: refuses a unit whose serial is not the
- *         key's (YRIG_ERR_FORMAT, the message names roles.<role>.key);
- *         a key without a serial takes any unit
+ *         address, port, role, clock, max_width_ns (when set), neon_tcp
+ *         and serial (a Neon key's, else NULL: ysp/eye.h checks it at
+ *         every connect and ends FAILED on another unit); address, role
+ *         and serial point into p (yeye_open() copies them). It parses
+ *         r->key again (yrig_eye_key()) and refuses a key that is bad or
+ *         no longer matches r->eye: change a key with yrig_bind()
  *     yrig_dpx_desc(p, role, &d, err, cap)   fills a ydpx_desc's role,
  *         key, din_custom and its masks (when din is set), debounce and
  *         trigger_width_ns (when pulse_s is set); role and key point
@@ -357,8 +355,8 @@
  *          (ysp/dpx.h): their keys, options and refusals (OTHER HEADERS'
  *          FAMILIES), the tier rule counts their device clocks, GLUE
  *          fills their descs (yrig_eye_desc(), yrig_dpx_desc(),
- *          yrig_dpx_setup(), yrig_eye_check(): a Neon key's optional
- *          serial against yeye_info.serial, ysp/eye.h v0.2.0).
+ *          yrig_dpx_setup(); a Neon key's optional serial goes to
+ *          yeye_desc.serial, ysp/eye.h v0.2.0).
  *          yrig_family_name(), yrig_family_id(), yrig_eye_key(),
  *          yrig_set_option().
  *          yrig_role grows (eye, dpx). A profile without these families
@@ -763,10 +761,10 @@ static inline const yrig_role* yrig__glue_role(const yrig_profile* p, const char
 #if defined(YSP_EYE_H_INCLUDED) && !defined(YRIG__EYE_GLUE)
 #define YRIG__EYE_GLUE
 #if YEYE_VERSION_MAJOR == 0 && YEYE_VERSION_MINOR < 2
-#error "ysp/rigfile.h's eye glue needs ysp/eye.h v0.2.0 or later (yeye_info.serial)"
+#error "ysp/rigfile.h's eye glue needs ysp/eye.h v0.2.0 or later (yeye_desc.serial)"
 #endif
-/* A yeye_desc's backend, address, port, role, clock, max_width_ns and
- * neon_tcp from the role (GLUE); the rest is the caller's. */
+/* A yeye_desc's backend, address, port, role, clock, max_width_ns,
+ * neon_tcp and serial from the role (GLUE); the rest is the caller's. */
 static inline int yrig_eye_desc(const yrig_profile* p, const char* role, yeye_desc* d, char* err, size_t cap) {
     int rc, fam;
     char host[64], serial[64];
@@ -800,30 +798,12 @@ static inline int yrig_eye_desc(const yrig_profile* p, const char* role, yeye_de
     d->clock = r->eye.clock == YRIG_CLOCK_SDK ? YEYE_CLOCK_SDK : YEYE_CLOCK_BRACKET;
     if (r->eye.max_width_ns >= 0) d->max_width_ns = r->eye.max_width_ns;
     d->neon_tcp = r->eye.tcp;
+    /* ysp/eye.h checks it at every connect, a reconnect too, before any
+     * sample: an address can move to another phone on the rig's network */
+    d->serial = r->eye.serial[0] ? r->eye.serial : NULL;
     return YRIG_OK;
 }
 
-/* After RUNNING, with yeye_info_get()'s info: refuses a unit whose serial
- * is not the key's (GLUE). A key without a serial takes any unit. */
-static inline int yrig_eye_check(const yrig_profile* p, const char* role, const yeye_info* info, char* err, size_t cap) {
-    int rc;
-    const yrig_role* r = yrig__glue_role(p, role, YRIG_FAMILY_EYELINK, YRIG_FAMILY_PUPIL_CORE, "eye", &rc, err, cap);
-    if (!r) return rc;
-    if (!info) {
-        if (err && cap) snprintf(err, cap, "yrig_eye_check: NULL");
-        return YRIG_ERR_ARG;
-    }
-    if (!r->eye.serial[0]) return YRIG_OK;
-    /* an address can move to another unit (a phone swapped on the rig's
-     * network): the serial is what names the glasses */
-    if (strcmp(info->serial, r->eye.serial) != 0) {
-        if (err && cap)
-            snprintf(err, cap, "roles.%.31s.key: the profile names unit %.63s, the tracker reports %.63s (%.32s)", r->name, r->eye.serial,
-                     info->serial[0] ? info->serial : "no serial", info->model);
-        return YRIG_ERR_FORMAT;
-    }
-    return YRIG_OK;
-}
 #endif
 
 #if defined(YSP_DPX_H_INCLUDED) && !defined(YRIG__DPX_GLUE)

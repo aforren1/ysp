@@ -47,7 +47,7 @@ import time
 LOCK = threading.Lock()
 LOG = None
 ARGS = None
-STATE = {"recording": None, "gaze_sent": 0, "frozen": False, "sessions": 0, "fmt_i": 0}
+STATE = {"recording": None, "gaze_sent": 0, "frozen": False, "sessions": 0, "fmt_i": 0, "serial": "MOCK-MODULE-1"}
 FORMATS = (9, 17, 25, 65, 89, 105)
 
 
@@ -72,7 +72,7 @@ def status_components(ports):
             "memory_state": "OK", "time_echo_port": ports["te"]}},
         {"model": "Hardware", "data": {
             "version": "2", "glasses_serial": "-1", "world_camera_serial": "-1",
-            "module_serial": "MOCK-MODULE-1"}},
+            "module_serial": STATE["serial"]}},
         # a websocket sensor of the same name: the client must pick DIRECT
         {"model": "Sensor", "data": {
             "sensor": "gaze", "conn_type": "WEBSOCKET", "connected": True, "ip": "127.0.0.1",
@@ -289,6 +289,14 @@ class Stream:
                     if ARGS.freeze_after and STATE["gaze_sent"] >= ARGS.freeze_after:
                         log({"kind": "freeze"})
                         STATE["frozen"] = True
+                    if ARGS.swap_after and STATE["gaze_sent"] >= ARGS.swap_after and not STATE.get("swap_after_done"):
+                        # another phone at the same address: the streams stop
+                        # and the status names another module
+                        log({"kind": "swap", "serial": ARGS.swap_serial})
+                        STATE["serial"] = ARGS.swap_serial
+                        STATE["frozen"] = True
+                        STATE["swap_after_done"] = True
+                        threading.Timer(1.5, lambda: STATE.update(frozen=False)).start()
                 else:
                     self.event_tick(k, t)
                 k += 1
@@ -493,6 +501,9 @@ def main():
     ap.add_argument("--duration", type=float, default=60.0)
     ap.add_argument("--die-after", type=int, default=0)
     ap.add_argument("--freeze-after", type=int, default=0)
+    ap.add_argument("--serial", default="MOCK-MODULE-1", help="the Hardware component's module_serial")
+    ap.add_argument("--swap-after", type=int, default=0, help="after N gaze packets, freeze and report --swap-serial")
+    ap.add_argument("--swap-serial", default="MOCK-MODULE-2")
     ap.add_argument("--skip-every", type=int, default=0, help="drop every Nth gaze packet")
     ap.add_argument("--chunked", action="store_true")
     ap.add_argument("--unplugged", action="store_true", help="the gaze sensor is not connected")
@@ -501,6 +512,7 @@ def main():
     ap.add_argument("--events-fail", action="store_true", help="the eye-event stream's SETUP fails")
     ap.add_argument("--rtsp-delay-ms", type=float, default=0.0, help="wait this long before each RTSP reply")
     ARGS = ap.parse_args()
+    STATE["serial"] = ARGS.serial
     LOG = open(ARGS.log, "w", newline="\n")
 
     class G(Rtsp):

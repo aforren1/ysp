@@ -116,7 +116,7 @@ quality of both. Feeding an event allocates nothing.
 ### Eye trackers: ysp.eye, ysp_eye
 
 This section is reference and explanation. `ysp-eye` and the MEX function
-`ysp_eye` wrap [ysp/eye.h](../include/ysp/eye.h) v0.1.0: EyeLink, Pupil
+`ysp_eye` wrap [ysp/eye.h](../include/ysp/eye.h) v0.2.0: EyeLink, Pupil
 Labs Neon and Pupil Labs Core on the ysp_rt clock. Both include
 `bindings/python/ysp_eye/ysp_eye_bind.h` (the event queue, the open with
 its buffers, and the controls of the fake libeyelink_core) and compile the

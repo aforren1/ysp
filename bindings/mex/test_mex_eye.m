@@ -28,6 +28,7 @@ function test_mex_eye()
     expect_error('ysp_eye:arg', @() ysp_eye('open', struct('backend', 'eyelink', 'fake', true, 'probe', -1)));
     expect_error('ysp_eye:arg', @() ysp_eye('open', struct('backend', 'eyelink', 'colour', 1)));
     expect_error('ysp_eye:open', @() ysp_eye('open', struct('backend', 'neon')));   % no address
+    expect_error('ysp_eye:open', @() ysp_eye('open', struct('backend', 'eyelink', 'fake', true, 'serial', 'SN-1')));   % EyeLink reports no serial (1.1.0)
 
     % ---- open, RUNNING, info ----
     h = open_fake(struct());

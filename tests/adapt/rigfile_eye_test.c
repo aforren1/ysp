@@ -82,8 +82,9 @@ int main(void) {
     CHECK(strcmp(F->address, "100.1.1.7") == 0);
     yeye_info_get(&g_e, &info);
     CHECK(info.backend == YEYE_BACKEND_EYELINK && !info.dummy);
-    /* EyeLink reports no serial, and its key takes none: any unit */
-    CHECK(info.serial[0] == '\0' && yrig_eye_check(&g_p, "gaze", &info, err, sizeof err) == YRIG_OK);
+    /* EyeLink reports no serial, and its key takes none: the glue gives
+     * none, which yeye_open() would refuse on EyeLink */
+    CHECK(info.serial[0] == '\0' && d.serial == NULL);
     yeye_close(&g_e);
     CHECK(F->opens == 1 && F->closes == 1);
     printf("  gaze: RUNNING, the library got %s\n", F->address);

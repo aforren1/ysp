@@ -62,10 +62,9 @@ typedef struct rigfile_glue {
     int (*eye_desc)(const yrig_profile*, const char*, yeye_desc*, char*, size_t);
     int (*dpx_desc)(const yrig_profile*, const char*, ydpx_desc*, char*, size_t);
     int (*dpx_setup)(const yrig_profile*, const char*, ydpx_dev*, char*, size_t);
-    int (*eye_check)(const yrig_profile*, const char*, const yeye_info*, char*, size_t);
 } rigfile_glue;
 
-static const rigfile_glue g_glue = { yrig_eye_desc, yrig_dpx_desc, yrig_dpx_setup, yrig_eye_check };
+static const rigfile_glue g_glue = { yrig_eye_desc, yrig_dpx_desc, yrig_dpx_setup };
 
 static const rigfile_api g_api = {
     yrig_version, yrig_check_name, yrig_family_name, yrig_family_id, yrig_eye_key, yrig_dir, yrig_path, yrig_load,
