@@ -1,0 +1,513 @@
+# Webcam models: size, speed and drift
+
+This document is about the files that `ysp/eye.h`'s webcam backend
+(`YEYE_BACKEND_WEBCAM`) needs at run time: three ONNX models and ONNX
+Runtime. It explains where their bytes are, which smaller variants exist,
+what each variant costs in time and in output drift, and how the files can
+be shipped. It is explanation and reference (Diataxis). The backend itself
+is in [eye.md](eye.md#the-webcam-backend).
+
+Nothing here changes a header. The recommendations at the end are
+proposals.
+
+## Summary
+
+| Change | Bytes of the three models | gzip | Embedding time | Drift | Risk |
+|---|---|---|---|---|---|
+| Today | 25,868,193 | 22,187,550 | 19.6 ms | (reference) | |
+| Weights stored as float16 (all three models) | 13,053,451 | 11,903,889 | 19.5 ms | face models bit-exact; gaze 0.1 px median | Low |
+| Also the embedding's convolutions as static INT8 (QDQ) | 10,430,238 | 9,434,586 | 8.6 ms | gaze 3.7 to 5.6 px median, the same as 1 gray level of noise | Medium: needs a camera run |
+
+Times are the embedding model alone, median per frame, 2 intra-op
+threads, on an i5-14500 P-core pair. Gaze drift is on a synthetic
+calibration, not gaze accuracy: see "Gaze drift".
+
+## Conditions
+
+- Machine: the Linux desktop, Intel Core i5-14500 (6 P-cores with 2
+  threads each, 8 E-cores), Debian 12, kernel 6.11 Liquorix, gcc 12.2.
+- Runtime: ONNX Runtime 1.32.0, the release archive's
+  `libonnxruntime.so` (the one `tools/vendor_eye_cam.py` vendors).
+- Session settings: those of `yeye__ort_session()` in `ysp/eye.h`:
+  2 intra-op threads, 1 inter-op thread, sequential execution, graph
+  optimization level 99 (all), no spinning. The times come from
+  `tools/eye_cam_shrink/cam_run.c`, which calls eye.h's own
+  `yeye__cam_net_open()`, `yeye__cam_embed()` and `yeye__cam_frame()`, so
+  the time is what the backend's worker sees. Each run is pinned with
+  `taskset -c 2,4` (two P-cores, one thread of each).
+- Load: other agents ran builds and browser tests on the machine. The
+  load average (1 minute) is given for each timed run. The timed process
+  itself adds about 2 to it. Runs at a load of 1.1 to 2.2 (3 runs of each
+  main variant, interleaved) agree within 0.1 ms in the median.
+- Tools: Python 3.12.14; onnx 1.23.2; onnxruntime 1.32.0 (its
+  `quantization` and `transformers.float16` modules); onnxconverter-common
+  1.16.0; onnx-ir 1.2.0; numpy 2.5.5; brotli 1.2.1; flatbuffers 26.12.11.
+  None of these is a dependency of a header.
+- Data: no camera and no gaze labels. The input is the Wikimedia clip that
+  `tools/vendor_eye_cam.py --test-data` fetches (the first 2,000,000 bytes,
+  384 x 288, 25 fps), decoded whole by ffmpeg: 823 frames (32.9 s), not
+  only the 3 s the tests use. eye.h's pipeline with the float32 models
+  (VIDEO mode) gives a face and a strip in 815 of them. These 815 strips
+  (144 x 36 bytes each) are the fixed input of every embedding variant.
+  The person speaks to the camera, moves the head and looks around a
+  little. The strips do not cover a range of gaze targets.
+
+## The embedding model
+
+### Where the bytes are
+
+`eye_embedding.onnx` (saccade.js 1.0.0, tf2onnx 1.16.1, opset 17) is
+20,626,568 bytes. Its initializers are 20,528,756 bytes: 5,132,099 float32
+parameters. The graph (289 nodes, names, shapes) is the other 97,812
+bytes (0.5 %). No initializer is unused.
+
+The model is a hybrid CNN and transformer: a stem, three convolution
+stages (3 x 3 convolutions with 64, 128 and 256 channels, max pooling
+between them), then four transformer blocks of width 256 (attention and an
+MLP of 512) on the tokens of the last stage, then attention pooling, a
+dense layer of 128 (`tanh`), and a 1-unit `sigmoid` head for `cal_weight`.
+
+| Block | Bytes | Share |
+|---|---|---|
+| Stage 3 convolutions (3 of 256 x 256 x 3 x 3, 1 of 256 x 128 x 3 x 3) | 8,388,608 | 40.9 % |
+| Transformer attention (4 blocks, 4 matrices of 256 x 256 each) | 4,210,688 | 20.5 % |
+| Transformer MLP (4 blocks, 256 x 512 and 512 x 256) | 4,206,592 | 20.5 % |
+| Stage 2 convolutions | 2,097,152 | 10.2 % |
+| Attention pooling | 789,504 | 3.8 % |
+| Stage 1 convolutions | 589,824 | 2.9 % |
+| Dense 128, `cal_weight`, layer norms, others | 246,388 | 1.2 % |
+
+By operator: `Conv` 54.0 %, `Gemm` 27.5 %, `MatMul` 17.9 %. The 128-value
+output does not need 20 MB; the backbone does. The input is small (36 x
+144), so the last stage's 256-channel convolutions hold many weights but
+run on few pixels. A smaller model needs retraining (saccade.js's work,
+not ours); everything below keeps the architecture and changes only how
+the weights are stored or computed.
+
+### Graph optimization does not reduce the size
+
+| File | Bytes | gzip |
+|---|---|---|
+| The float32 model | 20,626,568 | 19,034,803 |
+| ONNX Runtime's offline optimized model, level basic | 20,626,568 | 19,034,803 |
+| The same, level extended | 20,626,418 | 19,034,695 |
+| The float16-storage model (below), optimized offline, basic | 20,626,094 | 11,813,157 |
+
+Constant folding has nothing to fold in the float32 model, and there are
+no unused initializers to remove. On a float16-storage model it does
+harm: it folds each `Cast` into a float32 initializer and doubles the
+file again. ONNX Runtime does that folding anyway when it loads the
+session. So ship the unoptimized file and let the runtime optimize it.
+
+### Variants
+
+Each variant keeps float32 inputs and outputs, so eye.h binds the same
+buffers. Made by `tools/eye_cam_shrink/shrink.py variants` and `extra`.
+
+| Variant | What changes |
+|---|---|
+| `fp32` | The published model |
+| `fp16w` | Every float32 weight stored as float16, behind a `Cast` to float32. ONNX Runtime folds the casts at load; the compute stays float32 |
+| `fp16` | Float16 weights and float16 compute (`onnxruntime.transformers.float16`, inputs and outputs kept float32). onnxconverter-common 1.16.0's converter made a graph that does not load (a `Gemm` with a float32 and a float16 input) |
+| `dyn8` | Dynamic INT8 (`quantize_dynamic`, int8 weights): `Conv` becomes `ConvInteger`, `MatMul` becomes `MatMulInteger` |
+| `dyn8mm` | Dynamic INT8 of `MatMul` only |
+| `qdq8` | Static INT8 in QDQ format, every `Conv`, `MatMul` and `Gemm`: per-channel int8 weights, uint8 activations, MinMax calibration on 204 strips (every second strip of the clip's first 40 %), biases left float (with int32 biases the quantizer fails on a `Gemm` after the `com.microsoft` `Gelu`) |
+| `qdq8conv` | The same, `Conv` only |
+| `w8dq` | Weight-only INT8: every `Conv`, `MatMul` and `Gemm` weight as int8 with a per-channel scale, behind `DequantizeLinear`; activations float32. ONNX Runtime keeps the `DequantizeLinear` nodes (for its QDQ fusions), so the weights are dequantized on every run |
+| `nb4`, `nb8` | Weight-only `MatMulNBits` (4 or 8 bits, block 32, symmetric) on every fully connected weight (`Gemm` first rewritten as `MatMul` and `Add`, because the quantizer takes only `MatMul`). Convolutions stay float32: ONNX Runtime has no weight-only path for `Conv` |
+| `nb4_fp16w`, `nb8_fp16w` | `nb4` or `nb8`, and the convolution weights stored as float16 |
+| `qdq8conv_fp16w` | `qdq8conv`, and the fully connected weights stored as float16 |
+| `qdq8conv_nb8`, `qdq8conv_nb4` | `qdq8conv`, and `MatMulNBits` on the fully connected weights |
+
+### Size and time
+
+Time: `cam_run strips`, 815 strips per run, one warm-up run before the
+clock. Where 3 runs are given, they are interleaved round-robin with the
+other main variants; the medians are per run.
+
+| Variant | Bytes | gzip -9 | brotli 11 | ms median | ms p99 | Runs, load |
+|---|---|---|---|---|---|---|
+| `fp32` | 20,626,568 | 19,034,803 | 18,776,185 | 19.59, 19.56, 19.60 | 20.4 to 22.0 | 3, 1.1 to 2.1 |
+| `fp16w` | 10,398,528 | 9,439,806 | 8,959,486 | 19.48, 19.48, 19.50 | 20.3 to 20.5 | 3, 1.4 to 2.1 |
+| `fp16` | 10,388,312 | 9,440,644 | 8,959,995 | 20.80 | 21.4 | 1, 1.3 to 1.5 |
+| `dyn8` | 5,469,473 | 4,540,287 | 4,482,642 | 62.62 | 66.7 | 1, 2.5 to 2.9 |
+| `dyn8mm` | 13,736,302 | 12,493,627 | 12,319,082 | 18.76 | 19.7 | 1, 1.5 to 1.6 |
+| `qdq8` | 5,679,766 | 4,914,835 | 4,848,014 | 8.89 | 15.7 | 1, 2.5 |
+| `qdq8conv` | 12,418,702 | 11,317,584 | 11,174,812 | 8.75 | 9.9 | 1, 1.6 |
+| `w8dq` | 5,412,491 | 4,967,840 | 4,909,642 | 24.94 | 33.0 | 1, 2.3 to 2.9 |
+| `nb4` | 12,786,897 | 11,833,213 | 11,649,884 | 20.11 | 33.1 | 1, 1.6 to 2.4 |
+| `nb4_fp16w` | 7,067,114 | 6,443,606 | 6,145,446 | 19.52 | 20.5 | 1, 2.4 to 2.5 |
+| `nb8` | 13,950,226 | 12,975,418 | 12,790,616 | 21.51 | 27.7 | 1, 2.4 to 3.9 |
+| `nb8_fp16w` | 8,230,443 | 7,584,355 | 7,286,298 | 20.77, 20.71, 20.66 | 21.9 to 24.0 | 3, 1.6 to 2.2 |
+| `qdq8conv_fp16w` | 7,775,315 | 6,970,503 | 6,714,209 | 8.60, 8.67, 8.63 | 9.2 to 9.6 | 3, 1.6 to 2.1 |
+| `qdq8conv_nb8` | 5,742,360 | 5,255,777 | 5,269,898 | 9.67, 9.73, 9.64 | 10.2 to 11.8 | 3, 1.6 to 2.1 |
+| `qdq8conv_nb4` | 4,579,031 | 4,113,315 | 4,048,188 | 8.86 | 9.4 | 1, 2.2 |
+
+What the times say:
+
+- The convolutions take most of the time. Quantizing them alone
+  (`qdq8conv`) gives almost the whole speed-up of `qdq8` (8.75 against
+  8.89 ms); quantizing the transformer too adds drift, not speed.
+- Dynamic INT8 is 3.2 times slower here (`ConvInteger` and the run-time
+  quantization of activations). Weight-only INT8 through
+  `DequantizeLinear` is 27 % slower (the dequantization per run).
+  `MatMulNBits` neither helps nor hurts the time: the fully connected
+  layers are a small part of it.
+- Float16 compute is not faster on this CPU (no AVX512-FP16): ONNX
+  Runtime inserts casts and runs float32 kernels.
+- float32 weights compress poorly (gzip saves 8 %), so storage precision,
+  not compression, sets the download size.
+
+### Embedding drift
+
+Against the float32 model on the 815 strips. Max abs: the largest
+difference of any of the 128 values over all strips (the values lie in
+-1 to 1, the output of `tanh`). Relative L2: |e - e_ref| / |e_ref| per
+strip, then the mean; docs/eye.md reports the same measure for strips
+from MediaPipe's landmarks against ours (mean 0.002, max 0.089).
+
+| Variant | Embedding max abs | Cosine, min | Relative L2, mean | `cal_weight` max abs |
+|---|---|---|---|---|
+| `fp16w` | 0.0013 | 1.000000 | 0.0004 | 0.00016 |
+| `fp16` | 0.0019 | 1.000000 | 0.0006 | 0.00043 |
+| `nb8` | 0.0122 | 0.999975 | 0.0066 | 0.0012 |
+| `nb8_fp16w` | 0.0121 | 0.999974 | 0.0067 | 0.0014 |
+| `qdq8conv` | 0.0301 | 0.999845 | 0.0059 | 0.0035 |
+| `qdq8conv_fp16w` | 0.0303 | 0.999845 | 0.0059 | 0.0035 |
+| `qdq8conv_nb8` | 0.0349 | 0.999819 | 0.0087 | 0.0043 |
+| `w8dq` | 0.0535 | 0.999778 | 0.0158 | 0.0127 |
+| `dyn8mm` | 0.0648 | 0.999606 | 0.0225 | 0.0168 |
+| `dyn8` | 0.0594 | 0.999561 | 0.0233 | 0.0122 |
+| `qdq8` | 0.121 | 0.998564 | 0.0411 | 0.0267 |
+| `nb4`, `nb4_fp16w` | 0.218 | 0.993185 | 0.1107 | 0.013 |
+| `qdq8conv_nb4` | 0.221 | 0.993184 | 0.1104 | 0.0126 |
+| Yardstick: float32 model, strips + uniform noise of -1, 0 or +1 gray level | 0.0537 | 0.999705 | 0.0038 | 0.0046 |
+| Yardstick: float32 model, strips + Gaussian noise, sigma 2 gray levels | 0.115 | 0.997980 | 0.0099 | 0.0091 |
+
+The yardsticks put the drift on the scale of the input: a camera's
+frame-to-frame noise is at least a gray level. The noise is added to the
+finished strip (after CLAHE), so it is a scale, not a camera model.
+
+### Gaze drift
+
+The clip has no gaze labels. So the ridge is fitted on synthetic targets,
+and the result is the difference in gaze between two models, not gaze
+error. It says how far a variant moves the output of a calibrated map; it
+does not say whether either model is accurate.
+
+The fit is eye.h's: every frame a row, `cal_weight` as the row weight
+(rescaled to mean 1 per eye.h's `yeye__cam_row_weights()`), targets
+centered on 0.5, lambda 3, solved in double (`shrink.py`, `ridge()`). Gaze
+is in pixels of a 1920 x 1080 screen. Two synthetic target sets:
+
+- `time13`: the 815 frames, in time order, cut into 13 runs, each run
+  given one of saccade.js's 13 calibration targets, as a calibration
+  orders them. The embedding does not follow these targets, so the map has
+  a high gain and fits noise (residual median 532 px). It is a worst case
+  for the sensitivity to small embedding changes.
+- `pc`: the reference embeddings' first two principal components, scaled
+  so that the frames span 5 % to 95 % of the screen. The targets are a
+  linear function of the embedding (residual median 3 px), so the map's
+  gain is the lowest that spans the screen with this data.
+
+Two ways to use the map:
+
+- Reference map: fitted on the float32 embeddings, applied to the
+  variant's embeddings. This is the brief's question; it also shows a
+  map kept across a model change.
+- Own map: each model fitted on its own embeddings of the even frames,
+  compared on the odd frames. This is what a deployment does: the same
+  model calibrates and tracks.
+
+Median / p95 / max of |gaze_variant - gaze_float32| in px:
+
+| Variant | `pc`, own map | `pc`, reference map | `time13`, own map | `time13`, reference map |
+|---|---|---|---|---|
+| `fp16w` | 0.1 / 0.2 / 0.4 | 0.3 / 0.5 / 0.7 | 0.1 / 0.3 / 0.5 | 0.5 / 0.8 / 1.1 |
+| `fp16` | 0.2 / 0.4 / 0.7 | 0.3 / 0.6 / 1.0 | 0.5 / 1.3 / 2.5 | 0.8 / 1.7 / 3.1 |
+| `nb8` | 0.1 / 0.4 / 0.8 | 0.8 / 1.2 / 1.7 | 0.4 / 1.3 / 2.6 | 7.8 / 9.7 / 11.4 |
+| `nb8_fp16w` | 0.1 / 0.4 / 1.2 | 1.0 / 1.4 / 1.9 | 0.4 / 1.4 / 2.6 | 7.9 / 9.8 / 12.0 |
+| `qdq8conv` | 3.7 / 11.2 / 23.4 | 5.1 / 13.2 / 32.4 | 5.6 / 16.3 / 46.6 | 11.3 / 24.5 / 41.7 |
+| `qdq8conv_fp16w` | 3.7 / 11.2 / 23.4 | 5.1 / 13.2 / 32.4 | 5.6 / 16.3 / 46.6 | 10.7 / 24.1 / 42.1 |
+| `qdq8conv_nb8` | 3.7 / 11.2 / 23.1 | 4.8 / 13.5 / 32.9 | 5.5 / 16.6 / 46.7 | 16.3 / 30.5 / 46.4 |
+| `w8dq` | 4.7 / 9.8 / 18.6 | 5.0 / 10.5 / 20.7 | 17.0 / 41.8 / 70.5 | 19.2 / 45.6 / 68.2 |
+| `dyn8mm` | 7.3 / 15.2 / 19.7 | 7.4 / 15.9 / 23.9 | 27.6 / 63.0 / 117.3 | 28.7 / 72.6 / 142.0 |
+| `dyn8` | 7.7 / 16.4 / 30.7 | 9.3 / 19.3 / 39.1 | 25.2 / 65.8 / 120.4 | 28.8 / 70.3 / 136.5 |
+| `qdq8` | 14.0 / 28.8 / 48.3 | 15.3 / 33.1 / 64.8 | 46.8 / 111.6 / 237.8 | 53.6 / 126.1 / 227.3 |
+| `nb4` | 2.0 / 6.3 / 14.1 | 21.7 / 27.5 / 36.8 | 6.5 / 21.4 / 41.1 | 150.4 / 192.0 / 225.2 |
+| `qdq8conv_nb4` | 4.4 / 12.9 / 32.1 | 20.3 / 29.4 / 46.1 | 9.2 / 25.6 / 72.0 | 141.3 / 182.7 / 269.5 |
+| Yardstick: noise of 1 gray level | 3.1 / 8.9 / 42.0 | 3.0 / 9.3 / 42.7 | 4.4 / 14.0 / 57.2 | 4.5 / 14.3 / 57.3 |
+| Yardstick: noise of sigma 2 levels | 7.5 / 25.2 / 67.4 | 7.8 / 25.6 / 81.9 | 12.1 / 30.9 / 90.3 | 13.1 / 39.0 / 101.8 |
+| Scale: the float32 model's gaze change from one frame to the next | 81.6 median (`pc`) | | 106.8 median (`time13`) | |
+
+What the drift says:
+
+- Float16 storage moves gaze by 0.1 to 0.5 px median and at most 1.2 px:
+  a tenth of what 1 gray level of noise does.
+- `qdq8conv` moves gaze about as much as 1 gray level of noise on every
+  pixel (median 3.7 against 3.1 px, `pc`), and less than sigma-2 noise.
+  Real cameras have more noise than that, and the strip's CLAHE amplifies
+  it. Whether this changes accuracy needs a camera run with targets.
+- 4-bit weights shift the embedding as a whole (relative L2 0.11): a map
+  fitted on float32 embeddings is off by 150 px median. Recalibrating with
+  the same model removes most of it (6.5 px), but the shift is too large
+  to accept without a camera run. 8 bits do not have this problem.
+- Full static INT8 (`qdq8`) and dynamic INT8 drift more than sigma-2
+  noise; the transformer does not take 8 bits well with MinMax
+  calibration on this data.
+
+## The face models
+
+`tools/eye_cam_convert.py` writes the MediaPipe models (float16 in
+`face_landmarker.task`) as float32 initializers: a `DEQUANTIZE` of a
+float16 constant becomes the float32 constant. So every float32 weight
+holds an exact float16 value, and the file is twice the size it needs. The
+same weights stored as float16 behind a `Cast` (`fp16w`) are bit-exact:
+`shrink.py` checks that every value converts back unchanged, and the
+outputs on 204 real face crops and 16 random inputs are equal bit for bit.
+
+Times: the whole pipeline (`cam_run frames`, 823 frames, one run per
+variant; landmark variants in VIDEO mode, detector variants in IMAGE mode
+so the detector runs on every frame). The machine's load was 2.7 to 4.9
+(another agent's browser tests), so the p99 values are noisy; the medians
+of `fp32` and `fp16w` match the reference runs at a load of 0.3 to 1.0
+(landmarks 8.4 ms, detector 1.25 to 1.33 ms).
+
+Drift: the raw model outputs on the input tensors of 204 frames (every
+fourth frame, IMAGE mode, as eye.h builds them), against the float32
+model; landmarks in px of the 256 px input, as docs/eye.md reports the
+conversion's error (6.3e-4 px). Then the whole pipeline: landmarks in px
+of the 384 px frame, and the embedding's relative L2.
+
+Landmarks (`face_landmarks.onnx`):
+
+| Variant | Bytes | gzip -9 | brotli 11 | ms median (p99) | Landmarks, px of 256: mean / p99 / max | Pipeline: landmarks px of 384, mean / max; embedding rel L2 mean |
+|---|---|---|---|---|---|---|
+| `fp32` | 4,826,917 | 2,903,086 | 2,375,603 | 8.37 (8.85) | | |
+| `fp16w` | 2,439,435 | 2,270,035 | 2,151,517 | 8.44 (10.35) | 0 (bit-exact) | 0 / 0; 0 |
+| `fp16` (compute) | 2,433,057 | 2,268,331 | 2,151,511 | 9.12 (11.86) | 0.032 / 0.070 / 0.088 | 0.019 / 0.89; 0.0026 |
+| `w8dq` | 1,352,452 | 1,045,231 | 928,735 | 8.75 (14.59) | 0.98 / 2.79 / 12.0 | 0.49 / 3.1; 0.044 |
+| `dyn8` | 1,345,546 | 684,831 | 525,529 | 23.18 (27.39) | 11.5 / 36.0 / 105 | 4.8 / 50; 0.30 |
+
+Detector (`face_detector.onnx`):
+
+| Variant | Bytes | gzip -9 | brotli 11 | ms median (p99) | Best anchor's box and keypoints, px of 128: max | Pipeline (IMAGE mode): landmarks px of 384, mean / max |
+|---|---|---|---|---|---|---|
+| `fp32` | 414,708 | 249,661 | 206,526 | 1.35 (1.86) | | |
+| `fp16w` | 215,488 | 194,048 | 183,274 | 1.44 (2.15) | 0 (bit-exact) | 0 / 0 |
+| `fp16` (compute) | 215,235 | 193,814 | 183,366 | 1.36 (1.48) | 0.0078 | 0.0064 / 0.10 |
+| `w8dq` | 157,987 | 125,029 | 112,727 | 1.48 (1.55) | 0.40 | 0.15 / 2.1 |
+| `dyn8` | 146,036 | 87,106 | 78,198 | 6.67 (6.96) | 3.7 (the best anchor changed in 16 of 204 frames) | 0.36 / 3.6 |
+
+The float32 face models compress well (gzip saves 40 %) because their low
+13 mantissa bits are zero; float16 storage still saves 22 % after gzip
+and 50 % before. Quantizing the face models is not worth it: the
+landmarks move by about a pixel (`w8dq`), 1,500 times the conversion's
+error, for 1.1 MB, and the strip follows the landmarks. Float16 storage
+loses nothing.
+
+## The runtime
+
+### ONNX Runtime 1.32.0 as released
+
+| Platform | File | Bytes | gzip -9 | Source |
+|---|---|---|---|---|
+| Linux x64 | `libonnxruntime.so.1.32.0` (stripped) | 34,824,680 | 13,108,653 | release archive (13,425,244 bytes) |
+| Windows x64 | `onnxruntime.dll` | 20,602,168 | 7,019,906 (deflate, in the zip) | release archive (96,945,131 bytes; 460 MB of it is the `.pdb`) |
+| macOS arm64 | `libonnxruntime.1.32.0.dylib` | 47,589,736 | 13,423,841 | release archive (38,721,388 bytes) |
+| Linux x64, PyPI | `onnxruntime/capi/libonnxruntime.so.1.32.0` in `onnxruntime-1.32.0-cp312-cp312-manylinux_2_28_x86_64.whl` (27,780,211 bytes) | 34,824,680 | | another build (SHA-256 `6c1585d1...638f`, the archive's is `4213d6d8...52fc`) |
+
+The Windows member sizes come from the archive's central directory (read
+with HTTP range requests); the macOS archive was downloaded and listed.
+The PyPI wheel's `libonnxruntime.so` loads in eye.h: `cam_run strips` with
+it gives embeddings equal bit for bit to the archive's library's on 10
+strips. A Python package can therefore depend on `onnxruntime` from PyPI
+and pass that file as `lib_path`, instead of shipping or downloading the
+library itself. The wheel also holds the Python bindings (36.6 MB
+unpacked), which a C program does not need.
+
+### A reduced-operator build
+
+ONNX Runtime can be built with only the kernels that given models use
+(`--include_ops_by_config`), only the types they use
+(`--enable_reduced_operator_type_support`), and without the ONNX model
+loader and the graph optimizers (`--minimal_build`). Such a build loads
+only ORT format models (a FlatBuffers file that
+`python -m onnxruntime.tools.convert_onnx_models_to_ort` writes from the
+ONNX file, with the optimizations applied before it is saved).
+
+BUILD_RESULTS_PLACEHOLDER
+
+### onnxruntime-web (the browser path)
+
+The npm package `onnxruntime-web` has no 1.32.0 release; the latest is
+1.31.1 (npm `latest` tag, 2026-12-14). Its tarball is 34,586,352 bytes
+(SHA-1 `309e196c...de92`, as the registry states). Not built, not run
+here; sizes of the files a page loads:
+
+| File | Bytes | gzip -9 | brotli 11 |
+|---|---|---|---|
+| `ort-wasm-simd-threaded.wasm` (the CPU backend) | 14,848,852 | 3,799,585 | 2,449,236 |
+| `ort-wasm-simd-threaded.jsep.wasm` (WebGPU and WebNN through JSEP) | 29,520,971 | 6,877,788 | 4,113,149 |
+| `ort-wasm-simd-threaded.jspi.wasm` | 17,920,659 | 4,416,557 | |
+| `ort-wasm-simd-threaded.asyncify.wasm` | 28,747,738 | 7,103,195 | |
+| `ort.wasm.min.mjs` (the API, CPU only) | 53,725 | 17,179 | 15,409 |
+| `ort-wasm-simd-threaded.mjs` (the wasm's loader) | 24,738 | 9,186 | 8,138 |
+
+A page with the CPU backend loads about 3.8 MB of runtime (gzip) and the
+models. With today's models that is 26.0 MB gzip (the models 22.2 MB);
+with float16 storage 15.7 MB; with float16 storage and `qdq8conv` 13.2
+MB. If the server sends `.onnx` files without compression (a static host
+often serves `application/octet-stream` as is), the raw sizes count:
+25.9 MB of models today, 13.1 MB with float16 storage. The browser's
+speed of each variant was not measured: the wasm build's int8 kernels
+differ from the native ones, so `qdq8conv`'s speed-up must be measured
+there before it is assumed.
+
+## Deployment
+
+### One bundle or a fetch at first run
+
+`ysp/eye.h` reads three files from `cam.model_dir` and loads the runtime
+from a path. It has no network code and should get none (a downloader
+needs TLS: a dependency). The choice is in the tools and the bindings:
+
+| | One bundle file (models and a manifest) | A fetch at first run |
+|---|---|---|
+| A rig without a network | Works | Fails at the first run, not at install |
+| What a run used | The manifest names it; eye.h already logs each model's SHA-256 | The same, if the fetch checks the hash |
+| Where it is cached | Where the user put it | Per user, so two accounts fetch twice |
+| Size of the package | Grows by the models (11.9 MB gzip with float16 storage) | Small |
+| Upstream URLs | Fetched once, by us, when the bundle is made | Every install depends on them (saccade.js's site, Google's bucket) |
+
+Rigs are often offline, and the method should be fixed before a session.
+So a bundle is the better default: one file, made by the vendor script,
+with the three models and a `manifest.json` that gives, for each file, its
+SHA-256, its bytes, its source URL and source SHA-256, the conversion
+(tool and version) and its license. The vendor script then fetches one
+file from one place (a ysp release asset) and checks one hash. A first-run
+fetch can stay as a fallback in the Python binding, with the same
+manifest and hashes.
+
+### Shipping our converted files instead of converting at vendor time
+
+Today `tools/vendor_eye_cam.py` downloads `face_landmarker.task` (3.76 MB)
+and converts it with `tools/eye_cam_convert.py`. The conversion is
+deterministic and its output is pinned by SHA-256, so shipping the output
+gives the same bytes.
+
+- MediaPipe's models are Apache-2.0. Section 4 allows redistribution of
+  the work and of derivative works in any medium, with a copy of the
+  license, a notice of changes ("converted from TFLite to ONNX by
+  tools/eye_cam_convert.py; weights stored as float16"), and the NOTICE
+  text if the source has one. The model card names Apache-2.0.
+- The embedding is MIT by inclusion in the saccade.js repository (see
+  docs/eye.md's table): redistribution with the copyright notice and the
+  license text. A float16 or INT8 copy is a modified copy, which MIT
+  allows; its manifest entry must say it is modified and name the source
+  hash. eye.h reports `yeye_info.model` as `eye-embedding@1.0.0` only for
+  the published hash; a modified copy reads as `sha256:<12 hex>` until
+  eye.h learns the new hash.
+- The training data of the embedding is not named. That is a question
+  about the model, not about redistribution, and it does not change with
+  the file format.
+
+Shipping our files removes a conversion step at install, the 3.76 MB
+download and the converter from the install path (it stays as the
+documented recipe and as the check that remakes the same hash).
+
+### Package sizes with the models inside
+
+A wheel and a MATLAB toolbox (`.mltbx`) are ZIP files, so the models add
+about their deflate (gzip) size:
+
+| Package contents | Today's models | Float16 storage | Float16 storage and `qdq8conv` |
+|---|---|---|---|
+| Models only (added to the wheel) | 22.2 MB | 11.9 MB | 9.4 MB |
+| Models and ONNX Runtime, Linux x64 | 35.3 MB | 25.0 MB | 22.5 MB |
+| Models and ONNX Runtime, Windows x64 | 29.2 MB | 18.9 MB | 16.5 MB |
+| Models and ONNX Runtime, macOS arm64 | 35.6 MB | 25.3 MB | 22.9 MB |
+| Models and all three runtimes (one toolbox for every platform) | 55.7 MB | 45.5 MB | 43.0 MB |
+
+These are sums of measured compressed sizes, not built packages. PyPI's
+default limit is 100 MB per file. A Python wheel does not need to carry
+the runtime (it can depend on `onnxruntime`, see above). A MATLAB toolbox
+must carry it.
+
+## Recommendations
+
+Ranked by benefit against risk. None is applied.
+
+1. **Store the face models' weights as float16 (bit-exact).** In
+   `tools/eye_cam_convert.py`, write a `DEQUANTIZE` of a float16 constant
+   as a float16 initializer and a `Cast` node, not as a float32
+   initializer. The models drop from 5,241,625 to 2,654,923 bytes, the
+   outputs do not change, and the time does not change. Update the pinned
+   SHA-256s in `tools/vendor_eye_cam.py`. Risk: none measured; the outputs
+   are equal bit for bit.
+2. **Ship the embedding with float16 storage.** 20.6 MB to 10.4 MB, gaze
+   drift 0.1 px median (own map), the same time. Make it in the vendor
+   script (or ship it, item 4), keep the published file's hash in the
+   manifest, and teach eye.h the new hash so `yeye_info.model` reads, for
+   example, `eye-embedding@1.0.0+fp16w`. Risk: low; the drift is a tenth
+   of one gray level of noise.
+3. **Keep float32 compute and the unoptimized ONNX file.** Do not ship
+   ONNX Runtime's offline optimized model: it is not smaller and it
+   undoes float16 storage.
+4. **One bundle file with a manifest, published as a ysp release asset,
+   with our converted and float16-stored models.** The vendor script
+   fetches and checks one file; conversion at vendor time becomes the
+   recipe that remakes it. The Python binding depends on `onnxruntime`
+   from PyPI for the runtime. Risk: low; the licenses allow it with notice.
+5. **Offer `qdq8conv_fp16w` as a second, faster embedding, not as the
+   default.** 7.8 MB and 8.6 ms against 19.6 ms (2.3 times faster): a
+   tracked frame would take about 17.5 ms instead of 28.5 ms with 2 threads,
+   so a 60 fps camera (16.7 ms) comes near and a 30 fps camera has room
+   for 1 thread. It needs a name in `yeye_info.model` and a camera run
+   with targets (below) before it can be a default: its drift equals 1
+   gray level of noise. Its calibration data (204 strips of one person)
+   is thin; recalibrate on strips from several people and cameras before
+   release.
+6. **Do not use** dynamic INT8 (3.2 times slower), weight-only INT8
+   through `DequantizeLinear` (27 % slower, more drift than
+   `qdq8conv`), full static INT8 (drift twice sigma-2 noise), or 4-bit
+   weights (a shift of the embedding as a whole).
+7. **A reduced-operator ONNX Runtime**: see the build results above. It
+   needs ORT format models, which eye.h's run-time loading accepts through
+   the same `CreateSessionFromArray` call, but the file names in
+   `yeye__cam_net_open()` are `.onnx`, and the ORT format file of a
+   float16-storage model is float32 again (the conversion folds the
+   casts), so the model bytes grow back unless they are compressed.
+
+## What a camera run must settle
+
+None of these numbers is accuracy. On the rig, with a camera:
+
+1. Calibrate and validate (docs/eye.md, "Webcam: what a camera run must
+   measure", item 3) with `fp32`, `fp16w` and `qdq8conv_fp16w`, three
+   validations each, alternating models in one session. The question:
+   does `err_mean` differ between models by more than it differs between
+   repeated validations with one model?
+2. The frame rate at 1 and 2 intra-op threads with `qdq8conv_fp16w`, at
+   30 and 60 fps.
+3. In the browser, the same variants' speed in onnxruntime-web's wasm
+   backend; its int8 kernels are not the native ones.
+
+## How these numbers were made
+
+The scripts are in `tools/eye_cam_shrink/`:
+
+| File | What it does |
+|---|---|
+| `cam_run.c` | eye.h's pipeline on raw RGB frames (records per frame: landmarks, box, strip, embedding, `cal_weight`; stage times), or the embedding alone on fixed strips; `CAM_RUN_DUMP` writes the face models' input tensors |
+| `shrink.py` | `inspect`, `strips`, `variants`, `extra`, `drift`, `facedrift`, `lmdrift` (see its docstring) |
+| `time_emb.sh`, `time_face.sh` | Time each variant with `cam_run`, with the load average around each run |
+| `build_ort_minimal.sh` | The reduced-operator ONNX Runtime build |
+
+The order: decode the clip (`ffmpeg -i medvedev_head.ogv -an -f rawvideo
+-pix_fmt rgb24 all384.rgb`); `cam_run frames` with the float32 models in
+VIDEO mode (the strips) and in IMAGE mode with `CAM_RUN_DUMP` (the face
+crops); `shrink.py strips`; `shrink.py variants`, then `extra`;
+`time_emb.sh`; `shrink.py drift`; `time_face.sh`; `shrink.py facedrift`
+and `lmdrift`. Every downloaded file is read as data; Python runs with
+`-I`.
