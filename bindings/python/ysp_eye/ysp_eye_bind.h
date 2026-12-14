@@ -429,6 +429,7 @@ YEB_FN int yeb_backend_of(const char* s) {
     if (strcmp(s, "eyelink") == 0) return YEYE_BACKEND_EYELINK;
     if (strcmp(s, "neon") == 0 || strcmp(s, "pupil_neon") == 0) return YEYE_BACKEND_PUPIL_NEON;
     if (strcmp(s, "core") == 0 || strcmp(s, "pupil_core") == 0) return YEYE_BACKEND_PUPIL_CORE;
+    if (strcmp(s, "mouse") == 0) return YEYE_BACKEND_MOUSE;
     return 0;
 }
 

@@ -1,6 +1,7 @@
 function test_mex_eye()
 %TEST_MEX_EYE  Key checks of the ysp_eye MEX function on the fake
-%   libeyelink_core compiled into it ('open' with fake = true): no tracker.
+%   libeyelink_core compiled into it ('open' with fake = true), and on the
+%   mouse emulation (backend 'mouse'): no tracker.
 %   Runs in MATLAB and in Octave. Prints PASS with the number of checks, or
 %   stops with the error of the first check that failed. Build first (run
 %   build.m), then from this directory: test_mex_eye. It also prints the
@@ -211,6 +212,55 @@ function test_mex_eye()
     check(dt >= 0.3 && dt <= 3, 'close during OPENING: %.3f s', dt);
     fs = ysp_eye('fake_state');
     check(fs.lib_alive == 0 && fs.connected == 0 && fs.open_calls == 1 && fs.closes == 1, 'close during OPENING');
+
+    % ---- the mouse emulation: no tracker, the gaze from the feed ----
+    expect_error('ysp_eye:arg', @() ysp_eye('open', struct('backend', 'mouse', 'mouse', struct('rate', 500))));
+    expect_error('ysp_eye:arg', @() ysp_eye('open', struct('backend', 'eyelink', 'fake', true, 'mouse', struct())));
+    expect_error('ysp_eye:open', @() ysp_eye('open', struct('backend', 'mouse', 'mouse', struct('rate_hz', 5000))));
+    h = ysp_eye('open', struct('backend', 'mouse', 'screen', [1024 768], 'no_elevate', true, ...
+                               'mouse', struct('offset_x', 30, 'offset_y', -20, 'clock_offset', -5)));
+    check(ysp_eye('wait_running', h, 2), 'mouse: RUNNING: %s', ysp_eye('error', h));
+    info = ysp_eye('info', h);
+    check(info.backend == c.MOUSE && info.rate_hz == 1000 && info.units == c.UNITS_SCREEN_PX, 'mouse: info');
+    check(getfield(ysp_eye('source', h), 'tier') == c.TIER_SIM, 'mouse: tier SIM');
+    ysp_eye('mouse_feed', h, 100, 200);
+    pause(0.1);
+    g = ysp_eye('newest_row', h);
+    check(g(2) == 130 && g(3) == 180 && g(4) == 130, 'mouse: the gaze is the feed plus the offset');
+    s = ysp_eye('newest', h);
+    check(abs(double(s.dev_ns - s.t_ns) + 5e9) < 2e6, 'mouse: the device clock 5 s behind');
+    expect_error('ysp_eye:arg', @() ysp_eye('mouse_feed', h, NaN, 1));
+    ysp_eye('mouse_feed', h, NaN, NaN, [], 'blink');
+    pause(0.1);
+    ysp_eye('mouse_feed', h, 100, 200);
+    pause(0.05);
+    ev = ysp_eye('events', h);
+    check(sum([ev.control] == c.EYE_BLINK) == 2, 'mouse: a blink, its start and end');
+    % the calibration: look at each target for 150 ms, then accept it
+    ysp_eye('cal_start', h, 'calibrate');
+    seen = 0; n = 0; t1 = tic;
+    cr = ysp_eye('cal_poll', h);
+    while cr.state ~= c.CAL_RESULT && cr.state ~= c.CAL_FAILED && toc(t1) < 10
+        if cr.visible && cr.target_seq ~= seen
+            seen = cr.target_seq; n = n + 1;
+            ysp_eye('mouse_feed', h, cr.x, cr.y);
+            pause(0.15);
+            ysp_eye('cal_accept', h);
+        end
+        pause(0.002);
+        cr = ysp_eye('cal_poll', h);
+    end
+    check(cr.state == c.CAL_RESULT && cr.result == 0 && cr.err_max < 0.01 && n == 9, 'mouse: calibration %s', cr.message);
+    ysp_eye('cal_accept', h);
+    check(cal_next(h, c.CAL_RESULT).state == c.CAL_DONE, 'mouse: kept');
+    ysp_eye('mouse_feed', h, 300, 300);
+    pause(0.05);
+    g = ysp_eye('newest_row', h);
+    check(g(2) == 300 && g(3) == 300, 'mouse: the offset corrected');
+    check(strcmp(ysp_eye('command', h, 'x = 1'), 'ignored by the mouse emulation'), 'mouse: command');
+    expect_error('ysp_eye:na', @() ysp_eye('file_open', h, 'S01'));
+    ysp_eye('close', h);
+    expect_error('ysp_eye:handle', @() ysp_eye('mouse_feed', h, 1, 1));
 
     % ---- clear closes what is open ----
     % MATLAB unloads the MEX file at the clear, and the fake's state with it,

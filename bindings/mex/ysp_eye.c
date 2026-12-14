@@ -13,6 +13,14 @@
  *     ysp_eye('record_stop', h); ysp_eye('file_close', h);
  *     ysp_eye('file_receive', h, '', 'data/S01.edf'); ysp_eye('close', h);
  *
+ * The mouse emulation (backend 'mouse', no tracker): the knobs in a struct,
+ * the gaze from the caller:
+ *
+ *     h = ysp_eye('open', struct('backend', 'mouse', 'screen', [1920 1080], ...
+ *                                'mouse', struct('offset_x', 30, 'noise_px', 2)));
+ *     ysp_eye('mouse_feed', h, x, y);             % display px, now
+ *     ysp_eye('mouse_feed', h, x, y, t, 'blink'); % at t; 'lost': out of view
+ *
  * Every time is seconds as a double; the C API takes int64 ns, rounded to
  * the nearest ns here; t_ns and dev_ns are int64. The reader thread never
  * calls into MATLAB or Octave: events wait in a C ring
@@ -42,7 +50,7 @@
 #include "../python/ysp_eye/ysp_eye_bind.h"
 
 /* The binding's own version; the second output of 'version' is the header's. */
-#define EM_BINDING_VERSION "1.0.0"
+#define EM_BINDING_VERSION "1.1.0"
 
 typedef struct em_eye {
     yeb_eye b;
@@ -422,13 +430,48 @@ static mxArray* em_source(const yin_source* src) {
 
 /* ---- open ------------------------------------------------------------------ */
 
+/* The MOUSE knobs: yeye_mouse_desc's fields, the times in seconds. The
+ * header checks the ranges. */
+static void em_mouse(const mxArray* s, yeye_mouse_desc* m) {
+    static const char* const fields[] = { "rate_hz", "eyes", "ppd", "noise_px", "offset_x", "offset_y", "dropout",
+                                          "latency", "clock_offset", "drift_ppm", "sacc_deg_s", "vel_window", "seed" };
+    static const char* const enames[] = { "both", "left", "right" };
+    static const int evals[] = { YEYE_LEFT | YEYE_RIGHT, YEYE_LEFT, YEYE_RIGHT };
+    const mxArray* v;
+    double x;
+    memset(m, 0, sizeof *m);
+    pm_check_fields(s, fields, (int)(sizeof fields / sizeof fields[0]), "mouse");
+    if ((v = pm_field(s, "rate_hz"))) m->rate_hz = pm_int(v, "mouse.rate_hz");
+    if ((v = pm_field(s, "eyes"))) m->eyes = (uint32_t)em_choice(v, "mouse.eyes", enames, evals, 3);
+    if ((v = pm_field(s, "ppd"))) m->ppd = (float)pm_scalar(v, "mouse.ppd");
+    if ((v = pm_field(s, "noise_px"))) m->noise_px = (float)pm_scalar(v, "mouse.noise_px");
+    if ((v = pm_field(s, "offset_x"))) m->offset_x = (float)pm_scalar(v, "mouse.offset_x");
+    if ((v = pm_field(s, "offset_y"))) m->offset_y = (float)pm_scalar(v, "mouse.offset_y");
+    if ((v = pm_field(s, "dropout"))) m->dropout = (float)pm_scalar(v, "mouse.dropout");
+    if ((v = pm_field(s, "latency"))) m->latency_ns = em_seconds(v, "mouse.latency", 0);
+    if ((v = pm_field(s, "clock_offset"))) {   /* signed: em_seconds takes no negative time */
+        x = pm_finite(v, "mouse.clock_offset");
+        if (!(fabs(x) < 1e9)) pm_err("arg", "mouse.clock_offset: seconds, within +-1e9");
+        m->clock_offset_ns = (int64_t)llround(x * 1e9);
+    }
+    if ((v = pm_field(s, "drift_ppm"))) m->drift_ppm = pm_scalar(v, "mouse.drift_ppm");
+    if ((v = pm_field(s, "sacc_deg_s"))) m->sacc_deg_s = (float)pm_scalar(v, "mouse.sacc_deg_s");
+    if ((v = pm_field(s, "vel_window"))) m->vel_window_ns = em_seconds(v, "mouse.vel_window", 0);
+    if ((v = pm_field(s, "seed"))) {
+        x = pm_scalar(v, "mouse.seed");
+        if (!(x >= 0 && x <= 9007199254740992.0) || x != floor(x)) pm_err("arg", "mouse.seed: an integer, 0 to 2^53");
+        m->seed = (uint64_t)x;
+    }
+}
+
 static void cmd_open(mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
     static const char* const fields[] = { "backend", "address", "port", "role", "device", "lib_path", "dummy",
                                           "screen", "gaze_events", "stream", "queue", "clock", "msg_offset", "probe",
-                                          "max_width", "retry", "silent", "poll", "no_elevate", "neon_tcp", "fake" };
-    static const char* const bnames[] = { "eyelink", "neon", "core", "pupil_neon", "pupil_core" };
+                                          "max_width", "retry", "silent", "poll", "no_elevate", "neon_tcp", "fake",
+                                          "mouse" };
+    static const char* const bnames[] = { "eyelink", "neon", "core", "pupil_neon", "pupil_core", "mouse" };
     static const int bvals[] = { YEYE_BACKEND_EYELINK, YEYE_BACKEND_PUPIL_NEON, YEYE_BACKEND_PUPIL_CORE,
-                                 YEYE_BACKEND_PUPIL_NEON, YEYE_BACKEND_PUPIL_CORE };
+                                 YEYE_BACKEND_PUPIL_NEON, YEYE_BACKEND_PUPIL_CORE, YEYE_BACKEND_MOUSE };
     static const char* const cnames[] = { "bracket", "sdk" };
     static const int cvals[] = { YEYE_CLOCK_BRACKET, YEYE_CLOCK_SDK };
     static const char* const mnames[] = { "text", "exectime" };
@@ -436,16 +479,22 @@ static void cmd_open(mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
     const mxArray* s;
     const mxArray* v;
     yeye_desc d;
+    yeye_mouse_desc md;
     em_eye* t;
     uint32_t stream = YEB_STREAM_DEFAULT, queue = YEB_QUEUE_DEFAULT;
     int fake = 0;
     char err[300];
-    pm_nargs(nrhs, 2, "h = ysp_eye('open', struct('backend', 'eyelink' | 'neon' | 'core', ...))");
+    pm_nargs(nrhs, 2, "h = ysp_eye('open', struct('backend', 'eyelink' | 'neon' | 'core' | 'mouse', ...))");
     s = prhs[1];
     pm_check_fields(s, fields, (int)(sizeof fields / sizeof fields[0]), "open");
     memset(&d, 0, sizeof d);
-    if (!(v = pm_field(s, "backend"))) pm_err("arg", "open: backend is required ('eyelink', 'neon' or 'core')");
-    d.backend = em_choice(v, "backend", bnames, bvals, 5);
+    if (!(v = pm_field(s, "backend"))) pm_err("arg", "open: backend is required ('eyelink', 'neon', 'core' or 'mouse')");
+    d.backend = em_choice(v, "backend", bnames, bvals, 6);
+    if ((v = pm_field(s, "mouse"))) {
+        if (d.backend != YEYE_BACKEND_MOUSE) pm_err("arg", "mouse: only with backend 'mouse'");
+        em_mouse(v, &md);
+        d.mouse = &md;   /* the header copies the knobs at open */
+    }
     d.device = 1;
     if ((v = pm_field(s, "address"))) d.address = pm_string(v, "address");
     if ((v = pm_field(s, "port"))) {
@@ -513,7 +562,7 @@ static void cmd_open(mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
 static mxArray* em_constants(void) {
     static const struct { const char* name; double v; } c[] = {
         { "EYELINK", YEYE_BACKEND_EYELINK }, { "PUPIL_NEON", YEYE_BACKEND_PUPIL_NEON },
-        { "PUPIL_CORE", YEYE_BACKEND_PUPIL_CORE },
+        { "PUPIL_CORE", YEYE_BACKEND_PUPIL_CORE }, { "MOUSE", YEYE_BACKEND_MOUSE },
         { "CLOSED", YEYE_CLOSED }, { "OPENING", YEYE_OPENING }, { "RUNNING", YEYE_RUNNING }, { "LOST", YEYE_LOST },
         { "FAILED", YEYE_FAILED },
         { "OK", YEYE_OK }, { "ERR_ARG", YEYE_ERR_ARG }, { "ERR_NOLIB", YEYE_ERR_NOLIB },
@@ -658,6 +707,29 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
                    rc == YEYE_ERR_ARG ? " (1 to 240 characters; EyeLink 232)" : rc == YEYE_ERR_FULL ? " (32 queued)" : "");
         }
         plhs[0] = em_d(rc);
+        return;
+    }
+    if (strcmp(cmd, "mouse_feed") == 0) {
+        em_eye* t = em_open_get(prhs[1]);
+        uint32_t flags = 0;
+        int64_t at = 0;
+        int rc;
+        pm_nargs(nrhs, 4, "ysp_eye('mouse_feed', h, x, y, [t], ['blink' | 'lost'])");
+        if (nrhs > 4 && !mxIsEmpty(prhs[4])) at = em_seconds(prhs[4], "t", 0);
+        if (nrhs > 5 && !mxIsEmpty(prhs[5])) {
+            static const char* const fnames[] = { "blink", "lost" };
+            static const int fvals[] = { (int)YEYE_FEED_BLINK, (int)YEYE_FEED_LOST };
+            flags = (uint32_t)em_choice(prhs[5], "state", fnames, fvals, 2);
+        }
+        rc = yeye_mouse_feed(t->b.e, (float)pm_scalar(prhs[2], "x"), (float)pm_scalar(prhs[3], "y"), at, flags);
+        if (rc < 0) {   /* the feed writes no message (any thread may call it) */
+            const char* id = rc == YEYE_ERR_ARG ? "arg" : rc == YEYE_ERR_FULL ? "full" : rc == YEYE_ERR_NA ? "na"
+                           : rc == YEYE_ERR_BUSY ? "busy" : "state";
+            pm_err(id, "mouse_feed: ysp_eye: %s%s", yeye_strerror(rc),
+                   rc == YEYE_ERR_NA ? " (the backend is not 'mouse')"
+                   : rc == YEYE_ERR_ARG ? " (x, y finite and within 1e7 px unless 'blink' or 'lost')"
+                   : rc == YEYE_ERR_FULL ? " (1024 feeds wait for the reader)" : "");
+        }
         return;
     }
     if (strcmp(cmd, "cal_poll") == 0) {

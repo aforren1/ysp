@@ -123,8 +123,8 @@ static PyStructSequence_Field ey_sample_fields[] = {
     { "pupil_right", "right pupil" },
     { "q_left",      "left eye's quality (Core: confidence); NaN = none" },
     { "q_right",     "right eye's quality" },
-    { "ppd_x",       "EyeLink: pixels per degree at the gaze; NaN otherwise" },
-    { "ppd_y",       "EyeLink: pixels per degree at the gaze; NaN otherwise" },
+    { "ppd_x",       "EyeLink and the mouse emulation: pixels per degree at the gaze; NaN otherwise" },
+    { "ppd_y",       "EyeLink and the mouse emulation: pixels per degree at the gaze; NaN otherwise" },
     { "seq",         "the sample's number since the open, from 1" },
     { "flags",       "LEFT, RIGHT, MAPPED, SDK_TIME, HOST_TIME" },
     { "unc",         "the time's uncertainty, seconds (unc_us)" },
@@ -422,36 +422,108 @@ static int ey_opt_s(PyObject* o, const char* what, int flags, int64_t* out) {
     return 0;
 }
 
+/* The MOUSE knobs from a dict (yeye_mouse_desc's fields; the times in
+ * seconds). An unknown key is an error: a misspelled knob would otherwise
+ * run with its default. The header checks the ranges. */
+static int ey_mouse(PyObject* o, yeye_mouse_desc* m) {
+    static const char* const keys[] = { "rate_hz", "eyes", "ppd", "noise_px", "offset_x", "offset_y", "dropout",
+                                        "latency", "clock_offset", "drift_ppm", "sacc_deg_s", "vel_window", "seed" };
+    static const char* const enames[] = { "both", "left", "right" };
+    static const int evals[] = { YEYE_LEFT | YEYE_RIGHT, YEYE_LEFT, YEYE_RIGHT };
+    PyObject *k, *v;
+    Py_ssize_t pos = 0;
+    int i;
+    memset(m, 0, sizeof *m);
+    if (!PyDict_Check(o)) { PyErr_SetString(PyExc_TypeError, "mouse: a dict of knobs"); return -1; }
+    while (PyDict_Next(o, &pos, &k, &v)) {
+        const char* name = PyUnicode_Check(k) ? PyUnicode_AsUTF8AndSize(k, NULL) : NULL;
+        double f;
+        if (!name) {
+            if (!PyErr_Occurred()) PyErr_SetString(PyExc_TypeError, "mouse: the keys are str");
+            return -1;
+        }
+        for (i = 0; i < (int)(sizeof keys / sizeof keys[0]); i++)
+            if (strcmp(name, keys[i]) == 0) break;
+        if (i == (int)(sizeof keys / sizeof keys[0])) {
+            PyErr_Format(PyExc_ValueError, "mouse: no knob '%s'", name);
+            return -1;
+        }
+        if (i == 1) {
+            int e;
+            if (ey_choice(v, "mouse['eyes']", enames, evals, 3, &e) < 0) return -1;
+            m->eyes = (uint32_t)e;
+            continue;
+        }
+        if (i == 0 || i == 12) {
+            long long n;
+            if (!PyLong_Check(v)) { PyErr_Format(PyExc_TypeError, "mouse['%s']: an int", name); return -1; }
+            if (i == 12) {
+                unsigned long long u = PyLong_AsUnsignedLongLong(v);
+                if (u == (unsigned long long)-1 && PyErr_Occurred()) return -1;
+                m->seed = (uint64_t)u;
+                continue;
+            }
+            n = PyLong_AsLongLong(v);
+            if (n == -1 && PyErr_Occurred()) return -1;
+            m->rate_hz = n < -1 ? -1 : n > 1000000 ? 1000000 : (int)n;   /* out of range either way */
+            continue;
+        }
+        f = PyFloat_AsDouble(v);
+        if (f == -1.0 && PyErr_Occurred()) return -1;
+        if (i == 7 || i == 8 || i == 11) {   /* seconds */
+            if (!(fabs(f) < 1e9)) { PyErr_Format(PyExc_ValueError, "mouse['%s']: seconds, finite", name); return -1; }
+            if (i == 7) m->latency_ns = (int64_t)llround(f * 1e9);
+            else if (i == 8) m->clock_offset_ns = (int64_t)llround(f * 1e9);
+            else m->vel_window_ns = (int64_t)llround(f * 1e9);
+        } else if (i == 9) m->drift_ppm = f;
+        else {
+            float* dst = i == 2 ? &m->ppd : i == 3 ? &m->noise_px : i == 4 ? &m->offset_x : i == 5 ? &m->offset_y
+                       : i == 6 ? &m->dropout : &m->sacc_deg_s;
+            *dst = (float)f;
+        }
+    }
+    return 0;
+}
+
 static int Tracker_init(PyObject* self, PyObject* args, PyObject* kwds) {
     static char* kw[] = { "backend", "address", "port", "role", "device", "lib_path", "dummy", "screen",
                           "gaze_events", "stream", "queue", "clock", "msg_offset", "probe", "max_width", "retry",
-                          "silent", "poll", "no_elevate", "neon_tcp", "fake", NULL };
-    static const char* const bnames[] = { "eyelink", "neon", "core", "pupil_neon", "pupil_core" };
+                          "silent", "poll", "no_elevate", "neon_tcp", "fake", "mouse", NULL };
+    static const char* const bnames[] = { "eyelink", "neon", "core", "pupil_neon", "pupil_core", "mouse" };
     static const int bvals[] = { YEYE_BACKEND_EYELINK, YEYE_BACKEND_PUPIL_NEON, YEYE_BACKEND_PUPIL_CORE,
-                                 YEYE_BACKEND_PUPIL_NEON, YEYE_BACKEND_PUPIL_CORE };
+                                 YEYE_BACKEND_PUPIL_NEON, YEYE_BACKEND_PUPIL_CORE, YEYE_BACKEND_MOUSE };
     static const char* const cnames[] = { "bracket", "sdk" };
     static const int cvals[] = { YEYE_CLOCK_BRACKET, YEYE_CLOCK_SDK };
     static const char* const mnames[] = { "text", "exectime" };
     static const int mvals[] = { YEYE_MSG_TEXT, YEYE_MSG_EXECTIME };
     TrackerObject* t = TR(self);
     PyObject *backend_o, *screen_o = NULL, *clock_o = NULL, *msg_o = NULL, *probe_o = NULL, *mw_o = NULL,
-             *retry_o = NULL, *silent_o = NULL, *poll_o = NULL;
+             *retry_o = NULL, *silent_o = NULL, *poll_o = NULL, *mouse_o = NULL;
     const char *address = NULL, *role = NULL, *lib_path = NULL;
     int port = 0, dummy = 0, gaze_events = 0, no_elevate = 0, neon_tcp = 0, fake = 0, rc;
     unsigned int device = 1, stream = YEB_STREAM_DEFAULT, queue = YEB_QUEUE_DEFAULT;
     PyObject *device_o = NULL, *stream_o = NULL, *queue_o = NULL;
     yeye_desc d;
+    yeye_mouse_desc md;
     yeb_eye* b;
     char err[300];
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|$zizOzpOpOOOOOOOOOppp", kw, &backend_o, &address, &port, &role,
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|$zizOzpOpOOOOOOOOOpppO", kw, &backend_o, &address, &port, &role,
                                      &device_o, &lib_path, &dummy, &screen_o, &gaze_events, &stream_o, &queue_o, &clock_o,
                                      &msg_o, &probe_o, &mw_o, &retry_o, &silent_o, &poll_o, &no_elevate, &neon_tcp,
-                                     &fake))
+                                     &fake, &mouse_o))
         return -1;
     if (t->b) { PyErr_SetString(EyError, "Tracker: already opened; make a new Tracker"); return -1; }
     memset(&d, 0, sizeof d);
-    if (ey_choice(backend_o, "backend", bnames, bvals, 5, &d.backend) < 0) return -1;
+    if (ey_choice(backend_o, "backend", bnames, bvals, 6, &d.backend) < 0) return -1;
+    if (mouse_o && mouse_o != Py_None) {
+        if (d.backend != YEYE_BACKEND_MOUSE) {
+            PyErr_SetString(PyExc_ValueError, "mouse: only with backend 'mouse'");
+            return -1;
+        }
+        if (ey_mouse(mouse_o, &md) < 0) return -1;
+        d.mouse = &md;   /* the header copies the knobs at open */
+    }
     if (clock_o && clock_o != Py_None && ey_choice(clock_o, "clock", cnames, cvals, 2, &d.clock) < 0) return -1;
     if (msg_o && msg_o != Py_None && ey_choice(msg_o, "msg_offset", mnames, mvals, 2, &d.msg_offset) < 0) return -1;
     if (ey_u32(device_o, "device", &device) < 0 || ey_u32(stream_o, "stream", &stream) < 0 ||
@@ -755,6 +827,29 @@ static PyObject* Tracker_clear(PyObject* self, PyObject* Py_UNUSED(a)) {
         return NULL;
     }
     return PyLong_FromUnsignedLongLong((unsigned long long)n);
+}
+
+/* ---- the mouse emulation's feed ---- */
+
+static PyObject* Tracker_mouse_feed(PyObject* self, PyObject* args, PyObject* kwds) {
+    static char* kw[] = { "x", "y", "t", "blink", "lost", NULL };
+    TrackerObject* t = TR(self);
+    float x, y;
+    PyObject* t_o = NULL;
+    int blink = 0, lost = 0, rc;
+    int64_t at = 0;
+    char msg[200];
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "ff|O$pp", kw, &x, &y, &t_o, &blink, &lost)) return NULL;
+    if (t_o && t_o != Py_None && ey_seconds(t_o, "t", 0, &at) < 0) return NULL;
+    if (tr_check(t) < 0) return NULL;
+    rc = yeye_mouse_feed(t->b->e, x, y, at, (blink ? YEYE_FEED_BLINK : 0u) | (lost ? YEYE_FEED_LOST : 0u));
+    if (rc == YEYE_OK) Py_RETURN_NONE;
+    /* the feed writes no message (any thread may call it) */
+    snprintf(msg, sizeof msg, "mouse_feed: ysp_eye: %s%s", yeye_strerror(rc),
+             rc == YEYE_ERR_NA ? " (the backend is not 'mouse')"
+             : rc == YEYE_ERR_ARG ? " (x, y finite and within 1e7 px unless blink or lost)"
+             : rc == YEYE_ERR_FULL ? " (1024 feeds wait for the reader)" : "");
+    return ey_fail(EyError, rc, msg);
 }
 
 /* ---- marks, commands, recording, files ---- */
@@ -1090,7 +1185,7 @@ static PyGetSetDef Tracker_getset[] = {
     { "error", Tracker_get_error, NULL, "The last error message (yeye_error()).", NULL },
     { "is_open", Tracker_get_is_open, NULL, "False after close().", NULL },
     { "pending", Tracker_get_pending, NULL, "Events waiting in the queue.", NULL },
-    { "backend", Tracker_get_backend, NULL, "EYELINK, PUPIL_NEON or PUPIL_CORE.", NULL },
+    { "backend", Tracker_get_backend, NULL, "EYELINK, PUPIL_NEON, PUPIL_CORE or MOUSE.", NULL },
     { "backend_name", Tracker_get_backend_name, NULL, "The backend's name.", NULL },
     { "role", Tracker_get_role, NULL, "The role (logged; 'eye' by default).", NULL },
     { "address", Tracker_get_address, NULL, "The tracker's address, the default filled in.", NULL },
@@ -1150,6 +1245,11 @@ static PyMethodDef Tracker_methods[] = {
                                           "Escape 27)." },
     { "cal_stop", Tracker_cal_stop, METH_NOARGS,
       "cal_stop(): end the procedure; at CAL_RESULT discard the result (CAL_ABORTED)." },
+    { "mouse_feed", (PyCFunction)(void (*)(void))Tracker_mouse_feed, METH_VARARGS | METH_KEYWORDS,
+      "mouse_feed(x, y, t=None, *, blink=False, lost=False): backend 'mouse': the position in display pixels at t "
+      "(seconds on now(); None: now). blink: the eyes are closed; lost: out of view (with either, x and y may be NaN). "
+      "The samples hold the newest position until the next feed. Raises Error (ERR_FULL when 1024 feeds wait, "
+      "ERR_NA for another backend)." },
     { "map_time", Tracker_map_time, METH_O,
       "map_time(dev_ns) -> float | None: the ysp_rt time (seconds) of a device time in ns; None without a map." },
     { "stats", Tracker_stats, METH_NOARGS, "stats() -> dict: the reader's counters, the two clock fits, the queue "
@@ -1163,10 +1263,13 @@ static PyType_Slot Tracker_slots[] = {
     { Py_tp_doc, (void*)"Tracker(backend, *, address=None, port=0, role=None, device=1, lib_path=None, dummy=False, "
                         "screen=None, gaze_events=False, stream=16384, queue=4096, clock='bracket', "
                         "msg_offset='text', probe=None, max_width=None, retry=None, silent=None, poll=None, "
-                        "no_elevate=False, neon_tcp=False, fake=False): an eye tracker (ysp/eye.h). backend "
-                        "'eyelink', 'neon' or 'core'. Returns while the reader connects (OPENING); "
-                        "wait_running() waits for RUNNING. fake=True: the tests' fake libeyelink_core (samples, "
-                        "events, calibration) instead of the real library." },
+                        "no_elevate=False, neon_tcp=False, fake=False, mouse=None): an eye tracker (ysp/eye.h). backend "
+                        "'eyelink', 'neon', 'core' or 'mouse' (the emulation: gaze from mouse_feed()). Returns "
+                        "while the reader connects (OPENING); wait_running() waits for RUNNING. fake=True: the "
+                        "tests' fake libeyelink_core (samples, events, calibration) instead of the real library. "
+                        "mouse: a dict of the emulation's knobs (rate_hz, eyes 'both'/'left'/'right', ppd, "
+                        "noise_px, offset_x, offset_y, dropout, latency, clock_offset, drift_ppm, sacc_deg_s, "
+                        "vel_window, seed; times in seconds), all off by default." },
     { Py_tp_new, (void*)PyType_GenericNew },
     { Py_tp_init, (void*)Tracker_init },
     { Py_tp_dealloc, (void*)Tracker_dealloc },
@@ -1311,7 +1414,7 @@ static PyMethodDef module_methods[] = {
 
 static PyModuleDef ysp_eye_module = {
     PyModuleDef_HEAD_INIT, "ysp.eye",
-    "ysp/eye.h: eye trackers (EyeLink, Pupil Labs Neon, Pupil Labs Core) on the ysp_rt clock: the newest sample, "
+    "ysp/eye.h: eye trackers (EyeLink, Pupil Labs Neon, Pupil Labs Core, a mouse emulation) on the ysp_rt clock: the newest sample, "
     "the sample stream, eye events, marks, recording, the data file and calibration.",
     -1, module_methods, NULL, NULL, NULL, NULL
 };
@@ -1319,7 +1422,7 @@ static PyModuleDef ysp_eye_module = {
 PyMODINIT_FUNC PyInit_eye(void) {
     static const struct { const char* name; long v; } c[] = {
         { "EYELINK", YEYE_BACKEND_EYELINK }, { "PUPIL_NEON", YEYE_BACKEND_PUPIL_NEON },
-        { "PUPIL_CORE", YEYE_BACKEND_PUPIL_CORE },
+        { "PUPIL_CORE", YEYE_BACKEND_PUPIL_CORE }, { "MOUSE", YEYE_BACKEND_MOUSE },
         { "CLOSED", YEYE_CLOSED }, { "OPENING", YEYE_OPENING }, { "RUNNING", YEYE_RUNNING }, { "LOST", YEYE_LOST },
         { "FAILED", YEYE_FAILED },
         { "OK", YEYE_OK }, { "ERR_ARG", YEYE_ERR_ARG }, { "ERR_NOLIB", YEYE_ERR_NOLIB },
