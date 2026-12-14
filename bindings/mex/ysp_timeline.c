@@ -29,10 +29,20 @@
  * one (ysp_timeline:busy), and a cleared handle table leaves it in place
  * until the last release().
  *
+ * ENUMS: names only, in and out (docs/bindings.md, "One way: enums"), from
+ * the tables of bindings/python/ysp_timeline/ysp_timeline_bind.h through
+ * ysp_mex_enum.h: an ease, an interp, an op and an event's kind are names;
+ * a number is refused with the names. Two exceptions are numbers by
+ * nature: a user kind (16 to 255, the caller's own) and the ease column of
+ * a keys matrix (a numeric array); 'constants' gives the numbers of the
+ * sets that numeric arrays hold (Ease, Kind, EventFlag). An event struct's
+ * kind and flags are numbers.
+ *
  * Build with build.m. See README.md for the command reference.
  */
 #define PM_MOD "ysp_timeline"
 #include "ysp_mex_util.h"
+#include "ysp_mex_enum.h"
 
 /* As the Python binding: a channel per dot or grid element needs more than
  * the header's 256; an evaluate scans only n_channels. */
@@ -42,12 +52,13 @@
 /* The table ysp-vis calls through (bindings/share/ysp_timeline_api.h). */
 #define YSP_TIMELINE_API_OWNER
 #include "ysp_timeline_api.h"
+#include "../python/ysp_timeline/ysp_timeline_bind.h"
 
 #include <stddef.h>
 
 /* The binding's own version (README.md, "Versions"); the second output of
  * 'version' is the header's. */
-#define TLM_VERSION "1.1.0"   /* 1.1.0: the shared table, 'pins', busy */
+#define TLM_VERSION "2.0.0"   /* 2.0.0: enums as names only, 'constants' (2026-12-14); 1.1.0: the shared table, 'pins', busy */
 #define TLM_S_MAX 4611686018.0
 
 enum { TLM_TIMELINE = 1, TLM_SEQ = 2 };
@@ -206,32 +217,27 @@ static int tlm_base(const mxArray* a) {
     return b;
 }
 
-static const char* const tlm_ease_names[] = { "linear", "step", "cosine", "quad_in", "quad_out", "log", "bezier",
-                                              "quad_in_out", "cubic_in", "cubic_out", "cubic_in_out" };
-static const char* const tlm_interp_names[] = { "linear", "step", "cubic" };
-static const char* const tlm_kind_names[] = { "mark", "trigger", "onset", "offset", "set", "call_start",
-                                              "call_complete", "target_set" };
-
-/* An ease: a name, a number, or [x1 y1 x2 y2] (BEZIER with that curve). */
+/* An ease: a name, or [x1 y1 x2 y2] (BEZIER with that curve). 'bezier'
+ * alone has no curve, so the vector is its one spelling. */
 static int tlm_ease(const mxArray* a, ytl_curve* c) {
+    int e;
     if (mxIsNumeric(a) && mxGetNumberOfElements(a) == 4) {
         double v[4];
         pm_vector_n(a, "ease", v, 4);
         c->x1 = (float)v[0]; c->y1 = (float)v[1]; c->x2 = (float)v[2]; c->y2 = (float)v[3];
         return YTL_EASE_BEZIER;
     }
-    if (mxIsNumeric(a)) return pm_int(a, "ease");
-    return pm_enum(a, "ease", tlm_ease_names, 11);
+    e = pm_enum_arg(a, &ytb_e_ease, "ease");
+    if (e == YTL_EASE_BEZIER) pm_err("arg", "ease: a Bezier curve is [x1 y1 x2 y2], not 'bezier'");
+    return e;
 }
 
+/* cycles: a count, or Inf (YTL_FOREVER). */
 static int tlm_cycles(const mxArray* a) {
-    if (mxIsChar(a)) {
-        char* s = pm_string(a, "cycles");
-        if (pm_lower_eq(s, "forever")) return YTL_FOREVER;
-        pm_err("arg", "cycles: a count, or 'forever'");
-    }
-    if (mxIsInf(pm_scalar(a, "cycles"))) return YTL_FOREVER;
-    return pm_int(a, "cycles");
+    double d = pm_scalar(a, "cycles");
+    if (mxIsInf(d) && d > 0) return YTL_FOREVER;
+    if (!(d >= 0 && d <= 2147483647.0 && d == floor(d))) pm_err("arg", "cycles: an integer >= 0, or Inf");
+    return (int)d;
 }
 
 /* Name/value options of a tween. */
@@ -257,11 +263,6 @@ static void tlm_tw_parse(int nrhs, const mxArray* prhs[], int first, int allow, 
         if (pm_lower_eq(k, "duration")) t->d.duration_ns = tlm_time(v, "duration");
         else if (pm_lower_eq(k, "delay")) t->d.delay_ns = tlm_time(v, "delay");
         else if (pm_lower_eq(k, "ease")) t->d.ease = tlm_ease(v, &t->d.curve);
-        else if (pm_lower_eq(k, "curve")) {
-            double c[4];
-            pm_vector_n(v, "curve", c, 4);
-            t->d.curve.x1 = (float)c[0]; t->d.curve.y1 = (float)c[1]; t->d.curve.x2 = (float)c[2]; t->d.curve.y2 = (float)c[3];
-        }
         else if (pm_lower_eq(k, "cycles")) t->d.cycles = tlm_cycles(v);
         else if (pm_lower_eq(k, "yoyo")) t->d.yoyo = pm_bool(v, "yoyo");
         else if (pm_lower_eq(k, "keep_velocity")) t->d.keep_velocity = pm_bool(v, "keep_velocity");
@@ -283,14 +284,7 @@ static void tlm_tw_parse(int nrhs, const mxArray* prhs[], int first, int allow, 
         else if (pm_lower_eq(k, "start") && (allow & TW_START)) { t->d.start_ns = tlm_time(v, "start"); t->d.start_set = true; }
         else if (pm_lower_eq(k, "immediate") && (allow & TW_FIELD)) t->immediate = pm_bool(v, "immediate");
         else if (pm_lower_eq(k, "to_current") && (allow & TW_FIELD)) t->to_current = pm_bool(v, "to_current");
-        else if (pm_lower_eq(k, "overwrite") && (allow & TW_FIELD)) {
-            if (mxIsChar(v)) {
-                char* w = pm_string(v, "overwrite");
-                if (pm_lower_eq(w, "all")) t->overwrite = 1;
-                else if (pm_lower_eq(w, "none")) t->overwrite = 0;
-                else pm_err("arg", "overwrite: true, false, 'all' or 'none'");
-            } else t->overwrite = pm_bool(v, "overwrite");
-        }
+        else if (pm_lower_eq(k, "overwrite") && (allow & TW_FIELD)) t->overwrite = pm_bool(v, "overwrite");
         else if (pm_lower_eq(k, "on_start") && (allow & TW_FIELD)) t->on_start = pm_bool(v, "on_start");
         else if (pm_lower_eq(k, "on_complete") && (allow & TW_FIELD)) t->on_complete = pm_bool(v, "on_complete");
         else if (pm_lower_eq(k, "user") && (allow & TW_FIELD)) t->user = pm_u64(v, "user");
@@ -301,7 +295,9 @@ static void tlm_tw_parse(int nrhs, const mxArray* prhs[], int first, int allow, 
 
 /* ---- events out ------------------------------------------------------------- */
 
-static const char* tlm_ev_fields[] = { "id", "kind", "kind_name", "base", "time", "target", "value", "code", "user",
+/* A record: every field a number (kind and flags too: 'constants' names
+ * them; a user kind has no name). */
+static const char* tlm_ev_fields[] = { "id", "kind", "base", "time", "target", "value", "code", "user",
                                        "flags", "frame", "onset", "residual", "time_ns", "onset_ns", "residual_ns" };
 
 static mxArray* tlm_i64(int64_t v) {
@@ -311,23 +307,19 @@ static mxArray* tlm_i64(int64_t v) {
 }
 
 static mxArray* tlm_events_out(tlm_tl* t, const ytl_event* e, int n) {
-    mxArray* s = mxCreateStructMatrix((size_t)n, 1, 16, tlm_ev_fields);
+    mxArray* s = mxCreateStructMatrix((size_t)n, 1, 15, tlm_ev_fields);
     int i;
     for (i = 0; i < n; i++) {
         const ytl_event* x = &e[i];
         int32_t target = x->target;
         uint64_t user = x->user;
-        char kn[16];
         if (x->kind == YTL_ONSET || x->kind == YTL_OFFSET || x->kind == YTL_SET) target += 1;
         if (x->kind == YTL_TARGET_SET) {
             uintptr_t p = (uintptr_t)x->user, a = (uintptr_t)t->fields;
             if (p >= a && p < a + (uintptr_t)t->fcap * 16u) user = (uint64_t)((p - a) / 16u) + 1u;
         }
-        if (x->kind < 8) snprintf(kn, sizeof kn, "%s", tlm_kind_names[x->kind]);
-        else snprintf(kn, sizeof kn, "user");
         mxSetField(s, i, "id", mxCreateDoubleScalar(x->id));
         mxSetField(s, i, "kind", mxCreateDoubleScalar(x->kind));
-        mxSetField(s, i, "kind_name", mxCreateString(kn));
         mxSetField(s, i, "base", mxCreateDoubleScalar(x->base));
         mxSetField(s, i, "time", mxCreateDoubleScalar(tlm_s(x->time_ns)));
         mxSetField(s, i, "target", mxCreateDoubleScalar(target));
@@ -382,8 +374,18 @@ static void tlm_event_in(tlm_tl* t, const mxArray* s, mwIndex i, ytl_event* e) {
     memset(e, 0, sizeof *e);
     if ((f = mxGetField(s, i, "time")) && !mxIsEmpty(f)) e->time_ns = tlm_time(f, "time");
     if ((f = mxGetField(s, i, "kind")) && !mxIsEmpty(f)) {
-        int k = mxIsChar(f) ? pm_enum(f, "kind", tlm_kind_names, 5) : pm_int(f, "kind");
-        if (k < 0 || k > 255) pm_err("arg", "kind: 0 to 255");
+        /* a name, or a user kind: a number 16 to 255 (no name) */
+        int k;
+        if (mxIsChar(f)) k = pm_enum_arg(f, &ytb_e_kind, "kind");
+        else {
+            double d = pm_scalar(f, "kind");
+            if (!(d >= YTL_KIND_USER && d <= 255 && d == floor(d))) {
+                char list[400];
+                ysp_enum_list(&ytb_e_kind, list, sizeof list);
+                pm_err("arg", "kind: a name, one of %s; or a user kind, a number 16 to 255", list);
+            }
+            k = (int)d;
+        }
         e->kind = (uint8_t)k;
     }
     if ((f = mxGetField(s, i, "base")) && !mxIsEmpty(f)) {
@@ -466,9 +468,7 @@ static void tlm_track_done(tlm_tl* t, int ch, int base, void* buf, int rc) {
 
 /* ---- op tables ---------------------------------------------------------------------- */
 
-static const char* const tlm_op_names[] = { "none", "on", "off", "set", "trigger", "mark", "wait", "at", "to", "then" };
-
-/* A cell array of cells: {'on', ch}, {'off', ch}, {'set', ch, v},
+/* A cell array of cells: {'on', ch}, {'off', ch}, {'set_value', ch, v},
  * {'trigger', code [, ch]}, {'mark', code [, user]}, {'wait', dt},
  * {'at', t}, {'to' | 'then', ch, value, name, value, ...}. */
 static ytl_op* tlm_ops_in(const mxArray* ops, int* n_out) {
@@ -486,7 +486,7 @@ static ytl_op* tlm_ops_in(const mxArray* ops, int* n_out) {
             pm_err("arg", "op %d: a cell such as {'wait', 0.5}", (int)i + 1);
         m = (int)mxGetNumberOfElements(c);
         for (j = 0; j < m; j++) it[j] = mxGetCell(c, j);
-        kind = pm_enum(it[0], "op", tlm_op_names, 10);
+        kind = pm_enum_arg(it[0], &ytb_e_op, "op");
         op->op = kind;
         switch (kind) {
         case YTL_OP_ON: case YTL_OP_OFF:
@@ -525,7 +525,7 @@ static ytl_op* tlm_ops_in(const mxArray* ops, int* n_out) {
         }
         continue;
     bad:
-        pm_err("arg", "op %d: the wrong number of items for '%s'", (int)i + 1, tlm_op_names[kind]);
+        pm_err("arg", "op %d: the wrong number of items for '%s'", (int)i + 1, ysp_enum_name(&ytb_e_op, kind));
     }
     *n_out = (int)n;
     return a;
@@ -583,6 +583,12 @@ YSP_SHARE_MEX_ENTRY void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const 
         if (nlhs > 1) plhs[1] = mxCreateString(ytl_version());
         return;
     }
+    if (strcmp(cmd, "constants") == 0) {
+        /* the sets of the numeric arrays: c.Kind.ONSET, c.EventFlag.FIRED, c.Ease.STEP */
+        static const ysp_enum* const sets[] = { &ytb_e_ease, &ytb_e_interp, &ytb_e_kind, &ytb_e_flag, &ytb_e_op, &ytb_e_err };
+        plhs[0] = pm_enum_constants(sets, 6);
+        return;
+    }
     if (strcmp(cmd, "open") == 0) {
         static const char* const allowed[] = { "channels", "initial", "events", "keys", "fields", "tweens", "lead" };
         const mxArray *d = nrhs > 1 ? prhs[1] : NULL, *f;
@@ -598,12 +604,7 @@ YSP_SHARE_MEX_ENTRY void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const 
             if ((f = pm_field(d, "keys"))) ks = pm_int(f, "keys");
             if ((f = pm_field(d, "fields"))) fs = pm_int(f, "fields");
             if ((f = pm_field(d, "tweens"))) tws = pm_int(f, "tweens");
-            if ((f = pm_field(d, "lead"))) {
-                if (mxIsChar(f)) {
-                    if (!pm_lower_eq(pm_string(f, "lead"), "none")) pm_err("arg", "lead: a fraction of a period, or 'none'");
-                    lead = YTL_LEAD_NONE;
-                } else lead = pm_scalar(f, "lead");
-            }
+            if ((f = pm_field(d, "lead"))) lead = pm_scalar(f, "lead");   /* -1: never early */
         }
         if (nch < 0 || nch > YTL_MAX_CHANNELS) pm_err("arg", "channels: 0 to %d", YTL_MAX_CHANNELS);
         if (ev < 0 || ks < 0 || fs < 0 || tws < 0) pm_err("arg", "events, keys, fields and tweens are counts, >= 0");
@@ -731,7 +732,7 @@ YSP_SHARE_MEX_ENTRY void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const 
             mxSetField(o, 0, "prev_end", mxCreateDoubleScalar(tlm_s(s->q.prev_end)));
             mxSetField(o, 0, "t_ns", tlm_i64(s->q.t));
             mxSetField(o, 0, "base", mxCreateDoubleScalar(s->q.base));
-            mxSetField(o, 0, "err", mxCreateDoubleScalar(s->q.err));
+            mxSetField(o, 0, "err", pm_enum_out(&ytb_e_err, s->q.err));
             mxSetField(o, 0, "err_call", mxCreateDoubleScalar(s->q.err_call + 1));
             plhs[0] = o;
             return;
@@ -998,7 +999,7 @@ YSP_SHARE_MEX_ENTRY void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const 
             if (!(r >= 0 && r <= 1e9 && r == floor(r))) pm_err("arg", "rate: an integer, 1 to 1e9 samples per second");
             tr.rate = (int64_t)r;
         }
-        if ((f = pm_field(d, "interp"))) tr.interp = mxIsChar(f) ? pm_enum(f, "interp", tlm_interp_names, 3) : pm_int(f, "interp");
+        if ((f = pm_field(d, "interp"))) tr.interp = pm_enum_arg(f, &ytb_e_interp, "interp");
         if ((f = pm_field(d, "period"))) tr.period_ns = tlm_time(f, "period");
         if ((f = pm_field(d, "repeats"))) tr.repeats = pm_int(f, "repeats");
         if (k && smp) pm_err("arg", "track: keys or samples, not both");

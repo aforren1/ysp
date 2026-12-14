@@ -21,8 +21,9 @@ while ~ysp_quest('done', h)
     ysp_quest('update', h, i, k);
 end
 est = ysp_quest('estimate', h, 'mean');
-fprintf('ysp_quest %s, plain loop: threshold %.3f (truth %.2f), slope %.2f, sd %.3f\n', ...
-        ysp_quest('version'), est(1), truth(1), est(2), ysp_quest('sd', h, 1));
+[v, hv] = ysp_quest('version');                         % the binding's, and ysp/quest.h's
+fprintf('ysp_quest %s (quest.h %s), plain loop: threshold %.3f (truth %.2f), slope %.2f, sd %.3f\n', ...
+        v, hv, est(1), truth(1), est(2), ysp_quest('sd', h, 1));
 ysp_quest('close', h);
 
 % The same design with the inference on a C thread. While it runs the thread

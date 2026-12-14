@@ -3,7 +3,9 @@ function test_mex_timeline()
 %   and in Octave. Prints PASS, or stops with the error of the first check
 %   that failed. Build first (run build.m), then from this directory:
 %   test_mex_timeline. tests/adapt/timeline_test.c checks the header itself;
-%   this checks that the binding drives it as the C API does.
+%   this checks that the binding drives it as the C API does, that every
+%   enum is a name (one per value; a number is refused), and that
+%   functionSignatures.json matches the MEX.
 
     global YSP_TL_CHECKS %#ok<GVMIS>
     YSP_TL_CHECKS = 0;
@@ -11,6 +13,10 @@ function test_mex_timeline()
     addpath(here);
     [bv, hv] = ysp_timeline('version');
     fprintf('ysp_timeline %s (ysp/timeline.h %s)\n', bv, hv);
+    K = ysp_timeline('constants');
+    check(isequal(fieldnames(K), {'Ease'; 'Kind'; 'EventFlag'}) && K.Kind.TRIGGER == 1 && K.Kind.TARGET_SET == 7 && ...
+          K.EventFlag.SKIPPED == 4 && K.Ease.CUBIC_OUT == 9 && K.Ease.BEZIER == 6, ...
+          'constants: the sets of the numeric arrays only');
 
     P = 16666667;            % a 60 Hz period, ns
     T0 = 10e9;               % the first onset, ns
@@ -31,14 +37,14 @@ function test_mex_timeline()
     e = EV{31};
     check(numel(e) == 3 && isequal([e.kind], [3 2 1]) && isequal([e.target], [FIX GRATING 0]) && e(3).code == 12, 'frame 30: offset, onset, trigger');
     check(all([e.frame] == 30) && all([e.residual_ns] == int64(10)) && e(1).onset_ns == int64(T0 + 30 * P), 'landing records, exact ns');
-    check(strcmp(e(3).kind_name, 'trigger') && e(1).time == 0.5, 'kind names and seconds');
+    check(e(3).kind == K.Kind.TRIGGER && ~isfield(e, 'kind_name') && e(1).time == 0.5, 'kind a number, one field; seconds');
     for i = 30:36
         u = min(max((i * P - 5e8) / 1e8, 0), 1);
         check(abs(V(i + 1, 3) - 0.5 * (1 - cos(pi * u)) / 2) < 1e-6, 'cosine ramp at frame %d', i);
     end
     check(V(72, 2) == 1 && V(73, 2) == 0 && V(73, 3) == 0, 'grating off at 1.2 s, frame 72');
     rec = ysp_timeline('events', h, TRIAL);
-    check(numel(rec) == 5 && all(bitand([rec.flags], 1)), 'the record: every event fired');
+    check(numel(rec) == 5 && all(bitand([rec.flags], K.EventFlag.FIRED)), 'the record: every event fired');
 
     % ---- rewind replays bit for bit
     f1 = ysp_timeline('field', h, [0 0]);
@@ -54,7 +60,7 @@ function test_mex_timeline()
     B = play(h, @(i) on(300 + i), per, 300);
     check(isequal(A.v, B.v) && isequal(A.f, B.f) && isequal(A.k, B.k) && isequal(A.r, B.r), 'a rewind replays values, fields and records');
     sets = ysp_timeline('events', h, TRIAL);
-    sets = sets([sets.kind] == 7);
+    sets = sets([sets.kind] == K.Kind.TARGET_SET);
     check(numel(sets) == 1 && sets.user == uint64(f1) && sets.value == 5, 'a set''s record names its field');
     ysp_timeline('close', h);
 
@@ -79,7 +85,7 @@ function test_mex_timeline()
         check(isequal(C.v, A.v(k + 1:90, :)), 'a seek to frame %d gives continuous play', k);
         ysp_timeline('close', c);
     end
-    bad = ops; bad{6} = {'to', CONTRAST, 0.5, 'duration', 0.1, 'cycles', 'forever'};
+    bad = ops; bad{6} = {'to', CONTRAST, 0.5, 'duration', 0.1, 'cycles', Inf};   % forever: not in a table
     expect_error('ysp_timeline:arg', @() ysp_timeline('check_ops', a, TRIAL, bad));
     try
         ysp_timeline('check_ops', a, TRIAL, bad);
@@ -104,7 +110,7 @@ function test_mex_timeline()
     check(F(1, x) == 2, 'the rest value before the first write');
     [~, ev, F] = ysp_timeline('evaluate', h, on(30), per);
     check(abs(F(1, x) - (2 + 10 * 30 * P / 1e9)) < 1e-4 && F(1, k) == round(10 * 30 * P / 1e9), 'float and int fields');
-    check(numel(ev) == 3 && all([ev.kind] == 6), 'on_complete events land in the report');
+    check(numel(ev) == 3 && all([ev.kind] == K.Kind.CALL_COMPLETE), 'on_complete events land in the report');
     check(isequal(ysp_timeline('field_value', h, dots(2)), 1), 'field_value');
     check(ysp_timeline('kill', h, x) == 1, 'kill');
     expect_error('ysp_timeline:arg', @() ysp_timeline('animate', q, dots([1 3]), 'to', 1, 'stagger', 0.1));
@@ -143,6 +149,84 @@ function test_mex_timeline()
     expect_error('ysp_timeline:handle', @() ysp_timeline('values', h));
     expect_error('ysp_timeline:handle', @() ysp_timeline('on', q, 1));   % its sequences went with it
 
+    % ---- one way: every enum a name, one name per value; numbers refused
+    h = ysp_timeline('open', struct('channels', 4, 'fields', 2));
+    f = ysp_timeline('field', h, 0);
+    q = ysp_timeline('seq', h, TRIAL);
+    for bad = {2, 'power2.out', 'sine.inout', 'none', 'quad.in', 'bezier', 'cosine ', [0 0 1]}
+        expect_error('ysp_timeline:arg', @() ysp_timeline('to', q, 1, 1, 'duration', 0.1, 'ease', bad{1}));
+        expect_error('ysp_timeline:arg', @() ysp_timeline('tween_to', q, f, 1, 0.1, bad{1}));
+    end
+    ysp_timeline('to', q, 1, 1, 'duration', 0.1, 'ease', 'CUBIC_OUT');        % a name, any case
+    ysp_timeline('to', q, 2, 1, 'duration', 0.1, 'ease', [0.42 0 0.58 1]);    % a Bezier curve
+    expect_error('ysp_timeline:arg', @() ysp_timeline('to', q, 3, 1, 'duration', 0.1, 'curve', [0 0 1 1]));
+    for bad = {'forever', -1, 1.5}
+        expect_error('ysp_timeline:arg', @() ysp_timeline('to', q, 3, 1, 'duration', 0.1, 'cycles', bad{1}));
+        expect_error('ysp_timeline:arg', @() ysp_timeline('animate', q, f, 'to', 1, 'cycles', bad{1}));
+    end
+    expect_error('ysp_timeline:arg', @() ysp_timeline('animate', q, f, 'to', 1, 'overwrite', 'all'));
+    cur = ysp_timeline('cursor', q);
+    check(strcmp(cur.err, 'ok'), 'cursor: err is a name (%s)', cur.err);
+    ysp_timeline('animate', ysp_timeline('seq', h, TRIAL), f, 'to', 1, 'duration', 0.1, 'cycles', Inf);   % forever
+    try, ysp_timeline('on', q, 99); catch, end
+    cur = ysp_timeline('cursor', q);
+    check(strcmp(cur.err, 'arg'), 'cursor: the sticky error by name (%s)', cur.err);
+    expect_error('ysp_timeline:arg', @() ysp_timeline('open', struct('lead', 'none')));
+    ysp_timeline('close', ysp_timeline('open', struct('lead', -1)));          % -1: never early
+    for bad = {'set', 3, 'none', 'SET_VALUE '}
+        expect_error('ysp_timeline:arg', @() ysp_timeline('check_ops', h, TRIAL, {{bad{1}, 4, 1}}));
+    end
+    ysp_timeline('check_ops', h, TRIAL, {{'set_value', 4, 1}});
+    for bad = {5, 15, 256, 16.5, 'user', 'set_value', 0}
+        expect_error('ysp_timeline:arg', @() ysp_timeline('add', h, struct('time', 1, 'kind', bad{1})));
+    end
+    ysp_timeline('add', h, struct('time', {1, 2}, 'kind', {16, 'MARK'}, 'base', TRIAL));
+    rec = ysp_timeline('events', h, TRIAL);
+    check(numel(rec) == 2 && isequal(sort([rec.kind]), [K.Kind.MARK 16]), 'a user kind is a number, a header kind a name');
+    for bad = {0, 'catmull'}
+        expect_error('ysp_timeline:arg', @() ysp_timeline('set_track', h, 4, TRIAL, struct('samples', [0 1], 'rate', 10, 'interp', bad{1})));
+    end
+    ysp_timeline('set_track', h, 4, TRIAL, struct('samples', [0 1], 'rate', 10, 'interp', 'cubic'));
+    ysp_timeline('close', h);
+
+    % ---- functionSignatures.json (MATLAB's tab completion) matches the MEX
+    txt = fileread(fullfile(here, 'functionSignatures.json'));
+    jsondecode(txt);   % parses
+    k0 = strfind(txt, '"ysp_timeline": {');
+    check(~isempty(k0), 'signatures: a ysp_timeline entry');
+    ent = entry(txt, k0(1));
+    % each group: its commands, then the handle it takes (h: a timeline, q:
+    % a sequence); every command is one the MEX knows
+    tok = regexp(ent, '"name": "command",\s*"kind": "required",\s*"type": \[\s*"char",\s*"choices=\{([^}]*)\}"\s*\]\s*\}([^}\]]*)', 'tokens');
+    cmds = {};
+    for i = 1:numel(tok)
+        names = choices(tok{i}{1});
+        arg = regexp(tok{i}{2}, '"name": "(\w+)"', 'tokens', 'once');
+        for j = 1:numel(names)
+            cmds{end + 1} = names{j}; %#ok<AGROW>
+            h = ysp_timeline('open', struct('channels', 1));
+            q = ysp_timeline('seq', h, TRIAL);
+            msg = '';
+            try
+                if ~isempty(arg) && strcmp(arg{1}, 'q'), ysp_timeline(names{j}, q); else, ysp_timeline(names{j}, h); end
+            catch err
+                msg = err.message;
+            end
+            check(isempty(regexp(msg, 'unknown (sequence )?command', 'once')), 'signatures: %s is a command (%s)', names{j}, msg);
+            try, ysp_timeline('close', h); catch, end
+        end
+    end
+    check(numel(cmds) == 62 && numel(unique(cmds)) == numel(cmds), 'signatures: %d commands', numel(cmds));
+    % the ease choices are the table's names but 'bezier' (a curve is [x1 y1 x2 y2])
+    ez = regexp(ent, '"name": "ease",\s*"kind": "namevalue",\s*"type": \[\s*\[\s*"char",\s*"choices=\{([^}]*)\}"', ...
+                'tokens', 'once');
+    h = ysp_timeline('open', struct('channels', 1));
+    q = ysp_timeline('seq', h, TRIAL);
+    try, ysp_timeline('to', q, 1, 1, 'ease', 1); catch err, msg = err.message; end
+    ysp_timeline('close', h);
+    want = setdiff(choices(msg(strfind(msg, 'one of'):end)), {'bezier'});
+    check(isequal(sort(choices(ez{1})), sort(want)), 'signatures: ease choices (%s)', msg);
+
     fprintf('PASS (%d checks)\n', YSP_TL_CHECKS);
 end
 
@@ -158,6 +242,23 @@ function build_trial(h)
     ysp_timeline('then', q, 3, 0, 'duration', 0.1, 'ease', 'cosine');
     ysp_timeline('off', q, 2);
     ysp_timeline('release', q);
+end
+
+function c = choices(list)
+    % "'a','b'" to {'a', 'b'}
+    c = cellfun(@(t) t{1}, regexp(list, '''([a-z0-9_]+)''', 'tokens'), 'UniformOutput', false);
+end
+
+function ent = entry(txt, k)
+    % the text of the JSON object that starts at the first brace after k
+    b = k - 1 + strfind(txt(k:end), '{');
+    b = b(1);
+    depth = 0;
+    for i = b:numel(txt)
+        if txt(i) == '{', depth = depth + 1; elseif txt(i) == '}', depth = depth - 1; end
+        if depth == 0, break; end
+    end
+    ent = txt(b:i);
 end
 
 function R = play(h, on, per, index0, n)

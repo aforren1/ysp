@@ -9,15 +9,26 @@
  *     ysp_response('arm', h, t_fixation);
  *     ysp_response('set_onset', h, t_flip, struct('src', 'flip'));
  *     st = ysp_response('key', h, t_down, 'f');     % or 'feed' with an event struct array
- *     st = ysp_response('update', h, GetSecs);       % 2 = ended
+ *     st = ysp_response('update', h, GetSecs);       % 'idle', 'open' or 'ended'
  *     [r, row] = ysp_response('finish', h);          % r.rt, r.response; row: the data columns
  *     ysp_response('close', h);
+ *
+ * An enum is its lower-case name, in any case ('flip', 'keycode', 'box');
+ * a number is refused with ysp_response:arg and the names listed. A kinds
+ * mask is a cell of kind names, or 'all'. A scalar result is a name, a set
+ * of flags a cell of names (docs/bindings.md, "One way: enums"). The tables
+ * are bindings/share/ysp_input_enums.h and
+ * bindings/python/ysp_response/ysp_response_bind.h, which ysp.response reads
+ * too.
  *
  * An event is a struct with the fields of ysp/input.h's yin_event: t
  * (seconds), t_ns (int64), device, control, code, mods, kind, type, flags,
  * stamp, unc (seconds), x, y, value, aux, ticks; the same layout as the
  * ysp_box and ysp_device events. 'feed' takes a struct array of them; a
- * missing field is 0, and t_ns wins over t when it is there.
+ * missing field is 0, and t_ns wins over t when it is there. An event's
+ * fields are numbers in and out, as in ysp_box and ysp_device; 'constants'
+ * gives c.Kind, c.EventType, c.EventFlag and c.Tier to name them, and
+ * c.OnsetSource and c.ResultFlag for the data row's numbers.
  *
  * Indices are 1-based and 0 is "none" (ysp_mex_util.h): r.choice, r.entry,
  * an entry's choice. A missing time is NaN in seconds and
@@ -27,13 +38,16 @@
  */
 #define PM_MOD "ysp_response"
 #include "ysp_mex_util.h"
+#include "ysp_mex_enum.h"
 
 /* The MEX function's own version (docs/bindings.md, Versions); the
  * header's is the second output of 'version'. */
-#define MEX_BINDING_VERSION "1.1.0"
+#define MEX_BINDING_VERSION "2.0.0"   /* 2.0.0: enums as names only, in and out (2026-12-14) */
 
 #define YSP_RESPONSE_IMPLEMENTATION
 #include "ysp/response.h"
+#include "ysp_input_enums.h"
+#include "../python/ysp_response/ysp_response_bind.h"
 
 #define RSP_MAX_STRS (2 * YRSP_MAX_CHOICES + YRSP_MAX_SOURCES)
 
@@ -137,42 +151,6 @@ static char* rsp_utf8(const mxArray* a, const char* what) {
     return v;
 }
 
-static const char* rsp_param_values(const char* field) {
-    int n, i;
-    const yrsp_param* t = yrsp_params(&n);
-    for (i = 0; i < n; i++) if (strcmp(t[i].name, field) == 0) return t[i].values;
-    return "";
-}
-
-static const char onset_src_values[] = "other=0,flip=1,audio=2,plan=3";
-
-/* An enum by name in a "name=value,..." list (the parameter table's
- * `values`, case-insensitive), or by number in lo..hi. */
-static int rsp_enum(const mxArray* a, const char* values, int lo, int hi, const char* what) {
-    if (mxIsChar(a)) {
-        char* s = rsp_utf8(a, what);
-        size_t len = strlen(s);
-        const char* p = values;
-        while (p && *p) {
-            const char* eq = strchr(p, '=');
-            size_t k;
-            int ok = 1;
-            if (!eq) break;
-            if ((size_t)(eq - p) == len) {
-                for (k = 0; k < len && ok; k++) {
-                    char ch = s[k] >= 'A' && s[k] <= 'Z' ? (char)(s[k] - 'A' + 'a') : s[k];
-                    ok = ch == p[k];
-                }
-                if (ok) return atoi(eq + 1);
-            }
-            p = strchr(eq, ',');
-            if (p) p++;
-        }
-        pm_err("arg", "%s: '%s' is not one of %s", what, s, values);
-    }
-    return (int)rsp_int(a, what, lo, hi);
-}
-
 /* A key: a name (ysp/response.h CHOICES) or a scancode. */
 static uint32_t rsp_key(const mxArray* a, const char* what) {
     if (mxIsChar(a)) {
@@ -184,24 +162,13 @@ static uint32_t rsp_key(const mxArray* a, const char* what) {
     return (uint32_t)rsp_int(a, what, 0, 0xFFFFFFFFLL);
 }
 
-/* kinds: a bit mask, 'all', or a cell of kinds (names or numbers). */
+/* kinds: a cell of kind names, or one name ('all' among them). An empty
+ * set is refused: the header reads 0 as the keyboard (kinds) or every kind
+ * (trace_kinds), which leaving the field out says. */
 static uint16_t rsp_kinds(const mxArray* a, const char* what) {
-    if (mxIsChar(a)) {
-        char* s = rsp_utf8(a, what);
-        if (pm_lower_eq(s, "all")) return YIN_KINDS_ALL;
-        return (uint16_t)(1u << rsp_enum(a, rsp_param_values("choices.kind"), 0, 15, what));
-    }
-    if (mxIsCell(a)) {
-        size_t i, n = mxGetNumberOfElements(a);
-        unsigned mask = 0;
-        for (i = 0; i < n; i++) {
-            const mxArray* c = mxGetCell(a, i);
-            if (!c) pm_err("arg", "%s: an empty cell", what);
-            mask |= 1u << rsp_enum(c, rsp_param_values("choices.kind"), 0, 15, what);
-        }
-        return (uint16_t)mask;
-    }
-    return (uint16_t)rsp_int(a, what, 0, 65535);
+    int v = pm_flags_arg(a, &yrb_e_kind_mask, what);
+    if (v == 0) pm_err("arg", "%s: an empty set; leave the field out for its default", what);
+    return (uint16_t)v;
 }
 
 /* ---- events -------------------------------------------------------------- */
@@ -219,8 +186,7 @@ static void rsp_event_in(const mxArray* s, size_t i, const int* fn, yin_event* e
     if (FIELD(1)) e->t = rsp_ns_arg(f, "event t_ns");
     else if (FIELD(0)) e->t = rsp_seconds(f, "event t", 0);
     else pm_err("arg", "event %d: needs t or t_ns", (int)i + 1);
-    if (FIELD(6)) e->kind = (uint8_t)(mxIsChar(f) ? rsp_enum(f, rsp_param_values("choices.kind"), 0, 15, "event kind")
-                                                  : rsp_int(f, "event kind", 0, 255));
+    if (FIELD(6)) e->kind = (uint8_t)rsp_int(f, "event kind", 0, 255);
     if (FIELD(2)) e->device = (uint32_t)rsp_int(f, "event device", 0, 0xFFFFFFFFLL);
     if (FIELD(3)) {
         if (mxIsChar(f) && e->kind != YIN_KIND_KEYBOARD) pm_err("arg", "event %d: a key name as control needs kind keyboard", (int)i + 1);
@@ -294,23 +260,23 @@ static mxArray* rsp_result_out(const rsp_handle* h, const yrsp_result* r) {
     mxSetField(s, 0, "entry", rsp_d(r->entry + 1));
     mxSetField(s, 0, "t_response", rsp_s(r->t_response, !resp));
     mxSetField(s, 0, "t_response_ns", rsp_i64(resp ? r->t_response : YRSP_NO_TIME));
-    mxSetField(s, 0, "kind", rsp_d(r->kind));
+    mxSetField(s, 0, "kind", pm_enum_out(&ysp_input_kind, r->kind));
     mxSetField(s, 0, "device", rsp_d(r->device));
     mxSetField(s, 0, "control", rsp_d(r->control));
     mxSetField(s, 0, "code", rsp_d(r->code));
-    mxSetField(s, 0, "stamp_tier", rsp_d(r->stamp_tier));
+    mxSetField(s, 0, "stamp_tier", pm_enum_out(&ysp_input_tier, r->stamp_tier));
     mxSetField(s, 0, "stamp_partial", mxCreateLogicalScalar(r->stamp_partial != 0));
     mxSetField(s, 0, "stamp_lo", rsp_s(r->stamp_lo_ns, 0));
     mxSetField(s, 0, "stamp_hi", rsp_s(r->stamp_hi_ns, 0));
     mxSetField(s, 0, "t_onset", rsp_s(r->t_onset, !on));
     mxSetField(s, 0, "t_onset_ns", rsp_i64(on ? r->t_onset : YRSP_NO_TIME));
-    mxSetField(s, 0, "onset_src", rsp_d(r->onset_src));
-    mxSetField(s, 0, "onset_tier", rsp_d(r->onset_tier));
+    mxSetField(s, 0, "onset_src", pm_enum_out(&yrb_e_onset, r->onset_src));
+    mxSetField(s, 0, "onset_tier", pm_enum_out(&ysp_input_tier, r->onset_tier));
     mxSetField(s, 0, "onset_residual", rsp_s(r->onset_residual, 0));
     mxSetField(s, 0, "onset_uncertainty", rsp_s(r->onset_uncertainty, 0));
     mxSetField(s, 0, "onset_frame", rsp_d(r->onset_frame >= 0 ? (double)r->onset_frame : mxGetNaN()));
     mxSetField(s, 0, "plan_residual", rsp_s(r->plan_residual, r->plan_residual == YRSP_NO_TIME));
-    mxSetField(s, 0, "flags", rsp_d(r->flags));
+    mxSetField(s, 0, "flags", pm_flags_out(&yrb_e_result_flag, (int)r->flags));
     mxSetField(s, 0, "n_responses", rsp_d(r->n_responses));
     mxSetField(s, 0, "n_early", rsp_d(r->n_early));
     mxSetField(s, 0, "n_anticipations", rsp_d(r->n_anticipations));
@@ -360,16 +326,16 @@ static mxArray* rsp_entries_out(const yrsp_entry* e, int n) {
         mxSetFieldByNumber(s, i, 1, rsp_i64(e[i].t));
         mxSetFieldByNumber(s, i, 2, rsp_s(e[i].t_release, !rel));
         mxSetFieldByNumber(s, i, 3, rsp_i64(rel ? e[i].t_release : YRSP_NO_TIME));
-        mxSetFieldByNumber(s, i, 4, rsp_d(e[i].kind));
+        mxSetFieldByNumber(s, i, 4, pm_enum_out(&ysp_input_kind, e[i].kind));
         mxSetFieldByNumber(s, i, 5, rsp_d(e[i].device));
         mxSetFieldByNumber(s, i, 6, rsp_d(e[i].control));
         mxSetFieldByNumber(s, i, 7, rsp_d(e[i].code));
         mxSetFieldByNumber(s, i, 8, rsp_d(e[i].choice + 1));
-        mxSetFieldByNumber(s, i, 9, rsp_d(e[i].flags));
-        mxSetFieldByNumber(s, i, 10, rsp_d(e[i].stamp));
+        mxSetFieldByNumber(s, i, 9, pm_flags_out(&yrb_e_entry_flag, e[i].flags));
+        mxSetFieldByNumber(s, i, 10, pm_enum_out(&ysp_input_tier, e[i].stamp));
         mxSetFieldByNumber(s, i, 11, rsp_d(e[i].mods));
         mxSetFieldByNumber(s, i, 12, rsp_d(e[i].value));
-        mxSetFieldByNumber(s, i, 13, rsp_d(e[i].arrival_class));
+        mxSetFieldByNumber(s, i, 13, pm_flags_out(&yrb_e_entry_flag, e[i].arrival_class));
     }
     return s;
 }
@@ -406,9 +372,9 @@ static void rsp_choice_in(rsp_handle* h, const mxArray* s, size_t i, yrsp_choice
 #define CF(name) ((f = mxGetField(s, i, name)) != NULL && !mxIsEmpty(f))
     if (CF("key")) c->key = rsp_keep(h, f, "choice key");
     if (CF("name")) c->name = rsp_keep(h, f, "choice name");
-    if (CF("kind")) c->kind = (uint8_t)rsp_enum(f, rsp_param_values("choices.kind"), 0, 15, "choice kind");
-    if (CF("match")) c->match = (uint8_t)rsp_enum(f, rsp_param_values("choices.match"), 0, 255, "choice match");
-    if (CF("cross")) c->cross = (uint8_t)rsp_enum(f, rsp_param_values("choices.cross"), 0, 255, "choice cross");
+    if (CF("kind")) c->kind = (uint8_t)pm_enum_arg(f, &ysp_input_kind, "choice kind");
+    if (CF("match")) c->match = (uint8_t)pm_enum_arg(f, &yrb_e_match, "choice match");
+    if (CF("cross")) c->cross = (uint8_t)pm_enum_arg(f, &yrb_e_cross, "choice cross");
     if (CF("device")) c->device = (uint32_t)rsp_int(f, "choice device", 0, 0xFFFFFFFFLL);
     if (CF("control")) c->control = rsp_key(f, "choice control");
     if (CF("code")) c->code = (uint32_t)rsp_int(f, "choice code", 0, 0xFFFFFFFFLL);
@@ -421,9 +387,9 @@ static void rsp_source_in(rsp_handle* h, const mxArray* s, size_t i, yin_source*
     const mxArray* f;
     memset(src, 0, sizeof *src);
 #define SF(name) ((f = mxGetField(s, i, name)) != NULL && !mxIsEmpty(f))
-    if (SF("kind")) src->kind = (uint8_t)rsp_enum(f, rsp_param_values("choices.kind"), 0, 255, "source kind");
+    if (SF("kind")) src->kind = (uint8_t)pm_enum_arg(f, &ysp_input_kind, "source kind");
     if (SF("device")) src->device = (uint32_t)rsp_int(f, "source device", 0, 0xFFFFFFFFLL);
-    if (SF("tier")) src->tier = (uint8_t)rsp_int(f, "source tier", 0, 255);
+    if (SF("tier")) src->tier = (uint8_t)pm_enum_arg(f, &ysp_input_tier, "source tier");
     if (SF("partial")) src->partial = (uint8_t)pm_bool(f, "source partial");
     if (SF("lo")) src->lo_ns = rsp_seconds(f, "source lo", S_NEG);
     if (SF("hi")) src->hi_ns = rsp_seconds(f, "source hi", S_NEG);
@@ -462,7 +428,7 @@ static uint64_t rsp_open(const mxArray* d) {
             desc.choices = ch;
             desc.n_choices = (int)n;
         }
-        if ((f = pm_field(d, "mode"))) desc.mode = rsp_enum(f, rsp_param_values("mode"), 0, 2, "mode");
+        if ((f = pm_field(d, "mode"))) desc.mode = pm_enum_arg(f, &yrb_e_mode, "mode");
         if ((f = pm_field(d, "kinds"))) desc.kinds = rsp_kinds(f, "kinds");
         if ((f = pm_field(d, "trace_kinds"))) desc.trace_kinds = rsp_kinds(f, "trace_kinds");
         if ((f = pm_field(d, "min_rt"))) desc.min_rt_ns = rsp_seconds(f, "min_rt", S_NEG);   /* v0.8: may be < 0 */
@@ -513,8 +479,8 @@ static void rsp_onset_opts(const mxArray* o, yrsp_onset* on, int allow_arm, int6
     if (!o) return;
     pm_check_fields(o, onset_fields, allow_arm ? 8 : 6, "onset options");
     if ((f = pm_field(o, "final"))) on->final = (uint8_t)(pm_bool(f, "final") != 0);
-    if ((f = pm_field(o, "src"))) on->src = (uint8_t)rsp_enum(f, onset_src_values, 0, 255, "src");
-    if ((f = pm_field(o, "tier"))) on->tier = (uint8_t)rsp_int(f, "tier", 0, 255);
+    if ((f = pm_field(o, "src"))) on->src = (uint8_t)pm_enum_arg(f, &yrb_e_onset, "src");
+    if ((f = pm_field(o, "tier"))) on->tier = (uint8_t)pm_enum_arg(f, &ysp_input_tier, "tier");
     if ((f = pm_field(o, "residual"))) on->residual_ns = rsp_seconds(f, "residual", S_NEG);
     if ((f = pm_field(o, "uncertainty"))) on->uncertainty_ns = rsp_seconds(f, "uncertainty", 0);
     if ((f = pm_field(o, "frame"))) on->frame = (int64_t)rsp_int(f, "frame", -1, 9007199254740992LL);
@@ -527,48 +493,25 @@ static void rsp_onset_opts(const mxArray* o, yrsp_onset* on, int allow_arm, int6
 /* ---- constants ----------------------------------------------------------- */
 
 static mxArray* rsp_constants(void) {
+    /* the sets whose numbers come in arrays: an event's fields, and the data
+     * row's onset_src, onset_tier, rsp_tier and rsp_flags */
+    static const ysp_enum* const sets[] = { &ysp_input_kind, &ysp_input_event_type, &ysp_input_event_flag,
+                                            &ysp_input_tier, &yrb_e_onset, &yrb_e_result_flag };
+    /* the axis bases a control adds an SDL axis to (numbers, not a set:
+     * AXIS_PEN and AXIS_PEN_PRESSURE are one value), and sizes */
     static const struct { const char* name; double v; } k[] = {
-        { "KIND_KEYBOARD", YIN_KIND_KEYBOARD }, { "KIND_MOUSE", YIN_KIND_MOUSE }, { "KIND_TOUCH", YIN_KIND_TOUCH },
-        { "KIND_PEN", YIN_KIND_PEN }, { "KIND_GAMEPAD", YIN_KIND_GAMEPAD }, { "KIND_BOX", YIN_KIND_BOX },
-        { "KIND_EYE", YIN_KIND_EYE }, { "KIND_SYNC", YIN_KIND_SYNC }, { "KIND_USER", YIN_KIND_USER },
-        { "KINDS_ALL", YIN_KINDS_ALL },
-        { "NONE", YIN_NONE }, { "PRESS", YIN_PRESS }, { "RELEASE", YIN_RELEASE }, { "SAMPLE", YIN_SAMPLE },
-        { "PROXIMITY", YIN_PROXIMITY },
-        { "REPEAT", YIN_REPEAT }, { "SYNTHETIC", YIN_SYNTHETIC }, { "ERASER", YIN_ERASER }, { "UNLISTED", YIN_UNLISTED },
-        { "DEVTICKS", YIN_DEVTICKS },
-        { "TIER_UNKNOWN", YIN_TIER_UNKNOWN }, { "TIER_1", YIN_TIER_1 }, { "TIER_2", YIN_TIER_2 }, { "TIER_3", YIN_TIER_3 },
-        { "TIER_SIM", YIN_TIER_SIM },
         { "AXIS_POSITION", YIN_AXIS_POSITION }, { "AXIS_PEN", YIN_AXIS_PEN }, { "AXIS_PEN_PRESSURE", YIN_AXIS_PEN_PRESSURE },
         { "AXIS_GAMEPAD", YIN_AXIS_GAMEPAD }, { "AXIS_DELTA", YIN_AXIS_DELTA }, { "AXIS_ABSOLUTE", YIN_AXIS_ABSOLUTE },
-        { "AXIS_WHEEL", YIN_AXIS_WHEEL },
-        { "EYE_GAZE", YIN_EYE_GAZE }, { "EYE_FIXATION", YIN_EYE_FIXATION }, { "EYE_SACCADE", YIN_EYE_SACCADE },
-        { "EYE_BLINK", YIN_EYE_BLINK }, { "EYE_LEFT", YIN_EYE_LEFT }, { "EYE_RIGHT", YIN_EYE_RIGHT },
-        { "EYE_BOTH", YIN_EYE_BOTH }, { "UNC_MAX_US", YIN_UNC_MAX },
-        { "IDLE", YRSP_IDLE }, { "OPEN", YRSP_OPEN }, { "ENDED", YRSP_ENDED },
-        { "CHOICES_ALL", YRSP_CHOICES_ALL }, { "CHOICES_LIST", YRSP_CHOICES_LIST }, { "CHOICES_NONE", YRSP_CHOICES_NONE },
-        { "MATCH_SCANCODE", YRSP_MATCH_SCANCODE }, { "MATCH_KEYCODE", YRSP_MATCH_KEYCODE },
-        { "CROSS_NONE", YRSP_CROSS_NONE }, { "CROSS_RISING", YRSP_CROSS_RISING }, { "CROSS_FALLING", YRSP_CROSS_FALLING },
-        { "CROSS_DISTANCE", YRSP_CROSS_DISTANCE },
-        { "ONSET_OTHER", YRSP_ONSET_OTHER }, { "ONSET_FLIP", YRSP_ONSET_FLIP }, { "ONSET_AUDIO", YRSP_ONSET_AUDIO },
-        { "ONSET_PLAN", YRSP_ONSET_PLAN },
-        { "E_VALID", YRSP_E_VALID }, { "E_EARLY", YRSP_E_EARLY }, { "E_ANTICIPATION", YRSP_E_ANTICIPATION },
-        { "E_LATE", YRSP_E_LATE }, { "E_AFTER_END", YRSP_E_AFTER_END }, { "E_NOT_CHOICE", YRSP_E_NOT_CHOICE },
-        { "E_HELD", YRSP_E_HELD }, { "E_CROSSING", YRSP_E_CROSSING }, { "E_RECLASSIFIED", YRSP_E_RECLASSIFIED },
-        { "E_RELEASED", YRSP_E_RELEASED }, { "E_ENDED", YRSP_E_ENDED }, { "E_CLASS_MASK", YRSP_E_CLASS_MASK },
-        { "R_RESPONDED", YRSP_R_RESPONDED }, { "R_TIMEOUT", YRSP_R_TIMEOUT }, { "R_ENDED_EARLY", YRSP_R_ENDED_EARLY },
-        { "R_ONSET_PLAN", YRSP_R_ONSET_PLAN }, { "R_NO_ONSET", YRSP_R_NO_ONSET }, { "R_LOG_FULL", YRSP_R_LOG_FULL },
-        { "R_TRACE_FULL", YRSP_R_TRACE_FULL }, { "R_RECLASSIFIED", YRSP_R_RECLASSIFIED },
-        { "R_HELD_AT_OPEN", YRSP_R_HELD_AT_OPEN }, { "R_HOLD_TIMEOUT", YRSP_R_HOLD_TIMEOUT },
-        { "R_SENT_MISMATCH", YRSP_R_SENT_MISMATCH },
+        { "AXIS_WHEEL", YIN_AXIS_WHEEL }, { "UNC_MAX_US", YIN_UNC_MAX },
         { "MAX_CHOICES", YRSP_MAX_CHOICES }, { "MAX_SOURCES", YRSP_MAX_SOURCES }, { "LOG_CAP", YRSP_LOG_CAP },
         { "LOG_RESERVE", YRSP_LOG_RESERVE }, { "MAX_SENT", YRSP_MAX_SENT },
     };
-    size_t n = sizeof k / sizeof k[0], i;
-    const char* names[sizeof k / sizeof k[0]];
-    mxArray* s;
-    for (i = 0; i < n; i++) names[i] = k[i].name;
-    s = mxCreateStructMatrix(1, 1, (int)n, names);
-    for (i = 0; i < n; i++) mxSetFieldByNumber(s, 0, (int)i, mxCreateDoubleScalar(k[i].v));
+    mxArray* s = pm_enum_constants(sets, (int)(sizeof sets / sizeof sets[0]));
+    size_t i;
+    for (i = 0; i < sizeof k / sizeof k[0]; i++) {
+        mxAddField(s, k[i].name);
+        mxSetField(s, 0, k[i].name, mxCreateDoubleScalar(k[i].v));
+    }
     return s;
 }
 
@@ -649,7 +592,7 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         {
             int rc = yrsp_set_onset(&h->c, &o);
             rsp_check(h, rc);
-            plhs[0] = mxCreateDoubleScalar(rc);
+            plhs[0] = pm_enum_out(&yrb_e_status, rc);
         }
     } else if (strcmp(cmd, "feed") == 0) {
         /* one call per frame: every event the frame's loop read, in order */
@@ -666,7 +609,7 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         }
         /* with no event, the status: update() at INT64_MIN reaches no deadline */
         if (n == 0) rsp_check(h, rc = yrsp_update(&h->c, INT64_MIN));
-        plhs[0] = mxCreateDoubleScalar(rc);
+        plhs[0] = pm_enum_out(&yrb_e_status, rc);
     } else if (strcmp(cmd, "key") == 0) {
         yin_event e;
         int down = 1, rc;
@@ -681,7 +624,7 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         e.value = down ? 1.0f : 0.0f;
         rc = yrsp_feed(&h->c, &e);
         rsp_check(h, rc);
-        plhs[0] = mxCreateDoubleScalar(rc);
+        plhs[0] = pm_enum_out(&yrb_e_status, rc);
     } else if (strcmp(cmd, "set_window") == 0) {
         /* v0.8: this window's min_rt (may be < 0) and duration (Inf: none) */
         int rc;
@@ -691,13 +634,13 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         dur = rsp_seconds(prhs[3], "duration", S_INF);
         rc = yrsp_set_window(&h->c, lo, dur == INT64_MAX ? 0 : dur);
         rsp_check(h, rc);
-        plhs[0] = mxCreateDoubleScalar(rc);
+        plhs[0] = pm_enum_out(&yrb_e_status, rc);
     } else if (strcmp(cmd, "update") == 0) {
         int rc;
         pm_nargs(nrhs, 3, "st = ysp_response('update', h, now)");
         rc = yrsp_update(&h->c, rsp_seconds(prhs[2], "update now", 0));
         rsp_check(h, rc);
-        plhs[0] = mxCreateDoubleScalar(rc);
+        plhs[0] = pm_enum_out(&yrb_e_status, rc);
     } else if (strcmp(cmd, "finish") == 0 || strcmp(cmd, "score") == 0) {
         if (cmd[0] == 's') {
             /* offline: one trial of a logged stream. The events stamped
@@ -764,7 +707,7 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
             if (SF("t_ns")) buf[k].t = rsp_ns_arg(f, "sent t_ns");
             else if (SF("t")) buf[k].t = rsp_seconds(f, "sent t", 0);
             else pm_err("arg", "sent %d: needs t or t_ns", (int)k + 1);
-            if (SF("kind")) buf[k].kind = (uint8_t)rsp_enum(f, rsp_param_values("choices.kind"), 0, 15, "sent kind");
+            if (SF("kind")) buf[k].kind = (uint8_t)pm_enum_arg(f, &ysp_input_kind, "sent kind");
             if (SF("device")) buf[k].device = (uint32_t)rsp_int(f, "sent device", 0, 0xFFFFFFFFLL);
             if (SF("control")) buf[k].control = rsp_key(f, "sent control");
             buf[k].choice = SF("choice") ? (int16_t)(rsp_int(f, "sent choice", 0, 32767) - 1) : (int16_t)-1;

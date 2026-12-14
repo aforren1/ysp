@@ -9,6 +9,10 @@
 %   both sides: a choice struct('name', 'left', 'control', KbName('f')) and
 %   events with control = the event's Keycode. The collector compares the
 %   numbers only.
+%
+%   An enum is a name ('flip', 't1', 'box'); a status is 'idle', 'open' or
+%   'ended'. An event's fields are numbers: 'constants' names them
+%   (K.Kind.BOX, K.EventType.PRESS).
 
 here = fileparts(mfilename('fullpath'));
 addpath(here);
@@ -32,7 +36,7 @@ while true
         ysp_response('key', h, script{1, 1}, script{1, 3}, script{1, 2});
         script(1, :) = [];
     end
-    if ysp_response('update', h, t) == K.ENDED
+    if strcmp(ysp_response('update', h, t), 'ended')
         break;
     end
 end
@@ -50,19 +54,20 @@ ysp_response('close', h);
 % 2. A response box: one 'feed' per frame with every event the reader
 %    queued (a struct array; ysp_box and ysp_device give the same fields).
 b = struct('name', {'left', 'right'}, 'kind', 'box', 'control', {1, 2});
-src = struct('kind', 'box', 'tier', 1, 'lo', -2e-4, 'hi', 2e-4, 'note', 'device clock fit, loopback checked');
+src = struct('kind', 'box', 'tier', 't1', 'lo', -2e-4, 'hi', 2e-4, 'note', 'device clock fit, loopback checked');
 h = ysp_response('open', struct('choices', b, 'duration', 2, 'sources', src));
 ysp_response('arm', h, 20);
-ysp_response('set_onset', h, 20.25, struct('src', 'flip', 'tier', 1));
-ev = struct('t', {20.6123, 20.689}, 'kind', K.KIND_BOX, 'type', {K.PRESS, K.RELEASE}, 'control', 2);
+ysp_response('set_onset', h, 20.25, struct('src', 'flip', 'tier', 't1'));
+ev = struct('t', {20.6123, 20.689}, 'kind', K.Kind.BOX, 'type', {K.EventType.PRESS, K.EventType.RELEASE}, 'control', 2);
 ysp_response('feed', h, ev);
 r = ysp_response('finish', h);
-fprintf('box: response %s, rt %.4f s, stamp tier %d, bounds %+.4f..%+.4f s\n', ...
+fprintf('box: response %s, rt %.4f s, stamp tier %s, bounds %+.4f..%+.4f s\n', ...
         r.response, r.rt, r.stamp_tier, r.stamp_lo, r.stamp_hi);
 ysp_response('close', h);
 
 % 3. Offline: one logged trial scored again under other rules.
-lg = struct('t', {30.43, 30.47, 30.62, 30.70}, 'type', {1, 2, 1, 2}, 'control', {'f', 'f', 'j', 'j'});
+lg = struct('t', {30.43, 30.47, 30.62, 30.70}, 'type', {K.EventType.PRESS, K.EventType.RELEASE, K.EventType.PRESS, ...
+            K.EventType.RELEASE}, 'control', {'f', 'f', 'j', 'j'});
 for min_rt = [0.02 0.1 0.25]
     h = ysp_response('open', struct('choices', {{'f', 'j'}}, 'duration', 1.5, 'min_rt', min_rt));
     r = ysp_response('score', h, lg, 30.4, struct('arm', 30.0));

@@ -17,7 +17,8 @@ while ~ysp_aep('done', h)
     x = ysp_aep('next', h);                           % 1 x 2: [log SF, log contrast]
     ysp_aep('update', h, x, double(rand() < pyes(x)));
 end
-fprintf('ysp_aep %s: %d trials in %.2f s\n', ysp_aep('version'), ysp_aep('n_trials', h), toc);
+[mv, hv] = ysp_aep('version');
+fprintf('ysp_aep %s (ysp/aep.h %s): %d trials in %.2f s\n', mv, hv, ysp_aep('n_trials', h), toc);
 for sf = [0.3 0.6 1.2]
     [t, lo, hi] = ysp_aep('threshold', h, sf);
     fprintf('log SF %.1f: threshold %.3f [%.3f, %.3f], truth %.3f\n', sf, t, lo, hi, thr_at(sf));

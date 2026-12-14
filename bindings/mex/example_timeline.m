@@ -10,6 +10,9 @@ ifi = 1 / 60;
 t0 = 100;                                         % the first flip's onset, s
 
 h = ysp_timeline('open', struct('channels', 3));
+K = ysp_timeline('constants');                    % K.Kind names an event's kind number
+kind_names = lower(fieldnames(K.Kind));
+kind_values = cell2mat(struct2cell(K.Kind));
 dot = ysp_timeline('field', h, [0 0]);            % a position the timeline writes
 
 q = ysp_timeline('seq', h, TRIAL);
@@ -30,7 +33,7 @@ for first = [0 200]
         [v, ev, f] = ysp_timeline('evaluate', h, t0 + i * ifi, ifi, i);
         % Screen('DrawTexture', ...) with v(GRATING), v(CONTRAST), f(1:2, dot)
         for e = ev'
-            fprintf('frame %3d  %-7s ch %d code %2d  %.1f us late\n', e.frame, e.kind_name, ...
+            fprintf('frame %3d  %-7s ch %d code %2d  %.1f us late\n', e.frame, kind_names{kind_values == e.kind}, ...
                     e.target, e.code, e.residual * 1e6);
         end
         if any(i - first == [30 33 36 60 72])

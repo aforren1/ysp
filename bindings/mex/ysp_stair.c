@@ -17,6 +17,12 @@
  *
  * Build with build.m. See README.md for the command reference.
  *
+ * Enums are names only, in and out (docs/bindings.md, "One way: enums"):
+ * 'rule', 'step_type' and the estimator take a name, matched without case,
+ * from the tables of ysp_stair_bind.h (Python's classes come from the same
+ * tables); a number is refused with ysp_stair:arg. 'stop_reason' gives a
+ * name and 'update' a cell of the event names.
+ *
  * The handle is about 28 KB and is malloc'd once at open; nothing else
  * allocates except the mxArrays a command returns.
  */
@@ -25,13 +31,14 @@
 
 #define YSP_STAIR_IMPLEMENTATION
 #include "ysp/stair.h"
+#include "ysp_mex_enum.h"
+#include "../python/ysp_stair/ysp_stair_bind.h"
+
+/* The MEX function's own version (docs/bindings.md, Versions); the
+ * header's is the second output of 'version'. */
+#define MEX_BINDING_VERSION "2.0.0"   /* 2.0.0: enums as names only, in and out; no 'strerror' (2026-12-14) */
 
 static void st_destroy(void* obj) { free(obj); }
-
-static const char* const st_rule_names[] = { "updown", "asa" };
-static const char* const st_step_names[] = { "lin", "log", "db" };
-static const char* const st_est_names[]  = { "reversals", "trials", "median_rev", "last" };
-static const char* const st_stop_names[] = { "none", "reversals", "trials", "limit", "full" };
 
 static void st_check(int rc) {
     if (rc >= 0) return;
@@ -53,10 +60,10 @@ static void st_read_desc(const mxArray* s, yst_desc* d) {
     const mxArray* f;
     pm_check_fields(s, st_fields, (int)(sizeof(st_fields) / sizeof(st_fields[0])), "desc");
     if ((f = pm_field(s, "start")))           d->start = pm_scalar(f, "start");
-    if ((f = pm_field(s, "rule")))            d->rule = (yst_rule)pm_enum(f, "rule", st_rule_names, 2);
+    if ((f = pm_field(s, "rule")))            d->rule = (yst_rule)pm_enum_arg(f, &ysb_e_rule, "rule");
     if ((f = pm_field(s, "n_up")))            d->n_up = pm_int(f, "n_up");
     if ((f = pm_field(s, "n_down")))          d->n_down = pm_int(f, "n_down");
-    if ((f = pm_field(s, "step_type")))       d->step_type = (yst_step_type)pm_enum(f, "step_type", st_step_names, 3);
+    if ((f = pm_field(s, "step_type")))       d->step_type = (yst_step_type)pm_enum_arg(f, &ysb_e_step, "step_type");
     if ((f = pm_field(s, "steps")))           d->n_steps = pm_vector(f, "steps", d->steps, YST_MAX_STEPS);
     if ((f = pm_field(s, "step_down_scale"))) d->step_down_scale = pm_scalar(f, "step_down_scale");
     if ((f = pm_field(s, "target_p")))        d->target_p = pm_scalar(f, "target_p");
@@ -74,7 +81,7 @@ static void st_read_desc(const mxArray* s, yst_desc* d) {
 
 static yst_estimator st_how(int nrhs, const mxArray* prhs[], int at) {
     if (nrhs <= at) return YST_EST_REVERSALS;
-    return (yst_estimator)pm_enum(prhs[at], "estimator", st_est_names, 4);
+    return (yst_estimator)pm_enum_arg(prhs[at], &ysb_e_est, "estimator");
 }
 
 /* History as a struct of column vectors, one field per yst_trial member,
@@ -139,7 +146,11 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         plhs[0] = pm_handle_out(pm_register(s));
         return;
     }
-    if (strcmp(cmd, "version") == 0) { plhs[0] = mxCreateString(yst_version()); return; }
+    if (strcmp(cmd, "version") == 0) {
+        plhs[0] = mxCreateString(MEX_BINDING_VERSION);
+        if (nlhs > 1) plhs[1] = mxCreateString(yst_version());
+        return;
+    }
     if (strcmp(cmd, "weighted_scale") == 0) {
         pm_nargs(nrhs, 2, "ysp_stair('weighted_scale', p)");
         plhs[0] = mxCreateDoubleScalar(yst_weighted_scale(pm_scalar(prhs[1], "p")));
@@ -157,11 +168,6 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
             pm_scalar(prhs[1], "p_correct"), pm_scalar(prhs[2], "u")));
         return;
     }
-    if (strcmp(cmd, "strerror") == 0) {
-        pm_nargs(nrhs, 2, "ysp_stair('strerror', code)");
-        plhs[0] = mxCreateString(yst_strerror(pm_int(prhs[1], "code")));
-        return;
-    }
 
     /* ---- handle commands ---- */
     if (nrhs < 2) pm_err("usage", "'%s' needs a handle", cmd);
@@ -175,12 +181,11 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         r = pm_int(prhs[3], "response");
         rc = yst_update(s, pm_scalar(prhs[2], "level"), r);
         st_check(rc);
-        if (nlhs >= 1) plhs[0] = mxCreateDoubleScalar((double)rc);
+        if (nlhs >= 1) plhs[0] = pm_flags_out(&ysb_e_event, rc);
     } else if (strcmp(cmd, "done") == 0) {
         plhs[0] = mxCreateLogicalScalar(yst_done(s));
     } else if (strcmp(cmd, "stop_reason") == 0) {
-        int r = (int)yst_stop_reason(s);
-        plhs[0] = mxCreateString(r >= 0 && r < 5 ? st_stop_names[r] : "none");
+        plhs[0] = pm_enum_out(&ysb_e_stop, (int)yst_stop_reason(s));
     } else if (strcmp(cmd, "estimate") == 0) {
         plhs[0] = mxCreateDoubleScalar(yst_estimate(s, st_how(nrhs, prhs, 2)));
     } else if (strcmp(cmd, "estimate_count") == 0) {

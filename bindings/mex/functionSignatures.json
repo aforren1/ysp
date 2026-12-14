@@ -1,5 +1,519 @@
 {
   "_schemaVersion": "1.0.0",
+  "ysp_aep": {
+    "inputs": [
+      {
+        "mutuallyExclusiveGroup": [
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'version'}"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'open','memory_size'}"
+              ]
+            },
+            {
+              "name": "desc",
+              "kind": "required",
+              "type": "struct"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'load'}"
+              ]
+            },
+            {
+              "name": "bytes",
+              "kind": "required",
+              "type": "uint8"
+            },
+            {
+              "name": "desc",
+              "kind": "required",
+              "type": "struct"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'simulate_outcome'}"
+              ]
+            },
+            {
+              "name": "p",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "u",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'close','next','next_pair','done','stop_reason','threshold_multi_cross','argmax','fit','fit_step','refit','fit_delta','get_hyper','get_priors','log_marginal','n_candidates','n_trials','n_dims','history','save','async_stop','async_policy','async_running','async_poll','async_pending'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'next_subset'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "indices",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'acq_score'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "indices",
+              "kind": "ordered",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'candidate'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "i",
+              "kind": "ordered",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'rng_state'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "state",
+              "kind": "ordered",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'predict_p','predict_p_var','predict_outcomes'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "x",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'predict_f'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "x",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "latent",
+              "kind": "ordered",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'predict_p_many'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "X",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'predict_f_many'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "X",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "latent",
+              "kind": "ordered",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'update','async_submit'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "x",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "outcome",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'update_real','async_submit_real'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "x",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "y",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'update_pair'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "x1",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "x2",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "outcome",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'predict_pair'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "x1",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "x2",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'threshold'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "ctx",
+              "kind": "ordered",
+              "type": "numeric"
+            },
+            {
+              "name": "target",
+              "kind": "ordered",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'async_start'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "opts",
+              "kind": "ordered",
+              "type": "struct"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'async_wait'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "seq",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            },
+            {
+              "name": "timeout_s",
+              "kind": "ordered",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ]
+        ]
+      }
+    ]
+  },
   "ysp_box": {
     "inputs": [
       {
@@ -3076,6 +3590,1155 @@
       }
     ]
   },
+  "ysp_quest": {
+    "inputs": [
+      {
+        "mutuallyExclusiveGroup": [
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'version'}"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'open','memory_size'}"
+              ]
+            },
+            {
+              "name": "desc",
+              "kind": "required",
+              "type": "struct"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'load'}"
+              ]
+            },
+            {
+              "name": "bytes",
+              "kind": "required",
+              "type": "uint8"
+            },
+            {
+              "name": "desc",
+              "kind": "required",
+              "type": "struct"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'strerror'}"
+              ]
+            },
+            {
+              "name": "code",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'ok','arg','closed','full','memory','busy','timeout'}"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'prior_normal'}"
+              ]
+            },
+            {
+              "name": "axis",
+              "kind": "required",
+              "type": [
+                [
+                  "cell"
+                ],
+                [
+                  "numeric"
+                ]
+              ]
+            },
+            {
+              "name": "mean",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "sd",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'next','done','stop_reason','posterior','entropy','n_stim','n_param','n_outcomes','stim_shape','param_shape','n_trials','history','save','close','async_stop','async_policy','async_running','async_poll','async_pending'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'next_subset'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "indices",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'expected_entropy'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "index",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'update','async_submit'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "index",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "outcome",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'update_values','async_submit_values'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "stim",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "outcome",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'estimate'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "estimator",
+              "kind": "ordered",
+              "type": [
+                "char",
+                "choices={'mean','mode','median'}"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'quantile'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "axis",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "p",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'sd','marginal'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "axis",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'p','p_values'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "index_or_stim",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "params",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'simulate'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "index",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "params",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "u",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'stim_value','param_value'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "index",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "axis",
+              "kind": "ordered",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'stim_values','param_values'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "index",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'stim_index','param_index'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "subs",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'stim_nearest'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "values",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'rng_state'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "state",
+              "kind": "ordered",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'async_start'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "opts",
+              "kind": "ordered",
+              "type": "struct"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'async_wait'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "seq",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "timeout_s",
+              "kind": "ordered",
+              "type": "numeric"
+            }
+          ]
+        ]
+      }
+    ],
+    "description": "QUEST+ on a grid (ysp/quest.h), with the async inference thread. An enum argument or desc field is its name."
+  },
+  "ysp_rdk": {
+    "inputs": [
+      {
+        "mutuallyExclusiveGroup": [
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'version','constants'}"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'open'}"
+              ]
+            },
+            {
+              "name": "desc",
+              "kind": "required",
+              "type": "struct"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'philox'}"
+              ]
+            },
+            {
+              "name": "seed",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            },
+            {
+              "name": "counter",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'angle'}"
+              ]
+            },
+            {
+              "name": "deg",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'sincos'}"
+              ]
+            },
+            {
+              "name": "angle",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'close','get','xy','directions','ages','signals','events','digest','snapshot'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'start'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "seed",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            },
+            {
+              "name": "t",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'update'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "t",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'set'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "coherence",
+              "kind": "namevalue",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            },
+            {
+              "name": "direction",
+              "kind": "namevalue",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            },
+            {
+              "name": "speed",
+              "kind": "namevalue",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'replay','trajectory'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "seed",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            },
+            {
+              "name": "t0",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            },
+            {
+              "name": "steps",
+              "kind": "required",
+              "type": [
+                [
+                  "numeric"
+                ],
+                [
+                  "struct"
+                ]
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'restore'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "bytes",
+              "kind": "required",
+              "type": "uint8"
+            }
+          ]
+        ]
+      }
+    ]
+  },
+  "ysp_response": {
+    "inputs": [
+      {
+        "mutuallyExclusiveGroup": [
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'version','constants'}"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'scancode'}"
+              ]
+            },
+            {
+              "name": "name",
+              "kind": "required",
+              "type": "char"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'key_name'}"
+              ]
+            },
+            {
+              "name": "scancode",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'event'}"
+              ]
+            },
+            {
+              "name": "fields",
+              "kind": "required",
+              "type": "struct"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'open'}"
+              ]
+            },
+            {
+              "name": "desc",
+              "kind": "ordered",
+              "type": "struct"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'close','finish','entries','trace','data_row','plan_frame','error'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'arm','update'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "t",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'set_onset'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "t",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            },
+            {
+              "name": "options",
+              "kind": "ordered",
+              "type": "struct"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'feed'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "events",
+              "kind": "required",
+              "type": "struct"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'key'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "t",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            },
+            {
+              "name": "key",
+              "kind": "required",
+              "type": [
+                [
+                  "char"
+                ],
+                [
+                  "numeric",
+                  "scalar"
+                ]
+              ]
+            },
+            {
+              "name": "down",
+              "kind": "ordered",
+              "type": [
+                "logical",
+                "scalar"
+              ]
+            },
+            {
+              "name": "device",
+              "kind": "ordered",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'set_window'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "min_rt",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            },
+            {
+              "name": "duration",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'score'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "events",
+              "kind": "required",
+              "type": "struct"
+            },
+            {
+              "name": "onset",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            },
+            {
+              "name": "options",
+              "kind": "ordered",
+              "type": "struct"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'set_sent'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "sent",
+              "kind": "required",
+              "type": "struct"
+            },
+            {
+              "name": "total",
+              "kind": "ordered",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ]
+        ]
+      }
+    ]
+  },
   "ysp_rigfile": {
     "inputs": [
       {
@@ -3907,6 +5570,2108 @@
               "name": "v",
               "kind": "required",
               "type": "numeric"
+            }
+          ]
+        ]
+      }
+    ]
+  },
+  "ysp_stair": {
+    "inputs": [
+      {
+        "mutuallyExclusiveGroup": [
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'version'}"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'open'}"
+              ]
+            },
+            {
+              "name": "desc",
+              "kind": "required",
+              "type": "struct"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'load'}"
+              ]
+            },
+            {
+              "name": "bytes",
+              "kind": "required",
+              "type": "uint8"
+            },
+            {
+              "name": "desc",
+              "kind": "required",
+              "type": "struct"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'weighted_scale'}"
+              ]
+            },
+            {
+              "name": "p",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'convergence_p'}"
+              ]
+            },
+            {
+              "name": "n_up",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "n_down",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "scale",
+              "kind": "ordered",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'simulate_response'}"
+              ]
+            },
+            {
+              "name": "p_correct",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "u",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'next','done','stop_reason','n_trials','n_reversals','history','save','close'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'update'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "level",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "response",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'estimate','estimate_count'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "estimator",
+              "kind": "ordered",
+              "type": [
+                "char",
+                "choices={'reversals','trials','median_rev','last'}"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'reversal_level','reversal_trial'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "i",
+              "kind": "ordered",
+              "type": "numeric"
+            }
+          ]
+        ]
+      }
+    ],
+    "description": "Adaptive staircases (ysp/stair.h). An enum argument or desc field is its name."
+  },
+  "ysp_timeline": {
+    "inputs": [
+      {
+        "mutuallyExclusiveGroup": [
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'version','constants'}"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'open'}"
+              ]
+            },
+            {
+              "name": "desc",
+              "kind": "ordered",
+              "type": "struct"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'close','values','field_values','pins','lead','error','next_due','tween_count'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'evaluate'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "onset",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "period",
+              "kind": "ordered",
+              "type": "numeric"
+            },
+            {
+              "name": "index",
+              "kind": "ordered",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'events','prune','clear'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "base",
+              "kind": "ordered",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'anchor'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "base",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "rt",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "bt",
+              "kind": "ordered",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'pause','resume','base_time','rt_time'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "base",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "t",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'stop','clamped','horizon','get_rate'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "base",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'skip'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "base",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "rt",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "bt",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'rate'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "base",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "rt",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "num",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "den",
+              "kind": "ordered",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'window'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "base",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "onset",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "period",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'add'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "events",
+              "kind": "required",
+              "type": "struct"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'remove','find','kill_tween'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "id",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'peek'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "base",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "from",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "to",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'set_keys'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "ch",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "base",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "keys",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "curves",
+              "kind": "ordered",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'set_track'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "ch",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "base",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "track",
+              "kind": "ordered",
+              "type": "struct"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'tween'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "ch",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "base",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "to",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "duration",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "delay",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "ease",
+              "kind": "namevalue",
+              "type": [
+                [
+                  "char",
+                  "choices={'linear','step','cosine','quad_in','quad_out','log','quad_in_out','cubic_in','cubic_out','cubic_in_out'}"
+                ],
+                [
+                  "numeric",
+                  "numel=4"
+                ]
+              ]
+            },
+            {
+              "name": "from",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "cycles",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "yoyo",
+              "kind": "namevalue",
+              "type": [
+                "logical",
+                "scalar"
+              ]
+            },
+            {
+              "name": "keep_velocity",
+              "kind": "namevalue",
+              "type": [
+                "logical",
+                "scalar"
+              ]
+            },
+            {
+              "name": "start",
+              "kind": "namevalue",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'seq'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "base",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "mode",
+              "kind": "ordered",
+              "type": [
+                "char",
+                "choices={'now'}"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'check_ops'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "base",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "ops",
+              "kind": "required",
+              "type": "cell"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'field'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "value",
+              "kind": "ordered",
+              "type": "numeric"
+            },
+            {
+              "name": "type",
+              "kind": "ordered",
+              "type": [
+                "char",
+                "choices={'int'}"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'fields'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "count",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "value",
+              "kind": "ordered",
+              "type": "numeric"
+            },
+            {
+              "name": "type",
+              "kind": "ordered",
+              "type": [
+                "char",
+                "choices={'int'}"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'field_value'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "f",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "value",
+              "kind": "ordered",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'field_free','kill'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "f",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'on','off'}"
+              ]
+            },
+            {
+              "name": "q",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "ch",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'set'}"
+              ]
+            },
+            {
+              "name": "q",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "ch",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "value",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'trigger'}"
+              ]
+            },
+            {
+              "name": "q",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "code",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "ch",
+              "kind": "ordered",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'mark'}"
+              ]
+            },
+            {
+              "name": "q",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "code",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "user",
+              "kind": "ordered",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'wait','at'}"
+              ]
+            },
+            {
+              "name": "q",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "t",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'to','then'}"
+              ]
+            },
+            {
+              "name": "q",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "ch",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "value",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "duration",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "delay",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "ease",
+              "kind": "namevalue",
+              "type": [
+                [
+                  "char",
+                  "choices={'linear','step','cosine','quad_in','quad_out','log','quad_in_out','cubic_in','cubic_out','cubic_in_out'}"
+                ],
+                [
+                  "numeric",
+                  "numel=4"
+                ]
+              ]
+            },
+            {
+              "name": "from",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "cycles",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "yoyo",
+              "kind": "namevalue",
+              "type": [
+                "logical",
+                "scalar"
+              ]
+            },
+            {
+              "name": "keep_velocity",
+              "kind": "namevalue",
+              "type": [
+                "logical",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'keyframes'}"
+              ]
+            },
+            {
+              "name": "q",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "ch",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "values",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "offsets",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "ease",
+              "kind": "ordered",
+              "type": [
+                [
+                  "char",
+                  "choices={'linear','step','cosine','quad_in','quad_out','log','quad_in_out','cubic_in','cubic_out','cubic_in_out'}"
+                ],
+                [
+                  "numeric",
+                  "numel=4"
+                ]
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'on_n'}"
+              ]
+            },
+            {
+              "name": "q",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "channels",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "stagger",
+              "kind": "ordered",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'run'}"
+              ]
+            },
+            {
+              "name": "q",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "ops",
+              "kind": "required",
+              "type": "cell"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'cancel','cursor','release'}"
+              ]
+            },
+            {
+              "name": "q",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'tween_to','tween_from'}"
+              ]
+            },
+            {
+              "name": "q",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "f",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "value",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "duration",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "ease",
+              "kind": "ordered",
+              "type": [
+                [
+                  "char",
+                  "choices={'linear','step','cosine','quad_in','quad_out','log','quad_in_out','cubic_in','cubic_out','cubic_in_out'}"
+                ],
+                [
+                  "numeric",
+                  "numel=4"
+                ]
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'tween_from_to'}"
+              ]
+            },
+            {
+              "name": "q",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "f",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "from",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "to",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "duration",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "ease",
+              "kind": "ordered",
+              "type": [
+                [
+                  "char",
+                  "choices={'linear','step','cosine','quad_in','quad_out','log','quad_in_out','cubic_in','cubic_out','cubic_in_out'}"
+                ],
+                [
+                  "numeric",
+                  "numel=4"
+                ]
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'tween_set'}"
+              ]
+            },
+            {
+              "name": "q",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "f",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "value",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'animate'}"
+              ]
+            },
+            {
+              "name": "q",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "f",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "to",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "duration",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "delay",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "ease",
+              "kind": "namevalue",
+              "type": [
+                [
+                  "char",
+                  "choices={'linear','step','cosine','quad_in','quad_out','log','quad_in_out','cubic_in','cubic_out','cubic_in_out'}"
+                ],
+                [
+                  "numeric",
+                  "numel=4"
+                ]
+              ]
+            },
+            {
+              "name": "from",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "cycles",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "yoyo",
+              "kind": "namevalue",
+              "type": [
+                "logical",
+                "scalar"
+              ]
+            },
+            {
+              "name": "keep_velocity",
+              "kind": "namevalue",
+              "type": [
+                "logical",
+                "scalar"
+              ]
+            },
+            {
+              "name": "stagger",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "immediate",
+              "kind": "namevalue",
+              "type": [
+                "logical",
+                "scalar"
+              ]
+            },
+            {
+              "name": "to_current",
+              "kind": "namevalue",
+              "type": [
+                "logical",
+                "scalar"
+              ]
+            },
+            {
+              "name": "overwrite",
+              "kind": "namevalue",
+              "type": [
+                "logical",
+                "scalar"
+              ]
+            },
+            {
+              "name": "on_start",
+              "kind": "namevalue",
+              "type": [
+                "logical",
+                "scalar"
+              ]
+            },
+            {
+              "name": "on_complete",
+              "kind": "namevalue",
+              "type": [
+                "logical",
+                "scalar"
+              ]
+            },
+            {
+              "name": "user",
+              "kind": "namevalue",
+              "type": "numeric"
+            }
+          ]
+        ]
+      }
+    ],
+    "description": "Events, tracks and tweens on a frame clock (ysp/timeline.h). An ease, an interp, an op and an event kind are names."
+  },
+  "ysp_trials": {
+    "description": "ysp/trials.h: trial sequencing, tables, constraints, tracks and jitters",
+    "inputs": [
+      {
+        "mutuallyExclusiveGroup": [
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'version','limits'}"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'open'}"
+              ]
+            },
+            {
+              "name": "desc",
+              "kind": "required",
+              "type": "struct"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'load'}"
+              ]
+            },
+            {
+              "name": "bytes",
+              "kind": "required",
+              "type": "uint8"
+            },
+            {
+              "name": "desc",
+              "kind": "required",
+              "type": "struct"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'splitmix'}"
+              ]
+            },
+            {
+              "name": "state",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'latin'}"
+              ]
+            },
+            {
+              "name": "n",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            },
+            {
+              "name": "row",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            },
+            {
+              "name": "balanced",
+              "kind": "ordered",
+              "type": [
+                "logical",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'table'}"
+              ]
+            },
+            {
+              "name": "csv",
+              "kind": "required"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'max_run'}"
+              ]
+            },
+            {
+              "name": "factor",
+              "kind": "required"
+            },
+            {
+              "name": "level",
+              "kind": "required"
+            },
+            {
+              "name": "n",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'min_gap'}"
+              ]
+            },
+            {
+              "name": "factor",
+              "kind": "required"
+            },
+            {
+              "name": "level",
+              "kind": "required"
+            },
+            {
+              "name": "gap",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'max_in_window'}"
+              ]
+            },
+            {
+              "name": "factor",
+              "kind": "required"
+            },
+            {
+              "name": "level",
+              "kind": "required"
+            },
+            {
+              "name": "window",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            },
+            {
+              "name": "n",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'no_transition'}"
+              ]
+            },
+            {
+              "name": "factor",
+              "kind": "required"
+            },
+            {
+              "name": "from_level",
+              "kind": "required"
+            },
+            {
+              "name": "to_level",
+              "kind": "required"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'followed_by'}"
+              ]
+            },
+            {
+              "name": "factor",
+              "kind": "required"
+            },
+            {
+              "name": "level",
+              "kind": "required"
+            },
+            {
+              "name": "next_level",
+              "kind": "required"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'preceded_by'}"
+              ]
+            },
+            {
+              "name": "factor",
+              "kind": "required"
+            },
+            {
+              "name": "level",
+              "kind": "required"
+            },
+            {
+              "name": "prev_level",
+              "kind": "required"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'first_not'}"
+              ]
+            },
+            {
+              "name": "factor",
+              "kind": "required"
+            },
+            {
+              "name": "level",
+              "kind": "required"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'chunk'}"
+              ]
+            },
+            {
+              "name": "factor",
+              "kind": "required"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'balance'}"
+              ]
+            },
+            {
+              "name": "factor",
+              "kind": "required"
+            },
+            {
+              "name": "option",
+              "kind": "ordered",
+              "type": [
+                "char",
+                "choices={'no_repeat','no_leadin'}"
+              ]
+            },
+            {
+              "name": "option2",
+              "kind": "ordered",
+              "type": [
+                "char",
+                "choices={'no_repeat','no_leadin'}"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'uniform'}"
+              ]
+            },
+            {
+              "name": "name",
+              "kind": "required",
+              "type": "char"
+            },
+            {
+              "name": "lo",
+              "kind": "required"
+            },
+            {
+              "name": "hi",
+              "kind": "required"
+            },
+            {
+              "name": "rate",
+              "kind": "ordered"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'choice'}"
+              ]
+            },
+            {
+              "name": "name",
+              "kind": "required",
+              "type": "char"
+            },
+            {
+              "name": "values",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "rate",
+              "kind": "ordered"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'exponential'}"
+              ]
+            },
+            {
+              "name": "name",
+              "kind": "required",
+              "type": "char"
+            },
+            {
+              "name": "lo",
+              "kind": "required"
+            },
+            {
+              "name": "hi",
+              "kind": "required"
+            },
+            {
+              "name": "scale",
+              "kind": "required"
+            },
+            {
+              "name": "rate",
+              "kind": "ordered"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'var_choice'}"
+              ]
+            },
+            {
+              "name": "name",
+              "kind": "required",
+              "type": "char"
+            },
+            {
+              "name": "values",
+              "kind": "required",
+              "type": "cell"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'jitter_map'}"
+              ]
+            },
+            {
+              "name": "j",
+              "kind": "required",
+              "type": "struct"
+            },
+            {
+              "name": "u",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'close','next','requeue','mark_break','done','schedule','n_scheduled','n_conditions','n_factors','n_run','n_done','swaps','history','format_header','format_meta','format_rules','var_names','jitter_names','table_info','save','record_size'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'levels','condition_at','n_valid','record','format_row','values','trial_seed'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "i",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'condition_from_levels'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "levels",
+              "kind": "required",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'update'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "outcome",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            },
+            {
+              "name": "record",
+              "kind": "ordered"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'level'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "condition",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            },
+            {
+              "name": "factor",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'count','proportion'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "condition",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            },
+            {
+              "name": "outcome",
+              "kind": "ordered",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'jitter','var','var_index'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "trial",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            },
+            {
+              "name": "j",
+              "kind": "required"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'restore'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "outcomes",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "records",
+              "kind": "ordered",
+              "type": "uint8"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'rng_state'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "state",
+              "kind": "ordered",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
             }
           ]
         ]

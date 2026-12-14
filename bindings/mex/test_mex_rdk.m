@@ -21,8 +21,10 @@ function test_mex_rdk()
           hex2dec('BC57AC4C') hex2dec('9B00DBD8')])), 'philox known answer');
     check(ysp_rdk('angle', 90) == uint32(hex2dec('40000000')) && ysp_rdk('angle', 1) == uint32(11930465), 'angle');
     check(isequal(ysp_rdk('sincos', hex2dec('40000000')), int32([2^30 0])), 'sincos');
+    % 'constants' gives only the sets of numeric arrays: the Event bits
     c = ysp_rdk('constants');
-    check(c.LL == 3 && c.RECT == 1 && c.NOISE_WALK == 2 && c.EV_PLACED == 4, 'constants');
+    check(isequal(fieldnames(c), {'Event'}) && c.Event.SIGNAL == 1 && c.Event.WRAPPED == 2 && ...
+          c.Event.PLACED == 4, 'constants: Event only');
 
     % ---- the golden digests --------------------------------------------------
     P = 16666667; T0 = 1000000000;
@@ -30,14 +32,14 @@ function test_mex_rdk()
     G = {
         'same_dir_circle', struct('w', 10, 'count', 200, 'coherence', 0.3125, 'direction', 30, 'speed', 7.5), ...
             u64('0', '1'), 50, -1, 0, 240, u64('46C7ADD1', '3BEA5555');
-        'wn', struct('algorithm', 'WN', 'w', 8, 'density', 2.5, 'coherence', 0.25, 'direction', 200, 'speed', 6), ...
+        'wn', struct('algorithm', 'wn', 'w', 8, 'density', 2.5, 'coherence', 0.25, 'direction', 200, 'speed', 6), ...
             u64('0', '2'), -1, -1, 0, 240, u64('AB0C3CE3', 'AD1B3C70');
-        'mn_frames', struct('algorithm', 'MN', 'w', 12, 'count', 100, 'coherence', 0.5, 'direction', 45, ...
+        'mn_frames', struct('algorithm', 'mn', 'w', 12, 'count', 100, 'coherence', 0.5, 'direction', 45, ...
             'speed', 10, 'clock', 'frames', 'frame_period', P / 1e9, 'lifetime_frames', 6), ...
             u64('0', '3'), 70, -1, 0, 300, u64('890DE1AB', '1D616C84');
-        'll', struct('algorithm', 'LL', 'w', 9, 'count', 90, 'coherence', 0.6875, 'direction', -30, 'speed', 4), ...
+        'll', struct('algorithm', 'll', 'w', 9, 'count', 90, 'coherence', 0.6875, 'direction', -30, 'speed', 4), ...
             u64('0', '4'), -1, -1, 0, 300, u64('9FE3C4CA', '6FE8ED6D');
-        'bm_rect', struct('algorithm', 'BM', 'aperture', 'rect', 'w', 12, 'h', 5, 'count', 150, ...
+        'bm_rect', struct('algorithm', 'bm', 'aperture', 'rect', 'w', 12, 'h', 5, 'count', 150, ...
             'coherence', 0.4375, 'direction', 100, 'speed', 9, 'stream', 7), ...
             u64('0', '5'), -1, 120, 0, 240, u64('34079EB0', 'FE076C8F');
         'replot_life', struct('signal', 'different', 'noise', 'position', 'edge', 'replot', 'w', 10, ...
@@ -104,7 +106,7 @@ function test_mex_rdk()
     cdir = reshape(cdir, n, K);
     csig = reshape(csig, n, K);
 
-    cdesc = struct('algorithm', 'LL', 'aperture', 'rect', 'w', 8, 'h', 6, 'count', 60, 'lifetime', 0.3, ...
+    cdesc = struct('algorithm', 'll', 'aperture', 'rect', 'w', 8, 'h', 6, 'count', 60, 'lifetime', 0.3, ...
                    'coherence', 0.5, 'speed', 4);
     h = ysp_rdk('open', cdesc);
     [gxy, gdir, gsig] = ysp_rdk('trajectory', h, seed, double(t0) / 1e9, st);
@@ -149,6 +151,15 @@ function test_mex_rdk()
     % ---- refusals carry their ids -----------------------------------------------
     expect_error(@() ysp_rdk('open', struct('w', 10, 'count', 10, 'colour', 1)), 'ysp_rdk:arg', 'unknown desc field');
     expect_error(@() ysp_rdk('open', struct('w', 10, 'count', 10, 'algorithm', 'XX')), 'ysp_rdk:arg', 'unknown algorithm');
+    % names only: the number form is gone, and a name matches without case
+    expect_error(@() ysp_rdk('open', struct('w', 10, 'count', 10, 'algorithm', 2)), 'ysp_rdk:arg', 'algorithm as a number');
+    expect_error(@() ysp_rdk('open', struct('w', 10, 'count', 10, 'noise', 1)), 'ysp_rdk:arg', 'noise as a number');
+    expect_error(@() ysp_rdk('open', struct('w', 10, 'count', 10, 'clock', 'frame')), 'ysp_rdk:arg', 'unknown clock');
+    u1 = ysp_rdk('open', struct('w', 9, 'count', 90, 'algorithm', 'LL'));
+    u2 = ysp_rdk('open', struct('w', 9, 'count', 90, 'algorithm', 'll'));
+    ysp_rdk('start', u1, 4, 1); ysp_rdk('start', u2, 4, 1);
+    check(ysp_rdk('digest', u1) == ysp_rdk('digest', u2), 'a name in any case');
+    ysp_rdk('close', u1); ysp_rdk('close', u2);
     expect_error(@() ysp_rdk('open', struct('w', -1, 'count', 10)), 'ysp_rdk:arg', 'header refuses the desc');
     expect_error(@() ysp_rdk('update', h, -1), 'ysp_rdk:arg', 'negative time');
     expect_error(@() ysp_rdk('update', h, NaN), 'ysp_rdk:arg', 'NaN time');
@@ -168,7 +179,51 @@ function test_mex_rdk()
     ysp_rdk('close', h);
     ysp_rdk('close', g2);
 
+    % ---- functionSignatures.json (MATLAB's tab completion) matches the MEX ----
+    txt = fileread(fullfile(here, 'functionSignatures.json'));
+    jsondecode(txt);   % parses
+    h1 = ysp_rdk('open', struct('w', 10, 'count', 10));
+    k0 = strfind(txt, '"ysp_rdk": {');
+    check(~isempty(k0), 'signatures: a ysp_rdk entry');
+    ent = entry(txt, k0(1));
+    tok = regexp(ent, '"name": "command",\s*"kind": "required",\s*"type": \[\s*"char",\s*"choices=\{([^}]*)\}"', 'tokens');
+    cmds = {};
+    for i = 1:numel(tok), cmds = [cmds, choices(tok{i}{1})]; end %#ok<AGROW>
+    check(numel(cmds) == 21 && numel(unique(cmds)) == numel(cmds), 'signatures: %d commands', numel(cmds));
+    for i = 1:numel(cmds)
+        try
+            ysp_rdk(cmds{i});
+        catch e
+            check(isempty(strfind(e.message, 'unknown command')), 'signatures: %s is a command', cmds{i}); %#ok<STREMP>
+        end
+    end
+    % the enum fields are in the 'open' desc, a struct, whose field values
+    % MATLAB does not complete; 'set' completes its name-value names
+    nv = regexp(ent, '"name": "([a-z_]+)",\s*"kind": "namevalue"', 'tokens');
+    nv = cellfun(@(t) t{1}, nv, 'UniformOutput', false);
+    msg = '';
+    try, ysp_rdk('set', h1, 'size', 1); catch e, msg = e.message; end
+    check(isequal(sort(nv), sort(choices(msg(1:max([0 strfind(msg, ', not')]))))), 'signatures: set names (%s)', msg);
+    ysp_rdk('close', h1);
+
     fprintf('PASS (%d checks)\n', YSP_RDK_CHECKS);
+end
+
+function c = choices(list)
+    % "'a','b'" to {'a', 'b'}
+    c = cellfun(@(t) t{1}, regexp(list, '''([a-z0-9_]+)''', 'tokens'), 'UniformOutput', false);
+end
+
+function ent = entry(txt, k)
+    % the text of the JSON object that starts at the first brace after k
+    b = k - 1 + strfind(txt(k:end), '{');
+    b = b(1);
+    depth = 0;
+    for i = b:numel(txt)
+        if txt(i) == '{', depth = depth + 1; elseif txt(i) == '}', depth = depth - 1; end
+        if depth == 0, break; end
+    end
+    ent = txt(b:i);
 end
 
 function v = u64(hi, lo)

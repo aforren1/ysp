@@ -22,6 +22,13 @@
  * after the header call has returned. The async thread is C and never enters
  * the interpreter, so async_start refuses a session that would need MATLAB on
  * that thread.
+ *
+ * Enums are names only, in and out (docs/bindings.md, "One way: enums"):
+ * 'pf', 'select', 'tiebreak' and the estimator take a name, matched without
+ * case, from the tables of ysp_quest_bind.h (Python's classes come from the
+ * same tables); a number is refused with ysp_quest:arg. 'stop_reason', a
+ * snapshot's stop and update_rc, and 'async_policy' (ysp/rt.h's set,
+ * bindings/share/ysp_rt_enums.h) give names.
  */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
@@ -32,6 +39,13 @@
 
 #define PM_MOD "ysp_quest"
 #include "ysp_mex_util.h"
+#include "ysp_mex_enum.h"
+#include "ysp_rt_enums.h"
+#include "../python/ysp_quest/ysp_quest_bind.h"
+
+/* The MEX function's own version (docs/bindings.md, Versions); the
+ * header's is the second output of 'version'. */
+#define MEX_BINDING_VERSION "2.0.0"   /* 2.0.0: enums as names only, in and out (2026-12-14) */
 
 typedef struct qn {
     yqst_quest q;
@@ -55,12 +69,6 @@ static void qn_destroy(void* obj) {
     pm_rng_free(&n->rng);
     free(n);
 }
-
-static const char* const q_pf_names[]   = { "gumbel", "weibull", "logistic", "normal", "hypsec", "custom" };
-static const char* const q_sel_names[]  = { "entropy", "quantile", "mean", "mode" };
-static const char* const q_est_names[]  = { "mean", "mode", "median" };
-static const char* const q_tie_names[]  = { "lowest", "nearest", "alternate", "random" };
-static const char* const q_stop_names[] = { "none", "trials", "entropy", "sd", "full" };
 
 static void q_check(int rc) {
     if (rc >= 0) return;
@@ -257,12 +265,12 @@ static void q_read_desc(const mxArray* s, yqst_desc* d, q_shape* n) {
         }
         d->joint_prior = dst;
     }
-    if ((f = pm_field(s, "pf")))              d->pf = (yqst_pf)pm_enum(f, "pf", q_pf_names, 6);
+    if ((f = pm_field(s, "pf")))              d->pf = (yqst_pf)pm_enum_arg(f, &yqb_e_pf, "pf");
     if ((f = pm_field(s, "n_outcomes")))      d->n_outcomes = pm_int(f, "n_outcomes");
-    if ((f = pm_field(s, "select")))          d->select = (yqst_select)pm_enum(f, "select", q_sel_names, 4);
+    if ((f = pm_field(s, "select")))          d->select = (yqst_select)pm_enum_arg(f, &yqb_e_select, "select");
     if ((f = pm_field(s, "select_param")))    d->select_param = pm_index(f, "select_param", d->n_param);
     if ((f = pm_field(s, "select_quantile"))) d->select_quantile = pm_scalar(f, "select_quantile");
-    if ((f = pm_field(s, "tiebreak")))        d->tiebreak = (yqst_tiebreak)pm_enum(f, "tiebreak", q_tie_names, 4);
+    if ((f = pm_field(s, "tiebreak")))        d->tiebreak = (yqst_tiebreak)pm_enum_arg(f, &yqb_e_tie, "tiebreak");
     if ((f = pm_field(s, "tie_tolerance")))   d->tie_tolerance = pm_scalar(f, "tie_tolerance");
     if ((f = pm_field(s, "subset_size")))     d->subset_size = pm_int(f, "subset_size");
     if ((f = pm_field(s, "stop_trials")))     d->stop_trials = pm_int(f, "stop_trials");
@@ -356,29 +364,18 @@ static mxArray* q_history(const yqst_quest* q, int n_stim) {
     return out;
 }
 
-static mxArray* q_policy_string(yrt_policy pol) {
-    const char* name = yrt_policy_name(pol);
-    char buf[32];
-    size_t i = 0;
-    for (; name[i] != 0 && i + 1 < sizeof(buf); i++)
-        buf[i] = (name[i] >= 'A' && name[i] <= 'Z') ? (char)(name[i] - 'A' + 'a') : name[i];
-    buf[i] = 0;
-    return mxCreateString(buf);
-}
-
 static mxArray* q_snapshot(const yqst_snapshot* s, int n_stim, int n_param) {
     static const char* fields[] = { "seq", "proposed", "stim", "update_rc", "n_trials",
                                     "done", "stop", "estimate", "entropy", "sd" };
     mxArray* out = mxCreateStructMatrix(1, 1, 10, fields);
-    int st = (int)s->stop;
     mxSetField(out, 0, "seq", mxCreateDoubleScalar((double)s->seq));
     /* 1-based; a failed selection keeps its negative code. */
     mxSetField(out, 0, "proposed", mxCreateDoubleScalar(s->proposed >= 0 ? s->proposed + 1.0 : (double)s->proposed));
     mxSetField(out, 0, "stim", pm_row(s->stim, n_stim));
-    mxSetField(out, 0, "update_rc", mxCreateDoubleScalar((double)s->update_rc));
+    mxSetField(out, 0, "update_rc", pm_enum_out(&yqb_e_err, s->update_rc));
     mxSetField(out, 0, "n_trials", mxCreateDoubleScalar((double)s->n_trials));
     mxSetField(out, 0, "done", mxCreateLogicalScalar(s->done));
-    mxSetField(out, 0, "stop", mxCreateString(st >= 0 && st < 5 ? q_stop_names[st] : "none"));
+    mxSetField(out, 0, "stop", pm_enum_out(&yqb_e_stop, (int)s->stop));
     mxSetField(out, 0, "estimate", pm_row(s->estimate, n_param));
     mxSetField(out, 0, "entropy", mxCreateDoubleScalar(s->entropy));
     mxSetField(out, 0, "sd", mxCreateDoubleScalar(s->sd));
@@ -447,10 +444,14 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         plhs[0] = pm_handle_out(pm_register(n));
         return;
     }
-    if (strcmp(cmd, "version") == 0) { plhs[0] = mxCreateString(yqst_version()); return; }
+    if (strcmp(cmd, "version") == 0) {
+        plhs[0] = mxCreateString(MEX_BINDING_VERSION);
+        if (nlhs > 1) plhs[1] = mxCreateString(yqst_version());
+        return;
+    }
     if (strcmp(cmd, "strerror") == 0) {
         pm_nargs(nrhs, 2, "ysp_quest('strerror', code)");
-        plhs[0] = mxCreateString(yqst_strerror(pm_int(prhs[1], "code")));
+        plhs[0] = mxCreateString(yqst_strerror(pm_enum_arg(prhs[1], &yqb_e_err, "code")));
         return;
     }
     if (strcmp(cmd, "memory_size") == 0) {
@@ -578,11 +579,10 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
     } else if (strcmp(cmd, "done") == 0) {
         plhs[0] = mxCreateLogicalScalar(yqst_done(q));
     } else if (strcmp(cmd, "stop_reason") == 0) {
-        int r = (int)yqst_stop_reason(q);
-        plhs[0] = mxCreateString(r >= 0 && r < 5 ? q_stop_names[r] : "none");
+        plhs[0] = pm_enum_out(&yqb_e_stop, (int)yqst_stop_reason(q));
     } else if (strcmp(cmd, "estimate") == 0) {
         double e[YQST_MAX_PARAMS];
-        yqst_estimator how = nrhs >= 3 ? (yqst_estimator)pm_enum(prhs[2], "estimator", q_est_names, 3) : YQST_EST_MEAN;
+        yqst_estimator how = nrhs >= 3 ? (yqst_estimator)pm_enum_arg(prhs[2], &yqb_e_est, "estimator") : YQST_EST_MEAN;
         q_check(yqst_estimate(q, how, e));
         plhs[0] = pm_row(e, n->n_param);
     } else if (strcmp(cmd, "quantile") == 0) {
@@ -713,7 +713,7 @@ static void q_async_cmd(const char* cmd, int nlhs, mxArray* plhs[], int nrhs, co
         memset(&ad, 0, sizeof(ad));
         if (nrhs >= 3 && !mxIsEmpty(prhs[2])) {
             pm_check_fields(prhs[2], qa_fields, 4, "async opts");
-            if ((f = pm_field(prhs[2], "estimator")))   ad.estimator = (yqst_estimator)pm_enum(f, "estimator", q_est_names, 3);
+            if ((f = pm_field(prhs[2], "estimator")))   ad.estimator = (yqst_estimator)pm_enum_arg(f, &yqb_e_est, "estimator");
             if ((f = pm_field(prhs[2], "below_normal"))) ad.below_normal = pm_bool(f, "below_normal") != 0;
             if ((f = pm_field(prhs[2], "pin_cpu")))     ad.pin_cpu = pm_int(f, "pin_cpu");
             if ((f = pm_field(prhs[2], "queue_depth"))) ad.queue_depth = pm_int(f, "queue_depth");
@@ -730,7 +730,7 @@ static void q_async_cmd(const char* cmd, int nlhs, mxArray* plhs[], int nrhs, co
         return;
     }
     if (strcmp(cmd, "async_policy") == 0) {
-        plhs[0] = q_policy_string(yqst_async_policy(&n->a));
+        plhs[0] = pm_enum_out(&ysp_rt_policy, (int)yqst_async_policy(&n->a));
         return;
     }
     if (strcmp(cmd, "async_running") == 0) {
