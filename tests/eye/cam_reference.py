@@ -3,6 +3,9 @@
     uv run --no-project --python 3.12 --with mediapipe==0.10.21 \
         --with onnxruntime==1.32.0 --with numpy python -I tests/eye/cam_reference.py
 
+(CI installs tests/eye/cam_reference_requirements.txt, the same set with
+every version and hash pinned.)
+
 Reads third_party/eye_cam/testdata (tools/vendor_eye_cam.py --write
 --test-data) and the models in third_party/eye_cam/models, and writes
 third_party/eye_cam/testdata/ref:

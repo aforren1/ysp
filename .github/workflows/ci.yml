@@ -319,10 +319,10 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: "22"   # the strip check runs crop.ts with Node's type stripping (22.6 or later)
-      - name: The references (MediaPipe 0.10.21, onnxruntime 1.32.0)
+      - name: The references (MediaPipe 0.10.21, onnxruntime 1.32.0, numpy 1.26.4; hash-pinned)
         run: |
           python3 -m venv "$RUNNER_TEMP/ref"
-          "$RUNNER_TEMP/ref/bin/pip" install --quiet mediapipe==0.10.21 onnxruntime==1.32.0 numpy
+          "$RUNNER_TEMP/ref/bin/pip" install --quiet --require-hashes -r tests/eye/cam_reference_requirements.txt
           "$RUNNER_TEMP/ref/bin/python" -I tests/eye/cam_reference.py
       - name: Configure, build, test
         run: |
