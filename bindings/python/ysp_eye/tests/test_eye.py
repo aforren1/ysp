@@ -14,6 +14,7 @@ import time
 import pytest
 
 import ysp.eye as ye
+import ysp.input as yin
 
 
 def wait_for(pred, timeout=5.0):
@@ -87,7 +88,7 @@ def test_open_close(eye):
     assert info["lib"].endswith("fake")
     assert info["serial"] == ""   # libeyelink_core reports no serial
     src = eye.source()
-    assert src["tier"] is ye.Tier.UNKNOWN and src["kind"] is ye.Kind.EYE and src["partial"] in (True, False)
+    assert src["tier"] is yin.Tier.UNKNOWN and src["kind"] is yin.Kind.EYE and src["partial"] in (True, False)
     assert info["backend"] is ye.Backend.EYELINK and info["pupil_unit"] in list(ye.PupilUnit)
     assert info["eyes"] is None   # EyeLink reports the eyes while it records
     assert info["units"] is ye.Units.SCREEN_PX
@@ -154,12 +155,25 @@ def test_enum_classes():
                                                        ("MOUSE", 4)]
     assert issubclass(ye.SampleFlag, __import__("enum").IntFlag) and issubclass(ye.State, __import__("enum").IntEnum)
     assert ye.Backend.__module__ == "ysp.eye" and ye.Backend.__qualname__ == "Backend"
-    assert int(ye.Tier.T1) == 1 and int(ye.Eye.BOTH) == 2 and int(ye.ErrorCode.BUSY) == -10
+    assert int(yin.Tier.T1) == 1 and int(ye.Eye.BOTH) == 2 and int(ye.ErrorCode.BUSY) == -10
     # the flat constants the classes replace are gone: one spelling
     for gone in ("EYELINK", "RUNNING", "LEFT", "ERR_ARG", "CAL_RESULT", "KIND_EYE", "PRESS", "TIER_1",
                  "state_name", "backend_name", "cal_state_name", "strerror"):
         assert not hasattr(ye, gone), gone
     assert ye.TEXT_MAX == 241 and ye.QUEUE == 32   # limits stay ints
+
+
+def test_input_sets_are_ysp_input_s():
+    # Kind, EventType, EventFlag and Tier have one class, ysp.input's: the
+    # eye imports it and does not re-export it (docs/bindings.md, "Shared sets")
+    for name in ("Kind", "EventType", "EventFlag", "Tier"):
+        assert not hasattr(ye, name), name
+    t = open_fake()
+    try:
+        src = t.source()
+        assert type(src["kind"]) is yin.Kind and type(src["tier"]) is yin.Tier
+    finally:
+        t.close()
 
 
 def test_one_eyelink_instance(eye):
@@ -231,15 +245,15 @@ def test_events(eye):
     eye.record_start()
     ev = []
     end = time.monotonic() + 3.0
-    while time.monotonic() < end and not any(e.type == ye.EventType.RELEASE and e.control == ye.EyeControl.SACCADE for e in ev):
+    while time.monotonic() < end and not any(e.type == yin.EventType.RELEASE and e.control == ye.EyeControl.SACCADE for e in ev):
         ev += eye.wait(0.2)
     eye.record_stop()
     assert ev, "no events"
-    assert all(e.kind == ye.Kind.EYE and e.device == 1 for e in ev)
+    assert all(e.kind == yin.Kind.EYE and e.device == 1 for e in ev)
     ctl = {(e.control, e.type) for e in ev}
-    assert (ye.EyeControl.FIXATION, ye.EventType.PRESS) in ctl and (ye.EyeControl.FIXATION, ye.EventType.RELEASE) in ctl
-    assert (ye.EyeControl.SACCADE, ye.EventType.RELEASE) in ctl
-    assert all(e.flags & ye.EventFlag.DEVTICKS for e in ev)
+    assert (ye.EyeControl.FIXATION, yin.EventType.PRESS) in ctl and (ye.EyeControl.FIXATION, yin.EventType.RELEASE) in ctl
+    assert (ye.EyeControl.SACCADE, yin.EventType.RELEASE) in ctl
+    assert all(e.flags & yin.EventFlag.DEVTICKS for e in ev)
     t = [e.t for e in ev]
     assert all(abs(x - ye.now()) < 10 for x in t)
 
@@ -251,7 +265,7 @@ def test_gaze_events():
     time.sleep(0.2)
     eye.record_stop()
     ev = eye.events()
-    g = [e for e in ev if e.control == ye.EyeControl.GAZE and e.type == ye.EventType.SAMPLE]
+    g = [e for e in ev if e.control == ye.EyeControl.GAZE and e.type == yin.EventType.SAMPLE]
     assert len(g) > 200 and all(e.device == 7 for e in g)
     assert eye.clear() >= 0 and eye.pending == 0
     eye.close()

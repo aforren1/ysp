@@ -5,6 +5,8 @@
 #
 #     mkdir -p include/ysp && cp ../../../include/ysp/{eye,rt,input}.h include/ysp/
 #     cp ../../../tests/adapt/eye_fake_eyelink.h include/
+#     mkdir -p include/share && cp ../../../bindings/share/ysp_enum.h ../../../bindings/share/ysp_enum_py.h \
+#        ../../../bindings/share/ysp_input_enums.h include/share/
 #     uv build --sdist
 #
 # CI stages the same files in .github/workflows/ci.yml. The copies are
@@ -13,6 +15,7 @@ include include/ysp/eye.h
 include include/ysp/rt.h
 include include/ysp/input.h
 include include/eye_fake_eyelink.h
+include include/share/*.h
 include ysp_eye_ext.c
 include ysp_eye_bind.h
 include ysp-stubs/eye.pyi

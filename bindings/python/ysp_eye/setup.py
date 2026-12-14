@@ -11,10 +11,13 @@ REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 # include/ next to this file: include/ysp/ with ysp/eye.h and the headers it
 # includes (rt.h, input.h), and include/eye_fake_eyelink.h, the tests' fake
 # libeyelink_core that the extension compiles in (Tracker(fake=True)).
+# The enum tables of bindings/share/ follow the same rule, staged in
+# include/share/.
 if os.path.exists(os.path.join(REPO_ROOT, "include", "ysp", "eye.h")):
-    INCLUDE_DIRS = [os.path.join(REPO_ROOT, "include"), os.path.join(REPO_ROOT, "tests", "adapt")]
+    INCLUDE_DIRS = [os.path.join(REPO_ROOT, "include"), os.path.join(REPO_ROOT, "tests", "adapt"),
+                    os.path.join(REPO_ROOT, "bindings", "share")]
 else:
-    INCLUDE_DIRS = [os.path.join(HERE, "include")]
+    INCLUDE_DIRS = [os.path.join(HERE, "include"), os.path.join(HERE, "include", "share")]
 
 extra_compile_args = []
 extra_link_args = []

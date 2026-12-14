@@ -4,11 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ysp-eye"
-version = "0.2.0.1"  # ysp/eye.h v0.2.0, binding change 1 (enums as IntEnum members only, ysp/eye.pyi); tests/test_eye.py checks it against __version__
+version = "0.2.0.2"  # ysp/eye.h v0.2.0, binding change 2 (Kind, EventType, EventFlag, Tier from ysp.input; 1: enums as IntEnum members only, the stub); tests/test_eye.py checks it against __version__
 description = "Eye trackers (EyeLink, Pupil Labs Neon, Pupil Labs Core, a mouse emulation) on the ysp_rt clock: newest sample, stream, events, marks, recording, calibration"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT-0"
+# Kind, EventType, EventFlag and Tier are ysp.input's classes (docs/bindings.md, "Shared sets")
+dependencies = ["ysp-input>=0.7.0"]
 
 # The C extension is declared in setup.py as ysp.eye. `ysp` is a PEP 420
 # implicit namespace package: no __init__.py is shipped, so the other ysp-*
@@ -23,6 +25,8 @@ skip = "*-musllinux_*"
 # The EyeLink tests run on the fake libeyelink_core compiled into the
 # extension; the Pupil tests start tests/eye's mocks when the checkout is
 # there and skip otherwise (Windows, no pyzmq for the Core mock). No tracker.
+# ysp-input is this repository's, not on an index yet
+before-test = "pip install {project}/bindings/python/ysp_input"
 test-requires = ["pytest"]
 test-command = "pytest {package}/tests -q"
 
