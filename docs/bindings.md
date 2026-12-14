@@ -72,8 +72,13 @@ in MATLAB and Octave a 1 x N struct array, with the fields `t`, `t_ns`,
 `unc`, `x`, `y`, `value`, `aux`, `ticks`. `t` and `unc` are seconds; `t_ns`
 is the exact ns (an `int64` in MATLAB). `ysp.response` takes any 16-tuple
 in that order or any object with those attributes, so the other packages'
-events need no import. The constants have the C name without `YIN_`
-(`KIND_BOX`, `PRESS`, `REPEAT`, `TIER_1`).
+events need no import. The fields are plain ints. Their sets are
+`ysp.input`'s classes `Kind`, `EventType`, `EventFlag` and `Tier`
+([Shared sets](#shared-sets)), which `ysp.box`, `ysp.device`, `ysp.dpx`,
+`ysp.eye` and `ysp.rigfile` take and return; compare a field with a member
+(`e.type == ysp.input.EventType.PRESS`). `ysp.response` still has the C
+names without `YIN_` (`KIND_BOX`, `PRESS`, `TIER_1`) until its turn in
+[the rollout](#the-rollout-plan).
 
 ### Clock: ysp.rt, ysp_rt
 
@@ -97,10 +102,14 @@ Two distributions: `ysp-device` ([ysp/device.h](../include/ysp/device.h):
 boxes, trigger interfaces and boards, their events on the ysp_rt clock,
 outputs and response rules) and `ysp-rigfile`
 ([ysp/rigfile.h](../include/ysp/rigfile.h): the rig profile).
-`Profile.desc(role)` gives the keyword arguments of `ysp.device.Device`, so
-a role opens with `Device(**profile.desc(role))` and neither extension
-links the other; in MEX, `ysp_device('open', ysp_rigfile('desc', p,
-role))`. The reader threads never take the GIL: events wait in a C ring
+`Profile.desc(role)` gives the keyword arguments of the class that opens
+the role: `ysp.device.Device` for a box device, `ysp.eye.Tracker` for an
+eye tracker, `ysp.dpx.Dpx` for a VPixx device. So a role opens with
+`Device(**profile.desc(role))` (or `Tracker(...)`, `Dpx(...)`) and no
+extension links another; in MEX, `ysp_device('open', ysp_rigfile('desc', p,
+role))`, and the same with `ysp_eye` and `ysp_dpx`. The values in the
+dict are the members of the module that takes them, with no conversion
+([Shared sets](#shared-sets)). The reader threads never take the GIL: events wait in a C ring
 that `Device.poll()` and `Device.wait()` empty. Both test on simulated
 boards (`ysp.device.Sim`), so CI needs no hardware.
 [docs/device.md](device.md#bindings) lists what is bound and what is not.
@@ -134,7 +143,7 @@ the EyeLink Developers Kit, as `ysp.device.Sim` does for boxes. Calls:
 | Calibration is a poll loop that the caller drives: `cal_start`, then `cal_poll` each frame; the caller draws the target; at `CAL_RESULT`, `cal_accept` keeps and `cal_stop` discards | The header's design (docs/eye.md). A callback would need the reader to call into the interpreter. The tracker decides when a target is done; the binding only reports it |
 | The mouse emulation: `Backend.MOUSE` (MEX `'mouse'`), its knobs as one `mouse=` dict (MEX: a `mouse` struct) with the C field names, times in seconds without `_ns`; the feed is `mouse_feed(x, y, t=None, blink=False, lost=False)` (MEX: `'mouse_feed', h, x, y, t, 'blink'`) and raises on every error code | The knobs belong to one backend, so one argument keeps the other backends' keywords clean; an unknown knob is refused like an unknown keyword. The feed raises on `ERR_FULL` as `mark()` does: under the GIL no second feeder exists (no `ERR_BUSY`), and the reader drains the ring every `poll` (500 us), so a full ring means a stalled reader |
 | `mark(text, t)` stamps at `t`, also after the fact; `command`, `record_*`, `file_*` take a timeout in seconds; timeout 0 queues and returns `None` (`[]`) | The header's request slot. A queued request reports only through `stats()["last_result"]`, `record_state` and `cal_poll`, as in C |
-| An enum has one spelling: Python takes and gives the `IntEnum` or `IntFlag` member only (`Backend.EYELINK`, `State.RUNNING`; a name or a bare int raises `TypeError`); MEX takes and gives the lower-case name only (`'eyelink'`, case-insensitive; a number is `ysp_eye:arg`). The numeric columns and the event fields stay numbers. One table in `ysp_eye_bind.h` serves both (since `ysp-eye` 0.2.0.1 and MEX 2.0.0) | The bindings convention, [One way: enums](#one-way-enums). The wheel ships a type stub, and MATLAB reads `functionSignatures.json` ([Type stubs](#type-stubs)) |
+| An enum has one spelling: Python takes and gives the `IntEnum` or `IntFlag` member only (`Backend.EYELINK`, `State.RUNNING`; a name or a bare int raises `TypeError`); MEX takes and gives the lower-case name only (`'eyelink'`, case-insensitive; a number is `ysp_eye:arg`). The numeric columns and the event fields stay numbers. One table in `ysp_eye_bind.h` serves both (since `ysp-eye` 0.2.0.1 and MEX 2.0.0). `Kind`, `EventType`, `EventFlag` and `Tier` are `ysp.input`'s classes since `ysp-eye` 0.2.1.1 and MEX 2.1.0 ([Shared sets](#shared-sets)) | The bindings convention, [One way: enums](#one-way-enums). The wheel ships a type stub, and MATLAB reads `functionSignatures.json` ([Type stubs](#type-stubs)) |
 | No share table yet; the plan is below | A C consumer gains freshness, not cost; the consumer side is in `ysp-vis` |
 | The binding starts no threads. The reader never takes the GIL and never calls into MATLAB or Octave: the sink copies events into a C ring (a priority-inheritance mutex, because the reader may run SCHED_FIFO), samples go to the header's stream ring, the newest sample to its seqlock slot. Results come back by polling only | The rule of every binding here. Every wait releases the GIL. `wait()` and `wait_running()` wait in 50 ms slices, so Ctrl+C and a `close()` on another thread end them. A request (`command`, `record_*`, `file_*`) cannot be cut short, because the header's request slot has no abort: Ctrl+C acts after it, and `close()` waits for it up to its timeout |
 | Close at interpreter exit (`atexit`, registered from C), at garbage collection, and at `clear ysp_eye` and MATLAB exit (`mexAtExit`): stop the recording, close the tracker's file and the link, end the reader | `yeye_close` does this, also for an EyeLink connect still in progress (it waits for the connect, then closes its link; `test_close_during_opening`). Measured: a script that exits with a recording open leaves the fake with no recording, no open file, no link and no library thread (`test_close_at_exit`) |
@@ -239,12 +248,13 @@ calls, what is not bound, the costs and the tests. The decisions:
   (`Dpx(role, key=, device=, lib=, box_bits=, ...)`) and MEX as a struct
   (`ysp_dpx('open', struct('role', r, ...))`), as `ysp.device` and
   `ysp_device` do. An enum (program, video mode, Pixel Mode, feature,
-  model) is its constant or its name without the prefix, in any case
-  (`'QUAD4X'`, `'m16'`). Two spellings, so this changes with the rollout
-  of [One way: enums](#one-way-enums). `lib` is `None` or absent (find libdpx), a path,
-  or `'@sim'`.
+  model) is a member of its class in Python (`Seq.QUAD4X`,
+  `PixelMode.M16`) and its lower-case name in MEX (`'quad4x'`, `'m16'`),
+  since `ysp-dpx` 0.1.3.1 and MEX 2.0.0
+  ([One way: enums](#one-way-enums)). `lib` is `None` or absent (find
+  libdpx), a path, a `Sim`, or `'@sim'`.
 - **Events.** The DIN events have the shared layout (The input event,
-  above): kind `KIND_BOX` or `KIND_SYNC`, `PRESS` or `RELEASE`, flag
+  above): kind `Kind.BOX` or `Kind.SYNC`, `PRESS` or `RELEASE`, flag
   `DEVTICKS`, the DIN datum in `x` and the low 32 bits of the device
   timetag in `ticks`.
 - **Outputs, configuration, capabilities.** The outputs (`set`, `pulse`,
@@ -826,12 +836,15 @@ value has one spelling in each language:
   per element. The documentation names the enum of each such column.
   Python compares them with the members (an `IntEnum` member equals its
   int); MEX's `'constants'` keeps only the numbers these arrays need.
-- **One table per module** in its `_bind.h`, which both bindings include:
-  the class name, the kind (`IntEnum` or `IntFlag`), the members as
-  lower-case names and C values, and a flag for the sets that MEX's
-  `'constants'` gives. Python builds its classes from the table at import;
-  MEX matches and returns names from it. A name cannot differ between the
-  two languages.
+- **One table per set**, a `ysp_enum` (`bindings/share/ysp_enum.h`) that
+  both bindings include: the owning module, the class name, the kind
+  (`IntEnum` or `IntFlag`), the members as lower-case names and C values,
+  and a flag for the sets that MEX's `'constants'` gives. A module's own
+  sets are in its `_bind.h`; a set that several modules use is in
+  `bindings/share/` ([Shared sets](#shared-sets)). Python builds its
+  classes from the tables at import (`bindings/share/ysp_enum_py.h`); MEX
+  matches and returns names from them (`bindings/mex/ysp_mex_enum.h`). A
+  name cannot differ between the two languages.
 
 Why one way: two spellings double the tests and the documentation, and a
 script that mixes them reads as two APIs. The member wins in Python
@@ -841,13 +854,18 @@ MATLAB and Octave have no enum that a MEX file can check cheaply, a
 script reads better with names than with numbers, and
 `functionSignatures.json` completes names.
 
-Exceptions: none in `ysp.eye`. A value that is a count or a size
-(`TEXT_MAX`, `QUEUE`) stays an int constant. Converting at a boundary
-between modules is the caller's work: `ye.Clock[name.upper()]` turns a
-rig file's `"sdk"` into a member.
+Exceptions: none in the modules under the convention. A value that is a
+count or a size (`TEXT_MAX`, `QUEUE`, `MAX_ROLES`) stays an int constant.
+A value that crosses from one module to another needs no conversion: it
+is a member of the module that takes it ([Shared sets](#shared-sets)).
+`ysp.rigfile`'s `set_option()` takes the file's JSON value (`"sdk"`,
+`"VIEWPixx"`), because it edits the file; it is not an enum argument.
 
-`ysp.eye` (`ysp-eye` 0.2.0.1, MEX `ysp_eye` 2.0.0) is the first module
-under the convention. The other modules follow the plan below.
+`ysp.eye` (`ysp-eye` 0.2.0.1, MEX `ysp_eye` 2.0.0) was the first module
+under the convention. `ysp.box`, `ysp.device`, `ysp.dpx` and
+`ysp.rigfile` and their MEX functions followed on 2026-12-14, with
+`ysp.input` for the shared input sets. The other modules follow the plan
+below.
 
 ### The rollout plan
 
@@ -869,28 +887,76 @@ case-sensitive.
 | `ysp-color` | 6 or 7, strings, cs: `cones`, `method`, `adapt`, `plane`, `map`; `space` a checked int; `Cal.add(gun)` a checked int | `Color.space` and `Lum.cones` as strings; gamut status and flags as ints | `col_named` takes int 0 where the name slot is empty: two ways. MEX `sides` (`'one'`, `'symmetric'`) is a bool in Python: pick one |
 | `ysp-aep` | 6, strings (ci) or checked ints: `lik`, `kernel`, `link`, `model`, `acq`, `dim_kind[]` | `Snapshot.stop`, `stop_reason`, `Async.policy` as ints | `POLICY_*` is `ysp/rt.h`'s set, also in `ysp.quest`, and `ASYNC_*` in `ysp.serial` and `ysp.parallel`: one class name (`Policy`) in each |
 | `ysp-timeline` | 5, strings (ci, `-` and space read as `_`) or unchecked ints: `ease` (with the GSAP aliases), `interp`, an event's `kind`, an op's `op` | event kind, flags, base as ints; MEX gives kind as a name | An ease's 4-tuple is a Bezier curve, not an enum: it stays. The aliases are a second spelling: keep one name per curve, or document them as members with the same value (an `IntEnum` alias) |
-| `ysp-dpx` | 5, upper-case names in any case or unchecked ints: `pixel_mode`, `vid_mode`, `seq_set`, `subframes(prog)`, `seq_name`; `cap(feature)` a checked int | state, model, mode and seq as an int and a `*_name` string; `cap()` as `"yes"`/`"try"`/`"no"` | Remove the `*_name` twins. `cap()`'s answer becomes a member |
+| `ysp-dpx` | 5, upper-case names in any case or unchecked ints: `pixel_mode`, `vid_mode`, `seq_set`, `subframes(prog)`, `seq_name`; `cap(feature)` a checked int | state, model, mode and seq as an int and a `*_name` string; `cap()` as `"yes"`/`"try"`/`"no"` | Done 2026-12-14: `ysp-dpx` 0.1.3.1, MEX `ysp_dpx` 2.0.0 (docs/dpx.md, "Enums") |
 | `ysp-trials` | `order=`, `interleave=` (unchecked ints), `groups` mode and order (cs strings or unchecked ints; `groups()` strings only), `Table(types=)` (cs strings or unchecked ints), jitter `dist` (strings) | `Table.types` as strings | Has `IntEnum` classes (`Order`, `Interleave`, `Rule`, `GroupMode`, `GroupOrder`) and the flat aliases beside them: remove the aliases, check membership |
 | `ysp-audio` | 3, strings only, ci: `backend`, `sample`, `noise(dist)` | caps backend and position source, stream state as strings; WAV format, tier, flags as ints | `preroll='none'` becomes `None` or a member |
-| `ysp-rigfile` | `bind(family)` (strings or checked ints), `set_signal(units=, device=)` and `units_factor` (cs strings) | `check` and `check_name`; a role's `family` and `family_id`; signal fields as strings | Values that other modules take: the eye `clock`, the dpx `pixel_mode` (lower case here), the `family` of `ysp.box` and `ysp.device`. Open: return the names (strings, the file's spelling) and let the caller convert, or give each consumer a call that takes the role. `set_option()` takes the file's spelling and stays |
-| `ysp-box` | 2, strings (ci) or checked ints: `family`, `encode(op)` | `Decoder.family` and `family_name()` as strings, `caps()` and `Decoder.kind` as ints | The family set is shared with `ysp.device` and `ysp.rigfile` |
+| `ysp-rigfile` | `bind(family)` (strings or checked ints), `set_signal(units=, device=)` and `units_factor` (cs strings) | `check` and `check_name`; a role's `family` and `family_id`; signal fields as strings | Done 2026-12-14: `ysp-rigfile` 0.7.0.1, MEX `ysp_rigfile` 2.0.0. The values that other modules take are their members ([Shared sets](#shared-sets)); `desc()` covers eye and dpx roles. `set_option()` takes the file's spelling and stays |
+| `ysp-box` | 2, strings (ci) or checked ints: `family`, `encode(op)` | `Decoder.family` and `family_name()` as strings, `caps()` and `Decoder.kind` as ints | Done 2026-12-14: `ysp-box` 0.3.1.2, MEX `ysp_box` 2.0.0. `ysp.box` owns `Family`, `Op` and `Cap`, which `ysp.device` and `ysp.rigfile` use |
 | `ysp-rt` | 2, strings, cs: `user_dir(kind)`, `Fit(mode)` | `Fit.add` bits as an int | |
-| `ysp-device` | `family` (cs strings or checked ints; MEX ci), `Device(kind=)` (unchecked int), a rule choice's `kind` (int, 0..15) | state and `state_name`, family and `family_name`, kind | Remove the `*_name` twins |
+| `ysp-device` | `family` (cs strings or checked ints; MEX ci), `Device(kind=)` (unchecked int), a rule choice's `kind` (int, 0..15) | state and `state_name`, family and `family_name`, kind | Done 2026-12-14: `ysp-device` 0.5.2.1, MEX `ysp_device` 2.0.0 (docs/device.md, "Decisions") |
 | `ysp-pack` | `verify` (`use`, `open`, `none`; cs strings) | the `policy` getter and `Entry.kind` as strings | |
 | `ysp-dataset` | column types (cs strings: `int`, `int64`, `double` or `float`, `bool`, `string` or `str`, `time`, `const`) | none | `float` and `str` are second spellings: keep one |
 | `ysp-stair`, `ysp-quest` | stair `rule`, `step_type`; quest `pf`, `select`, `tiebreak`: unchecked ints | wrapped in the classes, except quest's `policy` | Have `IntEnum` classes and flat aliases. Check membership, remove the aliases, add the stub |
 | `ysp-serial`, `ysp-parallel` | serial `parity`, `stop_bits`, `flow`; parallel `backend`: unchecked ints (MEX serial takes names) | serial `get_lines()` and parallel `read_status()`, `read_control()` masks; policy ints | Classes for each; the masks become `IntFlag` members. `base_addr` takes an address, so `LPT1` to `LPT3` stay int constants |
 
-Families in more than one module (yin's `KIND` and `TIER` in `ysp-vis`,
-`ysp-response`, `ysp-box`, `ysp-device` and `ysp-dpx`; the policy; the
-align set of `ysp.gfx` and `ysp.video`; the color spaces of `ysp.color`
-and `ysp.gfx`; the device families) get the same class name and the same
-member names in each module. Each distribution installs alone, so each
-has its own class; a member of one module's `Kind` is refused by
-another's, and the caller converts by name (`other.Kind[k.name]`). The
-Python helpers of `ysp_eye_ext.c` (`ey_add_enum`, `ey_arg`, `ey_out`) and
-the table type move to a header in `bindings/share/` when the second
-module adopts them.
+### Shared sets
+
+This section is reference and explanation. A set that more than one
+module takes or returns has one class, in one module, its owner. The
+other modules import the owner's class and do not re-export it.
+
+| Owner (distribution) | Classes | Used by |
+|---|---|---|
+| `ysp.input` (`ysp-input` 0.7.0) | `Kind`, `EventType`, `EventFlag` (flag), `Tier` | `ysp.box`, `ysp.device`, `ysp.dpx`, `ysp.eye`, `ysp.rigfile` |
+| `ysp.box` (`ysp-box` 0.3.1.2) | `Family`, `Op`, `Cap` (flag) | `ysp.device`, `ysp.rigfile` |
+| `ysp.eye` | `Backend`, `Clock` | `ysp.rigfile` (an eye role) |
+| `ysp.dpx` | `Model`, `PixelMode` | `ysp.rigfile` (a dpx role) |
+
+So `ysp.rigfile.Profile.desc(role)` passes straight into
+`ysp.device.Device`, `ysp.eye.Tracker` or `ysp.dpx.Dpx`, and a role's
+`pixel_mode` straight into `Dpx.pixel_mode()`: `isinstance` holds,
+because it is the same class. A role's family is a `ysp.box.Family` for a
+box device and a `ysp.rigfile.Family` (`LSL`, `EYELINK`, `PUPIL_NEON`,
+`PUPIL_CORE`, `DPX`) for the others; the two classes hold no common value.
+
+- **The tables.** `bindings/share/ysp_input_enums.h` and
+  `ysp_box_enums.h` hold the shared tables; each `ysp_enum` names its
+  owner. A module's own tables stay in its `_bind.h`. MEX reads the same
+  tables, so a name is the same in every MEX function.
+- **The import.** At import, `ysp_penum_init()` builds the class when the
+  module is the table's owner, and otherwise imports the owner and takes
+  its class. It checks that the owner's class has every member of the
+  table under the same name and value: an older owner fails at the
+  import with `ImportError` ("upgrade ysp-input"), not later at a call.
+  A missing owner fails with `ImportError` that names the distribution.
+- **Dependencies.** The owner is a dependency in `pyproject.toml`
+  (`ysp-input>=0.7.0`, `ysp-box>=0.3.1.2`). `ysp.input` is a module with
+  only these classes and `__version__`, so a module that needs them does
+  not need `ysp.box` or `ysp.device`. The direction is from the sets to
+  their users: `ysp.input` imports nothing, `ysp.box` imports `ysp.input`,
+  and no owner imports a user.
+- **Optional owners.** `ysp.rigfile` reads a profile without `ysp.eye` or
+  `ysp.dpx`: it imports them at the first eye or dpx role it reads, not at
+  its own import. Without the distribution, that read raises
+  `ImportError` that names it (`ysp.rigfile needs ysp.eye (the ysp-eye
+  distribution) for ysp.eye.Clock`). Those two are not dependencies: a
+  rig with no eye tracker should not need the EyeLink binding.
+- **Not on an index yet.** `ysp-input` and `ysp-box` come from this
+  repository. CI installs them from the checkout: cibuildwheel's
+  `before-test` (the precedent of `ysp-vis`) and the `python-stubs`
+  job's install step.
+
+Why owners and not one class per module: a class per module (the first
+plan) made a member of one module's `Kind` fail another's `isinstance`
+check, so every boundary needed `other.Kind[k.name]`, a second spelling
+at each call. Why a separate `ysp.input` and not `ysp.box` as the owner
+of the input sets: `ysp.eye` and `ysp.dpx` have no use for the box
+protocols.
+
+Sets in more than one module that are not shared yet (the policy, the
+align set of `ysp.gfx` and `ysp.video`, the color spaces of `ysp.color`
+and `ysp.gfx`, `Kind` and `Tier` in `ysp-vis` and `ysp-response`) move to
+an owner when their modules adopt the convention.
 
 ## Type stubs
 
@@ -898,8 +964,11 @@ This section is reference and explanation. A Python module with a stub
 ships `ysp-stubs/<name>.pyi` in its wheel: the types of each class,
 method, argument and result, with the docstrings. mypy and pyright check
 calls with it before a script runs, and an editor completes members and
-dict keys. `ysp.eye` is the first (2026-12-14); the plan above adds the
-others.
+dict keys. `ysp.eye` was the first (2026-12-14); `ysp.input`,
+`ysp.box`, `ysp.device`, `ysp.dpx` and `ysp.rigfile` followed the same
+day; the plan above adds the others. A stub imports the owners of the
+classes it names (`import ysp.input`), so the owner's stub must be
+installed too.
 
 **The layout.** PEP 561's stub-only package: the wheel installs the
 folder `ysp-stubs/` beside `ysp/`, and mypy, pyright and stubtest read
@@ -919,7 +988,8 @@ has a value at run time. From the module it takes:
 - each enum class with its members and values (from the C table), at the
   template's `# @generated` line, and the int constants;
 - each structseq's fields, their order (checked against
-  `__match_args__`) and their docstrings;
+  `__match_args__`) and their docstrings; a `NamedTuple` keeps the fields
+  of the template;
 - every docstring of the module, its classes and their methods;
 - the public names: a name in the module and not in the template, or in
   the template and not in the module, is an error.
@@ -931,8 +1001,9 @@ version. `--check` regenerates in memory, prints a unified diff and
 exits 1 if the committed file differs.
 
 **The checks.** `python-stubs` in `.github/workflows/ci.yml`, one matrix
-entry per module (`package: [ysp_eye]`): build and install the module on
-CPython 3.12, run `gen_stubs.py --check`, then mypy's stubtest from
+entry per module (`ysp_input`, `ysp_box`, `ysp_device`, `ysp_dpx`,
+`ysp_eye`, `ysp_rigfile`): build and install the six modules on CPython
+3.12 (a stub names the classes of the modules it imports), run `gen_stubs.py --check`, then mypy's stubtest from
 outside the checkout (it imports from the working folder first). stubtest
 compares each parameter's name and kind with the function's
 `__text_signature__`, so every method of a module with a stub has a text
@@ -1000,7 +1071,7 @@ call can poll. [Conventions](conventions.md) lists the exceptions.
 | `ysp.dataset` and its MEX | every `time` column of trials.csv and of a stream, and every `_s` column of frames.csv, events.csv and clock.csv; rounded to the nearest ns, so ns -> s -> ns holds below 2^23 s. A data value may be negative (a residual, an SOA), and `NaN` is missing, not refused |
 | `ysp.rdk` | `start(seed, t)`, `update(t)`, the `t0` and step rows of `replay()` and `trajectory()`, `Field.last` (`t`, and its exact `ns` beside it), `Field(lifetime=, frame_period=)`, `ages()`; exact to the ns below 2^23 s (about 97 days) |
 | `ysp.device` | `now()`, the events' `t` and `unc` (`t_ns` exact beside `t`), `Device(pulse=, min_hold=, probe=, retry=, silent=, max_width=)` (`probe` and `silent` take `math.inf` for none), `wait_running(timeout)`, `wait(timeout)`, `pulse(code, width)`, `last_out()`, `stats()` (`last_rx` and the fit's times), `source()` (`lo`, `hi`), `Rule(width=)`, `Rule.arm(start, until)` and `window()` (`math.inf`: no end), `Rule.info()` and `fires()`, `Sim(frame=, tail=)`, `Sim.edge(t)`, `press(t, duration)`, `unplug(start, stop)`, the `writes()` and `lines()` stamps |
-| `ysp.rigfile` | a role's `pulse`, `ftdi_latency`, `latency` (`p5`, `median`, `p95`, `max`) and `bounds` (`lo`, `hi`; `lo_ns` and `hi_ns` exact), `display` (`onset_offset`, `onset_offset_ns` exact), `source()` (`lo`, `hi`), `desc()['pulse']`, a signal's `late` and `set_signal(late_s=)`; lengths in mm |
+| `ysp.rigfile` | a role's `pulse`, `ftdi_latency`, `latency` (`p5`, `median`, `p95`, `max`) and `bounds` (`lo`, `hi`; `lo_ns` and `hi_ns` exact), `display` (`onset_offset`, `onset_offset_ns` exact), `source()` (`lo`, `hi`), `desc()['pulse']`, an eye role's `max_width` (`role()['eye']` and `desc()`), a signal's `late` and `set_signal(late_s=)`; lengths in mm |
 | `ysp_device`, `ysp_rigfile` (MEX) | the same, with `Inf` for `math.inf`; an event's `t_ns` is `int64` |
 | `ysp.eye` and `ysp_eye` (MEX) | `now()`, a sample's `t` and `unc` (`t_ns` exact, `dev_ns` the device's ns), an event's `t` and `unc`, `mark(text, t)`, every timeout (`wait_running`, `wait`, `command`, `record_*`, `file_*`; `math.inf`/`Inf` for `wait_running` and `wait`), the open's `probe`, `max_width`, `retry`, `silent` (`math.inf`/`Inf`: never LOST) and `poll`, `map_time()`'s result (its argument is the device's ns), `stats()` times (`last_rx`, `latency`, `busy`, the fits' times), `source()` (`lo`, `hi`) |
 | `ysp.response` and its MEX | `arm(t)`, `set_onset(t, residual=, uncertainty=)`, `update(now)`, `key(t, ...)`, `score(events, onset, arm=, end=)`, the desc's `min_rt`, `duration` (`math.inf`/`Inf`: no deadline) and `max_hold`, a source's `lo` and `hi`, the event's `t` and `unc` (from `unc_us`), and every time of the result and the entries; the exact ns beside each absolute time and the RT (`t_ns`, `rt_ns`, `t_onset_ns`, `t_response_ns`); exact to the ns below 2^23 s |
@@ -1075,19 +1146,33 @@ v0.8.1), and `ysp-audio` is 0.7.2, the header's. The adaptive MEX
 functions and `ysp_color` have no number of their own: `'version'`
 returns the header's.
 
-`ysp-eye` is 0.2.1, the header's v0.2.1 (casts only). 0.2.0.1 (2026-12-14): the enums as `IntEnum` and `IntFlag`
+`ysp-eye` is 0.2.1.1 (2026-12-14: the header's v0.2.1, casts only, and
+binding change 1: `Kind`, `EventType`, `EventFlag` and `Tier` are
+`ysp.input`'s classes; 0.2.1 was the header's alone). 0.2.0.1 (2026-12-14): the enums as `IntEnum` and `IntFlag`
 members only, the flat constants and the `*_name` functions and fields
 removed, the stub `ysp-stubs/eye.pyi`; 0.2.0 was the header's,
 2026-12-13: `info()["serial"]`, the mouse emulation's backend, `mouse=`
-and `mouse_feed()`). `ysp_eye('version')` returns 2.0.0 (2026-12-14:
+and `mouse_feed()`). `ysp_eye('version')` returns 2.1.0 (2026-12-14: the
+input sets' names from the shared tables, which add `'user'` to `Kind` in
+`'constants'`; 2.0.0, the same day:
 enums as lower-case names only, in and out, `'strerror'` and the
 `*_name` fields removed, `'constants'` reduced to the numbers of the
 numeric arrays; the major number moved because results changed type, as
 `ysp_serial` 2.0.0 did; 1.1.0 added `info.serial`, the open fields
 `serial` and `mouse`, and `'mouse_feed'`), and its second output is the
 version of `ysp/eye.h`.
-`ysp-dpx` 0.1.3 is `ysp/dpx.h` v0.1.3 (2026-12-14: libdpx loaded with `RTLD_DEEPBIND` on glibc; 0.1.2 Pixel Mode on each device; 0.1.1 the M16 words). `ysp_dpx('version')`
-returns 1.0.1 (1.0.1: the constants `ORIENT_REAR` and `ORIENT_CEILING`, which `test_mex_dpx.m` used and the table lacked), and its second output is the version of the header.
+`ysp-dpx` is 0.1.3.1 (2026-12-14: enums as members only, the stub; 0.1.3 is `ysp/dpx.h` v0.1.3, libdpx loaded with `RTLD_DEEPBIND` on glibc; 0.1.2 Pixel Mode on each device; 0.1.1 the M16 words). `ysp_dpx('version')`
+returns 2.0.0 (2026-12-14: enums as names only, in and out; 1.0.1: the constants `ORIENT_REAR` and `ORIENT_CEILING`, which `test_mex_dpx.m` used and the table lacked), and its second output is the version of the header.
+
+The enum change of 2026-12-14 ([One way: enums](#one-way-enums),
+[Shared sets](#shared-sets)) changed no header, so each Python
+distribution got the next fourth number and each MEX function whose
+results changed type the next major number: `ysp-input` 0.7.0 (new; the
+version of `ysp/input.h`, whose sets it holds), `ysp-box` 0.3.1.2,
+`ysp-device` 0.5.2.1, `ysp-dpx` 0.1.3.1, `ysp-rigfile` 0.7.0.1 and
+`ysp-eye` 0.2.1.1; MEX `ysp_box` 2.0.0, `ysp_device` 2.0.0, `ysp_dpx`
+2.0.0, `ysp_rigfile` 2.0.0 and `ysp_eye` 2.1.0 (its names were already
+names; `Kind` in `'constants'` gained `USER`).
 
 `ysp-vis` is 0.21.0.1 (2026-12-13: `ysp/gfx.h` 0.23.1, M16 (`mono_pp`) on an
 R32F scene, so `read_scene` gives green and blue 0 there; 0.21.0:

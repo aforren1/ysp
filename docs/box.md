@@ -218,18 +218,32 @@ The analysis side decodes a raw capture without the device layer
 
 - **Python**: `ysp-box` (`bindings/python/ysp_box`, the module
   `ysp.box`), a C extension on the Limited API (one abi3 wheel for
-  CPython 3.10 and later), no run-time dependencies.
+  CPython 3.10 and later). Since 0.3.1.2 (2026-12-14) it needs
+  `ysp-input`, the owner of `Kind`, `EventType`, `EventFlag` and `Tier`
+  (docs/bindings.md, "Shared sets").
   `Decoder(family, kind, device).decode(data, t)` and the one-shot
   `decode(family, data, t)` return `Decoded(events, pairs, outputs, text,
   garbage)`. An event is the structseq `Event` with the fields of
   `yin_event` in the order that `ysp.device` and `ysp.response` also use:
   `t` (s), `t_ns`, `device`, `control`, `code`, `mods`, `kind`, `type`,
   `flags`, `stamp`, `unc` (s), `x`, `y`, `value`, `aux`, `ticks`.
+  The fields are plain ints.
 - **MATLAB and Octave**: the MEX function `ysp_box`
   (`bindings/mex/ysp_box.c`). `'decode'` on a handle or on a family name
   returns the events as a 1 x N struct array with the same field names,
   the pairs as `uint64` and double columns, and the identity lines, the
   output reports and the garbage count.
+
+Enums (since `ysp-box` 0.3.1.2 and MEX `ysp_box` 2.0.0, 2026-12-14;
+docs/bindings.md, "One way: enums"): Python takes and gives members only,
+`Family`, `Op` and `Cap` (flag) of `ysp.box` and `Kind` of `ysp.input`; a
+string, a bare int or a member of another class raises `TypeError`.
+`ysp.box` owns `Family`, `Op` and `Cap`: `ysp.device` and `ysp.rigfile`
+import them. MEX takes and gives the lower-case names (`'xid'`, `'set'`,
+`'box'`); a number is `ysp_box:arg`. `family_name()`, the flat constants
+and the `'family'` struct's `value` field are gone; `'family'` gives
+`caps` as a cellstr. One set of tables, `bindings/share/ysp_box_enums.h`
+and `ysp_input_enums.h`, serves both.
 
 What each binding does with the header:
 
@@ -258,6 +272,7 @@ Tests (2026-10-25, Windows 11, i7-1360P):
 |---|---|---|
 | `bindings/python/ysp_box/tests/test_box.py`: each family's frames to fields; a stream of 2,000 frames whole, byte by byte and in random chunks; 200,000 random bytes per family in random chunks (the line protocol's from random lines of random fields); encoder bytes; 49 refused calls and 25,000 calls with random arguments | CPython 3.14 and 3.9 with MSVC 19.44; CPython 3.10 with gcc 11.4 on WSL2 (`-Wall -Wextra -Wshadow -Werror` clean) | 87 pass, 1 expected failure (fixed in v0.3.1, below) |
 | `bindings/mex/test_mex_box.m`: the same groups, 600-frame streams, 1,000 read times | MATLAB R2023a (MSVC 19.44), Octave 10.1 (MinGW-w64) | 69 checks pass |
+| `ysp-box` 0.3.1.2 and MEX 2.0.0 (2026-12-14): the same, plus members and names only, refusals of strings, bare ints and other classes, the stub (`gen_stubs.py --check`, stubtest), the `functionSignatures.json` entry | Debian 12, gcc 12.2, CPython 3.12.14, Octave 7.3.0 | 112 pass; stub current, stubtest clean; 91 checks pass |
 
 Cost of `ysp.box` (CPython 3.14, Windows 11, i7-1360P on AC power, the
 shared timing guard, best of 5): a 1-hour line-board capture (517 kB:
