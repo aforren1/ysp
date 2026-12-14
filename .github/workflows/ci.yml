@@ -291,6 +291,48 @@ jobs:
           gcc -std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all $F -DYSCR_NO_SDL -DYVID_NO_PL_MPEG -DYSP_FUZZ_SELF -o video_mp4_self tests/fuzz/video_mp4_fuzz.c $L
           ./video_mp4_self 50000
 
+  # --------------------------------------------------------------------- #
+  # ysp/eye.h's webcam backend on ONNX Runtime: the runtime, the models   #
+  # and the test clips from tools/vendor_eye_cam.py (every download       #
+  # SHA-256 checked), MediaPipe's and Python ONNX Runtime's references    #
+  # from tests/eye/cam_reference.py, then the ABI check, the strip        #
+  # against crop.ts under Node, the pipeline and the public-API run. A    #
+  # skip fails the job: here every input is there.                        #
+  # --------------------------------------------------------------------- #
+  eye-webcam:
+    name: ysp/eye.h webcam on ONNX Runtime
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install FFmpeg (the test clips)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: Download cache
+        uses: actions/cache@v6
+        with:
+          path: ~/ysp-eye-cam-downloads
+          key: eye-cam-${{ hashFiles('tools/vendor_eye_cam.py', 'tools/eye_cam_convert.py') }}
+      - name: ONNX Runtime, the models and the test data (fetched, verified)
+        run: python3 tools/vendor_eye_cam.py --write --test-data --cache ~/ysp-eye-cam-downloads
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"   # the strip check runs crop.ts with Node's type stripping (22.6 or later)
+      - name: The references (MediaPipe 0.10.21, onnxruntime 1.32.0)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/ref"
+          "$RUNNER_TEMP/ref/bin/pip" install --quiet mediapipe==0.10.21 onnxruntime==1.32.0 numpy
+          "$RUNNER_TEMP/ref/bin/python" -I tests/eye/cam_reference.py
+      - name: Configure, build, test
+        run: |
+          set -euo pipefail
+          node --version
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DYSP_BUILD_EXAMPLES=OFF
+          cmake --build build -j4 --target test_eye_cam compile_onnxruntime_abi eye_cam_fuzz
+          ctest --test-dir build -R "eye_cam|onnxruntime_abi" --output-on-failure | tee ctest.log
+          if grep -q "Skipped\|Not Run" ctest.log; then echo "::error::a webcam test skipped"; exit 1; fi
+
   linux-extra:
     name: Linux ${{ matrix.name }}
     runs-on: ubuntu-latest

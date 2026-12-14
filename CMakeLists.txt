@@ -753,9 +753,8 @@ if(TARGET test_eye)
     add_test(NAME eye_cam_fuzz_seeds COMMAND eye_cam_fuzz 0)
     # ONNX Runtime and the models from tools/vendor_eye_cam.py --write: the
     # embedding and the face pipeline against Python's and MediaPipe's
-    # outputs (tests/eye/cam_reference.py writes them; without them the
-    # comparison is skipped and the pipeline still runs). Skips without the
-    # runtime or the models.
+    # outputs (tests/eye/cam_reference.py writes them). Skips (77) without
+    # the runtime, the models, the test data or the references.
     if(WIN32)
         set(_ort_plat win_x64)
         set(_ort_lib onnxruntime.dll)
