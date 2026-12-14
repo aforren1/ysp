@@ -11,12 +11,12 @@
  *
  *     import ysp.parallel as pp
  *     for info in pp.list_ports():
- *         print(info)                    # {'name':..., 'backend':..., 'base_addr':...}
+ *         print(info)                    # {'name':..., 'backend': Backend.PPDEV, 'base_addr':...}
  *     with pp.Port() as port:            # defaults per platform
  *         port.write_data(0x55)
  *         port.pulse(0x55, width=0.002)  # blocking, 2 ms
  *         port.pulse_async(0x55, 0.002)  # returns immediately
- *         print(hex(port.read_status()))
+ *         print(port.read_status())      # a pp.Status
  *
  * UNITS: every time is float seconds, as in every ysp binding; the C API
  * takes int64 ns, and the conversion happens here, once, at the boundary.
@@ -38,6 +38,9 @@
 #include <Python.h>
 #define YSP_PARALLEL_IMPLEMENTATION
 #include "ysp/parallel.h"
+#include "ysp_enum_py.h"
+#include "ysp_rt_enums.h"
+#include "ysp_parallel_bind.h"
 
 #include <math.h>
 
@@ -46,7 +49,7 @@
  * a change gets a new version without naming a header that does not exist.
  * When the header's version moves, drop the suffix here and in
  * pyproject.toml; tests/test_parallel.py checks that the two agree. */
-#define PP_VERSION YPAR_VERSION_STRING ".1"   /* .1: the CPython 3.10 floor (2026-10-27) */
+#define PP_VERSION YPAR_VERSION_STRING ".2"   /* .2: enums as members only, Policy from ysp.rt (2026-12-14); .1: the CPython 3.10 floor */
 
 /* An OS mutex, not PyThread_type_lock: the PyThread_* functions are listed
  * in the stable ABI, but python3.dll did not export them before CPython 3.10
@@ -68,6 +71,19 @@ typedef struct {
 } PortObject;
 
 static PyObject* PpError; /* module-level exception type */
+
+/* The enum classes (ysp_parallel_bind.h), and ysp.rt's Policy for the async
+ * worker (bindings/share/ysp_rt_enums.h; docs/bindings.md, "Shared sets"). */
+static ysp_penum pp_enum[YPB_N_SETS];
+static ysp_penum pp_policy;
+#define PP_E(i) (&pp_enum[i])
+
+/* A register read as the member of its named bits: the unnamed bits
+ * (reserved, or the IRQ enable) are dropped, so the result is always a
+ * member and never a bare int. */
+static PyObject* pp_reg_out(int set, int v) {
+    return ysp_penum_out(PP_E(set), v & ypb_mask(ypb_sets[set]));
+}
 
 #define AS_PORT(self) (&((PortObject*)(self))->port)
 
@@ -138,15 +154,17 @@ static int Port_init(PyObject* self, PyObject* args, PyObject* kwds) {
     static const char* rt_names[3] = { "rt_runtime", "rt_deadline", "rt_period" };
     const char* device = NULL;
     int backend = YPAR_BACKEND_DEFAULT;
+    PyObject* backend_obj = NULL;
     unsigned int base_addr = 0;
     int exclusive = 0;
     PyObject* rt_obj[3] = { NULL, NULL, NULL };
     int64_t rt_ns[3] = { 0, 0, 0 };
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|ziIpOOO", kw,
-                                     &device, &backend, &base_addr, &exclusive,
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|zOIpOOO", kw,
+                                     &device, &backend_obj, &base_addr, &exclusive,
                                      &rt_obj[0], &rt_obj[1], &rt_obj[2]))
         return -1;
+    if (ysp_penum_arg_opt(PP_E(YPB_BACKEND), backend_obj, "backend", &backend) < 0) return -1;
     if (base_addr > 0xFFFFu) {
         PyErr_SetString(PyExc_ValueError, "base_addr must fit in 16 bits");
         return -1;
@@ -300,12 +318,12 @@ static PyObject* Port_read_status(PyObject* self, PyObject* Py_UNUSED(ignored)) 
     if (!ok) pp_raise(AS_PORT(self));
     pp_unlock(self);
     if (!ok) return NULL;
-    return PyLong_FromUnsignedLong((unsigned long)v);
+    return pp_reg_out(YPB_STATUS, v);
 }
 
 static PyObject* Port_get_status_bit(PyObject* self, PyObject* arg) {
-    unsigned long mask = PyLong_AsUnsignedLong(arg);
-    if (mask == (unsigned long)-1 && PyErr_Occurred()) return NULL;
+    int mask;
+    if (ysp_penum_arg(PP_E(YPB_STATUS), arg, "mask", &mask) < 0) return NULL;
     pp_lock(self);
     int set = ypar_get_status_bit(AS_PORT(self), (uint8_t)mask);
     bool ok = set >= 0;
@@ -322,13 +340,12 @@ static PyObject* Port_read_control(PyObject* self, PyObject* Py_UNUSED(ignored))
     if (!ok) pp_raise(AS_PORT(self));
     pp_unlock(self);
     if (!ok) return NULL;
-    return PyLong_FromUnsignedLong((unsigned long)v);
+    return pp_reg_out(YPB_CONTROL, v);
 }
 
 static PyObject* Port_write_control(PyObject* self, PyObject* arg) {
-    unsigned long v = PyLong_AsUnsignedLong(arg);
-    if (v == (unsigned long)-1 && PyErr_Occurred()) return NULL;
-    if (v > 0xFF) { PyErr_SetString(PyExc_ValueError, "value must be 0..255"); return NULL; }
+    int v;
+    if (ysp_penum_arg(PP_E(YPB_CONTROL), arg, "value", &v) < 0) return NULL;
     pp_lock(self);
     bool ok = ypar_write_control(AS_PORT(self), (uint8_t)v) >= 0;
     if (!ok) pp_raise(AS_PORT(self));
@@ -339,9 +356,10 @@ static PyObject* Port_write_control(PyObject* self, PyObject* arg) {
 
 static PyObject* Port_set_control_bit(PyObject* self, PyObject* args, PyObject* kwds) {
     static char* kw[] = { "mask", "on", NULL };
-    unsigned int mask;
-    int on;
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "Ip", kw, &mask, &on)) return NULL;
+    PyObject* mask_obj;
+    int mask, on;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "Op", kw, &mask_obj, &on)) return NULL;
+    if (ysp_penum_arg(PP_E(YPB_CONTROL), mask_obj, "mask", &mask) < 0) return NULL;
     pp_lock(self);
     bool ok = ypar_set_control_bit(AS_PORT(self), (uint8_t)mask, on ? true : false) >= 0;
     if (!ok) pp_raise(AS_PORT(self));
@@ -386,7 +404,7 @@ static PyObject* Port_get_base_addr(PyObject* self, void* Py_UNUSED(closure)) {
 }
 
 static PyObject* Port_get_backend(PyObject* self, void* Py_UNUSED(closure)) {
-    return PyLong_FromLong((long)AS_PORT(self)->backend);
+    return ysp_penum_out(PP_E(YPB_BACKEND), (long)AS_PORT(self)->backend);
 }
 
 static PyObject* Port_get_sched(PyObject* self, void* Py_UNUSED(closure)) {
@@ -398,15 +416,15 @@ static PyObject* Port_get_sched(PyObject* self, void* Py_UNUSED(closure)) {
 }
 
 static PyObject* Port_get_async_policy(PyObject* self, void* Py_UNUSED(closure)) {
-    return PyLong_FromLong((long)AS_PORT(self)->async_policy);
+    return ysp_penum_out(&pp_policy, (long)AS_PORT(self)->async_policy);
 }
 
 static PyGetSetDef Port_getset[] = {
     { "is_open",   Port_get_is_open,   NULL, "True while the port is open.", NULL },
     { "base_addr", Port_get_base_addr, NULL, "Resolved I/O base address.",   NULL },
-    { "backend",   Port_get_backend,   NULL, "Active backend (BACKEND_*).",  NULL },
+    { "backend",   Port_get_backend,   NULL, "Active backend, a Backend (never DEFAULT once open).", NULL },
     { "async_policy", Port_get_async_policy, NULL,
-      "Scheduling policy the async-pulse worker obtained (ASYNC_*). Log it "
+      "Scheduling policy the async-pulse worker obtained, a ysp.rt.Policy. Log it "
       "with timing data: DEADLINE is refused without CAP_SYS_NICE or under "
       "CPU pinning, and the library falls back silently.", NULL },
     { "sched",     Port_get_sched,     NULL,
@@ -417,38 +435,41 @@ static PyGetSetDef Port_getset[] = {
 
 static PyMethodDef Port_methods[] = {
     { "write_data",     Port_write_data,     METH_O,
-      "write_data(value): drive the 8 data bits (0..255)." },
+      "write_data($self, value, /)\n--\n\nDrive the 8 data bits: value is a byte, 0..255." },
     { "read_data",      Port_read_data,      METH_NOARGS,
-      "read_data() -> int: read the data register." },
-    { "set_data_dir",   (PyCFunction)Port_set_data_dir,   METH_VARARGS | METH_KEYWORDS,
-      "set_data_dir(input): set data-line direction on a bidirectional port." },
-    { "pulse",          (PyCFunction)Port_pulse,          METH_VARARGS | METH_KEYWORDS,
-      "pulse(value, width): write value, block width seconds, then write 0. "
+      "read_data($self, /)\n--\n\nRead the data register, an int 0..255." },
+    { "set_data_dir",   (PyCFunction)(void (*)(void))Port_set_data_dir,   METH_VARARGS | METH_KEYWORDS,
+      "set_data_dir($self, /, input)\n--\n\nSet data-line direction on a bidirectional port (input=True: read)." },
+    { "pulse",          (PyCFunction)(void (*)(void))Port_pulse,          METH_VARARGS | METH_KEYWORDS,
+      "pulse($self, /, value, width)\n--\n\nWrite value, block width seconds, then write 0. "
       "Releases the GIL." },
-    { "pulse_async",    (PyCFunction)Port_pulse_async,    METH_VARARGS | METH_KEYWORDS,
-      "pulse_async(value, width): write value now, return immediately; a "
+    { "pulse_async",    (PyCFunction)(void (*)(void))Port_pulse_async,    METH_VARARGS | METH_KEYWORDS,
+      "pulse_async($self, /, value, width)\n--\n\nWrite value now, return immediately; a "
       "worker thread writes 0 after width seconds." },
     { "read_status",    Port_read_status,    METH_NOARGS,
-      "read_status() -> int: read the status register (STATUS_* bits)." },
+      "read_status($self, /)\n--\n\nRead the status register: its named bits that are set, a Status." },
     { "get_status_bit", Port_get_status_bit, METH_O,
-      "get_status_bit(mask) -> bool: test one status bit." },
+      "get_status_bit($self, mask, /)\n--\n\nWhether a status line of mask (a Status, one line as a rule) is set." },
     { "read_control",   Port_read_control,   METH_NOARGS,
-      "read_control() -> int: read the control register (CONTROL_* bits)." },
+      "read_control($self, /)\n--\n\nRead the control register: its named bits that are set, a Control." },
     { "write_control",  Port_write_control,  METH_O,
-      "write_control(value): write the control register." },
-    { "set_control_bit",(PyCFunction)Port_set_control_bit,METH_VARARGS | METH_KEYWORDS,
-      "set_control_bit(mask, on): set/clear one control bit." },
+      "write_control($self, value, /)\n--\n\nWrite the control register: value is a Control (Control(0): "
+      "every bit 0)." },
+    { "set_control_bit",(PyCFunction)(void (*)(void))Port_set_control_bit,METH_VARARGS | METH_KEYWORDS,
+      "set_control_bit($self, /, mask, on)\n--\n\nSet (on=True) or clear the control bits of mask, a Control." },
     { "close",          Port_close,          METH_NOARGS,
-      "close(): release the port (idempotent)." },
-    { "__enter__",      Port_enter,          METH_NOARGS, NULL },
-    { "__exit__",       Port_exit,           METH_VARARGS, NULL },
+      "close($self, /)\n--\n\nRelease the port (idempotent)." },
+    { "__enter__",      Port_enter,          METH_NOARGS, "__enter__($self, /)\n--\n\nThe Port itself." },
+    { "__exit__",       Port_exit,           METH_VARARGS,
+      "__exit__($self, /, *args)\n--\n\nclose(); returns False." },
     { NULL }
 };
 
 static PyType_Slot Port_slots[] = {
-    { Py_tp_doc,     (void*)"Parallel port handle. Port(device=None, "
-                            "backend=BACKEND_DEFAULT, base_addr=0, exclusive=False, "
-                            "rt_runtime=0, rt_deadline=0, rt_period=0). The rt_* "
+    { Py_tp_doc,     (void*)"Port(device=None, backend=Backend.DEFAULT, base_addr=0, exclusive=False, "
+                            "rt_runtime=0, rt_deadline=0, rt_period=0)\n--\n\n"
+                            "Parallel port handle. backend: a Backend; base_addr: the I/O base for DIRECT "
+                            "and INPOUT (0: LPT1). The rt_* "
                             "times are seconds; 0 means the library default." },
     { Py_tp_new,     (void*)PyType_GenericNew },
     { Py_tp_init,    (void*)Port_init },
@@ -485,7 +506,7 @@ static PyObject* mod_list_ports(PyObject* Py_UNUSED(self), PyObject* Py_UNUSED(a
     for (int i = 0; i < n; i++) {
         PyObject* d = PyDict_New();
         PyObject* name = PyUnicode_FromString(v[i].name);
-        PyObject* be = PyLong_FromLong((long)v[i].backend);
+        PyObject* be = ysp_penum_out(PP_E(YPB_BACKEND), (long)v[i].backend);
         PyObject* base = PyLong_FromUnsignedLong(v[i].base_addr);
         int ok = d && name && be && base &&
                  PyDict_SetItemString(d, "name", name) == 0 &&
@@ -513,14 +534,14 @@ static PyObject* mod_now(PyObject* Py_UNUSED(self), PyObject* Py_UNUSED(args)) {
 
 static PyMethodDef module_methods[] = {
     { "now", mod_now, METH_NOARGS,
-      "now() -> float: monotonic seconds from the clock the library uses for "
+      "now($module, /)\n--\n\nMonotonic seconds from the clock the library uses for "
       "its own deadlines (yrt_now_ns: CLOCK_MONOTONIC / "
       "QueryPerformanceCounter). Bracket a write with it: the physical onset "
       "lies after the first reading, and the difference bounds the syscall "
       "cost." },
     { "list_ports", mod_list_ports, METH_NOARGS,
-      "list_ports() -> list[dict]: enumerate available parallel ports without "
-      "opening them. Each dict has 'name', 'backend', 'base_addr'." },
+      "list_ports($module, /)\n--\n\nEnumerate available parallel ports without "
+      "opening them, as a list of dicts: 'name', 'backend' (a Backend), 'base_addr'." },
     { NULL }
 };
 
@@ -558,26 +579,23 @@ PyMODINIT_FUNC PyInit_parallel(void) {
         Py_DECREF(PpError); Py_DECREF(PpError); Py_DECREF(m); return NULL;
     }
 
-    /* backends */
-    PyModule_AddIntConstant(m, "BACKEND_DEFAULT", YPAR_BACKEND_DEFAULT);
-    PyModule_AddIntConstant(m, "BACKEND_PPDEV",   YPAR_BACKEND_PPDEV);
-    PyModule_AddIntConstant(m, "BACKEND_DIRECT",  YPAR_BACKEND_DIRECT);
-    PyModule_AddIntConstant(m, "BACKEND_INPOUT",  YPAR_BACKEND_INPOUT);
+    /* The enum classes; Policy is ysp.rt's (an older ysp-rt without it fails
+     * here, at the import). The flat BACKEND_*, STATUS_*, CONTROL_* and
+     * ASYNC_* constants are gone (docs/bindings.md, "One way: enums"). LPT1
+     * to LPT3 stay ints: base_addr takes any address. */
+    {
+        PyObject* enum_mod = PyImport_ImportModule("enum");
+        int bad = !enum_mod;
+        for (int i = 0; !bad && i < YPB_N_SETS; i++)
+            bad = ysp_penum_init(&pp_enum[i], ypb_sets[i], m, "ysp.parallel", enum_mod) < 0;
+        if (!bad) bad = ysp_penum_init(&pp_policy, &ysp_rt_policy, m, "ysp.parallel", enum_mod) < 0;
+        Py_XDECREF(enum_mod);
+        if (bad) { Py_DECREF(m); return NULL; }
+    }
     /* default base addresses */
     PyModule_AddIntConstant(m, "LPT1", YPAR_LPT1);
     PyModule_AddIntConstant(m, "LPT2", YPAR_LPT2);
     PyModule_AddIntConstant(m, "LPT3", YPAR_LPT3);
-    /* async-worker policy actually obtained (Port.async_policy). The values
-     * are ysp/rt.h's yrt_policy, which ysp.serial reports too, so one
-     * constant means the same thing in both modules. TIME_CONSTRAINT is the
-     * macOS rung; ysp/parallel.h never returns it, but the value is part of
-     * the shared enum. */
-    PyModule_AddIntConstant(m, "ASYNC_NONE",            YRT_POLICY_NONE);
-    PyModule_AddIntConstant(m, "ASYNC_DEADLINE",        YRT_POLICY_DEADLINE);
-    PyModule_AddIntConstant(m, "ASYNC_TIME_CONSTRAINT", YRT_POLICY_TIME_CONSTRAINT);
-    PyModule_AddIntConstant(m, "ASYNC_FIFO",            YRT_POLICY_FIFO);
-    PyModule_AddIntConstant(m, "ASYNC_TIME_CRITICAL",   YRT_POLICY_TIME_CRITICAL);
-    PyModule_AddIntConstant(m, "ASYNC_NORMAL",          YRT_POLICY_NORMAL);
     if (PyModule_AddStringConstant(m, "__version__", PP_VERSION) < 0) {
         Py_DECREF(m);
         return NULL;
@@ -589,18 +607,6 @@ PyMODINIT_FUNC PyInit_parallel(void) {
         Py_DECREF(m);
         return NULL;
     }
-    /* status bits */
-    PyModule_AddIntConstant(m, "STATUS_BUSY",   YPAR_STATUS_BUSY);
-    PyModule_AddIntConstant(m, "STATUS_ACK",    YPAR_STATUS_ACK);
-    PyModule_AddIntConstant(m, "STATUS_PAPER",  YPAR_STATUS_PAPER);
-    PyModule_AddIntConstant(m, "STATUS_SELECT", YPAR_STATUS_SELECT);
-    PyModule_AddIntConstant(m, "STATUS_ERROR",  YPAR_STATUS_ERROR);
-    /* control bits */
-    PyModule_AddIntConstant(m, "CONTROL_STROBE",   YPAR_CONTROL_STROBE);
-    PyModule_AddIntConstant(m, "CONTROL_AUTOFEED", YPAR_CONTROL_AUTOFEED);
-    PyModule_AddIntConstant(m, "CONTROL_INIT",     YPAR_CONTROL_INIT);
-    PyModule_AddIntConstant(m, "CONTROL_SELECT",   YPAR_CONTROL_SELECT);
-    PyModule_AddIntConstant(m, "CONTROL_DIR",      YPAR_CONTROL_DIR);
 
     return m;
 }

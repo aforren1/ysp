@@ -10,7 +10,8 @@ REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 # ysp/color.h is not a transport header and includes nothing from the
 # collection, so it is the only header staged. The enum tables
 # (bindings/share/: ysp_enum.h, ysp_enum_py.h, ysp_color_enums.h) follow the
-# same rule, staged in include/share/.
+# same rule, staged in include/share/; ysp_color_bind.h (this module's own
+# tables, which the MEX file reads too) sits next to this file.
 if os.path.exists(os.path.join(REPO_ROOT, "include", "ysp", "color.h")):
     INCLUDE_DIRS = [os.path.join(REPO_ROOT, "include"), os.path.join(REPO_ROOT, "bindings", "share")]
 else:

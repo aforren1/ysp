@@ -18,9 +18,10 @@ def main():
 
     # Defaults: ppdev /dev/parport0 on Linux, inpout @ LPT1 on Windows.
     # For raw x86 port I/O instead (root):
-    #     ypar.Port(backend=ypar.BACKEND_DIRECT, base_addr=ypar.LPT1)
+    #     ypar.Port(backend=ypar.Backend.DIRECT, base_addr=ypar.LPT1)
     with ypar.Port() as port:
-        print(f"port open (backend {port.backend}, base 0x{port.base_addr:X})")
+        print(f"port open (backend {port.backend.name}, base 0x{port.base_addr:X}, "
+              f"async policy {port.async_policy.name})")
 
         port.pulse(code, width=0.002)          # blocking 2 ms trigger (seconds)
         print(f"sent trigger 0x{code:02X} (2 ms blocking pulse)")
@@ -28,15 +29,8 @@ def main():
         port.pulse_async(code, width=0.002)    # non-blocking; worker drops it
         print(f"queued async trigger 0x{code:02X}")
 
-        status = port.read_status()
-        print(
-            f"status = 0x{status:02X}  "
-            f"busy={bool(status & ypar.STATUS_BUSY)} "
-            f"ack={bool(status & ypar.STATUS_ACK)} "
-            f"paper={bool(status & ypar.STATUS_PAPER)} "
-            f"select={bool(status & ypar.STATUS_SELECT)} "
-            f"error={bool(status & ypar.STATUS_ERROR)}"
-        )
+        status = port.read_status()            # a ypar.Status: the named bits that are set
+        print(f"status = 0x{status:02X}  " + " ".join(f"{b.name.lower()}={bool(status & b)}" for b in ypar.Status))
 
 
 if __name__ == "__main__":

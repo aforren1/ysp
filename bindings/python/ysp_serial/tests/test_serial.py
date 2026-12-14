@@ -229,3 +229,79 @@ def test_async_wait_refuses_bad_timeouts(timeout, exc):
 def test_async_read_refuses_a_negative_max():
     with pytest.raises(ValueError):
         unopened().async_read(max=-1)
+
+
+# --- one way: enums (docs/bindings.md, "One way: enums") -----------------------
+
+NO_PORT = "/dev/ysp-nothing" if os.name != "nt" else "COM250"
+
+
+def test_classes():
+    import enum
+    want = {
+        yser.Parity: [("NONE", 0), ("ODD", 1), ("EVEN", 2), ("MARK", 3), ("SPACE", 4)],
+        yser.Flow: [("NONE", 0), ("RTSCTS", 1), ("XONXOFF", 2)],
+        yser.Line: [("CTS", 1), ("DSR", 2), ("RI", 4), ("DCD", 8)],
+    }
+    for c, members in want.items():
+        assert c.__module__ == "ysp.serial" and c.__doc__
+        assert issubclass(c, enum.IntFlag if c is yser.Line else enum.IntEnum)
+        assert [(m.name, int(m)) for m in c] == members
+
+
+def test_policy_is_ysp_rt_policy():
+    import ysp.rt
+    # the owner's class, not a copy, and not re-exported here
+    assert not hasattr(yser, "Policy")
+    assert isinstance(unopened().async_policy, ysp.rt.Policy)
+    assert unopened().async_policy is ysp.rt.Policy.NONE
+
+
+@pytest.mark.parametrize("bad", ["even", "EVEN", 2, True, None, 2.0])
+def test_parity_takes_members_only(bad):
+    # a name, a bare int, a bool, None: TypeError naming the class, before the
+    # device is touched
+    with pytest.raises(TypeError, match=r"parity: expected ysp\.serial\.Parity"):
+        yser.Port(NO_PORT, parity=bad)
+
+
+def test_enum_arguments_refuse_another_class():
+    with pytest.raises(TypeError, match=r"parity: expected ysp\.serial\.Parity, got Flow"):
+        yser.Port(NO_PORT, parity=yser.Flow.NONE)
+    with pytest.raises(TypeError, match=r"flow: expected ysp\.serial\.Flow, got Parity"):
+        yser.Port(NO_PORT, flow=yser.Parity.NONE)
+    for bad in ("rtscts", 1, False):
+        with pytest.raises(TypeError, match=r"flow: expected ysp\.serial\.Flow"):
+            yser.Port(NO_PORT, flow=bad)
+
+
+def test_stop_bits_is_a_count():
+    # 1 or 2, an int as data_bits is; not a bool, not 0 (the old STOP_BITS_1)
+    for good in (1, 2):
+        with pytest.raises(yser.Error):
+            yser.Port(NO_PORT, stop_bits=good)
+    for bad, exc in ((0, ValueError), (3, ValueError), (1.5, TypeError), ("2", TypeError), (True, TypeError),
+                     (None, TypeError)):
+        with pytest.raises(exc, match="stop_bits"):
+            yser.Port(NO_PORT, stop_bits=bad)
+
+
+def test_members_reach_the_open():
+    with pytest.raises(yser.Error):
+        yser.Port(NO_PORT, parity=yser.Parity.EVEN, flow=yser.Flow.RTSCTS, stop_bits=2)
+
+
+def test_results_of_an_unopened_port_are_members():
+    p = unopened()
+    assert p.parity is yser.Parity.NONE
+    assert p.flow is yser.Flow.NONE
+    assert p.stop_bits == 1 and type(p.stop_bits) is int
+    with pytest.raises(yser.Closed):
+        p.get_lines()
+
+
+def test_no_flat_constants():
+    public = sorted(n for n in vars(yser) if not n.startswith("_"))
+    assert public == ["Closed", "DEFAULT_BAUD", "DEFAULT_MIN_HOLD", "DEFAULT_RT_DEADLINE", "DEFAULT_RT_PERIOD",
+                      "DEFAULT_RT_RUNTIME", "DEFAULT_WRITE_TIMEOUT", "Disconnected", "Error", "Flow", "Interrupted",
+                      "Line", "Parity", "Port", "TIMEOUT_INFINITE", "find_ports", "list_ports", "now"]

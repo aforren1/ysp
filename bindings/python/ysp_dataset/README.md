@@ -15,6 +15,9 @@ a [PEP 420](https://peps.python.org/pep-0420/) implicit namespace package
 (no `__init__.py`), so `ysp-dataset` installs alone or next to the other
 `ysp-*` distributions.
 
+The wheel carries the type stub `ysp-stubs/dataset.pyi` (docs/bindings.md,
+"Type stubs"), so mypy, pyright and editors check and complete the calls.
+
 The header's manual (THE FOLDER, SESSION.JSON, THE TABLES, THE ZIP) and
 [docs/dataset.md](../../../docs/dataset.md) are the reference for the
 files. This page tells you how to write them from Python.
@@ -45,12 +48,13 @@ uv build --sdist
 ```python
 import ysp.dataset as yds
 
-cols = [("participant", "const", "P07"),     # the same text on every row
-        ("trial_index", "int"),
-        ("contrast", "double"),
-        ("response", "string"),
-        ("correct", "bool"),
-        ("rt_s", "time")]                     # seconds; the name ends in _s
+T = yds.ColType
+cols = [("participant", T.CONST, "P07"),     # the same text on every row
+        ("trial_index", T.INT),
+        ("contrast", T.DOUBLE),
+        ("response", T.STRING),
+        ("correct", T.BOOL),
+        ("rt_s", T.TIME)]                     # seconds; the name ends in _s
 ds = yds.Dataset("data/P07_20261021T140312Z", cols,
                  session={"experiment": "gabor-2afc", "seed": 20261021,
                           "fields": {"participant": "P07", "age": 31}})
@@ -121,8 +125,8 @@ import ysp.trials as ytr
 
 t = ytr.Trials(n_conditions=4, reps=10, order=ytr.Order.FULL_RANDOM, rng=1, seed=7,
                vars=[ytr.var_choice("side", ["left", "right"])])
-cols = [("index", "int"), ("block", "int"), ("condition", "int"), ("outcome", "int"),
-        ("side", "string"), ("trial_seed", "string"), ("rt_s", "time")]
+cols = [("index", T.INT), ("block", T.INT), ("condition", T.INT), ("outcome", T.INT),
+        ("side", T.STRING), ("trial_seed", T.STRING), ("rt_s", T.TIME)]
 ds = yds.Dataset(folder, cols)
 while (ti := t.next()) is not None:
     rt, correct = run_trial(ti)
@@ -141,7 +145,7 @@ same nanosecond.
 ## How to add a stream
 
 ```python
-dots = ds.stream("dots", [("t_s", "time"), ("coherence", "double", 3)])
+dots = ds.stream("dots", [("t_s", T.TIME), ("coherence", T.DOUBLE, 3)])
 ds.write_stream(dots, t_s=t, coherence=0.5)       # or ds.write_stream("dots", ...)
 ```
 
@@ -186,18 +190,27 @@ the files are the rows written before the end.
 | Argument | Meaning |
 |---|---|
 | `dir` | the folder: a `str` or path, UTF-8 on every OS; it must not exist |
-| `trial_cols` | `trials.csv`'s columns: a list of `(name, type)`, `(name, type, decimals)` or `(name, "const", text)` |
+| `trial_cols` | `trials.csv`'s columns: a list of `(name, type)`, `(name, type, decimals)` or `(name, ColType.CONST, text)`; `type` is a `ColType` member |
 | `session` | a `dict` of your keys for `session.json`; not `format`, `version`, `closed`, `rows` or `write_errors`, which the writer sets. `start_utc` is the writer's unless you give it |
 | `sync` | `True`: every row of every table also waits for the disk (`YTR_FLUSH_SYNC`, milliseconds a row). `False` (the default): each row reaches the OS when the call returns, so a crash keeps it |
 
-| Column type | Python value | Missing |
+| `ColType` member | Python value | Missing |
 |---|---|---|
-| `"int"`, `"int64"` | an `int` (or a float with no fraction) | `None`, `NaN` |
-| `"double"` (`"float"`) | a number; `decimals` 0 (the shortest exact) or 1..17 | `None`, `NaN` |
-| `"bool"` | `True`, `False`, 0 or 1 | `None`, `NaN` |
-| `"string"` (`"str"`) | a `str`, or UTF-8 `bytes` | `None`, `""` |
-| `"time"` | seconds; `decimals` 0 (9, exact) or 1..9; the name ends in `_s` | `None`, `NaN` |
-| `"const"` | none: the text is the third item | |
+| `INT`, `INT64` | an `int` (or a float with no fraction) | `None`, `NaN` |
+| `DOUBLE` | a number; `decimals` 0 (the shortest exact) or 1..17 | `None`, `NaN` |
+| `BOOL` | `True`, `False`, 0 or 1 | `None`, `NaN` |
+| `STRING` | a `str`, or UTF-8 `bytes` | `None`, `""` |
+| `TIME` | seconds; `decimals` 0 (9, exact) or 1..9; the name ends in `_s` | `None`, `NaN` |
+| `CONST` | none: the text is the third item | |
+
+`ColType` is an `enum.IntEnum` of ysp/trials.h's `ytr_col_type` (without
+`CHARS`, which a binding has no use for). A column's type takes a member
+only: a string, a bare int, `None` or a member of another class raises
+`TypeError` that names the class (docs/bindings.md, "One way: enums"). It
+is not `ysp.trials.ColumnType`, which is the type of a conditions table's
+column (ysp/table.h's `ytb_type`: other members and values). Up to
+`ysp-dataset` 0.4.0 the types were strings, with `"float"` and `"str"` as
+second names of `"double"` and `"string"`.
 
 | Method or property | Does |
 |---|---|

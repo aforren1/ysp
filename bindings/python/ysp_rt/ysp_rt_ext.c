@@ -9,7 +9,7 @@
  *     t = rt.now() + 0.5
  *     late = rt.sleep_until(t)              # GIL released; seconds late
  *     c = rt.correlate(psychopy.core.getTime)   # (t, other, width, ...)
- *     fit = rt.Fit("late", tick=1e-6, bits=32)  # a board's micros()
+ *     fit = rt.Fit(rt.FitMode.LATE, tick=1e-6, bits=32)  # a board's micros()
  *     fit.add(us, rt.now()); fit.map(event_us)
  *
  * UNITS: every time is float seconds; the C API takes int64 ns, and the
@@ -37,13 +37,17 @@
 #include "ysp/rt.h"
 #include "ysp_enum_py.h"
 #include "ysp_rt_enums.h"
+#include "ysp_rt_bind.h"
 
 #include <math.h>
 #include <string.h>
 
 static PyObject* RtError;
-/* ysp.rt owns Policy: ysp.quest and ysp.aep import it (bindings/share/ysp_rt_enums.h) */
+/* ysp.rt owns Policy: ysp.quest, ysp.aep, ysp.serial and ysp.parallel import it
+ * (bindings/share/ysp_rt_enums.h) */
 static ysp_penum rt_policy;
+/* ysp.rt's own sets (ysp_rt_bind.h): user_dir's kind, Fit's mode, Fit.add's bits */
+static ysp_penum rt_dir_kind, rt_fit_mode, rt_fit_flag;
 static PyObject* CorrType;   /* namedtuple Corr(t, other, width, tries, t_ns) */
 
 /* --- seconds <-> ns -------------------------------------------------------- */
@@ -317,15 +321,13 @@ static PyObject* mod_correlate(PyObject* self, PyObject* args, PyObject* kw) {
 
 static PyObject* mod_user_dir(PyObject* self, PyObject* args, PyObject* kw) {
     static char* kws[] = { "kind", "subdir", NULL };
-    const char* kind;
+    PyObject* kind;
     const char* sub = NULL;
     char out[1024];
     int k;
     (void)self;
-    if (!PyArg_ParseTupleAndKeywords(args, kw, "s|z:user_dir", kws, &kind, &sub)) return NULL;
-    if (strcmp(kind, "cache") == 0) k = YRT_DIR_CACHE;
-    else if (strcmp(kind, "config") == 0) k = YRT_DIR_CONFIG;
-    else { PyErr_SetString(PyExc_ValueError, "kind: \"cache\" or \"config\""); return NULL; }
+    if (!PyArg_ParseTupleAndKeywords(args, kw, "O|z:user_dir", kws, &kind, &sub)) return NULL;
+    if (ysp_penum_arg(&rt_dir_kind, kind, "kind", &k) < 0) return NULL;
     /* None, not an exception: the header's rule is "use no folder", and a
      * caller must not fall back to a shared one. */
     if (yrt_user_dir(k, sub, out, sizeof out) != YRT_OK) Py_RETURN_NONE;
@@ -344,19 +346,16 @@ typedef struct {
 static int Fit_init(PyObject* self, PyObject* args, PyObject* kw) {
     static char* kws[] = { "mode", "tick", "bits", "bucket", "slope_span", "restart",
                            "restart_hold", "max_width", NULL };
-    const char* mode = "late";
+    PyObject* mode;
     double tick = 0;
     unsigned int bits = 0;
     PyObject *bucket = NULL, *span = NULL, *restart = NULL, *hold = NULL, *maxw = NULL;
     yrt_fit_desc d;
-    if (!PyArg_ParseTupleAndKeywords(args, kw, "s|$dIOOOOO:Fit", kws, &mode, &tick, &bits, &bucket,
+    if (!PyArg_ParseTupleAndKeywords(args, kw, "O|$dIOOOOO:Fit", kws, &mode, &tick, &bits, &bucket,
                                      &span, &restart, &hold, &maxw))
         return -1;
     memset(&d, 0, sizeof d);
-    if (strcmp(mode, "late") == 0) d.mode = YRT_FIT_LATE;
-    else if (strcmp(mode, "bracket") == 0) d.mode = YRT_FIT_BRACKET;
-    else if (strcmp(mode, "unbiased") == 0) d.mode = YRT_FIT_UNBIASED;
-    else { PyErr_SetString(PyExc_ValueError, "mode: \"late\", \"bracket\" or \"unbiased\""); return -1; }
+    if (ysp_penum_arg(&rt_fit_mode, mode, "mode", &d.mode) < 0) return -1;
     if (!(tick > 0) || tick == HUGE_VAL) {
         PyErr_SetString(PyExc_ValueError, "tick: the device's nominal tick in seconds, > 0 (1e-3 for a ms timer)");
         return -1;
@@ -396,7 +395,7 @@ static PyObject* Fit_add(PyObject* self, PyObject* args, PyObject* kw) {
         PyErr_SetString(RtError, "add: the fit is not open");
         return NULL;
     }
-    return PyLong_FromLong(rc);
+    return ysp_penum_out(&rt_fit_flag, rc);
 }
 
 /* map() and map_ns() take one counter value or an iterable of them. */
@@ -471,8 +470,8 @@ static PyObject* Fit_info(PyObject* self, PyObject* args) {
 static PyMethodDef Fit_methods[] = {
     { "add", (PyCFunction)(void (*)(void))Fit_add, METH_VARARGS | METH_KEYWORDS,
       "add($self, /, ticks, t, width=0)\n--\n\nOne pair, the device's counter as it sent it (wrapped) and "
-      "the now() seconds that go with it; for \"bracket\", t is the bracket's end and width its "
-      "length. Returns FIT_* bits." },
+      "the now() seconds that go with it; for FitMode.BRACKET, t is the bracket's end and width its "
+      "length. Returns a FitFlag." },
     { "map", Fit_map, METH_O,
       "map($self, ticks, /)\n--\n\nA float or a list: the now() seconds of a counter value, or of each value of an "
       "iterable. Error before the first pair." },
@@ -491,7 +490,7 @@ static PyType_Slot Fit_slots[] = {
     { Py_tp_new, (void*)PyType_GenericNew },
     { Py_tp_doc, (void*)"Fit(mode, *, tick, bits=0, bucket=0.2, slope_span=5, restart=0.05, "
                         "restart_hold=1, max_width=0.0013)\n--\n\nMap a device's clock to now() seconds "
-                        "(yrt_fit). mode is \"late\", \"bracket\" or \"unbiased\"; tick is the "
+                        "(yrt_fit). mode is a FitMode; tick is the "
                         "nominal tick in seconds; bits the counter's width (32 for a uint32 timer, "
                         "0 = no wrap). One thread at a time." },
     { 0, NULL }
@@ -539,8 +538,8 @@ static PyMethodDef module_methods[] = {
       "returns an int (a counter) or a float (seconds). The true time of `other` is within "
       "width / 2 of t. edge=True times a change of a coarse clock." },
     { "user_dir", (PyCFunction)(void (*)(void))mod_user_dir, METH_VARARGS | METH_KEYWORDS,
-      "user_dir($module, /, kind, subdir=None)\n--\n\nA str or None: <base>/ysp/<subdir> for kind \"cache\" or "
-      "\"config\", or None (then use no folder). Makes no folder." },
+      "user_dir($module, /, kind, subdir=None)\n--\n\nA str or None: <base>/ysp/<subdir> for a DirKind, or None "
+      "(then use no folder). Makes no folder." },
     { NULL }
 };
 
@@ -586,20 +585,19 @@ PyMODINIT_FUNC PyInit_rt(void) {
     if (PyModule_AddObject(m, "Corr", CorrType) < 0) { Py_DECREF(CorrType); goto fail; }
     {
         PyObject* enum_mod = PyImport_ImportModule("enum");
-        int bad = !enum_mod || ysp_penum_init(&rt_policy, &ysp_rt_policy, m, "ysp.rt", enum_mod) < 0;
+        int bad = !enum_mod || ysp_penum_init(&rt_policy, &ysp_rt_policy, m, "ysp.rt", enum_mod) < 0 ||
+                  ysp_penum_init(&rt_dir_kind, &yrtb_e_dir_kind, m, "ysp.rt", enum_mod) < 0 ||
+                  ysp_penum_init(&rt_fit_mode, &yrtb_e_fit_mode, m, "ysp.rt", enum_mod) < 0 ||
+                  ysp_penum_init(&rt_fit_flag, &yrtb_e_fit_flag, m, "ysp.rt", enum_mod) < 0;
         Py_XDECREF(enum_mod);
         if (bad) goto fail;
     }
-    /* .1: the Policy class (binding change 1, 2026-12-14) */
-    if (PyModule_AddStringConstant(m, "__version__", YRT_VERSION_STRING ".1") < 0) goto fail;
+    /* .2: DirKind, FitMode and FitFlag, members only (binding change 2,
+     * 2026-12-14); .1 was the Policy class */
+    if (PyModule_AddStringConstant(m, "__version__", YRT_VERSION_STRING ".2") < 0) goto fail;
     if (rt_add_obj(m, "DEFAULT_SPIN", rt_s(YRT_DEFAULT_SPIN_NS)) < 0 ||
         rt_add_obj(m, "VIRTUAL_T0", rt_s(YRT_VIRTUAL_T0_NS)) < 0)
         goto fail;
-    PyModule_AddIntConstant(m, "FIT_POINT", YRT_FIT_POINT);
-    PyModule_AddIntConstant(m, "FIT_REFIT", YRT_FIT_REFIT);
-    PyModule_AddIntConstant(m, "FIT_RESTART", YRT_FIT_RESTART);
-    PyModule_AddIntConstant(m, "FIT_REJECTED", YRT_FIT_REJECTED);
-    PyModule_AddIntConstant(m, "FIT_PENDING", YRT_FIT_PENDING);
     PyModule_AddIntConstant(m, "FIT_POINTS", YRT_FIT_POINTS);
     return m;
 fail:

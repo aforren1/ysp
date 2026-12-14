@@ -194,3 +194,27 @@ def test_reader_error_is_raised_after_the_records():
         port.close()
         if master >= 0:
             os.close(master)
+
+
+def test_settings_read_back_as_members():
+    # docs/bindings.md, "One way: enums": the getters give the members, and
+    # the policies are ysp.rt's Policy
+    import ysp.rt
+    master, slave = os.openpty()
+    try:
+        with yser.Port(os.ttyname(slave), parity=yser.Parity.EVEN, stop_bits=2) as port:
+            assert port.parity is yser.Parity.EVEN
+            assert port.stop_bits == 2
+            assert port.flow is yser.Flow.NONE
+            assert isinstance(port.async_policy, ysp.rt.Policy)
+            try:
+                lines = port.get_lines()
+            except yser.Error:
+                lines = None            # a pty may have no modem lines
+            assert lines is None or isinstance(lines, yser.Line)
+            port.async_start()
+            port.async_stop()
+            assert isinstance(port.async_stats["policy"], ysp.rt.Policy)
+    finally:
+        os.close(slave)
+        os.close(master)

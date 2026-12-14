@@ -14,7 +14,11 @@ CPython 3.10 and later. It has no run-time dependencies. miniaudio 0.11.25
 (one public-domain file) is compiled in.
 
 The distribution is `ysp-audio` and the module is `ysp.audio`. Its version
-is the header's.
+is the header's plus a fourth number for the binding's own change
+(`0.9.1.1`: ysp/audio.h 0.9.1, the enum classes and the stub).
+
+The wheel carries the type stub `ysp-stubs/audio.pyi` (docs/bindings.md,
+"Type stubs"), so mypy, pyright and editors check and complete the calls.
 
 ## How to install
 
@@ -42,20 +46,20 @@ t = yau.now() + a.lead + 0.05                    # seconds, ysp_rt clock
 sid = a.play_at(beep, t)
 ...
 r = a.wait(sid)                                  # or a.result(sid) each frame
-print(r.onset, r.residual_ns, r.tier, r.flags & yau.LATE)
+print(r.onset, r.residual_ns, r.tier.name, r.flags & yau.OnsetFlag.LATE)
 a.close()
 ```
 
 `a.lead` is the shortest lead a sound handed over now can still meet. A
 sound handed over later than that starts on the first frame the device has
-not taken, and its record has `LATE`.
+not taken, and its record has `OnsetFlag.LATE`.
 
 To open a device by name, give a part of a name from `yau.devices()`:
 `yau.Audio(device="Realtek")`. The open refuses any format or rate
 conversion: the device must run at `rate` (48000 Hz by default; on Windows
 the Default Format in the Sound control panel) with `channels` channels.
-For tests, `yau.Audio(backend="null")` opens miniaudio's null device (tier
-`TIER_SIM`).
+For tests, `yau.Audio(backend=yau.Backend.NULL)` opens miniaudio's null
+device (tier `Tier.SIM`).
 
 ## How to stream a long WAV file
 
@@ -72,6 +76,34 @@ w.close()
 A `Stream` (`a.stream(channels)`) is the same voice fed by `write()` from
 Python data. Sample `s` of a stream plays on stream frame `origin + s`; a
 sample that arrives after its frame is not played (a gap in the record).
+`preroll` is the seconds of samples that a play at 0 waits for: `0` starts
+at once, and `None` (or left out) is a quarter of the ring.
+
+## Enums
+
+Each set is one `enum.IntEnum` or `enum.IntFlag` class of this module.
+An argument takes a member of its class only: a string, a bare int, a
+`bool`, `None` or a member of another class raises `TypeError` that names
+the class (docs/bindings.md, "One way: enums"). Leave an argument out for
+its default. A result (a dict value, an `Onset` field) is the member.
+
+| Class | Members | Where |
+|---|---|---|
+| `Backend` | `AUTO` (default), `WASAPI`, `COREAUDIO`, `ALSA`, `PULSE`, `WEB`, `NULL` | `Audio(backend=)`, `Capture(backend=)`, `devices(backend=)`; `caps()["backend"]`, `devices()[i]["backend"]` |
+| `Sample` | `F32` (default), `S16`, `S24` | `Audio(sample=)`, `Capture(sample=)` |
+| `Dist` | `GAUSS` (default), `UNIFORM` | `noise(dist=)` |
+| `Tier` | `UNKNOWN`, `T1`, `T2`, `T3`, `SIM`, `WEB` | `Audio(min_tier=)` (`T1`, `T2` or `T3`; left out: off); `Onset.tier`, `caps()["worst_tier"]`, `Capture.info()["tier"]` |
+| `OnsetFlag` (flag) | `PENDING`, `LATE`, `CANCELED`, `STOPPED`, `XRUN`, `CLIPPED`, `UNCONFIRMED`, `BELOW_TIER`, `LOST`, `GAP` | `Onset.flags` |
+| `PosSource` | `CALLBACK`, `DEVICE` | `caps()["pos_source"]`, `Capture.info()["pos_source"]` |
+| `StreamState` | `IDLE`, `QUEUED`, `WAITING`, `PLAYING`, `ENDED` | `Stream.info()["state"]`, `Wav.info()["state"]` |
+| `WavFormat` | `S16`, `S24`, `S24_32`, `F32` | `wav_info()["format"]`, `Wav.file["format"]` |
+
+`Tier` is this module's own, not `ysp.input.Tier`: ysp/audio.h has `WEB`
+(a browser's estimate), which ysp/input.h does not. The names are the
+same where the two sets agree. `devices()[i]["backend"]` is `None` for a
+miniaudio backend that ysp/audio.h does not drive (JACK, DirectSound),
+which miniaudio can pick for the list under `AUTO`. `FOREVER` (the
+`loops` value), `MAX_VOICES` and `MAX_CHANNELS` stay ints.
 
 ## Reference
 
@@ -80,11 +112,9 @@ Every time is seconds (float). Records give the exact ns beside each time
 NaN time is refused (`ArgumentError`). `math.inf` is "forever" for
 `wait()`. Frame counts stay integers.
 
-Module: `now()`, `now_ns()`, `db(x)`, `devices(backend="auto",
-capture=False)`, `wav_info(path)`, the tiers (`TIER_1`, `TIER_2`, `TIER_3`,
-`TIER_SIM`, `TIER_WEB`), the record flags (`PENDING`, `LATE`, `CANCELED`,
-`STOPPED`, `XRUN`, `CLIPPED`, `UNCONFIRMED`, `BELOW_TIER`, `LOST`, `GAP`),
-`FOREVER`, `MAX_VOICES`, `MAX_CHANNELS`, the WAV formats.
+Module: `now()`, `now_ns()`, `db(x)`, `devices(backend=Backend.AUTO,
+capture=False)`, `wav_info(path)`, the enum classes (Enums, above),
+`FOREVER`, `MAX_VOICES`, `MAX_CHANNELS`.
 
 `Audio(device=None, *, backend, rate, channels, sample, exclusive, period,
 voices, queue, min_tier, onset_offset, arena_bytes, device_index)`:

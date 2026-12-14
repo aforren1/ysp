@@ -5,8 +5,9 @@
 # includes ysp/trials.h (which includes ysp/table.h) and ysp/json.h, so all
 # four are staged:
 #
-#     mkdir -p include/ysp
+#     mkdir -p include/ysp include/share
 #     cp ../../../include/ysp/{dataset,trials,table,json}.h include/ysp/
+#     cp ../../../bindings/share/ysp_enum.h ../../../bindings/share/ysp_enum_py.h include/share/
 #     uv build --sdist
 #
 # The staged copies are gitignored; setup.py prefers the repository root when
@@ -15,8 +16,12 @@ include include/ysp/dataset.h
 include include/ysp/trials.h
 include include/ysp/table.h
 include include/ysp/json.h
+include include/share/*.h
 # setup.py names the extension source by absolute path, which sdist does not
 # pick up on its own.
 include ysp_dataset_ext.c
+include ysp_dataset_bind.h
+include ysp-stubs/dataset.pyi
+include dataset.pyi.in
 include example.py
 recursive-include tests *.py

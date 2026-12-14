@@ -16,14 +16,15 @@ import pytest
 
 import ysp.dataset as yds
 
+T = yds.ColType
 COLS = [
-    ("participant", "const", "P07"),
-    ("trial_index", "int"),
-    ("response", "string"),
-    ("correct", "bool"),
-    ("rt_s", "time"),
-    ("contrast", "double"),
-    ("big", "int64"),
+    ("participant", T.CONST, "P07"),
+    ("trial_index", T.INT),
+    ("response", T.STRING),
+    ("correct", T.BOOL),
+    ("rt_s", T.TIME),
+    ("contrast", T.DOUBLE),
+    ("big", T.INT64),
 ]
 
 
@@ -142,16 +143,42 @@ def test_values_refused(ds):
     assert ds.rows()["trials"] == 1
 
 
+def test_col_type_class():
+    import enum
+    assert issubclass(yds.ColType, enum.IntEnum)
+    assert yds.ColType.__module__ == "ysp.dataset" and yds.ColType.__doc__
+    # ytr_col_type's values, less CHARS (6); one name each
+    assert [(m.name, int(m)) for m in yds.ColType] == [
+        ("INT", 1), ("INT64", 2), ("DOUBLE", 3), ("BOOL", 4), ("STRING", 5), ("TIME", 7), ("CONST", 8)]
+    trials = pytest.importorskip("ysp.trials")
+    assert trials.ColumnType is not yds.ColType   # ytb_type: another set
+
+
+@pytest.mark.parametrize("bad", ["int", "float", "str", 1, True, None, 3.0])
+def test_col_type_takes_a_member_only(tmp_path, bad):
+    with pytest.raises(TypeError, match=r"column x: type: expected ysp\.dataset\.ColType"):
+        yds.Dataset(str(tmp_path / "a"), [("x", bad)])
+    ds = yds.Dataset(str(tmp_path / "b"), [("x", T.INT)])
+    with pytest.raises(TypeError, match=r"expected ysp\.dataset\.ColType"):
+        ds.stream("s", [("v", bad)])
+    ds.close()
+
+
+def test_col_type_refuses_another_enum(tmp_path):
+    trials = pytest.importorskip("ysp.trials")
+    with pytest.raises(TypeError, match=r"expected ysp\.dataset\.ColType, got ColumnType"):
+        yds.Dataset(str(tmp_path / "a"), [("x", trials.ColumnType.INTEGER)])
+
+
 def test_columns_refused(tmp_path):
     bad = [
-        ([("rt", "time")], "ends in _s"),
-        ([("rt_ns", "time")], "ends in _s"),
-        ([("x", "float32")], "is not int"),
-        ([("p", "const")], "const column is"),
-        ([("x", "int", 3)], "only double and time"),
-        ([("x", "double", 18)], "decimals"),
-        ([("1x", "int")], "1x"),
-        ([("a", "int"), ("a", "int")], "a"),
+        ([("rt", T.TIME)], "ends in _s"),
+        ([("rt_ns", T.TIME)], "ends in _s"),
+        ([("p", T.CONST)], "const column is"),
+        ([("x", T.INT, 3)], "only DOUBLE and TIME"),
+        ([("x", T.DOUBLE, 18)], "decimals"),
+        ([("1x", T.INT)], "1x"),
+        ([("a", T.INT), ("a", T.INT)], "a"),
         ([], "1 to 256"),
         ([("x",)], "not \\(name, type\\)"),
     ]
@@ -165,24 +192,24 @@ def test_columns_refused(tmp_path):
 def test_open_refusals(tmp_path):
     (tmp_path / "there").mkdir()
     with pytest.raises(yds.ExistsError):
-        yds.Dataset(str(tmp_path / "there"), [("x", "int")])
+        yds.Dataset(str(tmp_path / "there"), [("x", T.INT)])
     with pytest.raises(yds.WriteError):
-        yds.Dataset(str(tmp_path / "no" / "parent"), [("x", "int")])
+        yds.Dataset(str(tmp_path / "no" / "parent"), [("x", T.INT)])
     with pytest.raises(yds.ArgumentError, match="'closed'"):
-        yds.Dataset(str(tmp_path / "a"), [("x", "int")], session={"closed": True})
+        yds.Dataset(str(tmp_path / "a"), [("x", T.INT)], session={"closed": True})
     with pytest.raises(yds.ArgumentError, match="NaN"):
-        yds.Dataset(str(tmp_path / "b"), [("x", "int")], session={"v": math.nan})
+        yds.Dataset(str(tmp_path / "b"), [("x", T.INT)], session={"v": math.nan})
     with pytest.raises(yds.ArgumentError, match="keys are str"):
-        yds.Dataset(str(tmp_path / "c"), [("x", "int")], session={1: 2})
+        yds.Dataset(str(tmp_path / "c"), [("x", T.INT)], session={1: 2})
     with pytest.raises(yds.ArgumentError, match="not set"):
-        yds.Dataset(str(tmp_path / "d"), [("x", "int")], session={"v": {1, 2}})
+        yds.Dataset(str(tmp_path / "d"), [("x", T.INT)], session={"v": {1, 2}})
     assert sorted(os.listdir(tmp_path)) == ["there"]
     # A pathlib path and a given start_utc.
-    ds = yds.Dataset(tmp_path / "e", [("x", "int")], session={"start_utc": "2026-10-21T14:03:12Z"})
+    ds = yds.Dataset(tmp_path / "e", [("x", T.INT)], session={"start_utc": "2026-10-21T14:03:12Z"})
     ds.finish()
     assert session(tmp_path / "e")["start_utc"] == "2026-10-21T14:03:12Z"
     with pytest.raises(yds.Error, match="opened already"):
-        ds.__init__(str(tmp_path / "f"), [("x", "int")])
+        ds.__init__(str(tmp_path / "f"), [("x", T.INT)])
 
 
 def test_fixed_tables(ds, tmp_path):
@@ -220,16 +247,16 @@ def test_fixed_tables(ds, tmp_path):
 
 
 def test_streams(ds, tmp_path):
-    dots = ds.stream("dots", [("t_s", "time"), ("coherence", "double", 3), ("n", "int")])
-    eye = ds.stream("eye", [("t_s", "time", 6), ("x", "double"), ("y", "double"), ("eye", "const", "L")])
+    dots = ds.stream("dots", [("t_s", T.TIME), ("coherence", T.DOUBLE, 3), ("n", T.INT)])
+    eye = ds.stream("eye", [("t_s", T.TIME, 6), ("x", T.DOUBLE), ("y", T.DOUBLE), ("eye", T.CONST, "L")])
     assert (dots, eye) == (0, 1) and ds.streams == ("dots", "eye")
     ds.write_stream(dots, t_s=0.0166, coherence=0.51234, n=200)
     ds.write_stream("dots", {"t_s": 0.0333})
     ds.write_stream("eye", t_s=0.0010004, x=1.5, y=-2.25)
     with pytest.raises(yds.ArgumentError, match="taken"):
-        ds.stream("DOTS", [("x", "int")])
+        ds.stream("DOTS", [("x", T.INT)])
     with pytest.raises(yds.ArgumentError, match="not a name"):
-        ds.stream("my dots", [("x", "int")])
+        ds.stream("my dots", [("x", T.INT)])
     with pytest.raises(yds.ArgumentError, match="no such stream"):
         ds.write_stream("nope", x=1)
     with pytest.raises(yds.ArgumentError, match="no such stream"):
@@ -237,9 +264,9 @@ def test_streams(ds, tmp_path):
     with pytest.raises(yds.ArgumentError, match="no column 'x'"):
         ds.write_stream(dots, x=1)
     for i in range(14):
-        ds.stream("s%d" % i, [("v", "int")])
+        ds.stream("s%d" % i, [("v", T.INT)])
     with pytest.raises(yds.FullError):
-        ds.stream("s99", [("v", "int")])
+        ds.stream("s99", [("v", T.INT)])
     d = tmp_path / "P07" / "streams"
     assert read_csv(d / "dots.csv") == [["t_s", "coherence", "n"], ["0.016600000", "0.512", "200"],
                                         ["0.033300000", "", ""]]
@@ -290,7 +317,7 @@ def test_finish_close_and_order(ds, tmp_path):
     with pytest.raises(yds.ClosedError):
         ds.session_set("x", 1)
     with pytest.raises(yds.ClosedError):
-        ds.stream("late", [("x", "int")])
+        ds.stream("late", [("x", T.INT)])
     with pytest.raises(yds.ClosedError):
         ds.finish()
     ds.close()
@@ -300,7 +327,7 @@ def test_finish_close_and_order(ds, tmp_path):
 
 def test_zip(ds, tmp_path):
     ds.write_trial(trial_index=0, response="r\u00e9")
-    s = ds.stream("dots", [("v", "int")])
+    s = ds.stream("dots", [("v", T.INT)])
     ds.write_stream(s, v=1)
     ds.finish()
     b = ds.zip()
@@ -329,12 +356,12 @@ def unfinished(d, trials):
 
 
 def test_context_manager_and_dealloc(tmp_path):
-    with yds.Dataset(str(tmp_path / "a"), [("x", "int")]) as ds:
+    with yds.Dataset(str(tmp_path / "a"), [("x", T.INT)]) as ds:
         ds.write_trial(x=1)
     assert session(tmp_path / "a")["closed"] is True and not ds.is_open
     # An exception through the with block is an abnormal end: abandoned.
     with pytest.raises(RuntimeError, match="the experiment failed"):
-        with yds.Dataset(str(tmp_path / "b"), [("x", "int")]) as ds:
+        with yds.Dataset(str(tmp_path / "b"), [("x", T.INT)]) as ds:
             ds.write_trial(x=1)
             ds.write_frame(frame=0)
             raise RuntimeError("the experiment failed")
@@ -343,14 +370,14 @@ def test_context_manager_and_dealloc(tmp_path):
     with pytest.raises(yds.OrderError):
         ds.zip()
     # A Dataset never finished or closed: abandoned, with a ResourceWarning.
-    ds = yds.Dataset(str(tmp_path / "c"), [("x", "int")])
+    ds = yds.Dataset(str(tmp_path / "c"), [("x", T.INT)])
     ds.write_trial(x=2)
     with pytest.warns(ResourceWarning, match="never finished or closed"):
         del ds
         gc.collect()
     unfinished(tmp_path / "c", 1)
     # A finished one goes quietly.
-    ds = yds.Dataset(str(tmp_path / "d"), [("x", "int")])
+    ds = yds.Dataset(str(tmp_path / "d"), [("x", T.INT)])
     ds.finish()
     with warnings.catch_warnings():
         warnings.simplefilter("error")
@@ -361,8 +388,8 @@ def test_context_manager_and_dealloc(tmp_path):
 
 def test_abandon(tmp_path):
     d = tmp_path / "ab"
-    ds = yds.Dataset(str(d), [("x", "int")], session={"experiment": "ab"})
-    s = ds.stream("dots", [("t_s", "time")])
+    ds = yds.Dataset(str(d), [("x", T.INT)], session={"experiment": "ab"})
+    s = ds.stream("dots", [("t_s", T.TIME)])
     ds.write_trial(x=1)
     ds.write_trial(x=2)
     ds.write_stream(s, t_s=0.5)
@@ -384,13 +411,13 @@ def test_abandon(tmp_path):
     ds.close()   # nothing to finish: still "closed": false
     unfinished(d, 2)
     # After a finish it changes nothing.
-    ds = yds.Dataset(str(tmp_path / "fin"), [("x", "int")])
+    ds = yds.Dataset(str(tmp_path / "fin"), [("x", T.INT)])
     ds.finish()
     ds.abandon()
     assert session(tmp_path / "fin")["closed"] is True and len(ds.zip()) > 0
     # In a script's own except block.
     try:
-        ds = yds.Dataset(str(tmp_path / "exc"), [("x", "int")])
+        ds = yds.Dataset(str(tmp_path / "exc"), [("x", T.INT)])
         ds.write_trial(x=1)
         raise KeyboardInterrupt
     except KeyboardInterrupt:
@@ -399,7 +426,7 @@ def test_abandon(tmp_path):
 
 
 def test_sync_flush(tmp_path):
-    ds = yds.Dataset(str(tmp_path / "s"), [("x", "int")], sync=True)
+    ds = yds.Dataset(str(tmp_path / "s"), [("x", T.INT)], sync=True)
     for i in range(3):
         ds.write_trial(x=i)
         ds.write_frame(frame=i)
@@ -419,7 +446,7 @@ def test_readable_while_open(ds, tmp_path):
 CHILD = r"""
 import os, sys
 import ysp.dataset as yds
-ds = yds.Dataset(sys.argv[1], [("trial_index", "int"), ("response", "string"), ("rt_s", "time")],
+ds = yds.Dataset(sys.argv[1], [("trial_index", yds.ColType.INT), ("response", yds.ColType.STRING), ("rt_s", yds.ColType.TIME)],
                  session={"experiment": "crash"})
 for i in range(5):
     ds.write_frame(frame=i, trial_index=0, onset_s=1.0 + i / 60)
@@ -427,7 +454,7 @@ ds.write_event(t_s=1.2, kind="keyboard", text="left", trial_index=0)
 ds.write_trial(trial_index=0, response="left", rt_s=0.2)
 ds.session_push("changes", {"key": "contrast", "value": 0.5})
 ds.write_trial(trial_index=1, response="right", rt_s=0.3)
-s = ds.stream("dots", [("t_s", "time")])
+s = ds.stream("dots", [("t_s", yds.ColType.TIME)])
 ds.write_stream(s, t_s=1.25)
 sys.stdout.flush()
 os._exit(3)   # no finish, no close, no atexit, no stdio flush: as a crash
@@ -509,11 +536,11 @@ def test_trial_rows_from_ysp_trials(tmp_path):
     t = ytr.Trials(n_conditions=2, reps=3, order=ytr.Order.FULL_RANDOM, rng=1, seed=7,
                    vars=[ytr.var_choice("side", ["left", "right"])], jitters=[ytr.uniform("fp_s", 0.5, 1.0)])
     names = t.format_header().strip().split(",")
-    types = {"index": "int", "block": "int", "rep": "int", "condition": "int", "track": "int", "practice": "bool",
-             "warmup": "bool", "requeued": "bool", "after_break": "bool", "outcome": "int", "fp_s": "time",
-             "side": "string", "trial_seed": "string"}
+    types = {"index": T.INT, "block": T.INT, "rep": T.INT, "condition": T.INT, "track": T.INT, "practice": T.BOOL,
+             "warmup": T.BOOL, "requeued": T.BOOL, "after_break": T.BOOL, "outcome": T.INT, "fp_s": T.TIME,
+             "side": T.STRING, "trial_seed": T.STRING}
     assert set(names) == set(types)
-    ds = yds.Dataset(str(tmp_path / "t"), [(n, types[n]) for n in names] + [("rt_s", "time")])
+    ds = yds.Dataset(str(tmp_path / "t"), [(n, types[n]) for n in names] + [("rt_s", T.TIME)])
     lines = []
     while (ti := t.next()) is not None:
         t.update(ti.index % 2)

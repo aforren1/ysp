@@ -31,6 +31,6 @@ for azim in range(0, 360, 45):
     largest = cx.max_scale(ycol.dkl(azim=azim, contrast=1), symmetric=True)
     print(f"DKL azimuth {azim:3d}: largest contrast {largest:.4f}")
 
-for method in ("scale", "chroma_oklch", "chroma_cielch", "chroma_dkl", "clip"):
+for method in ycol.MapMethod:
     rgb, gam = cx.map(ycol.oklch(0.7, 0.3, 150), method)
-    print(f"{method:<13} rgb {rgb[0]:.4f} {rgb[1]:.4f} {rgb[2]:.4f} kept {gam.kept:.4f}")
+    print(f"{method.name:<13} rgb {rgb[0]:.4f} {rgb[1]:.4f} {rgb[2]:.4f} kept {gam.kept:.4f}")

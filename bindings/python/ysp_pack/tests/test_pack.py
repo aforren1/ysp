@@ -21,6 +21,7 @@ import packwriter as pw  # noqa: E402
 HERE = os.path.dirname(os.path.abspath(__file__))
 FIXTURE = os.path.join(HERE, "..", "..", "..", "..", "tests", "pack", "fixtures", "small.ysppak")
 CHUNK = 1 << 20
+F_STREAM = 1   # the format's flag bit (YPAK_F_STREAM) that packwriter writes
 
 SMALL = [
     ("conditions.pstb", "table", b"target,contrast\na,0.25\nb,0.5\n"),
@@ -43,7 +44,46 @@ def small():
 
 @pytest.fixture(scope="module")
 def big():
-    return pw.build(SMALL + [("video/big.bin", "file", BIG, yp.F_STREAM)], xxh64=fast)
+    return pw.build(SMALL + [("video/big.bin", "file", BIG, F_STREAM)], xxh64=fast)
+
+
+def test_enum_classes():
+    import enum
+    assert issubclass(yp.Verify, enum.IntEnum) and issubclass(yp.Kind, enum.IntEnum)
+    assert [(m.name, int(m)) for m in yp.Verify] == [("USE", 0), ("OPEN", 1), ("NONE", 2)]
+    assert [m.name.lower() for m in yp.Kind] == [
+        "manifest", "chunks", "experiment", "file", "table", "calibration", "font", "curveset", "glyphruns",
+        "artwork", "audio", "shader", "texture", "video", "video_index", "frameseq", "alpha"]
+    assert [int(m) for m in yp.Kind] == list(range(1, 18))
+    for c in (yp.Verify, yp.Kind):
+        assert c.__module__ == "ysp.pack" and c.__doc__
+    assert not hasattr(yp, "F_STREAM")   # Entry.stream says what the flags say
+
+
+@pytest.mark.parametrize("bad", ["open", 1, True, None, yp.Kind.FILE])
+def test_verify_takes_a_member_only(small, tmp_path, bad):
+    p = tmp_path / "small.ysppak"
+    p.write_bytes(small)
+    with pytest.raises(TypeError, match=r"verify: expected ysp\.pack\.Verify"):
+        yp.Pack(p, verify=bad)
+    with pytest.raises(TypeError, match=r"verify: expected ysp\.pack\.Verify"):
+        yp.Pack.from_bytes(small, verify=bad)
+
+
+def test_results_are_members(small):
+    with yp.Pack.from_bytes(small) as pk:
+        assert pk.policy is yp.Verify.USE
+        kinds = {e.name: e.kind for e in pk.entries()}
+        assert kinds[yp.MANIFEST] is yp.Kind.MANIFEST and kinds[yp.CHUNKS] is yp.Kind.CHUNKS
+        assert all(type(k) is yp.Kind for k in kinds.values())
+        assert pk.experiment.kind is yp.Kind.EXPERIMENT
+        assert pk.entry("readme.txt")._fields == (
+            "name", "index", "kind", "size", "stream", "header_off", "data_off", "xxh64", "crc32")
+        m = pk.manifest()
+        for me in m["entries"]:   # the manifest's kind strings are the members' names
+            assert pk.entry(me["name"]).kind.name.lower() == me["kind"]
+    with yp.Pack.from_bytes(small, verify=yp.Verify.NONE) as pk:
+        assert pk.policy is yp.Verify.NONE
 
 
 def test_version_matches_pyproject():
@@ -91,12 +131,12 @@ def test_tool_fixture():
     if not os.path.exists(FIXTURE):
         pytest.skip("tests/pack/fixtures/small.ysppak is in the repository, not in the sdist")
     with yp.Pack(FIXTURE) as pk:
-        assert pk.policy == "use"
+        assert pk.policy is yp.Verify.USE
         names = pk.names()
         assert names == ["ysp/manifest.json", "conditions.pstb", "experiment/main.json", "readme.txt", "ysp/chunks"]
         m = pk.manifest()
         assert m["format"] == "ysp-pack" and m["version"] == pk.format == 1
-        assert pk.experiment.name == m["experiment"]["entry"] and pk.experiment.kind == "experiment"
+        assert pk.experiment.name == m["experiment"]["entry"] and pk.experiment.kind is yp.Kind.EXPERIMENT
         # the definition's canonical bytes: its SHA-256 is the experiment ID (D2)
         d = pk.definition()
         assert json.loads(d)["format"] == "ysp-experiment" and d.endswith(b"}\n")
@@ -125,9 +165,9 @@ def test_memory_and_file(small, tmp_path):
     p = tmp_path / "small.ysppak"
     p.write_bytes(small)
     for path in (str(p), p):   # str and os.PathLike
-        with yp.Pack(path, verify="open") as pk:
+        with yp.Pack(path, verify=yp.Verify.OPEN) as pk:
             check_open(pk, SMALL)
-            assert pk.policy == "open"
+            assert pk.policy is yp.Verify.OPEN
     # a name outside ASCII in the path (UTF-8 on Windows, bytes on POSIX)
     q = tmp_path / ("pack " + chr(0xE9) + chr(0x4E2D) + ".ysppak")
     q.write_bytes(small)
@@ -138,7 +178,7 @@ def test_memory_and_file(small, tmp_path):
 def test_ranges_and_chunks(big):
     with yp.Pack.from_bytes(big) as pk:
         e = pk.entry("video/big.bin")
-        assert e.stream and e.flags & yp.F_STREAM and e.size == len(BIG) and pk.n_chunks == 3
+        assert e.stream and e.size == len(BIG) and pk.n_chunks == 3
         h0 = pk.hashed_bytes   # the manifest and ysp/chunks, hashed at open
         assert pk.read(e, 0, 100) == BIG[:100]
         assert pk.hashed_bytes - h0 == CHUNK   # a range hashes only its chunk
@@ -164,7 +204,7 @@ def test_corrupt_entry(small):
     bad = bytearray(small)
     bad[off + 1] ^= 0x04
     bad = bytes(bad)
-    with yp.Pack.from_bytes(bad) as pk:   # verify="use": the open checks no entry data
+    with yp.Pack.from_bytes(bad) as pk:   # Verify.USE: the open checks no entry data
         assert pk.read("conditions.pstb") == SMALL[0][2]
         with pytest.raises(yp.CorruptError, match=r"'readme\.txt'.*corrupt"):
             pk.read("readme.txt")
@@ -174,8 +214,8 @@ def test_corrupt_entry(small):
             pk.verify()
         pk.verify("conditions.pstb")
     with pytest.raises(yp.CorruptError, match="readme.txt"):
-        yp.Pack.from_bytes(bad, verify="open")
-    with yp.Pack.from_bytes(bad, verify="none") as pk:   # no hashes after open: the damage reads through
+        yp.Pack.from_bytes(bad, verify=yp.Verify.OPEN)
+    with yp.Pack.from_bytes(bad, verify=yp.Verify.NONE) as pk:   # no hashes after open: the damage reads through
         assert pk.read("readme.txt") == b"hallo\n"
         assert "NOT VERIFIED" in pk.describe()
         h0 = pk.hashed_bytes
@@ -289,9 +329,9 @@ def test_arguments(small, tmp_path):
         yp.Pack(small)
     with pytest.raises(TypeError):
         yp.Pack.from_bytes("a str")
-    with pytest.raises(TypeError):
+    with pytest.raises(TypeError, match="Verify"):
         yp.Pack(p, verify=1)
-    with pytest.raises(yp.ArgumentError, match="verify"):
+    with pytest.raises(TypeError, match="Verify"):
         yp.Pack(p, verify="later")
     with pytest.raises(yp.ReadError, match="ysp_pack: cannot open") as ex:
         yp.Pack(tmp_path / "missing.ysppak")

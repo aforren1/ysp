@@ -15,19 +15,20 @@ import time
 
 import ysp.dataset as yds
 
+T = yds.ColType
 PERIOD = 1 / 60.0
 
 base = sys.argv[1] if len(sys.argv) > 1 else tempfile.mkdtemp()
 folder = os.path.join(base, time.strftime("P07_%Y%m%dT%H%M%SZ", time.gmtime()))
 
 cols = [
-    ("participant", "const", "P07"),
-    ("trial_index", "int"),
-    ("contrast", "double"),
-    ("side", "string"),
-    ("response", "string"),
-    ("correct", "bool"),
-    ("rt_s", "time"),
+    ("participant", T.CONST, "P07"),
+    ("trial_index", T.INT),
+    ("contrast", T.DOUBLE),
+    ("side", T.STRING),
+    ("response", T.STRING),
+    ("correct", T.BOOL),
+    ("rt_s", T.TIME),
 ]
 session = {"experiment": "gabor-2afc", "seed": 20261021,
            "fields": {"participant": "P07", "age": 31, "handedness": "right"},
@@ -35,7 +36,7 @@ session = {"experiment": "gabor-2afc", "seed": 20261021,
 
 rng = random.Random(20261021)
 with yds.Dataset(folder, cols, session=session) as ds:
-    dots = ds.stream("dots", [("t_s", "time"), ("coherence", "double", 3)])
+    dots = ds.stream("dots", [("t_s", T.TIME), ("coherence", T.DOUBLE, 3)])
     ds.write_clock(role="box", kind="pair", t_s=time.perf_counter(), ticks=123456789, width_s=0.00002)
     t = time.perf_counter()
     frame = 0

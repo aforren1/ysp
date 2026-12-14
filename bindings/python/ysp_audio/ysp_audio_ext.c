@@ -46,19 +46,26 @@
 #endif
 #define YSP_AUDIO_API_OWNER
 #include "ysp_audio_api.h"
+#include "ysp_enum_py.h"
+#include "ysp_audio_bind.h"
 
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
-/* The distribution's version is the header's (tests check pyproject.toml). */
-#define AU_VERSION YAU_VERSION_STRING
+/* The header's version and the binding's change (tests check pyproject.toml):
+ * .1, the enum classes (binding change 1, 2026-12-14). */
+#define AU_VERSION YAU_VERSION_STRING ".1"
 #define AU_S_MAX 4611686018.0
 
 static PyObject *AuError, *AuArgumentError, *AuClosedError, *AuFullError, *AuFormatError, *AuNotFoundError,
     *AuLostError, *AuBusyError, *AuTimeoutError, *AuIOError;
 static PyObject *AudioType, *BufferType, *StreamType, *WavType, *CaptureType, *OnsetType;
 static ysp_audio_api g_api;
+/* The enum classes, in ysp_audio_bind.h's order (docs/bindings.md, "One way:
+ * enums"): an argument takes its class's member only, a result is the member. */
+static ysp_penum au_enum[YAB_N_SETS];
+#define AU_OUT(set, v) ysp_penum_out(&au_enum[set], (long)(v))
 
 /* --- times --------------------------------------------------------------------- */
 
@@ -190,31 +197,26 @@ static int au_utf8(PyObject* o, char* buf, size_t cap) {
     return 0;
 }
 
-typedef struct au_name { const char* name; int value; } au_name;
-
-static const au_name au_backends[] = {
-    { "auto", YAU_BACKEND_AUTO }, { "wasapi", YAU_BACKEND_WASAPI }, { "coreaudio", YAU_BACKEND_COREAUDIO },
-    { "alsa", YAU_BACKEND_ALSA }, { "pulse", YAU_BACKEND_PULSE }, { "web", YAU_BACKEND_WEB },
-    { "null", YAU_BACKEND_NULL }, { NULL, 0 },
-};
-static const au_name au_samples[] = { { "f32", YAU_F32 }, { "s16", YAU_S16 }, { "s24", YAU_S24 }, { NULL, 0 } };
-
-static int au_lookup(PyObject* o, const au_name* t, const char* what, int* out) {
-    char s[32], *p;
-    int i;
-    if (!o || o == Py_None) return 0;
-    if (!PyUnicode_Check(o)) { PyErr_Format(PyExc_TypeError, "%s: a name", what); return -1; }
-    if (au_utf8(o, s, sizeof s) < 0) return -1;
-    for (p = s; *p; p++) if (*p >= 'A' && *p <= 'Z') *p = (char)(*p + 32);
-    for (i = 0; t[i].name; i++) if (strcmp(s, t[i].name) == 0) { *out = t[i].value; return 0; }
-    PyErr_Format(AuArgumentError, "%s: unknown name '%s'", what, s);
-    return -1;
+/* An enum argument: a member of its class only; left out (NULL), *out keeps
+ * the default. */
+static int au_enum_arg(int set, PyObject* o, const char* what, int* out) {
+    return ysp_penum_arg_opt(&au_enum[set], o, what, out);
 }
 
-static const char* au_backend_name(int b) {
-    int i;
-    for (i = 0; au_backends[i].name; i++) if (au_backends[i].value == b) return au_backends[i].name;
-    return b == YAU_BACKEND_CUSTOM ? "custom" : "?";
+/* miniaudio's backend to the member; None for one that ysp/audio.h does not
+ * drive (JACK, DirectSound, ...), which devices() can report under AUTO. */
+static PyObject* au_ma_backend_out(ma_backend mb) {
+    int b;
+    switch (mb) {
+    case ma_backend_wasapi: b = YAU_BACKEND_WASAPI; break;
+    case ma_backend_coreaudio: b = YAU_BACKEND_COREAUDIO; break;
+    case ma_backend_alsa: b = YAU_BACKEND_ALSA; break;
+    case ma_backend_pulseaudio: b = YAU_BACKEND_PULSE; break;
+    case ma_backend_webaudio: b = YAU_BACKEND_WEB; break;
+    case ma_backend_null: b = YAU_BACKEND_NULL; break;
+    default: Py_RETURN_NONE;
+    }
+    return AU_OUT(YAB_BACKEND, b);
 }
 
 /* A path as bytes in the file system encoding (str, bytes or os.PathLike):
@@ -358,8 +360,8 @@ static PyStructSequence_Field au_onset_fields[] = {
     { "rendered_at", "when the callback rendered start_frame, seconds" },
     { "rendered_at_ns", "the same, exact ns" },
     { "buffer_id", "the buffer's or stream's id" },
-    { "flags", "PENDING, LATE, CANCELED, STOPPED, XRUN, CLIPPED, UNCONFIRMED, BELOW_TIER, LOST, GAP bits" },
-    { "tier", "TIER_1 to TIER_3, TIER_SIM, TIER_WEB" },
+    { "flags", "an OnsetFlag: PENDING, LATE, CANCELED, STOPPED, XRUN, CLIPPED, UNCONFIRMED, BELOW_TIER, LOST, GAP" },
+    { "tier", "a Tier: T1 to T3, SIM, WEB; UNKNOWN while pending" },
     { "sample", "the source's sample on start_frame" },
     { "gap_frames", "a stream's silent frames" },
     { "pending", "True: not complete yet, the plan so far" },
@@ -390,8 +392,8 @@ static PyObject* au_onset(const yau_onset* r, int pending) {
     v[10] = PyFloat_FromDouble(au_s(r->rendered_at));
     v[11] = PyLong_FromLongLong(r->rendered_at);
     v[12] = PyLong_FromUnsignedLong(r->buffer_id);
-    v[13] = PyLong_FromLong(r->flags);
-    v[14] = PyLong_FromLong(r->tier);
+    v[13] = AU_OUT(YAB_ONSET_FLAG, r->flags);
+    v[14] = AU_OUT(YAB_TIER, r->tier);
     v[15] = PyLong_FromLongLong(r->sample);
     v[16] = PyLong_FromLongLong(r->gap_frames);
     v[17] = PyBool_FromLong(pending);
@@ -481,7 +483,7 @@ static int Audio_init(PyObject* self, PyObject* args, PyObject* kw) {
     static char* kwlist[] = { "device", "backend", "rate", "channels", "sample", "exclusive", "period", "voices",
                               "queue", "min_tier", "onset_offset", "arena_bytes", "device_index", NULL };
     AudioObject* o = AU_OF(self);
-    PyObject *dev = Py_None, *backend = NULL, *sample = NULL;
+    PyObject *dev = Py_None, *backend = NULL, *sample = NULL, *tier = NULL;
     unsigned int rate = 48000;
     int channels = 2, exclusive = 0, voices = 0, queue = 0, min_tier = 0, b = 0, smp = 0;
     unsigned int device_index = 0;
@@ -491,10 +493,18 @@ static int Audio_init(PyObject* self, PyObject* args, PyObject* kw) {
     bool ok;
     int64_t pf = 0;
     if (o->box) { PyErr_SetString(AuError, "Audio.__init__ called twice"); return -1; }
-    if (!PyArg_ParseTupleAndKeywords(args, kw, "|O$OIiOpdiiidnI", kwlist, &dev, &backend, &rate, &channels, &sample,
-                                     &exclusive, &period, &voices, &queue, &min_tier, &offset, &arena, &device_index))
+    if (!PyArg_ParseTupleAndKeywords(args, kw, "|O$OIiOpdiiOdnI", kwlist, &dev, &backend, &rate, &channels, &sample,
+                                     &exclusive, &period, &voices, &queue, &tier, &offset, &arena, &device_index))
         return -1;
-    if (au_lookup(backend, au_backends, "backend", &b) < 0 || au_lookup(sample, au_samples, "sample", &smp) < 0) return -1;
+    if (au_enum_arg(YAB_BACKEND, backend, "backend", &b) < 0 || au_enum_arg(YAB_SAMPLE, sample, "sample", &smp) < 0 ||
+        au_enum_arg(YAB_TIER, tier, "min_tier", &min_tier) < 0)
+        return -1;
+    /* desc.min_tier is 1 to 3, 0 off: off is leaving it out, not UNKNOWN (docs/audio.md, "Enum values in
+     * the parameter table"). */
+    if (tier && (min_tier < YAU_TIER_1 || min_tier > YAU_TIER_3)) {
+        PyErr_SetString(AuArgumentError, "min_tier: Tier.T1, T2 or T3; leave it out for off");
+        return -1;
+    }
     if (channels < 1 || channels > YAU_MAX_CHANNELS) { PyErr_Format(AuArgumentError, "channels: 1 to %d", YAU_MAX_CHANNELS); return -1; }
     if (rate == 0) { PyErr_SetString(AuArgumentError, "rate: Hz, > 0"); return -1; }
     if (arena < 0) { PyErr_SetString(AuArgumentError, "arena_bytes: >= 0"); return -1; }
@@ -575,13 +585,13 @@ static PyObject* Audio_caps(PyObject* self, PyObject* unused) {
     if (!au_ready(o)) return NULL;
     yau_get_caps(&o->box->au, &c);
     r = c.rate ? (double)c.rate : 1.0;
-    return Py_BuildValue("{s:s,s:s,s:I,s:i,s:i,s:d,s:i,s:d,s:i,s:N,s:N,s:s,s:d,s:d,s:I,s:d,s:L,s:I,s:i,s:N,s:N,s:s,s:I,s:i}",
-        "backend", au_backend_name(c.backend), "name", c.name, "rate", (unsigned)c.rate, "channels", (int)c.channels,
+    return Py_BuildValue("{s:N,s:s,s:I,s:i,s:i,s:d,s:i,s:d,s:i,s:N,s:N,s:N,s:d,s:d,s:I,s:d,s:L,s:I,s:N,s:N,s:N,s:s,s:I,s:i}",
+        "backend", AU_OUT(YAB_BACKEND, c.backend), "name", c.name, "rate", (unsigned)c.rate, "channels", (int)c.channels,
         "out", (int)c.out, "period", c.period / r, "period_frames", (int)c.period, "buffer", c.buffer / r,
         "buffer_frames", (int)c.buffer, "exclusive", PyBool_FromLong(c.exclusive), "low_latency", PyBool_FromLong(c.low_latency),
-        "pos_source", c.pos_source == YAU_POS_DEVICE ? "device" : "callback", "drift_ppm", c.drift_ppm,
+        "pos_source", AU_OUT(YAB_POS_SOURCE, c.pos_source), "drift_ppm", c.drift_ppm,
         "fit_spread", c.fit_spread_ns / 1e9, "fit_points", (unsigned)c.fit_points, "lead", au_s(c.lead_ns),
-        "lead_ns", (long long)c.lead_ns, "xruns", (unsigned)c.xruns, "worst_tier", (int)c.worst_tier,
+        "lead_ns", (long long)c.lead_ns, "xruns", (unsigned)c.xruns, "worst_tier", AU_OUT(YAB_TIER, c.worst_tier),
         "os_latency", au_claim(c.os_latency_ns), "os_stream_latency", au_claim(c.os_stream_latency_ns),
         "os_latency_src", c.os_latency_src, "gaps", (unsigned)c.gaps, "queue", (int)c.queue);
 }
@@ -662,7 +672,6 @@ static PyObject* Audio_tone(PyObject* self, PyObject* args, PyObject* kw) {
 
 static PyObject* Audio_noise(PyObject* self, PyObject* args, PyObject* kw) {
     static char* kwlist[] = { "duration", "rms", "ramp", "seed", "dist", "channels", "id", NULL };
-    static const au_name dists[] = { { "gauss", YAU_GAUSS }, { "uniform", YAU_UNIFORM }, { NULL, 0 } };
     AudioObject* o = AU_OF(self);
     yau_noise_desc d;
     double dur, ramp = 0.0;
@@ -674,7 +683,7 @@ static PyObject* Audio_noise(PyObject* self, PyObject* args, PyObject* kw) {
     memset(&d, 0, sizeof d);
     if (!au_ready(o) || !PyArg_ParseTupleAndKeywords(args, kw, "df|$dKOiI", kwlist, &dur, &rms, &ramp, &seed, &dist, &ch, &id))
         return NULL;
-    if (au_lookup(dist, dists, "dist", &di) < 0) return NULL;
+    if (au_enum_arg(YAB_DIST, dist, "dist", &di) < 0) return NULL;
     if (au_s_to_ns(dur, "duration", &d.dur_ns) < 0 || au_s_to_ns(ramp, "ramp", &d.ramp_ns) < 0) return NULL;
     if (ch < 1 || ch > YAU_MAX_CHANNELS) { PyErr_SetString(AuArgumentError, "channels: 1 or the device's"); return NULL; }
     d.rms = rms; d.seed = seed; d.dist = di; d.channels = (uint16_t)ch;
@@ -926,18 +935,19 @@ static PyObject* Audio_stream(PyObject* self, PyObject* args, PyObject* kw) {
     if (!au_ready(o) || !PyArg_ParseTupleAndKeywords(args, kw, "|i$dOLI", kwlist, &ch, &ring, &pre, &first, &id)) return NULL;
     rate = o->box->au.dcaps.rate ? o->box->au.dcaps.rate : 48000;
     if (au_s_to_frames(ring, rate, "ring", &d.frames) < 0) return NULL;
+    /* Seconds; 0 starts at once (YAU_PREROLL_NONE). None, as left out, is the
+     * header's default, a quarter of the ring: one spelling for each. */
     if (pre != Py_None) {
-        if (PyUnicode_Check(pre)) {
-            char s[8];
-            if (au_utf8(pre, s, sizeof s) < 0) return NULL;
-            if (strcmp(s, "none") != 0) { PyErr_SetString(AuArgumentError, "preroll: seconds, or \"none\""); return NULL; }
-            d.preroll = YAU_PREROLL_NONE;
-        } else {
-            double p = PyFloat_AsDouble(pre);
-            if (p == -1.0 && PyErr_Occurred()) return NULL;
-            if (au_s_to_frames(p, rate, "preroll", &d.preroll) < 0) return NULL;
-            if (d.preroll == 0) d.preroll = YAU_PREROLL_NONE;
+        double p;
+        /* A bool or an enum member is an int subclass: not a duration. */
+        p = PyLong_Check(pre) && !PyLong_CheckExact(pre) ? -1.0 : PyFloat_AsDouble(pre);
+        if (p == -1.0 && (PyErr_Occurred() || (PyLong_Check(pre) && !PyLong_CheckExact(pre)))) {
+            PyErr_Clear();
+            PyErr_SetString(PyExc_TypeError, "preroll: seconds (0: start at once), or None for a quarter of the ring");
+            return NULL;
         }
+        if (au_s_to_frames(p, rate, "preroll", &d.preroll) < 0) return NULL;
+        if (d.preroll == 0) d.preroll = YAU_PREROLL_NONE;
     }
     if (ch < 0 || ch > YAU_MAX_CHANNELS) { PyErr_SetString(AuArgumentError, "channels: 1 or the device's"); return NULL; }
     d.channels = (uint16_t)ch;
@@ -990,41 +1000,42 @@ static PyObject* Audio_wav(PyObject* self, PyObject* args, PyObject* kw) {
 }
 
 static PyMethodDef Audio_methods[] = {
-    { "close", Audio_close, METH_NOARGS, "close(): stop the device; every record completes. BusyError while another module holds it." },
-    { "__enter__", Audio_enter, METH_NOARGS, NULL },
-    { "__exit__", Audio_exit, METH_VARARGS, NULL },
-    { "caps", Audio_caps, METH_NOARGS, "caps() -> dict: what the device runs at (seconds and frames), the fit, the lead, the claims." },
-    { "describe", Audio_describe, METH_NOARGS, "describe() -> str: one line for the log." },
-    { "frame_at", Audio_frame_at, METH_O, "frame_at(t) -> int or None: the stream frame on which time t falls (the fit)." },
-    { "time_of", Audio_time_of, METH_O, "time_of(frame) -> (seconds, ns) or None: the fit's time of a stream frame." },
-    { "update", Audio_update, METH_NOARGS, "update() -> int: move completed records into the handle." },
+    { "close", Audio_close, METH_NOARGS, "close($self, /)\n--\n\nStops the device; every record completes. BusyError while another module holds it." },
+    { "__enter__", Audio_enter, METH_NOARGS, "__enter__($self, /)\n--\n\nThe Audio itself." },
+    { "__exit__", Audio_exit, METH_VARARGS, "__exit__($self, /, *args)\n--\n\nclose()." },
+    { "caps", Audio_caps, METH_NOARGS, "caps($self, /)\n--\n\nA dict: what the device runs at (seconds and frames), the fit, the lead, the claims." },
+    { "describe", Audio_describe, METH_NOARGS, "describe($self, /)\n--\n\nOne line for the log." },
+    { "frame_at", Audio_frame_at, METH_O, "frame_at($self, t, /)\n--\n\nAn int or None: the stream frame on which time t falls (the fit)." },
+    { "time_of", Audio_time_of, METH_O, "time_of($self, frame, /)\n--\n\n(seconds, ns) or None: the fit's time of a stream frame." },
+    { "update", Audio_update, METH_NOARGS, "update($self, /)\n--\n\nMoves completed records into the handle; returns their count." },
     { "tone", (PyCFunction)(void (*)(void))Audio_tone, METH_VARARGS | METH_KEYWORDS,
-      "tone(hz, duration, peak, *, ramp=0, phase=0, channels=1, id=0) -> Buffer: a sine at the device rate, in the arena." },
+      "tone($self, /, hz, duration, peak, *, ramp=0, phase=0, channels=1, id=0)\n--\n\nA Buffer: a sine at the device rate, in the arena." },
     { "noise", (PyCFunction)(void (*)(void))Audio_noise, METH_VARARGS | METH_KEYWORDS,
-      "noise(duration, rms, *, ramp=0, seed=0, dist='gauss', channels=1, id=0) -> Buffer. Noise that would clip is refused." },
+      "noise($self, /, duration, rms, *, ramp=0, seed=0, dist=..., channels=1, id=0)\n--\n\nA Buffer of noise; dist is a Dist, GAUSS when left out. Noise that would clip is refused." },
     { "click", (PyCFunction)(void (*)(void))Audio_click, METH_VARARGS | METH_KEYWORDS,
-      "click(peak, duration=0, *, id=0) -> Buffer: a rectangular click; 0 = one frame." },
+      "click($self, /, peak, duration=0, *, id=0)\n--\n\nA Buffer: a rectangular click; 0 = one frame." },
     { "buffer", (PyCFunction)(void (*)(void))Audio_buffer, METH_VARARGS | METH_KEYWORDS,
-      "buffer(data, channels=0, *, id=0) -> Buffer: float32 or float64 samples (1-D, or frames x channels) copied into the arena." },
+      "buffer($self, /, data, channels=0, *, id=0)\n--\n\nA Buffer: float32 or float64 samples (1-D, or frames x channels) copied into the arena." },
     { "load_wav", (PyCFunction)(void (*)(void))Audio_load_wav, METH_VARARGS | METH_KEYWORDS,
-      "load_wav(path, *, id=0) -> Buffer: a whole WAV file in the arena, at the device rate." },
-    { "arena_reset", Audio_arena_reset, METH_NOARGS, "arena_reset(): free every buffer and arena ring; BusyError while one plays." },
-    { "play_at", Audio_play_at, METH_VARARGS, "play_at(buffer, t) -> id: play at time t (seconds, ysp_rt clock; 0: as soon as it can)." },
+      "load_wav($self, /, path, *, id=0)\n--\n\nA Buffer: a whole WAV file in the arena, at the device rate." },
+    { "arena_reset", Audio_arena_reset, METH_NOARGS, "arena_reset($self, /)\n--\n\nFrees every buffer and arena ring; BusyError while one plays." },
+    { "play_at", Audio_play_at, METH_VARARGS, "play_at($self, buffer, t, /)\n--\n\nThe play's id: plays at time t (seconds, ysp_rt clock; 0: as soon as it can)." },
     { "play", (PyCFunction)(void (*)(void))Audio_play, METH_VARARGS | METH_KEYWORDS,
-      "play(sound, at=0, *, db=0, channels=None, offset=0, frames=0, loops=0) -> id. sound: a Buffer, Stream or Wav; "
+      "play($self, /, sound, at=0, *, db=0, channels=None, offset=0, frames=0, loops=0)\n--\n\nThe play's id. sound: a Buffer, Stream or Wav; "
       "channels: a mask or channel numbers from 0; loops -1: until stopped." },
-    { "cancel", Audio_cancel, METH_O, "cancel(id): a sound not started never plays; one playing stops at the next block." },
+    { "cancel", Audio_cancel, METH_O, "cancel($self, id, /)\n--\n\nA sound not started never plays; one playing stops at the next block." },
     { "stop", (PyCFunction)(void (*)(void))Audio_stop, METH_VARARGS | METH_KEYWORDS,
-      "stop(id=0, *, at=0, ramp=0): a raised-cosine fade of `ramp` seconds that ends at `at`; id 0: every sound." },
+      "stop($self, /, id=0, *, at=0, ramp=0)\n--\n\nA raised-cosine fade of `ramp` seconds that ends at `at`; id 0: every sound." },
     { "gain", (PyCFunction)(void (*)(void))Audio_gain, METH_VARARGS | METH_KEYWORDS,
-      "gain(id, db, *, at=0, ramp=0): a linear change of gain from `at` over `ramp` seconds." },
-    { "result", Audio_result, METH_O, "result(id) -> Onset: the record; pending=True until the onset is known." },
+      "gain($self, /, id, db, *, at=0, ramp=0)\n--\n\nA linear change of gain from `at` over `ramp` seconds." },
+    { "result", Audio_result, METH_O, "result($self, id, /)\n--\n\nThe record, an Onset; pending=True until the onset is known." },
     { "wait", (PyCFunction)(void (*)(void))Audio_wait, METH_VARARGS | METH_KEYWORDS,
-      "wait(id, timeout=inf) -> Onset: block (GIL released) until the record is complete. TimeoutError." },
+      "wait($self, /, id, timeout=1e309)\n--\n\nThe Onset: blocks (GIL released) until the record is complete; timeout in seconds, math.inf (1e309, the default) for none. TimeoutError." },
     { "stream", (PyCFunction)(void (*)(void))Audio_stream, METH_VARARGS | METH_KEYWORDS,
-      "stream(channels=0, *, ring=1.0, preroll=None, first=0, id=0) -> Stream: a voice that Stream.write() fills." },
+      "stream($self, /, channels=0, *, ring=1.0, preroll=None, first=0, id=0)\n--\n\nA Stream: a voice that Stream.write() fills. "
+      "preroll: the seconds a play at 0 waits for; 0 starts at once; None, a quarter of the ring." },
     { "wav", (PyCFunction)(void (*)(void))Audio_wav, METH_VARARGS | METH_KEYWORDS,
-      "wav(path=None, *, data=None, loops=0, start=0, ring=1.0, id=0) -> Wav: a WAV file streamed; feed() fills its ring." },
+      "wav($self, /, path=None, *, data=None, loops=0, start=0, ring=1.0, id=0)\n--\n\nA Wav: a WAV file streamed; feed() fills its ring." },
     { NULL, NULL, 0, NULL }
 };
 
@@ -1038,9 +1049,9 @@ static PyGetSetDef Audio_getset[] = {
 };
 
 static PyType_Slot Audio_slots[] = {
-    { Py_tp_doc, "Audio(device=None, *, backend='auto', rate=48000, channels=2, sample='f32', exclusive=False, period=0, "
-                 "voices=0, queue=0, min_tier=0, onset_offset=0, arena_bytes=0, device_index=0): an output on the ysp_rt "
-                 "clock (ysp/audio.h). device: part of a name from devices(); backend 'null' for tests. Opening "
+    { Py_tp_doc, "Audio(device=None, *, backend=Backend.AUTO, rate=48000, channels=2, sample=Sample.F32, exclusive=False, "
+                 "period=0, voices=0, queue=0, min_tier=..., onset_offset=0, arena_bytes=0, device_index=0)\n--\n\nAn output on the ysp_rt "
+                 "clock (ysp/audio.h). device: part of a name from devices(); backend=Backend.NULL for tests; min_tier (T1, T2 or T3; left out: off) flags onsets of a worse tier. Opening "
                  "refuses any format or rate conversion (STRICT OPEN)." },
     { Py_tp_new, PyType_GenericNew },
     { Py_tp_init, Audio_init },
@@ -1090,7 +1101,7 @@ static PyObject* Buffer_samples(PyObject* self, PyObject* unused) {
 }
 
 static PyMethodDef Buffer_methods[] = {
-    { "samples", Buffer_samples, METH_NOARGS, "samples() -> memoryview('f') of frames x channels: a copy." },
+    { "samples", Buffer_samples, METH_NOARGS, "samples($self, /)\n--\n\nA memoryview('f') of frames x channels: a copy." },
     { NULL, NULL, 0, NULL }
 };
 
@@ -1165,12 +1176,11 @@ static PyObject* Stream_reset(PyObject* self, PyObject* args) {
 static PyObject* Stream_info(PyObject* self, PyObject* unused) {
     yau_stream* st = st_ready((StreamObject*)self);
     yau_stream_info i;
-    static const char* states[] = { "idle", "queued", "waiting", "playing", "ended" };
     (void)unused;
     if (!st) return NULL;
     yau_stream_get_info(st, &i);
-    return Py_BuildValue("{s:s,s:N,s:N,s:L,s:L,s:L,s:L,s:L,s:L,s:L,s:L,s:L,s:L,s:L,s:I,s:L,s:L}",
-        "state", i.state >= 0 && i.state <= 4 ? states[i.state] : "?", "started", PyBool_FromLong(i.started),
+    return Py_BuildValue("{s:N,s:N,s:N,s:L,s:L,s:L,s:L,s:L,s:L,s:L,s:L,s:L,s:L,s:L,s:I,s:L,s:L}",
+        "state", AU_OUT(YAB_STREAM_STATE, i.state), "started", PyBool_FromLong(i.started),
         "ready", PyBool_FromLong(i.ready), "id", (long long)i.id, "first", (long long)i.first, "written", (long long)i.written,
         "read", (long long)i.read, "fill", (long long)i.fill, "preroll", (long long)i.preroll, "next", (long long)i.next,
         "start_frame", (long long)i.start_frame, "frames_to_start", (long long)i.frames_to_start,
@@ -1264,31 +1274,31 @@ static PyObject* Wav_get(PyObject* self, void* which) {
     if (!st_ready(s)) return NULL;
     w = (yau_wav*)s->c->obj;
     if (which) return PyBool_FromLong(yau_wav_wants(w));
-    return Py_BuildValue("{s:I,s:i,s:i,s:L,s:d,s:N}", "rate", (unsigned)w->info.rate, "channels", (int)w->info.channels,
-                         "format", (int)w->info.format, "frames", (long long)w->info.frames,
+    return Py_BuildValue("{s:I,s:i,s:N,s:L,s:d,s:N}", "rate", (unsigned)w->info.rate, "channels", (int)w->info.channels,
+                         "format", AU_OUT(YAB_WAV_FORMAT, w->info.format), "frames", (long long)w->info.frames,
                          "duration", w->info.rate ? (double)w->info.frames / w->info.rate : 0.0, "rf64", PyBool_FromLong(w->info.rf64));
 }
 
 static PyMethodDef Stream_methods[] = {
-    { "write", Stream_write, METH_O, "write(data) -> frames taken: float32/float64 samples into the ring (the producer's call)." },
-    { "end", Stream_end, METH_NOARGS, "end(): no sample follows the last one written; the play then ends there." },
-    { "reset", Stream_reset, METH_VARARGS, "reset(first=0): empty the ring and number the next sample; BusyError while playing." },
-    { "info", Stream_info, METH_NOARGS, "info() -> dict: state, fill, origin, gaps (yau_stream_get_info)." },
-    { "play", (PyCFunction)(void (*)(void))Stream_play, METH_VARARGS | METH_KEYWORDS, "play(at=0, *, db=0, channels=None) -> id." },
-    { "sample_at", Stream_sample_at, METH_O, "sample_at(t) -> int or None: the sample on the frame of time t, once started." },
-    { "time_of", Stream_time_of, METH_O, "time_of(sample) -> (seconds, ns) or None, once started." },
-    { "close", Stream_close, METH_NOARGS, "close(): cancel a play still running and wait for the device to let go." },
+    { "write", Stream_write, METH_O, "write($self, data, /)\n--\n\nThe frames taken: float32/float64 samples into the ring (the producer's call)." },
+    { "end", Stream_end, METH_NOARGS, "end($self, /)\n--\n\nNo sample follows the last one written; the play then ends there." },
+    { "reset", Stream_reset, METH_VARARGS, "reset($self, first=0, /)\n--\n\nEmpties the ring and number the next sample; BusyError while playing." },
+    { "info", Stream_info, METH_NOARGS, "info($self, /)\n--\n\nA dict: state (a StreamState), fill, origin, gaps (yau_stream_get_info)." },
+    { "play", (PyCFunction)(void (*)(void))Stream_play, METH_VARARGS | METH_KEYWORDS, "play($self, /, at=0, *, db=0, channels=None)\n--\n\nThe play's id." },
+    { "sample_at", Stream_sample_at, METH_O, "sample_at($self, t, /)\n--\n\nAn int or None: the sample on the frame of time t, once started." },
+    { "time_of", Stream_time_of, METH_O, "time_of($self, sample, /)\n--\n\n(seconds, ns) or None, once started." },
+    { "close", Stream_close, METH_NOARGS, "close($self, /)\n--\n\nCancels a play still running and waits for the device to let go." },
     { NULL, NULL, 0, NULL }
 };
 
 static PyMethodDef Wav_methods[] = {
-    { "feed", Wav_feed, METH_VARARGS, "feed(max_frames=0) -> frames written: read the file into the ring (0: until full); GIL released." },
-    { "seek", Wav_seek, METH_O, "seek(sample): the next play starts at this sample; BusyError while playing." },
-    { "info", Stream_info, METH_NOARGS, "info() -> dict: the stream's state (yau_stream_get_info)." },
-    { "play", (PyCFunction)(void (*)(void))Stream_play, METH_VARARGS | METH_KEYWORDS, "play(at=0, *, db=0, channels=None) -> id." },
-    { "sample_at", Stream_sample_at, METH_O, "sample_at(t) -> int or None." },
-    { "time_of", Stream_time_of, METH_O, "time_of(sample) -> (seconds, ns) or None." },
-    { "close", Stream_close, METH_NOARGS, "close(): cancel a play still running and close the file." },
+    { "feed", Wav_feed, METH_VARARGS, "feed($self, max_frames=0, /)\n--\n\nThe frames written: reads the file into the ring (0: until full); GIL released." },
+    { "seek", Wav_seek, METH_O, "seek($self, sample, /)\n--\n\nThe next play starts at this sample; BusyError while playing." },
+    { "info", Stream_info, METH_NOARGS, "info($self, /)\n--\n\nA dict: the stream's state (yau_stream_get_info)." },
+    { "play", (PyCFunction)(void (*)(void))Stream_play, METH_VARARGS | METH_KEYWORDS, "play($self, /, at=0, *, db=0, channels=None)\n--\n\nThe play's id." },
+    { "sample_at", Stream_sample_at, METH_O, "sample_at($self, t, /)\n--\n\nAn int or None." },
+    { "time_of", Stream_time_of, METH_O, "time_of($self, sample, /)\n--\n\n(seconds, ns) or None." },
+    { "close", Stream_close, METH_NOARGS, "close($self, /)\n--\n\nCancels a play still running and closes the file." },
     { NULL, NULL, 0, NULL }
 };
 
@@ -1359,7 +1369,7 @@ static int Capture_init(PyObject* self, PyObject* args, PyObject* kw) {
     if (!PyArg_ParseTupleAndKeywords(args, kw, "|O$OIiOpdddI", kwlist, &dev, &backend, &rate, &channels, &sample, &exclusive,
                                      &period, &ring, &offset, &device_index))
         return -1;
-    if (au_lookup(backend, au_backends, "backend", &b) < 0 || au_lookup(sample, au_samples, "sample", &smp) < 0) return -1;
+    if (au_enum_arg(YAB_BACKEND, backend, "backend", &b) < 0 || au_enum_arg(YAB_SAMPLE, sample, "sample", &smp) < 0) return -1;
     if (rate == 0) { PyErr_SetString(AuArgumentError, "rate: Hz, > 0"); return -1; }
     if (channels < 0 || channels > YAU_MAX_CHANNELS) { PyErr_SetString(AuArgumentError, "channels: 0 (the device's) to 64"); return -1; }
     if (au_s_to_frames(period, rate, "period", &pf) < 0 || au_s_to_frames(ring, rate, "ring", &rf) < 0) return -1;
@@ -1444,10 +1454,10 @@ static PyObject* Capture_info(PyObject* self, PyObject* unused) {
     yau_capture_update(o->c);
     yau_capture_get_info(o->c, &i);
     r = i.rate ? (double)i.rate : 1.0;
-    return Py_BuildValue("{s:s,s:I,s:i,s:i,s:d,s:d,s:N,s:N,s:s,s:i,s:d,s:d,s:I,s:I,s:I,s:I,s:L,s:L,s:L,s:L,s:N,s:N}",
+    return Py_BuildValue("{s:s,s:I,s:i,s:i,s:d,s:d,s:N,s:N,s:N,s:N,s:d,s:d,s:I,s:I,s:I,s:I,s:L,s:L,s:L,s:L,s:N,s:N}",
         "name", i.name, "rate", (unsigned)i.rate, "channels", (int)i.channels, "in", (int)i.in, "period", i.period / r,
         "buffer", i.buffer / r, "exclusive", PyBool_FromLong(i.exclusive), "fit_ready", PyBool_FromLong(i.fit_ready),
-        "pos_source", i.pos_source == YAU_POS_DEVICE ? "device" : "callback", "tier", (int)i.tier, "drift_ppm", i.drift_ppm,
+        "pos_source", AU_OUT(YAB_POS_SOURCE, i.pos_source), "tier", AU_OUT(YAB_TIER, i.tier), "drift_ppm", i.drift_ppm,
         "fit_spread", i.fit_spread_ns / 1e9, "fit_points", (unsigned)i.fit_points, "xruns", (unsigned)i.xruns,
         "drops", (unsigned)i.drops, "set_aside", (unsigned)i.set_aside, "frames", (long long)i.frames,
         "dropped", (long long)i.dropped, "lost", (long long)i.lost, "fill", (long long)i.fill[0],
@@ -1464,23 +1474,23 @@ static PyObject* Capture_describe(PyObject* self, PyObject* unused) {
 }
 
 static PyMethodDef Capture_methods[] = {
-    { "close", Capture_close, METH_NOARGS, "close(): stop the input." },
-    { "__enter__", Capture_enter, METH_NOARGS, NULL },
-    { "__exit__", Capture_exit, METH_VARARGS, NULL },
+    { "close", Capture_close, METH_NOARGS, "close($self, /)\n--\n\nStops the input." },
+    { "__enter__", Capture_enter, METH_NOARGS, "__enter__($self, /)\n--\n\nThe Capture itself." },
+    { "__exit__", Capture_exit, METH_VARARGS, "__exit__($self, /, *args)\n--\n\nclose()." },
     { "read", Capture_read, METH_VARARGS,
-      "read(max_frames=-1) -> (memoryview('f') frames x channels, first_frame): the captured frames up to the next gap "
+      "read($self, max_frames=-1, /)\n--\n\n(memoryview('f') frames x channels, first_frame): the captured frames up to the next gap "
       "(-1: all waiting). first_frame is the capture frame of row 0." },
-    { "time_of", Capture_time_of, METH_O, "time_of(frame) -> (seconds, ns) or None: an int frame, or a float (a detector's crossing)." },
-    { "frame_at", Capture_frame_at, METH_O, "frame_at(t) -> int or None: the capture frame at time t." },
-    { "info", Capture_info, METH_NOARGS, "info() -> dict: format, fit, tier, losses and drops, fill." },
-    { "describe", Capture_describe, METH_NOARGS, "describe() -> str: one line for the log." },
+    { "time_of", Capture_time_of, METH_O, "time_of($self, frame, /)\n--\n\n(seconds, ns) or None: an int frame, or a float (a detector's crossing)." },
+    { "frame_at", Capture_frame_at, METH_O, "frame_at($self, t, /)\n--\n\nAn int or None: the capture frame at time t." },
+    { "info", Capture_info, METH_NOARGS, "info($self, /)\n--\n\nA dict: format, fit, tier (a Tier), losses and drops, fill." },
+    { "describe", Capture_describe, METH_NOARGS, "describe($self, /)\n--\n\nOne line for the log." },
     { NULL, NULL, 0, NULL }
 };
 
 static PyType_Slot Capture_slots[] = {
-    { Py_tp_doc, "Capture(device=None, *, backend='auto', rate=48000, channels=0, sample='f32', exclusive=False, period=0, "
-                 "ring=2.0, offset=0, device_index=0): an input on the ysp_rt clock; every frame has a time from the "
-                 "input's own fit. Tier 3 on hardware, SIM on 'null'." },
+    { Py_tp_doc, "Capture(device=None, *, backend=Backend.AUTO, rate=48000, channels=0, sample=Sample.F32, exclusive=False, "
+                 "period=0, ring=2.0, offset=0, device_index=0)\n--\n\nAn input on the ysp_rt clock; every frame has a time from the "
+                 "input's own fit. Tier.T3 on hardware, SIM on Backend.NULL." },
     { Py_tp_new, PyType_GenericNew },
     { Py_tp_init, Capture_init },
     { Py_tp_dealloc, Capture_dealloc },
@@ -1527,7 +1537,7 @@ static PyObject* m_devices(PyObject* m, PyObject* args, PyObject* kw) {
     ma_result r;
     (void)m;
     if (!PyArg_ParseTupleAndKeywords(args, kw, "|Op", kwlist, &backend, &capture)) return NULL;
-    if (au_lookup(backend, au_backends, "backend", &b) < 0) return NULL;
+    if (au_enum_arg(YAB_BACKEND, backend, "backend", &b) < 0) return NULL;
     mb = au_ma_backend(b, &ok);
     Py_BEGIN_ALLOW_THREADS
     r = ma_context_init(ok ? &mb : NULL, ok ? 1 : 0, NULL, &ctx);
@@ -1541,8 +1551,8 @@ static PyObject* m_devices(PyObject* m, PyObject* args, PyObject* kw) {
     n = capture ? cn : pn;
     list = PyList_New(0);
     for (i = 0; list && i < n; i++) {
-        PyObject* d = Py_BuildValue("{s:s,s:N,s:s}", "name", infos[i].name, "default", PyBool_FromLong(infos[i].isDefault),
-                                    "backend", ma_get_backend_name(ctx.backend));
+        PyObject* d = Py_BuildValue("{s:s,s:N,s:N}", "name", infos[i].name, "default", PyBool_FromLong(infos[i].isDefault),
+                                    "backend", au_ma_backend_out(ctx.backend));
         if (!d || PyList_Append(list, d) < 0) { Py_XDECREF(d); Py_CLEAR(list); break; }
         Py_DECREF(d);
     }
@@ -1567,19 +1577,20 @@ static PyObject* m_wav_info(PyObject* m, PyObject* arg) {
     Py_END_ALLOW_THREADS
     Py_DECREF(pb);
     if (rc < 0) { PyErr_SetString(au_exc(rc), err[0] ? err : yau_strerror(rc)); return NULL; }
-    return Py_BuildValue("{s:I,s:i,s:i,s:L,s:d,s:k,s:N}", "rate", (unsigned)info.rate, "channels", (int)info.channels,
-                         "format", (int)info.format, "frames", (long long)info.frames,
+    return Py_BuildValue("{s:I,s:i,s:N,s:L,s:d,s:k,s:N}", "rate", (unsigned)info.rate, "channels", (int)info.channels,
+                         "format", AU_OUT(YAB_WAV_FORMAT, info.format), "frames", (long long)info.frames,
                          "duration", info.rate ? (double)info.frames / info.rate : 0.0, "channel_mask", (unsigned long)info.channel_mask,
                          "rf64", PyBool_FromLong(info.rf64));
 }
 
 static PyMethodDef module_methods[] = {
-    { "now", m_now, METH_NOARGS, "now() -> seconds on the ysp_rt clock (yrt_now_ns()), the clock of every time here." },
-    { "now_ns", m_now_ns, METH_NOARGS, "now_ns() -> int: the same, exact ns." },
-    { "db", m_db, METH_O, "db(x) -> the linear gain of x dB: db(-30) is 0.0316." },
+    { "now", m_now, METH_NOARGS, "now($module, /)\n--\n\nSeconds on the ysp_rt clock (yrt_now_ns()), the clock of every time here." },
+    { "now_ns", m_now_ns, METH_NOARGS, "now_ns($module, /)\n--\n\nnow() in exact int ns." },
+    { "db", m_db, METH_O, "db($module, x, /)\n--\n\nThe linear gain of x dB: db(-30) is 0.0316." },
     { "devices", (PyCFunction)(void (*)(void))m_devices, METH_VARARGS | METH_KEYWORDS,
-      "devices(backend='auto', capture=False) -> [ {name, default, backend} ]: the names Audio(device=...) matches." },
-    { "wav_info", m_wav_info, METH_O, "wav_info(path) -> dict: a WAV file's form without a device; the header's refusals." },
+      "devices($module, /, backend=Backend.AUTO, capture=False)\n--\n\nA list of dicts {name, default, backend}: the names "
+      "Audio(device=...) matches. backend is a Backend, or None for a miniaudio backend that ysp/audio.h does not drive." },
+    { "wav_info", m_wav_info, METH_O, "wav_info($module, path, /)\n--\n\nA dict: a WAV file's form without a device; the header's refusals." },
     { NULL, NULL, 0, NULL }
 };
 
@@ -1609,15 +1620,9 @@ static PyObject* au_add_type(PyObject* m, PyType_Spec* spec, const char* name) {
 PyMODINIT_FUNC PyInit_audio(void) {
     PyObject *m, *b2, *cap;
     int i;
+    /* Counts and one special value of an int field; the sets are classes. */
     static const struct { const char* name; long v; } consts[] = {
-        { "TIER_UNKNOWN", YAU_TIER_UNKNOWN }, { "TIER_1", YAU_TIER_1 }, { "TIER_2", YAU_TIER_2 }, { "TIER_3", YAU_TIER_3 },
-        { "TIER_SIM", YAU_TIER_SIM }, { "TIER_WEB", YAU_TIER_WEB },
-        { "PENDING", YAU_ONSET_PENDING }, { "LATE", YAU_ONSET_LATE }, { "CANCELED", YAU_ONSET_CANCELED },
-        { "STOPPED", YAU_ONSET_STOPPED }, { "XRUN", YAU_ONSET_XRUN }, { "CLIPPED", YAU_ONSET_CLIPPED },
-        { "UNCONFIRMED", YAU_ONSET_UNCONFIRMED }, { "BELOW_TIER", YAU_ONSET_BELOW_TIER }, { "LOST", YAU_ONSET_LOST },
-        { "GAP", YAU_ONSET_GAP }, { "FOREVER", YAU_FOREVER }, { "MAX_VOICES", YAU_MAX_VOICES },
-        { "MAX_CHANNELS", YAU_MAX_CHANNELS }, { "WAV_S16", YAU_WAV_S16 }, { "WAV_S24", YAU_WAV_S24 },
-        { "WAV_S24_32", YAU_WAV_S24_32 }, { "WAV_F32", YAU_WAV_F32 },
+        { "FOREVER", YAU_FOREVER }, { "MAX_VOICES", YAU_MAX_VOICES }, { "MAX_CHANNELS", YAU_MAX_CHANNELS },
     };
     m = PyModule_Create(&ysp_audio_module);
     if (!m) return NULL;
@@ -1650,6 +1655,13 @@ PyMODINIT_FUNC PyInit_audio(void) {
         goto fail;
     for (i = 0; i < (int)(sizeof consts / sizeof consts[0]); i++)
         if (PyModule_AddIntConstant(m, consts[i].name, consts[i].v) < 0) goto fail;
+    {
+        PyObject* enum_mod = PyImport_ImportModule("enum");
+        if (!enum_mod) goto fail;
+        for (i = 0; i < YAB_N_SETS; i++)
+            if (ysp_penum_init(&au_enum[i], yab_sets[i], m, "ysp.audio", enum_mod) < 0) { Py_DECREF(enum_mod); goto fail; }
+        Py_DECREF(enum_mod);
+    }
     if (PyModule_AddStringConstant(m, "__version__", AU_VERSION) < 0) goto fail;
     ysp_audio_api_fill(&g_api, YSP_SHARE_HOST_PYTHON, au_api_acquire, au_api_release);
     cap = PyCapsule_New(&g_api, YSP_AUDIO_API_CAPSULE, NULL);

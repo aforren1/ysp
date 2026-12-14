@@ -2,9 +2,9 @@
  * (bindings/share/ysp_enum.h)
  *
  * Not a library header: include it after ysp/rt.h and ysp_enum.h. The owner
- * is ysp.rt (bindings/python/ysp_rt): ysp.quest and ysp.aep import its
- * Policy, and ysp.serial and ysp.parallel will at their own turn, so a
- * worker's rung is one class in every module (docs/bindings.md, "Shared
+ * is ysp.rt (bindings/python/ysp_rt): ysp.quest, ysp.aep, ysp.serial and
+ * ysp.parallel import its Policy, so a worker's rung is one class in every
+ * module (docs/bindings.md, "Shared
  * sets"). MEX takes and gives the same names.
  *
  * The names are the C enum's suffixes in lower case: YRT_POLICY_TIME_CRITICAL

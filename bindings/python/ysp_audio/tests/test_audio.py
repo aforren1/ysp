@@ -9,6 +9,7 @@ Python (also from another thread), WAV files streamed and loaded, the
 capture of the null input, and close.
 """
 import array
+import enum
 import math
 import os
 import re
@@ -37,25 +38,55 @@ def test_version_matches_pyproject():
     assert yau.__version__ == v
 
 
-def test_constants_and_clock():
-    assert yau.TIER_SIM == 4 and yau.TIER_2 == 2 and yau.LATE == 0x2 and yau.UNCONFIRMED == 0x40
+def test_enum_classes_and_clock():
+    assert issubclass(yau.Tier, enum.IntEnum) and issubclass(yau.OnsetFlag, enum.IntFlag)
+    assert yau.Tier.SIM == 4 and yau.Tier.T2 == 2 and yau.Tier.WEB == 5
+    assert yau.OnsetFlag.LATE == 0x2 and yau.OnsetFlag.UNCONFIRMED == 0x40 and yau.OnsetFlag.GAP == 0x200
+    assert [m.name for m in yau.Backend] == ["AUTO", "WASAPI", "COREAUDIO", "ALSA", "PULSE", "WEB", "NULL"]
+    assert [m.name for m in yau.Sample] == ["F32", "S16", "S24"] and [m.name for m in yau.Dist] == ["GAUSS", "UNIFORM"]
+    assert [m.name for m in yau.PosSource] == ["CALLBACK", "DEVICE"]
+    assert [m.name for m in yau.StreamState] == ["IDLE", "QUEUED", "WAITING", "PLAYING", "ENDED"]
+    assert [(m.name, int(m)) for m in yau.WavFormat] == [("S16", 1), ("S24", 2), ("S24_32", 3), ("F32", 4)]
+    # ysp.audio's own Tier: yau_tier has WEB, which ysp.input's Tier lacks
+    assert yau.Tier.__module__ == "ysp.audio"
+    # one spelling: no flat constants for the sets
+    for gone in ("TIER_SIM", "TIER_1", "LATE", "PENDING", "UNCONFIRMED", "GAP", "WAV_S16", "WAV_F32"):
+        assert not hasattr(yau, gone), gone
+    assert (yau.FOREVER, yau.MAX_CHANNELS) == (-1, 64)   # a special value and a count stay ints
     a, b = yau.now(), yau.now_ns()
     assert abs(a * 1e9 - b) < 1e8
     assert yau.db(-20) == pytest.approx(0.1, rel=1e-6)
 
 
+def test_enum_arguments_take_members_only():
+    for bad in ("null", 6, True, None, yau.Sample.F32):
+        with pytest.raises(TypeError, match=r"backend: expected ysp\.audio\.Backend"):
+            yau.Audio(backend=bad)
+        with pytest.raises(TypeError, match=r"backend: expected ysp\.audio\.Backend"):
+            yau.devices(backend=bad)
+        with pytest.raises(TypeError, match=r"backend: expected ysp\.audio\.Backend"):
+            yau.Capture(backend=bad)
+    for bad in ("f32", 0, False, None, yau.Backend.NULL):
+        with pytest.raises(TypeError, match=r"sample: expected ysp\.audio\.Sample"):
+            yau.Audio(backend=yau.Backend.NULL, sample=bad)
+        with pytest.raises(TypeError, match=r"sample: expected ysp\.audio\.Sample"):
+            yau.Capture(backend=yau.Backend.NULL, sample=bad)
+    for bad in (3, "t3", None, yau.OnsetFlag.LATE):
+        with pytest.raises(TypeError, match=r"min_tier: expected ysp\.audio\.Tier"):
+            yau.Audio(backend=yau.Backend.NULL, min_tier=bad)
+
+
 def test_devices():
-    d = yau.devices(backend="null")
+    d = yau.devices(backend=yau.Backend.NULL)
     assert len(d) == 1 and d[0]["default"] and "NULL" in d[0]["name"]
-    assert isinstance(yau.devices(), list)
-    assert isinstance(yau.devices(backend="null", capture=True), list)
-    with pytest.raises(yau.ArgumentError):
-        yau.devices(backend="nosuch")
+    assert d[0]["backend"] is yau.Backend.NULL
+    assert all(e["backend"] is None or isinstance(e["backend"], yau.Backend) for e in yau.devices())
+    assert isinstance(yau.devices(backend=yau.Backend.NULL, capture=True), list)
 
 
 @pytest.fixture(scope="module")
 def au():
-    a = yau.Audio(backend="null")
+    a = yau.Audio(backend=yau.Backend.NULL)
     yield a
     a.close()
 
@@ -63,9 +94,10 @@ def au():
 def test_open_caps(au):
     assert au.is_open and au.error == ""
     c = au.caps()
-    assert c["backend"] == "null" and c["rate"] == 48000 and c["channels"] == 2
+    assert c["backend"] is yau.Backend.NULL and c["rate"] == 48000 and c["channels"] == 2
     assert c["period_frames"] == 480 and c["period"] == pytest.approx(0.01)
-    assert c["pos_source"] == "callback" and c["os_latency"] is None
+    assert c["pos_source"] is yau.PosSource.CALLBACK and c["os_latency"] is None
+    assert isinstance(c["worst_tier"], yau.Tier)
     assert "backend=Null" in au.describe()
     # The lead is the time of the frame after the next block, minus now:
     # below 0 while the next callback is more than a period late on the
@@ -83,9 +115,9 @@ def test_strict_open_refuses():
     with pytest.raises(yau.Error):
         yau.Audio(device="no such device name")
     with pytest.raises(yau.ArgumentError):
-        yau.Audio(backend="null", channels=0)
+        yau.Audio(backend=yau.Backend.NULL, channels=0)
     with pytest.raises(yau.ArgumentError):
-        yau.Audio(backend="null", period=-1)
+        yau.Audio(backend=yau.Backend.NULL, period=-1)
 
 
 def test_tone(au):
@@ -110,8 +142,13 @@ def test_noise(au):
     assert rms == pytest.approx(0.05, rel=0.1)
     with pytest.raises(yau.Error, match="rms"):
         au.noise(1.0, 0.4, seed=1)             # Gaussian noise that would clip
-    u = array.array("f", au.noise(0.05, 0.4, dist="uniform").samples().tobytes())
+    u = array.array("f", au.noise(0.05, 0.4, dist=yau.Dist.UNIFORM).samples().tobytes())
     assert max(abs(v) for v in u) <= 1.0
+    g = au.noise(0.05, 0.05, seed=7, dist=yau.Dist.GAUSS).samples().tobytes()
+    assert g == a                                # GAUSS is the default
+    for bad in ("uniform", 1, True, None, yau.Sample.S16):
+        with pytest.raises(TypeError, match=r"dist: expected ysp\.audio\.Dist"):
+            au.noise(0.05, 0.05, dist=bad)
 
 
 def test_click(au):
@@ -153,12 +190,13 @@ def test_buffer_from_numpy(au):
 
 
 def check_record(r, t_s):
-    assert not r.pending and r.tier == yau.TIER_SIM
+    assert not r.pending and r.tier is yau.Tier.SIM
     assert abs(Fraction(r.target_ns) - Fraction(t_s) * 10 ** 9) <= Fraction(1, 2)   # the nearest ns
     assert r.target == pytest.approx(t_s)
     assert r.residual_ns == r.onset_ns - r.target_ns
     assert r.onset == pytest.approx(r.onset_ns / 1e9) and r.residual == pytest.approx(r.residual_ns / 1e9)
-    assert r.start_frame > 0 and r.flags & yau.UNCONFIRMED   # the null device reports no positions
+    assert r.start_frame > 0 and r.flags & yau.OnsetFlag.UNCONFIRMED   # the null device reports no positions
+    assert type(r.flags) is yau.OnsetFlag and type(r.tier) is yau.Tier
 
 
 def test_play_at_and_wait(au):
@@ -167,11 +205,11 @@ def test_play_at_and_wait(au):
     sid = au.play_at(b, t)
     assert sid > 0
     r0 = au.result(sid)
-    assert r0.pending and r0.flags & yau.PENDING
+    assert r0.pending and r0.flags & yau.OnsetFlag.PENDING
     r = au.wait(sid)
     check_record(r, t)
     assert r.buffer_id == 4 and abs(r.residual_ns) <= TOL_NS
-    assert not r.flags & yau.LATE
+    assert not r.flags & yau.OnsetFlag.LATE
     f = au.frame_at(r.onset)
     assert abs(f - r.start_frame) <= TOL_FRAMES
     s, ns = au.time_of(f)
@@ -194,7 +232,21 @@ def test_late(au):
     b = au.click(0.1)
     sid = au.play_at(b, yau.now() - 0.1)                    # already past: LATE
     r = au.wait(sid)
-    assert r.flags & yau.LATE and r.residual_ns > 0
+    assert r.flags & yau.OnsetFlag.LATE and r.residual_ns > 0
+
+
+def test_min_tier():
+    # SIM is worse than T2: every onset of the null device is BELOW_TIER
+    with yau.Audio(backend=yau.Backend.NULL, min_tier=yau.Tier.T2) as a:
+        r = a.wait(a.play_at(a.click(0.1), yau.now() + 0.1))
+        assert r.tier is yau.Tier.SIM and r.flags & yau.OnsetFlag.BELOW_TIER
+    with yau.Audio(backend=yau.Backend.NULL) as a:   # left out: off
+        r = a.wait(a.play_at(a.click(0.1), yau.now() + 0.1))
+        assert not r.flags & yau.OnsetFlag.BELOW_TIER
+    # desc.min_tier is 1 to 3; off is leaving it out, so UNKNOWN is no second spelling
+    for bad in (yau.Tier.UNKNOWN, yau.Tier.SIM, yau.Tier.WEB):
+        with pytest.raises(yau.ArgumentError, match="min_tier"):
+            yau.Audio(backend=yau.Backend.NULL, min_tier=bad)
 
 
 def test_cancel_stop_gain(au):
@@ -202,7 +254,7 @@ def test_cancel_stop_gain(au):
     sid = au.play_at(b, yau.now() + 1.0)
     au.cancel(sid)
     r = au.wait(sid)
-    assert r.flags & yau.CANCELED and r.start_frame == -1
+    assert r.flags & yau.OnsetFlag.CANCELED and r.start_frame == -1
     sid = au.play(b, yau.now() + 0.1, loops=-1)             # until stopped
     au.gain(sid, -12, at=yau.now() + 0.15, ramp=0.01)
     au.stop(sid, at=yau.now() + 0.3, ramp=0.02)
@@ -214,7 +266,7 @@ def test_cancel_stop_gain(au):
         if r.end_frame:
             break
         time.sleep(0.01)
-    assert r.flags & yau.STOPPED and r.end_frame > r.start_frame
+    assert r.flags & yau.OnsetFlag.STOPPED and r.end_frame > r.start_frame
 
 
 def test_refusals(au):
@@ -296,7 +348,7 @@ def test_wait_releases_the_gil(au):
 
 
 def test_buffers_belong_to_their_audio(au):
-    other = yau.Audio(backend="null")
+    other = yau.Audio(backend=yau.Backend.NULL)
     try:
         with pytest.raises(yau.ArgumentError, match="another Audio"):
             au.play_at(other.click(0.1), 0.0)
@@ -318,7 +370,7 @@ def test_buffers_belong_to_their_audio(au):
 
 def test_stream(au):
     st = au.stream(1, ring=0.5, id=3)
-    assert st.info()["state"] == "idle"
+    assert st.info()["state"] is yau.StreamState.IDLE
     assert st.write([0.01] * 4800) == 4800
     t = yau.now() + 0.15
     sid = st.play(t)
@@ -346,10 +398,10 @@ def test_stream(au):
     th.join()
     assert done.is_set()
     deadline = time.time() + 3
-    while time.time() < deadline and st.info()["state"] != "ended":
+    while time.time() < deadline and st.info()["state"] is not yau.StreamState.ENDED:
         au.update()
         time.sleep(0.01)
-    assert st.info()["state"] == "ended"
+    assert st.info()["state"] is yau.StreamState.ENDED
     st.reset(100)
     assert st.info()["first"] == 100
     st.close()
@@ -357,6 +409,17 @@ def test_stream(au):
         st.write([0.0])
     with pytest.raises(TypeError):
         au.stream(1).write(b"abcd")
+
+
+def test_stream_preroll(au):
+    # seconds; 0 starts at once (YAU_PREROLL_NONE); None or left out: a quarter of the ring
+    assert au.stream(1, ring=0.5).info()["preroll"] == 6000
+    assert au.stream(1, ring=0.5, preroll=None).info()["preroll"] == 6000
+    assert au.stream(1, ring=0.5, preroll=0.01).info()["preroll"] == 480
+    assert au.stream(1, ring=0.5, preroll=0).info()["preroll"] <= 0
+    for bad in ("none", True, yau.Tier.SIM):
+        with pytest.raises(TypeError, match="preroll"):
+            au.stream(1, preroll=bad)
 
 
 def write_wav(path, rate=48000, n=4800, ch=1, value=1000):
@@ -387,7 +450,7 @@ def test_wav_stream_and_load(au, tmp_path):
     p = tmp_path / "a.wav"
     write_wav(p)
     info = yau.wav_info(str(p))
-    assert info["rate"] == 48000 and info["frames"] == 4800 and info["format"] == yau.WAV_S16
+    assert info["rate"] == 48000 and info["frames"] == 4800 and info["format"] is yau.WavFormat.S16
     w = au.wav(p, id=11)
     assert w.file["frames"] == 4800 and w.wants
     assert w.feed() == 4800
@@ -414,9 +477,9 @@ def test_wav_stream_and_load(au, tmp_path):
 
 
 def test_capture_null():
-    with yau.Capture(backend="null", channels=1, ring=0.5) as cap:
+    with yau.Capture(backend=yau.Backend.NULL, channels=1, ring=0.5) as cap:
         info = cap.info()
-        assert info["tier"] == yau.TIER_SIM and info["rate"] == 48000 and info["channels"] == 1
+        assert info["tier"] is yau.Tier.SIM and info["rate"] == 48000 and info["channels"] == 1
         time.sleep(0.1)
         x, first = cap.read()
         assert x.format == "f" and x.shape[1] == 1 and x.shape[0] > 0 and first >= 0
@@ -430,7 +493,7 @@ def test_capture_null():
 
 
 def test_close():
-    a = yau.Audio(backend="null")
+    a = yau.Audio(backend=yau.Backend.NULL)
     b = a.tone(500, 0.5, 0.01)
     sid = a.play_at(b, yau.now() + 0.5)
     st = a.stream(1)
@@ -444,6 +507,6 @@ def test_close():
     with pytest.raises(yau.ClosedError):
         st.write([0.0])
     st.close()
-    with yau.Audio(backend="null") as a2:
+    with yau.Audio(backend=yau.Backend.NULL) as a2:
         assert a2.is_open
     assert not a2.is_open

@@ -31,10 +31,12 @@ setup.py finds the headers in the repository's `include/` directory in a
 development tree. A
 build outside the tree, such as an sdist or a cibuildwheel run, sees only this
 directory, so copy `ysp/serial.h` and `ysp/rt.h` into `include/ysp/` next to
-`setup.py` first:
+`setup.py` first, and the enum tables of `bindings/share/` into
+`include/share/`:
 
 ```sh
-mkdir -p include/ysp && cp ../../../include/ysp/serial.h ../../../include/ysp/rt.h include/ysp/
+mkdir -p include/ysp include/share && cp ../../../include/ysp/serial.h ../../../include/ysp/rt.h include/ysp/
+cp ../../../bindings/share/ysp_enum.h ../../../bindings/share/ysp_enum_py.h ../../../bindings/share/ysp_rt_enums.h include/share/
 ```
 
 Both copies are gitignored, and the repository root still wins when it is
@@ -44,6 +46,13 @@ The implementation of `ysp/serial.h`, and of the `ysp/rt.h` it includes, is
 compiled directly into the extension. On Linux/macOS the build links
 `-pthread` for the async-pulse worker; on Windows it links `setupapi` and
 `advapi32` for port enumeration.
+
+`ysp-serial` needs `ysp-rt` 0.10.3.1 or later, for `ysp.rt.Policy`
+(the async workers' policy). Neither is on an index yet: install
+`../ysp_rt` first.
+
+The wheel carries the type stub `ysp-stubs/serial.pyi` (docs/bindings.md,
+"Type stubs"), so mypy, pyright and editors check and complete the calls.
 
 ## Use
 
@@ -68,6 +77,32 @@ with yser.Port(device, baud=115200) as port:
 `read` returns `b""` on timeout. A disconnect, an `interrupt()` or a closed
 port raise instead, so a listener with a long timeout cannot spin on a dead
 port.
+
+## Enums
+
+Each set is one `enum.IntEnum` or `enum.IntFlag` class, and each argument
+takes a member of that class only: a string, a bare int, `None` or a
+member of another class raises `TypeError` that names the class
+(docs/bindings.md, "One way: enums"). Leave an argument out for its
+default. A result is the member.
+
+| Class | Members | Where |
+|---|---|---|
+| `Parity` | `NONE` (default), `ODD`, `EVEN`, `MARK`, `SPACE` (`MARK` and `SPACE`: Windows and Linux) | `Port(parity=)`, `port.parity` |
+| `Flow` | `NONE` (default), `RTSCTS`, `XONXOFF` | `Port(flow=)`, `port.flow` |
+| `Line` (flag) | `CTS`, `DSR`, `RI`, `DCD` | `port.get_lines()` (`Line(0)`: none asserted) |
+| `ysp.rt.Policy` | `NONE`, `DEADLINE`, `TIME_CONSTRAINT`, `FIFO`, `TIME_CRITICAL`, `NORMAL`, `BELOW_NORMAL` | `port.async_policy`, `async_stats["policy"]` |
+
+```python
+port = yser.Port(device, baud=9600, parity=yser.Parity.EVEN, stop_bits=2, flow=yser.Flow.RTSCTS)
+if port.get_lines() & yser.Line.CTS:
+    ...
+```
+
+`stop_bits` is a count, 1 (default) or 2, as `data_bits` is: an `int`, not
+a class. `Policy` is `ysp.rt`'s class ([Shared sets](../../../docs/bindings.md#shared-sets)),
+the same in `ysp.parallel`, `ysp.quest` and `ysp.aep`; `ysp.serial` does
+not re-export it.
 
 ## Units
 
@@ -171,7 +206,7 @@ stats = port.async_stop()                            # close() also stops it
 | `async_read(max=0, first=False) -> list` | Take the records in the ring, at most `max` (0: all), without waiting. Each is `(data, t)`: the bytes and the time of the read that brought the last byte. `first=True` adds the time of the read that brought the first byte. |
 | `async_wait(timeout) -> int` | Wait up to `timeout` seconds (0 polls, `math.inf` waits forever) for a record. Returns the count in the ring, 0 on timeout. Ctrl+C reaches it within 50 ms. |
 | `async_stop() -> dict` | Stop and join the thread and free the ring. Records not read are lost. Returns `async_stats`, or `None` when no reader was running. |
-| `async_stats` | `running`, `capacity`, `max_len`, `pending`, `max_used` (the largest ring fill), `lines` (records cut), `overflows`, `overlong`, `bytes`, `reads`, `error` and `policy` (`ASYNC_*`, what the thread's elevation obtained). `None` before the first `async_start()`; kept after `async_stop()`. |
+| `async_stats` | `running`, `capacity`, `max_len`, `pending`, `max_used` (the largest ring fill), `lines` (records cut), `overflows`, `overlong`, `bytes`, `reads`, `error` and `policy` (a `ysp.rt.Policy`, what the thread's elevation obtained). `None` before the first `async_start()`; kept after `async_stop()`. |
 
 Rules:
 
@@ -202,7 +237,7 @@ write beside the running reader cost within 34 us of a write without one.
 | `yser.now() -> float` | monotonic seconds from the clock the library times its own deadlines against |
 | `yser.list_ports() -> list[dict]` | enumerate ports (`name`, `description`, `serial_number`, `location`, `driver`, `vid`, `pid`) |
 | `yser.find_ports(vid=0, pid=0, serial_number=None, location=None, description=None, name=None) -> list[dict]` | the matching subset; zero/`None` matches anything |
-| `yser.Port(device, baud=0, data_bits=0, parity=PARITY_NONE, stop_bits=STOP_BITS_1, flow=FLOW_NONE, write_timeout=DEFAULT_WRITE_TIMEOUT, exclusive=False, low_latency=False, dtr_low_on_open=False, rts_low_on_open=False, keep_dtr_on_close=False, rt_runtime=0, rt_deadline=0, rt_period=0, min_hold=0)` | open a port; `device` is required, times are seconds, a zero field means the library default |
+| `yser.Port(device, baud=0, data_bits=0, parity=Parity.NONE, stop_bits=1, flow=Flow.NONE, write_timeout=DEFAULT_WRITE_TIMEOUT, exclusive=False, low_latency=False, dtr_low_on_open=False, rts_low_on_open=False, keep_dtr_on_close=False, rt_runtime=0, rt_deadline=0, rt_period=0, min_hold=0)` | open a port; `device` is required, times are seconds, a zero field means the library default |
 | `port.read(n, timeout, all=False) -> bytes` | read; `timeout` in seconds, 0 polls, `math.inf` waits forever; `all=True` waits for the full `n` |
 | `port.write(data) -> int` | write a bytes-like object, or any iterable of ints 0..255; returns the count accepted |
 | `port.write_byte(value) -> int` | write one byte; returns 1 |
@@ -213,7 +248,7 @@ write beside the running reader cost within 34 us of a write without one.
 | `port.purge(rx=True, tx=False)` | discard buffered bytes |
 | `port.interrupt()` | wake a `read()` blocked on another thread |
 | `port.set_dtr(on)` / `port.set_rts(on)` | drive the output lines |
-| `port.get_lines() -> int` | input lines as a `LINE_*` mask |
+| `port.get_lines() -> Line` | the input lines that are asserted |
 | `port.send_break(duration)` | hold TX in the break state for `duration` seconds |
 | `port.async_start(terminator=b"\n", capacity=4096, max_len=256, record_size=0)` | start the async reader (see [Async reader](#async-reader)) |
 | `port.async_read(max=0, first=False) -> list` | take `(data, t)` records from its ring without waiting |
@@ -229,11 +264,10 @@ Read-only properties: `is_open`, `device`, `baud`, `data_bits`, `parity`,
 `'usbser'` for Windows' USB CDC driver, `'FTDIBUS'` for FTDI; `''` on Linux
 and macOS) and `rts_via_dtr` (`set_rts` also sends a DTR request, because
 `usbser.sys` sends an RTS change only with one). The effective settings
-are what the driver accepted, not what you asked for. Log `async_policy`
-(`ASYNC_*`) next to timing data: `SCHED_DEADLINE` is refused without
-`CAP_SYS_NICE` or under CPU pinning, and the library falls back silently. The
-`ASYNC_*` values come from `ysp/rt.h` and mean the same thing in
-`ysp.parallel`.
+are what the driver accepted, not what you asked for. `parity` and `flow`
+are members, `stop_bits` is 1 or 2. Log `async_policy` (a
+`ysp.rt.Policy`) next to timing data: `SCHED_DEADLINE` is refused without
+`CAP_SYS_NICE` or under CPU pinning, and the library falls back silently.
 
 Tune the async-pulse worker's real-time reservation (Linux
 [SCHED_DEADLINE](https://www.kernel.org/doc/html/latest/scheduler/sched-deadline.html); seconds):
@@ -256,13 +290,20 @@ deadline". Invalid combinations raise `yser.Error` at construction.
 
 The message is the library's `yser_strerror()` text plus the OS error number
 from the slot that belongs to the failing role (`rd_oserr`, `wr_oserr` or
-`misc_oserr`). Constants mirror the header: `PARITY_*`, `STOP_BITS_*`,
-`FLOW_*`, `LINE_*`, `PURGE_*`, `READ_*`, `ERR_*`, `ASYNC_*`,
-`TIMEOUT_INFINITE` (`math.inf`), `DEFAULT_BAUD`, and in seconds
+`misc_oserr`). The constants: `TIMEOUT_INFINITE` (`math.inf`),
+`DEFAULT_BAUD`, and in seconds
 `DEFAULT_WRITE_TIMEOUT`, `DEFAULT_MIN_HOLD` and
 `DEFAULT_RT_{RUNTIME,DEADLINE,PERIOD}`.
 
 ## Version
+
+`ysp-serial` 0.7.1.1 is `ysp/serial.h` v0.7.1 with binding change 1: one
+spelling per enum value ([Enums](#enums)). It breaks the API of 0.7.1:
+`PARITY_*`, `FLOW_*` and `LINE_*` are the members of `Parity`, `Flow` and
+`Line`; `stop_bits` takes 1 or 2 (`STOP_BITS_1` was 0); `async_policy` and
+`async_stats["policy"]` are `ysp.rt.Policy` members (`ASYNC_*` are gone);
+`PURGE_*`, `READ_*` and `ERR_*` are gone (`purge()` and `read()` take
+bools, and no call returns a code). It needs `ysp-rt` 0.10.3.1.
 
 `ysp-serial` 0.7.1 is `ysp/serial.h` v0.7.1, which changes only its
 documentation (the first Linux timing). 0.7.0.1 was `ysp/serial.h` v0.7.0:
@@ -296,7 +337,7 @@ Most tests need no port:
 
 ```sh
 uv build --wheel -o dist
-uv run --no-project --with pytest --with dist/ysp_serial-0.7.1-cp310-abi3-<platform>.whl pytest tests
+uv run --no-project --with pytest --with ../ysp_rt --with dist/ysp_serial-0.7.1.1-cp310-abi3-<platform>.whl pytest tests
 ```
 
 On Linux, `tests/test_async_pty.py` runs the async reader on a
@@ -309,7 +350,7 @@ of a write while the reader runs. Add `-s` to see the numbers;
 `YSP_SERIAL_RESULTS=<dir>` also writes them to `<dir>/async_device.json`.
 
 ```sh
-YSP_SERIAL_PORT=COM3 uv run --no-project --with pytest --with dist/ysp_serial-0.7.1-cp310-abi3-<platform>.whl pytest tests -s
+YSP_SERIAL_PORT=COM3 uv run --no-project --with pytest --with ../ysp_rt --with dist/ysp_serial-0.7.1.1-cp310-abi3-<platform>.whl pytest tests -s
 ```
 
 Device naming, USB latency, DTR-driven board resets and what a serial trigger

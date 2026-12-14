@@ -12,7 +12,7 @@ import sys
 
 import ysp.audio as yau
 
-backend = "auto" if "--device" in sys.argv else "null"
+backend = yau.Backend.AUTO if "--device" in sys.argv else yau.Backend.NULL
 print("outputs:", [d["name"] for d in yau.devices(backend=backend)])
 
 with yau.Audio(backend=backend) as a:
@@ -24,8 +24,8 @@ with yau.Audio(backend=backend) as a:
     for k in range(5):
         sid = a.play_at(beep, t + 0.25 * k)
     r = a.wait(sid)                                    # the last one; GIL released
-    print(f"onset {r.onset:.6f} s, residual {r.residual_ns:d} ns, tier {r.tier:d}, flags 0x{r.flags:x}")
+    print(f"onset {r.onset:.6f} s, residual {r.residual_ns:d} ns, tier {r.tier.name}, flags {r.flags!r}")
     for k in range(sid - 4, sid + 1):
         r = a.result(k)
-        late = " LATE" if r.flags & yau.LATE else ""
+        late = " LATE" if r.flags & yau.OnsetFlag.LATE else ""
         print(f"  play {k:d}: start frame {r.start_frame:d}, residual {r.residual_ns:+6d} ns{late}")

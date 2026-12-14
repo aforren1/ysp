@@ -33,7 +33,7 @@ print(f"so a perf_counter stamp s maps to s + {c.t - c.other:.9f}")
 # A board's micros() clock, read over a USB link that delivers each report 0
 # to 1 ms late (simulated). It runs 50 ppm fast, so its tick is 50 ppm short:
 # info["ppm"] is -50.
-fit = rt.Fit("late", tick=1e-6, bits=32)
+fit = rt.Fit(rt.FitMode.LATE, tick=1e-6, bits=32)
 rng = random.Random(3)
 host = 100.0
 for i in range(2000):

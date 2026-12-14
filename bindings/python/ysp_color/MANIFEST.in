@@ -15,6 +15,7 @@ include include/share/*.h
 # setup.py names the extension source by absolute path, which sdist does not
 # pick up on its own.
 include ysp_color_ext.c
+include ysp_color_bind.h
 include ysp-stubs/color.pyi
 include color.pyi.in
 include example.py
