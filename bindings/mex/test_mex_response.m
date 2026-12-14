@@ -127,6 +127,23 @@ function test_mex_response()
     check(strcmp(ysp_response('key', h, 0.1, 'f'), 'open'), 'kinds: no keyboard');
     check(strcmp(ysp_response('feed', h, struct('t', 0.2, 'kind', K.Kind.BOX, 'type', 1, 'control', 1)), 'ended'), 'kinds: a box');
     ysp_response('close', h);
+    % the caller's kinds 9 to 15: 'user+1' to 'user+7' in a choice, a set of
+    % kinds and a source; a result's kind is the name, an event's a number
+    h = ysp_response('open', struct('choices', struct('name', 'u', 'kind', 'user+4', 'control', 1), ...
+                                    'kinds', {{'box', 'USER+4'}}, 'sources', struct('kind', 'user+4', 'tier', 't2')));
+    ysp_response('arm', h, 0);
+    ysp_response('set_onset', h, 0);
+    check(strcmp(ysp_response('feed', h, struct('t', 0.1, 'kind', K.Kind.USER + 5, 'type', 1, 'control', 1)), 'open'), ...
+          'user+5 is not user+4');
+    check(strcmp(ysp_response('feed', h, struct('t', 0.2, 'kind', K.Kind.USER + 4, 'type', 1, 'control', 1)), 'ended'), ...
+          'a user+4 choice');
+    r = ysp_response('finish', h);
+    check(strcmp(r.response, 'u') && strcmp(r.kind, 'user+4'), 'result kind ''user+4'' (%s)', r.kind);
+    ysp_response('close', h);
+    for bad = {'user+0', 'user+8', 'user4'}
+        expect_error('ysp_response:arg', @() ysp_response('open', struct('kinds', {bad})));
+        expect_error('ysp_response:arg', @() ysp_response('open', struct('choices', struct('kind', bad{1}, 'control', 1))));
+    end
 
     % a crossing and the trace
     g = struct('name', 'trigger', 'kind', 'gamepad', 'cross', 'rising', 'control', K.AXIS_GAMEPAD + 5, 'level', 0.5, 'hysteresis', 0.2);

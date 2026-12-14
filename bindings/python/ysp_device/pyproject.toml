@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ysp-device"
-version = "0.5.2.1"  # ysp/device.h v0.5.2, binding change 1 (enums as members only, the stub; 0.5.1.1 was v0.5.1 with the CPython 3.10 floor); tests/test_device.py checks it against __version__
+version = "0.5.2.2"  # ysp/device.h v0.5.2, binding change 2 (Kind.user(n) in and out; 1: enums as members only, the stub; 0.5.1.1 was v0.5.1 with the CPython 3.10 floor); tests/test_device.py checks it against __version__
 description = "Response boxes, trigger boxes and boards as events on the ysp_rt clock, and trigger outputs"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT-0"
 # Family is ysp.box's class, Kind and Tier ysp.input's (docs/bindings.md, "Shared sets")
-dependencies = ["ysp-input>=0.7.0", "ysp-box>=0.3.1.2"]
+dependencies = ["ysp-input>=0.7.0.1", "ysp-box>=0.3.1.2"]
 
 # The C extension is declared in setup.py as ysp.device. `ysp` is a PEP 420
 # implicit namespace package: no __init__.py is shipped, so the other ysp-*

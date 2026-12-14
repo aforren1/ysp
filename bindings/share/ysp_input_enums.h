@@ -8,8 +8,9 @@
  * fields stay numbers in every binding (docs/bindings.md, "One way: enums");
  * these classes name them.
  *
- * Kind stops at USER (8): ysp/input.h gives 8 to 15 to the caller, and no
- * binding takes a kind above USER.
+ * Kind has a caller-reserved range (ysp_enum.h): ysp/input.h gives 8 to 15
+ * to the caller. USER is 8; 9 to 15 are "user+1" to "user+7", Kind.user(n)
+ * in Python. ysp.response's KindMask has the same range as bits.
  */
 #ifndef YSP_INPUT_ENUMS_H
 #define YSP_INPUT_ENUMS_H
@@ -35,7 +36,9 @@ static const ysp_enum_member ysp_input_m_tier[] = {
 };
 
 static const ysp_enum ysp_input_kind =
-    YSP_ENUM_DEF("ysp.input", "Kind", YSP_ENUM_ARRAY, ysp_input_m_kind, "An input event's kind (yin_kind).");
+    YSP_ENUM_DEF_USER("ysp.input", "Kind", YSP_ENUM_ARRAY, ysp_input_m_kind,
+                      "An input event's kind (yin_kind). USER to USER+7 (8 to 15) are the caller's: Kind.user(n).",
+                      YIN_KIND_USER, 8);
 static const ysp_enum ysp_input_event_type =
     YSP_ENUM_DEF("ysp.input", "EventType", YSP_ENUM_ARRAY, ysp_input_m_type, "An input event's type (yin_type).");
 static const ysp_enum ysp_input_event_flag =

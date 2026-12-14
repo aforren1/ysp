@@ -32,11 +32,11 @@
  * ENUMS: names only, in and out (docs/bindings.md, "One way: enums"), from
  * the tables of bindings/python/ysp_timeline/ysp_timeline_bind.h through
  * ysp_mex_enum.h: an ease, an interp, an op and an event's kind are names;
- * a number is refused with the names. Two exceptions are numbers by
- * nature: a user kind (16 to 255, the caller's own) and the ease column of
- * a keys matrix (a numeric array); 'constants' gives the numbers of the
- * sets that numeric arrays hold (Ease, Kind, EventFlag). An event struct's
- * kind and flags are numbers.
+ * a number is refused with the names. A user kind is 'user' (16) or
+ * 'user+1' to 'user+239' (17 to 255; Kind.user(n) in Python). The ease
+ * column of a keys matrix is a number by nature (a numeric array);
+ * 'constants' gives the numbers of the sets that numeric arrays hold (Ease,
+ * Kind, EventFlag). An event struct's kind and flags are numbers.
  *
  * Build with build.m. See README.md for the command reference.
  */
@@ -58,7 +58,7 @@
 
 /* The binding's own version (README.md, "Versions"); the second output of
  * 'version' is the header's. */
-#define TLM_VERSION "2.0.0"   /* 2.0.0: enums as names only, 'constants' (2026-12-14); 1.1.0: the shared table, 'pins', busy */
+#define TLM_VERSION "3.0.0"   /* 3.0.0: a user kind is 'user+n', not a number (2026-12-14); 2.0.0: enums as names only, 'constants' (2026-12-14); 1.1.0: the shared table, 'pins', busy */
 #define TLM_S_MAX 4611686018.0
 
 enum { TLM_TIMELINE = 1, TLM_SEQ = 2 };
@@ -296,7 +296,7 @@ static void tlm_tw_parse(int nrhs, const mxArray* prhs[], int first, int allow, 
 /* ---- events out ------------------------------------------------------------- */
 
 /* A record: every field a number (kind and flags too: 'constants' names
- * them; a user kind has no name). */
+ * the members; 'user+n' is Kind.USER + n). */
 static const char* tlm_ev_fields[] = { "id", "kind", "base", "time", "target", "value", "code", "user",
                                        "flags", "frame", "onset", "residual", "time_ns", "onset_ns", "residual_ns" };
 
@@ -374,19 +374,7 @@ static void tlm_event_in(tlm_tl* t, const mxArray* s, mwIndex i, ytl_event* e) {
     memset(e, 0, sizeof *e);
     if ((f = mxGetField(s, i, "time")) && !mxIsEmpty(f)) e->time_ns = tlm_time(f, "time");
     if ((f = mxGetField(s, i, "kind")) && !mxIsEmpty(f)) {
-        /* a name, or a user kind: a number 16 to 255 (no name) */
-        int k;
-        if (mxIsChar(f)) k = pm_enum_arg(f, &ytb_e_kind, "kind");
-        else {
-            double d = pm_scalar(f, "kind");
-            if (!(d >= YTL_KIND_USER && d <= 255 && d == floor(d))) {
-                char list[400];
-                ysp_enum_list(&ytb_e_kind, list, sizeof list);
-                pm_err("arg", "kind: a name, one of %s; or a user kind, a number 16 to 255", list);
-            }
-            k = (int)d;
-        }
-        e->kind = (uint8_t)k;
+        e->kind = (uint8_t)pm_enum_arg(f, &ytb_e_kind, "kind");
     }
     if ((f = mxGetField(s, i, "base")) && !mxIsEmpty(f)) {
         int b = pm_int(f, "base");

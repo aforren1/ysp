@@ -10,6 +10,8 @@ import enum
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Final, NamedTuple, TypedDict, final
 
+from typing_extensions import Self
+
 # @generated
 
 _Channel = int | str
@@ -33,7 +35,7 @@ _Op = (tuple[Op, _Channel] | tuple[Op, float] | tuple[Op, int, int] | tuple[Op, 
 
 class _EventIn(TypedDict, total=False):
     time: float
-    kind: Kind | int
+    kind: Kind
     base: int
     target: _Channel
     value: float
@@ -158,7 +160,7 @@ class Timeline:
     def clamped(self, base: int, /) -> int: ...
     def next_due(self) -> float | None: ...
     def horizon(self, base: int, /) -> float | None: ...
-    def add(self, time: float, /, kind: Kind | int = ..., *, base: int = 0, target: _Channel = 0, value: float = 0.0,
+    def add(self, time: float, /, kind: Kind = ..., *, base: int = 0, target: _Channel = 0, value: float = 0.0,
             code: int = 0, user: int = 0) -> int: ...
     def add_many(self, events: Sequence[_EventIn], /) -> int: ...
     def remove(self, id: int, /) -> None: ...

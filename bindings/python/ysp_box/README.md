@@ -141,7 +141,7 @@ photodiode frame).
 
 | Name | What it is |
 |---|---|
-| `Decoder(family, kind=ysp.input.Kind.BOX, device=0)` | `ybox_init()`. `family` is a `Family` member, `kind` a `ysp.input.Kind` member; `kind` and `device` go into every event. `Decoder.family` and `Decoder.kind` give the members back. |
+| `Decoder(family, kind=ysp.input.Kind.BOX, device=0)` | `ybox_init()`. `family` is a `Family` member, `kind` a `ysp.input.Kind` member (`Kind.user(n)` for a caller's kind 9 to 15); `kind` and `device` go into every event. `Decoder.family` and `Decoder.kind` give the members back. |
 | `Decoder.decode(data, t=0.0)` | `ybox_decode()` on every byte of `data` (bytes, bytearray, memoryview or a sequence of ints 0 to 255) read at time `t`. |
 | `Decoder.reset()` | `ybox_init()` again. |
 | `decode(family, data, t=0.0, kind=, device=)` | a new `Decoder` and one `decode()`. |

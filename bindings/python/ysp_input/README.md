@@ -29,8 +29,23 @@ A scalar result (a source's `kind` and `tier`, `Device.kind`) is the
 member, and an argument (`Decoder(kind=)`, `Device(kind=)`) takes the
 member only.
 
-`Kind` stops at `USER` (8). `ysp/input.h` gives the kinds 8 to 15 to the
-caller; no binding takes a kind above 8.
+`ysp/input.h` gives the kinds 8 to 15 to the caller. `Kind.user(n)` gives
+the member for kind `USER + n`, with `n` from 0 to 7:
+
+```python
+import ysp.input as yin
+
+k = yin.Kind.user(4)            # <Kind.USER+4: 12>
+assert k is yin.Kind(12)        # one object for each value
+assert yin.Kind.user(0) is yin.Kind.USER
+```
+
+The members for 9 to 15 are named `USER+1` to `USER+7`. Python makes each
+one when it is first used. They are not in `list(Kind)`. An argument that
+takes a `Kind` takes them (`Device(kind=yin.Kind.user(4))`), and a result
+of kind 12 is `Kind.user(4)`. `Kind.user(8)` raises `ValueError`, and a
+bare int is refused as for the other members. In MEX the name is
+`'user+4'`. See docs/bindings.md, "Caller-reserved ranges".
 
 ## Why a distribution of its own
 

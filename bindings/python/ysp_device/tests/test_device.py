@@ -423,6 +423,34 @@ def test_response_rule_writes_at_the_press():
         yd.Rule(out, [{"code": 1}])
 
 
+def test_user_kind_round_trip():
+    # Kind.user(n), the caller's kinds 9 to 15, into desc.kind and a rule's
+    # choice and back out of the events, the source and the fires
+    os_ = yd.Sim(Family.TRIGGERBOX)
+    out = yd.Device("eeg", Family.TRIGGERBOX, os_.key, sim=os_)
+    assert out.wait_running(2.0)
+    rule = yd.Rule(out, [{"kind": Kind.user(4), "control": 2, "code": 104}])
+    bs = yd.Sim(Family.LINE)
+    for bad in (12, "user+4"):
+        with pytest.raises(TypeError):
+            yd.Device("resp", Family.LINE, bs.key, sim=bs, kind=bad)
+        with pytest.raises(TypeError):
+            yd.Rule(out, [{"kind": bad, "code": 1}])
+    box = yd.Device("resp", Family.LINE, bs.key, sim=bs, kind=Kind.user(4), rule=rule, no_elevate=True)
+    assert box.wait_running(3.0)
+    assert box.kind is Kind.user(4) and box.source()["kind"] is Kind.user(4)
+    rule.arm(yd.now(), math.inf)
+    bs.press(yd.now() + 0.05, 0.02, channel=2)
+    ev = collect(box, 2)
+    assert len(ev) == 2 and all(type(e.kind) is int and Kind(e.kind) is Kind.user(4) for e in ev)
+    assert wait_for(lambda: rule.info()["fired"] == 1)
+    f = rule.fires()
+    assert f[0]["kind"] is Kind.user(4) and f[0]["code"] == 104
+    box.close()
+    rule.close()
+    out.close()
+
+
 def test_rule_arguments():
     sim = yd.Sim(Family.TRIGGERBOX)
     with yd.Device("r_out", Family.TRIGGERBOX, sim.key, sim=sim) as out:

@@ -55,8 +55,9 @@
 #include <string.h>
 #include <stdlib.h>
 
-/* .1: binding change 1, enums as members only, desc() for eye and dpx roles, the stub (2026-12-14) */
-#define RG_VERSION YRIG_VERSION_STRING ".1"
+/* .2: a source's kind may be Kind.user(n) (2026-12-14); .1: binding change 1, enums as members only,
+ * desc() for eye and dpx roles, the stub (2026-12-14) */
+#define RG_VERSION YRIG_VERSION_STRING ".2"
 
 static PyObject* RgError;
 static PyObject* RgMissing;

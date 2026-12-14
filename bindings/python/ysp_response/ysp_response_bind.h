@@ -15,7 +15,10 @@
  * Its ALL is YIN_KINDS_ALL (0xFFFF): every bit, the caller's kinds 9 to 15
  * too, and in desc.kinds the header leaves SYNC out of it. So ALL is not
  * the union of the other members (that has SYNC and no kind above USER), and
- * it is no second spelling.
+ * it is no second spelling. The caller's kinds have the caller-reserved
+ * range of Kind as bits (ysp_enum.h): USER is 1 << 8, "user+1" to "user+7"
+ * are 1 << 9 to 1 << 15, KindMask.user(n) in Python, the bit of
+ * ysp.input.Kind.user(n). One spelling per bit, as for the named kinds.
  *
  * YRSP_E_CLASS_MASK has no member: it is a mask over four members (VALID,
  * EARLY, ANTICIPATION, LATE), not a flag an entry carries.
@@ -75,9 +78,11 @@ static const ysp_enum yrb_e_entry_flag =
 static const ysp_enum yrb_e_result_flag =
     YRB_E("ResultFlag", YSP_ENUM_FLAG | YSP_ENUM_ARRAY, yrb_m_result_flag, "A result's flags (YRSP_R_*).");
 static const ysp_enum yrb_e_kind_mask =
-    YRB_E("KindMask", YSP_ENUM_FLAG, yrb_m_kind_mask,
-          "A set of kinds, bit 1 << kind (desc.kinds, desc.trace_kinds). ALL is every kind, the caller's 9 to 15 "
-          "too; in kinds the header leaves SYNC out of ALL.");
+    YSP_ENUM_DEF_USER("ysp.response", "KindMask", YSP_ENUM_FLAG, yrb_m_kind_mask,
+                      "A set of kinds, bit 1 << kind (desc.kinds, desc.trace_kinds). KindMask.user(n) is the bit of "
+                      "Kind.user(n). ALL is every kind, USER to USER+7 too; in kinds the header leaves SYNC out of "
+                      "ALL.",
+                      YIN_KIND_BIT(YIN_KIND_USER), 8);
 #undef YRB_E
 
 #endif /* YSP_RESPONSE_BIND_H */

@@ -46,8 +46,9 @@
 
 /* The binding's own version; the second output of 'version' is the header's.
  * 2.0.0: enums are names in and out (numbers refused), the *_name twins and
- * the 'family' command are gone, 'constants' has only the event sets. */
-#define DM_BINDING_VERSION "2.0.0"
+ * the 'family' command are gone, 'constants' has only the event sets.
+ * 2.1.0: kinds 'user+1' to 'user+7' in and out (the caller's 9 to 15). */
+#define DM_BINDING_VERSION "2.1.0"
 #define DM_QUEUE_DEFAULT 1024u
 #define DM_QUEUE_MAX (1u << 20)
 
