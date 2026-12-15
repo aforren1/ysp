@@ -55,11 +55,12 @@
 #include <string.h>
 #include <stdlib.h>
 
-/* .0 of 0.8.0: the mouse and webcam families; role()['eye'] has camera, camera_size, threads, workers
+/* .1 of 0.8.0: desc() of a webcam role, with its cam settings (yrig_eye_cam_desc(); ysp-eye 0.5.1.1
+ * binds the webcam) (2026-12-15). .0: the mouse and webcam families; role()['eye'] has camera, camera_size, threads, workers
  * and cpus (2026-12-14). Before, on 0.7.0: */
 /* .2: a source's kind may be Kind.user(n) (2026-12-14); .1: binding change 1, enums as members only,
  * desc() for eye and dpx roles, the stub (2026-12-14) */
-#define RG_VERSION YRIG_VERSION_STRING ".0"
+#define RG_VERSION YRIG_VERSION_STRING ".1"
 
 static PyObject* RgError;
 static PyObject* RgMissing;
@@ -282,6 +283,45 @@ static int rg_put(PyObject* d, const char* k, PyObject* v) {
     return rc;
 }
 
+/* Tracker's cam= for a webcam role (yrig_eye_cam_desc()): only what the
+ * rig names, so the rest stays ysp.eye's default; model_dir and the
+ * calibration's settings are the caller's to add. */
+static PyObject* rg_desc_cam(yrig_profile* p, const char* name) {
+    yeye_cam_desc c;
+    char err[256];
+    PyObject *out, *cpus = NULL;
+    int rc, k;
+    memset(&c, 0, sizeof c);
+    err[0] = '\0';
+    rc = yrig_eye_cam_desc(p, name, &c, err, sizeof err);
+    if (rc != YRIG_OK) return rg_fail(rc, err);
+    if (!(out = PyDict_New())) return NULL;
+    if ((c.max_w > 0 && (rg_put(out, "max_w", PyLong_FromLong(c.max_w)) < 0 || rg_put(out, "max_h", PyLong_FromLong(c.max_h)) < 0)) ||
+        (c.threads > 0 && rg_put(out, "threads", PyLong_FromLong(c.threads)) < 0) ||
+        (c.workers > 0 && rg_put(out, "workers", PyLong_FromLong(c.workers)) < 0) ||
+        (c.ppd > 0.0f && rg_put(out, "ppd", PyFloat_FromDouble(c.ppd)) < 0))
+        goto fail;
+    for (k = 0; k < 1024; k++) {
+        if (!(c.cpus[k / 64] >> (k % 64) & 1u)) continue;
+        if (!cpus && !(cpus = PyList_New(0))) goto fail;
+        {
+            PyObject* n = PyLong_FromLong(k);
+            if (!n || PyList_Append(cpus, n) < 0) { Py_XDECREF(n); goto fail; }
+            Py_DECREF(n);
+        }
+    }
+    if (cpus) {
+        rc = PyDict_SetItemString(out, "cpus", cpus);
+        Py_CLEAR(cpus);
+        if (rc < 0) goto fail;
+    }
+    return out;
+fail:
+    Py_XDECREF(cpus);
+    Py_DECREF(out);
+    return NULL;
+}
+
 /* The keyword arguments of ysp.eye.Tracker for an eye role (yrig_eye_desc()). */
 static PyObject* rg_desc_eye(yrig_profile* p, const char* name) {
     yeye_desc d;
@@ -302,6 +342,10 @@ static PyObject* rg_desc_eye(yrig_profile* p, const char* name) {
      * address */
     if ((d.address && rg_put(out, "address", PyUnicode_FromString(d.address)) < 0) || (d.serial && rg_put(out, "serial", PyUnicode_FromString(d.serial)) < 0) ||
         (d.max_width_ns > 0 && rg_put(out, "max_width", rg_s(d.max_width_ns)) < 0)) {
+        Py_DECREF(out);
+        return NULL;
+    }
+    if (d.backend == YEYE_BACKEND_WEBCAM && rg_put(out, "cam", rg_desc_cam(p, name)) < 0) {
         Py_DECREF(out);
         return NULL;
     }
@@ -344,12 +388,6 @@ static PyObject* Profile_desc(PyObject* self, PyObject* args) {
     PyObject* out;
     if (!p || !PyArg_ParseTuple(args, "s", &name)) return NULL;
     r = yrig_find(p, name);
-    if (r && r->family_id == YRIG_FAMILY_WEBCAM) {
-        char msg[200];
-        snprintf(msg, sizeof msg, "roles.%s is family webcam: ysp.eye opens no webcam yet; role()['eye'] has its options",
-                 r->name);
-        return rg_fail(YRIG_ERR_FORMAT, msg);
-    }
     if (r && YRIG__EYE(r->family_id)) return rg_desc_eye(p, name);
     if (r && r->family_id == YRIG_FAMILY_DPX) return rg_desc_dpx(p, name);
     memset(&d, 0, sizeof d);
@@ -834,11 +872,11 @@ static PyMethodDef Profile_methods[] = {
       "The keyword arguments of the class that opens the role: ysp.device.Device(**prof.desc('trig')) for a box "
       "device (role, family, key, baud, latched, and pulse when the rig fixes it); ysp.eye.Tracker for an eye "
       "tracker (backend, port, role, clock, neon_tcp, and address, serial and max_width when the rig names them; "
-      "the mouse's knobs are the caller's, ppd from the ppd property); "
+      "the mouse's knobs are the caller's, ppd from the ppd property; a webcam role adds cam, a dict of what the "
+      "rig names: max_w and max_h from camera_size, threads, workers, cpus, ppd; add model_dir); "
       "ysp.dpx.Dpx for a VPixx device (role, key, debounce, and box_bits, sync_bits, active_low when the rig "
       "names its DIN wiring; then call pixel_mode() and orient() with role()['dpx']). Raises Missing for no such "
-      "role, Error for an unbound role, an lsl role (start it with ysp/net.h) or a webcam role (ysp.eye has no "
-      "webcam backend yet)." },
+      "role, Error for an unbound role or an lsl role (start it with ysp/net.h)." },
     { "source", Profile_source, METH_O,
       "source($self, role_or_device, /)\n--\n\n"
       "A dict: kind (a ysp.input.Kind), tier (a ysp.input.Tier), partial, device, lo, hi, lo_ns, hi_ns, note. "

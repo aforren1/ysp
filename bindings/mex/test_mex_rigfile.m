@@ -91,12 +91,30 @@ function test_mex_rigfile()
           cr.eye.workers == 1, 'webcam role: camera and options');
     me = ysp_rigfile('desc', mp, 'emu');
     check(strcmp(me.backend, 'mouse') && ~isfield(me, 'address'), 'desc: mouse, no address');
-    expect_error('ysp_rigfile:format', @() ysp_rigfile('desc', mp, 'cam'));
+    ce = ysp_rigfile('desc', mp, 'cam');   % 2.3.0: the webcam's cam struct holds what the rig names
+    check(strcmp(ce.backend, 'webcam') && ~isfield(ce, 'address') && ...
+          isequal(sort(fieldnames(ce.cam))', sort({'max_w', 'max_h', 'threads', 'workers', 'cpus'})) && ...
+          ce.cam.max_w == 1280 && ce.cam.max_h == 720 && ce.cam.threads == 3 && ce.cam.workers == 1 && ...
+          isequal(ce.cam.cpus, [2 5 64]), 'desc: webcam, its cam struct');
     expect_error('ysp_rigfile:format', @() ysp_rigfile('parse', strrep(ysp_rigfile('text', mp), '"workers": 1', '"workers": 3')));
     if exist('ysp_eye', 'file') == 3
         mh = ysp_eye('open', me);
         check(ysp_eye('wait_running', mh, 3), 'ysp_eye: a mouse role RUNNING: %s', ysp_eye('error', mh));
         ysp_eye('close', mh);
+        % ysp_eye takes every field: the open gets as far as loading the runtime
+        ce.cam.model_dir = tempname();
+        mkdir(ce.cam.model_dir);
+        ce.screen = [1920 1080];
+        ce.lib_path = fullfile(tempdir, 'no', 'such', 'libonnxruntime.so');
+        ce.no_elevate = true;
+        try
+            ch = ysp_eye('open', ce);
+            ysp_eye('close', ch);
+            check(false, 'ysp_eye: a webcam role opened without a runtime');
+        catch e
+            check(~isempty(strfind(e.message, 'ONNX Runtime')), 'ysp_eye: a webcam role: %s', e.message); %#ok<STREMP>
+        end
+        rmdir(ce.cam.model_dir);
     end
     ysp_rigfile('close', mp);
     de = ysp_rigfile('desc', ep, 'io');

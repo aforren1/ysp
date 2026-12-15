@@ -503,7 +503,7 @@ MOUSECAM = (
     '}}\n')
 
 
-def test_mouse_and_webcam_roles():
+def test_mouse_and_webcam_roles(tmp_path):
     ye = pytest.importorskip("ysp.eye")
     p = yr.parse(MOUSECAM)
     assert p.role("emu")["family"] is yr.Family.MOUSE and p.role("cam")["family"] is yr.Family.WEBCAM
@@ -512,11 +512,25 @@ def test_mouse_and_webcam_roles():
     e = p.role("cam")["eye"]
     assert e["camera"] == "Integrated Camera: Integrated C" and e["camera_size"] == (1280, 720)
     assert e["threads"] == 3 and e["workers"] == 1 and e["cpus"] == [2, 5, 64]
-    # the mouse has no address; the webcam has no Tracker backend in ysp.eye
+    # the mouse has no address; the webcam's cam= holds what the rig names
     assert p.desc("emu") == {"backend": ye.Backend.MOUSE, "port": 0, "role": "emu", "clock": ye.Clock.BRACKET,
                              "neon_tcp": False}
-    with pytest.raises(yr.Error, match="roles.cam is family webcam"):
-        p.desc("cam")
+    d = p.desc("cam")
+    cam = d.pop("cam")
+    assert d == {"backend": ye.Backend.WEBCAM, "port": 0, "role": "cam", "clock": ye.Clock.BRACKET, "neon_tcp": False}
+    ppd = cam.pop("ppd")
+    assert abs(ppd - p.ppd) < 1e-4 * p.ppd
+    assert cam == {"max_w": 1280, "max_h": 720, "threads": 3, "workers": 1, "cpus": [2, 5, 64]}
+    # Tracker takes every key: the open gets as far as loading the runtime
+    d = p.desc("cam")
+    d["cam"]["model_dir"] = str(tmp_path)
+    with pytest.raises(ye.Error, match="ONNX Runtime"):
+        ye.Tracker(**d, screen=(1920, 1080), lib_path=os.path.join(os.sep, "no", "such", "libonnxruntime.so"),
+                   no_elevate=True)
+    # a webcam role that names nothing: cam= is empty (ysp.eye's defaults), no ppd without view
+    bare = yr.parse(MOUSECAM.replace(',\n         "options": {"camera_size": [1280, 720], "cpus": [2, 5, 64], "threads": 3, "workers": 1}', '')
+                    .replace(' "view": {"distance_mm": 570, "width_mm": 518.4, "width_px": 1920},', ''))
+    assert bare.desc("cam")["cam"] == {}
     # no tier 1 from the profile: neither has a device clock to fit (the tracker reports the mouse SIM)
     assert p.source("emu")["tier"] is yin.Tier.UNKNOWN is p.source("cam")["tier"]
     assert yr.parse(p.text).hash == p.hash

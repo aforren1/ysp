@@ -718,7 +718,7 @@ fill the desc by hand.
 | The glue | `yrig_eye_desc()` sets the backend, `address` NULL; new `yrig_eye_cam_desc()` fills a `yeye_cam_desc` for a webcam role and refuses another family | `yeye_desc.cam` is a pointer to the caller's struct, so it cannot be filled through `yrig_eye_desc()`. A desc reused from a tracker's open must not carry an address over. All zero CPUs leave the caller's set |
 | A camera name edited in memory | `yrig_eye_desc()` compares the key's name with `r->eye.camera` and refuses a difference | As for an address: the hash covers the key, and the program opens `r->eye.camera` |
 | `yrig_eye` | Grows at its end: `camera`, `cam_w`, `cam_h`, `threads`, `workers`, `cpus` | Code that reads the v0.7.0 fields keeps its offsets. `sizeof(yrig_role)` grows from 1,544 to 1,816 bytes and `sizeof(yrig_profile)` from 54,728 to 63,432 (x86-64 gcc); `camera` and `cpus` are 128 bytes each |
-| The bindings | `ysp.rigfile.Family` and the MEX names have `mouse` and `webcam`. `desc()` gives a mouse role's `ysp.eye.Tracker` arguments and refuses a webcam role | `ysp.eye` binds no webcam backend yet (`ysp.eye.Backend` has no `WEBCAM`), so a desc would name a member that does not exist. `role()['eye']` has the webcam's options |
+| The bindings | `ysp.rigfile.Family` and the MEX names have `mouse` and `webcam`. `desc()` gives a mouse role's `ysp.eye.Tracker` arguments, and a webcam role's with `cam`, the settings the rig names (`ysp-rigfile` 0.8.0.1, MEX `ysp_rigfile` 2.3.0; 0.8.0.0 and 2.2.0 refused it) | `ysp-eye` 0.5.1.1 and MEX `ysp_eye` 2.2.0 bind the webcam backend. `cam` holds only what the rig names, from `yrig_eye_cam_desc()`, so the rest stays the binding's default; the model folder and the calibration's settings are the program's |
 | Older profiles | A profile without these families writes the v0.7.0 bytes and hash. A v0.7.0 reader refuses the families by name | As v0.7.0 |
 | The version | 0.8.0 | `yrig_eye` grows, a layout change; new families and a glue function |
 
@@ -1254,10 +1254,10 @@ average 2.8 from other sessions): `yrig_parse()` of its 4-role profile
 (2026-10-25): the distributions `ysp-device` 0.5.1 (`ysp.device`) and
 `ysp-rigfile` 0.5.1 (`ysp.rigfile`; 0.6.0.1 since 2026-11-16, with the
 signal adapters; 0.7.0 since 2026-12-13, with the eye tracker and VPixx
-roles; 0.8.0.0 since 2026-12-14, with the mouse and webcam roles), and the MEX functions `ysp_device` 1.0.1 and
+roles; 0.8.0.0 since 2026-12-14, with the mouse and webcam roles; 0.8.0.1 since 2026-12-15, a webcam role's `desc()`), and the MEX functions `ysp_device` 1.0.1 and
 `ysp_rigfile` 1.0.0 (1.1.0 since 2026-11-16: `info.signals`; 1.2.0 since
 2026-12-13: a role's `eye` and `dpx`, `'set_option'`; 2.2.0 since
-2026-12-14: the mouse and webcam roles). Since 2026-12-14,
+2026-12-14: the mouse and webcam roles; 2.3.0 since 2026-12-15: a webcam role's `'desc'`). Since 2026-12-14,
 `ysp-device` 0.5.2.1, `ysp-rigfile` 0.7.0.1 and the MEX `ysp_device` 2.0.0
 and `ysp_rigfile` 2.0.0 use one spelling for each enum value
 (docs/bindings.md, "One way: enums"; the decision below). The user is a PsychoPy or Psychtoolbox experiment:

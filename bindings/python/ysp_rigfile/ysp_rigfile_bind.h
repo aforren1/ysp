@@ -65,11 +65,9 @@ static const ysp_enum yrb_adapter = YRB_E("Adapter", yrb_m_adapter, "A signal's 
 
 /* ---- other modules' sets, as a profile holds them ----------------------------- */
 
-/* no webcam: ysp.eye.Backend has none (no binding opens it yet), so
- * desc() refuses a webcam role */
 static const ysp_enum_member yrb_m_backend[] = {
     { "eyelink", YEYE_BACKEND_EYELINK }, { "pupil_neon", YEYE_BACKEND_PUPIL_NEON }, { "pupil_core", YEYE_BACKEND_PUPIL_CORE },
-    { "mouse", YEYE_BACKEND_MOUSE }
+    { "mouse", YEYE_BACKEND_MOUSE }, { "webcam", YEYE_BACKEND_WEBCAM }
 };
 static const ysp_enum_member yrb_m_clock[] = { { "bracket", YEYE_CLOCK_BRACKET }, { "sdk", YEYE_CLOCK_SDK } };
 static const ysp_enum_member yrb_m_pixel[] = {

@@ -54,8 +54,9 @@
  * in and out (the caller's 9 to 15). 2.2.0: families 'mouse' and 'webcam'
  * (ysp/rigfile.h v0.8.0); role eye has camera, camera_size, threads,
  * workers, cpus; 'desc' of a mouse role has no address, of a webcam role
- * is refused (ysp_eye opens no webcam). */
-#define RM_BINDING_VERSION "2.2.0"
+ * is refused (ysp_eye opens no webcam). 2.3.0: 'desc' of a webcam role,
+ * with a cam struct of what the rig names (ysp_eye 2.2.0 opens it). */
+#define RM_BINDING_VERSION "2.3.0"
 
 static void rm_destroy(void* p) { free(p); }
 
@@ -331,6 +332,49 @@ static int rm_family(const mxArray* a) {
     return 0;
 }
 
+/* ysp_eye('open')'s cam struct for a webcam role (yrig_eye_cam_desc()):
+ * only the fields the rig names, so the rest stays ysp_eye's default;
+ * model_dir and the calibration's settings are the caller's to add. */
+static mxArray* rm_desc_cam(yrig_profile* p, const char* name) {
+    yeye_cam_desc c;
+    char err[256];
+    mxArray* s;
+    int rc, k, n = 0;
+    memset(&c, 0, sizeof c);
+    err[0] = '\0';
+    rc = yrig_eye_cam_desc(p, name, &c, err, sizeof err);
+    if (rc != YRIG_OK) rm_fail(rc, err);
+    s = mxCreateStructMatrix(1, 1, 0, NULL);
+    if (c.max_w > 0) {
+        mxAddField(s, "max_w");
+        mxSetField(s, 0, "max_w", rm_d(c.max_w));
+        mxAddField(s, "max_h");
+        mxSetField(s, 0, "max_h", rm_d(c.max_h));
+    }
+    if (c.threads > 0) {
+        mxAddField(s, "threads");
+        mxSetField(s, 0, "threads", rm_d(c.threads));
+    }
+    if (c.workers > 0) {
+        mxAddField(s, "workers");
+        mxSetField(s, 0, "workers", rm_d(c.workers));
+    }
+    for (k = 0; k < 1024; k++) n += (int)(c.cpus[k / 64] >> (k % 64) & 1u);
+    if (n > 0) {
+        mxArray* v = mxCreateDoubleMatrix(1, (mwSize)n, mxREAL);
+        double* d = mxGetPr(v);
+        for (k = 0; k < 1024; k++)
+            if (c.cpus[k / 64] >> (k % 64) & 1u) *d++ = k;
+        mxAddField(s, "cpus");
+        mxSetField(s, 0, "cpus", v);
+    }
+    if (c.ppd > 0.0f) {
+        mxAddField(s, "ppd");
+        mxSetField(s, 0, "ppd", rm_d(c.ppd));
+    }
+    return s;
+}
+
 /* The struct of ysp_eye('open', ...) for an eye role (yrig_eye_desc()). */
 static mxArray* rm_desc_eye(yrig_profile* p, const char* name) {
     static const char* f[] = { "backend", "port", "role", "clock", "neon_tcp" };
@@ -362,6 +406,10 @@ static mxArray* rm_desc_eye(yrig_profile* p, const char* name) {
     if (d.max_width_ns > 0) {
         mxAddField(s, "max_width");
         mxSetField(s, 0, "max_width", rm_d(rm_s(d.max_width_ns)));
+    }
+    if (d.backend == YEYE_BACKEND_WEBCAM) {
+        mxAddField(s, "cam");
+        mxSetField(s, 0, "cam", rm_desc_cam(p, name));
     }
     return s;
 }
@@ -486,11 +534,6 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         pm_nargs(nrhs, 3, "desc = ysp_rigfile('desc', p, role)");
         name = pm_string(prhs[2], "role");
         r = yrig_find(p, name);
-        if (r && r->family_id == YRIG_FAMILY_WEBCAM) {
-            snprintf(err, sizeof err, "roles.%s is family webcam: ysp_eye opens no webcam yet; role.eye has its options",
-                     r->name);
-            rm_fail(YRIG_ERR_FORMAT, err);
-        }
         if (r && YRIG__EYE(r->family_id)) {
             plhs[0] = rm_desc_eye(p, name);
             return;
