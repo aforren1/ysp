@@ -202,9 +202,11 @@ def test_settings_read_back_as_members():
     import ysp.rt
     master, slave = os.openpty()
     try:
-        with yser.Port(os.ttyname(slave), parity=yser.Parity.EVEN, stop_bits=2) as port:
-            assert port.parity is yser.Parity.EVEN
-            assert port.stop_bits == 2
+        # the defaults: manylinux's container pty refuses PARENB and CSTOPB
+        # (tcsetattr EINVAL)
+        with yser.Port(os.ttyname(slave)) as port:
+            assert port.parity is yser.Parity.NONE
+            assert port.stop_bits == 1
             assert port.flow is yser.Flow.NONE
             assert isinstance(port.async_policy, ysp.rt.Policy)
             try:
