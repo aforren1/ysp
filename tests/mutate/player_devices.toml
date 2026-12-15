@@ -136,3 +136,94 @@ why = "Without the row a webcam role is not an eye role, and it is not refused b
 find = '''    { "webcam",     PL_X_EYE },   /* a row so that it is refused by name (pl_xdev_open()) */
 '''
 replace = ''''''
+
+# 0.18.0: the tracker's file (EyeLink's EDF)
+
+[[mutant]]
+id = "dv-15"
+name = "no file opened"
+test = "devices"
+why = "The marks would reach no file on the Host PC, and the end would copy nothing."
+find = '''    if (d->backend == YEYE_BACKEND_EYELINK && !(r->rig && r->rig->eye.edf_off) && pl_edf_open(p, r) < 0) return -1;'''
+replace = ''''''
+
+[[mutant]]
+id = "dv-16"
+name = "the rig's edf false ignored"
+test = "devices"
+why = "A tracker shared with another program would get a second file opened over that program's."
+find = '''    if (d->backend == YEYE_BACKEND_EYELINK && !(r->rig && r->rig->eye.edf_off) && pl_edf_open(p, r) < 0) return -1;'''
+replace = '''    if (d->backend == YEYE_BACKEND_EYELINK && pl_edf_open(p, r) < 0) return -1;'''
+
+[[mutant]]
+id = "dv-17"
+name = "a fixed name"
+test = "devices"
+why = "The Host PC overwrites a file of the same name: every session would overwrite the last one's file."
+find = '''    pl_edf_name(x->edf_name, (int64_t)time(NULL));'''
+replace = '''    pl_edf_name(x->edf_name, 0);'''
+
+[[mutant]]
+id = "dv-18"
+name = "the file not closed before the copy"
+test = "devices"
+why = "EyeLink copies no file that is open; the copy would fail at every end."
+find = '''    if (!x->edf_lost && yeye_file_close(x->eye, YRT_S(PL_EDF_OPEN_S)) != YEYE_OK) {'''
+replace = '''    if (0) {'''
+
+[[mutant]]
+id = "dv-19"
+name = "a loss not seen"
+test = "devices"
+why = "A file that a lost link closed ends at the loss; session.json must not call it complete."
+find = '''    x->edf_lost = st.opens != x->edf_opens;'''
+replace = '''    x->edf_lost = false;'''
+
+[[mutant]]
+id = "dv-20"
+name = "the copy straight to its final name"
+test = "devices"
+why = "A transfer that stops halfway would leave a partial file under the name a whole one has."
+find = '''    got = yeye_file_receive(x->eye, x->edf_name, part, YRT_S(PL_EDF_RECEIVE_S));'''
+replace = '''    got = yeye_file_receive(x->eye, x->edf_name, dest, YRT_S(PL_EDF_RECEIVE_S));'''
+
+[[mutant]]
+id = "dv-21"
+name = "a failed transfer's part left"
+test = "devices"
+why = "Half a file would stay in the data set beside a record that says the copy failed."
+find = '''        snprintf(why, sizeof why, "the transfer: %s", got < 0 ? yeye_error(x->eye) : "no bytes");
+        (void)remove(part);'''
+replace = '''        snprintf(why, sizeof why, "the transfer: %s", got < 0 ? yeye_error(x->eye) : "no bytes");'''
+
+[[mutant]]
+id = "dv-22"
+name = "a failed copy silent"
+test = "devices"
+why = "The run would exit 0 with the file only on the Host PC, and no one would fetch it."
+find = '''    pl_fail(p, "the role '%s': the tracker's file %s was not copied: %s; it stays on the Host PC", r->def->name, x->edf_name, why);'''
+replace = ''''''
+
+[[mutant]]
+id = "dv-23"
+name = "the copy runs again"
+test = "devices"
+why = "pl_close() after the end's copy would transfer the file a second time and could replace a good copy with a failed one."
+find = '''        if (r->x && r->x->eye_open && r->x->edf_name[0] && !r->x->edf_done && pl_edf_receive(p, r) < 0) failed++;'''
+replace = '''        if (r->x && r->x->eye_open && r->x->edf_name[0] && pl_edf_receive(p, r) < 0) failed++;'''
+
+[[mutant]]
+id = "dv-24"
+name = "the name not in session.json at the start"
+test = "devices"
+why = "A session that crashes before its end would not say which file on the Host PC is its own."
+find = '''        if (x->edf_name[0]) yjs_set(a, o, "edf_host_file", yjs_new_stringz(a, x->edf_name));'''
+replace = '''        if (0) yjs_set(a, o, "edf_host_file", yjs_new_stringz(a, x->edf_name));'''
+
+[[mutant]]
+id = "dv-25"
+name = "the hash not read back"
+test = "devices"
+why = "session.json's SHA-256 must be that of the bytes in the data set."
+find = '''    for (i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", d[i]);'''
+replace = '''    for (i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", 0);'''

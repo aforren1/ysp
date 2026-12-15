@@ -143,6 +143,7 @@ static int show(const yrig_profile* p, const char* path) {
             if (r->eye.clock == YRIG_CLOCK_SDK) printf("  clock sdk");
             if (r->eye.max_width_ns >= 0) { secs(a, sizeof a, r->eye.max_width_ns); printf("  max_width %s s", a); }
             if (r->eye.tcp) printf("  tcp");
+            if (r->eye.edf_off) printf("  edf off");
             if (r->eye.cam_w > 0) printf("  camera_size %dx%d", (int)r->eye.cam_w, (int)r->eye.cam_h);
             if (r->eye.threads > 0) printf("  threads %d", (int)r->eye.threads);
             if (r->eye.workers > 0) printf("  workers %d", (int)r->eye.workers);

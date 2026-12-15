@@ -2930,6 +2930,22 @@ void pl_close(pl_player* p) {
     for (i = 0; i < p->n_tmpls && p->tmpls; i++)
         if (p->tmpls[i].collector) yrsp_close(p->tmpls[i].collector);
     if (p->audio_open) yau_close(&p->audio);
+    /* An early end (an error after the tracker opened its file): the copy
+     * is still tried, with the rows already on disk, and session.json says
+     * how it went. pl_run() took the file at a normal end or a Shift+Esc. */
+    if (pl_xdev_edf_pending(p)) {
+        if (p->ds_open && !p->ds.finished) {
+            yjs_arena a;
+            yjs_value* xs;
+            yjs_arena_init_heap(&a, 0);
+            (void)pl_xdev_edf(p);
+            xs = pl_xdev_session_end(p, &a);
+            if (xs) (void)yds_session_set(&p->ds, "devices_end", xs);
+            yjs_arena_free(&a);
+        } else {
+            pl_xdev_edf_left(p);
+        }
+    }
     if (p->ds_open) yds_close(&p->ds);
     if (p->gfx_open) ygfx_close(&p->gfx);
     /* the screen first: its trigger worker writes through the outputs, and

@@ -105,6 +105,12 @@ yeye_record_start(&eye, YRT_S(2));   /* the recording is on the phone */
 - If the phone's network blocks UDP, set `d.neon_tcp = true`. It is not
   known if the Companion app accepts this (see "What a device run must
   verify").
+- `yeye_record_start()` also starts a recording on the device: in the
+  Companion app on the phone (Neon) or in Pupil Capture (Core). That
+  recording stays on the device. Nothing in ysp copies it, the player
+  too. To keep it, export it from the Companion app (or Pupil Cloud) or
+  from Capture's recordings folder after the session. The samples that
+  the stream receives are a separate copy.
 - After a LOST the state goes back to RUNNING when the device answers
   again. Start the recording again then, as for EyeLink.
 - To accept only one Neon unit, set `d.serial` to its module serial
@@ -1392,8 +1398,10 @@ None of this ran. On the rig, with the example:
   the role, records for the session, writes every sample to
   `streams/<role>.csv` and sends a role's codes as marks (docs/player.md,
   "How-to: use an eye tracker or a VPixx device"). Not done: a loopback
-  tool for a role's mark latency and gaze bounds; the player opens no EDF
-  file.
+  tool for a role's mark latency and gaze bounds. Player 0.18.0 opens an
+  EDF on an EyeLink role and copies it into the data set at the end
+  (docs/player.md, "The tracker's file"; rig option `edf` in
+  `ysp/rigfile.h` v0.9.0). It copies no Pupil Labs recording.
 - **The TRACKPixx.** No backend and no rig-profile family: it needs an
   `ysp/eye.h` backend on libdpx's TPx functions first (decided
   2026-12-13, user).

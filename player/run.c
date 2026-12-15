@@ -2907,6 +2907,10 @@ int pl_run(pl_player* p) {
     if (pl_events_flush(p, true) < 0) return -1;
     pl_profile_close(p);
     if (pl_writer_close(p) < 0) return -1;   /* every row on disk before session.json says so */
+    /* the trackers' files, after the rows: a copy that fails or takes
+     * minutes holds up nothing else, and session.json then says how it went
+     * (devices_end); a failure is pl_fail()'s and the run's exit code */
+    if (!p->args.sim) (void)pl_xdev_edf(p);
     {
         char buf[32];
         yjs_arena a;

@@ -46,9 +46,13 @@ Cases (--only takes one name):
                             flips, both fakes (player_fake_devices): every
                             code at its flip, none failed, the eye stream
                             at the fake's 1000 Hz, the RESPONSEPixx
-                            presses and tracker events in events.csv;
-                            then its response on the VPixx role: each
-                            trial answered by the fake's button
+                            presses and tracker events in events.csv,
+                            the tracker's file (EDF) copied into the data
+                            set with its SHA-256 in session.json; then
+                            its response on the VPixx role: each trial
+                            answered by the fake's button; then Shift+Esc
+                            in the middle (devices_abort): exit 3, and
+                            the file still copied
   signals_examples          G18: bimanual (two mice by click) and
                             visuomotor (one, device any) on uinput mice
                             on circles for 15 s, then Shift+Esc: exit 3,
@@ -1024,18 +1028,39 @@ def case_rule(ctx):
         board.close()
 
 
-def case_devices(ctx):
+def check_edf(name, d, dev, end, out):
+    """The EyeLink role's file (0.18.0): opened under its Y name, copied to
+    eye.edf with no .part left, its bytes and SHA-256 in devices_end. The
+    fake's file is 4096 bytes of (i * 7) & 255."""
+    want = hashlib.sha256(bytes((i * 7) & 255 for i in range(4096))).hexdigest()
+    host = dev.get("eye", {}).get("edf_host_file", "")
+    check(len(host) == 12 and host.startswith("Y") and host.endswith(".EDF") and host[1:8].isalnum() and host[1:8].upper() == host[1:8],
+          "%s: session.json devices eye edf_host_file %r" % (name, host))
+    path = os.path.join(d, "eye.edf")
+    got = hashlib.sha256(open(path, "rb").read()).hexdigest() if os.path.exists(path) else None
+    check(got == want, "%s: eye.edf's SHA-256 %s, want the fake's %s" % (name, got, want))
+    check(not os.path.exists(path + ".part"), "%s: eye.edf.part left" % name)
+    edf = end.get("eye", {}).get("edf", {})
+    check(edf == {"host_file": host, "complete": True, "file": "eye.edf", "bytes": 4096, "sha256": want},
+          "%s: session.json devices_end eye edf %s" % (name, edf))
+    check(("copying the tracker's file %s" % host) in out, "%s: no line about the copy in the output" % name)
+
+
+def case_devices(ctx, abort_after=None):
     """oddball with its trigger role on a VPixx device and an EyeLink role
     that gets the same codes as marks, both the fakes of tests/adapt in one
     library (player_fake_devices, YSP_DPX_PATH and YSP_EYELINK_PATH). Every
     trial has its DOUT code at the flip and its mark, none failed; the
     tracker records the whole session into streams/eye.csv; the fake's
     RESPONSEPixx presses and the tracker's events are rows of events.csv
-    with the role's device index."""
-    print("== devices", flush=True)
+    with the role's device index; the tracker's file is in the data set.
+    With abort_after (devices_abort): Shift+Esc in that trial, exit 3, and
+    the file is still copied."""
+    name = "devices" if abort_after is None else "devices_abort"
+    print("== %s" % name, flush=True)
     lib = os.path.join(ctx.bin, "player", "player_fake_devices.so")
     if not os.path.exists(lib):
-        print("  devices: SKIP, no %s" % lib, flush=True)
+        print("  %s: SKIP, no %s" % (name, lib), flush=True)
         return
 
     def edit(dd):
@@ -1044,9 +1069,9 @@ def case_devices(ctx):
         ev = dd["trials"]["oddball"]["events"]
         k = next(i for i, e in enumerate(ev) if e.get("role") == "trig")
         ev.insert(k + 1, {"trigger": "$code", "role": "eye"})
-    pack, dd = oddball_variant(ctx, "devices", edit)
+    pack, dd = oddball_variant(ctx, name, edit)
     frm, duration, min_rt = the_response(dd)
-    rig = make_rig(ctx, "devices")
+    rig = make_rig(ctx, name)
     with open(rig) as f:
         prof = json.load(f)
     prof["roles"]["trig"] = {"family": "dpx", "key": "dpx:"}
@@ -1054,7 +1079,7 @@ def case_devices(ctx):
     with open(rig, "w", newline="\n") as f:
         json.dump(prof, f, indent=2, sort_keys=True)
         f.write("\n")
-    sim_dir, trials, events, frames = plan_from_sim(ctx, "devices", pack, rig, ctx.trials)
+    sim_dir, trials, events, frames = plan_from_sim(ctx, name, pack, rig, ctx.trials)
     check(os.path.exists(os.path.join(sim_dir, "streams", "eye.csv")), "devices: --sim has no streams/eye.csv")
     plan = timing_plan(trials, events, frames, frm, duration)
     keys = key_of(dd)
@@ -1067,7 +1092,7 @@ def case_devices(ctx):
     os.environ["YSP_EYELINK_PATH"] = lib
     try:
         t0 = time.monotonic()
-        rc, d, sent, out = run_real(ctx, "devices", pack, plan, rig, extra=ctx.odd_extra)
+        rc, d, sent, out = run_real(ctx, name, pack, plan, rig, extra=ctx.odd_extra, abort_after=abort_after)
         took = time.monotonic() - t0
     finally:
         for k, v in old.items():
@@ -1075,8 +1100,8 @@ def case_devices(ctx):
                 os.environ.pop(k, None)
             else:
                 os.environ[k] = v
-    print("  devices: exit %s after %.1f s; %s" % (rc, took, out.strip().replace("\n", " | ")), flush=True)
-    if not check(rc == 0, "devices: exit %s" % rc):
+    print("  %s: exit %s after %.1f s; %s" % (name, rc, took, out.strip().replace("\n", " | ")), flush=True)
+    if not check(rc == (0 if abort_after is None else 3), "%s: exit %s" % (name, rc)):
         return
     rows = read_csv(os.path.join(d, "trials.csv"))
     ev = read_csv(os.path.join(d, "events.csv"))
@@ -1084,6 +1109,12 @@ def case_devices(ctx):
         sj = json.load(f)
     dev = {r["role"]: r for r in sj["devices"]}
     end = {r["role"]: r for r in sj.get("devices_end", [])}
+    check_edf(name, d, dev, end, out)
+    if abort_after is not None:
+        check(sj.get("aborted", {}).get("trials_written") == len(rows) and len(rows) <= abort_after,
+              "%s: session.json aborted %s, %d rows" % (name, sj.get("aborted"), len(rows)))
+        print("  %s: %d trials, then Shift+Esc; the tracker's file copied" % (name, len(rows)), flush=True)
+        return
     check(len(rows) == len(plan), "devices: %d rows, %d trials" % (len(rows), len(plan)))
     for row in rows:
         for role in ("trig", "eye"):
@@ -1709,6 +1740,7 @@ def main():
         elif c == "devices":
             case_devices(ctx)
             case_devices_resp(ctx)
+            case_devices(ctx, abort_after=4)
         else:
             case_example(ctx, c)
     print("%d failures" % fails)

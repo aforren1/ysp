@@ -7,7 +7,8 @@
  * ysp/dpx.h (with its implementation, which yrig_dpx_setup() calls) and
  * ysp/eye.h (declarations: its glue fills a desc only) come after it, and
  * this header again adds the glue, which fills both descs. v0.8.0: the
- * mouse and webcam families and yrig_eye_cam_desc(). */
+ * mouse and webcam families and yrig_eye_cam_desc(). v0.9.0: an eyelink
+ * role's edf option, which no desc carries (yrig_eye.edf_off). */
 #define YSP_RIGFILE_IMPLEMENTATION
 #include "ysp/rigfile.h"
 #define YSP_DPX_IMPLEMENTATION
@@ -123,6 +124,16 @@ int main(void) {
             strcmp(g_api.find(&g_prof, "cam")->eye.camera, "Cam 1") != 0 || g_api.hash(&g_prof, hash) != YRIG_OK)
             return 9;
         if (!g_api.remove(&g_prof, "emu") || !g_api.remove(&g_prof, "cam")) return 9;
+    }
+    {   /* v0.9.0: edf on an eyelink role, read as a field */
+        const yrig_role* r;
+        if (g_api.bind(&g_prof, "gaze", YRIG_FAMILY_EYELINK, "eyelink:100.1.1.1") != YRIG_OK ||
+            g_api.set_option(&g_prof, "gaze", "edf", "false", err, sizeof err) != YRIG_OK || !(r = g_api.find(&g_prof, "gaze")) ||
+            !r->eye.edf_off || g_api.hash(&g_prof, hash) != YRIG_OK ||
+            g_api.bind(&g_prof, "gaze", YRIG_FAMILY_MOUSE, "mouse:") != YRIG_OK || r->eye.edf_off ||
+            g_api.set_option(&g_prof, "gaze", "edf", "false", err, sizeof err) != YRIG_ERR_FORMAT)
+            return 10;
+        if (!g_api.remove(&g_prof, "gaze")) return 10;
     }
     {   /* v0.6.0: a signal, written and hashed */
         yrig_signal* s = g_api.add_signal(&g_prof, "hand");

@@ -1,6 +1,9 @@
 # The player
 
-Status: v0.17.0, 2026-12-15 (0.17.0: the `mouse` family, ysp/eye.h's
+Status: v0.18.0, 2026-12-15 (0.18.0: an EyeLink role's data file, the
+EDF, is opened on the Host PC, copied into the data set at the end and
+named with its SHA-256 in `session.json`; the rig profile's `"edf":
+false` turns it off. 0.17.0: the `mouse` family, ysp/eye.h's
 mouse emulation, and `webcam` refused when the role opens; 0.16.0: eye
 tracker and VPixx roles, see
 [How-to: use an eye tracker or a VPixx device](#how-to-use-an-eye-tracker-or-a-vpixx-device);
@@ -142,7 +145,18 @@ like a response box. Do these steps:
    `libeyelink_core` and VPixx's `libdpx`, in their usual places, or name
    the files in `YSP_EYELINK_PATH` and `YSP_DPX_PATH`. Pupil Labs devices
    need no library.
-4. Run the session as usual (How-to: run a session).
+4. If another program records with the same EyeLink tracker and manages
+   its own data file, turn off the player's file in the rig profile:
+   ```sh
+   rigfile_profile --option eye edf false
+   ```
+   Do not open a data file on the Host PC by hand while the player runs:
+   the player opens its own before the recording starts.
+5. Run the session as usual (How-to: run a session).
+6. After the session, make sure that `DIR/<role>.edf` exists. If the
+   player wrote `was not copied`, the file is still on the Host PC under
+   the name in `session.json` (`devices_end`, `edf.host_file`). Copy it
+   with SR Research's software, and keep it with the data set.
 
 What the player does with the role:
 
@@ -154,18 +168,40 @@ What the player does with the role:
 | Events | Fixations, saccades, blinks: rows of `events.csv`, `kind` `eye` | DIN changes: rows of `events.csv`, `kind` `box`, `control` the DIN bit + 1 |
 | A response on the role | Refused: a response takes keys or buttons. A gaze response is a version 2 signal role (G18), not built for an eye tracker | Its buttons, as a box's: the definition's `buttons` map `control` to a choice |
 | Samples | Every sample, to `streams/<role>.csv`. The tracker records from the open to the end of the session. After a lost link and its reconnect, the player asks it to record again, at most once a second. A recording that the operator stops on the tracker stays stopped | None |
-| End | Stops the recording (up to 2 s), reads the last samples, closes | Closes |
+| The tracker's file | EyeLink: the player opens a data file (EDF) on the Host PC before the recording starts. At the end it closes the file, copies it to `DIR/<role>.edf` and writes the name, the byte count and the SHA-256 in `session.json`. `"edf": false` in the rig profile turns this off. Pupil Labs: see the note below the table | None |
+| End | Stops the recording (up to 2 s), reads the last samples, closes. EyeLink: then copies the file (see "The tracker's file" below) | Closes |
 
 `--sim` opens no tracker and no VPixx device. A role that lists an eye
 family still gets its `streams/<role>.csv`, with no rows, so the data set
 has the same files.
 
+A Pupil Labs device keeps its own recording. When the player starts the
+recording, the device also records in its own software: Neon in the
+Companion app on the phone, Core in Pupil Capture's recordings folder.
+The player stops that recording at the end, but it does not copy it, and
+`session.json` does not name it. To keep it with the data set, export it
+from the Companion app or Pupil Cloud (Neon), or copy it from Pupil
+Capture's recordings folder (Core), after the session. The samples that
+the player received are in `streams/<role>.csv` in every case.
+
+### The tracker's file (EyeLink, 0.18.0)
+
+| Item | What the player does |
+|---|---|
+| The name on the Host PC | `Y`, then the UTC time of the open in seconds as 7 base-36 digits (`0` to `9`, `A` to `Z`), then `.EDF`, for example `Y0TQ300P.EDF`. EyeLink takes a name of 8 characters and overwrites a file with the same name, so the name must not repeat on that Host PC. A participant's ID or the data set's folder name does not fit in 8 characters and can repeat; a time in seconds repeats only for two opens in the same second |
+| When it opens | After the tracker connects and before the recording starts (EyeLink opens no file while it records). A file that does not open stops the start, with the role and the name |
+| The copy | After every row of the data set is on disk. The player closes the file and copies it to `DIR/<role>.edf.part`. Then it reads the copy back, counts its bytes, computes its SHA-256, and renames it to `DIR/<role>.edf`. A copy that stops halfway never gets the final name. The player waits up to 600 s for the copy (`PL_EDF_RECEIVE_S`) |
+| `session.json` | `devices`: `edf_host_file` (the name, written at the start, so a session that crashes still names its file) or `edf_off: true`. `devices_end`: `edf` with `host_file`, `complete`, and `file`, `bytes`, `sha256` after a copy, or `error` after a failed one |
+| A failed copy | The player writes `the tracker's file <name> was not copied: <why>; it stays on the Host PC` (stderr) and in `edf.error`, and exits with code 1. Every other file of the data set is complete. No partial `.edf` stays in the folder |
+| Shift+Esc, or an error | Shift+Esc ends as a normal end: the copy runs, and the exit code is 3 (1 if the copy fails). After an error that stops the session, the player still stops the recording and copies the file before it closes the data set; `devices_end` then has the `edf` object. A start that fails before the data set exists writes the file's name to stderr: the file stays on the Host PC. The panic exit (Shift+Esc three times, code 99) ends the process at once: the file stays on the Host PC |
+| A lost link | The disconnect closes the file on the Host PC. The player does not open another one, because a new file with the same name would overwrite it. At the end it copies the file, and `edf.complete` is `false`: the file ends at the loss. The samples after the reconnect are in `streams/<role>.csv` only |
+| During the copy | The display shows the last frame until the copy ends. The copy holds the tracker's reader thread; no samples arrive, but the recording has stopped already |
+
 Not done, and why:
 
-- The tracker's own file (EyeLink's EDF) is not opened, named or copied
-  into the data set. The marks go to the tracker's recording only if the
-  operator opens a file on the Host PC. This needs a decision on the name
-  and on the copy (see "What a real-window run needs next").
+- After a lost link and its reconnect, no second file opens (see "The
+  tracker's file"). A file per connection needs a name per file and a
+  file open that does not block the frame loop.
 - Calibration and drift checks: not in the player. Calibrate before the
   session, with the vendor's software.
 - A `webcam` role is refused by name when the role opens, before the
@@ -394,12 +430,13 @@ differ:
 | `events.csv` `out` rows | From the device's own record of each write (`YDEV_REC_OUT`): `t_s` the write's start, `end_s` its end, `deadline_s` the flip's vblank (a code at a flip), or the press (a response's code), `flags` the `YDEV_OUT_*` bits. One row a code: a pulse's trailing edge is in the device's log only. A VPixx device's row (0.16.0): `t_s` and `end_s` the device's time of the edge (its marker, mapped to ysp_rt; at the sync for a code at a flip), `ticks` the device's ns, `flags` with 0x2000 (`PL_OUT_MARKED`); a row whose marker did not come within 0.1 s (`PL_MARK_WAIT_NS`; ysp/dpx.h's `marks_lost`) keeps the write's times and has no 0x2000. An eye tracker's row (0.16.0): from its mark's record, `t_s` the send's start, `end_s` its end, `flags` 0x20 for a code at a flip and 0x8 for a send the library refused | The deadline as the write's time, flags 1 for a response's code |
 | `events.csv` `box` and `eye` rows (0.16.0) | An eye tracker's events (`eye`) and a VPixx device's DIN changes (`box`), with the role, from the time the device opens to its close; `trial_index` the trial whose first onset the event is at or after, else empty. A box's events other than the response are not written | None |
 | `streams/<role>.csv` (0.16.0) | A role that lists an eye family: every sample, `t_s` (ysp_rt), `dev_s` (the tracker's clock), `x_left`, `y_left`, `x_right`, `y_right` (the role's units), `pupil_left`, `pupil_right`, `q_left`, `q_right`, `ppd_x`, `ppd_y`, `seq`, `flags` and `unc_us` (ysp/eye.h's `yeye_sample`); empty cells for an eye with no data | The same header, no rows |
-| `session.json` `devices_end` (0.16.0) | One object an open eye tracker or VPixx device: `state`, `opens`, `events`; an eye tracker's `rate_hz`, `samples`, `rows` (in the stream), `dropped`, `link_gaps`, `marks`, `marks_failed`, `record_restarts`; a VPixx device's `outs`, `outs_failed`, `marks_lost` | Not written |
+| `session.json` `devices_end` (0.16.0) | One object per open eye tracker or VPixx device: `state`, `opens`, `events`; an eye tracker's `rate_hz`, `samples`, `rows` (in the stream), `dropped`, `link_gaps`, `marks`, `marks_failed`, `record_restarts`; a VPixx device's `outs`, `outs_failed`, `marks_lost`. An EyeLink role with a file (0.18.0): `edf`, with `host_file` (the name on the Host PC), `complete` (`false` when a lost link closed the file), and `file` (`<role>.edf`), `bytes`, `sha256` after a copy, or `error` after a failed copy. Also written by an early end (an error) that copied the file | Not written |
+| `<role>.edf` (0.18.0) | An EyeLink role's data file, copied from the Host PC at the end (How-to: use an eye tracker or a VPixx device, "The tracker's file"). None when the rig profile has `"edf": false` or the copy failed | None |
 | `<role>_lag_max_s` | The largest write start minus deadline of the trial's codes (a VPixx role's: the edge's device time minus deadline): exactly the largest `t_s` minus `deadline_s` of its `out` rows in `events.csv` | 0 |
 | `<role>_n` | The codes the trial asked for, its rule's fires included | The codes asked for |
 | `<role>_failed` | The codes whose write failed, and the codes whose device record never came (a trigger whose flip was not shown, a full ring) | The codes the screen refused |
 | When the row is written | When its last frame's flip record and every one of its codes' device records are in, on every output channel, or 0.5 s (`PL_OUT_WAIT_NS`, 30 frames at 60 Hz) after its last frame, with the codes still owed counted in `_failed`. A record that comes after that has `flags` 0x4000 (`PL_OUT_AFTER_ROW`) in `events.csv`: its row counted it failed. At the session's end the player shows 133 ms more frames (`PL_END_DRAIN_NS`, 8 at 60 Hz), and up to 0.5 s plus 33 ms (`PL_RECORD_LAG_NS`: the record that passes a row's bound comes up to 2 frames at 60 Hz after its flip; 32 frames at 60 Hz) while a row still waits for a code's record. Each time is a whole number of frames of the display, rounded up | When its last frame's flip record is in; 133 ms of frames at the end |
-| `session.json` `devices` | `bound` (a family, `keyboard` or `none`), `key`, `port`, `ident`, `tier` (every bound role; an output's is 0, UNKNOWN), `min_tier` and `below_tier` where they apply, and `rule` (the output a device role's rule writes to). An eye tracker (0.16.0): `backend`, `lib`, `lib_path`, `rate_hz` (when known at the open), `units`, `pupil_unit`, `scene_w` and `scene_h` (scene units), `stream`. A VPixx device: `video_period_s`, `pulse_s` | `bound` only (`sim` or the rig's family) |
+| `session.json` `devices` | `bound` (a family, `keyboard` or `none`), `key`, `port`, `ident`, `tier` (every bound role; an output's is 0, UNKNOWN), `min_tier` and `below_tier` where they apply, and `rule` (the output a device role's rule writes to). An eye tracker (0.16.0): `backend`, `lib`, `lib_path`, `rate_hz` (when known at the open), `units`, `pupil_unit`, `scene_w` and `scene_h` (scene units), `stream`; an EyeLink role (0.18.0): `edf_host_file`, or `edf_off` `true` when the rig profile turns the file off. A VPixx device: `video_period_s`, `pulse_s` | `bound` only (`sim` or the rig's family) |
 | `session.json` | `rig_profile` (the file, or `null`), `allow_below_tier`, `gfx` (the program cache's hits), `view_distance_mm` and `view_width_mm` (deg units), `start_utc` (the time), `aborted` after Shift+Esc | `start_utc` fixed |
 | `frames.csv` phase columns | The CPU costs | Empty: they would differ between two runs |
 | `panic.json` | After a panic only | Never |
@@ -1574,6 +1611,42 @@ frame, F40, F41, 3.11 rule 8 and the trial's end.
 
 ## Results
 
+### The tracker's file (0.18.0, 2026-12-15)
+
+The Linux desktop (i5-14500, GCC 12.2, Release; AMD RX 6600, X11, a
+display at 60 Hz). No EyeLink is attached: the runs used the fake
+library of tests/adapt, which writes a file of 4096 bytes. The fake now
+refuses a transfer of a name that the open did not give
+(`edf_check_src`), and can stop a transfer halfway (`edf_fail`).
+
+- `test_player_devices` (ctest): the main run's role opens its file
+  before the recording, with a name of the rule whose time is the open's;
+  the lost link of that run closes the file, so the end copies it with no
+  close and `complete` `false`. Four more sessions: a whole one (one
+  close, one transfer of the open's name, `eye.edf` of 4096 bytes whose
+  SHA-256 the test computes from the fake's bytes, `complete` `true`, no
+  second transfer); `"edf": false` (no file opened, none closed or
+  copied, `edf_off` in the start row, no `edf` at the end); a transfer
+  that stops halfway (`pl_xdev_edf()` returns 1, the run's error names
+  the role, the file and the Host PC, no `eye.edf` and no `.part`,
+  `edf.error` set and no `sha256`); an early end through `pl_close()`
+  with a data set open and the recording on (the recording stopped, the
+  file copied, `session.json` read back with `devices_end` and its `edf`
+  object); a start that failed before the data set (the name to stderr).
+  2.6 s a run; 10 of 10 runs passed; under ASan and UBSan
+  (`setarch -R`), see below.
+- `real_test.py --only devices` (a full-screen window, the fakes as one
+  library): `devices` (16 trials, exit 0) and `devices_abort` (Shift+Esc
+  in trial 4, exit 3, 4 rows) each have `eye.edf` with the fake's SHA-256,
+  no `.part`, `edf_host_file` in `devices`, and `devices_end` `edf` equal
+  to `{host_file, complete: true, file: "eye.edf", bytes: 4096, sha256}`.
+  Frame work in `devices`: p50 28.5 us, p99 81.4 us, 0 frames over the
+  period. `devices_resp` failed one check in one run: the response time of
+  1 trial of 16 was 1,170 ns from the press minus the onset, over the
+  check's 1,000 ns. That case has no eye role, so the copy does not run
+  in it.
+- The copy's time on a real link: not measured (no tracker).
+
 ### Eye trackers and VPixx devices (0.16.0, 2026-12-14)
 
 The Linux desktop (i5-14500, GCC 12.2, Release; AMD RX 6600, X11, a
@@ -2513,21 +2586,16 @@ idle): p50 183 us, p99 215 us, max 270 us; no frame over the period.
   a stable mouse key for unattended sessions; the calibration procedure
   of signal_spec 5.5; a photodiode run for the cursor's latency.
 - The role samples as input rows of `events.csv` (F30).
-- An eye tracker's own file (0.16.0 opens none). Options: (a) the player
-  opens it at the start with a name from the session (EyeLink allows 8
-  characters), copies it into the data set after the close
-  (`yeye_file_receive()`), and `session.json` names it; (b) a rig profile
-  option says whether to open one; (c) the operator keeps doing it on the
-  Host PC. Recommended: (a), with the file in the data set and its SHA-256
-  in `session.json`, and (b) to turn it off for a tracker shared with
-  another program.
+- An EyeLink file after a reconnect (0.18.0 opens none, so the file ends
+  at the loss), and the time of a copy on a real link.
 - Recording per trial in place of per session (EyeLink's usual
   `start_recording` at each trial, with a `TRIALID` message): smaller
   files and a drift check between trials, but a gap of 10 to 50 ms at each
   start. Recommended: keep the session recording until a definition asks
   for drift checks; then a template key, not a player default.
 - A Pupil Labs device records into its own app when the player starts its
-  recording; nothing copies that recording.
+  recording; nothing copies that recording (documented in "How-to: use an
+  eye tracker or a VPixx device", 0.18.0).
 - Gaze as a version 2 signal role (G18): an adapter in the rig profile's
   `signals` for an eye role, so a template's controls take gaze.
 - A run with a real EyeLink, a real Pupil device and a real VPixx device:
@@ -2557,6 +2625,9 @@ idle): p50 183 us, p99 215 us, max 270 us; no frame over the period.
 - A real XID box, parallel port or trigger box; a role with direction
   `both` (it opens as an output; its events go to the input bridge; no
   rule).
+- The EyeLink file's open, close and copy (0.18.0) on a real Host PC: the
+  fake writes its file at once. What a real `receive_data_file()` does
+  with a file that a lost link closed is not known.
 - An eye tracker or a VPixx device (0.16.0): the fakes only, in process
   (`test_player_devices`) and as a library (real_test.py, `devices`). The
   fake VPixx device's syncs keep their own 120 Hz, so the marker times in

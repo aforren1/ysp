@@ -3081,6 +3081,89 @@ static void check_glue_mouse_webcam(void) {
     printf("  the glue of the mouse and the webcam (v0.8.0): ok\n");
 }
 
+/* v0.9.0: an eyelink role's edf option. false is written; true is the
+ * default and is not, so a profile without it keeps v0.8.0's bytes. */
+static void check_edf(void) {
+    static char t[8192], w[8192];
+    char h0[65], h1[65], h2[65];
+    yrig_role* r;
+    yeye_desc e0, e1;
+    size_t n;
+    CHECK_I(yrig_parse(&g_q, EYEDPX, strlen(EYEDPX), NULL, g_err, sizeof g_err), YRIG_OK);
+    CHECK(!ROLE(&g_q, "eye")->eye.edf_off);
+    CHECK_I(yrig_hash(&g_q, h0), YRIG_OK);
+    memset(&e0, 0, sizeof e0);
+    CHECK_I(yrig_eye_desc(&g_q, "eye", &e0, g_err, sizeof g_err), YRIG_OK);
+
+    /* false: read, written in its canonical place, a hash of its own */
+    CHECK(subst(t, EYEDPX, "\"clock\": \"sdk\",\n", "\"clock\": \"sdk\",\n        \"edf\": false,\n"));
+    CHECK_I(yrig_parse(&g_q, t, strlen(t), NULL, g_err, sizeof g_err), YRIG_OK);
+    r = ROLE(&g_q, "eye");
+    CHECK(r->eye.edf_off);
+    n = yrig_write(&g_q, w, sizeof w);
+    CHECK_I(n, strlen(t));
+    CHECK_S(w, t);
+    CHECK_I(yrig_hash(&g_q, h1), YRIG_OK);
+    CHECK(strcmp(h1, h0) != 0);
+    /* not a desc field: the desc is the one without it */
+    memset(&e1, 0, sizeof e1);
+    CHECK_I(yrig_eye_desc(&g_q, "eye", &e1, g_err, sizeof g_err), YRIG_OK);
+    CHECK(e1.backend == e0.backend && e1.clock == e0.clock && e1.max_width_ns == e0.max_width_ns && !e1.neon_tcp);
+
+    /* true is the default: v0.8.0's bytes and hash */
+    CHECK(subst(t, EYEDPX, "\"clock\": \"sdk\",\n", "\"clock\": \"sdk\",\n        \"edf\": true,\n"));
+    CHECK_I(yrig_parse(&g_q, t, strlen(t), NULL, g_err, sizeof g_err), YRIG_OK);
+    CHECK(!ROLE(&g_q, "eye")->eye.edf_off);
+    n = yrig_write(&g_q, w, sizeof w);
+    CHECK_I(n, strlen(EYEDPX));
+    CHECK_S(w, EYEDPX);
+    CHECK_I(yrig_hash(&g_q, h2), YRIG_OK);
+    CHECK_S(h2, h0);
+
+    /* refused by field: another type, and every other family */
+    ED_REFUSE("\"clock\": \"sdk\",", "\"clock\": \"sdk\", \"edf\": 0,", "roles.eye.options.edf: must be true or false");
+    ED_REFUSE("\"clock\": \"sdk\",", "\"clock\": \"sdk\", \"edf\": \"false\",", "roles.eye.options.edf: must be true or false");
+    ED_REFUSE("\"tcp\": true", "\"tcp\": true, \"edf\": false", "roles.neon.options.edf: family pupil_neon has no edf");
+    ED_REFUSE("\"key\": \"pupil_core:[::1]:50020\"", "\"key\": \"pupil_core:[::1]:50020\", \"options\": {\"edf\": true}",
+              "roles.core.options.edf: family pupil_core has no edf");
+    ED_REFUSE("\"rear\": true", "\"rear\": true, \"edf\": false", "roles.vpixx.options.edf: family dpx has no edf");
+    MC_REFUSE(MC_EMUKEY, MC_EMUKEY ", \"options\": {\"edf\": false}", "roles.emu.options.edf: family mouse has no edf");
+    MC_REFUSE(MC_CAMOPT, MC_CAMOPT " \"edf\": false,", "roles.cam.options.edf: family webcam has no edf");
+
+    /* yrig_set_option(): false, true, null, and the hashes */
+    CHECK_I(yrig_parse(&g_q, EYEDPX, strlen(EYEDPX), NULL, g_err, sizeof g_err), YRIG_OK);
+    r = ROLE(&g_q, "eye");
+    SO_OK("eye", "edf", "false");
+    CHECK(r->eye.edf_off);
+    CHECK_I(yrig_hash(&g_q, h2), YRIG_OK);
+    CHECK_S(h2, h1);
+    SO_OK("eye", "edf", "true");
+    CHECK(!r->eye.edf_off);
+    CHECK_I(yrig_hash(&g_q, h2), YRIG_OK);
+    CHECK_S(h2, h0);
+    SO_OK("eye", "edf", "false");
+    SO_OK("eye", "edf", "null");
+    CHECK(!r->eye.edf_off);
+    SO_OK("eye", "edf", "false");
+    SO_REFUSE("eye", "edf", "off", YRIG_ERR_FORMAT, "the profile in memory: roles.eye.options.edf: must be true or false");
+    SO_REFUSE("neon", "edf", "false", YRIG_ERR_FORMAT, "roles.neon.options.edf: family pupil_neon has no edf");
+    SO_REFUSE("vpixx", "edf", "null", YRIG_ERR_FORMAT, "roles.vpixx.options.edf: family dpx has no edf");
+    CHECK(r->eye.edf_off);
+
+    /* a bind: kept on another tracker of the family, dropped off it */
+    CHECK_I(yrig_bind(&g_q, "eye", YRIG_FAMILY_EYELINK, "eyelink:100.1.1.2"), YRIG_OK);
+    CHECK(r->eye.edf_off);
+    CHECK_I(yrig_bind(&g_q, "eye", YRIG_FAMILY_PUPIL_CORE, "pupil_core:127.0.0.1:50020"), YRIG_OK);
+    CHECK(!r->eye.edf_off);
+    CHECK(yrig_write(&g_q, w, sizeof w) > 0);
+    /* set in memory on another family: the read-back refuses the write */
+    ROLE(&g_q, "neon")->eye.edf_off = true;
+    CHECK_I(yrig_hash(&g_q, h2), YRIG_ERR_FORMAT);
+    ROLE(&g_q, "neon")->eye.edf_off = false;
+    CHECK_I(yrig_hash(&g_q, h2), YRIG_OK);
+    printf("  the edf option (v0.9.0): ok\n");
+}
+
 int main(void) {
     printf("ysp_rig %s (ysp_json %s, ysp_device %s)\n", yrig_version(), yjs_version(), ydev_version());
     CHECK_S(yrig_version(), YRIG_VERSION_STRING);
@@ -3102,6 +3185,7 @@ int main(void) {
     check_set_option();
     check_mouse_webcam();
     check_glue_mouse_webcam();
+    check_edf();
     if (g_failures) {
         fprintf(stderr, "rigfile_test: %d of %d checks FAILED\n", g_failures, g_checks);
         return 1;

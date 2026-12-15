@@ -44,7 +44,7 @@
 extern "C" {
 #endif
 
-#define PL_VERSION_STRING "0.17.0"
+#define PL_VERSION_STRING "0.18.0"
 /* The newest format version this player lowers (2: format part 3, in
  * v2.c). session.json's format_version is the definition's. */
 #define PL_FORMAT_VERSION 2
@@ -980,6 +980,12 @@ int  pl_xdev_streams(pl_player* p);
 void pl_xdev_session(pl_player* p, const pl_role* r, yjs_arena* a, yjs_value* o);
 yjs_value* pl_xdev_session_end(pl_player* p, yjs_arena* a);
 const char* pl_xdev_versions(int kind);
+/* The tracker's file (EyeLink's EDF): copied into the data set at the end;
+ * the copies that failed. pending: a file no copy took yet; left: a start
+ * that failed before the data set, the names to stderr. */
+int  pl_xdev_edf(pl_player* p);
+bool pl_xdev_edf_pending(const pl_player* p);
+void pl_xdev_edf_left(pl_player* p);
 #if defined(YSP_EYE_H_INCLUDED)
 /* An eye role's open from a filled desc (the rig's glue, or a test's). */
 int  pl_xdev_open_eye(pl_player* p, pl_role* r, yeye_desc* d);
