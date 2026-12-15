@@ -871,8 +871,8 @@ id = "rig-98"
 name = "buttons on an eye tracker"
 test = "rig"
 why = "A tracker's events have no button codes; a map there would never apply."
-find = '''static const int yrig__oallow[] = { 1, 1, 1, 1 | 2 | 32, 4, 4 | 8 | 16, 8, 32, 32, 32, 32, 32, 32, 128, 128, 128, 128 };'''
-replace = '''static const int yrig__oallow[] = { 1, 1, 1, 1 | 2 | 4 | 32, 4, 4 | 8 | 16, 8, 32, 32, 32, 32, 32, 32, 128, 128, 128, 128 };'''
+find = '''static const int yrig__oallow[] = { 1, 1, 1, 1 | 2 | 32, 4, 4 | 8 | 16, 8, 32, 32, 32, 32, 32, 32, 128, 128, 128, 128, 4 };'''
+replace = '''static const int yrig__oallow[] = { 1, 1, 1, 1 | 2 | 4 | 32, 4, 4 | 8 | 16, 8, 32, 32, 32, 32, 32, 32, 128, 128, 128, 128, 4 };'''
 
 [[mutant]]
 id = "rig-99"
@@ -1701,3 +1701,61 @@ test = "rig"
 why = "The canonical form has one spelling per set; another order would change the hash with no change of meaning."
 find = '''            for (c = 0; ok && c <= YRIG__MAX_CPU; c++) {'''
 replace = '''            for (c = YRIG__MAX_CPU; ok && c >= 0; c--) {'''
+
+[[mutant]]
+id = "rig-196"
+name = "edf allowed on every eye family"
+test = "rig"
+why = "Only EyeLink has a file on its host; edf on a Pupil role would say something no program does."
+find = '''128, 128, 128, 128, 4 };'''
+replace = '''128, 128, 128, 128, 4 | 8 | 16 | 64 | 128 };'''
+
+[[mutant]]
+id = "rig-197"
+name = "edf read as it is, not as its negation"
+test = "rig"
+why = "edf false must turn the file off; the field holds the opposite of the option."
+find = '''            ro->eye.edf_off = !on;'''
+replace = '''            ro->eye.edf_off = on;'''
+
+[[mutant]]
+id = "rig-198"
+name = "edf false not written"
+test = "rig"
+why = "A profile written back would open the file again on a shared tracker."
+find = '''        if (ok && ro->eye.edf_off) ok = yjs_set(a, opt, "edf", yjs_new(a, YJS_FALSE)) == YJS_OK;'''
+replace = ''''''
+
+[[mutant]]
+id = "rig-199"
+name = "edf written when it is the default"
+test = "rig"
+why = "A profile without the option must keep v0.8.0's bytes and hash."
+find = '''        if (ok && ro->eye.edf_off) ok = yjs_set(a, opt, "edf", yjs_new(a, YJS_FALSE)) == YJS_OK;'''
+replace = '''        if (ok && ro->family_id == YRIG_FAMILY_EYELINK) ok = yjs_set(a, opt, "edf", yjs_new(a, ro->eye.edf_off ? YJS_FALSE : YJS_TRUE)) == YJS_OK;'''
+
+[[mutant]]
+id = "rig-200"
+name = "edf kept at a bind to another family"
+test = "rig"
+why = "The next write would put an option on a family that refuses it, and the profile would not save."
+find = '''    if (family != YRIG_FAMILY_EYELINK) r->eye.edf_off = false;'''
+replace = ''''''
+
+[[mutant]]
+id = "rig-201"
+name = "edf not copied back by set_option"
+test = "rig"
+why = "rigfile_profile --option gaze edf false would change nothing."
+find = '''        r->eye.edf_off = nr->eye.edf_off;'''
+replace = ''''''
+
+[[mutant]]
+id = "rig-202"
+name = "edf takes any value"
+test = "rig"
+why = "edf 0 or \"false\" would be read as true, and the file would open."
+find = '''            if (yjs_bool(v, &on) != YJS_OK) return yrig__bad(r, v, f, "must be true or false");
+            ro->eye.edf_off = !on;'''
+replace = '''            on = yjs_bool(v, &on) == YJS_OK ? on : true;
+            ro->eye.edf_off = !on;'''

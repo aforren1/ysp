@@ -60,6 +60,7 @@ class _Eye(TypedDict):
     threads: int | None
     workers: int | None
     cpus: list[int]
+    edf: bool
 
 class _Din(TypedDict):
     box: int

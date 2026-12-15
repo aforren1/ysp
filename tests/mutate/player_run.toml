@@ -836,3 +836,12 @@ why = "Format 2.10: a device's events are rows of events.csv."
 find = '''        yds_event_from_input(&ev, &in, ro->def->name, p->in_trial && in.t >= p->trial_start_onset ? p->global_trial - 1 : YTR_MISSING_INT);
         return pl_event_queue(p, &ev);'''
 replace = '''        return 0;'''
+
+[[mutant]]
+id = "rr-23"
+env = { YPL_REAL_CASES = "devices" }
+name = "the session's end does not copy the tracker's file"
+test = "real"
+why = "The EDF would stay on the Host PC after every session (0.18.0); pl_close() copies only after an error."
+find = '''    if (!p->args.sim) (void)pl_xdev_edf(p);'''
+replace = ''''''

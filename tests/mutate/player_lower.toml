@@ -32,6 +32,16 @@ libs = ["-lm", "-lpthread", "-ldl"]
 timeout = 300
 env = { YPL_REPO = "{repo}" }
 env_default = { YPAK = "{repo}/build/linux/pack/ypak" }
+
+# pl_close()'s copy of the tracker's file (0.18.0): tests/player/devices_test.c
+# with the player's sources compiled in, as in player_devices.toml
+[test.devices]
+source = "tests/player/devices_test.c"
+compiler = "gcc"
+flags = ["-std=c11", "-O1", "-w", "-DPL_DEVICES_MUT", "-I$YSP_SDL3/include", "-I$YSP_MINIAUDIO"]
+libs = ["-L$YSP_SDL3/lib", "-Wl,-rpath,$YSP_SDL3/lib", "-lSDL3", "-lm", "-lpthread", "-ldl"]
+timeout = 120
+
 [[mutant]]
 id = "pl-01"
 name = "the node seed ignores the path"
@@ -633,3 +643,21 @@ test = "check"
 why = "Only a ysp/device.h box has a rule; an eye or VPixx family is not one (rule, dpx)."
 find = '''        if (strcmp(r->family[i], "keyboard") != 0 && !pl_xdev_kind(r->family[i])) return true;'''
 replace = '''        if (strcmp(r->family[i], "keyboard") != 0) return true;'''
+
+[[mutant]]
+id = "ck-29"
+name = "an early end does not copy the tracker's file"
+test = "devices"
+why = "After an error the file would stay on the Host PC, and session.json would not say so."
+find = '''        if (p->ds_open && !p->ds.finished) {
+            yjs_arena a;'''
+replace = '''        if (0) {
+            yjs_arena a;'''
+
+[[mutant]]
+id = "ck-30"
+name = "an early end's copy not in session.json"
+test = "devices"
+why = "The copy's name, bytes and SHA-256 are the data set's record of the file; an early end must write them too."
+find = '''            if (xs) (void)yds_session_set(&p->ds, "devices_end", xs);'''
+replace = ''''''

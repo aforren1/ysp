@@ -1,4 +1,4 @@
-/* ysp/rigfile.h - v0.8.0 - public domain single-header rig profile
+/* ysp/rigfile.h - v0.9.0 - public domain single-header rig profile
  *
  *   The file on a rig that says which device plays each role and what the
  *   rig's loopbacks measured, kept outside every pack (docs/devices_spec.md
@@ -102,7 +102,8 @@
  *   A profile without signals has the bytes that v0.5.2 gave it, and a
  *   profile with no eyelink, pupil_neon, pupil_core or dpx role the bytes
  *   that v0.6.0 gave it, and one with no mouse or webcam role the bytes
- *   that v0.7.0 gave it.
+ *   that v0.7.0 gave it. edf true is the default and is left out, so a
+ *   profile without "edf": false has the bytes that v0.8.0 gave it.
  *
  *   ---------------------------------------------------------------------
  *   OTHER HEADERS' FAMILIES (v0.7.0)
@@ -156,6 +157,13 @@
  *                   at most 1; unset, the backend's
  *     tcp           pupil_neon: RTP over the RTSP connection, for a
  *                   network that blocks UDP (desc.neon_tcp)
+ *     edf           eyelink (v0.9.0): false when the program must not
+ *                   open a data file (an EDF) on the Host PC, as for a
+ *                   tracker that another program records with and whose
+ *                   file that program manages; true or unset, it may
+ *                   open one. Not a desc field: ysp/eye.h opens a file
+ *                   only at yeye_file_open(), so the program reads
+ *                   yrig_role.eye.edf_off (GLUE)
  *     model         dpx: the I/O device ydpx_identity() must report:
  *                   "DATAPixx", "DATAPixx2", "DATAPixx3", "VIEWPixx" or
  *                   "PROPixx controller"; unset, any
@@ -370,7 +378,10 @@
  *         r->key again (yrig_eye_key()) and refuses a key that is bad or
  *         no longer matches r->eye: change a key with yrig_bind(). For
  *         mouse and webcam the address is NULL and the port 0;
- *         desc.mouse and desc.cam stay the caller's
+ *         desc.mouse and desc.cam stay the caller's. An eyelink role's
+ *         edf option has no desc field: a program that opens the
+ *         tracker's file reads r->eye.edf_off and opens none when it
+ *         is true (v0.9.0)
  *     yrig_eye_cam_desc(p, role, &c, err, cap)   a webcam role only
  *         (v0.8.0): fills a yeye_cam_desc's max_w and max_h, threads,
  *         workers and cpus when the role states them, and ppd from
@@ -401,6 +412,12 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.9.0 - The eyelink option edf: false says that the program opens
+ *          no EDF on the Host PC (a tracker shared with a program that
+ *          manages its own file). yrig_eye grows at its end (edf_off);
+ *          yrig_bind() clears it at a bind to another family. A profile
+ *          without "edf": false writes and hashes as in v0.8.0; a v0.8.0
+ *          reader refuses the option (an unknown key).
  *   v0.8.0 - Families mouse and webcam, ysp/eye.h's mouse emulation and
  *          webcam backend: keys "mouse:" and "webcam:[<camera name>]",
  *          the webcam's options camera_size, threads, workers and cpus,
@@ -478,6 +495,9 @@
  *   v0.1.0 - first version: the "ysp-rig 1" format, load, check, write,
  *          hash, bind, store a loopback result.
  *
+ *   STATUS: v0.9.0, 2026-12-15 (docs/device.md, "The tracker's file"):
+ *   tests/adapt/rigfile_test.c on Linux (GCC 12); the player 0.18.0
+ *   reads the option (tests/player/devices_test.c). No tracker attached.
  *   STATUS: v0.8.0, 2026-12-14 (docs/device.md, "The mouse and the
  *   webcam"): tests/adapt/rigfile_test.c on Linux (GCC 12);
  *   tests/adapt/rigfile_eye_test.c opens a mouse role on ysp/eye.h and
@@ -511,9 +531,9 @@
 #define YSP_RIGFILE_H_INCLUDED
 
 #define YRIG_VERSION_MAJOR 0
-#define YRIG_VERSION_MINOR 8
+#define YRIG_VERSION_MINOR 9
 #define YRIG_VERSION_PATCH 0
-#define YRIG_VERSION_STRING "0.8.0"
+#define YRIG_VERSION_STRING "0.9.0"
 
 #include "ysp/device.h"
 #include "ysp/json.h"
@@ -630,6 +650,9 @@ typedef struct yrig_eye {
     int32_t  workers;            /* options.workers                           */
     uint64_t cpus[16];           /* options.cpus: CPU c at bit c % 64 of
                                   * cpus[c / 64], as yeye_cam_desc.cpus      */
+    /* v0.9.0, eyelink only; false elsewhere. Zero is the default, so a
+     * role made by memset opens a file as an unset option does */
+    bool     edf_off;            /* options.edf false: no file on the Host PC */
 } yrig_eye;
 
 /* A VPixx device's part of a role (v0.7.0). */
@@ -1707,8 +1730,8 @@ static int yrig__family_id(const char* name) { return yrig_family_id(name); }
  * mouse, 128 webcam. The reader and yrig_set_option() share them. */
 static const char* const yrig__okeys[] = { "baud", "latched", "ftdi_latency_s", "buttons", "clock", "max_width_s", "tcp", "model",
                                            "din", "debounce", "pixel_mode", "rear", "ceiling", "camera_size", "threads", "workers",
-                                           "cpus", NULL };
-static const int yrig__oallow[] = { 1, 1, 1, 1 | 2 | 32, 4, 4 | 8 | 16, 8, 32, 32, 32, 32, 32, 32, 128, 128, 128, 128 };
+                                           "cpus", "edf", NULL };
+static const int yrig__oallow[] = { 1, 1, 1, 1 | 2 | 32, 4, 4 | 8 | 16, 8, 32, 32, 32, 32, 32, 32, 128, 128, 128, 128, 4 };
 #define YRIG__MAX_CPU 1023   /* yeye_cam_desc.cpus: 16 words of 64 */
 static int yrig__fbit(int family_id) { return YRIG__XFAM(family_id) ? 2 << (family_id - YRIG_FAMILY_LSL) : 1; }
 
@@ -1844,6 +1867,12 @@ static int yrig__role(yrig__rd* r, const yjs_member* m, yrig_role* ro) {
         if ((v = yjs_get(opt, "tcp")) != NULL) {
             snprintf(f, sizeof f, "roles.%s.options.tcp", ro->name);
             if (yjs_bool(v, &ro->eye.tcp) != YJS_OK) return yrig__bad(r, v, f, "must be true or false");
+        }
+        if ((v = yjs_get(opt, "edf")) != NULL) {
+            bool on;
+            snprintf(f, sizeof f, "roles.%s.options.edf", ro->name);
+            if (yjs_bool(v, &on) != YJS_OK) return yrig__bad(r, v, f, "must be true or false");
+            ro->eye.edf_off = !on;
         }
         if ((v = yjs_get(opt, "model")) != NULL) {
             int k = 0;
@@ -2467,6 +2496,8 @@ static yjs_value* yrig__json(yjs_arena* a, const yrig_profile* p) {
         if (ok && ro->eye.clock == YRIG_CLOCK_SDK) ok = yrig__set_str(a, opt, "clock", "sdk");
         if (ok && ro->eye.max_width_ns >= 0) ok = yrig__set_secs(a, opt, "max_width_s", ro->eye.max_width_ns);
         if (ok && ro->eye.tcp) ok = yjs_set(a, opt, "tcp", yjs_new(a, YJS_TRUE)) == YJS_OK;
+        /* v0.9.0: true is the default, left out */
+        if (ok && ro->eye.edf_off) ok = yjs_set(a, opt, "edf", yjs_new(a, YJS_FALSE)) == YJS_OK;
         if (ok && ro->dpx.model[0]) ok = yrig__set_str(a, opt, "model", ro->dpx.model);
         if (ok && ro->dpx.din_set) {
             yjs_value* dn = yjs_new(a, YJS_OBJECT);
@@ -2710,6 +2741,7 @@ YRIG_API int yrig_bind(yrig_profile* p, const char* role, int family, const char
     if (family != YRIG_FAMILY_EYELINK) r->eye.clock = YRIG_CLOCK_BRACKET;
     if (!YRIG__EYE(family)) r->eye.max_width_ns = -1;
     if (family != YRIG_FAMILY_PUPIL_NEON) r->eye.tcp = false;
+    if (family != YRIG_FAMILY_EYELINK) r->eye.edf_off = false;
     if (family == YRIG_FAMILY_WEBCAM) {
         yrig__copy(r->eye.camera, sizeof r->eye.camera, key + YRIG__CAM_PREFIX, strlen(key + YRIG__CAM_PREFIX));
     } else {
@@ -2812,6 +2844,7 @@ YRIG_API int yrig_set_option(yrig_profile* p, const char* role, const char* name
         r->eye.clock = nr->eye.clock;
         r->eye.max_width_ns = nr->eye.max_width_ns;
         r->eye.tcp = nr->eye.tcp;
+        r->eye.edf_off = nr->eye.edf_off;
         r->eye.cam_w = nr->eye.cam_w;
         r->eye.cam_h = nr->eye.cam_h;
         r->eye.threads = nr->eye.threads;

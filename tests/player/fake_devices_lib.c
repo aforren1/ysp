@@ -34,6 +34,7 @@ static void fake_devices_defaults(void) {
     f->reply_jit_us = 300;
     f->events = 1;
     f->edf_bytes = 4096;
+    f->edf_check_src = 1;   /* the player must receive the file it opened */
     f->cal_targets = 5;
     f->cmd_delay_ms = 1;
     f->cal_result = 1000;

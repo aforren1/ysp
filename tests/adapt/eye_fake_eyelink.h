@@ -23,6 +23,7 @@
 #define EYE_FAKE_EYELINK_H
 
 #include "ysp/eye.h"
+#include <ctype.h>
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -132,6 +133,12 @@ typedef struct fake_el {
     volatile int lib_policy0;    /* its policy when it started (-1 n/a)     */
     volatile int lib_policy;     /* its policy now                           */
     unsigned char lib_thread[64];
+    /* the file's transfer (the player's tests); 0 keeps the old behavior */
+    int      edf_check_src;      /* a src other than "" or the open name
+                                  * (any case) is FILE_CANT_OPEN, as the Host
+                                  * PC has no such file                     */
+    volatile int edf_fail;       /* half the bytes, then FILE_XFER_ABORTED  */
+    char     received_src[64];   /* the last receive's src                   */
 } fake_el;
 
 static fake_el fake_el_s;
@@ -714,13 +721,20 @@ FAKE_EL_API int32_t YEYE_ELCALL FAKE_N(receive_data_file)(const char* src, const
     (void)dest_is_path;
     FAKE_ENTER();
     f->receives++;
+    fake_el__copy(f->received_src, sizeof f->received_src, src ? src : "");
     if (!f->file_ever || f->file_open) { FAKE_LEAVE(); return -1; }
+    if (f->edf_check_src && src && src[0]) {
+        size_t k;
+        for (k = 0; src[k] && f->file_name[k]; k++)
+            if (tolower((unsigned char)src[k]) != tolower((unsigned char)f->file_name[k])) break;
+        if (src[k] || f->file_name[k]) { FAKE_LEAVE(); return -1; }   /* FILE_CANT_OPEN */
+    }
     fp = fopen(dest, "wb");
     if (!fp) { FAKE_LEAVE(); return -1; }
-    for (i = 0; i < f->edf_bytes; i++) fputc((unsigned char)(i * 7), fp);
+    for (i = 0; i < (f->edf_fail ? f->edf_bytes / 2 : f->edf_bytes); i++) fputc((unsigned char)(i * 7), fp);
     fclose(fp);
     FAKE_LEAVE();
-    return f->edf_bytes;
+    return f->edf_fail ? -2 : f->edf_bytes;   /* -2: FILE_XFER_ABORTED */
 }
 
 FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_start_setup)(void) {
