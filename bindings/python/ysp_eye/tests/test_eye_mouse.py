@@ -64,9 +64,11 @@ def test_events_saccade_and_blink():
         time.sleep(0.2)
         eye.mouse_feed(600.0, 100.0)   # a jump: a saccade
         time.sleep(0.2)
-        eye.mouse_feed(float("nan"), float("nan"), blink=True)
+        tb = ye.now()
+        eye.mouse_feed(float("nan"), float("nan"), tb, blink=True)
         time.sleep(0.15)
-        eye.mouse_feed(600.0, 100.0)
+        te = ye.now()
+        eye.mouse_feed(600.0, 100.0, te)
         time.sleep(0.15)
         evs = eye.events()
         sacc = [e for e in evs if e.control == ye.EyeControl.SACCADE]
@@ -74,7 +76,11 @@ def test_events_saccade_and_blink():
         assert [e.type for e in sacc] == [yin.EventType.PRESS, yin.EventType.RELEASE], evs
         assert sacc[0].x == 100.0 and sacc[1].x == 600.0 and sacc[1].value > 30.0
         assert [e.type for e in blink] == [yin.EventType.PRESS, yin.EventType.RELEASE], evs
-        assert 0.13 < blink[1].t - blink[0].t < 0.17
+        # the blink spans the two feeds' times to the 1 ms sample grid; the
+        # span itself is the runner's sleep (a macOS runner slept 184 ms for
+        # 150), so the check is against the times fed, not against 150 ms
+        assert te - tb >= 0.15
+        assert abs((blink[1].t - blink[0].t) - (te - tb)) < 0.003, (blink[1].t - blink[0].t, te - tb)
         # the detector's events are for both eyes; PROXIMITY per eye: found at
         # the first feed, lost at the blink, found after it
         assert all(e.kind == yin.Kind.EYE and (e.code == ye.Eye.BOTH or e.type == yin.EventType.PROXIMITY) for e in evs)

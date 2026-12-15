@@ -1,4 +1,4 @@
-/* ysp/eye.h - v0.4.2 - public domain single-header eye-tracker glue
+/* ysp/eye.h - v0.4.3 - public domain single-header eye-tracker glue
  *
  *   One API for eye trackers, with backends: SR Research EyeLink, Pupil
  *   Labs Neon, Pupil Labs Core, a mouse emulation and a webcam. A tracker instance connects, says
@@ -566,9 +566,11 @@
  *   connect (longest poll while OPENING 0.1 ms in tests/adapt/eye_test.c),
  *   but a step holds the caller for what the reader would do: a time probe
  *   (up to 5 ms, EyeLink), a mark's send, a file transfer (the whole
- *   copy). desc.now replaces yrt_now_ns() (tests). yeye_close() stops the
- *   reader, which stops a recording, closes a file it opened, and closes
- *   the link; a connect in progress delays it by the library's time-out.
+ *   copy). desc.now replaces yrt_now_ns() (tests); a wait on a desc.now
+ *   that does not move ends after its time on the real clock (v0.4.3).
+ *   yeye_close() stops the reader, which stops a recording, closes a file
+ *   it opened, and closes the link; a connect in progress delays it by the
+ *   library's time-out.
  *   The webcam backend adds two worker threads per instance (v0.4.0; one
  *   with desc.cam.workers 1): the first runs the face models, the eye
  *   strip and the calibration's fit, the second the eye-embedding model,
@@ -613,6 +615,15 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.4.3 - With desc.now set, yeye_wait_running() and a request's wait
+ *          (yeye_command() and the other calls with a timeout) give up on
+ *          a clock that does not move after their time on the real clock,
+ *          not at two equal reads, as v0.3.1 did for EyeLink's commands
+ *          and probes. Windows' clock steps 100 ns: the open's wait in
+ *          test_eye's cal race failed at once on MinGW and MSVC, and the
+ *          race's first start, taken before RUNNING, showed IDLE. A
+ *          calibration started before RUNNING now ends FAILED (result -1,
+ *          a CAL record), not IDLE.
  *   v0.4.2 - The webcam backend takes a stall's GAP record from the feed:
  *          a gap longer than desc.silent_ns between two capture times
  *          fed. Before, the reader took it from the results' capture
@@ -728,6 +739,8 @@
  *          eye-event stream leaves gaze running; a close during a connect
  *          waits for one step only; WSAStartup paired on failed opens.
  *
+ *   STATUS: v0.4.3, 2026-12-14: test_eye with desc.now stepping 100 ns
+ *   passes on Linux (it failed as on Windows before); Windows is CI's.
  *   STATUS: v0.4.2, 2026-12-14: the feed's gaps against
  *   tests/adapt/eye_cam_test.c (unit; api with ONNX Runtime 1.32.0, alone
  *   and beside 20 to 80 busy threads and up to 3 other runs). No camera.
@@ -778,8 +791,8 @@
 
 #define YEYE_VERSION_MAJOR 0
 #define YEYE_VERSION_MINOR 4
-#define YEYE_VERSION_PATCH 2
-#define YEYE_VERSION_STRING "0.4.2"
+#define YEYE_VERSION_PATCH 3
+#define YEYE_VERSION_STRING "0.4.3"
 
 #include "ysp/rt.h"
 #include "ysp/input.h"
@@ -10309,6 +10322,16 @@ static void yeye__step_request(yeye_tracker* e) {
     if (state == YEYE__REQ_QUEUED) {
         r->deadline = yeye__after(t, r->timeout_ns > 0 ? r->timeout_ns : YRT_S(5));
         if (e->state != YEYE_RUNNING) {
+            if (r->op == YEYE__OP_CAL_START) {
+                /* the snapshot showed STARTING: the last procedure's end, or
+                 * IDLE, put back over it would hide that this start ended */
+                memset(&e->cal, 0, sizeof e->cal);
+                e->cal.what = r->what;
+                e->cal.err_mean = e->cal.err_max = NAN;
+                e->cal.state = YEYE_CAL_FAILED;
+                e->cal.result = -1;
+                yeye__cal_end_rec(e);
+            }
             if (r->op == YEYE__OP_RECORD_STOP || r->op == YEYE__OP_CAL_STOP) yeye__finish(e, YEYE_OK);
             else yeye__finish(e, YEYE_ERR_STATE);
             return;
@@ -10401,7 +10424,7 @@ static void yeye__step_request(yeye_tracker* e) {
 /* The caller's side: queue, and wait up to timeout_ns for the answer. */
 static int yeye__request(yeye_tracker* e, int op, const char* a, const char* b, int what, float x, float y,
                          int64_t timeout_ns, char* reply, size_t cap, int64_t* value) {
-    int64_t end;
+    int64_t end, real_end;
     if (!e) return YEYE_ERR_ARG;
     if (!e->started) {
         snprintf(e->err, sizeof e->err, "ysp_eye: not open");
@@ -10435,8 +10458,9 @@ static int yeye__request(yeye_tracker* e, int op, const char* a, const char* b, 
     yeye__unlock(yeye__mx(e));
     if (timeout_ns <= 0) return YEYE_OK;
     end = yeye__after(yeye__now(e), timeout_ns);
+    real_end = yeye__after(yrt_now_ns(), timeout_ns);
     for (;;) {
-        int64_t before = yeye__now(e), now;
+        int64_t now;
         if (e->d.manual) (void)yeye_poll(e);
         yeye__lock(yeye__mx(e));
         if (e->req.state == YEYE__REQ_DONE) {
@@ -10450,7 +10474,9 @@ static int yeye__request(yeye_tracker* e, int op, const char* a, const char* b, 
             return rc;
         }
         now = yeye__now(e);
-        if (now >= end || (e->d.now && now == before)) {
+        /* a desc.now that does not move: the real clock ends the wait. Not
+         * two equal reads: Windows' clock steps 100 ns */
+        if (now >= end || (e->d.now && yrt_now_ns() >= real_end)) {
             e->req.waiter = 0;   /* the reader frees the slot when it finishes */
             yeye__unlock(yeye__mx(e));
             snprintf(e->err, sizeof e->err, "ysp_eye: no answer within the wait");
@@ -10753,15 +10779,16 @@ YEYE_API int yeye_state(yeye_tracker* e) {
 }
 
 YEYE_API int yeye_wait_running(yeye_tracker* e, int64_t timeout_ns) {
-    int64_t end;
+    int64_t end, real_end;
     if (!e) return YEYE_ERR_STATE;
     if (!e->started) {
         snprintf(e->err, sizeof e->err, "ysp_eye: yeye_wait_running: not open");
         return YEYE_ERR_STATE;
     }
     end = yeye__after(yeye__now(e), timeout_ns > 0 ? timeout_ns : 0);
+    real_end = yeye__after(yrt_now_ns(), timeout_ns > 0 ? timeout_ns : 0);
     for (;;) {
-        int64_t before = yeye__now(e), now;
+        int64_t now;
         int s = e->d.manual ? yeye_poll(e) : yeye_state(e);
         if (s == YEYE_RUNNING) return YEYE_RUNNING;
         if (s == YEYE_FAILED || s == YEYE_CLOSED) {
@@ -10772,7 +10799,9 @@ YEYE_API int yeye_wait_running(yeye_tracker* e, int64_t timeout_ns) {
             return YEYE_ERR_STATE;
         }
         now = yeye__now(e);
-        if (now >= end || (e->d.now && now == before)) {
+        /* as in yeye__request(): the real clock ends a wait on a desc.now
+         * that does not move */
+        if (now >= end || (e->d.now && yrt_now_ns() >= real_end)) {
             snprintf(e->err, sizeof e->err, "ysp_eye: %s: not running within the wait (state %s)", e->d.role,
                      yeye_state_name(s));
             return YEYE_ERR_TIMEOUT;

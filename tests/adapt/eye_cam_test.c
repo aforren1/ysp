@@ -1069,12 +1069,14 @@ static int g_api_w, g_api_h;
  * one, the process's threads are the pinned opener alone, and the worker
  * keeps its CPU by design (docs/eye.md, "CPU affinity"); a runner whose
  * earlier opens left no thread showed exactly that. */
+#if defined(__linux__)
 static volatile uint32_t g_api_idle_stop;
 static void* api_idle(void* arg) {
     (void)arg;
     while (!yeye__ld(&g_api_idle_stop)) yeye__nap(YRT_MS(5));
     return NULL;
 }
+#endif
 
 static void* api_feeder(void* arg) {
     yeye_frame f;

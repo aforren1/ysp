@@ -676,12 +676,12 @@ fit) were checked the same day on the same machine.
 | Map error | See "Measurements". Checked: p1 above -100 us, p99 below 600 us |
 | Newest slot | 2 readers, about 150 to 400 million reads each in 6 s: 0 torn, 0 out of order |
 | Events | Fixation and saccade starts and ends at their own times (not their arrival), each within its `unc_us` of the truth; PROXIMITY off and on for every lost sample of the right eye; gaze events only when asked |
-| Clamp | An SDK estimate 3 ms behind, stamping: more than half the samples clamped, none after its arrival |
+| Clamp | An SDK estimate 50 ms behind, stamping: more than half the samples clamped, none more than 25 ms after its time (unclamped, each would be 50 ms late). The latest 0.74 to 0.92 ms after its time in 6 runs (3 Release, 3 sanitizers; i5-14500, idle). Until v0.4.3 the estimate was 3 ms behind and the bound 2 ms; a reader stall under the sanitizers on a CI runner put 1 of 600 samples past it |
 | Wrap | The tracker's ms wraps 0.6 s into a 500 Hz recording: no gap in `dev_ns`, every sample within 1 ms of the truth |
 | Lifecycle | Link down: LOST (DISCONNECTED) within 50 ms, recording OFF (reason LOST), requests refused; retries fail while down; back: RUNNING, a GAP record, the samples on the new clock (5 s back) from the first one. Silent while recording: LOST (SILENT). Wrong link version: FAILED, no retry. No tracker: OPENING, then RUNNING when it comes. Simulation: RUNNING, no probes, never SILENT. No time replies: one request a second, the SDK map stamps. After every close, no library thread runs |
-| Connect (`test_connect`) | Opens of 150 ms that fail, `retry_ns` 100 ms, 1.6 s: every failed open closed (opens equal closes), the library's thread gone; each try 100, 200, 400, 800 ms after the last one ended (within 1 ms early and 40 ms late). A refused link version: closed. Manual mode with an open of 300 ms: the longest `yeye_poll()` while OPENING 0.007 to 0.1 ms. Close 50 ms into an open: it waits for the open, then closes the link it made |
+| Connect (`test_connect`) | Opens of 150 ms that fail, `retry_ns` 100 ms, 1.6 s: every failed open closed (opens equal closes), the library's thread gone; each try 100, 200, 400, 800 ms after the last one ended (within 1 ms early and 40 ms late). A refused link version: closed. Manual mode with an open of 300 ms: a calibration started while OPENING ends FAILED (result -1) at the next poll (v0.4.3; IDLE before); the longest `yeye_poll()` while OPENING 0.007 to 0.1 ms. Close 50 ms into an open: it waits for the open, then closes the link it made |
 | Scheduling (`test_sched`; the grant half needs a hard RLIMIT_RTPRIO above 0, here 50) | A SCHED_BATCH manual caller stays SCHED_BATCH; the open's caller is SCHED_OTHER, its thread SCHED_OTHER, `stats.rt_filter` true. Under the grant: the open's SCHED_RR request EPERM, its thread SCHED_OTHER, RLIMIT_RTPRIO untouched (50); a library thread that asks for SCHED_RR itself: EPERM. The fallback walk: a thread made SCHED_RR after the list goes to SCHED_OTHER, one SCHED_RR before it keeps SCHED_RR, the caller's SCHED_BATCH stays |
-| The calibration's start (`test_cal_race`) | 150 starts, each at a random 0 to 2 ms, the reader's clock 200 us a read: every poll right after a start shows that start. With the publish's guard removed (`eye-31`), 14 to 16 of 150 showed the last procedure's end |
+| The calibration's start (`test_cal_race`) | 150 starts, each at a random 0 to 2 ms, the reader's clock 200 us a read: every poll right after a start shows that start. With the publish's guard removed (`eye-31`), 14 to 16 of 150 showed the last procedure's end. From v0.4.3 the test's `desc.now` steps 100 ns, as Windows' clock does, and a command waits 1 s on it before the starts: with v0.4.2, which ended a wait at two equal reads of `desc.now`, the open's wait failed at once and the first start, taken before RUNNING, showed IDLE (`stale` 1 of 150), on Linux as on windows-latest |
 | Marks and commands | A mark now, 10 ms back (prefix `10 ` to `12 `), 300 ms ahead (sent after its time, within 20 ms); MARK records with the tracker's time; a refused command gives `YEYE_ERR_TRACKER` and the tracker's text; close sends the due marks and drops the later ones. `12 apples` and `-5 pears` go with a `0 ` prefix; 233 characters refused, 232 with a 4-digit delay sent in 237. `yeye_newest()` on a write that never ends: false after 50.2 us |
 | Files | Bad names refused; receive refused while the file is open; 4096 bytes received after close; close during a recording stops it, closes the file and the link |
 | Calibration | 5 targets, accepted, RESULT (nothing applied yet), kept: DONE, Enter at the tracker; validation 0.35 and 0.81 degrees parsed at RESULT, discarded: ABORTED with the numbers, Escape at the tracker; a drift check through `desc.map` (target 481, 271), not applied at RESULT, applied when kept; a stop at the second target: ABORTED (27); 7 CAL records (RESULT and the end) |
@@ -790,6 +790,12 @@ fitted as unbiased, no `0 ` prefix, and an unbounded `yeye_newest()`.
 `eye-35` (no real-time filter), `eye-42` and `eye-43` need a hard
 `rtprio` limit above 0 (here 50); without one, `test_sched` skips those
 parts and they survive.
+
+v0.4.3 (2026-12-14, `-j 1`, 136 s): `eye-52` (`yeye_wait_running()` ends
+at two equal reads of `desc.now`), `eye-53` (the same in a request's
+wait) and `eye-54` (a calibration started before RUNNING goes back to
+IDLE) killed, and `eye-01` (no clamp) run again against the changed clamp
+check: 4 of 4 killed.
 
 The Pupil part, 38 mutants, `-j 1`, 779 s: 37 killed. `pupil-01` to
 `pupil-08` (`pupil`: the decoders and writers, under a second a run)
