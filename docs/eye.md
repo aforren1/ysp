@@ -1,6 +1,6 @@
 # ysp/eye.h
 
-Status: v0.6.0, 2026-12-15. One header for eye trackers, with five
+Status: v0.6.1, 2026-12-15. One header for eye trackers, with five
 backends: SR Research EyeLink, Pupil Labs Neon, Pupil Labs Core, a webcam
 (v0.2.0; in a browser from v0.3.0, see [web.md](web.md#inference-in-the-browser)), and a
 mouse emulation that needs no device (v0.2.0). This is step 6 of
@@ -329,6 +329,7 @@ helper with its scheduling guard.
 | A stale onset (v0.6.0) | Refused twice. The call returns `YEYE_ERR_STATE` when the published `yeye_cal` does not show that target now. The reader ignores, with a TEXT record "shown", a call whose target moved on before it took it, a second onset for a target (the first wins), an onset before the reader put the target up, and one more than 1 s after the reader's time | An onset for the wrong target would move the wrong window. The call cannot see the reader's state between its check and the reader's step, so the reader checks again. The 1 s bound is a sanity check against a wrong clock, not a measured limit |
 | Target records (v0.6.0) | `YEYE_REC_CAL_TARGET` (41), one per target, written when the target ended and its frames are in: the onset, the capture window, the position, `target_seq`, the frames, `YEYE_TGT_*` flags and the procedure in `u16[19]`'s top 4 bits. A queue of 16 holds targets whose frames are in flight; when it is full the oldest is written with `YEYE_TGT_PARTIAL`. A stop, a loss, a new procedure or `yeye_close()` ends the current target with `YEYE_TGT_CUT` and writes every queued target at once | One record per target, so an analysis sees which frames each target took. The webcam's frames come 30 to 100 ms after their capture times, so a record at the target change would not have them. The record's time is the write time: the 40-byte payload has no room for the time the reader put the target up |
 | The calibration's snapshot at a start | STARTING written in the request slot's lock, the reader's publish skips it while that request waits | The first build wrote it in a lock section of its own: a publish between the two put the last procedure's end back over it |
+| The state after a request (v0.6.1) | The reader publishes `yeye_stats`, `yeye_info` and `yeye_cal` in the lock that ends the request, before the caller can see the result, and again at the end of the step | Until v0.6.0 it published only at the end of the step, after the caller could return: `yeye_record_state()` right after a start that returned `YEYE_OK` gave STARTING (CI, Linux `nothreads-cxx`). The extra copy is 1,108 bytes, 61 ns on the i5-14500 (hot cache, -O2), once per request |
 | Coordinates | `desc.screen_w` and `screen_h` set `screen_pixel_coords` and write `DISPLAY_COORDS` at each connect; `desc.map` for any other mapping | The gaze then is in display pixels, and the EDF says so for Data Viewer |
 | Pupil | `YEYE_PUPIL_ARBITRARY` for EyeLink | EyeLink's area or diameter is in camera units that depend on the setup |
 | Newest sample | A sequence lock: 8 relaxed atomic 64-bit words, the count made odd before and even after, a reader that copies between two equal even counts; false after 50 us of tries | No lock in either direction. Every shared word is an atomic access, so it is not a C11 data race (`ysp/net.h` rejected a byte-copy sequence lock for that reason). A write is 8 stores; only a reader thread preempted inside one holds the slot longer than an interrupt, and the frame thread must not spin until it runs again (1024 tries without a clock took 0.3 us, shorter than an interrupt, so the bound is a time) |
@@ -736,6 +737,7 @@ fit) were checked the same day on the same machine.
 | Connect (`test_connect`) | Opens of 150 ms that fail, `retry_ns` 100 ms, 1.6 s: every failed open closed (opens equal closes), the library's thread gone; each try 100, 200, 400, 800 ms after the last one ended (within 1 ms early and 40 ms late). A refused link version: closed. Manual mode with an open of 300 ms: a calibration started while OPENING ends FAILED (result -1) at the next poll (v0.4.3; IDLE before); the longest `yeye_poll()` while OPENING 0.007 to 0.1 ms. Close 50 ms into an open: it waits for the open, then closes the link it made |
 | Scheduling (`test_sched`; the grant half needs a hard RLIMIT_RTPRIO above 0, here 50) | A SCHED_BATCH manual caller stays SCHED_BATCH; the open's caller is SCHED_OTHER, its thread SCHED_OTHER, `stats.rt_filter` true. Under the grant: the open's SCHED_RR request EPERM, its thread SCHED_OTHER, RLIMIT_RTPRIO untouched (50); a library thread that asks for SCHED_RR itself: EPERM. The fallback walk: a thread made SCHED_RR after the list goes to SCHED_OTHER, one SCHED_RR before it keeps SCHED_RR, the caller's SCHED_BATCH stays |
 | The calibration's start (`test_cal_race`) | 150 starts, each at a random 0 to 2 ms, the reader's clock 200 us a read: every poll right after a start shows that start. With the publish's guard removed (`eye-31`), 14 to 16 of 150 showed the last procedure's end. From v0.4.3 the test's `desc.now` steps 100 ns, as Windows' clock does, and a command waits 1 s on it before the starts: with v0.4.2, which ended a wait at two equal reads of `desc.now`, the open's wait failed at once and the first start, taken before RUNNING, showed IDLE (`stale` 1 of 150), on Linux as on windows-latest |
+| The state after a request (`test_publish_race`, v0.6.1) | 8 rounds of a record start, a refused command, a record stop, a refused command, a file open, a refused command and a file close, each with a 2 s wait; the reader's clock 1 ms a read, which keeps a window open between the end of a request and the reader's next publish; the caller spins on `desc.now`. Right after each return, `yeye_record_state()` and `yeye_stats_get()` (`record`, `last_result`) show what the request changed: 56 reads, about 1 s. With v0.6.0, in a driver that ran only this test (Linux desktop, i5-14500, load average 1): 50 of 50 runs failed, 56 of 56 reads stale each time; with v0.6.1, 200 of 200 runs passed. A calibration request does not wait (`yeye_cal_start()` and `yeye_cal_stop()` queue and return), so it is not in this test |
 | Marks and commands | A mark now, 10 ms back (prefix `10 ` to `12 `), 300 ms ahead (sent after its time, within 20 ms); MARK records with the tracker's time; a refused command gives `YEYE_ERR_TRACKER` and the tracker's text; close sends the due marks and drops the later ones. `12 apples` and `-5 pears` go with a `0 ` prefix; 233 characters refused, 232 with a 4-digit delay sent in 237. `yeye_newest()` on a write that never ends: false after 50.2 us |
 | Files | Bad names refused; receive refused while the file is open; 4096 bytes received after close; close during a recording stops it, closes the file and the link |
 | Calibration | 5 targets, accepted, RESULT (nothing applied yet), kept: DONE, Enter at the tracker; validation 0.35 and 0.81 degrees parsed at RESULT, discarded: ABORTED with the numbers, Escape at the tracker; a drift check through `desc.map` (target 481, 271), not applied at RESULT, applied when kept; a stop at the second target: ABORTED (27); 7 CAL records (RESULT and the end). v0.6.0: 13 `YEYE_REC_CAL_TARGET` records (5, 5, the drift check's 1, 2 of the stopped calibration), none with a window; the calibration's onsets from `yeye_cal_shown()` (SHOWN and ACCEPTED), the validation's without; the drift target at 481, 271 through `desc.map`; the stopped target CUT |
@@ -793,6 +795,11 @@ pending list, 17.4 ns a feed (1000 feeds 125 us apart, 1 s latency at
 
 `tests/mutate/eye.toml`, the core dumps off (an `LD_PRELOAD` shim calling
 `prctl(PR_SET_DUMPABLE, 0)`).
+
+v0.6.1 (the state after a request; 2026-12-15, the Linux desktop, `-j 2`,
+55 s): `eye-60` (no publish in the lock that ends a request) killed by
+`test_publish_race`; `eye-31` (its anchor moved into
+`yeye__publish_locked()`) killed again.
 
 v0.6.0 (`yeye_cal_shown()`, `YEYE_REC_CAL_TARGET`, the webcam's drift
 check; 2026-12-15, the Linux desktop, load average 0.2 to 2 from other
@@ -935,6 +942,9 @@ mutant: the gate read before the claim. The window is between two
 instructions, and no test can hold a thread there.
 
 ### Sanitizers
+
+v0.6.1 (2026-12-15, the `sanitizers` preset, built and run under
+`setarch -R`): `test_eye` passes, no report.
 
 v0.6.0 (2026-12-15, the `sanitizers` preset, ASan and UBSan, gcc 12,
 built and run under `setarch -R`): `test_eye`, `test_eye_mouse`,
