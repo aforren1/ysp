@@ -1461,6 +1461,12 @@ None of this ran. On the rig, with the example:
   plan are in [eye_cam_models.md](eye_cam_models.md#applied-in-eyeh-v050).
   The bundle reader takes any member bytes the runtime accepts, so ORT
   format models in a bundle need no change to `ysp/eye.h`.
+- **Animated targets and target onsets.** The caller can animate a
+  target with `ysp/timeline.h` today, but the procedure keys its windows
+  on the reader's time, not on the frame that showed the target, and
+  there is no record per target, no webcam drift check and no
+  calibration along a moving target. The proposal, with the player's and
+  the format's side, is [eye_targets_design.md](eye_targets_design.md).
 - **The webcam in a real browser with a camera.** `webcam.html` ran in
   headless Firefox 128 only, on Firefox's fake camera and on a clip of a
   face drawn to a canvas (web.md, "Inference in the browser"). Chrome,
