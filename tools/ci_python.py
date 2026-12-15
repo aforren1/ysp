@@ -137,6 +137,17 @@ def install_cibuildwheel():
     return os.path.join(bindir, "cibuildwheel.exe" if os.name == "nt" else "cibuildwheel")
 
 
+def clean_builds():
+    """An earlier package's before-test installs ysp_rt, ysp_input or
+    ysp_box from source and leaves build/ in that folder, compiled for the
+    runner's own macOS. setuptools then reuses those objects instead of
+    compiling, and delocate refuses the wheel (a macOS 26.0 minimum against
+    MACOSX_DEPLOYMENT_TARGET 14.0, run 49631445332). Nothing tracked lives
+    in these folders."""
+    for d in glob.glob(os.path.join(PY, "*", "build")) + glob.glob(os.path.join(PY, "*", "*.egg-info")):
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def cmd_wheels(a):
     pkgs = a.packages or os.environ.get("PACKAGES", "").split()
     if not pkgs:
@@ -151,6 +162,7 @@ def cmd_wheels(a):
     for i, p in enumerate(pkgs, 1):
         out("::group::%s (%d of %d)" % (p, i, len(pkgs)))
         t0, tail, note = time.monotonic(), [], ""
+        clean_builds()
         try:
             stage(p)
         except (OSError, subprocess.CalledProcessError) as e:
