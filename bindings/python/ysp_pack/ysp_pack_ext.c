@@ -2,7 +2,7 @@
  *
  * A thin, dependency-free binding: it needs only Python.h and compiles the
  * header's implementation (and ysp/json.h's, which ysp/pack.h requires) into
- * the module. Built against the stable ABI / Limited API (CPython 3.10+), so
+ * the module. Built against the stable ABI / Limited API (CPython 3.11+), so
  * the Pack type is a heap type made with PyType_FromSpec.
  *
  *     import ysp.pack as yp
@@ -16,9 +16,9 @@
  *
  * COPIES: read() copies an entry once, from the mapping into a new bytes
  * object, so the bytes stay valid after close(). No memoryview of the
- * mapping is handed out: the Limited API before 3.11 has no buffer export
- * that could keep the Pack alive while a view exists, and a view that
- * outlived close() would read unmapped memory.
+ * mapping is handed out: keeping the Pack alive while a view exists needs
+ * a buffer slot on the type (Limited API 3.11, not made yet), and a view
+ * that outlived close() would read unmapped memory.
  *
  * THREADING: the header lets any number of threads call lookups, data and
  * cursors on one open pack. Every call that hashes or copies entry data
@@ -27,7 +27,7 @@
  * closed; the last running call unmaps it when it returns.
  */
 #ifndef Py_LIMITED_API
-#define Py_LIMITED_API 0x030A0000
+#define Py_LIMITED_API 0x030B0000
 #endif
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
@@ -37,6 +37,7 @@
 #define YSP_PACK_IMPLEMENTATION
 #include "ysp/pack.h"
 #include "ysp_enum_py.h"
+#include "ysp_buf_py.h"
 #include "ysp_pack_bind.h"
 
 #include <stdlib.h>
@@ -561,37 +562,30 @@ static PyType_Spec Pack_spec = { "ysp.pack.Pack", sizeof(PackObject), 0, Py_TPFL
 
 static PyObject* mod_xxh64(PyObject* m, PyObject* args, PyObject* kwds) {
     static char* kw[] = { "data", "seed", NULL };
-    PyObject *data, *b;
+    PyObject* data;
+    ysp_pbuf b;
     unsigned long long seed = 0, h;
-    const char* p;
-    Py_ssize_t n;
     (void)m;
     if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|K", kw, &data, &seed)) return NULL;
     if (PyUnicode_Check(data)) { PyErr_SetString(PyExc_TypeError, "data must be bytes-like"); return NULL; }
-    if (!(b = PyBytes_FromObject(data))) return NULL;
-    p = PyBytes_AsString(b);
-    n = PyBytes_Size(b);
+    if (ysp_pbuf_bytes(data, &b) < 0) return NULL;
     Py_BEGIN_ALLOW_THREADS
-    h = ypak_xxh64(p, (size_t)n, seed);
+    h = ypak_xxh64(b.p, (size_t)b.n, seed);
     Py_END_ALLOW_THREADS
-    Py_DECREF(b);
+    ysp_pbuf_release(&b);
     return PyLong_FromUnsignedLongLong(h);
 }
 
 static PyObject* mod_entry_hash(PyObject* m, PyObject* data) {
-    PyObject* b;
-    const char* p;
-    Py_ssize_t n;
+    ysp_pbuf b;
     uint64_t h;
     (void)m;
     if (PyUnicode_Check(data)) { PyErr_SetString(PyExc_TypeError, "data must be bytes-like"); return NULL; }
-    if (!(b = PyBytes_FromObject(data))) return NULL;
-    p = PyBytes_AsString(b);
-    n = PyBytes_Size(b);
+    if (ysp_pbuf_bytes(data, &b) < 0) return NULL;
     Py_BEGIN_ALLOW_THREADS
-    h = ypak_entry_hash(p, (int64_t)n, NULL);
+    h = ypak_entry_hash(b.p, (int64_t)b.n, NULL);
     Py_END_ALLOW_THREADS
-    Py_DECREF(b);
+    ysp_pbuf_release(&b);
     return PyLong_FromUnsignedLongLong(h);
 }
 
@@ -668,9 +662,10 @@ PyMODINIT_FUNC PyInit_pack(void) {
         Py_XDECREF(enum_mod);
         if (bad) goto fail;
     }
-    /* .2: Verify and Kind, members only (binding change 2, 2026-12-14); .1
-     * was the CPython 3.10 floor (2026-10-27) */
-    if (PyModule_AddStringConstant(m, "__version__", YPAK_VERSION_STRING ".2") < 0) goto fail;
+    /* .3: the CPython 3.11 floor, the hashes read in place (binding change 3,
+     * 2026-12-15); .2: Verify and Kind, members only (binding change 2,
+     * 2026-12-14); .1 was the CPython 3.10 floor (2026-10-27) */
+    if (PyModule_AddStringConstant(m, "__version__", YPAK_VERSION_STRING ".3") < 0) goto fail;
     PyModule_AddIntConstant(m, "FORMAT", YPAK_FORMAT);
     PyModule_AddIntConstant(m, "ALIGN", YPAK_ALIGN);
     PyModule_AddIntConstant(m, "CHUNK", (long)YPAK_CHUNK);

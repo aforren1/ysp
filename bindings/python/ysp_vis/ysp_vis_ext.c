@@ -35,7 +35,7 @@
  * always this file's directory.
  */
 #ifndef Py_LIMITED_API
-#define Py_LIMITED_API 0x030A0000
+#define Py_LIMITED_API 0x030B0000
 #endif
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
@@ -43,6 +43,7 @@
 #define YSP_SHARE_PYTHON
 #include "ysp_vis_core.h"
 #include "ysp_enum_py.h"
+#include "ysp_buf_py.h"
 
 static PyObject *VsError, *VsArgumentError, *VsClosedError, *VsOrderError, *VsTimeoutError, *VsLostError,
     *VsRefusedError, *VsNotImplementedError, *VsBusyError, *VsAbort;

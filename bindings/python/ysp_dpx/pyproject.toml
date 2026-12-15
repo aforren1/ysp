@@ -4,10 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ysp-dpx"
-version = "0.2.0.1"  # ysp/dpx.h v0.2.0, binding change 1 (stats() flips, flips_failed, out_err, out_err_out; 0.1.3.1: enums as members only, the stub); tests/test_dpx.py checks it against __version__
+version = "0.2.0.2"  # binding change (2026-12-15): the CPython 3.11 floor, buffers read in place (PyObject_GetBuffer); 0.2.0.1: ysp/dpx.h v0.2.0, binding change 1 (stats() flips, flips_failed, out_err, out_err_out; 0.1.3.1: enums as members only, the stub); tests/test_dpx.py checks it against __version__
 description = "VPixx devices (DATAPixx, VIEWPixx, PROPixx) on the ysp_rt clock: DIN events, DOUT outputs, video modes, the PROPixx sequencer, sub-frame layouts and the M16 and C48 encoders"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = "MIT-0"
 # Kind and Tier are ysp.input's classes (docs/bindings.md, "Shared sets")
 dependencies = ["ysp-input>=0.7.0"]
@@ -19,8 +19,8 @@ dependencies = ["ysp-input>=0.7.0"]
 
 [tool.cibuildwheel]
 # abi3 (Limited API): one build per platform serves every supported CPython.
-# Built on cp310, tested there and on cp314.
-build = "cp310-* cp314-*"
+# Built on cp311, tested there and on cp314.
+build = "cp311-* cp314-*"
 skip = "*-musllinux_*"
 # The tests run on the simulated system (ysp.dpx.Sim) and check that a
 # missing libdpx fails cleanly: no hardware, no VPixx install.

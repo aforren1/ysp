@@ -119,7 +119,7 @@ class BuildExt(build_ext):
         # An editable install builds in place; the DLLs go there too.
 
 
-define_macros = [("Py_LIMITED_API", "0x030A0000")]
+define_macros = [("Py_LIMITED_API", "0x030B0000")]
 include_dirs = [HEADER_DIR, SHARE_DIR, os.path.join(SDL, "include"), PL_MPEG, os.path.join(LAYOUT_TC, "include")]
 
 
@@ -172,7 +172,7 @@ ext = Extension(
     # a change to a header there rebuilds the extension
     depends=["vis_gfx.c", "vis_text.c", "vis_video.c"] + [os.path.join(SHARE_DIR, n) for n in (
         "ysp_vis_core.h", "ysp_vis_gfx.h", "ysp_vis_text.h", "ysp_vis_video.h", "ysp_vis_enums.h", "ysp_enum.h",
-        "ysp_enum_py.h", "ysp_input_enums.h", "ysp_color_enums.h", "ysp_share.h", "ysp_audio_api.h",
+        "ysp_enum_py.h", "ysp_buf_py.h", "ysp_input_enums.h", "ysp_color_enums.h", "ysp_share.h", "ysp_audio_api.h",
         "ysp_timeline_api.h")],
     include_dirs=include_dirs,
     define_macros=define_macros,
@@ -193,5 +193,5 @@ setup(
     packages=["ysp", "ysp-stubs"],
     package_data={"ysp-stubs": ["screen.pyi", "gfx.pyi", "video.pyi"]},
     cmdclass={"build_ext": BuildExt},
-    options={"bdist_wheel": {"py_limited_api": "cp310"}},
+    options={"bdist_wheel": {"py_limited_api": "cp311"}},
 )

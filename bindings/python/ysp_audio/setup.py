@@ -14,7 +14,7 @@ REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 HEADER_DIR = os.path.join(REPO_ROOT, "include") if os.path.exists(os.path.join(REPO_ROOT, "include", "ysp", "audio.h")) else os.path.join(HERE, "include")
 
 # The shared table (bindings/share/ysp_audio_api.h) and the enum tables'
-# helpers (ysp_enum.h, ysp_enum_py.h): the same rule, staged in include/share/.
+# helpers (ysp_enum.h, ysp_enum_py.h, ysp_buf_py.h): the same rule, staged in include/share/.
 # ysp_audio_bind.h (this module's enum tables, which the MEX file reads too)
 # sits next to this file.
 SHARE_DIR = os.path.join(REPO_ROOT, "bindings", "share") if os.path.exists(os.path.join(REPO_ROOT, "bindings", "share", "ysp_audio_api.h")) else os.path.join(HERE, "include", "share")
@@ -63,9 +63,9 @@ if sys.platform == "darwin":
     if not target or tuple(int(x) for x in target.split(".")[:2]) < (14, 0):
         os.environ["MACOSX_DEPLOYMENT_TARGET"] = "14.0"
 
-# Target the CPython 3.10+ stable ABI (Limited API): one .abi3.so works across
+# Target the CPython 3.11+ stable ABI (Limited API): one .abi3.so works across
 # Python versions. The macro must match Py_LIMITED_API in the C source.
-PY_LIMITED = 0x030A0000
+PY_LIMITED = 0x030B0000
 
 ext = Extension(
     name="ysp.audio",
@@ -88,5 +88,5 @@ setup(
     # also stops setuptools auto-discovery from treating ysp/ as a package.
     packages=["ysp-stubs"],
     package_data={"ysp-stubs": ["audio.pyi"]},
-    options={"bdist_wheel": {"py_limited_api": "cp310"}},
+    options={"bdist_wheel": {"py_limited_api": "cp311"}},
 )

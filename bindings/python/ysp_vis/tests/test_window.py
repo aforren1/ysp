@@ -206,3 +206,18 @@ def test_text_with_the_system_font():
         assert any(w in t.stamp for w in want), t.stamp
         b = scene(s, g, lambda: g.draw(t))
         assert b != empty
+
+
+def test_textures_from_views_draw_the_same():
+    # a texture from a view that is not C-contiguous (copied once into C
+    # order) draws what the contiguous copy of the view draws
+    np = pytest.importorskip("numpy")
+    rgba = np.random.default_rng(2).integers(0, 256, (64, 96, 4), np.uint8)
+    rgba[..., 3] = 255
+    with yscr.Screen(windowed=True, size=(800, 600)) as s, ygfx.Gfx(s, background=0.5) as g:
+        empty = scene(s, g, lambda: None)
+        for v in (rgba[::-1], rgba[:, ::-1], rgba.transpose(1, 0, 2)[:, :, :3], rgba[::2, ::2]):
+            a = g.image(g.texture(v))
+            b = g.image(g.texture(np.ascontiguousarray(v)))
+            got = scene(s, g, lambda: g.draw(a))
+            assert got != empty and got == scene(s, g, lambda: g.draw(b))

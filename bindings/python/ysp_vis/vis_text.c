@@ -193,7 +193,8 @@ static PyType_Spec Font_spec = { "ysp.gfx.Font", sizeof(FontObject), 0, Py_TPFLA
 static PyObject* Gfx_font(PyObject* self, PyObject* args, PyObject* kw) {
     static char* kwlist[] = { "source", "face", "name", NULL };
     GfxObject* o = GF_OF(self);
-    PyObject *src, *items = NULL, *keep[YV_FONT_MAX];
+    PyObject *src, *items = NULL;
+    ysp_pbuf keep[YV_FONT_MAX];   /* a path's UTF-8, a font's bytes: held until the font is made */
     int face = 0, n, i, code, nk = 0;
     const char* name = NULL;
     yv_font_src fs[YV_FONT_MAX];
@@ -230,19 +231,15 @@ static PyObject* Gfx_font(PyObject* self, PyObject* args, PyObject* kw) {
         if (PyUnicode_Check(s)) {
             PyObject* b = PyUnicode_AsUTF8String(s);
             if (!b) { Py_DECREF(it); goto done; }
-            keep[nk++] = b;
+            memset(&keep[nk], 0, sizeof keep[nk]);
+            keep[nk++].bytes = b;
             fs[i].path = PyBytes_AsString(b);
-        } else if (PyBytes_Check(s)) {
-            Py_INCREF(s);
-            keep[nk++] = s;
-            fs[i].bytes = PyBytes_AsString(s);
-            fs[i].n = (size_t)PyBytes_Size(s);
-        } else if (PyByteArray_Check(s)) {
-            PyObject* b = PyBytes_FromObject(s);
-            if (!b) { Py_DECREF(it); goto done; }
-            keep[nk++] = b;
-            fs[i].bytes = PyBytes_AsString(b);
-            fs[i].n = (size_t)PyBytes_Size(b);
+        } else if (PyBytes_Check(s) || PyByteArray_Check(s)) {
+            /* read in place: the font is made from them before the release */
+            if (ysp_pbuf_bytes(s, &keep[nk]) < 0) { Py_DECREF(it); goto done; }
+            fs[i].bytes = keep[nk].p;
+            fs[i].n = (size_t)keep[nk].n;
+            nk++;
         } else {
             Py_DECREF(it);
             PyErr_SetString(VsArgumentError, "font: a path, the bytes of a font file, or a list of them");
@@ -258,7 +255,7 @@ static PyObject* Gfx_font(PyObject* self, PyObject* args, PyObject* kw) {
     Py_INCREF(self);
     FT_OF(r)->gfx = self;
 done:
-    for (i = 0; i < nk; i++) Py_DECREF(keep[i]);
+    for (i = 0; i < nk; i++) ysp_pbuf_release(&keep[i]);
     Py_DECREF(items);
     return r;
 }

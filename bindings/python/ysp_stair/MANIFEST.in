@@ -4,7 +4,7 @@
 # reach, so stage copies next to setup.py first:
 #
 #     mkdir -p include/ysp include/share && cp ../../../include/ysp/stair.h include/ysp/
-#     cp ../../../bindings/share/ysp_enum.h ../../../bindings/share/ysp_enum_py.h include/share/
+#     cp ../../../bindings/share/ysp_enum.h ../../../bindings/share/ysp_enum_py.h ../../../bindings/share/ysp_buf_py.h include/share/
 #     uv build --sdist
 #
 # CI stages every header in .github/workflows/ci.yml. The copies are

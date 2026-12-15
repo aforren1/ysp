@@ -48,7 +48,7 @@
  * stay numbers.
  */
 #ifndef Py_LIMITED_API
-#define Py_LIMITED_API 0x030A0000
+#define Py_LIMITED_API 0x030B0000
 #endif
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
@@ -63,6 +63,7 @@
 #define YSP_TIMELINE_API_OWNER
 #include "ysp_timeline_api.h"
 #include "ysp_enum_py.h"
+#include "ysp_buf_py.h"
 #include "ysp_timeline_bind.h"
 
 #include <math.h>
@@ -73,7 +74,7 @@
 /* The distribution's version is the header's; a change to this binding
  * alone adds a fourth number. tests/test_timeline.py checks this against
  * pyproject.toml. */
-#define TL_VERSION YTL_VERSION_STRING ".2"   /* .2: Kind.USER and Kind.user(n), no int kinds (2026-12-14); .1: enums as members only (2026-12-14); 0.8.1.1 the shared table, 0.8.1.2 the CPython 3.10 floor */
+#define TL_VERSION YTL_VERSION_STRING ".3"   /* .3: the CPython 3.11 floor, samples read in place (2026-12-15); .2: Kind.USER and Kind.user(n), no int kinds (2026-12-14); .1: enums as members only (2026-12-14); 0.8.1.1 the shared table, 0.8.1.2 the CPython 3.10 floor */
 
 /* Seconds at or above this are refused: the header's range is |t| < 2^62
  * ns (TIME), and 4611686018 s is the largest whole second below it. */
@@ -1085,32 +1086,27 @@ static void* tl_keys_in(PyObject* rows, int* n_keys, ytl_key** keys, ytl_curve**
     return buf;
 }
 
-/* Samples: a buffer of float32 (array('f'), numpy.float32) or a sequence. */
+/* Samples: a buffer of float32 (array('f'), numpy.float32) or a sequence.
+ * The header keeps a pointer to them, so they are copied into a PyMem array
+ * the Timeline owns: read from the buffer in place, one copy (a view that is
+ * not C-contiguous is put in C order on the way). */
 static float* tl_samples_in(PyObject* s, int* n_out) {
-    PyObject* mv = PyMemoryView_FromObject(s);
     float* out;
     Py_ssize_t n, i;
-    if (mv) {
-        PyObject* f = PyObject_GetAttrString(mv, "format");
-        int is_f = f && PyUnicode_Check(f) && (PyUnicode_CompareWithASCIIString(f, "f") == 0 ||
-                                                PyUnicode_CompareWithASCIIString(f, "<f") == 0 ||
-                                                PyUnicode_CompareWithASCIIString(f, "=f") == 0);
-        Py_XDECREF(f);
-        PyErr_Clear();
-        if (is_f) {
-            PyObject* b = PyBytes_FromObject(mv);
-            Py_DECREF(mv);
-            if (!b) return NULL;
-            n = PyBytes_Size(b) / 4;
-            if (n > INT32_MAX) { Py_DECREF(b); PyErr_SetString(TlArgumentError, "samples: too many"); return NULL; }
+    ysp_pbuf b;
+    if (PyObject_CheckBuffer(s) && ysp_pbuf_get(s, &b) == 0) {
+        const char* f = b.v.format ? b.v.format : "B";
+        if (!strcmp(f, "f") || !strcmp(f, "<f") || !strcmp(f, "=f")) {
+            n = b.n / 4;
+            if (n > INT32_MAX) { ysp_pbuf_release(&b); PyErr_SetString(TlArgumentError, "samples: too many"); return NULL; }
             out = (float*)PyMem_Malloc((size_t)(n ? n : 1) * 4);
-            if (!out) { Py_DECREF(b); PyErr_NoMemory(); return NULL; }
-            memcpy(out, PyBytes_AsString(b), (size_t)n * 4);
-            Py_DECREF(b);
+            if (!out) { ysp_pbuf_release(&b); PyErr_NoMemory(); return NULL; }
+            if (ysp_pbuf_to(&b, out) < 0) { PyMem_Free(out); ysp_pbuf_release(&b); return NULL; }
+            ysp_pbuf_release(&b);
             *n_out = (int)n;
             return out;
         }
-        Py_DECREF(mv);
+        ysp_pbuf_release(&b);
     }
     PyErr_Clear();
     n = PySequence_Size(s);

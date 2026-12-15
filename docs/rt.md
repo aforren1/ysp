@@ -1192,7 +1192,8 @@ Decisions:
   and `monotonic_ns()` both read `CLOCK_MONOTONIC`, as `now_ns()` does. So
   the manuals say: map a host clock with `correlate()`, once, and keep the
   offset. `correlate(core.getTime)` gave a 5.7 us bracket in PsychoPy's
-  Python 3.10 (the abi3 extension loads there), and `'correlate',
+  Python 3.10 (the abi3 extension of `ysp-rt` 0.10.3.2 loaded
+  there; 0.10.3.3 and later need CPython 3.11), and `'correlate',
   @GetSecs` a 16 us bracket in MATLAB. The call back into the interpreter
   is most of each.
 - **A Python wait releases the GIL**, so other Python threads run while one

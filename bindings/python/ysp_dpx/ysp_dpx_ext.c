@@ -42,7 +42,7 @@
  * writing the device's RAM.
  */
 #ifndef Py_LIMITED_API
-#define Py_LIMITED_API 0x030A0000   /* the CPython 3.10+ stable ABI */
+#define Py_LIMITED_API 0x030B0000   /* the CPython 3.11+ stable ABI */
 #endif
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
@@ -52,12 +52,13 @@
 #include "dpx_fake.h"
 #include "ysp_dpx_bind.h"
 #include "ysp_enum_py.h"
+#include "ysp_buf_py.h"
 
 #include <limits.h>
 #include <math.h>
 #include <string.h>
 
-#define DP_VERSION YDPX_VERSION_STRING ".1"   /* .1: stats() has the trigger channel's counts */
+#define DP_VERSION YDPX_VERSION_STRING ".2"   /* .2: the CPython 3.11 floor, buffers read in place; .1: stats() has the trigger channel's counts */
 #define DP_QUEUE_DEFAULT 1024
 #define DP_QUEUE_MAX (1u << 20)
 #define DP_RECORDS_DEFAULT 4096
@@ -834,29 +835,21 @@ static PyObject* Dpx_vid_mode(PyObject* self, PyObject* arg) {
 static int dp_clut(PyObject* o, uint16_t* clut) {
     PyObject* flat = NULL;
     Py_ssize_t n, i;
-    PyObject* mv = PyMemoryView_FromObject(o);
-    if (mv) {
-        PyObject* fmt = PyObject_GetAttrString(mv, "format");
-        PyObject* fb = fmt ? PyUnicode_AsUTF8String(fmt) : NULL;
-        const char* f = fb ? PyBytes_AsString(fb) : "";
-        int is_h = f && (!strcmp(f, "H") || !strcmp(f, "@H") || !strcmp(f, "=H") || !strcmp(f, "<H"));
-        Py_XDECREF(fmt);
-        Py_XDECREF(fb);
-        PyErr_Clear();
-        if (is_h) {
-            PyObject* b = PyBytes_FromObject(mv);
-            Py_DECREF(mv);
-            if (!b) return -1;
-            if (PyBytes_Size(b) != 768 * 2) {
-                Py_DECREF(b);
+    ysp_pbuf b;
+    if (PyObject_CheckBuffer(o) && ysp_pbuf_get(o, &b) == 0) {
+        const char* f = b.v.format ? b.v.format : "B";
+        if (!strcmp(f, "H") || !strcmp(f, "@H") || !strcmp(f, "=H") || !strcmp(f, "<H")) {
+            if (b.n != 768 * 2) {
+                ysp_pbuf_release(&b);
                 PyErr_SetString(PyExc_ValueError, "clut: 768 uint16 values (256 x RGB)");
                 return -1;
             }
-            memcpy(clut, PyBytes_AsString(b), 768 * 2);
-            Py_DECREF(b);
+            if (ysp_pbuf_c(&b, 1) < 0) { ysp_pbuf_release(&b); return -1; }
+            memcpy(clut, b.p, 768 * 2);
+            ysp_pbuf_release(&b);
             return 0;
         }
-        Py_DECREF(mv);
+        ysp_pbuf_release(&b);
     }
     PyErr_Clear();
     /* a sequence: flat, or of 256 rows of 3 */
@@ -1768,57 +1761,61 @@ static PyObject* mod_subframes(PyObject* m, PyObject* args, PyObject* kwds) {
     return out;
 }
 
-/* A buffer's facts through a memoryview (the Limited API before 3.11 has no
- * PyObject_GetBuffer): format letter, ndim, shape. The data come as a C-order
- * bytes copy (tobytes). */
+/* A buffer's facts: format letter, ndim, shape, and its bytes in C order,
+ * read in place when the view is C-contiguous and aligned for its items
+ * (else copied once). Release with dp_buf_release(); a failed
+ * dp_buf_get() holds nothing. */
 typedef struct dp_buf {
-    PyObject*  bytes;
+    ysp_pbuf    pb;
     const char* p;
-    Py_ssize_t nbytes;
-    char       fmt;
-    int        ndim;
-    Py_ssize_t shape[8];
+    Py_ssize_t  nbytes;
+    char        fmt;
+    int         ndim;
+    Py_ssize_t  shape[8];
 } dp_buf;
 
+static void dp_buf_release(dp_buf* b) { ysp_pbuf_release(&b->pb); }
+
 static int dp_buf_get(PyObject* o, const char* what, dp_buf* b) {
-    PyObject *mv, *f = NULL, *fb = NULL, *nd = NULL, *sh = NULL;
     const char* fs;
-    Py_ssize_t i;
+    int i;
     memset(b, 0, sizeof *b);
-    mv = PyMemoryView_FromObject(o);
-    if (!mv) {
+    if (ysp_pbuf_get(o, &b->pb) < 0) {
         PyErr_Clear();
         PyErr_Format(PyExc_TypeError, "%s: a buffer (a NumPy array, array.array, memoryview)", what);
         return -1;
     }
-    f = PyObject_GetAttrString(mv, "format");
-    nd = PyObject_GetAttrString(mv, "ndim");
-    sh = PyObject_GetAttrString(mv, "shape");
-    fb = f ? PyUnicode_AsUTF8String(f) : NULL;
-    if (!fb || !nd || !sh) goto fail;
-    fs = PyBytes_AsString(fb);
-    if (fs[0] == '@' || fs[0] == '=' || fs[0] == '<') fs++;
+    fs = ysp_pbuf_format(&b->pb);
     if (!fs[0] || fs[1]) { PyErr_Format(PyExc_TypeError, "%s: format '%s' is not one number type", what, fs); goto fail; }
     b->fmt = fs[0];
-    b->ndim = (int)PyLong_AsLong(nd);
+    b->ndim = b->pb.v.ndim;
     if (b->ndim < 1 || b->ndim > 8) { PyErr_Format(PyExc_ValueError, "%s: 1 to 8 dimensions", what); goto fail; }
-    for (i = 0; i < b->ndim; i++) b->shape[i] = PyLong_AsSsize_t(PyTuple_GetItem(sh, i));
-    if (PyErr_Occurred()) goto fail;
-    b->bytes = PyBytes_FromObject(mv);
-    if (!b->bytes) goto fail;
-    b->p = PyBytes_AsString(b->bytes);
-    b->nbytes = PyBytes_Size(b->bytes);
-    Py_DECREF(f); Py_DECREF(fb); Py_DECREF(nd); Py_DECREF(sh); Py_DECREF(mv);
+    for (i = 0; i < b->ndim; i++) b->shape[i] = b->pb.v.shape[i];
+    if (ysp_pbuf_c(&b->pb, b->pb.v.itemsize > 1 ? (size_t)b->pb.v.itemsize : 1) < 0) goto fail;
+    b->p = b->pb.p;
+    b->nbytes = b->pb.n;
     return 0;
 fail:
-    Py_XDECREF(f); Py_XDECREF(fb); Py_XDECREF(nd); Py_XDECREF(sh); Py_DECREF(mv);
+    dp_buf_release(b);
     return -1;
+}
+
+/* p, or a PyMem copy of its n bytes in *copy when it overlaps the caller's
+ * out= [d, d + dn): the encoder would read what it has written. */
+static const void* dp_apart(const void* p, size_t n, const unsigned char* d, size_t dn, void** copy) {
+    const unsigned char* a = (const unsigned char*)p;
+    *copy = NULL;
+    if (!p || !n || a >= d + dn || d >= a + n) return p;
+    *copy = PyMem_Malloc(n);
+    if (!*copy) { PyErr_NoMemory(); return NULL; }
+    memcpy(*copy, p, n);
+    return *copy;
 }
 
 /* 16-bit values from a buffer: uint16 as they are; float32 and float64
  * as 0..1 through ydpx_u16_from_unit() (Psychtoolbox's rounding). A
  * PyMem block of n values, or NULL with an exception. *own says whether
- * the caller frees it (else it points into b->bytes). */
+ * the caller frees it (else it points into b's memory). */
 static const uint16_t* dp_u16s(dp_buf* b, const char* what, Py_ssize_t* n, uint16_t** own) {
     Py_ssize_t i;
     *own = NULL;
@@ -1887,6 +1884,7 @@ static PyObject* mod_m16_encode(PyObject* m, PyObject* args, PyObject* kwds) {
     const uint16_t* v;
     uint16_t* own = NULL;
     const uint8_t* ov = NULL;
+    void *vc = NULL, *oc = NULL;
     unsigned char* dst;
     Py_ssize_t n, shape[9];
     int i, mine;
@@ -1912,18 +1910,24 @@ static PyObject* mod_m16_encode(PyObject* m, PyObject* args, PyObject* kwds) {
         ydpx_m16_encode(v, (size_t)n, ov, dst);
         Py_END_ALLOW_THREADS
     } else {
+        if (!(v = (const uint16_t*)dp_apart(v, 2 * (size_t)n, dst, 3 * (size_t)n, &vc))) goto fail;
+        if (ov && !(ov = (const uint8_t*)dp_apart(ov, (size_t)n, dst, 3 * (size_t)n, &oc))) goto fail;
         ydpx_m16_encode(v, (size_t)n, ov, dst);
     }
     for (i = 0; i < vb.ndim; i++) shape[i] = vb.shape[i];
     shape[vb.ndim] = 3;
     PyMem_Free(own);
-    Py_DECREF(vb.bytes);
-    Py_XDECREF(ob.bytes);
+    PyMem_Free(vc);
+    PyMem_Free(oc);
+    dp_buf_release(&vb);
+    dp_buf_release(&ob);
     return dp_view(out, "B", shape, vb.ndim + 1);
 fail:
     PyMem_Free(own);
-    Py_XDECREF(vb.bytes);
-    Py_XDECREF(ob.bytes);
+    PyMem_Free(vc);
+    PyMem_Free(oc);
+    dp_buf_release(&vb);
+    dp_buf_release(&ob);
     Py_XDECREF(out);
     return NULL;
 }
@@ -1936,19 +1940,19 @@ static PyObject* mod_m16_decode(PyObject* m, PyObject* arg) {
     (void)m;
     if (dp_buf_get(arg, "rgb", &b) < 0) return NULL;
     if (b.fmt != 'B' || b.nbytes % 3 || (b.ndim > 1 && b.shape[b.ndim - 1] != 3)) {
-        Py_DECREF(b.bytes);
+        dp_buf_release(&b);
         PyErr_SetString(PyExc_ValueError, "rgb: uint8 pixels of 3 bytes (shape (..., 3))");
         return NULL;
     }
     n = b.nbytes / 3;
     vals = PyByteArray_FromStringAndSize(NULL, n ? 2 * n : 1);
     ov = PyByteArray_FromStringAndSize(NULL, n ? n : 1);
-    if (!vals || !ov) { Py_XDECREF(vals); Py_XDECREF(ov); Py_DECREF(b.bytes); return NULL; }
+    if (!vals || !ov) { Py_XDECREF(vals); Py_XDECREF(ov); dp_buf_release(&b); return NULL; }
     ydpx_m16_decode((const uint8_t*)b.p, (size_t)n, (uint16_t*)(void*)PyByteArray_AsString(vals),
                     (uint8_t*)PyByteArray_AsString(ov));
     if (b.ndim > 1) { nd = b.ndim - 1; for (i = 0; i < nd; i++) shape[i] = b.shape[i]; }
     else { nd = 1; shape[0] = n; }
-    Py_DECREF(b.bytes);
+    dp_buf_release(&b);
     if (!n) { PyByteArray_Resize(vals, 0); PyByteArray_Resize(ov, 0); }
     vals = dp_view(vals, "H", shape, nd);
     ov = vals ? dp_view(ov, "B", shape, nd) : (Py_DECREF(ov), (PyObject*)NULL);
@@ -1962,6 +1966,7 @@ static PyObject* mod_c48_encode(PyObject* m, PyObject* args, PyObject* kwds) {
     dp_buf b;
     const uint16_t* v;
     uint16_t* own = NULL;
+    void* vc = NULL;
     unsigned char* dst;
     Py_ssize_t n, colors, shape[8];
     int i, nd, mine;
@@ -1983,6 +1988,7 @@ static PyObject* mod_c48_encode(PyObject* m, PyObject* args, PyObject* kwds) {
         ydpx_c48_encode(v, (size_t)colors, dst);
         Py_END_ALLOW_THREADS
     } else {
+        if (!(v = (const uint16_t*)dp_apart(v, 6 * (size_t)colors, dst, 6 * (size_t)colors, &vc))) goto fail;
         ydpx_c48_encode(v, (size_t)colors, dst);
     }
     /* (..., w, 3) -> (..., 2w, 3); flat (3n,) -> (2n, 3) */
@@ -1992,11 +1998,13 @@ static PyObject* mod_c48_encode(PyObject* m, PyObject* args, PyObject* kwds) {
         shape[nd - 2] *= 2;
     } else { nd = 2; shape[0] = 2 * colors; shape[1] = 3; }
     PyMem_Free(own);
-    Py_DECREF(b.bytes);
+    PyMem_Free(vc);
+    dp_buf_release(&b);
     return dp_view(out, "B", shape, nd);
 fail:
     PyMem_Free(own);
-    Py_XDECREF(b.bytes);
+    PyMem_Free(vc);
+    dp_buf_release(&b);
     Py_XDECREF(out);
     return NULL;
 }
@@ -2010,20 +2018,20 @@ static PyObject* mod_c48_decode(PyObject* m, PyObject* arg) {
     if (dp_buf_get(arg, "rgb", &b) < 0) return NULL;
     if (b.fmt != 'B' || b.nbytes % 6 || (b.ndim > 1 && b.shape[b.ndim - 1] != 3) ||
         (b.ndim > 2 && b.shape[b.ndim - 2] % 2)) {
-        Py_DECREF(b.bytes);
+        dp_buf_release(&b);
         PyErr_SetString(PyExc_ValueError, "rgb: uint8 pixel pairs of 3 bytes each (shape (..., 2w, 3))");
         return NULL;
     }
     colors = b.nbytes / 6;
     vals = PyByteArray_FromStringAndSize(NULL, colors ? 6 * colors : 1);
-    if (!vals) { Py_DECREF(b.bytes); return NULL; }
+    if (!vals) { dp_buf_release(&b); return NULL; }
     ydpx_c48_decode((const uint8_t*)b.p, (size_t)colors, (uint16_t*)(void*)PyByteArray_AsString(vals));
     if (b.ndim >= 2) {
         nd = b.ndim;
         for (i = 0; i < nd; i++) shape[i] = b.shape[i];
         shape[nd - 2] /= 2;
     } else { nd = 2; shape[0] = colors; shape[1] = 3; }
-    Py_DECREF(b.bytes);
+    dp_buf_release(&b);
     if (!colors) PyByteArray_Resize(vals, 0);
     return dp_view(vals, "H", shape, nd);
 }

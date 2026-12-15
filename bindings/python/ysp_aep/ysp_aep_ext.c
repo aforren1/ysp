@@ -6,7 +6,7 @@
  * ysp/rt.h pump that layer runs on, is compiled directly into this module.
  *
  * Built against the stable ABI / Limited API (Py_LIMITED_API), so one compiled
- * ysp/aep.abi3.so works across CPython >= 3.10 without recompiling per version.
+ * ysp/aep.abi3.so works across CPython >= 3.11 without recompiling per version.
  * That rules out the static PyTypeObject layout, so GP and Async are heap types
  * created with PyType_FromSpec. It also rules out the buffer protocol before
  * 3.11: arrays come in through memoryview + bytes (a copy) and go out as bytes
@@ -37,7 +37,7 @@
  * MEX file reads too.
  */
 #ifndef Py_LIMITED_API
-#define Py_LIMITED_API 0x030A0000   /* target the CPython 3.10+ stable ABI */
+#define Py_LIMITED_API 0x030B0000   /* target the CPython 3.11+ stable ABI */
 #endif
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
@@ -52,6 +52,7 @@
 #define YSP_AEP_IMPLEMENTATION
 #include "ysp/aep.h"
 #include "ysp_enum_py.h"
+#include "ysp_buf_py.h"
 #include "ysp_rt_enums.h"
 #include "ysp_aep_bind.h"
 
@@ -254,92 +255,87 @@ fail:
     return NULL;
 }
 
-/* True when a memoryview's format string names a native double. */
-static int gp_format_is_double(PyObject* mv) {
-    PyObject* f = PyObject_GetAttrString(mv, "format");
-    int ok = 0;
-    if (!f) { PyErr_Clear(); return 0; }
-    if (PyUnicode_Check(f)) {
-        ok = PyUnicode_CompareWithASCIIString(f, "d") == 0 ||
-             PyUnicode_CompareWithASCIIString(f, "@d") == 0 ||
-             PyUnicode_CompareWithASCIIString(f, "=d") == 0;
-        {   /* '<d' is native on a little-endian host, which is every host the
-             * header has been built on; test it rather than assume it. */
-            const unsigned one = 1;
-            if (!ok && *(const unsigned char*)&one == 1)
-                ok = PyUnicode_CompareWithASCIIString(f, "<d") == 0;
-        }
+/* True when a buffer's format names a native double. */
+static int gp_format_is_double(const ysp_pbuf* b) {
+    const char* f = b->v.format ? b->v.format : "B";
+    int ok = !strcmp(f, "d") || !strcmp(f, "@d") || !strcmp(f, "=d");
+    {   /* '<d' is native on a little-endian host, which is every host the
+         * header has been built on; test it rather than assume it. */
+        const unsigned one = 1;
+        if (!ok && *(const unsigned char*)&one == 1) ok = !strcmp(f, "<d");
     }
-    Py_DECREF(f);
     return ok;
 }
 
 /* n x width doubles from any buffer (a NumPy array, array.array('d'), a
- * memoryview) or from a sequence of points. A native-double buffer is copied
- * through bytes(), which is C-order whatever the strides; any other buffer
- * goes through memoryview.tolist(). The Limited API before 3.11 has no
- * PyObject_GetBuffer, which is why this copies. PyMem array; caller frees. */
-static double* gp_doubles(PyObject* obj, int width, Py_ssize_t* rows_out,
-                          const char* name) {
-    PyObject* mv;
-    double* out;
+ * memoryview) or from a sequence of points. A native-double buffer is read
+ * in place when it is C-contiguous and aligned (else copied once into C
+ * order); the result points into it, and the caller releases *b after the
+ * call. Any other buffer goes through memoryview.tolist(), which reads
+ * every item format, and a sequence is converted; both into *own (PyMem),
+ * which the caller frees. */
+static const double* gp_doubles_in(PyObject* obj, int width, Py_ssize_t* rows_out,
+                                   const char* name, ysp_pbuf* b, double** own) {
+    PyObject *mv, *list;
+    Py_ssize_t n;
+    *own = NULL;
+    memset(b, 0, sizeof *b);
     if (PyList_Check(obj) || PyTuple_Check(obj))
-        return gp_doubles_seq(obj, width, rows_out, name);
-    mv = PyMemoryView_FromObject(obj);
-    if (!mv) {
+        return *own = gp_doubles_seq(obj, width, rows_out, name);
+    if (!PyObject_CheckBuffer(obj) || ysp_pbuf_get(obj, b) < 0) {
         PyErr_Clear();
-        return gp_doubles_seq(obj, width, rows_out, name);
+        return *own = gp_doubles_seq(obj, width, rows_out, name);
     }
-    if (gp_format_is_double(mv)) {
-        PyObject* nd = PyObject_GetAttrString(mv, "ndim");
-        PyObject* shape = PyObject_GetAttrString(mv, "shape");
-        PyObject* bytes = NULL;
-        long ndim = nd ? PyLong_AsLong(nd) : -1;
-        Py_ssize_t n;
-        Py_XDECREF(nd);
-        if (!shape || ndim < 0 || PyErr_Occurred()) goto mv_fail;
-        if (ndim == 2) {
-            long w = PyLong_AsLong(PyTuple_GetItem(shape, 1));
+    if (gp_format_is_double(b)) {
+        if (b->v.ndim == 2) {
+            Py_ssize_t w = b->v.shape[1];
             if (w != width) {
-                PyErr_Format(PyExc_ValueError, "%s has %ld columns, n_dims is %d",
+                PyErr_Format(PyExc_ValueError, "%s has %zd columns, n_dims is %d",
                              name, w, width);
-                goto mv_fail;
+                return NULL;
             }
-        } else if (ndim != 1) {
-            PyErr_Format(PyExc_ValueError, "%s must be 1-D or 2-D, not %ld-D",
-                         name, ndim);
-            goto mv_fail;
+        } else if (b->v.ndim != 1) {
+            PyErr_Format(PyExc_ValueError, "%s must be 1-D or 2-D, not %d-D",
+                         name, b->v.ndim);
+            return NULL;
         }
-        bytes = PyBytes_FromObject(mv);
-        if (!bytes) goto mv_fail;
-        n = PyBytes_Size(bytes) / (Py_ssize_t)sizeof(double);
+        if (ysp_pbuf_c(b, sizeof(double)) < 0) return NULL;
+        n = b->n / (Py_ssize_t)sizeof(double);
         if (n % width) {
             PyErr_Format(PyExc_ValueError,
                          "%s has %zd numbers, not a multiple of n_dims = %d",
                          name, n, width);
-            Py_DECREF(bytes);
-            goto mv_fail;
+            return NULL;
         }
-        out = (double*)PyMem_Malloc((size_t)(n ? n : 1) * sizeof(double));
-        if (!out) { Py_DECREF(bytes); PyErr_NoMemory(); goto mv_fail; }
-        memcpy(out, PyBytes_AsString(bytes), (size_t)n * sizeof(double));
-        Py_DECREF(bytes);
-        Py_DECREF(shape);
-        Py_DECREF(mv);
         *rows_out = n / width;
-        return out;
-    mv_fail:
-        Py_XDECREF(shape);
-        Py_DECREF(mv);
-        return NULL;
-    } else {
-        PyObject* list = PyObject_CallMethod(mv, "tolist", NULL);
-        Py_DECREF(mv);
-        if (!list) return NULL;
-        out = gp_doubles_seq(list, width, rows_out, name);
-        Py_DECREF(list);
-        return out;
+        return (const double*)(const void*)b->p;
     }
+    ysp_pbuf_release(b);
+    mv = PyMemoryView_FromObject(obj);
+    list = mv ? PyObject_CallMethod(mv, "tolist", NULL) : NULL;
+    Py_XDECREF(mv);
+    if (!list) return NULL;
+    *own = gp_doubles_seq(list, width, rows_out, name);
+    Py_DECREF(list);
+    return *own;
+}
+
+/* gp_doubles_in() as a PyMem array the caller frees (a result the header
+ * keeps, or one point). */
+static double* gp_doubles(PyObject* obj, int width, Py_ssize_t* rows_out,
+                          const char* name) {
+    ysp_pbuf b;
+    double *own, *out;
+    const double* v = gp_doubles_in(obj, width, rows_out, name, &b, &own);
+    if (!v || own) {
+        ysp_pbuf_release(&b);
+        return own;
+    }
+    out = (double*)PyMem_Malloc((size_t)(*rows_out ? *rows_out * width : 1) * sizeof(double));
+    if (out) memcpy(out, v, (size_t)(*rows_out * width) * sizeof(double));
+    else PyErr_NoMemory();
+    ysp_pbuf_release(&b);
+    return out;
 }
 
 /* One point of n_dims coordinates: a number when n_dims is 1, else any
@@ -942,25 +938,24 @@ static PyObject* GP_save(PyObject* self, PyObject* Py_UNUSED(ignored)) {
 
 /* GP.load(data, **desc): a new GP resumed from save(). */
 static PyObject* GP_load(PyObject* cls, PyObject* args, PyObject* kwds) {
-    PyObject *bytes, *self, *empty;
+    PyObject *self, *empty;
+    ysp_pbuf b;
     if (PyTuple_Size(args) != 1) {
         PyErr_SetString(PyExc_TypeError, "GP.load(data, **desc) takes the snapshot bytes "
                                          "and the desc as keywords");
         return NULL;
     }
-    bytes = PyBytes_FromObject(PyTuple_GetItem(args, 0));
-    if (!bytes) return NULL;
+    if (ysp_pbuf_bytes(PyTuple_GetItem(args, 0), &b) < 0) return NULL;
     empty = PyTuple_New(0);
     self = empty ? PyType_GenericNew((PyTypeObject*)cls, empty, NULL) : NULL;
     Py_XDECREF(empty);
-    if (!self) { Py_DECREF(bytes); return NULL; }
-    if (gp_setup(AS_GP(self), kwds, PyBytes_AsString(bytes),
-                 (size_t)PyBytes_Size(bytes)) < 0) {
-        Py_DECREF(bytes);
+    if (!self) { ysp_pbuf_release(&b); return NULL; }
+    if (gp_setup(AS_GP(self), kwds, b.p, (size_t)b.n) < 0) {
+        ysp_pbuf_release(&b);
         Py_DECREF(self);
         return NULL;
     }
-    Py_DECREF(bytes);
+    ysp_pbuf_release(&b);
     return self;
 }
 
@@ -1138,18 +1133,21 @@ static PyObject* GP_predict_outcomes(PyObject* self, PyObject* arg) {
 static PyObject* GP_predict_p_many(PyObject* self, PyObject* arg) {
     GPObject* o = AS_GP(self);
     Py_ssize_t n;
-    double *xs, *p;
+    const double* xs;
+    double *own, *p;
+    ysp_pbuf b;
     PyObject* out;
     int rc;
     if (gp_ready(o) < 0) return NULL;
-    xs = gp_doubles(arg, o->g.desc.n_dims, &n, "xs");
-    if (!xs) return NULL;
-    if (n > 0x7fffffff) { PyMem_Free(xs); return gp_fail_msg(PyExc_ValueError, "too many points"); }
+    xs = gp_doubles_in(arg, o->g.desc.n_dims, &n, "xs", &b, &own);
+    if (!xs) { ysp_pbuf_release(&b); return NULL; }
+    if (n > 0x7fffffff) { PyMem_Free(own); ysp_pbuf_release(&b); return gp_fail_msg(PyExc_ValueError, "too many points"); }
     out = gp_bytes(n, &p);
-    if (!out) { PyMem_Free(xs); return NULL; }
+    if (!out) { PyMem_Free(own); ysp_pbuf_release(&b); return NULL; }
     rc = YAEP_OK;
     if (n > 0) GP_CALL(o, rc = yaep_predict_p_many(&o->g, xs, (int)n, p));
-    PyMem_Free(xs);
+    PyMem_Free(own);
+    ysp_pbuf_release(&b);
     if (rc < 0) { Py_DECREF(out); return gp_fail(rc, "predict_p_many"); }
     return gp_view(out);
 }
@@ -1159,19 +1157,22 @@ static PyObject* GP_predict_f_many(PyObject* self, PyObject* args, PyObject* kwd
     GPObject* o = AS_GP(self);
     PyObject *xo, *bmu, *bsd, *vmu, *vsd;
     Py_ssize_t n;
-    double *xs, *mu = NULL, *sd = NULL;
+    const double* xs;
+    double *own, *mu = NULL, *sd = NULL;
+    ysp_pbuf b;
     int k = 0, rc;
     if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|i", kw, &xo, &k)) return NULL;
     if (gp_ready(o) < 0) return NULL;
-    xs = gp_doubles(xo, o->g.desc.n_dims, &n, "xs");
-    if (!xs) return NULL;
-    if (n > 0x7fffffff) { PyMem_Free(xs); return gp_fail_msg(PyExc_ValueError, "too many points"); }
+    xs = gp_doubles_in(xo, o->g.desc.n_dims, &n, "xs", &b, &own);
+    if (!xs) { ysp_pbuf_release(&b); return NULL; }
+    if (n > 0x7fffffff) { PyMem_Free(own); ysp_pbuf_release(&b); return gp_fail_msg(PyExc_ValueError, "too many points"); }
     bmu = gp_bytes(n, &mu);
     bsd = bmu ? gp_bytes(n, &sd) : NULL;
-    if (!bmu || !bsd) { Py_XDECREF(bmu); PyMem_Free(xs); return NULL; }
+    if (!bmu || !bsd) { Py_XDECREF(bmu); PyMem_Free(own); ysp_pbuf_release(&b); return NULL; }
     rc = YAEP_OK;
     if (n > 0) GP_CALL(o, rc = yaep_predict_f_many(&o->g, xs, (int)n, k, mu, sd));
-    PyMem_Free(xs);
+    PyMem_Free(own);
+    ysp_pbuf_release(&b);
     if (rc < 0) {
         Py_DECREF(bmu);
         Py_DECREF(bsd);
@@ -2044,8 +2045,9 @@ PyMODINIT_FUNC PyInit_aep(void) {
 
     /* From the compiled header, not a copy: the drift test compares it with
      * pyproject.toml. */
-    /* .1: one way for enums, the classes and the stub (binding change 1, 2026-12-14) */
-    if (PyModule_AddStringConstant(m, "__version__", YAEP_VERSION_STRING ".1") < 0) goto fail;
+    /* .2: the CPython 3.11 floor, buffers read in place (binding change 2, 2026-12-15);
+     * .1: one way for enums, the classes and the stub (binding change 1, 2026-12-14) */
+    if (PyModule_AddStringConstant(m, "__version__", YAEP_VERSION_STRING ".2") < 0) goto fail;
 
     {
         PyObject* enum_mod = PyImport_ImportModule("enum");

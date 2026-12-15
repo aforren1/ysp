@@ -9,13 +9,14 @@ the onset (the fit's time, never an observed time), the residual, the
 stream frame, and a tier.
 
 The extension uses the **Limited API / stable ABI**
-(`Py_LIMITED_API = 0x030A0000`), so one `ysp/audio.abi3.so` works on
-CPython 3.10 and later. It has no run-time dependencies. miniaudio 0.11.25
+(`Py_LIMITED_API = 0x030B0000`), so one `ysp/audio.abi3.so` works on
+CPython 3.11 and later. It has no run-time dependencies. miniaudio 0.11.25
 (one public-domain file) is compiled in.
 
 The distribution is `ysp-audio` and the module is `ysp.audio`. Its version
 is the header's plus a fourth number for the binding's own change
-(`0.9.1.1`: ysp/audio.h 0.9.1, the enum classes and the stub).
+(`0.9.1.2`: ysp/audio.h 0.9.1, the CPython 3.11 floor and samples read in
+place; `0.9.1.1`: the enum classes and the stub).
 
 The wheel carries the type stub `ysp-stubs/audio.pyi` (docs/bindings.md,
 "Type stubs"), so mypy, pyright and editors check and complete the calls.

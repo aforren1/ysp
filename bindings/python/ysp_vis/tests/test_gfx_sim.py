@@ -677,3 +677,41 @@ def test_capture_on_the_null_backend(tmp_path, sg):
 def test_version_and_header():
     assert ygfx.HEADER_VERSION == ygfx._vis.GFX_VERSION
     assert ygfx.__version__.startswith(yscr.HEADER_VERSION)
+
+
+def _peak(fn):
+    """The largest Python allocation while fn runs, in bytes."""
+    import tracemalloc
+    tracemalloc.start()
+    try:
+        tracemalloc.reset_peak()
+        base = tracemalloc.get_traced_memory()[0]
+        fn()
+        return tracemalloc.get_traced_memory()[1] - base
+    finally:
+        tracemalloc.stop()
+
+
+def test_buffers_read_in_place(sg):
+    # pixels in the texture's layout go to the upload in place; a view that
+    # is not C-contiguous is copied once into C order, so it still goes in
+    s, g = sg
+    rgba = np.random.default_rng(1).integers(0, 256, (256, 512, 4), np.uint8)
+    for v in (rgba, rgba[::-1], rgba[:, ::2], rgba.transpose(1, 0, 2), np.asfortranarray(rgba), memoryview(rgba)):
+        t = g.texture(v)
+        assert (t.w, t.h, t.format) == (v.shape[1], v.shape[0], ygfx.TextureFormat.RGBA8)
+        t.update(v)
+    flipped = rgba[::-1]
+    t = g.texture(rgba)
+    assert _peak(lambda: t.update(rgba)) < rgba.nbytes // 10
+    assert _peak(lambda: t.update(flipped)) >= 0.9 * rgba.nbytes
+    gray = np.zeros((300, 300), np.uint16)
+    assert g.texture(gray[:, ::-1]).format is ygfx.TextureFormat.R16UI
+    # numbers from a view: the same values as from the array
+    t2 = g.shape(ygfx.Shape.CIRCLE, w=8, color=1.0)
+    inst = g.instances(t2, 400, fields=("xy", "ori"))
+    ori = np.arange(800, dtype=np.float64)
+    inst.set_elements("ori", ori[::2])
+    assert np.asarray(inst.elements)[:, 2].tolist() == ori[::2].tolist()
+    inst.set_elements("ori", ori[::-2].astype(np.float32))
+    assert np.asarray(inst.elements)[:, 2].tolist() == ori[::-2].tolist()

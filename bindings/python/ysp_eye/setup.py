@@ -33,7 +33,7 @@ else:
         # dlopen for libeyelink_core; glibc before 2.34 (manylinux) has it in libdl
         libraries += ["dl"]
 
-PY_LIMITED = 0x030A0000
+PY_LIMITED = 0x030B0000
 
 # Dotted name: built as ysp/eye.abi3.so. `ysp` is a PEP 420 namespace (no
 # __init__.py), shared with the other ysp-* distributions.
@@ -58,5 +58,5 @@ setup(
     ext_modules=[ext],
     packages=["ysp-stubs"],
     package_data={"ysp-stubs": ["eye.pyi"]},
-    options={"bdist_wheel": {"py_limited_api": "cp310"}},
+    options={"bdist_wheel": {"py_limited_api": "cp311"}},
 )

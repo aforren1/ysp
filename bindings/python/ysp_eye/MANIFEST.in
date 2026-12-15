@@ -5,7 +5,7 @@
 #
 #     mkdir -p include/ysp && cp ../../../include/ysp/{eye,rt,input}.h include/ysp/
 #     cp ../../../tests/adapt/eye_fake_eyelink.h include/
-#     mkdir -p include/share && cp ../../../bindings/share/ysp_enum.h ../../../bindings/share/ysp_enum_py.h \
+#     mkdir -p include/share && cp ../../../bindings/share/ysp_enum.h ../../../bindings/share/ysp_enum_py.h ../../../bindings/share/ysp_buf_py.h \
 #        ../../../bindings/share/ysp_input_enums.h include/share/
 #     uv build --sdist
 #

@@ -4,7 +4,7 @@
 # sdist cannot reach, so stage a copy of the two in include/ysp/ next to setup.py first:
 #
 #     mkdir -p include/ysp && cp ../../../include/ysp/aep.h ../../../include/ysp/rt.h include/ysp/
-#     mkdir -p include/share && cp ../../../bindings/share/ysp_enum.h ../../../bindings/share/ysp_enum_py.h \
+#     mkdir -p include/share && cp ../../../bindings/share/ysp_enum.h ../../../bindings/share/ysp_enum_py.h ../../../bindings/share/ysp_buf_py.h \
 #        ../../../bindings/share/ysp_rt_enums.h include/share/
 #     python -m build --sdist        (or: uv build --sdist)
 #

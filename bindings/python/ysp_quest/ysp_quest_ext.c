@@ -4,12 +4,12 @@
  * needs only Python.h. The library implementation, with its YQST_ASYNC layer
  * and the ysp/rt.h that layer brings, is compiled directly into this module.
  *
- * Built against the stable ABI / Limited API (Py_LIMITED_API 3.10), so one
- * compiled ysp/quest.abi3.so works across CPython >= 3.10. That rules out the
+ * Built against the stable ABI / Limited API (Py_LIMITED_API 3.11), so one
+ * compiled ysp/quest.abi3.so works across CPython >= 3.11. That rules out the
  * static PyTypeObject layout (Quest and Async are heap types made with
- * PyType_FromSpec) and, before 3.11, the buffer protocol: arrays come in as
- * any object memoryview() accepts, or as a sequence, and go out as a COPY in a
- * read-only memoryview over a bytes object.
+ * PyType_FromSpec). Arrays come in as any buffer (read in place through
+ * PyObject_GetBuffer) or as a sequence, and go out as a COPY in a read-only
+ * memoryview over a bytes object.
  *
  *     import ysp.quest as pq
  *     q = pq.Quest(stim=[(-3.0, 0.0, 31)],
@@ -42,7 +42,7 @@
  * the GIL.
  */
 #ifndef Py_LIMITED_API
-#define Py_LIMITED_API 0x030A0000   /* target the CPython 3.10+ stable ABI */
+#define Py_LIMITED_API 0x030B0000   /* target the CPython 3.11+ stable ABI */
 #endif
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
@@ -55,6 +55,7 @@
 #define YSP_QUEST_IMPLEMENTATION
 #include "ysp/quest.h"
 #include "ysp_enum_py.h"
+#include "ysp_buf_py.h"
 #include "ysp_rt_enums.h"
 #include "ysp_quest_bind.h"
 
@@ -117,10 +118,10 @@ static const char* q_utf8(PyObject* s, PyObject** keep) {
 }
 
 /* ======================================================================= *
- *  Array conversion. No buffer protocol before 3.11 in the Limited API, so a
- *  buffer is read through memoryview: its format and size are checked, then
- *  tobytes() gives a contiguous copy in C order. Anything that is not a buffer
- *  is read as a sequence of numbers.
+ *  Array conversion. A buffer's format is checked and its values are read
+ *  in place into the result (a view that is not C-contiguous is copied once
+ *  into C order first). Anything that is not a buffer is read as a sequence
+ *  of numbers.
  * ======================================================================= */
 
 /* Return a PyMem_Malloc'd array of the values in `obj` and their count, or
@@ -128,52 +129,32 @@ static const char* q_utf8(PyObject* s, PyObject** keep) {
 static double* q_doubles(PyObject* obj, Py_ssize_t* n_out, const char* what) {
     double* out = NULL;
     Py_ssize_t n, i;
-    PyObject* mv = PyMemoryView_FromObject(obj);
-    if (mv) {
-        PyObject *fmt_o = NULL, *fmt_b = NULL, *bytes = NULL;
-        const char* fmt;
-        long itemsize;
-        PyObject* isz = PyObject_GetAttrString(mv, "itemsize");
-        fmt_o = PyObject_GetAttrString(mv, "format");
-        if (!isz || !fmt_o) { Py_XDECREF(isz); Py_XDECREF(fmt_o); Py_DECREF(mv); return NULL; }
-        itemsize = PyLong_AsLong(isz);
-        Py_DECREF(isz);
-        fmt = q_utf8(fmt_o, &fmt_b);
-        Py_DECREF(fmt_o);
-        fmt_o = fmt_b;   /* keeps `fmt` alive; released below */
-        if (!fmt) { Py_DECREF(mv); return NULL; }
-        /* A native or little-endian marker in front changes nothing on the
-         * platforms this builds for; anything else is refused below. */
-        if (fmt[0] == '@' || fmt[0] == '=' || fmt[0] == '<') fmt++;
+    ysp_pbuf b;
+    if (ysp_pbuf_get(obj, &b) == 0) {
+        const char* fmt = ysp_pbuf_format(&b);
+        Py_ssize_t itemsize = b.v.itemsize;
         if (!((fmt[0] == 'd' && itemsize == 8) || (fmt[0] == 'f' && itemsize == 4)) ||
             fmt[1] != '\0') {
             PyErr_Format(PyExc_TypeError,
                          "%s: a buffer must hold float64 ('d') or float32 ('f'), not '%s'",
                          what, fmt);
-            Py_DECREF(fmt_o); Py_DECREF(mv);
+            ysp_pbuf_release(&b);
             return NULL;
         }
-        bytes = PyObject_CallMethod(mv, "tobytes", NULL);
-        Py_DECREF(mv);
-        if (!bytes) { Py_DECREF(fmt_o); return NULL; }
-        {
-            const char* p = PyBytes_AsString(bytes);
-            Py_ssize_t nb = PyBytes_Size(bytes);
-            n = nb / itemsize;
-            out = (double*)PyMem_Malloc((size_t)(n > 0 ? n : 1) * sizeof(double));
-            if (!out) { Py_DECREF(bytes); Py_DECREF(fmt_o); PyErr_NoMemory(); return NULL; }
-            if (fmt[0] == 'd') {
-                memcpy(out, p, (size_t)n * sizeof(double));
-            } else {
-                for (i = 0; i < n; i++) {
-                    float f;
-                    memcpy(&f, p + i * 4, 4);
-                    out[i] = (double)f;
-                }
+        if (ysp_pbuf_c(&b, 1) < 0) { ysp_pbuf_release(&b); return NULL; }
+        n = b.n / itemsize;
+        out = (double*)PyMem_Malloc((size_t)(n > 0 ? n : 1) * sizeof(double));
+        if (!out) { ysp_pbuf_release(&b); PyErr_NoMemory(); return NULL; }
+        if (fmt[0] == 'd') {
+            memcpy(out, b.p, (size_t)n * sizeof(double));
+        } else {
+            for (i = 0; i < n; i++) {
+                float f;
+                memcpy(&f, b.p + i * 4, 4);
+                out[i] = (double)f;
             }
         }
-        Py_DECREF(bytes);
-        Py_DECREF(fmt_o);
+        ysp_pbuf_release(&b);
         *n_out = n;
         return out;
     }
@@ -779,21 +760,21 @@ static PyObject* Quest_save(PyObject* self, PyObject* Py_UNUSED(ignored)) {
 
 /* Quest.load(data, stim, params, **desc): a new Quest resumed from save(). */
 static PyObject* Quest_load(PyObject* cls, PyObject* args, PyObject* kwds) {
-    PyObject *bytes, *self, *rest;
+    PyObject *self, *rest;
+    ysp_pbuf b;
     Py_ssize_t na = PyTuple_Size(args);
     int rc;
     if (na < 1) {
         PyErr_SetString(PyExc_TypeError, "load(data, stim, params, **desc) needs the snapshot bytes");
         return NULL;
     }
-    bytes = PyBytes_FromObject(PyTuple_GetItem(args, 0));
-    if (!bytes) return NULL;
+    if (ysp_pbuf_bytes(PyTuple_GetItem(args, 0), &b) < 0) return NULL;
     rest = PyTuple_GetSlice(args, 1, na);
     self = rest ? PyObject_CallMethod(cls, "__new__", "O", cls) : NULL;
-    if (!self) { Py_XDECREF(rest); Py_DECREF(bytes); return NULL; }
-    rc = q_setup(self, rest, kwds, PyBytes_AsString(bytes), (size_t)PyBytes_Size(bytes));
+    if (!self) { Py_XDECREF(rest); ysp_pbuf_release(&b); return NULL; }
+    rc = q_setup(self, rest, kwds, b.p, (size_t)b.n);
     Py_DECREF(rest);
-    Py_DECREF(bytes);
+    ysp_pbuf_release(&b);
     if (rc < 0) { Py_DECREF(self); return NULL; }
     return self;
 }
@@ -1979,8 +1960,9 @@ PyMODINIT_FUNC PyInit_quest(void) {
 
     /* From the compiled implementation, so it names the header actually built
      * in; the tests check pyproject.toml against it. */
-    /* .2: enums as members only, Policy from ysp.rt, the stub (2026-12-14); .1 was the CPython 3.10 floor */
-    if (PyModule_AddStringConstant(m, "__version__", YQST_VERSION_STRING ".2") < 0) goto fail;
+    /* .3: the CPython 3.11 floor, buffers read in place (2026-12-15); .2: enums as members only,
+     * Policy from ysp.rt, the stub (2026-12-14); .1 was the CPython 3.10 floor */
+    if (PyModule_AddStringConstant(m, "__version__", YQST_VERSION_STRING ".3") < 0) goto fail;
     PyModule_AddIntConstant(m, "MAX_STIM_DIMS", YQST_MAX_STIM_DIMS);
     PyModule_AddIntConstant(m, "MAX_PARAMS", YQST_MAX_PARAMS);
     PyModule_AddIntConstant(m, "MAX_OUTCOMES", YQST_MAX_OUTCOMES);

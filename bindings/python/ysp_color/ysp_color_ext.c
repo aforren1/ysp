@@ -2,7 +2,7 @@
  *
  * A thin, dependency-free binding: it needs only Python.h, and compiles the
  * header's implementation into the module. Built against the stable ABI /
- * Limited API (CPython 3.10+), so the types are heap types made with
+ * Limited API (CPython 3.11+), so the types are heap types made with
  * PyType_FromSpec, and arrays come in through memoryview and bytes (a copy)
  * and go out as bytes cast to a 'd' memoryview, as ysp.aep does.
  *
@@ -29,7 +29,7 @@
  * header keeps stay valid.
  */
 #ifndef Py_LIMITED_API
-#define Py_LIMITED_API 0x030A0000
+#define Py_LIMITED_API 0x030B0000
 #endif
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
@@ -37,6 +37,7 @@
 #define YSP_COLOR_IMPLEMENTATION
 #include "ysp/color.h"
 #include "ysp_enum_py.h"
+#include "ysp_buf_py.h"
 #include "ysp_color_enums.h"
 #include "ysp_color_bind.h"
 
@@ -44,8 +45,9 @@
 
 /* The distribution's version: the header's, and a fourth number for a
  * change of the binding alone (.1: Space and Cones as IntEnum members; .2:
- * every other set as members, the flat constants gone). */
-#define COL_VERSION YCOL_VERSION_STRING ".2"
+ * every other set as members, the flat constants gone; .3: the CPython 3.11
+ * floor, buffers read in place). */
+#define COL_VERSION YCOL_VERSION_STRING ".3"
 
 static PyObject* ColError;
 static PyObject* ColArgumentError;
@@ -150,35 +152,25 @@ static PyObject* col_gamut(const ycol_gamut* g) {
                                  g->margin[2], g->distance, g->scale, g->kept, g->why);
 }
 
-/* n x 3 doubles from a buffer of doubles (NumPy, array.array('d')) or a
- * sequence of triples. PyMem array; caller frees. */
-static double* col_rows(PyObject* obj, Py_ssize_t* rows) {
-    PyObject* mv;
+/* n x 3 doubles: a buffer of doubles (NumPy, array.array('d')), read in
+ * place when it is C-contiguous and aligned (else copied once), or a
+ * sequence of triples, into *own (PyMem). The caller frees *own and
+ * releases *b after the conversion. */
+static const double* col_rows(PyObject* obj, Py_ssize_t* rows, ysp_pbuf* b, double** own) {
     double* out;
     Py_ssize_t n, i;
-    mv = PyMemoryView_FromObject(obj);
-    if (mv) {
-        PyObject* f = PyObject_GetAttrString(mv, "format");
-        int dbl = f && PyUnicode_Check(f) && (PyUnicode_CompareWithASCIIString(f, "d") == 0 ||
-                                             PyUnicode_CompareWithASCIIString(f, "@d") == 0 ||
-                                             PyUnicode_CompareWithASCIIString(f, "<d") == 0 ||
-                                             PyUnicode_CompareWithASCIIString(f, "=d") == 0);
-        Py_XDECREF(f);
-        PyErr_Clear();
-        if (dbl) {
-            PyObject* b = PyBytes_FromObject(mv);
-            Py_DECREF(mv);
-            if (!b) return NULL;
-            n = PyBytes_Size(b) / (Py_ssize_t)sizeof(double);
-            if (n % 3) { Py_DECREF(b); PyErr_SetString(ColArgumentError, "values: not a multiple of 3 numbers"); return NULL; }
-            out = (double*)PyMem_Malloc((size_t)(n ? n : 1) * sizeof(double));
-            if (!out) { Py_DECREF(b); PyErr_NoMemory(); return NULL; }
-            memcpy(out, PyBytes_AsString(b), (size_t)n * sizeof(double));
-            Py_DECREF(b);
+    *own = NULL;
+    memset(b, 0, sizeof *b);
+    if (PyObject_CheckBuffer(obj) && ysp_pbuf_get(obj, b) == 0) {
+        const char* f = b->v.format ? b->v.format : "B";
+        if (!strcmp(f, "d") || !strcmp(f, "@d") || !strcmp(f, "<d") || !strcmp(f, "=d")) {
+            if (ysp_pbuf_c(b, sizeof(double)) < 0) return NULL;
+            n = b->n / (Py_ssize_t)sizeof(double);
+            if (n % 3) { PyErr_SetString(ColArgumentError, "values: not a multiple of 3 numbers"); return NULL; }
             *rows = n / 3;
-            return out;
+            return (const double*)(const void*)b->p;
         }
-        Py_DECREF(mv);
+        ysp_pbuf_release(b);
     }
     PyErr_Clear();
     n = PySequence_Size(obj);
@@ -192,6 +184,7 @@ static double* col_rows(PyObject* obj, Py_ssize_t* rows) {
         if (rc < 0) { PyMem_Free(out); return NULL; }
     }
     *rows = n;
+    *own = out;
     return out;
 }
 
@@ -228,14 +221,14 @@ static void col_dealloc(PyObject* self) {
 
 static PyObject* Cal_load(PyObject* cls, PyObject* arg) {
     char err[256];
-    PyObject* b = PyBytes_FromObject(arg);
+    ysp_pbuf b;
     PyObject* self;
     int rc;
-    if (!b) return NULL;
+    if (ysp_pbuf_bytes(arg, &b) < 0) return NULL;
     self = PyObject_CallObject(cls, NULL);
-    if (!self) { Py_DECREF(b); return NULL; }
-    rc = ycol_cal_load(AS_CAL(self), PyBytes_AsString(b), (size_t)PyBytes_Size(b), err, sizeof err);
-    Py_DECREF(b);
+    if (!self) { ysp_pbuf_release(&b); return NULL; }
+    rc = ycol_cal_load(AS_CAL(self), b.p, (size_t)b.n, err, sizeof err);
+    ysp_pbuf_release(&b);
     if (rc < 0) { Py_DECREF(self); return col_fail(rc, err); }
     return self;
 }
@@ -429,14 +422,14 @@ static int Lum_init(PyObject* self, PyObject* args, PyObject* kwds) {
 
 static PyObject* Lum_load(PyObject* cls, PyObject* arg) {
     char err[256];
-    PyObject* b = PyBytes_FromObject(arg);
+    ysp_pbuf b;
     PyObject* self;
     int rc;
-    if (!b) return NULL;
+    if (ysp_pbuf_bytes(arg, &b) < 0) return NULL;
     self = PyObject_CallObject(cls, NULL);
-    if (!self) { Py_DECREF(b); return NULL; }
-    rc = ycol_lum_load(AS_LUM(self), PyBytes_AsString(b), (size_t)PyBytes_Size(b), err, sizeof err);
-    Py_DECREF(b);
+    if (!self) { ysp_pbuf_release(&b); return NULL; }
+    rc = ycol_lum_load(AS_LUM(self), b.p, (size_t)b.n, err, sizeof err);
+    ysp_pbuf_release(&b);
     if (rc < 0) { Py_DECREF(self); return col_fail(rc, err); }
     return self;
 }
@@ -659,21 +652,25 @@ static PyObject* Ctx_convert(PyObject* self, PyObject* args) {
 
 static PyObject* Ctx_convert_n(PyObject* self, PyObject* args) {
     PyObject *vo, *fo, *to, *mv, *fl;
-    double *in, *out;
+    const double* in;
+    double *own, *out;
     uint8_t* flags;
+    ysp_pbuf b;
     Py_ssize_t n;
     int from, tsp;
     if (col_ready(self) < 0 || !PyArg_ParseTuple(args, "OOO", &vo, &fo, &to)) return NULL;
     if ((from = col_space(fo)) < 0 || (tsp = col_space(to)) < 0) return NULL;
-    in = col_rows(vo, &n);
-    if (!in) return NULL;
+    in = col_rows(vo, &n, &b, &own);
+    if (!in) { ysp_pbuf_release(&b); return NULL; }
     out = (double*)PyMem_Malloc((size_t)(n ? n : 1) * 3 * sizeof(double));
     flags = (uint8_t*)PyMem_Malloc((size_t)(n ? n : 1));
-    if (!out || !flags) { PyMem_Free(in); PyMem_Free(out); PyMem_Free(flags); return PyErr_NoMemory(); }
+    if (!out || !flags) { PyMem_Free(own); ysp_pbuf_release(&b); PyMem_Free(out); PyMem_Free(flags); return PyErr_NoMemory(); }
     ycol_convert_n(AS_CTX(self), from, in, 0, tsp, out, 0, (size_t)n, flags);
+    PyMem_Free(own);
+    ysp_pbuf_release(&b);
     mv = col_view(out, n * 3 * (Py_ssize_t)sizeof(double), "d");
     fl = PyBytes_FromStringAndSize((const char*)flags, n);
-    PyMem_Free(in); PyMem_Free(out); PyMem_Free(flags);
+    PyMem_Free(out); PyMem_Free(flags);
     if (!mv || !fl) { Py_XDECREF(mv); Py_XDECREF(fl); return NULL; }
     return Py_BuildValue("(NN)", mv, fl);
 }

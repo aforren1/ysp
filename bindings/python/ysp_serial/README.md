@@ -5,7 +5,7 @@ A small CPython extension wrapping the
 the shared [ysp/rt.h](../../../include/ysp/rt.h). It uses the plain CPython C API (no
 nanobind/pybind/Cython) to stay dependency-free, and is built against the
 **Limited API / stable ABI** (`Py_LIMITED_API =
-0x030A0000`), so a single `ysp/serial.abi3.so` works on CPython 3.10+ without a
+0x030B0000`), so a single `ysp/serial.abi3.so` works on CPython 3.11+ without a
 rebuild per version.
 
 The distribution is `ysp-serial` and the module is `ysp.serial`. `ysp` is a
@@ -36,7 +36,7 @@ directory, so copy `ysp/serial.h` and `ysp/rt.h` into `include/ysp/` next to
 
 ```sh
 mkdir -p include/ysp include/share && cp ../../../include/ysp/serial.h ../../../include/ysp/rt.h include/ysp/
-cp ../../../bindings/share/ysp_enum.h ../../../bindings/share/ysp_enum_py.h ../../../bindings/share/ysp_rt_enums.h include/share/
+cp ../../../bindings/share/ysp_enum.h ../../../bindings/share/ysp_enum_py.h ../../../bindings/share/ysp_buf_py.h ../../../bindings/share/ysp_rt_enums.h include/share/
 ```
 
 Both copies are gitignored, and the repository root still wins when it is
@@ -297,8 +297,10 @@ from the slot that belongs to the failing role (`rd_oserr`, `wr_oserr` or
 
 ## Version
 
-`ysp-serial` 0.7.1.1 is `ysp/serial.h` v0.7.1 with binding change 1: one
-spelling per enum value ([Enums](#enums)). It breaks the API of 0.7.1:
+`ysp-serial` 0.7.1.2 is `ysp/serial.h` v0.7.1 with binding change 2: the
+CPython 3.11 floor, and `write()` reads its data in place. 0.7.1.1 was
+binding change 1: one
+spelling per enum value ([Enums](#enums)). It broke the API of 0.7.1:
 `PARITY_*`, `FLOW_*` and `LINE_*` are the members of `Parity`, `Flow` and
 `Line`; `stop_bits` takes 1 or 2 (`STOP_BITS_1` was 0); `async_policy` and
 `async_stats["policy"]` are `ysp.rt.Policy` members (`ASYNC_*` are gone);
@@ -337,7 +339,7 @@ Most tests need no port:
 
 ```sh
 uv build --wheel -o dist
-uv run --no-project --with pytest --with ../ysp_rt --with dist/ysp_serial-0.7.1.1-cp310-abi3-<platform>.whl pytest tests
+uv run --no-project --with pytest --with ../ysp_rt --with dist/ysp_serial-0.7.1.2-cp311-abi3-<platform>.whl pytest tests
 ```
 
 On Linux, `tests/test_async_pty.py` runs the async reader on a
@@ -350,7 +352,7 @@ of a write while the reader runs. Add `-s` to see the numbers;
 `YSP_SERIAL_RESULTS=<dir>` also writes them to `<dir>/async_device.json`.
 
 ```sh
-YSP_SERIAL_PORT=COM3 uv run --no-project --with pytest --with ../ysp_rt --with dist/ysp_serial-0.7.1.1-cp310-abi3-<platform>.whl pytest tests -s
+YSP_SERIAL_PORT=COM3 uv run --no-project --with pytest --with ../ysp_rt --with dist/ysp_serial-0.7.1.2-cp311-abi3-<platform>.whl pytest tests -s
 ```
 
 Device naming, USB latency, DTR-driven board resets and what a serial trigger

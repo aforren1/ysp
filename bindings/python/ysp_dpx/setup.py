@@ -10,7 +10,7 @@ REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 # (an sdist, cibuildwheel) sees only this directory and gets them staged next
 # to this file: include/ysp/{dpx,rt,input}.h and include/adapt/dpx_fake.h, the
 # fake libdpx that ysp.dpx.Sim runs on. The enum tables (bindings/share/:
-# ysp_enum.h, ysp_enum_py.h, ysp_input_enums.h) follow the same rule, staged
+# ysp_enum.h, ysp_enum_py.h, ysp_buf_py.h, ysp_input_enums.h) follow the same rule, staged
 # in include/share/.
 if os.path.exists(os.path.join(REPO_ROOT, "include", "ysp", "dpx.h")):
     HEADER_DIR = os.path.join(REPO_ROOT, "include")
@@ -32,7 +32,7 @@ if sys.platform != "win32":
         # libdpx is loaded at run time (dlopen); glibc before 2.34 keeps it in libdl
         libraries.append("dl")
 
-PY_LIMITED = 0x030A0000
+PY_LIMITED = 0x030B0000
 
 # Dotted name: built as ysp/dpx.abi3.so. `ysp` is a PEP 420 namespace (no
 # __init__.py), shared with the other ysp-* distributions.
@@ -55,5 +55,5 @@ setup(
     # (tools/gen_stubs.py; docs/bindings.md, "Type stubs").
     packages=["ysp-stubs"],
     package_data={"ysp-stubs": ["dpx.pyi"]},
-    options={"bdist_wheel": {"py_limited_api": "cp310"}},
+    options={"bdist_wheel": {"py_limited_api": "cp311"}},
 )

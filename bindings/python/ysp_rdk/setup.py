@@ -17,9 +17,9 @@ if os.path.exists(os.path.join(REPO_ROOT, "include", "ysp", "rdk.h")):
 else:
     INCLUDE_DIRS = [os.path.join(HERE, "include"), os.path.join(HERE, "include", "share")]
 
-# Target the CPython 3.10+ stable ABI (Limited API): one .abi3.so works across
+# Target the CPython 3.11+ stable ABI (Limited API): one .abi3.so works across
 # Python versions. The macro must match Py_LIMITED_API in the C source.
-PY_LIMITED = 0x030A0000
+PY_LIMITED = 0x030B0000
 
 # Dotted name: the extension is built as ysp/rdk.abi3.so. There is no
 # ysp/__init__.py anywhere, so `ysp` is a PEP 420 implicit namespace package and
@@ -46,6 +46,6 @@ setup(
     # (kept for in-place builds) as a package.
     packages=["ysp-stubs"],
     package_data={"ysp-stubs": ["rdk.pyi"]},
-    # Build a cp310-abi3 wheel rather than a version-specific one.
-    options={"bdist_wheel": {"py_limited_api": "cp310"}},
+    # Build a cp311-abi3 wheel rather than a version-specific one.
+    options={"bdist_wheel": {"py_limited_api": "cp311"}},
 )

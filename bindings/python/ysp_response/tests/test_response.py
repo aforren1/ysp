@@ -67,8 +67,8 @@ def test_classes_and_no_flat_constants():
     for n in ("Kind", "EventType", "EventFlag", "Tier"):
         assert not hasattr(yr, n)
     # a KindMask bit is 1 << Kind; ALL is the header's 0xFFFF, not their union (no SYNC strip, user kinds)
-    # (3.10 iterates ALL too, 3.11 and later the single bits only)
-    bits = [m for m in yr.KindMask if m is not yr.KindMask.ALL]
+    # (iteration gives the single bits only, so ALL is not among them)
+    bits = list(yr.KindMask)
     assert [int(m) for m in bits] == [1 << int(k) for k in K]
     assert [m.name for m in bits] == [k.name for k in K] and yr.KindMask.ALL == 0xFFFF
     public = sorted(n for n in vars(yr) if not n.startswith("_"))

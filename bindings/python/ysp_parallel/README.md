@@ -5,7 +5,7 @@ A small CPython extension wrapping the
 on the shared [ysp/rt.h](../../../include/ysp/rt.h). It uses the plain CPython C API
 (no nanobind/pybind/Cython) to stay dependency-free, and is built against the
 **Limited API / stable ABI** (`Py_LIMITED_API =
-0x030A0000`), so a single `ysp/parallel.abi3.so` works on CPython 3.10+ without
+0x030B0000`), so a single `ysp/parallel.abi3.so` works on CPython 3.11+ without
 a rebuild per version.
 
 The distribution is `ysp-parallel` and the module is `ysp.parallel`. `ysp` is a
@@ -181,8 +181,9 @@ context manager (`with ypar.Port() as port:`).
 
 ## Version
 
-`ysp-parallel` 0.4.1.2 is `ysp/parallel.h` v0.4.1 with binding change 2:
-one spelling per enum value ([Enums](#enums)). It breaks the API of
+`ysp-parallel` 0.4.1.3 is `ysp/parallel.h` v0.4.1 with binding change 3:
+the CPython 3.11 floor. 0.4.1.2 was binding change 2:
+one spelling per enum value ([Enums](#enums)). It broke the API of
 0.4.1.1: `BACKEND_*`, `STATUS_*` and `CONTROL_*` are the members of
 `Backend`, `Status` and `Control`; `read_status()`, `read_control()`,
 `port.backend` and `list_ports()`'s `backend` give members; the masks of
@@ -206,7 +207,7 @@ The tests need no port:
 
 ```sh
 uv build --wheel -o dist
-uv run --no-project --with pytest --with ../ysp_rt --with dist/ysp_parallel-0.4.1.2-cp310-abi3-<platform>.whl pytest tests
+uv run --no-project --with pytest --with ../ysp_rt --with dist/ysp_parallel-0.4.1.3-cp311-abi3-<platform>.whl pytest tests
 ```
 
 Platform setup (ppdev permissions, the Windows inpout DLL) is documented in

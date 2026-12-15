@@ -836,17 +836,23 @@ static PyObject* Seq_write(PyObject* self, PyObject* arg) {
     SeqObject* o = SQ_OF(self);
     const void* planes[3];
     int32_t strides[3];
-    char* p;
-    Py_ssize_t n;
+    ysp_pbuf b;
     size_t need;
     int rc;
     if (!sq_ready(o)) return NULL;
-    if (!PyBytes_Check(arg)) { PyErr_SetString(PyExc_TypeError, "write(frame): bytes (bytes(array) or array.tobytes())"); return NULL; }
-    if (PyBytes_AsStringAndSize(arg, &p, &n) < 0) return NULL;
-    need = yvv_frame_layout(o->w->d.format, o->w->d.w, o->w->d.h, (const uint8_t*)p, planes, strides);
-    if (need == 0 || (size_t)n != need) {
+    /* any buffer, read in place (a view that is not C-contiguous is copied
+     * once): a NumPy frame needs no tobytes() */
+    if (ysp_pbuf_get(arg, &b) < 0) {
+        PyErr_Clear();
+        PyErr_SetString(PyExc_TypeError, "write(frame): a buffer of the frame's bytes (bytes, bytearray, a NumPy array)");
+        return NULL;
+    }
+    if (ysp_pbuf_c(&b, 1) < 0) { ysp_pbuf_release(&b); return NULL; }
+    need = yvv_frame_layout(o->w->d.format, o->w->d.w, o->w->d.h, (const uint8_t*)b.p, planes, strides);
+    if (need == 0 || (size_t)b.n != need) {
         PyErr_Format(VsArgumentError, "write(frame): %zu bytes for a %dx%d %s frame (planes tight, in order), got %zd", need,
-                     (int)o->w->d.w, (int)o->w->d.h, ysp_enum_name(&yv_e_frame_format, o->w->d.format) ? ysp_enum_name(&yv_e_frame_format, o->w->d.format) : "?", n);
+                     (int)o->w->d.w, (int)o->w->d.h, ysp_enum_name(&yv_e_frame_format, o->w->d.format) ? ysp_enum_name(&yv_e_frame_format, o->w->d.format) : "?", b.n);
+        ysp_pbuf_release(&b);
         return NULL;
     }
     o->busy = 1;
@@ -854,6 +860,7 @@ static PyObject* Seq_write(PyObject* self, PyObject* arg) {
     rc = yvid_seq_write(o->w, planes, strides, NULL);
     Py_END_ALLOW_THREADS
     o->busy = 0;
+    ysp_pbuf_release(&b);
     if (rc < 0) { PyErr_SetString(vv_exc(rc), yvid_seq_error(o->w)); return NULL; }
     Py_RETURN_NONE;
 }
@@ -912,7 +919,7 @@ static PyObject* Seq_get_frame_bytes(PyObject* self, void* c) {
 }
 
 static PyMethodDef Seq_methods[] = {
-    { "write", Seq_write, METH_O, "write($self, frame, /)\n--\n\nAppends a frame, bytes with its planes tight and in order (GIL released)." },
+    { "write", Seq_write, METH_O, "write($self, frame, /)\n--\n\nAppends a frame: a buffer (bytes, a NumPy array) with its planes tight and in order, read in place (GIL released)." },
     { "finish", Seq_finish, METH_NOARGS, "finish($self, /)\n--\n\nWrites the index and the header; the file is complete only after it." },
     { "close", Seq_close, METH_NOARGS, "close($self, /)\n--\n\nFinishes a writer not finished, then releases it." },
     { "__enter__", Seq_enter, METH_NOARGS, "__enter__($self, /)\n--\n\nThe object itself." },

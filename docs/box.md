@@ -218,7 +218,7 @@ The analysis side decodes a raw capture without the device layer
 
 - **Python**: `ysp-box` (`bindings/python/ysp_box`, the module
   `ysp.box`), a C extension on the Limited API (one abi3 wheel for
-  CPython 3.10 and later). Since 0.3.1.2 (2026-12-14) it needs
+  CPython 3.11 and later since 0.3.1.4). Since 0.3.1.2 (2026-12-14) it needs
   `ysp-input`, the owner of `Kind`, `EventType`, `EventFlag` and `Tier`
   (docs/bindings.md, "Shared sets").
   `Decoder(family, kind, device).decode(data, t)` and the one-shot

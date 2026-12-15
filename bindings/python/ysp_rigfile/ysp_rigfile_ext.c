@@ -35,7 +35,7 @@
  * are mm, as in the file.
  */
 #ifndef Py_LIMITED_API
-#define Py_LIMITED_API 0x030A0000
+#define Py_LIMITED_API 0x030B0000
 #endif
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
@@ -55,12 +55,12 @@
 #include <string.h>
 #include <stdlib.h>
 
-/* .1 of 0.8.0: desc() of a webcam role, with its cam settings (yrig_eye_cam_desc(); ysp-eye 0.5.1.1
+/* .2 of 0.8.0: the CPython 3.11 floor (2026-12-15). .1 of 0.8.0: desc() of a webcam role, with its cam settings (yrig_eye_cam_desc(); ysp-eye 0.5.1.1
  * binds the webcam) (2026-12-15). .0: the mouse and webcam families; role()['eye'] has camera, camera_size, threads, workers
  * and cpus (2026-12-14). Before, on 0.7.0: */
 /* .2: a source's kind may be Kind.user(n) (2026-12-14); .1: binding change 1, enums as members only,
  * desc() for eye and dpx roles, the stub (2026-12-14) */
-#define RG_VERSION YRIG_VERSION_STRING ".1"
+#define RG_VERSION YRIG_VERSION_STRING ".2"
 
 static PyObject* RgError;
 static PyObject* RgMissing;

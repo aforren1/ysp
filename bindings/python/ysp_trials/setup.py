@@ -8,16 +8,16 @@ REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 # stale staged copy cannot shadow it. Isolated builds (sdist / cibuildwheel see
 # only this directory) get the headers staged in include/ysp/ next to this file first:
 # ysp/trials.h and ysp/table.h, which it includes.
-# The enum tables (bindings/share/: ysp_enum.h, ysp_enum_py.h) follow the
+# The enum tables (bindings/share/: ysp_enum.h, ysp_enum_py.h, ysp_buf_py.h) follow the
 # same rule, staged in include/share/.
 if os.path.exists(os.path.join(REPO_ROOT, "include", "ysp", "trials.h")):
     INCLUDE_DIRS = [os.path.join(REPO_ROOT, "include"), os.path.join(REPO_ROOT, "bindings", "share")]
 else:
     INCLUDE_DIRS = [os.path.join(HERE, "include"), os.path.join(HERE, "include", "share")]
 
-# Target the CPython 3.10+ stable ABI (Limited API): one .abi3.so works across
+# Target the CPython 3.11+ stable ABI (Limited API): one .abi3.so works across
 # Python versions. The macro must match Py_LIMITED_API in the C source.
-PY_LIMITED = 0x030A0000
+PY_LIMITED = 0x030B0000
 
 # Dotted name: the extension is built as ysp/trials.abi3.so. There is no
 # ysp/__init__.py anywhere, so `ysp` is a PEP 420 implicit namespace package and
@@ -42,6 +42,6 @@ setup(
     # The stub-only folder ysp-stubs/ holds trials.pyi for type checkers.
     packages=["ysp-stubs"],
     package_data={"ysp-stubs": ["trials.pyi"]},
-    # Build a cp310-abi3 wheel rather than a version-specific one.
-    options={"bdist_wheel": {"py_limited_api": "cp310"}},
+    # Build a cp311-abi3 wheel rather than a version-specific one.
+    options={"bdist_wheel": {"py_limited_api": "cp311"}},
 )

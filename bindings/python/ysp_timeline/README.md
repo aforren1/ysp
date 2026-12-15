@@ -9,8 +9,8 @@ the fields and the events that landed on the frame, with their landing
 records.
 
 The extension uses the **Limited API / stable ABI**
-(`Py_LIMITED_API = 0x030A0000`), so one `ysp/timeline.abi3.so` works on
-CPython 3.10 and later. It has no run-time dependencies. The wheel ships a
+(`Py_LIMITED_API = 0x030B0000`), so one `ysp/timeline.abi3.so` works on
+CPython 3.11 and later. It has no run-time dependencies. The wheel ships a
 type stub (`ysp-stubs/timeline.pyi`), so mypy, pyright and editors check
 and complete the calls, the enum members included
 ([docs/bindings.md](../../../docs/bindings.md#type-stubs)).
@@ -35,7 +35,7 @@ sees only this directory. Copy the header into `include/ysp/` next to
 
 ```sh
 mkdir -p include/ysp include/share && cp ../../../include/ysp/timeline.h include/ysp/
-cp ../../../bindings/share/ysp_enum.h ../../../bindings/share/ysp_enum_py.h \
+cp ../../../bindings/share/ysp_enum.h ../../../bindings/share/ysp_enum_py.h ../../../bindings/share/ysp_buf_py.h \
    ../../../bindings/share/ysp_share.h ../../../bindings/share/ysp_timeline_api.h include/share/
 uv build --sdist
 ```

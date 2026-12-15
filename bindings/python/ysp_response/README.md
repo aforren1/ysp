@@ -9,8 +9,8 @@ and the timing quality of both. It uses the plain CPython C API. Its one
 dependency is `ysp-input`, which owns the input classes (`Kind`,
 `EventType`, `EventFlag`, `Tier`) that this module takes and returns. It
 is built against the **Limited API / stable ABI**
-(`Py_LIMITED_API = 0x030A0000`), so one `ysp/response.abi3.so` works on
-CPython 3.10 and later.
+(`Py_LIMITED_API = 0x030B0000`), so one `ysp/response.abi3.so` works on
+CPython 3.11 and later.
 
 Each enum argument takes a member of its class only: `src=yr.OnsetSource.FLIP`,
 `kind=ysp.input.Kind.BOX`. A name, a bare int or a member of another class

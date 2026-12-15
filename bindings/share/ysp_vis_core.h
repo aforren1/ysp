@@ -83,7 +83,9 @@
 #endif
 
 /* The distribution's version tracks screen.h's, with a fourth number for a
- * change of the binding alone (docs/bindings.md, ysp-vis). .2: enums as
+ * change of the binding alone (docs/bindings.md, ysp-vis). .3: the
+ * CPython 3.11 floor, buffers read in place (pixels, numbers, a
+ * SeqWriter frame of any buffer). .2: enums as
  * IntEnum and IntFlag members only (ysp_vis_enums.h; docs/bindings.md,
  * "One way: enums"), the stubs. .1: ysp/gfx.h 0.23.1 (M16 on an R32F
  * scene; targets of format 0 RGBA32F with M16 and C48). The fourth number
@@ -91,9 +93,9 @@
  * it, so the build stops here until someone does (the review of
  * 0.19.0.1). */
 #if YSCR_VERSION_MAJOR != 0 || YSCR_VERSION_MINOR != 21 || YSCR_VERSION_PATCH != 0
-#error "ysp-vis: YV_VERSION's .2 is for ysp/screen.h 0.21.0; screen.h moved: drop it (docs/bindings.md, ysp-vis)"
+#error "ysp-vis: YV_VERSION's .3 is for ysp/screen.h 0.21.0; screen.h moved: drop it (docs/bindings.md, ysp-vis)"
 #endif
-#define YV_VERSION YSCR_VERSION_STRING ".2"
+#define YV_VERSION YSCR_VERSION_STRING ".3"
 
 #define YV_RECORDS 4096   /* flip records kept between records() calls */
 #define YV_EVENTS  1024   /* input events kept between poll() calls    */

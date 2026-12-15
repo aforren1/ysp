@@ -101,7 +101,7 @@ def mouse():
 
 def test_feed_takes_buffers(mouse):
     f = frame()
-    # the binding copies in C order, so every view goes in
+    # rows of tight pixels are read in place, any other view is copied, so every view goes in
     good = [f, frame(c=4), memoryview(f.tobytes()).cast("B", f.shape),
             memoryview(bytearray(f.tobytes())).cast("B", f.shape),
             frame(w=100)[:, 10:74],          # a crop: rows 100 pixels apart
@@ -115,6 +115,33 @@ def test_feed_takes_buffers(mouse):
         mouse.cam_feed(f, 1.5, format=ye.PixelFormat.BGR24)
     with pytest.raises(ye.Error):
         mouse.cam_feed(frame(c=4), format=ye.PixelFormat.BGRA32)
+
+
+def _feed_peak(mouse, g):
+    """The binding's largest Python allocation while it takes g."""
+    import tracemalloc
+    tracemalloc.start()
+    try:
+        tracemalloc.reset_peak()
+        base = tracemalloc.get_traced_memory()[0]
+        with pytest.raises(ye.Error):
+            mouse.cam_feed(g)
+        return tracemalloc.get_traced_memory()[1] - base
+    finally:
+        tracemalloc.stop()
+
+
+def test_feed_reads_in_place(mouse):
+    # a C-contiguous frame and a crop of rows and columns go to the header in
+    # place (it takes a pitch); a flipped or transposed view is copied once
+    f = frame(480, 640)
+    big = frame(500, 700)
+    n = f.nbytes
+    assert _feed_peak(mouse, f) < n // 10
+    assert _feed_peak(mouse, big[10:490, 30:670]) < n // 10
+    assert _feed_peak(mouse, memoryview(bytearray(f.tobytes())).cast("B", f.shape)) < n // 10
+    for g in (f[::-1], f.transpose(1, 0, 2), frame(480, 640, 4)[:, :, :3]):
+        assert n <= _feed_peak(mouse, g) < 2 * g.size
 
 
 def test_feed_refuses(mouse):

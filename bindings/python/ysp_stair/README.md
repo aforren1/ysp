@@ -4,8 +4,8 @@ A CPython extension for the [ysp/stair.h](../../../include/ysp/stair.h)
 single-header library: transformed and weighted up/down staircases and
 accelerated stochastic approximation. It uses the plain CPython C API and has
 no dependencies. It is built against the **Limited API / stable ABI**
-(`Py_LIMITED_API = 0x030A0000`), so one `ysp/stair.abi3.so` works on CPython
-3.10 and later.
+(`Py_LIMITED_API = 0x030B0000`), so one `ysp/stair.abi3.so` works on CPython
+3.11 and later.
 
 The distribution is `ysp-stair` and the module is `ysp.stair`. `ysp` is a
 [PEP 420](https://peps.python.org/pep-0420/) implicit namespace package (no
@@ -33,7 +33,7 @@ next to `setup.py` first (see `MANIFEST.in`):
 
 ```sh
 mkdir -p include/ysp include/share && cp ../../../include/ysp/stair.h include/ysp/
-cp ../../../bindings/share/ysp_enum.h ../../../bindings/share/ysp_enum_py.h include/share/
+cp ../../../bindings/share/ysp_enum.h ../../../bindings/share/ysp_enum_py.h ../../../bindings/share/ysp_buf_py.h include/share/
 uv build --sdist
 ```
 
@@ -151,7 +151,7 @@ codes are not in the module: no call returns one, and each failure raises
 its own exception (below).
 
 `__version__` is `yst_version()` from the compiled header plus the
-binding's fourth number (`0.3.0.2`), and the tests check that
+binding's fourth number (`0.3.0.3`), and the tests check that
 `pyproject.toml` carries the same string.
 
 ### Errors

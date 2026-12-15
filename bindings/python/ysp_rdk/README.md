@@ -10,8 +10,8 @@ the rig (C, MSVC) and the analysis (Python, any platform) compute the same
 bits.
 
 The extension uses the **Limited API / stable ABI**
-(`Py_LIMITED_API = 0x030A0000`), so one `ysp/rdk.abi3.so` works on
-CPython 3.10 and later. It needs NumPy at run time: the outputs are NumPy
+(`Py_LIMITED_API = 0x030B0000`), so one `ysp/rdk.abi3.so` works on
+CPython 3.11 and later. It needs NumPy at run time: the outputs are NumPy
 arrays (`numpy.frombuffer` over bytes that the C code fills, with no
 Python work per dot).
 
@@ -154,7 +154,7 @@ Log both. A row with `ns` replays from it at any magnitude.
 
 ```sh
 uv build --wheel -o dist
-uv run --no-project --with pytest --with numpy --with dist/ysp_rdk-0.3.1.1-cp310-abi3-<platform>.whl pytest tests
+uv run --no-project --with pytest --with numpy --with dist/ysp_rdk-0.3.1.2-cp311-abi3-<platform>.whl pytest tests
 ```
 
 The tests check the 8 golden digests of `tests/adapt/rdk_test.c` and
@@ -169,7 +169,8 @@ on Linux, macOS arm64 and Windows.
 
 ## Version
 
-0.3.1.1 is `ysp/rdk.h` v0.3.1 with one binding change (2026-12-14): an
+0.3.1.2 is `ysp/rdk.h` v0.3.1 with binding change 2 (2026-12-15): the
+CPython 3.11 floor. 0.3.1.1 was binding change 1 (2026-12-14): an
 enum argument takes a member of its class only (`Algorithm.MN`, not
 `"MN"` or `2`), and the flat constants (`MN`, `NOISE_WALK`, `EV_SIGNAL`,
 ...) are gone; the classes replace them. The wheel ships the type stub.

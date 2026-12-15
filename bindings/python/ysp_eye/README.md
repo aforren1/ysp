@@ -6,7 +6,7 @@ mouse emulation, on the ysp_rt clock.
 It gives the newest sample, a stream of every sample, fixation, saccade
 and blink events, marks, commands, recording, the tracker's data file and
 calibration. It uses the Limited API (one abi3 wheel per platform for
-CPython 3.10+). It needs `ysp-input`, the owner of the input sets
+CPython 3.11+). It needs `ysp-input`, the owner of the input sets
 (`Kind`, `EventType`, `EventFlag`, `Tier`; docs/bindings.md, "Shared
 sets"). The distribution is
 `ysp-eye`, the module `ysp.eye` (PEP 420 namespace `ysp`, no
@@ -169,9 +169,11 @@ eye.cam_feed(frame, ye.now(), format=ye.PixelFormat.BGR24)   # OpenCV gives BGR
 `cam_feed()` takes any object with the buffer protocol that holds an
 H x W x 3 or H x W x 4 array of `uint8`: a NumPy array or any view of one
 (a crop, a flipped or a transposed view, a channel slice), an OpenCV
-`Mat`, a `memoryview`. The binding copies it in C order, as the other
-bindings copy buffers, and the header copies it into its queue: 62 us at
-640 x 480 and 200 us at 1280 x 720 for both copies. The format is `RGB24`
+`Mat`, a `memoryview`. The binding reads rows of tight pixels in place,
+also a crop of rows and columns, and the header copies the frame into its
+queue: 30 us at 640 x 480 and 96 us at 1280 x 720 (Intel Core i5-14500,
+one core). A flipped, transposed or channel-sliced view costs one more
+copy into C order. The format is `RGB24`
 for 3 channels and `RGBA32` for 4, unless you give `format=`.
 
 The `cam=` keys are the fields of `yeye_cam_desc`, with times in

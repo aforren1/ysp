@@ -5,7 +5,7 @@ This page is reference: the language bindings of the headers.
 - **Python**: one distribution per library under
   [bindings/python/](../bindings/python/), each a dependency-free CPython
   extension on the Limited API (one abi3 wheel per platform for CPython
-  3.10+). On Windows the wheels are 64-bit only (`AMD64`): there is no
+  3.11+). On Windows the wheels are 64-bit only (`AMD64`): there is no
   32-bit Windows 11, MATLAB and ysp-vis are 64-bit, and a 32-bit CPython
   on a rig is rare. The headers still build for 32-bit Windows (C99,
   x86 atomics), but no binding is built or tested there. Each one compiles its header into the extension, with the headers
@@ -144,7 +144,7 @@ the EyeLink Developers Kit, as `ysp.device.Sim` does for boxes. Calls:
 | Calibration is a poll loop that the caller drives: `cal_start`, then `cal_poll` each frame; the caller draws the target; at `CAL_RESULT`, `cal_accept` keeps and `cal_stop` discards | The header's design (docs/eye.md). A callback would need the reader to call into the interpreter. The tracker decides when a target is done; the binding only reports it |
 | The mouse emulation: `Backend.MOUSE` (MEX `'mouse'`), its knobs as one `mouse=` dict (MEX: a `mouse` struct) with the C field names, times in seconds without `_ns`; the feed is `mouse_feed(x, y, t=None, blink=False, lost=False)` (MEX: `'mouse_feed', h, x, y, t, 'blink'`) and raises on every error code | The knobs belong to one backend, so one argument keeps the other backends' keywords clean; an unknown knob is refused like an unknown keyword. The feed raises on `ERR_FULL` as `mark()` does: under the GIL no second feeder exists (no `ERR_BUSY`), and the reader drains the ring every `poll` (500 us), so a full ring means a stalled reader |
 | The webcam: `Backend.WEBCAM` (MEX `'webcam'`), its settings as one `cam=` dict (MEX: a `cam` struct) with the C field names, times in seconds without `_ns` (`settle`, `capture`); `cam_feed(frame, t=None, *, format=None)`, `cam_lost(why)`, `cam_stats()` (MEX: `'cam_feed', h, img, t`, `'cam_lost'`, `'cam_stats'`). `ysp-eye` 0.5.1.1, MEX 2.2.0 | The pattern of the mouse emulation. The frame source stays the caller's (OpenCV, PsychoPy, MATLAB's `webcam`): a camera API in the binding would bring a dependency per platform, and the header takes frames, not a device |
-| Python's `cam_feed` takes any buffer of `uint8` (format `B`), H x W x 3 or 4, and copies it through `memoryview.tobytes()` (C order) before `yeye_cam_feed()` copies it into its queue. Any view goes in: a crop, a flipped or a transposed view, a channel slice. The format is `PixelFormat.RGB24` for 3 channels and `RGBA32` for 4, unless `format=` names another of the same size (`BGR24` for OpenCV) | The way every binding here takes a buffer (`ysp-vis`, `ysp-audio`, `ysp-dpx`, `ysp-aep`, `ysp-quest`). The Limited API 3.10 has no `PyObject_GetBuffer`. A first build found it at import (`dlsym`, `GetProcAddress`) with a hand-copied `Py_buffer` layout and read the frame in place; it saved 31 us at 640 x 480 and 100 us at 1280 x 720 (below), under 0.3% of a 33 ms camera frame, and was a second way with a struct to keep in step. It was removed before a release |
+| Python's `cam_feed` takes any buffer of `uint8` (format `B`), H x W x 3 or 4. Since `ysp-eye` 0.5.1.2 it reads rows of tight pixels in place (`PyObject_GetBuffer`), also a crop of rows and columns, whose row stride is the pitch that `yeye_cam_feed()` takes; `yeye_cam_feed()` copies the frame into its queue, and the binding then releases the buffer. Any other view (flipped, transposed, a channel slice) is copied once into C order. The format is `PixelFormat.RGB24` for 3 channels and `RGBA32` for 4, unless `format=` names another of the same size (`BGR24` for OpenCV) | The way every binding here takes a buffer since the CPython 3.11 floor ([Reading buffers](#reading-buffers)). The 3.10 floor had no `PyObject_GetBuffer` in the Limited API, so 0.5.1.1 copied every frame through `memoryview.tobytes()`; reading in place halves the cost (below) |
 | MEX `'cam_feed'` takes H x W x 3 `uint8` RGB, as `snapshot` and `imread` give it, and puts the pixels in rows in C (32 x 32 tiles, into a buffer the handle keeps, sized to `cam.max_w` x `max_h` at the open) | MATLAB's array is column-major and planar; the header takes rows of interleaved pixels. In C one thread does the work that `permute(img, [3 2 1])` does on six (MATLAB R2024a) and is 2x faster than Octave's permute (measured below). A second input form (3 x W x H, already permuted) would be two ways to feed a frame, and gains nothing measurable in MATLAB |
 | The capture time `t` is seconds on the ysp_rt clock; `None` (`[]`) is the time of the call | The units rule. A camera API's own time must be mapped to the ysp_rt clock by the caller; the header's 0 (the call's time) is the default |
 | `cam_stats()` returns a dict (MEX: a struct): the counters, `calibrated`, `latency` and `stalled_since` in seconds (`None`, MEX `NaN`, when no stall), and `stages`, one entry per stage named as `YEYE_CAM_*` in lower case (`wait`, `detector`, `landmarks`, `strip`, `embedding`, `total`, `queue`), each `n`, `mean`, `p50`, `p99`, `max` in seconds. Python keeps the stats of the last moment before `close()`, so `cam_stats()` after a `close()` gives them | Names in place of indices, so a reader does not need the enum. `yeye_cam_stats_get()` refuses a closed tracker; the counters at the close are what a script reports at its end |
@@ -176,14 +176,19 @@ Python: CPython 3.12.14, the benchmark pinned to CPU 4 (a P-core), random
 MATLAB R2024a and Octave 7.3: `test_mex_eye_webcam.m`, 200 calls, the
 median of each of three runs (the range); Octave's ran at load average
 6.5 to 7 from other jobs.
+Python again on 2026-12-15 at load average 0.4 to 0.5, no other job, the
+same benchmark and conditions, for `ysp-eye` 0.5.1.1 (the copy) and
+0.5.1.2 (in place), both built on CPython 3.12.14: 61.6 and 30.1 us at
+640 x 480, 192.1 and 96.0 us at 1280 x 720 (two runs of 5 each, the
+range of the run medians 0.6 us or less).
 
-| Frame | Python, in place (removed) | Python, the copy (used) | MATLAB `'cam_feed'` | MATLAB `permute` alone | Octave `'cam_feed'` | Octave `permute` alone |
+| Frame | Python, in place (used since 0.5.1.2) | Python, the copy (0.5.1.1) | MATLAB `'cam_feed'` | MATLAB `permute` alone | Octave `'cam_feed'` | Octave `permute` alone |
 |---|---|---|---|---|---|---|
 | 640 x 480 | 31.2 us | 61.6 us | 188 to 297 us | 176 to 202 us | 191 to 196 us | 430 to 433 us |
 | 1280 x 720 | 97.2 us | 199.7 us | 622 to 914 us | 445 to 492 us | 683 to 918 us | 1356 to 4365 us |
 
-The in-place cost was the header's copy into its queue alone (`memcpy` of
-the frame is 27 us and 94 us in C); the copy adds the binding's own. In MEX, the conversion to rows adds
+The in-place cost is the header's copy into its queue alone (`memcpy` of
+the frame is 27 us and 94 us in C); the copy added the binding's own. In MEX, the conversion to rows adds
 the rest. Measured in C (gcc -O2, pinned, the median of the runs):
 rows outer 320 and 964 us, columns outer 383 and 1234 us, 32 x 32 tiles
 154 and 484 us (used), 8 rows at a time with 64-bit loads 239 and 719 us.
@@ -1055,7 +1060,7 @@ assert k is yin.Kind(12) and k.name == "USER+4"
   `ysp.input`).
 - **`KindMask`.** `KindMask.user(n)` is the bit of `Kind.user(n)`. A
   mask with a caller's bit is named from its bits, the same on CPython
-  3.10 to 3.14: `KindMask.BOX | KindMask.user(4)` is
+  3.11 to 3.14: `KindMask.BOX | KindMask.user(4)` is
   `<KindMask.BOX|USER+4: 4128>`. A `KindMask.of(kind)` was the other
   choice; it would be a second spelling of every named bit.
 - **MEX.** The name is `'user+n'`: `n` in decimal from 1, without a sign
@@ -1089,6 +1094,76 @@ range (`ysp.timeline` 0.8.2.1) is a second spelling, which the type
 checker cannot check, and `ysp.device` 0.5.2.1 refused 9 to 15 for the
 lack of a member. `user(n)` keeps one spelling for each value, keeps the
 static type `Kind`, and makes nothing until a value is used.
+
+## Reading buffers
+
+Since the CPython 3.11 floor (2026-12-15), a Python binding reads a
+buffer argument with `PyObject_GetBuffer`, which the Limited API has from
+3.11. The helpers are in `bindings/share/ysp_buf_py.h`
+(`ysp_pbuf_get`, `ysp_pbuf_c`, `ysp_pbuf_to`, `ysp_pbuf_bytes`,
+`ysp_pbuf_release`). The rules:
+
+- **In place.** A C-contiguous buffer with the item format and the
+  alignment that the header takes goes to the header as it is.
+- **One copy for other views.** A view that is not C-contiguous (flipped,
+  transposed, strided) is copied once into C order, so every input that
+  the 3.10 bindings took still goes in. The copy is the binding's own
+  gather: `PyBuffer_ToContiguous` allocates a second temporary of the
+  same size for a strided view.
+- **Held for the call only.** The binding releases the buffer when the C
+  call returns. While the binding holds it, the exporter cannot resize it
+  (a `bytearray` raises `BufferError`), so the pointer stays valid when the
+  call releases the GIL. The contents are not a snapshot: another thread
+  can write to them during the call.
+- **A copy where the header keeps the pointer.** `ysp.timeline`'s track
+  samples, `ysp.audio`'s `Audio.buffer` (the device's own copy), the
+  candidates of `ysp.aep` and `ysp.pack`'s `Pack.from_bytes` (the pack is
+  read lazily, so a change to the caller's buffer would change the pack)
+  keep one copy. A `ysp.video` `Movie` takes its data as `bytes` only and
+  keeps the object: `bytes` cannot change, so no copy is necessary.
+- **The same checks.** The format, item size and dimension checks, and
+  their errors, did not change. A format that the header does not take
+  is converted as before (`ysp.aep` reads a non-double buffer through
+  `memoryview.tolist()`; `ysp.gfx` converts `uint8` RGB and float
+  textures).
+
+The readers that read in place since 2026-12-15: `ysp.eye`
+`cam_feed` (also a crop of rows and columns, through the pitch);
+`ysp.gfx` textures (`uint8` with 1, 2 or 4 channels, `uint16`) and their
+`update`, number arrays (converted to doubles from the caller's memory,
+with no intermediate `bytes`), the font bytes;
+`ysp.video` `SeqWriter.write` (any buffer; 0.21.0.2 took `bytes` only);
+`ysp.color` `convert_n` (float64 rows) and the `load` of a calibration
+and of a luminance; `ysp.quest` value arrays and `load`; `ysp.aep`
+`predict_p_many`, `predict_f_many` and `load`; `ysp.dpx` the M16 and C48
+encoders and decoders and the CLUT (an input that overlaps `out=` is
+copied first); `ysp.audio` `Stream.write` (float32); `ysp.trials` a
+table's CSV, `Table.from_bytes`, record and update arguments, `load` and
+`restore`; `ysp.pack` `xxh64` and `entry_hash`; `ysp.serial` `Port.write`;
+`ysp.box` `decode`; `ysp.stair` `load`. `ysp.dataset` takes `bytes` only
+and read them in place before.
+
+**The cost.** Intel Core i5-14500, Linux 6.11.5 (liquorix), CPython
+3.12.14, the extensions built `-O2` by setuptools, 2026-12-15, load
+average 0.4 to 0.8, no other job. Each benchmark pinned to CPU 4 (a
+P-core), random `uint8` data, 2000 calls a run, 5 runs, the median of the
+run medians, two runs of the benchmark (the range of the medians). The
+copy is the release before the change (`ysp-eye` 0.5.1.1, `ysp-vis`
+0.21.0.2), in place is the release after (0.5.1.2, 0.21.0.3).
+`cam_feed` ran on a WEBCAM tracker that is FAILED, as in
+[Eye trackers](#eye-trackers-yspeye-ysp_eye). The simulated display does
+no upload, so its numbers are the binding's own cost. The window is
+800 x 600 on X11, AMD Radeon RX 6600, Mesa 22.3.6; its numbers are the
+CPU time of the call, not the GPU's.
+
+| Call | Size | The copy | In place |
+|---|---|---|---|
+| `cam_feed`, RGB | 640 x 480 | 61.6 us | 30.1 us |
+| `cam_feed`, RGB | 1280 x 720 | 192.1 to 192.2 us | 96.0 to 96.3 us |
+| `Texture.update`, RGBA8, simulated display | 512 x 512 | 70.9 to 71.6 us | 0.1 us |
+| `Texture.update`, RGBA8, simulated display | 1024 x 1024 | 288.2 to 289.8 us | 0.1 us |
+| `Texture.update`, RGBA8, window | 512 x 512 | 125.2 us | 83.9 to 84.1 us |
+| `Texture.update`, RGBA8, window | 1024 x 1024 | 491.3 to 491.8 us | 331.7 to 332.0 us |
 
 ## Type stubs
 
@@ -1260,6 +1335,21 @@ package whose header did not move got the next fourth number:
 `ysp-trials` 0.6.0.1, and `ysp-vis` went to 0.10.4 with `ysp/screen.h`. `ysp-audio` is 0.7.3, the
 header's (32-bit Windows, the same day). The MEX files did not change.
 
+On 2026-12-15 the floor moved from CPython 3.10 to 3.11: `Py_LIMITED_API`
+0x030B0000, `cp311-abi3` wheels and `requires-python >= 3.11`. The
+reason is `PyObject_GetBuffer`, which the Limited API has from 3.11: the
+bindings read the caller's buffers in place ([Reading
+buffers](#reading-buffers)). CI builds each wheel on CPython 3.11 and
+tests it there and on 3.14 (ysp-vis on 3.11 only). Every package got
+the next fourth number: `ysp-aep` 0.17.0.2, `ysp-audio` 0.9.1.2,
+`ysp-box` 0.3.1.4, `ysp-color` 0.4.1.3, `ysp-dataset` 0.4.0.2,
+`ysp-device` 0.5.2.3, `ysp-dpx` 0.2.0.2, `ysp-eye` 0.5.1.2,
+`ysp-input` 0.7.0.2, `ysp-pack` 0.5.0.3, `ysp-parallel` 0.4.1.3,
+`ysp-quest` 0.7.0.3, `ysp-rdk` 0.3.1.2, `ysp-response` 0.9.0.3,
+`ysp-rigfile` 0.8.0.2, `ysp-rt` 0.10.3.3, `ysp-serial` 0.7.1.2,
+`ysp-stair` 0.3.0.3, `ysp-timeline` 0.8.2.3, `ysp-trials` 0.8.1.2 and
+`ysp-vis` 0.21.0.3. The MEX files did not change.
+
 A MEX function that reports a version has its own number, apart from
 its header's. `ysp_serial('version')` returns 3.0.0 (2026-12-14: enums
 as names only, group 4 below; 2.0.0, 2026-10-11:
@@ -1291,8 +1381,9 @@ no number of its own until 2.0.0 (group 4, below): `'version'` returned the
 header's. The adaptive MEX functions and `ysp_trials` had none either
 until 2.0.0 (group 3, below).
 
-`ysp-eye` is 0.5.1.1 (2026-12-15: the header's v0.5.1 and binding
-change 1, the webcam: `Backend.WEBCAM`, `PixelFormat`, `cam=`,
+`ysp-eye` is 0.5.1.2 (2026-12-15: binding change 2, the CPython 3.11
+floor, `cam_feed` reads the frame in place). 0.5.1.1 (2026-12-15: the
+header's v0.5.1 and binding change 1, the webcam: `Backend.WEBCAM`, `PixelFormat`, `cam=`,
 `cam_feed()`, `cam_lost()`, `cam_stats()`). 0.4.0 to 0.5.0 were the
 header's, with no binding change. 0.3.1 (2026-12-14: the header's v0.3.1, a fix in the
 EyeLink waits under `desc.now`; no binding change). 0.3.0 (2026-12-14:
@@ -1365,7 +1456,8 @@ and `Cones`), and the MEX `ysp_screen`, `ysp_gfx`, `ysp_video` and
 `ysp_vis` 2.0.0 (from 1.7.1: results changed type, and a movie record's
 `decision` and `why` became numbers).
 
-`ysp-vis` is 0.21.0.2 (2026-12-14: enums as `IntEnum` and `IntFlag`
+`ysp-vis` is 0.21.0.3 (2026-12-15: the CPython 3.11 floor; buffers
+read in place; `SeqWriter.write` takes any buffer). 0.21.0.2 (2026-12-14: enums as `IntEnum` and `IntFlag`
 members only, `Space` and `Cones` from `ysp.color`, the stubs
 `ysp-stubs/screen.pyi`, `gfx.pyi` and `video.pyi`). 0.21.0.1 (2026-12-13: `ysp/gfx.h` 0.23.1, M16 (`mono_pp`) on an
 R32F scene, so `read_scene` gives green and blue 0 there; 0.21.0:

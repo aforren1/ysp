@@ -4,10 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ysp-input"
-version = "0.7.0.1"  # ysp/input.h v0.7.0, binding change 1 (Kind.user(n), the caller's kinds 9 to 15); tests/test_input.py checks it against __version__
+version = "0.7.0.2"  # binding change (2026-12-15): the CPython 3.11 floor; 0.7.0.1: ysp/input.h v0.7.0, binding change 1 (Kind.user(n), the caller's kinds 9 to 15); tests/test_input.py checks it against __version__
 description = "The input event's enum classes (kind, type, flags, tier) that the ysp bindings share"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = "MIT-0"
 
 # The C extension is declared in setup.py as ysp.input. `ysp` is a PEP 420
@@ -16,10 +16,10 @@ license = "MIT-0"
 # ysp-dpx and ysp-eye depend on it.
 
 [tool.cibuildwheel]
-# abi3 (Limited API): setup.py forces a cp310-abi3 wheel tag, so one build per
-# platform serves every supported CPython. The wheel is built on cp310 and
+# abi3 (Limited API): setup.py forces a cp311-abi3 wheel tag, so one build per
+# platform serves every supported CPython. The wheel is built on cp311 and
 # tested there and on cp314.
-build = "cp310-* cp314-*"
+build = "cp311-* cp314-*"
 skip = "*-musllinux_*"
 test-requires = ["pytest"]
 test-command = "pytest {package}/tests -q"
