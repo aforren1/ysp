@@ -1083,7 +1083,7 @@ static PyObject* vs_add_type(PyObject* m, PyType_Spec* spec, const char* name) {
 static PyTypeObject* vs_add_seq(PyObject* m, PyStructSequence_Desc* d, const char* name) {
     PyTypeObject* t = PyStructSequence_NewType(d);
     if (!t) return NULL;
-    Py_INCREF(t);
+    Py_INCREF((PyObject*)t);
     if (PyModule_AddObject(m, name, (PyObject*)t) < 0) { Py_DECREF(t); Py_DECREF(t); return NULL; }
     return t;
 }

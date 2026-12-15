@@ -35,6 +35,12 @@ else:
 
 PY_LIMITED = 0x030B0000
 
+# Under the 3.11 Limited API, Py_INCREF() and Py_XDECREF() take PyObject*
+# with no cast. GCC 14 refuses another pointer type; GCC 12 and Clang only
+# warn. Make each of them refuse it, so a local build fails as CI does.
+if sys.platform != "win32":
+    extra_compile_args.append("-Werror=incompatible-pointer-types")
+
 # Dotted name: built as ysp/eye.abi3.so. `ysp` is a PEP 420 namespace (no
 # __init__.py), shared with the other ysp-* distributions.
 ext = Extension(

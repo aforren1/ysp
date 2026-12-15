@@ -1738,7 +1738,7 @@ PyMODINIT_FUNC PyInit_eye(void) {
     EyEventType = PyStructSequence_NewType(&ey_event_desc);
     EyCalType = PyStructSequence_NewType(&ey_cal_desc);
     if (!EySampleType || !EyEventType || !EyCalType) goto fail;
-    Py_INCREF(EySampleType); Py_INCREF(EyEventType); Py_INCREF(EyCalType);
+    Py_INCREF((PyObject*)EySampleType); Py_INCREF((PyObject*)EyEventType); Py_INCREF((PyObject*)EyCalType);
     if (PyModule_AddObject(m, "Sample", (PyObject*)EySampleType) < 0 ||
         PyModule_AddObject(m, "Event", (PyObject*)EyEventType) < 0 ||
         PyModule_AddObject(m, "Cal", (PyObject*)EyCalType) < 0)

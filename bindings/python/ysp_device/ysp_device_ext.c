@@ -1509,7 +1509,7 @@ PyMODINIT_FUNC PyInit_device(void) {
     Py_DECREF(enum_mod);
     DvEventType = PyStructSequence_NewType(&dv_event_desc);
     if (!DvEventType) goto fail;
-    Py_INCREF(DvEventType);
+    Py_INCREF((PyObject*)DvEventType);
     if (PyModule_AddObject(m, "Event", (PyObject*)DvEventType) < 0) { Py_DECREF(DvEventType); goto fail; }
     DvDeviceType = PyType_FromSpec(&Device_spec);
     DvRuleType = PyType_FromSpec(&Rule_spec);

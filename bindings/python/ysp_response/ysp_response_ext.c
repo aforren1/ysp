@@ -1230,7 +1230,7 @@ static PyTypeObject* rsp_structseq(PyObject* m, const char* attr, const char* na
     d.n_in_sequence = n;
     t = PyStructSequence_NewType(&d);
     if (!t) return NULL;
-    Py_INCREF(t);
+    Py_INCREF((PyObject*)t);
     if (PyModule_AddObject(m, attr, (PyObject*)t) < 0) { Py_DECREF(t); Py_DECREF(t); return NULL; }
     return t;
 }
