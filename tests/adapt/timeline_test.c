@@ -7452,12 +7452,12 @@ static const tp_field tp_desc[] = {
 };
 #define TP_TWEEN "ch tween.to tween.from tween.duration_ns tween.delay_ns tween.curve.x1 tween.curve.y1 " \
                  "tween.curve.x2 tween.curve.y2 tween.ease tween.cycles tween.from_set tween.yoyo tween.keep_velocity"
+#define TP_PERIODIC "ch periodic.period_ns periodic.slot_ns periodic.phase periodic.slots periodic.cycles " \
+                    "periodic.wave periodic.lo periodic.hi periodic.duty"
 /* What each kind reads, from the manual, in ytl_op order. A tween's
  * start_ns and start_set are read only to be refused, so they are no row. */
 static const char* const tp_reads[11] = {
-    "op", "ch", "ch", "ch value", "ch code", "code user", "t_ns", "t_ns", TP_TWEEN, TP_TWEEN,
-    "ch periodic.period_ns periodic.slot_ns periodic.phase periodic.slots periodic.cycles periodic.wave periodic.lo "
-    "periodic.hi periodic.duty" };
+    "op", "ch", "ch", "ch value", "ch code", "code user", "t_ns", "t_ns", TP_TWEEN, TP_TWEEN, TP_PERIODIC };
 
 static const tp_field* tp_find(const tp_field* f, int n, const char* name) {
     int i;

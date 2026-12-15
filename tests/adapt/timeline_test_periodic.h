@@ -33,7 +33,7 @@ static ytl_periodic_desc pd_frame(int wave, int slots, double slot_ns, float lo,
 /* The repeat track the manual says a segment from s is: 2 STEP keys or 3
  * COSINE keys from the origin s - phase, repeating every period. */
 static bool pd_ref(const ytl_periodic_desc* d, int64_t s, ytl_key* k, ytl_track* tr, int64_t* origin) {
-    ytl_periodic_info inf;
+    ytl_periodic_info inf = {0};
     int64_t o;
     if (!ytl_periodic_resolve(d, &inf)) return false;
     o = s - inf.phase_ns;
@@ -69,7 +69,7 @@ static double pd_sample(const ytl_periodic_desc* d, const ytl_track* tr, int64_t
 /* The wave from its definition, apart from the keys: floor division for
  * the cycle, cos() for the sine. */
 static double pd_formula(const ytl_periodic_desc* d, int64_t o, int64_t t) {
-    ytl_periodic_info inf;
+    ytl_periodic_info inf = {0};
     double x, P;
     memset(&inf, 0, sizeof inf);
     if (!ytl_periodic_resolve(d, &inf) || inf.period_ns <= 0) return 0.0;
@@ -104,10 +104,10 @@ static void test_periodic_sample(void) {
     for (trial = 0; trial < 400; trial++) {
         ytl_periodic_desc d;
         ytl_key rk[3];
-        ytl_track ref;
-        ytl_periodic_info inf;
+        ytl_track ref = {0};
+        ytl_periodic_info inf = {0};
         ytl_seq q;
-        int64_t s, o, on, rc;
+        int64_t s, o = 0, on, rc;
         int k;
         g_rng = 51000 + (uint64_t)trial;
         do d = pd_random(); while (!ytl_periodic_resolve(&d, &inf));
@@ -168,7 +168,7 @@ static void test_periodic_cycles(void) {
     ytl_seq q;
     ytl_periodic_desc d;
     ytl_key rk[3];
-    ytl_track ref;
+    ytl_track ref = {0};
     int64_t s = YRT_MS(20), P = YRT_MS(100), end;
     float v;
     ytl_frame f;
@@ -273,7 +273,7 @@ static void test_periodic_close(void) {
     const double TS = 6944444.444444444;   /* 144 Hz */
     ytl_seq q;
     ytl_periodic_desc d = pd_frame(YTL_WAVE_SQUARE, 12, TS, 0.0f, 1.0f);
-    ytl_periodic_info inf;
+    ytl_periodic_info inf = {0};
     ytl_tween_desc u;
     ytl_frame f;
     float v;
@@ -318,7 +318,7 @@ static void test_periodic_close(void) {
     {
         ytl_periodic_desc sd = pd_time(YTL_WAVE_SINE, YRT_MS(133), -0.5f, 0.5f);
         ytl_key rk[3];
-        ytl_track ref;
+        ytl_track ref = {0};
         float from;
         CHECK(seq_open(&g_ptl, g_pst, 64, g_pdk, PD_KEYS, 2, NULL));
         q = ytl_seq_on(&g_ptl, 1);
@@ -535,7 +535,7 @@ static void test_periodic_curve_limit(void) {
 /* 6. The resolve: frame-locked rounding, the phase, the frequency, and
  * each refusal on every path. */
 static void pd_refused(int line, const ytl_periodic_desc* d) {
-    ytl_periodic_info inf;
+    ytl_periodic_info inf = {0};
     ytl_op o[2];
     ytl_seq q;
     int bad = -1;
@@ -557,7 +557,7 @@ static void pd_refused(int line, const ytl_periodic_desc* d) {
 static void test_periodic_resolve(void) {
     const double TS = 6944444.444444444, PI = 3.14159265358979323846;
     ytl_periodic_desc d;
-    ytl_periodic_info inf;
+    ytl_periodic_info inf = {0};
     /* 9 slots at duty 0.5: 5 at hi, ties up */
     d = pd_frame(YTL_WAVE_SQUARE, 9, TS, 0.0f, 1.0f);
     CHECK(ytl_periodic_resolve(&d, &inf));
@@ -699,7 +699,7 @@ static void test_periodic_resolve(void) {
  * ytl_value_at()). */
 static void pd_slot_grid(int line, double ts, int N, float duty, int sub, int64_t k0, uint64_t seed) {
     ytl_periodic_desc d = pd_frame(YTL_WAVE_SQUARE, N, ts, 0.0f, 1.0f);
-    ytl_periodic_info inf;
+    ytl_periodic_info inf = {0};
     ytl_seq q;
     int64_t k, h, wrong = 0;
     int64_t base0 = (int64_t)floor((double)k0 * ts + 0.5);
@@ -739,7 +739,7 @@ static void pd_slot_grid(int line, double ts, int N, float duty, int sub, int64_
 static void test_periodic_grid(void) {
     const double ts = 694444.2499;
     ytl_periodic_desc d = pd_frame(YTL_WAVE_SQUARE, 2, ts, 0.0f, 1.0f);
-    ytl_periodic_info inf;
+    ytl_periodic_info inf = {0};
     ytl_seq q;
     int i, wrong = 0;
     CHECK(ytl_periodic_resolve(&d, &inf));
@@ -1045,7 +1045,7 @@ static int pm_model(int n, const float* init, int* bad) {
         memset(g, 0, sizeof *g);
         g->s = s;
         if (o->op == YTL_OP_PERIODIC) {
-            ytl_periodic_info inf;
+            ytl_periodic_info inf = {0};
             if (!ytl_periodic_resolve(&o->periodic, &inf)) { *bad = i; return YTL_ERR_ARG; }
             if (!pd_ref(&o->periodic, s, g->k, &g->tr, &g->o)) { *bad = i; return YTL_ERR_ARG; }
             g->d = o->periodic;

@@ -1,4 +1,4 @@
-/* ysp/timeline.h - v0.9.0 - public domain single-header timeline library
+/* ysp/timeline.h - v0.9.1 - public domain single-header timeline library
  *
  *   What a frame shows, as a function of when the frame appears. Events
  *   (onsets, offsets, value changes, triggers, annotations) at times on a
@@ -1176,6 +1176,8 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.9.1 - builds clean under MSVC /W4 /WX again: two flag clears no
+ *          longer cast a truncated constant (C4310). Same code and bytes.
  *   v0.9.0 - periodic segments and slot values, for frequency tagging
  *          (PERIODIC, SLOTS). ytl_periodic(), YTL_OP_PERIODIC and
  *          YTL_PERIODIC(), ytl_periodic_desc, ytl_wave and
@@ -1488,8 +1490,8 @@
 /* The version of this header, for a log line or a compile-time check. */
 #define YTL_VERSION_MAJOR 0
 #define YTL_VERSION_MINOR 9
-#define YTL_VERSION_PATCH 0
-#define YTL_VERSION_STRING "0.9.0"
+#define YTL_VERSION_PATCH 1
+#define YTL_VERSION_STRING "0.9.1"
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -3759,7 +3761,7 @@ static void ytl__promote_block(ytl_timeline* tl, int ch) {
     double slope, from = ytl__take(tl, ch, k[0].time_ns, kv, &slope);
     for (i = 0; i < nk; i++) {
         if (k[i].reserved_ & YTL__KEY_TAKE) k[i].value = (float)from;
-        k[i].reserved_ &= (uint8_t)~YTL__KEY_TAKE;
+        k[i].reserved_ = (uint8_t)(k[i].reserved_ & ~YTL__KEY_TAKE);
     }
     if (kv && nk > 1) {
         ytl_curve h;
@@ -4091,7 +4093,7 @@ static void ytl__blk_close(ytl_key* last, int64_t s, float v) {
     if (!(last->reserved_ & YTL__KEY_OPEN)) return;
     last->time_ns = s;
     last->value = v;
-    last->reserved_ &= (uint8_t)~YTL__KEY_OPEN;
+    last->reserved_ = (uint8_t)(last->reserved_ & ~YTL__KEY_OPEN);
 }
 
 static int ytl__seq_tween(ytl_seq* q, int ch, const ytl_tween_desc* d, int64_t* end) {
