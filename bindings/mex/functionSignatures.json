@@ -8441,6 +8441,64 @@
               "kind": "required",
               "type": [
                 "char",
+                "choices={'periodic_info'}"
+              ]
+            },
+            {
+              "name": "wave",
+              "kind": "namevalue",
+              "type": [
+                "char",
+                "choices={'square','sine'}"
+              ]
+            },
+            {
+              "name": "lo",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "hi",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "period",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "slots",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "slot",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "phase",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "duty",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "cycles",
+              "kind": "namevalue",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
                 "choices={'close','values','field_values','pins','lead','error','next_due','tween_count'}"
               ]
             },
@@ -8476,6 +8534,36 @@
             },
             {
               "name": "index",
+              "kind": "ordered",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'value_at'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "ch",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "onset",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "period",
               "kind": "ordered",
               "type": "numeric"
             }
@@ -9281,6 +9369,74 @@
                   "numel=4"
                 ]
               ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'periodic'}"
+              ]
+            },
+            {
+              "name": "q",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "ch",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "wave",
+              "kind": "namevalue",
+              "type": [
+                "char",
+                "choices={'square','sine'}"
+              ]
+            },
+            {
+              "name": "lo",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "hi",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "period",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "slots",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "slot",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "phase",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "duty",
+              "kind": "namevalue",
+              "type": "numeric"
+            },
+            {
+              "name": "cycles",
+              "kind": "namevalue",
+              "type": "numeric"
             }
           ],
           [

@@ -611,7 +611,8 @@ def test_enum_classes():
                               ("CALL_START", 5), ("CALL_COMPLETE", 6), ("TARGET_SET", 7), ("USER", 16)]),
         EventFlag: (enum.IntFlag, [("FIRED", 1), ("LATE", 2), ("SKIPPED", 4)]),
         Op: (enum.IntEnum, [("ON", 1), ("OFF", 2), ("SET_VALUE", 3), ("TRIGGER", 4), ("MARK", 5), ("WAIT", 6),
-                            ("AT", 7), ("TO", 8), ("THEN", 9)]),
+                            ("AT", 7), ("TO", 8), ("THEN", 9), ("PERIODIC", 10)]),
+        ytl.Wave: (enum.IntEnum, [("SQUARE", 0), ("SINE", 1)]),
         ytl.ErrorCode: (enum.IntEnum, [("OK", 0), ("ARG", -1), ("CLOSED", -2), ("ORDER", -3), ("FULL", -4),
                                        ("BOUND", -5), ("NOT_FOUND", -6)]),
     }
@@ -676,3 +677,66 @@ def test_results_are_members():
     with pytest.raises(ytl.ArgumentError):
         q.on(5)
     assert q.error is ytl.ErrorCode.ARG
+
+
+
+# --- v0.9.0: periodic segments and slot values -------------------------------
+
+SLOT144 = 6944444.444444444e-9   # a 144 Hz frame, seconds
+
+
+def test_periodic_square_frame_locked_and_untagged():
+    tl = ytl.Timeline(2)
+    q = tl.seq(TRIAL)
+    q.periodic(0, wave=ytl.Wave.SQUARE, slots=12, slot=SLOT144).wait(1.0)
+    q.to(0, 0.25, ease=Ease.STEP)
+    tl.anchor(TRIAL, 0.0)
+    T = SLOT144
+    for k in range(144 + 10):
+        on = round(k * T * 1e9) / 1e9
+        v = tl.value_at(0, on, T)
+        tl.evaluate(on, T, k)
+        assert tl.value(0) == v
+        want = 0.25 if k >= 144 else (1.0 if k % 12 < 6 else 0.0)
+        assert v == want, k
+    info = ytl.periodic_info(slots=12, slot=SLOT144)
+    assert abs(info["hz"] - 12.0) < 1e-6 and info["duty"] == 0.5
+    assert info["period"] == 0.083333333 and info["high"] == 0.041666667
+
+
+def test_periodic_op_equals_call_and_sine():
+    ops = [(Op.PERIODIC, 0, {"wave": ytl.Wave.SINE, "period": 0.1, "lo": -1.0, "phase": math.pi / 2, "cycles": 3})]
+    a, b = ytl.Timeline(1), ytl.Timeline(1)
+    a.check_ops(TRIAL, ops)
+    a.seq(TRIAL).run(ops)
+    q = b.seq(TRIAL).periodic(0, wave=ytl.Wave.SINE, period=0.1, lo=-1.0, phase=math.pi / 2, cycles=3)
+    assert q.prev_end == 0.3
+    for tl in (a, b):
+        tl.anchor(TRIAL, 0.0)
+    for k in range(40):
+        t = k * 0.01
+        va, vb = a.value_at(0, t), b.value_at(0, t)
+        assert va == vb
+        want = math.cos(2 * math.pi * (min(t, 0.3) / 0.1 + 0.25))
+        assert abs(va - want) < 1e-5, k
+
+
+def test_periodic_refusals():
+    tl = ytl.Timeline(1)
+    for opts in ({}, {"period": 0.1, "slots": 4, "slot": SLOT144}, {"slots": 1, "slot": SLOT144},
+                 {"period": 0.1, "duty": 1.0}, {"period": 0.1, "cycles": -1}, {"period": 0.1, "phase": math.nan}):
+        with pytest.raises(ytl.ArgumentError):
+            tl.seq(TRIAL).periodic(0, **opts)
+        with pytest.raises(ytl.ArgumentError):
+            ytl.periodic_info(**opts)
+    with pytest.raises(TypeError, match="unexpected option 'freq'"):
+        tl.seq(TRIAL).periodic(0, freq=7.5)
+    with pytest.raises(TypeError, match="ysp.timeline.Wave"):
+        tl.seq(TRIAL).periodic(0, period=0.1, wave=1)
+    with pytest.raises(ytl.ArgumentError) as ei:
+        tl.check_ops(TRIAL, [(Op.WAIT, 0.1), (Op.PERIODIC, 0, {"period": 0.1, "duty": 2.0})])
+    assert ei.value.index == 1
+    with pytest.raises(ytl.ArgumentError):
+        tl.value_at(5, 0.0)
+    assert tl.value_at(0, 0.0) == 0.0
+    assert [m.name for m in ytl.Wave] == ["SQUARE", "SINE"] and Op.PERIODIC == 10

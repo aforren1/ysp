@@ -7,7 +7,9 @@
  * written as a caller writes them, with no cast in C++. v0.7.0: a set's
  * record, a prune and the horizon. v0.8.0: a trigger on a channel, by
  * call and by op, and the parameter tables. v0.8.2: a response's sequence
- * from a frame's onset and its end mark found among the fired events. */
+ * from a frame's onset and its end mark found among the fired events.
+ * v0.9.0: a frame-locked tag and its untag, by call and by op, read at
+ * four slots of a frame. */
 #define YSP_TIMELINE_IMPLEMENTATION
 #include "ysp/timeline.h"
 
@@ -30,12 +32,57 @@ typedef struct tl_api {
     const ytl_param* (*desc_params)(int*);
     ytl_seq (*seq_at)(ytl_timeline*, int, int64_t);         /* v0.8.2 */
     int (*find_mark)(const ytl_event*, int, int32_t);
+    int64_t (*periodic)(ytl_seq*, int, const ytl_periodic_desc*);   /* v0.9.0 */
+    bool (*periodic_resolve)(const ytl_periodic_desc*, ytl_periodic_info*);
+    bool (*value_at)(const ytl_timeline*, int, const ytl_frame*, float*);
 } tl_api;
 
 static const tl_api g_api = {
     ytl_open, ytl_close, ytl_error, ytl_peek, ytl_clamped, ytl_check_ops, ytl_wait, ytl_ns, ytl_horizon,
-    ytl_trigger_ch, ytl_op_params, ytl_desc_params, ytl_seq_at, ytl_find_mark
+    ytl_trigger_ch, ytl_op_params, ytl_desc_params, ytl_seq_at, ytl_find_mark, ytl_periodic,
+    ytl_periodic_resolve, ytl_value_at
 };
+
+/* A 12 Hz square on 144 Hz frames, shown at QUAD4X slots: each slot of
+ * frame 6 (a cycle is 12 frames) is at lo, each of frame 0 at hi. */
+static int tag(ytl_timeline* tl) {
+    const double slot = 6944444.444444444;
+    ytl_periodic_desc d;
+    ytl_periodic_info inf;
+    ytl_tween_desc u;
+    ytl_frame f;
+    ytl_seq q;
+    int i, k;
+    memset(&d, 0, sizeof d);
+    d.slot_ns = slot;
+    d.slots = 12;
+    d.wave = YTL_WAVE_SQUARE;
+    d.hi = 1.0f;
+    if (!g_api.periodic_resolve(&d, &inf) || inf.hz < 11.999 || inf.hz > 12.001) return 1;
+    q = ytl_seq_on(tl, 1);
+    if (g_api.periodic(&q, 0, &d) != 0) return 1;
+    ytl_wait(&q, YRT_S(1));
+    memset(&u, 0, sizeof u);
+    u.ease = YTL_EASE_STEP;
+    ytl_to(&q, 0, &u);
+    if (q.err != 0 || ytl_anchor(tl, 1, 0, 0) != 0) return 1;
+    for (i = 0; i <= 6; i++) {
+        f.onset = (int64_t)(i * slot + 0.5);
+        f.period = (int64_t)slot;
+        f.index = i;
+        if (ytl_evaluate(tl, &f, NULL, 0) < 0) return 1;
+        for (k = 0; k < 4; k++) {
+            ytl_frame s;
+            float v;
+            s.onset = f.onset + k * f.period / 4;
+            s.period = f.period / 4;
+            s.index = 0;
+            if (!g_api.value_at(tl, 0, &s, &v)) return 1;
+            if ((i == 0 && v != 1.0f) || (i == 6 && v != 0.0f)) return 1;
+        }
+    }
+    return 0;
+}
 
 /* A response on frame 3: the stimulus off from that frame's onset, the end
  * mark 0.25 s later, found by the frame loop when it fires. */
@@ -68,7 +115,7 @@ static int params(void) {
     int k, n, total = 0;
     const ytl_param* p = g_api.op_params(YTL_OP_NONE, &n);
     if (n != 1 || !p[0].values) return 1;
-    for (k = YTL_OP_ON; k <= YTL_OP_THEN; k++) {
+    for (k = YTL_OP_ON; k <= YTL_OP_PERIODIC; k++) {
         p = g_api.op_params(k, &n);
         if (!p || !p[0].name || !p[0].type || !p[0].unit || !p[0].doc) return 1;
         total += n;
@@ -228,6 +275,7 @@ int main(void) {
     if (q.err != 0) return 1;
     if (open_tl(&tl, ev, keys) || targets(&tl)) return 1;
     if (open_tl(&tl, ev, keys) || response(&tl)) return 1;
+    if (open_tl(&tl, ev, keys) || tag(&tl)) return 1;
 #ifndef __cplusplus
     /* The op table: designated initializers, C99 (C++20 in
      * timeline_ops.cpp). */
@@ -240,6 +288,10 @@ int main(void) {
             YTL_WAIT(YRT_MS(600)),
             YTL_THEN(2, .to = 0.0f, .duration_ns = YRT_MS(100), .ease = YTL_EASE_COSINE),
             YTL_AT(0),
+            YTL_AT(YRT_MS(1200)),
+            YTL_PERIODIC(2, .slot_ns = 6944444.444444444, .slots = 12, .wave = YTL_WAVE_SQUARE, .hi = 1.0f),
+            YTL_WAIT(YRT_S(1)),
+            YTL_TO(2, .to = 0.0f, .ease = YTL_EASE_STEP),
         };
         int bad = 0;
         if (open_tl(&tl, ev, keys)) return 1;

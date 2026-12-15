@@ -7422,6 +7422,7 @@ static void test_trigger_ch(void) {
 typedef struct tp_field { const char* name; size_t off; const char* type; } tp_field;
 #define TP_TW(f) (offsetof(ytl_op, tween) + offsetof(ytl_tween_desc, f))
 #define TP_CV(f) (offsetof(ytl_op, tween) + offsetof(ytl_tween_desc, curve) + offsetof(ytl_curve, f))
+#define TP_PD(f) (offsetof(ytl_op, periodic) + offsetof(ytl_periodic_desc, f))
 /* Every field of ytl_op, written here from the declarations. */
 static const tp_field tp_op[] = {
     { "op", offsetof(ytl_op, op), "enum" },          { "ch", offsetof(ytl_op, ch), "i32" },
@@ -7435,6 +7436,11 @@ static const tp_field tp_op[] = {
     { "tween.ease", TP_TW(ease), "enum" },           { "tween.cycles", TP_TW(cycles), "i32" },
     { "tween.from_set", TP_TW(from_set), "bool" },   { "tween.start_set", TP_TW(start_set), "bool" },
     { "tween.yoyo", TP_TW(yoyo), "bool" },           { "tween.keep_velocity", TP_TW(keep_velocity), "bool" },
+    { "periodic.period_ns", TP_PD(period_ns), "i64" }, { "periodic.slot_ns", TP_PD(slot_ns), "f64" },
+    { "periodic.phase", TP_PD(phase), "f64" },       { "periodic.slots", TP_PD(slots), "i32" },
+    { "periodic.cycles", TP_PD(cycles), "i32" },     { "periodic.wave", TP_PD(wave), "enum" },
+    { "periodic.lo", TP_PD(lo), "f32" },             { "periodic.hi", TP_PD(hi), "f32" },
+    { "periodic.duty", TP_PD(duty), "f32" },
 };
 static const tp_field tp_desc[] = {
     { "event_capacity", offsetof(ytl_desc, event_capacity), "i32" },
@@ -7448,8 +7454,10 @@ static const tp_field tp_desc[] = {
                  "tween.curve.x2 tween.curve.y2 tween.ease tween.cycles tween.from_set tween.yoyo tween.keep_velocity"
 /* What each kind reads, from the manual, in ytl_op order. A tween's
  * start_ns and start_set are read only to be refused, so they are no row. */
-static const char* const tp_reads[10] = {
-    "op", "ch", "ch", "ch value", "ch code", "code user", "t_ns", "t_ns", TP_TWEEN, TP_TWEEN };
+static const char* const tp_reads[11] = {
+    "op", "ch", "ch", "ch value", "ch code", "code user", "t_ns", "t_ns", TP_TWEEN, TP_TWEEN,
+    "ch periodic.period_ns periodic.slot_ns periodic.phase periodic.slots periodic.cycles periodic.wave periodic.lo "
+    "periodic.hi periodic.duty" };
 
 static const tp_field* tp_find(const tp_field* f, int n, const char* name) {
     int i;
@@ -7516,8 +7524,37 @@ static ytl_op tp_base(int kind, const char* name) {
         if (strncmp(name, "tween.curve.", 12) == 0) o.tween.ease = YTL_EASE_BEZIER;
         if (strcmp(name, "tween.from") == 0) o.tween.from_set = true;
         break;
+    case YTL_OP_PERIODIC:
+        /* time-locked, but frame-locked for the rows of that source; open,
+         * so the longest period fits from 0; finite for "ch", the base of
+         * the zero and def runs */
+        o.ch = 2;
+        o.periodic.hi = 1.0f;
+        o.periodic.period_ns = YRT_MS(20);
+        if (strcmp(name, "periodic.slots") == 0 || strcmp(name, "periodic.slot_ns") == 0) {
+            o.periodic.period_ns = 0;
+            o.periodic.slots = 4;
+            o.periodic.slot_ns = 5e6;
+        }
+        if (strcmp(name, "ch") == 0) o.periodic.cycles = 2;
+        break;
     }
     return o;
+}
+
+/* A periodic op's period_ns, slots and slot_ns are 0 when the other
+ * source gives the period (PARAMETERS): after `name` is written as 0,
+ * the other source is set, as a definition would. */
+static void tp_pd_fix(ytl_op* o, const char* name) {
+    if (o->op != YTL_OP_PERIODIC) return;
+    if (strcmp(name, "periodic.period_ns") == 0 && o->periodic.period_ns == 0) {
+        o->periodic.slots = 4;
+        o->periodic.slot_ns = 5e6;
+    } else if ((strcmp(name, "periodic.slots") == 0 && o->periodic.slots == 0) ||
+               (strcmp(name, "periodic.slot_ns") == 0 && o->periodic.slot_ns == 0.0)) {
+        o->periodic.slots = 0;
+        o->periodic.period_ns = YRT_MS(20);
+    }
 }
 
 /* One op on a new sequence at 10 ms, then 40 frames: the storage, the
@@ -7553,9 +7590,12 @@ static int tp_check1(const ytl_op* o) {
 
 static void test_params(void) {
     static tp_run ra, rb;
-    static const char* const op_names[] = { "none", "on", "off", "set_value", "trigger", "mark", "wait", "at", "to", "then" };
+    static const char* const op_names[] = { "none", "on", "off", "set_value", "trigger", "mark", "wait", "at", "to", "then",
+                                            "periodic" };
     static const int op_nums[] = { YTL_OP_NONE, YTL_OP_ON, YTL_OP_OFF, YTL_OP_SET_VALUE, YTL_OP_TRIGGER,
-                                   YTL_OP_MARK, YTL_OP_WAIT, YTL_OP_AT, YTL_OP_TO, YTL_OP_THEN };
+                                   YTL_OP_MARK, YTL_OP_WAIT, YTL_OP_AT, YTL_OP_TO, YTL_OP_THEN, YTL_OP_PERIODIC };
+    static const char* const wave_names[] = { "square", "sine" };
+    static const int wave_nums[] = { YTL_WAVE_SQUARE, YTL_WAVE_SINE };
     static const char* const ease_names[] = { "linear", "step", "cosine", "quad_in", "quad_out", "log", "bezier",
                                               "quad_in_out", "cubic_in", "cubic_out", "cubic_in_out" };
     static const int ease_nums[] = { YTL_EASE_LINEAR, YTL_EASE_STEP, YTL_EASE_COSINE, YTL_EASE_QUAD_IN,
@@ -7565,11 +7605,11 @@ static void test_params(void) {
     const ytl_param* t;
     int kind, i, j, n;
     n = 7;
-    CHECK(ytl_op_params(YTL_OP_THEN + 1, &n) == NULL && n == 0);
+    CHECK(ytl_op_params(YTL_OP_PERIODIC + 1, &n) == NULL && n == 0);
     n = 7;
     CHECK(ytl_op_params(-1, &n) == NULL && n == 0);
     CHECK(ytl_op_params(YTL_OP_ON, NULL) != NULL);
-    for (kind = YTL_OP_NONE; kind <= YTL_OP_THEN; kind++) {
+    for (kind = YTL_OP_NONE; kind <= YTL_OP_PERIODIC; kind++) {
         const char* s;
         size_t prev_off = 0;
         t = ytl_op_params(kind, &n);
@@ -7595,12 +7635,14 @@ static void test_params(void) {
             prev_off = f->off;
             CHECK(t[i].min <= t[i].def && t[i].def <= t[i].max);
             CHECK(t[i].unit && t[i].doc && t[i].doc[0]);
-            CHECK(strcmp(t[i].unit, ns ? "ns" : "") == 0);
+            CHECK(strcmp(t[i].unit, ns ? "ns" : strcmp(t[i].name, "periodic.phase") == 0 ? "rad" : "") == 0);
             CHECK((t[i].values != NULL) == (strcmp(t[i].type, "enum") == 0));
             if (strcmp(t[i].type, "bool") == 0) CHECK(t[i].min == 0 && t[i].max == 1);
             for (j = 0; j < i; j++) CHECK(strcmp(t[i].name, t[j].name) != 0);
             if (strcmp(t[i].name, "op") == 0)
-                CHECK_I(tp_values(t[i].values, t[i].min, t[i].max, op_names, op_nums, 10), 10);
+                CHECK_I(tp_values(t[i].values, t[i].min, t[i].max, op_names, op_nums, 11), 11);
+            if (strcmp(t[i].name, "periodic.wave") == 0)
+                CHECK_I(tp_values(t[i].values, t[i].min, t[i].max, wave_names, wave_nums, 2), 2);
             if (strcmp(t[i].name, "tween.ease") == 0)
                 CHECK_I(tp_values(t[i].values, t[i].min, t[i].max, ease_names, ease_nums, 11), 11);
         }
@@ -7612,8 +7654,10 @@ static void test_params(void) {
             ytl_op a = tp_base(kind, "ch"), b;   /* "ch": a tween with a duration */
             if (!f) continue;
             tp_write(&a, f, 0.0);
+            tp_pd_fix(&a, t[i].name);
             b = a;
             tp_write(&b, f, t[i].def);
+            tp_pd_fix(&b, t[i].name);
             tp_apply(&a, &ra);
             tp_apply(&b, &rb);
             if (ra.rc != 0 || memcmp(&ra, &rb, sizeof ra) != 0)
@@ -7649,7 +7693,7 @@ static void test_params(void) {
             ytl_op o;
             int rc;
             if (!f || strcmp(t[i].type, "bool") == 0) continue;
-            o = tp_base(kind, t[i].name); tp_write(&o, f, t[i].min);
+            o = tp_base(kind, t[i].name); tp_write(&o, f, t[i].min); tp_pd_fix(&o, t[i].name);
             rc = tp_check1(&o);
             if (rc == YTL_ERR_ARG) fail_s(__LINE__, "min refused", tp_reads[kind], t[i].name);
             o = tp_base(kind, t[i].name); tp_write(&o, f, t[i].max);
@@ -7672,6 +7716,13 @@ static void test_params(void) {
                     o = tp_base(kind, t[i].name); tp_write(&o, f, t[i].max + 1);
                     if (tp_check1(&o) >= 0) fail_s(__LINE__, "above max passed", tp_reads[kind], t[i].name);
                 }
+            } else if (strcmp(t[i].type, "f64") == 0) {
+                o = tp_base(kind, t[i].name);
+                tp_write(&o, f, t[i].max < 1e300 ? t[i].max + 0.5 : make_inf());
+                if (tp_check1(&o) >= 0) fail_s(__LINE__, "above max passed", tp_reads[kind], t[i].name);
+                o = tp_base(kind, t[i].name);
+                tp_write(&o, f, t[i].min > -1e300 ? t[i].min - 0.5 : -make_inf());
+                if (tp_check1(&o) >= 0) fail_s(__LINE__, "below min passed", tp_reads[kind], t[i].name);
             } else if (strcmp(t[i].type, "f32") == 0) {
                 o = tp_base(kind, t[i].name);
                 tp_write(&o, f, t[i].max < 1e30 ? t[i].max + 0.25 : make_inf());
@@ -7724,6 +7775,7 @@ static void test_params(void) {
 }
 
 #include "timeline_test_targets.h"
+#include "timeline_test_periodic.h"
 
 /* ------------------------------------------------------------------- main */
 
@@ -7812,6 +7864,7 @@ int main(void) {
     test_trigger_ch();
     test_params();
     test_targets();
+    test_periodic();
     test_model();
     if (m_stat_promo < 100 || m_stat_kv < 20 || m_stat_xbase < 20 || m_stat_twnow < 50 || m_stat_twrej < 20)
         fail(__LINE__, "model: too few tween takeovers, keep_velocity, cross-base, now or rejected tweens (vacuous)");

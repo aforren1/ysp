@@ -161,7 +161,7 @@ int main(void) {
         found++;
     }
     g_table = "ytl_op_params";
-    if (found != YTL_OP_THEN + 1) ptc_fail(__LINE__, "an op kind without rows");
+    if (found != YTL_OP_PERIODIC + 1) ptc_fail(__LINE__, "an op kind without rows");
     { const ytl_param* p = ytl_desc_params(&n); CHECK_TABLE("ytl_desc_params", p, n); }
     /* the devices: every family that has rows */
     for (k = 0, found = 0; k < 64; k++) {

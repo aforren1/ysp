@@ -1440,6 +1440,8 @@ a header event kind are names only
 (2026-12-14): a user kind is a name too, `'user'` (16) or `'user+1'` to
 `'user+239'` (17 to 255); a number is refused
 ([Caller-reserved ranges](../../docs/bindings.md#caller-reserved-ranges)).
+Version 3.1.0 (2026-12-15, header 0.9.0): periodic segments (`'periodic'`
+and the op), `'value_at'` and `'periodic_info'`.
 
 ```matlab
 h = ysp_timeline('open', struct('channels', 3));        % FIX, GRATING, CONTRAST
@@ -1476,14 +1478,17 @@ of its own; `close` of the timeline also closes its sequences.
 | `'wait', q, dt`, `'at', q, t`, `'cursor', q` | none, struct | `cursor`: `t`, `prev_start`, `prev_end`, `t_ns`, `base`, `err` (a name: `'ok'`, `'arg'`, `'closed'`, `'order'`, `'full'`, `'bound'`, `'not_found'`), `err_call` |
 | `'to'`, `'then', q, ch, value, name, value, ...` | end time | a channel tween; `then` also moves the cursor to its end |
 | `'keyframes', q, ch, values, offsets [, ease]`, `'on_n', q, chs [, stagger]` | none | |
-| `'run', q, ops`, `'check_ops', h, base, ops` | none | an op table, all or none: `{{'on', 1}, {'wait', 0.5}, {'to', 3, 0.5, 'duration', 0.1}}`; ops `on`, `off`, `set_value`, `trigger`, `mark`, `wait`, `at`, `to`, `then`; `cycles` is a count (no `Inf` in a table); an error names the op (1-based) |
+| `'periodic', q, ch, name, value, ...` | end time (the cursor when open) | a square or sine from the cursor (PERIODIC in the header): `wave` (`'square'`, `'sine'`), `lo` (0), `hi` (1), `period` (s), or `slots` and `slot` (s, the measured slot length) for a frame-locked tag, `phase` (rad), `duty` (0.5), `cycles` (0: open until the channel's next tween or segment). The cursor does not move |
+| `'periodic_info', name, value, ...` | struct | what `'periodic'` gives for the options: `period`, `high`, `phase` (s), `hz` (in base time), `duty` |
+| `'value_at', h, ch, onset [, period]` | value | a channel's value at a slot of the last evaluated frame (SLOTS in the header), for sub-frame slots; changes nothing. Pass slot onsets on the vblank grid, `vbl0 + (vblank - vblank0) * ifi + k * slot`, so a frame-locked tag does not drift with the estimate's error |
+| `'run', q, ops`, `'check_ops', h, base, ops` | none | an op table, all or none: `{{'on', 1}, {'wait', 0.5}, {'to', 3, 0.5, 'duration', 0.1}}`; ops `on`, `off`, `set_value`, `trigger`, `mark`, `wait`, `at`, `to`, `then`, `periodic` (`{'periodic', ch, name, value, ...}`); `cycles` is a count (no `Inf` in a table); an error names the op (1-based) |
 | `'cancel', q`, `'release', q` | count, none | undo what the sequence added; drop the sequence handle |
 | `'field', h [, value [, 'int']]`, `'fields', h, count [, value [, 'int']]` | index, indices | a value target tweens write, 1 to 4 components; `fields` makes adjacent ones for a stagger |
 | `'field_value', h, f [, value]`, `'field_free', h, f` | value | |
 | `'tween_to', q, f, to, dur [, ease]`, `'tween_from'`, `'tween_from_to', q, f, from, to, dur [, ease]`, `'tween_set', q, f, v` | tween id | GSAP's `to()`, `from()`, `fromTo()`, `set()` (one form each: `animate` takes its options as name-value pairs) |
 | `'animate', q, f, name, value, ...` | tween id | `to`, `from`, `to_current`, `duration`, `delay`, `stagger`, `ease`, `cycles`, `yoyo`, `keep_velocity`, `immediate`, `overwrite` (logical), `on_start`, `on_complete` (logical: the event goes in the report), `user` |
 | `'kill', h, f`, `'kill_tween', h, id`, `'tween_count', h` | count | |
-| `'error', h`, `'version'`, `'constants'` | string, struct | `version`: the binding's (3.0.0), and the header's as a second output. `constants`: the numbers of the numeric arrays' sets, `c.Ease`, `c.Kind`, `c.EventFlag` (`ev(1).kind == c.Kind.TRIGGER`) |
+| `'error', h`, `'version'`, `'constants'` | string, struct | `version`: the binding's (3.1.0), and the header's as a second output. `constants`: the numbers of the numeric arrays' sets, `c.Ease`, `c.Kind`, `c.EventFlag` (`ev(1).kind == c.Kind.TRIGGER`) |
 | `'pins', h` | count | objects of other MEX files that hold the timeline (SHARING) |
 | `'close', h` | none | `ysp_timeline:busy` while another MEX file holds it |
 

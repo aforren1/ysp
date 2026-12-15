@@ -30,8 +30,26 @@ class _OpOptions(TypedDict, total=False):
     yoyo: bool
     keep_velocity: bool
 
+class _PeriodicOptions(TypedDict, total=False):
+    wave: Wave
+    lo: float
+    hi: float
+    period: float
+    slots: int
+    slot: float
+    phase: float
+    duty: float
+    cycles: int
+
+class _PeriodicInfo(TypedDict):
+    period: float
+    high: float
+    phase: float
+    hz: float
+    duty: float
+
 _Op = (tuple[Op, _Channel] | tuple[Op, float] | tuple[Op, int, int] | tuple[Op, _Channel, float]
-       | tuple[Op, _Channel, float, _OpOptions])
+       | tuple[Op, _Channel, float, _OpOptions] | tuple[Op, _Channel, _PeriodicOptions])
 
 class _EventIn(TypedDict, total=False):
     time: float
@@ -118,6 +136,9 @@ class Seq:
                 on_complete: _Callback = None, user: int = 0, stagger: float = 0.0) -> Seq: ...
     def keyframes(self, channel: _Channel, values: Sequence[float], offsets: Sequence[float],
                   ease: _EaseArg = ...) -> Seq: ...
+    def periodic(self, channel: _Channel, /, *, wave: Wave = ..., lo: float = 0.0, hi: float = 1.0,
+                 period: float = ..., slots: int = ..., slot: float = ..., phase: float = 0.0, duty: float = 0.5,
+                 cycles: int = 0) -> Seq: ...
     def on_n(self, channels: Sequence[_Channel], stagger: float = 0.0, /) -> Seq: ...
     def run(self, ops: Sequence[_Op], /) -> Seq: ...
     def cancel(self) -> int: ...
@@ -184,6 +205,7 @@ class Timeline:
     def tween_count(self) -> tuple[int, int]: ...
     def evaluate(self, onset: float, period: float = 0.0, index: int | None = None, /) -> tuple[Event, ...]: ...
     def value(self, channel: _Channel, /) -> float: ...
+    def value_at(self, channel: _Channel, onset: float, period: float = 0.0) -> float: ...
     def channel(self, name: _Channel, /) -> int: ...
     def bind(self, obj: object, attr: str, source: _Channel | Field, component: int = -1) -> None: ...
     def unbind(self, obj: object = None, /) -> int: ...
@@ -207,3 +229,5 @@ class Timeline:
 __version__: str
 
 def version() -> str: ...
+def periodic_info(*, wave: Wave = ..., lo: float = 0.0, hi: float = 1.0, period: float = ..., slots: int = ...,
+                  slot: float = ..., phase: float = 0.0, duty: float = 0.5, cycles: int = 0) -> _PeriodicInfo: ...

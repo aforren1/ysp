@@ -58,7 +58,7 @@
 
 /* The binding's own version (README.md, "Versions"); the second output of
  * 'version' is the header's. */
-#define TLM_VERSION "3.0.0"   /* 3.0.0: a user kind is 'user+n', not a number (2026-12-14); 2.0.0: enums as names only, 'constants' (2026-12-14); 1.1.0: the shared table, 'pins', busy */
+#define TLM_VERSION "3.1.0"   /* 3.1.0: 'periodic', the periodic op, 'value_at', 'periodic_info' (header 0.9.0, 2026-12-15); 3.0.0: a user kind is 'user+n', not a number (2026-12-14); 2.0.0: enums as names only, 'constants' (2026-12-14); 1.1.0: the shared table, 'pins', busy */
 #define TLM_S_MAX 4611686018.0
 
 enum { TLM_TIMELINE = 1, TLM_SEQ = 2 };
@@ -293,6 +293,30 @@ static void tlm_tw_parse(int nrhs, const mxArray* prhs[], int first, int allow, 
     }
 }
 
+/* Name/value options of a periodic segment (ytl_periodic_desc): wave,
+ * lo, hi, period (s) or slots and slot (s, kept as a double: the slot
+ * fold must not round), phase (rad), duty, cycles (0: open). */
+static void tlm_pd_parse(int nrhs, const mxArray* prhs[], int first, ytl_periodic_desc* d) {
+    int i;
+    memset(d, 0, sizeof *d);
+    d->hi = 1.0f;
+    if ((nrhs - first) % 2) pm_err("usage", "periodic options are name, value pairs");
+    for (i = first; i < nrhs; i += 2) {
+        char* k = pm_string(prhs[i], "option name");
+        const mxArray* v = prhs[i + 1];
+        if (pm_lower_eq(k, "wave")) d->wave = pm_enum_arg(v, &ytb_e_wave, "wave");
+        else if (pm_lower_eq(k, "lo")) d->lo = (float)pm_scalar(v, "lo");
+        else if (pm_lower_eq(k, "hi")) d->hi = (float)pm_scalar(v, "hi");
+        else if (pm_lower_eq(k, "duty")) d->duty = (float)pm_scalar(v, "duty");
+        else if (pm_lower_eq(k, "phase")) d->phase = pm_scalar(v, "phase");
+        else if (pm_lower_eq(k, "period")) d->period_ns = tlm_time(v, "period");
+        else if (pm_lower_eq(k, "slot")) d->slot_ns = pm_scalar(v, "slot") * 1e9;
+        else if (pm_lower_eq(k, "slots")) d->slots = pm_int(v, "slots");
+        else if (pm_lower_eq(k, "cycles")) d->cycles = pm_int(v, "cycles");
+        else pm_err("arg", "unknown option '%s'", k);
+    }
+}
+
 /* ---- events out ------------------------------------------------------------- */
 
 /* A record: every field a number (kind and flags too: 'constants' names
@@ -458,7 +482,8 @@ static void tlm_track_done(tlm_tl* t, int ch, int base, void* buf, int rc) {
 
 /* A cell array of cells: {'on', ch}, {'off', ch}, {'set_value', ch, v},
  * {'trigger', code [, ch]}, {'mark', code [, user]}, {'wait', dt},
- * {'at', t}, {'to' | 'then', ch, value, name, value, ...}. */
+ * {'at', t}, {'to' | 'then', ch, value, name, value, ...},
+ * {'periodic', ch, name, value, ...}. */
 static ytl_op* tlm_ops_in(const mxArray* ops, int* n_out) {
     size_t n, i;
     ytl_op* a;
@@ -509,6 +534,11 @@ static ytl_op* tlm_ops_in(const mxArray* ops, int* n_out) {
             op->tween.to = (float)pm_scalar(it[2], "value");
             break;
         }
+        case YTL_OP_PERIODIC:
+            if (m < 2) goto bad;
+            op->ch = tlm_ch(it[1], "channel");
+            tlm_pd_parse(m, it, 2, &op->periodic);
+            break;
         default: goto bad;
         }
         continue;
@@ -575,6 +605,20 @@ YSP_SHARE_MEX_ENTRY void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const 
         /* the sets of the numeric arrays: c.Kind.ONSET, c.EventFlag.FIRED, c.Ease.STEP */
         static const ysp_enum* const sets[] = { &ytb_e_ease, &ytb_e_interp, &ytb_e_kind, &ytb_e_flag, &ytb_e_op, &ytb_e_err };
         plhs[0] = pm_enum_constants(sets, 6);
+        return;
+    }
+    if (strcmp(cmd, "periodic_info") == 0) {
+        static const char* fn[] = { "period", "high", "phase", "hz", "duty" };
+        ytl_periodic_desc d;
+        ytl_periodic_info inf;
+        tlm_pd_parse(nrhs, prhs, 1, &d);
+        if (!ytl_periodic_resolve(&d, &inf)) pm_err("arg", "periodic_info: the options are refused");
+        plhs[0] = mxCreateStructMatrix(1, 1, 5, fn);
+        mxSetField(plhs[0], 0, "period", mxCreateDoubleScalar(tlm_s(inf.period_ns)));
+        mxSetField(plhs[0], 0, "high", mxCreateDoubleScalar(tlm_s(inf.high_ns)));
+        mxSetField(plhs[0], 0, "phase", mxCreateDoubleScalar(tlm_s(inf.phase_ns)));
+        mxSetField(plhs[0], 0, "hz", mxCreateDoubleScalar(inf.hz));
+        mxSetField(plhs[0], 0, "duty", mxCreateDoubleScalar(inf.duty));
         return;
     }
     if (strcmp(cmd, "open") == 0) {
@@ -665,6 +709,15 @@ YSP_SHARE_MEX_ENTRY void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const 
             w.d.to = (float)pm_scalar(prhs[3], "value");
             if (cmd[1] == 'o') end = ytl_to(&s->q, tlm_ch(prhs[2], "channel"), &w.d);
             else { ytl_then(&s->q, tlm_ch(prhs[2], "channel"), &w.d); end = s->q.t; }
+            tlm_seq_check(s, cmd);
+            if (nlhs > 0) plhs[0] = mxCreateDoubleScalar(tlm_s(end));
+            return;
+        } else if (strcmp(cmd, "periodic") == 0) {
+            ytl_periodic_desc d;
+            int64_t end;
+            pm_nargs(nrhs, 3, "end = ysp_timeline('periodic', q, ch, name, value, ...)");
+            tlm_pd_parse(nrhs, prhs, 3, &d);
+            end = ytl_periodic(&s->q, tlm_ch(prhs[2], "channel"), &d);
             tlm_seq_check(s, cmd);
             if (nlhs > 0) plhs[0] = mxCreateDoubleScalar(tlm_s(end));
             return;
@@ -833,6 +886,15 @@ YSP_SHARE_MEX_ENTRY void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const 
         plhs[0] = tlm_values_out(t);
         if (nlhs > 1) plhs[1] = tlm_events_out(t, t->fired, n < t->ecap ? n : t->ecap);
         if (nlhs > 2) plhs[2] = tlm_fields_out(t);
+    } else if (strcmp(cmd, "value_at") == 0) {
+        ytl_frame f;
+        float v;
+        pm_nargs(nrhs, 4, "v = ysp_timeline('value_at', h, ch, onset [, period])");
+        f.onset = tlm_time(prhs[3], "onset");
+        f.period = nrhs > 4 ? tlm_time(prhs[4], "period") : 0;
+        f.index = 0;
+        if (!ytl_value_at(&t->tl, tlm_ch(prhs[2], "channel"), &f, &v)) pm_err("arg", "value_at: no such channel, or the onset is out of range");
+        plhs[0] = mxCreateDoubleScalar(v);
     } else if (strcmp(cmd, "pins") == 0) {
         plhs[0] = mxCreateDoubleScalar(t->pins);
     } else if (strcmp(cmd, "values") == 0) {
