@@ -54,7 +54,9 @@
  * slot has no abort), so close() waits for it up to its timeout. Every open
  * Tracker is closed at the interpreter's exit (atexit), so a recording
  * stops and the tracker's file closes even when a script ends without
- * close().
+ * close(). A wait that the exit's close ends does not return: its thread
+ * is a daemon thread, and Python on it during finalization can abort the
+ * exit (ey_park_at_exit).
  */
 #ifndef Py_LIMITED_API
 #define Py_LIMITED_API 0x030B0000   /* the CPython 3.11+ stable ABI */
@@ -78,8 +80,9 @@
 /* The header's version and a fourth number for the binding's change on it
  * (docs/bindings.md, "Versions"). .1 (2026-12-14): the webcam (cam=,
  * cam_feed, cam_stats, cam_lost, Backend.WEBCAM, PixelFormat). .2
- * (2026-12-15): the CPython 3.11 floor, cam_feed reads frames in place. */
-#define EY_VERSION YEYE_VERSION_STRING ".2"
+ * (2026-12-15): the CPython 3.11 floor, cam_feed reads frames in place. .3
+ * (2026-12-15): a wait that the exit's close ends does not return. */
+#define EY_VERSION YEYE_VERSION_STRING ".3"
 
 static PyObject* EyError;
 static PyObject* EyClosed;
@@ -343,6 +346,7 @@ typedef struct TrackerObject {
 #define TR(self) ((TrackerObject*)(self))
 
 static TrackerObject* g_open = NULL;   /* borrowed: a Tracker leaves at its close */
+static int g_exiting = 0;              /* the GIL's: the atexit close has begun */
 
 static void tr_link(TrackerObject* t) { t->next = g_open; g_open = t; }
 static void tr_unlink(TrackerObject* t) {
@@ -357,6 +361,20 @@ static void ey_nap_nogil(int64_t ns) {
     Py_BEGIN_ALLOW_THREADS
     (void)yrt_sleep_until(yrt_now_ns() + ns, 0);
     Py_END_ALLOW_THREADS
+}
+
+/* For a wait that the exit's close ended, after it left the count. Its
+ * thread is a daemon thread: threading joins the others before atexit
+ * runs. Back in Python it would raise Closed while the interpreter
+ * finalizes; threading prints the traceback, and a write to stderr that
+ * holds the stream's lock when finalization starts stops the thread there,
+ * so the flush of stderr at the end aborts the process ("Fatal Python
+ * error: _enter_buffered_busy", CI on macOS, 2026-12-15). So the thread
+ * stays here without the GIL until the process ends, as CPython itself
+ * stops a daemon thread that asks for the GIL after finalization starts. */
+static void ey_park_at_exit(void) {
+    (void)PyEval_SaveThread();
+    for (;;) (void)yrt_sleep_until(yrt_now_ns() + YRT_MS(1000), 0);
 }
 
 /* A close on another thread ends first; then the handle is open or closed. */
@@ -771,7 +789,11 @@ static PyObject* Tracker_wait_running(PyObject* self, PyObject* args, PyObject* 
         Py_END_ALLOW_THREADS
         if (rc != YEYE_ERR_TIMEOUT || yrt_now_ns() >= end) break;
         /* a close on another thread (or the exit's) ends the wait */
-        if (t->closing) { tr_leave(t); return ey_fail(EyClosed, YEYE_ERR_STATE, "ysp_eye: closed during the wait"); }
+        if (t->closing) {
+            tr_leave(t);
+            if (g_exiting) ey_park_at_exit();
+            return ey_fail(EyClosed, YEYE_ERR_STATE, "ysp_eye: closed during the wait");
+        }
         sig = tr_signals(t);
         if (sig < 0) return NULL;
         if (sig > 0) return ey_fail(EyClosed, YEYE_ERR_STATE, "ysp_eye: closed during the wait");
@@ -945,6 +967,9 @@ static PyObject* Tracker_wait(PyObject* self, PyObject* args, PyObject* kwds) {
         if (sig > 0) return ey_take(t, max);   /* the queue outlives the close */
     }
     t->users--;
+    /* events returned to a daemon thread at the exit would run Python there
+     * while the interpreter finalizes, as a Closed would in wait_running */
+    if (t->closing && g_exiting) ey_park_at_exit();
     return ey_take(t, max);
 }
 
@@ -1618,6 +1643,15 @@ static PyObject* mod_close_all(PyObject* m, PyObject* Py_UNUSED(a)) {
     Py_RETURN_NONE;
 }
 
+/* The atexit hook: _close_all, and a wait it ends does not return
+ * (ey_park_at_exit). Not a module member, so the tests' _close_all between
+ * tests leaves the waits of later tests their Closed. */
+static PyObject* mod_at_exit(PyObject* m, PyObject* a) {
+    g_exiting = 1;
+    return mod_close_all(m, a);
+}
+static PyMethodDef mod_at_exit_def = { "_at_exit", mod_at_exit, METH_NOARGS, NULL };
+
 /* ---- the fake ---- */
 
 static int ey_fake_apply(PyObject* kwds) {
@@ -1693,7 +1727,7 @@ static PyMethodDef module_methods[] = {
       "now($module, /)\n--\n\n"
       "Seconds on the ysp_rt clock (QueryPerformanceCounter, CLOCK_MONOTONIC), the clock of every sample's and "
       "event's t." },
-    { "_close_all", mod_close_all, METH_NOARGS, "_close_all($module, /)\n--\n\nCloses every open Tracker (atexit)." },
+    { "_close_all", mod_close_all, METH_NOARGS, "_close_all($module, /)\n--\n\nCloses every open Tracker, as the exit does." },
     { "fake_reset", EY_FN(mod_fake_reset), EY_KW,
       "fake_reset($module, /, **settings)\n--\n\n"
       "The fake libeyelink_core's defaults (1 kHz, both eyes, 5 targets), then the settings. Only while no "
@@ -1762,7 +1796,7 @@ PyMODINIT_FUNC PyInit_eye(void) {
      * open on the Host PC */
     atexit_mod = PyImport_ImportModule("atexit");
     if (!atexit_mod) goto fail;
-    fn = PyObject_GetAttrString(m, "_close_all");
+    fn = PyCFunction_New(&mod_at_exit_def, m);
     r = fn ? PyObject_CallMethod(atexit_mod, "register", "O", fn) : NULL;
     Py_XDECREF(fn);
     Py_DECREF(atexit_mod);
