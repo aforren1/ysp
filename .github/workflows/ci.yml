@@ -248,6 +248,16 @@ jobs:
           expect 1 "$bin/rigfile_profile" --dir "$rig" --rig eye --option nope tcp true
           expect 2 "$bin/rigfile_profile" --dir "$rig" --rig eye --option io "pixel mode" rgb
           expect 0 "$bin/rigfile_profile" --dir "$rig" --rig eye
+          # The mouse emulation and a webcam (ysp/rigfile.h v0.8.0): a mouse
+          # key with a name and a webcam option on the mouse are refused.
+          expect 0 "$bin/rigfile_profile" --dir "$rig" --rig eye --bind desk mouse mouse:
+          expect 0 "$bin/rigfile_profile" --dir "$rig" --rig eye --bind cam webcam "webcam:USB Camera: HD/2"
+          expect 2 "$bin/rigfile_profile" --dir "$rig" --rig eye --bind desk2 mouse mouse:0
+          expect 0 "$bin/rigfile_profile" --dir "$rig" --rig eye --option cam camera_size '[1280, 720]'
+          expect 0 "$bin/rigfile_profile" --dir "$rig" --rig eye --option cam cpus '[3, 2]'
+          expect 1 "$bin/rigfile_profile" --dir "$rig" --rig eye --option cam workers 3
+          expect 1 "$bin/rigfile_profile" --dir "$rig" --rig eye --option desk threads 2
+          expect 0 "$bin/rigfile_profile" --dir "$rig" --rig eye
           # Signal adapters (ysp/rigfile.h v0.6.0), in a profile of their own:
           # two click-bound mice; "any" beside them refused at the save (1);
           # unknown units refused at the arguments (2).

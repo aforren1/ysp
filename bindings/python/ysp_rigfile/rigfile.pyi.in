@@ -55,6 +55,11 @@ class _Eye(TypedDict):
     clock: ysp.eye.Clock
     max_width: float | None
     tcp: bool
+    camera: str
+    camera_size: tuple[int, int] | None
+    threads: int | None
+    workers: int | None
+    cpus: list[int]
 
 class _Din(TypedDict):
     box: int

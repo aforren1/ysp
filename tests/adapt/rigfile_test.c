@@ -1172,7 +1172,7 @@ static void check_lsl(void) {
     LSL_REFUSE("\"buttons\": {", "\"baud\": 9600, \"buttons\": {", "roles.ref.options: an lsl role has no serial options");
     LSL_REFUSE("\"buttons\": {", "\"latched\": false, \"buttons\": {", "roles.ref.options: an lsl role has no serial options");
     LSL_REFUSE("\"family\": \"lsl\",\n      \"key\": \"lsl:Lat", "\"family\": \"lsll\",\n      \"key\": \"lsl:Lat",
-               "\"lsll\" is not a ysp/box.h family, lsl, eyelink, pupil_neon, pupil_core or dpx");
+               "\"lsll\" is not a ysp/box.h family, lsl, eyelink, pupil_neon, pupil_core, mouse, webcam or dpx");
 #undef LSL_REFUSE
     /* bind: family and key must agree; a new lsl binding drops serial options */
     yrig_init(&g_q, "r");
@@ -1969,14 +1969,14 @@ static void check_eye_dpx(void) {
     int k;
     /* the family table: every number and name both ways */
     for (k = 1; k <= YBOX_FAMILY_LAST; k++) CHECK_I(yrig_family_id(yrig_family_name(k)), k);
-    for (k = YRIG_FAMILY_LSL; k <= YRIG_FAMILY_DPX; k++) CHECK_I(yrig_family_id(yrig_family_name(k)), k);
+    for (k = YRIG_FAMILY_LSL; k <= YRIG_FAMILY_WEBCAM; k++) CHECK_I(yrig_family_id(yrig_family_name(k)), k);
     CHECK_S(yrig_family_name(YRIG_FAMILY_EYELINK), "eyelink");
     CHECK_S(yrig_family_name(YRIG_FAMILY_PUPIL_NEON), "pupil_neon");
     CHECK_S(yrig_family_name(YRIG_FAMILY_PUPIL_CORE), "pupil_core");
     CHECK_S(yrig_family_name(YRIG_FAMILY_DPX), "dpx");
     CHECK_S(yrig_family_name(0), "");
     CHECK_S(yrig_family_name(YBOX_FAMILY_LAST + 1), "");
-    CHECK_S(yrig_family_name(YRIG_FAMILY_DPX + 1), "");
+    CHECK_S(yrig_family_name(YRIG_FAMILY_WEBCAM + 1), "");
     CHECK_I(yrig_family_id("eyelinks"), 0);
     CHECK_I(yrig_family_id(""), 0);
     CHECK_I(yrig_family_id(NULL), 0);
@@ -2059,7 +2059,7 @@ static void check_eye_dpx(void) {
 
     /* refusals, each naming its field */
     ED_REFUSE("\"family\": \"eyelink\"", "\"family\": \"eyelinkx\"",
-              "roles.eye.family: \"eyelinkx\" is not a ysp/box.h family, lsl, eyelink, pupil_neon, pupil_core or dpx");
+              "roles.eye.family: \"eyelinkx\" is not a ysp/box.h family, lsl, eyelink, pupil_neon, pupil_core, mouse, webcam or dpx");
     ED_REFUSE("\"key\": \"eyelink:100.1.1.1\"", "\"key\": \"serial:0403:6001::\"", "roles.eye.key: an eyelink key is eyelink:<IPv4 address>");
     ED_REFUSE("\"key\": \"eyelink:100.1.1.1\"", "\"key\": \"eyelink:\"", "roles.eye.key: an eyelink key is eyelink:<IPv4 address>");
     ED_REFUSE("\"key\": \"eyelink:100.1.1.1\"", "\"key\": \"eyelink:100.1.1.1 \"", "roles.eye.key: an eyelink key is");
@@ -2224,7 +2224,7 @@ static void check_eye_dpx(void) {
     CHECK_I(yrig_bind(&g_q, "eye", YBOX_LINE, "dpx:"), YRIG_ERR_ARG);
     CHECK_I(yrig_bind(&g_q, "eye", YRIG_FAMILY_DPX,
                       "dpx:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), YRIG_ERR_ARG);   /* 80 */
-    CHECK_I(yrig_bind(&g_q, "eye", YRIG_FAMILY_DPX + 1, "dpx:"), YRIG_ERR_ARG);
+    CHECK_I(yrig_bind(&g_q, "eye", YRIG_FAMILY_WEBCAM + 1, "dpx:"), YRIG_ERR_ARG);
     CHECK_I(yrig_bind(&g_q, "eye", YRIG_FAMILY_EYELINK, "eyelink:tracker.lab"), YRIG_ERR_ARG);
     CHECK_I(yrig_bind(&g_q, "eye", YRIG_FAMILY_PUPIL_NEON, "pupil_neon:[2001:db8::1]:8080"), YRIG_ERR_ARG);
     CHECK_I(yrig_bind(&g_q, "eye", YRIG_FAMILY_PUPIL_CORE, "pupil_core:[fe80::1]:50020"), YRIG_ERR_ARG);
@@ -2700,6 +2700,387 @@ static void check_set_option(void) {
     printf("  yrig_set_option() (v0.7.0): ok\n");
 }
 
+/* ------------------------------ the mouse and the webcam (v0.8.0) */
+
+/* The canonical bytes of a profile with a mouse and a webcam role. */
+static const char MOUSECAM[] =
+    "{\n"
+    "  \"format\": \"ysp-rig 1\",\n"
+    "  \"rig\": \"desk\",\n"
+    "  \"roles\": {\n"
+    "    \"cam\": {\n"
+    "      \"bounds\": {\n"
+    "        \"date\": \"2026-12-14T09:00:00Z\",\n"
+    "        \"hi_s\": 0.09,\n"
+    "        \"lo_s\": 0.03,\n"
+    "        \"n\": 60,\n"
+    "        \"sha256\": \"" A64 "\"\n"
+    "      },\n"
+    "      \"family\": \"webcam\",\n"
+    "      \"key\": \"webcam:HD Pro Webcam C920: HD Pro/1\",\n"
+    "      \"options\": {\n"
+    "        \"camera_size\": [1280, 720],\n"
+    "        \"cpus\": [2, 5, 64],\n"
+    "        \"threads\": 3,\n"
+    "        \"workers\": 1\n"
+    "      }\n"
+    "    },\n"
+    "    \"emu\": {\n"
+    "      \"family\": \"mouse\",\n"
+    "      \"key\": \"mouse:\"\n"
+    "    },\n"
+    "    \"eye\": {\n"
+    "      \"family\": \"eyelink\",\n"
+    "      \"key\": \"eyelink:100.1.1.1\"\n"
+    "    }\n"
+    "  },\n"
+    "  \"view\": {\n"
+    "    \"distance_mm\": 570,\n"
+    "    \"width_mm\": 518.4,\n"
+    "    \"width_px\": 1920\n"
+    "  },\n"
+    "  \"written\": \"2026-12-14T10:00:00Z\"\n"
+    "}\n";
+
+#define MC_REFUSE(find, repl, says) refuse_in(__LINE__, MOUSECAM, find, repl, YRIG_ERR_FORMAT, says)
+#define MC_TAKES(find, repl) refuse_in(__LINE__, MOUSECAM, find, repl, YRIG_OK, "")
+#define MC_CAMKEY "\"key\": \"webcam:HD Pro Webcam C920: HD Pro/1\""
+#define MC_CAMOPT "\"camera_size\": [1280, 720],"
+#define MC_EMUKEY "\"key\": \"mouse:\""
+
+static bool cpu_in(const yrig_role* r, int c) { return (r->eye.cpus[c / 64] >> (c % 64)) & 1u; }
+
+static void check_mouse_webcam(void) {
+    static char t[8192], t2[8192];
+    char h0[65], h1[65], sha[65];
+    yrig_role* r;
+    ydev_desc d;
+    yin_source s;
+    size_t n;
+    int k, nset;
+    CHECK_S(yrig_family_name(YRIG_FAMILY_MOUSE), "mouse");
+    CHECK_S(yrig_family_name(YRIG_FAMILY_WEBCAM), "webcam");
+    CHECK_I(yrig_family_id("mouse"), YRIG_FAMILY_MOUSE);
+    CHECK_I(yrig_family_id("webcam"), YRIG_FAMILY_WEBCAM);
+    CHECK_I(yrig_family_id("raw_mouse"), 0);
+
+    /* read, every field, written back to the same bytes */
+    CHECK_I(yrig_parse(&g_q, MOUSECAM, strlen(MOUSECAM), NULL, g_err, sizeof g_err), YRIG_OK);
+    r = ROLE(&g_q, "emu");
+    CHECK_I(r->family_id, YRIG_FAMILY_MOUSE);
+    CHECK(r->eye.host[0] == '\0' && r->eye.port == 0 && r->eye.serial[0] == '\0' && r->eye.camera[0] == '\0');
+    CHECK(r->eye.max_width_ns == -1 && r->pulse_ns == -1 && r->eye.cam_w == 0 && r->eye.threads == 0);
+    r = ROLE(&g_q, "cam");
+    CHECK_I(r->family_id, YRIG_FAMILY_WEBCAM);
+    CHECK_S(r->eye.camera, "HD Pro Webcam C920: HD Pro/1");   /* ':' and '/' are the name's */
+    CHECK(r->eye.host[0] == '\0' && r->eye.port == 0 && r->eye.serial[0] == '\0');
+    CHECK(r->eye.cam_w == 1280 && r->eye.cam_h == 720 && r->eye.threads == 3 && r->eye.workers == 1);
+    for (k = 0, nset = 0; k <= 1023; k++) nset += cpu_in(r, k);
+    CHECK(nset == 3 && cpu_in(r, 2) && cpu_in(r, 5) && cpu_in(r, 64));
+    CHECK(r->bounds.set && r->bounds.lo_ns == 30000000 && r->bounds.hi_ns == 90000000);
+    n = yrig_write(&g_q, g_buf, sizeof g_buf);
+    CHECK(n == strlen(MOUSECAM) && memcmp(g_buf, MOUSECAM, n) == 0);
+    sha_hex(MOUSECAM, strlen(MOUSECAM), sha);
+    CHECK_I(yrig_hash(&g_q, h0), YRIG_OK);
+    CHECK_S(h0, sha);
+    /* a hand edit's spelling: the CPUs in any order, one hash */
+    CHECK(subst(t, MOUSECAM, "\"cpus\": [2, 5, 64]", "\"cpus\": [64, 2, 5]"));
+    CHECK(subst(t2, t, MC_EMUKEY "\n", MC_EMUKEY ", \"options\": {}\n"));
+    CHECK_I(yrig_parse(&g_p, t2, strlen(t2), NULL, g_err, sizeof g_err), YRIG_OK);
+    CHECK_I(yrig_hash(&g_p, h1), YRIG_OK);
+    CHECK_S(h1, h0);
+    MC_TAKES(MC_CAMKEY, "\"key\": \"webcam:\"");   /* the first camera the program finds */
+    CHECK_S(ROLE(&g_q, "cam")->eye.camera, "");
+    MC_TAKES("\"cpus\": [2, 5, 64]", "\"cpus\": [0, 1023]");
+    MC_TAKES(MC_CAMOPT, "\"camera_size\": [16, 8192],");
+    MC_TAKES("\"workers\": 1", "\"workers\": 2");
+    MC_TAKES("\"threads\": 3", "\"threads\": 64");
+    {   /* a 127-byte name, the longest */
+        static char k127[200];
+        strcpy(k127, "\"key\": \"webcam:");
+        memset(k127 + strlen(k127), 'c', 127);
+        strcpy(k127 + strlen("\"key\": \"webcam:") + 127, "\"");
+        MC_TAKES(MC_CAMKEY, k127);
+        CHECK_I((int)strlen(ROLE(&g_q, "cam")->eye.camera), 127);
+        strcpy(k127 + strlen("\"key\": \"webcam:") + 127, "c\"");
+        MC_REFUSE(MC_CAMKEY, k127, "roles.cam.key: a webcam key is webcam: or webcam:<camera name>, the name 1 to 127 bytes");
+    }
+
+    /* the keys */
+    MC_REFUSE(MC_EMUKEY, "\"key\": \"mouse:0\"", "roles.emu.key: a mouse key is mouse: (the emulation has no device to name)");
+    MC_REFUSE(MC_EMUKEY, "\"key\": \"mouse:/x\"", "roles.emu.key: a mouse key is mouse:");
+    MC_REFUSE(MC_EMUKEY, "\"key\": \"mouse\"", "roles.emu.key: a mouse key is mouse:");
+    MC_REFUSE(MC_EMUKEY, "\"key\": \"webcam:\"", "roles.emu.key: a key that starts with webcam: needs the family webcam");
+    MC_REFUSE(MC_CAMKEY, "\"key\": \"mouse:\"", "roles.cam.key: a key that starts with mouse: needs the family mouse");
+    MC_REFUSE(MC_CAMKEY, "\"key\": \"webcam:a\\tb\"", "roles.cam.key: has a control character");
+    MC_REFUSE(MC_CAMKEY, "\"key\": \"webcam:a\\u007fb\"", "roles.cam.key: has a control character");
+    MC_REFUSE(MC_CAMKEY, "\"key\": \"cam0\"", "roles.cam.key: a webcam key is");
+    MC_REFUSE("\"family\": \"mouse\"", "\"family\": \"line\"", "roles.emu.key: a key that starts with mouse: needs the family mouse");
+
+    /* the options, each on its family only */
+    MC_REFUSE(MC_EMUKEY, MC_EMUKEY ", \"options\": {\"threads\": 2}", "roles.emu.options.threads: family mouse has no threads");
+    MC_REFUSE(MC_EMUKEY, MC_EMUKEY ", \"options\": {\"clock\": \"sdk\"}", "roles.emu.options.clock: family mouse has no clock");
+    MC_REFUSE(MC_EMUKEY, MC_EMUKEY ", \"options\": {\"max_width_s\": 0.001}", "roles.emu.options.max_width_s: family mouse has no max_width_s");
+    MC_REFUSE(MC_EMUKEY, MC_EMUKEY ", \"options\": {\"buttons\": {}}", "roles.emu.options.buttons: family mouse has no buttons");
+    MC_REFUSE(MC_EMUKEY, MC_EMUKEY ", \"options\": {\"baud\": 9600}", "roles.emu.options.baud: family mouse has no baud");
+    MC_REFUSE(MC_EMUKEY, MC_EMUKEY ", \"options\": {\"rate_hz\": 500}", "roles.emu.options: unknown key \"rate_hz\"");
+    MC_REFUSE(MC_CAMOPT, MC_CAMOPT " \"tcp\": true,", "roles.cam.options.tcp: family webcam has no tcp");
+    MC_REFUSE(MC_CAMOPT, MC_CAMOPT " \"max_width_s\": 0.01,", "roles.cam.options.max_width_s: family webcam has no max_width_s");
+    MC_REFUSE(MC_CAMOPT, MC_CAMOPT " \"clock\": \"sdk\",", "roles.cam.options.clock: family webcam has no clock");
+    MC_REFUSE(MC_CAMOPT, MC_CAMOPT " \"model_dir\": \"/opt/m\",", "roles.cam.options: unknown key \"model_dir\"");
+    MC_REFUSE(MC_CAMOPT, MC_CAMOPT " \"buttons\": {},", "roles.cam.options.buttons: family webcam has no buttons");
+    MC_REFUSE("\"key\": \"eyelink:100.1.1.1\"", "\"key\": \"eyelink:100.1.1.1\", \"options\": {\"camera_size\": [640, 480]}",
+              "roles.eye.options.camera_size: family eyelink has no camera_size");
+    MC_REFUSE("\"key\": \"eyelink:100.1.1.1\"", "\"key\": \"eyelink:100.1.1.1\", \"options\": {\"cpus\": [1]}",
+              "roles.eye.options.cpus: family eyelink has no cpus");
+    refuse_in(__LINE__, EYEDPX, "\"rear\": true", "\"rear\": true, \"workers\": 1", YRIG_ERR_FORMAT,
+              "roles.vpixx.options.workers: family dpx has no workers");
+    refuse_in(__LINE__, GOLDEN, "\"latched\": true", "\"latched\": true, \"threads\": 2", YRIG_ERR_FORMAT,
+              "roles.mm.options.threads: family mmbts has no threads");
+    MC_REFUSE(MC_CAMOPT, "\"camera_size\": [15, 720],", "roles.cam.options.camera_size: 15 is out of range (16 to 8192)");
+    MC_REFUSE(MC_CAMOPT, "\"camera_size\": [1280, 8193],", "roles.cam.options.camera_size: 8193 is out of range");
+    MC_REFUSE(MC_CAMOPT, "\"camera_size\": [1280],", "roles.cam.options.camera_size: must be [w, h], pixels");
+    MC_REFUSE(MC_CAMOPT, "\"camera_size\": [1280, 720, 30],", "roles.cam.options.camera_size: must be [w, h]");
+    MC_REFUSE(MC_CAMOPT, "\"camera_size\": [1280, 720.5],", "roles.cam.options.camera_size: must be [w, h]");
+    MC_REFUSE(MC_CAMOPT, "\"camera_size\": \"1280x720\",", "roles.cam.options.camera_size: must be [w, h]");
+    MC_REFUSE("\"threads\": 3", "\"threads\": 0", "roles.cam.options.threads: 0 is out of range");
+    MC_REFUSE("\"threads\": 3", "\"threads\": 65", "roles.cam.options.threads: 65 is out of range");
+    MC_REFUSE("\"workers\": 1", "\"workers\": 0", "roles.cam.options.workers: 0 is out of range");
+    MC_REFUSE("\"workers\": 1", "\"workers\": 3", "roles.cam.options.workers: 3 is out of range");
+    MC_REFUSE("\"workers\": 1", "\"workers\": true", "roles.cam.options.workers: must be an integer");
+    MC_REFUSE("\"cpus\": [2, 5, 64]", "\"cpus\": []", "roles.cam.options.cpus: must be a list of CPU numbers, at least one");
+    MC_REFUSE("\"cpus\": [2, 5, 64]", "\"cpus\": 2", "roles.cam.options.cpus: must be a list of CPU numbers");
+    MC_REFUSE("\"cpus\": [2, 5, 64]", "\"cpus\": [2, \"5\"]", "roles.cam.options.cpus: must be a list of CPU numbers");
+    MC_REFUSE("\"cpus\": [2, 5, 64]", "\"cpus\": [1024]", "roles.cam.options.cpus: 1024 is out of range (0 to 1023)");
+    MC_REFUSE("\"cpus\": [2, 5, 64]", "\"cpus\": [-1]", "roles.cam.options.cpus: -1 is out of range");
+    MC_REFUSE("\"cpus\": [2, 5, 64]", "\"cpus\": [2, 5, 2]", "roles.cam.options.cpus: CPU 2 is listed twice");
+    /* no pulse, no output latency; no loopback at all for the emulation */
+    MC_REFUSE(MC_EMUKEY, MC_EMUKEY ", \"pulse_s\": 0.001", "roles.emu.pulse_s: family mouse has no pulse");
+    MC_REFUSE(MC_CAMKEY, MC_CAMKEY ", \"pulse_s\": 0.001", "roles.cam.pulse_s: family webcam has no pulse");
+    {
+        static const char lat[] = ", \"latency\": {\"n\": 2, \"p5_s\": 0.001, \"median_s\": 0.001, \"p95_s\": 0.001, \"max_s\": 0.001, "
+                                  "\"date\": \"2026-12-14T09:00:00Z\", \"sha256\": \"" B64 "\"}";
+        static const char bnd[] = ", \"bounds\": {\"n\": 2, \"lo_s\": 0, \"hi_s\": 0.001, \"date\": \"2026-12-14T09:00:00Z\", "
+                                  "\"sha256\": \"" B64 "\"}";
+        strcpy(t, MC_EMUKEY);
+        strcat(t, lat);
+        MC_REFUSE(MC_EMUKEY, t, "roles.emu.latency: family mouse has no latency to measure");
+        strcpy(t, MC_EMUKEY);
+        strcat(t, bnd);
+        MC_REFUSE(MC_EMUKEY, t, "roles.emu.bounds: family mouse is an emulation: no loopback measures it");
+        strcpy(t, MC_CAMKEY);
+        strcat(t, lat);
+        MC_REFUSE(MC_CAMKEY, t, "roles.cam.latency: family webcam has no latency to measure");
+        strcpy(t, "\"key\": \"eyelink:100.1.1.1\"");
+        strcat(t, bnd);
+        MC_TAKES("\"key\": \"eyelink:100.1.1.1\"", t);
+    }
+
+    /* ysp/device.h refuses them, naming ysp/eye.h */
+    CHECK_I(yrig_parse(&g_q, MOUSECAM, strlen(MOUSECAM), NULL, g_err, sizeof g_err), YRIG_OK);
+    memset(&d, 0, sizeof d);
+    CHECK_I(yrig_desc(&g_q, "emu", &d, g_err, sizeof g_err), YRIG_ERR_FORMAT);
+    CHECK_HAS(g_err, "roles.emu is an eye tracker (mouse): open it with ysp/eye.h");
+    CHECK_I(yrig_desc(&g_q, "cam", &d, g_err, sizeof g_err), YRIG_ERR_FORMAT);
+    CHECK_HAS(g_err, "roles.cam is an eye tracker (webcam): open it with ysp/eye.h");
+
+    /* the tier: never 1. The webcam's stamp is not a fitted device clock;
+     * the mouse keeps its source's SIM */
+    memset(&s, 0, sizeof s);
+    s.kind = YIN_KIND_EYE;
+    s.tier = YIN_TIER_2;
+    ROLE(&g_q, "cam")->bounds.check = YRIG_CHECK_OK;
+    s = yrig_source_role(&g_q, "cam", s);
+    CHECK(s.tier == YIN_TIER_UNKNOWN && s.lo_ns == 0 && s.hi_ns == 0);
+    s.tier = YIN_TIER_SIM;
+    s.note = "sim";
+    s = yrig_source_role(&g_q, "emu", s);
+    CHECK(s.tier == YIN_TIER_SIM && strcmp(s.note, "sim") == 0);
+    s.tier = YIN_TIER_2;   /* not the emulation's own: no claim kept */
+    CHECK_I(yrig_source_role(&g_q, "emu", s).tier, YIN_TIER_UNKNOWN);
+    s.tier = YIN_TIER_SIM;   /* SIM from another family's source is not kept */
+    CHECK_I(yrig_source_role(&g_q, "cam", s).tier, YIN_TIER_UNKNOWN);
+    CHECK_I(yrig_source_role(&g_q, "eye", s).tier, YIN_TIER_UNKNOWN);
+
+    /* bind: the camera from the key; the webcam's options go with the family */
+    yrig_init(&g_q, "r");
+    CHECK_I(yrig_bind(&g_q, "x", YRIG_FAMILY_WEBCAM, "webcam:Cam A"), YRIG_OK);
+    r = ROLE(&g_q, "x");
+    CHECK_S(r->eye.camera, "Cam A");
+    CHECK(r->eye.host[0] == '\0' && r->eye.port == 0 && r->eye.max_width_ns == -1);
+    CHECK_I(yrig_bind(&g_q, "x", YRIG_FAMILY_WEBCAM, "webcam:a\tb"), YRIG_ERR_ARG);
+    CHECK_I(yrig_bind(&g_q, "x", YRIG_FAMILY_WEBCAM, "mouse:"), YRIG_ERR_ARG);
+    CHECK_I(yrig_bind(&g_q, "x", YRIG_FAMILY_MOUSE, "mouse:m"), YRIG_ERR_ARG);
+    CHECK_I(yrig_bind(&g_q, "x", YRIG_FAMILY_MOUSE, "webcam:"), YRIG_ERR_ARG);
+    CHECK_I(yrig_bind(&g_q, "x", YBOX_LINE, "webcam:"), YRIG_ERR_ARG);
+    CHECK_I(yrig_bind(&g_q, "x", YRIG_FAMILY_WEBCAM + 1, "webcam:"), YRIG_ERR_ARG);
+    CHECK_S(r->key, "webcam:Cam A");   /* the refused binds changed nothing */
+    r->eye.cam_w = 640;
+    r->eye.cam_h = 480;
+    r->eye.threads = 2;
+    r->eye.workers = 2;
+    r->eye.cpus[0] = 0x6;
+    r->bounds.set = true;
+    CHECK_I(yrig_bind(&g_q, "x", YRIG_FAMILY_WEBCAM, "webcam:Cam B"), YRIG_OK);   /* another camera of the machine: kept */
+    CHECK(r->eye.cam_w == 640 && r->eye.threads == 2 && r->eye.workers == 2 && r->eye.cpus[0] == 0x6 && !r->bounds.set);
+    CHECK_S(r->eye.camera, "Cam B");
+    n = yrig_write(&g_q, g_buf, sizeof g_buf);
+    CHECK(n > 0 && yrig_parse(&g_p, g_buf, n, NULL, g_err, sizeof g_err) == YRIG_OK);
+    CHECK(ROLE(&g_p, "x")->eye.cam_h == 480 && ROLE(&g_p, "x")->eye.cpus[0] == 0x6);
+    CHECK_I(yrig_bind(&g_q, "x", YRIG_FAMILY_MOUSE, "mouse:"), YRIG_OK);
+    CHECK(r->eye.camera[0] == '\0' && r->eye.cam_w == 0 && r->eye.cam_h == 0 && r->eye.threads == 0 && r->eye.workers == 0 &&
+          r->eye.cpus[0] == 0);
+    CHECK_S(r->family, "mouse");
+    n = yrig_write(&g_q, g_buf, sizeof g_buf);
+    CHECK(n > 0 && yrig_parse(&g_p, g_buf, n, NULL, g_err, sizeof g_err) == YRIG_OK);
+    CHECK_I(yrig_bind(&g_q, "x", YRIG_FAMILY_WEBCAM, "webcam:"), YRIG_OK);
+    r->eye.cpus[15] = (uint64_t)1 << 63;   /* CPU 1023 */
+    r->eye.workers = 1;
+    CHECK_I(yrig_bind(&g_q, "x", YRIG_FAMILY_EYELINK, "eyelink:100.1.1.2"), YRIG_OK);
+    CHECK(r->eye.cpus[15] == 0 && r->eye.workers == 0 && r->eye.camera[0] == '\0');
+    /* from a box with a pulse and buttons to the mouse: they go */
+    CHECK_I(yrig_bind(&g_q, "b", YBOX_XID, "serial:0403:6001:FT2:"), YRIG_OK);
+    ROLE(&g_q, "b")->pulse_ns = 2000000;
+    ROLE(&g_q, "b")->n_buttons = 1;
+    strcpy(ROLE(&g_q, "b")->buttons[0].code, "1");
+    strcpy(ROLE(&g_q, "b")->buttons[0].name, "left");
+    CHECK_I(yrig_bind(&g_q, "b", YRIG_FAMILY_MOUSE, "mouse:"), YRIG_OK);
+    CHECK(ROLE(&g_q, "b")->pulse_ns == -1 && ROLE(&g_q, "b")->n_buttons == 0);
+    /* in memory, a value the format cannot hold: the read-back refuses it */
+    CHECK_I(yrig_bind(&g_q, "x", YRIG_FAMILY_WEBCAM, "webcam:"), YRIG_OK);
+    r = ROLE(&g_q, "x");
+    r->eye.cam_w = 640;   /* the height unset */
+    CHECK_I(yrig_hash(&g_q, h1), YRIG_ERR_FORMAT);
+    r->eye.cam_h = 480;
+    CHECK_I(yrig_hash(&g_q, h1), YRIG_OK);
+    r->eye.workers = 3;
+    CHECK_I(yrig_hash(&g_q, h1), YRIG_ERR_FORMAT);
+    r->eye.workers = 0;
+    ROLE(&g_q, "b")->eye.threads = 2;   /* on the mouse */
+    CHECK_I(yrig_hash(&g_q, h1), YRIG_ERR_FORMAT);
+    ROLE(&g_q, "b")->eye.threads = 0;
+    ROLE(&g_q, "b")->bounds.set = true;   /* the mouse has none */
+    CHECK_I(yrig_hash(&g_q, h1), YRIG_ERR_FORMAT);
+    ROLE(&g_q, "b")->bounds.set = false;
+    CHECK_I(yrig_hash(&g_q, h1), YRIG_OK);
+
+    /* yrig_set_option() on the new options */
+    CHECK_I(yrig_parse(&g_q, MOUSECAM, strlen(MOUSECAM), NULL, g_err, sizeof g_err), YRIG_OK);
+    r = ROLE(&g_q, "cam");
+    SO_OK("cam", "camera_size", "[640, 480]");
+    CHECK(r->eye.cam_w == 640 && r->eye.cam_h == 480);
+    SO_REFUSE("cam", "camera_size", "[640]", YRIG_ERR_FORMAT, "the profile in memory: roles.cam.options.camera_size: must be [w, h]");
+    SO_OK("cam", "camera_size", "null");
+    CHECK(r->eye.cam_w == 0 && r->eye.cam_h == 0);
+    SO_OK("cam", "workers", "2");
+    CHECK_I(r->eye.workers, 2);
+    SO_OK("cam", "threads", "null");
+    CHECK_I(r->eye.threads, 0);
+    SO_OK("cam", "cpus", "[7, 3]");
+    CHECK(r->eye.cpus[0] == 0x88 && r->eye.cpus[1] == 0);
+    SO_REFUSE("cam", "cpus", "[3, 3]", YRIG_ERR_FORMAT, "roles.cam.options.cpus: CPU 3 is listed twice");
+    SO_REFUSE("emu", "threads", "2", YRIG_ERR_FORMAT, "roles.emu.options.threads: family mouse has no threads");
+    SO_REFUSE("emu", "cpus", "null", YRIG_ERR_FORMAT, "roles.emu.options.cpus: family mouse has no cpus");
+    n = yrig_write(&g_q, t, sizeof t);
+    CHECK(n > 0 && n < sizeof t && strstr(t, "\"cpus\": [3, 7]") && strstr(t, "\"workers\": 2") && !strstr(t, "camera_size") &&
+          !strstr(t, "threads"));
+
+    /* damage: each edit refused with a message, or canonical and stable */
+    k = damage(MOUSECAM, strlen(MOUSECAM));
+    printf("  damage: 20000 edits of a profile with a mouse and a webcam, %d still valid\n", k);
+    printf("  the mouse and the webcam (v0.8.0): ok\n");
+}
+
+/* The glue of the mouse and the webcam: yrig_eye_desc() and
+ * yrig_eye_cam_desc(). */
+static void check_glue_mouse_webcam(void) {
+    yeye_desc e;
+    yeye_cam_desc c;
+    yrig_role* r;
+    CHECK_I(yrig_parse(&g_q, MOUSECAM, strlen(MOUSECAM), NULL, g_err, sizeof g_err), YRIG_OK);
+    /* the mouse: backend and role; no address; the knobs are the caller's */
+    memset(&e, 0, sizeof e);
+    e.address = "100.1.1.1";   /* left from a tracker's desc */
+    e.port = 9;
+    e.max_width_ns = 7;
+    e.clock = YEYE_CLOCK_SDK;
+    e.neon_tcp = true;
+    e.serial = "S";
+    e.device = 4;
+    CHECK_I(yrig_eye_desc(&g_q, "emu", &e, g_err, sizeof g_err), YRIG_OK);
+    CHECK(e.backend == YEYE_BACKEND_MOUSE && e.address == NULL && e.port == 0 && e.clock == YEYE_CLOCK_BRACKET && !e.neon_tcp &&
+          e.serial == NULL && e.max_width_ns == 7 && e.device == 4 && e.mouse == NULL && e.cam == NULL);
+    CHECK_S(e.role, "emu");
+    /* the webcam */
+    memset(&e, 0, sizeof e);
+    e.address = "x";
+    CHECK_I(yrig_eye_desc(&g_q, "cam", &e, g_err, sizeof g_err), YRIG_OK);
+    CHECK(e.backend == YEYE_BACKEND_WEBCAM && e.address == NULL && e.port == 0 && e.serial == NULL && e.cam == NULL);
+    CHECK_S(e.role, "cam");
+    /* its camera edited into the key in memory: refused until bound */
+    r = ROLE(&g_q, "cam");
+    strcpy(r->key, "webcam:Other");
+    CHECK_I(yrig_eye_desc(&g_q, "cam", &e, g_err, sizeof g_err), YRIG_ERR_FORMAT);
+    CHECK_HAS(g_err, "roles.cam.key: changed in memory since the load or the bind");
+    strcpy(r->key, "webcam:a\tb");
+    CHECK_I(yrig_eye_desc(&g_q, "cam", &e, g_err, sizeof g_err), YRIG_ERR_FORMAT);
+    CHECK_HAS(g_err, "is not a webcam key");
+    CHECK_I(yrig_bind(&g_q, "cam", YRIG_FAMILY_WEBCAM, "webcam:Other"), YRIG_OK);
+    CHECK_I(yrig_eye_desc(&g_q, "cam", &e, g_err, sizeof g_err), YRIG_OK);
+    CHECK_S(r->eye.camera, "Other");
+    strcpy(ROLE(&g_q, "emu")->key, "mouse:x");
+    CHECK_I(yrig_eye_desc(&g_q, "emu", &e, g_err, sizeof g_err), YRIG_ERR_FORMAT);
+    CHECK_HAS(g_err, "roles.emu.key: \"mouse:x\" is not a mouse key");
+    CHECK(yrig_eye_key(YRIG_FAMILY_MOUSE, "mouse:", NULL, NULL, NULL));
+    CHECK(!yrig_eye_key(YRIG_FAMILY_MOUSE, "mouse:x", NULL, NULL, NULL));
+    CHECK(yrig_eye_key(YRIG_FAMILY_WEBCAM, "webcam:Cam: 1/2", NULL, NULL, NULL));
+    CHECK(!yrig_eye_key(YRIG_FAMILY_WEBCAM, "mouse:", NULL, NULL, NULL));
+    CHECK_I(yrig_parse(&g_q, MOUSECAM, strlen(MOUSECAM), NULL, g_err, sizeof g_err), YRIG_OK);
+
+    /* the camera's desc: the rig's fields, the method's left */
+    memset(&c, 0, sizeof c);
+    c.model_dir = "/opt/models";
+    c.settle_ns = 5;
+    c.lambda = 2.0f;
+    c.image_mode = true;
+    c.ppd = 1.0f;
+    CHECK_I(yrig_eye_cam_desc(&g_q, "cam", &c, g_err, sizeof g_err), YRIG_OK);
+    CHECK(c.max_w == 1280 && c.max_h == 720 && c.threads == 3 && c.workers == 1);
+    CHECK(c.cpus[0] == ((1u << 2) | (1u << 5)) && c.cpus[1] == 1u && c.cpus[2] == 0);
+    CHECK(fabs((double)c.ppd - yrig_ppd(&g_q)) < 1e-4 && c.ppd > 36.0f && c.ppd < 37.0f);
+    CHECK(strcmp(c.model_dir, "/opt/models") == 0 && c.settle_ns == 5 && c.lambda == 2.0f && c.image_mode);
+    /* nothing stated: every field the caller's */
+    CHECK_I(yrig_bind(&g_q, "cam2", YRIG_FAMILY_WEBCAM, "webcam:"), YRIG_OK);
+    g_q.view.set = false;
+    memset(&c, 0, sizeof c);
+    c.max_w = 640;
+    c.max_h = 480;
+    c.threads = 4;
+    c.workers = 2;
+    c.cpus[3] = 9;
+    c.ppd = 20.0f;
+    CHECK_I(yrig_eye_cam_desc(&g_q, "cam2", &c, g_err, sizeof g_err), YRIG_OK);
+    CHECK(c.max_w == 640 && c.max_h == 480 && c.threads == 4 && c.workers == 2 && c.cpus[3] == 9 && c.cpus[0] == 0 && c.ppd == 20.0f);
+    /* the CPU set replaces the caller's whole */
+    CHECK_I(yrig_eye_cam_desc(&g_q, "cam", &c, g_err, sizeof g_err), YRIG_OK);
+    CHECK(c.cpus[3] == 0 && c.cpus[1] == 1u && c.ppd == 20.0f);
+    /* refusals */
+    CHECK_I(yrig_eye_cam_desc(&g_q, "emu", &c, g_err, sizeof g_err), YRIG_ERR_FORMAT);
+    CHECK_HAS(g_err, "roles.emu is family mouse: yrig_eye_cam_desc() takes a webcam role");
+    CHECK_I(yrig_eye_cam_desc(&g_q, "eye", &c, g_err, sizeof g_err), YRIG_ERR_FORMAT);
+    CHECK_HAS(g_err, "roles.eye is family eyelink: yrig_eye_cam_desc() takes a webcam role");
+    CHECK_I(yrig_eye_cam_desc(&g_q, "nobody", &c, g_err, sizeof g_err), YRIG_ERR_MISSING);
+    CHECK_I(yrig_eye_cam_desc(&g_q, "cam", NULL, g_err, sizeof g_err), YRIG_ERR_ARG);
+    CHECK_I(yrig_eye_cam_desc(NULL, "cam", &c, NULL, 0), YRIG_ERR_ARG);
+    (void)yrig_add(&g_q, "unbound");
+    CHECK_I(yrig_eye_cam_desc(&g_q, "unbound", &c, g_err, sizeof g_err), YRIG_ERR_FORMAT);
+    CHECK_HAS(g_err, "roles.unbound: no device is bound");
+    CHECK_I(yrig_parse(&g_q, EYEDPX, strlen(EYEDPX), NULL, g_err, sizeof g_err), YRIG_OK);
+    CHECK_I(yrig_eye_cam_desc(&g_q, "vpixx", &c, g_err, sizeof g_err), YRIG_ERR_FORMAT);
+    CHECK_HAS(g_err, "roles.vpixx is family dpx, not one of ysp/eye.h's");
+    printf("  the glue of the mouse and the webcam (v0.8.0): ok\n");
+}
+
 int main(void) {
     printf("ysp_rig %s (ysp_json %s, ysp_device %s)\n", yrig_version(), yjs_version(), ydev_version());
     CHECK_S(yrig_version(), YRIG_VERSION_STRING);
@@ -2719,6 +3100,8 @@ int main(void) {
     check_eye_dpx();
     check_glue();
     check_set_option();
+    check_mouse_webcam();
+    check_glue_mouse_webcam();
     if (g_failures) {
         fprintf(stderr, "rigfile_test: %d of %d checks FAILED\n", g_failures, g_checks);
         return 1;

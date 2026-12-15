@@ -16,7 +16,7 @@ function test_mex_rigfile()
     addpath(here);
     [bv, hv] = ysp_rigfile('version');
     fprintf('ysp_rigfile %s (ysp/rigfile.h %s)\n', bv, hv);
-    check(strcmp(bv, '2.1.0'), 'version');
+    check(strcmp(bv, '2.2.0'), 'version');
 
     % ---- names in ----
     p = ysp_rigfile('new', 'booth-2');
@@ -77,6 +77,28 @@ function test_mex_rigfile()
     ne = ysp_rigfile('desc', ep, 'neon');
     check(strcmp(ne.backend, 'pupil_neon') && ne.port == 8080 && strcmp(ne.serial, 'MOD-7') && ne.neon_tcp && ...
           ~isfield(ne, 'max_width'), 'desc: neon');
+    % ---- mouse and webcam roles (2.2.0) ----
+    mp = ysp_rigfile('parse', ['{"format": "ysp-rig 1", "rig": "r", "written": "2026-12-14T00:00:00Z", "roles": {' ...
+        '"emu": {"family": "mouse", "key": "mouse:"}, ' ...
+        '"cam": {"family": "webcam", "key": "webcam:USB Camera/2", "options": {"camera_size": [1280, 720], ' ...
+        '"cpus": [2, 5, 64], "threads": 3, "workers": 1}}}}']);
+    mr = ysp_rigfile('role', mp, 'emu');
+    check(strcmp(mr.family, 'mouse') && isempty(mr.eye.camera_size) && isempty(mr.eye.cpus) && ...
+          isempty(mr.eye.workers), 'mouse role: eye struct, no webcam options');
+    cr = ysp_rigfile('role', mp, 'cam');
+    check(strcmp(cr.family, 'webcam') && strcmp(cr.eye.camera, 'USB Camera/2') && ...
+          isequal(cr.eye.camera_size, [1280 720]) && isequal(cr.eye.cpus, [2 5 64]) && cr.eye.threads == 3 && ...
+          cr.eye.workers == 1, 'webcam role: camera and options');
+    me = ysp_rigfile('desc', mp, 'emu');
+    check(strcmp(me.backend, 'mouse') && ~isfield(me, 'address'), 'desc: mouse, no address');
+    expect_error('ysp_rigfile:format', @() ysp_rigfile('desc', mp, 'cam'));
+    expect_error('ysp_rigfile:format', @() ysp_rigfile('parse', strrep(ysp_rigfile('text', mp), '"workers": 1', '"workers": 3')));
+    if exist('ysp_eye', 'file') == 3
+        mh = ysp_eye('open', me);
+        check(ysp_eye('wait_running', mh, 3), 'ysp_eye: a mouse role RUNNING: %s', ysp_eye('error', mh));
+        ysp_eye('close', mh);
+    end
+    ysp_rigfile('close', mp);
     de = ysp_rigfile('desc', ep, 'io');
     check(isequal(sort(fieldnames(de))', sort({'role', 'key', 'debounce', 'box_bits', 'sync_bits', 'active_low'})) && ...
           strcmp(de.key, 'dpx:') && de.debounce && de.box_bits == 255 && de.sync_bits == 256, ...

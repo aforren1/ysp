@@ -30,7 +30,8 @@
 /* The families other headers open; the box families are ysp.box.Family. */
 static const ysp_enum_member yrb_m_family[] = {
     { "lsl", YRIG_FAMILY_LSL }, { "eyelink", YRIG_FAMILY_EYELINK }, { "pupil_neon", YRIG_FAMILY_PUPIL_NEON },
-    { "pupil_core", YRIG_FAMILY_PUPIL_CORE }, { "dpx", YRIG_FAMILY_DPX }
+    { "pupil_core", YRIG_FAMILY_PUPIL_CORE }, { "dpx", YRIG_FAMILY_DPX }, { "mouse", YRIG_FAMILY_MOUSE },
+    { "webcam", YRIG_FAMILY_WEBCAM }
 };
 static const ysp_enum_member yrb_m_check[] = {
     { "none", YRIG_CHECK_NONE }, { "ok", YRIG_CHECK_OK }, { "missing", YRIG_CHECK_MISSING },
@@ -64,8 +65,11 @@ static const ysp_enum yrb_adapter = YRB_E("Adapter", yrb_m_adapter, "A signal's 
 
 /* ---- other modules' sets, as a profile holds them ----------------------------- */
 
+/* no webcam: ysp.eye.Backend has none (no binding opens it yet), so
+ * desc() refuses a webcam role */
 static const ysp_enum_member yrb_m_backend[] = {
-    { "eyelink", YEYE_BACKEND_EYELINK }, { "pupil_neon", YEYE_BACKEND_PUPIL_NEON }, { "pupil_core", YEYE_BACKEND_PUPIL_CORE }
+    { "eyelink", YEYE_BACKEND_EYELINK }, { "pupil_neon", YEYE_BACKEND_PUPIL_NEON }, { "pupil_core", YEYE_BACKEND_PUPIL_CORE },
+    { "mouse", YEYE_BACKEND_MOUSE }
 };
 static const ysp_enum_member yrb_m_clock[] = { { "bracket", YEYE_CLOCK_BRACKET }, { "sdk", YEYE_CLOCK_SDK } };
 static const ysp_enum_member yrb_m_pixel[] = {

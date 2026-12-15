@@ -1277,8 +1277,8 @@ numeric arrays; the major number moved because results changed type, as
 `ysp_serial` 2.0.0 did; 1.1.0 added `info.serial`, the open fields
 `serial` and `mouse`, and `'mouse_feed'`), and its second output is the
 version of `ysp/eye.h`.
-`ysp-dpx` is 0.1.3.1 (2026-12-14: enums as members only, the stub; 0.1.3 is `ysp/dpx.h` v0.1.3, libdpx loaded with `RTLD_DEEPBIND` on glibc; 0.1.2 Pixel Mode on each device; 0.1.1 the M16 words). `ysp_dpx('version')`
-returns 2.0.0 (2026-12-14: enums as names only, in and out; 1.0.1: the constants `ORIENT_REAR` and `ORIENT_CEILING`, which `test_mex_dpx.m` used and the table lacked), and its second output is the version of the header.
+`ysp-dpx` is 0.2.0.1 (2026-12-14: `ysp/dpx.h` v0.2.0, `stats()` has `flips`, `flips_failed`, `out_err` and `out_err_out`; 0.1.3.1: enums as members only, the stub; 0.1.3 is `ysp/dpx.h` v0.1.3, libdpx loaded with `RTLD_DEEPBIND` on glibc; 0.1.2 Pixel Mode on each device; 0.1.1 the M16 words). `ysp_dpx('version')`
+returns 2.1.0 (2026-12-14: the same four `'stats'` fields; 2.0.0: enums as names only, in and out; 1.0.1: the constants `ORIENT_REAR` and `ORIENT_CEILING`, which `test_mex_dpx.m` used and the table lacked), and its second output is the version of the header.
 
 Group 3 of the enum rollout (2026-12-14, [One way: enums](#one-way-enums))
 is binding change 1 of each header's version: `ysp-rdk` 0.3.1.1,

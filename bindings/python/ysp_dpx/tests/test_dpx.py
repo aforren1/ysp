@@ -462,6 +462,8 @@ def test_set_pulse_vsync_recorded(dev, sim):
     assert vm["device_ns"] == v["device_ns"]
     st = dev.stats()
     assert st["outs"] == 3 and st["outs_failed"] == 0
+    assert st["flips"] == 0 and st["flips_failed"] == 0
+    assert st["out_err"] is dpx.ErrorCode.OK and st["out_err_out"] == 0
 
 
 def test_outputs_from_another_thread(dev, sim):
@@ -818,13 +820,20 @@ def test_lost_and_reconnect(dev, sim):
     with pytest.raises(dpx.Error) as e:
         dev.pulse(1, 0.001)
     assert e.value.args[1] == dpx.ErrorCode.STATE
+    # refused while LOST, yet counted and recorded (ysp/dpx.h v0.2.0)
+    st = dev.stats()
+    assert st["outs_failed"] == 1 and st["out_err"] is dpx.ErrorCode.STATE
+    recs = dev.records()
+    out = [r for r in recs if r["kind"] is dpx.RecordKind.OUT][-1]
+    assert out["flags"] & dpx.OutFlag.FAILED and out["code"] == 1 and out["out"] == st["out_err_out"]
     with pytest.raises(dpx.Error) as e:
         dev.vid_mode(dpx.VidMode.M16)
     assert e.value.args[1] is dpx.ErrorCode.STATE
     assert dev.map(1) is None or isinstance(dev.map(1), float)
     sim.replug()
     assert until(lambda: dev.state == dpx.State.RUNNING)
-    states = [(r["new"], r["why"]) for r in dev.records() if r["kind"] is dpx.RecordKind.STATE]
+    recs += dev.records()
+    states = [(r["new"], r["why"]) for r in recs if r["kind"] is dpx.RecordKind.STATE]
     assert (dpx.State.LOST, dpx.Why.DISCONNECTED) in states and states[-1][0] == dpx.State.RUNNING
     assert dev.stats()["opens"] == 2
     sim.din(0xFFFE, t=dpx.now() - 0.001)

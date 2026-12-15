@@ -127,8 +127,10 @@ id = "rig-14"
 name = "tier 1 for an output"
 test = "rig"
 why = "Tier 1 is a device clock mapped by a checked fit; a trigger box has no clock."
-find = '''    bool clock = YRIG__XFAM(fam) || (fam >= 1 && fam <= YBOX_FAMILY_LAST && (ybox_caps(fam) & YBOX_CAP_IN));'''
-replace = '''    bool clock = YRIG__XFAM(fam) || (fam >= 1 && fam <= YBOX_FAMILY_LAST);'''
+find = '''    bool clock = (YRIG__XFAM(fam) && fam != YRIG_FAMILY_MOUSE && fam != YRIG_FAMILY_WEBCAM) ||
+                 (fam >= 1 && fam <= YBOX_FAMILY_LAST && (ybox_caps(fam) & YBOX_CAP_IN));'''
+replace = '''    bool clock = (YRIG__XFAM(fam) && fam != YRIG_FAMILY_MOUSE && fam != YRIG_FAMILY_WEBCAM) ||
+                 (fam >= 1 && fam <= YBOX_FAMILY_LAST);'''
 
 [[mutant]]
 id = "rig-15"
@@ -238,8 +240,8 @@ id = "rig-27"
 name = "no tier 1 for an lsl input"
 test = "rig"
 why = "An LSL stream's sender clock is mapped by ysp/net.h's fits; a loopback that checked it earns tier 1 as any device clock does."
-find = '''    bool clock = YRIG__XFAM(fam) || (fam >= 1 && fam <= YBOX_FAMILY_LAST && (ybox_caps(fam) & YBOX_CAP_IN));'''
-replace = '''    bool clock = (fam > YRIG_FAMILY_LSL && fam <= YRIG_FAMILY_DPX) || (fam >= 1 && fam <= YBOX_FAMILY_LAST && (ybox_caps(fam) & YBOX_CAP_IN));'''
+find = '''    bool clock = (YRIG__XFAM(fam) && fam != YRIG_FAMILY_MOUSE && fam != YRIG_FAMILY_WEBCAM) ||'''
+replace = '''    bool clock = (fam > YRIG_FAMILY_LSL && fam <= YRIG_FAMILY_DPX) ||'''
 
 [[mutant]]
 id = "rig-28"
@@ -869,8 +871,8 @@ id = "rig-98"
 name = "buttons on an eye tracker"
 test = "rig"
 why = "A tracker's events have no button codes; a map there would never apply."
-find = '''static const int yrig__oallow[] = { 1, 1, 1, 1 | 2 | 32, 4, 4 | 8 | 16, 8, 32, 32, 32, 32, 32, 32 };'''
-replace = '''static const int yrig__oallow[] = { 1, 1, 1, 1 | 2 | 4 | 32, 4, 4 | 8 | 16, 8, 32, 32, 32, 32, 32, 32 };'''
+find = '''static const int yrig__oallow[] = { 1, 1, 1, 1 | 2 | 32, 4, 4 | 8 | 16, 8, 32, 32, 32, 32, 32, 32, 128, 128, 128, 128 };'''
+replace = '''static const int yrig__oallow[] = { 1, 1, 1, 1 | 2 | 4 | 32, 4, 4 | 8 | 16, 8, 32, 32, 32, 32, 32, 32, 128, 128, 128, 128 };'''
 
 [[mutant]]
 id = "rig-99"
@@ -994,8 +996,8 @@ id = "rig-113"
 name = "no tier 1 for an eye tracker or a VPixx input"
 test = "rig"
 why = "Their device clocks are mapped by fits; a checked loopback earns tier 1."
-find = '''    bool clock = YRIG__XFAM(fam) || (fam >= 1 && fam <= YBOX_FAMILY_LAST && (ybox_caps(fam) & YBOX_CAP_IN));'''
-replace = '''    bool clock = fam == YRIG_FAMILY_LSL || (fam >= 1 && fam <= YBOX_FAMILY_LAST && (ybox_caps(fam) & YBOX_CAP_IN));'''
+find = '''    bool clock = (YRIG__XFAM(fam) && fam != YRIG_FAMILY_MOUSE && fam != YRIG_FAMILY_WEBCAM) ||'''
+replace = '''    bool clock = fam == YRIG_FAMILY_LSL ||'''
 
 [[mutant]]
 id = "rig-114"
@@ -1018,7 +1020,7 @@ id = "rig-116"
 name = "the glue takes any family"
 test = "rig"
 why = "A VPixx role would open as a Pupil Core at an empty address."
-find = '''    if (fam < lo || fam > hi) {'''
+find = '''    if (!ok(fam)) {'''
 replace = '''    if (0) {'''
 
 [[mutant]]
@@ -1084,7 +1086,7 @@ id = "rig-124"
 name = "the new families have no names"
 test = "rig"
 why = "yrig_family_id() is how the glue and the bindings read a role's family."
-find = '''    for (k = YRIG_FAMILY_LSL; k <= YRIG_FAMILY_DPX; k++)
+find = '''    for (k = YRIG_FAMILY_LSL; k <= YRIG_FAMILY_WEBCAM; k++)
         if (strcmp(yrig__xfam[k - YRIG_FAMILY_LSL], name) == 0) return k;'''
 replace = '''    for (k = YRIG_FAMILY_LSL; k <= YRIG_FAMILY_LSL; k++)
         if (strcmp(yrig__xfam[k - YRIG_FAMILY_LSL], name) == 0) return k;'''
@@ -1250,7 +1252,8 @@ id = "rig-144"
 name = "the eye glue trusts the cached host"
 test = "rig"
 why = "A key edited in memory would open the old host while the hash records the new key."
-find = '''    if (strcmp(host, r->eye.host) != 0 || port != r->eye.port || strcmp(serial, r->eye.serial) != 0) {'''
+find = '''    if (strcmp(host, r->eye.host) != 0 || port != r->eye.port || strcmp(serial, r->eye.serial) != 0 ||
+        (fam == YRIG_FAMILY_WEBCAM && strcmp(r->key + YRIG__CAM_PREFIX, r->eye.camera) != 0)) {'''
 replace = '''    if (0) {'''
 
 [[mutant]]
@@ -1311,8 +1314,10 @@ id = "rig-150"
 name = "an edited serial not seen by the glue"
 test = "rig"
 why = "The hash would record one unit while the check expects another."
-find = '''    if (strcmp(host, r->eye.host) != 0 || port != r->eye.port || strcmp(serial, r->eye.serial) != 0) {'''
-replace = '''    if (strcmp(host, r->eye.host) != 0 || port != r->eye.port) {'''
+find = '''    if (strcmp(host, r->eye.host) != 0 || port != r->eye.port || strcmp(serial, r->eye.serial) != 0 ||
+        (fam == YRIG_FAMILY_WEBCAM && strcmp(r->key + YRIG__CAM_PREFIX, r->eye.camera) != 0)) {'''
+replace = '''    if (strcmp(host, r->eye.host) != 0 || port != r->eye.port ||
+        (fam == YRIG_FAMILY_WEBCAM && strcmp(r->key + YRIG__CAM_PREFIX, r->eye.camera) != 0)) {'''
 
 [[mutant]]
 id = "rig-151"
@@ -1452,3 +1457,247 @@ test = "rig"
 why = "The CLI and the bindings report YRIG_ERR_IO as an I/O failure; the value is the caller's to fix."
 find = '''#define YRIG__SO_BIG() yrig__err(err, cap, YRIG_ERR_FORMAT,'''
 replace = '''#define YRIG__SO_BIG() yrig__err(err, cap, YRIG_ERR_IO,'''
+
+# v0.8.0: the mouse and the webcam
+
+[[mutant]]
+id = "rig-167"
+name = "mouse and webcam keys not known by their prefix"
+test = "rig"
+why = "A mouse: or webcam: key would pass on a box family, and their own roles would not load."
+find = '''    for (k = YRIG_FAMILY_LSL; k <= YRIG_FAMILY_WEBCAM; k++) {
+        size_t n = strlen(yrig__xfam[k - YRIG_FAMILY_LSL]);'''
+replace = '''    for (k = YRIG_FAMILY_LSL; k <= YRIG_FAMILY_DPX; k++) {
+        size_t n = strlen(yrig__xfam[k - YRIG_FAMILY_LSL]);'''
+
+[[mutant]]
+id = "rig-168"
+name = "a mouse key that names a device"
+test = "rig"
+why = "The emulation has no device: a key with more would read as a binding it cannot honor."
+find = '''        return fam == YRIG_FAMILY_MOUSE ? rest[0] == '\0' : yrig__cam_name_ok(rest);'''
+replace = '''        return fam == YRIG_FAMILY_MOUSE ? true : yrig__cam_name_ok(rest);'''
+
+[[mutant]]
+id = "rig-169"
+name = "a camera name of any length"
+test = "rig"
+why = "yrig_eye.camera holds 127 bytes: a longer name would be cut, and the program would look for another camera."
+find = '''    if (n > 127) return false;
+    for (i = 0; i < n; i++)
+        if ((unsigned char)s[i] < 0x20'''
+replace = '''    for (i = 0; i < n; i++)
+        if ((unsigned char)s[i] < 0x20'''
+
+[[mutant]]
+id = "rig-170"
+name = "control characters in a camera name"
+test = "rig"
+why = "A bind or an edit in memory could put a name in the key that no load accepts."
+find = '''        if ((unsigned char)s[i] < 0x20 || (unsigned char)s[i] == 0x7F) return false;'''
+replace = ''
+
+[[mutant]]
+id = "rig-171"
+name = "the camera not taken from the key at load"
+test = "rig"
+why = "The program opens r->eye.camera: empty, it would open the first camera, not the rig's."
+find = '''    if (ro->family_id == YRIG_FAMILY_WEBCAM) yrig__copy(ro->eye.camera, sizeof ro->eye.camera, ro->key + YRIG__CAM_PREFIX,
+                                                        strlen(ro->key + YRIG__CAM_PREFIX));'''
+replace = ''
+
+[[mutant]]
+id = "rig-172"
+name = "the camera not taken at a bind"
+test = "rig"
+why = "A rebinding to another camera would keep the old name, and the glue would refuse the key."
+find = '''        yrig__copy(r->eye.camera, sizeof r->eye.camera, key + YRIG__CAM_PREFIX, strlen(key + YRIG__CAM_PREFIX));'''
+replace = ''
+
+[[mutant]]
+id = "rig-173"
+name = "the webcam's options kept on another family"
+test = "rig"
+why = "The next write would put camera_size or workers on a role whose family refuses them: the profile would not save."
+find = '''        r->eye.cam_w = r->eye.cam_h = r->eye.threads = r->eye.workers = 0;'''
+replace = ''
+
+[[mutant]]
+id = "rig-174"
+name = "the CPU set kept on another family"
+test = "rig"
+why = "As rig-173: cpus on an eyelink role, which the read-back refuses."
+find = '''        memset(r->eye.cpus, 0, sizeof r->eye.cpus);
+    }'''
+replace = '''    }'''
+
+[[mutant]]
+id = "rig-175"
+name = "camera_size below ysp/eye.h's range"
+test = "rig"
+why = "yeye_open() refuses max_w or max_h under 16: the profile would load and the open fail."
+find = '''                if (wh[k] < 16 || wh[k] > 8192)'''
+replace = '''                if (wh[k] < 1 || wh[k] > 8192)'''
+
+[[mutant]]
+id = "rig-176"
+name = "a CPU listed twice"
+test = "rig"
+why = "A set has each CPU once; a duplicate is a typo for another CPU."
+find = '''                if (ro->eye.cpus[c / 64] & ((uint64_t)1 << (c % 64))) return yrig__bad(r, e, f, "CPU %s is listed twice", e->u.s);'''
+replace = ''
+
+[[mutant]]
+id = "rig-177"
+name = "an empty CPU list"
+test = "rig"
+why = "An empty set reads as ysp/eye.h's default, so the stated option would mean nothing and write as nothing."
+find = '''            if (v->type != YJS_ARRAY || v->n == 0) return yrig__bad(r, v, f, "must be a list of CPU numbers, at least one");'''
+replace = '''            if (v->type != YJS_ARRAY) return yrig__bad(r, v, f, "must be a list of CPU numbers, at least one");'''
+
+[[mutant]]
+id = "rig-178"
+name = "workers 0 taken"
+test = "rig"
+why = "0 is ysp/eye.h's default (2): a stated 0 would write as nothing and read back as unset."
+find = '''            if ((rc = yrig__int(r, opt, "workers", f, &w, 1, 2, false)) != YRIG_OK) return rc;'''
+replace = '''            if ((rc = yrig__int(r, opt, "workers", f, &w, 0, 2, false)) != YRIG_OK) return rc;'''
+
+[[mutant]]
+id = "rig-179"
+name = "set_option drops the CPU set"
+test = "rig"
+why = "The setter would accept a value and keep the old one."
+find = '''        memcpy(r->eye.cpus, nr->eye.cpus, sizeof r->eye.cpus);'''
+replace = ''
+
+[[mutant]]
+id = "rig-180"
+name = "set_option drops camera_size"
+test = "rig"
+why = "As rig-179."
+find = '''        r->eye.cam_w = nr->eye.cam_w;'''
+replace = ''
+
+[[mutant]]
+id = "rig-181"
+name = "a latency on the mouse or the webcam"
+test = "rig"
+why = "Neither has a clock apart from ysp_rt or its own: a stated latency would be a number nothing measured."
+find = '''        if (ro->family_id == YRIG_FAMILY_MOUSE || ro->family_id == YRIG_FAMILY_WEBCAM)
+            return yrig__bad(r, yjs_get(o, "latency"), f, "family %s has no latency to measure", ro->family);'''
+replace = ''
+
+[[mutant]]
+id = "rig-182"
+name = "bounds on the mouse"
+test = "rig"
+why = "No loopback measures an emulation."
+find = '''        if (ro->family_id == YRIG_FAMILY_MOUSE)
+            return yrig__bad(r, yjs_get(o, "bounds"), f, "family mouse is an emulation: no loopback measures it");'''
+replace = ''
+
+[[mutant]]
+id = "rig-183"
+name = "tier 1 for a webcam"
+test = "rig"
+why = "Its t is SDL's stamp moved by one offset, not a fitted device clock: ysp/input.h's tier 1 does not apply."
+find = '''    bool clock = (YRIG__XFAM(fam) && fam != YRIG_FAMILY_MOUSE && fam != YRIG_FAMILY_WEBCAM) ||'''
+replace = '''    bool clock = (YRIG__XFAM(fam) && fam != YRIG_FAMILY_MOUSE) ||'''
+
+[[mutant]]
+id = "rig-184"
+name = "the mouse's SIM turned UNKNOWN"
+test = "rig"
+why = "UNKNOWN would hide that no eye was measured."
+find = '''    if (fam == YRIG_FAMILY_MOUSE && s.tier == YIN_TIER_SIM && r && yrig__family_id(r->family) == fam) return s;'''
+replace = ''
+
+[[mutant]]
+id = "rig-185"
+name = "SIM kept on any family"
+test = "rig"
+why = "A device source claiming SIM would pass through unchecked."
+find = '''    if (fam == YRIG_FAMILY_MOUSE && s.tier == YIN_TIER_SIM && r && yrig__family_id(r->family) == fam) return s;'''
+replace = '''    if (s.tier == YIN_TIER_SIM && r && yrig__family_id(r->family) == fam) return s;'''
+
+[[mutant]]
+id = "rig-186"
+name = "the webcam's edited key not seen by the glue"
+test = "rig"
+why = "The program would open the camera of the load while the hash records another."
+find = '''    if (strcmp(host, r->eye.host) != 0 || port != r->eye.port || strcmp(serial, r->eye.serial) != 0 ||
+        (fam == YRIG_FAMILY_WEBCAM && strcmp(r->key + YRIG__CAM_PREFIX, r->eye.camera) != 0)) {'''
+replace = '''    if (strcmp(host, r->eye.host) != 0 || port != r->eye.port || strcmp(serial, r->eye.serial) != 0) {'''
+
+[[mutant]]
+id = "rig-187"
+name = "an empty address given to the mouse and the webcam"
+test = "rig"
+why = "A desc reused from a tracker's open would have its address replaced by \"\", which those backends do not use but a log would show."
+find = '''    d->address = r->eye.host[0] ? r->eye.host : NULL;'''
+replace = '''    d->address = r->eye.host;'''
+
+[[mutant]]
+id = "rig-188"
+name = "the cam glue on any eye role"
+test = "rig"
+why = "An EyeLink role would fill a camera's desc that nothing opens, and say nothing."
+find = '''    if (yrig_family_id(r->family) != YRIG_FAMILY_WEBCAM) {'''
+replace = '''    if (0) {'''
+
+[[mutant]]
+id = "rig-189"
+name = "the webcam opened as a Pupil Core"
+test = "rig"
+why = "The default case of the backend switch."
+find = '''    case YRIG_FAMILY_WEBCAM:     d->backend = YEYE_BACKEND_WEBCAM; break;'''
+replace = ''
+
+[[mutant]]
+id = "rig-190"
+name = "the mouse opened as a Pupil Core"
+test = "rig"
+why = "As rig-189."
+find = '''    case YRIG_FAMILY_MOUSE:      d->backend = YEYE_BACKEND_MOUSE; break;'''
+replace = ''
+
+[[mutant]]
+id = "rig-191"
+name = "the cam glue skips ppd"
+test = "rig"
+why = "The validation's error in degrees needs the rig's pixels per degree; the default reports NaN."
+find = '''    if (ppd > 0.0) c->ppd = (float)ppd;'''
+replace = ''
+
+[[mutant]]
+id = "rig-192"
+name = "the cam glue clears the caller's CPUs"
+test = "rig"
+why = "All 0 is ysp/eye.h's default; a profile without cpus must leave the caller's set."
+find = '''    if (any) memcpy(c->cpus, r->eye.cpus, sizeof c->cpus);'''
+replace = '''    memcpy(c->cpus, r->eye.cpus, sizeof c->cpus);'''
+
+[[mutant]]
+id = "rig-193"
+name = "workers not written"
+test = "rig"
+why = "A stated option lost at the save, and the hash without it."
+find = '''        if (ok && ro->eye.workers) ok = yjs_set(a, opt, "workers", yjs_new_int(a, ro->eye.workers)) == YJS_OK;'''
+replace = ''
+
+[[mutant]]
+id = "rig-194"
+name = "a '/' refused in a camera name"
+test = "rig"
+why = "SDL's camera names may hold '/'; the serial rule is Neon's, not the webcam's."
+find = '''    if ((ro->family_id == YRIG_FAMILY_EYELINK || ro->family_id == YRIG_FAMILY_PUPIL_CORE) && strchr(ro->key, '/'))'''
+replace = '''    if (YRIG__EYE(ro->family_id) && ro->family_id != YRIG_FAMILY_PUPIL_NEON && strchr(ro->key, '/'))'''
+
+[[mutant]]
+id = "rig-195"
+name = "the CPUs written out of order"
+test = "rig"
+why = "The canonical form has one spelling per set; another order would change the hash with no change of meaning."
+find = '''            for (c = 0; ok && c <= YRIG__MAX_CPU; c++) {'''
+replace = '''            for (c = YRIG__MAX_CPU; ok && c >= 0; c--) {'''
