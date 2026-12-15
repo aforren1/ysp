@@ -260,13 +260,19 @@ function test_mex_eye()
     pause(0.05);
     ev = ysp_eye('events', h);
     check(sum([ev.control] == c.EyeControl.BLINK) == 2, 'mouse: a blink, its start and end');
-    % the calibration: look at each target for 150 ms, then accept it
+    % the calibration: look at each target for 150 ms, then accept it; each
+    % target's onset to 'cal_shown' (2.3.0), false for one not shown
+    check(~ysp_eye('cal_shown', h, 1, ysp_eye('now')), 'cal_shown: no procedure');
+    expect_error('ysp_eye:arg', @() ysp_eye('cal_shown', h, 0, ysp_eye('now')));
+    expect_error('ysp_eye:arg', @() ysp_eye('cal_shown', h, 1, -1));
     ysp_eye('cal_start', h, 'calibrate');
-    seen = 0; n = 0; t1 = tic;
+    seen = 0; n = 0; nshown = 0; t1 = tic;
     cr = ysp_eye('cal_poll', h);
     while ~any(strcmp(cr.state, {'result', 'failed'})) && toc(t1) < 10
         if cr.visible && cr.target_seq ~= seen
             seen = cr.target_seq; n = n + 1;
+            check(~ysp_eye('cal_shown', h, seen + 1, ysp_eye('now')), 'cal_shown: a target not up yet');
+            nshown = nshown + ysp_eye('cal_shown', h, seen, ysp_eye('now'));
             ysp_eye('mouse_feed', h, cr.x, cr.y);
             pause(0.15);
             ysp_eye('cal_accept', h);
@@ -275,6 +281,7 @@ function test_mex_eye()
         cr = ysp_eye('cal_poll', h);
     end
     check(strcmp(cr.state, 'result') && cr.result == 0 && cr.err_max < 0.01 && n == 9, 'mouse: calibration %s', cr.message);
+    check(nshown == 9, 'cal_shown: %d of 9 onsets taken', nshown);
     ysp_eye('cal_accept', h);
     check(strcmp(cal_next(h, 'result').state, 'done'), 'mouse: kept');
     ysp_eye('mouse_feed', h, 300, 300);
@@ -290,8 +297,9 @@ function test_mex_eye()
     tok = regexp(txt, '"name": "command",\s*"kind": "required",\s*"type": \[\s*"char",\s*"choices=\{([^}]*)\}"', 'tokens');
     cmds = {};
     for i = 1:numel(tok), cmds = [cmds, choices(tok{i}{1})]; end %#ok<AGROW>
-    % 40 since 2.2.0: cam_feed, cam_stats, cam_lost (test_mex_eye_webcam.m)
-    check(numel(cmds) == 40 && numel(unique(cmds)) == numel(cmds), 'signatures: %d commands', numel(cmds));
+    % 41 since 2.3.0: cal_shown; 40 since 2.2.0: cam_feed, cam_stats,
+    % cam_lost (test_mex_eye_webcam.m)
+    check(numel(cmds) == 41 && numel(unique(cmds)) == numel(cmds), 'signatures: %d commands', numel(cmds));
     for i = 1:numel(cmds)
         try
             ysp_eye(cmds{i});

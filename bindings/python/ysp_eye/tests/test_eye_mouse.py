@@ -159,6 +159,36 @@ def test_marks_commands_files_record():
         assert abs(eye.map_time(s.dev_ns) - s.t) < 1e-3
 
 
+def test_cal_shown():
+    with open_mouse() as eye:
+        with pytest.raises(ValueError):
+            eye.cal_shown(0, ye.now())
+        with pytest.raises(ValueError):
+            eye.cal_shown(1, -1.0)
+        with pytest.raises(ValueError):
+            eye.cal_shown(1 << 32, ye.now())
+        assert eye.cal_shown(1, ye.now()) is False          # no procedure
+        eye.cal_start(ye.CalWhat.CALIBRATE)
+        assert wait_for(lambda: eye.cal_poll().visible)
+        c = eye.cal_poll()
+        assert eye.cal_shown(c.target_seq + 1, ye.now()) is False   # not up yet
+        assert eye.cal_shown(c.target_seq, ye.now()) is True
+        eye.mouse_feed(c.x, c.y)
+        time.sleep(0.15)
+        eye.cal_accept()
+        assert wait_for(lambda: eye.cal_poll().target_seq == c.target_seq + 1)
+        assert eye.cal_shown(c.target_seq, ye.now()) is False       # moved on
+        eye.cal_stop()
+    ye.fake_reset()
+    eye = ye.Tracker(ye.Backend.EYELINK, fake=True, no_elevate=True)
+    try:
+        assert eye.cal_shown(1, ye.now()) is False          # EyeLink takes it into the record
+    finally:
+        eye.close()
+    with pytest.raises(ye.Closed):
+        eye.cal_shown(1, ye.now())
+
+
 def test_errors():
     with pytest.raises(ValueError):
         ye.Tracker(ye.Backend.MOUSE, mouse={"rate": 500})          # no such knob

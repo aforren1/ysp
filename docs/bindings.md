@@ -142,6 +142,7 @@ the EyeLink Developers Kit, as `ysp.device.Sim` does for boxes. Calls:
 | `samples()` drains the stream into a dict of `array.array` columns (`t` `'d'`, `t_ns` and `dev_ns` `'q'`, gaze `'f'`, `seq` `'I'`, `flags` `'H'`); MEX gives a struct of columns, n x 2 for the two eyes | No run-time dependency: only `ysp-rdk` needs NumPy, because its result is an array of millions of dots. `numpy.asarray(cols["x_left"])` is a view through the buffer protocol, with no copy. A list of structseqs would cost an object per sample (2000 a second) |
 | Events in the shared layout (`Event`, the 16 fields of [The input event](#the-input-event)) | `ysp.response` scores fixations and saccades with no import; `ysp.dataset` writes them as rows. `gaze_events=True` adds one `EYE_GAZE` event per sample, for a host that wants one queue |
 | Calibration is a poll loop that the caller drives: `cal_start`, then `cal_poll` each frame; the caller draws the target; at `CAL_RESULT`, `cal_accept` keeps and `cal_stop` discards | The header's design (docs/eye.md). A callback would need the reader to call into the interpreter. The tracker decides when a target is done; the binding only reports it |
+| A target's onset: `cal_shown(target_seq, onset)` (MEX: `'cal_shown', h, target_seq, onset`), the onset in seconds; `True` when queued, `False` when `cal_poll()` no longer shows that target, an error on every other code (`ErrorCode.NA` on Core and Neon) | The procedure can move on between the poll and the flip that drew the target, so a refusal for that reason is a normal outcome of a frame loop, not a fault; an exception there would end a loop that did nothing wrong. The `YEYE_REC_CAL_TARGET` records are not bound: the bindings do not expose the ring |
 | The mouse emulation: `Backend.MOUSE` (MEX `'mouse'`), its knobs as one `mouse=` dict (MEX: a `mouse` struct) with the C field names, times in seconds without `_ns`; the feed is `mouse_feed(x, y, t=None, blink=False, lost=False)` (MEX: `'mouse_feed', h, x, y, t, 'blink'`) and raises on every error code | The knobs belong to one backend, so one argument keeps the other backends' keywords clean; an unknown knob is refused like an unknown keyword. The feed raises on `ERR_FULL` as `mark()` does: under the GIL no second feeder exists (no `ERR_BUSY`), and the reader drains the ring every `poll` (500 us), so a full ring means a stalled reader |
 | The webcam: `Backend.WEBCAM` (MEX `'webcam'`), its settings as one `cam=` dict (MEX: a `cam` struct) with the C field names, times in seconds without `_ns` (`settle`, `capture`); `cam_feed(frame, t=None, *, format=None)`, `cam_lost(why)`, `cam_stats()` (MEX: `'cam_feed', h, img, t`, `'cam_lost'`, `'cam_stats'`). `ysp-eye` 0.5.1.1, MEX 2.2.0 | The pattern of the mouse emulation. The frame source stays the caller's (OpenCV, PsychoPy, MATLAB's `webcam`): a camera API in the binding would bring a dependency per platform, and the header takes frames, not a device |
 | Python's `cam_feed` takes any buffer of `uint8` (format `B`), H x W x 3 or 4. Since `ysp-eye` 0.5.1.2 it reads rows of tight pixels in place (`PyObject_GetBuffer`), also a crop of rows and columns, whose row stride is the pitch that `yeye_cam_feed()` takes; `yeye_cam_feed()` copies the frame into its queue, and the binding then releases the buffer. Any other view (flipped, transposed, a channel slice) is copied once into C order. The format is `PixelFormat.RGB24` for 3 channels and `RGBA32` for 4, unless `format=` names another of the same size (`BGR24` for OpenCV) | The way every binding here takes a buffer since the CPython 3.11 floor ([Reading buffers](#reading-buffers)). The 3.10 floor had no `PyObject_GetBuffer` in the Limited API, so 0.5.1.1 copied every frame through `memoryview.tobytes()`; reading in place halves the cost (below) |
@@ -1382,7 +1383,8 @@ no number of its own until 2.0.0 (group 4, below): `'version'` returned the
 header's. The adaptive MEX functions and `ysp_trials` had none either
 until 2.0.0 (group 3, below).
 
-`ysp-eye` is 0.5.1.3 (2026-12-15: binding change 3, a wait that the
+`ysp-eye` is 0.6.0 (2026-12-15: the header's v0.6.0, `cal_shown()`;
+the fourth number goes away with the header's move). 0.5.1.3 (2026-12-15: binding change 3, a wait that the
 exit's close ends does not return). 0.5.1.2 (2026-12-15: binding change 2, the CPython 3.11
 floor, `cam_feed` reads the frame in place). 0.5.1.1 (2026-12-15: the
 header's v0.5.1 and binding change 1, the webcam: `Backend.WEBCAM`, `PixelFormat`, `cam=`,
@@ -1397,7 +1399,7 @@ binding change 1: `Kind`, `EventType`, `EventFlag` and `Tier` are
 members only, the flat constants and the `*_name` functions and fields
 removed, the stub `ysp-stubs/eye.pyi`; 0.2.0 was the header's,
 2026-12-13: `info()["serial"]`, the mouse emulation's backend, `mouse=`
-and `mouse_feed()`). `ysp_eye('version')` returns 2.2.0 (2026-12-14: backend `'webcam'`,
+and `mouse_feed()`). `ysp_eye('version')` returns 2.3.0 (2026-12-15: `'cal_shown'`; 2.2.0, 2026-12-14: backend `'webcam'`,
 the open field `cam`, `'cam_feed'`, `'cam_lost'` and `'cam_stats'`; 2.1.0,
 the same day: the input sets' names from the shared tables, which add `'user'` to `Kind` in
 `'constants'`; 2.0.0, the same day:

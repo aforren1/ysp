@@ -81,8 +81,9 @@
  * (docs/bindings.md, "Versions"). .1 (2026-12-14): the webcam (cam=,
  * cam_feed, cam_stats, cam_lost, Backend.WEBCAM, PixelFormat). .2
  * (2026-12-15): the CPython 3.11 floor, cam_feed reads frames in place. .3
- * (2026-12-15): a wait that the exit's close ends does not return. */
-#define EY_VERSION YEYE_VERSION_STRING ".3"
+ * (2026-12-15): a wait that the exit's close ends does not return. From
+ * ysp/eye.h v0.6.0 (cal_shown) the header's version alone. */
+#define EY_VERSION YEYE_VERSION_STRING
 
 static PyObject* EyError;
 static PyObject* EyClosed;
@@ -1326,6 +1327,34 @@ static PyObject* Tracker_cal_key(PyObject* self, PyObject* arg) {
     return ey_rc(t, yeye_cal_key(t->b->e, (int)key), "cal_key");
 }
 
+/* The flip onset of a target's first frame. False, not an error, when
+ * the target is no longer shown: the procedure can move on between the
+ * poll and the flip, and a frame loop must not stop on that race. */
+static PyObject* Tracker_cal_shown(PyObject* self, PyObject* args, PyObject* kwds) {
+    static char* kw[] = { "target_seq", "onset", NULL };
+    TrackerObject* t = TR(self);
+    long long seq;
+    PyObject *seq_o, *on_o;
+    int64_t onset;
+    int rc;
+    char msg[160];
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "OO", kw, &seq_o, &on_o)) return NULL;
+    seq = PyLong_AsLongLong(seq_o);
+    if (seq == -1 && PyErr_Occurred()) return NULL;
+    if (seq <= 0 || seq > 0xffffffffll) { PyErr_SetString(PyExc_ValueError, "target_seq: 1 to 4294967295"); return NULL; }
+    if (ey_seconds(on_o, "onset", EY_S_POS, &onset) < 0) return NULL;
+    if (onset <= 0) { PyErr_SetString(PyExc_ValueError, "onset: seconds on now(), > 0"); return NULL; }
+    if (tr_check(t) < 0) return NULL;
+    rc = yeye_cal_shown(t->b->e, (uint32_t)seq, onset);
+    if (rc == YEYE_OK) Py_RETURN_TRUE;
+    /* open (tr_check): STATE says the target is not shown now */
+    if (rc == YEYE_ERR_STATE) Py_RETURN_FALSE;
+    /* yeye_cal_shown writes no message (any thread may call it) */
+    snprintf(msg, sizeof msg, "cal_shown: ysp_eye: %s%s", yeye_strerror(rc),
+             rc == YEYE_ERR_NA ? " (the backend draws no targets: Core, Neon)" : "");
+    return ey_fail(EyError, rc, msg);
+}
+
 /* ---- status ---- */
 
 static PyObject* Tracker_map_time(PyObject* self, PyObject* arg) {
@@ -1563,6 +1592,11 @@ static PyMethodDef Tracker_methods[] = {
       "CalState.TARGET: accept the fixation on the target; CalState.RESULT: keep the result (CalState.DONE)." },
     { "cal_key", Tracker_cal_key, METH_O,
       "cal_key($self, key, /)\n--\n\nA key to the tracker (EyeLink: 'c' 99, 'v' 118, Enter 13, Escape 27)." },
+    { "cal_shown", EY_FN(Tracker_cal_shown), EY_KW,
+      "cal_shown($self, /, target_seq, onset)\n--\n\n"
+      "The flip onset (seconds on now()) of the first frame that drew target target_seq. The webcam starts the "
+      "target's capture its settle time after it; EyeLink and the mouse record it. False when cal_poll() no longer "
+      "shows that target; Error(ErrorCode.NA) on Core and Neon." },
     { "cal_stop", Tracker_cal_stop, METH_NOARGS,
       "cal_stop($self, /)\n--\n\nEnd the procedure; at CalState.RESULT discard the result (CalState.ABORTED)." },
     { "mouse_feed", EY_FN(Tracker_mouse_feed), EY_KW,

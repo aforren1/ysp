@@ -223,10 +223,11 @@ id = "eye-21"
 name = "close drops the marks in the queue"
 test = "eye"
 why = "A mark made just before close (the session's last trigger) must reach the file."
-find = '''        /* the marks already queued go out before the link closes */
+find = '''         * procedure's targets are written while the ring is still ours */
         yeye__drain_queue(e);
 '''
-replace = ''
+replace = '''         * procedure's targets are written while the ring is still ours */
+'''
 
 [[mutant]]
 id = "eye-22"
@@ -514,6 +515,49 @@ find = '''                e->cal.state = YEYE_CAL_FAILED;
                 yeye__cal_end_rec(e);
             }'''
 replace = '''            }'''
+
+[[mutant]]
+id = "eye-55"
+name = "a target's record without its position"
+test = "eye"
+why = "v0.6.0: the record says where the target was, through desc.map (the drift target 481, 271)."
+find = "        e->tgt.x = e->cal.x;\n"
+replace = ""
+
+[[mutant]]
+id = "eye-56"
+name = "an accept on a target not flagged"
+test = "eye"
+why = "v0.6.0: YEYE_TGT_ACCEPTED tells an accepted target from one the procedure moved past."
+find = "            if (m.kind == YEYE__Q_ACCEPT && e->tgt_on && e->cal.state == YEYE_CAL_TARGET) e->tgt.flags |= YEYE_TGT_ACCEPTED;"
+replace = ""
+
+[[mutant]]
+id = "eye-57"
+name = "the onset not kept"
+test = "eye"
+why = "v0.6.0: the record holds the onset that yeye_cal_shown() gave; EyeLink records nothing else of it."
+find = "    e->tgt.onset = onset;\n"
+replace = ""
+
+[[mutant]]
+id = "eye-58"
+name = "the record without its procedure"
+test = "eye"
+why = "v0.6.0: u16[19]'s top 4 bits tell a calibration's targets from a validation's and a drift check's."
+find = "    u.u16[19] = (uint16_t)((g->flags & 0x0fffu) | ((uint32_t)g->what & 0xfu) << 12);"
+replace = "    u.u16[19] = (uint16_t)(g->flags & 0x0fffu);"
+
+[[mutant]]
+id = "eye-59"
+name = "a stop does not cut the target"
+test = "eye"
+why = "v0.6.0: a target the caller stopped on must not read as one the procedure finished."
+find = """            rc = be->cal(e, YEYE__CAL_STOP, 0, 0.0f, 0.0f);
+            yeye__tgt_cut(e);
+"""
+replace = """            rc = be->cal(e, YEYE__CAL_STOP, 0, 0.0f, 0.0f);
+"""
 
 [[mutant]]
 id = "pupil-01"
@@ -1308,6 +1352,103 @@ why = "The core, not the load, opens the gate once the instance is whole; with t
 find = """    case YEYE_BACKEND_MOUSE:      return 1u;
 """
 replace = ""
+
+[[mutant]]
+id = "mouse-43"
+name = "yeye_cal_shown() takes a target not shown"
+test = "mouse"
+why = "v0.6.0: a call for a target yeye_cal_poll() does not show must fail at once, so the caller hears it."
+find = "    if (!shown) return YEYE_ERR_STATE;\n"
+replace = ""
+
+[[mutant]]
+id = "mouse-44"
+name = "the reader takes an onset for the target before"
+test = "mouse"
+why = "v0.6.0: a call that crossed the reader's move would give the next target the last one's onset."
+find = '    if (!e->tgt_on || seq != e->tgt.seq) why = "not the target shown";'
+replace = '    if (!e->tgt_on) why = "not the target shown";'
+
+[[mutant]]
+id = "mouse-45"
+name = "a second onset replaces the first"
+test = "mouse"
+why = "v0.6.0: the first frame that drew the target is the onset; a later call is a later frame or a mistake."
+find = '    else if (e->tgt.flags & YEYE_TGT_SHOWN) why = "a second onset";'
+replace = ""
+
+[[mutant]]
+id = "mouse-46"
+name = "an onset before the target appeared"
+test = "mouse"
+why = "v0.6.0: no flip can show a target before the reader put it up; such a time is on another clock or for another target."
+find = '    else if (onset < e->tgt.t_on) why = "before the target appeared";'
+replace = ""
+
+[[mutant]]
+id = "mouse-47"
+name = "an onset far ahead"
+test = "mouse"
+why = "v0.6.0: an onset 2 s after the reader's time is not a flip record's; it would move the webcam's window past the target."
+find = '    else if (onset > now + YRT_S(1)) why = "more than 1 s ahead";'
+replace = ""
+
+[[mutant]]
+id = "mouse-48"
+name = "a loss does not cut the target"
+test = "mouse"
+why = "v0.6.0: a target the link's loss ended must read as cut."
+find = """    yeye__set_record(e, YEYE_RECORD_OFF, YEYE_WHY_LOST);
+    yeye__tgt_cut(e);
+"""
+replace = """    yeye__set_record(e, YEYE_RECORD_OFF, YEYE_WHY_LOST);
+"""
+
+[[mutant]]
+id = "mouse-49"
+name = "a new procedure does not cut the target"
+test = "mouse"
+why = "v0.6.0: the old procedure's target ends uncut later, or merges with the new procedure's target 1 (the same seq)."
+find = """            yeye__tgt_cut(e);
+            e->tgt.seq = 0;
+"""
+replace = """            e->tgt.seq = 0;
+"""
+
+[[mutant]]
+id = "mouse-50"
+name = "the mouse's window not at the accept"
+test = "mouse"
+why = "v0.6.0: the record's window is the 100 ms the measure averaged, up to the accept."
+find = "            b->mt[b->cal_idx] = yeye__now(e);\n"
+replace = "            b->mt[b->cal_idx] = 0;\n"
+
+[[mutant]]
+id = "mouse-51"
+name = "the mouse's measure counts no samples"
+test = "mouse"
+why = "v0.6.0: the record's frames are the samples the target's gaze came from."
+find = "    *frames = (uint32_t)b->mok[k];\n"
+replace = "    *frames = b->mok[k] ? 1u : 0u;\n"
+
+[[mutant]]
+id = "mouse-52"
+name = "a target begins again after it ended"
+test = "mouse"
+why = "v0.6.0: a seq seen before is the same target; a second record would count it twice."
+find = "    if (on && !e->tgt_on && e->cal.target_seq != e->tgt.seq) {"
+replace = "    if (on && !e->tgt_on) {"
+
+[[mutant]]
+id = "mouse-53"
+name = "the close does not cut the target"
+test = "mouse"
+why = "v0.6.0: a procedure's target at the close would have no record; the ring is the caller's after it."
+find = """        yeye__drain_queue(e);
+        yeye__tgt_cut(e);
+"""
+replace = """        yeye__drain_queue(e);
+"""
 # The cam- mutants: the webcam backend. "cam" runs eye_cam_test: the unit
 # checks, the saccade.js fixtures and the crop.ts differential when
 # tools/vendor_eye_cam.py --write --test-data has run and Node is there,
@@ -1800,8 +1941,8 @@ id = "cam-56"
 name = "the targets' y from the width"
 test = "cam_unit"
 why = "Targets are fractions of the display's own width and height."
-find = "            float tx = p->grid[2 * p->idx] * (float)e->d.screen_w, ty = p->grid[2 * p->idx + 1] * (float)e->d.screen_h;"
-replace = "            float tx = p->grid[2 * p->idx] * (float)e->d.screen_w, ty = p->grid[2 * p->idx + 1] * (float)e->d.screen_w;"
+find = "                p->ty[k] = p->grid[2 * k + 1] * (float)e->d.screen_h;"
+replace = "                p->ty[k] = p->grid[2 * k + 1] * (float)e->d.screen_w;"
 
 [[mutant]]
 id = "cam-57"
@@ -1920,10 +2061,10 @@ replace = "    api = base->get_api(YEYE__ORT_API_VERSION);\n    if (0) {"
 
 [[mutant]]
 id = "cam-71"
-name = "a validation without a map"
+name = "a validation or a drift check without a map"
 test = "cam_unit"
-why = "Validation needs gaze; without a map every target would get no frames."
-find = "        if (arg == YEYE_CAL_VALIDATE && !b->have_kernel) return YEYE_ERR_STATE;"
+why = "Validation and the drift check (v0.6.0) need gaze; without a map every target would get no frames."
+find = "        if (arg != YEYE_CAL_CALIBRATE && !b->have_kernel) return YEYE_ERR_STATE;"
 replace = ""
 
 [[mutant]]
@@ -2543,3 +2684,116 @@ test = "cam_unit"
 why = "v0.5.0: the connect must fail with the reason, not load the unchecked members."
 find = "        if (yeye__cam_bundle(bundle, blen, off, len, nt->sha, why, sizeof why) != 0) {"
 replace = "        if (yeye__cam_bundle(bundle, blen, off, len, nt->sha, why, sizeof why) != 0 && 0) {"
+
+[[mutant]]
+id = "cam-148"
+name = "the onset does not move the window"
+test = "cam_unit"
+why = "v0.6.0: the capture starts settle_ns after the display showed the target, not after the reader's step."
+find = "    p->cap0[p->idx] = yeye__after(onset, b->cd.settle_ns);\n"
+replace = ""
+
+[[mutant]]
+id = "cam-149"
+name = "the window from the onset without the settle"
+test = "cam_unit"
+why = "v0.6.0: the eyes need settle_ns to reach the target after it appeared."
+find = "    p->cap0[p->idx] = yeye__after(onset, b->cd.settle_ns);\n"
+replace = "    p->cap0[p->idx] = onset;\n"
+
+[[mutant]]
+id = "cam-150"
+name = "the onset moves a window that took frames"
+test = "cam_unit"
+why = "v0.6.0: a frame counted for the target cannot be taken back."
+find = "    if (p->phase != 1 || seq != p->seq || p->pt_rows[p->idx] > 0 || p->acc[p->idx]) return YEYE_TGT_KEPT;"
+replace = "    if (p->phase != 1 || seq != p->seq || p->acc[p->idx]) return YEYE_TGT_KEPT;"
+
+[[mutant]]
+id = "cam-151"
+name = "the onset moves a window an accept started"
+test = "cam_unit"
+why = "v0.6.0: the accept said the eyes are on the target; a later onset must not delay its capture."
+find = "    if (p->phase != 1 || seq != p->seq || p->pt_rows[p->idx] > 0 || p->acc[p->idx]) return YEYE_TGT_KEPT;"
+replace = "    if (p->phase != 1 || seq != p->seq || p->pt_rows[p->idx] > 0) return YEYE_TGT_KEPT;"
+
+[[mutant]]
+id = "cam-152"
+name = "the onset of another target moves the window"
+test = "cam_unit"
+why = "v0.6.0: the backend checks the seq too; the core's check and the backend's step are not one."
+find = "    if (p->phase != 1 || seq != p->seq || p->pt_rows[p->idx] > 0 || p->acc[p->idx]) return YEYE_TGT_KEPT;"
+replace = "    if (p->phase != 1 || p->pt_rows[p->idx] > 0 || p->acc[p->idx]) return YEYE_TGT_KEPT;"
+
+[[mutant]]
+id = "cam-153"
+name = "a target's record never waits for its frames"
+test = "cam_unit"
+why = "v0.6.0: the webcam's frames come after their capture times; a record written at the target change misses them."
+find = "    return (p->phase == 1 || p->phase == 2) && p->last_t < *w1 ? YEYE__PENDING : YEYE_OK;"
+replace = "    return YEYE_OK;"
+
+[[mutant]]
+id = "cam-154"
+name = "the drift offset not applied"
+test = "cam_unit"
+why = "v0.6.0: a kept drift check moves the next samples by its offset."
+find = "                s->x[0] = s->x[1] = (float)(gx + b->off_x);"
+replace = "                s->x[0] = s->x[1] = (float)gx;"
+
+[[mutant]]
+id = "cam-155"
+name = "the drift check measures the corrected gaze"
+test = "cam_unit"
+why = "v0.6.0: the new offset replaces the old one, so it must come from the map's own gaze; from the corrected gaze a second check would find only the change."
+find = """                p->vsx[k] += gx;
+                p->vsy[k] += gy;
+"""
+replace = """                p->vsx[k] += s->x[0];
+                p->vsy[k] += s->y[0];
+"""
+
+[[mutant]]
+id = "cam-156"
+name = "the drift offset's sign"
+test = "cam_unit"
+why = "v0.6.0: the offset moves the gaze onto the target; the other sign doubles the error."
+find = "    p->new_dx = (float)(p->tx[0] - mx);"
+replace = "    p->new_dx = (float)(mx - p->tx[0]);"
+
+[[mutant]]
+id = "cam-157"
+name = "a kept calibration keeps the old offset"
+test = "cam_unit"
+why = "v0.6.0: the offset was measured on the old map; on the new one it is an error."
+find = "                b->off_x = b->off_y = 0.0f;\n"
+replace = ""
+
+[[mutant]]
+id = "cam-158"
+name = "a drift check without a frame passes"
+test = "cam_unit"
+why = "v0.6.0: with no gaze there is no offset; keeping it would put NaN or 0 in use."
+find = """    if (!p->pt_rows[0]) {
+        p->result = -1;"""
+replace = """    if (!p->pt_rows[0]) {
+        p->result = 0;"""
+
+[[mutant]]
+id = "cam-159"
+name = "a drift target far off the display"
+test = "cam_unit"
+why = "v0.6.0: the point must be a finite place in display px; NaN or 1e30 would poison the offset."
+find = "        if (arg == YEYE_CAL_DRIFT && !(x >= -1e7f && x <= 1e7f && y >= -1e7f && y <= 1e7f)) return YEYE_ERR_ARG;\n"
+replace = ""
+
+[[mutant]]
+id = "cam-160"
+name = "a discarded drift check applied"
+test = "cam_unit"
+why = "v0.6.0: as every procedure here, a result is in use only when kept."
+find = """    case YEYE__CAL_STOP:
+        p->phase = 0;"""
+replace = """    case YEYE__CAL_STOP:
+        if (p->phase == 3 && p->what == YEYE_CAL_DRIFT && p->result == 0) { b->off_x = p->new_dx; b->off_y = p->new_dy; }
+        p->phase = 0;"""

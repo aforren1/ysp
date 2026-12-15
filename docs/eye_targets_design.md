@@ -1,6 +1,11 @@
 # Animated eye-tracker targets: design
 
-Status: proposal, 2026-12-15. Nothing on this page is built. It answers
+Status: proposal, 2026-12-15. Step 1 of section 7 is built:
+`ysp/eye.h` v0.6.0 has `yeye_cal_shown()`, `YEYE_REC_CAL_TARGET` and
+the webcam's drift check ([eye.md](eye.md), "Decisions" and "Webcam:
+decisions"). Where the build departs from sections 3.1 to 3.3 and 3.6,
+a note there says so; the header and eye.md win. The rest is not built.
+It answers
 "what is the path to animated targets and target sequences for eye
 trackers", from the C headers to the player and the experiment format.
 The basis: `ysp/eye.h` v0.5.1 ([eye.md](eye.md)), `ysp/timeline.h`
@@ -174,6 +179,13 @@ appeared, from that frame's flip record. It queues like
 `yeye_cal_accept()` and returns at once. A call for a target that is not
 the current one is ignored.
 
+Built (v0.6.0), with these changes: a call for a target that
+`yeye_cal_poll()` does not show returns `YEYE_ERR_STATE`; the reader
+checks again and ignores, with a TEXT record, a call whose target moved
+on, a second onset, an onset before the target appeared and one more
+than 1 s ahead. The webcam moves the window only while it has taken no
+frame and no accept started it (`YEYE_TGT_MOVED`, else `YEYE_TGT_KEPT`).
+
 Why: eye.h knows when its reader advanced, not when the display showed
 the target. The difference is the reader's publication (up to one
 `poll_ns`, 0.5 ms), the frame loop's next poll, and the flip: about one
@@ -200,12 +212,27 @@ reader: `target_seq`, the target in the tracker's units and through
 the onset. A ring log then shows the whole procedure without the caller's
 data.
 
+Built (v0.6.0) as one record per target, not two: it is written when the
+target ended and its frames are in (the webcam's frames arrive after
+their capture times), and it holds the onset, the capture window, the
+position through `desc.map`, `target_seq`, the frames taken, flags and
+the procedure. The record's time is the write time; the reader's time of
+the target change is not stored (the 40-byte payload is full). A queue
+of 16 targets waits for frames; when it is full the oldest is written
+with `YEYE_TGT_PARTIAL`.
+
 ### 3.3 Webcam drift check
 
 `YEYE_CAL_DRIFT` on the webcam: one target at the given point, the same
 settle and capture, the offset as the mean gaze minus the target, kept on
 `yeye_cal_accept()` and added after the ridge map. The mouse backend
 already does this, so the code and the test shape exist.
+
+Built (v0.6.0). The offset added is the target minus the mean gaze (the
+sign that moves the gaze onto the target). The check needs a kept
+calibration (`YEYE_ERR_STATE` before), replaces the last offset, and a
+kept calibration clears it. No degree threshold: result -1 only when no
+frame had gaze.
 
 ### 3.4 Path calibration (webcam, mouse)
 
@@ -264,6 +291,10 @@ A new function in the bindings' tables and a new record kind: a minor
 bump, `ysp/eye.h` v0.6.0, and the Python binding's `pyproject.toml`
 (CLAUDE.md, "Changing a header"). No struct changes layout, except a
 `yeye_cam_desc` that gains `lag_ns` and `skip_ns` for 3.4.
+
+Built: `yeye_tracker` grows (the reader's target state), and the
+backend table gains `cal_shown` and `cal_target`. No public desc or
+result struct changed. `ysp-eye` 0.6.0, MEX `ysp_eye` 2.3.0.
 
 ## 4. The player and the format
 

@@ -3925,6 +3925,40 @@
               "kind": "required",
               "type": [
                 "char",
+                "choices={'cal_shown'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "target_seq",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            },
+            {
+              "name": "onset",
+              "kind": "required",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
                 "choices={'map_time'}"
               ]
             },

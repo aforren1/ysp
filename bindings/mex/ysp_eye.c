@@ -72,14 +72,15 @@
 #include <limits.h>
 
 /* The binding's own version; the second output of 'version' is the header's. */
-/* 2.2.0: the webcam: backend 'webcam', the open's cam struct, 'cam_feed',
+/* 2.3.0: 'cal_shown', a target's flip onset (ysp/eye.h v0.6.0, 2026-12-15).
+ * 2.2.0: the webcam: backend 'webcam', the open's cam struct, 'cam_feed',
  * 'cam_stats', 'cam_lost' (2026-12-14).
  * 2.1.0: the shared tables (bindings/share/): 'constants' Kind has USER, as
  * ysp.input.Kind (2026-12-14).
  * 2.0.0: an enum is its name only, in and out (docs/bindings.md, "One way");
  * 'constants' only for the numeric arrays; no 'strerror', no *_name fields.
  * 1.1.0: info.serial, open fields serial and mouse, 'mouse_feed' (ysp/eye.h v0.2.0) */
-#define EM_BINDING_VERSION "2.2.0"
+#define EM_BINDING_VERSION "2.3.0"
 
 typedef struct em_eye {
     yeb_eye  b;
@@ -1031,6 +1032,26 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         em_eye* t = em_open_get(prhs[1]);
         int rc = cmd[4] == 'a' ? yeye_cal_accept(t->b.e) : yeye_cal_stop(t->b.e);
         if (rc < 0) em_fail(t, cmd, rc);
+        return;
+    }
+    /* false, not an error, when the target is no longer shown: the
+     * procedure can move on between the poll and the flip */
+    if (strcmp(cmd, "cal_shown") == 0) {
+        em_eye* t = em_open_get(prhs[1]);
+        uint32_t seq;
+        int64_t onset;
+        int rc;
+        pm_nargs(nrhs, 4, "ok = ysp_eye('cal_shown', h, target_seq, onset)");
+        seq = em_u32(prhs[2], "target_seq");
+        onset = em_seconds(prhs[3], "onset", EM_POS);
+        if (seq == 0) pm_err("arg", "target_seq: 1 to 2^32 - 1");
+        if (onset <= 0) pm_err("arg", "onset: seconds on ysp_eye('now'), > 0");
+        rc = yeye_cal_shown(t->b.e, seq, onset);
+        if (rc < 0 && rc != YEYE_ERR_STATE)
+            /* yeye_cal_shown writes no message (any thread may call it) */
+            pm_err(em_id(rc), "cal_shown: ysp_eye: %s%s", yeye_strerror(rc),
+                   rc == YEYE_ERR_NA ? " (the backend draws no targets: Core, Neon)" : "");
+        plhs[0] = mxCreateLogicalScalar(rc == YEYE_OK);
         return;
     }
     if (strcmp(cmd, "cal_key") == 0) {

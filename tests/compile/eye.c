@@ -3,7 +3,8 @@
  * with warnings as errors; eye.cpp builds the same source as C++17. It
  * opens libeyelink_core from a path that does not exist (the loader must
  * report it, not crash), opens Neon without the phone's address
- * (refused), opens the mouse emulation with a rate it refuses, opens the
+ * (refused), opens the mouse emulation with a rate it refuses (and gives
+ * the closed instance a target onset, refused), opens the
  * webcam without ONNX Runtime (refused) and with an OrtApiBase without
  * GetApi (refused), and lays out a stream ring.
  * Returns 0. */
@@ -48,6 +49,7 @@ typedef struct eye_api {
     uint32_t (*stream_capacity)(const yeye_stream*);
     uint32_t (*stream_dropped)(yeye_stream*);
     int  (*mouse_feed)(yeye_tracker*, float, float, int64_t, uint32_t);
+    int  (*cal_shown)(yeye_tracker*, uint32_t, int64_t);   /* v0.6.0 */
 } eye_api;
 
 static const eye_api g_api = {
@@ -56,7 +58,7 @@ static const eye_api g_api = {
     yeye_map_time, yeye_mark, yeye_command, yeye_record_start, yeye_record_stop, yeye_record_state,
     yeye_file_open, yeye_file_close, yeye_file_receive, yeye_cal_start, yeye_cal_poll, yeye_cal_accept,
     yeye_cal_key, yeye_cal_stop, yeye_stream_init, yeye_stream_read, yeye_stream_capacity, yeye_stream_dropped,
-    yeye_mouse_feed
+    yeye_mouse_feed, yeye_cal_shown
 };
 
 /* The webcam backend's entry points (YEYE_BACKEND_WEBCAM). */
@@ -121,6 +123,8 @@ int main(void) {
     d.mouse = &md;
     ok = ok && !g_api.open(&e, &d) && strstr(g_api.error(&e), "desc.mouse") != NULL;
     ok = ok && g_api.mouse_feed(&e, 1, 1, 0, 0) == YEYE_ERR_STATE;
+    /* v0.6.0: a target's onset on a closed instance; the record's kind */
+    ok = ok && g_api.cal_shown(&e, 1, 1) == YEYE_ERR_STATE && YEYE_REC_CAL_TARGET == 41u;
     ok = ok && g_api.stream_init(&s, mem, sizeof mem) == 0 && g_api.stream_capacity(&s) == 64;
     ok = ok && sizeof(yeye_sample) == 64 && strcmp(g_api.version(), YEYE_VERSION_STRING) == 0;
     {   /* v0.2.0: the unit's serial; "" before a connect */
