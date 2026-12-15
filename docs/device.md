@@ -1302,9 +1302,10 @@ compared: pair a reading of each clock before you mix their times.
   MSVC, MinGW and gcc, never run (no LPT port here; devices_spec 16,
   decision 12).
 - The rig profile's eye tracker and VPixx roles (v0.7.0): no device run,
-  no loopback tool for their `latency` and `bounds`, no CLI or binding
-  setter for their options (edit the file), and no player step that opens
-  them (docs/eye.md, docs/dpx.md).
+  no loopback tool for their `latency` and `bounds`, and no CLI or binding
+  setter for their options (edit the file). The player opens them from
+  0.16.0 (docs/player.md, "How-to: use an eye tracker or a VPixx device"),
+  run only against the fakes.
 - The rig profile: `rigfile_bounds` and `rigfile_onset` (v0.4.0) ran on
   simulated boards and a generated CSV only. Not built: bounds of an `lsl`
   role (the LabStreamer), the line-in as the bounds' reference, one onset

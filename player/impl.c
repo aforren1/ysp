@@ -22,6 +22,12 @@
 #include "ysp/rdk.h"
 #define YSP_RIGFILE_IMPLEMENTATION
 #include "ysp/rigfile.h"
+/* after ysp/gfx.h, as examples/eye/mouse_gaze.c builds them: eye trackers
+ * and VPixx devices as roles (devices.c) */
+#define YSP_EYE_IMPLEMENTATION
+#include "ysp/eye.h"
+#define YSP_DPX_IMPLEMENTATION
+#include "ysp/dpx.h"
 #define YSP_DATASET_IMPLEMENTATION
 #include "ysp/dataset.h"
 #define YSP_PACK_IMPLEMENTATION

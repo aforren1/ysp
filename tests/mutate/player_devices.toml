@@ -1,0 +1,112 @@
+# player/devices.c mutants: the eye tracker's and the VPixx device's roles.
+# The test (tests/player/devices_test.c, PL_DEVICES_MUT) compiles the
+# player's sources into itself and runs both roles against the fakes of
+# tests/adapt (an EyeLink library and libdpx), with no screen.
+header = "devices.c"
+
+[test.devices]
+source = "tests/player/devices_test.c"
+compiler = "gcc"
+flags = ["-std=c11", "-O1", "-w", "-DPL_DEVICES_MUT", "-I$YSP_SDL3/include", "-I$YSP_MINIAUDIO"]
+libs = ["-L$YSP_SDL3/lib", "-Wl,-rpath,$YSP_SDL3/lib", "-lSDL3", "-lm", "-lpthread", "-ldl"]
+timeout = 120
+
+# the frame loop's part: tests/player/real_test.py's devices case (a
+# window, uinput, player_fake_devices in YPL_BIN/player)
+[test.real]
+source = "tests/player/mut_real.c"
+compiler = "gcc"
+flags = ["-std=c11", "-O1", "-w", "-I$YSP_SDL3/include", "-I$YSP_MINIAUDIO"]
+libs = ["-L$YSP_SDL3/lib", "-Wl,-rpath,$YSP_SDL3/lib", "-lSDL3", "-lm", "-lpthread", "-ldl"]
+timeout = 900
+env = { YPL_REPO = "{repo}" }
+env_default = { YPL_BIN = "{repo}/build/linux" }
+
+[[mutant]]
+id = "dv-10"
+env = { YPL_REAL_CASES = "devices" }
+name = "the samples do not reach the stream"
+test = "real"
+why = "devices_spec 11.4: an eye tracker's data is a stream of every sample."
+find = '''                if (r->stream >= 0 && p->ds_open && pl_wq_push_row(p, r->stream, &w, sizeof w) < 0) return -1;'''
+replace = ''''''
+
+[[mutant]]
+id = "dv-01"
+name = "a VPixx code at the flip is written at the flip"
+test = "devices"
+why = "A vsync write waits in the device for the next sync: it starts half a frame before the flip, so the sync it waits for is the flip's."
+find = '''    if (x->fam->kind == PL_X_DPX) return ydpx_trigger_channel(x->dpx, -x->period_ns / 2);'''
+replace = '''    if (x->fam->kind == PL_X_DPX) return ydpx_trigger_channel(x->dpx, 0);'''
+
+[[mutant]]
+id = "dv-02"
+name = "an input event has no role"
+test = "devices"
+why = "A device's event joins its role by the role's index (ydev_roles), as a box's."
+find = '''    r.aux = x->device;'''
+replace = '''    r.aux = 0;'''
+
+[[mutant]]
+id = "dv-03"
+name = "a recording that a lost link ended is not asked again"
+test = "devices"
+why = "EyeLink sends samples only while it records; after a reconnect the stream stays empty."
+find = '''                (void)yeye_record_start(x->eye, 0);   /* asked, not waited for */'''
+replace = ''''''
+
+[[mutant]]
+id = "dv-11"
+name = "a recording the operator stopped is started again"
+test = "devices"
+why = "Only a reconnect ends a recording against the operator's will; a stop on the tracker stays (the tracker's opens did not change)."
+find = '''                if (st.opens != x->record_opens && now - x->record_asked >= PL_EYE_RETRY_NS) {'''
+replace = '''                if (now - x->record_asked >= PL_EYE_RETRY_NS) {'''
+
+[[mutant]]
+id = "dv-04"
+name = "the mouse emulation gets no positions"
+test = "devices"
+why = "The mouse backend's gaze is the screen's mouse: the frame loop feeds it."
+find = '''        if (x && x->eye_open && x->feed_mouse) (void)yeye_mouse_feed(x->eye, in->x, in->y, in->t, 0);'''
+replace = ''''''
+
+[[mutant]]
+id = "dv-05"
+name = "the session's end does not stop the recording"
+test = "devices"
+why = "The tracker's own file ends with the session; its last samples come before the close."
+find = '''        if (x && x->eye_open && yeye_record_state(x->eye) != YEYE_RECORD_OFF) (void)yeye_record_stop(x->eye, YRT_S(PL_EYE_RECORD_S));'''
+replace = ''''''
+
+[[mutant]]
+id = "dv-06"
+name = "a failed VPixx write waits for a marker"
+test = "devices"
+why = "A failed write latches no marker: held, it would go only as stale."
+find = '''        if (r->u.u16[18] & YDPX_OUT_FAILED) return -1;   /* no marker */'''
+replace = ''''''
+
+[[mutant]]
+id = "dv-07"
+name = "any marker completes the held write"
+test = "devices"
+why = "The marker's output number must be the held write's: one register, and a later write takes it over."
+find = '''    if (!x->has_held || x->held.u.u16[19] != r->u.u16[15]) return 0;'''
+replace = '''    if (!x->has_held) return 0;'''
+
+[[mutant]]
+id = "dv-08"
+name = "the row keeps the write's start"
+test = "devices"
+why = "The marker's mapped time is when the code reached the pins (at the sync for a vsync write)."
+find = '''    ready->u.i64[0] = r->u.i64[1];'''
+replace = ''''''
+
+[[mutant]]
+id = "dv-09"
+name = "a held write is stale at its own time"
+test = "devices"
+why = "Only a write older than the wait goes without its marker."
+find = '''        if (x && x->has_held && x->held.t_ns < before) {'''
+replace = '''        if (x && x->has_held && x->held.t_ns <= before) {'''
