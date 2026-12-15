@@ -558,7 +558,7 @@ class Tracker:
         """Backend.MOUSE: the position in display pixels at t (seconds on now(); None: now). blink: the eyes are closed; lost: out of view (with either, x and y may be NaN). The samples hold the newest position until the next feed. Raises Error (ErrorCode.FULL when 1024 feeds wait, ErrorCode.NA for another backend)."""
 
     def cam_feed(self, frame: Buffer, t: float | None=None, *, format: PixelFormat | None=None) -> None:
-        """Backend.WEBCAM: one camera frame, a buffer of uint8 height x width x 3 or 4 (a NumPy array, an OpenCV frame, a memoryview), rows top first, at its capture time t (seconds on now(); None: the call's time). format: a PixelFormat; None: RGB24 for 3 channels, RGBA32 for 4 (OpenCV's frames are BGR24). The header copies the frame and returns; the binding passes the buffer's memory without a copy of its own. A frame the worker has not taken when the next comes is replaced (cam_stats()['dropped']). Raises Error (ErrorCode.ARG: larger than cam's max_w x max_h; STATE: closed, or after cam_lost(); NA: another backend)."""
+        """Backend.WEBCAM: one camera frame, a buffer of uint8 height x width x 3 or 4 (a NumPy array, an OpenCV frame, a memoryview), rows top first, at its capture time t (seconds on now(); None: the call's time). format: a PixelFormat; None: RGB24 for 3 channels, RGBA32 for 4 (OpenCV's frames are BGR24). The header copies the frame and returns; the binding first copies it in C order, so any view goes in (a crop, a flipped or a transposed view, a channel slice). A frame the worker has not taken when the next comes is replaced (cam_stats()['dropped']). Raises Error (ErrorCode.ARG: larger than cam's max_w x max_h; STATE: closed, or after cam_lost(); NA: another backend)."""
 
     def cam_lost(self, why: str | None=None) -> None:
         """Backend.WEBCAM: the camera is gone for good (unplugged, access revoked). The state goes State.LOST, then State.FAILED at the next connect try, with why in error; cam_feed() then raises. A new Tracker starts over."""
@@ -625,10 +625,6 @@ def now() -> float:
 
 
 def _close_all() -> None:
-    ...
-
-
-def _buffer_api(use: bool | None=None) -> bool:
     ...
 
 

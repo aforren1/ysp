@@ -166,13 +166,13 @@ eye.cam_feed(frame, ye.now(), format=ye.PixelFormat.BGR24)   # OpenCV gives BGR
 3. Calibrate with `cal_start(ye.CalWhat.CALIBRATE)` and `cal_poll()`, as
    for the other backends, and feed the frames during the calibration.
 
-`cam_feed()` takes any object with the buffer protocol: an H x W x 3 or
-H x W x 4 array of `uint8`, rows of whole pixels (a NumPy array, a
-slice of rows or columns of one, an OpenCV `Mat`, a `memoryview`). It
-does not copy the frame; the header copies it once into its queue. The
-format is `RGB24` for 3 channels and `RGBA32` for 4, unless you give
-`format=`. A frame with other strides (for example a channel slice) raises
-`Error`; pass `numpy.ascontiguousarray(frame)`.
+`cam_feed()` takes any object with the buffer protocol that holds an
+H x W x 3 or H x W x 4 array of `uint8`: a NumPy array or any view of one
+(a crop, a flipped or a transposed view, a channel slice), an OpenCV
+`Mat`, a `memoryview`. The binding copies it in C order, as the other
+bindings copy buffers, and the header copies it into its queue: 62 us at
+640 x 480 and 200 us at 1280 x 720 for both copies. The format is `RGB24`
+for 3 channels and `RGBA32` for 4, unless you give `format=`.
 
 The `cam=` keys are the fields of `yeye_cam_desc`, with times in
 seconds: `model_dir`, `max_w` and `max_h` (the largest frame; 1280 x

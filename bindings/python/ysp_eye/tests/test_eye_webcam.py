@@ -99,23 +99,14 @@ def mouse():
     t.close()
 
 
-@pytest.fixture(params=[True, False], ids=["direct", "copy"])
-def path(request):
-    # both ways a frame reaches the feed: the buffer in place, and the copy
-    # that an interpreter without PyObject_GetBuffer's symbol takes
-    if request.param and not ye._buffer_api():
-        pytest.skip("PyObject_GetBuffer not found at import")
-    found = ye._buffer_api()
-    ye._buffer_api(request.param)
-    yield request.param
-    ye._buffer_api(found)
-
-
-def test_feed_takes_buffers(mouse, path):
+def test_feed_takes_buffers(mouse):
     f = frame()
+    # the binding copies in C order, so every view goes in
     good = [f, frame(c=4), memoryview(f.tobytes()).cast("B", f.shape),
             memoryview(bytearray(f.tobytes())).cast("B", f.shape),
-            frame(w=100)[:, 10:74]]   # a crop: rows 100 pixels apart
+            frame(w=100)[:, 10:74],          # a crop: rows 100 pixels apart
+            f[::-1], f[:, ::2], f.transpose(1, 0, 2), np.asfortranarray(f),
+            frame(c=4)[:, :, :3]]            # RGB of RGBA: pixels 4 bytes apart
     for g in good:
         with pytest.raises(ye.Error) as ex:   # taken, then refused by the backend
             mouse.cam_feed(g)
@@ -126,7 +117,7 @@ def test_feed_takes_buffers(mouse, path):
         mouse.cam_feed(frame(c=4), format=ye.PixelFormat.BGRA32)
 
 
-def test_feed_refuses(mouse, path):
+def test_feed_refuses(mouse):
     f = frame()
     bad = [([[1, 2, 3]], TypeError, "buffer"),
            (None, TypeError, "buffer"),
@@ -137,11 +128,6 @@ def test_feed_refuses(mouse, path):
            (f.reshape(-1), ValueError, "3 dimensions"),
            (frame(c=5), ValueError, "3 or 4 channels"),
            (frame(c=2), ValueError, "3 or 4 channels"),
-           (f[::-1], ValueError, "rows of whole pixels"),          # flipped: a negative pitch
-           (f[:, ::2], ValueError, "rows of whole pixels"),        # every second pixel
-           (f.transpose(1, 0, 2), ValueError, "rows of whole pixels"),
-           (np.asfortranarray(f), ValueError, "rows of whole pixels"),
-           (frame(c=4)[:, :, :3], ValueError, "rows of whole pixels"),   # RGB of RGBA: pixels 4 bytes apart
            (np.zeros((0, 4, 3), np.uint8), ValueError, "pixels")]
     for b, exc, msg in bad:
         with pytest.raises(exc, match=msg):
@@ -277,8 +263,8 @@ def _weight(eye, f, fmt=None):
 
 
 def test_pixels_arrive_unchanged(clip):
-    # one frame in each form the binding takes, by each path, gives the same
-    # weight to the bit: the pixels reached the model as they were
+    # one frame in each form the binding takes gives the same weight to the
+    # bit: the pixels reached the model as they were
     rgb, _ = clip
     f = rgb[10]
     h, w, _ = f.shape
@@ -288,20 +274,19 @@ def test_pixels_arrive_unchanged(clip):
              (np.dstack([f, np.full((h, w), 255, np.uint8)]), None),
              (np.ascontiguousarray(np.dstack([f[:, :, ::-1], np.zeros((h, w), np.uint8)])), ye.PixelFormat.BGRA32),
              (big[10:10 + h, 20:20 + w], None),                                   # a view: rows w + 40 pixels apart
-             (memoryview(f.tobytes()).cast("B", f.shape), ye.PixelFormat.RGB24)]
-    found = ye._buffer_api()
+             (memoryview(f.tobytes()).cast("B", f.shape), ye.PixelFormat.RGB24),
+             (f[:, :, ::-1], ye.PixelFormat.BGR24),                               # a channel view, no copy made here
+             (np.dstack([f, np.zeros((h, w), np.uint8)])[:, :, :3], None),        # RGB of RGBA
+             (np.asfortranarray(f), None),
+             (np.ascontiguousarray(f.transpose(1, 0, 2)).transpose(1, 0, 2), None)]   # a transposed view
     eye = open_cam(image_mode=True, workers=1)
     try:
         ref = _weight(eye, f)
         assert 0.0 < ref <= 1.0
-        for direct in ([True, False] if found else [False]):
-            ye._buffer_api(direct)
-            for g, fmt in forms:
-                assert _weight(eye, g, fmt) == ref, (direct, fmt)
-        ye._buffer_api(found)
+        for i, (g, fmt) in enumerate(forms):
+            assert _weight(eye, g, fmt) == ref, (i, fmt)
         assert _weight(eye, rgb[60]) != ref   # another frame, another weight
     finally:
-        ye._buffer_api(found)
         eye.close()
 
 

@@ -662,8 +662,8 @@ measurements and the plan for a share table with ysp-vis are in
   (MEX `'webcam'`), the `yeye_cam_desc` fields as one `cam=` dict (MEX: a
   `cam` struct; times in seconds), `cam_feed(frame, t, format=)`,
   `cam_lost(why)` and `cam_stats()`. Python takes any buffer of H x W x 3
-  or 4 `uint8` in place, so the header's copy is the only one (97 us at
-  1280 x 720). MEX takes H x W x 3 `uint8` RGB and puts it in rows in C
+  or 4 `uint8` and copies it in C order, as the other bindings do (200 us
+  at 1280 x 720 with the header's copy). MEX takes H x W x 3 `uint8` RGB and puts it in rows in C
   (0.6 to 0.9 ms at 1280 x 720 in MATLAB R2024a, with the header's copy).
   `ort_api_base` is not bound; the runtime loads by path. The frame source
   stays the caller's. `test_eye_webcam.py` and `test_mex_eye_webcam.m` run
