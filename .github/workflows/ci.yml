@@ -6,6 +6,13 @@ on:
   pull_request:
   workflow_dispatch:
 
+# A push supersedes the run before it. Each run queues about 24 macOS
+# jobs, and runs left to queue behind each other were cancelled unstarted
+# after 1.5 to 2 hours (2026-12-15), so no run finished on macOS.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 # Nothing here writes to the repository; artifacts need no repo scope.
 permissions:
   contents: read
