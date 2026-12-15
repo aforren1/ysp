@@ -595,7 +595,7 @@ clock the binding's frames and decisions equal the C path's line by line
   number 2.0.0 of their own (1.0.0 was phase A; 1.1.0 adds `ysp_gfx`'s stimuli and `ysp_video`'s movies; 1.2.0 the text; 1.2.1 `ysp_video`'s UTF-8 paths and its error ids by the header's code; 1.3.0 macOS, `caps` with `os_input_stamps` and `margin`, the open options `backend` `'metal'` and `color_depth`; 1.4.0 Linux X11, the open options `backend` `'glx_oml'`, `x_display` and `x11_override_redirect`, and the movie backends `'avf'` and `'ffmpeg'` in `info`; 1.4.1 the layout's font fallback; 1.5.0 the extension phase; 1.6.0 color glyphs in the text; 1.6.1 pack/layout 0.3.1; 1.6.2 pack/layout 0.3.2; 1.6.3 pack/layout 0.3.3; 1.6.4 pack/layout 0.3.4; 1.7.0 sub-frames; 1.7.1 `ysp/gfx.h` 0.23.1; 2.0.0 enums as names only, in and out ([One way: enums](#one-way-enums))); their `'version'` gives it
   and the header's as the second output. `ysp-audio` and `ysp-timeline` are dependencies
   of the same major.minor as the headers ysp-vis was built against
-  (`>=0.9,<0.10` and `>=0.8.1,<0.9`), the rule of the tables (below), and
+  (`>=0.9,<0.10` and `>=0.9,<0.10`), the rule of the tables (below), and
   `ysp-input` (`>=0.7.0`) and `ysp-color` (`>=0.4.1.1`) as the owners of
   the sets ysp-vis takes ([Shared sets](#shared-sets)). 0.21.0.2 put the
   three modules under [One way: enums](#one-way-enums), with type stubs.
@@ -1460,7 +1460,8 @@ and `Cones`), and the MEX `ysp_screen`, `ysp_gfx`, `ysp_video` and
 `ysp_vis` 2.0.0 (from 1.7.1: results changed type, and a movie record's
 `decision` and `why` became numbers).
 
-`ysp-vis` is 0.21.0.3 (2026-12-15: the CPython 3.11 floor; buffers
+`ysp-vis` is 0.21.0.4 (2026-12-15: built on `ysp/timeline.h` 0.9.0, so
+`ysp-timeline` `>=0.9,<0.10`). 0.21.0.3 (2026-12-15: the CPython 3.11 floor; buffers
 read in place; `SeqWriter.write` takes any buffer). 0.21.0.2 (2026-12-14: enums as `IntEnum` and `IntFlag`
 members only, `Space` and `Cones` from `ysp.color`, the stubs
 `ysp-stubs/screen.pyi`, `gfx.pyi` and `video.pyi`). 0.21.0.1 (2026-12-13: `ysp/gfx.h` 0.23.1, M16 (`mono_pp`) on an

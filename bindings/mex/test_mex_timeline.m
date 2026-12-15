@@ -193,6 +193,62 @@ function test_mex_timeline()
     ysp_timeline('set_track', h, 4, TRIAL, struct('samples', [0 1], 'rate', 10, 'interp', 'cubic'));
     ysp_timeline('close', h);
 
+    % ---- periodic segments: a frame-locked square, a sine, sub-frame slots
+    inf1 = ysp_timeline('periodic_info', 'slots', 4, 'slot', per);
+    check(abs(inf1.hz - 1e9 / (4 * P)) < 1e-9 && abs(inf1.period - 4 * per) < 1e-9 && abs(inf1.high - 2 * per) < 1e-9 && inf1.duty == 0.5, ...
+          'periodic_info: 4 slots at 60 Hz');
+    expect_error('ysp_timeline:arg', @() ysp_timeline('periodic_info', 'slots', 1, 'slot', per));
+    expect_error('ysp_timeline:arg', @() ysp_timeline('periodic_info', 'period', 0.1, 'slots', 4, 'slot', per));
+    expect_error('ysp_timeline:arg', @() ysp_timeline('periodic_info', 'wave', 'saw', 'period', 0.1));
+    expect_error('ysp_timeline:arg', @() ysp_timeline('periodic_info', 'freq', 7.5));
+    a = ysp_timeline('open', struct('channels', 2));
+    q = ysp_timeline('seq', a, TRIAL);
+    e1 = ysp_timeline('periodic', q, 1, 'slots', 4, 'slot', per);            % open: the cursor stays
+    e2 = ysp_timeline('periodic', q, 2, 'wave', 'sine', 'period', 0.1, 'lo', -1, 'hi', 1, 'cycles', 3);
+    c = ysp_timeline('cursor', q);
+    check(e1 == 0 && abs(e2 - 0.3) < 1e-12 && c.t == 0, 'periodic: the end, the cursor stays');
+    ysp_timeline('wait', q, 1);
+    ysp_timeline('to', q, 1, 0.25, 'ease', 'step');                         % closes the open square
+    ops = {{'periodic', 1, 'slots', 4, 'slot', per}, ...
+           {'periodic', 2, 'wave', 'sine', 'period', 0.1, 'lo', -1, 'hi', 1, 'cycles', 3}, ...
+           {'wait', 1}, {'to', 1, 0.25, 'ease', 'step'}};
+    b = ysp_timeline('open', struct('channels', 2));
+    ysp_timeline('check_ops', b, TRIAL, ops);
+    ysp_timeline('run', ysp_timeline('seq', b, TRIAL), ops);
+    ysp_timeline('anchor', a, TRIAL, on(0));
+    ysp_timeline('anchor', b, TRIAL, on(0));
+    A = play(a, on, per, 0, 80); B = play(b, on, per, 0, 80);
+    check(isequal(A.v, B.v), 'periodic: op table = calls');
+    i = (0:59)';
+    check(isequal(A.v(1:60, 1), double(mod(i, 4) < 2)), 'periodic: a 4-slot square, 2 hi and 2 lo');
+    check(all(A.v(61:80, 1) == 0.25), 'periodic: the STEP to closes it at 1 s');
+    t = (i(1:18) * P) / 1e9;
+    check(max(abs(A.v(1:18, 2) - cos(2 * pi * t / 0.1))) < 1e-5 && all(A.v(19:22, 2) == A.v(19, 2)), 'periodic: a 3-cycle sine, then its end value');
+    expect_error('ysp_timeline:arg', @() ysp_timeline('check_ops', b, TRIAL, {{'periodic', 1, 'slots', 1, 'slot', per}}));
+    expect_error('ysp_timeline:usage', @() ysp_timeline('check_ops', b, TRIAL, {{'periodic', 1, 'slots'}}));
+    ysp_timeline('close', b);
+    % sub-frame slots on the grid: 4 slots a frame (QUAD4X), a square of 8 slots
+    ysp_timeline('close', a);
+    a = ysp_timeline('open', struct('channels', 2));
+    s = per / 4;
+    q = ysp_timeline('seq', a, TRIAL);
+    ysp_timeline('at', q, 2);
+    ysp_timeline('periodic', q, 1, 'slots', 8, 'slot', s);
+    ysp_timeline('anchor', a, TRIAL, on(0) - 2);
+    got = zeros(1, 40); want = got;
+    for f = 0:9
+        ysp_timeline('evaluate', a, on(f), per, f);
+        for k = 0:3
+            j = 4 * f + k;
+            got(j + 1) = ysp_timeline('value_at', a, 1, on(f) + k * s, s);
+            want(j + 1) = mod(j, 8) < 4;
+        end
+    end
+    check(isequal(got, want), 'value_at: 4 hi and 4 lo slots of 8 at QUAD4X');
+    expect_error('ysp_timeline:arg', @() ysp_timeline('value_at', a, 3, on(0), s));
+    expect_error('ysp_timeline:arg', @() ysp_timeline('value_at', a, 1, on(0), -s));
+    ysp_timeline('close', a);
+
     % ---- functionSignatures.json (MATLAB's tab completion) matches the MEX
     txt = fileread(fullfile(here, 'functionSignatures.json'));
     jsondecode(txt);   % parses
@@ -220,7 +276,7 @@ function test_mex_timeline()
             try, ysp_timeline('close', h); catch, end
         end
     end
-    check(numel(cmds) == 62 && numel(unique(cmds)) == numel(cmds), 'signatures: %d commands', numel(cmds));
+    check(numel(cmds) == 65 && numel(unique(cmds)) == numel(cmds), 'signatures: %d commands', numel(cmds));
     % the ease choices are the table's names but 'bezier' (a curve is [x1 y1 x2 y2])
     ez = regexp(ent, '"name": "ease",\s*"kind": "namevalue",\s*"type": \[\s*\[\s*"char",\s*"choices=\{([^}]*)\}"', ...
                 'tokens', 'once');

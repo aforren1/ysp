@@ -98,6 +98,7 @@ early. A channel argument is an int or a name.
 | `evaluate(onset, period=0, index=None)` | The frame. Returns the fired `Event`s in RT order (the empty tuple when none). `index` defaults to the count of evaluates. |
 | `values` | A float32 memoryview of the channel values (no copy). `numpy.frombuffer(tl.values, numpy.float32)` is a live view. |
 | `value(ch)`, `channel(name)`, `channels` | One value, a name's index, the names. |
+| `value_at(ch, onset, period=0.0)` | A channel's value at a slot of the last evaluated frame (a sub-frame: its onset and the slot's period), read as the evaluate reads it; changes nothing (`ytl_value_at()`, SLOTS in the header). For a frame-locked tag, pass onsets on the vblank grid, `t0 + (vblank - vblank0) * T + k * slot`. |
 | `anchor(base, rt, bt=0)`, `pause`, `resume`, `stop`, `skip(base, rt, bt)` | Base clocks: run, freeze, seek without firing. |
 | `rate(base, rt, num, den=1)`, `get_rate(base)` | An exact rational rate from `rt` on. |
 | `base_time`, `rt_time`, `window`, `next_due`, `horizon`, `clamped`, `lead` | Queries; `None` where the header answers false. |
@@ -129,7 +130,8 @@ call raises with `index`, the call's number, and the calls before it stay;
 | `from_(field, v, **options)`, `from_to(target, a, b, **options)` | `gsap.from()`, `gsap.fromTo()` |
 | `set(field, v)` | `.set()` of a field; it leaves a `TARGET_SET` record whose `user` is the field's index |
 | `keyframes(ch, values, offsets, ease=Ease.LINEAR)`, `on_n(chs, stagger)` | `keyframes: [...]`, `stagger` of onsets |
-| `run(ops)` | An op table, all or none: `(Op.ON, ch)`, `(Op.WAIT, 0.5)`, `(Op.SET_VALUE, ch, v)`, `(Op.TO, ch, v, {"duration": 0.1})` |
+| `periodic(ch, **options)` | A square or sine from the cursor, folded into one cycle (PERIODIC in the header); the cursor stays |
+| `run(ops)` | An op table, all or none: `(Op.ON, ch)`, `(Op.WAIT, 0.5)`, `(Op.SET_VALUE, ch, v)`, `(Op.TO, ch, v, {"duration": 0.1})`, `(Op.PERIODIC, ch, {"slots": 12, "slot": 1 / 144})` |
 | `cancel()` | `tl.kill()` of what the sequence added |
 
 The tween options are `duration`, `delay`, `ease`, `from_`, `cycles` (an
@@ -140,6 +142,17 @@ of adjacent fields). An ease is an `Ease` member or a Bezier curve
 `(x1, y1, x2, y2)`; left out, it is `Ease.LINEAR`. A channel takes one
 tween at a time in a sequence; a field takes any number, and the latest
 start drives it.
+
+The periodic options are `wave` (`Wave.SQUARE` or `Wave.SINE`), `lo` (0)
+and `hi` (1), the period as `period` (seconds, time-locked) or as
+`slots` and `slot` (the measured slot length in seconds, kept as a
+double: frame-locked, so it counts slots and does not drift on the
+vblank grid), `phase` (radians), `duty` (0.5) and `cycles` (0: open,
+until the channel's next tween or segment in the sequence; an untag is
+`to(ch, v, ease=Ease.STEP)`). `periodic_info(**options)` returns what the
+options give: `period`, `high` and `phase` in seconds, `hz` (in base
+time) and `duty`. Record the frequency measured from the flip records
+beside `hz`.
 
 ## Reference: the enums
 
@@ -155,7 +168,8 @@ members (`e.kind == Kind.ONSET`).
 | `Interp` | `LINEAR`, `STEP`, `CUBIC` | `set_track(interp=)` |
 | `Kind` | `MARK`, `TRIGGER`, `ONSET`, `OFFSET`, `SET`, `CALL_START`, `CALL_COMPLETE`, `TARGET_SET`, `USER` | `add()`, `add_many()`; `Event.kind`. A user kind, 16 to 255, is `Kind.user(n)`: `USER`, then `USER+1` to `USER+239`, each made when first used. `Kind(e.kind)` gives the member of an event's kind, `Kind(200) is Kind.user(184)` |
 | `EventFlag` (flag) | `FIRED`, `LATE`, `SKIPPED` | `Event.flags` |
-| `Op` | `ON`, `OFF`, `SET_VALUE`, `TRIGGER`, `MARK`, `WAIT`, `AT`, `TO`, `THEN` | the first item of an op (`Seq.run()`, `check_ops()`) |
+| `Op` | `ON`, `OFF`, `SET_VALUE`, `TRIGGER`, `MARK`, `WAIT`, `AT`, `TO`, `THEN`, `PERIODIC` | the first item of an op (`Seq.run()`, `check_ops()`) |
+| `Wave` | `SQUARE`, `SINE` | the `wave` option of `periodic()` |
 | `ErrorCode` | `OK`, `ARG`, `CLOSED`, `ORDER`, `FULL`, `BOUND`, `NOT_FOUND` | `Seq.error` |
 
 The eases have the header's names, which state the formula. GSAP's names
@@ -205,8 +219,8 @@ every slot as float32; read an `int=True` field with `.value`.
 uv run --no-project --isolated --with . --with pytest python -m pytest -q tests
 ```
 
-`tests/test_timeline.py` (29 tests) checks the manual's trial by calls and as an op
-table, the landing records against the quantization rule, eases against
+`tests/test_timeline.py` (35 tests) checks the manual's trial by calls and as an op
+table, periodic segments and `value_at()` at sub-frame slots, the landing records against the quantization rule, eases against
 their formulas, a rewind and a seek that replay a trial bit for bit, two
 timelines given the same calls, fields, callbacks, tracks, the times in
 seconds, the refusals, the enums (members only, one name per value), and that a kept `values` or `field_values` view stays valid after `close()` or the Timeline's end. [docs/timeline.md](../../../docs/timeline.md#bindings)

@@ -6,7 +6,8 @@
 # 14 v0.8.0 mutants (v08-*: trigger channels, parameter tables), all caught;
 # v08-02 (ytl_trigger_ch()'s own negative check) went in v0.8.1, when the
 # check moved into ytl_add() (v081-*, 4 mutants). v0.8.2: ytl_seq_at() and
-# ytl_find_mark() (v082-*, 6 mutants).
+# ytl_find_mark() (v082-*, 6 mutants). v0.9.0: periodic segments,
+# ytl_value_at(), the curve-slot limit and the yoyo overflow (v09-*).
 # The v0.3.0 list (23) was not kept.
 header = "ysp/timeline.h"
 
@@ -423,7 +424,8 @@ name = "STEP detection off"
 test = "timeline"
 why = "A block whose keys are all STEP is detected as such."
 find = '''
-        if (k[i].ease != YTL_EASE_STEP) st = 0;
+        if (k[i].ease != YTL_EASE_STEP && k[i].ease != YTL__EASE_LOOP_STEP && k[i].ease != YTL__EASE_LOOP_STEP_SLOT)
+            st = 0;
     if (!offp) {'''
 replace = '''
         st = 0;
@@ -971,8 +973,8 @@ id = "v08-10"
 name = "two kinds swapped in the op names"
 test = "timeline"
 why = "A loader maps a step's kind by these names, so each must give its YTL_OP_ number."
-find = '"none=0,on=1,off=2,set_value=3,trigger=4,mark=5,wait=6,at=7,to=8,then=9"'
-replace = '"none=0,on=1,off=2,set_value=3,mark=4,trigger=5,wait=6,at=7,to=8,then=9"'
+find = '"none=0,on=1,off=2,set_value=3,trigger=4,mark=5,wait=6,at=7,to=8,then=9,periodic=10"'
+replace = '"none=0,on=1,off=2,set_value=3,mark=4,trigger=5,wait=6,at=7,to=8,then=9,periodic=10"'
 
 [[mutant]]
 id = "v08-11"
@@ -1094,3 +1096,235 @@ replace = '''    int last = -1;
     for (i = 0; fired && i < n; i++)
         if (fired[i].kind == YTL_MARK && fired[i].code == code) last = i;
     return last;'''
+
+[[mutant]]
+id = "v09-00"
+name = "time-locked fold by period + 1"
+test = "timeline"
+why = "A time-locked segment folds as a repeat track does: ytl_sample()'s bits."
+find = '''            t = o + (t - o) % P;'''
+replace = '''            t = o + (t - o) % (P + 1);'''
+
+[[mutant]]
+id = "v09-01"
+name = "frame-locked fold by the rounded period"
+test = "timeline"
+why = "Rounded to ns, the period drifts up to 0.5 ns a cycle off the slot grid and slips a slot in hours."
+find = '''            r = x - floor(x / P) * P;'''
+replace = '''            P = floor(P + 0.5);
+            r = x - floor(x / P) * P;'''
+
+[[mutant]]
+id = "v09-02"
+name = "frame-locked segment gets the time-locked ease"
+test = "timeline"
+why = "The fold would read the double period's bits as an int64."
+find = '''    if (d->slots != 0) ease -= YTL__EASE_LOOP_STEP - YTL__EASE_LOOP_STEP_SLOT;'''
+replace = ''
+
+[[mutant]]
+id = "v09-03"
+name = "frame-locked segments not dispatched"
+test = "timeline"
+why = "Every loop code goes to the fold, not to the eases."
+find = '''    if ((unsigned)(a->ease - YTL__EASE_LOOP_STEP_SLOT) <= 3u)
+        return ytl__loop_at(keys + n, a->curve, a->ease, t);'''
+replace = '''    if ((unsigned)(a->ease - YTL__EASE_LOOP_STEP) <= 1u)
+        return ytl__loop_at(keys + n, a->curve, a->ease, t);'''
+
+[[mutant]]
+id = "v09-04"
+name = "a waiting block's periodic segment read by the eases"
+test = "timeline"
+why = "ytl_value_at() reads a waiting block as the evaluate will once it takes over."
+find = '''    if ((unsigned)(a->ease - YTL__EASE_LOOP_STEP_SLOT) <= 3u) return ytl__loop_at(k + nk, a->curve, a->ease, t);'''
+replace = ''
+
+[[mutant]]
+id = "v09-05"
+name = "a frame-locked square is not a STEP segment"
+test = "timeline"
+why = "A square block is read at the window end, where events at the same times land."
+find = '''        if (k[i].ease != YTL_EASE_STEP && k[i].ease != YTL__EASE_LOOP_STEP && k[i].ease != YTL__EASE_LOOP_STEP_SLOT)'''
+replace = '''        if (k[i].ease != YTL_EASE_STEP && k[i].ease != YTL__EASE_LOOP_STEP)'''
+
+[[mutant]]
+id = "v09-06"
+name = "no takeover key before a first segment"
+test = "timeline"
+why = "Read before its start (a rewind), a block that starts with a segment shows the old driver's value there, not the wave."
+find = '''        k[nk0].reserved_ = YTL__KEY_TAKE;'''
+replace = '''        k[nk0].value = d->hi;'''
+
+[[mutant]]
+id = "v09-07"
+name = "an open segment is never closed"
+test = "timeline"
+why = "The next segment closes an open one at its start."
+find = '''    if (!(last->reserved_ & YTL__KEY_OPEN)) return;
+    last->time_ns = s;'''
+replace = '''    return;
+    last->time_ns = s;'''
+
+[[mutant]]
+id = "v09-08"
+name = "after an open segment, from is its start value"
+test = "timeline"
+why = "The next tween starts from the wave's value at its start."
+find = '''    if (!(last->reserved_ & YTL__KEY_OPEN)) return last->value;'''
+replace = '''    return last->value;'''
+
+[[mutant]]
+id = "v09-09"
+name = "a finite square holds its value at the end"
+test = "timeline"
+why = "A square holds the value just before its end, as a repeat track's hold: lo at phase 0."
+find = '''(ease & 1) ? *end - 1 : *end'''
+replace = '''*end'''
+
+[[mutant]]
+id = "v09-10"
+name = "an open segment is not marked open"
+test = "timeline"
+why = "Without the mark it ends at 2^62 and every later segment overlaps it."
+find = '''        a[1].reserved_ = YTL__KEY_OPEN;'''
+replace = ''
+
+[[mutant]]
+id = "v09-11"
+name = "frame-locked hi slots: ties down"
+test = "timeline"
+why = "9 slots at duty 0.5 give 5 at hi (ties up), the manual's rule."
+find = '''            int64_t h = (int64_t)floor(duty * d->slots + 0.5);'''
+replace = '''            int64_t h = (int64_t)ceil(duty * d->slots - 0.5);'''
+
+[[mutant]]
+id = "v09-12"
+name = "phase moves the origin forward"
+test = "timeline"
+why = "Phase p starts the wave p / (2 pi) into its cycle: the origin moves back."
+find = '''    hd[0] = s - inf.phase_ns;'''
+replace = '''    hd[0] = s + inf.phase_ns;'''
+
+[[mutant]]
+id = "v09-13"
+name = "frame-locked phase not rounded to slots"
+test = "timeline"
+why = "A square's edges stay on slot onsets only with a phase of whole slots."
+find = '''            o->phase_ns = (int64_t)((double)k * d->slot_ns + 0.5) % P;'''
+replace = ''
+
+[[mutant]]
+id = "v09-14"
+name = "duty 0 means 0.25"
+test = "timeline"
+why = "A zero duty is 0.5, the row's def."
+find = '''        double duty = d->duty == 0.0f ? 0.5 : (double)d->duty;'''
+replace = '''        double duty = d->duty == 0.0f ? 0.25 : (double)d->duty;'''
+
+[[mutant]]
+id = "v09-15"
+name = "both period sources accepted"
+test = "timeline"
+why = "Two sources for the period would be silent."
+find = '''        if (d->period_ns != 0 || d->slots < 2) return YTL_ERR_ARG;'''
+replace = '''        if (d->slots < 2) return YTL_ERR_ARG;'''
+
+[[mutant]]
+id = "v09-16"
+name = "no overlap rule for a segment"
+test = "timeline"
+why = "A segment before the end of the channel's previous one cuts it part way."
+find = '''    if (has_prev && s < prev_end) return YTL_ERR_ARG;
+    *nk = has_prev ? 2 : 3;'''
+replace = '''    *nk = has_prev ? 2 : 3;'''
+
+[[mutant]]
+id = "v09-17"
+name = "curve-slot limit 3 too high"
+test = "timeline"
+why = "A curve index is 16 bits: slot 65,535 and up would wrap."
+find = '''    if (prev_nc + *nc > YTL__MAX_CSLOTS) return YTL_ERR_FULL;
+    return 0;'''
+replace = '''    if (prev_nc + *nc > YTL__MAX_CSLOTS + 3) return YTL_ERR_FULL;
+    return 0;'''
+
+[[mutant]]
+id = "v09-18"
+name = "check_ops plans no takeover key"
+test = "timeline"
+why = "A table that passes cannot run out of room part way."
+find = '''        *nk = first ? 3 : 2;'''
+replace = '''        *nk = 2;'''
+
+[[mutant]]
+id = "v09-19"
+name = "check_ops: a finite segment ends at its start"
+test = "timeline"
+why = "The overlap rule in a table reads the segment's end."
+find = '''        return t + ytl__pd_span(&o->periodic, inf.period_ns);'''
+replace = '''        return t;'''
+
+[[mutant]]
+id = "v09-20"
+name = "frame-locked span by the rounded period"
+test = "timeline"
+why = "A finite frame-locked segment ends on the slot grid."
+find = '''    return (int64_t)((double)d->cycles * (double)d->slots * d->slot_ns + 0.5);'''
+replace = '''    return (int64_t)d->cycles * P;'''
+
+[[mutant]]
+id = "v09-21"
+name = "value_at: a STEP takeover read at the onset"
+test = "timeline"
+why = "A waiting STEP block is read at the window end, as the evaluate reads it."
+find = '''        int64_t t = c->pend_stepped ? hi_t : now;'''
+replace = '''        int64_t t = now;'''
+
+[[mutant]]
+id = "v09-22"
+name = "value_at: a STEP track read at the onset"
+test = "timeline"
+why = "The slot's STEP read is at onset + lead x slot period."
+find = '''        *out = (float)ytl__track_at(&c->tr, keys, curves, c->stepped ? hi_t : now, NULL);'''
+replace = '''        *out = (float)ytl__track_at(&c->tr, keys, curves, now, NULL);'''
+
+[[mutant]]
+id = "v09-23"
+name = "value_at reads a stopped base"
+test = "timeline"
+why = "A stopped base's channels keep the last evaluate's values."
+find = '''    if (tb == 0 || tl->bases[tb - 1].state == YTL__STOPPED) return true;'''
+replace = '''    if (tb == 0) return true;'''
+
+[[mutant]]
+id = "v09-24"
+name = "value_at: a waiting tween not taken over"
+test = "timeline"
+why = "The takeover is computed on a copy: the start value and keep_velocity's slope."
+find = '''            ytl__promote_tw(tl, channel, &tmp);'''
+replace = ''
+
+[[mutant]]
+id = "v09-25"
+name = "hz from the rounded period"
+test = "timeline"
+why = "Frame-locked, the frequency is 1e9 / (slots x slot_ns)."
+find = '''        o->hz = 1e9 / p;'''
+replace = '''        o->hz = 1e9 / (double)P;'''
+
+[[mutant]]
+id = "v09-26"
+name = "PERIODIC has no rows"
+test = "timeline"
+why = "Every op kind from ON to PERIODIC has its table."
+find = '''    case YTL_OP_PERIODIC:  YTL__P_SET(periodic); break;'''
+replace = ''
+
+[[mutant]]
+id = "v09-27"
+name = "a yoyo's end checked as one leg"
+test = "timeline"
+why = "A yoyo ends 2 x duration after its start, below 2^62."
+find = '''    if (d->duration_ns > (YTL__LIMIT - 1 - start) / (d->yoyo ? 2 : 1)) return YTL_ERR_ARG;'''
+replace = '''    if (d->duration_ns > (YTL__LIMIT - 1 - start)) return YTL_ERR_ARG;'''

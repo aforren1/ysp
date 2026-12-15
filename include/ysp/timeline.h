@@ -1,4 +1,4 @@
-/* ysp/timeline.h - v0.8.2 - public domain single-header timeline library
+/* ysp/timeline.h - v0.9.0 - public domain single-header timeline library
  *
  *   What a frame shows, as a function of when the frame appears. Events
  *   (onsets, offsets, value changes, triggers, annotations) at times on a
@@ -513,6 +513,59 @@
  *     event that a slow base reaches only past 2^62 RT ns gives 2^62, a
  *     time no clock reaches.
  *
+ *   SLOTS (ytl_value_at)
+ *     v0.9.0. A display that shows n slots per input frame (a PROPixx's
+ *     QUAD4X or QUAD12X sub-frames) needs a tagged channel's value at each
+ *     slot, not at the frame. ytl_value_at(tl, ch, &slot, &v) gives it:
+ *       ytl_evaluate(tl, &f, fired, cap);          once per input frame
+ *       for (k = 0; k < n; k++) {
+ *           ytl_frame s = { slot_onset[k], f.period / n, 0 };
+ *           ytl_value_at(tl, ch, &s, &v);           const
+ *       }
+ *     The slot's ytl_frame carries its predicted onset and its period (the
+ *     slot length, T / n); index is not read. A track is read as the
+ *     evaluate reads it, at the same base time: a STEP track at onset +
+ *     lead x slot period, another at the onset. A waiting tween or block
+ *     whose start the slot reaches gives the value it takes over with,
+ *     computed and not written. An event-driven channel, a channel on a
+ *     stopped base and a channel with no driver give the value the last
+ *     evaluate left: events land per evaluated frame, not per slot, so a
+ *     slot's value of an event channel would differ from what the
+ *     storage records. Changes nothing, so any order of slots and
+ *     channels gives the same values.
+ *     THE GRID: a frame-locked tag counts slots of slot_ns, the caller's
+ *     estimate of the slot. The display's real slot differs from it by
+ *     ppm, so reads at predicted onsets (which follow the real display)
+ *     slip one slot when the error times the elapsed time reaches half a
+ *     slot: about 58 s at 6 ppm, 8.5 s at 41 ppm at QUAD12X
+ *     (docs/frequency_tagging_design.md). Read on the grid of the
+ *     estimate instead: pass, to ytl_evaluate() and ytl_value_at()
+ *     alike, the onset rt0 + (vblank - vblank0) x T for the frame, plus
+ *     slot k's offset in the layout for a slot, with T = n x slot_ns the
+ *     same estimate, rt0 and vblank0 the first frame's onset and vblank
+ *     count. Then slot k of a tag is slot k of the display for any run
+ *     length, and a dropped frame keeps the phase (the vblank count moves
+ *     on). The timeline's clock is then the grid, which runs at T over
+ *     the real period: ppm from RT, so a time-locked wait or tween is
+ *     longer or shorter by ppm, and an RT time from another device (a
+ *     response) maps to the grid through the frame it came in
+ *     (ytl_seq_at() with that frame's grid onset).
+ *     AGAINST THE EVALUATE: for a track channel, ytl_value_at() with the
+ *     frame f gives, before ytl_evaluate(f), the value the evaluate writes;
+ *     after it, the value in ytl_values() for every channel. With n = 1 a
+ *     slot is the frame.
+ *     THE LIMIT: a frame's window reaches lead x T past its onset, a
+ *     slot's only lead x T / n. So the evaluate can take over a STEP
+ *     block or tween whose start is after the onsets of the frame's first
+ *     slots. Those slots then read the block before its start, which
+ *     shows the old driver's value at the start (a first tween without
+ *     from_set, a first periodic segment) or the first tween's from. That
+ *     is exact when the old driver holds its value until the start, as a
+ *     tag's channel does before the tag; a slot shows the change early
+ *     only when the old driver changes in those slots or the first tween
+ *     sets from. The old driver is gone after a takeover, so
+ *     ytl_value_at() cannot read it.
+ *
  *   LATE EVENTS
  *     A base's REACH is the furthest window end any evaluate has reached
  *     on it since it was last rewound (REWIND sets it to just before the
@@ -736,7 +789,8 @@
  *     Rejected in a sequence with YTL_ERR_ARG, besides ytl_tween()'s own
  *     checks: start_set (the cursor is the start; two sources for it would
  *     be silent), YTL_FOREVER (a repeat folds a whole track, not a
- *     segment; use ytl_set_track with a repeat), a tween that starts
+ *     segment; use ytl_set_track with a repeat, or a periodic segment,
+ *     PERIODIC), a tween that starts
  *     before the end of the channel's previous one in the sequence (cutting
  *     an eased segment part way changes its shape), and keep_velocity on
  *     any but the channel's first tween in the sequence (its slope is the
@@ -754,10 +808,11 @@
  *     top of the arena grows it in place; on another block it copies the
  *     block to the top, so building several channels at once can need room
  *     for one more copy of the largest block.
- *     OP TABLES: a ytl_op is one call as data, 96 bytes, built with
+ *     OP TABLES: a ytl_op is one call as data, 144 bytes, built with
  *       YTL_ON(ch) YTL_OFF(ch) YTL_SET_VALUE(ch, v) YTL_TRIGGER(code)
  *       YTL_TRIGGER_CH(ch, code) YTL_MARK(code, user) YTL_WAIT(dt) YTL_AT(t)
  *       YTL_TO(ch, desc fields...) YTL_THEN(ch, desc fields...)
+ *       YTL_PERIODIC(ch, periodic desc fields...)  (v0.9.0, PERIODIC)
  *     which are designated initializers: C99, or C++20 in the fields' order
  *     (g++ wants -Wno-missing-field-initializers). A table can be static
  *     const, logged and compared. ytl_run(&q, ops, n) is all or none: it
@@ -779,6 +834,92 @@
  *     report, so a player with two outputs routes each fired trigger by it.
  *     It is 0 to INT32_MAX; a negative one is YTL_ERR_ARG. YTL_TRIGGER(code)
  *     and ytl_trigger() give channel 0, as before.
+ *
+ *   PERIODIC (ytl_periodic, ytl_periodic_desc, ytl_periodic_resolve)
+ *     v0.9.0. A periodic segment is a call on a sequence: a square or a
+ *     sine on a channel from the cursor, for a frequency tag, a flicker or
+ *     a counterphase (docs/frequency_tagging_design.md).
+ *       ytl_periodic_desc d = { .slot_ns = period, .slots = 12,
+ *                               .wave = YTL_WAVE_SQUARE, .lo = 0, .hi = 1 };
+ *       ytl_periodic(&q, GATE, &d);     the cursor stays; 0 cycles: open
+ *       ytl_wait(&q, YRT_S(10));
+ *       ytl_tween_desc u = { .to = 0, .ease = YTL_EASE_STEP };
+ *       ytl_to(&q, GATE, &u);           closes the segment at the cursor
+ *     As an op: YTL_PERIODIC(ch, .slot_ns = p, .slots = 12, ...),
+ *     fields in declaration order for C++20.
+ *     THE PERIOD comes from one of two sources, never both:
+ *       period_ns          time-locked: the period in ns, 2 to 2^62.
+ *       slots, slot_ns     frame-locked: slots (>= 2) per cycle, slot_ns
+ *                          the measured length of one slot (a frame or a
+ *                          sub-frame), up to 1 s. The period is slots x
+ *                          slot_ns as a double, not rounded: the wave
+ *                          folds base time by it, so it counts slots
+ *                          and does not drift from a read on the slot
+ *                          grid however long it runs (SLOTS, THE GRID).
+ *                          A finite segment lasts cycles x slots x
+ *                          slot_ns, rounded once.
+ *     The header does not know the display: the caller gives slot_ns from
+ *     its measured period. Frame-locked, a square's hi time and its phase
+ *     are rounded to whole slots (a tie rounds up: 9 slots at duty 0.5
+ *     give 5 at hi), so each edge is on a slot onset and the STEP read
+ *     rule (QUANTIZATION) puts it on that slot under onset noise. Which
+ *     frequencies a display shows exactly (N = R / f whole, a square's N
+ *     >= 2, a sine below R / 2) is the loader's check: the header takes
+ *     any slots >= 2.
+ *     ytl_periodic_resolve(&d, &info) gives the period (rounded to whole
+ *     ns), the hi time and the phase in ns, the duty shown, and the
+ *     frequency in base time, hz: 1e9 / (slots x slot_ns) frame-locked,
+ *     1e9 / period_ns time-locked. On the slot grid a frame-locked tag
+ *     shows the display's real slots / N, which differs from hz by the
+ *     slot estimate's error (ppm): put the frequency measured from the
+ *     flip records in the data file, and hz beside it.
+ *     THE WAVE. YTL_WAVE_SQUARE is hi for duty x period, then lo (duty in
+ *     (0, 1), 0 meaning 0.5), the repeat track of 2 STEP keys.
+ *     YTL_WAVE_SINE is hi, lo half a period later, hi again, the repeat
+ *     track of 3 COSINE keys: (hi + lo) / 2 + (hi - lo) / 2 x cos(2 pi t /
+ *     P). Phase is in radians: phase 0 starts the wave at hi, at the start
+ *     of the square's hi part, and phase p starts it p / (2 pi) of a cycle
+ *     later in its cycle. The values are those of the repeat track with
+ *     the same keys, bit for bit (ytl_sample()).
+ *     CYCLES. cycles n > 0 shows n whole cycles and then holds the end
+ *     value: for a square the value just before the end (lo when phase is
+ *     0), as a repeat track ends; for a sine its value at the end. cycles
+ *     0 is open: the segment runs until the channel's next tween,
+ *     keyframes or periodic segment in the same sequence starts, which
+ *     closes it there. That segment's `from`, when not set, is the wave's
+ *     value at its start. A sequence that ends with an open segment runs
+ *     it until the channel's driver changes (a clear of the base, another
+ *     sequence on the channel, set_track).
+ *     TAKEOVER. A block that starts with a periodic segment waits, as a
+ *     block of tweens does, and takes over at the segment's start. Its
+ *     first key takes the old driver's value there, so a rewind to before
+ *     the start shows that value, not the wave.
+ *     WHY OPEN IS ALLOWED where YTL_FOREVER is refused: a tween's cycles
+ *     are unrolled into keys, so a forever tween in a block has no end and
+ *     no size. A periodic segment is not unrolled: it adds 2 keys and one
+ *     folded cycle in curve slots to the block (5 slots for a square, 6
+ *     for a sine; one key more when it starts the block), whatever its
+ *     length. So an open segment costs nothing more than a closed one,
+ *     and a trial's tag and untag go in one sequence or one op table.
+ *     STEP TRACKS. The channel's block is read as a STEP track (at the
+ *     window end, QUANTIZATION) only when all its segments step: a square
+ *     with STEP tweens and STEP keyframes. Close a square tag with a
+ *     zero-length ytl_to() with YTL_EASE_STEP, as above; a LINEAR one
+ *     makes the whole block an onset-read track, and the square's edges
+ *     no longer land where events at the same times land.
+ *     REJECTED with YTL_ERR_ARG: a wave that is neither, a non-finite lo,
+ *     hi or phase, cycles < 0, both period sources or neither, slots of
+ *     1, a slot_ns outside (0, 1e9], a period outside the range, a duty
+ *     outside (0, 1), a square whose hi time rounds to 0 or to the whole
+ *     period, a start or end at or past 2^62, and a start before the end
+ *     of the channel's previous segment in the sequence (the overlap rule
+ *     of tweens). A block's curve slots, periodic ones and a tween's
+ *     BEZIER and kv slots together, are at most 65,535: one more is
+ *     YTL_ERR_FULL.
+ *     COST. Each frame the block costs one key lookup and one fold of the
+ *     time into the cycle (one 64-bit division), then a 2- or 3-key
+ *     lookup and the easing. Against v0.8.2 the keyed path measured no
+ *     slower (docs/timeline.md, "Periodic segments").
  *
  *   PARAMETERS (ytl_param, ytl_op_params, ytl_desc_params)
  *     The fields an op table's ops read, and the plain fields of ytl_desc,
@@ -802,7 +943,10 @@
  *     YTL_LEAD_NONE) and a check that depends on other fields (a tween's
  *     end in range, LOG with a positive from, a channel below
  *     desc.n_channels) are in doc. def is what a zero field means
- *     (tween.cycles: 1). The tables are static: no handle, no
+ *     (tween.cycles: 1). A phase has unit "rad" (periodic.phase). A
+ *     periodic op's period_ns and slots are each 0 when the other gives
+ *     the period; the rule that exactly one does is in doc (PERIODIC).
+ *     The tables are static: no handle, no
  *     allocation. A tween's start_ns and start_set are not rows: a
  *     sequence refuses them. TARGETS have no op form and no rows.
  *
@@ -1032,6 +1176,26 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.9.0 - periodic segments and slot values, for frequency tagging
+ *          (PERIODIC, SLOTS). ytl_periodic(), YTL_OP_PERIODIC and
+ *          YTL_PERIODIC(), ytl_periodic_desc, ytl_wave and
+ *          ytl_periodic_resolve(): a square or sine in a sequence, folded
+ *          into one cycle in the channel's block, time-locked or
+ *          frame-locked to a slot length the caller measures (folded in
+ *          slots, so it does not drift on the slot grid), open (cycles 0)
+ *          until the channel's next segment. ytl_value_at(): a channel's
+ *          value at a slot, read as the evaluate reads it; SLOTS says how
+ *          to read on the vblank grid. ytl_tween() and a sequence tween
+ *          refuse a yoyo whose end overflowed int64 before the range
+ *          check (signed overflow, found by the new fuzz target; such a
+ *          tween was refused or wrapped before, never valid).
+ *          ytl_op_params(YTL_OP_PERIODIC) has its rows; the "op" enum row
+ *          gains periodic=10. ytl_op grows from 96 to 144 bytes (the
+ *          periodic desc); ytl_timeline, ytl_frame and ytl_event do not
+ *          change. A block's curve slots are now limited to 65,535
+ *          (YTL_ERR_FULL): before, a sequence with more BEZIER or kv
+ *          slots than that wrapped a 16-bit index. The same calls give
+ *          the same values and bytes as v0.8.2.
  *   v0.8.2 - two helpers for a frame loop (SEQUENCES, EVALUATE):
  *          ytl_seq_at(tl, base, rt_ns), a sequence whose cursor is the
  *          base's time at an RT time, in place of ytl_seq_on(),
@@ -1157,6 +1321,18 @@
  *          prune, remove and clear; the record of where every event
  *          landed.
  *
+ *   STATUS: v0.9.0, 2026-12-15, the Linux desktop (Debian 12, GCC 12.2):
+ *   periodic segments and ytl_value_at() in
+ *   tests/adapt/timeline_test_periodic.h (every sample against a repeat
+ *   track and the formula, time- and frame-locked; cycles, the takeover
+ *   key, the close; the arena and curve-slot limits; slot grids at 60,
+ *   144 and 500 Hz, QUAD4X, QUAD12X and 10^8 slots; value_at() against a
+ *   twin's evaluate; a random model; the op table against the calls),
+ *   the compile checks (C99, C11, C++17, C++20) and the new fuzz target
+ *   (tests/fuzz/timeline_fuzz.c; 200,000 tables under ASan and UBSan, no
+ *   report). The linux and sanitizers presets pass. 28 of 28 new mutants
+ *   caught and the whole list as expected (140 caught, the 3 known
+ *   equivalents survive). No light measured; not run on Windows or macOS.
  *   STATUS: v0.8.2, 2026-11-07, the Linux desktop (Debian 12, GCC 12.2):
  *   ytl_seq_at() and ytl_find_mark() in tests/adapt/timeline_test.c
  *   (test_seq_at: against ytl_seq_on(), ytl_base_time() and ytl_at(), at
@@ -1311,9 +1487,9 @@
 
 /* The version of this header, for a log line or a compile-time check. */
 #define YTL_VERSION_MAJOR 0
-#define YTL_VERSION_MINOR 8
-#define YTL_VERSION_PATCH 2
-#define YTL_VERSION_STRING "0.8.2"
+#define YTL_VERSION_MINOR 9
+#define YTL_VERSION_PATCH 0
+#define YTL_VERSION_STRING "0.9.0"
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -1504,6 +1680,41 @@ typedef struct ytl_tween_desc {
     bool        yoyo;           /* a cycle goes to `to` and back            */
     bool        keep_velocity;  /* start at the track's velocity, end at rest */
 } ytl_tween_desc;
+
+/* v0.9.0: the waveform of a periodic segment (PERIODIC). */
+typedef enum ytl_wave {
+    YTL_WAVE_SQUARE = 0,   /* hi for duty x period, then lo: 2 STEP keys    */
+    YTL_WAVE_SINE   = 1    /* hi, lo half a period later, hi: 3 COSINE keys */
+} ytl_wave;
+
+/* v0.9.0: a periodic segment on a channel (PERIODIC): a frequency tag, a
+ * flicker, a counterphase. The period is period_ns (time-locked) or slots
+ * x slot_ns, a double that counts slots (frame-locked), never both. A zeroed desc
+ * is refused: it has no period. */
+typedef struct ytl_periodic_desc {
+    int64_t period_ns;  /* time-locked: the period, >= 2; 0 with slots       */
+    double  slot_ns;    /* frame-locked: one slot's measured length, ns      */
+    double  phase;      /* radians: where in its cycle the wave starts; 0 is
+                         * hi, at the start of the square's hi part          */
+    int32_t slots;      /* frame-locked: slots per cycle, >= 2; 0: period_ns */
+    int32_t cycles;     /* 0: until the channel's next tween in the
+                         * sequence; n: n cycles, then the end value holds   */
+    int     wave;       /* a ytl_wave; 0 = SQUARE                            */
+    float   lo, hi;     /* the two levels                                    */
+    float   duty;       /* square: the fraction of a cycle at hi, (0, 1);
+                         * 0 is 0.5                                          */
+} ytl_periodic_desc;
+
+/* v0.9.0: what a ytl_periodic_desc gives in whole ns, and its frequency in
+ * base time (ytl_periodic_resolve). */
+typedef struct ytl_periodic_info {
+    int64_t period_ns;  /* the period; frame-locked, slots x slot_ns rounded */
+    int64_t high_ns;    /* square: the time at hi per cycle; sine: 0         */
+    int64_t phase_ns;   /* how far into its cycle the wave is at its start   */
+    double  hz;         /* in base time: 1e9 / (slots x slot_ns)
+                         * frame-locked, 1e9 / period_ns time-locked         */
+    double  duty;       /* square: the duty shown; sine: 0                   */
+} ytl_periodic_info;
 
 /* --- targets (TARGETS) ------------------------------------------------- */
 
@@ -1747,7 +1958,8 @@ enum {
     YTL_OP_WAIT,       /* t: a duration                                   */
     YTL_OP_AT,         /* t: a base time                                  */
     YTL_OP_TO,         /* ch, tween                                       */
-    YTL_OP_THEN        /* ch, tween                                       */
+    YTL_OP_THEN,       /* ch, tween                                       */
+    YTL_OP_PERIODIC    /* v0.9.0: ch, periodic (PERIODIC)                 */
 };
 
 typedef struct ytl_op {
@@ -1758,6 +1970,7 @@ typedef struct ytl_op {
     float            value;
     uint64_t         user;
     ytl_tween_desc tween;
+    ytl_periodic_desc periodic; /* v0.9.0: PERIODIC; 144 bytes in all     */
 } ytl_op;
 
 /* Designated initializers in declaration order, so they also compile as
@@ -1772,6 +1985,7 @@ typedef struct ytl_op {
 #define YTL_AT(bt)           { .op = YTL_OP_AT, .t_ns = (bt) }
 #define YTL_TO(c, ...)       { .op = YTL_OP_TO, .ch = (c), .tween = { __VA_ARGS__ } }
 #define YTL_THEN(c, ...)     { .op = YTL_OP_THEN, .ch = (c), .tween = { __VA_ARGS__ } }
+#define YTL_PERIODIC(c, ...) { .op = YTL_OP_PERIODIC, .ch = (c), .periodic = { __VA_ARGS__ } }
 #define YTL_COUNT(a)         ((int)(sizeof(a) / sizeof((a)[0])))
 
 /* --- lifecycle --------------------------------------------------------- */
@@ -1959,6 +2173,19 @@ YTL_API void    ytl_then(ytl_seq* q, int ch, const ytl_tween_desc* d);
 YTL_API int64_t ytl_keyframes(ytl_seq* q, int ch, const float* values,
                                   const int64_t* offsets_ns, int n, int ease);
 
+/* v0.9.0: a periodic segment on `ch` from the cursor (PERIODIC): the wave
+ * of `d`, folded into one cycle, not unrolled. The cursor stays. Returns
+ * the end, the cursor + cycles x period, or the cursor with cycles 0 (the
+ * segment then ends where the channel's next tween in the sequence
+ * starts) and on an error. */
+YTL_API int64_t ytl_periodic(ytl_seq* q, int ch, const ytl_periodic_desc* d);
+
+/* v0.9.0: the period, the hi time, the phase in ns and the frequency `d`
+ * gives (PERIODIC), into *out, and true; false when `d` is refused on its
+ * own fields (a check that needs the start, the range of the times, is
+ * ytl_periodic()'s). For the data file, beside the measured frequency. */
+YTL_API bool ytl_periodic_resolve(const ytl_periodic_desc* d, ytl_periodic_info* out);
+
 /* Apply ops[0..n) in order, all or none: the whole table is checked first
  * (ytl_check_ops, from the sequence's cursor and blocks), and on a failure
  * err and err_call (the op's index) are set and nothing changes. Returns 0
@@ -2077,6 +2304,17 @@ YTL_API double ytl_lead(const ytl_timeline* tl);
 YTL_API const float* ytl_values(const ytl_timeline* tl);
 YTL_API float        ytl_value(const ytl_timeline* tl, int channel);
 
+/* v0.9.0: channel `channel`'s value at frame or slot f (SLOTS): f->onset
+ * is the slot's onset on the clock the evaluate gets (the vblank grid for
+ * a frame-locked tag, SLOTS), f->period its length (a sub-frame's,
+ * T / n), f->index is not read. A track is read as ytl_evaluate() reads
+ * it, a STEP track at onset + lead x period; a waiting tween whose start
+ * is reached shows the value it takes over with; an event-driven channel,
+ * a stopped base or no driver gives the value the last evaluate left.
+ * Changes nothing. False when the handle is not open, the channel is out
+ * of range, f or out is NULL, or the period is negative. */
+YTL_API bool ytl_value_at(const ytl_timeline* tl, int channel, const ytl_frame* f, float* out);
+
 /* The events of `base` (YTL_ALL_BASES: all, grouped by base), sorted by
  * time then id, with their landing fields: the record. The pointer is into
  * the storage and moves with the next add or delete. */
@@ -2129,6 +2367,18 @@ YTL_API const ytl_event* ytl_find(const ytl_timeline* tl, int id);
  * is curves[0].x1 and whose end tangent is 0. Never accepted from a
  * caller's keys, which stop at YTL_EASE_BEZIER. */
 #define YTL__EASE_HERMITE 255
+
+/* v0.9.0 (PERIODIC): a periodic segment's first key, square and sine. Its
+ * curve indexes the arena block's curve slots: one holds the cycle's
+ * origin and period, the next 2 (square) or 3 (sine) the cycle's keys.
+ * Never accepted from a caller's keys, which stop at YTL_EASE_BEZIER. */
+#define YTL__EASE_LOOP_STEP 253
+#define YTL__EASE_LOOP      254
+/* The same, frame-locked: the period is slots x slot_ns as a double, not
+ * rounded to whole ns, so the fold counts slots and the wave cannot drift
+ * from a read on the slot grid (SLOTS). An odd code steps. */
+#define YTL__EASE_LOOP_STEP_SLOT 251
+#define YTL__EASE_LOOP_SLOT      252
 
 /* The last public ytl_ease: every check of an ease reads this. */
 #define YTL__EASE_LAST YTL_EASE_CUBIC_IN_OUT
@@ -2327,6 +2577,38 @@ static int ytl__find_key(const ytl_key* keys, int n, int64_t t) {
 }
 
 static double ytl__keys_at(const ytl_key* keys, int n, const ytl_curve* curves,
+                             int i, int64_t t);
+
+/* A periodic segment at base time t: its cycle is a repeat track of 2 STEP
+ * or 3 COSINE keys from `origin` with period `period`. Time-locked, the
+ * fold is ytl__cycle()'s arithmetic, so the segment gives the bits
+ * ytl_sample() gives for that track. Frame-locked, the period is a double
+ * (slots x slot_ns), and t - origin is folded by it in double: exact to
+ * well under 1 ns while t - origin is below 2^53 ns (104 days). cs[ci]
+ * holds origin and period, cs[ci + 1 ..] the keys. The keys hold no loop
+ * of their own, so this recurses once. */
+static double ytl__loop_at(const ytl_key* cs, int ci, int ease, int64_t t) {
+    int64_t o;
+    const ytl_key* lk = &cs[ci + 1];
+    int m = (ease & 1) ? 2 : 3;
+    memcpy(&o, &cs[ci], sizeof o);
+    if (t > o) {
+        if (ease >= YTL__EASE_LOOP_STEP) {
+            int64_t P;
+            memcpy(&P, (const char*)&cs[ci] + sizeof o, sizeof P);
+            t = o + (t - o) % P;
+        } else {
+            double P, x = (double)(t - o), r;
+            memcpy(&P, (const char*)&cs[ci] + sizeof o, sizeof P);
+            r = x - floor(x / P) * P;
+            if (!(r >= 0.0 && r < P)) r = 0.0;
+            t = o + (int64_t)r;
+        }
+    }
+    return ytl__keys_at(lk, m, NULL, ytl__find_key(lk, m, t), t);
+}
+
+static double ytl__keys_at(const ytl_key* keys, int n, const ytl_curve* curves,
                              int i, int64_t t) {
     const ytl_key* a;
     const ytl_key* b;
@@ -2334,6 +2616,10 @@ static double ytl__keys_at(const ytl_key* keys, int n, const ytl_curve* curves,
     if (i >= n - 1) return keys[n - 1].value;
     a = &keys[i];
     b = &keys[i + 1];
+    /* Only an arena block holds a periodic segment, so its curve slots
+     * follow its keys. */
+    if ((unsigned)(a->ease - YTL__EASE_LOOP_STEP_SLOT) <= 3u)
+        return ytl__loop_at(keys + n, a->curve, a->ease, t);
     return ytl__ease(a, curves, keys + n, a->value, b->value,
                        (double)(t - a->time_ns) / (double)(b->time_ns - a->time_ns));
 }
@@ -3214,7 +3500,9 @@ static int ytl__tween_check(const ytl_timeline* tl, int base,
     start += d->delay_ns;
     if (!ytl__time_ok(start) || d->duration_ns < 0 || d->duration_ns >= YTL__LIMIT)
         return YTL_ERR_ARG;
-    if (!ytl__time_ok(start + (d->yoyo ? 2 : 1) * d->duration_ns)) return YTL_ERR_ARG;
+    /* The end below 2^62, divided so that a yoyo's 2 x duration cannot
+     * overflow (v0.9.0; timeline_fuzz found the signed overflow). */
+    if (d->duration_ns > (YTL__LIMIT - 1 - start) / (d->yoyo ? 2 : 1)) return YTL_ERR_ARG;
     if (!ytl__finite(d->to) || (d->from_set && !ytl__finite(d->from))) return YTL_ERR_ARG;
     if (d->ease < 0 || d->ease > YTL__EASE_LAST) return YTL_ERR_ARG;
     if (d->ease == YTL_EASE_BEZIER && !ytl__curve_ok(&d->curve)) return YTL_ERR_ARG;
@@ -3290,16 +3578,14 @@ static double ytl__take(const ytl_timeline* tl, int ch, int64_t s, bool want_slo
 
 static void ytl__promote_block(ytl_timeline* tl, int ch);
 
-static void ytl__promote(ytl_timeline* tl, int ch) {
-    ytl__chan* c = &tl->chans[ch];
+/* The waiting tween's track into c: the channel's record, or a copy of it
+ * for ytl_value_at(), which changes nothing. The old driver is read from
+ * the record before c is written, so the two may be the same. */
+static void ytl__promote_tw(const ytl_timeline* tl, int ch, ytl__chan* c) {
     const ytl_tween_desc* p = &c->pend;
     int64_t s = p->start_ns, dur = p->duration_ns;
     double from, slope = 0.0;
     bool once = p->cycles == 0 || p->cycles == 1;
-    if (c->pend_arena) {
-        ytl__promote_block(tl, ch);
-        return;
-    }
     from = ytl__take(tl, ch, s, p->keep_velocity, &slope);
     if (p->from_set) from = p->from;
     memset(&c->tr, 0, sizeof(c->tr));
@@ -3343,15 +3629,28 @@ static void ytl__promote(ytl_timeline* tl, int ch) {
     c->seg = -1;
 }
 
+static void ytl__promote(ytl_timeline* tl, int ch) {
+    if (tl->chans[ch].pend_arena) ytl__promote_block(tl, ch);
+    else ytl__promote_tw(tl, ch, &tl->chans[ch]);
+}
+
 /* --- the key arena (SEQUENCES) ---------------------------------------- */
 
 /* key.reserved_ in an arena block: the key's value is the takeover's,
  * written when the block takes over (ytl__promote_block). */
 #define YTL__KEY_TAKE 1u
+/* v0.9.0: the end of a periodic segment with cycles 0, at 2^62 - 1 until
+ * the channel's next segment in the sequence closes it at its start. The
+ * takeover keeps it: a sequence can still grow a block that took over. */
+#define YTL__KEY_OPEN 2u
+/* A key names its curve slot in 16 bits (ytl_key.curve). */
+#define YTL__MAX_CSLOTS 65535
 
 /* A curve is kept in a key slot (both 16 bytes) and copied in and out with
  * memcpy, so the arena is one array of one type. */
 typedef char ytl__curve_fits_key[sizeof(ytl_curve) <= sizeof(ytl_key) ? 1 : -1];
+/* And a periodic segment's origin and period (ytl__loop_at). */
+typedef char ytl__loop_fits_key[2 * sizeof(int64_t) <= sizeof(ytl_key) ? 1 : -1];
 
 /* Each block is a header slot, then its keys, then its curve slots. The
  * header holds the counts and the channel, so a compaction is one pass
@@ -3460,7 +3759,7 @@ static void ytl__promote_block(ytl_timeline* tl, int ch) {
     double slope, from = ytl__take(tl, ch, k[0].time_ns, kv, &slope);
     for (i = 0; i < nk; i++) {
         if (k[i].reserved_ & YTL__KEY_TAKE) k[i].value = (float)from;
-        k[i].reserved_ = 0;
+        k[i].reserved_ &= (uint8_t)~YTL__KEY_TAKE;
     }
     if (kv && nk > 1) {
         ytl_curve h;
@@ -3570,7 +3869,7 @@ static int32_t* ytl__seq_blk(ytl_timeline* tl, uint32_t id, int ch) {
  * Pure: ytl_check_ops() uses it too. has_prev and prev_end describe the
  * block; *s, *end, *nk and *nc come back. */
 static int ytl__seq_tw_plan(const ytl_timeline* tl, int base, int64_t cursor,
-                              const ytl_tween_desc* d, bool has_prev, int64_t prev_end,
+                              const ytl_tween_desc* d, bool has_prev, int64_t prev_end, int64_t prev_nc,
                               int64_t* s, int64_t* end, int32_t* nk, int32_t* nc) {
     ytl_tween_desc d2, r;
     int64_t n, cyc;
@@ -3592,10 +3891,97 @@ static int ytl__seq_tw_plan(const ytl_timeline* tl, int base, int64_t cursor,
      * takeover's, which only the first segment has. */
     if (has_prev && (r.start_ns < prev_end || d->keep_velocity)) return YTL_ERR_ARG;
     if (n > (INT32_MAX / 4)) return YTL_ERR_FULL;
+    /* A key names its curve slot in 16 bits. */
+    if (prev_nc + ytl__tw_nc(d) > YTL__MAX_CSLOTS) return YTL_ERR_FULL;
     *s = r.start_ns;
     *end = r.start_ns + n * cyc;
     *nk = (int32_t)(n * (d->yoyo ? 3 : 2));
     *nc = ytl__tw_nc(d);
+    return 0;
+}
+
+/* --- periodic segments (PERIODIC) -------------------------------------- */
+
+/* The desc's period, hi time and phase in whole ns, from its own fields.
+ * Frame-locked, a square's hi time and phase are whole slots, so its edges
+ * stay on slot onsets, where the STEP read rule places them; a sine has no
+ * edges and keeps its phase to the ns. */
+static int ytl__pd_resolve(const ytl_periodic_desc* d, ytl_periodic_info* o) {
+    const double two_pi = 6.28318530717958647692;
+    double frac;
+    int64_t P;
+    memset(o, 0, sizeof *o);
+    if (!d) return YTL_ERR_ARG;
+    if (d->wave != YTL_WAVE_SQUARE && d->wave != YTL_WAVE_SINE) return YTL_ERR_ARG;
+    if (!ytl__finite(d->lo) || !ytl__finite(d->hi) || !ytl__finite(d->phase)) return YTL_ERR_ARG;
+    if (d->cycles < 0) return YTL_ERR_ARG;
+    if (d->slots != 0) {
+        double p;
+        /* Two sources for the period would be silent. */
+        if (d->period_ns != 0 || d->slots < 2) return YTL_ERR_ARG;
+        if (!(d->slot_ns > 0.0 && d->slot_ns <= 1e9)) return YTL_ERR_ARG;
+        p = (double)d->slots * d->slot_ns;   /* below 2^31 s: an exact range */
+        P = (int64_t)(p + 0.5);
+        o->hz = 1e9 / p;
+    } else {
+        if (d->period_ns < 2 || d->period_ns >= YTL__LIMIT) return YTL_ERR_ARG;
+        P = d->period_ns;
+        o->hz = 1e9 / (double)P;
+    }
+    if (P < 2) return YTL_ERR_ARG;
+    frac = fmod(d->phase, two_pi);
+    if (frac < 0.0) frac += two_pi;
+    frac /= two_pi;
+    if (!(frac < 1.0)) frac = 0.0;
+    o->period_ns = P;
+    o->phase_ns = (int64_t)(frac * (double)P + 0.5) % P;
+    if (d->wave == YTL_WAVE_SQUARE) {
+        double duty = d->duty == 0.0f ? 0.5 : (double)d->duty;
+        if (!(duty > 0.0 && duty < 1.0)) return YTL_ERR_ARG;
+        if (d->slots != 0) {
+            /* ties up: 9 slots at 0.5 give 5 at hi, ceil(N / 2) */
+            int64_t h = (int64_t)floor(duty * d->slots + 0.5);
+            int64_t k = (int64_t)floor(frac * d->slots + 0.5) % d->slots;
+            o->high_ns = (int64_t)((double)h * d->slot_ns + 0.5);
+            o->phase_ns = (int64_t)((double)k * d->slot_ns + 0.5) % P;
+            o->duty = (double)h / (double)d->slots;
+        } else {
+            o->high_ns = (int64_t)(duty * (double)P + 0.5);
+            o->duty = (double)o->high_ns / (double)P;
+        }
+        if (o->high_ns < 1 || o->high_ns >= P) return YTL_ERR_ARG;
+    }
+    return 0;
+}
+
+/* The length of a finite segment, 0 for an open one. Frame-locked it is
+ * cycles x slots x slot_ns rounded once, not cycles x the rounded period,
+ * so its end stays on the slot grid. Called with cycles already bounded
+ * by (2^62 - 1 - start) / period: the product stays below 2^63. */
+static int64_t ytl__pd_span(const ytl_periodic_desc* d, int64_t P) {
+    if (d->cycles <= 0) return 0;
+    if (d->slots == 0) return (int64_t)d->cycles * P;
+    return (int64_t)((double)d->cycles * (double)d->slots * d->slot_ns + 0.5);
+}
+
+/* What a periodic segment adds at the cursor, from the desc and the
+ * channel's block so far; pure, as ytl__seq_tw_plan(). */
+static int ytl__seq_pd_plan(int64_t s, const ytl_periodic_desc* d, bool has_prev, int64_t prev_end,
+                              int64_t prev_nc, ytl_periodic_info* inf, int64_t* end, int32_t* nk,
+                              int32_t* nc) {
+    int64_t P, o;
+    int rc = ytl__pd_resolve(d, inf);
+    if (rc < 0) return rc;
+    P = inf->period_ns;
+    o = s - inf->phase_ns;
+    if (!ytl__time_ok(s) || !ytl__time_ok(o) || !ytl__time_ok(o + P)) return YTL_ERR_ARG;
+    if (d->cycles > 0 && d->cycles > (YTL__LIMIT - 1 - s) / P) return YTL_ERR_ARG;
+    *end = s + ytl__pd_span(d, P);
+    if (!ytl__time_ok(*end)) return YTL_ERR_ARG;
+    if (has_prev && s < prev_end) return YTL_ERR_ARG;
+    *nk = has_prev ? 2 : 3;
+    *nc = d->wave == YTL_WAVE_SINE ? 4 : 3;
+    if (prev_nc + *nc > YTL__MAX_CSLOTS) return YTL_ERR_FULL;
     return 0;
 }
 
@@ -3627,8 +4013,11 @@ static void ytl__seq_fin(ytl_seq* q, int ch, int32_t off, int32_t nk, int32_t nc
     const ytl_key* k = &tl->arena[off];
     uint8_t st = 1;
     int32_t i;
+    /* A square's periodic segment changes only at its edges, so it reads
+     * where events land, as STEP keys do. */
     for (i = 0; i + 1 < nk; i++)
-        if (k[i].ease != YTL_EASE_STEP) st = 0;
+        if (k[i].ease != YTL_EASE_STEP && k[i].ease != YTL__EASE_LOOP_STEP && k[i].ease != YTL__EASE_LOOP_STEP_SLOT)
+            st = 0;
     if (!offp) {
         /* A track on another base cannot run on until a start on this one,
          * whose time does not compare: it stops here, as for ytl_tween().
@@ -3671,23 +4060,58 @@ static const ytl_key* ytl__seq_last(const ytl_timeline* tl, uint32_t id, int ch)
     return &tl->arena[off + ytl__blk_nk(&tl->arena[off - 1]) - 1];
 }
 
+/* The curve slots in use by q's block on ch, 0 with none. */
+static int64_t ytl__seq_nc(const ytl_timeline* tl, uint32_t id, int ch) {
+    const ytl__chan* c = &tl->chans[ch];
+    if (id == 0 || c->seq_id != id) return 0;
+    if (c->has_pend && c->pend_arena) return ytl__blk_nc(&tl->arena[c->poff - 1]);
+    if (c->has_track && c->own == 2) return ytl__blk_nc(&tl->arena[c->aoff - 1]);
+    return 0;
+}
+
+/* Where a block's last segment ends, for the overlap rule: its last key's
+ * time, or an open periodic segment's start, where the next segment may
+ * start and close it (PERIODIC). */
+static int64_t ytl__blk_end(const ytl_key* last) {
+    return (last->reserved_ & YTL__KEY_OPEN) ? last[-1].time_ns : last->time_ns;
+}
+
+/* The value a block ends with when the next segment starts at s: its last
+ * key's, or an open periodic segment's value at s, as a takeover takes the
+ * old driver's value at its start. The block's curve slots follow its
+ * last key. */
+static float ytl__blk_end_value(const ytl_key* last, int64_t s) {
+    if (!(last->reserved_ & YTL__KEY_OPEN)) return last->value;
+    return (float)ytl__loop_at(last + 1, last[-1].curve, last[-1].ease, s);
+}
+
+/* Before the next segment at s: an open periodic segment closes there with
+ * the value `v` (ytl__blk_end_value()). */
+static void ytl__blk_close(ytl_key* last, int64_t s, float v) {
+    if (!(last->reserved_ & YTL__KEY_OPEN)) return;
+    last->time_ns = s;
+    last->value = v;
+    last->reserved_ &= (uint8_t)~YTL__KEY_OPEN;
+}
+
 static int ytl__seq_tween(ytl_seq* q, int ch, const ytl_tween_desc* d, int64_t* end) {
     ytl_timeline* tl = q->tl;
     const ytl_key* last;
     ytl_key* k;
     int32_t nk, nc, nk0, nc0, off, per, j;
     int64_t s, n, cyc;
-    float from = 0.0f;
+    float from = 0.0f, closev = 0.0f;
     uint8_t take = YTL__KEY_TAKE;
     int rc = ytl__chan_arg(tl, ch, q->base);
     if (rc < 0) return rc;
     last = ytl__seq_last(tl, q->id, ch);
-    rc = ytl__seq_tw_plan(tl, q->base, q->t, d, last != NULL, last ? last->time_ns : 0, &s, end, &nk, &nc);
+    rc = ytl__seq_tw_plan(tl, q->base, q->t, d, last != NULL, last ? ytl__blk_end(last) : 0,
+                          ytl__seq_nc(tl, q->id, ch), &s, end, &nk, &nc);
     if (rc < 0) return rc;
     /* A later tween starts from where the block ends; the first one from
      * the old driver at its start, which only the takeover knows. */
     if (last) {
-        from = last->value;
+        from = closev = ytl__blk_end_value(last, s);
         take = (uint8_t)(last->reserved_ & YTL__KEY_TAKE);
     }
     if (d->from_set) {
@@ -3697,6 +4121,7 @@ static int ytl__seq_tween(ytl_seq* q, int ch, const ytl_tween_desc* d, int64_t* 
     rc = ytl__seq_room(q, ch, nk, nc, &off, &nk0, &nc0);
     if (rc < 0) return rc;
     k = &tl->arena[off];
+    if (nk0 > 0) ytl__blk_close(&k[nk0 - 1], s, closev);
     /* The block's last key holds its value until this start. */
     if (nk0 > 0) k[nk0 - 1].ease = YTL_EASE_STEP;
     n = d->cycles > 1 ? d->cycles : 1;
@@ -3752,6 +4177,7 @@ static int ytl__seq_keys(ytl_seq* q, int ch, const float* v, const int64_t* dt, 
     const ytl_key* last;
     ytl_key* k;
     int32_t nk0, nc0, off;
+    float closev = 0.0f;
     int i, rc = ytl__chan_arg(tl, ch, q->base);
     if (rc < 0) return rc;
     if (n < 1 || !v || !dt || ease < YTL_EASE_LINEAR || ease > YTL__EASE_LAST
@@ -3764,11 +4190,13 @@ static int ytl__seq_keys(ytl_seq* q, int ch, const float* v, const int64_t* dt, 
         if (ease == YTL_EASE_LOG && n > 1 && !(v[i] > 0.0f)) return YTL_ERR_ARG;
     }
     last = ytl__seq_last(tl, q->id, ch);
-    if (last && q->t + dt[0] < last->time_ns) return YTL_ERR_ARG;
+    if (last && q->t + dt[0] < ytl__blk_end(last)) return YTL_ERR_ARG;
     if (n > INT32_MAX / 4) return YTL_ERR_FULL;
+    if (last) closev = ytl__blk_end_value(last, q->t + dt[0]);
     rc = ytl__seq_room(q, ch, n, 0, &off, &nk0, &nc0);
     if (rc < 0) return rc;
     k = &tl->arena[off];
+    if (nk0 > 0) ytl__blk_close(&k[nk0 - 1], q->t + dt[0], closev);
     if (nk0 > 0) k[nk0 - 1].ease = YTL_EASE_STEP;
     for (i = 0; i < n; i++) {
         ytl_key* a = &k[nk0 + i];
@@ -3780,6 +4208,92 @@ static int ytl__seq_keys(ytl_seq* q, int ch, const float* v, const int64_t* dt, 
     ytl__seq_fin(q, ch, off, nk0 + n, nc0);
     *end = q->t + dt[n - 1];
     q->prev_start = q->t + dt[0];
+    q->prev_end = *end;
+    return 0;
+}
+
+/* Two keys in the block, the start and the end of the segment (and a
+ * takeover key first when it starts the block), and the
+ * cycle in its curve slots: origin and period, then the cycle's keys. The
+ * cycles are not unrolled: 10 minutes of a 7.5 Hz sine would be 13,500
+ * keys (docs/frequency_tagging_design.md); folded, it is 6 slots. */
+static int ytl__seq_periodic(ytl_seq* q, int ch, const ytl_periodic_desc* d, int64_t* end) {
+    ytl_timeline* tl = q->tl;
+    const ytl_key* last;
+    ytl_key *k, *a, *cs;
+    ytl_periodic_info inf;
+    int32_t nk, nc, nk0, nc0, off;
+    int64_t s = q->t, hd[2];
+    float closev = 0.0f;
+    int ease;
+    int rc = ytl__chan_arg(tl, ch, q->base);
+    if (rc < 0) return rc;
+    last = ytl__seq_last(tl, q->id, ch);
+    rc = ytl__seq_pd_plan(s, d, last != NULL, last ? ytl__blk_end(last) : 0, ytl__seq_nc(tl, q->id, ch),
+                          &inf, end, &nk, &nc);
+    if (rc < 0) return rc;
+    if (last) closev = ytl__blk_end_value(last, s);
+    rc = ytl__seq_room(q, ch, nk, nc, &off, &nk0, &nc0);
+    if (rc < 0) return rc;
+    k = &tl->arena[off];
+    if (nk0 > 0) ytl__blk_close(&k[nk0 - 1], s, closev);
+    if (nk0 > 0) k[nk0 - 1].ease = YTL_EASE_STEP;
+    cs = &k[nk0 + nk + nc0];
+    hd[0] = s - inf.phase_ns;
+    hd[1] = inf.period_ns;
+    memset(cs, 0, (size_t)nc * sizeof *cs);
+    memcpy(cs, hd, sizeof hd);
+    if (d->slots != 0) {
+        double pd = (double)d->slots * d->slot_ns;
+        memcpy((char*)cs + sizeof hd[0], &pd, sizeof pd);
+    }
+    cs[1].time_ns = hd[0];
+    cs[1].value = d->hi;
+    if (d->wave == YTL_WAVE_SQUARE) {
+        ease = YTL__EASE_LOOP_STEP;
+        cs[1].ease = YTL_EASE_STEP;
+        cs[2].time_ns = hd[0] + inf.high_ns;
+        cs[2].value = d->lo;
+        cs[2].ease = YTL_EASE_STEP;
+    } else {
+        ease = YTL__EASE_LOOP;
+        cs[1].ease = YTL_EASE_COSINE;
+        cs[2].time_ns = hd[0] + inf.period_ns / 2;
+        cs[2].value = d->lo;
+        cs[2].ease = YTL_EASE_COSINE;
+        cs[3].time_ns = hd[0] + inf.period_ns;
+        cs[3].value = d->hi;
+        cs[3].ease = YTL_EASE_COSINE;
+    }
+    if (d->slots != 0) ease -= YTL__EASE_LOOP_STEP - YTL__EASE_LOOP_STEP_SLOT;
+    a = &k[nk0 + nk - 2];
+    memset(&k[nk0], 0, (size_t)nk * sizeof *k);
+    if (nk == 3) {
+        /* The block's first segment: a key that takes the old driver's
+         * value at the start, as a first tween's does, so the block read
+         * before its start (after a rewind) shows that value and not the
+         * wave's. */
+        k[nk0].time_ns = s;
+        k[nk0].ease = YTL_EASE_STEP;
+        k[nk0].reserved_ = YTL__KEY_TAKE;
+    }
+    a[0].time_ns = s;
+    a[0].value = (float)ytl__loop_at(cs, 0, ease, s);
+    a[0].ease = (uint8_t)ease;
+    a[0].curve = (uint16_t)nc0;
+    a[1].ease = YTL_EASE_STEP;
+    if (d->cycles > 0) {
+        /* The value it reaches at its end, from before: a square that
+         * starts at hi ends at lo, as a repeat track's hold gives it. */
+        a[1].time_ns = *end;
+        a[1].value = (float)ytl__loop_at(cs, 0, ease, (ease & 1) ? *end - 1 : *end);
+    } else {
+        a[1].time_ns = YTL__LIMIT - 1;
+        a[1].value = a[0].value;
+        a[1].reserved_ = YTL__KEY_OPEN;
+    }
+    ytl__seq_fin(q, ch, off, nk0 + nk, nc0 + nc);
+    q->prev_start = s;
     q->prev_end = *end;
     return 0;
 }
@@ -3897,22 +4411,56 @@ YTL_API int64_t ytl_keyframes(ytl_seq* q, int ch, const float* values,
     return end;
 }
 
+YTL_API int64_t ytl_periodic(ytl_seq* q, int ch, const ytl_periodic_desc* d) {
+    int64_t end = 0;
+    if (!ytl__seq_go(q)) return q ? q->t : 0;
+    if (ytl__seq_fail(q, ytl__seq_periodic(q, ch, d, &end)) < 0) return q->t;
+    return end;
+}
+
+YTL_API bool ytl_periodic_resolve(const ytl_periodic_desc* d, ytl_periodic_info* out) {
+    ytl_periodic_info inf;
+    if (!out || ytl__pd_resolve(d, &inf) < 0) return false;
+    *out = inf;
+    return true;
+}
+
 /* --- op tables --------------------------------------------------------- */
 
 static bool ytl__op_names_ch(const ytl_op* o) {
     return o->op == YTL_OP_ON || o->op == YTL_OP_OFF || o->op == YTL_OP_SET_VALUE
-           || o->op == YTL_OP_TO || o->op == YTL_OP_THEN;
+           || o->op == YTL_OP_TO || o->op == YTL_OP_THEN || o->op == YTL_OP_PERIODIC;
 }
 
+/* An op that adds keys to the channel's block: a track driver, not events. */
 static bool ytl__op_is_tween(const ytl_op* o) {
-    return o->op == YTL_OP_TO || o->op == YTL_OP_THEN;
+    return o->op == YTL_OP_TO || o->op == YTL_OP_THEN || o->op == YTL_OP_PERIODIC;
 }
 
-/* The end of a tween op that passed its checks, from the cursor. */
+/* The end of a tween op that passed its checks, from the cursor; for a
+ * PERIODIC op the end the overlap rule reads: its start with cycles 0. */
 static int64_t ytl__op_end(const ytl_op* o, int64_t t) {
     const ytl_tween_desc* d = &o->tween;
     int64_t n = d->cycles > 1 ? d->cycles : 1;
+    if (o->op == YTL_OP_PERIODIC) {
+        ytl_periodic_info inf;
+        (void)ytl__pd_resolve(&o->periodic, &inf);
+        return t + ytl__pd_span(&o->periodic, inf.period_ns);
+    }
     return t + d->delay_ns + n * d->duration_ns * (d->yoyo ? 2 : 1);
+}
+
+/* Keys and curve slots a tween op adds to its channel's block; `first`:
+ * the op starts the block. */
+static void ytl__op_slots(const ytl_op* o, bool first, int64_t* nk, int64_t* nc) {
+    const ytl_tween_desc* d = &o->tween;
+    if (o->op == YTL_OP_PERIODIC) {
+        *nk = first ? 3 : 2;
+        *nc = o->periodic.wave == YTL_WAVE_SINE ? 4 : 3;
+        return;
+    }
+    *nk = (int64_t)(d->cycles > 1 ? d->cycles : 1) * (d->yoyo ? 3 : 2);
+    *nc = ytl__tw_nc(d);
 }
 
 /* Binding, by a rule and not a table: op i is checked against the first
@@ -3938,15 +4486,17 @@ static int ytl__op_bind(const ytl_timeline* tl, int base, const ytl_op* ops, int
 }
 
 /* The block of op i's channel before op i: the sequence's (id) and the
- * table's earlier tween ops on it. *size counts slots, header included. */
+ * table's earlier tween ops on it. *size counts slots, header included,
+ * and *nc its curve slots. */
 static void ytl__op_prev(const ytl_timeline* tl, uint32_t id, int64_t cursor, const ytl_op* ops,
-                           int i, bool* has, int64_t* end, int64_t* size) {
+                           int i, bool* has, int64_t* end, int64_t* size, int64_t* nc) {
     const ytl_key* last = ytl__seq_last(tl, id, ops[i].ch);
     int64_t t = cursor;
     int j;
     *has = last != NULL;
-    *end = last ? last->time_ns : 0;
+    *end = last ? ytl__blk_end(last) : 0;
     *size = 0;
+    *nc = ytl__seq_nc(tl, id, ops[i].ch);
     if (last) {
         const ytl__chan* c = &tl->chans[ops[i].ch];
         int32_t off = c->has_pend && c->pend_arena ? c->poff : c->aoff;
@@ -3958,9 +4508,10 @@ static void ytl__op_prev(const ytl_timeline* tl, uint32_t id, int64_t cursor, co
         else if (o->op == YTL_OP_AT) t = o->t_ns;
         if (!ytl__op_is_tween(o)) continue;
         if (o->ch == ops[i].ch) {
-            const ytl_tween_desc* d = &o->tween;
-            int64_t n = d->cycles > 1 ? d->cycles : 1;
-            *size += (*size == 0 ? 1 : 0) + n * (d->yoyo ? 3 : 2) + ytl__tw_nc(d);
+            int64_t ak, ac;
+            ytl__op_slots(o, *size == 0, &ak, &ac);
+            *size += (*size == 0 ? 1 : 0) + ak + ac;
+            *nc += ac;
             *end = ytl__op_end(o, t);
             *has = true;
         }
@@ -4003,15 +4554,20 @@ static int ytl__check_ops(const ytl_timeline* tl, int base, int64_t cursor, uint
             if (n_ev > tl->capacity - tl->n_events || n_ev > INT32_MAX - tl->next_id) return YTL_ERR_FULL;
             break;
         case YTL_OP_TO:
-        case YTL_OP_THEN: {
+        case YTL_OP_THEN:
+        case YTL_OP_PERIODIC: {
             bool has;
-            int64_t prev_end, size, s, end;
+            int64_t prev_end, size, prev_nc, s, end;
             int32_t nk, nc;
+            ytl_periodic_info inf;
             if (o->ch < 0 || o->ch >= tl->n_channels) return YTL_ERR_ARG;
             rc = ytl__op_bind(tl, base, ops, i);
             if (rc < 0) return rc;
-            ytl__op_prev(tl, id, cursor, ops, i, &has, &prev_end, &size);
-            rc = ytl__seq_tw_plan(tl, base, t, &o->tween, has, prev_end, &s, &end, &nk, &nc);
+            ytl__op_prev(tl, id, cursor, ops, i, &has, &prev_end, &size, &prev_nc);
+            if (o->op == YTL_OP_PERIODIC)
+                rc = ytl__seq_pd_plan(t, &o->periodic, has, prev_end, prev_nc, &inf, &end, &nk, &nc);
+            else
+                rc = ytl__seq_tw_plan(tl, base, t, &o->tween, has, prev_end, prev_nc, &s, &end, &nk, &nc);
             if (rc < 0) return rc;
             slots += (size == 0 ? 1 : 0) + nk + nc;
             size += (size == 0 ? 1 : 0) + nk + nc;
@@ -4048,13 +4604,14 @@ YTL_API int ytl_check_ops(ytl_timeline* tl, int base, const ytl_op* ops, int n, 
 #define YTL__P_F32  3.4028234663852886e38    /* FLT_MAX, without <float.h> */
 #define YTL__P_I32  2147483647.0
 #define YTL__P_U64  18446744073709549568.0   /* the largest double below 2^64 */
+#define YTL__P_F64  1.7976931348623157e308   /* DBL_MAX */
 #define YTL__P_CH   { "ch", "i32", 0, YTL_MAX_CHANNELS - 1, 0, "", \
                       "the channel; below desc.n_channels", NULL }
 
 YTL_API const ytl_param* ytl_op_params(int op, int* n) {
     static const ytl_param none[] = {
-        { "op", "enum", 0, YTL_OP_THEN, 0, "", "the op's kind; none (0) is refused",
-          "none=0,on=1,off=2,set_value=3,trigger=4,mark=5,wait=6,at=7,to=8,then=9" },
+        { "op", "enum", 0, YTL_OP_PERIODIC, 0, "", "the op's kind; none (0) is refused",
+          "none=0,on=1,off=2,set_value=3,trigger=4,mark=5,wait=6,at=7,to=8,then=9,periodic=10" },
     };
     static const ytl_param chan[] = { YTL__P_CH };
     static const ytl_param set[] = {
@@ -4101,6 +4658,30 @@ YTL_API const ytl_param* ytl_op_params(int op, int* n) {
           "start at the channel's slope and end at rest; LINEAR, one cycle, no from_set, no yoyo, a duration, "
           "and the channel's first tween in the sequence", NULL },
     };
+    static const ytl_param periodic[] = {
+        YTL__P_CH,
+        { "periodic.period_ns", "i64", 0, YTL__P_T, 0, "ns",
+          "time-locked: the period, 2 ns or more; 0 when slots gives it. The end stays below 2^62", NULL },
+        { "periodic.slot_ns", "f64", 0, 1e9, 0, "ns",
+          "frame-locked, with slots: one frame's or sub-frame's measured length, above 0; the period is "
+          "slots x slot_ns, unrounded, so the wave counts slots", NULL },
+        { "periodic.phase", "f64", -YTL__P_F64, YTL__P_F64, 0, "rad",
+          "where in its cycle the wave starts, finite; 0 is the start of the hi part. Frame-locked, a "
+          "square's phase is rounded to whole slots", NULL },
+        { "periodic.slots", "i32", 0, YTL__P_I32, 0, "",
+          "frame-locked: frames or sub-frames per cycle, 2 or more, with slot_ns and period_ns 0; "
+          "0: time-locked", NULL },
+        { "periodic.cycles", "i32", 0, YTL__P_I32, 0, "",
+          "0: until the channel's next tween in the sequence; n: n cycles, then the value at the end holds", NULL },
+        { "periodic.wave", "enum", 0, YTL_WAVE_SINE, 0, "",
+          "square: 2 STEP keys, read where events land when the block's other segments step too; sine: "
+          "3 COSINE keys, read at the onset", "square=0,sine=1" },
+        { "periodic.lo", "f32", -YTL__P_F32, YTL__P_F32, 0, "", "the low level; finite", NULL },
+        { "periodic.hi", "f32", -YTL__P_F32, YTL__P_F32, 0, "", "the high level, the value at phase 0; finite", NULL },
+        { "periodic.duty", "f32", 0, 0.99999994039535522, 0.5, "",
+          "square only: the fraction of a cycle at hi; 0 is 0.5; the hi time is 1 ns or more and less than the "
+          "period. Frame-locked, rounded to whole slots, ties up", NULL },
+    };
     const ytl_param* t = NULL;
     int k = 0;
 #define YTL__P_SET(a) do { t = (a); k = (int)(sizeof(a) / sizeof((a)[0])); } while (0)
@@ -4115,6 +4696,7 @@ YTL_API const ytl_param* ytl_op_params(int op, int* n) {
     case YTL_OP_AT:        YTL__P_SET(at); break;
     case YTL_OP_TO:
     case YTL_OP_THEN:      YTL__P_SET(tween); break;
+    case YTL_OP_PERIODIC:  YTL__P_SET(periodic); break;
     default:               break;
     }
 #undef YTL__P_SET
@@ -4153,6 +4735,7 @@ static int ytl__seq_op(ytl_seq* q, const ytl_op* o) {
         rc = ytl__seq_tween(q, o->ch, &o->tween, &end);
         if (rc == 0) q->t = end;
         return rc;
+    case YTL_OP_PERIODIC:  return ytl__seq_periodic(q, o->ch, &o->periodic, &end);
     default:                 return YTL_ERR_ARG;
     }
 }
@@ -5047,6 +5630,79 @@ YTL_API const float* ytl_values(const ytl_timeline* tl) {
 YTL_API float ytl_value(const ytl_timeline* tl, int channel) {
     if (!tl || !tl->open || channel < 0 || channel >= tl->n_channels) return 0.0f;
     return tl->values[channel];
+}
+
+/* A waiting block read at base time t as if it had taken over, without
+ * writing the arena: the keys marked TAKE read the old driver's value at
+ * the block's start, and a keep_velocity first segment its slope, the
+ * values ytl__promote_block() would write, in the same float rounding. */
+static double ytl__blk_pend_at(const ytl_timeline* tl, int ch, int64_t t) {
+    const ytl__chan* c = &tl->chans[ch];
+    const ytl_key* k = tl->arena + c->poff;
+    int32_t nk = ytl__blk_nk(&k[-1]);
+    bool kv = k[0].ease == YTL__EASE_HERMITE;
+    double slope, v0, v1;
+    float from = (float)ytl__take(tl, ch, k[0].time_ns, kv, &slope);
+    int i = ytl__find_key(k, nk, t);
+    const ytl_key* a;
+    const ytl_key* b;
+    if (i < 0) return (k[0].reserved_ & YTL__KEY_TAKE) ? from : k[0].value;
+    if (i >= nk - 1) return (k[nk - 1].reserved_ & YTL__KEY_TAKE) ? from : k[nk - 1].value;
+    a = &k[i];
+    b = &k[i + 1];
+    if ((unsigned)(a->ease - YTL__EASE_LOOP_STEP_SLOT) <= 3u) return ytl__loop_at(k + nk, a->curve, a->ease, t);
+    v0 = (a->reserved_ & YTL__KEY_TAKE) ? from : a->value;
+    v1 = (b->reserved_ & YTL__KEY_TAKE) ? from : b->value;
+    if (a->ease == YTL__EASE_HERMITE) {
+        ytl_key h = *a;
+        ytl_curve m;
+        memset(&m, 0, sizeof m);
+        m.x1 = (float)(slope * (double)(b->time_ns - a->time_ns));
+        h.curve = 0;
+        return ytl__ease(&h, &m, NULL, v0, v1,
+                         (double)(t - a->time_ns) / (double)(b->time_ns - a->time_ns));
+    }
+    return ytl__ease(a, NULL, k + nk, v0, v1, (double)(t - a->time_ns) / (double)(b->time_ns - a->time_ns));
+}
+
+/* The evaluate's per-channel step without its writes (SLOTS): the same
+ * read times, the same takeover rule, the same sampling. */
+YTL_API bool ytl_value_at(const ytl_timeline* tl, int channel, const ytl_frame* f, float* out) {
+    const ytl__chan* c;
+    const ytl__base* b;
+    const ytl_curve* curves;
+    const ytl_key* keys;
+    int64_t now, hi_t;
+    bool sat = false;
+    int tb;
+    if (!tl || !tl->open || !f || f->period < 0 || !out || channel < 0 || channel >= tl->n_channels)
+        return false;
+    c = &tl->chans[channel];
+    tb = tl->track_base[channel];
+    *out = tl->values[channel];
+    /* Events land per evaluated frame, not per slot: an event-driven
+     * channel keeps the value the last evaluate gave it. */
+    if (tb == 0 || tl->bases[tb - 1].state == YTL__STOPPED) return true;
+    b = &tl->bases[tb - 1];
+    now = ytl__bt_s(b, f->onset, &sat);
+    hi_t = ytl__bt_s(b, f->onset + ytl__lead_ns(tl, f->period), &sat);
+    if (c->has_pend && (c->pend_stepped ? hi_t : now) >= c->pend.start_ns) {
+        int64_t t = c->pend_stepped ? hi_t : now;
+        if (c->pend_arena) {
+            *out = (float)ytl__blk_pend_at(tl, channel, t);
+        } else {
+            ytl__chan tmp = *c;
+            ytl__promote_tw(tl, channel, &tmp);
+            keys = ytl__chan_keys(tl, &tmp, &curves);
+            *out = (float)ytl__track_at(&tmp.tr, keys, curves, t, NULL);
+        }
+        return true;
+    }
+    if (c->has_track) {
+        keys = ytl__chan_keys(tl, c, &curves);
+        *out = (float)ytl__track_at(&c->tr, keys, curves, c->stepped ? hi_t : now, NULL);
+    }
+    return true;
 }
 
 YTL_API const ytl_event* ytl_events(const ytl_timeline* tl, int base, int* n) {

@@ -74,7 +74,7 @@
 /* The distribution's version is the header's; a change to this binding
  * alone adds a fourth number. tests/test_timeline.py checks this against
  * pyproject.toml. */
-#define TL_VERSION YTL_VERSION_STRING ".3"   /* .3: the CPython 3.11 floor, samples read in place (2026-12-15); .2: Kind.USER and Kind.user(n), no int kinds (2026-12-14); .1: enums as members only (2026-12-14); 0.8.1.1 the shared table, 0.8.1.2 the CPython 3.10 floor */
+#define TL_VERSION YTL_VERSION_STRING        /* 0.9.0: Seq.periodic(), Op.PERIODIC, Wave, value_at(), periodic_info(); 0.8.2.3: the CPython 3.11 floor, samples read in place (2026-12-15); .2: Kind.USER and Kind.user(n), no int kinds (2026-12-14); .1: enums as members only (2026-12-14); 0.8.1.1 the shared table, 0.8.1.2 the CPython 3.10 floor */
 
 /* Seconds at or above this are refused: the header's range is |t| < 2^62
  * ns (TIME), and 4611686018 s is the largest whole second below it. */
@@ -93,7 +93,7 @@ static ysp_timeline_api g_api;
 static PyObject* EventType;   /* namedtuple Event(...) */
 static PyObject* SeqType;
 static PyObject* FieldType;
-static ysp_penum tl_ease_e, tl_interp_e, tl_kind_e, tl_flag_e, tl_op_e, tl_err_e;
+static ysp_penum tl_ease_e, tl_interp_e, tl_kind_e, tl_flag_e, tl_op_e, tl_err_e, tl_wave_e;
 
 /* --- times ------------------------------------------------------------------ */
 
@@ -485,6 +485,40 @@ static int tl_tw_parse(PyObject* kw, int allow, tl_tw* t) {
             if (PyErr_Occurred()) return -1;
         }
         else if (strcmp(s, "stagger") == 0 && (allow & TW_FIELD)) { if (tl_obj_to_ns(v, "stagger", &t->stagger) < 0) return -1; }
+        else { PyErr_Format(PyExc_TypeError, "unexpected option '%s'", s); return -1; }
+    }
+    return 0;
+}
+
+/* A periodic segment's options (Seq.periodic(), an op's dict,
+ * periodic_info()): wave, lo, hi, period (s) or slots and slot (s), phase
+ * (rad), duty, cycles. slot stays a double in ns: a frame-locked period is
+ * not rounded (docs/timeline.md). Unknown keys are refused, as a tween's. */
+static int tl_pd_parse(PyObject* kw, ytl_periodic_desc* d) {
+    Py_ssize_t pos = 0;
+    PyObject *k, *v;
+    memset(d, 0, sizeof *d);
+    d->hi = 1.0f;
+    if (!kw) return 0;
+    while (PyDict_Next(kw, &pos, &k, &v)) {
+        char s[32];
+        if (!PyUnicode_Check(k) || tl_utf8(k, s, sizeof s) < 0) {
+            if (!PyErr_Occurred()) PyErr_SetString(PyExc_TypeError, "option names are str");
+            return -1;
+        }
+        if (strcmp(s, "wave") == 0) { if (ysp_penum_arg(&tl_wave_e, v, "wave", &d->wave) < 0) return -1; }
+        else if (strcmp(s, "lo") == 0) { if (tl_float(v, &d->lo, "lo") < 0) return -1; }
+        else if (strcmp(s, "hi") == 0) { if (tl_float(v, &d->hi, "hi") < 0) return -1; }
+        else if (strcmp(s, "duty") == 0) { if (tl_float(v, &d->duty, "duty") < 0) return -1; }
+        else if (strcmp(s, "period") == 0) { if (tl_obj_to_ns(v, "period", &d->period_ns) < 0) return -1; }
+        else if (strcmp(s, "slots") == 0) { if (tl_int32(v, &d->slots, "slots") < 0) return -1; }
+        else if (strcmp(s, "cycles") == 0) { if (tl_int32(v, &d->cycles, "cycles") < 0) return -1; }
+        else if (strcmp(s, "slot") == 0 || strcmp(s, "phase") == 0) {
+            double x = PyFloat_AsDouble(v);
+            if (x == -1.0 && PyErr_Occurred()) return -1;
+            if (s[0] == 's') d->slot_ns = x * 1e9;
+            else d->phase = x;
+        }
         else { PyErr_Format(PyExc_TypeError, "unexpected option '%s'", s); return -1; }
     }
     return 0;
@@ -1464,6 +1498,22 @@ static PyObject* Timeline_value(PyObject* self, PyObject* arg) {
     return PyFloat_FromDouble((double)o->box->tl.values[ch]);
 }
 
+static PyObject* Timeline_value_at(PyObject* self, PyObject* args, PyObject* kw) {
+    static char* kwlist[] = { "channel", "onset", "period", NULL };
+    TimelineObject* o = TL_OF(self);
+    PyObject *cho, *ono, *pero = NULL;
+    ytl_frame f;
+    int ch;
+    float v;
+    if (!tl_ready(o) || !PyArg_ParseTupleAndKeywords(args, kw, "OO|O", kwlist, &cho, &ono, &pero)) return NULL;
+    memset(&f, 0, sizeof f);
+    if (tl_chan(o, cho, &ch) < 0 || tl_obj_to_ns(ono, "onset", &f.onset) < 0) return NULL;
+    if (pero && tl_obj_to_ns(pero, "period", &f.period) < 0) return NULL;
+    if (ch < 0 || ch >= o->n_channels) { PyErr_SetString(TlArgumentError, "value_at: no such channel"); return NULL; }
+    if (!ytl_value_at(&o->box->tl, ch, &f, &v)) return tl_fail(o, YTL_ERR_ARG);
+    return PyFloat_FromDouble((double)v);
+}
+
 static PyObject* Timeline_channel(PyObject* self, PyObject* arg) {
     TimelineObject* o = TL_OF(self);
     int ch;
@@ -1578,6 +1628,12 @@ static int tl_op_in(TimelineObject* o, PyObject* t, ytl_op* op) {
     case YTL_OP_WAIT: case YTL_OP_AT:
         if (m != 2) break;
         rc = tl_obj_to_ns(it[1], kind == YTL_OP_WAIT ? "wait" : "at", &op->t_ns);
+        goto done;
+    case YTL_OP_PERIODIC:
+        if (m != 2 && m != 3) break;
+        if (m == 3 && !PyDict_Check(it[2])) { PyErr_SetString(TlArgumentError, "a periodic op's options are a dict"); goto done; }
+        if (tl_chan(o, it[1], &op->ch) < 0) goto done;
+        rc = tl_pd_parse(m == 3 ? it[2] : NULL, &op->periodic);
         goto done;
     case YTL_OP_TO: case YTL_OP_THEN: {
         tl_tw tw;
@@ -1754,6 +1810,11 @@ static PyMethodDef Timeline_methods[] = {
       "onset (seconds). Fills values and field_values, applies bind(), and returns the events that fired, in RT "
       "order. index defaults to the count of evaluates so far." },
     { "value", Timeline_value, METH_O, "value($self, channel, /)\n--\n\nReturns the channel's value (float)." },
+    { "value_at", (PyCFunction)(void(*)(void))Timeline_value_at, METH_VARARGS | METH_KEYWORDS,
+      "value_at($self, channel, onset, period=0.0)\n--\n\nReturns the channel's value at a frame or sub-frame slot "
+      "(float): onset on the clock evaluate() gets, period the slot's length, both seconds; a STEP track read at "
+      "onset + lead x period, as evaluate() reads it; an event channel gives the last evaluate's value. "
+      "Changes nothing (ytl_value_at())." },
     { "channel", Timeline_channel, METH_O, "channel($self, name, /)\n--\n\nReturns the channel's index." },
     { "bind", (PyCFunction)(void(*)(void))Timeline_bind, METH_VARARGS | METH_KEYWORDS,
       "bind($self, /, obj, attr, source, component=-1)\n--\n\nAfter each evaluate, setattr(obj, attr, value of "
@@ -1910,6 +1971,18 @@ static PyObject* Seq_on_n(PyObject* self, PyObject* args) {
     }
     ytl_on_n(&s->q, a, (int)n, sn);
     PyMem_Free(a);
+    return seq_done(s);
+}
+
+static PyObject* Seq_periodic(PyObject* self, PyObject* args, PyObject* kw) {
+    SeqObject* s = SEQ_OF(self);
+    TimelineObject* o = seq_tl(s);
+    PyObject* cho;
+    ytl_periodic_desc d;
+    int ch;
+    if (!o || !PyArg_ParseTuple(args, "O", &cho)) return NULL;
+    if (tl_chan(o, cho, &ch) < 0 || tl_pd_parse(kw, &d) < 0) return NULL;
+    (void)ytl_periodic(&s->q, ch, &d);
     return seq_done(s);
 }
 
@@ -2155,12 +2228,18 @@ static PyMethodDef Seq_methods[] = {
     { "keyframes", (PyCFunction)(void(*)(void))Seq_keyframes, METH_VARARGS | METH_KEYWORDS,
       "keyframes($self, /, channel, values, offsets, ease=ysp.timeline.Ease.LINEAR)\n--\n\nvalues[i] at the cursor "
       "+ offsets[i] (seconds, rising); ease is an Ease or (x1, y1, x2, y2)." },
+    { "periodic", (PyCFunction)(void(*)(void))Seq_periodic, METH_VARARGS | METH_KEYWORDS,
+      "periodic($self, channel, /, **options)\n--\n\nA square or sine on the channel from the cursor, folded into one "
+      "cycle (ytl_periodic()); the cursor stays. options: wave=Wave.SQUARE, lo=0.0, hi=1.0, period (s; "
+      "time-locked) or slots and slot (s; frame-locked: slots of slot seconds, not rounded), phase=0.0 (rad; 0 "
+      "starts at hi), duty=0.5 (square), cycles=0 (0: until the channel's next tween or segment in the "
+      "sequence)." },
     { "on_n", Seq_on_n, METH_VARARGS,
       "on_n($self, channels, stagger=0.0, /)\n--\n\nONSET on each, stagger seconds apart, all or none." },
     { "run", Seq_run, METH_O,
       "run($self, ops, /)\n--\n\nAn op table, all or none: (Op.ON, ch), (Op.OFF, ch), (Op.SET_VALUE, ch, v), "
       "(Op.TRIGGER, code[, ch]), (Op.MARK, code[, user]), (Op.WAIT, dt), (Op.AT, t), (Op.TO or Op.THEN, ch, "
-      "value[, options dict])." },
+      "value[, options dict]), (Op.PERIODIC, ch[, options dict])." },
     { "cancel", Seq_cancel, METH_NOARGS,
       "cancel($self, /)\n--\n\nReturns int: delete what the sequence added; the sequence does nothing more." },
     { NULL }
@@ -2318,8 +2397,23 @@ static PyObject* mod_version(PyObject* m, PyObject* unused) {
     return PyUnicode_FromString(ytl_version());
 }
 
+static PyObject* mod_periodic_info(PyObject* m, PyObject* args, PyObject* kw) {
+    ytl_periodic_desc d;
+    ytl_periodic_info inf;
+    (void)m;
+    if (PyTuple_Size(args) != 0) { PyErr_SetString(PyExc_TypeError, "periodic_info() takes keyword options only"); return NULL; }
+    if (tl_pd_parse(kw, &d) < 0) return NULL;
+    if (!ytl_periodic_resolve(&d, &inf)) { PyErr_SetString(TlArgumentError, "periodic_info: the options are refused"); return NULL; }
+    return Py_BuildValue("{s:d,s:d,s:d,s:d,s:d}", "period", tl_ns_to_s(inf.period_ns), "high", tl_ns_to_s(inf.high_ns),
+                         "phase", tl_ns_to_s(inf.phase_ns), "hz", inf.hz, "duty", inf.duty);
+}
+
 static PyMethodDef module_methods[] = {
     { "version", mod_version, METH_NOARGS, "version($module, /)\n--\n\nReturns the header's version string." },
+    { "periodic_info", (PyCFunction)(void(*)(void))mod_periodic_info, METH_VARARGS | METH_KEYWORDS,
+      "periodic_info(**options)\n--\n\nReturns dict: what Seq.periodic()'s options give (ytl_periodic_resolve()): "
+      "period, high and phase in seconds (rounded to ns), hz (in base time: 1 / (slots x slot) frame-locked) and "
+      "duty." },
     { NULL }
 };
 
@@ -2354,8 +2448,9 @@ PyMODINIT_FUNC PyInit_timeline(void) {
         { "BASE_RT", YTL_BASE_RT }, { "ALL_BASES", YTL_ALL_BASES }, { "MAX_BASES", YTL_MAX_BASES },
         { "MAX_CHANNELS", YTL_MAX_CHANNELS },
     };
-    static const ysp_enum* const sets[] = { &ytb_e_ease, &ytb_e_interp, &ytb_e_kind, &ytb_e_flag, &ytb_e_op, &ytb_e_err };
-    ysp_penum* const pens[] = { &tl_ease_e, &tl_interp_e, &tl_kind_e, &tl_flag_e, &tl_op_e, &tl_err_e };
+    static const ysp_enum* const sets[] = { &ytb_e_ease, &ytb_e_interp, &ytb_e_kind, &ytb_e_flag, &ytb_e_op, &ytb_e_err,
+                                            &ytb_e_wave };
+    ysp_penum* const pens[] = { &tl_ease_e, &tl_interp_e, &tl_kind_e, &tl_flag_e, &tl_op_e, &tl_err_e, &tl_wave_e };
     m = PyModule_Create(&ysp_timeline_module);
     if (!m) return NULL;
     {

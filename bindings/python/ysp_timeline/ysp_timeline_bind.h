@@ -42,8 +42,9 @@ static const ysp_enum_member ytb_m_flag[] = {
 static const ysp_enum_member ytb_m_op[] = {
     { "on", YTL_OP_ON }, { "off", YTL_OP_OFF }, { "set_value", YTL_OP_SET_VALUE }, { "trigger", YTL_OP_TRIGGER },
     { "mark", YTL_OP_MARK }, { "wait", YTL_OP_WAIT }, { "at", YTL_OP_AT }, { "to", YTL_OP_TO },
-    { "then", YTL_OP_THEN }
+    { "then", YTL_OP_THEN }, { "periodic", YTL_OP_PERIODIC }
 };
+static const ysp_enum_member ytb_m_wave[] = { { "square", YTL_WAVE_SQUARE }, { "sine", YTL_WAVE_SINE } };
 /* the names are the MEX error ids' last part too (ysp_timeline:not_found) */
 static const ysp_enum_member ytb_m_err[] = {
     { "ok", 0 }, { "arg", YTL_ERR_ARG }, { "closed", YTL_ERR_CLOSED }, { "order", YTL_ERR_ORDER },
@@ -67,6 +68,8 @@ static const ysp_enum ytb_e_flag = YTB_E("EventFlag", YSP_ENUM_FLAG | YSP_ENUM_A
                                          "An event's flags (YTL_EV_*), set by the header; Event.flags is a "
                                          "number.");
 static const ysp_enum ytb_e_op = YTB_E("Op", 0, ytb_m_op, "An op of an op table (Seq.run(), check_ops()).");
+static const ysp_enum ytb_e_wave = YTB_E("Wave", 0, ytb_m_wave,
+                                         "The waveform of a periodic segment (ytl_wave, Seq.periodic()).");
 static const ysp_enum ytb_e_err = YTB_E("ErrorCode", 0, ytb_m_err,
                                         "A result code (YTL_ERR_*): Seq.error, the sticky error of a sequence.");
 

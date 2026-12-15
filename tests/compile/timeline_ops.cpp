@@ -16,6 +16,10 @@ static const ytl_op trial[] = {
     YTL_WAIT(YRT_MS(600)),
     YTL_THEN(2, .to = 0.0f, .duration_ns = YRT_MS(100), .ease = YTL_EASE_COSINE),
     YTL_AT(0),
+    YTL_AT(YRT_MS(1200)),   /* v0.9.0: a tag and its untag */
+    YTL_PERIODIC(2, .slot_ns = 6944444.444444444, .slots = 12, .wave = YTL_WAVE_SQUARE, .hi = 1.0f),
+    YTL_WAIT(YRT_S(1)),
+    YTL_TO(2, .to = 0.0f, .ease = YTL_EASE_STEP),
 };
 
 int main() {
