@@ -2354,9 +2354,8 @@ What the tables show:
   PROPixx, and no GPU time at QUAD12X was measured with the new calls.
   The exactness check (N whole, a square's N >= 2 and phase in whole
   slots, a sine below R / 2) is the player's loader's, not built. Not
-  run on Windows or macOS. `examples/gfx/tagging.c` still keeps its own
-  tracks and calls `ytl_sample()`; switching it is the design doc's
-  2.5.
+  run on Windows or macOS. `examples/gfx/tagging.c` uses the new calls
+  (the design doc's 2.5 and 1.12).
 - Parameter tables (v0.8.0): the names are the C fields. The map from a
   definition's step keys to ops and rows (`set` to `set_value`, `wait_s`
   to WAIT's `t_ns`, a role to a trigger channel) is the player's, and

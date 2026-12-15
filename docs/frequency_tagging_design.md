@@ -34,17 +34,23 @@ arena, not in the channel record, and a frame-locked segment folds
 base time by slots x slot length as a double, so it counts slots on
 the vblank grid and does not drift (2.5).
 
+The example uses step 2 (2026-12-15): `gfx_tagging` tags with
+`ytl_periodic()` and reads each sub-frame with `ytl_value_at()` (2.5).
+The 0.5 ns a cycle that the first version's rounded period drifted is
+gone ([1.12](#with-ytl_periodic-and-ytl_value_at-25)).
+
 ## Summary
 
-- **The C path works today**, with no header change. A tag is a
-  ysp/timeline.h repeat track on a stimulus field (`gate`, `contrast`,
-  `opacity` or a color channel). A sine is three COSINE keys (high,
-  low, high) half a period apart; a square wave is two STEP keys. With
-  PROPixx sub-frames, the
-  caller reads the track at each sub-frame's onset with `ytl_sample()`
-  and sets the field before that sub-frame's draws. A track whose period
-  is N slots is read at the vblank grid's time (the vblank count times
-  the period), not at the predicted onset; `gfx_tagging` shows the path.
+- **The C path works today.** With ysp/timeline.h 0.9.0 a tag is a
+  periodic segment (`ytl_periodic()`) on a stimulus field's channel
+  (`gate`, `contrast`, `opacity` or a color channel), and with PROPixx
+  sub-frames the caller reads each slot's value with `ytl_value_at()`
+  and sets the field before that sub-frame's draws (2.5). Before 0.9.0
+  a tag is a repeat track (a sine is three COSINE keys, a square two
+  STEP keys) read with `ytl_sample()` (2.1, 2.2). Either way a
+  frame-locked tag is read at the vblank grid's time (the vblank count
+  times the period), not at the predicted onset; `gfx_tagging` shows
+  the path.
 - **The format and the player cannot express a tag today.** A `to` step
   in a sequence unrolls its cycles into keys, and `YTL_FOREVER` is
   refused there. The player does not use sub-frames.
@@ -595,6 +601,7 @@ by parts per thousand.
    achieved frequency from the records, at 60, 144, 500 Hz and at QUAD4X
    and QUAD12X. Tracy zones around the per-slot evaluate and draws; the
    CPU and GPU cost per frame at 500 Hz and QUAD12X on the RX 6600.
+   Moved to step 2's calls the same day (2.5, 1.12).
 2. **ysp/timeline.h**: `ytl_value_at()` and `YTL_OP_PERIODIC`, its
    parameter-table rows and `ytl_check_ops()` for it; tests against
    `ytl_sample()` and against the evaluate at n = 1; the STEP rule at a
@@ -654,9 +661,12 @@ Each with the recommended answer.
 
 ### 1.12 What the example found
 
-`gfx_tagging` (2026-12-15, the Linux desktop: i5-14500, AMD Radeon RX
-6600, Mesa 22.3.6, Debian 12, gcc 12.2) tags four fields on timeline
-repeat tracks: A, a gabor's contrast, a 7.5 Hz sine (0 to 0.8), copied by
+#### The first version: repeat tracks
+
+The first version of `gfx_tagging` (2026-12-15, the Linux desktop:
+i5-14500, AMD Radeon RX 6600, Mesa 22.3.6, Debian 12, gcc 12.2) tags
+four fields on timeline repeat tracks: A, a gabor's contrast, a 7.5 Hz
+sine (0 to 0.8), copied by
 a tag monitor patch; B, a disc's gate, a 12 Hz 50% square; C, a patch's
 red channel, a 9 Hz sine at phase pi / 2 (not at QUAD12X); R, the right
 third of the image under a black MULTIPLY rectangle, a 20 Hz sine on its
@@ -726,6 +736,113 @@ the draws do (gfx.md, v0.23.0, Cost).
 Not measured: GPU time at 500 Hz and at QUAD12X (1.9 asked for both on
 the RX 6600; no display above 60 Hz is attached, and `--sim` has no
 GL), and any light.
+
+#### With ytl_periodic() and ytl_value_at() (2.5)
+
+The same day, the example moved to ysp/timeline.h 0.9.0's calls (same
+machine). Each tag is an open periodic segment in one sequence from base
+time 0 (`ytl_seq_on()`, `ytl_periodic()`): frame-locked as N slots of
+`slot_ns` = T / n, or time-locked with `period_ns` = 1 / f in whole ns.
+At sub-frames, one `ytl_evaluate()` per input frame at the grid's onset,
+then per slot `ytl_value_at()` of each channel at the slot's grid time
+and length, and `ygfx_apply()`. The example keeps no keys and no tracks,
+and it does not round a frame-locked period, a phase or a hi time: the
+header does.
+The example has no untag (each tag runs to the end of the run). The
+check's model of a square (its hi slots and its phase in slots) stays in
+the example, apart from the header's rounding, so a fault there shows as
+a slot off. A sine's ideal is now the exact wave, cos(2 pi t / P +
+phase) with P = N x T / n as a double (frame-locked) or the period in ns
+(time-locked). Its tolerance adds 2 ns of phase, because the segment
+folds time in whole ns and rounds its phase to ns: 1e-6 + (hi - lo) x pi
+x 2 ns / P.
+
+`--sim`, 4 s a run, Release: every row of the first table again, with
+the same slots checked, no square slot off and the same achieved
+frequencies. The worst sine errors are the same, except C (9 Hz at phase
+pi / 2, time-locked): 3.5e-8 to 3.8e-8 in place of 3.1e-8 to 3.4e-8,
+because its ideal now uses the phase in radians and not the ns shift.
+The refusal at 60 Hz exits 3 and a bad argument exits 2, as before. Each
+run prints `ytl_periodic_resolve()`'s `hz` beside the frequency from the
+records' period and from the edges or crossings.
+
+The 80 Hz case at QUAD12X (B, N 18, a slot of 694,444.4167 ns):
+
+| | First version (repeat track) | 0.9.0 (periodic segment) |
+|---|---|---|
+| Period | 12,500,000 ns (12,499,999.5 rounded) | 18 x 694,444.4167 ns, a double |
+| Frequency the program gives for the tag | 80.0000000 Hz (the track's) | 80.0000032 Hz (`hz`) |
+| From the records' period; from the edges | 80.0000032; 80.00000321 Hz | 80.0000032; 80.00000321 Hz |
+| First slot read wrong on the grid | Cycle 694,500 (2.41 h) | None through cycle 2,000,000 (6.9 h) |
+
+The last row comes from a scratch program on one timeline (not part of
+the example): channel 0 has the first version's track, channel 1 the
+segment, and at every 250th cycle `ytl_value_at()` reads the first and
+the last slot of each level on the grid. A 4 s run cannot show the
+drift, so a new `--sim` line in CI makes it short: `--rate 1600 --n 12
+--fb 9600 --seconds 12` (a slot of 52,083.33 ns, N 2, a period of
+104,166.67 ns that rounds to 104,167). The first version's binary fails
+it: 74,159 of B's 230,412 slots off, from 8.1 s (0.33 ns a cycle reaches
+half a slot after 78,125 cycles). The 0.9.0 version has no slot off.
+
+Hand mutants of the 0.9.0 version: 14, 13 killed. Killed: a sine read
+half a slot late; the sub-frame onset left out of the grid; 1 / f in
+place of N slots; the phase left out of the segment; the value recorded
+before `ygfx_apply()` (two mutants: plain and sub-frames); the frame
+index in place of the vblank count; the frame period in place of the
+slot's in `ytl_value_at()`; the frame period in place of T / n as
+`slot_ns`; `slot_ns` rounded to whole ns; a duty of 0.25; and, only by
+the 80 Hz QUAD12X run, a square read at the slot's onset (a slot period
+of 0) and `desc.lead` set to `YTL_LEAD_NONE`. The first version's
+equivalent mutant (`YTL_LEAD_NONE`) is now killed: `ytl_value_at()`
+applies the lead at sub-frames, where the first version added half a
+slot by hand, and an edge at N x T / n can fall between whole ns, after
+its slot's onset. The survivor is equivalent here: no `ytl_evaluate()`
+at sub-frames. `ytl_value_at()` gives a waiting block's takeover value
+itself, and the example has no events; a program with triggers or other
+events needs the evaluate. ASan and UBSan (gcc 12, Debug, `setarch -R`):
+the six `--sim` runs, the 9600 Hz run, the refusal and a bad argument,
+no report.
+
+In the 960 x 540 window on the desktop's 60 Hz display (GLX_OML, the RX
+6600), 5 s a mode (plain with `--snap`, `--n 4`, `--n 12`): no call
+refused, no frame late, every slot on its ideal. The records' period
+was 16,666,849 ns; A's `hz` (from the period at the first frame)
+7.4999184, from the records 7.4999178.
+
+The frame work, as for the first version (60 s a run of `--sim`, null
+gfx backend, Release `-O3`, pinned, 3 rounds a row). The two binaries
+ran in turn for each round of each row, on the same machine at the same
+time. Load average (1 minute) 0.55 to 0.58 before each run, so no row
+ran again. Each cell is first version / 0.9.0, in us:
+
+| Mode | Frames a run | P-core (CPU 2) mean | P-core p99 | E-core (CPU 16) mean | E-core p99 |
+|---|---|---|---|---|---|
+| Plain, 60 Hz | 3600 | 0.51 to 0.52 / 0.59 | 0.68 to 0.89 / 0.75 to 0.87 | 1.02 to 1.05 / 1.10 to 1.11 | 1.16 to 1.17 / 1.21 to 1.28 |
+| Plain, 144 Hz | 8641 | 0.51 to 0.52 / 0.59 to 0.60 | 0.61 to 0.68 / 0.69 to 0.72 | 1.03 to 1.04 / 1.10 to 1.11 | 1.12 to 1.13 / 1.18 to 1.20 |
+| Plain, 500 Hz | 30001 | 0.53 to 0.54 / 0.57 | 0.60 to 0.63 / 0.65 to 0.68 | 1.03 to 1.05 / 1.09 | 1.09 to 1.13 / 1.15 to 1.16 |
+| QUAD4X | 7202 | 1.85 to 1.87 / 2.35 to 2.44 | 2.22 to 2.81 / 2.84 to 3.12 | 3.48 to 3.51 / 4.03 to 4.05 | 3.62 to 3.74 / 4.19 to 4.20 |
+| QUAD12X | 7202 | 4.37 to 4.40 / 5.26 to 5.33 | 5.29 to 5.53 / 6.37 to 6.76 | 8.25 to 8.35 / 9.14 to 9.22 | 8.60 to 9.57 / 10.18 to 10.34 |
+
+The maxima were 3.6 to 51 us (preemption). The first version's means
+here are within 0.11 us of its table above (load 1.4). The 0.9.0
+version costs 0.03 to 0.09 us more a frame on a plain display (the
+evaluate of four segments in place of four repeat tracks), and 0.5 and
+0.9 us more at QUAD4X and QUAD12X on the P-core. That is
+`ytl_value_at()`: with its call replaced by a constant, a QUAD12X frame
+took 3.87 to 3.90 us, so its 36 calls (12 slots x 3 tags) cost 1.4 us,
+about 38 ns a call, against 0.47 us for the first version's 24
+`ytl_base_time()` and 36 `ytl_sample()` calls. `ygfx_apply()` per slot
+in place of direct field writes costs 0.1 to 0.2 us a QUAD12X frame
+(5.23 to 5.31 against 5.08 to 5.13 us, 3 rounds); the example keeps it,
+so that one binding table serves both paths. Against a 2 ms frame or a
+0.69 ms slot the increase does not matter. With GL (the window runs
+above, not pinned, load 0.3) the span took 38, 43 and 71 us mean and 58,
+64 and 89 us p99 for plain, QUAD4X and QUAD12X; the GL driver's share
+dominates, and these runs had a lower load than the first version's.
+
+Not measured, as before: GPU time at 500 Hz and at QUAD12X, and any
+light.
 
 ## Part 2: How-to sketch
 
@@ -802,13 +919,14 @@ ygfx_end(&gfx);
 yscr_flip(&scr);
 ```
 
-`examples/gfx/tagging.c` is this loop as a whole program (2.4).
-With ysp/timeline.h 0.9.0 the loop needs no copy of the tracks (2.5).
+The first version of `examples/gfx/tagging.c` was this loop as a whole
+program. With ysp/timeline.h 0.9.0 the loop needs no copy of the
+tracks, and the example now uses 2.5's form (2.4).
 
 ### 2.4 Run the example (C, today)
 
-`gfx_tagging` tags four fields at once, applies the load rule, and
-checks every slot against its ideal waveform (1.12).
+`gfx_tagging` tags four fields at once with 2.5's calls, applies the
+load rule, and checks every slot against its ideal waveform (1.12).
 
 1. Build the examples (`cmake --preset linux`, then build the target
    `gfx_tagging`; SDL3 is required).
@@ -820,9 +938,10 @@ checks every slot against its ideal waveform (1.12).
    gfx_tagging --sim --n 12              # QUAD12X from a 120 Hz input
    ```
 
-   Each run prints the tags (N, the period, the track's frequency), the
-   load rule's warnings, and per tag the slots checked, the worst error
-   and the achieved frequency. Exit code 1 means a slot was off, 3 that
+   Each run prints the tags (N, the period, `hz` from
+   `ytl_periodic_resolve()`), the load rule's warnings, and per tag the
+   slots checked, the worst error, `hz` and the achieved frequency from
+   the records. Exit code 1 means a slot was off, 3 that
    the load rule refused a tag (without `--snap`, a 12 Hz square at 60
    Hz).
 3. Run it on the display: `gfx_tagging --snap` (plain), or
@@ -837,10 +956,13 @@ checks every slot against its ideal waveform (1.12).
    check the light as 1.4, "The photodiode check per rig", says.
 
 Set the frequencies with `--fa`, `--fb`, `--fc` and `--fr`. The program
-reports the achieved frequency from the flip records; the data of a
-study must carry that value, not the asked one.
+reports the achieved frequency from the flip records beside `hz`; the
+data of a study must carry both, not the asked one.
 
 ### 2.5 Tag with ytl_periodic() and ytl_value_at() (C, 0.9.0)
+
+Done (2026-12-15): `examples/gfx/tagging.c` uses this form (results in
+[1.12](#with-ytl_periodic-and-ytl_value_at-25)).
 
 The tags of 2.1 and 2.2 as periodic segments. The timeline holds the
 waves; the caller keeps no keys and no tracks. N slots of T / n each
@@ -871,7 +993,8 @@ for (int k = 0; k < q.n; k++) {
 `ytl_value_at()` applies the STEP read rule (onset + lead x the slot's
 period) itself. The segment's period is 12 n x T / n as a double, not
 rounded to ns, so on the vblank grid each edge stays on its slot for
-any run length; the 0.5 ns a cycle of 1.12's 80 Hz case is gone. An
+any run length; the 0.5 ns a cycle of 1.12's 80 Hz case is gone
+(measured in 1.12). An
 untag is `ytl_to(&s, B_GATE, &(ytl_tween_desc){ .to = 0, .ease =
 YTL_EASE_STEP })` at the cursor where the tag ends; it closes the open
 segment there. `ytl_periodic_resolve()` gives the period, the hi time,

@@ -1867,13 +1867,15 @@ jobs:
           expect 0 "$bin/gfx_subframes" --sim --n 12
           expect 2 "$bin/gfx_subframes" --n 5
           # frequency tags: every slot against its ideal waveform, the achieved frequency from the records;
-          # 80 Hz at QUAD12X (N 18) rounds its period, the case of the STEP read rule; 12 Hz at 60 Hz is refused (3)
+          # 80 Hz at QUAD12X (N 18) has edges between whole ns, the case of the STEP read rule; 12 Hz at 60 Hz
+          # is refused (3); 9600 Hz at QUAD12X from 1600 Hz: a period rounded to ns would put a slot off after 8 s
           expect 0 "$bin/gfx_tagging" --sim --rate 60 --snap
           expect 0 "$bin/gfx_tagging" --sim --rate 144
           expect 0 "$bin/gfx_tagging" --sim --rate 500 --snap
           expect 0 "$bin/gfx_tagging" --sim --n 4
           expect 0 "$bin/gfx_tagging" --sim --n 12
           expect 0 "$bin/gfx_tagging" --sim --n 12 --fb 80
+          expect 0 "$bin/gfx_tagging" --sim --rate 1600 --n 12 --fb 9600 --seconds 12
           expect 3 "$bin/gfx_tagging" --sim --rate 60
           expect 2 "$bin/gfx_tagging" --n 7
           expect 0 "$bin/gfx_luminance_bits" --sim   # the output stage modeled: 8-bit, two dithers, PseudoGray
