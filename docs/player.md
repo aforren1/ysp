@@ -203,7 +203,9 @@ Not done, and why:
   tracker's file"). A file per connection needs a name per file and a
   file open that does not block the frame loop.
 - Calibration and drift checks: not in the player. Calibrate before the
-  session, with the vendor's software.
+  session, with the vendor's software. The proposal for procedures with
+  animated targets, per-trial drift checks and target records is
+  [eye_targets_design.md](eye_targets_design.md).
 - A `webcam` role is refused by name when the role opens, before the
   display opens: the player does not feed camera frames to ysp/eye.h's
   webcam backend yet. The `mouse` family (0.17.0) opens ysp/eye.h's MOUSE
@@ -2592,7 +2594,9 @@ idle): p50 183 us, p99 215 us, max 270 us; no frame over the period.
   `start_recording` at each trial, with a `TRIALID` message): smaller
   files and a drift check between trials, but a gap of 10 to 50 ms at each
   start. Recommended: keep the session recording until a definition asks
-  for drift checks; then a template key, not a player default.
+  for drift checks; then a template key, not a player default
+  ([eye_targets_design.md](eye_targets_design.md) proposes a node key,
+  `drift_check`).
 - A Pupil Labs device records into its own app when the player starts its
   recording; nothing copies that recording (documented in "How-to: use an
   eye tracker or a VPixx device", 0.18.0).
