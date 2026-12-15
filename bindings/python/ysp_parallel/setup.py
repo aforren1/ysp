@@ -29,6 +29,12 @@ if sys.platform != "win32":
 # Python versions. The macro must match Py_LIMITED_API in the C source.
 PY_LIMITED = 0x030B0000
 
+# Under the 3.11 Limited API, Py_INCREF() and Py_XDECREF() take PyObject*
+# with no cast. GCC 14 refuses another pointer type; GCC 12 and Clang only
+# warn. Make each of them refuse it, so a local build fails as CI does.
+if sys.platform != "win32":
+    extra_compile_args.append("-Werror=incompatible-pointer-types")
+
 # Dotted name: the extension is built as ysp/parallel.abi3.so. There is no
 # ysp/__init__.py anywhere, so `ysp` is a PEP 420 implicit namespace package and
 # ysp-parallel and ysp-serial can be installed together or separately.

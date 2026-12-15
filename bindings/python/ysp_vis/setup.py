@@ -165,6 +165,12 @@ else:
     extra_link_args = []
     extra_compile_args = []
 
+# Under the 3.11 Limited API, Py_INCREF() and Py_XDECREF() take PyObject*
+# with no cast. GCC 14 refuses another pointer type; GCC 12 and Clang only
+# warn. Make each of them refuse it, so a local build fails as CI does.
+if sys.platform != "win32":
+    extra_compile_args.append("-Werror=incompatible-pointer-types")
+
 ext = Extension(
     name="ysp._vis",
     sources=["ysp_vis_ext.c"],

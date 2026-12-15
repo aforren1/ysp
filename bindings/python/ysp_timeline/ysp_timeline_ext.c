@@ -1219,7 +1219,7 @@ static PyObject* tl_new_field(TimelineObject* o, int index, int n, int type) {
     allocfunc al = (allocfunc)PyType_GetSlot((PyTypeObject*)FieldType, Py_tp_alloc);
     FieldObject* f = (FieldObject*)al((PyTypeObject*)FieldType, 0);
     if (!f) return NULL;
-    Py_INCREF(o);
+    Py_INCREF((PyObject*)o);
     f->owner = (PyObject*)o;
     f->index = index;
     f->n = n;
@@ -1526,7 +1526,7 @@ static PyObject* tl_new_seq(TimelineObject* o, ytl_seq q) {
     allocfunc al = (allocfunc)PyType_GetSlot((PyTypeObject*)SeqType, Py_tp_alloc);
     SeqObject* s = (SeqObject*)al((PyTypeObject*)SeqType, 0);
     if (!s) return NULL;
-    Py_INCREF(o);
+    Py_INCREF((PyObject*)o);
     s->owner = (PyObject*)o;
     s->q = q;
     s->last_id = -1;
@@ -1827,7 +1827,7 @@ static TimelineObject* seq_tl(SeqObject* s) {
  * for chaining. */
 static PyObject* seq_done(SeqObject* s) {
     if (s->q.err < 0) return tl_fail_at(TL_OF(s->owner), s->q.err, s->q.err_call);
-    Py_INCREF(s);
+    Py_INCREF((PyObject*)s);
     return (PyObject*)s;
 }
 

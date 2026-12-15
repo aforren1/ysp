@@ -539,21 +539,30 @@ def test_close_ends_wait_running_on_another_thread():
     assert len(out) == 1 and isinstance(out[0], ye.Closed)
 
 
-def test_exit_with_a_daemon_thread_in_wait_running():
-    # the exit's close must end a wait_running(inf) on a daemon thread
+@pytest.mark.parametrize("call", ["wait_running", "wait"])
+def test_exit_with_a_daemon_thread_in_wait_running(call):
+    # the exit's close must end a wait(inf) or wait_running(inf) on a daemon
+    # thread, and the wait must not return: a Closed traceback printed while
+    # the interpreter finalizes once aborted the exit (macOS CI, 2026-12-15:
+    # "Fatal Python error: _enter_buffered_busy"), and here it was printed
+    # on each run
     script = textwrap.dedent("""
         import threading, time
         import ysp.eye as ye
         ye.fake_set(link_down=1)
         eye = ye.Tracker(ye.Backend.EYELINK, fake=True, no_elevate=True, retry=0.1)
-        threading.Thread(target=lambda: eye.wait_running(float("inf")), daemon=True).start()
+        def waiter():
+            eye.%s(float("inf"))
+            print("RETURNED", flush=True)
+        threading.Thread(target=waiter, daemon=True).start()
         time.sleep(0.2)
         print("EXITING")
-    """)
+    """ % call)
     t0 = time.monotonic()
     r = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr
     assert "EXITING" in r.stdout and time.monotonic() - t0 < 10
+    assert "RETURNED" not in r.stdout and r.stderr == "", r.stderr
 
 
 @pytest.mark.skipif(not hasattr(__import__("signal"), "setitimer"), reason="POSIX timer signals")

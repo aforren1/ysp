@@ -2202,7 +2202,7 @@ PyMODINIT_FUNC PyInit_dpx(void) {
     Py_DECREF(enum_mod);
     DpEventType = PyStructSequence_NewType(&dp_event_desc);
     if (!DpEventType) goto fail;
-    Py_INCREF(DpEventType);
+    Py_INCREF((PyObject*)DpEventType);
     if (PyModule_AddObject(m, "Event", (PyObject*)DpEventType) < 0) { Py_DECREF(DpEventType); goto fail; }
     DpDpxType = PyType_FromSpec(&Dpx_spec);
     DpSimType = PyType_FromSpec(&Sim_spec);

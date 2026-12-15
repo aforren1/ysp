@@ -1,4 +1,5 @@
 import os
+import sys
 from setuptools import setup, Extension
 
 HERE = os.path.abspath(os.path.dirname(__file__))
@@ -19,6 +20,11 @@ else:
 # Python versions. The macro must match Py_LIMITED_API in the C source.
 PY_LIMITED = 0x030B0000
 
+# Under the 3.11 Limited API, Py_INCREF() and Py_XDECREF() take PyObject*
+# with no cast. GCC 14 refuses another pointer type; GCC 12 and Clang only
+# warn. Make each of them refuse it, so a local build fails as CI does.
+extra_compile_args = [] if sys.platform == "win32" else ["-Werror=incompatible-pointer-types"]
+
 # Dotted name: the extension is built as ysp/trials.abi3.so. There is no
 # ysp/__init__.py anywhere, so `ysp` is a PEP 420 implicit namespace package and
 # the ysp-* distributions install together or separately.
@@ -28,6 +34,7 @@ ext = Extension(
     include_dirs=INCLUDE_DIRS,
     define_macros=[("Py_LIMITED_API", hex(PY_LIMITED))],
     py_limited_api=True,
+    extra_compile_args=extra_compile_args,
 )
 
 # Metadata (name, version, description, readme, requires-python, license) lives
