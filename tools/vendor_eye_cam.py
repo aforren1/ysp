@@ -9,6 +9,7 @@
     uv run --no-project python tools/vendor_eye_cam.py --write --embedding fp32   # the published embedding
     python3 tools/vendor_eye_cam.py --write --no-runtime --models-dir DIR    # the models only
     python3 tools/vendor_eye_cam.py --write --no-runtime --web-fp16 --models-dir DIR   # and the float16 one (examples/web)
+    python3 tools/vendor_eye_cam.py --write --no-runtime --web-face-gpu --models-dir DIR   # and the WebGPU landmarks (examples/web)
 
 ysp/eye.h never links ONNX Runtime and ships no model. YEYE_BACKEND_WEBCAM
 loads the runtime at run time and reads three ONNX models from a folder.
@@ -65,6 +66,13 @@ tools/eye_cam_fp16.py (standard library only, deterministic) and compared
 with its SHA-256 below. examples/web serves it where the embedding runs on
 WebGPU; ysp/eye.h names it eye-embedding@1.0.0+fp16. The default outputs
 stay the float32 files rigs use.
+
+With --web-face-gpu, also face_landmarks_webgpu.onnx beside the models:
+the landmark model converted by tools/eye_cam_convert.py --webgpu (no
+PRelu node, as onnxruntime-web 1.31.1's WebGPU has no PRelu kernel and ran
+each one on the CPU between two copies) and compared with its SHA-256
+below. examples/web serves it where the face models run on WebGPU. The
+detector has no PRelu, so it needs no such file.
 
 With --test-data, also:
 
@@ -164,6 +172,9 @@ TASK_MODELS = {
                                        "face_landmarks.onnx",
                                        "7ead18a3b1276779f3c4ab469945d9f40da0df79ea682a33cd73a3614f48692f"),
 }
+# eye_cam_convert.py --webgpu of face_landmarks_detector.tflite (--web-face-gpu)
+LM_WEBGPU = "face_landmarks_webgpu.onnx"
+LM_WEBGPU_SHA = "c80509a4401d4c5fea68240999aabe3ebd44ec9c9985dcf4b5e5a9262b9214d1"
 EMB_URL = "https://saccade.jspsych.org/models/eye-embedding/1.0.0/eye_embedding.onnx"
 EMB_SHA = "5a1a111e37f97bd50fcffccbf6498bf377700d27cd4e3ea5bc5d237541a3c73a"
 EMB_FP16 = "eye_embedding_fp16.onnx"
@@ -378,8 +389,9 @@ def emb_variant(emb, which):
     return h
 
 
-def face_models(cache):
-    """{name: bytes} of the two converted face models, and their sources."""
+def face_models(cache, web_face_gpu=False):
+    """{name: bytes} of the two converted face models, and their sources;
+    with web_face_gpu also LM_WEBGPU."""
     task = fetch(TASK_URL, TASK_SHA, cache, "face_landmarker.task")
     z = zipfile.ZipFile(io.BytesIO(task))
     out, src = {}, {}
@@ -392,11 +404,16 @@ def face_models(cache):
             raise SystemExit("error: the converted %s has SHA-256 %s, expected %s" % (outname, sha(onnx), osha))
         out[outname] = onnx
         src[outname] = (member, msha)
+        if web_face_gpu and outname == "face_landmarks.onnx":
+            gpu = eye_cam_convert.convert(data, webgpu=True)
+            if sha(gpu) != LM_WEBGPU_SHA:
+                raise SystemExit("error: the converted %s has SHA-256 %s, expected %s" % (LM_WEBGPU, sha(gpu), LM_WEBGPU_SHA))
+            out[LM_WEBGPU] = gpu
     return out, src
 
 
-def do_models(dest, cache, which, web_fp16=False):
-    face, _ = face_models(cache)
+def do_models(dest, cache, which, web_fp16=False, web_face_gpu=False):
+    face, _ = face_models(cache, web_face_gpu)
     for name, data in face.items():
         write(os.path.join(dest, name), data)
     emb = fetch(EMB_URL, EMB_SHA, cache, "eye_embedding.onnx")
@@ -541,6 +558,8 @@ def main():
     ap.add_argument("--no-runtime", action="store_true", help="skip ONNX Runtime (models only)")
     ap.add_argument("--web-fp16", action="store_true",
                     help="also eye_embedding_fp16.onnx, the float16 embedding examples/web serves to WebGPU")
+    ap.add_argument("--web-face-gpu", action="store_true",
+                    help="also %s, the landmark model without PRelu examples/web serves to WebGPU" % LM_WEBGPU)
     ap.add_argument("--models-dir", help="write and verify the models here (default: third_party/eye_cam/models)")
     ap.add_argument("--embedding", choices=sorted(EMB_NAMES), default="fp16w",
                     help="the models folder's eye_embedding.onnx: fp16w (float16 storage, the default) or fp32 "
@@ -558,6 +577,8 @@ def main():
         want.append((os.path.abspath(a.bundle), BUNDLE_SHA[a.embedding]))
     if a.web_fp16:
         want.append((os.path.join(models, EMB_FP16), EMB_FP16_SHA))
+    if a.web_face_gpu:
+        want.append((os.path.join(models, LM_WEBGPU), LM_WEBGPU_SHA))
     if a.test_data:
         want.append((os.path.join(tdata, EMB_FP16), EMB_FP16_SHA))
         want.append((os.path.join(tdata, EMB_FP32), EMB_SHA))
@@ -575,7 +596,7 @@ def main():
                 if h is not None and sha(got[m]) != h:
                     raise SystemExit("error: %s in %s has SHA-256 %s, expected %s" % (m, p["archive"], sha(got[m]), h))
                 write(os.path.join(ort_dir, outname), got[m])
-        emb = do_models(models, a.cache, a.embedding, a.web_fp16)
+        emb = do_models(models, a.cache, a.embedding, a.web_fp16, a.web_face_gpu)
         if a.bundle:
             write(os.path.abspath(a.bundle), bundle_bytes(a.cache, a.embedding))
         if a.test_data:

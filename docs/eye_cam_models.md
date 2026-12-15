@@ -11,7 +11,9 @@ is in [eye.md](eye.md#the-webcam-backend).
 bundle of item 4 ("Applied in eye.h v0.5.0"). Two variants are served:
 `fp16w` (float16 storage, the default from v0.5.0) and `fp16`, to
 browsers that run the embedding on WebGPU ("The float16 embedding for
-WebGPU", below).
+WebGPU", below). The web demo also serves a landmark model without PRelu
+nodes to browsers that run the face models on WebGPU ("The landmarks
+without PRelu for WebGPU", below).
 
 ## Summary
 
@@ -524,6 +526,27 @@ tensor or graph attributes, external or sparse data, other float types).
 | Outputs, ONNX Runtime 1.32.0 (`cam_run strips`, 2 threads) | Equal bit for bit on the 815 strips |
 | Size | 10,362,614 bytes (9,437,747 gzip -9), against 10,388,312 (9,440,644; the difference is the `value_info`) |
 | Time and repeatability | 0.5 s on the i5-14500; the same SHA-256 from Python 3.10 and 3.11 and from two runs |
+
+## The landmarks without PRelu for WebGPU
+
+`examples/web` serves `face_landmarks_webgpu.onnx` in place of
+`face_landmarks.onnx` where the page runs the face models on WebGPU
+(`?fep=webgpu`). onnxruntime-web 1.31.1's WebGPU has no PRelu kernel, so
+each of the 69 PRelu nodes ran on the CPU between two copies.
+`tools/eye_cam_convert.py --webgpu` writes the same model with each PRelu
+as a pair of convolutions or as Clip, Mul and Add, with the Python
+standard library; `tools/vendor_eye_cam.py --web-face-gpu` calls it and
+checks the output's SHA-256 (`c80509a4...14d1`). 2,979,479 bytes
+(2,776,806 gzip -9), against 2,437,406 for `face_landmarks.onnx`: the
+doubled convolutions add weights. Its landmarks differ from the PRelu
+model's by at most 4.6e-5 px of the 256 px input on ONNX Runtime 1.32.0's
+CPU provider; `tests/eye/cam_webgpu_check.py` checks that in CI. The
+detector has no PRelu, so `--webgpu` writes the same bytes for it. Rigs
+and the wasm path keep `face_landmarks.onnx`: on the CPU the rewrite is
+slower (8.2 against 6.0 ms in onnxruntime-web's wasm at 4 threads). The
+forms measured, the times and the reason the page does not choose WebGPU
+by itself are in
+[web.md](web.md#the-face-models-on-webgpu).
 
 ## Deployment
 

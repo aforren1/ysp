@@ -54,9 +54,11 @@ You need [emsdk](https://emscripten.org/docs/getting_started/downloads.html)
    For the webcam demo it also fetches onnxruntime-web 1.31.1 from npm
    (two of its builds: wasm only, and JSEP with WebGPU) and its license
    from GitHub, and runs `tools/vendor_eye_cam.py
-   --write --no-runtime --web-fp16 --models-dir web_site/models`, which
-   fetches and converts the three models and writes the embedding as float16
-   (`eye_embedding_fp16.onnx`). Each download and each written model is
+   --write --no-runtime --web-fp16 --web-face-gpu --models-dir
+   web_site/models`, which fetches and converts the three models, writes
+   the embedding as float16 (`eye_embedding_fp16.onnx`) and writes the
+   landmark model without PRelu nodes for WebGPU
+   (`face_landmarks_webgpu.onnx`). Each download and each written model is
    checked by its SHA-256.
    Nothing that the script downloads is committed.
 
@@ -169,13 +171,29 @@ Do the runs one at a time, with no other tab open.
    use step 1 for the totals, and the `-floor` column of step 2 for where
    the time goes.
 4. Run the page with `?fep=webgpu`, and then with `?fep=webgpu&profile=1`.
-   The face detector and the landmarks then run on WebGPU. The
-   `inference:` line starts with `face webgpu`. If the browser has no
-   WebGPU, or the session fails, the face models run on wasm, the line
-   says `face wasm (fep webgpu failed)`, and the log gives the reason.
+   The face detector and the landmarks then run on WebGPU, the landmarks
+   from `face_landmarks_webgpu.onnx` (see
+   [The face models on WebGPU](#the-face-models-on-webgpu)). The
+   `inference:` line starts with `face webgpu (lm no PRelu)`. In the
+   profile, no `MemcpyToHost` or `MemcpyFromHost` row must show. If the
+   browser has no WebGPU, or the session fails, the face models run on
+   wasm, the line says `fep webgpu failed`, and the log gives the reason.
+5. Compare the landmarks `run` of step 1 (wasm) with step 4 (WebGPU). The
+   faster one is the execution provider for the face models on that
+   device. The page does not choose it for you (see
+   [The face models on WebGPU](#the-face-models-on-webgpu), "No automatic
+   choice").
 
-On a phone, add the queries to the site's address, for example
-`webcam.html?profile=1`. The threads can be set too: `?fthreads=1`,
+On a phone, add the queries to the site's address. For the comparison of
+steps 1 and 4, open these four addresses one at a time, each for about one
+minute:
+
+- `https://<owner>.github.io/<repository>/webcam.html?fep=wasm`
+- `https://<owner>.github.io/<repository>/webcam.html?fep=webgpu`
+- `https://<owner>.github.io/<repository>/webcam.html?fep=wasm&profile=1`
+- `https://<owner>.github.io/<repository>/webcam.html?fep=webgpu&profile=1`
+
+The threads can be set too: `?fthreads=1`,
 `?fthreads=2` and `?fthreads=4` give the face models 1, 2 or 4 threads.
 The panel shows the new lines below the `inference:` line, as a phone in
 landscape shows only about 22 lines.
@@ -471,12 +489,12 @@ During a run, `ysp-web.js` and `style.css` give every page:
 |---|---|
 | Build | one, `-pthread` with `PTHREAD_POOL_SIZE=7` (v0.4.0's second worker), 128 MB initial memory, `FORCE_FILESYSTEM`. A page that is not cross-origin isolated shows a note and loads neither the program nor the models |
 | Runtime | onnxruntime-web 1.31.1, SIMD and threads; `env.wasm.proxy = true` (its own worker); graph optimization `all`; spinning off. Where `navigator.gpu` gives an adapter (asked 3 times, 0.5 s apart), the JSEP build (`ort.min.js`): the face models on the wasm execution provider, the embedding on WebGPU, each set on its own instance of the runtime (two lanes). With `?ep=auto` (the default) the page times the embedding on WebGPU and on wasm (the median of 5 runs) and keeps the faster; a WebGPU session that fails falls back to wasm. Else the wasm-only build (`ort.wasm.min.js`), one instance. Threads: the embedding's instance half of `navigator.hardwareConcurrency`, at most 16; the face models' instance at most 4 |
-| Models | written to the program's MEMFS at `/models` after the download; `ysp/eye.h` reads, hashes and hands them to `CreateSessionFromArray` as on a rig. The embedding: `eye_embedding_fp16.onnx` (float16 compute, `tools/eye_cam_fp16.py`) with the JSEP build where the adapter has `shader-f16`, else `eye_embedding.onnx` (float32), written under the float32 file's name; only the chosen one is fetched. `ysp/eye.h` names it by its hash: `eye-embedding@1.0.0+fp16` or `eye-embedding@1.0.0` (v0.4.1) |
+| Models | written to the program's MEMFS at `/models` after the download; `ysp/eye.h` reads, hashes and hands them to `CreateSessionFromArray` as on a rig. The embedding: `eye_embedding_fp16.onnx` (float16 compute, `tools/eye_cam_fp16.py`) with the JSEP build where the adapter has `shader-f16`, else `eye_embedding.onnx` (float32), written under the float32 file's name; only the chosen one is fetched. `ysp/eye.h` names it by its hash: `eye-embedding@1.0.0+fp16` or `eye-embedding@1.0.0` (v0.4.1). The landmarks: `face_landmarks_webgpu.onnx` (no PRelu node, `tools/eye_cam_convert.py --webgpu`) where the face models run on WebGPU (`?fep=webgpu` with the JSEP build), else `face_landmarks.onnx`; only the chosen one is fetched, under the second file's name in MEMFS. The session log's `model` lines give each file's SHA-256 |
 | Camera | `getUserMedia` (640 x 480 at 30 fps asked, the user-facing camera); each new frame drawn to a 2D canvas, read with `getImageData`, copied into the program's buffer and fed as RGBA32 |
 | New frames | `requestVideoFrameCallback` where the browser has it; else a frame callback that compares the video's frame count (`totalVideoFrames`, else Firefox's `mozPaintedFrames`, else `currentTime`) |
 | Capture time | the first of the frame's `captureTime`, `receiveTime` and `presentationTime`, else the callback's time; `performance.now()` mapped to the ysp_rt clock by `yrt_correlate()` at open. The stats name the source (`clock`) |
 | Keys | Space or C, or a tap: calibrate; V: validate (gaze phase); Esc: stop a procedure; Shift+Esc or Stop: end |
-| Query | `?ep=wasm` or `?ep=webgpu` (WebGPU even where wasm was faster); `?fep=webgpu` the face detector and the landmarks on WebGPU (the JSEP build; on wasm, logged, where it does not run or a session fails), `?fep=wasm` on wasm (the default); `?profile=1` onnxruntime-web's profiler on each session, ended after 300 landmarks runs, 60 s after the models load or at the run's end (`?profile=N`: after N runs, at least 20); `?model=fp32` or `?model=fp16` the embedding model, on either execution provider; `?threads=N` the embedding instance's threads; `?fthreads=N` the face models' instance's; `?lanes=0` or `?lanes=1` one instance for all the models, or two; `?workers=1` `ysp/eye.h`'s stages on one worker (`desc.cam.workers`); `?proxy=0` onnxruntime-web on the main thread; `?cam=WxH` the camera size to ask for; `?fakecam=URL&fw=W&fh=H&fps=F` raw RGB frames from URL in place of the camera; `?auto=S` no input: download, start, calibrate when a face shows (or after 3 s), accept, show the gaze for S seconds, end; `?debug=1` errors and the video's counters to the console each second |
+| Query | `?ep=wasm` or `?ep=webgpu` (WebGPU even where wasm was faster); `?fep=webgpu` the face detector and the landmarks on WebGPU (the JSEP build, the landmarks from `face_landmarks_webgpu.onnx`; on wasm, logged, where it does not run or a session fails), `?fep=wasm` on wasm (the default); `?lm=prelu` or `?lm=webgpu` the landmarks file (`face_landmarks.onnx` or `face_landmarks_webgpu.onnx`), on either execution provider; `?profile=1` onnxruntime-web's profiler on each session, ended after 300 landmarks runs, 60 s after the models load or at the run's end (`?profile=N`: after N runs, at least 20); `?model=fp32` or `?model=fp16` the embedding model, on either execution provider; `?threads=N` the embedding instance's threads; `?fthreads=N` the face models' instance's; `?lanes=0` or `?lanes=1` one instance for all the models, or two; `?workers=1` `ysp/eye.h`'s stages on one worker (`desc.cam.workers`); `?proxy=0` onnxruntime-web on the main thread; `?cam=WxH` the camera size to ask for; `?fakecam=URL&fw=W&fh=H&fps=F` raw RGB frames from URL in place of the camera; `?auto=S` no input: download, start, calibrate when a face shows (or after 3 s), accept, show the gaze for S seconds, end; `?debug=1` errors and the video's counters to the console each second |
 | Stats (every 250 ms) | `cam_fps`, `cam_frames`, `clock`, `future_stamps` (clamped), `cam_interval_ms`, `grab_ms` (the copy on the main thread); `ysp/eye.h`'s `fed`, `dropped`, `processed`, `faces`, `stalls`, `latency_ms` and the stages (wait, detector, landmarks, strip, queue, embedding, total: n, mean, p50, p99, max); per model `inference` (`model`, `create_ms`, and the queue, run, back, total, `js` and `pre` times of the newest 1,024 calls; `all`: their means over every call); `landmarks_split` (the landmarks stage's mean, the mean of its calls, `outside` (the difference), and the means of the call's parts; `stage_n` and `call_n`, the counts of each); `gaze_hz`, `gaze_valid_hz`; `display` (frames, intervals over 1.5 periods, dropped, period, interval mean, p50, p99); `lib`, `model` (`yeye_info.model`, also on the panel's last line) |
 | CSV | `t_s` (the frame's capture time on the ysp_rt clock), `x_px`, `y_px` (canvas pixels; empty without gaze), `valid`, `weight` (the model's per-frame weight), `phase` (`preview`, `procedure`, `gaze`) |
 | JSON | the page's status (isolation, clock step, build, inference and `ep`, the panel's `inference:` line, `model` (the embedding file and why), first load), the final stats, with `?profile=1` `profile` (per session: `runs`, `runs_used`, `model_run_ms`, `kernels_ms_per_run`, `nodes_per_run`, `floor_ms`, `dump_ms`, and `by_op` and `by_node`, each entry with `count`, `count_per_run`, `total_ms`, `mean_ms`, `per_run_ms` and `share`, `by_op` also `less_floor_ms`, `by_node` also `inputs`, the node's input shapes; `webgpu_kernels`, the GPU time per WebGPU kernel type and node, per instance; `window`, the stats just before the profiles ended), the screen's describe line and each calibration and validation (`what`, `result`, `message`; the errors are in pixels in the message, as the page sets no pixels per degree) |
@@ -533,6 +551,7 @@ With WebGPU, the JSEP build in place of the wasm-only build:
 | `ort/ort-wasm-simd-threaded.jsep.mjs` | 47,250 | 15,768 |
 | `ort/ort-wasm-simd-threaded.jsep.wasm` (fetched once, a copy for each instance) | 29,520,971 | 6,877,788 |
 | `models/eye_embedding_fp16.onnx` (in place of `eye_embedding.onnx`, where the adapter has `shader-f16`) | 10,362,614 | 9,420,918 |
+| `models/face_landmarks_webgpu.onnx` (in place of `face_landmarks.onnx`, with `?fep=webgpu` only) | 2,979,479 | 2,776,806 |
 | The four fetched with progress, float16 embedding | 45,125,210 | 19,449,341 |
 | The four fetched with progress, float32 embedding | 55,389,164 | 29,046,935 |
 
@@ -770,7 +789,9 @@ On WebGPU the face models were slower than on wasm (the landmarks 12 to
 14 ms on the AMD GPU against 4.7 to 5.2 ms, the detector 6 against 1.5
 ms; the landmarks 197 ms on the JSEP build on the Intel GPU), so they
 stay on wasm. `?fep=webgpu` runs them on WebGPU; its profile shows why
-they are slow there ([Operator profiles](#operator-profiles)). The WebGPU embedding matched the native float32 one within
+they were slow there ([Operator profiles](#operator-profiles)). Without
+PRelu nodes the landmarks take 13 ms there, still twice the wasm time
+([The face models on WebGPU](#the-face-models-on-webgpu)). The WebGPU embedding matched the native float32 one within
 1.2e-6 (largest absolute difference, 815 strips of the face clip, both
 GPUs). Graph capture (`enableGraphCapture`) needs GPU-resident inputs
 and outputs, which the proxy refuses; with the proxy off it ran the
@@ -1034,8 +1055,8 @@ Stage times from `ysp/eye.h`, run times from `ort_web.h`, in ms:
 | `?fthreads=2` | 13.0 / 13.43 | 10.62 / 10.51 | 2.01 | 0.71 | 0.18 | 25.2 Hz | 8.5 to 5.1 |
 | `?fthreads=1` | 19.5 / 18.07 | 17.43 / 15.14 | 1.94 | 0.79 | 0.19 | 24.6 Hz | 14.7 to 8.5 |
 | `?profile=1`, the 306 profiled runs | 17.8 mean | 16.64 / 15.18 | 1.70 | 0.69 | 0.17 | 24.5 Hz (the whole run) | 4.2 to 4.0 |
-| `?fep=webgpu` | 203.2 / 204.8 | 199.0 / 201.2 | 2.13 | 1.30 | 0.15 | 4.9 Hz | 4.7 to 4.2 |
-| `?fep=webgpu&profile=1` | 225.2 / 257.9 (the dump included) | 222.4 / 226.9 | 1.63 | 0.67 | 28.3 (the dump) | 4.8 Hz | 4.2 to 2.6 |
+| `?fep=webgpu`, the PRelu file (today `?fep=webgpu&lm=prelu`) | 203.2 / 204.8 | 199.0 / 201.2 | 2.13 | 1.30 | 0.15 | 4.9 Hz | 4.7 to 4.2 |
+| `?fep=webgpu&profile=1`, the PRelu file | 225.2 / 257.9 (the dump included) | 222.4 / 226.9 | 1.63 | 0.67 | 28.3 (the dump) | 4.8 Hz | 4.2 to 2.6 |
 
 The profiler's dump stalled the face lane for 2.9 s (landmarks) and the
 embedding's lane for 9.1 s. The landmarks profile (`?profile=1`, 296 runs
@@ -1075,13 +1096,133 @@ What the profiles show, and what they suggest:
   The GPU's own time for the face models' kernels was 1.13 s over 201
   runs, about 5.6 ms per run. That is why the face models are slower on
   WebGPU than on wasm here (199 ms against 6 ms per run). A graph that
-  writes PReLU as operators that have WebGPU kernels (for example
-  `Max(x, 0) + slope * Min(x, 0)`) would remove the copies; not tried.
+  writes PReLU as operators that have WebGPU kernels removes the copies:
+  see [The face models on WebGPU](#the-face-models-on-webgpu).
 - CPU contention looks like the phone's numbers. While another job's busy
   loops held most CPUs (load average 20 to 30), two runs with
   `?fthreads=1` and `?fthreads=2` gave landmarks runs of 105 and 39 ms
   p50, the time outside the call grew from 1.8 to 13 and 15 ms, and the
   queue from 0.7 to 5.5 and 6.1 ms. Those rows are not in the table.
+
+### The face models on WebGPU
+
+onnxruntime-web 1.31.1's WebGPU execution provider (the JSEP build) has
+no kernel for PRelu, and none for Max or Min (its operator list,
+`js/web/docs/webgpu-operators.md` at the release's commit 6af1a932). So
+the landmark model's 69 PRelu nodes ran on the CPU, each between a copy
+from the GPU and a copy back: 185 ms of a 224 ms profiled run (the
+`MemcpyToHost` nodes; [Operator profiles](#operator-profiles) had 190 of
+227). The detector has no PRelu.
+
+**The rewrite.** `tools/eye_cam_convert.py --webgpu` writes the landmark
+model with no PRelu node, from the same TFLite file, with the Python
+standard library (as the other converters). `tools/vendor_eye_cam.py
+--web-face-gpu` calls it and pins the output's SHA-256 (`c80509a4...14d1`);
+`build.sh` serves it as `face_landmarks_webgpu.onnx`. For the detector the
+option changes nothing (the same bytes), so the page keeps one detector
+file. Of the 69 PRelu nodes:
+
+- 35 read the output of a convolution that nothing else reads. The
+  convolution gets 2C outputs, `y` and `-y` interleaved; a Relu follows
+  (onnxruntime fuses it into the convolution: the profile has no Relu
+  node); then a 1x1
+  convolution with C groups and the weights (1, -s) gives
+  `relu(y) - s * relu(-y)`, which is `prelu(y)`.
+- 34 read the output of an Add (a residual block). Each becomes
+  `x + (s - 1) * min(x, 0)`, `min(x, 0)` as a Clip: three elementwise
+  kernels.
+
+Each operator used (Conv, FusedConv, Relu, Clip, Mul, Add) is in that
+operator list, and the binary operators broadcast the [C, 1, 1] slope.
+Verbose logs of onnxruntime-web (session `logSeverityLevel` 0) placed
+every node on `JsExecutionProvider`, for both face models: no other
+operator falls back to the CPU.
+
+**The forms measured.** The landmarks alone in a timing page: headless
+Chrome for Testing 159.0.8154.59 on the Linux desktop (Intel Core
+i5-14500, Debian 12, kernel 6.11 Liquorix, Mesa 22.3.6, the flags of "The
+execution provider"), the JSEP build on the main thread, the p50 of 300
+runs after 30 on the 25 frames of `face768.rgb` (square crops at 256 x 256),
+2026-12-15. AMD RX 6600: each form once in each of 3 orders in one browser
+session, load average 1.0 to 1.9. Intel UHD 770: each form in its own
+session, twice, with the GPU's timestamps on (so all times are higher),
+load average 0.8 to 2.6, most of it the runs' own threads. In ms:
+
+| Form | Kernels a run | AMD RX 6600, p50 of each order | Intel UHD 770, p50 | Intel UHD 770, GPU time a run |
+|---|---|---|---|---|
+| PRelu (on the CPU, 138 copies) | 289, and 69 on the CPU | 182 to 185 (3 sessions) | | |
+| Where(x >= 0, x, s * x) | 496 | 18.3, 14.8, 18.7 | 41.9, 43.3 | 23.6, 24.2 |
+| Relu(x) + s * (x - Relu(x)) | 426 | 14.0, 12.4, 12.4 | 28.0, 28.1 | 14.8, 14.9 |
+| Relu(x) + s * min(x, 0) | 426 | 12.3, 14.6, 14.1 | 30.3, 26.5 | 15.9, 14.7 |
+| x + (s - 1) * min(x, 0) | 357 | 13.1, 13.3, 13.8 | 27.2, 23.5 | 13.9, 12.6 |
+| The convolution pair, else x + (s - 1) * min(x, 0) (chosen) | 287 | 12.5, 12.8, 12.3 | 23.5, 21.0 | 13.2, 12.2 |
+
+On the AMD GPU the four forms other than Where are within the runs'
+spread; on the Intel GPU the convolution pair was the fastest in both
+sessions, and its GPU time was not higher, though it doubles the work of
+35 convolutions. The kernel count sets the time: the GPU's own time was
+about 4.7 ms a run on the AMD GPU, the rest is onnxruntime-web's work for
+each kernel and a fixed cost of each run (the detector, 86 kernels, took
+6.4 ms for 1.6 ms of GPU time). Not tried: the 34 PRelu nodes after an
+Add as part of the convolution pair (the Add and the next convolution
+would need 2C channels; about one kernel fewer a block).
+
+Float16 compute (the face models through `tools/eye_cam_fp16.py`, as the
+embedding) moved the landmarks by up to 1.43 px (of 256) and the
+detector's scores by up to 4.2 on WebGPU, against 2e-4 in float32: not
+used.
+
+**The outputs.** On the CPU (onnxruntime 1.32.0, the 25 crops), the
+rewritten model's landmarks differ from the PRelu model's by at most
+4.6e-5 px of the 256 px input, the face score by 1.7e-5, the third output
+by 1.9e-6 (2.8e-4 px on 8 random inputs); `onnx.checker`'s full check
+passes. On WebGPU (AMD) against the PRelu model on wasm: 2.1e-4 px,
+2.5e-5 and 5.4e-6, the same as the PRelu model on WebGPU gave (2.1e-4 px),
+so the GPU's arithmetic, not the rewrite, sets the difference. The
+detector on WebGPU: 1.7e-4 (boxes) and 6.4e-4 (scores).
+`tests/eye/cam_webgpu_check.py` checks the file in CI: no PRelu node, and
+the outputs within 1e-3 of the PRelu model's on the clips and random
+inputs.
+
+**The page.** The same machine, AMD RX 6600 unless stated, the page's
+fake camera (`?fakecam=face768.rgb&fw=768&fh=576&fps=25`, 25 frames a
+second), `?auto=25`, the page's defaults otherwise (two instances, the
+embedding float16 on WebGPU, the face models with 4 threads), one run per
+row, rows one at a time, each started at a load average below 1.5. The
+detector runs once a run (the face stays tracked), so its time is from
+the timing page (p50 of 300 runs after 30). In ms:
+
+| Machine | Query | Landmarks stage p50 / mean | Landmarks run p50 / mean | Detector, timing page p50 | MemcpyToHost a run (`?profile=1`) | Gaze rate | Load average |
+|---|---|---|---|---|---|---|---|
+| Desktop | `?fep=wasm` | 8.7 / 8.99 | 6.62 / 6.70 | 1.82 | (every node on the CPU) | 25.1 Hz | 1.4 to 2.7 |
+| Desktop | `?fep=webgpu&lm=prelu` (before) | 195.2 / 197.2 | 191.9 / 194.3 | 6.42 | 69 (and 69 `MemcpyFromHost`) | 4.8 Hz | 1.1 to 2.3 |
+| Desktop | `?fep=webgpu` (after) | 15.4 / 15.9 | 13.19 / 13.56 | 6.42 | 0 | 25.1 Hz | 1.5 to 1.4 |
+| Laptop stand-in (Intel UHD 770, `taskset -c 0-3`, `?threads=2`) | `?fep=wasm` | 8.2 / 8.92 | 5.82 / 5.99 | | | 24.8 Hz | 1.4 to 1.4 |
+| Laptop stand-in | `?fep=webgpu` | 20.0 / 20.98 | 16.03 / 17.44 | | | 25.2 Hz | 1.4 to 1.2 |
+| 2 CPUs (`taskset -c 0-1`, `?threads=1`) | `?fep=wasm` | 12.1 / 12.82 | 9.46 / 9.80 | | | 24.8 Hz | 1.1 to 1.9 |
+| 2 CPUs | `?fep=webgpu` | 15.9 / 16.51 | 13.13 / 13.42 | | | 25.2 Hz | 1.5 to 1.8 |
+
+With `?profile=1` the rewritten model ran 288 nodes a run, all on
+`JsExecutionProvider`, and the face instance's GPU time was 4.6 ms a run
+(5.7 ms with PRelu). The gaze rate is the fake camera's 25 Hz in every
+row but the PRelu one. On wasm the rewritten file is slower than the PRelu
+file (8.2 against 6.0 ms in the timing page, 4 threads): its doubled
+convolutions cost the CPU, and wasm runs PRelu as one pass. So the wasm
+path keeps `face_landmarks.onnx`.
+
+**No automatic choice.** The page times the embedding on both execution
+providers at load and keeps the faster; it does not do so for the face
+models. On every configuration here the face models on WebGPU are slower
+than on wasm (13 to 16 ms against 6 to 9.5 ms for the landmarks, 6.4
+against 1.8 ms for the detector), so no machine here can show that a
+choice at load picks WebGPU where WebGPU is faster. A choice at load would
+also cost each WebGPU browser the second landmarks file (3.0 MB) and about
+28 timed runs, and it times each model alone, while in the demo the face
+models on WebGPU share the GPU with the embedding. So `?fep=webgpu` stays
+a query. If a phone's landmarks run is faster with `?fep=webgpu` than with
+`?fep=wasm` (steps 1 to 5 of
+[How to find where the face models' time goes](#how-to-find-where-the-face-models-time-goes)),
+that phone is the case to build the choice on.
 
 ### Isolation and the service worker
 
