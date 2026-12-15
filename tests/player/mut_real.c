@@ -14,6 +14,7 @@
 #include "lower.c"
 #include "run.c"
 #include "v2.c"
+#include "devices.c"
 #define main pl_cli_main
 #include "main.c"
 #undef main

@@ -609,3 +609,27 @@ test = "check"
 why = "pl_button_of() refuses by name; a return of -1 with no refusal reads as OK (buttons)."
 find = '''    if (found < 0) pl_fail(p, "template '%s': choice '%s' is not one of role '%s''s buttons", t->name, key, role->name);'''
 replace = ''''''
+
+[[mutant]]
+id = "ck-26"
+name = "the check takes a response on an eye-only role"
+test = "check"
+why = "A real run refuses a response on an eye tracker; every rig binds an eye-only role to one (eye response)."
+find = '''            (p->checking && pl_role_eye_only(role))) {'''
+replace = '''            (p->checking && !role)) {'''
+
+[[mutant]]
+id = "ck-27"
+name = "the check makes a rule for a VPixx role"
+test = "check"
+why = "A VPixx device has no response rule; its code goes from the frame loop, so any code expression is valid (rule, dpx)."
+find = '''        if (r->def->direction != 0 || (p->checking ? !pl_role_takes_box(r->def) : !r->rig)) continue;'''
+replace = '''        if (r->def->direction != 0 || (p->checking ? !pl_role_takes_device(r->def) : !r->rig)) continue;'''
+
+[[mutant]]
+id = "ck-28"
+name = "an eye family counts as a box for the check"
+test = "check"
+why = "Only a ysp/device.h box has a rule; an eye or VPixx family is not one (rule, dpx)."
+find = '''        if (strcmp(r->family[i], "keyboard") != 0 && !pl_xdev_kind(r->family[i])) return true;'''
+replace = '''        if (strcmp(r->family[i], "keyboard") != 0) return true;'''

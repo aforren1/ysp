@@ -1340,6 +1340,24 @@ static bool pl_role_takes_device(const yexp_role* r) {
     return false;
 }
 
+/* A role that a rig can bind to a ysp/device.h box, the only devices with a
+ * response rule: an eye tracker's and a VPixx device's codes go from the
+ * frame loop (devices.c). */
+static bool pl_role_takes_box(const yexp_role* r) {
+    int i;
+    for (i = 0; i < r->n_family; i++)
+        if (strcmp(r->family[i], "keyboard") != 0 && !pl_xdev_kind(r->family[i])) return true;
+    return false;
+}
+
+/* A role that every rig binds to an eye tracker, or to nothing. */
+static bool pl_role_eye_only(const yexp_role* r) {
+    int i;
+    for (i = 0; i < r->n_family; i++)
+        if (pl_xdev_kind(r->family[i]) != PL_X_EYE) return false;
+    return r->n_family > 0;
+}
+
 /* The button of role whose value is choice key: its index, or -1 with the
  * refusal of template t. */
 static int pl_button_of(pl_player* p, const yexp_template* t, const yexp_role* role, const char* key) {
@@ -1396,6 +1414,14 @@ static int pl_tmpl_open(pl_player* p, pl_tmpl* t) {
             if (strcmp(p->def->roles[i].name, r->role) == 0) { role = &p->def->roles[i]; t->role = i; }
         if (!role) { pl_fail(p, "template '%s': the response role '%s' does not exist", d->name, r->role); return -1; }
         kind = pl_response_kind(p, &p->roles[t->role]);
+        if ((!p->args.sim && p->roles[t->role].x && pl_xdev_kind(p->roles[t->role].rig->family) == PL_X_EYE) ||
+            (p->checking && pl_role_eye_only(role))) {
+            /* a version 1 response takes keys or buttons; a gaze response is
+             * a version 2 signal role, whose adapter for an eye tracker the
+             * rig profile cannot name yet (experiment_format.md G18) */
+            pl_fail(p, "template '%s': the response role '%s' is an eye tracker; a response takes keys or buttons", d->name, r->role);
+            return -1;
+        }
         t->n_choices = r->n_choices;
         t->choice_keys = (const char**)pl_alloc(p, sizeof(char*) * (size_t)(r->n_choices + 1));
         t->choice_codes = (uint32_t*)pl_alloc(p, sizeof(uint32_t) * (size_t)(r->n_choices + 1));
@@ -1423,6 +1449,9 @@ static int pl_tmpl_open(pl_player* p, pl_tmpl* t) {
                     if (found < 0) return -1;
                     ch[i].kind = YRSP_KIND_BOX;
                     ch[i].control = (uint32_t)strtoul(role->buttons[found].key, NULL, 10);
+                    /* the role's own device: another box role's button of
+                     * the same number is not this role's (0, --sim: any) */
+                    ch[i].device = p->args.sim ? 0u : p->roles[t->role].device;
                 }
             }
             memset(&rd, 0, sizeof rd);
@@ -1916,6 +1945,7 @@ static int pl_roles_bind(pl_player* p) {
         r->rig = rr && rr->family[0] ? rr : NULL;
         r->trigger = pl_trigger_channel(p, r->def->name);
         r->rule_out = -1;
+        r->stream = -1;
         /* pl_check(): a required role that the keyboard cannot take needs a
          * device in the rig profile; --sim binds none */
         if (p->checking && r->def->required && !(r->def->direction == 0 && pl_role_lists(r->def, "keyboard")))
@@ -1938,6 +1968,8 @@ static int pl_roles_bind(pl_player* p) {
 static int pl_role_open(pl_player* p, pl_role* r) {
     ydev_desc base;
     if (!r->rig || r->dev) return 0;
+    /* an eye tracker or a VPixx device: its own header (devices.c) */
+    if (pl_xdev_kind(r->rig->family)) return pl_xdev_open(p, r, p->scr_open);
     r->dev = (ydev_device*)pl_alloc(p, sizeof(ydev_device));
     if (!r->dev) return -1;
     memset(&base, 0, sizeof base);
@@ -1957,6 +1989,7 @@ static int pl_role_open(pl_player* p, pl_role* r) {
         return -1;
     }
     r->source = yrig_source(p->rig, r->dev);
+    r->device = r->dev->d.device;
     return 0;
 }
 
@@ -2144,7 +2177,9 @@ static int pl_roles_tier(pl_player* p) {
          * yrig_source() will for the device (tier 1 only for an input
          * family with a checked bounds file). An output has no tier in
          * ysp/rigfile.h yet: UNKNOWN */
-        if (r->def->direction == 0) {
+        if (r->def->direction != 1) {
+            /* an input, or both (an eye tracker's samples and marks): the
+             * input's rule */
             yin_source none;
             memset(&none, 0, sizeof none);
             tier = (int)yrig_source_role(p->have_rig ? p->rig : NULL, r->def->name, none).tier;
@@ -2177,7 +2212,10 @@ static int pl_rules_check(pl_player* p) {
     if (p->args.sim && !p->checking) return 0;
     for (i = 0; i < p->def->n_roles; i++) {
         pl_role* r = &p->roles[i];
-        if (r->def->direction != 0 || (p->checking ? !pl_role_takes_device(r->def) : !r->rig)) continue;
+        if (r->def->direction != 0 || (p->checking ? !pl_role_takes_box(r->def) : !r->rig)) continue;
+        /* an eye tracker's or a VPixx device's reader has no rule: the frame
+         * loop writes its response's code, as a keyboard role's */
+        if (!p->checking && pl_xdev_kind(r->rig->family)) continue;
         if (pl_rule_make(p, r, false) < 0) return -1;
     }
     return 0;
@@ -2202,6 +2240,12 @@ static int pl_inputs_open(pl_player* p) {
             r->source = yrig_source_role(p->have_rig ? p->rig : NULL, r->def->name, yrsp_sdl_source(&sc, YRSP_KIND_KEYBOARD));
         }
 #endif
+        if (r->rig && pl_xdev_kind(r->rig->family)) {
+            /* both directions: an eye tracker opens once the screen has its
+             * mode (devices.c) */
+            if (pl_xdev_open(p, r, true) < 0) return -1;
+            continue;
+        }
         if (r->def->direction != 0 || !r->rig) continue;
         if (pl_rule_make(p, r, true) < 0 || pl_role_open(p, r) < 0) return -1;
     }
@@ -2219,6 +2263,8 @@ static void pl_devices_close(pl_player* p) {
         if (p->roles[i].rule) { ydev_rule_close(p->roles[i].rule); p->roles[i].rule = NULL; }
     for (i = 0; i < p->def->n_roles; i++)
         if (p->roles[i].dev) { ydev_close(p->roles[i].dev); p->roles[i].dev = NULL; }
+    /* their sinks push into the ring: closed before it */
+    for (i = 0; i < p->def->n_roles; i++) pl_xdev_close(p, &p->roles[i]);
     if (p->ring_open) { yrt_ring_close(&p->ring); p->ring_open = false; }
 }
 
@@ -2423,6 +2469,8 @@ static int pl_screen_open(pl_player* p) {
             const pl_role* r = pl_role_get(p, p->trigger_roles[i]->name);
             if (r && r->dev) {
                 trig[i] = ydev_trigger_channel(r->dev, 0);
+            } else if (r && r->x) {
+                trig[i] = pl_xdev_trigger(p, (pl_role*)r);   /* devices.c */
             } else {
                 trig[i].fn = pl_trigger_sink;
                 trig[i].ctx = p;

@@ -3939,6 +3939,7 @@ int pl_v2_poll_screen(pl_player* p, const yscr_frame* f) {
         bool raw;
         if (ev.type == SDL_EVENT_MOUSE_REMOVED) v2_mouse_removed(p, (uint32_t)ev.mdevice.which, S->live_poll);
         if (!yscr_event_input(&p->scr, &ev, &in)) continue;
+        pl_xdev_input(p, &in);   /* an eye role that takes the mouse (devices.c) */
         raw = ev.type == yscr_input_event_type() && in.kind == YIN_KIND_MOUSE;
         if (raw && in.type == YIN_SAMPLE && in.control == YIN_AXIS_DELTA) r = v2_role_of_mouse(p, in.device);
         /* a role's counts go to its graph only: at 1 kHz a mouse they

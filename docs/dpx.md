@@ -835,8 +835,11 @@ with its server running, no VPixx device.
 - A parameter table. The rig-profile family is `dpx` in
   `ysp/rigfile.h` v0.7.0 (`yrig_dpx_desc()`, `yrig_dpx_setup()`;
   docs/device.md, "How-to: name an eye tracker and a VPixx device in the
-  rig profile"); no loopback tool for a role's DOUT latency or DIN bounds,
-  and no player step that opens the role.
+  rig profile"); no loopback tool for a role's DOUT latency or DIN bounds.
+  The player (0.16.0) opens the role: codes at a flip through
+  `ydpx_trigger_channel()`, the marker's time in `events.csv`, DIN
+  buttons as responses (docs/player.md, "How-to: use an eye tracker or a
+  VPixx device").
 - An expected model in `ydpx_desc`. `yrig_dpx_setup()` checks the rig
   profile's model after `ydpx_open()`, which has already written the DIN
   log, the DOUT table and the debounce: with a `dpx:` key, a wrong device

@@ -1388,8 +1388,12 @@ None of this ran. On the rig, with the example:
   (families `eyelink`, `pupil_neon`, `pupil_core`; the key is the
   address) and fills the desc (`yrig_eye_desc()`; docs/device.md, "How-to:
   name an eye tracker and a VPixx device in the rig profile"); a Neon
-  key's optional serial goes to `desc.serial`. Not done: a loopback tool for a role's mark
-  latency and gaze bounds; the player step that opens the role.
+  key's optional serial goes to `desc.serial`. The player (0.16.0) opens
+  the role, records for the session, writes every sample to
+  `streams/<role>.csv` and sends a role's codes as marks (docs/player.md,
+  "How-to: use an eye tracker or a VPixx device"). Not done: a loopback
+  tool for a role's mark latency and gaze bounds; the player opens no EDF
+  file.
 - **The TRACKPixx.** No backend and no rig-profile family: it needs an
   `ysp/eye.h` backend on libdpx's TPx functions first (decided
   2026-12-13, user).

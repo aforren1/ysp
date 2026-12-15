@@ -417,8 +417,8 @@ env = { YPL_REAL_CASES = "oddball" }
 name = "a real run reads no input"
 test = "real"
 why = "ysp/response.h, The order in a frame: the screen's queue goes to every collector each frame."
-find = '''        else (void)yrsp_feed_screen(&p->scr, p->collectors, p->n_collectors);'''
-replace = '''        else (void)p->n_collectors;'''
+find = '''        } else (void)yrsp_feed_screen(&p->scr, p->collectors, p->n_collectors);'''
+replace = '''        } else (void)p->n_collectors;'''
 
 [[mutant]]
 id = "rr-02"
@@ -446,8 +446,8 @@ env = { YPL_REAL_CASES = "oddball" }
 name = "a flip's code is matched in the frame loop's queue"
 test = "real"
 why = "Two queues per channel: the flips' codes are written at the vblank, the frame loop's at once, so their records come in another order."
-find = '''                if (!pl_out_pop(p, ch, (fl & YDEV_OUT_FLIP) ? 0 : 1, r->u.u32[8], fire.deadline, &q)) continue;'''
-replace = '''                if (!pl_out_pop(p, ch, (fl & YDEV_OUT_FLIP) ? 1 : 0, r->u.u32[8], fire.deadline, &q)) continue;'''
+find = '''        if (!pl_out_pop(p, ch, (fl & YDEV_OUT_FLIP) ? 0 : 1, code, fire->deadline, &q)) return -1;'''
+replace = '''        if (!pl_out_pop(p, ch, (fl & YDEV_OUT_FLIP) ? 1 : 0, code, fire->deadline, &q)) return -1;'''
 
 [[mutant]]
 id = "rr-05"
@@ -455,7 +455,7 @@ env = { YPL_REAL_CASES = "oddball" }
 name = "the frame loop's code takes the record's deadline"
 test = "real"
 why = "A code the frame loop writes has no flip deadline: its deadline is the press, so its lag is the frame loop's delay."
-find = '''                if (!(fl & YDEV_OUT_FLIP)) fire.deadline = q.deadline;   /* the frame loop's: the press */'''
+find = '''        if (!(fl & YDEV_OUT_FLIP)) fire->deadline = q.deadline;   /* the frame loop's: the press */'''
 replace = ''''''
 
 [[mutant]]
@@ -544,7 +544,7 @@ env = { YPL_REAL_CASES = "oddball" }
 name = "a record does not settle what its row is owed"
 test = "real"
 why = "Each record pays one owed code; a row still owed at the bound counts the rest failed."
-find = '''                o->owed--;   /* a rule's fires are owed from the trial's end (pl_end_trial()) */'''
+find = '''        o->owed--;   /* a rule's fires are owed from the trial's end (pl_end_trial()) */'''
 replace = ''''''
 
 [[mutant]]
@@ -582,8 +582,8 @@ env = { YPL_REAL_CASES = "rule" }
 name = "a rule's record goes to the first arm"
 test = "real"
 why = "A rule's record goes to the last arm before its press."
-find = '''                    if (a->from <= fire.deadline) { fire.trial = a->trial; break; }'''
-replace = '''                    if (a->from <= fire.deadline) fire.trial = a->trial;'''
+find = '''            if (a->from <= fire->deadline) { fire->trial = a->trial; break; }'''
+replace = '''            if (a->from <= fire->deadline) fire->trial = a->trial;'''
 
 [[mutant]]
 id = "r-47"
@@ -808,3 +808,31 @@ test = "check"
 why = "The 17th stream is refused as yds_stream() refuses it (YDS_MAX_STREAMS)."
 find = '''        id = yds_stream_check(p->check_streams, p->n_check_streams, name, cols, n, w, err, sizeof err);'''
 replace = '''        id = yds_stream_check(p->check_streams, p->n_check_streams % YDS_MAX_STREAMS, name, cols, n, w, err, sizeof err);'''
+
+[[mutant]]
+id = "rr-20"
+env = { YPL_REAL_CASES = "devices" }
+name = "a VPixx code's row keeps the write's start"
+test = "real"
+why = "A VPixx output's marker is the device's time of the edge; the write starts half a frame before the flip by design (PL_OUT_MARKED)."
+find = '''            int h = pl_xdev_out_hold(p, r, &ready);'''
+replace = '''            int h = -1;'''
+
+[[mutant]]
+id = "rr-21"
+env = { YPL_REAL_CASES = "devices" }
+name = "an eye mark at a flip is not a flip's"
+test = "real"
+why = "A mark matched to a flip's fire is a code at the flip, as a box's FLIP record."
+find = '''            fl |= YDEV_OUT_FLIP;'''
+replace = ''''''
+
+[[mutant]]
+id = "rr-22"
+env = { YPL_REAL_CASES = "devices" }
+name = "an eye tracker's and a VPixx device's events are not written"
+test = "real"
+why = "Format 2.10: a device's events are rows of events.csv."
+find = '''        yds_event_from_input(&ev, &in, ro->def->name, p->in_trial && in.t >= p->trial_start_onset ? p->global_trial - 1 : YTR_MISSING_INT);
+        return pl_event_queue(p, &ev);'''
+replace = '''        return 0;'''
