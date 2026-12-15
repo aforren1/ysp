@@ -1010,6 +1010,7 @@ static int filtered_threads(void) {
  * and their pools) and the rest's. 0 off Linux. */
 static int filtered_cpu_ns(double* worker, double* pools, int nw) {
     *worker = *pools = 0.0;
+    (void)nw;   /* Linux only */
 #if defined(__linux__)
     {
         int32_t tids[256];

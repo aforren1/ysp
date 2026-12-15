@@ -431,9 +431,12 @@ def test_loop(sim, clips, tmp_path):
         got = play_all(s, g, m, limit=25)           # 2.5 cycles
         assert all(got)
         loops = [e for e in m.events() if e["kind"] is yvid.RecordKind.LOOP]
-        assert [e["cycle"] for e in loops] == [1, 2]
+        # 2.5 cycles at 1:1; a slow runner misses vsyncs, the movie skips
+        # frames to keep time and can start a fourth (macOS CI)
+        cycles = [e["cycle"] for e in loops]
+        assert cycles[:2] == [1, 2] and cycles == list(range(1, len(cycles) + 1))
         f = [x.frame for x in m.records()]
-        assert max(f) == 9 and f[-1] < 9            # the third cycle
+        assert max(f) == 9
 
 
 def test_close_with_gfx_and_screen(clips):
