@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Convert MediaPipe's face detector and face landmark TFLite models to ONNX.
 
-    uv run --no-project python tools/eye_cam_convert.py [--fp32] IN.tflite OUT.onnx
+    uv run --no-project python tools/eye_cam_convert.py [--fp32] [--webgpu] IN.tflite OUT.onnx
 
 tools/vendor_eye_cam.py calls convert() on the two models it takes out of
 MediaPipe's face_landmarker.task, so that ysp/eye.h's webcam backend runs
@@ -26,6 +26,20 @@ session, so the kernels and the outputs are those of float32 weights, bit
 for bit, and the file is half the size (docs/eye_cam_models.md, "The face
 models"). --fp32 writes every constant as float32, as before (output
 version 1), for comparisons.
+
+--webgpu writes no PRelu node, for onnxruntime-web 1.31.1's WebGPU
+execution provider (the JSEP build), which has no PRelu kernel: there each
+PRelu ran on the CPU between two copies, 84 % of the landmarks run
+(docs/web.md, "The face models on WebGPU"). A PRELU whose input is a
+convolution's output that nothing else reads becomes part of that
+convolution: the convolution gets 2C outputs, y and -y interleaved, then a
+Relu (onnxruntime fuses it into the convolution), then a 1x1 convolution
+with C groups and weights (1, -s): relu(y) - s * relu(-y) = prelu(y). Any
+other PRELU becomes x + (s - 1) * min(x, 0), min(x, 0) as a Clip. The
+detector has no PRELU, so its output does not change. On face crops the
+landmarks moved by at most 4.6e-5 px (of 256) against the PRelu model in
+ONNX Runtime's CPU provider (tests/eye/cam_webgpu_check.py). The wasm
+execution provider keeps the PRelu model: there it is faster.
 """
 import struct
 import sys
@@ -224,9 +238,12 @@ def _same_pads(in_size, k, stride, dil):
 
 
 class Converter:
-    def __init__(self, buf, half=True):
+    def __init__(self, buf, half=True, webgpu=False):
         self.buf = buf
         self.half = half
+        self.webgpu = webgpu
+        self.fold = {}        # (webgpu) a convolution's output -> (its PRELU's alpha, the PRELU's output)
+        self.n_prelu = 0
         self.model = Table(buf, struct.unpack_from("<I", buf, 0)[0])
         if self.model.vector(2)[1] != 1:
             raise SystemExit("error: the model has more than one subgraph")
@@ -309,6 +326,23 @@ class Converter:
             raise SystemExit("error: fused activation %d" % act)
         return out
 
+    def prelu(self, x, alpha, c, dst):
+        if not self.webgpu:
+            self.node("PRelu", [x, self.init_f(alpha.values, [c, 1, 1], alpha.half)], [dst])
+            return
+        # (webgpu, a PRELU that conv_prelu() does not take, such as one after
+        # an ADD) onnxruntime-web 1.31.1's WebGPU has no PRelu, Max or Min,
+        # so x + (s - 1) * min(x, 0): three elementwise kernels, the fewest
+        # and the least memory traffic of the forms measured (docs/web.md,
+        # "The face models on WebGPU")
+        lo = self.init_f(array("f", [-3.4028234663852886e38]), [])
+        zero = self.init_f(array("f", [0.0]), [])
+        # s - 1 rounds in float16, so it is stored as float32
+        sm1 = self.init_f(array("f", [v - 1.0 for v in alpha.values]), [c, 1, 1])
+        self.node("Clip", [x, lo, zero], [dst + "_min"])
+        self.node("Mul", [dst + "_min", sm1], [dst + "_neg"])
+        self.node("Add", [x, dst + "_neg"], [dst])
+
     def activation_input(self, i):
         """The ONNX name of an activation input; a constant input stops."""
         if self.const_of(i) is not None:
@@ -345,16 +379,50 @@ class Converter:
             le, ri = _same_pads(xs[2], kw, sw, dw)
         else:
             t = bo = le = ri = 0
+        attrs = [attr_ints("kernel_shape", [kh, kw]), attr_ints("strides", [sh, sw]), attr_ints("pads", [t, le, bo, ri]),
+                 attr_ints("dilations", [dh, dw]), attr_int("group", group)]
+        if out in self.fold:
+            if act == ACT_NONE:
+                self.conv_prelu(x, wv, wdims, wc.half, b, attrs, out)
+                return
+            del self.fold[out]
         inputs = [self.nchw(x), self.init_f(wv, wdims, wc.half)]
         if b >= 0:
             bc = self.const_of(b)
             inputs.append(self.init_f(bc.values, [len(bc.values)], bc.half))
-        attrs = [attr_ints("kernel_shape", [kh, kw]), attr_ints("strides", [sh, sw]), attr_ints("pads", [t, le, bo, ri]),
-                 attr_ints("dilations", [dh, dw]), attr_int("group", group)]
         dst = self.tname(out)
         mid = dst + "_pre" if act != ACT_NONE else dst
         self.node("Conv", inputs, [mid], attrs)
         self.act(mid, act, dst)
+        self.layout[out] = "nchw"
+
+    def conv_prelu(self, x, wv, wdims, whalf, b, attrs, out):
+        """(webgpu) A convolution and the PRELU after it as two kernels:
+        the convolution with 2C outputs [y, -y] interleaved and a fused Relu,
+        then a grouped 1x1 convolution: relu(y) - s * relu(-y) = prelu(y).
+        Measured faster than the elementwise forms (docs/web.md, "The face
+        models on WebGPU")."""
+        alpha, pout = self.fold[out]
+        co = wdims[0]
+        per = len(wv) // co
+        w2 = array("f")
+        for o in range(co):
+            w2.extend(wv[o * per:(o + 1) * per])
+            w2.extend(-v for v in wv[o * per:(o + 1) * per])
+        bc = self.const_of(b) if b >= 0 else Const([co], array("f", bytes(4 * co)), True)
+        b2 = array("f")
+        for v in bc.values:
+            b2.extend((v, -v))
+        dst = self.tname(out)
+        # negation is exact, so the float16 weights stay float16
+        self.node("Conv", [self.nchw(x), self.init_f(w2, [2 * co] + wdims[1:], whalf),
+                           self.init_f(b2, [2 * co], bc.half)], [dst + "_pn"], attrs)
+        self.node("Relu", [dst + "_pn"], [dst + "_pnr"])
+        g = array("f")
+        for v in alpha.values:
+            g.extend((1.0, -v))
+        self.node("Conv", [dst + "_pnr", self.init_f(g, [co, 2, 1, 1], alpha.half)], [self.tname(pout)],
+                  [attr_ints("kernel_shape", [1, 1]), attr_int("group", co)])
         self.layout[out] = "nchw"
 
     def convert_op(self, k, op):
@@ -388,12 +456,16 @@ class Converter:
         elif code == LOGISTIC:
             self.node("Sigmoid", [self.activation_input(ins[0])], [self.tname(out)])
             self.layout[out] = self.layout[ins[0]]
+        elif code == PRELU and ins[0] in self.fold:
+            self.n_prelu += 1
+            self.layout[out] = "nchw"
         elif code == PRELU:
+            self.n_prelu += 1
             alpha = self.const_of(ins[1])
             c = self.tshape(ins[0])[3]
             if len(alpha.values) != c:
                 raise SystemExit("error: PRELU alpha of %d values for %d channels" % (len(alpha.values), c))
-            self.node("PRelu", [self.nchw(ins[0]), self.init_f(alpha.values, [c, 1, 1], alpha.half)], [self.tname(out)])
+            self.prelu(self.nchw(ins[0]), alpha, c, self.tname(out))
             self.layout[out] = "nchw"
         elif code == PAD:
             p = self.const_of(ins[1]).values   # [[n0,n1],[h0,h1],[w0,w1],[c0,c1]]
@@ -444,6 +516,30 @@ class Converter:
         else:
             raise SystemExit("error: operator %s (code %d) is not supported" % (OP_NAMES.get(code, "?"), code))
 
+    def find_conv_prelu(self, ops, g_out):
+        """(webgpu) Each PRELU whose input is a convolution's output that
+        nothing else reads: conv_prelu() writes the pair."""
+        uses, prod = {}, {}
+        for op in ops:
+            for i in op.vec_scalars(1, "i"):
+                uses[i] = uses.get(i, 0) + 1
+            for o in op.vec_scalars(2, "i"):
+                prod[o] = op
+        for op in ops:
+            if self.codes[op.scalar(0, "I")] != PRELU:
+                continue
+            x, a = op.vec_scalars(1, "i")
+            p = prod.get(x)
+            if p is None or uses[x] != 1 or x in g_out or self.codes[p.scalar(0, "I")] not in (CONV_2D, DEPTHWISE_CONV_2D):
+                continue
+            alpha = self.const_of(a)
+            q = prod.get(a)
+            if alpha is None and q is not None and self.codes[q.scalar(0, "I")] == DEQUANTIZE:
+                c = self.const_of(q.vec_scalars(1, "i")[0])
+                alpha = Const(c.shape, c.values, True)
+            if alpha is not None and len(alpha.values) == self.tshape(x)[3]:
+                self.fold[x] = (alpha, op.vec_scalars(2, "i")[0])
+
     def run(self):
         g = self.g
         g_in = g.vec_scalars(1, "i")
@@ -455,7 +551,10 @@ class Converter:
             raise SystemExit("error: the input is not [1, H, W, 3]")
         self.input_index = g_in[0]
         self.layout[g_in[0]] = "nchw"
-        for k, op in enumerate(g.vec_tables(3)):
+        ops = g.vec_tables(3)
+        if self.webgpu:
+            self.find_conv_prelu(ops, g_out)
+        for k, op in enumerate(ops):
             self.convert_op(k, op)
         outputs = []
         for o in g_out:
@@ -471,29 +570,33 @@ class Converter:
         graph += f_bytes(11, value_info("input", [1, 3, xs[1], xs[2]]))
         graph += b"".join(f_bytes(12, v) for v in outputs)
         # producer_version 2: float16 constants stay float16
-        model = f_varint(1, 8) + f_bytes(2, "ysp tools/eye_cam_convert.py") + f_bytes(3, "2" if self.half else "1")
+        # " webgpu" only where a PRELU was rewritten, so the detector's bytes stay
+        version = ("2" if self.half else "1") + (" webgpu" if self.webgpu and self.n_prelu else "")
+        model = f_varint(1, 8) + f_bytes(2, "ysp tools/eye_cam_convert.py") + f_bytes(3, version)
         model += f_bytes(7, graph) + f_bytes(8, f_bytes(1, "") + f_varint(2, 13))
         return model
 
 
-def convert(tflite_bytes, half=True):
+def convert(tflite_bytes, half=True, webgpu=False):
     """The ONNX model's bytes for a TFLite model's bytes. half=False: every
-    constant as float32 (output version 1)."""
+    constant as float32 (output version 1). webgpu=True: no PRelu node (see
+    the module's docstring)."""
     if sys.byteorder != "little":
         raise SystemExit("error: the converter assumes a little-endian host")
-    return Converter(tflite_bytes, half).run()
+    return Converter(tflite_bytes, half, webgpu).run()
 
 
 def main():
     args = sys.argv[1:]
     half = "--fp32" not in args
-    args = [a for a in args if a != "--fp32"]
+    webgpu = "--webgpu" in args
+    args = [a for a in args if a not in ("--fp32", "--webgpu")]
     if len(args) != 2:
         print(__doc__.strip().splitlines()[2].strip())
         return 2
     with open(args[0], "rb") as f:
         data = f.read()
-    out = convert(data, half)
+    out = convert(data, half, webgpu)
     with open(args[1], "wb") as f:
         f.write(out)
     return 0

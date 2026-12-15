@@ -361,13 +361,14 @@ jobs:
           path: ~/ysp-eye-cam-downloads
           key: eye-cam-${{ hashFiles('tools/vendor_eye_cam.py', 'tools/eye_cam_convert.py') }}
       # --test-data also runs tools/eye_cam_fp16.py and checks its output's
-      # SHA-256 (the float16 embedding examples/web serves); --web-fp16 does
-      # the same for the models folder, as examples/web/build.sh calls it.
+      # SHA-256 (the float16 embedding examples/web serves); --web-fp16 and
+      # --web-face-gpu (the landmarks without PRelu for WebGPU) do the same
+      # for the models folder, as examples/web/build.sh calls it.
       - name: ONNX Runtime, the models and the test data (fetched, verified)
         run: |
           python3 tools/vendor_eye_cam.py --write --test-data --cache ~/ysp-eye-cam-downloads
-          python3 tools/vendor_eye_cam.py --write --no-runtime --web-fp16 --cache ~/ysp-eye-cam-downloads \
-            --models-dir "$RUNNER_TEMP/web-models"
+          python3 tools/vendor_eye_cam.py --write --no-runtime --web-fp16 --web-face-gpu \
+            --cache ~/ysp-eye-cam-downloads --models-dir "$RUNNER_TEMP/web-models"
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
@@ -379,6 +380,7 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/ref"
           "$RUNNER_TEMP/ref/bin/pip" install --quiet --require-hashes -r tests/eye/cam_reference_requirements.txt
           "$RUNNER_TEMP/ref/bin/python" -I tests/eye/cam_reference.py
+          "$RUNNER_TEMP/ref/bin/python" -I tests/eye/cam_webgpu_check.py "$RUNNER_TEMP/web-models"
       - name: Configure, build, test
         run: |
           set -euo pipefail
