@@ -1349,6 +1349,7 @@ the next fourth number: `ysp-aep` 0.17.0.2, `ysp-audio` 0.9.1.2,
 `ysp-rigfile` 0.9.0.1, `ysp-rt` 0.10.3.3, `ysp-serial` 0.7.1.2,
 `ysp-stair` 0.3.0.3, `ysp-timeline` 0.8.2.3, `ysp-trials` 0.8.1.2 and
 `ysp-vis` 0.21.0.3. The MEX files did not change.
+Under that floor, CPython's headers drop the cast in `Py_INCREF()`, `Py_XINCREF()`, `Py_XDECREF()` and `Py_NewRef()`, and GCC 14 refuses a `PyTypeObject*` there (GCC 12 and Clang only warn). The same day, `ysp-device`, `ysp-dpx`, `ysp-eye`, `ysp-response`, `ysp-timeline` and `ysp-vis` got `(PyObject*)` casts, and every `setup.py` passes `-Werror=incompatible-pointer-types` to GCC and Clang, so a local build fails as CI does. The object code does not change, so these packages keep their numbers, as for the recompiled `ysp_enum_py.h` below (`ysp-eye` moved for another reason: 0.5.1.3).
 
 A MEX function that reports a version has its own number, apart from
 its header's. `ysp_serial('version')` returns 3.0.0 (2026-12-14: enums
