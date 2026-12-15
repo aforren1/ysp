@@ -485,6 +485,37 @@ find = '''            else if (t - t0 > YEYE__NEWEST_NS) return false;'''
 replace = '''            else if (t - t0 > YEYE__NEWEST_NS && 0) return false;'''
 
 [[mutant]]
+id = "eye-52"
+name = "yeye_wait_running() gives up at two equal reads of desc.now"
+test = "eye"
+why = "Windows' clock steps 100 ns: two quick reads of a clock that moves can match, and the open's wait failed at once (test_cal_race, MinGW and MSVC)."
+find = '''        /* as in yeye__request(): the real clock ends a wait on a desc.now
+         * that does not move */
+        if (now >= end || (e->d.now && yrt_now_ns() >= real_end)) {'''
+replace = '''        if (now >= end || (e->d.now && yeye__now(e) == now)) {'''
+
+[[mutant]]
+id = "eye-53"
+name = "a request's wait gives up at two equal reads of desc.now"
+test = "eye"
+why = "As eye-52, for yeye_command() and the other waits through yeye__request()."
+find = '''        if (now >= end || (e->d.now && yrt_now_ns() >= real_end)) {
+            e->req.waiter = 0;'''
+replace = '''        if (now >= end || (e->d.now && yeye__now(e) == now)) {
+            e->req.waiter = 0;'''
+
+[[mutant]]
+id = "eye-54"
+name = "a calibration started before RUNNING goes back to IDLE"
+test = "eye"
+why = "yeye_cal_start() showed STARTING; IDLE after it looks like no procedure, and a caller waiting for the procedure's end waits forever."
+find = '''                e->cal.state = YEYE_CAL_FAILED;
+                e->cal.result = -1;
+                yeye__cal_end_rec(e);
+            }'''
+replace = '''            }'''
+
+[[mutant]]
 id = "pupil-01"
 name = "seconds to ns truncated"
 test = "pupil"

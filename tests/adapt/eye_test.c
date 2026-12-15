@@ -849,7 +849,7 @@ static void test_variants(void) {
     CHECK(F->overlap == 0);
 }
 
-/* A map later than the arrival is clamped to it: an SDK estimate 3 ms
+/* A map later than the arrival is clamped to it: an SDK estimate 50 ms
  * behind the tracker, stamping. And the tracker's 32-bit ms clock wrapping
  * (a Host PC up 49.7 days) during a run. */
 static void test_clamp_and_wrap(void) {
@@ -857,9 +857,15 @@ static void test_clamp_and_wrap(void) {
     yeye_tracker* e = &g_e;
     static yeye_sample out[4096];
     yeye_stats st;
-    int n, i, late = 0, gaps = 0, wrapped = 0, off = 0;
+    int n, i, late = 0, gaps = 0, wrapped = 0, off = 0, worst_i = -1;
+    int64_t worst = INT64_MIN;
     reset_all();
-    F->sdk_bias_us = -3000.0;
+    /* far past the reader's latency: a clamped sample is stamped at its
+     * arrival, an unclamped one 50 ms late, and the bound below between
+     * them leaves the reader stalls of a loaded runner out of the check
+     * (a sanitizers runner stamped 1 of 600 more than 2 ms late, when the
+     * bias was 3 ms and the bound 2 ms) */
+    F->sdk_bias_us = -50000.0;
     CHECK(yeye_stream_init(&g_stream, g_stream_mem, sizeof g_stream_mem) == 0);
     base_desc(&d);
     d.stream = &g_stream;
@@ -872,8 +878,13 @@ static void test_clamp_and_wrap(void) {
     yeye_stats_get(e, &st);
     CHECK(n > 300);
     CHECK(st.clamped > (uint64_t)n / 2);
-    for (i = 0; i < n; i++)
-        if (out[i].t - truth_of(out[i].dev_ns) > YRT_MS(2)) late++;
+    for (i = 0; i < n; i++) {
+        int64_t d_t = out[i].t - truth_of(out[i].dev_ns);
+        if (d_t > YRT_MS(25)) late++;
+        if (d_t > worst) { worst = d_t; worst_i = i; }
+    }
+    printf("  SDK map 50 ms late: %d clamped to the arrival, %d read, the latest %.3f ms after the truth (sample "
+           "%d)\n", (int)st.clamped, n, (double)worst / 1e6, worst_i);
     CHECKF(late == 0, "%d of %d samples stamped after they arrived", late, n);
     yeye_close(e);
 
@@ -1312,7 +1323,10 @@ static void test_cal(void) {
  * poll shows that start (STARTING or later, its `what`), never the last
  * procedure's end. The reader's clock sleeps 200 us a read, so each of its
  * steps has a window of that width between its look at the request slot
- * and its publish; starts land in it at random. */
+ * and its publish; starts land in it at random. The clock steps 100 ns, as
+ * Windows' does: two quick reads match, and a wait that took two equal
+ * reads for a clock that does not move gave up at once (the open's wait
+ * and a command's, before v0.4.3; MinGW and MSVC in CI). */
 static volatile int g_slow_reader = 0;
 #if defined(_WIN32)
 static DWORD g_main_tid;
@@ -1324,7 +1338,7 @@ static int on_main(void) { return pthread_equal(pthread_self(), g_main_th); }
 static int64_t slow_now(void* ctx) {
     (void)ctx;
     if (FAKE_LD(&g_slow_reader) && !on_main()) (void)yrt_sleep_ns(YRT_US(200));
-    return yrt_now_ns();
+    return yrt_now_ns() / 100 * 100;
 }
 
 static void test_cal_race(void) {
@@ -1336,6 +1350,7 @@ static void test_cal_race(void) {
     d.now = slow_now;
     CHECK(yeye_open(e, &d));
     CHECK(yeye_wait_running(e, YRT_S(2)) == YEYE_RUNNING);
+    CHECK(yeye_command(e, "x = 1", NULL, 0, YRT_S(1)) == YEYE_OK);
     FAKE_ST(&g_slow_reader, 1);
     for (it = 0; it < runs; it++) {
         int what = (it & 1) ? YEYE_CAL_VALIDATE : YEYE_CAL_CALIBRATE;
@@ -1461,6 +1476,18 @@ static void test_connect(void) {
     base_desc(&d);
     d.manual = true;
     CHECK(yeye_open(e, &d));
+    /* a calibration started before RUNNING ends FAILED: STARTING going back
+     * to IDLE would look like no procedure, and a caller waiting for its end
+     * would wait forever */
+    {
+        yeye_cal c;
+        CHECK(yeye_cal_start(e, YEYE_CAL_VALIDATE, 0, 0) == YEYE_OK);
+        CHECK(yeye_cal_poll(e, &c) == YEYE_OK && c.state == YEYE_CAL_STARTING);
+        CHECK(yeye_poll(e) == YEYE_OPENING);
+        CHECK(yeye_cal_poll(e, &c) == YEYE_OK);
+        CHECKF(c.state == YEYE_CAL_FAILED && c.what == YEYE_CAL_VALIDATE && c.result == -1, "%d %d %d", c.state,
+               c.what, c.result);
+    }
     {
         int64_t worst = 0, end = yrt_now_ns() + YRT_S(2);
         int s = YEYE_OPENING;
