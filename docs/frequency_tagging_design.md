@@ -19,6 +19,13 @@ PROPixx in QUAD4X at 480 Hz or QUAD12X at 1440 Hz).
 Part 1 explains the design and its trade-offs. Part 2 is a short how-to
 sketch: the C path that works today, and the definition form proposed.
 
+Step 1 of the order of work exists (2026-12-15): the C example
+`gfx_tagging` ([examples/gfx/tagging.c](../examples/gfx/tagging.c);
+results in [1.12](#112-what-the-example-found)). It found three points
+that this document now states: the time a frame-locked track is read at
+(the vblank grid, not the predicted onset), the nearest exact rates of a
+50% square, and the R / 2 limit for squares.
+
 ## Summary
 
 - **The C path works today**, with no header change. A tag is a
@@ -27,7 +34,9 @@ sketch: the C path that works today, and the definition form proposed.
   low, high) half a period apart; a square wave is two STEP keys. With
   PROPixx sub-frames, the
   caller reads the track at each sub-frame's onset with `ytl_sample()`
-  and sets the field before that sub-frame's draws.
+  and sets the field before that sub-frame's draws. A track whose period
+  is N slots is read at the vblank grid's time (the vblank count times
+  the period), not at the predicted onset; `gfx_tagging` shows the path.
 - **The format and the player cannot express a tag today.** A `to` step
   in a sequence unrolls its cycles into keys, and `YTL_FOREVER` is
   refused there. The player does not use sub-frames.
@@ -122,8 +131,10 @@ So:
 
 rig_spec 6.1 asks whether the player should warn, refuse or offer the
 nearest even rate for 7.5 Hz at 144 Hz. The numbers above answer it
-for squares: refuse by default, and name the nearest exact rates (7.2
-and 7.58 Hz at 144 Hz). See "The load check".
+for squares: refuse by default, and name the nearest exact rates. For a
+50% square at 144 Hz these are 8 and 7.2 Hz (N 18 and 20); 7.58 Hz (N
+19) has no 50% duty, so the load check does not name it. See "The load
+check".
 
 #### Frame-locked or time-locked
 
@@ -149,6 +160,28 @@ error of at most 0.5 ns a cycle; the STEP read rule of ysp/timeline.h
 absorbs it, [timeline.md](timeline.md#step-tracks-are-quantized-like-events)).
 A sine whose N is not a whole number is time-locked: a sampled sine has
 no edges to slip.
+
+The measured period is an estimate, and its error adds up. A track whose
+period is N slots of the estimate, read at the predicted onsets (which
+follow the display's real period), moves one slot against the display
+when the error times the elapsed time reaches half a slot, after 1 / (2
+e R) seconds for a relative error e. ysp/screen.h's fit over the first 2
+s was 1 to 41 ppm off the long-run rate on Windows
+([screen.md](screen.md), "What the system knows during a gap"); on the
+Linux desktop (GLX_OML, 60 Hz) the period at `gfx_tagging`'s first frame
+was 0.15 to 0.25 ppm off its records' period in three runs and 6.4 ppm
+in one. At 6 ppm a square slips after 23 minutes at 60 Hz and after 58 s
+at QUAD12X (1440 Hz); at 41 ppm, after 3.4 minutes and 8.5 s.
+
+So a frame-locked track is read at the vblank grid's time: the frame's
+vblank count from the tag's first frame (`yscr_frame.vblank`) times the
+period at that frame, plus the sub-frame's onset in the layout. On that
+grid N slots of the estimate are N slots of the display for any run
+length, the edges stay on slot onsets, and a dropped frame advances the
+count, so the tag keeps its phase. The achieved frequency in real time
+is the planned one times the lock period over the records' period (a
+least-squares fit of the record onsets on the vblank counts); the data
+records it. `gfx_tagging` reads every track this way.
 
 #### Sampled sines
 
@@ -205,7 +238,7 @@ channel can drive it (`ygfx_bind`) and a definition can name it.
 |---|---|---|
 | On and off flicker of any stimulus | `gate`, 0 to 1 | A color stimulus blends over the scene with coverage x opacity x gate; a modulation stimulus adds contrast x gate x g |
 | Contrast of a grating or gabor (counterphase when the range crosses 0) | `contrast`, -C to C | Lbg (1 + contrast g) |
-| A uniform patch about the background | A GRATING with `sf` 0 and `phase` 0 (g = cos(0) = 1 by the header's formula; not tested), `contrast` -C to C | Lbg (1 + contrast): a luminance sine about the background, mean equal to it |
+| A uniform patch about the background | A GRATING with `sf` 0 and `phase` 0 (g = cos(0) = 1; read back on the RX 6600, RGBA16F scene, background 0.5: contrast 0.5 gave 0.75000, -0.4 gave 0.30005), `contrast` -C to C | Lbg (1 + contrast): a luminance sine about the background, mean equal to it |
 | A colored or chromatic tag | A modulation stimulus with `dir` from ysp/color.h (`ycol_cal_dir_dkl()`, cone contrast), `contrast` tagged | The modulation along that direction |
 | An image, text or a scene region, toward the background | `gate` on each stimulus, or a group's `opacity` (it multiplies each member's gate) | bg (1 - a) + content x a |
 | A region of any content, toward black | A SHAPE on top with `blend` MULTIPLY, color black, `opacity` tagged | content x (1 - opacity) |
@@ -363,7 +396,8 @@ Limits:
   frame's value one period longer. A time-based track then continues at
   the right phase (a phase glitch, not a drift). Phase from a frame
   count would drift by one frame per drop, so tags must take their phase
-  from time, never from `f.index` or `fk.index` (which count frames,
+  from the vblank grid (`f.vblank`, see "Frame-locked or time-locked")
+  or from time, never from `f.index` or `fk.index` (which count frames,
   not vblanks).
 - With sub-frames, `yscr_subframe_onset(s, r, k)` gives each sub-frame's
   onset from the record and the layout (ysp-vis `Record.subframes_ns`,
@@ -519,10 +553,15 @@ runs at a variable's extremes today; exactness can fail between them, so
 this check takes every level, and refuses a square's frequency from a
 continuous jitter):
 
-- f at or above R / 2: refused (aliasing).
-- Square: N = R / f within 0.1% of a whole number, and duty x N within
-  0.1% of a whole number, else refused, naming the two nearest exact
-  rates; with `"snap": true`, the nearest exact rate.
+- A sine at or above R / 2: refused (aliasing).
+- Square: N = R / f within 0.1% of a whole number, N at least 2, and
+  duty x N within 0.1% of a whole number with both levels shown, else
+  refused, naming the two nearest exact rates; with `"snap": true`, the
+  nearest exact rate. N = 2 (f = R / 2, a change every slot) is exact,
+  as 2.3's example names it; a first draft of this rule refused it.
+- Square: the phase in slots, phase / (2 pi) x N, within 0.1% of a whole
+  number, else refused (`gfx_tagging` checks it; an edge between slot
+  onsets is not exact).
 - Sine: accepted below R / 2; the check line gives the image at R - f
   and its level, and warns when N is below 6.
 - The safety warning of 1.4.
@@ -532,7 +571,8 @@ by parts per thousand.
 
 ### 1.9 Order of work
 
-1. **A C example, `gfx_tagging`** (no header change). Plain display and
+1. **A C example, `gfx_tagging`** (no header change; built 2026-12-15,
+   see 1.12). Plain display and
    `--n 4|12` sub-frames; two tagged patches (a sine and a square) over
    a static background in a target; a tag monitor patch. `--sim` checks
    every slot's value against the formula at the slot's onset, and the
@@ -595,6 +635,81 @@ Each with the recommended answer.
    over its frame.
 8. **Photosensitive epilepsy.** A load warning, never a refusal.
 
+### 1.12 What the example found
+
+`gfx_tagging` (2026-12-15, the Linux desktop: i5-14500, AMD Radeon RX
+6600, Mesa 22.3.6, Debian 12, gcc 12.2) tags four fields on timeline
+repeat tracks: A, a gabor's contrast, a 7.5 Hz sine (0 to 0.8), copied by
+a tag monitor patch; B, a disc's gate, a 12 Hz 50% square; C, a patch's
+red channel, a 9 Hz sine at phase pi / 2 (not at QUAD12X); R, the right
+third of the image under a black MULTIPLY rectangle, a 20 Hz sine on its
+opacity (0 to 1) over a checkerboard drawn once into a target. It
+applies the load rule of 1.8 and the safety line of 1.4, reads every
+track on the vblank grid (see "Frame-locked or time-locked"), and checks
+every slot of every frame shown on time against the ideal waveform: a
+square from the slot's index in its N-slot cycle, a sine from the
+track's period and phase.
+
+`--sim` runs on ysp/rt.h's virtual clock with the null gfx backend: no
+GL and no presentation, so the draws are validated but not rasterized,
+and the records are the plan. 4 s a run, Release:
+
+| Mode, R | Planned Hz (N) | Slots checked a tag | Worst sine error | Square slots off | Achieved frequency |
+|---|---|---|---|---|---|
+| Plain, 60 Hz, `--snap` | A 7.5 (8), B 10 (6, snapped from 12), C 9 (6.67), R 20 (3) | 239 | 3.1e-8 | 0 | Planned within 1e-9; edges exact; crossings within 1.0e-5 |
+| Plain, 144 Hz | A 7.5 (19.2), B 12 (12), C 9 (16), R 20 (7.2) | 576 | 3.2e-8 | 0 | As above; crossings within 1.0e-6 |
+| Plain, 500 Hz, `--snap` | A 7.5 (66.7), B 11.905 (42, snapped), C 9 (55.6), R 20 (25) | 2000 | 3.4e-8 | 0 | As above; crossings within 2.3e-8 |
+| QUAD4X, 480 Hz | A 7.5 (64), B 12 (40), C 9 (53.3), R 20 (24) | 1924 | 3.4e-8 | 0 | As above; crossings within 1.9e-8 |
+| QUAD12X, 1440 Hz | A 7.5 (192), B 12 (120), R 20 (72) | 5772 | 2.8e-8 | 0 | As above; crossings exact |
+| QUAD12X, B at 80 Hz | B 80 (18): its period, 12,499,999.5 ns, rounds to 12,500,000 | 5772 | 2.8e-8 | 0 | B 80.0000032 Hz from the slots, against 80.0000000 for the track |
+
+Without `--snap`, 12 Hz at 60 Hz is refused with 15 and 10 Hz (N 4 and
+6), and at 500 Hz with 12.5 and 11.905 Hz (N 40 and 42); the program
+exits 3. At 60 Hz, R (N 3) gets the warning "image at 40 Hz, -6.0 dB",
+the value of 1.2's table. R gets the safety line at every rate (depth 1
+on a third of the image).
+
+Hand mutants of the example (not of a header): 8, 7 killed. Killed: a
+sine read half a slot late, and the sub-frame onset left out of the grid
+(QUAD4X and QUAD12X); a period of 1 / f in place of N slots; the phase
+left out of the keys; the value recorded before `ygfx_apply()`; the
+frame index in place of the vblank count; and a STEP track read at the
+slot's onset, only by the 80 Hz QUAD12X run, where the rounded period
+puts each edge 0.5 ns a cycle after its slot's onset. That is the case
+the STEP read rule is for: on the grid a plain display's edges are exact
+to the ns, so the read point does not matter there, and `desc.lead` set
+to `YTL_LEAD_NONE` survives as an equivalent mutant. ASan and UBSan (gcc 12, Debug, `setarch
+-R`): the six `--sim` runs, the refusal and a bad argument, no report.
+
+In a 960 x 540 window on the desktop's 60 Hz display (GLX_OML, the RX
+6600), 5 s a mode: no call refused, no frame late, every slot on its
+ideal; the records' period 16,666,835 ns, so A showed at 7.499924 Hz.
+
+The frame work: from before the evaluate (or the first sub-frame's
+sample) to `ygfx_end()`'s return, per frame, on the real clock
+(`yrt_real_ns()`), 60 s a run of `--sim` (null gfx backend: the
+timeline's work and gfx's CPU side, no GL driver, no GPU), Release
+`-O3`, pinned with `taskset`, 3 rounds a row. Load average (1 minute)
+1.41 to 1.45 before each run; other agents' builds ran on the machine.
+
+| Mode | Frames a run | P-core (CPU 2) mean, us | P-core p99, us | E-core (CPU 16) mean, us | E-core p99, us |
+|---|---|---|---|---|---|
+| Plain, 60 Hz | 3600 | 0.50 | 0.57 to 0.59 | 1.04 to 1.06 | 1.16 to 1.19 |
+| Plain, 144 Hz | 8641 | 0.50 to 0.51 | 0.56 to 0.60 | 1.04 to 1.08 | 1.13 to 1.16 |
+| Plain, 500 Hz | 30001 | 0.52 to 0.53 | 0.62 to 0.64 | 1.05 to 1.06 | 1.11 to 1.13 |
+| QUAD4X | 7202 | 1.82 to 1.83 | 2.15 to 2.17 | 3.49 to 3.51 | 3.62 to 3.68 |
+| QUAD12X | 7202 | 4.29 to 4.36 | 5.03 to 5.27 | 8.25 to 8.27 | 9.25 to 9.26 |
+
+The maxima were 3 to 41 us (preemption on a shared machine). With GL
+(the window runs above, not pinned, load 1.37 to 1.49) the same span
+took 33, 65 and 81 us mean and 89, 113 and 165 us p99 for plain, QUAD4X
+and QUAD12X. Against a 2 ms frame the tags cost nothing that matters;
+the draws do (gfx.md, v0.23.0, Cost).
+
+Not measured: GPU time at 500 Hz and at QUAD12X (1.9 asked for both on
+the RX 6600; no display above 60 Hz is attached, and `--sim` has no
+GL), and any light.
+
 ## Part 2: How-to sketch
 
 ### 2.1 Tag two patches on a plain display (C, today)
@@ -614,8 +729,9 @@ ytl_track ta = { 0 };
 ta.keys = sine_a; ta.n_keys = 3; ta.period_ns = pa;
 ytl_set_track(&tl, A_CONTRAST, TRIAL, &ta);
 
-/* a square: frame-locked, 12 frames of the measured period */
-int64_t pb = 12 * f.period;
+/* a square: frame-locked, 12 frames of the period at the first frame
+ * (T = f.period, vb0 = f.vblank, t0 = f.onset, ytl_anchor() at t0) */
+int64_t pb = 12 * T;
 static ytl_key sq_b[2];
 sq_b[0] = (ytl_key){ 0,      1.0f, YTL_EASE_STEP, 0, 0 };
 sq_b[1] = (ytl_key){ pb / 2, 0.0f, YTL_EASE_STEP, 0, 0 };
@@ -624,8 +740,10 @@ tb.keys = sq_b; tb.n_keys = 2; tb.period_ns = pb;
 ytl_set_track(&tl, B_GATE, TRIAL, &tb);
 
 /* each frame: binds = { &gabor_a, YGFX_P_CONTRAST, A_CONTRAST },
- *                     { &patch_b, YGFX_P_GATE, B_GATE } */
-ytl_frame tf = { f.onset, f.period, f.index };
+ *                     { &patch_b, YGFX_P_GATE, B_GATE }
+ * the time is the vblank grid's, not f.onset: see 1.2, "Frame-locked
+ * or time-locked" */
+ytl_frame tf = { t0 + (f.vblank - vb0) * T, T, f.index };
 ytl_evaluate(&tl, &tf, fired, 8);
 ygfx_apply(binds, 2, ytl_values(&tl));
 ```
@@ -635,8 +753,9 @@ calibration so that the sine is a sine in light.
 
 ### 2.2 Tag at PROPixx sub-frames (C, today)
 
-The same track, read at each sub-frame's onset. The layout's period is
-the device's measured one (`ydpx_video()`).
+The same track, read at each sub-frame's onset on the vblank grid. The
+layout's period is the device's measured one (`ydpx_video()`); T, vb0
+and t0 are as in 2.1, with t0 the first sub-frame's onset.
 
 ```c
 yscr_subframes q;
@@ -648,12 +767,13 @@ ygfx_set_lut_grey(&gfx, grey_lut, 256);   /* QUAD12X: the gray transfer */
 ygfx_begin(&gfx, &f);
 for (int k = 0; k < q.n; k++) {
     yscr_frame sf;
-    int64_t bt;
+    int64_t bt, bs;
+    int64_t tg = t0 + (f.vblank - vb0) * T + q.s[k].onset_ns - q.s[0].onset_ns;
     ygfx_subframe(&gfx, k, &sf);
-    if (ytl_base_time(&tl, TRIAL, sf.onset, &bt)) {
+    if (ytl_base_time(&tl, TRIAL, tg, &bt) && ytl_base_time(&tl, TRIAL, tg + sf.period / 2, &bs)) {
         patch_a.contrast = (float)ytl_sample(&ta, bt);
         /* a STEP track: read half a slot later, as the evaluate does */
-        patch_b.gate = (float)ytl_sample(&tb, bt + sf.period / 2);
+        patch_b.gate = (float)ytl_sample(&tb, bs);
         monitor.contrast = patch_a.contrast;   /* the tag monitor copies A */
     }
     ygfx_draw(&gfx, &backdrop);   /* an image of a target made at setup */
@@ -665,7 +785,42 @@ ygfx_end(&gfx);
 yscr_flip(&scr);
 ```
 
-`examples/gfx/subframes.c` is the working base for this loop.
+`examples/gfx/tagging.c` is this loop as a whole program (2.4).
+
+### 2.4 Run the example (C, today)
+
+`gfx_tagging` tags four fields at once, applies the load rule, and
+checks every slot against its ideal waveform (1.12).
+
+1. Build the examples (`cmake --preset linux`, then build the target
+   `gfx_tagging`; SDL3 is required).
+2. Check the path without a display:
+
+   ```sh
+   gfx_tagging --sim --rate 144          # a plain 144 Hz display
+   gfx_tagging --sim --rate 60 --snap    # 12 Hz becomes 10 Hz (N 6)
+   gfx_tagging --sim --n 12              # QUAD12X from a 120 Hz input
+   ```
+
+   Each run prints the tags (N, the period, the track's frequency), the
+   load rule's warnings, and per tag the slots checked, the worst error
+   and the achieved frequency. Exit code 1 means a slot was off, 3 that
+   the load rule refused a tag (without `--snap`, a 12 Hz square at 60
+   Hz).
+3. Run it on the display: `gfx_tagging --snap` (plain), or
+   `gfx_tagging --n 4 --period-ns P` with P the period that
+   `ydpx_video()` measured. A window shows the packed input frame, not
+   the projector's sub-frames.
+4. Give the light model: `--cal display.yspcal` (a ysp/color.h
+   calibration), or `--gamma 2.2` for a nominal display. Without either,
+   fields are device codes, and a sine in a field is not a sine in
+   light.
+5. Put a photodiode on the tag monitor patch (top left; it copies A) and
+   check the light as 1.4, "The photodiode check per rig", says.
+
+Set the frequencies with `--fa`, `--fb`, `--fc` and `--fr`. The program
+reports the achieved frequency from the flip records; the data of a
+study must carry that value, not the asked one.
 
 ### 2.3 Tag in a definition (proposed)
 
