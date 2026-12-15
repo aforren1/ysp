@@ -107,8 +107,9 @@ const P = new URLSearchParams(location.search);
 // ?cam=WxH asks the camera for a size, ?fakecam=URL&fw=W&fh=H&fps=F plays
 // raw RGB frames from URL in place of the camera, ?debug=1 logs errors and
 // the video element's counters each second, ?fep=webgpu runs the face
-// models on WebGPU (?fep=wasm, the default, on wasm), ?profile=1 profiles
-// each session's operators (?profile=N: N landmarks runs, default 300).
+// models on WebGPU (?fep=wasm, the default, on wasm), ?lm=prelu|webgpu
+// picks the landmarks file, ?profile=1 profiles each session's operators
+// (?profile=N: N landmarks runs, default 300).
 const AUTO = Math.max(0, P.get('auto') | 0);
 const FEP = P.get('fep') === 'webgpu' ? 'webgpu' : 'wasm';
 const PROFILE = (P.get('profile') | 0) > 0;
@@ -335,7 +336,13 @@ let ORT_FACE = null, ORT_EMB = null;
 // or ?model=fp16 forces one. ysp/eye.h names the model it ran by its hash.
 const EMB_FILES = { fp32: 'models/eye_embedding.onnx', fp16: 'models/eye_embedding_fp16.onnx' };
 let EMB_FILE = EMB_FILES.fp32;
+// The face models. Where they run on WebGPU (?fep=webgpu with the JSEP
+// build), the landmarks come from face_landmarks_webgpu.onnx
+// (tools/eye_cam_convert.py --webgpu): onnxruntime-web 1.31.1's WebGPU has
+// no PRelu kernel and ran each of its 69 PRelu nodes on the CPU between two
+// copies; that file has none. On wasm the PRelu file is faster (docs/web.md).
 const FACE_FILES = ['models/face_detector.onnx', 'models/face_landmarks.onnx'];
+const LM_WEBGPU = 'models/face_landmarks_webgpu.onnx';
 const got = {};
 const inf = { rt: '', why: '', adapter: '', f16: false, model: 'fp32', model_why: '', eps: [], emb: {}, threads: [0, 0], proxy: true };
 const coi = window.crossOriginIsolated === true;
@@ -484,7 +491,7 @@ async function makeSession(o, bytes, index) {
 
 function infText() {
   return 'onnxruntime-web ' + ORT_FACE.env.versions.web + ' ' + inf.rt + ' build (' + inf.why + '); ' + inf.eps.join(', ') +
-    '; embedding model ' + inf.model + ' (' + inf.model_why + ')' +
+    '; landmarks model ' + inf.lm_file + '; embedding model ' + inf.model + ' (' + inf.model_why + ')' +
     '; ' + (LANES ? '2 instances, threads face ' + inf.threads[0] + ', embedding ' + inf.threads[1]
                   : '1 instance, ' + inf.threads[1] + ' threads') + ', ' + (inf.proxy ? 'proxy workers' : 'main thread') +
     '; eye.h workers ' + (Module.wgWorkers === 1 ? 1 : 2) + '; ?fep=' + FEP + (inf.fep_error ? ' (' + inf.fep_error + ')' : '') +
@@ -499,7 +506,8 @@ function infText() {
 function infShort() {
   const ep = (i) => (inf.eps[i] || '').split(' ')[1] || '?';
   const face = ep(0) === ep(1) ? ep(1) : 'det ' + ep(0) + ' lm ' + ep(1);
-  return 'face ' + face + (FEP === 'webgpu' && inf.fep_error ? ' (fep webgpu failed)' : '') + ', embedding ' + ep(2) + ' ' + inf.model +
+  return 'face ' + face + (inf.lm_file === 'face_landmarks.onnx' ? '' : ' (lm no PRelu)') +
+    (FEP === 'webgpu' && inf.fep_error ? ' (fep webgpu failed)' : '') + ', embedding ' + ep(2) + ' ' + inf.model +
     (ep(2) === 'webgpu' && inf.adapter ? ' (' + inf.adapter + ')' : '') +
     '; threads ' + (LANES ? inf.threads[0] + '+' + inf.threads[1] : inf.threads[1]) + (inf.proxy ? ', proxy' : ', main thread') +
     '; ' + (LANES ? 2 : 1) + ' ORT, ' + (Module.wgWorkers === 1 ? 1 : 2) + ' eye.h workers';
@@ -517,6 +525,10 @@ async function download() {
   else if (inf.rt !== 'webgpu') [inf.model, inf.model_why] = ['fp32', 'wasm build'];
   else [inf.model, inf.model_why] = inf.f16 ? ['fp16', 'WebGPU with shader-f16'] : ['fp32', 'WebGPU without shader-f16'];
   EMB_FILE = EMB_FILES[inf.model];
+  // ?lm=prelu or ?lm=webgpu forces the landmarks file, on either provider
+  const lm = P.get('lm');
+  if (lm === 'webgpu' || (lm !== 'prelu' && FEP === 'webgpu' && inf.rt === 'webgpu')) FACE_FILES[1] = LM_WEBGPU;
+  inf.lm_file = FACE_FILES[1].replace('models/', '');
   ysp.status.model = inf.model + ' (' + EMB_FILE + ', ' + inf.model_why + ')';
   // each evaluation of the bundle is its own runtime: its own module state,
   // proxy worker and wasm instance

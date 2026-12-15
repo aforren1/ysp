@@ -361,13 +361,14 @@ jobs:
           path: ~/ysp-eye-cam-downloads
           key: eye-cam-${{ hashFiles('tools/vendor_eye_cam.py', 'tools/eye_cam_convert.py') }}
       # --test-data also runs tools/eye_cam_fp16.py and checks its output's
-      # SHA-256 (the float16 embedding examples/web serves); --web-fp16 does
-      # the same for the models folder, as examples/web/build.sh calls it.
+      # SHA-256 (the float16 embedding examples/web serves); --web-fp16 and
+      # --web-face-gpu (the landmarks without PRelu for WebGPU) do the same
+      # for the models folder, as examples/web/build.sh calls it.
       - name: ONNX Runtime, the models and the test data (fetched, verified)
         run: |
           python3 tools/vendor_eye_cam.py --write --test-data --cache ~/ysp-eye-cam-downloads
-          python3 tools/vendor_eye_cam.py --write --no-runtime --web-fp16 --cache ~/ysp-eye-cam-downloads \
-            --models-dir "$RUNNER_TEMP/web-models"
+          python3 tools/vendor_eye_cam.py --write --no-runtime --web-fp16 --web-face-gpu \
+            --cache ~/ysp-eye-cam-downloads --models-dir "$RUNNER_TEMP/web-models"
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
@@ -379,6 +380,7 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/ref"
           "$RUNNER_TEMP/ref/bin/pip" install --quiet --require-hashes -r tests/eye/cam_reference_requirements.txt
           "$RUNNER_TEMP/ref/bin/python" -I tests/eye/cam_reference.py
+          "$RUNNER_TEMP/ref/bin/python" -I tests/eye/cam_webgpu_check.py "$RUNNER_TEMP/web-models"
       - name: Configure, build, test
         run: |
           set -euo pipefail
@@ -1705,7 +1707,7 @@ jobs:
       # out of this list is compiled nowhere on CI. ctest below runs every
       # test that matches its pattern, built or not.
       - name: Build
-        run: cmake --build build --config Release --target compile_screen_c compile_screen_cxx compile_screen_com compile_screen_glx compile_audio_pulse test_screen test_screen_window screen_hello screen_flipstats screen_input screen_abort screen_gamma screen_sync_check screen_loopback compile_gfx_c compile_gfx_cxx test_gfx gfx_hello gfx_trial gfx_load gfx_calib gfx_bench gfx_gallery gfx_text gfx_gratings gfx_subframes gfx_luminance_bits gfx_clut_sync gfx_filtered_noise gfx_gaze_contingent gfx_capture gfx_rdk gfx_rdk_bench trial_rdk compile_video_c compile_video_cxx compile_video_com compile_video_avf compile_order_audio_screen_c compile_order_audio_screen_cxx compile_order_screen_audio_c compile_order_screen_audio_cxx compile_share_shims_c compile_share_shims_cxx compile_windows_macros_c compile_windows_macros_cxx test_video video_play video_bench video_check video_soundtrack test_response_sdl test_input_sdl trial_keyboard trial_same_different trial_srt trial_adjustment trial_mouse_tracking trial_copying trial_visuomotor trial_posner trial_audio_keyboard trial_stop_signal trial_timed_response trial_sternberg trial_2afc_adaptive trial_two_keyboards trial_bimanual trial_eeg_triggers response_lag trial_scanner_sync gfx_gamma_null trial_movie color_patch eye_mouse_gaze audio_av_sync web_tutorial web_rdk_staircase web_selftest web_av_sync
+        run: cmake --build build --config Release --target compile_screen_c compile_screen_cxx compile_screen_com compile_screen_glx compile_audio_pulse test_screen test_screen_window screen_hello screen_flipstats screen_input screen_abort screen_gamma screen_sync_check screen_loopback compile_gfx_c compile_gfx_cxx test_gfx gfx_hello gfx_trial gfx_load gfx_calib gfx_bench gfx_gallery gfx_text gfx_gratings gfx_subframes gfx_tagging gfx_luminance_bits gfx_clut_sync gfx_filtered_noise gfx_gaze_contingent gfx_capture gfx_rdk gfx_rdk_bench trial_rdk compile_video_c compile_video_cxx compile_video_com compile_video_avf compile_order_audio_screen_c compile_order_audio_screen_cxx compile_order_screen_audio_c compile_order_screen_audio_cxx compile_share_shims_c compile_share_shims_cxx compile_windows_macros_c compile_windows_macros_cxx test_video video_play video_bench video_check video_soundtrack test_response_sdl test_input_sdl trial_keyboard trial_same_different trial_srt trial_adjustment trial_mouse_tracking trial_copying trial_visuomotor trial_posner trial_audio_keyboard trial_stop_signal trial_timed_response trial_sternberg trial_2afc_adaptive trial_two_keyboards trial_bimanual trial_eeg_triggers response_lag trial_scanner_sync gfx_gamma_null trial_movie color_patch eye_mouse_gaze audio_av_sync web_tutorial web_rdk_staircase web_selftest web_av_sync
 
       # ysp/gfx.h's pixel checks must run where software GL exists; macOS has
       # no EGL, so its test runs the CPU checks only.
@@ -1855,6 +1857,16 @@ jobs:
           expect 0 "$bin/gfx_subframes" --sim
           expect 0 "$bin/gfx_subframes" --sim --n 12
           expect 2 "$bin/gfx_subframes" --n 5
+          # frequency tags: every slot against its ideal waveform, the achieved frequency from the records;
+          # 80 Hz at QUAD12X (N 18) rounds its period, the case of the STEP read rule; 12 Hz at 60 Hz is refused (3)
+          expect 0 "$bin/gfx_tagging" --sim --rate 60 --snap
+          expect 0 "$bin/gfx_tagging" --sim --rate 144
+          expect 0 "$bin/gfx_tagging" --sim --rate 500 --snap
+          expect 0 "$bin/gfx_tagging" --sim --n 4
+          expect 0 "$bin/gfx_tagging" --sim --n 12
+          expect 0 "$bin/gfx_tagging" --sim --n 12 --fb 80
+          expect 3 "$bin/gfx_tagging" --sim --rate 60
+          expect 2 "$bin/gfx_tagging" --n 7
           expect 0 "$bin/gfx_luminance_bits" --sim   # the output stage modeled: 8-bit, two dithers, PseudoGray
           expect 0 "$bin/gfx_clut_sync" --sim        # set_lut between frames only; flip records
           expect 0 "$bin/gfx_filtered_noise" --sim   # FFT round trip, band power, cost

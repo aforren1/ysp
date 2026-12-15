@@ -4746,7 +4746,9 @@ attached: everything below ran on the Linux desktop's GPUs, and the light
 of a sub-frame is not measured (see [dpx.md](dpx.md#what-a-propixx-and-a-photodiode-must-measure)).
 How to tag objects or regions at a frequency in sub-frames (each
 sub-frame's value from its onset t_k) is in
-[frequency_tagging_design.md](frequency_tagging_design.md#propixx-sub-frames).
+[frequency_tagging_design.md](frequency_tagging_design.md#propixx-sub-frames);
+the example `gfx_tagging` runs it
+([how-to](frequency_tagging_design.md#24-run-the-example-c-today)).
 
 ### How it fits
 
