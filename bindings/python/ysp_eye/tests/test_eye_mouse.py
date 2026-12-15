@@ -41,6 +41,7 @@ def test_open_info_source():
 
 def test_samples_hold_the_newest_feed():
     with open_mouse(mouse={"rate_hz": 500, "eyes": ye.Eye.LEFT}) as eye:
+        t0 = ye.now()
         assert eye.newest() is None or not (eye.newest().flags & ye.SampleFlag.LEFT)   # no feed yet
         eye.mouse_feed(100.0, 200.0)
         time.sleep(0.4)
@@ -52,7 +53,10 @@ def test_samples_hold_the_newest_feed():
         cols = eye.samples()
         assert set(cols["flags"]) <= {0, 1} and all(type(f) is int for f in cols["flags"])   # plain numbers
         n = len(cols["t"])
-        assert 150 <= n <= 260, n   # 500 Hz for about 0.4 s
+        # 500 Hz over the time that passed: a macOS runner stretched the
+        # 0.4 s sleep (263 samples against a fixed 260); 25 more for the
+        # samples between RUNNING and t0
+        assert 150 <= n <= 500 * (ye.now() - t0) + 25, n
         dev = list(cols["dev_ns"])
         assert all(b - a == 2000000 for a, b in zip(dev, dev[1:])), "not 500 Hz on the device clock"
         assert 0.0 <= ye.now() - s.t < 0.05
