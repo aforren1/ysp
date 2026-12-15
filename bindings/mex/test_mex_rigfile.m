@@ -16,7 +16,7 @@ function test_mex_rigfile()
     addpath(here);
     [bv, hv] = ysp_rigfile('version');
     fprintf('ysp_rigfile %s (ysp/rigfile.h %s)\n', bv, hv);
-    check(strcmp(bv, '2.2.0'), 'version');
+    check(strcmp(bv, '2.3.0'), 'version');
 
     % ---- names in ----
     p = ysp_rigfile('new', 'booth-2');

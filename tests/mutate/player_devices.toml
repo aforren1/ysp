@@ -110,3 +110,29 @@ test = "devices"
 why = "Only a write older than the wait goes without its marker."
 find = '''        if (x && x->has_held && x->held.t_ns < before) {'''
 replace = '''        if (x && x->has_held && x->held.t_ns <= before) {'''
+
+[[mutant]]
+id = "dv-12"
+name = "no mouse family"
+test = "devices"
+why = "0.17.0: a rig's mouse role opens ysp/eye.h's mouse emulation; without the row it is not an eye role and does not open."
+find = '''    { "mouse",      PL_X_EYE },   /* gaze from the screen's mouse (pl_xdev_input()) */
+'''
+replace = ''''''
+
+[[mutant]]
+id = "dv-13"
+name = "a webcam role not refused when it opens"
+test = "devices"
+why = "The player feeds no camera: a webcam role must stop the session before the display opens, by name."
+find = '''    if (strcmp(f->name, "webcam") == 0) {'''
+replace = '''    if (0) {'''
+
+[[mutant]]
+id = "dv-14"
+name = "no webcam row"
+test = "devices"
+why = "Without the row a webcam role is not an eye role, and it is not refused by name."
+find = '''    { "webcam",     PL_X_EYE },   /* a row so that it is refused by name (pl_xdev_open()) */
+'''
+replace = ''''''
