@@ -1729,6 +1729,15 @@ tagged channels cost 12 x 8 x 31 ns = 3 us a frame for sines.
   preset under `setarch -R`: 124 pass (the same 4 skip), `test_timeline`
   51.8 s, no report.
 
+## MSVC build fix (v0.9.1)
+
+v0.9.0 cleared the key flags `TAKE` and `OPEN` with
+`x &= (uint8_t)~FLAG`. The cast truncates a constant, and MSVC gives
+warning C4310 for that. With `/WX` the warning is an error, so no MSVC
+build with ysp/timeline.h passed. v0.9.1 writes
+`x = (uint8_t)(x & ~FLAG)`. The compiled code and the results do not
+change.
+
 ## Animate a stimulus field
 
 This how-to animates the fields of ysp/gfx.h stimuli with targets. The

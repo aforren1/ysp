@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ysp-timeline"
-version = "0.9.0"  # ysp/timeline.h v0.9.0: Seq.periodic(), Op.PERIODIC, Wave, value_at(), periodic_info(); 0.8.2.3: binding change (2026-12-15): the CPython 3.11 floor, buffers read in place (PyObject_GetBuffer); 0.8.2.2: ysp/timeline.h v0.8.2, binding change 2: Kind.USER and Kind.user(n), no int kinds (1: enums as members only, the stub; 0.8.1.1: the shared table; 0.8.1.2: the CPython 3.10 floor); tests/test_timeline.py checks it against __version__
+version = "0.9.1"  # ysp/timeline.h v0.9.1: the MSVC C4310 fix, no binding change; 0.9.0: Seq.periodic(), Op.PERIODIC, Wave, value_at(), periodic_info(); 0.8.2.3: binding change (2026-12-15): the CPython 3.11 floor, buffers read in place (PyObject_GetBuffer); 0.8.2.2: ysp/timeline.h v0.8.2, binding change 2: Kind.USER and Kind.user(n), no int kinds (1: enums as members only, the stub; 0.8.1.1: the shared table; 0.8.1.2: the CPython 3.10 floor); tests/test_timeline.py checks it against __version__
 description = "Events, tracks and tweens on a frame clock (ysp/timeline.h): what each frame shows, with landing records"
 readme = "README.md"
 requires-python = ">=3.11"
