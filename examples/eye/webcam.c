@@ -1,7 +1,7 @@
 /* webcam.c - gaze from a webcam with ysp/eye.h's webcam backend: SDL3's
  * camera feeds the frames, the frame loop calibrates and draws the gaze.
  *
- *   eye_webcam [--camera N] [--models DIR] [--lib PATH] [--threads N]
+ *   eye_webcam [--camera N] [--models DIR|BUNDLE] [--lib PATH] [--threads N]
  *              [--ppd PX] [--window]
  *
  *   --threads: ONNX Runtime's threads per model (default 2).
@@ -18,9 +18,10 @@
  *
  *   The runtime and the models: tools/vendor_eye_cam.py --write, then
  *   --lib third_party/onnxruntime/<platform>/<library> (or
- *   YSP_ONNXRUNTIME_PATH) and --models third_party/eye_cam/models (or
- *   YSP_EYE_CAM_MODELS). --ppd: display pixels per degree at the viewing
- *   distance, for the validation's error in degrees.
+ *   YSP_ONNXRUNTIME_PATH) and --models third_party/eye_cam/models, or the
+ *   bundle file that --bundle writes (or YSP_EYE_CAM_MODELS). --ppd:
+ *   display pixels per degree at the viewing distance, for the
+ *   validation's error in degrees.
  *
  * It has not run: no camera was attached to the machine it was built on
  * (docs/eye.md, "Webcam: what a camera run must measure").
@@ -92,7 +93,7 @@ int main(int argc, char** argv) {
         else if (strcmp(argv[i], "--ppd") == 0 && i + 1 < argc) ppd = (float)atof(argv[++i]);
         else if (strcmp(argv[i], "--window") == 0) windowed = 1;
         else {
-            fprintf(stderr, "usage: eye_webcam [--camera N] [--models DIR] [--lib PATH] [--threads N] [--ppd PX] [--window]\n");
+            fprintf(stderr, "usage: eye_webcam [--camera N] [--models DIR|BUNDLE] [--lib PATH] [--threads N] [--ppd PX] [--window]\n");
             return 2;
         }
     }

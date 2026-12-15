@@ -1,6 +1,6 @@
 # ysp/eye.h
 
-Status: v0.4.0, 2026-12-14. One header for eye trackers, with five
+Status: v0.5.0, 2026-12-14. One header for eye trackers, with five
 backends: SR Research EyeLink, Pupil Labs Neon, Pupil Labs Core, a webcam
 (v0.2.0; in a browser from v0.3.0, see [web.md](web.md#inference-in-the-browser)), and a
 mouse emulation that needs no device (v0.2.0). This is step 6 of
@@ -941,16 +941,25 @@ uv run --no-project python tools/vendor_eye_cam.py --write
 The script writes the runtime to `third_party/onnxruntime/<platform>/` and
 the three models to `third_party/eye_cam/models/`. It checks the SHA-256
 of every download and of every converted model. Nothing it writes is
-committed. With `--web-fp16` it also writes `eye_embedding_fp16.onnx`
-beside the models, the embedding as float16 compute for a browser's GPU
-(`examples/web`, [eye_cam_models.md](eye_cam_models.md#the-float16-embedding-for-webgpu));
-a rig uses the float32 file.
+committed. From v0.5.0 the models store their weights as float16 and
+compute in float32 (13.1 MB in place of 25.9 MB; see "Model storage"
+under "Webcam: decisions"). Options:
+
+- `--bundle [PATH]` also writes the three models as one file,
+  `third_party/eye_cam/eye_cam_models.zip` by default ("How-to: use the
+  model bundle").
+- `--embedding fp32` writes the published embedding file in place of the
+  float16-storage copy (for example, to compare the two).
+- `--web-fp16` also writes `eye_embedding_fp16.onnx` beside the models,
+  the embedding as float16 compute for a browser's GPU (`examples/web`,
+  [eye_cam_models.md](eye_cam_models.md#the-float16-embedding-for-webgpu)).
+  A rig uses the float32-compute files.
 
 | File | Source | License |
 |---|---|---|
 | `libonnxruntime.so`, `onnxruntime.dll`, `libonnxruntime.dylib` | ONNX Runtime 1.32.0, the release archive for the platform | MIT (Microsoft) |
-| `face_detector.onnx`, `face_landmarks.onnx` | MediaPipe `face_landmarker.task` (float16, version 1), converted by `tools/eye_cam_convert.py` | Apache-2.0 (Google; the model card at huggingface.co/litert-community/MediaPipe-FaceLandmarker) |
-| `eye_embedding.onnx` | saccade.js eye-embedding 1.0.0, https://saccade.jspsych.org/models/eye-embedding/1.0.0/eye_embedding.onnx | MIT by inclusion, with no statement of its own. The same bytes (SHA-256 `5a1a111e...c73a`, 20,626,568 bytes) are `packages/core/models/eye_embedding.onnx` in the saccade.js repository, whose `LICENSE` is MIT, and the npm package `@saccadejs/core` declares `"license": "MIT"` and ships `models/`. The site's `model.json` and the repository's `releases.json` have no license field, and there is no model card. The training data is not named ("a large collection of webcam images"; `model.json` gives only a W&B run and a checkpoint name). Checked 2026-12-14 |
+| `face_detector.onnx`, `face_landmarks.onnx` | MediaPipe `face_landmarker.task` (float16, version 1), converted by `tools/eye_cam_convert.py`; from v0.5.0 the weights stay float16 behind a `Cast` (`--fp32` gives the float32 files of v0.4.3) | Apache-2.0 (Google; the model card at huggingface.co/litert-community/MediaPipe-FaceLandmarker) |
+| `eye_embedding.onnx` | saccade.js eye-embedding 1.0.0, https://saccade.jspsych.org/models/eye-embedding/1.0.0/eye_embedding.onnx. From v0.5.0, its weights stored as float16 by `tools/eye_cam_fp16.py --storage` (SHA-256 `46328f2b...518c`, 10,398,528 bytes) | MIT by inclusion, with no statement of its own. The published bytes (SHA-256 `5a1a111e...c73a`, 20,626,568 bytes) are `packages/core/models/eye_embedding.onnx` in the saccade.js repository, whose `LICENSE` is MIT, and the npm package `@saccadejs/core` declares `"license": "MIT"` and ships `models/`. The site's `model.json` and the repository's `releases.json` have no license field, and there is no model card. The training data is not named ("a large collection of webcam images"; `model.json` gives only a W&B run and a checkpoint name). Checked 2026-12-14 |
 
 At open, the backend loads the runtime from `desc.lib_path`, else
 `$YSP_ONNXRUNTIME_PATH`, else the platform's names (`libonnxruntime.so.1`,
@@ -963,11 +972,78 @@ functions; the program's folder comes from `GetModuleFileNameW()` with a
 buffer that grows. A DLL path longer than `MAX_PATH` still loads only in
 a long-path-aware program. This code compiles in CI only; no Windows
 machine ran it. It reads the models from `cam.model_dir`, else
-`$YSP_EYE_CAM_MODELS`. The runtime must be 1.16 or later (the backend asks
+`$YSP_EYE_CAM_MODELS`: a folder, or (v0.5.0) a bundle file. The runtime must be 1.16 or later (the backend asks
 for API version 16; `GetApi(16)` refuses an older library). A later one is
 accepted: the `OrtApi` table only grows and keeps every slot, and the
 models' operators (opset 17 and the converted MediaPipe models) are older
 than 1.16. Only 1.32.0 ran. The version goes into `yeye_info.lib`.
+
+### How-to: use the model bundle
+
+From v0.5.0, `cam.model_dir` (or `$YSP_EYE_CAM_MODELS`) can name one
+bundle file in place of the folder. Copy one file to a rig, and the
+manifest in it says which models a run used.
+
+1. Make the bundle:
+
+   ```sh
+   uv run --no-project python tools/vendor_eye_cam.py --write --bundle
+   ```
+
+   The script writes `third_party/eye_cam/eye_cam_models.zip` (13,069,430
+   bytes) and checks its SHA-256. The bytes are the same on each run and
+   on Python 3.10 to 3.13. Without `--write`, `--bundle` checks an
+   existing file against the pinned hash.
+2. Set `cam.model_dir` to the file's path, for example
+   `third_party/eye_cam/eye_cam_models.zip`. No field is new.
+3. Open and connect as usual. A bundle that fails a check ("The model
+   bundle") fails the connect with the reason in `yeye_error()`, for
+   example `ysp_eye: the model bundle eye_cam_models.zip:
+   eye_embedding.onnx: its SHA-256 is not the manifest's`.
+
+The TEXT records and `yeye_info.model` are the same as from a folder: the
+records still name the files `face_detector.onnx`, `face_landmarks.onnx`
+and `eye_embedding.onnx`, with the hash of the bytes the runtime got.
+
+### The model bundle
+
+A bundle is a ZIP archive whose members are stored, not compressed (ZIP
+method 0). `ysp/eye.h` then needs no inflater, and the models are already
+compressed about as much as deflate can (11.9 MB gzip against 13.1 MB).
+The backend takes a path as a bundle when the file's first 4 bytes are a
+ZIP local header (`PK\3\4`); otherwise it takes it as a folder.
+
+`tools/vendor_eye_cam.py --bundle` writes these members, in this order:
+
+| Member | Content |
+|---|---|
+| `manifest.json` | The format, the bundle's name, the embedding variant, the tool that made it, and an entry for each other member |
+| `face_detector.onnx`, `face_landmarks.onnx`, `eye_embedding.onnx` | The three models, as the folder has them |
+| `LICENSE-MediaPipe.txt`, `LICENSE-saccadejs.txt` | The license texts, fetched at pinned commits and hash-checked |
+| `README.txt` | What the bundle is, the changes made to the models, and how to remake it |
+
+Each entry of the manifest's `files` has `name`, `bytes` and `sha256`; a
+model also has `role` (`face_detector`, `face_landmarks` or
+`eye_embedding`), `model` (for example `eye-embedding@1.0.0+fp16w`), its
+`source` (URL, SHA-256, and the archive member and its SHA-256 where the
+model came from one), `changes`, `license` and `license_file`. The
+backend reads only `format`, and `name`, `bytes`, `sha256` and `role` of
+each entry; the rest is for people.
+
+The backend checks, before any byte reaches the runtime:
+
+| Check | Bound or rule |
+|---|---|
+| The file | At most 256 MB, read whole |
+| The archive | An end record at the end, after its comment; one disk; the directory inside the file and before the end record; every directory entry, local header, name and data span inside the bytes read and before the directory. A member that is compressed, encrypted or ZIP64 is refused |
+| `manifest.json` | Present; at most 64 KB; `format` is `ysp-eye-cam-models 1`; a `files` array of at most 32 entries |
+| Each entry | A name of 1 to 127 characters, `sha256` of 64 hex digits, `bytes` an integer of 0 or more; the member is in the archive with that many bytes and that SHA-256. Every entry is checked, with a role or not |
+| The roles | Each of the three named once; other roles and entries without one are checked and not used |
+
+The parser is `yeye__zip_find()` and `yeye__cam_bundle()`, on the core's
+JSON reader. `tests/fuzz/eye_cam_fuzz.c` target `bundle` feeds it; the
+unit test checks each rule, every cut of a valid bundle, and every
+single-byte change ("Webcam: results").
 
 ### Webcam: decisions
 
@@ -997,7 +1073,9 @@ than 1.16. Only 1.32.0 ran. The version goes into `yeye_info.lib`.
 | Validation | VALIDATE shows saccade.js's separate 9-point grid (15, 50 and 85 %) with the same timing, and reports at RESULT the error of each target's mean gaze: `err_mean` and `err_max` in degrees when `cam.ppd` (display pixels per degree) is set, the pixels in the message | `yeye_cal` has the fields. saccade.js reports the error of the mean gaze too (`scorePoint`) |
 | Gaze | One point per frame, in both eye slots, display pixels (`YEYE_UNITS_SCREEN_PX`), `q` the frame's weight, `t` the capture time; NaN with the eye flags clear when there is no face or no map | The strip spans both eyes; the model gives one point. A sample per frame with or without gaze keeps the frame rate and the face's loss visible in the stream |
 | `desc` | One new field, `desc.cam`, a pointer to a `yeye_cam_desc`; NULL takes its defaults | The contract says a backend adds no field to a public struct. The webcam needs a model folder, a frame size bound and calibration timing, which no other backend has; one pointer keeps the rest out of `yeye_desc` |
-| Model identity | At each connect the backend computes each model's SHA-256 and writes all three in TEXT records ("model face_detector.onnx sha256:<64 hex>", split over records of 34 characters; `test_eye_cam api` checks them against the files); `yeye_info.model` is `eye-embedding@1.0.0` when the embedding model's hash is the published one, `eye-embedding@1.0.0+fp16` (v0.4.1) for the float16 copy that `tools/eye_cam_fp16.py` writes from it (SHA-256 `53341c53...7b63`; `examples/web` runs it on WebGPU), else `sha256:` and its first 12 hex digits | saccade.js records the same (`formatModelIdentity`). The model is the part of the method to name exactly. Float16 compute moves the embedding (0.012 max on a GPU, [web.md](web.md#inference-in-the-browser)), so a record names the copy, not only its source |
+| Model identity | At each connect the backend computes each model's SHA-256 and writes all three in TEXT records ("model face_detector.onnx sha256:<64 hex>", split over records of 34 characters; `test_eye_cam api` checks them against the files); `yeye_info.model` is `eye-embedding@1.0.0` when the embedding model's hash is the published one, `eye-embedding@1.0.0+fp16` (v0.4.1) for the float16 compute copy that `tools/eye_cam_fp16.py` writes from it (SHA-256 `53341c53...7b63`; `examples/web` runs it on WebGPU), `eye-embedding@1.0.0+fp16w` (v0.5.0) for the float16-storage copy (`--storage`, SHA-256 `46328f2b...518c`; the default from v0.5.0), else `sha256:` and its first 12 hex digits | saccade.js records the same (`formatModelIdentity`). The model is the part of the method to name exactly. Float16 compute moves the embedding (0.012 max on a GPU, [web.md](web.md#inference-in-the-browser)), and float16 storage moves it less (0.0013 max), so a record names the copy, not only its source |
+| Model storage (v0.5.0) | The three models keep their weights as float16 initializers, each behind a `Cast` to float32; compute stays float32. The face models: `tools/eye_cam_convert.py` keeps MediaPipe's own float16 weights (tensors of 16 values or more) in place of widening them. The embedding: `tools/eye_cam_fp16.py --storage` narrows its float32 weights (16 values or more). Both tools use only the standard library and write the same bytes on each run | Half the bytes (25,868,193 to 13,050,938; gzip 22.2 to 11.9 MB) at the same speed: ONNX Runtime folds the casts at load. The face models' outputs are bit-exact (the weights were float16 in MediaPipe's file); the embedding moves by a tenth of a gray level of noise ([eye_cam_models.md](eye_cam_models.md#applied-in-eyeh-v050)). Rejected: ONNX Runtime's offline optimized model (not smaller; it undoes the storage) and the `onnx` package for the conversion (a dependency at vendor time; the stdlib tool writes the same bytes) |
+| The model bundle (v0.5.0) | `cam.model_dir` may name one stored ZIP archive with a manifest of SHA-256s ("The model bundle"); the backend hashes every file before the runtime sees it and makes the sessions from memory (`CreateSessionFromArray`) | A rig copies one file, and the manifest names the models a run used. ZIP, not a format of our own: any tool can list and unpack it, and stored members need no inflater. No new field, so the struct layout and the bindings do not change. The `PK\3\4` test cannot mistake a folder, which gives no bytes |
 
 ### Webcam: the feed gate
 
@@ -1123,15 +1201,17 @@ saccade.js fixtures and two clips of a face (384 and 768 px wide) that
 | The landmarks against MediaPipe 0.10.21 (`tests/eye/cam_reference.py`) | IMAGE mode: mean 0.00 px, max 0.01 px (the test's bounds: mean 0.01, max 0.05). VIDEO mode (the default, with the filter): mean 0.01 to 0.02 px, max 0.12 to 0.14 px, with 1, 2 and 4 threads (bounds: mean 0.03, max 0.3) |
 | The embedding against Python's ONNX Runtime | max 4.98e-10 on 7 strips, `cal_weight` 4.98e-11 (bounds: 1e-6 and 1e-7) |
 | The float16 embedding (`eye_embedding_fp16.onnx`, `--test-data`) against the float32 one (v0.4.1) | `yeye_info.model` names it `eye-embedding@1.0.0+fp16`; on the 100 strips of the two clips, max 0.0015, relative difference mean 0.0006, `cal_weight` 0.0003 (bounds: 0.005, 0.002, 0.001). ONNX Runtime's CPU provider runs float32 kernels between casts, so this is the weights' rounding |
+| The float16-storage models (v0.5.0) against v0.4.3's float32 files | `cam_run` on the 823 frames of the 384 px clip (the study's clip), VIDEO and IMAGE mode: the face models' records (landmarks, box, strip) equal bit for bit. The embedding (`ort` mode, the strips of the two clips; the folder now holds `+fp16w`): the published float32 file against it max 0.00087, relative difference mean 0.0004, `cal_weight` 0.00013; the float16-compute copy against it 0.0011, 0.0004, 0.0002 (bounds: 0.005, 0.002, 0.001). On the clip's 815 strips: max 0.0013, cosine 1.000000, relative L2 0.0004, `cal_weight` 0.00016; the gaze of a synthetic calibration moves 0.1 px median, 0.5 px max (own map), as the study measured. Time (`cam_run`, `taskset -c 2,4`, 2 threads, two rounds started at load average 1.4): the connect's load 114 to 118 ms before, 92 ms from the folder, 89 to 90 ms from the bundle; the stages unchanged within 0.3 ms (a tracked frame 28.35 and 28.37 ms before, 28.67 and 28.25 ms after) ([eye_cam_models.md](eye_cam_models.md#applied-in-eyeh-v050)) |
+| The model bundle (v0.5.0) | `test_eye_cam ort`: the bundle opens (901 ms, load average about 9) and gives the folder's embedding bit for bit on 20 strips; `yeye_info.model` `eye-embedding@1.0.0+fp16w` |
 | Strips from MediaPipe's landmarks against ours | box edges within 1 px; strip mean 0.26 levels; embedding relative difference mean 0.002, max 0.089 |
 | The legacy FaceMesh's indices against the Tasks model | Landmarks 0 to 467 lie 0.76 px apart on average (face 384 px wide), against 1.83 px from each point to its nearest other landmark; 79.8 % are nearest their own index. The indices match, as saccade.js's export notes say |
-| `test_eye_cam` (unit) | 3405 checks (v0.4.2: the feed's gaps; 3391 at v0.4.1: the model's three names; 3388 at v0.4.0: the histogram's two ranges and its top; 3382 at v0.3.0), no runtime, 0.3 s (Release): the strip, the ridge, SHA-256, the face geometry (a box of no width and NaN keypoints refused), the warp (NaN and huge centers), the filter, and the reader's side on a fake clock (13 and 9 targets, the frames each window takes, the wait for the last target, the thresholds, keep and discard, NaN embeddings and weights, the fit on the worker and `YEYE_ERR_BUSY` while it runs, a stall's GAP from the feed's capture times (v0.4.2: the two times, one count; a hole of 1.5 s in the results while frames are fed is no GAP; a gap of exactly `silent_ns` is none; a capture time that goes back; two gaps between two reader steps count 2; a gap being written waits), a stall seen while it lasts (one count, a "stall" record, `stalled_since`; frames that come back with no gap end it, and the next gap counts), `yeye_cam_lost`, the mailbox, the histograms, the probe). The feed gate: a close waited 50.0 ms for a feed parked on the claim; about 160,000 feeds raced a close and the last one got `YEYE_ERR_STATE`; an open refused before the load returned at once on a held claim and left it to its holder; a failed load's unload waited 200 ms for the holder. `max_rows` 8193 refused. Affinity, in forked children with taskset-style masks on every thread: the process on {5} keeps {5} (inherited, said in the record); on {2,3} with the opener pinned to 2, the pools get {3}; on {2}, {2}; `desc.cam.cpus` {4} wins; {1000} is refused and the connect fails. The CPU-list parser on a list of over 2,000 characters, a range past 1023, an empty and a malformed list. ONNX Runtime's table faked: a failed call's status released once; GetApi's NULL (a runtime older than 1.16) refused. A whole faked table handed in through `desc.cam.ort_api_base` (v0.3.0): RUNNING, `info.lib_path` `(desc.cam.ort_api_base)`, 3 sessions, and every environment, option set, session and value it made released once; a base of version 1.15.1 refused. A worker made by a SCHED_FIFO thread runs SCHED_OTHER (needs an `rtprio` grant; it skips without one) |
+| `test_eye_cam` (unit) | 5,423 checks (v0.5.0: the bundle, 2,018 checks: a valid bundle; every cut of it and every single-byte change of it (225 of 1,280 changes still read, as they hit bytes no check covers); each rule of "The model bundle" broken once, from a compressed, encrypted or missing member to data that runs 4 bytes into the directory; a faked runtime given a bundle through the API: RUNNING, each session given its own model's bytes, the embedding's hash in the TEXT records, a damaged bundle FAILED with its reason; the `+fp16w` name), 3405 at v0.4.2 ( the feed's gaps; 3391 at v0.4.1: the model's three names; 3388 at v0.4.0: the histogram's two ranges and its top; 3382 at v0.3.0), no runtime, 0.3 s (Release): the strip, the ridge, SHA-256, the face geometry (a box of no width and NaN keypoints refused), the warp (NaN and huge centers), the filter, and the reader's side on a fake clock (13 and 9 targets, the frames each window takes, the wait for the last target, the thresholds, keep and discard, NaN embeddings and weights, the fit on the worker and `YEYE_ERR_BUSY` while it runs, a stall's GAP from the feed's capture times (v0.4.2: the two times, one count; a hole of 1.5 s in the results while frames are fed is no GAP; a gap of exactly `silent_ns` is none; a capture time that goes back; two gaps between two reader steps count 2; a gap being written waits), a stall seen while it lasts (one count, a "stall" record, `stalled_since`; frames that come back with no gap end it, and the next gap counts), `yeye_cam_lost`, the mailbox, the histograms, the probe). The feed gate: a close waited 50.0 ms for a feed parked on the claim; about 160,000 feeds raced a close and the last one got `YEYE_ERR_STATE`; an open refused before the load returned at once on a held claim and left it to its holder; a failed load's unload waited 200 ms for the holder. `max_rows` 8193 refused. Affinity, in forked children with taskset-style masks on every thread: the process on {5} keeps {5} (inherited, said in the record); on {2,3} with the opener pinned to 2, the pools get {3}; on {2}, {2}; `desc.cam.cpus` {4} wins; {1000} is refused and the connect fails. The CPU-list parser on a list of over 2,000 characters, a range past 1023, an empty and a malformed list. ONNX Runtime's table faked: a failed call's status released once; GetApi's NULL (a runtime older than 1.16) refused. A whole faked table handed in through `desc.cam.ort_api_base` (v0.3.0): RUNNING, `info.lib_path` `(desc.cam.ort_api_base)`, 3 sessions, and every environment, option set, session and value it made released once; a base of version 1.15.1 refused. A worker made by a SCHED_FIFO thread runs SCHED_OTHER (needs an `rtprio` grant; it skips without one) |
 | `test_eye_cam_api` | About 1,000 to 1,400 checks (the count follows the frames fed), 34 s, 2 threads: open, the refused arguments, FAILED without models, FAILED with models that are not ONNX ("Failed to load model because protobuf parsing failed"; the error status released, LeakSanitizer clean), the feed's checks, uncalibrated samples, calibration, validation, a discarded result, a stop on a target, the counts, a CAM record per frame, the three models' hashes in TEXT records, the threads under the filter. The opener pinned to CPU 0: 4 threads under the filter, none may run on CPU 0, one `cpus` record. The pools' CPU time 0.71 to 0.82 of the worker's (1 to 6 runs at once; 2.2 with spinning on). A 2 s stall while recording: RUNNING, 1 open, the recording on, 1 GAP. Frames stopped for 1.6 s: `stalled_since` 0.04 s before the stop while no frame comes, cleared by the next frame; 3 GAP and 3 "stall" records in the run. `yeye_cam_lost`: LOST, then FAILED after 1,016 to 1,056 ms (`retry_ns` 1 s), 1 open, the reason in the message. A calibration across a 2 s stall: 13 targets, DONE, result 1, 1 open. The reader held until the worker lost a result (2.4 s under ThreadSanitizer): the loss counted. A feeder thread across a close and a reopen. ONNX Runtime 1.32.0 handed in by `dlsym` through `desc.cam.ort_api_base` (v0.3.0): RUNNING, a face on each frame. v0.4.0, 2,302 checks, 36 to 39 s: with two workers the queue and the embedding have a sample for each strip, the total covers the landmarks, the queue and the embedding, the CAM records come in capture order and carry the queue's time; `desc.cam.workers` 3 refused; a camera at 4 times the clip's rate (100 fps, 1.5 s): one worker processed 55 frames (embedding 20.0 ms p50), two workers 74 (queue 0.3 ms p50, under a quarter of the embedding: the pacing). The two workers' CPU time 1,728 ms and the pools' 1,301 ms in 2 s at 25 fps. v0.4.2, 2,313 checks, 38 s alone: the checks that depend on the machine's speed take their bounds from what the run fed and what came through ("Webcam: the API test under load") |
 | Compile checks | `tests/compile/eye.c` as C99, C11 and C++17; `tests/compile/eye_sdl_camera.c` (the SDL glue); `tests/compile/onnxruntime_abi.cpp` |
 | Sanitizers | `setarch -R`. ASan with UBSan and LeakSanitizer: unit, fixtures, node, ort and api clean. ThreadSanitizer: unit clean; api with 2 threads clean with these suppressions: `called_from_lib`, `race`, `mutex` and `thread` for `libonnxruntime.so`, and `mutex` for `libstdc++.so` (10 reports: `std::condition_variable::wait` on ONNX Runtime's threads, its mutex locked in uninstrumented code) and `libc.so.6` (1 report: an ONNX Runtime global unlocked by libc at exit). None on the header's memory. v0.4.0 (the two workers): ASan with UBSan unit and api clean; ThreadSanitizer unit and api clean with the same suppressions |
-| Fuzz (`tests/fuzz/eye_cam_fuzz.c`) | 6 targets (the strip, the decode, the geometry, the frame check, the ridge, the resize and CLAHE), 220,000 inputs each under ASan and UBSan, then 50,000 each after each review's fixes, no report. `eye_fuzz` (the core's parsers): 100,000 each, no report |
-| Mutants | 126, all through `mutate.py`. v0.4.2: `cam-119` to `cam-126` (the GAP from the results' times as before, the feed's gap not taken, two gaps counted once, a gap read while written, a stall's mark kept after frames came back without a gap, the GAP's first time wrong, a capture time that goes back taken, a gap of exactly `silent_ns`) and `cam-78` and `cam-93` (their anchors moved) killed, with `cam-91`, `cam-92` and `cam-94` (unit) and the 16 `cam_api` mutants run again against the changed checks: 12 `cam_unit` of 12 killed in 22 s at `-j 4`, 17 `cam_api` (with `cam-120`) of 17 in 383 s at `-j 3` (`cam-111`, the face worker unpaced, by the new bound). v0.4.1: `cam-116` to `cam-118` (the float16 copy unnamed, named as the published one, an unknown hash cut to 10 hex digits) and `cam-58` (its anchor moved) killed, 4 of 4 in 86 s at `-j 4`. v0.4.0: `cam-107` to `cam-112` (the hand-over overwritten, workers 0 run as one, workers 1 ignored, the queue left out of the record, the face worker unpaced, workers 3 accepted) and `cam-113` to `cam-115` (no 1 ms buckets, a quantile above the max, a fixed top for the last bucket) killed, with `cam-52`, `cam-57`, `cam-59`, `cam-67` and `cam-86` (their anchors moved): 14 of 14, run at `-j 1` to `-j 4`. The other mutants were not run again. Before: 105 killed (`cam-74` and `cam-75` by the time-out), 1 survives as expected: `cam-89` (the locks freed before the unload on a failed thread start; `pthread_create` cannot be made to fail on demand). `cam-69` and `cam-70` are killed by the faked runtime table. v0.3.0: `cam-102` to `cam-106` (the table handed in: ignored, a base without GetApi called, the table not marked, the environment and the sessions released only for a loaded library) are killed by the unit run; with `cam-69` and `cam-70` (its anchor moved), 7 of 7 killed in 14 s at `-j 7`. The `cam` test's run leaves out the api part (`YSP_EYE_CAM_NO_API`; the `cam_api` mutants run it), so a run takes about 43 s and none reaches the 300 s time-out. Times: 57 `cam_unit` 77 s at `-j 12`; 10 `cam_api` 191 s at `-j 5`; 34 `cam` and `cam_native` 360 s at `-j 5` to `-j 11` |
-| Release `ctest -j8` | 143 of 143 passed, 62.7 s, with the runtime, the models, the clips and the references vendored. v0.4.0 (the `linux` preset, 2026-12-14): 124 of 125 passed, `test_eye_cam_ort` skipped (no `cam_reference.py` references in that tree), 70.5 s. v0.4.1 (the `linux` preset, with the references): 125 of 125 passed, 53 s at `-j8`, 103 s at `-j4`, the ORT reference test with the float16 check included. In 2 of 5 parallel runs, while another agent's builds also ran (load average 6 to 7), `test_eye_cam_api` failed timing checks (the stall counts, a calibration's 13 targets); it passed alone, in the other 3 runs, and beside the heavy tests by hand, and v0.4.0's binary passed the same `-j8` run, so the cause was not isolated. v0.4.2: the causes and the fixes are in "Webcam: the API test under load"; 125 of 125 passed in 6 of 6 runs, 53 to 62 s |
+| Fuzz (`tests/fuzz/eye_cam_fuzz.c`) | 7 targets (the strip, the decode, the geometry, the frame check, the ridge, the resize and CLAHE, and from v0.5.0 the bundle), 220,000 inputs each under ASan and UBSan, then 50,000 each after each review's fixes, no report. v0.5.0: 220,000 each for the 7 targets, 359 s, no report. The bundle target reads its input as an archive, or as a manifest that it packs with three fixed models and then changes in up to 3 bytes; it aborts when an accepted bundle gives a span outside the input or a hash that is not the span's. With gcov, it reached the accept path. `eye_fuzz` (the core's parsers): 100,000 each, no report |
+| Mutants | 147, all through `mutate.py`. v0.5.0: `cam-127` to `cam-147` (the `+fp16w` name; a compressed or encrypted member taken, data into the directory, the local name not compared, the end record's comment, several disks, the directory's size; the hash, the size, a duplicate or missing role, the format, a name cut short, 65 hex digits, no files limit, no manifest limit; a bundle read as a folder, every session from one span, the hashes not kept, a failed check that fails nothing) killed, 21 of 21 in 31 s at `-j 4` (`cam_unit`); with the new models in the folder (float16 storage), `cam-01` to `cam-34` and `cam-116` to `cam-118` (`cam`, `cam_native`, `cam_unit`) run again: 37 of 37 killed in 715 s at `-j 4` (load average 6 to 9 from other agents' work). The `cam_api` mutants were not run again: the bundle and storage change no API code path they cover, and `test_eye_cam api` passes with the new models. v0.4.2: `cam-119` to `cam-126` (the GAP from the results' times as before, the feed's gap not taken, two gaps counted once, a gap read while written, a stall's mark kept after frames came back without a gap, the GAP's first time wrong, a capture time that goes back taken, a gap of exactly `silent_ns`) and `cam-78` and `cam-93` (their anchors moved) killed, with `cam-91`, `cam-92` and `cam-94` (unit) and the 16 `cam_api` mutants run again against the changed checks: 12 `cam_unit` of 12 killed in 22 s at `-j 4`, 17 `cam_api` (with `cam-120`) of 17 in 383 s at `-j 3` (`cam-111`, the face worker unpaced, by the new bound). v0.4.1: `cam-116` to `cam-118` (the float16 copy unnamed, named as the published one, an unknown hash cut to 10 hex digits) and `cam-58` (its anchor moved) killed, 4 of 4 in 86 s at `-j 4`. v0.4.0: `cam-107` to `cam-112` (the hand-over overwritten, workers 0 run as one, workers 1 ignored, the queue left out of the record, the face worker unpaced, workers 3 accepted) and `cam-113` to `cam-115` (no 1 ms buckets, a quantile above the max, a fixed top for the last bucket) killed, with `cam-52`, `cam-57`, `cam-59`, `cam-67` and `cam-86` (their anchors moved): 14 of 14, run at `-j 1` to `-j 4`. The other mutants were not run again. Before: 105 killed (`cam-74` and `cam-75` by the time-out), 1 survives as expected: `cam-89` (the locks freed before the unload on a failed thread start; `pthread_create` cannot be made to fail on demand). `cam-69` and `cam-70` are killed by the faked runtime table. v0.3.0: `cam-102` to `cam-106` (the table handed in: ignored, a base without GetApi called, the table not marked, the environment and the sessions released only for a loaded library) are killed by the unit run; with `cam-69` and `cam-70` (its anchor moved), 7 of 7 killed in 14 s at `-j 7`. The `cam` test's run leaves out the api part (`YSP_EYE_CAM_NO_API`; the `cam_api` mutants run it), so a run takes about 43 s and none reaches the 300 s time-out. Times: 57 `cam_unit` 77 s at `-j 12`; 10 `cam_api` 191 s at `-j 5`; 34 `cam` and `cam_native` 360 s at `-j 5` to `-j 11` |
+| Release `ctest -j8` | 143 of 143 passed, 62.7 s, with the runtime, the models, the clips and the references vendored. v0.4.0 (the `linux` preset, 2026-12-14): 124 of 125 passed, `test_eye_cam_ort` skipped (no `cam_reference.py` references in that tree), 70.5 s. v0.4.1 (the `linux` preset, with the references): 125 of 125 passed, 53 s at `-j8`, 103 s at `-j4`, the ORT reference test with the float16 check included. In 2 of 5 parallel runs, while another agent's builds also ran (load average 6 to 7), `test_eye_cam_api` failed timing checks (the stall counts, a calibration's 13 targets); it passed alone, in the other 3 runs, and beside the heavy tests by hand, and v0.4.0's binary passed the same `-j8` run, so the cause was not isolated. v0.4.2: the causes and the fixes are in "Webcam: the API test under load"; 125 of 125 passed in 6 of 6 runs, 53 to 62 s. v0.5.0 (Release, `-O3 -Werror`, 2026-12-14): the webcam tests, the fuzz seeds and the eye compile checks, 11 of 11 passed (`test_eye_cam_ort` 82 s, `test_eye_cam_api` 37.5 s, load average 2); every eye target built. The `-O3` build found that the bundle's messages could be cut (GCC's format-truncation check); they now echo at most 48 characters of a name |
 
 Stage times per frame, from `test_eye_cam ort DIR THREADS 30` on the
 face clips (2,250 frames a run; the detector runs once per clip in VIDEO
@@ -1356,6 +1436,19 @@ None of this ran. On the rig, with the example:
 - **`ort_api_base` in the bindings.** A host that links ONNX Runtime
   itself cannot hand its `OrtApiBase*` to `ysp-eye` or `ysp_eye`; they
   load the runtime by path ([bindings.md](bindings.md#eye-trackers-yspeye-ysp_eye)).
+- **The model bundle as a release asset.** `tools/vendor_eye_cam.py
+  --bundle` makes the bundle from the upstream files. Publishing it as a
+  ysp release asset, so that the script fetches one file and checks one
+  hash, needs a release; none was made.
+- **The faster embedding (`qdq8conv_fp16w`).** Not shipped. It needs
+  `onnxruntime.quantization` at vendor time (not the standard library),
+  calibration strips of several people and cameras (only one clip is
+  here), and a camera run with targets
+  ([eye_cam_models.md](eye_cam_models.md#applied-in-eyeh-v050)).
+- **A reduced-operator ONNX Runtime.** Not built here; the trade and the
+  plan are in [eye_cam_models.md](eye_cam_models.md#applied-in-eyeh-v050).
+  The bundle reader takes any member bytes the runtime accepts, so ORT
+  format models in a bundle need no change to `ysp/eye.h`.
 - **The webcam in a real browser with a camera.** `webcam.html` ran in
   headless Firefox 128 only, on Firefox's fake camera and on a clip of a
   face drawn to a canvas (web.md, "Inference in the browser"). Chrome,

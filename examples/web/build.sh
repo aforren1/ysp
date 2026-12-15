@@ -75,7 +75,11 @@ rm -rf "$ma"
 # three models from tools/vendor_eye_cam.py, which checks every download
 # and every converted model, and with --web-fp16 the embedding as float16
 # for pages that run it on WebGPU (faster there on an Intel GPU,
-# docs/web.md); the MediaPipe (Apache-2.0) and saccade.js (MIT) licenses
+# docs/web.md). --embedding fp32: the page's "fp32" model stays the
+# published file that the browser runs measured. The face models have
+# float16 storage from ysp/eye.h v0.5.0: in onnxruntime-web 1.31.1 (wasm,
+# under Node 24) their outputs equal the float32 files' bit for bit. The
+# MediaPipe (Apache-2.0) and saccade.js (MIT) licenses
 # beside them. Nothing fetched here is committed.
 ow=$(mktemp -d)
 curl -fsSL -o "$ow/ort.tgz" https://registry.npmjs.org/onnxruntime-web/-/onnxruntime-web-1.31.1.tgz
@@ -96,7 +100,7 @@ curl -fsSL -o "$out/ort/LICENSE.txt" "$ortgh/LICENSE"
 curl -fsSL -o "$out/ort/ThirdPartyNotices.txt" "$ortgh/ThirdPartyNotices.txt"
 check "$out/ort/LICENSE.txt" 2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c
 check "$out/ort/ThirdPartyNotices.txt" 143764b952fdb1a7c69ce653bfba74a7744d6a8a573bfb73e235fba356c83de3
-python3 tools/vendor_eye_cam.py --write --no-runtime --web-fp16 --models-dir "$out/models"
+python3 tools/vendor_eye_cam.py --write --no-runtime --web-fp16 --embedding fp32 --models-dir "$out/models"
 curl -fsSL -o "$out/models/LICENSE-MediaPipe.txt" \
      https://raw.githubusercontent.com/google-ai-edge/mediapipe/d94719827cf7103eea9af86968f8112acfba0251/LICENSE
 curl -fsSL -o "$out/models/LICENSE-saccadejs.txt" \
@@ -108,8 +112,9 @@ The models of webcam.html (ysp/eye.h's webcam backend; docs/eye.md, "How-to:
 get the runtime and the models"), written by tools/vendor_eye_cam.py:
 
 face_detector.onnx, face_landmarks.onnx: MediaPipe face_landmarker.task
-  (float16, version 1), converted to ONNX by tools/eye_cam_convert.py.
-  Apache-2.0, Google: LICENSE-MediaPipe.txt.
+  (float16, version 1), converted to ONNX by tools/eye_cam_convert.py,
+  the float16 weights kept as float16 behind a Cast. Apache-2.0, Google:
+  LICENSE-MediaPipe.txt.
 eye_embedding.onnx: saccade.js eye-embedding 1.0.0. MIT, Josh de Leeuw and
   saccade.js contributors (the repository's license, which covers the
   file): LICENSE-saccadejs.txt.
