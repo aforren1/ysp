@@ -30,7 +30,7 @@
  * refuses while it is pinned (BusyError).
  */
 #ifndef Py_LIMITED_API
-#define Py_LIMITED_API 0x030A0000
+#define Py_LIMITED_API 0x030B0000
 #endif
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
@@ -47,6 +47,7 @@
 #define YSP_AUDIO_API_OWNER
 #include "ysp_audio_api.h"
 #include "ysp_enum_py.h"
+#include "ysp_buf_py.h"
 #include "ysp_audio_bind.h"
 
 #include <math.h>
@@ -54,8 +55,9 @@
 #include <string.h>
 
 /* The header's version and the binding's change (tests check pyproject.toml):
- * .1, the enum classes (binding change 1, 2026-12-14). */
-#define AU_VERSION YAU_VERSION_STRING ".1"
+ * .1, the enum classes (binding change 1, 2026-12-14); .2, the CPython 3.11
+ * floor, samples read in place (binding change 2, 2026-12-15). */
+#define AU_VERSION YAU_VERSION_STRING ".2"
 #define AU_S_MAX 4611686018.0
 
 static PyObject *AuError, *AuArgumentError, *AuClosedError, *AuFullError, *AuFormatError, *AuNotFoundError,
@@ -189,14 +191,6 @@ static PyObject* au_fail(AudioObject* o, int code) {
 
 /* --- names --------------------------------------------------------------------- */
 
-static int au_utf8(PyObject* o, char* buf, size_t cap) {
-    PyObject* b = PyUnicode_AsUTF8String(o);
-    if (!b) return -1;
-    PyOS_snprintf(buf, cap, "%s", PyBytes_AsString(b));
-    Py_DECREF(b);
-    return 0;
-}
-
 /* An enum argument: a member of its class only; left out (NULL), *out keeps
  * the default. */
 static int au_enum_arg(int set, PyObject* o, const char* what, int* out) {
@@ -229,57 +223,48 @@ static PyObject* au_path(PyObject* o) {
 
 /* --- arrays in and out --------------------------------------------------------- */
 
-static int au_fmt_is(PyObject* f, char c) {
-    char s[8];
-    if (!f || !PyUnicode_Check(f) || au_utf8(f, s, sizeof s) < 0) { PyErr_Clear(); return 0; }
-    if (s[0] == c && !s[1]) return 1;
-    return (s[0] == '@' || s[0] == '=' || s[0] == '<') && s[1] == c && !s[2];
-}
-
 /* Samples from a buffer of float32 or float64 (NumPy, array.array, a
- * memoryview) or a sequence of numbers, as PyMem floats. A 2-D buffer gives
- * its channel count; else `*ch` (0 = 1) divides the count. The Limited API
- * before 3.11 has no PyObject_GetBuffer, so this copies through bytes. */
-static float* au_floats(PyObject* obj, int64_t* frames, int* ch) {
-    PyObject* mv = PyMemoryView_FromObject(obj);
+ * memoryview) or a sequence of numbers. A 2-D buffer gives its channel
+ * count; else `*ch` (0 = 1) divides the count. A C-contiguous, aligned
+ * float32 buffer is read in place (the result points into it; the caller
+ * releases *b after the call); a view that is not, float64 and a sequence
+ * are converted into *own (PyMem), which the caller frees. Every caller's
+ * C call copies the samples (a device buffer, a stream's ring). */
+static const float* au_floats(PyObject* obj, int64_t* frames, int* ch, ysp_pbuf* b, float** own) {
+    const float* in = NULL;
     float* out = NULL;
     Py_ssize_t n = 0, i;
     int c = *ch;
-    if (mv) {
-        PyObject *f = PyObject_GetAttrString(mv, "format"), *nd = PyObject_GetAttrString(mv, "ndim");
-        int isf = au_fmt_is(f, 'f'), isd = au_fmt_is(f, 'd');
-        long ndim = nd ? PyLong_AsLong(nd) : -1;
-        Py_XDECREF(f);
-        Py_XDECREF(nd);
-        PyErr_Clear();
-        if (ndim == 2) {
-            PyObject* sh = PyObject_GetAttrString(mv, "shape");
-            PyObject* s1 = sh ? PyTuple_GetItem(sh, 1) : NULL;
-            long w = s1 ? PyLong_AsLong(s1) : -1;
-            Py_XDECREF(sh);
-            if (w < 1) { Py_DECREF(mv); PyErr_SetString(AuArgumentError, "data: a 2-D array of frames x channels"); return NULL; }
-            if (c && c != (int)w) { Py_DECREF(mv); PyErr_Format(AuArgumentError, "data has %ld channels, channels=%d", w, c); return NULL; }
+    *own = NULL;
+    memset(b, 0, sizeof *b);
+    if (PyObject_CheckBuffer(obj) && ysp_pbuf_get(obj, b) == 0) {
+        const char* f = b->v.format ? b->v.format : "B";
+        int isf = 0, isd = 0;
+        if ((f[0] == '@' || f[0] == '=' || f[0] == '<') && f[1] && !f[2]) f++;
+        if (f[0] && !f[1]) { isf = f[0] == 'f'; isd = f[0] == 'd'; }
+        if (b->v.ndim == 2) {
+            Py_ssize_t w = b->v.shape[1];
+            if (w < 1) { PyErr_SetString(AuArgumentError, "data: a 2-D array of frames x channels"); return NULL; }
+            if (c && c != (int)w) { PyErr_Format(AuArgumentError, "data has %zd channels, channels=%d", w, c); return NULL; }
             c = (int)w;
-        } else if (ndim > 2) {
-            Py_DECREF(mv);
+        } else if (b->v.ndim > 2) {
             PyErr_SetString(AuArgumentError, "data: 1-D samples or 2-D frames x channels");
             return NULL;
         }
-        if (isf || isd) {
-            PyObject* b = PyBytes_FromObject(mv);
-            const char* p;
-            Py_DECREF(mv);
-            if (!b) return NULL;
-            p = PyBytes_AsString(b);
-            n = PyBytes_Size(b) / (isf ? 4 : 8);
+        if (isf) {
+            if (ysp_pbuf_c(b, sizeof(float)) < 0) return NULL;
+            n = b->n / 4;
+            in = (const float*)(const void*)b->p;
+        } else if (isd) {
+            if (ysp_pbuf_c(b, 1) < 0) return NULL;
+            n = b->n / 8;
             out = (float*)PyMem_Malloc((size_t)(n ? n : 1) * sizeof(float));
-            if (!out) { Py_DECREF(b); PyErr_NoMemory(); return NULL; }
-            if (isf) memcpy(out, p, (size_t)n * sizeof(float));
-            else for (i = 0; i < n; i++) { double d; memcpy(&d, p + 8 * i, 8); out[i] = (float)d; }
-            Py_DECREF(b);
+            if (!out) { PyErr_NoMemory(); return NULL; }
+            for (i = 0; i < n; i++) { double d; memcpy(&d, b->p + 8 * i, 8); out[i] = (float)d; }
+            ysp_pbuf_release(b);
+            in = *own = out;
         } else {
-            Py_DECREF(mv);
-            mv = NULL;
+            ysp_pbuf_release(b);
             if (!PyBytes_Check(obj) && !PyByteArray_Check(obj)) goto seq;
             PyErr_SetString(PyExc_TypeError, "data: float32 or float64 samples (bytes are not samples)");
             return NULL;
@@ -291,21 +276,23 @@ static float* au_floats(PyObject* obj, int64_t* frames, int* ch) {
         if (n < 0) { PyErr_SetString(PyExc_TypeError, "data: a buffer of float32 or float64, or a sequence of numbers"); return NULL; }
         out = (float*)PyMem_Malloc((size_t)(n ? n : 1) * sizeof(float));
         if (!out) { PyErr_NoMemory(); return NULL; }
+        *own = out;
         for (i = 0; i < n; i++) {
             PyObject* v = PySequence_GetItem(obj, i);
             double d = v ? PyFloat_AsDouble(v) : -1.0;
             Py_XDECREF(v);
-            if (d == -1.0 && PyErr_Occurred()) { PyMem_Free(out); return NULL; }
+            if (d == -1.0 && PyErr_Occurred()) return NULL;
             out[i] = (float)d;
         }
+        in = out;
     }
     if (c <= 0) c = 1;
-    if (n % c) { PyMem_Free(out); PyErr_Format(AuArgumentError, "data: %zd samples are not whole frames of %d channels", n, c); return NULL; }
+    if (n % c) { PyErr_Format(AuArgumentError, "data: %zd samples are not whole frames of %d channels", n, c); return NULL; }
     for (i = 0; i < n; i++)
-        if (!isfinite(out[i])) { PyMem_Free(out); PyErr_Format(AuArgumentError, "data: sample %zd is not finite", i); return NULL; }
+        if (!isfinite(in[i])) { PyErr_Format(AuArgumentError, "data: sample %zd is not finite", i); return NULL; }
     *frames = n / c;
     *ch = c;
-    return out;
+    return in;
 }
 
 /* A float32 memoryview of frames x channels over a fresh bytes copy. */
@@ -719,15 +706,19 @@ static PyObject* Audio_buffer(PyObject* self, PyObject* args, PyObject* kw) {
     int ch = 0;
     unsigned int id = 0;
     int64_t n;
-    float* f;
+    const float* f;
+    float* own;
+    ysp_pbuf pb;
     yau_buf b;
     if (!au_ready(o) || !PyArg_ParseTupleAndKeywords(args, kw, "O|i$I", kwlist, &data, &ch, &id)) return NULL;
     if (ch < 0 || ch > YAU_MAX_CHANNELS) { PyErr_SetString(AuArgumentError, "channels: 1 or the device's"); return NULL; }
-    if (!(f = au_floats(data, &n, &ch))) return NULL;
-    if (n == 0) { PyMem_Free(f); PyErr_SetString(AuArgumentError, "data: no samples"); return NULL; }
+    if (!(f = au_floats(data, &n, &ch, &pb, &own))) { PyMem_Free(own); ysp_pbuf_release(&pb); return NULL; }
+    if (n == 0) { PyMem_Free(own); ysp_pbuf_release(&pb); PyErr_SetString(AuArgumentError, "data: no samples"); return NULL; }
+    /* the device keeps its own copy: the clip outlives the caller's array */
     b = yau_alloc(&o->box->au, n, (uint16_t)ch);
     if (b.frames) memcpy(b.frames, f, (size_t)(n * ch) * sizeof(float));
-    PyMem_Free(f);
+    PyMem_Free(own);
+    ysp_pbuf_release(&pb);
     b.id = id;
     return au_buffer_new(o, b);
 }
@@ -1144,13 +1135,16 @@ static PyObject* Stream_write(PyObject* self, PyObject* arg) {
     yau_stream* st = st_ready(s);
     int64_t n, k;
     int ch;
-    float* f;
+    const float* f;
+    float* own;
+    ysp_pbuf pb;
     if (!st) return NULL;
     if (s->c->kind != 1) { PyErr_SetString(PyExc_TypeError, "a Wav fills itself: feed()"); return NULL; }
     ch = st->ch_;
-    if (!(f = au_floats(arg, &n, &ch))) return NULL;
-    k = yau_stream_write(st, f, n);
-    PyMem_Free(f);
+    if (!(f = au_floats(arg, &n, &ch, &pb, &own))) { PyMem_Free(own); ysp_pbuf_release(&pb); return NULL; }
+    k = yau_stream_write(st, f, n);   /* copies into the stream's ring */
+    PyMem_Free(own);
+    ysp_pbuf_release(&pb);
     if (k < 0) { PyErr_SetString(au_exc((int)k), yau_strerror((int)k)); return NULL; }
     return PyLong_FromLongLong(k);
 }

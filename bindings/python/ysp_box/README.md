@@ -8,8 +8,8 @@ port or thread. It also gives the bytes a host writes: timer and identity
 queries, and output codes for trigger lines.
 
 The extension uses the **Limited API / stable ABI**
-(`Py_LIMITED_API = 0x030A0000`), so one `ysp/box.abi3.so` works on
-CPython 3.10 and later. It needs `ysp-input`, which owns the input sets
+(`Py_LIMITED_API = 0x030B0000`), so one `ysp/box.abi3.so` works on
+CPython 3.11 and later. It needs `ysp-input`, which owns the input sets
 (`Kind`, `EventType`, `EventFlag`, `Tier`) that ysp/box.h shares with the
 other input headers. Its version is the header's, with a fourth number for
 a binding change on the same header (0.3.1.2).

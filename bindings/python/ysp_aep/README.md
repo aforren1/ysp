@@ -8,8 +8,8 @@ a C thread from the shared [ysp/rt.h](../../../include/ysp/rt.h).
 
 The binding uses the plain CPython C API and has no dependencies: no NumPy, no
 PyTorch, no pybind. It targets the **Limited API / stable ABI**
-(`Py_LIMITED_API = 0x030A0000`), so one `ysp/aep.abi3.so` (`aep.pyd` on
-Windows) works on CPython 3.10 and later.
+(`Py_LIMITED_API = 0x030B0000`), so one `ysp/aep.abi3.so` (`aep.pyd` on
+Windows) works on CPython 3.11 and later.
 
 The distribution is `ysp-aep` and the module is `ysp.aep`. `ysp` is a
 [PEP 420](https://peps.python.org/pep-0420/) implicit namespace package (no
@@ -174,10 +174,11 @@ p = np.frombuffer(gp.predict_p_many(xs)).reshape(cc.shape)
 mu, sd = (np.frombuffer(v) for v in gp.predict_f_many(xs))
 ```
 
-The result is a copy, not a view into the handle. The Limited API before
-Python 3.11 has no buffer slot, so a zero-copy result waits for a later
-version. A float64 C-order or Fortran-order array goes in through one copy.
-Other dtypes go through `tolist()`, which is slower.
+The result is a copy, not a view into the handle. A view needs a type
+with a buffer slot, which the Limited API has from Python 3.11; the
+binding does not have one yet. A float64 C-order array goes in without a
+copy, and any other float64 view (Fortran order, strided) through one
+copy. Other dtypes go through `tolist()`, which is slower.
 
 ## How to keep the frame loop free (Async)
 
@@ -231,7 +232,7 @@ See [example.py](example.py) for both loops on a simulated observer.
 | `Lik`, `Kernel`, `Link`, `Model`, `DimKind`, `Acq` | the `enum.IntEnum` classes of the desc's choices; a keyword takes their members only |
 | `Stop`, `ErrorCode` | the `enum.IntEnum` classes of `stop_reason`, `Snapshot.stop`, `Error.code`, `Snapshot.update_rc` and `Snapshot.threshold_rc` |
 | `MAX_DIMS`, `MAX_OUTCOMES`, `MAX_TRIALS`, `QUAD_N`, `ASYNC_QUEUE` | sizes of the compiled header (ints) |
-| `__version__` | the version of the compiled `ysp/aep.h` (`yaep_version()`) and the binding's fourth number, for example `"0.17.0.1"`; log it with your data |
+| `__version__` | the version of the compiled `ysp/aep.h` (`yaep_version()`) and the binding's fourth number, for example `"0.17.0.2"`; log it with your data |
 
 ### GP keywords
 

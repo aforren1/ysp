@@ -5,7 +5,7 @@
  * library implementation is compiled directly into this module.
  *
  * Built against the stable ABI / Limited API (Py_LIMITED_API), so one compiled
- * ysp/serial.abi3.so works across CPython >= 3.10 without recompiling per
+ * ysp/serial.abi3.so works across CPython >= 3.11 without recompiling per
  * version. That rules out the static PyTypeObject layout, so the Port type is
  * a heap type created with PyType_FromSpec.
  *
@@ -34,7 +34,7 @@
  * Python side only copies finished records out of its ring.
  */
 #ifndef Py_LIMITED_API
-#define Py_LIMITED_API 0x030A0000   /* target the CPython 3.10+ stable ABI */
+#define Py_LIMITED_API 0x030B0000   /* target the CPython 3.11+ stable ABI */
 #endif
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
@@ -45,6 +45,7 @@
 #define YSP_SERIAL_IMPLEMENTATION
 #include "ysp/serial.h"
 #include "ysp_enum_py.h"
+#include "ysp_buf_py.h"
 #include "ysp_rt_enums.h"
 #include "ysp_serial_bind.h"
 
@@ -94,7 +95,7 @@ static ysp_penum ps_policy;
  * header that does not exist. When the header's version moves, the suffix
  * goes, here and in pyproject.toml (0.6.0 has none);
  * tests/test_serial.py checks that the two agree. */
-#define PS_VERSION YSER_VERSION_STRING ".1"   /* .1: enums as members only, Policy from ysp.rt (2026-12-14) */
+#define PS_VERSION YSER_VERSION_STRING ".2"   /* .2: the CPython 3.11 floor, write() reads in place (2026-12-15); .1: enums as members only, Policy from ysp.rt (2026-12-14) */
 
 /* ps_seconds() flags. */
 #define PS_S_INF  1  /* math.inf means "forever" (YSER_TIMEOUT_INFINITE) */
@@ -594,24 +595,22 @@ static PyObject* Port_write(PyObject* self, PyObject* args, PyObject* kwds) {
     if (!PyArg_ParseTupleAndKeywords(args, kwds, "O", kw, &obj)) return NULL;
 
     /* Not "y#": it rejects a bytearray, and its pointer into one would dangle
-     * if another thread resized the object while we hold no GIL. This borrows
-     * an immutable bytes (the same object when `obj` already is one) and
-     * copies anything else, so the buffer cannot move under the driver. */
-    PyObject* data = PyBytes_FromObject(obj);
-    if (!data) return NULL;
-    Py_ssize_t len = PyBytes_Size(data);
-    const char* p = PyBytes_AsString(data);
-    if (!p || len > INT_MAX) {
-        Py_DECREF(data);
-        if (len > INT_MAX) PyErr_SetString(PyExc_ValueError, "data is too long");
+     * if another thread resized the object while we hold no GIL. The export
+     * of the buffer protocol locks the size until the release, so the bytes
+     * are read in place and cannot move under the driver. */
+    ysp_pbuf b;
+    if (ysp_pbuf_bytes(obj, &b) < 0) return NULL;
+    if (b.n > INT_MAX) {
+        ysp_pbuf_release(&b);
+        PyErr_SetString(PyExc_ValueError, "data is too long");
         return NULL;
     }
 
     int n;
     Py_BEGIN_ALLOW_THREADS
-    n = yser_write(AS_PORT(self), p, (int)len);
+    n = yser_write(AS_PORT(self), b.p, (int)b.n);
     Py_END_ALLOW_THREADS
-    Py_DECREF(data);
+    ysp_pbuf_release(&b);
     if (n < 0) return ps_fail(n, AS_PORT(self)->wr_oserr);
     return PyLong_FromLong(n);
 }

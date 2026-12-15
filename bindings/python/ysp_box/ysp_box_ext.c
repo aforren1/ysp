@@ -5,7 +5,7 @@
  * out, with no device layer, thread or port. Also the bytes a host writes
  * (queries, output codes), for a script that drives a trigger box through
  * its own serial port. Built against the stable ABI / Limited API (CPython
- * 3.10+): the Decoder is a heap type made with PyType_FromSpec, and an event
+ * 3.11+): the Decoder is a heap type made with PyType_FromSpec, and an event
  * is a structseq made with PyStructSequence_NewType.
  *
  *     import ysp.box as box, ysp.input as yin
@@ -29,7 +29,7 @@
  * the GIL; it never blocks.
  */
 #ifndef Py_LIMITED_API
-#define Py_LIMITED_API 0x030A0000
+#define Py_LIMITED_API 0x030B0000
 #endif
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
@@ -37,6 +37,7 @@
 #define YSP_BOX_IMPLEMENTATION
 #include "ysp/box.h"
 #include "ysp_enum_py.h"
+#include "ysp_buf_py.h"
 #include "ysp_input_enums.h"
 #include "ysp_box_enums.h"
 
@@ -46,7 +47,7 @@
 /* The distribution's version is the header's; a change to this binding
  * alone adds a fourth number. tests/test_box.py checks it against
  * pyproject.toml. */
-#define BOX_VERSION YBOX_VERSION_STRING ".3"   /* .3: Kind.user(n) in and out (2026-12-14); .2: enums as members only, the stub (2026-12-14); .1: the CPython 3.10 floor */
+#define BOX_VERSION YBOX_VERSION_STRING ".4"   /* .4: the CPython 3.11 floor, buffers read in place (2026-12-15); .3: Kind.user(n) in and out (2026-12-14); .2: enums as members only, the stub (2026-12-14); .1: the CPython 3.10 floor */
 
 /* Entries the decoder fills per ybox_decode() call. The header needs 1;
  * more means fewer calls per chunk. 64 events are 3 KB in the object. */
@@ -240,7 +241,8 @@ static int box_append(PyObject* list, PyObject* item) {
 /* Every byte of data through ybox_decode(), in calls that each fill the
  * object's arrays at most; the results of each call are appended. */
 static PyObject* dec_run(DecObject* o, PyObject* data, PyObject* to) {
-    PyObject *b, *evs = NULL, *pairs = NULL, *outs = NULL, *texts = NULL, *res = NULL;
+    PyObject *evs = NULL, *pairs = NULL, *outs = NULL, *texts = NULL, *res = NULL;
+    ysp_pbuf b;
     const uint8_t* p;
     Py_ssize_t n;
     size_t used = 0;
@@ -252,9 +254,9 @@ static PyObject* dec_run(DecObject* o, PyObject* data, PyObject* to) {
         PyErr_SetString(PyExc_TypeError, "data: bytes, bytearray, memoryview or a sequence of ints 0..255, not str");
         return NULL;
     }
-    if (!(b = PyBytes_FromObject(data))) return NULL;   /* bytes: the same object; else a copy */
-    p = (const uint8_t*)PyBytes_AsString(b);
-    n = PyBytes_Size(b);
+    if (ysp_pbuf_bytes(data, &b) < 0) return NULL;   /* a buffer in place; a sequence of ints as bytes */
+    p = (const uint8_t*)b.p;
+    n = b.n;
     evs = PyList_New(0);
     pairs = PyList_New(0);
     outs = PyList_New(0);
@@ -284,7 +286,7 @@ static PyObject* dec_run(DecObject* o, PyObject* data, PyObject* to) {
     }
     res = PyObject_CallFunction(DecodedType, "OOOOK", evs, pairs, outs, texts, garbage);
 done:
-    Py_DECREF(b);
+    ysp_pbuf_release(&b);
     Py_XDECREF(evs);
     Py_XDECREF(pairs);
     Py_XDECREF(outs);

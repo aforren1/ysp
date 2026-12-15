@@ -5,7 +5,7 @@
  * library implementation is compiled directly into this module.
  *
  * Built against the stable ABI / Limited API (Py_LIMITED_API), so one compiled
- * ysp/stair.abi3.so works across CPython >= 3.10 without recompiling per
+ * ysp/stair.abi3.so works across CPython >= 3.11 without recompiling per
  * version. That rules out the static PyTypeObject layout, so the Staircase
  * type is a heap type created with PyType_FromSpec.
  *
@@ -28,7 +28,7 @@
  * keeps two Python threads from racing on one handle.
  */
 #ifndef Py_LIMITED_API
-#define Py_LIMITED_API 0x030A0000   /* target the CPython 3.10+ stable ABI */
+#define Py_LIMITED_API 0x030B0000   /* target the CPython 3.11+ stable ABI */
 #endif
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
@@ -36,6 +36,7 @@
 #define YSP_STAIR_IMPLEMENTATION
 #include "ysp/stair.h"
 #include "ysp_enum_py.h"
+#include "ysp_buf_py.h"
 #include "ysp_stair_bind.h"
 
 #include <string.h>
@@ -175,7 +176,8 @@ static PyObject* Stair_save(PyObject* self, PyObject* Py_UNUSED(ignored)) {
 
 /* Staircase.load(data, **desc): a new Staircase resumed from save(). */
 static PyObject* Stair_load(PyObject* cls, PyObject* args, PyObject* kwds) {
-    PyObject *bytes, *self, *rest;
+    PyObject *self, *rest;
+    ysp_pbuf b;
     Py_ssize_t na = PyTuple_Size(args);
     int rc;
     if (na != 1) {
@@ -183,14 +185,13 @@ static PyObject* Stair_load(PyObject* cls, PyObject* args, PyObject* kwds) {
                         "and the desc as keywords");
         return NULL;
     }
-    bytes = PyBytes_FromObject(PyTuple_GetItem(args, 0));
-    if (!bytes) return NULL;
+    if (ysp_pbuf_bytes(PyTuple_GetItem(args, 0), &b) < 0) return NULL;
     rest = PyTuple_New(0);
     self = rest ? PyObject_CallMethod(cls, "__new__", "O", cls) : NULL;
-    if (!self) { Py_XDECREF(rest); Py_DECREF(bytes); return NULL; }
-    rc = st_setup(self, rest, kwds, PyBytes_AsString(bytes), (size_t)PyBytes_Size(bytes));
+    if (!self) { Py_XDECREF(rest); ysp_pbuf_release(&b); return NULL; }
+    rc = st_setup(self, rest, kwds, b.p, (size_t)b.n);
     Py_DECREF(rest);
-    Py_DECREF(bytes);
+    ysp_pbuf_release(&b);
     if (rc < 0) { Py_DECREF(self); return NULL; }
     return self;
 }
@@ -497,8 +498,9 @@ PyMODINIT_FUNC PyInit_stair(void) {
 
     /* From the compiled implementation, so it names the header actually built
      * in; the tests check pyproject.toml against it. */
-    /* .2: enums as members only, the stub (2026-12-14); .1 was the CPython 3.10 floor */
-    if (PyModule_AddStringConstant(m, "__version__", YST_VERSION_STRING ".2") < 0) goto fail;
+    /* .3: the CPython 3.11 floor, load() reads in place (2026-12-15); .2: enums as members
+     * only, the stub (2026-12-14); .1 was the CPython 3.10 floor */
+    if (PyModule_AddStringConstant(m, "__version__", YST_VERSION_STRING ".3") < 0) goto fail;
     PyModule_AddIntConstant(m, "MAX_TRIALS", YST_MAX_TRIALS);
     PyModule_AddIntConstant(m, "MAX_REVERSALS", YST_MAX_REVERSALS);
     PyModule_AddIntConstant(m, "MAX_STEPS", YST_MAX_STEPS);

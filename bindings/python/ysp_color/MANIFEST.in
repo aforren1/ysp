@@ -4,7 +4,7 @@
 # stage a copy in include/ysp/ next to setup.py first, with the enum tables:
 #
 #     mkdir -p include/ysp include/share && cp ../../../include/ysp/color.h include/ysp/
-#     cp ../../../bindings/share/ysp_enum.h ../../../bindings/share/ysp_enum_py.h \
+#     cp ../../../bindings/share/ysp_enum.h ../../../bindings/share/ysp_enum_py.h ../../../bindings/share/ysp_buf_py.h \
 #        ../../../bindings/share/ysp_color_enums.h include/share/
 #     uv build --sdist
 #

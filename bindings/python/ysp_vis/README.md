@@ -29,8 +29,8 @@ the METAL backend, from 0.15.0; 0.16.0 adds the panic watchdog, raw mice
 and the gamma table there, with no change to the binding's calls; Linux
 X11, the GLX_OML backend, from 0.17.0.1). Wayland is not supported:
 ysp/screen.h's Wayland backend is a stub. The wheels are
-`cp310-abi3-win_amd64` and `cp310-abi3-macosx_14_0_arm64`: one build each
-for CPython 3.10 and later. Linux has no wheel yet: build from source
+`cp311-abi3-win_amd64` and `cp311-abi3-macosx_14_0_arm64`: one build each
+for CPython 3.11 and later. Linux has no wheel yet: build from source
 ([Linux](#linux)). On macOS a window screen runs on the main thread only
 ([Threads](#threads)).
 
@@ -238,8 +238,9 @@ closes its movies first; their records stay readable.
 `SeqWriter(path, w, h, fps, format=FrameFormat.RGBA8,
 compression=Compression.RAW, matrix, range, transfer, primaries, siting,
 max_frames=0)` writes a frame
-sequence, value-exact: `write(bytes)` (the planes tight, in order;
-`frame_bytes` says how many), `finish()`, `close()`, a context manager.
+sequence, value-exact: `write(frame)` (any buffer, such as bytes or a
+NumPy array, read in place; the planes tight, in order; `frame_bytes`
+says how many), `finish()`, `close()`, a context manager.
 `probe(path=None, *, data=None, index=None)` reads a movie's description
 without opening it. `make_index(media, index=None, *, matrix, range,
 transfer, primaries, siting, backend=Backend.AUTO, hw=HwDecode.OFF,

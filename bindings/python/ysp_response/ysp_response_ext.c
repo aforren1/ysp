@@ -4,7 +4,7 @@
  * (with ysp/input.h, which the header includes), and imports ysp.input for
  * the input classes (Kind, EventType, EventFlag, Tier; docs/bindings.md,
  * "Shared sets"). Built against the stable ABI / Limited API (CPython
- * 3.10+), so the types are heap types made with PyType_FromSpec and
+ * 3.11+), so the types are heap types made with PyType_FromSpec and
  * PyStructSequence_NewType.
  *
  *     import ysp.response as yr
@@ -29,7 +29,7 @@
  * guards. A reader thread queues its events; the frame thread feeds them.
  */
 #ifndef Py_LIMITED_API
-#define Py_LIMITED_API 0x030A0000
+#define Py_LIMITED_API 0x030B0000
 #endif
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
@@ -1273,8 +1273,9 @@ PyMODINIT_FUNC PyInit_response(void) {
     Py_DECREF(base2);
     RspStateError = rsp_add_exc(m, "ysp.response.StateError", "StateError", RspError);
     if (!RspArgumentError || !RspStateError) goto fail;
-    /* .2: Kind.user(n) and KindMask.user(n) (binding change 2); .1: one way for enums (binding change 1, 2026-12-14) */
-    if (PyModule_AddStringConstant(m, "__version__", YRSP_VERSION_STRING ".2") < 0) goto fail;
+    /* .3: the CPython 3.11 floor (binding change 3, 2026-12-15); .2: Kind.user(n) and KindMask.user(n)
+     * (binding change 2); .1: one way for enums (binding change 1, 2026-12-14) */
+    if (PyModule_AddStringConstant(m, "__version__", YRSP_VERSION_STRING ".3") < 0) goto fail;
     /* the ysp/input.h compiled in here, which an installed ysp.input need not be */
     if (PyModule_AddStringConstant(m, "INPUT_VERSION", YIN_VERSION_STRING) < 0) goto fail;
 #define C(name, v) if (PyModule_AddIntConstant(m, name, (long)(v)) < 0) goto fail;

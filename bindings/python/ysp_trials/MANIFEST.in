@@ -13,7 +13,7 @@
 #     mkdir -p include/ysp && cp ../../../include/ysp/table.h include/ysp/
 include include/ysp/trials.h
 include include/ysp/table.h
-# The enum tables of bindings/share/ (ysp_enum.h, ysp_enum_py.h) go to
+# The enum tables of bindings/share/ (ysp_enum.h, ysp_enum_py.h, ysp_buf_py.h) go to
 # include/share/, as .github/workflows/ci.yml stages them.
 include include/share/*.h
 # setup.py names the extension source by absolute path, which sdist does not

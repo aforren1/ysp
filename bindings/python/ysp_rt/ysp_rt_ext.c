@@ -22,10 +22,10 @@
  * reservation caps the interpreter thread's CPU), virtual timers, the
  * instrumentation macros.
  *
- * Limited API (abi3, CPython 3.10+), so the Fit type is a heap type.
+ * Limited API (abi3, CPython 3.11+), so the Fit type is a heap type.
  */
 #ifndef Py_LIMITED_API
-#define Py_LIMITED_API 0x030A0000   /* target the CPython 3.10+ stable ABI */
+#define Py_LIMITED_API 0x030B0000   /* target the CPython 3.11+ stable ABI */
 #endif
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
@@ -592,9 +592,10 @@ PyMODINIT_FUNC PyInit_rt(void) {
         Py_XDECREF(enum_mod);
         if (bad) goto fail;
     }
-    /* .2: DirKind, FitMode and FitFlag, members only (binding change 2,
-     * 2026-12-14); .1 was the Policy class */
-    if (PyModule_AddStringConstant(m, "__version__", YRT_VERSION_STRING ".2") < 0) goto fail;
+    /* .3: the CPython 3.11 floor (binding change 3, 2026-12-15); .2: DirKind,
+     * FitMode and FitFlag, members only (binding change 2, 2026-12-14); .1 was
+     * the Policy class */
+    if (PyModule_AddStringConstant(m, "__version__", YRT_VERSION_STRING ".3") < 0) goto fail;
     if (rt_add_obj(m, "DEFAULT_SPIN", rt_s(YRT_DEFAULT_SPIN_NS)) < 0 ||
         rt_add_obj(m, "VIRTUAL_T0", rt_s(YRT_VIRTUAL_T0_NS)) < 0)
         goto fail;

@@ -12,14 +12,14 @@ REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 HEADER_DIR = os.path.join(REPO_ROOT, "include") if os.path.exists(os.path.join(REPO_ROOT, "include", "ysp", "timeline.h")) else os.path.join(HERE, "include")
 
 # The table the module exports for ysp-vis (bindings/share/ysp_timeline_api.h)
-# and the enum tables' code (ysp_enum.h, ysp_enum_py.h): the same rule, staged
+# and the enum tables' code (ysp_enum.h, ysp_enum_py.h, ysp_buf_py.h): the same rule, staged
 # in include/share/. The module's own tables, ysp_timeline_bind.h, sit next to
 # the source.
 SHARE_DIR = os.path.join(REPO_ROOT, "bindings", "share") if os.path.exists(os.path.join(REPO_ROOT, "bindings", "share", "ysp_timeline_api.h")) else os.path.join(HERE, "include", "share")
 
-# Target the CPython 3.10+ stable ABI (Limited API): one .abi3.so works across
+# Target the CPython 3.11+ stable ABI (Limited API): one .abi3.so works across
 # Python versions. The macro must match Py_LIMITED_API in the C source.
-PY_LIMITED = 0x030A0000
+PY_LIMITED = 0x030B0000
 
 # Dotted name: the extension is built as ysp/timeline.abi3.so. There is no
 # ysp/__init__.py anywhere, so `ysp` is a PEP 420 implicit namespace package and
@@ -46,6 +46,6 @@ setup(
     # (kept for in-place builds) as a package.
     packages=["ysp-stubs"],
     package_data={"ysp-stubs": ["timeline.pyi"]},
-    # Build a cp310-abi3 wheel rather than a version-specific one.
-    options={"bdist_wheel": {"py_limited_api": "cp310"}},
+    # Build a cp311-abi3 wheel rather than a version-specific one.
+    options={"bdist_wheel": {"py_limited_api": "cp311"}},
 )

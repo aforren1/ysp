@@ -6,7 +6,7 @@ Psi and Psi-marginal as configurations. It also wraps the header's `YQST_ASYNC`
 layer, a background C thread that runs the inference between trials. It uses
 the plain CPython C API; NumPy is optional. It is
 built against the **Limited API / stable ABI** (`Py_LIMITED_API =
-0x030A0000`), so one `ysp/quest.abi3.so` works on CPython 3.10 and later.
+0x030B0000`), so one `ysp/quest.abi3.so` works on CPython 3.11 and later.
 
 The distribution is `ysp-quest` and the module is `ysp.quest`. It depends on
 `ysp-rt` (0.10.3.1 or later), the owner of the `Policy` class that
@@ -34,7 +34,7 @@ both headers into `include/ysp/` and the enum tables of `bindings/share/` into
 
 ```sh
 mkdir -p include/ysp include/share && cp ../../../include/ysp/quest.h ../../../include/ysp/rt.h include/ysp/
-cp ../../../bindings/share/ysp_enum.h ../../../bindings/share/ysp_enum_py.h ../../../bindings/share/ysp_rt_enums.h include/share/
+cp ../../../bindings/share/ysp_enum.h ../../../bindings/share/ysp_enum_py.h ../../../bindings/share/ysp_buf_py.h ../../../bindings/share/ysp_rt_enums.h include/share/
 uv build --sdist
 ```
 
@@ -253,14 +253,14 @@ calls no callback.
 | `close()`, `is_open` | free the arena; `Quest` is a context manager |
 
 `__version__` is `yqst_version()` from the compiled header plus the
-binding's fourth number (`0.7.0.2`), and the tests check that
+binding's fourth number (`0.7.0.3`), and the tests check that
 `pyproject.toml` carries the same string.
 
 `posterior()` and `marginal()` return a copy in a read-only memoryview over
 a bytes object. `numpy.frombuffer(q.posterior())` and `numpy.asarray(...)`
-view that copy without a second copy. The Limited API before 3.11 has no
-buffer slot for a type, so a zero-copy view of the live posterior is a later
-item.
+view that copy without a second copy. A zero-copy view of the live
+posterior needs a type with a buffer slot, which the Limited API has from
+3.11; it is a later item.
 
 ### `Async(quest, estimator=Estimator.MEAN, below_normal=False, pin_cpu=0, queue_depth=0)`
 

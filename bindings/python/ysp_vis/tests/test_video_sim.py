@@ -183,6 +183,31 @@ def test_seqwriter_refusals(clips, tmp_path):
     with yvid.SeqWriter(str(tmp_path / "r8.yspseq"), 3, 3, (30000, 1001), format=yvid.FrameFormat.R8) as w:
         assert w.frame_bytes == 9
         w.write(bytes(range(9)))
+        with pytest.raises(TypeError, match="buffer"):
+            w.write([0] * 9)
+
+
+def test_seqwriter_takes_buffers(tmp_path):
+    # any buffer goes in: bytes, bytearray, an array in place, a view that is
+    # not C-contiguous (copied once); every form writes the same frame
+    import array
+    w_, h_ = 6, 4
+    ref = bytes((i * 7) & 255 for i in range(w_ * h_ * 4))
+    big = bytearray(w_ * h_ * 4 * 2)
+    big[::2] = ref                                   # ref, every other byte
+    forms = [ref, bytearray(ref), memoryview(ref), array.array("B", ref),
+             memoryview(ref).cast("B", (h_, w_, 4)), memoryview(big)[::2],
+             memoryview(bytes(reversed(ref)))[::-1]]
+    p = str(tmp_path / "forms.yspseq")
+    with yvid.SeqWriter(p, w_, h_, 30) as w:
+        for f in forms:
+            w.write(f)
+    p2 = str(tmp_path / "ref.yspseq")
+    with yvid.SeqWriter(p2, w_, h_, 30) as w:
+        for _ in forms:
+            w.write(ref)
+    with open(p, "rb") as a, open(p2, "rb") as b:
+        assert a.read() == b.read()
 
 
 def test_probe_and_open_errors(sim, clips, tmp_path):

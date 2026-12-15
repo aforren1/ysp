@@ -10,7 +10,7 @@ REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 # only this directory) get the headers staged in include/ysp/ next to this file first. The
 # extension defines YQST_ASYNC, under which ysp/quest.h includes ysp/rt.h, so
 # the two headers are always staged together.
-# The enum tables (bindings/share/: ysp_enum.h, ysp_enum_py.h, ysp_rt_enums.h)
+# The enum tables (bindings/share/: ysp_enum.h, ysp_enum_py.h, ysp_buf_py.h, ysp_rt_enums.h)
 # follow the same rule, staged in include/share/; ysp_quest_bind.h is next to
 # this file.
 if os.path.exists(os.path.join(REPO_ROOT, "include", "ysp", "quest.h")):
@@ -25,9 +25,9 @@ if sys.platform != "win32":
     extra_compile_args.append("-pthread")
     extra_link_args.append("-pthread")
 
-# Target the CPython 3.10+ stable ABI (Limited API): one .abi3.so works across
+# Target the CPython 3.11+ stable ABI (Limited API): one .abi3.so works across
 # Python versions. The macro must match Py_LIMITED_API in the C source.
-PY_LIMITED = 0x030A0000
+PY_LIMITED = 0x030B0000
 
 # Dotted name: the extension is built as ysp/quest.abi3.so. There is no
 # ysp/__init__.py anywhere, so `ysp` is a PEP 420 implicit namespace package and
@@ -55,6 +55,6 @@ setup(
     # treating the ysp/ directory (kept for in-place builds) as a package.
     packages=["ysp-stubs"],
     package_data={"ysp-stubs": ["quest.pyi"]},
-    # Build a cp310-abi3 wheel rather than a version-specific one.
-    options={"bdist_wheel": {"py_limited_api": "cp310"}},
+    # Build a cp311-abi3 wheel rather than a version-specific one.
+    options={"bdist_wheel": {"py_limited_api": "cp311"}},
 )

@@ -2429,8 +2429,9 @@ format has one entry flag, and `stream` says it. The wheel ships the stub
 Both bindings return copies: Python `bytes`, MATLAB a `uint8` column. The
 copy is one `memcpy` from the mapping into the new object, and the result
 outlives `close`. A zero-copy `memoryview` of the mapping was rejected:
-the Limited API before 3.11 has no buffer export that keeps the `Pack`
-alive, and `memoryview.release()` does not reach a slice or a NumPy array
+the Limited API before 3.11 had no buffer export that keeps the `Pack`
+alive (the bindings' floor is 3.11 since 2026-12-15, so a type with a
+buffer slot is now possible, but not made), and `memoryview.release()` does not reach a slice or a NumPy array
 made from the view, which would then read unmapped memory after `close`.
 `Pack.from_bytes()` keeps a `bytes` object (copying it once only when its
 data is not 8-byte aligned, which the header needs); a `bytearray` or a

@@ -4,7 +4,7 @@ A CPython extension that wraps [ysp/rigfile.h](../../../include/ysp/rigfile.h):
 the rig profile ("ysp-rig 1"), the file on a rig that says which device
 plays each role, what the rig's loopbacks measured, the viewing
 geometry, and the adapter of each signal role. It uses the Limited API
-(one abi3 wheel per platform for CPython 3.10+). The distribution is
+(one abi3 wheel per platform for CPython 3.11+). The distribution is
 `ysp-rigfile`, the module `ysp.rigfile`. Its version is the header's, with
 a fourth number for a binding change on the same header (0.7.0.1).
 

@@ -4,10 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ysp-dataset"
-version = "0.4.0.1"  # ysp/dataset.h v0.4.0, binding change 1 (ColType, members only; "float" and "str" gone; the stub); 0.4.0 was v0.4.0 (yds_stream_check(), which this binding does not wrap); 0.3.0 was v0.3.0 (frames.csv's extension_s); 0.2.1.1 was v0.2.1 with binding change 1 (the CPython 3.10 floor); tests/test_dataset.py checks it against __version__
+version = "0.4.0.2"  # binding change (2026-12-15): the CPython 3.11 floor; 0.4.0.1: ysp/dataset.h v0.4.0, binding change 1 (ColType, members only; "float" and "str" gone; the stub); 0.4.0 was v0.4.0 (yds_stream_check(), which this binding does not wrap); 0.3.0 was v0.3.0 (frames.csv's extension_s); 0.2.1.1 was v0.2.1 with binding change 1 (the CPython 3.10 floor); tests/test_dataset.py checks it against __version__
 description = "A session's data set for psychophysics: session.json, trial, frame, event, clock and stream tables, a zip"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = "MIT-0"
 
 # The C extension is declared in setup.py (Extension) as ysp.dataset; this file
@@ -16,11 +16,11 @@ license = "MIT-0"
 # distributions install next to this one without either owning the namespace.
 
 [tool.cibuildwheel]
-# abi3 (Limited API): setup.py forces a cp310-abi3 wheel tag, so one build per
-# platform serves every supported CPython. The wheel is built on cp310 and
+# abi3 (Limited API): setup.py forces a cp311-abi3 wheel tag, so one build per
+# platform serves every supported CPython. The wheel is built on cp311 and
 # tested there and on cp314: cibuildwheel tests an abi3 wheel it has built on
 # the later versions it is asked for instead of building again.
-build = "cp310-* cp314-*"
+build = "cp311-* cp314-*"
 skip = "*-musllinux_*"
 test-command = "python -c \"import os, tempfile, ysp.dataset as yds; d = os.path.join(tempfile.mkdtemp(), 's'); ds = yds.Dataset(d, [('x', yds.ColType.INT)]); ds.write_trial(x=1); print('ok', ds.finish(), len(ds.zip()))\""
 

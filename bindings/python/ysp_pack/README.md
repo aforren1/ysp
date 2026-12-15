@@ -5,8 +5,8 @@ single-header library: it opens a ysp pack (docs/pack.md: one store-only
 zip file, entries aligned to 4096 bytes, XXH64 hashes over 1 MiB chunks, a
 SHA-256 manifest), lists its entries, reads them, and verifies them. It
 uses the plain CPython C API and has no dependencies. It is built against
-the **Limited API / stable ABI** (`Py_LIMITED_API = 0x030A0000`), so one
-`ysp/pack.abi3.so` works on CPython 3.10 and later.
+the **Limited API / stable ABI** (`Py_LIMITED_API = 0x030B0000`), so one
+`ysp/pack.abi3.so` works on CPython 3.11 and later.
 
 The distribution is `ysp-pack` and the module is `ysp.pack`. `ysp` is a
 [PEP 420](https://peps.python.org/pep-0420/) implicit namespace package (no
@@ -34,7 +34,7 @@ requires, into `include/ysp/` next to `setup.py`, and the enum helpers into
 
 ```sh
 mkdir -p include/ysp include/share && cp ../../../include/ysp/pack.h ../../../include/ysp/json.h include/ysp/
-cp ../../../bindings/share/ysp_enum.h ../../../bindings/share/ysp_enum_py.h include/share/
+cp ../../../bindings/share/ysp_enum.h ../../../bindings/share/ysp_enum_py.h ../../../bindings/share/ysp_buf_py.h include/share/
 uv build --sdist
 ```
 
@@ -125,9 +125,10 @@ the module no `F_STREAM`: the pack format has one flag, and `Entry.stream`
 says it.
 
 `read()` returns a copy, so its bytes stay valid after `close()`. A
-`memoryview` of the mapping would avoid the copy, but the Limited API
-before 3.11 cannot tie its life to the `Pack`, and a view that outlived
-`close()` would read unmapped memory.
+`memoryview` of the mapping would avoid the copy, but it needs a type
+with a buffer slot to tie its life to the `Pack` (the Limited API has one
+from 3.11; this binding does not), and a view that outlived `close()`
+would read unmapped memory.
 
 Calls that hash or copy entry data release the GIL, and the header lets
 several threads read one pack at once. A `close()` from another thread

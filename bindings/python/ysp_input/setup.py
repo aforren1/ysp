@@ -14,7 +14,7 @@ if os.path.exists(os.path.join(REPO_ROOT, "include", "ysp", "input.h")):
 else:
     INCLUDE_DIRS = [os.path.join(HERE, "include"), os.path.join(HERE, "include", "share")]
 
-PY_LIMITED = 0x030A0000
+PY_LIMITED = 0x030B0000
 
 # Dotted name: built as ysp/input.abi3.so. `ysp` is a PEP 420 namespace (no
 # __init__.py), shared with the other ysp-* distributions.
@@ -33,5 +33,5 @@ setup(
     ext_modules=[ext],
     packages=["ysp-stubs"],
     package_data={"ysp-stubs": ["input.pyi"]},
-    options={"bdist_wheel": {"py_limited_api": "cp310"}},
+    options={"bdist_wheel": {"py_limited_api": "cp311"}},
 )

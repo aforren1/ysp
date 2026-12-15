@@ -14,8 +14,9 @@
  *
  * THE WEBCAM (Backend.WEBCAM): the caller feeds camera frames, a buffer of
  * uint8 H x W x 3 or 4 (a NumPy array, an OpenCV frame), with their capture
- * time on now(). The binding copies the buffer (memoryview.tobytes(), as
- * the other bindings) and yeye_cam_feed() copies it into its queue:
+ * time on now(). The binding reads the buffer in place (a view it cannot
+ * describe as rows is copied once) and yeye_cam_feed() copies it into its
+ * queue:
  *
  *     eye = ye.Tracker(ye.Backend.WEBCAM, screen=(1920, 1080),
  *                      lib_path="libonnxruntime.so", cam={"model_dir": "models"})
@@ -56,7 +57,7 @@
  * close().
  */
 #ifndef Py_LIMITED_API
-#define Py_LIMITED_API 0x030A0000   /* the CPython 3.10+ stable ABI */
+#define Py_LIMITED_API 0x030B0000   /* the CPython 3.11+ stable ABI */
 #endif
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
@@ -68,15 +69,17 @@
 #include "ysp/eye.h"
 #include "ysp_eye_bind.h"
 #include "ysp_enum_py.h"
+#include "ysp_buf_py.h"
 
 #include <limits.h>
 #include <math.h>
 #include <string.h>
 
-/* The header's version and .1 for the binding's change on it
+/* The header's version and a fourth number for the binding's change on it
  * (docs/bindings.md, "Versions"). .1 (2026-12-14): the webcam (cam=,
- * cam_feed, cam_stats, cam_lost, Backend.WEBCAM, PixelFormat). */
-#define EY_VERSION YEYE_VERSION_STRING ".1"
+ * cam_feed, cam_stats, cam_lost, Backend.WEBCAM, PixelFormat). .2
+ * (2026-12-15): the CPython 3.11 floor, cam_feed reads frames in place. */
+#define EY_VERSION YEYE_VERSION_STRING ".2"
 
 static PyObject* EyError;
 static PyObject* EyClosed;
@@ -980,52 +983,43 @@ static PyObject* Tracker_mouse_feed(PyObject* self, PyObject* args, PyObject* kw
 
 /* ---- the webcam's feed ---- */
 
-/* A frame goes through memoryview.tobytes(), as the other bindings take
- * buffers: the Limited API of CPython 3.10 has no PyObject_GetBuffer, and
- * reading the buffer in place saved 31 us at 640 x 480 and 100 us at
- * 1280 x 720 (docs/bindings.md), under 0.3% of a 33 ms camera frame. The
- * copy is in C order, so any view of H x W x C uint8 goes in (a crop, a
- * flipped or a transposed view, a channel slice). fmt: the format given, 0
- * for the one the channels name. *bytes is the copy; the caller releases
- * it. */
-static int ey_frame(PyObject* o, int fmt, yeye_frame* f, PyObject** bytes) {
-    PyObject *mv = PyMemoryView_FromObject(o), *fo = NULL, *fb = NULL, *nd = NULL, *sh = NULL;
-    Py_ssize_t shape[3] = { 0, 0, 0 }, h, w, c;
+/* A frame is read in place when its rows are tight pixels with a positive
+ * row stride (a C-contiguous array, or a crop of rows and columns): the
+ * header takes a pitch and copies the frame into its queue. Any other view
+ * of H x W x C uint8 (flipped, transposed, a channel slice) is copied once
+ * into C order, so the inputs that memoryview.tobytes() took still go in.
+ * fmt: the format given, 0 for the one the channels name. The caller
+ * releases *b after the feed. */
+static int ey_frame(PyObject* o, int fmt, yeye_frame* f, ysp_pbuf* b) {
+    const Py_ssize_t* st;
+    Py_ssize_t h, w, c;
     const char* bfmt;
-    int ndim, i, want, rc = -1;
-    if (!mv) {
+    int want;
+    if (ysp_pbuf_get(o, b) < 0) {
         PyErr_Clear();
         PyErr_SetString(PyExc_TypeError, "frame: a buffer of uint8 (a NumPy array, a memoryview)");
         return -1;
     }
-    fo = PyObject_GetAttrString(mv, "format");
-    nd = PyObject_GetAttrString(mv, "ndim");
-    sh = PyObject_GetAttrString(mv, "shape");
-    fb = fo ? PyUnicode_AsUTF8String(fo) : NULL;
-    if (!fb || !nd || !sh) goto done;
-    bfmt = PyBytes_AsString(fb);
+    bfmt = b->v.format ? b->v.format : "B";
     if (bfmt[0] == '@' || bfmt[0] == '=' || bfmt[0] == '<' || bfmt[0] == '>' || bfmt[0] == '!') bfmt++;
     if (strcmp(bfmt, "B") != 0) {
         PyErr_Format(PyExc_TypeError, "frame: uint8 pixels (buffer format 'B', got '%s')", bfmt);
-        goto done;
+        return -1;
     }
-    ndim = (int)PyLong_AsLong(nd);
-    if (ndim != 3) {
-        PyErr_Format(PyExc_ValueError, "frame: 3 dimensions, height x width x channels (got %d)", ndim);
-        goto done;
+    if (b->v.ndim != 3) {
+        PyErr_Format(PyExc_ValueError, "frame: 3 dimensions, height x width x channels (got %d)", b->v.ndim);
+        return -1;
     }
-    for (i = 0; i < 3; i++) shape[i] = PyLong_AsSsize_t(PyTuple_GetItem(sh, i));
-    if (PyErr_Occurred()) goto done;
-    h = shape[0];
-    w = shape[1];
-    c = shape[2];
+    h = b->v.shape[0];
+    w = b->v.shape[1];
+    c = b->v.shape[2];
     if (c != 3 && c != 4) {
         PyErr_Format(PyExc_ValueError, "frame: 3 or 4 channels (got %zd)", c);
-        goto done;
+        return -1;
     }
     if (h < 1 || w < 1 || h > INT_MAX || w > INT_MAX / 4) {
         PyErr_Format(PyExc_ValueError, "frame: %zd x %zd pixels", h, w);
-        goto done;
+        return -1;
     }
     want = c == 3 ? YEYE_PIX_RGB24 : YEYE_PIX_RGBA32;
     if (fmt) {
@@ -1037,28 +1031,30 @@ static int ey_frame(PyObject* o, int fmt, yeye_frame* f, PyObject** bytes) {
             for (k = 0; n[k] && k + 1 < sizeof up; k++) up[k] = (char)(n[k] >= 'a' && n[k] <= 'z' ? n[k] - 32 : n[k]);
             up[k] = '\0';
             PyErr_Format(PyExc_ValueError, "format: PixelFormat.%s takes %d channels, the frame has %zd", up, bpp, c);
-            goto done;
+            return -1;
         }
         want = fmt;
     }
-    *bytes = PyBytes_FromObject(mv);
-    if (!*bytes) goto done;
-    f->pixels = PyBytes_AsString(*bytes);
+    st = b->v.strides;
+    if (!b->v.suboffsets && st && st[2] == 1 && st[1] == c && st[0] >= w * c && st[0] <= INT_MAX) {
+        f->pixels = b->v.buf;
+        f->pitch = (int)st[0];
+    } else {
+        if (ysp_pbuf_c(b, 1) < 0) return -1;
+        f->pixels = b->p;
+        f->pitch = (int)(w * c);
+    }
     f->w = (int)w;
     f->h = (int)h;
-    f->pitch = (int)(w * c);
     f->format = want;
-    rc = 0;
-done:
-    Py_XDECREF(fo); Py_XDECREF(fb); Py_XDECREF(nd); Py_XDECREF(sh);
-    Py_DECREF(mv);
-    return rc;
+    return 0;
 }
 
 static PyObject* Tracker_cam_feed(PyObject* self, PyObject* args, PyObject* kwds) {
     static char* kw[] = { "frame", "t", "format", NULL };
     TrackerObject* t = TR(self);
-    PyObject *frame_o, *t_o = NULL, *fmt_o = NULL, *bytes = NULL;
+    PyObject *frame_o, *t_o = NULL, *fmt_o = NULL;
+    ysp_pbuf pb;
     yeye_frame f;
     int fmt = 0, rc;
     char msg[200];
@@ -1066,15 +1062,16 @@ static PyObject* Tracker_cam_feed(PyObject* self, PyObject* args, PyObject* kwds
     memset(&f, 0, sizeof f);
     if (t_o && t_o != Py_None && ey_seconds(t_o, "t", 0, &f.t_ns) < 0) return NULL;
     if (fmt_o && fmt_o != Py_None && ey_arg(fmt_o, YEB_PIXEL_FORMAT, "format", &fmt) < 0) return NULL;
-    if (ey_frame(frame_o, fmt, &f, &bytes) < 0) return NULL;
-    if (tr_enter(t) < 0) { Py_DECREF(bytes); return NULL; }
+    if (ey_frame(frame_o, fmt, &f, &pb) < 0) { ysp_pbuf_release(&pb); return NULL; }
+    if (tr_enter(t) < 0) { ysp_pbuf_release(&pb); return NULL; }
     /* the copy of a 1280 x 720 frame takes about a tenth of a ms: other
-     * threads run meanwhile; tr_enter keeps close() out until it ends */
+     * threads run meanwhile; tr_enter keeps close() out until it ends, and
+     * the export keeps a bytearray from resizing under it */
     Py_BEGIN_ALLOW_THREADS
     rc = yeye_cam_feed(t->b->e, &f);
     Py_END_ALLOW_THREADS
     tr_leave(t);
-    Py_DECREF(bytes);
+    ysp_pbuf_release(&pb);
     if (rc == YEYE_OK) Py_RETURN_NONE;
     /* the feed writes no message (any thread may call it) */
     snprintf(msg, sizeof msg, "cam_feed: ysp_eye: %s%s", yeye_strerror(rc),

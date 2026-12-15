@@ -3,8 +3,8 @@
  * A thin, dependency-free binding (no nanobind/pybind/Cython): it needs only
  * Python.h. The library implementation is compiled directly into this module.
  *
- * Built against the stable ABI / Limited API (Py_LIMITED_API 3.10), so one
- * compiled ysp/trials.abi3.so works across CPython >= 3.10; the Trials type is
+ * Built against the stable ABI / Limited API (Py_LIMITED_API 3.11), so one
+ * compiled ysp/trials.abi3.so works across CPython >= 3.11; the Trials type is
  * a heap type made with PyType_FromSpec.
  *
  *     import ysp.trials as pt
@@ -32,7 +32,7 @@
  * same call get a neutral answer (not done; u = 0).
  */
 #ifndef Py_LIMITED_API
-#define Py_LIMITED_API 0x030A0000   /* target the CPython 3.10+ stable ABI */
+#define Py_LIMITED_API 0x030B0000   /* target the CPython 3.11+ stable ABI */
 #endif
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
@@ -40,6 +40,7 @@
 #define YSP_TRIALS_IMPLEMENTATION
 #include "ysp/trials.h"
 #include "ysp_enum_py.h"
+#include "ysp_buf_py.h"
 #include "ysp_trials_bind.h"
 
 #include <string.h>
@@ -287,7 +288,8 @@ static int t_type_name(PyObject* v, ytb_type* out) {
 static int Table_init(PyObject* self, PyObject* args, PyObject* kwds) {
     static char* kw[] = { "csv", "types", "delimiter", "allow_empty", NULL };
     TableObject* o = TB(self);
-    PyObject *csv, *types = Py_None, *bytes = NULL, *keys = NULL;
+    PyObject *csv, *types = Py_None, *keys = NULL;
+    ysp_pbuf pb;
     const char* delim = ",";
     int allow_empty = 0, ok;
     ytb_csv_desc d;
@@ -296,19 +298,24 @@ static int Table_init(PyObject* self, PyObject* args, PyObject* kwds) {
     if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|$Osp", kw, &csv, &types, &delim, &allow_empty))
         return -1;
     memset(&d, 0, sizeof(d));
-    if (PyUnicode_Check(csv)) bytes = PyUnicode_AsUTF8String(csv);
-    else bytes = PyBytes_FromObject(csv);
-    if (!bytes) return -1;
-    if (strlen(delim) != 1) { Py_DECREF(bytes); PyErr_SetString(TArgumentError, "delimiter must be one character"); return -1; }
+    if (PyUnicode_Check(csv)) {
+        memset(&pb, 0, sizeof pb);
+        if (!(pb.bytes = PyUnicode_AsUTF8String(csv))) return -1;
+        pb.p = PyBytes_AsString(pb.bytes);
+        pb.n = PyBytes_Size(pb.bytes);
+    } else if (ysp_pbuf_bytes(csv, &pb) < 0) {
+        return -1;
+    }
+    if (strlen(delim) != 1) { ysp_pbuf_release(&pb); PyErr_SetString(TArgumentError, "delimiter must be one character"); return -1; }
     d.delimiter = delim[0];
     d.allow_empty = allow_empty != 0;
     if (types != Py_None) {
         Py_ssize_t i, n;
-        if (!PyDict_Check(types)) { Py_DECREF(bytes); PyErr_SetString(PyExc_TypeError, "types must be a dict of column name to type"); return -1; }
+        if (!PyDict_Check(types)) { ysp_pbuf_release(&pb); PyErr_SetString(PyExc_TypeError, "types must be a dict of column name to type"); return -1; }
         keys = PyDict_Keys(types);
-        if (!keys) { Py_DECREF(bytes); return -1; }
+        if (!keys) { ysp_pbuf_release(&pb); return -1; }
         n = PyList_Size(keys);
-        if (n > YTB_MAX_COLUMNS) { Py_DECREF(keys); Py_DECREF(bytes); PyErr_SetString(TArgumentError, "too many types"); return -1; }
+        if (n > YTB_MAX_COLUMNS) { Py_DECREF(keys); ysp_pbuf_release(&pb); PyErr_SetString(TArgumentError, "too many types"); return -1; }
         for (i = 0; i < n; i++) {
             PyObject* k = PyList_GetItem(keys, i);
             PyObject* kb = NULL;
@@ -316,7 +323,7 @@ static int Table_init(PyObject* self, PyObject* args, PyObject* kwds) {
                 t_type_name(PyDict_GetItem(types, k), &d.types[i].type) < 0) {
                 Py_XDECREF(kb);
                 Py_DECREF(keys);
-                Py_DECREF(bytes);
+                ysp_pbuf_release(&pb);
                 if (!PyErr_Occurred()) PyErr_SetString(PyExc_TypeError, "types keys must be column names");
                 return -1;
             }
@@ -327,25 +334,25 @@ static int Table_init(PyObject* self, PyObject* args, PyObject* kwds) {
         }
         d.n_types = (int)n;
     }
-    d.text = PyBytes_AsString(bytes);
-    d.len = (size_t)PyBytes_Size(bytes);
+    d.text = pb.p;
+    d.len = (size_t)pb.n;
     /* A sizing pass, then the parse into an arena of that size. */
     ytb_open_csv(&t, &d);
     if (t.need == 0) {
         Py_XDECREF(keys);
-        Py_DECREF(bytes);
+        ysp_pbuf_release(&pb);
         PyErr_SetString(TArgumentError, ytb_error(&t));
         return -1;
     }
     arena = (uint64_t*)PyMem_Malloc((t.need + 7) & ~(size_t)7);
-    if (!arena) { Py_XDECREF(keys); Py_DECREF(bytes); PyErr_NoMemory(); return -1; }
+    if (!arena) { Py_XDECREF(keys); ysp_pbuf_release(&pb); PyErr_NoMemory(); return -1; }
     d.arena = arena;
     d.arena_size = t.need;
     Py_BEGIN_ALLOW_THREADS
     ok = ytb_open_csv(&t, &d);
     Py_END_ALLOW_THREADS
     Py_XDECREF(keys);
-    Py_DECREF(bytes);
+    ysp_pbuf_release(&pb);
     if (!ok) {
         PyErr_SetString(TArgumentError, ytb_error(&t));
         PyMem_Free(arena);
@@ -357,17 +364,18 @@ static int Table_init(PyObject* self, PyObject* args, PyObject* kwds) {
 }
 
 static PyObject* Table_from_bytes(PyObject* cls, PyObject* arg) {
-    /* Not the buffer protocol: it is Limited API only from 3.11. */
-    PyObject *self, *b = PyBytes_FromObject(arg);
-    if (!b) return NULL;
+    /* read in place; tb_adopt copies into the Table's aligned block */
+    PyObject* self;
+    ysp_pbuf b;
+    if (ysp_pbuf_bytes(arg, &b) < 0) return NULL;
     self = PyObject_CallMethod(cls, "__new__", "O", cls);
-    if (!self) { Py_DECREF(b); return NULL; }
-    if (tb_adopt(TB(self), PyBytes_AsString(b), (size_t)PyBytes_Size(b)) < 0) {
-        Py_DECREF(b);
+    if (!self) { ysp_pbuf_release(&b); return NULL; }
+    if (tb_adopt(TB(self), b.p, (size_t)b.n) < 0) {
+        ysp_pbuf_release(&b);
         Py_DECREF(self);
         return NULL;
     }
-    Py_DECREF(b);
+    ysp_pbuf_release(&b);
     return self;
 }
 
@@ -1196,7 +1204,7 @@ static int t_build(TrialsObject* o, PyObject* args, PyObject* kwds, ytr_desc* d)
             return -1;
         }
         /* Malloc and memset because the 3.8 and 3.9 headers declared
-         * PyMem_Calloc outside the Limited API; the 3.10 floor's headers
+         * PyMem_Calloc outside the Limited API; the 3.11 floor's headers
          * declare it, but this path needs no change. */
         o->records = (unsigned char*)PyMem_Malloc((size_t)YTR_MAX_TRIALS * (size_t)record_size);
         if (!o->records) { PyErr_NoMemory(); return -1; }
@@ -1284,21 +1292,21 @@ static PyObject* Trials_next(PyObject* self, PyObject* Py_UNUSED(ignored)) {
     return t_info(&ti);
 }
 
-/* Borrow the bytes of a record; NULL (no error) for None. */
-static int t_record_arg(TrialsObject* o, PyObject* rec, PyObject** keep, const char** p) {
-    *keep = NULL;
+/* Borrow the bytes of a record, in place; NULL (no error) for None. The
+ * header copies the record; the caller releases *keep after the call. */
+static int t_record_arg(TrialsObject* o, PyObject* rec, ysp_pbuf* keep, const char** p) {
+    memset(keep, 0, sizeof *keep);
     *p = NULL;
     if (!rec || rec == Py_None) return 0;
     if (o->record_size == 0) return 0;   /* the header ignores it; so do we */
-    *keep = PyBytes_FromObject(rec);
-    if (!*keep) return -1;
-    if ((size_t)PyBytes_Size(*keep) != o->record_size) {
+    if (ysp_pbuf_bytes(rec, keep) < 0) return -1;
+    if ((size_t)keep->n != o->record_size) {
         PyErr_Format(TArgumentError, "the record has %zd bytes; record_size is %zu",
-                     PyBytes_Size(*keep), o->record_size);
-        Py_CLEAR(*keep);
+                     keep->n, o->record_size);
+        ysp_pbuf_release(keep);
         return -1;
     }
-    *p = PyBytes_AsString(*keep);
+    *p = keep->p;
     return 0;
 }
 
@@ -1306,14 +1314,15 @@ static PyObject* Trials_update(PyObject* self, PyObject* args, PyObject* kwds) {
     static char* kw[] = { "outcome", "rec", NULL };
     TrialsObject* o = TO(self);
     int outcome, rc;
-    PyObject *rec = Py_None, *keep;
+    PyObject* rec = Py_None;
+    ysp_pbuf keep;
     const char* p;
     if (!PyArg_ParseTupleAndKeywords(args, kwds, "i|O", kw, &outcome, &rec)) return NULL;
     if (t_record_arg(o, rec, &keep, &p) < 0) return NULL;
-    if (t_open_enter(o) < 0) { Py_XDECREF(keep); return NULL; }
+    if (t_open_enter(o) < 0) { ysp_pbuf_release(&keep); return NULL; }
     rc = ytr_update(&o->t, outcome, p);
     o->busy = 0;
-    Py_XDECREF(keep);
+    ysp_pbuf_release(&keep);
     if (rc < 0) return t_fail(rc);
     Py_RETURN_NONE;
 }
@@ -1683,7 +1692,8 @@ static PyObject* Trials_save(PyObject* self, PyObject* Py_UNUSED(ignored)) {
 
 /* Trials.load(data, **desc): a new Trials rebuilt from a snapshot. */
 static PyObject* Trials_load(PyObject* cls, PyObject* args, PyObject* kwds) {
-    PyObject *data, *bytes, *self, *rest;
+    PyObject *data, *self, *rest;
+    ysp_pbuf b;
     TrialsObject* o;
     ytr_desc d;
     bool ok;
@@ -1693,29 +1703,28 @@ static PyObject* Trials_load(PyObject* cls, PyObject* args, PyObject* kwds) {
         return NULL;
     }
     data = PyTuple_GetItem(args, 0);
-    bytes = PyBytes_FromObject(data);
-    if (!bytes) return NULL;
+    if (ysp_pbuf_bytes(data, &b) < 0) return NULL;
     self = PyObject_CallMethod(cls, "__new__", "O", cls);
-    if (!self) { Py_DECREF(bytes); return NULL; }
+    if (!self) { ysp_pbuf_release(&b); return NULL; }
     o = TO(self);
     rest = PyTuple_New(0);
-    if (!rest) { Py_DECREF(bytes); Py_DECREF(self); return NULL; }
+    if (!rest) { ysp_pbuf_release(&b); Py_DECREF(self); return NULL; }
     if (t_build(o, rest, kwds, &d) < 0) {
-        Py_DECREF(rest); Py_DECREF(bytes); Py_DECREF(self);
+        Py_DECREF(rest); ysp_pbuf_release(&b); Py_DECREF(self);
         return NULL;
     }
     Py_DECREF(rest);
     o->busy = 1;
     /* load() draws nothing and calls no track. */
     {
-        const char* p = PyBytes_AsString(bytes);
-        size_t len = (size_t)PyBytes_Size(bytes);
+        const char* p = b.p;
+        size_t len = (size_t)b.n;
         Py_BEGIN_ALLOW_THREADS
         ok = ytr_open_saved(&o->t, &d, p, len);
         Py_END_ALLOW_THREADS
     }
     o->busy = 0;
-    Py_DECREF(bytes);
+    ysp_pbuf_release(&b);
     if (!ok) {
         PyErr_SetString(TError, ytr_error(&o->t));
         Py_DECREF(self);
@@ -1727,36 +1736,40 @@ static PyObject* Trials_load(PyObject* cls, PyObject* args, PyObject* kwds) {
 static PyObject* Trials_restore(PyObject* self, PyObject* args, PyObject* kwds) {
     static char* kw[] = { "outcomes", "records", NULL };
     TrialsObject* o = TO(self);
-    PyObject *outs, *recs = Py_None, *blob = NULL;
+    PyObject *outs, *recs = Py_None;
+    ysp_pbuf blob;
     int* v = NULL;
     int n, rc;
     const char* rp = NULL;
     if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|O", kw, &outs, &recs)) return NULL;
+    memset(&blob, 0, sizeof blob);
     if (t_int_list(outs, &v, &n, "outcomes") < 0) return NULL;
     if (recs != Py_None && o->record_size > 0) {
         /* One bytes-like of n * record_size, or a sequence of n records. */
         if (PyBytes_Check(recs) || PyByteArray_Check(recs) || PyMemoryView_Check(recs)) {
-            blob = PyBytes_FromObject(recs);
+            if (ysp_pbuf_bytes(recs, &blob) < 0) { PyMem_Free(v); return NULL; }
         } else {
             PyObject* empty = PyBytes_FromStringAndSize("", 0);
             PyObject* joined = empty ? PyObject_CallMethod(empty, "join", "O", recs) : NULL;
             Py_XDECREF(empty);
-            blob = joined;
+            if (!joined) { PyMem_Free(v); return NULL; }
+            blob.bytes = joined;
+            blob.p = PyBytes_AsString(joined);
+            blob.n = PyBytes_Size(joined);
         }
-        if (!blob) { PyMem_Free(v); return NULL; }
-        if ((size_t)PyBytes_Size(blob) != (size_t)n * o->record_size) {
+        if ((size_t)blob.n != (size_t)n * o->record_size) {
             PyErr_Format(TArgumentError, "records hold %zd bytes; %d trials of %zu need %zu",
-                         PyBytes_Size(blob), n, o->record_size, (size_t)n * o->record_size);
-            Py_DECREF(blob);
+                         blob.n, n, o->record_size, (size_t)n * o->record_size);
+            ysp_pbuf_release(&blob);
             PyMem_Free(v);
             return NULL;
         }
-        rp = PyBytes_AsString(blob);
+        rp = blob.p;
     }
-    if (t_open_enter(o) < 0) { Py_XDECREF(blob); PyMem_Free(v); return NULL; }
+    if (t_open_enter(o) < 0) { ysp_pbuf_release(&blob); PyMem_Free(v); return NULL; }
     rc = ytr_restore(&o->t, v, rp, n);
     PyMem_Free(v);
-    Py_XDECREF(blob);
+    ysp_pbuf_release(&blob);
     if (t_leave(o) < 0) return NULL;
     if (rc < 0) return t_fail(rc);
     Py_RETURN_NONE;
@@ -2327,8 +2340,9 @@ PyMODINIT_FUNC PyInit_trials(void) {
 
     /* From the compiled implementation, so it names the header actually built
      * in; the tests check pyproject.toml against it. */
-    /* .1: binding change 1, the enum classes only (2026-12-14) */
-    if (PyModule_AddStringConstant(m, "__version__", YTR_VERSION_STRING ".1") < 0) goto fail;
+    /* .2: binding change 2, the CPython 3.11 floor, bytes read in place
+     * (2026-12-15); .1: binding change 1, the enum classes only (2026-12-14) */
+    if (PyModule_AddStringConstant(m, "__version__", YTR_VERSION_STRING ".2") < 0) goto fail;
     PyModule_AddIntConstant(m, "INVALID", YTR_INVALID);
     PyModule_AddIntConstant(m, "REQUEUE", YTR_REQUEUE);
     PyModule_AddIntConstant(m, "CONDITION", YTR_CONDITION);

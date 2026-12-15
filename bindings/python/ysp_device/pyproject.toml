@@ -4,10 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ysp-device"
-version = "0.5.2.2"  # ysp/device.h v0.5.2, binding change 2 (Kind.user(n) in and out; 1: enums as members only, the stub; 0.5.1.1 was v0.5.1 with the CPython 3.10 floor); tests/test_device.py checks it against __version__
+version = "0.5.2.3"  # binding change (2026-12-15): the CPython 3.11 floor; 0.5.2.2: ysp/device.h v0.5.2, binding change 2 (Kind.user(n) in and out; 1: enums as members only, the stub; 0.5.1.1 was v0.5.1 with the CPython 3.10 floor); tests/test_device.py checks it against __version__
 description = "Response boxes, trigger boxes and boards as events on the ysp_rt clock, and trigger outputs"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = "MIT-0"
 # Family is ysp.box's class, Kind and Tier ysp.input's (docs/bindings.md, "Shared sets")
 dependencies = ["ysp-input>=0.7.0.1", "ysp-box>=0.3.1.2"]
@@ -17,11 +17,11 @@ dependencies = ["ysp-input>=0.7.0.1", "ysp-box>=0.3.1.2"]
 # distributions install next to this one.
 
 [tool.cibuildwheel]
-# abi3 (Limited API): setup.py forces a cp310-abi3 wheel tag, so one build per
-# platform serves every supported CPython. The wheel is built on cp310 and
+# abi3 (Limited API): setup.py forces a cp311-abi3 wheel tag, so one build per
+# platform serves every supported CPython. The wheel is built on cp311 and
 # tested there and on cp314: cibuildwheel tests an abi3 wheel it has built on
 # the later versions it is asked for instead of building again.
-build = "cp310-* cp314-*"
+build = "cp311-* cp314-*"
 skip = "*-musllinux_*"
 # The tests run on simulated boards (ysp.device.Sim): no hardware.
 # ysp-input and ysp-box are this repository's, not on an index yet

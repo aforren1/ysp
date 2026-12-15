@@ -162,43 +162,31 @@ static const char* vg_str(PyObject* o, vg_arena* a) {
     return PyBytes_AsString(b);
 }
 
-/* The bytes of a memoryview-able object as doubles, by its format. The
- * Limited API has no PyObject_GetBuffer before 3.11, so this goes through
- * memoryview's tobytes() (a copy, C order). -1 with an error; 1 when obj
- * is not a buffer (no error set). */
+/* The numbers of a buffer as doubles, by its format, read in place (a
+ * view that is not C-contiguous is copied once into C order first). -1
+ * with an error; 1 when obj is not a buffer (no error set). */
 static int vg_buffer_doubles(PyObject* obj, vg_arena* a, const double** out, int* n) {
-    PyObject *mv, *fmt_o = NULL, *fmt_b = NULL, *isz = NULL, *bytes = NULL;
+    ysp_pbuf b;
     const char* fmt;
-    long itemsize;
-    const char* p;
-    Py_ssize_t nb, i, cnt;
+    Py_ssize_t itemsize, i, cnt;
     double* d;
     char f;
-    mv = PyMemoryView_FromObject(obj);
-    if (!mv) { PyErr_Clear(); return 1; }
-    isz = PyObject_GetAttrString(mv, "itemsize");
-    fmt_o = PyObject_GetAttrString(mv, "format");
-    if (!isz || !fmt_o) goto fail;
-    itemsize = PyLong_AsLong(isz);
-    fmt_b = PyUnicode_AsUTF8String(fmt_o);
-    if (!fmt_b) goto fail;
-    fmt = PyBytes_AsString(fmt_b);
-    if (fmt[0] == '@' || fmt[0] == '=' || fmt[0] == '<') fmt++;
+    if (!PyObject_CheckBuffer(obj)) return 1;
+    if (ysp_pbuf_get(obj, &b) < 0) return -1;
+    fmt = ysp_pbuf_format(&b);
+    itemsize = b.v.itemsize;
     f = fmt[0];
     if (fmt[1] != 0 || !strchr("fdbBhHiIlLqQ?", f)) {
         PyErr_Format(VsArgumentError, "a buffer of numbers (float32, float64 or integers), not format '%s'", fmt);
         goto fail;
     }
-    bytes = PyObject_CallMethod(mv, "tobytes", NULL);
-    if (!bytes) goto fail;
-    p = PyBytes_AsString(bytes);
-    nb = PyBytes_Size(bytes);
-    cnt = itemsize > 0 ? nb / itemsize : 0;
+    if (ysp_pbuf_c(&b, 1) < 0) goto fail;
+    cnt = itemsize > 0 ? b.n / itemsize : 0;
     if (cnt > INT32_MAX / 2) { PyErr_SetString(VsArgumentError, "too many values"); goto fail; }
     d = vg_alloc(a, cnt);
     if (!d) goto fail;
     for (i = 0; i < cnt; i++) {
-        const char* q = p + i * itemsize;
+        const char* q = b.p + i * itemsize;
         switch (f) {
         case 'f': { float x; memcpy(&x, q, 4); d[i] = x; break; }
         case 'd': memcpy(&d[i], q, 8); break;
@@ -220,18 +208,10 @@ static int vg_buffer_doubles(PyObject* obj, vg_arena* a, const double** out, int
     }
     *out = d;
     *n = (int)cnt;
-    Py_DECREF(bytes);
-    Py_DECREF(fmt_b);
-    Py_DECREF(fmt_o);
-    Py_DECREF(isz);
-    Py_DECREF(mv);
+    ysp_pbuf_release(&b);
     return 0;
 fail:
-    Py_XDECREF(bytes);
-    Py_XDECREF(fmt_b);
-    Py_XDECREF(fmt_o);
-    Py_XDECREF(isz);
-    Py_DECREF(mv);
+    ysp_pbuf_release(&b);
     return -1;
 }
 
@@ -905,85 +885,74 @@ static PyObject* Gfx_group(PyObject* self, PyObject* args, PyObject* kw) {
 
 /* ---- textures: pixels from a buffer (rows top first) ----------------------------------- */
 
-/* The pixels of obj in the texture's layout (a PyMem copy, *out), with w,
- * h, format from its shape and item format when not given: (h, w) or (h,
- * w, c), uint8 c 1, 2, 3 (to rgba8, alpha 255) or 4, float32 or float64
- * (to float32) c 1, 3 (alpha 1) or 4, uint16 c 1. */
-static int vg_pixels(PyObject* obj, int* w, int* h, int* format, void** out) {
-    PyObject *mv = NULL, *shape = NULL, *fmt_o = NULL, *fmt_b = NULL, *bytes = NULL, *isz = NULL;
+/* The pixels of obj in the texture's layout, with w, h, format from its
+ * shape and item format when not given: (h, w) or (h, w, c), uint8 c 1, 2,
+ * 3 (to rgba8, alpha 255) or 4, float32 or float64 (to float32) c 1, 3
+ * (alpha 1) or 4, uint16 c 1. *data: the caller's memory when the layout
+ * matches (a flat buffer, uint8 c 1, 2 or 4, uint16) and the view is
+ * C-contiguous, else a PyMem conversion in *own. The upload reads it at
+ * once; the caller frees *own and releases *b after it. */
+static int vg_pixels(PyObject* obj, int* w, int* h, int* format, const void** data, void** own, ysp_pbuf* b) {
     const char* fmt;
-    long itemsize;
-    Py_ssize_t nd, hh = 0, ww = 0, c = 1, nb, i, px;
+    Py_ssize_t itemsize, nd, hh = 0, ww = 0, c = 1, nb, i, px;
     const unsigned char* p;
     unsigned char* dst = NULL;
-    int f = *format, rc = -1;
-    mv = PyMemoryView_FromObject(obj);
-    if (!mv) { PyErr_Clear(); PyErr_SetString(VsArgumentError, "texture: pixels in a buffer (a NumPy array, bytes, array.array)"); return -1; }
-    shape = PyObject_GetAttrString(mv, "shape");
-    fmt_o = PyObject_GetAttrString(mv, "format");
-    isz = PyObject_GetAttrString(mv, "itemsize");
-    if (!shape || !fmt_o || !isz) goto done;
-    fmt_b = PyUnicode_AsUTF8String(fmt_o);
-    if (!fmt_b) goto done;
-    fmt = PyBytes_AsString(fmt_b);
-    if (fmt[0] == '@' || fmt[0] == '=' || fmt[0] == '<') fmt++;
-    itemsize = PyLong_AsLong(isz);
-    nd = PyTuple_Size(shape);
+    int f = *format;
+    *data = NULL;
+    *own = NULL;
+    if (ysp_pbuf_get(obj, b) < 0) { PyErr_Clear(); PyErr_SetString(VsArgumentError, "texture: pixels in a buffer (a NumPy array, bytes, array.array)"); return -1; }
+    fmt = ysp_pbuf_format(b);
+    itemsize = b->v.itemsize;
+    nd = b->v.ndim;
     if (nd >= 2) {
-        hh = PyLong_AsSsize_t(PyTuple_GetItem(shape, 0));
-        ww = PyLong_AsSsize_t(PyTuple_GetItem(shape, 1));
-        if (nd == 3) c = PyLong_AsSsize_t(PyTuple_GetItem(shape, 2));
-        if (nd > 3) { PyErr_SetString(VsArgumentError, "texture: (h, w) or (h, w, channels)"); goto done; }
+        hh = b->v.shape[0];
+        ww = b->v.shape[1];
+        if (nd == 3) c = b->v.shape[2];
+        if (nd > 3) { PyErr_SetString(VsArgumentError, "texture: (h, w) or (h, w, channels)"); return -1; }
     }
-    bytes = PyObject_CallMethod(mv, "tobytes", NULL);
-    if (!bytes) goto done;
-    p = (const unsigned char*)PyBytes_AsString(bytes);
-    nb = PyBytes_Size(bytes);
+    /* the upload reads texels as the GPU's types; PyMem copies are aligned */
+    if (ysp_pbuf_c(b, itemsize > 1 ? (size_t)itemsize : 1) < 0) return -1;
+    p = (const unsigned char*)b->p;
+    nb = b->n;
     if (nd < 2) {
         /* a flat buffer: w, h and format are given */
         int bpp = yv_format_bytes(f);
-        if (!f || *w < 1 || *h < 1) { PyErr_SetString(VsArgumentError, "texture: a flat buffer needs w, h and format"); goto done; }
-        if (f == YGFX_R16F || f == YGFX_RGBA16F) { if (itemsize != 4 || fmt[0] != 'f') { PyErr_SetString(VsArgumentError, "texture: r16f and rgba16f take float32 values"); goto done; } }
+        if (!f || *w < 1 || *h < 1) { PyErr_SetString(VsArgumentError, "texture: a flat buffer needs w, h and format"); return -1; }
+        if (f == YGFX_R16F || f == YGFX_RGBA16F) { if (itemsize != 4 || fmt[0] != 'f') { PyErr_SetString(VsArgumentError, "texture: r16f and rgba16f take float32 values"); return -1; } }
         if (nb != (Py_ssize_t)bpp * *w * *h) {
             PyErr_Format(VsArgumentError, "texture: %d x %d %s is %d bytes, the buffer has %zd", *w, *h, "texels", bpp * *w * *h, nb);
-            goto done;
+            return -1;
         }
-        dst = (unsigned char*)PyMem_Malloc((size_t)nb);
-        if (!dst) { PyErr_NoMemory(); goto done; }
-        memcpy(dst, p, (size_t)nb);
-        *out = dst;
-        rc = 0;
-        goto done;
+        *data = p;
+        return 0;
     }
-    if (hh < 1 || ww < 1 || hh > 65536 || ww > 65536) { PyErr_SetString(VsArgumentError, "texture: 1 to 65536 texels a side"); goto done; }
+    if (hh < 1 || ww < 1 || hh > 65536 || ww > 65536) { PyErr_SetString(VsArgumentError, "texture: 1 to 65536 texels a side"); return -1; }
     px = hh * ww;
     if (fmt[0] == 'B' && itemsize == 1) {
-        if (c < 1 || c > 4) { PyErr_SetString(VsArgumentError, "texture: uint8 with 1 to 4 channels"); goto done; }
+        if (c < 1 || c > 4) { PyErr_SetString(VsArgumentError, "texture: uint8 with 1 to 4 channels"); return -1; }
         if (!f) f = c == 1 ? YGFX_R8 : c == 2 ? YGFX_RG8 : YGFX_RGBA8;
         if ((f == YGFX_R8 && c != 1) || (f == YGFX_RG8 && c != 2) || (f == YGFX_RGBA8 && c < 3) ||
             (f != YGFX_R8 && f != YGFX_RG8 && f != YGFX_RGBA8)) {
             PyErr_SetString(VsArgumentError, "texture: the format does not fit the uint8 array's channels");
-            goto done;
+            return -1;
         }
-        dst = (unsigned char*)PyMem_Malloc((size_t)px * (size_t)yv_format_bytes(f));
-        if (!dst) { PyErr_NoMemory(); goto done; }
         if (c == 3) {
+            dst = (unsigned char*)PyMem_Malloc((size_t)px * 4);
+            if (!dst) { PyErr_NoMemory(); return -1; }
             for (i = 0; i < px; i++) { dst[4 * i] = p[3 * i]; dst[4 * i + 1] = p[3 * i + 1]; dst[4 * i + 2] = p[3 * i + 2]; dst[4 * i + 3] = 255; }
-        } else {
-            memcpy(dst, p, (size_t)px * (size_t)c);
         }
     } else if ((fmt[0] == 'f' && itemsize == 4) || (fmt[0] == 'd' && itemsize == 8)) {
         float* fd;
         int oc;
-        if (c != 1 && c != 3 && c != 4) { PyErr_SetString(VsArgumentError, "texture: float with 1, 3 or 4 channels"); goto done; }
+        if (c != 1 && c != 3 && c != 4) { PyErr_SetString(VsArgumentError, "texture: float with 1, 3 or 4 channels"); return -1; }
         if (!f) f = c == 1 ? YGFX_R32F : YGFX_RGBA32F;
         oc = (f == YGFX_R32F || f == YGFX_R16F) ? 1 : 4;
         if ((oc == 1 && c != 1) || (oc == 4 && c == 1) || (f != YGFX_R32F && f != YGFX_R16F && f != YGFX_RGBA32F && f != YGFX_RGBA16F)) {
             PyErr_SetString(VsArgumentError, "texture: the format does not fit the float array's channels");
-            goto done;
+            return -1;
         }
         fd = (float*)PyMem_Malloc(sizeof(float) * (size_t)px * (size_t)oc);
-        if (!fd) { PyErr_NoMemory(); goto done; }
+        if (!fd) { PyErr_NoMemory(); return -1; }
         for (i = 0; i < px; i++) {
             Py_ssize_t k;
             for (k = 0; k < oc; k++) {
@@ -997,28 +966,18 @@ static int vg_pixels(PyObject* obj, int* w, int* h, int* format, void** out) {
         }
         dst = (unsigned char*)fd;
     } else if (fmt[0] == 'H' && itemsize == 2) {
-        if (c != 1 || (f && f != YGFX_R16UI)) { PyErr_SetString(VsArgumentError, "texture: uint16 is one channel (r16ui)"); goto done; }
+        if (c != 1 || (f && f != YGFX_R16UI)) { PyErr_SetString(VsArgumentError, "texture: uint16 is one channel (r16ui)"); return -1; }
         f = YGFX_R16UI;
-        dst = (unsigned char*)PyMem_Malloc((size_t)px * 2);
-        if (!dst) { PyErr_NoMemory(); goto done; }
-        memcpy(dst, p, (size_t)px * 2);
     } else {
         PyErr_Format(VsArgumentError, "texture: uint8, uint16, float32 or float64 pixels, not '%s'", fmt);
-        goto done;
+        return -1;
     }
     *w = (int)ww;
     *h = (int)hh;
     *format = f;
-    *out = dst;
-    rc = 0;
-done:
-    Py_XDECREF(bytes);
-    Py_XDECREF(fmt_b);
-    Py_XDECREF(fmt_o);
-    Py_XDECREF(shape);
-    Py_XDECREF(isz);
-    Py_XDECREF(mv);
-    return rc;
+    *own = dst;
+    *data = dst ? (const void*)dst : (const void*)p;
+    return 0;
 }
 
 /* format=: a TextureFormat; left out, the pixels' layout decides. */
@@ -1032,15 +991,18 @@ static PyObject* Gfx_texture(PyObject* self, PyObject* args, PyObject* kw) {
     GfxObject* o = GF_OF(self);
     PyObject *pix, *fo = NULL, *r;
     int w = 0, h = 0, f = 0, linear = 0, srgb = 0, code;
-    void* data = NULL;
+    const void* data;
+    void* own;
+    ysp_pbuf b;
     char err[512];
     yv_tex* t;
     if (!PyArg_ParseTupleAndKeywords(args, kw, "O|iiOpp", kwlist, &pix, &w, &h, &fo, &linear, &srgb)) return NULL;
     if (!gf_ready(o)) return NULL;
     if (vg_format_arg(fo, &f) < 0) return NULL;
-    if (vg_pixels(pix, &w, &h, &f, &data) < 0) return NULL;
+    if (vg_pixels(pix, &w, &h, &f, &data, &own, &b) < 0) { ysp_pbuf_release(&b); return NULL; }
     t = yv_tex_make(o->g, w, h, f, data, linear, srgb, &code, err, sizeof err);
-    PyMem_Free(data);
+    PyMem_Free(own);
+    ysp_pbuf_release(&b);
     if (!t) return vg_raise(code, err);
     r = vg_new(TexType);
     if (!r) { yv_tex_free(t); return NULL; }
@@ -2038,16 +2000,24 @@ static PyObject* Tex_update(PyObject* self, PyObject* args, PyObject* kw) {
     TexObject* o = TX_OF(self);
     PyObject* pix;
     int x = 0, y = 0, w = 0, h = 0, f, rc;
-    void* data = NULL;
+    const void* data;
+    void* own;
+    ysp_pbuf b;
     char err[512];
     if (!PyArg_ParseTupleAndKeywords(args, kw, "O|iiii", kwlist, &pix, &x, &y, &w, &h)) return NULL;
     if (!vg_obj_ready(o->gfx)) return NULL;
     f = o->t->format;
     if (!w && !h) { w = o->t->w - x; h = o->t->h - y; }
-    if (vg_pixels(pix, &w, &h, &f, &data) < 0) return NULL;
-    if (f != o->t->format) { PyMem_Free(data); PyErr_SetString(VsArgumentError, "update: the pixels' format is not the texture's"); return NULL; }
+    if (vg_pixels(pix, &w, &h, &f, &data, &own, &b) < 0) { ysp_pbuf_release(&b); return NULL; }
+    if (f != o->t->format) {
+        PyMem_Free(own);
+        ysp_pbuf_release(&b);
+        PyErr_SetString(VsArgumentError, "update: the pixels' format is not the texture's");
+        return NULL;
+    }
     rc = yv_tex_update(o->t, x, y, w, h, data, err, sizeof err);
-    PyMem_Free(data);
+    PyMem_Free(own);
+    ysp_pbuf_release(&b);
     if (rc < 0) return vg_raise(rc, err);
     Py_RETURN_NONE;
 }

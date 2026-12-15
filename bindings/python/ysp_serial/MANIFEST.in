@@ -5,7 +5,7 @@
 # tables of bindings/share/ in include/share/:
 #
 #     mkdir -p include/ysp include/share && cp ../../../include/ysp/serial.h ../../../include/ysp/rt.h include/ysp/
-#     cp ../../../bindings/share/ysp_enum.h ../../../bindings/share/ysp_enum_py.h ../../../bindings/share/ysp_rt_enums.h include/share/
+#     cp ../../../bindings/share/ysp_enum.h ../../../bindings/share/ysp_enum_py.h ../../../bindings/share/ysp_buf_py.h ../../../bindings/share/ysp_rt_enums.h include/share/
 #     python -m build --sdist
 #
 # CI stages every header in the "Stage headers into the package" step of
