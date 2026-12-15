@@ -24,7 +24,7 @@
  * ENUMS: names in and out, from the tables ysp.rigfile's Python module
  * reads (ysp_rigfile_bind.h, bindings/share/): a role's family is a
  * ysp/box.h family name or 'lsl', 'eyelink', 'pupil_neon', 'pupil_core',
- * 'dpx'; a check is 'ok', 'missing', ...; a source's kind and tier are
+ * 'dpx', 'mouse', 'webcam'; a check is 'ok', 'missing', ...; a source's kind and tier are
  * ysp_device's names; an eye role's backend and clock ysp_eye's; a dpx
  * role's pixel_mode and model ysp_dpx's. A number is refused.
  *
@@ -51,8 +51,11 @@
  * pixel_mode, model), no family_id, *_name or 'check_name'; 'desc' for eye
  * and dpx roles. 1.2.0: role eye and dpx, 'set_option' (ysp/rigfile.h
  * v0.7.0); 1.1.0: info.signals (v0.6.0). 2.1.0: kinds 'user+1' to 'user+7'
- * in and out (the caller's 9 to 15). */
-#define RM_BINDING_VERSION "2.1.0"
+ * in and out (the caller's 9 to 15). 2.2.0: families 'mouse' and 'webcam'
+ * (ysp/rigfile.h v0.8.0); role eye has camera, camera_size, threads,
+ * workers, cpus; 'desc' of a mouse role has no address, of a webcam role
+ * is refused (ysp_eye opens no webcam). */
+#define RM_BINDING_VERSION "2.2.0"
 
 static void rm_destroy(void* p) { free(p); }
 
@@ -143,16 +146,33 @@ static mxArray* rm_opt_s(int64_t ns) { return ns < 0 ? rm_empty() : rm_d(rm_s(ns
 
 /* [] off the eye families, so a script can test the family with isempty. */
 static mxArray* rm_eye(const yrig_role* r) {
-    static const char* f[] = { "host", "port", "serial", "clock", "max_width", "tcp" };
-    mxArray* s;
-    if (r->family_id < YRIG_FAMILY_EYELINK || r->family_id > YRIG_FAMILY_PUPIL_CORE) return rm_empty();
-    s = mxCreateStructMatrix(1, 1, 6, f);
+    static const char* f[] = { "host", "port", "serial", "clock", "max_width", "tcp",
+                               "camera", "camera_size", "threads", "workers", "cpus" };
+    mxArray *s, *cpus;
+    int c, n = 0;
+    if (!YRIG__EYE(r->family_id)) return rm_empty();
+    s = mxCreateStructMatrix(1, 1, 11, f);
     mxSetField(s, 0, "host", mxCreateString(r->eye.host));
     mxSetField(s, 0, "port", rm_d(r->eye.port));
     mxSetField(s, 0, "serial", mxCreateString(r->eye.serial));
     mxSetField(s, 0, "clock", pm_enum_out(&yrb_clock, r->eye.clock == YRIG_CLOCK_SDK ? YEYE_CLOCK_SDK : YEYE_CLOCK_BRACKET));
     mxSetField(s, 0, "max_width", rm_opt_s(r->eye.max_width_ns));
     mxSetField(s, 0, "tcp", mxCreateLogicalScalar(r->eye.tcp));
+    mxSetField(s, 0, "camera", mxCreateString(r->eye.camera));
+    if (r->eye.cam_w > 0 && r->eye.cam_h > 0) {
+        mxArray* wh = mxCreateDoubleMatrix(1, 2, mxREAL);
+        mxGetPr(wh)[0] = r->eye.cam_w;
+        mxGetPr(wh)[1] = r->eye.cam_h;
+        mxSetField(s, 0, "camera_size", wh);
+    } else
+        mxSetField(s, 0, "camera_size", rm_empty());
+    mxSetField(s, 0, "threads", r->eye.threads > 0 ? rm_d(r->eye.threads) : rm_empty());
+    mxSetField(s, 0, "workers", r->eye.workers > 0 ? rm_d(r->eye.workers) : rm_empty());
+    for (c = 0; c < 1024; c++) n += (r->eye.cpus[c / 64] >> (c % 64)) & 1;
+    cpus = mxCreateDoubleMatrix(1, (mwSize)n, mxREAL);
+    for (c = 0, n = 0; c < 1024; c++)
+        if ((r->eye.cpus[c / 64] >> (c % 64)) & 1) mxGetPr(cpus)[n++] = c;
+    mxSetField(s, 0, "cpus", cpus);
     return s;
 }
 
@@ -313,7 +333,7 @@ static int rm_family(const mxArray* a) {
 
 /* The struct of ysp_eye('open', ...) for an eye role (yrig_eye_desc()). */
 static mxArray* rm_desc_eye(yrig_profile* p, const char* name) {
-    static const char* f[] = { "backend", "address", "port", "role", "clock", "neon_tcp", "serial", "max_width" };
+    static const char* f[] = { "backend", "port", "role", "clock", "neon_tcp" };
     yeye_desc d;
     char err[256];
     mxArray* s;
@@ -322,11 +342,15 @@ static mxArray* rm_desc_eye(yrig_profile* p, const char* name) {
     err[0] = '\0';
     rc = yrig_eye_desc(p, name, &d, err, sizeof err);
     if (rc != YRIG_OK) rm_fail(rc, err);
-    /* serial and max_width only when the rig names them: ysp_eye('open')
-     * refuses [] for them, so leave the fields out instead */
-    s = mxCreateStructMatrix(1, 1, 6, f);
+    /* address, serial and max_width only when the rig names them (the
+     * mouse has no address): ysp_eye('open') refuses [] for them, so leave
+     * the fields out instead */
+    s = mxCreateStructMatrix(1, 1, 5, f);
     mxSetField(s, 0, "backend", pm_enum_out(&yrb_backend, d.backend));
-    mxSetField(s, 0, "address", mxCreateString(d.address ? d.address : ""));
+    if (d.address) {
+        mxAddField(s, "address");
+        mxSetField(s, 0, "address", mxCreateString(d.address));
+    }
     mxSetField(s, 0, "port", rm_d(d.port));
     mxSetField(s, 0, "role", mxCreateString(d.role ? d.role : ""));
     mxSetField(s, 0, "clock", pm_enum_out(&yrb_clock, d.clock));
@@ -462,7 +486,12 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         pm_nargs(nrhs, 3, "desc = ysp_rigfile('desc', p, role)");
         name = pm_string(prhs[2], "role");
         r = yrig_find(p, name);
-        if (r && r->family_id >= YRIG_FAMILY_EYELINK && r->family_id <= YRIG_FAMILY_PUPIL_CORE) {
+        if (r && r->family_id == YRIG_FAMILY_WEBCAM) {
+            snprintf(err, sizeof err, "roles.%s is family webcam: ysp_eye opens no webcam yet; role.eye has its options",
+                     r->name);
+            rm_fail(YRIG_ERR_FORMAT, err);
+        }
+        if (r && YRIG__EYE(r->family_id)) {
             plhs[0] = rm_desc_eye(p, name);
             return;
         }
@@ -515,9 +544,10 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         if (rc == YRIG_ERR_FULL) rm_fail(rc, "bind: the profile has 32 roles (YRIG_MAX_ROLES)");
         if (rc != YRIG_OK)
             rm_fail(rc, "bind: a role name of 1 to 31 of A-Z a-z 0-9 _ . -, a key below 160 bytes without a quote; "
-                        "'lsl:', 'eyelink:', 'pupil_neon:', 'pupil_core:' and 'dpx:' keys for their own family only, "
-                        "an eyelink key a dotted IPv4 address, a pupil_neon or pupil_core key a host and port "
-                        "(IPv6 for pupil_core only), a dpx key below 80 bytes");
+                        "'lsl:', 'eyelink:', 'pupil_neon:', 'pupil_core:', 'dpx:', 'mouse:' and 'webcam:' keys for "
+                        "their own family only, an eyelink key a dotted IPv4 address, a pupil_neon or pupil_core key "
+                        "a host and port (IPv6 for pupil_core only), a dpx key below 80 bytes, a mouse key 'mouse:' "
+                        "alone, a webcam key a camera name below 128 bytes");
         return;
     }
     if (strcmp(cmd, "remove") == 0) {

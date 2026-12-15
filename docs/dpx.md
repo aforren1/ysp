@@ -225,6 +225,23 @@ trigger channel that calls it; an offset of about minus half a frame puts
 the write before the vblank it is for. Open: whether the device server
 blocks the next round trip on real hardware, as libdpx.h implies.
 
+### A failed flip-locked output (v0.2.0)
+
+`ydpx_trigger_fn()` runs on the screen's trigger worker and drops the
+result of `ydpx_out_flip()`: `ysp/screen.h`'s trigger callback returns
+nothing. Before v0.2.0 a flip that failed left a trace only when libdpx
+refused it; a call refused before libdpx (the instance LOST, a code too
+wide for a pulse, a width out of range) left no record and no count.
+
+| Question | Decision | Why |
+|---|---|---|
+| What a caller sees afterward | Every output call on an open instance, refused or not, is one OUT record, FAILED when it failed, and counts in `outs` and `outs_failed` | As `ysp/device.h`: the log must show a trigger that was not sent. The record carries the code, width, deadline and flags, so the data file can say which flip lost its code |
+| Where the error code goes | `ydpx_stats.out_err` (the last failure's `YDPX_ERR_*`) and `out_err_seq` (that output's sequence number, the record's) | The OUT record's 40-byte payload has no free field. `ysp/device.h` keeps its last result in the stats too (`last_out.result`). The sequence number joins the code to its record |
+| The trigger channel's own counts | `flips` and `flips_failed`, for the calls with `YDPX_OUT_FLIP` | A program checks them after a block: a nonzero `flips_failed` is a block whose codes are incomplete, without a scan of the records |
+| A refused call's number | Taken under the state lock, not the libdpx lock | A reconnect holds the libdpx lock through `DPxOpen()`; a refusal while LOST must still return at once (measured at 0.3 us before) |
+| A closed instance | No record; the call returns its code | There is no ring to write to |
+| `desc.trigger_width_ns` | `ydpx_open()` refuses a nonzero width outside 100 ns to 4.29 s | Every flip would fail at the pulse with that width, and the trigger channel drops the result. The open's message names the field |
+
 ### Other decisions
 
 - libdpx is loaded with `RTLD_DEEPBIND` on glibc (v0.1.3). libdpx exports
@@ -559,10 +576,12 @@ ahead. A gaze-contingent change at 480 Hz is not possible this way.
 
 ## Bindings
 
-Python `ysp.dpx` (distribution `ysp-dpx` 0.1.3.1,
+Python `ysp.dpx` (distribution `ysp-dpx` 0.2.0.1,
 [bindings/python/ysp_dpx/](../bindings/python/ysp_dpx/)) and the MEX
 function `ysp_dpx` ([bindings/mex/ysp_dpx.c](../bindings/mex/ysp_dpx.c),
-2.0.0), 2026-12-14. The decisions and their reasons are in
+2.1.0), 2026-12-14. Since 0.2.0.1 and 2.1.0, `stats()` has `flips`,
+`flips_failed`, `out_err` (an `ErrorCode`; MEX: its name) and
+`out_err_out` (the failed output's sequence number). The decisions and their reasons are in
 [bindings.md](bindings.md#vpixx-yspdpx-ysp_dpx). Both compile the fake
 libdpx of `tests/adapt/dpx_fake.h` as a simulated system: a DATAPixx3
 (rev 30, serial DP3-123456) with a PROPixx controller, a PROPixx (rev 60)
@@ -797,6 +816,7 @@ with its server running, no VPixx device.
 | The reader on the fake | 2101 polls in 2.10 s at 1 ms: 1.2 to 5.2 us of CPU a poll over 4 runs (0.1 to 0.5 % of a core), the longest poll 3 to 16 us. The fake has no socket, so this is the header's own cost, not libdpx's |
 | ASan and UBSan; ThreadSanitizer | Clean, both under `setarch -R` (965 and 968 checks). The real-libdpx part is skipped under ASan: libdpx leaks 424 bytes in `getaddrinfo` |
 | Compile checks | `tests/compile/dpx.c` as C99 and C11, `dpx.cpp` as C++17, `-Werror` |
+| v0.2.0, a failed flip-locked output (2026-12-14) | 1162 checks (1159 under ASan and UBSan, `setarch -R`). Through the trigger channel: a code of 0x1000000, wider than the output takes (`YDPX_ERR_ARG`, nothing written) and a libdpx error on the write (`YDPX_ERR_DPX`) each give a FAILED OUT record with `YDPX_OUT_FLIP`, `flips` and `flips_failed` counted, `out_err` the code and `out_err_seq` the record's number; a good flip after them keeps `out_err`. A bad argument to `ydpx_out_set()` and `ydpx_out_pulse()`: a FAILED record. A flip while LOST: `YDPX_ERR_STATE`, a record and a count. `ydpx_open()` refuses `trigger_width_ns` 99, -1 and 2^32 and takes 100 and 2^32 - 1. Mutants `dpx-73` to `dpx-80`: 8 of 8 killed; the anchors of `dpx-44`, `dpx-56` and `dpx-57` moved, killed. `ysp-dpx` 0.2.0.1: 51 pass, 1 skipped (NumPy); stubtest clean. MEX `test_mex_dpx.m`: 144 checks pass in MATLAB R2024a |
 | Mutants (`tests/mutate/dpx.toml`) | 62 of 62 killed. The first run left `dpx-09` (a second error check) and `dpx-46` (selection restores) alive: both were dead code, now removed. `dpx-47` to `dpx-57` (2026-12-13, after a review) cover the detect before each select, the serial read, whole DIN records, a read across the ring's end, the CLUT after a reconnect, a refused value, an output outside the lock and an output while LOST. `dpx-58` to `dpx-62` (v0.1.1) cover the M16 word order, its tail loop, the overlay in the tail and in the last word, and the period limit |
 | `dpx_info` | Exit 1 here (no device), exit 2 in CI (no libdpx) |
 | v0.1.2, Pixel Mode on each I/O device | 1099 checks. libdpx.so's 70 functions that the header loads, disassembled: only the 3 Pixel Mode B functions (devsel 30) and the 6 PROPixx sequencer and orientation functions (devsel 60) select a device of their own; `DPxSetVidMode`, `DPxSetVidPsyncRasterLine` and `DPxSetVidClut` branch by device type but do not refuse one. On the fake with that rule: off, RGB, GB, B and off again on a DATAPixx, a DATAPixx2, a DATAPixx3 at rev 30 and 26, a VIEWPixx at rev 30, 40 and 50 and a PROPixx controller alone, each mode taken or refused as the capability table says, then an unplug and a reconnect: no B call without a DATAPixx3, no RGB or GB call outside the table, no ERROR line. A DATAPixx3 with B left in its register: off clears it. In `ysp/rigfile.h`'s test, `yrig_dpx_setup()` on a VIEWPixx, a DATAPixx2 and a PROPixx controller alone: off and RGB pass, B is refused naming `options.pixel_mode`. Mutants `dpx-63` to `dpx-69`: 7 of 7 killed |

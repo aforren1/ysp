@@ -98,6 +98,10 @@ class _Stats(TypedDict):
     clamped: int
     outs: int
     outs_failed: int
+    flips: int
+    flips_failed: int
+    out_err: ErrorCode
+    out_err_out: int
     marks: int
     marks_lost: int
     din_records: int

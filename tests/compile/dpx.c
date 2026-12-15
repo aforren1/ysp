@@ -84,6 +84,12 @@ int main(void) {
     d.poll_ns = YRT_MS(1);
     ok = ok && !g_api.open(&dev, &d) && g_api.state(&dev) == YDPX_CLOSED;
     ok = ok && g_api.out_pulse(&dev, 1, 1000) == YDPX_ERR_STATE;
+    ok = ok && g_api.out_pulse(&dev, 1, 0) == YDPX_ERR_ARG;
+    {   /* a closed instance counts nothing (v0.2.0's stats fields) */
+        ydpx_stats st;
+        g_api.stats_get(&dev, &st);
+        ok = ok && st.outs == 0 && st.flips_failed == 0 && st.out_err == YDPX_OK && st.out_err_seq == 0;
+    }
     g_api.close(&dev);
     g_api.lib_close(&lib);
     g_api.lib_close(&lib);

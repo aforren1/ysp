@@ -6951,7 +6951,7 @@
               "kind": "required",
               "type": [
                 "char",
-                "choices={'xid','line','photo','triggerbox','biosemi','mmbts','lines','parallel','lsl','eyelink','pupil_neon','pupil_core','dpx'}"
+                "choices={'xid','line','photo','triggerbox','biosemi','mmbts','lines','parallel','lsl','eyelink','pupil_neon','pupil_core','dpx','mouse','webcam'}"
               ]
             },
             {

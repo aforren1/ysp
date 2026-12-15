@@ -387,15 +387,17 @@ id = "dpx-44"
 name = "outputs while LOST"
 test = "dpx"
 why = "An output to a lost device must fail at once, not look sent."
-find = '''    if (!ydpx__running(dev)) return YDPX_ERR_STATE;
+find = '''    if (!ydpx__running(dev)) return ydpx__out_refused(dev, YDPX_ERR_STATE, code, width, deadline, flags);
     ydpx__lock(ydpx__lmx(L));
     ydpx__lock(ydpx__smx(dev));
     s = dev->state;
+    seq = ++dev->out_seq;
     ydpx__unlock(ydpx__smx(dev));
     if (s != YDPX_RUNNING || !ydpx__select(dev, (int)dev->io_devsel)) {'''
 replace = '''    ydpx__lock(ydpx__lmx(L));
     ydpx__lock(ydpx__smx(dev));
     s = dev->state;
+    seq = ++dev->out_seq;
     ydpx__unlock(ydpx__smx(dev));
     if (!ydpx__select(dev, (int)dev->io_devsel)) {'''
 
@@ -492,11 +494,15 @@ id = "dpx-56"
 name = "an output's round trip outside the libdpx lock"
 test = "dpx"
 why = "libdpx has one global state: an output from another thread during the reader's poll mixes their register caches."
-find = '''    L->ClearError();
-    seq = ++dev->out_seq;'''
-replace = '''    L->ClearError();
-    seq = ++dev->out_seq;
-    ydpx__unlock(ydpx__lmx(L));'''
+find = '''        return YDPX_ERR_STATE;
+    }
+    L->ClearError();
+    t0 = ydpx__now(dev);'''
+replace = '''        return YDPX_ERR_STATE;
+    }
+    L->ClearError();
+    ydpx__unlock(ydpx__lmx(L));
+    t0 = ydpx__now(dev);'''
 
 [[mutant.also]]
 find = '''        if (width > 0) dev->pulse_end = t1 + width;
@@ -510,15 +516,17 @@ id = "dpx-57"
 name = "a LOST instance's output waits for the reconnect"
 test = "dpx"
 why = "A flip hook's output would stall for DPxOpen and the setup only to return ERR_STATE."
-find = '''    if (!ydpx__running(dev)) return YDPX_ERR_STATE;
+find = '''    if (!ydpx__running(dev)) return ydpx__out_refused(dev, YDPX_ERR_STATE, code, width, deadline, flags);
     ydpx__lock(ydpx__lmx(L));
     ydpx__lock(ydpx__smx(dev));
     s = dev->state;
+    seq = ++dev->out_seq;
     ydpx__unlock(ydpx__smx(dev));
     if (s != YDPX_RUNNING || !ydpx__select(dev, (int)dev->io_devsel)) {'''
 replace = '''    ydpx__lock(ydpx__lmx(L));
     ydpx__lock(ydpx__smx(dev));
     s = dev->state;
+    seq = ++dev->out_seq;
     ydpx__unlock(ydpx__smx(dev));
     if (s != YDPX_RUNNING || !ydpx__select(dev, (int)dev->io_devsel)) {'''
 
@@ -648,3 +656,74 @@ platform = "linux"
 why = "v0.1.3: with the system libusb-1.0 in the global scope (Octave 7.3), libdpx's own libusb calls bind to the host's copy and DPxOpen ends the process. Killed where the real libdpx is installed (the test loads libusb-1.0 first); ctest's host-library check (dpx_host) covers the rest."
 find = '''    return dlopen(p, RTLD_NOW | RTLD_LOCAL | YDPX__DEEPBIND);'''
 replace = '''    return dlopen(p, RTLD_NOW | RTLD_LOCAL);'''
+
+[[mutant]]
+id = "dpx-73"
+name = "a refused output leaves no record"
+test = "dpx"
+why = "v0.2.0: a trigger channel's callback drops the result; a flip refused while LOST or for a bad code must still show in the log and the stats."
+find = '''    ydpx__out_done(dev, rc, t, t, width, deadline, code, flags, seq, 0);
+    return rc;'''
+replace = '''    (void)t; (void)seq;
+    return rc;'''
+
+[[mutant]]
+id = "dpx-74"
+name = "a failed flip not counted as one"
+test = "dpx"
+why = "flips_failed is what a program checks after a block: the trigger channel's failures, apart from the direct calls whose callers saw the code."
+find = '''        if (flags & YDPX_OUT_FLIP) dev->st.flips_failed++;'''
+replace = ''
+
+[[mutant]]
+id = "dpx-75"
+name = "flips not counted"
+test = "dpx"
+why = "Without the count of flips, flips_failed has no ratio."
+find = '''    if (flags & YDPX_OUT_FLIP) dev->st.flips++;'''
+replace = ''
+
+[[mutant]]
+id = "dpx-76"
+name = "the failure's code not kept"
+test = "dpx"
+why = "The OUT record has no room for the code; out_err is the only place the trigger channel's YDPX_ERR_* survives."
+find = '''        dev->st.out_err = err;'''
+replace = ''
+
+[[mutant]]
+id = "dpx-77"
+name = "the failure's number not kept"
+test = "dpx"
+why = "out_err_seq finds the failed output's record in the log."
+find = '''        dev->st.out_err_seq = seq;'''
+replace = ''
+
+[[mutant]]
+id = "dpx-78"
+name = "a refused output without a number"
+test = "dpx"
+why = "Every OUT record has the output's number; a refused one with 0 could not be told apart or matched to out_err_seq."
+find = '''    t = ydpx__now(dev);
+    ydpx__lock(ydpx__smx(dev));
+    seq = ++dev->out_seq;'''
+replace = '''    t = ydpx__now(dev);
+    ydpx__lock(ydpx__smx(dev));
+    seq = 0;'''
+
+[[mutant]]
+id = "dpx-79"
+name = "a bad trigger width taken at open"
+test = "dpx"
+why = "A width the DOUT schedule cannot give fails every flip, and the trigger channel's caller drops the result: refuse it at open."
+find = '''    if (desc->trigger_width_ns && (desc->trigger_width_ns < 100 || desc->trigger_width_ns > (int64_t)UINT32_MAX))'''
+replace = '''    if (0)'''
+
+[[mutant]]
+id = "dpx-80"
+name = "a failed output without flag FAILED"
+test = "dpx"
+why = "The flag is how the log tells a written output from one that was not."
+find = '''    if (err < 0) flags |= (uint16_t)YDPX_OUT_FAILED;
+    ydpx__lock(ydpx__smx(dev));'''
+replace = '''    ydpx__lock(ydpx__smx(dev));'''

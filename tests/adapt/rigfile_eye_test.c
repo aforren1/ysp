@@ -3,7 +3,10 @@
  * (desc.eyelink_fns), so the address that the library gets is the one
  * the rig profile's key names. Also a Pupil Core desc to a port with no
  * listener on [::1] and 127.0.0.1: accepted by yeye_open(), not RUNNING,
- * and closed. tests/adapt/rigfile_test.c checks the glue's fields.
+ * and closed. A mouse role (v0.8.0) RUNNING with its source's tier SIM
+ * kept, and a webcam role whose glue-filled descs pass ysp/eye.h's checks
+ * and stop at the runtime's load (none at the path given).
+ * tests/adapt/rigfile_test.c checks the glue's fields.
  * Self-checking: exit 0 on pass. Real time and threads, about 1 s. */
 #if defined(_MSC_VER) && !defined(_CRT_SECURE_NO_WARNINGS)
 #define _CRT_SECURE_NO_WARNINGS
@@ -25,8 +28,11 @@ static const char PROFILE[] =
     " \"gaze\": {\"family\": \"eyelink\", \"key\": \"eyelink:100.1.1.7\",\n"
     "          \"options\": {\"clock\": \"sdk\", \"max_width_s\": 0.004}},\n"
     " \"core6\": {\"family\": \"pupil_core\", \"key\": \"pupil_core:[::1]:1\"},\n"
-    " \"core4\": {\"family\": \"pupil_core\", \"key\": \"pupil_core:127.0.0.1:1\"}\n"
-    "}}\n";
+    " \"core4\": {\"family\": \"pupil_core\", \"key\": \"pupil_core:127.0.0.1:1\"},\n"
+    " \"emu\": {\"family\": \"mouse\", \"key\": \"mouse:\"},\n"
+    " \"cam\": {\"family\": \"webcam\", \"key\": \"webcam:Cam\",\n"
+    "          \"options\": {\"camera_size\": [640, 480], \"threads\": 1, \"workers\": 1, \"cpus\": [0]}}\n"
+    "}, \"view\": {\"distance_mm\": 570, \"width_mm\": 518.4, \"width_px\": 1920}}\n";
 
 static yrig_profile g_p;
 static yeye_tracker g_e;   /* about 350 KB: static */
@@ -109,6 +115,53 @@ int main(void) {
     /* Pupil Core on IPv6 and IPv4, no listener */
     core_refused("core6");
     core_refused("core4");
+
+    /* the mouse emulation: no device, RUNNING; its tier SIM kept */
+    {
+        yeye_mouse_desc m;
+        yin_source src;
+        memset(&d, 0, sizeof d);
+        memset(&m, 0, sizeof m);
+        d.device = 3;
+        d.no_elevate = true;
+        d.screen_w = 1920;
+        d.screen_h = 1080;
+        m.ppd = (float)yrig_ppd(&g_p);   /* the program's knob, from the rig's view */
+        d.mouse = &m;
+        CHECK(yrig_eye_desc(&g_p, "emu", &d, err, sizeof err) == YRIG_OK);
+        CHECK(yeye_open(&g_e, &d));
+        CHECK(yeye_wait_running(&g_e, YRT_S(2)) == YEYE_RUNNING);
+        yeye_info_get(&g_e, &info);
+        CHECK(info.backend == YEYE_BACKEND_MOUSE);
+        src = yrig_source_role(&g_p, "emu", yeye_source(&g_e));
+        CHECK(src.tier == YIN_TIER_SIM);
+        yeye_close(&g_e);
+        printf("  emu: RUNNING on the mouse emulation, tier SIM\n");
+    }
+
+    /* the webcam: the glue's descs pass ysp/eye.h's checks; the open stops
+     * at the runtime's load. A desc ysp/eye.h refuses fails before it. */
+    {
+        yeye_cam_desc c;
+        memset(&d, 0, sizeof d);
+        memset(&c, 0, sizeof c);
+        d.device = 4;
+        d.no_elevate = true;
+        d.screen_w = 1920;
+        d.screen_h = 1080;
+        d.lib_path = "/nonexistent/ysp-rigfile-eye-test/libonnxruntime.so";
+        c.model_dir = "/nonexistent/ysp-rigfile-eye-test/models";
+        CHECK(yrig_eye_desc(&g_p, "cam", &d, err, sizeof err) == YRIG_OK);
+        CHECK(yrig_eye_cam_desc(&g_p, "cam", &c, err, sizeof err) == YRIG_OK);
+        CHECK(d.backend == YEYE_BACKEND_WEBCAM && c.max_w == 640 && c.workers == 1 && c.cpus[0] == 1u && c.ppd > 0.0f);
+        d.cam = &c;
+        CHECK(!yeye_open(&g_e, &d));
+        CHECK(strstr(yeye_error(&g_e), "desc.cam") == NULL);
+        printf("  cam: the descs taken; the open stops at \"%s\"\n", yeye_error(&g_e));
+        c.workers = 3;   /* outside ysp/eye.h's range: refused before the load */
+        CHECK(!yeye_open(&g_e, &d));
+        CHECK(strstr(yeye_error(&g_e), "desc.cam") != NULL);
+    }
 
     if (g_fail) {
         printf("rigfile_eye_test: %d of %d checks FAILED\n", g_fail, g_checks);

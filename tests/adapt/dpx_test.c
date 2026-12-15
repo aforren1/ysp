@@ -589,6 +589,20 @@ static void test_open(void) {
     CHECK(!ydpx_open(NULL, &d));
     d = base_desc(); d.poll_ns = -1;
     CHECK(!ydpx_open(&g_dev, &d));
+    /* a trigger width the schedule cannot give: every flip would fail */
+    d = base_desc(); d.trigger_width_ns = 99;
+    CHECK(!ydpx_open(&g_dev, &d));
+    CHECK(strstr(ydpx_error(&g_dev), "trigger_width_ns") != NULL);
+    d = base_desc(); d.trigger_width_ns = (int64_t)UINT32_MAX + 1;
+    CHECK(!ydpx_open(&g_dev, &d));
+    d = base_desc(); d.trigger_width_ns = -1;
+    CHECK(!ydpx_open(&g_dev, &d));
+    d = base_desc(); d.trigger_width_ns = 100;
+    CHECK(ydpx_open(&g_dev, &d));
+    ydpx_close(&g_dev);
+    d = base_desc(); d.trigger_width_ns = (int64_t)UINT32_MAX;
+    CHECK(ydpx_open(&g_dev, &d));
+    ydpx_close(&g_dev);
     /* the RAM too small for the buffers */
     f->ram_size = 0x00900000u;
     d = base_desc();
@@ -1020,8 +1034,20 @@ static void test_outputs(void) {
     CHECK(r && (r->u.u16[18] & YDPX_OUT_REPLACED));
     CHECK(r && (r->u.u16[18] & YDPX_OUT_PULSE) && (r->u.u16[18] & YDPX_OUT_DEVICE_TIMED));
     CHECK(r && r->u.i64[2] == 1000);
-    /* bad arguments */
+    /* bad arguments: refused, yet each is a FAILED record and counted */
+    ydpx_stats_get(&g_dev, &st);
+    n0 = (int)st.outs_failed;
+    CHECK_I(st.out_err, 0);
     CHECK_I(ydpx_out_pulse(&g_dev, 1, 99), YDPX_ERR_ARG);
+    ring_drain();
+    r = last_rec(YDPX_REC_OUT);
+    CHECK(r && (r->u.u16[18] & YDPX_OUT_FAILED) && !(r->u.u16[18] & YDPX_OUT_FLIP));
+    CHECK(r && r->u.i64[1] == r->u.i64[0] && r->u.i64[2] == 99 && r->u.u32[8] == 1);
+    ydpx_stats_get(&g_dev, &st);
+    CHECK_I(st.outs_failed, n0 + 1);
+    CHECK_I(st.out_err, YDPX_ERR_ARG);
+    CHECK(r && st.out_err_seq == r->u.u16[19]);
+    CHECK_I(st.flips_failed, 0);
     CHECK_I(ydpx_out_pulse(&g_dev, 1, 0), YDPX_ERR_ARG);
     CHECK_I(ydpx_out_pulse(&g_dev, 0x10000, 1000), YDPX_ERR_ARG);
     CHECK_I(ydpx_out_pulse(&g_dev, 1, (int64_t)UINT32_MAX + 1), YDPX_ERR_ARG);
@@ -1089,17 +1115,62 @@ static void test_outputs(void) {
         t.fn(t.ctx, &info);
         CHECK_I(f->n_dout, n0 + 1);
         run(&g_dev, 20000000);
+        ydpx_stats_get(&g_dev, &st);
+        CHECK_I(st.flips, 1);   /* the flush wrote nothing */
+        CHECK_I(st.flips_failed, 0);
+        /* a code wider than DOUT: nothing written, yet the screen's
+         * worker drops the result, so the stats and the log say it */
+        info.flags = 0;
+        info.code = 0x1000000;
+        t.fn(t.ctx, &info);
+        CHECK_I(f->n_dout, n0 + 1);
+        ydpx_stats_get(&g_dev, &st);
+        CHECK_I(st.flips, 2);
+        CHECK_I(st.flips_failed, 1);
+        CHECK_I(st.out_err, YDPX_ERR_ARG);
+        ring_drain();
+        r = last_rec(YDPX_REC_OUT);
+        CHECK(r && (r->u.u16[18] & YDPX_OUT_FLIP) && (r->u.u16[18] & YDPX_OUT_FAILED));
+        CHECK(r && r->u.u32[8] == 0x1000000 && r->u.i64[3] == info.deadline_ns + 4000000);
+        CHECK(r && st.out_err_seq == r->u.u16[19]);
+        /* libdpx fails the write */
+        info.code = 5;
+        f->present = 0;
+        t.fn(t.ctx, &info);
+        f->present = 1;
+        ydpx_stats_get(&g_dev, &st);
+        CHECK_I(st.flips, 3);
+        CHECK_I(st.flips_failed, 2);
+        CHECK_I(st.out_err, YDPX_ERR_DPX);
+        ring_drain();
+        r = last_rec(YDPX_REC_OUT);
+        CHECK(r && (r->u.u16[18] & YDPX_OUT_FLIP) && (r->u.u16[18] & YDPX_OUT_FAILED));
+        CHECK(r && st.out_err_seq == r->u.u16[19]);
+        f->error = 0;
+        run(&g_dev, 20000000);
+        CHECK_I(ydpx_state(&g_dev), YDPX_RUNNING);
+        /* a good flip clears nothing: out_err is the last failure */
+        info.code = 6;
+        t.fn(t.ctx, &info);
+        ydpx_stats_get(&g_dev, &st);
+        CHECK_I(st.flips, 4);
+        CHECK_I(st.flips_failed, 2);
+        CHECK_I(st.out_err, YDPX_ERR_DPX);
+        run(&g_dev, 20000000);
     }
     /* a failed write */
     f->error = 0;
     {
         int before = (int)f->rt_write;
+        ydpx_stats_get(&g_dev, &st);
+        n0 = (int)st.outs_failed;
         f->present = 0;
         CHECK_I(ydpx_out_set(&g_dev, 1, 1), YDPX_ERR_DPX);
         f->present = 1;
         CHECK_I((int)f->rt_write, before);
         ydpx_stats_get(&g_dev, &st);
-        CHECK_I(st.outs_failed, 1);
+        CHECK_I(st.outs_failed, n0 + 1);
+        CHECK_I(st.flips_failed, 2);
         ring_drain();
         r = last_rec(YDPX_REC_OUT);
         CHECK(r && (r->u.u16[18] & YDPX_OUT_FAILED));
@@ -1327,6 +1398,24 @@ static void test_lifecycle(void) {
     run(&g_dev, 3000000);
     CHECK_I(ydpx_state(&g_dev), YDPX_LOST);
     CHECK_I(ydpx_out_set(&g_dev, 1, 1), YDPX_ERR_STATE);
+    {   /* a flip while LOST: refused without the libdpx lock, and shown */
+        yscr_trigger_desc t = ydpx_trigger_channel(&g_dev, 0);
+        yscr_trigger_info info;
+        memset(&info, 0, sizeof info);
+        info.code = 4;
+        info.deadline_ns = g_now + 8000000;
+        t.fn(t.ctx, &info);
+        ydpx_stats_get(&g_dev, &st);
+        CHECK_I(st.flips, 1);
+        CHECK_I(st.flips_failed, 1);
+        CHECK_I(st.out_err, YDPX_ERR_STATE);
+        CHECK_I(st.outs_failed, 2);   /* the set above and the flip */
+        ring_drain();
+        r = last_rec(YDPX_REC_OUT);
+        CHECK(r && (r->u.u16[18] & YDPX_OUT_FLIP) && (r->u.u16[18] & YDPX_OUT_FAILED));
+        CHECK(r && r->u.u32[8] == 4 && r->u.i64[3] == info.deadline_ns && r->u.i64[1] == r->u.i64[0]);
+        CHECK(r && st.out_err_seq == r->u.u16[19] && r->u.u16[19] != 0);
+    }
     CHECK_I(ydpx_pixel_mode(&g_dev, YDPX_PIXEL_RGB), YDPX_ERR_STATE);
     CHECK(strstr(ydpx_error(&g_dev), "the device is lost") != NULL);
     CHECK_I(ydpx_with(&g_dev, 30, with_fn, &sel), YDPX_ERR_STATE);
