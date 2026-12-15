@@ -1151,11 +1151,21 @@ go to nanoseconds by `ytl_ns()`, rounded to nearest.
   track has no landing record for each edge, and the flip log and the
   photodiode are the record. Should `flicker` also be able to expand to
   events, for an edge-by-edge log? At 7.5 Hz for 10 minutes, that is
-  9000 events, 576 KB of storage.
+  9000 events, 576 KB of storage. Proposed answer (2026-12-15,
+  [frequency_tagging_design.md](frequency_tagging_design.md#markers-for-eeg-and-meg)):
+  no; a trigger at the flicker's start, the flip records, and a
+  photodiode on a monitor patch into the amplifier's AUX input.
 - **Flicker rates the display cannot show evenly.** 7.5 Hz at 144 Hz is
   19.2 frames per cycle, so the edges alternate between 19 and 20
   frames. Should the designer warn about this, refuse it, or offer the
-  nearest rate that divides evenly?
+  nearest rate that divides evenly? Proposed answer (2026-12-15,
+  [frequency_tagging_design.md](frequency_tagging_design.md#18-the-load-check)):
+  the player refuses a square wave without a whole number of frames per
+  cycle and per half-cycle, names the nearest exact rates, and snaps
+  only on an explicit opt-in; the uneven wave's computed spectrum has
+  lines 24 to 29 dB below the fundamental every 1.5 Hz. A sine is
+  accepted below half the rate. The draft `flicker()` maps to that
+  document's `tag` step.
 - **Color.** Should a tween on color run in DKL or cone space through
   the `ysp/gfx.h` calibration, with the channels as the coordinates of
   that space? Partly answered 2026-10-06: `ysp/color.h` converts a DKL or

@@ -164,6 +164,11 @@ takes two keys, not 9000. The period is in whole nanoseconds. At 7.5 Hz
 the period is 133,333,333 ns, a third of a nanosecond short per cycle,
 which adds up to 1.5 us after 10 minutes.
 
+Frequency tagging (SSVEP, RIFT) on these tracks, at frame rate and at
+PROPixx sub-frames, with the exact and approximate rates and the
+additions it needs (a periodic op, a value at a sub-frame's onset), is
+in [frequency_tagging_design.md](frequency_tagging_design.md).
+
 ### STEP tracks are quantized like events
 
 A frame-locked flicker has its edges exactly on frame onsets: a 7.5 Hz

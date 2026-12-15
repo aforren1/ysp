@@ -4744,6 +4744,9 @@ The design is [dpx.md](dpx.md#sub-frames-in-yspgfxh), approved
 screen's side is [screen.md](screen.md#sub-frames-v0210). No PROPixx was
 attached: everything below ran on the Linux desktop's GPUs, and the light
 of a sub-frame is not measured (see [dpx.md](dpx.md#what-a-propixx-and-a-photodiode-must-measure)).
+How to tag objects or regions at a frequency in sub-frames (each
+sub-frame's value from its onset t_k) is in
+[frequency_tagging_design.md](frequency_tagging_design.md#propixx-sub-frames).
 
 ### How it fits
 
