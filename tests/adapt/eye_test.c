@@ -1447,13 +1447,18 @@ static void test_connect(void) {
     d.retry_ns = YRT_MS(100);
     CHECK(yeye_open(e, &d));
     sleep_ms(1600);
+    k = F->open_calls;
     yeye_stats_get(e, &st);
     yeye_close(e);
     n = F->open_calls < 32 ? F->open_calls : 32;
     CHECKF(n >= 4 && n <= 6, "%d tries", n);
     CHECKF(F->closes == F->open_calls, "%d opens, %d closes", F->open_calls, F->closes);
     CHECK(!FAKE_LD(&F->lib_alive));
-    CHECK(st.open_fails >= 4 && st.opens == 0);
+    /* every finished try counted, by the tries begun when the stats were
+     * read: a fixed 4 at 1.6 s assumed the fake's 150 ms blocks ran on
+     * time, and a macOS runner's ran long (the 4th try had not ended) */
+    CHECKF(st.open_fails + 1u >= (uint32_t)k && st.open_fails <= (uint32_t)k && st.opens == 0,
+           "%u fails, %u opens, %d tries begun", (unsigned)st.open_fails, (unsigned)st.opens, k);
     for (k = 0; k + 1 < n; k++) {
         int64_t gap = F->open_t0[k + 1] - F->open_t1[k];
         int64_t want = YRT_MS(100) << (k < 3 ? k : 3);
