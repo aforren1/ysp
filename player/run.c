@@ -350,6 +350,14 @@ static yjs_value* pl_header_versions(pl_player* p, yjs_arena* a) {
     yjs_set(a, o, "aep", yjs_new_stringz(a, yaep_version()));
     yjs_set(a, o, "audio", yjs_new_stringz(a, yau_version()));
     if (p->def->format_version >= 2) yjs_set(a, o, "sig", yjs_new_stringz(a, ysig_version()));
+    {
+        /* the device headers a role's family names (devices.c) */
+        int i, k, has[3] = { 0, 0, 0 };
+        for (i = 0; i < p->def->n_roles; i++)
+            for (k = 0; k < p->def->roles[i].n_family; k++) has[pl_xdev_kind(p->def->roles[i].family[k])] = 1;
+        if (has[PL_X_EYE]) yjs_set(a, o, "eye", yjs_new_stringz(a, pl_xdev_versions(PL_X_EYE)));
+        if (has[PL_X_DPX]) yjs_set(a, o, "dpx", yjs_new_stringz(a, pl_xdev_versions(PL_X_DPX)));
+    }
     return o;
 }
 
@@ -411,7 +419,8 @@ static int pl_dataset_open(pl_player* p) {
                     yjs_set(&a, o, "port", yjs_new_stringz(&a, st.found));
                     yjs_set(&a, o, "ident", yjs_new_stringz(&a, st.ident));
                 }
-                if (r->rig || r->keyboard) yjs_set(&a, o, "tier", yjs_new_int(&a, r->def->direction == 0 ? (int)r->source.tier : 0));
+                if (r->x) pl_xdev_session(p, r, &a, o);   /* an eye tracker, a VPixx device */
+                if (r->rig || r->keyboard) yjs_set(&a, o, "tier", yjs_new_int(&a, r->def->direction != 1 ? (int)r->source.tier : 0));
                 if (r->def->min_tier) yjs_set(&a, o, "min_tier", yjs_new_int(&a, r->def->min_tier));
                 if (r->below) yjs_set(&a, o, "below_tier", yjs_new(&a, YJS_TRUE));
                 if (r->rule) yjs_set(&a, o, "rule", yjs_new_stringz(&a, p->trigger_roles[r->rule_out]->name));
@@ -488,6 +497,7 @@ static int pl_streams_open(pl_player* p) {
             p->stims[i].stream = sid;
         }
     pl_at(p, PL_OBJ_NONE, NULL);
+    if (pl_xdev_streams(p) < 0) return -1;   /* an eye role's samples */
     return pl_v2_streams(p);
 }
 
@@ -1716,6 +1726,32 @@ static bool pl_out_pop(pl_player* p, int ch, int q, uint32_t code, int64_t deadl
     return true;
 }
 
+/* The fire an eye tracker's mark answers: its record has the mark's time
+ * and no code. The first fire of queue q at that time; with exact false,
+ * else the last before it (a trigger MOVED to a later vblank). */
+static bool pl_out_pop_at(pl_player* p, int ch, int q, int64_t deadline, bool exact, pl_out_fire* out) {
+    int k = ch * 2 + q, i, hit = -1;
+    if (!p->out_fires) return false;
+    for (i = p->out_head[k]; i != p->out_tail[k]; i++) {
+        const pl_out_fire* f = &p->out_fires[k * PL_OUT_PENDING + i % PL_OUT_PENDING];
+        if (f->deadline == deadline) { hit = i; break; }
+        if (f->deadline > deadline) break;
+        if (!exact) hit = i;
+    }
+    if (hit < 0) return false;
+    while (p->out_head[k] != hit) pl_out_expire(p, ch, p->out_fires[k * PL_OUT_PENDING + p->out_head[k]++ % PL_OUT_PENDING].trial);
+    *out = p->out_fires[k * PL_OUT_PENDING + p->out_head[k]++ % PL_OUT_PENDING];
+    return true;
+}
+
+/* The role whose instance has index device (ydev_roles), or NULL. */
+static pl_role* pl_role_of_device(pl_player* p, uint32_t device) {
+    int k;
+    for (k = 0; device && k < p->def->n_roles; k++)
+        if (p->roles[k].device == device) return &p->roles[k];
+    return NULL;
+}
+
 /* The output counts of a trial: the running trial's, or a row that waits
  * for its records; NULL once the row is written. */
 static pl_out_stats* pl_out_of(pl_player* p, int trial) {
@@ -1736,70 +1772,118 @@ static void pl_out_expire(pl_player* p, int ch, int trial) {
     o[ch].failed++;
 }
 
+/* The trial of a box's or a VPixx device's write: a rule's by the arm its
+ * press falls in, any other's by its queued fire. -1: a write the player
+ * did not ask for (the 0 a box gets after it opens). */
+static int pl_out_match(pl_player* p, int ch, uint32_t fl, uint32_t code, pl_out_fire* fire) {
+    int k;
+    if (fl & YDEV_OUT_RULE) {
+        /* the arm whose window the press falls in: the last one that
+         * opened before it (two input roles may share the output) */
+        for (k = 0; k < p->n_rule_arms[ch] && k < PL_RULE_ARMS; k++) {
+            const pl_rule_arm* a = &p->rule_arms[ch][(p->n_rule_arms[ch] - 1 - k) % PL_RULE_ARMS];
+            if (a->from <= fire->deadline) { fire->trial = a->trial; break; }
+        }
+        return 0;
+    } else {
+        pl_out_fire q;
+        if (!pl_out_pop(p, ch, (fl & YDEV_OUT_FLIP) ? 0 : 1, code, fire->deadline, &q)) return -1;
+        fire->trial = q.trial;
+        if (!(fl & YDEV_OUT_FLIP)) fire->deadline = q.deadline;   /* the frame loop's: the press */
+    }
+    return 0;
+}
+
 /* Each output write since the last frame (YDEV_REC_OUT) goes to events.csv
- * with the device's own times, the write's start as t_s, and its lag (start
- * minus deadline) and failure to its trial's row. The trailing edge of a
- * pulse is in the device's log, not here: one row per code, as --sim. */
+ * with the device's own times, the write's start as t_s (a VPixx device's:
+ * its marker's, PL_OUT_MARKED), and its lag (t_s minus deadline) and
+ * failure to its trial's row. The trailing edge of a pulse is in the
+ * device's log, not here: one row per code, as --sim. */
+static int pl_device_rec(pl_player* p, const yrt_event* r) {
+    const pl_role* ro;
+    uint32_t fl, code;
+    int ch = -1;
+    int64_t t0, t1, mark_t;
+    pl_out_fire fire;
+    pl_out_stats* o;
+    yds_event ev;
+    yin_event in;
+    if (pl_xdev_input_of(r, &in)) {
+        /* an eye tracker's or a VPixx device's event (2.10: device events),
+         * in the trial whose first onset it is at or after */
+        if (!(ro = pl_role_of_device(p, r->aux))) return 0;
+        yds_event_from_input(&ev, &in, ro->def->name, p->in_trial && in.t >= p->trial_start_onset ? p->global_trial - 1 : YTR_MISSING_INT);
+        return pl_event_queue(p, &ev);
+    }
+    if (pl_xdev_mark_of(r, &t0, &t1, &mark_t, &fl)) {
+        /* an eye tracker's mark: its record has no code, so it is matched
+         * by its time, a press's (the frame loop's, exact) or a flip's */
+        if (!(ro = pl_role_of_device(p, r->aux)) || (ch = ro->trigger) < 0) return 0;
+        if (pl_out_pop_at(p, ch, 1, mark_t, true, &fire)) {
+        } else if (pl_out_pop_at(p, ch, 0, mark_t, false, &fire)) {
+            fl |= YDEV_OUT_FLIP;
+        } else {
+            return 0;
+        }
+        code = fire.code;
+    } else {
+        if (r->source != YRT_SRC_DEVICE || r->kind != YDEV_REC_OUT) return 0;
+        fl = r->u.u16[18];
+        if (fl & (YDEV_OUT_TRAILING | YDEV_OUT_REPORTED | YDEV_OUT_FLUSHED)) return 0;
+        /* a box's write, or a VPixx device's: ysp/dpx.h's OUT record has
+         * ysp/device.h's layout and its low flags */
+        if (!(ro = pl_role_of_device(p, r->aux)) || (ch = ro->trigger) < 0) return 0;
+        t0 = r->u.i64[0];
+        t1 = r->u.i64[1];
+        code = r->u.u32[8];
+        fire.trial = -1;
+        fire.deadline = r->u.i64[3];   /* FLIP: the vblank; RULE: the press */
+        if (pl_out_match(p, ch, fl, code, &fire) < 0) return 0;
+    }
+    o = pl_out_of(p, fire.trial);
+    if (o) {
+        int64_t lag = t0 - fire.deadline;
+        o += ch;
+        o->owed--;   /* a rule's fires are owed from the trial's end (pl_end_trial()) */
+        if (fl & YDEV_OUT_FAILED) o->failed++;
+        if (lag > o->lag_max) o->lag_max = lag;
+    } else if (fire.trial >= 0) {
+        /* the trial's row was written without it (the 30-frame bound): the
+         * row counted it failed, and this row says so */
+        fl |= PL_OUT_AFTER_ROW;
+    }
+    yds_event_init(&ev);
+    ev.t_ns = t0;
+    ev.end_ns = t1;
+    ev.deadline_ns = fire.deadline;
+    ev.trial_index = fire.trial;
+    ev.kind = "out";
+    ev.role = p->trigger_roles[ch]->name;
+    ev.code = (int64_t)code;
+    ev.flags = (int)fl;
+    if (fl & PL_OUT_MARKED) ev.ticks = r->u.i64[2];
+    return pl_event_queue(p, &ev);
+}
+
+/* How long a VPixx output's record waits for its marker before it goes with
+ * the write's times: the marker comes with the next poll (1 ms) after the
+ * write, and a vsync write returns before its sync (up to a frame). */
+#define PL_MARK_WAIT_NS 100000000LL
+
 static int pl_devices_drain(pl_player* p) {
     int n, i;
+    yrt_event ready;
     if (!p->ring_open) return 0;
     while ((n = yrt_ring_drain(&p->ring, p->dev_recs, PL_DEV_DRAIN)) > 0) {
         for (i = 0; i < n; i++) {
             const yrt_event* r = &p->dev_recs[i];
-            const ydev_device* dev;
-            uint32_t fl;
-            int k, ch = -1;
-            pl_out_fire fire;
-            pl_out_stats* o;
-            yds_event ev;
-            if (r->source != YRT_SRC_DEVICE || r->kind != YDEV_REC_OUT) continue;
-            fl = r->u.u16[18];
-            if (fl & (YDEV_OUT_TRAILING | YDEV_OUT_REPORTED | YDEV_OUT_FLUSHED)) continue;
-            dev = ydev_role_device(&p->dev_roles, (int)r->aux);
-            for (k = 0; k < p->def->n_roles; k++)
-                if (dev && p->roles[k].dev == dev) ch = p->roles[k].trigger;
-            if (ch < 0) continue;
-            fire.trial = -1;
-            fire.deadline = r->u.i64[3];   /* FLIP: the vblank; RULE: the press */
-            if (fl & YDEV_OUT_RULE) {
-                /* the arm whose window the press falls in: the last one that
-                 * opened before it (two input roles may share the output) */
-                for (k = 0; k < p->n_rule_arms[ch] && k < PL_RULE_ARMS; k++) {
-                    const pl_rule_arm* a = &p->rule_arms[ch][(p->n_rule_arms[ch] - 1 - k) % PL_RULE_ARMS];
-                    if (a->from <= fire.deadline) { fire.trial = a->trial; break; }
-                }
-            } else {
-                pl_out_fire q;
-                /* a write the player did not ask for (the 0 a box gets
-                 * after it opens) matches no queued code */
-                if (!pl_out_pop(p, ch, (fl & YDEV_OUT_FLIP) ? 0 : 1, r->u.u32[8], fire.deadline, &q)) continue;
-                fire.trial = q.trial;
-                if (!(fl & YDEV_OUT_FLIP)) fire.deadline = q.deadline;   /* the frame loop's: the press */
-            }
-            o = pl_out_of(p, fire.trial);
-            if (o) {
-                int64_t lag = r->u.i64[0] - fire.deadline;
-                o += ch;
-                o->owed--;   /* a rule's fires are owed from the trial's end (pl_end_trial()) */
-                if (fl & YDEV_OUT_FAILED) o->failed++;
-                if (lag > o->lag_max) o->lag_max = lag;
-            } else if (fire.trial >= 0) {
-                /* the trial's row was written without it (the 30-frame
-                 * bound): the row counted it failed, and this row says so */
-                fl |= PL_OUT_AFTER_ROW;
-            }
-            yds_event_init(&ev);
-            ev.t_ns = r->u.i64[0];
-            ev.end_ns = r->u.i64[1];
-            ev.deadline_ns = fire.deadline;
-            ev.trial_index = fire.trial;
-            ev.kind = "out";
-            ev.role = p->trigger_roles[ch]->name;
-            ev.code = (int64_t)r->u.u32[8];
-            ev.flags = (int)fl;
-            if (pl_event_queue(p, &ev) < 0) return -1;
+            int h = pl_xdev_out_hold(p, r, &ready);
+            if (h == 0) continue;
+            if (pl_device_rec(p, h > 0 ? &ready : r) < 0) return -1;
         }
     }
+    while (pl_xdev_out_stale(p, p->xdev_ending ? INT64_MAX : yrt_now_ns() - PL_MARK_WAIT_NS, &ready))
+        if (pl_device_rec(p, &ready) < 0) return -1;
     return 0;
 }
 
@@ -1827,6 +1911,14 @@ static int pl_response_trigger(pl_player* p, const yrsp_result* r) {
             p->out_now[ch].n++;
             pl_out_push(p, ch, 1, p->global_trial - 1, r->t_response, (uint32_t)code);
             (void)ydev_out_mark(o->dev, (uint32_t)code, NULL);   /* as the role's pulse_s says; a failure is in its record */
+            return 0;
+        }
+        if (o && o->x) {
+            /* a DOUT pulse, or a mark at the press (devices.c); a refused
+             * write has no record, and its row counts it failed */
+            p->out_now[ch].n++;
+            pl_out_push(p, ch, 1, p->global_trial - 1, r->t_response, (uint32_t)code);
+            (void)pl_xdev_out_now(p, (pl_role*)o, (uint32_t)code, r->t_response);
             return 0;
         }
     }
@@ -2131,7 +2223,7 @@ int pl_on_fired(pl_player* p, const yscr_frame* f, int n) {
             pl_out_stats* o = &p->out_now[e->target];
             o->n++;
             if (ok != YSCR_OK) o->failed++;
-            if (ok == YSCR_OK && p->ring_open && pl_trigger_role(p, e->target)->dev) {
+            if (ok == YSCR_OK && p->ring_open && (pl_trigger_role(p, e->target)->dev || pl_trigger_role(p, e->target)->x)) {
                 /* a device writes it at the vblank: its record gives the
                  * times (pl_devices_drain()) */
                 pl_out_push(p, e->target, 0, p->global_trial - 1, e->onset, (uint32_t)e->code);
@@ -2262,6 +2354,8 @@ int pl_frame(pl_player* p, const yscr_frame* f) {
          * instrumentation off (ysp/rt.h, THE MODE) */
         YRT_ZONE(zd, "pl.devices_drain");
         rc = pl_devices_drain(p);
+        /* an eye tracker's samples to its stream (devices.c) */
+        if (rc == 0) rc = pl_xdev_frame(p);
         YRT_ZONE_END(zd);
         if (rc < 0) return -1;
     }
@@ -2350,7 +2444,18 @@ int pl_frame(pl_player* p, const yscr_frame* f) {
         int64_t t0 = p->args.measure ? yrt_real_ns() : 0;
         YRT_ZONE(zf, "pl.feed_screen");
         if (pl_v2_polls(p)) pl_v2_feed_keys(p);
-        else (void)yrsp_feed_screen(&p->scr, p->collectors, p->n_collectors);
+        else if (p->xdev_feeds) {
+            /* yrsp_feed_screen()'s loop, and the mouse's positions to an
+             * eye role whose family takes them (devices.c) */
+            SDL_Event sev;
+            yrsp_input in;
+            int k;
+            while (yscr_poll(&p->scr, &sev, NULL))
+                if (yscr_event_input(&p->scr, &sev, &in)) {
+                    for (k = 0; k < p->n_collectors; k++) yrsp_feed(&p->collectors[k], &in);
+                    pl_xdev_input(p, &in);
+                }
+        } else (void)yrsp_feed_screen(&p->scr, p->collectors, p->n_collectors);
         YRT_ZONE_END(zf);
         if (p->args.measure && yrt_real_ns() - t0 > p->work_input_max_ns) {
             p->work_input_max_ns = yrt_real_ns() - t0;
@@ -2791,6 +2896,8 @@ int pl_run(pl_player* p) {
         ygfx_end(&p->gfx);
         if (yscr_flip(&p->scr) != YSCR_OK) break;
     }
+    /* the trackers' recordings stopped, their last samples and marks in */
+    if (!p->args.sim && (pl_xdev_end(p) < 0 || pl_devices_drain(p) < 0)) return -1;
     if (pl_v2_finish(p) < 0) return -1;
     /* by count, not head != tail: a full ring has head == tail */
     for (i = 0; i < PL_PENDING_ROWS; i++) {
@@ -2816,6 +2923,11 @@ int pl_run(pl_player* p) {
         }
         if (yds_session_set(&p->ds, "node_seeds", arr) < 0) pl_fail(p, "session.json: %s", yds_error(&p->ds));
         if (pl_v2_session_end(p, &a) < 0) pl_fail(p, "session.json: %s", yds_error(&p->ds));
+        {
+            /* what each eye tracker and VPixx device counted (devices.c) */
+            yjs_value* xs = pl_xdev_session_end(p, &a);
+            if (xs && yds_session_set(&p->ds, "devices_end", xs) < 0) pl_fail(p, "session.json: %s", yds_error(&p->ds));
+        }
         /* leaf runs past the log: their seeds re-derive from the session's */
         if (yds_session_set(&p->ds, "node_seeds_unlogged", yjs_new_int(&a, p->n_seeds_unlogged)) < 0) pl_fail(p, "session.json: %s", yds_error(&p->ds));
         if (p->aborted) {

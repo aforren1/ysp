@@ -23,7 +23,7 @@ never reused, so a handle kept past its `close` always raises
 | `ysp_device.c` | [ysp/device.h](../../include/ysp/device.h) | [example_device.m](example_device.m) |
 | `ysp_rigfile.c` | [ysp/rigfile.h](../../include/ysp/rigfile.h) | [example_rigfile.m](example_rigfile.m) |
 | `ysp_response.c` | [ysp/response.h](../../include/ysp/response.h) | [example_response.m](example_response.m) |
-| `ysp_eye.c` | [ysp/eye.h](../../include/ysp/eye.h) | [example_eye.m](example_eye.m), [test_mex_eye.m](test_mex_eye.m) |
+| `ysp_eye.c` | [ysp/eye.h](../../include/ysp/eye.h) | [example_eye.m](example_eye.m), [test_mex_eye.m](test_mex_eye.m), [test_mex_eye_webcam.m](test_mex_eye_webcam.m) |
 | `ysp_timeline.c` | [ysp/timeline.h](../../include/ysp/timeline.h) | [example_timeline.m](example_timeline.m) |
 | `ysp_dataset.c` | [ysp/dataset.h](../../include/ysp/dataset.h) | [example_dataset.m](example_dataset.m) |
 | `ysp_audio.c` | [ysp/audio.h](../../include/ysp/audio.h) | [example_audio.m](example_audio.m), [test_mex_audio.m](test_mex_audio.m) |
@@ -686,7 +686,7 @@ are gone. The event fields stay numbers. 2.1.0 adds the caller's kinds
 9 to 15 as `'user+1'` to `'user+7'` (`'user'` is 8), in a desc's and a
 rule choice's `kind` and in `'info'`, `'source'` and `'rule_fires'`
 ([Caller-reserved ranges](../../docs/bindings.md#caller-reserved-ranges)).
-`ysp_rigfile` 2.1.0 takes and gives the same names.
+`ysp_rigfile` 2.2.0 takes and gives the same names.
 
 Close in this order: the input that a rule watches, the rule, then the
 output. `clear ysp_device` and interpreter exit close the rest in that
@@ -701,14 +701,14 @@ and loop.
 | Command | Returns | Notes |
 |---|---|---|
 | `'load' [, name]`, `'load_file', path`, `'parse', text [, dir]`, `'new' [, rig]` | handle | `ysp_rigfile:missing` (no file), `:folder` (no rig folder, or one that another user can write), `:json`, `:format` (the message names the field) |
-| `'info', p` | struct | `rig`, `written`, `dir`, `notes` (cell), `hash`, `ppd`, `view`, `display` (`calibration_check` a check name), `roles` (a struct array: `name`, `family` (a name), `key`, ...; times in seconds, `[]` for none; `latency` and `bounds` with `check`, a name: `'none'`, `'ok'`, `'missing'`, `'changed'`, `'differs'`, `'not_run'`; 1.2.0: `eye` with `host`, `port`, `serial`, `clock` (`'bracket'` or `'sdk'`), `max_width`, `tcp`, and `dpx` with `model` (ysp_dpx's name, `'viewpixx'`; `''` for any), `din` (`box`, `sync`, `active_low`, or `[]`), `debounce`, `pixel_mode` (`'off'`, `'rgb'`, `'gb'`, `'b'`), `rear`, `ceiling`, each `[]` off its families), `signals` (1.1.0: a struct array of `name`, `adapter`, `units`, `per_count` `[x y]`, `device`, `lo` and `hi` (`[]` for no bounds), `late` (seconds, `[]` for none)) |
-| `'role', p, name`, `'desc', p, role` | struct | `desc` is the struct for `ysp_device('open', ...)` (`family` a name; `pulse` only when the rig fixes it); for an eye role the one for `ysp_eye('open', ...)` (`backend`, `address`, `port`, `role`, `clock`, `neon_tcp`, and `serial` and `max_width` when the rig names them); for a dpx role the one for `ysp_dpx('open', ...)` (`role`, `key`, `debounce`, and `box_bits`, `sync_bits`, `active_low` when the rig names its DIN wiring; the role's `pulse`, `pixel_mode`, `rear` and `ceiling` are for calls after the open). It raises `:format` for an unbound or `lsl` role (ysp/net.h opens that) |
+| `'info', p` | struct | `rig`, `written`, `dir`, `notes` (cell), `hash`, `ppd`, `view`, `display` (`calibration_check` a check name), `roles` (a struct array: `name`, `family` (a name), `key`, ...; times in seconds, `[]` for none; `latency` and `bounds` with `check`, a name: `'none'`, `'ok'`, `'missing'`, `'changed'`, `'differs'`, `'not_run'`; 1.2.0: `eye` with `host`, `port`, `serial`, `clock` (`'bracket'` or `'sdk'`), `max_width`, `tcp` (2.2.0: and `camera`, `camera_size` `[w h]`, `threads`, `workers`, each `[]` when unset, `cpus` a row), and `dpx` with `model` (ysp_dpx's name, `'viewpixx'`; `''` for any), `din` (`box`, `sync`, `active_low`, or `[]`), `debounce`, `pixel_mode` (`'off'`, `'rgb'`, `'gb'`, `'b'`), `rear`, `ceiling`, each `[]` off its families), `signals` (1.1.0: a struct array of `name`, `adapter`, `units`, `per_count` `[x y]`, `device`, `lo` and `hi` (`[]` for no bounds), `late` (seconds, `[]` for none)) |
+| `'role', p, name`, `'desc', p, role` | struct | `desc` is the struct for `ysp_device('open', ...)` (`family` a name; `pulse` only when the rig fixes it); for an eye role the one for `ysp_eye('open', ...)` (`backend`, `port`, `role`, `clock`, `neon_tcp`, and `address`, `serial` and `max_width` when the rig names them; a mouse role has no `address`); for a dpx role the one for `ysp_dpx('open', ...)` (`role`, `key`, `debounce`, and `box_bits`, `sync_bits`, `active_low` when the rig names its DIN wiring; the role's `pulse`, `pixel_mode`, `rear` and `ceiling` are for calls after the open). A `webcam` role (2.3.0) adds `cam`, a struct of what the rig names (`max_w`, `max_h`, `threads`, `workers`, `cpus`, `ppd`); add `cam.model_dir` before `ysp_eye('open', ...)`. It raises `:format` for an unbound or `lsl` role (ysp/net.h opens that) |
 | `'source', p, role_or_info` | struct | The tier rule by role name, or for `ysp_device('info', h)`: `kind` and `tier` names, `partial` logical |
 | `'text', p`, `'hash', p` | string | The canonical JSON and its SHA-256 |
-| `'bind', p, role, family, key`, `'remove', p, role`, `'set_view', p, dist_mm, width_mm, width_px`, `'clear_view', p` | none, logical | Changes in memory. `family` is a name (a ysp/box.h family, `lsl`, `eyelink`, `pupil_neon`, `pupil_core`, `dpx`); a number is refused (2.0.0) |
+| `'bind', p, role, family, key`, `'remove', p, role`, `'set_view', p, dist_mm, width_mm, width_px`, `'clear_view', p` | none, logical | Changes in memory. `family` is a name (a ysp/box.h family, `lsl`, `eyelink`, `pupil_neon`, `pupil_core`, `dpx`, and 2.2.0 `mouse`, `webcam`); a number is refused (2.0.0) |
 | `'set_option', p, role, name, value` | none | One option of the role (1.2.0). A char value is JSON text, a bare word a string (`'sdk'`, `'{"16": "blue"}'`); `[]` removes the option; a logical, a real scalar or a scalar struct of those (`struct('box', 255, 'sync', 256, 'active_low', 0)`) is converted. A value the file refuses raises `:format` with the reader's message and changes nothing; no such role `:missing` |
 | `'save', p [, name]`, `'save_file', p, path`, `'close', p` | none | |
-| `'dir'`, `'path' [, name]`, `'version'` | string | `'version'` is 2.1.0 (2.1.0: a kind `'user+1'` to `'user+7'`; 2.0.0: enums as names; `'check_name'`, `family_id` and the `*_name` fields removed) |
+| `'dir'`, `'path' [, name]`, `'version'` | string | `'version'` is 2.2.0 (2.2.0: the mouse and webcam families; 2.1.0: a kind `'user+1'` to `'user+7'`; 2.0.0: enums as names; `'check_name'`, `family_id` and the `*_name` fields removed) |
 
 Under Octave, `clear` runs the exit hook of a MEX file but keeps the
 library loaded. Since 2026-10-25 `ysp_mex_util.h` hooks again after a
@@ -750,8 +750,8 @@ gives a missing `bool`), and a reader (the header has none; use
 ## ysp_eye
 
 `ysp_eye` wraps [ysp/eye.h](../../include/ysp/eye.h): EyeLink, Pupil Labs
-Neon and Pupil Labs Core trackers, and a mouse emulation, on the ysp_rt
-clock. It includes
+Neon and Pupil Labs Core trackers, a webcam, and a mouse emulation, on the
+ysp_rt clock. It includes
 `ysp_mex_util.h`, `ysp_mex_enum.h` and `../python/ysp_eye/ysp_eye_bind.h`
 (the event queue, the fake's controls and the enum tables, shared with the
 Python binding; the input sets come from `bindings/share/`),
@@ -779,7 +779,7 @@ Python classes: `c.SampleFlag.LEFT`, `c.EyeControl.FIXATION`,
 
 `functionSignatures.json`, in this folder, gives MATLAB R2018a and later
 tab completion of the commands and of the choices of `'cal_start'` and
-`'mouse_feed'`. Keep it beside the MEX file (`build.m` writes the MEX file
+`'mouse_feed'`, and names the class of `'cam_feed'`'s frame (3-D `uint8`). Keep it beside the MEX file (`build.m` writes the MEX file
 here). MATLAB cannot complete the field values of a struct, so the choices
 of the `'open'` struct are not completed; the error message lists them.
 Octave ignores the file. `test_mex_eye.m` checks it against the MEX
@@ -829,11 +829,53 @@ ysp_eye('mouse_feed', h, NaN, NaN, [], 'blink');
 The knobs and the rules are in [docs/eye.md](../../docs/eye.md), "The
 mouse emulation".
 
+### How-to: track gaze with a webcam
+
+The `'webcam'` backend runs saccade.js's models on ONNX Runtime
+([docs/eye.md](../../docs/eye.md), "The webcam backend"). The frames come
+from your camera code; the tracker does not open a camera. Get the
+runtime and the models with `tools/vendor_eye_cam.py --write`.
+
+```matlab
+cam = webcam();                               % MATLAB Support Package for USB Webcams
+h = ysp_eye('open', struct('backend', 'webcam', 'screen', [1920 1080], ...
+    'lib_path', 'third_party/onnxruntime/linux_x64/libonnxruntime.so', ...
+    'cam', struct('model_dir', 'third_party/eye_cam/models', 'ppd', 36)));
+ysp_eye('wait_running', h, 10);
+img = snapshot(cam);                          % H x W x 3 uint8, RGB
+ysp_eye('cam_feed', h, img, ysp_eye('now')); % the capture time in seconds
+```
+
+1. Open the tracker. Without `lib_path`, it loads the runtime from
+   `$YSP_ONNXRUNTIME_PATH`, then the platform's names. Without
+   `cam.model_dir`, it reads `$YSP_EYE_CAM_MODELS`.
+2. Feed each frame with its capture time in seconds on `ysp_eye('now')`.
+   Without `t`, or with `[]`, the time is the time of the call.
+3. Calibrate with `'cal_start'` and `'cal_poll'`, as for the other
+   backends, and feed the frames during the calibration.
+
+`'cam_feed'` takes an H x W x 3 `uint8` RGB array, as `snapshot` and
+`imread` give it. MATLAB keeps the array column-major, one plane per
+color, so the MEX function puts the pixels in rows (in 32 x 32 tiles, into
+a buffer that the handle keeps) and the header copies them once into its
+queue. At 1280 x 720 this takes 0.6 to 0.9 ms in MATLAB R2024a, about
+what `permute(img, [3 2 1])` costs on six threads, and half of what
+Octave's `permute` costs
+([docs/bindings.md](../../docs/bindings.md#eye-trackers-yspeye-ysp_eye)).
+
+The `cam` struct takes the fields of `yeye_cam_desc`, with times in
+seconds: `model_dir` (a folder, or a bundle file), `max_w` and `max_h` (the largest frame; 1280 x
+720), `threads` (2), `settle` (1.0) and `capture` (0.5) for each
+calibration target, `ppd`, `lambda` (3), `max_rows` (2048),
+`image_mode`, `cpus` (a vector of CPU numbers, Linux only), `workers`
+(2). A missing field takes the header's default. `ort_api_base` is not
+bound: use `lib_path`.
+
 ### Commands
 
 | Command | Returns | Notes |
 |---|---|---|
-| `'open', desc` | handle | `desc`: `backend` (`'eyelink'`, `'pupil_neon'`, `'pupil_core'`, `'mouse'`; required), `address`, `port`, `role`, `device` (default 1), `lib_path`, `dummy`, `screen` `[w h]`, `gaze_events`, `stream` (samples, a power of two, default 16384; 0 for none), `queue` (events, default 4096), `clock` (`'bracket'`, `'sdk'`), `msg_offset` (`'text'`, `'exectime'`), `probe`, `max_width`, `retry`, `silent` (`Inf`: never LOST), `poll`, `no_elevate`, `neon_tcp`, `fake` (the fake libeyelink_core), `serial` (Neon only: the module serial to accept; another unit makes the tracker FAILED before a sample; on EyeLink, Core or the mouse emulation, `ysp_eye:open`), `mouse` (backend `'mouse'`: a struct of knobs, `rate_hz`, `eyes` (`'both'`, `'left'`, `'right'`), `ppd`, `noise_px`, `offset_x`, `offset_y`, `dropout`, `latency`, `clock_offset`, `drift_ppm`, `sacc_deg_s`, `vel_window`, `seed`). Times in seconds. An unknown field raises `ysp_eye:arg` |
+| `'open', desc` | handle | `desc`: `backend` (`'eyelink'`, `'pupil_neon'`, `'pupil_core'`, `'mouse'`, `'webcam'`; required), `address`, `port`, `role`, `device` (default 1), `lib_path`, `dummy`, `screen` `[w h]`, `gaze_events`, `stream` (samples, a power of two, default 16384; 0 for none), `queue` (events, default 4096), `clock` (`'bracket'`, `'sdk'`), `msg_offset` (`'text'`, `'exectime'`), `probe`, `max_width`, `retry`, `silent` (`Inf`: never LOST), `poll`, `no_elevate`, `neon_tcp`, `fake` (the fake libeyelink_core), `serial` (Neon only: the module serial to accept; another unit makes the tracker FAILED before a sample; on EyeLink, Core or the mouse emulation, `ysp_eye:open`), `mouse` (backend `'mouse'`: a struct of knobs, `rate_hz`, `eyes` (`'both'`, `'left'`, `'right'`), `ppd`, `noise_px`, `offset_x`, `offset_y`, `dropout`, `latency`, `clock_offset`, `drift_ppm`, `sacc_deg_s`, `vel_window`, `seed`), `cam` (backend `'webcam'`: a struct of settings, above). Times in seconds. An unknown field raises `ysp_eye:arg` |
 | `'wait_running', h, timeout` | logical | `Inf` waits without end. `ysp_eye:failed` when the tracker ends FAILED |
 | `'newest_row', h` | 1x14 double, or `[]` | `[t x_l y_l x_r y_r pupil_l pupil_r q_l q_r ppd_x ppd_y seq flags unc]`, `flags` of `c.SampleFlag`. The frame loop's form |
 | `'newest', h` | struct, or `[]` | `t`, `t_ns` and `dev_ns` (int64), `x`, `y`, `pupil`, `q` (1x2, `[left right]`), `ppd` (`[x y]`), `seq`, `flags`, `unc` |
@@ -846,11 +888,14 @@ mouse emulation".
 | `'file_open', h, name [, timeout]`, `'file_close', h [, timeout]`, `'file_receive', h, src, dest [, timeout]` | none, double | The tracker's data file; `file_receive` returns the bytes written (default timeout 120 s, > 0) |
 | `'cal_start', h, what [, x, y]`, `'cal_poll', h`, `'cal_accept', h`, `'cal_key', h, key`, `'cal_stop', h` | none, struct | `what`: `'calibrate'`, `'validate'`, `'drift'`. `cal_poll`: `state` (`'idle'`, `'starting'`, `'setup'`, `'target'`, `'result'`, `'done'`, `'failed'`, `'aborted'`), `what`, `visible`, `x`, `y`, `target_seq`, `result`, `err_mean`, `err_max`, `message` |
 | `'mouse_feed', h, x, y [, t [, state]]` | none | Backend `'mouse'`: the position in display pixels at `t` (`[]` or omitted: now). `state` `'blink'` (the eyes are closed) or `'lost'` (out of view); `x`, `y` may then be `NaN`. `:na` on another backend, `:full` when 1024 feeds wait |
+| `'cam_feed', h, img [, t]` | none | Backend `'webcam'`: one H x W x 3 `uint8` frame captured at `t` (`[]` or omitted: now). `:arg` for another class or shape; a frame larger than `cam.max_w` x `cam.max_h` raises `:arg` and counts in `refused`. `:na` on another backend, `:state` after `'cam_lost'` or FAILED |
+| `'cam_lost', h [, why]` | none | Backend `'webcam'`: the camera stopped; the tracker goes FAILED with `why` as its error |
+| `'cam_stats', h` | struct | Backend `'webcam'`: `fed`, `refused`, `dropped`, `processed`, `faces`, `lost`, `stalls`, `rows`, `calibrated` (logical), `latency` and `stalled_since` (seconds; `NaN` when no stall), `stages`: a struct per stage (`wait`, `detector`, `landmarks`, `strip`, `embedding`, `total`, `queue`) of `n`, `mean`, `p50`, `p99`, `max` in seconds |
 | `'map_time', h, dev_ns` | double, or `[]` | A device time on the ysp_rt clock; `[]` before the fit |
 | `'stats', h`, `'info', h`, `'source', h`, `'state', h`, `'error', h` | struct, struct, struct, name, string | `state`: `'closed'`, `'opening'`, `'running'`, `'lost'`, `'failed'`. `stats.state`, `stats.record`, `stats.last_result` (`'ok'` or an error id's name), `info.backend`, `info.eyes`, `info.units`, `info.pupil_unit`, `source.kind`, `source.tier` are names; `source.partial` is logical. `info.serial` (1.1.0): Neon's module serial, `''` for EyeLink and Core, which report none |
 | `'close', h` | none | Stops a recording, closes the file and the link, ends the reader |
 | `'fake_reset' [, knobs]`, `'fake_set', knobs`, `'fake_state'`, `'fake_messages'` | none, struct | The fake's controls, for tests. `fake_reset` raises `:busy` while a tracker is open on the fake |
-| `'now'`, `'constants'`, `'version'` | | `constants`: the numbers of the numeric arrays only (above). `version`: the MEX function's (2.0.0); the second output is ysp/eye.h's |
+| `'now'`, `'constants'`, `'version'` | | `constants`: the numbers of the numeric arrays only (above). `version`: the MEX function's (2.2.0); the second output is ysp/eye.h's |
 
 Error ids: `ysp_eye:arg`, `:state`, `:tracker`, `:timeout`, `:na` (not on
 this backend), `:full`, `:busy`, `:open`, `:failed`, `:handle`, `:usage`.

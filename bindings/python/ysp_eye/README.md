@@ -1,8 +1,8 @@
 # ysp.eye Python binding
 
 A CPython extension that wraps [ysp/eye.h](../../../include/ysp/eye.h):
-EyeLink, Pupil Labs Neon and Pupil Labs Core trackers, and a mouse
-emulation, on the ysp_rt clock.
+EyeLink, Pupil Labs Neon and Pupil Labs Core trackers, a webcam, and a
+mouse emulation, on the ysp_rt clock.
 It gives the newest sample, a stream of every sample, fixation, saccade
 and blink events, marks, commands, recording, the tracker's data file and
 calibration. It uses the Limited API (one abi3 wheel per platform for
@@ -139,6 +139,60 @@ off by default: `rate_hz` (1000), `eyes` (an `Eye`: `BOTH`, `LEFT`, `RIGHT`),
 and the result keeps an offset correction. The rules are in
 [docs/eye.md](../../../docs/eye.md), "The mouse emulation".
 
+## How-to: track gaze with a webcam
+
+`Backend.WEBCAM` runs saccade.js's models on ONNX Runtime
+([docs/eye.md](../../../docs/eye.md), "The webcam backend"). The frames
+come from your camera code (OpenCV, PsychoPy, a capture card): the
+tracker does not open a camera. Get the runtime and the models with
+`tools/vendor_eye_cam.py --write`.
+
+```python
+import cv2
+cap = cv2.VideoCapture(0)
+eye = ye.Tracker(ye.Backend.WEBCAM, screen=(1920, 1080),
+                 lib_path="third_party/onnxruntime/linux_x64/libonnxruntime.so",
+                 cam={"model_dir": "third_party/eye_cam/models", "ppd": 36})
+eye.wait_running(10.0)
+ok, frame = cap.read()
+eye.cam_feed(frame, ye.now(), format=ye.PixelFormat.BGR24)   # OpenCV gives BGR
+```
+
+1. Open the tracker. Without `lib_path`, it loads the runtime from
+   `$YSP_ONNXRUNTIME_PATH`, then the platform's names. Without
+   `model_dir`, it reads `$YSP_EYE_CAM_MODELS`.
+2. Feed each frame with its capture time in seconds on `ye.now()`. With
+   `t=None`, the time is the time of the call.
+3. Calibrate with `cal_start(ye.CalWhat.CALIBRATE)` and `cal_poll()`, as
+   for the other backends, and feed the frames during the calibration.
+
+`cam_feed()` takes any object with the buffer protocol that holds an
+H x W x 3 or H x W x 4 array of `uint8`: a NumPy array or any view of one
+(a crop, a flipped or a transposed view, a channel slice), an OpenCV
+`Mat`, a `memoryview`. The binding copies it in C order, as the other
+bindings copy buffers, and the header copies it into its queue: 62 us at
+640 x 480 and 200 us at 1280 x 720 for both copies. The format is `RGB24`
+for 3 channels and `RGBA32` for 4, unless you give `format=`.
+
+The `cam=` keys are the fields of `yeye_cam_desc`, with times in
+seconds: `model_dir` (a folder, or a bundle file), `max_w` and `max_h` (the largest frame; 1280 x
+720), `threads` (ONNX Runtime threads per model; 2), `settle` (1.0) and
+`capture` (0.5) for each calibration target, `ppd` (for the errors in
+degrees), `lambda` (the ridge; 3), `max_rows` (2048), `image_mode`
+(the detector on each frame, no smoothing), `cpus` (a list of CPU
+numbers, Linux only), `workers` (2; 1 runs all stages on one thread). A
+key that you do not give takes the header's default. An unknown key
+raises `ValueError`. `ort_api_base` is not bound: use `lib_path`.
+
+`cam_stats()` gives the counters (`fed`, `refused`, `dropped`,
+`processed`, `faces`, `lost`, `stalls`, `rows`), `calibrated`,
+`latency` and `stalled_since` (seconds; `None` when no stall), and
+`stages`: one dict per stage (`wait`, `detector`, `landmarks`, `strip`,
+`embedding`, `total`, `queue`) with `n`, `mean`, `p50`, `p99` and `max`
+in seconds. After `close()`, it gives the counters at the close.
+`cam_lost(why)` makes the tracker FAILED with `why` as its error, for a
+camera that stops.
+
 ## Types
 
 Every closed set of values is an `enum.IntEnum` (`IntFlag` for a set of
@@ -147,7 +201,7 @@ binding reads too. There is one spelling for each value:
 
 - An argument takes the member only: `Tracker(ye.Backend.EYELINK)`,
   `clock=ye.Clock.SDK`, `cal_start(ye.CalWhat.DRIFT, x, y)`,
-  `mouse={"eyes": ye.Eye.LEFT}`. A name (`"eyelink"`), a bare int or a
+  `mouse={"eyes": ye.Eye.LEFT}`, `format=ye.PixelFormat.BGR24`. A name (`"eyelink"`), a bare int or a
   member of another enum raises `TypeError`, for example
   `backend: expected ysp.eye.Backend, got str`.
 - A scalar result is the member: `state`, `record_state`, `backend`,
@@ -178,7 +232,7 @@ editor completes `ye.Backend.` and the keys of `info()`. The dicts of
 
 | Name | What it is |
 |---|---|
-| `Tracker(backend, *, address=None, port=0, role=None, device=1, lib_path=None, dummy=False, screen=None, gaze_events=False, stream=16384, queue=4096, clock=Clock.BRACKET, msg_offset=MsgOffset.TEXT, probe=None, max_width=None, retry=None, silent=None, poll=None, no_elevate=False, neon_tcp=False, fake=False, serial=None, mouse=None)` | Opens a tracker and starts its reader thread. `backend`: a `Backend`. `screen=(w, h)` in display pixels. `stream=0`: no ring. `fake=True`: the fake libeyelink_core (`EYELINK` only). `serial` (Neon only): the module serial to accept; another unit at the address makes the tracker `FAILED` before a sample. EyeLink, Core and the emulation report no serial, so `serial` on those raises `Error`. `mouse=`: a dict of the emulation's knobs (`MOUSE` only) |
+| `Tracker(backend, *, address=None, port=0, role=None, device=1, lib_path=None, dummy=False, screen=None, gaze_events=False, stream=16384, queue=4096, clock=Clock.BRACKET, msg_offset=MsgOffset.TEXT, probe=None, max_width=None, retry=None, silent=None, poll=None, no_elevate=False, neon_tcp=False, fake=False, serial=None, mouse=None, cam=None)` | Opens a tracker and starts its reader thread. `backend`: a `Backend`. `screen=(w, h)` in display pixels. `stream=0`: no ring. `fake=True`: the fake libeyelink_core (`EYELINK` only). `serial` (Neon only): the module serial to accept; another unit at the address makes the tracker `FAILED` before a sample. EyeLink, Core and the emulation report no serial, so `serial` on those raises `Error`. `mouse=`: a dict of the emulation's knobs (`MOUSE` only). `cam=`: a dict of the webcam's settings (`WEBCAM` only) |
 | `Tracker.wait_running(timeout)` | `True` when `RUNNING`, `False` on timeout; raises `Error` when the tracker ends `FAILED` |
 | `Tracker.newest()` | The newest `Sample`, or `None` |
 | `Tracker.samples(max=0)` | The stream's samples as a dict of `array.array` columns |
@@ -190,6 +244,9 @@ editor completes `ye.Backend.` and the keys of `info()`. The dicts of
 | `Tracker.file_open(name, timeout=5.0)`, `.file_close(timeout=5.0)`, `.file_receive(src, dest, timeout=120.0)` | The tracker's data file; `file_receive` returns the bytes written |
 | `Tracker.cal_start(what, x=0.0, y=0.0)`, `.cal_poll()`, `.cal_accept()`, `.cal_key(key)`, `.cal_stop()` | Calibration, validation and drift check (`what`: a `CalWhat`); `cal_poll` returns a `Cal` |
 | `Tracker.mouse_feed(x, y, t=None, *, blink=False, lost=False)` | `MOUSE`: the position in display pixels at `t` (default now). `blink`: the eyes are closed; `lost`: out of view. Any thread |
+| `Tracker.cam_feed(frame, t=None, *, format=None)` | `WEBCAM`: one frame (a buffer of H x W x 3 or 4 `uint8`) captured at `t` (default now). `format`: a `PixelFormat`. Raises `Error` for a frame that the header refuses (`BUSY`: another thread is in `cam_feed`) |
+| `Tracker.cam_lost(why=None)` | `WEBCAM`: the camera stopped; the tracker goes `FAILED` with `why` |
+| `Tracker.cam_stats()` | `WEBCAM`: the feed's counters and the stage times (see "How-to: track gaze with a webcam") |
 | `Tracker.map_time(dev_ns)` | A device time (ns) on the ysp_rt clock in seconds, or `None` before the fit |
 | `Tracker.stats()`, `.info()`, `.source()` | Counters and clock fits; the tracker's model, units, rate and `serial` (Neon's module serial; `""` for EyeLink and Core, which report none); the events' source entry |
 | `Tracker.close()` | Stops a recording, closes the file and the link, and ends the reader. Twice is harmless |
@@ -199,7 +256,7 @@ editor completes `ye.Backend.` and the keys of `info()`. The dicts of
 | `Cal` | A structseq: `state` (a `CalState`), `what` (a `CalWhat` or `None`), `visible`, `x`, `y`, `target_seq`, `result`, `err_mean`, `err_max`, `message` |
 | `now()` | Seconds on the ysp_rt clock |
 | `fake_reset(**knobs)`, `fake_set(**knobs)`, `fake_state()`, `fake_messages()` | The fake's controls, for tests |
-| `Backend`, `Clock`, `MsgOffset`, `CalWhat`, `Eye` | The argument enums (`Eye` is also an event's `code` and `info()["eyes"]`) |
+| `Backend`, `Clock`, `MsgOffset`, `CalWhat`, `Eye`, `PixelFormat` | The argument enums (`Eye` is also an event's `code` and `info()["eyes"]`) |
 | `State`, `RecordState`, `CalState`, `Units`, `PupilUnit`, `ErrorCode`, `SampleFlag` | The result enums of ysp/eye.h |
 | `EyeControl`, `EventMods` | The values of an eye event's `control` and `mods` (ysp/eye.h). `kind`, `type`, `flags` and `stamp` take `ysp.input`'s `Kind`, `EventType`, `EventFlag` and `Tier`, which `source()["kind"]` and `["tier"]` return too (since 0.2.1.1; this module does not re-export them) |
 | `TEXT_MAX`, `QUEUE` | Limits: a mark's bytes with the NUL (241), the marks queued before `ErrorCode.FULL` (32) |
@@ -212,7 +269,9 @@ binding rounds to the nearest nanosecond for the C call and refuses a
 negative or NaN time. `math.inf` is "forever" for `wait()` and
 `wait_running()`, and "never" for `silent` (never LOST). A sample's and an
 event's `t_ns` is the exact C value beside `t`; `dev_ns` is the device's
-own time; `unc` is the C `unc_us` in seconds. Gaze is in the units of
+own time; `unc` is the C `unc_us` in seconds. The webcam's `cam_feed()` time,
+`cam=`'s `settle` and `capture`, and `cam_stats()`'s `latency`,
+`stalled_since` and stage times are seconds too. Gaze is in the units of
 `info()["units"]`: display pixels for EyeLink, scene camera pixels for
 Neon, normalized scene coordinates for Core, display pixels for the mouse
 emulation.
@@ -251,6 +310,13 @@ pytest tests
 that a name, a bare int or a member of another enum is refused with
 `TypeError`.
 `test_eye_mouse.py` runs the mouse emulation.
+`test_eye_webcam.py` needs NumPy. Without ONNX Runtime and the models it
+checks the arguments and the frame intake, and skips the rest. With
+them (`tools/vendor_eye_cam.py --write --test-data`, or the paths in
+`YSP_ONNXRUNTIME_PATH`, `YSP_EYE_CAM_MODELS` and `YSP_EYE_CAM_DATA`), it
+feeds the face clip, calibrates, and checks that each pixel format and
+stride gives the same result. `YSP_EYE_CAM_REQUIRE=1` makes a missing
+input fail.
 `test_eye_pupil.py` starts the Neon and Core mocks in `tests/eye/` of the
 repository; it skips without the checkout, on Windows, and for Core
 without pyzmq and msgpack (or uv to get them).

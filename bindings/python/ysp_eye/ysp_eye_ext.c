@@ -12,6 +12,17 @@
  *     eye.record_stop(); eye.file_close()
  *     eye.file_receive("", "data/S01.edf"); eye.close()
  *
+ * THE WEBCAM (Backend.WEBCAM): the caller feeds camera frames, a buffer of
+ * uint8 H x W x 3 or 4 (a NumPy array, an OpenCV frame), with their capture
+ * time on now(). The binding copies the buffer (memoryview.tobytes(), as
+ * the other bindings) and yeye_cam_feed() copies it into its queue:
+ *
+ *     eye = ye.Tracker(ye.Backend.WEBCAM, screen=(1920, 1080),
+ *                      lib_path="libonnxruntime.so", cam={"model_dir": "models"})
+ *     eye.cam_feed(frame, t)                               # t: seconds on now()
+ *     eye.cam_feed(bgr, t, format=ye.PixelFormat.BGR24)    # OpenCV's order
+ *     st = eye.cam_stats()                                 # st["stages"]["embedding"]["p99"]
+ *
  * ENUMS: every closed set is an enum.IntEnum or IntFlag made from
  * ysp_eye_bind.h's table, which the MEX binding reads too. An argument
  * takes the member only; a scalar result is the member; the numeric
@@ -61,6 +72,11 @@
 #include <limits.h>
 #include <math.h>
 #include <string.h>
+
+/* The header's version and .1 for the binding's change on it
+ * (docs/bindings.md, "Versions"). .1 (2026-12-14): the webcam (cam=,
+ * cam_feed, cam_stats, cam_lost, Backend.WEBCAM, PixelFormat). */
+#define EY_VERSION YEYE_VERSION_STRING ".1"
 
 static PyObject* EyError;
 static PyObject* EyClosed;
@@ -497,26 +513,122 @@ static int ey_mouse(PyObject* o, yeye_mouse_desc* m) {
     return 0;
 }
 
+/* The WEBCAM settings from a dict: yeye_cam_desc's fields, settle and
+ * capture in seconds, cpus a collection of CPU numbers. An unknown key is
+ * an error, as for mouse=; 0 or a missing key takes the header's default,
+ * and the header checks the ranges. *keep holds model_dir's bytes until the
+ * open has copied them. ort_api_base is not bound (docs/bindings.md). */
+static int ey_cam(PyObject* o, yeye_cam_desc* cd, PyObject** keep) {
+    static const char* const keys[] = { "model_dir", "max_w", "max_h", "threads", "settle", "capture", "ppd",
+                                        "lambda", "max_rows", "image_mode", "cpus", "workers" };
+    PyObject *k, *v;
+    Py_ssize_t pos = 0;
+    int i;
+    memset(cd, 0, sizeof *cd);
+    if (!PyDict_Check(o)) { PyErr_SetString(PyExc_TypeError, "cam: a dict of the webcam's settings"); return -1; }
+    while (PyDict_Next(o, &pos, &k, &v)) {
+        const char* name = PyUnicode_Check(k) ? PyUnicode_AsUTF8AndSize(k, NULL) : NULL;
+        if (!name) {
+            if (!PyErr_Occurred()) PyErr_SetString(PyExc_TypeError, "cam: the keys are str");
+            return -1;
+        }
+        for (i = 0; i < (int)(sizeof keys / sizeof keys[0]); i++)
+            if (strcmp(name, keys[i]) == 0) break;
+        if (i == (int)(sizeof keys / sizeof keys[0])) {
+            PyErr_Format(PyExc_ValueError, "cam: no setting '%s'", name);
+            return -1;
+        }
+        if (i == 0) {   /* str, bytes or os.PathLike, in the file system's encoding */
+            if (!PyUnicode_FSConverter(v, keep)) return -1;
+            cd->model_dir = PyBytes_AsString(*keep);
+        } else if (i == 9) {
+            if (!PyBool_Check(v)) { PyErr_SetString(PyExc_TypeError, "cam['image_mode']: a bool"); return -1; }
+            cd->image_mode = v == Py_True;
+        } else if (i == 10) {
+            PyObject *it, *c;
+            /* a str iterates too, and its digits would read as CPUs */
+            it = PyUnicode_Check(v) || PyBytes_Check(v) ? NULL : PyObject_GetIter(v);
+            if (!it) {
+                PyErr_Clear();
+                PyErr_SetString(PyExc_TypeError, "cam['cpus']: a collection of CPU numbers (ints)");
+                return -1;
+            }
+            while ((c = PyIter_Next(it))) {
+                long long n = PyLong_Check(c) && !PyBool_Check(c) ? PyLong_AsLongLong(c) : -1;
+                Py_DECREF(c);
+                PyErr_Clear();   /* an overflow is out of range below */
+                if (yeb_cam_cpu(cd, n) < 0) {
+                    Py_DECREF(it);
+                    PyErr_SetString(PyExc_ValueError, "cam['cpus']: CPU numbers, ints 0 to 1023");
+                    return -1;
+                }
+            }
+            Py_DECREF(it);
+            if (PyErr_Occurred()) return -1;
+        } else if (i == 4 || i == 5) {
+            int64_t ns;
+            if (ey_seconds(v, i == 4 ? "cam['settle']" : "cam['capture']", EY_S_POS, &ns) < 0) return -1;
+            if (i == 4) cd->settle_ns = ns;
+            else cd->capture_ns = ns;
+        } else if (i == 6 || i == 7) {
+            double f = PyFloat_AsDouble(v);
+            if (f == -1.0 && PyErr_Occurred()) return -1;
+            /* a value that converts to 0 would run with the default */
+            if (f != 0.0 && (float)f == 0.0f) {
+                PyErr_Format(PyExc_ValueError, "cam['%s']: below a float's range (0 or at least 1e-38)", name);
+                return -1;
+            }
+            if (i == 6) cd->ppd = (float)f;
+            else cd->lambda = (float)f;
+        } else {   /* max_w, max_h, threads, max_rows, workers */
+            long long n;
+            int iv;
+            if (!PyLong_Check(v) || PyBool_Check(v)) { PyErr_Format(PyExc_TypeError, "cam['%s']: an int", name); return -1; }
+            n = PyLong_AsLongLong(v);
+            if (n == -1 && PyErr_Occurred()) {
+                if (!PyErr_ExceptionMatches(PyExc_OverflowError)) return -1;
+                PyErr_Clear();
+            }
+            iv = n < -1 ? -1 : n > 1000000 ? 1000000 : (int)n;   /* out of range either way: the header says so */
+            if (i == 1) cd->max_w = iv;
+            else if (i == 2) cd->max_h = iv;
+            else if (i == 3) cd->threads = iv;
+            else if (i == 8) cd->max_rows = iv;
+            else cd->workers = iv;
+        }
+    }
+    return 0;
+}
+
+static int tracker_open(TrackerObject* t, PyObject* args, PyObject* kwds, PyObject** cam_keep);
+
 static int Tracker_init(PyObject* self, PyObject* args, PyObject* kwds) {
+    PyObject* cam_keep = NULL;
+    int rc = tracker_open(TR(self), args, kwds, &cam_keep);
+    Py_XDECREF(cam_keep);
+    return rc;
+}
+
+static int tracker_open(TrackerObject* t, PyObject* args, PyObject* kwds, PyObject** cam_keep) {
     static char* kw[] = { "backend", "address", "port", "role", "device", "lib_path", "dummy", "screen",
                           "gaze_events", "stream", "queue", "clock", "msg_offset", "probe", "max_width", "retry",
-                          "silent", "poll", "no_elevate", "neon_tcp", "fake", "serial", "mouse", NULL };
-    TrackerObject* t = TR(self);
+                          "silent", "poll", "no_elevate", "neon_tcp", "fake", "serial", "mouse", "cam", NULL };
     PyObject *backend_o, *screen_o = NULL, *clock_o = NULL, *msg_o = NULL, *probe_o = NULL, *mw_o = NULL,
-             *retry_o = NULL, *silent_o = NULL, *poll_o = NULL, *mouse_o = NULL;
+             *retry_o = NULL, *silent_o = NULL, *poll_o = NULL, *mouse_o = NULL, *cam_o = NULL;
     const char *address = NULL, *role = NULL, *lib_path = NULL, *serial = NULL;
     int port = 0, dummy = 0, gaze_events = 0, no_elevate = 0, neon_tcp = 0, fake = 0, rc;
     unsigned int device = 1, stream = YEB_STREAM_DEFAULT, queue = YEB_QUEUE_DEFAULT;
     PyObject *device_o = NULL, *stream_o = NULL, *queue_o = NULL;
     yeye_desc d;
     yeye_mouse_desc md;
+    yeye_cam_desc cd;
     yeb_eye* b;
     char err[300];
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|$zizOzpOpOOOOOOOOOpppzO", kw, &backend_o, &address, &port, &role,
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|$zizOzpOpOOOOOOOOOpppzOO", kw, &backend_o, &address, &port, &role,
                                      &device_o, &lib_path, &dummy, &screen_o, &gaze_events, &stream_o, &queue_o, &clock_o,
                                      &msg_o, &probe_o, &mw_o, &retry_o, &silent_o, &poll_o, &no_elevate, &neon_tcp,
-                                     &fake, &serial, &mouse_o))
+                                     &fake, &serial, &mouse_o, &cam_o))
         return -1;
     if (t->b) { PyErr_SetString(EyError, "Tracker: already opened; make a new Tracker"); return -1; }
     memset(&d, 0, sizeof d);
@@ -528,6 +640,14 @@ static int Tracker_init(PyObject* self, PyObject* args, PyObject* kwds) {
         }
         if (ey_mouse(mouse_o, &md) < 0) return -1;
         d.mouse = &md;   /* the header copies the knobs at open */
+    }
+    if (cam_o && cam_o != Py_None) {
+        if (d.backend != YEYE_BACKEND_WEBCAM) {
+            PyErr_SetString(PyExc_ValueError, "cam: only with Backend.WEBCAM");
+            return -1;
+        }
+        if (ey_cam(cam_o, &cd, cam_keep) < 0) return -1;
+        d.cam = &cd;   /* the header copies it at open, model_dir too */
     }
     if (clock_o && ey_arg(clock_o, YEB_CLOCK, "clock", &d.clock) < 0) return -1;
     if (msg_o && ey_arg(msg_o, YEB_MSG_OFFSET, "msg_offset", &d.msg_offset) < 0) return -1;
@@ -856,6 +976,165 @@ static PyObject* Tracker_mouse_feed(PyObject* self, PyObject* args, PyObject* kw
              : rc == YEYE_ERR_ARG ? " (x, y finite and within 1e7 px unless blink or lost)"
              : rc == YEYE_ERR_FULL ? " (1024 feeds wait for the reader)" : "");
     return ey_fail(EyError, rc, msg);
+}
+
+/* ---- the webcam's feed ---- */
+
+/* A frame goes through memoryview.tobytes(), as the other bindings take
+ * buffers: the Limited API of CPython 3.10 has no PyObject_GetBuffer, and
+ * reading the buffer in place saved 31 us at 640 x 480 and 100 us at
+ * 1280 x 720 (docs/bindings.md), under 0.3% of a 33 ms camera frame. The
+ * copy is in C order, so any view of H x W x C uint8 goes in (a crop, a
+ * flipped or a transposed view, a channel slice). fmt: the format given, 0
+ * for the one the channels name. *bytes is the copy; the caller releases
+ * it. */
+static int ey_frame(PyObject* o, int fmt, yeye_frame* f, PyObject** bytes) {
+    PyObject *mv = PyMemoryView_FromObject(o), *fo = NULL, *fb = NULL, *nd = NULL, *sh = NULL;
+    Py_ssize_t shape[3] = { 0, 0, 0 }, h, w, c;
+    const char* bfmt;
+    int ndim, i, want, rc = -1;
+    if (!mv) {
+        PyErr_Clear();
+        PyErr_SetString(PyExc_TypeError, "frame: a buffer of uint8 (a NumPy array, a memoryview)");
+        return -1;
+    }
+    fo = PyObject_GetAttrString(mv, "format");
+    nd = PyObject_GetAttrString(mv, "ndim");
+    sh = PyObject_GetAttrString(mv, "shape");
+    fb = fo ? PyUnicode_AsUTF8String(fo) : NULL;
+    if (!fb || !nd || !sh) goto done;
+    bfmt = PyBytes_AsString(fb);
+    if (bfmt[0] == '@' || bfmt[0] == '=' || bfmt[0] == '<' || bfmt[0] == '>' || bfmt[0] == '!') bfmt++;
+    if (strcmp(bfmt, "B") != 0) {
+        PyErr_Format(PyExc_TypeError, "frame: uint8 pixels (buffer format 'B', got '%s')", bfmt);
+        goto done;
+    }
+    ndim = (int)PyLong_AsLong(nd);
+    if (ndim != 3) {
+        PyErr_Format(PyExc_ValueError, "frame: 3 dimensions, height x width x channels (got %d)", ndim);
+        goto done;
+    }
+    for (i = 0; i < 3; i++) shape[i] = PyLong_AsSsize_t(PyTuple_GetItem(sh, i));
+    if (PyErr_Occurred()) goto done;
+    h = shape[0];
+    w = shape[1];
+    c = shape[2];
+    if (c != 3 && c != 4) {
+        PyErr_Format(PyExc_ValueError, "frame: 3 or 4 channels (got %zd)", c);
+        goto done;
+    }
+    if (h < 1 || w < 1 || h > INT_MAX || w > INT_MAX / 4) {
+        PyErr_Format(PyExc_ValueError, "frame: %zd x %zd pixels", h, w);
+        goto done;
+    }
+    want = c == 3 ? YEYE_PIX_RGB24 : YEYE_PIX_RGBA32;
+    if (fmt) {
+        int bpp = fmt == YEYE_PIX_RGB24 || fmt == YEYE_PIX_BGR24 ? 3 : 4;
+        if (bpp != c) {
+            char up[16];
+            const char* n = yeb_enum_name(YEB_PIXEL_FORMAT, fmt);
+            size_t k;
+            for (k = 0; n[k] && k + 1 < sizeof up; k++) up[k] = (char)(n[k] >= 'a' && n[k] <= 'z' ? n[k] - 32 : n[k]);
+            up[k] = '\0';
+            PyErr_Format(PyExc_ValueError, "format: PixelFormat.%s takes %d channels, the frame has %zd", up, bpp, c);
+            goto done;
+        }
+        want = fmt;
+    }
+    *bytes = PyBytes_FromObject(mv);
+    if (!*bytes) goto done;
+    f->pixels = PyBytes_AsString(*bytes);
+    f->w = (int)w;
+    f->h = (int)h;
+    f->pitch = (int)(w * c);
+    f->format = want;
+    rc = 0;
+done:
+    Py_XDECREF(fo); Py_XDECREF(fb); Py_XDECREF(nd); Py_XDECREF(sh);
+    Py_DECREF(mv);
+    return rc;
+}
+
+static PyObject* Tracker_cam_feed(PyObject* self, PyObject* args, PyObject* kwds) {
+    static char* kw[] = { "frame", "t", "format", NULL };
+    TrackerObject* t = TR(self);
+    PyObject *frame_o, *t_o = NULL, *fmt_o = NULL, *bytes = NULL;
+    yeye_frame f;
+    int fmt = 0, rc;
+    char msg[200];
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|O$O", kw, &frame_o, &t_o, &fmt_o)) return NULL;
+    memset(&f, 0, sizeof f);
+    if (t_o && t_o != Py_None && ey_seconds(t_o, "t", 0, &f.t_ns) < 0) return NULL;
+    if (fmt_o && fmt_o != Py_None && ey_arg(fmt_o, YEB_PIXEL_FORMAT, "format", &fmt) < 0) return NULL;
+    if (ey_frame(frame_o, fmt, &f, &bytes) < 0) return NULL;
+    if (tr_enter(t) < 0) { Py_DECREF(bytes); return NULL; }
+    /* the copy of a 1280 x 720 frame takes about a tenth of a ms: other
+     * threads run meanwhile; tr_enter keeps close() out until it ends */
+    Py_BEGIN_ALLOW_THREADS
+    rc = yeye_cam_feed(t->b->e, &f);
+    Py_END_ALLOW_THREADS
+    tr_leave(t);
+    Py_DECREF(bytes);
+    if (rc == YEYE_OK) Py_RETURN_NONE;
+    /* the feed writes no message (any thread may call it) */
+    snprintf(msg, sizeof msg, "cam_feed: ysp_eye: %s%s", yeye_strerror(rc),
+             rc == YEYE_ERR_NA ? " (the backend is not Backend.WEBCAM)"
+             : rc == YEYE_ERR_ARG ? " (the frame is larger than cam's max_w x max_h)"
+             : rc == YEYE_ERR_STATE ? " (closed, or cam_lost() said the camera is gone)"
+             : rc == YEYE_ERR_BUSY ? " (another thread feeds)" : "");
+    return ey_fail(EyError, rc, msg);
+}
+
+static PyObject* Tracker_cam_lost(PyObject* self, PyObject* args, PyObject* kwds) {
+    static char* kw[] = { "why", NULL };
+    TrackerObject* t = TR(self);
+    const char* why = NULL;
+    int rc;
+    char msg[160];
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|z", kw, &why)) return NULL;
+    if (tr_check(t) < 0) return NULL;
+    rc = yeye_cam_lost(t->b->e, why);
+    if (rc == YEYE_OK) Py_RETURN_NONE;
+    snprintf(msg, sizeof msg, "cam_lost: ysp_eye: %s%s", yeye_strerror(rc),
+             rc == YEYE_ERR_NA ? " (the backend is not Backend.WEBCAM)" : "");
+    return ey_fail(EyError, rc, msg);
+}
+
+static PyObject* ey_cam_stage(const yeye_cam_stage* g) {
+    return Py_BuildValue("{s:K,s:d,s:d,s:d,s:d}", "n", (unsigned long long)g->n, "mean", g->mean_ms / 1e3,
+                         "p50", g->p50_ms / 1e3, "p99", g->p99_ms / 1e3, "max", g->max_ms / 1e3);
+}
+
+static PyObject* Tracker_cam_stats(PyObject* self, PyObject* Py_UNUSED(a)) {
+    TrackerObject* t = TR(self);
+    yeye_cam_stats s;
+    PyObject *stages, *since;
+    int rc, k;
+    char msg[160];
+    if (!t->b) return ey_fail(EyClosed, YEYE_ERR_STATE, "ysp_eye: the tracker is not open");
+    tr_settle(t);
+    rc = yeb_cam_stats(t->b, &s);
+    if (rc != YEYE_OK) {
+        snprintf(msg, sizeof msg, "cam_stats: ysp_eye: %s%s", yeye_strerror(rc),
+                 rc == YEYE_ERR_NA ? " (the backend is not Backend.WEBCAM)" : "");
+        return ey_fail(rc == YEYE_ERR_STATE ? EyClosed : EyError, rc, msg);
+    }
+    stages = PyDict_New();
+    for (k = 0; stages && k < YEYE_CAM_STAGES; k++) {
+        PyObject* g = ey_cam_stage(&s.stage[k]);
+        if (!g || PyDict_SetItemString(stages, yeb_cam_stages[k], g) < 0) Py_CLEAR(stages);
+        Py_XDECREF(g);
+    }
+    if (!stages) return NULL;
+    if (s.stalled_since) since = ey_s(s.stalled_since);
+    else { since = Py_None; Py_INCREF(since); }
+    return Py_BuildValue("{s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:N,s:I,s:O,s:N,s:N}", "fed", (unsigned long long)s.fed,
+                         "refused", (unsigned long long)s.refused, "dropped", (unsigned long long)s.dropped,
+                         "processed", (unsigned long long)s.processed, "faces", (unsigned long long)s.faces,
+                         "lost", (unsigned long long)s.lost, "stalls", (unsigned long long)s.stalls,
+                         "stalled_since", since, "rows", (unsigned)s.rows,
+                         "calibrated", s.calibrated ? Py_True : Py_False,
+                         "latency", PyFloat_FromDouble((double)s.latency_ns / 1e9), "stages", stages);
 }
 
 /* ---- marks, commands, recording, files ---- */
@@ -1269,6 +1548,26 @@ static PyMethodDef Tracker_methods[] = {
       "Backend.MOUSE: the position in display pixels at t (seconds on now(); None: now). blink: the eyes are "
       "closed; lost: out of view (with either, x and y may be NaN). The samples hold the newest position until "
       "the next feed. Raises Error (ErrorCode.FULL when 1024 feeds wait, ErrorCode.NA for another backend)." },
+    { "cam_feed", EY_FN(Tracker_cam_feed), EY_KW,
+      "cam_feed($self, /, frame, t=None, *, format=None)\n--\n\n"
+      "Backend.WEBCAM: one camera frame, a buffer of uint8 height x width x 3 or 4 (a NumPy array, an OpenCV "
+      "frame, a memoryview), rows top first, at its capture time t (seconds on now(); None: the call's time). "
+      "format: a PixelFormat; None: RGB24 for 3 channels, RGBA32 for 4 (OpenCV's frames are BGR24). The header "
+      "copies the frame and returns; the binding first copies it in C order, so any view goes in (a crop, a "
+      "flipped or a transposed view, a channel slice). A frame the "
+      "worker has not taken when the next comes is replaced (cam_stats()['dropped']). Raises Error (ErrorCode.ARG: "
+      "larger than cam's max_w x max_h; STATE: closed, or after cam_lost(); NA: another backend)." },
+    { "cam_lost", EY_FN(Tracker_cam_lost), EY_KW,
+      "cam_lost($self, /, why=None)\n--\n\n"
+      "Backend.WEBCAM: the camera is gone for good (unplugged, access revoked). The state goes State.LOST, then "
+      "State.FAILED at the next connect try, with why in error; cam_feed() then raises. A new Tracker starts over." },
+    { "cam_stats", Tracker_cam_stats, METH_NOARGS,
+      "cam_stats($self, /)\n--\n\n"
+      "Backend.WEBCAM: the frame counts (fed, refused, dropped, processed, faces, lost results, stalls), "
+      "stalled_since (seconds on now() of the last frame before a stall in progress; None: none), the calibration "
+      "rows, calibrated, latency (the newest result's age at its reading, seconds) and stages: for each of wait, "
+      "detector, landmarks, strip, embedding, total and queue, n and mean, p50, p99 and max in seconds (p50 and p99 "
+      "are histogram bounds). After close(), the counts at the close." },
     { "map_time", Tracker_map_time, METH_O,
       "map_time($self, dev_ns, /)\n--\n\n"
       "The ysp_rt time (seconds) of a device time in ns; None without a map." },
@@ -1286,7 +1585,7 @@ static PyType_Slot Tracker_slots[] = {
                         "dummy=False, screen=None, gaze_events=False, stream=16384, queue=4096, "
                         "clock=Clock.BRACKET, msg_offset=MsgOffset.TEXT, probe=None, max_width=None, retry=None, "
                         "silent=None, poll=None, no_elevate=False, neon_tcp=False, fake=False, serial=None, "
-                        "mouse=None)\n--\n\n"
+                        "mouse=None, cam=None)\n--\n\n"
                         "An eye tracker (ysp/eye.h). backend: a Backend (MOUSE: the emulation, gaze from "
                         "mouse_feed()). serial (Neon): the module serial to accept; another unit, at a connect or "
                         "a reconnect, ends the tracker State.FAILED before any sample. Returns while the reader "
@@ -1294,7 +1593,11 @@ static PyType_Slot Tracker_slots[] = {
                         "fake libeyelink_core (samples, events, calibration) instead of the real library. mouse: a "
                         "dict of the emulation's knobs (rate_hz, eyes an Eye, ppd, noise_px, offset_x, offset_y, "
                         "dropout, latency, clock_offset, drift_ppm, sacc_deg_s, vel_window, seed; times in "
-                        "seconds), all off by default." },
+                        "seconds), all off by default. cam (WEBCAM, which needs screen): a dict of the webcam's "
+                        "settings (model_dir, max_w, max_h, threads, settle, capture, ppd, lambda, max_rows, "
+                        "image_mode, cpus a collection of CPU numbers, workers; times in seconds; 0 or absent: the "
+                        "default); lib_path is ONNX Runtime's library, else $YSP_ONNXRUNTIME_PATH, else the "
+                        "platform's names; model_dir else $YSP_EYE_CAM_MODELS." },
     { Py_tp_new, (void*)PyType_GenericNew },
     { Py_tp_init, (void*)Tracker_init },
     { Py_tp_dealloc, (void*)Tracker_dealloc },
@@ -1412,8 +1715,8 @@ static PyMethodDef module_methods[] = {
 
 static PyModuleDef ysp_eye_module = {
     PyModuleDef_HEAD_INIT, "ysp.eye",
-    "ysp/eye.h: eye trackers (EyeLink, Pupil Labs Neon, Pupil Labs Core, a mouse emulation) on the ysp_rt clock: the newest sample, "
-    "the sample stream, eye events, marks, recording, the data file and calibration.",
+    "ysp/eye.h: eye trackers (EyeLink, Pupil Labs Neon, Pupil Labs Core, a mouse emulation, a webcam) on the ysp_rt "
+    "clock: the newest sample, the sample stream, eye events, marks, recording, the data file and calibration.",
     -1, module_methods, NULL, NULL, NULL, NULL
 };
 
@@ -1453,9 +1756,7 @@ PyMODINIT_FUNC PyInit_eye(void) {
     if (!EyClosed) goto fail;
     Py_INCREF(EyError); Py_INCREF(EyClosed);
     if (PyModule_AddObject(m, "Error", EyError) < 0 || PyModule_AddObject(m, "Closed", EyClosed) < 0) goto fail;
-    /* no binding change on v0.3.0 (0.2.1.1 took Kind, EventType, EventFlag and Tier from ysp.input; the
-     * enums as IntEnum members only and the stub came with 0.2.0.1) */
-    if (PyModule_AddStringConstant(m, "__version__", YEYE_VERSION_STRING) < 0) goto fail;
+    if (PyModule_AddStringConstant(m, "__version__", EY_VERSION) < 0) goto fail;
     /* limits, not closed sets, so plain ints */
     if (PyModule_AddIntConstant(m, "TEXT_MAX", YEYE_TEXT_MAX) < 0 || PyModule_AddIntConstant(m, "QUEUE", YEYE_QUEUE) < 0)
         goto fail;

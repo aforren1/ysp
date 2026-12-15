@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Convert MediaPipe's face detector and face landmark TFLite models to ONNX.
 
-    uv run --no-project python tools/eye_cam_convert.py IN.tflite OUT.onnx
+    uv run --no-project python tools/eye_cam_convert.py [--fp32] IN.tflite OUT.onnx
 
 tools/vendor_eye_cam.py calls convert() on the two models it takes out of
 MediaPipe's face_landmarker.task, so that ysp/eye.h's webcam backend runs
@@ -18,6 +18,14 @@ inside the graph, so the ONNX input is [1, 3, H, W] (planar RGB), not
 TFLite's [1, H, W, 3]. Outputs keep the TFLite names and shapes. SAME
 padding is written as explicit pads computed from the static shapes, as
 TensorFlow pads (the extra row or column at the end).
+
+A constant that MediaPipe stores as float16 (a DEQUANTIZE of a float16
+tensor) stays float16 in the ONNX file, behind a Cast to float32, when it
+has 16 values or more. ONNX Runtime folds each Cast when it loads the
+session, so the kernels and the outputs are those of float32 weights, bit
+for bit, and the file is half the size (docs/eye_cam_models.md, "The face
+models"). --fp32 writes every constant as float32, as before (output
+version 1), for comparisons.
 """
 import struct
 import sys
@@ -91,6 +99,8 @@ OP_NAMES = {ADD: "ADD", CONCATENATION: "CONCATENATION", CONV_2D: "CONV_2D", DEPT
             DEQUANTIZE: "DEQUANTIZE", LOGISTIC: "LOGISTIC", MAX_POOL_2D: "MAX_POOL_2D", RELU: "RELU",
             RESHAPE: "RESHAPE", PAD: "PAD", PRELU: "PRELU"}
 T_FLOAT32, T_FLOAT16, T_INT32, T_INT64 = 0, 1, 2, 4
+# a smaller float16 constant would cost more in its Cast node than it saves
+HALF_MIN = 16
 ACT_NONE, ACT_RELU, ACT_RELU6 = 0, 1, 3
 PAD_SAME, PAD_VALID = 0, 1
 
@@ -125,7 +135,7 @@ def f_float(field, v):
     return _varint((field << 3) | 5) + struct.pack("<f", v)
 
 
-ONNX_FLOAT, ONNX_INT64 = 1, 7
+ONNX_FLOAT, ONNX_INT64, ONNX_FLOAT16 = 1, 7, 10
 
 
 def tensor_proto(name, dims, dtype, raw):
@@ -159,11 +169,14 @@ def value_info(name, dims):
 
 
 class Const:
-    """A constant: float values (array('f')) or ints (list), with TFLite's shape."""
+    """A constant: float values (array('f')) or ints (list), with TFLite's
+    shape. half: every value came from a float16 tensor, so float16 holds it
+    exactly."""
 
-    def __init__(self, shape, values):
+    def __init__(self, shape, values, half=False):
         self.shape = list(shape)
         self.values = values
+        self.half = half
 
 
 def _prod(xs):
@@ -211,8 +224,9 @@ def _same_pads(in_size, k, stride, dil):
 
 
 class Converter:
-    def __init__(self, buf):
+    def __init__(self, buf, half=True):
         self.buf = buf
+        self.half = half
         self.model = Table(buf, struct.unpack_from("<I", buf, 0)[0])
         if self.model.vector(2)[1] != 1:
             raise SystemExit("error: the model has more than one subgraph")
@@ -261,8 +275,15 @@ class Converter:
         self.consts[i] = c
         return c
 
-    def init_f(self, values, dims):
+    def init_f(self, values, dims, half=False):
         name = "c%d" % len(self.inits)
+        if half and self.half and len(values) >= HALF_MIN:
+            # the Cast goes in now, before the node that reads it, so the
+            # nodes stay in topological order
+            raw = struct.pack("<%de" % len(values), *values)
+            self.inits.append(tensor_proto(name + "_f16", dims, ONNX_FLOAT16, raw))
+            self.node("Cast", [name + "_f16"], [name], [attr_int("to", ONNX_FLOAT)])
+            return name
         self.inits.append(tensor_proto(name, dims, ONNX_FLOAT, array("f", values).tobytes()))
         return name
 
@@ -324,10 +345,10 @@ class Converter:
             le, ri = _same_pads(xs[2], kw, sw, dw)
         else:
             t = bo = le = ri = 0
-        inputs = [self.nchw(x), self.init_f(wv, wdims)]
+        inputs = [self.nchw(x), self.init_f(wv, wdims, wc.half)]
         if b >= 0:
             bc = self.const_of(b)
-            inputs.append(self.init_f(bc.values, [len(bc.values)]))
+            inputs.append(self.init_f(bc.values, [len(bc.values)], bc.half))
         attrs = [attr_ints("kernel_shape", [kh, kw]), attr_ints("strides", [sh, sw]), attr_ints("pads", [t, le, bo, ri]),
                  attr_ints("dilations", [dh, dw]), attr_int("group", group)]
         dst = self.tname(out)
@@ -346,7 +367,7 @@ class Converter:
             c = self.const_of(ins[0])
             if c is None or self.tensors[ins[0]].scalar(1, "b") != T_FLOAT16:
                 raise SystemExit("error: DEQUANTIZE of something other than a float16 constant")
-            self.consts[out] = Const(c.shape, c.values)
+            self.consts[out] = Const(c.shape, c.values, True)
         elif code == CONV_2D:
             self.conv(code, ins, out, opts, False)
         elif code == DEPTHWISE_CONV_2D:
@@ -372,7 +393,7 @@ class Converter:
             c = self.tshape(ins[0])[3]
             if len(alpha.values) != c:
                 raise SystemExit("error: PRELU alpha of %d values for %d channels" % (len(alpha.values), c))
-            self.node("PRelu", [self.nchw(ins[0]), self.init_f(alpha.values, [c, 1, 1])], [self.tname(out)])
+            self.node("PRelu", [self.nchw(ins[0]), self.init_f(alpha.values, [c, 1, 1], alpha.half)], [self.tname(out)])
             self.layout[out] = "nchw"
         elif code == PAD:
             p = self.const_of(ins[1]).values   # [[n0,n1],[h0,h1],[w0,w1],[c0,c1]]
@@ -449,26 +470,31 @@ class Converter:
         graph += b"".join(f_bytes(5, t) for t in self.inits)
         graph += f_bytes(11, value_info("input", [1, 3, xs[1], xs[2]]))
         graph += b"".join(f_bytes(12, v) for v in outputs)
-        model = f_varint(1, 8) + f_bytes(2, "ysp tools/eye_cam_convert.py") + f_bytes(3, "1")
+        # producer_version 2: float16 constants stay float16
+        model = f_varint(1, 8) + f_bytes(2, "ysp tools/eye_cam_convert.py") + f_bytes(3, "2" if self.half else "1")
         model += f_bytes(7, graph) + f_bytes(8, f_bytes(1, "") + f_varint(2, 13))
         return model
 
 
-def convert(tflite_bytes):
-    """The ONNX model's bytes for a TFLite model's bytes."""
+def convert(tflite_bytes, half=True):
+    """The ONNX model's bytes for a TFLite model's bytes. half=False: every
+    constant as float32 (output version 1)."""
     if sys.byteorder != "little":
         raise SystemExit("error: the converter assumes a little-endian host")
-    return Converter(tflite_bytes).run()
+    return Converter(tflite_bytes, half).run()
 
 
 def main():
-    if len(sys.argv) != 3:
+    args = sys.argv[1:]
+    half = "--fp32" not in args
+    args = [a for a in args if a != "--fp32"]
+    if len(args) != 2:
         print(__doc__.strip().splitlines()[2].strip())
         return 2
-    with open(sys.argv[1], "rb") as f:
+    with open(args[0], "rb") as f:
         data = f.read()
-    out = convert(data)
-    with open(sys.argv[2], "wb") as f:
+    out = convert(data, half)
+    with open(args[1], "wb") as f:
         f.write(out)
     return 0
 

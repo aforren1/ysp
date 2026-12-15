@@ -6,7 +6,8 @@
  * closes a manual instance whose port never opens, and returns 0. v0.7.0:
  * ysp/dpx.h (with its implementation, which yrig_dpx_setup() calls) and
  * ysp/eye.h (declarations: its glue fills a desc only) come after it, and
- * this header again adds the glue, which fills both descs. */
+ * this header again adds the glue, which fills both descs. v0.8.0: the
+ * mouse and webcam families and yrig_eye_cam_desc(). */
 #define YSP_RIGFILE_IMPLEMENTATION
 #include "ysp/rigfile.h"
 #define YSP_DPX_IMPLEMENTATION
@@ -62,9 +63,10 @@ typedef struct rigfile_glue {
     int (*eye_desc)(const yrig_profile*, const char*, yeye_desc*, char*, size_t);
     int (*dpx_desc)(const yrig_profile*, const char*, ydpx_desc*, char*, size_t);
     int (*dpx_setup)(const yrig_profile*, const char*, ydpx_dev*, char*, size_t);
+    int (*eye_cam_desc)(const yrig_profile*, const char*, yeye_cam_desc*, char*, size_t);   /* v0.8.0 */
 } rigfile_glue;
 
-static const rigfile_glue g_glue = { yrig_eye_desc, yrig_dpx_desc, yrig_dpx_setup };
+static const rigfile_glue g_glue = { yrig_eye_desc, yrig_dpx_desc, yrig_dpx_setup, yrig_eye_cam_desc };
 
 static const rigfile_api g_api = {
     yrig_version, yrig_check_name, yrig_family_name, yrig_family_id, yrig_eye_key, yrig_dir, yrig_path, yrig_load,
@@ -105,6 +107,22 @@ int main(void) {
             g_glue.dpx_setup(&g_prof, "eye", NULL, err, sizeof err) != YRIG_ERR_FORMAT)
             return 8;
         if (!g_api.remove(&g_prof, "eye") || !g_api.remove(&g_prof, "vpixx")) return 8;
+    }
+    {   /* v0.8.0: the mouse emulation and a webcam */
+        yeye_desc e;
+        yeye_cam_desc c;
+        memset(&e, 0, sizeof e);
+        memset(&c, 0, sizeof c);
+        if (g_api.bind(&g_prof, "emu", YRIG_FAMILY_MOUSE, "mouse:") != YRIG_OK ||
+            g_api.bind(&g_prof, "cam", g_api.family_id("webcam"), "webcam:Cam 1") != YRIG_OK ||
+            g_api.set_option(&g_prof, "cam", "camera_size", "[640, 480]", err, sizeof err) != YRIG_OK ||
+            g_api.set_option(&g_prof, "emu", "workers", "1", err, sizeof err) != YRIG_ERR_FORMAT ||
+            g_glue.eye_desc(&g_prof, "emu", &e, err, sizeof err) != YRIG_OK || e.backend != YEYE_BACKEND_MOUSE ||
+            g_glue.eye_desc(&g_prof, "cam", &e, err, sizeof err) != YRIG_OK || e.backend != YEYE_BACKEND_WEBCAM ||
+            g_glue.eye_cam_desc(&g_prof, "cam", &c, err, sizeof err) != YRIG_OK || c.max_w != 640 ||
+            strcmp(g_api.find(&g_prof, "cam")->eye.camera, "Cam 1") != 0 || g_api.hash(&g_prof, hash) != YRIG_OK)
+            return 9;
+        if (!g_api.remove(&g_prof, "emu") || !g_api.remove(&g_prof, "cam")) return 9;
     }
     {   /* v0.6.0: a signal, written and hashed */
         yrig_signal* s = g_api.add_signal(&g_prof, "hand");

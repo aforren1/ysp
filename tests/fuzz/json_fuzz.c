@@ -320,6 +320,12 @@ int main(int argc, char** argv) {
         "\"key\": \"dpx:DP3-123456\", \"options\": {\"buttons\": {\"1\": \"red\"}, \"ceiling\": true, \"debounce\": true, "
         "\"din\": {\"active_low\": 31, \"box\": 31, \"sync\": 256}, \"model\": \"DATAPixx3\", \"pixel_mode\": \"rgb\", "
         "\"rear\": true}, \"pulse_s\": 0.001}}, \"written\": \"2026-12-13T10:00:00Z\"}";
+    static const char profile8[] =   /* ysp/rigfile.h v0.8.0: the mouse and the webcam */
+        "{\"format\": \"ysp-rig 1\", \"rig\": \"v08\", \"roles\": {\"cam\": {\"bounds\": {\"date\": \"2026-12-14T10:00:00Z\", "
+        "\"hi_s\": 0.06, \"lo_s\": 0.02, \"n\": 100, \"sha256\": \"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\"}, "
+        "\"family\": \"webcam\", \"key\": \"webcam:USB Camera/2: HD\", \"options\": {\"camera_size\": [1280, 720], "
+        "\"cpus\": [2, 5, 64, 1023], \"threads\": 3, \"workers\": 1}}, \"emu\": {\"family\": \"mouse\", \"key\": \"mouse:\"}}, "
+        "\"written\": \"2026-12-14T10:00:00Z\"}";
     static const char bnd[] = "format ysp-in-bounds 1\ndate 2026-10-13T10:00:00Z\nn 398\nlo_s -0.000312000\nhi_s 0.001104000\n";
     static const char ons[] = "format ysp-display-onset 1\ndate 2026-10-13T10:05:00Z\nn 1180\np5_s 0.012010000\nmedian_s 0.012300000\n"
                               "p95_s 0.012610000\nmax_s 0.013000000\nonset_offset_s 0.012300000\n";
@@ -348,7 +354,10 @@ int main(int argc, char** argv) {
     put(argv[1], "profile7", 2, 0, profile7);
     put_option(argv[1], "profile7_din", 3, profile7, "din", "{\"box\": 1, \"sync\": 2, \"active_low\": 0}");
     put_option(argv[1], "profile7_clock", 1, profile7, "clock", "bracket");
-    printf("json_fuzz: wrote %u seeds to %s\n", (unsigned)(2 * (sizeof docs / sizeof docs[0]) + 14), argv[1]);
+    put(argv[1], "profile8", 2, 0, profile8);
+    put_option(argv[1], "profile8_cpus", 0, profile8, "cpus", "[7, 3]");
+    put_option(argv[1], "profile8_size", 0, profile8, "camera_size", "[640, 480]");
+    printf("json_fuzz: wrote %u seeds to %s\n", (unsigned)(2 * (sizeof docs / sizeof docs[0]) + 17), argv[1]);
     return 0;
 }
 #elif defined(YSP_FUZZ_REPLAY)

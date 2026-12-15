@@ -348,7 +348,8 @@ checked.
 ## How-to: name an eye tracker and a VPixx device in the rig profile
 
 `ysp/rigfile.h` v0.7.0 keeps an eye tracker (`ysp/eye.h`) and a VPixx
-device (`ysp/dpx.h`) as roles, beside the serial boxes. The profile has
+device (`ysp/dpx.h`) as roles, beside the serial boxes. v0.8.0 adds
+`ysp/eye.h`'s mouse emulation and its webcam tracker. The profile has
 the rig's facts (the address, the wiring, the mounting); the program
 keeps the experiment's (the calibration targets, the screen size, the
 sink).
@@ -361,7 +362,15 @@ sink).
    rigfile_profile --bind neon pupil_neon pupil_neon:192.168.1.20:8080/ABC123
    rigfile_profile --bind core pupil_core pupil_core:127.0.0.1:50020
    rigfile_profile --bind io dpx dpx:12345
+   rigfile_profile --bind desk mouse mouse:
+   rigfile_profile --bind cam webcam "webcam:USB Camera: HD"
    ```
+
+   A webcam key holds the camera's SDL name (`SDL_GetCameraName()`), not
+   its index: the index can change between boots. `webcam:` takes the
+   first camera that the program finds. The program opens the camera by
+   `r->eye.camera` and feeds its frames to `yeye_cam_feed()`; the
+   profile does not open it.
 
    `dpx_info` prints the serial of the VPixx I/O device; `dpx:` takes the
    device that libdpx finds. Give a Neon phone a fixed address on the
@@ -381,6 +390,8 @@ sink).
    rigfile_profile --option io din '{"box": 255, "sync": 256, "active_low": 0}'
    rigfile_profile --option io model VIEWPixx
    rigfile_profile --option io pixel_mode rgb
+   rigfile_profile --option cam camera_size '[1280, 720]'
+   rigfile_profile --option cam cpus '[2, 3, 4, 5]'
    ```
 
    The load's checks refuse a bad value before the write and name the
@@ -413,6 +424,18 @@ sink).
    if (yrig_dpx_setup(&prof, "io", &dpx, err, sizeof err) != YRIG_OK) die(err);
    ```
 
+   For a webcam role, `yrig_eye_desc()` sets the backend, and
+   `yrig_eye_cam_desc()` fills the `yeye_cam_desc` that `desc.cam`
+   points to. The model folder stays the program's:
+
+   ```c
+   yeye_cam_desc cd = { 0 };
+   cd.model_dir = getenv("YSP_EYE_CAM_MODELS");   /* the experiment's */
+   if (yrig_eye_desc(&prof, "cam", &ed, err, sizeof err) != YRIG_OK) die(err);
+   if (yrig_eye_cam_desc(&prof, "cam", &cd, err, sizeof err) != YRIG_OK) die(err);
+   ed.cam = &cd;
+   ```
+
    `yrig_dpx_setup()` refuses a device that is not the profile's model,
    then sets the Pixel Mode and the PROPixx's orientation, `off` and
    `false` too: the device keeps them across programs. Call it on the
@@ -430,6 +453,8 @@ The header's "OTHER HEADERS' FAMILIES" section is the full reference.
 | `eyelink` | `eyelink:<IPv4>` | `clock` (`bracket` or `sdk`), `max_width_s` | `yeye_desc` `backend`, `address`, `role`, `clock`, `max_width_ns` |
 | `pupil_neon` | `pupil_neon:<host>:<port>[/<serial>]` | `max_width_s`, `tcp` | `backend`, `address`, `port`, `role`, `max_width_ns`, `neon_tcp`, `serial` |
 | `pupil_core` | `pupil_core:<host>:<port>` | `max_width_s` | `backend`, `address`, `port`, `role`, `max_width_ns` |
+| `mouse` | `mouse:` | none | `backend` and `role`; `address` NULL. `desc.mouse` stays the caller's; its `ppd` is `yrig_ppd()` |
+| `webcam` | `webcam:` or `webcam:<camera name>`, a name of at most 127 bytes with no control character | `camera_size` (`[w, h]`, 16 to 8192 each), `threads` (1 to 64), `workers` (1 or 2), `cpus` (0 to 1023, each once) | `backend` and `role`; `yrig_eye_cam_desc()` fills `max_w`, `max_h`, `threads`, `workers` and `cpus` when set, and `ppd` from `view` |
 | `dpx` | `dpx:` or `dpx:<serial>`, at most 79 bytes | `model`, `din` (`box`, `sync`, `active_low`), `debounce`, `pixel_mode` (`off`, `rgb`, `gb`, `b`), `rear`, `ceiling`, `buttons`, and `pulse_s` | `ydpx_desc` `role`, `key`, `din_custom` and its masks, `debounce`, `trigger_width_ns`; `yrig_dpx_setup()` the model check, `ydpx_pixel_mode()`, `ydpx_ppx_orient()` |
 
 `<IPv4>` is a dotted IPv4 address, four parts 0 to 255 with no leading
@@ -449,6 +474,8 @@ role with no DIN input (DOUT only). An option of another family, a
 | Family | `latency` | `bounds` |
 |---|---|---|
 | eye trackers | a mark's: the tracker's time of a `yeye_mark()` minus its `t_ns` | a sample's `t` minus the light change that the camera saw |
+| `webcam` | refused: its clock is `ysp_rt`, so a mark has no latency | as an eye tracker's; never tier 1 |
+| `mouse` | refused | refused: no loopback measures an emulation |
 | `dpx` | a DOUT output's write to edge | a DIN event's `t` minus the TTL edge |
 
 No tool measures these yet, and no profile holds one.
@@ -668,6 +695,32 @@ that each program filled by hand. The design follows the `lsl` family
 | `latency` and `bounds` | The same shapes and loopback files, with the meanings in the reference table | The tier rule and the checks need nothing new. No tool measures them yet, so no value is stored and none is invented |
 | Older profiles | A profile without these families writes the v0.6.0 bytes and hash. A v0.6.0 reader refuses a new family by name | Existing data files keep their profile hash. A reader that skipped the role would run without the tracker |
 | The version | 0.7.0 | `yrig_role` grows (`eye`, `dpx`), a layout change |
+
+### The mouse and the webcam (`ysp/rigfile.h` v0.8.0, 2026-12-14)
+
+`ysp/eye.h` v0.4.0 has two backends that no profile could name: the
+mouse emulation (a desk with no tracker) and the webcam tracker. The
+player opens eye roles from the profile, so a rig with either had to
+fill the desc by hand.
+
+| Question | Decision | Why |
+|---|---|---|
+| Family names | `mouse` and `webcam` (`yeye_backend_name()`), `YRIG_FAMILY_MOUSE` 69 and `YRIG_FAMILY_WEBCAM` 70 | As v0.7.0: the profile's name is the log's name and the bindings' `backend`. The values follow `dpx` (68), so the v0.7.0 values do not move |
+| The mouse's key | `mouse:` alone | The emulation reads the pointer that the program feeds; there is no device to match. A key with more would look like a binding that the backend cannot honor |
+| The webcam's key | `webcam:` or `webcam:<name>`, the name as `SDL_GetCameraName()` gives it, 0 to 127 bytes, no control character; `:` and `/` allowed | An index can change between boots, so a rig with two cameras could open the wrong one. SDL's names hold `:` and `/` (a USB path), so the serial rule of `pupil_neon` does not apply. 127 bytes is `yrig_eye.camera`; a longer name would be cut and match another camera. `webcam:` is a rig with one camera |
+| Which webcam options are the rig's | `camera_size`, `threads`, `workers`, `cpus` | The machine decides them. One ONNX Runtime thread per model took 46 ms a frame on an i5-14500 P-core, over a 30 fps camera's 33 ms (docs/eye.md), so `threads` and `workers` follow the cores. `cpus` names the cores that the rig keeps free of other work. `camera_size` is the mode that the rig's loopback measured; another size is another latency |
+| Which are the program's | `model_dir`, `ort_api_base`, the calibration's timing, `lambda`, `max_rows`, `image_mode`, `ppd` | The model and the calibration are part of the method: the same files and settings must run on every rig, and the model's SHA-256 goes to the log. A profile that names a model folder would make a program load code that the file names, as for the vendor libraries. `ppd` is the view's (`yrig_ppd()`), already in the profile |
+| The mouse's knobs | The program's; no options | Noise, offset, dropout, latency, drift, rate and seed make a simulation. They change with the test, not with the desk. Its `ppd` is `yrig_ppd()` |
+| `workers` 0 | Refused; 1 or 2 | 0 is `ysp/eye.h`'s default (2). A stated 0 would write as nothing and read back as unset, so the canonical bytes would not be stable |
+| `cpus` | A list of 1 or more CPUs, 0 to 1023, each once, written in ascending order | The canonical form has one spelling per set, so the hash does not change with the order. An empty list is all zero, which `ysp/eye.h` reads as its default: a stated empty set would mean nothing. 1023 is `yeye_cam_desc.cpus` (16 words of 64 bits) |
+| `latency` and `bounds` | Both refused on `mouse`; `latency` refused on `webcam` | The mouse's clock is its own, and no loopback measures an emulation. The webcam stamps with `ysp_rt`, so a mark's latency is 0. A webcam's bounds keep the eye trackers' meaning |
+| The tier | Neither is tier 1. A mouse role keeps `YIN_TIER_SIM` from `yeye_source()`; `UNKNOWN` for any other tier | A webcam's `t` is SDL's capture stamp moved by one offset, not a device clock fit (docs/eye.md). `UNKNOWN` for the mouse would hide that no eye was measured |
+| The glue | `yrig_eye_desc()` sets the backend, `address` NULL; new `yrig_eye_cam_desc()` fills a `yeye_cam_desc` for a webcam role and refuses another family | `yeye_desc.cam` is a pointer to the caller's struct, so it cannot be filled through `yrig_eye_desc()`. A desc reused from a tracker's open must not carry an address over. All zero CPUs leave the caller's set |
+| A camera name edited in memory | `yrig_eye_desc()` compares the key's name with `r->eye.camera` and refuses a difference | As for an address: the hash covers the key, and the program opens `r->eye.camera` |
+| `yrig_eye` | Grows at its end: `camera`, `cam_w`, `cam_h`, `threads`, `workers`, `cpus` | Code that reads the v0.7.0 fields keeps its offsets. `sizeof(yrig_role)` grows from 1,544 to 1,816 bytes and `sizeof(yrig_profile)` from 54,728 to 63,432 (x86-64 gcc); `camera` and `cpus` are 128 bytes each |
+| The bindings | `ysp.rigfile.Family` and the MEX names have `mouse` and `webcam`. `desc()` gives a mouse role's `ysp.eye.Tracker` arguments, and a webcam role's with `cam`, the settings the rig names (`ysp-rigfile` 0.8.0.1, MEX `ysp_rigfile` 2.3.0; 0.8.0.0 and 2.2.0 refused it) | `ysp-eye` 0.5.1.1 and MEX `ysp_eye` 2.2.0 bind the webcam backend. `cam` holds only what the rig names, from `yrig_eye_cam_desc()`, so the rest stays the binding's default; the model folder and the calibration's settings are the program's |
+| Older profiles | A profile without these families writes the v0.7.0 bytes and hash. A v0.7.0 reader refuses the families by name | As v0.7.0 |
+| The version | 0.8.0 | `yrig_eye` grows, a layout change; new families and a glue function |
 
 ### Open, close and the wait for RUNNING (v0.3.0)
 
@@ -1174,6 +1227,22 @@ VPixx device was attached.
 | MEX `ysp_rigfile` 1.2.0 | The role struct's `eye` and `dpx`, `'bind'` with the new families, `'set_option'` (cases in `test_mex_device.m`, not run); syntax-checked with gcc against MATLAB R2024a's headers only |
 
 `sizeof(yrig_profile)` went from 48,072 to 52,680 bytes (x86-64 gcc).
+
+### The mouse and the webcam (v0.8.0)
+
+On 2026-12-14, gcc 12.2 on Debian 12 (Linux 6.11, x86-64, Core
+i5-14500). Files and arithmetic, and `ysp/eye.h`'s mouse emulation; no
+camera was attached.
+
+| Check | Result |
+|---|---|
+| `tests/adapt/rigfile_test.c` (`check_mouse_webcam()`, `check_glue_mouse_webcam()`) | 1463 checks pass. A profile with a webcam role (bounds, `camera_size`, `cpus` `[2, 5, 64]`, `threads`, `workers`), a mouse role and an EyeLink role: canonical bytes, parsed back to the same values; `cpus` written in ascending order. Each refusal names its field: a mouse key with a name, a webcam key with a control character, a name of 128 bytes, each option on `mouse` and on `eyelink`, `camera_size` of one value or 15 or 8193, `threads` 0 and 65, `workers` 0 and 3, `cpus` empty, 1024, -1 and a CPU twice, `latency` on both families, `bounds` on `mouse`. `yrig_bind()` takes the camera from the key and drops the webcam's options at a bind to another family. `yrig_set_option()` sets and removes each option and restores the hash. `yrig_eye_desc()` gives backends MOUSE and WEBCAM, `address` NULL, and refuses a camera name edited in memory. `yrig_eye_cam_desc()` fills the stated fields, keeps the caller's CPUs when the profile has none, takes `ppd` from `view`, and refuses a mouse role. Tier: never 1, a mouse role keeps SIM |
+| `tests/adapt/rigfile_eye_test.c` (ctest `test_rigfile_eye`) | 40 checks. A mouse role's desc opens `ysp/eye.h` to RUNNING, and `yrig_source_role()` keeps its SIM tier. A webcam role's descs pass `yeye_open()`'s checks and stop at the ONNX Runtime load (no runtime at the path); `workers` 3 set in memory is refused by `yeye_open()` ("desc.cam") |
+| Compile checks (`tests/compile/rigfile.c`, `.cpp`) | `yrig_eye_cam_desc()` in the glue table; bind, set_option and both glue functions on the new families; C99 `-pedantic` and C++17 with `-Werror` |
+| Fuzzing | Seed `profile8` and two `yrig_set_option()` seeds (`cpus`, `camera_size`) for target 2 of `tests/fuzz/json_fuzz.c`. No clang here: a driver that makes 1 to 8 byte edits of the seeds ran target 2 on 13,000,000 inputs under ASan and UBSan (`setarch -R`, 88 s) with no report |
+| Mutants (`tests/mutate/rigfile.toml`) | `rig-167` to `rig-195`: 29 of 29 killed. The anchors of `rig-14`, `rig-27`, `rig-98`, `rig-113`, `rig-116`, `rig-124`, `rig-144` and `rig-150` moved with the code; 8 of 8 killed |
+| `ysp.rigfile` 0.8.0.0 | `Family.MOUSE`, `Family.WEBCAM`; `role()['eye']` has `camera`, `camera_size`, `threads`, `workers`, `cpus`; `desc()` of a mouse role into `ysp.eye.Tracker` to RUNNING, of a webcam role refused; 26 pass (CPython 3.12, Linux); stubtest clean |
+| MEX `ysp_rigfile` 2.2.0 | The same in `test_mex_rigfile.m`, a mouse role opened by `ysp_eye`: 51 checks pass in MATLAB R2024a |
 `examples/rigfile/bench.c` (gcc 12.2 -O2, 21 rounds, two runs each, load
 average 2.8 from other sessions): `yrig_parse()` of its 4-role profile
 12.5 us on `main`, 13.6 to 13.7 us on v0.7.0 (+9 %); `yrig_write()` 8.4 to
@@ -1185,9 +1254,10 @@ average 2.8 from other sessions): `yrig_parse()` of its 4-role profile
 (2026-10-25): the distributions `ysp-device` 0.5.1 (`ysp.device`) and
 `ysp-rigfile` 0.5.1 (`ysp.rigfile`; 0.6.0.1 since 2026-11-16, with the
 signal adapters; 0.7.0 since 2026-12-13, with the eye tracker and VPixx
-roles), and the MEX functions `ysp_device` 1.0.1 and
+roles; 0.8.0.0 since 2026-12-14, with the mouse and webcam roles; 0.8.0.1 since 2026-12-15, a webcam role's `desc()`), and the MEX functions `ysp_device` 1.0.1 and
 `ysp_rigfile` 1.0.0 (1.1.0 since 2026-11-16: `info.signals`; 1.2.0 since
-2026-12-13: a role's `eye` and `dpx`, `'set_option'`). Since 2026-12-14,
+2026-12-13: a role's `eye` and `dpx`, `'set_option'`; 2.2.0 since
+2026-12-14: the mouse and webcam roles; 2.3.0 since 2026-12-15: a webcam role's `'desc'`). Since 2026-12-14,
 `ysp-device` 0.5.2.1, `ysp-rigfile` 0.7.0.1 and the MEX `ysp_device` 2.0.0
 and `ysp_rigfile` 2.0.0 use one spelling for each enum value
 (docs/bindings.md, "One way: enums"; the decision below). The user is a PsychoPy or Psychtoolbox experiment:
@@ -1302,9 +1372,10 @@ compared: pair a reading of each clock before you mix their times.
   MSVC, MinGW and gcc, never run (no LPT port here; devices_spec 16,
   decision 12).
 - The rig profile's eye tracker and VPixx roles (v0.7.0): no device run,
-  no loopback tool for their `latency` and `bounds`, no CLI or binding
-  setter for their options (edit the file), and no player step that opens
-  them (docs/eye.md, docs/dpx.md).
+  no loopback tool for their `latency` and `bounds`, and no CLI or binding
+  setter for their options (edit the file). The player opens them from
+  0.16.0 (docs/player.md, "How-to: use an eye tracker or a VPixx device"),
+  run only against the fakes.
 - The rig profile: `rigfile_bounds` and `rigfile_onset` (v0.4.0) ran on
   simulated boards and a generated CSV only. Not built: bounds of an `lsl`
   role (the LabStreamer), the line-in as the bounds' reference, one onset

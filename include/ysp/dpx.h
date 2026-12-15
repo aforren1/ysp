@@ -1,4 +1,4 @@
-/* ysp/dpx.h - v0.1.3 - public domain single-header VPixx device glue
+/* ysp/dpx.h - v0.2.0 - public domain single-header VPixx device glue
  *
  *   The device side of VPixx hardware (DATAPixx 1, 2 and 3, VIEWPixx,
  *   PROPixx and its controller, the TRACKPixx host device) on the ysp_rt
@@ -176,11 +176,18 @@
  *   15:0 while a pulse runs is undone at the pulse's end. Keep levels on
  *   DOUT 23:16 when pulses share the port. A vsync output returns after its write; the
  *   device holds the write until the sync, and the next round trip waits
- *   for it (up to one frame). Each output is one YDPX_REC_OUT record in
- *   ysp/device.h's OUT layout: i64[0] before, i64[1] after, i64[2] the
- *   width, i64[3] the deadline (vsync), u32[8] the code, u16[18] flags,
- *   u16[19] the output's number. Calls return YDPX_OK or a YDPX_ERR_* and
- *   never write ydpx_error(): several threads may call them.
+ *   for it (up to one frame). Each call on an open instance, failed or
+ *   not, is one YDPX_REC_OUT record in ysp/device.h's OUT layout: i64[0]
+ *   before, i64[1] after, i64[2] the width, i64[3] the deadline (vsync),
+ *   u32[8] the code, u16[18] flags, u16[19] the output's number. Calls
+ *   return YDPX_OK or a YDPX_ERR_* and never write ydpx_error(): several
+ *   threads may call them. A failed call's record has flag FAILED; one
+ *   refused before it reached libdpx (ARG, or STATE when not RUNNING)
+ *   wrote nothing, and its i64[1] equals i64[0]. ydpx_stats counts the
+ *   calls (outs, outs_failed; flips, flips_failed for flag FLIP) and keeps
+ *   the last failure's code (out_err) and number (out_err_seq): a trigger
+ *   channel's callback returns nothing, so this is where its failures
+ *   show. A closed instance counts and records nothing.
  *
  *   ---------------------------------------------------------------------
  *   CONFIGURATION (the thread that opened)
@@ -259,7 +266,9 @@
  *   With ysp/screen.h included first: ydpx_trigger_channel(dev, offset)
  *   gives a trigger channel whose callback calls ydpx_out_vsync() with
  *   desc.trigger_width_ns; give an offset of about minus half a frame so
- *   the write lands before the vblank it is for. ydpx_screen_sink is a
+ *   the write lands before the vblank it is for. The open refuses a
+ *   trigger_width_ns the schedule cannot give; a failed trigger output
+ *   shows in the stats and the log (OUTPUTS). ydpx_screen_sink is a
  *   sink that calls yscr_push_input(). With ysp/device.h included first:
  *   ydpx_role(roles, name) gives a role's index in a ydev_roles table, as
  *   ysp/net.h's ynet_role().
@@ -267,6 +276,17 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.2.0 - A failed trigger output is no longer lost: ydpx_trigger_fn()
+ *          drops ydpx_out_flip()'s result, and a call refused before it
+ *          reached libdpx (not RUNNING, a bad code or width) left no
+ *          record and no count. Every output call on an open instance is
+ *          now one OUT record (FAILED when it failed) and counted in
+ *          outs and outs_failed. New ydpx_stats fields flips,
+ *          flips_failed (the trigger channel's calls), out_err and
+ *          out_err_seq (the last failure's code and number); the stats
+ *          and the instance change layout. ydpx_open() refuses a
+ *          desc.trigger_width_ns outside 0 and 100 ns to 4.29 s, which
+ *          failed every flip.
  *   v0.1.3 - libdpx is loaded with RTLD_DEEPBIND on glibc (not under
  *          AddressSanitizer or ThreadSanitizer, which refuse it). libdpx
  *          exports its own copies of 39 libusb functions but not
@@ -294,7 +314,10 @@
  *          sub-frame layouts and the M16 and C48 encoders; the
  *          ysp/screen.h trigger channel and sink, the ysp/device.h role.
  *
- *   STATUS: v0.1.3, 2026-12-14: the real libdpx with the system
+ *   STATUS: v0.2.0, 2026-12-14: tests/adapt/dpx_test.c checks a trigger
+ *   channel's failures (LOST, a code too wide for a pulse, a libdpx
+ *   error) in the stats and the records, against the fake libdpx.
+ *   v0.1.3, 2026-12-14: the real libdpx with the system
  *   libusb-1.0 loaded first (RTLD_GLOBAL), as in Octave 7.3: a segfault
  *   in libusb_get_device_list before, "no VPixx device" after (3 of 3);
  *   tests/adapt/dpx_test.c checks the binding with a host library that
@@ -316,9 +339,9 @@
 #define YSP_DPX_H_INCLUDED
 
 #define YDPX_VERSION_MAJOR 0
-#define YDPX_VERSION_MINOR 1
-#define YDPX_VERSION_PATCH 3
-#define YDPX_VERSION_STRING "0.1.3"
+#define YDPX_VERSION_MINOR 2
+#define YDPX_VERSION_PATCH 0
+#define YDPX_VERSION_STRING "0.2.0"
 
 #include "ysp/rt.h"
 #include "ysp/input.h"
@@ -680,7 +703,8 @@ typedef struct ydpx_desc {
     uint32_t    din_base;         /* the DIN log ring; 0 = 0x800000          */
     uint32_t    din_bytes;        /* even, a multiple of 10; 0 = 640000      */
     uint32_t    dout_base;        /* the pulse table, 1028 bytes; 0 = 0xA00000 */
-    int64_t     trigger_width_ns; /* the trigger channel's pulse; 0 = a set  */
+    int64_t     trigger_width_ns; /* the trigger channel's pulse: 0 = a set,
+                                   * else 100 ns to 4.29 s                   */
     bool        manual;           /* no thread: call ydpx_poll()             */
     bool        no_elevate;
     int64_t   (*now)(void* ctx);  /* the clock; NULL = yrt_now_ns()          */
@@ -704,6 +728,11 @@ typedef struct ydpx_stats {
     uint64_t     din_torn;              /* polls that saw the DIN write
                                          * address inside a record          */
     uint64_t     outs, outs_failed, marks, marks_lost;
+    uint64_t     flips, flips_failed;   /* the outputs of trigger channels
+                                         * (flag FLIP), in outs too         */
+    int32_t      out_err;               /* the last failed output's
+                                         * YDPX_ERR_*; 0 = none failed      */
+    uint32_t     out_err_seq;           /* its number (OUT record u16[19])  */
     uint64_t     rt[YDPX_RT_KINDS];     /* round trips                     */
     int64_t      rt_ns[YDPX_RT_KINDS];  /* time in them, ns                */
     int64_t      rt_max_ns[YDPX_RT_KINDS];
@@ -750,10 +779,12 @@ typedef struct ydpx_dev {
     uint32_t    din_rd;            /* the next record's RAM address          */
     uint32_t    din_state;         /* the last datum                         */
     uint32_t    din_mask;          /* box_bits | sync_bits                   */
+    /* under the state lock: a refused output takes its number without
+     * waiting for the libdpx lock, which a reconnect holds */
+    uint16_t    out_seq;
     /* under the libdpx lock */
     uint32_t    io_devsel;
     int         sel_failed;        /* a select since the last cfg_enter     */
-    uint16_t    out_seq;
     int         mark_pending;
     uint16_t    mark_seq, mark_flags;
     uint32_t    mark_code;
@@ -830,7 +861,9 @@ YDPX_API int ydpx_list(ydpx_lib* lib, ydpx_ident* out, int cap, char* err);
 /* A ysp/screen.h trigger channel's callback; ctx is the instance. The
  * output's deadline (its OUT record's i64[3]) is the callback's deadline
  * minus the channel's offset: the planned vblank plus the screen's onset
- * offset, the predicted onset. */
+ * offset, the predicted onset. The screen's worker has no use for the
+ * result: a failure is an OUT record with FAILED and FLIP and is counted
+ * in ydpx_stats.flips_failed, with the code in out_err. */
 static inline void ydpx_trigger_fn(void* ctx, const yscr_trigger_info* info) {
     ydpx_dev* dev = (ydpx_dev*)ctx;
     if (info->flags & YSCR_TRIG_FLUSHED) return;   /* the screen's close */
@@ -2141,6 +2174,10 @@ YDPX_API bool ydpx_open(ydpx_dev* dev, const ydpx_desc* desc) {
     if (desc->din_bytes && (desc->din_bytes % 10u || desc->din_bytes & 1u || desc->din_bytes < 20u))
         YDPX__FAIL("desc.din_bytes: even, a multiple of 10 (a record), at least 20");
     if ((desc->din_base | desc->dout_base) & 1u) YDPX__FAIL("desc.din_base and dout_base must be even");
+    /* refused here, not at each flip: the trigger channel's caller drops
+     * the result, so a bad width would fail every flip */
+    if (desc->trigger_width_ns && (desc->trigger_width_ns < 100 || desc->trigger_width_ns > (int64_t)UINT32_MAX))
+        YDPX__FAIL("desc.trigger_width_ns: 0 (a set) or 100 ns to 4.29 s");
     if (key[4] && (L->missing & YDPX_FEAT_SERIAL))
         YDPX__FAIL("a key with a serial needs %.40s, which %.100s lacks", L->missing_name[ydpx__group_index(YDPX_FEAT_SERIAL)],
                    L->path[0] ? L->path : "the table");
@@ -2364,6 +2401,41 @@ static void ydpx__out_rec(ydpx_dev* dev, int64_t t0, int64_t t1, int64_t width, 
     ydpx__rec(dev, (uint16_t)YDPX_REC_OUT, t0, &u);
 }
 
+/* Every output call on an open instance ends here, refused or not, so
+ * each is one OUT record and counted: a trigger channel's callback has no
+ * caller to return a code to, and the stats and the log are where its
+ * failures show. */
+static void ydpx__out_done(ydpx_dev* dev, int err, int64_t t0, int64_t t1, int64_t width, int64_t deadline,
+                           uint32_t code, uint16_t flags, uint16_t seq, int lost_mark) {
+    if (err < 0) flags |= (uint16_t)YDPX_OUT_FAILED;
+    ydpx__lock(ydpx__smx(dev));
+    dev->st.outs++;
+    if (flags & YDPX_OUT_FLIP) dev->st.flips++;
+    if (err < 0) {
+        dev->st.outs_failed++;
+        if (flags & YDPX_OUT_FLIP) dev->st.flips_failed++;
+        dev->st.out_err = err;
+        dev->st.out_err_seq = seq;
+    }
+    if (lost_mark) dev->st.marks_lost++;
+    ydpx__unlock(ydpx__smx(dev));
+    ydpx__out_rec(dev, t0, t1, width, deadline, code, flags, seq);
+}
+
+/* A call refused before it reached libdpx (rc YDPX_ERR_ARG or _STATE):
+ * nothing was written, so the record's two times are equal. */
+static int ydpx__out_refused(ydpx_dev* dev, int rc, uint32_t code, int64_t width, int64_t deadline, uint16_t flags) {
+    int64_t t;
+    uint16_t seq;
+    if (!dev || !dev->started) return rc;
+    t = ydpx__now(dev);
+    ydpx__lock(ydpx__smx(dev));
+    seq = ++dev->out_seq;
+    ydpx__unlock(ydpx__smx(dev));
+    ydpx__out_done(dev, rc, t, t, width, deadline, code, flags, seq, 0);
+    return rc;
+}
+
 /* Shared by the three outputs. vsync: 0 at once, 1 at the next sync. */
 static int ydpx__out(ydpx_dev* dev, uint32_t code, uint32_t mask, int64_t width, int vsync, int64_t deadline,
                      uint16_t extra) {
@@ -2374,21 +2446,23 @@ static int ydpx__out(ydpx_dev* dev, uint32_t code, uint32_t mask, int64_t width,
     if (!dev || !dev->started) return YDPX_ERR_STATE;
     if (width < 0 || (width > 0 && (width < 100 || width > (int64_t)UINT32_MAX || code > 0xFFFFu)) ||
         code > 0xFFFFFFu)
-        return YDPX_ERR_ARG;
+        return ydpx__out_refused(dev, YDPX_ERR_ARG, code, width, deadline, flags);
     L = dev->d.lib;
     /* a reconnect holds the libdpx lock through DPxOpen() and the setup:
      * a LOST instance answers without waiting for it */
-    if (!ydpx__running(dev)) return YDPX_ERR_STATE;
+    if (!ydpx__running(dev)) return ydpx__out_refused(dev, YDPX_ERR_STATE, code, width, deadline, flags);
     ydpx__lock(ydpx__lmx(L));
     ydpx__lock(ydpx__smx(dev));
     s = dev->state;
+    seq = ++dev->out_seq;
     ydpx__unlock(ydpx__smx(dev));
     if (s != YDPX_RUNNING || !ydpx__select(dev, (int)dev->io_devsel)) {
         ydpx__unlock(ydpx__lmx(L));
+        t0 = ydpx__now(dev);
+        ydpx__out_done(dev, YDPX_ERR_STATE, t0, t0, width, deadline, code, flags, seq, 0);
         return YDPX_ERR_STATE;
     }
     L->ClearError();
-    seq = ++dev->out_seq;
     t0 = ydpx__now(dev);
     if (width > 0) {
         unsigned addr = dev->d.dout_base + 4u * code;
@@ -2432,23 +2506,18 @@ static int ydpx__out(ydpx_dev* dev, uint32_t code, uint32_t mask, int64_t width,
     }
     ydpx__unlock(ydpx__lmx(L));
     ydpx__count(dev, vsync ? YDPX_RT_VSYNC : YDPX_RT_WRITE, t1 - t0);
-    if (err < 0) flags |= (uint16_t)YDPX_OUT_FAILED;
-    ydpx__lock(ydpx__smx(dev));
-    dev->st.outs++;
-    if (err < 0) dev->st.outs_failed++;
-    if (lost_mark) dev->st.marks_lost++;
-    ydpx__unlock(ydpx__smx(dev));
-    ydpx__out_rec(dev, t0, t1, width, deadline, code, flags, seq);
-    return err < 0 ? YDPX_ERR_DPX : YDPX_OK;
+    err = err < 0 ? YDPX_ERR_DPX : YDPX_OK;
+    ydpx__out_done(dev, err, t0, t1, width, deadline, code, flags, seq, lost_mark);
+    return err;
 }
 
 YDPX_API int ydpx_out_set(ydpx_dev* dev, uint32_t value, uint32_t mask) {
-    if (mask > 0xFFFFFFu || value > 0xFFFFFFu) return YDPX_ERR_ARG;
+    if (mask > 0xFFFFFFu || value > 0xFFFFFFu) return ydpx__out_refused(dev, YDPX_ERR_ARG, value, 0, 0, 0);
     return ydpx__out(dev, value & mask, mask, 0, 0, 0, 0);
 }
 
 YDPX_API int ydpx_out_pulse(ydpx_dev* dev, uint32_t code, int64_t width_ns) {
-    if (width_ns <= 0) return YDPX_ERR_ARG;
+    if (width_ns <= 0) return ydpx__out_refused(dev, YDPX_ERR_ARG, code, width_ns, 0, 0);
     return ydpx__out(dev, code, 0xFFFFu, width_ns, 0, 0, 0);
 }
 

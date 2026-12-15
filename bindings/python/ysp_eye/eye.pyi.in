@@ -10,10 +10,12 @@
 # stubs".
 import enum
 from array import array
+from collections.abc import Iterable
 from os import PathLike
 from typing import Any, Final, Literal, TypedDict, final
 
 from _typeshed import structseq
+from typing_extensions import Buffer
 
 import ysp.input
 
@@ -179,6 +181,56 @@ class _MouseKnobs(TypedDict, total=False):
     vel_window: float
     seed: int
 
+# "lambda" is a keyword, so this TypedDict has the functional form
+_CamSettings = TypedDict(
+    "_CamSettings",
+    {
+        "model_dir": str | bytes | PathLike[str] | PathLike[bytes],
+        "max_w": int,
+        "max_h": int,
+        "threads": int,
+        "settle": float,
+        "capture": float,
+        "ppd": float,
+        "lambda": float,
+        "max_rows": int,
+        "image_mode": bool,
+        "cpus": Iterable[int],
+        "workers": int,
+    },
+    total=False,
+)
+
+class _CamStage(TypedDict):
+    n: int
+    mean: float
+    p50: float
+    p99: float
+    max: float
+
+class _CamStages(TypedDict):
+    wait: _CamStage
+    detector: _CamStage
+    landmarks: _CamStage
+    strip: _CamStage
+    embedding: _CamStage
+    total: _CamStage
+    queue: _CamStage
+
+class _CamStats(TypedDict):
+    fed: int
+    refused: int
+    dropped: int
+    processed: int
+    faces: int
+    lost: int
+    stalls: int
+    stalled_since: float | None
+    rows: int
+    calibrated: bool
+    latency: float
+    stages: _CamStages
+
 class Error(Exception): ...
 class Closed(Error): ...
 
@@ -210,6 +262,7 @@ class Tracker:
         fake: bool = False,
         serial: str | None = None,
         mouse: _MouseKnobs | None = None,
+        cam: _CamSettings | None = None,
     ) -> None: ...
     def close(self) -> None: ...
     def __enter__(self) -> Tracker: ...
@@ -235,6 +288,9 @@ class Tracker:
     def cal_stop(self) -> None: ...
     def mouse_feed(self, x: float, y: float, t: float | None = None, *, blink: bool = False,
                    lost: bool = False) -> None: ...
+    def cam_feed(self, frame: Buffer, t: float | None = None, *, format: PixelFormat | None = None) -> None: ...
+    def cam_lost(self, why: str | None = None) -> None: ...
+    def cam_stats(self) -> _CamStats: ...
     def map_time(self, dev_ns: int, /) -> float | None: ...
     def stats(self) -> _Stats: ...
     def info(self) -> _Info: ...

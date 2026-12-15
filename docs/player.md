@@ -1,6 +1,10 @@
 # The player
 
-Status: v0.15.0, 2026-11-18 (0.15.0: `pl_check()` refuses what a real
+Status: v0.17.0, 2026-12-15 (0.17.0: the `mouse` family, ysp/eye.h's
+mouse emulation, and `webcam` refused when the role opens; 0.16.0: eye
+tracker and VPixx roles, see
+[How-to: use an eye tracker or a VPixx device](#how-to-use-an-eye-tracker-or-a-vpixx-device);
+0.15.0: `pl_check()` refuses what a real
 run refuses from the definition alone: a response trigger or a choice on
 a role that a rig can bind to a device, and the data set's streams;
 0.14.0: `pl_check()` for the designer,
@@ -116,6 +120,61 @@ proposes tier 2 with bounds for a host write after a write-to-edge
 loopback, and 1 for a video-locked output (VPixx) after one. That is a
 decision and a change to ysp/rigfile.h, so an output role stays UNKNOWN
 here, and `--allow-below-tier` names it.
+
+## How-to: use an eye tracker or a VPixx device
+
+An eye tracker (`ysp/eye.h`) or a VPixx device (`ysp/dpx.h`) is a role
+like a response box. Do these steps:
+
+1. In the definition, list the family in the role's `family`:
+   `eyelink`, `pupil_neon` or `pupil_core` for an eye tracker, `mouse`
+   for ysp/eye.h's mouse emulation (0.17.0; the gaze is the mouse
+   position in the player's window), `dpx` for a VPixx device. Set `direction`: `out` for codes, `in` for events,
+   `both` for the two.
+2. In the rig profile, bind the role to the device: its family and key
+   (docs/device.md, "How-to: name an eye tracker and a VPixx device in the
+   rig profile"). For example:
+   ```json
+   "eye":  { "family": "eyelink", "key": "eyelink:100.1.1.1" },
+   "trig": { "family": "dpx", "key": "dpx:", "pulse_s": 0.002 }
+   ```
+3. Make sure that the player can find the vendor's library: SR Research's
+   `libeyelink_core` and VPixx's `libdpx`, in their usual places, or name
+   the files in `YSP_EYELINK_PATH` and `YSP_DPX_PATH`. Pupil Labs devices
+   need no library.
+4. Run the session as usual (How-to: run a session).
+
+What the player does with the role:
+
+| Step | Eye tracker | VPixx device |
+|---|---|---|
+| Open | After the display (step 5), because EyeLink takes the display's size in pixels. It waits up to 10 s for the tracker to connect, then up to 2 s for the recording to start | Before the display (step 4), because a code at a flip needs the device's video period. A role with `direction` `out` needs a video period; the start stops without one |
+| A code at a flip (`"trigger"` in a trial) | A message `TRIG <code>` at the flip's time (`yeye_trigger_fn`): the tracker's file has the code at the flip | A DOUT pulse of `pulse_s` at the vertical sync. The write starts half a video period before the flip, and the device holds it until the sync |
+| A response's code (`response.trigger`) | A message `TRIG <code>` at the press's time | A DOUT pulse of `pulse_s` at once (a set of the code when the role has no `pulse_s`). No response rule: the frame loop writes it, up to a frame after the press, as for a keyboard role |
+| Events | Fixations, saccades, blinks: rows of `events.csv`, `kind` `eye` | DIN changes: rows of `events.csv`, `kind` `box`, `control` the DIN bit + 1 |
+| A response on the role | Refused: a response takes keys or buttons. A gaze response is a version 2 signal role (G18), not built for an eye tracker | Its buttons, as a box's: the definition's `buttons` map `control` to a choice |
+| Samples | Every sample, to `streams/<role>.csv`. The tracker records from the open to the end of the session. After a lost link and its reconnect, the player asks it to record again, at most once a second. A recording that the operator stops on the tracker stays stopped | None |
+| End | Stops the recording (up to 2 s), reads the last samples, closes | Closes |
+
+`--sim` opens no tracker and no VPixx device. A role that lists an eye
+family still gets its `streams/<role>.csv`, with no rows, so the data set
+has the same files.
+
+Not done, and why:
+
+- The tracker's own file (EyeLink's EDF) is not opened, named or copied
+  into the data set. The marks go to the tracker's recording only if the
+  operator opens a file on the Host PC. This needs a decision on the name
+  and on the copy (see "What a real-window run needs next").
+- Calibration and drift checks: not in the player. Calibrate before the
+  session, with the vendor's software.
+- A `webcam` role is refused by name when the role opens, before the
+  display opens: the player does not feed camera frames to ysp/eye.h's
+  webcam backend yet. The `mouse` family (0.17.0) opens ysp/eye.h's MOUSE
+  backend from the rig profile (`"key": "mouse:"`) and takes the
+  screen's mouse positions as gaze.
+- The data set's `clock.csv` does not get the devices' clock fits, as for
+  the other devices.
 
 ## How-to: run a pack on the simulated display
 
@@ -332,19 +391,23 @@ differ:
 
 | Item | Real run | `--sim` |
 |---|---|---|
-| `events.csv` `out` rows | From the device's own record of each write (`YDEV_REC_OUT`): `t_s` the write's start, `end_s` its end, `deadline_s` the flip's vblank (a code at a flip), or the press (a response's code), `flags` the `YDEV_OUT_*` bits. One row a code: a pulse's trailing edge is in the device's log only | The deadline as the write's time, flags 1 for a response's code |
-| `<role>_lag_max_s` | The largest write start minus deadline of the trial's codes: exactly the largest of its `out` rows in `events.csv` | 0 |
+| `events.csv` `out` rows | From the device's own record of each write (`YDEV_REC_OUT`): `t_s` the write's start, `end_s` its end, `deadline_s` the flip's vblank (a code at a flip), or the press (a response's code), `flags` the `YDEV_OUT_*` bits. One row a code: a pulse's trailing edge is in the device's log only. A VPixx device's row (0.16.0): `t_s` and `end_s` the device's time of the edge (its marker, mapped to ysp_rt; at the sync for a code at a flip), `ticks` the device's ns, `flags` with 0x2000 (`PL_OUT_MARKED`); a row whose marker did not come within 0.1 s (`PL_MARK_WAIT_NS`; ysp/dpx.h's `marks_lost`) keeps the write's times and has no 0x2000. An eye tracker's row (0.16.0): from its mark's record, `t_s` the send's start, `end_s` its end, `flags` 0x20 for a code at a flip and 0x8 for a send the library refused | The deadline as the write's time, flags 1 for a response's code |
+| `events.csv` `box` and `eye` rows (0.16.0) | An eye tracker's events (`eye`) and a VPixx device's DIN changes (`box`), with the role, from the time the device opens to its close; `trial_index` the trial whose first onset the event is at or after, else empty. A box's events other than the response are not written | None |
+| `streams/<role>.csv` (0.16.0) | A role that lists an eye family: every sample, `t_s` (ysp_rt), `dev_s` (the tracker's clock), `x_left`, `y_left`, `x_right`, `y_right` (the role's units), `pupil_left`, `pupil_right`, `q_left`, `q_right`, `ppd_x`, `ppd_y`, `seq`, `flags` and `unc_us` (ysp/eye.h's `yeye_sample`); empty cells for an eye with no data | The same header, no rows |
+| `session.json` `devices_end` (0.16.0) | One object an open eye tracker or VPixx device: `state`, `opens`, `events`; an eye tracker's `rate_hz`, `samples`, `rows` (in the stream), `dropped`, `link_gaps`, `marks`, `marks_failed`, `record_restarts`; a VPixx device's `outs`, `outs_failed`, `marks_lost` | Not written |
+| `<role>_lag_max_s` | The largest write start minus deadline of the trial's codes (a VPixx role's: the edge's device time minus deadline): exactly the largest `t_s` minus `deadline_s` of its `out` rows in `events.csv` | 0 |
 | `<role>_n` | The codes the trial asked for, its rule's fires included | The codes asked for |
 | `<role>_failed` | The codes whose write failed, and the codes whose device record never came (a trigger whose flip was not shown, a full ring) | The codes the screen refused |
 | When the row is written | When its last frame's flip record and every one of its codes' device records are in, on every output channel, or 0.5 s (`PL_OUT_WAIT_NS`, 30 frames at 60 Hz) after its last frame, with the codes still owed counted in `_failed`. A record that comes after that has `flags` 0x4000 (`PL_OUT_AFTER_ROW`) in `events.csv`: its row counted it failed. At the session's end the player shows 133 ms more frames (`PL_END_DRAIN_NS`, 8 at 60 Hz), and up to 0.5 s plus 33 ms (`PL_RECORD_LAG_NS`: the record that passes a row's bound comes up to 2 frames at 60 Hz after its flip; 32 frames at 60 Hz) while a row still waits for a code's record. Each time is a whole number of frames of the display, rounded up | When its last frame's flip record is in; 133 ms of frames at the end |
-| `session.json` `devices` | `bound` (a family, `keyboard` or `none`), `key`, `port`, `ident`, `tier` (every bound role; an output's is 0, UNKNOWN), `min_tier` and `below_tier` where they apply, and `rule` (the output a device role's rule writes to) | `bound` only (`sim` or the rig's family) |
+| `session.json` `devices` | `bound` (a family, `keyboard` or `none`), `key`, `port`, `ident`, `tier` (every bound role; an output's is 0, UNKNOWN), `min_tier` and `below_tier` where they apply, and `rule` (the output a device role's rule writes to). An eye tracker (0.16.0): `backend`, `lib`, `lib_path`, `rate_hz` (when known at the open), `units`, `pupil_unit`, `scene_w` and `scene_h` (scene units), `stream`. A VPixx device: `video_period_s`, `pulse_s` | `bound` only (`sim` or the rig's family) |
 | `session.json` | `rig_profile` (the file, or `null`), `allow_below_tier`, `gfx` (the program cache's hits), `view_distance_mm` and `view_width_mm` (deg units), `start_utc` (the time), `aborted` after Shift+Esc | `start_utc` fixed |
 | `frames.csv` phase columns | The CPU costs | Empty: they would differ between two runs |
 | `panic.json` | After a panic only | Never |
 
 Not done in the data set, and why: `clock.csv` is empty (no device clock
-fit is logged yet, in either mode); a device's input events other than the
-response are not in `events.csv` (as in `--sim`).
+fit is logged yet, in either mode); a box's (ysp/device.h) input events
+other than the response are not in `events.csv` (as in `--sim`); an eye
+tracker's and a VPixx device's are (0.16.0).
 
 ### Version 2 data
 
@@ -1511,6 +1574,52 @@ frame, F40, F41, 3.11 rule 8 and the trial's end.
 
 ## Results
 
+### Eye trackers and VPixx devices (0.16.0, 2026-12-14)
+
+The Linux desktop (i5-14500, GCC 12.2, Release; AMD RX 6600, X11, a
+display at 60 Hz). No tracker and no VPixx device is attached: every run
+used the fakes of tests/adapt, the EyeLink library at 1000 Hz and libdpx
+with its own 120 Hz syncs.
+
+- `test_player_devices` (ctest; in process, no screen): opens an EyeLink
+  role and a VPixx role, checks the trigger channels (the VPixx offset is
+  half its video period), a code at a flip on each (a DOUT vsync pulse, a
+  mark at the flip's time), a code from the frame loop, a RESPONSEPixx
+  press and the tracker's events as input records with the role's index,
+  the samples out of the stream, a recording asked again after the fake's
+  lost link and not after a stop on the tracker, the mouse backend fed by
+  the screen's mouse, the OUT and marker join, the end and the close.
+  2.5 s a run (1.3 s of it the stopped recording's wait); 20 of 20 runs
+  passed; 5 of 5 under ASan and UBSan (`setarch -R`).
+- `real_test.py --only devices` (a full-screen window, the fakes as one
+  library, `player_fake_devices`): oddball with its trigger role on the
+  VPixx device and an EyeLink role marked at the same flips. 16 trials, 0
+  failed codes on each role, every code at its flip in `events.csv` (16 on
+  each role), every VPixx row with its marker; 28,545 samples in
+  `streams/eye.csv` over 28.5 s (1000 a second), 0 dropped; 85
+  RESPONSEPixx rows, 457 tracker events. Then `devices_resp`: the same
+  definition with its response on the VPixx role: 16 of 16 trials
+  answered by the fake's button, `rt_s` the press row's time minus the
+  onset within 1 us, the response's code on the same device.
+- The marker times: from 0.54 ms before to 2.8 ms after the flip over
+  five runs. The fake's syncs are not the display's, so this is the phase
+  between two clocks, not a latency.
+- Frame work, p50 (p99): 24.2 us (53.7 us) in a `devices` run, 32.1 us
+  (60.3 us) in an `oddball` run right after it, load average 0.8; 0 frames
+  over the period in either. Under a load average of 7 to 8 (other jobs),
+  four `devices` runs gave 46 us to 98 us and `oddball` 66 us. The eye
+  stream adds one copy a sample to the writer's side buffer
+  (`pl_wq_push_row()`), 17 a frame at 1000 Hz and 60 Hz.
+- `pl_check()`: a response on a role whose families are all eye trackers
+  is refused, as a real run refuses it; a response rule is checked only
+  for a role that can bind a box, so a VPixx role takes any code
+  expression (check_test, cases "rule, dpx" and "eye response").
+- Mutants: `player_devices.toml` 11 of 11 killed (10 by
+  `test_player_devices`, 1 by the real case); `player_lower.toml` ck-26 to
+  ck-28 and `player_run.toml` rr-20 to rr-22 killed. The anchors of rr-01,
+  rr-04, rr-05, rr-13 and rr-17 moved with their code (the drain's
+  per-record work is now `pl_device_rec()` and `pl_out_match()`).
+
 ### pl_check()'s gaps (0.15.0, 2026-11-18)
 
 The designer's only check of a definition is `pl_check()`
@@ -2404,6 +2513,27 @@ idle): p50 183 us, p99 215 us, max 270 us; no frame over the period.
   a stable mouse key for unattended sessions; the calibration procedure
   of signal_spec 5.5; a photodiode run for the cursor's latency.
 - The role samples as input rows of `events.csv` (F30).
+- An eye tracker's own file (0.16.0 opens none). Options: (a) the player
+  opens it at the start with a name from the session (EyeLink allows 8
+  characters), copies it into the data set after the close
+  (`yeye_file_receive()`), and `session.json` names it; (b) a rig profile
+  option says whether to open one; (c) the operator keeps doing it on the
+  Host PC. Recommended: (a), with the file in the data set and its SHA-256
+  in `session.json`, and (b) to turn it off for a tracker shared with
+  another program.
+- Recording per trial in place of per session (EyeLink's usual
+  `start_recording` at each trial, with a `TRIALID` message): smaller
+  files and a drift check between trials, but a gap of 10 to 50 ms at each
+  start. Recommended: keep the session recording until a definition asks
+  for drift checks; then a template key, not a player default.
+- A Pupil Labs device records into its own app when the player starts its
+  recording; nothing copies that recording.
+- Gaze as a version 2 signal role (G18): an adapter in the rig profile's
+  `signals` for an eye role, so a template's controls take gaze.
+- A run with a real EyeLink, a real Pupil device and a real VPixx device:
+  every run here used the fakes of tests/adapt.
+- A VPixx role's output tier: ysp/rigfile.h has no rule (devices_spec.md
+  8 proposes tier 1 for a video-locked output after a loopback).
 
 ## Not verified
 
@@ -2427,6 +2557,11 @@ idle): p50 183 us, p99 215 us, max 270 us; no frame over the period.
 - A real XID box, parallel port or trigger box; a role with direction
   `both` (it opens as an output; its events go to the input bridge; no
   rule).
+- An eye tracker or a VPixx device (0.16.0): the fakes only, in process
+  (`test_player_devices`) and as a library (real_test.py, `devices`). The
+  fake VPixx device's syncs keep their own 120 Hz, so the marker times in
+  those runs say nothing of a real device's latency. A real tracker's
+  reconnect inside a session ran only on the fake's lost link.
 - A real run with a sound stimulus.
 - A panic keeps the rows the writer wrote; a trial that ended in the 2 ms
   before a hang, or whose last flip record or codes' records never came,

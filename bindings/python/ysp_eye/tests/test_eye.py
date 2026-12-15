@@ -152,7 +152,7 @@ def test_enum_members_open(eye):
 def test_enum_classes():
     # one table in ysp_eye_bind.h: the values are the header's
     assert [(m.name, int(m)) for m in ye.Backend] == [("EYELINK", 1), ("PUPIL_NEON", 2), ("PUPIL_CORE", 3),
-                                                       ("MOUSE", 4)]
+                                                       ("MOUSE", 4), ("WEBCAM", 5)]
     assert issubclass(ye.SampleFlag, __import__("enum").IntFlag) and issubclass(ye.State, __import__("enum").IntEnum)
     assert ye.Backend.__module__ == "ysp.eye" and ye.Backend.__qualname__ == "Backend"
     assert int(yin.Tier.T1) == 1 and int(ye.Eye.BOTH) == 2 and int(ye.ErrorCode.BUSY) == -10

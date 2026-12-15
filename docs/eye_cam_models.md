@@ -7,9 +7,11 @@ what each variant costs in time and in output drift, and how the files can
 be shipped. It is explanation and reference (Diataxis). The backend itself
 is in [eye.md](eye.md#the-webcam-backend).
 
-Nothing here changes a header. The recommendations at the end are
-proposals. One variant is served: `fp16`, to browsers that run the
-embedding on WebGPU ("The float16 embedding for WebGPU", below).
+`ysp/eye.h` v0.5.0 applies items 1 to 3 of the recommendations and the
+bundle of item 4 ("Applied in eye.h v0.5.0"). Two variants are served:
+`fp16w` (float16 storage, the default from v0.5.0) and `fp16`, to
+browsers that run the embedding on WebGPU ("The float16 embedding for
+WebGPU", below).
 
 ## Summary
 
@@ -527,9 +529,9 @@ tensor or graph attributes, external or sparse data, other float types).
 
 ### One bundle or a fetch at first run
 
-`ysp/eye.h` reads three files from `cam.model_dir` and loads the runtime
-from a path. It has no network code and should get none (a downloader
-needs TLS: a dependency). The choice is in the tools and the bindings:
+`ysp/eye.h` reads three files from `cam.model_dir` (from v0.5.0, or one
+bundle file) and loads the runtime from a path. It has no network code
+and should get none (a downloader needs TLS: a dependency). The choice is in the tools and the bindings:
 
 | | One bundle file (models and a manifest) | A fetch at first run |
 |---|---|---|
@@ -598,7 +600,8 @@ must carry it. With the minimal `Release` runtime and the
 
 ## Recommendations
 
-Ranked by benefit against risk. None is applied.
+Ranked by benefit against risk. Items 1 to 3, and the bundle of item 4,
+are applied in eye.h v0.5.0 (next section).
 
 1. **Store the face models' weights as float16 (bit-exact).** In
    `tools/eye_cam_convert.py`, write a `DEQUANTIZE` of a float16 constant
@@ -648,6 +651,126 @@ Ranked by benefit against risk. None is applied.
    `MinSizeRel`. Not for the Python wheel: PyPI's `onnxruntime` is the
    simpler runtime there.
 
+## Applied in eye.h v0.5.0
+
+`ysp/eye.h` v0.5.0 and its vendor tools apply the recommendations as
+follows. The measurements ran on 2026-12-14 on the machine of
+"Conditions", with ONNX Runtime 1.32.0 and `cam_run` pinned with
+`taskset -c 2,4` (one thread of each of two P-cores), 2 intra-op threads.
+Other agents built and tested on the machine during the work; each
+timing gives the 1-minute load average.
+
+| Item | Status | What changed |
+|---|---|---|
+| 1. The face models with float16 storage | Done | `tools/eye_cam_convert.py` keeps each float16 constant of 16 values or more as a float16 initializer behind a `Cast` (output version 2). `--fp32` writes v0.4.3's files, byte for byte |
+| 2. The embedding with float16 storage | Done | `tools/eye_cam_fp16.py --storage` (standard library only) writes the same bytes as the `onnx`-based tool of this study. It is the vendor script's default embedding; `--embedding fp32` writes the published file. `yeye_info.model` names it `eye-embedding@1.0.0+fp16w` |
+| 3. Float32 compute, no offline-optimized file | Done by items 1 and 2 | Nothing ships an optimized model |
+| 4. One bundle with a manifest | The bundle: done. The release asset: not done | `tools/vendor_eye_cam.py --bundle` writes it and `ysp/eye.h` reads it (docs/eye.md, "The model bundle"). It is still made from the upstream files; publishing it as a ysp release asset needs a release |
+| 5. `qdq8conv_fp16w` | Not done | It needs `onnxruntime.quantization` at vendor time (not the standard library, and its output was not checked for the same bytes on each run), calibration strips of several people and cameras (only one clip is here), and a camera run with targets |
+| 6. The variants not to use | Nothing to do | |
+| 7. A reduced-operator runtime | Not built | See "The reduced-operator runtime: the trade" |
+
+### Bytes
+
+| File | v0.4.3 (bytes, gzip -9) | v0.5.0 (bytes, gzip -9) |
+|---|---|---|
+| `face_detector.onnx` | 414,708, 249,661 | 215,004, 194,113 |
+| `face_landmarks.onnx` | 4,826,917, 2,903,086 | 2,437,406, 2,270,227 |
+| `eye_embedding.onnx` | 20,626,568, 19,034,803 | 10,398,528, 9,439,806 |
+| The three models | 25,868,193, 22,187,550 | 13,050,938, 11,904,146 |
+| `eye_cam_models.zip` (the bundle: the models, the manifest, 2 licenses, a README) | | 13,069,430, 11,910,425 |
+| The bundle with `--embedding fp32` | | 23,297,365, 21,504,806 |
+
+The face models are 2,513 bytes smaller than this study's (13,053,451):
+the converter writes them itself, and its graph differs from the
+`onnx`-based rewrite. The embedding is the study's `fp16w` file, byte for
+byte (SHA-256 `46328f2b...518c`). Each tool gives the same bytes on each
+run, and the bundle the same bytes on Python 3.10, 3.11, 3.12 and 3.13.
+
+### Drift
+
+Against v0.4.3's float32 files, on the 823 frames of the 384 px clip:
+
+- The face models (`cam_run frames`, VIDEO and IMAGE mode): every record
+  (landmarks, box, strip) equal bit for bit.
+- The embedding on the 815 strips of the float32 pipeline: max 0.0013,
+  cosine 1.000000, relative L2 0.0004, `cal_weight` 0.00016. Gaze on the
+  synthetic calibration of "Gaze drift" (pixels, median, p95, max):
+  13-point map of the reference 0.5, 0.8, 1.1; own map 0.1, 0.3, 0.5;
+  the principal-component map of the reference 0.3, 0.5, 0.7; own map
+  0.1, 0.2, 0.4. These equal the study's `fp16w` numbers.
+- The whole v0.5.0 pipeline against v0.4.3's: landmarks 0 px apart, 0 %
+  of strip pixels differ, the embedding's relative L2 mean 0.0004, max
+  0.0006.
+
+### Time
+
+Medians. Two quiet rounds, each started at a load average below 1.5
+(1.42 and 1.40); the run's own 3 threads raise it during a round, to 2.7
+at most. A provisional round at load average 3.0 to 4.4 agrees.
+
+| Measurement | v0.4.3's files | v0.5.0's files |
+|---|---|---|
+| Load (`cam_run load`, the three sessions, 15 a round) | 114.2, 118.4 ms | folder 92.1, 91.7 ms; bundle 89.0, 90.0 ms |
+| Embedding alone (`cam_run strips`, 815 strips) | 19.65, 19.65 ms | 19.58, 19.87 ms |
+| VIDEO mode, landmarks | 8.38, 8.37 ms | 8.48, 8.35 ms |
+| VIDEO mode, embedding | 19.81, 19.80 ms | 20.00, 19.70 ms |
+| VIDEO mode, a tracked frame | 28.35, 28.37 ms | 28.67, 28.25 ms |
+| IMAGE mode, detector and landmarks | 1.33 and 8.37, 1.35 and 8.44 ms | 1.34 and 8.37, 1.33 and 8.37 ms |
+
+The connect's model load is 22 % shorter (about 25 ms): fewer bytes to
+read, hash and parse. ONNX Runtime folds the casts at load, so the stage
+times do not change: the differences change sign between rounds and stay
+within 0.3 ms (1 %). The face models alone (v0.4.3's embedding) load in
+the same time as before (119.2 and 120.3 ms against 114.2 and 118.4); the
+embedding's 10 MB are the saving. The bundle loads 2 ms faster than the
+folder: one file read in place of three.
+
+### The reduced-operator runtime: the trade
+
+Not built here, for two reasons:
+
+- The build took 564 to 616 s on 8 cores, with an 834 MB source tree
+  and a 1.3 GB build tree ("A reduced-operator build"), per platform.
+  Three other agents were building and measuring on this machine.
+- The ORT format models are not the same bytes on each run. Two runs of
+  `convert_onnx_models_to_ort` with onnxruntime 1.32.0, onnx 1.23.2 and
+  flatbuffers 26.12.11 pinned gave a different SHA-256 for each of the
+  three files. A vendor script cannot pin them, as it pins every other
+  file.
+
+The trade, Linux x64, from this study's sizes and this version's models:
+
+| | Runtime (bytes, gzip) | Models (bytes, gzip) | Sum (bytes, gzip) |
+|---|---|---|---|
+| The release runtime, ONNX models with float16 storage (v0.5.0) | 34,824,680, 13.1 MB | 13,050,938, 11.9 MB | 47.9 MB, 25.0 MB |
+| The minimal `Release` runtime, ORT format models | 7,150,232, 3.2 MB | 26,421,736, 15.1 MB | 33.6 MB, 18.3 MB |
+
+The conversion folds each `Cast`, so the ORT format models hold float32
+weights (with float16 values, so they compress better than float32
+weights do) and are twice the bytes. The pair is 6.7 MB smaller compressed, at the same speed and with the
+same outputs (the study's measurement). That is worth it only for a
+package that must carry its runtime: the MATLAB toolbox or an offline
+rig's bundle. The Python wheel depends on PyPI's `onnxruntime`.
+
+The plan for a script (`tools/vendor_ort_minimal.py`), if a package needs
+it:
+
+1. Fetch the ONNX Runtime source archive of the pinned version and check
+   its SHA-256; fetch CMake and Ninja of pinned versions the same way.
+2. Write the operator config from a file in the tree (the operators and
+   types of the three models), not from a conversion run.
+3. Build `Release` per platform as `tools/eye_cam_shrink/build_ort_minimal.sh`
+   does (`--minimal_build`, `--disable_ml_ops`, `--disable_rtti`,
+   exceptions on, `--include_ops_by_config`), with CMake's dependency
+   downloads checked against the archive's own hashes.
+4. Convert the three models to ORT format and put them in a bundle under
+   the same roles. `ysp/eye.h` needs no change: the bundle reader takes any
+   member bytes, and `CreateSessionFromArray` reads both formats.
+5. Record the library's and the models' SHA-256 in the bundle's manifest
+   per build, since neither can be pinned ahead; check them at load as for
+   any bundle.
+
 ## What a camera run must settle
 
 None of these numbers is accuracy. On the rig, with a camera:
@@ -668,7 +791,7 @@ The scripts are in `tools/eye_cam_shrink/`:
 
 | File | What it does |
 |---|---|
-| `cam_run.c` | eye.h's pipeline on raw RGB frames (records per frame: landmarks, box, strip, embedding, `cal_weight`; stage times), or the embedding alone on fixed strips; `CAM_RUN_DUMP` writes the face models' input tensors |
+| `cam_run.c` | eye.h's pipeline on raw RGB frames (records per frame: landmarks, box, strip, embedding, `cal_weight`; stage times), or the embedding alone on fixed strips; `CAM_RUN_DUMP` writes the face models' input tensors. `cam_run load MODELS THREADS REPS` (v0.5.0) times the connect's model load from a folder or a bundle |
 | `shrink.py` | `inspect`, `strips`, `variants`, `extra`, `drift`, `facedrift`, `lmdrift` (see its docstring) |
 | `time_emb.sh`, `time_face.sh` | Time each variant with `cam_run`, with the load average around each run |
 | `build_ort_minimal.sh` | The reduced-operator ONNX Runtime build |

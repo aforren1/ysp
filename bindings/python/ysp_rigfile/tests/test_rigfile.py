@@ -374,10 +374,10 @@ def test_eye_and_dpx_roles():
     p = yr.parse(EYEDPX)
     assert p.role("eye")["family"] is yr.Family.EYELINK and p.role("eye")["dpx"] is None
     assert p.role("eye")["eye"] == {"host": "100.1.1.1", "port": 0, "serial": "", "clock": ye.Clock.SDK,
-                                    "max_width": 0.002, "tcp": False}
+                                    "max_width": 0.002, "tcp": False, "camera": "", "camera_size": None, "threads": None, "workers": None, "cpus": []}
     assert p.role("eye")["eye"]["clock"] is ye.Clock.SDK
     assert p.role("neon")["eye"] == {"host": "192.168.1.20", "port": 8080, "serial": "MOD-7",
-                                     "clock": ye.Clock.BRACKET, "max_width": None, "tcp": True}
+                                     "clock": ye.Clock.BRACKET, "max_width": None, "tcp": True, "camera": "", "camera_size": None, "threads": None, "workers": None, "cpus": []}
     assert p.role("core")["family"] is yr.Family.PUPIL_CORE and p.role("core")["eye"]["port"] == 50020
     v = p.role("vpixx")
     assert v["family"] is yr.Family.DPX and v["eye"] is None and v["pulse"] == 0.001
@@ -494,13 +494,110 @@ def test_bind_eye_and_dpx():
     assert yr.parse(p.text).hash == p.hash
 
 
+MOUSECAM = (
+    '{"format": "ysp-rig 1", "rig": "cam-rig", "written": "2026-12-14T10:00:00Z",\n'
+    ' "view": {"distance_mm": 570, "width_mm": 518.4, "width_px": 1920}, "roles": {\n'
+    ' "emu": {"family": "mouse", "key": "mouse:"},\n'
+    ' "cam": {"family": "webcam", "key": "webcam:Integrated Camera: Integrated C",\n'
+    '         "options": {"camera_size": [1280, 720], "cpus": [2, 5, 64], "threads": 3, "workers": 1}}\n'
+    '}}\n')
+
+
+def test_mouse_and_webcam_roles(tmp_path):
+    ye = pytest.importorskip("ysp.eye")
+    p = yr.parse(MOUSECAM)
+    assert p.role("emu")["family"] is yr.Family.MOUSE and p.role("cam")["family"] is yr.Family.WEBCAM
+    assert p.role("emu")["eye"] == {"host": "", "port": 0, "serial": "", "clock": ye.Clock.BRACKET,
+                                    "max_width": None, "tcp": False, "camera": "", "camera_size": None, "threads": None, "workers": None, "cpus": []}
+    e = p.role("cam")["eye"]
+    assert e["camera"] == "Integrated Camera: Integrated C" and e["camera_size"] == (1280, 720)
+    assert e["threads"] == 3 and e["workers"] == 1 and e["cpus"] == [2, 5, 64]
+    # the mouse has no address; the webcam's cam= holds what the rig names
+    assert p.desc("emu") == {"backend": ye.Backend.MOUSE, "port": 0, "role": "emu", "clock": ye.Clock.BRACKET,
+                             "neon_tcp": False}
+    d = p.desc("cam")
+    cam = d.pop("cam")
+    assert d == {"backend": ye.Backend.WEBCAM, "port": 0, "role": "cam", "clock": ye.Clock.BRACKET, "neon_tcp": False}
+    ppd = cam.pop("ppd")
+    assert abs(ppd - p.ppd) < 1e-4 * p.ppd
+    assert cam == {"max_w": 1280, "max_h": 720, "threads": 3, "workers": 1, "cpus": [2, 5, 64]}
+    # Tracker takes every key: the open gets as far as loading the runtime
+    d = p.desc("cam")
+    d["cam"]["model_dir"] = str(tmp_path)
+    with pytest.raises(ye.Error, match="ONNX Runtime"):
+        ye.Tracker(**d, screen=(1920, 1080), lib_path=os.path.join(os.sep, "no", "such", "libonnxruntime.so"),
+                   no_elevate=True)
+    # a webcam role that names nothing: cam= is empty (ysp.eye's defaults), no ppd without view
+    bare = yr.parse(MOUSECAM.replace(',\n         "options": {"camera_size": [1280, 720], "cpus": [2, 5, 64], "threads": 3, "workers": 1}', '')
+                    .replace(' "view": {"distance_mm": 570, "width_mm": 518.4, "width_px": 1920},', ''))
+    assert bare.desc("cam")["cam"] == {}
+    # no tier 1 from the profile: neither has a device clock to fit (the tracker reports the mouse SIM)
+    assert p.source("emu")["tier"] is yin.Tier.UNKNOWN is p.source("cam")["tier"]
+    assert yr.parse(p.text).hash == p.hash
+    # set_option: the reader's rules, the canonical order
+    h0 = p.hash
+    p.set_option("cam", "cpus", [7, 3])
+    assert p.role("cam")["eye"]["cpus"] == [3, 7] and '"cpus": [3, 7]' in p.text.replace("\n", "").replace("  ", "")
+    p.set_option("cam", "cpus", [2, 5, 64])
+    assert p.hash == h0
+    for name, value, msg in (("cpus", [1, 1], "CPU 1 is listed twice"), ("cpus", [], "at least one"),
+                             ("cpus", [1024], "roles.cam.options.cpus"), ("workers", 0, "roles.cam.options.workers"),
+                             ("camera_size", [8, 8], "roles.cam.options.camera_size"),
+                             ("threads", 65, "roles.cam.options.threads")):
+        with pytest.raises(ValueError, match=msg):
+            p.set_option("cam", name, value)
+    with pytest.raises(ValueError, match="family mouse has no threads"):
+        p.set_option("emu", "threads", 2)
+    assert p.hash == h0
+
+
+def test_mouse_and_webcam_refusals_name_the_field():
+    bad = (
+        (MOUSECAM.replace('"mouse:"', '"mouse:1"'), "roles.emu.key"),
+        (MOUSECAM.replace('"key": "mouse:"', '"key": "mouse:", "latency": {"n": 1}'), "roles.emu.latency"),
+        (MOUSECAM.replace('"workers": 1', '"workers": 3'), "roles.cam.options.workers"),
+        (MOUSECAM.replace('"cpus": [2, 5, 64]', '"cpus": [2, 2]'), "roles.cam.options.cpus"),
+        (MOUSECAM.replace('[1280, 720]', '[1280]'), "roles.cam.options.camera_size"),
+        (MOUSECAM.replace('"family": "webcam"', '"family": "mouse"'), "roles.cam.key"),
+    )
+    for text, field in bad:
+        with pytest.raises(yr.Error) as ei:
+            yr.parse(text)
+        assert field in ei.value.args[0], ei.value.args[0]
+
+
+def test_bind_mouse_and_webcam():
+    pytest.importorskip("ysp.eye")
+    F = yr.Family
+    p = yr.Profile("r")
+    p.bind("emu", F.MOUSE, "mouse:")
+    p.bind("cam", F.WEBCAM, "webcam:USB Camera/2")     # a '/' is part of an SDL camera name
+    assert p.role("cam")["eye"]["camera"] == "USB Camera/2"
+    p.set_option("cam", "workers", 2)
+    p.bind("cam", F.EYELINK, "eyelink:100.1.1.1")      # another family drops the webcam's options
+    assert p.role("cam")["eye"]["workers"] is None and p.role("cam")["eye"]["camera"] == ""
+    for fam, key in ((F.MOUSE, "mouse:0"), (F.WEBCAM, "webcam:a\tb"), (F.WEBCAM, "webcam:" + "x" * 128),
+                     (F.WEBCAM, "mouse:")):
+        with pytest.raises(yr.Error):
+            p.bind("e", fam, key)
+    assert yr.parse(p.text).hash == p.hash
+
+
+def test_round_trip_mouse_desc_to_tracker():
+    ye = pytest.importorskip("ysp.eye")
+    p = yr.parse(MOUSECAM)
+    with ye.Tracker(**p.desc("emu"), mouse={"ppd": p.ppd}) as t:
+        assert t.wait_running(3.0)
+        assert t.source()["tier"] is yin.Tier.SIM
+
+
 # ---- enums: one class each, the members of the module that takes them -----------
 
 
 def test_enum_classes():
     assert issubclass(yr.Family, enum.IntEnum) and issubclass(yr.Check, enum.IntEnum)
-    assert [m.name for m in yr.Family] == ["LSL", "EYELINK", "PUPIL_NEON", "PUPIL_CORE", "DPX"]
-    assert yr.Family.LSL == 64 and yr.Family.DPX == 68
+    assert [m.name for m in yr.Family] == ["LSL", "EYELINK", "PUPIL_NEON", "PUPIL_CORE", "DPX", "MOUSE", "WEBCAM"]
+    assert yr.Family.LSL == 64 and yr.Family.DPX == 68 and yr.Family.MOUSE == 69 and yr.Family.WEBCAM == 70
     assert [m.name for m in yr.Check] == ["NONE", "OK", "MISSING", "CHANGED", "DIFFERS", "NOT_RUN"]
     assert yr.ErrorCode.OK == 0 and yr.ErrorCode.FULL == -7
     assert [m.name for m in yr.Units] == ["DISPLAY_PX", "DISPLAY_CM", "DISPLAY_DEG", "WORKSPACE_CM", "DEVICE"]

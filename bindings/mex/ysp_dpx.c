@@ -60,11 +60,12 @@
 #include "../python/ysp_dpx/ysp_dpx_bind.h"
 
 /* The binding's own version; the second output of 'version' is the header's. */
+/* 2.1.0: 'stats' has flips, flips_failed, out_err and out_err_out (ysp/dpx.h v0.2.0). */
 /* 2.0.0: an enum is its name only, in and out (docs/bindings.md, "One way");
  * 'constants' only for the events' numbers; no 'strerror', 'seq_name', no
  * *_name fields; 'subframes' takes rear and ceiling, as 'orient'.
  * 1.0.1: constants ORIENT_REAR, ORIENT_CEILING */
-#define DX_BINDING_VERSION "2.0.0"
+#define DX_BINDING_VERSION "2.1.0"
 #define DX_QUEUE_DEFAULT 1024u
 #define DX_QUEUE_MAX (1u << 20)
 #define DX_RECORDS_DEFAULT 4096u
@@ -332,7 +333,8 @@ static mxArray* dx_fit(const yrt_fit_info* f) {
 
 static mxArray* dx_stats(dx_dev* d) {
     static const char* f[] = { "state", "opens", "polls", "din_records", "events", "clamped",
-                               "din_torn", "outs", "outs_failed", "marks", "marks_lost", "rt", "update_hist",
+                               "din_torn", "outs", "outs_failed", "marks", "marks_lost", "flips", "flips_failed",
+                               "out_err", "out_err_out", "rt", "update_hist",
                                "poll_max", "reader_cpu", "last_poll", "last_device_ns", "fit", "queued",
                                "queue_events", "queue_dropped", "queue_max_used", "queue_capacity" };
     static const char* rf[] = { "count", "total", "max" };
@@ -342,7 +344,7 @@ static mxArray* dx_stats(dx_dev* d) {
     memset(&st, 0, sizeof st);
     if (d->opened) ydpx_stats_get(d->dev, &st);
     else { st = d->dev->st; st.state = YDPX_CLOSED; }
-    s = mxCreateStructMatrix(1, 1, 23, f);
+    s = mxCreateStructMatrix(1, 1, 27, f);
     dx_set(s, "state", pm_enum_out(DX_E(YDB_STATE), st.state));
     dx_set(s, "opens", dx_d(st.opens));
     dx_set(s, "polls", dx_d((double)st.polls));
@@ -354,6 +356,10 @@ static mxArray* dx_stats(dx_dev* d) {
     dx_set(s, "outs_failed", dx_d((double)st.outs_failed));
     dx_set(s, "marks", dx_d((double)st.marks));
     dx_set(s, "marks_lost", dx_d((double)st.marks_lost));
+    dx_set(s, "flips", dx_d((double)st.flips));
+    dx_set(s, "flips_failed", dx_d((double)st.flips_failed));
+    dx_set(s, "out_err", pm_enum_out(DX_E(YDB_ERROR_CODE), st.out_err));
+    dx_set(s, "out_err_out", dx_d((double)st.out_err_seq));
     rt = mxCreateStructMatrix(1, 1, YDPX_RT_KINDS, (const char**)ydb_rt_kind_names);
     for (k = 0; k < YDPX_RT_KINDS; k++) {
         mxArray* e = mxCreateStructMatrix(1, 1, 3, rf);

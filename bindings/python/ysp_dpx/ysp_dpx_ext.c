@@ -57,7 +57,7 @@
 #include <math.h>
 #include <string.h>
 
-#define DP_VERSION YDPX_VERSION_STRING ".1"   /* .1: enums as members only, the stub (2026-12-14) */
+#define DP_VERSION YDPX_VERSION_STRING ".1"   /* .1: stats() has the trigger channel's counts */
 #define DP_QUEUE_DEFAULT 1024
 #define DP_QUEUE_MAX (1u << 20)
 #define DP_RECORDS_DEFAULT 4096
@@ -1046,14 +1046,16 @@ static PyObject* Dpx_stats(PyObject* self, PyObject* Py_UNUSED(a)) {
     }
     fit = dp_fit_dict(&s.fit);
     if (!fit) goto fail;
-    out = Py_BuildValue("{s:N,s:I,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:N,s:N,s:N,s:N,s:N,s:N,s:K,s:N,"
-                        "s:K,s:K,s:K,s:K,s:I}",
+    out = Py_BuildValue("{s:N,s:I,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:N,s:I,s:N,s:N,s:N,s:N,s:N,s:N,s:K,"
+                        "s:N,s:K,s:K,s:K,s:K,s:I}",
                         "state", DP_OUT(YDB_STATE, s.state), "opens", (unsigned)s.opens,
                         "polls", (unsigned long long)s.polls, "din_records", (unsigned long long)s.din_records,
                         "events", (unsigned long long)s.events, "clamped", (unsigned long long)s.clamped,
                         "din_torn", (unsigned long long)s.din_torn, "outs", (unsigned long long)s.outs,
                         "outs_failed", (unsigned long long)s.outs_failed, "marks", (unsigned long long)s.marks,
-                        "marks_lost", (unsigned long long)s.marks_lost, "rt", rt, "update_hist", hist,
+                        "marks_lost", (unsigned long long)s.marks_lost, "flips", (unsigned long long)s.flips,
+                        "flips_failed", (unsigned long long)s.flips_failed, "out_err", DP_OUT(YDB_ERROR_CODE, s.out_err),
+                        "out_err_out", (unsigned)s.out_err_seq, "rt", rt, "update_hist", hist,
                         "poll_max", dp_s(s.poll_max_ns), "reader_cpu", dp_s(s.reader_cpu_ns),
                         "last_poll", dp_s(s.last_poll_ns), "last_poll_ns", PyLong_FromLongLong((long long)s.last_poll_ns),
                         "last_device_ns", (unsigned long long)s.last_device_ns, "fit", fit,

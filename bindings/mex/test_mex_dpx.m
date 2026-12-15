@@ -159,6 +159,7 @@ function test_mex_dpx()
     s = ysp_dpx('stats', h);
     check(s.outs == 3 && s.marks >= 3 && s.polls > 0 && s.fit.ready && strcmp(s.state, 'running') && ...
           ~isfield(s, 'state_name'), 'stats');
+    check(s.flips == 0 && s.flips_failed == 0 && strcmp(s.out_err, 'ok') && s.out_err_out == 0, 'stats flips');
     expect_error('ysp_dpx:arg', @() ysp_dpx('pulse', h, 70000, 0.001));
     expect_error('ysp_dpx:arg', @() ysp_dpx('pulse', h, 1, 50e-9));
 
@@ -205,6 +206,8 @@ function test_mex_dpx()
     check(wait_until(@() strcmp(ysp_dpx('state', h), 'running')), 'reconnected');
     s = ysp_dpx('stats', h);
     check(s.opens == 2, 'opens');
+    % refused while lost, yet counted (ysp/dpx.h v0.2.0)
+    check(s.outs_failed == 1 && strcmp(s.out_err, 'state') && s.out_err_out > 0, 'refused output counted');
     recs = ysp_dpx('records', h);
     st = recs(cellfun(@(x) strcmp(x.kind, 'state'), recs));
     check(any(cellfun(@(x) strcmp(x.new, 'lost') && strcmp(x.why, 'disconnected'), st)) && ...

@@ -5,6 +5,8 @@
     uv run --no-project python tools/vendor_eye_cam.py --write      # fetch, convert, write
     uv run --no-project python tools/vendor_eye_cam.py --write --test-data   # also the test data
     uv run --no-project python tools/vendor_eye_cam.py --write --cache DIR   # keep downloads (CI)
+    uv run --no-project python tools/vendor_eye_cam.py --write --bundle      # also the one-file bundle
+    uv run --no-project python tools/vendor_eye_cam.py --write --embedding fp32   # the published embedding
     python3 tools/vendor_eye_cam.py --write --no-runtime --models-dir DIR    # the models only
     python3 tools/vendor_eye_cam.py --write --no-runtime --web-fp16 --models-dir DIR   # and the float16 one (examples/web)
 
@@ -17,6 +19,9 @@ This script puts them where the tests and the example look:
                                         the header's table indices against it)
   third_party/eye_cam/models/           face_detector.onnx, face_landmarks.onnx,
                                         eye_embedding.onnx
+  third_party/eye_cam/eye_cam_models.zip   with --bundle: the same three in one
+                                        file with a manifest and the licenses;
+                                        cam.model_dir may name it (eye.h 0.5.0)
   third_party/eye_cam/testdata/         with --test-data: saccade.js's
                                         preprocessing fixtures and sources,
                                         and face frames for tests/adapt
@@ -30,13 +35,29 @@ What it fetches, each by its exact URL and compared with the SHA-256 below:
     model card: https://huggingface.co/litert-community/MediaPipe-FaceLandmarker).
     The face detector (BlazeFace short range) and the 478-point face landmark
     model are taken out of it by name and converted to ONNX by
-    tools/eye_cam_convert.py (standard library only, deterministic); the
-    outputs are compared with their SHA-256 too. The blendshape model and
-    the geometry data are not used.
+    tools/eye_cam_convert.py (standard library only, deterministic; the
+    float16 weights stay float16 behind a Cast, so the outputs are those
+    of float32 weights bit for bit at half the size); the outputs are
+    compared with their SHA-256 too. The blendshape model and the geometry
+    data are not used.
   eye_embedding.onnx 1.0.0 from saccade.js (MIT, Josh de Leeuw and saccade.js
     contributors; https://saccade.jspsych.org/models/eye-embedding/1.0.0/,
     the SHA-256 its releases.json states). The repository's license covers
-    the file; the training data is not named.
+    the file; the training data is not named. By default the models folder
+    gets its float16-storage copy (--embedding fp16w): float16 weights,
+    float32 compute, written by tools/eye_cam_fp16.py --storage and
+    compared with its SHA-256 below; ysp/eye.h names it
+    eye-embedding@1.0.0+fp16w. Half the size; its gaze moves by 0.1 px
+    median against the published file (docs/eye_cam_models.md).
+    --embedding fp32 writes the published file.
+
+With --bundle, also eye_cam_models.zip (or the path given): one ZIP file of
+stored members (no compression, so ysp/eye.h reads it without an
+inflater): manifest.json (each file's bytes, SHA-256, source, changes and
+license), the three models, the MediaPipe and saccade.js licenses (fetched
+by commit and SHA-256) and a README.txt. The bytes depend only on the
+inputs and these scripts, so its SHA-256 is pinned too. Without --write,
+--bundle checks that file's SHA-256.
 
 With --web-fp16, also eye_embedding_fp16.onnx beside the models: the
 embedding as float16 compute, written from the pinned float32 file by
@@ -48,7 +69,9 @@ stay the float32 files rigs use.
 With --test-data, also:
 
   face_landmarker.task itself, for MediaPipe in tests/eye/cam_reference.py.
-  eye_embedding_fp16.onnx (as with --web-fp16), for test_eye_cam ort.
+  eye_embedding_fp16.onnx (as with --web-fp16), eye_embedding_fp32.onnx (the
+    published file) and eye_cam_models.zip (the bundle with the default
+    models), for test_eye_cam ort.
   saccade.js at commit ab632f9e (MIT): packages/core/src/crop.ts, ridge.ts,
     types.ts and the fixtures of test/fixtures/preproc (OpenCV's output, as
     their crop.test.ts uses them). The PNG fixtures are decoded here and
@@ -131,18 +154,38 @@ TASK_URL = ("https://storage.googleapis.com/mediapipe-models/face_landmarker/fac
             "face_landmarker.task")
 TASK_SHA = "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff"
 # member -> (its SHA-256, the ONNX file written, the ONNX file's SHA-256)
+# (before eye.h 0.5.0 the converter wrote float32 weights: 66e24c46...7bba and
+# 1735e31c...7a07, as eye_cam_convert.py --fp32 still does)
 TASK_MODELS = {
     "face_detector.tflite": ("b4578f35940bf5a1a655214a1cce5cab13eba73c1297cd78e1a04c2380b0152f",
                              "face_detector.onnx",
-                             "66e24c46b2ff6767aa139ca078b653657f134b73c87bf583d5e41896b8067bba"),
+                             "46dcefebd258a7655c4200f3fd36013159cb4dd1fb56314f59a58f47b57bd469"),
     "face_landmarks_detector.tflite": ("c7d54204ce0448474c7f3fa9af494787c0965cbdd6f20fc72867e43046bd43d5",
                                        "face_landmarks.onnx",
-                                       "1735e31cdecea29e5c16a49953de5e1a594c47530155b40897349336ab5b7a07"),
+                                       "7ead18a3b1276779f3c4ab469945d9f40da0df79ea682a33cd73a3614f48692f"),
 }
 EMB_URL = "https://saccade.jspsych.org/models/eye-embedding/1.0.0/eye_embedding.onnx"
 EMB_SHA = "5a1a111e37f97bd50fcffccbf6498bf377700d27cd4e3ea5bc5d237541a3c73a"
 EMB_FP16 = "eye_embedding_fp16.onnx"
 EMB_FP16_SHA = "53341c532f61737bbdd331a3ec4e84b0d5a5dfd781a91a809a893e66a43b7b63"
+# tools/eye_cam_fp16.py --storage of EMB_SHA's file: the rigs' default
+EMB_FP16W_SHA = "46328f2bc953e870d717591876a45776fc4c552cee4cf0c10083f218a7e6518c"
+EMB_FP32 = "eye_embedding_fp32.onnx"
+EMB_NAMES = {"fp16w": "eye-embedding@1.0.0+fp16w", "fp32": "eye-embedding@1.0.0"}
+
+# The bundle: the licenses at fixed commits (as examples/web/build.sh takes them)
+LICENSES = {
+    "LICENSE-MediaPipe.txt": ("https://raw.githubusercontent.com/google-ai-edge/mediapipe/"
+                              "d94719827cf7103eea9af86968f8112acfba0251/LICENSE",
+                              "8707eef0533987efc5b155d64761eeb6e20793f50b9bd1a68dad1cf4719d0ed8"),
+    "LICENSE-saccadejs.txt": ("https://raw.githubusercontent.com/jspsych/saccadejs/"
+                              "ab632f9e84177e40612a0b04f120a4396e797879/LICENSE",
+                              "abd99bee1e55c8a3929d214ee696a0f41b235967533cf29e97e6e5e69a7a1d9f"),
+}
+BUNDLE = "eye_cam_models.zip"
+BUNDLE_FORMAT = "ysp-eye-cam-models 1"   # ysp/eye.h checks it (YEYE__CAM_BUNDLE_FORMAT)
+BUNDLE_SHA = {"fp16w": "dcbc665055125bdd2ee7aace410220c8a4f968b05d9e53c2469191a6bb3c7501",
+              "fp32": "037887b50b6746b042e398cdfad2e07ec32076a03742126d445bfdf09cb9ace7"}
 
 SAC_COMMIT = "ab632f9e84177e40612a0b04f120a4396e797879"
 SAC_URL = "https://raw.githubusercontent.com/jspsych/saccadejs/%s/packages/core/%s"
@@ -326,9 +369,20 @@ def emb_fp16(emb):
     return h
 
 
-def do_models(dest, cache, web_fp16=False):
+def emb_variant(emb, which):
+    if which == "fp32":
+        return emb
+    h = eye_cam_fp16.storage(emb)
+    if sha(h) != EMB_FP16W_SHA:
+        raise SystemExit("error: the float16-storage embedding has SHA-256 %s, expected %s" % (sha(h), EMB_FP16W_SHA))
+    return h
+
+
+def face_models(cache):
+    """{name: bytes} of the two converted face models, and their sources."""
     task = fetch(TASK_URL, TASK_SHA, cache, "face_landmarker.task")
     z = zipfile.ZipFile(io.BytesIO(task))
+    out, src = {}, {}
     for member, (msha, outname, osha) in TASK_MODELS.items():
         data = z.read(member)
         if sha(data) != msha:
@@ -336,19 +390,98 @@ def do_models(dest, cache, web_fp16=False):
         onnx = eye_cam_convert.convert(data)
         if sha(onnx) != osha:
             raise SystemExit("error: the converted %s has SHA-256 %s, expected %s" % (outname, sha(onnx), osha))
-        write(os.path.join(dest, outname), onnx)
+        out[outname] = onnx
+        src[outname] = (member, msha)
+    return out, src
+
+
+def do_models(dest, cache, which, web_fp16=False):
+    face, _ = face_models(cache)
+    for name, data in face.items():
+        write(os.path.join(dest, name), data)
     emb = fetch(EMB_URL, EMB_SHA, cache, "eye_embedding.onnx")
-    write(os.path.join(dest, "eye_embedding.onnx"), emb)
+    write(os.path.join(dest, "eye_embedding.onnx"), emb_variant(emb, which))
     if web_fp16:
         write(os.path.join(dest, EMB_FP16), emb_fp16(emb))
     return emb
 
 
+def bundle_bytes(cache, which):
+    """The bundle: a ZIP of stored members, every field fixed (time, mode,
+    order), so the same inputs give the same bytes."""
+    import json
+    face, src = face_models(cache)
+    emb = emb_variant(fetch(EMB_URL, EMB_SHA, cache, "eye_embedding.onnx"), which)
+    lic = {n: fetch(u, h, cache, n) for n, (u, h) in LICENSES.items()}
+    files = []
+    det_lm = {"face_detector.onnx": ("face_detector", "MediaPipe face detector (BlazeFace short range)"),
+              "face_landmarks.onnx": ("face_landmarks", "MediaPipe face landmarks (478 points)")}
+    for name, (role, what) in det_lm.items():
+        files.append({"name": name, "role": role, "bytes": len(face[name]), "sha256": sha(face[name]),
+                      "model": what + ", face_landmarker.task float16 version 1",
+                      "source": {"url": TASK_URL, "sha256": TASK_SHA, "member": src[name][0],
+                                 "member_sha256": src[name][1]},
+                      "changes": "converted from TFLite to ONNX by ysp tools/eye_cam_convert.py (output version 2); "
+                                 "the float16 weights kept as float16 behind a Cast",
+                      "license": "Apache-2.0", "license_file": "LICENSE-MediaPipe.txt"})
+    files.append({"name": "eye_embedding.onnx", "role": "eye_embedding", "bytes": len(emb), "sha256": sha(emb),
+                  "model": EMB_NAMES[which], "source": {"url": EMB_URL, "sha256": EMB_SHA},
+                  "changes": ("none: the published file" if which == "fp32" else
+                              "a modified copy: the weights stored as float16 behind a Cast (float32 compute) "
+                              "by ysp tools/eye_cam_fp16.py --storage"),
+                  "license": "MIT", "license_file": "LICENSE-saccadejs.txt",
+                  "notes": "the training data is not named by its source"})
+    for n, (u, h) in LICENSES.items():
+        files.append({"name": n, "bytes": len(lic[n]), "sha256": h, "source": {"url": u, "sha256": h}})
+    readme = README_TXT.encode("ascii")
+    files.append({"name": "README.txt", "bytes": len(readme), "sha256": sha(readme)})
+    manifest = {"format": BUNDLE_FORMAT, "name": "ysp eye.h webcam models", "embedding": EMB_NAMES[which],
+                "made_by": "ysp tools/vendor_eye_cam.py", "files": files}
+    mj = (json.dumps(manifest, indent=1, ensure_ascii=True) + "\n").encode("ascii")
+    members = [("manifest.json", mj)] + [(n, face[n]) for n in det_lm] + [("eye_embedding.onnx", emb)]
+    members += [(n, lic[n]) for n in LICENSES] + [("README.txt", readme)]
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as z:
+        for n, data in members:
+            zi = zipfile.ZipInfo(n, date_time=(1980, 1, 1, 0, 0, 0))
+            zi.compress_type = zipfile.ZIP_STORED
+            zi.create_system = 3
+            zi.external_attr = 0o100644 << 16
+            z.writestr(zi, data)
+    b = buf.getvalue()
+    want = BUNDLE_SHA.get(which)
+    if want is not None and sha(b) != want:
+        raise SystemExit("error: the bundle has SHA-256 %s, expected %s" % (sha(b), want))
+    return b
+
+
+README_TXT = """ysp/eye.h's webcam models in one file (docs/eye.md, "The model bundle").
+Made by ysp's tools/vendor_eye_cam.py --bundle; manifest.json gives each
+file's bytes, SHA-256, source and changes. Set cam.model_dir (or
+YSP_EYE_CAM_MODELS) to this file; ysp/eye.h checks every hash before it
+loads a model.
+
+face_detector.onnx, face_landmarks.onnx: MediaPipe face_landmarker.task
+  (float16, version 1), converted from TFLite to ONNX by
+  tools/eye_cam_convert.py, the float16 weights kept as float16.
+  Apache-2.0, Google: LICENSE-MediaPipe.txt.
+eye_embedding.onnx: saccade.js eye-embedding 1.0.0. MIT, Josh de Leeuw and
+  saccade.js contributors (the repository's license, which covers the
+  file): LICENSE-saccadejs.txt. Unless manifest.json says "none: the
+  published file", a modified copy with float16 weights (float32
+  compute), written by tools/eye_cam_fp16.py --storage.
+"""
+
+
 def do_test_data(dest, cache, emb):
     # MediaPipe's own task file, for tests/eye/cam_reference.py
     write(os.path.join(dest, "face_landmarker.task"), fetch(TASK_URL, TASK_SHA, cache, "face_landmarker.task"))
-    # the float16 embedding, for test_eye_cam ort's check against float32
+    # the float16 embedding and the published float32 one, for test_eye_cam
+    # ort's checks against the models folder's
     write(os.path.join(dest, EMB_FP16), emb_fp16(emb))
+    write(os.path.join(dest, EMB_FP32), emb)
+    # the bundle of the default models, for test_eye_cam ort's bundle check
+    write(os.path.join(dest, BUNDLE), bundle_bytes(cache, "fp16w"))
     for rel, want in SAC_FILES.items():
         data = fetch(SAC_URL % (SAC_COMMIT, rel), want, cache, "saccadejs_" + rel.replace("/", "_"))
         base = os.path.basename(rel)
@@ -409,17 +542,26 @@ def main():
     ap.add_argument("--web-fp16", action="store_true",
                     help="also eye_embedding_fp16.onnx, the float16 embedding examples/web serves to WebGPU")
     ap.add_argument("--models-dir", help="write and verify the models here (default: third_party/eye_cam/models)")
+    ap.add_argument("--embedding", choices=sorted(EMB_NAMES), default="fp16w",
+                    help="the models folder's eye_embedding.onnx: fp16w (float16 storage, the default) or fp32 "
+                         "(the published file)")
+    ap.add_argument("--bundle", nargs="?", const=os.path.join(ROOT, "third_party", "eye_cam", BUNDLE),
+                    help="also the one-file bundle (default third_party/eye_cam/%s)" % BUNDLE)
     a = ap.parse_args()
     plat = a.platform or host_platform()
     models = os.path.abspath(a.models_dir) if a.models_dir else os.path.join(ROOT, "third_party", "eye_cam", "models")
     tdata = os.path.join(ROOT, "third_party", "eye_cam", "testdata")
     ort_dir = os.path.join(ROOT, "third_party", "onnxruntime", plat or "none")
     want = [(os.path.join(models, o), s) for (_, o, s) in TASK_MODELS.values()]
-    want.append((os.path.join(models, "eye_embedding.onnx"), EMB_SHA))
+    want.append((os.path.join(models, "eye_embedding.onnx"), EMB_FP16W_SHA if a.embedding == "fp16w" else EMB_SHA))
+    if a.bundle:
+        want.append((os.path.abspath(a.bundle), BUNDLE_SHA[a.embedding]))
     if a.web_fp16:
         want.append((os.path.join(models, EMB_FP16), EMB_FP16_SHA))
     if a.test_data:
         want.append((os.path.join(tdata, EMB_FP16), EMB_FP16_SHA))
+        want.append((os.path.join(tdata, EMB_FP32), EMB_SHA))
+        want.append((os.path.join(tdata, BUNDLE), BUNDLE_SHA["fp16w"]))
     if not a.no_runtime:
         if plat not in ORT:
             print("no pinned ONNX Runtime for this platform (%s); use --no-runtime" % sys.platform)
@@ -433,7 +575,9 @@ def main():
                 if h is not None and sha(got[m]) != h:
                     raise SystemExit("error: %s in %s has SHA-256 %s, expected %s" % (m, p["archive"], sha(got[m]), h))
                 write(os.path.join(ort_dir, outname), got[m])
-        emb = do_models(models, a.cache, a.web_fp16)
+        emb = do_models(models, a.cache, a.embedding, a.web_fp16)
+        if a.bundle:
+            write(os.path.abspath(a.bundle), bundle_bytes(a.cache, a.embedding))
         if a.test_data:
             do_test_data(tdata, a.cache, emb)
     bad = verify(want)

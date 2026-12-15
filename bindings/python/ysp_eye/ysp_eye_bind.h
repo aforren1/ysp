@@ -21,6 +21,8 @@
  *     simulation (desc.dummy) sends no samples and runs no calibration, so
  *     the fake is how a script, a test or CI runs without a tracker. It is
  *     one per process, as the library keeps one connection.
+ *   - The webcam: the stage names of yeye_cam_stats, the counters kept at
+ *     the close, and desc.cam.cpus from CPU numbers.
  *   - yeb_enums: every closed set of values, as lower-case names and C
  *     values (bindings/share/ysp_enum.h). Python builds its IntEnum and
  *     IntFlag classes from it and MEX matches and returns the names, so the
@@ -273,6 +275,10 @@ typedef struct yeb_eye {
     yeb_queue        q;
     int              fake;        /* on the fake libeyelink_core               */
     yeye_eyelink_fns fns;         /* the fake's table                          */
+    /* The webcam's counters at the close: yeye_cam_stats_get() refuses a
+     * closed tracker, and a host reads the run's totals after it. */
+    yeye_cam_stats   cam_last;
+    int              cam_last_ok;
 } yeb_eye;
 
 YEB_FN void yeb_free(yeb_eye* b) {
@@ -343,8 +349,35 @@ YEB_FN uint32_t yeb_stream_pending(yeb_eye* b) {
  * yeb_free(). No interpreter call. */
 YEB_FN void yeb_close(yeb_eye* b) {
     if (!b->e) return;
+    if (b->e->d.backend == YEYE_BACKEND_WEBCAM && !b->cam_last_ok)
+        b->cam_last_ok = yeye_cam_stats_get(b->e, &b->cam_last) == YEYE_OK;
     yeye_close(b->e);
     yeb_queue_close(&b->q);
+}
+
+/* ---- the webcam ------------------------------------------------------------ */
+
+/* yeye_cam_stats.stage[]'s names, the keys (Python) and fields (MEX) of the
+ * stage times, in the header's order. */
+static const char* const yeb_cam_stages[YEYE_CAM_STAGES] = { "wait", "detector", "landmarks", "strip",
+                                                             "embedding", "total", "queue" };
+typedef char yeb_cam_stages_check[YEYE_CAM_STAGES == 7 && YEYE_CAM_QUEUE == 6 ? 1 : -1];
+
+/* The webcam's counters; after the close, the ones the close read. */
+YEB_FN int yeb_cam_stats(yeb_eye* b, yeye_cam_stats* out) {
+    int rc = yeye_cam_stats_get(b->e, out);
+    if (rc == YEYE_ERR_STATE && b->cam_last_ok) {
+        *out = b->cam_last;
+        return YEYE_OK;
+    }
+    return rc;
+}
+
+/* A CPU of desc.cam.cpus: 0, or -1 when it is outside the set's 1024. */
+YEB_FN int yeb_cam_cpu(yeye_cam_desc* cd, long long cpu) {
+    if (cpu < 0 || cpu >= 1024) return -1;
+    cd->cpus[cpu / 64] |= (uint64_t)1 << (cpu % 64);
+    return 0;
 }
 
 /* ---- the fake ------------------------------------------------------------------ */
@@ -447,12 +480,12 @@ YEB_FN const fake_el_msg* yeb_fake_message(int i) { return &fake_el_s.msgs[i]; }
 enum {
     YEB_BACKEND, YEB_CLOCK, YEB_MSG_OFFSET, YEB_CAL_WHAT, YEB_EYE, YEB_STATE, YEB_RECORD_STATE, YEB_CAL_STATE,
     YEB_UNITS, YEB_PUPIL_UNIT, YEB_ERROR_CODE, YEB_SAMPLE_FLAG, YEB_KIND, YEB_EVENT_TYPE, YEB_EVENT_FLAG,
-    YEB_EYE_CONTROL, YEB_EVENT_MODS, YEB_TIER, YEB_N_ENUMS
+    YEB_EYE_CONTROL, YEB_EVENT_MODS, YEB_TIER, YEB_PIXEL_FORMAT, YEB_N_ENUMS
 };
 
-/* WEBCAM is left out: no binding opens it yet (docs/eye.md). */
 static const ysp_enum_member yeb_m_backend[] = { { "eyelink", YEYE_BACKEND_EYELINK }, { "pupil_neon", YEYE_BACKEND_PUPIL_NEON },
-                                                 { "pupil_core", YEYE_BACKEND_PUPIL_CORE }, { "mouse", YEYE_BACKEND_MOUSE } };
+                                                 { "pupil_core", YEYE_BACKEND_PUPIL_CORE }, { "mouse", YEYE_BACKEND_MOUSE },
+                                                 { "webcam", YEYE_BACKEND_WEBCAM } };
 static const ysp_enum_member yeb_m_clock[] = { { "bracket", YEYE_CLOCK_BRACKET }, { "sdk", YEYE_CLOCK_SDK } };
 static const ysp_enum_member yeb_m_msg[] = { { "text", YEYE_MSG_TEXT }, { "exectime", YEYE_MSG_EXECTIME } };
 static const ysp_enum_member yeb_m_cal_what[] = { { "calibrate", YEYE_CAL_CALIBRATE }, { "validate", YEYE_CAL_VALIDATE },
@@ -483,6 +516,10 @@ static const ysp_enum_member yeb_m_sflag[] = { { "left", YEYE_LEFT }, { "right",
 static const ysp_enum_member yeb_m_control[] = { { "gaze", YIN_EYE_GAZE }, { "fixation", YIN_EYE_FIXATION },
                                                  { "saccade", YIN_EYE_SACCADE }, { "blink", YIN_EYE_BLINK } };
 static const ysp_enum_member yeb_m_mods[] = { { "online", YEYE_EV_ONLINE } };
+/* yeye_frame.format: the webcam's frames. MEX takes MATLAB's H x W x 3
+ * image only, so only Python names one. */
+static const ysp_enum_member yeb_m_pix[] = { { "rgb24", YEYE_PIX_RGB24 }, { "bgr24", YEYE_PIX_BGR24 },
+                                             { "rgba32", YEYE_PIX_RGBA32 }, { "bgra32", YEYE_PIX_BGRA32 } };
 
 #define YEB_E(cls, kind, m, doc) YSP_ENUM_DEF("ysp.eye", cls, kind, m, doc)
 static const ysp_enum yeb_e_backend = YEB_E("Backend", 0, yeb_m_backend, "The tracker's backend (yeye_desc.backend).");
@@ -501,12 +538,14 @@ static const ysp_enum yeb_e_sflag = YEB_E("SampleFlag", YSP_ENUM_FLAG | YSP_ENUM
                                           "A sample's flags (Sample.flags, the flags column).");
 static const ysp_enum yeb_e_control = YEB_E("EyeControl", YSP_ENUM_ARRAY, yeb_m_control, "An eye event's control (ysp/input.h).");
 static const ysp_enum yeb_e_mods = YEB_E("EventMods", YSP_ENUM_FLAG | YSP_ENUM_ARRAY, yeb_m_mods, "An eye event's mods.");
+static const ysp_enum yeb_e_pix = YEB_E("PixelFormat", 0, yeb_m_pix,
+                                        "A webcam frame's bytes per pixel, in memory order (yeye_frame.format).");
 #undef YEB_E
 
 static const ysp_enum* const yeb_enums[YEB_N_ENUMS] = {
     &yeb_e_backend, &yeb_e_clock, &yeb_e_msg, &yeb_e_cal_what, &yeb_e_eye, &yeb_e_state, &yeb_e_record,
     &yeb_e_cal_state, &yeb_e_units, &yeb_e_pupil, &yeb_e_err, &yeb_e_sflag, &ysp_input_kind, &ysp_input_event_type,
-    &ysp_input_event_flag, &yeb_e_control, &yeb_e_mods, &ysp_input_tier,
+    &ysp_input_event_flag, &yeb_e_control, &yeb_e_mods, &ysp_input_tier, &yeb_e_pix,
 };
 
 /* The member's name, or NULL when v is not in the set. */

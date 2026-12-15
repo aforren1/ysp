@@ -55,9 +55,12 @@
 #include <string.h>
 #include <stdlib.h>
 
+/* .1 of 0.8.0: desc() of a webcam role, with its cam settings (yrig_eye_cam_desc(); ysp-eye 0.5.1.1
+ * binds the webcam) (2026-12-15). .0: the mouse and webcam families; role()['eye'] has camera, camera_size, threads, workers
+ * and cpus (2026-12-14). Before, on 0.7.0: */
 /* .2: a source's kind may be Kind.user(n) (2026-12-14); .1: binding change 1, enums as members only,
  * desc() for eye and dpx roles, the stub (2026-12-14) */
-#define RG_VERSION YRIG_VERSION_STRING ".2"
+#define RG_VERSION YRIG_VERSION_STRING ".1"
 
 static PyObject* RgError;
 static PyObject* RgMissing;
@@ -179,15 +182,39 @@ static PyObject* rg_opt_s(int64_t ns) {
     return rg_s(ns);
 }
 
+static PyObject* rg_opt_i(int32_t v) {
+    if (v <= 0) Py_RETURN_NONE;
+    return PyLong_FromLong((long)v);
+}
+
 /* None off the eye families, so a caller can test the family by the key. */
 static PyObject* rg_eye(const yrig_role* r) {
-    PyObject* clock;
-    if (r->family_id < YRIG_FAMILY_EYELINK || r->family_id > YRIG_FAMILY_PUPIL_CORE) Py_RETURN_NONE;
+    PyObject *clock, *size, *cpus;
+    int c;
+    if (!YRIG__EYE(r->family_id)) Py_RETURN_NONE;
+    if (!(cpus = PyList_New(0))) return NULL;
+    for (c = 0; c < 1024; c++) {
+        PyObject* v;
+        if (!(r->eye.cpus[c / 64] & ((uint64_t)1 << (c % 64)))) continue;
+        if (!(v = PyLong_FromLong(c)) || PyList_Append(cpus, v) < 0) {
+            Py_XDECREF(v);
+            Py_DECREF(cpus);
+            return NULL;
+        }
+        Py_DECREF(v);
+    }
+    if (r->eye.cam_w > 0 && r->eye.cam_h > 0) size = Py_BuildValue("(ii)", (int)r->eye.cam_w, (int)r->eye.cam_h);
+    else {
+        size = Py_None;
+        Py_INCREF(size);
+    }
+    if (!size) { Py_DECREF(cpus); return NULL; }
     clock = rg_lazy_out(RG_CLOCK, r->eye.clock == YRIG_CLOCK_SDK ? YEYE_CLOCK_SDK : YEYE_CLOCK_BRACKET);
-    if (!clock) return NULL;
-    return Py_BuildValue("{s:s,s:i,s:s,s:N,s:N,s:O}", "host", r->eye.host, "port", (int)r->eye.port, "serial",
-                         r->eye.serial, "clock", clock, "max_width", rg_opt_s(r->eye.max_width_ns), "tcp",
-                         r->eye.tcp ? Py_True : Py_False);
+    if (!clock) { Py_DECREF(cpus); Py_DECREF(size); return NULL; }
+    return Py_BuildValue("{s:s,s:i,s:s,s:N,s:N,s:O,s:s,s:N,s:N,s:N,s:N}", "host", r->eye.host, "port", (int)r->eye.port,
+                         "serial", r->eye.serial, "clock", clock, "max_width", rg_opt_s(r->eye.max_width_ns), "tcp",
+                         r->eye.tcp ? Py_True : Py_False, "camera", r->eye.camera, "camera_size", size, "threads",
+                         rg_opt_i(r->eye.threads), "workers", rg_opt_i(r->eye.workers), "cpus", cpus);
 }
 
 static PyObject* rg_dpx(const yrig_role* r) {
@@ -256,6 +283,45 @@ static int rg_put(PyObject* d, const char* k, PyObject* v) {
     return rc;
 }
 
+/* Tracker's cam= for a webcam role (yrig_eye_cam_desc()): only what the
+ * rig names, so the rest stays ysp.eye's default; model_dir and the
+ * calibration's settings are the caller's to add. */
+static PyObject* rg_desc_cam(yrig_profile* p, const char* name) {
+    yeye_cam_desc c;
+    char err[256];
+    PyObject *out, *cpus = NULL;
+    int rc, k;
+    memset(&c, 0, sizeof c);
+    err[0] = '\0';
+    rc = yrig_eye_cam_desc(p, name, &c, err, sizeof err);
+    if (rc != YRIG_OK) return rg_fail(rc, err);
+    if (!(out = PyDict_New())) return NULL;
+    if ((c.max_w > 0 && (rg_put(out, "max_w", PyLong_FromLong(c.max_w)) < 0 || rg_put(out, "max_h", PyLong_FromLong(c.max_h)) < 0)) ||
+        (c.threads > 0 && rg_put(out, "threads", PyLong_FromLong(c.threads)) < 0) ||
+        (c.workers > 0 && rg_put(out, "workers", PyLong_FromLong(c.workers)) < 0) ||
+        (c.ppd > 0.0f && rg_put(out, "ppd", PyFloat_FromDouble(c.ppd)) < 0))
+        goto fail;
+    for (k = 0; k < 1024; k++) {
+        if (!(c.cpus[k / 64] >> (k % 64) & 1u)) continue;
+        if (!cpus && !(cpus = PyList_New(0))) goto fail;
+        {
+            PyObject* n = PyLong_FromLong(k);
+            if (!n || PyList_Append(cpus, n) < 0) { Py_XDECREF(n); goto fail; }
+            Py_DECREF(n);
+        }
+    }
+    if (cpus) {
+        rc = PyDict_SetItemString(out, "cpus", cpus);
+        Py_CLEAR(cpus);
+        if (rc < 0) goto fail;
+    }
+    return out;
+fail:
+    Py_XDECREF(cpus);
+    Py_DECREF(out);
+    return NULL;
+}
+
 /* The keyword arguments of ysp.eye.Tracker for an eye role (yrig_eye_desc()). */
 static PyObject* rg_desc_eye(yrig_profile* p, const char* name) {
     yeye_desc d;
@@ -269,12 +335,17 @@ static PyObject* rg_desc_eye(yrig_profile* p, const char* name) {
     backend = rg_lazy_out(RG_BACKEND, d.backend);
     clock = backend ? rg_lazy_out(RG_CLOCK, d.clock) : NULL;
     if (!clock) { Py_XDECREF(backend); return NULL; }
-    out = Py_BuildValue("{s:N,s:s,s:i,s:s,s:N,s:O}", "backend", backend, "address", d.address ? d.address : "", "port",
-                        (int)d.port, "role", d.role ? d.role : "", "clock", clock, "neon_tcp", d.neon_tcp ? Py_True : Py_False);
+    out = Py_BuildValue("{s:N,s:i,s:s,s:N,s:O}", "backend", backend, "port", (int)d.port, "role", d.role ? d.role : "",
+                        "clock", clock, "neon_tcp", d.neon_tcp ? Py_True : Py_False);
     if (!out) return NULL;
-    /* the Tracker's own default where the rig names none */
-    if ((d.serial && rg_put(out, "serial", PyUnicode_FromString(d.serial)) < 0) ||
+    /* the Tracker's own default where the rig names none; the mouse has no
+     * address */
+    if ((d.address && rg_put(out, "address", PyUnicode_FromString(d.address)) < 0) || (d.serial && rg_put(out, "serial", PyUnicode_FromString(d.serial)) < 0) ||
         (d.max_width_ns > 0 && rg_put(out, "max_width", rg_s(d.max_width_ns)) < 0)) {
+        Py_DECREF(out);
+        return NULL;
+    }
+    if (d.backend == YEYE_BACKEND_WEBCAM && rg_put(out, "cam", rg_desc_cam(p, name)) < 0) {
         Py_DECREF(out);
         return NULL;
     }
@@ -317,7 +388,7 @@ static PyObject* Profile_desc(PyObject* self, PyObject* args) {
     PyObject* out;
     if (!p || !PyArg_ParseTuple(args, "s", &name)) return NULL;
     r = yrig_find(p, name);
-    if (r && r->family_id >= YRIG_FAMILY_EYELINK && r->family_id <= YRIG_FAMILY_PUPIL_CORE) return rg_desc_eye(p, name);
+    if (r && YRIG__EYE(r->family_id)) return rg_desc_eye(p, name);
     if (r && r->family_id == YRIG_FAMILY_DPX) return rg_desc_dpx(p, name);
     memset(&d, 0, sizeof d);
     err[0] = '\0';
@@ -424,9 +495,10 @@ static PyObject* Profile_bind(PyObject* self, PyObject* args) {
     if (rc == YRIG_ERR_FULL) return rg_fail(rc, "bind: the profile has 32 roles (YRIG_MAX_ROLES)");
     if (rc != YRIG_OK)
         return rg_fail(rc, "bind: a role name of 1 to 31 of A-Z a-z 0-9 _ . -, a key below 160 bytes "
-                           "without a quote; 'lsl:', 'eyelink:', 'pupil_neon:', 'pupil_core:' and 'dpx:' keys "
-                           "for their own family only, an eyelink key a dotted IPv4 address, a pupil_neon or "
-                           "pupil_core key a host and port (IPv6 for pupil_core only), a dpx key below 80 bytes");
+                           "without a quote; 'lsl:', 'eyelink:', 'pupil_neon:', 'pupil_core:', 'dpx:', 'mouse:' "
+                           "and 'webcam:' keys for their own family only, an eyelink key a dotted IPv4 address, a "
+                           "pupil_neon or pupil_core key a host and port (IPv6 for pupil_core only), a dpx key below "
+                           "80 bytes, a mouse key 'mouse:' alone, a webcam key a camera name below 128 bytes");
     Py_RETURN_NONE;
 }
 
@@ -791,14 +863,17 @@ static PyMethodDef Profile_methods[] = {
       "A dict: name, family (a ysp.box.Family for a box device, else a Family), key, baud (0: the family's), "
       "latched, ftdi_latency and pulse (seconds or None), buttons {code: name}, latency and bounds (dicts with times "
       "in seconds and check, a Check, or None), eye (host, port, serial ('' for any unit), clock (a ysp.eye.Clock), "
-      "max_width in seconds or None, tcp; None off the eye families) and dpx (model (a ysp.dpx.Model, None for any), "
+      "max_width in seconds or None, tcp, and the webcam's camera (the name; '' for the first), camera_size (w, h) or "
+      "None, threads and workers (None: ysp.eye's default), cpus (a list); None off the eye families) and dpx (model (a ysp.dpx.Model, None for any), "
       "din {box, sync, active_low} or None, debounce, pixel_mode (a ysp.dpx.PixelMode), rear, ceiling; None off "
       "dpx). Raises Missing for no such role; ImportError for an eye or dpx role without ysp-eye or ysp-dpx." },
     { "desc", Profile_desc, METH_VARARGS,
       "desc($self, role, /)\n--\n\n"
       "The keyword arguments of the class that opens the role: ysp.device.Device(**prof.desc('trig')) for a box "
       "device (role, family, key, baud, latched, and pulse when the rig fixes it); ysp.eye.Tracker for an eye "
-      "tracker (backend, address, port, role, clock, neon_tcp, and serial and max_width when the rig names them); "
+      "tracker (backend, port, role, clock, neon_tcp, and address, serial and max_width when the rig names them; "
+      "the mouse's knobs are the caller's, ppd from the ppd property; a webcam role adds cam, a dict of what the "
+      "rig names: max_w and max_h from camera_size, threads, workers, cpus, ppd; add model_dir); "
       "ysp.dpx.Dpx for a VPixx device (role, key, debounce, and box_bits, sync_bits, active_low when the rig "
       "names its DIN wiring; then call pixel_mode() and orient() with role()['dpx']). Raises Missing for no such "
       "role, Error for an unbound role or an lsl role (start it with ysp/net.h)." },
@@ -811,7 +886,7 @@ static PyMethodDef Profile_methods[] = {
       "bind($self, role, family, key, /)\n--\n\n"
       "Bind a role (added when new) to a device; drops its latency and bounds, which belonged to the old device, "
       "and options of another family. family: a ysp.box.Family, or a Family (lsl, eyelink, pupil_neon, "
-      "pupil_core, dpx)." },
+      "pupil_core, dpx, mouse, webcam)." },
     { "remove", Profile_remove, METH_VARARGS, "remove($self, role, /)\n--\n\nRemove a role; whether it was there." },
     { "set_view", (PyCFunction)(void (*)(void))Profile_set_view, METH_VARARGS | METH_KEYWORDS,
       "set_view($self, /, distance_mm, width_mm, width_px)\n--\n\nThe viewing geometry. It changes the hash." },

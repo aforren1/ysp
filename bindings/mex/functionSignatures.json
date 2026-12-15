@@ -3598,7 +3598,7 @@
               "kind": "required",
               "type": [
                 "char",
-                "choices={'close','newest','newest_row','cal_poll','pending','clear','record_state','cal_accept','cal_stop','state','error','stats','info','source'}"
+                "choices={'close','newest','newest_row','cal_poll','pending','clear','record_state','cal_accept','cal_stop','state','error','stats','info','source','cam_stats'}"
               ]
             },
             {
@@ -3990,6 +3990,60 @@
                 "char",
                 "choices={'blink','lost'}"
               ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'cam_feed'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "img",
+              "kind": "required",
+              "type": [
+                "uint8",
+                "3d"
+              ]
+            },
+            {
+              "name": "t",
+              "kind": "ordered",
+              "type": "numeric"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'cam_lost'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "why",
+              "kind": "ordered",
+              "type": "char"
             }
           ]
         ]
@@ -6897,7 +6951,7 @@
               "kind": "required",
               "type": [
                 "char",
-                "choices={'xid','line','photo','triggerbox','biosemi','mmbts','lines','parallel','lsl','eyelink','pupil_neon','pupil_core','dpx'}"
+                "choices={'xid','line','photo','triggerbox','biosemi','mmbts','lines','parallel','lsl','eyelink','pupil_neon','pupil_core','dpx','mouse','webcam'}"
               ]
             },
             {

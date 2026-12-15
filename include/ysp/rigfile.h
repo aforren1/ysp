@@ -1,4 +1,4 @@
-/* ysp/rigfile.h - v0.7.0 - public domain single-header rig profile
+/* ysp/rigfile.h - v0.8.0 - public domain single-header rig profile
  *
  *   The file on a rig that says which device plays each role and what the
  *   rig's loopbacks measured, kept outside every pack (docs/devices_spec.md
@@ -58,8 +58,9 @@
  *     family    a ysp/box.h family name: xid, line, photo, triggerbox,
  *               biosemi, mmbts, lines, parallel; or lsl, a Lab
  *               Streaming Layer stream (ysp/net.h); or eyelink,
- *               pupil_neon, pupil_core, an eye tracker (ysp/eye.h,
- *               v0.7.0); or dpx, a VPixx device (ysp/dpx.h, v0.7.0)
+ *               pupil_neon, pupil_core (v0.7.0), mouse, webcam
+ *               (v0.8.0), an eye tracker (ysp/eye.h); or dpx, a VPixx
+ *               device (ysp/dpx.h, v0.7.0)
  *                                                              required
  *     key       the match key (ysp/device.h, MATCH KEYS; for lsl,
  *               ysp/net.h's "lsl:<name>:<type>:<source_id>:<hostname>",
@@ -100,7 +101,8 @@
  *   changing view changes the hash, as it changes every size in degrees.
  *   A profile without signals has the bytes that v0.5.2 gave it, and a
  *   profile with no eyelink, pupil_neon, pupil_core or dpx role the bytes
- *   that v0.6.0 gave it.
+ *   that v0.6.0 gave it, and one with no mouse or webcam role the bytes
+ *   that v0.7.0 gave it.
  *
  *   ---------------------------------------------------------------------
  *   OTHER HEADERS' FAMILIES (v0.7.0)
@@ -122,6 +124,15 @@
  *                 the address ends FAILED)
  *     pupil_core  key "pupil_core:<host>:<port>": Pupil Capture's host
  *                 and Pupil Remote's port (50020)
+ *     mouse       key "mouse:" (v0.8.0): ysp/eye.h's mouse emulation,
+ *                 for a rig with no tracker (a desk); it names no device
+ *     webcam      key "webcam:" or "webcam:<camera name>" (v0.8.0): the
+ *                 camera the program opens and feeds to ysp/eye.h's
+ *                 webcam backend, by SDL_GetCameraName()'s name (a
+ *                 camera's index can change between boots); "" is the
+ *                 first camera the program finds. The name is 0 to 127
+ *                 bytes with no control character and may hold ':' and
+ *                 '/'. In yrig_role.eye.camera after a load or a bind
  *     dpx         key "dpx:" (the system libdpx finds) or "dpx:<serial>"
  *                 (its I/O device's serial), ysp/dpx.h's MATCH KEYS, at
  *                 most 79 bytes
@@ -159,10 +170,35 @@
  *     rear, ceiling dpx: the PROPixx's mounting (ydpx_ppx_orient())
  *     buttons       dpx: CODE is the DIN bit + 1, as the event's control,
  *                   "1" to "16"
+ *     camera_size   webcam: [w, h], 16 to 8192 px each: the camera mode
+ *                   the program opens and the rig's loopback measured;
+ *                   yeye_cam_desc.max_w and max_h
+ *     threads       webcam: ONNX Runtime's threads per model, 1 to 64
+ *                   (yeye_cam_desc.threads)
+ *     workers       webcam: 1 or 2 (yeye_cam_desc.workers)
+ *     cpus          webcam: the CPUs of its workers and the runtime's
+ *                   pools, a list of 1 or more of 0 to 1023, each once,
+ *                   written in ascending order (yeye_cam_desc.cpus;
+ *                   Linux only, ysp/eye.h ignores it elsewhere)
+ *   The machine's cores decide threads, workers and cpus (one thread a
+ *   model took 46 ms a frame on an i5-14500 P-core, over a 30 fps
+ *   camera's 33 ms: docs/eye.md), so they are the rig's. The program
+ *   keeps the webcam's model folder (the model is part of the method,
+ *   and the same files must run on every rig; $YSP_EYE_CAM_MODELS names
+ *   them, and their SHA-256 go to the log), the runtime (code, as the
+ *   vendor libraries below), the calibration's timing, lambda, max_rows
+ *   and image_mode (the method). The mouse has no options: its knobs
+ *   (noise, offset, dropout, latency, drift, rate, seed) make a
+ *   simulation, which is the program's, and its ppd is yrig_ppd() of a
+ *   profile with view. mouse and webcam take no pulse_s and no latency
+ *   (the mouse's clock is its own; the webcam's is ysp_rt, so a mark's
+ *   latency is 0); a mouse takes no bounds either: no loopback measures
+ *   an emulation. A webcam's bounds are a sample's t minus the light
+ *   change the camera saw.
  *   pulse_s of a dpx role is desc.trigger_width_ns, 100 ns to
- *   4.294967295 s (ydpx_out_pulse()'s range; ydpx_open() does not check
- *   it). A bind to dpx from another family drops the buttons and a pulse
- *   outside that range. latency and bounds
+ *   4.294967295 s (ydpx_out_pulse()'s range; ydpx_open() refuses another
+ *   from ysp/dpx.h v0.2.0). A bind to dpx from another family drops the
+ *   buttons and a pulse outside that range. latency and bounds
  *   keep their shapes and loopback files: an eye tracker's latency is a
  *   mark's (the tracker's time of a yeye_mark() minus its t_ns), its
  *   bounds a sample's t minus the light change the camera saw; a dpx
@@ -279,7 +315,10 @@
  *   clock ysp/net.h maps; eyelink, pupil_neon, pupil_core and dpx, whose
  *   device clocks ysp/eye.h and ysp/dpx.h map by BRACKET fits), as
  *   ysp/input.h defines tier 1; else the device's own source with
- *   YIN_TIER_UNKNOWN. yrig_source_role() is the same rule by role name,
+ *   YIN_TIER_UNKNOWN. Not webcam: its t is SDL's capture stamp moved by
+ *   one offset, not a fit (docs/eye.md, "Webcam: decisions"). A mouse
+ *   role keeps its source's YIN_TIER_SIM (yeye_source()), which says
+ *   that no eye was measured. yrig_source_role() is the same rule by role name,
  *   for an instance of another header (an LSL inlet's
  *   ynet_inlet_source(), yeye_source(), ydpx_source()). An eye tracker's
  *   bounds hold for the clock option they were measured with: measure
@@ -329,7 +368,15 @@
  *         every connect and ends FAILED on another unit); address, role
  *         and serial point into p (yeye_open() copies them). It parses
  *         r->key again (yrig_eye_key()) and refuses a key that is bad or
- *         no longer matches r->eye: change a key with yrig_bind()
+ *         no longer matches r->eye: change a key with yrig_bind(). For
+ *         mouse and webcam the address is NULL and the port 0;
+ *         desc.mouse and desc.cam stay the caller's
+ *     yrig_eye_cam_desc(p, role, &c, err, cap)   a webcam role only
+ *         (v0.8.0): fills a yeye_cam_desc's max_w and max_h, threads,
+ *         workers and cpus when the role states them, and ppd from
+ *         yrig_ppd() when the profile has view; the caller sets
+ *         d.cam = &c. The camera to open is r->eye.camera, at
+ *         camera_size
  *     yrig_dpx_desc(p, role, &d, err, cap)   fills a ydpx_desc's role,
  *         key, din_custom and its masks (when din is set), debounce and
  *         trigger_width_ns (when pulse_s is set); role and key point
@@ -354,6 +401,17 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.8.0 - Families mouse and webcam, ysp/eye.h's mouse emulation and
+ *          webcam backend: keys "mouse:" and "webcam:[<camera name>]",
+ *          the webcam's options camera_size, threads, workers and cpus,
+ *          refused on every other family; no pulse_s, no latency, and no
+ *          bounds for the mouse. yrig_eye_desc() fills their backend;
+ *          new yrig_eye_cam_desc() fills a yeye_cam_desc. Neither is
+ *          tier 1; a mouse role keeps YIN_TIER_SIM. yrig_eye grows at its
+ *          end (camera, cam_w, cam_h, threads, workers, cpus). The eye
+ *          glue needs ysp/eye.h v0.4.0 (was v0.2.0). A profile without
+ *          these families writes and hashes as in v0.7.0; a v0.7.0
+ *          reader refuses them (an unknown family).
  *   v0.7.0 - Families eyelink, pupil_neon, pupil_core (ysp/eye.h) and dpx
  *          (ysp/dpx.h): their keys, options and refusals (OTHER HEADERS'
  *          FAMILIES), the tier rule counts their device clocks, GLUE
@@ -420,6 +478,11 @@
  *   v0.1.0 - first version: the "ysp-rig 1" format, load, check, write,
  *          hash, bind, store a loopback result.
  *
+ *   STATUS: v0.8.0, 2026-12-14 (docs/device.md, "The mouse and the
+ *   webcam"): tests/adapt/rigfile_test.c on Linux (GCC 12);
+ *   tests/adapt/rigfile_eye_test.c opens a mouse role on ysp/eye.h and
+ *   passes a webcam role's descs through yeye_open()'s checks. No camera
+ *   was attached.
  *   STATUS: v0.7.0, 2026-12-13 (docs/device.md, "Eye trackers and VPixx
  *   devices"): tests/adapt/rigfile_test.c on Linux (GCC 12), the GLUE
  *   against ysp/dpx.h's fake libdpx; no tracker or VPixx device attached,
@@ -448,9 +511,9 @@
 #define YSP_RIGFILE_H_INCLUDED
 
 #define YRIG_VERSION_MAJOR 0
-#define YRIG_VERSION_MINOR 7
+#define YRIG_VERSION_MINOR 8
 #define YRIG_VERSION_PATCH 0
-#define YRIG_VERSION_STRING "0.7.0"
+#define YRIG_VERSION_STRING "0.8.0"
 
 #include "ysp/device.h"
 #include "ysp/json.h"
@@ -476,14 +539,17 @@ extern "C" {
 
 /* The family ids of the roles another header opens: no YBOX_ family, so
  * no ysp/box.h number can take them. "lsl", a Lab Streaming Layer stream
- * (ysp/net.h); "eyelink", "pupil_neon", "pupil_core", an eye tracker
- * (ysp/eye.h's backends, named as yeye_backend_name() names them); "dpx",
- * a VPixx device (ysp/dpx.h). */
+ * (ysp/net.h); "eyelink", "pupil_neon", "pupil_core", "mouse", "webcam",
+ * an eye tracker (ysp/eye.h's backends, named as yeye_backend_name() names
+ * them); "dpx", a VPixx device (ysp/dpx.h). mouse and webcam came after
+ * dpx (v0.8.0), so the older numbers stay. */
 #define YRIG_FAMILY_LSL         64
 #define YRIG_FAMILY_EYELINK     65
 #define YRIG_FAMILY_PUPIL_NEON  66
 #define YRIG_FAMILY_PUPIL_CORE  67
 #define YRIG_FAMILY_DPX         68
+#define YRIG_FAMILY_MOUSE       69   /* v0.8.0: ysp/eye.h's mouse emulation */
+#define YRIG_FAMILY_WEBCAM      70   /* v0.8.0: ysp/eye.h's webcam backend  */
 
 /* An eye tracker's clock option: ysp/eye.h's YEYE_CLOCK_* numbers. */
 #define YRIG_CLOCK_BRACKET 0
@@ -549,12 +615,21 @@ typedef struct yrig_button {
 
 /* An eye tracker's part of a role (v0.7.0, OTHER HEADERS' FAMILIES). */
 typedef struct yrig_eye {
-    char     host[64];           /* from the key, without brackets            */
-    int32_t  port;               /* from the key; 0 for eyelink               */
+    char     host[64];           /* from the key, without brackets; "" for
+                                  * mouse and webcam                         */
+    int32_t  port;               /* from the key; 0 for eyelink, mouse, webcam */
     char     serial[64];         /* from the key; "" = any unit (pupil_neon)  */
     int      clock;              /* YRIG_CLOCK_*: eyelink                     */
     int64_t  max_width_ns;       /* -1 = the backend's                        */
     bool     tcp;                /* pupil_neon                                */
+    /* v0.8.0, webcam only; 0 and "" elsewhere and when not stated */
+    char     camera[128];        /* from the key: the camera's name; "" = the
+                                  * first camera the program finds           */
+    int32_t  cam_w, cam_h;       /* options.camera_size, px                   */
+    int32_t  threads;            /* options.threads                           */
+    int32_t  workers;            /* options.workers                           */
+    uint64_t cpus[16];           /* options.cpus: CPU c at bit c % 64 of
+                                  * cpus[c / 64], as yeye_cam_desc.cpus      */
 } yrig_eye;
 
 /* A VPixx device's part of a role (v0.7.0). */
@@ -580,7 +655,8 @@ typedef struct yrig_role {
     yrig_button   buttons[YRIG_MAX_BUTTONS];
     yrig_loopback latency;       /* an output: write to edge                 */
     yrig_loopback bounds;        /* an input: stamp minus event              */
-    yrig_eye      eye;           /* eyelink, pupil_neon, pupil_core (v0.7.0) */
+    yrig_eye      eye;           /* eyelink, pupil_neon, pupil_core (v0.7.0),
+                                  * mouse, webcam (v0.8.0)                   */
     yrig_dpx      dpx;           /* dpx (v0.7.0)                             */
 } yrig_role;
 
@@ -631,13 +707,14 @@ typedef struct yrig_profile {
 
 YRIG_API const char* yrig_version(void);
 YRIG_API const char* yrig_check_name(int check);
-/* A family's name ("xid", ..., "lsl", "eyelink", "dpx"), "" for an unknown
+/* A family's name ("xid", ..., "lsl", "eyelink", "dpx", "webcam"), "" for an unknown
  * number; its number, 0 for an unknown name. */
 YRIG_API const char* yrig_family_name(int family);
 YRIG_API int         yrig_family_id(const char* name);
 /* An eye tracker's key (OTHER HEADERS' FAMILIES): its host, without
  * brackets, port (0 for eyelink) and serial ("" for none); false for a
- * key the family refuses. Each output may be NULL. */
+ * key the family refuses. mouse and webcam: host "" and port 0; a webcam
+ * key's camera name is yrig_role.eye.camera. Each output may be NULL. */
 YRIG_API bool        yrig_eye_key(int family, const char* key, char host[64], int32_t* port, char serial[64]);
 
 /* --- files ------------------------------------------------------------------- */
@@ -715,6 +792,12 @@ YRIG_API yin_source yrig_source_role(const yrig_profile* p, const char* role, yi
 /* ysp/dpx.h's pulse widths (ydpx_out_pulse()): 100 ns to UINT32_MAX ns.
  * Here, not in the implementation, for yrig_dpx_desc()'s check. */
 #define YRIG__DPX_PULSE_OK(ns) ((ns) >= 100 && (ns) <= (int64_t)4294967295LL)
+/* The ysp/eye.h families; here for the glue too. Not a range: mouse and
+ * webcam came after dpx. */
+#define YRIG__EYE(f) (((f) >= YRIG_FAMILY_EYELINK && (f) <= YRIG_FAMILY_PUPIL_CORE) || (f) == YRIG_FAMILY_MOUSE || \
+                      (f) == YRIG_FAMILY_WEBCAM)
+/* The webcam's camera name: a key's part after "webcam:". */
+#define YRIG__CAM_PREFIX 7
 
 #ifdef __cplusplus
 }
@@ -730,9 +813,9 @@ YRIG_API yin_source yrig_source_role(const yrig_profile* p, const char* role, yi
 #include <string.h>
 #ifndef YRIG__GLUE_ROLE
 #define YRIG__GLUE_ROLE
-/* The role, bound to a family of [lo, hi]; NULL with the message. what
- * names the header the caller asked for. */
-static inline const yrig_role* yrig__glue_role(const yrig_profile* p, const char* role, int lo, int hi, const char* what, int* rc,
+/* The role, bound to a family that ok() takes; NULL with the message.
+ * what names the header the caller asked for. */
+static inline const yrig_role* yrig__glue_role(const yrig_profile* p, const char* role, bool (*ok)(int), const char* what, int* rc,
                                                char* err, size_t cap) {
     const yrig_role* r;
     int fam;
@@ -754,7 +837,7 @@ static inline const yrig_role* yrig__glue_role(const yrig_profile* p, const char
         *rc = YRIG_ERR_FORMAT;
         return NULL;
     }
-    if (fam < lo || fam > hi) {
+    if (!ok(fam)) {
         if (err && cap) snprintf(err, cap, "roles.%s is family %s, not one of ysp/%s.h's", r->name, r->family, what);
         *rc = YRIG_ERR_FORMAT;
         return NULL;
@@ -767,16 +850,17 @@ static inline const yrig_role* yrig__glue_role(const yrig_profile* p, const char
 
 #if defined(YSP_EYE_H_INCLUDED) && !defined(YRIG__EYE_GLUE)
 #define YRIG__EYE_GLUE
-#if YEYE_VERSION_MAJOR == 0 && YEYE_VERSION_MINOR < 2
-#error "ysp/rigfile.h's eye glue needs ysp/eye.h v0.2.0 or later (yeye_desc.serial)"
+#if YEYE_VERSION_MAJOR == 0 && YEYE_VERSION_MINOR < 4
+#error "ysp/rigfile.h's eye glue needs ysp/eye.h v0.4.0 or later (yeye_desc.serial, the webcam's cam.workers)"
 #endif
+static inline bool yrig__eye_fam(int f) { return YRIG__EYE(f); }
 /* A yeye_desc's backend, address, port, role, clock, max_width_ns,
  * neon_tcp and serial from the role (GLUE); the rest is the caller's. */
 static inline int yrig_eye_desc(const yrig_profile* p, const char* role, yeye_desc* d, char* err, size_t cap) {
     int rc, fam;
     char host[64], serial[64];
     int32_t port = 0;
-    const yrig_role* r = yrig__glue_role(p, role, YRIG_FAMILY_EYELINK, YRIG_FAMILY_PUPIL_CORE, "eye", &rc, err, cap);
+    const yrig_role* r = yrig__glue_role(p, role, yrig__eye_fam, "eye", &rc, err, cap);
     if (!r) return rc;
     if (!d) {
         if (err && cap) snprintf(err, cap, "yrig_eye_desc: NULL");
@@ -789,7 +873,8 @@ static inline int yrig_eye_desc(const yrig_profile* p, const char* role, yeye_de
         if (err && cap) snprintf(err, cap, "roles.%s.key: \"%.80s\" is not a %s key (OTHER HEADERS' FAMILIES)", r->name, r->key, r->family);
         return YRIG_ERR_FORMAT;
     }
-    if (strcmp(host, r->eye.host) != 0 || port != r->eye.port || strcmp(serial, r->eye.serial) != 0) {
+    if (strcmp(host, r->eye.host) != 0 || port != r->eye.port || strcmp(serial, r->eye.serial) != 0 ||
+        (fam == YRIG_FAMILY_WEBCAM && strcmp(r->key + YRIG__CAM_PREFIX, r->eye.camera) != 0)) {
         if (err && cap)
             snprintf(err, cap, "roles.%s.key: changed in memory since the load or the bind; bind it with yrig_bind()", r->name);
         return YRIG_ERR_FORMAT;
@@ -797,9 +882,13 @@ static inline int yrig_eye_desc(const yrig_profile* p, const char* role, yeye_de
     switch (fam) {
     case YRIG_FAMILY_EYELINK:    d->backend = YEYE_BACKEND_EYELINK; break;
     case YRIG_FAMILY_PUPIL_NEON: d->backend = YEYE_BACKEND_PUPIL_NEON; break;
+    case YRIG_FAMILY_MOUSE:      d->backend = YEYE_BACKEND_MOUSE; break;
+    case YRIG_FAMILY_WEBCAM:     d->backend = YEYE_BACKEND_WEBCAM; break;
     default:                     d->backend = YEYE_BACKEND_PUPIL_CORE; break;
     }
-    d->address = r->eye.host;
+    /* mouse and webcam have no address: NULL, so a desc reused from a
+     * tracker's open does not carry one over */
+    d->address = r->eye.host[0] ? r->eye.host : NULL;
     d->port = r->eye.port;
     d->role = r->name;
     d->clock = r->eye.clock == YRIG_CLOCK_SDK ? YEYE_CLOCK_SDK : YEYE_CLOCK_BRACKET;
@@ -811,22 +900,56 @@ static inline int yrig_eye_desc(const yrig_profile* p, const char* role, yeye_de
     return YRIG_OK;
 }
 
+/* The webcam's yeye_cam_desc fields that the rig states (GLUE): max_w and
+ * max_h, threads, workers and cpus when stated, ppd from view; the rest
+ * (model_dir, the calibration's timing, lambda, max_rows, image_mode,
+ * ort_api_base) is the caller's. */
+static inline int yrig_eye_cam_desc(const yrig_profile* p, const char* role, yeye_cam_desc* c, char* err, size_t cap) {
+    int rc, k;
+    double ppd;
+    bool any = false;
+    const yrig_role* r = yrig__glue_role(p, role, yrig__eye_fam, "eye", &rc, err, cap);
+    if (!r) return rc;
+    if (yrig_family_id(r->family) != YRIG_FAMILY_WEBCAM) {
+        if (err && cap) snprintf(err, cap, "roles.%s is family %s: yrig_eye_cam_desc() takes a webcam role", r->name, r->family);
+        return YRIG_ERR_FORMAT;
+    }
+    if (!c) {
+        if (err && cap) snprintf(err, cap, "yrig_eye_cam_desc: NULL");
+        return YRIG_ERR_ARG;
+    }
+    if (r->eye.cam_w > 0 && r->eye.cam_h > 0) {
+        c->max_w = r->eye.cam_w;
+        c->max_h = r->eye.cam_h;
+    }
+    if (r->eye.threads > 0) c->threads = r->eye.threads;
+    if (r->eye.workers > 0) c->workers = r->eye.workers;
+    for (k = 0; k < 16; k++) any = any || r->eye.cpus[k];
+    /* all 0 is ysp/eye.h's default (the process's CPUs without the
+     * opener's): left so, it stays the caller's */
+    if (any) memcpy(c->cpus, r->eye.cpus, sizeof c->cpus);
+    ppd = yrig_ppd(p);
+    if (ppd > 0.0) c->ppd = (float)ppd;
+    return YRIG_OK;
+}
+
 #endif
 
 #if defined(YSP_DPX_H_INCLUDED) && !defined(YRIG__DPX_GLUE)
 #define YRIG__DPX_GLUE
 /* A ydpx_desc's role, key, DIN wiring, debounce and trigger width from the
  * role (GLUE); the rest is the caller's. */
+static inline bool yrig__dpx_fam(int f) { return f == YRIG_FAMILY_DPX; }
 static inline int yrig_dpx_desc(const yrig_profile* p, const char* role, ydpx_desc* d, char* err, size_t cap) {
     int rc;
-    const yrig_role* r = yrig__glue_role(p, role, YRIG_FAMILY_DPX, YRIG_FAMILY_DPX, "dpx", &rc, err, cap);
+    const yrig_role* r = yrig__glue_role(p, role, yrig__dpx_fam, "dpx", &rc, err, cap);
     if (!r) return rc;
     if (!d) {
         if (err && cap) snprintf(err, cap, "yrig_dpx_desc: NULL");
         return YRIG_ERR_ARG;
     }
-    /* a width set in memory skips the load's check; ydpx_open() takes any
-     * width and every pulse outside the range then fails */
+    /* a width set in memory skips the load's check; ydpx_open() refuses it
+     * from ysp/dpx.h v0.2.0, but this message names the field */
     if (r->pulse_ns >= 0 && !YRIG__DPX_PULSE_OK(r->pulse_ns)) {
         if (err && cap) snprintf(err, cap, "roles.%s.pulse_s: a dpx pulse is 100 ns to 4.294967295 s (ysp/dpx.h)", r->name);
         return YRIG_ERR_FORMAT;
@@ -848,7 +971,7 @@ static inline int yrig_dpx_desc(const yrig_profile* p, const char* role, ydpx_de
  * (GLUE). On the thread that opened, as ysp/dpx.h's configuration calls. */
 static inline int yrig_dpx_setup(const yrig_profile* p, const char* role, ydpx_dev* dev, char* err, size_t cap) {
     int rc;
-    const yrig_role* r = yrig__glue_role(p, role, YRIG_FAMILY_DPX, YRIG_FAMILY_DPX, "dpx", &rc, err, cap);
+    const yrig_role* r = yrig__glue_role(p, role, yrig__dpx_fam, "dpx", &rc, err, cap);
     if (!r) return rc;
     if (!dev) {
         if (err && cap) snprintf(err, cap, "yrig_dpx_setup: NULL");
@@ -961,9 +1084,8 @@ YRIG_API const char* yrig_adapter_name(int adapter) { return adapter == YRIG_ADA
 
 /* The families another header opens (YRIG_FAMILY_LSL and on): their
  * names, which are their keys' prefixes too. */
-static const char* const yrig__xfam[5] = { "lsl", "eyelink", "pupil_neon", "pupil_core", "dpx" };
-#define YRIG__XFAM(f) ((f) >= YRIG_FAMILY_LSL && (f) <= YRIG_FAMILY_DPX)
-#define YRIG__EYE(f)  ((f) >= YRIG_FAMILY_EYELINK && (f) <= YRIG_FAMILY_PUPIL_CORE)
+static const char* const yrig__xfam[7] = { "lsl", "eyelink", "pupil_neon", "pupil_core", "dpx", "mouse", "webcam" };
+#define YRIG__XFAM(f) ((f) >= YRIG_FAMILY_LSL && (f) <= YRIG_FAMILY_WEBCAM)
 /* A dpx button code: the event's control, a DIN bit + 1, "1" to "16". */
 static bool yrig__dpx_code(const char* c, size_t n) {
     if (n == 1) return c[0] >= '1' && c[0] <= '9';
@@ -980,7 +1102,7 @@ YRIG_API int yrig_family_id(const char* name) {
     if (!name || !name[0]) return 0;
     for (k = 1; k <= YBOX_FAMILY_LAST; k++)
         if (strcmp(ybox_family_name(k), name) == 0) return k;
-    for (k = YRIG_FAMILY_LSL; k <= YRIG_FAMILY_DPX; k++)
+    for (k = YRIG_FAMILY_LSL; k <= YRIG_FAMILY_WEBCAM; k++)
         if (strcmp(yrig__xfam[k - YRIG_FAMILY_LSL], name) == 0) return k;
     return 0;
 }
@@ -989,7 +1111,7 @@ YRIG_API int yrig_family_id(const char* name) {
  * of a ysp/box.h family. */
 static int yrig__key_family(const char* key) {
     int k;
-    for (k = YRIG_FAMILY_LSL; k <= YRIG_FAMILY_DPX; k++) {
+    for (k = YRIG_FAMILY_LSL; k <= YRIG_FAMILY_WEBCAM; k++) {
         size_t n = strlen(yrig__xfam[k - YRIG_FAMILY_LSL]);
         if (strncmp(key, yrig__xfam[k - YRIG_FAMILY_LSL], n) == 0 && key[n] == ':') return k;
     }
@@ -1047,9 +1169,22 @@ static bool yrig__host(const char* s, size_t n, bool v6, char out[64]) {
     return true;
 }
 
+/* A webcam key's camera name: 0 to 127 bytes, no control character. The
+ * name is SDL_GetCameraName()'s, which may hold any other byte ('/' and
+ * ':' too), so it is not parsed further. */
+static bool yrig__cam_name_ok(const char* s) {
+    size_t i, n = strlen(s);
+    if (n > 127) return false;
+    for (i = 0; i < n; i++)
+        if ((unsigned char)s[i] < 0x20 || (unsigned char)s[i] == 0x7F) return false;
+    return true;
+}
+
 /* An eye tracker's key: its host, port (0 for eyelink, whose library
  * takes an address only) and the unit's serial after a '/' ("" for none;
- * pupil_neon only, the one backend that reports a serial). */
+ * pupil_neon only, the one backend that reports a serial). mouse and
+ * webcam have neither host nor port: "mouse:" names no device, and the
+ * webcam's camera name is checked here and kept by the caller. */
 static bool yrig__eye_key(int fam, const char* key, char host[64], int32_t* port, char serial[64]) {
     const char* rest;
     const char* colon;
@@ -1058,6 +1193,11 @@ static bool yrig__eye_key(int fam, const char* key, char host[64], int32_t* port
     int32_t v = 0;
     if (!YRIG__EYE(fam) || yrig__key_family(key) != fam) return false;
     rest = key + strlen(yrig__xfam[fam - YRIG_FAMILY_LSL]) + 1;
+    if (fam == YRIG_FAMILY_MOUSE || fam == YRIG_FAMILY_WEBCAM) {
+        host[0] = serial[0] = '\0';
+        *port = 0;
+        return fam == YRIG_FAMILY_MOUSE ? rest[0] == '\0' : yrig__cam_name_ok(rest);
+    }
     slash = strchr(rest, '/');
     rn = slash ? (size_t)(slash - rest) : strlen(rest);
     serial[0] = '\0';
@@ -1563,11 +1703,13 @@ static int yrig__loopback(yrig__rd* r, const yjs_value* o, const char* field, yr
 static int yrig__family_id(const char* name) { return yrig_family_id(name); }
 
 /* A role's option names, and the families that take each: 1 a ysp/box.h
- * family, 2 lsl, 4 eyelink, 8 pupil_neon, 16 pupil_core, 32 dpx. The
- * reader and yrig_set_option() share them. */
+ * family, 2 lsl, 4 eyelink, 8 pupil_neon, 16 pupil_core, 32 dpx, 64
+ * mouse, 128 webcam. The reader and yrig_set_option() share them. */
 static const char* const yrig__okeys[] = { "baud", "latched", "ftdi_latency_s", "buttons", "clock", "max_width_s", "tcp", "model",
-                                           "din", "debounce", "pixel_mode", "rear", "ceiling", NULL };
-static const int yrig__oallow[] = { 1, 1, 1, 1 | 2 | 32, 4, 4 | 8 | 16, 8, 32, 32, 32, 32, 32, 32 };
+                                           "din", "debounce", "pixel_mode", "rear", "ceiling", "camera_size", "threads", "workers",
+                                           "cpus", NULL };
+static const int yrig__oallow[] = { 1, 1, 1, 1 | 2 | 32, 4, 4 | 8 | 16, 8, 32, 32, 32, 32, 32, 32, 128, 128, 128, 128 };
+#define YRIG__MAX_CPU 1023   /* yeye_cam_desc.cpus: 16 words of 64 */
 static int yrig__fbit(int family_id) { return YRIG__XFAM(family_id) ? 2 << (family_id - YRIG_FAMILY_LSL) : 1; }
 
 static int yrig__role(yrig__rd* r, const yjs_member* m, yrig_role* ro) {
@@ -1598,8 +1740,8 @@ static int yrig__role(yrig__rd* r, const yjs_member* m, yrig_role* ro) {
     if ((rc = yrig__str(r, o, "family", f, ro->family, 15, true)) != YRIG_OK) return rc;
     ro->family_id = yrig__family_id(ro->family);
     if (!ro->family_id)
-        return yrig__bad(r, yjs_get(o, "family"), f, "\"%s\" is not a ysp/box.h family, lsl, eyelink, pupil_neon, pupil_core or dpx",
-                         ro->family);
+        return yrig__bad(r, yjs_get(o, "family"), f,
+                         "\"%s\" is not a ysp/box.h family, lsl, eyelink, pupil_neon, pupil_core, mouse, webcam or dpx", ro->family);
     fbit = yrig__fbit(ro->family_id);
     snprintf(f, sizeof f, "roles.%s.key", ro->name);
     if ((rc = yrig__str(r, o, "key", f, ro->key, sizeof ro->key - 1, true)) != YRIG_OK) return rc;
@@ -1611,9 +1753,14 @@ static int yrig__role(yrig__rd* r, const yjs_member* m, yrig_role* ro) {
     if (kfam && kfam != ro->family_id)
         return yrig__bad(r, yjs_get(o, "key"), f, "a key that starts with %s: needs the family %s", yrig_family_name(kfam),
                          yrig_family_name(kfam));
-    if (YRIG__EYE(ro->family_id) && ro->family_id != YRIG_FAMILY_PUPIL_NEON && strchr(ro->key, '/'))
+    if ((ro->family_id == YRIG_FAMILY_EYELINK || ro->family_id == YRIG_FAMILY_PUPIL_CORE) && strchr(ro->key, '/'))
         return yrig__bad(r, yjs_get(o, "key"), f, "a %s key takes no serial: the tracker reports none (ysp/eye.h)", ro->family);
     if (YRIG__EYE(ro->family_id) && !yrig__eye_key(ro->family_id, ro->key, ro->eye.host, &ro->eye.port, ro->eye.serial)) {
+        if (ro->family_id == YRIG_FAMILY_MOUSE)
+            return yrig__bad(r, yjs_get(o, "key"), f, "a mouse key is mouse: (the emulation has no device to name)");
+        if (ro->family_id == YRIG_FAMILY_WEBCAM)
+            return yrig__bad(r, yjs_get(o, "key"), f, "a webcam key is webcam: or webcam:<camera name>, the name 1 to 127 bytes "
+                             "with no control character");
         if (ro->family_id == YRIG_FAMILY_EYELINK)
             return yrig__bad(r, yjs_get(o, "key"), f, "an eyelink key is eyelink:<IPv4 address> (dotted, as libeyelink_core takes it)");
         if (ro->family_id == YRIG_FAMILY_PUPIL_NEON)
@@ -1624,14 +1771,16 @@ static int yrig__role(yrig__rd* r, const yjs_member* m, yrig_role* ro) {
     }
     if (ro->family_id == YRIG_FAMILY_DPX && (kfam != YRIG_FAMILY_DPX || strlen(ro->key) >= 80))
         return yrig__bad(r, yjs_get(o, "key"), f, "a dpx key is dpx: or dpx:<serial>, at most 79 bytes (ysp/dpx.h)");
+    if (ro->family_id == YRIG_FAMILY_WEBCAM) yrig__copy(ro->eye.camera, sizeof ro->eye.camera, ro->key + YRIG__CAM_PREFIX,
+                                                        strlen(ro->key + YRIG__CAM_PREFIX));
     snprintf(f, sizeof f, "roles.%s.pulse_s", ro->name);
     if (ro->family_id == YRIG_FAMILY_LSL && yjs_get(o, "pulse_s"))
         return yrig__bad(r, yjs_get(o, "pulse_s"), f, "an lsl role has no pulse");
     if (YRIG__EYE(ro->family_id) && yjs_get(o, "pulse_s"))
         return yrig__bad(r, yjs_get(o, "pulse_s"), f, "family %s has no pulse", ro->family);
     if ((rc = yrig__secs(r, o, "pulse_s", f, &ro->pulse_ns, 1, (int64_t)10000000000LL, false)) != YRIG_OK) return rc;
-    /* ydpx_open() does not check the width; every pulse outside it fails,
-     * and the screen's trigger channel drops that result */
+    /* checked here too, though ydpx_open() refuses it from ysp/dpx.h
+     * v0.2.0: the load names the field and the line */
     if (ro->family_id == YRIG_FAMILY_DPX && ro->pulse_ns >= 0 && !YRIG__DPX_PULSE_OK(ro->pulse_ns))
         return yrig__bad(r, yjs_get(o, "pulse_s"), f, "a dpx pulse is 100 ns to 4.294967295 s (ysp/dpx.h)");
     opt = yjs_get(o, "options");
@@ -1732,6 +1881,44 @@ static int yrig__role(yrig__rd* r, const yjs_member* m, yrig_role* ro) {
             if (v->type != YJS_STRING || !pmodes[k]) return yrig__bad(r, v, f, "must be \"off\", \"rgb\", \"gb\" or \"b\"");
             ro->dpx.pixel_mode = k;   /* YRIG_PIXEL_* in pmodes' order */
         }
+        if ((v = yjs_get(opt, "camera_size")) != NULL) {
+            int64_t wh[2];
+            int k;
+            snprintf(f, sizeof f, "roles.%s.options.camera_size", ro->name);
+            if (v->type != YJS_ARRAY || v->n != 2) return yrig__bad(r, v, f, "must be [w, h], pixels");
+            for (k = 0; k < 2; k++) {
+                const yjs_value* e = yjs_at(v, (size_t)k);
+                if (e->type != YJS_NUMBER || yjs_int64(e, &wh[k]) != YJS_OK) return yrig__bad(r, v, f, "must be [w, h], pixels");
+                /* ysp/eye.h's yeye_cam_desc range for max_w and max_h */
+                if (wh[k] < 16 || wh[k] > 8192) return yrig__bad(r, e, f, "%s is out of range (16 to 8192)", e->u.s);
+            }
+            ro->eye.cam_w = (int32_t)wh[0];
+            ro->eye.cam_h = (int32_t)wh[1];
+        }
+        {
+            int64_t t = 0, w = 0;
+            snprintf(f, sizeof f, "roles.%s.options.threads", ro->name);
+            if ((rc = yrig__int(r, opt, "threads", f, &t, 1, 64, false)) != YRIG_OK) return rc;
+            snprintf(f, sizeof f, "roles.%s.options.workers", ro->name);
+            if ((rc = yrig__int(r, opt, "workers", f, &w, 1, 2, false)) != YRIG_OK) return rc;
+            ro->eye.threads = (int32_t)t;
+            ro->eye.workers = (int32_t)w;
+        }
+        if ((v = yjs_get(opt, "cpus")) != NULL) {
+            uint32_t i;
+            snprintf(f, sizeof f, "roles.%s.options.cpus", ro->name);
+            /* an empty set would read as ysp/eye.h's default: leave the
+             * option out for that */
+            if (v->type != YJS_ARRAY || v->n == 0) return yrig__bad(r, v, f, "must be a list of CPU numbers, at least one");
+            for (i = 0; i < v->n; i++) {
+                const yjs_value* e = yjs_at(v, (size_t)i);
+                int64_t c;
+                if (e->type != YJS_NUMBER || yjs_int64(e, &c) != YJS_OK) return yrig__bad(r, e, f, "must be a list of CPU numbers");
+                if (c < 0 || c > YRIG__MAX_CPU) return yrig__bad(r, e, f, "%s is out of range (0 to %d)", e->u.s, YRIG__MAX_CPU);
+                if (ro->eye.cpus[c / 64] & ((uint64_t)1 << (c % 64))) return yrig__bad(r, e, f, "CPU %s is listed twice", e->u.s);
+                ro->eye.cpus[c / 64] |= (uint64_t)1 << (c % 64);
+            }
+        }
         {
             static const char* const bkeys[] = { "debounce", "rear", "ceiling" };
             bool* dst[3];
@@ -1748,10 +1935,17 @@ static int yrig__role(yrig__rd* r, const yjs_member* m, yrig_role* ro) {
     }
     if (yjs_get(o, "latency")) {
         snprintf(f, sizeof f, "roles.%s.latency", ro->name);
+        /* the mouse's samples and marks are made on its own clock: nothing
+         * to measure. The webcam's clock is ysp_rt, so a mark's latency is
+         * 0 by construction; its bounds hold its loopback */
+        if (ro->family_id == YRIG_FAMILY_MOUSE || ro->family_id == YRIG_FAMILY_WEBCAM)
+            return yrig__bad(r, yjs_get(o, "latency"), f, "family %s has no latency to measure", ro->family);
         if ((rc = yrig__loopback(r, yjs_get(o, "latency"), f, &ro->latency, true)) != YRIG_OK) return rc;
     }
     if (yjs_get(o, "bounds")) {
         snprintf(f, sizeof f, "roles.%s.bounds", ro->name);
+        if (ro->family_id == YRIG_FAMILY_MOUSE)
+            return yrig__bad(r, yjs_get(o, "bounds"), f, "family mouse is an emulation: no loopback measures it");
         if ((rc = yrig__loopback(r, yjs_get(o, "bounds"), f, &ro->bounds, false)) != YRIG_OK) return rc;
     }
     return YRIG_OK;
@@ -2287,6 +2481,26 @@ static yjs_value* yrig__json(yjs_arena* a, const yrig_profile* p) {
         }
         if (ok && ro->dpx.rear) ok = yjs_set(a, opt, "rear", yjs_new(a, YJS_TRUE)) == YJS_OK;
         if (ok && ro->dpx.ceiling) ok = yjs_set(a, opt, "ceiling", yjs_new(a, YJS_TRUE)) == YJS_OK;
+        /* v0.8.0's webcam options; one dimension set alone is written so
+         * that the read-back refuses it */
+        if (ok && (ro->eye.cam_w || ro->eye.cam_h)) {
+            yjs_value* wh = yjs_new(a, YJS_ARRAY);
+            ok = wh && yjs_push(a, wh, yjs_new_int(a, ro->eye.cam_w)) == YJS_OK && yjs_push(a, wh, yjs_new_int(a, ro->eye.cam_h)) == YJS_OK &&
+                 yjs_set(a, opt, "camera_size", wh) == YJS_OK;
+        }
+        if (ok && ro->eye.threads) ok = yjs_set(a, opt, "threads", yjs_new_int(a, ro->eye.threads)) == YJS_OK;
+        if (ok && ro->eye.workers) ok = yjs_set(a, opt, "workers", yjs_new_int(a, ro->eye.workers)) == YJS_OK;
+        {
+            yjs_value* cl = NULL;
+            int c;
+            /* ascending: the set's one spelling */
+            for (c = 0; ok && c <= YRIG__MAX_CPU; c++) {
+                if (!(ro->eye.cpus[c / 64] & ((uint64_t)1 << (c % 64)))) continue;
+                if (!cl) ok = (cl = yjs_new(a, YJS_ARRAY)) != NULL;
+                if (ok) ok = yjs_push(a, cl, yjs_new_int(a, c)) == YJS_OK;
+            }
+            if (ok && cl) ok = yjs_set(a, opt, "cpus", cl) == YJS_OK;
+        }
         if (ok && opt->n) ok = yjs_set(a, o, "options", opt) == YJS_OK;
         if (ok && ro->pulse_ns >= 0) ok = yrig__set_secs(a, o, "pulse_s", ro->pulse_ns);
         if (ok && ro->latency.set) ok = yjs_set(a, o, "latency", yrig__lb_json(a, &ro->latency, true)) == YJS_OK;
@@ -2496,6 +2710,13 @@ YRIG_API int yrig_bind(yrig_profile* p, const char* role, int family, const char
     if (family != YRIG_FAMILY_EYELINK) r->eye.clock = YRIG_CLOCK_BRACKET;
     if (!YRIG__EYE(family)) r->eye.max_width_ns = -1;
     if (family != YRIG_FAMILY_PUPIL_NEON) r->eye.tcp = false;
+    if (family == YRIG_FAMILY_WEBCAM) {
+        yrig__copy(r->eye.camera, sizeof r->eye.camera, key + YRIG__CAM_PREFIX, strlen(key + YRIG__CAM_PREFIX));
+    } else {
+        r->eye.camera[0] = '\0';
+        r->eye.cam_w = r->eye.cam_h = r->eye.threads = r->eye.workers = 0;
+        memset(r->eye.cpus, 0, sizeof r->eye.cpus);
+    }
     if (family != YRIG_FAMILY_DPX) memset(&r->dpx, 0, sizeof r->dpx);
     memset(&r->latency, 0, sizeof r->latency);   /* measured on the old device */
     memset(&r->bounds, 0, sizeof r->bounds);
@@ -2591,6 +2812,11 @@ YRIG_API int yrig_set_option(yrig_profile* p, const char* role, const char* name
         r->eye.clock = nr->eye.clock;
         r->eye.max_width_ns = nr->eye.max_width_ns;
         r->eye.tcp = nr->eye.tcp;
+        r->eye.cam_w = nr->eye.cam_w;
+        r->eye.cam_h = nr->eye.cam_h;
+        r->eye.threads = nr->eye.threads;
+        r->eye.workers = nr->eye.workers;
+        memcpy(r->eye.cpus, nr->eye.cpus, sizeof r->eye.cpus);
         r->dpx = nr->dpx;
     }
     free(nr);
@@ -2720,8 +2946,14 @@ YRIG_API bool yrig_open_device(ydev_device* dev, const yrig_profile* p, const ch
  * clock; else tier UNKNOWN. */
 static yin_source yrig__tier(const yrig_role* r, int fam, yin_source s) {
     /* lsl: the sender's clock, mapped by ysp/net.h; eye trackers and dpx:
-     * the device's clock, mapped by ysp/eye.h's and ysp/dpx.h's fits */
-    bool clock = YRIG__XFAM(fam) || (fam >= 1 && fam <= YBOX_FAMILY_LAST && (ybox_caps(fam) & YBOX_CAP_IN));
+     * the device's clock, mapped by ysp/eye.h's and ysp/dpx.h's fits. Not
+     * mouse (synthetic gaze, tier SIM at the source) and not webcam (SDL's
+     * capture stamp moved by one offset, no fit; on three of SDL's paths
+     * the acquisition time: docs/eye.md, "Webcam: decisions") */
+    bool clock = (YRIG__XFAM(fam) && fam != YRIG_FAMILY_MOUSE && fam != YRIG_FAMILY_WEBCAM) ||
+                 (fam >= 1 && fam <= YBOX_FAMILY_LAST && (ybox_caps(fam) & YBOX_CAP_IN));
+    /* the emulation's own tier: UNKNOWN would hide that no eye was measured */
+    if (fam == YRIG_FAMILY_MOUSE && s.tier == YIN_TIER_SIM && r && yrig__family_id(r->family) == fam) return s;
     s.tier = (uint8_t)YIN_TIER_UNKNOWN;
     s.lo_ns = s.hi_ns = 0;
     if (r && r->bounds.set && r->bounds.check == YRIG_CHECK_OK && clock && yrig__family_id(r->family) == fam) {

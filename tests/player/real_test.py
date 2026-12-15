@@ -41,6 +41,14 @@ Cases (--only takes one name):
                             2 and a third bound by a click; each hit, the
                             bindings in session.json, the lateness seen
                             (the mouse rule of 70-ysp-input.rules)
+  devices                   oddball with its trigger role on a VPixx
+                            device and an EyeLink role marked at the same
+                            flips, both fakes (player_fake_devices): every
+                            code at its flip, none failed, the eye stream
+                            at the fake's 1000 Hz, the RESPONSEPixx
+                            presses and tracker events in events.csv;
+                            then its response on the VPixx role: each
+                            trial answered by the fake's button
   signals_examples          G18: bimanual (two mice by click) and
                             visuomotor (one, device any) on uinput mice
                             on circles for 15 s, then Shift+Esc: exit 3,
@@ -1016,6 +1024,172 @@ def case_rule(ctx):
         board.close()
 
 
+def case_devices(ctx):
+    """oddball with its trigger role on a VPixx device and an EyeLink role
+    that gets the same codes as marks, both the fakes of tests/adapt in one
+    library (player_fake_devices, YSP_DPX_PATH and YSP_EYELINK_PATH). Every
+    trial has its DOUT code at the flip and its mark, none failed; the
+    tracker records the whole session into streams/eye.csv; the fake's
+    RESPONSEPixx presses and the tracker's events are rows of events.csv
+    with the role's device index."""
+    print("== devices", flush=True)
+    lib = os.path.join(ctx.bin, "player", "player_fake_devices.so")
+    if not os.path.exists(lib):
+        print("  devices: SKIP, no %s" % lib, flush=True)
+        return
+
+    def edit(dd):
+        dd["devices"]["trig"]["family"] = ["dpx"]
+        dd["devices"]["eye"] = {"direction": "both", "family": ["eyelink"], "required": True}
+        ev = dd["trials"]["oddball"]["events"]
+        k = next(i for i, e in enumerate(ev) if e.get("role") == "trig")
+        ev.insert(k + 1, {"trigger": "$code", "role": "eye"})
+    pack, dd = oddball_variant(ctx, "devices", edit)
+    frm, duration, min_rt = the_response(dd)
+    rig = make_rig(ctx, "devices")
+    with open(rig) as f:
+        prof = json.load(f)
+    prof["roles"]["trig"] = {"family": "dpx", "key": "dpx:"}
+    prof["roles"]["eye"] = {"family": "eyelink", "key": "eyelink:100.1.1.1"}
+    with open(rig, "w", newline="\n") as f:
+        json.dump(prof, f, indent=2, sort_keys=True)
+        f.write("\n")
+    sim_dir, trials, events, frames = plan_from_sim(ctx, "devices", pack, rig, ctx.trials)
+    check(os.path.exists(os.path.join(sim_dir, "streams", "eye.csv")), "devices: --sim has no streams/eye.csv")
+    plan = timing_plan(trials, events, frames, frm, duration)
+    keys = key_of(dd)
+    for tr in plan:
+        tr["_duration"] = duration
+        tr["name"] = tr["key"]
+        tr["key"] = keys[tr["key"]]
+    old = {k: os.environ.get(k) for k in ("YSP_DPX_PATH", "YSP_EYELINK_PATH")}
+    os.environ["YSP_DPX_PATH"] = lib
+    os.environ["YSP_EYELINK_PATH"] = lib
+    try:
+        t0 = time.monotonic()
+        rc, d, sent, out = run_real(ctx, "devices", pack, plan, rig, extra=ctx.odd_extra)
+        took = time.monotonic() - t0
+    finally:
+        for k, v in old.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+    print("  devices: exit %s after %.1f s; %s" % (rc, took, out.strip().replace("\n", " | ")), flush=True)
+    if not check(rc == 0, "devices: exit %s" % rc):
+        return
+    rows = read_csv(os.path.join(d, "trials.csv"))
+    ev = read_csv(os.path.join(d, "events.csv"))
+    with open(os.path.join(d, "session.json")) as f:
+        sj = json.load(f)
+    dev = {r["role"]: r for r in sj["devices"]}
+    end = {r["role"]: r for r in sj.get("devices_end", [])}
+    check(len(rows) == len(plan), "devices: %d rows, %d trials" % (len(rows), len(plan)))
+    for row in rows:
+        for role in ("trig", "eye"):
+            check(row.get(role + "_failed") == "0" and row.get(role + "_n", "0") != "0",
+                  "devices: trial %s %s_n %s %s_failed %s" % (row["trial_index"], role, row.get(role + "_n"), role, row.get(role + "_failed")))
+    outs = [e for e in ev if e["kind"] == "out"]
+    for role in ("trig", "eye"):
+        flips = [e for e in outs if e["role"] == role and int(e["flags"]) & 0x20]
+        check(sorted(int(e["trial_index"]) for e in flips) == list(range(len(rows))),
+              "devices: %s has %d codes at the flip for %d trials" % (role, len(flips), len(rows)))
+        for e in flips:
+            check(int(e["code"]) == int(rows[int(e["trial_index"])]["code"]), "devices: %s code %s in trial %s, its row's %s" %
+                  (role, e["code"], e["trial_index"], rows[int(e["trial_index"])]["code"]))
+    # each VPixx code has the device's time of its edge (PL_OUT_MARKED). The
+    # fake's syncs keep their own 120 Hz, not the display's, so an edge is
+    # within one fake frame of its flip, not at it
+    trig = [e for e in outs if e["role"] == "trig" and int(e["flags"]) & 0x20]
+    check(all(int(e["flags"]) & 0x2000 and e["ticks"] for e in trig), "devices: a trig code at the flip without its marker: %s" %
+          [(e["trial_index"], e["flags"], e["ticks"]) for e in trig if not (int(e["flags"]) & 0x2000 and e["ticks"])])
+    lag = [float(e["t_s"]) - float(e["deadline_s"]) for e in trig]
+    check(all(abs(x) < 0.0084 for x in lag), "devices: a marked edge more than a fake frame from its flip: %s" % lag)
+    boxes = [e for e in ev if e["kind"] == "box"]
+    eyes = [e for e in ev if e["kind"] == "eye"]
+    check(len(boxes) >= 2, "devices: %d RESPONSEPixx rows in events.csv" % len(boxes))
+    check(len(eyes) >= 1, "devices: %d tracker events in events.csv" % len(eyes))
+    st = read_csv(os.path.join(d, "streams", "eye.csv"))
+    ts = [float(r["t_s"]) for r in st]
+    span = ts[-1] - ts[0] if ts else 0.0
+    check(len(st) > 0 and all(b > a for a, b in zip(ts, ts[1:])), "devices: streams/eye.csv: %d rows, times not increasing" % len(st))
+    check(span > 0 and len(st) / span > 900, "devices: streams/eye.csv: %d rows over %.1f s" % (len(st), span))
+    e = end.get("eye", {})
+    check(e.get("dropped") == 0 and e.get("marks_failed") == 0 and e.get("rows") == len(st) and e.get("state") == "running" and e.get("rate_hz") == 1000,
+          "devices: session.json devices_end eye %s" % e)
+    t = end.get("trig", {})
+    check(t.get("outs_failed") == 0 and t.get("outs", 0) >= len(rows), "devices: session.json devices_end trig %s" % t)
+    check("eye" in dev and "trig" in dev, "devices: session.json devices %s" % sorted(dev))
+    print("  devices: %d trials, %d eye rows over %.1f s (%.0f Hz), %d box rows, %d eye events; DOUT at the flip %s" %
+          (len(rows), len(st), span, len(st) / span if span else 0, len(boxes), len(eyes),
+           "%.3f to %.3f ms from the flip" % (1e3 * min(lag), 1e3 * max(lag)) if lag else "(none)"), flush=True)
+
+
+def case_devices_resp(ctx):
+    """oddball with its response on the VPixx role too (direction both, the
+    definition's buttons): the fake's red button (DIN 0, control 1, "left")
+    goes down every 0.7 s, so each 1 s window has a press. Each trial's
+    response is "left" at the time of a press row of events.csv, and its
+    code goes out on the same device."""
+    print("== devices_resp", flush=True)
+    lib = os.path.join(ctx.bin, "player", "player_fake_devices.so")
+    if not os.path.exists(lib):
+        print("  devices_resp: SKIP, no %s" % lib, flush=True)
+        return
+
+    def edit(dd):
+        dd["devices"]["trig"].update({"family": ["dpx"], "direction": "both", "buttons": {"1": "left", "2": "right"}})
+        dd["devices"]["resp"]["required"] = False
+        dd["trials"]["oddball"]["response"]["role"] = "trig"
+    pack, dd = oddball_variant(ctx, "devices_resp", edit)
+    frm, duration, min_rt = the_response(dd)
+    rig = make_rig(ctx, "devices_resp")
+    with open(rig) as f:
+        prof = json.load(f)
+    prof["roles"]["trig"] = {"family": "dpx", "key": "dpx:"}
+    with open(rig, "w", newline="\n") as f:
+        json.dump(prof, f, indent=2, sort_keys=True)
+        f.write("\n")
+    sim_dir, trials, events, frames = plan_from_sim(ctx, "devices_resp", pack, rig, ctx.trials)
+    plan = timing_plan(trials, events, frames, frm, duration)
+    for tr in plan:
+        tr["_duration"] = duration
+    old = {k: os.environ.get(k) for k in ("YSP_DPX_PATH",)}
+    os.environ["YSP_DPX_PATH"] = lib
+    try:
+        # silent_every 1: no key from the participant, the fake presses
+        rc, d, sent, out = run_real(ctx, "devices_resp", pack, plan, rig, extra=ctx.odd_extra, silent_every=1)
+    finally:
+        for k, v in old.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+    print("  devices_resp: exit %s; %s" % (rc, out.strip().replace("\n", " | ")[-200:]), flush=True)
+    if not check(rc == 0, "devices_resp: exit %s" % rc):
+        return
+    rows = read_csv(os.path.join(d, "trials.csv"))
+    ev = read_csv(os.path.join(d, "events.csv"))
+    presses = [ns(e["t_s"]) for e in ev if e["kind"] == "box" and e["role"] == "trig" and e["type"] == "1" and e["control"] == "1"]
+    onset = {e["trial_index"]: ns(e["t_s"]) for e in ev if e["kind"] == "onset" and e["stimulus"] == frm}
+    resp = {e["trial_index"]: e for e in ev if e["kind"] == "response"}
+    check(len(rows) == len(plan), "devices_resp: %d rows, %d trials" % (len(rows), len(plan)))
+    exact = 0
+    for row in rows:
+        ti = row["trial_index"]
+        if not check(row["response"] == "left", "devices_resp: trial %s response %r" % (ti, row["response"])):
+            continue
+        t = ns(resp[ti]["t_s"]) if ti in resp else None
+        check(t is not None and t in presses, "devices_resp: trial %s's response at %s is no press row" % (ti, t))
+        if t is not None and ti in onset:
+            exact += abs((t - onset[ti]) - ns(row["rt_s"])) <= 1000
+        check(row["trig_failed"] == "0", "devices_resp: trial %s trig_failed %s" % (ti, row["trig_failed"]))
+    check(exact == len(rows), "devices_resp: rt_s is the press minus the onset in %d of %d trials" % (exact, len(rows)))
+    codes = [e for e in ev if e["kind"] == "out" and e["role"] == "trig" and not int(e["flags"]) & 0x20]
+    check(sorted(int(e["code"]) for e in codes) == [101] * len(rows), "devices_resp: response codes %s" % [e["code"] for e in codes])
+    print("  devices_resp: %d trials answered by the fake's button, %d press rows" % (len(rows), len(presses)), flush=True)
+
+
 def case_alloc(ctx):
     print("== alloc", flush=True)
     keep = ctx.player
@@ -1502,7 +1676,7 @@ def main():
     ctx = Ctx(a)
     os.makedirs(ctx.out, exist_ok=True)
     cases = ["rdk", "afc2", "stroop", "oddball", "noafter", "lost", "rule", "rule2", "lateread", "fewer", "maxfires", "abort", "panic", "refuse", "alloc",
-             "signals", "signals_examples", "livecap"]
+             "signals", "signals_examples", "livecap", "devices"]
     for c in cases:
         if a.only and c != a.only:
             continue
@@ -1532,6 +1706,9 @@ def main():
             case_signals_examples(ctx)
         elif c == "livecap":
             case_livecap(ctx)
+        elif c == "devices":
+            case_devices(ctx)
+            case_devices_resp(ctx)
         else:
             case_example(ctx, c)
     print("%d failures" % fails)

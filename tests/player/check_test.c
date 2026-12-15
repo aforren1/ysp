@@ -23,6 +23,7 @@
 #include "lower.c"
 #include "run.c"
 #include "v2.c"
+#include "devices.c"
 #else
 #include "player.h"
 #endif
@@ -380,6 +381,14 @@ static void case_run_only(void) {
         /* the keyboard only: no rig binds it, the frame loop writes the code */
         { "rule, keyboard", "oddball", { TRIG_MAP, "\"family\": [\"xid\", \"keyboard\"]" }, { "\"code\": \"$code\"", "\"family\": [\"keyboard\"]" },
           PL_CHECK_OK, PL_OBJ_NONE, NULL, NULL },
+        /* a VPixx device has no rule: the frame loop writes the code, as a
+         * keyboard role's (devices.c) */
+        { "rule, dpx", "oddball", { TRIG_MAP, "\"family\": [\"xid\", \"keyboard\"]" }, { "\"code\": \"$code\"", "\"family\": [\"dpx\"]" },
+          PL_CHECK_OK, PL_OBJ_NONE, NULL, NULL },
+        /* every rig binds the response role to an eye tracker */
+        { "eye response", "oddball", { "\"family\": [\"xid\", \"keyboard\"]" }, { "\"family\": [\"eyelink\", \"pupil_core\"]" },
+          PL_CHECK_REFUSED, PL_OBJ_TEMPLATE, "oddball",
+          "template 'oddball': the response role 'resp' is an eye tracker; a response takes keys or buttons" },
         /* keyboard first, so --sim takes keys; a device bound to it takes
          * buttons, and the role has none (pl_tmpl_open()) */
         { "buttons", "oddball",

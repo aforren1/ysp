@@ -1,12 +1,14 @@
 /* Compile check: ysp/eye.h's SDL3 camera glue, which a second inclusion
- * after SDL3/SDL_camera.h adds. It converts a surface of each 24- and 32-bit
- * format and refuses one it does not take (YUY2) before it feeds; it times
+ * after SDL3/SDL_camera.h adds. SDL_events.h alone brings that header, so
+ * the glue must include SDL_timer.h itself (v0.5.1). It converts a surface
+ * of each 24- and 32-bit format and refuses one it does not take (YUY2)
+ * before it feeds; it times
  * SDL's tick against ysp_rt. With no instance open the feed answers
  * YEYE_ERR_STATE. A removal event for its camera ID ends the camera (no feed
  * after it); another camera's does not. Returns 0. */
 #define YSP_EYE_IMPLEMENTATION
 #include "ysp/eye.h"
-#include <SDL3/SDL.h>
+#include <SDL3/SDL_events.h>   /* brings SDL_camera.h, not SDL_timer.h, which the glue needs */
 #include "ysp/eye.h"   /* again, after SDL_camera.h: the glue */
 
 #include <stdio.h>

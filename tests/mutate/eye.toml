@@ -2372,3 +2372,174 @@ test = "cam_unit"
 why = "v0.4.2: the reader's stall is longer than desc.silent_ns; the feed's gap must agree."
 find = "t - b->feed_last_t > b->stall_ns) {"
 replace = "t - b->feed_last_t >= b->stall_ns) {"
+
+# cam-127 and later: v0.5.0, the model bundle and the float16-storage
+# embedding's name.
+
+[[mutant]]
+id = "cam-127"
+name = "the float16-storage embedding unnamed"
+test = "cam_unit"
+why = "v0.5.0: the vendor script's default embedding; its data would name it by 12 hex digits only."
+find = "    else if (memcmp(sha, emb_100_fp16w, 32) == 0) snprintf(out, n, \"eye-embedding@1.0.0+fp16w\");\n"
+replace = ""
+
+[[mutant]]
+id = "cam-128"
+name = "a compressed member taken as stored"
+test = "cam_unit"
+why = "v0.5.0: the header has no inflater; deflated bytes would go to the runtime as a model."
+find = "            if ((flags & 1u) || method != 0 || csz != usz) return -1;"
+replace = "            if ((flags & 1u) || csz != usz) return -1;"
+
+[[mutant]]
+id = "cam-129"
+name = "an encrypted member taken"
+test = "cam_unit"
+why = "v0.5.0: an encrypted member's bytes are not the model's."
+find = "            if ((flags & 1u) || method != 0 || csz != usz) return -1;"
+replace = "            if (method != 0 || csz != usz) return -1;"
+
+[[mutant]]
+id = "cam-130"
+name = "a member's data may run into the central directory"
+test = "cam_unit"
+why = "v0.5.0: sizes from an untrusted directory; only the end of the file would bound them."
+find = "            if (d > cd || cd - d < csz) return -1;"
+replace = "            if (d > n || n - d < csz) return -1;"
+
+[[mutant]]
+id = "cam-131"
+name = "the local header's name not compared"
+test = "cam_unit"
+why = "v0.5.0: a local header that names another file would put another member's bytes under this name."
+find = "            if (yeye__zle16(p + lh + 26) != nl || cd - lh - 30 < nl || memcmp(p + lh + 30, name, nl) != 0) return -1;"
+replace = "            if (yeye__zle16(p + lh + 26) != nl || cd - lh - 30 < nl) return -1;"
+
+[[mutant]]
+id = "cam-132"
+name = "the end record found without its comment's length"
+test = "cam_unit"
+why = "v0.5.0: a comment length the file does not have is a malformed archive."
+find = "        if (yeye__zle32(p + eocd) == 0x06054b50u && eocd + 22 + yeye__zle16(p + eocd + 20) == n) break;"
+replace = "        if (yeye__zle32(p + eocd) == 0x06054b50u) break;"
+
+[[mutant]]
+id = "cam-133"
+name = "an archive of several disks taken"
+test = "cam_unit"
+why = "v0.5.0: a split archive's directory does not describe this file alone."
+find = "    if (yeye__zle16(p + eocd + 4) != 0 || yeye__zle16(p + eocd + 6) != 0 || yeye__zle16(p + eocd + 8) != count) return -1;"
+replace = "    if (yeye__zle16(p + eocd + 8) != count) return -1;"
+
+[[mutant]]
+id = "cam-134"
+name = "the directory's size not bounded by the end record"
+test = "cam_unit"
+why = "v0.5.0: a directory longer than the bytes before the end record would be walked past them."
+find = "    if (cd > eocd || yeye__zle32(p + eocd + 12) > eocd - cd) return -1;"
+replace = "    if (cd > eocd) return -1;"
+
+[[mutant]]
+id = "cam-135"
+name = "a member's hash not compared"
+test = "cam_unit"
+why = "v0.5.0: the manifest's SHA-256 is the bundle's integrity check; a damaged model would load."
+find = "        if (memcmp(got, want, 32) != 0) {"
+replace = "        if (0) {"
+
+[[mutant]]
+id = "cam-136"
+name = "a member's size not compared"
+test = "cam_unit"
+why = "v0.5.0: the error must name the size when the size is what differs."
+find = "        if ((uint64_t)fl != (uint64_t)bytes) {"
+replace = "        if (0) {"
+
+[[mutant]]
+id = "cam-137"
+name = "a second file of a role taken"
+test = "cam_unit"
+why = "v0.5.0: two embeddings in one manifest leave which one ran to the order of entries."
+find = "            if (have[r]) { snprintf(err, en, \"manifest.json: two files of role %s\", roles[r]); return -1; }\n"
+replace = ""
+
+[[mutant]]
+id = "cam-138"
+name = "a role missing from the manifest taken"
+test = "cam_unit"
+why = "v0.5.0: a session from an unset span would load whatever bytes it pointed at."
+find = "        if (!have[i]) { snprintf(err, en, \"manifest.json: no file of role %s\", roles[i]); return -1; }"
+replace = "        if (0) { snprintf(err, en, \"manifest.json: no file of role %s\", roles[i]); return -1; }"
+
+[[mutant]]
+id = "cam-139"
+name = "the manifest's format not checked"
+test = "cam_unit"
+why = "v0.5.0: a later format may mean other fields; this reader must refuse it, not guess."
+find = "    if (!yeye__cam_js_str(js, ml, 0, \"format\", s, sizeof s) || strcmp(s, YEYE__CAM_BUNDLE_FORMAT) != 0) {"
+replace = "    if (0) {"
+
+[[mutant]]
+id = "cam-140"
+name = "a name longer than the buffer cut short"
+test = "cam_unit"
+why = "v0.5.0: a cut name could match another member than the one the manifest names."
+find = "    if (yeye__pl_js_get(js, n, obj, key, &vs, &ve) != 0 || ve - vs >= cap + 2) return 0;"
+replace = "    if (yeye__pl_js_get(js, n, obj, key, &vs, &ve) != 0) return 0;"
+
+[[mutant]]
+id = "cam-141"
+name = "a sha256 of 65 hex digits taken"
+test = "cam_unit"
+why = "v0.5.0: a hash with trailing characters is not the 64-digit hash the vendor script writes."
+find = "    return s[64] == '\\0';"
+replace = "    return 1;"
+
+[[mutant]]
+id = "cam-142"
+name = "no limit on the manifest's files"
+test = "cam_unit"
+why = "v0.5.0: each entry hashes up to the whole archive; 32 bounds the connect's work."
+find = "        if (++files > YEYE__CAM_BUNDLE_FILES) {"
+replace = "        if (++files > 1000000) {"
+
+[[mutant]]
+id = "cam-143"
+name = "a bundle file read as a folder"
+test = "cam_unit"
+why = "v0.5.0: cam.model_dir naming a bundle must load the bundle's models."
+find = "    zip = fread(sig, 1, 4, f) == 4 && yeye__zle32(sig) == 0x04034b50u;"
+replace = "    zip = 0 && fread(sig, 1, 4, f) == 4 && yeye__zle32(sig) == 0x04034b50u;"
+
+[[mutant]]
+id = "cam-144"
+name = "every session from the detector's span"
+test = "cam_unit"
+why = "v0.5.0: each role's member must reach its own session."
+find = "            rc = yeye__ort_session_mem(o, bundle + off[i], len[i], files[i], threads, ses[i], err, n);"
+replace = "            rc = yeye__ort_session_mem(o, bundle + off[0], len[0], files[i], threads, ses[i], err, n);"
+
+[[mutant]]
+id = "cam-145"
+name = "a manifest over 64 KB read"
+test = "cam_unit"
+why = "v0.5.0: the manifest is untrusted; its size bounds the JSON walk."
+find = "    if (ml > YEYE__CAM_MANIFEST_MAX) {"
+replace = "    if (ml > 4 * YEYE__CAM_MANIFEST_MAX) {"
+
+[[mutant]]
+id = "cam-146"
+name = "a bundle's models without their hashes"
+test = "cam_unit"
+why = "v0.5.0: the TEXT records and yeye_info.model come from the hashes; the bundle's must be the members'."
+find = "            memcpy(sha[r], got, 32);\n"
+replace = ""
+
+[[mutant]]
+id = "cam-147"
+name = "a bundle that does not check fails nothing"
+test = "cam_unit"
+why = "v0.5.0: the connect must fail with the reason, not load the unchecked members."
+find = "        if (yeye__cam_bundle(bundle, blen, off, len, nt->sha, why, sizeof why) != 0) {"
+replace = "        if (yeye__cam_bundle(bundle, blen, off, len, nt->sha, why, sizeof why) != 0 && 0) {"

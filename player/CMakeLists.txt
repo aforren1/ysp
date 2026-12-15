@@ -8,7 +8,7 @@
 # ysp_pack_tool_code, and not ysp_pack_tool's (pack/CMakeLists.txt).
 # ysp_player_lib links it, so the player's other consumers see no change.
 add_library(ysp_player_impl STATIC impl.c)
-add_library(ysp_player_lib STATIC eval.c host.c lower.c run.c v2.c)
+add_library(ysp_player_lib STATIC devices.c eval.c host.c lower.c run.c v2.c)
 target_link_libraries(ysp_player_lib PUBLIC ysp_player_impl)
 foreach(t ysp_player_impl ysp_player_lib)
     target_include_directories(${t} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -30,6 +30,19 @@ if(YSP_BUILD_TESTS)
     ysp_add_program(test_player_eval ${PROJECT_SOURCE_DIR}/tests/player/eval_test.c rig methods devices)
     target_link_libraries(test_player_eval PRIVATE ysp_player_lib)
     add_test(NAME test_player_eval COMMAND test_player_eval)
+    # eye and VPixx roles (devices.c) against the fakes in tests/adapt
+    ysp_add_program(test_player_devices ${PROJECT_SOURCE_DIR}/tests/player/devices_test.c rig methods devices)
+    target_link_libraries(test_player_devices PRIVATE ysp_player_lib)
+    target_include_directories(test_player_devices PRIVATE ${PROJECT_SOURCE_DIR}/tests/adapt)
+    add_test(NAME test_player_devices COMMAND test_player_devices)
+    # both fakes as one library for real_test.py's devices case (Linux only)
+    if(NOT WIN32 AND NOT APPLE)
+        add_library(player_fake_devices MODULE ${PROJECT_SOURCE_DIR}/tests/player/fake_devices_lib.c)
+        target_include_directories(player_fake_devices PRIVATE ${YSP_INCLUDE_DIR} ${PROJECT_SOURCE_DIR}/tests/adapt)
+        target_compile_options(player_fake_devices PRIVATE ${YSP_WARNINGS})
+        set_target_properties(player_fake_devices PROPERTIES PREFIX "" C_STANDARD 11 C_STANDARD_REQUIRED ON
+            C_EXTENSIONS OFF C_VISIBILITY_PRESET hidden)
+    endif()
     # GNU ld's --wrap: neither MSVC's linker nor Apple's has it
     if(NOT WIN32 AND NOT APPLE)
         ysp_add_program(player_alloc_test ${PROJECT_SOURCE_DIR}/tests/player/alloc_test.c rig methods devices)

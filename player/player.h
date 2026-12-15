@@ -44,7 +44,7 @@
 extern "C" {
 #endif
 
-#define PL_VERSION_STRING "0.15.0"
+#define PL_VERSION_STRING "0.17.0"
 /* The newest format version this player lowers (2: format part 3, in
  * v2.c). session.json's format_version is the definition's. */
 #define PL_FORMAT_VERSION 2
@@ -92,6 +92,18 @@ enum {
  * 0x0200): the record came after its trial's row was written, so that row
  * counted the code failed. */
 #define PL_OUT_AFTER_ROW 0x4000u
+/* An out row's flags bit, the player's own (ysp/dpx.h's own OUT flags end at
+ * 0x0400): t_s is the device's time of the edge (a VPixx device's marker),
+ * mapped to ysp_rt, and ticks its device ns; without it, t_s is the write's
+ * start. */
+#define PL_OUT_MARKED 0x2000u
+/* The ring's record of an eye tracker's or a VPixx device's input event
+ * (devices.c): source and kind 1, the role's index in aux, the yin_event
+ * after its t in the payload. */
+#define PL_SRC_INPUT YRT_SRC_USER
+/* Which header opens a role's device (devices.c): none (ysp/device.h, or no
+ * device), ysp/eye.h or ysp/dpx.h. */
+enum { PL_X_NONE = 0, PL_X_EYE = 1, PL_X_DPX = 2 };
 enum {
     PL_WAIT_FINAL_NS = 1000000000, /* the safety net of a response's wait for
                                     * the landing frame's flip record: every
@@ -280,6 +292,8 @@ typedef struct pl_tmpl {
 
 /* A role of the definition (2.9) and what it is bound to. In --sim no role
  * has a device: the participant and the sink stand in. */
+typedef struct pl_xdev pl_xdev;
+
 typedef struct pl_role {
     const yexp_role* def;
     const yrig_role* rig;      /* the rig's binding, or NULL                   */
@@ -292,6 +306,10 @@ typedef struct pl_role {
     yin_source  source;        /* its events' tier and bounds                 */
     bool        below;         /* its tier is worse than its min_tier          */
     int         tier;          /* the rig's tier for it (pl_roles_tier())      */
+    pl_xdev*    x;             /* an eye tracker or a VPixx device (devices.c) */
+    uint32_t    device;        /* its events' device and its records' aux: the
+                                * index in dev_roles; 0 without a device     */
+    int         stream;        /* an eye role's samples (devices.c); -1 none  */
 } pl_role;
 
 /* A code a trigger channel fired, until the device's record of the write
@@ -762,6 +780,12 @@ struct pl_player {
     yrt_event* profile_buf;
     void*     profile_file;
     /* pl_check() */
+    /* eye trackers and VPixx devices (devices.c) */
+    bool      xdev_feeds;     /* a role's family takes the screen's mouse  */
+    bool      xdev_ending;    /* the session's end: no recording restarts  */
+    const void* test_eyelink_fns;        /* tests: a yeye_eyelink_fns table   */
+    bool    (*test_dpx_fill)(void* lib); /* tests: fills a ydpx_lib with a fake
+                                          * and calls ydpx_lib_init()         */
     bool      checking;       /* stand-ins for the rig, the session, the
                                * screen and the audio device; no stderr     */
     bool      pack_reader;    /* entries come whole through a cursor       */
@@ -936,6 +960,30 @@ int  pl_v2_finish(pl_player* p);
 int  pl_v2_frame_timed(pl_player* p, const yscr_frame* f);
 int  pl_window_check(pl_player* p, const yexp_template* d, int64_t dur, int64_t minrt);
 int  pl_writer_close(pl_player* p);
+/* Eye trackers and VPixx devices as roles (devices.c). */
+int  pl_xdev_kind(const char* family);            /* PL_X_*                      */
+bool pl_role_eye_stream(const yexp_role* r);      /* it lists an eye family      */
+int  pl_xdev_open(pl_player* p, pl_role* r, bool screen_open);
+yscr_trigger_desc pl_xdev_trigger(pl_player* p, pl_role* r);
+int  pl_xdev_out_now(pl_player* p, pl_role* r, uint32_t code, int64_t t_ns);
+bool pl_xdev_input_of(const yrt_event* r, yin_event* out);
+bool pl_xdev_mark_of(const yrt_event* r, int64_t* t0, int64_t* t1, int64_t* t_ns, uint32_t* flags);
+int  pl_xdev_frame(pl_player* p);
+void pl_xdev_input(pl_player* p, const yin_event* in);
+int  pl_xdev_end(pl_player* p);
+void pl_xdev_close(pl_player* p, pl_role* r);
+/* -1: take r as it is; 0: r is held or used; 1: take *ready now */
+int  pl_xdev_out_hold(pl_player* p, const yrt_event* r, yrt_event* ready);
+bool pl_xdev_out_stale(pl_player* p, int64_t before, yrt_event* ready);
+void* pl_xdev_instance(const pl_role* r);   /* the yeye_tracker or ydpx_dev (tests) */
+int  pl_xdev_streams(pl_player* p);
+void pl_xdev_session(pl_player* p, const pl_role* r, yjs_arena* a, yjs_value* o);
+yjs_value* pl_xdev_session_end(pl_player* p, yjs_arena* a);
+const char* pl_xdev_versions(int kind);
+#if defined(YSP_EYE_H_INCLUDED)
+/* An eye role's open from a filled desc (the rig's glue, or a test's). */
+int  pl_xdev_open_eye(pl_player* p, pl_role* r, yeye_desc* d);
+#endif
 extern volatile int pl_loop_active;   /* the frame loop is running: a test counts allocations against it */
 
 #ifdef __cplusplus

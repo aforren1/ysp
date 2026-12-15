@@ -248,6 +248,16 @@ jobs:
           expect 1 "$bin/rigfile_profile" --dir "$rig" --rig eye --option nope tcp true
           expect 2 "$bin/rigfile_profile" --dir "$rig" --rig eye --option io "pixel mode" rgb
           expect 0 "$bin/rigfile_profile" --dir "$rig" --rig eye
+          # The mouse emulation and a webcam (ysp/rigfile.h v0.8.0): a mouse
+          # key with a name and a webcam option on the mouse are refused.
+          expect 0 "$bin/rigfile_profile" --dir "$rig" --rig eye --bind desk mouse mouse:
+          expect 0 "$bin/rigfile_profile" --dir "$rig" --rig eye --bind cam webcam "webcam:USB Camera: HD/2"
+          expect 2 "$bin/rigfile_profile" --dir "$rig" --rig eye --bind desk2 mouse mouse:0
+          expect 0 "$bin/rigfile_profile" --dir "$rig" --rig eye --option cam camera_size '[1280, 720]'
+          expect 0 "$bin/rigfile_profile" --dir "$rig" --rig eye --option cam cpus '[3, 2]'
+          expect 1 "$bin/rigfile_profile" --dir "$rig" --rig eye --option cam workers 3
+          expect 1 "$bin/rigfile_profile" --dir "$rig" --rig eye --option desk threads 2
+          expect 0 "$bin/rigfile_profile" --dir "$rig" --rig eye
           # Signal adapters (ysp/rigfile.h v0.6.0), in a profile of their own:
           # two click-bound mice; "any" beside them refused at the save (1);
           # unknown units refused at the arguments (2).
@@ -377,6 +387,23 @@ jobs:
           cmake --build build -j4 --target test_eye_cam compile_onnxruntime_abi eye_cam_fuzz
           ctest --test-dir build -R "eye_cam|onnxruntime_abi" --output-on-failure | tee ctest.log
           if grep -q "Skipped\|Not Run" ctest.log; then echo "::error::a webcam test skipped"; exit 1; fi
+      # The bindings (docs/bindings.md, "ysp-eye"): the same clip through
+      # Tracker.cam_feed and ysp_eye('cam_feed', ...). YSP_EYE_CAM_REQUIRE
+      # makes a missing input fail, not skip. The paths default to the
+      # checkout's third_party/, where --write put them.
+      - name: Python binding on the runtime (test_eye_webcam.py)
+        env:
+          YSP_EYE_CAM_REQUIRE: "1"
+        run: |
+          python -m pip install --quiet pytest numpy ./bindings/python/ysp_input ./bindings/python/ysp_eye
+          python -m pytest bindings/python/ysp_eye/tests/test_eye_webcam.py -q -rs
+      - name: MEX binding on the runtime (test_mex_eye_webcam.m, Octave)
+        env:
+          YSP_EYE_CAM_REQUIRE: "1"
+        working-directory: bindings/mex
+        run: |
+          sudo apt-get install -y --no-install-recommends octave octave-dev
+          octave-cli -q --eval "build('eye'); test_mex_eye_webcam"
 
   linux-extra:
     name: Linux ${{ matrix.name }}
@@ -1315,6 +1342,11 @@ jobs:
       - name: Eye tracker binding test (test_mex_eye.m)
         working-directory: bindings/mex
         run: octave-cli -q --eval "test_mex_eye"
+      # No ONNX Runtime here: the arguments and the frame intake. The
+      # eye-webcam job runs the rest.
+      - name: Eye tracker webcam binding test (test_mex_eye_webcam.m)
+        working-directory: bindings/mex
+        run: octave-cli -q --eval "test_mex_eye_webcam"
       - name: Timeline binding test (test_mex_timeline.m)
         working-directory: bindings/mex
         run: octave-cli -q --eval "test_mex_timeline"
@@ -1486,6 +1518,10 @@ jobs:
             out = evalc('validateFunctionSignaturesJSON(''functionSignatures.json'')');
             % on success it prints "... completed without producing any messages."
             if ~contains(out, 'without producing any messages'), error('ysp:sig', 'functionSignatures.json: %s', out); end
+      - name: Eye tracker webcam binding test (test_mex_eye_webcam.m)
+        uses: matlab-actions/run-command@v3
+        with:
+          command: cd('bindings/mex'); test_mex_eye_webcam
       - name: Timeline binding test (test_mex_timeline.m)
         uses: matlab-actions/run-command@v3
         with:
