@@ -1,7 +1,23 @@
 #!/usr/bin/env python3
-"""Write saccade.js's eye embedding as a float16 model for WebGPU.
+"""Write saccade.js's eye embedding as a float16 model for WebGPU, or with
+float16 storage for rigs.
 
     uv run --no-project python tools/eye_cam_fp16.py eye_embedding.onnx OUT.onnx
+    uv run --no-project python tools/eye_cam_fp16.py --storage eye_embedding.onnx OUT.onnx
+
+--storage (storage()): float16 weights, float32 compute, the variant
+docs/eye_cam_models.md calls fp16w. Each float32 initializer of 16 values
+or more becomes a float16 initializer named <name>__f16, rounded to
+nearest even, and a Cast node to float32 named <name>__cast writes <name>
+at the head of the node list, in the initializers' order (as
+tools/eye_cam_shrink/shrink.py's store_fp16() does). ONNX Runtime folds
+the Casts when it loads the session, so the kernels are float32 and the
+file is half the size; the outputs move by the weights' rounding only
+(gaze 0.1 px median in that study). tools/vendor_eye_cam.py writes it as
+the rigs' eye_embedding.onnx; ysp/eye.h names it
+eye-embedding@1.0.0+fp16w.
+
+Without --storage (convert()):
 
 tools/vendor_eye_cam.py --web-fp16 calls convert() on the pinned float32
 eye_embedding.onnx and pins the output's SHA-256. examples/web serves the
@@ -229,14 +245,86 @@ def convert(onnx_bytes):
     return write([(7, 2, write(out)) if f == 7 else (f, wt, v) for f, wt, v in m])
 
 
+# --- float16 storage, float32 compute ----------------------------------------------
+
+STORE_MIN = 16
+
+
+def storage(onnx_bytes):
+    """The fp16w model's bytes for the float32 model's bytes."""
+    m = fields(onnx_bytes)
+    if get(m, 25) is not None or get(m, 20) is not None:
+        raise SystemExit("error: the model has functions or training info")
+    g = fields(get(m, 7))
+    if any(f == 15 for f, _, _ in g):
+        raise SystemExit("error: the graph has sparse initializers")
+    used = set()
+    for f, _, v in g:
+        if f == 1:
+            used.update(strs(node_fp16(v), 1))
+    casts, inits = [], []
+    for f, wt, v in g:
+        if f != 5:
+            continue
+        tf = fields(v)
+        if get(tf, 14, 0) or get(tf, 13) is not None:
+            raise SystemExit("error: an initializer with external data")
+        name = get(tf, 8, b"").decode()
+        dt = get(tf, 2, 0)
+        raw = get(tf, 9)
+        if raw is None and dt == FLOAT:
+            raw = b"".join(v for g_, _, v in tf if g_ == 4)
+        if dt != FLOAT or len(raw) < 4 * STORE_MIN or name not in used:
+            inits.append(v)
+            continue
+        x = array("f")
+        x.frombytes(raw)
+        if sys.byteorder != "little":
+            x.byteswap()
+        try:
+            half = struct.pack("<%de" % len(x), *x)
+        except OverflowError:
+            raise SystemExit("error: initializer %s has a value past float16's range" % name)
+        out, put = [], False
+        for g_, w_, u in tf:
+            if g_ == 2:
+                out.append((2, 0, FLOAT16))
+            elif g_ == 8:
+                out.append((8, 2, (name + "__f16").encode()))
+            elif g_ in (4, 9):
+                if not put:
+                    out.append((9, 2, half))
+                    put = True
+            else:
+                out.append((g_, w_, u))
+        inits.append(write(out))
+        casts.append(cast_node(name + "__f16", name, name + "__cast", FLOAT))
+    out, put_nodes, k = [], False, 0
+    for f, wt, v in g:
+        if f == 1:
+            if not put_nodes:
+                out += [(1, 2, c) for c in casts]
+                put_nodes = True
+            out.append((f, wt, v))
+        elif f == 5:
+            out.append((5, 2, inits[k]))
+            k += 1
+        else:
+            out.append((f, wt, v))
+    return write([(7, 2, write(out)) if f == 7 else (f, wt, v) for f, wt, v in m])
+
+
 def main():
-    if len(sys.argv) != 3:
-        print(__doc__.strip().splitlines()[2].strip())
+    args = sys.argv[1:]
+    fn = storage if "--storage" in args else convert
+    args = [a for a in args if a != "--storage"]
+    if len(args) != 2:
+        print(__doc__.strip().splitlines()[3].strip())
         return 2
-    with open(sys.argv[1], "rb") as f:
+    with open(args[0], "rb") as f:
         data = f.read()
-    with open(sys.argv[2], "wb") as f:
-        f.write(convert(data))
+    with open(args[1], "wb") as f:
+        f.write(fn(data))
     return 0
 
 

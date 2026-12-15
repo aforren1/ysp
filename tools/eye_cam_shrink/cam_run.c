@@ -12,6 +12,10 @@
  *       the embedding model alone on fixed strips (STRIPS: 144 x 36 bytes
  *       each, as eye.h feeds them); writes OUT, 129 floats per strip
  *       (cal_weight, then the embedding), and prints the time per strip
+ *   cam_run load MODELS THREADS REPS
+ *       yeye__cam_net_open() REPS times on one runtime environment: what a
+ *       connect pays to read MODELS (a folder or a bundle), hash the
+ *       models and create the three sessions; prints the median and range
  *
  * The runtime: $YSP_ONNXRUNTIME_PATH. The session settings are eye.h's own
  * (yeye__ort_session: THREADS intra-op, 1 inter-op, no spinning, all graph
@@ -195,10 +199,35 @@ static int run_strips(char** a) {
     return 0;
 }
 
+/* each open on a fresh net: a connect makes a new one too */
+static int run_load(char** a) {
+    const char* models = a[0];
+    int threads = atoi(a[1]), reps = atoi(a[2]), r;
+    yeye__cam_net* base = open_net(models, threads);
+    int64_t* ts = (int64_t*)malloc(sizeof(int64_t) * (size_t)reps);
+    char err[512];
+    for (r = 0; r < reps; r++) {
+        yeye__cam_net* nt = (yeye__cam_net*)calloc(1, sizeof *nt);
+        int64_t t0;
+        nt->ort = base->ort;
+        t0 = yrt_now_ns();
+        if (yeye__cam_net_open(nt, models, threads, err, sizeof err) != YEYE_OK) { fprintf(stderr, "%s\n", err); return 1; }
+        ts[r] = yrt_now_ns() - t0;
+        yeye__cam_net_close(nt);
+        free(nt);
+    }
+    times_line("load", ts, reps);
+    free(ts);
+    close_net(base);
+    return 0;
+}
+
 int main(int argc, char** argv) {
+    if (argc == 5 && strcmp(argv[1], "load") == 0) return run_load(argv + 2);
     if (argc == 11 && strcmp(argv[1], "frames") == 0) return run_frames(argv + 2);
     if (argc == 7 && strcmp(argv[1], "strips") == 0) return run_strips(argv + 2);
     fprintf(stderr, "usage: cam_run frames MODELS RGB W H N OUT THREADS REPS video|image\n"
-                    "       cam_run strips MODELS STRIPS OUT THREADS REPS\n");
+                    "       cam_run strips MODELS STRIPS OUT THREADS REPS\n"
+                    "       cam_run load MODELS THREADS REPS\n");
     return 2;
 }

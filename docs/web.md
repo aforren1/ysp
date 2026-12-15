@@ -471,6 +471,14 @@ WebGPU:
 | `models/eye_embedding.onnx` | 20,626,568 | 19,018,512 |
 | The four fetched with progress | 40,717,045 | 25,968,732 |
 
+From `ysp/eye.h` v0.5.0 the face models store their weights as float16:
+`face_detector.onnx` 215,004 bytes (194,113 gzip -9) and
+`face_landmarks.onnx` 2,437,406 (2,270,227), 2.6 MB less to fetch
+(0.7 MB gzip). In onnxruntime-web 1.31.1 (wasm, under Node 24) their
+outputs equal the float32 files' bit for bit on 4 random inputs. The
+page's embedding stays the published file (`build.sh` passes
+`--embedding fp32`).
+
 With WebGPU, the JSEP build in place of the wasm-only build:
 
 | File | Bytes | gzip -9 |

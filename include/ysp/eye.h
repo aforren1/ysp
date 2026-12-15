@@ -1,4 +1,4 @@
-/* ysp/eye.h - v0.4.3 - public domain single-header eye-tracker glue
+/* ysp/eye.h - v0.5.0 - public domain single-header eye-tracker glue
  *
  *   One API for eye trackers, with backends: SR Research EyeLink, Pupil
  *   Labs Neon, Pupil Labs Core, a mouse emulation and a webcam. A tracker instance connects, says
@@ -98,7 +98,8 @@
  *                              calibration, on ONNX Runtime (1.16 or
  *                              later), loaded at run time or handed in
  *                              (desc.cam.ort_api_base); the models come
- *                              from tools/vendor_eye_cam.py. The caller
+ *                              from tools/vendor_eye_cam.py, as a folder
+ *                              or as one bundle file (v0.5.0). The caller
  *                              feeds frames (yeye_cam_feed(), or the SDL3
  *                              glue); a worker thread runs the models.
  *                              desc.cam (a yeye_cam_desc, NULL: defaults);
@@ -615,6 +616,23 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.5.0 - The webcam backend reads the models from one bundle file:
+ *          desc.cam.model_dir (or $YSP_EYE_CAM_MODELS) may name a ZIP
+ *          archive of stored members whose manifest.json gives each
+ *          file's bytes and SHA-256 and the three models' roles
+ *          (tools/vendor_eye_cam.py --bundle; docs/eye.md, "The model
+ *          bundle"). Every file the manifest names is hashed and compared
+ *          before a model reaches the runtime; a mismatch fails the
+ *          connect with the file's name. A folder works as before. No
+ *          struct changes. yeye_info.model names the float16-storage
+ *          embedding (float16 weights, float32 compute;
+ *          tools/eye_cam_fp16.py --storage), the vendor script's new
+ *          default: "eye-embedding@1.0.0+fp16w". Its embeddings differ from
+ *          the published file's by 0.0013 at most on 815 strips, gaze by
+ *          0.1 px median (docs/eye_cam_models.md). The converted face
+ *          models keep MediaPipe's float16 weights (bit-exact outputs,
+ *          half the bytes); that is the vendor script's change, not the
+ *          header's.
  *   v0.4.3 - With desc.now set, yeye_wait_running() and a request's wait
  *          (yeye_command() and the other calls with a timeout) give up on
  *          a clock that does not move after their time on the real clock,
@@ -739,6 +757,12 @@
  *          eye-event stream leaves gaze running; a close during a connect
  *          waits for one step only; WSAStartup paired on failed opens.
  *
+ *   STATUS: v0.5.0, 2026-12-14: the bundle reader against
+ *   tests/adapt/eye_cam_test.c (unit: archives and manifests made in the
+ *   test, every cut and every single-byte flip, a faked runtime through
+ *   the public API; ort: the vendor script's bundle against its folder,
+ *   ONNX Runtime 1.32.0) and tests/fuzz/eye_cam_fuzz.c (target 6). No
+ *   camera.
  *   STATUS: v0.4.3, 2026-12-14: test_eye with desc.now stepping 100 ns
  *   passes on Linux (it failed as on Windows before); Windows is CI's.
  *   STATUS: v0.4.2, 2026-12-14: the feed's gaps against
@@ -790,9 +814,9 @@
 #define YSP_EYE_H_INCLUDED
 
 #define YEYE_VERSION_MAJOR 0
-#define YEYE_VERSION_MINOR 4
-#define YEYE_VERSION_PATCH 3
-#define YEYE_VERSION_STRING "0.4.3"
+#define YEYE_VERSION_MINOR 5
+#define YEYE_VERSION_PATCH 0
+#define YEYE_VERSION_STRING "0.5.0"
 
 #include "ysp/rt.h"
 #include "ysp/input.h"
@@ -1328,8 +1352,11 @@ YEYE_API int  yeye_mouse_feed(yeye_tracker* e, float x, float y, int64_t t_ns, u
 
 /* desc.cam. Every field 0 takes its default. Copied at yeye_open(). */
 typedef struct yeye_cam_desc {
-    const char* model_dir;     /* face_detector.onnx, face_landmarks.onnx,
-                                * eye_embedding.onnx; NULL: $YSP_EYE_CAM_MODELS */
+    const char* model_dir;     /* a folder with face_detector.onnx,
+                                * face_landmarks.onnx, eye_embedding.onnx,
+                                * or (v0.5.0) a bundle file of them
+                                * (tools/vendor_eye_cam.py --bundle);
+                                * NULL: $YSP_EYE_CAM_MODELS              */
     int         max_w, max_h;  /* the largest frame fed: 0 = 1280 x 720 */
     int         threads;       /* ONNX Runtime's intra-op threads per model: 0 = 2
                                 * (1 is 46 ms a frame on an i5-14500
@@ -7739,27 +7766,32 @@ static FILE* yeye__fopen_rb(const char* path) {
 #endif
 }
 
-/* A session from a model file, with `threads` intra-op threads that do not
- * spin (ORT's default spins its workers between runs; 30 runs a second
- * would keep a core busy for nothing). sha gets the file's SHA-256. */
-YEYE__CAM_FN int yeye__ort_session(yeye__ort* o, const char* file, int threads, void** session, uint8_t sha[32], char* err,
-                                   size_t n) {
-    FILE* f = yeye__fopen_rb(file);
-    long len;
-    void* bytes = NULL;
+/* A whole file in one allocation of at most max bytes, or NULL. */
+static uint8_t* yeye__slurp(const char* path, long max, size_t* len) {
+    FILE* f = yeye__fopen_rb(path);
+    long k;
+    uint8_t* bytes = NULL;
+    if (!f) return NULL;
+    if (fseek(f, 0, SEEK_END) != 0 || (k = ftell(f)) <= 0 || k > max || fseek(f, 0, SEEK_SET) != 0 ||
+        !(bytes = (uint8_t*)malloc((size_t)k)) || fread(bytes, 1, (size_t)k, f) != (size_t)k) {
+        fclose(f);
+        free(bytes);
+        return NULL;
+    }
+    fclose(f);
+    *len = (size_t)k;
+    return bytes;
+}
+
+/* A session from a model's bytes, with `threads` intra-op threads that do
+ * not spin (ORT's default spins its workers between runs; 30 runs a second
+ * would keep a core busy for nothing). The runtime copies what it keeps, so
+ * the caller frees the bytes after. what_file names the model in messages. */
+YEYE__CAM_FN int yeye__ort_session_mem(yeye__ort* o, const void* bytes, size_t len, const char* what_file, int threads,
+                                       void** session, char* err, size_t n) {
     void* opt = NULL;
     int ok;
     *session = NULL;
-    if (!f) { snprintf(err, n, "ysp_eye: cannot read the model %.200s", file); return YEYE_ERR_NOLIB; }
-    if (fseek(f, 0, SEEK_END) != 0 || (len = ftell(f)) <= 0 || len > (64L << 20) || fseek(f, 0, SEEK_SET) != 0 ||
-        !(bytes = malloc((size_t)len)) || fread(bytes, 1, (size_t)len, f) != (size_t)len) {
-        fclose(f);
-        free(bytes);
-        snprintf(err, n, "ysp_eye: cannot read the model %.200s", file);
-        return YEYE_ERR_NOLIB;
-    }
-    fclose(f);
-    yeye__sha256_of(bytes, (size_t)len, sha);
     ok = yeye__ort_ok(o, YEYE__ORT(o, yeye__ort_out_t, CREATE_SESSION_OPTIONS)(&opt), "CreateSessionOptions", err, n) &&
          yeye__ort_ok(o, YEYE__ORT(o, yeye__ort_opt_int_t, SET_INTRA_OP_NUM_THREADS)(opt, threads), "threads", err, n) &&
          yeye__ort_ok(o, YEYE__ORT(o, yeye__ort_opt_int_t, SET_INTER_OP_NUM_THREADS)(opt, 1), "threads", err, n) &&
@@ -7772,14 +7804,210 @@ YEYE__CAM_FN int yeye__ort_session(yeye__ort* o, const char* file, int threads, 
                       "spinning", err, n);
     if (ok) {
         char what[300];
-        snprintf(what, sizeof what, "loading %.200s", file);
-        ok = yeye__ort_ok(o, YEYE__ORT(o, yeye__ort_session_array_t, CREATE_SESSION_FROM_ARRAY)(o->env, bytes, (size_t)len, opt,
-                                                                                               session),
+        snprintf(what, sizeof what, "loading %.200s", what_file);
+        ok = yeye__ort_ok(o, YEYE__ORT(o, yeye__ort_session_array_t, CREATE_SESSION_FROM_ARRAY)(o->env, bytes, len, opt, session),
                           what, err, n);
     }
     if (opt) YEYE__ORT(o, yeye__ort_release_t, RELEASE_SESSION_OPTIONS)(opt);
-    free(bytes);
     return ok ? YEYE_OK : YEYE_ERR_SYMBOL;
+}
+
+/* A session from a model file (yeye__ort_session_mem). sha gets the
+ * file's SHA-256. */
+YEYE__CAM_FN int yeye__ort_session(yeye__ort* o, const char* file, int threads, void** session, uint8_t sha[32], char* err,
+                                   size_t n) {
+    size_t len = 0;
+    uint8_t* bytes = yeye__slurp(file, 64L << 20, &len);
+    int rc;
+    *session = NULL;
+    if (!bytes) {
+        snprintf(err, n, "ysp_eye: cannot read the model %.200s", file);
+        return YEYE_ERR_NOLIB;
+    }
+    yeye__sha256_of(bytes, len, sha);
+    rc = yeye__ort_session_mem(o, bytes, len, file, threads, session, err, n);
+    free(bytes);
+    return rc;
+}
+
+/* --- the model bundle (v0.5.0; docs/eye.md, "The model bundle") ------------------------
+ * One file in place of the model folder: a ZIP archive whose members are
+ * stored (ZIP's method 0, so no inflater here), with a manifest.json that
+ * names each file with its bytes and SHA-256. The archive and the manifest
+ * are untrusted input (a copied or damaged file): every offset and length
+ * is checked against the bytes read, and each file the manifest names is
+ * hashed and compared before a model reaches the runtime.
+ * tests/fuzz/eye_cam_fuzz.c feeds this. */
+
+#define YEYE__CAM_BUNDLE_MAX    (256L << 20)   /* the bundle file        */
+#define YEYE__CAM_MANIFEST_MAX  65536          /* manifest.json          */
+#define YEYE__CAM_BUNDLE_FILES  32             /* entries of its "files" */
+#define YEYE__CAM_BUNDLE_FORMAT "ysp-eye-cam-models 1"
+
+static uint32_t yeye__zle16(const uint8_t* p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8; }
+static uint32_t yeye__zle32(const uint8_t* p) {
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+/* A member's data in a ZIP archive held whole in memory. Returns 0 with
+ * [*off, *off + *len), 1 when no member has the name, or -1 when the
+ * archive is malformed or the member is compressed, encrypted or ZIP64.
+ * The data must lie before the central directory and inside the local
+ * header's bounds. The first member of a name counts. */
+YEYE__CAM_FN int yeye__zip_find(const uint8_t* p, size_t n, const char* name, size_t* off, size_t* len) {
+    size_t eocd, cd, cd_end, i, nl = strlen(name);
+    uint32_t count, k;
+    if (n < 22) return -1;
+    /* the end record is last but for its comment (at most 65535 bytes) */
+    for (eocd = n - 22;; eocd--) {
+        if (yeye__zle32(p + eocd) == 0x06054b50u && eocd + 22 + yeye__zle16(p + eocd + 20) == n) break;
+        if (eocd == 0 || n - 22 - eocd >= 65535) return -1;
+    }
+    count = yeye__zle16(p + eocd + 10);
+    if (yeye__zle16(p + eocd + 4) != 0 || yeye__zle16(p + eocd + 6) != 0 || yeye__zle16(p + eocd + 8) != count) return -1;
+    cd = yeye__zle32(p + eocd + 16);
+    if (cd > eocd || yeye__zle32(p + eocd + 12) > eocd - cd) return -1;
+    cd_end = cd + yeye__zle32(p + eocd + 12);
+    for (i = cd, k = 0; k < count; k++) {
+        uint32_t fnl, xl, cl;
+        if (cd_end - i < 46 || yeye__zle32(p + i) != 0x02014b50u) return -1;
+        fnl = yeye__zle16(p + i + 28);
+        xl = yeye__zle16(p + i + 30);
+        cl = yeye__zle16(p + i + 32);
+        if (cd_end - i - 46 < (size_t)fnl + xl + cl) return -1;
+        if (fnl == nl && memcmp(p + i + 46, name, nl) == 0) {
+            uint32_t flags = yeye__zle16(p + i + 8), method = yeye__zle16(p + i + 10);
+            uint32_t csz = yeye__zle32(p + i + 20), usz = yeye__zle32(p + i + 24);
+            size_t lh = yeye__zle32(p + i + 42), d;
+            if ((flags & 1u) || method != 0 || csz != usz) return -1;
+            if (lh > cd || cd - lh < 30 || yeye__zle32(p + lh) != 0x04034b50u) return -1;
+            if (yeye__zle16(p + lh + 26) != nl || cd - lh - 30 < nl || memcmp(p + lh + 30, name, nl) != 0) return -1;
+            d = lh + 30 + nl + yeye__zle16(p + lh + 28);
+            if (d > cd || cd - d < csz) return -1;
+            *off = d;
+            *len = csz;
+            return 0;
+        }
+        i += 46 + (size_t)fnl + xl + cl;
+    }
+    return 1;
+}
+
+/* 64 hex digits and nothing after them, as 32 bytes. */
+static int yeye__hex32(const char* s, uint8_t out[32]) {
+    int i;
+    for (i = 0; i < 64; i++) {
+        char c = s[i];
+        int v = (c >= '0' && c <= '9') ? c - '0' : (c >= 'a' && c <= 'f') ? c - 'a' + 10 : (c >= 'A' && c <= 'F') ? c - 'A' + 10 : -1;
+        if (v < 0) return 0;
+        if (i & 1) out[i / 2] = (uint8_t)(out[i / 2] | v);
+        else out[i / 2] = (uint8_t)(v << 4);
+    }
+    return s[64] == '\0';
+}
+
+/* A string member of a manifest object into out; 0 when it is absent, not
+ * a string, empty, or longer than out holds (a name cut short could match
+ * another member). */
+static int yeye__cam_js_str(const char* js, size_t n, size_t obj, const char* key, char* out, size_t cap) {
+    size_t vs, ve;
+    if (yeye__pl_js_get(js, n, obj, key, &vs, &ve) != 0 || ve - vs >= cap + 2) return 0;
+    return yeye__pl_js_string(js, vs, ve, out, cap) > 0;
+}
+
+/* Checks a bundle held in memory: its manifest's format, and for each file
+ * the manifest names, the member's presence, bytes and SHA-256. Gives the
+ * three models' spans and hashes in the order detector, landmarks,
+ * embedding (the roles "face_detector", "face_landmarks", "eye_embedding",
+ * each named once; a file of another role or none is checked, not used).
+ * 0, or -1 with why in err. */
+YEYE__CAM_FN int yeye__cam_bundle(const uint8_t* p, size_t n, size_t off[3], size_t len[3], uint8_t sha[3][32], char* err,
+                                  size_t en) {
+    static const char* const roles[3] = { "face_detector", "face_landmarks", "eye_embedding" };
+    size_t mo = 0, ml = 0, vs, ve, at = 0, es, ee;
+    const char* js;
+    char s[64];
+    int rc, files = 0, have[3] = { 0, 0, 0 }, i;
+    rc = yeye__zip_find(p, n, "manifest.json", &mo, &ml);
+    if (rc != 0) {
+        snprintf(err, en, "%s", rc < 0 ? "not a ZIP archive of stored members" : "no manifest.json");
+        return -1;
+    }
+    if (ml > YEYE__CAM_MANIFEST_MAX) { snprintf(err, en, "manifest.json is over 64 KB"); return -1; }
+    js = (const char*)p + mo;
+    if (!yeye__cam_js_str(js, ml, 0, "format", s, sizeof s) || strcmp(s, YEYE__CAM_BUNDLE_FORMAT) != 0) {
+        snprintf(err, en, "manifest.json: the format is not \"" YEYE__CAM_BUNDLE_FORMAT "\"");
+        return -1;
+    }
+    rc = yeye__pl_js_get(js, ml, 0, "files", &vs, &ve);
+    if (rc != 0) {
+        snprintf(err, en, "manifest.json: %s", rc < 0 ? "malformed JSON" : "no files");
+        return -1;
+    }
+    while ((rc = yeye__pl_js_next(js, ml, vs, &at, &es, &ee)) == 0) {
+        char name[128], hex[66], role[32];
+        size_t bs, be, fo = 0, fl = 0;
+        int64_t bytes;
+        uint8_t want[32], got[32];
+        int r = -1;
+        if (++files > YEYE__CAM_BUNDLE_FILES) { snprintf(err, en, "manifest.json: over 32 files"); return -1; }
+        if (js[es] != '{' || !yeye__cam_js_str(js, ml, es, "name", name, sizeof name)) {
+            snprintf(err, en, "manifest.json: file %d has no name of 1 to 127 characters", files);
+            return -1;
+        }
+        if (!yeye__cam_js_str(js, ml, es, "sha256", hex, sizeof hex) || !yeye__hex32(hex, want)) {
+            snprintf(err, en, "manifest.json: %.48s has no sha256 of 64 hex digits", name);
+            return -1;
+        }
+        if (yeye__pl_js_get(js, ml, es, "bytes", &bs, &be) != 0 || yeye__pl_js_int(js, bs, be, &bytes) != 0 || bytes < 0) {
+            snprintf(err, en, "manifest.json: %.48s has no bytes", name);
+            return -1;
+        }
+        if (yeye__cam_js_str(js, ml, es, "role", role, sizeof role))
+            for (i = 0; i < 3; i++) if (strcmp(role, roles[i]) == 0) r = i;
+        if (yeye__zip_find(p, n, name, &fo, &fl) != 0) {
+            snprintf(err, en, "%.48s: not a stored member of the archive", name);
+            return -1;
+        }
+        if ((uint64_t)fl != (uint64_t)bytes) {
+            snprintf(err, en, "%.48s: %llu bytes, the manifest says %lld", name, (unsigned long long)fl, (long long)bytes);
+            return -1;
+        }
+        yeye__sha256_of(p + fo, fl, got);
+        if (memcmp(got, want, 32) != 0) {
+            snprintf(err, en, "%.48s: its SHA-256 is not the manifest's", name);
+            return -1;
+        }
+        if (r >= 0) {
+            if (have[r]) { snprintf(err, en, "manifest.json: two files of role %s", roles[r]); return -1; }
+            have[r] = 1;
+            off[r] = fo;
+            len[r] = fl;
+            memcpy(sha[r], got, 32);
+        }
+    }
+    if (rc < 0) { snprintf(err, en, "manifest.json: malformed JSON"); return -1; }
+    for (i = 0; i < 3; i++)
+        if (!have[i]) { snprintf(err, en, "manifest.json: no file of role %s", roles[i]); return -1; }
+    return 0;
+}
+
+/* path names a bundle when the file starts as a ZIP archive does. Returns 1
+ * for a folder (or anything else: the model files then name the error), 0
+ * with the bundle's bytes, or -1 when it cannot be read whole. */
+static int yeye__cam_bundle_read(const char* path, uint8_t** bytes, size_t* len) {
+    FILE* f = yeye__fopen_rb(path);
+    uint8_t sig[4];
+    int zip;
+    *bytes = NULL;
+    *len = 0;
+    if (!f) return 1;
+    /* a folder opens on POSIX and gives no bytes */
+    zip = fread(sig, 1, 4, f) == 4 && yeye__zle32(sig) == 0x04034b50u;
+    fclose(f);
+    if (!zip) return 1;
+    *bytes = yeye__slurp(path, YEYE__CAM_BUNDLE_MAX, len);
+    return *bytes ? 0 : -1;
 }
 
 /* A float tensor over memory the caller keeps. */
@@ -8091,7 +8319,8 @@ typedef struct yeye__cam_out {
     int64_t t_stage[YEYE__CAM_T_N];  /* ns; -1 when the stage did not run */
 } yeye__cam_out;
 
-/* Creates the three sessions and their tensors; models: the folder. */
+/* Creates the three sessions and their tensors; models: the folder, or a
+ * bundle file (v0.5.0). */
 YEYE__CAM_FN int yeye__cam_net_open(yeye__cam_net* nt, const char* models, int threads, char* err, size_t n) {
     static const char* const files[3] = { "face_detector.onnx", "face_landmarks.onnx", "eye_embedding.onnx" };
     static const int64_t s_det_in[4] = { 1, 3, 128, 128 }, s_det_box[3] = { 1, 896, 16 }, s_det_sc[3] = { 1, 896, 1 };
@@ -8101,12 +8330,33 @@ YEYE__CAM_FN int yeye__cam_net_open(yeye__cam_net* nt, const char* models, int t
     char path[YEYE_PATH_MAX + 64];
     int i, rc;
     yeye__ort* o = &nt->ort;
+    uint8_t* bundle = NULL;
+    size_t blen = 0, off[3], len[3];
     ses[0] = &nt->s_det; ses[1] = &nt->s_lm; ses[2] = &nt->s_emb;
     yeye__cam_anchors(nt->anchors);
-    for (i = 0; i < 3; i++) {
-        snprintf(path, sizeof path, "%s/%s", models, files[i]);
-        if ((rc = yeye__ort_session(o, path, threads, ses[i], nt->sha[i], err, n)) != YEYE_OK) return rc;
+    rc = yeye__cam_bundle_read(models, &bundle, &blen);
+    if (rc < 0) {
+        snprintf(err, n, "ysp_eye: cannot read the model bundle %.200s (at most 256 MB)", models);
+        return YEYE_ERR_NOLIB;
     }
+    if (bundle) {
+        char why[128];
+        if (yeye__cam_bundle(bundle, blen, off, len, nt->sha, why, sizeof why) != 0) {
+            snprintf(err, n, "ysp_eye: the model bundle %.100s: %s", models, why);
+            free(bundle);
+            return YEYE_ERR_NOLIB;
+        }
+    }
+    for (i = 0; i < 3; i++) {
+        if (bundle) {
+            rc = yeye__ort_session_mem(o, bundle + off[i], len[i], files[i], threads, ses[i], err, n);
+        } else {
+            snprintf(path, sizeof path, "%s/%s", models, files[i]);
+            rc = yeye__ort_session(o, path, threads, ses[i], nt->sha[i], err, n);
+        }
+        if (rc != YEYE_OK) { free(bundle); return rc; }
+    }
+    free(bundle);
     if (!yeye__ort_tensor(o, nt->det_in, s_det_in, 4, &nt->v_det_in, err, n) ||
         !yeye__ort_tensor(o, nt->det_box, s_det_box, 3, &nt->v_det_box, err, n) ||
         !yeye__ort_tensor(o, nt->det_score, s_det_sc, 3, &nt->v_det_score, err, n) ||
@@ -8779,8 +9029,10 @@ static void yeye__cam_hex(const uint8_t* d, int n, char* out) {
 }
 
 /* yeye_info.model from the embedding's SHA-256: a name for the files we
- * know (the published one, and the float16 copy tools/eye_cam_fp16.py
- * writes from it for examples/web), else "sha256:" and 12 hex digits. */
+ * know (the published one; the float16 copy tools/eye_cam_fp16.py writes
+ * from it for examples/web; from v0.5.0 its float16-storage copy, the
+ * rigs' default from tools/vendor_eye_cam.py), else "sha256:" and 12 hex
+ * digits. */
 YEYE__CAM_FN void yeye__cam_model_name(const uint8_t sha[32], char* out, size_t n) {
     static const uint8_t emb_100[32] = { 0x5a, 0x1a, 0x11, 0x1e, 0x37, 0xf9, 0x7b, 0xd5, 0x0f, 0xcf, 0xfc,
                                          0xcb, 0xf6, 0x49, 0x8b, 0xf3, 0x77, 0x70, 0x0d, 0x27, 0xcd, 0x4e,
@@ -8788,9 +9040,13 @@ YEYE__CAM_FN void yeye__cam_model_name(const uint8_t sha[32], char* out, size_t 
     static const uint8_t emb_100_fp16[32] = { 0x53, 0x34, 0x1c, 0x53, 0x2f, 0x61, 0x73, 0x7b, 0xbd, 0xd3, 0x31,
                                               0xa3, 0xec, 0x4e, 0x84, 0xb0, 0xd5, 0xa5, 0xdf, 0xd7, 0x81, 0xa9,
                                               0x1a, 0x80, 0x9a, 0x89, 0x3e, 0x66, 0xa4, 0x3b, 0x7b, 0x63 };
+    static const uint8_t emb_100_fp16w[32] = { 0x46, 0x32, 0x8f, 0x2b, 0xc9, 0x53, 0xe8, 0x70, 0xd7, 0x17, 0x59,
+                                               0x18, 0x76, 0xa4, 0x57, 0x76, 0xfc, 0x4c, 0x55, 0x2c, 0xee, 0x4c,
+                                               0xf0, 0xc1, 0x00, 0x83, 0xf2, 0x18, 0xa7, 0xe6, 0x51, 0x8c };
     char hex[13];
     if (memcmp(sha, emb_100, 32) == 0) snprintf(out, n, "eye-embedding@1.0.0");
     else if (memcmp(sha, emb_100_fp16, 32) == 0) snprintf(out, n, "eye-embedding@1.0.0+fp16");
+    else if (memcmp(sha, emb_100_fp16w, 32) == 0) snprintf(out, n, "eye-embedding@1.0.0+fp16w");
     else {
         yeye__cam_hex(sha, 6, hex);
         snprintf(out, n, "sha256:%s", hex);

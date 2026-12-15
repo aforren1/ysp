@@ -15,7 +15,9 @@
  *       ONNX Runtime and the models: the embedding against Python
  *       onnxruntime's, the landmarks, strips and embeddings of the face
  *       clips against MediaPipe's (tests/eye/cam_reference.py writes the
- *       references), and each stage's time per frame. The library: the
+ *       references), each stage's time per frame, the bundle against the
+ *       folder, and the published and float16 embeddings against the
+ *       folder's float16-storage one. The library: the
  *       build's YEYE_CAM_ORT, else $YSP_ONNXRUNTIME_PATH, else the system's;
  *       the models: $YSP_EYE_CAM_MODELS, else the build's. 77 without them,
  *       the clips or the references
@@ -843,21 +845,14 @@ static void ort_emb(cam_ctx* c, const char* dir) {
     CHECK(lines == 7 && worst < 1e-6 && worst_w < 1e-7);
 }
 
-/* v0.4.1: the float16 embedding examples/web serves to WebGPU
- * (tools/eye_cam_fp16.py; its copy in the test data) runs, ysp/eye.h names
- * it by its hash, and its embeddings of the clips' strips stay near the
- * float32 model's. On the CPU, ONNX Runtime runs float32 kernels between
- * casts, so the drift is the weights' rounding: 815 strips of the whole
- * clip gave 0.0019 max (docs/eye_cam_models.md), these 100 0.0015.
- * A GPU that computes in float16 drifts more (0.013, docs/web.md); that
- * is not this check. Ends with the float16 session in nt->s_emb. */
-static void ort_fp16(cam_ctx* c, const char* dir, int threads) {
+/* The strips of the two clips (75 frames of face384, 25 of face768, each
+ * with a face) through the models folder, with its cal_weight and
+ * embedding per strip (129 floats). Returns the count. */
+static int clip_strips(cam_ctx* c, const char* dir, uint8_t** strips_out, float** ref_out) {
     static const char* const clips[2] = { "face384", "face768" };
-    char path[1024], name[32];
     uint8_t *strips = NULL, *gray;
     float* ref = NULL;
-    int ns = 0, cap = 0, q, i, k;
-    double emax = 0.0, wmax = 0.0, rel_sum = 0.0, rel_max = 0.0;
+    int ns = 0, cap = 0, q, i;
     for (q = 0; q < 2; q++) {
         int w, h, n;
         int64_t dt;
@@ -883,19 +878,36 @@ static void ort_fp16(cam_ctx* c, const char* dir, int threads) {
         free(gray);
         free(rgb);
     }
-    CHECK(ns == 100);   /* 75 frames of face384 and 25 of face768, each with a face */
+    *strips_out = strips;
+    *ref_out = ref;
+    return ns;
+}
+
+/* Another copy of the embedding (a file of the test data) in place of the
+ * folder's: ysp/eye.h names it by its hash, and its embeddings of the
+ * clips' strips stay near the folder's. The folder holds the float16-storage
+ * copy (v0.5.0, the vendor script's default). Against it: the published
+ * float32 file (815 strips of the whole clip: 0.0013 max,
+ * docs/eye_cam_models.md), and the float16-compute copy examples/web serves
+ * to WebGPU (v0.4.1; against float32 0.0019 max). ONNX Runtime's CPU
+ * provider runs float32 kernels between casts, so the drift is the weights'
+ * rounding. A GPU that computes in float16 drifts more (0.013, docs/web.md);
+ * that is not this check. Ends with the copy's session in nt->s_emb. */
+static void ort_variant(cam_ctx* c, const char* dir, const char* file, const char* want, int threads, const uint8_t* strips,
+                        const float* ref, int ns) {
+    char path[1024], name[32];
+    int i, k;
+    double emax = 0.0, wmax = 0.0, rel_sum = 0.0, rel_max = 0.0;
     YEYE__ORT(&c->net->ort, yeye__ort_release_t, RELEASE_SESSION)(c->net->s_emb);
     c->net->s_emb = NULL;
-    snprintf(path, sizeof path, "%s/eye_embedding_fp16.onnx", dir);
+    snprintf(path, sizeof path, "%s/%s", dir, file);
     if (yeye__ort_session(&c->net->ort, path, threads, &c->net->s_emb, c->net->sha[2], c->err, sizeof c->err) != YEYE_OK) {
-        printf("  float16 embedding: %s\n", c->err);
+        printf("  %s: %s\n", file, c->err);
         CHECK(0);
-        free(strips);
-        free(ref);
         return;
     }
     yeye__cam_model_name(c->net->sha[2], name, sizeof name);
-    CHECK(strcmp(name, "eye-embedding@1.0.0+fp16") == 0);
+    CHECK(strcmp(name, want) == 0);
     for (i = 0; i < ns; i++) {
         float e[128], wt;
         double num = 0.0, den = 0.0, r;
@@ -911,19 +923,45 @@ static void ort_fp16(cam_ctx* c, const char* dir, int threads) {
         rel_sum += r;
         if (r > rel_max) rel_max = r;
     }
-    printf("  float16 embedding (%s) vs float32, %d strips of the clips: max |diff| %.3g, |diff|/|e| mean %.4f max %.4f, "
-           "cal_weight max |diff| %.3g\n", name, ns, emax, ns ? rel_sum / ns : 0.0, rel_max, wmax);
-    /* 3.3 times this maximum and 2.6 times the 815 strips': float16 weights,
+    printf("  %s (%s) vs the folder's, %d strips of the clips: max |diff| %.3g, |diff|/|e| mean %.4f max %.4f, "
+           "cal_weight max |diff| %.3g\n", file, name, ns, emax, ns ? rel_sum / ns : 0.0, rel_max, wmax);
+    /* about 3 times the largest of the two copies' drifts: float16 weights,
      * float32 compute */
     CHECK(ns > 0 && emax < 0.005 && rel_sum / ns < 0.002 && wmax < 0.001);
-    free(strips);
-    free(ref);
+}
+
+/* v0.5.0: the bundle of the test data (the default models in one file)
+ * opens through yeye__cam_net_open, holds the folder's three models (their
+ * hashes), and its sessions give the folder's embeddings bit for bit. */
+static void ort_bundle(cam_ctx* c, const char* dir, int threads, const uint8_t* strips, int ns) {
+    char path[1024];
+    yeye__cam_net* nb = (yeye__cam_net*)calloc(1, sizeof *nb);
+    int i, same = 0, rc;
+    int64_t t0;
+    nb->ort = c->net->ort;
+    snprintf(path, sizeof path, "%s/eye_cam_models.zip", dir);
+    t0 = yrt_now_ns();
+    rc = yeye__cam_net_open(nb, path, threads, c->err, sizeof c->err);
+    if (rc != YEYE_OK) printf("  bundle: %s\n", c->err);
+    CHECK(rc == YEYE_OK);
+    if (rc == YEYE_OK) {
+        CHECK(memcmp(nb->sha, c->net->sha, sizeof nb->sha) == 0);
+        for (i = 0; i < ns && i < 20; i++) {
+            float e1[128], e2[128], w1, w2;
+            CHECK(yeye__cam_embed(c->net, strips + (size_t)i * YEYE__CAM_STRIP, e1, &w1, c->err, sizeof c->err) == 0);
+            CHECK(yeye__cam_embed(nb, strips + (size_t)i * YEYE__CAM_STRIP, e2, &w2, c->err, sizeof c->err) == 0);
+            same += memcmp(e1, e2, sizeof e1) == 0 && memcmp(&w1, &w2, sizeof w1) == 0;
+        }
+        printf("  bundle %s: opened in %.0f ms, the folder's 3 hashes, %d of %d strips' embeddings equal bit for bit\n", path,
+               (yrt_now_ns() - t0) / 1e6, same, i);
+        CHECK(same == i && i == 20);
+    }
+    yeye__cam_net_close(nb);
+    free(nb);
 }
 
 static int ort_mode(const char* dir, int threads, int reps) {
-    static const uint8_t emb_sha[32] = { 0x5a, 0x1a, 0x11, 0x1e, 0x37, 0xf9, 0x7b, 0xd5, 0x0f, 0xcf, 0xfc, 0xcb, 0xf6, 0x49, 0x8b, 0xf3,
-                                         0x77, 0x70, 0x0d, 0x27, 0xcd, 0x4e, 0x3e, 0xa5, 0xbc, 0x5d, 0x23, 0x75, 0x41, 0xa3, 0xc7, 0x3a };
-    char path[1024], lib[512];
+    char path[1024], lib[512], name[32];
     cam_ctx* c;
     int rc;
     snprintf(path, sizeof path, "%s/eye_embedding.onnx", models_dir());
@@ -933,7 +971,7 @@ static int ort_mode(const char* dir, int threads, int reps) {
     {
         static const char* const need[] = { "face384.txt", "face768.txt", "ref/emb.txt", "ref/face384_video.lm",
                                             "ref/face384_image.lm", "ref/face768_video.lm", "ref/face768_image.lm",
-                                            "eye_embedding_fp16.onnx" };
+                                            "eye_embedding_fp16.onnx", "eye_embedding_fp32.onnx", "eye_cam_models.zip" };
         size_t q;
         for (q = 0; q < sizeof need / sizeof need[0]; q++) {
             snprintf(path, sizeof path, "%s/%s", dir, need[q]);
@@ -958,13 +996,25 @@ static int ort_mode(const char* dir, int threads, int reps) {
     if (rc != YEYE_OK) printf("  %s\n", c->err);
     CHECK(rc == YEYE_OK);
     if (rc == YEYE_OK) {
-        CHECK(memcmp(c->net->sha[2], emb_sha, 32) == 0);
+        uint8_t* strips = NULL;
+        float* ref = NULL;
+        int ns;
+        /* the vendor script's default (v0.5.0): float16 storage */
+        yeye__cam_model_name(c->net->sha[2], name, sizeof name);
+        printf("  the folder's embedding: %s\n", name);
+        CHECK(strcmp(name, "eye-embedding@1.0.0+fp16w") == 0);
         ort_emb(c, dir);
         ort_clip(c, dir, "face384", 1, reps);
         ort_clip(c, dir, "face384", 0, 1);
         ort_clip(c, dir, "face768", 1, reps);
         ort_clip(c, dir, "face768", 0, 1);
-        ort_fp16(c, dir, threads);
+        ns = clip_strips(c, dir, &strips, &ref);
+        CHECK(ns == 100);
+        ort_bundle(c, dir, threads, strips, ns);
+        ort_variant(c, dir, "eye_embedding_fp32.onnx", "eye-embedding@1.0.0", threads, strips, ref, ns);
+        ort_variant(c, dir, "eye_embedding_fp16.onnx", "eye-embedding@1.0.0+fp16", threads, strips, ref, ns);
+        free(strips);
+        free(ref);
     }
     yeye__cam_net_close(c->net);
     yeye__ort_env_close(&c->net->ort);
@@ -1362,7 +1412,8 @@ static int api_mode(const char* dir, int threads) {
     yeye_info_get(&g_eye, &info);
     printf("api: running: model %s, %s, %d thread%s; threads under the filter: %d\n", info.model, info.lib, threads,
            threads > 1 ? "s" : "", filtered_threads());
-    CHECK(strcmp(info.model, "eye-embedding@1.0.0") == 0 && info.units == YEYE_UNITS_SCREEN_PX && !info.calibration);
+    /* the vendor script's default embedding (v0.5.0) */
+    CHECK(strcmp(info.model, "eye-embedding@1.0.0+fp16w") == 0 && info.units == YEYE_UNITS_SCREEN_PX && !info.calibration);
 #if defined(__linux__)
     yeye_stats_get(&g_eye, &st);
     /* the worker, and the runtime's pool threads with threads > 1 */
@@ -1778,13 +1829,373 @@ static void unit_sha(void) {
         static const uint8_t f16[32] = { 0x53, 0x34, 0x1c, 0x53, 0x2f, 0x61, 0x73, 0x7b, 0xbd, 0xd3, 0x31,
                                          0xa3, 0xec, 0x4e, 0x84, 0xb0, 0xd5, 0xa5, 0xdf, 0xd7, 0x81, 0xa9,
                                          0x1a, 0x80, 0x9a, 0x89, 0x3e, 0x66, 0xa4, 0x3b, 0x7b, 0x63 };
+        /* v0.5.0: the float16-storage copy, the rigs' default */
+        static const uint8_t f16w[32] = { 0x46, 0x32, 0x8f, 0x2b, 0xc9, 0x53, 0xe8, 0x70, 0xd7, 0x17, 0x59,
+                                          0x18, 0x76, 0xa4, 0x57, 0x76, 0xfc, 0x4c, 0x55, 0x2c, 0xee, 0x4c,
+                                          0xf0, 0xc1, 0x00, 0x83, 0xf2, 0x18, 0xa7, 0xe6, 0x51, 0x8c };
         yeye_info info;
         yeye__cam_model_name(pub, info.model, sizeof info.model);
         CHECK(strcmp(info.model, "eye-embedding@1.0.0") == 0);
         yeye__cam_model_name(f16, info.model, sizeof info.model);
         CHECK(strcmp(info.model, "eye-embedding@1.0.0+fp16") == 0);
+        yeye__cam_model_name(f16w, info.model, sizeof info.model);
+        CHECK(strcmp(info.model, "eye-embedding@1.0.0+fp16w") == 0);
         yeye__cam_model_name(abc, info.model, sizeof info.model);
         CHECK(strcmp(info.model, "sha256:ba7816bf8f01") == 0);
+    }
+}
+
+/* --- the model bundle (v0.5.0) --- */
+
+/* A ZIP archive of the members, laid out as tools/vendor_eye_cam.py's
+ * (stored, no extra fields, 1980-01-01); method and flags as given, so a
+ * test can make a member the reader must refuse. The CRCs are 0: the
+ * reader checks SHA-256s, not CRCs. The caller frees it. */
+typedef struct zb_mem { const char* name; const void* data; size_t len; unsigned method, flags; } zb_mem;
+static void zb_put16(uint8_t* p, unsigned v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
+static void zb_put32(uint8_t* p, uint32_t v) { zb_put16(p, v & 0xffffu); zb_put16(p + 2, v >> 16); }
+static uint8_t* zb_build(const zb_mem* m, int n, const char* comment, size_t* out_len) {
+    size_t total = 22 + (comment ? strlen(comment) : 0), off = 0, cd;
+    size_t* lho = (size_t*)calloc((size_t)n + 1, sizeof *lho);
+    uint8_t* p;
+    int i;
+    for (i = 0; i < n; i++) total += 30 + 46 + 2 * strlen(m[i].name) + m[i].len;
+    p = (uint8_t*)calloc(1, total);
+    for (i = 0; i < n; i++) {
+        size_t nl = strlen(m[i].name);
+        lho[i] = off;
+        zb_put32(p + off, 0x04034b50u);
+        zb_put16(p + off + 4, 20);
+        zb_put16(p + off + 6, m[i].flags);
+        zb_put16(p + off + 8, m[i].method);
+        zb_put16(p + off + 12, 0x21);
+        zb_put32(p + off + 18, (uint32_t)m[i].len);
+        zb_put32(p + off + 22, (uint32_t)m[i].len);
+        zb_put16(p + off + 26, (unsigned)nl);
+        memcpy(p + off + 30, m[i].name, nl);
+        if (m[i].len) memcpy(p + off + 30 + nl, m[i].data, m[i].len);
+        off += 30 + nl + m[i].len;
+    }
+    cd = off;
+    for (i = 0; i < n; i++) {
+        size_t nl = strlen(m[i].name);
+        zb_put32(p + off, 0x02014b50u);
+        zb_put16(p + off + 4, 0x031e);
+        zb_put16(p + off + 6, 20);
+        zb_put16(p + off + 8, m[i].flags);
+        zb_put16(p + off + 10, m[i].method);
+        zb_put16(p + off + 14, 0x21);
+        zb_put32(p + off + 20, (uint32_t)m[i].len);
+        zb_put32(p + off + 24, (uint32_t)m[i].len);
+        zb_put16(p + off + 28, (unsigned)nl);
+        zb_put32(p + off + 38, 0x81a40000u);
+        zb_put32(p + off + 42, (uint32_t)lho[i]);
+        memcpy(p + off + 46, m[i].name, nl);
+        off += 46 + nl;
+    }
+    zb_put32(p + off, 0x06054b50u);
+    zb_put16(p + off + 8, (unsigned)n);
+    zb_put16(p + off + 10, (unsigned)n);
+    zb_put32(p + off + 12, (uint32_t)(off - cd));
+    zb_put32(p + off + 16, (uint32_t)cd);
+    if (comment) {
+        zb_put16(p + off + 20, (unsigned)strlen(comment));
+        memcpy(p + off + 22, comment, strlen(comment));
+    }
+    *out_len = total;
+    free(lho);
+    return p;
+}
+
+/* One manifest entry: its fields as JSON, the hash and size of data. */
+static int mf_entry(char* out, size_t cap, const char* name, const char* role, const void* data, size_t len) {
+    uint8_t d[32];
+    char hx[65];
+    yeye__sha256_of(data, len, d);
+    yeye__cam_hex(d, 32, hx);
+    if (role)
+        return snprintf(out, cap, "{\"name\": \"%s\", \"role\": \"%s\", \"bytes\": %u, \"sha256\": \"%s\"}", name, role,
+                        (unsigned)len, hx);
+    return snprintf(out, cap, "{\"name\": \"%s\", \"bytes\": %u, \"sha256\": \"%s\"}", name, (unsigned)len, hx);
+}
+
+static const char g_fdet[] = "DET: a fake face detector", g_flm[] = "LM: a fake landmark model, longer",
+                  g_femb[] = "EMB: a fake embedding", g_flic[] = "LICENSE: the text";
+
+/* The standard test bundle: the manifest (with extra after its entries,
+ * before the closing brackets) and the three fake models and a license;
+ * patch, when given, edits the manifest text first. */
+static uint8_t* bundle_std(const char* format, const char* extra, size_t* n) {
+    char mf[4096], e[4][256];
+    zb_mem m[5];
+    mf_entry(e[0], sizeof e[0], "face_detector.onnx", "face_detector", g_fdet, sizeof g_fdet - 1);
+    mf_entry(e[1], sizeof e[1], "face_landmarks.onnx", "face_landmarks", g_flm, sizeof g_flm - 1);
+    mf_entry(e[2], sizeof e[2], "eye_embedding.onnx", "eye_embedding", g_femb, sizeof g_femb - 1);
+    mf_entry(e[3], sizeof e[3], "LICENSE.txt", NULL, g_flic, sizeof g_flic - 1);
+    snprintf(mf, sizeof mf, "{\"format\": \"%s\", \"name\": \"test\", \"files\": [%s, %s, %s, %s%s]}\n", format, e[0], e[1],
+             e[2], e[3], extra ? extra : "");
+    memset(m, 0, sizeof m);
+    m[0].name = "manifest.json"; m[0].data = mf; m[0].len = strlen(mf);
+    m[1].name = "face_detector.onnx"; m[1].data = g_fdet; m[1].len = sizeof g_fdet - 1;
+    m[2].name = "face_landmarks.onnx"; m[2].data = g_flm; m[2].len = sizeof g_flm - 1;
+    m[3].name = "eye_embedding.onnx"; m[3].data = g_femb; m[3].len = sizeof g_femb - 1;
+    m[4].name = "LICENSE.txt"; m[4].data = g_flic; m[4].len = sizeof g_flic - 1;
+    return zb_build(m, 5, NULL, n);
+}
+
+/* yeye__cam_bundle's verdict: "" when it takes the bundle, else its why. */
+static const char* bundle_why(const uint8_t* p, size_t n) {
+    static char why[256];
+    size_t off[3], len[3];
+    uint8_t sha[3][32];
+    if (yeye__cam_bundle(p, n, off, len, sha, why, sizeof why) == 0) why[0] = '\0';
+    return why;
+}
+
+/* An archive with these members, the manifest given whole. */
+static const char* bundle_why_of(const char* manifest, const zb_mem* extra, int nx) {
+    zb_mem m[8];
+    size_t n;
+    uint8_t* p;
+    const char* w;
+    int i;
+    memset(m, 0, sizeof m);
+    m[0].name = "manifest.json"; m[0].data = manifest; m[0].len = strlen(manifest);
+    for (i = 0; i < nx; i++) m[1 + i] = extra[i];
+    p = zb_build(m, 1 + nx, NULL, &n);
+    w = bundle_why(p, n);
+    free(p);
+    return w;
+}
+
+static void unit_bundle(void) {
+    size_t n, off[3], len[3], i, fo, fl;
+    uint8_t sha[3][32], d[32], *p;
+    char why[256], mf[8192], e[3][256];
+    const char* w;
+    zb_mem m[4];
+    int k, ok_flips = 0;
+    /* the standard bundle: each role's span and hash; a file without a
+     * role (the license) checked and not used; an unknown role too */
+    p = bundle_std(YEYE__CAM_BUNDLE_FORMAT, NULL, &n);
+    CHECK(yeye__cam_bundle(p, n, off, len, sha, why, sizeof why) == 0);
+    CHECK(len[0] == sizeof g_fdet - 1 && memcmp(p + off[0], g_fdet, len[0]) == 0);
+    CHECK(len[1] == sizeof g_flm - 1 && memcmp(p + off[1], g_flm, len[1]) == 0);
+    CHECK(len[2] == sizeof g_femb - 1 && memcmp(p + off[2], g_femb, len[2]) == 0);
+    yeye__sha256_of(g_flm, sizeof g_flm - 1, d);
+    CHECK(memcmp(sha[1], d, 32) == 0);
+    CHECK(yeye__zip_find(p, n, "LICENSE.txt", &fo, &fl) == 0 && fl == sizeof g_flic - 1);
+    CHECK(yeye__zip_find(p, n, "LICENSE", &fo, &fl) == 1);
+    CHECK(yeye__zip_find(p, n, "LICENSE.txt.", &fo, &fl) == 1);
+    /* every cut of it is refused, and no cut reads past its end (ASan) */
+    for (i = 0; i < n; i++) CHECK(yeye__cam_bundle(p, i, off, len, sha, why, sizeof why) != 0);
+    /* a flipped byte anywhere: refused, or taken with every span inside */
+    for (i = 0; i < n; i++) {
+        p[i] ^= 0x41;
+        if (yeye__cam_bundle(p, n, off, len, sha, why, sizeof why) == 0) {
+            ok_flips++;
+            for (k = 0; k < 3; k++) CHECK(off[k] <= n && len[k] <= n - off[k]);
+        }
+        p[i] ^= 0x41;
+    }
+    printf("unit: bundle of %u bytes: every cut refused; %d of %u single flips still taken (fields it does not read)\n",
+           (unsigned)n, ok_flips, (unsigned)n);
+    free(p);
+    p = bundle_std(YEYE__CAM_BUNDLE_FORMAT, ", {\"name\": \"LICENSE.txt\", \"role\": \"eye_embedding_fast\", \"bytes\": 17, "
+                                            "\"sha256\": \"ef7a3e5cbd6a1ce7b9b1e20b4dbe0c2b02fd0e5d0fb5fd2bd7ef0b3ec4c3fc2a\"}",
+                   &n);
+    w = bundle_why(p, n);
+    CHECK(strstr(w, "LICENSE.txt: its SHA-256 is not the manifest's") != NULL);
+    free(p);
+    {
+        char ent[256];
+        mf_entry(ent + 2, sizeof ent - 2, "LICENSE.txt", "eye_embedding_fast", g_flic, sizeof g_flic - 1);
+        ent[0] = ',';
+        ent[1] = ' ';
+        p = bundle_std(YEYE__CAM_BUNDLE_FORMAT, ent, &n);
+        CHECK(*bundle_why(p, n) == '\0');
+        free(p);
+        /* a second file of a role */
+        mf_entry(ent + 2, sizeof ent - 2, "LICENSE.txt", "eye_embedding", g_flic, sizeof g_flic - 1);
+        p = bundle_std(YEYE__CAM_BUNDLE_FORMAT, ent, &n);
+        CHECK(strstr(bundle_why(p, n), "two files of role eye_embedding") != NULL);
+        free(p);
+    }
+    /* another format, and a comment after the end record (taken) */
+    p = bundle_std("ysp-eye-cam-models 2", NULL, &n);
+    CHECK(strstr(bundle_why(p, n), "the format is not") != NULL);
+    free(p);
+    {
+        zb_mem c[5];
+        char mfs[4096], ee[4][256];
+        mf_entry(ee[0], sizeof ee[0], "face_detector.onnx", "face_detector", g_fdet, sizeof g_fdet - 1);
+        mf_entry(ee[1], sizeof ee[1], "face_landmarks.onnx", "face_landmarks", g_flm, sizeof g_flm - 1);
+        mf_entry(ee[2], sizeof ee[2], "eye_embedding.onnx", "eye_embedding", g_femb, sizeof g_femb - 1);
+        snprintf(mfs, sizeof mfs, "{\"format\": \"" YEYE__CAM_BUNDLE_FORMAT "\", \"files\": [%s, %s, %s]}", ee[0], ee[1], ee[2]);
+        memset(c, 0, sizeof c);
+        c[0].name = "manifest.json"; c[0].data = mfs; c[0].len = strlen(mfs);
+        c[1].name = "face_detector.onnx"; c[1].data = g_fdet; c[1].len = sizeof g_fdet - 1;
+        c[2].name = "face_landmarks.onnx"; c[2].data = g_flm; c[2].len = sizeof g_flm - 1;
+        c[3].name = "eye_embedding.onnx"; c[3].data = g_femb; c[3].len = sizeof g_femb - 1;
+        p = zb_build(c, 4, "a comment after the end record", &n);
+        CHECK(*bundle_why(p, n) == '\0');
+        free(p);
+        /* compressed, encrypted: refused by name */
+        c[3].method = 8;
+        p = zb_build(c, 4, NULL, &n);
+        CHECK(strstr(bundle_why(p, n), "eye_embedding.onnx: not a stored member") != NULL);
+        free(p);
+        c[3].method = 0;
+        c[2].flags = 1;
+        p = zb_build(c, 4, NULL, &n);
+        CHECK(strstr(bundle_why(p, n), "face_landmarks.onnx: not a stored member") != NULL);
+        free(p);
+        c[2].flags = 0;
+        /* a member the manifest names is missing */
+        p = zb_build(c, 3, NULL, &n);
+        CHECK(strstr(bundle_why(p, n), "eye_embedding.onnx: not a stored member") != NULL);
+        free(p);
+        /* no manifest */
+        p = zb_build(c + 1, 3, NULL, &n);
+        CHECK(strcmp(bundle_why(p, n), "no manifest.json") == 0);
+        free(p);
+        /* a model changed after its hash was written */
+        c[1].data = "DET: a fake face detectoR";
+        p = zb_build(c, 4, NULL, &n);
+        CHECK(strstr(bundle_why(p, n), "face_detector.onnx: its SHA-256 is not the manifest's") != NULL);
+        free(p);
+        c[1].data = g_fdet;
+        c[1].len--;
+        p = zb_build(c, 4, NULL, &n);
+        CHECK(strstr(bundle_why(p, n), "face_detector.onnx: 24 bytes, the manifest says 25") != NULL);
+        free(p);
+        c[1].len++;
+        /* the local header's name differs from the central directory's */
+        p = zb_build(c, 4, NULL, &n);
+        CHECK(yeye__zip_find(p, n, "manifest.json", &fo, &fl) == 0);
+        p[fo + fl + 30] = 'F';   /* face_detector.onnx's local name */
+        CHECK(strstr(bundle_why(p, n), "face_detector.onnx: not a stored member") != NULL);
+        free(p);
+        /* not an archive at all; too short for an end record */
+        CHECK(strcmp(bundle_why((const uint8_t*)mfs, strlen(mfs)), "not a ZIP archive of stored members") == 0);
+        CHECK(strcmp(bundle_why((const uint8_t*)"PK\x05\x06", 4), "not a ZIP archive of stored members") == 0);
+    }
+    /* the manifest's fields, one fault each */
+    memset(m, 0, sizeof m);
+    m[0].name = "face_detector.onnx"; m[0].data = g_fdet; m[0].len = sizeof g_fdet - 1;
+    m[1].name = "face_landmarks.onnx"; m[1].data = g_flm; m[1].len = sizeof g_flm - 1;
+    m[2].name = "eye_embedding.onnx"; m[2].data = g_femb; m[2].len = sizeof g_femb - 1;
+    mf_entry(e[0], sizeof e[0], "face_detector.onnx", "face_detector", g_fdet, sizeof g_fdet - 1);
+    mf_entry(e[1], sizeof e[1], "face_landmarks.onnx", "face_landmarks", g_flm, sizeof g_flm - 1);
+    mf_entry(e[2], sizeof e[2], "eye_embedding.onnx", "eye_embedding", g_femb, sizeof g_femb - 1);
+    snprintf(mf, sizeof mf, "{\"format\": \"" YEYE__CAM_BUNDLE_FORMAT "\", \"files\": [%s, %s]}", e[0], e[1]);
+    CHECK(strcmp(bundle_why_of(mf, m, 3), "manifest.json: no file of role eye_embedding") == 0);
+    CHECK(strcmp(bundle_why_of("{\"format\": \"" YEYE__CAM_BUNDLE_FORMAT "\"}", m, 3), "manifest.json: no files") == 0);
+    CHECK(strstr(bundle_why_of("{\"files\": []}", m, 3), "the format is not") != NULL);
+    CHECK(strstr(bundle_why_of("{\"format\": 1, \"files\": []}", m, 3), "the format is not") != NULL);
+    snprintf(mf, sizeof mf, "{\"format\": \"" YEYE__CAM_BUNDLE_FORMAT "\", \"files\": [%s, %s, %s", e[0], e[1], e[2]);
+    CHECK(strcmp(bundle_why_of(mf, m, 3), "manifest.json: malformed JSON") == 0);
+    snprintf(mf, sizeof mf, "{\"format\": \"" YEYE__CAM_BUNDLE_FORMAT "\", \"files\": [%s, 7]}", e[0]);
+    CHECK(strstr(bundle_why_of(mf, m, 3), "file 2 has no name") != NULL);
+    snprintf(mf, sizeof mf, "{\"format\": \"" YEYE__CAM_BUNDLE_FORMAT "\", \"files\": [{\"name\": \"\", \"bytes\": 1}]}");
+    CHECK(strstr(bundle_why_of(mf, m, 3), "file 1 has no name") != NULL);
+    {
+        /* a name of 128 characters would be cut to the 127 the reader
+         * holds: refused, not matched against a shorter member */
+        char longn[160];
+        memset(longn, 'a', 128);
+        longn[128] = '\0';
+        snprintf(mf, sizeof mf, "{\"format\": \"" YEYE__CAM_BUNDLE_FORMAT "\", \"files\": [{\"name\": \"%s\"}]}", longn);
+        CHECK(strstr(bundle_why_of(mf, m, 3), "file 1 has no name") != NULL);
+        longn[127] = '\0';
+        snprintf(mf, sizeof mf, "{\"format\": \"" YEYE__CAM_BUNDLE_FORMAT "\", \"files\": [{\"name\": \"%s\"}]}", longn);
+        CHECK(strstr(bundle_why_of(mf, m, 3), "has no sha256") != NULL);
+    }
+    snprintf(mf, sizeof mf, "{\"format\": \"" YEYE__CAM_BUNDLE_FORMAT "\", \"files\": [{\"name\": \"x\", \"bytes\": 1, "
+                            "\"sha256\": \"%064d\"}]}", 7);
+    CHECK(strstr(bundle_why_of(mf, m, 3), "x: not a stored member") != NULL);
+    snprintf(mf, sizeof mf, "{\"format\": \"" YEYE__CAM_BUNDLE_FORMAT "\", \"files\": [{\"name\": \"x\", \"bytes\": 1, "
+                            "\"sha256\": \"%063d\"}]}", 7);
+    CHECK(strstr(bundle_why_of(mf, m, 3), "x has no sha256 of 64 hex digits") != NULL);
+    snprintf(mf, sizeof mf, "{\"format\": \"" YEYE__CAM_BUNDLE_FORMAT "\", \"files\": [{\"name\": \"x\", \"bytes\": 1, "
+                            "\"sha256\": \"%065d\"}]}", 7);
+    CHECK(strstr(bundle_why_of(mf, m, 3), "x has no sha256 of 64 hex digits") != NULL);
+    snprintf(mf, sizeof mf, "{\"format\": \"" YEYE__CAM_BUNDLE_FORMAT "\", \"files\": [{\"name\": \"x\", \"bytes\": 1, "
+                            "\"sha256\": \"%063dg\"}]}", 7);
+    CHECK(strstr(bundle_why_of(mf, m, 3), "x has no sha256 of 64 hex digits") != NULL);
+    snprintf(mf, sizeof mf, "{\"format\": \"" YEYE__CAM_BUNDLE_FORMAT "\", \"files\": [{\"name\": \"x\", \"bytes\": -1, "
+                            "\"sha256\": \"%064d\"}]}", 7);
+    CHECK(strstr(bundle_why_of(mf, m, 3), "x has no bytes") != NULL);
+    snprintf(mf, sizeof mf, "{\"format\": \"" YEYE__CAM_BUNDLE_FORMAT "\", \"files\": [{\"name\": \"x\", "
+                            "\"sha256\": \"%064d\"}]}", 7);
+    CHECK(strstr(bundle_why_of(mf, m, 3), "x has no bytes") != NULL);
+    {
+        /* 33 entries (without a role, so none is a second of its role) */
+        char nr[256];
+        size_t q = (size_t)snprintf(mf, sizeof mf, "{\"format\": \"" YEYE__CAM_BUNDLE_FORMAT "\", \"files\": [");
+        mf_entry(nr, sizeof nr, "face_detector.onnx", NULL, g_fdet, sizeof g_fdet - 1);
+        for (k = 0; k < 33; k++) q += (size_t)snprintf(mf + q, sizeof mf - q, "%s%s", k ? ", " : "", nr);
+        snprintf(mf + q, sizeof mf - q, "]}");
+        CHECK(strcmp(bundle_why_of(mf, m, 3), "manifest.json: over 32 files") == 0);
+    }
+    {
+        /* a manifest over 64 KB */
+        char* big = (char*)malloc(70000);
+        memset(big, ' ', 69999);
+        big[69999] = '\0';
+        {
+            static const char head[] = "{\"format\": \"" YEYE__CAM_BUNDLE_FORMAT "\", \"files\": []}";
+            memcpy(big, head, sizeof head - 1);
+        }
+        CHECK(strcmp(bundle_why_of(big, m, 3), "manifest.json is over 64 KB") == 0);
+        free(big);
+    }
+    /* the archive's own structure: the end record's counts and offsets */
+    p = bundle_std(YEYE__CAM_BUNDLE_FORMAT, NULL, &n);
+    {
+        uint8_t* q = p + n - 22;
+        uint8_t keep[22];
+        memcpy(keep, q, 22);
+        zb_put16(q + 4, 1);   /* another disk */
+        CHECK(strcmp(bundle_why(p, n), "not a ZIP archive of stored members") == 0);
+        memcpy(q, keep, 22);
+        zb_put16(q + 8, 4);   /* entries on this disk differ from the total */
+        CHECK(strcmp(bundle_why(p, n), "not a ZIP archive of stored members") == 0);
+        memcpy(q, keep, 22);
+        zb_put32(q + 16, (uint32_t)n);   /* the central directory after the end */
+        CHECK(strcmp(bundle_why(p, n), "not a ZIP archive of stored members") == 0);
+        memcpy(q, keep, 22);
+        zb_put32(q + 12, yeye__zle32(keep + 12) + 1);   /* one byte too long */
+        CHECK(strcmp(bundle_why(p, n), "not a ZIP archive of stored members") == 0);
+        memcpy(q, keep, 22);
+        zb_put16(q + 20, 1);   /* a comment the file does not have */
+        CHECK(strcmp(bundle_why(p, n), "not a ZIP archive of stored members") == 0);
+        memcpy(q, keep, 22);
+        CHECK(*bundle_why(p, n) == '\0');
+    }
+    free(p);
+    {
+        /* the last member's sizes run 4 bytes into the central directory
+         * (its signature), and the manifest names those bytes and their
+         * hash: the data must end before the directory */
+        char lic4[64], ent[256];
+        uint32_t cdo;
+        memcpy(lic4, g_flic, sizeof g_flic - 1);
+        memcpy(lic4 + sizeof g_flic - 1, "PK\x01\x02", 4);
+        mf_entry(ent + 2, sizeof ent - 2, "LICENSE.txt", NULL, lic4, sizeof g_flic - 1 + 4);
+        ent[0] = ',';
+        ent[1] = ' ';
+        p = bundle_std(YEYE__CAM_BUNDLE_FORMAT, ent, &n);
+        CHECK(strstr(bundle_why(p, n), "LICENSE.txt: 17 bytes, the manifest says 21") != NULL);
+        cdo = yeye__zle32(p + n - 22 + 16);
+        for (i = cdo; i + 46 <= n - 22; i += 46 + yeye__zle16(p + i + 28)) {
+            if (yeye__zle16(p + i + 28) == 11 && memcmp(p + i + 46, "LICENSE.txt", 11) == 0) {
+                zb_put32(p + i + 20, (uint32_t)(sizeof g_flic - 1 + 4));
+                zb_put32(p + i + 24, (uint32_t)(sizeof g_flic - 1 + 4));
+            }
+        }
+        CHECK(strstr(bundle_why(p, n), "LICENSE.txt: not a stored member") != NULL);
+        free(p);
     }
 }
 
@@ -2766,8 +3177,16 @@ static yeye__ort_st YEYE__ORTCALL gv_mem(int a, int b, void** out) { (void)a; (v
 static yeye__ort_st YEYE__ORTCALL gv_opt(void** out) { *out = gv_new(GV_OPT); return NULL; }
 static yeye__ort_st YEYE__ORTCALL gv_opt_int(void* o, int v) { (void)o; (void)v; return NULL; }
 static yeye__ort_st YEYE__ORTCALL gv_cfg(void* o, const char* k, const char* v) { (void)o; (void)k; (void)v; return NULL; }
+/* the first bytes of each model the sessions got, in the order made */
+static char g_gv_seen[3][8];
+static int g_gv_nseen;
 static yeye__ort_st YEYE__ORTCALL gv_ses(const void* env, const void* bytes, size_t n, const void* opt, void** out) {
-    (void)env; (void)bytes; (void)n; (void)opt;
+    (void)env; (void)opt;
+    if (g_gv_nseen < 3) {
+        memset(g_gv_seen[g_gv_nseen], 0, 8);
+        memcpy(g_gv_seen[g_gv_nseen], bytes, n < 7 ? n : 7);
+        g_gv_nseen++;
+    }
     *out = gv_new(GV_SES);
     return NULL;
 }
@@ -2912,6 +3331,81 @@ static void unit_ort_given(void) {
     for (i = 0; i < 3; i++) {
         snprintf(file, sizeof file, "%s/%s", dir, names[i]);
         remove(file);
+    }
+    /* v0.5.0: cam.model_dir naming a bundle file. Each session gets its
+     * role's member, the TEXT records carry each member's hash, and a
+     * bundle whose hash does not match fails the connect with the reason */
+    {
+        size_t bn = 0;
+        uint8_t* b = bundle_std(YEYE__CAM_BUNDLE_FORMAT, NULL, &bn);
+        uint8_t dg[32];
+        char hx[65], want[160];
+        yrt_ring_desc rd;
+        yrt_ring ring;
+        static unsigned char ring_mem[YRT_RING_BYTES(1 << 10)];
+        static yrt_event ev[256];
+        char mtext[2048];
+        size_t mt = 0;
+        int m, q;
+        FILE* fp;
+        snprintf(file, sizeof file, "%s/models.zip", dir);
+        fp = fopen(file, "wb");
+        CHECK(fp && fwrite(b, 1, bn, fp) == bn);
+        if (fp) fclose(fp);
+        memset(&rd, 0, sizeof rd);
+        rd.memory = ring_mem;
+        rd.bytes = sizeof ring_mem;
+        CHECK(yrt_ring_open(&ring, &rd));
+        d.ring = &ring;
+        cd.model_dir = file;
+        g_gv_nseen = 0;
+        memset(g_gv_made, 0, sizeof g_gv_made);
+        memset(g_gv_freed, 0, sizeof g_gv_freed);
+        CHECK(yeye_open(&g_eye_given, &d));
+        k = yeye_wait_running(&g_eye_given, YRT_S(10));
+        CHECK(k == YEYE_RUNNING);
+        CHECK(g_gv_nseen == 3);
+        printf("unit: a bundle: %s, sessions got \"%s\", \"%s\", \"%s\"\n", yeye_state_name(k), g_gv_seen[0], g_gv_seen[1],
+               g_gv_seen[2]);
+        CHECK(strcmp(g_gv_seen[0], "DET: a ") == 0 && strcmp(g_gv_seen[1], "LM: a f") == 0 &&
+              strcmp(g_gv_seen[2], "EMB: a ") == 0);
+        yeye_close(&g_eye_given);
+        CHECK(g_gv_made[GV_SES] == 3 && g_gv_freed[GV_SES] == 3);
+        while ((m = yrt_ring_drain(&ring, ev, 256)) > 0)
+            for (q = 0; q < m; q++)
+                if (ev[q].source == YRT_SRC_EYE && ev[q].kind == YEYE_REC_TEXT && strncmp(ev[q].u.text, "model ", 6) == 0) {
+                    size_t tk = strnlen(ev[q].u.text + 6, sizeof ev[q].u.text - 6);
+                    if (mt + tk < sizeof mtext) { memcpy(mtext + mt, ev[q].u.text + 6, tk); mt += tk; }
+                }
+        mtext[mt] = '\0';
+        yeye__sha256_of(g_femb, sizeof g_femb - 1, dg);
+        yeye__cam_hex(dg, 32, hx);
+        snprintf(want, sizeof want, "eye_embedding.onnx sha256:%s", hx);
+        CHECK(strstr(mtext, want) != NULL);
+        yrt_ring_close(&ring);
+        d.ring = NULL;
+        /* the embedding member changed after the manifest was written */
+        free(b);
+        b = bundle_std(YEYE__CAM_BUNDLE_FORMAT, NULL, &bn);
+        {
+            size_t fo, fl;
+            CHECK(yeye__zip_find(b, bn, "eye_embedding.onnx", &fo, &fl) == 0);
+            b[fo] ^= 0x20;
+        }
+        fp = fopen(file, "wb");
+        CHECK(fp && fwrite(b, 1, bn, fp) == bn);
+        if (fp) fclose(fp);
+        g_gv_nseen = 0;
+        CHECK(yeye_open(&g_eye_given, &d));
+        CHECK(yeye_wait_running(&g_eye_given, YRT_S(10)) == YEYE_ERR_STATE && yeye_state(&g_eye_given) == YEYE_FAILED);
+        printf("unit: a damaged bundle: %s\n", yeye_error(&g_eye_given));
+        CHECK(strstr(yeye_error(&g_eye_given), "the model bundle") != NULL &&
+              strstr(yeye_error(&g_eye_given), "eye_embedding.onnx: its SHA-256 is not the manifest's") != NULL);
+        CHECK(g_gv_nseen == 0);
+        yeye_close(&g_eye_given);
+        free(b);
+        remove(file);
+        cd.model_dir = dir;
     }
     rmdir(dir);
 }
@@ -3073,6 +3567,7 @@ int main(int argc, char** argv) {
         unit_ridge();
         unit_strip();
         unit_sha();
+        unit_bundle();
         unit_face();
         unit_warp();
         unit_smooth();

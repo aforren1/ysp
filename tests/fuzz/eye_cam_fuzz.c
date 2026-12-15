@@ -2,7 +2,7 @@
  * that takes a camera frame, the caller's frame description, or a model's
  * output (the runtime's floats are untrusted: a changed or damaged model
  * gives any values, NaN too). The first input byte picks the target (its
- * value mod 6), the rest is its input:
+ * value mod 7), the rest is its input:
  *   0  the eye strip (yeye__cam_strip) on a frame of input-chosen size,
  *      format and pitch, its pixels and its 478 landmarks from the input
  *   1  the detector's decode (yeye__cam_decode): scores and boxes from the
@@ -13,6 +13,12 @@
  *   3  yeye__cam_frame_check on an input-made yeye_frame
  *   4  the ridge and its prediction on input values, sizes from the input
  *   5  the resize and CLAHE on gray images of input-chosen size
+ *   6  the model bundle (v0.5.0, yeye__cam_bundle): with the next byte
+ *      even, the rest as a whole archive; odd, a stored ZIP made here of
+ *      the input's manifest.json and three fixed models, then up to 3 of
+ *      its bytes set from the input (so the manifest's JSON, the hashes and
+ *      the archive's fields are reached). A bundle taken must give spans
+ *      inside the archive and each span's SHA-256
  * Every input must return without a sanitizer report.
  *
  * libFuzzer, clang:
@@ -33,7 +39,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define NT 6
+#define NT 7
 
 static volatile unsigned g_sink;
 
@@ -185,6 +191,105 @@ static void t_resize(rd* r) {
     g_sink += a[0] + (rc == 0 ? q[0] : 0u);
 }
 
+/* --- 6: the model bundle --- */
+
+static const char g_zdet[] = "DET model", g_zlm[] = "LM model bytes", g_zemb[] = "EMB model, a little longer";
+static uint8_t g_zip[1 << 16];
+
+static void z16(uint8_t* p, unsigned v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
+static void z32(uint8_t* p, uint32_t v) { z16(p, v & 0xffffu); z16(p + 2, v >> 16); }
+
+/* A stored ZIP of manifest.json (m, ml) and the three models, as
+ * tools/vendor_eye_cam.py lays one out. Its length, or 0 if it does not
+ * fit. */
+static size_t make_zip(const uint8_t* m, size_t ml) {
+    const char* names[4] = { "manifest.json", "face_detector.onnx", "face_landmarks.onnx", "eye_embedding.onnx" };
+    const void* data[4];
+    size_t len[4], off = 0, lho[4], cd, need = 22;
+    int i;
+    data[0] = m; len[0] = ml;
+    data[1] = g_zdet; len[1] = sizeof g_zdet - 1;
+    data[2] = g_zlm; len[2] = sizeof g_zlm - 1;
+    data[3] = g_zemb; len[3] = sizeof g_zemb - 1;
+    for (i = 0; i < 4; i++) need += 76 + 2 * strlen(names[i]) + len[i];
+    if (need > sizeof g_zip) return 0;
+    memset(g_zip, 0, need);
+    for (i = 0; i < 4; i++) {
+        size_t nl = strlen(names[i]);
+        lho[i] = off;
+        z32(g_zip + off, 0x04034b50u);
+        z16(g_zip + off + 4, 20);
+        z32(g_zip + off + 18, (uint32_t)len[i]);
+        z32(g_zip + off + 22, (uint32_t)len[i]);
+        z16(g_zip + off + 26, (unsigned)nl);
+        memcpy(g_zip + off + 30, names[i], nl);
+        if (len[i]) memcpy(g_zip + off + 30 + nl, data[i], len[i]);
+        off += 30 + nl + len[i];
+    }
+    cd = off;
+    for (i = 0; i < 4; i++) {
+        size_t nl = strlen(names[i]);
+        z32(g_zip + off, 0x02014b50u);
+        z16(g_zip + off + 6, 20);
+        z32(g_zip + off + 20, (uint32_t)len[i]);
+        z32(g_zip + off + 24, (uint32_t)len[i]);
+        z16(g_zip + off + 28, (unsigned)nl);
+        z32(g_zip + off + 42, (uint32_t)lho[i]);
+        memcpy(g_zip + off + 46, names[i], nl);
+        off += 46 + nl;
+    }
+    z32(g_zip + off, 0x06054b50u);
+    z16(g_zip + off + 8, 4);
+    z16(g_zip + off + 10, 4);
+    z32(g_zip + off + 12, (uint32_t)(off - cd));
+    z32(g_zip + off + 16, (uint32_t)cd);
+    return off + 22;
+}
+
+static void bundle_check(const uint8_t* p, size_t n) {
+    size_t off[3], len[3];
+    uint8_t sha[3][32], d[32];
+    char why[200];
+    int k;
+    if (yeye__cam_bundle(p, n, off, len, sha, why, sizeof why) != 0) {
+        g_sink += (unsigned)why[0];
+        return;
+    }
+    for (k = 0; k < 3; k++) {
+        if (off[k] > n || len[k] > n - off[k]) abort();
+        yeye__sha256_of(p + off[k], len[k], d);
+        if (memcmp(d, sha[k], 32) != 0) abort();
+    }
+}
+
+static void t_bundle(rd* r) {
+    unsigned mode = rd_u8(r);
+    if (!(mode & 1)) {
+        /* the rest as the archive; a copy, so a read past it is ASan's */
+        size_t n = r->n - r->i;
+        uint8_t* p = (uint8_t*)malloc(n ? n : 1);
+        if (n) memcpy(p, r->p + r->i, n);
+        bundle_check(p, n);
+        free(p);
+        return;
+    }
+    {
+        unsigned np = rd_u8(r) % 4, k;
+        unsigned at[3], val[3];
+        size_t n, z;
+        uint8_t* p;
+        for (k = 0; k < np; k++) { at[k] = rd_u16(r); val[k] = rd_u8(r); }
+        z = make_zip(r->p + r->i, r->n - r->i);
+        if (!z) return;
+        for (k = 0; k < np; k++) g_zip[at[k] % z] = (uint8_t)val[k];
+        n = z;
+        p = (uint8_t*)malloc(n);
+        memcpy(p, g_zip, n);
+        bundle_check(p, n);
+        free(p);
+    }
+}
+
 static void run_one(const uint8_t* data, size_t size) {
     rd r;
     if (size < 1) return;
@@ -192,6 +297,7 @@ static void run_one(const uint8_t* data, size_t size) {
     r.n = size - 1;
     r.i = 0;
     switch (data[0] % NT) {
+    case 6: t_bundle(&r); break;
     case 0: t_strip(&r); break;
     case 1: t_decode(&r); break;
     case 2: t_geometry(&r); break;
@@ -235,12 +341,43 @@ static size_t seed(int t, uint8_t* o, size_t cap, int variant) {
         }
     }
     if (t == 1 && variant) o[5 + 600] = 255;  /* one score from the input's floats */
+    if (t == 6) {
+        /* a bundle the reader takes: the manifest with the three models'
+         * hashes (variant 1: the same archive whole, the raw path) */
+        static const char* const role[3] = { "face_detector", "face_landmarks", "eye_embedding" };
+        static const char* const file[3] = { "face_detector.onnx", "face_landmarks.onnx", "eye_embedding.onnx" };
+        const char* data[3];
+        size_t len[3], k = 0, z;
+        char* mf;
+        data[0] = g_zdet; len[0] = sizeof g_zdet - 1;
+        data[1] = g_zlm; len[1] = sizeof g_zlm - 1;
+        data[2] = g_zemb; len[2] = sizeof g_zemb - 1;
+        o[1] = 1;
+        o[2] = 0;
+        mf = (char*)o + 3;
+        k = (size_t)snprintf(mf, cap - 3, "{\"format\": \"" YEYE__CAM_BUNDLE_FORMAT "\", \"files\": [");
+        for (i = 0; i < 3; i++) {
+            uint8_t d[32];
+            char hx[65];
+            yeye__sha256_of(data[i], len[i], d);
+            yeye__cam_hex(d, 32, hx);
+            k += (size_t)snprintf(mf + k, cap - 3 - k, "%s{\"name\": \"%s\", \"role\": \"%s\", \"bytes\": %u, \"sha256\": \"%s\"}",
+                                  i ? ", " : "", file[i], role[i], (unsigned)len[i], hx);
+        }
+        k += (size_t)snprintf(mf + k, cap - 3 - k, variant == 2 ? "], \"x\": [1, {\"a\": \"\\u0041\"}]}" : "]}");
+        n = 3 + k;
+        if (variant == 1 && (z = make_zip((const uint8_t*)mf, k)) != 0 && z + 2 <= cap) {
+            o[1] = 0;
+            memcpy(o + 2, g_zip, z);
+            n = 2 + z;
+        }
+    }
     return n;
 }
 
 int main(int argc, char** argv) {
     static uint8_t buf[1 << 15];
-    static const char* const name[NT] = { "strip", "decode", "geometry", "frame", "ridge", "resize" };
+    static const char* const name[NT] = { "strip", "decode", "geometry", "frame", "ridge", "resize", "bundle" };
     long long per = argc > 1 ? atoll(argv[1]) : 10000, it;
     int t, v;
     yeye__cam_anchors(g_net.anchors);
