@@ -1396,7 +1396,7 @@ static void test_cal(void) {
  * Windows' does: two quick reads match, and a wait that took two equal
  * reads for a clock that does not move gave up at once (the open's wait
  * and a command's, before v0.4.3; MinGW and MSVC in CI). */
-static volatile int g_slow_reader = 0;
+static volatile int g_slow_reader = 0;   /* the reader's sleep a read, us */
 #if defined(_WIN32)
 static DWORD g_main_tid;
 static int on_main(void) { return GetCurrentThreadId() == g_main_tid; }
@@ -1406,7 +1406,8 @@ static int on_main(void) { return pthread_equal(pthread_self(), g_main_th); }
 #endif
 static int64_t slow_now(void* ctx) {
     (void)ctx;
-    if (FAKE_LD(&g_slow_reader) && !on_main()) (void)yrt_sleep_ns(YRT_US(200));
+    int us = FAKE_LD(&g_slow_reader);
+    if (us && !on_main()) (void)yrt_sleep_ns(YRT_US(us));
     return yrt_now_ns() / 100 * 100;
 }
 
@@ -1420,7 +1421,7 @@ static void test_cal_race(void) {
     CHECK(yeye_open(e, &d));
     CHECK(yeye_wait_running(e, YRT_S(2)) == YEYE_RUNNING);
     CHECK(yeye_command(e, "x = 1", NULL, 0, YRT_S(1)) == YEYE_OK);
-    FAKE_ST(&g_slow_reader, 1);
+    FAKE_ST(&g_slow_reader, 200);
     for (it = 0; it < runs; it++) {
         int what = (it & 1) ? YEYE_CAL_VALIDATE : YEYE_CAL_CALIBRATE;
         int64_t end;
@@ -1447,6 +1448,57 @@ static void test_cal_race(void) {
     }
     FAKE_ST(&g_slow_reader, 0);
     CHECKF(stale == 0, "%d of %d starts showed the last procedure's end", stale, runs);
+    yeye_close(e);
+    CHECK(F->overlap == 0);
+}
+
+/* A request that returned: the state it changed shows at once (v0.6.1).
+ * Before, the reader let the caller return, then read its clock, then
+ * published, so a yeye_record_state() right after a start that returned
+ * YEYE_OK could show STARTING (CI, Linux nothreads-cxx). Here the reader's
+ * clock sleeps 1 ms a read, which keeps that window open at each request;
+ * the caller spins (desc.now) and reads within microseconds. */
+static void test_publish_race(void) {
+    yeye_desc d;
+    yeye_tracker* e = &g_e;
+    yeye_stats st;
+    int it, runs = 8, n_checks = 0, stale = 0;
+    int64_t t0;
+#define PUB_CHECK(c) do { n_checks++; if (!(c) && !stale++) printf("stale %s:%d: %s\n", __FILE__, __LINE__, #c); } while (0)
+    reset_all();
+    base_desc(&d);
+    d.now = slow_now;
+    CHECK(yeye_open(e, &d));
+    CHECK(yeye_wait_running(e, YRT_S(2)) == YEYE_RUNNING);
+    FAKE_ST(&g_slow_reader, 1000);
+    t0 = yrt_now_ns();
+    for (it = 0; it < runs; it++) {
+        CHECK(yeye_record_start(e, YRT_S(2)) == YEYE_OK);
+        PUB_CHECK(yeye_record_state(e) == YEYE_RECORD_ON);
+        yeye_stats_get(e, &st);
+        PUB_CHECK(st.record == YEYE_RECORD_ON);
+        /* a failed command between two that succeed: last_result changes at
+         * each request */
+        CHECK(yeye_command(e, "bad command", NULL, 0, YRT_S(2)) == YEYE_ERR_TRACKER);
+        yeye_stats_get(e, &st);
+        PUB_CHECK(st.last_result == YEYE_ERR_TRACKER);
+        CHECK(yeye_record_stop(e, YRT_S(2)) == YEYE_OK);
+        PUB_CHECK(yeye_record_state(e) == YEYE_RECORD_OFF);
+        yeye_stats_get(e, &st);
+        PUB_CHECK(st.record == YEYE_RECORD_OFF && st.last_result == YEYE_OK);
+        CHECK(yeye_command(e, "bad command", NULL, 0, YRT_S(2)) == YEYE_ERR_TRACKER);
+        CHECK(yeye_file_open(e, "pub.edf", YRT_S(2)) == YEYE_OK);
+        yeye_stats_get(e, &st);
+        PUB_CHECK(st.last_result == YEYE_OK);
+        CHECK(yeye_command(e, "bad command", NULL, 0, YRT_S(2)) == YEYE_ERR_TRACKER);
+        CHECK(yeye_file_close(e, YRT_S(2)) == YEYE_OK);
+        yeye_stats_get(e, &st);
+        PUB_CHECK(st.last_result == YEYE_OK);
+    }
+    FAKE_ST(&g_slow_reader, 0);
+    printf("publish race: %d of %d reads stale, %.2f s\n", stale, n_checks, (double)(yrt_now_ns() - t0) / 1e9);
+    CHECKF(stale == 0, "%d of %d reads right after a request showed the state from before it", stale, n_checks);
+#undef PUB_CHECK
     yeye_close(e);
     CHECK(F->overlap == 0);
 }
@@ -1892,6 +1944,7 @@ int main(int argc, char** argv) {
     test_close_and_files();
     test_cal();
     test_cal_race();
+    test_publish_race();
     test_marks();
     test_connect();
     test_sched();

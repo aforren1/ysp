@@ -95,7 +95,10 @@ def test_neon(neon):
         assert info["serial"] == "MOCK-MODULE-1"   # the mock's module serial
         # Pupil devices send samples without a recording
         assert wait_for(lambda: eye.newest() is not None, 5.0)
-        time.sleep(0.5)
+        # a count, not a sleep: the mock sends 200 a second but does not
+        # catch up when late, and under Rosetta on a loaded macOS runner it
+        # sent 43 in a 0.5 s sleep. The deadline still fails a stalled feed
+        assert wait_for(lambda: eye.stats()["stream_pending"] > 50, 10.0), eye.stats()["stream_pending"]
         s = eye.newest()
         assert s.flags & ye.SampleFlag.LEFT and 0 <= s.x_left <= 1600
         assert 0.0 <= ye.now() - s.t < 0.5
@@ -187,6 +190,9 @@ def test_core(tmp_path):
             eye.mark("TRIAL_1")
             assert wait_for(lambda: any(r.get("kind") == "annotation" and r["payload"].get("label") == "TRIAL_1"
                                         for r in jsonl(log)), 3.0)
+            # a count with a deadline, as in test_neon: this mock does not
+            # catch up when late either
+            assert wait_for(lambda: eye.stats()["stream_pending"] > 20, 10.0), eye.stats()["stream_pending"]
             cols = eye.samples()
             assert len(cols["t"]) > 20
     finally:

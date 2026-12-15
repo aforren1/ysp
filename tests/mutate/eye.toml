@@ -560,6 +560,21 @@ replace = """            rc = be->cal(e, YEYE__CAL_STOP, 0, 0.0f, 0.0f);
 """
 
 [[mutant]]
+id = "eye-60"
+name = "a request's state published after its caller returns"
+test = "eye"
+why = "v0.6.1: a yeye_record_state() or yeye_stats_get() right after a request returned must show what the request changed. test_publish_race slows the reader's clock (1 ms a read), which keeps the window between the finish and the step's publish open: 56 of 56 reads stale without the publish in the finish."
+find = """    e->st.last_result = rc;
+    /* in the lock that lets the caller return: published later, a
+     * yeye_record_state() or yeye_stats_get() right after the return read
+     * the state from before the request (STARTING after a start that
+     * returned YEYE_OK; v0.6.1) */
+    yeye__publish_locked(e);
+"""
+replace = """    e->st.last_result = rc;
+"""
+
+[[mutant]]
 id = "pupil-01"
 name = "seconds to ns truncated"
 test = "pupil"

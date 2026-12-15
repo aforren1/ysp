@@ -185,6 +185,7 @@ def test_one_eyelink_instance(eye):
 
 def test_newest_and_stream(eye):
     assert eye.newest() is None   # EyeLink sends samples only while recording
+    t0 = ye.now()
     eye.record_start()
     assert eye.record_state == ye.RecordState.ON
     assert wait_for(lambda: eye.newest() is not None)
@@ -201,7 +202,10 @@ def test_newest_and_stream(eye):
     eye.record_stop()
     cols = eye.samples()
     n = len(cols["t"])
-    assert 400 <= n <= 800, n   # 1 kHz for about 0.5 s
+    # 1 kHz from the start to the stop: at least the 0.5 s sleep, at most
+    # the time that passed (a loaded runner stretches the sleep, and the
+    # fake catches up), 25 to spare, as test_eye_mouse.py
+    assert 400 <= n <= 1000 * (ye.now() - t0) + 25, n
     assert set(len(v) for v in cols.values()) == {n}
     seq = list(cols["seq"])
     assert seq == list(range(seq[0], seq[0] + n)), "a gap in the stream"

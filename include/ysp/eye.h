@@ -1,4 +1,4 @@
-/* ysp/eye.h - v0.6.0 - public domain single-header eye-tracker glue
+/* ysp/eye.h - v0.6.1 - public domain single-header eye-tracker glue
  *
  *   One API for eye trackers, with backends: SR Research EyeLink, Pupil
  *   Labs Neon, Pupil Labs Core, a mouse emulation and a webcam. A tracker instance connects, says
@@ -660,6 +660,13 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.6.1 - A request that returns shows its state at once. The reader
+ *          let a waiting caller return, then published the state at the end
+ *          of its step, so a yeye_record_state() right after a
+ *          yeye_record_start() that returned YEYE_OK could give
+ *          YEYE_RECORD_STARTING (CI, Linux), and yeye_stats_get() the
+ *          last_result and record from before the request. The reader now
+ *          publishes in the lock that ends the request. No API change.
  *   v0.6.0 - yeye_cal_shown(e, target_seq, onset_ns): the caller gives the
  *          flip onset of the first frame that drew a target. The webcam
  *          starts that target's capture settle_ns after the onset, not
@@ -821,6 +828,9 @@
  *          eye-event stream leaves gaze running; a close during a connect
  *          waits for one step only; WSAStartup paired on failed opens.
  *
+ *   STATUS: v0.6.1, 2026-12-15: test_publish_race in tests/adapt/eye_test.c
+ *   (the reader's clock 1 ms a read; record start and stop, commands and
+ *   file requests): 56 of 56 reads stale before the fix, 0 after.
  *   STATUS: v0.6.0, 2026-12-15: yeye_cal_shown() and the CAL_TARGET
  *   records against tests/adapt/eye_mouse_test.c (the whole core on a test
  *   clock) and eye_test.c (the fake libeyelink_core); the webcam's windows
@@ -887,8 +897,8 @@
 
 #define YEYE_VERSION_MAJOR 0
 #define YEYE_VERSION_MINOR 6
-#define YEYE_VERSION_PATCH 0
-#define YEYE_VERSION_STRING "0.6.0"
+#define YEYE_VERSION_PATCH 1
+#define YEYE_VERSION_STRING "0.6.1"
 
 #include "ysp/rt.h"
 #include "ysp/input.h"
@@ -10519,13 +10529,18 @@ static void yeye__conn_join(yeye_tracker* e) {
 
 /* --- the lifecycle ------------------------------------------------------------------ */
 
-static void yeye__publish(yeye_tracker* e) {
-    yeye__lock(yeye__mx(e));
+/* The lock held */
+static void yeye__publish_locked(yeye_tracker* e) {
     e->snap = e->st;
     e->info_snap = e->info;
     /* a calibration the reader has not taken yet: yeye_cal_start() showed
      * STARTING, and the last procedure's result must not come back over it */
     if (!(e->req.state == YEYE__REQ_QUEUED && e->req.op == YEYE__OP_CAL_START)) e->cal_snap = e->cal;
+}
+
+static void yeye__publish(yeye_tracker* e) {
+    yeye__lock(yeye__mx(e));
+    yeye__publish_locked(e);
     yeye__unlock(yeye__mx(e));
 }
 
@@ -10870,6 +10885,11 @@ static void yeye__finish(yeye_tracker* e, int rc) {
     e->req.result = rc;
     e->req.state = e->req.waiter ? YEYE__REQ_DONE : YEYE__REQ_FREE;
     e->st.last_result = rc;
+    /* in the lock that lets the caller return: published later, a
+     * yeye_record_state() or yeye_stats_get() right after the return read
+     * the state from before the request (STARTING after a start that
+     * returned YEYE_OK; v0.6.1) */
+    yeye__publish_locked(e);
     yeye__unlock(yeye__mx(e));
 }
 
