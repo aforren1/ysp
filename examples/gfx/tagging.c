@@ -1,15 +1,17 @@
 /* tagging.c - frequency tagging (SSVEP, RIFT): objects and a region of
  * the screen, each modulated at its own frequency, waveform and phase, on
  * a plain display or at the PROPixx's QUAD4X (480 Hz) or QUAD12X (1440
- * Hz) sub-frames. Step 1 of docs/frequency_tagging_design.md: the C path
- * with no header change.
+ * Hz) sub-frames. Step 1 of docs/frequency_tagging_design.md, on step 2's
+ * calls (its 2.5: ysp/timeline.h 0.9.0's periodic segments and slot
+ * values).
  *
- * Each tag is a ysp/timeline.h repeat track on one stimulus field:
- *   A  a gabor's contrast, a sine (three COSINE keys), default 7.5 Hz,
+ * Each tag is a periodic segment (ytl_periodic()) on one stimulus field's
+ * channel, in one sequence from base time 0, open (to the end of the run):
+ *   A  a gabor's contrast, a sine, default 7.5 Hz,
  *      0 to 0.8; a tag monitor patch in the top-left corner (a GRATING
  *      with sf 0, so g = 1: Lbg (1 + contrast)) copies it, for a
  *      photodiode
- *   B  a disc's gate, a square (two STEP keys), default 12 Hz, 50% duty
+ *   B  a disc's gate, a square, default 12 Hz, 50% duty
  *   C  a patch's red channel, a sine, default 9 Hz, 0.2 to 0.8, phase
  *      pi/2; not drawn at QUAD12X, which shows each channel as gray
  *   R  the right third of the image: a black MULTIPLY rectangle whose
@@ -23,32 +25,37 @@
  *   - a square needs N = R / f slots a cycle, and duty x N and its phase
  *     in slots, each within 0.1% of a whole number; else it is refused
  *     with the two nearest exact frequencies (exit 3), or with --snap it
- *     takes the nearer one. Its period is N slots.
+ *     takes the nearer one. It is frame-locked: N slots of T / n.
  *   - a sine is refused at or above R / 2, and warned below 6 slots a
  *     cycle with its image at R - f and that image's level (an ideal
- *     sample-and-hold). A sine with a whole N has a period of N slots; any
- *     other has 1 / f in whole ns.
+ *     sample-and-hold). A sine with a whole N is frame-locked; any other
+ *     is time-locked, with a period of 1 / f in whole ns.
  *   - a tag at 3 to 60 Hz with a depth over 0.2 on more than a quarter of
  *     the image gets a photosensitive-epilepsy warning line, never a
  *     refusal.
+ * The header rounds a square's duty and phase to whole slots; the rule
+ * only checks that they are whole within 0.1%. A frame-locked period is
+ * N x T / n as a double, not rounded to ns, so its edges stay on the slot
+ * grid for any run length (timeline.h, PERIODIC).
  *
- * THE TIME A TRACK IS READ AT is the vblank grid's: the frame's vblank
+ * THE TIME A TAG IS READ AT is the vblank grid's: the frame's vblank
  * count from the first frame times the period measured at the first frame,
  * plus the sub-frame's onset in the layout. Not the predicted onset: that
  * follows the display's real period, which a fit over the first seconds
- * misses by ppm (screen.md: 1 to 41 ppm after 2 s), so a track whose
+ * misses by ppm (screen.md: 1 to 41 ppm after 2 s), so a tag whose
  * period is N slots of that fit slips one slot when the error adds up to
- * half a slot (at 6 ppm: about 1 minute at QUAD12X). On the grid a track
+ * half a slot (at 6 ppm: about 1 minute at QUAD12X). On the grid a tag
  * of N slots is N slots of the real display, for any run length. A
  * dropped frame advances the vblank count, so the tag keeps its phase (a
  * frame count would lose one slot per drop). The data must carry the
  * achieved frequency, which the program gives from the records.
  *
  * THE VALUE OF A SLOT. Plain display: ytl_evaluate() and ygfx_apply(), as
- * in the design's 2.1; a STEP track is read at onset + lead x period, the
- * evaluate's rule. Sub-frames: for each sub-frame k, ytl_sample() on the
- * program's copy of each track at ytl_base_time() of the sub-frame's grid
- * time, and a STEP track half a slot later, as the design's 2.2.
+ * in the design's 2.1. Sub-frames: one ytl_evaluate() per input frame,
+ * then for each sub-frame k ytl_value_at() of each channel at the
+ * sub-frame's grid time and length, and ygfx_apply() (the design's 2.5).
+ * Both read a square at onset + lead x the slot's length (timeline.h,
+ * SLOTS), so the program adds no offset of its own.
  *
  * LIGHT. ysp/gfx.h draws in linear device RGB; with a calibration the
  * output stage's table makes a sine in a field a sine in light. Without
@@ -66,16 +73,18 @@
  *
  * THE CHECK, every run; --sim exits 1 on a mismatch. For every slot of
  * every frame shown on its planned vblank, each tag's value against the
- * ideal waveform at that slot's place on the grid: a square from the
- * slot's index into its N-slot cycle (not from the track), a sine as
- * cos(2 pi (t + shift) / P) at the track's period P. Frames shown late
- * are counted, not checked. The achieved frequency of each tag in real
- * time, from the records: the track's frequency times the lock period over
- * the records' period (a least-squares fit of the onsets on the vblank
- * counts), from the square's rising edges, and from the sine's rising mean
- * crossings (a least-squares fit; linear between slots, so within 1e-4).
- * Also the frame work time (evaluate or sample, apply, begin() to end())
- * per frame on the real clock, with the load average.
+ * ideal waveform at that slot's place on the grid, from the tag's own
+ * numbers, not from the timeline: a square from the slot's index into its
+ * N-slot cycle, a sine as cos(2 pi t / P + phase) with P = N x T / n
+ * (frame-locked) or the period in ns (time-locked). Frames shown late are
+ * counted, not checked. The frequency of each tag: ytl_periodic_resolve()'s
+ * hz (on the grid), and in real time from the records: hz times the lock
+ * period over the records' period (a least-squares fit of the onsets on
+ * the vblank counts), from the square's rising edges, and from the sine's
+ * rising mean crossings (a least-squares fit; linear between slots, so
+ * within 1e-4). The data must carry the measured one, with hz beside it.
+ * Also the frame work time (evaluate, slot values, apply, begin() to
+ * end()) per frame on the real clock, with the load average.
  *
  * --sim: the simulated display on ysp/rt.h's virtual clock with the null
  * gfx backend: no GL and no presentation (draws are validated, not
@@ -129,11 +138,12 @@ typedef struct tag {
     int    on;             /* drawn in this mode                        */
     double f, n_slots;     /* f after a snap; R / f                     */
     int    locked;         /* a period of nslots slots                  */
-    int64_t nslots, dn, pslots;   /* square: N, high slots, phase in slots */
-    int64_t period, shift; /* the track's period and phase shift, ns    */
-    float  lo_f, hi_f;     /* the keys' values, as the track holds them */
-    ytl_key keys[3];
-    ytl_track tr;
+    int64_t nslots;
+    int64_t dn, pslots;    /* square, the check's model only: hi slots,
+                            * phase in slots (the header rounds its own) */
+    float  lo_f, hi_f;     /* the levels, as the segment holds them     */
+    ytl_periodic_desc pd;
+    ytl_periodic_info inf; /* ytl_periodic_resolve(): period, phase, hz */
     /* the check */
     int64_t checked, bad;
     double worst;
@@ -149,6 +159,7 @@ static yscr_screen scr;
 static ygfx_gfx gfx;
 static ytl_timeline tl;
 static ytl_event tl_events[8];
+static ytl_key tl_keys[64];   /* a segment that starts a block: 3 keys, 3 or 4 curve slots */
 static ycol_cal cal;
 static tag tags[N_TAGS];
 static yscr_subframes q;
@@ -230,6 +241,8 @@ static int load_rule(tag* t, double R, int snap) {
                 return 3;
             }
         }
+        /* the check's model of the square, apart from the header's rounding,
+         * so that a fault there shows as a slot off */
         t->dn = (int64_t)floor(t->duty * (double)t->nslots + 0.5);
         t->pslots = (int64_t)floor(t->phase / (2 * PI) * (double)t->nslots + 0.5);
         t->pslots = ((t->pslots % t->nslots) + t->nslots) % t->nslots;
@@ -245,52 +258,53 @@ static void safety(const tag* t) {
                "epilepsy; the ethics approval decides\n", t->name, t->f, depth, 100 * t->area);
 }
 
-/* The track. A period of N slots is N T / n rounded to whole ns, at most
- * 0.5 ns a cycle off the grid; the STEP read half a slot late absorbs that
- * for 10^5 cycles or more at any rate here. The phase moves every key back. */
-static int build_track(tag* t, int ch) {
-    int64_t P = t->locked ? llround((double)t->nslots * (double)T / n) : llround(1e9 / t->f);
-    t->period = P;
+/* The segment, open from the cursor: frame-locked as N slots of the
+ * measured T / n, else time-locked at 1 / f in whole ns. Returns 0, or a
+ * negative code when the desc is refused. */
+static int build_tag(tag* t, ytl_seq* s, int ch) {
     t->lo_f = (float)t->lo;
     t->hi_f = (float)t->hi;
-    memset(t->keys, 0, sizeof t->keys);
-    memset(&t->tr, 0, sizeof t->tr);
-    if (t->square) {
-        t->shift = llround((double)t->pslots * (double)T / n);
-        t->keys[0].time_ns = -t->shift;
-        t->keys[0].value = t->hi_f;
-        t->keys[0].ease = YTL_EASE_STEP;
-        t->keys[1].time_ns = llround((double)t->dn * (double)T / n) - t->shift;
-        t->keys[1].value = t->lo_f;
-        t->keys[1].ease = YTL_EASE_STEP;
-        t->tr.n_keys = 2;
-    } else {
-        double ph = fmod(t->phase / (2 * PI), 1.0);
-        if (ph < 0) ph += 1;
-        t->shift = llround(ph * (double)P) % P;
-        /* hi at 0, lo at P/2, hi at P: COSINE eases give a raised cosine */
-        t->keys[0].time_ns = -t->shift;          t->keys[0].value = t->hi_f; t->keys[0].ease = YTL_EASE_COSINE;
-        t->keys[1].time_ns = P / 2 - t->shift;   t->keys[1].value = t->lo_f; t->keys[1].ease = YTL_EASE_COSINE;
-        t->keys[2].time_ns = P - t->shift;       t->keys[2].value = t->hi_f; t->keys[2].ease = YTL_EASE_LINEAR;
-        t->tr.n_keys = 3;
-    }
-    t->tr.keys = t->keys;
-    t->tr.period_ns = P;
-    return ytl_set_track(&tl, ch, TRIAL, &t->tr);
+    memset(&t->pd, 0, sizeof t->pd);
+    if (t->locked) {
+        if (t->nslots > INT32_MAX) return YTL_ERR_ARG;
+        t->pd.slot_ns = slot_ns;
+        t->pd.slots = (int32_t)t->nslots;
+    } else t->pd.period_ns = llround(1e9 / t->f);
+    t->pd.wave = t->square ? YTL_WAVE_SQUARE : YTL_WAVE_SINE;
+    t->pd.lo = t->lo_f;
+    t->pd.hi = t->hi_f;
+    t->pd.phase = t->phase;
+    t->pd.duty = t->square ? (float)t->duty : 0.0f;
+    if (!ytl_periodic_resolve(&t->pd, &t->inf)) return YTL_ERR_ARG;
+    ytl_periodic(s, ch, &t->pd);
+    return s->err;
 }
 
-/* The ideal value of the slot at grid time g. A square from the slot's
- * index in its cycle, which does not use the track; a sine at the track's
- * own period and shift, so the check sees the read time and the base, not
- * the ns rounding of 1 / f (reported apart, as track Hz). */
+/* The sine's period on the grid: N slots as a double, or the whole ns a
+ * time-locked segment was given (1 / f's rounding is reported apart, as
+ * hz). */
+static double sine_period(const tag* t) {
+    return t->locked ? (double)t->nslots * slot_ns : (double)t->pd.period_ns;
+}
+
+/* The ideal value of the slot at grid time g, from the tag's numbers and
+ * not from the timeline. A square from the slot's index in its cycle; a
+ * sine from its period and its phase in radians. */
 static double ideal(const tag* t, int64_t g) {
     if (t->square) {
         int64_t j = (int64_t)floor((double)g / slot_ns + 0.5), m = ((j + t->pslots) % t->nslots + t->nslots) % t->nslots;
         return m < t->dn ? t->hi_f : t->lo_f;
     } else {
-        int64_t r = ((g + t->shift) % t->period + t->period) % t->period;
-        return t->lo_f + ((double)t->hi_f - t->lo_f) * 0.5 * (1 + cos(2 * PI * (double)r / (double)t->period));
+        double P = sine_period(t), r = fmod((double)g, P);
+        return t->lo_f + ((double)t->hi_f - t->lo_f) * 0.5 * (1 + cos(2 * PI * r / P + t->phase));
     }
+}
+
+/* A sine's tolerance. The segment folds time into its cycle in whole ns
+ * and rounds its phase to ns (timeline.h, PERIODIC): up to 2 ns of phase
+ * against the exact wave, on top of a float of a double cosine (6e-8). */
+static double sine_tol(const tag* t) {
+    return 1e-6 + fabs((double)t->hi_f - t->lo_f) * PI * 2.0 / sine_period(t);
 }
 
 /* One slot: g its grid time, ts its recorded onset (RT), v what was drawn. */
@@ -298,7 +312,7 @@ static void check_slot(tag* t, int64_t g, int64_t ts, double v) {
     double e = fabs(v - ideal(t, g));
     t->checked++;
     if (e > t->worst) t->worst = e;
-    if (e > (t->square ? 0.0 : 1e-6)) t->bad++;   /* a float of a double cosine: 6e-8 */
+    if (e > (t->square ? 0.0 : sine_tol(t))) t->bad++;
     if (t->have_prev) {
         if (t->square) {
             if (t->prev_v < v) {
@@ -504,6 +518,8 @@ int main(int argc, char** argv) {
     td.events = tl_events;
     td.event_capacity = 8;
     td.n_channels = N_TAGS;
+    td.keys = tl_keys;
+    td.key_capacity = (int)(sizeof tl_keys / sizeof tl_keys[0]);
     if (!ytl_open(&tl, &td)) return fail("timeline", ytl_error(&tl));
 
     ygfx_describe(&gfx, line, sizeof line);
@@ -525,9 +541,10 @@ int main(int argc, char** argv) {
         int r;
         int64_t w0;
         if (frames == 0) {
-            /* the load rule and the tracks at the screen's period, also at
+            /* the load rule and the segments at the screen's period, also at
              * sub-frames: the grid counts the screen's vblanks */
             double R;
+            ytl_seq s;
             T = f.period;
             if (T <= 0) { yscr_flip(&scr); rc = -1; fprintf(stderr, "gfx_tagging: the screen has no fixed period\n"); break; }
             R = 1e9 * n / (double)T;
@@ -547,14 +564,15 @@ int main(int argc, char** argv) {
                 else safety(&tags[i]);
             }
             if (rule) { yscr_flip(&scr); break; }
-            printf("tag  field           wave    asked Hz  N         period    track Hz      period ns   phase\n");
+            printf("tag  field           wave    asked Hz  N         period    hz            period ns   phase\n");
+            s = ytl_seq_on(&tl, TRIAL);
             for (i = 0; i < N_TAGS; i++) {
                 tag* t = &tags[i];
                 if (!t->on) continue;
-                if (build_track(t, i) < 0) return fail("track", ytl_error(&tl));
+                if (build_tag(t, &s, i) < 0) return fail("periodic", ytl_error(&tl));
                 printf("%-4s %-15s %-7s %-9.4g %-9.4f %-9s %-13.9f %-11lld %.4g rad (%lld ns)\n", t->name, t->field,
-                       t->square ? "square" : "sine", t->f_req, t->n_slots, t->locked ? "N slots" : "1 / f", 1e9 / (double)t->period,
-                       (long long)t->period, t->phase, (long long)t->shift);
+                       t->square ? "square" : "sine", t->f_req, t->n_slots, t->locked ? "N slots" : "1 / f", t->inf.hz,
+                       (long long)t->inf.period_ns, t->phase, (long long)t->inf.phase_ns);
             }
             t0 = n > 1 ? f.onset + q.latency_ns + q.s[0].onset_ns : f.onset;
             vb0 = f.vblank;
@@ -620,23 +638,25 @@ int main(int argc, char** argv) {
                 refused += ygfx_draw(&gfx, &monitor) < 0;
                 refused += ygfx_draw(&gfx, &region) < 0;
             } else {
+                YRT_ZONE(ze, "tag.evaluate");
+                ytl_evaluate(&tl, &(ytl_frame){ t0 + grid(f.vblank, 0), T, f.index }, fired, 8);
+                YRT_ZONE_END(ze);
                 refused += ygfx_begin(&gfx, &f) < 0;
                 for (k = 0; k < n; k++) {
-                    int64_t bt, bs, tg = t0 + grid(f.vblank, k);
+                    float v[N_TAGS] = { 0 };
                     YRT_ZONE(zs, "tag.subframe");
                     YRT_ZONE_VALUE(zs, k);
                     if (ygfx_subframe(&gfx, k, &sf) < 0) { refused++; YRT_ZONE_END(zs); continue; }
-                    /* a ramp at the slot's onset; a STEP track half a slot
-                     * later, as the evaluate reads one (timeline.md) */
-                    if (ytl_base_time(&tl, TRIAL, tg, &bt) && ytl_base_time(&tl, TRIAL, tg + sf.period / 2, &bs)) {
-                        YRT_ZONE(ze, "tag.sample");
-                        gabor.contrast = (float)ytl_sample(&tags[T_A].tr, tags[T_A].square ? bs : bt);
-                        disc.gate = (float)ytl_sample(&tags[T_B].tr, tags[T_B].square ? bs : bt);
-                        if (tags[T_C].on) patch.color[0] = (float)ytl_sample(&tags[T_C].tr, tags[T_C].square ? bs : bt);
-                        region.opacity = (float)ytl_sample(&tags[T_R].tr, tags[T_R].square ? bs : bt);
-                        monitor.contrast = gabor.contrast;   /* the tag monitor copies A */
-                        YRT_ZONE_END(ze);
-                    } else refused++;
+                    {
+                        /* the slot on the grid with its own length, so a
+                         * square is read at its onset + lead x T / n */
+                        ytl_frame slot = { t0 + grid(f.vblank, k), sf.period, 0 };
+                        YRT_ZONE(zv, "tag.value_at");
+                        for (i = 0; i < N_TAGS; i++)
+                            if (tags[i].on && !ytl_value_at(&tl, i, &slot, &v[i])) refused++;
+                        ygfx_apply(binds, 5, v);   /* the tag monitor copies A */
+                        YRT_ZONE_END(zv);
+                    }
                     shown[r][k][T_A] = gabor.contrast;
                     shown[r][k][T_B] = disc.gate;
                     shown[r][k][T_C] = patch.color[0];
@@ -670,29 +690,29 @@ int main(int argc, char** argv) {
         double Treal = gn > 2 && gn * gxx - gx * gx > 0 ? (gn * gxy - gx * gy) / (gn * gxx - gx * gx) : NAN;
         printf("%d frames, %d flip records (%d dropped a vblank, %d late, %d not matched), %d calls refused\n", frames, records,
                drops, late, unmatched, refused);
-        printf("the records' period %.3f ns, %+.2f ppm from the lock period: achieved = planned x lock / records'\n", Treal,
+        printf("the records' period %.3f ns, %+.2f ppm from the lock period: achieved = hz x lock / records'\n", Treal,
                (Treal / (double)T - 1) * 1e6);
-        printf("tag  slots   worst error  bad  achieved Hz: records' period  edges or crossings (count)\n");
+        printf("tag  slots   worst error  bad  hz (resolve)    achieved Hz: records' period  edges or crossings (count)\n");
         for (i = 0; i < N_TAGS; i++) {
             tag* t = &tags[i];
-            /* the planned frequency: N slots of the lock period, or 1 / f on
-             * the grid; in real time it scales by the lock period over the
-             * records' (not the track's period: that is rounded to ns) */
-            double ft = t->locked ? 1e9 * n / ((double)T * (double)t->nslots) : 1e9 / (double)t->period;
+            /* hz is the frequency on the grid; in real time it scales by the
+             * lock period over the records' */
+            double ft = t->inf.hz;
             double fa = ft * (double)T / Treal, fe = NAN;
             int ok;
             if (!t->on) continue;
             if (t->square && t->rises > 1) fe = 1e9 * (double)(t->rises - 1) / (double)(t->rise_last - t->rise0);
             if (!t->square && t->cn > 2 && t->cn * t->cxx - t->cx * t->cx > 0)
                 fe = 1e9 / ((t->cn * t->cxy - t->cx * t->cy) / (t->cn * t->cxx - t->cx * t->cx));
-            printf("%-4s %-7lld %-12.3g %-4lld %-29.9f %.9f (%lld)\n", t->name, (long long)t->checked, t->worst, (long long)t->bad,
-                   fa, fe, (long long)(t->square ? t->rises : (int64_t)t->cn));
-            /* every slot on its ideal; a period of N slots within 0.5 ns of
-             * N slots; on the simulated display the records' period is the
-             * lock period, so the achieved frequency is the planned one; a
-             * square's edges on it (2 ns over the span); a sine's crossings
-             * within 1e-4 */
-            ok = t->bad == 0 && (!t->locked || fabs((double)t->period - (double)t->nslots * (double)T / n) <= 0.5) &&
+            printf("%-4s %-7lld %-12.3g %-4lld %-15.9f %-29.9f %.9f (%lld)\n", t->name, (long long)t->checked, t->worst,
+                   (long long)t->bad, ft, fa, fe, (long long)(t->square ? t->rises : (int64_t)t->cn));
+            /* every slot on its ideal; hz is N slots of T / n, or 1 / the
+             * period in ns; on the simulated display the records' period is
+             * the lock period, so the achieved frequency is hz; a square's
+             * edges on it (2 ns over the span); a sine's crossings within
+             * 1e-4 */
+            ok = t->bad == 0 &&
+                 fabs(ft - (t->locked ? 1e9 * n / ((double)T * (double)t->nslots) : 1e9 / (double)t->pd.period_ns)) <= 1e-12 * ft &&
                  (!sim || (t->checked >= (int64_t)(frames - 4) * n && fabs(fa - ft) <= 1e-9 * ft &&
                  (t->square ? fabs(fe - fa) * (double)(t->rise_last - t->rise0) <= 2.0 * fa : fabs(fe - fa) <= 1e-4 * fa)));
             if (!ok) {
@@ -706,7 +726,7 @@ int main(int argc, char** argv) {
             int64_t sum = 0;
             for (i = 0; i < frames; i++) sum += work[i];
             qsort(work, (size_t)frames, sizeof *work, cmp_i64);
-            printf("frame work (evaluate or sample, apply, begin() to end(); %s): mean %.2f us, p50 %.2f, p99 %.2f, max %.2f over %d "
+            printf("frame work (evaluate, slot values, apply, begin() to end(); %s): mean %.2f us, p50 %.2f, p99 %.2f, max %.2f over %d "
                    "frames; load average %.2f\n", sim ? "null gfx backend" : "the gfx's CPU side", (double)sum / frames * 1e-3,
                    (double)work[frames / 2] * 1e-3, (double)work[(int)((frames - 1) * 0.99)] * 1e-3, (double)work[frames - 1] * 1e-3,
                    frames, loadavg());
