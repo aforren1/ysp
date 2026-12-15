@@ -13,6 +13,10 @@
  * header that opens it. The header's own desc comes from ysp/rigfile.h's
  * glue, which picks the backend by family, so a new eye family that the
  * glue knows is one row here.
+ *
+ * An EyeLink role also gets the tracker's own file (EDF): opened on the
+ * Host PC before the recording starts, closed at the end and copied into
+ * the data set, with its size and SHA-256 in session.json (pl_xdev_edf()).
  */
 #include "player.h"
 #include "ysp/eye.h"
@@ -22,7 +26,9 @@
 #include "ysp/rigfile.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 /* player.h declares it only after ysp/eye.h, which it does not include */
 int pl_xdev_open_eye(pl_player* p, pl_role* r, yeye_desc* d);
@@ -49,7 +55,13 @@ enum {
     PL_EYE_READ      = 256,    /* samples one read takes                    */
     PL_EYE_WAIT_S    = 10,     /* a connect: EyeLink's library alone takes
                                 * 2.1 to 2.8 s to give up (docs/eye.md)     */
-    PL_EYE_RECORD_S  = 2
+    PL_EYE_RECORD_S  = 2,
+    PL_EDF_OPEN_S    = 5,      /* the file's open and close on the Host PC   */
+    /* The copy. Its time grows with the session: an hour at 1000 Hz is tens
+     * of MB, and the link was not measured here (no tracker), so the bound
+     * is wide. The library's transfer cannot be stopped: past the bound the
+     * copy counts as failed, and the close waits for the transfer to end. */
+    PL_EDF_RECEIVE_S = 600
 };
 #define PL_EYE_RETRY_NS 1000000000LL   /* a recording asked again after a loss */
 
@@ -69,6 +81,15 @@ struct pl_xdev {
     uint32_t     record_restarts;
     uint64_t     rows;
     int          units, pupil_unit;
+    /* the tracker's file (EyeLink's EDF) */
+    char         edf_name[16];  /* on the Host PC; "" when none was opened    */
+    uint32_t     edf_opens;     /* the tracker's opens when the file opened   */
+    bool         edf_done;      /* the end's copy ran                          */
+    bool         edf_ok;        /* ... and the file is in the data set         */
+    bool         edf_lost;      /* a lost link closed the file before the end */
+    int64_t      edf_bytes;
+    char         edf_sha256[65];
+    char         edf_err[300];
     /* dpx */
     ydpx_lib     lib;
     bool         lib_open;
@@ -244,6 +265,181 @@ static int pl_dpx_open(pl_player* p, pl_role* r) {
     return 0;
 }
 
+/* --- the tracker's file -------------------------------------------------- */
+
+/* The name on the Host PC: Y and the open's UTC time in seconds as 7
+ * base-36 digits (enough to the year 4453), then .EDF. EyeLink takes 8
+ * letters, digits or underscores (ysp/eye.h, yeye_file_open()) and
+ * overwrites a file of the same name, so the name must differ from every
+ * earlier session's on that Host PC, including one whose copy failed and
+ * whose file is still the only one. A participant's ID or the data set's
+ * folder name does not fit in 8 characters and can repeat; a time in
+ * seconds repeats only for two opens in one second, and a start takes
+ * longer than that. session.json maps the name to its data set. */
+static void pl_edf_name(char out[16], int64_t unix_s) {
+    static const char dig[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    int i;
+    if (unix_s < 0) unix_s = 0;
+    out[0] = 'Y';
+    for (i = 7; i >= 1; i--) {
+        out[i] = dig[unix_s % 36];
+        unix_s /= 36;
+    }
+    memcpy(out + 8, ".EDF", 5);
+}
+
+/* <out>/<role>.edf, or with .part while the copy runs: a file that
+ * stopped halfway never has the final name. The length, as snprintf()
+ * gives it. */
+static int pl_edf_path(const pl_player* p, const pl_role* r, char* out, size_t cap, const char* tail) {
+    return snprintf(out, cap, "%s/%s.edf%s", p->args.out_dir ? p->args.out_dir : ".", r->def->name, tail);
+}
+
+static int pl_edf_open(pl_player* p, pl_role* r) {
+    pl_xdev* x = r->x;
+    char path[YEYE_PATH_MAX + 32];
+    yeye_stats st;
+    /* checked now, not at the end: the session would run and lose its copy */
+    if (pl_edf_path(p, r, path, sizeof path, ".part") >= YEYE_PATH_MAX) {
+        pl_fail(p, "the role '%s': the data set's path is too long for the tracker's file (%d bytes at most): %s", r->def->name,
+                YEYE_PATH_MAX - 1, path);
+        return -1;
+    }
+    pl_edf_name(x->edf_name, (int64_t)time(NULL));
+    if (yeye_file_open(x->eye, x->edf_name, YRT_S(PL_EDF_OPEN_S)) != YEYE_OK) {
+        pl_fail(p, "the role '%s' (%s): the tracker's file %s did not open: %s", r->def->name, r->rig ? r->rig->key : "eyelink", x->edf_name,
+                yeye_error(x->eye));
+        x->edf_name[0] = '\0';
+        return -1;
+    }
+    yeye_stats_get(x->eye, &st);
+    x->edf_opens = st.opens;
+    return 0;
+}
+
+/* A copy that did not happen: in session.json (pl_xdev_session_end()), in
+ * the run's error and exit code, and on stderr when another error came
+ * first. The file stays on the Host PC under its name. */
+static int pl_edf_failed(pl_player* p, pl_role* r, const char* why) {
+    pl_xdev* x = r->x;
+    bool first = !p->failed;
+    snprintf(x->edf_err, sizeof x->edf_err, "%.299s", why);
+    pl_fail(p, "the role '%s': the tracker's file %s was not copied: %s; it stays on the Host PC", r->def->name, x->edf_name, why);
+    if (!first)
+        fprintf(stderr, "ysp_player: the role '%s': the tracker's file %s was not copied: %s; it stays on the Host PC\n", r->def->name,
+                x->edf_name, why);
+    return -1;
+}
+
+/* The copy's bytes and SHA-256, read back from the disk: what the data set
+ * holds, not what the library said it wrote. */
+static int pl_edf_hash(const char* path, int64_t* bytes, char hex[65]) {
+    ypak_sha256_state st;
+    uint8_t d[32];
+    unsigned char* buf;
+    size_t n;
+    int i;
+    FILE* f = fopen(path, "rb");
+    if (!f) return -1;
+    buf = (unsigned char*)malloc(65536);
+    if (!buf) { fclose(f); return -1; }
+    ypak_sha256_init(&st);
+    *bytes = 0;
+    while ((n = fread(buf, 1, 65536, f)) > 0) {
+        ypak_sha256_update(&st, buf, n);
+        *bytes += (int64_t)n;
+    }
+    i = ferror(f);
+    fclose(f);
+    free(buf);
+    if (i) return -1;
+    ypak_sha256_final(&st, d);
+    for (i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", d[i]);
+    return 0;
+}
+
+static int pl_edf_receive(pl_player* p, pl_role* r) {
+    pl_xdev* x = r->x;
+    char part[YEYE_PATH_MAX + 32], dest[YEYE_PATH_MAX + 32], why[600];
+    yeye_stats st;
+    int64_t got, bytes = 0;
+    x->edf_done = true;
+    (void)pl_edf_path(p, r, dest, sizeof dest, "");
+    (void)pl_edf_path(p, r, part, sizeof part, ".part");
+    printf("ysp_player: the role '%s': copying the tracker's file %s to %s\n", r->def->name, x->edf_name, dest);
+    fflush(stdout);
+    /* a link lost at the end may come back: the file is on the Host PC */
+    if (yeye_state(x->eye) != YEYE_RUNNING && yeye_wait_running(x->eye, YRT_S(PL_EYE_WAIT_S)) < 0) {
+        snprintf(why, sizeof why, "the tracker did not connect in %d s: %s", PL_EYE_WAIT_S, yeye_error(x->eye));
+        return pl_edf_failed(p, r, why);
+    }
+    /* an early end (an error) comes here with the recording on */
+    if (yeye_record_state(x->eye) != YEYE_RECORD_OFF) (void)yeye_record_stop(x->eye, YRT_S(PL_EYE_RECORD_S));
+    /* A lost link's disconnect closed the file (ysp/eye.h), and the player
+     * opened no other: a new one by this name would overwrite it. The file
+     * then ends at the loss; the samples after it are in the stream only. */
+    yeye_stats_get(x->eye, &st);
+    x->edf_lost = st.opens != x->edf_opens;
+    if (!x->edf_lost && yeye_file_close(x->eye, YRT_S(PL_EDF_OPEN_S)) != YEYE_OK) {
+        snprintf(why, sizeof why, "the close: %s", yeye_error(x->eye));
+        return pl_edf_failed(p, r, why);
+    }
+    got = yeye_file_receive(x->eye, x->edf_name, part, YRT_S(PL_EDF_RECEIVE_S));
+    if (got <= 0) {
+        snprintf(why, sizeof why, "the transfer: %s", got < 0 ? yeye_error(x->eye) : "no bytes");
+        (void)remove(part);
+        return pl_edf_failed(p, r, why);
+    }
+    if (pl_edf_hash(part, &bytes, x->edf_sha256) < 0 || bytes != got) {
+        snprintf(why, sizeof why, "%s holds %lld bytes, the transfer reported %lld", part, (long long)bytes, (long long)got);
+        (void)remove(part);
+        return pl_edf_failed(p, r, why);
+    }
+    if (rename(part, dest) != 0) {
+        snprintf(why, sizeof why, "%s could not be renamed to %.64s", part, strrchr(dest, '/') ? strrchr(dest, '/') + 1 : dest);
+        (void)remove(part);
+        return pl_edf_failed(p, r, why);
+    }
+    x->edf_bytes = bytes;
+    x->edf_ok = true;
+    printf("ysp_player: the role '%s': %lld bytes, SHA-256 %s\n", r->def->name, (long long)bytes, x->edf_sha256);
+    return 0;
+}
+
+/* The session's end, or an early end's close (pl_close()): each file the
+ * player opened, closed and copied into the data set. The number of
+ * copies that failed; each is in pl_fail() and session.json. */
+int pl_xdev_edf(pl_player* p) {
+    int i, failed = 0;
+    p->xdev_ending = true;   /* no recording asked again */
+    for (i = 0; p->roles && i < p->def->n_roles; i++) {
+        pl_role* r = &p->roles[i];
+        if (r->x && r->x->eye_open && r->x->edf_name[0] && !r->x->edf_done && pl_edf_receive(p, r) < 0) failed++;
+    }
+    return failed;
+}
+
+/* A file that no copy has taken yet. */
+bool pl_xdev_edf_pending(const pl_player* p) {
+    int i;
+    for (i = 0; p->roles && i < p->def->n_roles; i++)
+        if (p->roles[i].x && p->roles[i].x->eye_open && p->roles[i].x->edf_name[0] && !p->roles[i].x->edf_done) return true;
+    return false;
+}
+
+/* A start that failed before the data set existed: no folder to copy
+ * into, so the file's name goes to stderr. */
+void pl_xdev_edf_left(pl_player* p) {
+    int i;
+    for (i = 0; p->roles && i < p->def->n_roles; i++) {
+        pl_xdev* x = p->roles[i].x;
+        if (!x || !x->eye_open || !x->edf_name[0] || x->edf_done) continue;
+        x->edf_done = true;
+        fprintf(stderr, "ysp_player: the role '%s': no data set, so the tracker's file %s stays on the Host PC\n", p->roles[i].def->name,
+                x->edf_name);
+    }
+}
+
 int pl_xdev_open_eye(pl_player* p, pl_role* r, yeye_desc* d) {
     pl_xdev* x = r->x;
     yeye_info info;
@@ -251,6 +447,10 @@ int pl_xdev_open_eye(pl_player* p, pl_role* r, yeye_desc* d) {
     int rc;
     memset(&caps, 0, sizeof caps);
     if (p->scr_open) yscr_get_caps(&p->scr, &caps);
+    /* an instance opened again (a test) starts with no file */
+    x->edf_name[0] = x->edf_err[0] = x->edf_sha256[0] = '\0';
+    x->edf_done = x->edf_ok = x->edf_lost = false;
+    x->edf_bytes = 0;
     d->device = x->device;
     d->sink = pl_xdev_sink;
     d->sink_ctx = x;
@@ -285,6 +485,8 @@ int pl_xdev_open_eye(pl_player* p, pl_role* r, yeye_desc* d) {
                 PL_EYE_WAIT_S, yeye_error(x->eye));
         return -1;
     }
+    /* the file before the recording: EyeLink opens no file while it records */
+    if (d->backend == YEYE_BACKEND_EYELINK && !(r->rig && r->rig->eye.edf_off) && pl_edf_open(p, r) < 0) return -1;
     /* the session records from its start: EyeLink sends samples and events
      * only while it records; the Pupil devices record on their side */
     if ((rc = yeye_record_start(x->eye, YRT_S(PL_EYE_RECORD_S))) != YEYE_OK) {
@@ -588,6 +790,10 @@ void pl_xdev_session(pl_player* p, const pl_role* r, yjs_arena* a, yjs_value* o)
             yjs_set(a, o, "scene_h", yjs_new_int(a, info.scene_h));
         }
         yjs_set(a, o, "stream", yjs_new_stringz(a, r->def->name));
+        /* named at the start, so a session that ends in a crash still says
+         * which file on the Host PC is its own */
+        if (x->edf_name[0]) yjs_set(a, o, "edf_host_file", yjs_new_stringz(a, x->edf_name));
+        else if (info.backend == YEYE_BACKEND_EYELINK && r->rig && r->rig->eye.edf_off) yjs_set(a, o, "edf_off", yjs_new(a, YJS_TRUE));
     } else if (x->dpx_open) {
         ydpx_ident id;
         memset(&id, 0, sizeof id);
@@ -631,6 +837,22 @@ yjs_value* pl_xdev_session_end(pl_player* p, yjs_arena* a) {
             yjs_set(a, o, "marks", yjs_new_int(a, (int64_t)st.marks));
             yjs_set(a, o, "marks_failed", yjs_new_int(a, (int64_t)st.marks_failed));
             yjs_set(a, o, "record_restarts", yjs_new_int(a, (int64_t)x->record_restarts));
+            if (x->edf_name[0] && x->edf_done) {
+                yjs_value* f = yjs_new(a, YJS_OBJECT);
+                char name[80];
+                yjs_set(a, f, "host_file", yjs_new_stringz(a, x->edf_name));
+                /* false: a lost link closed the file, which ends there */
+                yjs_set(a, f, "complete", yjs_new(a, x->edf_lost ? YJS_FALSE : YJS_TRUE));
+                if (x->edf_ok) {
+                    snprintf(name, sizeof name, "%s.edf", r->def->name);
+                    yjs_set(a, f, "file", yjs_new_stringz(a, name));
+                    yjs_set(a, f, "bytes", yjs_new_int(a, x->edf_bytes));
+                    yjs_set(a, f, "sha256", yjs_new_stringz(a, x->edf_sha256));
+                } else {
+                    yjs_set(a, f, "error", yjs_new_stringz(a, x->edf_err));
+                }
+                yjs_set(a, o, "edf", f);
+            }
         } else {
             ydpx_stats st;
             ydpx_stats_get(x->dpx, &st);

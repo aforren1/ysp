@@ -16,7 +16,7 @@ function test_mex_rigfile()
     addpath(here);
     [bv, hv] = ysp_rigfile('version');
     fprintf('ysp_rigfile %s (ysp/rigfile.h %s)\n', bv, hv);
-    check(strcmp(bv, '2.3.0'), 'version');
+    check(strcmp(bv, '2.4.0'), 'version');
 
     % ---- names in ----
     p = ysp_rigfile('new', 'booth-2');
@@ -77,6 +77,20 @@ function test_mex_rigfile()
     ne = ysp_rigfile('desc', ep, 'neon');
     check(strcmp(ne.backend, 'pupil_neon') && ne.port == 8080 && strcmp(ne.serial, 'MOD-7') && ne.neon_tcp && ...
           ~isfield(ne, 'max_width'), 'desc: neon');
+    % ---- an EyeLink role's edf option (2.4.0, ysp/rigfile.h v0.9.0) ----
+    h0 = ysp_rigfile('hash', ep);
+    nr = ysp_rigfile('role', ep, 'neon');
+    check(g.eye.edf && nr.eye.edf, 'edf: true by default');
+    ysp_rigfile('set_option', ep, 'gaze', 'edf', false);
+    g = ysp_rigfile('role', ep, 'gaze');
+    check(~g.eye.edf && ~isempty(strfind(ysp_rigfile('text', ep), '"edf": false')) && ~strcmp(ysp_rigfile('hash', ep), h0), ...
+          'edf: false set, written, a new hash');
+    gd = ysp_rigfile('desc', ep, 'gaze');
+    check(~isfield(gd, 'edf'), 'edf: not in the desc');
+    expect_error('ysp_rigfile:format', @() ysp_rigfile('set_option', ep, 'neon', 'edf', false));
+    ysp_rigfile('set_option', ep, 'gaze', 'edf', []);
+    g = ysp_rigfile('role', ep, 'gaze');
+    check(g.eye.edf && strcmp(ysp_rigfile('hash', ep), h0), 'edf: removed, the old hash');
     % ---- mouse and webcam roles (2.2.0) ----
     mp = ysp_rigfile('parse', ['{"format": "ysp-rig 1", "rig": "r", "written": "2026-12-14T00:00:00Z", "roles": {' ...
         '"emu": {"family": "mouse", "key": "mouse:"}, ' ...

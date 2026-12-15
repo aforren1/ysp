@@ -1346,7 +1346,7 @@ the next fourth number: `ysp-aep` 0.17.0.2, `ysp-audio` 0.9.1.2,
 `ysp-device` 0.5.2.3, `ysp-dpx` 0.2.0.2, `ysp-eye` 0.5.1.2,
 `ysp-input` 0.7.0.2, `ysp-pack` 0.5.0.3, `ysp-parallel` 0.4.1.3,
 `ysp-quest` 0.7.0.3, `ysp-rdk` 0.3.1.2, `ysp-response` 0.9.0.3,
-`ysp-rigfile` 0.8.0.2, `ysp-rt` 0.10.3.3, `ysp-serial` 0.7.1.2,
+`ysp-rigfile` 0.9.0.1, `ysp-rt` 0.10.3.3, `ysp-serial` 0.7.1.2,
 `ysp-stair` 0.3.0.3, `ysp-timeline` 0.8.2.3, `ysp-trials` 0.8.1.2 and
 `ysp-vis` 0.21.0.3. The MEX files did not change.
 

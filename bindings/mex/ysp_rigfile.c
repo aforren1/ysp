@@ -55,8 +55,10 @@
  * (ysp/rigfile.h v0.8.0); role eye has camera, camera_size, threads,
  * workers, cpus; 'desc' of a mouse role has no address, of a webcam role
  * is refused (ysp_eye opens no webcam). 2.3.0: 'desc' of a webcam role,
- * with a cam struct of what the rig names (ysp_eye 2.2.0 opens it). */
-#define RM_BINDING_VERSION "2.3.0"
+ * with a cam struct of what the rig names (ysp_eye 2.2.0 opens it). 2.4.0
+ * (ysp/rigfile.h v0.9.0): role eye has edf, false when the program opens
+ * no data file on an EyeLink Host PC. */
+#define RM_BINDING_VERSION "2.4.0"
 
 static void rm_destroy(void* p) { free(p); }
 
@@ -148,17 +150,19 @@ static mxArray* rm_opt_s(int64_t ns) { return ns < 0 ? rm_empty() : rm_d(rm_s(ns
 /* [] off the eye families, so a script can test the family with isempty. */
 static mxArray* rm_eye(const yrig_role* r) {
     static const char* f[] = { "host", "port", "serial", "clock", "max_width", "tcp",
-                               "camera", "camera_size", "threads", "workers", "cpus" };
+                               "camera", "camera_size", "threads", "workers", "cpus", "edf" };
     mxArray *s, *cpus;
     int c, n = 0;
     if (!YRIG__EYE(r->family_id)) return rm_empty();
-    s = mxCreateStructMatrix(1, 1, 11, f);
+    s = mxCreateStructMatrix(1, 1, 12, f);
     mxSetField(s, 0, "host", mxCreateString(r->eye.host));
     mxSetField(s, 0, "port", rm_d(r->eye.port));
     mxSetField(s, 0, "serial", mxCreateString(r->eye.serial));
     mxSetField(s, 0, "clock", pm_enum_out(&yrb_clock, r->eye.clock == YRIG_CLOCK_SDK ? YEYE_CLOCK_SDK : YEYE_CLOCK_BRACKET));
     mxSetField(s, 0, "max_width", rm_opt_s(r->eye.max_width_ns));
     mxSetField(s, 0, "tcp", mxCreateLogicalScalar(r->eye.tcp));
+    /* the option as the profile spells it: false turns the EDF off */
+    mxSetField(s, 0, "edf", mxCreateLogicalScalar(!r->eye.edf_off));
     mxSetField(s, 0, "camera", mxCreateString(r->eye.camera));
     if (r->eye.cam_w > 0 && r->eye.cam_h > 0) {
         mxArray* wh = mxCreateDoubleMatrix(1, 2, mxREAL);

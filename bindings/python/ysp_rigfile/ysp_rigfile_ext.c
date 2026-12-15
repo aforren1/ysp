@@ -55,12 +55,13 @@
 #include <string.h>
 #include <stdlib.h>
 
-/* .2 of 0.8.0: the CPython 3.11 floor (2026-12-15). .1 of 0.8.0: desc() of a webcam role, with its cam settings (yrig_eye_cam_desc(); ysp-eye 0.5.1.1
+/* .1 of 0.9.0: the CPython 3.11 floor (2026-12-15). .0 of 0.9.0: role()['eye']['edf'] (2026-12-15).
+ * .2 of 0.8.0: the CPython 3.11 floor (2026-12-15), on its branch. .1 of 0.8.0: desc() of a webcam role, with its cam settings (yrig_eye_cam_desc(); ysp-eye 0.5.1.1
  * binds the webcam) (2026-12-15). .0: the mouse and webcam families; role()['eye'] has camera, camera_size, threads, workers
  * and cpus (2026-12-14). Before, on 0.7.0: */
 /* .2: a source's kind may be Kind.user(n) (2026-12-14); .1: binding change 1, enums as members only,
  * desc() for eye and dpx roles, the stub (2026-12-14) */
-#define RG_VERSION YRIG_VERSION_STRING ".2"
+#define RG_VERSION YRIG_VERSION_STRING ".1"
 
 static PyObject* RgError;
 static PyObject* RgMissing;
@@ -211,10 +212,13 @@ static PyObject* rg_eye(const yrig_role* r) {
     if (!size) { Py_DECREF(cpus); return NULL; }
     clock = rg_lazy_out(RG_CLOCK, r->eye.clock == YRIG_CLOCK_SDK ? YEYE_CLOCK_SDK : YEYE_CLOCK_BRACKET);
     if (!clock) { Py_DECREF(cpus); Py_DECREF(size); return NULL; }
-    return Py_BuildValue("{s:s,s:i,s:s,s:N,s:N,s:O,s:s,s:N,s:N,s:N,s:N}", "host", r->eye.host, "port", (int)r->eye.port,
+    /* edf: the option as the profile spells it, true unless an eyelink
+     * role turns the file off */
+    return Py_BuildValue("{s:s,s:i,s:s,s:N,s:N,s:O,s:s,s:N,s:N,s:N,s:N,s:O}", "host", r->eye.host, "port", (int)r->eye.port,
                          "serial", r->eye.serial, "clock", clock, "max_width", rg_opt_s(r->eye.max_width_ns), "tcp",
                          r->eye.tcp ? Py_True : Py_False, "camera", r->eye.camera, "camera_size", size, "threads",
-                         rg_opt_i(r->eye.threads), "workers", rg_opt_i(r->eye.workers), "cpus", cpus);
+                         rg_opt_i(r->eye.threads), "workers", rg_opt_i(r->eye.workers), "cpus", cpus, "edf",
+                         r->eye.edf_off ? Py_False : Py_True);
 }
 
 static PyObject* rg_dpx(const yrig_role* r) {
@@ -864,7 +868,8 @@ static PyMethodDef Profile_methods[] = {
       "latched, ftdi_latency and pulse (seconds or None), buttons {code: name}, latency and bounds (dicts with times "
       "in seconds and check, a Check, or None), eye (host, port, serial ('' for any unit), clock (a ysp.eye.Clock), "
       "max_width in seconds or None, tcp, and the webcam's camera (the name; '' for the first), camera_size (w, h) or "
-      "None, threads and workers (None: ysp.eye's default), cpus (a list); None off the eye families) and dpx (model (a ysp.dpx.Model, None for any), "
+      "None, threads and workers (None: ysp.eye's default), cpus (a list), edf (False: the program opens no file on an "
+      "EyeLink Host PC); None off the eye families) and dpx (model (a ysp.dpx.Model, None for any), "
       "din {box, sync, active_low} or None, debounce, pixel_mode (a ysp.dpx.PixelMode), rear, ceiling; None off "
       "dpx). Raises Missing for no such role; ImportError for an eye or dpx role without ysp-eye or ysp-dpx." },
     { "desc", Profile_desc, METH_VARARGS,

@@ -387,6 +387,7 @@ sink).
    ```sh
    rigfile_profile --option gaze clock sdk
    rigfile_profile --option gaze max_width_s 0.002
+   rigfile_profile --option gaze edf false
    rigfile_profile --option io din '{"box": 255, "sync": 256, "active_low": 0}'
    rigfile_profile --option io model VIEWPixx
    rigfile_profile --option io pixel_mode rgb
@@ -395,7 +396,9 @@ sink).
    ```
 
    The load's checks refuse a bad value before the write and name the
-   field (exit 1). In Python, `Profile.set_option("io", "din", {...})`
+   field (exit 1). `edf false` (v0.9.0) tells the program not to open
+   the tracker's EDF file; without it, the player opens one and copies it
+   into the data set (docs/player.md, "The tracker's file"). In Python, `Profile.set_option("io", "din", {...})`
    does the same; in MATLAB, `ysp_rigfile('set_option', p, 'io', 'din',
    struct(...))`. Both call `yrig_set_option()`. A dpx `pulse_s` is not
    an option: add it to the file in a text editor.
@@ -450,7 +453,7 @@ The header's "OTHER HEADERS' FAMILIES" section is the full reference.
 
 | Family | Key | Options | Fills |
 |---|---|---|---|
-| `eyelink` | `eyelink:<IPv4>` | `clock` (`bracket` or `sdk`), `max_width_s` | `yeye_desc` `backend`, `address`, `role`, `clock`, `max_width_ns` |
+| `eyelink` | `eyelink:<IPv4>` | `clock` (`bracket` or `sdk`), `max_width_s`, `edf` (`true` or `false`; `true` is the default and is not written) | `yeye_desc` `backend`, `address`, `role`, `clock`, `max_width_ns`. `edf` is not a desc field: the program reads `r->eye.edf_off` |
 | `pupil_neon` | `pupil_neon:<host>:<port>[/<serial>]` | `max_width_s`, `tcp` | `backend`, `address`, `port`, `role`, `max_width_ns`, `neon_tcp`, `serial` |
 | `pupil_core` | `pupil_core:<host>:<port>` | `max_width_s` | `backend`, `address`, `port`, `role`, `max_width_ns` |
 | `mouse` | `mouse:` | none | `backend` and `role`; `address` NULL. `desc.mouse` stays the caller's; its `ppd` is `yrig_ppd()` |
@@ -721,6 +724,23 @@ fill the desc by hand.
 | The bindings | `ysp.rigfile.Family` and the MEX names have `mouse` and `webcam`. `desc()` gives a mouse role's `ysp.eye.Tracker` arguments, and a webcam role's with `cam`, the settings the rig names (`ysp-rigfile` 0.8.0.1, MEX `ysp_rigfile` 2.3.0; 0.8.0.0 and 2.2.0 refused it) | `ysp-eye` 0.5.1.1 and MEX `ysp_eye` 2.2.0 bind the webcam backend. `cam` holds only what the rig names, from `yrig_eye_cam_desc()`, so the rest stays the binding's default; the model folder and the calibration's settings are the program's |
 | Older profiles | A profile without these families writes the v0.7.0 bytes and hash. A v0.7.0 reader refuses the families by name | As v0.7.0 |
 | The version | 0.8.0 | `yrig_eye` grows, a layout change; new families and a glue function |
+
+### The tracker's file (`ysp/rigfile.h` v0.9.0, 2026-12-15)
+
+Player 0.18.0 opens an EDF file on the EyeLink Host PC for each EyeLink
+role and copies it into the data set at the end (docs/player.md, "The
+tracker's file"). Some rigs must not do this: a Host PC that another
+program records on, or a lab that copies its EDF files in its own way.
+
+| Question | Decision | Why |
+|---|---|---|
+| Where the choice lives | The rig profile, option `edf` on an `eyelink` role (decided 2026-12-15, user) | The Host PC and its disk are the rig's, not the experiment's: the same experiment runs on a rig that copies the file and on one that must not |
+| The spelling | `"edf": false` turns the file off; `true` is the default and is left out of the canonical form | A profile without the option keeps its v0.8.0 bytes and hash, so no rig's hash changes for an option it does not use. `true` and no option read the same, so one spelling is written |
+| The value | A JSON `true` or `false`; anything else is refused, naming `roles.<role>.options.edf` | As `tcp`: a string `"false"` or a 0 looks like an answer but can mean either |
+| The families | `eyelink` only; refused on `pupil_neon`, `pupil_core`, `dpx`, `mouse` and `webcam` | Only libeyelink_core has a file on the device that ysp can copy (`yeye_file_open()`, `yeye_file_receive()`). A Pupil Labs recording stays on the phone or in Capture, and ysp has no call to copy it (docs/eye.md) |
+| Where it goes | `yrig_eye.edf_off`, at the struct's end; not a `yeye_desc` field | `ysp/eye.h` opens no file by itself: the program calls `yeye_file_open()`. The field is an instruction to the program, so the glue does not touch it. A negative name keeps the zero struct at the default |
+| `yrig_bind()` | Keeps it on `eyelink`; clears it at a bind to another family | As the other options of a family |
+| The version | 0.9.0 | `yrig_eye` grows, a layout change that the bindings carry |
 
 ### Open, close and the wait for RUNNING (v0.3.0)
 
@@ -1248,16 +1268,30 @@ average 2.8 from other sessions): `yrig_parse()` of its 4-role profile
 12.5 us on `main`, 13.6 to 13.7 us on v0.7.0 (+9 %); `yrig_write()` 8.4 to
 8.6 us and `yrig_hash()` 40 to 41 us on both.
 
+### The tracker's file (v0.9.0)
+
+On 2026-12-15, gcc 12.2 on Debian 12 (Linux 6.11, x86-64, Core
+i5-14500). Files and arithmetic; no tracker was attached.
+
+| Check | Result |
+|---|---|
+| `tests/adapt/rigfile_test.c` (`check_edf()`) | 1520 checks pass (`-std=c11 -Wall -Wextra -Wpedantic -Wshadow -Werror`; as C++17; ASan with UBSan under `setarch -R`). `"edf": false` on an EyeLink role: canonical bytes, a new hash, the desc unchanged. `"edf": true`: the bytes and hash of the profile without it. Refused, naming the field: `0`, `"false"`, and `edf` on `pupil_neon`, `pupil_core`, `dpx`, `mouse` and `webcam`. `yrig_set_option()` with `false`, `true` and `null`, and its refusals. `yrig_bind()` keeps it on `eyelink` and clears it on `pupil_core`. `edf_off` set in memory on a Neon role: `yrig_hash()` refuses it |
+| Compile checks (`tests/compile/rigfile.c`, `.cpp`) | The field, `set_option` on it, and its refusal after a bind to `mouse`; C99 `-pedantic` and C++17 with `-Werror` |
+| Fuzzing | Seed `profile9` and a `yrig_set_option()` seed (`edf`) for target 2 of `tests/fuzz/json_fuzz.c`. No clang here: a driver that makes 1 to 8 byte edits of `profile9`, `profile9_edf` and `profile7_clock` ran target 2 on 9,000,000 inputs under ASan and UBSan (`setarch -R`, 73 s) with no report; the 27 seeds replay clean |
+| Mutants (`tests/mutate/rigfile.toml`) | `rig-196` to `rig-202`: 7 of 7 killed. The anchor of `rig-98` moved with the options table; killed |
+| `ysp.rigfile` 0.9.0.0 | `role()['eye']['edf']`; 27 pass (CPython 3.12, Linux); stubtest clean |
+| MEX `ysp_rigfile` 2.4.0 | `eye.edf` true by default; `false` set, written, a new hash; not in the desc; refused on a Neon role; removed, the old hash. 55 checks pass in `test_mex_rigfile.m`, MATLAB R2024a. Not run in Octave here (no mkoctfile) |
+
 ## Bindings
 
 `ysp/device.h` and `ysp/rigfile.h` have Python and MATLAB/Octave bindings
 (2026-10-25): the distributions `ysp-device` 0.5.1 (`ysp.device`) and
 `ysp-rigfile` 0.5.1 (`ysp.rigfile`; 0.6.0.1 since 2026-11-16, with the
 signal adapters; 0.7.0 since 2026-12-13, with the eye tracker and VPixx
-roles; 0.8.0.0 since 2026-12-14, with the mouse and webcam roles; 0.8.0.1 since 2026-12-15, a webcam role's `desc()`), and the MEX functions `ysp_device` 1.0.1 and
+roles; 0.8.0.0 since 2026-12-14, with the mouse and webcam roles; 0.8.0.1 since 2026-12-15, a webcam role's `desc()`; 0.9.0.0 since 2026-12-15, an EyeLink role's `edf`), and the MEX functions `ysp_device` 1.0.1 and
 `ysp_rigfile` 1.0.0 (1.1.0 since 2026-11-16: `info.signals`; 1.2.0 since
 2026-12-13: a role's `eye` and `dpx`, `'set_option'`; 2.2.0 since
-2026-12-14: the mouse and webcam roles; 2.3.0 since 2026-12-15: a webcam role's `'desc'`). Since 2026-12-14,
+2026-12-14: the mouse and webcam roles; 2.3.0 since 2026-12-15: a webcam role's `'desc'`; 2.4.0 since 2026-12-15: `eye.edf`). Since 2026-12-14,
 `ysp-device` 0.5.2.1, `ysp-rigfile` 0.7.0.1 and the MEX `ysp_device` 2.0.0
 and `ysp_rigfile` 2.0.0 use one spelling for each enum value
 (docs/bindings.md, "One way: enums"; the decision below). The user is a PsychoPy or Psychtoolbox experiment:

@@ -14,6 +14,13 @@
  * recording; every instance closes. The frame loop's part (events.csv, the
  * rows' output counts, streams/<role>.csv) runs in a real window
  * (tests/player/real_test.py, case devices).
+ *
+ * The tracker's file (0.18.0): the EyeLink role opens one on the Host PC
+ * with a name from the time, before its recording; the end copies it into
+ * the data set's folder with its size and SHA-256 (the main run, whose
+ * link was lost, so the file is not complete), and edf_cases() runs four
+ * more sessions: a whole one, the rig's "edf": false, a transfer that
+ * fails, and an early end through pl_close() with a data set open.
  */
 #if !defined(_WIN32) && !defined(_POSIX_C_SOURCE) && !defined(_DEFAULT_SOURCE)
 #define _DEFAULT_SOURCE 1   /* the fakes' clock_gettime() and nanosleep() under -std=c11 */
@@ -43,6 +50,20 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#if defined(_WIN32)
+#include <direct.h>
+#include <process.h>
+#define dt_mkdir(d) _mkdir(d)
+#define dt_rmdir(d) _rmdir(d)
+#define dt_pid() _getpid()
+#else
+#include <sys/stat.h>
+#include <unistd.h>
+#define dt_mkdir(d) mkdir((d), 0700)
+#define dt_rmdir(d) rmdir(d)
+#define dt_pid() getpid()
+#endif
 
 int pl_xdev_open_eye(pl_player* p, pl_role* r, yeye_desc* d);
 
@@ -127,6 +148,299 @@ static int64_t json_int(const yjs_value* o, const char* key) {
     return yjs_int64(yjs_get(o, key), &n) == YJS_OK ? n : -1;
 }
 
+static const char* json_str(const yjs_value* o, const char* key) {
+    const yjs_value* v = o ? yjs_get(o, key) : NULL;
+    return v && v->type == YJS_STRING ? v->u.s : "";
+}
+
+/* --- the tracker's file ---------------------------------------------------- */
+
+static char g_dir[64];   /* the runs' data set folder, in the working one */
+
+/* The name the player gives a file: Y, 7 base-36 digits of the open's
+ * time in seconds, .EDF. -1 when it is not that. */
+static int64_t edf_time(const char* name) {
+    int64_t v = 0;
+    int i;
+    if (strlen(name) != 12 || name[0] != 'Y' || strcmp(name + 8, ".EDF") != 0) return -1;
+    for (i = 1; i < 8; i++) {
+        char c = name[i];
+        if (c >= '0' && c <= '9') v = v * 36 + (c - '0');
+        else if (c >= 'A' && c <= 'Z') v = v * 36 + (c - 'A' + 10);
+        else return -1;
+    }
+    return v;
+}
+
+/* The fake's bytes (eye_fake_eyelink.h, receive_data_file()) and their
+ * SHA-256, computed here, not by the player's code. */
+static void fake_sha(int n, char hex[65]) {
+    ypak_sha256_state st;
+    uint8_t d[32];
+    int i;
+    ypak_sha256_init(&st);
+    for (i = 0; i < n; i++) {
+        unsigned char b = (unsigned char)(i * 7);
+        ypak_sha256_update(&st, &b, 1);
+    }
+    ypak_sha256_final(&st, d);
+    for (i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", d[i]);
+}
+
+/* The file's size, -1 when it is not there. */
+static long file_size(const char* path) {
+    FILE* f = fopen(path, "rb");
+    long n;
+    if (!f) return -1;
+    fseek(f, 0, SEEK_END);
+    n = ftell(f);
+    fclose(f);
+    return n;
+}
+
+static bool exists(const char* dir, const char* name) {
+    char path[256];
+    snprintf(path, sizeof path, "%s/%s", dir, name);
+    return file_size(path) >= 0;
+}
+
+/* A copy that happened: the file in the folder, its bytes and SHA-256 the
+ * fake's, no .part, and session.json's object says so. */
+static void check_copied(const yjs_value* edf, const char* dir, const char* role, bool complete) {
+    char path[256], want[65];
+    snprintf(path, sizeof path, "%s/%s.edf", dir, role);
+    fake_sha(fake_el_s.edf_bytes, want);
+    CHECK(edf != NULL);
+    CHECK(file_size(path) == fake_el_s.edf_bytes);
+    snprintf(path, sizeof path, "%s.edf.part", role);
+    CHECK(!exists(dir, path));
+    if (!edf) return;
+    CHECK(edf_time(json_str(edf, "host_file")) > 0);
+    CHECK(strcmp(json_str(edf, "sha256"), want) == 0);
+    CHECK(json_int(edf, "bytes") == fake_el_s.edf_bytes);
+    snprintf(path, sizeof path, "%s.edf", role);
+    CHECK(strcmp(json_str(edf, "file"), path) == 0);
+    CHECK(yjs_get(edf, "complete") && yjs_get(edf, "complete")->type == (complete ? YJS_TRUE : YJS_FALSE));
+    CHECK(yjs_get(edf, "error") == NULL);
+    /* the transfer asked for the file the open named */
+    CHECK(strcmp(fake_el_s.received_src, json_str(edf, "host_file")) == 0);
+}
+
+/* One eyelink role "eye" alone, as a run binds it, on a player of its own. */
+static pl_player g_p2;
+static yrig_profile g_rig2;
+static yexp_role g_role2;
+static yexp_def g_def2;
+static unsigned char g_ring2[YRT_RING_BYTES(4096)];
+static const char* const g_fam2[] = { "eyelink" };
+
+static pl_role* edf_setup(const char* rig, const char* out) {
+    pl_player* p = &g_p2;
+    yrt_ring_desc rd;
+    char err[400];
+    memset(&g_role2, 0, sizeof g_role2);
+    g_role2.name = "eye";
+    g_role2.direction = 2;
+    g_role2.family = g_fam2;
+    g_role2.n_family = 1;
+    memset(&g_def2, 0, sizeof g_def2);
+    g_def2.roles = &g_role2;
+    g_def2.n_roles = 1;
+    if (yrig_parse(&g_rig2, rig, strlen(rig), NULL, err, sizeof err) != YRIG_OK) {
+        printf("FAIL: the profile: %s\n", err);
+        g_fail++;
+        return NULL;
+    }
+    memset(p, 0, sizeof *p);
+    p->def = &g_def2;
+    p->rig = &g_rig2;
+    p->have_rig = true;
+    p->args.out_dir = out;
+    memset(&rd, 0, sizeof rd);
+    rd.memory = g_ring2;
+    rd.bytes = sizeof g_ring2;
+    CHECK(yrt_ring_open(&p->ring, &rd));
+    p->ring_open = true;
+    p->roles = (pl_role*)calloc(1, sizeof(pl_role));
+    p->roles[0].def = &g_role2;
+    p->roles[0].rig = yrig_find(&g_rig2, "eye");
+    p->roles[0].trigger = 0;
+    p->roles[0].stream = -1;
+    p->test_eyelink_fns = &g_fns;
+    fake_el_reset();
+    fake_el_s.edf_check_src = 1;
+    CHECK(pl_xdev_open(p, &p->roles[0], true) == 0);
+    if (p->failed) printf("  %s\n", p->error);
+    return &p->roles[0];
+}
+
+static void edf_teardown(void) {
+    pl_player* p = &g_p2;
+    void* b = p->blocks;
+    pl_xdev_close(p, &p->roles[0]);
+    if (p->ring_open) yrt_ring_close(&p->ring);
+    while (b) {
+        void* n = *(void**)b;
+        free(b);
+        b = n;
+    }
+    p->blocks = NULL;
+    free(p->roles);
+    p->roles = NULL;
+}
+
+/* session.json's start row and end row of the role */
+static void edf_rows(pl_player* p, pl_role* r, yjs_arena* a, yjs_value** start, const yjs_value** end) {
+    const yjs_value* arr;
+    *start = yjs_new(a, YJS_OBJECT);
+    pl_xdev_session(p, r, a, *start);
+    arr = pl_xdev_session_end(p, a);
+    *end = arr && arr->n == 1 ? yjs_at(arr, 0) : NULL;
+}
+
+static const char g_rig_eye[] =
+    "{\"format\": \"ysp-rig 1\", \"rig\": \"r\", \"written\": \"2026-12-15T10:00:00Z\", \"roles\": {\n"
+    " \"eye\": {\"family\": \"eyelink\", \"key\": \"eyelink:100.1.1.1\"}}}\n";
+static const char g_rig_off[] =
+    "{\"format\": \"ysp-rig 1\", \"rig\": \"r\", \"written\": \"2026-12-15T10:00:00Z\", \"roles\": {\n"
+    " \"eye\": {\"family\": \"eyelink\", \"key\": \"eyelink:100.1.1.1\", \"options\": {\"edf\": false}}}}\n";
+
+static void edf_cases(void) {
+    pl_player* p = &g_p2;
+    pl_role* r;
+    yjs_arena a;
+    yjs_value* start;
+    const yjs_value* end;
+    char path[256];
+
+    /* a whole session: opened before the recording, closed, copied */
+    {
+        int64_t t0 = (int64_t)time(NULL), t1, t;
+        int closes;
+        r = edf_setup(g_rig_eye, g_dir);
+        t1 = (int64_t)time(NULL);
+        CHECK(r && fake_el_s.file_open && fake_el_s.data_starts >= 1);
+        t = edf_time(fake_el_s.file_name);
+        CHECK(t >= t0 && t <= t1);
+        CHECK(pl_xdev_edf_pending(p));
+        yrt_sleep_ns(YRT_MS(50));
+        CHECK(pl_xdev_end(p) == 0);
+        closes = fake_el_s.file_closes;
+        CHECK(pl_xdev_edf(p) == 0 && !p->failed);
+        if (p->failed) printf("  %s\n", p->error);
+        CHECK(fake_el_s.file_closes == closes + 1 && !fake_el_s.file_open);
+        CHECK(!pl_xdev_edf_pending(p));
+        CHECK(pl_xdev_edf(p) == 0 && fake_el_s.receives == 1);   /* once */
+        yjs_arena_init_heap(&a, 0);
+        edf_rows(p, r, &a, &start, &end);
+        CHECK(strcmp(json_str(start, "edf_host_file"), fake_el_s.file_name) == 0);
+        CHECK(yjs_get(start, "edf_off") == NULL);
+        check_copied(end ? yjs_get(end, "edf") : NULL, g_dir, "eye", true);
+        yjs_arena_free(&a);
+        edf_teardown();
+        snprintf(path, sizeof path, "%s/eye.edf", g_dir);
+        CHECK(remove(path) == 0);
+    }
+
+    /* the rig profile's "edf": false: no file opened, none copied */
+    {
+        r = edf_setup(g_rig_off, g_dir);
+        CHECK(r && !fake_el_s.file_ever && fake_el_s.data_starts >= 1);
+        CHECK(!pl_xdev_edf_pending(p));
+        CHECK(pl_xdev_end(p) == 0);
+        CHECK(pl_xdev_edf(p) == 0 && !p->failed);
+        CHECK(fake_el_s.receives == 0 && fake_el_s.file_closes == 0);
+        CHECK(!exists(g_dir, "eye.edf"));
+        yjs_arena_init_heap(&a, 0);
+        edf_rows(p, r, &a, &start, &end);
+        CHECK(yjs_get(start, "edf_off") && yjs_get(start, "edf_off")->type == YJS_TRUE);
+        CHECK(yjs_get(start, "edf_host_file") == NULL);
+        CHECK(end && yjs_get(end, "edf") == NULL);
+        yjs_arena_free(&a);
+        edf_teardown();
+    }
+
+    /* a transfer that fails: reported, never silent, no part file left */
+    {
+        const yjs_value* f;
+        r = edf_setup(g_rig_eye, g_dir);
+        FAKE_ST(&fake_el_s.edf_fail, 1);
+        CHECK(pl_xdev_end(p) == 0);
+        CHECK(pl_xdev_edf(p) == 1);
+        CHECK(p->failed && strstr(p->error, "'eye'") && strstr(p->error, fake_el_s.file_name) && strstr(p->error, "not copied") &&
+              strstr(p->error, "Host PC"));
+        CHECK(!exists(g_dir, "eye.edf") && !exists(g_dir, "eye.edf.part"));
+        yjs_arena_init_heap(&a, 0);
+        edf_rows(p, r, &a, &start, &end);
+        f = end ? yjs_get(end, "edf") : NULL;
+        CHECK(f && strcmp(json_str(f, "host_file"), fake_el_s.file_name) == 0 && json_str(f, "error")[0] && !yjs_get(f, "sha256") &&
+              !yjs_get(f, "file"));
+        yjs_arena_free(&a);
+        edf_teardown();
+    }
+
+    /* an early end (an error in the run): pl_close() still copies the
+     * file, with the recording on, and puts devices_end in session.json */
+    {
+        static const ytr_col cols[] = { YTR_COL_TEXT("participant", "1") };
+        static char text[1 << 16];
+        char ds[96];
+        yds_desc d;
+        FILE* f;
+        size_t n;
+        yjs_arena ja;
+        yjs_value* root = NULL;
+        yjs_error je;
+        const yjs_value* arr, *e;
+        snprintf(ds, sizeof ds, "%s/ds", g_dir);
+        r = edf_setup(g_rig_eye, ds);
+        CHECK(r && yeye_record_state((yeye_tracker*)pl_xdev_instance(r)) == YEYE_RECORD_ON);
+        memset(&d, 0, sizeof d);
+        d.dir = ds;
+        d.trial_cols = cols;
+        d.n_trial_cols = 1;
+        CHECK(yds_open(&p->ds, &d));
+        p->ds_open = true;
+        pl_close(p);   /* the error path's close: frees the blocks, closes the role */
+        /* the instance is freed: the fake says what happened */
+        CHECK(fake_el_s.receives == 1 && !fake_el_s.recording && fake_el_s.file_closes == 1);
+        snprintf(path, sizeof path, "%s/session.json", ds);
+        f = fopen(path, "rb");
+        n = f ? fread(text, 1, sizeof text - 1, f) : 0;
+        if (f) fclose(f);
+        yjs_arena_init_heap(&ja, 0);
+        CHECK(n > 0 && yjs_parse(&ja, text, n, NULL, &root, &je) == YJS_OK);
+        arr = root ? yjs_get(root, "devices_end") : NULL;
+        e = arr && arr->n == 1 ? yjs_at(arr, 0) : NULL;
+        CHECK(e && strcmp(json_str(e, "role"), "eye") == 0);
+        check_copied(e ? yjs_get(e, "edf") : NULL, ds, "eye", true);
+        yjs_arena_free(&ja);
+        p->blocks = NULL;
+        free(p->roles);
+        p->roles = NULL;
+        {
+            static const char* const files[] = { "eye.edf", "session.json", "trials.csv", "frames.csv", "events.csv", "clock.csv" };
+            size_t k;
+            for (k = 0; k < sizeof files / sizeof files[0]; k++) {
+                snprintf(path, sizeof path, "%s/%s", ds, files[k]);
+                (void)remove(path);
+            }
+            snprintf(path, sizeof path, "%s/streams", ds);
+            (void)dt_rmdir(path);
+            CHECK(dt_rmdir(ds) == 0);
+        }
+    }
+
+    /* a start that fails before the data set: the name to stderr, done */
+    {
+        r = edf_setup(g_rig_eye, g_dir);
+        CHECK(pl_xdev_edf_pending(p));
+        pl_xdev_edf_left(p);
+        CHECK(!pl_xdev_edf_pending(p) && fake_el_s.receives == 0);
+        edf_teardown();
+    }
+}
+
 int main(void) {
     static const char* const fam_eye[] = { "eyelink", "keyboard" };
     static const char* const fam_dpx[] = { "dpx" };
@@ -187,8 +501,12 @@ int main(void) {
     vpx = &p->roles[3];
     cam = &p->roles[4];
 
+    snprintf(g_dir, sizeof g_dir, "devices_test_edf.%d", (int)dt_pid());
+    CHECK(dt_mkdir(g_dir) == 0);
+    p->args.out_dir = g_dir;
     fake_el_s.now = host_now;
     fake_el_reset();
+    fake_el_s.edf_check_src = 1;
     fake_el_fill(&g_fns);
     p->test_eyelink_fns = &g_fns;
     ydpxfake_reset();
@@ -210,6 +528,8 @@ int main(void) {
     CHECK(yeye_state((yeye_tracker*)pl_xdev_instance(eye)) == YEYE_RUNNING);
     CHECK(yeye_record_state((yeye_tracker*)pl_xdev_instance(eye)) == YEYE_RECORD_ON);
     if (p->failed) printf("  %s\n", p->error);
+    /* its file, opened before the recording */
+    CHECK(fake_el_s.file_open && edf_time(fake_el_s.file_name) > 0);
 
     /* a code at a flip on each output */
     memset(&info, 0, sizeof info);
@@ -375,6 +695,12 @@ int main(void) {
      * closed */
     CHECK(pl_xdev_end(p) == 0);
     CHECK(yeye_record_state((yeye_tracker*)pl_xdev_instance(eye)) == YEYE_RECORD_OFF);
+    /* the file: the lost link closed it, so no close; copied, not complete */
+    {
+        int closes = fake_el_s.file_closes;
+        CHECK(pl_xdev_edf(p) == 0);
+        CHECK(fake_el_s.file_closes == closes);
+    }
     {
         yjs_arena a;
         const yjs_value* arr;
@@ -385,6 +711,8 @@ int main(void) {
             const yjs_value* o = yjs_at(arr, 2);   /* vpx */
             CHECK(json_int(o, "outs") >= 2 && json_int(o, "outs_failed") == 0 && json_int(o, "events") >= 1);
             CHECK(json_int(yjs_at(arr, 0), "record_restarts") >= 1);
+            check_copied(yjs_get(yjs_at(arr, 0), "edf"), g_dir, "eye", false);
+            CHECK(yjs_get(yjs_at(arr, 1), "edf") == NULL);   /* the mouse: no file */
         }
         yjs_arena_free(&a);
     }
@@ -404,6 +732,13 @@ int main(void) {
         }
     }
     free(p->roles);
+    {
+        char path[256];
+        snprintf(path, sizeof path, "%s/eye.edf", g_dir);
+        CHECK(remove(path) == 0);
+    }
+    edf_cases();
+    CHECK(dt_rmdir(g_dir) == 0);
     printf("%s: %d failure%s\n", g_fail ? "FAIL" : "ok", g_fail, g_fail == 1 ? "" : "s");
     return g_fail ? 1 : 0;
 }
