@@ -110,13 +110,16 @@ model runs, 55 MB with the float32 one). The frames stay in the page.
 
 The panel at the top left shows the camera's rate, the frames fed and
 dropped, the `inference:` line, each stage's time, each model's
-inference calls, the gaze rate and the display's frames while the page
-runs. The `inference:` line, above the stage times, says where each model
-runs (`webgpu` or `wasm`, and the GPU), the embedding model (`fp32` or
-`fp16`), the threads, whether
+inference calls, the landmarks stage split into its parts, the gaze rate
+and the display's frames while the page runs. The `inference:` line,
+above the stage times, says where each model runs (`face` for the face
+detector and the landmarks, then `embedding`: `webgpu` or `wasm`, and
+the GPU), the embedding model (`fp32` or `fp16`), the threads, whether
 onnxruntime-web runs in its proxy workers, and how many runtime instances
 and `ysp/eye.h` workers run. Quote it, with the stage times, in a report.
-The Results table repeats it.
+The Results table repeats it. The panel grows with its lines; on a phone
+in landscape the last lines (gaze, display, state) can go below the
+screen.
 
 To check the page with no camera and no person, use Firefox headless with
 a fake camera:
@@ -133,6 +136,49 @@ a fake camera:
 4. To give it a face, put raw RGB frames on the site and add
    `&fakecam=FILE&fw=W&fh=H&fps=F`. The clips of `tools/vendor_eye_cam.py
    --test-data` work (`face768.rgb`: 768 x 576, 25 frames).
+
+## How to find where the face models' time goes
+
+Use this procedure when the landmarks stage is slow on a device, for
+example on a phone. Each step is one run of `webcam.html` with a query.
+Do the runs one at a time, with no other tab open.
+
+1. Run the page with no query, as in the procedure above, for about one
+   minute. Record the panel: the `landmarks` stage, the `landmarks` row of
+   the inference calls, and the three lines from `landmarks mean`. These lines split the stage's mean into the time
+   outside the ORT call (`ysp/eye.h`'s own C code), the wait for the main
+   thread (`queue`), the page's JavaScript around the run (`JS`),
+   onnxruntime-web's run (`run`) and the return to the worker (`return`)
+   (see [The landmarks stage, split](#the-landmarks-stage-split)).
+2. Run the page with `?profile=1`. The page turns on onnxruntime-web's
+   profiler for each model. After 300 landmarks runs, 60 s after the
+   models load, or at Stop, whichever comes first, the page ends the
+   profiles. The models stop for 1 to 10 s while the page reads them. Then
+   the panel shows, below the split, the landmarks model's time per run
+   in onnxruntime itself (`ORT`), against the page's `run` and the sum of
+   its kernels, the profiler's cost per node (`floor`), and the six
+   operator types that took the most time: milliseconds per run, the same
+   less the floor for each call (`-floor`), the share of `ORT`, and the
+   calls per run. A line for the detector and one for the embedding give
+   their top three.
+   Click **Stop**, then **Download the session (JSON)**: its `profile`
+   object has every operator type and every node of each model.
+3. Compare the `run` of step 2 with step 1. The profiler adds its own
+   time to each node of each run: on the desktop it made the landmarks
+   run 2.5 times as long (see [Operator profiles](#operator-profiles)). So
+   use step 1 for the totals, and the `-floor` column of step 2 for where
+   the time goes.
+4. Run the page with `?fep=webgpu`, and then with `?fep=webgpu&profile=1`.
+   The face detector and the landmarks then run on WebGPU. The
+   `inference:` line starts with `face webgpu`. If the browser has no
+   WebGPU, or the session fails, the face models run on wasm, the line
+   says `face wasm (fep webgpu failed)`, and the log gives the reason.
+
+On a phone, add the queries to the site's address, for example
+`webcam.html?profile=1`. The threads can be set too: `?fthreads=1`,
+`?fthreads=2` and `?fthreads=4` give the face models 1, 2 or 4 threads.
+The panel shows the new lines below the `inference:` line, as a phone in
+landscape shows only about 22 lines.
 
 ## How to publish the demos on GitHub Pages
 
@@ -430,10 +476,10 @@ During a run, `ysp-web.js` and `style.css` give every page:
 | New frames | `requestVideoFrameCallback` where the browser has it; else a frame callback that compares the video's frame count (`totalVideoFrames`, else Firefox's `mozPaintedFrames`, else `currentTime`) |
 | Capture time | the first of the frame's `captureTime`, `receiveTime` and `presentationTime`, else the callback's time; `performance.now()` mapped to the ysp_rt clock by `yrt_correlate()` at open. The stats name the source (`clock`) |
 | Keys | Space or C, or a tap: calibrate; V: validate (gaze phase); Esc: stop a procedure; Shift+Esc or Stop: end |
-| Query | `?ep=wasm` or `?ep=webgpu` (WebGPU even where wasm was faster); `?model=fp32` or `?model=fp16` the embedding model, on either execution provider; `?threads=N` the embedding instance's threads; `?fthreads=N` the face models' instance's; `?lanes=0` or `?lanes=1` one instance for all the models, or two; `?workers=1` `ysp/eye.h`'s stages on one worker (`desc.cam.workers`); `?proxy=0` onnxruntime-web on the main thread; `?cam=WxH` the camera size to ask for; `?fakecam=URL&fw=W&fh=H&fps=F` raw RGB frames from URL in place of the camera; `?auto=S` no input: download, start, calibrate when a face shows (or after 3 s), accept, show the gaze for S seconds, end; `?debug=1` errors and the video's counters to the console each second |
-| Stats (every 250 ms) | `cam_fps`, `cam_frames`, `clock`, `future_stamps` (clamped), `cam_interval_ms`, `grab_ms` (the copy on the main thread); `ysp/eye.h`'s `fed`, `dropped`, `processed`, `faces`, `stalls`, `latency_ms` and the stages (wait, detector, landmarks, strip, queue, embedding, total: n, mean, p50, p99, max); per model `inference` (`create_ms`, and the queue, run, back and total times of the newest 1,024 calls); `gaze_hz`, `gaze_valid_hz`; `display` (frames, intervals over 1.5 periods, dropped, period, interval mean, p50, p99); `lib`, `model` (`yeye_info.model`, also on the panel's last line) |
+| Query | `?ep=wasm` or `?ep=webgpu` (WebGPU even where wasm was faster); `?fep=webgpu` the face detector and the landmarks on WebGPU (the JSEP build; on wasm, logged, where it does not run or a session fails), `?fep=wasm` on wasm (the default); `?profile=1` onnxruntime-web's profiler on each session, ended after 300 landmarks runs, 60 s after the models load or at the run's end (`?profile=N`: after N runs, at least 20); `?model=fp32` or `?model=fp16` the embedding model, on either execution provider; `?threads=N` the embedding instance's threads; `?fthreads=N` the face models' instance's; `?lanes=0` or `?lanes=1` one instance for all the models, or two; `?workers=1` `ysp/eye.h`'s stages on one worker (`desc.cam.workers`); `?proxy=0` onnxruntime-web on the main thread; `?cam=WxH` the camera size to ask for; `?fakecam=URL&fw=W&fh=H&fps=F` raw RGB frames from URL in place of the camera; `?auto=S` no input: download, start, calibrate when a face shows (or after 3 s), accept, show the gaze for S seconds, end; `?debug=1` errors and the video's counters to the console each second |
+| Stats (every 250 ms) | `cam_fps`, `cam_frames`, `clock`, `future_stamps` (clamped), `cam_interval_ms`, `grab_ms` (the copy on the main thread); `ysp/eye.h`'s `fed`, `dropped`, `processed`, `faces`, `stalls`, `latency_ms` and the stages (wait, detector, landmarks, strip, queue, embedding, total: n, mean, p50, p99, max); per model `inference` (`model`, `create_ms`, and the queue, run, back, total, `js` and `pre` times of the newest 1,024 calls; `all`: their means over every call); `landmarks_split` (the landmarks stage's mean, the mean of its calls, `outside` (the difference), and the means of the call's parts; `stage_n` and `call_n`, the counts of each); `gaze_hz`, `gaze_valid_hz`; `display` (frames, intervals over 1.5 periods, dropped, period, interval mean, p50, p99); `lib`, `model` (`yeye_info.model`, also on the panel's last line) |
 | CSV | `t_s` (the frame's capture time on the ysp_rt clock), `x_px`, `y_px` (canvas pixels; empty without gaze), `valid`, `weight` (the model's per-frame weight), `phase` (`preview`, `procedure`, `gaze`) |
-| JSON | the page's status (isolation, clock step, build, inference and `ep`, the panel's `inference:` line, `model` (the embedding file and why), first load), the final stats, the screen's describe line and each calibration and validation (`what`, `result`, `message`; the errors are in pixels in the message, as the page sets no pixels per degree) |
+| JSON | the page's status (isolation, clock step, build, inference and `ep`, the panel's `inference:` line, `model` (the embedding file and why), first load), the final stats, with `?profile=1` `profile` (per session: `runs`, `runs_used`, `model_run_ms`, `kernels_ms_per_run`, `nodes_per_run`, `floor_ms`, `dump_ms`, and `by_op` and `by_node`, each entry with `count`, `count_per_run`, `total_ms`, `mean_ms`, `per_run_ms` and `share`, `by_op` also `less_floor_ms`, `by_node` also `inputs`, the node's input shapes; `webgpu_kernels`, the GPU time per WebGPU kernel type and node, per instance; `window`, the stats just before the profiles ended), the screen's describe line and each calibration and validation (`what`, `result`, `message`; the errors are in pixels in the message, as the page sets no pixels per degree) |
 
 `ysp/eye.h`'s stage percentiles are upper bounds: to 0.1 ms below 51.2 ms
 and to 1 ms below 562.2 ms, and never above the stage's max (v0.4.0).
@@ -723,7 +769,8 @@ to 300 runs on a fixed input after 5 to 20 warm-up runs, in ms:
 On WebGPU the face models were slower than on wasm (the landmarks 12 to
 14 ms on the AMD GPU against 4.7 to 5.2 ms, the detector 6 against 1.5
 ms; the landmarks 197 ms on the JSEP build on the Intel GPU), so they
-stay on wasm. The WebGPU embedding matched the native float32 one within
+stay on wasm. `?fep=webgpu` runs them on WebGPU; its profile shows why
+they are slow there ([Operator profiles](#operator-profiles)). The WebGPU embedding matched the native float32 one within
 1.2e-6 (largest absolute difference, 815 strips of the face clip, both
 GPUs). Graph capture (`enableGraphCapture`) needs GPU-resident inputs
 and outputs, which the proxy refuses; with the proxy off it ran the
@@ -881,6 +928,160 @@ loads nothing: measured in headless Firefox with service workers off and
 a server that sends no headers, the page fetched neither
 `webcam_gaze.js` nor a model. There is no build without threads:
 `ysp/eye.h`'s backend always runs a worker.
+
+### The landmarks stage, split
+
+`ysp/eye.h`'s `landmarks` stage starts after the detector (or at the
+frame, when the face is tracked) and ends when the 478 points are in image
+coordinates. It holds three parts:
+
+1. The warp, in `ysp/eye.h`'s C code: the crop of the face's rotated
+   rectangle, the resize to 256 x 256 and the scale to 0 to 1.
+2. One ORT `Run` call, the landmarks session's, through `ort_web.h`.
+3. The projection of the points back to the image, also in C.
+
+`ort_web.h` times each call in parts, on two clocks that it does not mix:
+
+| Part | From, to |
+|---|---|
+| `queue` | the worker's call, to the main thread's start of it |
+| `JS` | the main thread's JavaScript around the run: the copy of the input, the `Tensor`, the wait for the lane (`pre`, before the run) and the copy of the outputs. With one runtime instance (the wasm-only build, `?lanes=0`) the lane wait holds the embedding's runs |
+| `run` | onnxruntime-web's `session.run()`, from the call to the settled Promise: its own JavaScript, the message to its proxy worker and back, the copies there, and the model |
+| `return` | the main thread's end, to the worker's return |
+| `total` | the worker's call, to its return |
+
+`ysp/eye.h` keeps the stage's times only in its histogram (`n`, the sum,
+the bins), so the page cannot pair one frame's stage with that frame's
+call. It uses the means: each landmarks stage holds exactly one landmarks
+call, the stage's mean covers every frame since the start, and
+`ort_web.h` now keeps the sum of each part over every call (not only the
+newest 1,024). So:
+
+```
+outside = mean(landmarks stage) - mean(landmarks call total)
+```
+
+is the mean time of the warp and the projection, with any time the
+worker's thread waited for a CPU while it ran them. The two counts are on
+the panel (`n stage/calls`): they match when no record was lost
+(`lost`), and they can differ by one or two while the reader thread has
+not yet taken the newest frames. A percentile cannot be split this way
+(the p50 of a sum is not the sum of the p50s), so the split is in means
+only. The landmarks session is the second session that `ysp/eye.h` makes
+(it makes them in the order of its model files), which is how
+`webcam_gaze.c` finds it. No header change was needed.
+
+With `?profile=1`, the profiler's own time is in the `run` of each call,
+and the dump stalls each lane once. After the dump the panel keeps the
+split from just before it (`profiled`).
+
+### Operator profiles
+
+`?profile=1` turns on onnxruntime-web's own profiler for each session
+(the session option `enableProfiling`). onnxruntime then records one
+event per node per run (`<node>_kernel_time`, with the operator type and
+the execution provider) and one per run (`model_run`), on the clock of the
+thread that runs the graph. `session.endProfiling()` writes the events as
+JSON. onnxruntime-web 1.31.1 has no API that gives them to the page: in
+its wasm build the profiler writes to standard output, which is
+`console.log` in its proxy worker. So the page makes each proxy worker
+itself (it wraps `Worker` for the worker that onnxruntime-web names
+`ort-wasm-proxy-worker`): a short prologue that sends the profile's lines
+to the page, then the runtime's own script. onnxruntime-web ignores the
+extra messages. Its WebGPU kernels report their GPU time the same way
+(`env.webgpu.profiling`, one line per kernel), where the adapter has
+`timestamp-query`.
+
+The page ends the profiles after 300 landmarks runs, 60 s after the models
+load or at the run's end, whichever comes first, one session at a time on
+its lane, so that no run of that instance is in flight. It drops the
+first 10 runs of each session (the warm-up, and the page's own timed runs
+of the embedding), and adds the kernel events inside each remaining run
+per operator type and per node. `share` is the part of the summed
+`model_run` time. The sum of the kernels is less than `model_run`: the
+difference is onnxruntime's executor between the nodes. `run` minus
+`model_run` is onnxruntime-web's JavaScript, its proxy worker's messages
+and the copies of the input and the outputs.
+
+**The profiler's own cost.** onnxruntime builds each kernel event's
+fields (the shapes, the sizes, the thread pool's statistics as JSON)
+before it reads the event's end time, so each node's time includes that
+work. On the desktop below, a Reshape (no arithmetic) read 35 us, and the
+landmarks run took 15.2 ms mean profiled against 6.05 ms without the
+profiler. So `floor_ms` is the cheapest node's mean time in the session,
+and `less_floor_ms` is an operator's time per run less one floor per call.
+That is an estimate, not a measurement, and it errs high (the cheapest
+node does some work too): for the landmarks it summed to 7.5 ms against
+6.05 ms without the profiler. The shares (`share`) are of the profiled
+time, so they favor the operators with many cheap calls. The GPU times of
+WebGPU kernels come from GPU timestamps and do not include this cost.
+
+**Measured (2026-12-15).** Linux desktop (Intel Core i5-14500, 20 logical
+CPUs, Debian 12, kernel 6.11 Liquorix), headless Chrome for Testing
+159.0.8154.59 with the flags of "The execution provider" above, WebGPU on
+the AMD Radeon RX 6600 (`amd rdna-2`). The page's own fake camera
+(`?fakecam=face768.rgb&fw=768&fh=576&fps=25`, 24.6 frames a second),
+`?auto=25`, one run per row, rows one at a time. Another session's tests
+ran on the machine during all rows (load average before and after each
+row in the table). The page's defaults: the JSEP build, two instances,
+the embedding float16 on WebGPU, the face models on wasm with 4 threads.
+Stage times from `ysp/eye.h`, run times from `ort_web.h`, in ms:
+
+| Query | Landmarks stage p50 / mean | Landmarks run p50 / mean | Outside the call | Queue | JS | Gaze rate | Load average |
+|---|---|---|---|---|---|---|---|
+| none | 8.6 / 8.79 | 5.99 / 6.05 | 1.76 | 0.79 | 0.19 | 25.2 Hz | 3.7 to 4.2 |
+| none | 8.8 / 9.02 | 6.21 / 6.39 | 1.77 | 0.66 | 0.18 | 25.2 Hz | 8.1 to 5.9 |
+| `?fthreads=2` | 13.0 / 13.43 | 10.62 / 10.51 | 2.01 | 0.71 | 0.18 | 25.2 Hz | 8.5 to 5.1 |
+| `?fthreads=1` | 19.5 / 18.07 | 17.43 / 15.14 | 1.94 | 0.79 | 0.19 | 24.6 Hz | 14.7 to 8.5 |
+| `?profile=1`, the 306 profiled runs | 17.8 mean | 16.64 / 15.18 | 1.70 | 0.69 | 0.17 | 24.5 Hz (the whole run) | 4.2 to 4.0 |
+| `?fep=webgpu` | 203.2 / 204.8 | 199.0 / 201.2 | 2.13 | 1.30 | 0.15 | 4.9 Hz | 4.7 to 4.2 |
+| `?fep=webgpu&profile=1` | 225.2 / 257.9 (the dump included) | 222.4 / 226.9 | 1.63 | 0.67 | 28.3 (the dump) | 4.8 Hz | 4.2 to 2.6 |
+
+The profiler's dump stalled the face lane for 2.9 s (landmarks) and the
+embedding's lane for 9.1 s. The landmarks profile (`?profile=1`, 296 runs
+after the first 10, 188 nodes per run, floor 0.031 ms), ms per run:
+
+| Operator | Calls per run | Profiled | Less the floor | Share of `model_run` |
+|---|---|---|---|---|
+| Conv | 71 | 6.37 | 4.19 | 45 % |
+| PRelu | 69 | 3.16 | 1.03 | 22 % |
+| FusedConv | 35 | 3.08 | 2.01 | 22 % |
+| MaxPool | 6 | 0.36 | 0.17 | 2.5 % |
+| Pad | 3 | 0.19 | 0.09 | 1.3 % |
+| Transpose | 3 | 0.10 | 0.01 | 0.7 % |
+| Reshape | 1 | 0.035 | 0.004 | 0.2 % |
+
+The model has only these 7 operator types after onnxruntime's graph
+optimization. 34 of its 106 convolutions are depthwise (weights of shape
+C x 1 x k x k; 2.5 ms per run profiled). `model_run` was 14.17 ms of a
+15.18 ms run (kernels 13.30 ms).
+
+What the profiles show, and what they suggest:
+
+- On wasm, each of the 69 PReLU activations is its own node after its
+  convolution: onnxruntime made 35 convolutions `FusedConv` (a
+  convolution with a fused add or activation), but fused no PReLU. That
+  is a full extra pass over each activation tensor. A guess, not measured: MediaPipe's CPU path (TFLite
+  with XNNPACK) runs the same graph with fewer passes and with kernels
+  tuned for ARM NEON, while onnxruntime-web's wasm kernels use 128-bit
+  WebAssembly SIMD with no ARM-specific code, so the gap would be larger
+  on a phone than on this x86 desktop. A phone's profile can test that:
+  if `Conv` and `FusedConv` hold most of the time there too, the kernels
+  are the cost; if `PRelu` grows, the passes are.
+- On WebGPU (`?fep=webgpu`), onnxruntime-web 1.31.1 has no WebGPU kernel
+  for PRelu, so the 69 PReLU nodes run on the CPU (`provider` CPU in the
+  profile), and each needs a copy from the GPU (`MemcpyToHost`, 2.76 ms
+  each, 190 ms per run, 84 %) and back (`MemcpyFromHost`, 6.7 ms per run).
+  The GPU's own time for the face models' kernels was 1.13 s over 201
+  runs, about 5.6 ms per run. That is why the face models are slower on
+  WebGPU than on wasm here (199 ms against 6 ms per run). A graph that
+  writes PReLU as operators that have WebGPU kernels (for example
+  `Max(x, 0) + slope * Min(x, 0)`) would remove the copies; not tried.
+- CPU contention looks like the phone's numbers. While another job's busy
+  loops held most CPUs (load average 20 to 30), two runs with
+  `?fthreads=1` and `?fthreads=2` gave landmarks runs of 105 and 39 ms
+  p50, the time outside the call grew from 1.8 to 13 and 15 ms, and the
+  queue from 0.7 to 5.5 and 6.1 ms. Those rows are not in the table.
 
 ### Isolation and the service worker
 

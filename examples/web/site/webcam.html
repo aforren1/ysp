@@ -35,7 +35,7 @@
   body.wg-stats #stage .stats { display: block; }
   #stage .stats {
     contain: strict; top: calc(env(safe-area-inset-top) + 8px); left: calc(env(safe-area-inset-left) + 8px);
-    width: min(40em, 64vw); height: 27em; margin: 0; white-space: pre; overflow: hidden;
+    width: min(40em, 64vw); height: 27em; max-height: calc(100% - 16px); margin: 0; white-space: pre; overflow: hidden;
     font: 12px/1.35 ui-monospace, Consolas, monospace; background: rgba(0, 0, 0, 0.55); padding: 6px 8px;
     border-radius: 4px;
   }
@@ -106,8 +106,13 @@ const P = new URLSearchParams(location.search);
 // embedding model,
 // ?cam=WxH asks the camera for a size, ?fakecam=URL&fw=W&fh=H&fps=F plays
 // raw RGB frames from URL in place of the camera, ?debug=1 logs errors and
-// the video element's counters each second.
+// the video element's counters each second, ?fep=webgpu runs the face
+// models on WebGPU (?fep=wasm, the default, on wasm), ?profile=1 profiles
+// each session's operators (?profile=N: N landmarks runs, default 300).
 const AUTO = Math.max(0, P.get('auto') | 0);
+const FEP = P.get('fep') === 'webgpu' ? 'webgpu' : 'wasm';
+const PROFILE = (P.get('profile') | 0) > 0;
+const PROFILE_RUNS = (P.get('profile') | 0) > 1 ? Math.max(20, P.get('profile') | 0) : 300;
 window.yspPage = { name: 'webcam_gaze',
                    args: () => ['--cam', P.get('cam') || '640x480', ...(AUTO ? ['--auto', String(AUTO)] : [])],
                    builds: { coi: 'webcam_gaze.js' } };
@@ -118,6 +123,191 @@ window.Module = {
 };
 </script>
 <script src="ysp-web.js"></script>
+<script>
+// ?profile=1: onnxruntime-web's own profiler (session option
+// enableProfiling; docs/web.md, "Operator profiles"). In its wasm build the
+// profiler writes its JSON to stdout, that is console.log in the worker
+// that runs onnxruntime-web (the proxy), when session.endProfiling() is
+// called; WebGPU kernels (env.webgpu.profiling) print a line each, also
+// there. The page cannot read a worker's console, so with ?profile=1 it
+// makes each proxy worker itself: a prologue that sends those lines to the
+// page, then the runtime's own script. onnxruntime-web ignores messages of
+// a type it does not know.
+const prof = { streams: [], state: PROFILE ? 'collecting' : 'off', t0: 0, results: null, gpu: null, window: null };
+const PROF_PROLOGUE = `(() => {
+  const log = console.log.bind(console);
+  let q = [], t = 0;
+  const keep = (s) => s === '[' || s === ']' || s.startsWith('{"cat"') || s.startsWith('[profiling] kernel');
+  console.log = (...a) => {
+    const s = a.length === 1 && typeof a[0] === 'string' ? a[0] : a.map(String).join(' ');
+    if (!keep(s)) return log(...a);
+    q.push(s);
+    if (!t) t = setTimeout(() => { t = 0; const b = q; q = []; postMessage({ type: 'wg-log', lines: b }); }, 0);
+  };
+})();
+`;
+if (PROFILE) {
+  const W0 = window.Worker;
+  window.Worker = function (url, opts) {
+    if (!opts || opts.name !== 'ort-wasm-proxy-worker') return new W0(url, opts);
+    const src = PROF_PROLOGUE + 'importScripts(' + JSON.stringify(new URL(url, location.href).href) + ');';
+    const w = new W0(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })), opts);
+    const st = { lines: null, want: null, gpu: new Map(), gpuNodes: new Map(), gpuN: 0 };
+    prof.streams.push(st);
+    w.addEventListener('message', (ev) => { if (ev.data && ev.data.type === 'wg-log') profLines(st, ev.data.lines); });
+    return w;
+  };
+  window.Worker.prototype = W0.prototype;
+}
+// A profile is the lines from '[' to ']'. A block nobody asked for (a
+// released session's, as onnxruntime ends a profile when it closes a
+// session) is dropped.
+const GPU_LINE = /^\[profiling\] kernel "([^|]*)\|([^|]*)\|([^|]*)\|[^"]*".* execution time: (\d+) ns/;
+function profLines(st, lines) {
+  for (const l of lines) {
+    if (l.startsWith('[profiling]')) {
+      if (prof.state !== 'collecting') continue;
+      const m = GPU_LINE.exec(l);
+      if (!m) continue;
+      const ns = +m[4];
+      st.gpuN++;
+      profAdd(st.gpu, m[2], ns / 1000, { op: m[2] });
+      profAdd(st.gpuNodes, m[3], ns / 1000, { node: m[3], op: m[2] });
+    } else if (l === '[') st.lines = st.want ? [] : null;
+    else if (l === ']') {
+      if (st.lines && st.want) { const f = st.want; st.want = null; f(st.lines); }
+      st.lines = null;
+    } else if (st.lines) st.lines.push(l);
+  }
+}
+function profAdd(map, key, us, base) {
+  let e = map.get(key);
+  if (!e) map.set(key, (e = Object.assign({ count: 0, us: 0 }, base)));
+  e.count++;
+  e.us += us;
+}
+// The table of a map: per run (runs > 0) or in all, and the share of total_us.
+function profTable(map, runs, totalUs) {
+  return [...map.values()].sort((a, b) => b.us - a.us).map((e) => Object.assign({}, e, {
+    us: undefined, total_ms: +(e.us / 1000).toFixed(3), mean_ms: +(e.us / 1000 / e.count).toFixed(4),
+    per_run_ms: runs ? +(e.us / 1000 / runs).toFixed(4) : undefined, count_per_run: runs ? +(e.count / runs).toFixed(2) : undefined,
+    share: totalUs ? +(e.us / totalUs).toFixed(4) : undefined }));
+}
+// One session's profile: its runs (model_run), after the first PROFILE_SKIP
+// (warm-up, and the page's own timed runs of the embedding), and each
+// kernel event (cat Node, <node>_kernel_time) inside one of them, per
+// operator type and per node. Times are onnxruntime's own (wall clock,
+// microseconds) on the thread that runs the graph.
+const PROFILE_SKIP = 10;
+function profSession(lines, label) {
+  const ev = [];
+  for (const l of lines) {
+    if (l[0] !== '{') continue;
+    try { ev.push(JSON.parse(l.endsWith(',') ? l.slice(0, -1) : l)); } catch (e) { /* a line cut by the console */ }
+  }
+  const runs = ev.filter((e) => e.cat === 'Session' && e.name === 'model_run').sort((a, b) => a.ts - b.ts);
+  const kern = ev.filter((e) => e.cat === 'Node' && /_kernel_time$/.test(e.name)).sort((a, b) => a.ts - b.ts);
+  const win = runs.slice(Math.min(PROFILE_SKIP, Math.max(0, runs.length - 1)));
+  const ops = new Map(), nodes = new Map(), durs = [];
+  let j = 0, runUs = 0, kUs = 0;
+  for (const r of win) {
+    runUs += r.dur;
+    durs.push(r.dur / 1000);
+    while (j < kern.length && kern[j].ts < r.ts) j++;
+    for (; j < kern.length && kern[j].ts <= r.ts + r.dur; j++) {
+      const k = kern[j], a = k.args || {}, op = a.op_name || '?', pv = (a.provider || '').replace('ExecutionProvider', '');
+      kUs += k.dur;
+      profAdd(ops, op + (pv && pv !== 'CPU' ? ' (' + pv + ')' : ''), k.dur, { op, provider: pv });
+      // the node's input shapes (and weights): a depthwise Conv and a 1x1 one differ
+      profAdd(nodes, k.name.slice(0, -12), k.dur, { node: k.name.slice(0, -12), op, provider: pv, inputs: a.input_type_shape });
+    }
+  }
+  durs.sort((a, b) => a - b);
+  const n = win.length;
+  const byOp = profTable(ops, n, runUs), byNode = profTable(nodes, n, runUs);
+  // Each kernel event's time includes the profiler's own work for it (its
+  // record's fields are built before its end time is taken): on the
+  // desktop about 40 us per node, more than a Reshape's own work. The
+  // cheapest node's mean is a floor for that cost; less_floor_ms takes it
+  // off each call. An estimate, not a measurement (docs/web.md).
+  const floor = byNode.length ? Math.min(...byNode.map((e) => e.mean_ms)) : 0;
+  for (const e of byOp) e.less_floor_ms = +Math.max(0, e.per_run_ms - e.count_per_run * floor).toFixed(4);
+  return { model: label, events: ev.length, runs: runs.length, runs_used: n,
+           model_run_ms: n ? { mean: +(runUs / 1000 / n).toFixed(3), p50: +durs[(n - 1) >> 1].toFixed(3) } : null,
+           kernels_ms_per_run: n ? +(kUs / 1000 / n).toFixed(3) : null, nodes_per_run: n ? +(kern.length && byNode.reduce((a, e) => a + e.count, 0) / n).toFixed(1) : null,
+           floor_ms: +floor.toFixed(4), by_op: byOp, by_node: byNode };
+}
+// End each session's profile in turn, on its lane (no run of its instance
+// in flight), and wait for its lines. Its lane's runs wait meanwhile.
+async function profDump(why) {
+  if (prof.state !== 'collecting') return;
+  prof.state = 'dumping';
+  const W = Module.wort, live = Module.yspLive;
+  prof.window = live ? { why, inference: live.inference, landmarks_split: live.landmarks_split, stages: live.stages } : { why };
+  const out = [];
+  if (W) W.lanes = W.lanes || [];
+  for (const s of (W && W.sessions) || []) {
+    if (!s || !s.wgStream) continue;
+    const st = s.wgStream, lane = s.lane || 0;
+    const step = (W.lanes[lane] || Promise.resolve()).then(() => new Promise((res) => {
+      const timer = setTimeout(() => { st.want = null; res(null); }, 60000);
+      st.want = (lines) => { clearTimeout(timer); res(lines); };
+      s.endProfiling();
+    }));
+    W.lanes[lane] = step.catch(() => {});
+    const t0 = performance.now();
+    const lines = await step.catch(() => null);
+    const r = lines ? profSession(lines, s.wgLabel) : { model: s.wgLabel, error: 'no profile came back in 60 s' };
+    // the lane's wait for this dump, which the run times after it include
+    r.dump_ms = +(performance.now() - t0).toFixed(1);
+    out.push(r);
+  }
+  prof.results = out;
+  prof.gpu = prof.streams.filter((st) => st.gpuN).map((st) => {
+    const tot = [...st.gpu.values()].reduce((a, e) => a + e.us, 0);
+    return { instance: st.label || '?', kernels: st.gpuN, total_ms: +(tot / 1000).toFixed(3),
+             by_op: profTable(st.gpu, 0, tot), by_node: profTable(st.gpuNodes, 0, tot) };
+  });
+  prof.state = 'done';
+  ysp.log('profile: ' + out.map((r) => r.model + ' ' + (r.runs_used ?? '-') + ' runs').join(', ') + ' (' + why + ')');
+  if (AUTO) console.log('WG_PROFILE ' + JSON.stringify(profJson()));
+}
+function profJson() {
+  return { state: prof.state, landmarks_runs: PROFILE_RUNS, skip: PROFILE_SKIP, window: prof.window, sessions: prof.results,
+           webgpu_kernels: prof.gpu,
+           note: 'onnxruntime-web session profiling (enableProfiling) adds its own cost to each run: compare the run times with a run without ?profile=1' };
+}
+// The panel's lines: the landmarks' top operators, one line each, and the
+// other models' top three on one line.
+function profPanel(L) {
+  const f = (x, d) => (x == null ? '-' : (+x).toFixed(d));
+  if (prof.state === 'collecting') {
+    const lm = (Module.yspLive && Module.yspLive.inference || []).find((i) => i.model === 'landmarks');
+    const left = prof.t0 ? Math.max(0, 60 - (performance.now() - prof.t0) / 1000) : 60;
+    L.push('profile: collecting ' + (lm ? lm.n : 0) + ' of ' + PROFILE_RUNS + ' runs, ' + left.toFixed(0) + ' s left');
+    return;
+  }
+  if (prof.state !== 'done') { L.push('profile: ' + prof.state); return; }
+  const order = (r) => (r.model === 'landmarks' ? 0 : 1);
+  for (const r of (prof.results || []).slice().sort((a, b) => order(a) - order(b))) {
+    if (r.error || !r.runs_used) { L.push('profile ' + r.model + ': ' + (r.error || 'no runs')); continue; }
+    const live = (prof.window.inference || []).find((i) => i.model === r.model);
+    if (r.model === 'landmarks') {
+      L.push('profile landmarks, ' + r.runs_used + ' runs (ms/run):');
+      L.push('  ORT ' + f(r.model_run_ms.mean, 2) + ' of run ' + (live ? f(live.run.mean, 2) : '-') + ', kernels ' +
+             f(r.kernels_ms_per_run, 2));
+      L.push('  floor ' + f(r.floor_ms, 3) + '/node; op   ms  -floor share calls');
+      for (const o of r.by_op.slice(0, 6))
+        L.push('  ' + (o.op + (o.provider && o.provider !== 'CPU' ? '/' + o.provider.slice(0, 2) : '')).slice(0, 16).padEnd(16) +
+               f(o.per_run_ms, 2).padStart(7) + f(o.less_floor_ms, 2).padStart(7) + (f(o.share * 100, 0) + '%').padStart(5) +
+               ('x' + f(o.count_per_run, 0)).padStart(5));
+    } else {
+      L.push(r.model.slice(0, 5) + ' ORT ' + f(r.model_run_ms.mean, 1) + ': ' +
+             r.by_op.slice(0, 3).map((o) => o.op + ' ' + f(o.share * 100, 0) + '%').join(', '));
+    }
+  }
+}
+</script>
 <script>
 // onnxruntime-web comes in two builds here: the JSEP build (ort.min.js, its
 // wasm 29.5 MB, which has the WebGPU and the wasm execution providers)
@@ -215,9 +405,17 @@ async function timeRuns(o, s, name, dims) {
 // and its lane (ort_web.h).
 async function createSession(bytes, index) {
   const emb = index === 2, o = emb ? ORT_EMB : ORT_FACE;
+  const nw = prof.streams.length;
   const s = await makeSession(o, bytes, index);
   s.ort = o;
   s.lane = emb && LANES ? 1 : 0;
+  s.wgLabel = ['detector', 'landmarks', 'embedding'][index] || ('session ' + index);
+  // ?profile=1: the proxy worker of this instance, made by its first session
+  if (prof.streams.length > nw) {
+    o.wgStream = prof.streams[nw];
+    o.wgStream.label = LANES ? (emb ? 'embedding' : 'face') : 'all models';
+  }
+  s.wgStream = o.wgStream;
   return s;
 }
 
@@ -225,8 +423,30 @@ async function makeSession(o, bytes, index) {
   // spinning off, as ysp/eye.h asks natively: a spinning pool holds cores
   // the other instance's runs need
   const extra = { session: { intra_op: { allow_spinning: '0' } } };
-  const wasmOpt = { executionProviders: ['wasm'], graphOptimizationLevel: 'all', extra };
+  const wasmOpt = { executionProviders: ['wasm'], graphOptimizationLevel: 'all', extra, enableProfiling: PROFILE };
+  const gpuOpt = { executionProviders: ['webgpu'], graphOptimizationLevel: 'all', extra, enableProfiling: PROFILE };
   const label = ['detector', 'landmarks', 'embedding'][index] || ('session ' + index);
+  // ?fep=webgpu: the face models on WebGPU, where the JSEP build runs;
+  // where it does not, or the session fails, on wasm, and the log says why
+  if (index !== 2 && FEP === 'webgpu') {
+    if (inf.rt === 'webgpu') {
+      try {
+        // a copy: the proxy worker takes the buffer it is given
+        const s = await o.InferenceSession.create(bytes.slice(), gpuOpt);
+        inf.eps[index] = label + ' webgpu';
+        return s;
+      } catch (e) {
+        inf.fep_error = e.message;
+        ysp.log(label + ' on WebGPU (?fep=webgpu): ' + e.message + '; it runs on wasm', true);
+      }
+    } else if (index === 0) {
+      inf.fep_error = 'no WebGPU build: ' + inf.why;
+      ysp.log('?fep=webgpu: the wasm build runs (' + inf.why + '), so the face models run on wasm', true);
+    }
+    const s = await o.InferenceSession.create(bytes, wasmOpt);
+    inf.eps[index] = label + ' wasm (webgpu failed)';
+    return s;
+  }
   if (index !== 2 || inf.rt !== 'webgpu') {
     const s = await o.InferenceSession.create(bytes, wasmOpt);
     inf.eps[index] = label + ' wasm';
@@ -236,7 +456,7 @@ async function makeSession(o, bytes, index) {
   let g = null, gms = Infinity, cms = Infinity;
   try {
     // a copy: the proxy worker takes the buffer it is given
-    g = await o.InferenceSession.create(bytes.slice(), { executionProviders: ['webgpu'], graphOptimizationLevel: 'all', extra });
+    g = await o.InferenceSession.create(bytes.slice(), gpuOpt);
     if (g.inputNames[0] !== 'eye_image') throw new Error('session 2 is not the eye embedding: ' + g.inputNames[0]);
     gms = await timeRuns(o, g, 'eye_image', dims);
   } catch (e) {
@@ -267,16 +487,20 @@ function infText() {
     '; embedding model ' + inf.model + ' (' + inf.model_why + ')' +
     '; ' + (LANES ? '2 instances, threads face ' + inf.threads[0] + ', embedding ' + inf.threads[1]
                   : '1 instance, ' + inf.threads[1] + ' threads') + ', ' + (inf.proxy ? 'proxy workers' : 'main thread') +
-    '; eye.h workers ' + (Module.wgWorkers === 1 ? 1 : 2) +
+    '; eye.h workers ' + (Module.wgWorkers === 1 ? 1 : 2) + '; ?fep=' + FEP + (inf.fep_error ? ' (' + inf.fep_error + ')' : '') +
+    (PROFILE ? '; ?profile=1 (onnxruntime profiling on)' : '') +
     (inf.emb.webgpu_ms != null || inf.emb.wasm_ms != null ?
       '; embedding timed: webgpu ' + (inf.emb.webgpu_ms ?? '-') + ' ms, wasm ' + (inf.emb.wasm_ms ?? '-') + ' ms' : '');
 }
 
 // One line for the stats panel, to quote in a report: where each model
-// runs, the threads, the instances.
+// runs, the threads, the instances. The face models first: a phone's panel
+// is cut at the right, and the adapter's name is long.
 function infShort() {
   const ep = (i) => (inf.eps[i] || '').split(' ')[1] || '?';
-  return 'embedding ' + ep(2) + ' ' + inf.model + (ep(2) === 'webgpu' && inf.adapter ? ' (' + inf.adapter + ')' : '') + ', face ' + ep(1) +
+  const face = ep(0) === ep(1) ? ep(1) : 'det ' + ep(0) + ' lm ' + ep(1);
+  return 'face ' + face + (FEP === 'webgpu' && inf.fep_error ? ' (fep webgpu failed)' : '') + ', embedding ' + ep(2) + ' ' + inf.model +
+    (ep(2) === 'webgpu' && inf.adapter ? ' (' + inf.adapter + ')' : '') +
     '; threads ' + (LANES ? inf.threads[0] + '+' + inf.threads[1] : inf.threads[1]) + (inf.proxy ? ', proxy' : ', main thread') +
     '; ' + (LANES ? 2 : 1) + ' ORT, ' + (Module.wgWorkers === 1 ? 1 : 2) + ' eye.h workers';
 }
@@ -353,6 +577,8 @@ async function download() {
     o.env.wasm.wasmPaths = new URL('ort/', location.href).href;
     // a copy each: a proxy worker may take the buffer it is given
     o.env.wasm.wasmBinary = got[rt.wasm].buffer.slice(0);
+    // GPU time per WebGPU kernel (needs the adapter's timestamp-query)
+    if (PROFILE) o.env.webgpu.profiling = { mode: 'default' };
   }
   delete got[rt.wasm];
   ysp.status.inference = 'onnxruntime-web ' + ORT_FACE.env.versions.web + ' ' + inf.rt + ' build (' + inf.why + ')';
@@ -464,6 +690,11 @@ Module.wg = {
     return { w: cam.w, h: cam.h };
   },
   setBuffer(ptr, bytes, on, copy) { cam.copy = copy; cam.on = !!on; },
+  // the run ends (Stop, Shift+Esc, ?auto): a profile not yet ended ends
+  // now, as the sessions' release would lose it
+  async beforeClose() {
+    if (prof.state === 'collecting' && prof.t0) await profDump('the end of the run');
+  },
   closeCamera() {
     cam.on = false;
     if (cam.timer) clearInterval(cam.timer);
@@ -480,6 +711,7 @@ Module.wg = {
         inf.ready_s.toFixed(2) + ' s after Start (the sessions made)';
       ysp.log('inference: ' + ysp.status.inference);
       ysp.log('first load: ' + ysp.status.first_load);
+      if (PROFILE) prof.t0 = performance.now();
     }
     document.body.classList.toggle('wg-cam', p <= 1);
     document.body.classList.toggle('wg-proc', p === 2);
@@ -494,8 +726,15 @@ Module.wg = {
   },
   stats(o) {
     Module.yspLive = o;
+    // ?profile=1: end the profiles after PROFILE_RUNS landmarks runs, or 60 s
+    if (prof.state === 'collecting' && prof.t0) {
+      const lm = (o.inference || []).find((i) => i.model === 'landmarks');
+      if ((lm && lm.n >= PROFILE_RUNS) || performance.now() - prof.t0 > 60000)
+        profDump(lm && lm.n >= PROFILE_RUNS ? PROFILE_RUNS + ' landmarks runs' : '60 s').catch((e) => ysp.log('profile: ' + e.message, true));
+    }
     if (AUTO && performance.now() - (cam.lastLog || 0) > 2000) {   // the headless checks read the console
       cam.lastLog = performance.now();
+      cam.panelLog = true;
       console.log('WG_LIVE ' + JSON.stringify(o));
     }
     if (!document.body.classList.contains('wg-stats')) return;
@@ -506,12 +745,26 @@ Module.wg = {
            ' p99 ' + f(o.cam_interval_ms.p99, 1) + ' ms  copy p50 ' + f(o.grab_ms.p50, 2) + ' ms');
     L.push('frames fed ' + o.fed + '  dropped ' + o.dropped + '  processed ' + o.processed + '  face ' + o.faces);
     L.push('inference: ' + (ysp.status.ep || 'loading'));
+    // The new lines come high on the panel, as a phone in landscape shows
+    // only about 22 of its lines.
+    // the landmarks stage's mean, split: outside the ORT call (eye.h's C:
+    // the crop and the projection), and the call's parts (docs/web.md).
+    // After a profile's dump, the numbers from before it: the dump stalls
+    // the lane once, and the means would include that.
+    const pre = prof.state === 'done' && prof.window && prof.window.landmarks_split;
+    const sp = pre || o.landmarks_split;
+    if (sp) {
+      L.push('landmarks mean ' + f(sp.stage_mean, 1) + ' ms, n ' + sp.stage_n + '/' + sp.call_n + (pre ? ', profiled:' : ':'));
+      L.push('  outside ORT call ' + f(sp.outside, 2) + ', queue ' + f(sp.queue, 2));
+      L.push('  JS ' + f(sp.js, 2) + ', run ' + f(sp.run, 1) + ', return ' + f(sp.back, 2));
+    }
+    if (PROFILE) profPanel(L);
     L.push('stage (ms)     mean    p50    p99');
     for (const k of ['wait', 'detector', 'landmarks', 'strip', 'queue', 'embedding', 'total'])
       L.push('  ' + k.padEnd(11) + st(o.stages[k]));
     L.push('inference calls (ms, p50/p99): queue, ORT Web run, return');
     for (const s of o.inference)
-      L.push('  ' + s.input.padEnd(10) + ' ' + f(s.queue.p50, 2) + '/' + f(s.queue.p99, 2) + '  ' + f(s.run.p50, 1) + '/' +
+      L.push('  ' + (s.model || s.input).padEnd(10) + ' ' + f(s.queue.p50, 2) + '/' + f(s.queue.p99, 2) + '  ' + f(s.run.p50, 1) + '/' +
              f(s.run.p99, 1) + '  ' + f(s.back.p50, 2) + '/' + f(s.back.p99, 2) + '  n ' + s.n);
     L.push('gaze ' + f(o.gaze_hz, 1) + ' Hz (with gaze ' + f(o.gaze_valid_hz, 1) + ' Hz)  latency ' + f(o.latency_ms, 0) + ' ms');
     L.push('display ' + f(o.display.period_ms, 2) + ' ms  interval p50 ' + f(o.display.interval_ms.p50, 2) + ' p99 ' +
@@ -519,7 +772,12 @@ Module.wg = {
            '  dropped ' + o.display.dropped);
     L.push('isolated ' + (coi ? 'yes' : 'no') + '  ' + (ysp.status.inference || '').split(';')[0]);
     L.push('state ' + o.state + '  clock ' + o.clock + '  ' + o.lib + '  ' + o.model);
-    $('wg-stats').textContent = L.join('\n');
+    const el = $('wg-stats');
+    el.textContent = L.join('\n');
+    if (cam.panelLog && P.get('debug')) console.log('WG_PANEL ' + JSON.stringify(el.textContent));
+    cam.panelLog = false;
+    // the height follows the lines (the panel keeps contain: strict)
+    if (L.length !== cam.statLines) { cam.statLines = L.length; el.style.height = (L.length * 1.35 + 0.2).toFixed(2) + 'em'; }
   },
 };
 
@@ -527,7 +785,8 @@ $('load').onclick = () => download().catch((e) => { ysp.log('download: ' + e.mes
 $('start').onclick = () => { inf.tStart = performance.now(); writeModels(); ysp.start({ fullscreen: $('fs').checked && !AUTO }); };
 $('stop').onclick = () => ysp.stop();
 $('csv').onclick = () => ysp.download('ysp_webcam_gaze.csv', Module.yspCsv, 'text/csv');
-$('json').onclick = () => ysp.download('ysp_webcam_gaze.json', JSON.stringify(Object.assign({ page: ysp.status }, Module.yspResult), null, 1), 'application/json');
+$('json').onclick = () => ysp.download('ysp_webcam_gaze.json', JSON.stringify(Object.assign({ page: ysp.status }, Module.yspResult,
+  PROFILE ? { profile: profJson() } : {}), null, 1), 'application/json');
 $('session').onclick = () => ysp.download('ysp_webcam_gaze_session.txt', ysp.sessionText());
 Module.onYspDone = (r) => {
   ysp.finish();
@@ -540,7 +799,16 @@ Module.onYspDone = (r) => {
               ['inference', ysp.status.ep || '-'],
               ['frames fed, dropped, processed, with a face', [r.fed, r.dropped, r.processed, r.faces].join(', ')]);
     for (const k of ['wait', 'detector', 'landmarks', 'strip', 'queue', 'embedding', 'total']) rows.push([k + ' (ms)', s(r.stages[k])]);
-    for (const i of r.inference) rows.push(['ORT Web run, ' + i.input + ' (ms)', s(Object.assign({ n: i.n }, i.run))]);
+    for (const i of r.inference) rows.push(['ORT Web run, ' + (i.model || i.input) + ' (ms)', s(Object.assign({ n: i.n }, i.run))]);
+    if (r.landmarks_split) {
+      const p = r.landmarks_split;
+      rows.push(['landmarks stage, mean (ms)', f(p.stage_mean, 2) + ' = outside the ORT call ' + f(p.outside, 2) + ' + queue ' +
+                 f(p.queue, 2) + ' + JS ' + f(p.js, 2) + ' + run ' + f(p.run, 2) + ' + return ' + f(p.back, 2) +
+                 ' (stage n ' + p.stage_n + ', calls ' + p.call_n + ')']);
+    }
+    for (const p of (prof.results || []).filter((x) => x.runs_used))
+      rows.push(['profile, ' + p.model + ' (ms per run)', 'model_run ' + f(p.model_run_ms.mean, 2) + '; ' +
+                 p.by_op.slice(0, 5).map((o) => o.op + ' ' + f(o.per_run_ms, 2)).join(', ')]);
     rows.push(['gaze samples', r.samples + ', ' + f(r.gaze_hz, 1) + ' Hz at the end'],
               ['display frames over 1.5 periods', r.display.long + ' of ' + r.display.frames],
               ['inference, in full', ysp.status.inference || '-'], ['tracker', r.lib + ', ' + r.model]);

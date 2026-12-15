@@ -84,17 +84,24 @@ typedef struct wort_call {
     int32_t     out_count[WORT_MAX_OUT];
     int32_t     rc;
     double      t_call, t_main, t_done, run_ms;   /* emscripten_get_now(), ms */
+    double      pre_ms;      /* run: the main thread's JavaScript before the run (input copy, lane wait) */
     char        err[200];
 } wort_call;
 
 /* Per session: the newest WORT_HIST runs, each as the queue to the main
  * thread, onnxruntime-web's own run (its Promise), the return to the
- * caller, and the whole call; ms. */
+ * caller, and the whole call; ms. js: the rest of the call, on the main
+ * thread around the run (the input's copy and Tensor, the wait for the
+ * lane, the outputs' copy), and pre, its part before the run (the input
+ * and the lane). sum: each of the six over every run, so that
+ * a mean pairs with ysp/eye.h's stage means, which also cover every frame
+ * (docs/web.md, "The landmarks stage, split"). */
 typedef struct wort_hist {
-    float    queue[WORT_HIST], run[WORT_HIST], back[WORT_HIST], total[WORT_HIST];
+    float    queue[WORT_HIST], run[WORT_HIST], back[WORT_HIST], total[WORT_HIST], js[WORT_HIST], pre[WORT_HIST];
     uint32_t n;
     char     name[32];
     double   create_ms;
+    double   sum_queue, sum_run, sum_back, sum_total, sum_js, sum_pre;
 } wort_hist;
 
 static wort_hist g_wort_hist[WORT_SESSIONS];
@@ -113,8 +120,9 @@ EM_JS(void, wort_js_call, (void* ctx, wort_call* c, int op, int session, const v
                            const float* inp, int in_count, const int32_t* in_shape, int in_rank, int nout,
                            const char* const* out_names, float* const* out_data, const int32_t* out_count), {
     const W = Module['wort'];
-    const done = (rc, msg, runMs, value) =>
-        Module['_wort_done'](ctx, c, rc, msg ? stringToNewUTF8(String(msg).slice(0, 190)) : 0, runMs || 0, value || 0);
+    const tIn = performance.now();
+    const done = (rc, msg, runMs, value, preMs) =>
+        Module['_wort_done'](ctx, c, rc, msg ? stringToNewUTF8(String(msg).slice(0, 190)) : 0, runMs || 0, value || 0, preMs || 0);
     if (!W || !W.ort) { done(1, 'onnxruntime-web is not loaded (Module.wort.ort)'); return; }
     W.sessions = W.sessions || [];
     if (op === 1) {
@@ -153,13 +161,13 @@ EM_JS(void, wort_js_call, (void* ctx, wort_call* c, int op, int session, const v
         for (let i = 0; i < nout; i++) {
             const t = r[names[i]], want = HEAP32[(out_count >> 2) + i];
             if (!t || t.data.length !== want) {
-                done(4, 'output ' + names[i] + ': ' + (t ? t.data.length : 'none') + ' values, expected ' + want, t1 - t0);
+                done(4, 'output ' + names[i] + ': ' + (t ? t.data.length : 'none') + ' values, expected ' + want, t1 - t0, 0, t0 - tIn);
                 return;
             }
             HEAPF32.set(t.data, HEAPU32[(out_data >> 2) + i] >> 2);
             if (t.dispose) t.dispose();
         }
-        done(0, null, t1 - t0);
+        done(0, null, t1 - t0, 0, t0 - tIn);
     }).catch((e) => done(5, 'onnxruntime-web: ' + (e && e.message ? e.message : e)));
 })
 
@@ -182,10 +190,12 @@ EM_JS(void, wort_js_version, (char* out, int n), {
 EM_JS_DEPS(wort_deps, "$stringToUTF8,$stringToNewUTF8,$UTF8ToString")
 
 /* The main thread: the Promise settled. msg: malloc'd by stringToNewUTF8. */
-EMSCRIPTEN_KEEPALIVE void wort_done(em_proxying_ctx* ctx, wort_call* c, int rc, char* msg, double run_ms, int value) {
+EMSCRIPTEN_KEEPALIVE void wort_done(em_proxying_ctx* ctx, wort_call* c, int rc, char* msg, double run_ms, int value,
+                                    double pre_ms) {
     c->rc = rc;
     if (c->op == 1) c->session = value;
     c->run_ms = run_ms;
+    c->pre_ms = pre_ms;
     c->t_done = emscripten_get_now();
     if (msg) {
         snprintf(c->err, sizeof c->err, "%s", msg);
@@ -310,14 +320,24 @@ static void* wort_run(void* session, const void* run_opt, const char* const* in_
     if (wort_proxy(&c) != 0) return wort_status_new(c.err[0] ? c.err : "ort_web: run failed");
     if (s->id >= 0 && s->id < WORT_SESSIONS) {
         double back = emscripten_get_now();
+        double q = c.t_main - c.t_call, bk = back - c.t_done, tot = back - c.t_call;
+        double js = (c.t_done - c.t_main) - c.run_ms;   /* the main thread's part around the run */
         wort_hist* h = &g_wort_hist[s->id];
         uint32_t k;
         pthread_mutex_lock(&g_wort_mx);
         k = h->n % WORT_HIST;
-        h->queue[k] = (float)(c.t_main - c.t_call);
+        h->queue[k] = (float)q;
         h->run[k] = (float)c.run_ms;
-        h->back[k] = (float)(back - c.t_done);
-        h->total[k] = (float)(back - c.t_call);
+        h->back[k] = (float)bk;
+        h->total[k] = (float)tot;
+        h->js[k] = (float)js;
+        h->pre[k] = (float)c.pre_ms;
+        h->sum_pre += c.pre_ms;
+        h->sum_queue += q;
+        h->sum_run += c.run_ms;
+        h->sum_back += bk;
+        h->sum_total += tot;
+        h->sum_js += js;
         if (!h->name[0]) snprintf(h->name, sizeof h->name, "%s", in_names[0]);
         h->n++;
         pthread_mutex_unlock(&g_wort_mx);
