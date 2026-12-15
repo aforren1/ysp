@@ -842,7 +842,7 @@
  *       ytl_periodic_desc d = { .slot_ns = period, .slots = 12,
  *                               .wave = YTL_WAVE_SQUARE, .lo = 0, .hi = 1 };
  *       ytl_periodic(&q, GATE, &d);     the cursor stays; 0 cycles: open
- *       ytl_wait(&q, YTL_S(10));
+ *       ytl_wait(&q, YRT_S(10));
  *       ytl_tween_desc u = { .to = 0, .ease = YTL_EASE_STEP };
  *       ytl_to(&q, GATE, &u);           closes the segment at the cursor
  *     As an op: YTL_PERIODIC(ch, .slot_ns = p, .slots = 12, ...),
@@ -1321,6 +1321,18 @@
  *          prune, remove and clear; the record of where every event
  *          landed.
  *
+ *   STATUS: v0.9.0, 2026-12-15, the Linux desktop (Debian 12, GCC 12.2):
+ *   periodic segments and ytl_value_at() in
+ *   tests/adapt/timeline_test_periodic.h (every sample against a repeat
+ *   track and the formula, time- and frame-locked; cycles, the takeover
+ *   key, the close; the arena and curve-slot limits; slot grids at 60,
+ *   144 and 500 Hz, QUAD4X, QUAD12X and 10^8 slots; value_at() against a
+ *   twin's evaluate; a random model; the op table against the calls),
+ *   the compile checks (C99, C11, C++17, C++20) and the new fuzz target
+ *   (tests/fuzz/timeline_fuzz.c; 200,000 tables under ASan and UBSan, no
+ *   report). The linux and sanitizers presets pass. 28 of 28 new mutants
+ *   caught and the whole list as expected (140 caught, the 3 known
+ *   equivalents survive). No light measured; not run on Windows or macOS.
  *   STATUS: v0.8.2, 2026-11-07, the Linux desktop (Debian 12, GCC 12.2):
  *   ytl_seq_at() and ytl_find_mark() in tests/adapt/timeline_test.c
  *   (test_seq_at: against ytl_seq_on(), ytl_base_time() and ytl_at(), at

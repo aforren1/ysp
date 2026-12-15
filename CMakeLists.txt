@@ -925,6 +925,12 @@ endif()
 if(YSP_BUILD_TESTS)
     ysp_add_program(test_param_tables tests/adapt/param_tables_test.c core methods devices rig)
     add_test(NAME test_param_tables COMMAND test_param_tables)
+    # ysp/timeline.h's op tables, periodic segments and slot reads,
+    # self-driven (tests/fuzz/timeline_fuzz.c: timeline_fuzz N [seed]); the
+    # seeds alone are a test.
+    ysp_add_program(timeline_fuzz tests/fuzz/timeline_fuzz.c core)
+    target_compile_definitions(timeline_fuzz PRIVATE YSP_FUZZ_SELF)
+    add_test(NAME timeline_fuzz_seeds COMMAND timeline_fuzz 0)
     # ysp/experiment.h's table of defaults against the headers it came from.
     ysp_add_program(test_experiment_tables tests/adapt/experiment_tables_test.c core methods devices rig)
     add_test(NAME test_experiment_tables COMMAND test_experiment_tables)

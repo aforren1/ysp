@@ -26,6 +26,14 @@ that this document now states: the time a frame-locked track is read at
 (the vblank grid, not the predicted onset), the nearest exact rates of a
 50% square, and the R / 2 limit for squares.
 
+Step 2 exists (2026-12-15): ysp/timeline.h 0.9.0 has `ytl_value_at()`
+and `YTL_OP_PERIODIC` (`ytl_periodic()`), with the Python and MEX
+bindings ([timeline.md](timeline.md), v0.9.0). Two points differ from
+B3 as first written: the keys live in the sequence's block in the
+arena, not in the channel record, and a frame-locked segment folds
+base time by slots x slot length as a double, so it counts slots on
+the vblank grid and does not drift (2.5).
+
 ## Summary
 
 - **The C path works today**, with no header change. A tag is a
@@ -457,8 +465,8 @@ refuse: the ethics approval decides.
 | Need | Today | Missing |
 |---|---|---|
 | A periodic track on a field (C) | `ytl_set_track()` with `period_ns` and `repeats`; `ytl_tween()` with `cycles` and `yoyo` folds to a repeat | Nothing |
-| A periodic track in an op table (format) | `YTL_TO` in a sequence unrolls each cycle into keys in the arena; `YTL_FOREVER` is refused there | An op that folds: a periodic track per channel |
-| A value at a sub-frame's onset | `ytl_sample(&track, t)` on the caller's copy of the track, with `ytl_base_time()`; no read rule for STEP tracks (the caller adds half a slot) | `ytl_value_at(tl, channel, &frame)`: a channel's value at a frame or sub-frame, with the STEP read rule, const |
+| A periodic track in an op table (format) | `YTL_OP_PERIODIC` (exists, ysp/timeline.h 0.9.0): a square or sine folded into one cycle, open or for n cycles | Nothing |
+| A value at a sub-frame's onset | `ytl_value_at(tl, channel, &frame)` (exists, 0.9.0): a channel's value at a slot of the last evaluated frame, with the STEP read rule, const | Nothing |
 | Draws per sub-frame | `ygfx_subframe()`, render targets, the gray CLUT, M16 and C48 | Nothing |
 | A gate for a region | A MULTIPLY SHAPE with tagged `opacity`; a group's `opacity` (C only: the format has no groups) | Nothing for the C path |
 | A tag in a definition | `set` and `to` on `gate`, `contrast`, `opacity`; no repeat | A `tag` step |
@@ -494,10 +502,18 @@ change.
 | B2. A sequence folds a channel's only tween into a repeat | No new op | A special case in the sequence rules; still no duty or phase |
 | B3. `YTL_OP_PERIODIC` with a small desc (wave, period, low, high, phase, duty, cycles) lowered to a 2 or 3 key repeat track in the channel record | Explicit; no arena; one parameter-table row per field for the designer; FOREVER allowed | A new op and desc (minor bump) |
 
-Recommended: B3. The keys live in the channel record, as a tween's do
-today. A sine is 3 COSINE keys; a square 2 STEP keys at 0 and duty x
-period. An `untag` is a zero-length `YTL_TO` that takes over at its
-time (the takeover exists since ysp/timeline.h 0.2.0).
+Recommended: B3. A sine is 3 COSINE keys; a square 2 STEP keys at 0
+and duty x period. An `untag` is a zero-length `YTL_TO` with ease STEP
+that takes over at its time (the takeover exists since ysp/timeline.h
+0.2.0).
+
+As built (0.9.0): the keys live in the sequence's block in the arena, as
+a tween's do, not in the channel record. A segment adds 2 keys and one
+folded cycle (5 curve slots for a square, 6 for a sine), whatever its
+length, so FOREVER needs no unrolling: `cycles` 0 is open, and the
+channel's next tween or segment in the sequence closes it at its start.
+The record cannot hold it beside the sequence's other keys on that
+channel.
 
 #### C. The definition form
 
@@ -582,7 +598,8 @@ by parts per thousand.
 2. **ysp/timeline.h**: `ytl_value_at()` and `YTL_OP_PERIODIC`, its
    parameter-table rows and `ytl_check_ops()` for it; tests against
    `ytl_sample()` and against the evaluate at n = 1; the STEP rule at a
-   0.69 ms slot; mutants. Minor bump.
+   0.69 ms slot; mutants. Minor bump. Built 2026-12-15 as 0.9.0
+   ([timeline.md](timeline.md), v0.9.0).
 3. **Format and player**: the `tag` and `untag` steps, the load check,
    the tag rows in the data. At frame rate only. `player_test` at 60,
    144 and 500 Hz.
@@ -786,6 +803,7 @@ yscr_flip(&scr);
 ```
 
 `examples/gfx/tagging.c` is this loop as a whole program (2.4).
+With ysp/timeline.h 0.9.0 the loop needs no copy of the tracks (2.5).
 
 ### 2.4 Run the example (C, today)
 
@@ -821,6 +839,44 @@ checks every slot against its ideal waveform (1.12).
 Set the frequencies with `--fa`, `--fb`, `--fc` and `--fr`. The program
 reports the achieved frequency from the flip records; the data of a
 study must carry that value, not the asked one.
+
+### 2.5 Tag with ytl_periodic() and ytl_value_at() (C, 0.9.0)
+
+The tags of 2.1 and 2.2 as periodic segments. The timeline holds the
+waves; the caller keeps no keys and no tracks. N slots of T / n each
+(T the measured input period, n the sub-frames), from the first frame:
+
+```c
+ytl_seq s = ytl_seq_on(&tl, TRIAL);           /* cursor at base time 0 */
+ytl_periodic(&s, B_GATE, &(ytl_periodic_desc){ .slot_ns = (double)T / n,
+                                               .slots = 12 * n,
+                                               .wave = YTL_WAVE_SQUARE,
+                                               .lo = 0, .hi = 1 });
+ytl_periodic(&s, A_CONTRAST, &(ytl_periodic_desc){ .period_ns = ytl_ns(1.0 / 7.5),
+                                                   .wave = YTL_WAVE_SINE,
+                                                   .lo = 0, .hi = 0.8f });
+
+/* each input frame: evaluate once, then read each sub-frame's slot */
+ytl_evaluate(&tl, &(ytl_frame){ t0 + (f.vblank - vb0) * T, T, f.index }, fired, 8);
+for (int k = 0; k < q.n; k++) {
+    ygfx_subframe(&gfx, k, &sf);
+    ytl_frame slot = { t0 + (f.vblank - vb0) * T + q.s[k].onset_ns - q.s[0].onset_ns, sf.period, 0 };
+    float v;
+    if (ytl_value_at(&tl, B_GATE, &slot, &v)) patch_b.gate = v;
+    if (ytl_value_at(&tl, A_CONTRAST, &slot, &v)) patch_a.contrast = v;
+    /* draws */
+}
+```
+
+`ytl_value_at()` applies the STEP read rule (onset + lead x the slot's
+period) itself. The segment's period is 12 n x T / n as a double, not
+rounded to ns, so on the vblank grid each edge stays on its slot for
+any run length; the 0.5 ns a cycle of 1.12's 80 Hz case is gone. An
+untag is `ytl_to(&s, B_GATE, &(ytl_tween_desc){ .to = 0, .ease =
+YTL_EASE_STEP })` at the cursor where the tag ends; it closes the open
+segment there. `ytl_periodic_resolve()` gives the period, the hi time,
+the phase in ns and the frequency in base time (`hz`); record the
+frequency measured from the flip records beside it.
 
 ### 2.3 Tag in a definition (proposed)
 

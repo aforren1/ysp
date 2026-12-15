@@ -82,6 +82,15 @@ jobs:
           gcc -std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -DYSP_FUZZ_SELF -Iinclude -o eye_mouse_self tests/fuzz/eye_mouse_fuzz.c -lm -ldl -lpthread
           ./eye_mouse_self 300000
 
+      # ysp/timeline.h's op tables, periodic segments and slot reads under
+      # ASan and UBSan (ctest runs only the seeds). 200k tables: 15 s on
+      # the Linux desktop.
+      - name: ysp/timeline.h op tables, fuzzed
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          gcc -std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -DYSP_FUZZ_SELF -Iinclude -o timeline_self tests/fuzz/timeline_fuzz.c -lm
+          ./timeline_self 200000
+
       # ysp/trials.h's jitter draws are integer arithmetic and must give the
       # same golden digests under any optimization (ctest above checks the
       # default build; MSVC /fp:fast was checked by hand).

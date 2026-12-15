@@ -1572,6 +1572,163 @@ reads no further than `n` (0, -1 and NULL give -1). The compile check
 frame 18. 6 of 6 new mutants caught (`v082-00` to `v082-05` in
 [tests/mutate/timeline.toml](../tests/mutate/timeline.toml)).
 
+## Periodic segments and slot values (v0.9.0)
+
+Step 2 of the frequency-tagging order of work
+([frequency_tagging_design.md](frequency_tagging_design.md), 1.9). A
+tag is a square or a sine on a stimulus field for seconds to minutes.
+Until v0.8.2 an op table could not hold one: `YTL_TO` unrolls its cycles
+into keys (13,500 keys for 10 minutes at 7.5 Hz), and `YTL_FOREVER` is
+refused in a sequence. A display with sub-frames (a PROPixx's QUAD4X or
+QUAD12X) needs the value at each slot, and the only way was the caller's
+own copy of the track, `ytl_base_time()`, `ytl_sample()` and half a slot
+added by hand for a STEP track.
+
+```c
+ytl_seq q = ytl_seq_on(&tl, TRIAL);
+ytl_periodic(&q, GATE, &(ytl_periodic_desc){ .slot_ns = T_est / n, .slots = 12 * n,
+                                             .wave = YTL_WAVE_SQUARE, .lo = 0, .hi = 1 });
+ytl_wait(&q, YRT_S(10));
+ytl_to(&q, GATE, &(ytl_tween_desc){ .to = 0, .ease = YTL_EASE_STEP });   /* untag */
+
+/* each input frame, on the vblank grid */
+int64_t g = rt0 + (f.vblank - vb0) * T_est;
+ytl_evaluate(&tl, &(ytl_frame){ g, T_est, f.index }, fired, cap);
+for (k = 0; k < n; k++) {
+    ytl_frame s = { g + slot_offset[k], T_est / n, 0 };
+    ytl_value_at(&tl, GATE, &s, &v[k]);
+}
+```
+
+### Decisions
+
+- **A segment in the block, not a record track.** The design doc's B3
+  put the keys in the channel record. A sequence already writes each
+  channel's keys as one block in the arena, and a record track beside
+  the block would be a second driver with its own takeover. So a
+  periodic segment is part of the block: 2 keys (its start and its end)
+  and one cycle in the block's curve slots (5 for a square, 6 for a
+  sine), whatever its length. The evaluate folds base time into the
+  cycle with a private ease, as a repeat track does. Time-locked, the
+  values equal a repeat track with the same keys bit for bit
+  (`ytl_sample()`).
+- **Open is allowed, FOREVER is not.** A tween's cycles are unrolled
+  into keys, so a forever tween has no end and no size, and the
+  sequence refuses it. A segment is not unrolled, so `cycles` 0 is
+  open: it runs until the channel's next tween, keyframes or periodic
+  segment in the same sequence starts, and that segment closes it
+  there and takes the wave's value at its start as its `from`. An
+  untag is a STEP `ytl_to()` at the cursor.
+- **The first key takes over.** A block that starts with a periodic
+  segment waits and takes over at its start, as a block of tweens does.
+  Its leading STEP key takes the old driver's value there, so a rewind
+  to before the start shows that value, not the wave. Without the key
+  the first arena test showed the wave before the tag.
+- **Frame-locked folds in slots.** `slots` and `slot_ns` (a double, the
+  caller's measured slot) give the period as slots x slot_ns, not
+  rounded to ns. A period rounded to whole ns is up to 0.5 ns a cycle
+  off the slot grid; at QUAD12X an 80 Hz square (12,499,999.5 ns) moves
+  an edge past the STEP read point (half a slot) in about 694,000 cycles, 2.4 hours. The double fold reads
+  the right slot after 10^8 slots of 694,444.2499 ns (the test). A
+  finite frame-locked segment ends at cycles x slots x slot_ns rounded
+  once, on the grid.
+- **The header does not know the display.** The caller gives slot_ns.
+  Which frequencies a display shows exactly (N = R / f whole, a square's
+  N >= 2, a sine below R / 2, a square's phase in whole slots) is the
+  loader's check (the design doc's 1.8). The header takes any slots >=
+  2 and rounds a square's hi time and phase to whole slots, so each edge
+  is on a slot onset and the STEP read rule puts it on that slot.
+- **The grid, not the predicted onset.** The gfx_tagging example found
+  that reads at predicted onsets slip one slot when the slot estimate's
+  error times the elapsed time reaches half a slot: 58 s at 6 ppm and
+  8.5 s at 41 ppm at QUAD12X. Its fix needs no header change: read at
+  rt0 + (vblank - vblank0) x T plus the slot's offset. SLOTS, "THE
+  GRID", states it for `ytl_evaluate()` and `ytl_value_at()` alike; a
+  dropped frame keeps the phase because the vblank count moves on.
+- **`hz` is base time.** `ytl_periodic_resolve()` gives 1e9 / (slots x
+  slot_ns): the frequency on the grid. The display shows slots / N of
+  its real slot, which differs by the estimate's error, so the data
+  file carries the frequency measured from the flip records, with `hz`
+  beside it.
+- **`ytl_value_at()` is the evaluate's read, const.** The slot's
+  `ytl_frame` carries its onset and its period (the slot); a STEP track
+  is read at onset + lead x slot period, another at the onset. A waiting
+  tween or block that the slot reaches gives its takeover value,
+  computed and not written. An event channel keeps the value of the last
+  evaluate: events land per evaluated frame, and a slot value that
+  differs from the storage's record would be wrong data.
+- **The limit.** A frame's window reaches lead x T past its onset, a
+  slot's only lead x T / n, so the evaluate can take over a STEP block
+  whose start is after the first slots' onsets. Those slots then show
+  the block's value before its start: the old driver's value at the
+  start, or the first tween's `from`. That is exact for a tag whose
+  channel holds its value until the tag starts. The model test found
+  the case (a `from_set` STEP tween promoted by an earlier, wider
+  window); SLOTS, "THE LIMIT", documents it.
+- **Two fixes the work found.** The fuzz target found a signed overflow
+  in the yoyo range check of `ytl_tween()` and the sequence tweens
+  (`start + 2 x duration` before the compare). The check now divides.
+  Such a tween was refused or wrapped before, never valid. A block's
+  curve slot index was 16 bits with no check; a sequence with more than
+  65,535 curve slots (BEZIER keys, periodic segments) now fails with
+  `YTL_ERR_FULL` in place of a wrapped index.
+- **A minor version.** `ytl_op` grows from 96 to 144 bytes (the
+  periodic desc), and the op enum gains `periodic` (10). `ytl_timeline`,
+  `ytl_frame` and `ytl_event` do not change. The shared table refuses
+  another minor, so ysp-vis needs `ysp-timeline>=0.9,<0.10` (0.21.0.4).
+
+### Measured cost
+
+i5-14500, Debian 12, gcc 12.2 `-O2`, pinned with `taskset -c 4`, load
+average 1 to 2 (other agents' builds on the machine).
+
+| Case | v0.8.2 | v0.9.0 |
+|---|---|---|
+| Keyed evaluate, 256 channels, median | 802.7 ns | 803.4 ns |
+| `ytl_value_at()`, a periodic square, QUAD12X slots | none | 15.5 ns a call |
+| `ytl_value_at()`, a periodic sine, QUAD12X slots | none | 31 ns a call |
+
+The new ease codes are one unsigned compare in the dispatch; the keyed
+evaluate did not move outside the run-to-run spread. At QUAD12X, 8
+tagged channels cost 12 x 8 x 31 ns = 3 us a frame for sines.
+
+### Verification
+
+- `tests/adapt/timeline_test_periodic.h` (in `test_timeline`): every
+  sample of a segment against a repeat track with the same keys and
+  against the formula, time-locked and frame-locked; cycles, the end
+  value, the rewind before the start (the takeover key), the close by
+  the next tween, keyframes or segment; the arena and curve-slot counts
+  and their `YTL_ERR_FULL` edges (7/8, 6/7, 13/14 keys, a 2-op table
+  17/18); the 65,535 curve-slot limit (21,845 segments); resolve and
+  every refusal; slot grids at 60, 144 and 500 Hz, QUAD4X and QUAD12X,
+  and 10^8 slots of 694,444.2499 ns; `ytl_value_at()` against a twin
+  timeline's evaluate at every slot; a random model of periodic
+  sequences (529 clean tables, 1,720 segments, 859 of them open, 3
+  slots skipped for the limit); the op table against the calls.
+- `tests/adapt/timeline_test.c`: the periodic parameter rows, their
+  units and bounds. `tests/compile/timeline.c` and `timeline_ops.cpp`:
+  a 12 Hz square at QUAD4X slots, the new op in a table, in C99, C11,
+  C++17 and C++20.
+- `tests/fuzz/timeline_fuzz.c` (new): random and mutated op tables with
+  periodic ops. Invariants: `ytl_check_ops()` agrees with the run; a
+  refused table leaves the handle unchanged; the table equals the
+  calls; `ytl_value_at()` before and after each evaluate equals the
+  evaluate's value; resolve's outputs are in range. 1,000,000 inputs
+  (seed 7) without sanitizers: 391,235 tables ran, 335,053 periodic ops.
+  200,000 under ASan and UBSan (gcc 12, `setarch -R`): 15 s, no report.
+  ctest runs the seeds (`timeline_fuzz_seeds`); CI runs 200,000 under
+  ASan and UBSan.
+- Mutants: `v09-00` to `v09-27` in
+  [tests/mutate/timeline.toml](../tests/mutate/timeline.toml), 28 of 28
+  caught. The whole list (143) run again: 140 caught, and the 3 known
+  equivalents (`rate-01`, `rate-03`, `rate-15`) survive; 298 s at 6
+  jobs.
+- The `linux` preset: 125 tests pass (4 skip: the webcam's fixtures and
+  runtime are not vendored), `test_timeline` 4.7 s. The `sanitizers`
+  preset under `setarch -R`: 124 pass (the same 4 skip), `test_timeline`
+  51.8 s, no report.
+
 ## Animate a stimulus field
 
 This how-to animates the fields of ysp/gfx.h stimuli with targets. The
@@ -2019,6 +2176,17 @@ Decisions:
   (bindings/mex/ysp_mex_util.h). A base keeps its number in both, and so
   does a trigger channel, which names an output of the caller.
 
+Periodic segments (2026-12-15, header 0.9.0; Python 0.9.0, MEX 3.1.0):
+`Seq.periodic(ch, **options)` and MEX `'periodic'`, the op
+`(Op.PERIODIC, ch, {options})` and `{'periodic', ch, name, value, ...}`,
+`Timeline.value_at(ch, onset, period)` and MEX `'value_at'`, and
+`periodic_info(**options)` (MEX `'periodic_info'`) for
+`ytl_periodic_resolve()`. The `slot` option is seconds and stays a
+double down to the desc's `slot_ns`: rounded to whole ns it would bring
+back the drift that the slot fold removes. A Python `Wave` enum; MEX
+takes `'square'` and `'sine'`. ysp-vis moves to `ysp-timeline>=0.9,<0.10`
+(0.21.0.4), because the shared table refuses another minor.
+
 Not bound: `ytl_sample()`, which does not validate its track, so a bad
 track reads out of bounds (a spare timeline gives the same values with the
 checks); the parameter tables, which serve a player's loader and a
@@ -2167,9 +2335,28 @@ What the tables show:
   uses. MEX, `test_mex_timeline.m`, 151 checks (the enum refusals and the
   `functionSignatures.json` check added): pass in MATLAB R2024a and
   Octave 7.3. `test_mex_share.m`, 26 checks: pass in both.
+- Periodic segments (2026-12-15, Debian 12, gcc 12.2): Python, 35 tests
+  pass on CPython 3.11 and 3.14 (3 new: a frame-locked 144 Hz square
+  read with `value_at()`, then untagged; a sine op against the call and
+  `value_at()` on both; `periodic_info()` and the refusals);
+  `tools/gen_stubs.py --check` and mypy stubtest pass. MEX,
+  `test_mex_timeline.m`, 176 checks (the same cases, 65 commands in
+  `functionSignatures.json`): pass in MATLAB R2024a and Octave 7.3;
+  `validateFunctionSignaturesJSON` reports nothing for `ysp_timeline`.
+  `test_mex_share.m`, 26 checks: pass in MATLAB. The ysp-vis MEX and
+  wheel were not built here (no vendored SDL3 and ANGLE in the
+  worktree).
 
 ## Not done
 
+- Periodic segments (v0.9.0): no light. The values match the formula
+  at every slot; no photodiode run measured a tag on a display or a
+  PROPixx, and no GPU time at QUAD12X was measured with the new calls.
+  The exactness check (N whole, a square's N >= 2 and phase in whole
+  slots, a sine below R / 2) is the player's loader's, not built. Not
+  run on Windows or macOS. `examples/gfx/tagging.c` still keeps its own
+  tracks and calls `ytl_sample()`; switching it is the design doc's
+  2.5.
 - Parameter tables (v0.8.0): the names are the C fields. The map from a
   definition's step keys to ops and rows (`set` to `set_value`, `wait_s`
   to WAIT's `t_ns`, a role to a trigger channel) is the player's, and
