@@ -1487,6 +1487,178 @@ static void measure(void) {
     }
 }
 
+/* --- v0.6.0: yeye_cal_shown() and the CAL_TARGET records, through the whole
+ *     core on the test clock ----------------------------------------------------- */
+
+static int64_t g_tgt_seen;   /* the clock when await_target() first saw it */
+static int await_target(uint32_t seq, yeye_cal* c) {
+    int k;
+    for (k = 0; k < 400; k++) {
+        CHECK(yeye_cal_poll(&g_e, c) == YEYE_OK);
+        if (c->state == YEYE_CAL_TARGET && c->visible && c->target_seq == seq) {
+            g_tgt_seen = clk_now(NULL);
+            return 1;
+        }
+        run_to(clk_now(NULL) + YRT_US(500), YRT_US(500));
+    }
+    return 0;
+}
+
+/* The mouse on the target for 150 ms, then the accept; the clock of the
+ * call (the reader takes it at the next step, 500 us later). */
+static int64_t look_accept(const yeye_cal* c) {
+    CHECK(yeye_mouse_feed(&g_e, c->x, c->y, 0, 0) == YEYE_OK);
+    run_to(clk_now(NULL) + YRT_MS(150), YRT_US(500));
+    CHECK(yeye_cal_accept(&g_e) == YEYE_OK);
+    return clk_now(NULL);
+}
+
+static int rec_index(uint16_t kind, int k) {
+    int i;
+    for (i = 0; i < g_nrec; i++)
+        if (g_rec[i].source == YRT_SRC_EYE && g_rec[i].kind == kind && k-- == 0) return i;
+    return -1;
+}
+
+static uint16_t tgt_bits(uint32_t flags, int what) { return (uint16_t)(flags | (uint32_t)what << 12); }
+
+static void test_cal_targets(void) {
+    yeye_desc d;
+    yeye_mouse_desc m;
+    yeye_cal c;
+    int64_t on1, acc1, on2;
+    const yrt_event* r;
+    uint32_t k;
+    mdesc(&d, &m);
+    CHECK(open_manual(&d));
+    CHECK(yeye_mouse_feed(&g_e, 960, 540, T0, 0) == YEYE_OK);
+    run_to(T0 + YRT_MS(10), YRT_US(500));
+    /* no target shown: refused at the call */
+    CHECK(yeye_cal_shown(&g_e, 1, clk_now(NULL)) == YEYE_ERR_STATE);
+    CHECK(yeye_cal_start(&g_e, YEYE_CAL_CALIBRATE, 0, 0) == YEYE_OK);
+    CHECK(await_target(1, &c));
+    CHECK(yeye_cal_shown(&g_e, 0, clk_now(NULL)) == YEYE_ERR_ARG);
+    CHECK(yeye_cal_shown(&g_e, 1, 0) == YEYE_ERR_ARG);
+    CHECK(yeye_cal_shown(&g_e, 2, clk_now(NULL)) == YEYE_ERR_STATE);   /* not up yet */
+    /* the flip after the poll; its record a frame later */
+    on1 = clk_now(NULL) + YRT_US(16667);
+    run_to(on1 + YRT_US(16667), YRT_US(500));
+    CHECK(yeye_cal_shown(&g_e, 1, on1) == YEYE_OK);
+    CHECK(yeye_cal_shown(&g_e, 1, on1 + YRT_MS(1)) == YEYE_OK);   /* the reader keeps the first */
+    acc1 = look_accept(&c);
+    /* target 2: an onset before it appeared and one 2 s ahead, refused by
+     * the reader; then one taken */
+    CHECK(await_target(2, &c));
+    CHECK(yeye_cal_shown(&g_e, 2, g_tgt_seen - YRT_MS(5)) == YEYE_OK);
+    CHECK(yeye_cal_shown(&g_e, 2, clk_now(NULL) + YRT_S(2)) == YEYE_OK);
+    run_to(clk_now(NULL) + YRT_MS(1), YRT_US(500));
+    on2 = clk_now(NULL);
+    CHECK(yeye_cal_shown(&g_e, 2, on2) == YEYE_OK);
+    (void)look_accept(&c);
+    /* target 3: the call crosses the reader's move. The accept moved the
+     * procedure on; the snapshot still shows 3 */
+    CHECK(await_target(3, &c));
+    (void)look_accept(&c);
+    run_to(clk_now(NULL) + YRT_US(500), YRT_US(500));
+    CHECK(yeye_cal_poll(&g_e, &c) == YEYE_OK && c.target_seq == 3);
+    CHECK(yeye_cal_shown(&g_e, 3, clk_now(NULL)) == YEYE_OK);
+    for (k = 4; k <= 9; k++) {
+        CHECK(await_target(k, &c));
+        (void)look_accept(&c);
+    }
+    run_to(clk_now(NULL) + YRT_MS(2), YRT_US(500));
+    CHECK(yeye_cal_poll(&g_e, &c) == YEYE_OK && c.state == YEYE_CAL_RESULT);
+    CHECKF(count_rec((uint16_t)YEYE_REC_CAL_TARGET) == 9, "%d records", count_rec((uint16_t)YEYE_REC_CAL_TARGET));
+    /* in order, before the RESULT's CAL record */
+    CHECK(rec_index((uint16_t)YEYE_REC_CAL_TARGET, 8) >= 0 &&
+          rec_index((uint16_t)YEYE_REC_CAL_TARGET, 8) < rec_index((uint16_t)YEYE_REC_CAL, count_rec((uint16_t)YEYE_REC_CAL) - 1));
+    r = find_rec((uint16_t)YEYE_REC_CAL_TARGET, 0);
+    CHECK(r && r->aux == 4u && r->u.u32[8] == 1u && r->u.i64[0] == on1);
+    CHECKF(r && r->u.u16[19] == tgt_bits(YEYE_TGT_SHOWN | YEYE_TGT_ACCEPTED, YEYE_CAL_CALIBRATE), "flags 0x%x",
+           r ? r->u.u16[19] : 0);
+    /* the mouse's window: the 100 ms up to the accept, 1 kHz samples */
+    CHECKF(r && r->u.i64[2] == acc1 + YRT_US(500) && r->u.i64[2] - r->u.i64[1] == YRT_MS(100) &&
+           r->u.u16[18] >= 100 && r->u.u16[18] <= 101, "window %lld %lld frames %u",
+           r ? (long long)(r->u.i64[1] - T0) : 0, r ? (long long)(r->u.i64[2] - T0) : 0, r ? r->u.u16[18] : 0);
+    CHECK(r && r->u.f32[6] == 960.0f && r->u.f32[7] == 540.0f && r->t_ns > r->u.i64[2]);
+    r = find_rec((uint16_t)YEYE_REC_CAL_TARGET, 1);
+    CHECK(r && r->u.u32[8] == 2u && r->u.i64[0] == on2 &&
+          r->u.u16[19] == tgt_bits(YEYE_TGT_SHOWN | YEYE_TGT_ACCEPTED, YEYE_CAL_CALIBRATE));
+    for (k = 3; k <= 9; k++) {
+        r = find_rec((uint16_t)YEYE_REC_CAL_TARGET, (int)k - 1);
+        CHECK(r && r->u.u32[8] == k && r->u.i64[0] == 0 && r->u.u16[19] == tgt_bits(YEYE_TGT_ACCEPTED, YEYE_CAL_CALIBRATE));
+    }
+    CHECK(find_text("target 1: a second onset"));
+    CHECK(find_text("target 2: before the targ"));
+    CHECK(find_text("target 2: more than 1 s a"));
+    CHECK(find_text("target 3: not the target "));
+    finish_cal(1);
+    CHECK(count_rec((uint16_t)YEYE_REC_CAL_TARGET) == 9);
+
+    /* a stop on a target: written at once, cut, without a window */
+    CHECK(yeye_cal_start(&g_e, YEYE_CAL_VALIDATE, 0, 0) == YEYE_OK);
+    CHECK(await_target(1, &c));
+    CHECK(yeye_cal_shown(&g_e, 1, clk_now(NULL)) == YEYE_OK);
+    run_to(clk_now(NULL) + YRT_MS(1), YRT_US(500));
+    finish_cal(0);
+    r = find_rec((uint16_t)YEYE_REC_CAL_TARGET, 9);
+    CHECK(r && r->u.u32[8] == 1u && r->u.i64[1] == 0 && r->u.i64[2] == 0 && r->u.u16[18] == 0 &&
+          r->u.u16[19] == tgt_bits(YEYE_TGT_SHOWN | YEYE_TGT_CUT, YEYE_CAL_VALIDATE));
+
+    /* a new procedure over a target: the old one's target cut; then a
+     * drift check's one target */
+    CHECK(yeye_cal_start(&g_e, YEYE_CAL_CALIBRATE, 0, 0) == YEYE_OK);
+    CHECK(await_target(1, &c));
+    CHECK(yeye_cal_start(&g_e, YEYE_CAL_DRIFT, 900, 500) == YEYE_OK);
+    run_to(clk_now(NULL) + YRT_MS(1), YRT_US(500));
+    r = find_rec((uint16_t)YEYE_REC_CAL_TARGET, 10);
+    CHECK(r && r->u.u32[8] == 1u && r->u.u16[19] == tgt_bits(YEYE_TGT_CUT, YEYE_CAL_CALIBRATE));
+    CHECK(await_target(1, &c) && c.what == YEYE_CAL_DRIFT && c.x == 900.0f);
+    (void)look_accept(&c);
+    run_to(clk_now(NULL) + YRT_MS(2), YRT_US(500));
+    CHECK(yeye_cal_poll(&g_e, &c) == YEYE_OK && c.state == YEYE_CAL_RESULT);
+    r = find_rec((uint16_t)YEYE_REC_CAL_TARGET, 11);
+    CHECK(r && r->u.u32[8] == 1u && r->u.f32[6] == 900.0f && r->u.f32[7] == 500.0f &&
+          r->u.u16[19] == tgt_bits(YEYE_TGT_ACCEPTED, YEYE_CAL_DRIFT));
+    finish_cal(0);
+
+    /* a loss on a target: cut */
+    CHECK(yeye_cal_start(&g_e, YEYE_CAL_CALIBRATE, 0, 0) == YEYE_OK);
+    CHECK(await_target(1, &c));
+    (void)look_accept(&c);
+    CHECK(await_target(2, &c));
+    (void)drop_and_reconnect(NAN);
+    CHECK(yeye_cal_poll(&g_e, &c) == YEYE_OK && c.state == YEYE_CAL_ABORTED);
+    CHECKF(count_rec((uint16_t)YEYE_REC_CAL_TARGET) == 14, "%d records", count_rec((uint16_t)YEYE_REC_CAL_TARGET));
+    r = find_rec((uint16_t)YEYE_REC_CAL_TARGET, 12);
+    CHECK(r && r->u.u32[8] == 1u && r->u.u16[19] == tgt_bits(YEYE_TGT_ACCEPTED, YEYE_CAL_CALIBRATE));
+    r = find_rec((uint16_t)YEYE_REC_CAL_TARGET, 13);
+    CHECK(r && r->u.u32[8] == 2u && r->u.u16[19] == tgt_bits(YEYE_TGT_CUT, YEYE_CAL_CALIBRATE));
+
+    /* a target hidden and shown again under its seq is one target: the
+     * core's own step, as a backend that blinks its target would drive it
+     * (manual mode: the test is the reader) */
+    CHECK(yeye_cal_start(&g_e, YEYE_CAL_CALIBRATE, 0, 0) == YEYE_OK);
+    CHECK(await_target(1, &c));
+    g_e.cal.visible = false;
+    yeye__tgt_track(&g_e);
+    g_e.cal.visible = true;
+    yeye__tgt_track(&g_e);
+    finish_cal(0);
+    CHECKF(count_rec((uint16_t)YEYE_REC_CAL_TARGET) == 15, "%d records", count_rec((uint16_t)YEYE_REC_CAL_TARGET));
+    r = find_rec((uint16_t)YEYE_REC_CAL_TARGET, 14);
+    CHECK(r && r->u.u32[8] == 1u && r->u.u16[19] == tgt_bits(0u, YEYE_CAL_CALIBRATE));
+
+    /* the close on a target: written, cut */
+    CHECK(yeye_cal_start(&g_e, YEYE_CAL_VALIDATE, 0, 0) == YEYE_OK);
+    CHECK(await_target(1, &c));
+    yeye_close(&g_e);
+    ring_drain();
+    CHECKF(count_rec((uint16_t)YEYE_REC_CAL_TARGET) == 16, "%d records", count_rec((uint16_t)YEYE_REC_CAL_TARGET));
+    r = find_rec((uint16_t)YEYE_REC_CAL_TARGET, 15);
+    CHECK(r && r->u.u32[8] == 1u && r->u.u16[19] == tgt_bits(YEYE_TGT_CUT, YEYE_CAL_VALIDATE));
+}
+
 int main(int argc, char** argv) {
     int do_measure = argc > 1 && strcmp(argv[1], "--measure") == 0;
     test_args();
@@ -1507,6 +1679,7 @@ int main(int argc, char** argv) {
     test_open_claim();
     test_reconnect_spacing();
     test_slow_drag();
+    test_cal_targets();
     printf("slow drag at 30 Hz feeds, 20.8 deg/s: %d saccades with the 20 ms window, 0 with 100 ms\n", g_drag_sacc_20ms);
     printf("close with a parked feed: %.1f ms (the feed released after 50 ms); open with a held claim: %.1f ms to "
            "RUNNING, the claim left held\n", g_park_close_ms, g_open_claim_ms);

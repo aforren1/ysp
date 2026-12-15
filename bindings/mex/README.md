@@ -887,6 +887,7 @@ bound: use `lib_path`.
 | `'record_start', h [, timeout]`, `'record_stop', h [, timeout]`, `'record_state', h` | none, name | Default timeout 2 s. `'off'`, `'starting'`, `'on'`, `'stopping'` |
 | `'file_open', h, name [, timeout]`, `'file_close', h [, timeout]`, `'file_receive', h, src, dest [, timeout]` | none, double | The tracker's data file; `file_receive` returns the bytes written (default timeout 120 s, > 0) |
 | `'cal_start', h, what [, x, y]`, `'cal_poll', h`, `'cal_accept', h`, `'cal_key', h, key`, `'cal_stop', h` | none, struct | `what`: `'calibrate'`, `'validate'`, `'drift'`. `cal_poll`: `state` (`'idle'`, `'starting'`, `'setup'`, `'target'`, `'result'`, `'done'`, `'failed'`, `'aborted'`), `what`, `visible`, `x`, `y`, `target_seq`, `result`, `err_mean`, `err_max`, `message` |
+| `'cal_shown', h, target_seq, onset` | logical | 2.3.0. The flip onset (seconds on `'now'`) of the first frame that drew target `target_seq`. The webcam starts the target's capture its settle time after the onset; EyeLink and the mouse emulation record it. False when `'cal_poll'` no longer shows that target; `ysp_eye:na` on Core and Neon |
 | `'mouse_feed', h, x, y [, t [, state]]` | none | Backend `'mouse'`: the position in display pixels at `t` (`[]` or omitted: now). `state` `'blink'` (the eyes are closed) or `'lost'` (out of view); `x`, `y` may then be `NaN`. `:na` on another backend, `:full` when 1024 feeds wait |
 | `'cam_feed', h, img [, t]` | none | Backend `'webcam'`: one H x W x 3 `uint8` frame captured at `t` (`[]` or omitted: now). `:arg` for another class or shape; a frame larger than `cam.max_w` x `cam.max_h` raises `:arg` and counts in `refused`. `:na` on another backend, `:state` after `'cam_lost'` or FAILED |
 | `'cam_lost', h [, why]` | none | Backend `'webcam'`: the camera stopped; the tracker goes FAILED with `why` as its error |
@@ -895,7 +896,7 @@ bound: use `lib_path`.
 | `'stats', h`, `'info', h`, `'source', h`, `'state', h`, `'error', h` | struct, struct, struct, name, string | `state`: `'closed'`, `'opening'`, `'running'`, `'lost'`, `'failed'`. `stats.state`, `stats.record`, `stats.last_result` (`'ok'` or an error id's name), `info.backend`, `info.eyes`, `info.units`, `info.pupil_unit`, `source.kind`, `source.tier` are names; `source.partial` is logical. `info.serial` (1.1.0): Neon's module serial, `''` for EyeLink and Core, which report none |
 | `'close', h` | none | Stops a recording, closes the file and the link, ends the reader |
 | `'fake_reset' [, knobs]`, `'fake_set', knobs`, `'fake_state'`, `'fake_messages'` | none, struct | The fake's controls, for tests. `fake_reset` raises `:busy` while a tracker is open on the fake |
-| `'now'`, `'constants'`, `'version'` | | `constants`: the numbers of the numeric arrays only (above). `version`: the MEX function's (2.2.0); the second output is ysp/eye.h's |
+| `'now'`, `'constants'`, `'version'` | | `constants`: the numbers of the numeric arrays only (above). `version`: the MEX function's (2.3.0); the second output is ysp/eye.h's |
 
 Error ids: `ysp_eye:arg`, `:state`, `:tracker`, `:timeout`, `:na` (not on
 this backend), `:full`, `:busy`, `:open`, `:failed`, `:handle`, `:usage`.

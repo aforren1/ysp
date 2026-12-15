@@ -1207,6 +1207,10 @@ static int cal_ended(int st) {
     return st == YEYE_CAL_RESULT || st == YEYE_CAL_DONE || st == YEYE_CAL_FAILED || st == YEYE_CAL_ABORTED;
 }
 
+/* v0.6.0: run_cal gives each target's onset (the poll's time) to
+ * yeye_cal_shown() when set */
+static int g_cal_shown;
+
 static void run_cal(yeye_tracker* e, int what, float x, float y, int accept_all, yeye_cal* res, int* targets) {
     int64_t end = yrt_now_ns() + YRT_S(3);
     uint32_t seen = 0;
@@ -1224,6 +1228,7 @@ static void run_cal(yeye_tracker* e, int what, float x, float y, int accept_all,
             (*targets)++;
             res->x = c.x;
             res->y = c.y;
+            if (g_cal_shown) CHECK(yeye_cal_shown(e, c.target_seq, yrt_now_ns()) == YEYE_OK);
             if (accept_all || *targets < 2) CHECK(yeye_cal_accept(e) == YEYE_OK);
             else {
                 CHECK(yeye_cal_stop(e) == YEYE_OK);
@@ -1270,8 +1275,11 @@ static void test_cal(void) {
     CHECK(yeye_wait_running(e, YRT_S(2)) == YEYE_RUNNING);
     CHECK(yeye_cal_start(e, 9, 0, 0) == YEYE_ERR_ARG);
     memset(&r, 0, sizeof r);
-    /* the procedure's end is a RESULT, not yet in use: the caller keeps it */
+    /* the procedure's end is a RESULT, not yet in use: the caller keeps it.
+     * The targets' onsets go to the record only (v0.6.0) */
+    g_cal_shown = 1;
     run_cal(e, YEYE_CAL_CALIBRATE, 0, 0, 1, &r, &targets);
+    g_cal_shown = 0;
     CHECKF(r.state == YEYE_CAL_RESULT, "%d", r.state);
     CHECK(r.result == 0);
     CHECK(targets == 5);
@@ -1326,6 +1334,31 @@ static void test_cal(void) {
         CHECK(find_cal(YEYE_CAL_VALIDATE, YEYE_CAL_ABORTED) != NULL);
         CHECK(find_cal(YEYE_CAL_CALIBRATE, YEYE_CAL_DONE) != NULL);
         CHECK(find_cal(YEYE_CAL_DRIFT, YEYE_CAL_DONE) != NULL);
+    }
+    /* v0.6.0: a CAL_TARGET record per target: 5, 5, the drift check's 1,
+     * and 2 of the stopped calibration (the second cut); no window on
+     * EyeLink, the onset where one was given, the drift target through
+     * desc.map */
+    CHECKF(count_rec(YEYE_REC_CAL_TARGET) == 13, "%d", count_rec(YEYE_REC_CAL_TARGET));
+    {
+        int i, k = 0;
+        for (i = 0; i < g_nrec; i++) {
+            const yrt_event* t = &g_rec[i];
+            uint32_t fl, what;
+            if (t->source != YRT_SRC_EYE || t->kind != YEYE_REC_CAL_TARGET) continue;
+            fl = t->u.u16[19] & 0x0fffu;
+            what = (uint32_t)t->u.u16[19] >> 12;
+            CHECK(t->u.i64[1] == 0 && t->u.i64[2] == 0 && t->u.u16[18] == 0);
+            if (k < 5) CHECK(what == YEYE_CAL_CALIBRATE && t->u.u32[8] == (uint32_t)k + 1 &&
+                             fl == (YEYE_TGT_SHOWN | YEYE_TGT_ACCEPTED) && t->u.i64[0] > 0 && t->u.i64[0] <= t->t_ns);
+            else if (k < 10) CHECK(what == YEYE_CAL_VALIDATE && t->u.u32[8] == (uint32_t)k - 4 && fl == YEYE_TGT_ACCEPTED &&
+                                   t->u.i64[0] == 0);
+            else if (k == 10) CHECK(what == YEYE_CAL_DRIFT && fl == YEYE_TGT_ACCEPTED && t->u.f32[6] == 481.0f &&
+                                    t->u.f32[7] == 271.0f);
+            else if (k == 11) CHECK(what == YEYE_CAL_CALIBRATE && t->u.u32[8] == 1u && fl == YEYE_TGT_ACCEPTED);
+            else CHECK(what == YEYE_CAL_CALIBRATE && t->u.u32[8] == 2u && fl == YEYE_TGT_CUT);
+            k++;
+        }
     }
     CHECK(find_text("cal LEFT GOOD ERROR"));
 

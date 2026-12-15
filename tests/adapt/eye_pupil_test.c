@@ -932,6 +932,7 @@ static int run_core(int port, const char* sc) {
     CHECK(info.serial[0] == '\0');   /* Pupil Remote reports no unit (v0.2.0) */
     CHECK(yeye_file_open(&e, "S01", YRT_S(1)) == YEYE_ERR_NA);
     CHECK(yeye_cal_key(&e, 'c') == YEYE_OK);   /* queued; the backend refuses it */
+    CHECK(yeye_cal_shown(&e, 1, yrt_now_ns()) == YEYE_ERR_NA);   /* Capture draws its own targets (v0.6.0) */
     if (strcmp(sc, "hostile") == 0) {
         /* 't' answered with 200 digits: refused, never read past the buffer */
         int64_t late = wait_lost(&e, YRT_S(5));
@@ -1116,6 +1117,7 @@ static int run_neon(int port, int tcp, const char* sc) {
     CHECK(info.pupil_unit == YEYE_PUPIL_MM && !info.calibration && strstr(info.model, "Neon") == info.model);
     CHECK(strcmp(info.serial, "MOCK-MODULE-1") == 0);   /* the mock's module serial (v0.2.0) */
     CHECK(yeye_cal_start(&e, YEYE_CAL_CALIBRATE, 0.0f, 0.0f) == YEYE_ERR_NA);
+    CHECK(yeye_cal_shown(&e, 1, yrt_now_ns()) == YEYE_ERR_NA);
     CHECK(yeye_command(&e, "x", NULL, 0, YRT_S(1)) == YEYE_ERR_NA);
     if (strcmp(sc, "noevents") == 0) {
         int k;

@@ -1210,6 +1210,12 @@ static struct {
  * on a loaded machine. */
 static int64_t g_fed_last;
 static int g_gaps, g_gaps_sure, g_gaps_maybe;
+/* v0.6.0: the targets api_run saw, and with g_api_shown set, the onsets it
+ * gave (the poll's time: no display here) that yeye_cal_shown() took. A
+ * procedure can span two api_run calls (a stop between them): the last seq
+ * counted stays until the state leaves TARGET */
+static int g_api_targets, g_api_shown, g_api_shown_ok;
+static uint32_t g_api_seen;
 
 static int api_run(const uint8_t* rgb, int w, int h, int n, int64_t dt, int64_t dur_ns, int* frame_i, yeye_cal* last,
                    uint32_t* targets, int accept_result) {
@@ -1248,7 +1254,20 @@ static int api_run(const uint8_t* rgb, int w, int h, int n, int64_t dt, int64_t 
             (*frame_i)++;
         }
         if (yeye_cal_poll(&g_eye, &c) == YEYE_OK) {
-            if (c.state == YEYE_CAL_TARGET && c.visible && c.target_seq != seen) { seen = c.target_seq; (*targets)++; }
+            if (c.state != YEYE_CAL_TARGET) g_api_seen = 0;
+            if (c.state == YEYE_CAL_TARGET && c.visible && c.target_seq != seen) {
+                seen = c.target_seq;
+                (*targets)++;
+            }
+            if (c.state == YEYE_CAL_TARGET && c.visible && c.target_seq != g_api_seen) {
+                g_api_seen = c.target_seq;
+                g_api_targets++;
+                if (g_api_shown) {
+                    int rc = yeye_cal_shown(&g_eye, c.target_seq, yrt_now_ns());
+                    CHECK(rc == YEYE_OK);
+                    g_api_shown_ok += rc == YEYE_OK;
+                }
+            }
             if (c.state == YEYE_CAL_RESULT && state != YEYE_CAL_RESULT) {
                 printf("    RESULT: result %d, err_mean %.2f deg, err_max %.2f deg: %s\n", c.result, (double)c.err_mean,
                        (double)c.err_max, c.message);
@@ -1505,20 +1524,22 @@ static int api_mode(const char* dir, int threads) {
         CHECK(yeye_cam_stats_get(&g_eye, &cs) == YEYE_OK && cs.stalled_since == 0);
         CHECK(g_gaps_sure >= 2 && cs.stalls >= (uint64_t)g_gaps_sure && cs.stalls <= (uint64_t)g_gaps_maybe);
     }
-    /* validation needs a map; a drift check is not this backend's: both
-     * end FAILED, with the backend's answer as the request's result */
+    /* validation and a drift check (v0.6.0) need a map: both end FAILED,
+     * with the backend's answer as the request's result */
     CHECK(yeye_cal_start(&g_eye, YEYE_CAL_VALIDATE, 0, 0) == YEYE_OK);
     state = api_run(rgb, w, h, n, dt, YRT_S(3), &fi, &c, &targets, 1);
     yeye_stats_get(&g_eye, &st);
     CHECK(state == YEYE_CAL_FAILED && st.last_result == YEYE_ERR_STATE);
-    CHECK(yeye_cal_start(&g_eye, YEYE_CAL_DRIFT, 0, 0) == YEYE_OK);
+    CHECK(yeye_cal_start(&g_eye, YEYE_CAL_DRIFT, 960, 540) == YEYE_OK);
     state = api_run(rgb, w, h, n, dt, YRT_S(3), &fi, &c, &targets, 1);
     yeye_stats_get(&g_eye, &st);
-    CHECK(state == YEYE_CAL_FAILED && st.last_result == YEYE_ERR_NA);
+    CHECK(state == YEYE_CAL_FAILED && st.last_result == YEYE_ERR_STATE);
     /* calibrate: 13 targets, RESULT, kept; with every target's frames when
      * the pipeline keeps up. A try that got too few frames on a machine too
      * loaded to process half of them is said and made again, 3 tries; the
-     * checks that need the map need one */
+     * checks that need the map need one. Each target's onset goes to
+     * yeye_cal_shown() (v0.6.0) */
+    g_api_shown = 1;
     for (k = 0, have_map = 0; k < 3 && !have_map; k++) {
         CHECK(yeye_cal_start(&g_eye, YEYE_CAL_CALIBRATE, 0, 0) == YEYE_OK);
         state = api_run(rgb, w, h, n, dt, YRT_S(15), &fi, &c, &targets, 1);
@@ -1541,11 +1562,24 @@ static int api_mode(const char* dir, int threads) {
         state = api_run(rgb, w, h, n, dt, YRT_S(12), &fi, &c, &targets, 1);
         CHECK(targets == 9);
         if (api_judged("the validation", state, &c)) CHECK(c.err_mean == c.err_mean && c.err_max >= c.err_mean);
+        /* a drift check (v0.6.0): one target at the point given, the error
+         * of the mean gaze, the new offset in the message; kept */
+        CHECK(yeye_cal_start(&g_eye, YEYE_CAL_DRIFT, 960, 540) == YEYE_OK);
+        state = api_run(rgb, w, h, n, dt, YRT_S(4), &fi, &c, &targets, 1);
+        CHECK(targets == 1);
+        if (api_judged("the drift check", state, &c)) {
+            CHECK(c.err_mean == c.err_mean && c.err_max != c.err_max && strstr(g_run.msg, "drift check") != NULL);
+            /* the next samples carry the offset: their gaze moved by it */
+            api_run(rgb, w, h, n, dt, YRT_MS(500), &fi, &c, &targets, -1);
+            CHECK(yeye_newest(&g_eye, &smp) && (smp.flags & YEYE_LEFT));
+            printf("api: gaze after the drift check: %.0f, %.0f px\n", (double)smp.x[0], (double)smp.y[0]);
+        }
     } else {
         printf("api: no map in 3 tries: the gaze and the validation not checked\n");
     }
     /* a calibration across a 2 s stall: the targets in it get no frames,
-     * the rest fit; nothing reconnects */
+     * the rest fit; nothing reconnects. From here, no onsets */
+    g_api_shown = 0;
     CHECK(yeye_cal_start(&g_eye, YEYE_CAL_CALIBRATE, 0, 0) == YEYE_OK);
     g_pause_from = yrt_now_ns() + YRT_MS(1500);
     g_pause_to = g_pause_from + YRT_S(2);
@@ -1613,6 +1647,7 @@ static int api_mode(const char* dir, int threads) {
         static char mtext[2048];
         size_t mt = 0;
         int m, i, cams = 0, models = 0, cals = 0, gaps = 0, cpus = 0, stalls = 0, queued = 0;
+        int tgts = 0, tshown = 0, tmoved = 0, tkept = 0, tcut = 0, tbad = 0;
         uint64_t last_seq = 0;
         int64_t last_t = 0;
         while ((m = yrt_ring_drain(&g_ring, ev, 4096)) > 0)
@@ -1636,6 +1671,18 @@ static int api_mode(const char* dir, int threads) {
                 if (ev[i].kind == YEYE_REC_TEXT && strncmp(ev[i].u.text, "stall ", 6) == 0) stalls++;
                 if (ev[i].kind == YEYE_REC_GAP && ev[i].u.i64[1] - ev[i].u.i64[0] > YRT_S(1)) gaps++;
                 if (ev[i].kind == YEYE_REC_CAL) cals++;
+                if (ev[i].kind == YEYE_REC_CAL_TARGET) {
+                    uint16_t fl = ev[i].u.u16[19];
+                    tgts++;
+                    tshown += (fl & YEYE_TGT_SHOWN) != 0;
+                    tmoved += (fl & YEYE_TGT_MOVED) != 0;
+                    tkept += (fl & YEYE_TGT_KEPT) != 0;
+                    tcut += (fl & YEYE_TGT_CUT) != 0;
+                    /* a window of capture_ns; a moved one starts settle_ns
+                     * after the onset */
+                    tbad += ev[i].u.i64[2] - ev[i].u.i64[1] != YRT_MS(300) ||
+                            ((fl & YEYE_TGT_MOVED) && ev[i].u.i64[1] != ev[i].u.i64[0] + YRT_MS(150));
+                }
             }
         printf("api: records: %d CAM (%d with a queue time), %d model text, %d CAL, %d GAP, %d stall text\n", cams, queued,
                models, cals, gaps, stalls);
@@ -1643,6 +1690,12 @@ static int api_mode(const char* dir, int threads) {
          * pipeline processed (v0.4.2); a "stall" text for each stall the
          * reader saw while it lasted */
         CHECK((uint64_t)cams == cs.processed && models >= 3 && cals >= 5 && cpus >= 1);
+        /* v0.6.0: a CAL_TARGET record for each target shown; one onset
+         * each that the reader took; each moved a window or kept it */
+        printf("api: %d CAL_TARGET records for %d targets seen: %d with an onset (%d given), %d moved, %d kept, %d cut\n",
+               tgts, g_api_targets, tshown, g_api_shown_ok, tmoved, tkept, tcut);
+        CHECK(tgts == g_api_targets && tshown == g_api_shown_ok && tmoved + tkept == tshown && tmoved > 0);
+        CHECK(tcut >= 1 && tbad == 0);
         CHECK(gaps == g_gaps && g_gaps >= 3 && stalls >= 1 && (uint64_t)stalls <= cs.stalls);
         /* the queue's time is 10 us units: most waits are longer */
         CHECK(queued > 0 && queued <= cams);
@@ -2400,6 +2453,16 @@ static void cal_emb(float gx, float gy, uint32_t* rng, float* emb) {
 
 typedef struct cal_log { int64_t t; int ok; } cal_log;
 static int g_nan_emb, g_nan_w;   /* every n-th frame: a NaN embedding, a NaN weight */
+/* v0.6.0: the display shows each target g_onset_ns after the poll that saw
+ * it; with g_report, its onset goes to yeye__cam_cal_shown() 10 ms later
+ * (the flip record), and g_shown_fl keeps what it answered. Before each
+ * new target, g_pend counts the last target's record still waiting for its
+ * frames. g_cal_x, g_cal_y: the drift check's point; g_aim_dx: where the
+ * subject looks, px right of the target */
+static int64_t g_onset_ns, g_onset_at[YEYE__CAM_PTS];
+static int g_report, g_pend;
+static uint32_t g_shown_fl[YEYE__CAM_PTS];
+static float g_cal_x, g_cal_y, g_aim_dx;
 
 /* Runs one procedure at 100 frames a second with a 30 ms camera latency;
  * the subject looks at the shown target from 20 ms after it appears (and,
@@ -2412,10 +2475,11 @@ static int cal_run(yeye_tracker* e, int what, int faces_upto, int bad, yeye_cal*
     float hx[64], hy[64];
     int64_t ht[64];
     int nh = 0, step, idx_shown = -1;
-    uint32_t rng = 12345u, seq = 0;
+    uint32_t rng = 12345u, seq = 0, report_seq = 0;
     *shown = 0;
     *nlog = 0;
-    if (yeye__cam_cal(e, YEYE__CAL_START, what, 0, 0) != YEYE_OK) return -1;
+    g_pend = 0;
+    if (yeye__cam_cal(e, YEYE__CAL_START, what, g_cal_x, g_cal_y) != YEYE_OK) return -1;
     for (step = 0; step < 4000; step++) {
         yeye_cal c;
         int64_t tc;
@@ -2429,10 +2493,24 @@ static int cal_run(yeye_tracker* e, int what, int faces_upto, int bad, yeye_cal*
             return 0;
         }
         if (c.state == YEYE_CAL_TARGET && c.visible && c.target_seq != seq) {
+            int64_t w0 = 0, w1 = 0;
+            uint32_t fr = 0;
+            if (seq > 0 && yeye__cam_cal_target(e, seq, &w0, &w1, &fr) == YEYE__PENDING) g_pend++;
             seq = c.target_seq;
             (*shown)++;
             idx_shown++;
-            if (nh < 64) { ht[nh] = g_fake_t + YRT_MS(20); hx[nh] = c.x / e->d.screen_w; hy[nh] = c.y / e->d.screen_h; nh++; }
+            if (idx_shown < YEYE__CAM_PTS) g_onset_at[idx_shown] = g_fake_t + g_onset_ns;
+            report_seq = seq;
+            if (nh < 64) {
+                ht[nh] = g_fake_t + g_onset_ns + YRT_MS(20);
+                hx[nh] = (c.x + g_aim_dx) / e->d.screen_w;
+                hy[nh] = c.y / e->d.screen_h;
+                nh++;
+            }
+        }
+        if (g_report && report_seq && idx_shown < YEYE__CAM_PTS && g_fake_t >= g_onset_at[idx_shown] + YRT_MS(10)) {
+            g_shown_fl[idx_shown] = yeye__cam_cal_shown(e, report_seq, g_onset_at[idx_shown]);
+            report_seq = 0;
         }
         /* the frame captured 30 ms ago, done now */
         tc = g_fake_t - YRT_MS(30);
@@ -2466,9 +2544,162 @@ static int cal_run(yeye_tracker* e, int what, int faces_upto, int bad, yeye_cal*
         if (yeye__cam_read(e, items, YEYE__CAM_RING) != 1) return -2;
         /* the worker, between frames */
         yeye__cam_fit_run(e);
-        (void)idx_shown;
     }
     return -3;
+}
+
+/* v0.6.0: the windows from the onset. The display shows a target 30 ms
+ * after the poll that saw it and the subject looks there 20 ms later; with
+ * settle_ns 20 ms, a window from the reader's move takes 3 frames of the
+ * subject still on the last target, one from the onset none. */
+static void unit_onset(yeye_tracker* e) {
+    static cal_log lg[4000];
+    yeye__camb_t* b = yeye__camb(e);
+    yeye_cal res;
+    int nlog, k;
+    uint32_t shown;
+    float err_reader;
+    b->cd.settle_ns = YRT_MS(20);
+    g_onset_ns = YRT_MS(30);
+    CHECK(cal_run(e, YEYE_CAL_VALIDATE, 99, -1, &res, lg, &nlog, &shown) == 0);
+    err_reader = res.err_mean;
+    for (k = 0; k < 9; k++) CHECK((k == 0 || b->proc.cap0[k] == g_onset_at[k] - g_onset_ns + YRT_MS(20)) && b->proc.pt_rows[k] == 20);
+    /* each target's record waited for the frames still in the pipeline */
+    CHECK(g_pend == 8);
+    yeye__cam_cal(e, YEYE__CAL_STOP, 0, 0, 0);
+    g_report = 1;
+    memset(g_shown_fl, 0, sizeof g_shown_fl);
+    CHECK(cal_run(e, YEYE_CAL_VALIDATE, 99, -1, &res, lg, &nlog, &shown) == 0);
+    printf("unit: onsets 30 ms after the poll, settle 20 ms: validation %.2f deg from the reader's move, %.2f from the "
+           "onset\n", (double)err_reader, (double)res.err_mean);
+    CHECK(shown == 9 && res.result == 0 && err_reader > 0.5f && res.err_mean < 0.2f);
+    for (k = 0; k < 9; k++) {
+        int64_t w0 = 0, w1 = 0;
+        uint32_t fr = 0;
+        CHECK(g_shown_fl[k] == YEYE_TGT_MOVED && b->proc.cap0[k] == g_onset_at[k] + YRT_MS(20) && b->proc.pt_rows[k] == 20);
+        /* the record's window and frames, final once the procedure ended */
+        CHECK(yeye__cam_cal_target(e, (uint32_t)k + 1, &w0, &w1, &fr) == YEYE_OK);
+        CHECK(w0 == b->proc.cap0[k] && w1 == w0 + b->cd.capture_ns && fr == 20u);
+    }
+    {
+        int64_t w0 = -1, w1 = -1;
+        uint32_t fr = 7;
+        CHECK(yeye__cam_cal_target(e, 10, &w0, &w1, &fr) == YEYE_OK && w0 == -1 && w1 == -1 && fr == 7);
+        CHECK(yeye__cam_cal_target(e, 0, &w0, &w1, &fr) == YEYE_OK && w0 == -1);
+    }
+    yeye__cam_cal(e, YEYE__CAL_STOP, 0, 0, 0);
+    /* settle 0: the window took a frame before the onset came: kept */
+    b->cd.settle_ns = 0;
+    memset(g_shown_fl, 0, sizeof g_shown_fl);
+    CHECK(cal_run(e, YEYE_CAL_VALIDATE, 99, -1, &res, lg, &nlog, &shown) == 0);
+    for (k = 0; k < 9; k++) CHECK(g_shown_fl[k] == YEYE_TGT_KEPT && b->proc.cap0[k] < g_onset_at[k]);
+    yeye__cam_cal(e, YEYE__CAL_STOP, 0, 0, 0);
+    g_report = 0;
+    g_onset_ns = 0;
+    b->cd.settle_ns = YRT_MS(100);
+    /* an accept started the capture: kept; another target, or none: kept */
+    {
+        yeye_cal c;
+        int64_t cap;
+        memset(&c, 0, sizeof c);
+        CHECK(yeye__cam_cal(e, YEYE__CAL_START, YEYE_CAL_VALIDATE, 0, 0) == YEYE_OK);
+        yeye__cam_cal_poll(e, &c);
+        CHECK(c.state == YEYE_CAL_TARGET && c.target_seq == 1);
+        CHECK(yeye__cam_cal_shown(e, 2, g_fake_t) == YEYE_TGT_KEPT);
+        CHECK(yeye__cam_cal(e, YEYE__CAL_ACCEPT, 0, 0, 0) == YEYE_OK && b->proc.cap0[0] == g_fake_t);
+        cap = b->proc.cap0[0];
+        CHECK(yeye__cam_cal_shown(e, 1, g_fake_t + YRT_MS(5)) == YEYE_TGT_KEPT && b->proc.cap0[0] == cap);
+        yeye__cam_cal(e, YEYE__CAL_STOP, 0, 0, 0);
+        CHECK(yeye__cam_cal_shown(e, 1, g_fake_t) == YEYE_TGT_KEPT);
+    }
+}
+
+/* v0.6.0: the drift check, on the map unit_cal kept. */
+static void unit_drift(yeye_tracker* e) {
+    static cal_log lg[4000];
+    yeye__camb_t* b = yeye__camb(e);
+    yeye__item items[YEYE__CAM_RING];
+    yeye_cal res;
+    int nlog;
+    uint32_t shown, rng = 5u;
+    float gx0;
+    /* the point: finite, within 1e7 px */
+    CHECK(yeye__cam_cal(e, YEYE__CAL_START, YEYE_CAL_DRIFT, NAN, 0) == YEYE_ERR_ARG);
+    CHECK(yeye__cam_cal(e, YEYE__CAL_START, YEYE_CAL_DRIFT, 0, 2e7f) == YEYE_ERR_ARG);
+    /* the subject looks 40 px right of (600, 200): 0.8 degree at 50 px a
+     * degree; an offset of -40 px */
+    g_cal_x = 600.0f;
+    g_cal_y = 200.0f;
+    g_aim_dx = 40.0f;
+    CHECK(cal_run(e, YEYE_CAL_DRIFT, 99, -1, &res, lg, &nlog, &shown) == 0);
+    printf("unit: drift check, 40 px right: %s\n", res.message);
+    CHECK(shown == 1 && b->proc.n == 1 && b->proc.tx[0] == 600.0f && b->proc.ty[0] == 200.0f && b->proc.grid == NULL);
+    CHECK(res.state == YEYE_CAL_RESULT && res.result == 0 && fabsf(res.err_mean - 0.8f) < 0.2f && res.err_max != res.err_max);
+    CHECK(strstr(res.message, "drift check: 20 frames") != NULL && b->proc.pt_rows[0] == 20);
+    CHECK(fabsf(b->proc.new_dx + 40.0f) < 8.0f && fabsf(b->proc.new_dy) < 8.0f);
+    /* RESULT: not in use yet */
+    {
+        yeye__cam_res* r = &b->ring[b->r_head % YEYE__CAM_RING];
+        memset(r, 0, sizeof *r);
+        r->t_ns = g_fake_t;
+        r->strip_ok = 1;
+        r->cal_weight = 0.7f;
+        cal_emb(0.6f, 0.4f, &rng, r->emb);
+        b->r_head++;
+        CHECK(yeye__cam_read(e, items, YEYE__CAM_RING) == 1);
+        gx0 = items[0].s.x[0];
+        CHECK(b->off_x == 0.0f && fabsf(gx0 - 600.0f) < 10.0f);
+    }
+    CHECK(yeye__cam_cal(e, YEYE__CAL_ACCEPT, 0, 0, 0) == YEYE_OK);
+    CHECK(b->off_x == b->proc.new_dx && b->off_y == b->proc.new_dy);
+    {
+        yeye__cam_res* r = &b->ring[b->r_head % YEYE__CAM_RING];
+        uint32_t rng2 = 5u;
+        memset(r, 0, sizeof *r);
+        r->t_ns = g_fake_t;
+        r->strip_ok = 1;
+        r->cal_weight = 0.7f;
+        cal_emb(0.6f, 0.4f, &rng2, r->emb);
+        b->r_head++;
+        CHECK(yeye__cam_read(e, items, YEYE__CAM_RING) == 1);
+        printf("unit: the gaze at (600, 200) before the drift check's offset %.1f px, after %.1f px\n", (double)gx0,
+               (double)items[0].s.x[0]);
+        CHECK(fabsf(items[0].s.x[0] - (gx0 + b->off_x)) < 0.01f);
+    }
+    /* a second check on the same gaze: the error under the offset is small
+     * now, and its offset replaces the first (it does not add) */
+    CHECK(cal_run(e, YEYE_CAL_DRIFT, 99, -1, &res, lg, &nlog, &shown) == 0);
+    printf("unit: drift check again: %s\n", res.message);
+    CHECK(res.result == 0 && res.err_mean < 0.2f && fabsf(b->proc.new_dx - b->off_x) < 1.0f);
+    yeye__cam_cal(e, YEYE__CAL_STOP, 0, 0, 0);
+    /* a check with another offset, discarded: the offset in use stays */
+    {
+        float ox = b->off_x, oy = b->off_y;
+        g_aim_dx = 0.0f;
+        CHECK(cal_run(e, YEYE_CAL_DRIFT, 99, -1, &res, lg, &nlog, &shown) == 0);
+        CHECK(res.result == 0 && fabsf(b->proc.new_dx) < 8.0f);
+        CHECK(yeye__cam_cal(e, YEYE__CAL_STOP, 0, 0, 0) == YEYE_OK && b->off_x == ox && b->off_y == oy);
+        g_aim_dx = 40.0f;
+    }
+    /* no frame with gaze: result -1, not kept, the offset stays */
+    {
+        float ox = b->off_x;
+        CHECK(cal_run(e, YEYE_CAL_DRIFT, 0, -1, &res, lg, &nlog, &shown) == 0);
+        CHECK(res.result == -1 && strstr(res.message, "no frame with gaze") != NULL);
+        CHECK(yeye__cam_cal(e, YEYE__CAL_ACCEPT, 0, 0, 0) == YEYE_ERR_TRACKER && b->off_x == ox);
+    }
+    /* a validation runs under the offset: the subject 40 px right of each
+     * target reads as on it */
+    CHECK(cal_run(e, YEYE_CAL_VALIDATE, 99, -1, &res, lg, &nlog, &shown) == 0);
+    printf("unit: validation 40 px right, under the offset: %s\n", res.message);
+    CHECK(res.result == 0 && res.err_mean < 0.2f);
+    yeye__cam_cal(e, YEYE__CAL_STOP, 0, 0, 0);
+    g_aim_dx = 0.0f;
+    g_cal_x = g_cal_y = 0.0f;
+    /* a kept calibration clears it */
+    CHECK(cal_run(e, YEYE_CAL_CALIBRATE, 99, -1, &res, lg, &nlog, &shown) == 0);
+    CHECK(res.result == 0 && b->off_x != 0.0f);
+    CHECK(yeye__cam_cal(e, YEYE__CAL_ACCEPT, 0, 0, 0) == YEYE_OK && b->off_x == 0.0f && b->off_y == 0.0f);
 }
 
 static void unit_cal(void) {
@@ -2515,7 +2746,7 @@ static void unit_cal(void) {
     /* before a map: validation refused, a drift check not this backend's;
      * samples carry no gaze and no tracked eye */
     CHECK(yeye__cam_cal(e, YEYE__CAL_START, YEYE_CAL_VALIDATE, 0, 0) == YEYE_ERR_STATE);
-    CHECK(yeye__cam_cal(e, YEYE__CAL_START, YEYE_CAL_DRIFT, 0, 0) == YEYE_ERR_NA);
+    CHECK(yeye__cam_cal(e, YEYE__CAL_START, YEYE_CAL_DRIFT, 0, 0) == YEYE_ERR_STATE);
     CHECK(yeye__cam_cal(e, YEYE__CAL_START, 9, 0, 0) == YEYE_ERR_ARG);
     CHECK(yeye__cam_cal(e, YEYE__CAL_ACCEPT, 0, 0, 0) == YEYE_ERR_STATE);
     {
@@ -2629,6 +2860,8 @@ static void unit_cal(void) {
     for (i = 0; i < b->proc.rows; i++) CHECK(b->row_w[i] >= 0.0f && b->row_w[i] <= 1.0f);
     g_nan_emb = g_nan_w = 0;
     yeye__cam_cal(e, YEYE__CAL_STOP, 0, 0, 0);
+    unit_onset(e);
+    unit_drift(e);
     /* the fit is the worker's: the reader waits in phase 4, and a new
      * procedure waits for the fit */
     {

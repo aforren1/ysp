@@ -1,4 +1,4 @@
-/* ysp/eye.h - v0.5.1 - public domain single-header eye-tracker glue
+/* ysp/eye.h - v0.6.0 - public domain single-header eye-tracker glue
  *
  *   One API for eye trackers, with backends: SR Research EyeLink, Pupil
  *   Labs Neon, Pupil Labs Core, a mouse emulation and a webcam. A tracker instance connects, says
@@ -467,6 +467,17 @@
  *     yeye_cal_stop(e)                end it, a RESULT discarded (EyeLink:
  *                                     Escape), ABORTED; the tracker goes
  *                                     off line
+ *     yeye_cal_shown(e, seq, onset)   v0.6.0: target seq appeared at onset
+ *                                     (ysp_rt ns), the flip record's onset
+ *                                     of the first frame that drew it.
+ *                                     YEYE_ERR_STATE when yeye_cal_poll()
+ *                                     does not show that target now; the
+ *                                     reader also ignores (TEXT "shown") a
+ *                                     call whose target moved on before it
+ *                                     took it, a second onset, an onset
+ *                                     before the target appeared, or one
+ *                                     more than 1 s after the reader's time.
+ *                                     Without the call nothing changes
  *   The procedure's end is RESULT, not DONE: EyeLink's tracker then waits
  *   at its result screen, and the old calibration stays in use until
  *   Enter (EyeLink 1000 Plus manual, pp. 52 and 100); a drift check's
@@ -497,6 +508,26 @@
  *   target to draw, so visible stays false; DRIFT, accept and keys give
  *   YEYE_ERR_NA. A backend without a screen calibration (Neon) returns
  *   YEYE_ERR_NA, and yeye_info.calibration is false.
+ *   WEBCAM: CALIBRATE shows saccade.js's 13 targets, VALIDATE its 9 (it
+ *   needs a kept calibration), DRIFT (v0.6.0; a kept calibration too) the
+ *   one point given, in display px. Each target's capture window starts
+ *   desc.cam.settle_ns (1 s) after the reader put it up and lasts
+ *   capture_ns (0.5 s); a frame belongs to it by its capture time.
+ *   yeye_cal_accept() on a target starts its capture now, if that is
+ *   earlier. yeye_cal_shown() starts it settle_ns after the onset in place
+ *   of the reader's time (YEYE_TGT_MOVED), while the window has taken no
+ *   frame and no accept started it (else YEYE_TGT_KEPT): the display shows
+ *   a target one or two frames after the reader puts it up, more when a
+ *   frame drops. DRIFT's result: err_mean the error of the mean gaze under
+ *   the offset in use (err_max NaN), the new offset in the message;
+ *   result -1 (FAILED when kept) without a frame with gaze. Keeping it puts
+ *   its offset after the ridge map for the next samples (it replaces the
+ *   last one); a kept CALIBRATE clears the offset. EyeLink and MOUSE take
+ *   yeye_cal_shown() into the record only (the tracker takes no display
+ *   time; the mouse's caller accepts each target); Core and Neon:
+ *   YEYE_ERR_NA.
+ *   Each target the procedure shows has a YEYE_REC_CAL_TARGET record
+ *   (RECORDS) once it ended and its frames are in.
  *
  *   ---------------------------------------------------------------------
  *   RECORDS (desc.ring)
@@ -529,7 +560,20 @@
  *   record when frames come back (i64[0] the last capture time fed
  *   before the gap, i64[1] the first after; v0.4.2: from the feed, not
  *   from the frames processed); TEXT "cpus" gives the worker's CPUs and TEXT
- *   "camera" the reason of yeye_cam_lost(). The fits' CLOCK and FIT records go to the same ring
+ *   "camera" the reason of yeye_cam_lost(). CAL_TARGET (v0.6.0, kind 41,
+ *   every backend that shows targets: EyeLink, MOUSE, WEBCAM): one per
+ *   target, written when the target ended (the next target, RESULT, a stop,
+ *   a loss, a new procedure, yeye_close) and its frames are in (WEBCAM: a frame
+ *   captured after its window came, or the procedure ended): i64[0] the
+ *   onset from yeye_cal_shown() (0 without), i64[1] and i64[2] the capture
+ *   window's start and end (WEBCAM: the window as it ended; MOUSE: the
+ *   100 ms up to the accept; 0 and 0 for none, EyeLink), f32[6] and f32[7]
+ *   the target as yeye_cal showed it (through desc.map), u32[8] target_seq,
+ *   u16[18] the frames (MOUSE: samples) the window took, saturated at
+ *   65535, u16[19] YEYE_TGT_* flags in bits 0 to 11 and the procedure
+ *   (YEYE_CAL_*) in bits 12 to 15. The record's time is when it was written;
+ *   more than 16 targets waiting for frames write the oldest at once
+ *   (YEYE_TGT_PARTIAL). The fits' CLOCK and FIT records go to the same ring
  *   (YRT_SRC_RT).
  *
  *   ---------------------------------------------------------------------
@@ -616,6 +660,22 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.6.0 - yeye_cal_shown(e, target_seq, onset_ns): the caller gives the
+ *          flip onset of the first frame that drew a target. The webcam
+ *          starts that target's capture settle_ns after the onset, not
+ *          after the reader's step that put it up (one to two frames
+ *          earlier, more after a dropped frame), while its window has taken
+ *          no frame; EyeLink and MOUSE record it; Core and Neon:
+ *          YEYE_ERR_NA. Without the call nothing changes.
+ *          YEYE_REC_CAL_TARGET (41): one record per target shown (the
+ *          onset, the capture window, the position, target_seq, the frames
+ *          taken, YEYE_TGT_* flags and the procedure), so the ring shows
+ *          every target, not only the result. The webcam's drift check
+ *          (YEYE_CAL_DRIFT; YEYE_ERR_NA before): one target at the given
+ *          point, an offset after the ridge map when kept, cleared by a
+ *          kept calibration. The backend table gains cal_shown and
+ *          cal_target; yeye_tracker grows (a minor bump).
+ *          docs/eye_targets_design.md, section 3.
  *   v0.5.1 - The SDL3 camera glue includes SDL3/SDL_timer.h for
  *          SDL_GetTicksNS(). SDL_events.h brings SDL_camera.h, which turns
  *          the glue on, but not SDL_timer.h, so a file that included only
@@ -761,6 +821,12 @@
  *          eye-event stream leaves gaze running; a close during a connect
  *          waits for one step only; WSAStartup paired on failed opens.
  *
+ *   STATUS: v0.6.0, 2026-12-15: yeye_cal_shown() and the CAL_TARGET
+ *   records against tests/adapt/eye_mouse_test.c (the whole core on a test
+ *   clock) and eye_test.c (the fake libeyelink_core); the webcam's windows
+ *   from the onset and its drift check against tests/adapt/eye_cam_test.c
+ *   (unit, the reader on a fake clock; api with ONNX Runtime 1.32.0 and the
+ *   face clip). No camera, no tracker.
  *   STATUS: v0.5.1, 2026-12-15: tests/compile/eye_sdl_camera.c with
  *   SDL3/SDL_events.h alone (it failed before the include).
  *   STATUS: v0.5.0, 2026-12-14: the bundle reader against
@@ -820,9 +886,9 @@
 #define YSP_EYE_H_INCLUDED
 
 #define YEYE_VERSION_MAJOR 0
-#define YEYE_VERSION_MINOR 5
-#define YEYE_VERSION_PATCH 1
-#define YEYE_VERSION_STRING "0.5.1"
+#define YEYE_VERSION_MINOR 6
+#define YEYE_VERSION_PATCH 0
+#define YEYE_VERSION_STRING "0.6.0"
 
 #include "ysp/rt.h"
 #include "ysp/input.h"
@@ -892,6 +958,7 @@ extern "C" {
 #define YEYE_REC_COMMAND  38u
 #define YEYE_REC_FILE     39u
 #define YEYE_REC_CAM      40u
+#define YEYE_REC_CAL_TARGET 41u  /* v0.6.0: one per calibration target    */
 
 /* YEYE_REC_MARK flags (u16[18]) */
 #define YEYE_MARK_FAILED   0x0008u   /* the library refused the send          */
@@ -899,6 +966,17 @@ extern "C" {
 #define YEYE_MARK_PREFIX   0x0080u   /* the delay went as a "<ms> " prefix    */
 #define YEYE_MARK_NOMAP    0x0100u   /* no map gave the tracker's time of t_ns */
 #define YEYE_MARK_DEVTIME  0x0200u   /* Pupil: the device time went with it   */
+
+/* YEYE_REC_CAL_TARGET flags (u16[19] bits 0 to 11; bits 12 to 15 hold
+ * the procedure, YEYE_CAL_*) */
+#define YEYE_TGT_SHOWN    0x0001u   /* yeye_cal_shown() gave the onset (i64[0]) */
+#define YEYE_TGT_MOVED    0x0002u   /* the onset moved the capture window    */
+#define YEYE_TGT_KEPT     0x0004u   /* the onset came after the window took a
+                                     * frame or an accept: the window stayed */
+#define YEYE_TGT_ACCEPTED 0x0008u   /* yeye_cal_accept() on this target      */
+#define YEYE_TGT_CUT      0x0010u   /* a stop, a loss, a new procedure or the
+                                     * close ended the target                */
+#define YEYE_TGT_PARTIAL  0x0020u   /* written before all its frames came    */
 
 /* yin_event.mods of an eye event */
 #define YEYE_EV_ONLINE     0x0001u   /* the tracker's online detector (Core's
@@ -1215,6 +1293,20 @@ typedef struct yeye__req {
     char     reply[256];
 } yeye__req;
 
+/* A calibration target until its YEYE_REC_CAL_TARGET record is written
+ * (v0.6.0) */
+typedef struct yeye__tgt {
+    int64_t  t_on;                   /* the reader's time when it appeared    */
+    int64_t  onset, w0, w1;          /* yeye_cal_shown()'s; the window        */
+    float    x, y;
+    uint32_t seq, frames, flags;
+    int      what;
+} yeye__tgt;
+
+/* Targets that ended and wait for their last frames (the webcam's
+ * pipeline): more than this, and the oldest is written as it is */
+#define YEYE__TGT_PEND 16
+
 typedef union yeye__mem64 { unsigned char b[64]; void* p; int64_t i; double f; } yeye__mem64;
 
 /* The instance. About 350 KB: static storage. Treat as opaque. */
@@ -1244,6 +1336,12 @@ typedef struct yeye_tracker {
     yeye_info        info, info_snap;
     yeye_cal         cal, cal_snap;
     int              cal_pending;    /* the backend's own procedure state      */
+    /* the targets' records (v0.6.0): the reader's */
+    yeye__tgt        tgt;            /* the target yeye_cal shows; seq stays
+                                      * after it ended                        */
+    int              tgt_on;
+    uint32_t         tgt_ph, tgt_pn;
+    yeye__tgt        tgt_pend[YEYE__TGT_PEND];
     int              file_open;
     /* marks, keys and accepts from any thread */
     yeye__mark_slot  q[YEYE_QUEUE];
@@ -1326,6 +1424,12 @@ YEYE_API int  yeye_cal_poll(yeye_tracker* e, yeye_cal* out);
 YEYE_API int  yeye_cal_accept(yeye_tracker* e);
 YEYE_API int  yeye_cal_key(yeye_tracker* e, int key);
 YEYE_API int  yeye_cal_stop(yeye_tracker* e);
+/* v0.6.0: the onset of the first frame that drew target target_seq (its
+ * flip record's onset, ysp_rt ns). Queues and returns, as yeye_cal_accept;
+ * any thread. YEYE_ERR_STATE when yeye_cal_poll() would not show that
+ * target now; YEYE_ERR_NA on a backend whose targets the caller does not
+ * draw (Core, Neon). CALIBRATION says what each backend does with it. */
+YEYE_API int  yeye_cal_shown(yeye_tracker* e, uint32_t target_seq, int64_t onset_ns);
 
 /* MOUSE: the position (x, y in display pixels) at the ysp_rt time t_ns (0:
  * now), with YEYE_FEED_* flags. Any thread, one at a time; never blocks.
@@ -1903,6 +2007,13 @@ typedef struct yeye__backend {
     int  (*file)(yeye_tracker* e, int op, const char* a, const char* b, int64_t* bytes);
     int  (*cal)(yeye_tracker* e, int op, int arg, float x, float y);
     int  (*cal_poll)(yeye_tracker* e, yeye_cal* c);
+    /* v0.6.0. cal_shown: the current target seq appeared at onset; the
+     * YEYE_TGT_* bits it adds (MOVED, KEPT), 0 for a record only. NULL:
+     * yeye_cal_shown() is YEYE_ERR_NA. cal_target: the capture window and
+     * the frames of target seq, which ended; YEYE__PENDING while frames
+     * may still come. NULL: no window */
+    uint32_t (*cal_shown)(yeye_tracker* e, uint32_t seq, int64_t onset);
+    int  (*cal_target)(yeye_tracker* e, uint32_t seq, int64_t* w0, int64_t* w1, uint32_t* frames);
 } yeye__backend;
 
 static const yeye__backend* yeye__be(const yeye_tracker* e) { return (const yeye__backend*)e->be; }
@@ -2639,10 +2750,17 @@ static int yeye__el_cal_poll(yeye_tracker* e, yeye_cal* c) {
     return YEYE_OK;
 }
 
+/* The tracker takes no display time, and whether a message sent during
+ * setup reaches the EDF is not known: the onset goes to the record only. */
+static uint32_t yeye__el_cal_shown(yeye_tracker* e, uint32_t seq, int64_t onset) {
+    (void)e; (void)seq; (void)onset;
+    return 0u;
+}
+
 static const yeye__backend yeye__eyelink = {
     "eyelink", 1000000, YRT_MS(2), yeye__el_load, yeye__el_unload, yeye__el_connect, yeye__el_disconnect, yeye__el_alive,
     yeye__el_probe, yeye__el_read, yeye__el_record, yeye__el_record_poll, yeye__el_message,
-    yeye__el_command, yeye__el_command_poll, yeye__el_file, yeye__el_cal, yeye__el_cal_poll
+    yeye__el_command, yeye__el_command_poll, yeye__el_file, yeye__el_cal, yeye__el_cal_poll, yeye__el_cal_shown, NULL
 };
 
 /* ======================================================================= *
@@ -6393,12 +6511,12 @@ static int yeye__plb_cal_poll(yeye_tracker* e, yeye_cal* c) {
 static const yeye__backend yeye__pupil_neon = {
     "pupil_neon", 1000000, YRT_MS(20), yeye__plb_load, yeye__plb_unload, yeye__plb_connect, yeye__plb_disconnect,
     yeye__plb_alive, yeye__plb_probe, yeye__plb_read, yeye__plb_record, yeye__plb_record_poll, yeye__plb_message,
-    NULL, NULL, NULL, NULL, NULL
+    NULL, NULL, NULL, NULL, NULL, NULL, NULL
 };
 static const yeye__backend yeye__pupil_core = {
     "pupil_core", 0, YRT_MS(5), yeye__plb_load, yeye__plb_unload, yeye__plb_connect, yeye__plb_disconnect,
     yeye__plb_alive, yeye__plb_probe, yeye__plb_read, yeye__plb_record, yeye__plb_record_poll, yeye__plb_message,
-    yeye__plb_command, yeye__plb_command_poll, NULL, yeye__plb_cal, yeye__plb_cal_poll
+    yeye__plb_command, yeye__plb_command_poll, NULL, yeye__plb_cal, yeye__plb_cal_poll, NULL, NULL
 };
 
 /* ======================================================================= *
@@ -6473,7 +6591,8 @@ typedef struct yeye__mb {
     /* the calibration */
     int               cal_phase, cal_what, cal_n, cal_idx, cal_shown;
     float             tx[9], ty[9], mx[9], my[9];
-    int               mok[9];
+    int               mok[9];      /* the samples a target's gaze took   */
+    int64_t           mt[9];       /* each target's accept: its window's end */
     float             corr_x, corr_y, new_x, new_y;
 } yeye__mb;
 
@@ -6873,8 +6992,8 @@ static int yeye__mb_command_poll(yeye_tracker* e, char* reply, size_t cap) {
  * samples will show them (offset, noise and dropout; the noise from its
  * own stream). A late sample says where the eye was, and the eye was on
  * the target at the accept. 0 when none is valid. */
-static int yeye__mb_measure(yeye_tracker* e, yeye__mb* b, float* x, float* y) {
-    int64_t a = yeye__now(e), from = a - YEYE__MB_CAL_NS;
+static int yeye__mb_measure(yeye__mb* b, int64_t a, float* x, float* y) {
+    int64_t from = a - YEYE__MB_CAL_NS;
     uint32_t i, n = b->rn < YEYE__MB_RAW ? b->rn : YEYE__MB_RAW, m = 0, j = 0;
     double sx = 0.0, sy = 0.0;
     for (i = 0; i < n; i++) {
@@ -6918,7 +7037,7 @@ static int yeye__mb_measure(yeye_tracker* e, yeye__mb* b, float* x, float* y) {
     if (m == 0) return 0;
     *x = (float)(sx / m);
     *y = (float)(sy / m);
-    return 1;
+    return (int)m;
 }
 
 static int yeye__mb_cal(yeye_tracker* e, int op, int arg, float x, float y) {
@@ -6950,7 +7069,8 @@ static int yeye__mb_cal(yeye_tracker* e, int op, int arg, float x, float y) {
         return YEYE_OK;
     case YEYE__CAL_ACCEPT:
         if (b->cal_phase == YEYE__MBC_RUN) {
-            b->mok[b->cal_idx] = yeye__mb_measure(e, b, &b->mx[b->cal_idx], &b->my[b->cal_idx]);
+            b->mt[b->cal_idx] = yeye__now(e);
+            b->mok[b->cal_idx] = yeye__mb_measure(b, b->mt[b->cal_idx], &b->mx[b->cal_idx], &b->my[b->cal_idx]);
             if (++b->cal_idx >= b->cal_n) b->cal_phase = YEYE__MBC_END;
             return YEYE_OK;
         }
@@ -7039,6 +7159,26 @@ static int yeye__mb_cal_poll(yeye_tracker* e, yeye_cal* c) {
     return YEYE_OK;
 }
 
+/* The caller accepts each target, so the onset moves nothing: the record
+ * only. */
+static uint32_t yeye__mb_cal_shown(yeye_tracker* e, uint32_t seq, int64_t onset) {
+    (void)e; (void)seq; (void)onset;
+    return 0u;
+}
+
+/* A target's window: the 100 ms up to its accept; a target never accepted
+ * (stopped) has none. Target seq is index seq - 1: the procedure counts
+ * from 1, one per index. */
+static int yeye__mb_cal_target(yeye_tracker* e, uint32_t seq, int64_t* w0, int64_t* w1, uint32_t* frames) {
+    yeye__mb* b = yeye__mb_of(e);
+    int k = (int)seq - 1;
+    if (k < 0 || k >= b->cal_idx || k >= 9) return YEYE_OK;
+    *w0 = b->mt[k] - YEYE__MB_CAL_NS;
+    *w1 = b->mt[k];
+    *frames = (uint32_t)b->mok[k];
+    return YEYE_OK;
+}
+
 YEYE_API int yeye_mouse_feed(yeye_tracker* e, float x, float y, int64_t t_ns, uint32_t flags) {
     yeye__mb* b;
     uint32_t head, gate;
@@ -7089,7 +7229,7 @@ YEYE_API int yeye_mouse_feed(yeye_tracker* e, float x, float y, int64_t t_ns, ui
 static const yeye__backend yeye__mouse = {
     "mouse", 0, YRT_MS(1), yeye__mb_load, yeye__mb_unload, yeye__mb_connect, yeye__mb_disconnect, yeye__mb_alive,
     yeye__mb_probe, yeye__mb_read, yeye__mb_record, yeye__mb_record_poll, yeye__mb_message, yeye__mb_command,
-    yeye__mb_command_poll, NULL, yeye__mb_cal, yeye__mb_cal_poll
+    yeye__mb_command_poll, NULL, yeye__mb_cal, yeye__mb_cal_poll, yeye__mb_cal_shown, yeye__mb_cal_target
 };
 
 /* ======================================================================= *
@@ -8559,8 +8699,11 @@ typedef struct yeye__cam_hist {
 typedef struct yeye__cam_proc {
     int      what, phase, n, idx;   /* phase: 0 none, 1 targets, 2 the last frames,
                                      * 4 the fit on the worker, 3 RESULT */
-    const float* grid;
+    const float* grid;              /* CALIBRATE, VALIDATE; NULL for DRIFT    */
+    float    tx[YEYE__CAM_PTS], ty[YEYE__CAM_PTS];   /* the targets, display px */
     int64_t  cap0[YEYE__CAM_PTS];   /* each target's capture start            */
+    uint8_t  acc[YEYE__CAM_PTS];    /* yeye_cal_accept() started its capture  */
+    float    new_dx, new_dy;        /* DRIFT: the offset it found              */
     int64_t  wait_until, last_t;
     uint32_t seq;
     int      rows;
@@ -8649,6 +8792,7 @@ typedef struct yeye__camb_t {
     yeye__cam_fit  fit;
     /* the reader's */
     float          kernel[256], kernel_new[256];
+    float          off_x, off_y;   /* a kept drift check's offset, after the map */
     int            have_kernel, have_new, recording, told;
     yeye__cam_proc proc;
     yeye__cam_hist hist[YEYE_CAM_STAGES];
@@ -9363,8 +9507,8 @@ static int yeye__cam_read(yeye_tracker* e, yeye__item* out, int cap) {
             gx *= e->d.screen_w;
             gy *= e->d.screen_h;
             if (gx > -1e7 && gx < 1e7 && gy > -1e7 && gy < 1e7) {
-                s->x[0] = s->x[1] = (float)gx;
-                s->y[0] = s->y[1] = (float)gy;
+                s->x[0] = s->x[1] = (float)(gx + b->off_x);
+                s->y[0] = s->y[1] = (float)(gy + b->off_y);
                 s->flags = (uint16_t)(YEYE_LEFT | YEYE_RIGHT);
                 valid = 1;
             }
@@ -9385,6 +9529,13 @@ static int yeye__cam_read(yeye_tracker* e, yeye__item* out, int cap) {
             } else if (p->what == YEYE_CAL_VALIDATE && valid) {
                 p->vsx[k] += s->x[0];
                 p->vsy[k] += s->y[0];
+                p->pt_rows[k]++;
+                p->rows++;
+            } else if (p->what == YEYE_CAL_DRIFT && valid) {
+                /* the map's own gaze: the offset it finds replaces the
+                 * one in use, not adds to it */
+                p->vsx[k] += gx;
+                p->vsy[k] += gy;
                 p->pt_rows[k]++;
                 p->rows++;
             }
@@ -9467,8 +9618,8 @@ static void yeye__cam_score(yeye_tracker* e, const double* sx, const double* sy)
         double dx, dy, d;
         if (!p->pt_rows[k]) continue;
         with++;
-        dx = sx[k] / p->pt_rows[k] - p->grid[2 * k] * e->d.screen_w;
-        dy = sy[k] / p->pt_rows[k] - p->grid[2 * k + 1] * e->d.screen_h;
+        dx = sx[k] / p->pt_rows[k] - p->tx[k];
+        dy = sy[k] / p->pt_rows[k] - p->ty[k];
         d = sqrt(dx * dx + dy * dy);
         sum += d;
         if (d > mx) mx = d;
@@ -9486,6 +9637,33 @@ static void yeye__cam_score(yeye_tracker* e, const double* sx, const double* sy)
     p->phase = 3;
 }
 
+/* A drift check's result: the error under the offset in use, and the
+ * offset that puts the map's mean gaze on the target. One offset after the
+ * map, as EyeLink's drift correction and the mouse backend's. */
+static void yeye__cam_drift(yeye_tracker* e) {
+    yeye__camb_t* b = yeye__camb(e);
+    yeye__cam_proc* p = &b->proc;
+    double mx, my, dx, dy, d;
+    if (!p->pt_rows[0]) {
+        p->result = -1;
+        snprintf(p->msg, sizeof p->msg, "drift check: no frame with gaze on the target");
+        p->phase = 3;
+        return;
+    }
+    mx = p->vsx[0] / p->pt_rows[0];
+    my = p->vsy[0] / p->pt_rows[0];
+    p->new_dx = (float)(p->tx[0] - mx);
+    p->new_dy = (float)(p->ty[0] - my);
+    dx = mx + b->off_x - p->tx[0];
+    dy = my + b->off_y - p->ty[0];
+    d = sqrt(dx * dx + dy * dy);
+    p->result = 0;
+    p->err_mean = yeye__cam_deg(b, d);
+    snprintf(p->msg, sizeof p->msg, "drift check: %d frames; the mean gaze's error %.1f px; the new offset %.1f, %.1f px",
+             p->pt_rows[0], d, (double)p->new_dx, (double)p->new_dy);
+    p->phase = 3;
+}
+
 /* The end of the targets (the reader's). A validation scores at once; a
  * calibration with enough targets hands its fit to the worker (phase 4):
  * up to 8192 x 8192 multiply-adds that must not run on the elevated reader. */
@@ -9495,6 +9673,10 @@ static void yeye__cam_finish(yeye_tracker* e) {
     int k, with = 0;
     for (k = 0; k < p->n; k++) with += p->pt_rows[k] > 0;
     p->err_mean = p->err_max = NAN;
+    if (p->what == YEYE_CAL_DRIFT) {
+        yeye__cam_drift(e);
+        return;
+    }
     if (p->what != YEYE_CAL_CALIBRATE) {
         yeye__cam_score(e, p->vsx, p->vsy);
         return;
@@ -9571,18 +9753,29 @@ static int yeye__cam_cal(yeye_tracker* e, int op, int arg, float x, float y) {
     yeye__camb_t* b = yeye__camb(e);
     yeye__cam_proc* p = &b->proc;
     int64_t now = yeye__now(e);
-    (void)x; (void)y;
+    int k;
     switch (op) {
     case YEYE__CAL_START:
-        if (arg == YEYE_CAL_DRIFT) return YEYE_ERR_NA;
-        if (arg != YEYE_CAL_CALIBRATE && arg != YEYE_CAL_VALIDATE) return YEYE_ERR_ARG;
-        if (arg == YEYE_CAL_VALIDATE && !b->have_kernel) return YEYE_ERR_STATE;
+        if (arg != YEYE_CAL_CALIBRATE && arg != YEYE_CAL_VALIDATE && arg != YEYE_CAL_DRIFT) return YEYE_ERR_ARG;
+        if (arg != YEYE_CAL_CALIBRATE && !b->have_kernel) return YEYE_ERR_STATE;
+        if (arg == YEYE_CAL_DRIFT && !(x >= -1e7f && x <= 1e7f && y >= -1e7f && y <= 1e7f)) return YEYE_ERR_ARG;
         /* the worker still reads the last procedure's rows */
         if (yeye__ld(&b->fit_done) != b->fit_req) return YEYE_ERR_BUSY;
         memset(p, 0, sizeof *p);
         p->what = arg;
-        p->grid = arg == YEYE_CAL_CALIBRATE ? yeye__cam_grid13 : yeye__cam_grid9;
-        p->n = arg == YEYE_CAL_CALIBRATE ? 13 : 9;
+        if (arg == YEYE_CAL_DRIFT) {
+            /* the given point, in display px (the tracker's coordinates) */
+            p->n = 1;
+            p->tx[0] = x;
+            p->ty[0] = y;
+        } else {
+            p->grid = arg == YEYE_CAL_CALIBRATE ? yeye__cam_grid13 : yeye__cam_grid9;
+            p->n = arg == YEYE_CAL_CALIBRATE ? 13 : 9;
+            for (k = 0; k < p->n; k++) {
+                p->tx[k] = p->grid[2 * k] * (float)e->d.screen_w;
+                p->ty[k] = p->grid[2 * k + 1] * (float)e->d.screen_h;
+            }
+        }
         p->cap0[0] = now + b->cd.settle_ns;
         p->seq = 1;
         p->phase = 1;
@@ -9592,6 +9785,7 @@ static int yeye__cam_cal(yeye_tracker* e, int op, int arg, float x, float y) {
         /* on a target: its capture starts now; at RESULT: the map in use */
         if (p->phase == 1) {
             if (now < p->cap0[p->idx]) p->cap0[p->idx] = now;
+            p->acc[p->idx] = 1;
             return YEYE_OK;
         }
         if (p->phase == 3) {
@@ -9599,9 +9793,14 @@ static int yeye__cam_cal(yeye_tracker* e, int op, int arg, float x, float y) {
             if (p->result < 0) return YEYE_ERR_TRACKER;
             if (p->what == YEYE_CAL_CALIBRATE && b->have_new) {
                 memcpy(b->kernel, b->kernel_new, sizeof b->kernel);
+                /* the old map's drift offset does not belong to the new map */
+                b->off_x = b->off_y = 0.0f;
                 b->have_kernel = 1;
                 b->have_new = 0;
                 e->info.calibration = true;
+            } else if (p->what == YEYE_CAL_DRIFT) {
+                b->off_x = p->new_dx;
+                b->off_y = p->new_dy;
             }
             return YEYE_OK;
         }
@@ -9636,7 +9835,7 @@ static int yeye__cam_cal_poll(yeye_tracker* e, yeye_cal* c) {
         c->state = YEYE_CAL_TARGET;
         c->visible = p->phase == 1;
         if (p->phase == 1) {
-            float tx = p->grid[2 * p->idx] * (float)e->d.screen_w, ty = p->grid[2 * p->idx + 1] * (float)e->d.screen_h;
+            float tx = p->tx[p->idx], ty = p->ty[p->idx];
             yeye__map_point(e, 0, &tx, &ty);
             c->x = tx;
             c->y = ty;
@@ -9653,10 +9852,35 @@ static int yeye__cam_cal_poll(yeye_tracker* e, yeye_cal* c) {
     return YEYE_OK;
 }
 
+/* The target appeared at onset: its capture starts settle_ns after that,
+ * not after the reader's step that put it up, which the display showed one
+ * or two frames later. Only while its window has taken no frame and no
+ * accept started it: a frame counted cannot be taken back. */
+static uint32_t yeye__cam_cal_shown(yeye_tracker* e, uint32_t seq, int64_t onset) {
+    yeye__camb_t* b = yeye__camb(e);
+    yeye__cam_proc* p = &b->proc;
+    if (p->phase != 1 || seq != p->seq || p->pt_rows[p->idx] > 0 || p->acc[p->idx]) return YEYE_TGT_KEPT;
+    p->cap0[p->idx] = yeye__after(onset, b->cd.settle_ns);
+    return YEYE_TGT_MOVED;
+}
+
+/* Target seq (index seq - 1) and its window. Its last frames are in once a
+ * frame captured after the window came, or the procedure has ended. */
+static int yeye__cam_cal_target(yeye_tracker* e, uint32_t seq, int64_t* w0, int64_t* w1, uint32_t* frames) {
+    yeye__camb_t* b = yeye__camb(e);
+    yeye__cam_proc* p = &b->proc;
+    int k = (int)seq - 1;
+    if (k < 0 || k >= p->n || k > p->idx) return YEYE_OK;
+    *w0 = p->cap0[k];
+    *w1 = yeye__after(p->cap0[k], b->cd.capture_ns);
+    *frames = (uint32_t)p->pt_rows[k];
+    return (p->phase == 1 || p->phase == 2) && p->last_t < *w1 ? YEYE__PENDING : YEYE_OK;
+}
+
 static const yeye__backend yeye__webcam = {
     "webcam", 0, YRT_MS(1), yeye__cam_load, yeye__cam_unload, yeye__cam_connect, yeye__cam_disconnect,
     yeye__cam_alive, yeye__cam_probe, yeye__cam_read, yeye__cam_record, yeye__cam_record_poll, NULL,
-    NULL, NULL, NULL, yeye__cam_cal, yeye__cam_cal_poll
+    NULL, NULL, NULL, yeye__cam_cal, yeye__cam_cal_poll, yeye__cam_cal_shown, yeye__cam_cal_target
 };
 
 /* --- the feed --- */
@@ -10323,9 +10547,104 @@ static int yeye__cal_active(const yeye_tracker* e) {
            e->cal.state == YEYE_CAL_RESULT;
 }
 
+/* --- the targets' records (v0.6.0) --- */
+
+/* g's record, with the backend's window and frames; 0 while those frames
+ * may still come, unless forced (then PARTIAL). */
+static int yeye__tgt_write(yeye_tracker* e, yeye__tgt* g, int force) {
+    const yeye__backend* be = yeye__be(e);
+    yrt_payload u;
+    int rc = be->cal_target ? be->cal_target(e, g->seq, &g->w0, &g->w1, &g->frames) : YEYE_OK;
+    if (rc == YEYE__PENDING) {
+        if (!force) return 0;
+        g->flags |= YEYE_TGT_PARTIAL;
+    }
+    memset(&u, 0, sizeof u);
+    u.i64[0] = g->onset;
+    u.i64[1] = g->w0;
+    u.i64[2] = g->w1;
+    u.f32[6] = g->x;
+    u.f32[7] = g->y;
+    u.u32[8] = g->seq;
+    u.u16[18] = (uint16_t)(g->frames > 65535u ? 65535u : g->frames);
+    u.u16[19] = (uint16_t)((g->flags & 0x0fffu) | ((uint32_t)g->what & 0xfu) << 12);
+    yeye__rec(e, (uint16_t)YEYE_REC_CAL_TARGET, yeye__now(e), &u);
+    return 1;
+}
+
+/* The targets that ended, in order, while their frames are in (force: all). */
+static void yeye__tgt_flush(yeye_tracker* e, int force) {
+    while (e->tgt_pn > 0 && yeye__tgt_write(e, &e->tgt_pend[e->tgt_ph], force)) {
+        e->tgt_ph = (e->tgt_ph + 1u) % YEYE__TGT_PEND;
+        e->tgt_pn--;
+    }
+}
+
+/* The current target ended; cut: YEYE_TGT_CUT when the procedure did not
+ * move on from it by itself. */
+static void yeye__tgt_end(yeye_tracker* e, uint32_t cut) {
+    if (!e->tgt_on) return;
+    e->tgt_on = 0;
+    e->tgt.flags |= cut;
+    if (e->tgt_pn == YEYE__TGT_PEND) {
+        (void)yeye__tgt_write(e, &e->tgt_pend[e->tgt_ph], 1);
+        e->tgt_ph = (e->tgt_ph + 1u) % YEYE__TGT_PEND;
+        e->tgt_pn--;
+    }
+    e->tgt_pend[(e->tgt_ph + e->tgt_pn) % YEYE__TGT_PEND] = e->tgt;
+    e->tgt_pn++;
+}
+
+/* After each cal_poll: a target that yeye_cal no longer shows ended, a new
+ * one began. A seq seen before does not begin again. */
+static void yeye__tgt_track(yeye_tracker* e) {
+    int on = e->cal.state == YEYE_CAL_TARGET && e->cal.visible && e->cal.target_seq != 0;
+    if (e->tgt_on && (!on || e->cal.target_seq != e->tgt.seq)) yeye__tgt_end(e, 0u);
+    if (on && !e->tgt_on && e->cal.target_seq != e->tgt.seq) {
+        memset(&e->tgt, 0, sizeof e->tgt);
+        e->tgt.t_on = yeye__now(e);
+        e->tgt.seq = e->cal.target_seq;
+        e->tgt.x = e->cal.x;
+        e->tgt.y = e->cal.y;
+        e->tgt.what = e->cal.what;
+        e->tgt_on = 1;
+    }
+    yeye__tgt_flush(e, !yeye__cal_active(e));
+}
+
+/* The procedure ends without the backend's word (a stop, a loss, a new
+ * start, the close): every target is written now, before its state goes. */
+static void yeye__tgt_cut(yeye_tracker* e) {
+    yeye__tgt_end(e, YEYE_TGT_CUT);
+    yeye__tgt_flush(e, 1);
+}
+
+/* yeye_cal_shown()'s onset, taken by the reader. Refused with a TEXT
+ * record "shown": another target than the one shown (the caller's call
+ * crossed the reader's move), a second onset, an onset before the target
+ * appeared (no flip could show it then), or more than 1 s after the
+ * reader's time (a time on another clock; not a flip record's). */
+static void yeye__tgt_shown(yeye_tracker* e, uint32_t seq, int64_t onset) {
+    int64_t now = yeye__now(e);
+    const char* why = NULL;
+    if (!e->tgt_on || seq != e->tgt.seq) why = "not the target shown";
+    else if (e->tgt.flags & YEYE_TGT_SHOWN) why = "a second onset";
+    else if (onset < e->tgt.t_on) why = "before the target appeared";
+    else if (onset > now + YRT_S(1)) why = "more than 1 s ahead";
+    if (why) {
+        char line[96];
+        snprintf(line, sizeof line, "target %u: %s", (unsigned)seq, why);
+        yeye__text(e, now, "shown", line);
+        return;
+    }
+    e->tgt.onset = onset;
+    e->tgt.flags |= YEYE_TGT_SHOWN | yeye__be(e)->cal_shown(e, seq, onset);
+}
+
 static void yeye__lose(yeye_tracker* e, uint32_t why) {
     yeye__be(e)->disconnect(e, e->record == YEYE_RECORD_ON || e->record == YEYE_RECORD_STARTING);
     yeye__set_record(e, YEYE_RECORD_OFF, YEYE_WHY_LOST);
+    yeye__tgt_cut(e);
     if (yeye__cal_active(e)) {
         e->cal.state = YEYE_CAL_ABORTED;
         e->cal.visible = false;
@@ -10457,6 +10776,7 @@ static void yeye__try_connect(yeye_tracker* e) {
 #define YEYE__Q_MARK   1u
 #define YEYE__Q_KEY    2u
 #define YEYE__Q_ACCEPT 3u
+#define YEYE__Q_SHOWN  4u   /* t: the onset; n: the target's seq */
 
 static int yeye__enqueue(yeye_tracker* e, uint32_t kind, const char* text, size_t n, int64_t t, uint32_t arg) {
     yeye__mark_slot* q;
@@ -10528,9 +10848,12 @@ static void yeye__drain_queue(yeye_tracker* e) {
         e->q_n--;
         yeye__unlock(yeye__qmx(e));
         if (m.kind == YEYE__Q_MARK) yeye__send_mark(e, &m);
+        else if (m.kind == YEYE__Q_SHOWN) yeye__tgt_shown(e, m.n, m.t);
         else if (yeye__be(e)->cal) {
             int result = m.kind == YEYE__Q_ACCEPT && e->cal.state == YEYE_CAL_RESULT;
-            int rc = yeye__be(e)->cal(e, m.kind == YEYE__Q_KEY ? YEYE__CAL_KEY : YEYE__CAL_ACCEPT, (int)m.n, 0.0f, 0.0f);
+            int rc;
+            if (m.kind == YEYE__Q_ACCEPT && e->tgt_on && e->cal.state == YEYE_CAL_TARGET) e->tgt.flags |= YEYE_TGT_ACCEPTED;
+            rc =yeye__be(e)->cal(e, m.kind == YEYE__Q_KEY ? YEYE__CAL_KEY : YEYE__CAL_ACCEPT, (int)m.n, 0.0f, 0.0f);
             if (result) {
                 /* the caller kept the result */
                 e->cal.state = rc == YEYE_OK ? YEYE_CAL_DONE : YEYE_CAL_FAILED;
@@ -10633,6 +10956,9 @@ static void yeye__step_request(yeye_tracker* e) {
             return;
         }
         case YEYE__OP_CAL_START:
+            /* the last procedure's targets, before the backend clears them */
+            yeye__tgt_cut(e);
+            e->tgt.seq = 0;
             memset(&e->cal, 0, sizeof e->cal);
             e->cal.what = r->what;
             e->cal.err_mean = e->cal.err_max = NAN;
@@ -10643,6 +10969,7 @@ static void yeye__step_request(yeye_tracker* e) {
             return;
         case YEYE__OP_CAL_STOP:
             rc = be->cal(e, YEYE__CAL_STOP, 0, 0.0f, 0.0f);
+            yeye__tgt_cut(e);
             if (yeye__cal_active(e)) {
                 /* a result discarded keeps its code and errors */
                 if (e->cal.state != YEYE_CAL_RESULT) e->cal.result = YEYE__EL_ABORT_RESULT;
@@ -10778,6 +11105,7 @@ static void yeye__running(yeye_tracker* e) {
     if (yeye__cal_active(e) && be->cal_poll) {
         int was = e->cal.state;
         (void)be->cal_poll(e, &e->cal);
+        yeye__tgt_track(e);
         if (e->cal.state != was && (e->cal.state == YEYE_CAL_DONE || e->cal.state == YEYE_CAL_FAILED ||
                                     e->cal.state == YEYE_CAL_ABORTED || e->cal.state == YEYE_CAL_RESULT))
             yeye__cal_end_rec(e);
@@ -11012,8 +11340,10 @@ YEYE_API void yeye_close(yeye_tracker* e) {
         if (e->conn_rc == YEYE_OK) be->disconnect(e, 0);
     }
     if (e->state == YEYE_RUNNING) {
-        /* the marks already queued go out before the link closes */
+        /* the marks already queued go out before the link closes; a
+         * procedure's targets are written while the ring is still ours */
         yeye__drain_queue(e);
+        yeye__tgt_cut(e);
         be->disconnect(e, e->record == YEYE_RECORD_ON || e->record == YEYE_RECORD_STARTING);
         yeye__set_record(e, YEYE_RECORD_OFF, YEYE_WHY_STOP);
     }
@@ -11227,6 +11557,22 @@ YEYE_API int yeye_cal_key(yeye_tracker* e, int key) {
     if (key <= 0 || key > 0xffff) return YEYE_ERR_ARG;
     if (!yeye__be(e)->cal) return YEYE_ERR_NA;
     return yeye__enqueue(e, YEYE__Q_KEY, NULL, 0, 0, (uint32_t)key);
+}
+
+/* Checked against what yeye_cal_poll() shows now, so a caller that polled
+ * before the reader moved on hears it at once; the reader checks again
+ * when it takes the call (yeye__tgt_shown). Writes no yeye_error(): any
+ * thread may call it. */
+YEYE_API int yeye_cal_shown(yeye_tracker* e, uint32_t target_seq, int64_t onset_ns) {
+    int shown;
+    if (!e || !e->started) return YEYE_ERR_STATE;
+    if (!yeye__be(e)->cal_shown) return YEYE_ERR_NA;
+    if (target_seq == 0 || onset_ns <= 0) return YEYE_ERR_ARG;
+    yeye__lock(yeye__mx(e));
+    shown = e->cal_snap.state == YEYE_CAL_TARGET && e->cal_snap.visible && e->cal_snap.target_seq == target_seq;
+    yeye__unlock(yeye__mx(e));
+    if (!shown) return YEYE_ERR_STATE;
+    return yeye__enqueue(e, YEYE__Q_SHOWN, NULL, 0, onset_ns, target_seq);
 }
 
 #ifdef __cplusplus

@@ -112,7 +112,16 @@ while True:
 ```
 
 `cal_accept()` at a target accepts it (the operator's space bar);
-`cal_key(code)` sends any other key. A Core calibration ends DONE without
+`cal_key(code)` sends any other key.
+
+After the flip that first draws a target, give its onset (seconds on
+`ye.now()`, from the flip's record) with `eye.cal_shown(c.target_seq,
+onset)`. The webcam then starts the target's capture its settle time
+after the onset, not after the reader put the target up. EyeLink and
+the mouse emulation keep the onset in the target's record only. The
+call returns `False` when `cal_poll()` no longer shows that target (the
+procedure moved on before the flip), and raises `Error` with
+`ErrorCode.NA` on Core and Neon. A Core calibration ends DONE without
 a RESULT. A Neon has no calibration: `cal_start` queues, and `cal_poll`
 reports `CalState.FAILED` with `stats()["last_result"]` `ErrorCode.NA`.
 
