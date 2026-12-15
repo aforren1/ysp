@@ -6,9 +6,9 @@ on:
   pull_request:
   workflow_dispatch:
 
-# A push supersedes the run before it. Each run queues about 24 macOS
-# jobs, and runs left to queue behind each other were cancelled unstarted
-# after 1.5 to 2 hours (2026-12-15), so no run finished on macOS.
+# A push supersedes the run before it. With one job per Python package a
+# run queued about 24 macOS jobs (now 6), and runs left to queue behind
+# each other were cancelled unstarted after 1.5 to 2 hours (2026-12-15).
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -719,108 +719,123 @@ jobs:
 
   # --------------------------------------------------------------------- #
   # Python: cibuildwheel builds one abi3 wheel (Limited API, cp311+) per    #
-  # platform for each binding package. Add a directory to the matrix when  #
-  # a binding lands; exclude the platforms its header does not support.    #
+  # platform for each binding package, with the package's own              #
+  # [tool.cibuildwheel] settings. One job runs many packages, one after    #
+  # another (tools/ci_python.py wheels), because GitHub's hosted macOS     #
+  # runners were short of capacity: a job per package queued about 24     #
+  # macOS jobs a push, and nine were cancelled unstarted in run           #
+  # 49617478377 (2026-12-15). A failing package does not stop the others; #
+  # the job fails at the end and the step summary names each failure.     #
+  # Add a new binding to one entry per OS: the python-stubs job's          #
+  # coverage check fails until it is in each OS's lists or excluded there #
+  # (tools/ci_python.py, EXCLUDED and OWN_JOB). macOS has two shards: in   #
+  # series its packages took about 45 min (run 49617478377 and the four   #
+  # runs before it, 1 to 5 min each), longer than the longest other job;  #
+  # the lists are split by those times, about 23 min each. Windows took   #
+  # about 39 min as 20 jobs, of which about 30 s a package was the        #
+  # CPython download and the cibuildwheel install, done once here.        #
   # --------------------------------------------------------------------- #
-  python-wheels:
-    name: Python ${{ matrix.package }} (${{ matrix.os }})
+  python:
+    name: Python bindings (${{ matrix.name }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        package: [ysp_parallel, ysp_serial, ysp_stair, ysp_quest, ysp_aep, ysp_trials, ysp_color, ysp_rdk,
-                  ysp_box, ysp_pack, ysp_rt, ysp_device, ysp_rigfile, ysp_response, ysp_timeline, ysp_dataset,
-                  ysp_audio, ysp_input]
-        exclude:
-          - os: macos-latest      # ysp/parallel.h #errors on macOS
-            package: ysp_parallel
         include:
-          # ysp-eye: listed here, not in the package list above, so the
-          # bindings added at the same time do not edit one line.
-          - { os: ubuntu-latest, package: ysp_eye }
-          - { os: windows-latest, package: ysp_eye }
-          - { os: macos-latest, package: ysp_eye }
+          - name: Linux
+            os: ubuntu-latest
+            slug: linux
+            share: true
+            packages: >-
+              ysp_aep ysp_audio ysp_box ysp_color ysp_dataset ysp_device ysp_dpx ysp_eye ysp_input ysp_pack
+              ysp_parallel ysp_quest ysp_rdk ysp_response ysp_rigfile ysp_rt ysp_serial ysp_stair ysp_timeline
+              ysp_trials
+          - name: Windows
+            os: windows-latest
+            slug: windows
+            share: true
+            packages: >-
+              ysp_aep ysp_audio ysp_box ysp_color ysp_dataset ysp_device ysp_dpx ysp_eye ysp_input ysp_pack
+              ysp_parallel ysp_quest ysp_rdk ysp_response ysp_rigfile ysp_rt ysp_serial ysp_stair ysp_timeline
+              ysp_trials
+          # No ysp_parallel: ysp/parallel.h #errors on macOS. The shards
+          # sum to 23.1 and 23.2 min of the per-package medians, with the
+          # shared tables' 0.9 min in the first.
+          - name: macOS 1 of 2
+            os: macos-latest
+            slug: macos-1
+            share: true
+            packages: >-
+              ysp_aep ysp_audio ysp_color ysp_dataset ysp_dpx ysp_eye ysp_rt ysp_serial ysp_trials
+          - name: macOS 2 of 2
+            os: macos-latest
+            slug: macos-2
+            packages: >-
+              ysp_box ysp_device ysp_input ysp_pack ysp_quest ysp_rdk ysp_response ysp_rigfile ysp_stair
+              ysp_timeline
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
+      # Runs tools/ci_python.py (which puts cibuildwheel in a venv of its
+      # own, as the pypa/cibuildwheel action does) and the shared-tables
+      # step. The wheels are built and tested on the CPythons that
+      # cibuildwheel installs, not on this one.
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
 
-      # cibuildwheel builds from the package directory alone, so every header
-      # the extension compiles must sit in include/ysp/ next to setup.py. The
-      # packages now include from up to seven headers (ysp/device.h: input,
-      # box, serial, parallel, rt), so every header is staged: one rule that
-      # cannot fall behind an #include, and one copy of each file (cp refuses
-      # a source named twice, which ysp_rt hit with rt.h).
-      # The shared tables (bindings/share/) go to include/share/; ysp-audio
-      # also needs miniaudio.h 0.11.25 in include/, whose SHA-256 value
-      # setup.py checks. A package that imports another's enum classes
-      # (docs/bindings.md, "Shared sets") pip-installs that one from the
-      # checkout in its before-test (pyproject.toml): ysp-input and ysp-box
-      # are not on an index.
-      - name: Stage headers into the package (isolated build needs them locally)
+      # Per package, tools/ci_python.py stages what its isolated build needs
+      # into bindings/python/<pkg>/include: every header of include/ysp/
+      # (one rule that cannot fall behind an #include), bindings/share/ in
+      # include/share/, miniaudio.h 0.11.25 for ysp-audio (setup.py checks
+      # its SHA-256 value), the fake libeyelink_core for ysp-eye, and for
+      # ysp-dpx its three headers and the fake libdpx of tests/adapt. A
+      # package that imports another's enum classes (docs/bindings.md,
+      # "Shared sets") pip-installs that one from the checkout in its
+      # before-test (pyproject.toml): ysp-input, ysp-box and ysp-rt are not
+      # on an index. Default shell: pwsh on Windows, as the action uses.
+      - name: Build & test wheels, one package after another
+        env:
+          PACKAGES: ${{ matrix.packages }}
+        run: python -u tools/ci_python.py wheels
+
+      # The shared C tables (docs/bindings.md, "Sharing one implementation
+      # across modules"): ysp-audio and ysp-timeline, and the test consumer
+      # bindings/python/share_test built against them, in one environment.
+      # It runs after a failed wheel too: it is a check of its own.
+      - name: Shared tables (null device)
+        if: ${{ !cancelled() && matrix.share }}
         shell: bash
         run: |
-          d=bindings/python/${{ matrix.package }}/include
-          mkdir -p $d/ysp $d/share && cp include/ysp/*.h $d/ysp/ && cp bindings/share/*.h $d/share/
-          if [ "${{ matrix.package }}" = ysp_audio ]; then
-            curl -sSfL -o $d/miniaudio.h https://raw.githubusercontent.com/mackron/miniaudio/0.11.25/miniaudio.h
-          fi
-          # ysp-eye compiles in the tests' fake libeyelink_core (Tracker(fake=True))
-          if [ "${{ matrix.package }}" = ysp_eye ]; then
-            cp tests/adapt/eye_fake_eyelink.h $d/
-          fi
-
-      - name: Build & test wheels
-        uses: pypa/cibuildwheel@v4.1.0
-        with:
-          package-dir: bindings/python/${{ matrix.package }}
-          output-dir: wheelhouse
+          python -m pip install pytest
+          python -m pip install ./bindings/python/ysp_audio ./bindings/python/ysp_timeline
+          python -m pip install ./bindings/python/share_test
+          python -m pytest -q bindings/python/share_test/tests bindings/python/ysp_audio/tests
 
       - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
         with:
-          name: wheels-${{ matrix.package }}-${{ matrix.os }}
+          name: wheels-python-${{ matrix.slug }}
           path: wheelhouse/*.whl
 
   # --------------------------------------------------------------------- #
-  # Type stubs (docs/bindings.md, "Type stubs"): each binding that ships   #
-  # ysp-stubs/<name>.pyi is built and installed; tools/gen_stubs.py       #
+  # Type stubs (docs/bindings.md, "Type stubs"): every binding is built    #
+  # and installed on CPython 3.12 (a stub names the classes of the        #
+  # modules it imports from, and they are not on an index); then for     #
+  # each ysp-stubs/<name>.pyi in the checkout, tools/gen_stubs.py          #
   # regenerates the stub from the module and the template and fails on a  #
   # difference, and mypy's stubtest checks the stub against the module    #
-  # (names, parameters from the text signatures). Add a package to the    #
-  # list when it ships a stub. Python 3.12: ast.unparse writes the stubs, #
-  # and its output may change between versions. ysp-vis (three modules)   #
-  # needs its natives: the static SDL3 3.4.18 and the text layout, built  #
-  # with gcc as in vis-linux, without FFmpeg (the API does not change).   #
+  # (names, parameters from the text signatures). One job, not one per   #
+  # stub: each of those built and installed all of them (about 2 min)    #
+  # to check one. Python 3.12: ast.unparse writes the stubs, and its      #
+  # output may change between versions. ysp-vis (three modules) needs its #
+  # natives: the static SDL3 3.4.18 and the text layout, built with gcc   #
+  # as in vis-linux, without FFmpeg (the API does not change). Last, the  #
+  # check that every binding is in the python job.                        #
   # --------------------------------------------------------------------- #
   python-stubs:
-    name: Python stubs ${{ matrix.package }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { package: ysp_input, modules: ysp.input }
-          - { package: ysp_box, modules: ysp.box }
-          - { package: ysp_device, modules: ysp.device }
-          - { package: ysp_dpx, modules: ysp.dpx }
-          - { package: ysp_eye, modules: ysp.eye }
-          - { package: ysp_rigfile, modules: ysp.rigfile }
-          - { package: ysp_color, modules: ysp.color }
-          - { package: ysp_rt, modules: ysp.rt }
-          - { package: ysp_rdk, modules: ysp.rdk }
-          - { package: ysp_response, modules: ysp.response }
-          - { package: ysp_timeline, modules: ysp.timeline }
-          - { package: ysp_trials, modules: ysp.trials }
-          - { package: ysp_stair, modules: ysp.stair }
-          - { package: ysp_quest, modules: ysp.quest }
-          - { package: ysp_aep, modules: ysp.aep }
-          - { package: ysp_pack, modules: ysp.pack }
-          - { package: ysp_dataset, modules: ysp.dataset }
-          - { package: ysp_serial, modules: ysp.serial }
-          - { package: ysp_parallel, modules: ysp.parallel }
-          - { package: ysp_audio, modules: ysp.audio }
-          - { package: ysp_vis, modules: ysp.screen ysp.gfx ysp.video }
+    name: Python stubs and coverage
     runs-on: ubuntu-latest
     env:
-      MODS: ${{ matrix.modules }}
       YSP_VIS_FFMPEG: "0"
     steps:
       - uses: actions/checkout@v7
@@ -830,22 +845,18 @@ jobs:
       # SDL3's X11 driver needs these headers (tools/vendor_vis.py refuses a
       # build without XRandR, XInput2 or XFixes; SDL's CMake one without XTest)
       - name: X11 headers (ysp-vis)
-        if: matrix.package == 'ysp_vis'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ninja-build libx11-dev libxext-dev libxrandr-dev \
             libxi-dev libxfixes-dev libxcursor-dev libxss-dev libxtst-dev
       - name: Layout sources cache (ysp-vis)
-        if: matrix.package == 'ysp_vis'
         uses: actions/cache@v6
         with:
           path: ~/ysp-layout-tarballs
           key: layout-${{ hashFiles('third_party/MANIFEST.sha256', 'third_party/patches/*', 'tools/vendor_layout.py') }}
       - name: Layout sources (ysp-vis)
-        if: matrix.package == 'ysp_vis'
         run: python tools/vendor_layout.py --write --cache ~/ysp-layout-tarballs
       - name: Natives cache (ysp-vis)
-        if: matrix.package == 'ysp_vis'
         id: viscache
         uses: actions/cache@v6
         with:
@@ -854,102 +865,35 @@ jobs:
             third_party/vis
           key: vis-natives-stubs-${{ runner.os }}-${{ hashFiles('tools/vendor_vis.py', 'tools/vis_layout/CMakeLists.txt', 'third_party/CMakeLists.txt', 'third_party/MANIFEST.sha256', 'third_party/patches/*', 'pack/layout.c', 'pack/colr.c', 'pack/colr.h', 'pack/ysp/layout.h', 'include/ysp/outline.h') }}-v1
       - name: Natives (ysp-vis)
-        if: matrix.package == 'ysp_vis' && steps.viscache.outputs.cache-hit != 'true'
+        if: steps.viscache.outputs.cache-hit != 'true'
         run: python tools/vendor_vis.py --write --sdl gcc --pl-mpeg --layout gcc --cache ~/ysp-vis-downloads
       - name: miniaudio.h for ysp-audio (ysp-audio, ysp-vis)
-        if: matrix.package == 'ysp_audio' || matrix.package == 'ysp_vis'
         run: |
           set -eu
           mkdir -p bindings/python/ysp_audio/include
           curl -sSfL -o bindings/python/ysp_audio/include/miniaudio.h https://raw.githubusercontent.com/mackron/miniaudio/0.11.25/miniaudio.h
           echo "ac7af4de748b7e26b777f37e01cee313a308a7296a3eb080e2906b320cc55c89  bindings/python/ysp_audio/include/miniaudio.h" | sha256sum -c -
-      # All of them: a stub names the classes of the modules it imports from
-      # (ysp.input, ysp.box, ysp.color, ysp.rt; ysp.rigfile also ysp.device,
-      # ysp.eye, ysp.dpx), and the dependencies are not on an index. NumPy:
-      # ysp.rdk returns arrays, and stubtest imports it. ysp-audio needs
-      # miniaudio.h, so only its own entry and ysp-vis's build it
+      # Every bindings/python/ysp_* but ysp-vis, found and not listed, so a
+      # new binding is installed. In one pip command: the local folders
+      # satisfy each other's dependencies. NumPy: ysp.rdk returns arrays,
+      # and stubtest imports it.
       - name: Build and install
-        run: >-
-          python -m pip install mypy==2.4.1 numpy ./bindings/python/ysp_input ./bindings/python/ysp_box
-          ./bindings/python/ysp_device ./bindings/python/ysp_dpx ./bindings/python/ysp_eye
-          ./bindings/python/ysp_rigfile ./bindings/python/ysp_color ./bindings/python/ysp_rt
-          ./bindings/python/ysp_rdk ./bindings/python/ysp_response ./bindings/python/ysp_timeline
-          ./bindings/python/ysp_trials ./bindings/python/ysp_stair ./bindings/python/ysp_quest
-          ./bindings/python/ysp_aep ./bindings/python/ysp_pack ./bindings/python/ysp_dataset
-          ./bindings/python/ysp_serial ./bindings/python/ysp_parallel
-      - name: Build and install ysp-audio
-        if: matrix.package == 'ysp_audio'
-        run: python -m pip install ./bindings/python/ysp_audio
+        run: |
+          set -eu
+          pkgs=$(ls -d bindings/python/ysp_*/ | grep -v '/ysp_vis/')
+          python -m pip install mypy==2.4.1 numpy $pkgs
       - name: Build and install ysp-vis
-        if: matrix.package == 'ysp_vis'
-        run: >-
-          python -m pip install ./bindings/python/ysp_audio ./bindings/python/ysp_vis
-      - name: Stub up to date (regenerate and diff)
-        run: python tools/gen_stubs.py --check $MODS
-      # from outside the checkout: stubtest imports from the working
-      # directory first, and the installed module is the one to check
-      - name: Stub matches the module (stubtest)
-        working-directory: ${{ runner.temp }}
-        run: python -m mypy.stubtest $MODS
-
-  # --------------------------------------------------------------------- #
-  # The shared C tables (docs/bindings.md, "Sharing one implementation   #
-  # across modules"): ysp-audio and ysp-timeline, and the test consumer   #
-  # bindings/python/share_test built against them, in one environment.    #
-  # --------------------------------------------------------------------- #
-  python-share:
-    name: Python shared tables (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-      - name: Build and test (null device)
-        shell: bash
+        run: python -m pip install ./bindings/python/ysp_vis
+      # A stub whose module did not install fails here too, so this runs
+      # after a failed install: the other stubs are still checked.
+      - name: Stubs up to date and matching their modules (gen_stubs.py --check, stubtest)
+        if: ${{ !cancelled() }}
+        run: python -u tools/ci_python.py stubs
+      - name: Every binding is in the python job
+        if: ${{ !cancelled() }}
         run: |
-          python -m pip install pytest
-          python -m pip install ./bindings/python/ysp_audio ./bindings/python/ysp_timeline
-          python -m pip install ./bindings/python/share_test
-          python -m pytest -q bindings/python/share_test/tests bindings/python/ysp_audio/tests
-
-  # --------------------------------------------------------------------- #
-  # ysp-dpx (docs/bindings.md, "VPixx: ysp.dpx, ysp_dpx"): ysp/dpx.h with  #
-  # the fake libdpx of tests/adapt compiled in as ysp.dpx.Sim. The tests   #
-  # run on the simulated system and check that a missing libdpx fails     #
-  # cleanly: no VPixx device or install on a runner. Its own job, not a    #
-  # row of python-wheels: the fake is staged too, from tests/adapt.        #
-  # --------------------------------------------------------------------- #
-  python-dpx:
-    name: Python ysp_dpx (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v7
-      - name: Stage headers and the fake libdpx into the package
-        shell: bash
-        run: |
-          d=bindings/python/ysp_dpx/include
-          mkdir -p $d/ysp $d/adapt $d/share
-          cp include/ysp/dpx.h include/ysp/rt.h include/ysp/input.h $d/ysp/
-          cp tests/adapt/dpx_fake.h $d/adapt/
-          cp bindings/share/*.h $d/share/
-      - name: Build & test wheels
-        uses: pypa/cibuildwheel@v4.1.0
-        with:
-          package-dir: bindings/python/ysp_dpx
-          output-dir: wheelhouse
-      - uses: actions/upload-artifact@v7
-        with:
-          name: wheels-ysp_dpx-${{ matrix.os }}
-          path: wheelhouse/*.whl
+          python -m pip install pyyaml
+          python -u tools/ci_python.py check
 
   # --------------------------------------------------------------------- #
   # ysp-vis (docs/bindings.md): ysp/screen.h, ysp/gfx.h and ysp/video.h   #

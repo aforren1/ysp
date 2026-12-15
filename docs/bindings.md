@@ -1213,17 +1213,17 @@ same for the same inputs, and the file's first line names the module's
 version. `--check` regenerates in memory, prints a unified diff and
 exits 1 if the committed file differs.
 
-**The checks.** `python-stubs` in `.github/workflows/ci.yml`, one matrix
-entry per distribution (`ysp_input`, `ysp_box`, `ysp_device`, `ysp_dpx`,
-`ysp_eye`, `ysp_rigfile`, `ysp_color`, `ysp_rt`, `ysp_rdk`,
-`ysp_response`, `ysp_timeline`, `ysp_trials`, `ysp_stair`, `ysp_quest`,
-`ysp_aep`, `ysp_pack`, `ysp_dataset`, `ysp_serial`, `ysp_parallel`,
-`ysp_audio`, and `ysp_vis` for its three modules): build and install the
-nineteen pure-C distributions on CPython 3.12 (a stub names the classes of
-the modules it imports); the `ysp_audio` and `ysp_vis` entries fetch
-miniaudio.h and build `ysp-audio`, and the `ysp_vis` entry
-also builds the ysp-vis natives (as `vis-linux` does, without FFmpeg); run `gen_stubs.py --check`, then mypy's stubtest from
-outside the checkout (it imports from the working folder first). stubtest
+**The checks.** The `python-stubs` job in `.github/workflows/ci.yml`
+builds and installs every distribution on CPython 3.12 in one
+environment (a stub names the classes of the modules it imports): it
+fetches miniaudio.h for `ysp-audio` and builds the ysp-vis natives (as
+`vis-linux` does, without FFmpeg). Then `tools/ci_python.py stubs` takes
+each distribution that has a `ysp-stubs/*.pyi` in the checkout, runs
+`gen_stubs.py --check` on its modules, then mypy's stubtest from
+outside the checkout (it imports from the working folder first). A
+failure does not stop the other distributions; the job fails at the end
+and its summary names each failure. Until 2026-12-15 this was one job per
+distribution, each of which built all of them to check one. stubtest
 compares each parameter's name and kind with the function's
 `__text_signature__`, so every method of a module with a stub has a text
 signature in its docstring (`name($self, /, ...)` then `--`). Text
@@ -1259,7 +1259,9 @@ MATLAB CI job runs `validateFunctionSignaturesJSON` on it.
    commit `ysp-stubs/<name>.pyi`.
 4. In `setup.py`, add `packages=["ysp-stubs"]` and its `package_data`; in
    `MANIFEST.in`, include the stub and the template.
-5. Add the distribution to the `python-stubs` matrix.
+5. Nothing to add to CI for the stub: `python-stubs` checks each
+   committed `ysp-stubs/*.pyi`. A template without its stub fails the
+   job's coverage check.
 6. Add the MEX function's entries to `functionSignatures.json` and a
    check in its MEX test.
 

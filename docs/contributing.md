@@ -88,8 +88,11 @@ CMakeLists.txt            builds examples, compile checks and tests; registers l
    examples" step in `.github/workflows/ci.yml`.
 5. Add a row to the Headers table in [README.md](../README.md#headers)
    and an entry to [status.md](status.md).
-6. Bindings are optional: `bindings/python/<name>/` (add it to the CI wheel
-   matrix) and `bindings/mex/ysp_<name>.c` (add a platform gate to
+6. Bindings are optional: `bindings/python/<name>/` (add it to the
+   `packages` list of one entry per OS of the `python` job in
+   `.github/workflows/ci.yml`; `tools/ci_python.py check` fails until you
+   do, or until you add an OS that the header does not support to its
+   `EXCLUDED`) and `bindings/mex/ysp_<name>.c` (add a platform gate to
    `build.m` if the header does not support every OS).
 
 CI builds every registered header on Windows, Linux, and macOS, so step 3 is
