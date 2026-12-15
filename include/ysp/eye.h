@@ -1,4 +1,4 @@
-/* ysp/eye.h - v0.4.1 - public domain single-header eye-tracker glue
+/* ysp/eye.h - v0.4.2 - public domain single-header eye-tracker glue
  *
  *   One API for eye trackers, with backends: SR Research EyeLink, Pupil
  *   Labs Neon, Pupil Labs Core, a mouse emulation and a webcam. A tracker instance connects, says
@@ -525,8 +525,9 @@
  *   u32[1] >> 16 YEYE_CAM_QUEUE's; f32[5] the face score,
  *   f32[6] the frame's weight, u32[7] frames dropped in all, i64[4] the
  *   capture time); a webcam stall is a TEXT "stall" when seen and a GAP
- *   record when frames come back (i64[0] the last frame's capture time,
- *   i64[1] the next one's); TEXT "cpus" gives the worker's CPUs and TEXT
+ *   record when frames come back (i64[0] the last capture time fed
+ *   before the gap, i64[1] the first after; v0.4.2: from the feed, not
+ *   from the frames processed); TEXT "cpus" gives the worker's CPUs and TEXT
  *   "camera" the reason of yeye_cam_lost(). The fits' CLOCK and FIT records go to the same ring
  *   (YRT_SRC_RT).
  *
@@ -612,6 +613,15 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.4.2 - The webcam backend takes a stall's GAP record from the feed:
+ *          a gap longer than desc.silent_ns between two capture times
+ *          fed. Before, the reader took it from the results' capture
+ *          times, so a worker starved of CPU (frames dropped while the
+ *          feed ran) or results the reader lost wrote GAP records and
+ *          counted stalls: one test_eye_cam api run beside 60 busy
+ *          threads wrote 14 GAP records for 4 gaps in its feed (4 "stall"
+ *          texts). Two gaps between two reader steps count 2 (the newest
+ *          has the record).
  *   v0.4.1 - The webcam backend names the float16 eye embedding that
  *          examples/web serves to WebGPU (tools/eye_cam_fp16.py, from the
  *          published file): yeye_info.model "eye-embedding@1.0.0+fp16".
@@ -718,6 +728,9 @@
  *          eye-event stream leaves gaze running; a close during a connect
  *          waits for one step only; WSAStartup paired on failed opens.
  *
+ *   STATUS: v0.4.2, 2026-12-14: the feed's gaps against
+ *   tests/adapt/eye_cam_test.c (unit; api with ONNX Runtime 1.32.0, alone
+ *   and beside 20 to 80 busy threads and up to 3 other runs). No camera.
  *   STATUS: v0.4.1, 2026-12-14: the float16 embedding's name against
  *   tests/adapt/eye_cam_test.c (unit; ort with ONNX Runtime 1.32.0 and
  *   the copy tools/vendor_eye_cam.py --test-data writes) and in headless
@@ -765,8 +778,8 @@
 
 #define YEYE_VERSION_MAJOR 0
 #define YEYE_VERSION_MINOR 4
-#define YEYE_VERSION_PATCH 1
-#define YEYE_VERSION_STRING "0.4.1"
+#define YEYE_VERSION_PATCH 2
+#define YEYE_VERSION_STRING "0.4.2"
 
 #include "ysp/rt.h"
 #include "ysp/input.h"
@@ -1364,7 +1377,7 @@ typedef struct yeye_cam_stats {
     uint64_t       processed;    /* frames the worker finished               */
     uint64_t       faces;        /* ... with a face and a strip              */
     uint64_t       lost;         /* results the reader had no room for       */
-    uint64_t       stalls;       /* gaps between frames longer than
+    uint64_t       stalls;       /* gaps between frames fed longer than
                                   * desc.silent_ns, counted when seen: a
                                   * "stall" TEXT record then, a GAP record
                                   * when frames come back                    */
@@ -8324,6 +8337,11 @@ typedef struct yeye__camb_t {
     volatile uint32_t fed, refused, dropped;
     volatile uint32_t gone;        /* yeye_cam_lost(): the camera will not come back */
     char           gone_why[128];  /* written under the claim before gone      */
+    /* a gap in the feed (v0.4.2): the feeder's, under the claim; the
+     * reader copies gap_w between two equal even gap_seq */
+    int64_t        feed_last_t;    /* the newest capture time fed               */
+    volatile uint32_t gap_seq;
+    volatile uint64_t gap_w[2];    /* the gap's last capture before, first after */
     unsigned char  pad1_[64];
     /* the worker */
     yeye__mem64    th;
@@ -8367,7 +8385,7 @@ typedef struct yeye__camb_t {
     uint64_t       processed, faces, stalls;
     int64_t        latency_ns;
     int64_t        stall_ns;       /* desc.silent_ns: a gap this long is a stall */
-    int64_t        last_cap;       /* the newest result's capture time          */
+    uint32_t       gap_seen;       /* gap_seq when the reader took the last gap */
     uint32_t       seen_fed;       /* fed as the reader last saw it, and when   */
     int64_t        seen_fed_t;
     int64_t        stalled_since;  /* 0, or seen_fed_t when the stall was seen   */
@@ -8917,6 +8935,9 @@ static int yeye__cam_connect(yeye_tracker* e, yeye_info* info) {
     b->seen_fed_t = yeye__now(e);
     b->stalled_since = 0;
     b->gap_counted = 0;
+    /* a gap that ended while not connected is not this connection's stall
+     * (one being written, odd, is) */
+    b->gap_seen = yeye__ld(&b->gap_seq) & ~1u;
     if (!yeye__cam_start(e)) {
         snprintf(e->err, sizeof e->err, "ysp_eye: the webcam's worker thread did not start");
         b->net = NULL;
@@ -9000,10 +9021,10 @@ static int yeye__cam_read(yeye_tracker* e, yeye__item* out, int cap) {
     uint32_t head = yeye__ld(&b->r_head), fed = yeye__ld(&b->fed);
     int64_t now = yeye__now(e);
     float nan = NAN;
-    int n = 0, changed = 0;
+    int n = 0, changed = 0, fed_moved = fed != b->seen_fed, tries;
     /* a stall is seen while it lasts, from the feeds (a camera that is gone
      * sends no next frame to end it) */
-    if (fed != b->seen_fed) {
+    if (fed_moved) {
         b->seen_fed = fed;
         b->seen_fed_t = now;
         if (b->stalled_since) { b->stalled_since = 0; changed = 1; }
@@ -9016,6 +9037,37 @@ static int yeye__cam_read(yeye_tracker* e, yeye__item* out, int cap) {
         snprintf(line, sizeof line, "no frame fed for %.1f s", (double)(now - b->seen_fed_t) / 1e9);
         yeye__text(e, now, "stall", line);
     }
+    /* a stall that ended: the feeder's gap, by capture time. Not a hole in
+     * the results: a worker starved of CPU, or results this thread lost,
+     * leave holes while frames are fed, and before v0.4.2 counted as
+     * stalls. The feed that ends a gap writes it before it counts itself
+     * in fed, so a moved fed shows its gap here */
+    for (tries = 0; tries < 4; tries++) {
+        uint32_t s1 = yeye__ld(&b->gap_seq), ng;
+        yrt_payload g;
+        if (s1 == b->gap_seen) break;
+        if ((s1 & 1u) != 0u) continue;   /* the feeder is inside its write */
+        memset(&g, 0, sizeof g);
+        g.i64[0] = (int64_t)yeye__ld64r(&b->gap_w[0]);
+        g.i64[1] = (int64_t)yeye__ld64r(&b->gap_w[1]);
+        yeye__fence_acq();
+        if (yeye__ld(&b->gap_seq) != s1) continue;
+        /* more than one gap since the last step (this thread held off for
+         * seconds): each counts, the newest has the record */
+        ng = (s1 - b->gap_seen) / 2u;
+        b->gap_seen = s1;
+        yeye__rec(e, (uint16_t)YEYE_REC_GAP, now, &g);
+        /* one seen while it lasted was counted then */
+        b->stalls += ng - (b->gap_counted ? 1u : 0u);
+        b->gap_counted = 0;
+        changed = 1;
+        break;
+    }
+    /* frames came back with no gap by capture time (the caller's camera
+     * queued them): the stall seen stays counted, the next gap is new. Not
+     * while a gap waits (a read that met the feeder's write): it is this
+     * stall's */
+    if (fed_moved && yeye__ld(&b->gap_seq) == b->gap_seen) b->gap_counted = 0;
     while (b->r_tail != head && n < cap) {
         const yeye__cam_res* r = &b->ring[b->r_tail % YEYE__CAM_RING];
         yeye__item* it = &out[n++];
@@ -9041,17 +9093,6 @@ static int yeye__cam_read(yeye_tracker* e, yeye__item* out, int cap) {
                 valid = 1;
             }
         }
-        /* a stall: frames stopped longer than desc.silent_ns, and came back */
-        if (b->last_cap > 0 && b->stall_ns > 0 && r->t_ns - b->last_cap > b->stall_ns) {
-            yrt_payload g;
-            memset(&g, 0, sizeof g);
-            g.i64[0] = b->last_cap;
-            g.i64[1] = r->t_ns;
-            yeye__rec(e, (uint16_t)YEYE_REC_GAP, now, &g);
-            if (!b->gap_counted) b->stalls++;   /* ended before the reader saw it */
-        }
-        b->gap_counted = 0;
-        if (r->t_ns > b->last_cap) b->last_cap = r->t_ns;
         it->tracked = b->have_kernel ? (uint32_t)(YEYE_LEFT | YEYE_RIGHT) : 0u;
         /* the calibration's frames, placed by their capture time */
         if (r->t_ns > b->proc.last_t) b->proc.last_t = r->t_ns;
@@ -9364,6 +9405,22 @@ static int yeye__cam_claim(yeye_tracker* e) {
     return gate == 0u ? YEYE_ERR_STATE : YEYE_ERR_NA;
 }
 
+/* The feeder's, under the claim: a gap in the capture times fed longer
+ * than desc.silent_ns goes to the reader (yeye__cam_read writes the GAP).
+ * Taken here, not from the results' times: frames the worker dropped or the
+ * reader lost leave holes there while the feed runs on. */
+YEYE__CAM_FN void yeye__cam_feed_gap(yeye__camb_t* b, int64_t t) {
+    if (b->feed_last_t > 0 && b->stall_ns > 0 && t - b->feed_last_t > b->stall_ns) {
+        uint32_t s = b->gap_seq;
+        yeye__st(&b->gap_seq, s + 1u);
+        yeye__fence_rel();
+        yeye__st64r(&b->gap_w[0], (uint64_t)b->feed_last_t);
+        yeye__st64r(&b->gap_w[1], (uint64_t)t);
+        yeye__st(&b->gap_seq, s + 2u);
+    }
+    if (t > b->feed_last_t) b->feed_last_t = t;
+}
+
 YEYE_API int yeye_cam_feed(yeye_tracker* e, const yeye_frame* f) {
     yeye__camb_t* b;
     yeye__cam_slot* s;
@@ -9392,6 +9449,8 @@ YEYE_API int yeye_cam_feed(yeye_tracker* e, const yeye_frame* f) {
     s->format = f->format;
     s->fed_ns = yeye__now(e);
     s->t_ns = f->t_ns > 0 ? f->t_ns : s->fed_ns;
+    /* before fed counts this frame: the reader that sees fed move sees the gap */
+    yeye__cam_feed_gap(b, s->t_ns);
     rc = yeye__xchg(&b->mid, b->back | YEYE__CAM_FRESH);
     b->back = rc & 3;
     /* the worker had not taken the frame it replaced */
