@@ -864,7 +864,7 @@ Octave's `permute` costs
 ([docs/bindings.md](../../docs/bindings.md#eye-trackers-yspeye-ysp_eye)).
 
 The `cam` struct takes the fields of `yeye_cam_desc`, with times in
-seconds: `model_dir`, `max_w` and `max_h` (the largest frame; 1280 x
+seconds: `model_dir` (a folder, or a bundle file), `max_w` and `max_h` (the largest frame; 1280 x
 720), `threads` (2), `settle` (1.0) and `capture` (0.5) for each
 calibration target, `ppd`, `lambda` (3), `max_rows` (2048),
 `image_mode`, `cpus` (a vector of CPU numbers, Linux only), `workers`

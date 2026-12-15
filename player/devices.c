@@ -15,11 +15,6 @@
  * glue knows is one row here.
  */
 #include "player.h"
-#if defined(SDL_camera_h_)
-/* ysp/eye.h's camera glue (on with SDL_camera.h, which SDL_events.h
- * brings) calls SDL_GetTicksNS() and does not include its header */
-#include <SDL3/SDL_timer.h>
-#endif
 #include "ysp/eye.h"
 #include "ysp/dpx.h"
 /* again, after ysp/eye.h and ysp/dpx.h: yrig_eye_desc(), yrig_dpx_desc(),

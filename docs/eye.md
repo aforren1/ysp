@@ -1,6 +1,6 @@
 # ysp/eye.h
 
-Status: v0.5.0, 2026-12-14. One header for eye trackers, with five
+Status: v0.5.1, 2026-12-15. One header for eye trackers, with five
 backends: SR Research EyeLink, Pupil Labs Neon, Pupil Labs Core, a webcam
 (v0.2.0; in a browser from v0.3.0, see [web.md](web.md#inference-in-the-browser)), and a
 mouse emulation that needs no device (v0.2.0). This is step 6 of
@@ -658,7 +658,7 @@ measurements and the plan for a share table with ysp-vis are in
   (MEX: a `mouse` struct; times in seconds), and `mouse_feed(x, y, t,
   blink=, lost=)` (MEX: `'mouse_feed'`). `test_eye_mouse.py` (8 tests)
   and a block of `test_mex_eye.m` run it.
-- The webcam (`ysp-eye` 0.4.3.1, MEX `ysp_eye` 2.2.0): `Backend.WEBCAM`
+- The webcam (`ysp-eye` 0.5.1.1, MEX `ysp_eye` 2.2.0): `Backend.WEBCAM`
   (MEX `'webcam'`), the `yeye_cam_desc` fields as one `cam=` dict (MEX: a
   `cam` struct; times in seconds), `cam_feed(frame, t, format=)`,
   `cam_lost(why)` and `cam_stats()`. Python takes any buffer of H x W x 3
@@ -1058,7 +1058,7 @@ single-byte change ("Webcam: results").
 | Rejected: a TFLite interpreter in the header | | A parser of model files and 11 kernels in `ysp/eye.h`, all of it fuzz surface, to save one conversion at vendor time |
 | Which landmarker | The FaceLandmarker of MediaPipe Tasks (`face_landmarker.task`), as saccade.js uses in the browser | saccade.js's model was trained on crops from the legacy `mp.solutions` FaceMesh with `refine_landmarks` (its export manifest: "Indices match but coordinates differ slightly"). The browser, and so every published saccade.js result, uses the Tasks model |
 | The landmark pipeline | MediaPipe's FaceLandmarker graph in VIDEO mode, ported from its source (google-ai-edge/mediapipe at `d9471982`): the detector only when no face is tracked; the next region from the landmarks (rotation from landmarks 33 to 263, square, scale 1.5); a face score below 0.5 drops the track; the one-euro filter (min cutoff 0.05, beta 80, derivative cutoff 1, values in pixels scaled by the face's size) on the frames' capture times, reset when the face is lost and when the frame size changes (MediaPipe's `LandmarksSmoothingCalculator` resets on an empty input) | The crop depends on the landmarks, and the embedding on the crop. The closer the landmarks are to the browser's, the closer the input is to what the published results used. `cam.image_mode` runs MediaPipe's IMAGE mode instead (the detector on each frame, no filter), for comparisons with a still-image reference |
-| The camera | The caller feeds frames (`yeye_cam_feed()`): RGB or BGR, 24 or 32 bits, with the capture time on the ysp_rt clock. Glue for SDL3's camera, `static inline` outside the include guard, when `SDL3/SDL_camera.h` came first | No SDL in the header. A frame source the caller already has (a video file, another camera library, a test) uses the same call |
+| The camera | The caller feeds frames (`yeye_cam_feed()`): RGB or BGR, 24 or 32 bits, with the capture time on the ysp_rt clock. Glue for SDL3's camera, `static inline` outside the include guard, when `SDL3/SDL_camera.h` came first. The glue includes `SDL3/SDL_timer.h` itself (v0.5.1): `SDL3/SDL_events.h` brings `SDL_camera.h` but not `SDL_timer.h` | No SDL in the header. A frame source the caller already has (a video file, another camera library, a test) uses the same call |
 | The frame queue | Three buffers in the instance (a triple buffer): a frame the worker has not taken when the next one comes is replaced and counted (`dropped`). The worker always takes the newest frame | Gaze from an old frame is worth less than gaze from the newest one, and a queue that grows when inference is slower than the camera only adds latency. saccade.js drops the same way (a busy pipeline skips frames) |
 | The clock | The capture time is on the ysp_rt clock. The SDL glue converts SDL's `timestampNS` with one offset: the narrowest of 32 bracketed reads of `SDL_GetTicksNS()` against `yrt_now_ns()`, which `yeye_sdl_camera_sync()` takes once after `SDL_OpenCamera()` | SDL 3.4.18 (`src/camera/SDL_camera.c`, `SDL_CameraThreadIterate`) rebases every device time on its own tick: `timestampNS = (device_time - base) + adjust`, where `adjust` is `SDL_GetTicksNS()` when the first frame was acquired and `base` that frame's device time. On Linux the device time is V4L2's `buf.timestamp` (CLOCK_MONOTONIC for uvcvideo), and `SDL_GetTicksNS()` reads CLOCK_MONOTONIC_RAW (`src/timer/unix/SDL_systimer.c`); ysp_rt reads CLOCK_MONOTONIC. The differences between frames are on CLOCK_MONOTONIC, so the glue converts only the base, once. Windows (Media Foundation's sample time in 100 ns) and macOS (CoreMedia's presentation time) go through the same rebase |
 | What the clock does not see | Every SDL time stamp is late by the first frame's delivery delay (its acquisition minus its V4L2 time), a constant per open | SDL keeps no other copy of the device time. The flash loopback measures the sum of this, the camera's exposure and transfer, and the display's lag, per open. The constant includes how long the first frame sat in V4L2's queue before SDL took it |

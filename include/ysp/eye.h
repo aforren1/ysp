@@ -1,4 +1,4 @@
-/* ysp/eye.h - v0.5.0 - public domain single-header eye-tracker glue
+/* ysp/eye.h - v0.5.1 - public domain single-header eye-tracker glue
  *
  *   One API for eye trackers, with backends: SR Research EyeLink, Pupil
  *   Labs Neon, Pupil Labs Core, a mouse emulation and a webcam. A tracker instance connects, says
@@ -616,6 +616,10 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.5.1 - The SDL3 camera glue includes SDL3/SDL_timer.h for
+ *          SDL_GetTicksNS(). SDL_events.h brings SDL_camera.h, which turns
+ *          the glue on, but not SDL_timer.h, so a file that included only
+ *          SDL_events.h failed to compile (an implicit declaration).
  *   v0.5.0 - The webcam backend reads the models from one bundle file:
  *          desc.cam.model_dir (or $YSP_EYE_CAM_MODELS) may name a ZIP
  *          archive of stored members whose manifest.json gives each
@@ -757,6 +761,8 @@
  *          eye-event stream leaves gaze running; a close during a connect
  *          waits for one step only; WSAStartup paired on failed opens.
  *
+ *   STATUS: v0.5.1, 2026-12-15: tests/compile/eye_sdl_camera.c with
+ *   SDL3/SDL_events.h alone (it failed before the include).
  *   STATUS: v0.5.0, 2026-12-14: the bundle reader against
  *   tests/adapt/eye_cam_test.c (unit: archives and manifests made in the
  *   test, every cut and every single-byte flip, a faked runtime through
@@ -815,8 +821,8 @@
 
 #define YEYE_VERSION_MAJOR 0
 #define YEYE_VERSION_MINOR 5
-#define YEYE_VERSION_PATCH 0
-#define YEYE_VERSION_STRING "0.5.0"
+#define YEYE_VERSION_PATCH 1
+#define YEYE_VERSION_STRING "0.5.1"
 
 #include "ysp/rt.h"
 #include "ysp/input.h"
@@ -1480,6 +1486,7 @@ static inline yscr_trigger_desc yeye_trigger_channel(yeye_tracker* e, int64_t of
  * SDL_camera.h adds the glue for the webcam backend (docs/eye.md). */
 #if defined(SDL_camera_h_) && defined(YSP_EYE_H_INCLUDED) && !defined(YEYE__SDL_CAMERA_GLUE)
 #define YEYE__SDL_CAMERA_GLUE
+#include <SDL3/SDL_timer.h>   /* SDL_GetTicksNS(); SDL_camera.h does not bring it */
 /* SDL's frame times on the ysp_rt clock, and the camera's ID. */
 typedef struct yeye_sdl_camera {
     int64_t      offset_ns, width_ns;

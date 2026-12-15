@@ -175,7 +175,7 @@ bindings copy buffers, and the header copies it into its queue: 62 us at
 for 3 channels and `RGBA32` for 4, unless you give `format=`.
 
 The `cam=` keys are the fields of `yeye_cam_desc`, with times in
-seconds: `model_dir`, `max_w` and `max_h` (the largest frame; 1280 x
+seconds: `model_dir` (a folder, or a bundle file), `max_w` and `max_h` (the largest frame; 1280 x
 720), `threads` (ONNX Runtime threads per model; 2), `settle` (1.0) and
 `capture` (0.5) for each calibration target, `ppd` (for the errors in
 degrees), `lambda` (the ridge; 3), `max_rows` (2048), `image_mode`

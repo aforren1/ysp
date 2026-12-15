@@ -34,9 +34,6 @@
 #else
 #include "player.h"
 #endif
-#if defined(SDL_camera_h_)
-#include <SDL3/SDL_timer.h>   /* ysp/eye.h's camera glue (devices.c says why) */
-#endif
 #include "ysp/eye.h"
 #include "ysp/dpx.h"
 #include "eye_fake_eyelink.h"
