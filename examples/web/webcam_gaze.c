@@ -72,6 +72,16 @@ EM_JS(void, web_cam_buffer, (void* buf, int bytes, int on), {
     Module['wg'].setBuffer(buf, bytes, on, (d) => HEAPU8.set(d.length <= bytes ? d : d.subarray(0, bytes), buf));
 })
 EM_JS(void, web_cam_close, (void), { Module['wg'].closeCamera(); })
+/* The run's end, before the tracker closes: the page may still use the
+ * sessions (?profile=1 ends their profiles, which their release would lose).
+ * The workers go on feeding meanwhile. */
+EM_ASYNC_JS(void, web_before_close, (void), {
+    try {
+        if (Module['wg'].beforeClose) await Module['wg'].beforeClose();
+    } catch (e) {
+        err('before close: ' + (e && e.message ? e.message : e));
+    }
+})
 /* The phase (0 loading, 1 preview, 2 procedure, 3 gaze), and the text under it. */
 EM_JS(void, web_phase, (int phase, const char* text), { Module['wg'].phase(phase, UTF8ToString(text)); })
 /* The preview's line: 0 waiting for frames, 1 no face, 2 a face. */
@@ -235,23 +245,43 @@ static size_t stats_json(char* b, size_t cap, double rate_hz, double valid_hz, i
     k = put(b, cap, k, "},\"inference\":[");
     pthread_mutex_lock(&g_wort_mx);
     for (i = 0; i < WORT_SESSIONS && g_wort_hist[i].n; i++) {
-        static const char* const what[4] = { "queue", "run", "back", "total" };
+        static const char* const what[6] = { "queue", "run", "back", "total", "js", "pre" };
+        /* ysp/eye.h makes its sessions in the order of its model files */
+        static const char* const model[3] = { "detector", "landmarks", "embedding" };
         const wort_hist* hs = &g_wort_hist[i];
-        const float* v[4];
+        const float* v[6];
+        double nn = (double)hs->n;
         int q;
-        v[0] = hs->queue; v[1] = hs->run; v[2] = hs->back; v[3] = hs->total;
+        v[0] = hs->queue; v[1] = hs->run; v[2] = hs->back; v[3] = hs->total; v[4] = hs->js; v[5] = hs->pre;
         k = put(b, cap, k, "%s{\"input\":", i ? "," : "");
         k = put_str(b, cap, k, hs->name);
-        k = put(b, cap, k, ",\"n\":%u,\"create_ms\":%.1f", (unsigned)hs->n, hs->create_ms);
-        for (q = 0; q < 4; q++) {
+        k = put(b, cap, k, ",\"model\":\"%s\",\"n\":%u,\"create_ms\":%.1f", i < 3 ? model[i] : "other", (unsigned)hs->n,
+                hs->create_ms);
+        for (q = 0; q < 6; q++) {
             double m, p50, p99;
             ring_stats(v[q], hs->n, &m, &p50, &p99);
             k = put(b, cap, k, ",\"%s\":{\"mean\":%.3f,\"p50\":%.3f,\"p99\":%.3f}", what[q], fz(m), fz(p50), fz(p99));
         }
-        k = put(b, cap, k, "}");
+        /* the means over every run, not the ring's newest */
+        k = put(b, cap, k, ",\"all\":{\"queue\":%.3f,\"run\":%.3f,\"back\":%.3f,\"total\":%.3f,\"js\":%.3f,\"pre\":%.3f}}",
+                hs->sum_queue / nn, hs->sum_run / nn, hs->sum_back / nn, hs->sum_total / nn, hs->sum_js / nn, hs->sum_pre / nn);
+    }
+    k = put(b, cap, k, "]");
+    /* The landmarks stage outside its ORT call (docs/web.md, "The landmarks
+     * stage, split"): ysp/eye.h's stage mean (every frame) minus the mean
+     * of the landmarks session's whole calls (every call). One call per
+     * stage, so the two means cover the same work when the counts match;
+     * both counts go out so that a reader can check. */
+    if (g_wort_hist[1].n && cs.stage[YEYE_CAM_LANDMARKS].n) {
+        const wort_hist* hs = &g_wort_hist[1];
+        double nn = (double)hs->n, sm = cs.stage[YEYE_CAM_LANDMARKS].mean_ms, cm = hs->sum_total / nn;
+        k = put(b, cap, k, ",\"landmarks_split\":{\"stage_n\":%llu,\"call_n\":%u,\"stage_mean\":%.3f,\"call_mean\":%.3f,"
+                "\"outside\":%.3f,\"queue\":%.3f,\"js\":%.3f,\"pre\":%.3f,\"run\":%.3f,\"back\":%.3f}",
+                (unsigned long long)cs.stage[YEYE_CAM_LANDMARKS].n, (unsigned)hs->n, fz(sm), cm, fz(sm - cm),
+                hs->sum_queue / nn, hs->sum_js / nn, hs->sum_pre / nn, hs->sum_run / nn, hs->sum_back / nn);
     }
     pthread_mutex_unlock(&g_wort_mx);
-    k = put(b, cap, k, "],\"gaze_hz\":%.2f,\"gaze_valid_hz\":%.2f,\"samples\":%d,\"display\":{\"frames\":%lld,"
+    k = put(b, cap, k, ",\"gaze_hz\":%.2f,\"gaze_valid_hz\":%.2f,\"samples\":%d,\"display\":{\"frames\":%lld,"
             "\"long\":%lld,\"dropped\":%lld,\"period_ms\":%.3f,",
             fz(rate_hz), fz(valid_hz), g_nrows, (long long)frames, (long long)long_frames, (long long)dropped, period_ms);
     k = put_ring(b, cap, k, "interval_ms", &g_frame_iv);
@@ -293,7 +323,7 @@ int main(int argc, char** argv) {
     ygfx_stim ring_s, dot_s, gaze_s;
     float gw = 0, gh = 0, k_px = 1, unit;
     char line[1536], msg[256];
-    static char json[16384];
+    static char json[24576];
     int i, win_w = 960, win_h = 600, want_w = 640, want_h = 480, auto_s = 0, failed = 0, stopped = 0;
     int64_t t_running = 0, t_gaze = 0, t_stats = 0, rate_t0 = 0, last_faces = -1, last_processed = 0;
     int64_t frames = 0, long_frames = 0, dropped = 0;
@@ -542,6 +572,7 @@ int main(int argc, char** argv) {
         if (auto_end) break;
     }
 
+    if (g_open) web_before_close();
     /* The close joins the worker on this thread, so no inference call may
      * be in flight: stop feeding, then yield until the worker is idle. */
     g_feeding = 0;
