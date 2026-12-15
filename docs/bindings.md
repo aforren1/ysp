@@ -126,8 +126,8 @@ quality of both. Feeding an event allocates nothing.
 ### Eye trackers: ysp.eye, ysp_eye
 
 This section is reference and explanation. `ysp-eye` and the MEX function
-`ysp_eye` wrap [ysp/eye.h](../include/ysp/eye.h) v0.2.0: EyeLink, Pupil
-Labs Neon, Pupil Labs Core and the mouse emulation on the ysp_rt clock. Both include
+`ysp_eye` wrap [ysp/eye.h](../include/ysp/eye.h) v0.4.3: EyeLink, Pupil
+Labs Neon, Pupil Labs Core, the webcam and the mouse emulation on the ysp_rt clock. Both include
 `bindings/python/ysp_eye/ysp_eye_bind.h` (the event queue, the open with
 its buffers, and the controls of the fake libeyelink_core) and compile the
 fake from `tests/adapt/eye_fake_eyelink.h`, so the tests run on CI without
@@ -143,6 +143,12 @@ the EyeLink Developers Kit, as `ysp.device.Sim` does for boxes. Calls:
 | Events in the shared layout (`Event`, the 16 fields of [The input event](#the-input-event)) | `ysp.response` scores fixations and saccades with no import; `ysp.dataset` writes them as rows. `gaze_events=True` adds one `EYE_GAZE` event per sample, for a host that wants one queue |
 | Calibration is a poll loop that the caller drives: `cal_start`, then `cal_poll` each frame; the caller draws the target; at `CAL_RESULT`, `cal_accept` keeps and `cal_stop` discards | The header's design (docs/eye.md). A callback would need the reader to call into the interpreter. The tracker decides when a target is done; the binding only reports it |
 | The mouse emulation: `Backend.MOUSE` (MEX `'mouse'`), its knobs as one `mouse=` dict (MEX: a `mouse` struct) with the C field names, times in seconds without `_ns`; the feed is `mouse_feed(x, y, t=None, blink=False, lost=False)` (MEX: `'mouse_feed', h, x, y, t, 'blink'`) and raises on every error code | The knobs belong to one backend, so one argument keeps the other backends' keywords clean; an unknown knob is refused like an unknown keyword. The feed raises on `ERR_FULL` as `mark()` does: under the GIL no second feeder exists (no `ERR_BUSY`), and the reader drains the ring every `poll` (500 us), so a full ring means a stalled reader |
+| The webcam: `Backend.WEBCAM` (MEX `'webcam'`), its settings as one `cam=` dict (MEX: a `cam` struct) with the C field names, times in seconds without `_ns` (`settle`, `capture`); `cam_feed(frame, t=None, *, format=None)`, `cam_lost(why)`, `cam_stats()` (MEX: `'cam_feed', h, img, t`, `'cam_lost'`, `'cam_stats'`). `ysp-eye` 0.4.3.1, MEX 2.2.0 | The pattern of the mouse emulation. The frame source stays the caller's (OpenCV, PsychoPy, MATLAB's `webcam`): a camera API in the binding would bring a dependency per platform, and the header takes frames, not a device |
+| Python's `cam_feed` takes any buffer of `uint8` (format `B`), H x W x 3 or 4, with whole pixels in each row (strides `(pitch, c, 1)`, `pitch >= w * c`), and passes it to `yeye_cam_feed()` in place: no copy beyond the header's own into its queue. The format is `PixelFormat.RGB24` for 3 channels and `RGBA32` for 4, unless `format=` names another of the same size (`BGR24` for OpenCV). Other strides raise `Error` and name `numpy.ascontiguousarray` | A NumPy array, a slice of its rows or columns, an OpenCV `Mat` and a `memoryview` go in unchanged, and the pitch carries a row slice. The Limited API 3.10 has no `PyObject_GetBuffer` (3.11 added it), so the binding finds it at import (`dlsym` on the process, `GetProcAddress` on `sys.dllhandle`) with its own copy of the `Py_buffer` layout, stable since 3.3. If that fails, it copies through `memoryview.tobytes()`. `ysp.eye._buffer_api(False)` selects the copy, for the tests. A channel slice (strides not whole pixels) is refused, not copied: a silent copy would hide a cost the caller can avoid |
+| MEX `'cam_feed'` takes H x W x 3 `uint8` RGB, as `snapshot` and `imread` give it, and puts the pixels in rows in C (32 x 32 tiles, into a buffer the handle keeps, sized to `cam.max_w` x `max_h` at the open) | MATLAB's array is column-major and planar; the header takes rows of interleaved pixels. In C one thread does the work that `permute(img, [3 2 1])` does on six (MATLAB R2024a) and is 2x faster than Octave's permute (measured below). A second input form (3 x W x H, already permuted) would be two ways to feed a frame, and gains nothing measurable in MATLAB |
+| The capture time `t` is seconds on the ysp_rt clock; `None` (`[]`) is the time of the call | The units rule. A camera API's own time must be mapped to the ysp_rt clock by the caller; the header's 0 (the call's time) is the default |
+| `cam_stats()` returns a dict (MEX: a struct): the counters, `calibrated`, `latency` and `stalled_since` in seconds (`None`, MEX `NaN`, when no stall), and `stages`, one entry per stage named as `YEYE_CAM_*` in lower case (`wait`, `detector`, `landmarks`, `strip`, `embedding`, `total`, `queue`), each `n`, `mean`, `p50`, `p99`, `max` in seconds. Python keeps the stats of the last moment before `close()`, so `cam_stats()` after a `close()` gives them | Names in place of indices, so a reader does not need the enum. `yeye_cam_stats_get()` refuses a closed tracker; the counters at the close are what a script reports at its end |
+| `desc.cam.ort_api_base` is not bound. The runtime loads from `lib_path`, `$YSP_ONNXRUNTIME_PATH` or the platform's names | A pointer from Python or MATLAB has no type that the binding can check, and the binding cannot keep it valid until `yeye_close()`. Both hosts load a shared runtime by path, which the C loader already does |
 | `mark(text, t)` stamps at `t`, also after the fact; `command`, `record_*`, `file_*` take a timeout in seconds; timeout 0 queues and returns `None` (`[]`) | The header's request slot. A queued request reports only through `stats()["last_result"]`, `record_state` and `cal_poll`, as in C |
 | An enum has one spelling: Python takes and gives the `IntEnum` or `IntFlag` member only (`Backend.EYELINK`, `State.RUNNING`; a name or a bare int raises `TypeError`); MEX takes and gives the lower-case name only (`'eyelink'`, case-insensitive; a number is `ysp_eye:arg`). The numeric columns and the event fields stay numbers. One table in `ysp_eye_bind.h` serves both (since `ysp-eye` 0.2.0.1 and MEX 2.0.0). `Kind`, `EventType`, `EventFlag` and `Tier` are `ysp.input`'s classes since `ysp-eye` 0.2.1.1 and MEX 2.1.0 ([Shared sets](#shared-sets)) | The bindings convention, [One way: enums](#one-way-enums). The wheel ships a type stub, and MATLAB reads `functionSignatures.json` ([Type stubs](#type-stubs)) |
 | No share table yet; the plan is below | A C consumer gains freshness, not cost; the consumer side is in `ysp-vis` |
@@ -159,6 +165,33 @@ load average 0.25, no other job. 1,000,000 calls a run, 5 runs:
 argument check and the structseq. MATLAB and Octave were not measured: no
 MEX build runs on this machine. `test_mex_eye.m` prints the cost of
 `'newest_row'`, `'newest'` and `'now'` on each CI run.
+
+**The cost of `cam_feed`.** Intel Core i5-14500, Linux 6.11.5
+(liquorix), a WEBCAM tracker that is FAILED (an empty model folder: the
+runtime loads, the connect fails, the feed takes frames with no worker
+beside the measurement), 2026-12-14. Python and MATLAB ran at load
+average 1.8 to 2.6 from other jobs.
+Python: CPython 3.12.14, the benchmark pinned to CPU 4 (a P-core), random
+`uint8` frames, 2000 calls a run, 5 runs, median of the run medians.
+MATLAB R2024a and Octave 7.3: `test_mex_eye_webcam.m`, 200 calls, the
+median of each of three runs (the range); Octave's ran at load average
+6.5 to 7 from other jobs.
+
+| Frame | Python, in place | Python, the copy fallback | MATLAB `'cam_feed'` | MATLAB `permute` alone | Octave `'cam_feed'` | Octave `permute` alone |
+|---|---|---|---|---|---|---|
+| 640 x 480 | 31.2 us | 61.6 us | 188 to 297 us | 176 to 202 us | 191 to 196 us | 430 to 433 us |
+| 1280 x 720 | 97.2 us | 199.7 us | 622 to 914 us | 445 to 492 us | 683 to 918 us | 1356 to 4365 us |
+
+The Python in-place cost is the header's copy into its queue (`memcpy` of
+the frame is 27 us and 94 us in C). In MEX, the conversion to rows adds
+the rest. Measured in C (gcc -O2, pinned, the median of the runs):
+rows outer 320 and 964 us, columns outer 383 and 1234 us, 32 x 32 tiles
+154 and 484 us (used), 8 rows at a time with 64-bit loads 239 and 719 us.
+MATLAB's `permute` uses its computation threads (six here): with
+`maxNumCompThreads(1)` it costs 932 and 2804 us. So in MATLAB, a
+`permute` before the feed would cost about what the conversion costs, and
+in Octave twice as much. At 1280 x 720 the feed takes up to 0.9 ms of the
+frame in MATLAB. If that is too much, capture a smaller frame.
 
 **Gaze-contingent drawing with ysp-vis: the plan.** Today a frame loop
 reads `newest()` and passes the gaze to a `ysp.gfx` call: 0.13 us, and
@@ -183,7 +216,7 @@ change. Build it when a measured experiment needs the gaze nearer the
 draw than the frame loop gives.
 
 Not bound: `yeye_poll` and manual mode (the binding always runs the
-reader thread), `desc.now` (a test clock), `desc.sink` (the binding's
+reader thread), `desc.now` (a test clock), `desc.cam.ort_api_base` (above), `desc.sink` (the binding's
 queue is the sink), `desc.ring` (a C consumer's record ring) and
 `desc.map` (a C function from the tracker's coordinates to the display's;
 a scene camera's homography as data is an open question). No `eyelink`
@@ -1183,7 +1216,7 @@ call can poll. [Conventions](conventions.md) lists the exceptions.
 | `ysp.device` | `now()`, the events' `t` and `unc` (`t_ns` exact beside `t`), `Device(pulse=, min_hold=, probe=, retry=, silent=, max_width=)` (`probe` and `silent` take `math.inf` for none), `wait_running(timeout)`, `wait(timeout)`, `pulse(code, width)`, `last_out()`, `stats()` (`last_rx` and the fit's times), `source()` (`lo`, `hi`), `Rule(width=)`, `Rule.arm(start, until)` and `window()` (`math.inf`: no end), `Rule.info()` and `fires()`, `Sim(frame=, tail=)`, `Sim.edge(t)`, `press(t, duration)`, `unplug(start, stop)`, the `writes()` and `lines()` stamps |
 | `ysp.rigfile` | a role's `pulse`, `ftdi_latency`, `latency` (`p5`, `median`, `p95`, `max`) and `bounds` (`lo`, `hi`; `lo_ns` and `hi_ns` exact), `display` (`onset_offset`, `onset_offset_ns` exact), `source()` (`lo`, `hi`), `desc()['pulse']`, an eye role's `max_width` (`role()['eye']` and `desc()`), a signal's `late` and `set_signal(late_s=)`; lengths in mm |
 | `ysp_device`, `ysp_rigfile` (MEX) | the same, with `Inf` for `math.inf`; an event's `t_ns` is `int64` |
-| `ysp.eye` and `ysp_eye` (MEX) | `now()`, a sample's `t` and `unc` (`t_ns` exact, `dev_ns` the device's ns), an event's `t` and `unc`, `mark(text, t)`, every timeout (`wait_running`, `wait`, `command`, `record_*`, `file_*`; `math.inf`/`Inf` for `wait_running` and `wait`), the open's `probe`, `max_width`, `retry`, `silent` (`math.inf`/`Inf`: never LOST) and `poll`, `map_time()`'s result (its argument is the device's ns), `stats()` times (`last_rx`, `latency`, `busy`, the fits' times), `source()` (`lo`, `hi`) |
+| `ysp.eye` and `ysp_eye` (MEX) | `now()`, a sample's `t` and `unc` (`t_ns` exact, `dev_ns` the device's ns), an event's `t` and `unc`, `mark(text, t)`, every timeout (`wait_running`, `wait`, `command`, `record_*`, `file_*`; `math.inf`/`Inf` for `wait_running` and `wait`), the open's `probe`, `max_width`, `retry`, `silent` (`math.inf`/`Inf`: never LOST) and `poll`, `map_time()`'s result (its argument is the device's ns), `stats()` times (`last_rx`, `latency`, `busy`, the fits' times), `source()` (`lo`, `hi`), the webcam's `cam_feed` time (`None`/`[]`: now), the `cam` settings `settle` and `capture`, and `cam_stats()` times (`latency`, `stalled_since`, each stage's `mean`, `p50`, `p99`, `max`) |
 | `ysp.response` and its MEX | `arm(t)`, `set_onset(t, residual=, uncertainty=)`, `update(now)`, `key(t, ...)`, `score(events, onset, arm=, end=)`, the desc's `min_rt`, `duration` (`math.inf`/`Inf`: no deadline) and `max_hold`, a source's `lo` and `hi`, the event's `t` and `unc` (from `unc_us`), and every time of the result and the entries; the exact ns beside each absolute time and the RT (`t_ns`, `rt_ns`, `t_onset_ns`, `t_response_ns`); exact to the ns below 2^23 s |
 | `ysp.audio` and `ysp_audio` (MEX) | `now()` (`now_ns()` exact), every time argument (`play_at(t)`, `play(at=)`, `stop(at=, ramp=)`, `gain(at=, ramp=)`, `wait(timeout)`, the synthesis `duration`, `ramp`, `period`, `onset_offset`, a ring's and a preroll's length, `frame_at(t)`, `sample_at(t)`, a capture's `frame_at(t)` and `offset`) and result (`lead` with `lead_ns`, `caps()` and `info()` times, `time_of()` as `(s, ns)`); a record gives `target`, `onset`, `residual` and `rendered_at` in seconds and their `_ns` exactly. Frame and sample counts stay integers |
 | `ysp.timeline` and `ysp_timeline` (MEX) | every time argument (`evaluate(onset, period)`, `anchor`, `skip`, `rate`, `wait`, `at`, the tween options `duration`, `delay`, `start`, `stagger`, key and event times, track `t0` and `period`, `peek`'s window) and result (`base_time`, `rt_time`, `window`, `next_due`, `horizon`, a sequence's cursor); a landing record gives `time`, `onset` and `residual` in seconds and `time_ns`, `onset_ns` and `residual_ns` exactly |
@@ -1258,7 +1291,10 @@ no number of its own until 2.0.0 (group 4, below): `'version'` returned the
 header's. The adaptive MEX functions and `ysp_trials` had none either
 until 2.0.0 (group 3, below).
 
-`ysp-eye` is 0.3.1 (2026-12-14: the header's v0.3.1, a fix in the
+`ysp-eye` is 0.4.3.1 (2026-12-14: the header's v0.4.3 and binding
+change 1, the webcam: `Backend.WEBCAM`, `PixelFormat`, `cam=`,
+`cam_feed()`, `cam_lost()`, `cam_stats()`). 0.4.0 to 0.4.3 were the
+header's, with no binding change. 0.3.1 (2026-12-14: the header's v0.3.1, a fix in the
 EyeLink waits under `desc.now`; no binding change). 0.3.0 (2026-12-14:
 the header's v0.3.0, whose new `desc.cam.ort_api_base` the binding does
 not bind). 0.2.1.1 (2026-12-14:
@@ -1268,8 +1304,9 @@ binding change 1: `Kind`, `EventType`, `EventFlag` and `Tier` are
 members only, the flat constants and the `*_name` functions and fields
 removed, the stub `ysp-stubs/eye.pyi`; 0.2.0 was the header's,
 2026-12-13: `info()["serial"]`, the mouse emulation's backend, `mouse=`
-and `mouse_feed()`). `ysp_eye('version')` returns 2.1.0 (2026-12-14: the
-input sets' names from the shared tables, which add `'user'` to `Kind` in
+and `mouse_feed()`). `ysp_eye('version')` returns 2.2.0 (2026-12-14: backend `'webcam'`,
+the open field `cam`, `'cam_feed'`, `'cam_lost'` and `'cam_stats'`; 2.1.0,
+the same day: the input sets' names from the shared tables, which add `'user'` to `Kind` in
 `'constants'`; 2.0.0, the same day:
 enums as lower-case names only, in and out, `'strerror'` and the
 `*_name` fields removed, `'constants'` reduced to the numbers of the

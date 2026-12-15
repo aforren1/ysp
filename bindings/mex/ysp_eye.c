@@ -21,6 +21,15 @@
  *     ysp_eye('mouse_feed', h, x, y);             % display px, now
  *     ysp_eye('mouse_feed', h, x, y, t, 'blink'); % at t; 'lost': out of view
  *
+ * The webcam (backend 'webcam'; ONNX Runtime and the models from
+ * tools/vendor_eye_cam.py): frames from the caller, MATLAB's H x W x 3
+ * uint8 RGB images, at their capture time:
+ *
+ *     h = ysp_eye('open', struct('backend', 'webcam', 'screen', [1920 1080], ...
+ *                                'lib_path', ort, 'cam', struct('model_dir', models)));
+ *     ysp_eye('cam_feed', h, img, t);   % t: seconds on ysp_eye('now'); [] or none: now
+ *     st = ysp_eye('cam_stats', h);     % st.stages.embedding.p99, seconds
+ *
  * An enum is its lower-case name, in any case, in and out: 'backend',
  * 'clock', 'msg_offset', mouse.eyes and cal_start's what take the name only
  * (a number is ysp_eye:arg), and 'state', 'record_state', the stats, info,
@@ -60,18 +69,26 @@
 #include "ysp_mex_util.h"
 #include "ysp_mex_enum.h"
 #include "../python/ysp_eye/ysp_eye_bind.h"
+#include <limits.h>
 
 /* The binding's own version; the second output of 'version' is the header's. */
-/* 2.1.0: the shared tables (bindings/share/): 'constants' Kind has USER, as
+/* 2.2.0: the webcam: backend 'webcam', the open's cam struct, 'cam_feed',
+ * 'cam_stats', 'cam_lost' (2026-12-14).
+ * 2.1.0: the shared tables (bindings/share/): 'constants' Kind has USER, as
  * ysp.input.Kind (2026-12-14).
  * 2.0.0: an enum is its name only, in and out (docs/bindings.md, "One way");
  * 'constants' only for the numeric arrays; no 'strerror', no *_name fields.
  * 1.1.0: info.serial, open fields serial and mouse, 'mouse_feed' (ysp/eye.h v0.2.0) */
-#define EM_BINDING_VERSION "2.1.0"
+#define EM_BINDING_VERSION "2.2.0"
 
 typedef struct em_eye {
-    yeb_eye b;
-    int     opened;
+    yeb_eye  b;
+    int      opened;
+    /* the webcam: rows of RGB24 made from MATLAB's planes, grown to the
+     * largest frame fed, at most cam.max_w x max_h */
+    uint8_t* rgb;
+    size_t   rgb_cap;
+    int      max_w, max_h;
 } em_eye;
 
 static int em_fake_users = 0;
@@ -93,6 +110,7 @@ static void em_destroy(void* p) {
     em_eye* t = (em_eye*)p;
     em_close(t);
     yeb_free(&t->b);
+    free(t->rgb);
     free(t);
 }
 
@@ -496,29 +514,70 @@ static void em_mouse(const mxArray* s, yeye_mouse_desc* m) {
     }
 }
 
+/* The WEBCAM settings: yeye_cam_desc's fields, settle and capture in
+ * seconds, cpus a vector of CPU numbers. 0 or [] takes the header's
+ * default; the header checks the ranges. model_dir is mxMalloc'd for this
+ * call, and the open copies it. ort_api_base is not bound
+ * (docs/bindings.md). */
+static void em_cam(const mxArray* s, yeye_cam_desc* cd) {
+    static const char* const fields[] = { "model_dir", "max_w", "max_h", "threads", "settle", "capture", "ppd",
+                                          "lambda", "max_rows", "image_mode", "cpus", "workers" };
+    const mxArray* v;
+    memset(cd, 0, sizeof *cd);
+    pm_check_fields(s, fields, (int)(sizeof fields / sizeof fields[0]), "cam");
+    if ((v = pm_field(s, "model_dir"))) {
+        if (!mxIsChar(v)) pm_err("arg", "cam.model_dir must be a string");
+        cd->model_dir = em_utf8(v);
+    }
+    if ((v = pm_field(s, "max_w"))) cd->max_w = pm_int(v, "cam.max_w");
+    if ((v = pm_field(s, "max_h"))) cd->max_h = pm_int(v, "cam.max_h");
+    if ((v = pm_field(s, "threads"))) cd->threads = pm_int(v, "cam.threads");
+    if ((v = pm_field(s, "max_rows"))) cd->max_rows = pm_int(v, "cam.max_rows");
+    if ((v = pm_field(s, "workers"))) cd->workers = pm_int(v, "cam.workers");
+    if ((v = pm_field(s, "settle"))) cd->settle_ns = em_seconds(v, "cam.settle", EM_POS);
+    if ((v = pm_field(s, "capture"))) cd->capture_ns = em_seconds(v, "cam.capture", EM_POS);
+    if ((v = pm_field(s, "ppd"))) cd->ppd = em_mouse_f(v, "cam.ppd");
+    if ((v = pm_field(s, "lambda"))) cd->lambda = em_mouse_f(v, "cam.lambda");
+    if ((v = pm_field(s, "image_mode"))) cd->image_mode = pm_bool(v, "cam.image_mode") != 0;
+    if ((v = pm_field(s, "cpus"))) {
+        double c[1024];
+        int n = pm_vector(v, "cam.cpus", c, 1024), i;
+        for (i = 0; i < n; i++)
+            if (c[i] != floor(c[i]) || yeb_cam_cpu(cd, c[i] >= 0 && c[i] < 1024 ? (long long)c[i] : -1) < 0)
+                pm_err("arg", "cam.cpus: CPU numbers, integers 0 to 1023");
+    }
+}
+
 static void cmd_open(mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
     static const char* const fields[] = { "backend", "address", "port", "role", "device", "lib_path", "dummy",
                                           "screen", "gaze_events", "stream", "queue", "clock", "msg_offset", "probe",
                                           "max_width", "retry", "silent", "poll", "no_elevate", "neon_tcp", "fake",
-                                          "serial", "mouse" };
+                                          "serial", "mouse", "cam" };
     const mxArray* s;
     const mxArray* v;
     yeye_desc d;
     yeye_mouse_desc md;
+    yeye_cam_desc cd;
     em_eye* t;
     uint32_t stream = YEB_STREAM_DEFAULT, queue = YEB_QUEUE_DEFAULT;
     int fake = 0;
     char err[300];
-    pm_nargs(nrhs, 2, "h = ysp_eye('open', struct('backend', 'eyelink' | 'pupil_neon' | 'pupil_core' | 'mouse', ...))");
+    pm_nargs(nrhs, 2, "h = ysp_eye('open', struct('backend', 'eyelink' | 'pupil_neon' | 'pupil_core' | 'mouse' | 'webcam', ...))");
     s = prhs[1];
     pm_check_fields(s, fields, (int)(sizeof fields / sizeof fields[0]), "open");
     memset(&d, 0, sizeof d);
-    if (!(v = pm_field(s, "backend"))) pm_err("arg", "open: backend is required ('eyelink', 'pupil_neon', 'pupil_core' or 'mouse')");
+    if (!(v = pm_field(s, "backend")))
+        pm_err("arg", "open: backend is required ('eyelink', 'pupil_neon', 'pupil_core', 'mouse' or 'webcam')");
     d.backend = em_enum(v, YEB_BACKEND, "backend");
     if ((v = pm_field(s, "mouse"))) {
         if (d.backend != YEYE_BACKEND_MOUSE) pm_err("arg", "mouse: only with backend 'mouse'");
         em_mouse(v, &md);
         d.mouse = &md;   /* the header copies the knobs at open */
+    }
+    if ((v = pm_field(s, "cam"))) {
+        if (d.backend != YEYE_BACKEND_WEBCAM) pm_err("arg", "cam: only with backend 'webcam'");
+        em_cam(v, &cd);
+        d.cam = &cd;   /* the header copies it at open, model_dir too */
     }
     d.device = 1;
     if ((v = pm_field(s, "address"))) d.address = pm_string(v, "address");
@@ -580,7 +639,115 @@ static void cmd_open(mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
     }
     t->opened = 1;
     if (fake) em_fake_users++;
+    /* the header's defaults (yeye_cam_desc: 0 = 1280 x 720) bound the
+     * conversion's buffer; a larger frame is refused before it */
+    t->max_w = d.cam && cd.max_w ? cd.max_w : 1280;
+    t->max_h = d.cam && cd.max_h ? cd.max_h : 720;
     plhs[0] = pm_handle_out(pm_register(t));
+}
+
+/* ---- the webcam ------------------------------------------------------------------ */
+
+/* MATLAB's H x W x 3 image (three column-major planes) to rows of RGB24, in
+ * tiles of 32 x 32 pixels: both sides stay in L1. Measured against rows
+ * outer and columns outer, gcc 12 -O2, i5-14500 P-core: 154 us at 640 x 480
+ * and 484 us at 1280 x 720, 2.1 and 2.0 times faster than rows outer
+ * (docs/bindings.md). */
+#define EM_TILE 32
+static void em_planes_to_rgb(const uint8_t* src, uint8_t* dst, size_t h, size_t w) {
+    const uint8_t *r = src, *g = src + h * w, *b = src + 2 * h * w;
+    size_t x0, y0, x, y;
+    for (y0 = 0; y0 < h; y0 += EM_TILE) {
+        size_t y1 = y0 + EM_TILE < h ? y0 + EM_TILE : h;
+        for (x0 = 0; x0 < w; x0 += EM_TILE) {
+            size_t x1 = x0 + EM_TILE < w ? x0 + EM_TILE : w;
+            for (y = y0; y < y1; y++) {
+                uint8_t* d = dst + (y * w + x0) * 3;
+                for (x = x0; x < x1; x++, d += 3) {
+                    d[0] = r[x * h + y];
+                    d[1] = g[x * h + y];
+                    d[2] = b[x * h + y];
+                }
+            }
+        }
+    }
+}
+
+static void em_cam_feed(em_eye* t, const mxArray* img, int64_t at) {
+    const mwSize* dims;
+    size_t h, w, need;
+    yeye_frame f;
+    int rc;
+    if (!mxIsUint8(img) || mxIsComplex(img) || mxGetNumberOfDimensions(img) != 3)
+        pm_err("arg", "cam_feed: the frame is an H x W x 3 uint8 RGB image");
+    dims = mxGetDimensions(img);
+    h = (size_t)dims[0];
+    w = (size_t)dims[1];
+    if (dims[2] != 3 || h < 1 || w < 1) pm_err("arg", "cam_feed: the frame is an H x W x 3 uint8 RGB image");
+    f.w = w > (size_t)INT_MAX ? INT_MAX : (int)w;
+    f.h = h > (size_t)INT_MAX ? INT_MAX : (int)h;
+    f.pitch = w > (size_t)(INT_MAX / 3) ? INT_MAX : (int)(w * 3);
+    f.format = YEYE_PIX_RGB24;
+    f.t_ns = at;
+    if (w <= (size_t)t->max_w && h <= (size_t)t->max_h) {
+        need = h * w * 3;
+        if (need > t->rgb_cap) {
+            uint8_t* p = (uint8_t*)realloc(t->rgb, need);
+            if (!p) pm_err("memory", "cam_feed: out of memory");
+            t->rgb = p;
+            t->rgb_cap = need;
+        }
+        em_planes_to_rgb((const uint8_t*)mxGetData(img), t->rgb, h, w);
+        f.pixels = t->rgb;
+    } else {
+        /* too large: no conversion; the header refuses it unread and
+         * counts it (cam_stats' refused), as for a Python frame */
+        f.pixels = mxGetData(img);
+    }
+    rc = yeye_cam_feed(t->b.e, &f);
+    if (rc < 0) {   /* the feed writes no message (any thread may call it) */
+        pm_err(em_id(rc), "cam_feed: ysp_eye: %s%s", yeye_strerror(rc),
+               rc == YEYE_ERR_NA ? " (the backend is not 'webcam')"
+               : rc == YEYE_ERR_ARG ? " (the frame is larger than cam.max_w x max_h)"
+               : rc == YEYE_ERR_STATE ? " (closed, or 'cam_lost' said the camera is gone)" : "");
+    }
+}
+
+static mxArray* em_cam_stats(em_eye* t) {
+    static const char* f[] = { "fed", "refused", "dropped", "processed", "faces", "lost", "stalls", "stalled_since",
+                               "rows", "calibrated", "latency", "stages" };
+    static const char* sf[] = { "n", "mean", "p50", "p99", "max" };
+    yeye_cam_stats st;
+    mxArray *s, *stages;
+    int rc = yeb_cam_stats(&t->b, &st), k;
+    if (rc < 0)
+        pm_err(em_id(rc), "cam_stats: ysp_eye: %s%s", yeye_strerror(rc), rc == YEYE_ERR_NA ? " (the backend is not 'webcam')" : "");
+    s = mxCreateStructMatrix(1, 1, (int)(sizeof f / sizeof f[0]), f);
+    em_set(s, "fed", em_d((double)st.fed));
+    em_set(s, "refused", em_d((double)st.refused));
+    em_set(s, "dropped", em_d((double)st.dropped));
+    em_set(s, "processed", em_d((double)st.processed));
+    em_set(s, "faces", em_d((double)st.faces));
+    em_set(s, "lost", em_d((double)st.lost));
+    em_set(s, "stalls", em_d((double)st.stalls));
+    /* NaN: no stall in progress */
+    em_set(s, "stalled_since", em_d(st.stalled_since ? (double)st.stalled_since / 1e9 : mxGetNaN()));
+    em_set(s, "rows", em_d(st.rows));
+    em_set(s, "calibrated", mxCreateLogicalScalar(st.calibrated));
+    em_set(s, "latency", em_d((double)st.latency_ns / 1e9));
+    stages = mxCreateStructMatrix(1, 1, YEYE_CAM_STAGES, (const char**)yeb_cam_stages);
+    for (k = 0; k < YEYE_CAM_STAGES; k++) {
+        const yeye_cam_stage* g = &st.stage[k];
+        mxArray* one = mxCreateStructMatrix(1, 1, 5, sf);
+        em_set(one, "n", em_d((double)g->n));
+        em_set(one, "mean", em_d(g->mean_ms / 1e3));
+        em_set(one, "p50", em_d(g->p50_ms / 1e3));
+        em_set(one, "p99", em_d(g->p99_ms / 1e3));
+        em_set(one, "max", em_d(g->max_ms / 1e3));
+        mxSetFieldByNumber(stages, 0, k, one);
+    }
+    em_set(s, "stages", stages);
+    return s;
 }
 
 /* ---- constants and the fake ---------------------------------------------------- */
@@ -713,6 +880,20 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
                    : rc == YEYE_ERR_ARG ? " (x, y finite and within 1e7 px unless 'blink' or 'lost')"
                    : rc == YEYE_ERR_FULL ? " (1024 feeds wait for the reader)" : "");
         }
+        return;
+    }
+    if (strcmp(cmd, "cam_feed") == 0) {
+        em_eye* t = em_open_get(prhs[1]);
+        pm_nargs(nrhs, 3, "ysp_eye('cam_feed', h, img, [t])");
+        em_cam_feed(t, prhs[2], nrhs > 3 && !mxIsEmpty(prhs[3]) ? em_seconds(prhs[3], "t", 0) : 0);
+        return;
+    }
+    if (strcmp(cmd, "cam_stats") == 0) { plhs[0] = em_cam_stats(em_open_get(prhs[1])); return; }
+    if (strcmp(cmd, "cam_lost") == 0) {
+        em_eye* t = em_open_get(prhs[1]);
+        int rc = yeye_cam_lost(t->b.e, nrhs > 2 && !mxIsEmpty(prhs[2]) ? pm_string(prhs[2], "why") : NULL);
+        if (rc < 0)
+            pm_err(em_id(rc), "cam_lost: ysp_eye: %s%s", yeye_strerror(rc), rc == YEYE_ERR_NA ? " (the backend is not 'webcam')" : "");
         return;
     }
     if (strcmp(cmd, "cal_poll") == 0) {

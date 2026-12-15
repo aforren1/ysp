@@ -290,7 +290,8 @@ function test_mex_eye()
     tok = regexp(txt, '"name": "command",\s*"kind": "required",\s*"type": \[\s*"char",\s*"choices=\{([^}]*)\}"', 'tokens');
     cmds = {};
     for i = 1:numel(tok), cmds = [cmds, choices(tok{i}{1})]; end %#ok<AGROW>
-    check(numel(cmds) == 37 && numel(unique(cmds)) == numel(cmds), 'signatures: %d commands', numel(cmds));
+    % 40 since 2.2.0: cam_feed, cam_stats, cam_lost (test_mex_eye_webcam.m)
+    check(numel(cmds) == 40 && numel(unique(cmds)) == numel(cmds), 'signatures: %d commands', numel(cmds));
     for i = 1:numel(cmds)
         try
             ysp_eye(cmds{i});

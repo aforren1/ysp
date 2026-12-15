@@ -621,7 +621,8 @@ error bound.
 ## Bindings
 
 `ysp-eye` and `ysp_eye` wrap the whole surface except manual mode, a
-custom sink, the record ring, `desc.map` and a test clock. Calls are in
+custom sink, the record ring, `desc.map`, a test clock and
+`desc.cam.ort_api_base`. Calls are in
 the [Python README](../bindings/python/ysp_eye/README.md) and the
 [MEX README](../bindings/mex/README.md#ysp_eye); the decisions, the
 measurements and the plan for a share table with ysp-vis are in
@@ -657,6 +658,17 @@ measurements and the plan for a share table with ysp-vis are in
   (MEX: a `mouse` struct; times in seconds), and `mouse_feed(x, y, t,
   blink=, lost=)` (MEX: `'mouse_feed'`). `test_eye_mouse.py` (8 tests)
   and a block of `test_mex_eye.m` run it.
+- The webcam (`ysp-eye` 0.4.3.1, MEX `ysp_eye` 2.2.0): `Backend.WEBCAM`
+  (MEX `'webcam'`), the `yeye_cam_desc` fields as one `cam=` dict (MEX: a
+  `cam` struct; times in seconds), `cam_feed(frame, t, format=)`,
+  `cam_lost(why)` and `cam_stats()`. Python takes any buffer of H x W x 3
+  or 4 `uint8` in place, so the header's copy is the only one (97 us at
+  1280 x 720). MEX takes H x W x 3 `uint8` RGB and puts it in rows in C
+  (0.6 to 0.9 ms at 1280 x 720 in MATLAB R2024a, with the header's copy).
+  `ort_api_base` is not bound; the runtime loads by path. The frame source
+  stays the caller's. `test_eye_webcam.py` and `test_mex_eye_webcam.m` run
+  the face clip of `tools/vendor_eye_cam.py --test-data` and skip without
+  it; the `eye-webcam` CI job runs them with it.
 
 ## Results
 
@@ -1341,15 +1353,9 @@ None of this ran. On the rig, with the example:
   (v0.4.0) sets its own flag, which `alive()` reads as it reads the face
   worker's; no test makes the embedding fail alone, and no mutant covers
   it.
-- **Bindings for the webcam.** `ysp-eye` and `ysp_eye` do not expose
-  `yeye_desc.cam`, `yeye_cam_feed()` or `yeye_cam_stats_get()`. A
-  binding would need: a `cam` argument to open (a dict or struct of the
-  `yeye_cam_desc` fields); a feed that takes a buffer (Python: the buffer
-  protocol, so a NumPy array or an OpenCV frame goes in without a copy;
-  MEX: a uint8 H x W x 3 array, which is column-major and must be
-  transposed to rows or passed with a pitch); the stats as a dict or
-  struct; and the runtime and the models found as in C. The frame source
-  stays the caller's (OpenCV, PsychoPy, MATLAB's webcam).
+- **`ort_api_base` in the bindings.** A host that links ONNX Runtime
+  itself cannot hand its `OrtApiBase*` to `ysp-eye` or `ysp_eye`; they
+  load the runtime by path ([bindings.md](bindings.md#eye-trackers-yspeye-ysp_eye)).
 - **The webcam in a real browser with a camera.** `webcam.html` ran in
   headless Firefox 128 only, on Firefox's fake camera and on a clip of a
   face drawn to a canvas (web.md, "Inference in the browser"). Chrome,
