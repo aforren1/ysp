@@ -1,6 +1,8 @@
 # The player
 
-Status: v0.16.0, 2026-12-14 (0.16.0: eye tracker and VPixx roles, see
+Status: v0.17.0, 2026-12-15 (0.17.0: the `mouse` family, ysp/eye.h's
+mouse emulation, and `webcam` refused when the role opens; 0.16.0: eye
+tracker and VPixx roles, see
 [How-to: use an eye tracker or a VPixx device](#how-to-use-an-eye-tracker-or-a-vpixx-device);
 0.15.0: `pl_check()` refuses what a real
 run refuses from the definition alone: a response trigger or a choice on
@@ -125,8 +127,9 @@ An eye tracker (`ysp/eye.h`) or a VPixx device (`ysp/dpx.h`) is a role
 like a response box. Do these steps:
 
 1. In the definition, list the family in the role's `family`:
-   `eyelink`, `pupil_neon` or `pupil_core` for an eye tracker, `dpx` for a
-   VPixx device. Set `direction`: `out` for codes, `in` for events,
+   `eyelink`, `pupil_neon` or `pupil_core` for an eye tracker, `mouse`
+   for ysp/eye.h's mouse emulation (0.17.0; the gaze is the mouse
+   position in the player's window), `dpx` for a VPixx device. Set `direction`: `out` for codes, `in` for events,
    `both` for the two.
 2. In the rig profile, bind the role to the device: its family and key
    (docs/device.md, "How-to: name an eye tracker and a VPixx device in the
@@ -165,10 +168,11 @@ Not done, and why:
   and on the copy (see "What a real-window run needs next").
 - Calibration and drift checks: not in the player. Calibrate before the
   session, with the vendor's software.
-- A family whose backend needs the screen's camera frames (`webcam`) is
-  refused by name. The `mouse` family (ysp/eye.h's MOUSE backend) takes
-  the screen's mouse positions as gaze. ysp/rigfile.h does not have the
-  two families yet.
+- A `webcam` role is refused by name when the role opens, before the
+  display opens: the player does not feed camera frames to ysp/eye.h's
+  webcam backend yet. The `mouse` family (0.17.0) opens ysp/eye.h's MOUSE
+  backend from the rig profile (`"key": "mouse:"`) and takes the
+  screen's mouse positions as gaze.
 - The data set's `clock.csv` does not get the devices' clock fits, as for
   the other devices.
 

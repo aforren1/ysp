@@ -38,6 +38,8 @@ static const pl_family pl_families[] = {
     { "eyelink",    PL_X_EYE },
     { "pupil_neon", PL_X_EYE },
     { "pupil_core", PL_X_EYE },
+    { "mouse",      PL_X_EYE },   /* gaze from the screen's mouse (pl_xdev_input()) */
+    { "webcam",     PL_X_EYE },   /* a row so that it is refused by name (pl_xdev_open()) */
     { "dpx",        PL_X_DPX },
 };
 
@@ -324,6 +326,11 @@ int pl_xdev_open(pl_player* p, pl_role* r, bool screen_open) {
     const pl_family* f = r->rig ? pl_family_of(r->rig->family) : NULL;
     pl_xdev* x = r->x;
     if (!f) return 0;
+    /* before the screen opens, so a session does not start with it */
+    if (strcmp(f->name, "webcam") == 0) {
+        pl_fail(p, "the role '%s': the player does not feed a camera to the webcam backend yet", r->def->name);
+        return -1;
+    }
     if (!x) {
         x = r->x = (pl_xdev*)pl_alloc(p, sizeof(pl_xdev));
         if (!x) return -1;

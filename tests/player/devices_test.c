@@ -53,7 +53,8 @@ static int g_fail = 0;
 static const char g_rig[] =
     "{\"format\": \"ysp-rig 1\", \"rig\": \"r\", \"written\": \"2026-12-14T10:00:00Z\", \"roles\": {\n"
     " \"eye\": {\"family\": \"eyelink\", \"key\": \"eyelink:100.1.1.1\"},\n"
-    " \"mouse\": {\"family\": \"eyelink\", \"key\": \"eyelink:100.1.1.2\"},\n"
+    " \"mouse\": {\"family\": \"mouse\", \"key\": \"mouse:\"},\n"
+    " \"cam\": {\"family\": \"webcam\", \"key\": \"webcam:\"},\n"
     " \"vpx\": {\"family\": \"dpx\", \"key\": \"dpx:\", \"pulse_s\": 0.002,\n"
     "          \"options\": {\"buttons\": {\"1\": \"red\"}}}\n"
     "}}\n";
@@ -130,13 +131,15 @@ int main(void) {
     static const char* const fam_eye[] = { "eyelink", "keyboard" };
     static const char* const fam_dpx[] = { "dpx" };
     static const char* const fam_box[] = { "xid" };
-    yexp_role roles[4];
+    static const char* const fam_mouse[] = { "mouse" };
+    static const char* const fam_cam[] = { "webcam" };
+    yexp_role roles[5];
     yexp_def def;
     yrt_ring_desc rd;
     char err[400];
     pl_player* p = &g_p;
     (void)fake_el_get_state;
-    pl_role* eye, *vpx, *mouse;
+    pl_role* eye, *vpx, *mouse, *cam;
     yscr_trigger_desc te, tv;
     yscr_trigger_info info;
     out_want w;
@@ -146,16 +149,18 @@ int main(void) {
     /* the family table */
     CHECK(pl_xdev_kind("eyelink") == PL_X_EYE && pl_xdev_kind("pupil_neon") == PL_X_EYE && pl_xdev_kind("pupil_core") == PL_X_EYE);
     CHECK(pl_xdev_kind("dpx") == PL_X_DPX && pl_xdev_kind("xid") == PL_X_NONE && pl_xdev_kind(NULL) == PL_X_NONE);
+    CHECK(pl_xdev_kind("mouse") == PL_X_EYE && pl_xdev_kind("webcam") == PL_X_EYE);
 
     memset(roles, 0, sizeof roles);
     roles[0].name = "eye";   roles[0].direction = 2; roles[0].family = fam_eye; roles[0].n_family = 2;
-    roles[1].name = "mouse"; roles[1].direction = 0; roles[1].family = fam_eye; roles[1].n_family = 1;
+    roles[1].name = "mouse"; roles[1].direction = 0; roles[1].family = fam_mouse; roles[1].n_family = 1;
     roles[2].name = "resp";  roles[2].direction = 0; roles[2].family = fam_box; roles[2].n_family = 1;
     roles[3].name = "vpx";   roles[3].direction = 2; roles[3].family = fam_dpx; roles[3].n_family = 1;
+    roles[4].name = "cam";   roles[4].direction = 0; roles[4].family = fam_cam; roles[4].n_family = 1;
     CHECK(pl_role_eye_stream(&roles[0]) && pl_role_eye_stream(&roles[1]) && !pl_role_eye_stream(&roles[2]) && !pl_role_eye_stream(&roles[3]));
     memset(&def, 0, sizeof def);
     def.roles = roles;
-    def.n_roles = 4;
+    def.n_roles = 5;
 
     if (yrig_parse(&g_rig_p, g_rig, sizeof g_rig - 1, NULL, err, sizeof err) != YRIG_OK) {
         printf("FAIL: the profile: %s\n", err);
@@ -170,8 +175,8 @@ int main(void) {
     rd.bytes = sizeof g_ring_mem;
     CHECK(yrt_ring_open(&p->ring, &rd));
     p->ring_open = true;
-    p->roles = (pl_role*)calloc(4, sizeof(pl_role));
-    for (i = 0; i < 4; i++) {
+    p->roles = (pl_role*)calloc(5, sizeof(pl_role));
+    for (i = 0; i < 5; i++) {
         p->roles[i].def = &roles[i];
         p->roles[i].rig = yrig_find(&g_rig_p, roles[i].name);
         p->roles[i].trigger = roles[i].direction ? (i == 0 ? 0 : 1) : -1;
@@ -180,6 +185,7 @@ int main(void) {
     eye = &p->roles[0];
     mouse = &p->roles[1];
     vpx = &p->roles[3];
+    cam = &p->roles[4];
 
     fake_el_s.now = host_now;
     fake_el_reset();
@@ -328,18 +334,21 @@ int main(void) {
         CHECK(yeye_record_start(e, YRT_S(2)) == YEYE_OK);
     }
 
-    /* the mouse emulation: the screen's mouse positions are its gaze */
+    /* the mouse family: the rig's "mouse:" role opens ysp/eye.h's MOUSE
+     * backend through yrig_eye_desc(), and the screen's mouse positions are
+     * its gaze */
     {
-        yeye_desc d;
         yeye_sample s;
+        yeye_info ei;
         yin_event m;
         int64_t end;
         CHECK(pl_xdev_open(p, mouse, false) == 0);   /* its memory */
-        memset(&d, 0, sizeof d);
-        d.backend = YEYE_BACKEND_MOUSE;
-        d.screen_w = 800;
-        d.screen_h = 600;
-        CHECK(pl_xdev_open_eye(p, mouse, &d) == 0);
+        CHECK(yeye_state((yeye_tracker*)pl_xdev_instance(mouse)) == YEYE_CLOSED);
+        CHECK(pl_xdev_open(p, mouse, true) == 0);
+        if (p->failed) printf("  %s\n", p->error);
+        CHECK(yeye_state((yeye_tracker*)pl_xdev_instance(mouse)) == YEYE_RUNNING);
+        yeye_info_get((yeye_tracker*)pl_xdev_instance(mouse), &ei);
+        CHECK(ei.backend == YEYE_BACKEND_MOUSE);
         CHECK(p->xdev_feeds);
         memset(&m, 0, sizeof m);
         m.kind = YIN_KIND_MOUSE;
@@ -355,6 +364,12 @@ int main(void) {
             yrt_sleep_ns(YRT_MS(2));
         CHECK((s.flags & YEYE_LEFT) && s.x[0] == 123.0f && s.y[0] == 45.0f);
     }
+
+    /* the webcam family: refused by name before any memory or the screen */
+    CHECK(pl_xdev_open(p, cam, false) == -1 && p->failed && strstr(p->error, "'cam'") && strstr(p->error, "webcam"));
+    CHECK(!cam->x);
+    p->failed = false;
+    p->error[0] = '\0';
 
     /* the end: recordings stopped, the last samples read, every instance
      * closed */
@@ -373,7 +388,7 @@ int main(void) {
         }
         yjs_arena_free(&a);
     }
-    for (i = 0; i < 4; i++) pl_xdev_close(p, &p->roles[i]);
+    for (i = 0; i < 5; i++) pl_xdev_close(p, &p->roles[i]);
     CHECK(yeye_state((yeye_tracker*)pl_xdev_instance(eye)) == YEYE_CLOSED);
     CHECK(ydpxfake_g.opens >= 1 && ydpxfake_g.closes == ydpxfake_g.opens);
     CHECK(fake_el_s.closes >= 1);
