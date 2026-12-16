@@ -499,7 +499,7 @@ static PyObject* Profile_bind(PyObject* self, PyObject* args) {
     if (rc == YRIG_ERR_FULL) return rg_fail(rc, "bind: the profile has 32 roles (YRIG_MAX_ROLES)");
     if (rc != YRIG_OK)
         return rg_fail(rc, "bind: a role name of 1 to 31 of A-Z a-z 0-9 _ . -, a key below 160 bytes "
-                           "without a quote (an lsl key: no field, %XX decoded, with a control byte or both ' and "
+                           "of UTF-8 without a control character (an lsl key: no field, %XX decoded, with a control byte or both ' and "
                            "\"); 'lsl:', 'eyelink:', 'pupil_neon:', 'pupil_core:', 'dpx:', 'mouse:' "
                            "and 'webcam:' keys for their own family only, an eyelink key a dotted IPv4 address, a "
                            "pupil_neon or pupil_core key a host and port (IPv6 for pupil_core only), a dpx key below "

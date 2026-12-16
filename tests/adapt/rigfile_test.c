@@ -1209,7 +1209,7 @@ static void check_lsl(void) {
     CHECK_I(yrig_bind(&g_q, "ref", YRIG_FAMILY_LSL, "lsl:a%0Ab"), YRIG_ERR_ARG);
     CHECK_I(yrig_bind(&g_q, "ref", YRIG_FAMILY_LSL, "lsl:a%00"), YRIG_ERR_ARG);
     CHECK_I(yrig_bind(&g_q, "ref", YRIG_FAMILY_LSL, "lsl:a\tb"), YRIG_ERR_ARG);
-    CHECK_I(yrig_bind(&g_q, "ref", YBOX_LINE, "serial:0403:6001:it's:"), YRIG_ERR_ARG);   /* other keys: as before */
+    CHECK_I(yrig_bind(&g_q, "ref", YBOX_LINE, "serial:0403:6001:it's:"), YRIG_OK);   /* v0.10.1: as the load */
     CHECK_I(yrig_bind(&g_q, "ref", YRIG_FAMILY_LSL, "lsl:it's:%22"), YRIG_OK);
     CHECK_S(ROLE(&g_q, "ref")->key, "lsl:it's:%22");
     CHECK_I(yrig_bind(&g_q, "ref", YRIG_FAMILY_LSL, "lsl:it's"), YRIG_OK);
@@ -3200,6 +3200,131 @@ static void check_edf(void) {
     printf("  the edf option (v0.9.0): ok\n");
 }
 
+/* ------------------------- keys and quotes (v0.10.1) */
+
+/* s as the inside of a JSON string */
+static void json_str(char* out, const char* s) {
+    for (; *s; s++) {
+        unsigned char c = (unsigned char)*s;
+        if (c == '"' || c == '\\') { *out++ = '\\'; *out++ = (char)c; }
+        else if (c < 0x20 || c == 0x7F) out += sprintf(out, "\\u%04x", c);
+        else *out++ = (char)c;
+    }
+    *out = '\0';
+}
+
+/* One role of family fam with key: the load and yrig_bind() agree, with
+ * want; a key taken reads back the same after a bind, a write and a
+ * load; a key refused at the load gets a message with says. */
+static void key_case(int line, int fam, const char* key, bool want, const char* says) {
+    static char t[2048], k[1024];
+    const char* fname = yrig_family_name(fam);
+    int rl, rb;
+    size_t n;
+    json_str(k, key);
+    snprintf(t, sizeof t,
+             "{\"format\": \"ysp-rig 1\", \"rig\": \"q\", \"roles\": {\"r\": {\"family\": \"%s\", \"key\": \"%s\"}}, "
+             "\"written\": \"2026-12-16T10:00:00Z\"}",
+             fname, k);
+    g_err[0] = '\0';
+    rl = yrig_parse(&g_q, t, strlen(t), NULL, g_err, sizeof g_err);
+    yrig_init(&g_p, "q");
+    rb = yrig_bind(&g_p, "r", fam, key);
+    g_checks++;
+    if ((rl == YRIG_OK) != want || (rb == YRIG_OK) != want || (!want && rb != YRIG_ERR_ARG)) {
+        fprintf(stderr, "rigfile_test: FAIL at line %d: %s key '%s': load %d '%s', bind %d (want %s)\n", line, fname, key, rl, g_err, rb,
+                want ? "taken" : "refused");
+        g_failures++;
+        return;
+    }
+    if (!want) {
+        CHECK_HAS(g_err, "roles.r.key: ");
+        CHECK_HAS(g_err, says);
+        return;
+    }
+    CHECK_S(ROLE(&g_q, "r")->key, key);
+    CHECK_S(ROLE(&g_p, "r")->key, key);
+    n = yrig_write(&g_p, g_buf, sizeof g_buf);
+    CHECK(n > 0 && yrig_parse(&g_q, g_buf, n, NULL, g_err, sizeof g_err) == YRIG_OK);
+    CHECK_S(ROLE(&g_q, "r")->key, key);
+    CHECK_I(ROLE(&g_q, "r")->family_id, fam);
+    if (fam == YRIG_FAMILY_WEBCAM) {
+        CHECK_S(ROLE(&g_p, "r")->eye.camera, key + 7);   /* as it is: no decoding */
+        CHECK_S(ROLE(&g_q, "r")->eye.camera, key + 7);
+    }
+}
+#define KEY_TAKEN(fam, key) key_case(__LINE__, (fam), (key), true, "")
+#define KEY_REFUSED(fam, key, says) key_case(__LINE__, (fam), (key), false, (says))
+
+static void check_key_quotes(void) {
+    int f;
+    /* every ysp/box.h family: ysp/device.h compares decoded fields and
+     * opens a port: name as it is; no query, no command line */
+    for (f = 1; f <= YBOX_FAMILY_LAST; f++) {
+        KEY_TAKEN(f, "serial:0403:6001:FT4ABC12:");
+        KEY_TAKEN(f, "serial:0403:6001:it's:");
+        KEY_TAKEN(f, "serial:0403:6001:it%27s:");
+        KEY_TAKEN(f, "port:/dev/serial/by-id/usb-Bob's_Board-if00");
+        KEY_TAKEN(f, "serial:0403:6001:a%0Ab:");   /* device.h's escape of a control byte */
+        KEY_TAKEN(f, "serial:0403:6001:say \"hi\":");
+        KEY_REFUSED(f, "serial:0403:6001:a\nb:", "has a control character");
+        KEY_REFUSED(f, "serial:0403:6001:a\x7f:", "has a control character");
+    }
+    /* dpx: the serial compared as text */
+    KEY_TAKEN(YRIG_FAMILY_DPX, "dpx:DP3-123456");
+    KEY_TAKEN(YRIG_FAMILY_DPX, "dpx:DP3'123456");
+    KEY_TAKEN(YRIG_FAMILY_DPX, "dpx:DP3%27123456");
+    KEY_REFUSED(YRIG_FAMILY_DPX, "dpx:DP3\t1", "has a control character");
+    /* webcam: the camera name compared as text */
+    KEY_TAKEN(YRIG_FAMILY_WEBCAM, "webcam:USB Camera/2: HD");
+    KEY_TAKEN(YRIG_FAMILY_WEBCAM, "webcam:Bob's Camera");
+    KEY_TAKEN(YRIG_FAMILY_WEBCAM, "webcam:Bob%27s Camera");
+    KEY_REFUSED(YRIG_FAMILY_WEBCAM, "webcam:a\tb", "has a control character");
+    KEY_TAKEN(YRIG_FAMILY_WEBCAM, "webcam:Cam\xc3\xa9ra");
+    /* invalid UTF-8: no JSON text holds it, so the load cannot take it */
+    yrig_init(&g_p, "q");
+    CHECK_I(yrig_bind(&g_p, "r", YBOX_XID, "serial:0403:6001:\xdb:"), YRIG_ERR_ARG);
+    CHECK_I(yrig_bind(&g_p, "r", YRIG_FAMILY_WEBCAM, "webcam:\xc3"), YRIG_ERR_ARG);
+    CHECK_I(yrig_bind(&g_p, "r", YRIG_FAMILY_DPX, "dpx:\xed\xa0\x80"), YRIG_ERR_ARG);   /* a surrogate */
+    /* the grammar of the tracker keys has no ' and no % */
+    KEY_TAKEN(YRIG_FAMILY_EYELINK, "eyelink:100.1.1.1");
+    KEY_REFUSED(YRIG_FAMILY_EYELINK, "eyelink:100.1.1.1'", "an eyelink key is eyelink:<IPv4 address>");
+    KEY_REFUSED(YRIG_FAMILY_EYELINK, "eyelink:100.1.1.%27", "an eyelink key is eyelink:<IPv4 address>");
+    KEY_TAKEN(YRIG_FAMILY_PUPIL_NEON, "pupil_neon:neon-phone.lab:8080/MOD-1");
+    KEY_REFUSED(YRIG_FAMILY_PUPIL_NEON, "pupil_neon:bob's-phone:8080", "a pupil_neon key is pupil_neon:<host>:<port>");
+    KEY_REFUSED(YRIG_FAMILY_PUPIL_NEON, "pupil_neon:bob%27s-phone:8080", "a pupil_neon key is pupil_neon:<host>:<port>");
+    KEY_REFUSED(YRIG_FAMILY_PUPIL_NEON, "pupil_neon:phone:8080/MOD'1", "a pupil_neon key is pupil_neon:<host>:<port>");
+    KEY_REFUSED(YRIG_FAMILY_PUPIL_NEON, "pupil_neon:phone:8080/MOD%271", "a pupil_neon key is pupil_neon:<host>:<port>");
+    KEY_TAKEN(YRIG_FAMILY_PUPIL_CORE, "pupil_core:[::1]:50020");
+    KEY_REFUSED(YRIG_FAMILY_PUPIL_CORE, "pupil_core:bob's-pc:50020", "a pupil_core key is pupil_core:<host>:<port>");
+    KEY_REFUSED(YRIG_FAMILY_PUPIL_CORE, "pupil_core:bob%27s-pc:50020", "a pupil_core key is pupil_core:<host>:<port>");
+    KEY_TAKEN(YRIG_FAMILY_MOUSE, "mouse:");
+    KEY_REFUSED(YRIG_FAMILY_MOUSE, "mouse:'", "a mouse key is mouse:");
+    KEY_REFUSED(YRIG_FAMILY_MOUSE, "mouse:%27", "a mouse key is mouse:");
+    /* lsl: ysp/net.h's rule (check_lsl() has the rest) */
+    KEY_TAKEN(YRIG_FAMILY_LSL, "lsl:EEG:EEG:abc:host");
+    KEY_TAKEN(YRIG_FAMILY_LSL, "lsl:o'brien");
+    KEY_TAKEN(YRIG_FAMILY_LSL, "lsl:o%27brien");
+    KEY_REFUSED(YRIG_FAMILY_LSL, "lsl:o'brien \"x\"", "an lsl key is lsl:");
+    KEY_REFUSED(YRIG_FAMILY_LSL, "lsl:%27%22", "an lsl key is lsl:");
+    KEY_REFUSED(YRIG_FAMILY_LSL, "lsl:a\tb", "has a control character");
+    /* a bound profile loads: max_width_s goes at a bind to the mouse or
+     * the webcam, which refuse it; it stays across the trackers */
+    {
+        static const int to[3] = { YRIG_FAMILY_MOUSE, YRIG_FAMILY_WEBCAM, YRIG_FAMILY_PUPIL_CORE };
+        static const char* const tk[3] = { "mouse:", "webcam:", "pupil_core:h:1" };
+        size_t n;
+        for (f = 0; f < 3; f++) {
+            CHECK_I(yrig_parse(&g_p, EYEDPX, strlen(EYEDPX), NULL, g_err, sizeof g_err), YRIG_OK);
+            CHECK_I(yrig_bind(&g_p, "eye", to[f], tk[f]), YRIG_OK);
+            CHECK_I(ROLE(&g_p, "eye")->eye.max_width_ns, f == 2 ? 2000000 : -1);
+            n = yrig_write(&g_p, g_buf, sizeof g_buf);
+            CHECK(n > 0 && yrig_parse(&g_q, g_buf, n, NULL, g_err, sizeof g_err) == YRIG_OK);
+        }
+    }
+    printf("  keys and quotes, the load and yrig_bind() (v0.10.1): ok\n");
+}
+
 int main(void) {
     printf("ysp_rig %s (ysp_json %s, ysp_device %s)\n", yrig_version(), yjs_version(), ydev_version());
     CHECK_S(yrig_version(), YRIG_VERSION_STRING);
@@ -3222,6 +3347,7 @@ int main(void) {
     check_mouse_webcam();
     check_glue_mouse_webcam();
     check_edf();
+    check_key_quotes();
     if (g_failures) {
         fprintf(stderr, "rigfile_test: %d of %d checks FAILED\n", g_failures, g_checks);
         return 1;

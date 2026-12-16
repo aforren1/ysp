@@ -1,4 +1,4 @@
-/* ysp/rigfile.h - v0.10.0 - public domain single-header rig profile
+/* ysp/rigfile.h - v0.10.1 - public domain single-header rig profile
  *
  *   The file on a rig that says which device plays each role and what the
  *   rig's loopbacks measured, kept outside every pack (docs/devices_spec.md
@@ -65,7 +65,8 @@
  *     key       the match key (ysp/device.h, MATCH KEYS; for lsl,
  *               ysp/net.h's "lsl:<name>:<type>:<source_id>:<hostname>",
  *               with %XX decoded no field holding a control byte or both
- *               quotes (v0.10.0); the others in OTHER HEADERS' FAMILIES)
+ *               quotes (v0.10.0); the others in OTHER HEADERS' FAMILIES;
+ *               KEYS AND QUOTES)
  *                                                              required
  *     options   { baud, latched, ftdi_latency_s, buttons }: baud 1 to
  *               10,000,000; latched (MMBT-S at switch S) for mmbts only;
@@ -87,6 +88,19 @@
  *   in loopback/<sha256>.txt (yrig_store_loopback() puts it there), 64
  *   lowercase hex digits. display.calibration.file is a plain file name in
  *   the rig folder (a .yspcal), no separator, not starting with '.'.
+ *   KEYS AND QUOTES (v0.10.1). The load and yrig_bind() take the same
+ *   keys, by family. No key holds a raw control byte or invalid UTF-8:
+ *   the reader refuses them in every string. An lsl key's fields, %XX decoded, hold no
+ *   control byte and not both quotes, because ysp/net.h puts them in an
+ *   XPath predicate. A key of a ysp/box.h family may hold ' and %27:
+ *   ysp/device.h decodes %XX and compares the fields with a listed
+ *   port's, or opens a "port:" name as it is, and puts no key in a query
+ *   or a command line; ydev_port_key() writes a ' as it is. A dpx key's
+ *   serial and a webcam key's camera name may hold them too: each is
+ *   compared as text, with no decoding (DPxGetSerialNumber(),
+ *   SDL_GetCameraName()). An eyelink, pupil_neon, pupil_core or mouse key
+ *   holds no ' and no %: the grammar of OTHER HEADERS' FAMILIES has
+ *   neither.
  *
  *   CANONICAL FORM. yrig_write() gives the bytes: ysp/json.h's
  *   YJS_WRITE_PRETTY (keys in bytewise order, two spaces, LF) and one
@@ -351,7 +365,8 @@
  *   an init (no file, no close); yrig_load*() and yrig_save*() write
  *   their message into the caller's err buffer, which may be NULL.
  *   yrig_bind() sets a role's family and key (a binder by activity, the
- *   designer's Run view), clears its latency and bounds, which belonged to
+ *   designer's Run view; YRIG_ERR_ARG for a key the load refuses, KEYS
+ *   AND QUOTES), clears its latency and bounds, which belonged to
  *   the old device, and clears the options the new family refuses;
  *   yrig_save() writes it. yrig_set_option(p, role, name, value, err,
  *   cap) sets one option of a role (the options above and in OTHER
@@ -413,6 +428,18 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.10.1 - yrig_bind() takes a ' in a key of a ysp/box.h family, dpx
+ *          or webcam, as the load does. v0.10.0 refused it, so a profile
+ *          that loaded did not bind again, and a device whose serial
+ *          number holds a ' (ydev_port_key() writes it as it is) did not
+ *          bind. yrig_bind() refuses a raw control byte and invalid UTF-8
+ *          in any key, as the load does: v0.10.0 took a control byte in
+ *          a box or dpx key and invalid UTF-8 in any key, and the profile
+ *          it wrote did not load. The load takes the keys it took
+ *          (KEYS AND QUOTES). yrig_bind() of a role with max_width_s to
+ *          mouse or webcam clears it, as for the other families that
+ *          refuse it: v0.8.0 to v0.10.0 kept it, and the profile written
+ *          did not load.
  *   v0.10.0 - An lsl key follows ysp/net.h 0.4.0's rule (MATCH KEYS,
  *          escapes): %XX decoded, no field may hold a control byte or
  *          both quotes (' and "). A field with one ' is taken: net.h puts
@@ -505,6 +532,11 @@
  *   v0.1.0 - first version: the "ysp-rig 1" format, load, check, write,
  *          hash, bind, store a loopback result.
  *
+ *   STATUS: v0.10.1, 2026-12-16 (docs/device.md, "One key rule for the
+ *   load and the bind"): tests/adapt/rigfile_test.c on Linux (GCC 12), as
+ *   C, C++17 and under ASan and UBSan: each family's keys with ', %27 and
+ *   none through the load and yrig_bind(); json_fuzz target 2 rebinds
+ *   every role it loads (9,500,000 inputs, no report).
  *   STATUS: v0.10.0, 2026-12-16 (docs/device.md, "lsl keys with
  *   escapes"): tests/adapt/rigfile_test.c on Linux (GCC 12): the rule at
  *   the load and at yrig_bind(), refusals and keys taken.
@@ -545,8 +577,8 @@
 
 #define YRIG_VERSION_MAJOR 0
 #define YRIG_VERSION_MINOR 10
-#define YRIG_VERSION_PATCH 0
-#define YRIG_VERSION_STRING "0.10.0"
+#define YRIG_VERSION_PATCH 1
+#define YRIG_VERSION_STRING "0.10.1"
 
 #include "ysp/device.h"
 #include "ysp/json.h"
@@ -1190,6 +1222,13 @@ static bool yrig__lsl_fields_ok(const char* key) {
         if (c == '\'') sq = true;
         if (c == '"') dq = true;
     }
+}
+
+/* No raw control byte, as the reader's string check (yrig__str()). */
+static bool yrig__no_ctl(const char* s) {
+    for (; *s; s++)
+        if ((unsigned char)*s < 0x20 || *s == 0x7F) return false;
+    return true;
 }
 
 /* A dotted IPv4 address: four parts 0 to 255, no leading zero, the only
@@ -2763,9 +2802,13 @@ YRIG_API int yrig_bind(yrig_profile* p, const char* role, int family, const char
     if (!p || !role || !key || !key[0] || strlen(key) >= sizeof r->key || !yrig_family_name(family)[0]) return YRIG_ERR_ARG;
     /* the key's prefix names the family, or none for a ysp/box.h family */
     if (yrig__key_family(key) != (YRIG__XFAM(family) ? family : 0)) return YRIG_ERR_ARG;
-    /* an lsl key: ysp/net.h's rule, as its fields reach an XPath predicate;
-     * other keys keep the v0.9.0 refusal of a quote */
-    if (family == YRIG_FAMILY_LSL ? !yrig__lsl_fields_ok(key) : strchr(key, '\'') != NULL) return YRIG_ERR_ARG;
+    /* the load's checks, so that a profile that loads binds and a bound
+     * one loads (KEYS AND QUOTES): the reader refuses invalid UTF-8 and a
+     * raw control byte in every string, and an lsl key gets ysp/net.h's
+     * rule, as its fields reach an XPath predicate. A ' reaches no query
+     * in another family */
+    if (!yjs_utf8_ok(key, strlen(key)) || !yrig__no_ctl(key) || (family == YRIG_FAMILY_LSL && !yrig__lsl_fields_ok(key)))
+        return YRIG_ERR_ARG;
     host[0] = serial[0] = '\0';
     if (YRIG__EYE(family) && !yrig__eye_key(family, key, host, &port, serial)) return YRIG_ERR_ARG;
     if (family == YRIG_FAMILY_DPX && strlen(key) >= 80) return YRIG_ERR_ARG;
@@ -2795,7 +2838,9 @@ YRIG_API int yrig_bind(yrig_profile* p, const char* role, int family, const char
     memcpy(r->eye.serial, serial, sizeof serial);
     r->eye.port = port;
     if (family != YRIG_FAMILY_EYELINK) r->eye.clock = YRIG_CLOCK_BRACKET;
-    if (!YRIG__EYE(family)) r->eye.max_width_ns = -1;
+    /* the mouse and the webcam have no BRACKET pairs to bound (v0.10.1:
+     * kept, the profile written did not load) */
+    if (family != YRIG_FAMILY_EYELINK && family != YRIG_FAMILY_PUPIL_NEON && family != YRIG_FAMILY_PUPIL_CORE) r->eye.max_width_ns = -1;
     if (family != YRIG_FAMILY_PUPIL_NEON) r->eye.tcp = false;
     if (family != YRIG_FAMILY_EYELINK) r->eye.edf_off = false;
     if (family == YRIG_FAMILY_WEBCAM) {
