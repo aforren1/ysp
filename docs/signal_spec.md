@@ -1,8 +1,16 @@
 # Continuous input: specification draft
 
-Status: draft for review, 2026-11-06. Steps 2 to 4 of section 13 (the C
-side) are built as `ysp/sig.h` v0.1.0 (prefix `ysig_`, 2026-11-07;
-[sig.md](sig.md) is its manual). Section 14 lists where the header
+Status: draft for review, 2026-11-06. State on 2026-12-16: steps 2 to 5
+of section 13 are built. Steps 2 to 4 are `ysp/sig.h` (prefix `ysig_`;
+v0.1.0 on 2026-11-07, v0.8.1 now; [sig.md](sig.md) is its manual). Step
+4's adapter block is the rig profile's `signals` (ysp/rigfile.h 0.6.0,
+2026-11-16), for raw mice only; the tablet adapter is in C only
+(`examples/response/trial_visuomotor.c`, `--pen`). Step 5 is
+ysp/experiment.h 0.3.0 and the player: format version 2 from player
+0.3.0, signal roles on a rig from 0.13.0 ([player.md](player.md)). Of
+step 7, gaze goes into a graph in C (`examples/eye/trial_fixation_check.c`),
+not in the player. Steps 6 and 8 are not built ([sig.md](sig.md), "Not
+done"). Section 14 lists where the header
 differs from this draft and why; the sections below say so where they
 changed. Section 15 tests the designer-level components on paper. Read it with
 [rig_spec.md](rig_spec.md) section 6 (the player),
@@ -798,9 +806,8 @@ were not decided.
 
 ## 13. Order of work
 
-Steps 2 to 4 are built on the C side (ysp/sig.h v0.1.0): step 4 without
-the rig profile's adapter block, with a mouse and a tablet adapter in
-`trial_visuomotor` (`--pen`).
+State on 2026-12-16: steps 2 to 5 are built, and part of step 7 (the
+status line at the top of this page has the versions).
 
 1. Settle section 11's detector question and the name.
 2. The header with sources, `integrate`, `affine`, `select`, `join`,

@@ -5505,10 +5505,11 @@ display ids) are fixed in v0.10.4
 - `desc.d3d11_video` with a decoder on the device (ysp/video.h measures
   it).
 - The icons at a display scale above 100%.
-- Early flips when a window leaves the composed path (open finding, from
-  the ysp_video worker, 2026-10-06; cause found 2026-10-09, not fixed).
-  ysp/video.h's runs, done again on v0.4.3 with the scanout as reference
-  (docs/video.md, "Rerun: the early flips"): not the grid. At 1.7 to 1.9 s
+- Early flips on DXGI_FLIP when a window leaves the composed path (found
+  by the ysp_video worker, 2026-10-06; cause found 2026-10-09; partly
+  fixed in v0.4.4 and v0.5.0, below). ysp/video.h's runs, done again on
+  v0.4.3 with the scanout as reference (docs/video.md, "Rerun: the early
+  flips"): not the grid. At 1.7 to 1.9 s
   the system moves a foreground window from the composed path to an
   overlay plane; presents then show at depth 1, but
   `GetFrameStatisticsMedia` reports the composed path for 5 more flips,
@@ -5517,17 +5518,26 @@ display ids) are fixed in v0.10.4
   in-progress rule where the path sets the depth: 6 early flips (6 runs
   of 9), and in 3 runs of 9 open() learned depth 3 on the composed path,
   which nothing lowers before the path changes, so about 105 composed
-  flips were early. Proposal: on DXGI_FLIP a flip not held that shows
-  before its planned vblank proves a smaller depth (DXGI shows a present
-  on the first vblank it can), so lower the depth on that one flip.
+  flips were early.
+  v0.4.4 (fixed: the depth rule): a flip not held, on the grid, that
+  shows early lowers the depth to what it showed, and open() takes the
+  smallest depth that 2 of its flips showed
+  ([Early flips lower the depth](#early-flips-lower-the-depth-dxgi_flip)).
+  In 10 windowed DXGI_FLIP runs kept on top, with no decode load: 0 to 3
+  flips flagged EARLY per run, all in frames 3 to 8. open() did not learn
+  3 in these runs, so the case of about 105 early flips is checked only
+  on the virtual clock (`test_depth_early`).
   The late flips of 2026-10-06 did not come again in 39 runs. Also seen:
   a window in the background got no statistic for 93% of its flips on
   DXGI_FLIP, and none on COMPOSITION, where it ran one frame each 4
   vblanks.
   v0.5.0: `yscr_open()` settles a window for 2.5 s; in 20 idle DXGI_FLIP
   window opens no early flip, path change or depth change came after open
-  ([Settling at open](#settling-at-open-v050)). Under decode load, not
-  measured again.
+  ([Settling at open](#settling-at-open-v050)); its 2.5 s minimum in a
+  window is set to cover the move at 1.7 to 1.9 s.
+  Not measured: ysp/video.h's run under decode load, on v0.4.4 or later;
+  and the early flips by light. Every count above is by DXGI's times and
+  the scanout (`D3DKMTGetScanLine`), not by a photodiode.
 
 ## Left out on purpose
 

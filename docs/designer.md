@@ -1,12 +1,12 @@
 # The designer
 
 Status: the skeleton is built (step 3 of "Order of work", 2026-11-18, branch
-`designer-skeleton`): a window, open and save of a project, the player's
+`designer-skeleton`, merged into `main` on 2026-11-19): a window, open and save of a project, the player's
 check on each change with its refusals linked to their places in the
 text, and redraw on input only. Step 4 is partly done (2026-11-19,
-branch `designer-step4`): the state chart, the tables and the property
-panels are built and merged, and the items left are in "The
-integration". Steps 5 to 7 are not started. This document
+branch `designer-step4`, merged into `main` on 2026-11-20): the state
+chart, the tables and the property panels are built and merged, and the
+items left are in "The integration". Steps 5 to 7 are not started. This document
 gives the designer's decisions, its first version's scope, its architecture
 and its order of work. [rig_spec.md](rig_spec.md) section 7 gives the
 designer's place in the rig. The measurements behind the UI decision are
@@ -982,8 +982,8 @@ ysp_designer (C++, Dear ImGui, SDL3, GL ES 3.0)
      next line's start ([layout.md](layout.md), Known issues).
 3. A skeleton: the window, open and save of a project, the loader's
    checks with refusals linked to fields, and redraw on input only.
-   - Done 2026-11-18 (branch `designer-skeleton`), with the decisions in
-     "Decisions of step 3". `test_designer_core` (82 checks) and
+   - Done 2026-11-18 (branch `designer-skeleton`, merged into `main` on
+     2026-11-19), with the decisions in "Decisions of step 3". `test_designer_core` (82 checks) and
      `test_designer_ui` (27 checks, ImGui with no window) run in ctest; 11
      hand-made mutants of the core and the UI each fail one of them. Both
      tests pass under ASan and UBSan (gcc 12, `setarch -R`), with one
@@ -1001,8 +1001,9 @@ ysp_designer (C++, Dear ImGui, SDL3, GL ES 3.0)
    - Planned 2026-11-19 (branch `designer-step4`): "Plan of step 4",
      below. The document that every view edits, the view registry and the
      view file's parts are built; the three parts are stubs.
-   - Partly done 2026-11-19 (branch `designer-step4`): parts A, B and C
-     are built and merged ("Decisions of step 4"). The items left are in
+   - Partly done 2026-11-19 (branch `designer-step4`, merged into `main`
+     on 2026-11-20): parts A, B and C are built and merged ("Decisions of
+     step 4"). The items left are in
      "The integration", "Not done".
 5. The preview.
 6. Build and Run.
@@ -1012,7 +1013,8 @@ ysp_designer (C++, Dear ImGui, SDL3, GL ES 3.0)
 
 Status: planned 2026-11-19 on branch `designer-step4`, and built the same
 day: parts A (the chart), B (the tables) and C (the panels) are merged,
-with the shared fixes that they asked for ("The integration"). This
+with the shared fixes that they asked for ("The integration").
+`designer-step4` was merged into `main` on 2026-11-20. This
 section gives the model that all three parts edit, the shared
 interfaces, the files that each part owns, the tests, the order of
 merges and the risks.
@@ -1242,7 +1244,7 @@ check of a part's test has a hand mutant that fails it, as in step 3.
 ### Order of merges
 
 1. This branch, `designer-step4`, into `main` (the shared code and the
-   stubs), when the user says so.
+   stubs), when the user says so. Done 2026-11-20, after the three parts.
 2. Each part works on a branch from `designer-step4` (`designer-step4-chart`,
    `-tables`, `-panels`) in its own worktree.
 3. The parts share no code, so any order works. Suggested: C, then A,
