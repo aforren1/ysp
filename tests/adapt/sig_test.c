@@ -162,6 +162,7 @@ typedef struct pname { int op, idx; const char* name; } pname;
 static const pname g_pnames[] = {
     PN(SOURCE, YSIG_SOURCE_KIND), PN(SOURCE, YSIG_SOURCE_CONTROL), PN(SOURCE, YSIG_SOURCE_DEVICE),
     PN(SOURCE, YSIG_SOURCE_FIELDS), PN(SOURCE, YSIG_SOURCE_TIER), PN(SOURCE, YSIG_SOURCE_TYPE),
+    PN(SOURCE, YSIG_SOURCE_BY_CODE), PN(SOURCE, YSIG_SOURCE_CODE),
     PN(ROLE, YSIG_ROLE_ROLE), PN(INTEGRATE, YSIG_INTEGRATE_GAIN_X), PN(INTEGRATE, YSIG_INTEGRATE_GAIN_Y),
     PN(INTEGRATE, YSIG_INTEGRATE_GAIN_Z), PN(INTEGRATE, YSIG_INTEGRATE_GAIN_W),
     PN(INTEGRATE, YSIG_INTEGRATE_ORIGIN_X), PN(INTEGRATE, YSIG_INTEGRATE_ORIGIN_Y),
@@ -7623,11 +7624,13 @@ static void test_v2_time_ends(void) {
  * breaks it. v 1: the control, the late report in: the hold stands (a hit
  * at 600 ms). v 2: B out at 91 ms; its late 99 ms report is in, before the
  * arm: no hold starts. v 3: the control, B in at 101 ms (not late): the
- * hold starts there (a hit at 601 ms). */
+ * hold starts there (a hit at 601 ms). v 4 (v0.8.0): v 0 with a
+ * hysteresis of 45: the late report (50) is in the band, so the running
+ * hold goes on (a hit at 600 ms). */
 static void test_late_no_window(void) {
     int v;
     g_where = "a late report with no window, before the arm's time";
-    for (v = 0; v < 4; v++) {
+    for (v = 0; v < 5; v++) {
         ysig_node n[4];
         ysig_desc d;
         ysig_graph g;
@@ -7641,17 +7644,18 @@ static void test_late_no_window(void) {
         n[2] = ysig_node_of(YSIG_OP_JOIN, 0, 1);
         n[3] = ysig_node_of(YSIG_OP_DETECT, 2, -1);
         n[3].p[0] = YSIG_TEST_LE; n[3].p[1] = -1; n[3].p[2] = 10; n[3].p[4] = 0.5; n[3].p[6] = 1;
+        n[3].p[YSIG_DETECT_HYSTERESIS] = v == 4 ? 45 : 0;
         d = desc_of(n, 4);
         if (!open_desc(&g, &d)) { g_failures++; return; }
         ysig_reset(&g, 0);
         e = pen3(90 * MS, 1, 0);
         ysig_feed(&g, &e);
-        e = pen3(91 * MS, 2, v < 2 ? 0.0f : 50.0f);
+        e = pen3(91 * MS, 2, v < 2 || v == 4 ? 0.0f : 50.0f);
         ysig_feed(&g, &e);
         e = pen3(100 * MS, 1, 0);
         ysig_feed(&g, &e);
         CHECK(ysig_arm(&g, 3, 100 * MS) && g.wt->n == 0);   /* present: made now */
-        e = pen3(v == 3 ? 101 * MS : 99 * MS, 2, v == 0 ? 50.0f : 0.0f);
+        e = pen3(v == 3 ? 101 * MS : 99 * MS, 2, v == 0 || v == 4 ? 50.0f : 0.0f);
         ysig_feed(&g, &e);
         f = frame_at(1, 700 * MS, 0, NULL, 0);
         CHECK(ysig_frame(&g, &f) == 0);
@@ -7659,7 +7663,7 @@ static void test_late_no_window(void) {
         ysig_get_stats(&g, &st);
         CHECK(st.late_off == (v != 3));
         if (v == 0 || v == 2) CHECK(nh == 0);
-        else CHECK(nh == 1 && h[0].t == (v == 1 ? 600 : 601) * MS);
+        else CHECK(nh == 1 && h[0].t == (v == 3 ? 601 : 600) * MS);
     }
     /* O3 there: a failing value older than the arm makes any detect ready
      * again, one with no hold too. A fresh detect (le 5) armed at 25 ms on
@@ -7812,18 +7816,69 @@ static void test_late(void) {
     }
     /* the same with a plain ysig_disarm() (at N, 8 ms) and a late report at
      * 8: in R the disarm's gap is open again after the report (S1), where
-     * the header made it at the report's call: late_unverified (the
-     * oracle's case 411 shape). The control: a report at 9, after the
-     * disarm's key, is not late for it */
-    for (v = 0; v < 2; v++) {
+     * the header made it at the report's call (the oracle's case 411
+     * shape). v0.8.0: R differs only if an arm closes that gap into its
+     * group, so the arm counts it (late_unverified), not the report. v 0:
+     * the next call is an arm: counted once. v 1: a report at 9, after the
+     * disarm's key, is not late for it and closes the gap in no group, so
+     * the arm after it counts nothing. v 2: a second late report (8 ms)
+     * keeps the gap open: the arm counts once. v 3: a flush, a barrier,
+     * ends the gap in no group before the arm: nothing counted. v 4: a
+     * state call after the disarm in its gap (a ysig_disarm_at() ahead of
+     * the input): the late report counts at once, as in 0.7.x, and the arm
+     * adds nothing */
+    for (v = 0; v < 5; v++) {
         lt_det_open(0.01, 4);
         rp_feed(0, 0, YIN_AXIS_POSITION, 1);
         ysig_arm(&g_rp, 1, 0);
         rp_feed(8 * MS, 0, YIN_AXIS_POSITION, 1);
         CHECK(ysig_disarm(&g_rp, 1));
-        rp_feed((v ? 9 : 8) * MS, 0, YIN_AXIS_POSITION, 2);
+        if (v == 4) CHECK(ysig_disarm_at(&g_rp, 1, 20 * MS));
+        rp_feed((v == 1 ? 9 : 8) * MS, 0, YIN_AXIS_POSITION, 2);
+        if (v == 2) rp_feed(8 * MS, 0, YIN_AXIS_POSITION, 3);
         ysig_get_stats(&g_rp, &st);
-        CHECK(st.late_unverified == !v);
+        CHECK(st.late_unverified == (v == 4));
+        if (v == 3) CHECK(ysig_flush(&g_rp));
+        CHECK(ysig_arm(&g_rp, 1, 9 * MS));
+        ysig_get_stats(&g_rp, &st);
+        CHECK(st.late_unverified == (v == 0 || v == 2 || v == 4));
+    }
+    /* gap 1 of trial_fixation_check (2026-12-15): a plain disarm after a
+     * frame whose onset (16 ms) is ahead of its samples (poll 10 ms); the
+     * samples at 11 to 14 ms arrive after the disarm. Each runs the window
+     * again for the frame, and in 0.7.x each also counted
+     * late_unverified (4 here; 9 in 6 of the example's trials at 2 ms
+     * latency). The next frame closes the disarm's gap in no group, so
+     * the trial's arm after it counts nothing; ysig_disarm_at() at the
+     * poll gives the same counts */
+    for (v = 0; v < 2; v++) {
+        int64_t t;
+        ysig_node n[2];
+        n[0] = src_node(YIN_KIND_PEN, YIN_AXIS_POSITION, 1, 1);
+        n[1] = ysig_node_of(YSIG_OP_DETECT, 0, -1);
+        n[1].p[YSIG_DETECT_TEST] = YSIG_TEST_GE; n[1].p[YSIG_DETECT_LEVEL] = 5; n[1].p[YSIG_DETECT_START] = 1;
+        if (!rp_open(n, 2, 8, 0, false, false)) return;
+        CHECK(ysig_arm(&g_rp, 1, 0));
+        for (t = 1; t <= 10; t++) rp_feed(t * MS, 0, YIN_AXIS_POSITION, 1);
+        {
+            ysig_frame_in f;
+            memset(&f, 0, sizeof f);
+            f.index = 1; f.onset_ns = 16 * MS; f.poll_ns = 10 * MS; f.has_poll = true;
+            CHECK(ysig_frame(&g_rp, &f) == 0);
+        }
+        CHECK(v ? ysig_disarm_at(&g_rp, 1, 10 * MS) : ysig_disarm(&g_rp, 1));
+        for (t = 11; t <= 14; t++) rp_feed(t * MS, 0, YIN_AXIS_POSITION, 1);
+        ysig_get_stats(&g_rp, &st);
+        CHECK(st.late_unverified == 0 && st.late_far == 0 && st.late_full == 0);
+        {
+            ysig_frame_in f;
+            memset(&f, 0, sizeof f);
+            f.index = 2; f.onset_ns = 32 * MS; f.poll_ns = 26 * MS; f.has_poll = true;
+            CHECK(ysig_frame(&g_rp, &f) == 0);
+        }
+        CHECK(ysig_arm(&g_rp, 1, 32 * MS));
+        ysig_get_stats(&g_rp, &st);
+        CHECK(st.late_unverified == 0 && st.arm_unverified == 0);
     }
     /* a report before the last barrier is dropped (late_barrier), not fed */
     lt_det_open(0, 4);
@@ -8059,6 +8114,159 @@ static void hd_der_open(int K, int calls) {
     n[1] = ysig_node_of(YSIG_OP_INTEGRATE, 0, -1);
     n[2] = ysig_node_of(YSIG_OP_EMIT, 1, -1);
     (void)rp_open(n, 3, K, calls, false, false);
+}
+/* v0.8.0, gap 2 of trial_fixation_check: a running hold goes on while the
+ * value passes the test moved back by the hysteresis. One sample at a
+ * time, 1 ms apart, all inside but one at 50 ms. Before 0.8.0 that one
+ * sample restarted the hold whatever the hysteresis (the hit at 151 ms) */
+static int64_t hh_run(int test, double hyst, double out_v, int64_t* t_found) {
+    ysig_node n[2];
+    ysig_desc d;
+    ysig_graph g;
+    ysig_hit h[4];
+    yin_event e;
+    int64_t t, hit = -1;
+    /* two lanes: x is lane 0 (a 1-lane source reads the value field) */
+    n[0] = src_node(YIN_KIND_PEN, YIN_AXIS_POSITION, 1, 2);
+    n[1] = ysig_node_of(YSIG_OP_DETECT, 0, -1);
+    n[1].p[YSIG_DETECT_TEST] = test; n[1].p[YSIG_DETECT_LANE] = 0; n[1].p[YSIG_DETECT_LEVEL] = 10;
+    n[1].p[YSIG_DETECT_HYSTERESIS] = hyst; n[1].p[YSIG_DETECT_HOLD] = 0.1; n[1].p[YSIG_DETECT_START] = 1;
+    /* in: the square [-10, 10]; out: outside [-30, -10] x [-30, 10] */
+    n[1].p[YSIG_DETECT_A_X] = test == YSIG_TEST_OUT_RECT ? -30 : -10; n[1].p[YSIG_DETECT_A_Y] = -10;
+    n[1].p[YSIG_DETECT_B_X] = test == YSIG_TEST_OUT_RECT ? -10 : 10; n[1].p[YSIG_DETECT_B_Y] = 10;
+    d = desc_of(n, 2);
+    if (!open_desc(&g, &d)) { g_failures++; return -2; }
+    ysig_reset(&g, 0);
+    /* inside: GE 20, else 0 (in the square, right of the out rectangle) */
+    for (t = 0; t <= 300 && hit < 0; t++) {
+        double x = t == 50 ? out_v : test == YSIG_TEST_GE ? 20 : 0;
+        e = PEN_E(t * MS, 1, x, 0, YIN_TIER_2);
+        ysig_feed(&g, &e);
+        if (t == 0) ysig_arm(&g, 1, 0);
+        if (ysig_detected(&g, h, 4) > 0) { hit = h[0].t; *t_found = h[0].t_found; }
+    }
+    return hit;
+}
+static void test_hold_hysteresis(void) {
+    int64_t tf = 0;
+    int test;
+    g_where = "a hold's hysteresis";
+    /* le 10: 11 at 50 ms is past the level, inside 10 + 5; 16 is past both */
+    CHECK(hh_run(YSIG_TEST_LE, 0, 11, &tf) == 151 * MS);
+    CHECK(hh_run(YSIG_TEST_LE, 5, 11, &tf) == 100 * MS && tf == 100 * MS);
+    CHECK(hh_run(YSIG_TEST_LE, 5, 15, &tf) == 100 * MS);   /* the band's edge goes on */
+    CHECK(hh_run(YSIG_TEST_LE, 5, 16, &tf) == 151 * MS);
+    /* ge 10: 9 is inside 10 - 5, 4 is not */
+    CHECK(hh_run(YSIG_TEST_GE, 0, 9, &tf) == 151 * MS);
+    CHECK(hh_run(YSIG_TEST_GE, 5, 9, &tf) == 100 * MS);
+    CHECK(hh_run(YSIG_TEST_GE, 5, 4, &tf) == 151 * MS);
+    /* rectangles: in grows by the hysteresis, out shrinks */
+    CHECK(hh_run(YSIG_TEST_IN_RECT, 0, 12, &tf) == 151 * MS);
+    CHECK(hh_run(YSIG_TEST_IN_RECT, 5, 12, &tf) == 100 * MS);
+    CHECK(hh_run(YSIG_TEST_IN_RECT, 5, 16, &tf) == 151 * MS);
+    CHECK(hh_run(YSIG_TEST_OUT_RECT, 0, -12, &tf) == 151 * MS);
+    CHECK(hh_run(YSIG_TEST_OUT_RECT, 5, -12, &tf) == 100 * MS);
+    CHECK(hh_run(YSIG_TEST_OUT_RECT, 5, -16, &tf) == 151 * MS);
+    /* a hold does not start in the band: from 11 (le 10, hysteresis 5) the
+     * hold starts at the first value at most 10 */
+    for (test = 0; test < 2; test++) {
+        ysig_node n[2];
+        ysig_desc d;
+        ysig_graph g;
+        ysig_hit h[4];
+        yin_event e;
+        int64_t t, hit = -1;
+        n[0] = src_node(YIN_KIND_PEN, YIN_AXIS_POSITION, 1, 2);
+        n[1] = ysig_node_of(YSIG_OP_DETECT, 0, -1);
+        n[1].p[YSIG_DETECT_TEST] = YSIG_TEST_LE; n[1].p[YSIG_DETECT_LANE] = 0; n[1].p[YSIG_DETECT_LEVEL] = 10;
+        n[1].p[YSIG_DETECT_HYSTERESIS] = 5; n[1].p[YSIG_DETECT_HOLD] = 0.1; n[1].p[YSIG_DETECT_START] = 1;
+        d = desc_of(n, 2);
+        if (!open_desc(&g, &d)) { g_failures++; return; }
+        ysig_reset(&g, 0);
+        for (t = 0; t <= 300 && hit < 0; t++) {
+            e = PEN_E(t * MS, 1, t < 20 ? 11 : test ? 12 : 3, 0, YIN_TIER_2);
+            ysig_feed(&g, &e);
+            if (t == 0) ysig_arm(&g, 1, 0);
+            if (ysig_detected(&g, h, 4) > 0) hit = h[0].t;
+        }
+        CHECK(hit == (test ? -1 : 120 * MS));
+    }
+    /* on a frame-updated input (a mux with a channel selector) a still
+     * value in the band keeps the hold's clock running at each poll: the
+     * hold from the first frame (the mux's value 0 at time 0) ends at
+     * 100 ms, found by the frame whose poll passes it. The value moves to
+     * 12 (past le 10, inside 10 + 5) at 50 ms */
+    {
+        ysig_node n[4];
+        ysig_desc d;
+        ysig_graph g;
+        ysig_hit h[4];
+        ysig_frame_in f;
+        yin_event e;
+        int64_t k, hit = -1, found = -1;
+        float c[1] = { 1 };
+        n[0] = src_node(YIN_KIND_PEN, 0, 0, 1);
+        n[1] = ysig_node_of(YSIG_OP_CHANNEL, -1, -1);
+        n[2] = ysig_node_of(YSIG_OP_MUX, 0, 0); n[2].in[2] = 1;
+        n[3] = ysig_node_of(YSIG_OP_DETECT, 2, -1);
+        n[3].p[YSIG_DETECT_TEST] = YSIG_TEST_LE; n[3].p[YSIG_DETECT_LEVEL] = 10;
+        n[3].p[YSIG_DETECT_HYSTERESIS] = 5; n[3].p[YSIG_DETECT_HOLD] = 0.1;
+        d = desc_of(n, 4);
+        if (!open_desc(&g, &d)) { g_failures++; return; }
+        ysig_reset(&g, 0);
+        f = frame_at(1, 5 * MS, 0, c, 1); ysig_frame(&g, &f);
+        e = PEN1_E(10 * MS, 1, 1); ysig_feed(&g, &e);
+        for (k = 2; k <= 20 && hit < 0; k++) {
+            if (k == 4) { e = PEN1_E(50 * MS, 1, 12); ysig_feed(&g, &e); }
+            f = frame_poll(k, k * 16 * MS, k * 16 * MS - 2 * MS, c, 1);
+            ysig_frame(&g, &f);
+            if (ysig_detected(&g, h, 4) > 0) { hit = h[0].t; found = h[0].t_found; }
+        }
+        CHECK(hit == 100 * MS && found == 7 * 16 * MS - 2 * MS);
+    }
+}
+/* v0.8.0, gap 3 of trial_fixation_check: a source takes one code only
+ * (by_code one). A binocular tracker sends each sample once per eye
+ * (code YIN_EYE_LEFT, _RIGHT); an any-code source takes both */
+static void test_source_code(void) {
+    ysig_node n[3];
+    ysig_desc d;
+    ysig_graph g;
+    ysig_stats st;
+    yin_event e;
+    int k;
+    g_where = "a source by code";
+    n[0] = src_node(YIN_KIND_EYE, YIN_EYE_GAZE, 0, 2);   /* any code */
+    n[1] = src_node(YIN_KIND_EYE, YIN_EYE_GAZE, 0, 2);
+    n[1].p[YSIG_SOURCE_BY_CODE] = 1; n[1].p[YSIG_SOURCE_CODE] = YIN_EYE_RIGHT;
+    n[2] = src_node(YIN_KIND_EYE, YIN_EYE_GAZE, 0, 2);
+    n[2].p[YSIG_SOURCE_BY_CODE] = 1;   /* code 0: the left eye */
+    d = desc_of(n, 3);
+    if (!open_desc(&g, &d)) { g_failures++; return; }
+    ysig_reset(&g, 0);
+    for (k = 1; k <= 3; k++) {
+        e = axis(k * MS, YIN_KIND_EYE, YIN_EYE_GAZE, 1, 100.0f + (float)k, 200, 0, YIN_TIER_2);
+        e.code = YIN_EYE_LEFT;
+        CHECK(ysig_feed(&g, &e) == 2);
+        e.x = 300.0f + (float)k;
+        e.code = YIN_EYE_RIGHT;
+        CHECK(ysig_feed(&g, &e) == 2);
+    }
+    e.code = YIN_EYE_BOTH;
+    e.t = 4 * MS;
+    CHECK(ysig_feed(&g, &e) == 1);
+    ysig_get_stats(&g, &st);
+    CHECK(st.dropped_order == 0);
+    CHECK(ysig_value_of(&g, 0)->v[0] == 303 && ysig_value_of(&g, 0)->t == 4 * MS);
+    CHECK(ysig_value_of(&g, 1)->v[0] == 303 && ysig_value_of(&g, 1)->t == 3 * MS);
+    CHECK(ysig_value_of(&g, 2)->v[0] == 103 && ysig_value_of(&g, 2)->t == 3 * MS);
+    /* the table's bounds, and a set of the code at run time */
+    n[1].p[YSIG_SOURCE_BY_CODE] = 2;
+    CHECK(!ysig_check(&d, NULL, 0));
+    n[1].p[YSIG_SOURCE_BY_CODE] = 1;
+    CHECK(ysig_set(&g, 1, YSIG_SOURCE_CODE, YIN_EYE_LEFT));
+    e.code = YIN_EYE_LEFT; e.x = 7; e.t = 5 * MS;
+    CHECK(ysig_feed(&g, &e) == 3 && ysig_value_of(&g, 1)->v[0] == 7);
 }
 static void test_hold(void) {
     ysig_stats st;
@@ -9030,6 +9238,8 @@ int main(void) {
     test_hit_whole_value();
     test_pending();
     test_late();
+    test_hold_hysteresis();
+    test_source_code();
     test_frame_ties();
     test_late_present_group();
     test_v2_plain_disarm();

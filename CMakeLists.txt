@@ -943,10 +943,15 @@ if(YSP_BUILD_TESTS)
     # late generator on and off;
     # it passes on the two targets of "Exactness"
     # (sig_arm_ref_check.cmake). The run at scale is in docs/sig.md.
-    # Upper bounds at the fixed seed (M4, 2026-11-16): the run at 2fbd646
-    # (late: wrong 1,403, right cases with a count 711, counts 2,817;
-    # late_off: 1,059, 1,013, 4,063; feed_n: 466, 218, 808) plus 1 %
-    # rounded up. Every run sets SIG_ORACLE_BARCOUNT_KEY=1: the oracle's R
+    # Upper bounds at the fixed seed (M4, 2026-11-16): the run plus 1 %
+    # rounded up. Rebased for sig.h 0.8.0 (2026-12-15; late: wrong 1,387,
+    # right cases with a count 717, counts 2,793; late_off: 1,069, 1,047,
+    # 4,279; feed_n: 451, 226, 851): the oracle sets a hysteresis on
+    # detects with holds, and 0.8.0's hold band changes the cases it makes
+    # (more made groups). The same header with the band off gives 0.7.2's
+    # late_off run exactly (1,059, 1,013, 4,063). Before: the run at
+    # 2fbd646 (late: 1,403, 711, 2,817; late_off: 1,059, 1,013, 4,063;
+    # feed_n: 466, 218, 808). Every run sets SIG_ORACLE_BARCOUNT_KEY=1: the oracle's R
     # gives B a raw mouse's count from before the last barrier by the
     # header's rule (a reset's or recenter's origin is its key in R; H1,
     # docs/sig.md "Per device"), so no wrong case is left with no count.
@@ -962,17 +967,17 @@ if(YSP_BUILD_TESTS)
     target_compile_definitions(test_sig_arm_ref PRIVATE SIG_ARM_REF_SPEC=1 SIG_HAS_UNV=1 SIG_HAS_LATE=1 SIG_HAS_LATE_VOIDED=1
                                SIG_HAS_DISARM_AT=1 SIG_HAS_DETECTED_TO=1 SIG_HAS_DERIVED_TO=1)
     add_test(NAME test_sig_arm_ref_late COMMAND ${CMAKE_COMMAND} -DPROG=$<TARGET_FILE:test_sig_arm_ref>
-             -DWRONG_MAX=1418 -DFLAGGED_MAX=719 -DCOUNTS_MAX=2846
+             -DWRONG_MAX=1401 -DFLAGGED_MAX=725 -DCOUNTS_MAX=2821
              -DCASES=3000 -DSEED=20261115 "-DENV=SIG_ORACLE_R1=1;SIG_ORACLE_GEN_TIE=1;SIG_ORACLE_GEN_DISARM_AT=1;SIG_ORACLE_GEN_EXIT=1;SIG_ORACLE_DAX=1;SIG_ORACLE_GEN_DRAIN_TO=1;SIG_ORACLE_DERIVED_TO=1;SIG_ORACLE_LATE=4;SIG_ORACLE_LATE_A=1;SIG_ORACLE_P2STRICT=1;SIG_ORACLE_PRED=1;SIG_ORACLE_BARCOUNT_KEY=1"
              -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/adapt/sig_arm_ref_check.cmake)
     add_test(NAME test_sig_arm_ref_late_off COMMAND ${CMAKE_COMMAND} -DPROG=$<TARGET_FILE:test_sig_arm_ref>
-             -DWRONG_MAX=1070 -DFLAGGED_MAX=1024 -DCOUNTS_MAX=4104
+             -DWRONG_MAX=1080 -DFLAGGED_MAX=1058 -DCOUNTS_MAX=4322
              -DCASES=3000 -DSEED=20261115 "-DENV=SIG_ORACLE_R1=1;SIG_ORACLE_GEN_TIE=1;SIG_ORACLE_GEN_DISARM_AT=1;SIG_ORACLE_GEN_EXIT=1;SIG_ORACLE_DAX=1;SIG_ORACLE_GEN_DRAIN_TO=1;SIG_ORACLE_DERIVED_TO=1;SIG_ORACLE_LATE=4;SIG_ORACLE_LATE_A=1;SIG_ORACLE_P2STRICT=1;SIG_ORACLE_PRED=1;SIG_ORACLE_BARCOUNT_KEY=1;SIG_ORACLE_OFF=l"
              -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/adapt/sig_arm_ref_check.cmake)
     # ysig_feed_n() against ysig_feed() (the oracle's SIG_ORACLE_FEEDN mode;
     # format 3.11 rule 4, DECIDED 2026-11-15)
     add_test(NAME test_sig_arm_ref_feed_n COMMAND ${CMAKE_COMMAND} -DPROG=$<TARGET_FILE:test_sig_arm_ref>
-             -DWRONG_MAX=471 -DFLAGGED_MAX=221 -DCOUNTS_MAX=817
+             -DWRONG_MAX=456 -DFLAGGED_MAX=229 -DCOUNTS_MAX=860
              -DCASES=1000 -DSEED=20261115 -DFEEDN=1 "-DENV=SIG_ORACLE_R1=1;SIG_ORACLE_GEN_TIE=1;SIG_ORACLE_GEN_DISARM_AT=1;SIG_ORACLE_GEN_EXIT=1;SIG_ORACLE_DAX=1;SIG_ORACLE_GEN_DRAIN_TO=1;SIG_ORACLE_DERIVED_TO=1;SIG_ORACLE_LATE=4;SIG_ORACLE_LATE_A=1;SIG_ORACLE_P2STRICT=1;SIG_ORACLE_PRED=1;SIG_ORACLE_BARCOUNT_KEY=1;SIG_ORACLE_FEEDN=1"
              -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/adapt/sig_arm_ref_check.cmake)
     # The past-groups generator (SIG_ORACLE_PAST_GROUPS=1: past groups as

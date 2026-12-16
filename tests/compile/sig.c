@@ -113,7 +113,11 @@ int main(void) {
     if (st.late_far != 0 || st.late_full != 0 || st.late_barrier != 0 || st.late_off != 0 || st.late_frames != 0 ||
         st.late_unverified != 0 || st.late_hits_voided != 0 || (int)YSIG_J_DISARM_AT != 12) return 14;
     if (g_sig_api.detected_to(&g, NULL, 0, 0) != 0 || g_sig_api.derived_to(&g, NULL, 0, 0) != 0 || g_sig_api.disarm_at(&g, 1, 4000)) return 15;
-    if (strcmp(g_sig_api.version(), YSIG_VERSION_STRING) || strcmp(g_sig_api.op_name(YSIG_OP_BIND), "bind")) return 6;
+    /* v0.8.0: a source's code rows at the table's end, so p0..p5 keep
+     * their meaning */
+    if ((int)YSIG_SOURCE_BY_CODE != 6 || (int)YSIG_SOURCE_CODE != 7 || !g_sig_api.op_params(YSIG_OP_SOURCE, &np) ||
+        np != 8) return 16;
+    if (strcmp(g_sig_api.version(), YSIG_VERSION_STRING)|| strcmp(g_sig_api.op_name(YSIG_OP_BIND), "bind")) return 6;
     if ((int)YSIG_ENTRY_NOW != 2 || (int)YSIG_ENTRY_FRESH != 1 || (int)YSIG_ENTRY_ARM != 0) return 9;   /* p12's values */
     if (g_sig_api.value_of(&g, 1)->v[0] != 3 || g_sig_api.value_at(&g, 1, 0, NULL) != -1) return 7;
     return g_sig_api.error(&g)[0] == '\0' ? 0 : 8;

@@ -838,6 +838,8 @@ needed by a ported example or found by a measurement.
 | 6.2 | A sink reads at the onset | Held values at `ysig_frame()`; `ysig_value_at()` from rings of sample-time values for a later onset; views for velocity, speed, delay, low-pass, rate integration up to the poll's time | The flip record comes a frame later (D10); a still mouse sends nothing; a planned onset is in the future |
 | 6.2 | | Stateful sample-rate ops need a source upstream | They would never run; a frame-rate form is not built |
 | 7 | A hold | A hold armed while its test is true counts from the arm (default) or waits for a fresh entry (a parameter) | The reach task's first hold starts with the hand on the start |
+| 7 | A hold ends when its test fails | A running hold goes on while the value meets the test moved back by the hysteresis (v0.8.0) | A noisy gaze near a fixation region's edge restarted the hold at each crossing |
+| 5.1 | A source selects kind, control and device | Also one code (`by_code`, `code`; v0.8.0) | A binocular tracker sends each sample once per eye, the eye in the code |
 | 6.4 | Parameters apply at the reset | `ysig_set()` applies at once, state kept | A reach task keeps its hand across trials |
 | 8 | Replay from the source rows | A journal of every call; bit for bit on one build | Frames, channel values, arms and sets change values too |
 | 8 | Rows to `yds_stream()` | A callback | No I/O in the header |
