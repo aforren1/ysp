@@ -33,6 +33,9 @@
 /* ysig_feed_n()'s bound on one feed's log use, checked on every quiet
  * feed of a batch (aborts if a feed asks a log for more) */
 #define YSIG_DEBUG_FEED_BOUND
+/* v0.8.1: each scan that starts at the late hint is checked against the
+ * whole scan (aborts if they differ) */
+#define YSIG_DEBUG_LATE_HINT
 #define YSP_SIG_IMPLEMENTATION
 #include "ysp/sig.h"
 
@@ -231,8 +234,18 @@ static void run_one(const uint8_t* data, size_t size) {
             } else {
                 /* v0.7.0: a batch of 1 to 8, late ones among them, the
                  * window run again once at its end; n 0 too */
-                int nb = (int)(rb(&r) % 9), q;
-                for (q = 1; q < nb; q++) read_event(&r, &e[q], &t, &tfed, NULL);
+                unsigned bb = rb(&r);
+                int nb = (int)(bb % 9), q;
+                for (q = 1; q < nb; q++) {
+                    read_event(&r, &e[q], &t, &tfed, NULL);
+                    /* v0.8.1: one device's samples, as a tracker sends
+                     * them: behind a frame ahead, each takes the late
+                     * hint of the one before */
+                    if ((bb / 9) & 1) {
+                        e[q].kind = e[0].kind; e[q].type = e[0].type; e[q].control = e[0].control;
+                        e[q].device = e[0].device; e[q].code = e[0].code;
+                    }
+                }
                 if (ysig_feed_n(&g, e, nb) < 0) { fprintf(stderr, "sig_fuzz: ysig_feed_n refused %d events\n", nb); abort(); }
                 g_batches++;
             }
@@ -258,6 +271,13 @@ static void run_one(const uint8_t* data, size_t size) {
                 f.poll_ns = pb % 6 == 1 ? 0 : pb % 6 == 2 ? t - (int64_t)pb * 100000 : pb % 6 == 3 ? tfed
                           : pb % 6 == 4 ? t : t + 1000;
                 if (pb >= 250) { f.onset_ns = pb & 1 ? INT64_MAX : INT64_MIN + 1; f.poll_ns = f.onset_ns; f.has_poll = true; }
+                /* v0.8.1: one frame in four ahead of the events by up to
+                 * 19 ms, as a frame loop keys it at its onset, about one
+                 * period past the poll; the events go on from t */
+                else {
+                    unsigned ab = rb(&r);
+                    if (ab >= 192) f.onset_ns = t + (int64_t)(ab & 63) * 300000;
+                }
             }
             {
                 /* frames never stop because of data: after any event
@@ -529,6 +549,7 @@ static size_t seed_adapter(uint8_t* o) {
             o[n++] = (uint8_t)gen();
             o[n++] = 1;
             o[n++] = (uint8_t)(gen() % 250);
+            o[n++] = (uint8_t)(gen() % 3 ? gen() % 192 : 192 + gen() % 64);   /* ahead */
         } else if (m < 28) {
             o[n++] = 5;
             o[n++] = (uint8_t)gen();
@@ -614,6 +635,17 @@ static size_t seed(int which, uint8_t* o) {
             if (m == 9) { o[n++] = 7; o[n++] = (uint8_t)(1 + 5 * (gen() % 12)); o[n++] = (uint8_t)gen(); continue; }
             if (m == 10) { o[n++] = 7; o[n++] = (uint8_t)(67 + 5 * (gen() % 7)); o[n++] = (uint8_t)gen(); continue; }
             if (m == 11) { o[n++] = 5; o[n++] = (uint8_t)gen(); o[n++] = (uint8_t)(128 + gen() % 128); o[n++] = 8; o[n++] = 8; o[n++] = (uint8_t)gen(); continue; }
+            if (m == 8 && gen() % 2) {
+                /* v0.8.1: a frame with its poll at the newest event and,
+                 * one in three, its onset ahead of it */
+                o[n++] = 4;
+                for (k = 0; k < 4; k++) o[n++] = (uint8_t)(gen() % 29);
+                o[n++] = (uint8_t)gen();
+                o[n++] = (uint8_t)(gen() % 5);
+                o[n++] = 3;
+                o[n++] = (uint8_t)(gen() % 3 ? gen() % 192 : 192 + gen() % 64);
+                continue;
+            }
             o[n++] = (uint8_t)(m < 8 ? 0 : m == 8 ? 4 : (uint8_t)gen());
             o[n++] = (uint8_t)(gen() % 2 ? 1 : 3);   /* kind: mouse, pen */
             o[n++] = late_step();
@@ -691,6 +723,7 @@ int main(int argc, char** argv) {
             printf("%s %s %.3f (%llu)", k ? "," : "", name[k], ysig__dbg_share[k], (unsigned long long)ysig__dbg_use_max[k]);
         printf("\n");
     }
+    printf("sig_fuzz: %llu late placements started at the hint, each equal to the whole scan\n", (unsigned long long)ysig__dbg_hints);
     return 0;
 }
 #elif defined(YSP_FUZZ_SEEDS)

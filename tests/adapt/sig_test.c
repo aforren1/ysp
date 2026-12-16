@@ -26,6 +26,9 @@
 #define calloc  ysig_test_no_calloc
 #define realloc ysig_test_no_realloc
 #define free    ysig_test_no_free
+/* v0.8.1: each scan that starts at the late hint is checked against the
+ * whole scan (aborts if they differ); test_late_hint() reads the count */
+#define YSIG_DEBUG_LATE_HINT
 #define YSP_SIG_IMPLEMENTATION
 #include "ysp/sig.h"
 #undef malloc
@@ -6840,6 +6843,142 @@ static void test_v2_plain_disarm(void) {
         CHECK(st.arm_hits_superseded == v && st.arm_hits_retracted == 0 && st.late_hits_voided == 0);
     }
 }
+/* v0.8.1: the 438 shape with a second call in the gap (the oracle's case
+ * 1905 of seed 20261123, late generator off, reduced). Detect e tests
+ * device 2, which never reports; ysig_disarm_at(e, 20) is logged before
+ * the gap. The gap holds the plain disarm of d and a set of e's level
+ * (key 0: no input reaches e). At the gap's end the disarm goes last, the
+ * set goes before disarm_at(e), and disarm_at(e) moves after the set, so
+ * the disarm moves down below the gap's start. 0.8.0 looked for it from
+ * the gap's start, did not place it, kept the hit at 15 and counted
+ * nothing (v 1). v 0, the control: no set; the disarm alone is placed */
+static void test_v2_gap_shift(void) {
+    ysig_stats st;
+    int v;
+    g_where = "a gap call moved below the gap's start is placed";
+    for (v = 0; v < 2; v++) {
+        ysig_node n[5];
+        int64_t t = 0;
+        n[0] = src_node(YIN_KIND_PEN, YIN_AXIS_POSITION, 1, 2); n[0].history = 64;
+        n[1] = src_node(YIN_KIND_PEN, YIN_AXIS_POSITION, 2, 2); n[1].history = 64;
+        n[2] = ysig_node_of(YSIG_OP_DETECT, 0, -1); n[2].p[YSIG_DETECT_LEVEL] = 5; n[2].p[YSIG_DETECT_HOLD] = 0.005;
+        n[2].p[YSIG_DETECT_START] = 1; n[2].history = 64;
+        n[3] = ysig_node_of(YSIG_OP_DETECT, 1, -1); n[3].p[YSIG_DETECT_LEVEL] = 5; n[3].p[YSIG_DETECT_START] = 1;
+        n[3].history = 64;
+        n[4] = src_node(YIN_KIND_PEN, YIN_AXIS_POSITION, 3, 2); n[4].history = 64;
+        if (!rp_open(n, 5, 4, 0, false, false)) return;
+        rp_feed(10 * MS, 9, YIN_AXIS_POSITION, 1);
+        CHECK(ysig_arm(&g_rp, 2, 10 * MS));
+        CHECK(ysig_disarm_at(&g_rp, 3, 20 * MS));
+        CHECK(ysig_disarm_at(&g_rp, 2, 20 * MS));
+        CHECK(v2_hits(2, &t) == 1 && t == 15 * MS);
+        CHECK(ysig_disarm(&g_rp, 2));
+        if (v) CHECK(ysig_set(&g_rp, 3, YSIG_DETECT_LEVEL, 6));
+        rp_feed(30 * MS, 0, YIN_AXIS_POSITION, 3);   /* ends the gap; meets neither detect */
+        ysig_get_stats(&g_rp, &st);
+        CHECK(st.arm_hits_superseded == 1 && st.arm_hits_retracted == 0 && st.late_hits_voided == 0);
+        CHECK(st.late_unverified == 0 && st.late_far == 0 && v2_hits(2, NULL) == 0);
+    }
+}
+/* v0.8.1: the late hint (ysig__late_place()). A frame loop keys each frame
+ * at an onset 7 ms ahead of its poll, so each sample of the next batch is
+ * late and goes before the frame. This build checks every scan that
+ * starts at the hint against the whole scan (YSIG_DEBUG_LATE_HINT, at the
+ * top). Source 0 takes devices 1 and 3, source 1 device 2. Shapes, each
+ * against the same calls fed one event at a time (no hint): v 0 device 1
+ * alone; v 1 a device 3 sample 2.5 ms older after each device 1 sample
+ * (the same footprint, a smaller key: the hint must not be used); v 2 a
+ * device 2 sample after each (another footprint) with ysig_disarm_at(3)
+ * ahead of the batch; v 3 the samples one ysig_feed() each with arms in
+ * the past between (no batch: no hint) */
+static int64_t g_lh_hit[64];
+static int g_lh_n;
+static void lh_drain(void) {
+    ysig_hit h[16];
+    int m, k;
+    while ((m = ysig_detected(&g_rp, h, 16)) > 0)
+        for (k = 0; k < m; k++) {
+            if (g_lh_n < 64) g_lh_hit[g_lh_n] = h[k].t * 4 + h[k].node;
+            g_lh_n++;
+            if (h[k].node == 2) (void)ysig_arm(&g_rp, 2, h[k].t + 3 * MS);
+        }
+}
+static uint64_t lh_run(int v, int batched, ysig_stats* st) {
+    ysig_node n[4];
+    yin_event e[64];
+    int64_t s = 1 * MS;
+    uint64_t h = 1469598103934665603ull;
+    int f, k, ne;
+    n[0] = src_node(YIN_KIND_PEN, YIN_AXIS_POSITION, 0, 2); n[0].history = 256;
+    n[1] = src_node(YIN_KIND_PEN, YIN_AXIS_POSITION, 2, 2); n[1].history = 256;
+    n[2] = ysig_node_of(YSIG_OP_DETECT, 0, -1); n[2].p[YSIG_DETECT_TEST] = YSIG_TEST_LE; n[2].p[YSIG_DETECT_LEVEL] = 5;
+    n[2].p[YSIG_DETECT_HOLD] = 0.004; n[2].p[YSIG_DETECT_START] = 1; n[2].history = 64;
+    n[3] = ysig_node_of(YSIG_OP_DETECT, 1, -1); n[3].p[YSIG_DETECT_TEST] = YSIG_TEST_GE; n[3].p[YSIG_DETECT_LEVEL] = 5;
+    n[3].p[YSIG_DETECT_START] = 1; n[3].history = 64;
+    g_lh_n = 0;
+    if (!rp_open(n, 4, 8, 0, false, false)) return 0;
+    (void)ysig_arm(&g_rp, 2, 1 * MS);
+    for (f = 1; f <= 24; f++) {
+        int64_t poll = f * 10 * MS;
+        ne = 0;
+        for (; s <= poll && ne < 60; s += MS) {
+            double x = (s / MS) % 17 < 9 ? 1 : 9;
+            memset(&e[ne], 0, sizeof e[ne]);
+            e[ne].t = s; e[ne].type = YIN_SAMPLE; e[ne].kind = YIN_KIND_PEN; e[ne].control = YIN_AXIS_POSITION;
+            e[ne].device = 1; e[ne].x = (float)x; e[ne].stamp = YIN_TIER_2;
+            ne++;
+            if (v == 1 || v == 2) {
+                e[ne] = e[ne - 1];
+                e[ne].device = (uint32_t)(v == 1 ? 3 : 2);
+                e[ne].t = s - (v == 1 ? 2500000 : 0) + (v == 2 ? 100000 : 0);
+                e[ne].x = (float)(10 - x);
+                ne++;
+            }
+        }
+        if (v == 2) (void)ysig_disarm_at(&g_rp, 3, poll + 15 * MS);
+        if (batched) (void)ysig_feed_n(&g_rp, e, ne);
+        else
+            for (k = 0; k < ne; k++) {
+                (void)ysig_feed(&g_rp, &e[k]);
+                if (v == 3 && k == ne / 2) (void)ysig_arm(&g_rp, 2, e[k].t - 4 * MS);
+            }
+        lh_drain();
+        {
+            float vals[1] = { 0 };
+            ysig_frame_in fi;
+            memset(&fi, 0, sizeof fi);
+            fi.index = f; fi.onset_ns = poll + 7 * MS; fi.poll_ns = poll; fi.has_poll = true; fi.values = vals; fi.n_values = 1;
+            (void)ysig_frame(&g_rp, &fi);
+        }
+        lh_drain();
+    }
+    for (k = 0; k < g_lh_n && k < 64; k++) h = (h ^ (uint64_t)g_lh_hit[k]) * 1099511628211ull;
+    for (k = 0; k < 4; k++) {
+        const ysig_value* x = ysig_value_of(&g_rp, k);
+        h = (h ^ (uint64_t)(int64_t)(x->v[0] * 1000)) * 1099511628211ull;
+        h = (h ^ (uint64_t)x->t) * 1099511628211ull;
+    }
+    ysig_get_stats(&g_rp, st);
+    return h ^ (uint64_t)g_lh_n;
+}
+static void test_late_hint(void) {
+    ysig_stats a, b;
+    int v;
+    uint64_t h0 = ysig__dbg_hints, ha, hb;
+    g_where = "the late hint";
+    for (v = 0; v < 4; v++) {
+        uint64_t before = ysig__dbg_hints;
+        ha = lh_run(v, v != 3, &a);
+        if (v < 3) CHECK(ysig__dbg_hints > before);
+        else CHECK(ysig__dbg_hints == before);
+        before = ysig__dbg_hints;
+        hb = lh_run(v, 0, &b);
+        CHECK(ysig__dbg_hints == before);
+        CHECK(ha == hb && g_lh_n > 4);
+        CHECK(a.late_far == 0 && a.late_full == 0 && a.late_unverified == b.late_unverified && a.late_hits_voided == b.late_hits_voided);
+    }
+    CHECK(ysig__dbg_hints > h0);
+}
 /* Three shapes that predate X1 and R1, each with a control (v 0):
  * (a) a disarm_at with t later than N already in R, then a present group
  *     [set d's level, arm d at N]: by key the group goes first, so d is
@@ -9243,6 +9382,8 @@ int main(void) {
     test_frame_ties();
     test_late_present_group();
     test_v2_plain_disarm();
+    test_v2_gap_shift();
+    test_late_hint();
     test_v2_old_shapes();
     test_v2_present_key();
     test_v2_s1();

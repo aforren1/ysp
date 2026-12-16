@@ -2610,6 +2610,157 @@ ctest; the oracle covers its shapes and compares after every call too.
 `sig_fuzz` (10,000,000 inputs, seeds 8501 to 8508,
 39 s): no report, every replay equal.
 
+### v0.8.1
+
+Two follow-ups of 0.8.0 (2026-12-16): options A and B of "A frame ahead
+of its samples: the cost" go into the header, and the void with no
+count of case 1905 is fixed at its cause.
+
+**A: the key before the footprint.** For each late unit,
+`ysig__late_place()` looks for the first logged call, from the log's
+tail, that has a greater key and meets the unit's footprint. 0.8.0
+made each call's footprint first (a frame's is every node), then tested
+the key. Most calls in the scan are older than the unit, so the key
+test alone rejects them. A tests the key first. The three tests have no
+side effects, so the place found is the same.
+
+**B: the late hint.** In a frame loop each sample of a batch is late
+behind the frame, and each one scanned the log from its tail. After
+`ysig__late_place()` places a unit at index `at`, no call from the tail
+up to `at` must follow that unit: the calls before the old place failed
+the test, and the calls that stayed between the old place and `at` did
+not move, so they failed it too (`ysig__late_move_k()` moves each call
+that passes). A call that need not follow a unit need not follow a unit
+with the same footprint and a key at least as great. So the next unit
+with the same footprint and a key at least as great starts its scan at
+`at`. The window keeps `at`, the key (time, class, call order) and the
+footprint (`lh_*` in the window).
+
+The hint holds only while no other call moves or keys again a logged
+call below `at`. The header keeps it for one `ysig_feed_n()` batch:
+`ysig__late_place()` sets it only in a batch, clears it at its own
+start, and the batch's end clears it. Inside a batch only
+`ysig__late_place()` moves the log: the open gap ends at the batch's
+first input, and no barrier, arm or state call comes inside it (the run
+again that a batch may make before an event replays the log and does
+not move it). Outside a batch other calls do move the log below the
+hint: with the hint set outside batches, the oracle at seed 20261123,
+late generator off, built with the check below, stops at its first
+case with a wrong place.
+
+`YSIG_DEBUG_LATE_HINT` (a debug build, as `YSIG_DEBUG_FEED_BOUND`)
+scans again from the tail after each scan that starts at the hint and
+aborts if the two places differ. `sig_fuzz`, `sig_test` and the oracle's
+ctest build (`test_sig_arm_ref`) set it. The fuzz target has two new
+shapes to reach it: one frame in four ahead of its events by up to
+19 ms, and batches of one device's samples.
+
+**The cost.** The harness of "A frame ahead of its samples: the cost",
+rebuilt from that description outside the tree (the fixation graph,
+samples of one eye, frames every 16.667 ms, one `ysig_feed_n()` and one
+frame a poll, trials of 0.9 s, `catchup_frames` 8, `catchup_ns` 58 ms,
+30 s of virtual time). It gives 0.8.0's numbers again: 10.13 and
+10.16 us at 1 kHz with a 17 ms lead (10.17 before), 30.4 us at 2 kHz
+(30.2), 1.56 us with no lead (1.58). Linux desktop (i5-14500), GCC 12.2
+`-O3`, pinned with `taskset -c 2`, the six builds of a line run one
+after the other in the order 0.8.0, A, A and B, A and B, A, 0.8.0, load
+average 1.8 (other work on the machine). Feed and frame together, p50,
+microseconds (each cell: the two runs):
+
+| Rate, lead | 0.8.0 | A | A and B |
+|---|---|---|---|
+| 1 kHz, 0 ms | 1.56, 1.56 | 1.56, 1.55 | 1.56, 1.56 |
+| 1 kHz, 5 ms | 5.70, 5.72 | 4.40, 4.39 | 3.81, 3.81 |
+| 1 kHz, 17 ms | 10.13, 10.16 | 6.10, 6.10 | 3.86, 3.87 |
+| 2 kHz, 5 ms | 14.08, 14.06 | 9.73, 10.57 | 7.15, 7.08 |
+| 2 kHz, 17 ms | 30.36, 30.39 | 17.37, 17.44 | 8.85, 8.77 |
+
+Each option measures better than the one before it at every lead, and
+the spread between two runs of one build is smaller than each step. At
+a 17 ms lead the cost now grows about linearly with the rate (3.9 to
+8.8 us for twice the samples), as the prototypes gave (3.8 and 8.8).
+The digest, the hits and every count are the same in all runs and in
+twelve configurations (0.5 to 2 kHz, leads 0 to 70 ms, tracker latency
+0 to 10 ms; at 70 ms 5,419 samples count `late_far` in each build).
+`trial_fixation_check --sim`, pass 1 (5 ms latency, the frame ahead of
+its samples): the signal path 6.38 us p50 a frame with 0.8.0 (two
+runs), 4.56 and 4.61 us with 0.8.1; pass 0 (no latency) 2.02 to 2.03 us
+in both.
+
+`examples/sig/bench.c` (15 s of input, pinned, load average 1.4, no late
+call in it): 0.8.0 210.6 and 212.0 ns a sample (median), 0.8.1 217.9
+and 217.9 ns. The bench makes no late placement (a counter in
+`ysig__late_place()` reads 0), and the hot functions have the same
+sizes; `ysig_feed()` starts at another address. Built with
+`-falign-functions=64`, 0.8.0 gives 215.6 and 215.5 ns and 0.8.1 214.2
+and 214.4 ns: the difference is the code's placement, not its work.
+
+**The void with no count (case 1905).** The 0.8.0 notes (above) give
+the wrong mechanism. The case, reduced: `ysig_disarm_at(d, 26.4 ms)`
+ahead of the input meets d's hold and hands out a hit at 15.95 ms;
+`ysig_disarm_at(e, 26.4 ms)` is logged before it. Then a plain
+`ysig_disarm(d)` (key `N`, 15.94 ms) and a `ysig_set()` of e (key 0: no
+input reaches e) make a gap, and a frame at 16 ms ends it. At the gap's
+end `ysig__dis_last()` puts the disarm last, and `ysig__gap_late()`
+places each gap call by key. The set goes before `ysig_disarm_at(e)`,
+which moves after it, and the calls between move down one place: the
+disarm moved below the gap's start. 0.8.0 looked for each gap call from
+the gap's start, did not find the disarm and did not place it. So the
+disarm stayed after `ysig_disarm_at(d)` (key 26.4 ms) in the log,
+where R has it before (15.94 ms). The run again for the late frame kept
+the hit at 15.95 ms that R does not have, and no count rose. In R the
+disarm ends d's hold at 15.94 ms.
+
+0.8.1 looks for each gap call from the log's tail. A waiting group's
+logged call (`wp`) can have the call number of a call of the gap (the
+oracle with `SIG_ORACLE_PAST_GROUPS=1` at seed 20261115 has one, case
+331), and the search from the tail can meet it before the gap, so the
+search takes only a call that is not `wp`, as the list of the gap's
+calls does. Now the disarm goes before `ysig_disarm_at(d)`, the run
+again does not make the hit, and the hit counts: `late_hits_voided`,
+because that run again holds a late input too (the frame, behind
+`ysig_disarm_at()` with a greater key; "When R cannot be met", the
+ruling). The count at once of 0.8.0 (a late input before a plain disarm
+with state calls after it) no longer fires in this case: the frame goes
+after the placed disarm.
+
+The count at once stays. With it removed on top of the fix, the oracle
+at seeds 20261123 and 20261115, late generator off, has no wrong case
+with no count (1,096 wrong, 792 by `arm_unverified` or
+`late_unverified`; 1,069 wrong, 764) and the same right cases with a
+count. Removing it is a separate change: it changes the counts of
+ctest's runs.
+
+`test_v2_gap_shift`: the reduced case, with a device that meets neither
+detect ending the gap (so the run again is for late state calls only,
+and the void counts `arm_hits_superseded`), and a control with no set.
+0.8.0 fails v 1 (no count). `test_late_hint`: the frame loop with a
+frame 7 ms ahead, four shapes against the same calls fed one event at a
+time (one device; a second device 2.5 ms older after each sample, the
+same footprint and a smaller key; another footprint after a
+`ysig_disarm_at()` of its detect; one `ysig_feed()` each with arms in
+the past, no batch): the same hits, values and counts, scans from the
+hint in the first three and none in the last.
+
+**Gates (2026-12-16, Linux desktop, i5-14500, GCC 12.2).** ctest's four
+oracle runs (late, late off, `feed_n`, past) give 0.8.0's output byte
+for byte, also built with `YSIG_DEBUG_LATE_HINT`. The six 0.8.0 gate runs
+(table in "v0.8.0") give 0.8.0's numbers but at seed 20261123, late
+generator off: 1,096 wrong (792; 304; 0), where 0.8.0 had (793; 303; 0).
+That one case is 1905, now counted `late_hits_voided` (another count)
+instead of `late_unverified`. ctest's bounds stay. `sig_test`,
+`test_sig_arm_spec` and `test_sig_disarm_at` give 0.8.0's output but for
+the new tests. The examples' `--sim` CI lines (`trial_visuomotor` four
+runs, `trial_bimanual` four, `trial_fixation_check` three, and
+`--latency-ms 2` and `--latency-ms 10 --rate 2000`): every data file
+byte for byte, logs equal but for times. `sig_fuzz` under ASan and UBSan: the
+0.8.0 source gives 0.8.0's lines (seeds 8501 to 8508, 500,000 inputs
+each); the 0.8.1 source with the hint's check, 1,000,000 inputs each,
+made 2,561 scans from the hint, each equal to the whole scan, and no
+report. Mutants 408 to 416 (tests/mutate/sig.toml): 8 killed, and 416
+survives as expected (equivalent in the oracle's one such case; its
+note says why). 340 and 371 have new anchors; both killed.
+
 ### v0.8.0
 
 Three changes from the fixation check (2026-12-15), and one
@@ -2653,6 +2804,7 @@ a late frame went before the plain disarm, the run again voided that
 hit, and no count rose (`late_hits_voided` stayed 0). 0.7.x hid this
 behind its `late_unverified` at the same call. The void with no count is
 not fixed; the count at once covers it, and the guard stops on it.
+(v0.8.1: the mechanism is another, and it is fixed; see "v0.8.1".)
 
 Tests: `sig_test` `test_late`, the plain-disarm loop (v 0 and 2: the
 arm after the late report counts once; v 1: a report after the disarm's
@@ -2782,7 +2934,8 @@ A frame is keyed at its onset. A sample stamped before the onset that
 arrives after the frame is a late call, and the window runs again for
 it. In a real frame loop `yscr_begin()` returns about one period before
 the onset, so every frame is ahead of its samples by about one period.
-v0.8.0 measures where the time goes and changes nothing.
+v0.8.0 measures where the time goes and changes nothing; v0.8.1 puts
+options A and B in the header ("v0.8.1").
 
 The harness (outside the tree): the fixation graph (source, lowpass at
 30 Hz order 1, distance, two detects, bind), samples of one eye, frames
@@ -3667,14 +3820,13 @@ in that `ysig_frame()` (0.51 us over 57 nodes).
   `latch` holds until the next reset.
 - `ysig_recenter()` through an `affine` or a filter in the adapter: it
   refuses them (design notes).
-- A faster late placement for a frame ahead of its samples: options A
-  and B of "A frame ahead of its samples: the cost" change no result and
-  cut a frame's work from 10.2 to 3.8 us at 1 kHz (prototypes, not in
-  the header). Keying a frame at its poll (C) is a semantics change.
-- A void with no count: a `ysig_disarm_at()` ahead of the input after a
-  plain disarm can hand out a hit that a late call then voids with no
-  `late_hits_voided` (design notes, "v0.8.0"); `late_unverified` at the
-  late call covers it.
+- Keying a frame at its poll (option C of "A frame ahead of its
+  samples: the cost") removes the late calls of a frame loop; it is a
+  semantics change. A and B are in the header since v0.8.1.
+- The count at once of v0.8.0 (a late input before a plain disarm with
+  state calls after it, `late_unverified`): since v0.8.1's fix the
+  oracle finds no wrong case that needs it (design notes, "v0.8.1"). Not
+  removed: that changes ctest's counts.
 - An eye adapter in the rig file and the player (`by_code`, `code`).
 - Not run: macOS, a window, a real device, a photodiode. MSVC: the
   compile checks and the test in CI only.
