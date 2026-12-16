@@ -3,7 +3,8 @@
  *
  *   net_stream_view --list [--wait SECONDS] [--lib PATH]
  *       Lists the streams on the network with their match keys (ysp/net.h,
- *       MATCH KEYS), format, channels and rate.
+ *       MATCH KEYS: a ':', '%', space or byte above 0x7E in a field is
+ *       %XX), format, channels and rate. Copy a key from here.
  *   net_stream_view --key KEY [--seconds S] [--edge CH:LEVEL[:HYST]]
  *                   [--lib PATH]
  *       Opens an inlet for KEY on its own reader thread and prints, each
@@ -55,7 +56,8 @@ static int list(double wait) {
     int n = ynet_resolve_all(&g_lib, f, 64, YRT_S(wait)), i;
     if (n < 0) { fprintf(stderr, "resolve failed: %s\n", ynet_strerror(n)); return 2; }
     for (i = 0; i < n; i++)
-        printf("%-60s %-8s %3d ch %9.1f Hz\n", f[i].key, fmt_name(f[i].format), f[i].channels, f[i].rate_hz);
+        printf("%-60s %-8s %3d ch %9.1f Hz\n", f[i].key[0] ? f[i].key : "(no key: a field over 63 bytes)",
+               fmt_name(f[i].format), f[i].channels, f[i].rate_hz);
     if (n == 0) printf("no streams in %.1f s\n", wait);
     return 0;
 }
@@ -118,9 +120,12 @@ int main(int argc, char** argv) {
         if (st.state != last_state) {
             printf("state %s (opens %u)%s%s\n", ynet_state_name(st.state), (unsigned)st.opens,
                    st.state == YNET_FAILED ? ": " : "", st.state == YNET_FAILED ? ynet_inlet_error(&in) : "");
-            if (st.state == YNET_RUNNING)
-                printf("  stream %s:%s:%s:%s, %s, %d ch, %.1f Hz, uid %s\n", st.found.name, st.found.type,
-                       st.found.source_id, st.found.hostname, fmt_name(st.format), st.channels, st.rate_hz, st.uid);
+            if (st.state == YNET_RUNNING) {
+                /* escaped: the fields are the sender's, any bytes */
+                char fk[YNET_KEY_MAX];
+                (void)ynet_key_format(&st.found, fk, sizeof fk);
+                printf("  stream %s, %s, %d ch, %.1f Hz, uid %s\n", fk, fmt_name(st.format), st.channels, st.rate_hz, st.uid);
+            }
             last_state = st.state;
         }
         if (!channels_set && st.channels > 0) channels_set = 1;

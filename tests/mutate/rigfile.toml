@@ -222,8 +222,10 @@ id = "rig-25"
 name = "any key for an lsl role"
 test = "rig"
 why = "A serial key on an lsl role would reach ysp/net.h as a key it cannot resolve: a failure at the session, not at load."
-find = '''    if (ro->family_id == YRIG_FAMILY_LSL && (strncmp(ro->key, "lsl:", 4) != 0 || strchr(ro->key, '\'')))'''
-replace = '''    if (ro->family_id == YRIG_FAMILY_LSL && strchr(ro->key, '\''))'''
+note = "v0.10.0: the prefix check moved into yrig__lsl_fields_ok()."
+find = '''    if (strncmp(key, "lsl:", 4) != 0) return false;
+    for (;;) {'''
+replace = '''    for (;;) {'''
 
 [[mutant]]
 id = "rig-26"
@@ -968,8 +970,9 @@ id = "rig-110"
 name = "a binding with another family's key"
 test = "rig"
 why = "A binder could store a role that the next load refuses."
-find = '''    if (yrig__key_family(key) != (YRIG__XFAM(family) ? family : 0) || strchr(key, '\'')) return YRIG_ERR_ARG;'''
-replace = '''    if (strchr(key, '\'')) return YRIG_ERR_ARG;'''
+note = "v0.10.0: the quote check moved to its own line."
+find = '''    if (yrig__key_family(key) != (YRIG__XFAM(family) ? family : 0)) return YRIG_ERR_ARG;'''
+replace = ''''''
 
 [[mutant]]
 id = "rig-111"
@@ -1759,3 +1762,50 @@ find = '''            if (yjs_bool(v, &on) != YJS_OK) return yrig__bad(r, v, f, 
             ro->eye.edf_off = !on;'''
 replace = '''            on = yjs_bool(v, &on) == YJS_OK ? on : true;
             ro->eye.edf_off = !on;'''
+
+# v0.10.0: an lsl key follows ysp/net.h 0.4.0's rule on decoded fields.
+
+[[mutant]]
+id = "rig-203"
+name = "the load checks the raw key for a quote"
+test = "rig"
+why = "%27%22 passes a raw check and decodes to both quotes in ysp/net.h, and a stream name with one quote, which net.h resolves, is refused."
+find = '''    if (ro->family_id == YRIG_FAMILY_LSL && !yrig__lsl_fields_ok(ro->key))'''
+replace = '''    if (ro->family_id == YRIG_FAMILY_LSL && (strncmp(ro->key, "lsl:", 4) != 0 || strchr(ro->key, '\'')))'''
+
+[[mutant]]
+id = "rig-204"
+name = "lsl key fields not decoded"
+test = "rig"
+why = "ysp/net.h decodes %XX: a key with %27%22 or %0A would pass here and be refused at the inlet's open, in the session."
+find = '''        if (c == '%' && (h = yrig__hexv(key[i + 1])) >= 0 && (l = yrig__hexv(key[i + 2])) >= 0) {
+            c = h * 16 + l;'''
+replace = '''        if (c == '%' && (h = yrig__hexv(key[i + 1])) >= 0 && (l = yrig__hexv(key[i + 2])) >= 0 && 0) {
+            c = h * 16 + l;'''
+
+[[mutant]]
+id = "rig-205"
+name = "lsl key quotes counted over the whole key"
+test = "rig"
+why = "A name with ' and a type with \" are two literals, each with one kind of quote: net.h resolves them, so the load must take them."
+find = '''            sq = dq = false;
+            i++;'''
+replace = '''            i++;'''
+
+[[mutant]]
+id = "rig-206"
+name = "lsl key control bytes taken"
+test = "rig"
+why = "A line end in a field breaks liblsl's query line; ysp/net.h refuses it at the open, in the session."
+find = '''        if (c < 0x20 || c == 0x7f) return false;
+        if (c == '\'') sq = true;'''
+replace = '''        if (c == 0x7f) return false;
+        if (c == '\'') sq = true;'''
+
+[[mutant]]
+id = "rig-207"
+name = "yrig_bind() keeps the raw quote check for lsl keys"
+test = "rig"
+why = "The designer's binder would refuse a stream key that the load and ysp/net.h take, and take %27%22."
+find = '''    if (family == YRIG_FAMILY_LSL ? !yrig__lsl_fields_ok(key) : strchr(key, '\'') != NULL) return YRIG_ERR_ARG;'''
+replace = '''    if (strchr(key, '\'') != NULL) return YRIG_ERR_ARG;'''

@@ -117,6 +117,19 @@ def test_new_profile_canonical_text_and_hash():
         p.bind("e", yr.Family.LSL, "serial:1:2::")       # lsl needs an lsl: key
 
 
+def test_lsl_key_rule():
+    # ysp/rigfile.h v0.10.0: ysp/net.h 0.4.0's rule on the decoded fields
+    p = yr.Profile("r")
+    for ok in ("lsl:o'brien", "lsl:o%27brien:EEG", 'lsl:say "hi"', "lsl:a%3Ab:::h%3A1", "lsl:x%27:%22"):
+        p.bind("eeg", yr.Family.LSL, ok)
+        assert p.role("eeg")["key"] == ok
+    for bad in ("lsl:it's \"x\"","lsl:%27%22", "lsl:a%0Ab", "lsl:a%00", "lsl:a\tb"):
+        with pytest.raises(yr.Error, match="an lsl key: no field, %XX decoded"):
+            p.bind("eeg", yr.Family.LSL, bad)
+    with pytest.raises(yr.Error):
+        p.bind("x", yb.Family.LINE, "serial:0403:6001:it's:")   # other keys: as before
+
+
 def test_bind_takes_a_family_member_only():
     p = yr.Profile("r")
     for bad in ("line", "LINE", 2, 4, 65, True, None, yin.Kind.BOX, yr.Check.OK, 2.0):

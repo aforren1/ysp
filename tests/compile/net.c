@@ -10,7 +10,8 @@
 
 /* One field per entry point, spelled out, so a changed signature is a compile
  * error here rather than a surprise in a caller. Times are int64_t ns, also
- * liblsl's time correction (v0.3.0); the lsl_ stamps are liblsl's seconds. */
+ * liblsl's time correction (v0.3.0); the lsl_ stamps are liblsl's seconds.
+ * ynet_key_format() is new in v0.4.0 (escaped keys). */
 typedef struct net_api {
     const char* (*version)(void);
     bool (*lsl_open)(ynet_lsl*, const char*);
@@ -20,6 +21,7 @@ typedef struct net_api {
     const char* (*strerror)(int);
     const char* (*state_name)(int);
     bool (*key_parse)(const char*, ynet_key*);
+    int  (*key_format)(const ynet_key*, char*, size_t);
     int  (*key_predicate)(const ynet_key*, char*, size_t);
     bool (*key_match)(const char*, const char*);
     int  (*resolve_all)(const ynet_lsl*, ynet_found*, int, int64_t);
@@ -51,7 +53,7 @@ typedef struct net_api {
 
 static const net_api g_api = {
     ynet_version, ynet_lsl_open, ynet_lsl_close, ynet_lsl_error, ynet_lsl_now_ns,
-    ynet_strerror, ynet_state_name, ynet_key_parse, ynet_key_predicate,
+    ynet_strerror, ynet_state_name, ynet_key_parse, ynet_key_format, ynet_key_predicate,
     ynet_key_match, ynet_resolve_all, ynet_stream_init, ynet_stream_read,
     ynet_stream_newest, ynet_stream_capacity, ynet_stream_dropped,
     ynet_outlet_open, ynet_outlet_close, ynet_out_mark, ynet_out_mark_at,
@@ -72,6 +74,11 @@ int main(void) {
     int ok = !g_api.lsl_open(&lib, "ysp-compile-check-no-such-liblsl") && g_api.lsl_error(&lib)[0] != '\0';
     ok = ok && g_api.key_parse("lsl:Data::LabStreamer:", &k) && g_api.key_predicate(&k, pred, sizeof pred) > 0;
     ok = ok && strcmp(pred, "name='Data' and source_id='LabStreamer'") == 0;
+    {   /* escaped keys (v0.4.0): the longest fits YNET_KEY_MAX */
+        static char key[YNET_KEY_MAX];
+        ok = ok && g_api.key_parse("lsl:a%3Ab:EEG", &k) && g_api.key_format(&k, key, sizeof key) == 15;
+        ok = ok && strcmp(key, "lsl:a%3Ab:EEG::") == 0 && sizeof(((ynet_found*)0)->key) == YNET_KEY_MAX;
+    }
     ok = ok && g_api.stream_init(&s, mem, sizeof mem, 4) == 0 && g_api.stream_capacity(&s) == 16;
     memset(&d, 0, sizeof d);
     d.lib = &lib;   /* not open: refused */

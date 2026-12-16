@@ -5,7 +5,8 @@ Status: v0.6.0, 2026-12-16 (match key escapes); v0.5.0, 2026-10-21 (response rul
 2026-10-10, opens the device with `yrig_open_device()`; v0.4.0, 2026-10-13,
 adds the photodiode run behind the display's onset offset and the input
 bounds file, with the tools `rigfile_bounds` and `rigfile_onset`; v0.5.0,
-2026-10-21, adds the viewing geometry, `view`). The headers' manuals are the reference (OUTPUTS, AT THE FLIP
+2026-10-21, adds the viewing geometry, `view`; v0.10.0, 2026-12-16, checks
+an lsl key by `ysp/net.h` 0.4.0's escape rule). The headers' manuals are the reference (OUTPUTS, AT THE FLIP
 and ROLES of `ysp/device.h`; THE FILE, CHECKS AT LOAD and BINDING of
 `ysp/rigfile.h`). This page records the decisions the plan
 (`docs/devices_spec.md`, steps 2 and 3 of section 14.2, and 11.2) left
@@ -579,7 +580,7 @@ No tool measures these yet, and no profile holds one.
 | Writing | `yrig_save()` reads its own bytes back before it writes, sets `written`, makes the folder (0700 on POSIX), writes a temporary file and renames it | A profile that would not load is never written; a reader never sees half a file |
 | The folder | `yrt_user_dir(YRT_DIR_CONFIG, "rig")` only; refused means `YRIG_ERR_FOLDER`, no other folder | A folder another user can write may hold a planted profile (POSIX; on Windows `yrt_user_dir` reads no ACL) |
 | Limits | 1 MiB of text, 32 roles (`ydev_roles`), 16 buttons, nesting 8 | A profile is a few KB; bounds keep a hostile file cheap |
-| LSL streams (v0.2.0) | Family `lsl` (`YRIG_FAMILY_LSL`, 64: no `ysp/box.h` number), key `lsl:<name>:<type>:<source_id>:<hostname>` without a quote; no `baud`, `ftdi_latency_s`, `latched` or `pulse_s`; `yrig_desc()` and `yrig_start()` (v0.3.0: `yrig_open_device()`) refuse it and name `ysp/net.h`; `yrig_source_role()` gives the tier rule by role name, and counts `lsl` as a device clock | A rig profile names a stream as it names a port. The file format does not change, so v0.1.0 profiles load unchanged. `ysp/rigfile.h` does not include `ysp/net.h`: the player passes the role's key to the inlet |
+| LSL streams (v0.2.0) | Family `lsl` (`YRIG_FAMILY_LSL`, 64: no `ysp/box.h` number), key `lsl:<name>:<type>:<source_id>:<hostname>` without a quote (v0.10.0: with `%XX` decoded, no field with a control byte or both quotes); no `baud`, `ftdi_latency_s`, `latched` or `pulse_s`; `yrig_desc()` and `yrig_start()` (v0.3.0: `yrig_open_device()`) refuse it and name `ysp/net.h`; `yrig_source_role()` gives the tier rule by role name, and counts `lsl` as a device clock | A rig profile names a stream as it names a port. The file format does not change, so v0.1.0 profiles load unchanged. `ysp/rigfile.h` does not include `ysp/net.h`: the player passes the role's key to the inlet |
 | Opening a role's device (v0.3.0) | `bool yrig_open_device(dev, p, role, base)`, the message in `ydev_error(dev)`; it was `yrig_start(..., err, cap)` | It opens a ysp/device.h handle, so its message belongs where every open's message is (README.md, Conventions). A role the profile refuses (missing, unbound, lsl) writes its message there before the open, so the caller reads one place. `yrig_init()` stays an init; `yrig_load*()` and `yrig_save*()` stay load and save with a caller buffer: they fill a plain struct from a file |
 
 The rig profile v0.3.0 was checked on 2026-10-10 (Windows 11, MSVC 19.44
@@ -782,6 +783,22 @@ program records on, or a lab that copies its EDF files in its own way.
 | Where it goes | `yrig_eye.edf_off`, at the struct's end; not a `yeye_desc` field | `ysp/eye.h` opens no file by itself: the program calls `yeye_file_open()`. The field is an instruction to the program, so the glue does not touch it. A negative name keeps the zero struct at the default |
 | `yrig_bind()` | Keeps it on `eyelink`; clears it at a bind to another family | As the other options of a family |
 | The version | 0.9.0 | `yrig_eye` grows, a layout change that the bindings carry |
+
+### lsl keys with escapes (`ysp/rigfile.h` v0.10.0, 2026-12-16)
+
+`ysp/net.h` 0.4.0 escapes a stream field's `%`, `:`, space, control
+bytes and bytes above 0x7E as `%XX` and decodes them
+([docs/net.md, Match key escapes](net.md#match-key-escapes-v040)). An lsl
+key's fields go into an XPath predicate that every outlet on the network
+evaluates. v0.9.0 refused a `'` in the raw key for that reason.
+
+| Question | Decision | Why |
+|---|---|---|
+| The rule | Decode the fields; refuse a field with a control byte or both `'` and `"`, at the load and in `yrig_bind()` | The rule of `ysp/net.h`'s inlet. A raw check of `'` let `%27%22` through, which decodes to both quotes. A key that the profile takes and the inlet refuses would fail in the session, not at the load |
+| One `'` | Taken | `ysp/net.h` puts that field in double quotes, so a stream named `o'brien` resolves; its listed key holds the `'` as it is |
+| Other checks of net.h (field count, field length, one field set) | Not repeated | Not a question of what reaches the query. The inlet's open refuses them with its message. `ysp/rigfile.h` does not include `ysp/net.h` |
+| Other families' keys | Unchanged: the load takes a `'`, `yrig_bind()` refuses it, as in v0.9.0 | Outside this change. That difference is older than v0.10.0 |
+| Version | Minor (0.10.0) | A profile with `'` in an lsl key loads here and not in v0.9.0; one with a decoded control byte or both quotes in a field loaded in v0.9.0 and does not here. `yrig_bind()` is in the bindings' tables |
 
 ### Open, close and the wait for RUNNING (v0.3.0)
 
@@ -1356,6 +1373,17 @@ i5-14500). Files and arithmetic; no tracker was attached.
 | Mutants (`tests/mutate/rigfile.toml`) | `rig-196` to `rig-202`: 7 of 7 killed. The anchor of `rig-98` moved with the options table; killed |
 | `ysp.rigfile` 0.9.0.0 | `role()['eye']['edf']`; 27 pass (CPython 3.12, Linux); stubtest clean |
 | MEX `ysp_rigfile` 2.4.0 | `eye.edf` true by default; `false` set, written, a new hash; not in the desc; refused on a Neon role; removed, the old hash. 55 checks pass in `test_mex_rigfile.m`, MATLAB R2024a. Not run in Octave here (no mkoctfile) |
+
+### lsl keys with escapes (v0.10.0)
+
+On 2026-12-16, gcc 12.2 on Debian 12 (Linux 6.11, x86-64). Strings only.
+
+| Check | Result |
+|---|---|
+| `tests/adapt/rigfile_test.c` (`check_lsl()`) | 1542 checks pass (1543 in the ASan and UBSan build, `setarch -R`). Refused at the load: `it's "x"`, `%27%22`, `::::%27x%22`, `%0A`, `%00`, `%7f`, and a JSON `\u0009` (the reader's own message). Taken: `o'brien`, `o%27brien`, `say "hi"`, `a%3Ab:::h%3A1`, `x%27:%22:'`. `yrig_bind()` the same; a serial key with `'` still refused; `lsl:it's` written and read back |
+| Mutants (`tests/mutate/rigfile.toml`) | `rig-203` to `rig-207`: 5 of 5 killed. The anchors of `rig-25` and `rig-110` moved; both killed |
+| `ysp.rigfile` 0.10.0.0 | `test_lsl_key_rule`; 28 pass (CPython 3.12, Linux, with `ysp.device`, `ysp.eye` and `ysp.dpx` installed) |
+| MEX `ysp_rigfile` 2.4.1 | An lsl key with `%27` bound, `%27%22` and `%0A` refused: `test_mex_rigfile.m` passes in MATLAB R2024a (55 checks; `ysp_device`, `ysp_eye` and `ysp_dpx` not built, so their parts skip) |
 
 ## Bindings
 

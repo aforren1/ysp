@@ -14,6 +14,9 @@
  *               producer thread into an inlet with a stream ring drained
  *               every 10 ms: samples, drops, gaps, the reader's time per
  *               sample, the measured rate, the ring's lag
+ *     keys      three outlets whose names need escapes, found by their
+ *               listed keys; two keys that try to add a term to the
+ *               resolve query find nothing (v0.4.0)
  *     lifecycle the 10 kHz outlet destroyed for 3 s and made again: LOST,
  *               RUNNING, one GAP record
  *   --quick (CI): 100 markers and 2000 clock brackets.
@@ -332,6 +335,67 @@ static void resolve_timeout(void) {
     ynet_inlet_close(&in);
 }
 
+/* Keys with escaped bytes against the real resolver (v0.4.0): each stream
+ * is listed with its escaped key and found by it, and a key that tries to
+ * end the XPath literal and add a term finds nothing, although the term
+ * it adds would match each of the three streams. */
+static void keys_check(void) {
+    static ynet_outlet o[3];
+    static ynet_inlet in;
+    static ynet_found f[64];
+    static const char* const okeys[3] = { "lsl:ysp-loop o'k%3A1:Markers:ysp-loop-keys",
+                                          "lsl:ysp-loop say \"hi\" 50%25:Markers:ysp-loop-keys",
+                                          "lsl:ysp-loop caf%C3%A9:Markers:ysp-loop-keys" };
+    static const char* const names[3] = { "ysp-loop o'k:1", "ysp-loop say \"hi\" 50%", "ysp-loop caf\xC3\xA9" };
+    static const char* const inject[2] = { "lsl:x%27 or source_id=%27ysp-loop-keys", "lsl:x%27 or %27%27=%27" };
+    ynet_outlet_desc od;
+    ynet_inlet_desc d;
+    ynet_stats st;
+    void* buf[8];
+    int i, j, n, hits;
+    for (i = 0; i < 3; i++) {
+        memset(&od, 0, sizeof od);
+        od.lib = &g_lib; od.role = "keys"; od.key = okeys[i]; od.device = (uint32_t)(10 + i);
+        CHECK(ynet_outlet_open(&o[i], &od));
+    }
+    n = ynet_resolve_all(&g_lib, f, 64, YRT_S(1));
+    for (i = 0; i < 3; i++) {
+        for (j = 0; j < n && strcmp(f[j].k.name, names[i]) != 0; j++) {}
+        CHECK(j < n);
+        if (j >= n) continue;
+        printf("keys: %s\n", f[j].key);
+        CHECK(f[j].key[0] != '\0' && ynet_key_match(okeys[i], f[j].key));
+        memset(&d, 0, sizeof d);
+        d.lib = &g_lib; d.role = "keys"; d.key = f[j].key; d.device = 20;
+        CHECK(ynet_inlet_open(&in, &d));
+        CHECK(ynet_inlet_wait_running(&in, YRT_S(5)) == YNET_RUNNING);
+        ynet_inlet_stats(&in, &st);
+        CHECK(strcmp(st.found.name, names[i]) == 0);
+        ynet_inlet_close(&in);
+    }
+    /* the term alone, as a predicate: each of the three streams */
+    hits = g_lib.resolve_bypred(buf, 8, "source_id='ysp-loop-keys'", 3, 1.0);
+    for (i = 0; i < hits && i < 8; i++) g_lib.destroy_streaminfo(buf[i]);
+    printf("keys: the injected term alone matches %d streams\n", hits);
+    CHECK(hits == 3);
+    for (i = 0; i < 2; i++) {
+        memset(&d, 0, sizeof d);
+        d.lib = &g_lib; d.role = "inject"; d.key = inject[i]; d.device = 21; d.resolve_ns = 500000000;
+        CHECK(ynet_inlet_open(&in, &d));
+        (void)yrt_sleep_ns(2000000000LL);
+        ynet_inlet_stats(&in, &st);
+        printf("keys: %s: %s, %llu resolves, %llu ambiguous\n", inject[i], ynet_state_name(st.state),
+               (unsigned long long)st.resolves, (unsigned long long)st.ambiguous);
+        CHECK(st.state == YNET_OPENING && st.ambiguous == 0 && st.resolves >= 1);
+        ynet_inlet_close(&in);
+    }
+    memset(&d, 0, sizeof d);
+    d.lib = &g_lib; d.role = "inject"; d.key = "lsl:x%27%22 or %27"; d.device = 21;
+    CHECK(!ynet_inlet_open(&in, &d));
+    ynet_inlet_close(&in);
+    for (i = 0; i < 3; i++) ynet_outlet_close(&o[i]);
+}
+
 static int spawn_child(const char* self, const char* lib, double secs) {
     char cmd[1024];
 #if defined(_WIN32)
@@ -395,6 +459,7 @@ int main(int argc, char** argv) {
     printf("liblsl %d from %s\n", (int)g_lib.version, g_lib.path);
     clock_check();
     resolve_timeout();
+    keys_check();
     printf("-- one process\n");
     recv_markers("lsl:ysp-loop-marks:Markers:ysp-loop", 1);
     recv_stream("lsl:ysp-loop-emg:EMG:ysp-loop", secs, 1, 1);

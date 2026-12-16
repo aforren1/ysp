@@ -58,7 +58,7 @@
  * with a cam struct of what the rig names (ysp_eye 2.2.0 opens it). 2.4.0
  * (ysp/rigfile.h v0.9.0): role eye has edf, false when the program opens
  * no data file on an EyeLink Host PC. */
-#define RM_BINDING_VERSION "2.4.0"
+#define RM_BINDING_VERSION "2.4.1"
 
 static void rm_destroy(void* p) { free(p); }
 
@@ -590,7 +590,8 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         rc = yrig_bind(p, pm_string(prhs[2], "role"), rm_family(prhs[3]), pm_string(prhs[4], "key"));
         if (rc == YRIG_ERR_FULL) rm_fail(rc, "bind: the profile has 32 roles (YRIG_MAX_ROLES)");
         if (rc != YRIG_OK)
-            rm_fail(rc, "bind: a role name of 1 to 31 of A-Z a-z 0-9 _ . -, a key below 160 bytes without a quote; "
+            rm_fail(rc, "bind: a role name of 1 to 31 of A-Z a-z 0-9 _ . -, a key below 160 bytes without a quote "
+                        "(an lsl key: no field, %XX decoded, with a control byte or both ' and \"); "
                         "'lsl:', 'eyelink:', 'pupil_neon:', 'pupil_core:', 'dpx:', 'mouse:' and 'webcam:' keys for "
                         "their own family only, an eyelink key a dotted IPv4 address, a pupil_neon or pupil_core key "
                         "a host and port (IPv6 for pupil_core only), a dpx key below 80 bytes, a mouse key 'mouse:' "
