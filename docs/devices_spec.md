@@ -268,6 +268,10 @@ and a reboot. Its form depends on the transport:
 | Network | `tcp:<host>:<port>` plus the identity the device reports | the device | none |
 | Vendor SDK | `<vendor>:<serial or address>` | the SDK | per SDK |
 
+In the serial and HID keys a field holds `%`, `:` and the bytes that a
+listing or a rig profile cannot carry as `%XX` (`ysp/device.h` v0.6.0,
+[Reference: match keys](device.md#reference-match-keys)).
+
 Besides the key, the family's **identify** step asks the device who it
 is, where the protocol allows it (an XID model query, a tracker's
 version string), and the log records the answer. A key that matches the

@@ -706,6 +706,15 @@ elseif(CMAKE_SYSTEM_NAME IN_LIST YSP_PLATFORMS_net)
                    "fetch it with: uv run --no-project python tools/vendor_lsl.py --write")
 endif()
 
+# ysp/device.h's match keys: a rig profile's key is the pattern, so
+# ydev_key_match() reads untrusted input. Self-driven
+# (tests/fuzz/device_key_fuzz.c: device_key_fuzz N [seed]); the seeds are a test.
+if(YSP_BUILD_TESTS AND TARGET test_device)
+    ysp_add_program(device_key_fuzz tests/fuzz/device_key_fuzz.c devices)
+    target_compile_definitions(device_key_fuzz PRIVATE YSP_FUZZ_SELF)
+    add_test(NAME device_key_fuzz_seeds COMMAND device_key_fuzz 0)
+endif()
+
 # ysp/eye.h: test_eye loads a fake libeyelink_core, built here, through the
 # header's real loader. With the EyeLink Developers Kit (libeyelink_core and
 # its headers; YSP_EYELINK_DIR for a kit outside the default paths) the

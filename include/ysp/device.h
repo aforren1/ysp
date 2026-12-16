@@ -1,4 +1,4 @@
-/* ysp/device.h - v0.5.2 - public domain single-header device layer
+/* ysp/device.h - v0.6.0 - public domain single-header device layer
  *
  *   A response box, a trigger box or a microcontroller board as a producer
  *   of ysp/input.h events with times on the ysp_rt clock, and as a target
@@ -71,6 +71,25 @@
  *   from another FTDI cable. "port:COM5" or "port:/dev/ttyACM0" names a
  *   port instead, which a replug can change. ydev_port_key() writes the
  *   key of a listed port; ydev_key_match() is the rule.
+ *   ESCAPES (v0.6.0). A field holds '%', a space, a control byte and a
+ *   byte above 0x7E as '%' and two hex digits ("%25", "%20"); vid, pid
+ *   and serial also hold ':' as "%3A", so a serial number "AB:12" is
+ *   "serial:0403:6001:AB%3A12:". The location is the last field and runs
+ *   to the end of the key, so its ':' stays as it is: a Linux key
+ *   "serial:16C0:0483:123:1-1.4:1.0" is the same as before v0.6.0, and
+ *   so is every key with none of these bytes. ydev_key_match() decodes
+ *   both keys before it compares (hex digits in either case, and "%3a"
+ *   matches ':'); a '%' without two hex digits is itself. A location
+ *   that holds no ':' names the USB port: it matches every interface on
+ *   it ("1-1.4" matches "1-1.4:1.0" and "1-1.4:1.1"); with the ':' it
+ *   names one interface, which tells apart the ports of an FT2232. Before
+ *   v0.6.0 every field ended at a ':', so a serial number with ':'
+ *   matched the wrong device or none, and a Linux key matched every
+ *   interface of its port. Escapes make a key longer: ydev_port_key()
+ *   writes at most YDEV_PORT_KEY_MAX - 1 (300) characters, and refuses
+ *   (returns -1, writes "") a key that does not fit its buffer, because
+ *   a cut key names another device. A key above 159 characters cannot be
+ *   a desc.key; name that device with fewer fields or with "port:".
  *   ydev_open() copies desc.key and desc.role into the handle, because the
  *   reader thread reads the key again at every reconnect: the caller's
  *   strings need not outlive the call. A key has at most YDEV_KEY_MAX - 1
@@ -349,6 +368,17 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.6.0 - MATCH KEYS, ESCAPES: ydev_port_key() writes '%', ':' (not in
+ *          the location), a space, control bytes and bytes above 0x7E as
+ *          %XX, and ydev_key_match() decodes them. A serial number with
+ *          ':' split into the wrong fields and matched the wrong device
+ *          or none. The location is the rest of the key: a location with
+ *          ':' (Linux "1-1.4:1.0") matches only that interface; one
+ *          without matches every interface of the port, as before. New
+ *          YDEV_PORT_KEY_MAX (301): ydev_port_key() refuses a key that
+ *          does not fit, as before. Keys with none of these bytes are
+ *          unchanged; a rig profile key of a device that has them is
+ *          written again (minor: the key of some devices changes).
  *   v0.5.2 - POSIX: the reader thread starts SCHED_OTHER, not with its
  *          creator's policy, so a no_elevate reader opened by an elevated
  *          frame thread is not SCHED_FIFO (ysp/rt.h v0.10.2, the same
@@ -405,6 +435,10 @@
  *          thread or manual polling, BRACKET fits with timer queries,
  *          match keys, identify, reconnect, records in a ysp/rt.h ring.
  *
+ *   STATUS: v0.6.0, 2026-12-16 (docs/device.md, "Match key escapes"):
+ *   tests/adapt/device_test.c checks the escapes, the unchanged keys and
+ *   the limits; tests/fuzz/device_key_fuzz.c, 20,000,000 inputs under
+ *   ASan and UBSan; Linux, GCC 12.2. No device with such a serial number.
  *   STATUS: v0.5.1, 2026-10-27 (docs/device.md, "Times without end"):
  *   tests/adapt/device_test.c waits with INT64_MAX and INT64_MAX - 1 ms,
  *   and runs retry_ns, probe_ns and pulse widths of INT64_MAX; MSVC,
@@ -446,9 +480,9 @@
 #define YSP_DEVICE_H_INCLUDED
 
 #define YDEV_VERSION_MAJOR 0
-#define YDEV_VERSION_MINOR 5
-#define YDEV_VERSION_PATCH 2
-#define YDEV_VERSION_STRING "0.5.2"
+#define YDEV_VERSION_MINOR 6
+#define YDEV_VERSION_PATCH 0
+#define YDEV_VERSION_STRING "0.6.0"
 
 #include "ysp/rt.h"
 #include "ysp/input.h"
@@ -511,6 +545,11 @@ typedef enum ydev_lifecycle {
  * copy of each (MATCH KEYS). A role is a name in ydev_roles. */
 #define YDEV_KEY_MAX  160
 #define YDEV_ROLE_MAX 32
+
+/* The longest key ydev_port_key() writes, with the NUL: every byte of a
+ * 63-byte serial number and a 31-byte location escaped (MATCH KEYS). A
+ * buffer of YDEV_KEY_MAX holds every key that can be a desc.key. */
+#define YDEV_PORT_KEY_MAX 301
 
 /* YDEV_REC_OUT flags (u16[18]) and ydev_out_info.flags. */
 #define YDEV_OUT_DEVICE_TIMED 0x0001u /* the device ends the pulse           */
@@ -709,7 +748,9 @@ YDEV_API const char* ydev_state_name(int state);
 /* The source entry (ysp/input.h SOURCES) of the instance's events. */
 YDEV_API yin_source ydev_source(const ydev_device* dev);
 
-/* The key of a listed port: "serial:<VID>:<PID>:<serial>:<location>". */
+/* The key of a listed port: "serial:<VID>:<PID>:<serial>:<location>",
+ * escaped (MATCH KEYS). Its length, or -1 and "" when it does not fit cap
+ * (never cut). */
 YDEV_API int  ydev_port_key(const yser_port_info* p, char* out, size_t cap);
 
 /* Whether key matches pattern (MATCH KEYS). */
@@ -914,7 +955,6 @@ YDEV_API ydev_transport ydev_parallel_transport(ypar_port* port);
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <ctype.h>
 
 #if defined(_WIN32)
     #ifndef WIN32_LEAN_AND_MEAN
@@ -995,49 +1035,115 @@ static int64_t ydev__after(int64_t t, int64_t d) {
 
 /* --- keys ---------------------------------------------------------------------- */
 
+/* A byte that a key field holds as %XX (MATCH KEYS): ':' would end the
+ * field and '%' would start an escape; a space, a control byte or a byte
+ * above 0x7E cannot be copied back from a listing, and invalid UTF-8 is not
+ * a JSON or Python string. ':' stays in the location: it is the last
+ * field, and Linux locations ("1-1.4:1.0") would otherwise change every
+ * Linux key in the rig profiles on disk. */
+static bool ydev__key_esc(unsigned char c, bool last) {
+    return c == '%' || (c == ':' && !last) || c <= 0x20 || c >= 0x7F;
+}
+
+/* Appends s (at most max bytes) escaped to out at at; (size_t)-1 when the
+ * result would pass lim characters. */
+static size_t ydev__key_put(char* out, size_t at, size_t lim, const char* s, size_t max, bool last) {
+    static const char hex[] = "0123456789ABCDEF";
+    size_t i;
+    for (i = 0; i < max && s[i]; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (ydev__key_esc(c, last)) {
+            if (at + 3 > lim) return (size_t)-1;
+            out[at++] = '%';
+            out[at++] = hex[c >> 4];
+            out[at++] = hex[c & 15];
+        } else {
+            if (at + 1 > lim) return (size_t)-1;
+            out[at++] = (char)c;
+        }
+    }
+    return at;
+}
+
 YDEV_API int ydev_port_key(const yser_port_info* p, char* out, size_t cap) {
-    char tmp[256];          /* holds the longest key: 7 + 4 + 4 + 63 + 31 + 3 */
-    int n;
+    char head[24];
+    size_t at;
     if (!p || !out || cap == 0) return -1;
-    n = snprintf(tmp, sizeof tmp, "serial:%04X:%04X:%s:%s", (unsigned)p->vid, (unsigned)p->pid,
-                 p->serial_number, p->location);
-    if (n < 0 || (size_t)n >= cap) { out[0] = '\0'; return -1; }
-    memcpy(out, tmp, (size_t)n + 1);
-    return n;
+    at = (size_t)snprintf(head, sizeof head, "serial:%04X:%04X:", (unsigned)p->vid, (unsigned)p->pid);
+    /* a key cut to fit would name another device or none: refused */
+    if (at >= cap) { out[0] = '\0'; return -1; }
+    memcpy(out, head, at);
+    /* size - 1 bytes of each field, NUL or not: the bound of YDEV_PORT_KEY_MAX */
+    at = ydev__key_put(out, at, cap - 1, p->serial_number, sizeof p->serial_number - 1, false);
+    if (at == (size_t)-1 || at + 1 > cap - 1) { out[0] = '\0'; return -1; }
+    out[at++] = ':';
+    at = ydev__key_put(out, at, cap - 1, p->location, sizeof p->location - 1, true);
+    if (at == (size_t)-1) { out[0] = '\0'; return -1; }
+    out[at] = '\0';
+    return (int)at;
 }
 
-/* One ':'-separated field of s starting at *i, into f (cut to cap). */
-static void ydev__field(const char* s, size_t* i, char* f, size_t cap) {
-    size_t n = 0;
-    while (s[*i] && s[*i] != ':') {
-        if (n + 1 < cap) f[n++] = s[*i];
-        (*i)++;
-    }
-    if (s[*i] == ':') (*i)++;
-    f[n] = '\0';
+static int ydev__hexv(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    return -1;
 }
 
-static bool ydev__ieq(const char* a, const char* b) {
-    while (*a && *b) {
-        if (tolower((unsigned char)*a) != tolower((unsigned char)*b)) return false;
-        a++; b++;
+/* The next byte of the field at s[*i], decoded; -1 at the field's end (a
+ * ':' ends every field but the last). A '%' without two hex digits is
+ * itself, so a key typed by hand always parses. */
+static int ydev__key_byte(const char* s, size_t* i, bool last) {
+    unsigned char c = (unsigned char)s[*i];
+    int h, l;
+    if (!c || (c == ':' && !last)) return -1;
+    if (c == '%' && (h = ydev__hexv(s[*i + 1])) >= 0 && (l = ydev__hexv(s[*i + 2])) >= 0) {
+        *i += 3;
+        return h * 16 + l;
     }
-    return *a == *b;
+    (*i)++;
+    return c;
+}
+
+/* ASCII only: tolower() of a byte above 0x7F depends on the locale. */
+static int ydev__lower(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
+
+/* Whether the pattern's field at p[*i] matches the key's at k[*j]; on a
+ * match both move past the field. */
+static bool ydev__field_match(const char* p, size_t* i, const char* k, size_t* j, bool last) {
+    bool whole = !last;
+    size_t t;
+    int a, b;
+    if (!p[*i] || (p[*i] == ':' && !last)) {          /* empty: anything */
+        if (p[*i]) (*i)++;
+        while (ydev__key_byte(k, j, last) >= 0) {}
+        if (k[*j]) (*j)++;
+        return true;
+    }
+    /* a location without ':' names the USB port, so any interface on it
+     * matches (the key's location up to its ':'), as before v0.6.0 */
+    if (last)
+        for (t = *i; (a = ydev__key_byte(p, &t, true)) >= 0;)
+            if (a == ':') whole = true;
+    do {
+        a = ydev__key_byte(p, i, last);
+        b = ydev__key_byte(k, j, last);
+        if (b == ':' && !whole) b = -1;
+        if (ydev__lower(a) != ydev__lower(b)) return false;
+    } while (a >= 0);
+    if (p[*i]) (*i)++;
+    if (k[*j]) (*j)++;
+    return true;
 }
 
 YDEV_API bool ydev_key_match(const char* pattern, const char* key) {
-    size_t i = 0, j = 0;
-    int k;
+    size_t i = 7, j = 7;
+    int f;
     if (!pattern || !key) return false;
     if (strncmp(pattern, "port:", 5) == 0) return strncmp(key, "port:", 5) == 0 && strcmp(pattern + 5, key + 5) == 0;
     if (strncmp(pattern, "serial:", 7) != 0 || strncmp(key, "serial:", 7) != 0) return false;
-    i = 7; j = 7;
-    for (k = 0; k < 4; k++) {
-        char fp[96], fk[96];
-        ydev__field(pattern, &i, fp, sizeof fp);
-        ydev__field(key, &j, fk, sizeof fk);
-        if (fp[0] && !ydev__ieq(fp, fk)) return false;
-    }
+    for (f = 0; f < 4; f++)
+        if (!ydev__field_match(pattern, &i, key, &j, f == 3)) return false;
     return true;
 }
 
@@ -1047,7 +1153,7 @@ static void* ydev__ser_open(void* user, const char* key, char* found, size_t fou
     ydev_device* dev = (ydev_device*)user;
     yser_port_info info[32];
     yser_desc sd;
-    char k[256];
+    char k[YDEV_PORT_KEY_MAX];
     const char* name = NULL;
     int n, i;
     if (strncmp(key, "port:", 5) == 0) {

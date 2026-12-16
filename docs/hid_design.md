@@ -444,10 +444,12 @@ PJRC's [Raw HID page](https://www.pjrc.com/teensy/rawhid.html) gives
 0x0480 for its older example code; the Teensy 4 core gives 0x0486.
 
 A serial number may hold a colon or a byte that a key cannot carry.
-`yhid_key()` writes such a byte as `%XX` (and `%` as `%25`), and the match
-compares the encoded forms. `ydev_port_key()` writes the serial number as
-it is today, so a serial key with a colon in its serial number would
-split wrongly; no such device is known.
+`yhid_key()` uses the escapes of `ysp/device.h` v0.6.0
+([Reference: match keys](device.md#reference-match-keys)): it writes
+`%`, `:`, a space, control bytes and bytes above 0x7E as `%XX` in
+upper-case hex, and the match decodes both keys before it compares, as
+`ydev_key_match()` does. Every field of this key escapes `:`: the
+interface, not the serial number, is the last field, and it is decimal.
 
 The usage pair is the top-level collection's. On Windows each collection
 is its own device interface; on Linux one hidraw node and on macOS one

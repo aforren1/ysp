@@ -713,6 +713,127 @@ static void test_keys(void) {
     printf("  match keys: ok\n");
 }
 
+/* The key of a port with these fields, into k (YDEV_PORT_KEY_MAX). */
+static int key_of(char* k, size_t cap, unsigned vid, unsigned pid, const char* ser, const char* loc) {
+    yser_port_info p;
+    memset(&p, 0, sizeof p);
+    p.vid = (uint16_t)vid; p.pid = (uint16_t)pid;
+    snprintf(p.serial_number, sizeof p.serial_number, "%s", ser);
+    snprintf(p.location, sizeof p.location, "%s", loc);
+    return ydev_port_key(&p, k, cap);
+}
+
+/* v0.6.0: escapes in keys (MATCH KEYS). */
+static void test_key_escapes(void) {
+    char k[YDEV_PORT_KEY_MAX], k2[YDEV_PORT_KEY_MAX];
+    yser_port_info p;
+    int n, i;
+    /* keys without escaped bytes are the v0.5.2 bytes */
+    CHECK(key_of(k, sizeof k, 0x16C0, 0x0483, "123", "1-1.4:1.0") > 0 && strcmp(k, "serial:16C0:0483:123:1-1.4:1.0") == 0);
+    CHECK(key_of(k, sizeof k, 0x0403, 0x6001, "FT4ABC12", "A") > 0 && strcmp(k, "serial:0403:6001:FT4ABC12:A") == 0);
+    CHECK(key_of(k, sizeof k, 0x0403, 0x6001, "", "") == 18 && strcmp(k, "serial:0403:6001::") == 0);
+    CHECK(key_of(k, sizeof k, 0x16C0, 0x0483, "", "1-2:1.0") > 0 && strcmp(k, "serial:16C0:0483::1-2:1.0") == 0);
+    CHECK(ydev_key_match("serial:16C0:0483::", k) && ydev_key_match("serial:16C0:0483:", k));
+    CHECK(!ydev_key_match("serial:16C0:0483:X:", k));
+    CHECK(key_of(k, sizeof k, 0x2341, 0x0043, "A~!\"#$&'()*+,-./;<=>?@[\\]^_`{|}", "") > 0 &&
+          strcmp(k, "serial:2341:0043:A~!\"#$&'()*+,-./;<=>?@[\\]^_`{|}:") == 0);
+
+    /* ':' in a serial number */
+    CHECK(key_of(k, sizeof k, 0x0403, 0x6001, "AB:12", "") > 0 && strcmp(k, "serial:0403:6001:AB%3A12:") == 0);
+    CHECK(ydev_key_match(k, k));
+    CHECK(ydev_key_match("serial:0403:6001:AB%3A12:", k));
+    CHECK(ydev_key_match("serial:0403:6001:ab%3a12", k));      /* hex digits in either case */
+    CHECK(ydev_key_match("serial:::%41%42%3A%31%32", k));       /* any byte may be escaped */
+    CHECK(!ydev_key_match("serial:0403:6001:AB", k));
+    CHECK(!ydev_key_match("serial:0403:6001:AB:12", k));         /* the v0.5.2 key splits there */
+    CHECK(!ydev_key_match("serial:0403:6001:AB%3A1", k));
+    CHECK(!ydev_key_match("serial:0403:6001:AB%3A123", k));
+    CHECK(key_of(k2, sizeof k2, 0x0403, 0x6001, "AB", "12") > 0 && !ydev_key_match(k, k2) && !ydev_key_match(k2, k));
+    CHECK(key_of(k, sizeof k, 0x0403, 0x6001, ":::", "") > 0 && strcmp(k, "serial:0403:6001:%3A%3A%3A:") == 0);
+    CHECK(ydev_key_match("serial:::%3a%3A%3a:", k) && !ydev_key_match("serial:::%3A%3A:", k));
+
+    /* '%' in a serial number; a '%' without two hex digits is itself */
+    CHECK(key_of(k, sizeof k, 0x0403, 0x6001, "50%", "") > 0 && strcmp(k, "serial:0403:6001:50%25:") == 0);
+    CHECK(ydev_key_match("serial:::50%25", k) && ydev_key_match("serial:::50%", k) && ydev_key_match(k, k));
+    CHECK(!ydev_key_match("serial:::50", k) && !ydev_key_match("serial:::50%2", k));
+    CHECK(key_of(k, sizeof k, 0x0403, 0x6001, "%zz%4", "") > 0 && strcmp(k, "serial:0403:6001:%25zz%254:") == 0);
+    CHECK(ydev_key_match("serial:::%zz%4", k) && ydev_key_match("serial:::%25zz%254", k));
+    CHECK(key_of(k, sizeof k, 0x0403, 0x6001, "%41", "") > 0 && strcmp(k, "serial:0403:6001:%2541:") == 0);
+    CHECK(!ydev_key_match("serial:::%41", k));                    /* that is "A" */
+    CHECK(ydev_key_match("serial:::%2541", k));
+
+    /* a space, control bytes and bytes above 0x7E */
+    CHECK(key_of(k, sizeof k, 0x0403, 0x6001, "A B\x01\x7F\xC3\xA9", " x") > 0 &&
+          strcmp(k, "serial:0403:6001:A%20B%01%7F%C3%A9:%20x") == 0);
+    CHECK(ydev_key_match(k, k) && ydev_key_match("serial:::a%20b%01%7f%c3%a9", k));
+    CHECK(!ydev_key_match("serial:::a%20b%01%7f%c3%89", k));      /* 0x89 is not 0xA9: case folds ASCII only */
+    CHECK(ydev_key_match("serial::::%20X", k) && !ydev_key_match("serial::::x", k));
+
+    /* the location: the rest of the key; '%' escaped, ':' kept */
+    CHECK(key_of(k, sizeof k, 0x16C0, 0x0483, "", "a%b:c") > 0 && strcmp(k, "serial:16C0:0483::a%25b:c") == 0);
+    CHECK(ydev_key_match(k, k) && ydev_key_match("serial::::A%25B:C", k) && ydev_key_match("serial::::a%25b%3Ac", k));
+    CHECK(ydev_key_match("serial::::a%25b", k) && !ydev_key_match("serial::::a%25b:d", k));
+    CHECK(key_of(k, sizeof k, 0x16C0, 0x0483, "S1", "1-1.4:1.0") > 0);
+    CHECK(key_of(k2, sizeof k2, 0x16C0, 0x0483, "S1", "1-1.4:1.1") > 0);
+    CHECK(ydev_key_match("serial:16C0:0483:S1:1-1.4:1.0", k) && !ydev_key_match("serial:16C0:0483:S1:1-1.4:1.0", k2));
+    CHECK(ydev_key_match("serial:16C0:0483::1-1.4%3A1.1", k2) && !ydev_key_match("serial:16C0:0483::1-1.4%3A1.1", k));
+    CHECK(ydev_key_match("serial:16C0:0483::1-1.4", k) && ydev_key_match("serial:16C0:0483::1-1.4", k2));
+    CHECK(!ydev_key_match("serial:16C0:0483::1-1", k) && !ydev_key_match("serial:16C0:0483::1-1.4:1", k));
+    CHECK(!ydev_key_match("serial:16C0:0483::1-1.4:1.0:", k));
+    CHECK(!ydev_key_match("serial:16C0:0483::1-1.4.1", k));
+    CHECK(!ydev_key_match("serial:16C0:0483:S1:1-1.4:1.0", "serial:16C0:0483:S1:1-1.4"));
+
+    /* the longest key: every serial and location byte escaped */
+    memset(&p, 0, sizeof p);
+    p.vid = 0xFFFF; p.pid = 0xFFFF;
+    memset(p.serial_number, ':', sizeof p.serial_number - 1);
+    memset(p.location, '%', sizeof p.location - 1);
+    n = ydev_port_key(&p, k, YDEV_PORT_KEY_MAX);
+    CHECK(n == YDEV_PORT_KEY_MAX - 1 && (int)strlen(k) == n && k[n] == '\0');
+    CHECK(ydev_key_match(k, k) && ydev_key_match("serial:ffff:ffff::", k));
+    CHECK(ydev_port_key(&p, k2, YDEV_PORT_KEY_MAX - 1) == -1 && k2[0] == '\0');   /* refused, not cut */
+    CHECK(ydev_port_key(&p, k2, YDEV_KEY_MAX) == -1 && k2[0] == '\0');
+    /* a field without its NUL: its first size - 1 bytes, as a C string in it */
+    memset(&p, 0, sizeof p);
+    memset(p.serial_number, 'S', sizeof p.serial_number);
+    memset(p.location, '%', sizeof p.location);
+    n = ydev_port_key(&p, k, YDEV_PORT_KEY_MAX);
+    CHECK(n == YDEV_PORT_KEY_MAX - 1 - 2 * 63 && k[17] == 'S' && k[17 + 62] == 'S' && k[17 + 63] == ':' && strcmp(k + n - 3, "%25") == 0);
+    /* YDEV_KEY_MAX - 1 characters fit a desc.key's buffer; one more does not */
+    {
+        char ser[48], loc[2];
+        memset(ser, ':', 47); ser[47] = '\0';                      /* 17 + 141 + 1 = 159 */
+        CHECK(key_of(k, YDEV_KEY_MAX, 0x0403, 0x6001, ser, "") == YDEV_KEY_MAX - 1);
+        CHECK(ydev_key_match(k, k));
+        loc[0] = 'L'; loc[1] = '\0';
+        CHECK(key_of(k, YDEV_KEY_MAX, 0x0403, 0x6001, ser, loc) == -1 && k[0] == '\0');
+        CHECK(key_of(k, YDEV_KEY_MAX + 1, 0x0403, 0x6001, ser, loc) == YDEV_KEY_MAX);
+        /* refused in the serial field and at its ':' too */
+        CHECK(key_of(k, 19, 0x0403, 0x6001, "", "") == 18 && key_of(k, 18, 0x0403, 0x6001, "", "") == -1 &&
+              key_of(k, 17, 0x0403, 0x6001, "", "") == -1 && key_of(k, 1, 0x0403, 0x6001, "", "") == -1 && k[0] == 0);
+        CHECK(key_of(k, 20, 0x0403, 0x6001, ":", "") == -1 && k[0] == '\0');
+        CHECK(key_of(k, 21, 0x0403, 0x6001, ":", "") == -1 && key_of(k, 22, 0x0403, 0x6001, ":", "") == 21);
+        CHECK(key_of(k, 22, 0x0403, 0x6001, ":", "L") == -1 && key_of(k, 23, 0x0403, 0x6001, ":", "L") == 22);
+        CHECK(key_of(k, 24, 0x0403, 0x6001, ":", "%") == -1 && key_of(k, 25, 0x0403, 0x6001, ":", "%") == 24);
+    }
+
+    /* every byte, alone in each field: the key matches itself and its
+     * serial field alone, and no other byte */
+    for (i = 1; i < 256; i++) {
+        char s[2], pat[64];
+        s[0] = (char)i; s[1] = '\0';
+        CHECK(key_of(k, sizeof k, 1, 2, s, "") > 0);
+        CHECK(ydev_key_match(k, k));
+        CHECK(strchr(k + 17, ':') && strchr(k + 17, ':')[1] == '\0');   /* one separator left */
+        snprintf(pat, sizeof pat, "serial:::%%%02x", (unsigned)i);
+        CHECK(ydev_key_match(pat, k));
+        snprintf(pat, sizeof pat, "serial:::%%%02X", (unsigned)(i ^ 0x01));
+        CHECK(!ydev_key_match(pat, k));
+        CHECK(key_of(k, sizeof k, 1, 2, "", s) > 0 && ydev_key_match(k, k));
+    }
+    printf("  match key escapes: ok\n");
+}
+
 static void test_desc(void) {
     ydev_desc d = desc_for(YBOX_LINE);
     ydev_desc e;
@@ -2189,6 +2310,7 @@ static void test_out_timing(void) {
 int main(void) {
     printf("device_test: ysp/device.h %s, %d-byte instance\n", ydev_version(), (int)sizeof(ydev_device));
     test_keys();
+    test_key_escapes();
     test_desc();
     test_line_unplug();
     test_xid();

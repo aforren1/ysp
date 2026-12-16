@@ -89,6 +89,15 @@ jobs:
           gcc -std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -DYSP_FUZZ_SELF -Iinclude -o eye_mouse_self tests/fuzz/eye_mouse_fuzz.c -lm -ldl -lpthread
           ./eye_mouse_self 300000
 
+      # ysp/device.h's match keys (a rig profile's key is the pattern)
+      # under ASan and UBSan (ctest runs only the seeds). 1M inputs: 6 s on
+      # the Linux desktop.
+      - name: ysp/device.h match keys, fuzzed
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          gcc -std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -DYSP_FUZZ_SELF -Iinclude -o device_key_self tests/fuzz/device_key_fuzz.c -lm -lpthread
+          ./device_key_self 1000000
+
       # ysp/timeline.h's op tables, periodic segments and slot reads under
       # ASan and UBSan (ctest runs only the seeds). 200k tables: 15 s on
       # the Linux desktop.
