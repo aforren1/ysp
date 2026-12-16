@@ -431,11 +431,18 @@ def test_bound_tween_drives_the_stimulus_and_replays(sg):
         assert c == pytest.approx(k, abs=1e-6) and x == pytest.approx(-100 + 200 * k, abs=1e-4)
     assert first[0] == (0.0, -100.0) and max(first.items())[1] == (1.0, 100.0)
     again = run(60)                                # a rewind: the same values, bit for bit
+    # The runs share only the onsets neither dropped, few on a loaded host
+    # at a 4 ms period; both start at 0, so common is never empty. Every
+    # frame of both runs against the channel at its own trial time (base 1
+    # anchored at RT 0: the base time is the RT time)
     common = sorted(set(first) & set(again))
-    assert len(common) >= 30
-    assert [again[t] for t in common] == [first[t] for t in common]
-    # a seek to a trial time of the first run: the same values there
-    t = common[len(common) // 2]
+    assert common and [again[t] for t in common] == [first[t] for t in common]
+    tl.anchor(1, 0.0)
+    for run_values in (first, again):
+        for t, v in run_values.items():
+            assert v == (tl.value_at("contrast", t / 1e9), tl.value_at("x", t / 1e9))
+    # a seek to a trial time of the first run inside the ramp: the same values there
+    t = max(t for t in first if t < 0.2e9)
     f = s.begin()
     tl.skip(1, f.onset, t / 1e9)
     g.frame(gab)

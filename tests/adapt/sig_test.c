@@ -6880,6 +6880,58 @@ static void test_v2_gap_shift(void) {
         CHECK(st.late_unverified == 0 && st.late_far == 0 && v2_hits(2, NULL) == 0);
     }
 }
+/* v0.8.1: a waiting group's logged arm with the number of a gap call
+ * (mutant 416). A state call lets waiting groups in before it takes its
+ * own number, so a group's logged arm takes the number of the call made
+ * before it. Here that call is Q, the set of X (key 12: M is at 12), and
+ * T, the set of Y (key 14: M3 is at 14), lets in W: arm p at 12, which
+ * waits (p's inputs are at 8 and 1). Q and W tie at 12, and W's arm was
+ * made first, so W goes before Q, and before ysig_disarm_at(d, 20), in
+ * the log. At the gap's end a search by number alone meets W's arm
+ * first, finds it in place, and does not place Q: Q stays after
+ * disarm_at(d), the feed at 16 goes before disarm_at(d) with X's old
+ * offset, and the hit at 18 stands with no late_hits_voided. With Q at
+ * its key the feed reads 0, and the hit at 18 is voided. v 0, the control:
+ * no set of Y; the feed lets W in */
+static void test_v2_gap_wp(void) {
+    ysig_stats st;
+    int v;
+    g_where = "a gap call's number on a waiting group's arm";
+    for (v = 0; v < 2; v++) {
+        ysig_node n[12];
+        int64_t t = 0;
+        n[0] = src_node(YIN_KIND_PEN, YIN_AXIS_POSITION, 1, 1); n[0].history = 64;
+        n[1] = ysig_node_of(YSIG_OP_OFFSET, 0, -1); n[1].history = 64;   /* X */
+        n[2] = ysig_node_of(YSIG_OP_DETECT, 1, -1); n[2].p[YSIG_DETECT_LEVEL] = 5; n[2].p[YSIG_DETECT_HOLD] = 0.010;
+        n[2].p[YSIG_DETECT_START] = 1; n[2].history = 64;                /* d */
+        n[3] = src_node(YIN_KIND_PEN, YIN_AXIS_POSITION, 3, 1); n[3].history = 64;
+        n[4] = ysig_node_of(YSIG_OP_SUM, 2, 3); n[4].history = 64;        /* M */
+        n[5] = src_node(YIN_KIND_PEN, YIN_AXIS_POSITION, 4, 1); n[5].history = 64;
+        n[6] = ysig_node_of(YSIG_OP_OFFSET, 5, -1); n[6].history = 64;   /* Y */
+        n[7] = ysig_node_of(YSIG_OP_SUM, 2, 6); n[7].history = 64;
+        n[8] = ysig_node_of(YSIG_OP_DETECT, 7, -1); n[8].p[YSIG_DETECT_LEVEL] = 100; n[8].p[YSIG_DETECT_START] = 1;
+        n[8].history = 64;                                                 /* p */
+        n[9] = src_node(YIN_KIND_PEN, YIN_AXIS_POSITION, 2, 1); n[9].history = 64;
+        n[10] = ysig_node_of(YSIG_OP_SUM, 6, 9); n[10].history = 64;      /* M3 */
+        n[11] = src_node(YIN_KIND_PEN, YIN_AXIS_POSITION, 5, 1); n[11].history = 64;
+        if (!rp_open(n, 12, 4, 0, false, false)) return;
+        rp_feed(1 * MS, 0, YIN_AXIS_POSITION, 4);
+        rp_feed(8 * MS, 9, YIN_AXIS_POSITION, 1);
+        rp_feed(12 * MS, 0, YIN_AXIS_POSITION, 3);
+        rp_feed(14 * MS, 0, YIN_AXIS_POSITION, 2);
+        CHECK(ysig_arm(&g_rp, 2, 8 * MS));
+        CHECK(ysig_disarm_at(&g_rp, 2, 20 * MS));
+        CHECK(v2_hits(2, &t) == 1 && t == 18 * MS);
+        CHECK(ysig_arm(&g_rp, 8, 12 * MS) && g_rp.wt->n == 1);
+        CHECK(ysig_set(&g_rp, 1, YSIG_OFFSET_D_X, -9) && g_rp.wt->n == 1);
+        if (v) CHECK(ysig_set(&g_rp, 6, YSIG_OFFSET_D_X, 0.5) && g_rp.wt->n == 0);
+        rp_feed(16 * MS, 9, YIN_AXIS_POSITION, 1);   /* ends the gap; late behind disarm_at(d) */
+        ysig_get_stats(&g_rp, &st);
+        CHECK(g_rp.wt->n == 0);
+        CHECK(st.late_hits_voided == 1 && st.arm_hits_superseded == 0 && st.arm_hits_retracted == 0);
+        CHECK(st.late_unverified == 0 && st.late_far == 0 && v2_hits(2, NULL) == 0);
+    }
+}
 /* v0.8.1: the late hint (ysig__late_place()). A frame loop keys each frame
  * at an onset 7 ms ahead of its poll, so each sample of the next batch is
  * late and goes before the frame. This build checks every scan that
@@ -9383,6 +9435,7 @@ int main(void) {
     test_late_present_group();
     test_v2_plain_disarm();
     test_v2_gap_shift();
+    test_v2_gap_wp();
     test_late_hint();
     test_v2_old_shapes();
     test_v2_present_key();
