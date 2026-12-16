@@ -379,7 +379,8 @@ static mxArray* em_stats(em_eye* t) {
                                "no_sink", "marks", "marks_failed", "probes", "probe_timeouts", "last_rx", "latency",
                                "latency_max", "busy", "bracket_minus_sdk", "measured_hz", "last_result", "bracket",
                                "sdk", "queued", "queue_events", "queue_dropped", "queue_max_used", "queue_capacity",
-                               "stream_capacity", "stream_pending", "stream_dropped", "tracker_mode" };
+                               "stream_capacity", "stream_pending", "stream_dropped", "tracker_mode",
+                               "commands_failed" };
     yeye_stats st;
     yeb_queue* q = &t->b.q;
     mxArray* s;
@@ -410,6 +411,7 @@ static mxArray* em_stats(em_eye* t) {
     em_set(s, "measured_hz", em_d(st.measured_hz));
     em_set(s, "last_result", em_name(YEB_ERROR_CODE, st.last_result));
     em_set(s, "tracker_mode", em_d(st.tracker_mode));
+    em_set(s, "commands_failed", em_d(st.commands_failed));
     em_set(s, "bracket", em_fit(&st.bracket));
     em_set(s, "sdk", em_fit(&st.sdk));
     yeb_lock(&q->lock);
@@ -553,28 +555,41 @@ static void em_cam(const mxArray* s, yeye_cam_desc* cd) {
     }
 }
 
-/* A cell of strings for the desc (restore): mxMalloc'd strings, which the
- * header copies at open; their content is the header's to check. */
+/* A cell of strings for the desc (restore, commands): one mxMalloc'd
+ * string, a line each, as the header takes them (it copies them at open).
+ * An entry that is empty or holds a line break would shift the header's
+ * numbering; the rest is the header's to check. NULL for an empty cell. */
 #define EM_LIST_MAX 16
-static int em_strlist(const mxArray* v, const char* what, const char** out) {
-    size_t i, n;
+static const char* em_strlist(const mxArray* v, const char* what) {
+    size_t i, n, at = 0;
+    char* out;
     if (!mxIsCell(v)) pm_err("arg", "%s: a cell array of strings", what);
     n = mxGetNumberOfElements(v);
     if (n > EM_LIST_MAX) pm_err("arg", "%s: at most %d entries", what, EM_LIST_MAX);
+    if (n == 0) return NULL;
+    out = (char*)mxMalloc(n * 256 + 1);
     for (i = 0; i < n; i++) {
         const mxArray* c = mxGetCell(v, (mwIndex)i);
+        char* s;
+        size_t k;
         if (!c || !mxIsChar(c)) pm_err("arg", "%s{%d}: a string", what, (int)i + 1);
-        out[i] = mxArrayToString(c);
+        s = mxArrayToString(c);
+        k = s ? strlen(s) : 0;
+        if (k < 1 || k > 255 || memchr(s, '\n', k))
+            pm_err("arg", "%s{%d}: 1 to 255 characters, no line break", what, (int)i + 1);
+        memcpy(out + at, s, k);
+        at += k;
+        out[at++] = '\n';
     }
-    return (int)n;
+    out[at - 1] = '\0';
+    return out;
 }
 
 static void cmd_open(mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
     static const char* const fields[] = { "backend", "address", "port", "role", "device", "lib_path", "dummy",
                                           "screen", "gaze_events", "stream", "queue", "clock", "msg_offset", "probe",
                                           "max_width", "retry", "silent", "poll", "no_elevate", "neon_tcp", "fake",
-                                          "serial", "mouse", "cam", "restore" };
-    const char* rs_ptr[EM_LIST_MAX];
+                                          "serial", "mouse", "cam", "restore", "commands" };
     const mxArray* s;
     const mxArray* v;
     yeye_desc d;
@@ -648,7 +663,8 @@ static void cmd_open(mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
     if ((v = pm_field(s, "no_elevate"))) d.no_elevate = pm_bool(v, "no_elevate") != 0;
     if ((v = pm_field(s, "neon_tcp"))) d.neon_tcp = pm_bool(v, "neon_tcp") != 0;
     if ((v = pm_field(s, "serial"))) d.serial = pm_string(v, "serial");
-    if ((v = pm_field(s, "restore")) && (d.n_restore = em_strlist(v, "restore", rs_ptr)) > 0) d.restore = rs_ptr;
+    if ((v = pm_field(s, "restore"))) d.restore = em_strlist(v, "restore");
+    if ((v = pm_field(s, "commands"))) d.commands = em_strlist(v, "commands");
     if ((v = pm_field(s, "fake"))) fake = pm_bool(v, "fake");
     if (fake && d.backend != YEYE_BACKEND_EYELINK) pm_err("arg", "fake: only with backend 'eyelink'");
     if (fake && d.lib_path) pm_err("arg", "fake: no lib_path with the fake");
@@ -1023,7 +1039,7 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
     }
     if (strcmp(cmd, "saved") == 0) {
         em_eye* t = em_open_get(prhs[1]);
-        int n = t->b.e->d.n_restore, k, rc;
+        int n = t->b.e->rs_n, k, rc;
         mxArray *names = mxCreateCellMatrix(1, (mwSize)n), *vals = mxCreateCellMatrix(1, (mwSize)n);
         char value[YEYE_VALUE_MAX];
         for (k = 0; k < n; k++) {

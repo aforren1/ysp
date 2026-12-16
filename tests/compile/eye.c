@@ -133,13 +133,19 @@ int main(void) {
     ok = ok && g_api.saved(&e, 0, NULL, 0) == YEYE_ERR_STATE && YEYE_CMD_RESTORE == 3u;
     ok = ok && g_api.notify(&e, "ysp.x", NULL, 0, 0) == YEYE_ERR_STATE && YEYE_CMD_NOTIFY == 4u;
     ok = ok && g_api.notify(&e, "", NULL, 0, 0) == YEYE_ERR_ARG && YEYE_NOTIFY_MAX == 1024;
-    {   /* v0.7.0: a restore list on a backend that reads no variables */
-        static const char* const names[] = { "sample_rate" };
+    {   /* v0.7.0: connect commands on a backend that takes none */
         yeye_desc c = d;
         c.backend = YEYE_BACKEND_PUPIL_NEON;
         c.address = "127.0.0.1";
-        c.restore = names;
-        c.n_restore = 1;
+        c.commands = "x";
+        ok = ok && !g_api.open(&e, &c) && strstr(g_api.error(&e), "takes no commands") != NULL &&
+             YEYE_CMD_CONNECT == 5u && YEYE_COMMANDS_MAX == 16;
+    }
+    {   /* v0.7.0: a restore list on a backend that reads no variables */
+        yeye_desc c = d;
+        c.backend = YEYE_BACKEND_PUPIL_NEON;
+        c.address = "127.0.0.1";
+        c.restore = "sample_rate";
         ok = ok && !g_api.open(&e, &c) && strstr(g_api.error(&e), "desc.restore") != NULL;
     }
     ok = ok && g_api.stream_init(&s, mem, sizeof mem) == 0 && g_api.stream_capacity(&s) == 64;

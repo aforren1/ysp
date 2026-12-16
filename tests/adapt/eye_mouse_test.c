@@ -670,7 +670,6 @@ static void test_cal(void) {
 /* --- marks, recording, commands, a full feed ring ------------------------------------ */
 
 static void test_marks(void) {
-    static const char* const names[] = { "sample_rate" };
     yeye_desc d;
     yeye_mouse_desc m;
     const yrt_event* r;
@@ -679,8 +678,8 @@ static void test_marks(void) {
     m.clock_offset_ns = YRT_S(5);
     m.drift_ppm = 0.0;
     /* v0.7.0: an EyeLink program's restore list runs; nothing is saved */
-    d.restore = names;
-    d.n_restore = 1;
+    d.restore = "sample_rate";
+    d.commands = "calibration_type = HV5";   /* and its connect commands: logged, ignored */
     CHECK(open_manual(&d));
     CHECK(yeye_mouse_feed(&g_e, 1, 1, T0, 0) == YEYE_OK);
     run_to(T0 + YRT_MS(10), YRT_US(500));
@@ -712,18 +711,21 @@ static void test_marks(void) {
         CHECK(yeye_saved(&g_e, 0, rb, sizeof rb) == YEYE_ERR_NA);
         r = find_rec(YEYE_REC_COMMAND, 0);
         CHECK(r && r->u.u32[1] == YEYE_CMD_SAVE && r->u.i32[0] == YEYE_ERR_NA);
+        r = find_rec(YEYE_REC_COMMAND, 1);
+        CHECK(r && r->u.u32[1] == YEYE_CMD_CONNECT && r->u.i32[0] == YEYE_OK);
+        CHECK(find_text("cmd calibration_type = HV5"));
     }
     /* a command: taken, logged, not acted on */
     CHECK(yeye_command(&g_e, "calibration_type = HV5", NULL, 0, 0) == YEYE_OK);
     run_to(T0 + YRT_MS(66), YRT_US(500));
-    r = find_rec(YEYE_REC_COMMAND, 1);   /* 0: the restore list's SAVE */
+    r = find_rec(YEYE_REC_COMMAND, 2);   /* 0: the restore list's SAVE, 1: desc.commands */
     CHECK(r && r->u.i32[0] == YEYE_OK && r->u.u32[1] == YEYE_CMD_COMMAND);
     CHECK(find_text("reply ignored by the mouse"));
     /* a notification (v0.7.0): as a command, checked, then logged */
     CHECK(yeye_notify(&g_e, "ysp bad", NULL, 0, 0) == YEYE_ERR_ARG);
     CHECK(yeye_notify(&g_e, "ysp.x", "\x81\xa1n\x01", 4, 0) == YEYE_OK);
     run_to(T0 + YRT_MS(68), YRT_US(500));
-    r = find_rec(YEYE_REC_COMMAND, 2);
+    r = find_rec(YEYE_REC_COMMAND, 3);
     CHECK(r && r->u.i32[0] == YEYE_OK && r->u.u32[1] == YEYE_CMD_NOTIFY);
     CHECK(find_text("notify ysp.x"));
     {   /* {"b": bin}: 1024 bytes taken, 1025 refused */

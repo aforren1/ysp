@@ -251,6 +251,13 @@ def core_compare(log, out, sc):
     bad = [r["topic"] for r in mlog if r.get("kind") == "notify" and not r.get("subject_ok")]
     check(not bad, "core %s: notifications whose subject is not the topic's: %s" % (sc, bad))
     if sc == "normal":
+        # desc.commands (eye.h v0.7.0): after the connect's own start_plugin, in order
+        at = {}
+        for i, r in enumerate(mlog):
+            key = r.get("msg") if r.get("kind") == "cmd" else r.get("topic") if r.get("kind") == "notify" else None
+            at.setdefault(key, i)
+        check("nope_at_connect" in at and at.get("notify.start_plugin", 1 << 30) < at.get("c", -1) < at["nope_at_connect"],
+              "core normal: desc.commands not sent in order after start_plugin")
         # yeye_notify() (eye.h v0.7.0): the subject merged before the caller's pairs
         got = {r["topic"]: r["payload"] for r in mlog if r.get("kind") == "notify"}
         check(got.get("notify.ysp.test") == {"subject": "ysp.test", "label": "go", "n": 3} and

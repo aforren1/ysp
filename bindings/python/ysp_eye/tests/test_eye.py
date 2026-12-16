@@ -354,6 +354,23 @@ def test_restore():
         ye.Tracker(ye.Backend.PUPIL_CORE, address="127.0.0.1", restore=["sample_rate"], no_elevate=True)
 
 
+def test_commands():
+    t = open_fake(commands=["calibration_type = HV5", "bad thing", "sample_rate = 500"], restore=["sample_rate"])
+    try:
+        assert t.wait_running(3.0)
+        assert t.stats()["commands_failed"] == 1   # the fake refuses "bad ..."
+        assert t.read("sample_rate") == "500"
+        assert t.saved() == {"sample_rate": "1000"}   # read before the commands
+    finally:
+        t.close()
+    for bad, exc in ((["a\tb"], ye.Error), (["a\nb"], ValueError), ([""], ValueError), ("x = 1", TypeError),
+                     (["x"] * 17, ValueError)):
+        with pytest.raises(exc):
+            open_fake(commands=bad)
+    with pytest.raises(ye.Error):   # Neon takes no commands
+        ye.Tracker(ye.Backend.PUPIL_NEON, address="127.0.0.1", commands=["x"], no_elevate=True)
+
+
 def test_files(eye, tmp_path):
     with pytest.raises(ye.Error) as ex:
         eye.file_open("toolongname.edf")

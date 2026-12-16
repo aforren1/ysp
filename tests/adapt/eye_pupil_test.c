@@ -1085,6 +1085,10 @@ static int run_core(int port, const char* sc) {
     yeye_stream_init(&st, g_mem, sizeof g_mem);
     base(&d, YEYE_BACKEND_PUPIL_CORE, port, &st);
     if (strcmp(sc, "freeze") == 0) d.silent_ns = YRT_MS(500);
+    if (strcmp(sc, "normal") == 0) {
+        /* v0.7.0: Pupil Remote requests at the connect; one refused */
+        d.commands = "c\nnope_at_connect";
+    }
     CHECK(yeye_open(&e, &d));
     if (strcmp(sc, "slowclose") == 0) return slow_close("core", &e, YRT_MS(1500));
     rc = yeye_wait_running(&e, YRT_S(5));
@@ -1097,6 +1101,8 @@ static int run_core(int port, const char* sc) {
     CHECK(info.units == YEYE_UNITS_SCENE_NORM && info.pupil_unit == YEYE_PUPIL_MM && info.calibration);
     CHECK(info.scene_w == 0 && info.backend == YEYE_BACKEND_PUPIL_CORE);
     CHECK(info.serial[0] == '\0');   /* Pupil Remote reports no unit (v0.2.0) */
+    yeye_stats_get(&e, &stats);
+    CHECK(stats.commands_failed == (strcmp(sc, "normal") == 0 ? 1 : 0));   /* v0.7.0 */
     CHECK(yeye_file_open(&e, "S01", YRT_S(1)) == YEYE_ERR_NA);
     CHECK(yeye_cal_key(&e, 'c') == YEYE_OK);   /* queued; the backend refuses it */
     CHECK(yeye_cal_shown(&e, 1, yrt_now_ns()) == YEYE_ERR_NA);   /* Capture draws its own targets (v0.6.0) */

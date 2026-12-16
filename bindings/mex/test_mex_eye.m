@@ -245,6 +245,13 @@ function test_mex_eye()
     expect_error('ysp_eye:arg', @() open_fake(struct('restore', 'sample_rate')));
     expect_error('ysp_eye:arg', @() open_fake(struct('restore', {{1}})));
     expect_error('ysp_eye:open', @() open_fake(struct('restore', {{'a b'}})));
+    % ---- commands (2.4.0): sent at each connect, a refusal counted ----
+    h = open_fake(struct('commands', {{'calibration_type = HV5', 'bad thing'}}));
+    check(ysp_eye('wait_running', h, 3), 'commands: RUNNING');
+    check(getfield(ysp_eye('stats', h), 'commands_failed') == 1, 'commands: one refused');
+    ysp_eye('close', h);
+    expect_error('ysp_eye:arg', @() open_fake(struct('commands', {{sprintf('a\nb')}})));
+    expect_error('ysp_eye:open', @() open_fake(struct('commands', {{sprintf('a\tb')}})));
 
     % ---- close during OPENING: waits for the connect, then closes its link ----
     ysp_eye('fake_reset', struct('open_block_ms', 600));

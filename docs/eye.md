@@ -704,7 +704,8 @@ needs to see that.
 A tracker keeps its settings after a session: the next program on the
 rig starts with this session's `sample_rate`, `screen_pixel_coords` and
 others. `desc.restore` (up to `YEYE_RESTORE_MAX`, 16, names of 1 to 63
-letters, digits or underscores) names the EyeLink variables to put back.
+letters, digits or underscores, one a line, as `desc.commands` in
+"Connect commands") names the EyeLink variables to put back.
 The first connect reads each one; `yeye_saved(e, k, value, cap)` gives
 the result; `yeye_close()` writes each value back as
 `<name> = <value>` before the link closes.
@@ -721,7 +722,7 @@ the result; `yeye_close()` writes each value back as
 | A refused write | Logged (`YEYE_CMD_RESTORE`, TEXT `cmd` and `reply`); the next value still goes | The close must close the link |
 | A link down at the close | Nothing is written; a TEXT record `restore`, `link down: not written` | No link, no command |
 | Backends | EyeLink. The simulation saves nothing (`YEYE_ERR_NA` each). The mouse emulation takes the list and saves nothing (`YEYE_ERR_NA` each), so an EyeLink program runs on it. Core, Neon and the webcam refuse `desc.restore` at `yeye_open()` | Only EyeLink has variables to read |
-| Instance | `char rs_name[16][64]`, `char rs_val[16][200]`, `int rs_rc[16]` and three counts: 4,312 bytes (`sizeof(yeye_tracker)` 384,512 to 388,840 bytes; gcc 12, x86-64). `yeye_desc` grows 16 bytes (`restore`, `n_restore`) | Fixed size, no allocation. The value's 200 bytes are the library's reply buffer ("Reading a variable") |
+| Instance | `char rs_name[16][64]`, `char rs_val[16][200]`, `int rs_rc[16]` and three counts: 4,312 bytes (`sizeof(yeye_tracker)` 384,512 to 388,840 bytes; gcc 12, x86-64). `yeye_desc` grows 16 bytes (`restore` and `commands`, two pointers) | Fixed size, no allocation. The value's 200 bytes are the library's reply buffer ("Reading a variable") |
 
 What a tracker takes back is not checked: no tracker was attached. What
 was found, from third-party code and SR Research's headers only:
@@ -748,6 +749,29 @@ installed with it on the Linux desktop lists the readable variables. The
 guide says older trackers may refuse a read through a broadcast
 connection. A rig run must check each name in
 `desc.restore`: read it, change it, close, and read it again.
+
+## Connect commands (v0.7.0)
+
+`desc.commands` holds the settings a program needs on the tracker for the
+whole session, one command a line. eye.h sends them at every connect,
+after its own commands and before RUNNING. Before v0.7.0 a program sent
+them with `yeye_command()` after RUNNING, and a reconnect (a tracker
+that restarted, a cable pulled and put back) left the rest of the session
+without them.
+
+| Question | Decision | Why |
+|---|---|---|
+| When | At every connect, a reconnect too, on the connect helper: EyeLink after the restore's reads and `screen_pixel_coords`; Core as Pupil Remote requests after the connect's `start_plugin`. 500 ms each | A tracker that restarted has lost the settings. After eye.h's own commands: a caller's command that changes one of them (`screen_pixel_coords`) replaces it, and the samples then follow the caller's coordinates |
+| A command refused or not answered | Logged (COMMAND record `YEYE_CMD_CONNECT` with TEXT `cmd` and `reply`), counted in `yeye_stats.commands_failed` (the last connect's), and the connect goes on | The connect is also the reconnect. A session that cannot come back after a link loss because a tracker version does not know one setting loses more than the setting. A program that needs the setting checks `commands_failed` after `yeye_wait_running()` and stops |
+| The form | One string, one command a line (`\n`); empty lines skipped. Up to `YEYE_COMMANDS_MAX` (16) of 1 to 240 characters with no other control byte | One string can point into a struct that moves, such as ysp/rigfile.h's role (`yrig_remove()` moves roles): an array of pointers would need storage that lives as long as the desc. 240 is `yeye_command()`'s limit. A control byte (a tab, a CR from a CRLF file) is refused: what a tracker makes of it is not known, and the TEXT record would not read back as one line. `desc.restore` takes the same form |
+| Backends | EyeLink and Core. The mouse emulation logs each one and ignores it (reply `ignored by the mouse emulation`), as a command. Neon and the webcam refuse them at `yeye_open()` | Neon and the webcam take no commands |
+| Time | At most 16 x 500 ms more for a connect to a tracker that answers nothing; the fake's commands answer in 1 ms | The connect's own command has the same bound |
+| Instance | `char cc_text[16][241]`, `char cc_reply[16][128]`, `int cc_rc[16]` and two counts: 5,976 bytes (`sizeof(yeye_tracker)` 390,032 to 396,008 bytes; gcc 12, x86-64). `yeye_stats.commands_failed` fills padding (`yeye_stats` stays 336 bytes) | Fixed size, no allocation. A reply is cut to 127 characters in its record |
+
+Pupil Core's `T <s>` sets pupil time. As a connect command it would move
+pupil time at each connect; eye.h's clock map starts again at each
+connect, so the map stays right, but Capture's recordings would hold
+the jump. eye.h does not refuse it.
 
 ## Notifications (Pupil Core) (v0.7.0)
 
@@ -891,7 +915,11 @@ measurements and the plan for a share table with ysp-vis are in
   Notifications: `notify(subject, payload=None, timeout=1.0)`, `payload`
   the other keys as msgpack bytes (`msgpack.packb({...},
   use_bin_type=True)`); MEX: `ysp_eye('notify', h, subject, [payload],
-  [timeout])`, `payload` a `uint8` row.
+  [timeout])`, `payload` a `uint8` row. Connect commands:
+  `Tracker(..., commands=[...])`, `stats()['commands_failed']`; MEX: the
+  open's `commands` (a cell), `stats.commands_failed`. The bindings join
+  a list into the header's lines and refuse an empty entry or one with a
+  line break, which would shift the header's numbering.
 
 ## Results
 
@@ -934,6 +962,7 @@ fit) were checked the same day on the same machine.
 | The expected unit (`desc.serial`, 2026-12-14; `run_pupil_tests.py`, UDP and TCP, 72 s for Neon; ctest's `--quick`: UDP) | `swap`: the mock takes the serial `MOCK-MODULE-2` after 200 gaze packets and freezes 1.5 s; LOST, then the reconnect: FAILED, the error names both serials, 200 samples at LOST and 200 after FAILED, `stats.opens` 1 (the second connect never counts as open). `wrongunit`: FAILED at the first connect, 0 samples, `stats.opens` 0. `longserial`: a 70-character module serial is dropped; a `desc.serial` of its first 63 characters: FAILED, 0 samples. After FAILED, `info.serial` is the reported one: `MOCK-MODULE-2`, `MOCK-MODULE-1` and `""` (2026-12-14, 71 s). `eye_pupil_test` unit (610 checks): on Core refused at open, `""` taken, 64 characters refused and 63 taken on Neon; the status parser keeps 63 characters and drops 64 and 70. `test_eye`: on EyeLink refused at open, the library not opened |
 | The full run (`run_pupil_tests.py --official`, 100 s) | Also: the official clients decode the mocks' streams to the mocks' logs (Core: 1114 messages through pyzmq and msgpack; Neon: 50 gaze, 6 eye events, Time Echo and an event per format through `pupil-labs-realtime-api`); all six Neon formats on UDP and TCP; Core with 600 KB messages (2 skipped and counted, the rest equal) and pupil time from -1.5 s across 0 (the map straight: host minus device spread 0.19 ms); Neon and Core die and freeze on both transports; the review's Neon scenarios on both transports. The official client's own warm-up reaches the mock too (5 datagrams a port, as ysp's) |
 | Notifications (v0.7.0) | Unit (`unit_notify_merge`): no payload gives `{"subject": ...}`; a caller's map with a nested list and map is copied after the subject byte for byte and the result reads as one map; an empty map; 15 pairs and the subject make a map16 header; refused: an array, an integer key, `subject` and `topic` keys, a map that ends early, a byte after it, a map32 that claims 2^32 - 1 pairs; keys `subjecx`, `subjec` and `topi` taken; an output too small. Live on the Core mock (`run_pupil_tests.py`, scenario normal): `ysp.test` with `{"label": "go", "n": 3}` reaches the backbone as `{"subject": "ysp.test", "label": "go", "n": 3}`, `ysp.empty` as `{"subject": "ysp.empty"}`, a queued one (timeout 0) arrives; `ysp bad` and a payload with its own `subject` are refused and never sent; every notification of every Core scenario has `subject_ok`. Neon and the fake EyeLink: `YEYE_ERR_NA`. The mouse emulation: a COMMAND record `YEYE_CMD_NOTIFY` and TEXT `notify ysp.x`; a payload of 1024 bytes taken, 1025 refused |
+| Connect commands (`test_commands`, v0.7.0) | On the fake only. Three commands with an empty line between, the restore list `sample_rate`: the fake's log has the restore's read, then `screen_pixel_coords`, then the three in order; the saved value is the tracker's `1000`, the read after RUNNING the command's `500`; `commands_failed` 1 (the fake refuses `bad thing`); COMMAND records `YEYE_CMD_CONNECT` 2 OK, 1 TRACKER. A reconnect sends them again after `screen_pixel_coords` (each twice in the log; 4 and 2 records); the close writes back `1000`. A command answered after 700 ms: TIMEOUT, `commands_failed` 1, RUNNING. The open: a tab in the second line (`desc.commands[1]`), DEL, a CRLF, 241 characters and 17 commands refused; 240 characters and `"\n"` taken; Neon and the webcam refuse them. Core on the mock (`run_pupil_tests.py`, normal): `c` and `nope_at_connect` after `notify.start_plugin` in the mock's log, `commands_failed` 1. The mouse emulation: a CONNECT record, OK, `ignored by the mouse emulation`. `desc.restore` as lines (`test_restore`): a trailing newline skipped, `"a\n\nb c"` refused at `desc.restore[1]`, a CRLF refused, `"\n\n"` taken as no names, 17 names refused |
 | Loss | A mock that dies: LOST 22 to 33 ms after the last arrival (alive() is polled every 50 ms). A mock that freezes, `silent_ns` 500 ms: LOST 519 to 534 ms after. Neon with the glasses unplugged: OPENING, and a TEXT record "connect" with "stream not available" |
 | `tests/adapt/eye_mouse_test.c` (ctest `test_eye_mouse`, 8 s) | The mouse emulation, manual mode on a test clock, then real threads. Knobs out of range refused by name; the feed's argument checks, STATE closed, NA on Core. 1000 Hz for 1 s: 1001 samples, each at T0 + k ms, the device time 5 s ahead, the held position switching at the feed's time; 300 Hz: every sample within 1 ns of k / 300 s; latency 50 ms: 501 samples by 500.5 ms, the first 50 (the warm-up, from 50 ms before the connect) without an eye, each with the position at its own time; before the first feed no eye valid; a late feed in the next sample; a feed ahead of now taken as now. Detector: a 500 px step at 300.25 ms gives FIXATION RELEASE at 300 ms (500, 500), SACCADE PRESS at 301 ms from (500, 500), RELEASE at 320 ms at (1000, 500) with 694.4 deg/s, the next FIXATION at 321 ms; 21 px in one step makes no saccade, 22 px one (the threshold is 21.6 px over 20 ms); a 200 px/s drag from a 125 Hz mouse: no saccade over 20 ms, 100 or more over 1 ms. Blink: no gaze from 201 to 400 ms, BLINK 201 to 400 ms, PROXIMITY per eye; LOST the same without BLINK; a blink that ends in a loss ends at its last blink sample. Clock: +100 ppm, offset -900 s, 30 s: every sample after 10 s within 0.5 ns of the truth, before it within 2,945 ns; fitted -99.9900 ppm (the truth -99.99000 ppm); `yeye_map_time()` within 50 ns; latency max under 1 ms. Calibration: a validation before any calibration 1.00 degree mean and max, poor (1); CALIBRATE finds the 36 px offset, errors 0, applied only when kept; the nine targets in order; a drift check 10 px off, 0.28 degree, kept; a blink at target 3 FAILED (-1); a stop ABORTED, the correction kept; noise 20 px: error 0.01 to 0.2 degree; no display size: FAILED. Marks with the device time, one held for its time; recording on and off; a command logged with its reply; 1024 feeds then FULL, logged. Noise 5 px: SD 4.85 to 5.15; dropout 10 %: 9.3 to 10.7 %; the detector unaffected; one seed repeats the run. Threads: 1000 Hz with two feeders for 8 s, 8,002 samples, no gap, no torn position, the map within 1 to 2 ns after 6 s (offset 7 s, -50 ppm), the close 0.05 to 0.5 ms while both feed, then STATE. v0.2.0's review cases: a feed parked in `desc.now` (inside its claim) across a close: the close waits for it (51.0 ms, released after 50 ms), the feed lands in the old instance; a reopen as MOUSE starts with an empty ring and 101 of 101 samples at its own feed, no saccade; a reopen as EyeLink (the fake): a feed is NA and `bmem` byte for byte unchanged, STATE after its close. 1 s latency at 2 kHz with a feed every 125 us for 3 s: none of 24,001 refused, 8,003 samples, the 6,003 after the connect each at the newest feed at or before its time. A feed timed before the previous one takes its time (the sample at 19 ms keeps the old position, the one at 20 ms the later feed); times alternating by 400 ms: none refused. Latency 500 ms with `silent_ns` 300 ms and a recording from the connect: RUNNING at all 4,000 polls, the recording on, 2,001 samples, none valid before the connect and all valid after. Calibration with 300 ms latency: 0 error, OFFSET 36.0; a drift check 10 px off: 0.28 degree; with noise 20 px and dropout 20 %: 0.01 to 0.2 degree. Two reconnects during a fixation: one FIXATION RELEASE each, before the connect; the held position (300) and a feed made while LOST (777) show from the first new sample; the device time always increases, no sample has a time in a disconnect's gap, and the only steps other than 1 ms are at the two connects; after a reconnect under 500 ms latency, 500 warm-up samples without an eye though a position is held, then all valid. A blink's first sample makes 3 items: `read()` with a cap of 3 stops after 1 and writes nothing past the cap. 30 Hz feeds at 20.8 deg/s: 59 saccades with the 20 ms window, none with 100 ms. A claim held across a close and an open: the open runs to RUNNING (1 to 2 ms) and leaves the claim held, a second feed is BUSY, and after the holder gives the claim back a feed shows. A reconnect at the time of the last sample sent: the next sample 1 ms after it. v0.6.0, the targets' records (test clock): `yeye_cal_shown()` refused with `YEYE_ERR_ARG` (seq 0, onset 0) and `YEYE_ERR_STATE` (no target, a target not up yet); the reader's refusals in TEXT records (a second onset, an onset 5 ms before the target appeared, one 2 s ahead, one whose target moved on); 9 records before the RESULT's CAL record, the onsets kept, the window the 100 ms up to the accept (100 to 101 samples), the position; a stop, a new procedure, a loss and the close each cut the target; a drift record at (900, 500); a target hidden and shown again under its seq one record |
 | `tests/fuzz/eye_mouse_fuzz.c` (ctest `eye_mouse_fuzz_seeds`) | The emulation with fuzzed knobs, feeds, clock steps, calibration, marks and recording on a test clock. Checked each step: sample numbers in order, device steps of floor or ceil of 1e9 / rate, `t` not after the clock, with no drift `t` equal to the device time's host time within 1 ns, finite valid positions, event fields. 32 seeds in ctest; CI runs 300,000 inputs under ASan and UBSan (9 s here). Here, gcc 12 -O1, ASan and UBSan, `setarch -R`: 1,000,000 inputs in 33 s, 850,202 with knobs the backend took, 87 million samples, 13 million events, no report. After the review fixes (2026-12-14, another job's `eye_test` busy on about 1.5 cores): 1,000,000 inputs in 35 to 41 s, 99.6 million samples (the warm-up adds samples), 13.8 million events, no report; 300,000 in 8.9 to 14.7 s |
@@ -999,7 +1028,16 @@ taken; bytes after the map sent; a key that is not a string) killed by
 `unit_notify_merge`; `pupil-54`, `pupil-55`, `mouse-54` and `mouse-55`
 (no size bound; a subject with a space; the emulation refuses a
 notification; its record as a command's) killed by `eye_mouse_test`.
-`eye-78`'s anchor moved with the record's kind; killed again.
+`eye-78`'s anchor moved with the record's kind; killed again. Connect
+commands: `eye-93` to `eye-101` killed by `test_commands` (a refusal
+fails the connect; not counted; not logged; only at the first connect; a
+control byte taken; Neon and the webcam take them; 241 characters taken;
+an empty line ends the list; a 17th command taken). A mutant that sent
+the commands before the restore's reads survived: EyeLink reads them
+inside its own connect, before its command, so the order in the core's
+wrapper changes nothing on any backend; it was removed. `eye-81` to
+`eye-91` and the notification mutants ran again after `desc.restore`
+became lines: all killed.
 
 v0.6.5 (the reply's quantum to the BRACKET fit; 2026-12-16, the Linux desktop):
 `eye-72` (`quantum_ns` 0 for EyeLink) killed by `test_run`'s check of the

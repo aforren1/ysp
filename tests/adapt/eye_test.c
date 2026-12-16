@@ -45,7 +45,7 @@ static fake_el* F;                         /* the fake's state           */
 static yeye_eyelink_fns g_fns;             /* the in-process table       */
 static const char* g_lib = NULL;           /* the fake's path, or NULL   */
 
-static yeye_tracker g_e;                   /* about 390 KB: static       */
+static yeye_tracker g_e;                   /* about 396 KB: static       */
 static unsigned char g_ring_mem[YRT_RING_BYTES(16384)];
 static yrt_ring g_ring;
 static unsigned char g_stream_mem[YEYE_STREAM_BYTES(16384)];
@@ -1753,6 +1753,13 @@ static int cmd_index(const char* prefix, int from) {
     return -1;
 }
 
+static int count_cmd(const char* text) {
+    int k, n = 0;
+    for (k = 0; k < F->n_cmds; k++)
+        if (strcmp(F->cmds[k], text) == 0) n++;
+    return n;
+}
+
 static int count_cmd_rec(uint32_t what, int rc) {
     int i, n = 0;
     for (i = 0; i < g_nrec; i++)
@@ -1765,22 +1772,20 @@ static int count_cmd_rec(uint32_t what, int rc) {
 static void test_restore(void) {
     /* the last: a name of 50 and a value of 199 make a command of 252, over
      * the 240 a command takes */
-    static const char* const names[] = { "screen_pixel_coords", "sample_rate", "no_such_variable", "calibration_type",
-                                         "v_23456789_123456789_123456789_123456789_123456789" };
-    static const char* const bad1[] = { "sample rate" };
-    static const char* const bad2[] = { "" };
-    static const char* const bad3[] = { NULL };
+#define LONGNAME "v_23456789_123456789_123456789_123456789_123456789"
+    /* one a line; the trailing newline is an empty line, skipped */
+    static const char names[] = "screen_pixel_coords\nsample_rate\nno_such_variable\ncalibration_type\n" LONGNAME "\n";
+    static const char names2[] = "screen_pixel_coords\nsample_rate";
     yeye_desc d;
     yeye_tracker* e = &g_e;
-    char v[256], big[80];
-    const char* bad4[1];
+    char v[256], big[80], many[400];
     int k, n0, reads;
     reset_all();
     ring_open();
     /* the tracker's own setting before this session */
     strcpy(F->var_name[0], "calibration_type");
     strcpy(F->var_val[0], "LEFT,RIGHT,9");   /* a list of words: its commas stay */
-    strcpy(F->var_name[1], names[4]);
+    strcpy(F->var_name[1], LONGNAME);
     memset(F->var_val[1], 'x', 199);
     F->var_val[1][199] = '\0';
     F->var_n = 2;
@@ -1788,7 +1793,6 @@ static void test_restore(void) {
     base_desc(&d);
     d.ring = &g_ring;
     d.restore = names;
-    d.n_restore = 5;
     d.manual = true;
     CHECK(yeye_open(e, &d));
     CHECK(yeye_saved(e, 0, v, sizeof v) == YEYE_ERR_STATE);   /* not connected yet */
@@ -1828,7 +1832,7 @@ static void test_restore(void) {
     CHECKF(k >= 0, "%d commands after %d", F->n_cmds, n0);
     CHECK(cmd_index("sample_rate = 1000", n0) == k + 1);
     CHECK(cmd_index("calibration_type = LEFT,RIGHT,9", n0) == k + 2);
-    CHECK(cmd_index("no_such_variable", n0) < 0 && cmd_index(names[4], n0) < 0);
+    CHECK(cmd_index("no_such_variable", n0) < 0 && cmd_index(LONGNAME, n0) < 0);
     fake_el__var_get_ext("sample_rate", v, sizeof v);
     CHECKF(strcmp(v, "1000") == 0, "%s", v);
     fake_el__var_get_ext("screen_pixel_coords", v, sizeof v);
@@ -1845,8 +1849,7 @@ static void test_restore(void) {
     F->var_delay_ms = 700;
     base_desc(&d);
     d.ring = &g_ring;
-    d.restore = names;
-    d.n_restore = 2;
+    d.restore = names2;
     CHECK(yeye_open(e, &d));
     CHECK(yeye_wait_running(e, YRT_S(3)) == YEYE_RUNNING);
     CHECK(yeye_saved(e, 0, v, sizeof v) == YEYE_ERR_TIMEOUT);
@@ -1862,8 +1865,7 @@ static void test_restore(void) {
     ring_open();
     base_desc(&d);
     d.ring = &g_ring;
-    d.restore = names;
-    d.n_restore = 2;
+    d.restore = names2;
     CHECK(yeye_open(e, &d));
     CHECK(yeye_wait_running(e, YRT_S(2)) == YEYE_RUNNING);
     FAKE_ST(&F->link_down, 1);
@@ -1878,8 +1880,7 @@ static void test_restore(void) {
     reset_all();
     base_desc(&d);
     d.dummy = true;
-    d.restore = names;
-    d.n_restore = 2;
+    d.restore = names2;
     CHECK(yeye_open(e, &d));
     CHECK(yeye_wait_running(e, YRT_S(2)) == YEYE_RUNNING);
     CHECK(yeye_saved(e, 0, v, sizeof v) == YEYE_ERR_NA && yeye_saved(e, 1, v, sizeof v) == YEYE_ERR_NA);
@@ -1889,27 +1890,28 @@ static void test_restore(void) {
 
     /* the open's checks */
     base_desc(&d);
-    d.restore = bad1;
-    d.n_restore = 1;
+    d.restore = "sample rate";
     CHECK(!yeye_open(e, &d) && strstr(yeye_error(e), "desc.restore[0]"));
-    d.restore = bad2;
-    CHECK(!yeye_open(e, &d) && strstr(yeye_error(e), "desc.restore[0]"));
-    d.restore = bad3;
+    d.restore = "a\n\nb c";   /* the empty line skipped: the second name */
+    CHECK(!yeye_open(e, &d) && strstr(yeye_error(e), "desc.restore[1]"));
+    d.restore = "sample_rate\r\n";   /* CRLF: the CR is part of the name */
     CHECK(!yeye_open(e, &d) && strstr(yeye_error(e), "desc.restore[0]"));
     memset(big, 'a', sizeof big);
     big[YEYE_VAR_NAME_MAX] = '\0';
-    bad4[0] = big;
-    d.restore = bad4;
+    d.restore = big;
     CHECK(!yeye_open(e, &d) && strstr(yeye_error(e), "desc.restore[0]"));
     big[YEYE_VAR_NAME_MAX - 1] = '\0';   /* 63: taken */
     CHECK(yeye_open(e, &d));
     yeye_close(e);
-    d.restore = names;
-    d.n_restore = YEYE_RESTORE_MAX + 1;
-    CHECK(!yeye_open(e, &d) && strstr(yeye_error(e), "desc.restore"));
-    d.n_restore = 1;
-    d.restore = NULL;
-    CHECK(!yeye_open(e, &d) && strstr(yeye_error(e), "desc.restore"));
+    /* no names: "" and empty lines, as NULL */
+    d.restore = "\n\n";
+    CHECK(yeye_open(e, &d));
+    CHECK(yeye_saved(e, 0, v, sizeof v) == YEYE_ERR_ARG);
+    yeye_close(e);
+    many[0] = '\0';
+    for (k = 0; k <= YEYE_RESTORE_MAX; k++) snprintf(many + strlen(many), sizeof many - strlen(many), "v%d\n", k);
+    d.restore = many;   /* 17 */
+    CHECK(!yeye_open(e, &d) && strstr(yeye_error(e), "at most 16"));
     d.restore = names;
     d.backend = YEYE_BACKEND_PUPIL_CORE;
     d.eyelink_fns = NULL;
@@ -2565,6 +2567,99 @@ static void measure(const char* what) {
     }
 }
 
+/* desc.commands (v0.7.0): sent at each connect after eye.h's own, logged,
+ * counted when refused; the connect goes on. */
+static void test_commands(void) {
+    static const char cmds[] = "calibration_type = HV5\nbad thing\n\nsample_rate = 500\n";
+    yeye_desc d;
+    yeye_stats st;
+    yeye_tracker* e = &g_e;
+    char v[256], big[300], many[400];
+    int k, n0;
+    reset_all();
+    ring_open();
+    base_desc(&d);
+    d.ring = &g_ring;
+    d.commands = cmds;
+    d.restore = "sample_rate";
+    CHECK(yeye_open(e, &d));
+    CHECK(yeye_wait_running(e, YRT_S(3)) == YEYE_RUNNING);
+    /* the order: the restore's read, eye.h's screen_pixel_coords, then the
+     * caller's commands in their order */
+    k = cmd_index("screen_pixel_coords", 0);
+    CHECK(k >= 0 && cmd_index("calibration_type = HV5", 0) == k + 1 && cmd_index("bad thing", 0) == k + 2 &&
+          cmd_index("sample_rate = 500", 0) == k + 3);
+    CHECK(yeye_saved(e, 0, v, sizeof v) == YEYE_OK && strcmp(v, "1000") == 0);   /* read before the command */
+    CHECK(yeye_read(e, "sample_rate", v, sizeof v, YRT_S(1)) == YEYE_OK && strcmp(v, "500") == 0);
+    yeye_stats_get(e, &st);
+    CHECK(st.commands_failed == 1);
+    ring_drain();
+    CHECK(count_cmd_rec(YEYE_CMD_CONNECT, YEYE_OK) == 2 && count_cmd_rec(YEYE_CMD_CONNECT, YEYE_ERR_TRACKER) == 1);
+    CHECK(find_text("bad thing"));
+    /* a reconnect sends them again, after eye.h's command again */
+    n0 = F->n_cmds;
+    FAKE_ST(&F->link_down, 1);
+    CHECK(wait_state(e, YEYE_LOST, 2000));
+    FAKE_ST(&F->link_down, 0);
+    CHECK(wait_state(e, YEYE_RUNNING, 3000));
+    k = cmd_index("screen_pixel_coords", n0);
+    CHECK(k >= 0 && cmd_index("calibration_type = HV5", n0) == k + 1);
+    CHECK(count_cmd("calibration_type = HV5") == 2 && count_cmd("sample_rate = 500") == 2);
+    ring_drain();
+    CHECK(count_cmd_rec(YEYE_CMD_CONNECT, YEYE_OK) == 4 && count_cmd_rec(YEYE_CMD_CONNECT, YEYE_ERR_TRACKER) == 2);
+    yeye_close(e);
+    /* the close puts back what the first connect read, not the commands' */
+    fake_el__var_get_ext("sample_rate", v, sizeof v);
+    CHECKF(strcmp(v, "1000") == 0, "%s", v);
+
+    /* commands the tracker does not answer: TIMEOUT each, RUNNING anyway */
+    reset_all();
+    ring_open();
+    F->cmd_delay_ms = 700;
+    base_desc(&d);
+    d.ring = &g_ring;
+    d.commands = "calibration_type = HV5";
+    CHECK(yeye_open(e, &d));
+    CHECK(yeye_wait_running(e, YRT_S(4)) == YEYE_RUNNING);
+    yeye_stats_get(e, &st);
+    CHECK(st.commands_failed == 1);
+    ring_drain();
+    CHECK(count_cmd_rec(YEYE_CMD_CONNECT, YEYE_ERR_TIMEOUT) == 1);
+    yeye_close(e);
+
+    /* the open's checks */
+    base_desc(&d);
+    d.commands = "ok\na\tb";
+    CHECK(!yeye_open(e, &d) && strstr(yeye_error(e), "desc.commands[1]"));
+    d.commands = "a\x7f";
+    CHECK(!yeye_open(e, &d) && strstr(yeye_error(e), "desc.commands[0]"));
+    d.commands = "sample_rate = 500\r\n";
+    CHECK(!yeye_open(e, &d) && strstr(yeye_error(e), "desc.commands[0]"));
+    memset(big, 'a', sizeof big);
+    big[YEYE_TEXT_MAX] = '\0';   /* 241 characters */
+    d.commands = big;
+    CHECK(!yeye_open(e, &d) && strstr(yeye_error(e), "desc.commands[0]"));
+    big[YEYE_TEXT_MAX - 1] = '\0';   /* 240: taken */
+    CHECK(yeye_open(e, &d));
+    yeye_close(e);
+    many[0] = '\0';
+    for (k = 0; k <= YEYE_COMMANDS_MAX; k++) snprintf(many + strlen(many), sizeof many - strlen(many), "x = %d\n", k);
+    d.commands = many;   /* 17 */
+    CHECK(!yeye_open(e, &d) && strstr(yeye_error(e), "at most 16"));
+    d.commands = "\n";   /* none */
+    CHECK(yeye_open(e, &d));
+    yeye_close(e);
+    /* the backends that take no command */
+    d.commands = cmds;
+    d.eyelink_fns = NULL;
+    d.lib_path = NULL;
+    d.address = "127.0.0.1";
+    d.backend = YEYE_BACKEND_PUPIL_NEON;
+    CHECK(!yeye_open(e, &d) && strstr(yeye_error(e), "takes no commands"));
+    d.backend = YEYE_BACKEND_WEBCAM;
+    CHECK(!yeye_open(e, &d) && strstr(yeye_error(e), "takes no commands"));
+}
+
 int main(int argc, char** argv) {
     int do_measure = argc > 1 && strcmp(argv[1], "--measure") == 0;
     const char* what = argc > 2 ? argv[2] : NULL;
@@ -2594,6 +2689,7 @@ int main(int argc, char** argv) {
     test_marks();
     test_read();
     test_restore();
+    test_commands();
     test_connect();
     test_sched();
     test_table_path();

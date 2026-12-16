@@ -139,6 +139,7 @@ class _Stats(TypedDict):
     stream_capacity: int
     stream_pending: int
     tracker_mode: int
+    commands_failed: int
 
 class _Info(TypedDict):
     backend: Backend
@@ -265,6 +266,7 @@ class Tracker:
         mouse: _MouseKnobs | None = None,
         cam: _CamSettings | None = None,
         restore: Sequence[str] | None = None,
+        commands: Sequence[str] | None = None,
     ) -> None: ...
     def close(self) -> None: ...
     def __enter__(self) -> Tracker: ...

@@ -864,8 +864,8 @@ id = "eye-91"
 name = "desc.restore on a backend without reads"
 test = "eye"
 why = "v0.7.0: Pupil Core would take the list and never read or restore it."
-find = """    if (desc->n_restore > 0 && desc->backend != YEYE_BACKEND_EYELINK && desc->backend != YEYE_BACKEND_MOUSE)"""
-replace = """    if (desc->n_restore > 0 && desc->backend == YEYE_BACKEND_WEBCAM)"""
+find = """    if (e->rs_n > 0 && desc->backend != YEYE_BACKEND_EYELINK && desc->backend != YEYE_BACKEND_MOUSE)"""
+replace = """    if (e->rs_n > 0 && desc->backend == YEYE_BACKEND_WEBCAM)"""
 
 [[mutant]]
 id = "pupil-01"
@@ -3246,3 +3246,87 @@ test = "mouse"
 why = "v0.7.0: the COMMAND record's u32[1] tells a notification from a command."
 find = '''    u.u32[1] = op == YEYE__OP_READ ? YEYE_CMD_READ : op == YEYE__OP_NOTIFY ? YEYE_CMD_NOTIFY : YEYE_CMD_COMMAND;'''
 replace = '''    u.u32[1] = op == YEYE__OP_READ ? YEYE_CMD_READ : YEYE_CMD_COMMAND;'''
+
+[[mutant]]
+id = "eye-93"
+name = "a refused connect command fails the connect"
+test = "eye"
+why = "v0.7.0: one setting a tracker version does not know would keep the session from ever reaching RUNNING, and from coming back after a link loss."
+find = '''    e->cc_ran = e->cc_n;
+    return rc;'''
+replace = '''    e->cc_ran = e->cc_n;
+    for (k = 0; k < e->cc_n; k++)
+        if (e->cc_rc[k] != YEYE_OK) return YEYE_ERR_TRACKER;
+    return rc;'''
+
+[[mutant]]
+id = "eye-94"
+name = "refused connect commands not counted"
+test = "eye"
+why = "v0.7.0: yeye_stats.commands_failed is how a program sees a refusal without reading the ring."
+find = '''            if (e->cc_rc[k] != YEYE_OK) failed++;'''
+replace = ''''''
+
+[[mutant]]
+id = "eye-95"
+name = "connect commands not logged"
+test = "eye"
+why = "v0.7.0: the session's log would not say which settings the tracker had."
+find = '''    if (e->cc_ran) {
+        int k, failed = 0;'''
+replace = '''    e->cc_ran = 0;
+    if (e->cc_ran) {
+        int k, failed = 0;'''
+
+[[mutant]]
+id = "eye-96"
+name = "connect commands at the first connect only"
+test = "eye"
+why = "v0.7.0: a tracker that restarted while the link was down would run the rest of the session without the settings."
+find = '''    for (k = 0; k < e->cc_n; k++)
+        e->cc_rc[k] = yeye__cmd_wait('''
+replace = '''    for (k = 0; k < e->cc_n && !e->st.opens; k++)
+        e->cc_rc[k] = yeye__cmd_wait('''
+
+[[mutant]]
+id = "eye-97"
+name = "a connect command with a control byte taken"
+test = "eye"
+why = "v0.7.0: what a tracker makes of a tab or a line break is not known, and the TEXT record would not read back as one line."
+find = '''            for (i = 0; ok && i < n; i++) ok = (unsigned char)s[i] >= 0x20 && (unsigned char)s[i] != 0x7f;'''
+replace = ''''''
+
+[[mutant]]
+id = "eye-98"
+name = "connect commands on a backend without commands taken"
+test = "eye"
+why = "v0.7.0: Neon and the webcam would drop the settings in silence at every connect."
+find = '''    if (e->cc_n > 0 && !be->command) YEYE__FAIL("desc.commands: %s takes no commands", be->name);'''
+replace = ''''''
+
+[[mutant]]
+id = "eye-99"
+name = "a connect command of 241 characters taken"
+test = "eye"
+why = "v0.7.0: the copy holds 240 and its NUL; the 241st character would be lost."
+find = '''            ok = n < YEYE_TEXT_MAX;
+            /* a control byte'''
+replace = '''            ok = n <= YEYE_TEXT_MAX;
+            /* a control byte'''
+
+[[mutant]]
+id = "eye-100"
+name = "an empty line ends desc.restore and desc.commands"
+test = "eye"
+why = "v0.7.0: a list written with a blank line, or with a newline first, would lose the entries after it in silence."
+find = '''    while (s[i] == '\n') i++;
+    while (s[i + n] && s[i + n] != '\n') n++;'''
+replace = '''    while (s[i + n] && s[i + n] != '\n') n++;'''
+
+[[mutant]]
+id = "eye-101"
+name = "desc.commands past 16 taken"
+test = "eye"
+why = "v0.7.0: the 17th command would be written past the copies."
+find = '''            if (k == YEYE_COMMANDS_MAX) YEYE__FAIL("desc.commands: at most %d commands", YEYE_COMMANDS_MAX);'''
+replace = ''''''
