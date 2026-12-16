@@ -1317,24 +1317,26 @@ test first and Windows 10 second. The work went to Windows 11 first, on
 the one development machine, and Windows 10 became best effort
 (section 9).
 
-### State on 2026-10-28
+### State on 2026-12-16
 
 Details, versions and measurements per header are in
 [status.md](status.md). This table gives the state of each step.
 
 | Step | State |
 |---|---|
-| 1. `ysp/rt.h` | Done, v0.10.2 (macOS: the clock is `mach_absolute_time()`; Linux: SCHED_FIFO under an `rtprio` grant). |
-| 2. `ysp/timeline.h` | Done for now, v0.8.1. Since v0.4.0: trigger channels (`ytl_trigger_ch()`), parameter tables for the ops and the desc. |
-| 3. `ysp/screen.h` | v0.17.0. On Windows: DXGI_FLIP and COMPOSITION, the window thread (on by default for native Windows), flip records, the abort and the panic, the web backend (v0.7.0). On Linux X11: GLX with OML target vblanks and Present events (GLX_OML, section 16.4); one X screen per process. macOS: METAL (v0.11.0; v0.12.0 sets its constants from the probe's timing session, tier 2 for a shown flip; the header's own real-window test showed 120 of 120 frames with the screen unlocked; v0.13.0 refuses a display in a variable refresh mode, checked only through a test seam; v0.13.1 takes the period from CADisplayLink; v0.14.0 refuses a macOS older than 14, the floor; v0.14.1 takes the first open's period from CADisplayLink too, and the probe's clean session (no Screen Sharing) changed no constant; v0.15.0 gives keys and mouse buttons NSEvent.timestamp in place of SDL 3.4's offset stamps; v0.16.0 the panic, raw mice, the gamma table and the code risk; docs/screen_macos_probe.md). Wayland is a stub. No photodiode run. |
-| 4. `ysp/audio.h` | v0.9.0. On WASAPI: onsets from a fit of device positions, tier 2, streams, WAV, capture. On CoreAudio (v0.8.0, one Mac, 2026-11-05): reports from the HAL's render time stamps, hog mode, the driver stack in the describe line; tier 3; timed on the built-in speakers and HDMI (0 underruns in 38 min; shortest safe lead 8 and 12 ms at a 128-frame IO buffer; the HDMI claim ends at the link, so the monitor's own delay needs a line-in or microphone run). On Linux: ALSA exclusive on a card's hw: device (AUTO there) and PulseAudio, output and capture, tier 3. No line-in run. |
-| 5. `ysp/gfx.h` | v0.17.3: stimuli, curve runs (text and artwork), batched text runs, parameter tables, frame capture. Open items in docs/gfx.md "Next". |
+| 1. `ysp/rt.h` | Done, v0.11.0 (macOS: the clock is `mach_absolute_time()`; Linux: SCHED_FIFO under an `rtprio` grant; v0.11.0: `yrt_real_sleep_until()`, a wait on the real counter while the clock is virtual). |
+| 2. `ysp/timeline.h` | Done for now, v0.9.1. Since v0.4.0: trigger channels (`ytl_trigger_ch()`), parameter tables for the ops and the desc, `ytl_seq_at()` (v0.8.2), periodic segments and slot values for frequency tagging (`ytl_periodic()`, `ytl_value_at()`, v0.9.0). |
+| 3. `ysp/screen.h` | v0.21.0. On Windows: DXGI_FLIP and COMPOSITION, the window thread (on by default for native Windows), flip records, the abort and the panic, the web backend (v0.7.0). On Linux X11: GLX with OML target vblanks and Present events (GLX_OML, v0.17.0, section 16.4); one X screen per process; raw mice (v0.18.0) and the kernel's key times (v0.19.0) from evdev. macOS: METAL (v0.11.0 to v0.16.1: tier 2 for a shown flip from the probe's timing session, the period from CADisplayLink, variable refresh and macOS older than 14 refused, NSEvent.timestamp for keys and buttons, the panic, raw mice, the gamma table, the code risk; docs/screen_macos_probe.md). The extension phase in the flip record (v0.20.0); PROPixx sub-frames (v0.21.0). Wayland is a stub. No photodiode run. |
+| 4. `ysp/audio.h` | v0.9.1 (documentation only after v0.9.0). On WASAPI: onsets from a fit of device positions, tier 2, streams, WAV, capture. On CoreAudio (v0.8.0, one Mac, 2026-11-05): reports from the HAL's render time stamps, hog mode, the driver stack in the describe line; tier 3; timed on the built-in speakers and HDMI (docs/audio.md, "CoreAudio (v0.8.0)"; the HDMI claim ends at the link). On Linux: ALSA exclusive on a card's hw: device (AUTO there) and PulseAudio, output and capture, tier 3. No line-in run. |
+| 5. `ysp/gfx.h` | v0.23.1: stimuli, curve runs (text and artwork), batched text runs, parameter tables, frame capture, centimeters as units (v0.20.0), bottom-up imports for a renderer extension (v0.21.0), color glyphs (v0.22.0), PROPixx sub-frames with M16 and C48 output (v0.23.0). Open items in docs/gfx.md "Next". |
 | 6. `ysp/video.h` | v0.8.0: Media Foundation, AVFoundation with VideoToolbox (macOS; decode, open and seek timed on an M2), FFmpeg on Linux (opt-in: VAAPI or software, loaded at run time) and pl_mpeg, the soundtrack on audio streams, UTF-8 paths, error codes. On Linux X11 it runs on GLX_OML. Not built: capture. |
-| Also built | `ysp/outline.h` v0.4.1, `ysp/rdk.h` v0.3.1, `ysp/color.h` v0.4.0, `ysp/trials.h` v0.6.1, `ysp/table.h` v0.3.0, `ysp/dataset.h` v0.2.1, `ysp/json.h` v0.2.1, `ysp/pack.h` v0.4.0 and the pack tool v0.7.0 (item 6), the device headers of docs/devices_spec.md (input, response, box, device, rigfile, serial, parallel, net). The experiment format (docs/experiment_format.md) with its gaps G1 to G13 closed. |
-| Host bindings | Python wheels and MATLAB/Octave MEX for the headers above (docs/bindings.md); ysp-vis 0.17.0.1 (screen, gfx, video, text; Windows x64, macOS arm64 and Linux X11) on ysp-audio 0.9.0 and ysp-timeline through function tables (section 12). |
-| 7 and 8 | The designer's UI is decided (2026-11-18, docs/designer.md): Dear ImGui on SDL3 with Skribidi text, from two probes (docs/designer_ui_probe.md). Its skeleton (designer.md, order of work 3) is built on the branch `designer-skeleton`: open and save of a project, the player's check on each change with links to the text, redraw on input only; tested headless, the window not yet used by a person. |
-| Player (step 3 of "Next") | `player/` v0.2.0 (`docs/player.md`): loads a pack, lowers format version 1 onto the headers, and runs it in a real window (2026-11-10: GLX_OML full screen, the keyboard with the kernel's key times, rig roles through ysp/rigfile.h, outputs as trigger channels, a response rule on a device role, `display.min_tier`, Shift+Esc and the panic) or on the simulated display (`--sim`, 2026-11-09). The four worked examples ran on the Linux X11 desktop with a uinput participant and a pty TriggerBox, no frame dropped; compared with their C programs on `--sim`. A response waits for the flip record (ysp/response.h 0.9.0), and a role below its `min_tier` refuses a start unless `--allow-below-tier` (decided 2026-11-10). Open: a tier for a keyboard role (the rig profile cannot bind one); Windows and macOS real windows; a photodiode run. Not the loop of 4.2.1. |
-| 9 | `ysp/net.h` v0.3.2 (Lab Streaming Layer) is built. Build jobs are not started. |
+| Also built | `ysp/outline.h` v0.5.0, `ysp/rdk.h` v0.3.1, `ysp/color.h` v0.4.1, `ysp/trials.h` v0.8.1, `ysp/table.h` v0.3.1, `ysp/dataset.h` v0.4.0, `ysp/json.h` v0.2.1, `ysp/stair.h` v0.3.0, `ysp/quest.h` v0.7.0, `ysp/aep.h` v0.17.0, `ysp/pack.h` v0.5.0 (pack formats 1 and 2) and the pack tool v0.11.0. The device headers of docs/devices_spec.md: `ysp/input.h` v0.7.0, `ysp/response.h` v0.9.0, `ysp/box.h` v0.3.1, `ysp/device.h` v0.6.0, `ysp/rigfile.h` v0.10.0, `ysp/serial.h` v0.7.1, `ysp/parallel.h` v0.4.1, `ysp/net.h` v0.4.0, `ysp/eye.h` v0.6.4 (EyeLink, Pupil Labs Neon and Core, a webcam, a mouse emulation; no tracker or camera run) and `ysp/dpx.h` v0.2.0 (VPixx; no device run). The signal path of docs/signal_spec.md: `ysp/sig.h` v0.8.1. The experiment format (docs/experiment_format.md): version 1 with its gaps G1 to G13 closed, and version 2 (part 3, D21 to D41); `ysp/experiment.h` v0.5.3 reads both. |
+| Host bindings | Python wheels on a CPython 3.11 floor (`cp311-abi3`, 2026-12-15) and MATLAB/Octave MEX for most headers above (docs/bindings.md). Not bound: `ysp/table.h`, `ysp/json.h`, `ysp/net.h` and `ysp/outline.h` (by decision), `ysp/sig.h` and `ysp/experiment.h`. ysp-vis 0.21.0.4 (screen, gfx, video, text; Windows x64, macOS arm64 and Linux X11) on ysp-audio and ysp-timeline through function tables (section 12). |
+| 7 and 8 | The designer's UI is decided (2026-11-18, docs/designer.md): Dear ImGui on SDL3 with Skribidi text, from two probes (docs/designer_ui_probe.md). On main, from designer.md's order of work: step 1 (the player as a library, `pl_check()`), step 2 (the text stack's faults, Skribidi patches 0005 to 0009), step 3 (the skeleton: open and save of a project, the player's check on each change with links to the text, redraw on input only) and step 4 in part (the state chart, the tables and the property panels, merged 2026-11-20; items left in "The integration"). Tested headless. Steps 5 to 7 (the preview, Build and Run, the web build) are not started. A new design of the designer is in progress (2026-12-15); the steps after 4 wait for it. |
+| Player (step 3 of "Next") | `player/` v0.18.0 (`docs/player.md`), native only: loads a pack, lowers format versions 1 and 2 onto the headers, and runs it in a real window (GLX_OML full screen, from 2026-11-10) or on the simulated display (`--sim`). After v0.2.0: format version 2 (v0.3.0) with signal roles on a rig from the profile's `signals`, raw mice only (v0.13.0); the wait for complete input (v0.12.0); `pl_check()` for the designer (v0.14.0, v0.15.0); eye-tracker and VPixx roles (v0.16.0); the `mouse` family (v0.17.0); the EyeLink EDF copied into the data set (v0.18.0). Real runs: the Linux X11 desktop only, with uinput input and pty devices; eye trackers and VPixx devices on fakes only (docs/player.md, Results). A response waits for the flip record (ysp/response.h 0.9.0), and a role below its `min_tier` refuses a start unless `--allow-below-tier` (decided 2026-11-10). Open: a tier for a keyboard role or an output role; Windows and macOS real windows (CI runs `--sim` there); WebAssembly; the runner protocol; a photodiode run; real devices (docs/player.md, "What a real-window run needs next"). Not the loop of 4.2.1. |
+| 9 | `ysp/net.h` v0.4.0 (Lab Streaming Layer) is built; no LabStreamer run. Build jobs are not started. |
+| Specs | docs/devices_spec.md (draft): steps 1 to 4 of 14.2 are built; of step 6, the eye trackers (`ysp/eye.h`), audio capture with its detectors (`ysp/audio.h` v0.5.0) and VPixx (`ysp/dpx.h`) are built, and Tobii, DAQ and `ysp/hid.h` are not; step 5 is not started. docs/signal_spec.md (draft): steps 2 to 5 of section 13 are built (`ysp/sig.h`, format version 2 in the player, the rig profile's adapter block for raw mice); of step 7, gaze into a graph in C (`examples/eye/trial_fixation_check.c`), not in the player; steps 6 and 8 are not started. |
+| Designs, not built | `ysp/hid.h` (docs/hid_design.md, proposal of 2026-12-15); the callback form of the frame loop (4.2.1); the queue-ahead mode (section 13); frequency tagging (docs/frequency_tagging_design.md, 2026-12-15; steps 1 and 2 exist: `examples/gfx/tagging.c` and ysp/timeline.h 0.9.0); animated eye-tracker targets (docs/eye_targets_design.md, 2026-12-15; step 1 exists in ysp/eye.h 0.6.0). |
 
 ### Next, in order
 
@@ -1347,29 +1349,40 @@ Details, versions and measurements per header are in
    frames that DXGI_FLIP showed a vblank early were fixed in
    `ysp/screen.h` v0.4.3 against the scanout (docs/screen.md); a
    photodiode run is the check.
+   Not done on 2026-12-16: no photodiode or line-in run on any platform.
 2. **The queue-ahead mode** (section 13): a host queues K frames on
    COMPOSITION with target times, then sleeps. The probe
    (docs/queue_probe.md) found it feasible and recommends an opt-in in
    `ysp/screen.h`, depth set at open, 28 at most: one presentation
    manager holds at most 31 buffers, and the probe's runs at 62 to 122
    buffers crashed the development machine twice (bug check 0x133).
+   Not built on 2026-12-16.
 3. **The player** (section 6), native and WebAssembly, and the runner
    protocol. The format's gaps are closed. First: map each table name to
    its definition key, and give the loader the defaults that a
    canonical definition leaves out (D2).
    The player's frame loop is the callback form of section 4.2.1 when
    that form is built.
+   State on 2026-12-16: native in part (player v0.18.0, the table
+   above); WebAssembly and the runner protocol are not built; 4.2.1 is
+   not built. The first item is done: `ysp/experiment.h` maps each table
+   name to its definition key and gives every default (docs/experiment.md,
+   "Reference: from a table name to a definition key" and the two
+   defaults references).
 4. **Other platforms.** `ysp/screen.h` on Linux X11 (GLX sync control)
-   is built: v0.17.0, one X screen per process; it needs a photodiode
-   run for its tier. On macOS, METAL is built (tier 2 for a shown flip,
-   from OS times; no photodiode run). `ysp/audio.h` on ALSA, PulseAudio
-   and CoreAudio is built, tier 3 until a line-in run. Next: Wayland
-   (presentation-time). A platform gets its tier from a photodiode or
-   line-in run on that platform, not from CI.
+   is built: v0.17.0 (now v0.21.0), one X screen per process; it needs a
+   photodiode run for its tier. On macOS, METAL is built (tier 2 for a
+   shown flip, from OS times; no photodiode run). `ysp/audio.h` on ALSA,
+   PulseAudio and CoreAudio is built, tier 3 until a line-in run. Next:
+   Wayland (presentation-time). A platform gets its tier from a
+   photodiode or line-in run on that platform, not from CI.
+   Not done on 2026-12-16: Wayland is a stub.
 5. The designer (docs/designer.md, "Order of work"). Brought forward on
    2026-11-08: authoring in the designer is the baseline, before steps
    1, 2 and 4 are done.
-6. Build jobs.
+   State on 2026-12-16: designer steps 1 to 3 are done and step 4 in
+   part (the table above).
+6. Build jobs. Not started on 2026-12-16.
 
 Measurements on the development machine run one at a time: on
 2026-10-05 a second measuring job's load showed up as a false
@@ -1508,7 +1521,10 @@ The measurements are in docs/av_probe.md and docs/winthread_probe.md.
   shown flip. Open: the light against presentedTime (photodiode, for tier
   1), direct against composed, a run without Screen Sharing, and key
   timestamps (posting keys needs the Accessibility permission, not
-  granted).
+  granted). Answered later in ysp/screen.h's notes (docs/screen.md): the
+  run without Screen Sharing ("Window kinds and Screen Sharing
+  (v0.14.1)") and key timestamps ("Keys and mouse buttons:
+  NSEvent.timestamp (v0.15.0)").
 - ANGLE's 10-bit surface configurations on D3D11 and Metal. Answered
   for D3D11 (2026-10-05, docs/gfx.md): RGBA 10/10/10/2 and RGBA16F
   configurations exist, and a client-buffer pbuffer on an
@@ -1552,6 +1568,10 @@ The measurements are in docs/av_probe.md and docs/winthread_probe.md.
   "CoreAudio"): the AudioUnit takes the device's rate and format, so the
   same strict open holds; miniaudio has no exclusive mode there, and
   ysp/audio.h 0.8.0 takes hog mode itself. ALSA, PulseAudio: not run.
+  Answered in part later (docs/audio.md, "Linux: first runs
+  (2026-10-12)", "Linux: ALSA exclusive (v0.9.0)" and "AUTO on Linux
+  (v0.9.0)"): the strict open on both, and exclusive mode on a card's
+  hw: device.
 - Whether SDL_GPU gains a browser backend, which would make it a
   candidate second implementation behind the `ysp/gfx.h` interface.
 - The first stimulus that needs compute, which would move the plan to
@@ -1566,6 +1586,10 @@ The measurements are in docs/av_probe.md and docs/winthread_probe.md.
   where the path sets the depth shows 6, and about 105 when open() learned
   depth 3 on the composed path (3 of 9 runs). COMPOSITION showed none in
   8 runs. To decide in `ysp/screen.h` (docs/screen.md, "Not measured").
+  Answered in part later: v0.4.4 lowers the depth on a flip that showed
+  early, and v0.5.0 settles a window at open (docs/screen.md, "Early
+  flips lower the depth (DXGI_FLIP)" and "Settling at open (v0.5.0)");
+  under decode load, not measured again.
 - Whether a driver setting that forces vsync off (AMD Software "Wait for
   Vertical Refresh: Always off", NVIDIA "Vertical sync: Off", Intel
   "Vertical Sync: Speed") overrides a flip-model `Present(1)`, and on
@@ -1606,6 +1630,10 @@ The measurements are in docs/av_probe.md and docs/winthread_probe.md.
   positions, not sound). Until then the rig recommendation is a
   dedicated audio interface (USB class compliant, PCIe, or ASIO opt-in,
   section 12).
+  Done in part later: exclusive mode under ALSA on the Linux desktop
+  (docs/audio.md, "Linux: ALSA exclusive (v0.9.0)"), the driver stack in
+  the describe line on CoreAudio ("CoreAudio (v0.8.0)"), and audio
+  capture (v0.5.0). The loopback-cable runs are not done.
   Deferred by the user (2026-10-09): on the development laptop, switch
   the controller to Microsoft's inbox HD Audio driver (128 to 480
   samples per Microsoft's low-latency audio page) or turn SST off in the
