@@ -1,4 +1,4 @@
-/* ysp/eye.h - v0.6.1 - public domain single-header eye-tracker glue
+/* ysp/eye.h - v0.6.2 - public domain single-header eye-tracker glue
  *
  *   One API for eye trackers, with backends: SR Research EyeLink, Pupil
  *   Labs Neon, Pupil Labs Core, a mouse emulation and a webcam. A tracker instance connects, says
@@ -612,7 +612,14 @@
  *   but a step holds the caller for what the reader would do: a time probe
  *   (up to 5 ms, EyeLink), a mark's send, a file transfer (the whole
  *   copy). desc.now replaces yrt_now_ns() (tests); a wait on a desc.now
- *   that does not move ends after its time on the real clock (v0.4.3).
+ *   that does not move ends after its time on the real clock (v0.4.3),
+ *   yrt_real_ns(), also on ysp/rt.h's virtual clock (v0.6.2). On the
+ *   virtual clock the reader's and the connect helper's sleeps wait for
+ *   the driver to move the clock, so a yeye_close() on the driver while
+ *   one of them sleeps waits forever (the fake EyeLink, threaded, and
+ *   manual without desc.now). Use desc.manual with desc.now there, as
+ *   trial_fixation_check --sim does: then only the webcam's workers and
+ *   a feed's unload sleep.
  *   yeye_close() stops the reader, which stops a recording, closes a file
  *   it opened, and closes the link; a connect in progress delays it by the
  *   library's time-out.
@@ -660,6 +667,16 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.6.2 - Waits end on ysp/rt.h's virtual clock. With desc.now set,
+ *          yeye_wait_running(), a request's wait (yeye_command() and the
+ *          other calls with a timeout) and EyeLink's command wait and time
+ *          probe gave up after their time on yrt_now_ns(), which on the
+ *          virtual clock stands still while its driver waits there: on a
+ *          tracker that did not connect or answer they spun forever. They
+ *          now read yrt_real_ns(), as do yeye_newest()'s 50 us and the
+ *          Pupil backends' socket deadlines (a send to a full buffer
+ *          retried forever). The real clock: the same counter, no change.
+ *          No API change.
  *   v0.6.1 - A request that returns shows its state at once. The reader
  *          let a waiting caller return, then published the state at the end
  *          of its step, so a yeye_record_state() right after a
@@ -828,6 +845,10 @@
  *          eye-event stream leaves gaze running; a close during a connect
  *          waits for one step only; WSAStartup paired on failed opens.
  *
+ *   STATUS: v0.6.2, 2026-12-15: test_virtual_clock in tests/adapt/
+ *   eye_test.c and unit_virtual_send in eye_pupil_test.c, each under a
+ *   20 s real-time watchdog: before the fix both hung, after it each wait
+ *   ends after its time on the real clock.
  *   STATUS: v0.6.1, 2026-12-15: test_publish_race in tests/adapt/eye_test.c
  *   (the reader's clock 1 ms a read; record start and stop, commands and
  *   file requests): 56 of 56 reads stale before the fix, 0 after.
@@ -897,8 +918,8 @@
 
 #define YEYE_VERSION_MAJOR 0
 #define YEYE_VERSION_MINOR 6
-#define YEYE_VERSION_PATCH 1
-#define YEYE_VERSION_STRING "0.6.1"
+#define YEYE_VERSION_PATCH 2
+#define YEYE_VERSION_STRING "0.6.2"
 
 #include "ysp/rt.h"
 #include "ysp/input.h"
@@ -1907,9 +1928,10 @@ YEYE_API bool yeye_newest(yeye_tracker* e, yeye_sample* out) {
     for (tries = 1;; tries++) {
         uint32_t s1 = yeye__ld(&e->nseq), s2;
         int i;
-        /* the clock only on the slow path, every 64 tries */
+        /* the clock only on the slow path, every 64 tries; the real
+         * counter, as the virtual clock stands still while this spins */
         if ((tries & 63u) == 0) {
-            int64_t t = yrt_now_ns();
+            int64_t t = yrt_real_ns();
             if (t0 == 0) t0 = t;
             else if (t - t0 > YEYE__NEWEST_NS) return false;
         }
@@ -2335,7 +2357,7 @@ static int yeye__el_command_wait(yeye_tracker* e, const char* text, int64_t wait
     snprintf(buf, sizeof buf, "%.240s", text);
     if (b->f.eyelink_send_command(buf) != 0) return YEYE_ERR_TRACKER;
     end = yeye__after(yeye__now(e), wait_ns);
-    real_end = yeye__after(yrt_now_ns(), wait_ns);
+    real_end = yeye__after(yrt_real_ns(), wait_ns);
     for (;;) {
         int r = b->f.eyelink_command_result();
         if (r != YEYE__EL_NO_REPLY) return r == YEYE__EL_OK_RESULT ? YEYE_OK : YEYE_ERR_TRACKER;
@@ -2343,8 +2365,10 @@ static int yeye__el_command_wait(yeye_tracker* e, const char* text, int64_t wait
         if (!e->d.now) yeye__nap(200000);
         /* a desc.now that does not move: the real clock ends the wait. Not
          * two equal reads: Windows' clock steps 100 ns, so a moving clock
-         * read twice in a row can match */
-        else if (yrt_now_ns() >= real_end) return YEYE_ERR_TIMEOUT;
+         * read twice in a row can match. yrt_real_ns(), not yrt_now_ns():
+         * on ysp/rt.h's virtual clock that stands still too while its
+         * driver waits here (v0.6.2) */
+        else if (yrt_real_ns() >= real_end) return YEYE_ERR_TIMEOUT;
     }
 }
 
@@ -2423,12 +2447,14 @@ static int yeye__el_probe(yeye_tracker* e, int bracket, int64_t* dev_ns, int64_t
     a = yeye__now(e);
     (void)b->f.eyelink_request_time();
     end = a + YRT_MS(5);
-    real_end = yrt_now_ns() + YRT_MS(5);
+    real_end = yrt_real_ns() + YRT_MS(5);
     for (;;) {
         r = b->f.eyelink_read_time();
         c = yeye__now(e);
         if (r != 0 || c >= end) break;
-        if (e->d.now && yrt_now_ns() >= real_end) break;   /* a desc.now that does not move */
+        /* a desc.now that does not move; the real counter, as the virtual
+         * clock does not move here either */
+        if (e->d.now && yrt_real_ns() >= real_end) break;
     }
     if (r != 0) {
         *dev_ns = yeye__el_ms(b, r) * 1000000;
@@ -4686,7 +4712,10 @@ static int yeye__pl_would_block(void) {
 }
 
 /* Wait until fds[i] is readable (events 1) or writable (2). Returns the
- * number ready with ready[i] set, 0 on timeout, or E_IO. */
+ * number ready with ready[i] set, 0 on timeout, or E_IO. The socket calls'
+ * deadlines read yrt_real_ns(), the clock these OS waits run on: on
+ * ysp/rt.h's virtual clock yrt_now_ns() stands still while the driver
+ * waits on a socket, and a send to a full buffer retried forever (v0.6.2). */
 static int yeye__pl_wait(const yeye__pl_fd* fds, int n, int events, int64_t timeout_ns, int* ready) {
     int ms = timeout_ns <= 0 ? 0 : (int)((timeout_ns + 999999) / 1000000);
     int i, rc;
@@ -4742,7 +4771,7 @@ static int yeye__pl_recv(yeye__pl_fd fd, void* buf, size_t cap, int64_t timeout_
 
 static int yeye__pl_send_all(yeye__pl_fd fd, const void* buf, size_t n, int64_t timeout_ns) {
     const char* p = (const char*)buf;
-    int64_t end = yrt_now_ns() + timeout_ns;
+    int64_t end = yrt_real_ns() + timeout_ns;
     while (n) {
         long k;
 #if defined(_WIN32)
@@ -4754,7 +4783,7 @@ static int yeye__pl_send_all(yeye__pl_fd fd, const void* buf, size_t n, int64_t 
 #endif
         if (k > 0) { p += k; n -= (size_t)k; continue; }
         if (k < 0 && yeye__pl_would_block()) {
-            int64_t left = end - yrt_now_ns();
+            int64_t left = end - yrt_real_ns();
             int rc;
             if (left <= 0) return YEYE__PL_E_TIMEOUT;
             rc = yeye__pl_wait1(fd, 2, left);
@@ -4861,7 +4890,7 @@ static void yeye__pl_zconn_init(yeye__pl_zconn* c, uint8_t* buf, size_t cap) {
  * READY is checked against peer_type, PING answered, ERROR fails. Returns
  * the event, or E_TIMEOUT, E_CLOSED, E_IO, E_BAD, E_PROTO. */
 static int yeye__pl_zconn_next(yeye__pl_zconn* c, int64_t timeout_ns, const char* peer_type, int* ready_seen) {
-    int64_t end = yrt_now_ns() + timeout_ns;
+    int64_t end = yrt_real_ns() + timeout_ns;
     for (;;) {
         if (c->in_i < c->in_n) {
             size_t used = 0;
@@ -4911,7 +4940,7 @@ static int yeye__pl_zconn_next(yeye__pl_zconn* c, int64_t timeout_ns, const char
             continue;  /* NEED */
         }
         {
-            int64_t left = end - yrt_now_ns();
+            int64_t left = end - yrt_real_ns();
             int got;
             if (left < 0) left = 0;
             got = yeye__pl_recv(c->fd, c->in, sizeof c->in, left);
@@ -4927,7 +4956,7 @@ static int yeye__pl_zconn_open(yeye__pl_zconn* c, const char* host, int port, co
                                const char* peer_type, int64_t timeout_ns) {
     uint8_t out[128];
     int k, rc, ready = 0;
-    int64_t end = yrt_now_ns() + timeout_ns;
+    int64_t end = yrt_real_ns() + timeout_ns;
     rc = yeye__pl_connect(host, port, timeout_ns, &c->fd, NULL);
     if (rc < 0) return rc;
     yeye__pl_zmtp_greeting(out);
@@ -4938,7 +4967,7 @@ static int yeye__pl_zconn_open(yeye__pl_zconn* c, const char* host, int port, co
     /* READY arrives as a command; zconn_next returns only on a message, so
      * read until READY was seen, without waiting for data */
     while (!ready) {
-        int64_t left = end - yrt_now_ns();
+        int64_t left = end - yrt_real_ns();
         size_t used = 0;
         int ev;
         if (left <= 0) return YEYE__PL_E_TIMEOUT;
@@ -5208,7 +5237,7 @@ YEYE__PL_FN int yeye__pl_core_annotate(yeye__pl_core* c, const char* label, doub
  * were in hand), 0 on timeout, or < 0: E_CLOSED (LOST), E_SILENT, E_BAD
  * (the stream is out of sync: reopen). */
 YEYE__PL_FN int yeye__pl_core_poll(yeye__pl_core* c, int64_t timeout_ns, yeye__pl_sample* s, int64_t* t_read) {
-    int64_t end = yrt_now_ns() + timeout_ns;
+    int64_t end = yrt_real_ns() + timeout_ns;
     for (;;) {
         int rc;
         int64_t left;
@@ -5219,7 +5248,7 @@ YEYE__PL_FN int yeye__pl_core_poll(yeye__pl_core* c, int64_t timeout_ns, yeye__p
         }
         c->pend_i = c->pend_n = 0;
         if (c->sub.fd == YEYE__PL_BADFD) return YEYE__PL_E_CLOSED;
-        left = end - yrt_now_ns();
+        left = end - yrt_real_ns();
         if (left < 0) left = 0;
         rc = yeye__pl_zconn_next(&c->sub, left, "XPUB|PUB", NULL);
         if (rc == YEYE__PL_E_TIMEOUT) {
@@ -5276,7 +5305,7 @@ YEYE__PL_FN int yeye__pl_http_call(const char* host, int port, yeye__pl_fd* keep
     size_t bl = body ? strlen(body) : 0, n = 0, body_n = 0;
     int k, rc, hl = -1, done = 0, until_close = 0;
     yeye__pl_http h;
-    int64_t end = yrt_now_ns() + timeout_ns;
+    int64_t end = yrt_real_ns() + timeout_ns;
     const char* conn = keep ? "" : "Connection: close\r\n";
     memset(&h, 0, sizeof h);
     *status = 0;
@@ -5305,7 +5334,7 @@ YEYE__PL_FN int yeye__pl_http_call(const char* host, int port, yeye__pl_fd* keep
     rc = yeye__pl_send_all(*fd, req, (size_t)k, timeout_ns);
     if (rc == 0 && bl) rc = yeye__pl_send_all(*fd, body, bl, timeout_ns);
     while (rc == 0 && !done) {
-        int64_t left = end - yrt_now_ns();
+        int64_t left = end - yrt_real_ns();
         int got;
         if (left <= 0) { rc = YEYE__PL_E_TIMEOUT; break; }
         if (n + 1 >= cap) { rc = YEYE__PL_E_BIG; break; }
@@ -5403,7 +5432,7 @@ static int yeye__pl_rtsp_ask(yeye__pl_rtsp* r, const char* method, const char* u
                              yeye__pl_http* h, int* hl, int* total, int64_t timeout_ns) {
     char m[1024];
     int k, rc, cseq = ++r->cseq;
-    int64_t end = yrt_now_ns() + timeout_ns;
+    int64_t end = yrt_real_ns() + timeout_ns;
     k = snprintf(m, sizeof m, "%s %s RTSP/1.0\r\nCSeq: %d\r\nUser-Agent: ysp\r\n%s%s%s%s\r\n", method, url, cseq,
                  r->session[0] ? "Session: " : "", r->session, r->session[0] ? "\r\n" : "", extra ? extra : "");
     if (k < 0 || (size_t)k >= sizeof m) return YEYE__PL_E_BIG;
@@ -5425,7 +5454,7 @@ static int yeye__pl_rtsp_ask(yeye__pl_rtsp* r, const char* method, const char* u
         if (u != YEYE__PL_E_SHORT) return u;
         if (r->in_n >= sizeof r->in) return YEYE__PL_E_BIG;
         {
-            int64_t left = end - yrt_now_ns();
+            int64_t left = end - yrt_real_ns();
             int got;
             if (left <= 0) return YEYE__PL_E_TIMEOUT;
             got = yeye__pl_recv(r->ctl, r->in + r->in_n, sizeof r->in - r->in_n, left);
@@ -5878,7 +5907,7 @@ static int yeye__pl_neon_drain(yeye__pl_neon* n, yeye__pl_rtsp* r, int is_events
  * (no gaze for silence_ns), E_BAD. */
 YEYE__PL_FN int yeye__pl_neon_poll(yeye__pl_neon* n, int64_t timeout_ns, yeye__pl_sample* s, int64_t* t_read) {
     static const int none[6] = { 0, 0, 0, 0, 0, 0 };
-    int64_t end = yrt_now_ns() + timeout_ns;
+    int64_t end = yrt_real_ns() + timeout_ns;
     for (;;) {
         yeye__pl_fd fds[6];
         int ready[6], nf = 0, w, rc;
@@ -5898,13 +5927,13 @@ YEYE__PL_FN int yeye__pl_neon_poll(yeye__pl_neon* n, int64_t timeout_ns, yeye__p
             fds[nf++] = n->events.tcp ? n->events.ctl : n->events.rtp;
             fds[nf++] = n->events.tcp ? n->events.ctl : n->events.rtcp;
         }
-        left = end - yrt_now_ns();
+        left = end - yrt_real_ns();
         if (left < 0) left = 0;
         w = yeye__pl_wait(fds, nf, 1, left, ready);
         if (w < 0) return w;
         if (w == 0) {
             if (n->silence_ns > 0 && yrt_now_ns() - n->gaze.last_rx_ns > n->silence_ns) return YEYE__PL_E_SILENT;
-            if (yrt_now_ns() >= end) return 0;
+            if (yrt_real_ns() >= end) return 0;
             continue;
         }
         if (n->gaze.tcp) ready[1] = ready[2] = 0;
@@ -11068,7 +11097,7 @@ static int yeye__request(yeye_tracker* e, int op, const char* a, const char* b, 
     yeye__unlock(yeye__mx(e));
     if (timeout_ns <= 0) return YEYE_OK;
     end = yeye__after(yeye__now(e), timeout_ns);
-    real_end = yeye__after(yrt_now_ns(), timeout_ns);
+    real_end = yeye__after(yrt_real_ns(), timeout_ns);
     for (;;) {
         int64_t now;
         if (e->d.manual) (void)yeye_poll(e);
@@ -11085,8 +11114,9 @@ static int yeye__request(yeye_tracker* e, int op, const char* a, const char* b, 
         }
         now = yeye__now(e);
         /* a desc.now that does not move: the real clock ends the wait. Not
-         * two equal reads: Windows' clock steps 100 ns */
-        if (now >= end || (e->d.now && yrt_now_ns() >= real_end)) {
+         * two equal reads: Windows' clock steps 100 ns. The real counter:
+         * ysp/rt.h's virtual clock stands still while its driver spins here */
+        if (now >= end || (e->d.now && yrt_real_ns() >= real_end)) {
             e->req.waiter = 0;   /* the reader frees the slot when it finishes */
             yeye__unlock(yeye__mx(e));
             snprintf(e->err, sizeof e->err, "ysp_eye: no answer within the wait");
@@ -11399,7 +11429,7 @@ YEYE_API int yeye_wait_running(yeye_tracker* e, int64_t timeout_ns) {
         return YEYE_ERR_STATE;
     }
     end = yeye__after(yeye__now(e), timeout_ns > 0 ? timeout_ns : 0);
-    real_end = yeye__after(yrt_now_ns(), timeout_ns > 0 ? timeout_ns : 0);
+    real_end = yeye__after(yrt_real_ns(), timeout_ns > 0 ? timeout_ns : 0);
     for (;;) {
         int64_t now;
         int s = e->d.manual ? yeye_poll(e) : yeye_state(e);
@@ -11412,9 +11442,9 @@ YEYE_API int yeye_wait_running(yeye_tracker* e, int64_t timeout_ns) {
             return YEYE_ERR_STATE;
         }
         now = yeye__now(e);
-        /* as in yeye__request(): the real clock ends a wait on a desc.now
-         * that does not move */
-        if (now >= end || (e->d.now && yrt_now_ns() >= real_end)) {
+        /* as in yeye__request(): the real counter ends a wait on a
+         * desc.now that does not move, also on the virtual clock */
+        if (now >= end || (e->d.now && yrt_real_ns() >= real_end)) {
             snprintf(e->err, sizeof e->err, "ysp_eye: %s: not running within the wait (state %s)", e->d.role,
                      yeye_state_name(s));
             return YEYE_ERR_TIMEOUT;

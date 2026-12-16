@@ -1788,6 +1788,151 @@ static void test_table_path(void) {
 #endif
 }
 
+/* --- the virtual clock ---------------------------------------------------------------- */
+
+/* On ysp/rt.h's virtual clock a time stands still until the driver thread
+ * waits, so a wait that gives up on yrt_now_ns() never gives up while the
+ * driver itself waits there (v0.6.2). A broken part hangs instead of
+ * failing: a watchdog on the real clock ends the process. It sleeps with
+ * the OS, since a yrt sleep off the driver thread waits for the driver. */
+static volatile int g_wd_stop = 0;
+static const char* const g_wd_parts[] = { "yeye_wait_running, a connect that never completes",
+                                          "the connect's command, the probe, a request",
+                                          "yeye_newest on a held slot" };
+static volatile int g_wd_part = 0;   /* an index into g_wd_parts */
+static int64_t g_wd_end = 0;   /* set before the watchdog starts */
+
+#if defined(_WIN32)
+static DWORD WINAPI watchdog_thread(LPVOID arg)
+#else
+static void* watchdog_thread(void* arg)
+#endif
+{
+    (void)arg;
+    while (!FAKE_LD(&g_wd_stop)) {
+        if (yrt_real_ns() > g_wd_end) {
+            printf("FAIL %s:%d: the virtual clock's part \"%s\" still waits after 20 s of real time\n", __FILE__,
+                   __LINE__, g_wd_parts[FAKE_LD(&g_wd_part)]);
+            fflush(stdout);
+#if defined(_WIN32)
+            ExitProcess(1);
+#else
+            _exit(1);
+#endif
+        }
+#if defined(_WIN32)
+        Sleep(20);
+#else
+        {
+            struct timespec ts = { 0, 20000000L };
+            nanosleep(&ts, NULL);
+        }
+#endif
+    }
+#if defined(_WIN32)
+    return 0;
+#else
+    return NULL;
+#endif
+}
+
+/* desc.now on the virtual clock, as a --sim run passes it */
+static int64_t virtual_now(void* ctx) { (void)ctx; return yrt_now_ns(); }
+
+#define REAL_WITHIN(t0, lo, hi, what)                                                             \
+    do {                                                                                          \
+        int64_t dt_ = yrt_real_ns() - (t0);                                                       \
+        printf("  virtual clock: %s, %.3f ms of real time\n", what, (double)dt_ / 1e6);          \
+        CHECKF(dt_ >= (lo) && dt_ <= (hi), "%s: %.1f ms of real time", what, (double)dt_ / 1e6); \
+    } while (0)
+
+static void test_virtual_clock(void) {
+    yeye_desc d;
+    yeye_tracker* e = &g_e;
+    yeye_sample s;
+    int64_t t0, v0;
+    int rc;
+#if defined(_WIN32)
+    HANDLE wd;
+#else
+    pthread_t wd;
+#endif
+    g_wd_end = yrt_real_ns() + YRT_S(20);
+#if defined(_WIN32)
+    wd = CreateThread(NULL, 0, watchdog_thread, NULL, 0, NULL);
+#else
+    pthread_create(&wd, NULL, watchdog_thread, NULL);
+#endif
+    CHECK(yrt_virtual_begin(0) == 0);
+
+    /* a connect that never completes: the open's wait ends on the real clock */
+    FAKE_ST(&g_wd_part, 0);
+    reset_all();
+    FAKE_ST(&F->link_down, 1);
+    base_desc(&d);
+    d.manual = true;
+    d.now = virtual_now;
+    CHECK(yeye_open(e, &d));
+    v0 = yrt_now_ns();
+    t0 = yrt_real_ns();
+    rc = yeye_wait_running(e, YRT_MS(50));
+    CHECKF(rc == YEYE_ERR_TIMEOUT, "%d", rc);
+    REAL_WITHIN(t0, YRT_MS(50), YRT_S(2), "yeye_wait_running(50 ms)");
+    CHECK(yrt_now_ns() == v0);   /* the wait did not move the clock */
+    yeye_close(e);
+
+    /* a tracker that answers no command and no time request, as the fake's
+     * replies wait for its clock (the virtual one): the connect's command
+     * (screen_pixel_coords, 500 ms, on the connect helper), the first time
+     * probe (5 ms, in yeye_poll), a command and a recording's start */
+    FAKE_ST(&g_wd_part, 1);
+    reset_all();
+    F->reply_never = 1;
+    F->record_delay_ms = 50;
+    base_desc(&d);
+    d.manual = true;
+    d.now = virtual_now;
+    t0 = yrt_real_ns();   /* before the open: the connect may start in it */
+    CHECK(yeye_open(e, &d));
+    rc = yeye_wait_running(e, YRT_S(5));
+    CHECKF(rc == YEYE_RUNNING, "%d", rc);
+    REAL_WITHIN(t0, YRT_MS(500), YRT_S(3), "the open, its command unanswered");
+    t0 = yrt_real_ns();
+    rc = yeye_command(e, "x = 1", NULL, 0, YRT_MS(100));
+    CHECKF(rc == YEYE_ERR_TIMEOUT, "%d", rc);
+    REAL_WITHIN(t0, YRT_MS(100), YRT_S(2), "yeye_command(100 ms)");
+    /* the reader ends the request at its deadline on desc.now: a frame
+     * loop's wait moves the clock there */
+    (void)yrt_sleep_ns(YRT_S(1));
+    (void)yeye_poll(e);
+    t0 = yrt_real_ns();
+    rc = yeye_record_start(e, YRT_MS(100));
+    CHECKF(rc == YEYE_ERR_TIMEOUT, "%d", rc);
+    REAL_WITHIN(t0, YRT_MS(100), YRT_S(2), "yeye_record_start(100 ms)");
+    yeye_close(e);
+
+    /* a slot a writer holds: yeye_newest() gives up after 50 us of real time */
+    FAKE_ST(&g_wd_part, 2);
+    {
+        uint32_t keep = e->nseq;
+        e->nseq = keep | 1u;
+        t0 = yrt_real_ns();
+        CHECK(!yeye_newest(e, &s));
+        REAL_WITHIN(t0, YRT_US(50), YRT_MS(500), "yeye_newest");
+        e->nseq = keep;
+    }
+
+    yrt_virtual_end();
+    FAKE_ST(&g_wd_stop, 1);
+#if defined(_WIN32)
+    WaitForSingleObject(wd, INFINITE);
+    CloseHandle(wd);
+#else
+    pthread_join(wd, NULL);
+#endif
+    reset_all();
+}
+
 /* --- measurements ------------------------------------------------------------------- */
 
 static int64_t cpu_ns(void) {
@@ -1949,6 +2094,7 @@ int main(int argc, char** argv) {
     test_connect();
     test_sched();
     test_table_path();
+    test_virtual_clock();
     if (do_measure) measure(what);
     CHECK(F->overlap == 0);
     if (g_fail) {

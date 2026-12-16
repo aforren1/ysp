@@ -679,6 +679,100 @@ static void unit_http_keep(void) {
     yeye__pl_net_down();
 }
 
+/* A send to a peer that reads nothing, on ysp/rt.h's virtual clock: the
+ * deadline is real time, as the OS wait is (v0.6.2). On yrt_now_ns(),
+ * which stands still while the driver waits, the send retried forever, so
+ * a watchdog on the real clock ends the process instead of hanging. It
+ * sleeps with the OS: a yrt sleep off the driver thread waits for it. */
+static volatile long g_wd_stop = 0;
+#if defined(_WIN32)
+#define WD_LD(p)    InterlockedOr((p), 0)
+#define WD_ST(p, v) ((void)InterlockedExchange((p), (v)))
+#else
+#define WD_LD(p)    __atomic_load_n((p), __ATOMIC_ACQUIRE)
+#define WD_ST(p, v) __atomic_store_n((p), (v), __ATOMIC_RELEASE)
+#endif
+#if defined(_WIN32)
+static DWORD WINAPI send_watchdog(LPVOID arg)
+#else
+static void* send_watchdog(void* arg)
+#endif
+{
+    int64_t end = yrt_real_ns() + YRT_S(20);
+    (void)arg;
+    while (!WD_LD(&g_wd_stop)) {
+        if (yrt_real_ns() > end) {
+            printf("FAIL line %d: a send to a full buffer on the virtual clock still waits after 20 s\n", __LINE__);
+            fflush(stdout);
+#if defined(_WIN32)
+            ExitProcess(1);
+#else
+            _exit(1);
+#endif
+        }
+#if defined(_WIN32)
+        Sleep(20);
+#else
+        {
+            struct timespec ts = { 0, 20000000L };
+            nanosleep(&ts, NULL);
+        }
+#endif
+    }
+#if defined(_WIN32)
+    return 0;
+#else
+    return NULL;
+#endif
+}
+
+static void unit_virtual_send(void) {
+    static uint8_t chunk[65536];
+    int port = 0, k, rc = 0;
+    int64_t t0 = 0, dt;
+    yeye__pl_fd ls, c = YEYE__PL_BADFD, srv;
+#if defined(_WIN32)
+    HANDLE th;
+#else
+    pthread_t th;
+#endif
+    yeye__pl_net_up();
+    ls = listen_local(&port);
+    CHECK(ls != YEYE__PL_BADFD);
+    if (ls == YEYE__PL_BADFD) { yeye__pl_net_down(); return; }
+    CHECK(yeye__pl_connect("127.0.0.1", port, YRT_S(1), &c, NULL) == 0);
+    srv = accept(ls, NULL, NULL);
+    CHECK(srv != YEYE__PL_BADFD);
+#if defined(_WIN32)
+    th = CreateThread(NULL, 0, send_watchdog, NULL, 0, NULL);
+#else
+    CHECK(pthread_create(&th, NULL, send_watchdog, NULL) == 0);
+#endif
+    CHECK(yrt_virtual_begin(0) == 0);
+    /* loopback buffers take some MB before a send waits */
+    for (k = 0; k < 4096; k++) {
+        t0 = yrt_real_ns();
+        rc = yeye__pl_send_all(c, chunk, sizeof chunk, YRT_MS(50));
+        if (rc != 0) break;
+    }
+    dt = yrt_real_ns() - t0;
+    yrt_virtual_end();
+    WD_ST(&g_wd_stop, 1);
+#if defined(_WIN32)
+    WaitForSingleObject(th, INFINITE);
+    CloseHandle(th);
+#else
+    pthread_join(th, NULL);
+#endif
+    printf("unit: a send to a full buffer on the virtual clock: rc %d after %d chunks, the last %.1f ms\n", rc, k,
+           (double)dt / 1e6);
+    CHECK(rc == YEYE__PL_E_TIMEOUT && dt >= YRT_MS(50) && dt < YRT_S(2));
+    yeye__pl_fd_close(&c);
+    yeye__pl_fd_close(&srv);
+    yeye__pl_fd_close(&ls);
+    yeye__pl_net_down();
+}
+
 static void unit_ranges(void) {
     uint8_t m[160], p[64];
     yeye__pl_sample s;
@@ -1232,6 +1326,7 @@ int main(int argc, char** argv) {
         unit_merge();
         unit_hostile_rep();
         unit_http_keep();
+        unit_virtual_send();
         unit_ranges();
         unit_sdp_more();
         unit_ssrc_rr();
