@@ -425,8 +425,8 @@ static void test_run(int rate, double ppm, int seconds, int newest_readers) {
     yeye_desc d;
     yeye_tracker* e = &g_e;
     static yeye_sample out[20000];
-    static int64_t err[20000], over_unc[20000];
-    int n = 0, i, nerr = 0, gaps = 0, bad_t = 0, torn = 0, n_sdk = 0;
+    static int64_t err[20000], over_unc[20000], under_unc[20000];
+    int n = 0, i, nerr = 0, nund = 0, gaps = 0, bad_t = 0, torn = 0, n_sdk = 0;
     int64_t step = 1000000000 / rate;
     newest_reader rd[2];
     thr th[2];
@@ -574,6 +574,7 @@ static void test_run(int rate, double ppm, int seconds, int newest_readers) {
         if (!(s->flags & YEYE_HOST_TIME) && nerr < 20000) {
             err[nerr] = s->t - truth_of(s->dev_ns);
             over_unc[nerr] = err[nerr] - (int64_t)s->unc_us * 1000;
+            if (!(s->flags & YEYE_SDK_TIME)) under_unc[nund++] = err[nerr] + (int64_t)s->unc_us * 1000;
             nerr++;
         }
         if (s->flags & YEYE_SDK_TIME) n_sdk++;
@@ -585,7 +586,7 @@ static void test_run(int rate, double ppm, int seconds, int newest_readers) {
     CHECK(nerr > rate);
     if (nerr > 0) {
         double mean = 0;
-        int64_t p50, p01, p99, lo, hi, u99;
+        int64_t p50, p01, p99, lo, hi, u99, u01;   /* u01: BRACKET-stamped samples */
         for (i = 0; i < nerr; i++) mean += (double)err[i];
         mean /= nerr;
         qsort(err, (size_t)nerr, sizeof err[0], cmp_i64);
@@ -596,20 +597,41 @@ static void test_run(int rate, double ppm, int seconds, int newest_readers) {
         p99 = err[nerr - 1 - nerr / 100];
         qsort(over_unc, (size_t)nerr, sizeof over_unc[0], cmp_i64);
         u99 = over_unc[nerr - 1 - nerr / 100];
+        qsort(under_unc, (size_t)nund, sizeof under_unc[0], cmp_i64);
+        u01 = nund > 0 ? under_unc[nund / 100] : 0;
         printf("  %d Hz, %+.0f ppm, %d s: map error (t - truth) over %d samples: mean %+.1f us, p1 %+.1f, "
                "median %+.1f, p99 %+.1f, min %+.1f, max %+.1f us; bracket width %.0f us, spread %.0f us; "
-               "error past unc_us: p99 %+.1f us\n",
+               "error past unc_us: p99 %+.1f us, early side p1 %+.1f us\n",
                rate, ppm, seconds, nerr, mean / 1000.0, (double)p01 / 1000.0, (double)p50 / 1000.0,
                (double)p99 / 1000.0, (double)lo / 1000.0, (double)hi / 1000.0, (double)st.bracket.width_ns / 1000.0,
-               (double)st.bracket.spread_ns / 1000.0, (double)u99 / 1000.0);
+               (double)st.bracket.spread_ns / 1000.0, (double)u99 / 1000.0,
+               (double)u01 / 1000.0);
         if (getenv("EYE_DEBUG"))
             printf("  fit: anchor %+.1f us from the truth, ns per tick %.9f (truth %.9f), %u points, epoch %u, "
                    "rejected %u, slope %d\n",
                    (double)(st.bracket.t0_ns - truth_of((int64_t)st.bracket.ticks0)) / 1000.0, st.bracket.ns_per_tick,
                    1.0 / (1.0 + F->ppm * 1e-6), st.bracket.points, st.bracket.epoch, st.bracket.rejected,
                    (int)st.bracket.slope);
-        /* BRACKET is late by 0 to the bracket's width, never early by more
-         * than the fit's noise. The late side is checked against each
+        /* Every BRACKET pair is late: the reply's whole ms and the
+         * bracket's end only delay it. The fit's line lies under every
+         * point, so it is late where the points are, and the median error
+         * is checked late (pairs stamped at the bracket's start, eye-13,
+         * put it 171 to 326 us early). Extrapolated from its hull edge the
+         * line can be early: where it is, the newest points lie above it
+         * by at least that much, which the fit's spread (the p99 distance
+         * above the line, the largest under 100 points) and so each
+         * sample's unc_us covers. So the early side of the BRACKET-stamped
+         * samples is checked against unc_us, at p1. A fixed 100 us failed on ubuntu-latest (p1
+         * -127.8 us, min -130.9 us; bracket width 212 us, spread 491 us)
+         * and once under ASan (-109 us). On the Linux desktop, the test on
+         * 4 CPUs beside 8 busy threads, 3 of 9 runs had early samples,
+         * each from the moment the points spanned 5 s and the slope turned
+         * on (5.1 to 5.2 s): at worst early by 76 us at once, then 4.5 us
+         * more every 100 ms (a slope 45 ppm off, from points up to 1 ms
+         * late), 111.6 us at the end, while unc_us was 982 us. No sample
+         * was early past its unc_us; the least margin was 498 us. Without
+         * the load (20 CPUs, or beside 40 busy threads) no sample was
+         * early in 6 runs. The late side is checked against each
          * sample's own unc_us, which adds the reply's 1 ms quantum while
          * the map has fewer than 8 points: those first 200 ms are a tenth
          * of a 2 s run at 500 Hz, so the p99 of the error lands in them.
@@ -621,7 +643,8 @@ static void test_run(int rate, double ppm, int seconds, int newest_readers) {
          * beside 40 busy threads, in 6 runs, the p99 of the error past
          * unc_us was -1 us at worst; single samples passed their unc_us by
          * up to 427 us, so the check is on the p99, not on each sample */
-        CHECKF(p01 > -YRT_US(100), "%lld", (long long)p01);
+        CHECKF(p50 > 0, "%lld", (long long)p50);
+        CHECKF(u01 > 0, "%lld (p1 %lld)", (long long)u01, (long long)p01);
         CHECKF(p99 < (st.bracket.spread_ns > YRT_MS(1) ? st.bracket.spread_ns : YRT_MS(1)), "%lld (spread %lld)",
                (long long)p99, (long long)st.bracket.spread_ns);
         CHECKF(u99 < YRT_US(100), "%lld", (long long)u99);

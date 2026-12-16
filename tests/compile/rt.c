@@ -120,6 +120,7 @@ typedef struct clock_api {
     void (*virtual_end)(void);
     bool (*is_virtual)(void);
     int64_t (*real_ns)(void);
+    int64_t (*real_sleep_until)(int64_t, int64_t);
     int (*virtual_timer)(yrt_virtual_fn, void*, int64_t);
     void (*virtual_cancel)(int);
 } clock_api;
@@ -129,7 +130,8 @@ static const clock_api g_clock_api = {
     yrt_sched_normalize, yrt_thread_set_timer_slack, yrt_thread_pin,
     yrt_process_lock_memory, yrt_timer_resolution_begin,
     yrt_fit_open, yrt_fit_close, yrt_fit_error,
-    yrt_virtual_begin, yrt_virtual_end, yrt_is_virtual, yrt_real_ns, yrt_virtual_timer, yrt_virtual_cancel
+    yrt_virtual_begin, yrt_virtual_end, yrt_is_virtual, yrt_real_ns,
+    yrt_real_sleep_until, yrt_virtual_timer, yrt_virtual_cancel
 };
 
 /* A virtual timer that ends after one call. */
@@ -153,6 +155,7 @@ static int clock_check(void) {
     if (YRT_TO_S(g_back[0]) != 0.25 || YRT_TO_MS(g_back[1]) != -1.5) rc = 1;
     if (g_clock_api.sleep_until(t0 - YRT_MS(1), 0) < YRT_MS(1)) rc = 1;
     if (g_clock_api.spin_until(0) < 0 || g_clock_api.sleep_ns(-5) < 0) rc = 1;
+    if (g_clock_api.real_sleep_until(g_clock_api.real_ns() - YRT_MS(1), 0) < YRT_MS(1)) rc = 1;
     memset(&sd, 0, sizeof sd);
     if (g_clock_api.sched_normalize(&sd) != 0 || sd.period_ns != YRT_DEFAULT_RT_PERIOD_NS) rc = 1;
     sd.runtime_ns = -1;
@@ -175,6 +178,9 @@ static int clock_check(void) {
         if (g_clock_api.virtual_timer(one_tick, &seen, YRT_VIRTUAL_T0_NS + YRT_MS(5)) < 0) rc = 1;
         if (g_clock_api.sleep_until(YRT_VIRTUAL_T0_NS + YRT_MS(10), 0) != 0) rc = 1;
         if (seen != YRT_VIRTUAL_T0_NS + YRT_MS(5) || g_clock_api.now_ns() != YRT_VIRTUAL_T0_NS + YRT_MS(10)) rc = 1;
+        /* the real wait leaves the virtual clock where it is */
+        if (g_clock_api.real_sleep_until(g_clock_api.real_ns() + YRT_US(100), 0) < 0 ||
+            g_clock_api.now_ns() != YRT_VIRTUAL_T0_NS + YRT_MS(10)) rc = 1;
         g_clock_api.virtual_cancel(0);
         g_clock_api.virtual_end();
         if (g_clock_api.is_virtual() || g_clock_api.virtual_timer(one_tick, &seen, 0) != YRT_ERR_STATE) rc = 1;

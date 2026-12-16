@@ -1,7 +1,8 @@
-/* rt_test_virtual.h - the virtual clock of ysp/rt.h (VIRTUAL CLOCK),
- * included by rt_test.c after its harness. The test needs real waits while
- * the clock is virtual, so it uses the implementation's own yrt__now() and
- * yrt__sleep_until() (the same translation unit). */
+/* rt_test_virtual.h - the virtual clock of ysp/rt.h (VIRTUAL CLOCK) and
+ * the wait on the real counter (PACING, v0.11.0), included by rt_test.c
+ * after its harness. The test's own polls use the implementation's
+ * yrt__now() and yrt__sleep_until() (the same translation unit), so they
+ * do not depend on yrt_real_sleep_until(), which the test checks. */
 
 /* Every call of a timer, in order: which timer, and the clock it saw. */
 typedef struct vt_log {
@@ -40,16 +41,26 @@ static int64_t vt_waits(void* ctx, int64_t now) {
 typedef struct vt_job {
     uint32_t ran, in_job, done;
     int64_t at, deadline, woke, wait_to, lateness;
+    int64_t real_wait, real_took;   /* yrt_real_sleep_until() off the driver */
 } vt_job;
 
 static void vt_job_fn(void* ctx, const yrt_job_info* info) {
     vt_job* j = (vt_job*)ctx;
+    /* read before the flags: once done is set the driver reuses j */
+    int64_t wait_to = j->wait_to, real_wait = j->real_wait;
     j->at = info->at_ns;
     j->deadline = info->deadline_ns;
     yrt__rstore(&j->ran, 1u);
-    if (j->wait_to) {
+    if (wait_to) {
         yrt__rstore(&j->in_job, 1u);
-        j->lateness = yrt_sleep_until(j->wait_to, 0);   /* not the driver: blocks */
+        j->lateness = yrt_sleep_until(wait_to, 0);   /* not the driver: blocks */
+        j->woke = yrt_now_ns();
+        yrt__rstore(&j->done, 1u);
+    }
+    if (real_wait) {
+        int64_t r0 = yrt_real_ns();
+        j->lateness = yrt_real_sleep_until(r0 + real_wait, 0);   /* not the driver: real time */
+        j->real_took = yrt_real_ns() - r0;
         j->woke = yrt_now_ns();
         yrt__rstore(&j->done, 1u);
     }
@@ -75,6 +86,26 @@ static void test_virtual(void) {
     yrt_virtual_end();   /* safe when real */
     CHECK(!yrt_is_virtual(), "end on the real clock changes nothing");
 
+    {   /* v0.11.0: yrt_real_sleep_until() on the real clock is the wait of
+         * yrt_sleep_until(): to the deadline, its lateness, a past or
+         * negative deadline at once */
+        int64_t r0 = yrt_real_ns(), r1, late;
+        late = yrt_real_sleep_until(r0 + YRT_MS(2), 0);
+        r1 = yrt_real_ns();
+        CHECK(r1 - r0 >= YRT_MS(2), "yrt_real_sleep_until() waits to its deadline");
+        CHECK(late >= 0 && late <= r1 - (r0 + YRT_MS(2)), "yrt_real_sleep_until() returns its lateness");
+        r0 = yrt_real_ns();
+        late = yrt_real_sleep_until(yrt_real_ns() + YRT_MS(2), YRT_DEFAULT_SPIN_NS);
+        r1 = yrt_real_ns();
+        CHECK(r1 - r0 >= YRT_MS(2) && late >= 0 && late < YRT_S(1), "yrt_real_sleep_until() with a spin");
+        r0 = yrt_real_ns();
+        late = yrt_real_sleep_until(r0 - YRT_MS(1), YRT_DEFAULT_SPIN_NS);
+        CHECK(late >= YRT_MS(1) && yrt_real_ns() - r0 < YRT_S(1), "a past real deadline returns its lateness at once");
+        r0 = yrt_real_ns();
+        late = yrt_real_sleep_until(-5, -5);
+        CHECK(late >= r0 && yrt_real_ns() - r0 < YRT_S(1), "a negative real deadline counts as 0");
+    }
+
     CHECK_I(yrt_virtual_begin(0), 0, "begin");
     CHECK(yrt_is_virtual(), "virtual after begin");
     CHECK_I(yrt_virtual_begin(5), YRT_ERR_STATE, "a second begin is refused");
@@ -88,6 +119,23 @@ static void test_virtual(void) {
         CHECK(llabs(r1 - (int64_t)yrt__now()) < YRT_MS(100), "yrt_real_ns() reads the counter yrt_now_ns() reads when real");
     }
     CHECK(yrt_now_ns() == t0, "the clock stands still between waits");
+    {   /* v0.11.0: the driver's yrt_real_sleep_until() takes real time, does
+         * not move the clock and runs no timer */
+        vt_timer e;
+        int64_t r0, r1, late;
+        memset(&e, 0, sizeof e); e.id = 9; e.cancel_slot = -1;
+        e.slot = yrt_virtual_timer(vt_fn, &e, t0 + 1);
+        CHECK(e.slot >= 0, "a timer due at once");
+        r0 = yrt_real_ns();
+        late = yrt_real_sleep_until(r0 + YRT_MS(2), 0);
+        r1 = yrt_real_ns();
+        CHECK(r1 - r0 >= YRT_MS(2) && late >= 0 && late <= r1 - (r0 + YRT_MS(2)), "the driver's real wait takes real time");
+        CHECK(yrt_now_ns() == t0, "the driver's real wait does not move the clock");
+        CHECK_I(g_vt.n, 0, "the driver's real wait runs no timer");
+        late = yrt_real_sleep_until(yrt_real_ns() - YRT_MS(1), 0);
+        CHECK(late >= YRT_MS(1) && yrt_now_ns() == t0, "a past real deadline on the virtual clock");
+        yrt_virtual_cancel(e.slot);
+    }
     {   /* a driver's wait jumps virtual time, not real time */
         int64_t r0 = yrt_real_ns();
         (void)yrt_sleep_until(t0 + YRT_S(10), 0);
@@ -201,6 +249,21 @@ static void test_virtual(void) {
         (void)yrt_sleep_until(t + YRT_MS(80), 0);
         CHECK(vt_real_wait(&j.done, 2000), "the job's wait ends once the driver reaches it");
         CHECK(j.woke == t + YRT_MS(80) && j.lateness == 0, "the other thread woke at its deadline");
+
+        /* v0.11.0: yrt_real_sleep_until() off the driver ends in real time
+         * while the clock stands still */
+        memset(&j, 0, sizeof j);
+        j.real_wait = YRT_MS(5);
+        t = yrt_now_ns();
+        CHECK(yrt_worker_submit(&w, t, vt_job_fn, &j) > 0, "submit a real wait");
+        if (!vt_real_wait(&j.done, 2000)) {
+            CHECK(0, "a real wait off the driver ends without the driver");
+            yrt_virtual_end();   /* frees a job stuck on the virtual clock, so the close ends */
+            (void)vt_real_wait(&j.done, 2000);
+        }
+        CHECK(j.real_took >= YRT_MS(5) && j.lateness >= 0 && j.lateness <= j.real_took - YRT_MS(5),
+              "the real wait off the driver took its real time");
+        CHECK(j.woke == t && yrt_now_ns() == t, "a real wait off the driver does not move the clock");
         yrt_worker_close(&w);
     }
 #endif

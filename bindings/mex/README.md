@@ -578,7 +578,7 @@ an array of its rows, `[]` null. JSON has no NaN or Inf.
 
 | Command | Returns | Notes |
 |---|---|---|
-| `'version'` | binding version, and the header's as a second output | `'2.0.0'`, `'0.10.3'` |
+| `'version'` | binding version, and the header's as a second output | `'2.0.0'`, `'0.11.0'` |
 | `'now'`, `'now_ns'` | seconds; `int64` ns | the ysp clock |
 | `'real_now'` | seconds | the real clock, also on the virtual clock |
 | `'sleep_until', t [, spin]` | lateness, seconds | `spin` defaults to `default_spin` |

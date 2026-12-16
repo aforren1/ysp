@@ -1,4 +1,4 @@
-/* ysp/eye.h - v0.6.3 - public domain single-header eye-tracker glue
+/* ysp/eye.h - v0.6.4 - public domain single-header eye-tracker glue
  *
  *   One API for eye trackers, with backends: SR Research EyeLink, Pupil
  *   Labs Neon, Pupil Labs Core, a mouse emulation and a webcam. A tracker instance connects, says
@@ -680,6 +680,10 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.6.4 - The internal sleep (yeye__nap) calls ysp/rt.h 0.11.0's
+ *          yrt_real_sleep_until(), not rt.h's internal wait, which only
+ *          the same translation unit could reach. The same wait on either
+ *          clock; needs ysp/rt.h 0.11.0. No API or struct change.
  *   v0.6.3 - The header's threads sleep on the real counter. On ysp/rt.h's
  *          virtual clock the reader, the connect helper and the webcam's
  *          workers slept until the driver moved the clock, so a
@@ -876,6 +880,8 @@
  *          eye-event stream leaves gaze running; a close during a connect
  *          waits for one step only; WSAStartup paired on failed opens.
  *
+ *   STATUS: v0.6.4, 2026-12-16: test_virtual_clock and the eye tests
+ *   pass; trial_fixation_check --sim: the same CSV bytes.
  *   STATUS: v0.6.3, 2026-12-15: test_virtual_clock in tests/adapt/
  *   eye_test.c, threaded and manual without desc.now on the virtual clock,
  *   and test_eye_cam unit's faked runtime there: with v0.6.2 each part hung
@@ -954,8 +960,8 @@
 
 #define YEYE_VERSION_MAJOR 0
 #define YEYE_VERSION_MINOR 6
-#define YEYE_VERSION_PATCH 3
-#define YEYE_VERSION_STRING "0.6.3"
+#define YEYE_VERSION_PATCH 4
+#define YEYE_VERSION_STRING "0.6.4"
 
 #include "ysp/rt.h"
 #include "ysp/input.h"
@@ -1736,6 +1742,9 @@ static inline bool yeye_sdl_camera_event(yeye_tracker* e, yeye_sdl_camera* c, co
     #define YSP_RT_IMPLEMENTATION
     #include "ysp/rt.h"
 #endif
+#if YRT_VERSION_MAJOR == 0 && YRT_VERSION_MINOR < 11
+    #error "ysp/eye.h needs ysp/rt.h 0.11.0 or later (yrt_real_sleep_until)"
+#endif
 
 #include <string.h>
 #include <stdio.h>
@@ -1846,18 +1855,18 @@ static yeye__mutex* yeye__qmx(yeye_tracker* e) { return (yeye__mutex*)(void*)e->
 
 static int64_t yeye__now(const yeye_tracker* e) { return e->d.now ? e->d.now(e->d.now_ctx) : yrt_now_ns(); }
 
+/* t + d for a d >= 0, saturated at INT64_MAX ("forever"). */
+static int64_t yeye__after(int64_t t, int64_t d) { return d > 0 && t > INT64_MAX - d ? INT64_MAX : t + d; }
+
 /* A sleep with no spin: yrt_sleep_ns() spins its last 200 us, which at a
  * 500 us poll kept 40 % of a core busy (docs/eye.md, "Results"). On the
  * real counter, never ysp/rt.h's virtual clock (v0.6.3): there a sleep
  * off the driver waits for the driver to move the clock, so a yeye_close()
  * on the driver joined a reader that never woke, and a sleep on the driver
- * jumped the clock, so a wait's naps ran its time out at once. rt.h's own
- * OS wait (its implementation is in this file, see above): on the real
- * clock this is the call yrt_sleep_until() makes. */
-static void yeye__nap(int64_t ns) { (void)yrt__sleep_until(yrt__now() + (uint64_t)(ns > 0 ? ns : 0), 0u); }
-
-/* t + d for a d >= 0, saturated at INT64_MAX ("forever"). */
-static int64_t yeye__after(int64_t t, int64_t d) { return d > 0 && t > INT64_MAX - d ? INT64_MAX : t + d; }
+ * jumped the clock, so a wait's naps ran its time out at once. On the real
+ * clock this is the wait yrt_sleep_until() makes. Saturated, as
+ * desc.poll_ns has no upper bound. */
+static void yeye__nap(int64_t ns) { (void)yrt_real_sleep_until(yeye__after(yrt_real_ns(), ns), 0); }
 
 YEYE_API const char* yeye_version(void) { return YEYE_VERSION_STRING; }
 
