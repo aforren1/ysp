@@ -151,6 +151,7 @@ function test_mex_eye()
     expect_error('ysp_eye:tracker', @() ysp_eye('read', h, 'no_such_variable'));
     expect_error('ysp_eye:arg', @() ysp_eye('read', h, 'a b'));
     check(getfield(ysp_eye('stats', h), 'tracker_mode') == 1, 'tracker_mode');
+    expect_error('ysp_eye:na', @() ysp_eye('notify', h, 'ysp.x'));   % Pupil Core only
     expect_error('ysp_eye:arg', @() ysp_eye('file_open', h, 'toolongname.edf'));
     ysp_eye('file_open', h, 'S01.edf');
     check(getfield(ysp_eye('fake_state'), 'file_open') == 1, 'file open');
@@ -314,6 +315,12 @@ function test_mex_eye()
     g = ysp_eye('newest_row', h);
     check(g(2) == 300 && g(3) == 300, 'mouse: the offset corrected');
     check(strcmp(ysp_eye('command', h, 'x = 1'), 'ignored by the mouse emulation'), 'mouse: command');
+    ysp_eye('notify', h, 'ysp.x');   % 2.4.0: logged, ignored
+    ysp_eye('notify', h, 'ysp.x', uint8([129 161 110 1]));
+    ysp_eye('notify', h, 'ysp.x', [], 0.5);
+    expect_error('ysp_eye:arg', @() ysp_eye('notify', h, 'a b'));
+    expect_error('ysp_eye:arg', @() ysp_eye('notify', h, 'ysp.x', uint8([145 1])));   % not a map
+    expect_error('ysp_eye:arg', @() ysp_eye('notify', h, 'ysp.x', 'text'));
     % ---- functionSignatures.json (MATLAB's tab completion) matches the MEX ----
     txt = fileread(fullfile(here, 'functionSignatures.json'));
     jsondecode(txt);   % parses
@@ -322,9 +329,9 @@ function test_mex_eye()
     tok = regexp(txt, '"name": "command",\s*"kind": "required",\s*"type": \[\s*"char",\s*"choices=\{([^}]*)\}"', 'tokens');
     cmds = {};
     for i = 1:numel(tok), cmds = [cmds, choices(tok{i}{1})]; end %#ok<AGROW>
-    % 43 since 2.4.0: read, saved; 41 since 2.3.0: cal_shown; 40 since 2.2.0: cam_feed, cam_stats,
+    % 44 since 2.4.0: read, saved, notify; 41 since 2.3.0: cal_shown; 40 since 2.2.0: cam_feed, cam_stats,
     % cam_lost (test_mex_eye_webcam.m)
-    check(numel(cmds) == 43 && numel(unique(cmds)) == numel(cmds), 'signatures: %d commands', numel(cmds));
+    check(numel(cmds) == 44 && numel(unique(cmds)) == numel(cmds), 'signatures: %d commands', numel(cmds));
     for i = 1:numel(cmds)
         try
             ysp_eye(cmds{i});

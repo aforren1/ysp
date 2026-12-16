@@ -73,7 +73,8 @@
 
 /* The binding's own version; the second output of 'version' is the header's. */
 /* 2.4.0: 'read', an EyeLink variable's value; stats.tracker_mode; the open's
- * restore (a cell of names) and 'saved' (ysp/eye.h v0.7.0, 2026-12-16).
+ * restore (a cell of names) and 'saved'; 'notify', a Pupil Core
+ * notification (ysp/eye.h v0.7.0, 2026-12-16).
  * 2.3.0: 'cal_shown', a target's flip onset (ysp/eye.h v0.6.0, 2026-12-15).
  * 2.2.0: the webcam: backend 'webcam', the open's cam struct, 'cam_feed',
  * 'cam_stats', 'cam_lost' (2026-12-14).
@@ -1005,6 +1006,19 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         rc = yeye_read(t->b.e, pm_string(prhs[2], "name"), reply, sizeof reply, timeout);
         if (rc < 0) em_fail(t, "read", rc);
         plhs[0] = timeout == 0 ? mxCreateDoubleMatrix(0, 0, mxREAL) : mxCreateString(reply);
+        return;
+    }
+    if (strcmp(cmd, "notify") == 0) {
+        em_eye* t = em_open_get(prhs[1]);
+        const void* p = NULL;
+        size_t n = 0;
+        int64_t timeout;
+        int rc;
+        pm_nargs(nrhs, 3, "ysp_eye('notify', h, subject, [payload], [timeout])");
+        if (nrhs > 3 && !mxIsEmpty(prhs[3])) p = pm_bytes_in(prhs[3], "payload", &n);
+        timeout = em_opt_timeout(nrhs, prhs, 4, YRT_S(1), 0);
+        rc = yeye_notify(t->b.e, pm_string(prhs[2], "subject"), p, n, timeout);
+        if (rc < 0) em_fail(t, "notify", rc);
         return;
     }
     if (strcmp(cmd, "saved") == 0) {

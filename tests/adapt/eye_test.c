@@ -45,7 +45,7 @@ static fake_el* F;                         /* the fake's state           */
 static yeye_eyelink_fns g_fns;             /* the in-process table       */
 static const char* g_lib = NULL;           /* the fake's path, or NULL   */
 
-static yeye_tracker g_e;                   /* about 389 KB: static       */
+static yeye_tracker g_e;                   /* about 390 KB: static       */
 static unsigned char g_ring_mem[YRT_RING_BYTES(16384)];
 static yrt_ring g_ring;
 static unsigned char g_stream_mem[YEYE_STREAM_BYTES(16384)];
@@ -1630,6 +1630,8 @@ static void test_read(void) {
     CHECK(yeye_read(e, "no_such_variable", reply, sizeof reply, YRT_S(1)) == YEYE_ERR_TRACKER);
     CHECKF(strcmp(reply, "Unknown Variable Name") == 0, "%s", reply);
     CHECK(strstr(yeye_error(e), "Unknown Variable Name") != NULL);
+    /* a Pupil Core notification: NA, no request (v0.7.0) */
+    CHECK(yeye_notify(e, "ysp.x", NULL, 0, YRT_S(1)) == YEYE_ERR_NA);
     /* arguments: no request reaches the library */
     k = F->var_reads;
     CHECK(yeye_read(e, "", reply, sizeof reply, YRT_S(1)) == YEYE_ERR_ARG);

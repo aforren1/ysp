@@ -510,6 +510,79 @@ static void unit_merge(void) {
     }
 }
 
+/* yeye_notify()'s payload (v0.7.0): the subject first, the caller's pairs
+ * after it, unchanged; what Capture would misread is refused. */
+static void unit_notify_merge(void) {
+    uint8_t m[YEYE_NOTIFY_MAX + 160], p[YEYE_NOTIFY_MAX + 8];
+    char why[96];
+    yeye__pl_mpw w;
+    yeye__pl_mp r;
+    yeye__pl_mpv v;
+    int k, i;
+    /* no payload: {"subject": "ysp.x"}, as yeye__pl_core_notify() */
+    k = yeye__pl_core_notify_merge(m, sizeof m, "ysp.x", NULL, 0, why, sizeof why);
+    CHECK(k == 1 + 8 + 6 && m[0] == 0x81);
+    /* {"label": "go", "n": [1, {"a": nil}]}: 3 pairs out, the caller's bytes
+     * after the subject */
+    w.p = p; w.cap = sizeof p; w.n = 0; w.err = 0;
+    yeye__pl_mpw_map(&w, 2);
+    yeye__pl_mpw_cstr(&w, "label");
+    yeye__pl_mpw_cstr(&w, "go");
+    yeye__pl_mpw_cstr(&w, "n");
+    p[w.n++] = 0x92; p[w.n++] = 0x01; p[w.n++] = 0x81; p[w.n++] = 0xa1; p[w.n++] = 'a'; p[w.n++] = 0xc0;
+    CHECK(!w.err);
+    k = yeye__pl_core_notify_merge(m, sizeof m, "ysp.x", p, w.n, why, sizeof why);
+    CHECK(k == 1 + 8 + 6 + (int)w.n - 1);
+    CHECK(m[0] == 0x83 && memcmp(m + 1, "\xa7subject\xa5ysp.x", 14) == 0 && memcmp(m + 15, p + 1, w.n - 1) == 0);
+    yeye__pl_mp_init(&r, m, (size_t)k);
+    CHECK(yeye__pl_mp_skip(&r) == 0 && r.i == (size_t)k);
+    /* an empty map: the subject alone */
+    p[0] = 0x80;
+    CHECK(yeye__pl_core_notify_merge(m, sizeof m, "ysp.x", p, 1, why, sizeof why) == 15 && m[0] == 0x81);
+    /* 15 pairs and the subject: a map16 header */
+    w.p = p; w.cap = sizeof p; w.n = 0; w.err = 0;
+    yeye__pl_mpw_map(&w, 15);
+    for (i = 0; i < 15; i++) {
+        char key[4];
+        snprintf(key, sizeof key, "k%d", i);
+        yeye__pl_mpw_cstr(&w, key);
+        p[w.n++] = (uint8_t)i;
+    }
+    k = yeye__pl_core_notify_merge(m, sizeof m, "ysp.x", p, w.n, why, sizeof why);
+    CHECK(k > 0 && m[0] == 0xde && m[1] == 0 && m[2] == 16);
+    yeye__pl_mp_init(&r, m, (size_t)k);
+    CHECK(yeye__pl_mp_read(&r, &v) == 0 && v.type == YEYE__PL_MP_MAP && v.len == 16);
+    yeye__pl_mp_init(&r, m, (size_t)k);
+    CHECK(yeye__pl_mp_skip(&r) == 0 && r.i == (size_t)k);
+    /* refused: not a map, a key that is not a string, the reserved keys,
+     * a map that ends early, bytes after it */
+    p[0] = 0x91; p[1] = 0x01;
+    CHECK(yeye__pl_core_notify_merge(m, sizeof m, "s", p, 2, why, sizeof why) == YEYE__PL_E_BAD && strstr(why, "not a msgpack map"));
+    p[0] = 0x81; p[1] = 0x01; p[2] = 0x02;
+    CHECK(yeye__pl_core_notify_merge(m, sizeof m, "s", p, 3, why, sizeof why) == YEYE__PL_E_BAD && strstr(why, "key 0"));
+    memcpy(p, "\x81\xa7subject\xa1x", 11);
+    CHECK(yeye__pl_core_notify_merge(m, sizeof m, "s", p, 11, why, sizeof why) == YEYE__PL_E_BAD && strstr(why, "\"subject\""));
+    memcpy(p, "\x82\xa1x\x01\xa5topic\x02", 10);
+    CHECK(yeye__pl_core_notify_merge(m, sizeof m, "s", p, 10, why, sizeof why) == YEYE__PL_E_BAD && strstr(why, "\"topic\""));
+    /* keys that only start the same, or have its length, are the caller's */
+    memcpy(p, "\x81\xa7subjecx\x01", 10);
+    CHECK(yeye__pl_core_notify_merge(m, sizeof m, "s", p, 10, why, sizeof why) > 0);
+    memcpy(p, "\x81\xa6subjec\x01", 9);
+    CHECK(yeye__pl_core_notify_merge(m, sizeof m, "s", p, 9, why, sizeof why) > 0);
+    memcpy(p, "\x81\xa4topi\x01", 7);
+    CHECK(yeye__pl_core_notify_merge(m, sizeof m, "s", p, 7, why, sizeof why) > 0);
+    memcpy(p, "\x82\xa1x\x01\xa1y", 6);
+    CHECK(yeye__pl_core_notify_merge(m, sizeof m, "s", p, 6, why, sizeof why) == YEYE__PL_E_BAD && strstr(why, "ends early"));
+    memcpy(p, "\x81\xa1x\x01\x01", 5);
+    CHECK(yeye__pl_core_notify_merge(m, sizeof m, "s", p, 5, why, sizeof why) == YEYE__PL_E_BAD && strstr(why, "1 bytes after"));
+    /* a map32 that claims 2^32 - 1 pairs ends at the input's end */
+    memcpy(p, "\xdf\xff\xff\xff\xff\xa1x\x01", 8);
+    CHECK(yeye__pl_core_notify_merge(m, sizeof m, "s", p, 8, why, sizeof why) == YEYE__PL_E_BAD);
+    /* the output's room */
+    p[0] = 0x80;
+    CHECK(yeye__pl_core_notify_merge(m, 10, "ysp.x", p, 1, why, sizeof why) == YEYE__PL_E_BIG);
+}
+
 /* ---------------------------------------------------- review fixes (unit) */
 
 /* A listening TCP socket on 127.0.0.1; *port gets its port. */
@@ -1042,6 +1115,14 @@ static int run_core(int port, const char* sc) {
         CHECK(yeye_command(&e, "bogus", reply, sizeof reply, YRT_S(2)) == YEYE_ERR_TRACKER &&
               strcmp(reply, "Unknown command.") == 0);
         CHECK(yeye_read(&e, "sample_rate", reply, sizeof reply, YRT_S(1)) == YEYE_ERR_NA);   /* v0.7.0 */
+        /* v0.7.0: notifications; run_pupil_tests.py reads them in the mock's
+         * log as Capture's backbone gets them */
+        CHECK(yeye_notify(&e, "ysp.test", "\x82\xa5label\xa2go\xa1n\x03", 13, YRT_S(2)) == YEYE_OK);
+        CHECK(yeye_notify(&e, "ysp.empty", NULL, 0, YRT_S(2)) == YEYE_OK);
+        CHECK(yeye_notify(&e, "ysp.queued", NULL, 0, 0) == YEYE_OK);
+        CHECK(yeye_notify(&e, "ysp bad", NULL, 0, YRT_S(2)) == YEYE_ERR_ARG);
+        CHECK(yeye_notify(&e, "ysp.bad", "\x81\xa7subject\xa1x", 11, YRT_S(2)) == YEYE_ERR_ARG &&
+              strstr(yeye_error(&e), "subject"));
         yrt_sleep_ns(YRT_MS(300));
         CHECK(yeye_mark(&e, "ysp_mark", yrt_now_ns() - YRT_MS(20)) >= 1);
         {
@@ -1215,6 +1296,7 @@ static int run_neon(int port, int tcp, const char* sc) {
     CHECK(yeye_cal_shown(&e, 1, yrt_now_ns()) == YEYE_ERR_NA);
     CHECK(yeye_command(&e, "x", NULL, 0, YRT_S(1)) == YEYE_ERR_NA);
     CHECK(yeye_read(&e, "x", NULL, 0, YRT_S(1)) == YEYE_ERR_NA);
+    CHECK(yeye_notify(&e, "x", NULL, 0, YRT_S(1)) == YEYE_ERR_NA);
     if (strcmp(sc, "noevents") == 0) {
         int k;
         printf("neon noevents: lib '%s'\n", info.lib);
@@ -1326,6 +1408,7 @@ int main(int argc, char** argv) {
         unit_neon();
         unit_serial();
         unit_merge();
+        unit_notify_merge();
         unit_hostile_rep();
         unit_http_keep();
         unit_virtual_send();

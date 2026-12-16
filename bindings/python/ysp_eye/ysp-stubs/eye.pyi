@@ -531,6 +531,9 @@ class Tracker:
     def saved(self) -> dict[str, str | None]:
         """EyeLink: what the first connect read for each name of restore=, before any command: a dict of name to value, None for a name the tracker refused, did not answer, or whose value is too long to write back (the COMMAND record says which). close() writes each value back. Raises Error (ErrorCode.STATE) before the first connect has read them."""
 
+    def notify(self, subject: str, payload: Buffer | None=None, timeout: float | None=1.0) -> None:
+        """Pupil Core: a notification through Pupil Remote, topic 'notify.<subject>'. payload: the other keys as one msgpack map (bytes, for example msgpack.packb({'name': 'Annotation_Capture'}, use_bin_type=True)), at most 1024 bytes; eye.h writes 'subject'. timeout 0 queues it. Raises Error (ARG: a subject other than 1 to 127 letters, digits, '.', '_' or '-', or a payload that is not one map of string keys, or has 'subject' or 'topic'; NA: EyeLink, Neon, the webcam; TRACKER: Capture did not forward it). The mouse emulation logs it and ignores it."""
+
     def record_start(self, timeout: float | None=2.0) -> None:
         """Wait until the tracker records. timeout 0 queues it (watch record_state)."""
 

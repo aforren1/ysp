@@ -248,6 +248,15 @@ def core_compare(log, out, sc):
           "core %s: commands %s" % (sc, cm))
     check("notify.start_plugin" in notes and "notify.calibration.should_start" in notes and
           "notify.validation.should_start" in notes, "core %s: notifications %s" % (sc, notes))
+    bad = [r["topic"] for r in mlog if r.get("kind") == "notify" and not r.get("subject_ok")]
+    check(not bad, "core %s: notifications whose subject is not the topic's: %s" % (sc, bad))
+    if sc == "normal":
+        # yeye_notify() (eye.h v0.7.0): the subject merged before the caller's pairs
+        got = {r["topic"]: r["payload"] for r in mlog if r.get("kind") == "notify"}
+        check(got.get("notify.ysp.test") == {"subject": "ysp.test", "label": "go", "n": 3} and
+              got.get("notify.ysp.empty") == {"subject": "ysp.empty"} and "notify.ysp.queued" in got and
+              not any(t.startswith("notify.ysp.bad") or t.startswith("notify.ysp bad") for t in got),
+              "core normal: yeye_notify() payloads %s" % {t: p for t, p in got.items() if t.startswith("notify.ysp")})
     if sc == "negative":
         devs = [r["dev"] for r in S]
         check(devs and min(devs) < 0 < max(devs), "core negative: the device time did not cross 0")

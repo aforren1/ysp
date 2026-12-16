@@ -323,6 +323,9 @@ def test_read(eye):
     assert eye.read("sample_rate", timeout=0) is None   # queued
     assert wait_for(lambda: eye.stats()["last_result"] == ye.ErrorCode.OK)
     assert eye.stats()["tracker_mode"] == 1   # the fake's offline mode bit
+    with pytest.raises(ye.Error) as ex:   # a Pupil Core notification
+        eye.notify("ysp.x")
+    assert ex.value.args[1] == ye.ErrorCode.NA
 
 
 def test_restore():

@@ -31,7 +31,7 @@
  *       #define YSP_EYE_IMPLEMENTATION
  *       #include "ysp/eye.h"
  *
- *       static yeye_tracker eye;                        // about 389 KB
+ *       static yeye_tracker eye;                        // about 390 KB
  *       static unsigned char mem[YEYE_STREAM_BYTES(8192)];
  *       static yeye_stream samples;
  *       yeye_stream_init(&samples, mem, sizeof mem);
@@ -430,6 +430,20 @@
  *   "Reading a variable"). EyeLink's simulation (desc.dummy), Core, Neon,
  *   MOUSE and WEBCAM: YEYE_ERR_NA. yeye_stats.tracker_mode has EyeLink's
  *   mode bits (YEYE_EL_MODE_*), read every 50 ms.
+ *   yeye_notify(e, subject, payload, n, timeout_ns) (v0.7.0) sends Pupil
+ *   Core a notification through Pupil Remote, as Capture's own plugins
+ *   send them: topic "notify.<subject>", payload {"subject": subject} and
+ *   the pairs of the caller's msgpack map (n bytes, at most
+ *   YEYE_NOTIFY_MAX, 1024; NULL for none). eye.h writes "subject" from the
+ *   same text as the topic, so the two cannot disagree; a payload with its
+ *   own "subject" or "topic" key, keys that are not strings, or bytes
+ *   that are not exactly one map is YEYE_ERR_ARG. A subject is 1 to 127
+ *   letters, digits, '.', '_' or '-'. YEYE_OK when Capture answers
+ *   "Message forwarded." (it forwards any notification; whether a plugin
+ *   acts on it is not reported). The slot, timeout and COMMAND record
+ *   (YEYE_CMD_NOTIFY, TEXT "notify" the subject) of yeye_command().
+ *   EyeLink, Neon and WEBCAM: YEYE_ERR_NA; MOUSE logs it and ignores it,
+ *   as a command.
  *
  *   ---------------------------------------------------------------------
  *   SAVE AND RESTORE (v0.7.0)
@@ -592,8 +606,8 @@
  *   probes without a reply), CAL (at RESULT and at the end: i32[0] what,
  *   i32[1] result, f32[2] mean, f32[3] max error, i32[4] the state; TEXT
  *   "cal ..."), COMMAND (i32[0] result, u32[1] YEYE_CMD_* (v0.7.0): COMMAND
- *   and RESTORE with TEXT "cmd", READ and SAVE with TEXT "read", then
- *   "reply"), FILE (u32[0] the operation, i32[1] the result, i64[1] bytes;
+ *   and RESTORE with TEXT "cmd", READ and SAVE with TEXT "read", NOTIFY
+ *   with TEXT "notify", then "reply"), FILE (u32[0] the operation, i32[1] the result, i64[1] bytes;
  *   TEXT "file"), CAM (the webcam, per frame: u32[0] the frame's number,
  *   u32[1] bits 1 face, 2 strip, 4 detector ran, 8 gaze; u16[4..9] the
  *   YEYE_CAM_* stage times 0 to 5 in 10 us, saturated, and (v0.4.0)
@@ -739,6 +753,11 @@
  *          command, and written back at yeye_close() after the recording
  *          stopped; COMMAND records SAVE and RESTORE. yeye_desc grew 16
  *          bytes.
+ *          yeye_notify(e, subject, payload, n, timeout_ns): a Pupil Core
+ *          notification through Pupil Remote, topic "notify.<subject>",
+ *          the subject merged into the caller's msgpack map (at most 1024
+ *          bytes); COMMAND record NOTIFY. The instance is about 390 KB
+ *          (the request slot holds the payload).
  *   v0.6.5 - The BRACKET fit gets the backend's reply quantum
  *          (yrt_fit_desc.quantum_ns: 1 ms for EyeLink and Pupil Neon), so
  *          ysp/rt.h 0.12.0 fits the slope from the range between the
@@ -1107,6 +1126,8 @@ extern "C" {
                                 * TEXT "read" the name                   */
 #define YEYE_CMD_RESTORE  3u   /* a saved value written back at the close:
                                 * TEXT "cmd" the command                 */
+#define YEYE_CMD_NOTIFY   4u   /* yeye_notify() (Pupil Core): TEXT
+                                * "notify" the subject                   */
 
 /* yeye_stats.tracker_mode (v0.7.0): EyeLink's eyelink_current_mode() bits,
  * named as SR Research's eyelink.h names them (IN_IDLE_MODE ...) */
@@ -1212,6 +1233,11 @@ extern "C" {
 #define YEYE_RESTORE_MAX   16
 #define YEYE_VAR_NAME_MAX  64
 #define YEYE_VALUE_MAX     200
+/* yeye_notify() (v0.7.0): a subject's size with the NUL, and the most bytes
+ * of the caller's msgpack map. Not Capture's limits: docs/eye.md,
+ * "Notifications (Pupil Core)" */
+#define YEYE_SUBJECT_MAX   128
+#define YEYE_NOTIFY_MAX    1024
 /* Marks the queue holds before yeye_mark() returns YEYE_ERR_FULL */
 #define YEYE_QUEUE      32
 /* The bytes each instance keeps for its backend's state: fixed, so that a
@@ -1472,6 +1498,11 @@ typedef struct yeye__req {
     int64_t  timeout_ns, deadline, value;
     char     a[YEYE_PATH_MAX], b[YEYE_PATH_MAX];
     char     reply[256];
+    /* yeye_notify()'s payload, the subject merged in: the caller's map and
+     * at most 139 bytes more (a map header of 3, "subject" 8, the subject
+     * 129) */
+    uint32_t blob_n;
+    uint8_t  blob[YEYE_NOTIFY_MAX + 160];
 } yeye__req;
 
 /* A calibration target until its YEYE_REC_CAL_TARGET record is written
@@ -1490,7 +1521,7 @@ typedef struct yeye__tgt {
 
 typedef union yeye__mem64 { unsigned char b[64]; void* p; int64_t i; double f; } yeye__mem64;
 
-/* The instance. About 389 KB: static storage. Treat as opaque. */
+/* The instance. About 390 KB: static storage. Treat as opaque. */
 typedef struct yeye_tracker {
     yeye_desc        d;
     const void*      be;             /* the backend's table                   */
@@ -1605,6 +1636,14 @@ YEYE_API int  yeye_read(yeye_tracker* e, const char* name, char* reply, size_t c
  * name at the close; YEYE_ERR_STATE before the first connect read them;
  * YEYE_ERR_ARG for k out of range. Any thread. */
 YEYE_API int  yeye_saved(yeye_tracker* e, int k, char* value, size_t cap);
+/* v0.7.0, Pupil Core: a notification through Pupil Remote, topic
+ * "notify.<subject>", payload {"subject": subject} and the pairs of the
+ * caller's msgpack map (payload, n bytes; NULL for none). YEYE_OK when
+ * Capture forwarded it; the request slot and the timeout of
+ * yeye_command(). YEYE_ERR_ARG for a subject or payload refused (the
+ * reason in yeye_error()); YEYE_ERR_NA on EyeLink, Neon and the webcam;
+ * the mouse emulation logs it and ignores it. */
+YEYE_API int  yeye_notify(yeye_tracker* e, const char* subject, const void* payload, size_t n, int64_t timeout_ns);
 
 /* RECORDING AND THE TRACKER'S FILE. timeout_ns 0: queue and return. */
 YEYE_API int  yeye_record_start(yeye_tracker* e, int64_t timeout_ns);
@@ -2229,6 +2268,10 @@ typedef struct yeye__backend {
     int  (*var)(yeye_tracker* e, const char* name);
     int  (*var_poll)(yeye_tracker* e, char* reply, size_t cap);
     int  (*mode)(yeye_tracker* e);
+    /* v0.7.0. notify sends a notification (payload: a msgpack map that
+     * holds the subject); command_poll takes its answer. NULL:
+     * yeye_notify() is YEYE_ERR_NA */
+    int  (*notify)(yeye_tracker* e, const char* subject, const uint8_t* payload, size_t n);
 } yeye__backend;
 
 static const yeye__backend* yeye__be(const yeye_tracker* e) { return (const yeye__backend*)e->be; }
@@ -3063,7 +3106,7 @@ static const yeye__backend yeye__eyelink = {
     "eyelink", 1000000, YRT_MS(2), yeye__el_load, yeye__el_unload, yeye__el_connect, yeye__el_disconnect, yeye__el_alive,
     yeye__el_probe, yeye__el_read, yeye__el_record, yeye__el_record_poll, yeye__el_message,
     yeye__el_command, yeye__el_command_poll, yeye__el_file, yeye__el_cal, yeye__el_cal_poll, yeye__el_cal_shown, NULL,
-    yeye__el_var, yeye__el_var_poll, yeye__el_mode
+    yeye__el_var, yeye__el_var_poll, yeye__el_mode, NULL
 };
 
 /* ======================================================================= *
@@ -3464,9 +3507,12 @@ static void yeye__pl_mpw_raw(yeye__pl_mpw* w, const void* s, size_t k) {
     w->n += k;
 }
 static void yeye__pl_mpw_map(yeye__pl_mpw* w, unsigned pairs) {
-    uint8_t b = (uint8_t)(0x80u | (pairs & 15u));
-    if (pairs > 15) { w->err = 1; return; }
-    yeye__pl_mpw_raw(w, &b, 1);
+    uint8_t h[3];
+    if (pairs > 65535u) { w->err = 1; return; }
+    if (pairs < 16u) { h[0] = (uint8_t)(0x80u | pairs); yeye__pl_mpw_raw(w, h, 1); return; }
+    h[0] = 0xde;
+    yeye__pl_put16(h + 1, (uint16_t)pairs);
+    yeye__pl_mpw_raw(w, h, 3);
 }
 static void yeye__pl_mpw_str(yeye__pl_mpw* w, const char* s, size_t k) {
     uint8_t h[5];
@@ -3542,6 +3588,65 @@ YEYE__PL_FN int yeye__pl_core_notify(uint8_t* out, size_t cap, const char* subje
     yeye__pl_mpw_cstr(&w, "subject");
     yeye__pl_mpw_cstr(&w, subject);
     return w.err ? YEYE__PL_E_BIG : (int)w.n;
+}
+
+/* yeye_notify()'s payload: {"subject": subject} and the pairs of the
+ * caller's map. Pupil Remote forwards the bytes as they come, and Capture's
+ * plugins read notification["subject"], so eye.h writes it, from the same
+ * text as the topic. The caller's payload is one complete msgpack map, with
+ * string keys and no "subject" or "topic" (Msg_Dispatcher.notify sets
+ * both: a second one would disagree with the topic), or NULL. Returns the
+ * length, or < 0 with the reason in err. */
+YEYE__PL_FN int yeye__pl_core_notify_merge(uint8_t* out, size_t cap, const char* subject, const uint8_t* payload,
+                                            size_t n, char* err, size_t en) {
+    yeye__pl_mp r;
+    yeye__pl_mpv v;
+    yeye__pl_mpw w;
+    uint32_t pairs = 0, k;
+    size_t body = 0;
+    int rc;
+    if (payload && n) {
+        yeye__pl_mp_init(&r, payload, n);
+        if (yeye__pl_mp_read(&r, &v) < 0 || v.type != YEYE__PL_MP_MAP) {
+            snprintf(err, en, "the payload is not a msgpack map");
+            return YEYE__PL_E_BAD;
+        }
+        pairs = v.len;
+        body = r.i;
+        for (k = 0; k < pairs; k++) {
+            if (yeye__pl_mp_read(&r, &v) < 0) {
+                snprintf(err, en, "the payload's map ends early");
+                return YEYE__PL_E_BAD;
+            }
+            if (v.type != YEYE__PL_MP_STR) {
+                snprintf(err, en, "the payload's key %u is not a string", (unsigned)k);
+                return YEYE__PL_E_BAD;
+            }
+            if ((v.len == 7 && memcmp(v.s, "subject", 7) == 0) || (v.len == 5 && memcmp(v.s, "topic", 5) == 0)) {
+                snprintf(err, en, "the payload has a \"%.*s\" key; eye.h writes it", (int)v.len, (const char*)v.s);
+                return YEYE__PL_E_BAD;
+            }
+            rc = yeye__pl_mp_skip(&r);
+            if (rc < 0) {
+                snprintf(err, en, "the payload's map ends early");
+                return YEYE__PL_E_BAD;
+            }
+        }
+        if (r.i != n) {
+            snprintf(err, en, "%u bytes after the payload's map", (unsigned)(n - r.i));
+            return YEYE__PL_E_BAD;
+        }
+    }
+    w.p = out; w.cap = cap; w.n = 0; w.err = 0;
+    yeye__pl_mpw_map(&w, pairs + 1u);
+    yeye__pl_mpw_cstr(&w, "subject");
+    yeye__pl_mpw_cstr(&w, subject);
+    if (pairs) yeye__pl_mpw_raw(&w, payload + body, n - body);
+    if (w.err) {
+        snprintf(err, en, "the payload is too large");
+        return YEYE__PL_E_BIG;
+    }
+    return (int)w.n;
 }
 
 /* ======================================================================
@@ -6761,6 +6866,26 @@ static int yeye__plb_command(yeye_tracker* e, const char* text) {
     return YEYE_OK;
 }
 
+/* Core: a notification, topic "notify.<subject>" as Msg_Dispatcher.notify
+ * makes it; answered within the call. Capture forwards any multipart
+ * request and answers "Message forwarded." (pupil_remote_controller.py). */
+static int yeye__plb_notify(yeye_tracker* e, const char* subject, const uint8_t* payload, size_t n) {
+    yeye__plb* b = yeye__plb_of(e);
+    char topic[8 + YEYE_SUBJECT_MAX];
+    int rc;
+    snprintf(topic, sizeof topic, "notify.%s", subject);
+    b->cmd_reply[0] = '\0';
+    rc = yeye__pl_core_request(&b->u.c, topic, payload, n, b->cmd_reply, sizeof b->cmd_reply, YEYE__PL_REQ_NS, NULL,
+                               NULL);
+    if (rc == YEYE__PL_E_TIMEOUT) {
+        if (yeye__pl_core_req_reopen(&b->u.c, YEYE__PL_REQ_NS) < 0) yeye__plb_fail(e, rc);
+        b->cmd_rc = YEYE_ERR_TIMEOUT;
+    } else {
+        b->cmd_rc = rc >= 0 && strcmp(b->cmd_reply, "Message forwarded.") == 0 ? YEYE_OK : YEYE_ERR_TRACKER;
+    }
+    return YEYE_OK;
+}
+
 static int yeye__plb_command_poll(yeye_tracker* e, char* reply, size_t cap) {
     yeye__plb* b = yeye__plb_of(e);
     if (reply && cap) snprintf(reply, cap, "%s", b->cmd_reply);
@@ -6817,12 +6942,13 @@ static int yeye__plb_cal_poll(yeye_tracker* e, yeye_cal* c) {
 static const yeye__backend yeye__pupil_neon = {
     "pupil_neon", 1000000, YRT_MS(20), yeye__plb_load, yeye__plb_unload, yeye__plb_connect, yeye__plb_disconnect,
     yeye__plb_alive, yeye__plb_probe, yeye__plb_read, yeye__plb_record, yeye__plb_record_poll, yeye__plb_message,
-    NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+    NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
 };
 static const yeye__backend yeye__pupil_core = {
     "pupil_core", 0, YRT_MS(5), yeye__plb_load, yeye__plb_unload, yeye__plb_connect, yeye__plb_disconnect,
     yeye__plb_alive, yeye__plb_probe, yeye__plb_read, yeye__plb_record, yeye__plb_record_poll, yeye__plb_message,
-    yeye__plb_command, yeye__plb_command_poll, NULL, yeye__plb_cal, yeye__plb_cal_poll, NULL, NULL, NULL, NULL, NULL
+    yeye__plb_command, yeye__plb_command_poll, NULL, yeye__plb_cal, yeye__plb_cal_poll, NULL, NULL, NULL, NULL, NULL,
+    yeye__plb_notify
 };
 
 /* ======================================================================= *
@@ -7287,6 +7413,11 @@ static int yeye__mb_command(yeye_tracker* e, const char* text) {
     return YEYE_OK;
 }
 
+static int yeye__mb_notify(yeye_tracker* e, const char* subject, const uint8_t* payload, size_t n) {
+    (void)e; (void)subject; (void)payload; (void)n;
+    return YEYE_OK;
+}
+
 static int yeye__mb_command_poll(yeye_tracker* e, char* reply, size_t cap) {
     (void)e;
     if (reply && cap) snprintf(reply, cap, "ignored by the mouse emulation");
@@ -7536,7 +7667,7 @@ static const yeye__backend yeye__mouse = {
     "mouse", 0, YRT_MS(1), yeye__mb_load, yeye__mb_unload, yeye__mb_connect, yeye__mb_disconnect, yeye__mb_alive,
     yeye__mb_probe, yeye__mb_read, yeye__mb_record, yeye__mb_record_poll, yeye__mb_message, yeye__mb_command,
     yeye__mb_command_poll, NULL, yeye__mb_cal, yeye__mb_cal_poll, yeye__mb_cal_shown, yeye__mb_cal_target, NULL, NULL,
-    NULL
+    NULL, yeye__mb_notify
 };
 
 /* ======================================================================= *
@@ -10191,7 +10322,8 @@ static int yeye__cam_cal_target(yeye_tracker* e, uint32_t seq, int64_t* w0, int6
 static const yeye__backend yeye__webcam = {
     "webcam", 0, YRT_MS(1), yeye__cam_load, yeye__cam_unload, yeye__cam_connect, yeye__cam_disconnect,
     yeye__cam_alive, yeye__cam_probe, yeye__cam_read, yeye__cam_record, yeye__cam_record_poll, NULL,
-    NULL, NULL, NULL, yeye__cam_cal, yeye__cam_cal_poll, yeye__cam_cal_shown, yeye__cam_cal_target, NULL, NULL, NULL
+    NULL, NULL, NULL, yeye__cam_cal, yeye__cam_cal_poll, yeye__cam_cal_shown, yeye__cam_cal_target, NULL, NULL, NULL,
+    NULL
 };
 
 /* --- the feed --- */
@@ -10842,6 +10974,7 @@ static void yeye__conn_join(yeye_tracker* e) {
 #define YEYE__OP_CAL_START    7
 #define YEYE__OP_CAL_STOP     8
 #define YEYE__OP_READ         9   /* v0.7.0 */
+#define YEYE__OP_NOTIFY      10   /* v0.7.0 */
 
 /* --- the lifecycle ------------------------------------------------------------------ */
 
@@ -11240,12 +11373,12 @@ static void yeye__file_rec(yeye_tracker* e, int op, int rc, int64_t bytes, const
 static void yeye__command_rec(yeye_tracker* e, int rc) {
     yrt_payload u;
     int64_t t = yeye__now(e);
-    int read = e->req.op == YEYE__OP_READ;
+    int op = e->req.op;
     memset(&u, 0, sizeof u);
     u.i32[0] = rc;
-    u.u32[1] = read ? YEYE_CMD_READ : YEYE_CMD_COMMAND;
+    u.u32[1] = op == YEYE__OP_READ ? YEYE_CMD_READ : op == YEYE__OP_NOTIFY ? YEYE_CMD_NOTIFY : YEYE_CMD_COMMAND;
     yeye__rec(e, (uint16_t)YEYE_REC_COMMAND, t, &u);
-    yeye__text(e, t, read ? "read" : "cmd", e->req.a);
+    yeye__text(e, t, op == YEYE__OP_READ ? "read" : op == YEYE__OP_NOTIFY ? "notify" : "cmd", e->req.a);
     if (e->req.reply[0]) yeye__text(e, t, "reply", e->req.reply);
 }
 
@@ -11284,6 +11417,10 @@ static void yeye__step_request(yeye_tracker* e) {
             return;
         case YEYE__OP_READ:
             rc = be->var(e, r->a);
+            if (rc != YEYE_OK) { yeye__command_rec(e, rc); yeye__finish(e, rc); }
+            return;
+        case YEYE__OP_NOTIFY:
+            rc = be->notify(e, r->a, r->blob, r->blob_n);
             if (rc != YEYE_OK) { yeye__command_rec(e, rc); yeye__finish(e, rc); }
             return;
         case YEYE__OP_RECORD_START:
@@ -11352,6 +11489,7 @@ static void yeye__step_request(yeye_tracker* e) {
     switch (r->op) {
     case YEYE__OP_COMMAND:
     case YEYE__OP_READ:
+    case YEYE__OP_NOTIFY:
         rc = r->op == YEYE__OP_READ ? be->var_poll(e, r->reply, sizeof r->reply)
                                     : be->command_poll(e, r->reply, sizeof r->reply);
         if (rc == YEYE__PENDING && t < r->deadline) return;
@@ -11372,9 +11510,11 @@ static void yeye__step_request(yeye_tracker* e) {
     }
 }
 
-/* The caller's side: queue, and wait up to timeout_ns for the answer. */
-static int yeye__request(yeye_tracker* e, int op, const char* a, const char* b, int what, float x, float y,
-                         int64_t timeout_ns, char* reply, size_t cap, int64_t* value) {
+/* The caller's side: queue, and wait up to timeout_ns for the answer.
+ * blob: yeye_notify()'s payload, else NULL. */
+static int yeye__request_blob(yeye_tracker* e, int op, const char* a, const char* b, int what, float x, float y,
+                              int64_t timeout_ns, char* reply, size_t cap, int64_t* value, const uint8_t* blob,
+                              size_t blob_n) {
     int64_t end, real_end;
     if (!e) return YEYE_ERR_ARG;
     if (!e->started) {
@@ -11394,6 +11534,10 @@ static int yeye__request(yeye_tracker* e, int op, const char* a, const char* b, 
     e->req.what = what;
     e->req.x = x;
     e->req.y = y;
+    if (blob && blob_n <= sizeof e->req.blob) {
+        memcpy(e->req.blob, blob, blob_n);
+        e->req.blob_n = (uint32_t)blob_n;
+    }
     e->req.timeout_ns = timeout_ns;
     e->req.waiter = timeout_ns > 0;
     e->req.state = YEYE__REQ_QUEUED;
@@ -11438,6 +11582,11 @@ static int yeye__request(yeye_tracker* e, int op, const char* a, const char* b, 
         yeye__unlock(yeye__mx(e));
         if (!e->d.manual && !e->d.now) yeye__nap(200000);
     }
+}
+
+static int yeye__request(yeye_tracker* e, int op, const char* a, const char* b, int what, float x, float y,
+                         int64_t timeout_ns, char* reply, size_t cap, int64_t* value) {
+    return yeye__request_blob(e, op, a, b, what, x, y, timeout_ns, reply, cap, value, NULL, 0);
 }
 
 /* --- the reader ------------------------------------------------------------------------------ */
@@ -11938,6 +12087,40 @@ YEYE_API int yeye_read(yeye_tracker* e, const char* name, char* reply, size_t ca
     }
     if (yeye__be(e) && !yeye__be(e)->var) return YEYE_ERR_NA;
     return yeye__request(e, YEYE__OP_READ, name, NULL, 0, 0.0f, 0.0f, timeout_ns, reply, cap, NULL);
+}
+
+YEYE_API int yeye_notify(yeye_tracker* e, const char* subject, const void* payload, size_t n, int64_t timeout_ns) {
+    uint8_t m[YEYE_NOTIFY_MAX + 160];
+    char why[96];
+    size_t k, len;
+    int mn;
+    if (!e) return YEYE_ERR_ARG;
+    len = subject ? strlen(subject) : 0;
+    /* the subject is the topic's tail, which subscribers match by prefix:
+     * Capture's own subjects use letters, digits, '.' and '_' */
+    for (k = 0; k < len; k++) {
+        char c = subject[k];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' ||
+              c == '-'))
+            len = 0;
+    }
+    if (len == 0 || len >= YEYE_SUBJECT_MAX) {
+        snprintf(e->err, sizeof e->err, "ysp_eye: a subject is 1 to %d letters, digits, '.', '_' or '-'",
+                 YEYE_SUBJECT_MAX - 1);
+        return YEYE_ERR_ARG;
+    }
+    if (n > YEYE_NOTIFY_MAX || (n && !payload)) {
+        snprintf(e->err, sizeof e->err, "ysp_eye: a notification's payload is 0 to %d bytes", YEYE_NOTIFY_MAX);
+        return YEYE_ERR_ARG;
+    }
+    mn = yeye__pl_core_notify_merge(m, sizeof m, subject, (const uint8_t*)payload, n, why, sizeof why);
+    if (mn < 0) {
+        snprintf(e->err, sizeof e->err, "ysp_eye: %s", why);
+        return YEYE_ERR_ARG;
+    }
+    if (yeye__be(e) && !yeye__be(e)->notify) return YEYE_ERR_NA;
+    return yeye__request_blob(e, YEYE__OP_NOTIFY, subject, NULL, 0, 0.0f, 0.0f, timeout_ns, NULL, 0, NULL, m,
+                              (size_t)mn);
 }
 
 YEYE_API int yeye_saved(yeye_tracker* e, int k, char* value, size_t cap) {

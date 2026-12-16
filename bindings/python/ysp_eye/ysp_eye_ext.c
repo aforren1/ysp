@@ -1301,6 +1301,37 @@ static PyObject* Tracker_saved(PyObject* self, PyObject* Py_UNUSED(a)) {
     return d;
 }
 
+static PyObject* Tracker_notify(PyObject* self, PyObject* args, PyObject* kwds) {
+    static char* kw[] = { "subject", "payload", "timeout", NULL };
+    TrackerObject* t = TR(self);
+    const char* subject;
+    PyObject *p_o = NULL, *t_o = NULL;
+    Py_buffer view;
+    int64_t timeout = YRT_S(1);
+    int rc, have = 0;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "s|OO", kw, &subject, &p_o, &t_o)) return NULL;
+    if (t_o && t_o != Py_None && ey_seconds(t_o, "timeout", 0, &timeout) < 0) return NULL;
+    if (p_o && p_o != Py_None) {
+        if (PyUnicode_Check(p_o)) {
+            PyErr_SetString(PyExc_TypeError, "payload: msgpack bytes (msgpack.packb({...})), not str");
+            return NULL;
+        }
+        if (PyObject_GetBuffer(p_o, &view, PyBUF_SIMPLE) < 0) return NULL;
+        have = 1;
+    }
+    if (tr_enter(t) < 0) {
+        if (have) PyBuffer_Release(&view);
+        return NULL;
+    }
+    Py_BEGIN_ALLOW_THREADS
+    rc = yeye_notify(t->b->e, subject, have ? view.buf : NULL, have ? (size_t)view.len : 0, timeout);
+    Py_END_ALLOW_THREADS
+    tr_leave(t);
+    if (have) PyBuffer_Release(&view);
+    if (rc < 0) return ey_rc(t, rc, "notify");
+    Py_RETURN_NONE;
+}
+
 typedef int (*ey_timed_fn)(yeye_tracker* e, int64_t timeout_ns);
 
 static PyObject* ey_timed(PyObject* self, PyObject* args, PyObject* kwds, ey_timed_fn fn, int64_t dflt,
@@ -1663,6 +1694,14 @@ static PyMethodDef Tracker_methods[] = {
       "(the record has the reply). Raises Error (ErrorCode.TRACKER: the tracker does not know the name; NA: "
       "another backend or the library's simulation; ARG: empty, over 240 characters, a space, '=' or a control "
       "character)." },
+    { "notify", EY_FN(Tracker_notify), EY_KW,
+      "notify($self, /, subject, payload=None, timeout=1.0)\n--\n\n"
+      "Pupil Core: a notification through Pupil Remote, topic 'notify.<subject>'. payload: the other keys as one "
+      "msgpack map (bytes, for example msgpack.packb({'name': 'Annotation_Capture'}, use_bin_type=True)), at most "
+      "1024 bytes; eye.h writes 'subject'. timeout 0 queues it. Raises Error (ARG: a subject other than 1 "
+      "to 127 letters, digits, '.', '_' or '-', or a payload that is not one map of string keys, or has 'subject' "
+      "or 'topic'; NA: EyeLink, Neon, the webcam; TRACKER: Capture did not forward it). The mouse emulation "
+      "logs it and ignores it." },
     { "saved", Tracker_saved, METH_NOARGS,
       "saved($self, /)\n--\n\n"
       "EyeLink: what the first connect read for each name of restore=, before any command: a dict of name to "

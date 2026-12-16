@@ -748,8 +748,8 @@ id = "eye-78"
 name = "a read's record as a command's"
 test = "eye"
 why = "v0.7.0: the log cannot tell a read from a command; COMMAND u32[1] says which."
-find = """    u.u32[1] = read ? YEYE_CMD_READ : YEYE_CMD_COMMAND;"""
-replace = """    u.u32[1] = YEYE_CMD_COMMAND;"""
+find = """    u.u32[1] = op == YEYE__OP_READ ? YEYE_CMD_READ : op == YEYE__OP_NOTIFY ? YEYE_CMD_NOTIFY : YEYE_CMD_COMMAND;"""
+replace = """    u.u32[1] = op == YEYE__OP_NOTIFY ? YEYE_CMD_NOTIFY : YEYE_CMD_COMMAND;"""
 
 [[mutant]]
 id = "eye-79"
@@ -3167,3 +3167,82 @@ test = "cam_unit"
 why = "v0.6.3: the fit's time in the RESULT message read 0 on the virtual clock."
 find = """    t0 = yrt_real_ns();   /* a cost (v0.6.3) */"""
 replace = """    t0 = yrt_now_ns();   /* a cost (v0.6.3) */"""
+
+[[mutant]]
+id = "pupil-49"
+name = "a notification's topic without notify."
+test = "pupil_live"
+why = "v0.7.0: Capture's plugins subscribe to notify.<subject>; another topic is forwarded and never handled."
+find = '''    snprintf(topic, sizeof topic, "notify.%s", subject);
+    b->cmd_reply[0] = '\0';'''
+replace = '''    snprintf(topic, sizeof topic, "%s", subject);
+    b->cmd_reply[0] = '\0';'''
+
+[[mutant]]
+id = "pupil-50"
+name = "a notification's payload without the subject"
+test = "pupil"
+why = "v0.7.0: Capture's plugins read notification[\"subject\"]; a payload without it raises KeyError in Capture."
+find = '''    yeye__pl_mpw_map(&w, pairs + 1u);
+    yeye__pl_mpw_cstr(&w, "subject");
+    yeye__pl_mpw_cstr(&w, subject);'''
+replace = '''    yeye__pl_mpw_map(&w, pairs);'''
+
+[[mutant]]
+id = "pupil-51"
+name = "the caller's own subject key taken"
+test = "pupil"
+why = "v0.7.0: two subject keys: msgpack keeps the last, which can differ from the topic."
+find = '''            if ((v.len == 7 && memcmp(v.s, "subject", 7) == 0) || (v.len == 5 && memcmp(v.s, "topic", 5) == 0)) {'''
+replace = '''            if (v.len == 5 && memcmp(v.s, "topic", 5) == 0) {'''
+
+[[mutant]]
+id = "pupil-52"
+name = "bytes after the caller's map sent"
+test = "pupil"
+why = "v0.7.0: Capture's msgpack unpackb() refuses extra data, so the notification would be lost after Message forwarded."
+find = '''        if (r.i != n) {'''
+replace = '''        if (0) {'''
+
+[[mutant]]
+id = "pupil-53"
+name = "a key that is not a string taken"
+test = "pupil"
+why = "v0.7.0: Capture's handlers index notifications by string keys."
+find = '''            if (v.type != YEYE__PL_MP_STR) {'''
+replace = '''            if (0) {'''
+
+[[mutant]]
+id = "pupil-54"
+name = "a notification's payload size not bounded"
+test = "mouse"
+why = "v0.7.0: the bound is the API's, documented; without it a payload of 1025 to 1184 bytes is taken."
+find = '''    if (n > YEYE_NOTIFY_MAX || (n && !payload)) {'''
+replace = '''    if (n && !payload) {'''
+
+[[mutant]]
+id = "pupil-55"
+name = "a subject with a space"
+test = "mouse"
+why = "v0.7.0: subscribers match topics by prefix; a space or a control byte makes a topic no one subscribes to."
+find = '''        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' ||
+              c == '-'))'''
+replace = '''        if (c == 0)'''
+
+[[mutant]]
+id = "mouse-54"
+name = "a notification on the emulation refused"
+test = "mouse"
+why = "v0.7.0: a Pupil Core program run on the emulation would fail at its first notification."
+find = '''    NULL, yeye__mb_notify
+};'''
+replace = '''    NULL, NULL
+};'''
+
+[[mutant]]
+id = "mouse-55"
+name = "a notification's record as a command's"
+test = "mouse"
+why = "v0.7.0: the COMMAND record's u32[1] tells a notification from a command."
+find = '''    u.u32[1] = op == YEYE__OP_READ ? YEYE_CMD_READ : op == YEYE__OP_NOTIFY ? YEYE_CMD_NOTIFY : YEYE_CMD_COMMAND;'''
+replace = '''    u.u32[1] = op == YEYE__OP_READ ? YEYE_CMD_READ : YEYE_CMD_COMMAND;'''

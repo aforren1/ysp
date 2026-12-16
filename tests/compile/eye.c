@@ -52,6 +52,7 @@ typedef struct eye_api {
     int  (*cal_shown)(yeye_tracker*, uint32_t, int64_t);   /* v0.6.0 */
     int  (*read)(yeye_tracker*, const char*, char*, size_t, int64_t);   /* v0.7.0 */
     int  (*saved)(yeye_tracker*, int, char*, size_t);                    /* v0.7.0 */
+    int  (*notify)(yeye_tracker*, const char*, const void*, size_t, int64_t);   /* v0.7.0 */
 } eye_api;
 
 static const eye_api g_api = {
@@ -60,7 +61,7 @@ static const eye_api g_api = {
     yeye_map_time, yeye_mark, yeye_command, yeye_record_start, yeye_record_stop, yeye_record_state,
     yeye_file_open, yeye_file_close, yeye_file_receive, yeye_cal_start, yeye_cal_poll, yeye_cal_accept,
     yeye_cal_key, yeye_cal_stop, yeye_stream_init, yeye_stream_read, yeye_stream_capacity, yeye_stream_dropped,
-    yeye_mouse_feed, yeye_cal_shown, yeye_read, yeye_saved
+    yeye_mouse_feed, yeye_cal_shown, yeye_read, yeye_saved, yeye_notify
 };
 
 /* The webcam backend's entry points (YEYE_BACKEND_WEBCAM). */
@@ -130,6 +131,8 @@ int main(void) {
     /* v0.7.0: a read on a closed instance; the record's kind */
     ok = ok && g_api.read(&e, "sample_rate", NULL, 0, 0) == YEYE_ERR_STATE && YEYE_CMD_READ == 1u;
     ok = ok && g_api.saved(&e, 0, NULL, 0) == YEYE_ERR_STATE && YEYE_CMD_RESTORE == 3u;
+    ok = ok && g_api.notify(&e, "ysp.x", NULL, 0, 0) == YEYE_ERR_STATE && YEYE_CMD_NOTIFY == 4u;
+    ok = ok && g_api.notify(&e, "", NULL, 0, 0) == YEYE_ERR_ARG && YEYE_NOTIFY_MAX == 1024;
     {   /* v0.7.0: a restore list on a backend that reads no variables */
         static const char* const names[] = { "sample_rate" };
         yeye_desc c = d;
