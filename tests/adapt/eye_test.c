@@ -45,7 +45,7 @@ static fake_el* F;                         /* the fake's state           */
 static yeye_eyelink_fns g_fns;             /* the in-process table       */
 static const char* g_lib = NULL;           /* the fake's path, or NULL   */
 
-static yeye_tracker g_e;                   /* about 385 KB: static       */
+static yeye_tracker g_e;                   /* about 389 KB: static       */
 static unsigned char g_ring_mem[YRT_RING_BYTES(16384)];
 static yrt_ring g_ring;
 static unsigned char g_stream_mem[YEYE_STREAM_BYTES(16384)];
@@ -263,6 +263,15 @@ static void fake_el_reset_ext(void) {
     F->cal_result = 1000;
     F->rng = 0x12345678u;
     F->overlap = (int)keep_overlap;
+}
+
+/* A variable's value in the fake, wherever it lives (its own lookup is
+ * static in the shared library's copy) */
+static void fake_el__var_get_ext(const char* name, char* out, size_t cap) {
+    int k;
+    for (k = 0; k < F->var_n; k++)
+        if (strcmp(F->var_name[k], name) == 0) { snprintf(out, cap, "%s", F->var_val[k]); return; }
+    snprintf(out, cap, "%s", "(default)");
 }
 
 /* the true ysp_rt time of a device time, from the fake's clock */
@@ -1731,6 +1740,180 @@ static void test_read(void) {
     yeye_close(e);
 }
 
+/* desc.restore (v0.7.0): read at the first connect before eye.h's own
+ * screen_pixel_coords, kept across a reconnect, written back at the close
+ * after the recording stopped; a name that cannot be read skipped; the
+ * checks at the open; the simulation. */
+static int cmd_index(const char* prefix, int from) {
+    int k;
+    for (k = from; k < F->n_cmds; k++)
+        if (strncmp(F->cmds[k], prefix, strlen(prefix)) == 0) return k;
+    return -1;
+}
+
+static int count_cmd_rec(uint32_t what, int rc) {
+    int i, n = 0;
+    for (i = 0; i < g_nrec; i++)
+        if (g_rec[i].source == YRT_SRC_EYE && g_rec[i].kind == YEYE_REC_COMMAND && g_rec[i].u.u32[1] == what &&
+            g_rec[i].u.i32[0] == rc)
+            n++;
+    return n;
+}
+
+static void test_restore(void) {
+    /* the last: a name of 50 and a value of 199 make a command of 252, over
+     * the 240 a command takes */
+    static const char* const names[] = { "screen_pixel_coords", "sample_rate", "no_such_variable", "calibration_type",
+                                         "v_23456789_123456789_123456789_123456789_123456789" };
+    static const char* const bad1[] = { "sample rate" };
+    static const char* const bad2[] = { "" };
+    static const char* const bad3[] = { NULL };
+    yeye_desc d;
+    yeye_tracker* e = &g_e;
+    char v[256], big[80];
+    const char* bad4[1];
+    int k, n0, reads;
+    reset_all();
+    ring_open();
+    /* the tracker's own setting before this session */
+    strcpy(F->var_name[0], "calibration_type");
+    strcpy(F->var_val[0], "LEFT,RIGHT,9");   /* a list of words: its commas stay */
+    strcpy(F->var_name[1], names[4]);
+    memset(F->var_val[1], 'x', 199);
+    F->var_val[1][199] = '\0';
+    F->var_n = 2;
+    F->rate_rec_lock = 1;
+    base_desc(&d);
+    d.ring = &g_ring;
+    d.restore = names;
+    d.n_restore = 5;
+    d.manual = true;
+    CHECK(yeye_open(e, &d));
+    CHECK(yeye_saved(e, 0, v, sizeof v) == YEYE_ERR_STATE);   /* not connected yet */
+    CHECK(yeye_wait_running(e, YRT_S(2)) == YEYE_RUNNING);
+    /* read before eye.h's command: the tracker's value, not 1919 x 1079 */
+    CHECK(yeye_saved(e, 0, v, sizeof v) == YEYE_OK);
+    CHECKF(strcmp(v, "0.000000,0.000000,1023.000000,767.000000") == 0, "%s", v);
+    k = cmd_index("screen_pixel_coords", 0);
+    CHECK(k >= 0);
+    CHECK(yeye_saved(e, 1, v, sizeof v) == YEYE_OK && strcmp(v, "1000") == 0);
+    CHECK(yeye_saved(e, 2, v, sizeof v) == YEYE_ERR_TRACKER && strcmp(v, "Unknown Variable Name") == 0);
+    CHECK(yeye_saved(e, 3, v, sizeof v) == YEYE_OK && strcmp(v, "LEFT,RIGHT,9") == 0);
+    CHECK(yeye_saved(e, 4, v, sizeof v) == YEYE_ERR_ARG && strlen(v) == 199);   /* too long to write back */
+    CHECK(yeye_saved(e, 5, v, sizeof v) == YEYE_ERR_ARG && yeye_saved(e, -1, v, sizeof v) == YEYE_ERR_ARG);
+    CHECK(yeye_read(e, "screen_pixel_coords", v, sizeof v, YRT_S(1)) == YEYE_OK);
+    CHECKF(strcmp(v, "0.000000,0.000000,1919.000000,1079.000000") == 0, "%s", v);
+    ring_drain();
+    CHECK(count_cmd_rec(YEYE_CMD_SAVE, YEYE_OK) == 3 && count_cmd_rec(YEYE_CMD_SAVE, YEYE_ERR_TRACKER) == 1 &&
+          count_cmd_rec(YEYE_CMD_SAVE, YEYE_ERR_ARG) == 1);
+    /* the session changes them; a reconnect reads nothing again */
+    CHECK(yeye_command(e, "sample_rate = 500", NULL, 0, YRT_S(1)) == YEYE_OK);
+    CHECK(yeye_command(e, "calibration_type = HV5", NULL, 0, YRT_S(1)) == YEYE_OK);
+    reads = F->var_reads;
+    FAKE_ST(&F->link_down, 1);
+    CHECK(wait_state(e, YEYE_LOST, 2000));
+    FAKE_ST(&F->link_down, 0);
+    CHECK(wait_state(e, YEYE_RUNNING, 3000));
+    CHECK(F->var_reads == reads);
+    CHECK(yeye_saved(e, 1, v, sizeof v) == YEYE_OK && strcmp(v, "1000") == 0);
+    /* the close: the recording stops first (the fake refuses a sample rate
+     * while recording), then each value read goes back in order */
+    CHECK(yeye_record_start(e, YRT_S(2)) == YEYE_OK);
+    n0 = F->n_cmds;
+    yeye_close(e);
+    CHECK(!F->recording);
+    k = cmd_index("screen_pixel_coords = 0.000000 0.000000 1023.000000 767.000000", n0);
+    CHECKF(k >= 0, "%d commands after %d", F->n_cmds, n0);
+    CHECK(cmd_index("sample_rate = 1000", n0) == k + 1);
+    CHECK(cmd_index("calibration_type = LEFT,RIGHT,9", n0) == k + 2);
+    CHECK(cmd_index("no_such_variable", n0) < 0 && cmd_index(names[4], n0) < 0);
+    fake_el__var_get_ext("sample_rate", v, sizeof v);
+    CHECKF(strcmp(v, "1000") == 0, "%s", v);
+    fake_el__var_get_ext("screen_pixel_coords", v, sizeof v);
+    CHECKF(strcmp(v, "0.000000,0.000000,1023.000000,767.000000") == 0, "%s", v);
+    fake_el__var_get_ext("calibration_type", v, sizeof v);
+    CHECKF(strcmp(v, "LEFT,RIGHT,9") == 0, "%s", v);
+    ring_drain();
+    CHECK(count_cmd_rec(YEYE_CMD_RESTORE, YEYE_OK) == 3 && count_cmd_rec(YEYE_CMD_SAVE, YEYE_OK) == 3);
+    CHECK(yeye_saved(e, 0, v, sizeof v) == YEYE_ERR_STATE);   /* closed */
+
+    /* a read that times out at the connect: logged, skipped, RUNNING */
+    reset_all();
+    ring_open();
+    F->var_delay_ms = 700;
+    base_desc(&d);
+    d.ring = &g_ring;
+    d.restore = names;
+    d.n_restore = 2;
+    CHECK(yeye_open(e, &d));
+    CHECK(yeye_wait_running(e, YRT_S(3)) == YEYE_RUNNING);
+    CHECK(yeye_saved(e, 0, v, sizeof v) == YEYE_ERR_TIMEOUT);
+    CHECK(yeye_saved(e, 1, v, sizeof v) == YEYE_ERR_TIMEOUT);
+    n0 = F->n_cmds;
+    yeye_close(e);
+    CHECK(cmd_index("screen_pixel_coords", n0) < 0 && cmd_index("sample_rate", n0) < 0);
+    ring_drain();
+    CHECK(count_cmd_rec(YEYE_CMD_SAVE, YEYE_ERR_TIMEOUT) == 2 && count_cmd_rec(YEYE_CMD_RESTORE, YEYE_OK) == 0);
+
+    /* the link down at the close: nothing written, a TEXT record */
+    reset_all();
+    ring_open();
+    base_desc(&d);
+    d.ring = &g_ring;
+    d.restore = names;
+    d.n_restore = 2;
+    CHECK(yeye_open(e, &d));
+    CHECK(yeye_wait_running(e, YRT_S(2)) == YEYE_RUNNING);
+    FAKE_ST(&F->link_down, 1);
+    CHECK(wait_state(e, YEYE_LOST, 2000));
+    n0 = F->n_cmds;
+    yeye_close(e);
+    CHECK(F->n_cmds == n0);
+    ring_drain();
+    CHECK(find_text("link down: not written"));
+
+    /* the simulation reads nothing: NA, and nothing goes back */
+    reset_all();
+    base_desc(&d);
+    d.dummy = true;
+    d.restore = names;
+    d.n_restore = 2;
+    CHECK(yeye_open(e, &d));
+    CHECK(yeye_wait_running(e, YRT_S(2)) == YEYE_RUNNING);
+    CHECK(yeye_saved(e, 0, v, sizeof v) == YEYE_ERR_NA && yeye_saved(e, 1, v, sizeof v) == YEYE_ERR_NA);
+    n0 = F->n_cmds;
+    yeye_close(e);
+    CHECK(cmd_index("sample_rate", n0) < 0);
+
+    /* the open's checks */
+    base_desc(&d);
+    d.restore = bad1;
+    d.n_restore = 1;
+    CHECK(!yeye_open(e, &d) && strstr(yeye_error(e), "desc.restore[0]"));
+    d.restore = bad2;
+    CHECK(!yeye_open(e, &d) && strstr(yeye_error(e), "desc.restore[0]"));
+    d.restore = bad3;
+    CHECK(!yeye_open(e, &d) && strstr(yeye_error(e), "desc.restore[0]"));
+    memset(big, 'a', sizeof big);
+    big[YEYE_VAR_NAME_MAX] = '\0';
+    bad4[0] = big;
+    d.restore = bad4;
+    CHECK(!yeye_open(e, &d) && strstr(yeye_error(e), "desc.restore[0]"));
+    big[YEYE_VAR_NAME_MAX - 1] = '\0';   /* 63: taken */
+    CHECK(yeye_open(e, &d));
+    yeye_close(e);
+    d.restore = names;
+    d.n_restore = YEYE_RESTORE_MAX + 1;
+    CHECK(!yeye_open(e, &d) && strstr(yeye_error(e), "desc.restore"));
+    d.n_restore = 1;
+    d.restore = NULL;
+    CHECK(!yeye_open(e, &d) && strstr(yeye_error(e), "desc.restore"));
+    d.restore = names;
+    d.backend = YEYE_BACKEND_PUPIL_CORE;
+    d.eyelink_fns = NULL;
+    CHECK(!yeye_open(e, &d) && strstr(yeye_error(e), "reads no variables"));
+}
+
 /* The connect: every failed open is closed (the library's thread ends), a
  * refused one too; the next try waits retry_ns from the end of the last,
  * doubling; yeye_poll() does not wait for an open; close waits for one in
@@ -2408,6 +2591,7 @@ int main(int argc, char** argv) {
     test_publish_race();
     test_marks();
     test_read();
+    test_restore();
     test_connect();
     test_sched();
     test_table_path();

@@ -3821,6 +3821,24 @@
               "kind": "required",
               "type": [
                 "char",
+                "choices={'saved'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
                 "choices={'file_open'}"
               ]
             },

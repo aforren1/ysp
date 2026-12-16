@@ -466,6 +466,46 @@ static int ey_opt_s(PyObject* o, const char* what, int flags, int64_t* out) {
 /* The MOUSE knobs from a dict (yeye_mouse_desc's fields; the times in
  * seconds). An unknown key is an error: a misspelled knob would otherwise
  * run with its default. The header checks the ranges. */
+/* A list of strings for the desc (restore, commands): copied into buf, as
+ * the header copies them at open. Their content is the header's to check;
+ * its error names the entry. */
+#define EY_LIST_MAX 16
+#define EY_LIST_LEN 256
+static int ey_strlist(PyObject* o, const char* what, char (*buf)[EY_LIST_LEN], const char** ptr, int* n) {
+    Py_ssize_t i, len;
+    *n = 0;
+    if (!o || o == Py_None) return 0;
+    if (PyUnicode_Check(o) || PyBytes_Check(o) || !PySequence_Check(o)) {
+        PyErr_Format(PyExc_TypeError, "%s: a list of str", what);
+        return -1;
+    }
+    len = PySequence_Size(o);
+    if (len < 0) return -1;
+    if (len > EY_LIST_MAX) {
+        PyErr_Format(PyExc_ValueError, "%s: at most %d entries", what, EY_LIST_MAX);
+        return -1;
+    }
+    for (i = 0; i < len; i++) {
+        PyObject* it = PySequence_GetItem(o, i);
+        const char* s = NULL;
+        Py_ssize_t sl = 0;
+        if (!it) return -1;
+        if (!PyUnicode_Check(it)) {
+            PyErr_Format(PyExc_TypeError, "%s[%d]: a str", what, (int)i);
+        } else if ((s = PyUnicode_AsUTF8AndSize(it, &sl)) != NULL &&
+                   (sl >= EY_LIST_LEN || (Py_ssize_t)strlen(s) != sl)) {
+            PyErr_Format(PyExc_ValueError, "%s[%d]: under %d bytes, no NUL", what, (int)i, EY_LIST_LEN);
+            s = NULL;
+        }
+        if (s) memcpy(buf[i], s, (size_t)sl + 1);
+        Py_DECREF(it);
+        if (!s) return -1;
+        ptr[i] = buf[i];
+    }
+    *n = (int)len;
+    return 0;
+}
+
 static int ey_mouse(PyObject* o, yeye_mouse_desc* m) {
     static const char* const keys[] = { "rate_hz", "eyes", "ppd", "noise_px", "offset_x", "offset_y", "dropout",
                                         "latency", "clock_offset", "drift_ppm", "sacc_deg_s", "vel_window", "seed" };
@@ -634,9 +674,12 @@ static int Tracker_init(PyObject* self, PyObject* args, PyObject* kwds) {
 static int tracker_open(TrackerObject* t, PyObject* args, PyObject* kwds, PyObject** cam_keep) {
     static char* kw[] = { "backend", "address", "port", "role", "device", "lib_path", "dummy", "screen",
                           "gaze_events", "stream", "queue", "clock", "msg_offset", "probe", "max_width", "retry",
-                          "silent", "poll", "no_elevate", "neon_tcp", "fake", "serial", "mouse", "cam", NULL };
+                          "silent", "poll", "no_elevate", "neon_tcp", "fake", "serial", "mouse", "cam", "restore",
+                          NULL };
     PyObject *backend_o, *screen_o = NULL, *clock_o = NULL, *msg_o = NULL, *probe_o = NULL, *mw_o = NULL,
-             *retry_o = NULL, *silent_o = NULL, *poll_o = NULL, *mouse_o = NULL, *cam_o = NULL;
+             *retry_o = NULL, *silent_o = NULL, *poll_o = NULL, *mouse_o = NULL, *cam_o = NULL, *restore_o = NULL;
+    char rs_buf[EY_LIST_MAX][EY_LIST_LEN];
+    const char* rs_ptr[EY_LIST_MAX];
     const char *address = NULL, *role = NULL, *lib_path = NULL, *serial = NULL;
     int port = 0, dummy = 0, gaze_events = 0, no_elevate = 0, neon_tcp = 0, fake = 0, rc;
     unsigned int device = 1, stream = YEB_STREAM_DEFAULT, queue = YEB_QUEUE_DEFAULT;
@@ -647,10 +690,10 @@ static int tracker_open(TrackerObject* t, PyObject* args, PyObject* kwds, PyObje
     yeb_eye* b;
     char err[300];
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|$zizOzpOpOOOOOOOOOpppzOO", kw, &backend_o, &address, &port, &role,
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|$zizOzpOpOOOOOOOOOpppzOOO", kw, &backend_o, &address, &port, &role,
                                      &device_o, &lib_path, &dummy, &screen_o, &gaze_events, &stream_o, &queue_o, &clock_o,
                                      &msg_o, &probe_o, &mw_o, &retry_o, &silent_o, &poll_o, &no_elevate, &neon_tcp,
-                                     &fake, &serial, &mouse_o, &cam_o))
+                                     &fake, &serial, &mouse_o, &cam_o, &restore_o))
         return -1;
     if (t->b) { PyErr_SetString(EyError, "Tracker: already opened; make a new Tracker"); return -1; }
     memset(&d, 0, sizeof d);
@@ -696,6 +739,8 @@ static int tracker_open(TrackerObject* t, PyObject* args, PyObject* kwds, PyObje
     d.no_elevate = no_elevate ? true : false;
     d.neon_tcp = neon_tcp ? true : false;
     d.serial = serial;
+    if (ey_strlist(restore_o, "restore", rs_buf, rs_ptr, &d.n_restore) < 0) return -1;
+    if (d.n_restore) d.restore = rs_ptr;
     if (screen_o && screen_o != Py_None) {
         int w, h;
         if (!PyArg_ParseTuple(screen_o, "ii;screen: a (width, height) tuple of display pixels", &w, &h)) return -1;
@@ -1232,6 +1277,30 @@ static PyObject* Tracker_read(PyObject* self, PyObject* args, PyObject* kwds) {
     return PyUnicode_DecodeUTF8(reply, (Py_ssize_t)strlen(reply), "replace");
 }
 
+static PyObject* Tracker_saved(PyObject* self, PyObject* Py_UNUSED(a)) {
+    TrackerObject* t = TR(self);
+    PyObject* d;
+    char value[YEYE_VALUE_MAX];
+    int k, n, rc = YEYE_OK;
+    if (tr_enter(t) < 0) return NULL;
+    n = t->b->e->d.n_restore;
+    d = PyDict_New();
+    for (k = 0; d && k < n; k++) {
+        PyObject* v;
+        rc = yeye_saved(t->b->e, k, value, sizeof value);
+        if (rc == YEYE_ERR_STATE) break;
+        v = rc == YEYE_OK ? PyUnicode_DecodeUTF8(value, (Py_ssize_t)strlen(value), "replace") : (Py_INCREF(Py_None), Py_None);
+        if (!v || PyDict_SetItemString(d, t->b->e->rs_name[k], v) < 0) Py_CLEAR(d);
+        Py_XDECREF(v);
+    }
+    tr_leave(t);
+    if (rc == YEYE_ERR_STATE) {
+        Py_XDECREF(d);
+        return ey_fail(EyError, YEYE_ERR_STATE, "saved: the first connect has not read them yet");
+    }
+    return d;
+}
+
 typedef int (*ey_timed_fn)(yeye_tracker* e, int64_t timeout_ns);
 
 static PyObject* ey_timed(PyObject* self, PyObject* args, PyObject* kwds, ey_timed_fn fn, int64_t dflt,
@@ -1594,6 +1663,12 @@ static PyMethodDef Tracker_methods[] = {
       "(the record has the reply). Raises Error (ErrorCode.TRACKER: the tracker does not know the name; NA: "
       "another backend or the library's simulation; ARG: empty, over 240 characters, a space, '=' or a control "
       "character)." },
+    { "saved", Tracker_saved, METH_NOARGS,
+      "saved($self, /)\n--\n\n"
+      "EyeLink: what the first connect read for each name of restore=, before any command: a dict of name to "
+      "value, None for a name the tracker refused, did not answer, or whose value is too long to write back (the "
+      "COMMAND record says which). close() writes each value back. Raises Error (ErrorCode.STATE) before the "
+      "first connect has read them." },
     { "record_start", EY_FN(Tracker_record_start), EY_KW,
       "record_start($self, /, timeout=2.0)\n--\n\n"
       "Wait until the tracker records. timeout 0 queues it (watch record_state)." },
@@ -1668,7 +1743,7 @@ static PyType_Slot Tracker_slots[] = {
                         "dummy=False, screen=None, gaze_events=False, stream=16384, queue=4096, "
                         "clock=Clock.BRACKET, msg_offset=MsgOffset.TEXT, probe=None, max_width=None, retry=None, "
                         "silent=None, poll=None, no_elevate=False, neon_tcp=False, fake=False, serial=None, "
-                        "mouse=None, cam=None)\n--\n\n"
+                        "mouse=None, cam=None, restore=None)\n--\n\n"
                         "An eye tracker (ysp/eye.h). backend: a Backend (MOUSE: the emulation, gaze from "
                         "mouse_feed()). serial (Neon): the module serial to accept; another unit, at a connect or "
                         "a reconnect, ends the tracker State.FAILED before any sample. Returns while the reader "
@@ -1680,7 +1755,9 @@ static PyType_Slot Tracker_slots[] = {
                         "settings (model_dir, max_w, max_h, threads, settle, capture, ppd, lambda, max_rows, "
                         "image_mode, cpus a collection of CPU numbers, workers; times in seconds; 0 or absent: the "
                         "default); lib_path is ONNX Runtime's library, else $YSP_ONNXRUNTIME_PATH, else the "
-                        "platform's names; model_dir else $YSP_EYE_CAM_MODELS." },
+                        "platform's names; model_dir else $YSP_EYE_CAM_MODELS. restore (EyeLink; MOUSE takes it "
+                        "and saves nothing): up to 16 variable names that the first connect reads before any "
+                        "command and close() writes back (saved())." },
     { Py_tp_new, (void*)PyType_GenericNew },
     { Py_tp_init, (void*)Tracker_init },
     { Py_tp_dealloc, (void*)Tracker_dealloc },

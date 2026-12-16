@@ -72,8 +72,8 @@
 #include <limits.h>
 
 /* The binding's own version; the second output of 'version' is the header's. */
-/* 2.4.0: 'read', an EyeLink variable's value; stats.tracker_mode (ysp/eye.h
- * v0.7.0, 2026-12-16).
+/* 2.4.0: 'read', an EyeLink variable's value; stats.tracker_mode; the open's
+ * restore (a cell of names) and 'saved' (ysp/eye.h v0.7.0, 2026-12-16).
  * 2.3.0: 'cal_shown', a target's flip onset (ysp/eye.h v0.6.0, 2026-12-15).
  * 2.2.0: the webcam: backend 'webcam', the open's cam struct, 'cam_feed',
  * 'cam_stats', 'cam_lost' (2026-12-14).
@@ -552,11 +552,28 @@ static void em_cam(const mxArray* s, yeye_cam_desc* cd) {
     }
 }
 
+/* A cell of strings for the desc (restore): mxMalloc'd strings, which the
+ * header copies at open; their content is the header's to check. */
+#define EM_LIST_MAX 16
+static int em_strlist(const mxArray* v, const char* what, const char** out) {
+    size_t i, n;
+    if (!mxIsCell(v)) pm_err("arg", "%s: a cell array of strings", what);
+    n = mxGetNumberOfElements(v);
+    if (n > EM_LIST_MAX) pm_err("arg", "%s: at most %d entries", what, EM_LIST_MAX);
+    for (i = 0; i < n; i++) {
+        const mxArray* c = mxGetCell(v, (mwIndex)i);
+        if (!c || !mxIsChar(c)) pm_err("arg", "%s{%d}: a string", what, (int)i + 1);
+        out[i] = mxArrayToString(c);
+    }
+    return (int)n;
+}
+
 static void cmd_open(mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
     static const char* const fields[] = { "backend", "address", "port", "role", "device", "lib_path", "dummy",
                                           "screen", "gaze_events", "stream", "queue", "clock", "msg_offset", "probe",
                                           "max_width", "retry", "silent", "poll", "no_elevate", "neon_tcp", "fake",
-                                          "serial", "mouse", "cam" };
+                                          "serial", "mouse", "cam", "restore" };
+    const char* rs_ptr[EM_LIST_MAX];
     const mxArray* s;
     const mxArray* v;
     yeye_desc d;
@@ -630,6 +647,7 @@ static void cmd_open(mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
     if ((v = pm_field(s, "no_elevate"))) d.no_elevate = pm_bool(v, "no_elevate") != 0;
     if ((v = pm_field(s, "neon_tcp"))) d.neon_tcp = pm_bool(v, "neon_tcp") != 0;
     if ((v = pm_field(s, "serial"))) d.serial = pm_string(v, "serial");
+    if ((v = pm_field(s, "restore")) && (d.n_restore = em_strlist(v, "restore", rs_ptr)) > 0) d.restore = rs_ptr;
     if ((v = pm_field(s, "fake"))) fake = pm_bool(v, "fake");
     if (fake && d.backend != YEYE_BACKEND_EYELINK) pm_err("arg", "fake: only with backend 'eyelink'");
     if (fake && d.lib_path) pm_err("arg", "fake: no lib_path with the fake");
@@ -987,6 +1005,26 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         rc = yeye_read(t->b.e, pm_string(prhs[2], "name"), reply, sizeof reply, timeout);
         if (rc < 0) em_fail(t, "read", rc);
         plhs[0] = timeout == 0 ? mxCreateDoubleMatrix(0, 0, mxREAL) : mxCreateString(reply);
+        return;
+    }
+    if (strcmp(cmd, "saved") == 0) {
+        em_eye* t = em_open_get(prhs[1]);
+        int n = t->b.e->d.n_restore, k, rc;
+        mxArray *names = mxCreateCellMatrix(1, (mwSize)n), *vals = mxCreateCellMatrix(1, (mwSize)n);
+        char value[YEYE_VALUE_MAX];
+        for (k = 0; k < n; k++) {
+            rc = yeye_saved(t->b.e, k, value, sizeof value);
+            if (rc == YEYE_ERR_STATE) {
+                mxDestroyArray(names);
+                mxDestroyArray(vals);
+                pm_err(em_id(rc), "saved: the first connect has not read them yet");
+            }
+            mxSetCell(names, (mwIndex)k, mxCreateString(t->b.e->rs_name[k]));
+            mxSetCell(vals, (mwIndex)k, rc == YEYE_OK ? mxCreateString(value) : mxCreateDoubleMatrix(0, 0, mxREAL));
+        }
+        plhs[0] = vals;
+        if (nlhs > 1) plhs[1] = names;
+        else mxDestroyArray(names);
         return;
     }
     if (strcmp(cmd, "record_start") == 0 || strcmp(cmd, "record_stop") == 0) {

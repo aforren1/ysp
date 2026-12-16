@@ -357,8 +357,13 @@ id = "eye-37"
 name = "close does not close a link a connect in progress made"
 test = "eye"
 why = "Closed during a connect that then succeeds, the session would leave the library connected (and its thread running)."
-find = '''        if (e->conn_rc == YEYE_OK) be->disconnect(e, 0);'''
-replace = ''
+find = """            be->disconnect(e, 0);
+        }
+    }
+    if (e->state == YEYE_RUNNING) {"""
+replace = """        }
+    }
+    if (e->state == YEYE_RUNNING) {"""
 
 [[mutant]]
 id = "eye-38"
@@ -763,6 +768,104 @@ why = "v0.7.0: a closed tracker has no mode; the last one read would look curren
 find = """    e->st.tracker_mode = -1;
     yeye__set_state(e, YEYE_CLOSED, YEYE_WHY_STOP);"""
 replace = """    yeye__set_state(e, YEYE_CLOSED, YEYE_WHY_STOP);"""
+
+[[mutant]]
+id = "eye-81"
+name = "desc.restore read after eye.h's own command"
+test = "eye"
+why = "v0.7.0: the core's read after the connect sees the screen_pixel_coords eye.h just sent, not the tracker's own value."
+find = """    /* before any command of ours: the tracker's own values */
+    yeye__save(e);
+"""
+replace = ""
+
+[[mutant]]
+id = "eye-82"
+name = "desc.restore read again at a reconnect"
+test = "eye"
+why = "v0.7.0: after a reconnect the tracker holds this session's settings; a second read would restore them."
+find = """    if (e->rs_saved || e->conn_saved || e->rs_n == 0) return;"""
+replace = """    if (e->conn_saved || e->rs_n == 0) return;"""
+
+[[mutant]]
+id = "eye-83"
+name = "the restore with the recording on"
+test = "eye"
+why = "v0.7.0: the tracker refuses a sample_rate while it records (the fake's rate_rec_lock)."
+find = """        if (be->record(e, 0) == YEYE_OK)
+            while (be->record_poll(e) != 0 && yeye__now(e) < end && yrt_real_ns() < real_end)
+                if (!e->d.now) yeye__nap(200000);"""
+replace = """        (void)end; (void)real_end;"""
+
+[[mutant]]
+id = "eye-84"
+name = "a name that was not read written back"
+test = "eye"
+why = "v0.7.0: \"no_such_variable = Unknown Variable Name\" would go to the tracker."
+find = """        if (e->rs_rc[k] != YEYE_OK) continue;
+        yeye__restore_value"""
+replace = """        yeye__restore_value"""
+
+[[mutant]]
+id = "eye-85"
+name = "numbers between commas written back as read"
+test = "eye"
+why = "v0.7.0: the SDK's numeric commands separate numbers with spaces; commas there are not shown to work."
+find = """    if (numbers && commas)
+        for (i = 0; out[i]; i++)"""
+replace = """    if (0)
+        for (i = 0; out[i]; i++)"""
+
+[[mutant]]
+id = "eye-86"
+name = "a list of words written back with spaces"
+test = "eye"
+why = "v0.7.0: the SDK writes lists of words with commas (link_sample_data = LEFT,RIGHT,...)."
+find = """            numbers = (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '+' || c == 'e' || c == 'E';"""
+replace = """            numbers = 1;"""
+
+[[mutant]]
+id = "eye-87"
+name = "no restore at the close"
+test = "eye"
+why = "v0.7.0: the session's settings stay on the tracker."
+find = """        if (e->rs_saved) { yeye__restore(e, rec); rec = 0; }"""
+replace = ""
+
+[[mutant]]
+id = "eye-88"
+name = "a value too long for a command kept"
+test = "eye"
+why = "v0.7.0: \"name = value\" past 240 characters would be cut and written back wrong."
+find = """        if (rc == YEYE_OK && (strlen(r) >= YEYE_VALUE_MAX || strlen(e->rs_name[k]) + 3 + strlen(r) >= YEYE_TEXT_MAX))"""
+replace = """        if (rc == YEYE_OK && strlen(r) >= YEYE_VALUE_MAX)"""
+
+[[mutant]]
+id = "eye-89"
+name = "yeye_saved() before the first connect read"
+test = "eye"
+why = "v0.7.0: zeros would read as a successful empty value."
+find = """    if (!e->rs_saved) rc = YEYE_ERR_STATE;
+    else {"""
+replace = """    {"""
+
+[[mutant]]
+id = "eye-90"
+name = "desc.restore's names not checked"
+test = "eye"
+why = "v0.7.0: \"sample rate\" would go out as a read of another variable."
+find = """                     s[i] == '_';
+            if (!ok)"""
+replace = """                     s[i] == '_' || s[i] == ' ';
+            if (!ok)"""
+
+[[mutant]]
+id = "eye-91"
+name = "desc.restore on a backend without reads"
+test = "eye"
+why = "v0.7.0: Pupil Core would take the list and never read or restore it."
+find = """    if (desc->n_restore > 0 && desc->backend != YEYE_BACKEND_EYELINK && desc->backend != YEYE_BACKEND_MOUSE)"""
+replace = """    if (desc->n_restore > 0 && desc->backend == YEYE_BACKEND_WEBCAM)"""
 
 [[mutant]]
 id = "pupil-01"

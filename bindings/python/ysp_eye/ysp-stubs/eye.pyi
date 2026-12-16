@@ -2,7 +2,7 @@
 # change the template or the C tables, then run the tool.
 import enum
 from array import array
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from os import PathLike
 from typing import Any, Final, Literal, TypedDict, final
 from _typeshed import structseq
@@ -487,9 +487,9 @@ class Closed(Error):
 @final
 
 class Tracker:
-    """An eye tracker (ysp/eye.h). backend: a Backend (MOUSE: the emulation, gaze from mouse_feed()). serial (Neon): the module serial to accept; another unit, at a connect or a reconnect, ends the tracker State.FAILED before any sample. Returns while the reader connects (State.OPENING); wait_running() waits for State.RUNNING. fake=True: the tests' fake libeyelink_core (samples, events, calibration) instead of the real library. mouse: a dict of the emulation's knobs (rate_hz, eyes an Eye, ppd, noise_px, offset_x, offset_y, dropout, latency, clock_offset, drift_ppm, sacc_deg_s, vel_window, seed; times in seconds), all off by default. cam (WEBCAM, which needs screen): a dict of the webcam's settings (model_dir, max_w, max_h, threads, settle, capture, ppd, lambda, max_rows, image_mode, cpus a collection of CPU numbers, workers; times in seconds; 0 or absent: the default); lib_path is ONNX Runtime's library, else $YSP_ONNXRUNTIME_PATH, else the platform's names; model_dir else $YSP_EYE_CAM_MODELS."""
+    """An eye tracker (ysp/eye.h). backend: a Backend (MOUSE: the emulation, gaze from mouse_feed()). serial (Neon): the module serial to accept; another unit, at a connect or a reconnect, ends the tracker State.FAILED before any sample. Returns while the reader connects (State.OPENING); wait_running() waits for State.RUNNING. fake=True: the tests' fake libeyelink_core (samples, events, calibration) instead of the real library. mouse: a dict of the emulation's knobs (rate_hz, eyes an Eye, ppd, noise_px, offset_x, offset_y, dropout, latency, clock_offset, drift_ppm, sacc_deg_s, vel_window, seed; times in seconds), all off by default. cam (WEBCAM, which needs screen): a dict of the webcam's settings (model_dir, max_w, max_h, threads, settle, capture, ppd, lambda, max_rows, image_mode, cpus a collection of CPU numbers, workers; times in seconds; 0 or absent: the default); lib_path is ONNX Runtime's library, else $YSP_ONNXRUNTIME_PATH, else the platform's names; model_dir else $YSP_EYE_CAM_MODELS. restore (EyeLink; MOUSE takes it and saves nothing): up to 16 variable names that the first connect reads before any command and close() writes back (saved())."""
 
-    def __init__(self, backend: Backend, *, address: str | None=None, port: int=0, role: str | None=None, device: int | None=1, lib_path: str | None=None, dummy: bool=False, screen: tuple[int, int] | None=None, gaze_events: bool=False, stream: int | None=16384, queue: int | None=4096, clock: Clock=Clock.BRACKET, msg_offset: MsgOffset=MsgOffset.TEXT, probe: float | None=None, max_width: float | None=None, retry: float | None=None, silent: float | None=None, poll: float | None=None, no_elevate: bool=False, neon_tcp: bool=False, fake: bool=False, serial: str | None=None, mouse: _MouseKnobs | None=None, cam: _CamSettings | None=None) -> None:
+    def __init__(self, backend: Backend, *, address: str | None=None, port: int=0, role: str | None=None, device: int | None=1, lib_path: str | None=None, dummy: bool=False, screen: tuple[int, int] | None=None, gaze_events: bool=False, stream: int | None=16384, queue: int | None=4096, clock: Clock=Clock.BRACKET, msg_offset: MsgOffset=MsgOffset.TEXT, probe: float | None=None, max_width: float | None=None, retry: float | None=None, silent: float | None=None, poll: float | None=None, no_elevate: bool=False, neon_tcp: bool=False, fake: bool=False, serial: str | None=None, mouse: _MouseKnobs | None=None, cam: _CamSettings | None=None, restore: Sequence[str] | None=None) -> None:
         ...
 
     def close(self) -> None:
@@ -527,6 +527,9 @@ class Tracker:
 
     def read(self, name: str, timeout: float | None=1.0) -> str | None:
         """EyeLink: the value of the tracker's variable name ('sample_rate', 'screen_pixel_coords') as the tracker writes it, for example '0.000000,0.000000,1919.000000,1079.000000'. timeout 0 queues it and returns None (the record has the reply). Raises Error (ErrorCode.TRACKER: the tracker does not know the name; NA: another backend or the library's simulation; ARG: empty, over 240 characters, a space, '=' or a control character)."""
+
+    def saved(self) -> dict[str, str | None]:
+        """EyeLink: what the first connect read for each name of restore=, before any command: a dict of name to value, None for a name the tracker refused, did not answer, or whose value is too long to write back (the COMMAND record says which). close() writes each value back. Raises Error (ErrorCode.STATE) before the first connect has read them."""
 
     def record_start(self, timeout: float | None=2.0) -> None:
         """Wait until the tracker records. timeout 0 queues it (watch record_state)."""

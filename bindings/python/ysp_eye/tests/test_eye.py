@@ -325,6 +325,32 @@ def test_read(eye):
     assert eye.stats()["tracker_mode"] == 1   # the fake's offline mode bit
 
 
+def test_restore():
+    t = open_fake(restore=["screen_pixel_coords", "sample_rate", "no_such_variable"])
+    try:
+        assert t.wait_running(3.0)
+        # read before eye.h's own screen_pixel_coords: the fake's first value
+        assert t.saved() == {"screen_pixel_coords": "0.000000,0.000000,1023.000000,767.000000",
+                             "sample_rate": "1000", "no_such_variable": None}
+        t.command("sample_rate = 500")
+        assert t.read("sample_rate") == "500"
+    finally:
+        t.close()
+    t = open_fake()
+    try:
+        assert t.wait_running(3.0)
+        assert t.read("sample_rate") == "1000"   # written back at the close
+        assert t.saved() == {}
+    finally:
+        t.close()
+    for bad, exc in ((["a b"], ye.Error), ("sample_rate", TypeError), ([1], TypeError),
+                     (["x"] * 17, ValueError), (["x" * 300], ValueError)):
+        with pytest.raises(exc):
+            open_fake(restore=bad)
+    with pytest.raises(ye.Error):   # Core reads no variables
+        ye.Tracker(ye.Backend.PUPIL_CORE, address="127.0.0.1", restore=["sample_rate"], no_elevate=True)
+
+
 def test_files(eye, tmp_path):
     with pytest.raises(ye.Error) as ex:
         eye.file_open("toolongname.edf")

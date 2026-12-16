@@ -154,6 +154,10 @@ typedef struct fake_el {
     char     var_reply[200], var_last[64];
     struct { int serial; int64_t at; char text[200]; } var_fly[8];
     int      var_fly_n;
+    volatile int rate_rec_lock;  /* "sample_rate ..." refused while recording */
+    /* every command sent, in order (the first 64) */
+    char     cmds[64][96];
+    int      n_cmds;
 } fake_el;
 
 static fake_el fake_el_s;
@@ -725,11 +729,17 @@ static void fake_el__var_command(const char* text) {
 FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_send_command)(char* text) {
     fake_el* f = &fake_el_s;
     FAKE_ENTER();
-    fake_el__copy(f->cmd_last, sizeof f->cmd_last, text);
-    if (strncmp(text, "bad", 3) != 0) fake_el__var_command(text);
-    f->cmd_pending = 1;
-    f->cmd_at = fake_el__host() + (int64_t)f->cmd_delay_ms * 1000000;
-    f->cmd_result = strncmp(text, "bad", 3) == 0 ? -1 : 0;
+    {
+        /* a sample rate does not change while the tracker records */
+        int refused = strncmp(text, "bad", 3) == 0 ||
+                      (f->rate_rec_lock && f->recording && strncmp(text, "sample_rate", 11) == 0);
+        fake_el__copy(f->cmd_last, sizeof f->cmd_last, text);
+        if (!refused) fake_el__var_command(text);
+        f->cmd_pending = 1;
+        f->cmd_at = fake_el__host() + (int64_t)f->cmd_delay_ms * 1000000;
+        f->cmd_result = refused ? -1 : 0;
+        if (f->n_cmds < 64) fake_el__copy(f->cmds[f->n_cmds++], sizeof f->cmds[0], text);
+    }
     FAKE_LEAVE();
     return 0;
 }

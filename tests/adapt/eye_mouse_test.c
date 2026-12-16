@@ -670,6 +670,7 @@ static void test_cal(void) {
 /* --- marks, recording, commands, a full feed ring ------------------------------------ */
 
 static void test_marks(void) {
+    static const char* const names[] = { "sample_rate" };
     yeye_desc d;
     yeye_mouse_desc m;
     const yrt_event* r;
@@ -677,6 +678,9 @@ static void test_marks(void) {
     mdesc(&d, &m);
     m.clock_offset_ns = YRT_S(5);
     m.drift_ppm = 0.0;
+    /* v0.7.0: an EyeLink program's restore list runs; nothing is saved */
+    d.restore = names;
+    d.n_restore = 1;
     CHECK(open_manual(&d));
     CHECK(yeye_mouse_feed(&g_e, 1, 1, T0, 0) == YEYE_OK);
     run_to(T0 + YRT_MS(10), YRT_US(500));
@@ -705,12 +709,15 @@ static void test_marks(void) {
     {
         char rb[16] = "x";
         CHECK(yeye_read(&g_e, "sample_rate", rb, sizeof rb, YRT_S(1)) == YEYE_ERR_NA && rb[0] == '\0');
+        CHECK(yeye_saved(&g_e, 0, rb, sizeof rb) == YEYE_ERR_NA);
+        r = find_rec(YEYE_REC_COMMAND, 0);
+        CHECK(r && r->u.u32[1] == YEYE_CMD_SAVE && r->u.i32[0] == YEYE_ERR_NA);
     }
     /* a command: taken, logged, not acted on */
     CHECK(yeye_command(&g_e, "calibration_type = HV5", NULL, 0, 0) == YEYE_OK);
     run_to(T0 + YRT_MS(66), YRT_US(500));
-    r = find_rec(YEYE_REC_COMMAND, 0);
-    CHECK(r && r->u.i32[0] == YEYE_OK);
+    r = find_rec(YEYE_REC_COMMAND, 1);   /* 0: the restore list's SAVE */
+    CHECK(r && r->u.i32[0] == YEYE_OK && r->u.u32[1] == YEYE_CMD_COMMAND);
     CHECK(find_text("reply ignored by the mouse"));
 
     /* the feed ring: 1024 wait, the next is refused and logged */

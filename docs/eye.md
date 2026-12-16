@@ -697,6 +697,56 @@ no caller could see it. The cost is one library call every 50 ms and one
 camera image, offline), and a program that drives the tracker by commands
 needs to see that.
 
+## Save and restore (v0.7.0)
+
+A tracker keeps its settings after a session: the next program on the
+rig starts with this session's `sample_rate`, `screen_pixel_coords` and
+others. `desc.restore` (up to `YEYE_RESTORE_MAX`, 16, names of 1 to 63
+letters, digits or underscores) names the EyeLink variables to put back.
+The first connect reads each one; `yeye_saved(e, k, value, cap)` gives
+the result; `yeye_close()` writes each value back as
+`<name> = <value>` before the link closes.
+
+| Question | Decision | Why |
+|---|---|---|
+| When to read | At the first connect, on the connect helper, after the link opens and before any command of eye.h (its own `screen_pixel_coords` included) | eye.h sends `screen_pixel_coords` at each connect, and a caller can read only after RUNNING. A read by the caller after that gives eye.h's value, not the one the session found |
+| A reconnect | Reads nothing again | After the first connect the tracker holds this session's settings. A second read would save them and lose the first |
+| A name that is refused or not answered | Logged (a COMMAND record `YEYE_CMD_SAVE` with the reply or the result) and skipped; the connect goes on; `yeye_saved()` gives the result (`YEYE_ERR_TRACKER`, `YEYE_ERR_TIMEOUT`, `YEYE_ERR_NA`) | The save runs inside the connect, and the connect is also the reconnect path. A failed connect for a name that a tracker version does not know would stop the session for a convenience. The caller sees the result and can stop the session itself |
+| The time per name | 500 ms, as the connect's own command | A tracker that does not answer adds at most 16 x 500 ms to the first connect |
+| A value too long | `YEYE_ERR_ARG`, logged and skipped, when the value has 200 characters or more, or the command `<name> = <value>` has more than 240 | The command must fit the library's 241-byte command; a value cut short would set the tracker to another value |
+| The format of the write | The value as the tracker wrote it, except that a list of numbers between commas (`0.000000,0.000000,1023.000000,767.000000`) goes with spaces (`0.000000 0.000000 1023.000000 767.000000`) | A read gives numbers with commas (the example at `eyelink_read_request()` in `eyelink.h`). Every numeric command in SR Research's headers and examples, and PsychoPy's plugin, separates numbers with spaces (`screen_pixel_coords = %ld %ld %ld %ld`, `draw_box %d %d %d %d 7`). Commas are only in lists of words (`link_sample_data = LEFT,RIGHT,GAZE,...`), so those go unchanged. Not checked on a tracker |
+| The order at the close | Stop a recording (500 ms at most) and end a calibration, then write the values in the order of `desc.restore`, 500 ms at most each, then close the link | A tracker refuses some settings while it records (`sample_rate`). The caller orders the names when one setting depends on another |
+| A refused write | Logged (`YEYE_CMD_RESTORE`, TEXT `cmd` and `reply`); the next value still goes | The close must close the link |
+| A link down at the close | Nothing is written; a TEXT record `restore`, `link down: not written` | No link, no command |
+| Backends | EyeLink. The simulation saves nothing (`YEYE_ERR_NA` each). The mouse emulation takes the list and saves nothing (`YEYE_ERR_NA` each), so an EyeLink program runs on it. Core, Neon and the webcam refuse `desc.restore` at `yeye_open()` | Only EyeLink has variables to read |
+| Instance | `char rs_name[16][64]`, `char rs_val[16][200]`, `int rs_rc[16]` and three counts: 4,312 bytes (`sizeof(yeye_tracker)` 384,512 to 388,840 bytes; gcc 12, x86-64). `yeye_desc` grows 16 bytes (`restore`, `n_restore`) | Fixed size, no allocation. The value's 200 bytes are the library's reply buffer ("Reading a variable") |
+
+What a tracker takes back is not checked: no tracker was attached. What
+was found, from third-party code and SR Research's headers only:
+
+- `screen_pixel_coords`: readable, and a command
+  (`screen_pixel_coords = <left> <top> <right> <bottom>`, "Useful
+  EyeLink Commands" in the Programmer's Guide). The guide's section 22.2.2
+  says a read gives "a series of numbers in a text string" and parses it
+  with `"%f,%f,%f,%f"`; it waits 500 ms for the reply. The write uses
+  spaces (above).
+- `sample_rate`: readable (PsychoPy's plugin reads it and parses it with
+  `int()`), and a command (`sample_rate = 1000`).
+- `use_ellipse_fitter`: readable; PsychoPy's plugin compares the reply
+  with `0`, but sends `use_ellipse_fitter = YES` and `= NO`. A read can
+  give a number where the command takes a word; whether the tracker takes
+  `use_ellipse_fitter = 0` is not known.
+- `read_mode_list`: readable (PsychoPy's plugin), not a setting. Do not
+  name it in `desc.restore`.
+- An unknown name answers `Unknown Variable Name` (PsychoPy's plugin).
+
+Neither the SDK's headers (`/usr/include/EyeLink`), the EyeLink
+Programmer's Guide (2023-05-28) nor the EyeLink 1000 Plus User Manual
+installed with it on the Linux desktop lists the readable variables. The
+guide says older trackers may refuse a read through a broadcast
+connection. A rig run must check each name in
+`desc.restore`: read it, change it, close, and read it again.
+
 ## What a loopback must measure
 
 `yeye_source()` says tier UNKNOWN. This section is for EyeLink; the
@@ -793,6 +843,9 @@ measurements and the plan for a share table with ysp-vis are in
 - Reads (`ysp-eye` 0.7.0, MEX `ysp_eye` 2.4.0): `read(name, timeout=1.0)`
   (MEX: `'read', h, name, [timeout]`) returns the value as text; `stats()`
   has `tracker_mode` (an `int` of `YEYE_EL_MODE_*` bits, -1 off EyeLink).
+  Save and restore: `Tracker(..., restore=[names])` and `saved()`, a dict
+  of name to value (`None` for a name not read); MEX: the open's
+  `restore` (a cell of names) and `[values, names] = ysp_eye('saved', h)`.
 
 ## Results
 
@@ -822,6 +875,7 @@ fit) were checked the same day on the same machine.
 | The virtual clock (`test_virtual_clock`, v0.6.2 and v0.6.3) | On ysp/rt.h's virtual clock, manual mode, `desc.now` reading `yrt_now_ns()`, a 20 s watchdog on the real clock (OS sleeps) that ends the process. A connect that never completes: `yeye_wait_running(50 ms)` returns `YEYE_ERR_TIMEOUT` after 50 ms of real time and leaves the clock where it was. A tracker that answers no command or time request (the fake's replies wait for its clock, here the virtual one): the open's `screen_pixel_coords` command on the connect helper ends after 500 ms, the first time probe after 5 ms, RUNNING about 0.5 s after the open; `yeye_command(100 ms)` and, after the clock moved 1 s, `yeye_record_start(100 ms)` return `YEYE_ERR_TIMEOUT` after 100 ms. `yeye_newest()` on a slot held odd: false after 50 us. With v0.6.1 the first part hung until the watchdog (Linux desktop, i5-14500). v0.6.3, the same watchdog: `busy_ns` at least 5 ms after the probes (0 before). Threaded, a connect that never completes: `yeye_wait_running(50 ms)` times out after 50 ms of real time with the clock unchanged, and the close ends in 12 ms. Threaded, the fake on the real counter: RUNNING in 4 ms, 99 to 101 samples in 100 ms of real time while the clock stands still, the close in under 1 ms. Threaded, a close during a 300 ms open: 750 ms (the open, then the connect's 500 ms command). Manual without `desc.now`: RUNNING in 3 ms and a command answered; a close while the connect helper naps in the connect's command: 450 ms; a tracker that answers nothing: the open's command 500 ms, the first probe in `yeye_poll()` 5.0 ms, `yeye_command(100 ms)` 100.0 ms. With v0.6.2 each of these parts hung until the watchdog (the first threaded wait returned at once). `test_eye_cam unit`: the webcam on a faked runtime on the virtual clock, manual with `desc.now`: 5 frames in 100 ms of real time, the detector, wait and total stage times above 0 and below 1 s, the close in under 1 ms (v0.6.2: 0 frames, then the watchdog); the fit at 8192 rows on the virtual clock: its own time 15.8 to 31.9 ms, as the wall clock. `eye_pupil_test`'s `unit_virtual_send`: a send to a loopback peer that reads nothing, 64 KB chunks with a 50 ms deadline: `E_TIMEOUT` after 64 chunks, the last 50.0 ms; before, the watchdog (`pupil-48`) |
 | Marks and commands | A mark now, 10 ms back (prefix `10 ` to `12 `), 300 ms ahead (sent after its time, within 20 ms); MARK records with the tracker's time; a refused command gives `YEYE_ERR_TRACKER` and the tracker's text; close sends the due marks and drops the later ones. `12 apples` and `-5 pears` go with a `0 ` prefix; 233 characters refused, 232 with a 4-digit delay sent in 237. `yeye_newest()` on a write that never ends: false after 50.2 us |
 | Reads (`test_read`, v0.7.0) | On the fake only, no tracker. The fake answers as the tracker formats it (`screen_pixel_coords` as four `%f` separated by commas, others as set by a command) after `var_delay_ms`. `screen_pixel_coords` after the connect reads `0.000000,0.000000,1919.000000,1079.000000` (eye.h's own command), `sample_rate` `1000`; a reply cut to `cap`; an unknown name `YEYE_ERR_TRACKER` with `Unknown Variable Name`; empty, NULL, a space, `=`, a tab, DEL and 241 characters refused before the library (240 sent); COMMAND records with `YEYE_CMD_READ`, TEXT `read` and `reply`. A read that times out (reply after 60 ms, timeout 10 ms), the value then changed: the next read gives the new value with the library's model and with `var_naive` (the late reply in before the next read), and with the library's model a late reply that lands while the next read waits is not taken. Timeout 0 queued and logged. `tracker_mode` 1 (offline), 4 while recording, -1 after the close. The simulation: `YEYE_ERR_NA` with no request. Threaded: a read with a 5 ms reply. `eye_mouse_test` and both Pupil backends (the mocks): `YEYE_ERR_NA` |
+| Save and restore (`test_restore`, v0.7.0) | On the fake only, no tracker. Five names: `screen_pixel_coords` (the fake's own `0.000000,0.000000,1023.000000,767.000000`), `sample_rate`, an unknown name, `calibration_type` set to `LEFT,RIGHT,9`, and a name of 50 characters whose value has 199. `yeye_saved()` STATE before the connect; after it the tracker's `screen_pixel_coords`, not eye.h's 1919 x 1079 (the read is before eye.h's command in the fake's command log); `1000`; TRACKER with `Unknown Variable Name`; the list of words; ARG for the value too long to write back; ARG for k 5 and -1. 3 SAVE records OK, 1 TRACKER, 1 ARG. The session sets `sample_rate = 500` and `calibration_type = HV5`; a reconnect reads nothing again. The close while recording (the fake refuses `sample_rate` while it records, `rate_rec_lock`): the recording stopped, then `screen_pixel_coords = 0.000000 0.000000 1023.000000 767.000000`, `sample_rate = 1000`, `calibration_type = LEFT,RIGHT,9` in order, the unknown and the long name not sent; the fake's values back to the first ones; 3 RESTORE records OK. Reads that time out at the connect (700 ms replies): both TIMEOUT, RUNNING, nothing written. The link down at the close: no command, the TEXT record. The simulation: NA, nothing written. The open: a space, an empty name, NULL, 64 characters, 17 names and a NULL list refused, 63 characters taken; Core refuses the list. The mouse emulation (`eye_mouse_test`): the list taken, each NA, a SAVE record |
 | Files | Bad names refused; receive refused while the file is open; 4096 bytes received after close; close during a recording stops it, closes the file and the link |
 | Calibration | 5 targets, accepted, RESULT (nothing applied yet), kept: DONE, Enter at the tracker; validation 0.35 and 0.81 degrees parsed at RESULT, discarded: ABORTED with the numbers, Escape at the tracker; a drift check through `desc.map` (target 481, 271), not applied at RESULT, applied when kept; a stop at the second target: ABORTED (27); 7 CAL records (RESULT and the end). v0.6.0: 13 `YEYE_REC_CAL_TARGET` records (5, 5, the drift check's 1, 2 of the stopped calibration), none with a window; the calibration's onsets from `yeye_cal_shown()` (SHOWN and ACCEPTED), the validation's without; the drift target at 481, 271 through `desc.map`; the stopped target CUT |
 | Loader | A missing path: NOLIB with the paths tried; `libm.so.6`: SYMBOL, "has no open_eyelink_connection", the kit version named; a table with a hole names the function; a second instance refused, then allowed after close |
@@ -884,7 +938,14 @@ killed by `test_read` (no read_reply() before a request: the old reply
 taken; an unknown name taken as a value; NO_REPLY ignored; a read in the
 simulation that waits; a name with a space, after `test_read` gained
 `sample rate`; a read's record as a command's; `tracker_mode` not read
-while RUNNING; `tracker_mode` kept after the close).
+while RUNNING; `tracker_mode` kept after the close). Save and restore:
+`eye-81` to `eye-91` killed by `test_restore` (the read after eye.h's
+command; a read again at a reconnect; the restore while recording; a name
+not read written back; numbers written with commas; a word list written
+with spaces; no restore; a value too long kept; `yeye_saved()` before
+the read; names not checked; the list on Core). `yeye__el_command_wait()`
+went for the generic `yeye__cmd_wait()`, so `eye-37`, `eye-63` and
+`eye-69` have new anchors; all three killed again.
 
 v0.6.5 (the reply's quantum to the BRACKET fit; 2026-12-16, the Linux desktop):
 `eye-72` (`quantum_ns` 0 for EyeLink) killed by `test_run`'s check of the
