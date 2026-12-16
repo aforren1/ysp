@@ -92,16 +92,16 @@ id = "dev-08"
 name = "keys case-sensitive"
 test = "device"
 why = "Windows upper-cases instance ids; a key typed in lower case must still match."
-find = '''        if (tolower((unsigned char)*a) != tolower((unsigned char)*b)) return false;'''
-replace = '''        if (*a != *b) return false;'''
+find = '''        if (ydev__lower(a) != ydev__lower(b)) return false;'''
+replace = '''        if (a != b) return false;'''
 
 [[mutant]]
 id = "dev-09"
 name = "an empty field is not a wildcard"
 test = "device"
 why = "\"serial:16C0:0483::\" must match any Teensy whatever its serial number."
-find = '''        if (fp[0] && !ydev__ieq(fp, fk)) return false;'''
-replace = '''        if (!ydev__ieq(fp, fk)) return false;'''
+find = '''    if (!p[*i] || (p[*i] == ':' && !last)) {          /* empty: anything */'''
+replace = '''    if (!p[*i]) {          /* empty: anything */'''
 
 [[mutant]]
 id = "dev-10"
@@ -646,3 +646,146 @@ test = "device_linux"
 why = "A no_elevate reader started by an elevated frame thread must not run SCHED_FIFO; on a kernel without RT throttling inherited FIFO threads froze the machine."
 find = "            if (pthread_attr_setinheritsched(&a, PTHREAD_EXPLICIT_SCHED) == 0 &&"
 replace = "            if (pthread_attr_setinheritsched(&a, PTHREAD_INHERIT_SCHED) == 0 &&"
+
+# v0.6.0: escapes in match keys (MATCH KEYS). key-01 to key-17.
+
+[[mutant]]
+id = "key-01"
+name = "':' in a serial number not escaped"
+test = "device"
+why = "A raw ':' ends the serial field: \"AB:12\" would match the key of serial AB at location 12."
+find = '''    return c == '%' || (c == ':' && !last) || c <= 0x20 || c >= 0x7F;'''
+replace = '''    return c == '%' || c <= 0x20 || c >= 0x7F;'''
+
+[[mutant]]
+id = "key-02"
+name = "':' escaped in the location too"
+test = "device"
+why = "Every Linux key has a ':' in its location (\"1-1.4:1.0\"); escaping it would change every Linux key in the rig profiles on disk."
+find = '''    return c == '%' || (c == ':' && !last) || c <= 0x20 || c >= 0x7F;'''
+replace = '''    return c == '%' || c == ':' || c <= 0x20 || c >= 0x7F;'''
+
+[[mutant]]
+id = "key-03"
+name = "'%' not escaped"
+test = "device"
+why = "A raw '%' followed by hex digits reads back as another byte: serial \"%41\" would be \"A\"."
+find = '''    return c == '%' || (c == ':' && !last) || c <= 0x20 || c >= 0x7F;'''
+replace = '''    return (c == ':' && !last) || c <= 0x20 || c >= 0x7F;'''
+
+[[mutant]]
+id = "key-04"
+name = "a space not escaped"
+test = "device"
+why = "A listing separates its columns with spaces, so a key with a space cannot be copied from it."
+find = '''    return c == '%' || (c == ':' && !last) || c <= 0x20 || c >= 0x7F;'''
+replace = '''    return c == '%' || (c == ':' && !last) || c < 0x20 || c >= 0x7F;'''
+
+[[mutant]]
+id = "key-05"
+name = "bytes above 0x7F not escaped"
+test = "device"
+why = "Invalid UTF-8 is not a JSON or Python string: a rig profile or list_ports() would fail on it."
+find = '''    return c == '%' || (c == ':' && !last) || c <= 0x20 || c >= 0x7F;'''
+replace = '''    return c == '%' || (c == ':' && !last) || c <= 0x20 || c == 0x7F;'''
+
+[[mutant]]
+id = "key-06"
+name = "escapes in lower-case hex"
+test = "device"
+why = "The key is a stored string: one spelling, so a rig profile does not change when it is written again."
+find = '''    static const char hex[] = "0123456789ABCDEF";'''
+replace = '''    static const char hex[] = "0123456789abcdef";'''
+
+[[mutant]]
+id = "key-07"
+name = "an escape written past the buffer's limit"
+test = "device"
+why = "A key that does not fit is refused, never cut or overrun."
+find = '''            if (at + 3 > lim) return (size_t)-1;'''
+replace = '''            if (at + 2 > lim) return (size_t)-1;'''
+
+[[mutant]]
+id = "key-08"
+name = "no room checked for the location's ':'"
+test = "device"
+why = "The separator and the NUL need room: a cap that ends at the serial field must refuse the key."
+find = '''    if (at == (size_t)-1 || at + 1 > cap - 1) { out[0] = '\0'; return -1; }'''
+replace = '''    if (at == (size_t)-1) { out[0] = '\0'; return -1; }'''
+
+[[mutant]]
+id = "key-09"
+name = "a field read to its array's end"
+test = "device"
+why = "A field is a C string in its array (63 and 31 bytes): YDEV_PORT_KEY_MAX rests on that bound."
+find = '''    at = ydev__key_put(out, at, cap - 1, p->serial_number, sizeof p->serial_number - 1, false);'''
+replace = '''    at = ydev__key_put(out, at, cap - 1, p->serial_number, sizeof p->serial_number, false);'''
+
+[[mutant]]
+id = "key-10"
+name = "escapes not decoded"
+test = "device"
+why = "A hand-typed key may escape any byte; \"%41\" is \"A\"."
+find = '''    if (c == '%' && (h = ydev__hexv(s[*i + 1])) >= 0 && (l = ydev__hexv(s[*i + 2])) >= 0) {'''
+replace = '''    if (c == 1 && (h = ydev__hexv(s[*i + 1])) >= 0 && (l = ydev__hexv(s[*i + 2])) >= 0) {'''
+
+[[mutant]]
+id = "key-11"
+name = "a '%' without hex digits ends the field"
+test = "device"
+why = "The documented rule: a '%' without two hex digits is itself, so a key typed by hand always parses."
+find = '''    (*i)++;
+    return c;
+}'''
+replace = '''    (*i)++;
+    return c == '%' ? -1 : c;
+}'''
+
+[[mutant]]
+id = "key-12"
+name = "lower-case hex digits refused"
+test = "device"
+why = "Hex digits in either case: \"%3a\" is ':' (MATCH KEYS)."
+find = '''    if (c >= 'a' && c <= 'f') return c - 'a' + 10;'''
+replace = '''    if (c >= 'a' && c <= 'f') return -1;'''
+
+[[mutant]]
+id = "key-13"
+name = "case folded beyond ASCII"
+test = "device"
+why = "Bytes above 0x7F are compared as they are: 0x89 and 0xA9 are other bytes, not cases."
+find = '''static int ydev__lower(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }'''
+replace = '''static int ydev__lower(int c) { return c >= 0 ? c | 0x20 : c; }'''
+
+[[mutant]]
+id = "key-14"
+name = "':' ends the location"
+test = "device"
+why = "The v0.5.2 rule: \"1-1.4:1.0\" matched \"1-1.4:1.1\", so the two ports of an FT2232 on Linux could not be told apart."
+find = '''    if (!c || (c == ':' && !last)) return -1;'''
+replace = '''    if (!c || c == ':') return -1;'''
+
+[[mutant]]
+id = "key-15"
+name = "a location without ':' compared whole"
+test = "device"
+why = "\"1-1.4\" names the USB port and matched every interface on it before v0.6.0; rig profiles may hold it."
+find = '''    bool whole = !last;'''
+replace = '''    bool whole = true;'''
+
+[[mutant]]
+id = "key-16"
+name = "a location with ':' compared up to it"
+test = "device"
+why = "A location with ':' names one interface; a key of interface 1.0 must not match 1.1."
+find = '''            if (a == ':') whole = true;'''
+replace = '''            if (a == ':') whole = whole;'''
+
+[[mutant]]
+id = "key-17"
+name = "the key's field not skipped after an empty one"
+test = "device"
+why = "An empty pattern field skips the key's field and its ':', or the next fields are compared out of step."
+find = '''        while (ydev__key_byte(k, j, last) >= 0) {}
+        if (k[*j]) (*j)++;'''
+replace = '''        while (ydev__key_byte(k, j, last) >= 0) {}'''

@@ -1,6 +1,6 @@
 # ysp/device.h
 
-Status: v0.5.0, 2026-10-21 (response rules); v0.3.0, 2026-10-10 (v0.2.0, 2026-10-08, for the outputs); the rig profile, `ysp/rigfile.h` v0.2.0,
+Status: v0.6.0, 2026-12-16 (match key escapes); v0.5.0, 2026-10-21 (response rules); v0.3.0, 2026-10-10 (v0.2.0, 2026-10-08, for the outputs); the rig profile, `ysp/rigfile.h` v0.2.0,
 2026-10-09 (v0.2.0 adds roles bound to LSL streams, docs/net.md; v0.3.0,
 2026-10-10, opens the device with `yrig_open_device()`; v0.4.0, 2026-10-13,
 adds the photodiode run behind the display's onset offset and the input
@@ -31,6 +31,47 @@ open, the results, and what needs the user's hardware.
    `photodiode_check --key <key> --csv run.csv` (WARNING: flicker up to
    30 Hz). It prints edge minus flip onset. To put the offset into the rig
    profile, see [set the display's onset offset](#how-to-set-the-displays-onset-offset-from-a-photodiode-run).
+
+## How-to: write a match key by hand
+
+1. List the ports: `device_out_latency --list`, `ysp.device.list_ports()`
+   or `ysp_device('list')`. Copy the key of the device. Do not type it
+   again from the serial number: the listing gives the escapes.
+2. To match more devices, make fields empty. `serial:16C0:0483::` is any
+   Teensy in serial mode. `serial:0403:6001:FT4ABC12:` is one FTDI cable
+   at any location.
+3. If you must type a serial number, write each of these bytes as `%`
+   and two hex digits: `%` as `%25`, `:` as `%3A`, a space as `%20`, and
+   each control byte and byte above 0x7E. Serial number `AB:12` is
+   `serial:0403:6001:AB%3A12:`.
+4. Write the location as the last field. Its `:` stays as it is.
+   `1-1.4:1.0` names one interface of the port. `1-1.4` names the port
+   and matches each interface on it.
+5. Check the key: `ydev_key_match(key, listed_key)`
+   (`ysp.device.key_match()`, `ysp_device('key_match', ...)`) must be true.
+
+## Reference: match keys
+
+| Key | Fields |
+|---|---|
+| `serial:<vid>:<pid>:<serial>:<location>` | vid and pid: four hex digits. serial: the USB serial number. location: the bus position (`1-1.4:1.0` on Linux, `Port_#0003.Hub_#0001` or an FTDI port letter on Windows) |
+| `port:<name>` | The OS's port name, compared exactly (`port:COM5`, `port:/dev/ttyACM0`) |
+| `parallel:`, `parallel:<device or 0x address>` | The parallel port transport |
+
+| Rule (v0.6.0) | Detail |
+|---|---|
+| Escapes | `%` and two hex digits is one byte. `ydev_port_key()` escapes `%`, a space, control bytes and bytes above 0x7E in every field, and `:` in vid, pid and serial. It writes upper-case hex |
+| The location | The last field. It runs to the end of the key, so a `:` in it stays as it is |
+| Decoding | `ydev_key_match()` decodes both keys before it compares. Hex digits can be upper or lower case. A `%` without two hex digits is itself |
+| Empty fields | An empty or missing field in the pattern matches every value |
+| Case | Fields compare ASCII case-insensitively. Bytes above 0x7E compare exactly |
+| A location without `:` | Matches the key's location up to its first `:`: the port, each interface on it |
+| A location with `:` | Matches the whole location: one interface |
+| Length | `ydev_port_key()` writes at most `YDEV_PORT_KEY_MAX - 1` (300) characters. It refuses a key that does not fit its buffer: it returns -1 and writes an empty string. A `desc.key` and a rig profile's key hold at most `YDEV_KEY_MAX - 1` (159) |
+| Unchanged keys | A key without the escaped bytes is the same as in v0.5.2. This includes every Linux key with a `:` in its location |
+
+The planned `hid:` key of `ysp/hid.h` (docs/hid_design.md, section 4.2)
+uses the same escapes.
 
 ## How-to: send a trigger code
 
@@ -862,6 +903,27 @@ loop saw a press up to a frame after it. The lag was measured first
 | Info for the frame thread | `ydev_rule_get()`: the arm's fire count, the last fire's press, code, result and write times; a write that ends after a re-arm does not touch the new arm's info | The data row needs the code and its lag; a late write belongs to the trial before |
 | Keys and raw mice | Not hooked | SDL's raw keyboard thread and the raw-mouse reader are `ysp/screen.h`'s. A keyboard is not a response box (ysp/screen.h, INPUT) |
 
+### Match key escapes (v0.6.0)
+
+Before v0.6.0 `ydev_port_key()` wrote each field as it was, and
+`ydev_key_match()` ended each field at a `:`. A serial number with `:`
+moved the fields, so its key matched the wrong device or none. The rules
+are in [Reference: match keys](#reference-match-keys).
+
+| Question | Decision | Why |
+|---|---|---|
+| Which escape | Percent-encoding: `%` and two hex digits | `docs/hid_design.md` 4.2 had chosen it for the planned `hid:` key, so both keys use one rule. It is common, and a reader can see it in a listing. A backslash would need a second escape in a rig profile's JSON |
+| Which bytes | `%` and `:` (the grammar's own), a space, control bytes and bytes above 0x7E | A listing (`--list`, `list_ports()`) separates its columns with spaces, so a key with a space cannot be copied from it, and a trailing space cannot be seen. Invalid UTF-8 is not a JSON or Python string: `list_ports()` would fail on it. Valid UTF-8 above 0x7E is escaped too: that needs no UTF-8 check, and no USB serial number with such bytes is known. `"` and `\` stay: a JSON writer escapes them |
+| `:` in the location | Not escaped: the location is the last field and runs to the end of the key | Every Linux location has a `:` (`1-1.4:1.0`, port and interface). An escape would change every Linux key in the rig profiles on disk |
+| A Linux location with `:` | Compared whole: one interface | Before v0.6.0 the field ended at the `:`, so `1-1.4:1.0` matched `1-1.4:1.1`, and the two ports of an FT2232, which share one serial number, could not be told apart. A key that `ydev_port_key()` wrote is the same bytes as before and matches the same port |
+| A location without `:` | Compared up to the key's first `:`: each interface on the port | A rig profile may hold `1-1.4` by hand, which matched before. A prefix rule (`1-1` matches `1-1.4`) was not chosen: a match key names one device |
+| Compare encoded or decoded | Decoded, both keys | A hand-typed key may escape a byte that need not be escaped (`%41`) or use lower-case hex (`%3a`). The encoded forms would differ, and the key would not match |
+| A bad escape (`%`, `%G1`) | The `%` is itself | `ydev_key_match()` returns a bool and has no message. A rule that always parses cannot make a typed key fail in a way that the user cannot see. `ydev_port_key()` never writes a bad escape |
+| Case | ASCII only, after decoding | `tolower()` of a byte above 0x7F depends on the locale |
+| A key longer than its buffer | Refused: -1 and an empty string, as before | A cut key names another device or none. The longest key is 300 characters (`YDEV_PORT_KEY_MAX` 301 with the NUL): a 63-byte serial number and a 31-byte location, each byte escaped. A key above 159 cannot be a `desc.key` or a rig profile's key (`YDEV_KEY_MAX` is unchanged: the handle's layout stays). The serial transport matches with a buffer of `YDEV_PORT_KEY_MAX`, so a shorter pattern still finds such a device |
+| A field without its NUL | Read to its array's size minus 1 | `YDEV_PORT_KEY_MAX` rests on that bound. The `%s` of v0.5.2 read past the array |
+| Version | Minor (0.6.0) | `ydev_port_key()` and `ydev_key_match()` are in the bindings' tables, and the key of some devices changes, so a rig profile key for such a device must be written again. A patch would let consumers take it without a check |
+
 ## Results
 
 On 2026-10-08, MSVC 19.44 and MinGW-w64 gcc 16.1 on Windows 11, gcc 11.4
@@ -1147,6 +1209,19 @@ run with `setarch -R`, because its ThreadSanitizer cannot map memory with
 this kernel's address randomization) it reported a race on the test's
 own stop flag, a `volatile int` between two threads; the flag is now
 atomic and the run is clean.
+
+### Match key escapes (v0.6.0)
+
+Linux desktop (Debian 12, GCC 12.2, i5-14500), 2026-12-16. No device
+with a special byte in its serial number was on hand: the checks use
+`yser_port_info` fields that the test fills.
+
+| Check | Result |
+|---|---|
+| `tests/adapt/device_test.c` (`test_key_escapes()`) | 3596 checks pass, under ASan and UBSan (`setarch -R`). Keys without escaped bytes are the v0.5.2 bytes (Windows, Linux with `1-1.4:1.0`, empty serial number, ASCII punctuation). A serial number with `:`, `%`, a space, control bytes and UTF-8; a location with `%` and `:`. Patterns with lower-case hex, needless escapes and bad escapes. Interfaces 1.0 and 1.1 of one port told apart; `1-1.4` matches both. The longest key (300 characters) and the refusals at each limit (`YDEV_PORT_KEY_MAX - 1`, `YDEV_KEY_MAX`, a key of exactly 159 characters, each field's last byte). Each of the bytes 1 to 255 alone in the serial number and in the location |
+| `tests/fuzz/device_key_fuzz.c` (new; ctest `device_key_fuzz_seeds`) | Any port fields and any pattern. Each key fits `YDEV_PORT_KEY_MAX`, holds bytes 0x21 to 0x7E only, has four separators besides the location's own `:`, matches itself and its serial field alone; a short buffer gives the same key or a refusal; a key without escaped bytes is the v0.5.2 key. Self-driven under ASan and UBSan: 20,000,000 inputs (seeds 1 and 2, 61 s and 52 s), no report. No libFuzzer run: no clang on this machine |
+| Mutants (`tests/mutate/device.toml`) | `key-01` to `key-17`: 17 of 17 killed. `dev-08` and `dev-09` moved to the new code: `dev-08` killed, `dev-09` timed out (the simulated devices never match and each wait runs out), which counts as caught |
+| Python `ysp-device` 0.6.0 | 25 tests pass (CPython 3.12) |
 
 ### The rig profile (v0.1.0)
 

@@ -59,7 +59,7 @@
 
 /* The distribution's version is the header's; a change to this binding
  * alone adds a fourth number. tests/test_device.py checks it. */
-#define DV_VERSION YDEV_VERSION_STRING ".3"   /* .3: the CPython 3.11 floor (2026-12-15); .2: Kind.user(n) in and out (2026-12-14); .1: enums as members only, the stub (2026-12-14) */
+#define DV_VERSION YDEV_VERSION_STRING     /* the header's alone from v0.6.0 (0.5.2.3: the CPython 3.11 floor; .2: Kind.user(n) in and out; .1: enums as members only, the stub) */
 #define DV_QUEUE_DEFAULT 1024
 #define DV_QUEUE_MAX (1u << 20)
 

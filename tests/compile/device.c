@@ -147,5 +147,18 @@ int main(void) {
             yrsp_close(&c);
         }
     }
+    {   /* v0.6: escapes; the longest key fits YDEV_PORT_KEY_MAX */
+        yser_port_info pi;
+        char pk[YDEV_PORT_KEY_MAX];
+        memset(&pi, 0, sizeof pi);
+        pi.vid = 0x0403; pi.pid = 0x6001;
+        memset(pi.serial_number, ':', sizeof pi.serial_number - 1);
+        memset(pi.location, '%', sizeof pi.location - 1);
+        ok = ok && g_api.port_key(&pi, pk, sizeof pk) == YDEV_PORT_KEY_MAX - 1 && g_api.key_match(pk, pk);
+        ok = ok && g_api.port_key(&pi, pk, YDEV_KEY_MAX) == -1 && pk[0] == '\0';
+        memcpy(pi.serial_number, "AB:12", sizeof "AB:12");
+        pi.location[0] = '\0';
+        ok = ok && g_api.port_key(&pi, pk, sizeof pk) > 0 && strcmp(pk, "serial:0403:6001:AB%3A12:") == 0;
+    }
     return ok && g_api.state(&dev) == YDEV_CLOSED && g_api.key_match("serial:16C0::", "serial:16c0:0483:1:A") ? 0 : 1;
 }
