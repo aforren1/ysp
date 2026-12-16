@@ -1,12 +1,23 @@
 # ysp: the logged-in user reads keyboards' and mice's evdev events
 # (kernel-timestamped key times, ysp/screen.h's desc.raw_mice) and may
-# create uinput devices (the injection tests).
+# create uinput devices (the injection tests). Draft for ysp/hid.h, not
+# built yet (docs/hid_design.md, section 8): the user also reads and
+# writes a Teensy's Raw HID nodes and may create uhid devices on the
+# virtual bus (the hid tests).
 # Before 73-seat-late.rules, which turns the uaccess tag into an ACL.
 # Install (docs/screen.md, "Kernel key times"):
 #   sudo cp tools/linux/70-ysp-input.rules /etc/udev/rules.d/
 #   sudo udevadm control --reload && sudo udevadm trigger
 # The uinput line is for the tests only; they also need the module loaded
-# (sudo modprobe uinput).
+# (sudo modprobe uinput). The uhid lines are for the tests only too.
 SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_KEYBOARD}=="1", TAG+="uaccess"
 SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_MOUSE}=="1", TAG+="uaccess"
 KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"
+# ysp/hid.h (draft): a Teensy in Raw HID mode (16C0:0486, teensy4/usb_desc.h).
+# A lab's own vendor device gets a copy of this line with its ids.
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="16c0", ATTRS{idProduct}=="0486", TAG+="uaccess"
+# ysp/hid.h tests: create uhid devices, and read the hidraw nodes of those
+# on the virtual bus (0006) only; BlueZ's HID-over-GATT uhid devices are on
+# the Bluetooth bus (0005) and do not match.
+KERNEL=="uhid", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uhid"
+SUBSYSTEM=="hidraw", DEVPATH=="/devices/virtual/misc/uhid/0006:*", TAG+="uaccess"

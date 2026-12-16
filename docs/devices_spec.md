@@ -196,7 +196,7 @@ A transport moves units. The unit decides how the stamp is taken:
 | Parallel (LPT) | a byte on the data lines; status lines in | polled; output bracketed | `ysp/parallel.h` (exists) |
 | HID, keyboard or mouse class | Raw Input reports | SDL's raw keyboard thread; ysp/screen.h's raw mice thread | `ysp/screen.h` (exists) |
 | HID, other usages (gamepads, joysticks) | SDL joystick and gamepad events | SDL's | `ysp/screen.h` with `desc.gamepads` (exists, not run) |
-| HID, vendor-defined usages | input reports | after the overlapped read completes | `ysp/hid.h` (new, later) |
+| HID, vendor-defined usages | input reports | after the overlapped read completes; on macOS the HID driver's time | `ysp/hid.h` (new, later; [hid_design.md](hid_design.md)) |
 | TCP, UDP | bytes, datagrams | after the receive returns | `ysp/net.h` (planned in rig_spec 4.7) |
 | LSL | samples with the sender's time stamps and an offset estimate | the sender's, converted | `ysp/net.h`, liblsl loaded at run time |
 | Vendor SDK | samples, events, messages | the SDK's, converted | one glue header per vendor, library loaded at run time |
@@ -356,7 +356,7 @@ crossings). Not measured: the bridge above 4 kHz in total.
 | `ysp/json.h` | v0.1.0, built 2026-10-09 | The strict JSON reader and canonical writer of the repository: the rig profile, the pack tool, later the experiment definition if it is JSON | nothing |
 | `ysp/rigfile.h` | v0.1.0, built 2026-10-09; v0.7.0 (2026-12-13) | The rig profile (11.2): load with errors that name the field, the SHA-256 check of each loopback file, the canonical write and the profile's hash, a role's desc and start, a binding, a stored loopback result; `lsl` roles (v0.2.0), the viewing geometry (v0.5.0), signal adapters (v0.6.0); eye tracker roles (`eyelink`, `pupil_neon`, `pupil_core`) and VPixx roles (`dpx`) with glue that fills their descs (v0.7.0) | `ysp/device.h`, `ysp/json.h`; the glue only when `ysp/eye.h` or `ysp/dpx.h` is included |
 | `ysp/screen.h` | v0.4.0 exists | Device path and match key in `YSCR_EV_DEVICE`; nothing else | SDL3 |
-| `ysp/hid.h` | new, later | HID enumeration, input reports on overlapped reads, output and feature reports | OS (SetupAPI and hid.dll; hidraw; IOKit on macOS) |
+| `ysp/hid.h` | new, later; design proposed 2026-12-15 in [hid_design.md](hid_design.md), not built | HID enumeration, input reports on overlapped reads, output and feature reports | OS (SetupAPI and hid.dll; hidraw; IOKit on macOS) |
 | `ysp/net.h` | v0.1.0, built 2026-10-09 (LSL only) | LSL inlets and outlets with liblsl loaded at run time (docs/net.md); later: TCP and UDP transports, cross-machine clock offsets | `ysp/rt.h`, `ysp/input.h`; liblsl at run time |
 | `ysp/audio.h` | v0.9.1 exists; capture since v0.5.0 | Capture (`yau_capture`): sample blocks on the fit of the capture clock, alone or duplex; the voice key (`yau_vkey`) and the click finder (`yau_edge`) on its frames | miniaudio |
 | `ysp/eye.h` | v0.1.0, built 2026-12-13 (EyeLink, Pupil Labs Neon and Core) | Eye trackers, one header with a backend per vendor (decided 2026-12-13, user; it replaces the planned `ysp/eyelink.h` and `ysp/tobii.h`): EyeLink's library loaded at run time, the Pupil devices' network protocols written in the header, the lifecycle, BRACKET and SDK clock fits, samples to a stream ring and a newest slot, events to the sink, marks, recording, the tracker's file, calibration without drawing (docs/eye.md) | `ysp/rt.h`, `ysp/input.h`; the vendor library at run time |
@@ -979,6 +979,10 @@ After these, in order:
    Cedrus XID decoder of step 2.
 6. EyeLink glue (rank 4), audio capture and the edge detector (rank 6),
    Tobii, `ysp/hid.h`, DAQ glue, VPixx.
+   `ysp/hid.h`: design proposed 2026-12-15 in
+   [hid_design.md](hid_design.md) (API sketch, the OS calls and stamps
+   per platform, a raw HID against CDC bench on a Teensy, uhid tests,
+   udev rule lines, open questions, an order of work). Not built.
    EyeLink built 2026-12-13 (docs/eye.md): `ysp/eye.h` v0.1.0, one header
    for eye trackers with a backend per vendor (decided 2026-12-13, user;
    Tobii and Pupil Labs become backends; Neon and Core are built the same
