@@ -1,16 +1,20 @@
 # The experiment definition
 
-Status: design decided 2026-10-14 (proposed 2026-10-13). Nothing is
-built. This page designs the file that the player interprets (rig_spec
+Status: design decided 2026-10-14 (proposed 2026-10-13). Built:
+ysp/experiment.h reads format versions 1 and 2 (v0.1.0 version 1, v0.3.0
+version 2; v0.5.3 now), and the player lowers and runs both
+([player.md](player.md); [status.md](status.md#yspexperimenth)). This page designs the file that the player interprets (rig_spec
 6): the EXPERIMENT entry of a pack. Each decision gives the options, the
 evidence and the choice. The user decided D1 to D15 on 2026-10-14; D4
 changed from the proposal. The user decided D16 to D19, for continuous
-tasks, on 2026-11-09. Nothing is built for them. The user decided D20 on the same day. Part 1 is
+tasks, on 2026-11-09; format version 2 holds them (part 3). The user decided D20 on the same day. Part 1 is
 explanation; part 2 is reference, with four worked examples checked
 against the C examples. Part 3 (2026-11-11) is the reference for
 format version 2, with two worked examples that are the acceptance tests
 of its loader and player; its decisions are D21 to D41 (1.5), which the
-user decided on 2026-11-11. Nothing is built for version 2. Where this page and rig_spec 6 or 14.5 to 14.6
+user decided on 2026-11-11. ysp/experiment.h 0.3.0 and later read version 2
+(its changelog lists the keys), the pack tool 0.9.0 builds it and the
+player 0.3.0 and later lower it (the note at the start of part 3). Where this page and rig_spec 6 or 14.5 to 14.6
 disagree about the definition, this page is newer.
 
 ## Part 1: Explanation
@@ -1619,10 +1623,11 @@ not name keeps its part 2 meaning, type and default.
 Note (2026-11-11, updated 2026-11-12): ysp/experiment.h (0.3.0 on) reads
 version 2 into its checked form and the pack tool (0.9.0) builds it. The
 player (from 0.3.0; docs/player.md has the current version) lowers version 2. A definition with a signal
-role runs on `--sim` only, with a scripted participant for the roles
-(3.19): a real run refuses the role by name until the rig profile has its
-adapter block (G18). A version 2 definition with no signal role runs for
-real as well. Where this part is silent or not exact, the loader's reading
+role runs on `--sim` with a scripted participant for the roles (3.19).
+Since the player 0.13.0 (2026-11-16) a real run takes a raw mouse's
+adapter from the rig profile's `signals` (G18, closed for raw mice); an
+absolute device's map is not built. A version 2 definition with no signal
+role runs for real as well. Where this part is silent or not exact, the loader's reading
 is listed in [experiment.md](experiment.md), "Gaps found in the format",
 F1 to F15, and the player's is F19 to F38 there.
 
