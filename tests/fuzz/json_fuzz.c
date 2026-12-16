@@ -11,7 +11,11 @@
  *      "profile\0name\0value" also calls yrig_set_option() (ysp/rigfile.h
  *      v0.7.0) on the role that the second byte picks: a refusal must
  *      leave the profile as it was, a value set must write and read back
- *      (a profile holds no NUL, so other inputs are the profile alone)
+ *      (a profile holds no NUL, so other inputs are the profile alone).
+ *      The load and yrig_bind() take the same keys (ysp/rigfile.h
+ *      v0.10.1): every role of a profile that loads binds again with its
+ *      family and key, and the value as a key that yrig_bind() takes
+ *      writes a profile that loads with that key
  *   3  yrig_read_latency() of an output latency file and
  *      yrig_read_loopback() of any loopback file (ysp/rigfile.h v0.4.0),
  *      which must agree on an output latency file; and
@@ -142,6 +146,38 @@ static void round_trip(const yjs_value* v) {
 static yrig_profile g_q;
 static char g_opt[4096];
 
+/* Every role of g_p binds again with its family and key, and the result
+ * loads: a profile that loads must bind (ysp/rigfile.h v0.10.1). */
+static void fuzz_rebind(void) {
+    char err[256];
+    size_t n1;
+    int i;
+    memcpy(&g_q, &g_p, sizeof g_p);
+    for (i = 0; i < g_p.n_roles; i++)
+        if (yrig_bind(&g_q, g_p.role[i].name, g_p.role[i].family_id, g_p.role[i].key) != YRIG_OK) abort();
+    n1 = yrig_write(&g_q, g_t1, sizeof g_t1);
+    if (n1 == 0 || n1 >= sizeof g_t1 || yrig_parse(&g_q, g_t1, n1, NULL, err, sizeof err) != YRIG_OK) abort();
+}
+
+/* key bound to the role that pick names, in the family its prefix names
+ * (else the role's box family, else one from pick): taken, the profile
+ * writes and loads with that key; the reverse of fuzz_rebind() */
+static void fuzz_bind_key(uint8_t pick, const char* key) {
+    char err[256], role[32];
+    const yrig_role* r = &g_p.role[pick % g_p.n_roles];
+    const yrig_role* back;
+    int fam = yrig__key_family(key);
+    size_t n1;
+    if (!fam) fam = YRIG__XFAM(r->family_id) ? 1 + pick % YBOX_FAMILY_LAST : r->family_id;   /* a box key */
+    memcpy(role, r->name, sizeof role);
+    memcpy(&g_q, &g_p, sizeof g_p);
+    if (yrig_bind(&g_q, role, fam, key) != YRIG_OK) return;
+    n1 = yrig_write(&g_q, g_t1, sizeof g_t1);
+    if (n1 == 0 || n1 >= sizeof g_t1 || yrig_parse(&g_q, g_t1, n1, NULL, err, sizeof err) != YRIG_OK) abort();
+    back = yrig_find(&g_q, role);
+    if (!back || back->family_id != fam || strcmp(back->key, key) != 0) abort();
+}
+
 static void fuzz_option(uint8_t pick, const char* s, size_t n) {
     const char* z = (const char*)memchr(s, 0, n);
     char name[64], err[256];
@@ -155,6 +191,7 @@ static void fuzz_option(uint8_t pick, const char* s, size_t n) {
     if (vn >= sizeof g_opt) return;
     memcpy(g_opt, z + 1, vn);   /* the value ends at its first NUL */
     g_opt[vn] = '\0';
+    fuzz_bind_key(pick, g_opt);
     memcpy(&g_q, &g_p, sizeof g_p);
     rc = yrig_set_option(&g_p, g_p.role[pick % g_p.n_roles].name, name, g_opt, err, sizeof err);
     if (rc != YRIG_OK) {
@@ -208,6 +245,7 @@ int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
             if (n1 == 0 || n1 >= sizeof g_t1 || yrig_parse(&g_p, g_t1, n1, NULL, err, sizeof err) != YRIG_OK) abort();
             n2 = yrig_write(&g_p, g_t2, sizeof g_t2);
             if (n1 != n2 || memcmp(g_t1, g_t2, n1) != 0) abort();
+            fuzz_rebind();
             if (z && g_p.n_roles > 0) fuzz_option(data[1], z + 1, n - pn - 1);
         } else if (!err[0] || g_p.n_roles != 0) {
             abort();
@@ -329,6 +367,12 @@ int main(int argc, char** argv) {
     static const char profile9[] =   /* ysp/rigfile.h v0.9.0: an EyeLink role whose file the program does not open */
         "{\"format\": \"ysp-rig 1\", \"rig\": \"v09\", \"roles\": {\"eye\": {\"family\": \"eyelink\", \"key\": "
         "\"eyelink:100.1.1.1\", \"options\": {\"clock\": \"sdk\", \"edf\": false}}}, \"written\": \"2026-12-15T10:00:00Z\"}";
+    static const char profile10[] =   /* ysp/rigfile.h v0.10.1: quotes in keys that take them */
+        "{\"format\": \"ysp-rig 1\", \"rig\": \"v10\", \"roles\": {\"cam\": {\"family\": \"webcam\", \"key\": "
+        "\"webcam:Bob's Camera\"}, \"eeg\": {\"family\": \"lsl\", \"key\": \"lsl:o%27brien:EEG\"}, \"neon\": {\"family\": "
+        "\"pupil_neon\", \"key\": \"pupil_neon:phone:8080/MOD-1\"}, \"resp\": {\"family\": \"xid\", \"key\": "
+        "\"serial:0403:6001:it's:\"}, \"trig\": {\"family\": \"line\", \"key\": \"serial:16C0:0483:a%27b%0A:1-1.4\"}, "
+        "\"vpixx\": {\"family\": \"dpx\", \"key\": \"dpx:DP3'1%27\"}}, \"written\": \"2026-12-16T10:00:00Z\"}";
     static const char bnd[] = "format ysp-in-bounds 1\ndate 2026-10-13T10:00:00Z\nn 398\nlo_s -0.000312000\nhi_s 0.001104000\n";
     static const char ons[] = "format ysp-display-onset 1\ndate 2026-10-13T10:05:00Z\nn 1180\np5_s 0.012010000\nmedian_s 0.012300000\n"
                               "p95_s 0.012610000\nmax_s 0.013000000\nonset_offset_s 0.012300000\n";
@@ -362,7 +406,10 @@ int main(int argc, char** argv) {
     put_option(argv[1], "profile8_size", 0, profile8, "camera_size", "[640, 480]");
     put(argv[1], "profile9", 2, 0, profile9);
     put_option(argv[1], "profile9_edf", 1, profile7, "edf", "false");
-    printf("json_fuzz: wrote %u seeds to %s\n", (unsigned)(2 * (sizeof docs / sizeof docs[0]) + 19), argv[1]);
+    put(argv[1], "profile10", 2, 0, profile10);
+    put_option(argv[1], "profile10_key", 3, profile10, "key", "serial:0403:6001:it%27s:");   /* resp */
+    put_option(argv[1], "profile10_cam", 0, profile10, "key", "webcam:it's");               /* cam */
+    printf("json_fuzz: wrote %u seeds to %s\n", (unsigned)(2 * (sizeof docs / sizeof docs[0]) + 22), argv[1]);
     return 0;
 }
 #elif defined(YSP_FUZZ_REPLAY)

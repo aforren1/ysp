@@ -797,8 +797,33 @@ evaluates. v0.9.0 refused a `'` in the raw key for that reason.
 | The rule | Decode the fields; refuse a field with a control byte or both `'` and `"`, at the load and in `yrig_bind()` | The rule of `ysp/net.h`'s inlet. A raw check of `'` let `%27%22` through, which decodes to both quotes. A key that the profile takes and the inlet refuses would fail in the session, not at the load |
 | One `'` | Taken | `ysp/net.h` puts that field in double quotes, so a stream named `o'brien` resolves; its listed key holds the `'` as it is |
 | Other checks of net.h (field count, field length, one field set) | Not repeated | Not a question of what reaches the query. The inlet's open refuses them with its message. `ysp/rigfile.h` does not include `ysp/net.h` |
-| Other families' keys | Unchanged: the load takes a `'`, `yrig_bind()` refuses it, as in v0.9.0 | Outside this change. That difference is older than v0.10.0 |
+| Other families' keys | Unchanged: the load takes a `'`, `yrig_bind()` refuses it, as in v0.9.0 | Outside this change. That difference is older than v0.10.0. v0.10.1 removes it |
 | Version | Minor (0.10.0) | A profile with `'` in an lsl key loads here and not in v0.9.0; one with a decoded control byte or both quotes in a field loaded in v0.9.0 and does not here. `yrig_bind()` is in the bindings' tables |
+
+### One key rule for the load and the bind (`ysp/rigfile.h` v0.10.1, 2026-12-16)
+
+v0.1.0 to v0.10.0 refused a `'` in `yrig_bind()` for every family, and
+the load took it in every family but `lsl`. A profile with
+`serial:0403:6001:it's:` loaded, and the designer's binder could not
+bind that key again. `ydev_port_key()` writes a `'` as it is, so a
+device whose serial number holds one could not be bound at all. The
+refusal came from the `lsl` rule (an XPath literal), applied to every
+family. For each family, the table gives the code that reads the key and
+the rule that follows from it.
+
+| Family | Rule at the load and in `yrig_bind()` | Why |
+|---|---|---|
+| `xid`, `line`, `photo`, `triggerbox`, `biosemi`, `mmbts`, `lines`, `parallel` | `'` and `%27` taken | `ysp/device.h` decodes `%XX` and compares the fields with those of a listed port (`ydev_key_match()`), case-insensitively, or opens a `port:` name as it is. The key goes into no query, shell or command line. The player writes it to the data set through `ysp/json.h`, which escapes what JSON needs. `ydev_port_key()` escapes `%`, `:`, space, control bytes and bytes above 0x7E, not `'` |
+| `dpx` | `'` and `%27` taken | `ysp/dpx.h` compares the text after `dpx:` with the serial that `DPxGetSerialNumber()` gives. It does not decode `%XX`, so `%27` is three bytes of a serial that no device has |
+| `webcam` | `'` and `%27` taken | The program compares the camera name with `SDL_GetCameraName()`, with no decoding. A vendor or a user can put a `'` in a camera name |
+| `eyelink` | Refused: a dotted IPv4 address only | `set_eyelink_address()` parses only that form (v0.7.0). A `'` or a `%` is not an address |
+| `pupil_neon`, `pupil_core` | Refused: the host is A-Z a-z 0-9 . - _ (or an IPv6 address in brackets for `pupil_core`), the Neon serial A-Z a-z 0-9 . - _ | `ysp/eye.h` writes the Neon host bare into an HTTP Host header and an RTSP URL, and looks up either host by name. `%` is not in the set, so `%27` is refused as it is |
+| `mouse` | Refused: `mouse:` only | The emulation names no device |
+| `lsl` | v0.10.0's rule, unchanged | The fields go into the XPath predicate of `ysp/net.h` |
+| Every family | A raw control byte or invalid UTF-8 refused; `yrig_bind()` now refuses them too | The reader refuses both in every string. `yrig_bind()` took a control byte in a box or `dpx` key and invalid UTF-8 in any key, and the profile it wrote did not load (control byte) or did not write (invalid UTF-8). A control byte as `%XX` stays taken in a device key: `ydev_port_key()` writes one so, and the comparison is of bytes |
+| `max_width_s` at a bind to `mouse` or `webcam` | Cleared | Found by the new fuzz check (a bound profile must load). `yrig_bind()` kept it for every eye family, and `mouse` and `webcam` refuse the option: an `eyelink`, `pupil_neon` or `pupil_core` role with it, bound to either, wrote a profile that did not load (v0.8.0 to v0.10.0). A probe that bound a role of each family, with all its options, to every family found no other case |
+| The check | The load's checks, in the same order, in `yrig_bind()`; no shared table | The family checks were already shared (`yrig__key_family()`, `yrig__eye_key()`, `yrig__lsl_fields_ok()`). Only the `'` refusal and the reader's string check differed |
+| Version | Patch (0.10.1) | No struct or signature changes. The load takes and refuses the same keys as v0.10.0; `yrig_bind()` takes the keys the load takes. The bindings' bind message changes: `ysp-rigfile` 0.10.1.0, MEX `ysp_rigfile` 2.4.2 |
 
 ### Open, close and the wait for RUNNING (v0.3.0)
 
@@ -1384,6 +1409,18 @@ On 2026-12-16, gcc 12.2 on Debian 12 (Linux 6.11, x86-64). Strings only.
 | Mutants (`tests/mutate/rigfile.toml`) | `rig-203` to `rig-207`: 5 of 5 killed. The anchors of `rig-25` and `rig-110` moved; both killed |
 | `ysp.rigfile` 0.10.0.0 | `test_lsl_key_rule`; 28 pass (CPython 3.12, Linux, with `ysp.device`, `ysp.eye` and `ysp.dpx` installed) |
 | MEX `ysp_rigfile` 2.4.1 | An lsl key with `%27` bound, `%27%22` and `%0A` refused: `test_mex_rigfile.m` passes in MATLAB R2024a (55 checks; `ysp_device`, `ysp_eye` and `ysp_dpx` not built, so their parts skip) |
+
+### One key rule for the load and the bind (v0.10.1)
+
+On 2026-12-16, gcc 12.2 on Debian 12 (Linux 6.11, x86-64). Strings only.
+
+| Check | Result |
+|---|---|
+| `tests/adapt/rigfile_test.c` (`check_key_quotes()`) | 2031 checks pass (2030 when run from the build folder: one check depends on the working folder), as C, as C++17, and in the ASan and UBSan build (`setarch -R`). Each key goes through the load and `yrig_bind()`, which must agree; a key taken is written and read back the same. Each `ysp/box.h` family: `it's`, `it%27s`, a `port:` path with `'`, `%0A` and `"` taken; a raw line feed and DEL refused. `dpx` and `webcam`: `'` and `%27` taken (the camera name kept as it is), a tab refused, valid UTF-8 taken. `eyelink`, `pupil_neon` (host and serial), `pupil_core` and `mouse`: `'` and `%27` refused with the family's message. `lsl`: as v0.10.0. `yrig_bind()` refuses invalid UTF-8 (a lone byte, a cut sequence, a surrogate). An eye role with `max_width_s` bound to `mouse` and `webcam` loses it and loads; bound to `pupil_core` it keeps it |
+| Fuzzing (`tests/fuzz/json_fuzz.c`, target 2) | New checks: every role of a profile that loads binds again and the result loads; a `profile\0name\0value` input also binds value as a key and, when taken, the profile must load with that key. Three new seeds. No clang here, so no libFuzzer: a driver mutated the target-2 seeds, three in four edits in a key or the value, with quote, escape, control and prefix tokens; 9,500,000 inputs under ASan and UBSan (seeds 11, 12 and 13: 3,500,000 in 134 s, 3,000,000 twice), no report. Before the fixes it stopped at once on invalid UTF-8 and on `max_width_s`; with the v0.10.0 bind it stops at the rebind check |
+| Mutants (`tests/mutate/rigfile.toml`) | `rig-208` to `rig-212`: 5 of 5 killed. The anchors of `rig-207` moved; killed |
+| `ysp.rigfile` 0.10.1.0 | `test_quote_in_other_keys`; 29 pass (CPython 3.12, Linux, with `ysp.device`, `ysp.eye` and `ysp.dpx` installed). Stub regenerated |
+| MEX `ysp_rigfile` 2.4.2 | Quotes bound in `line`, `dpx` and `webcam` keys; `eyelink` with `'`, `pupil_core` with `%27` and a line feed refused: `test_mex_rigfile.m` passes in MATLAB R2024a (65 checks, with `ysp_device`; `ysp_eye` and `ysp_dpx` not built, so their parts skip) |
 
 ## Bindings
 
