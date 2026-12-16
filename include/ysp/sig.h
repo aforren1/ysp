@@ -1,4 +1,4 @@
-/* ysp/sig.h - v0.7.2 - public domain single-header signal path
+/* ysp/sig.h - v0.8.0 - public domain single-header signal path
  *
  *   Continuous input to stimuli: a small graph, fixed at open, from input
  *   sources through per-sample transforms and maps to stimulus channels,
@@ -68,7 +68,9 @@
  *
  *   Ops (lanes in, out):
  *     source     0, 1..4   the samples of one kind, type, control and
- *                          device (0 = any): fields x, y, value, aux
+ *                          device (0 = any), and optionally one code
+ *                          (v0.8.0: by_code one; an eye of a binocular
+ *                          tracker): fields x, y, value, aux
  *     role       0, type   a role's value (ROLES AND ADAPTERS)
  *     integrate  n, n      a raw mouse's DELTA (kind MOUSE): an int64 count
  *                          sum per lane, position = origin + gain x counts,
@@ -211,7 +213,10 @@
  *   With hold > 0 a hit needs the test true for hold s: the hit is at
  *   start + hold, found by the next value (before it is tested) or by a
  *   frame whose onset is at or after it, so a still hand that sends no
- *   samples completes a hold. A hold armed while its test is true counts
+ *   samples completes a hold. A running hold goes on while the value
+ *   meets the test moved back by the hysteresis (v0.8.0; 0.7.x ended it
+ *   at the first value that failed the test itself), so noise near the
+ *   level does not restart a fixation's hold. A hold armed while its test is true counts
  *   from the arm (p12 entry arm, 0: a hand already on the start), or
  *   waits for the test to fail and come true again (entry fresh, 1).
  *   AN ARM IN THE PAST (v0.6.0): ysig_arm() at a time t before input the
@@ -411,6 +416,15 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.8.0 - (2026-12-15, docs/sig.md, "v0.8.0") a late input before a
+ *          plain disarm in no group that is the newest call counts
+ *          late_unverified only when the next ysig_arm() closes that
+ *          disarm's gap with no input in it, the one case where R differs
+ *          (0.7.x counted every such input: a frame loop that disarmed
+ *          after a frame counted every sample after it). With state calls
+ *          after the disarm it counts at once, as before. A running hold goes on while the value meets the
+ *          test moved back by the hysteresis. source by_code and code
+ *          (p6, p7): one code only, an eye of a binocular tracker.
  *   v0.7.2 - no behavior change (2026-11-16): the finite tests are
  *          comparisons, not isfinite(), whose MinGW-w64 macro fails
  *          -Wfloat-conversion on a double.
@@ -570,7 +584,13 @@
  *          adapters, custom ops, parameter tables, and a name for
  *          each p[] index (YSIG_<OP>_<ROW>).
  *
- *   STATUS: v0.7.2 (no behavior change since v0.7.0; v0.7.0's gates). v0.7.0, 2026-11-16, Linux desktop (i5-14500, GCC 12.2): the
+ *   STATUS: v0.8.0, 2026-12-15, Linux desktop (i5-14500, GCC 12.2): the
+ *   oracle at 3,000 cases on seeds 20261115, 20261123 and 20261124, late
+ *   generator on and off, no wrong case without a count (ctest's bounds
+ *   rebased: the hold band changes the cases it makes);
+ *   sig_test with the new cases; ctest Release and sanitizers; the
+ *   examples' --sim CI lines; the new mutants killed (docs/sig.md).
+ *   v0.7.2 (no behavior change since v0.7.0; v0.7.0's gates). v0.7.0, 2026-11-16, Linux desktop (i5-14500, GCC 12.2): the
  *   oracle at 3,000 cases on seeds 20261115, 20261123 and 20261124, late
  *   generator on and off: every case its B cannot run counted, every
  *   wrong case with a count but the one H1 declares (a raw mouse's count
@@ -633,9 +653,9 @@
 #define YSP_SIG_H_INCLUDED
 
 #define YSIG_VERSION_MAJOR 0
-#define YSIG_VERSION_MINOR 7
-#define YSIG_VERSION_PATCH 2
-#define YSIG_VERSION_STRING "0.7.2"
+#define YSIG_VERSION_MINOR 8
+#define YSIG_VERSION_PATCH 0
+#define YSIG_VERSION_STRING "0.8.0"
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -695,7 +715,7 @@ typedef enum ysig_detect_entry {
  * sum's, under their own names too. The test checks every name against
  * its row. */
 enum { YSIG_SOURCE_KIND = 0, YSIG_SOURCE_CONTROL, YSIG_SOURCE_DEVICE, YSIG_SOURCE_FIELDS, YSIG_SOURCE_TIER,
-       YSIG_SOURCE_TYPE };
+       YSIG_SOURCE_TYPE, YSIG_SOURCE_BY_CODE, YSIG_SOURCE_CODE };
 enum { YSIG_ROLE_ROLE = 0 };
 enum { YSIG_INTEGRATE_GAIN_X = 0, YSIG_INTEGRATE_GAIN_Y, YSIG_INTEGRATE_GAIN_Z, YSIG_INTEGRATE_GAIN_W,
        YSIG_INTEGRATE_ORIGIN_X, YSIG_INTEGRATE_ORIGIN_Y, YSIG_INTEGRATE_ORIGIN_Z, YSIG_INTEGRATE_ORIGIN_W,
@@ -1132,7 +1152,11 @@ YSIG_API bool ysig_arm(ysig_graph* g, int node, int64_t t_ns);
  * a frame's pass would find it (no frame rows, no views). Journaled. */
 YSIG_API int  ysig_settle(ysig_graph* g, int64_t t_ns);
 /* Stop node's arm at N, the newest input time of every node, in a group
- * or not. In a group it lets waiting groups in at N, which can be before
+ * or not. N includes frame onsets: in a frame loop it is the onset of the
+ * frame just made, ahead of the samples still to come, which can still
+ * give a hit. A later input before such a disarm, with no other call
+ * after the disarm, counts late_unverified only when an arm follows with
+ * no input between (v0.8.0; docs/sig.md, "v0.8.0"). In a group it lets waiting groups in at N, which can be before
  * the input of their own device is complete: a later report of that
  * device can then void a hit already handed out (late_hits_voided and
  * arm_unverified, a guard stop). A caller that knows the time uses
@@ -1420,6 +1444,11 @@ typedef struct ysig__cu {
      * disarms it dropped, or did not log, since the last barrier */
     int64_t     lost_lo, lost_hi;
     int         lost_n;
+    /* v0.8.0: a late input went before a plain disarm in no group that
+     * the header made at that input's call: the newest such disarm's call
+     * number (0: none). In R its gap is open again; only an arm can close
+     * it into a group, so ysig_arm() decides (ysig__dis_open_arm()) */
+    uint64_t    dis_open;
 #ifdef YSIG_DEBUG_FEED_BOUND
     uint64_t    dbg_use[6];     /* entries each log was asked for: calls,
                                  * undo, hits, derived, row and derived
@@ -1650,6 +1679,9 @@ static const ysig_param ysig__p_source[] = {
     { "tier", "enum", 0, 4, 0, "", "the source table's tier, for events with stamp 0",
       "unknown=0,tier_1=1,tier_2=2,tier_3=3,sim=4" },
     { "type", "enum", 0, 4, 3, "", "the event's type; 0 = sample", "press=1,release=2,sample=3,proximity=4" },
+    { "by_code", "enum", 0, 1, 0, "", "every code, or one code only: one eye of a binocular tracker", "any=0,one=1" },
+    { "code", "u32", 0, 4294967295.0, 0, "", "by_code one: the event's code (an eye: YIN_EYE_LEFT, _RIGHT, _BOTH)",
+      NULL },
 };
 static const ysig_param ysig__p_role[] = {
     { "role", "i32", 0, 255, 0, "", "the index of the role in desc.roles", NULL },
@@ -1753,7 +1785,8 @@ static const ysig_param ysig__p_detect[] = {
     { "test", "enum", 0, 3, 0, "", "the test", "ge=0,le=1,in_rect=2,out_rect=3" },
     { "lane", "i32", -1, 3, 0, "", "ge and le: the lane, or -1 for the norm of value - center", NULL },
     YSIG__F64("level", -YSIG__BIG, YSIG__BIG, 0, "", "ge and le: the threshold"),
-    YSIG__F64("hysteresis", 0, YSIG__BIG, 0, "", "ready again when the test fails by this much"),
+    YSIG__F64("hysteresis", 0, YSIG__BIG, 0, "",
+              "ready again when the test fails by this much; a running hold goes on within it"),
     YSIG__F64("hold", 0, 1e6, 0, "s", "the test true for this long; 0 = at once"),
     { "at", "enum", 0, 1, 0, "", "test each sample, or each frame's held value", "sample=0,frame=1" },
     { "start", "enum", 0, 1, 0, "", "armed at reset, or by ysig_arm()", "reset=0,arm=1" },
@@ -2853,7 +2886,7 @@ static uint64_t ysig__mix_value(uint64_t h, const ysig_value* v) {
 }
 
 /* The detect's test on one value; with hyst, the test moved back by the
- * hysteresis (for "ready again"). */
+ * hysteresis (for "ready again", and for a hold that goes on). */
 static int ysig__test(const ysig__nd* n, const ysig_value* v, double hyst) {
     int test = (int)n->p[0], lane = (int)n->p[1];
     double q, x = v->v[0], y = v->v[1];
@@ -2922,6 +2955,15 @@ static int ysig__det_arm(ysig_graph* g, int i, int64_t t, const ysig_value* v) {
     return 0;
 }
 
+/* v0.8.0: a running hold goes on while the value passes the test moved
+ * back by the hysteresis (le: at most level + hysteresis; a rectangle
+ * grown by it for in, shrunk for out), the band that "ready again" also
+ * uses: noise near the level must not restart a fixation's hold. A
+ * detect that is not holding still needs the test itself to start. */
+static int ysig__det_keeps(const ysig__nd* n, const ysig__det_st* s, const ysig_value* v) {
+    return s->holding && ysig__test(n, v, -n->p[3]);
+}
+
 /* A hold met by time `t`: the held value was true from t_start on. */
 static int ysig__det_hold_done(ysig_graph* g, int i, int64_t t) {
     ysig__nd* n = &g->nd[i];
@@ -2979,7 +3021,7 @@ static void ysig__det_eval(ysig_graph* g, int i, const ysig_value* v, int64_t t,
          * a hold whatever its t (a late report of a hand that left), and
          * makes any detect ready again, as it would before the arm (O3: a
          * fresh entry's failure) */
-        if (!r) {
+        if (!r && !ysig__det_keeps(n, s, v)) {
             s->holding = 0;
             if (!ysig__test(n, v, -n->p[3])) { s->ready = 1; s->fired = 0; }
         }
@@ -2993,7 +3035,7 @@ static void ysig__det_eval(ysig_graph* g, int i, const ysig_value* v, int64_t t,
                 s->t_start = tc;
                 s->v_start = *v;
             }
-        } else {
+        } else if (!ysig__det_keeps(n, s, v)) {
             s->holding = 0;
             if (!ysig__test(n, v, -n->p[3])) { s->ready = 1; s->fired = 0; }
         }
@@ -3314,7 +3356,9 @@ static void ysig__run(ysig_graph* g, int i, int mode, int64_t t) {
                      * keeps its old t, and the hold would never end */
                     ysig_value v = *x;
                     if (at_frame) v.t = t;
-                    else if (n->kns[0] > 0 && g->t_known > v.t && ysig__test(n, x, 0)) v.t = g->t_known;
+                    else if (n->kns[0] > 0 && g->t_known > v.t &&
+                             (ysig__test(n, x, 0) || ysig__det_keeps(n, (const ysig__det_st*)n->st, x)))
+                        v.t = g->t_known;
                     ysig__det_value(g, i, &v, v.t, ysig__sink_t(g, n, v.t));
                 } else {
                     ysig__det_frame(g, i, t, x);
@@ -4250,8 +4294,12 @@ static void ysig__lower_late(ysig_graph* g, int64_t poll) {
 
 static int ysig__source_takes(const ysig__nd* n, const yin_event* e) {
     uint32_t type = n->p[5] != 0 ? (uint32_t)n->p[5] : (uint32_t)YIN_SAMPLE;
-    return e->kind == (uint8_t)n->p[0] && e->type == type && e->control == (uint32_t)n->p[1] &&
-           (n->p[2] == 0 || e->device == (uint32_t)n->p[2]);
+    /* the early return keeps the per-event loops' code as fast as 0.7.2's
+     * with the code test added (sig_bench: 212 ns a sample both, 220 with
+     * one expression; docs/sig.md, "v0.8.0") */
+    if (e->kind != (uint8_t)n->p[0] || e->control != (uint32_t)n->p[1]) return 0;
+    return e->type == type && (n->p[2] == 0 || e->device == (uint32_t)n->p[2]) &&
+           (n->p[6] == 0 || e->code == (uint32_t)n->p[7]);
 }
 
 /* A source's lanes from an event: p3's mask of x, y, value, aux, else
@@ -5721,6 +5769,26 @@ static void ysig__before_barrier(ysig_graph* g) {
     w->gap4_wp = 0;
     w->n_tie = 0;
     ysig__ux_clear(g);   /* a barrier: no late report of an arm before it */
+    if (g->cu) g->cu->dis_open = 0;   /* it ends a gap R opened again, in no group */
+}
+
+/* v0.8.0: an arm with a gap that a late input opened again in R
+ * (ysig__late_place()): R puts that plain disarm in this arm's group,
+ * where the header made it in no group. Counted once (late_unverified)
+ * unless an input later in R closed the gap first. A disarm the log no
+ * longer holds is counted: the header cannot tell. */
+static void ysig__dis_open_arm(ysig_graph* g) {
+    ysig__cu* cu = g->cu;
+    uint64_t s, at = UINT64_MAX;
+    int64_t ti;
+    if (!cu || !cu->dis_open || cu->replaying) return;
+    for (s = cu->c_tail; s < cu->c_head; s++) {
+        const ysig__call* c = &cu->calls[s % (uint64_t)cu->C];
+        if (c->cseq == cu->dis_open && c->e.kind == YSIG_J_DISARM) at = s;
+        else if (at != UINT64_MAX && ysig__input_t(&c->e, &ti)) break;   /* closed in no group */
+    }
+    if (s == cu->c_head) g->st.late_unverified++;
+    cu->dis_open = 0;
 }
 
 /* The newest checkpoint at or before log index pos (at the log's start
@@ -5890,7 +5958,16 @@ static int ysig__late_place(ysig_graph* g, uint64_t a, uint64_t b, uint64_t lo, 
         /* a late input before a disarm in no group with no input after it:
          * in R that disarm's gap is open again (it takes effect at its
          * gap's end, S1), where the header made it at the input's call.
-         * Not verified */
+         * With the disarm the newest call, R differs only when an arm
+         * closes that gap into its group: an input later in R or a
+         * barrier ends it in no group, as the header made it. So the next
+         * ysig_arm() decides (v0.8.0; 0.7.x counted late_unverified here,
+         * and a frame loop that disarms after a frame whose onset is ahead
+         * of its samples counted every sample that arrived after the
+         * disarm). With state calls after it in its gap, counted now, as
+         * in 0.7.x: a ysig_disarm_at() ahead of the input there can hand
+         * out a hit that the late call voids (the oracle, seed 20261123
+         * with the late generator off, case 1905) */
         uint64_t dis = UINT64_MAX;
         int64_t ti;
         for (s = at + n; s < cu->c_head; s++) {
@@ -5898,7 +5975,8 @@ static int ysig__late_place(ysig_graph* g, uint64_t a, uint64_t b, uint64_t lo, 
             if (c->e.kind == YSIG_J_DISARM && !c->gid) dis = s;
             else if (dis != UINT64_MAX && ysig__input_t(&c->e, &ti)) dis = UINT64_MAX;   /* its gap ends there */
         }
-        if (dis != UINT64_MAX) g->st.late_unverified++;
+        if (dis != UINT64_MAX && dis + 1 < cu->c_head) g->st.late_unverified++;
+        else if (dis != UINT64_MAX && cu->calls[dis % C].cseq > cu->dis_open) cu->dis_open = cu->calls[dis % C].cseq;
     }
     if (cu->def_k < 0) { cu->n_grp_dis = 0; cu->late_in = 0; }
     for (s = at; s < at + n; s++) {
@@ -6844,6 +6922,7 @@ YSIG_API bool ysig_arm(ysig_graph* g, int node, int64_t t_ns) {
     e.t = t_ns;
     ysig__journal(g, &e);
     cu = g->cu;
+    ysig__dis_open_arm(g);
     g->wt->gap_off = 0;   /* the gap's calls take the group's key */
     {
         /* v0.7.0: the class is by the group's footprint (its arm's and

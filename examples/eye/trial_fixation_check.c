@@ -5,8 +5,11 @@
  * docs/experiment_format.md D20 writes them:
  *   fixate  the point is on; the exit "held" is the filtered gaze inside
  *           the region (FIX_R_DEG) for HOLD_S, counted from the state's
- *           entry or the later entry into the region; no hit within
- *           TIMEOUT_S of the state's first frame ends the trial "timeout"
+ *           entry or the later entry into the region; once the hold runs,
+ *           the gaze may drift out to the break region (the detect's
+ *           hysteresis, MARGIN_DEG) without starting it again; no hit
+ *           within TIMEOUT_S of the state's first frame ends the trial
+ *           "timeout"
  *   cue     a cue beside the point for CUE_S from the state's first frame;
  *           the exit "broke" is the filtered gaze out of the break region
  *           (FIX_R_DEG + MARGIN_DEG), back to fixate; a fourth visit to
@@ -18,11 +21,13 @@
  *
  * The gaze is the mouse, through ysp/eye.h's mouse emulation
  * (YEYE_BACKEND_MOUSE): the tracker makes samples at --rate from the
- * pointer, with the noise, dropout and latency knobs, and sends each one as
- * a GAZE yin_event (desc.gaze_events). The graph (open_graph()):
- *   gaze (role, an adapter of one eye source) -> lowpass (--cutoff,
- *   --order) -> distance to the point -> detect "held" (le, hold) and
- *   detect "broke" (ge, entry now); bind of the filtered gaze for the dot.
+ * pointer, with the noise, dropout and latency knobs, for both eyes, and
+ * sends each eye's sample as a GAZE yin_event (desc.gaze_events; code
+ * YIN_EYE_LEFT or _RIGHT). The graph (open_graph()):
+ *   gaze (role, an adapter of one eye source, the left eye by code) ->
+ *   lowpass (--cutoff, --order) -> distance to the point -> detect "held"
+ *   (le, hold, hysteresis) and detect "broke" (ge, entry now); bind of the
+ *   filtered gaze for the dot.
  * Design notes and measurements: docs/sig.md, "Check fixation before a
  * trial".
  *
@@ -49,7 +54,10 @@
  *                    scenario "drift" rests 9 px inside the break radius:
  *                    with 6 px and a cutoff of 60 Hz or none, the noise
  *                    breaks it, so give those --noise 2
- *   --hysteresis PX  detect's hysteresis, both detects (0)
+ *   --hysteresis PX  "held"'s hysteresis: a running hold ends only past
+ *                    the region plus this (MARGIN_DEG, 18 px: the break
+ *                    region's edge); 0 restarts the hold on every sample
+ *                    past the region
  *   --trials N       a window: trials before the end (10)
  * Exit code: 0, 1 when something did not open or a --sim check failed, 2
  * for a bad argument.
@@ -72,7 +80,8 @@
 /* The design (s, deg; px from the emulation's 36 px per degree) */
 #define PPD           36.0    /* yeye_mouse_desc.ppd's default                */
 #define FIX_R_DEG     2.0     /* the fixation region                          */
-#define MARGIN_DEG    0.5     /* the break region is this much larger         */
+#define MARGIN_DEG    0.5     /* the break region is this much larger, and
+                               * a running hold's hysteresis               */
 #define HOLD_S        0.3
 #define CUE_S         0.5
 #define TIMEOUT_S     2.0
@@ -104,7 +113,7 @@ static struct {
     double cutoff, noise, dropout, latency_ms, hyst;
     const char* out_path;
 } opt = { .rate = 1000, .order = 1, .trials = 10, .cutoff = CUTOFF_HZ, .noise = -1, .dropout = -1, .latency_ms = -1,
-          .out_path = "trial_fixation_check.csv" };
+          .hyst = MARGIN_DEG * PPD, .out_path = "trial_fixation_check.csv" };
 
 static yscr_screen scr;
 static ygfx_gfx gfx;
@@ -213,10 +222,8 @@ static bool open_tracker(int pass) {
     double drop = opt.dropout >= 0 ? opt.dropout : opt.sim ? 0.05 : 0;
     bool knobs = !opt.sim || pass == 1 || opt.edge;
     yeye_mouse_desc md = { .rate_hz = opt.rate,
-                           /* one eye: a sig source cannot pick an eye by
-                            * yin_event.code, so a binocular stream would feed
-                            * each sample twice */
-                           .eyes = YEYE_LEFT,
+                           /* both eyes (0), each with its own noise: the
+                            * source takes the left eye by code */
                            .noise_px = knobs ? (float)noise : 0,
                            .dropout = knobs ? (float)drop : 0,
                            .latency_ns = knobs ? knob_latency_ns() : 0,
@@ -234,8 +241,8 @@ static bool open_tracker(int pass) {
         return fail(yeye_error(&eye));
     if (yeye_wait_running(&eye, YRT_S(2)) != YEYE_RUNNING) return fail(yeye_error(&eye));
     if (!opt.sim || pass == 0 || opt.edge)
-        printf("tracker: mouse emulation, %d Hz, one eye; noise %.1f px, dropout %.2f, latency %.1f ms\n", opt.rate,
-               md.noise_px, md.dropout, (double)md.latency_ns / 1e6);
+        printf("tracker: mouse emulation, %d Hz, both eyes (the graph takes the left); noise %.1f px, dropout %.2f, "
+               "latency %.1f ms\n", opt.rate, md.noise_px, md.dropout, (double)md.latency_ns / 1e6);
     return true;
 }
 
@@ -251,15 +258,20 @@ static void task_nodes(void) {
     else
         n[N_LP] = ysig_node_of(YSIG_OP_OFFSET, N_GAZE, -1);   /* the identity: the indices stay */
     n[N_DIST] = YSIG_NODE(YSIG_OP_DISTANCE, N_LP, -1, .p = { [YSIG_DISTANCE_POINT_X] = fx, [YSIG_DISTANCE_POINT_Y] = fy });
+    /* the hold starts inside the region and goes on out to the region
+     * plus the hysteresis (sig.h 0.8.0), so tracker noise near the edge
+     * does not start it again */
     n[N_HELD] = YSIG_NODE(YSIG_OP_DETECT, N_DIST, -1, .name = "held", .p = {
         [YSIG_DETECT_TEST] = YSIG_TEST_LE, [YSIG_DETECT_LEVEL] = r_px, [YSIG_DETECT_HYSTERESIS] = opt.hyst,
         [YSIG_DETECT_HOLD] = HOLD_S, [YSIG_DETECT_START] = 1 });          /* armed at fixate's entry */
-    /* entry now: a gaze already out at the cue's entry is a break then.
-     * The sample that ends a hold is tested after the hold ends, so it can
-     * be out of both regions when "broke" arms at the hit's time; with
-     * entry arm that break would be held */
+    /* "held" gives one hit per arm, for an entry: leaving needs its own
+     * test. Entry now: a gaze already out at the cue's entry is a break
+     * then. The sample that ends a hold is tested after the hold ends, so
+     * it can be out of both regions when "broke" arms at the hit's time;
+     * with entry arm that break would be held. No hysteresis: one hit per
+     * arm and no hold, so it would change nothing */
     n[N_BROKE] = YSIG_NODE(YSIG_OP_DETECT, N_DIST, -1, .name = "broke", .p = {
-        [YSIG_DETECT_TEST] = YSIG_TEST_GE, [YSIG_DETECT_LEVEL] = r_break_px, [YSIG_DETECT_HYSTERESIS] = opt.hyst,
+        [YSIG_DETECT_TEST] = YSIG_TEST_GE, [YSIG_DETECT_LEVEL] = r_break_px,
         [YSIG_DETECT_START] = 1, [YSIG_DETECT_ENTRY] = YSIG_ENTRY_NOW });
     n[N_BIND] = YSIG_NODE(YSIG_OP_BIND, N_LP, -1, .p = { [YSIG_BIND_CHANNEL] = 0 });
 }
@@ -275,9 +287,11 @@ static bool open_graph(void) {
      * assumed), over 7/8 */
     int64_t span = ((knob_latency_ns() + YRT_MS(1) + 3 * 16666667) * 8 + 6) / 7;
     ysig_desc d;
+    /* the left eye: an any-code source would take each binocular sample
+     * twice, once per eye */
     ad_nodes[0] = YSIG_NODE(YSIG_OP_SOURCE, -1, -1, .lanes = 2, .p = {
         [YSIG_SOURCE_KIND] = YIN_KIND_EYE, [YSIG_SOURCE_CONTROL] = YIN_EYE_GAZE,
-        [YSIG_SOURCE_TIER] = yeye_source(&eye).tier });
+        [YSIG_SOURCE_TIER] = yeye_source(&eye).tier, [YSIG_SOURCE_BY_CODE] = 1, [YSIG_SOURCE_CODE] = YIN_EYE_LEFT });
     task_nodes();
     d = (ysig_desc){ .nodes = exp_nodes, .n_nodes = N_EXP,
                      .roles = &(ysig_role){ .name = "gaze", .type = YSIG_TYPE_GAZE, .units = YSIG_UNITS_DISPLAY_PX },
@@ -341,10 +355,12 @@ static void start_trial(const yscr_frame* f, int index, int pass) {
     sim_trial_start(index, f->onset, f->period);
 }
 
-/* The detects stop at the exit's time. A plain ysig_disarm() takes the
- * input's time, which is behind the frame just made (its onset is ahead of
- * the tracker's samples), so it becomes a late call, and the samples that
- * arrive after it gave late_unverified (9 in 6 trials at 2 ms latency) */
+/* The detects stop at the exit's time. A plain ysig_disarm() ends the arm
+ * at the graph's input time, which is the onset of the frame just made,
+ * ahead of the tracker's samples: a sample between the exit and that
+ * onset could still give a hit. (Before sig.h 0.8.0 the samples that
+ * arrived after a plain disarm also counted late_unverified: 12 in the
+ * --sim run at 2 ms latency.) */
 static void end_trial(int outcome, int64_t t) {
     tr.outcome = outcome;
     tr.t_end = t;
@@ -360,18 +376,19 @@ static void end_trial(int outcome, int64_t t) {
  * gaze, a frame's hold among them, stays queued, and a late sample may
  * still move it. An arm can hand out hits at once (an arm in the past runs
  * the graph again), so the loop asks again after each change. A hit before
- * its state's entry does not count (D20 rule 3). */
+ * its state's entry does not count (D20 rule 3). Hits later than the
+ * timed exit stay queued: the disarm at that time takes them back, and
+ * one handed out would count as superseded (arm_hits_superseded). */
 static void run_exits(const yscr_frame* f, int64_t complete) {
     ysig_hit h[MAX_HITS];
     int n, i, changed = 1;
     while (changed && tr.state != S_ITI) {
-        int64_t t_hit = INT64_MAX, t_time;
+        int64_t t_hit = INT64_MAX, t_time = tr.entry_onset + YRT_S(tr.state == S_FIXATE ? TIMEOUT_S : CUE_S);
         changed = 0;
-        n = ysig_detected_to(&sg, h, MAX_HITS, complete);
+        n = ysig_detected_to(&sg, h, MAX_HITS, complete < t_time ? complete : t_time);
         for (i = 0; i < n; i++)
             if (h[i].node == (tr.state == S_FIXATE ? N_HELD : N_BROKE) && h[i].t >= tr.entry_t && h[i].t < t_hit)
                 t_hit = h[i].t;
-        t_time = tr.entry_onset + YRT_S(tr.state == S_FIXATE ? TIMEOUT_S : CUE_S);
         if (t_hit == INT64_MAX && complete < t_time) break;
         if (tr.state == S_FIXATE) {
             if (t_hit > t_time) { end_trial(OUT_TIMEOUT, t_time); break; }
@@ -594,7 +611,7 @@ int main(int argc, char** argv) {
 #define SIM_TOL_S     0.005
 enum { J_NONE, J_ENTER, J_BREAK, J_SYNC, J_EXIT, J_AT_HELD };
 /* J_SYNC: an entry whose hold would end just before a frame onset (no
- * hit); J_EXIT: out of the region two samples before that hold's end;
+ * hit); J_EXIT: out of the hold's band two samples before that hold's end;
  * J_AT_HELD: a break at the previous expected "held" hit */
 typedef struct sim_jump { double t_s, dx, dy; int what, rel; } sim_jump;
 typedef struct sim_scen {
@@ -730,10 +747,11 @@ static void sim_trial_start(int trial, int64_t t0, int64_t period) {
                 }
             }
         } else if (j->what == J_EXIT) {
-            /* the latest sample from which the filtered gaze is out two
-             * samples before the hold's end */
+            /* the latest sample from which the filtered gaze is past the
+             * hold's band (the region plus the hysteresis) two samples
+             * before the hold's end */
             t = sync_end - 2 * sim_period;
-            while (cross_at(x0, y0, x1, y1, r_px, 0, t) > sync_end - 2 * sim_period) t -= sim_period;
+            while (cross_at(x0, y0, x1, y1, r_px + opt.hyst, 0, t) > sync_end - 2 * sim_period) t -= sim_period;
         } else if (j->what == J_AT_HELD && n_exp_held > 0) {
             t = exp_held[n_exp_held - 1];
         }

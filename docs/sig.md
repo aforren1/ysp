@@ -327,14 +327,15 @@ mouse emulation. A real tracker sends the same GAZE events.
 1. Write the graph:
 
    ```c
-   n[GAZE]  = ysig_node_of(YSIG_OP_ROLE, -1, -1);   /* adapter: eye source, GAZE, 2 lanes */
+   n[GAZE]  = ysig_node_of(YSIG_OP_ROLE, -1, -1);   /* adapter: eye source, GAZE, left eye */
    n[LP]    = YSIG_NODE(YSIG_OP_LOWPASS, GAZE, -1, .p = { [YSIG_LOWPASS_CUTOFF] = 30,
                         [YSIG_LOWPASS_ORDER] = 1, [YSIG_LOWPASS_RATE] = 1000 });
    n[DIST]  = YSIG_NODE(YSIG_OP_DISTANCE, LP, -1, .p = { [YSIG_DISTANCE_POINT_X] = fx,
                         [YSIG_DISTANCE_POINT_Y] = fy });
    n[HELD]  = YSIG_NODE(YSIG_OP_DETECT, DIST, -1, .name = "held", .p = {
                         [YSIG_DETECT_TEST] = YSIG_TEST_LE, [YSIG_DETECT_LEVEL] = 72,
-                        [YSIG_DETECT_HOLD] = 0.3, [YSIG_DETECT_START] = 1 });
+                        [YSIG_DETECT_HYSTERESIS] = 18, [YSIG_DETECT_HOLD] = 0.3,
+                        [YSIG_DETECT_START] = 1 });
    n[BROKE] = YSIG_NODE(YSIG_OP_DETECT, DIST, -1, .name = "broke", .p = {
                         [YSIG_DETECT_TEST] = YSIG_TEST_GE, [YSIG_DETECT_LEVEL] = 90,
                         [YSIG_DETECT_START] = 1, [YSIG_DETECT_ENTRY] = YSIG_ENTRY_NOW });
@@ -343,9 +344,19 @@ mouse emulation. A real tracker sends the same GAZE events.
    Put the filter before the distance. Then the two detects and the
    gaze dot see the same signal.
 
-2. Send one eye only. A source cannot select by `yin_event.code`, so a
-   binocular tracker gives each sample two times. The example sets
-   `yeye_mouse_desc.eyes = YEYE_LEFT`.
+2. Select one eye in the source. A binocular tracker sends each sample
+   once per eye, with the eye in `yin_event.code`. A source that takes
+   every code takes each sample two times. Set `by_code` 1 and `code`
+   `YIN_EYE_LEFT` (sig.h 0.8.0):
+
+   ```c
+   src = YSIG_NODE(YSIG_OP_SOURCE, -1, -1, .lanes = 2, .p = {
+             [YSIG_SOURCE_KIND] = YIN_KIND_EYE, [YSIG_SOURCE_CONTROL] = YIN_EYE_GAZE,
+             [YSIG_SOURCE_BY_CODE] = 1, [YSIG_SOURCE_CODE] = YIN_EYE_LEFT });
+   ```
+
+   For the mean of the two eyes, use two sources (one per code) and a
+   `mean`. The example emulates two eyes, each with its own noise.
 
 3. Open the graph with a window (`catchup_frames` 8 and `catchup_ns`
    from the player's rule: the lateness bound plus three frames, over
@@ -370,6 +381,12 @@ mouse emulation. A real tracker sends the same GAZE events.
    arrives later and breaks the hold comes too late: the cue has started.
    The example's scenario `late_exit` shows this.
 
+   Hand out hits only up to the timed exit too
+   (`ysig_detected_to(&g, hits, cap, min(complete, t_exit))`). A hit
+   after it stays queued, and the disarm at the exit time takes it back.
+   A hit that the caller already has and that the disarm takes back
+   counts in `arm_hits_superseded`.
+
 6. Arm the next detect at the hit's time (`ysig_arm(&g, BROKE, t_hit)`
    after "held"; `ysig_arm(&g, HELD, t_hit)` after "broke"). Ignore a
    hit before the state's entry (D20 rule 3).
@@ -379,17 +396,23 @@ mouse emulation. A real tracker sends the same GAZE events.
    the break region when "broke" arms. With entry `arm`, the detect waits
    for an entry and never fires. The scenario `leave_at_end` shows this.
 
-8. End a trial with `ysig_disarm_at(&g, node, t_exit)`, not
-   `ysig_disarm()`. A plain disarm takes the input's time. That time is
-   behind the frame just made, so the disarm becomes a late call, and
-   the samples after it count as `late_unverified` (9 in 6 trials at
-   2 ms latency). The player stops on that count.
+8. End a trial with `ysig_disarm_at(&g, node, t_exit)`. A plain
+   `ysig_disarm()` ends the arm at the graph's input time: the onset of
+   the frame just made, which is ahead of the tracker's samples. A sample
+   between the exit and that onset can still give a hit. (Before sig.h
+   0.8.0, the samples that came after a plain disarm also counted
+   `late_unverified`: 12 in the `--sim` run at 2 ms latency. The player
+   stops on that count. 0.8.0 counts only when an arm comes before the
+   next input; see the design notes, "v0.8.0".)
 
-9. Use two radii, not hysteresis. Hysteresis only sets when a detect is
-   ready again. It does not keep a hold from breaking: one sample past
-   the level by less than the hysteresis starts the hold again. The
-   example's break region is 0.5 deg larger than the fixation region
-   (2.0 and 2.5 deg). `--hysteresis 10` gives the same results as 0.
+9. Give "held" a hysteresis (sig.h 0.8.0). A running hold then goes on
+   while the distance is at most the level plus the hysteresis. Without
+   it, one noisy sample past the level starts the hold again. The
+   example uses the break region's margin (0.5 deg, 18 px) as the
+   hysteresis, so the hold and the break use one outer edge: the gaze
+   enters at 2.0 deg and can then drift to 2.5 deg. Keep the "broke"
+   detect. "held" gives one hit per arm, for an entry into its region,
+   and the cue state needs a hit when the gaze leaves.
 
 #### Choose the cutoff
 
@@ -426,25 +449,37 @@ within 1 sample of pass 0.
 #### Noise near the edge
 
 `--sim --edge` puts the gaze a set distance inside the region's edge,
-with 6 px of noise (standard deviation, each axis), 5 % dropout and 5 ms
-latency, 20 trials per distance. The table gives the trials that held
-within the 2 s timeout and the mean delay past the entry plus 0.3 s, ms.
+with 6 px of noise (standard deviation, each axis, each eye), 5 % dropout
+and 5 ms latency, 20 trials per distance. The table gives the trials that
+held within the 2 s timeout and the mean delay past the entry plus 0.3 s,
+ms. "held" has the example's hysteresis, 18 px (sig.h 0.8.0, eye.h
+0.6.1, 2026-12-15).
 
 | Filter | 24 px | 16 px | 12 px | 8 px | 4 px | 2 px |
 |---|---|---|---|---|---|---|
-| None | 20, 0.8 | 20, 295 | 0 | 0 | 0 | 0 |
-| 60 Hz, order 1 | 20, 6.2 | 20, 7.3 | 20, 8.3 | 20, 28.7 | 0 | 0 |
-| 30 Hz, order 1 | 20, 12.5 | 20, 14.5 | 20, 16.2 | 20, 18.0 | 11, 404 | 0 |
-| 15 Hz, order 1 | 20, 24.0 | 20, 28.5 | 20, 32.0 | 20, 35.1 | 20, 79.3 | 5, 786 |
-| 30 Hz, order 2 | 20, 20.0 | 20, 22.3 | 20, 24.1 | 20, 27.1 | 20, 63.6 | 9, 427 |
-| 15 Hz, order 2 | 20, 41.0 | 20, 45.9 | 20, 49.8 | 20, 54.1 | 20, 65.6 | 20, 138 |
+| None | 20, 0.7 | 20, 0.7 | 20, 0.8 | 20, 0.9 | 20, 9.3 | 20, 5.7 |
+| 60 Hz, order 1 | 20, 6.3 | 20, 7.4 | 20, 8.1 | 20, 9.0 | 20, 11.0 | 20, 12.9 |
+| 30 Hz, order 1 | 20, 12.5 | 20, 14.9 | 20, 16.1 | 20, 18.1 | 20, 22.0 | 20, 26.3 |
+| 15 Hz, order 1 | 20, 24.2 | 20, 28.6 | 20, 31.9 | 20, 36.2 | 20, 42.3 | 20, 51.3 |
+| 30 Hz, order 2 | 20, 20.0 | 20, 22.2 | 20, 23.9 | 20, 27.2 | 20, 32.0 | 20, 36.2 |
+| 15 Hz, order 2 | 20, 40.9 | 20, 45.8 | 20, 49.5 | 20, 55.0 | 20, 63.1 | 20, 72.7 |
 
-With no filter, a gaze 16 px inside the edge needs about 0.3 s more to
-hold, and 12 px never holds. The same noise breaks a fixation that rests
-9 px inside the break region (the scenario "drift"). For that check, the
-example's CI line without a filter uses `--noise 2`. Make the region at
-least 3 to 4 noise standard deviations, after the filter, larger than
-the gaze's scatter, or filter more and accept the delay.
+Every distance holds, and the delay is the filter's (as in "Choose the
+cutoff") plus the time the noise keeps the filtered gaze out of the
+region before it first comes in. Before 0.8.0 a hold had no band (one
+eye, sig.h 0.7.2): with no filter, 20 trials held at 24 px (0.8 ms) and
+at 16 px (295 ms), and none from 12 px in; at 30 Hz order 1, 11 held at
+4 px (404 ms) and none at 2 px. One noisy sample past the level started
+the hold again. `--hysteresis 0` gives that behavior again.
+
+The noise can still break a fixation during the cue: the "broke" detect
+has no band. Without a filter, 3 trials at 4 px and 2 at 2 px broke
+(the break region's edge is 22 px and 20 px away). The scenario "drift"
+rests 9 px inside the break region, and 6 px of noise breaks it without
+a filter or at 60 Hz. For that check, the example's CI line without a
+filter uses `--noise 2`. Make the break region at least 3 to 4 noise
+standard deviations, after the filter, larger than the gaze's scatter,
+or filter more and accept the delay.
 
 #### Cost
 
@@ -466,6 +501,12 @@ p50 under 1 %. sig.h 0.7.2, eye.h 0.6.1, 2026-12-15.
 
 The columns with latency also have 6 px noise and 5 % dropout. The
 largest frame in any run was 41 us.
+
+The table is for one eye (sig.h 0.7.2). Since 0.8.0 the example feeds
+both eyes and the source takes the left by code: 33.4 events a frame at
+1 kHz, and 3.43 us p50 at latency 0, against 1.86 us for one eye in a
+run the same day. An event that no source takes costs about 95 ns. The
+design notes, "v0.8.0", give the numbers.
 
 The lead of the frame's onset over the newest sample is the knob, and
 the tracker's latency is only part of it. A frame is keyed at its onset.
@@ -535,7 +576,7 @@ definition. A zero field means the row's `def`.
 
 | Op | Inputs, lanes | p[] | Notes |
 |---|---|---|---|
-| `source` | none, 1 to 4 | kind, control, device (0 any), fields (x 1, y 2, value 4, aux 8), tier (for stamp 0), type (0 sample) | Without fields: x, y, value, aux by lanes; 1 lane is value |
+| `source` | none, 1 to 4 | kind, control, device (0 any), fields (x 1, y 2, value 4, aux 8), tier (for stamp 0), type (0 sample), by_code (any, one), code | Without fields: x, y, value, aux by lanes; 1 lane is value. With by_code one (0.8.0), only events whose `yin_event.code` is `code`: one eye of a binocular tracker (`YIN_EYE_LEFT`, `_RIGHT`, `_BOTH`) |
 | `role` | none (its adapter), the type's | role index | |
 | `integrate` | 1, n | gain[4] (0 = 1), origin[4], low[4], high[4] | A raw mouse's DELTA source (kind MOUSE): int64 count sum per lane, held inside the bounds. Else rate: gain x held value x dt. Needs a source upstream |
 | `lowpass` | 1, n | cutoff Hz, order (1 or 2), rate Hz (for the Nyquist check) | First-order sections on each sample's dt |
@@ -554,7 +595,7 @@ definition. A zero field means the row's `def`.
 | `noise` | none, 1 to 4 | seed, sd, cutoff Hz | Set again at each reset |
 | `channel` | none, 1 | timeline channel | From the frame's values |
 | `bind` | 1, none | first channel | Writes float at each frame |
-| `detect` | 1, 1 (the test, or the hit with `out` hit; holds while disarmed or after a one-hit hit) | test (ge, le, in_rect, out_rect), lane (-1 norm), level, hysteresis, hold s, at (sample, frame), start (reset, arm), repeat (once, every), a.x a.y b.x b.y, entry (arm, fresh, now), out (test, hit) | The only sink with an output: another op may read it (a mux selector, an all input, a latch's trigger). With `out` hit, 1 from a hit until the detect is ready again (one hit: until the next arm or reset) |
+| `detect` | 1, 1 (the test, or the hit with `out` hit; holds while disarmed or after a one-hit hit) | test (ge, le, in_rect, out_rect), lane (-1 norm), level, hysteresis, hold s, at (sample, frame), start (reset, arm), repeat (once, every), a.x a.y b.x b.y, entry (arm, fresh, now), out (test, hit) | The only sink with an output: another op may read it (a mux selector, an all input, a latch's trigger). With `out` hit, 1 from a hit until the detect is ready again (one hit: until the next arm or reset). The hysteresis sets when the detect is ready again and, from 0.8.0, how far past the level a running hold goes on (le: level + hysteresis; ge: level - hysteresis; a rectangle grown for in, shrunk for out). A hold starts only where the test is true |
 | `record` | 1, none | per (sample, frame) | `desc.on_row`. A row has its value's true `t`: a sample stream may be out of time order when two sources feed the node, as `ysp/input.h` says of events |
 | `emit` | 1, none | kind (USER + 0..7), control | `ysig_derived()`. On a frame-updated node (a mux of a channel) it emits at every frame |
 | `mux` | 3 (a, b, selector), n | none | a when lane 0 of the selector is nonzero, else b; a and b the same lanes; the output's time, device, tier and source are the chosen input's. NaN counts as zero |
@@ -1646,6 +1687,10 @@ reviewer counted 199 such inputs in 180 of 6,000 cases and estimates
 about 120 us a disarm with two 1 kHz devices and 10 ms of lag. The
 player uses `ysig_disarm_at(exit time)`, which is not later than the
 reports it has, so this does not touch it. The build measures the cost.
+Such a report also opens the disarm's gap again in R when the disarm is
+in no group. 0.7.x counted each such report in `late_unverified`; 0.8.0
+counts once, at the next `ysig_arm()`, and only when R has no input
+between the disarm and that arm (design notes, "v0.8.0").
 
 The player ends a state with `ysig_disarm_at(exit time)` for each of the
 state's controls, made or waiting. That replaces 0.6.x's rule (disarm
@@ -2565,6 +2610,233 @@ ctest; the oracle covers its shapes and compares after every call too.
 `sig_fuzz` (10,000,000 inputs, seeds 8501 to 8508,
 39 s): no report, every replay equal.
 
+### v0.8.0
+
+Three changes from the fixation check (2026-12-15), and one
+measurement with no change ("A frame ahead of its samples: the cost").
+
+**A plain disarm after a frame.** In a frame loop the graph's input time
+`N` is the onset of the frame just made, and the tracker's samples are
+behind it. A plain `ysig_disarm()` is keyed at `N` (M1, the
+coordinator's ruling of 2026-11-16, kept). Each sample stamped before
+`N` that arrives after the disarm is a late call: in R it goes before
+the disarm. 0.7.x counted each such sample in `late_unverified`, and
+the player's guard stops on that count. `trial_fixation_check --sim
+--latency-ms 2` with a plain disarm counted 12.
+
+The cause is in the late placement of an input. Groups are defined by
+call order (ruling 6): the state calls with no input between them and
+an arm are that arm's group. The header made the disarm in no group,
+because an input came after it. A late input placed before the disarm
+leaves the disarm with no input after it in R, so in R its gap is open
+again. 0.7.x counted that at once. But when the disarm is the newest
+call, R differs from what the header made only when an arm closes that
+gap: then the disarm is in the arm's group and moves with it. An input later in R, or a barrier, closes the
+gap in no group, as the header made it. The next sample past `N` does
+this in a frame loop.
+
+0.8.0 keeps the late input's place and keeps the disarm keyed at `N`.
+When the disarm is the newest call in the log, it notes the disarm
+(`dis_open`, by call number). The next `ysig_arm()` decides: if the log
+has an input after that disarm, the gap closed in no group and nothing
+is counted; else the arm makes R differ, and `late_unverified` counts
+once. A barrier clears the note. A disarm that the log no longer holds
+is counted, because the header cannot see it. The window's run again
+does not decide: a replayed arm skips the test.
+
+When other state calls follow the disarm in its gap, the late input
+counts at once, as in 0.7.x. The first form of the fix deferred these
+too, and the oracle (seed 20261123, late generator off) found one wrong
+case with no count (case 1905): a `ysig_disarm_at()` ahead of the input,
+after the plain disarm, handed out a hit (found at its time, 26.4 ms);
+a late frame went before the plain disarm, the run again voided that
+hit, and no count rose (`late_hits_voided` stayed 0). 0.7.x hid this
+behind its `late_unverified` at the same call. The void with no count is
+not fixed; the count at once covers it, and the guard stops on it.
+
+Tests: `sig_test` `test_late`, the plain-disarm loop (v 0 and 2: the
+arm after the late report counts once; v 1: a report after the disarm's
+key; v 3: a flush before the arm; v 4: a `ysig_disarm_at()` after the
+disarm, counted at the late report) and the repro (a frame at 16 ms, the poll at 10 ms, a plain disarm or
+`ysig_disarm_at(10 ms)`, samples at 11 to 14 ms, a frame at 32 ms, an
+arm: every count 0; 0.7.2 counted 4 for the plain disarm). The example
+counted 12 with 0.7.2 and 0 with 0.8.0.
+
+The player uses only `ysig_disarm_at()` (player/v2.c), so the change
+does not reach it. The plain disarm stays in tests, the fuzz target and
+journal replay.
+
+**A hold with a band.** A noisy gaze near the level of "held" crossed
+the level many times. Each crossing ended the hold, and the next sample
+inside started it again, so the hold did not complete. The example
+worked around this with a second detect. The detect's existing
+hysteresis now also applies to a running hold: the hold goes on while
+the value meets the test moved back by the hysteresis (`le`: at most
+level plus hysteresis; `in_rect`: the rectangle grown by it; `out_rect`:
+shrunk). A hold still needs the test itself to start, and a frame-rate
+view and a frame's hold clock use the same test (`ysig__det_keeps()`).
+
+Why the existing parameter and not a new one:
+
+- In 0.7.x the hysteresis did not act on a hold before its hit. A
+  failed test ended the hold, and the detect was still ready, so the
+  next value inside started a new hold. The hysteresis acted only on
+  "ready again" after a hit. One band for both is one edge for the
+  user to choose: the value must leave the band to count as out.
+- No consumer in the tree sets both a hold and a hysteresis. The player
+  sets a hold and leaves the hysteresis at 0 (player/v2.c),
+  `trial_visuomotor` has a hold with no hysteresis, and the bench's
+  "away" detect has a hysteresis with no hold. A graph with a
+  hysteresis of 0 runs as before.
+- A new parameter adds a row, a name and a second band that no task
+  needs. If a task needs a hold band different from the re-arm band,
+  add it then.
+
+The oracle sets a hysteresis of 0.5 on random detects with holds; A and
+B share this code, so it still compares like with like.
+`test_hold_hysteresis`: `le`, `ge`, `in_rect` and `out_rect`, each with
+a hysteresis of 0 and 5, a sample past the level and back inside the
+band (the hold ends at 151 ms with 0, 100 ms with 5); a value in the
+band does not start a hold; on a frame-updated input (a mux) a still
+value in the band keeps the hold's clock running, and a frame finds the
+hit. `test_late_no_window` v 4: a late report before the arm, in the
+band, does not end the hold. 0.7.2 fails the cases with a hysteresis of
+5, the mux and v 4.
+
+In the example, "held" has a hysteresis of 18 px (the break region's
+margin). "broke" stays a second detect: "held" gives one hit per arm,
+for an entry into its region, and the cue state needs a hit when the
+gaze leaves.
+
+**One code per source.** A binocular tracker sends each sample once per
+eye, with the eye in `yin_event.code` (ysp/eye.h, ysp/input.h). A source
+took every code, so it took each sample two times, one eye after the
+other. The source has two new rows: `by_code` (0: every code, as
+before; 1: one code) and `code`. A flag and not a code of 0 for "any",
+because `YIN_EYE_LEFT` is 0. The rows go at the end (p6, p7), so every
+existing `p[]` index keeps its meaning. The designer's schema
+(designer/core/schema.c) reads parameters by row name and needs no
+change. `test_source_code`: binocular events of three codes, sources for
+left, right and every code, their values, `ysig_check()` refusing
+`by_code` 2, and `ysig_set()` of the code.
+
+The rig file (include/ysp/rigfile.h) has a signal adapter for raw mice
+only, and the player builds pen and raw-mouse sources (player/v2.c).
+Neither has an eye adapter, so neither has a code to lower. When an eye
+adapter comes, its eye key lowers to `by_code` 1 and `code`.
+
+**Gates (2026-12-15, Linux desktop, i5-14500, GCC 12.2, `-O2`, one run
+at a time).** The oracle with ctest's switches and
+`SIG_ORACLE_PRED_TARGET=1`, 3,000 cases a seed, the late generator on
+and off. The columns are those of "Tests, fuzzing and mutations":
+
+| Seed | Generator | B cannot run (counted) | Wrong (by `arm_unverified`; by another count; none) | Right cases with a count (counts over made groups) | Time |
+|---|---|---|---|---|---|
+| 20261115 | on | 746 (746) | 1,387 (985; 402; 0) | 717 of 867 (2,793 of 31,489) | 43 s |
+| 20261115 | off | 722 (722) | 1,069 (767; 302; 0) | 1,047 of 1,209 (4,279 of 45,350) | 42 s |
+| 20261123 | on | 732 (732) | 1,407 (1,019; 387; 0) | 712 of 861 (2,795 of 31,220) | 41 s |
+| 20261123 | off | 685 (685) | 1,096 (793; 303; 0) | 1,069 of 1,219 (4,404 of 45,907) | 42 s |
+| 20261124 | on | 735 (735) | 1,358 (1,002; 356; 0) | 753 of 907 (3,119 of 33,233) | 54 s |
+| 20261124 | off | 689 (689) | 1,132 (846; 286; 0) | 984 of 1,179 (3,959 of 43,261) | 33 s |
+
+No made group that the predicate flags is without a count. Seed
+20261123 with the generator on has one wrong case after a raw mouse's
+count from before the last barrier (H1 lag, case 2512, tallied apart);
+the header with 0.7.x's disarm count and 0.8.0's hold band gives the
+same case, so it comes from the cases the band makes. The `feed_n` mode
+(1,000 cases): 451 wrong (310; 141; 0), 226 of 280 right with a count,
+3 cases where the batch counts fewer than the events one at a time, as
+before.
+
+The hold band changes the cases the oracle makes, because the oracle
+sets a hysteresis of 0.5 on random detects with holds and arms at the
+hits. ctest's bounds at seed 20261115 (CMakeLists.txt) are rebased on
+these runs plus 1 %. The same header with the band off gives 0.7.2's
+`late_off` run exactly (1,059 wrong; 1,013 of 1,187; 4,063 counts), so
+the shift is the band's, not the disarm's.
+
+`examples/sig/bench.c` (15 s of input, pinned to CPU 2, load average
+1.7 to 2.6 from other work on the machine, so above the "Cost" table's
+quiet numbers): 0.7.2 212.3 and 213.3 ns a sample (median), 0.8.0 211.4
+and 211.1 ns, the same digest. The first form of the source's code test,
+one expression with the others, gave 219 to 222 ns: GCC laid out the
+per-event loops differently. A test of kind and control first, with an
+early return, gives 0.7.2's time.
+
+Mutants 394 to 407 (tests/mutate/sig.toml): 13 killed, and 400 survives
+as expected (equivalent: a detect that is not holding becomes ready
+again only out of the band, with or without the guard; its note says
+why). Three anchors moved with the code (88, 174, 293). The whole list,
+378 mutants, ran as expected.
+
+The example now emulates both eyes and takes the left by code. Its
+events a frame double (16.8 to 33.4 at 1 kHz), and pass 0's signal path
+went from 1.86 to 3.43 us p50 a frame on the Linux desktop (i5-14500,
+Release, pinned). An event that no source takes still costs about 95 ns
+in `ysig_feed_n()` (the feed's fit test and the output's final pass, per
+event).
+
+### A frame ahead of its samples: the cost
+
+A frame is keyed at its onset. A sample stamped before the onset that
+arrives after the frame is a late call, and the window runs again for
+it. In a real frame loop `yscr_begin()` returns about one period before
+the onset, so every frame is ahead of its samples by about one period.
+v0.8.0 measures where the time goes and changes nothing.
+
+The harness (outside the tree): the fixation graph (source, lowpass at
+30 Hz order 1, distance, two detects, bind), samples of one eye, frames
+every 16.667 ms. At each poll it gives one `ysig_feed_n()` of the
+samples up to the poll, then a frame with its onset a lead ahead of the
+newest sample and the poll at that sample. Trials of 0.9 s arm "held",
+then "broke" at the hit. `catchup_frames` 8, `catchup_ns` from the
+player's rule (58 ms). Linux desktop (i5-14500), GCC 12.2 `-O3`, pinned
+with `taskset -c 2`, load average 0.1 to 0.8, 30 s of virtual time.
+Feed and frame together, p50, microseconds:
+
+| Lead, ms | 0 | 2 | 5 | 10 | 17 | 20 | 34 | 45 | 55 | 70 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 kHz | 1.58 | 4.54 | 5.77 | 7.69 | 10.17 | 10.63 | 9.64 | 8.28 | 7.82 | 7.92 |
+| 2 kHz | 2.93 | | 14.13 | | 30.20 | | | | | |
+
+The frame call is about 0.2 us; `ysig_feed_n()` is the rest. Past a
+20 ms lead the cost falls, because the window's span counts from the
+newest call's time, which is the frame's onset: a lead L leaves
+`catchup_ns` minus L of samples in the window. At 70 ms the lead is
+larger than the window, and 5,508 samples counted `late_far` (a guard
+stop). The lead and `catchup_ns` are coupled: a rig at 30 Hz or with a
+slow tracker needs a `catchup_ns` above the lead plus the tracker's
+lateness.
+
+`perf` (cycles, user space), lead 17 ms: at 1 kHz `ysig__fp_entry()`
+33 %, `ysig__late_place()` 19 %, the runs 7 %; at 2 kHz 44.5 % and
+20 %. Built with `-fno-inline`, `ysig__late_place()` and what it calls
+are 58 % inclusive, the runs again 14 %, the feed 18 %, checkpoints
+under 2 %. For each late sample, `ysig__late_place()` scans the log from
+its tail for the sample's place and tests each call's footprint against
+the sample's. A frame meets every node, so every frame in the log is a
+candidate. The cost is the number of late samples times the log's
+length; both grow with the rate, so the cost grows with the rate
+squared.
+
+Options:
+
+| Option | Cost | What it breaks |
+|---|---|---|
+| A. Test the cheap key comparison before the footprint in the scan (prototype P1) | A reorder of three tests | Nothing: same placement. Measured: 1 kHz 10.2 to 6.1 us, 2 kHz 30.2 to 17.4 us, lead 17 ms |
+| B. Resume the scan where the last late sample of the same feed was placed, when the next one has a larger key and the same footprint (prototype P3, with A) | Six fields in the window; clear them at every call that moves the log (a wait, a moved disarm, a rewind, the start of a feed) | Nothing if every such call clears the hint. Measured with A: 1 kHz 3.8 us, 2 kHz 8.8 us, about linear in the rate |
+| C. Key a frame at its poll and carry the onset as data | The frame's key and the view time differ; the hold clock, the frame-rate detects and the views read the onset | Removes the late calls. Holds complete at the poll, not the onset; the ties of R1 at one time change; `late_frames` and the frame rows change; the player's exit timing and the oracle's B change. A new semantics, with its own review |
+| D. A cap on the late samples placed in one feed; the rest go at R's end with a count | A counter | Exactness past the cap: a count that the guard stops on. Cuts the worst case, not the common one |
+| E. A smaller footprint for a frame (only the nodes with a frame-rate view, a hold clock or a frame-rate detect) | Footprint per frame at open | Fewer candidates in the scan, and fewer groups that a frame lets in. Changes which group a frame lets in (R2), so it changes R and needs the oracle's review |
+
+The prototypes of A and B gave the same digests as the header in seven
+harness configurations (0.5 to 2 kHz, leads 3 to 70 ms, tracker
+latency 0 to 10 ms) and the same output as the header in the oracle's `feed_n` mode
+(1,000 cases). A and B change no result and are the next step. C is the
+one that removes the cost and is a semantics change. `late_poll` counts
+almost every frame in a frame loop (345 of 351 in a window at 60 Hz),
+so it is not an alarm there.
+
 ### v0.7.1 and v0.7.2: compiler warnings
 
 No behavior change (2026-11-16). In `ysig_feed()`, `ysig__feed_fp()`
@@ -3395,5 +3667,14 @@ in that `ysig_frame()` (0.51 us over 57 nodes).
   `latch` holds until the next reset.
 - `ysig_recenter()` through an `affine` or a filter in the adapter: it
   refuses them (design notes).
+- A faster late placement for a frame ahead of its samples: options A
+  and B of "A frame ahead of its samples: the cost" change no result and
+  cut a frame's work from 10.2 to 3.8 us at 1 kHz (prototypes, not in
+  the header). Keying a frame at its poll (C) is a semantics change.
+- A void with no count: a `ysig_disarm_at()` ahead of the input after a
+  plain disarm can hand out a hit that a late call then voids with no
+  `late_hits_voided` (design notes, "v0.8.0"); `late_unverified` at the
+  late call covers it.
+- An eye adapter in the rig file and the player (`by_code`, `code`).
 - Not run: macOS, a window, a real device, a photodiode. MSVC: the
   compile checks and the test in CI only.

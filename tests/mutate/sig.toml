@@ -723,7 +723,7 @@ name = "detect: a late failing report ignored"
 test = "sig"
 note = "0.7.0: only a graph with no window reaches this (test_late_no_window, v 0)."
 why = "A hand that left before the arm, reported late, would not break the hold (final review S2)."
-find = '''        if (!r) {
+find = '''        if (!r && !ysig__det_keeps(n, s, v)) {
             s->holding = 0;'''
 replace = '''        if (0) {
             s->holding = 0;'''
@@ -1551,7 +1551,9 @@ id = "174"
 name = "hold on a frame-updated input: the value's old t"
 test = "sig"
 why = "T16: a hold on a mux or a latch of a still hand would never complete."
-find = '                    else if (n->kns[0] > 0 && g->t_known > v.t && ysig__test(n, x, 0)) v.t = g->t_known;'
+find = '''                    else if (n->kns[0] > 0 && g->t_known > v.t &&
+                             (ysig__test(n, x, 0) || ysig__det_keeps(n, (const ysig__det_st*)n->st, x)))
+                        v.t = g->t_known;'''
 replace = '                    else (void)0;'
 
 [[mutant]]
@@ -2509,12 +2511,12 @@ name = "a failing value before the arm readies only a detect with a hold"
 test = "sig"
 note = "0.7.0: only a graph with no window reaches this (test_late_no_window, the O3 loop)."
 why = "O3: a value earlier than the arm is before it: no hit and no hold start, but its failure makes any detect ready again (test_arm_repro O3: a fresh detect hits at 35 ms)."
-find = '''        if (!r) {
+find = '''        if (!r && !ysig__det_keeps(n, s, v)) {
             s->holding = 0;
             if (!ysig__test(n, v, -n->p[3])) { s->ready = 1; s->fired = 0; }
         }
         return;'''
-replace = '''        if (n->kns[0] > 0 && !r) {
+replace = '''        if (n->kns[0] > 0 && !r && !ysig__det_keeps(n, s, v)) {
             s->holding = 0;
             if (!ysig__test(n, v, -n->p[3])) { s->ready = 1; s->fired = 0; }
         }
@@ -3260,3 +3262,122 @@ test = "sig"
 why = "The third review of bdb8ff1 (the reviewer's rc.c, rc2.c): a recenter passed 12 ms keys at 20 ms; a late count at 15 ms is kept with a barrier after the recenter and erased without one (test_v2_recenter_key: 2, not 1), and a run again from the flush's image differs from the same calls in time order (3, not 2)."
 find = "    s->t_org = ysig__kt(g, g->tk);"
 replace = "    s->t_org = t_ns;"
+
+[[mutant]]
+id = "394"
+name = "v0.8.0: a late input before a plain disarm does not note the disarm"
+test = "sig"
+why = "Gap 1: an arm that closes the disarm's open gap into its group would count nothing, though R differs (test_late, the plain-disarm loop v 0 and 2: 0, not 1)."
+find = "        else if (dis != UINT64_MAX && cu->calls[dis % C].cseq > cu->dis_open) cu->dis_open = cu->calls[dis % C].cseq;"
+replace = ""
+
+[[mutant]]
+id = "395"
+name = "v0.8.0: an input after the noted disarm does not close its gap"
+test = "sig"
+why = "Gap 1: the trial's arm after the next frame would count late_unverified for a gap the frame closed in no group (test_late, the gap 1 repro: 1, not 0)."
+find = "        else if (at != UINT64_MAX && ysig__input_t(&c->e, &ti)) break;   /* closed in no group */"
+replace = "        else if (0) break;"
+
+[[mutant]]
+id = "396"
+name = "v0.8.0: a barrier keeps the noted disarm"
+test = "sig"
+why = "Gap 1: a flush ends the gap in no group; the arm after it would count (test_late, the plain-disarm loop v 3: 1, not 0)."
+find = "    if (g->cu) g->cu->dis_open = 0;   /* it ends a gap R opened again, in no group */"
+replace = ""
+
+[[mutant]]
+id = "397"
+name = "v0.8.0: the arm decides but never counts"
+test = "sig"
+why = "Gap 1: an arm right after a late input before a plain disarm makes R differ (test_late, the plain-disarm loop v 0: 0, not 1)."
+find = "    if (s == cu->c_head) g->st.late_unverified++;"
+replace = "    if (0) g->st.late_unverified++;"
+
+[[mutant]]
+id = "398"
+name = "v0.8.0: ysig_arm() does not decide the open gap"
+test = "sig"
+why = "Gap 1: no count at all for the case R differs (test_late, the plain-disarm loop v 0: 0, not 1)."
+find = "    ysig__dis_open_arm(g);"
+replace = ""
+
+[[mutant]]
+id = "399"
+name = "v0.8.0: a running hold's band is the test itself"
+test = "sig"
+why = "Gap 2: a sample past the level inside the band would end the hold (test_hold_hysteresis: 151 ms, not 100 ms)."
+find = "    return s->holding && ysig__test(n, v, -n->p[3]);"
+replace = "    return s->holding && ysig__test(n, v, 0);"
+
+[[mutant]]
+id = "400"
+name = "v0.8.0: the band applies when not holding"
+test = "sig"
+expect = "survived"
+note = "Equivalent in ysig__det_eval(): a detect that is not holding becomes ready again only when the value leaves the band, with or without the guard. On a frame-updated input it moves a failing value's t to the known time, which only the detect's sink time sees; no result reads it. The guard keeps 0.7.x's path for a detect that is not holding."
+why = "Gap 2: a value in the band would keep a hold that never started, so a detect could not become ready again (test_hold_hysteresis, the band does not start a hold)."
+find = "    return s->holding && ysig__test(n, v, -n->p[3]);"
+replace = "    return ysig__test(n, v, -n->p[3]);"
+
+[[mutant]]
+id = "401"
+name = "v0.8.0: a sample in the band ends the running hold"
+test = "sig"
+why = "Gap 2: the sample path's hold would restart (test_hold_hysteresis: 151 ms, not 100 ms)."
+find = "        } else if (!ysig__det_keeps(n, s, v)) {"
+replace = "        } else {"
+
+[[mutant]]
+id = "402"
+name = "v0.8.0: a value before the arm in the band ends the hold"
+test = "sig"
+note = "Only a graph with no window reaches this (test_late_no_window, v 4)."
+why = "Gap 2: a report earlier than the arm, inside the band, would end a running hold, where a value after the arm would not (test_late_no_window v 4: no hit, not 600 ms)."
+find = "        if (!r && !ysig__det_keeps(n, s, v)) {"
+replace = "        if (!r) {"
+
+[[mutant]]
+id = "403"
+name = "v0.8.0: a frame's hold clock stops in the band"
+test = "sig"
+why = "Gap 2: on a frame-updated input a still value in the band would keep its old t, and the hold would never complete (test_hold_hysteresis, the mux: no hit)."
+find = "                             (ysig__test(n, x, 0) || ysig__det_keeps(n, (const ysig__det_st*)n->st, x)))"
+replace = "                             (ysig__test(n, x, 0)))"
+
+[[mutant]]
+id = "404"
+name = "v0.8.0: a source ignores its code"
+test = "sig"
+why = "Gap 3: a by-code source would take both eyes (test_source_code: 3 takers, not 2)."
+find = '''
+           (n->p[6] == 0 || e->code == (uint32_t)n->p[7]);'''
+replace = '''
+           1;'''
+
+[[mutant]]
+id = "405"
+name = "v0.8.0: every source matches its code"
+test = "sig"
+why = "Gap 3: an any-code source (by_code 0, code 0) would take the left eye only (test_source_code: 1 taker for the right eye, not 2)."
+find = '''
+           (n->p[6] == 0 || e->code == (uint32_t)n->p[7]);'''
+replace = '''
+           (e->code == (uint32_t)n->p[7]);'''
+
+[[mutant]]
+id = "406"
+name = "v0.8.0: by_code takes 2"
+test = "sig"
+why = "Gap 3: the check would take a by_code that is neither any nor one (test_source_code: ysig_check() of 2)."
+find = '''    { "by_code", "enum", 0, 1, 0,'''
+replace = '''    { "by_code", "enum", 0, 2, 0,'''
+
+[[mutant]]
+id = "407"
+name = "v0.8.0: a late input before a plain disarm with state calls after it is deferred too"
+test = "sig"
+why = "Gap 1: a ysig_disarm_at() after the disarm can hand out a hit that the late call voids with no count (the oracle, seed 20261123, late off, case 1905); the count must come at the late call (test_late, the plain-disarm loop v 4: 0, not 1, before the arm)."
+find = "        if (dis != UINT64_MAX && dis + 1 < cu->c_head) g->st.late_unverified++;"
+replace = "        if (0) g->st.late_unverified++;"
