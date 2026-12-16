@@ -265,6 +265,7 @@ set(YSP_EXAMPLES_ACROSS
     video/soundtrack.c         -
     color/patch.c              -
     eye/mouse_gaze.c           -
+    eye/trial_fixation_check.c -
     layout/trial_instructions.c -
     eye/webcam.c               -)
 
@@ -1049,6 +1050,9 @@ if(TARGET SDL3::SDL3 AND YSP_BUILD_EXAMPLES)
     # ysp/eye.h's mouse emulation in a window: the mouse as the gaze, a
     # calibration the frame loop draws, a gaze-contingent dot.
     ysp_add_program(eye_mouse_gaze examples/eye/mouse_gaze.c rig devices)
+    # A pre-trial fixation check: the emulation's gaze events through a
+    # ysp/sig.h graph (lowpass, distance, a hold and a break), D20's retry.
+    ysp_add_program(trial_fixation_check examples/eye/trial_fixation_check.c rig devices)
     # The webcam gaze backend of ysp/eye.h, frames from SDL3's camera
     # (docs/eye.md, "Webcam"): calibrate, validate, draw the gaze.
     ysp_add_program(eye_webcam examples/eye/webcam.c rig devices)

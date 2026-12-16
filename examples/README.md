@@ -8,7 +8,8 @@ their program name (`YSP_EXAMPLES_ACROSS` in `CMakeLists.txt`):
 `rdk/gfx_rdk.c`, `rdk/gfx_rdk_bench.c`, `rdk/trial_rdk.c`, `timeline/gfx_trial.c`,
 `layout/gfx_layout.c`, `layout/trial_instructions.c`,
 `video/trial_movie.c`, `device/photodiode_check.c`,
-`device/trial_eeg_triggers.c`, `timeline/trial_scanner_sync.c` and the
+`device/trial_eeg_triggers.c`, `timeline/trial_scanner_sync.c`,
+`eye/trial_fixation_check.c` and the
 `response/trial_*.c`; `net/labstreamer_flip.c` is `net_labstreamer_flip`,
 `audio/av_sync.c` is `audio_av_sync`, `color/patch.c` is `color_patch`
 and `gfx/gamma_null.c` is `gfx_gamma_null`.
@@ -120,6 +121,7 @@ Rules:
 | Program | Shows | Headers | Run | Needs |
 |---|---|---|---|---|
 | `eye_check` | An EyeLink on the ysp_rt clock: the model and library, then each second the rate, the latency, the BRACKET map minus the SDK map, both maps' evidence, the newest gaze; a mark each second; the EDF copied back | eye | `eye_check` (CI: exit 2, no libeyelink_core); `eye_check --dummy`; `eye_check --seconds 60 --edf ysp01 --out ysp01.edf` | the EyeLink Developers Kit; a tracker, except with `--dummy` |
+| `trial_fixation_check` | A fixation check before each trial and D20's retry: gaze from the mouse emulation through a ysp/sig.h graph (lowpass, distance, a hold and a break), fixate, cue, back to fixate on a break, a timeout and a visit limit; `--sim` checks each hit against a closed-form step response; `--edge` gives the hold's delay near the region's edge | eye, sig, screen, gfx | `trial_fixation_check --sim` (CI, also `--rate 2000 --order 2` and `--cutoff 0 --noise 2`); `trial_fixation_check --sim --edge`; `trial_fixation_check --out fix.csv` | SDL3, ANGLE |
 
 ## dpx
 

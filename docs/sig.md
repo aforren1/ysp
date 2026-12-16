@@ -314,6 +314,179 @@ ysig_frame(&g, &(ysig_frame_in){ f.index, f.onset, bt, ytl_values(&tl), n_channe
 A late frame shows the value for its own base time (F22). Set the phases
 of a new block with `ysig_set_data()`.
 
+### Check fixation before a trial
+
+Use a lowpass, a distance and two detects. The participant must keep the
+gaze in a region around the fixation point for a hold time before the
+trial starts. A break during the cue sends the trial back to the
+fixation state (experiment_format.md D20: fixate, held, cue, broke,
+fixate, with a visit limit and a timeout). The example is
+`examples/eye/trial_fixation_check.c`. It takes the gaze from ysp/eye.h's
+mouse emulation. A real tracker sends the same GAZE events.
+
+1. Write the graph:
+
+   ```c
+   n[GAZE]  = ysig_node_of(YSIG_OP_ROLE, -1, -1);   /* adapter: eye source, GAZE, 2 lanes */
+   n[LP]    = YSIG_NODE(YSIG_OP_LOWPASS, GAZE, -1, .p = { [YSIG_LOWPASS_CUTOFF] = 30,
+                        [YSIG_LOWPASS_ORDER] = 1, [YSIG_LOWPASS_RATE] = 1000 });
+   n[DIST]  = YSIG_NODE(YSIG_OP_DISTANCE, LP, -1, .p = { [YSIG_DISTANCE_POINT_X] = fx,
+                        [YSIG_DISTANCE_POINT_Y] = fy });
+   n[HELD]  = YSIG_NODE(YSIG_OP_DETECT, DIST, -1, .name = "held", .p = {
+                        [YSIG_DETECT_TEST] = YSIG_TEST_LE, [YSIG_DETECT_LEVEL] = 72,
+                        [YSIG_DETECT_HOLD] = 0.3, [YSIG_DETECT_START] = 1 });
+   n[BROKE] = YSIG_NODE(YSIG_OP_DETECT, DIST, -1, .name = "broke", .p = {
+                        [YSIG_DETECT_TEST] = YSIG_TEST_GE, [YSIG_DETECT_LEVEL] = 90,
+                        [YSIG_DETECT_START] = 1, [YSIG_DETECT_ENTRY] = YSIG_ENTRY_NOW });
+   ```
+
+   Put the filter before the distance. Then the two detects and the
+   gaze dot see the same signal.
+
+2. Send one eye only. A source cannot select by `yin_event.code`, so a
+   binocular tracker gives each sample two times. The example sets
+   `yeye_mouse_desc.eyes = YEYE_LEFT`.
+
+3. Open the graph with a window (`catchup_frames` 8 and `catchup_ns`
+   from the player's rule: the lateness bound plus three frames, over
+   7/8). Step 6 arms "held" at a break's time, which is in the past.
+   Samples that arrive after a frame with a later onset also run the
+   window again.
+
+4. At each frame, give the newest gaze sample's time as the poll, not
+   the clock. The tracker's samples lag. A poll at the clock lets the
+   lowpass view and a hold run ahead of the samples.
+
+5. Take only the hits that the complete gaze decides:
+
+   ```c
+   complete = max(newest_gaze_t - 1, clock - lateness_bound);
+   n = ysig_detected_to(&g, hits, cap, complete);
+   ```
+
+   A timed exit (the timeout, the end of the cue) is also taken only
+   when `complete` is at or after its time. Without a filter, a frame
+   completes a hold at its onset. With `ysig_detected()`, a sample that
+   arrives later and breaks the hold comes too late: the cue has started.
+   The example's scenario `late_exit` shows this.
+
+6. Arm the next detect at the hit's time (`ysig_arm(&g, BROKE, t_hit)`
+   after "held"; `ysig_arm(&g, HELD, t_hit)` after "broke"). Ignore a
+   hit before the state's entry (D20 rule 3).
+
+7. Use entry `now` on "broke". The sample that ends a hold is tested
+   after the hold ends. A gaze that jumps far out at that sample is out of
+   the break region when "broke" arms. With entry `arm`, the detect waits
+   for an entry and never fires. The scenario `leave_at_end` shows this.
+
+8. End a trial with `ysig_disarm_at(&g, node, t_exit)`, not
+   `ysig_disarm()`. A plain disarm takes the input's time. That time is
+   behind the frame just made, so the disarm becomes a late call, and
+   the samples after it count as `late_unverified` (9 in 6 trials at
+   2 ms latency). The player stops on that count.
+
+9. Use two radii, not hysteresis. Hysteresis only sets when a detect is
+   ready again. It does not keep a hold from breaking: one sample past
+   the level by less than the hysteresis starts the hold again. The
+   example's break region is 0.5 deg larger than the fixation region
+   (2.0 and 2.5 deg). `--hysteresis 10` gives the same results as 0.
+
+#### Choose the cutoff
+
+The lowpass delays each hit. A first-order section crosses the level
+`r` after `ln(D0 / r) / (2 pi fc)` for a step of `D0` past the
+landing point. Two sections cross where `exp(-x) (1 + x) = r / D0`,
+`x = 2 pi fc t`. The delay grows with the jump's size. The table uses
+steps. A real saccade takes tens of milliseconds, so check the delay
+with your tracker's data before you choose a cutoff.
+
+Delay of each hit past the true time, ms. `--sim`, pass 0 (no noise),
+1 kHz unless stated. "Held": an 8 deg jump to 0.36 deg from the point,
+minus the entry plus 0.3 s. "Held after 20 deg": a jump back from 20
+deg. "Broke": a jump from 0.22 deg to 5.83 deg, minus the jump.
+
+| Filter | Held | Held after 20 deg | Broke |
+|---|---|---|---|
+| None | 0.33 | 0.00 | 1.00 |
+| None, 2 kHz | 0.33 | 0.00 | 0.50 |
+| 100 Hz, order 1 | 2.33 | 3.00 | 1.00 |
+| 60 Hz, order 1 | 4.33 | 6.00 | 2.00 |
+| 30 Hz, order 1 | 8.33 | 12.00 | 3.00 |
+| 30 Hz, order 1, 2 kHz | 8.33 | 12.00 | 3.00 |
+| 15 Hz, order 1 | 16.33 | 24.00 | 6.00 |
+| 60 Hz, order 2 | 7.33 | 9.00 | 4.00 |
+| 30 Hz, order 2 | 14.33 | 20.00 | 8.00 |
+| 15 Hz, order 2 | 29.33 | 40.00 | 15.67 |
+
+The formula gives 8.17 ms for the 30 Hz "held" step (288 px to 13 px,
+level 72 px) and 2.76 ms for its "broke" step. The rest is the sample
+grid. In pass 1 (6 px noise, 5 % dropout, 5 ms latency) each hit is
+within 1 sample of pass 0.
+
+#### Noise near the edge
+
+`--sim --edge` puts the gaze a set distance inside the region's edge,
+with 6 px of noise (standard deviation, each axis), 5 % dropout and 5 ms
+latency, 20 trials per distance. The table gives the trials that held
+within the 2 s timeout and the mean delay past the entry plus 0.3 s, ms.
+
+| Filter | 24 px | 16 px | 12 px | 8 px | 4 px | 2 px |
+|---|---|---|---|---|---|---|
+| None | 20, 0.8 | 20, 295 | 0 | 0 | 0 | 0 |
+| 60 Hz, order 1 | 20, 6.2 | 20, 7.3 | 20, 8.3 | 20, 28.7 | 0 | 0 |
+| 30 Hz, order 1 | 20, 12.5 | 20, 14.5 | 20, 16.2 | 20, 18.0 | 11, 404 | 0 |
+| 15 Hz, order 1 | 20, 24.0 | 20, 28.5 | 20, 32.0 | 20, 35.1 | 20, 79.3 | 5, 786 |
+| 30 Hz, order 2 | 20, 20.0 | 20, 22.3 | 20, 24.1 | 20, 27.1 | 20, 63.6 | 9, 427 |
+| 15 Hz, order 2 | 20, 41.0 | 20, 45.9 | 20, 49.8 | 20, 54.1 | 20, 65.6 | 20, 138 |
+
+With no filter, a gaze 16 px inside the edge needs about 0.3 s more to
+hold, and 12 px never holds. The same noise breaks a fixation that rests
+9 px inside the break region (the scenario "drift"). For that check, the
+example's CI line without a filter uses `--noise 2`. Make the region at
+least 3 to 4 noise standard deviations, after the filter, larger than
+the gaze's scatter, or filter more and accept the delay.
+
+#### Cost
+
+The signal path a frame (feed, frame, `ysig_detected_to` and the exits),
+microseconds, p50 (p99, the largest of the runs). Linux desktop, i5-14500, Release (`linux`
+preset, `-O3`), governor `performance`, load average 0.3 to 0.7, pinned
+to one core (`taskset -c 2`), virtual clock, frames back to back at
+60 Hz on the SIM display, `catchup_frames` 8; 3 to 5 runs, the range of
+p50 under 1 %. sig.h 0.7.2, eye.h 0.6.1, 2026-12-15.
+
+| Configuration | Events a frame | Latency 0 | Latency 2 ms | Latency 5 ms | Latency 10 ms |
+|---|---|---|---|---|---|
+| 1 kHz, 30 Hz order 1 | 17 | 1.85 (6.4) | 4.96 (10.4) | 6.16 (15.1) | 9.04 (13.7) |
+| 2 kHz, 30 Hz order 1 | 33 | 3.35 (10.2) | 10.4 (19.0) | 14.5 (24.3) | 24.0 (38.5) |
+| 1 kHz, no filter | 17 | 1.70 (6.0) | | 5.78 (9.7) | |
+| 2 kHz, no filter | 33 | 3.06 (9.5) | | 13.8 (20.9) | |
+| 1 kHz, 30 Hz order 2 | 17 | 1.97 (6.5) | | 6.24 (11.9) | |
+| 2 kHz, 30 Hz order 2 | 33 | 3.56 (10.0) | | 14.7 (24.5) | |
+
+The columns with latency also have 6 px noise and 5 % dropout. The
+largest frame in any run was 41 us.
+
+The lead of the frame's onset over the newest sample is the knob, and
+the tracker's latency is only part of it. A frame is keyed at its onset.
+A sample stamped before that onset that arrives after the frame is a
+late call: the graph runs the window again from a checkpoint. The cost
+grows with the lead and with the rate squared (more samples, each one
+running more samples again). In `--sim` the frames run back to back, so
+the lead is the latency knob only. In a real frame loop, `yscr_begin()`
+returns about one period before the onset, so the lead is about 17 ms
+at 60 Hz even with no tracker latency:
+
+| Run | 1 kHz | 2 kHz |
+|---|---|---|
+| `--sim --latency-ms 17 --noise 0 --dropout 0`, pinned | 12.6 (18.3) | 38.0 (47.8) |
+| A window, X11 at 60 Hz, latency 0, not pinned, 351 frames | 20.0 (41.5) | 53.2 (83.4) |
+
+Both fit a 2 ms frame (500 Hz). Every such frame also counts in
+`late_poll` (in the window, 345 of 351 frames, at most 18 ms), so for a
+frame loop that count is not an alarm. Under AddressSanitizer
+(`sanitizers` preset) the `--sim` 1 kHz, 2 ms case costs 64 us p50.
+
 ### Check a run by replay
 
 Set `desc.journal`. It gets every call that changes the graph: reset, set,

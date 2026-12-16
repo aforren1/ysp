@@ -204,6 +204,11 @@ For a tracker whose gaze is not in display pixels (a scene camera), set
 homography to the display surface. It runs on the reader thread for each
 valid point and each calibration target.
 
+For a fixation check before a trial (a region and a hold, a retry on a
+break), send the gaze events (`desc.gaze_events`) to a ysp/sig.h graph:
+see [sig.md](sig.md), "Check fixation before a trial", and
+`examples/eye/trial_fixation_check.c`.
+
 ## How-to: run a program without a tracker
 
 The mouse emulation gives the program a tracker that follows a position
