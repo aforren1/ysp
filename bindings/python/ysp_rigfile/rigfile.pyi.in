@@ -61,6 +61,8 @@ class _Eye(TypedDict):
     workers: int | None
     cpus: list[int]
     edf: bool
+    commands: list[str]
+    restore: list[str]
 
 class _Din(TypedDict):
     box: int

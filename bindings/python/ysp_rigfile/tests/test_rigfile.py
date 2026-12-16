@@ -410,10 +410,12 @@ def test_eye_and_dpx_roles():
     p = yr.parse(EYEDPX)
     assert p.role("eye")["family"] is yr.Family.EYELINK and p.role("eye")["dpx"] is None
     assert p.role("eye")["eye"] == {"host": "100.1.1.1", "port": 0, "serial": "", "clock": ye.Clock.SDK,
-                                    "max_width": 0.002, "tcp": False, "camera": "", "camera_size": None, "threads": None, "workers": None, "cpus": [], "edf": True}
+                                    "max_width": 0.002, "tcp": False, "camera": "", "camera_size": None, "threads": None, "workers": None, "cpus": [], "edf": True,
+                                    "commands": [], "restore": []}
     assert p.role("eye")["eye"]["clock"] is ye.Clock.SDK
     assert p.role("neon")["eye"] == {"host": "192.168.1.20", "port": 8080, "serial": "MOD-7",
-                                     "clock": ye.Clock.BRACKET, "max_width": None, "tcp": True, "camera": "", "camera_size": None, "threads": None, "workers": None, "cpus": [], "edf": True}
+                                     "clock": ye.Clock.BRACKET, "max_width": None, "tcp": True, "camera": "", "camera_size": None, "threads": None, "workers": None, "cpus": [], "edf": True,
+                                    "commands": [], "restore": []}
     assert p.role("core")["family"] is yr.Family.PUPIL_CORE and p.role("core")["eye"]["port"] == 50020
     v = p.role("vpixx")
     assert v["family"] is yr.Family.DPX and v["eye"] is None and v["pulse"] == 0.001
@@ -458,6 +460,49 @@ def test_edf_option():
     with pytest.raises(yr.Error, match="roles.core.options.edf"):
         yr.parse(EYEDPX.replace('"pupil_core:[2001:db8::1]:50020"}', '"pupil_core:[2001:db8::1]:50020", "options": {"edf": false}}'))
     assert p.hash == h0
+
+
+def test_commands_and_restore():
+    # 0.11.0.0: an eyelink role's commands and restore lists, a pupil_core
+    # role's commands; desc() gives them to ysp.eye.Tracker (ysp-eye 0.7.0)
+    ye = pytest.importorskip("ysp.eye")
+    p = yr.parse(EYEDPX)
+    h0, t0 = p.hash, p.text
+    p.set_option("eye", "commands", ["calibration_type = HV5", "sample_rate = 500"])
+    p.set_option("eye", "restore", ["sample_rate"])
+    p.set_option("core", "commands", ["C"])
+    e = p.role("eye")["eye"]
+    assert e["commands"] == ["calibration_type = HV5", "sample_rate = 500"] and e["restore"] == ["sample_rate"]
+    assert p.role("core")["eye"]["commands"] == ["C"] and p.role("neon")["eye"]["commands"] == []
+    assert '"restore": ["sample_rate"]' in p.text and p.hash != h0
+    q = yr.parse(p.text)
+    assert q.hash == p.hash and q.role("eye")["eye"]["restore"] == ["sample_rate"]
+    d = p.desc("eye")
+    assert d["commands"] == ["calibration_type = HV5", "sample_rate = 500"] and d["restore"] == ["sample_rate"]
+    assert "restore" not in p.desc("core") and p.desc("core")["commands"] == ["C"]
+    assert "commands" not in p.desc("neon")
+    # the Tracker takes the desc's lists as they are (the fake library)
+    ye.fake_reset()
+    t = ye.Tracker(**d, fake=True, no_elevate=True)
+    try:
+        assert t.wait_running(2)
+        assert list(t.saved()) == ["sample_rate"] and t.stats()["commands_failed"] == 0
+    finally:
+        t.close()
+    with pytest.raises(ValueError, match="roles.core.options.restore: family pupil_core has no restore"):
+        p.set_option("core", "restore", ["x"])
+    with pytest.raises(ValueError, match="roles.neon.options.commands: family pupil_neon has no commands"):
+        p.set_option("neon", "commands", ["x"])
+    with pytest.raises(ValueError, match=r"roles.eye.options.restore: \[0\] is not a variable's name"):
+        p.set_option("eye", "restore", ["sample rate"])
+    with pytest.raises(ValueError, match="roles.eye.options.commands: must be a list of commands, at least one"):
+        p.set_option("eye", "commands", [])
+    with pytest.raises(ValueError, match=r"roles.eye.options.commands: \[0\] is not a command"):
+        p.set_option("eye", "commands", ["a\nb"])
+    p.set_option("eye", "commands", None)
+    p.set_option("eye", "restore", None)
+    p.set_option("core", "commands", None)
+    assert p.hash == h0 and p.text == t0
 
 
 def test_eye_and_dpx_refusals_name_the_field():
@@ -570,7 +615,8 @@ def test_mouse_and_webcam_roles(tmp_path):
     p = yr.parse(MOUSECAM)
     assert p.role("emu")["family"] is yr.Family.MOUSE and p.role("cam")["family"] is yr.Family.WEBCAM
     assert p.role("emu")["eye"] == {"host": "", "port": 0, "serial": "", "clock": ye.Clock.BRACKET,
-                                    "max_width": None, "tcp": False, "camera": "", "camera_size": None, "threads": None, "workers": None, "cpus": [], "edf": True}
+                                    "max_width": None, "tcp": False, "camera": "", "camera_size": None, "threads": None, "workers": None, "cpus": [], "edf": True,
+                                    "commands": [], "restore": []}
     e = p.role("cam")["eye"]
     assert e["camera"] == "Integrated Camera: Integrated C" and e["camera_size"] == (1280, 720)
     assert e["threads"] == 3 and e["workers"] == 1 and e["cpus"] == [2, 5, 64]

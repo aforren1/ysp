@@ -8,7 +8,9 @@
  * ysp/eye.h (declarations: its glue fills a desc only) come after it, and
  * this header again adds the glue, which fills both descs. v0.8.0: the
  * mouse and webcam families and yrig_eye_cam_desc(). v0.9.0: an eyelink
- * role's edf option, which no desc carries (yrig_eye.edf_off). */
+ * role's edf option, which no desc carries (yrig_eye.edf_off). v0.11.0:
+ * the commands and restore lists, which reach yeye_desc.commands and
+ * .restore. */
 #define YSP_RIGFILE_IMPLEMENTATION
 #include "ysp/rigfile.h"
 #define YSP_DPX_IMPLEMENTATION
@@ -134,6 +136,18 @@ int main(void) {
             g_api.set_option(&g_prof, "gaze", "edf", "false", err, sizeof err) != YRIG_ERR_FORMAT)
             return 10;
         if (!g_api.remove(&g_prof, "gaze")) return 10;
+    }
+    {   /* v0.11.0: the commands and restore lists into the desc */
+        yeye_desc e;
+        memset(&e, 0, sizeof e);
+        if (g_api.bind(&g_prof, "gaze", YRIG_FAMILY_EYELINK, "eyelink:100.1.1.1") != YRIG_OK ||
+            g_api.set_option(&g_prof, "gaze", "commands", "[\"a = 1\", \"b = 2\"]", err, sizeof err) != YRIG_OK ||
+            g_api.set_option(&g_prof, "gaze", "restore", "[\"sample_rate\"]", err, sizeof err) != YRIG_OK ||
+            g_glue.eye_desc(&g_prof, "gaze", &e, err, sizeof err) != YRIG_OK || !e.commands || strcmp(e.commands, "a = 1\nb = 2") != 0 ||
+            !e.restore || strcmp(e.restore, "sample_rate") != 0 || sizeof g_prof.role[0].eye.commands != 1024 ||
+            sizeof g_prof.role[0].eye.restore != 512 || g_api.hash(&g_prof, hash) != YRIG_OK)
+            return 11;
+        if (!g_api.remove(&g_prof, "gaze")) return 11;
     }
     {   /* v0.6.0: a signal, written and hashed */
         yrig_signal* s = g_api.add_signal(&g_prof, "hand");

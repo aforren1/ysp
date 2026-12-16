@@ -16,7 +16,7 @@ function test_mex_rigfile()
     addpath(here);
     [bv, hv] = ysp_rigfile('version');
     fprintf('ysp_rigfile %s (ysp/rigfile.h %s)\n', bv, hv);
-    check(strcmp(bv, '2.4.2'), 'version');
+    check(strcmp(bv, '2.5.0'), 'version');
 
     % ---- names in ----
     p = ysp_rigfile('new', 'booth-2');
@@ -109,6 +109,36 @@ function test_mex_rigfile()
     ysp_rigfile('set_option', ep, 'gaze', 'edf', []);
     g = ysp_rigfile('role', ep, 'gaze');
     check(g.eye.edf && strcmp(ysp_rigfile('hash', ep), h0), 'edf: removed, the old hash');
+    % ---- commands and restore lists (2.5.0, ysp/rigfile.h v0.11.0) ----
+    check(iscell(g.eye.commands) && isempty(g.eye.commands) && iscell(nr.eye.restore) && isempty(nr.eye.restore), ...
+          'lists: empty cells when not stated');
+    ysp_rigfile('set_option', ep, 'gaze', 'commands', {'calibration_type = HV5', 'sample_rate = 500'});
+    ysp_rigfile('set_option', ep, 'gaze', 'restore', '["sample_rate"]');
+    g = ysp_rigfile('role', ep, 'gaze');
+    check(isequal(g.eye.commands, {'calibration_type = HV5', 'sample_rate = 500'}) && isequal(g.eye.restore, {'sample_rate'}) && ...
+          ~isempty(strfind(ysp_rigfile('text', ep), '"restore": ["sample_rate"]')) && ~strcmp(ysp_rigfile('hash', ep), h0), ...
+          'lists: set from a cell and from JSON, read as cell rows, a new hash');
+    gd = ysp_rigfile('desc', ep, 'gaze');
+    check(isequal(gd.commands, g.eye.commands) && isequal(gd.restore, {'sample_rate'}), 'lists: in the desc');
+    nd = ysp_rigfile('desc', ep, 'neon');
+    check(~isfield(nd, 'commands') && ~isfield(nd, 'restore'), 'lists: not in a desc without them');
+    expect_error('ysp_rigfile:format', @() ysp_rigfile('set_option', ep, 'neon', 'commands', {'x'}));
+    expect_error('ysp_rigfile:format', @() ysp_rigfile('set_option', ep, 'gaze', 'restore', {'sample rate'}));
+    expect_error('ysp_rigfile:format', @() ysp_rigfile('set_option', ep, 'gaze', 'commands', {}));
+    expect_error('ysp_rigfile:arg', @() ysp_rigfile('set_option', ep, 'gaze', 'commands', {1}));
+    if exist('ysp_eye', 'file') == 3
+        % ysp_eye takes the desc's cells as they are (the fake library)
+        gd.fake = true;
+        gd.no_elevate = true;
+        gh = ysp_eye('open', gd);
+        check(ysp_eye('wait_running', gh, 3), 'ysp_eye: the role with lists RUNNING: %s', ysp_eye('error', gh));
+        [~, names] = ysp_eye('saved', gh);
+        check(isequal(names, {'sample_rate'}), 'ysp_eye: the restore list saved');
+        ysp_eye('close', gh);
+    end
+    ysp_rigfile('set_option', ep, 'gaze', 'commands', []);
+    ysp_rigfile('set_option', ep, 'gaze', 'restore', []);
+    check(strcmp(ysp_rigfile('hash', ep), h0), 'lists: removed, the old hash');
     % ---- mouse and webcam roles (2.2.0) ----
     mp = ysp_rigfile('parse', ['{"format": "ysp-rig 1", "rig": "r", "written": "2026-12-14T00:00:00Z", "roles": {' ...
         '"emu": {"family": "mouse", "key": "mouse:"}, ' ...

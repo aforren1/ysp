@@ -768,6 +768,11 @@ without them.
 | Time | At most 16 x 500 ms more for a connect to a tracker that answers nothing; the fake's commands answer in 1 ms | The connect's own command has the same bound |
 | Instance | `char cc_text[16][241]`, `char cc_reply[16][128]`, `int cc_rc[16]` and two counts: 5,976 bytes (`sizeof(yeye_tracker)` 390,032 to 396,008 bytes; gcc 12, x86-64). `yeye_stats.commands_failed` fills padding (`yeye_stats` stays 336 bytes) | Fixed size, no allocation. A reply is cut to 127 characters in its record |
 
+A rig profile keeps the list per role: the option `commands` on an
+`eyelink` or `pupil_core` role (`ysp/rigfile.h` v0.11.0; docs/device.md,
+"Reference: eye tracker and VPixx roles"), and `restore` on an `eyelink`
+role.
+
 Pupil Core's `T <s>` sets pupil time. As a connect command it would move
 pupil time at each connect; eye.h's clock map starts again at each
 connect, so the map stays right, but Capture's recordings would hold
@@ -1767,6 +1772,9 @@ None of this ran. On the rig, with the example:
   EDF on an EyeLink role and copies it into the data set at the end
   (docs/player.md, "The tracker's file"; rig option `edf` in
   `ysp/rigfile.h` v0.9.0). It copies no Pupil Labs recording.
+  `ysp/rigfile.h` v0.11.0 keeps a role's `commands` (`eyelink`,
+  `pupil_core`) and `restore` (`eyelink`) as rig options, and
+  `yrig_eye_desc()` puts them in `desc.commands` and `desc.restore`.
 - **The TRACKPixx.** No backend and no rig-profile family: it needs an
   `ysp/eye.h` backend on libdpx's TPx functions first (decided
   2026-12-13, user).

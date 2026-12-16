@@ -430,6 +430,8 @@ sink).
    rigfile_profile --option gaze clock sdk
    rigfile_profile --option gaze max_width_s 0.002
    rigfile_profile --option gaze edf false
+   rigfile_profile --option gaze commands '["calibration_type = HV9", "sample_rate = 1000"]'
+   rigfile_profile --option gaze restore '["sample_rate", "screen_pixel_coords"]'
    rigfile_profile --option io din '{"box": 255, "sync": 256, "active_low": 0}'
    rigfile_profile --option io model VIEWPixx
    rigfile_profile --option io pixel_mode rgb
@@ -440,7 +442,13 @@ sink).
    The load's checks refuse a bad value before the write and name the
    field (exit 1). `edf false` (v0.9.0) tells the program not to open
    the tracker's EDF file; without it, the player opens one and copies it
-   into the data set (docs/player.md, "The tracker's file"). In Python, `Profile.set_option("io", "din", {...})`
+   into the data set (docs/player.md, "The tracker's file").
+   `commands` (v0.11.0, `eyelink` and `pupil_core`) are the settings that
+   the tracker needs for the whole session. `ysp/eye.h` sends them at
+   every connect, a reconnect too (docs/eye.md, "Connect commands").
+   `restore` (v0.11.0, `eyelink`) names the variables that `ysp/eye.h`
+   reads at the first connect and writes back at the close (docs/eye.md,
+   "Save and restore"). In Python, `Profile.set_option("io", "din", {...})`
    does the same; in MATLAB, `ysp_rigfile('set_option', p, 'io', 'din',
    struct(...))`. Both call `yrig_set_option()`. A dpx `pulse_s` is not
    an option: add it to the file in a text editor.
@@ -495,9 +503,9 @@ The header's "OTHER HEADERS' FAMILIES" section is the full reference.
 
 | Family | Key | Options | Fills |
 |---|---|---|---|
-| `eyelink` | `eyelink:<IPv4>` | `clock` (`bracket` or `sdk`), `max_width_s`, `edf` (`true` or `false`; `true` is the default and is not written) | `yeye_desc` `backend`, `address`, `role`, `clock`, `max_width_ns`. `edf` is not a desc field: the program reads `r->eye.edf_off` |
+| `eyelink` | `eyelink:<IPv4>` | `clock` (`bracket` or `sdk`), `max_width_s`, `edf` (`true` or `false`; `true` is the default and is not written), `commands` and `restore` (v0.11.0: lists of strings) | `yeye_desc` `backend`, `address`, `role`, `clock`, `max_width_ns`, `commands`, `restore`. `edf` is not a desc field: the program reads `r->eye.edf_off` |
 | `pupil_neon` | `pupil_neon:<host>:<port>[/<serial>]` | `max_width_s`, `tcp` | `backend`, `address`, `port`, `role`, `max_width_ns`, `neon_tcp`, `serial` |
-| `pupil_core` | `pupil_core:<host>:<port>` | `max_width_s` | `backend`, `address`, `port`, `role`, `max_width_ns` |
+| `pupil_core` | `pupil_core:<host>:<port>` | `max_width_s`, `commands` (v0.11.0) | `backend`, `address`, `port`, `role`, `max_width_ns`, `commands` |
 | `mouse` | `mouse:` | none | `backend` and `role`; `address` NULL. `desc.mouse` stays the caller's; its `ppd` is `yrig_ppd()` |
 | `webcam` | `webcam:` or `webcam:<camera name>`, a name of at most 127 bytes with no control character | `camera_size` (`[w, h]`, 16 to 8192 each), `threads` (1 to 64), `workers` (1 or 2), `cpus` (0 to 1023, each once) | `backend` and `role`; `yrig_eye_cam_desc()` fills `max_w`, `max_h`, `threads`, `workers` and `cpus` when set, and `ppd` from `view` |
 | `dpx` | `dpx:` or `dpx:<serial>`, at most 79 bytes | `model`, `din` (`box`, `sync`, `active_low`), `debounce`, `pixel_mode` (`off`, `rgb`, `gb`, `b`), `rear`, `ceiling`, `buttons`, and `pulse_s` | `ydpx_desc` `role`, `key`, `din_custom` and its masks, `debounce`, `trigger_width_ns`; `yrig_dpx_setup()` the model check, `ydpx_pixel_mode()`, `ydpx_ppx_orient()` |
@@ -507,7 +515,12 @@ zero: the only form that libeyelink_core's `set_eyelink_address()`
 parses. `<host>` is a name or an IPv4 address (A-Z a-z 0-9 . - _), 1 to
 63 bytes; for `pupil_core` also an IPv6 address in brackets, but not a
 link-local one (`fe80::/10` needs a zone, which the key does not take).
-`<port>` is 1 to 65535 with no leading zero. A dpx `pulse_s` is 100 ns to
+`<port>` is 1 to 65535 with no leading zero. `commands` is a list of 1 to
+16 strings, each 1 to 240 bytes with no control character, at most 1023
+bytes with a newline between each two. `restore` is a list of 1 to 16
+names, each 1 to 63 of A-Z a-z 0-9 _, at most 511 bytes with a newline
+between each two. These are `yeye_open()`'s limits, so a profile that
+loads opens; an empty list is refused (leave the option out). A dpx `pulse_s` is 100 ns to
 4.294967295 s, the widths `ydpx_out_pulse()` sends. A dpx button code is
 the DIN bit + 1, `1` to `16`. A dpx `din` with `box` 0 and `sync` 0 is a
 role with no DIN input (DOUT only). An option of another family, a
@@ -824,6 +837,26 @@ the rule that follows from it.
 | `max_width_s` at a bind to `mouse` or `webcam` | Cleared | Found by the new fuzz check (a bound profile must load). `yrig_bind()` kept it for every eye family, and `mouse` and `webcam` refuse the option: an `eyelink`, `pupil_neon` or `pupil_core` role with it, bound to either, wrote a profile that did not load (v0.8.0 to v0.10.0). A probe that bound a role of each family, with all its options, to every family found no other case |
 | The check | The load's checks, in the same order, in `yrig_bind()`; no shared table | The family checks were already shared (`yrig__key_family()`, `yrig__eye_key()`, `yrig__lsl_fields_ok()`). Only the `'` refusal and the reader's string check differed |
 | Version | Patch (0.10.1) | No struct or signature changes. The load takes and refuses the same keys as v0.10.0; `yrig_bind()` takes the keys the load takes. The bindings' bind message changes: `ysp-rigfile` 0.10.1.0, MEX `ysp_rigfile` 2.4.2 |
+
+### Connect commands and restore lists (`ysp/rigfile.h` v0.11.0, 2026-12-16)
+
+`ysp/eye.h` v0.7.0 added `desc.commands` (settings sent at every
+connect) and `desc.restore` (variables read at the first connect and
+written back at the close). Which settings a tracker needs, and which
+values it must get back, are the rig's facts: the same experiment runs
+on two EyeLink rigs with other illuminator or filter settings.
+
+| Question | Decision | Why |
+|---|---|---|
+| The spelling | `"commands": ["calibration_type = HV9", ...]` and `"restore": ["sample_rate", ...]`, JSON lists of strings, in the role's `options` | One string an entry, so a command with a space or a `=` needs no escape. The canonical writer gives a list one spelling |
+| The families | `commands` on `eyelink` and `pupil_core`; `restore` on `eyelink` | As `yeye_open()`: Neon and the webcam take no commands, and only EyeLink reads a variable. The mouse emulation takes both in `ysp/eye.h` but has no tracker to set up, so the profile refuses them |
+| The checks | `yeye_open()`'s: at most 16 entries; a command 1 to 240 bytes with no control character; a name 1 to 63 of A-Z a-z 0-9 _. An empty list is refused | A profile that loads opens. A `
+` in an entry would split one command into two in `yeye_desc`'s line form. An empty list would write as no option, and the profile's bytes and hash would change at the next write |
+| The storage | `yrig_eye.commands[1024]` and `restore[512]`, the lists joined by `
+`, at the struct's end | `yeye_desc` takes this form, so `yrig_eye_desc()` points into the role and copies nothing. Fixed size, no allocation, as the rest of `yrig_profile`. The cost: `yrig_profile` 63,688 to 112,840 bytes (32 roles; GCC 12, x86-64). The full `yeye_open()` limits (16 of 240 bytes, 16 of 63) would need 3,857 and 1,024 bytes a role with the NUL, 107,040 bytes more for the profile; no rig is known that needs that much |
+| A bind | `yrig_bind()` to another family clears `commands`; to a family other than `eyelink` clears `restore` | An EyeLink command means nothing to Pupil Remote, and the reverse. A bind within the family (another Host PC) keeps both, as it keeps `clock` |
+| The glue | `yrig_eye_desc()` sets `desc.commands` and `desc.restore`, NULL when the role states none. Built against `ysp/eye.h` before v0.7.0, it refuses a role that states one | NULL, so a desc reused from another role's open does not keep that role's commands |
+| Version | Minor (0.11.0) | `yrig_eye` grows, and the format takes two new options. A profile without them writes and hashes as in v0.10.1; a v0.10.1 reader refuses them (an unknown key). `ysp-rigfile` 0.11.0.0, MEX `ysp_rigfile` 2.5.0 |
 
 ### Open, close and the wait for RUNNING (v0.3.0)
 
@@ -1422,16 +1455,31 @@ On 2026-12-16, gcc 12.2 on Debian 12 (Linux 6.11, x86-64). Strings only.
 | `ysp.rigfile` 0.10.1.0 | `test_quote_in_other_keys`; 29 pass (CPython 3.12, Linux, with `ysp.device`, `ysp.eye` and `ysp.dpx` installed). Stub regenerated |
 | MEX `ysp_rigfile` 2.4.2 | Quotes bound in `line`, `dpx` and `webcam` keys; `eyelink` with `'`, `pupil_core` with `%27` and a line feed refused: `test_mex_rigfile.m` passes in MATLAB R2024a (65 checks, with `ysp_device`; `ysp_eye` and `ysp_dpx` not built, so their parts skip) |
 
+### Connect commands and restore lists (v0.11.0)
+
+On 2026-12-16, GCC 12.2 on Debian 12 (Linux 6.11, x86-64). The lists
+reach `ysp/eye.h` and the fake libeyelink_core only; no tracker.
+
+| Check | Result |
+|---|---|
+| `tests/adapt/rigfile_test.c` (`check_lists()`) | 2124 checks pass (2123 from the build folder: one check depends on the working folder), as C11, as C++17, and under ASan and UBSan (`setarch -R`). The lists read and written in their canonical place, a new hash; `yrig_eye_desc()` points into the role and gives NULL for a role without them, a stale desc field included. The limits: 16 commands taken, 17 refused; 240 bytes taken, 241 refused; 1023 bytes joined taken, 1024 refused; names of 63 taken, 64 refused; 511 bytes joined taken, 512 refused. Refused, naming the field and the entry: not a list, `[]`, an empty string, a number, a nested list, a tab, a line feed, DEL, a space or a `-` in a name; `commands` on `pupil_neon`, `dpx`, `mouse` and `webcam`, `restore` on `pupil_core` and `mouse`. `yrig_set_option()` with a list, `null` and a bare word. In memory: empty lines are left out at the write, a bad name fails `yrig_hash()`. `yrig_bind()` keeps both within the family and clears them as the decision says |
+| `tests/adapt/rigfile_eye_test.c` | 44 checks pass. An EyeLink role with two commands and `restore: ["sample_rate"]` through `yrig_eye_desc()` into `yeye_open()` with the fake library: the commands reach it in the list's order, and at the close `sample_rate = 1000` (the saved value) follows the program's `sample_rate = 250` |
+| `tests/compile/rigfile.c` | C11 and C++17 with warnings as errors: the lists set, in the desc, the buffer sizes |
+| Fuzzing | Seeds `profile11` and `profile11_restore` for target 2 of `tests/fuzz/json_fuzz.c`. No clang here: the 32 seeds replay clean under ASan and UBSan (`setarch -R`). No fuzzing campaign ran for this change |
+| Mutants (`tests/mutate/rigfile.toml`) | `rig-213` to `rig-230`: 18 of 18 killed. The anchors of `rig-98` and `rig-196` moved; killed |
+| `ysp.rigfile` 0.11.0.0 | `test_commands_and_restore`: `role()['eye']` and `desc()` carry the lists, and `ysp.eye.Tracker(**desc, fake=True)` takes them. 30 pass (CPython 3.12, Linux, with `ysp.eye` 0.7.0, `ysp.device` and `ysp.dpx`). Stub regenerated |
+| MEX `ysp_rigfile` 2.5.0 | `test_mex_rigfile.m` passes in Octave 7.3 (77 checks; `ysp_eye` built, `ysp_device` and `ysp_dpx` not). MATLAB R2024a not run: it asks for a MathWorks sign-in here |
+
 ## Bindings
 
 `ysp/device.h` and `ysp/rigfile.h` have Python and MATLAB/Octave bindings
 (2026-10-25): the distributions `ysp-device` 0.5.1 (`ysp.device`) and
 `ysp-rigfile` 0.5.1 (`ysp.rigfile`; 0.6.0.1 since 2026-11-16, with the
 signal adapters; 0.7.0 since 2026-12-13, with the eye tracker and VPixx
-roles; 0.8.0.0 since 2026-12-14, with the mouse and webcam roles; 0.8.0.1 since 2026-12-15, a webcam role's `desc()`; 0.9.0.0 since 2026-12-15, an EyeLink role's `edf`), and the MEX functions `ysp_device` 1.0.1 and
+roles; 0.8.0.0 since 2026-12-14, with the mouse and webcam roles; 0.8.0.1 since 2026-12-15, a webcam role's `desc()`; 0.9.0.0 since 2026-12-15, an EyeLink role's `edf`; 0.11.0.0 since 2026-12-16, the `commands` and `restore` lists), and the MEX functions `ysp_device` 1.0.1 and
 `ysp_rigfile` 1.0.0 (1.1.0 since 2026-11-16: `info.signals`; 1.2.0 since
 2026-12-13: a role's `eye` and `dpx`, `'set_option'`; 2.2.0 since
-2026-12-14: the mouse and webcam roles; 2.3.0 since 2026-12-15: a webcam role's `'desc'`; 2.4.0 since 2026-12-15: `eye.edf`). Since 2026-12-14,
+2026-12-14: the mouse and webcam roles; 2.3.0 since 2026-12-15: a webcam role's `'desc'`; 2.4.0 since 2026-12-15: `eye.edf`; 2.5.0 since 2026-12-16: `eye.commands` and `eye.restore`). Since 2026-12-14,
 `ysp-device` 0.5.2.1, `ysp-rigfile` 0.7.0.1 and the MEX `ysp_device` 2.0.0
 and `ysp_rigfile` 2.0.0 use one spelling for each enum value
 (docs/bindings.md, "One way: enums"; the decision below). The user is a PsychoPy or Psychtoolbox experiment:

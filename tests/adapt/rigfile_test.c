@@ -3200,6 +3200,164 @@ static void check_edf(void) {
     printf("  the edf option (v0.9.0): ok\n");
 }
 
+/* v0.11.0: the lists commands (eyelink, pupil_core) and restore
+ * (eyelink), as ysp/eye.h's desc.commands and desc.restore take them. */
+#define LS_CMDS "\"commands\": [\"calibration_type = HV5\", \"sample_rate = 500\"],\n"
+#define LS_RS "\"restore\": [\"sample_rate\", \"screen_pixel_coords\"]\n"
+#define LS_REFUSE(cmds, says) ED_REFUSE("\"max_width_s\": 0.002\n", "\"max_width_s\": 0.002, \"commands\": " cmds "\n", says)
+#define LS_RS_REFUSE(names, says) ED_REFUSE("\"max_width_s\": 0.002\n", "\"max_width_s\": 0.002, \"restore\": " names "\n", says)
+/* n JSON strings of len bytes each, "a..a" ("b..b", ...), as a list */
+static const char* ls_list(char* buf, int n, int len) {
+    char* p = buf;
+    int i, k;
+    *p++ = '[';
+    for (i = 0; i < n; i++) {
+        if (i) { *p++ = ','; *p++ = ' '; }
+        *p++ = '"';
+        for (k = 0; k < len; k++) *p++ = (char)('a' + i % 26);
+        *p++ = '"';
+    }
+    *p++ = ']';
+    *p = '\0';
+    return buf;
+}
+
+static void check_lists(void) {
+    static char t[16384], w[16384], l[8192], m[8192];
+    char h0[65], h1[65], h2[65];
+    yrig_role* r;
+    yeye_desc d;
+    CHECK_I(yrig_parse(&g_q, EYEDPX, strlen(EYEDPX), NULL, g_err, sizeof g_err), YRIG_OK);
+    CHECK_I(yrig_hash(&g_q, h0), YRIG_OK);
+    r = ROLE(&g_q, "eye");
+    CHECK(r->eye.commands[0] == '\0' && r->eye.restore[0] == '\0');
+    memset(&d, 0, sizeof d);
+    d.commands = d.restore = "stale";
+    CHECK_I(yrig_eye_desc(&g_q, "eye", &d, g_err, sizeof g_err), YRIG_OK);
+    CHECK(d.commands == NULL && d.restore == NULL);
+
+    /* read, written in their canonical place, a hash of their own */
+    CHECK(subst(t, EYEDPX, "        \"max_width_s\": 0.002\n",
+                "        " LS_CMDS "        \"max_width_s\": 0.002,\n        " LS_RS));
+    CHECK(subst(w, t, "\"key\": \"pupil_core:[::1]:50020\"\n",
+                "\"key\": \"pupil_core:[::1]:50020\",\n      \"options\": {\n        \"commands\": [\"C\"]\n      }\n"));
+    strcpy(t, w);
+    CHECK_I(yrig_parse(&g_q, t, strlen(t), NULL, g_err, sizeof g_err), YRIG_OK);
+    r = ROLE(&g_q, "eye");
+    CHECK_S(r->eye.commands, "calibration_type = HV5\nsample_rate = 500");
+    CHECK_S(r->eye.restore, "sample_rate\nscreen_pixel_coords");
+    CHECK_S(ROLE(&g_q, "core")->eye.commands, "C");
+    CHECK_I(yrig_write(&g_q, w, sizeof w), strlen(t));
+    CHECK_S(w, t);
+    CHECK_I(yrig_hash(&g_q, h1), YRIG_OK);
+    CHECK(strcmp(h1, h0) != 0);
+    /* the glue: pointers into the profile, NULL off the roles that state none */
+    memset(&d, 0, sizeof d);
+    CHECK_I(yrig_eye_desc(&g_q, "eye", &d, g_err, sizeof g_err), YRIG_OK);
+    CHECK(d.commands == r->eye.commands && d.restore == r->eye.restore);
+    CHECK_I(yrig_eye_desc(&g_q, "core", &d, g_err, sizeof g_err), YRIG_OK);
+    CHECK(d.commands == ROLE(&g_q, "core")->eye.commands && d.restore == NULL);
+    CHECK_I(yrig_eye_desc(&g_q, "neon", &d, g_err, sizeof g_err), YRIG_OK);
+    CHECK(d.commands == NULL && d.restore == NULL);
+
+    /* the limits ysp/eye.h's yeye_open() has: 16 of each; 240-byte
+     * commands; 63-byte names; the buffers, 1023 and 511 bytes joined */
+    ED_TAKES("\"max_width_s\": 0.002\n", "\"max_width_s\": 0.002, \"commands\": [\"x\", \"\\u00e9 = 1\"]\n");
+    CHECK_S(ROLE(&g_q, "eye")->eye.commands, "x\n\xc3\xa9 = 1");
+    snprintf(m, sizeof m, "\"max_width_s\": 0.002, \"commands\": %s\n", ls_list(l, 16, 10));
+    ED_TAKES("\"max_width_s\": 0.002\n", m);
+    snprintf(m, sizeof m, "\"max_width_s\": 0.002, \"commands\": %s\n", ls_list(l, 17, 1));
+    ED_REFUSE("\"max_width_s\": 0.002\n", m, "roles.eye.options.commands: at most 16 commands");
+    snprintf(m, sizeof m, "\"max_width_s\": 0.002, \"commands\": %s\n", ls_list(l, 1, 240));
+    ED_TAKES("\"max_width_s\": 0.002\n", m);
+    snprintf(m, sizeof m, "\"max_width_s\": 0.002, \"commands\": %s\n", ls_list(l, 1, 241));
+    ED_REFUSE("\"max_width_s\": 0.002\n", m, "roles.eye.options.commands: [0] is not a command (1 to 240 bytes, no control character)");
+    /* 4 of 240, 3 newlines, 1 more and 59: 1023 */
+    snprintf(m, sizeof m, "\"max_width_s\": 0.002, \"commands\": %.*s, \"%059d\"]\n", (int)strlen(ls_list(l, 4, 240)) - 1, l, 0);
+    ED_TAKES("\"max_width_s\": 0.002\n", m);
+    CHECK_I(strlen(ROLE(&g_q, "eye")->eye.commands), 1023);
+    snprintf(m, sizeof m, "\"max_width_s\": 0.002, \"commands\": %.*s, \"%060d\"]\n", (int)strlen(ls_list(l, 4, 240)) - 1, l, 0);
+    ED_REFUSE("\"max_width_s\": 0.002\n", m, "roles.eye.options.commands: longer than 1023 bytes, one newline between each two");
+    LS_REFUSE("\"C\"", "roles.eye.options.commands: must be a list of commands, at least one");
+    LS_REFUSE("[]", "roles.eye.options.commands: must be a list of commands, at least one");
+    LS_REFUSE("[\"a\", \"\"]", "roles.eye.options.commands: [1] is not a command");
+    LS_REFUSE("[\"a\", 1]", "roles.eye.options.commands: [1] is not a command");
+    LS_REFUSE("[[\"a\"]]", "roles.eye.options.commands: [0] is not a command");
+    LS_REFUSE("[\"a\\tb\"]", "roles.eye.options.commands: [0] is not a command");
+    LS_REFUSE("[\"a\\nb\"]", "roles.eye.options.commands: [0] is not a command");
+    LS_REFUSE("[\"a\\u007f\"]", "roles.eye.options.commands: [0] is not a command");
+    LS_RS_REFUSE("[\"sample rate\"]", "roles.eye.options.restore: [0] is not a variable's name (1 to 63 of A-Z a-z 0-9 _)");
+    LS_RS_REFUSE("[\"ok\", \"sample-rate\"]", "roles.eye.options.restore: [1] is not a variable's name");
+    LS_RS_REFUSE("[\"\"]", "roles.eye.options.restore: [0] is not a variable's name");
+    LS_RS_REFUSE("{}", "roles.eye.options.restore: must be a list of variable names, at least one");
+    LS_RS_REFUSE("[]", "roles.eye.options.restore: must be a list of variable names, at least one");
+    snprintf(m, sizeof m, "\"max_width_s\": 0.002, \"restore\": %s\n", ls_list(l, 1, 63));
+    ED_TAKES("\"max_width_s\": 0.002\n", m);
+    snprintf(m, sizeof m, "\"max_width_s\": 0.002, \"restore\": %s\n", ls_list(l, 1, 64));
+    ED_REFUSE("\"max_width_s\": 0.002\n", m, "roles.eye.options.restore: [0] is not a variable's name");
+    snprintf(m, sizeof m, "\"max_width_s\": 0.002, \"restore\": %s\n", ls_list(l, 17, 1));
+    ED_REFUSE("\"max_width_s\": 0.002\n", m, "roles.eye.options.restore: at most 16 names");
+    /* 8 of 63 and 7 newlines: 511 */
+    snprintf(m, sizeof m, "\"max_width_s\": 0.002, \"restore\": %s\n", ls_list(l, 8, 63));
+    ED_TAKES("\"max_width_s\": 0.002\n", m);
+    CHECK_I(strlen(ROLE(&g_q, "eye")->eye.restore), 511);
+    snprintf(m, sizeof m, "\"max_width_s\": 0.002, \"restore\": %.*s, \"x\"]\n", (int)strlen(ls_list(l, 8, 63)) - 1, l);
+    ED_REFUSE("\"max_width_s\": 0.002\n", m, "roles.eye.options.restore: longer than 511 bytes, one newline between each two");
+    /* the families */
+    ED_REFUSE("\"tcp\": true", "\"tcp\": true, \"commands\": [\"x\"]", "roles.neon.options.commands: family pupil_neon has no commands");
+    ED_REFUSE("\"key\": \"pupil_core:[::1]:50020\"", "\"key\": \"pupil_core:[::1]:50020\", \"options\": {\"restore\": [\"x\"]}",
+              "roles.core.options.restore: family pupil_core has no restore");
+    ED_REFUSE("\"rear\": true", "\"rear\": true, \"commands\": [\"x\"]", "roles.vpixx.options.commands: family dpx has no commands");
+    MC_REFUSE(MC_EMUKEY, MC_EMUKEY ", \"options\": {\"commands\": [\"x\"]}", "roles.emu.options.commands: family mouse has no commands");
+    MC_REFUSE(MC_EMUKEY, MC_EMUKEY ", \"options\": {\"restore\": [\"x\"]}", "roles.emu.options.restore: family mouse has no restore");
+    MC_REFUSE(MC_CAMOPT, MC_CAMOPT " \"commands\": [\"x\"],", "roles.cam.options.commands: family webcam has no commands");
+
+    /* yrig_set_option(): a list, null, a bare word, and the hashes */
+    CHECK_I(yrig_parse(&g_q, EYEDPX, strlen(EYEDPX), NULL, g_err, sizeof g_err), YRIG_OK);
+    r = ROLE(&g_q, "eye");
+    SO_OK("eye", "commands", "[\"calibration_type = HV5\", \"sample_rate = 500\"]");
+    SO_OK("eye", "restore", "[\"sample_rate\", \"screen_pixel_coords\"]");
+    SO_OK("core", "commands", "[\"C\"]");
+    CHECK_S(r->eye.commands, "calibration_type = HV5\nsample_rate = 500");
+    CHECK_I(yrig_hash(&g_q, h2), YRIG_OK);
+    CHECK_S(h2, h1);
+    SO_OK("eye", "restore", "null");
+    CHECK(r->eye.restore[0] == '\0');
+    SO_REFUSE("eye", "commands", "C", YRIG_ERR_FORMAT, "roles.eye.options.commands: must be a list of commands, at least one");
+    SO_REFUSE("eye", "restore", "[\"a b\"]", YRIG_ERR_FORMAT, "roles.eye.options.restore: [0] is not a variable's name");
+    SO_REFUSE("core", "restore", "[\"x\"]", YRIG_ERR_FORMAT, "roles.core.options.restore: family pupil_core has no restore");
+    SO_REFUSE("neon", "commands", "[\"x\"]", YRIG_ERR_FORMAT, "roles.neon.options.commands: family pupil_neon has no commands");
+    CHECK_S(r->eye.commands, "calibration_type = HV5\nsample_rate = 500");
+    SO_OK("eye", "restore", "[\"sample_rate\"]");
+
+    /* in memory: empty lines are none, as ysp/eye.h reads them; a list the
+     * reader refuses fails the read-back */
+    strcpy(r->eye.commands, "\na\n\nb\n");
+    CHECK(yrig_write(&g_q, w, sizeof w) > 0);
+    CHECK(strstr(w, "\"commands\": [\"a\", \"b\"]") != NULL);
+    strcpy(r->eye.restore, "bad name");
+    CHECK_I(yrig_hash(&g_q, h2), YRIG_ERR_FORMAT);
+    strcpy(r->eye.restore, "sample_rate");
+    ROLE(&g_q, "neon")->eye.commands[0] = 'x';
+    CHECK_I(yrig_hash(&g_q, h2), YRIG_ERR_FORMAT);
+    ROLE(&g_q, "neon")->eye.commands[0] = '\0';
+    CHECK_I(yrig_hash(&g_q, h2), YRIG_OK);
+
+    /* a bind: kept on another tracker of the family; commands dropped at
+     * another family, restore off eyelink */
+    CHECK_I(yrig_bind(&g_q, "eye", YRIG_FAMILY_EYELINK, "eyelink:100.1.1.2"), YRIG_OK);
+    CHECK_S(r->eye.commands, "\na\n\nb\n");
+    CHECK_S(r->eye.restore, "sample_rate");
+    CHECK_I(yrig_bind(&g_q, "core", YRIG_FAMILY_PUPIL_CORE, "pupil_core:127.0.0.1:50020"), YRIG_OK);
+    CHECK_S(ROLE(&g_q, "core")->eye.commands, "C");
+    CHECK_I(yrig_bind(&g_q, "core", YRIG_FAMILY_EYELINK, "eyelink:100.1.1.3"), YRIG_OK);
+    CHECK(ROLE(&g_q, "core")->eye.commands[0] == '\0');
+    CHECK_I(yrig_bind(&g_q, "eye", YRIG_FAMILY_PUPIL_CORE, "pupil_core:127.0.0.1:50021"), YRIG_OK);
+    CHECK(r->eye.commands[0] == '\0' && r->eye.restore[0] == '\0');
+    CHECK(yrig_write(&g_q, w, sizeof w) > 0);
+    printf("  the commands and restore lists (v0.11.0): ok\n");
+}
+
 /* ------------------------- keys and quotes (v0.10.1) */
 
 /* s as the inside of a JSON string */
@@ -3348,6 +3506,7 @@ int main(void) {
     check_glue_mouse_webcam();
     check_edf();
     check_key_quotes();
+    check_lists();
     if (g_failures) {
         fprintf(stderr, "rigfile_test: %d of %d checks FAILED\n", g_failures, g_checks);
         return 1;

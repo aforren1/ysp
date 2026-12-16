@@ -55,7 +55,8 @@
 #include <string.h>
 #include <stdlib.h>
 
-/* .1 of 0.9.0: the CPython 3.11 floor (2026-12-15). .0 of 0.9.0: role()['eye']['edf'] (2026-12-15).
+/* .0 of 0.11.0: role()['eye'] has commands and restore, desc() of an eye role passes them to ysp.eye.Tracker
+ * (ysp-eye 0.7.0) (2026-12-16). .1 of 0.9.0: the CPython 3.11 floor (2026-12-15). .0 of 0.9.0: role()['eye']['edf'] (2026-12-15).
  * .2 of 0.8.0: the CPython 3.11 floor (2026-12-15), on its branch. .1 of 0.8.0: desc() of a webcam role, with its cam settings (yrig_eye_cam_desc(); ysp-eye 0.5.1.1
  * binds the webcam) (2026-12-15). .0: the mouse and webcam families; role()['eye'] has camera, camera_size, threads, workers
  * and cpus (2026-12-14). Before, on 0.7.0: */
@@ -70,7 +71,7 @@ static PyObject* RgProfileType;
 
 typedef struct {
     PyObject_HEAD
-    yrig_profile* p;      /* calloc'd: about 50 KB */
+    yrig_profile* p;      /* calloc'd: about 110 KB */
 } ProfileObject;
 
 #define PROF(self) (((ProfileObject*)(self))->p)
@@ -188,9 +189,31 @@ static PyObject* rg_opt_i(int32_t v) {
     return PyLong_FromLong((long)v);
 }
 
+static int rg_put(PyObject* d, const char* k, PyObject* v);
+
+/* A yrig_eye line list (commands, restore) as a list of str; empty lines
+ * are none, as ysp/eye.h reads them. */
+static PyObject* rg_lines(const char* s) {
+    PyObject* l = PyList_New(0);
+    while (l && *s) {
+        size_t n = strcspn(s, "\n");
+        if (n) {
+            PyObject* v = PyUnicode_FromStringAndSize(s, (Py_ssize_t)n);
+            if (!v || PyList_Append(l, v) < 0) {
+                Py_XDECREF(v);
+                Py_CLEAR(l);
+                break;
+            }
+            Py_DECREF(v);
+        }
+        s += n + (s[n] == '\n');
+    }
+    return l;
+}
+
 /* None off the eye families, so a caller can test the family by the key. */
 static PyObject* rg_eye(const yrig_role* r) {
-    PyObject *clock, *size, *cpus;
+    PyObject *clock, *size, *cpus, *out;
     int c;
     if (!YRIG__EYE(r->family_id)) Py_RETURN_NONE;
     if (!(cpus = PyList_New(0))) return NULL;
@@ -214,11 +237,15 @@ static PyObject* rg_eye(const yrig_role* r) {
     if (!clock) { Py_DECREF(cpus); Py_DECREF(size); return NULL; }
     /* edf: the option as the profile spells it, true unless an eyelink
      * role turns the file off */
-    return Py_BuildValue("{s:s,s:i,s:s,s:N,s:N,s:O,s:s,s:N,s:N,s:N,s:N,s:O}", "host", r->eye.host, "port", (int)r->eye.port,
-                         "serial", r->eye.serial, "clock", clock, "max_width", rg_opt_s(r->eye.max_width_ns), "tcp",
-                         r->eye.tcp ? Py_True : Py_False, "camera", r->eye.camera, "camera_size", size, "threads",
-                         rg_opt_i(r->eye.threads), "workers", rg_opt_i(r->eye.workers), "cpus", cpus, "edf",
-                         r->eye.edf_off ? Py_False : Py_True);
+    out = Py_BuildValue("{s:s,s:i,s:s,s:N,s:N,s:O,s:s,s:N,s:N,s:N,s:N,s:O}", "host", r->eye.host, "port", (int)r->eye.port,
+                        "serial", r->eye.serial, "clock", clock, "max_width", rg_opt_s(r->eye.max_width_ns), "tcp",
+                        r->eye.tcp ? Py_True : Py_False, "camera", r->eye.camera, "camera_size", size, "threads",
+                        rg_opt_i(r->eye.threads), "workers", rg_opt_i(r->eye.workers), "cpus", cpus, "edf",
+                        r->eye.edf_off ? Py_False : Py_True);
+    /* 0.11.0: [] when not stated, on every eye family */
+    if (out && (rg_put(out, "commands", rg_lines(r->eye.commands)) < 0 || rg_put(out, "restore", rg_lines(r->eye.restore)) < 0))
+        Py_CLEAR(out);
+    return out;
 }
 
 static PyObject* rg_dpx(const yrig_role* r) {
@@ -345,7 +372,8 @@ static PyObject* rg_desc_eye(yrig_profile* p, const char* name) {
     /* the Tracker's own default where the rig names none; the mouse has no
      * address */
     if ((d.address && rg_put(out, "address", PyUnicode_FromString(d.address)) < 0) || (d.serial && rg_put(out, "serial", PyUnicode_FromString(d.serial)) < 0) ||
-        (d.max_width_ns > 0 && rg_put(out, "max_width", rg_s(d.max_width_ns)) < 0)) {
+        (d.max_width_ns > 0 && rg_put(out, "max_width", rg_s(d.max_width_ns)) < 0) ||
+        (d.commands && rg_put(out, "commands", rg_lines(d.commands)) < 0) || (d.restore && rg_put(out, "restore", rg_lines(d.restore)) < 0)) {
         Py_DECREF(out);
         return NULL;
     }
@@ -870,14 +898,14 @@ static PyMethodDef Profile_methods[] = {
       "in seconds and check, a Check, or None), eye (host, port, serial ('' for any unit), clock (a ysp.eye.Clock), "
       "max_width in seconds or None, tcp, and the webcam's camera (the name; '' for the first), camera_size (w, h) or "
       "None, threads and workers (None: ysp.eye's default), cpus (a list), edf (False: the program opens no file on an "
-      "EyeLink Host PC); None off the eye families) and dpx (model (a ysp.dpx.Model, None for any), "
+      "EyeLink Host PC), commands and restore (lists of str, [] when not stated); None off the eye families) and dpx (model (a ysp.dpx.Model, None for any), "
       "din {box, sync, active_low} or None, debounce, pixel_mode (a ysp.dpx.PixelMode), rear, ceiling; None off "
       "dpx). Raises Missing for no such role; ImportError for an eye or dpx role without ysp-eye or ysp-dpx." },
     { "desc", Profile_desc, METH_VARARGS,
       "desc($self, role, /)\n--\n\n"
       "The keyword arguments of the class that opens the role: ysp.device.Device(**prof.desc('trig')) for a box "
       "device (role, family, key, baud, latched, and pulse when the rig fixes it); ysp.eye.Tracker for an eye "
-      "tracker (backend, port, role, clock, neon_tcp, and address, serial and max_width when the rig names them; "
+      "tracker (backend, port, role, clock, neon_tcp, and address, serial, max_width, commands and restore when the rig names them; "
       "the mouse's knobs are the caller's, ppd from the ppd property; a webcam role adds cam, a dict of what the "
       "rig names: max_w and max_h from camera_size, threads, workers, cpus, ppd; add model_dir); "
       "ysp.dpx.Dpx for a VPixx device (role, key, debounce, and box_bits, sync_bits, active_low when the rig "
