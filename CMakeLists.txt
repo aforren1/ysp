@@ -957,6 +957,9 @@ if(YSP_BUILD_TESTS)
     # docs/sig.md "Per device"), so no wrong case is left with no count.
     # ysig_disarm_at(): the reviewer's hand-derived cases, and the 0.7.0
     # header with a zeroed window as the second B (in the same file).
+    # test_sig_arm_ref is built with YSIG_DEBUG_LATE_HINT (sig.h 0.8.1):
+    # each scan that starts at the late hint is checked against the whole
+    # scan, and a difference aborts.
     ysp_add_program(test_sig_arm_spec tests/adapt/sig_arm_spec_cases.c core)
     target_compile_definitions(test_sig_arm_spec PRIVATE SIG_ARM_REF_SPEC=1 SIG_SPEC_R1=1 SIG_SPEC_X1=1)
     add_test(NAME test_sig_arm_spec COMMAND test_sig_arm_spec)
@@ -964,7 +967,7 @@ if(YSP_BUILD_TESTS)
     target_compile_definitions(test_sig_disarm_at PRIVATE SIG_HAS_LATE_VOIDED=1 SIG_SPEC_R1=1 SIG_SPEC_X1=1)
     add_test(NAME test_sig_disarm_at COMMAND test_sig_disarm_at)
     ysp_add_program(test_sig_arm_ref tests/adapt/sig_arm_ref.c core)
-    target_compile_definitions(test_sig_arm_ref PRIVATE SIG_ARM_REF_SPEC=1 SIG_HAS_UNV=1 SIG_HAS_LATE=1 SIG_HAS_LATE_VOIDED=1
+    target_compile_definitions(test_sig_arm_ref PRIVATE YSIG_DEBUG_LATE_HINT SIG_ARM_REF_SPEC=1 SIG_HAS_UNV=1 SIG_HAS_LATE=1 SIG_HAS_LATE_VOIDED=1
                                SIG_HAS_DISARM_AT=1 SIG_HAS_DETECTED_TO=1 SIG_HAS_DERIVED_TO=1)
     add_test(NAME test_sig_arm_ref_late COMMAND ${CMAKE_COMMAND} -DPROG=$<TARGET_FILE:test_sig_arm_ref>
              -DWRONG_MAX=1401 -DFLAGGED_MAX=725 -DCOUNTS_MAX=2821

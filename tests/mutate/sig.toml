@@ -35,10 +35,11 @@ env = { SIG_ORACLE_CASES = "3000", SIG_ORACLE_SEED = "20261115", SIG_ORACLE_R1 =
 # The same oracle at seed 20261123 with the late generator off (OFF=l),
 # 3,000 cases (V2SIG7, 2026-11-15): it kills 283 (case 493, wrong with no
 # count) and 285 (708 cases B cannot run, 707 counted), which survive the
-# seed above. The unmutated header passes it (the control).
+# seed above. The unmutated header passes it (the control). Since v0.8.1
+# built with YSIG_DEBUG_LATE_HINT (each scan from the late hint checked).
 source = "tests/adapt/sig_arm_ref_targets.c"
 compiler = "gcc"
-flags = ["-std=c99", "-O2", "-w", "-DSIG_ARM_REF_SPEC=1", "-DSIG_HAS_UNV=1", "-DSIG_HAS_LATE=1", "-DSIG_HAS_LATE_VOIDED=1",
+flags = ["-std=c99", "-O2", "-w", "-DYSIG_DEBUG_LATE_HINT", "-DSIG_ARM_REF_SPEC=1", "-DSIG_HAS_UNV=1", "-DSIG_HAS_LATE=1", "-DSIG_HAS_LATE_VOIDED=1",
          "-DSIG_HAS_DISARM_AT=1", "-DSIG_HAS_DETECTED_TO=1", "-DSIG_HAS_DERIVED_TO=1"]
 libs = ["-lm"]
 timeout = 300
@@ -59,6 +60,19 @@ flags = ["-std=c99", "-O2", "-w", "-DSIG_ARM_REF_SPEC=1", "-DSIG_HAS_UNV=1", "-D
 libs = ["-lm"]
 timeout = 300
 env = { SIG_ORACLE_CASES = "3000", SIG_ORACLE_SEED = "20261115", SIG_ORACLE_R1 = "1", SIG_ORACLE_GEN_TIE = "1", SIG_ORACLE_GEN_DISARM_AT = "1", SIG_ORACLE_GEN_EXIT = "1", SIG_ORACLE_DAX = "1", SIG_ORACLE_GEN_DRAIN_TO = "1", SIG_ORACLE_DERIVED_TO = "1", SIG_ORACLE_LATE = "4", SIG_ORACLE_LATE_A = "1", SIG_ORACLE_P2STRICT = "1", SIG_ORACLE_PRED = "1", SIG_ORACLE_BARCOUNT_KEY = "1", SIG_ORACLE_PRED_TARGET = "1" }
+
+[test.sig_ref_feedn]
+# The oracle's ysig_feed_n() mode as ctest runs it (test_sig_arm_ref_feed_n,
+# 1,000 cases, seed 20261115): batches with late events against one
+# ysig_feed() each, where v0.8.1's late hint acts; built with
+# YSIG_DEBUG_LATE_HINT (each scan from the hint checked, abort if wrong).
+source = "tests/adapt/sig_arm_ref_targets.c"
+compiler = "gcc"
+flags = ["-std=c99", "-O2", "-w", "-DYSIG_DEBUG_LATE_HINT", "-DSIG_ARM_REF_SPEC=1", "-DSIG_HAS_UNV=1", "-DSIG_HAS_LATE=1", "-DSIG_HAS_LATE_VOIDED=1",
+         "-DSIG_HAS_DISARM_AT=1", "-DSIG_HAS_DETECTED_TO=1", "-DSIG_HAS_DERIVED_TO=1"]
+libs = ["-lm"]
+timeout = 300
+env = { SIG_ORACLE_CASES = "1000", SIG_ORACLE_SEED = "20261115", SIG_ORACLE_FEEDN = "1", SIG_ORACLE_R1 = "1", SIG_ORACLE_GEN_TIE = "1", SIG_ORACLE_GEN_DISARM_AT = "1", SIG_ORACLE_GEN_EXIT = "1", SIG_ORACLE_DAX = "1", SIG_ORACLE_GEN_DRAIN_TO = "1", SIG_ORACLE_DERIVED_TO = "1", SIG_ORACLE_LATE = "4", SIG_ORACLE_LATE_A = "1", SIG_ORACLE_P2STRICT = "1", SIG_ORACLE_PRED = "1", SIG_ORACLE_BARCOUNT_KEY = "1" }
 
 [test.sig_spec]
 # The reviewer's hand-derived cases (ctest test_sig_arm_spec).
@@ -2780,9 +2794,8 @@ name = "late input: a late call not placed by key (left at R's end)"
 test = "sig"
 why = "sig.md, Late input: a call with a key smaller than a call R holds goes to its place by key, and the window runs again; at R's end a later input on the same nodes is read before it."
 find = '''        while (s > lo && c->gid && cu->calls[(s - 1) % C].gid == c->gid) s--;
-        p0 = s;
-        break;'''
-replace = '        break;'
+        return s;'''
+replace = '        return UINT64_MAX;'
 
 [[mutant]]
 id = "341"
@@ -3060,8 +3073,12 @@ name = "ysig_feed_n(): the batch's run again never made"
 test = "sig"
 note = "Killed by test_late's ysig_feed_n() case: the source's ring after the batch, against one ysig_feed() each (the control)."
 why = "ysig_feed_n() defers the run again for the batch's late events to its end; with the deferral left open no run again comes and the late events stay at R's end."
-find = '    if (g->cu) g->cu->defer--;'
-replace = '    (void)0;'
+find = '''
+    if (g->cu) {
+        g->cu->defer--;'''
+replace = '''
+    if (g->cu) {
+        (void)0;'''
 
 [[mutant]]
 id = "372"
@@ -3381,3 +3398,78 @@ test = "sig"
 why = "Gap 1: a ysig_disarm_at() after the disarm can hand out a hit that the late call voids with no count (the oracle, seed 20261123, late off, case 1905); the count must come at the late call (test_late, the plain-disarm loop v 4: 0, not 1, before the arm)."
 find = "        if (dis != UINT64_MAX && dis + 1 < cu->c_head) g->st.late_unverified++;"
 replace = "        if (0) g->st.late_unverified++;"
+
+[[mutant]]
+id = "408"
+name = "v0.8.1: the late hint is never set"
+test = "sig"
+why = "Control for the hint's checks: with no hint every scan is whole, the cost of 0.8.0 (test_late_hint: no scan started at the hint)."
+find = "    cu->lh_ok = 1;"
+replace = "    cu->lh_ok = 0;"
+
+[[mutant]]
+id = "409"
+name = "v0.8.1: the late hint ignores the key order"
+test = "sig"
+why = "A unit with a smaller key than the last one can belong before calls the last one passed: it would go after them (test_late_hint v 1, a device 3 sample 2.5 ms older; the debug check aborts)."
+find = "        if (kh < kn || (kh == kn && (ch < cn || (ch == cn && cu->lh_ord <= ord)))) {"
+replace = "        if (1) {"
+
+[[mutant]]
+id = "410"
+name = "v0.8.1: the late hint ignores the footprint"
+test = "sig"
+why = "A unit with another footprint can meet calls the last one did not: it would go after them (test_late_hint v 2, a device 2 sample after ysig_disarm_at() of its detect; the debug check aborts)."
+find = "            if (w == g->dw) s0 = cu->lh_at;"
+replace = "            s0 = cu->lh_at;"
+
+[[mutant]]
+id = "412"
+name = "v0.8.1: the late hint set outside a batch"
+test = "sig_ref_23off"
+why = "Outside a batch other calls move the log below the hint; a later late call would start past calls it must go before (the oracle at seed 20261123, late off, built with YSIG_DEBUG_LATE_HINT: the hint's scan and the whole scan differ, abort)."
+find = '''
+    int w;
+    if (!cu->defer) return;
+    cu->lh_at = at;'''
+replace = '''
+    int w;
+    cu->lh_at = at;'''
+
+[[mutant]]
+id = "413"
+name = "v0.8.1: the late hint outlives its batch"
+test = "sig_ref_feedn"
+why = "The hint holds for one batch only; after it other calls move the log, and the next late call would start past calls it must go before (the oracle's feed_n mode built with YSIG_DEBUG_LATE_HINT: abort at case 370)."
+find = "        g->cu->lh_ok = 0;   /* the hint is a batch's (ysig__late_hint()) */"
+replace = "        (void)0;"
+
+[[mutant]]
+id = "414"
+name = "v0.8.1: the late hint one call past the unit"
+test = "sig"
+why = "The hint must start at the placed unit: a call right after it that the next unit must follow would be skipped (test_late_hint; the debug check aborts)."
+find = '''
+    at = ysig__late_move_k(g, a, p0, F, t, cls, ord);
+    ysig__late_hint(cu, at, t, cls, ord, F, g->dw);'''
+replace = '''
+    at = ysig__late_move_k(g, a, p0, F, t, cls, ord);
+    ysig__late_hint(cu, at + n + 1, t, cls, ord, F, g->dw);'''
+
+[[mutant]]
+id = "415"
+name = "v0.8.1: a gap's calls looked for from the gap's start"
+test = "sig"
+why = "0.8.0's search: a gap call that placing an earlier one moved below the gap's start is not placed, and a hit R does not have stands with no count (test_v2_gap_shift v 1; the oracle's case 1905 of seed 20261123, late off)."
+find = "        for (s = cu->c_tail; s < cu->c_head && (cu->calls[s % (uint64_t)cu->C].cseq != seqs[i] || cu->calls[s % (uint64_t)cu->C].wp); s++) { }"
+replace = "        for (s = cu->grp_from; s < cu->c_head && (cu->calls[s % (uint64_t)cu->C].cseq != seqs[i] || cu->calls[s % (uint64_t)cu->C].wp); s++) { }"
+
+[[mutant]]
+id = "416"
+name = "v0.8.1: a gap's call found by its number alone"
+test = "sig_ref_23off"
+expect = "survived"
+note = "No check tells it: the oracle with SIG_ORACLE_PAST_GROUPS=1 at seed 20261115 meets one such pair (case 331: a waiting group's arm, wp, before the gap, with the call number of a call of the gap) and gives the same output. Kept: the search now starts at the log's tail, below the gap, where 0.8.0's started at the gap and could not meet that arm; the gap's calls in seqs are the ones that are not wp."
+why = "A waiting group's logged call (wp) can carry the call number of a call of the open gap; the search must take the gap's own call."
+find = "        for (s = cu->c_tail; s < cu->c_head && (cu->calls[s % (uint64_t)cu->C].cseq != seqs[i] || cu->calls[s % (uint64_t)cu->C].wp); s++) { }"
+replace = "        for (s = cu->c_tail; s < cu->c_head && cu->calls[s % (uint64_t)cu->C].cseq != seqs[i]; s++) { }"

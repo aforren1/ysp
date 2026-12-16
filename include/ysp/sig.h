@@ -1,4 +1,4 @@
-/* ysp/sig.h - v0.8.0 - public domain single-header signal path
+/* ysp/sig.h - v0.8.1 - public domain single-header signal path
  *
  *   Continuous input to stimuli: a small graph, fixed at open, from input
  *   sources through per-sample transforms and maps to stimulus channels,
@@ -416,6 +416,14 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.8.1 - (2026-12-16, docs/sig.md, "v0.8.1") a frame ahead of its
+ *          samples costs less: the late placement tests the key before
+ *          the footprint, and in a ysig_feed_n() batch it starts where
+ *          the batch's last late call went (the same results; 1 kHz, a
+ *          17 ms lead: 10.1 to 3.9 us a frame). A gap's call that placing
+ *          an earlier call of the gap moved below the gap's start is
+ *          placed too: 0.8.0 left it, and a hit it voids in R stood with
+ *          no count. YSIG_DEBUG_LATE_HINT checks each hinted scan.
  *   v0.8.0 - (2026-12-15, docs/sig.md, "v0.8.0") a late input before a
  *          plain disarm in no group that is the newest call counts
  *          late_unverified only when the next ysig_arm() closes that
@@ -584,7 +592,13 @@
  *          adapters, custom ops, parameter tables, and a name for
  *          each p[] index (YSIG_<OP>_<ROW>).
  *
- *   STATUS: v0.8.0, 2026-12-15, Linux desktop (i5-14500, GCC 12.2): the
+ *   STATUS: v0.8.1, 2026-12-16, Linux desktop (i5-14500, GCC 12.2): the
+ *   oracle's ctest runs and the 0.8.0 gates give 0.8.0's output, but for
+ *   one case at seed 20261123, late off (case 1905, now counted
+ *   late_hits_voided); the examples' --sim CI lines byte for byte;
+ *   sig_test with the new cases; sig_fuzz with the hint's check; the new
+ *   mutants (docs/sig.md, "v0.8.1").
+ *   v0.8.0, 2026-12-15, Linux desktop (i5-14500, GCC 12.2): the
  *   oracle at 3,000 cases on seeds 20261115, 20261123 and 20261124, late
  *   generator on and off, no wrong case without a count (ctest's bounds
  *   rebased: the hold band changes the cases it makes);
@@ -654,8 +668,8 @@
 
 #define YSIG_VERSION_MAJOR 0
 #define YSIG_VERSION_MINOR 8
-#define YSIG_VERSION_PATCH 0
-#define YSIG_VERSION_STRING "0.8.0"
+#define YSIG_VERSION_PATCH 1
+#define YSIG_VERSION_STRING "0.8.1"
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -1229,7 +1243,7 @@ static inline uint8_t ysig_tier_worst(uint8_t a, uint8_t b) {
 #include <math.h>
 #include <stdio.h>
 #include <stdarg.h>
-#ifdef YSIG_DEBUG_FEED_BOUND
+#if defined(YSIG_DEBUG_FEED_BOUND) || defined(YSIG_DEBUG_LATE_HINT)
 #include <stdlib.h>
 #endif
 
@@ -1449,6 +1463,19 @@ typedef struct ysig__cu {
      * number (0: none). In R its gap is open again; only an arm can close
      * it into a group, so ysig_arm() decides (ysig__dis_open_arm()) */
     uint64_t    dis_open;
+    /* v0.8.1: the last late unit a batch placed (ysig__late_place()): no
+     * call from the log's tail up to lh_at must follow it, so none must follow a unit
+     * with the same footprint and a key at least as great. A frame ahead
+     * of its samples makes each sample of the batch late, and without
+     * this each one scans the log from its tail. lh_ok: valid. Set in a
+     * batch only, cleared at its end: inside it only ysig__late_place()
+     * moves the log (the open gap ends at the batch's first input, and no
+     * barrier, arm or state call comes inside it); outside, an arm can
+     * key a gap's calls again below the hint */
+    int         lh_ok, lh_cls;
+    uint64_t    lh_at, lh_ord;
+    int64_t     lh_t;
+    uint64_t    lh_f[YSIG__FPW_];
 #ifdef YSIG_DEBUG_FEED_BOUND
     uint64_t    dbg_use[6];     /* entries each log was asked for: calls,
                                  * undo, hits, derived, row and derived
@@ -5650,7 +5677,7 @@ static int ysig__late_place(ysig_graph* g, uint64_t a, uint64_t b, uint64_t lo, 
 static void ysig__c4_late_dis(ysig_graph* g, uint64_t cseq);
 static void ysig__gap_late(ysig_graph* g) {
     ysig__cu* cu = g->cu;
-    uint64_t seqs[YSIG__WAIT_CALLS], from, s;
+    uint64_t seqs[YSIG__WAIT_CALLS], s;
     int n = 0, i;
     if (!cu) {
         /* no window: the late ones stay where made */
@@ -5659,12 +5686,19 @@ static void ysig__gap_late(ysig_graph* g) {
         return;
     }
     if (cu->replaying || !cu->grp_open || cu->grp_bad) return;
-    from = cu->grp_from;
-    for (s = from; s < cu->c_head && n < YSIG__WAIT_CALLS; s++)
+    for (s = cu->grp_from; s < cu->c_head && n < YSIG__WAIT_CALLS; s++)
         if (!cu->calls[s % (uint64_t)cu->C].wp) seqs[n++] = cu->calls[s % (uint64_t)cu->C].cseq;
     for (i = 0; i < n; i++) {
         const ysig__call* c;
-        for (s = from; s < cu->c_head && cu->calls[s % (uint64_t)cu->C].cseq != seqs[i]; s++) { }
+        /* from the log's tail: placing one of the gap's calls moves the
+         * gap's later calls down, below the gap's start too when a call
+         * before the gap moves after the placed one. 0.8.0 searched from
+         * the gap's start, missed such a call and left it unplaced (the
+         * oracle, seed 20261123 with the late generator off, case 1905: a
+         * plain disarm stayed after a ysig_disarm_at() of its detect with
+         * a greater key, so the run again kept a hit that R does not
+         * have, and no count rose) */
+        for (s = cu->c_tail; s < cu->c_head && (cu->calls[s % (uint64_t)cu->C].cseq != seqs[i] || cu->calls[s % (uint64_t)cu->C].wp); s++) { }
         if (s == cu->c_head) continue;
         c = &cu->calls[s % (uint64_t)cu->C];
         /* the calls before the gap; the gap's own earlier ones are placed */
@@ -5672,9 +5706,6 @@ static void ysig__gap_late(ysig_graph* g) {
             int dk = c->e.kind;
             if (ysig__late_place(g, s, s + 1, cu->c_tail, c->tr, 2, ysig__call_ko(c)) > 0 && dk == YSIG_J_DISARM) ysig__c4_late_dis(g, seqs[i]);
         }
-        /* a placed call can move the gap's start down */
-        for (s = cu->c_tail; s < cu->c_head && cu->calls[s % (uint64_t)cu->C].cseq != seqs[0]; s++) { }
-        if (s < from) from = s;
     }
 }
 /* fs: a frame or a settle at t, which lets in the waiting groups at t too
@@ -5922,10 +5953,41 @@ static void ysig__cx_count(ysig_graph* g, uint64_t a, int node, uint64_t dseq) {
  * A call before the window that must follow it: late_far; the logs or the
  * block full: late_full. 1: placed (or nothing to move). */
 static void ysig__late_unv(ysig_graph* g, uint64_t at, uint64_t n, const uint64_t* F, int64_t t, int cls);
+static void ysig__late_hint(ysig__cu* cu, uint64_t at, int64_t t, int cls, uint64_t ord, const uint64_t* F, int dw) {
+    int w;
+    if (!cu->defer) return;
+    cu->lh_at = at;
+    cu->lh_t = t;
+    cu->lh_cls = cls;
+    cu->lh_ord = ord;
+    for (w = 0; w < dw; w++) cu->lh_f[w] = F[w];
+    cu->lh_ok = 1;
+}
+/* The first call from s0 on, before a, that must follow the unit (a
+ * group's from its first call, not below lo); UINT64_MAX: none */
+static uint64_t ysig__late_scan(ysig_graph* g, uint64_t s0, uint64_t lo, uint64_t a, int64_t t, int cls, uint64_t ord, const uint64_t* F) {
+    const ysig__cu* cu = g->cu;
+    const uint64_t C = (uint64_t)cu->C;
+    uint64_t f[YSIG__FPW], s;
+    for (s = s0; s < a; s++) {
+        const ysig__call* c = &cu->calls[s % C];
+        /* the key first: most calls scanned are older than the unit, and
+         * the key is cheaper than a footprint (a frame's is every node) */
+        if (!ysig__call_gt(g, c, t, cls, ord) || ysig__fp_entry(g, c, f) == 2 || !ysig__fp_meets(g, f, F)) continue;
+        while (s > lo && c->gid && cu->calls[(s - 1) % C].gid == c->gid) s--;
+        return s;
+    }
+    return UINT64_MAX;
+}
+#ifdef YSIG_DEBUG_LATE_HINT
+/* A debug build's check of the hint (the fuzz sets the macro): each
+ * scan that starts at it finds the place the whole scan finds */
+static uint64_t ysig__dbg_hints;
+#endif
 static int ysig__late_place(ysig_graph* g, uint64_t a, uint64_t b, uint64_t lo, int64_t t, int cls, uint64_t ord) {
     ysig__cu* cu = g->cu;
     const uint64_t C = (uint64_t)cu->C;
-    uint64_t F[YSIG__FPW], f[YSIG__FPW], s, p0 = UINT64_MAX, n = b - a, i, at;
+    uint64_t F[YSIG__FPW], f[YSIG__FPW], s, s0, p0, n = b - a, i, at;
     int kslot, w;
     if (lo < cu->c_tail) lo = cu->c_tail;
     for (w = 0; w < g->dw; w++) F[w] = 0;
@@ -5933,15 +5995,33 @@ static int ysig__late_place(ysig_graph* g, uint64_t a, uint64_t b, uint64_t lo, 
         (void)ysig__fp_entry(g, &cu->calls[s % C], f);
         for (w = 0; w < g->dw; w++) F[w] |= f[w];
     }
-    if (!cu->n_ck || ysig__ck_late(g, cu->ck0, F, t, cls, ord)) { g->st.late_far++; return 0; }
-    for (s = lo; s < a; s++) {
-        const ysig__call* c = &cu->calls[s % C];
-        if (ysig__fp_entry(g, c, f) == 2 || !ysig__call_gt(g, c, t, cls, ord) || !ysig__fp_meets(g, f, F)) continue;
-        while (s > lo && c->gid && cu->calls[(s - 1) % C].gid == c->gid) s--;
-        p0 = s;
-        break;
+    s0 = lo;
+    if (cu->lh_ok && cu->lh_at > lo) {
+        /* the last unit's key at or below this one's: a call that need not
+         * follow it need not follow this one either. Every caller scans
+         * from the log's tail (lo), which only moves up */
+        int64_t kh = ysig__kt(g, cu->lh_t), kn = ysig__kt(g, t);
+        int ch = YSIG__OC(cu->lh_cls), cn = YSIG__OC(cls);
+        if (kh < kn || (kh == kn && (ch < cn || (ch == cn && cu->lh_ord <= ord)))) {
+            for (w = 0; w < g->dw && cu->lh_f[w] == F[w]; w++) { }
+            if (w == g->dw) s0 = cu->lh_at;
+        }
     }
-    if (p0 == UINT64_MAX) return 1;
+    cu->lh_ok = 0;
+    if (!cu->n_ck || ysig__ck_late(g, cu->ck0, F, t, cls, ord)) { g->st.late_far++; return 0; }
+    p0 = ysig__late_scan(g, s0, lo, a, t, cls, ord, F);
+#ifdef YSIG_DEBUG_LATE_HINT
+    ysig__dbg_hints += s0 != lo;
+    if (s0 != lo && ysig__late_scan(g, lo, lo, a, t, cls, ord, F) != p0) {
+        fprintf(stderr, "ysig: the late hint placed a unit at %llu, the whole scan at %llu\n", (unsigned long long)p0,
+                (unsigned long long)ysig__late_scan(g, lo, lo, a, t, cls, ord, F));
+        abort();
+    }
+#endif
+    if (p0 == UINT64_MAX) {
+        ysig__late_hint(cu, a, t, cls, ord, F, g->dw);
+        return 1;
+    }
     kslot = ysig__ck_at(cu, p0, INT64_MAX);
     if (kslot < 0) { g->st.late_far++; return 0; }
     if (b != cu->c_head) {
@@ -5953,6 +6033,7 @@ static int ysig__late_place(ysig_graph* g, uint64_t a, uint64_t b, uint64_t lo, 
         a = cu->c_head - n;
     }
     at = ysig__late_move_k(g, a, p0, F, t, cls, ord);
+    ysig__late_hint(cu, at, t, cls, ord, F, g->dw);
     ysig__late_unv(g, at, n, F, t, cls);
     if (cls < 2) {
         /* a late input before a disarm in no group with no input after it:
@@ -7288,7 +7369,10 @@ YSIG_API int ysig_feed_n(ysig_graph* g, const yin_event* e, int n) {
 #endif
         if (r > 0) taken += r;
     }
-    if (g->cu) g->cu->defer--;
+    if (g->cu) {
+        g->cu->defer--;
+        g->cu->lh_ok = 0;   /* the hint is a batch's (ysig__late_hint()) */
+    }
     ysig__out_final(g);
     return taken;
 }
