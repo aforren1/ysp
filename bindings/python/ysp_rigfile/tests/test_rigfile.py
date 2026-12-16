@@ -5,6 +5,7 @@ and the round trips into ysp.device, ysp.eye and ysp.dpx.
 tests/adapt/rigfile_test.c checks the header itself."""
 import enum
 import hashlib
+import importlib
 import math
 import os
 import re
@@ -131,9 +132,18 @@ def test_lsl_key_rule():
 def test_quote_in_other_keys():
     # ysp/rigfile.h v0.10.1: yrig_bind() takes the keys the load takes
     p = yr.Profile("r")
-    for fam, key in ((yb.Family.LINE, "serial:0403:6001:it's:"), (yb.Family.XID, "serial:0403:6001:it%27s:"),
-                     (yr.Family.DPX, "dpx:DP3'1"), (yr.Family.WEBCAM, "webcam:Bob's Camera"),
-                     (yr.Family.WEBCAM, "webcam:Bob%27s Camera")):
+    ok = [(yb.Family.LINE, "serial:0403:6001:it's:"), (yb.Family.XID, "serial:0403:6001:it%27s:")]
+    # Reading a webcam or dpx role converts its options through ysp.eye or
+    # ysp.dpx, which a run of this package alone does not install.
+    for mod, cases in (("ysp.eye", ((yr.Family.WEBCAM, "webcam:Bob's Camera"),
+                                    (yr.Family.WEBCAM, "webcam:Bob%27s Camera"))),
+                       ("ysp.dpx", ((yr.Family.DPX, "dpx:DP3'1"),))):
+        try:
+            importlib.import_module(mod)
+            ok.extend(cases)
+        except ImportError:
+            pass
+    for fam, key in ok:
         p.bind("x", fam, key)
         assert p.role("x")["key"] == key
         assert yr.parse(p.text).role("x")["key"] == key
