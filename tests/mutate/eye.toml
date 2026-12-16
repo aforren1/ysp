@@ -639,8 +639,8 @@ id = "eye-66"
 name = "the internal sleep on ysp/rt.h's virtual-aware wait"
 test = "eye"
 why = "v0.6.3: on the virtual clock a sleep off the driver waited for the driver to move the clock, so yeye_close() joined a reader or a connect helper that never woke (threaded, and manual without desc.now)."
-find = """static void yeye__nap(int64_t ns) { (void)yrt__sleep_until(yrt__now() + (uint64_t)(ns > 0 ? ns : 0), 0u); }"""
-replace = """static void yeye__nap(int64_t ns) { (void)yrt_sleep_until(yrt_now_ns() + ns, 0); }"""
+find = """static void yeye__nap(int64_t ns) { (void)yrt_real_sleep_until(yeye__after(yrt_real_ns(), ns), 0); }"""
+replace = """static void yeye__nap(int64_t ns) { (void)yrt_sleep_until(yeye__after(yrt_now_ns(), ns), 0); }"""
 
 [[mutant]]
 id = "eye-67"

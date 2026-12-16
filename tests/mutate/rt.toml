@@ -389,6 +389,49 @@ why = "A cost read on the virtual clock must be real: through yrt_now_ns() a dra
 find = '''int64_t yrt_real_ns(void) { return (int64_t)yrt__now(); }'''
 replace = '''int64_t yrt_real_ns(void) { return yrt__clock(); }'''
 
+# v0.11.0: yrt_real_sleep_until(), the wait on the real counter (PACING;
+# tests/adapt/rt_test_virtual.h). rsl-03 waits until the test's timeout.
+
+[[mutant]]
+id = "rsl-01"
+name = "the real wait follows the virtual clock"
+test = "fit"
+why = "A pacing thread off the driver then waits for the driver to move the clock (ysp/eye.h's close joined a reader that never woke), and on the driver it moves the clock."
+find = '''int64_t yrt_real_sleep_until(int64_t deadline_ns, int64_t spin_ns) {
+    return'''
+replace = '''int64_t yrt_real_sleep_until(int64_t deadline_ns, int64_t spin_ns) {
+    if (yrt__rload(&yrt__v_on)) return yrt__v_wait(deadline_ns);
+    return'''
+
+[[mutant]]
+id = "rsl-02"
+name = "the real wait is never late"
+test = "fit"
+why = "Its lateness is what yrt_sleep_until() returns on the real clock; 0 hides a late wake."
+find = '''    return (int64_t)yrt__sleep_until(yrt__unsigned(deadline_ns), yrt__unsigned(spin_ns));
+}
+
+int64_t yrt_spin_until(int64_t deadline_ns) {'''
+replace = '''    (void)yrt__sleep_until(yrt__unsigned(deadline_ns), yrt__unsigned(spin_ns));
+    return 0;
+}
+
+int64_t yrt_spin_until(int64_t deadline_ns) {'''
+
+[[mutant]]
+id = "rsl-03"
+name = "a negative real deadline wraps"
+test = "fit"
+why = "A negative deadline counts as 0, as in yrt_sleep_until(); cast to unsigned it is 2^64 - 5 ns away."
+find = '''    return (int64_t)yrt__sleep_until(yrt__unsigned(deadline_ns), yrt__unsigned(spin_ns));
+}
+
+int64_t yrt_spin_until(int64_t deadline_ns) {'''
+replace = '''    return (int64_t)yrt__sleep_until((uint64_t)deadline_ns, yrt__unsigned(spin_ns));
+}
+
+int64_t yrt_spin_until(int64_t deadline_ns) {'''
+
 # The clock correlation's edge mode (2026-10-22). Its test case lost its
 # wall-clock upper bound, which a loaded machine broke; these check that
 # the lower bounds and the edge count still see a fault. Test "rt" is the

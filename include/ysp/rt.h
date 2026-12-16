@@ -1,4 +1,4 @@
-/* ysp/rt.h - v0.10.3 - public domain single-header real-time timing library
+/* ysp/rt.h - v0.11.0 - public domain single-header real-time timing library
  *
  *   The clock, the waits, the scheduling ladder, the one-shot deadline
  *   worker, the background-compute pump, the event ring, the clock
@@ -219,6 +219,15 @@
  *   a decode, a build, a CPU phase) reads yrt_real_ns(), the real counter
  *   on either clock. The headers do so: ysp/screen.h's phases, ysp/gfx.h's
  *   program and glyph build times, ysp/video.h's decode and upload times.
+ *
+ *   PACING (v0.11.0). A thread that paces itself (a reader that polls a
+ *   device, a worker that waits for work) and records nothing at the wake
+ *   waits with yrt_real_sleep_until(yrt_real_ns() + d, spin). It waits on
+ *   the real counter: off the driver it does not wait for the driver to
+ *   move the clock, on the driver it does not move it, and it runs no
+ *   timer. ysp/eye.h's reader, connect helper and webcam workers do so.
+ *   A wait whose wake time feeds a plan or a record stays on
+ *   yrt_sleep_until().
  *
  *   Cost on the real clock: yrt_now_ns() and the waits test one flag
  *   first. See docs/rt.md, "Virtual clock", for the measurement.
@@ -1097,6 +1106,12 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.11.0 - yrt_real_sleep_until(), a wait on the real counter
+ *          (yrt_real_ns()) also while the clock is virtual: a header's own
+ *          thread paces itself with it and does not wait for the driver.
+ *          On the real clock it is the wait yrt_sleep_until() makes.
+ *          ysp/eye.h called the implementation's internal wait for this.
+ *          No other change.
  *   v0.10.3 - YRT_SRC_EYE (13), the source of ysp/eye.h's records. No
  *          code change.
  *   v0.10.2 - Linux, numbered v0.9.2 on its branch and merged over v0.10.0
@@ -1281,6 +1296,15 @@
  *          default C dialect, which is what setuptools and mex compile with,
  *          now builds this header without /std:c11.
  *   v0.1 - first release.
+ *
+ *   STATUS: v0.11.0, 2026-12-16. yrt_real_sleep_until() against
+ *   yrt_sleep_until() on the real clock, Linux desktop (i5-14500, gcc 12.2
+ *   -O2, pinned, not elevated, 3 rounds): a past deadline 12.17 to 12.19
+ *   ns a call against 12.10 to 12.34; 1.0 to 2.8 ms waits without a spin
+ *   6.31 to 6.44 us late at the median against 6.31 to 6.45. On the
+ *   virtual clock tests/adapt/rt_test_virtual.h checks that it neither
+ *   waits for the driver nor moves the clock (docs/rt.md, "A wait on the
+ *   real counter").
  *
  *   STATUS: v0.7.0. yrt_user_dir() (v0.7.0) is built with warnings as errors
  *   by MSVC, MinGW gcc and gcc on WSL2, and by emcc in CI's wasm job;
@@ -1473,9 +1497,9 @@
 /* The version of this header, for a binding's __version__ and for a log line.
  * The string always matches the three numbers. */
 #define YRT_VERSION_MAJOR  0
-#define YRT_VERSION_MINOR  10
-#define YRT_VERSION_PATCH  3
-#define YRT_VERSION_STRING "0.10.3"
+#define YRT_VERSION_MINOR  11
+#define YRT_VERSION_PATCH  0
+#define YRT_VERSION_STRING "0.11.0"
 
 /* Feature-test macro for clock_nanosleep() and mlockall() in the Linux
  * implementation. Defined here, before the first system header, so it takes
@@ -1648,6 +1672,14 @@ YRT_API int64_t yrt_sleep_until(int64_t deadline_ns, int64_t spin_ns);
  * sequence of frames use yrt_sleep_until() against a running absolute
  * deadline instead, so wake latency cannot accumulate. */
 YRT_API int64_t yrt_sleep_ns(int64_t ns);
+
+/* yrt_sleep_until() on the real counter: wait until yrt_real_ns() reaches
+ * `deadline_ns`, also while the clock is virtual, and return how late the
+ * wake was. On the virtual clock it neither waits for the driver nor moves
+ * the clock, and it runs no virtual timer (VIRTUAL CLOCK, PACING). On the
+ * real clock it is the same wait as yrt_sleep_until(). A relative wait is
+ * yrt_real_sleep_until(yrt_real_ns() + ns, spin_ns). */
+YRT_API int64_t yrt_real_sleep_until(int64_t deadline_ns, int64_t spin_ns);
 
 /* Spin on the clock until `deadline_ns` and return how late the loop exited.
  * No syscall, no sleep, a pause instruction per iteration so a sibling
@@ -4079,6 +4111,12 @@ static uint64_t yrt__unsigned(int64_t t) { return t > 0 ? (uint64_t)t : 0u; }
 
 int64_t yrt_sleep_until(int64_t deadline_ns, int64_t spin_ns) {
     if (yrt__rload(&yrt__v_on)) return yrt__v_wait(deadline_ns);
+    return (int64_t)yrt__sleep_until(yrt__unsigned(deadline_ns), yrt__unsigned(spin_ns));
+}
+
+/* The call yrt_sleep_until() makes on the real clock, without its flag
+ * test: a pacing thread pays nothing for working on either clock. */
+int64_t yrt_real_sleep_until(int64_t deadline_ns, int64_t spin_ns) {
     return (int64_t)yrt__sleep_until(yrt__unsigned(deadline_ns), yrt__unsigned(spin_ns));
 }
 
