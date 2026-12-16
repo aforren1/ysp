@@ -39,8 +39,11 @@ in section 6 must supply.
   `ysp/box.h` decoder takes one report per call with that report's stamp.
 - **First measurement.** A Teensy 4.0 with `firmware/ysp_hid_echo/`
   against the same board with `firmware/ysp_echo/` over CDC, on the same
-  host, on the same day: does raw HID beat CDC? Both sides are written;
-  the numbers are TBD.
+  host, on the same day, idle and with a bulk load on the same host
+  controller. Interrupt and bulk transfers trade a bounded poll for
+  throughput, so the answer is a rule for events and one for streams, not
+  one winner (section 6.2). Both firmware sides are written; the numbers
+  are TBD.
 
 ## 1. Scope and non-goals
 
@@ -689,6 +692,22 @@ The count in bytes 4 to 7 shows every report the OS lost on the way
 
 ### 6.2 Round trip and stream: raw HID against CDC
 
+The two transports use different USB transfer types, so the bench
+compares tradeoffs, not one speed:
+
+- **Raw HID uses interrupt endpoints.** The host reserves bus time for
+  them when the device enumerates and polls them once per period
+  (2^(bInterval - 1) microframes on high speed), whatever else is on the
+  bus. Each report is one framed message with one stamp. The throughput
+  has a ceiling: 64-byte reports at 8000 per second are 512 KB/s.
+- **CDC uses bulk endpoints.** They get only the bus time that is left
+  over, with no guarantee, and the host is not limited to one poll per
+  period. On an idle bus, bulk can be as fast as interrupt or faster
+  (unverified). On a loaded bus, its latency can grow with the other
+  traffic. The throughput is much higher (512-byte packets), but the data
+  is a byte stream with its own framing, and the tty layer (Linux
+  cdc-acm) or `usbser.sys` (Windows) is in the path.
+
 The bench (step 4 of section 10): `tests/compare/hid_bench/hid_bench.c`,
 in C on `ysp/hid.h`, beside `tests/compare/serial_bench/raw_posix.c` and
 `raw_win32.c`, so both transports are measured in one language with one
@@ -696,18 +715,33 @@ clock.
 
 | Part | Method | Output |
 |---|---|---|
+| Descriptors | Before each run: `lsusb -v` for the board (the speed, each endpoint's type, `bInterval` and `wMaxPacketSize`) and `lsusb -t` (the host controller and root hub the board is on) | The poll period that the board really asks for. Section 4.3's 125 us rests on the USB 2.0 rule and the Teensy core's source, not on a descriptor that was read |
 | Round trip | 1000 `e` exchanges; `t0` before `yhid_write()`, `t1` after, `t2` = the answer's `t` | RTT (`t2 - t0`) median, p99, max; the write's cost (`t1 - t0`) |
 | One-way split | The board's `t_rx` and `t` mapped by a BRACKET fit of the `e` exchanges (the smallest path time in each 200 ms, as docs/serial.md "What the bench measures" item 2) | host to board, board to host, each median and p99, with the fit's bound |
 | Stream | `s 1000 10000` and `s 8000 80000` (high speed only); latency = `t` minus the board's `t` mapped | missed (from the board's count), `YHID_REP_BATCH` share, latency median and p99, the reader's CPU (thread CPU time over wall time) |
 | Feature | 1000 `yhid_get_feature()` and `yhid_set_feature()` on a feature report (the echo firmware has none yet; open question 6) | call cost median, p99 |
+| Throughput ceiling | HID: `s 8000 80000`, 64-byte reports. CDC: fixed-size blocks sent as fast as the board can (`ysp_echo`'s `s` sends one short line per period, at most 10000 per second, so this needs a new command in `ysp_echo`) | bytes per second received, missed (from the board's count), the reader's CPU |
+| Loaded bus | The round trip and both streams again, with a bulk load on the same host controller as the board (from `lsusb -t`): a large file copy to a USB drive, or a webcam streaming at its highest mode | the same columns as idle, and the load's own throughput, so a later run can repeat it |
 | Same board on CDC | The same host, the same day, `firmware/ysp_echo` and the `serial_bench` C floor | the same columns, for a row-by-row table |
 
 Run order: CDC, HID, HID, CDC (the board reflashed between, with the
 USB type changed in Teensyduino), so a drift of the machine shows as a
-difference between the two runs of one transport. The comparison then
-says, per platform, whether raw HID's board-to-host time and stream
-latency are below CDC's, and by how much against the run-to-run spread.
-Until then this page says nothing about which is faster.
+difference between the two runs of one transport. Each order runs idle,
+then loaded.
+
+The result is a rule for each use, not one winner, given per platform
+and against the run-to-run spread:
+
+- **Events** (buttons, TTL edges, a counter): which transport gives the
+  lower board-to-host p99, idle and loaded. A bound on a loaded bus is the
+  expected reason to choose raw HID (not measured).
+- **Streams** (analog channels at a high rate): which transport carries
+  the rig's rate, with how much margin, and at what latency.
+
+A rig that needs both can use both on one board, if a Teensyduino USB
+type gives a CDC interface and a Raw HID interface together (unverified
+which type, if any, does). Until the bench runs, this page recommends
+neither transport.
 
 ### 6.3 Absolute latency and tiers
 
@@ -870,8 +904,9 @@ Each step ends with its tests passing and its numbers, if any, in
 4. **The echo board and the bench on Linux.** Compile
    `firmware/ysp_hid_echo` for the Teensy 4.0, the user flashes it. Run
    `tests/compare/hid_bench` against CDC (6.2), with the reader at
-   SCHED_FIFO under the rtprio grant. First answer to "does raw HID beat
-   CDC" on Linux. The README status becomes "1 machine" (Linux).
+   SCHED_FIFO under the rtprio grant, idle and on a loaded bus. First
+   rule for events and for streams on Linux. The README status becomes
+   "1 machine" (Linux).
 5. **The device layer.** `ydev_hid_transport()` and `read_stamped` in
    `ysp/device.h` (minor version), the rigfile glue for `hid:` keys, and
    question 3's choice (a Raw HID build of `ysp_line`, or a binary
