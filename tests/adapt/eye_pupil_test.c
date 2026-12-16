@@ -1041,6 +1041,7 @@ static int run_core(int port, const char* sc) {
         CHECK(yeye_command(&e, "v", reply, sizeof reply, YRT_S(2)) == YEYE_OK && strcmp(reply, "3.5.1") == 0);
         CHECK(yeye_command(&e, "bogus", reply, sizeof reply, YRT_S(2)) == YEYE_ERR_TRACKER &&
               strcmp(reply, "Unknown command.") == 0);
+        CHECK(yeye_read(&e, "sample_rate", reply, sizeof reply, YRT_S(1)) == YEYE_ERR_NA);   /* v0.7.0 */
         yrt_sleep_ns(YRT_MS(300));
         CHECK(yeye_mark(&e, "ysp_mark", yrt_now_ns() - YRT_MS(20)) >= 1);
         {
@@ -1213,6 +1214,7 @@ static int run_neon(int port, int tcp, const char* sc) {
     CHECK(yeye_cal_start(&e, YEYE_CAL_CALIBRATE, 0.0f, 0.0f) == YEYE_ERR_NA);
     CHECK(yeye_cal_shown(&e, 1, yrt_now_ns()) == YEYE_ERR_NA);
     CHECK(yeye_command(&e, "x", NULL, 0, YRT_S(1)) == YEYE_ERR_NA);
+    CHECK(yeye_read(&e, "x", NULL, 0, YRT_S(1)) == YEYE_ERR_NA);
     if (strcmp(sc, "noevents") == 0) {
         int k;
         printf("neon noevents: lib '%s'\n", info.lib);

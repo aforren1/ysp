@@ -3790,6 +3790,37 @@
               "kind": "required",
               "type": [
                 "char",
+                "choices={'read'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "name",
+              "kind": "required",
+              "type": "char"
+            },
+            {
+              "name": "timeout",
+              "kind": "ordered",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
                 "choices={'file_open'}"
               ]
             },

@@ -251,6 +251,7 @@ editor completes `ye.Backend.` and the keys of `info()`. The dicts of
 | `Tracker.clear()`, `Tracker.pending` | Drop the queued events; the count queued |
 | `Tracker.mark(text, t=None)` | Queues a mark stamped at `t` (default now); returns its number. Any thread |
 | `Tracker.command(text, timeout=1.0)` | Sends a tracker command; returns the reply, or `None` with `timeout=0` (queued) |
+| `Tracker.read(name, timeout=1.0)` | 0.7.0, EyeLink: the value of a tracker variable (`'sample_rate'`, `'screen_pixel_coords'`) as the tracker writes it; `None` with `timeout=0`. `Error` with `ErrorCode.TRACKER` for a name the tracker does not know, `ErrorCode.NA` on other backends and the library's simulation |
 | `Tracker.record_start(timeout=2.0)`, `.record_stop(timeout=2.0)`, `.record_state` | The recording; `record_state` is a `RecordState` |
 | `Tracker.file_open(name, timeout=5.0)`, `.file_close(timeout=5.0)`, `.file_receive(src, dest, timeout=120.0)` | The tracker's data file; `file_receive` returns the bytes written |
 | `Tracker.cal_start(what, x=0.0, y=0.0)`, `.cal_poll()`, `.cal_accept()`, `.cal_key(key)`, `.cal_stop()` | Calibration, validation and drift check (`what`: a `CalWhat`); `cal_poll` returns a `Cal` |

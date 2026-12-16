@@ -1,4 +1,4 @@
-/* ysp/eye.h - v0.6.5 - public domain single-header eye-tracker glue
+/* ysp/eye.h - v0.7.0 - public domain single-header eye-tracker glue
  *
  *   One API for eye trackers, with backends: SR Research EyeLink, Pupil
  *   Labs Neon, Pupil Labs Core, a mouse emulation and a webcam. A tracker instance connects, says
@@ -419,6 +419,17 @@
  *   YEYE_ERR_TIMEOUT. timeout_ns 0 queues it and returns. Core: a Pupil
  *   Remote request ("v", "t", "C"), its reply text; Capture's refusals
  *   ("Unknown command.") give YEYE_ERR_TRACKER. Neon: YEYE_ERR_NA.
+ *   yeye_read(e, name, reply, cap, timeout_ns) (v0.7.0) asks EyeLink for
+ *   the value of one of its variables ("sample_rate", "screen_pixel_coords")
+ *   on the same slot and with the same results and timeout as
+ *   yeye_command(); reply holds the value as the tracker writes it
+ *   ("0.000000,0.000000,1919.000000,1079.000000"). The tracker's "Unknown
+ *   Variable Name" gives YEYE_ERR_TRACKER. A name is 1 to 240 characters
+ *   with no space, no '=' and no control byte. The answer to an earlier
+ *   read that timed out is not taken for the next one (docs/eye.md,
+ *   "Reading a variable"). EyeLink's simulation (desc.dummy), Core, Neon,
+ *   MOUSE and WEBCAM: YEYE_ERR_NA. yeye_stats.tracker_mode has EyeLink's
+ *   mode bits (YEYE_EL_MODE_*), read every 50 ms.
  *
  *   ---------------------------------------------------------------------
  *   RECORDING AND THE TRACKER'S FILE
@@ -552,8 +563,8 @@
  *   newest sample's arrival minus its t; u32[8] BRACKET pairs, u32[9]
  *   probes without a reply), CAL (at RESULT and at the end: i32[0] what,
  *   i32[1] result, f32[2] mean, f32[3] max error, i32[4] the state; TEXT
- *   "cal ..."), COMMAND (i32[0] result; TEXT "cmd",
- *   "reply"), FILE (u32[0] the operation, i32[1] the result, i64[1] bytes;
+ *   "cal ..."), COMMAND (i32[0] result, u32[1] YEYE_CMD_* (v0.7.0); TEXT
+ *   "cmd" or "read", "reply"), FILE (u32[0] the operation, i32[1] the result, i64[1] bytes;
  *   TEXT "file"), CAM (the webcam, per frame: u32[0] the frame's number,
  *   u32[1] bits 1 face, 2 strip, 4 detector ran, 8 gaze; u16[4..9] the
  *   YEYE_CAM_* stage times 0 to 5 in 10 us, saturated, and (v0.4.0)
@@ -659,8 +670,9 @@
  *   eyelink_core64.dll (eyelink_core.dll on 32-bit) by the safe search,
  *   then in SR Research's default folders (Windows),
  *   /Library/Frameworks/eyelink_core.framework/eyelink_core (macOS). The
- *   33 functions it needs are YEYE_EYELINK_SYMBOLS; checked against
- *   libeyelink_core 2.0.0.548 (docs/eye.md). desc.eyelink_fns, a filled
+ *   35 functions it needs are YEYE_EYELINK_SYMBOLS; checked against
+ *   libeyelink_core 2.0.0.548, and v0.7.0's two (eyelink_read_request,
+ *   eyelink_read_reply) against 1.7, 1.9 and 2.0 (docs/eye.md). desc.eyelink_fns, a filled
  *   yeye_eyelink_fns, replaces the library (tests).
  *   WEBCAM: ONNX Runtime from desc.lib_path, else $YSP_ONNXRUNTIME_PATH,
  *   else the platform's names (docs/eye.md). desc.cam.ort_api_base
@@ -683,6 +695,16 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.7.0 - yeye_read(e, name, reply, cap, timeout_ns): an EyeLink
+ *          variable's value (eyelink_read_request(), eyelink_read_reply()),
+ *          on the request slot as yeye_command(); a COMMAND record each,
+ *          u32[1] YEYE_CMD_READ with TEXT "read". yeye_eyelink_fns grew the
+ *          two functions, which the loader now needs (35). The reply
+ *          buffer is 1024 bytes: the library has no size and writes at
+ *          most 200 (disassembled). A read before the request takes a
+ *          reply that came late. yeye_stats.tracker_mode: EyeLink's
+ *          eyelink_current_mode() every 50 ms (YEYE_EL_MODE_*), -1 elsewhere.
+ *          yeye_stats grew 8 bytes; the instance is 16 bytes larger.
  *   v0.6.5 - The BRACKET fit gets the backend's reply quantum
  *          (yrt_fit_desc.quantum_ns: 1 ms for EyeLink and Pupil Neon), so
  *          ysp/rt.h 0.12.0 fits the slope from the range between the
@@ -970,9 +992,9 @@
 #define YSP_EYE_H_INCLUDED
 
 #define YEYE_VERSION_MAJOR 0
-#define YEYE_VERSION_MINOR 6
-#define YEYE_VERSION_PATCH 5
-#define YEYE_VERSION_STRING "0.6.5"
+#define YEYE_VERSION_MINOR 7
+#define YEYE_VERSION_PATCH 0
+#define YEYE_VERSION_STRING "0.7.0"
 
 #include "ysp/rt.h"
 #include "ysp/input.h"
@@ -1043,6 +1065,22 @@ extern "C" {
 #define YEYE_REC_FILE     39u
 #define YEYE_REC_CAM      40u
 #define YEYE_REC_CAL_TARGET 41u  /* v0.6.0: one per calibration target    */
+
+/* YEYE_REC_COMMAND's u32[1] (v0.7.0): what the request was */
+#define YEYE_CMD_COMMAND  0u   /* yeye_command(): TEXT "cmd" the text      */
+#define YEYE_CMD_READ     1u   /* yeye_read(): TEXT "read" the name        */
+
+/* yeye_stats.tracker_mode (v0.7.0): EyeLink's eyelink_current_mode() bits,
+ * named as SR Research's eyelink.h names them (IN_IDLE_MODE ...) */
+#define YEYE_EL_MODE_IDLE       0x0001
+#define YEYE_EL_MODE_SETUP      0x0002
+#define YEYE_EL_MODE_RECORD     0x0004
+#define YEYE_EL_MODE_TARGET     0x0008
+#define YEYE_EL_MODE_DRIFTCORR  0x0010
+#define YEYE_EL_MODE_IMAGE      0x0020
+#define YEYE_EL_MODE_USER_MENU  0x0040
+#define YEYE_EL_MODE_PLAYBACK   0x0100
+#define YEYE_EL_MODE_DISCONNECT 0x4000
 
 /* YEYE_REC_MARK flags (u16[18]) */
 #define YEYE_MARK_FAILED   0x0008u   /* the library refused the send          */
@@ -1224,6 +1262,9 @@ typedef struct yeye_eyelink_fns {
     int16_t  (YEYE_ELCALL *eyelink_send_keybutton)(uint16_t code, uint16_t mods, int16_t state);
     int16_t  (YEYE_ELCALL *eyelink_driftcorr_start)(int16_t x, int16_t y);
     int16_t  (YEYE_ELCALL *eyelink_apply_driftcorr)(void);
+    /* v0.7.0: yeye_read() */
+    int16_t  (YEYE_ELCALL *eyelink_read_request)(char* text);
+    int16_t  (YEYE_ELCALL *eyelink_read_reply)(char* buf);
 } yeye_eyelink_fns;
 
 /* The functions' names, in the table's order, for a person to read. */
@@ -1235,7 +1276,8 @@ typedef struct yeye_eyelink_fns {
     "eyelink_current_mode eyelink_abort eyelink_send_command eyelink_command_result " \
     "eyelink_last_message eyelink_send_message_ex open_data_file close_data_file receive_data_file " \
     "eyelink_start_setup eyelink_target_check eyelink_accept_trigger eyelink_cal_result " \
-    "eyelink_cal_message eyelink_send_keybutton eyelink_driftcorr_start eyelink_apply_driftcorr"
+    "eyelink_cal_message eyelink_send_keybutton eyelink_driftcorr_start eyelink_apply_driftcorr " \
+    "eyelink_read_request eyelink_read_reply"
 
 /* YEYE_BACKEND_MOUSE's knobs (MOUSE). Zero-initialize: every realism knob
  * is off at 0. Copied at yeye_open(). */
@@ -1361,6 +1403,10 @@ typedef struct yeye_stats {
     double       measured_hz;      /* samples in the last whole second         */
     int          last_result;      /* the last request's result (YEYE_OK or <0) */
     yrt_fit_info bracket, sdk;
+    int          tracker_mode;     /* v0.7.0: EyeLink's eyelink_current_mode()
+                                    * (YEYE_EL_MODE_* bits) at the reader's
+                                    * check every 50 ms while RUNNING; -1 when
+                                    * not RUNNING and for other backends     */
 } yeye_stats;
 
 typedef struct yeye__mark_slot {
@@ -1491,6 +1537,11 @@ YEYE_API int64_t yeye_map_time(yeye_tracker* e, int64_t dev_ns);
  * (>= 1) or YEYE_ERR_ARG, _STATE (closed), _FULL; never writes yeye_error(). */
 YEYE_API int  yeye_mark(yeye_tracker* e, const char* text, int64_t t_ns);
 YEYE_API int  yeye_command(yeye_tracker* e, const char* text, char* reply, size_t cap, int64_t timeout_ns);
+/* v0.7.0: the tracker's value of a variable, as text in reply (EyeLink:
+ * eyelink_read_request(), "sample_rate"). The request slot and the
+ * timeout of yeye_command(). YEYE_ERR_NA on every backend but EyeLink, and
+ * on EyeLink's simulation (desc.dummy). */
+YEYE_API int  yeye_read(yeye_tracker* e, const char* name, char* reply, size_t cap, int64_t timeout_ns);
 
 /* RECORDING AND THE TRACKER'S FILE. timeout_ns 0: queue and return. */
 YEYE_API int  yeye_record_start(yeye_tracker* e, int64_t timeout_ns);
@@ -2109,6 +2160,12 @@ typedef struct yeye__backend {
      * may still come. NULL: no window */
     uint32_t (*cal_shown)(yeye_tracker* e, uint32_t seq, int64_t onset);
     int  (*cal_target)(yeye_tracker* e, uint32_t seq, int64_t* w0, int64_t* w1, uint32_t* frames);
+    /* v0.7.0. var starts a read of a variable, var_poll takes its answer
+     * (YEYE__PENDING until it came); NULL: yeye_read() is YEYE_ERR_NA. mode:
+     * the tracker's mode bits for yeye_stats.tracker_mode; NULL: -1 */
+    int  (*var)(yeye_tracker* e, const char* name);
+    int  (*var_poll)(yeye_tracker* e, char* reply, size_t cap);
+    int  (*mode)(yeye_tracker* e);
 } yeye__backend;
 
 static const yeye__backend* yeye__be(const yeye_tracker* e) { return (const yeye__backend*)e->be; }
@@ -2231,6 +2288,7 @@ static const char* yeye__env(const char* name, char* buf, size_t cap) {
 #define YEYE__EL_IN_TARGET        8
 #define YEYE__EL_KB_PRESS         10
 #define YEYE__EL_RECORD_ALL       15   /* file and link, samples and events */
+#define YEYE__EL_REPLY_BUF        1024 /* eyelink_read_reply()'s buffer      */
 
 /* FSAMPLE and FEVENT as eye_data.h lays them out (tests/compile/eyelink_abi.cpp
  * checks every offset against the SDK's header). */
@@ -2276,6 +2334,11 @@ typedef struct yeye__el {
     int      cal_phase, cal_what, cal_seen, cal_vis;
     int16_t  cal_tx, cal_ty;
     int64_t  cal_deadline, cal_idle_since;
+    /* eyelink_read_reply() takes no size: libeyelink_core 1.7, 1.9 and 2.0
+     * (Linux) strcpy a reply of at most 199 characters from a 200-byte
+     * buffer (docs/eye.md, "Reading a variable"); five times that here, for
+     * a library not disassembled */
+    char     var_buf[YEYE__EL_REPLY_BUF];
 } yeye__el;
 
 typedef char yeye__el_fits[sizeof(yeye__el) <= YEYE_BACKEND_BYTES ? 1 : -1];
@@ -2298,7 +2361,8 @@ static const yeye__elsym yeye__el_syms[] = {
     YEYE__S(eyelink_send_message_ex), YEYE__S(open_data_file), YEYE__S(close_data_file),
     YEYE__S(receive_data_file), YEYE__S(eyelink_start_setup), YEYE__S(eyelink_target_check),
     YEYE__S(eyelink_accept_trigger), YEYE__S(eyelink_cal_result), YEYE__S(eyelink_cal_message),
-    YEYE__S(eyelink_send_keybutton), YEYE__S(eyelink_driftcorr_start), YEYE__S(eyelink_apply_driftcorr)
+    YEYE__S(eyelink_send_keybutton), YEYE__S(eyelink_driftcorr_start), YEYE__S(eyelink_apply_driftcorr),
+    YEYE__S(eyelink_read_request), YEYE__S(eyelink_read_reply)
 };
 #undef YEYE__S
 
@@ -2675,6 +2739,43 @@ static int yeye__el_command_poll(yeye_tracker* e, char* reply, size_t cap) {
     return r == YEYE__EL_OK_RESULT ? YEYE_OK : YEYE_ERR_TRACKER;
 }
 
+/* A read of a variable. The library sends the request with a serial
+ * number and takes only the reply that carries it, and the request resets
+ * its reply to NO_REPLY (disassembled: libeyelink_core 1.7, 1.9 and 2.0 on
+ * Linux), so the answer to an earlier read that timed out is not taken
+ * for this one. The read_reply() before the request takes a reply that
+ * came already, for a library that keeps one until it is read. The
+ * library's simulation never answers a read (2.0's read_reply returns
+ * NO_REPLY while dummy_connected): NA, not a wait for nothing. */
+static int yeye__el_var(yeye_tracker* e, const char* name) {
+    yeye__el* b = yeye__elb(e);
+    char buf[YEYE_TEXT_MAX];
+    if (e->d.dummy) return YEYE_ERR_NA;
+    snprintf(buf, sizeof buf, "%s", name);
+    memset(b->var_buf, 0, sizeof b->var_buf);
+    (void)b->f.eyelink_read_reply(b->var_buf);
+    return b->f.eyelink_read_request(buf) == 0 ? YEYE_OK : YEYE_ERR_TRACKER;
+}
+
+/* The tracker answers a name it does not know with this text as a reply
+ * (PsychoPy's SR Research plugin compares the reply with it; not seen on a
+ * tracker here) */
+static int yeye__el_unknown_var(const char* r) {
+    while (*r == ' ') r++;
+    return strncmp(r, "Unknown Variable Name", 21) == 0;
+}
+
+static int yeye__el_var_poll(yeye_tracker* e, char* reply, size_t cap) {
+    yeye__el* b = yeye__elb(e);
+    memset(b->var_buf, 0, sizeof b->var_buf);
+    if (b->f.eyelink_read_reply(b->var_buf) != YEYE__EL_OK_RESULT) return YEYE__PENDING;
+    b->var_buf[sizeof b->var_buf - 1] = '\0';
+    if (reply && cap) snprintf(reply, cap, "%s", b->var_buf);
+    return yeye__el_unknown_var(b->var_buf) ? YEYE_ERR_TRACKER : YEYE_OK;
+}
+
+static int yeye__el_mode(yeye_tracker* e) { return yeye__elb(e)->f.eyelink_current_mode(); }
+
 static int yeye__el_file(yeye_tracker* e, int op, const char* a, const char* dest, int64_t* bytes) {
     yeye__el* b = yeye__elb(e);
     char buf[YEYE_PATH_MAX];
@@ -2859,7 +2960,8 @@ static uint32_t yeye__el_cal_shown(yeye_tracker* e, uint32_t seq, int64_t onset)
 static const yeye__backend yeye__eyelink = {
     "eyelink", 1000000, YRT_MS(2), yeye__el_load, yeye__el_unload, yeye__el_connect, yeye__el_disconnect, yeye__el_alive,
     yeye__el_probe, yeye__el_read, yeye__el_record, yeye__el_record_poll, yeye__el_message,
-    yeye__el_command, yeye__el_command_poll, yeye__el_file, yeye__el_cal, yeye__el_cal_poll, yeye__el_cal_shown, NULL
+    yeye__el_command, yeye__el_command_poll, yeye__el_file, yeye__el_cal, yeye__el_cal_poll, yeye__el_cal_shown, NULL,
+    yeye__el_var, yeye__el_var_poll, yeye__el_mode
 };
 
 /* ======================================================================= *
@@ -6613,12 +6715,12 @@ static int yeye__plb_cal_poll(yeye_tracker* e, yeye_cal* c) {
 static const yeye__backend yeye__pupil_neon = {
     "pupil_neon", 1000000, YRT_MS(20), yeye__plb_load, yeye__plb_unload, yeye__plb_connect, yeye__plb_disconnect,
     yeye__plb_alive, yeye__plb_probe, yeye__plb_read, yeye__plb_record, yeye__plb_record_poll, yeye__plb_message,
-    NULL, NULL, NULL, NULL, NULL, NULL, NULL
+    NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
 };
 static const yeye__backend yeye__pupil_core = {
     "pupil_core", 0, YRT_MS(5), yeye__plb_load, yeye__plb_unload, yeye__plb_connect, yeye__plb_disconnect,
     yeye__plb_alive, yeye__plb_probe, yeye__plb_read, yeye__plb_record, yeye__plb_record_poll, yeye__plb_message,
-    yeye__plb_command, yeye__plb_command_poll, NULL, yeye__plb_cal, yeye__plb_cal_poll, NULL, NULL
+    yeye__plb_command, yeye__plb_command_poll, NULL, yeye__plb_cal, yeye__plb_cal_poll, NULL, NULL, NULL, NULL, NULL
 };
 
 /* ======================================================================= *
@@ -7331,7 +7433,8 @@ YEYE_API int yeye_mouse_feed(yeye_tracker* e, float x, float y, int64_t t_ns, ui
 static const yeye__backend yeye__mouse = {
     "mouse", 0, YRT_MS(1), yeye__mb_load, yeye__mb_unload, yeye__mb_connect, yeye__mb_disconnect, yeye__mb_alive,
     yeye__mb_probe, yeye__mb_read, yeye__mb_record, yeye__mb_record_poll, yeye__mb_message, yeye__mb_command,
-    yeye__mb_command_poll, NULL, yeye__mb_cal, yeye__mb_cal_poll, yeye__mb_cal_shown, yeye__mb_cal_target
+    yeye__mb_command_poll, NULL, yeye__mb_cal, yeye__mb_cal_poll, yeye__mb_cal_shown, yeye__mb_cal_target, NULL, NULL,
+    NULL
 };
 
 /* ======================================================================= *
@@ -9986,7 +10089,7 @@ static int yeye__cam_cal_target(yeye_tracker* e, uint32_t seq, int64_t* w0, int6
 static const yeye__backend yeye__webcam = {
     "webcam", 0, YRT_MS(1), yeye__cam_load, yeye__cam_unload, yeye__cam_connect, yeye__cam_disconnect,
     yeye__cam_alive, yeye__cam_probe, yeye__cam_read, yeye__cam_record, yeye__cam_record_poll, NULL,
-    NULL, NULL, NULL, yeye__cam_cal, yeye__cam_cal_poll, yeye__cam_cal_shown, yeye__cam_cal_target
+    NULL, NULL, NULL, yeye__cam_cal, yeye__cam_cal_poll, yeye__cam_cal_shown, yeye__cam_cal_target, NULL, NULL, NULL
 };
 
 /* --- the feed --- */
@@ -10628,6 +10731,7 @@ static void yeye__conn_join(yeye_tracker* e) {
 #define YEYE__OP_FILE_RECEIVE 6
 #define YEYE__OP_CAL_START    7
 #define YEYE__OP_CAL_STOP     8
+#define YEYE__OP_READ         9   /* v0.7.0 */
 
 /* --- the lifecycle ------------------------------------------------------------------ */
 
@@ -10770,6 +10874,7 @@ static void yeye__lose(yeye_tracker* e, uint32_t why) {
     }
     e->lost_at = e->st.last_rx_ns;
     e->next_try = yeye__after(yeye__now(e), e->d.retry_ns);
+    e->st.tracker_mode = -1;
     yeye__set_state(e, YEYE_LOST, why);
 }
 
@@ -10860,6 +10965,7 @@ static void yeye__connected(yeye_tracker* e) {
     e->next_bracket = t;
     e->next_mode = t;
     e->next_clock_rec = t + YRT_S(1);
+    e->st.tracker_mode = be->mode ? be->mode(e) : -1;
     yeye__set_state(e, YEYE_RUNNING, YEYE_WHY_OPENED);
     if (be->record_poll && be->record_poll(e) == 1) yeye__set_record(e, YEYE_RECORD_ON, YEYE_WHY_TRACKER);
 }
@@ -11009,10 +11115,12 @@ static void yeye__file_rec(yeye_tracker* e, int op, int rc, int64_t bytes, const
 static void yeye__command_rec(yeye_tracker* e, int rc) {
     yrt_payload u;
     int64_t t = yeye__now(e);
+    int read = e->req.op == YEYE__OP_READ;
     memset(&u, 0, sizeof u);
     u.i32[0] = rc;
+    u.u32[1] = read ? YEYE_CMD_READ : YEYE_CMD_COMMAND;
     yeye__rec(e, (uint16_t)YEYE_REC_COMMAND, t, &u);
-    yeye__text(e, t, "cmd", e->req.a);
+    yeye__text(e, t, read ? "read" : "cmd", e->req.a);
     if (e->req.reply[0]) yeye__text(e, t, "reply", e->req.reply);
 }
 
@@ -11047,6 +11155,10 @@ static void yeye__step_request(yeye_tracker* e) {
         switch (r->op) {
         case YEYE__OP_COMMAND:
             rc = be->command(e, r->a);
+            if (rc != YEYE_OK) { yeye__command_rec(e, rc); yeye__finish(e, rc); }
+            return;
+        case YEYE__OP_READ:
+            rc = be->var(e, r->a);
             if (rc != YEYE_OK) { yeye__command_rec(e, rc); yeye__finish(e, rc); }
             return;
         case YEYE__OP_RECORD_START:
@@ -11114,7 +11226,9 @@ static void yeye__step_request(yeye_tracker* e) {
     }
     switch (r->op) {
     case YEYE__OP_COMMAND:
-        rc = be->command_poll(e, r->reply, sizeof r->reply);
+    case YEYE__OP_READ:
+        rc = r->op == YEYE__OP_READ ? be->var_poll(e, r->reply, sizeof r->reply)
+                                    : be->command_poll(e, r->reply, sizeof r->reply);
         if (rc == YEYE__PENDING && t < r->deadline) return;
         if (rc == YEYE__PENDING) rc = YEYE_ERR_TIMEOUT;
         yeye__command_rec(e, rc);
@@ -11219,6 +11333,7 @@ static void yeye__running(yeye_tracker* e) {
     if (t >= e->next_mode) {
         e->next_mode = t + YRT_MS(50);
         if (!be->alive(e)) { yeye__lose(e, YEYE_WHY_DISCONNECTED); return; }
+        e->st.tracker_mode = be->mode ? be->mode(e) : -1;
         if (e->record == YEYE_RECORD_ON && be->record_poll && be->record_poll(e) == 0)
             yeye__set_record(e, YEYE_RECORD_OFF, YEYE_WHY_TRACKER);
     }
@@ -11383,6 +11498,7 @@ YEYE_API bool yeye_open(yeye_tracker* e, const yeye_desc* desc) {
     e->rng = (uint64_t)yeye__now(e) ^ 0x9E3779B97F4A7C15ull;
     e->state = YEYE_CLOSED;
     e->st.latency_ns = 0;
+    e->st.tracker_mode = -1;
     e->cal.err_mean = e->cal.err_max = NAN;
     {
         int64_t t = yeye__now(e);
@@ -11473,6 +11589,7 @@ YEYE_API void yeye_close(yeye_tracker* e) {
         be->disconnect(e, e->record == YEYE_RECORD_ON || e->record == YEYE_RECORD_STARTING);
         yeye__set_record(e, YEYE_RECORD_OFF, YEYE_WHY_STOP);
     }
+    e->st.tracker_mode = -1;
     yeye__set_state(e, YEYE_CLOSED, YEYE_WHY_STOP);
     yeye__publish(e);
     be->unload(e);
@@ -11591,6 +11708,24 @@ YEYE_API int yeye_command(yeye_tracker* e, const char* text, char* reply, size_t
     }
     if (yeye__be(e) && !yeye__be(e)->command) return YEYE_ERR_NA;
     return yeye__request(e, YEYE__OP_COMMAND, text, NULL, 0, 0.0f, 0.0f, timeout_ns, reply, cap, NULL);
+}
+
+YEYE_API int yeye_read(yeye_tracker* e, const char* name, char* reply, size_t cap, int64_t timeout_ns) {
+    size_t k, n;
+    if (reply && cap) reply[0] = '\0';
+    if (!e) return YEYE_ERR_ARG;
+    n = name ? strlen(name) : 0;
+    /* a name is one word: a space or a control byte would make the request
+     * another one (a "name = value" is a command) */
+    for (k = 0; k < n; k++)
+        if ((unsigned char)name[k] <= ' ' || name[k] == '=' || (unsigned char)name[k] == 0x7f) n = 0;
+    if (n == 0 || n >= YEYE_TEXT_MAX) {
+        snprintf(e->err, sizeof e->err, "ysp_eye: a variable's name is 1 to 240 characters, no spaces, no '=', "
+                                        "no control bytes");
+        return YEYE_ERR_ARG;
+    }
+    if (yeye__be(e) && !yeye__be(e)->var) return YEYE_ERR_NA;
+    return yeye__request(e, YEYE__OP_READ, name, NULL, 0, 0.0f, 0.0f, timeout_ns, reply, cap, NULL);
 }
 
 YEYE_API int yeye_record_start(yeye_tracker* e, int64_t timeout_ns) {

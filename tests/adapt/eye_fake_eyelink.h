@@ -139,6 +139,21 @@ typedef struct fake_el {
                                   * PC has no such file                     */
     volatile int edf_fail;       /* half the bytes, then FILE_XFER_ABORTED  */
     char     received_src[64];   /* the last receive's src                   */
+    /* variables (eyelink_read_request): "name = value" and "name value"
+     * commands set them; sample_rate and screen_pixel_coords have values
+     * before any. The reply arrives var_delay_ms after the request. As the
+     * real library (disassembled 1.7 to 2.0): a request resets the reply
+     * to NO_REPLY and a reply counts only for the newest request, and a
+     * reply stays readable until the next request. var_naive models a
+     * library without those: a late reply lands whichever request it
+     * answers, and a read takes it (NO_REPLY after) */
+    volatile int var_delay_ms;
+    volatile int var_naive;
+    int      var_n, var_reads, var_serial, var_ready;
+    char     var_name[16][64], var_val[16][200];
+    char     var_reply[200], var_last[64];
+    struct { int serial; int64_t at; char text[200]; } var_fly[8];
+    int      var_fly_n;
 } fake_el;
 
 static fake_el fake_el_s;
@@ -652,10 +667,66 @@ FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_abort)(void) {
     return 0;
 }
 
+/* A variable's text as the tracker answers it: screen_pixel_coords as four
+ * numbers "%f,%f,%f,%f" (the SDK's eyelink_read_request() example), others
+ * as set. */
+static void fake_el__var_set(const char* name, size_t nl, const char* v) {
+    fake_el* f = &fake_el_s;
+    char val[200];
+    int k;
+    if (nl == 0 || nl >= sizeof f->var_name[0]) return;
+    if (nl == 19 && strncmp(name, "screen_pixel_coords", 19) == 0) {
+        double a[4] = { 0, 0, 0, 0 };
+        char* end;
+        int i;
+        for (i = 0; i < 4; i++) {
+            while (*v == ' ' || *v == ',') v++;
+            a[i] = strtod(v, &end);
+            if (end == v) return;   /* the tracker refuses it: no change */
+            v = end;
+        }
+        snprintf(val, sizeof val, "%f,%f,%f,%f", a[0], a[1], a[2], a[3]);
+    } else {
+        fake_el__copy(val, sizeof val, v);
+    }
+    for (k = 0; k < f->var_n; k++)
+        if (strlen(f->var_name[k]) == nl && strncmp(f->var_name[k], name, nl) == 0) break;
+    if (k == f->var_n) {
+        if (f->var_n == 16) return;
+        memcpy(f->var_name[k], name, nl);
+        f->var_name[k][nl] = '\0';
+        f->var_n++;
+    }
+    fake_el__copy(f->var_val[k], sizeof f->var_val[k], val);
+}
+
+static void fake_el__var_get(const char* name, char* out, size_t cap) {
+    fake_el* f = &fake_el_s;
+    int k;
+    for (k = 0; k < f->var_n; k++)
+        if (strcmp(f->var_name[k], name) == 0) { fake_el__copy(out, cap, f->var_val[k]); return; }
+    if (strcmp(name, "sample_rate") == 0) snprintf(out, cap, "%d", f->rate_hz);
+    else if (strcmp(name, "screen_pixel_coords") == 0) fake_el__copy(out, cap, "0.000000,0.000000,1023.000000,767.000000");
+    else fake_el__copy(out, cap, "Unknown Variable Name");
+}
+
+/* "name = value" or "name value" */
+static void fake_el__var_command(const char* text) {
+    const char* p = text;
+    size_t nl;
+    while (*p && *p != ' ' && *p != '=') p++;
+    nl = (size_t)(p - text);
+    while (*p == ' ') p++;
+    if (*p == '=') p++;
+    while (*p == ' ') p++;
+    if (*p) fake_el__var_set(text, nl, p);
+}
+
 FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_send_command)(char* text) {
     fake_el* f = &fake_el_s;
     FAKE_ENTER();
     fake_el__copy(f->cmd_last, sizeof f->cmd_last, text);
+    if (strncmp(text, "bad", 3) != 0) fake_el__var_command(text);
     f->cmd_pending = 1;
     f->cmd_at = fake_el__host() + (int64_t)f->cmd_delay_ms * 1000000;
     f->cmd_result = strncmp(text, "bad", 3) == 0 ? -1 : 0;
@@ -678,6 +749,47 @@ FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_last_message)(char* buf) {
     snprintf(buf, 200, "%s %.150s", f->cmd_result == 0 ? "ok" : "error:", f->cmd_last);
     FAKE_LEAVE();
     return (int16_t)strlen(buf);
+}
+
+FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_read_request)(char* text) {
+    fake_el* f = &fake_el_s;
+    FAKE_ENTER();
+    if (strlen(text) + 1 > 244) { FAKE_LEAVE(); return -1; }
+    f->var_reads++;
+    fake_el__copy(f->var_last, sizeof f->var_last, text);
+    f->var_serial++;
+    if (!f->var_naive) f->var_ready = 0;
+    if (f->connected && !f->dummy && f->var_fly_n < 8) {
+        int k = f->var_fly_n++;
+        f->var_fly[k].serial = f->var_serial;
+        f->var_fly[k].at = fake_el__host() + (int64_t)f->var_delay_ms * 1000000;
+        fake_el__var_get(text, f->var_fly[k].text, sizeof f->var_fly[k].text);
+    }
+    FAKE_LEAVE();
+    return f->connected ? 0 : -1;
+}
+
+FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_read_reply)(char* buf) {
+    fake_el* f = &fake_el_s;
+    int64_t now;
+    int k = 0, r = 1000;
+    FAKE_ENTER();
+    now = fake_el__host();
+    while (k < f->var_fly_n) {
+        if (f->var_fly[k].at > now) { k++; continue; }
+        if (f->var_naive || f->var_fly[k].serial == f->var_serial) {
+            fake_el__copy(f->var_reply, sizeof f->var_reply, f->var_fly[k].text);
+            f->var_ready = 1;
+        }
+        f->var_fly[k] = f->var_fly[--f->var_fly_n];
+    }
+    if (f->var_ready && !f->dummy) {
+        strcpy(buf, f->var_reply);
+        if (f->var_naive) f->var_ready = 0;
+        r = 0;
+    }
+    FAKE_LEAVE();
+    return (int16_t)r;
 }
 
 FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_send_message_ex)(uint32_t exectime, char* msg) {
@@ -857,6 +969,7 @@ static void fake_el_fill(yeye_eyelink_fns* t) {
     FAKE_F(receive_data_file); FAKE_F(eyelink_start_setup); FAKE_F(eyelink_target_check);
     FAKE_F(eyelink_accept_trigger); FAKE_F(eyelink_cal_result); FAKE_F(eyelink_cal_message);
     FAKE_F(eyelink_send_keybutton); FAKE_F(eyelink_driftcorr_start); FAKE_F(eyelink_apply_driftcorr);
+    FAKE_F(eyelink_read_request); FAKE_F(eyelink_read_reply);
 #undef FAKE_F
 }
 #endif

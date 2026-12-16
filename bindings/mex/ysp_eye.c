@@ -72,7 +72,9 @@
 #include <limits.h>
 
 /* The binding's own version; the second output of 'version' is the header's. */
-/* 2.3.0: 'cal_shown', a target's flip onset (ysp/eye.h v0.6.0, 2026-12-15).
+/* 2.4.0: 'read', an EyeLink variable's value; stats.tracker_mode (ysp/eye.h
+ * v0.7.0, 2026-12-16).
+ * 2.3.0: 'cal_shown', a target's flip onset (ysp/eye.h v0.6.0, 2026-12-15).
  * 2.2.0: the webcam: backend 'webcam', the open's cam struct, 'cam_feed',
  * 'cam_stats', 'cam_lost' (2026-12-14).
  * 2.1.0: the shared tables (bindings/share/): 'constants' Kind has USER, as
@@ -80,7 +82,7 @@
  * 2.0.0: an enum is its name only, in and out (docs/bindings.md, "One way");
  * 'constants' only for the numeric arrays; no 'strerror', no *_name fields.
  * 1.1.0: info.serial, open fields serial and mouse, 'mouse_feed' (ysp/eye.h v0.2.0) */
-#define EM_BINDING_VERSION "2.3.0"
+#define EM_BINDING_VERSION "2.4.0"
 
 typedef struct em_eye {
     yeb_eye  b;
@@ -376,7 +378,7 @@ static mxArray* em_stats(em_eye* t) {
                                "no_sink", "marks", "marks_failed", "probes", "probe_timeouts", "last_rx", "latency",
                                "latency_max", "busy", "bracket_minus_sdk", "measured_hz", "last_result", "bracket",
                                "sdk", "queued", "queue_events", "queue_dropped", "queue_max_used", "queue_capacity",
-                               "stream_capacity", "stream_pending", "stream_dropped" };
+                               "stream_capacity", "stream_pending", "stream_dropped", "tracker_mode" };
     yeye_stats st;
     yeb_queue* q = &t->b.q;
     mxArray* s;
@@ -406,6 +408,7 @@ static mxArray* em_stats(em_eye* t) {
     em_set(s, "bracket_minus_sdk", em_d((double)st.bracket_minus_sdk_ns / 1e9));
     em_set(s, "measured_hz", em_d(st.measured_hz));
     em_set(s, "last_result", em_name(YEB_ERROR_CODE, st.last_result));
+    em_set(s, "tracker_mode", em_d(st.tracker_mode));
     em_set(s, "bracket", em_fit(&st.bracket));
     em_set(s, "sdk", em_fit(&st.sdk));
     yeb_lock(&q->lock);
@@ -971,6 +974,18 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         timeout = em_opt_timeout(nrhs, prhs, 3, YRT_S(1), 0);
         rc = yeye_command(t->b.e, pm_string(prhs[2], "text"), reply, sizeof reply, timeout);
         if (rc < 0) em_fail(t, "command", rc);
+        plhs[0] = timeout == 0 ? mxCreateDoubleMatrix(0, 0, mxREAL) : mxCreateString(reply);
+        return;
+    }
+    if (strcmp(cmd, "read") == 0) {
+        em_eye* t = em_open_get(prhs[1]);
+        char reply[256];
+        int64_t timeout;
+        int rc;
+        pm_nargs(nrhs, 3, "value = ysp_eye('read', h, name, [timeout])");
+        timeout = em_opt_timeout(nrhs, prhs, 3, YRT_S(1), 0);
+        rc = yeye_read(t->b.e, pm_string(prhs[2], "name"), reply, sizeof reply, timeout);
+        if (rc < 0) em_fail(t, "read", rc);
         plhs[0] = timeout == 0 ? mxCreateDoubleMatrix(0, 0, mxREAL) : mxCreateString(reply);
         return;
     }

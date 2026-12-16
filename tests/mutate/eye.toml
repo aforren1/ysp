@@ -697,6 +697,74 @@ find = "    fd.quantum_ns = e->be ? yeye__be(e)->quantum_ns : 0;"
 replace = "    fd.quantum_ns = 0;"
 
 [[mutant]]
+id = "eye-73"
+name = "no read_reply() before a read's request"
+test = "eye"
+why = "v0.7.0: a library that keeps a late reply until it is read gives the read after a timed-out one the old answer (test_read, var_naive 1)."
+find = """    (void)b->f.eyelink_read_reply(b->var_buf);
+    return b->f.eyelink_read_request(buf) == 0 ? YEYE_OK : YEYE_ERR_TRACKER;"""
+replace = """    return b->f.eyelink_read_request(buf) == 0 ? YEYE_OK : YEYE_ERR_TRACKER;"""
+
+[[mutant]]
+id = "eye-74"
+name = "an unknown variable's reply taken as a value"
+test = "eye"
+why = "v0.7.0: the tracker answers a name it does not know with text, not a link error; a caller would store the text as the value."
+find = """    return yeye__el_unknown_var(b->var_buf) ? YEYE_ERR_TRACKER : YEYE_OK;"""
+replace = """    return YEYE_OK;"""
+
+[[mutant]]
+id = "eye-75"
+name = "a read's poll ignores NO_REPLY"
+test = "eye"
+why = "v0.7.0: the reply before it came is the empty buffer (or an old reply), taken as the answer."
+find = """    if (b->f.eyelink_read_reply(b->var_buf) != YEYE__EL_OK_RESULT) return YEYE__PENDING;"""
+replace = """    (void)b->f.eyelink_read_reply(b->var_buf);"""
+
+[[mutant]]
+id = "eye-76"
+name = "a read in the simulation waits"
+test = "eye"
+why = "v0.7.0: libeyelink_core's simulation never answers a read; the caller waits its whole timeout for nothing."
+find = """    if (e->d.dummy) return YEYE_ERR_NA;
+    snprintf(buf, sizeof buf, "%s", name);"""
+replace = """    snprintf(buf, sizeof buf, "%s", name);"""
+
+[[mutant]]
+id = "eye-77"
+name = "a variable's name with a space"
+test = "eye"
+why = "v0.7.0: \"sample_rate = 500\" would go out as a read request; a name is one word."
+find = """        if ((unsigned char)name[k] <= ' ' || name[k] == '=' || (unsigned char)name[k] == 0x7f) n = 0;"""
+replace = """        if ((unsigned char)name[k] < ' ' || name[k] == '=' || (unsigned char)name[k] == 0x7f) n = 0;"""
+
+[[mutant]]
+id = "eye-78"
+name = "a read's record as a command's"
+test = "eye"
+why = "v0.7.0: the log cannot tell a read from a command; COMMAND u32[1] says which."
+find = """    u.u32[1] = read ? YEYE_CMD_READ : YEYE_CMD_COMMAND;"""
+replace = """    u.u32[1] = YEYE_CMD_COMMAND;"""
+
+[[mutant]]
+id = "eye-79"
+name = "tracker_mode not read while RUNNING"
+test = "eye"
+why = "v0.7.0: yeye_stats.tracker_mode keeps the mode of the connect; a recording started later does not show."
+find = """        e->st.tracker_mode = be->mode ? be->mode(e) : -1;
+        if (e->record == YEYE_RECORD_ON"""
+replace = """        if (e->record == YEYE_RECORD_ON"""
+
+[[mutant]]
+id = "eye-80"
+name = "tracker_mode kept after the close"
+test = "eye"
+why = "v0.7.0: a closed tracker has no mode; the last one read would look current."
+find = """    e->st.tracker_mode = -1;
+    yeye__set_state(e, YEYE_CLOSED, YEYE_WHY_STOP);"""
+replace = """    yeye__set_state(e, YEYE_CLOSED, YEYE_WHY_STOP);"""
+
+[[mutant]]
 id = "pupil-01"
 name = "seconds to ns truncated"
 test = "pupil"

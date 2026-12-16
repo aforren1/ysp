@@ -1212,6 +1212,26 @@ static PyObject* Tracker_command(PyObject* self, PyObject* args, PyObject* kwds)
     return PyUnicode_DecodeUTF8(reply, (Py_ssize_t)strlen(reply), "replace");
 }
 
+static PyObject* Tracker_read(PyObject* self, PyObject* args, PyObject* kwds) {
+    static char* kw[] = { "name", "timeout", NULL };
+    TrackerObject* t = TR(self);
+    const char* name;
+    PyObject* t_o = NULL;
+    int64_t timeout = YRT_S(1);
+    char reply[256];
+    int rc;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "s|O", kw, &name, &t_o)) return NULL;
+    if (t_o && t_o != Py_None && ey_seconds(t_o, "timeout", 0, &timeout) < 0) return NULL;
+    if (tr_enter(t) < 0) return NULL;
+    Py_BEGIN_ALLOW_THREADS
+    rc = yeye_read(t->b->e, name, reply, sizeof reply, timeout);
+    Py_END_ALLOW_THREADS
+    tr_leave(t);
+    if (rc < 0) return ey_rc(t, rc, "read");
+    if (timeout == 0) Py_RETURN_NONE;
+    return PyUnicode_DecodeUTF8(reply, (Py_ssize_t)strlen(reply), "replace");
+}
+
 typedef int (*ey_timed_fn)(yeye_tracker* e, int64_t timeout_ns);
 
 static PyObject* ey_timed(PyObject* self, PyObject* args, PyObject* kwds, ey_timed_fn fn, int64_t dflt,
@@ -1401,7 +1421,7 @@ static PyObject* Tracker_stats(PyObject* self, PyObject* Py_UNUSED(a)) {
     sd = br ? ey_fit(&s.sdk) : NULL;
     if (!sd) { Py_XDECREF(br); return NULL; }
     out = Py_BuildValue("{s:N,s:N,s:I,s:I,s:I,s:O,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,"
-                        "s:N,s:N,s:N,s:N,s:N,s:d,s:N,s:N,s:N,s:K,s:K,s:K,s:K,s:k,s:k,s:k}",
+                        "s:N,s:N,s:N,s:N,s:N,s:d,s:N,s:N,s:N,s:K,s:K,s:K,s:K,s:k,s:k,s:k,s:i}",
                         "state", ey_out(YEB_STATE, s.state), "record", ey_out(YEB_RECORD_STATE, s.record),
                         "opens", (unsigned)s.opens,
                         "open_fails", (unsigned)s.open_fails, "demoted", (unsigned)s.demoted,
@@ -1420,7 +1440,7 @@ static PyObject* Tracker_stats(PyObject* self, PyObject* Py_UNUSED(a)) {
                         "queued", (unsigned long long)qn, "queue_events", (unsigned long long)qev,
                         "queue_dropped", (unsigned long long)qdrop, "queue_max_used", (unsigned long long)qmax,
                         "queue_capacity", (unsigned long)q->cap, "stream_capacity", (unsigned long)t->b->stream_n,
-                        "stream_pending", (unsigned long)yeb_stream_pending(t->b));
+                        "stream_pending", (unsigned long)yeb_stream_pending(t->b), "tracker_mode", s.tracker_mode);
     return out;
 }
 
@@ -1567,6 +1587,13 @@ static PyMethodDef Tracker_methods[] = {
       "command($self, /, text, timeout=1.0)\n--\n\n"
       "A raw command and the tracker's reply. timeout 0 queues it and returns None. Raises Error (code "
       "ErrorCode.TRACKER) when the tracker refuses it." },
+    { "read", EY_FN(Tracker_read), EY_KW,
+      "read($self, /, name, timeout=1.0)\n--\n\n"
+      "EyeLink: the value of the tracker's variable name ('sample_rate', 'screen_pixel_coords') as the tracker "
+      "writes it, for example '0.000000,0.000000,1919.000000,1079.000000'. timeout 0 queues it and returns None "
+      "(the record has the reply). Raises Error (ErrorCode.TRACKER: the tracker does not know the name; NA: "
+      "another backend or the library's simulation; ARG: empty, over 240 characters, a space, '=' or a control "
+      "character)." },
     { "record_start", EY_FN(Tracker_record_start), EY_KW,
       "record_start($self, /, timeout=2.0)\n--\n\n"
       "Wait until the tracker records. timeout 0 queues it (watch record_state)." },

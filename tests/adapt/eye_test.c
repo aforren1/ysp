@@ -1579,6 +1579,158 @@ static void test_marks(void) {
     yeye_close(e);
 }
 
+/* yeye_read() (v0.7.0): a value and its records, an unknown name, the
+ * argument checks, a read that timed out whose reply comes late (both of
+ * the fake's library models), the simulation, and tracker_mode. */
+static int read_rec(const char* name, int k) {
+    /* the k-th COMMAND record of a read, followed by its TEXT "read" name */
+    int i;
+    for (i = 0; i + 1 < g_nrec; i++) {
+        const yrt_event* r = &g_rec[i];
+        if (r->source != YRT_SRC_EYE || r->kind != YEYE_REC_COMMAND || r->u.u32[1] != YEYE_CMD_READ) continue;
+        if (g_rec[i + 1].kind == YEYE_REC_TEXT && strstr(g_rec[i + 1].u.text, name) && k-- == 0) return i;
+    }
+    return -1;
+}
+
+static void test_read(void) {
+    yeye_desc d;
+    yeye_tracker* e = &g_e;
+    yeye_stats st;
+    char reply[256], small[8];
+    char big[300];
+    int i, k, naive;
+    reset_all();
+    ring_open();
+    base_desc(&d);
+    d.manual = true;
+    d.ring = &g_ring;
+    CHECK(yeye_open(e, &d));
+    CHECK(yeye_wait_running(e, YRT_S(2)) == YEYE_RUNNING);
+    /* eye.h's own screen_pixel_coords at the connect, as the tracker
+     * formats it */
+    CHECK(yeye_read(e, "screen_pixel_coords", reply, sizeof reply, YRT_S(1)) == YEYE_OK);
+    CHECKF(strcmp(reply, "0.000000,0.000000,1919.000000,1079.000000") == 0, "%s", reply);
+    CHECK(yeye_read(e, "sample_rate", reply, sizeof reply, YRT_S(1)) == YEYE_OK);
+    CHECKF(strcmp(reply, "1000") == 0, "%s", reply);
+    CHECK(strcmp(F->var_last, "sample_rate") == 0);
+    /* a reply cut to cap */
+    CHECK(yeye_read(e, "screen_pixel_coords", small, sizeof small, YRT_S(1)) == YEYE_OK);
+    CHECKF(strcmp(small, "0.00000") == 0, "%s", small);
+    /* a name the tracker does not know: its reply, and TRACKER */
+    CHECK(yeye_read(e, "no_such_variable", reply, sizeof reply, YRT_S(1)) == YEYE_ERR_TRACKER);
+    CHECKF(strcmp(reply, "Unknown Variable Name") == 0, "%s", reply);
+    CHECK(strstr(yeye_error(e), "Unknown Variable Name") != NULL);
+    /* arguments: no request reaches the library */
+    k = F->var_reads;
+    CHECK(yeye_read(e, "", reply, sizeof reply, YRT_S(1)) == YEYE_ERR_ARG);
+    CHECK(yeye_read(e, NULL, reply, sizeof reply, YRT_S(1)) == YEYE_ERR_ARG);
+    CHECK(yeye_read(e, "sample_rate = 500", reply, sizeof reply, YRT_S(1)) == YEYE_ERR_ARG);
+    CHECK(yeye_read(e, "a=b", reply, sizeof reply, YRT_S(1)) == YEYE_ERR_ARG);
+    CHECK(yeye_read(e, "sample rate", reply, sizeof reply, YRT_S(1)) == YEYE_ERR_ARG);
+    CHECK(yeye_read(e, "tab\there", reply, sizeof reply, YRT_S(1)) == YEYE_ERR_ARG);
+    CHECK(yeye_read(e, "del\x7f", reply, sizeof reply, YRT_S(1)) == YEYE_ERR_ARG);
+    memset(big, 'v', sizeof big);
+    big[YEYE_TEXT_MAX] = '\0';
+    CHECK(yeye_read(e, big, reply, sizeof reply, YRT_S(1)) == YEYE_ERR_ARG);
+    big[YEYE_TEXT_MAX - 1] = '\0';   /* 240: sent; the fake does not know it */
+    CHECK(yeye_read(e, big, reply, sizeof reply, YRT_S(1)) == YEYE_ERR_TRACKER);
+    CHECK(F->var_reads == k + 1);
+    /* the records: COMMAND (READ) and TEXT "read", "reply" */
+    ring_drain();
+    i = read_rec("sample_rate", 0);
+    CHECK(i >= 0);
+    if (i >= 0) {
+        CHECK(g_rec[i].u.i32[0] == YEYE_OK);
+        CHECK(i + 2 < g_nrec && g_rec[i + 2].kind == YEYE_REC_TEXT && strstr(g_rec[i + 2].u.text, "reply") &&
+              strstr(g_rec[i + 2].u.text, "1000"));
+    }
+    i = read_rec("no_such_variable", 0);
+    CHECK(i >= 0 && g_rec[i].u.i32[0] == YEYE_ERR_TRACKER);
+    /* a read that timed out, its reply late. naive 0: the library's own
+     * model (a reply counts for its request only); 1: a library that
+     * keeps a late reply until it is read, which only the read_reply()
+     * before the next request takes away */
+    for (naive = 0; naive < 2; naive++) {
+        F->var_naive = naive;
+        F->var_delay_ms = 60;
+        CHECK(yeye_command(e, "sample_rate = 1000", NULL, 0, YRT_S(1)) == YEYE_OK);
+        CHECK(yeye_read(e, "sample_rate", reply, sizeof reply, YRT_MS(10)) == YEYE_ERR_TIMEOUT);
+        /* the slot frees at the request's deadline */
+        for (k = 0; k < 100 && yeye_read(e, "x", NULL, 0, 0) == YEYE_ERR_BUSY; k++) { (void)yeye_poll(e); sleep_ms(1); }
+        for (k = 0; k < 200 && yeye_command(e, "sample_rate = 500", NULL, 0, YRT_S(1)) == YEYE_ERR_BUSY; k++) {
+            (void)yeye_poll(e);
+            sleep_ms(1);
+        }
+        F->var_delay_ms = 1;
+        if (naive) sleep_ms(120);   /* the late "1000" is in before the next read */
+        CHECK(yeye_read(e, "sample_rate", reply, sizeof reply, YRT_S(1)) == YEYE_OK);
+        CHECKF(strcmp(reply, "500") == 0, "naive %d: %s", naive, reply);
+        /* a late reply that lands while the next read waits: the library's
+         * serial number keeps it out (naive 0 only) */
+        if (!naive) {
+            F->var_delay_ms = 60;
+            CHECK(yeye_read(e, "sample_rate", reply, sizeof reply, YRT_MS(10)) == YEYE_ERR_TIMEOUT);
+            for (k = 0; k < 200 && yeye_command(e, "sample_rate = 250", NULL, 0, YRT_S(1)) == YEYE_ERR_BUSY; k++) {
+                (void)yeye_poll(e);
+                sleep_ms(1);
+            }
+            F->var_delay_ms = 100;   /* this one comes after the late one */
+            CHECK(yeye_read(e, "sample_rate", reply, sizeof reply, YRT_S(1)) == YEYE_OK);
+            CHECKF(strcmp(reply, "250") == 0, "%s", reply);
+        }
+    }
+    F->var_naive = 0;
+    F->var_delay_ms = 0;
+    /* timeout 0: queued; the reader logs the answer */
+    CHECK(yeye_read(e, "sample_rate", reply, sizeof reply, 0) == YEYE_OK);
+    CHECK(reply[0] == '\0');
+    for (k = 0; k < 50; k++) { (void)yeye_poll(e); sleep_ms(1); }
+    ring_drain();
+    CHECK(read_rec("sample_rate", 4) >= 0);
+    /* tracker_mode: the fake's mode bits */
+    yeye_stats_get(e, &st);
+    CHECKF(st.tracker_mode == 1, "%d", st.tracker_mode);
+    CHECK(yeye_record_start(e, YRT_S(2)) == YEYE_OK);
+    for (k = 0; k < 200; k++) {
+        (void)yeye_poll(e);
+        yeye_stats_get(e, &st);
+        if (st.tracker_mode & YEYE_EL_MODE_RECORD) break;
+        sleep_ms(1);
+    }
+    CHECKF(st.tracker_mode == YEYE_EL_MODE_RECORD, "%d", st.tracker_mode);
+    CHECK(yeye_record_stop(e, YRT_S(2)) == YEYE_OK);
+    yeye_close(e);
+    yeye_stats_get(e, &st);
+    CHECK(st.tracker_mode == -1);
+    CHECK(yeye_read(e, "sample_rate", reply, sizeof reply, YRT_S(1)) == YEYE_ERR_STATE);
+    /* the simulation never answers a read: NA at once, logged */
+    reset_all();
+    ring_open();
+    base_desc(&d);
+    d.manual = true;
+    d.dummy = true;
+    d.ring = &g_ring;
+    CHECK(yeye_open(e, &d));
+    CHECK(yeye_wait_running(e, YRT_S(2)) == YEYE_RUNNING);
+    k = F->var_reads;
+    CHECK(yeye_read(e, "sample_rate", reply, sizeof reply, YRT_S(1)) == YEYE_ERR_NA);
+    CHECK(F->var_reads == k);
+    yeye_close(e);
+    ring_drain();
+    i = read_rec("sample_rate", 0);
+    CHECK(i >= 0 && g_rec[i].u.i32[0] == YEYE_ERR_NA);
+    /* threaded: the reader answers */
+    reset_all();
+    base_desc(&d);
+    CHECK(yeye_open(e, &d));
+    CHECK(yeye_wait_running(e, YRT_S(2)) == YEYE_RUNNING);
+    F->var_delay_ms = 5;
+    CHECK(yeye_read(e, "sample_rate", reply, sizeof reply, YRT_S(1)) == YEYE_OK);
+    CHECKF(strcmp(reply, "1000") == 0, "%s", reply);
+    yeye_close(e);
+}
+
 /* The connect: every failed open is closed (the library's thread ends), a
  * refused one too; the next try waits retry_ns from the end of the last,
  * doubling; yeye_poll() does not wait for an open; close waits for one in
@@ -2255,6 +2407,7 @@ int main(int argc, char** argv) {
     test_cal_race();
     test_publish_race();
     test_marks();
+    test_read();
     test_connect();
     test_sched();
     test_table_path();

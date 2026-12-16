@@ -146,6 +146,11 @@ function test_mex_eye()
     expect_error('ysp_eye:tracker', @() ysp_eye('command', h, 'bad thing'));
     check(isempty(ysp_eye('command', h, 'y = 2', 0)), 'command queued');
     check(wait_until(@() strcmp(getfield(ysp_eye('stats', h), 'last_result'), 'ok'), 2), 'queued command done');
+    check(strcmp(ysp_eye('read', h, 'sample_rate'), '1000'), 'read');
+    check(strcmp(ysp_eye('read', h, 'screen_pixel_coords'), '0.000000,0.000000,1919.000000,1079.000000'), 'read coords');
+    expect_error('ysp_eye:tracker', @() ysp_eye('read', h, 'no_such_variable'));
+    expect_error('ysp_eye:arg', @() ysp_eye('read', h, 'a b'));
+    check(getfield(ysp_eye('stats', h), 'tracker_mode') == 1, 'tracker_mode');
     expect_error('ysp_eye:arg', @() ysp_eye('file_open', h, 'toolongname.edf'));
     ysp_eye('file_open', h, 'S01.edf');
     check(getfield(ysp_eye('fake_state'), 'file_open') == 1, 'file open');
@@ -297,9 +302,9 @@ function test_mex_eye()
     tok = regexp(txt, '"name": "command",\s*"kind": "required",\s*"type": \[\s*"char",\s*"choices=\{([^}]*)\}"', 'tokens');
     cmds = {};
     for i = 1:numel(tok), cmds = [cmds, choices(tok{i}{1})]; end %#ok<AGROW>
-    % 41 since 2.3.0: cal_shown; 40 since 2.2.0: cam_feed, cam_stats,
+    % 42 since 2.4.0: read; 41 since 2.3.0: cal_shown; 40 since 2.2.0: cam_feed, cam_stats,
     % cam_lost (test_mex_eye_webcam.m)
-    check(numel(cmds) == 41 && numel(unique(cmds)) == numel(cmds), 'signatures: %d commands', numel(cmds));
+    check(numel(cmds) == 42 && numel(unique(cmds)) == numel(cmds), 'signatures: %d commands', numel(cmds));
     for i = 1:numel(cmds)
         try
             ysp_eye(cmds{i});

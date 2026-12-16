@@ -701,6 +701,11 @@ static void test_marks(void) {
     CHECK(yeye_record_state(&g_e) == YEYE_RECORD_OFF);
     CHECK(count_rec(YEYE_REC_RECORD) >= 3);
 
+    /* a read (v0.7.0): the emulation has no tracker state to report */
+    {
+        char rb[16] = "x";
+        CHECK(yeye_read(&g_e, "sample_rate", rb, sizeof rb, YRT_S(1)) == YEYE_ERR_NA && rb[0] == '\0');
+    }
     /* a command: taken, logged, not acted on */
     CHECK(yeye_command(&g_e, "calibration_type = HV5", NULL, 0, 0) == YEYE_OK);
     run_to(T0 + YRT_MS(66), YRT_US(500));

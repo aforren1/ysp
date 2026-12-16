@@ -884,6 +884,7 @@ bound: use `lib_path`.
 | `'pending', h`, `'clear', h` | double | The events queued; drop them |
 | `'mark', h, text [, t]` | double | Queues a mark stamped at `t` (default now); returns its number. `:full` with 32 queued |
 | `'command', h, text [, timeout]` | string, or `[]` | The reply; `[]` with timeout 0 (queued). `:tracker` when the tracker refuses |
+| `'read', h, name [, timeout]` | string, or `[]` | 2.4.0, EyeLink: a tracker variable's value as text (`'sample_rate'`); `[]` with timeout 0. `:tracker` for a name the tracker does not know, `:na` on other backends and the simulation |
 | `'record_start', h [, timeout]`, `'record_stop', h [, timeout]`, `'record_state', h` | none, name | Default timeout 2 s. `'off'`, `'starting'`, `'on'`, `'stopping'` |
 | `'file_open', h, name [, timeout]`, `'file_close', h [, timeout]`, `'file_receive', h, src, dest [, timeout]` | none, double | The tracker's data file; `file_receive` returns the bytes written (default timeout 120 s, > 0) |
 | `'cal_start', h, what [, x, y]`, `'cal_poll', h`, `'cal_accept', h`, `'cal_key', h, key`, `'cal_stop', h` | none, struct | `what`: `'calibrate'`, `'validate'`, `'drift'`. `cal_poll`: `state` (`'idle'`, `'starting'`, `'setup'`, `'target'`, `'result'`, `'done'`, `'failed'`, `'aborted'`), `what`, `visible`, `x`, `y`, `target_seq`, `result`, `err_mean`, `err_max`, `message` |

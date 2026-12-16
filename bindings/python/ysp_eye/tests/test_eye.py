@@ -309,6 +309,22 @@ def test_command(eye):
     assert wait_for(lambda: eye.stats()["last_result"] == ye.ErrorCode.OK)
 
 
+def test_read(eye):
+    # the fake answers as the tracker formats it; eye.h set the coordinates
+    assert eye.read("screen_pixel_coords") == "0.000000,0.000000,1919.000000,1079.000000"
+    assert eye.read("sample_rate") == "1000"
+    with pytest.raises(ye.Error) as ex:
+        eye.read("no_such_variable")
+    assert ex.value.args[1] == ye.ErrorCode.TRACKER and "Unknown Variable Name" in ex.value.args[0]
+    for bad in ("", "a b", "a=b", "x" * 241):
+        with pytest.raises(ye.Error) as ex:
+            eye.read(bad)
+        assert ex.value.args[1] == ye.ErrorCode.ARG
+    assert eye.read("sample_rate", timeout=0) is None   # queued
+    assert wait_for(lambda: eye.stats()["last_result"] == ye.ErrorCode.OK)
+    assert eye.stats()["tracker_mode"] == 1   # the fake's offline mode bit
+
+
 def test_files(eye, tmp_path):
     with pytest.raises(ye.Error) as ex:
         eye.file_open("toolongname.edf")
