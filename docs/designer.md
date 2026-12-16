@@ -993,7 +993,8 @@ ysp_designer (C++, Dear ImGui, SDL3, GL ES 3.0)
      multi-line editor, and Windows and macOS builds are not tried.
    - Added 2026-11-19: the CI job `designer` builds the three tests on
      Linux, Windows (MSVC) and macOS and runs them ("How to build and run
-     the skeleton"). It has not run yet.
+     the skeleton"). It passes on all three (CI run 49787505388,
+     2026-12-16, "Tests (no window)").
    - Added 2026-11-19: `test_designer_te`, three UI tests on the Dear ImGui
      Test Engine, optional and off by default ("UI tests with the Test
      Engine", below).
@@ -1468,8 +1469,9 @@ tests ("The integration").
 
 ### Not done
 
-- A run on Windows (MSVC) and macOS. CI's job `designer` builds and runs
-  the test there; it has not run yet.
+- A run by a person on Windows (MSVC) and macOS. CI's job `designer`
+  builds and runs the test there without a window, and it passes (CI run
+  49787505388, 2026-12-16).
 - ASan and UBSan runs of the test.
 - The other parts of `test_designer_ui` (Ctrl+S, the view file, idle
   frames) are not ported; `test_designer_ui` keeps them.
@@ -1539,7 +1541,7 @@ tests ("The integration").
   last use ("The layout cache").
 - `platform.c`'s Windows branch (UTF-16 paths, `MoveFileExW`) is compiled
   and tested only by CI's job `designer` (`test_designer_core` on Windows),
-  which has not run yet.
+  which passes (CI run 49787505388, 2026-12-16).
 - Skribidi's `skb_common.h` tests `__cplusplus__`, not `__cplusplus`, so
   in C++ its `SKB_LITERAL()` makes a C compound literal, which MSVC
   refuses (C4576). `skf.cpp` and `skt.cpp` define it again after the
