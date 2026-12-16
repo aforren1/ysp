@@ -281,7 +281,7 @@ int main(int argc, char** argv) {
         rc = yrig_bind(&g_p, bind[0], fam, bind[2]);
         if (rc != YRIG_OK) {
             fprintf(stderr, "rigfile_profile: cannot bind \"%s\": %s\n", bind[0],
-                    rc == YRIG_ERR_FULL ? "the profile has its 32 roles" : "a role is 1 to 31 of A-Z a-z 0-9 _ . -, a key 1 to 159 bytes; "
+                    rc == YRIG_ERR_FULL ? "the profile has its 32 roles" : "a role is 1 to 31 of A-Z a-z 0-9 _ . -, a key 1 to 159 bytes of UTF-8 with no control character; "
                     "a key that starts with lsl:, eyelink:, pupil_neon:, pupil_core:, mouse:, webcam: or dpx: "
                     "needs that family, an eyelink key a dotted IPv4 address, a pupil_neon or pupil_core key a host "
                     "and port (IPv6 for pupil_core only), a mouse key mouse: alone, a webcam key a camera name of at "

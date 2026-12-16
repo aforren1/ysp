@@ -16,7 +16,7 @@ function test_mex_rigfile()
     addpath(here);
     [bv, hv] = ysp_rigfile('version');
     fprintf('ysp_rigfile %s (ysp/rigfile.h %s)\n', bv, hv);
-    check(strcmp(bv, '2.4.1'), 'version');
+    check(strcmp(bv, '2.4.2'), 'version');
 
     % ---- names in ----
     p = ysp_rigfile('new', 'booth-2');
@@ -29,6 +29,17 @@ function test_mex_rigfile()
     check(strcmp(r.key, 'lsl:o%27brien'), 'an lsl key with an escaped quote');
     expect_error('ysp_rigfile:arg', @() ysp_rigfile('bind', p, 'x', 'lsl', 'lsl:%27%22'));
     expect_error('ysp_rigfile:arg', @() ysp_rigfile('bind', p, 'x', 'lsl', 'lsl:a%0Ab'));
+    % a quote binds in every key the load takes (2.4.2, ysp/rigfile.h v0.10.1)
+    ok = {'line', 'serial:0403:6001:it''s:'; 'line', 'serial:0403:6001:it%27s:'; 'dpx', 'dpx:DP3''1'; ...
+          'webcam', 'webcam:Bob''s Camera'; 'webcam', 'webcam:Bob%27s Camera'};
+    for i = 1:size(ok, 1)
+        ysp_rigfile('bind', p, 'x', ok{i, 1}, ok{i, 2});
+        r = ysp_rigfile('role', p, 'x');
+        check(strcmp(r.key, ok{i, 2}), 'a key with a quote: %s', ok{i, 2});
+    end
+    expect_error('ysp_rigfile:arg', @() ysp_rigfile('bind', p, 'x', 'eyelink', 'eyelink:100.1.1.1'''));
+    expect_error('ysp_rigfile:arg', @() ysp_rigfile('bind', p, 'x', 'pupil_core', 'pupil_core:bob%27s:50020'));
+    expect_error('ysp_rigfile:arg', @() ysp_rigfile('bind', p, 'x', 'line', ['serial:0403:6001:a' char(10) 'b:']));
     ysp_rigfile('remove', p, 'x');
     expect_error('ysp_rigfile:arg', @() ysp_rigfile('bind', p, 'x', 4, 'serial:0403:6001:TB0123:'));   % a number
     expect_error('ysp_rigfile:arg', @() ysp_rigfile('bind', p, 'x', 65, 'eyelink:100.1.1.1'));

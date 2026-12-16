@@ -1807,5 +1807,48 @@ id = "rig-207"
 name = "yrig_bind() keeps the raw quote check for lsl keys"
 test = "rig"
 why = "The designer's binder would refuse a stream key that the load and ysp/net.h take, and take %27%22."
-find = '''    if (family == YRIG_FAMILY_LSL ? !yrig__lsl_fields_ok(key) : strchr(key, '\'') != NULL) return YRIG_ERR_ARG;'''
-replace = '''    if (strchr(key, '\'') != NULL) return YRIG_ERR_ARG;'''
+find = '''    if (!yjs_utf8_ok(key, strlen(key)) || !yrig__no_ctl(key) || (family == YRIG_FAMILY_LSL && !yrig__lsl_fields_ok(key)))'''
+replace = '''    if (!yjs_utf8_ok(key, strlen(key)) || !yrig__no_ctl(key) || strchr(key, '\'') != NULL)'''
+note = "v0.10.1: the anchor moved with the UTF-8 and control byte checks."
+
+# v0.10.1: yrig_bind() takes the keys the load takes, by family.
+
+[[mutant]]
+id = "rig-208"
+name = "yrig_bind() refuses a quote in another family's key"
+test = "rig"
+why = "A profile with a ' in a box, dpx or webcam key loads and then does not bind again, and a listed device whose serial number holds a ' does not bind (v0.10.0)."
+find = '''    if (!yjs_utf8_ok(key, strlen(key)) || !yrig__no_ctl(key) || (family == YRIG_FAMILY_LSL && !yrig__lsl_fields_ok(key)))'''
+replace = '''    if (!yjs_utf8_ok(key, strlen(key)) || !yrig__no_ctl(key) || (family == YRIG_FAMILY_LSL ? !yrig__lsl_fields_ok(key) : strchr(key, '\'') != NULL))'''
+
+[[mutant]]
+id = "rig-209"
+name = "yrig_bind() takes a raw control byte"
+test = "rig"
+why = "The bound profile writes a key that the load refuses: the next load of the rig fails (v0.10.0)."
+find = '''    if (!yjs_utf8_ok(key, strlen(key)) || !yrig__no_ctl(key) || (family == YRIG_FAMILY_LSL && !yrig__lsl_fields_ok(key)))'''
+replace = '''    if (!yjs_utf8_ok(key, strlen(key)) || (family == YRIG_FAMILY_LSL && !yrig__lsl_fields_ok(key)))'''
+
+[[mutant]]
+id = "rig-210"
+name = "yrig_bind() takes DEL"
+test = "rig"
+why = "The reader refuses 0x7F as a control character: a key with it binds and then does not load."
+find = '''        if ((unsigned char)*s < 0x20 || *s == 0x7F) return false;'''
+replace = '''        if ((unsigned char)*s < 0x20) return false;'''
+
+[[mutant]]
+id = "rig-211"
+name = "yrig_bind() keeps max_width_s for the mouse and the webcam"
+test = "rig"
+why = "An eye tracker's role rebound to the mouse or a webcam writes max_width_s, which those families refuse: the next load fails (v0.8.0 to v0.10.0)."
+find = '''    if (family != YRIG_FAMILY_EYELINK && family != YRIG_FAMILY_PUPIL_NEON && family != YRIG_FAMILY_PUPIL_CORE) r->eye.max_width_ns = -1;'''
+replace = '''    if (!YRIG__EYE(family)) r->eye.max_width_ns = -1;'''
+
+[[mutant]]
+id = "rig-212"
+name = "yrig_bind() takes invalid UTF-8"
+test = "rig"
+why = "No JSON text holds invalid UTF-8: the bound profile does not write, so the rig cannot be saved."
+find = '''    if (!yjs_utf8_ok(key, strlen(key)) || !yrig__no_ctl(key) || (family == YRIG_FAMILY_LSL && !yrig__lsl_fields_ok(key)))'''
+replace = '''    if (!yrig__no_ctl(key) || (family == YRIG_FAMILY_LSL && !yrig__lsl_fields_ok(key)))'''

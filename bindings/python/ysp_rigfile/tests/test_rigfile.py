@@ -126,8 +126,21 @@ def test_lsl_key_rule():
     for bad in ("lsl:it's \"x\"","lsl:%27%22", "lsl:a%0Ab", "lsl:a%00", "lsl:a\tb"):
         with pytest.raises(yr.Error, match="an lsl key: no field, %XX decoded"):
             p.bind("eeg", yr.Family.LSL, bad)
-    with pytest.raises(yr.Error):
-        p.bind("x", yb.Family.LINE, "serial:0403:6001:it's:")   # other keys: as before
+
+
+def test_quote_in_other_keys():
+    # ysp/rigfile.h v0.10.1: yrig_bind() takes the keys the load takes
+    p = yr.Profile("r")
+    for fam, key in ((yb.Family.LINE, "serial:0403:6001:it's:"), (yb.Family.XID, "serial:0403:6001:it%27s:"),
+                     (yr.Family.DPX, "dpx:DP3'1"), (yr.Family.WEBCAM, "webcam:Bob's Camera"),
+                     (yr.Family.WEBCAM, "webcam:Bob%27s Camera")):
+        p.bind("x", fam, key)
+        assert p.role("x")["key"] == key
+        assert yr.parse(p.text).role("x")["key"] == key
+    for fam, key in ((yr.Family.EYELINK, "eyelink:100.1.1.1'"), (yr.Family.PUPIL_CORE, "pupil_core:bob%27s:50020"),
+                     (yr.Family.MOUSE, "mouse:'"), (yb.Family.LINE, "serial:0403:6001:a\nb:")):
+        with pytest.raises(yr.Error, match="without a control character"):
+            p.bind("x", fam, key)
 
 
 def test_bind_takes_a_family_member_only():

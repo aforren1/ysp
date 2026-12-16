@@ -2712,9 +2712,11 @@ the hit at 15.95 ms that R does not have, and no count rose. In R the
 disarm ends d's hold at 15.94 ms.
 
 0.8.1 looks for each gap call from the log's tail. A waiting group's
-logged call (`wp`) can have the call number of a call of the gap (the
-oracle with `SIG_ORACLE_PAST_GROUPS=1` at seed 20261115 has one, case
-331), and the search from the tail can meet it before the gap, so the
+logged arm (`wp`) can have the call number of a call of the gap: a state
+call lets waiting groups in before it takes its own number, so the arm
+of a group it lets in takes the number of the call made before it. When
+that group ties the earlier call by key, its arm goes before that call
+in the log, and the search from the tail meets the arm first. So the
 search takes only a call that is not `wp`, as the list of the gap's
 calls does. Now the disarm goes before `ysig_disarm_at(d)`, the run
 again does not make the hit, and the hit counts: `late_hits_voided`,
@@ -2734,7 +2736,12 @@ ctest's runs.
 `test_v2_gap_shift`: the reduced case, with a device that meets neither
 detect ending the gap (so the run again is for late state calls only,
 and the void counts `arm_hits_superseded`), and a control with no set.
-0.8.0 fails v 1 (no count). `test_late_hint`: the frame loop with a
+0.8.0 fails v 1 (no count). `test_v2_gap_wp` (added 2026-12-16, after
+the release; a test only): a set of X ties a waiting arm by key, and a
+later set lets that arm in, which takes the number of the set of X. With
+a search by number alone (mutant 416) the set of X is not placed, stays
+after `ysig_disarm_at(d)`, and a hit that R does not have stands with no
+`late_hits_voided`; v 0, the control, has no second set. `test_late_hint`: the frame loop with a
 frame 7 ms ahead, four shapes against the same calls fed one event at a
 time (one device; a second device 2.5 ms older after each sample, the
 same footprint and a smaller key; another footprint after a
@@ -2758,8 +2765,23 @@ byte for byte, logs equal but for times. `sig_fuzz` under ASan and UBSan: the
 each); the 0.8.1 source with the hint's check, 1,000,000 inputs each,
 made 2,561 scans from the hint, each equal to the whole scan, and no
 report. Mutants 408 to 416 (tests/mutate/sig.toml): 8 killed, and 416
-survives as expected (equivalent in the oracle's one such case; its
-note says why). 340 and 371 have new anchors; both killed.
+survived (the oracle's one such case, 331, gives the same output: there
+the arm has the number of a feed that the arm's placement moved into the
+gap's range, and no place changes). `test_v2_gap_wp` kills 416 since
+2026-12-16. 340 and 371 have new anchors; both killed.
+
+The list of the gap's calls is read from the gap's start by index, and a
+let-in group's late placement moves calls across that index. A call
+before the gap can move into the range (case 331's feed; it is placed
+again by its key, and a call in place does not move). A gap call can
+move out of it. A case built while writing `test_v2_gap_wp` (a hit of
+d handed out at `ysig_disarm_at(d)`, a waiting arm of e behind
+`ysig_disarm_at(e)`, then a plain disarm of d and a set that lets the
+arm in): the arm's placement moved the disarm below the gap's start,
+the disarm was not placed, and the hit that R does not have stood,
+counted only by the group's `arm_unverified` (2026-12-16, this header,
+not in a test). The count keeps the case
+inside "Exactness"; a fix changes the header.
 
 ### v0.8.0
 

@@ -197,9 +197,18 @@ function test_mex_vis_gfx()
     check(max(abs(v1(:, 1) - k)) < 1e-6 && max(abs(v1(:, 2) - (-100 + 200 * k))) < 1e-4, ...
           'the stimulus follows the channels, written in C each frame');
     [t2, v2] = run_tween(h, g, tl, gb, 60);
+    % The two passes share only the onsets neither of them dropped, and a
+    % loaded host drops many at a 4 ms period (a CI run on macOS arm64
+    % failed a bound of 30 common onsets). So each frame of both passes is
+    % compared with the channel at its own time; with base 1 anchored at
+    % RT 0, its base time is that time. Both passes start at 0, so c is
+    % never empty.
     [c, i1, i2] = intersect(round(t1 * 1e9), round(t2 * 1e9));
-    check(numel(c) >= 30 && isequal(v1(i1, :), v2(i2, :)), 'a rewind replays the same values, bit for bit');
-    m2 = i1(floor(end / 2));
+    check(~isempty(c) && isequal(v1(i1, :), v2(i2, :)), 'a rewind replays the same values at the same times');
+    ysp_timeline('anchor', tl, 1, 0);
+    at = @(t) [arrayfun(@(x) ysp_timeline('value_at', tl, 1, x), t) arrayfun(@(x) ysp_timeline('value_at', tl, 2, x), t)];
+    check(isequal(at(t1), v1) && isequal(at(t2), v2), 'both passes give the channels at their times, bit for bit');
+    m2 = find(t1 < 0.2, 1, 'last');   % inside the ramp
     f = ysp_screen('begin', h);
     ysp_timeline('skip', tl, 1, f.onset, t1(m2));
     ysp_gfx('frame', g, gb);
