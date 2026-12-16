@@ -52,7 +52,9 @@ carries bumps at least the minor version (consumers accept another patch).
 Most Python bindings report their header's version as `__version__`, so
 any bump, documentation only too, also bumps the binding's
 `pyproject.toml` (`test_version_matches_pyproject`); run that binding's
-tests. CI is `.github/workflows/ci.yml`.
+tests. Regenerate the binding's stub with `tools/gen_stubs.py` (its first
+line carries the version; CI runs `--check`). CI is
+`.github/workflows/ci.yml`.
 
 ## Building
 
