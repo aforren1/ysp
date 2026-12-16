@@ -36,8 +36,9 @@
 
 /* The binding's own version (README.md); the second output of 'version'
  * is the header's. 2.0.0: names only for the mode and the kind (no number);
- * 'constants' gives FitFlag, the bits of 'fit_add', as a struct. */
-#define RT_BINDING_VERSION "2.0.0"
+ * 'constants' gives FitFlag, the bits of 'fit_add', as a struct. 2.1.0:
+ * 'fit_open' takes 'quantum' (ysp/rt.h 0.12.0). */
+#define RT_BINDING_VERSION "2.1.0"
 
 static void rt_destroy(void* obj) { free(obj); }
 
@@ -182,7 +183,7 @@ static void cmd_correlate(int nlhs, mxArray* plhs[], int nrhs, const mxArray* pr
 /* ---- device clock fit ---------------------------------------------------- */
 
 static const char* const rt_fit_fields[] = { "mode", "tick", "bits", "bucket", "slope_span",
-                                             "restart", "restart_hold", "max_width" };
+                                             "restart", "restart_hold", "max_width", "quantum" };
 
 static void cmd_fit_open(mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
     yrt_fit_desc d;
@@ -190,7 +191,7 @@ static void cmd_fit_open(mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
     const mxArray* v;
     double tick;
     pm_nargs(nrhs, 2, "h = ysp_rt('fit_open', struct('mode', 'late', 'tick', 1e-6, 'bits', 32))");
-    pm_check_fields(prhs[1], rt_fit_fields, 8, "fit_open");
+    pm_check_fields(prhs[1], rt_fit_fields, 9, "fit_open");
     memset(&d, 0, sizeof d);
     if ((v = pm_field(prhs[1], "mode"))) d.mode = pm_enum_arg(v, &yrtb_e_fit_mode, "mode");
     if (!(v = pm_field(prhs[1], "tick"))) pm_err("arg", "fit_open: tick (the device's nominal tick in seconds) is required");
@@ -207,6 +208,7 @@ static void cmd_fit_open(mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
     if ((v = pm_field(prhs[1], "restart"))) d.restart_ns = rt_ns(v, "restart");
     if ((v = pm_field(prhs[1], "restart_hold"))) d.restart_hold_ns = rt_ns(v, "restart_hold");
     if ((v = pm_field(prhs[1], "max_width"))) d.max_width_ns = rt_ns(v, "max_width");
+    if ((v = pm_field(prhs[1], "quantum"))) d.quantum_ns = rt_ns(v, "quantum");
     f = (yrt_fit*)calloc(1, sizeof *f);
     if (!f) pm_err("memory", "out of memory");
     if (!yrt_fit_open(f, &d)) {

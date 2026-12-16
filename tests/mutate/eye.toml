@@ -689,6 +689,14 @@ replace = """    int64_t t0 = yeye__now(e);
     if (e->state == YEYE_OPENING || e->state == YEYE_LOST) {"""
 
 [[mutant]]
+id = "eye-72"
+name = "the BRACKET fit without the reply's quantum"
+test = "eye"
+why = "v0.6.5: a reply in whole ms stands for a time up to 1 ms later; ysp/rt.h's range of slopes needs it."
+find = "    fd.quantum_ns = e->be ? yeye__be(e)->quantum_ns : 0;"
+replace = "    fd.quantum_ns = 0;"
+
+[[mutant]]
 id = "pupil-01"
 name = "seconds to ns truncated"
 test = "pupil"

@@ -411,9 +411,9 @@ and the measured error on synthetic devices. In short:
 | Item | As built |
 |---|---|
 | API | `yrt_fit_open(f, desc)` (returns true, or false with the reason in `yrt_fit_error(f)`), `yrt_fit_add(f, ticks, host_ns, width_ns)` (returns `YRT_FIT_POINT`, `_REFIT`, `_RESTART`, `_REJECTED`, `_PENDING` bits), `yrt_fit_map(f, ticks)` (0 before the first pair), `yrt_fit_unwrap()`, `yrt_fit_get(f, &info)` |
-| Modes | LATE: the lower envelope (the hull edge spanning the mean x). BRACKET: LATE on the bracket ends (`host_ns` = t1), brackets over `max_width_ns` (1.3 ms) refused, so per bucket the smallest t1 minus device time wins. UNBIASED: bucket means, least squares |
+| Modes | LATE: the lower envelope (the hull edge spanning the mean x). BRACKET (v0.12.0 fits the slope between the ends and the starts minus `quantum_ns`; docs/rt.md, "Quantized replies"): LATE on the bracket ends (`host_ns` = t1), brackets over `max_width_ns` (1.3 ms) refused, so per bucket the smallest t1 minus device time wins. UNBIASED: bucket means, least squares |
 | Defaults | bucket 200 ms; slope nominal until the points span 5 s (the draft said 60 s; `ysp/audio.h` measured 5 s); hold a pair more than 50 ms off the map, restart when held pairs agree for 1 s |
-| Memory | 1024 points in the struct, about 40 KB, no allocation |
+| Memory | 1024 points in the struct, about 40 KB (54 KB from v0.12.0: BRACKET's lower bounds), no allocation |
 | Records | `YRT_KIND_CLOCK` per closed bucket (ticks, width, epoch), `YRT_KIND_FIT` (8, new) per refit at a new bucket; `aux` = `desc.clock_id` |
 | Info | anchor, fitted tick and ppm, p99 spread, BRACKET width, span, points, pairs, epoch, rejected, pending, ready, slope |
 | Error on synthetic devices | Dense LATE pairs: tens of us after a few minutes (-47 to +91 us for a ms timer behind a modeled USB path). Sparse pairs behind a 16 ms timer: ms for minutes (up to +8.7 ms at 2 min). BRACKET: -42 to +110 us with a full window. Rates within 0.9 ppm |

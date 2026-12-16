@@ -328,6 +328,21 @@ def test_fit_bracket_refuses_wide_pairs():
     assert f.info()["rejected"] == 1
 
 
+def test_fit_bracket_quantum():
+    # a ns clock that answers in whole ms, 30 ppm fast, queried every 25 ms
+    # with the read 0.1 ms before the reply: with quantum=1e-3 the slope comes
+    # from the range between the bracket ends and starts
+    with pytest.raises(ValueError):
+        rt.Fit(rt.FitMode.BRACKET, tick=1e-9, quantum=-1)
+    f = rt.Fit(rt.FitMode.BRACKET, tick=1e-9, quantum=1e-3)
+    for i in range(400):            # 10 s
+        t = 100.0 + i * 0.025 + (i % 7) * 0.0011
+        ticks = int((t - 0.0001) * 1e9 * (1 + 30e-6)) // 1_000_000 * 1_000_000
+        f.add(ticks, t, 0.0003)
+    info = f.info()
+    assert info["slope"] and abs(info["ppm"] + 30.0 / (1 + 30e-6)) < 10.0
+
+
 def test_fit_restart_after_a_reset():
     f = rt.Fit(rt.FitMode.LATE, tick=1e-3, restart=0.05, restart_hold=1.0)
     flags = rt.FitFlag(0)

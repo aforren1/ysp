@@ -335,10 +335,222 @@ static void test_fit_bracket(void) {
     CHECK_I(rc_refused, refused, "fit bracket: every bracket over 1.3 ms refused");
     CHECK_I(in.rejected, refused, "fit bracket: the count says so");
     CHECK(in.width_ns > 0 && in.width_ns <= 1300000, "fit bracket: width of the envelope's pairs");
-    /* measured with seed 6: -327..+349 us (the first 10 s of slope), +57..+80 after 205 s */
-    CHECK(st.lo > -600e3 && st.hi < 700e3, "fit bracket: map within -0.6..+0.7 ms from 10 s");
+    /* measured with seed 6: -199..+218 us (the first 10 s of slope), +31..+87 after 205 s;
+     * v0.11.0, the hull edge's slope: -327..+349, +57..+80 */
+    CHECK(st.lo > -600e3 && st.hi < 400e3, "fit bracket: map within -0.6..+0.4 ms from 10 s");
     CHECK(st.slo > -100e3 && st.shi < 200e3, "fit bracket: within -0.1..+0.2 ms after 205 s");
     CHECK(fabs(in.ppm - 70.0) < 5.0, "fit bracket: rate within 5 ppm");
+}
+
+#ifndef YRT_TEST_FIT_SEED
+#define YRT_TEST_FIT_SEED 0   /* docs/rt.md's seed sets: 0, 100, 200, 300 */
+#endif
+
+/* An eye tracker's time query (ysp/eye.h on EyeLink): the device counts ns
+ * but answers in whole ms, read at a uniform moment inside a reply of 150 to
+ * 450 us; a query every 20 to 30 ms. With the quantum declared the slope
+ * comes from the range between the bracket ends and starts. The error is at
+ * each 1 ms of host time, as samples are stamped between queries. */
+typedef struct fit_qstats { double lo, med, ppm_err, on_s; } fit_qstats;
+
+static int fit_cmp_d(const void* a, const void* b) {
+    double x = *(const double*)a, y = *(const double*)b;
+    return x < y ? -1 : x > y;
+}
+
+static void fit_quantum_run(uint64_t seed, double ppm, int64_t quantum, double secs, fit_qstats* q) {
+    static double err[60000];
+    fit_rng r = { seed + YRT_TEST_FIT_SEED };
+    yrt_fit_desc d;
+    yrt_fit_info in;
+    double h, next = 0.0;
+    long double k = 1.0L + (long double)ppm * 1e-6L, d0 = 3e11L;
+    int ne = 0;
+    memset(&d, 0, sizeof d);
+    d.mode = YRT_FIT_BRACKET;
+    d.ns_per_tick = 1.0;
+    d.quantum_ns = quantum;
+    q->on_s = -1.0;
+    CHECK(yrt_fit_open(&g_fit, &d), "fit quantum: init");
+    for (h = 0.0; h < secs * 1e9; h += 1e6) {
+        while (next <= h) {
+            double w = 150e3 + fit_u01(&r) * 300e3, t_read = next + fit_u01(&r) * w;
+            long double dv = d0 + (long double)t_read * k;
+            uint64_t dev = (uint64_t)(floorl(dv / 1e6L) * 1e6L);
+            (void)yrt_fit_add(&g_fit, dev, (int64_t)(next + w + 1e12), (int64_t)w);
+            next += 20e6 + fit_u01(&r) * 10e6;
+        }
+        yrt_fit_get(&g_fit, &in);
+        if (in.slope && q->on_s < 0) q->on_s = h / 1e9;
+        if (h >= 10e9 && ne < 60000) {
+            int64_t m = yrt_fit_map(&g_fit, (uint64_t)llroundl(d0 + (long double)h * k));
+            err[ne++] = (double)((long double)m - ((long double)h + 1e12L));
+        }
+    }
+    qsort(err, (size_t)ne, sizeof(double), fit_cmp_d);
+    q->lo = err[0];
+    q->med = err[ne / 2];
+    q->ppm_err = in.ppm - (double)((1.0L / k - 1.0L) * 1e6L);
+}
+
+static void test_fit_quantum(void) {
+    static const double ppms[4] = { 50.0, -50.0, 20.0, -20.0 };
+    double lo = 1e300, worst_ppm = 0.0, med_lo = 1e300, med_hi = -1e300;
+    double ulo = 1e300, uworst = 0.0;
+    int i;
+    for (i = 0; i < 4; i++) {
+        fit_qstats q, u;
+        fit_quantum_run(20 + (uint64_t)i, ppms[i], 1000000, 30.0, &q);
+        if (q.lo < lo) lo = q.lo;
+        if (fabs(q.ppm_err) > worst_ppm) worst_ppm = fabs(q.ppm_err);
+        if (q.med < med_lo) med_lo = q.med;
+        if (q.med > med_hi) med_hi = q.med;
+        /* the same replies without the quantum: the range is mostly empty,
+         * so mostly LATE's estimator */
+        fit_quantum_run(20 + (uint64_t)i, ppms[i], 0, 30.0, &u);
+        if (u.lo < ulo) ulo = u.lo;
+        if (fabs(u.ppm_err) > uworst) uworst = fabs(u.ppm_err);
+    }
+    printf("  fit quantum (1 ms replies, +-20 and +-50 ppm, 10..30 s): err from %+.1f us, median %+.1f .. %+.1f us, "
+           "rate within %.1f ppm; quantum not set: from %+.1f us, %.1f ppm\n",
+           lo / 1e3, med_lo / 1e3, med_hi / 1e3, worst_ppm, ulo / 1e3, uworst);
+    /* measured with the four seed sets: from -24.4 us, median +6.6 to +37.0
+     * us, 1.5 ppm; not set: from -61.7 us, 5.6 ppm */
+    CHECK(lo > -60e3, "fit quantum: map early by at most 60 us from 10 s");
+    CHECK(med_lo > 0.0 && med_hi < 100e3, "fit quantum: median late, within 100 us");
+    CHECK(worst_ppm < 5.0, "fit quantum: rate within 5 ppm at 30 s");
+    CHECK(lo > ulo, "fit quantum: less early with the quantum than without");
+}
+
+/* The range against brute force: one bracket per bucket, so the points are
+ * the pairs. The true slope lies in [max (L_j - U_i) / (x_j - x_i), min
+ * (U_j - L_i) / (x_j - x_i)] over i < j, U the bracket end and L its start
+ * minus a tick; the fit takes the middle and rests on the U hull. Before
+ * slope_span_ns the slope is the range's end nearest the nominal. */
+static void test_fit_range(void) {
+    enum { NP = 48 };
+    fit_rng r = { 11 };
+    yrt_fit_desc d;
+    yrt_fit_info in;
+    int64_t xs[NP], us[NP], ls[NP];
+    int i, j, pass;
+    for (pass = 0; pass < 2; pass++) {
+        double bmin = -1e300, bmax = 1e300, b, best = 1e300, x0, y0, xl, kn = 1e3, ppm = pass ? 900.0 : 30.0;
+        int np = pass ? 16 : NP;
+        int64_t got;
+        memset(&d, 0, sizeof d);
+        d.mode = YRT_FIT_BRACKET;
+        d.ns_per_tick = kn;
+        d.slope_span_ns = pass ? 0 : 1;   /* pass 1: before the 5 s span */
+        CHECK(yrt_fit_open(&g_fit, &d), "fit range: init");
+        for (i = 0; i < np; i++) {
+            /* 250 ms apart: one pair per 200 ms bucket; the counter floors */
+            double t0 = 1e12 + (double)i * 250e6 + fit_u01(&r) * 1e6, w = 0.2e6 + fit_u01(&r) * 0.8e6;
+            double t_read = t0 + fit_u01(&r) * w;
+            xs[i] = 1000000 + (int64_t)((t_read - 1e12) / (kn * (1.0 + ppm * 1e-6)));
+            us[i] = (int64_t)(t0 + w);
+            ls[i] = us[i] - (int64_t)w - (int64_t)kn;
+            CHECK(yrt_fit_add(&g_fit, (uint64_t)xs[i], us[i], (int64_t)w) >= 0, "fit range: add");
+        }
+        x0 = (double)xs[0]; y0 = (double)us[0];
+        for (i = 0; i < np; i++) for (j = i + 1; j < np; j++) {
+            double dx = (double)(xs[j] - xs[i]);
+            double hi = ((double)us[j] - (double)ls[i]) / dx, lo = ((double)ls[j] - (double)us[i]) / dx;
+            if (hi < bmax) bmax = hi;
+            if (lo > bmin) bmin = lo;
+        }
+        CHECK(bmin <= bmax, "fit range: the brute-force range holds the true slope");
+        b = pass ? (bmin > kn ? bmin : bmax < kn ? bmax : kn) : 0.5 * (bmin + bmax);
+        /* the line under the ends' hull, or (before the span) under the last
+         * second's ends */
+        for (i = pass ? np - 4 : 0; i < np; i++) {
+            double v = ((double)us[i] - y0) - b * ((double)xs[i] - x0);
+            if (v < best) best = v;
+        }
+        xl = (double)xs[np - 1] - x0;
+        yrt_fit_get(&g_fit, &in);
+        got = yrt_fit_map(&g_fit, (uint64_t)xs[np - 1]);
+        printf("  fit range %s: range %.6f .. %.6f ns/tick, fit %.6f; map %lld, brute force %.1f\n",
+               pass ? "before 5 s, 900 ppm" : "at once, 30 ppm", bmin, bmax, in.ns_per_tick, (long long)got,
+               y0 + best + b * xl);
+        CHECK(in.slope, "fit range: the slope is fitted");
+        CHECK(fabs(in.ns_per_tick - b) < 1e-6, pass ? "fit range: the range's end nearest the nominal tick"
+                                                    : "fit range: the middle of the range");
+        CHECK(fabs((double)got - (y0 + best + b * xl)) <= 2.0,
+              pass ? "fit range: the line under the last second's ends" : "fit range: the line under the ends' hull");
+    }
+}
+
+/* An empty range: replies in whole ms of a ns clock with the quantum not
+ * set. Until the range empties it can hold a wrong slope (at 10 s here, 33
+ * ppm wide, its middle 40 ppm from the truth); by 20 s no line fits between
+ * the bracket ends and starts, and the fit is LATE's on the bracket ends, to
+ * the bit. */
+static void test_fit_empty_range(void) {
+    static yrt_fit late;
+    fit_rng r = { 13 };
+    yrt_fit_desc d;
+    yrt_fit_info bi, li;
+    double h;
+    memset(&d, 0, sizeof d);
+    d.mode = YRT_FIT_LATE;
+    d.ns_per_tick = 1.0;
+    CHECK(yrt_fit_open(&late, &d), "fit empty range: late init");
+    d.mode = YRT_FIT_BRACKET;
+    CHECK(yrt_fit_open(&g_fit, &d), "fit empty range: bracket init");
+    for (h = 0.0; h < 20e9; h += 25e6) {
+        double w = 150e3 + fit_u01(&r) * 300e3, t_read = h + fit_u01(&r) * w;
+        uint64_t dev = (uint64_t)(floor((3e11 + t_read * (1.0 + 40e-6)) / 1e6) * 1e6);
+        (void)yrt_fit_add(&late, dev, (int64_t)(h + w + 1e12), 0);
+        (void)yrt_fit_add(&g_fit, dev, (int64_t)(h + w + 1e12), (int64_t)w);
+    }
+    yrt_fit_get(&late, &li);
+    yrt_fit_get(&g_fit, &bi);
+    CHECK(bi.slope && bi.ns_per_tick == li.ns_per_tick, "fit empty range: LATE's slope");
+    CHECK(yrt_fit_map(&late, 320007000000ull) == yrt_fit_map(&g_fit, 320007000000ull), "fit empty range: LATE's map");
+}
+
+/* BRACKET in the first 5 s: a 500 ppm clock either way, a us counter, a
+ * query every 10 ms in brackets of 0.2 to 1 ms. Once the range leaves out
+ * the nominal tick its nearest end is the slope, which is never farther from
+ * the true one than the nominal. */
+static void test_fit_bracket_early(void) {
+    int sign;
+    for (sign = -1; sign <= 1; sign += 2) {
+        fit_rng r = { 12 + YRT_TEST_FIT_SEED };
+        fit_dev dev;
+        yrt_fit_desc d;
+        yrt_fit_info in;
+        double h = 0.0, lo = 1e300, hi = -1e300, worse = 0.0, on = -1.0;
+        memset(&d, 0, sizeof d);
+        d.mode = YRT_FIT_BRACKET;
+        d.ns_per_tick = 1e3;
+        dev.t0 = 0; dev.u0 = 7; dev.bits = 0; dev.tick = 1e3L * (1.0L + (long double)sign * 500e-6L);
+        CHECK(yrt_fit_open(&g_fit, &d), "fit bracket early: init");
+        while (h < 4.9e9) {
+            double w = 0.2e6 + fit_u01(&r) * 0.8e6, t_read = h + fit_u01(&r) * w;
+            uint64_t u = fit_tick_at(&dev, (long double)t_read);
+            double e, pe;
+            (void)yrt_fit_add(&g_fit, u, (int64_t)(h + w + 1e12), (int64_t)w);
+            yrt_fit_get(&g_fit, &in);
+            /* the fitted tick's distance from the true one, against the nominal's */
+            pe = fabs(in.ns_per_tick - (double)dev.tick) - fabs(1e3 - (double)dev.tick);
+            if (pe > worse) worse = pe;
+            if (in.slope && on < 0) on = h / 1e9;
+            h += 10e6;
+            if (h < 0.3e9) continue;
+            e = (double)((long double)yrt_fit_map(&g_fit, u) - (fit_true(&dev, u) + 1e12L));
+            if (e < lo) lo = e;
+            if (e > hi) hi = e;
+        }
+        printf("  fit bracket early (0.3..4.9 s, %+d ppm): err %+.1f .. %+.1f us, slope from %.2f s\n",
+               sign * 500, lo / 1e3, hi / 1e3, on);
+        CHECK(on > 0.0 && on < 4.0, "fit bracket early: the slope before 5 s");
+        CHECK(worse <= 1e-9, "fit bracket early: the slope never farther from the truth than nominal");
+        /* measured with the four seed sets: -132.9 to +125.1 us (the nominal
+         * slope: -598 to +130 in docs/rt.md's simulation) */
+        CHECK(lo > -250e3 && hi < 250e3, "fit bracket early: within 250 us");
+    }
 }
 
 /* UNBIASED: a 64-bit us counter stamped at the source with symmetric noise
@@ -475,6 +687,25 @@ static void test_fit_records(void) {
     CHECK_I(fits, 150, "fit records: one FIT at the first pair and per close");
     CHECK_I(bad, 0, "fit records: fields");
     printf("  fit records: %d CLOCK, %d FIT\n", clocks, fits);
+    /* BRACKET: each CLOCK also holds its bucket's highest lower bound, the
+     * bracket start minus a tick, at its own ticks. Pair i's start minus a
+     * tick lies 1e12 + i * 1e7 - 700000 - its offset; the offset is 0 for
+     * i % 15 == 5, which every bucket of 20 pairs holds. */
+    d.mode = YRT_FIT_BRACKET;
+    CHECK(yrt_fit_open(&g_fit, &d), "fit records: bracket init");
+    for (i = 0; i < 1000; i++)
+        (void)yrt_fit_add(&g_fit, (uint64_t)(500 + i * 10),
+                          1000000000000LL + (int64_t)i * 10000000LL + 300000 + (i % 3) * 100000,
+                          200000 + (i % 5) * 50000);
+    n = yrt_ring_drain(&ring, ev, 1024);
+    clocks = 0; bad = 0;
+    for (i = 0; i < n; i++) {
+        if (ev[i].source != YRT_SRC_RT || ev[i].kind != YRT_KIND_CLOCK) continue;
+        clocks++;
+        if (ev[i].u.i64[4] - (int64_t)(ev[i].u.u64[3] - 500u) * 1000000 != 1000000000000LL - 700000) bad++;
+    }
+    CHECK_I(clocks, 49, "fit records: bracket CLOCKs");
+    CHECK_I(bad, 0, "fit records: the lower bound in each CLOCK");
 }
 
 static void test_fit_args(void) {
@@ -569,5 +800,9 @@ static void test_fit(void) {
     test_fit_stall();
     test_fit_sparse();
     test_fit_bracket();
+    test_fit_bracket_early();
+    test_fit_range();
+    test_fit_empty_range();
+    test_fit_quantum();
     test_fit_unbiased();
 }

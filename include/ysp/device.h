@@ -1,4 +1,4 @@
-/* ysp/device.h - v0.6.0 - public domain single-header device layer
+/* ysp/device.h - v0.6.1 - public domain single-header device layer
  *
  *   A response box, a trigger box or a microcontroller board as a producer
  *   of ysp/input.h events with times on the ysp_rt clock, and as a target
@@ -26,7 +26,7 @@
  *       static void to_bridge(void* ctx, const yin_event* e) {
  *           (void)ctx; yscr_push_input(e);              // ysp/screen.h
  *       }
- *       static ydev_device photo;                       // about 45 KB
+ *       static ydev_device photo;                       // about 61 KB
  *       ydev_desc d = { 0 };
  *       d.role = "photo";
  *       d.family = YBOX_LINE;
@@ -170,7 +170,8 @@
  *   "role ...", "port ...", "ident ..."), YDEV_REC_GARBAGE (u64[0] the
  *   decoder's total, at most one a second).
  *   Nothing allocates after ydev_open(); the instance holds its buffers
- *   and the fit (about 45 KB: make it static or allocate it once).
+ *   and the fit (about 61 KB with ysp/rt.h 0.12.0: make it static or
+ *   allocate it once).
  *
  *   ---------------------------------------------------------------------
  *   OUTPUTS
@@ -368,6 +369,10 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.6.1 - Documentation only: the instance is about 61 KB with ysp/rt.h
+ *          0.12.0, whose yrt_fit keeps the BRACKET lower bounds (16 KB
+ *          more). The fit's BRACKET slope comes from ysp/rt.h; no code
+ *          change here.
  *   v0.6.0 - MATCH KEYS, ESCAPES: ydev_port_key() writes '%', ':' (not in
  *          the location), a space, control bytes and bytes above 0x7E as
  *          %XX, and ydev_key_match() decodes them. A serial number with
@@ -481,8 +486,8 @@
 
 #define YDEV_VERSION_MAJOR 0
 #define YDEV_VERSION_MINOR 6
-#define YDEV_VERSION_PATCH 0
-#define YDEV_VERSION_STRING "0.6.0"
+#define YDEV_VERSION_PATCH 1
+#define YDEV_VERSION_STRING "0.6.1"
 
 #include "ysp/rt.h"
 #include "ysp/input.h"

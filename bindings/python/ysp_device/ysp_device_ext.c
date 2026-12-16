@@ -444,7 +444,7 @@ static PyType_Spec Sim_spec = { "ysp.device.Sim", sizeof(SimObject), 0, Py_TPFLA
 
 typedef struct {
     PyObject_HEAD
-    ydev_device* dev;       /* calloc'd: about 45 KB                         */
+    ydev_device* dev;       /* calloc'd: about 61 KB                         */
     ybd_queue    q;
     ybd_mutex    lk;        /* opened, closing, users, rule_refs             */
     ybd_cond     cv;

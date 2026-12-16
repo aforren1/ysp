@@ -578,7 +578,7 @@ an array of its rows, `[]` null. JSON has no NaN or Inf.
 
 | Command | Returns | Notes |
 |---|---|---|
-| `'version'` | binding version, and the header's as a second output | `'2.0.0'`, `'0.11.0'` |
+| `'version'` | binding version, and the header's as a second output | `'2.1.0'`, `'0.12.0'` |
 | `'now'`, `'now_ns'` | seconds; `int64` ns | the ysp clock |
 | `'real_now'` | seconds | the real clock, also on the virtual clock |
 | `'sleep_until', t [, spin]` | lateness, seconds | `spin` defaults to `default_spin` |
@@ -590,7 +590,7 @@ an array of its rows, `[]` null. JSON has no NaN or Inf.
 | `'virtual_begin' [, t0]`, `'virtual_end'`, `'is_virtual'` | now; none; logical | `ysp_rt:state` when already virtual |
 | `'correlate', fn [, struct('edge', 'tries', 'timeout')]` | struct `t`, `other`, `width`, `tries`, `t_ns` | `ysp_rt:timeout` when an edge never came |
 | `'user_dir', 'cache' or 'config' [, subdir]` | char | `''` means "use no folder" |
-| `'fit_open', struct` | `uint64` handle | fields `mode` (`'late'`, `'bracket'`, `'unbiased'`), `tick` (seconds, required), `bits`, `bucket`, `slope_span`, `restart`, `restart_hold`, `max_width` |
+| `'fit_open', struct` | `uint64` handle | fields `mode` (`'late'`, `'bracket'`, `'unbiased'`), `tick` (seconds, required), `bits`, `bucket`, `slope_span`, `restart`, `restart_hold`, `max_width`, `quantum` (2.1.0: a `bracket` reply's resolution in seconds when coarser than the tick, 1e-3 for whole ms) |
 | `'fit_add', h, ticks, t [, width]` | flags, one number per pair | `width` is one value or one per pair; test a bit with `bitand(f, c.FitFlag.RESTART)` |
 | `'fit_map', h, ticks` | seconds, and `int64` ns | `ysp_rt:state` before the first pair |
 | `'fit_unwrap', h, ticks` | `uint64` | |

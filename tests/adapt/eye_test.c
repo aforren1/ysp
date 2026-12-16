@@ -45,7 +45,7 @@ static fake_el* F;                         /* the fake's state           */
 static yeye_eyelink_fns g_fns;             /* the in-process table       */
 static const char* g_lib = NULL;           /* the fake's path, or NULL   */
 
-static yeye_tracker g_e;                   /* about 350 KB: static       */
+static yeye_tracker g_e;                   /* about 385 KB: static       */
 static unsigned char g_ring_mem[YRT_RING_BYTES(16384)];
 static yrt_ring g_ring;
 static unsigned char g_stream_mem[YEYE_STREAM_BYTES(16384)];
@@ -559,6 +559,10 @@ static void test_run(int rate, double ppm, int seconds, int newest_readers) {
     CHECK(yeye_stream_dropped(&g_stream) == 0);
     CHECK(st.bracket.ready);
     CHECK(st.sdk.ready);
+    /* the reply's whole ms reaches the BRACKET fit as its quantum (v0.6.5):
+     * without it no slope fits between the bracket ends and starts. The
+     * fit's own field: nothing public shows it */
+    CHECKF(e->bracket.quantum == YRT_MS(1), "%lld", (long long)e->bracket.quantum);
     CHECK(st.probes > (uint64_t)seconds * 5);
     CHECK(st.link_gaps == 0);
     CHECK(st.marks == 4);

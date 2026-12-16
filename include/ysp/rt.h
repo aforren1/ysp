@@ -1,4 +1,4 @@
-/* ysp/rt.h - v0.11.0 - public domain single-header real-time timing library
+/* ysp/rt.h - v0.12.0 - public domain single-header real-time timing library
  *
  *   The clock, the waits, the scheduling ladder, the one-shot deadline
  *   worker, the background-compute pump, the event ring, the clock
@@ -791,7 +791,7 @@
  *   that clock. yrt_fit maps those stamps to the ysp_rt clock. Feed it
  *   pairs: the device's counter and the ysp_rt time that goes with it.
  *
- *       static yrt_fit fit;                  // about 40 KB: not on a stack
+ *       static yrt_fit fit;                  // about 54 KB: not on a stack
  *       yrt_fit_open(&fit, &(yrt_fit_desc){ .mode = YRT_FIT_LATE,
  *                                                .ns_per_tick = 1000.0,
  *                                                .tick_bits = 32 });
@@ -814,13 +814,22 @@
  *               sent at t0 and answered by t1, or a register latched by a
  *               write between t0 and t1. host_ns = t1, width_ns = t1 - t0.
  *               Brackets wider than max_width_ns (1.3 ms by default, as
- *               Psychtoolbox's DataPixx sync) are refused; the rest are
- *               fitted as LATE pairs, so per bucket the pair with the
- *               smallest t1 minus device time wins (PsychDataPixx's
- *               filter). The map is late by 0 to the width of the pairs it
- *               rests on (info.width_ns). Probing (how often, a random
- *               sub-millisecond wait between tries to leave the USB frame's
- *               phase) is the caller's.
+ *               Psychtoolbox's DataPixx sync) are refused. Per bucket the
+ *               pair with the smallest t1 minus device time is the upper
+ *               point (PsychDataPixx's filter) and the largest t0 minus
+ *               quantum minus device time the lower one. The true line runs
+ *               under every upper point and over every lower one; the slope
+ *               is the middle of the range of such slopes, and the line
+ *               rests on the upper points, so the map is late by 0 to the
+ *               width of the pair it rests on (info.width_ns). Set
+ *               desc.quantum_ns when a reply is coarser than the tick: an
+ *               EyeLink answers in whole ms of a ns clock, so 1 ms. A
+ *               reported time must stand for a time from it to quantum
+ *               later (a read that truncates). When no slope fits between
+ *               the points (a quantum set too small, a read outside its
+ *               bracket) the fit uses LATE's estimator on the upper points.
+ *               Probing (how often, a random sub-millisecond wait between
+ *               tries to leave the USB frame's phase) is the caller's.
  *     UNBIASED  The host time scatters both ways around the truth: a
  *               position report the API stamped at the source. Bucket
  *               means, least squares.
@@ -833,7 +842,9 @@
  *   last second's points, because a slope from a shorter span was worse
  *   than the drift it corrects (ysp/audio.h measured it); after that the
  *   slope is fitted, and info.ppm says how far the device's crystal is
- *   from nominal. A refit happens at every new bucket, at every pair
+ *   from nominal. BRACKET fits a slope earlier when the range of slopes
+ *   leaves the nominal out: the range's end nearest the nominal, which is
+ *   never farther from the truth than the nominal. A refit happens at every new bucket, at every pair
  *   while the window has 16 points or fewer, and when a LATE or BRACKET
  *   pair lies under the current line; otherwise a pair costs about 0.1 us
  *   (STATUS).
@@ -857,17 +868,19 @@
  *   slope_span_ns, or the first pairs look like a new clock.
  *   ERROR. Synthetic devices in STATUS: a map within tens of us of the
  *   truth for dense LATE pairs, within 2 ns of the estimator's exact
- *   value. Few pairs behind a coarse timer (a press every few seconds
- *   behind a 16 ms FTDI latency timer) give ms errors for minutes; such a
- *   device needs BRACKET probes or a lower latency timer. info.spread_ns is
+ *   value. BRACKET pairs from a reply in whole ms: a slope within 13 ppm
+ *   after 10 s with desc.quantum_ns set (docs/rt.md). Few pairs behind a
+ *   coarse timer (a press every few seconds behind a 16 ms FTDI latency
+ *   timer) give ms errors for minutes; such a device needs BRACKET probes
+ *   or a lower latency timer. info.spread_ns is
  *   the p99 distance of the points from the map (above it for LATE and
  *   BRACKET): a stamp's uncertainty for ysp/input.h's unc_us, not an
  *   error bound of the map; only a loopback gives that.
  *   RECORDS. With desc.ring, each closed bucket's point is a
  *   YRT_KIND_CLOCK record (the device's unwrapped ticks, the width, the
- *   epoch; aux = desc.clock_id) and each refit at a new bucket a
- *   YRT_KIND_FIT record (the anchor, ns per tick, the spread, the
- *   epoch, the points). An analysis can fit the whole session again from
+ *   epoch, for BRACKET the lower bound; aux = desc.clock_id) and each
+ *   refit at a new bucket a YRT_KIND_FIT record (the anchor, ns per tick,
+ *   the spread, the epoch, the points). An analysis can fit the whole session again from
  *   the CLOCK records, with the points after each event too, which an
  *   online fit cannot see. At most one of each per bucket.
  *   THREADS. A fit belongs to one thread (the device's reader); it takes
@@ -1106,6 +1119,22 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.12.0 - The device clock fit's BRACKET mode uses the bracket's start
+ *          too: the true line lies under each bracket end and over each
+ *          start minus the device's quantum (desc.quantum_ns, new: 0 = one
+ *          tick), and the slope is the middle of the range of slopes that
+ *          fits between the two, instead of the hull edge's. Before
+ *          slope_span_ns the slope is the range's end nearest the nominal
+ *          once the range leaves the nominal out. An empty range falls back
+ *          to the old estimator. Simulated EyeLink-style replies (whole ms,
+ *          a query every 20 to 30 ms, 30 s): the slope after 10 s within 13
+ *          ppm instead of 29, and with a crystal within 50 ppm the map early
+ *          by at most 61 us instead of 201 (docs/rt.md, "Quantized
+ *          replies"). yrt_fit grows by 16 KB (the
+ *          lower bounds) to about 54 KB; a BRACKET CLOCK record carries the
+ *          bucket's lower bound in u.u64[3] and u.i64[4]. LATE and UNBIASED
+ *          are unchanged to the bit. A BRACKET refit costs about 20 us with
+ *          a full window instead of 13.
  *   v0.11.0 - yrt_real_sleep_until(), a wait on the real counter
  *          (yrt_real_ns()) also while the clock is virtual: a header's own
  *          thread paces itself with it and does not wait for the driver.
@@ -1337,7 +1366,12 @@
  *   us at p50 (up to 50 us max; one per 200 ms bucket), measured with gcc
  *   and MSVC on the laptop below. 17 of 17 mutants are caught
  *   (tests/mutate/rt.toml). No device has fed it: every number here is
- *   synthetic.
+ *   synthetic. v0.12.0's BRACKET slope (gcc 12.2 on the Linux desktop,
+ *   i5-14500): the same BRACKET case gives -375 to +263 us (-27 to +92);
+ *   a brute force over every pair of brackets checks the range, its middle
+ *   and the line under it (within 2 ns); 1 ms replies give a map early by
+ *   at most 25 us from 10 s with the quantum set, 62 without; a BRACKET
+ *   refit costs 20 to 21 us at p50 with a full window (13 to 14 before).
  *   v0.5.0's event ring, the correlation and the macros (v0.5.0)
  *   are built with warnings as errors by MSVC 19.44 (/W4 /WX, its default C
  *   dialect, /std:c11 and /std:c++17), by MinGW-w64 gcc 16.1 (C99, C11,
@@ -1497,9 +1531,9 @@
 /* The version of this header, for a binding's __version__ and for a log line.
  * The string always matches the three numbers. */
 #define YRT_VERSION_MAJOR  0
-#define YRT_VERSION_MINOR  11
+#define YRT_VERSION_MINOR  12
 #define YRT_VERSION_PATCH  0
-#define YRT_VERSION_STRING "0.11.0"
+#define YRT_VERSION_STRING "0.12.0"
 
 /* Feature-test macro for clock_nanosleep() and mlockall() in the Linux
  * implementation. Defined here, before the first system header, so it takes
@@ -2064,7 +2098,10 @@ typedef struct yrt_event {
                                     * yrt_fit (DEVICE CLOCK FIT) pushes one
                                     * per closed bucket: u.u64[0] the device's
                                     * unwrapped ticks, u.u64[1] the pair's
-                                    * width, u.u64[2] the fit's epoch       */
+                                    * width, u.u64[2] the fit's epoch; for
+                                    * BRACKET u.u64[3] the unwrapped ticks
+                                    * and u.i64[4] the host ns of the
+                                    * bucket's lower bound (start - quantum) */
 #define YRT_KIND_FIT         8u  /* a device clock fit (DEVICE CLOCK FIT):
                                     * t_ns = the newest pair's host time,
                                     * u.i64[0] host ns at the anchor,
@@ -2231,6 +2268,10 @@ typedef struct yrt_fit_desc {
                                   * this long start a new epoch; 0 = 1 s       */
     int64_t     max_width_ns;    /* BRACKET: wider pairs are refused; 0 = 1.3 ms */
     yrt_ring* ring;            /* CLOCK and FIT records; NULL = none          */
+    int64_t     quantum_ns;      /* BRACKET: a reported device time stands for
+                                  * any time from it to this much later (a
+                                  * reply in whole ms: 1 ms); 0 or less = one
+                                  * tick (ns_per_tick)                        */
 } yrt_fit_desc;
 
 /* yrt_fit_add()'s result bits. */
@@ -2261,7 +2302,7 @@ typedef struct yrt_fit_info {
     bool     slope;        /* the slope is fitted, not nominal               */
 } yrt_fit_info;
 
-/* The fit. About 40 KB; treat every field as opaque. */
+/* The fit. About 54 KB; treat every field as opaque. */
 typedef struct yrt_fit {
     yrt_fit_desc d;
     uint64_t modulus;           /* 2^tick_bits; 0 = no wrap                    */
@@ -2272,6 +2313,7 @@ typedef struct yrt_fit {
     int64_t  fx, fy;            /* the map: host = fy + (x - fx) * k          */
     double   k;
     int64_t  spread_ns, width_ns;
+    int64_t  quantum;           /* BRACKET: desc.quantum_ns, at least a tick   */
     double   ux, uy;            /* UNBIASED: the newest bucket's sums, from
                                  * its first pair...                           */
     int64_t  ux0, uy0;
@@ -2286,6 +2328,9 @@ typedef struct yrt_fit {
     int64_t  px[YRT_FIT_POINTS];  /* ticks since base_ticks                  */
     int64_t  py[YRT_FIT_POINTS];  /* host ns                                 */
     int64_t  pw[YRT_FIT_POINTS];  /* bracket width                           */
+    int64_t  lx[YRT_FIT_POINTS];  /* BRACKET: the bucket's highest lower bound:
+                                   * ticks since base_ticks...                */
+    int64_t  ly[YRT_FIT_POINTS];  /* ...and host ns (bracket start - quantum)  */
     int32_t  hull[YRT_FIT_POINTS];
     int64_t  scratch[YRT_FIT_POINTS];
     char     error[128];
@@ -4630,6 +4675,10 @@ static void yrt__fit_record(yrt_fit* f, uint16_t kind, int32_t i) {
         ev.u.u64[0] = f->base_ticks + (uint64_t)f->px[i];
         ev.u.u64[1] = (uint64_t)f->pw[i];
         ev.u.u64[2] = f->epoch;
+        if (f->d.mode == YRT_FIT_BRACKET) {
+            ev.u.u64[3] = f->base_ticks + (uint64_t)f->lx[i];
+            ev.u.i64[4] = f->ly[i];
+        }
     } else {
         ev.t_ns     = (uint64_t)f->py[(f->head + f->n - 1) % YRT_FIT_POINTS];
         ev.u.i64[0] = f->fy;
@@ -4642,12 +4691,23 @@ static void yrt__fit_record(yrt_fit* f, uint16_t kind, int32_t i) {
     (void)yrt_ring_push(f->d.ring, &ev);
 }
 
-/* LATE and BRACKET: the line under every point with the smallest summed gap,
- * which is the edge of the lower convex hull that spans the mean x (Moon,
- * Skelly and Towsley, INFOCOM 1999), the estimator ysp/audio.h measured for
- * callback times. UNBIASED: least squares. Before the points span
- * slope_span_ns the slope stays nominal, because a slope from a short span
- * was worse than the drift it corrects (ysp/audio.h). */
+/* LATE: the line under every point with the smallest summed gap, which is
+ * the edge of the lower convex hull that spans the mean x (Moon, Skelly and
+ * Towsley, INFOCOM 1999), the estimator ysp/audio.h measured for callback
+ * times. UNBIASED: least squares. Before the points span slope_span_ns the
+ * slope stays nominal, because a slope from a short span was worse than the
+ * drift it corrects (ysp/audio.h).
+ * BRACKET knows more: the true line lies under each bucket's least late
+ * bracket end and over its highest bracket start minus the quantum. The
+ * slopes of the lines between the two hulls form a range that holds the true
+ * slope; its middle is the slope (docs/rt.md, "Quantized replies": with 1 ms
+ * replies the hull edge's slope was up to 81 ppm off after 10 s, the middle
+ * 28). The line rests on the hull of bracket ends, so the map stays late by
+ * 0 to the width of the pair under it. Before slope_span_ns the slope is the
+ * range's end nearest the nominal one, which is never farther from the true
+ * slope than the nominal, with the offset from the last second. An empty
+ * range (a device read outside its bracket, a quantum set too small) falls
+ * back to LATE's estimator. */
 static void yrt__fit_refit(yrt_fit* f) {
     const int32_t N = YRT_FIT_POINTS;
     int32_t n = f->n, i, j = 0, h = 0, lo, hi = -1, kth;
@@ -4655,9 +4715,13 @@ static void yrt__fit_refit(yrt_fit* f) {
     int64_t x0 = f->px[i0], y0 = f->py[i0], from;
     double  kn = f->d.ns_per_tick, a, b = 0.0, sx = 0.0, xm, xl, r;
     bool    envelope = f->d.mode != YRT_FIT_UNBIASED;
+    bool    span = n >= 2 && f->py[il] - y0 >= f->d.slope_span_ns;
+    bool    bracket = f->d.mode == YRT_FIT_BRACKET && n >= 2, ranged = false;
     int32_t* hull = f->hull;
 #define YRT__X(q) ((double)(f->px[((q) + i0) % N] - x0))
 #define YRT__Y(q) ((double)(f->py[((q) + i0) % N] - y0) - YRT__X(q) * kn)
+#define YRT__LX(q) ((double)(f->lx[((q) + i0) % N] - x0))
+#define YRT__LY(q) ((double)(f->ly[((q) + i0) % N] - y0) - YRT__LX(q) * kn)
     for (i = 0; i < n; i++) sx += YRT__X(i);
     xm = sx / n;
     /* the offset alone, from the last second */
@@ -4676,7 +4740,88 @@ static void yrt__fit_refit(yrt_fit* f) {
         if (!envelope) a = sum / m;
     }
     f->slope = 0;
-    if (n >= 2 && f->py[il] - y0 >= f->d.slope_span_ns) {
+    if (envelope && (span || bracket)) {
+        for (i = 0; i < n; i++) {
+            while (h >= 2) {
+                double x1 = YRT__X(hull[h - 2]), y1 = YRT__Y(hull[h - 2]);
+                double x2 = YRT__X(hull[h - 1]), y2 = YRT__Y(hull[h - 1]);
+                double x3 = YRT__X(i), y3 = YRT__Y(i);
+                if ((x2 - x1) * (y3 - y1) - (y2 - y1) * (x3 - x1) <= 0.0) h--; else break;
+            }
+            hull[h++] = i;
+        }
+    }
+    if (bracket && h >= 2) {
+        /* The upper hull of the lower bounds, in scratch. g(b), the room
+         * between the two hulls at slope b, is concave and piecewise linear
+         * with a break at each hull edge's slope; walk the breaks from each
+         * end to its root. */
+        int32_t* lh = (int32_t*)(void*)f->scratch;
+        int32_t m = 0, ju, jl;
+        double bmin = 0.0, bmax = 0.0, inf = 1e300, d, s1, s2, edge;
+        bool ok = true;
+        for (i = 0; i < n; i++) {
+            while (m >= 2) {
+                double x1 = YRT__LX(lh[m - 2]), y1 = YRT__LY(lh[m - 2]);
+                double x2 = YRT__LX(lh[m - 1]), y2 = YRT__LY(lh[m - 1]);
+                double x3 = YRT__LX(i), y3 = YRT__LY(i);
+                if ((x2 - x1) * (y3 - y1) - (y2 - y1) * (x3 - x1) >= 0.0) m--; else break;
+            }
+            lh[m++] = i;
+        }
+#define YRT__US(k) ((YRT__Y(hull[k]) - YRT__Y(hull[(k) - 1])) / (YRT__X(hull[k]) - YRT__X(hull[(k) - 1])))
+#define YRT__LS(k) ((YRT__LY(lh[k]) - YRT__LY(lh[(k) - 1])) / (YRT__LX(lh[k]) - YRT__LX(lh[(k) - 1])))
+        /* the largest slope: from b = +inf down; g(b) = A - b * D */
+        ju = h - 1; jl = 0;
+        for (;;) {
+            d = YRT__X(hull[ju]) - YRT__LX(lh[jl]);
+            if (!(d > 0.0)) { ok = false; break; }
+            s1 = ju > 0 ? YRT__US(ju) : -inf;
+            s2 = jl < m - 1 ? YRT__LS(jl + 1) : -inf;
+            edge = s1 > s2 ? s1 : s2;
+            bmax = (YRT__Y(hull[ju]) - YRT__LY(lh[jl])) / d;
+            if (bmax >= edge) break;
+            if (s1 >= s2) ju--; else jl++;
+        }
+        /* the smallest: from b = -inf up */
+        ju = 0; jl = m - 1;
+        while (ok) {
+            d = YRT__X(hull[ju]) - YRT__LX(lh[jl]);
+            if (!(d < 0.0)) { ok = false; break; }
+            s1 = ju < h - 1 ? YRT__US(ju + 1) : inf;
+            s2 = jl > 0 ? YRT__LS(jl) : inf;
+            edge = s1 < s2 ? s1 : s2;
+            bmin = (YRT__Y(hull[ju]) - YRT__LY(lh[jl])) / d;
+            if (bmin <= edge) break;
+            if (s1 <= s2) ju++; else jl--;
+        }
+#undef YRT__US
+#undef YRT__LS
+        if (ok && bmin <= bmax && bmax - bmin < inf) {
+            ranged = true;
+            if (span) {
+                double best = inf, v;
+                b = 0.5 * (bmin + bmax);
+                for (i = 0; i < h; i++) {
+                    v = YRT__Y(hull[i]) - b * YRT__X(hull[i]);
+                    if (v < best) { best = v; lo = hull[i]; }
+                }
+                a = best;
+                f->slope = 1;
+            } else if (bmin > 0.0 || bmax < 0.0) {
+                double best = inf, v;
+                b = bmin > 0.0 ? bmin : bmax;
+                for (i = 0; i < n; i++) {
+                    if (f->py[(i + i0) % N] < from) continue;
+                    v = YRT__Y(i) - b * YRT__X(i);
+                    if (v < best) { best = v; lo = i; }
+                }
+                a = best;
+                f->slope = 1;
+            }
+        }
+    }
+    if (span && !ranged) {
         if (!envelope) {
             double sxx = 0.0, sxy = 0.0, sy = 0.0, dx;
             for (i = 0; i < n; i++) sy += YRT__Y(i);
@@ -4691,15 +4836,6 @@ static void yrt__fit_refit(yrt_fit* f) {
                 f->slope = 1;
             }
         } else {
-            for (i = 0; i < n; i++) {
-                while (h >= 2) {
-                    double x1 = YRT__X(hull[h - 2]), y1 = YRT__Y(hull[h - 2]);
-                    double x2 = YRT__X(hull[h - 1]), y2 = YRT__Y(hull[h - 1]);
-                    double x3 = YRT__X(i), y3 = YRT__Y(i);
-                    if ((x2 - x1) * (y3 - y1) - (y2 - y1) * (x3 - x1) <= 0.0) h--; else break;
-                }
-                hull[h++] = i;
-            }
             while (j + 1 < h - 1 && YRT__X(hull[j + 1]) <= xm) j++;
             if (h >= 2 && YRT__X(hull[j + 1]) > YRT__X(hull[j])) {
                 double x1 = YRT__X(hull[j]), y1 = YRT__Y(hull[j]);
@@ -4732,6 +4868,8 @@ static void yrt__fit_refit(yrt_fit* f) {
     f->have = 1;
 #undef YRT__X
 #undef YRT__Y
+#undef YRT__LX
+#undef YRT__LY
 }
 
 /* A pair the map accepts: a new point, a better point for the newest
@@ -4754,6 +4892,12 @@ static int yrt__fit_point(yrt_fit* f, uint64_t u, int64_t y, int64_t w, bool bel
                 f->px[i] = x; f->py[i] = y; f->pw[i] = w;
                 changed = true;
             }
+            /* the higher of the two lower bounds, at the nominal tick */
+            if (f->d.mode == YRT_FIT_BRACKET &&
+                (double)(y - w - f->quantum - f->ly[i]) > (double)(x - f->lx[i]) * f->d.ns_per_tick) {
+                f->lx[i] = x; f->ly[i] = y - w - f->quantum;
+                changed = true;
+            }
         } else {
             f->ux += (double)(x - f->ux0);
             f->uy += (double)(y - f->uy0);
@@ -4771,6 +4915,7 @@ static int yrt__fit_point(yrt_fit* f, uint64_t u, int64_t y, int64_t w, bool bel
         i = (f->head + f->n) % N;
         f->n++;
         f->px[i] = x; f->py[i] = y; f->pw[i] = w;
+        f->lx[i] = x; f->ly[i] = y - w - f->quantum;
         f->bucket = bk;
         f->ux0 = x; f->uy0 = y; f->ux = 0.0; f->uy = 0.0; f->un = 1;
         changed = true;
@@ -4872,6 +5017,9 @@ bool yrt_fit_open(yrt_fit* f, const yrt_fit_desc* d) {
     if (f->d.restart_ns <= 0)      f->d.restart_ns = 50000000LL;
     if (f->d.restart_hold_ns <= 0) f->d.restart_hold_ns = 1000000000LL;
     if (f->d.max_width_ns <= 0)    f->d.max_width_ns = 1300000LL;
+    /* a counter that reads n holds from tick n to n + 1 */
+    f->quantum = (int64_t)d->ns_per_tick + ((double)(int64_t)d->ns_per_tick < d->ns_per_tick);
+    if (f->d.quantum_ns > f->quantum) f->quantum = f->d.quantum_ns;
     f->modulus = (d->tick_bits > 0u && d->tick_bits < 64u) ? (1ull << d->tick_bits) : 0u;
     f->k = d->ns_per_tick;
     return true;

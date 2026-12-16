@@ -103,8 +103,10 @@ Modes: `FitMode.LATE` (report times are late, never early),
 `fit.add(ticks, t1, t1 - t0)`), `FitMode.UNBIASED` (stamps scatter both
 ways). `add()` returns a `FitFlag`: test it with `&`
 (`fit.add(...) & rt.FitFlag.RESTART`). The keyword arguments
-`bucket`, `slope_span`, `restart`, `restart_hold` and `max_width` are the
-desc's times in seconds. A counter wraps at `2**bits`; `unwrap()` gives the
+`bucket`, `slope_span`, `restart`, `restart_hold`, `max_width` and
+`quantum` are the desc's times in seconds. Set `quantum` for a `BRACKET`
+device whose replies are coarser than its tick (an EyeLink answers in whole
+ms: `quantum=1e-3`). A counter wraps at `2**bits`; `unwrap()` gives the
 unwrapped value. `map()` raises `ysp.rt.Error` before the first pair. A fit
 belongs to one thread.
 
