@@ -162,7 +162,7 @@ id = "eye-14"
 name = "the probe does not wait for the reply"
 test = "eye"
 why = "The reply comes 0.1 to 1 ms after the request; one read finds nothing and the BRACKET map never forms."
-find = '        if (r != 0 || c >= end) break;'
+find = '        if (r != 0 || c >= end || yrt_real_ns() >= real_end) break;'
 replace = '        break;'
 
 [[mutant]]
@@ -490,17 +490,17 @@ id = "eye-52"
 name = "yeye_wait_running() gives up at two equal reads of desc.now"
 test = "eye"
 why = "Windows' clock steps 100 ns: two quick reads of a clock that moves can match, and the open's wait failed at once (test_cal_race, MinGW and MSVC)."
-find = '''        /* as in yeye__request(): the real counter ends a wait on a
-         * desc.now that does not move, also on the virtual clock */
-        if (now >= end || (e->d.now && yrt_real_ns() >= real_end)) {'''
-replace = '''        if (now >= end || (e->d.now && yeye__now(e) == now)) {'''
+find = '''        if (now >= end || yrt_real_ns() >= real_end) {
+            snprintf(e->err, sizeof e->err, "ysp_eye: %s: not running within the wait (state %s)", e->d.role,'''
+replace = '''        if (now >= end || (e->d.now && yeye__now(e) == now)) {
+            snprintf(e->err, sizeof e->err, "ysp_eye: %s: not running within the wait (state %s)", e->d.role,'''
 
 [[mutant]]
 id = "eye-53"
 name = "a request's wait gives up at two equal reads of desc.now"
 test = "eye"
 why = "As eye-52, for yeye_command() and the other waits through yeye__request()."
-find = '''        if (now >= end || (e->d.now && yrt_real_ns() >= real_end)) {
+find = '''        if (now >= end || yrt_real_ns() >= real_end) {
             e->req.waiter = 0;'''
 replace = '''        if (now >= end || (e->d.now && yeye__now(e) == now)) {
             e->req.waiter = 0;'''
@@ -587,9 +587,9 @@ id = "eye-61"
 name = "yeye_wait_running()'s fallback on yrt_now_ns()"
 test = "eye"
 why = "v0.6.2: with desc.now on the virtual clock and a connect that never completes, the open's wait spun forever on its driver thread (test_eye before v0.6.2: the watchdog after 20 s)."
-find = """        if (now >= end || (e->d.now && yrt_real_ns() >= real_end)) {
+find = """        if (now >= end || yrt_real_ns() >= real_end) {
             snprintf(e->err, sizeof e->err, "ysp_eye: %s: not running within the wait (state %s)", e->d.role,"""
-replace = """        if (now >= end || (e->d.now && yrt_now_ns() >= real_end)) {
+replace = """        if (now >= end || yrt_now_ns() >= real_end) {
             snprintf(e->err, sizeof e->err, "ysp_eye: %s: not running within the wait (state %s)", e->d.role,"""
 
 [[mutant]]
@@ -597,9 +597,9 @@ id = "eye-62"
 name = "a request's fallback on yrt_now_ns()"
 test = "eye"
 why = "v0.6.2: as eye-61, for yeye_command(), the recording and file calls through yeye__request() on a tracker that does not answer."
-find = """        if (now >= end || (e->d.now && yrt_real_ns() >= real_end)) {
+find = """        if (now >= end || yrt_real_ns() >= real_end) {
             e->req.waiter = 0;"""
-replace = """        if (now >= end || (e->d.now && yrt_now_ns() >= real_end)) {
+replace = """        if (now >= end || yrt_now_ns() >= real_end) {
             e->req.waiter = 0;"""
 
 [[mutant]]
@@ -607,16 +607,16 @@ id = "eye-63"
 name = "EyeLink's command wait's fallback on yrt_now_ns()"
 test = "eye"
 why = "v0.6.2: the connect's screen_pixel_coords command spun forever on the connect helper, so the open never ended and yeye_close() waited for the helper."
-find = """        else if (yrt_real_ns() >= real_end) return YEYE_ERR_TIMEOUT;"""
-replace = """        else if (yrt_now_ns() >= real_end) return YEYE_ERR_TIMEOUT;"""
+find = """        if (yeye__now(e) >= end || yrt_real_ns() >= real_end) return YEYE_ERR_TIMEOUT;"""
+replace = """        if (yeye__now(e) >= end || yrt_now_ns() >= real_end) return YEYE_ERR_TIMEOUT;"""
 
 [[mutant]]
 id = "eye-64"
 name = "EyeLink's time probe's fallback on yrt_now_ns()"
 test = "eye"
 why = "v0.6.2: a probe without a reply, in a manual yeye_poll() on the driver, spun forever instead of 5 ms."
-find = """        if (e->d.now && yrt_real_ns() >= real_end) break;"""
-replace = """        if (e->d.now && yrt_now_ns() >= real_end) break;"""
+find = """        if (r != 0 || c >= end || yrt_real_ns() >= real_end) break;"""
+replace = """        if (r != 0 || c >= end || yrt_now_ns() >= real_end) break;"""
 
 [[mutant]]
 id = "eye-65"
@@ -627,6 +627,66 @@ find = """            int64_t t = yrt_real_ns();
             if (t0 == 0) t0 = t;"""
 replace = """            int64_t t = yrt_now_ns();
             if (t0 == 0) t0 = t;"""
+
+# v0.6.3: the header's threads and the waits' naps sleep on the real
+# counter; without desc.now every wait gives up on it too; the costs read
+# it. Each mutant puts one of them back as v0.6.2 had it. On the virtual
+# clock test_virtual_clock (eye) then hangs until its 20 s watchdog or
+# fails a bound; on the real clock no other test sees them.
+
+[[mutant]]
+id = "eye-66"
+name = "the internal sleep on ysp/rt.h's virtual-aware wait"
+test = "eye"
+why = "v0.6.3: on the virtual clock a sleep off the driver waited for the driver to move the clock, so yeye_close() joined a reader or a connect helper that never woke (threaded, and manual without desc.now)."
+find = """static void yeye__nap(int64_t ns) { (void)yrt__sleep_until(yrt__now() + (uint64_t)(ns > 0 ? ns : 0), 0u); }"""
+replace = """static void yeye__nap(int64_t ns) { (void)yrt_sleep_until(yrt_now_ns() + ns, 0); }"""
+
+[[mutant]]
+id = "eye-67"
+name = "yeye_wait_running()'s real bound with desc.now only"
+test = "eye"
+why = "v0.6.3: threaded on the virtual clock the wait naps in real time and the clock stands still, so a connect that never completed kept the driver in the wait."
+find = """        if (now >= end || yrt_real_ns() >= real_end) {
+            snprintf(e->err, sizeof e->err, "ysp_eye: %s: not running within the wait (state %s)", e->d.role,"""
+replace = """        if (now >= end || (e->d.now && yrt_real_ns() >= real_end)) {
+            snprintf(e->err, sizeof e->err, "ysp_eye: %s: not running within the wait (state %s)", e->d.role,"""
+
+[[mutant]]
+id = "eye-68"
+name = "a request's real bound with desc.now only"
+test = "eye"
+why = "v0.6.3: as eye-67, for yeye_command() in manual mode without desc.now on a tracker that does not answer."
+find = """        if (now >= end || yrt_real_ns() >= real_end) {
+            e->req.waiter = 0;"""
+replace = """        if (now >= end || (e->d.now && yrt_real_ns() >= real_end)) {
+            e->req.waiter = 0;"""
+
+[[mutant]]
+id = "eye-69"
+name = "EyeLink's command wait's real bound with desc.now only"
+test = "eye"
+why = "v0.6.3: without desc.now the connect helper napped in the screen_pixel_coords command forever, so yeye_close() waited for the helper."
+find = """        if (yeye__now(e) >= end || yrt_real_ns() >= real_end) return YEYE_ERR_TIMEOUT;"""
+replace = """        if (yeye__now(e) >= end || (e->d.now && yrt_real_ns() >= real_end)) return YEYE_ERR_TIMEOUT;"""
+
+[[mutant]]
+id = "eye-70"
+name = "EyeLink's time probe's real bound with desc.now only"
+test = "eye"
+why = "v0.6.3: a probe without a reply, without desc.now, spun forever in yeye_poll() (or the reader, which then never saw its stop)."
+find = """        if (r != 0 || c >= end || yrt_real_ns() >= real_end) break;"""
+replace = """        if (r != 0 || c >= end || (e->d.now && yrt_real_ns() >= real_end)) break;"""
+
+[[mutant]]
+id = "eye-71"
+name = "busy_ns on the clock"
+test = "eye"
+why = "v0.6.3: a cost read on desc.now or the virtual clock is 0: the clock stands still within a step."
+find = """    int64_t t0 = yrt_real_ns();
+    if (e->state == YEYE_OPENING || e->state == YEYE_LOST) {"""
+replace = """    int64_t t0 = yeye__now(e);
+    if (e->state == YEYE_OPENING || e->state == YEYE_LOST) {"""
 
 [[mutant]]
 id = "pupil-01"
@@ -1886,7 +1946,7 @@ id = "cam-39"
 name = "a frame without a time keeps 0"
 test = "cam_unit"
 why = "t_ns 0 means the call's time; a 0 capture time would put the frame in no calibration window."
-find = "    s->t_ns = f->t_ns > 0 ? f->t_ns : s->fed_ns;"
+find = "    s->t_ns = f->t_ns > 0 ? f->t_ns : yeye__now(e);"
 replace = "    s->t_ns = f->t_ns;"
 
 [[mutant]]
@@ -2878,3 +2938,53 @@ find = """    case YEYE__CAL_STOP:
 replace = """    case YEYE__CAL_STOP:
         if (p->phase == 3 && p->what == YEYE_CAL_DRIFT && p->result == 0) { b->off_x = p->new_dx; b->off_y = p->new_dy; }
         p->phase = 0;"""
+
+# v0.6.3: the webcam's costs on the real counter; test_eye_cam unit's
+# virtual-clock part (a faked runtime, no face: the detector's stage, the
+# wait and the total) and the fit's own time on the virtual clock. A stage
+# timed from a virtual read to a real one is the host's uptime, so its
+# upper bound kills a mutant of either end. The landmarks', strip's,
+# embedding's and queue's times and the workers' pacing need a face: no
+# unit test has one (docs/eye.md, "Mutants").
+
+[[mutant]]
+id = "cam-161"
+name = "the detector's stage time from the virtual clock"
+test = "cam_unit"
+why = "v0.6.3: on the virtual clock the stage times read 0."
+find = """    int64_t t0 = yrt_real_ns(), t1;
+    float raw[3 * YEYE__CAM_NLM];"""
+replace = """    int64_t t0 = yrt_now_ns(), t1;
+    float raw[3 * YEYE__CAM_NLM];"""
+
+[[mutant]]
+id = "cam-162"
+name = "the feed's stamp on the clock"
+test = "cam_unit"
+why = "v0.6.3: YEYE_CAM_WAIT is a cost: taken on the real counter minus a fed stamp on the clock is the host's uptime on the virtual clock."
+find = """    s->fed_ns = yrt_real_ns();"""
+replace = """    s->fed_ns = yeye__now(e);"""
+
+[[mutant]]
+id = "cam-163"
+name = "the worker's start on the clock"
+test = "cam_unit"
+why = "v0.6.3: as cam-162, for the wait's and the total's other end."
+find = """        taken = yrt_real_ns();"""
+replace = """        taken = yeye__now(e);"""
+
+[[mutant]]
+id = "cam-164"
+name = "the result's end on the clock"
+test = "cam_unit"
+why = "v0.6.3: YEYE_CAM_TOTAL from a virtual end to a real start is negative."
+find = """    r->done_ns = yrt_real_ns();"""
+replace = """    r->done_ns = yeye__now(e);"""
+
+[[mutant]]
+id = "cam-165"
+name = "the fit's own time from the virtual clock"
+test = "cam_unit"
+why = "v0.6.3: the fit's time in the RESULT message read 0 on the virtual clock."
+find = """    t0 = yrt_real_ns();   /* a cost (v0.6.3) */"""
+replace = """    t0 = yrt_now_ns();   /* a cost (v0.6.3) */"""

@@ -1,4 +1,4 @@
-/* ysp/eye.h - v0.6.2 - public domain single-header eye-tracker glue
+/* ysp/eye.h - v0.6.3 - public domain single-header eye-tracker glue
  *
  *   One API for eye trackers, with backends: SR Research EyeLink, Pupil
  *   Labs Neon, Pupil Labs Core, a mouse emulation and a webcam. A tracker instance connects, says
@@ -613,13 +613,26 @@
  *   (up to 5 ms, EyeLink), a mark's send, a file transfer (the whole
  *   copy). desc.now replaces yrt_now_ns() (tests); a wait on a desc.now
  *   that does not move ends after its time on the real clock (v0.4.3),
- *   yrt_real_ns(), also on ysp/rt.h's virtual clock (v0.6.2). On the
- *   virtual clock the reader's and the connect helper's sleeps wait for
- *   the driver to move the clock, so a yeye_close() on the driver while
- *   one of them sleeps waits forever (the fake EyeLink, threaded, and
- *   manual without desc.now). Use desc.manual with desc.now there, as
- *   trial_fixation_check --sim does: then only the webcam's workers and
- *   a feed's unload sleep.
+ *   yrt_real_ns(), also on ysp/rt.h's virtual clock (v0.6.2).
+ *   On ysp/rt.h's virtual clock (v0.6.3): the header's threads (the
+ *   reader, the connect helper, the webcam's workers) and the naps of its
+ *   waits and of a feed's close sleep on the real counter. A sleep does
+ *   not wait for the driver to move the clock, and a wait in this header
+ *   (yeye_wait_running(), a request's wait) does not move it. Costs
+ *   (yeye_stats.busy_ns, the webcam's stage times) read yrt_real_ns().
+ *   Times in samples, events, records and files read the clock as before:
+ *   desc.now, else yrt_now_ns(). So, on the virtual clock:
+ *     desc.manual with desc.now (trial_fixation_check --sim): a run
+ *       repeats, as before v0.6.3.
+ *     desc.manual without desc.now: the stamps read yrt_now_ns().
+ *     threaded: the reader steps on its real poll_ns sleeps and stamps
+ *       with the virtual time it reads then, so the stamps depend on when
+ *       the OS ran it, and a run does not repeat. Use it to try a script's
+ *       flow, not for output that must repeat.
+ *   Every mode opens, runs and closes. A retry after a failed connect is
+ *   due retry_ns later on the clock, so it waits for the driver to move
+ *   the clock. Until v0.6.3 the sleeps waited for the driver, so a
+ *   yeye_close() on the driver while one of them slept waited forever.
  *   yeye_close() stops the reader, which stops a recording, closes a file
  *   it opened, and closes the link; a connect in progress delays it by the
  *   library's time-out.
@@ -667,6 +680,24 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.6.3 - The header's threads sleep on the real counter. On ysp/rt.h's
+ *          virtual clock the reader, the connect helper and the webcam's
+ *          workers slept until the driver moved the clock, so a
+ *          yeye_close() on the driver while one slept waited forever
+ *          (threaded, and manual without desc.now: 3 of 3 runs on the
+ *          fake EyeLink), and a wait without desc.now moved the clock in
+ *          its naps and ran its time out at once. Every internal sleep
+ *          (yeye__nap) is now rt.h's OS wait on the real counter, which
+ *          is the call it made on the real clock; every wait also gives up
+ *          after its time on yrt_real_ns() without desc.now, as does
+ *          EyeLink's time probe, which spun forever on the virtual clock.
+ *          Costs read yrt_real_ns(): yeye_stats.busy_ns and the webcam's
+ *          stage times, its fit time and the workers' pacing (0 on the
+ *          virtual clock before). A frame fed without a capture time
+ *          takes desc.now, else yrt_now_ns(), as before. Threaded mode on
+ *          the virtual clock runs but does not repeat (THREADS). Manual
+ *          mode with desc.now is unchanged: trial_fixation_check --sim
+ *          writes the same bytes. No API or struct change.
  *   v0.6.2 - Waits end on ysp/rt.h's virtual clock. With desc.now set,
  *          yeye_wait_running(), a request's wait (yeye_command() and the
  *          other calls with a timeout) and EyeLink's command wait and time
@@ -845,6 +876,11 @@
  *          eye-event stream leaves gaze running; a close during a connect
  *          waits for one step only; WSAStartup paired on failed opens.
  *
+ *   STATUS: v0.6.3, 2026-12-15: test_virtual_clock in tests/adapt/
+ *   eye_test.c, threaded and manual without desc.now on the virtual clock,
+ *   and test_eye_cam unit's faked runtime there: with v0.6.2 each part hung
+ *   until its 20 s watchdog; after, each ends in bounded real time and the
+ *   costs are above 0. trial_fixation_check --sim: the same CSV bytes.
  *   STATUS: v0.6.2, 2026-12-15: test_virtual_clock in tests/adapt/
  *   eye_test.c and unit_virtual_send in eye_pupil_test.c, each under a
  *   20 s real-time watchdog: before the fix both hung, after it each wait
@@ -918,8 +954,8 @@
 
 #define YEYE_VERSION_MAJOR 0
 #define YEYE_VERSION_MINOR 6
-#define YEYE_VERSION_PATCH 2
-#define YEYE_VERSION_STRING "0.6.2"
+#define YEYE_VERSION_PATCH 3
+#define YEYE_VERSION_STRING "0.6.3"
 
 #include "ysp/rt.h"
 #include "ysp/input.h"
@@ -1302,7 +1338,8 @@ typedef struct yeye_stats {
     int64_t      last_rx_ns;       /* ysp_rt time of the last arrival          */
     int64_t      latency_ns;       /* the newest sample: arrival minus t       */
     int64_t      latency_max_ns;   /* the largest since open                   */
-    int64_t      busy_ns;          /* time the reader spent in its steps       */
+    int64_t      busy_ns;          /* time the reader spent in its steps, on
+                                    * yrt_real_ns() (v0.6.3)                  */
     int64_t      bracket_minus_sdk_ns; /* the newest CLOCKS record's i64[0]    */
     double       measured_hz;      /* samples in the last whole second         */
     int          last_result;      /* the last request's result (YEYE_OK or <0) */
@@ -1810,8 +1847,14 @@ static yeye__mutex* yeye__qmx(yeye_tracker* e) { return (yeye__mutex*)(void*)e->
 static int64_t yeye__now(const yeye_tracker* e) { return e->d.now ? e->d.now(e->d.now_ctx) : yrt_now_ns(); }
 
 /* A sleep with no spin: yrt_sleep_ns() spins its last 200 us, which at a
- * 500 us poll kept 40 % of a core busy (docs/eye.md, "Results"). */
-static void yeye__nap(int64_t ns) { (void)yrt_sleep_until(yrt_now_ns() + ns, 0); }
+ * 500 us poll kept 40 % of a core busy (docs/eye.md, "Results"). On the
+ * real counter, never ysp/rt.h's virtual clock (v0.6.3): there a sleep
+ * off the driver waits for the driver to move the clock, so a yeye_close()
+ * on the driver joined a reader that never woke, and a sleep on the driver
+ * jumped the clock, so a wait's naps ran its time out at once. rt.h's own
+ * OS wait (its implementation is in this file, see above): on the real
+ * clock this is the call yrt_sleep_until() makes. */
+static void yeye__nap(int64_t ns) { (void)yrt__sleep_until(yrt__now() + (uint64_t)(ns > 0 ? ns : 0), 0u); }
 
 /* t + d for a d >= 0, saturated at INT64_MAX ("forever"). */
 static int64_t yeye__after(int64_t t, int64_t d) { return d > 0 && t > INT64_MAX - d ? INT64_MAX : t + d; }
@@ -2361,14 +2404,14 @@ static int yeye__el_command_wait(yeye_tracker* e, const char* text, int64_t wait
     for (;;) {
         int r = b->f.eyelink_command_result();
         if (r != YEYE__EL_NO_REPLY) return r == YEYE__EL_OK_RESULT ? YEYE_OK : YEYE_ERR_TRACKER;
-        if (yeye__now(e) >= end) return YEYE_ERR_TIMEOUT;
-        if (!e->d.now) yeye__nap(200000);
         /* a desc.now that does not move: the real clock ends the wait. Not
          * two equal reads: Windows' clock steps 100 ns, so a moving clock
          * read twice in a row can match. yrt_real_ns(), not yrt_now_ns():
          * on ysp/rt.h's virtual clock that stands still too while its
-         * driver waits here (v0.6.2) */
-        else if (yrt_real_ns() >= real_end) return YEYE_ERR_TIMEOUT;
+         * driver waits here (v0.6.2), also without desc.now, as the nap
+         * no longer moves it (v0.6.3) */
+        if (yeye__now(e) >= end || yrt_real_ns() >= real_end) return YEYE_ERR_TIMEOUT;
+        if (!e->d.now) yeye__nap(200000);
     }
 }
 
@@ -2451,10 +2494,10 @@ static int yeye__el_probe(yeye_tracker* e, int bracket, int64_t* dev_ns, int64_t
     for (;;) {
         r = b->f.eyelink_read_time();
         c = yeye__now(e);
-        if (r != 0 || c >= end) break;
         /* a desc.now that does not move; the real counter, as the virtual
-         * clock does not move here either */
-        if (e->d.now && yrt_real_ns() >= real_end) break;
+         * clock does not move here either, with desc.now or without: a
+         * reader spinning here never saw its stop (v0.6.3) */
+        if (r != 0 || c >= end || yrt_real_ns() >= real_end) break;
     }
     if (r != 0) {
         *dev_ns = yeye__el_ms(b, r) * 1000000;
@@ -8629,7 +8672,9 @@ YEYE__CAM_FN int yeye__cam_embed(yeye__cam_net* nt, const uint8_t* strip, float*
  * bytes of scratch. 0, or -1 with err when ORT fails. */
 YEYE__CAM_FN int yeye__cam_front(yeye__cam_net* nt, yeye__cam_track* tr, const yeye__cam_img* im, int64_t t_ns, int stream,
                                  uint8_t* gray, yeye__cam_clahe_mem* cm, yeye__cam_out* out, char* err, size_t n) {
-    int64_t t0 = yrt_now_ns(), t1;
+    /* the stage times are costs: the real counter, as ysp/rt.h's virtual
+     * clock stands still between the driver's waits and read 0 (v0.6.3) */
+    int64_t t0 = yrt_real_ns(), t1;
     float raw[3 * YEYE__CAM_NLM];
     int k, rc;
     for (k = 0; k < YEYE__CAM_T_N; k++) out->t_stage[k] = -1;
@@ -8637,7 +8682,7 @@ YEYE__CAM_FN int yeye__cam_front(yeye__cam_net* nt, yeye__cam_track* tr, const y
     out->presence = out->det_score = 0.0f;
     if (!stream || !tr->have_rect) {
         rc = yeye__cam_detect(nt, im, &tr->rect, &out->det_score, err, n);
-        t1 = yrt_now_ns();
+        t1 = yrt_real_ns();
         out->t_stage[YEYE__CAM_T_DET] = t1 - t0;
         t0 = t1;
         if (rc < 0) return -1;
@@ -8646,7 +8691,7 @@ YEYE__CAM_FN int yeye__cam_front(yeye__cam_net* nt, yeye__cam_track* tr, const y
         if (!rc) { if (stream) yeye__cam_smooth_reset(&tr->sm); return 0; }
     }
     rc = yeye__cam_landmarks(nt, im, &tr->rect, raw, &out->presence, err, n);
-    t1 = yrt_now_ns();
+    t1 = yrt_real_ns();
     out->t_stage[YEYE__CAM_T_LM] = t1 - t0;
     t0 = t1;
     if (rc < 0) return -1;
@@ -8664,7 +8709,7 @@ YEYE__CAM_FN int yeye__cam_front(yeye__cam_net* nt, yeye__cam_track* tr, const y
         for (k = 0; k < YEYE__CAM_NLM; k++) { lm2[2 * k] = out->lm[3 * k]; lm2[2 * k + 1] = out->lm[3 * k + 1]; }
         out->strip_ok = yeye__cam_strip(im, lm2, gray, cm, out->strip, &out->box, &out->mean, &out->sd);
     }
-    out->t_stage[YEYE__CAM_T_STRIP] = yrt_now_ns() - t0;
+    out->t_stage[YEYE__CAM_T_STRIP] = yrt_real_ns() - t0;
     return 0;
 }
 
@@ -8675,9 +8720,9 @@ YEYE__CAM_FN int yeye__cam_frame(yeye__cam_net* nt, yeye__cam_track* tr, const y
     int64_t t0;
     if (yeye__cam_front(nt, tr, im, t_ns, stream, gray, cm, out, err, n) < 0) return -1;
     if (!out->strip_ok) return 0;
-    t0 = yrt_now_ns();
+    t0 = yrt_real_ns();
     if (yeye__cam_embed(nt, out->strip, out->emb, &out->cal_weight, err, n) < 0) return -1;
-    out->t_stage[YEYE__CAM_T_EMB] = yrt_now_ns() - t0;
+    out->t_stage[YEYE__CAM_T_EMB] = yrt_real_ns() - t0;
     return 0;
 }
 
@@ -8806,8 +8851,8 @@ typedef struct yeye__camb_t {
     yeye__cam_out  out;
     /* the embedder (two workers): the face worker fills job and raises
      * job_full; the embedder copies it to bjob and lowers it. The times for
-     * the face worker's start: microseconds of yrt_now_ns() since t_base,
-     * compared as int32 differences */
+     * the face worker's start: microseconds of yrt_real_ns() since t_base,
+     * compared as int32 differences (the real counter: pacing, v0.6.3) */
     unsigned char  pad4_[64];
     volatile uint32_t job_full;
     volatile uint32_t emb_free_us;    /* when the embedder is expected free  */
@@ -8913,7 +8958,7 @@ static void yeye__cam_put(yeye_tracker* e, const yeye__cam_job* j, int strip_ok,
     r->t_ns = j->t_ns;
     r->fed_ns = j->fed_ns;
     r->taken_ns = j->taken_ns;
-    r->done_ns = yeye__now(e);
+    r->done_ns = yrt_real_ns();
     r->queue_ns = queue_ns;
     memcpy(r->t_stage, j->t_stage, sizeof r->t_stage);
     r->t_stage[YEYE__CAM_T_EMB] = emb_ns;
@@ -8927,7 +8972,7 @@ static void yeye__cam_put(yeye_tracker* e, const yeye__cam_job* j, int strip_ok,
     yeye__st(&b->r_head, head + 1u);
 }
 
-static uint32_t yeye__cam_us(const yeye__camb_t* b) { return (uint32_t)((yrt_now_ns() - b->t_base) / 1000); }
+static uint32_t yeye__cam_us(const yeye__camb_t* b) { return (uint32_t)((yrt_real_ns() - b->t_base) / 1000); }
 
 /* a running mean with weight 1/8; the first value sets it */
 static uint32_t yeye__cam_avg(uint32_t avg, int64_t ns) {
@@ -8961,7 +9006,9 @@ static void yeye__cam_work(yeye_tracker* e) {
         }
         b->front = yeye__xchg(&b->mid, b->front) & 3;
         s = &b->slot[b->front];
-        taken = yeye__now(e);
+        /* taken_ns, ready_ns, done_ns and fed_ns time the stages (a cost
+         * and the pacing): the real counter, v0.6.3 */
+        taken = yrt_real_ns();
         im.p = s->px;
         im.w = s->w;
         im.h = s->h;
@@ -8994,7 +9041,7 @@ static void yeye__cam_work(yeye_tracker* e) {
         j->detected = b->out.detected;
         j->presence = b->out.presence;
         if (b->out.strip_ok) memcpy(j->strip, b->out.strip, sizeof j->strip);
-        j->ready_ns = yeye__now(e);
+        j->ready_ns = yrt_real_ns();
         if (b->out.strip_ok)
             yeye__st(&b->front_avg_us, yeye__cam_avg(yeye__ld(&b->front_avg_us), j->ready_ns - taken));
         yeye__st(&b->job_full, 1u);
@@ -9016,15 +9063,15 @@ static void yeye__cam_embedder(yeye_tracker* e) {
         }
         memcpy(j, &b->job, sizeof *j);
         yeye__st(&b->job_full, 0u);
-        queue_ns = j->strip_ok ? yeye__now(e) - j->ready_ns : -1;
-        t0 = yrt_now_ns();
+        queue_ns = j->strip_ok ? yrt_real_ns() - j->ready_ns : -1;
+        t0 = yrt_real_ns();
         if (j->strip_ok) {
             yeye__st(&b->emb_free_us, yeye__cam_us(b) + b->emb_avg_us);
             if (yeye__cam_embed(b->net, j->strip, b->bemb, &w, b->berr, sizeof b->berr) < 0) {
                 yeye__st(&b->bfailed, 1u);
                 break;
             }
-            emb_ns = yrt_now_ns() - t0;
+            emb_ns = yrt_real_ns() - t0;
             b->emb_avg_us = yeye__cam_avg(b->emb_avg_us, emb_ns);
             yeye__st(&b->emb_free_us, yeye__cam_us(b));
         }
@@ -9089,7 +9136,7 @@ static int yeye__cam_start(yeye_tracker* e) {
     yeye__st(&b->job_full, 0u);
     yeye__st(&b->front_avg_us, 0u);
     b->emb_avg_us = 0;
-    b->t_base = yrt_now_ns();
+    b->t_base = yrt_real_ns();
     yeye__st(&b->emb_free_us, 0u);
     b->two = b->cd.workers != 1;
     yeye__st(&b->running, 1u);
@@ -9747,7 +9794,7 @@ static void yeye__cam_fit_run(yeye_tracker* e) {
     int64_t t0;
     int i, k;
     if (req == b->fit_done) return;
-    t0 = yrt_now_ns();
+    t0 = yrt_real_ns();   /* a cost (v0.6.3) */
     for (k = 0; k < YEYE__CAM_PTS; k++) f->sx[k] = f->sy[k] = 0.0;
     for (i = 0; i < f->rows; i++) {
         b->row_tx[i] = f->grid[2 * b->row_pt[i]];
@@ -9765,7 +9812,7 @@ static void yeye__cam_fit_run(yeye_tracker* e) {
             f->sy[b->row_pt[i]] += gy * f->screen_h;
         }
     }
-    f->ns = yrt_now_ns() - t0;
+    f->ns = yrt_real_ns() - t0;
     yeye__st(&b->fit_done, req);
 }
 
@@ -9986,8 +10033,11 @@ YEYE_API int yeye_cam_feed(yeye_tracker* e, const yeye_frame* f) {
     s->h = f->h;
     s->pitch = (int)row;
     s->format = f->format;
-    s->fed_ns = yeye__now(e);
-    s->t_ns = f->t_ns > 0 ? f->t_ns : s->fed_ns;
+    /* fed_ns times the wait for the worker (YEYE_CAM_WAIT, a cost): the
+     * real counter; a frame without a capture time takes the caller's
+     * clock, as samples do (v0.6.3) */
+    s->fed_ns = yrt_real_ns();
+    s->t_ns = f->t_ns > 0 ? f->t_ns : yeye__now(e);
     /* before fed counts this frame: the reader that sees fed move sees the gap */
     yeye__cam_feed_gap(b, s->t_ns);
     rc = yeye__xchg(&b->mid, b->back | YEYE__CAM_FRESH);
@@ -11115,8 +11165,9 @@ static int yeye__request(yeye_tracker* e, int op, const char* a, const char* b, 
         now = yeye__now(e);
         /* a desc.now that does not move: the real clock ends the wait. Not
          * two equal reads: Windows' clock steps 100 ns. The real counter:
-         * ysp/rt.h's virtual clock stands still while its driver spins here */
-        if (now >= end || (e->d.now && yrt_real_ns() >= real_end)) {
+         * ysp/rt.h's virtual clock stands still while its driver spins or
+         * naps here, with desc.now or without (v0.6.3) */
+        if (now >= end || yrt_real_ns() >= real_end) {
             e->req.waiter = 0;   /* the reader frees the slot when it finishes */
             yeye__unlock(yeye__mx(e));
             snprintf(e->err, sizeof e->err, "ysp_eye: no answer within the wait");
@@ -11172,7 +11223,9 @@ static void yeye__running(yeye_tracker* e) {
 }
 
 static void yeye__step(yeye_tracker* e) {
-    int64_t t0 = yeye__now(e);
+    /* a cost: the real counter, as a desc.now or the virtual clock stands
+     * still within a step and read 0 (v0.6.3) */
+    int64_t t0 = yrt_real_ns();
     if (e->state == YEYE_OPENING || e->state == YEYE_LOST) {
         yeye__try_connect(e);
     } else if (e->state == YEYE_RUNNING) {
@@ -11180,7 +11233,7 @@ static void yeye__step(yeye_tracker* e) {
     }
     if (e->state == YEYE_RUNNING) yeye__drain_queue(e);
     yeye__step_request(e);
-    e->st.busy_ns += yeye__now(e) - t0;
+    e->st.busy_ns += yrt_real_ns() - t0;
     yeye__publish(e);
 }
 
@@ -11443,8 +11496,9 @@ YEYE_API int yeye_wait_running(yeye_tracker* e, int64_t timeout_ns) {
         }
         now = yeye__now(e);
         /* as in yeye__request(): the real counter ends a wait on a
-         * desc.now that does not move, also on the virtual clock */
-        if (now >= end || (e->d.now && yrt_real_ns() >= real_end)) {
+         * desc.now that does not move, also on the virtual clock, where
+         * the nap below does not move yrt_now_ns() either (v0.6.3) */
+        if (now >= end || yrt_real_ns() >= real_end) {
             snprintf(e->err, sizeof e->err, "ysp_eye: %s: not running within the wait (state %s)", e->d.role,
                      yeye_state_name(s));
             return YEYE_ERR_TIMEOUT;
