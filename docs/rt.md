@@ -375,6 +375,8 @@ a function of its seed. Decisions:
   `yrt_correlate()` (a bracket around another clock's read) and the
   timeout of `yrt_pump_wait()` read the real counter. So
   `screen_flipstats --sim` still reports the header's CPU cost per frame.
+  A header's own thread that paces itself waits on the real counter with
+  `yrt_real_sleep_until()` (v0.11.0; [below](#a-wait-on-the-real-counter-v0110)).
 - **Costs read the real clock.** Between waits the virtual clock stands
   still, so a cost read with `yrt_now_ns()` is 0, and one across a wait
   is the jump. `yrt_real_ns()` is the real counter on either clock. A
@@ -443,6 +445,70 @@ on 2026-10-27: `tests/adapt/rt_test_virtual.h` sleeps `INT64_MAX` and
 `INT64_MAX - 1 ms` from 1000 s and finds the clock at `INT64_MAX` (MSVC,
 MinGW-w64, WSL2 gcc with ASan and UBSan); mutants `ovf-01` and `ovf-02`
 in `tests/mutate/rt.toml`, 2 of 2 killed.
+
+### A wait on the real counter (v0.11.0)
+
+`yrt_real_sleep_until(deadline_ns, spin_ns)` waits until `yrt_real_ns()`
+reaches `deadline_ns`, also while the clock is virtual, and returns the
+lateness. On the virtual clock it does not wait for the driver, does not
+move the clock and runs no timer. On the real clock it is the wait that
+`yrt_sleep_until()` makes. The header's manual calls this use PACING.
+
+The user is ysp/eye.h. Its reader, its connect helper and its webcam
+workers pace themselves with sleeps that must not wait for the driver: on
+the virtual clock a `yeye_close()` on the driver joined a reader that
+never woke ([eye.md](eye.md), "Sleeps on the virtual clock"). eye.h 0.6.3
+called `yrt__sleep_until(yrt__now() + ns, 0)`, the implementation's own
+wait. That compiled only because eye.h's implementation pulls in rt.h's
+implementation in the same translation unit, and eye.h was the only
+header that called an internal name of rt.h. eye.h 0.6.4 calls the public
+function.
+
+Decisions:
+
+- **The name and the signature.** `yrt_real_` puts it beside
+  `yrt_real_ns()`, the counter it reads. The arguments and the return
+  value are those of `yrt_sleep_until()`, so a caller changes the clock of
+  a wait by its name only. A deadline or a spin below 0 counts as 0, as
+  there.
+- **No relative form.** eye.h, the one user, writes
+  `yrt_real_sleep_until(yrt_real_ns() + ns, 0)`. `yrt_sleep_ns()` exists
+  for the frame loop on either clock; a real `_ns` form would have no
+  user.
+- **The same path.** The function calls the static wait that
+  `yrt_sleep_until()` calls on the real clock, with the same argument
+  conversions, without the flag test. With gcc 12.2 at -O2 both compile
+  to the same instructions, two conditional moves and a jump to the
+  static wait; `yrt_sleep_until()` has one load and a branch of the flag
+  before them.
+- **Not in the bindings.** `ysp.rt` and the MEX `ysp_rt` run on the
+  interpreter's thread, which is the driver when the clock is virtual. A
+  host script paces itself with its own sleep (`time.sleep()`,
+  `WaitSecs`) and has no thread of ysp code to pace.
+
+Measured on 2026-12-16 on the Linux desktop (i5-14500, Debian 12.7,
+kernel 6.11.5 liquorix, gcc 12.2 -O2), the bench thread pinned to CPU 4
+and not elevated, nothing else running (load average 0.9 to 1.5 from an
+earlier build), real clock, the two calls interleaved. 3 rounds:
+
+| Measure | `yrt_sleep_until()` | `yrt_real_sleep_until()` |
+|---|---|---|
+| A deadline in the past (one clock read and the return), ns a call, median of 7 runs of 20 M calls | 12.10 to 12.34 | 12.17 to 12.19 |
+| Lateness, 2000 waits of 1.0 to 2.8 ms, spin 0 (eye.h's sleep): median / p99, us | 6.31 to 6.45 / 9.11 to 9.64 | 6.31 to 6.44 / 8.90 to 9.37 |
+| The same, default spin (200 us): median / p99, us | 0.02 to 0.03 / 0.05 | 0.02 to 0.03 / 0.05 |
+
+The difference is inside the run-to-run spread on every line. The flag
+test costs less than the spread of a clock read.
+
+Tests and mutants: `tests/adapt/rt_test_virtual.h` checks the real clock
+(a wait to its deadline that returns its lateness, a past deadline and a
+negative one at once), the driver on the virtual clock (2 ms of real time,
+the clock where it was, a timer due at once not run) and a worker thread
+on the virtual clock (a 5 ms real wait ends while the clock stands still).
+The compile check names the call by type and runs it on both clocks.
+Mutants `rsl-01` (the wait follows the virtual clock), `rsl-02` (lateness
+0) and `rsl-03` (a negative deadline cast to unsigned: a timeout) are
+caught, 3 of 3.
 
 ## macOS (v0.10.0)
 
@@ -1120,7 +1186,7 @@ full rig's load of about 100 records a frame.
 
 ## Bindings
 
-`ysp-rt` (Python, `import ysp.rt`, 0.10.3.2) and `ysp_rt` (MATLAB and
+`ysp-rt` (Python, `import ysp.rt`, 0.11.0.3) and `ysp_rt` (MATLAB and
 Octave, MEX 2.0.0) give a PsychoPy or Psychtoolbox experiment the clock of the ysp data
 and devices, and give analysis code the device clock fit. Times are seconds;
 `now_ns()`, `Corr.t_ns`, `Fit.map_ns()` and their MEX equivalents give the
@@ -1226,6 +1292,7 @@ Decisions:
 | Pump (`yrt_pump_*`) | Background compute in C. `ysp.quest.Async` and `ysp.aep.Async` use it for their inference. Python has `threading`, and a pump that calls Python holds the GIL against the frame loop. |
 | Event ring (`yrt_ring_*`), instrumentation, `yrt_trace_*` | The ring holds 64-byte records that C producers push and a C writer drains. No ysp Python or MEX API takes a ring, so a host-side ring would connect to nothing. A host log is a list. |
 | Scheduling ladder (`yrt_thread_elevate`, `_pin`, `_set_timer_slack`, `yrt_process_lock_memory`, `yrt_timer_resolution_*`, `yrt_cpu_core_type`) | Not safe from an interpreter. Elevation is not undone. On Linux the DEADLINE rung caps the thread at its reservation (1 ms in 10 ms by default), which a Python or MATLAB frame loop exceeds, and the kernel then throttles it. A FIFO interpreter thread that busy-waits holds a core. `mlockall(MCL_FUTURE)` makes the interpreter's later allocations fail at the limit. PsychoPy (`core.rush()`) and Psychtoolbox (`Priority()`) have their own controls for the host thread; `describe()` reports what the thread has. |
+| `yrt_real_sleep_until` (v0.11.0) | It paces a thread of ysp code on the real counter while the clock is virtual. A host script runs on the driver thread and has its own sleep (`time.sleep()`, `WaitSecs`); [A wait on the real counter](#a-wait-on-the-real-counter-v0110). |
 | Virtual timers (`yrt_virtual_timer`) | A host test drives its own events between waits on the virtual clock. A timer would call back into the interpreter from inside a wait. |
 | `yrt_ticks_to_ns`, `yrt_interrupt_time_100ns`, `yrt_thread_id`, `yrt_sched_normalize` | For C code that holds a raw QPC value, a window-message time or a desc. A host user gets other clocks through `correlate()`. |
 
