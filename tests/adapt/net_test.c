@@ -21,6 +21,11 @@
  *     gcc -std=c11 -Wall -Wextra -Wpedantic -Wshadow -Werror -Iinclude \
  *         -o net_test tests/adapt/net_test.c -lsetupapi   (Windows; -ldl -lm -pthread on Linux)
  */
+/* The key tests copy fixed literals into fixed arrays; MSVC /WX fails on
+ * strcpy (C4996) otherwise. */
+#if defined(_MSC_VER) && !defined(_CRT_SECURE_NO_WARNINGS)
+#define _CRT_SECURE_NO_WARNINGS
+#endif
 #include "ysp/screen.h"
 #define YSP_DEVICE_IMPLEMENTATION
 #include "ysp/device.h"
