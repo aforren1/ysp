@@ -490,9 +490,9 @@ id = "eye-52"
 name = "yeye_wait_running() gives up at two equal reads of desc.now"
 test = "eye"
 why = "Windows' clock steps 100 ns: two quick reads of a clock that moves can match, and the open's wait failed at once (test_cal_race, MinGW and MSVC)."
-find = '''        /* as in yeye__request(): the real clock ends a wait on a desc.now
-         * that does not move */
-        if (now >= end || (e->d.now && yrt_now_ns() >= real_end)) {'''
+find = '''        /* as in yeye__request(): the real counter ends a wait on a
+         * desc.now that does not move, also on the virtual clock */
+        if (now >= end || (e->d.now && yrt_real_ns() >= real_end)) {'''
 replace = '''        if (now >= end || (e->d.now && yeye__now(e) == now)) {'''
 
 [[mutant]]
@@ -500,7 +500,7 @@ id = "eye-53"
 name = "a request's wait gives up at two equal reads of desc.now"
 test = "eye"
 why = "As eye-52, for yeye_command() and the other waits through yeye__request()."
-find = '''        if (now >= end || (e->d.now && yrt_now_ns() >= real_end)) {
+find = '''        if (now >= end || (e->d.now && yrt_real_ns() >= real_end)) {
             e->req.waiter = 0;'''
 replace = '''        if (now >= end || (e->d.now && yeye__now(e) == now)) {
             e->req.waiter = 0;'''
@@ -573,6 +573,60 @@ find = """    e->st.last_result = rc;
 """
 replace = """    e->st.last_result = rc;
 """
+
+# v0.6.2: on ysp/rt.h's virtual clock yrt_now_ns() stands still while the
+# driver waits. Each mutant reads it again in one of the waits'
+# real-time bounds; test_virtual_clock (eye) and unit_virtual_send
+# (pupil) then hang until their 20 s watchdog, or end at once and fail
+# their lower bound, depending on whether the host's uptime is past the
+# virtual clock's start (1000 s). On the real clock the two read one
+# counter, so no other test sees these.
+
+[[mutant]]
+id = "eye-61"
+name = "yeye_wait_running()'s fallback on yrt_now_ns()"
+test = "eye"
+why = "v0.6.2: with desc.now on the virtual clock and a connect that never completes, the open's wait spun forever on its driver thread (test_eye before v0.6.2: the watchdog after 20 s)."
+find = """        if (now >= end || (e->d.now && yrt_real_ns() >= real_end)) {
+            snprintf(e->err, sizeof e->err, "ysp_eye: %s: not running within the wait (state %s)", e->d.role,"""
+replace = """        if (now >= end || (e->d.now && yrt_now_ns() >= real_end)) {
+            snprintf(e->err, sizeof e->err, "ysp_eye: %s: not running within the wait (state %s)", e->d.role,"""
+
+[[mutant]]
+id = "eye-62"
+name = "a request's fallback on yrt_now_ns()"
+test = "eye"
+why = "v0.6.2: as eye-61, for yeye_command(), the recording and file calls through yeye__request() on a tracker that does not answer."
+find = """        if (now >= end || (e->d.now && yrt_real_ns() >= real_end)) {
+            e->req.waiter = 0;"""
+replace = """        if (now >= end || (e->d.now && yrt_now_ns() >= real_end)) {
+            e->req.waiter = 0;"""
+
+[[mutant]]
+id = "eye-63"
+name = "EyeLink's command wait's fallback on yrt_now_ns()"
+test = "eye"
+why = "v0.6.2: the connect's screen_pixel_coords command spun forever on the connect helper, so the open never ended and yeye_close() waited for the helper."
+find = """        else if (yrt_real_ns() >= real_end) return YEYE_ERR_TIMEOUT;"""
+replace = """        else if (yrt_now_ns() >= real_end) return YEYE_ERR_TIMEOUT;"""
+
+[[mutant]]
+id = "eye-64"
+name = "EyeLink's time probe's fallback on yrt_now_ns()"
+test = "eye"
+why = "v0.6.2: a probe without a reply, in a manual yeye_poll() on the driver, spun forever instead of 5 ms."
+find = """        if (e->d.now && yrt_real_ns() >= real_end) break;"""
+replace = """        if (e->d.now && yrt_now_ns() >= real_end) break;"""
+
+[[mutant]]
+id = "eye-65"
+name = "yeye_newest()'s 50 us on yrt_now_ns()"
+test = "eye"
+why = "v0.6.2: on the virtual clock the bound never passed, so a slot a preempted writer held kept the frame thread spinning until the writer ran."
+find = """            int64_t t = yrt_real_ns();
+            if (t0 == 0) t0 = t;"""
+replace = """            int64_t t = yrt_now_ns();
+            if (t0 == 0) t0 = t;"""
 
 [[mutant]]
 id = "pupil-01"
@@ -984,6 +1038,18 @@ why = "yeye_info_get() would name MOCK-MODULE-1 while the error names MOCK-MODUL
 find = '''        e->info = info;
         yeye__text(e, yeye__now(e), "failed", e->err);'''
 replace = '''        yeye__text(e, yeye__now(e), "failed", e->err);'''
+
+[[mutant]]
+id = "pupil-48"
+name = "a socket send's deadline on yrt_now_ns()"
+test = "pupil"
+why = "v0.6.2: on the virtual clock a send to a peer that reads nothing retried its OS wait forever (unit_virtual_send)."
+find = """            int64_t left = end - yrt_real_ns();
+            int rc;
+            if (left <= 0) return YEYE__PL_E_TIMEOUT;"""
+replace = """            int64_t left = end - yrt_now_ns();
+            int rc;
+            if (left <= 0) return YEYE__PL_E_TIMEOUT;"""
 
 [[mutant]]
 id = "mouse-01"
