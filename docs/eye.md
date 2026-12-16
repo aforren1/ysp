@@ -1,6 +1,6 @@
 # ysp/eye.h
 
-Status: v0.6.2, 2026-12-15. One header for eye trackers, with five
+Status: v0.6.3, 2026-12-15. One header for eye trackers, with five
 backends: SR Research EyeLink, Pupil Labs Neon, Pupil Labs Core, a webcam
 (v0.2.0; in a browser from v0.3.0, see [web.md](web.md#inference-in-the-browser)), and a
 mouse emulation that needs no device (v0.2.0). This is step 6 of
@@ -247,6 +247,37 @@ nothing, so a program may feed the mouse always. `examples/eye/mouse_gaze.c`
 is a whole program: a window, the feed, a calibration and a gaze dot
 (`eye_mouse_gaze --sim` runs it headless).
 
+## How-to: run a tracker on the virtual clock
+
+ysp/rt.h's virtual clock ([rt.md](rt.md#virtual-clock-v090)) makes a
+`--sim` run a function of its seed. To get the same samples, events and
+records in each run:
+
+1. Start the clock before you open the tracker:
+
+   ```c
+   if (sim) yrt_virtual_begin(0);
+   ```
+
+2. Open in manual mode, with `desc.now` reading the clock:
+
+   ```c
+   static int64_t sim_now(void* ctx) { (void)ctx; return yrt_now_ns(); }
+
+   d.manual = true;
+   d.now = sim_now;
+   ```
+
+3. Call `yeye_wait_running()` once, then `yeye_poll()` once a frame. The
+   wait does not move the clock, so the tracker is RUNNING at the same
+   virtual time in each run.
+
+`examples/eye/trial_fixation_check.c` does this with the mouse emulation.
+
+Threaded mode (no `desc.manual`) also opens, runs and closes on the
+virtual clock (v0.6.3), but its samples are stamped when the OS runs the
+reader, so a run does not repeat. Use it to try a script's flow only.
+
 ## The backend contract
 
 A backend is a table of functions, `yeye__backend`, and a block of
@@ -319,7 +350,7 @@ helper with its scheduling guard.
 | SDK fit mode | LATE (the lower envelope), the pair's host time after the read | eyelink.h: the estimate "is perturbed by link delays, but will never decrease, but may jump forwards sometimes or 'freeze' for a few milliseconds". It is behind the tracker, never ahead, so the pairs are late ones. The first build cited the offset function's "may jiggle by 50 usec or more" and fitted UNBIASED, which puts the map late by the mean lag: on the fake with a lag of 0 to 1 ms, LATE was +30 us from the truth on average (mutant `eye-49`, UNBIASED, is killed by that check) |
 | Probe period | 20 ms plus a random 0 to 10 ms | Measured on the fake, two runs (Results): 100 ms left the map late by 95 to 124 us at p99, 20 ms by 41 to 44 us. The reply is whole ms, so more pairs cover its phase sooner. 10 ms was not clearly better (p99 +8 to +26 us, but early by up to 53 us in one run) and doubles the probes' spin |
 | Unanswered time requests | The next request after 1 s; no probes in the simulation | Each spins 5 ms: at 40 a second the simulation took 16 % of a core in the first build |
-| Reader sleep | `yrt_sleep_until(now + poll_ns, 0)`, no spin | `yrt_sleep_ns()` spins its last 200 us: at a 500 us poll that was 40 % of a core (measured) |
+| Reader sleep | ysp/rt.h's OS wait to the real counter plus `poll_ns`, no spin: on the real clock the call `yrt_sleep_until(now + poll_ns, 0)` makes; on the virtual clock it does not wait for the driver (v0.6.3) | `yrt_sleep_ns()` spins its last 200 us: at a 500 us poll that was 40 % of a core (measured) |
 | Device time | ns for every backend (`dev_ns`); EyeLink's 32-bit ms unwrapped in the backend; `yin_event.ticks` = `(uint32_t)(dev_ns / 1000)`, us, while the fits' CLOCK records count `dev_ns + 2^62` in ns (the header's TIME says how to map an event offline) | One fit and one map for all backends. The wrap is tested (a Host PC up 49.7 days). ysp/input.h asks for the source's unit; us, not the fits' ns, so that the 32 bits outlast a gap in the pairs (ns wrap every 4.3 s, us every 71.6 minutes) |
 | `unc_us` | BRACKET: the widest bracket plus the spread, plus 1 ms while the map has fewer than 8 points; SDK: the spread | A map from a few 1 ms replies was 1.02 to 1.07 ms late while it claimed 0.39 ms (the first build's test) |
 | Marks | A queue of 32 under a short lock (priority inheritance on POSIX); held until their time; sent in order; the delay as a leading `<ms> ` (Data Viewer's convention) by default, or as `eyelink_send_message_ex()`'s exectime; a MARK record with the tracker's time of the event | EyeLink stamps a message at its arrival. Which sign exectime takes is not documented beyond one example in the kit's header, so the text form is the default: Data Viewer reads it, and the MARK record keeps the exact time either way |
@@ -335,7 +366,10 @@ helper with its scheduling guard.
 | Target records (v0.6.0) | `YEYE_REC_CAL_TARGET` (41), one per target, written when the target ended and its frames are in: the onset, the capture window, the position, `target_seq`, the frames, `YEYE_TGT_*` flags and the procedure in `u16[19]`'s top 4 bits. A queue of 16 holds targets whose frames are in flight; when it is full the oldest is written with `YEYE_TGT_PARTIAL`. A stop, a loss, a new procedure or `yeye_close()` ends the current target with `YEYE_TGT_CUT` and writes every queued target at once | One record per target, so an analysis sees which frames each target took. The webcam's frames come 30 to 100 ms after their capture times, so a record at the target change would not have them. The record's time is the write time: the 40-byte payload has no room for the time the reader put the target up |
 | The calibration's snapshot at a start | STARTING written in the request slot's lock, the reader's publish skips it while that request waits | The first build wrote it in a lock section of its own: a publish between the two put the last procedure's end back over it |
 | The state after a request (v0.6.1) | The reader publishes `yeye_stats`, `yeye_info` and `yeye_cal` in the lock that ends the request, before the caller can see the result, and again at the end of the step | Until v0.6.0 it published only at the end of the step, after the caller could return: `yeye_record_state()` right after a start that returned `YEYE_OK` gave STARTING (CI, Linux `nothreads-cxx`). The extra copy is 1,108 bytes, 61 ns on the i5-14500 (hot cache, -O2), once per request |
-| Waits on the virtual clock (v0.6.2) | A wait with `desc.now` set gives up on a clock that does not move after its time on `yrt_real_ns()`, not `yrt_now_ns()`: `yeye_wait_running()`, a request's wait, EyeLink's command wait and time probe. `yeye_newest()`'s 50 us and the Pupil backends' socket deadlines read it too. The reader's and the connect helper's sleeps stay on `yrt_now_ns()` | On ysp/rt.h's virtual clock `yrt_now_ns()` stands still until the driver thread waits, so a driver that spins in one of these waits never reaches its end: `test_virtual_clock` hung in `yeye_wait_running()` on a connect that never completed (v0.6.1), and a send to a peer that reads nothing retried its OS wait forever. `yrt_real_ns()` is the same counter on the real clock ([rt.md](rt.md#virtual-clock-v090), "Costs read the real clock"). The sleeps of the header's own threads still wait for the driver, so on the virtual clock a `yeye_close()` on the driver while one of them sleeps waits forever (a scratch driver on the fake, threaded and manual without `desc.now`: 3 of 3 runs each). Moving those sleeps to the real clock would take them off the clock that makes a `--sim` run repeat; `desc.manual` with `desc.now` (trial_fixation_check `--sim`) avoids them |
+| Waits on the virtual clock (v0.6.2) | A wait with `desc.now` set gives up on a clock that does not move after its time on `yrt_real_ns()`, not `yrt_now_ns()`: `yeye_wait_running()`, a request's wait, EyeLink's command wait and time probe. `yeye_newest()`'s 50 us and the Pupil backends' socket deadlines read it too | On ysp/rt.h's virtual clock `yrt_now_ns()` stands still until the driver thread waits, so a driver that spins in one of these waits never reaches its end: `test_virtual_clock` hung in `yeye_wait_running()` on a connect that never completed (v0.6.1), and a send to a peer that reads nothing retried its OS wait forever. `yrt_real_ns()` is the same counter on the real clock ([rt.md](rt.md#virtual-clock-v090), "Costs read the real clock"). The sleeps stayed on the virtual clock until v0.6.3 (next row) |
+| Sleeps on the virtual clock (v0.6.3) | Every sleep of the header (`yeye__nap()`: the reader, the connect helper, the webcam's workers, a feed's close, the naps of the waits) is ysp/rt.h's OS wait on the real counter. Without `desc.now` every wait also gives up after its time on `yrt_real_ns()`, and so does EyeLink's time probe. A wait in this header does not move the virtual clock | Until v0.6.3 a sleep off the driver waited for the driver to move the clock, so a `yeye_close()` on the driver while the reader or the connect helper slept waited forever (a scratch driver on the fake, threaded and manual without `desc.now`: 3 of 3 runs each; `test_virtual_clock` with v0.6.2: the watchdog in each new part). A sleep on the driver jumped the clock, so `yeye_wait_running()` without `desc.now` ran its time out in no real time, before the connect ended. A sleep is pacing, not a time that a record holds: samples, events, records and files still read `desc.now`, else `yrt_now_ns()`. On the real clock the wait is the one `yrt_sleep_until()` makes, so nothing changes there: the three `trial_fixation_check --sim` lines of CI write the same CSV bytes as with v0.6.2 (3 runs each) and `eye_mouse_gaze --sim` (real clock) the same output |
+| Threaded mode on the virtual clock (v0.6.3) | Runs; not refused. The reader steps on its real `poll_ns` sleeps and stamps with the virtual time it reads then. A retry after a failed connect waits for the driver to move the clock | Each mode now opens, runs and closes in bounded real time (`test_virtual_clock`), so no mode hangs. The stamps depend on when the OS runs the reader, so a threaded run does not repeat: the how-to says to use manual mode with `desc.now` for a run that must repeat. Refusing threaded mode would also refuse a script that opens the tracker from a rig profile (`yrig_eye_desc()` gives a threaded desc) and tries its flow on `--sim` |
+| Costs on the virtual clock (v0.6.3) | `yeye_stats.busy_ns`, the webcam's stage times (`yeye_cam_stats`, the CAM records), its fit time (the RESULT message) and its workers' pacing read `yrt_real_ns()`. A frame fed without a capture time takes `desc.now`, else `yrt_now_ns()`, as before | Between the driver's waits the virtual clock stands still, so a cost read on it is 0 ([rt.md](rt.md#virtual-clock-v090), "Costs read the real clock"). With the runtime and the models on the virtual clock (a scratch driver, the face clip, 75 frames): every stage above 0 (landmarks 14.0 ms, strip 0.26 ms, embedding 40.2 ms mean, load average 2 to 4); with v0.6.2 the detector, landmarks and strip read 0 and the wait, total and queue whole 40 ms steps of the driver's clock |
 | Coordinates | `desc.screen_w` and `screen_h` set `screen_pixel_coords` and write `DISPLAY_COORDS` at each connect; `desc.map` for any other mapping | The gaze then is in display pixels, and the EDF says so for Data Viewer |
 | Pupil | `YEYE_PUPIL_ARBITRARY` for EyeLink | EyeLink's area or diameter is in camera units that depend on the setup |
 | Newest sample | A sequence lock: 8 relaxed atomic 64-bit words, the count made odd before and even after, a reader that copies between two equal even counts; false after 50 us of tries | No lock in either direction. Every shared word is an atomic access, so it is not a C11 data race (`ysp/net.h` rejected a byte-copy sequence lock for that reason). A write is 8 stores; only a reader thread preempted inside one holds the slot longer than an interrupt, and the frame thread must not spin until it runs again (1024 tries without a clock took 0.3 us, shorter than an interrupt, so the bound is a time) |
@@ -744,7 +778,7 @@ fit) were checked the same day on the same machine.
 | Scheduling (`test_sched`; the grant half needs a hard RLIMIT_RTPRIO above 0, here 50) | A SCHED_BATCH manual caller stays SCHED_BATCH; the open's caller is SCHED_OTHER, its thread SCHED_OTHER, `stats.rt_filter` true. Under the grant: the open's SCHED_RR request EPERM, its thread SCHED_OTHER, RLIMIT_RTPRIO untouched (50); a library thread that asks for SCHED_RR itself: EPERM. The fallback walk: a thread made SCHED_RR after the list goes to SCHED_OTHER, one SCHED_RR before it keeps SCHED_RR, the caller's SCHED_BATCH stays |
 | The calibration's start (`test_cal_race`) | 150 starts, each at a random 0 to 2 ms, the reader's clock 200 us a read: every poll right after a start shows that start. With the publish's guard removed (`eye-31`), 14 to 16 of 150 showed the last procedure's end. From v0.4.3 the test's `desc.now` steps 100 ns, as Windows' clock does, and a command waits 1 s on it before the starts: with v0.4.2, which ended a wait at two equal reads of `desc.now`, the open's wait failed at once and the first start, taken before RUNNING, showed IDLE (`stale` 1 of 150), on Linux as on windows-latest |
 | The state after a request (`test_publish_race`, v0.6.1) | 8 rounds of a record start, a refused command, a record stop, a refused command, a file open, a refused command and a file close, each with a 2 s wait; the reader's clock 1 ms a read, which keeps a window open between the end of a request and the reader's next publish; the caller spins on `desc.now`. Right after each return, `yeye_record_state()` and `yeye_stats_get()` (`record`, `last_result`) show what the request changed: 56 reads, about 1 s. With v0.6.0, in a driver that ran only this test (Linux desktop, i5-14500, load average 1): 50 of 50 runs failed, 56 of 56 reads stale each time; with v0.6.1, 200 of 200 runs passed. A calibration request does not wait (`yeye_cal_start()` and `yeye_cal_stop()` queue and return), so it is not in this test |
-| The virtual clock (`test_virtual_clock`, v0.6.2) | On ysp/rt.h's virtual clock, manual mode, `desc.now` reading `yrt_now_ns()`, a 20 s watchdog on the real clock (OS sleeps) that ends the process. A connect that never completes: `yeye_wait_running(50 ms)` returns `YEYE_ERR_TIMEOUT` after 50 ms of real time and leaves the clock where it was. A tracker that answers no command or time request (the fake's replies wait for its clock, here the virtual one): the open's `screen_pixel_coords` command on the connect helper ends after 500 ms, the first time probe after 5 ms, RUNNING about 0.5 s after the open; `yeye_command(100 ms)` and, after the clock moved 1 s, `yeye_record_start(100 ms)` return `YEYE_ERR_TIMEOUT` after 100 ms. `yeye_newest()` on a slot held odd: false after 50 us. With v0.6.1 the first part hung until the watchdog (Linux desktop, i5-14500). `eye_pupil_test`'s `unit_virtual_send`: a send to a loopback peer that reads nothing, 64 KB chunks with a 50 ms deadline: `E_TIMEOUT` after 64 chunks, the last 50.0 ms; before, the watchdog (`pupil-48`) |
+| The virtual clock (`test_virtual_clock`, v0.6.2 and v0.6.3) | On ysp/rt.h's virtual clock, manual mode, `desc.now` reading `yrt_now_ns()`, a 20 s watchdog on the real clock (OS sleeps) that ends the process. A connect that never completes: `yeye_wait_running(50 ms)` returns `YEYE_ERR_TIMEOUT` after 50 ms of real time and leaves the clock where it was. A tracker that answers no command or time request (the fake's replies wait for its clock, here the virtual one): the open's `screen_pixel_coords` command on the connect helper ends after 500 ms, the first time probe after 5 ms, RUNNING about 0.5 s after the open; `yeye_command(100 ms)` and, after the clock moved 1 s, `yeye_record_start(100 ms)` return `YEYE_ERR_TIMEOUT` after 100 ms. `yeye_newest()` on a slot held odd: false after 50 us. With v0.6.1 the first part hung until the watchdog (Linux desktop, i5-14500). v0.6.3, the same watchdog: `busy_ns` at least 5 ms after the probes (0 before). Threaded, a connect that never completes: `yeye_wait_running(50 ms)` times out after 50 ms of real time with the clock unchanged, and the close ends in 12 ms. Threaded, the fake on the real counter: RUNNING in 4 ms, 99 to 101 samples in 100 ms of real time while the clock stands still, the close in under 1 ms. Threaded, a close during a 300 ms open: 750 ms (the open, then the connect's 500 ms command). Manual without `desc.now`: RUNNING in 3 ms and a command answered; a close while the connect helper naps in the connect's command: 450 ms; a tracker that answers nothing: the open's command 500 ms, the first probe in `yeye_poll()` 5.0 ms, `yeye_command(100 ms)` 100.0 ms. With v0.6.2 each of these parts hung until the watchdog (the first threaded wait returned at once). `test_eye_cam unit`: the webcam on a faked runtime on the virtual clock, manual with `desc.now`: 5 frames in 100 ms of real time, the detector, wait and total stage times above 0 and below 1 s, the close in under 1 ms (v0.6.2: 0 frames, then the watchdog); the fit at 8192 rows on the virtual clock: its own time 15.8 to 31.9 ms, as the wall clock. `eye_pupil_test`'s `unit_virtual_send`: a send to a loopback peer that reads nothing, 64 KB chunks with a 50 ms deadline: `E_TIMEOUT` after 64 chunks, the last 50.0 ms; before, the watchdog (`pupil-48`) |
 | Marks and commands | A mark now, 10 ms back (prefix `10 ` to `12 `), 300 ms ahead (sent after its time, within 20 ms); MARK records with the tracker's time; a refused command gives `YEYE_ERR_TRACKER` and the tracker's text; close sends the due marks and drops the later ones. `12 apples` and `-5 pears` go with a `0 ` prefix; 233 characters refused, 232 with a 4-digit delay sent in 237. `yeye_newest()` on a write that never ends: false after 50.2 us |
 | Files | Bad names refused; receive refused while the file is open; 4096 bytes received after close; close during a recording stops it, closes the file and the link |
 | Calibration | 5 targets, accepted, RESULT (nothing applied yet), kept: DONE, Enter at the tracker; validation 0.35 and 0.81 degrees parsed at RESULT, discarded: ABORTED with the numbers, Escape at the tracker; a drift check through `desc.map` (target 481, 271), not applied at RESULT, applied when kept; a stop at the second target: ABORTED (27); 7 CAL records (RESULT and the end). v0.6.0: 13 `YEYE_REC_CAL_TARGET` records (5, 5, the drift check's 1, 2 of the stopped calibration), none with a window; the calibration's onsets from `yeye_cal_shown()` (SHOWN and ACCEPTED), the validation's without; the drift target at 481, 271 through `desc.map`; the stopped target CUT |
@@ -802,6 +836,19 @@ pending list, 17.4 ns a feed (1000 feeds 125 us apart, 1 s latency at
 
 `tests/mutate/eye.toml`, the core dumps off (an `LD_PRELOAD` shim calling
 `prctl(PR_SET_DUMPABLE, 0)`).
+
+v0.6.3 (sleeps and costs on the real counter; 2026-12-15, the Linux desktop,
+`-j 4` to `-j 6`, load average 1.6 to 2.6): `eye-66` to `eye-71` killed by
+`test_virtual_clock` (the internal sleep on rt.h's virtual-aware wait, the
+real bound of `yeye_wait_running()`, of a request, of EyeLink's command
+wait and of its time probe with `desc.now` only: each a watchdog; `busy_ns`
+on the clock: 0). `cam-161` to `cam-165` killed by `test_eye_cam unit` (the
+detector's stage, the feed's stamp, the worker's start, the result's end
+and the fit's own time on the clock). Anchors moved and killed again:
+`eye-14`, `eye-52`, `eye-53`, `eye-61` to `eye-64`, `cam-39`. No mutant for
+the landmarks', strip's, embedding's and queue's times and the workers'
+pacing: no unit test has a face (the faked runtime gives none); the scratch
+run with the runtime in "Costs on the virtual clock" checked them once.
 
 v0.6.2 (waits on the virtual clock; 2026-12-15, the Linux desktop, `-j 3`
 and `-j 4`): `eye-61` to `eye-65` (`yrt_now_ns()` again in the fallback of
@@ -961,6 +1008,12 @@ mutant: the gate read before the claim. The window is between two
 instructions, and no test can hold a thread there.
 
 ### Sanitizers
+
+v0.6.3 (2026-12-15, the `sanitizers` preset, built and run under
+`setarch -R`, load average about 2): `test_eye` 3 of 3 runs, `test_eye_cam
+unit` (5,539 checks), `test_eye_mouse`, `test_eye_pupil unit` (616 checks)
+and `test_rigfile_eye` pass, no report. The map's p1 bound in `test_run`
+held in each run.
 
 v0.6.2 (2026-12-15, the `sanitizers` preset, built and run under
 `setarch -R`): `test_eye`, `test_eye_pupil unit` (616 checks) and

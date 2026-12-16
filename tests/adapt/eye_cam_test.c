@@ -2927,11 +2927,17 @@ static void unit_cal(void) {
                 b->row_e = re; b->row_w = rw; b->row_tx = rw + nr; b->row_ty = rw + 2 * nr; b->row_pt = rp; b->row_wd = rwd;
                 b->fit.rows = nr; b->fit.n = 13; b->fit.grid = yeye__cam_grid13; b->fit.lambda = 3.0f;
                 b->fit.screen_w = 1000; b->fit.screen_h = 500;
-                t0 = yrt_now_ns();
+                /* on ysp/rt.h's virtual clock, which stands still here: the
+                 * fit's own time is a cost, on the real counter (v0.6.3) */
+                CHECK(yrt_virtual_begin(0) == 0);
+                t0 = yrt_real_ns();
                 yeye__st(&b->fit_req, b->fit_req + 1u);
                 yeye__cam_fit_run(e);
+                yrt_virtual_end();
                 ok = b->fit.rc == 0 && b->fit_req == b->fit_done;
-                printf("unit: the fit at %d rows: %.1f ms on this thread\n", nr, (yrt_now_ns() - t0) / 1e6);
+                printf("unit: the fit at %d rows: %.1f ms on this thread, %.1f ms by its own time (the virtual clock)\n", nr,
+                       (yrt_real_ns() - t0) / 1e6, b->fit.ns / 1e6);
+                CHECK(b->fit.ns > 0 && b->fit.ns <= yrt_real_ns() - t0);
                 b->row_e = se; b->row_w = sw; b->row_tx = stx; b->row_ty = sty; b->row_pt = sp; b->row_wd = swd;
             }
             CHECK(ok);
@@ -3137,12 +3143,18 @@ static void unit_cal(void) {
         CHECK(b->slot[b->front].t_ns == 3000 && b->slot[b->front].pitch == 16 * 3 && b->slot[b->front].format == YEYE_PIX_BGR24);
         CHECK(memcmp(b->slot[b->front].px + 15 * 48, src + 15 * 60, 48) == 0);
         CHECK(((b->back ^ b->front) & 3) && ((b->mid & 3) != b->back) && ((b->mid & 3) != b->front));
-        /* a frame without a time takes the feed's */
+        /* a frame without a time takes the feed's on desc.now; the feed's
+         * own stamp, for the worker's wait (a cost), the real counter
+         * (v0.6.3) */
         f.pitch = 16 * 3; f.t_ns = 0;
-        CHECK(yeye_cam_feed(e, &f) == YEYE_OK && b->dropped == 2);
-        m = yeye__xchg(&b->mid, b->front);
-        b->front = m & 3;
-        CHECK(b->slot[b->front].t_ns == g_fake_t && b->slot[b->front].fed_ns == g_fake_t);
+        {
+            int64_t r0 = yrt_real_ns(), r1;
+            CHECK(yeye_cam_feed(e, &f) == YEYE_OK && b->dropped == 2);
+            r1 = yrt_real_ns();
+            m = yeye__xchg(&b->mid, b->front);
+            b->front = m & 3;
+            CHECK(b->slot[b->front].t_ns == g_fake_t && b->slot[b->front].fed_ns >= r0 && b->slot[b->front].fed_ns <= r1);
+        }
         {
             yeye_cam_stats cs;
             CHECK(yeye_cam_stats_get(e, &cs) == YEYE_OK && cs.fed == 4 && cs.dropped == 2 && cs.refused == 6);
@@ -3449,6 +3461,27 @@ static void YEYE__ORTCALL gv_rel_opt(void* p) { gv_free(p, GV_OPT); }
 static void YEYE__ORTCALL gv_rel_ses(void* p) { gv_free(p, GV_SES); }
 static void YEYE__ORTCALL gv_rel_val(void* p) { gv_free(p, GV_VAL); }
 static const void* YEYE__ORTCALL gv_api(uint32_t v) { return v <= YEYE__ORT_API_VERSION ? (const void*)g_gtab : NULL; }
+
+/* v0.6.3, ysp/rt.h's virtual clock: until v0.6.2 the workers slept on it,
+ * so they waited for the driver to move the clock and a close joined them
+ * forever, and the stage times read it, 0. A hang ends the process here:
+ * a watchdog on OS sleeps (a yrt sleep off the driver waits for it) */
+static volatile int g_vwd_stop;
+static void* vclock_watchdog(void* arg) {
+    int64_t end = yrt_real_ns() + YRT_S(20);
+    (void)arg;
+    while (!__atomic_load_n(&g_vwd_stop, __ATOMIC_ACQUIRE)) {
+        struct timespec ts = { 0, 20000000L };
+        if (yrt_real_ns() > end) {
+            printf("FAIL: the webcam on the virtual clock still waits after 20 s of real time\n");
+            fflush(stdout);
+            _exit(1);
+        }
+        nanosleep(&ts, NULL);
+    }
+    return NULL;
+}
+static int64_t vclock_now(void* ctx) { (void)ctx; return yrt_now_ns(); }
 static const char* YEYE__ORTCALL gv_ver(void) { return "1.99.0-fake"; }
 static const yeye__ort_base g_gv_base = { gv_api, gv_ver };
 #define GV_SET(slot, f) do { void (*fp_)(void); memcpy(&fp_, &(f), sizeof fp_); g_gtab[YEYE__ORT_##slot] = fp_; } while (0)
@@ -3561,6 +3594,52 @@ static void unit_ort_given(void) {
            g_gv_freed[GV_MEM], g_gv_freed[GV_OPT], g_gv_freed[GV_SES], g_gv_freed[GV_VAL]);
     CHECK(g_gv_made[GV_SES] == 3 && g_gv_made[GV_VAL] == 10 && g_gv_made[GV_ENV] == 1);
     for (i = 0; i < GV_N; i++) CHECK(g_gv_made[i] == g_gv_freed[i]);
+    /* the same on the virtual clock, manual with desc.now (a --sim run's
+     * setup): the driver waits on OS sleeps, so the clock stands still. The
+     * workers take frames on their real sleeps, the stage times are real,
+     * and the close ends */
+    {
+        pthread_t wd;
+        int64_t v0, t0;
+        struct timespec ts = { 0, 2000000L };
+        __atomic_store_n(&g_vwd_stop, 0, __ATOMIC_RELEASE);
+        CHECK(pthread_create(&wd, NULL, vclock_watchdog, NULL) == 0);
+        CHECK(yrt_virtual_begin(0) == 0);
+        d.manual = true;
+        d.now = vclock_now;
+        CHECK(yeye_open(&g_eye_given, &d));
+        CHECK(yeye_wait_running(&g_eye_given, YRT_S(10)) == YEYE_RUNNING);
+        v0 = yrt_now_ns();
+        t0 = yrt_real_ns();
+        memset(&cs, 0, sizeof cs);
+        do {
+            CHECK(yeye_cam_feed(&g_eye_given, &f) == YEYE_OK);
+            for (k = 0; k < 10; k++) {
+                (void)yeye_poll(&g_eye_given);
+                nanosleep(&ts, NULL);
+            }
+            CHECK(yeye_cam_stats_get(&g_eye_given, &cs) == YEYE_OK);
+        } while (cs.processed < 5 && yrt_real_ns() - t0 < YRT_S(5));
+        printf("unit: the virtual clock: %llu frames processed in %.1f ms of real time; detector mean %.4f ms, wait "
+               "%.4f ms, total %.4f ms\n", (unsigned long long)cs.processed, (double)(yrt_real_ns() - t0) / 1e6,
+               cs.stage[YEYE_CAM_DETECTOR].mean_ms, cs.stage[YEYE_CAM_WAIT].mean_ms, cs.stage[YEYE_CAM_TOTAL].mean_ms);
+        CHECK(cs.processed >= 5 && yrt_now_ns() == v0);
+        /* above 0, and below a second: a stage timed from a virtual read
+         * to a real one is the host's uptime */
+        CHECK(cs.stage[YEYE_CAM_DETECTOR].n >= 5 && cs.stage[YEYE_CAM_DETECTOR].mean_ms > 0.0);
+        CHECK(cs.stage[YEYE_CAM_WAIT].mean_ms > 0.0 && cs.stage[YEYE_CAM_TOTAL].mean_ms > 0.0);
+        for (k = 0; k < YEYE_CAM_STAGES; k++)
+            if (cs.stage[k].n) CHECK(cs.stage[k].mean_ms >= 0.0 && cs.stage[k].max_ms < 1000.0);
+        t0 = yrt_real_ns();
+        yeye_close(&g_eye_given);
+        printf("unit: the virtual clock: yeye_close in %.3f ms of real time\n", (double)(yrt_real_ns() - t0) / 1e6);
+        CHECK(yrt_real_ns() - t0 < YRT_S(1));
+        yrt_virtual_end();
+        d.manual = false;
+        d.now = NULL;
+        __atomic_store_n(&g_vwd_stop, 1, __ATOMIC_RELEASE);
+        pthread_join(wd, NULL);
+    }
     for (i = 0; i < 3; i++) {
         snprintf(file, sizeof file, "%s/%s", dir, names[i]);
         remove(file);
