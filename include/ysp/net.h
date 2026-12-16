@@ -1,4 +1,4 @@
-/* ysp/net.h - v0.3.2 - public domain single-header Lab Streaming Layer glue
+/* ysp/net.h - v0.4.0 - public domain single-header Lab Streaming Layer glue
  *
  *   Lab Streaming Layer (LSL) on the ysp_rt clock: marker outlets for a
  *   rig's event codes and text, numeric outlets, and inlets that resolve a
@@ -74,17 +74,34 @@
  *   MATCH KEYS (desc.key)
  *   ---------------------------------------------------------------------
  *     lsl:<name>:<type>:<source_id>:<hostname>
- *   LSL's stream properties. An inlet's key: empty or missing fields match
- *   anything, at least one field must be set, and no field may hold a
- *   quote ('), a control character or a colon. More than one stream that
- *   matches is no match: the inlet stays OPENING and logs "ambiguous"
- *   (add the source_id or the hostname). An outlet's key gives the name
- *   (required), the type and the source_id of the stream it makes.
- *   ynet_resolve_all() lists the streams on the network with their keys.
+ *   LSL's stream properties, set by whoever makes the stream. Escapes
+ *   (v0.4.0, ysp/device.h's rule): '%' and two hex digits is one byte.
+ *   ynet_key_format() writes '%', ':', a space, control bytes and bytes
+ *   above 0x7E of every field as %XX, upper-case; a key without them is
+ *   the same as before v0.4.0. Stream "a:b" of host "lab pc" is
+ *   lsl:a%3Ab:::lab%20pc. Parsing decodes; hex digits may be either case,
+ *   a '%' without two hex digits is itself, %00 is refused. Each field
+ *   ends at its ':', the hostname too (a host name set by hand can hold
+ *   one). Decoded, a name, source_id and hostname hold at most 63 bytes,
+ *   a type 31 (ynet_key).
+ *   An inlet's key: empty or missing fields match anything, at least one
+ *   field must be set, set fields compare exactly (case too: liblsl
+ *   resolves with XPath '='), and no field, decoded, may hold a control
+ *   byte or both quotes (' and "): the inlet resolves through an XPath
+ *   predicate, which has no escape (ynet_key_predicate()). More than one
+ *   stream that matches is no match: the inlet stays OPENING and logs
+ *   "ambiguous" (add the source_id or the hostname). An outlet's key
+ *   gives the name (required), the type and the source_id of the stream
+ *   it makes, without control bytes. ynet_resolve_all() lists the streams
+ *   on the network with their keys (ynet_key_format() of their fields;
+ *   empty for a stream with a field longer than ynet_key holds).
+ *   ynet_stats.found has the subscribed stream's fields as they are, cut
+ *   to fit; its TEXT records spell them escaped.
  *   An outlet and an inlet copy desc.key and desc.role into their handle
  *   (an inlet resolves its key again after every loss): a key has at most
- *   YNET_KEY_MAX - 1 (239) characters, a role YNET_ROLE_MAX - 1 (31); a
- *   longer one fails the open with a message. No allocation.
+ *   YNET_KEY_MAX - 1 (667) characters, any key ynet_key_format() writes, a
+ *   role YNET_ROLE_MAX - 1 (31); a longer one fails the open with a
+ *   message. No allocation.
  *
  *   ---------------------------------------------------------------------
  *   OUTLETS
@@ -232,7 +249,22 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
- *   v0.3.2 - TEXT records keep every character. A record holds 34
+ *   v0.4.0 - MATCH KEYS, ESCAPES (ysp/device.h 0.6.0's rule): a field's
+ *          '%', ':', space, control bytes and bytes above 0x7E are %XX,
+ *          and parsing decodes them. A stream field with ':' moved the
+ *          fields, so a key matched the wrong stream or none, and
+ *          ynet_resolve_all() wrote such bytes (and ') as '_', a key that
+ *          named no stream. Keys without those bytes are unchanged. New
+ *          ynet_key_format(). ynet_key_parse() takes ' and control bytes;
+ *          ynet_key_predicate() puts a field with ' in double quotes and
+ *          refuses one with both quotes or a control byte, so a decoded
+ *          field cannot end the XPath literal and add terms; an outlet
+ *          refuses control bytes. YNET_KEY_MAX is 668 (was 240), the
+ *          longest escaped key: ynet_found, ynet_outlet and ynet_inlet
+ *          grow. A found field too long for ynet_key gives an empty key,
+ *          not a cut one. The inlet's name, type, source and host TEXT
+ *          records are escaped (were cleaned to '_').
+ *   v0.3.2 -TEXT records keep every character. A record holds 34
  *          characters of text, or what "<what> " leaves of the 40-byte
  *          payload; the next record starts where this one stopped. Before,
  *          each record stepped 34 characters on, and a long `what` lost the
@@ -272,6 +304,11 @@
  *          edge events, the stream ring; the ysp/screen.h trigger channel
  *          and the ysp/device.h role glue.
  *
+ *   STATUS: v0.4.0, 2026-12-16 (docs/net.md, "Match key escapes"):
+ *   tests/adapt/net_test.c on Linux (GCC 12, also ASan and UBSan),
+ *   tests/fuzz/net_key_fuzz.c, and tests/loopback/net_loopback.c's keys
+ *   part against liblsl 1.16.2 (escaped names resolved; two keys that
+ *   try to add a term to the query find nothing).
  *   STATUS: v0.3.1, 2026-10-27 (docs/net.md, "Times without end"):
  *   tests/adapt/net_test.c waits with INT64_MAX and INT64_MAX - 1 ms, and
  *   runs retry_ns and correct_ns of INT64_MAX and a caller's clock near
@@ -296,9 +333,9 @@
 #define YSP_NET_H_INCLUDED
 
 #define YNET_VERSION_MAJOR 0
-#define YNET_VERSION_MINOR 3
-#define YNET_VERSION_PATCH 2
-#define YNET_VERSION_STRING "0.3.2"
+#define YNET_VERSION_MINOR 4
+#define YNET_VERSION_PATCH 0
+#define YNET_VERSION_STRING "0.4.0"
 
 #include "ysp/rt.h"
 #include "ysp/input.h"
@@ -326,8 +363,10 @@ extern "C" {
 #define YNET_ERR_TIMEOUT -7   /* not RUNNING within the wait                  */
 
 /* The longest desc.key and desc.role, with the NUL: the handles keep a
- * copy (MATCH KEYS). A key fits ynet_found.key; a role, ydev_roles. */
-#define YNET_KEY_MAX  240
+ * copy (MATCH KEYS). YNET_KEY_MAX holds the longest key ynet_key_format()
+ * writes, every byte of a ynet_key escaped: "lsl:", 3 * (63 + 31 + 63 +
+ * 63) and 3 ':'. A role fits ydev_roles. */
+#define YNET_KEY_MAX  668
 #define YNET_ROLE_MAX 32
 
 /* Lifecycle: ysp/device.h's numbers */
@@ -432,18 +471,25 @@ typedef struct ynet_key {
     char name[64], type[32], source_id[64], hostname[64];
 } ynet_key;
 
-/* Parse "lsl:<name>:<type>:<source_id>:<hostname>". false for another
- * prefix, a field too long, or a quote, colon or control character. */
+/* Parse "lsl:<name>:<type>:<source_id>:<hostname>" into its decoded
+ * fields (%XX is one byte, MATCH KEYS). false for another prefix, a fifth
+ * field, a field too long for ynet_key, or %00. */
 YNET_API bool ynet_key_parse(const char* key, ynet_key* out);
-/* liblsl's XPath predicate of the set fields ("name='X' and type='Y'"). */
+/* The key of k's fields, escaped (MATCH KEYS): its length, or -1 and an
+ * empty string when it does not fit cap (YNET_KEY_MAX always fits). */
+YNET_API int  ynet_key_format(const ynet_key* k, char* out, size_t cap);
+/* liblsl's XPath predicate of the set fields ("name='X' and type='Y'"; a
+ * field with ' in double quotes). Its length, or -1 and an empty string:
+ * no field set, a field with a control byte or both quotes, or no room. */
 YNET_API int  ynet_key_predicate(const ynet_key* k, char* out, size_t cap);
-/* Whether the stream key matches the pattern: empty pattern fields match
- * anything. */
+/* Whether the stream key matches the pattern: both decoded, empty pattern
+ * fields match anything, set fields compare exactly. */
 YNET_API bool ynet_key_match(const char* pattern, const char* key);
 
-/* A stream on the network. */
+/* A stream on the network. key is empty when a field is longer than
+ * ynet_key holds (k has it cut): that key would name another stream. */
 typedef struct ynet_found {
-    char   key[240];
+    char   key[YNET_KEY_MAX];
     ynet_key k;
     int    format, channels;
     double rate_hz;
@@ -920,14 +966,62 @@ YNET_API int64_t ynet_lsl_now_ns(const ynet_lsl* lib) {
 
 /* --- keys ----------------------------------------------------------------------------- */
 
+/* The bytes a key writes as %XX: '%' and ':' (the grammar's own), a space
+ * and control bytes (a listing separates its columns with spaces, and
+ * neither can be seen), bytes above 0x7E (invalid UTF-8 is not a JSON or
+ * Python string). ysp/device.h's rule, so every ysp key reads one way.
+ * No field runs to the end of the key as device.h's location does: a
+ * hostname can hold ':' too (MATCH KEYS). */
+static bool ynet__esc_byte(unsigned char c) { return c == '%' || c == ':' || c <= 0x20 || c >= 0x7F; }
+
+/* Appends ':' (unless first) and s (at most max bytes) escaped to out at
+ * at; (size_t)-1 when the result would pass lim characters. */
+static size_t ynet__esc(char* out, size_t at, size_t lim, const char* s, size_t max, bool first) {
+    static const char hex[] = "0123456789ABCDEF";
+    size_t i;
+    if (at == (size_t)-1) return at;
+    if (!first) {
+        if (at + 1 > lim) return (size_t)-1;
+        out[at++] = ':';
+    }
+    for (i = 0; i < max && s[i]; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (ynet__esc_byte(c)) {
+            if (at + 3 > lim) return (size_t)-1;
+            out[at++] = '%';
+            out[at++] = hex[c >> 4];
+            out[at++] = hex[c & 15];
+        } else {
+            if (at + 1 > lim) return (size_t)-1;
+            out[at++] = (char)c;
+        }
+    }
+    return at;
+}
+
+static int ynet__hexv(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    return -1;
+}
+
+/* One field, decoded, up to the next ':'. A '%' without two hex digits is
+ * itself, so a key typed by hand always parses. %00 is refused: a C
+ * string cannot hold it, and liblsl gives no field with it. */
 static bool ynet__field(const char* s, size_t* i, char* f, size_t cap) {
     size_t n = 0;
     while (s[*i] && s[*i] != ':') {
-        unsigned char c = (unsigned char)s[*i];
-        if (c < 0x20 || c == '\'' || c == 0x7f) return false;
+        int c = (unsigned char)s[*i], h, l;
+        if (c == '%' && (h = ynet__hexv(s[*i + 1])) >= 0 && (l = ynet__hexv(s[*i + 2])) >= 0) {
+            c = h * 16 + l;
+            if (c == 0) return false;
+            *i += 3;
+        } else {
+            (*i)++;
+        }
         if (n + 1 >= cap) return false;
         f[n++] = (char)c;
-        (*i)++;
     }
     if (s[*i] == ':') (*i)++;
     f[n] = '\0';
@@ -945,6 +1039,31 @@ YNET_API bool ynet_key_parse(const char* key, ynet_key* out) {
     return key[i] == '\0';
 }
 
+YNET_API int ynet_key_format(const ynet_key* k, char* out, size_t cap) {
+    size_t at;
+    if (!k || !out || cap == 0) return -1;
+    /* a key cut to fit would name another stream or none: refused */
+    if (cap < 5) { out[0] = '\0'; return -1; }
+    memcpy(out, "lsl:", 4);
+    /* size - 1 bytes of each field, NUL or not: the bound of YNET_KEY_MAX */
+    at = ynet__esc(out, 4, cap - 1, k->name, sizeof k->name - 1, true);
+    at = ynet__esc(out, at, cap - 1, k->type, sizeof k->type - 1, false);
+    at = ynet__esc(out, at, cap - 1, k->source_id, sizeof k->source_id - 1, false);
+    at = ynet__esc(out, at, cap - 1, k->hostname, sizeof k->hostname - 1, false);
+    if (at == (size_t)-1) { out[0] = '\0'; return -1; }
+    out[at] = '\0';
+    return (int)at;
+}
+
+/* Whether a field can go to liblsl: a control byte would break the
+ * resolve query (liblsl sends it as one line of a UDP packet) and the
+ * stream's XML. */
+static bool ynet__plain(const char* s) {
+    for (; *s; s++)
+        if ((unsigned char)*s < 0x20 || *s == 0x7f) return false;
+    return true;
+}
+
 YNET_API int ynet_key_predicate(const ynet_key* k, char* out, size_t cap) {
     const char* names[4] = { "name", "type", "source_id", "hostname" };
     const char* vals[4];
@@ -954,9 +1073,16 @@ YNET_API int ynet_key_predicate(const ynet_key* k, char* out, size_t cap) {
     vals[0] = k->name; vals[1] = k->type; vals[2] = k->source_id; vals[3] = k->hostname;
     out[0] = '\0';
     for (i = 0; i < 4; i++) {
+        char q = '\'';
         int w;
         if (!vals[i][0]) continue;
-        w = snprintf(out + n, cap - n, "%s%s='%s'", m ? " and " : "", names[i], vals[i]);
+        /* An XPath 1.0 literal has no escape: it ends at its own quote,
+         * and a field that closed it could add terms (" or ...") that
+         * match other streams. A field with ' goes in "..."; one with
+         * both quotes cannot be written. */
+        if (strchr(vals[i], '\'')) q = '"';
+        if (!ynet__plain(vals[i]) || (q == '"' && strchr(vals[i], '"'))) { out[0] = '\0'; return -1; }
+        w = snprintf(out + n, cap - n, "%s%s=%c%s%c", m ? " and " : "", names[i], q, vals[i], q);
         if (w < 0 || (size_t)w >= cap - n) { out[0] = '\0'; return -1; }
         n += (size_t)w;
         m++;
@@ -972,7 +1098,7 @@ YNET_API bool ynet_key_match(const char* pattern, const char* key) {
            (!p.hostname[0] || strcmp(p.hostname, k.hostname) == 0);
 }
 
-/* A field of a found stream, cut and cleaned so it fits a key. */
+/* The uid, cut and cleaned for the log and the stats. */
 static void ynet__clean(char* dst, size_t cap, const char* src) {
     size_t n = 0;
     if (src)
@@ -983,11 +1109,24 @@ static void ynet__clean(char* dst, size_t cap, const char* src) {
     dst[n] = '\0';
 }
 
-static void ynet__info_key(const ynet_lsl* lib, void* info, ynet_key* k) {
-    ynet__clean(k->name, sizeof k->name, lib->get_name(info));
-    ynet__clean(k->type, sizeof k->type, lib->get_type(info));
-    ynet__clean(k->source_id, sizeof k->source_id, lib->get_source_id(info));
-    ynet__clean(k->hostname, sizeof k->hostname, lib->get_hostname(info));
+/* A field of a found stream as it is; false when it was cut to fit. */
+static bool ynet__copy_field(char* dst, size_t cap, const char* src) {
+    size_t n = src ? strlen(src) : 0;
+    bool fit = n < cap;
+    if (!fit) n = cap - 1;
+    if (n) memcpy(dst, src, n);
+    dst[n] = '\0';
+    return fit;
+}
+
+/* The found stream's fields; false when one was cut, as its key would
+ * name another stream. */
+static bool ynet__info_key(const ynet_lsl* lib, void* info, ynet_key* k) {
+    bool a = ynet__copy_field(k->name, sizeof k->name, lib->get_name(info));
+    bool b = ynet__copy_field(k->type, sizeof k->type, lib->get_type(info));
+    bool c = ynet__copy_field(k->source_id, sizeof k->source_id, lib->get_source_id(info));
+    bool d = ynet__copy_field(k->hostname, sizeof k->hostname, lib->get_hostname(info));
+    return a && b && c && d;
 }
 
 YNET_API int ynet_resolve_all(const ynet_lsl* lib, ynet_found* out, int cap, int64_t wait_ns) {
@@ -1001,11 +1140,11 @@ YNET_API int ynet_resolve_all(const ynet_lsl* lib, ynet_found* out, int cap, int
         if (i < cap) {
             ynet_found* f = &out[i];
             memset(f, 0, sizeof *f);
-            ynet__info_key(lib, buf[i], &f->k);
+            /* a stream with a field too long for ynet_key has no key */
+            if (ynet__info_key(lib, buf[i], &f->k)) (void)ynet_key_format(&f->k, f->key, sizeof f->key);
             f->format = lib->get_channel_format(buf[i]);
             f->channels = lib->get_channel_count(buf[i]);
             f->rate_hz = lib->get_nominal_srate(buf[i]);
-            snprintf(f->key, sizeof f->key, "lsl:%s:%s:%s:%s", f->k.name, f->k.type, f->k.source_id, f->k.hostname);
         }
         lib->destroy_streaminfo(buf[i]);
     }
@@ -1211,15 +1350,16 @@ YNET_API bool ynet_outlet_open(ynet_outlet* o, const ynet_outlet_desc* desc) {
     if (!desc) YNET__OFAIL("NULL desc");
     if (!ynet__lib_ok(desc->lib)) YNET__OFAIL("desc.lib is not an open liblsl (ynet_lsl_open)");
     if (!desc->role || !desc->role[0]) YNET__OFAIL("desc.role is required");
-    if (!desc->key || !ynet_key_parse(desc->key, &o->k) || !o->k.name[0])
-        YNET__OFAIL("desc.key must be lsl:<name>:<type>:<source_id> with a name (MATCH KEYS)");
+    if (!desc->key || !ynet_key_parse(desc->key, &o->k) || !o->k.name[0] || !ynet__plain(o->k.name) ||
+        !ynet__plain(o->k.type) || !ynet__plain(o->k.source_id))
+        YNET__OFAIL("desc.key must be lsl:<name>:<type>:<source_id> with a name and no control byte (MATCH KEYS)");
     if (desc->device == 0) YNET__OFAIL("desc.device must be > 0 (the role's index)");
     if (desc->format != 0 && desc->format != YNET_STRING && desc->format != YNET_INT32 && desc->format != YNET_FLOAT32)
         YNET__OFAIL("desc.format: YNET_STRING, YNET_INT32 or YNET_FLOAT32");
     if (desc->channels < 0 || desc->channels > YNET_MAX_CHANNELS) YNET__OFAIL("desc.channels: 0 to 64");
     if (desc->format != YNET_FLOAT32 && desc->channels > 1) YNET__OFAIL("a marker outlet has one channel");
     if (desc->rate_hz < 0) YNET__OFAIL("desc.rate_hz must be >= 0");
-    if (strlen(desc->key) >= sizeof o->key_buf) YNET__OFAIL("desc.key: at most 239 characters (YNET_KEY_MAX)");
+    if (strlen(desc->key) >= sizeof o->key_buf) YNET__OFAIL("desc.key: at most 667 characters (YNET_KEY_MAX)");
     if (strlen(desc->role) >= sizeof o->role_buf) YNET__OFAIL("desc.role: at most 31 characters (YNET_ROLE_MAX)");
     o->d = *desc;
     memcpy(o->key_buf, desc->key, strlen(desc->key) + 1);
@@ -1631,6 +1771,16 @@ static void ynet__marker(ynet_inlet* in, double s, int64_t t_read, uint32_t code
     }
 }
 
+/* A found field in the log as a key spells it: no control byte reaches a
+ * TEXT record, and the text can go back into a key. */
+static void ynet__text_field(ynet_inlet* in, int64_t t, const char* what, const char* s) {
+    char b[3 * 64];
+    size_t n = ynet__esc(b, 0, sizeof b - 1, s, 63, true);
+    if (n == (size_t)-1) n = 0;
+    b[n] = '\0';
+    ynet__text(in->d.ring, in->d.device, t, what, b);
+}
+
 /* Resolve, identify, subscribe. */
 static void ynet__try_open(ynet_inlet* in, int64_t t) {
     void* found[4];
@@ -1658,7 +1808,7 @@ static void ynet__try_open(ynet_inlet* in, int64_t t) {
     fmt = in->d.lib->get_channel_format(in->info);
     ch = in->d.lib->get_channel_count(in->info);
     rate = in->d.lib->get_nominal_srate(in->info);
-    ynet__info_key(in->d.lib, in->info, &in->st.found);
+    (void)ynet__info_key(in->d.lib, in->info, &in->st.found);   /* display only: cut is fine */
     ynet__clean(in->st.uid, sizeof in->st.uid, in->d.lib->get_uid(in->info));
     if ((in->d.format && fmt != in->d.format) || (in->d.channels && ch != in->d.channels) ||
         (fmt != YNET_FLOAT32 && fmt != YNET_STRING && fmt != YNET_INT32) || ch < 1 || ch > YNET_MAX_CHANNELS ||
@@ -1705,10 +1855,10 @@ static void ynet__try_open(ynet_inlet* in, int64_t t) {
     u.u32[1] = (uint32_t)ch;
     u.f64[1] = rate;
     ynet__irec(in, (uint16_t)YNET_REC_STREAM, t, &u);
-    ynet__text(in->d.ring, in->d.device, t, "name", in->st.found.name);
-    ynet__text(in->d.ring, in->d.device, t, "type", in->st.found.type);
-    ynet__text(in->d.ring, in->d.device, t, "source", in->st.found.source_id);
-    ynet__text(in->d.ring, in->d.device, t, "host", in->st.found.hostname);
+    ynet__text_field(in, t, "name", in->st.found.name);
+    ynet__text_field(in, t, "type", in->st.found.type);
+    ynet__text_field(in, t, "source", in->st.found.source_id);
+    ynet__text_field(in, t, "host", in->st.found.hostname);
     ynet__text(in->d.ring, in->d.device, t, "uid", in->st.uid);
     /* the first correction blocks until liblsl has one (several ms) */
     ynet__correct(in, 2.0);
@@ -1830,8 +1980,8 @@ YNET_API bool ynet_inlet_open(ynet_inlet* in, const ynet_inlet_desc* desc) {
     if (!ynet__lib_ok(desc->lib)) YNET__IFAIL("desc.lib is not an open liblsl (ynet_lsl_open)");
     if (!desc->role || !desc->role[0]) YNET__IFAIL("desc.role is required");
     if (!desc->key || !ynet_key_parse(desc->key, &in->k) || ynet_key_predicate(&in->k, in->pred, sizeof in->pred) < 0)
-        YNET__IFAIL("desc.key must be lsl:<name>:<type>:<source_id>:<hostname> with one field set, "
-                    "no quote or control character (MATCH KEYS)");
+        YNET__IFAIL("desc.key must be lsl:<name>:<type>:<source_id>:<hostname> with one field set; no field, "
+                    "decoded, with a control byte or both ' and \" (MATCH KEYS)");
     if (desc->device == 0) YNET__IFAIL("desc.device must be > 0 (the role's index)");
     if (desc->format != 0 && desc->format != YNET_STRING && desc->format != YNET_INT32 && desc->format != YNET_FLOAT32)
         YNET__IFAIL("desc.format: 0, YNET_STRING, YNET_INT32 or YNET_FLOAT32");
@@ -1843,7 +1993,7 @@ YNET_API bool ynet_inlet_open(ynet_inlet* in, const ynet_inlet_desc* desc) {
             YNET__IFAIL("desc.edges[%d]: channel 0 to 63, hysteresis >= 0", i);
     if (desc->stream && !desc->stream->rec) YNET__IFAIL("desc.stream is not initialized (ynet_stream_init)");
     if (desc->lsl_max_buflen < 0) YNET__IFAIL("desc.lsl_max_buflen must be >= 0");
-    if (strlen(desc->key) >= sizeof in->key_buf) YNET__IFAIL("desc.key: at most 239 characters (YNET_KEY_MAX)");
+    if (strlen(desc->key) >= sizeof in->key_buf) YNET__IFAIL("desc.key: at most 667 characters (YNET_KEY_MAX)");
     if (strlen(desc->role) >= sizeof in->role_buf) YNET__IFAIL("desc.role: at most 31 characters (YNET_ROLE_MAX)");
     in->d = *desc;
     /* the reader resolves the key again after every loss: the caller's

@@ -16,13 +16,20 @@ function test_mex_rigfile()
     addpath(here);
     [bv, hv] = ysp_rigfile('version');
     fprintf('ysp_rigfile %s (ysp/rigfile.h %s)\n', bv, hv);
-    check(strcmp(bv, '2.4.0'), 'version');
+    check(strcmp(bv, '2.4.1'), 'version');
 
     % ---- names in ----
     p = ysp_rigfile('new', 'booth-2');
     ysp_rigfile('bind', p, 'resp', 'line', 'serial:16C0:0483:B1:');
     ysp_rigfile('bind', p, 'trig', 'TriggerBox', 'serial:0403:6001:TB0123:');   % without case, as every name
     ysp_rigfile('bind', p, 'eeg', 'lsl', 'lsl:EEG:EEG:abc:host');
+    % an lsl key's fields, %XX decoded: one quote is fine, both or a control byte not (2.4.1, ysp/rigfile.h v0.10.0)
+    ysp_rigfile('bind', p, 'x', 'lsl', 'lsl:o%27brien');
+    r = ysp_rigfile('role', p, 'x');
+    check(strcmp(r.key, 'lsl:o%27brien'), 'an lsl key with an escaped quote');
+    expect_error('ysp_rigfile:arg', @() ysp_rigfile('bind', p, 'x', 'lsl', 'lsl:%27%22'));
+    expect_error('ysp_rigfile:arg', @() ysp_rigfile('bind', p, 'x', 'lsl', 'lsl:a%0Ab'));
+    ysp_rigfile('remove', p, 'x');
     expect_error('ysp_rigfile:arg', @() ysp_rigfile('bind', p, 'x', 4, 'serial:0403:6001:TB0123:'));   % a number
     expect_error('ysp_rigfile:arg', @() ysp_rigfile('bind', p, 'x', 65, 'eyelink:100.1.1.1'));
     expect_error('ysp_rigfile:arg', @() ysp_rigfile('bind', p, 'x', 'nofamily', 'serial:1:2::'));

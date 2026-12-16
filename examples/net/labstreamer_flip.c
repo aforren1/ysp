@@ -179,7 +179,8 @@ int main(int argc, char** argv) {
     ynet_inlet_desc id;
     ynet_stats st;
     FILE* csv = NULL;
-    char line[512], marks_key[96];
+    char line[512], marks_key[YNET_KEY_MAX];
+    ynet_key mk;
     const char* data_key = "lsl:Data::";
     const char* lat_key = "lsl:Latencies::";
     const char* marks_name = "ysp-flips";
@@ -228,7 +229,13 @@ int main(int argc, char** argv) {
     if (!yrt_ring_open(&ring, &rd)) { fprintf(stderr, "%s\n", yrt_ring_error(&ring)); return 2; }
 
     /* the marker outlet first: the screen's trigger channel points at it */
-    snprintf(marks_key, sizeof marks_key, "lsl:%s:Markers:ysp-labstreamer-flip", marks_name);
+    /* --marks is a stream name, not a key: ynet_key_format() escapes a ':' in it */
+    memset(&mk, 0, sizeof mk);
+    if (strlen(marks_name) >= sizeof mk.name || !marks_name[0]) { fprintf(stderr, "--marks: 1 to 63 bytes\n"); return 2; }
+    memcpy(mk.name, marks_name, strlen(marks_name));
+    memcpy(mk.type, "Markers", 8);
+    memcpy(mk.source_id, "ysp-labstreamer-flip", 21);
+    if (ynet_key_format(&mk, marks_key, sizeof marks_key) < 0) { fprintf(stderr, "--marks: no key\n"); return 2; }
     memset(&od, 0, sizeof od);
     od.lib = &g_lib;
     od.role = "marks";

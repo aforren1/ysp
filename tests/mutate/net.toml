@@ -262,3 +262,130 @@ test = "net"
 why = "The text past the payload's 39 characters is cut off and the step goes past it: a long key comes back short."
 find = '''    room = (size_t)CAP - 2 - w;'''
 replace = '''    room = 34;'''
+
+# v0.4.0: match key escapes (ysp/device.h's rule) and the predicate's quotes.
+
+[[mutant]]
+id = "key-01"
+name = "':' not escaped"
+test = "net"
+why = "A stream field with ':' moves the fields of its key: it matches the wrong stream or none."
+find = '''static bool ynet__esc_byte(unsigned char c) { return c == '%' || c == ':' || c <= 0x20 || c >= 0x7F; }'''
+replace = '''static bool ynet__esc_byte(unsigned char c) { return c == '%' || c <= 0x20 || c >= 0x7F; }'''
+
+[[mutant]]
+id = "key-02"
+name = "lower-case hex written"
+test = "net"
+why = "ysp/device.h writes upper case; one rule means one spelling of each key, so a key copied from either listing compares as text too."
+find = '''    static const char hex[] = "0123456789ABCDEF";
+    size_t i;
+    if (at == (size_t)-1) return at;'''
+replace = '''    static const char hex[] = "0123456789abcdef";
+    size_t i;
+    if (at == (size_t)-1) return at;'''
+
+[[mutant]]
+id = "key-03"
+name = "escapes not decoded"
+test = "net"
+why = "The listed key of stream a:b is lsl:a%3Ab: read as it is, it names no stream."
+find = '''        if (c == '%' && (h = ynet__hexv(s[*i + 1])) >= 0 && (l = ynet__hexv(s[*i + 2])) >= 0) {
+            c = h * 16 + l;
+            if (c == 0) return false;'''
+replace = '''        if (c == '%' && (h = ynet__hexv(s[*i + 1])) >= 0 && (l = ynet__hexv(s[*i + 2])) >= 0 && 0) {
+            c = h * 16 + l;
+            if (c == 0) return false;'''
+
+[[mutant]]
+id = "key-04"
+name = "lower-case hex not decoded"
+test = "net"
+why = "A key typed by hand with %3a must match as %3A does, as in ysp/device.h."
+find = '''static int ynet__hexv(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;'''
+replace = '''static int ynet__hexv(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;'''
+
+[[mutant]]
+id = "key-05"
+name = "%00 taken"
+test = "net"
+why = "A NUL ends the field early: lsl:a%00b would resolve stream a."
+find = '''            if (c == 0) return false;
+            *i += 3;'''
+replace = '''            *i += 3;'''
+
+[[mutant]]
+id = "key-06"
+name = "a field with ' in single quotes"
+test = "net"
+why = "The field ends the XPath literal: lsl:x%27 or name!=%27 would match every stream but x, and o'brien none."
+find = '''        if (strchr(vals[i], '\'')) q = '"';'''
+replace = ''''''
+
+[[mutant]]
+id = "key-07"
+name = "a field with both quotes taken"
+test = "net"
+why = "No XPath literal holds both quotes: the double-quoted literal ends at the field's \", and the rest is a term of the caller's choosing."
+find = '''        if (!ynet__plain(vals[i]) || (q == '"' && strchr(vals[i], '"'))) { out[0] = '\0'; return -1; }'''
+replace = '''        if (!ynet__plain(vals[i])) { out[0] = '\0'; return -1; }'''
+
+[[mutant]]
+id = "key-08"
+name = "control bytes in the predicate"
+test = "net"
+why = "liblsl sends the query as one line of a UDP packet: a line end in a field cuts it."
+find = '''        if (!ynet__plain(vals[i]) || (q == '"' && strchr(vals[i], '"'))) { out[0] = '\0'; return -1; }'''
+replace = '''        if (q == '"' && strchr(vals[i], '"')) { out[0] = '\0'; return -1; }'''
+
+[[mutant]]
+id = "key-09"
+name = "a key cut to fit"
+test = "net"
+why = "A cut key names another stream or none: refused, as ysp/device.h refuses."
+find = '''    if (at == (size_t)-1) { out[0] = '\0'; return -1; }
+    out[at] = '\0';
+    return (int)at;'''
+replace = '''    if (at == (size_t)-1) { out[cap - 1] = '\0'; return (int)cap - 1; }
+    out[at] = '\0';
+    return (int)at;'''
+
+[[mutant]]
+id = "key-10"
+name = "a found stream with a cut field gets a key"
+test = "net"
+why = "The key of a cut name resolves no stream, or another one with that prefix."
+find = '''            if (ynet__info_key(lib, buf[i], &f->k)) (void)ynet_key_format(&f->k, f->key, sizeof f->key);'''
+replace = '''            (void)ynet__info_key(lib, buf[i], &f->k);
+            (void)ynet_key_format(&f->k, f->key, sizeof f->key);'''
+
+[[mutant]]
+id = "key-11"
+name = "the key buffer of v0.3.2"
+test = "net"
+why = "240 bytes hold no key with many escapes: ynet_resolve_all() would list such a stream without a key."
+find = '''#define YNET_KEY_MAX  668'''
+replace = '''#define YNET_KEY_MAX  240'''
+
+[[mutant]]
+id = "key-12"
+name = "an outlet takes control bytes"
+test = "net"
+why = "A control byte cannot be resolved by an inlet (the predicate refuses it) and is not valid XML in the stream's info."
+find = '''    if (!desc->key || !ynet_key_parse(desc->key, &o->k) || !o->k.name[0] || !ynet__plain(o->k.name) ||
+        !ynet__plain(o->k.type) || !ynet__plain(o->k.source_id))'''
+replace = '''    if (!desc->key || !ynet_key_parse(desc->key, &o->k) || !o->k.name[0])'''
+
+[[mutant]]
+id = "key-13"
+name = "found fields logged as they are"
+test = "net"
+why = "A sender's control bytes reach the log, and the logged text is not the key's spelling."
+find = '''    size_t n = ynet__esc(b, 0, sizeof b - 1, s, 63, true);'''
+replace = '''    size_t n = strlen(s) < sizeof b ? strlen(s) : sizeof b - 1;
+    memcpy(b, s, n);'''

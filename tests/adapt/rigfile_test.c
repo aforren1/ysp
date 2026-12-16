@@ -1165,7 +1165,31 @@ static void check_lsl(void) {
             fprintf(stderr, "rigfile_test: FAIL at line %d: '%s' (want '%s')\n", __LINE__, g_err, says); g_failures++; } \
     } while (0)
     LSL_REFUSE("\"key\": \"lsl:Latencies:::\"", "\"key\": \"serial:0403:6001::\"", "roles.lat.key: an lsl key is lsl:");
-    LSL_REFUSE("\"key\": \"lsl:Latencies:::\"", "\"key\": \"lsl:o'brien\"", "roles.lat.key: an lsl key is lsl:");
+    /* v0.10.0: ysp/net.h 0.4.0's rule, on decoded fields: a field with both
+     * quotes or a control byte; one quote is fine */
+    LSL_REFUSE("\"key\": \"lsl:Latencies:::\"", "\"key\": \"lsl:it's \\\"x\\\"\"",
+               "roles.lat.key: an lsl key is lsl:<name>:<type>:<source_id>:<hostname>; no field, %XX decoded, with a control "
+               "byte or both ' and \"");
+    LSL_REFUSE("\"key\": \"lsl:Latencies:::\"", "\"key\": \"lsl:%27%22\"", "roles.lat.key: an lsl key is lsl:");
+    LSL_REFUSE("\"key\": \"lsl:Latencies:::\"", "\"key\": \"lsl::::%27x%22\"", "roles.lat.key: an lsl key is lsl:");
+    LSL_REFUSE("\"key\": \"lsl:Latencies:::\"", "\"key\": \"lsl:a%0Ab\"", "roles.lat.key: an lsl key is lsl:");
+    LSL_REFUSE("\"key\": \"lsl:Latencies:::\"", "\"key\": \"lsl:a%00\"", "roles.lat.key: an lsl key is lsl:");
+    LSL_REFUSE("\"key\": \"lsl:Latencies:::\"", "\"key\": \"lsl:a\\u0009b\"", "roles.lat.key: has a control character");   /* the reader's own */
+    LSL_REFUSE("\"key\": \"lsl:Latencies:::\"", "\"key\": \"lsl:%7f\"", "roles.lat.key: an lsl key is lsl:");
+    {
+        static const char* const take[5] = { "lsl:o'brien", "lsl:o%27brien", "lsl:say \\\"hi\\\"", "lsl:a%3Ab:::h%3A1",
+                                             "lsl:x%27:%22:'" };
+        int i_;
+        for (i_ = 0; i_ < 5; i_++) {
+            const char* at_ = strstr(T, "\"key\": \"lsl:Latencies:::\"");
+            size_t pre_ = (size_t)(at_ - T);
+            memcpy(t, T, pre_);
+            sprintf(t + pre_, "\"key\": \"%s\"", take[i_]);
+            strcat(t, at_ + strlen("\"key\": \"lsl:Latencies:::\""));
+            CHECK_I(yrig_parse(&g_q, t, strlen(t), NULL, g_err, sizeof g_err), YRIG_OK);
+        }
+        CHECK_S(ROLE(&g_q, "lat")->key, "lsl:x%27:%22:'");
+    }
     LSL_REFUSE("\"family\": \"lsl\",\n      \"key\": \"lsl:Latencies", "\"family\": \"line\",\n      \"key\": \"lsl:Latencies",
                "roles.lat.key: an lsl key needs the family lsl");
     LSL_REFUSE("\"key\": \"lsl:Latencies:::\"", "\"key\": \"lsl:Latencies:::\", \"pulse_s\": 0.002", "roles.lat.pulse_s: an lsl role has no pulse");
@@ -1180,7 +1204,19 @@ static void check_lsl(void) {
     CHECK_S(ROLE(&g_q, "ref")->family, "lsl");
     CHECK_I(yrig_bind(&g_q, "ref", YRIG_FAMILY_LSL, "serial:0403:6001::"), YRIG_ERR_ARG);
     CHECK_I(yrig_bind(&g_q, "ref", YBOX_LINE, "lsl:Data::"), YRIG_ERR_ARG);
-    CHECK_I(yrig_bind(&g_q, "ref", YRIG_FAMILY_LSL, "lsl:it's"), YRIG_ERR_ARG);
+    CHECK_I(yrig_bind(&g_q, "ref", YRIG_FAMILY_LSL, "lsl:it's \"x\""), YRIG_ERR_ARG);   /* v0.10.0 */
+    CHECK_I(yrig_bind(&g_q, "ref", YRIG_FAMILY_LSL, "lsl:%27%22"), YRIG_ERR_ARG);
+    CHECK_I(yrig_bind(&g_q, "ref", YRIG_FAMILY_LSL, "lsl:a%0Ab"), YRIG_ERR_ARG);
+    CHECK_I(yrig_bind(&g_q, "ref", YRIG_FAMILY_LSL, "lsl:a%00"), YRIG_ERR_ARG);
+    CHECK_I(yrig_bind(&g_q, "ref", YRIG_FAMILY_LSL, "lsl:a\tb"), YRIG_ERR_ARG);
+    CHECK_I(yrig_bind(&g_q, "ref", YBOX_LINE, "serial:0403:6001:it's:"), YRIG_ERR_ARG);   /* other keys: as before */
+    CHECK_I(yrig_bind(&g_q, "ref", YRIG_FAMILY_LSL, "lsl:it's:%22"), YRIG_OK);
+    CHECK_S(ROLE(&g_q, "ref")->key, "lsl:it's:%22");
+    CHECK_I(yrig_bind(&g_q, "ref", YRIG_FAMILY_LSL, "lsl:it's"), YRIG_OK);
+    n = yrig_write(&g_q, g_buf, sizeof g_buf);
+    CHECK(n > 0 && yrig_parse(&g_p, g_buf, n, NULL, g_err, sizeof g_err) == YRIG_OK);
+    CHECK_S(ROLE(&g_p, "ref")->key, "lsl:it's");
+    CHECK_I(yrig_bind(&g_q, "ref", YRIG_FAMILY_LSL, "lsl:Data::"), YRIG_OK);
     CHECK_I(yrig_bind(&g_q, "ref", 63, "lsl:Data::"), YRIG_ERR_ARG);
     CHECK_I(yrig_bind(&g_q, "x", YBOX_XID, "serial:0403:6001:FT1:"), YRIG_OK);
     ROLE(&g_q, "x")->baud = 115200;

@@ -715,6 +715,16 @@ if(YSP_BUILD_TESTS AND TARGET test_device)
     add_test(NAME device_key_fuzz_seeds COMMAND device_key_fuzz 0)
 endif()
 
+# ysp/net.h's match keys: a rig profile's key is the pattern, a stream's
+# fields come from the network, and the predicate goes to every outlet.
+# Self-driven (tests/fuzz/net_key_fuzz.c: net_key_fuzz N [seed]); the seeds
+# are a test.
+if(YSP_BUILD_TESTS AND TARGET test_net)
+    ysp_add_program(net_key_fuzz tests/fuzz/net_key_fuzz.c devices)
+    target_compile_definitions(net_key_fuzz PRIVATE YSP_FUZZ_SELF)
+    add_test(NAME net_key_fuzz_seeds COMMAND net_key_fuzz 0)
+endif()
+
 # ysp/eye.h: test_eye loads a fake libeyelink_core, built here, through the
 # header's real loader. With the EyeLink Developers Kit (libeyelink_core and
 # its headers; YSP_EYELINK_DIR for a kit outside the default paths) the

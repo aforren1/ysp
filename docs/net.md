@@ -1,6 +1,6 @@
 # ysp/net.h
 
-Status: v0.3.0, 2026-10-10 (v0.1.0, 2026-10-09, for the measurements). Lab Streaming Layer (LSL) outlets and inlets on
+Status: v0.4.0, 2026-12-16 (match key escapes); v0.3.0, 2026-10-10 (v0.1.0, 2026-10-09, for the measurements). Lab Streaming Layer (LSL) outlets and inlets on
 the ysp_rt clock, with liblsl loaded at run time. This is step 4 of
 `docs/devices_spec.md` section 14.2 and the LSL part of `docs/rig_spec.md`
 4.7. The header's manual is the reference; this page has the decisions,
@@ -103,6 +103,22 @@ The data writer drains `ynet_stream_read()`; a gaze-contingent display reads
 `ynet_stream_newest()`. `examples/net/stream_view.c` prints the rate, gaps,
 the clock offset and the fit of any stream once a second.
 
+## How-to: write a match key by hand
+
+1. List the streams: `net_stream_view --list`, or `ynet_resolve_all()`.
+   Copy the key of the stream. Do not type it again from the stream's
+   name: the listing gives the escapes.
+2. To match more streams, make fields empty. `lsl:Data::` is any stream
+   named Data. Add the source_id or the hostname when two streams match.
+3. If you must type a field, write each of these bytes as `%` and two hex
+   digits: `%` as `%25`, `:` as `%3A`, a space as `%20`, and each
+   control byte and byte above 0x7E. Stream `EEG:1` of host `lab pc` is
+   `lsl:EEG%3A1:::lab%20pc`. A space typed as it is still works.
+4. Check the key: `ynet_key_match(key, listed_key)` must be true.
+
+A field that holds a control byte, or both `'` and `"`, cannot be
+resolved: the inlet's open refuses the key.
+
 ## How-to: check display onsets with the LabStreamer
 
 This is the hand test of the Neurobehavioral Systems LabStreamer as the
@@ -119,7 +135,7 @@ below.
 | Instance type | Two new instance types, `ynet_outlet` and `ynet_inlet`, not a family of `ysp/device.h` | `ysp/device.h`'s instance is a byte transport with a `ysp/box.h` decoder, timer queries and encoders. LSL moves typed samples with the sender's stamps, and liblsl owns the connection, so none of that applies. What the device model needs is kept: the lifecycle and its state numbers, roles, the record layouts, the sink, the source entry and a stream ring |
 | Records | Source `YRT_SRC_NET` (10, reserved in `ysp/rt.h`); kinds 1, 2, 3 and 5 have the layouts of `YDEV_REC_STATE`, `_GAP`, `_TEXT` and `_OUT`; kinds 32 and up are this header's; `aux` is the role index | One reader for device and LSL records; the role index joins them, as for devices. `ysp/device.h` is not changed |
 | Roles in the rig profile | `ysp/rigfile.h` v0.2.0 takes family `lsl` with a key `lsl:<name>:<type>:<source_id>:<hostname>`; `yrig_open_device()` (v0.2.0: `yrig_start()`) refuses it with a message that names `ysp/net.h`; `yrig_source_role()` gives tier 1 to a checked `lsl` input as to the other device-clock families | The profile names a stream as it names a port; the player starts the instance with this header |
-| Match key | `lsl:<name>:<type>:<source_id>:<hostname>`; an empty field matches anything; a value with `'` is refused (XPath 1.0 has no escape for it) | The form of the serial keys. More than one match: the inlet stays OPENING and logs "ambiguous", as two FTDI cables with blank EEPROMs would. Add the source_id or the hostname |
+| Match key | `lsl:<name>:<type>:<source_id>:<hostname>`; an empty field matches anything; v0.4.0: `%XX` escapes, and a field with `'` goes into the predicate in double quotes ([Match key escapes](#match-key-escapes-v040)) | The form of the serial keys. More than one match: the inlet stays OPENING and logs "ambiguous", as two FTDI cables with blank EEPROMs would. Add the source_id or the hostname |
 | Identify | A stream whose format or channel count is not `desc.format` / `desc.channels` is FAILED | A key that finds the wrong stream must fail before the session (devices_spec 4.6) |
 | Reconnect | liblsl's own recovery is off (`recover` 0). Lost error or silence: LOST, the inlet destroyed, resolved again every `retry_ns`; a GAP record when it runs again; both fits restart | The lifecycle and the gap must be in the log (devices_spec 4.7). liblsl's silent recovery hides both. A restarted outlet can be on another clock |
 | Silence | LOST after `silent_ns` (1 s) without a sample for a regular stream; never for an irregular one (markers), which goes LOST only on liblsl's lost error | A marker stream is silent by nature |
@@ -241,6 +257,59 @@ estimate at every call for these). MSVC 19.44 Release, MinGW-w64 gcc
 `ovf-06`: 6 of 6 killed (`ovf-05` and `ovf-06` survived until the fake
 gave a new estimate at every call: liblsl's cached estimate is not
 counted).
+
+### Match key escapes (v0.4.0)
+
+LSL stream names, types, source ids and host names are free text, set by
+the program that makes the stream, on any machine of the network. Before
+v0.4.0 a field ended at each `:`. A stream named `EEG:1` moved the fields
+of its key, so the key matched the wrong stream or none, and
+`ynet_resolve_all()` listed it as `EEG_1`, a key that named no stream.
+v0.4.0 uses the escapes of ysp/device.h 0.6.0, so every ysp key reads one
+way.
+
+| Rule | Detail |
+|---|---|
+| Escapes | `%` and two hex digits is one byte. `ynet_key_format()` writes `%`, `:`, a space, control bytes and bytes above 0x7E of every field as `%XX`, upper case |
+| Decoding | `ynet_key_parse()` decodes. Hex digits can be upper or lower case. A `%` without two hex digits is itself. `%00` is refused |
+| Fields | Each field ends at its `:`, the hostname too. Decoded, a name, source_id and hostname hold at most 63 bytes, a type 31 |
+| Empty fields | An empty or missing field in the pattern matches every value |
+| Case | Exact, after decoding |
+| The predicate | A field with `'` goes in double quotes. A field with both quotes or a control byte is refused |
+| Length | A key has at most `YNET_KEY_MAX - 1` (667) characters: every byte of every field escaped. `ynet_key_format()` refuses a key that does not fit its buffer: -1 and an empty string |
+| Found streams | `ynet_found.key` is empty when a field is longer than `ynet_key` holds. `ynet_stats.found` holds the fields as they are; the inlet's TEXT records spell them escaped |
+| Unchanged keys | A key without the escaped bytes is the same as in v0.3.2 |
+
+| Question | Decision | Why |
+|---|---|---|
+| Which escape | ysp/device.h's: percent-encoding of the same bytes | One rule for every ysp key. A listing separates columns with spaces, a control byte cannot be seen, and invalid UTF-8 is not a JSON or Python string |
+| `'` and `"` | Not escaped in the key | They are not in device.h's set. A JSON writer escapes `"` |
+| The last field (hostname) | Ends at `:` and is escaped as the other fields; no "runs to the end" rule as device.h's location has | device.h needs the rule because every Linux location has a `:` and keys on disk have it. No lsl key on disk has one: v0.3.2 refused a fifth field. liblsl's hostname is the sender's `gethostname()` (`asio::ip::host_name()`), not an address, so an IPv6 literal does not appear. Linux `sethostname()` takes any bytes, and a peer can send any hostname in its stream info, so a `:` can still appear: it is escaped. With the rule, `lsl:a:b:c:d:` would name host `d:` and not `d` |
+| Case | Exact, as before | The inlet resolves through liblsl's XPath predicate, whose `=` compares bytes. A case-insensitive `ynet_key_match()` would say that a key matches a stream that the inlet cannot find, and a key that matched one stream could become ambiguous |
+| Compare encoded or decoded | Decoded, both keys | `%3a`, `%3A` and a needless `%41` name the same stream |
+| `%00` | Refused | A field is a C string; liblsl gives no field with a NUL |
+| `'` in a field | Double quotes in the predicate | v0.3.2 refused `'`, as XPath 1.0 has no escape. With decoding, `%27` passed the rig profile's raw check of `'` and reached the predicate. Two quote kinds let a stream named `o'brien` be resolved |
+| Both quotes, control bytes | Refused at the inlet's open; control bytes also at an outlet's open | No XPath 1.0 literal holds both quotes; `concat()` could, but is not tested against liblsl. liblsl sends the query as one line of a UDP packet (`resolve_attempt_udp.cpp`), so a line end cuts it. A control byte is not valid XML in the stream's info |
+| Key buffer | `YNET_KEY_MAX` 668 (was 240), for `desc.key`, the handles and `ynet_found.key` | Every key that the listing writes can be an inlet's key. The handles grow by 428 bytes each (an inlet is about 190 KB) |
+| A found field too long for `ynet_key` | No key (empty), not a cut key | A cut name resolves no stream, or another one with that prefix |
+| Version | Minor (0.4.0) | `ynet_found`, `ynet_outlet` and `ynet_inlet` change size, a function is new, and the key of some streams changes |
+
+The injection risk. liblsl builds the query `session_id='<id>' and
+<predicate>` and sends it to every outlet on the network, which
+evaluates it with pugixml (`resolver_impl.cpp`, `stream_info_impl.cpp`,
+liblsl 1.16.2). A field that ends its literal adds terms: in single
+quotes, the decoded name `x' or source_id='s` gives `name='x' or
+source_id='s'`, and `or` binds after `and`, so the session check goes
+too. In v0.4.0 that name is `name="x' or source_id='s"`, one literal.
+
+Checked on 2026-12-16 on the Linux desktop (Debian 12, GCC 12.2):
+
+| Check | Result |
+|---|---|
+| `tests/adapt/net_test.c` (`test_key_escapes()`, `test_key_streams()`) | 4616 checks pass, also under ASan and UBSan (`setarch -R`). Fields with `:`, `%`, `'`, `"`, a space, control and high bytes; lower-case hex, needless and bad escapes, `%00`; empty fields as wildcards; plain keys byte for byte as v0.3.2; each byte 1 to 255 alone in each field; the longest key (667), refused at 666 and at each field's last byte; decoded field limits. Through the fake liblsl: the listed keys of streams named `a:b`, `o'brien`, `say "hi"`, `50%`, `café` and one of 100 bytes (no key); each found by its key and by its name alone; two injection keys find nothing; the longest key opens an inlet |
+| `tests/fuzz/net_key_fuzz.c` (new; ctest `net_key_fuzz_seeds`) | Any fields and any pattern. Each key fits `YNET_KEY_MAX`, holds bytes 0x21 to 0x7E and three separators, parses back to its fields; a parsed pattern writes a key that parses back the same; each predicate is refused exactly when a field has a control byte or both quotes, and otherwise reads back, literal by literal, as one term per set field. Self-driven under ASan and UBSan: 20,000,000 inputs (seeds 1 and 2, 88 s and 98 s), no report. A predicate always in single quotes, and one that takes both quotes, each fail it within 100,000 inputs. No libFuzzer run: no clang on this machine |
+| `tests/loopback/net_loopback.c` (part "keys") against liblsl 1.16.2 | Three outlets named `ysp-loop o'k:1`, `ysp-loop say "hi" 50%` and `ysp-loop café` are listed as `lsl:ysp-loop%20o'k%3A1:...`, `lsl:ysp-loop%20say%20"hi"%2050%25:...` and `lsl:ysp-loop%20caf%C3%A9:...`, and each listed key opens an inlet on its stream. The term `source_id='ysp-loop-keys'` alone matches the 3 streams; the keys `lsl:x%27 or source_id=%27ysp-loop-keys` and `lsl:x%27 or %27%27=%27` stay OPENING for 2 s with no "ambiguous": the quotes hold |
+| Mutants (`tests/mutate/net.toml`) | `key-01` to `key-13`: 13 of 13 killed. The full list: 40 killed, `net-17` survives as expected |
 
 ## The LabStreamer
 

@@ -1,4 +1,4 @@
-/* ysp/rigfile.h - v0.9.0 - public domain single-header rig profile
+/* ysp/rigfile.h - v0.10.0 - public domain single-header rig profile
  *
  *   The file on a rig that says which device plays each role and what the
  *   rig's loopbacks measured, kept outside every pack (docs/devices_spec.md
@@ -64,7 +64,8 @@
  *                                                              required
  *     key       the match key (ysp/device.h, MATCH KEYS; for lsl,
  *               ysp/net.h's "lsl:<name>:<type>:<source_id>:<hostname>",
- *               no quote; the others in OTHER HEADERS' FAMILIES)
+ *               with %XX decoded no field holding a control byte or both
+ *               quotes (v0.10.0); the others in OTHER HEADERS' FAMILIES)
  *                                                              required
  *     options   { baud, latched, ftdi_latency_s, buttons }: baud 1 to
  *               10,000,000; latched (MMBT-S at switch S) for mmbts only;
@@ -412,6 +413,15 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.10.0 - An lsl key follows ysp/net.h 0.4.0's rule (MATCH KEYS,
+ *          escapes): %XX decoded, no field may hold a control byte or
+ *          both quotes (' and "). A field with one ' is taken: net.h puts
+ *          it in double quotes. The load and yrig_bind() refused any '
+ *          in the raw key, which missed %27 once net.h decodes it, and
+ *          refused stream names that net.h now resolves. A profile with
+ *          a ' in an lsl key loads here and not in v0.9.0; one with a
+ *          decoded control byte or both quotes in a field loaded in
+ *          v0.9.0 and does not here. Other families' keys: unchanged.
  *   v0.9.0 - The eyelink option edf: false says that the program opens
  *          no EDF on the Host PC (a tracker shared with a program that
  *          manages its own file). yrig_eye grows at its end (edf_off);
@@ -495,6 +505,9 @@
  *   v0.1.0 - first version: the "ysp-rig 1" format, load, check, write,
  *          hash, bind, store a loopback result.
  *
+ *   STATUS: v0.10.0, 2026-12-16 (docs/device.md, "lsl keys with
+ *   escapes"): tests/adapt/rigfile_test.c on Linux (GCC 12): the rule at
+ *   the load and at yrig_bind(), refusals and keys taken.
  *   STATUS: v0.9.0, 2026-12-15 (docs/device.md, "The tracker's file"):
  *   tests/adapt/rigfile_test.c on Linux (GCC 12); the player 0.18.0
  *   reads the option (tests/player/devices_test.c). No tracker attached.
@@ -531,9 +544,9 @@
 #define YSP_RIGFILE_H_INCLUDED
 
 #define YRIG_VERSION_MAJOR 0
-#define YRIG_VERSION_MINOR 9
+#define YRIG_VERSION_MINOR 10
 #define YRIG_VERSION_PATCH 0
-#define YRIG_VERSION_STRING "0.9.0"
+#define YRIG_VERSION_STRING "0.10.0"
 
 #include "ysp/device.h"
 #include "ysp/json.h"
@@ -1139,6 +1152,44 @@ static int yrig__key_family(const char* key) {
         if (strncmp(key, yrig__xfam[k - YRIG_FAMILY_LSL], n) == 0 && key[n] == ':') return k;
     }
     return 0;
+}
+
+static int yrig__hexv(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    return -1;
+}
+
+/* ysp/net.h's rule for an lsl key's fields, which go into an XPath
+ * predicate that every outlet on the network evaluates: decoded (%XX is
+ * a byte, net.h 0.4.0), no field may hold a control byte (a line end
+ * breaks liblsl's query) or both quotes (no literal can hold it). One '
+ * is fine: net.h puts that field in double quotes. A check of the raw
+ * key's ' missed %27, and refused names that net.h takes. */
+static bool yrig__lsl_fields_ok(const char* key) {
+    size_t i = 4;
+    bool sq = false, dq = false;
+    if (strncmp(key, "lsl:", 4) != 0) return false;
+    for (;;) {
+        int c = (unsigned char)key[i], h, l;
+        if (!c || c == ':') {
+            if (sq && dq) return false;
+            if (!c) return true;
+            sq = dq = false;
+            i++;
+            continue;
+        }
+        if (c == '%' && (h = yrig__hexv(key[i + 1])) >= 0 && (l = yrig__hexv(key[i + 2])) >= 0) {
+            c = h * 16 + l;
+            i += 3;
+        } else {
+            i++;
+        }
+        if (c < 0x20 || c == 0x7f) return false;
+        if (c == '\'') sq = true;
+        if (c == '"') dq = true;
+    }
 }
 
 /* A dotted IPv4 address: four parts 0 to 255, no leading zero, the only
@@ -1769,8 +1820,10 @@ static int yrig__role(yrig__rd* r, const yjs_member* m, yrig_role* ro) {
     snprintf(f, sizeof f, "roles.%s.key", ro->name);
     if ((rc = yrig__str(r, o, "key", f, ro->key, sizeof ro->key - 1, true)) != YRIG_OK) return rc;
     kfam = yrig__key_family(ro->key);
-    if (ro->family_id == YRIG_FAMILY_LSL && (strncmp(ro->key, "lsl:", 4) != 0 || strchr(ro->key, '\'')))
-        return yrig__bad(r, yjs_get(o, "key"), f, "an lsl key is lsl:<name>:<type>:<source_id>:<hostname>, no quote");
+    if (ro->family_id == YRIG_FAMILY_LSL && !yrig__lsl_fields_ok(ro->key))
+        return yrig__bad(r, yjs_get(o, "key"), f,
+                         "an lsl key is lsl:<name>:<type>:<source_id>:<hostname>; no field, %%XX decoded, with a control "
+                         "byte or both ' and \"");
     if (ro->family_id != YRIG_FAMILY_LSL && strncmp(ro->key, "lsl:", 4) == 0)
         return yrig__bad(r, yjs_get(o, "key"), f, "an lsl key needs the family lsl");
     if (kfam && kfam != ro->family_id)
@@ -2709,7 +2762,10 @@ YRIG_API int yrig_bind(yrig_profile* p, const char* role, int family, const char
     int32_t port = 0;
     if (!p || !role || !key || !key[0] || strlen(key) >= sizeof r->key || !yrig_family_name(family)[0]) return YRIG_ERR_ARG;
     /* the key's prefix names the family, or none for a ysp/box.h family */
-    if (yrig__key_family(key) != (YRIG__XFAM(family) ? family : 0) || strchr(key, '\'')) return YRIG_ERR_ARG;
+    if (yrig__key_family(key) != (YRIG__XFAM(family) ? family : 0)) return YRIG_ERR_ARG;
+    /* an lsl key: ysp/net.h's rule, as its fields reach an XPath predicate;
+     * other keys keep the v0.9.0 refusal of a quote */
+    if (family == YRIG_FAMILY_LSL ? !yrig__lsl_fields_ok(key) : strchr(key, '\'') != NULL) return YRIG_ERR_ARG;
     host[0] = serial[0] = '\0';
     if (YRIG__EYE(family) && !yrig__eye_key(family, key, host, &port, serial)) return YRIG_ERR_ARG;
     if (family == YRIG_FAMILY_DPX && strlen(key) >= 80) return YRIG_ERR_ARG;

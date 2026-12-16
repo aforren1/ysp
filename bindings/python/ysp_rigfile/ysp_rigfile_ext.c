@@ -61,7 +61,7 @@
  * and cpus (2026-12-14). Before, on 0.7.0: */
 /* .2: a source's kind may be Kind.user(n) (2026-12-14); .1: binding change 1, enums as members only,
  * desc() for eye and dpx roles, the stub (2026-12-14) */
-#define RG_VERSION YRIG_VERSION_STRING ".1"
+#define RG_VERSION YRIG_VERSION_STRING ".0"
 
 static PyObject* RgError;
 static PyObject* RgMissing;
@@ -499,7 +499,8 @@ static PyObject* Profile_bind(PyObject* self, PyObject* args) {
     if (rc == YRIG_ERR_FULL) return rg_fail(rc, "bind: the profile has 32 roles (YRIG_MAX_ROLES)");
     if (rc != YRIG_OK)
         return rg_fail(rc, "bind: a role name of 1 to 31 of A-Z a-z 0-9 _ . -, a key below 160 bytes "
-                           "without a quote; 'lsl:', 'eyelink:', 'pupil_neon:', 'pupil_core:', 'dpx:', 'mouse:' "
+                           "without a quote (an lsl key: no field, %XX decoded, with a control byte or both ' and "
+                           "\"); 'lsl:', 'eyelink:', 'pupil_neon:', 'pupil_core:', 'dpx:', 'mouse:' "
                            "and 'webcam:' keys for their own family only, an eyelink key a dotted IPv4 address, a "
                            "pupil_neon or pupil_core key a host and port (IPv6 for pupil_core only), a dpx key below "
                            "80 bytes, a mouse key 'mouse:' alone, a webcam key a camera name below 128 bytes");
