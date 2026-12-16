@@ -372,6 +372,7 @@ static void fit_quantum_run(uint64_t seed, double ppm, int64_t quantum, double s
     d.quantum_ns = quantum;
     q->on_s = -1.0;
     CHECK(yrt_fit_open(&g_fit, &d), "fit quantum: init");
+    memset(&in, 0, sizeof in); /* MSVC C4701: the loop may not run for secs <= 0 */
     for (h = 0.0; h < secs * 1e9; h += 1e6) {
         while (next <= h) {
             double w = 150e3 + fit_u01(&r) * 300e3, t_read = next + fit_u01(&r) * w;
