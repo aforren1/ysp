@@ -1,6 +1,6 @@
 # ysp/device.h
 
-Status: v0.6.0, 2026-12-16 (match key escapes); v0.5.0, 2026-10-21 (response rules); v0.3.0, 2026-10-10 (v0.2.0, 2026-10-08, for the outputs); the rig profile, `ysp/rigfile.h` v0.2.0,
+Status: v0.6.1, 2026-12-16 (documentation only: the instance is about 61 KB with ysp/rt.h 0.12.0's fit; a BRACKET clock fit now uses the bracket's start, docs/rt.md, "Quantized replies"); v0.6.0, 2026-12-16 (match key escapes); v0.5.0, 2026-10-21 (response rules); v0.3.0, 2026-10-10 (v0.2.0, 2026-10-08, for the outputs); the rig profile, `ysp/rigfile.h` v0.2.0,
 2026-10-09 (v0.2.0 adds roles bound to LSL streams, docs/net.md; v0.3.0,
 2026-10-10, opens the device with `yrig_open_device()`; v0.4.0, 2026-10-13,
 adds the photodiode run behind the display's onset offset and the input

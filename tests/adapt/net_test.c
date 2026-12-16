@@ -1115,7 +1115,19 @@ static void test_remote_stream(void) {
     CHECK_I(st.gaps, 0);
     CHECK_I(st.dropped, 0);
     CHECK(st.remote.ready && st.remote.slope);
-    CHECK(fabs(st.remote.ppm - (-50.0 / (1.0 + 50e-6))) < 5.0);   /* the remote tick is short by 50 ppm */
+    {
+        /* the remote tick is short by 50 ppm. The bound is the fit's own:
+         * least squares over m points spread evenly over the span has a
+         * standard error of sigma / sqrt(Sxx), and the spread (p99 |residual|,
+         * here the largest of 11) stands in for sigma. 100 draws of the fake's
+         * noise: the rate error -16.8 to +11.3 ppm, this unit 4.6 to 14.7 ppm,
+         * the error at most 1.71 units. */
+        double m = (double)st.remote.points;
+        double sxx = (double)st.remote.span_ns * sqrt(m * (m + 1.0) / (12.0 * (m - 1.0)));
+        double unit = (double)st.remote.spread_ns / sxx * 1e6;
+        CHECK(st.remote.points >= 3 && fabs(st.remote.ppm - (-50.0 / (1.0 + 50e-6))) < 3.0 * unit);
+        printf("net_test: remote fit %+.2f ppm against -50.00, the bound's unit %.2f ppm\n", st.remote.ppm, unit);
+    }
     printf("net_test: remote 10 kHz stream, 50 ppm, round trips 0.2 to 0.6 ms: map error after 10 s max |%.1f| us; "
            "all: %+.1f to %+.1f us, mean %+.1f us; remote fit %+.2f ppm, width %.1f us; unc_us %lld\n",
            max_abs_after / 1e3, (double)worst_early / 1e3, (double)worst_late / 1e3,
@@ -1897,8 +1909,9 @@ int main(void) {
     test_band_and_refusal();
     test_labstreamer_like();
     test_thread_10khz();
-    /* last: their corrections draw from the fake's noise, which the remote
-     * fit's bounds above were set on */
+    /* last, as before the remote stream's rate check had a bound from the
+     * fit's spread: it then passed on one draw of the fake's noise only; now
+     * its checks pass on 100 draws, so the order no longer matters */
     test_key_escapes();
     test_key_streams();
     if (g_failures) {

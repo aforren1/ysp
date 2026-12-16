@@ -1,4 +1,4 @@
-/* ysp/dpx.h - v0.2.0 - public domain single-header VPixx device glue
+/* ysp/dpx.h - v0.2.1 - public domain single-header VPixx device glue
  *
  *   The device side of VPixx hardware (DATAPixx 1, 2 and 3, VIEWPixx,
  *   PROPixx and its controller, the TRACKPixx host device) on the ysp_rt
@@ -30,7 +30,7 @@
  *       static ydpx_lib lib;
  *       if (!ydpx_lib_open(&lib, NULL)) die(ydpx_lib_error(&lib));
  *
- *       static ydpx_dev dpx;                            // ~50 KB
+ *       static ydpx_dev dpx;                            // ~61 KB
  *       ydpx_desc d = { 0 };
  *       d.lib = &lib;
  *       d.role = "vpixx";
@@ -276,6 +276,9 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.2.1 - Documentation only: the instance is about 61 KB with ysp/rt.h
+ *          0.12.0, whose yrt_fit keeps the BRACKET lower bounds (16 KB
+ *          more). No code change.
  *   v0.2.0 - A failed trigger output is no longer lost: ydpx_trigger_fn()
  *          drops ydpx_out_flip()'s result, and a call refused before it
  *          reached libdpx (not RUNNING, a bad code or width) left no
@@ -340,8 +343,8 @@
 
 #define YDPX_VERSION_MAJOR 0
 #define YDPX_VERSION_MINOR 2
-#define YDPX_VERSION_PATCH 0
-#define YDPX_VERSION_STRING "0.2.0"
+#define YDPX_VERSION_PATCH 1
+#define YDPX_VERSION_STRING "0.2.1"
 
 #include "ysp/rt.h"
 #include "ysp/input.h"

@@ -203,12 +203,12 @@ with this one.
 
 | Question | Decision | Why |
 |---|---|---|
-| Estimators | LATE: the lower envelope. BRACKET: LATE on the bracket ends, with wide brackets refused. UNBIASED: bucket means and least squares | A USB report is late, never early: least squares would put the mean delay into the map. `ysp/audio.h` measured the envelope against least squares on callback times (207 against 359 us). BRACKET is PsychDataPixx's minimum-offset filter with Psychtoolbox's 1.3 ms acceptance bound (devices_spec section 2) |
+| Estimators | LATE: the lower envelope. BRACKET: the line between the bracket ends and the starts minus the quantum, with wide brackets refused (v0.12.0; LATE on the bracket ends before, [Quantized replies](#quantized-replies-v0120)). UNBIASED: bucket means and least squares | A USB report is late, never early: least squares would put the mean delay into the map. `ysp/audio.h` measured the envelope against least squares on callback times (207 against 359 us). BRACKET is PsychDataPixx's minimum-offset filter with Psychtoolbox's 1.3 ms acceptance bound (devices_spec section 2) |
 | Which line under the points | The hull edge that spans the mean x (Moon, Skelly and Towsley, INFOCOM 1999) | It minimizes the summed gap. The test checks it against a brute force over every pair of points, within 2 ns |
 | Thinning | One point per 200 ms bucket of host time: the least late pair, or the mean | Fixed memory, and the minimum per bucket keeps what the envelope needs. `ysp/audio.h` measured 200 ms |
-| Window | 1024 points, fixed in the struct (about 40 KB) | The struct's size must agree in every translation unit. 205 s at 200 ms |
+| Window | 1024 points, fixed in the struct (about 40 KB; 54 KB from v0.12.0, BRACKET's lower bounds) | The struct's size must agree in every translation unit. 205 s at 200 ms |
 | Anchor | The newest point | A recent event maps over a short tick distance, so slope error matters less |
-| Slope | Nominal until the points span 5 s; the offset from the last second until then | `ysp/audio.h` measured that a slope from a shorter span was worse than the drift |
+| Slope | Nominal until the points span 5 s; the offset from the last second until then. BRACKET from v0.12.0: the end of the range of feasible slopes nearest the nominal, when the range leaves the nominal out | `ysp/audio.h` measured that a slope from a shorter span was worse than the drift |
 | Wrap | Unwrap by the tick the map expects at the pair's host time | `micros()` wraps every 71.6 minutes of a board's uptime; a run can cross it |
 | Restart | Hold a pair more than 50 ms off the map; restart when held pairs agree with each other for 1 s | A timer reset (XID's `e5`) is permanent; a burst after an OS stall arrives within milliseconds. The first version shifted the oldest held pair out after eight, so at 100 pairs a second the hold never spanned 1 s: the restart test found it, and mutant `fit-07` keeps it found |
 | Refit | At each new bucket, at each pair while 16 points or fewer, and for a LATE or BRACKET pair under the line | A full refit costs 9 to 23 us. The first version also refitted UNBIASED pairs under the line, which is half of them; the benchmark found it (95,576 refits instead of 950) |
@@ -229,7 +229,7 @@ a full window.
 | LATE, ms timer, counter reset at 300 s | as above, no stalls | -98 to +284 (10 s after the reset excluded) | -98 to +247 | 0.9 ppm or less (the second epoch is short) |
 | LATE, 300 ms stall at 200 s | as above | -70 to +214 | +4 to +113 | 0.4 ppm or less |
 | LATE, a press every 2 to 4 s | a 16 ms latency timer's phase | -1359 to +8663 (from 2 min) | -1359 to +3201 | 0.6 ppm or less |
-| BRACKET, a query every 100 ms | brackets of 0.4 to 3 ms, over 1.3 ms refused | -327 to +628 | -42 to +110 | 0.1 ppm or less |
+| BRACKET, a query every 100 ms | brackets of 0.4 to 3 ms, over 1.3 ms refused | -327 to +628 (v0.12.0: -375 to +263) | -42 to +110 (v0.12.0: -27 to +92) | 0.1 ppm or less |
 | UNBIASED, us counter, -50 ppm | symmetric noise, SD 115 us | -23 to +22 | -5 to +7 | 0.02 ppm or less |
 | LATE, the first 5 s (0.3 to 4.9 s), +500 ppm | 1 ms frame, 0.1 ms tail | -541 to +160 at the pair; -641 to +60 200 ms ahead | | nominal slope |
 
@@ -275,6 +275,252 @@ Not done: any real device. The first is the MCU photodiode of
 2026-10-08 (LATE, `micros()`, 32 bits) instead of its line through the
 least-late pair of the first and last quarters. It prints the old line's
 distance from the fit over the edges, for the first hardware runs.
+
+## Quantized replies (v0.12.0)
+
+An EyeLink answers a time request in whole ms of a ns clock, and
+`ysp/eye.h` fits these replies BRACKET. Up to v0.11.0, BRACKET was LATE
+on the bracket ends: the edge of the lower hull of each bucket's least
+late end. A reply that truncates to 1 ms puts a point up to 1 ms late, so
+the edge's slope can be far off when the slope turns on at 5 s. In
+`test_eye` (docs/eye.md, "Map error"), a slope 45 ppm off made samples 76
+to 111.6 us early from 5.1 s, and an ubuntu-latest run gave p1 -127.8 us.
+
+### Method
+
+A bracket gives two bounds, not one. The device read its clock between
+the request (t0) and the reply (t1). A reply that truncates to the
+quantum q stands for a device time from it to q later. Thus the true line
+runs under each point (device time, t1) and over each point (device time,
+t0 - q). Per 200 ms bucket, the fit keeps the least late upper point (as
+before) and the highest lower point, with its own device time (16 KB more
+in the struct).
+
+The slopes of the lines between the two sets of points form a range
+[bmin, bmax]. bmax is the least (U_j - L_i) / (x_j - x_i) over the pairs
+with x_i < x_j, and bmin is the largest (L_j - U_i) / (x_j - x_i). Two
+walks find them in O(h + m) steps, over the lower hull of the upper
+points and the upper hull of the lower points: the room between the
+hulls at slope b is concave in b, and its breaks are the hull edges'
+slopes. `test_fit_range` checks the range, its middle and the line under
+it against a brute force over every pair of points.
+
+- After `slope_span_ns`, the slope is the middle of the range. The line
+  rests on the hull of the upper points (the least Y - bX over its
+  vertices), so the map stays late by 0 to the width of a pair.
+- Before `slope_span_ns`, when the range excludes the nominal slope, the
+  slope is the range's end nearest the nominal, and the offset comes from
+  the last second. The true slope is in the range, so this end is never
+  farther from it than the nominal. A device whose range holds the
+  nominal keeps the nominal slope, as before.
+- An empty range means a point outside its bracket or a declared quantum
+  that is too small. The fit then uses the old estimator.
+
+`desc.quantum_ns` (new) declares q. 0 means one tick
+(`ceil(ns_per_tick)`), which is correct for a device that reads its
+counter inside the bracket. `ysp/eye.h` 0.6.5 sets 1 ms for EyeLink.
+A quantum that is too small gives a range that is narrow and wrong, not
+empty: with 1 ms replies and q at one tick, the range at 10 s was 33 ppm
+wide and its middle 40 ppm off. For this reason `test_fit_empty_range`
+compares with LATE only at 20 s. LATE and UNBIASED are unchanged, bit for
+bit: the old and new simulators give the same numbers for every LATE
+cell.
+
+### Options measured and dropped
+
+A deterministic simulator (`sim.c`, scratch, not kept): BRACKET, a ns
+clock, a query every P to 1.5 P, a round trip drawn from 0.2 to 1 ms and
+the device's read drawn inside it, 10 seeds, 30 s, the error at each 1 ms
+of host time from the first pair. The numbers are Q = 1 ms cells unless
+the row says otherwise.
+
+| Option | Result | Why dropped |
+|---|---|---|
+| The middle of the range, the lower bound from the stored pair only | Slope after 10 s 46 to 66 ppm off, worse than v0.11.0 | The least late pair's start is not the bucket's highest start |
+| The slope with the most room between the hulls | Worse than the middle in every cell | |
+| v0.11.0's slope, the offset from the last second | Earlier than v0.11.0 | |
+| The middle, the offset from the last second after the span too | The least early of all, but the median 2 to 3 times higher (+90 to +357 us) | The median is the usual error |
+| The line through the highest feasible value at the newest point | Never early after the slope turns on, but the median doubled (Q = 1 ms: +63 to +249 us; Q = 0: +1 to +19 us) | As above. Open: a rig that must have no early sample can ask for it |
+| No slope while the range's half-width is over 20, 50 or 100 ppm (a span that grows with the spread does the same) | The slope came later and the median rose | The middle of a wide range is already better than the hull edge |
+| Before the span, a clamped slope with the offset from the whole window | ±500 ppm: most early -884 to -1489 us | The offset needs the last second |
+| A refit also at a pair above the line | Results moved by 0.6 us or less | Cost with no gain |
+
+This page had already rejected a slope from a span shorter than 5 s
+(`ysp/audio.h` measured it worse than the drift). The slope before the
+span here is not such a slope: it moves from the nominal only as far as
+the points force it.
+
+### Results
+
+The same simulator, v0.11.0 against v0.12.0, as "old / new". An error is
+the map minus the truth, in us; negative is early. Load "yes" makes 30 %
+of replies later by an exponential delay with a 300 us mean (a busy
+reader). "Slope within 10 ppm from" is the last time, over the seeds,
+that the slope was more than 10 ppm off. The first seconds count: the
+early side of the -500 ppm rows is the nominal slope's drift before a
+slope is known.
+
+Q = 1 ms, `desc.quantum_ns` = 1 ms:
+
+| Period, ms | ppm | Load | Median | p1 | p99 | Most early | Slope within 10 ppm from, s | Slope error after 10 s, ppm |
+|---|---|---|---|---|---|---|---|---|
+| 10 | 0 | no | +42 / +36 | -29 / -11 | +250 / +250 | -56 / -16 | 11.2 / 7.2 | 10 / 10 |
+| 10 | +50 | no | +32 / +30 | -28 / -21 | +264 / +264 | -49 / -33 | 11.2 / 7.6 | 17 / 6 |
+| 10 | -50 | no | +34 / +35 | -53 / -19 | +221 / +221 | -78 / -27 | 19.7 / 7.3 | 13 / 7 |
+| 10 | +500 | no | +48 / +39 | -25 / +3 | +402 / +349 | -32 / -6 | 16.4 / 6.6 | 10 / 5 |
+| 10 | -500 | no | +28 / +28 | -413 / -197 | +161 / +173 | -520 / -341 | 13.0 / 9.2 | 21 / 7 |
+| 20 | 0 | no | +50 / +43 | -116 / -32 | +303 / +303 | -180 / -52 | 17.4 / 12.6 | 27 / 12 |
+| 20 | +50 | no | +51 / +42 | -99 / -25 | +347 / +347 | -151 / -41 | 20.9 / 11.0 | 20 / 12 |
+| 20 | -50 | no | +40 / +33 | -126 / -25 | +246 / +246 | -161 / -61 | 19.5 / 13.8 | 26 / 14 |
+| 20 | +500 | no | +47 / +36 | -62 / -32 | +492 / +426 | -102 / -52 | 17.9 / 12.4 | 29 / 14 |
+| 20 | -500 | no | +23 / +28 | -410 / -216 | +218 / +243 | -531 / -387 | 11.9 / 10.2 | 21 / 10 |
+| 100 | 0 | no | +89 / +96 | -148 / -14 | +729 / +729 | -207 / -96 | 23.3 / 20.3 | 28 / 19 |
+| 100 | +50 | no | +116 / +90 | -263 / -50 | +748 / +748 | -346 / -70 | 27.3 / 15.8 | 38 / 20 |
+| 100 | -50 | no | +140 / +96 | -122 / -18 | +726 / +726 | -160 / -35 | 26.1 / 15.5 | 73 / 22 |
+| 100 | +500 | no | +121 / +104 | -148 / -1 | +812 / +763 | -254 / -16 | 26.9 / 17.1 | 38 / 28 |
+| 100 | -500 | no | +119 / +116 | -282 / -204 | +546 / +548 | -428 / -422 | 25.1 / 20.3 | 29 / 21 |
+| 10 | 0 | yes | +52 / +38 | -69 / -4 | +324 / +324 | -91 / -18 | 17.0 / 9.4 | 14 / 8 |
+| 10 | +50 | yes | +54 / +40 | -54 / -6 | +255 / +255 | -85 / -18 | 16.4 / 9.2 | 23 / 8 |
+| 10 | -50 | yes | +40 / +37 | -60 / -17 | +310 / +310 | -74 / -24 | 13.4 / 7.6 | 20 / 8 |
+| 10 | +500 | yes | +51 / +41 | -36 / -10 | +450 / +394 | -75 / -31 | 12.4 / 9.2 | 23 / 9 |
+| 10 | -500 | yes | +40 / +34 | -407 / -158 | +193 / +222 | -557 / -300 | 14.7 / 8.2 | 30 / 10 |
+| 20 | 0 | yes | +65 / +50 | -44 / -10 | +367 / +367 | -126 / -13 | 17.1 / 7.1 | 32 / 10 |
+| 20 | +50 | yes | +59 / +40 | -56 / -10 | +375 / +375 | -80 / -23 | 19.6 / 11.0 | 15 / 12 |
+| 20 | -50 | yes | +61 / +56 | -39 / -35 | +348 / +344 | -148 / -47 | 19.3 / 12.9 | 26 / 12 |
+| 20 | +500 | yes | +76 / +58 | -62 / -17 | +509 / +469 | -93 / -24 | 20.4 / 8.9 | 15 / 10 |
+| 20 | -500 | yes | +36 / +45 | -392 / -174 | +256 / +243 | -520 / -403 | 18.0 / 10.8 | 23 / 12 |
+| 100 | 0 | yes | +109 / +102 | -126 / -86 | +738 / +713 | -221 / -103 | 24.2 / 19.3 | 45 / 25 |
+| 100 | +50 | yes | +94 / +98 | -134 / -5 | +765 / +765 | -329 / -90 | 27.6 / 17.8 | 34 / 19 |
+| 100 | -50 | yes | +149 / +92 | -96 / -40 | +674 / +674 | -448 / -152 | 21.5 / 21.9 | 49 / 24 |
+| 100 | +500 | yes | +189 / +133 | -71 / -33 | +948 / +903 | -261 / -63 | 29.5 / 17.7 | 37 / 28 |
+| 100 | -500 | yes | +80 / +84 | -307 / -174 | +570 / +571 | -484 / -411 | 29.8 / 17.6 | 81 / 28 |
+
+Q = 0 (ns replies; the quantum is one tick):
+
+| Period, ms | ppm | Load | Median | p1 | p99 | Most early | Slope within 10 ppm from, s | Slope error after 10 s, ppm |
+|---|---|---|---|---|---|---|---|---|
+| 10 | 0 | no | +1 / +0 | -6 / -1 | +29 / +29 | -13 / -3 | 0.0 / 0.0 | 3 / 1 |
+| 10 | +50 | no | +1 / +0 | -6 / -1 | +46 / +44 | -13 / -3 | 5.2 / 2.6 | 3 / 1 |
+| 10 | -50 | no | +0 / +0 | -46 / -18 | +18 / +19 | -59 / -48 | 5.2 / 3.6 | 3 / 1 |
+| 10 | +500 | no | +1 / +1 | -9 / -2 | +130 / +70 | -13 / -7 | 5.2 / 4.2 | 3 / 1 |
+| 10 | -500 | no | +0 / +0 | -538 / -46 | +18 / +18 | -598 / -152 | 5.2 / 3.8 | 3 / 1 |
+| 20 | 0 | no | +1 / +1 | -11 / -3 | +44 / +44 | -17 / -5 | 0.0 / 0.0 | 3 / 1 |
+| 20 | +50 | no | +1 / +1 | -11 / -3 | +69 / +65 | -17 / -5 | 5.2 / 4.5 | 3 / 1 |
+| 20 | -50 | no | +0 / +1 | -43 / -21 | +33 / +40 | -58 / -51 | 5.2 / 4.8 | 3 / 1 |
+| 20 | +500 | no | +1 / +1 | -10 / -2 | +184 / +103 | -13 / -11 | 5.2 / 5.2 | 3 / 1 |
+| 20 | -500 | no | +0 / +1 | -520 / -74 | +20 / +36 | -593 / -184 | 5.2 / 4.8 | 3 / 1 |
+| 100 | 0 | no | +9 / +7 | -31 / -24 | +174 / +167 | -67 / -35 | 9.3 / 5.5 | 6 / 3 |
+| 100 | +50 | no | +10 / +9 | -31 / -24 | +192 / +190 | -67 / -35 | 9.3 / 5.5 | 6 / 3 |
+| 100 | -50 | no | +7 / +7 | -44 / -28 | +154 / +152 | -67 / -51 | 9.3 / 5.5 | 6 / 3 |
+| 100 | +500 | no | +10 / +9 | -30 / -20 | +385 / +261 | -67 / -35 | 9.3 / 7.3 | 7 / 4 |
+| 100 | -500 | no | +4 / +6 | -483 / -158 | +102 / +148 | -614 / -386 | 9.3 / 5.5 | 6 / 5 |
+| 10 | 0 | yes | +1 / +1 | -2 / -1 | +29 / +29 | -5 / -3 | 0.0 / 0.0 | 1 / 1 |
+| 10 | +50 | yes | +1 / +1 | -2 / -1 | +53 / +41 | -5 / -3 | 5.2 / 3.8 | 1 / 1 |
+| 10 | -50 | yes | +1 / +1 | -47 / -17 | +23 / +27 | -58 / -49 | 5.2 / 3.4 | 1 / 1 |
+| 10 | +500 | yes | +1 / +1 | -7 / -4 | +158 / +75 | -11 / -5 | 5.6 / 5.0 | 2 / 1 |
+| 10 | -500 | yes | +1 / +1 | -531 / -54 | +19 / +25 | -591 / -161 | 5.2 / 4.2 | 1 / 1 |
+| 20 | 0 | yes | +3 / +1 | -3 / -3 | +74 / +74 | -6 / -7 | 5.3 / 0.0 | 3 / 1 |
+| 20 | +50 | yes | +3 / +2 | -3 / -3 | +85 / +78 | -6 / -7 | 5.3 / 4.9 | 3 / 1 |
+| 20 | -50 | yes | +1 / +1 | -42 / -23 | +61 / +64 | -57 / -43 | 5.3 / 4.4 | 3 / 1 |
+| 20 | +500 | yes | +3 / +2 | -4 / -4 | +215 / +121 | -9 / -6 | 5.3 / 5.2 | 3 / 1 |
+| 20 | -500 | yes | +1 / +2 | -514 / -81 | +29 / +44 | -588 / -193 | 5.3 / 4.6 | 6 / 2 |
+| 100 | 0 | yes | +6 / +5 | -31 / -17 | +272 / +272 | -68 / -55 | 12.6 / 8.5 | 22 / 6 |
+| 100 | +50 | yes | +7 / +5 | -31 / -17 | +291 / +291 | -68 / -55 | 12.6 / 8.5 | 22 / 6 |
+| 100 | -50 | yes | +5 / +4 | -38 / -31 | +260 / +260 | -68 / -55 | 12.6 / 8.5 | 22 / 6 |
+| 100 | +500 | yes | +6 / +5 | -31 / -17 | +489 / +420 | -68 / -55 | 12.6 / 8.5 | 22 / 6 |
+| 100 | -500 | yes | +3 / +3 | -476 / -136 | +134 / +215 | -607 / -378 | 12.6 / 8.5 | 22 / 7 |
+
+EyeLink-like: Q = 1 ms, round trips of 0.15 to 0.45 ms (the fake's), a
+query every 20 to 30 ms:
+
+| Period, ms | ppm | Load | Median | p1 | p99 | Most early | Slope within 10 ppm from, s | Slope error after 10 s, ppm |
+|---|---|---|---|---|---|---|---|---|
+| 20 | 0 | no | +33 / +30 | -30 / -8 | +246 / +245 | -48 / -21 | 12.6 / 9.3 | 21 / 8 |
+| 20 | +50 | no | +48 / +33 | -72 / -29 | +240 / +240 | -183 / -61 | 13.9 / 11.4 | 20 / 12 |
+| 20 | -50 | no | +32 / +26 | -33 / -29 | +209 / +209 | -78 / -45 | 10.9 / 8.8 | 17 / 7 |
+| 20 | +500 | no | +47 / +34 | -44 / -11 | +413 / +348 | -107 / -25 | 12.0 / 10.0 | 24 / 10 |
+| 20 | -500 | no | +28 / +25 | -447 / -177 | +165 / +189 | -579 / -436 | 13.9 / 9.4 | 22 / 10 |
+| 20 | 0 | yes | +59 / +47 | -16 / -15 | +274 / +274 | -159 / -52 | 11.5 / 10.2 | 12 / 12 |
+| 20 | +50 | yes | +40 / +36 | -64 / -19 | +289 / +289 | -84 / -23 | 11.3 / 7.9 | 16 / 8 |
+| 20 | -50 | yes | +56 / +35 | -96 / -27 | +279 / +268 | -201 / -58 | 18.3 / 8.2 | 24 / 9 |
+| 20 | +500 | yes | +51 / +39 | -80 / -26 | +473 / +416 | -146 / -35 | 15.3 / 10.6 | 29 / 13 |
+| 20 | -500 | yes | +33 / +26 | -415 / -175 | +183 / +193 | -561 / -348 | 15.2 / 8.0 | 20 / 8 |
+
+What the tables say:
+
+- With 1 ms replies the slope after 10 s is within 28 ppm instead of 81
+  (all cells), and within 13 instead of 29 for the EyeLink-like cells.
+  With a crystal within ±50 ppm, the EyeLink-like map is early by at most
+  61 us instead of 201.
+- With ns replies the early side shrinks most at ±500 ppm (p1 -538 to -46
+  us at 10 ms): the slope turns on 0.2 to 0.5 s after the first pair
+  (the EyeLink-like runs at Q = 0), not at 5 s.
+- The median falls in most cells and rises by at most 9 us (Q = 1 ms,
+  20 ms, -500 ppm, load). p99 rises only in -500 ppm cells, by at most
+  81 us (Q = 0, 100 ms, load): the slope before the span leaves the map
+  later there.
+- The time to a slope within 10 ppm is shorter or the same in every cell
+  except one (Q = 1 ms, 100 ms, -50 ppm, load: 21.5 to 21.9 s).
+
+`rt_test` (`test_fit_bracket`, the BRACKET row of [Measured on
+synthetic devices](#measured-on-synthetic-devices): a us counter,
+brackets of 0.4 to 3 ms, a query every 100 ms), from 10 s, four seed
+sets:
+
+| Seed | v0.11.0, us | v0.12.0, us |
+|---|---|---|
+| 6 | -327 to +349 | -199 to +218 |
+| 106 | -172 to +628 | -375 to +263 |
+| 206 | -106 to +452 | -299 to +179 |
+| 306 | -313 to +298 | -192 to +145 |
+
+From 205 s: -42 to +110 before, -27 to +92 now. The largest error falls
+in every seed; the early side grows in two. The test's bound on the late
+side is now 400 us (was 700). `test_fit_quantum` (EyeLink-like, four seed
+sets, Q declared): at worst 24.4 us early, the median +6.6 to +37.0 us,
+the slope within 1.5 ppm at the end; with Q undeclared 61.7 us early and
+5.6 ppm.
+
+### Cost
+
+`bench.c` (scratch): gcc 12.2 -O2, the Linux desktop (i5-14500), pinned
+to CPU 6, a full window, 1000 pairs a second, load average 1.1. A
+BRACKET refit: p50 13.1 to 14.0 us before, 19.9 to 21.0 us now; p99 16.6
+to 17.0 against 23.6 to 24.5 us; max 18.0 to 18.6 against 24.2 to 26.8
+us. A pair without a refit: p99 0.03 us, as before. The refit happens
+once per bucket (5 a second), so the cost is about 0.01 % of a core.
+
+### Real users
+
+On the Linux desktop (i5-14500, gcc 12.2):
+
+| User | Result |
+|---|---|
+| `test_eye` (1 kHz, 100 ms probes, quiet) | p1 of the map's error in 4 runs: -89, +7.5, -68, -130 us before; -25.7, +7.1, +6.6, +6.1 us now |
+| `test_eye` on 4 CPUs (`taskset` 12-15) beside 8 busy threads, load average about 8 | 1 of 6 runs early before (-91 us); 0 of 6 now (the least late sample -0.7 us) |
+| `net_test`, `device_test` | The same output except timing lines and the instance size in `device_test` (44,992 to 61,392 bytes). Their fits are LATE or UNBIASED. `test_dpx`, `test_dataset`, `test_rigfile_eye`, `test_eye_pupil`, `test_eye_mouse` pass |
+| CI's byte checks (`.github/workflows/ci.yml`): `trial_fixation_check --sim` (3 variants), `trial_eeg_triggers --sim`, `eye_mouse_gaze --sim`, `response_lag --sim` | The same CSV bytes and exit codes as v0.11.0; only the timing lines of the console output differ |
+
+`net_test`'s rate check (`ynet` LSL inlet, UNBIASED, -50 ppm) used a
+fixed bound. It now uses the fit's own unit: the spread over the x
+spread of the points, 3 units at most. Over 100 seeds the error was
+-16.8 to +11.3 ppm, a unit 4.6 to 14.7 ppm, at most 1.71 units. The fit
+change does not move it (UNBIASED).
+
+The struct grows by 16 KB: `yrt_fit` 37,408 to 53,808 bytes,
+`ydev_device` 44,992 to 61,392, `ydpx_dev` 44,656 to 61,056,
+`ynet_inlet` 160,048 to 192,848 and `yeye_tracker` 351,712 to 384,512.
+
+### Tests and mutants
+
+`test_fit_range` (the brute force), `test_fit_bracket_early` (±500 ppm,
+the slope before the span never worse than the nominal),
+`test_fit_empty_range`, `test_fit_quantum`, and a check of the BRACKET
+CLOCK record's lower bound in `test_fit_records`. Mutants `fit-18` to
+`fit-27` (the range's end instead of its middle, the hull orientations,
+the walks' moves, the lowest lower bound, the quantum ignored, the offset
+from the whole window, an empty range used, the record's bound) and
+`eye-72` (EyeLink's quantum not set): all killed; 27 of 27 fit mutants.
 
 ## Per-user folders (v0.7.0)
 
@@ -1186,8 +1432,8 @@ full rig's load of about 100 records a frame.
 
 ## Bindings
 
-`ysp-rt` (Python, `import ysp.rt`, 0.11.0.3) and `ysp_rt` (MATLAB and
-Octave, MEX 2.0.0) give a PsychoPy or Psychtoolbox experiment the clock of the ysp data
+`ysp-rt` (Python, `import ysp.rt`, 0.12.0.4) and `ysp_rt` (MATLAB and
+Octave, MEX 2.1.0) give a PsychoPy or Psychtoolbox experiment the clock of the ysp data
 and devices, and give analysis code the device clock fit. Times are seconds;
 `now_ns()`, `Corr.t_ns`, `Fit.map_ns()` and their MEX equivalents give the
 exact ns. The reference is in
@@ -1201,7 +1447,7 @@ exact ns. The reference is in
 | Clock | `now()`, `now_ns()`, `real_now()`, `clock_info()`, `describe()` | `'now'`, `'now_ns'`, `'real_now'`, `'clock_info'`, `'describe'`, `'constants'` |
 | Waits | `sleep_until(t, spin)`, `sleep(duration, spin)`, `spin_until(t)`, `thread_cleanup()` | `'sleep_until'`, `'sleep'`, `'spin_until'` |
 | Correlation | `correlate(read, edge=, tries=, timeout=)`, `read` a Python callable | `'correlate', fn, opts`, `fn` a function handle |
-| Device clock fit | `Fit(mode, tick=, bits=, ...)`: `add()`, `map()`, `map_ns()`, `unwrap()`, `info()` | `'fit_open'`, `'fit_add'`, `'fit_map'`, `'fit_unwrap'`, `'fit_info'`, `'fit_close'`; vectors |
+| Device clock fit (`quantum`: v0.12.0, `ysp-rt` 0.12.0.4, MEX 2.1.0) | `Fit(mode, tick=, bits=, ...)`: `add()`, `map()`, `map_ns()`, `unwrap()`, `info()` | `'fit_open'`, `'fit_add'`, `'fit_map'`, `'fit_unwrap'`, `'fit_info'`, `'fit_close'`; vectors |
 | Virtual clock | `virtual_begin(t0)`, `virtual_end()`, `is_virtual()` | `'virtual_begin'`, `'virtual_end'`, `'is_virtual'` |
 | Per-user folders | `user_dir(kind, subdir)` | `'user_dir'` |
 | Scheduling rung | `Policy` (an `IntEnum` of `yrt_policy`, for `ysp.quest`, `ysp.aep`, `ysp.serial` and `ysp.parallel`) | none |
@@ -1304,6 +1550,8 @@ Decisions:
 | WSL2 Ubuntu 22.04, CPython 3.12.14, gcc 11.4 | The same: 27 passed; 25 passed and 2 skipped alone. `-Wall -Wextra -Wconversion` clean on the extension |
 | MATLAB R2023a Update 6 (MSVC 2022), `test_mex_rt.m` | PASS (73 checks) |
 | Octave 10.1.0 (MinGW), `test_mex_rt.m` | PASS (73 checks) |
+| Linux desktop (i5-14500), CPython 3.12, gcc 12.2, `ysp-rt` 0.12.0.4 | 39 passed, 2 skipped (the agreement checks); stubtest clean |
+| MATLAB R2024a, Linux desktop, MEX 2.1.0 | PASS (92 checks) |
 
 Not run: macOS; MATLAB and Octave on Linux (CI runs both); the
 cibuildwheel jobs.

@@ -1,6 +1,6 @@
 # ysp/dpx.h
 
-Status: v0.1.2, 2026-12-13. The device side of VPixx hardware (DATAPixx 1,
+Status: v0.2.1, 2026-12-16 (documentation only: the instance is about 61 KB with ysp/rt.h 0.12.0's fit); v0.1.2, 2026-12-13. The device side of VPixx hardware (DATAPixx 1,
 2 and 3, VIEWPixx, the PROPixx and its controller, the TRACKPixx host
 device) on the ysp_rt clock, with VPixx's libdpx loaded at run time. This
 is rank 8 of `docs/devices_spec.md` section 14.1 and its VPixx rows in

@@ -46,8 +46,10 @@ id = "fit-03"
 name = "offset from the whole window"
 test = "fit"
 why = "Before the slope is fitted, an offset from old points carries the drift the nominal slope ignores."
-find = '            if (f->py[(i + i0) % N] < from) continue;'
-replace = '            (void)from;'
+find = '''            if (f->py[(i + i0) % N] < from) continue;
+            if (YRT__Y(i) < a) { a = YRT__Y(i); lo = i; }'''
+replace = '''            (void)from;
+            if (YRT__Y(i) < a) { a = YRT__Y(i); lo = i; }'''
 
 [[mutant]]
 id = "fit-04"
@@ -145,8 +147,8 @@ id = "fit-15"
 name = "slope at once"
 test = "fit"
 why = "A slope from a short span is worse than the drift it corrects (ysp/audio.h measured it)."
-find = '    if (n >= 2 && f->py[il] - y0 >= f->d.slope_span_ns) {'
-replace = '    if (n >= 2) {'
+find = '    bool    span = n >= 2 && f->py[il] - y0 >= f->d.slope_span_ns;'
+replace = '    bool    span = n >= 2;'
 
 [[mutant]]
 id = "fit-16"
@@ -164,6 +166,89 @@ why = "Held pairs that a normal pair contradicts were outliers; kept, they could
 find = '''        f->rejected += (uint32_t)f->pend_n;
         f->pend_n = 0;'''
 replace = '''        f->rejected += (uint32_t)f->pend_n;'''
+
+# --- BRACKET's range of slopes (v0.12.0) -------------------------------------
+
+[[mutant]]
+id = "fit-18"
+name = "the range's top, not its middle"
+test = "fit"
+why = "The middle of the range is at most half its width from the true slope; an end can be the whole width off."
+find = '                b = 0.5 * (bmin + bmax);'
+replace = '                b = bmax;'
+
+[[mutant]]
+id = "fit-19"
+name = "before the span, the far end"
+test = "fit"
+why = "The end nearest the nominal is never farther from the truth than the nominal; the far end can be."
+find = '                b = bmin > 0.0 ? bmin : bmax;'
+replace = '                b = bmin > 0.0 ? bmax : bmin;'
+
+[[mutant]]
+id = "fit-20"
+name = "lower hull of the lower bounds"
+test = "fit"
+why = "The line runs over every lower bound: only their upper hull constrains it."
+find = '                if ((x2 - x1) * (y3 - y1) - (y2 - y1) * (x3 - x1) >= 0.0) m--; else break;'
+replace = '                if ((x2 - x1) * (y3 - y1) - (y2 - y1) * (x3 - x1) <= 0.0) m--; else break;'
+
+[[mutant]]
+id = "fit-21"
+name = "the bucket's lowest lower bound"
+test = "fit"
+why = "Each bucket keeps its highest bracket start: a lower one widens the range for nothing."
+find = '                (double)(y - w - f->quantum - f->ly[i]) > (double)(x - f->lx[i]) * f->d.ns_per_tick) {'
+replace = '                (double)(y - w - f->quantum - f->ly[i]) < (double)(x - f->lx[i]) * f->d.ns_per_tick) {'
+
+[[mutant]]
+id = "fit-22"
+name = "desc.quantum_ns ignored"
+test = "fit"
+why = "A reply in whole ms of a ns clock stands for a time up to 1 ms later; with one tick the range is empty."
+find = '    if (f->d.quantum_ns > f->quantum) f->quantum = f->d.quantum_ns;'
+replace = '    (void)0;'
+
+[[mutant]]
+id = "fit-23"
+name = "the walk to the top moves the wrong hull"
+test = "fit"
+why = "Past a break the vertex whose edge made it changes; moving the other one finds a wrong root."
+find = '            if (s1 >= s2) ju--; else jl++;'
+replace = '            if (s1 >= s2) jl++; else ju--;'
+
+[[mutant]]
+id = "fit-24"
+name = "the walk to the bottom moves the wrong hull"
+test = "fit"
+why = "As fit-23, from the bottom."
+find = '            if (s1 <= s2) ju++; else jl--;'
+replace = '            if (s1 <= s2) jl--; else ju++;'
+
+[[mutant]]
+id = "fit-25"
+name = "before the span, the offset from the whole window"
+test = "fit"
+why = "Before the span the slope may still be off; an offset from old points carries that error to the newest one."
+find = '''                    if (f->py[(i + i0) % N] < from) continue;
+                    v = YRT__Y(i) - b * YRT__X(i);'''
+replace = '''                    v = YRT__Y(i) - b * YRT__X(i);'''
+
+[[mutant]]
+id = "fit-26"
+name = "an empty range used"
+test = "fit"
+why = "An empty range means the brackets contradict the quantum: its middle is no slope, LATE's estimator is."
+find = '        if (ok && bmin <= bmax && bmax - bmin < inf) {'
+replace = '        if (bmax - bmin < inf) {'
+
+[[mutant]]
+id = "fit-27"
+name = "the CLOCK record without the lower bound"
+test = "fit"
+why = "An offline refit of a BRACKET session needs each bucket's lower bound."
+find = '            ev.u.i64[4] = f->ly[i];'
+replace = '            ev.u.i64[4] = 0;'
 
 # --- per-user folders (v0.7.0) ---------------------------------------------------
 

@@ -1,4 +1,4 @@
-/* ysp/eye.h - v0.6.4 - public domain single-header eye-tracker glue
+/* ysp/eye.h - v0.6.5 - public domain single-header eye-tracker glue
  *
  *   One API for eye trackers, with backends: SR Research EyeLink, Pupil
  *   Labs Neon, Pupil Labs Core, a mouse emulation and a webcam. A tracker instance connects, says
@@ -31,7 +31,7 @@
  *       #define YSP_EYE_IMPLEMENTATION
  *       #include "ysp/eye.h"
  *
- *       static yeye_tracker eye;                        // about 350 KB
+ *       static yeye_tracker eye;                        // about 385 KB
  *       static unsigned char mem[YEYE_STREAM_BYTES(8192)];
  *       static yeye_stream samples;
  *       yeye_stream_init(&samples, mem, sizeof mem);
@@ -253,9 +253,12 @@
  *              Pupil Remote's 't'). BRACKET mode: pairs wider than
  *              max_width_ns refused (EyeLink 2 ms, Neon 20 ms for Wi-Fi,
  *              Core 5 ms; docs/eye.md says why, and a device run sets the
- *              final values); per 200 ms bucket the least late pair wins, which
- *              also removes the reply's 1 ms quantization once the pairs
- *              cover its phase. clock_id = desc.device
+ *              final values); per 200 ms bucket the least late pair is
+ *              the upper point and the highest start minus the reply's
+ *              quantum (yrt_fit_desc.quantum_ns: 1 ms for EyeLink and
+ *              Neon) the lower one; the slope is the middle of the range
+ *              that fits between them (ysp/rt.h 0.12.0; docs/rt.md,
+ *              "Quantized replies"). clock_id = desc.device
  *     SDK      the vendor library's own estimate of the tracker clock
  *              (EyeLink: eyelink_tracker_double_usec(), the local clock
  *              plus the library's offset), paired with the ysp_rt time
@@ -680,6 +683,14 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.6.5 - The BRACKET fit gets the backend's reply quantum
+ *          (yrt_fit_desc.quantum_ns: 1 ms for EyeLink and Pupil Neon), so
+ *          ysp/rt.h 0.12.0 fits the slope from the range between the
+ *          bracket ends and starts instead of the hull edge, which with
+ *          whole-ms replies could be tens of ppm off and run early past
+ *          the newest point. Needs ysp/rt.h 0.12.0. The instance is about
+ *          385 KB (two fits, 16 KB more each). docs/rt.md, "Quantized
+ *          replies", has the numbers.
  *   v0.6.4 - The internal sleep (yeye__nap) calls ysp/rt.h 0.11.0's
  *          yrt_real_sleep_until(), not rt.h's internal wait, which only
  *          the same translation unit could reach. The same wait on either
@@ -960,8 +971,8 @@
 
 #define YEYE_VERSION_MAJOR 0
 #define YEYE_VERSION_MINOR 6
-#define YEYE_VERSION_PATCH 4
-#define YEYE_VERSION_STRING "0.6.4"
+#define YEYE_VERSION_PATCH 5
+#define YEYE_VERSION_STRING "0.6.5"
 
 #include "ysp/rt.h"
 #include "ysp/input.h"
@@ -1383,7 +1394,7 @@ typedef struct yeye__tgt {
 
 typedef union yeye__mem64 { unsigned char b[64]; void* p; int64_t i; double f; } yeye__mem64;
 
-/* The instance. About 350 KB: static storage. Treat as opaque. */
+/* The instance. About 385 KB: static storage. Treat as opaque. */
 typedef struct yeye_tracker {
     yeye_desc        d;
     const void*      be;             /* the backend's table                   */
@@ -1742,8 +1753,8 @@ static inline bool yeye_sdl_camera_event(yeye_tracker* e, yeye_sdl_camera* c, co
     #define YSP_RT_IMPLEMENTATION
     #include "ysp/rt.h"
 #endif
-#if YRT_VERSION_MAJOR == 0 && YRT_VERSION_MINOR < 11
-    #error "ysp/eye.h needs ysp/rt.h 0.11.0 or later (yrt_real_sleep_until)"
+#if YRT_VERSION_MAJOR == 0 && YRT_VERSION_MINOR < 12
+    #error "ysp/eye.h needs ysp/rt.h 0.12.0 or later (yrt_fit_desc.quantum_ns)"
 #endif
 
 #include <string.h>
@@ -10152,6 +10163,8 @@ static void yeye__fits_open(yeye_tracker* e) {
     fd.clock_id = e->d.device;
     fd.max_width_ns = e->d.max_width_ns;
     fd.ring = e->d.ring;
+    /* a reply in whole ms: the slope's range needs it (ysp/rt.h v0.12.0) */
+    fd.quantum_ns = e->be ? yeye__be(e)->quantum_ns : 0;
     (void)yrt_fit_open(&e->bracket, &fd);
     /* the SDK's estimate "will never decrease, but may jump forwards
      * sometimes or 'freeze' for a few milliseconds", perturbed by link
@@ -10160,6 +10173,7 @@ static void yeye__fits_open(yeye_tracker* e) {
     fd.mode = YRT_FIT_LATE;
     fd.clock_id = 0x10000u + e->d.device;
     fd.max_width_ns = 0;
+    fd.quantum_ns = 0;
     (void)yrt_fit_open(&e->sdk, &fd);
     yrt_fit_get(&e->bracket, &e->st.bracket);
     yrt_fit_get(&e->sdk, &e->st.sdk);

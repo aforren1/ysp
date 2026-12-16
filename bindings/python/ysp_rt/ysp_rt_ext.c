@@ -338,21 +338,21 @@ static PyObject* mod_user_dir(PyObject* self, PyObject* args, PyObject* kw) {
 
 typedef struct {
     PyObject_HEAD
-    yrt_fit fit;   /* about 40 KB, inside the object: nothing else allocates */
+    yrt_fit fit;   /* about 54 KB, inside the object: nothing else allocates */
 } FitObject;
 
 #define AS_FIT(o) (&((FitObject*)(o))->fit)
 
 static int Fit_init(PyObject* self, PyObject* args, PyObject* kw) {
     static char* kws[] = { "mode", "tick", "bits", "bucket", "slope_span", "restart",
-                           "restart_hold", "max_width", NULL };
+                           "restart_hold", "max_width", "quantum", NULL };
     PyObject* mode;
     double tick = 0;
     unsigned int bits = 0;
-    PyObject *bucket = NULL, *span = NULL, *restart = NULL, *hold = NULL, *maxw = NULL;
+    PyObject *bucket = NULL, *span = NULL, *restart = NULL, *hold = NULL, *maxw = NULL, *quantum = NULL;
     yrt_fit_desc d;
-    if (!PyArg_ParseTupleAndKeywords(args, kw, "O|$dIOOOOO:Fit", kws, &mode, &tick, &bits, &bucket,
-                                     &span, &restart, &hold, &maxw))
+    if (!PyArg_ParseTupleAndKeywords(args, kw, "O|$dIOOOOOO:Fit", kws, &mode, &tick, &bits, &bucket,
+                                     &span, &restart, &hold, &maxw, &quantum))
         return -1;
     memset(&d, 0, sizeof d);
     if (ysp_penum_arg(&rt_fit_mode, mode, "mode", &d.mode) < 0) return -1;
@@ -367,6 +367,7 @@ static int Fit_init(PyObject* self, PyObject* args, PyObject* kw) {
     if (restart && rt_seconds(restart, "restart", 0, &d.restart_ns) < 0) return -1;
     if (hold && rt_seconds(hold, "restart_hold", 0, &d.restart_hold_ns) < 0) return -1;
     if (maxw && rt_seconds(maxw, "max_width", 0, &d.max_width_ns) < 0) return -1;
+    if (quantum && rt_seconds(quantum, "quantum", 0, &d.quantum_ns) < 0) return -1;
     if (!yrt_fit_open(AS_FIT(self), &d)) {
         PyErr_SetString(PyExc_ValueError, yrt_fit_error(AS_FIT(self)));
         return -1;
@@ -489,10 +490,11 @@ static PyType_Slot Fit_slots[] = {
     { Py_tp_methods, Fit_methods },
     { Py_tp_new, (void*)PyType_GenericNew },
     { Py_tp_doc, (void*)"Fit(mode, *, tick, bits=0, bucket=0.2, slope_span=5, restart=0.05, "
-                        "restart_hold=1, max_width=0.0013)\n--\n\nMap a device's clock to now() seconds "
+                        "restart_hold=1, max_width=0.0013, quantum=0)\n--\n\nMap a device's clock to now() seconds "
                         "(yrt_fit). mode is a FitMode; tick is the "
                         "nominal tick in seconds; bits the counter's width (32 for a uint32 timer, "
-                        "0 = no wrap). One thread at a time." },
+                        "0 = no wrap); quantum (BRACKET) a reply's resolution in seconds when coarser "
+                        "than the tick (1e-3 for whole ms; 0 = one tick). One thread at a time." },
     { 0, NULL }
 };
 
@@ -595,7 +597,7 @@ PyMODINIT_FUNC PyInit_rt(void) {
     /* .3: the CPython 3.11 floor (binding change 3, 2026-12-15); .2: DirKind,
      * FitMode and FitFlag, members only (binding change 2, 2026-12-14); .1 was
      * the Policy class */
-    if (PyModule_AddStringConstant(m, "__version__", YRT_VERSION_STRING ".3") < 0) goto fail;
+    if (PyModule_AddStringConstant(m, "__version__", YRT_VERSION_STRING ".4") < 0) goto fail;
     if (rt_add_obj(m, "DEFAULT_SPIN", rt_s(YRT_DEFAULT_SPIN_NS)) < 0 ||
         rt_add_obj(m, "VIRTUAL_T0", rt_s(YRT_VIRTUAL_T0_NS)) < 0)
         goto fail;

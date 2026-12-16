@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ysp-device"
-version = "0.6.0"  # ysp/device.h v0.6.0 (2026-12-16): match keys escape '%', ':' (not in the location), spaces, control and high bytes as %XX (list_ports() keys, key_match()); no binding change; 0.5.2.3: binding change (2026-12-15): the CPython 3.11 floor; 0.5.2.2: ysp/device.h v0.5.2, binding change 2 (Kind.user(n) in and out; 1: enums as members only, the stub; 0.5.1.1 was v0.5.1 with the CPython 3.10 floor); tests/test_device.py checks it against __version__
+version = "0.6.1"  # ysp/device.h v0.6.1 (2026-12-16): documentation only (the instance about 61 KB with ysp/rt.h 0.12.0); no binding change; 0.6.0 (2026-12-16): match keys escape '%', ':' (not in the location), spaces, control and high bytes as %XX (list_ports() keys, key_match()); no binding change; 0.5.2.3: binding change (2026-12-15): the CPython 3.11 floor; 0.5.2.2: ysp/device.h v0.5.2, binding change 2 (Kind.user(n) in and out; 1: enums as members only, the stub; 0.5.1.1 was v0.5.1 with the CPython 3.10 floor); tests/test_device.py checks it against __version__
 description = "Response boxes, trigger boxes and boards as events on the ysp_rt clock, and trigger outputs"
 readme = "README.md"
 requires-python = ">=3.11"

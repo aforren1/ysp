@@ -12,7 +12,7 @@ function test_mex_rt()
     addpath(here);
     [bv, hv] = ysp_rt('version');
     fprintf('ysp_rt %s (ysp/rt.h %s)\n', bv, hv);
-    check(strcmp(bv, '2.0.0') && strcmp(hv, '0.11.0'), 'versions');
+    check(strcmp(bv, '2.1.0') && strcmp(hv, '0.12.0'), 'versions');
 
     test_clock();
     test_waits();
@@ -170,6 +170,17 @@ function test_fit()
     info = ysp_rt('fit_info', h);
     c = ysp_rt('constants');
     check(bitand(f(1), c.FitFlag.POINT) && f(2) == c.FitFlag.REJECTED && info.rejected == 1, 'bracket refuses a wide pair');
+    ysp_rt('fit_close', h);
+
+    % 2.1.0: a ns clock that answers in whole ms, 30 ppm fast, every 25 ms
+    expect_error('ysp_rt:arg', @() ysp_rt('fit_open', struct('mode', 'bracket', 'tick', 1e-9, 'quantum', -1)));
+    h = ysp_rt('fit_open', struct('mode', 'bracket', 'tick', 1e-9, 'quantum', 1e-3));
+    i = 0:399;
+    t = 100 + i * 0.025 + mod(i, 7) * 0.0011;
+    tk = floor((t - 0.0001) * 1e9 * (1 + 30e-6) / 1e6) * 1e6;
+    ysp_rt('fit_add', h, uint64(tk), t, repmat(0.0003, 1, 400));
+    info = ysp_rt('fit_info', h);
+    check(info.slope && abs(info.ppm + 30 / (1 + 30e-6)) < 10, 'bracket quantum: the slope from 1 ms replies');
     ysp_rt('fit_close', h);
 
     % a counter reset starts a new epoch
