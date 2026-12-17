@@ -732,8 +732,8 @@ name = "a read in the simulation waits"
 test = "eye"
 why = "v0.7.0: libeyelink_core's simulation never answers a read; the caller waits its whole timeout for nothing."
 find = """    if (e->d.dummy) return YEYE_ERR_NA;
-    snprintf(buf, sizeof buf, "%s", name);"""
-replace = """    snprintf(buf, sizeof buf, "%s", name);"""
+    if (yeye__join(buf, sizeof buf, name, "", "") < 0) return YEYE_ERR_ARG;"""
+replace = """    if (yeye__join(buf, sizeof buf, name, "", "") < 0) return YEYE_ERR_ARG;"""
 
 [[mutant]]
 id = "eye-77"
@@ -773,11 +773,11 @@ replace = """    yeye__set_state(e, YEYE_CLOSED, YEYE_WHY_STOP);"""
 id = "eye-81"
 name = "desc.eyelink_restore read after eye.h's own command"
 test = "eye"
-why = "v0.7.0: the core's read after the connect sees the screen_pixel_coords eye.h just sent, not the tracker's own value."
-find = """    /* before any command of ours: the tracker's own values */
-    yeye__save(e);
-"""
-replace = ""
+why = "v0.7.0: the read after eye.h's commands sees the screen_pixel_coords eye.h just sent, not the tracker's own value. v0.8.1: the save and EyeLink's setup are in yeye__conn_setup()."
+find = """    yeye__save(e);
+    if (be->setup && !yeye__stopping(e)) be->setup(e);"""
+replace = """    if (be->setup && !yeye__stopping(e)) be->setup(e);
+    yeye__save(e);"""
 
 [[mutant]]
 id = "eye-82"
@@ -803,8 +803,8 @@ name = "a name that was not read written back"
 test = "eye"
 why = "v0.7.0: \"no_such_variable = Unknown Variable Name\" would go to the tracker."
 find = """        if (e->rs_rc[k] != YEYE_OK) continue;
-        yeye__restore_value"""
-replace = """        yeye__restore_value"""
+        /* the save refused"""
+replace = """        /* the save refused"""
 
 [[mutant]]
 id = "eye-85"
@@ -812,9 +812,9 @@ name = "numbers between commas written back as read"
 test = "eye"
 why = "v0.7.0: the SDK's numeric commands separate numbers with spaces; commas there are not shown to work."
 find = """    if (numbers && commas)
-        for (i = 0; out[i]; i++)"""
+        for (i = 0; v[i]; i++)"""
 replace = """    if (0)
-        for (i = 0; out[i]; i++)"""
+        for (i = 0; v[i]; i++)"""
 
 [[mutant]]
 id = "eye-86"
@@ -836,9 +836,9 @@ replace = ""
 id = "eye-88"
 name = "a value too long for a command kept"
 test = "eye"
-why = "v0.7.0: \"name = value\" past 240 characters would be cut and written back wrong."
-find = """        if (rc == YEYE_OK && (strlen(r) >= YEYE_EYELINK_VALUE_MAX || strlen(e->rs_name[k]) + 3 + strlen(r) >= YEYE_TEXT_MAX))"""
-replace = """        if (rc == YEYE_OK && strlen(r) >= YEYE_EYELINK_VALUE_MAX)"""
+why = "v0.7.0: \"name = value\" past 240 characters would be cut and written back wrong. v0.8.1: the check is in yeye__restore_cmd()."
+find = """        if (rc == YEYE_OK && yeye__restore_cmd(e->rs_name[k], r, text) < 0) rc = YEYE_ERR_ARG;"""
+replace = """        (void)text;"""
 
 [[mutant]]
 id = "eye-89"
@@ -3173,10 +3173,8 @@ id = "pupil-49"
 name = "a notification's topic without notify."
 test = "pupil_live"
 why = "v0.7.0: Capture's plugins subscribe to notify.<subject>; another topic is forwarded and never handled."
-find = '''    snprintf(topic, sizeof topic, "notify.%s", subject);
-    b->cmd_reply[0] = '\0';'''
-replace = '''    snprintf(topic, sizeof topic, "%s", subject);
-    b->cmd_reply[0] = '\0';'''
+find = '''    if (yeye__join(topic, sizeof topic, "notify.", subject, "") < 0) return YEYE_ERR_ARG;'''
+replace = '''    if (yeye__join(topic, sizeof topic, "", subject, "") < 0) return YEYE_ERR_ARG;'''
 
 [[mutant]]
 id = "pupil-50"
@@ -3234,9 +3232,9 @@ id = "mouse-54"
 name = "a notification on the emulation refused"
 test = "mouse"
 why = "v0.7.0: a Pupil Core program run on the emulation would fail at its first notification."
-find = '''    NULL, yeye__mb_notify
+find = '''    NULL, yeye__mb_notify, NULL
 };'''
-replace = '''    NULL, NULL
+replace = '''    NULL, NULL, NULL
 };'''
 
 [[mutant]]
@@ -3252,12 +3250,12 @@ id = "eye-93"
 name = "a refused connect command fails the connect"
 test = "eye"
 why = "v0.7.0: one setting a tracker version does not know would keep the session from ever reaching RUNNING, and from coming back after a link loss."
-find = '''    e->cc_ran = e->cc_n;
-    return rc;'''
-replace = '''    e->cc_ran = e->cc_n;
-    for (k = 0; k < e->cc_n; k++)
-        if (e->cc_rc[k] != YEYE_OK) return YEYE_ERR_TRACKER;
-    return rc;'''
+find = '''    e->cc_ran = k;
+}'''
+replace = '''    e->cc_ran = k;
+    for (k = 0; k < e->cc_ran; k++)
+        if (e->cc_rc[k] != YEYE_OK) e->conn_rc = YEYE_ERR_TRACKER;
+}'''
 
 [[mutant]]
 id = "eye-94"
@@ -3273,19 +3271,19 @@ name = "connect commands not logged"
 test = "eye"
 why = "v0.7.0: the session's log would not say which settings the tracker had."
 find = '''    if (e->cc_ran) {
-        int k, failed = 0;'''
+        int failed = 0;'''
 replace = '''    e->cc_ran = 0;
     if (e->cc_ran) {
-        int k, failed = 0;'''
+        int failed = 0;'''
 
 [[mutant]]
 id = "eye-96"
 name = "connect commands at the first connect only"
 test = "eye"
 why = "v0.7.0: a tracker that restarted while the link was down would run the rest of the session without the settings."
-find = '''    for (k = 0; k < e->cc_n; k++)
+find = '''    for (k = 0; k < e->cc_n && !yeye__stopping(e); k++)
         e->cc_rc[k] = yeye__cmd_wait('''
-replace = '''    for (k = 0; k < e->cc_n && !e->st.opens; k++)
+replace = '''    for (k = 0; k < e->cc_n && !yeye__stopping(e) && !e->st.opens; k++)
         e->cc_rc[k] = yeye__cmd_wait('''
 
 [[mutant]]
@@ -3330,3 +3328,115 @@ test = "eye"
 why = "v0.7.0: the 17th command would be written past the copies."
 find = '''            if (k == YEYE_COMMANDS_MAX) YEYE__FAIL("desc.commands: at most %d commands", YEYE_COMMANDS_MAX);'''
 replace = ''''''
+
+[[mutant]]
+id = "eye-102"
+name = "a command of 241 characters taken"
+test = "eye"
+why = "v0.8.1: yeye__join() would take a text one byte past its buffer: the 241-character restore command would be saved as OK, its NUL written past text[]."
+find = """    if (na + nb + nc >= cap) {"""
+replace = """    if (na + nb + nc > cap) {"""
+
+[[mutant]]
+id = "eye-103"
+name = "a restore command cut, not refused"
+test = "eye"
+why = "v0.8.1: the 241-character restore command would go to the tracker cut to 240, setting another value."
+find = """    if (na + nb + nc >= cap) {
+        out[0] = '\\0';
+        return -1;
+    }"""
+replace = """    if (na + nb + nc >= cap) {
+        size_t m = cap - 1;
+        nc = 0;
+        if (na > m) na = m;
+        if (nb > m - na) nb = m - na;
+        nc = m - na - nb < strlen(c) ? m - na - nb : strlen(c);
+        memcpy(out, a, na);
+        memcpy(out + na, b, nb);
+        memcpy(out + na + nb, c, nc);
+        out[m] = '\\0';
+        return (int)m;
+    }"""
+
+[[mutant]]
+id = "eye-104"
+name = "the save reads on after the close began"
+test = "eye"
+why = "v0.8.1 (review of v0.7.0): yeye_close() during the first connect would wait for every read, up to 16 x 500 ms."
+find = """        if (yeye__stopping(e)) {
+            /* the close came: not read, so not written back */
+            e->rs_val[k][0] = '\\0';
+            e->rs_rc[k] = YEYE_ERR_STATE;
+            continue;
+        }
+"""
+replace = ""
+
+[[mutant]]
+id = "eye-105"
+name = "the connect's commands sent on after the close began"
+test = "eye"
+why = "v0.8.1 (review of v0.7.0): yeye_close() during a connect would wait for every desc.commands entry, up to 16 x 500 ms (EyeLink) or 16 x 2 s (Core)."
+find = """    for (k = 0; k < e->cc_n && !yeye__stopping(e); k++)"""
+replace = """    for (k = 0; k < e->cc_n; k++)"""
+
+[[mutant]]
+id = "eye-106"
+name = "a connect the close ended goes unlogged"
+test = "eye"
+why = "v0.8.1 (review of v0.7.0): the reads and commands of a connect the reader never took had no SAVE or CONNECT records, and its values were not written back (rs_saved stayed 0)."
+find = """            yeye__conn_records(e, yeye__now(e));
+            if (e->rs_saved)"""
+replace = """            if (e->rs_saved)"""
+
+[[mutant]]
+id = "eye-107"
+name = "a written-back reconnect also logged as link down"
+test = "eye"
+why = "v0.8.1 (review of v0.7.0): the log said both that the values went back and that they did not."
+find = """    } else if (e->rs_saved && !restored) {"""
+replace = """    } else if (e->rs_saved) {"""
+
+[[mutant]]
+id = "eye-108"
+name = "the restore trusts eye.h's record state only"
+test = "eye"
+why = "v0.8.1 (review of v0.7.0): a recording the operator started is not stopped, and the tracker refuses the sample_rate written back."
+find = """    if (!recording && be->record_poll && be->record_poll(e) == 1) recording = 1;
+"""
+replace = ""
+
+[[mutant]]
+id = "eye-109"
+name = "an empty value written back"
+test = "eye"
+why = "v0.8.1 (review of v0.7.0): \"name = \" is not the setting that was read."
+find = """    if (i == n) return -1;   /* empty or blank */
+"""
+replace = ""
+
+[[mutant]]
+id = "eye-110"
+name = "a value with a control byte written back"
+test = "eye"
+why = "v0.8.1 (review of v0.7.0): a CR in the value would split the command on the tracker."
+find = """        if ((unsigned char)value[i] < 0x20 || (unsigned char)value[i] == 0x7f) return -1;"""
+replace = """        if ((unsigned char)value[i] == 0x7f) return -1;"""
+
+[[mutant]]
+id = "eye-111"
+name = "a line end at a value's end kept"
+test = "eye"
+why = "v0.8.1: a reply that ends with a line end would be refused (or sent with it): not one line."
+find = """    while (n > 0 && (value[n - 1] == '\\n' || value[n - 1] == '\\r')) n--;
+"""
+replace = ""
+
+[[mutant]]
+id = "eye-112"
+name = "a value of spaces only written back"
+test = "eye"
+why = "v0.8.1 (review of 0.8.1): \"name =    \" is not the setting that was read; only an empty value would be refused."
+find = """    for (i = 0; i < n && value[i] == ' '; i++) {}"""
+replace = """    for (i = 0; i < n && 0; i++) {}"""
