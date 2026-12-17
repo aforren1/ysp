@@ -246,3 +246,11 @@ test = "real"
 why = "The mouse emulation's lost track is the only way to test signal_lost with no tracker."
 find = '''in->control == 2 ? YEYE_FEED_LOST : 0u'''
 replace = '''0u'''
+
+[[mutant]]
+id = "dv-gz-3"
+name = "the mouse emulation's buttons with no gaze role"
+test = "devices"
+why = "A right-click response would write a blink into the tracker's stream."
+find = '''        x->feed_buttons = d->gaze_events;'''
+replace = '''        x->feed_buttons = true;'''

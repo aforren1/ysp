@@ -347,6 +347,9 @@ typedef struct pl_v2_session {
         int tracker;           /* the definition's device role it reads       */
         bool pend;             /* both: a sample's first eye, held for its   */
         yin_event pend_ev;     /* second (the two can reach two polls)       */
+        int64_t pend_poll;     /* the poll that held it (S->n_polls)         */
+        int64_t one_eye;       /* both: samples fed with one eye             */
+        int64_t before_start;  /* samples stamped before the first poll      */
         int64_t losses;        /* PROXIMITY 0 of the role's eye              */
         double cx, cy;         /* the display's center, tracker px           */
     }* sig;
@@ -355,6 +358,12 @@ typedef struct pl_v2_session {
     yin_event* live; int n_live, live_next, cap_live;   /* raw mouse samples */
     yrsp_input* keys; int n_keys, cap_keys;   /* every input, for the collectors */
     int64_t live_poll;         /* when this frame's poll started: P          */
+    int64_t n_polls;           /* polls so far; the first starts the run     */
+    int64_t run_t0;            /* the first poll's P: gaze before it is old  */
+    bool gaze;                 /* a gaze role reads a tracker                */
+    uint32_t bridge_over0;     /* the bridge's overwrites before the run     */
+    bool split_have;           /* --test-eye-split: a right eye held over    */
+    yin_event split_ev;
     int64_t poll_frame;        /* the frame of the last whole feed           */
     bool bound0;               /* the first binding is complete              */
     int prompted;              /* the role last asked for, -1 none           */
@@ -1965,6 +1974,14 @@ static int v2_binds(pl_player* p, pl_v2* v) {
  * idle desktop); 4 ms, as the raw mouse's, leaves the loaded case room. */
 #define V2_EYE_MOUSE_LATE_NS 4000000LL
 
+/* A test's --test-late or --test-bound names the role: its bound is set */
+static bool v2_test_bound(const pl_player* p, const char* role) {
+    int k;
+    for (k = 0; k < p->args.n_lates; k++) if (strcmp(p->args.lates[k].name, role) == 0) return true;
+    for (k = 0; k < p->args.n_bounds; k++) if (strcmp(p->args.bounds[k].name, role) == 0) return true;
+    return false;
+}
+
 static bool v2_relative(const yexp_sigrole* r) {
     return r->type == YEXP_SIG_POSITION2D_RELATIVE || (r->type == YEXP_SIG_POSITION2D && r->allow_relative);
 }
@@ -1991,7 +2008,9 @@ int pl_v2_sigrole_check(pl_player* p, const yexp_sigrole* r, char* msg, size_t c
             return 1;
         }
         /* a scene camera's gaze is not the display's: ysp/eye.h maps it
-         * only through desc.map, which the player does not build */
+         * only through desc.map, which the player does not build. By the
+         * family, at load (yexp_load()), before the tracker opens: each
+         * backend's units are fixed (eye.h, yeye_info.units) */
         if (sg->units == YRIG_UNITS_DISPLAY_PX && ro &&
             (ro->family_id == YRIG_FAMILY_PUPIL_NEON || ro->family_id == YRIG_FAMILY_PUPIL_CORE)) {
             snprintf(msg, cap, "the rig's eye signal reads '%s', a %s tracker, whose gaze is in its scene camera's units, not the display's: give the signal units device",
@@ -2044,6 +2063,19 @@ int pl_v2_eye_roles(pl_player* p) {
                        "in or both",
                     r->name, sg->role);
             return -1;
+        }
+        if (!p->args.sim && sg->late_ns < 0 && !v2_test_bound(p, r->name)) {
+            /* a tracker's samples come over its link and through its
+             * reader thread: no default holds for every one (docs/player.md,
+             * "Where each bound comes from"); the mouse emulation's is
+             * measured */
+            const yrig_role* ro = yrig_find(p->rig, sg->role);
+            if (!ro || ro->family_id != YRIG_FAMILY_MOUSE) {
+                pl_fail(p, "signal role '%s': the rig's eye signal states no late_s, and the player takes no default for a %s tracker: run once "
+                           "with a large late_s (0.05), then set late_s to the session's late_seen_s plus a margin",
+                        r->name, ro ? ro->family : "");
+                return -1;
+            }
         }
     }
     return 0;
@@ -2099,8 +2131,8 @@ static int v2_rig_signals(pl_player* p) {
         if (sg->adapter == YRIG_ADAPTER_EYE) {
             const yrig_role* ro = yrig_find(p->rig, sg->role);
             float cx = 0, cy = 0;
-            bool test_bound = false;
             g->eye = true;
+            if (S->real) S->gaze = true;
             g->code = sg->eye == YRIG_EYE_LEFT ? YIN_EYE_LEFT : sg->eye == YRIG_EYE_RIGHT ? YIN_EYE_RIGHT : YIN_EYE_BOTH;
             for (k = 0; k < p->def->n_roles; k++)
                 if (strcmp(p->def->roles[k].name, sg->role) == 0) break;
@@ -2111,20 +2143,12 @@ static int v2_rig_signals(pl_player* p) {
             ygfx_center(&p->gfx, &cx, &cy);
             g->cx = cx;
             g->cy = cy;
-            for (k = 0; k < p->args.n_lates; k++) if (strcmp(p->args.lates[k].name, r->name) == 0) test_bound = true;
-            for (k = 0; k < p->args.n_bounds; k++) if (strcmp(p->args.bounds[k].name, r->name) == 0) test_bound = true;
-            if (!test_bound) {
+            /* a real run with no late_s on a tracker other than the mouse
+             * emulation was refused before the devices opened
+             * (pl_v2_eye_roles()) */
+            if (!v2_test_bound(p, r->name)) {
                 if (sg->late_ns >= 0) S->bnd[i] = sg->late_ns;
                 else if (S->real && ro && ro->family_id == YRIG_FAMILY_MOUSE) S->bnd[i] = V2_EYE_MOUSE_LATE_NS;
-                else if (S->real) {
-                    /* a tracker's samples come over its link and through
-                     * its reader thread: no default holds for every one
-                     * (docs/player.md, "Where each bound comes from") */
-                    pl_fail(p, "signal role '%s': the rig's eye signal states no late_s, and the player takes no default for a %s tracker: run once "
-                               "with a large late_s (0.05), then set late_s to the session's late_seen_s plus a margin",
-                            r->name, ro ? ro->family : "");
-                    return -1;
-                }
             }
             continue;
         }
@@ -4082,7 +4106,8 @@ static int v2_live_push(pl_player* p, int r, const yin_event* in, int64_t prev) 
 /* A gaze role of eye both: one sample with the mean of the eyes a tracker
  * sample has. ysp/eye.h sends a sample's left eye, then its right, at one
  * stamp; the right one can reach the next poll, so the left waits for it
- * (the horizon stays before it, v2_horizon()). */
+ * to the end of that poll (v2_gaze_flush(); the horizon stays before it,
+ * v2_horizon()). */
 static int v2_gaze_both(pl_player* p, int r, const yin_event* in, int64_t prev) {
     struct v2_sig* g = &p->v2s->sig[r];
     if (g->pend) {
@@ -4094,12 +4119,31 @@ static int v2_gaze_both(pl_player* p, int r, const yin_event* in, int64_t prev) 
             m.value = 0.5f * (m.value + in->value);
             return v2_live_push(p, r, &m, prev);
         }
-        if (v2_live_push(p, r, &m, prev) < 0) return -1;   /* one eye in that sample */
+        g->one_eye++;   /* one eye in that sample */
+        if (v2_live_push(p, r, &m, prev) < 0) return -1;
     }
     g->pend_ev = *in;
     g->pend_ev.code = YIN_EYE_BOTH;
     g->pend_ev.aux = (uint32_t)in->code;   /* which eye waits */
+    g->pend_poll = p->v2s->n_polls;
     g->pend = true;
+    return 0;
+}
+
+/* After a poll's drain: an eye that a poll before this one held, and this
+ * whole poll did not pair, was a sample with one eye. Not a stamp test: a
+ * tracker's stamp is its device time mapped, ms before the push, so an
+ * eye read at a poll's end has a stamp before that poll's start. */
+static int v2_gaze_flush(pl_player* p, int64_t prev) {
+    pl_v2_session* S = p->v2s;
+    int r;
+    for (r = 0; r < p->def->n_sigroles; r++) {
+        struct v2_sig* g = &S->sig[r];
+        if (!g->pend || g->pend_poll >= S->n_polls) continue;
+        g->pend = false;
+        g->one_eye++;
+        if (v2_live_push(p, r, &g->pend_ev, prev) < 0) return -1;
+    }
     return 0;
 }
 
@@ -4120,6 +4164,9 @@ static int v2_gaze_in(pl_player* p, const yin_event* in, int64_t prev) {
         if (in->type != YIN_SAMPLE) continue;
         took = 1;
         if (!S->bound0) continue;   /* the session starts at the last click */
+        /* a tracker records from its open, and the bridge holds the
+         * samples until the first poll: those are not the run's */
+        if (in->t < S->run_t0) { g->before_start++; continue; }
         if (g->code == YIN_EYE_BOTH) {
             yin_event e = *in;
             if (v2_gaze_both(p, r, &e, prev) < 0) return -1;
@@ -4140,7 +4187,6 @@ int pl_v2_poll_screen(pl_player* p, const yscr_frame* f) {
     SDL_Event ev;
     yrsp_input in;
     int64_t prev;
-    int r0;
     (void)f;
     if (!S || !S->real) return 0;
     if (S->live_next > 0) {
@@ -4151,20 +4197,33 @@ int pl_v2_poll_screen(pl_player* p, const yscr_frame* f) {
     S->n_keys = 0;
     prev = S->live_poll;
     S->live_poll = yrt_now_ns();
-    /* a both role's eye that waited a whole poll for its other eye: the
-     * sample had one eye (the second follows the first by microseconds) */
-    for (r0 = 0; r0 < p->def->n_sigroles; r0++)
-        if (S->sig[r0].pend && S->sig[r0].pend_ev.t < prev) {
-            S->sig[r0].pend = false;
-            if (v2_live_push(p, r0, &S->sig[r0].pend_ev, prev) < 0) return -1;
-        }
+    if (S->n_polls++ == 0) S->run_t0 = S->live_poll;
+    if (S->split_have) {
+        S->split_have = false;
+        if (v2_gaze_in(p, &S->split_ev, prev) < 0) return -1;
+    }
     while (yscr_poll(&p->scr, &ev, NULL)) {
         int r = -1;
         bool raw;
         if (ev.type == SDL_EVENT_MOUSE_REMOVED) v2_mouse_removed(p, (uint32_t)ev.mdevice.which, S->live_poll);
         if (!yscr_event_input(&p->scr, &ev, &in)) continue;
         if (in.kind == YIN_KIND_EYE) {
-            int took = v2_gaze_in(p, &in, prev);
+            int took;
+            if (p->args.eye_split_ns > 0 && in.control == YIN_EYE_GAZE && in.type == YIN_SAMPLE) {
+                /* tests: a stamp mapped from a tracker's clock, and a
+                 * sample's right eye in the next poll when it is the last */
+                in.t -= p->args.eye_split_ns;
+                if (S->split_have) {
+                    S->split_have = false;
+                    if (v2_gaze_in(p, &S->split_ev, prev) < 0) return -1;
+                }
+                if (in.code == YIN_EYE_RIGHT) {
+                    S->split_ev = in;
+                    S->split_have = true;
+                    continue;
+                }
+            }
+            took = v2_gaze_in(p, &in, prev);
             if (took < 0) return -1;
             if (took) continue;
         }
@@ -4194,6 +4253,23 @@ int pl_v2_poll_screen(pl_player* p, const yscr_frame* f) {
         /* taken here, as every sample passes once; a feed with a limit
          * leaves some for the next */
         if (v2_live_push(p, r, &in, prev) < 0) return -1;
+    }
+    if (v2_gaze_flush(p, prev) < 0) return -1;
+    if (S->gaze || S->n_polls == 1) {
+        /* the bridge's store ran full between two polls: gaze samples are
+         * gone, and a gap reads as a lost track (signal_lost), so stop as
+         * for a full poll (v2_live_push()). Before the run's first poll
+         * the tracker filled it while the session started: counted apart */
+        yscr_input_stats st;
+        yscr_get_input_stats(&st);
+        if (S->n_polls == 1) {
+            S->bridge_over0 = st.overwritten;
+        } else if (st.overwritten != S->bridge_over0) {
+            pl_fail(p, "the input bridge lost %u events between two polls (a long frame); a gaze role would read the gap as a lost track, so the "
+                       "session stops rather than lose them",
+                    (unsigned)(st.overwritten - S->bridge_over0));
+            return -1;
+        }
     }
     return 0;
 }
@@ -5451,7 +5527,11 @@ static yjs_value* v2_sigroles_json(pl_player* p, yjs_arena* a) {
             if (S->real) {
                 yjs_set(a, o, "late_seen_s", yjs_new_fixed(a, g->late_max, 9));
                 yjs_set(a, o, "samples", yjs_new_int(a, g->fed));
-                if (g->eye) yjs_set(a, o, "track_losses", yjs_new_int(a, g->losses));
+                if (g->eye) {
+                    yjs_set(a, o, "track_losses", yjs_new_int(a, g->losses));
+                    yjs_set(a, o, "one_eye", yjs_new_int(a, g->one_eye));
+                    yjs_set(a, o, "before_start", yjs_new_int(a, g->before_start));
+                }
                 if (g->eye) {
                     yjs_set(a, o, "mouse", yjs_new(a, YJS_NULL));
                 } else if (g->dev) {
@@ -5516,6 +5596,7 @@ static int v2_bindings_json(pl_player* p, yjs_arena* a) {
         yscr_get_input_stats(&st);
         yjs_set(a, ib, "stored", yjs_new_int(a, st.stored));
         yjs_set(a, ib, "overwritten", yjs_new_int(a, st.overwritten));
+        yjs_set(a, ib, "overwritten_before_start", yjs_new_int(a, S->n_polls > 0 ? S->bridge_over0 : st.overwritten));
         yjs_set(a, ib, "refused", yjs_new_int(a, st.refused));
         yjs_set(a, ib, "lost", yjs_new_int(a, st.lost));
         if (yds_session_set(&p->ds, "input_bridge", ib) < 0) return -1;

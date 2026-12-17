@@ -217,7 +217,7 @@ class Profile:
         """Bind a role (added when new) to a device; drops its latency and bounds, which belonged to the old device, and options of another family. family: a ysp.box.Family, or a Family (lsl, eyelink, pupil_neon, pupil_core, dpx, mouse, webcam)."""
 
     def remove(self, role: str, /) -> bool:
-        """Remove a role; whether it was there."""
+        """Remove a role; True when it was there and went, False when there was none or an eye signal reads it (remove or change that signal first)."""
 
     def set_view(self, distance_mm: float, width_mm: float, width_px: int) -> None:
         """The viewing geometry. It changes the hash."""

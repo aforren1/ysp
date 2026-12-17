@@ -214,10 +214,11 @@ Not done, and why:
   display opens: the player does not feed camera frames to ysp/eye.h's
   webcam backend yet. The `mouse` family (0.17.0) opens ysp/eye.h's MOUSE
   backend from the rig profile (`"key": "mouse:"`) and takes the
-  screen's mouse positions as gaze. From 0.19.0 the right button held is
-  a blink and the middle button held a lost track (`YEYE_FEED_BLINK`,
-  `YEYE_FEED_LOST`), as in `examples/eye/mouse_gaze.c`: no gaze while
-  held.
+  screen's mouse positions as gaze. From 0.19.0, when a gaze role reads
+  the role, the right button held is a blink and the middle button held
+  a lost track (`YEYE_FEED_BLINK`, `YEYE_FEED_LOST`), as in
+  `examples/eye/mouse_gaze.c`: no gaze while held. Without a gaze role
+  the buttons are responses only, and the stream keeps its gaze.
 - The data set's `clock.csv` does not get the devices' clock fits, as for
   the other devices.
 
@@ -300,7 +301,8 @@ track is lost (`signal_lost`), after a fixation on a point.
    or makes an output, a role of another type, `display_px` for a Pupil
    tracker (its gaze is in scene camera units), units that do not
    convert, and in a real run a tracker other than the mouse emulation
-   with no `late_s`.
+   with no `late_s`. Each refusal comes before any device or the window
+   opens.
 
 What the player does:
 
@@ -309,7 +311,14 @@ What the player does:
   the frame loop's poll; the stream (`streams/<role>.csv`) keeps every
   sample, as before. Gaze samples are not rows of `events.csv`.
 - `left` or `right` takes that eye's samples. `both` takes the mean of
-  the two eyes of one sample, or the one eye a sample has.
+  the two eyes of one sample, or the one eye a sample has
+  (`session.json`'s `one_eye` counts those).
+- The tracker records from its open, before the first frame. Samples
+  stamped before the first frame's poll are not fed; `session.json`
+  counts them (`before_start`).
+- If the input bridge loses samples between two polls (a frame longer
+  than about 1 s at 2 kHz binocular), the session stops, as for a poll
+  with more samples than it holds: a gap would read as a lost track.
 - `display_px` gaze is the tracker's screen coordinates (the player sets
   them to the display's mode), origin at the top left. The role's display
   units have their origin at the display's center, y down: the player
@@ -331,7 +340,8 @@ ysp_player gaze.ysppak --out DIR --sim --rig profile.json --samples gaze.csv --f
 
 With the mouse emulation, a real run needs no tracker: the gaze is the
 mouse pointer in the player's window, the middle button held loses the
-track. `tests/player/real_test.py --only gaze` runs the example so.
+track (only in a run where a gaze role reads the role).
+`tests/player/real_test.py --only gaze` runs the example so.
 
 ## How-to: run a version 2 definition on the simulated display
 
@@ -402,6 +412,13 @@ Two more test options, `--sim` only:
 - `--test-eye-mouse-hz N` (a real run, 0.19.0) sets the mouse
   emulation's sample rate, 1 to 2000 (default 1000), so a 2 kHz
   tracker's load is measured with no tracker.
+- `--test-eye-split S` (a real run, 0.19.0) moves each gaze sample's
+  stamp S seconds early, as a tracker's clock map does, and holds a
+  poll's last right-eye sample to the next poll: a test of `both`'s
+  pairing across two polls.
+- `--test-stall S` (a real run, 0.19.0) makes the frame loop sleep S
+  seconds once, at the first trial's tenth frame: a test of the input
+  bridge's loss.
 
 ## How-to: profile a run
 
@@ -544,8 +561,8 @@ it says), for each version:
 | `recenter_skipped` | Not written | The `recenter` steps that a graph did not apply (D40) |
 | `sig_arms` | Not written | ysp/sig.h's counts of arms in the past, summed over the session's graphs: `caught_up` (run again, exact), `past_off`, `past_far`, `past_full` (fell back to the newest value: inexact), `hits_superseded`, `hits_retracted`, `rows_stale`, `derived_stale`, `past_pinned` (a fallback), `ahead_cancelled` (waiting arms a disarm or a barrier cancelled), `late_input` (input calls with a time before an arm that the player made with the graph's input at or past its time, any footprint: sig.h's reference order puts them after that arm), `unverified` (arms outside the shapes whose result sig.h verifies: docs/sig.md, "Exactness") (docs/sig.md, "An arm in the past: the semantics"). A run stops at a retracted hit, a stale row or event, any fallback (`past_off`, `past_far`, `past_full`, `past_pinned`), or an unverified arm, so those are 0 in a finished session |
 | `signal_bindings` (0.13.0) | Not written | A real run with signal roles: one object a click that bound a mouse or a removal, in order: `role`, `event` (`click` or `removed`), `mouse` (SDL's id), `name` (the mouse's name), `t_s` (from the session's first frame) |
-| `signal_roles`, a gaze role (0.19.0) | Not written | `adapter` `eye`, `device` the tracker's role, `eye`, `center_px` (the display's center in tracker px; `null` in `device` units), `adapter_units`, `factor`, `per_count` and `bounds` `null`, `late_s` and `late_s_from`; a real run adds `samples` (fed to the graphs), `late_seen_s` and `track_losses` (the tracker's PROXIMITY 0 events of the role's eyes; `both` counts each eye) |
-| `input_bridge` (0.19.0) | A real run | The screen's input bridge: `stored`, `overwritten`, `refused`, `lost` (ysp/screen.h's `yscr_get_input_stats()`). A 2 kHz binocular tracker puts 4,000 records a second through it; `overwritten` above 0 means the store of 4,096 ran full between two polls |
+| `signal_roles`, a gaze role (0.19.0) | Not written | `adapter` `eye`, `device` the tracker's role, `eye`, `center_px` (the display's center in tracker px; `null` in `device` units), `adapter_units`, `factor`, `per_count` and `bounds` `null`, `late_s` and `late_s_from`; a real run adds `samples` (fed to the graphs), `late_seen_s`, `track_losses` (the tracker's PROXIMITY 0 events of the role's eyes; `both` counts each eye), `one_eye` (`both`: samples fed with one eye) and `before_start` (samples stamped before the first frame's poll, not fed) |
+| `input_bridge` (0.19.0) | A real run | The screen's input bridge: `stored`, `overwritten`, `refused`, `lost` (ysp/screen.h's `yscr_get_input_stats()`), and `overwritten_before_start` (records lost before the first frame's poll, while the session started). A 2 kHz binocular tracker puts 4,000 records a second through it. With a gaze role, `overwritten` above `overwritten_before_start` stops the session |
 | `raw_mice` (0.13.0) | Not written | A real run with signal roles: the raw mouse reports that no role used. `other_mice` (a mouse that no role has), `device0` (no device: injected input), `absolute` (positions: a tablet, a virtual machine), `wheel` (scroll reports, 0.13.1: 0.13.0 counted them in `absolute`; no adapter reads the wheel), `refused_clicks`, `samples_lost` (a role's samples over the poll's buffer of 8,192; 0.13.2 stops the session at the first, so 0 in a session that ends), `inputs_lost` (other inputs over the collectors' buffer of 1,024) |
 
 No other field changes. A version 1 data set keeps every other byte
@@ -1697,11 +1714,12 @@ SDL 3.4.18). Explanation: "Gaze roles on a rig".
 
 | Check | Result |
 |---|---|
-| `player_test.py` `t_v2_gaze` (`--sim`) | Samples at 1 kHz 3 px right of the center: the window at (3, 0) px; the fixation 0.2 s after the first sample; `signal_lost` 0.1 s after the last sample before a 0.3 s gap (0.9 s from the onset); no gap, no loss. A role in cm: 96 px right and 32 px up is (3, -1) cm through the view (32 px a cm). `device` units: the tracker's px as they come. `session.json`'s role (`adapter` `eye`, `center_px` [400, 300]). Refused by name: no device role, an output role, a `position2d` role, `display_px` on `pupil_core`, `device` units for a `display_px` role. The whole file 83 of 83 |
-| `real_test.py gaze` | The example (`tests/player/gaze`) on the mouse emulation, 1 kHz, eye `both`, a uinput absolute pointer on a path: 4 trials, each fixated and ended with the gaze at (+200, 0) px within 2 px; the middle button held 0.4 s in one cycle: one trial's `signal_lost` 1.28 s after its onset; `track_losses` 2 (one each eye), 14,272 samples, at most one a tracker sample; `late_seen_s` 0.46 ms; the input bridge lost nothing; 0 frames dropped |
-| Other real cases | `signals`, `livecap` and `devices` pass. `signals_examples` fails on this machine today (an internal guard stop, `late: ... logs full`), with this branch and with `main`'s player (aa6fe1ea) alike: not this change; not looked into |
+| `player_test.py` `t_v2_gaze` (`--sim`) | Samples at 1 kHz 3 px right of the center: the window at (3, 0) px; the fixation 0.2 s after the first sample; `signal_lost` 0.1 s after the last sample before a 0.3 s gap (0.9 s from the onset); no gap, no loss. A role in cm: 96 px right and 32 px up is (3, -1) cm through the view (32 px a cm). `device` units: the tracker's px as they come. `session.json`'s role (`adapter` `eye`, `center_px` [400, 300]). Refused by name: no device role, an output role, a `position2d` role, `display_px` on `pupil_core`, `device` units for a `display_px` role; a real run of a `pupil_core` tracker with no `late_s`, before the window and the data set (skipped in a player built without SDL). The whole file 83 of 83 |
+| `real_test.py gaze` | The example (`tests/player/gaze`) on the mouse emulation, 1 kHz, eye `both`, a uinput absolute pointer on a path: 4 trials, each fixated and ended with the gaze at (+200, 0) px within 2 px; the middle button held 0.4 s in one cycle: one trial's `signal_lost` 1.28 s after its onset; `track_losses` 2 (one each eye), 14,272 samples, at most one a tracker sample; `late_seen_s` 0.46 ms; the input bridge lost nothing; no sample of one eye; 0 frames dropped. Then: an `eyelink` tracker with no `late_s` refused (exit 1) before the window and the data set; 2 kHz with each stamp 10 ms early and a poll's last right eye held to the next poll (`--test-eye-split 0.01`): 15,058 to 15,090 samples, `one_eye` 0, `before_start` 40 to 42, `late_seen_s` 10.9 ms, each trial ends at (+200, 0); one 1.5 s frame at 2 kHz (`--test-stall 1.5`): the bridge lost about 1,975 records and the session stopped, exit 1, in about 5 s |
+| Other real cases | `signals`, `livecap` and `devices` pass. `devices_resp` failed in 3 of 4 runs with the final player and 1 of 1 with the first commit's: one or two trials' `rt_s` off by 1.15 us against the check's 1 us (the other trials 0.15 us), at 36 days' uptime; flaky, not caused by this change, not looked into. `signals_examples` fails on this machine today (an internal guard stop, `late: ... logs full`), with this branch and with `main`'s player (aa6fe1ea) alike: not this change; not looked into |
 | ctest | rigfile, eye, sig, json and player: 40 of 40 (4 webcam tests skipped) |
-| Mutants | player_v2.toml: `gz-01` to `gz-08` (`--sim`, `t_v2_gaze` alone through `YPL_ONLY`) and `gz-09` to `gz-11` (the real path, `real_test.py gaze`): 11 of 11 killed. player_devices.toml `dv-gz-1` and `dv-gz-2`: 2 of 2 killed. Moved anchors, run again and killed: `v2-99`, `v2-138`, `v2-140`, `v2-141`, `v2-148`, `v2-152`, `v2-155`, `dv-04` |
+| Mutants | player_v2.toml: `gz-01` to `gz-08` (`--sim`, `t_v2_gaze` alone through `YPL_ONLY`) and `gz-09` to `gz-11` (the real path, `real_test.py gaze`): 11 of 11 killed. player_devices.toml `dv-gz-1` and `dv-gz-2`: 2 of 2 killed. Moved anchors, run again and killed: `v2-99`, `v2-138`, `v2-140`, `v2-141`, `v2-148`, `v2-152`, `v2-155`, `dv-04`. After the review: `gz-12` (a held eye flushed before the drain), `gz-13` (samples before the run fed), `gz-14` (the bridge's loss not stopping), `gz-15` (no `late_s` refusal before the devices), `dv-gz-3` (the emulation's buttons with no gaze role): 5 of 5 killed; `dv-gz-2` run again, killed |
+| The close | `--test-stall 1.5` alone: 3 of 6 runs hung (the reader thread in `SDL_PushEvent()` on SDL's lock, the main thread in `yeye_close()`, from gdb) before the sinks stop at the close; 6 of 6 ended after, and so did every gaze case since. No mutant: the hang is not certain in one run |
 
 ### The tracker's file (0.18.0, 2026-12-15)
 
@@ -2661,11 +2679,15 @@ eye part. The profile's side is docs/device.md, "The eye adapter".
 | Which device | The eye signal names a device role of the definition, and the player reads that role's tracker. A signal whose role the definition does not list is refused at load | The player opens a device for a definition role. That role keeps the tracker's stream, its file and its marks; a second open of the same tracker would compete for the link |
 | The path | `desc.gaze_events`: ysp/eye.h's reader pushes each sample, an event a valid eye, through the screen's input bridge (`yscr_push_input()`); the frame's poll (`pl_v2_poll_screen()`) routes them to the role's graphs, the device made the role's | The raw mouse path: one queue, drained once a frame before the reset at the onset. The stream ring is the record; a second reader of it would need its own cursor and lock |
 | The lowering | A source of kind EYE, control GAZE, `by_code` with the eye's code; in `display_px` an affine with `pre` the display's center and `m` the units' factor | ysp/sig.h's own nodes; no new op |
-| `both` | The player pairs the left and right events of one stamp into their mean, code BOTH; an eye alone goes alone. The first eye waits up to one poll, and the role's horizon stays before it | ysp/eye.h pushes a sample's left then right event back to back, and the right one can reach the next poll. A sig.h `mean` of two sources would run twice a sample, once with the other eye stale, and keep a lost eye's last value |
+| `both` | The player pairs the left and right events of one stamp into their mean, code BOTH; an eye alone goes alone. An eye held at the end of one poll waits to the end of the next poll's drain, and the role's horizon stays before it | ysp/eye.h pushes a sample's left then right event back to back, and the right one can reach the next poll. A tracker's stamp is its device time mapped to the host, ms before the push, so a test of the held eye's stamp against the poll's start flushed it alone before its other eye was read (fixed before merge; `real_test.py gaze`, `--test-eye-split`). A sig.h `mean` of two sources would run twice a sample, once with the other eye stale, and keep a lost eye's last value |
+| Before the run | Samples stamped before the first frame's poll are counted (`before_start`), not fed | The tracker records from its open; the bridge holds up to 4,096 events until the first poll, and they are stale |
+| The bridge's loss | With a gaze role, records the bridge overwrites between two polls stop the session; overwrites before the first poll are counted apart | A lost sample reads as a lost track, as with a poll that holds too many (`--test-live-cap`). Without a gaze role, the behavior is as before 0.19.0 |
+| The mouse emulation's buttons | Blink and lost track only when a gaze role reads the role | Otherwise a button is a response, and a right click would write a blink into the stream |
+| The close | Before the screen closes, every device's sink stops pushing into the input bridge, and the close waits for a push in progress | An early end closed SDL while a tracker still pushed: the push blocked on SDL's event lock for ever, and `yeye_close()` waited on that thread. 3 of 6 runs of `--test-stall` hung before, 0 of 6 after; box devices had the same order |
 | The newest stamp | Not used for a gaze role's horizon (as for device `any`) | ysp/eye.h maps a device clock by a fit that moves, so a later sample's stamp can come before an earlier one's |
 | A lost track | No sample; `signal_lost` reads the silence. PROXIMITY 0 is counted, not fed | ysp/eye.h sends gaze only for a valid eye. The graph's `silent` op is signal_spec's definition of loss, the same on every tracker, Core too (Core sends no PROXIMITY) |
-| Units | `display_px` for EyeLink and the mouse emulation; `device` for Pupil; a Pupil tracker in `display_px` is refused | The player sets EyeLink's screen coordinates and the emulation's to the display's mode. Pupil gaze is in scene camera units, and a map to the display (ysp/eye.h's `desc.map`) needs surface markers the player does not show |
-| The bound | The profile's `late_s`; 4 ms for the mouse emulation; else a real run refuses the role | A tracker's lateness is its link's and its host's: no default holds for every model |
+| Units | `display_px` for EyeLink and the mouse emulation (and the webcam, which the player does not open yet); `device` for Pupil; a Pupil tracker in `display_px` is refused at load, by its family | The player sets EyeLink's screen coordinates and the emulation's to the display's mode. Pupil gaze is in scene camera units, and a map to the display (ysp/eye.h's `desc.map`) needs surface markers the player does not show |
+| The bound | The profile's `late_s`; 4 ms for the mouse emulation; else a real run refuses the role, before any device opens | A tracker's lateness is its link's and its host's: no default holds for every model |
 | `events.csv` | No gaze sample rows (a stream has them) | 4,000 rows a second at 2 kHz binocular, a copy of the stream |
 | The raw mice | Opened only for a raw mouse signal (`desc.raw_mice`) | A gaze-only definition has no use for the evdev readers |
 
@@ -2751,6 +2773,8 @@ real tracker, and a 500 Hz display (8 events a frame).
   mouse emulation. A real EyeLink's or Pupil device's lateness, a lost
   eye's PROXIMITY, and the pairing of `both` with a tracker's own event
   order were not seen.
+- The close's quiet for box devices (their sink stops before the screen
+  closes, as the trackers'): no test makes a box push during the close.
 
 - A display faster than 60 Hz: the 500 Hz numbers are `--sim`'s. No 500 Hz
   display, photodiode run, GLX_OML swap events at 2 ms or flip-record lag in

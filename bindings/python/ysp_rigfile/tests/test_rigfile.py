@@ -434,6 +434,11 @@ def test_eye_signals():
     assert not p.remove("tracker")
     p.bind("tracker", yr.Family.MOUSE, "mouse:")
     assert p.signals["gaze"]["tracker"] == "tracker"
+    # an eye signal made a raw mouse: the role and eye go, and it writes
+    p.set_signal("desk", U.DISPLAY_PX, 0.5)
+    assert p.signals["desk"]["tracker"] is None and p.signals["desk"]["eye"] is None
+    assert yr.parse(p.text).signals["desk"]["adapter"] == yr.Adapter.RAW_MOUSE
+    assert p.remove("emu")
     assert p.remove_signal("gaze") and p.remove("tracker")
 
 

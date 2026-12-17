@@ -676,6 +676,9 @@ static PyObject* Profile_set_signal(PyObject* self, PyObject* args, PyObject* kw
     s->lo[0] = lo[0]; s->lo[1] = lo[1];
     s->hi[0] = hi[0]; s->hi[1] = hi[1];
     s->late_ns = late_ns;
+    /* an eye signal made a raw mouse: the reader refuses its role and eye */
+    s->role[0] = '\0';
+    s->eye = 0;
     /* refused now, with the reader's message, not at the next save */
     if (rg_check(p, err, sizeof err) < 0) {
         if (existed) *s = old;
@@ -998,7 +1001,9 @@ static PyMethodDef Profile_methods[] = {
       "Bind a role (added when new) to a device; drops its latency and bounds, which belonged to the old device, "
       "and options of another family. family: a ysp.box.Family, or a Family (lsl, eyelink, pupil_neon, "
       "pupil_core, dpx, mouse, webcam)." },
-    { "remove", Profile_remove, METH_VARARGS, "remove($self, role, /)\n--\n\nRemove a role; whether it was there." },
+    { "remove", Profile_remove, METH_VARARGS,
+      "remove($self, role, /)\n--\n\nRemove a role; True when it was there and went, False when there was none or an eye "
+      "signal reads it (remove or change that signal first)." },
     { "set_view", (PyCFunction)(void (*)(void))Profile_set_view, METH_VARARGS | METH_KEYWORDS,
       "set_view($self, /, distance_mm, width_mm, width_px)\n--\n\nThe viewing geometry. It changes the hash." },
     { "clear_view", Profile_clear_view, METH_NOARGS, "clear_view($self, /)\n--\n\nNo viewing geometry." },

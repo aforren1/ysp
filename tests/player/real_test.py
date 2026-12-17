@@ -57,7 +57,14 @@ Cases (--only takes one name):
                             mouse emulation, a uinput absolute pointer
                             on a path: each fixation, the end position,
                             a lost track (the middle button) as one
-                            signal_lost hit, session.json's gaze role
+                            signal_lost hit, session.json's gaze role;
+                            then at 2 kHz with each gaze stamp 10 ms early
+                            and a poll's last right eye in the next poll
+                            (--test-eye-split): each sample still one
+                            mean of two eyes, the samples stamped before
+                            the run not fed; then one 1.5 s frame
+                            (--test-stall): the input bridge's store runs
+                            full, and the session stops
   gaze_cost2000 gaze_cost50 gaze_cost2000l
                             (by name only) the frame work of a gaze role
                             at 2 kHz binocular, at 50 Hz, and at 2 kHz
@@ -1688,7 +1695,7 @@ def case_signals_examples(ctx):
         check(gap < 60, "%s: %d frames of no trial between trials (want under 60, a second)" % (name, gap))
 
 
-def gaze_run(ctx, tag, reps, eye="both", hz=None, lose_cycle=None, extra=None):
+def gaze_run(ctx, tag, reps, eye="both", hz=None, lose_cycle=None, extra=None, late_s=None, want_rc=0):
     """tests/player/gaze (signal_spec.md 15.5) on the mouse emulation: the
     pointer cycles 3.6 s at a time: at the center 0.6 s (the 0.3 s
     fixation), on a 200 px circle 2.4 s, at (+200, 0) 0.6 s. A trial ends
@@ -1706,6 +1713,8 @@ def gaze_run(ctx, tag, reps, eye="both", hz=None, lose_cycle=None, extra=None):
         prof = json.load(f)
     prof["roles"]["tracker"] = {"family": "mouse", "key": "mouse:"}
     prof["signals"] = {"eye": {"adapter": "eye", "role": "tracker", "eye": eye, "units": "display_px"}}
+    if late_s is not None:
+        prof["signals"]["eye"]["late_s"] = late_s
     with open(rig, "w", newline="\n") as f:
         json.dump(prof, f, indent=2, sort_keys=True)
     w, h = prof["view"]["width_px"], round(prof["view"]["width_px"] * 9 / 16)
@@ -1770,8 +1779,10 @@ def gaze_run(ctx, tag, reps, eye="both", hz=None, lose_cycle=None, extra=None):
         ptr.close()
     th.join(timeout=2)
     out = "".join(lines)
-    if not check(p.returncode == 0, "gaze %s: exit %s: %s" % (tag, p.returncode, out[-800:])):
+    if not check(p.returncode == want_rc, "gaze %s: exit %s (want %d): %s" % (tag, p.returncode, want_rc, out[-800:])):
         return None
+    if want_rc != 0:
+        return d, None, None, out
     with open(os.path.join(d, "session.json")) as f:
         sj = json.load(f)
     frames = read_csv(os.path.join(d, "frames.csv"))
@@ -1810,6 +1821,43 @@ def case_gaze(ctx):
     check(sr.get("late_seen_s", 1) <= sr.get("late_s", 0), "gaze: no sample later than the bound: %s" % sr)
     ib = sj.get("input_bridge", {})
     check(ib.get("overwritten") == 0 and ib.get("lost") == 0, "gaze: the input bridge lost nothing: %s" % ib)
+    check(sr.get("one_eye") == 0, "gaze: no sample of one eye: %s" % sr.get("one_eye"))
+    # a tracker with no late_s: refused before any device or the window
+    rig = make_rig(ctx, "gaze_nolate")
+    with open(rig) as f:
+        prof = json.load(f)
+    prof["roles"]["tracker"] = {"family": "eyelink", "key": "eyelink:100.1.1.1"}
+    prof["signals"] = {"eye": {"adapter": "eye", "role": "tracker", "eye": "both", "units": "display_px"}}
+    with open(rig, "w", newline="\n") as f:
+        json.dump(prof, f, indent=2, sort_keys=True)
+    nd = os.path.join(ctx.out, "gaze_nolate_real")
+    shutil.rmtree(nd, ignore_errors=True)
+    pk, _ = build_pack(ctx, "gaze")
+    pr = subprocess.run([ctx.player, pk, "--out", nd, "--windowed", "--field", "participant=1", "--rig", rig], capture_output=True, text=True,
+                        timeout=60, env=dict(os.environ, XDG_CONFIG_HOME=os.path.join(ctx.out, "config")))
+    msg = pr.stdout + pr.stderr
+    check(pr.returncode == 1 and "states no late_s" in msg and "eyelink" in msg and not os.path.exists(nd),
+          "gaze: an eyelink tracker with no late_s refused before the devices: exit %d %s" % (pr.returncode, msg[:300]))
+    # a tracker's stamps, mapped from its clock, come ms before the push,
+    # and a sample's eyes can reach two polls: each sample is still one
+    # mean (one_eye 0); samples stamped before the first poll are not fed
+    r = gaze_run(ctx, "split", 2, hz=2000, late_s=0.05, extra=["--test-eye-split", "0.01"])
+    if r:
+        d, sj, rows, out = r
+        sr = sj.get("signal_roles", [{}])[0]
+        print("  split: samples %s, one_eye %s, before_start %s, late_seen_s %s" %
+              (sr.get("samples"), sr.get("one_eye"), sr.get("before_start"), sr.get("late_seen_s")), flush=True)
+        check(len(rows) == 2 and all(abs(float(x["end_x"]) - 200) <= 2 and abs(float(x["end_y"])) <= 2 for x in rows),
+              "gaze split: 2 trials, each ending at (+200, 0): %s" % [(x.get("end_x"), x.get("end_y")) for x in rows])
+        nf = len(read_csv(os.path.join(d, "frames.csv")))
+        check(sr.get("one_eye") == 0 and 10000 < sr.get("samples", 0) <= 2000 * nf / 60 * 1.02,
+              "gaze split: every sample a mean of two eyes, at most 2000 a second: %s" % sr)
+        check(sr.get("before_start", 0) > 0 and sr.get("late_seen_s", 0) >= 0.01,
+              "gaze split: samples stamped before the run counted, not fed; lateness the 10 ms: %s" % sr)
+    # one 1.5 s frame at 2 kHz binocular: 6,000 events for a store of 4,096
+    r = gaze_run(ctx, "stall", 2, hz=2000, extra=["--test-stall", "1.5"], want_rc=1)
+    if r:
+        check("the input bridge lost" in r[3] and "lost track" in r[3], "gaze stall: the session stops on the bridge's loss: %s" % r[3][-400:])
 
 
 GAZE_COST = {"gaze_cost2000": (2000, "both"), "gaze_cost50": (50, "both"), "gaze_cost2000l": (2000, "left")}

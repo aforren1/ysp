@@ -302,9 +302,11 @@
  *   signal: it takes every mouse's counts, a bound one's too. An eye
  *   signal has no scale: display_px is the tracker's screen coordinates
  *   set to the display's mode (ysp/eye.h's desc.screen_w and screen_h),
- *   which only EyeLink and the mouse emulation give; Pupil gaze is in the
- *   scene camera's units, so its signal states "device". yrig_eye_name()
- *   names YRIG_EYE_*. yrig_remove() refuses a role that an eye signal
+ *   which EyeLink, the mouse emulation and the webcam give
+ *   (yeye_info.units YEYE_UNITS_SCREEN_PX; the player opens no webcam
+ *   yet); Pupil gaze is in the scene camera's units, so its signal
+ *   states "device". yrig_eye_name() names YRIG_EYE_*. yrig_remove()
+ *   refuses a role that an eye signal
  *   reads, and yrig_bind() refuses to bind it to a family that is not an
  *   eye tracker (YRIG_ERR_FORMAT); remove or change the signal first.
  *   yrig_units_factor() gives the factor from one unit to another: 1 for

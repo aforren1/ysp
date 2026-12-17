@@ -85,6 +85,15 @@ function test_mex_rigfile()
     check(strcmp(g1.adapter, 'eye') && strcmp(g1.tracker, 'tracker') && strcmp(g1.eye, 'both') && ...
           strcmp(g1.units, 'display_px') && isempty(g1.per_count) && isempty(g1.device) && abs(g1.late - 0.004) < 1e-12, ...
           'signals: an eye signal');
+    % the role it reads: not removed, not bound to a box (3.1.0's message)
+    check(~ysp_rigfile('remove', gp, 'tracker'), 'remove: a role an eye signal reads stays');
+    try
+        ysp_rigfile('bind', gp, 'tracker', 'xid', 'serial:0403:6001:FT4ABC13:');
+        check(false, 'bind: a role an eye signal reads, to a box');
+    catch e
+        check(strcmp(e.identifier, 'ysp_rigfile:format') && ~isempty(strfind(e.message, 'an eye signal reads the role')), ...
+              ['bind: an eye signal reads the role: ' e.message]);
+    end
     ysp_rigfile('close', gp);
 
     % ---- eye tracker and VPixx roles: ysp_eye's and ysp_dpx's names ----

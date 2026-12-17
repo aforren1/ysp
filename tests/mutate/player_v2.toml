@@ -1493,3 +1493,43 @@ test = "real"
 why = "Two samples at one time, not their mean: twice the rate, and a one-eye offset jitters the role."
 find = '''        if (m.t == in->t && m.aux != in->code) {'''
 replace = '''        if (0) {'''
+
+# 0.19.0 review fixes: a sample's eyes in two polls, with a tracker's
+# early stamps (real_test.py gaze, its split and stall runs); the samples
+# before the run; the bridge's loss; the late_s refusal before the devices
+[[mutant]]
+id = "gz-12"
+env = { YPL_REAL_CASES = "gaze" }
+name = "a held eye flushed before the poll drains"
+test = "real"
+why = "A tracker stamps ms before the push: an eye read at a poll's end went alone before its other eye, then that one alone, two samples at one stamp."
+find = '''    if (S->n_polls++ == 0) S->run_t0 = S->live_poll;'''
+replace = '''    if (S->n_polls++ == 0) S->run_t0 = S->live_poll;
+    if (v2_gaze_flush(p, prev) < 0) return -1;'''
+
+[[mutant]]
+id = "gz-13"
+env = { YPL_REAL_CASES = "gaze" }
+name = "gaze samples from before the run fed"
+test = "real"
+why = "The bridge holds up to 4,096 samples from the tracker's open: the first poll fed them all, stale."
+find = '''        if (in->t < S->run_t0) { g->before_start++; continue; }'''
+replace = '''        if (0) { g->before_start++; continue; }'''
+
+[[mutant]]
+id = "gz-14"
+env = { YPL_REAL_CASES = "gaze" }
+name = "the bridge's loss does not stop the session"
+test = "real"
+why = "Gaze samples the bridge lost read as a lost track (signal_lost), as a full poll's would."
+find = '''        } else if (st.overwritten != S->bridge_over0) {'''
+replace = '''        } else if (0) {'''
+
+[[mutant]]
+id = "gz-15"
+env = { YPL_REAL_CASES = "gaze" }
+name = "a tracker with no late_s not refused before the devices"
+test = "real"
+why = "No default bound holds for a tracker's link; refused after the open, the tracker had connected and recorded."
+find = '''            if (!ro || ro->family_id != YRIG_FAMILY_MOUSE) {'''
+replace = '''            if (0) {'''

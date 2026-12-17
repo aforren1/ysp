@@ -656,6 +656,14 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         pm_nargs(nrhs, 5, "ysp_rigfile('bind', p, role, family, key)");
         rc = yrig_bind(p, pm_string(prhs[2], "role"), rm_family(prhs[3]), pm_string(prhs[4], "key"));
         if (rc == YRIG_ERR_FULL) rm_fail(rc, "bind: the profile has 32 roles (YRIG_MAX_ROLES)");
+        if (rc == YRIG_ERR_FORMAT) {
+            /* rigfile.h v0.12.0: the one format refusal of a bind */
+            int i;
+            const char* role = pm_string(prhs[2], "role");
+            for (i = 0; i < p->n_signals; i++)
+                if (p->signal[i].adapter == YRIG_ADAPTER_EYE && strcmp(p->signal[i].role, role) == 0)
+                    rm_fail(rc, "bind: an eye signal reads the role: an eye tracker family only, or remove the signal first");
+        }
         if (rc != YRIG_OK)
             rm_fail(rc, "bind: a role name of 1 to 31 of A-Z a-z 0-9 _ . -, a key below 160 bytes of UTF-8 without a control character "
                         "(an lsl key: no field, %XX decoded, with a control byte or both ' and \"); "
@@ -666,6 +674,8 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         return;
     }
     if (strcmp(cmd, "remove") == 0) {
+        /* false when there was no such role, or an eye signal reads it
+         * (rigfile.h v0.12.0: remove or change the signal first) */
         pm_nargs(nrhs, 3, "removed = ysp_rigfile('remove', p, role)");
         plhs[0] = mxCreateLogicalScalar(yrig_remove(p, pm_string(prhs[2], "role")));
         return;

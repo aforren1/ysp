@@ -1926,8 +1926,8 @@ static bool pl_role_lists(const yexp_role* r, const char* family) {
 /* A box's events go to the screen's input bridge, where yrsp_feed_screen()
  * reads them with the keys: one loop for every input (ysp/screen.h). */
 static void pl_dev_sink(void* ctx, const yin_event* e) {
-    (void)ctx;
-    yscr_push_input(e);
+    pl_player* p = (pl_player*)ctx;
+    pl_bridge_push(&p->dev_push_off, &p->dev_push_busy, e);
 }
 
 /* What each role is bound to. A real run refuses a required role that has
@@ -1974,6 +1974,7 @@ static int pl_role_open(pl_player* p, pl_role* r) {
     if (!r->dev) return -1;
     memset(&base, 0, sizeof base);
     base.sink = pl_dev_sink;
+    base.sink_ctx = p;
     base.ring = &p->ring;
     base.roles = &p->dev_roles;
     base.pulse_ns = r->def->pulse_ns;   /* the rig's pulse_s, when it fixes one, wins (yrig_desc()) */
@@ -2956,7 +2957,9 @@ void pl_close(pl_player* p) {
     if (p->ds_open) yds_close(&p->ds);
     if (p->gfx_open) ygfx_close(&p->gfx);
     /* the screen first: its trigger worker writes through the outputs, and
-     * its close puts the display's mode and ramp back */
+     * its close puts the display's mode and ramp back. The trackers' and
+     * VPixx readers stop pushing into its input bridge before */
+    pl_xdev_quiet(p);
     if (p->scr_open) yscr_close(&p->scr);
     pl_devices_close(p);
     if (p->trace_file) { fclose((FILE*)p->trace_file); p->trace_file = NULL; }

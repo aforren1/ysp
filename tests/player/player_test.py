@@ -1374,6 +1374,21 @@ def t_v2_gaze(ctx):
              "do not convert")):
         r = Run(ctx, "v2_gaze_" + nm, dd, args=["--rig", rig, "--samples", pos])
         check(r.rc != 0 and "signal role 'eye'" in r.err and want in r.err, "gaze refused (%s): exit %d %s" % (nm, r.rc, r.err[:300]))
+    # a real run of a tracker with no late_s: refused before any device or
+    # the window opens, so no display is needed and no data set is made
+    if rd.rc == 0:
+        out = os.path.join(ctx.out, "v2_gaze_nolate_data")
+        shutil.rmtree(out, ignore_errors=True)
+        cfg = os.path.join(ctx.out, "v2_gaze_nolate_cfg")
+        os.makedirs(cfg, mode=0o700, exist_ok=True)
+        pr = subprocess.run([ctx.player, rd.pack, "--out", out, "--windowed", "--field", "participant=3", "--rig",
+                             gaze_rig(ctx, "dev", dict(sig, units="device"), "pupil_core", "pupil_core:127.0.0.1:50020")],
+                            capture_output=True, text=True, timeout=60, env=dict(os.environ, XDG_CONFIG_HOME=cfg))
+        msg = pr.stdout + pr.stderr
+        # a player built without SDL takes --sim only (the mutation runs'
+        # build); real_test.py's gaze case runs this check too
+        check("built without SDL" in msg or pr.returncode == 1 and "signal role 'eye'" in msg and "states no late_s" in msg and "pupil_core" in msg and not os.path.exists(out),
+              "gaze: a real run with no late_s for a pupil_core tracker refused before the devices: exit %d %s" % (pr.returncode, msg[:300]))
 
 
 def t_v2_two_templates_late(ctx):

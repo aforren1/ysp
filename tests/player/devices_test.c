@@ -10,7 +10,8 @@
  * frame loop too; DIN presses and the tracker's events reach the ring as
  * input records with the role's index; every sample leaves the stream; a
  * recording that a lost link ended is asked again; the mouse emulation
- * takes the screen's mouse positions; the session's end stops the
+ * takes the screen's mouse positions (with no gaze role, not its buttons);
+ * the session's end stops the
  * recording; every instance closes. The frame loop's part (events.csv, the
  * rows' output counts, streams/<role>.csv) runs in a real window
  * (tests/player/real_test.py, case devices).
@@ -683,6 +684,22 @@ int main(void) {
         while (yrt_now_ns() < end && !(yeye_newest((yeye_tracker*)pl_xdev_instance(mouse), &s) && (s.flags & YEYE_LEFT) && s.x[0] == 123.0f))
             yrt_sleep_ns(YRT_MS(2));
         CHECK((s.flags & YEYE_LEFT) && s.x[0] == 123.0f && s.y[0] == 45.0f);
+        /* no gaze role reads it (0.19.0): the right button held is a
+         * response, not a blink, so the gaze goes on */
+        m.type = YIN_PRESS;
+        m.control = 3;
+        m.t = yrt_now_ns();
+        pl_xdev_input(p, &m);
+        m.type = YIN_SAMPLE;
+        m.control = YIN_AXIS_POSITION;
+        m.x = 77.0f;
+        m.t = yrt_now_ns();
+        pl_xdev_input(p, &m);
+        end = yrt_now_ns() + YRT_S(1);
+        memset(&s, 0, sizeof s);
+        while (yrt_now_ns() < end && !(yeye_newest((yeye_tracker*)pl_xdev_instance(mouse), &s) && s.t >= m.t))
+            yrt_sleep_ns(YRT_MS(2));
+        CHECK(s.t >= m.t && (s.flags & YEYE_LEFT) && s.x[0] == 77.0f);
     }
 
     /* the webcam family: refused by name before any memory or the screen */

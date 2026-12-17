@@ -370,9 +370,10 @@ v0.12.0) says which tracker role and which eye feed the gaze role.
 1. Bind the tracker:
    `rigfile_profile --bind tracker eyelink eyelink:100.1.1.1`, or
    `--bind tracker mouse mouse:` for ysp/eye.h's mouse emulation.
-2. Choose the units. `display_px` is for EyeLink and the mouse
-   emulation: the program sets the tracker's screen coordinates to the
-   display's mode, so its gaze is in display pixels. Pupil Neon and
+2. Choose the units. `display_px` is for EyeLink, the mouse emulation
+   and the webcam: the program sets the tracker's screen coordinates to
+   the display's mode, so its gaze is in display pixels (the player 0.19.0
+   does not open a webcam role yet). Pupil Neon and
    Pupil Core give gaze in the scene camera's units: give `device`.
 3. Choose the eye: `left`, `right`, or `both` (the mean of the eyes that
    one sample has; one eye when the other is lost).
@@ -1543,8 +1544,8 @@ roles on a rig".
 | `rigfile_profile --eye-signal` | Written, shown and hashed; a role that is not in `roles` refused by the save's read-back (exit 1); `--signal` on that role makes it a raw mouse again |
 | Fuzzing | Seeds `profile12` (two eye signals and a raw mouse) and `profile12_box` (a box key on the tracker role) for target 2 of `tests/fuzz/json_fuzz.c`; the 34 seeds and 20,000 random mutations of `profile12` replay clean under ASan and UBSan. No libFuzzer run: no clang here |
 | Mutants (`tests/mutate/rigfile.toml`) | `rig-232` to `rig-248`: 17 of 17 killed. The anchors of `rig-56`, `rig-69` and `rig-75` moved; killed. The whole list: 239 killed, 3 skipped (macOS), and `rig-46` to `rig-51` survive on Linux as before (Windows code with no `platform`) |
-| `ysp.rigfile` 0.12.0.0 | `test_eye_signals`: `set_eye_signal()`, the refusals with the reader's message, `signals` with `tracker` and `eye`, the bind and remove rules. 31 pass (CPython 3.12, Linux); `gen_stubs.py --check` and stubtest clean |
-| MEX `ysp_rigfile` 3.1.0 | `test_mex_rigfile.m` 73 checks pass in Octave 7.3 (`ysp_device`, `ysp_eye`, `ysp_dpx` not built). MATLAB R2024a did not start here (error 5201, its licensing service) |
+| `ysp.rigfile` 0.12.0.0 | `test_eye_signals`: `set_eye_signal()`, the refusals with the reader's message, `signals` with `tracker` and `eye`, the bind and remove rules, `set_signal()` making an eye signal a raw mouse again (it clears `role` and `eye`). 31 pass (CPython 3.12, Linux); `gen_stubs.py --check` and stubtest clean |
+| MEX `ysp_rigfile` 3.1.0 | `test_mex_rigfile.m` 75 checks pass in Octave 7.3 (the bind of a role an eye signal reads gives its own message; `'remove'` of it false) (`ysp_device`, `ysp_eye`, `ysp_dpx` not built). MATLAB R2024a did not start here (error 5201, its licensing service) |
 
 ## Bindings
 

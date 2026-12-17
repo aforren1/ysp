@@ -2638,6 +2638,11 @@ int pl_frame(pl_player* p, const yscr_frame* f) {
         ygfx_begin(&p->gfx, f);
         ygfx_end(&p->gfx);
     }
+    if (p->args.stall_ns > 0 && !p->stalled && p->in_trial && f->index - p->trial_first_frame >= 10) {
+        /* tests: one long frame, as a stalled disk or a busy machine's */
+        p->stalled = true;
+        yrt_sleep_ns(p->args.stall_ns);
+    }
     if (p->args.hang_trial && p->in_trial && p->global_trial == p->args.hang_trial && f->index - p->trial_first_frame >= 10) {
         /* tests: a loop that never comes back, as a hung program's, so the
          * panic watchdog's case can run (ysp/screen.h, PANIC) */

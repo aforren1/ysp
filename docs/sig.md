@@ -2898,7 +2898,9 @@ The rig file (include/ysp/rigfile.h) had a signal adapter for raw mice
 only until v0.12.0 (2026-12-16), which adds the `eye` adapter. The
 player 0.19.0 lowers its eye key to `by_code` 1 and `code`: `left` 0,
 `right` 1, `both` 2 (the player pairs a sample's two eyes into one
-event of code 2; docs/player.md, "Explanation: gaze roles on a rig").
+event of code 2, and holds an eye read at the end of a poll to the end
+of the next poll's drain; docs/player.md, "Explanation: gaze roles on a
+rig").
 
 **Gates (2026-12-15, Linux desktop, i5-14500, GCC 12.2, `-O2`, one run
 at a time).** The oracle with ctest's switches and
