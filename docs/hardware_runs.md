@@ -12,8 +12,9 @@ result, and which tools are missing.
 
 The design notes are not in this guide. Each header's top comment is the
 reference, and `docs/<name>.md` has the design notes. The line numbers in
-this guide are for commit 3ba45d83. docs/status.md is cited by row. If a
-line moved, search for the quoted text.
+this guide are for the files of commit c3424f95 (the last check of every
+cited line; this guide itself changed after it). docs/status.md is cited
+by row. If a line moved, search for the quoted text.
 
 ## Order of the runs
 
@@ -914,7 +915,7 @@ until the next calibration: calibrate again before the next real session.
     `--allow-below-tier tracker`. In `run1/session.json`, find the entry
     of the list `signal_roles` for the role `eye`. It has `late_seen_s`,
     `samples`, `track_losses`, `one_eye` and `before_start`. Set `late_s`
-    to `late_seen_s` plus a margin (docs/player.md:1081-1083). Run again
+    to `late_seen_s` plus a margin (docs/player.md:1082-1084). Run again
     into `run2`. During `run2`, close one eye for 2 s. Then close both eyes
     for 2 s.
 11. Do step 10 again in binocular mode at each sample rate that you use:
@@ -971,7 +972,7 @@ until the next calibration: calibrate again before the next real session.
 - Step 10, `run2`: `late_seen_s` is at most `late_s`. `track_losses` is
   above 0. `one_eye` is a total for the session: it is above 0 after the
   one-eye closure. The top-level `input_bridge` has `overwritten` 0 and
-  `lost` 0. These are the checks of tests/player/real_test.py:1812-1825.
+  `lost` 0. These are the checks of tests/player/real_test.py:1914-1927.
 - Step 12: each command returns without an error.
 
 ## Run 8: Pupil Labs Neon and Core
@@ -1213,9 +1214,9 @@ on DOUT then records stray codes. Do step 8 after the run.
 | 1 | device.h inputs are tier UNKNOWN; a line role with `bounds` gets tier 1 | device.h:149-150; docs/device.md:285 |
 | 1b | "DRAFT. Not compiled, not flashed and not run" | ysp_hid_echo.ino:4 |
 | 1b | The descriptor that the bench's first row asks for | docs/hid_design.md 6.2 |
-| 2 | "No photodiode has been attached ... UNMEASURED, and desc.onset_offset_ns stays 0 until it is" | screen.h:2614-2617 |
+| 2 | "No photodiode has been attached ... UNMEASURED, and desc.onset_offset_ns stays 0 until it is" | screen.h:2701-2704 |
 | 2 | "no photodiode or line-in run on any platform" | docs/rig_spec.md:1352 |
-| 2 | "Light. No photodiode was attached" | docs/screen.md:5474-5475 |
+| 2 | "Light. No photodiode was attached" | docs/screen.md:5521-5522 |
 | 2 | "nothing here has yet" | photodiode_check.c:37-41 |
 | 2 | Tiers from OS times only: GLX_OML flip tier 1, copy tier 2; METAL "tier 1 waits for a photodiode"; the Windows table | screen.h:476-479, 717-722; docs/screen.md:686-697 |
 | 2b | "desc.onset_offset_ns stays 0 until tests/loopback/audio_loopback.c --line runs" | audio.h:1597-1600 |
@@ -1236,8 +1237,8 @@ on DOUT then records stray codes. Do step 8 after the run.
 | 7 | "Whether a tracker's reply ends with a line end is not known" | docs/eye.md:721 |
 | 7 | "A rig run must check each name in desc.eyelink_restore" | docs/eye.md:752-754 |
 | 7 | "What a loopback must measure", items 2 to 6 | docs/eye.md:824-858 |
-| 7 | Gaze roles on a real tracker; `both` with a tracker's event order; a measured `late_s` | docs/player.md:2778-2781, 2754-2756 |
-| 7 | The EDF open, close and copy on a real Host PC | docs/player.md:2808-2814 |
+| 7 | Gaze roles on a real tracker; `both` with a tracker's event order; a measured `late_s` | docs/player.md:2781-2784, 2757-2759 |
+| 7 | The EDF open, close and copy on a real Host PC | docs/player.md:2811-2817 |
 | 7 | eye.h's STATUS block stops at v0.6.4 | eye.h:1046 |
 | 8 | "No device of either Pupil type ... was attached" | eye.h:113-114 |
 | 8 | "What a device run must verify", items 1 to 12 | docs/eye.md:625-650 |
@@ -1256,13 +1257,13 @@ on DOUT then records stray codes. Do step 8 after the run.
 |---|---|---|
 | 1 | `roles.<role>.bounds` | docs/device.md "Results" (a new subsection), "What needs the user's hardware" (:1667), "Not done" (:1685); docs/box.md "Verification" (:189-212); box.h and device.h STATUS; docs/status.md rows box, device, rigfile, rt and the machine paragraph; README status words for box and rigfile |
 | 1b | none | docs/hid_design.md 6.2 (the descriptor values replace the assumption of section 4.3); the header comment of ysp_hid_echo.ino |
-| 2 | `display.onset_offset_s`, `display.latency` | docs/screen.md tier table (:686-697) and "Not measured" (:5459 on); screen.h STATUS; docs/rig_spec.md:1343-1352; docs/status.md screen row and the machine paragraph |
+| 2 | `display.onset_offset_s`, `display.latency` | docs/screen.md tier table (:686-697) and "Not measured" (:5506 on); screen.h STATUS; docs/rig_spec.md:1343-1352; docs/status.md screen row and the machine paragraph |
 | 2b | none (the profile has no audio field) | docs/audio.md tiers (:70-83) and the Linux sections; audio.h STATUS; docs/status.md audio row |
 | 3 | `roles.trig.latency` | docs/device.md "Results" (a subsection for each box) and the hardware table (:1667); docs/box.md "Verification"; docs/triggers.md "What was measured"; docs/parallel.md (its Status line); docs/serial.md for an FTDI bridge; docs/status.md rows parallel, box and device; README status words for parallel and box |
 | 4 | none | docs/parallel.md (a new section); docs/status.md parallel row |
 | 5 | `roles.resp.bounds` | docs/box.md "Verification"; docs/device.md "Results"; docs/devices_spec.md table 10.1; docs/status.md box and device rows |
 | 6 | none (an lsl role has no tool for `bounds`) | docs/net.md "Results" (a new table beside "Real liblsl: Windows and WSL2", :470) and "Not done"; net.h STATUS; docs/status.md net row; README status word for net |
-| 7 | `signals.<role>.late_s` for the tracker model | docs/eye.md "Results", "Measurements", the "Reading a variable" table (:676-754), "What a loopback must measure", "Not done" (:1777); a STATUS entry in eye.h; docs/player.md "Results" ("Gaze roles on a rig (0.19.0)", :1716) and "Not verified" (:2776); docs/status.md eye row; README status word for eye |
+| 7 | `signals.<role>.late_s` for the tracker model | docs/eye.md "Results", "Measurements", the "Reading a variable" table (:676-754), "What a loopback must measure", "Not done" (:1777); a STATUS entry in eye.h; docs/player.md "Results" ("Gaze roles on a rig (0.19.0)", :1717) and "Not verified" (:2779); docs/status.md eye row; README status word for eye |
 | 8 | `signals.<role>.late_s`; the `tcp` option | docs/eye.md "What a device run must verify" (answer each item), "Measurements", "Not done"; the width limits in eye.h if the run changes them; docs/status.md eye row |
 | 9 | none | docs/eye.md "Webcam: results" (:1601) and "Not done" |
 | 10 | the dpx role's options and `pulse_s` | docs/dpx.md "Results" (:806) and the open questions (:850); dpx.h STATUS; docs/gfx.md sub-frames; docs/status.md dpx row; README status word for dpx |
