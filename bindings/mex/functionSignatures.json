@@ -3790,7 +3790,7 @@
               "kind": "required",
               "type": [
                 "char",
-                "choices={'read'}"
+                "choices={'eyelink_read'}"
               ]
             },
             {
@@ -3821,7 +3821,7 @@
               "kind": "required",
               "type": [
                 "char",
-                "choices={'saved'}"
+                "choices={'eyelink_saved'}"
               ]
             },
             {
@@ -3839,7 +3839,7 @@
               "kind": "required",
               "type": [
                 "char",
-                "choices={'notify'}"
+                "choices={'pupil_core_notify'}"
               ]
             },
             {

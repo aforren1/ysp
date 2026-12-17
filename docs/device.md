@@ -448,7 +448,8 @@ sink).
    every connect, a reconnect too (docs/eye.md, "Connect commands").
    `restore` (v0.11.0, `eyelink`) names the variables that `ysp/eye.h`
    reads at the first connect and writes back at the close (docs/eye.md,
-   "Save and restore"). In Python, `Profile.set_option("io", "din", {...})`
+   "Save and restore"); `yrig_eye_desc()` gives the list to
+   `desc.eyelink_restore`. In Python, `Profile.set_option("io", "din", {...})`
    does the same; in MATLAB, `ysp_rigfile('set_option', p, 'io', 'din',
    struct(...))`. Both call `yrig_set_option()`. A dpx `pulse_s` is not
    an option: add it to the file in a text editor.
@@ -841,8 +842,8 @@ the rule that follows from it.
 ### Connect commands and restore lists (`ysp/rigfile.h` v0.11.0, 2026-12-16)
 
 `ysp/eye.h` v0.7.0 added `desc.commands` (settings sent at every
-connect) and `desc.restore` (variables read at the first connect and
-written back at the close). Which settings a tracker needs, and which
+connect) and the restore list (variables read at the first connect and
+written back at the close; `desc.eyelink_restore` since v0.8.0). Which settings a tracker needs, and which
 values it must get back, are the rig's facts: the same experiment runs
 on two EyeLink rigs with other illuminator or filter settings.
 
@@ -855,8 +856,9 @@ on two EyeLink rigs with other illuminator or filter settings.
 | The storage | `yrig_eye.commands[1024]` and `restore[512]`, the lists joined by `
 `, at the struct's end | `yeye_desc` takes this form, so `yrig_eye_desc()` points into the role and copies nothing. Fixed size, no allocation, as the rest of `yrig_profile`. The cost: `yrig_profile` 63,688 to 112,840 bytes (32 roles; GCC 12, x86-64). The full `yeye_open()` limits (16 of 240 bytes, 16 of 63) would need 3,857 and 1,024 bytes a role with the NUL, 107,040 bytes more for the profile; no rig is known that needs that much |
 | A bind | `yrig_bind()` to another family clears `commands`; to a family other than `eyelink` clears `restore` | An EyeLink command means nothing to Pupil Remote, and the reverse. A bind within the family (another Host PC) keeps both, as it keeps `clock` |
-| The glue | `yrig_eye_desc()` sets `desc.commands` and `desc.restore`, NULL when the role states none. Built against `ysp/eye.h` before v0.7.0, it refuses a role that states one | NULL, so a desc reused from another role's open does not keep that role's commands |
+| The glue | `yrig_eye_desc()` sets `desc.commands` and `desc.eyelink_restore`, NULL when the role states none. Built against `ysp/eye.h` before v0.7.0, it refuses a role that states one | NULL, so a desc reused from another role's open does not keep that role's commands |
 | Version | Minor (0.11.0) | `yrig_eye` grows, and the format takes two new options. A profile without them writes and hashes as in v0.10.1; a v0.10.1 reader refuses them (an unknown key). `ysp-rigfile` 0.11.0.0, MEX `ysp_rigfile` 2.5.0 |
+| The option's name after `ysp/eye.h` v0.8.0 | The option stays `restore`, and so does `yrig_eye.restore`; the glue sets `desc.eyelink_restore`. The bindings' desc follows the eye bindings: `desc()["eyelink_restore"]` (`ysp-rigfile` 0.11.1.0), the MEX `'desc'` field `eyelink_restore` (`ysp_rigfile` 3.0.0); `role()['eye']['restore']` and `info`'s `eye.restore` keep the option's name. Patch (0.11.1): a code change only, no layout or format change | The option sits on an `eyelink` role, so its name needs no backend. The desc is the eye binding's open arguments, which carry the backend in the name (docs/eye.md, "Decisions") |
 
 ### Open, close and the wait for RUNNING (v0.3.0)
 
@@ -1469,6 +1471,7 @@ reach `ysp/eye.h` and the fake libeyelink_core only; no tracker.
 | Mutants (`tests/mutate/rigfile.toml`) | `rig-213` to `rig-230`: 18 of 18 killed. The anchors of `rig-98` and `rig-196` moved; killed |
 | `ysp.rigfile` 0.11.0.0 | `test_commands_and_restore`: `role()['eye']` and `desc()` carry the lists, and `ysp.eye.Tracker(**desc, fake=True)` takes them. 30 pass (CPython 3.12, Linux, with `ysp.eye` 0.7.0, `ysp.device` and `ysp.dpx`). Stub regenerated |
 | MEX `ysp_rigfile` 2.5.0 | `test_mex_rigfile.m` passes in Octave 7.3 (77 checks; `ysp_eye` built, `ysp_device` and `ysp_dpx` not). MATLAB R2024a not run: it asks for a MathWorks sign-in here |
+| v0.11.1 (2026-12-16) | The glue sets `desc.eyelink_restore` (ysp/eye.h v0.8.0). `test_rigfile` 2124 checks, `test_rigfile_eye` 44, the compile checks pass. `rig-229` (its anchor holds the new field) and `rig-231` (new: the eye.h gate one minor too high) killed. `ysp.rigfile` 0.11.1.0 30 pass (CPython 3.12, with `ysp.eye` 0.8.0); MEX `ysp_rigfile` 3.0.0 77 checks in Octave 7.3. MATLAB not run |
 
 ## Bindings
 
@@ -1476,10 +1479,10 @@ reach `ysp/eye.h` and the fake libeyelink_core only; no tracker.
 (2026-10-25): the distributions `ysp-device` 0.5.1 (`ysp.device`) and
 `ysp-rigfile` 0.5.1 (`ysp.rigfile`; 0.6.0.1 since 2026-11-16, with the
 signal adapters; 0.7.0 since 2026-12-13, with the eye tracker and VPixx
-roles; 0.8.0.0 since 2026-12-14, with the mouse and webcam roles; 0.8.0.1 since 2026-12-15, a webcam role's `desc()`; 0.9.0.0 since 2026-12-15, an EyeLink role's `edf`; 0.11.0.0 since 2026-12-16, the `commands` and `restore` lists), and the MEX functions `ysp_device` 1.0.1 and
+roles; 0.8.0.0 since 2026-12-14, with the mouse and webcam roles; 0.8.0.1 since 2026-12-15, a webcam role's `desc()`; 0.9.0.0 since 2026-12-15, an EyeLink role's `edf`; 0.11.0.0 since 2026-12-16, the `commands` and `restore` lists; 0.11.1.0 the same day, `desc()`'s `eyelink_restore`), and the MEX functions `ysp_device` 1.0.1 and
 `ysp_rigfile` 1.0.0 (1.1.0 since 2026-11-16: `info.signals`; 1.2.0 since
 2026-12-13: a role's `eye` and `dpx`, `'set_option'`; 2.2.0 since
-2026-12-14: the mouse and webcam roles; 2.3.0 since 2026-12-15: a webcam role's `'desc'`; 2.4.0 since 2026-12-15: `eye.edf`; 2.5.0 since 2026-12-16: `eye.commands` and `eye.restore`). Since 2026-12-14,
+2026-12-14: the mouse and webcam roles; 2.3.0 since 2026-12-15: a webcam role's `'desc'`; 2.4.0 since 2026-12-15: `eye.edf`; 2.5.0 since 2026-12-16: `eye.commands` and `eye.restore`; 3.0.0 the same day: `'desc'`'s `eyelink_restore`). Since 2026-12-14,
 `ysp-device` 0.5.2.1, `ysp-rigfile` 0.7.0.1 and the MEX `ysp_device` 2.0.0
 and `ysp_rigfile` 2.0.0 use one spelling for each enum value
 (docs/bindings.md, "One way: enums"; the decision below). The user is a PsychoPy or Psychtoolbox experiment:

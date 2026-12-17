@@ -510,10 +510,10 @@ static void unit_merge(void) {
     }
 }
 
-/* yeye_notify()'s payload (v0.7.0): the subject first, the caller's pairs
+/* yeye_pupil_core_notify()'s payload (v0.7.0): the subject first, the caller's pairs
  * after it, unchanged; what Capture would misread is refused. */
 static void unit_notify_merge(void) {
-    uint8_t m[YEYE_NOTIFY_MAX + 160], p[YEYE_NOTIFY_MAX + 8];
+    uint8_t m[YEYE_PUPIL_CORE_NOTIFY_MAX + 160], p[YEYE_PUPIL_CORE_NOTIFY_MAX + 8];
     char why[96];
     yeye__pl_mpw w;
     yeye__pl_mp r;
@@ -1120,14 +1120,14 @@ static int run_core(int port, const char* sc) {
         CHECK(yeye_command(&e, "v", reply, sizeof reply, YRT_S(2)) == YEYE_OK && strcmp(reply, "3.5.1") == 0);
         CHECK(yeye_command(&e, "bogus", reply, sizeof reply, YRT_S(2)) == YEYE_ERR_TRACKER &&
               strcmp(reply, "Unknown command.") == 0);
-        CHECK(yeye_read(&e, "sample_rate", reply, sizeof reply, YRT_S(1)) == YEYE_ERR_NA);   /* v0.7.0 */
+        CHECK(yeye_eyelink_read(&e, "sample_rate", reply, sizeof reply, YRT_S(1)) == YEYE_ERR_NA);   /* v0.7.0 */
         /* v0.7.0: notifications; run_pupil_tests.py reads them in the mock's
          * log as Capture's backbone gets them */
-        CHECK(yeye_notify(&e, "ysp.test", "\x82\xa5label\xa2go\xa1n\x03", 13, YRT_S(2)) == YEYE_OK);
-        CHECK(yeye_notify(&e, "ysp.empty", NULL, 0, YRT_S(2)) == YEYE_OK);
-        CHECK(yeye_notify(&e, "ysp.queued", NULL, 0, 0) == YEYE_OK);
-        CHECK(yeye_notify(&e, "ysp bad", NULL, 0, YRT_S(2)) == YEYE_ERR_ARG);
-        CHECK(yeye_notify(&e, "ysp.bad", "\x81\xa7subject\xa1x", 11, YRT_S(2)) == YEYE_ERR_ARG &&
+        CHECK(yeye_pupil_core_notify(&e, "ysp.test", "\x82\xa5label\xa2go\xa1n\x03", 13, YRT_S(2)) == YEYE_OK);
+        CHECK(yeye_pupil_core_notify(&e, "ysp.empty", NULL, 0, YRT_S(2)) == YEYE_OK);
+        CHECK(yeye_pupil_core_notify(&e, "ysp.queued", NULL, 0, 0) == YEYE_OK);
+        CHECK(yeye_pupil_core_notify(&e, "ysp bad", NULL, 0, YRT_S(2)) == YEYE_ERR_ARG);
+        CHECK(yeye_pupil_core_notify(&e, "ysp.bad", "\x81\xa7subject\xa1x", 11, YRT_S(2)) == YEYE_ERR_ARG &&
               strstr(yeye_error(&e), "subject"));
         yrt_sleep_ns(YRT_MS(300));
         CHECK(yeye_mark(&e, "ysp_mark", yrt_now_ns() - YRT_MS(20)) >= 1);
@@ -1301,8 +1301,8 @@ static int run_neon(int port, int tcp, const char* sc) {
     CHECK(yeye_cal_start(&e, YEYE_CAL_CALIBRATE, 0.0f, 0.0f) == YEYE_ERR_NA);
     CHECK(yeye_cal_shown(&e, 1, yrt_now_ns()) == YEYE_ERR_NA);
     CHECK(yeye_command(&e, "x", NULL, 0, YRT_S(1)) == YEYE_ERR_NA);
-    CHECK(yeye_read(&e, "x", NULL, 0, YRT_S(1)) == YEYE_ERR_NA);
-    CHECK(yeye_notify(&e, "x", NULL, 0, YRT_S(1)) == YEYE_ERR_NA);
+    CHECK(yeye_eyelink_read(&e, "x", NULL, 0, YRT_S(1)) == YEYE_ERR_NA);
+    CHECK(yeye_pupil_core_notify(&e, "x", NULL, 0, YRT_S(1)) == YEYE_ERR_NA);
     if (strcmp(sc, "noevents") == 0) {
         int k;
         printf("neon noevents: lib '%s'\n", info.lib);

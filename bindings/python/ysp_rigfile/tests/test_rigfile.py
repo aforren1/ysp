@@ -464,7 +464,8 @@ def test_edf_option():
 
 def test_commands_and_restore():
     # 0.11.0.0: an eyelink role's commands and restore lists, a pupil_core
-    # role's commands; desc() gives them to ysp.eye.Tracker (ysp-eye 0.7.0)
+    # role's commands; desc() gives them to ysp.eye.Tracker (ysp-eye 0.8.0;
+    # 0.11.1.0: the restore list as eyelink_restore)
     ye = pytest.importorskip("ysp.eye")
     p = yr.parse(EYEDPX)
     h0, t0 = p.hash, p.text
@@ -478,15 +479,15 @@ def test_commands_and_restore():
     q = yr.parse(p.text)
     assert q.hash == p.hash and q.role("eye")["eye"]["restore"] == ["sample_rate"]
     d = p.desc("eye")
-    assert d["commands"] == ["calibration_type = HV5", "sample_rate = 500"] and d["restore"] == ["sample_rate"]
-    assert "restore" not in p.desc("core") and p.desc("core")["commands"] == ["C"]
+    assert d["commands"] == ["calibration_type = HV5", "sample_rate = 500"] and d["eyelink_restore"] == ["sample_rate"]
+    assert "eyelink_restore" not in p.desc("core") and p.desc("core")["commands"] == ["C"]
     assert "commands" not in p.desc("neon")
     # the Tracker takes the desc's lists as they are (the fake library)
     ye.fake_reset()
     t = ye.Tracker(**d, fake=True, no_elevate=True)
     try:
         assert t.wait_running(2)
-        assert list(t.saved()) == ["sample_rate"] and t.stats()["commands_failed"] == 0
+        assert list(t.eyelink_saved()) == ["sample_rate"] and t.stats()["commands_failed"] == 0
     finally:
         t.close()
     with pytest.raises(ValueError, match="roles.core.options.restore: family pupil_core has no restore"):

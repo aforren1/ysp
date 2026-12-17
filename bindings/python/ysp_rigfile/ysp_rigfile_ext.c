@@ -55,7 +55,8 @@
 #include <string.h>
 #include <stdlib.h>
 
-/* .0 of 0.11.0: role()['eye'] has commands and restore, desc() of an eye role passes them to ysp.eye.Tracker
+/* .0 of 0.11.1: desc() of an eyelink role gives eyelink_restore, ysp-eye 0.8.0's name for the list (2026-12-16).
+ * .0 of 0.11.0: role()['eye'] has commands and restore, desc() of an eye role passes them to ysp.eye.Tracker
  * (ysp-eye 0.7.0) (2026-12-16). .1 of 0.9.0: the CPython 3.11 floor (2026-12-15). .0 of 0.9.0: role()['eye']['edf'] (2026-12-15).
  * .2 of 0.8.0: the CPython 3.11 floor (2026-12-15), on its branch. .1 of 0.8.0: desc() of a webcam role, with its cam settings (yrig_eye_cam_desc(); ysp-eye 0.5.1.1
  * binds the webcam) (2026-12-15). .0: the mouse and webcam families; role()['eye'] has camera, camera_size, threads, workers
@@ -373,7 +374,7 @@ static PyObject* rg_desc_eye(yrig_profile* p, const char* name) {
      * address */
     if ((d.address && rg_put(out, "address", PyUnicode_FromString(d.address)) < 0) || (d.serial && rg_put(out, "serial", PyUnicode_FromString(d.serial)) < 0) ||
         (d.max_width_ns > 0 && rg_put(out, "max_width", rg_s(d.max_width_ns)) < 0) ||
-        (d.commands && rg_put(out, "commands", rg_lines(d.commands)) < 0) || (d.restore && rg_put(out, "restore", rg_lines(d.restore)) < 0)) {
+        (d.commands && rg_put(out, "commands", rg_lines(d.commands)) < 0) || (d.eyelink_restore && rg_put(out, "eyelink_restore", rg_lines(d.eyelink_restore)) < 0)) {
         Py_DECREF(out);
         return NULL;
     }
@@ -905,7 +906,7 @@ static PyMethodDef Profile_methods[] = {
       "desc($self, role, /)\n--\n\n"
       "The keyword arguments of the class that opens the role: ysp.device.Device(**prof.desc('trig')) for a box "
       "device (role, family, key, baud, latched, and pulse when the rig fixes it); ysp.eye.Tracker for an eye "
-      "tracker (backend, port, role, clock, neon_tcp, and address, serial, max_width, commands and restore when the rig names them; "
+      "tracker (backend, port, role, clock, neon_tcp, and address, serial, max_width, commands and eyelink_restore when the rig names them; "
       "the mouse's knobs are the caller's, ppd from the ppd property; a webcam role adds cam, a dict of what the "
       "rig names: max_w and max_h from camera_size, threads, workers, cpus, ppd; add model_dir); "
       "ysp.dpx.Dpx for a VPixx device (role, key, debounce, and box_bits, sync_bits, active_low when the rig "

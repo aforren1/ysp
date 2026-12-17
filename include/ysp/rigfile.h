@@ -1,4 +1,4 @@
-/* ysp/rigfile.h - v0.11.0 - public domain single-header rig profile
+/* ysp/rigfile.h - v0.11.1 - public domain single-header rig profile
  *
  *   The file on a rig that says which device plays each role and what the
  *   rig's loopbacks measured, kept outside every pack (docs/devices_spec.md
@@ -191,8 +191,9 @@
  *     restore       eyelink (v0.11.0): a list of 1 to 16 variable names,
  *                   each 1 to 63 of A-Z a-z 0-9 _, that ysp/eye.h reads
  *                   at the first connect and writes back at yeye_close()
- *                   (desc.restore; docs/eye.md, "Save and restore"); at
- *                   most 511 bytes with a newline between each two
+ *                   (desc.eyelink_restore; docs/eye.md, "Save and
+ *                   restore"); at most 511 bytes with a newline between
+ *                   each two
  *     model         dpx: the I/O device ydpx_identity() must report:
  *                   "DATAPixx", "DATAPixx2", "DATAPixx3", "VIEWPixx" or
  *                   "PROPixx controller"; unset, any
@@ -412,8 +413,9 @@
  *         edf option has no desc field: a program that opens the
  *         tracker's file reads r->eye.edf_off and opens none when it
  *         is true (v0.9.0). commands and restore (v0.11.0) point into
- *         p, NULL when the role does not state them; with ysp/eye.h
- *         before v0.7.0 a role that states one is refused
+ *         p (desc.commands, desc.eyelink_restore), NULL when the role
+ *         does not state them; with ysp/eye.h before v0.8.0 a role that
+ *         states one is refused
  *     yrig_eye_cam_desc(p, role, &c, err, cap)   a webcam role only
  *         (v0.8.0): fills a yeye_cam_desc's max_w and max_h, threads,
  *         workers and cpus when the role states them, and ppd from
@@ -444,6 +446,11 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.11.1 - yrig_eye_desc() sets ysp/eye.h v0.8.0's desc.eyelink_restore
+ *          (v0.7.0's name is gone), so the lists need ysp/eye.h v0.8.0;
+ *          with an older eye.h a role that states one is refused, as
+ *          before v0.7.0. The option keeps its name, restore: it is on
+ *          an eyelink role. No layout or format change.
  *   v0.11.0 - The options commands (eyelink, pupil_core) and restore
  *          (eyelink): lists of strings that yrig_eye_desc() gives to
  *          ysp/eye.h v0.7.0's desc.commands and desc.restore. The load
@@ -607,8 +614,8 @@
 
 #define YRIG_VERSION_MAJOR 0
 #define YRIG_VERSION_MINOR 11
-#define YRIG_VERSION_PATCH 0
-#define YRIG_VERSION_STRING "0.11.0"
+#define YRIG_VERSION_PATCH 1
+#define YRIG_VERSION_STRING "0.11.1"
 
 #include "ysp/device.h"
 #include "ysp/json.h"
@@ -728,8 +735,8 @@ typedef struct yrig_eye {
     /* v0.9.0, eyelink only; false elsewhere. Zero is the default, so a
      * role made by memset opens a file as an unset option does */
     bool     edf_off;            /* options.edf false: no file on the Host PC */
-    /* v0.11.0: the lists as yeye_desc.commands and .restore take them,
-     * one line each, joined by '\n'; "" = the option is not stated */
+    /* v0.11.0: the lists as yeye_desc.commands and .eyelink_restore take
+     * them, one line each, joined by '\n'; "" = the option is not stated */
     char     commands[1024];     /* options.commands: eyelink, pupil_core     */
     char     restore[512];       /* options.restore: eyelink                  */
 } yrig_eye;
@@ -957,7 +964,7 @@ static inline const yrig_role* yrig__glue_role(const yrig_profile* p, const char
 #endif
 static inline bool yrig__eye_fam(int f) { return YRIG__EYE(f); }
 /* A yeye_desc's backend, address, port, role, clock, max_width_ns,
- * neon_tcp, serial, commands and restore from the role (GLUE); the rest
+ * neon_tcp, serial, commands and eyelink_restore from the role (GLUE); the rest
  * is the caller's. */
 static inline int yrig_eye_desc(const yrig_profile* p, const char* role, yeye_desc* d, char* err, size_t cap) {
     int rc, fam;
@@ -1000,14 +1007,14 @@ static inline int yrig_eye_desc(const yrig_profile* p, const char* role, yeye_de
     /* ysp/eye.h checks it at every connect, a reconnect too, before any
      * sample: an address can move to another phone on the rig's network */
     d->serial = r->eye.serial[0] ? r->eye.serial : NULL;
-#if YEYE_VERSION_MAJOR > 0 || YEYE_VERSION_MINOR >= 7
+#if YEYE_VERSION_MAJOR > 0 || YEYE_VERSION_MINOR >= 8
     /* v0.11.0: NULL when not stated, so a desc reused from another role's
      * open does not carry its commands over */
     d->commands = r->eye.commands[0] ? r->eye.commands : NULL;
-    d->restore = r->eye.restore[0] ? r->eye.restore : NULL;
+    d->eyelink_restore = r->eye.restore[0] ? r->eye.restore : NULL;
 #else
     if (r->eye.commands[0] || r->eye.restore[0]) {
-        if (err && cap) snprintf(err, cap, "roles.%s.options: commands and restore need ysp/eye.h v0.7.0 or later", r->name);
+        if (err && cap) snprintf(err, cap, "roles.%s.options: commands and restore need ysp/eye.h v0.8.0 or later", r->name);
         return YRIG_ERR_FORMAT;
     }
 #endif
@@ -1869,7 +1876,7 @@ static const char* const yrig__okeys[] = { "baud", "latched", "ftdi_latency_s", 
                                            "cpus", "edf", "commands", "restore", NULL };
 static const int yrig__oallow[] = { 1, 1, 1, 1 | 2 | 32, 4, 4 | 8 | 16, 8, 32, 32, 32, 32, 32, 32, 128, 128, 128, 128, 4, 4 | 16, 4 };
 #define YRIG__MAX_CPU 1023   /* yeye_cam_desc.cpus: 16 words of 64 */
-#define YRIG__EYE_LINES 16   /* YEYE_COMMANDS_MAX and YEYE_RESTORE_MAX */
+#define YRIG__EYE_LINES 16   /* YEYE_COMMANDS_MAX and YEYE_EYELINK_RESTORE_MAX */
 
 /* options.commands (names false) or options.restore (names true): a list
  * of the strings ysp/eye.h's yeye_open() takes, so a profile that loads

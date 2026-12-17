@@ -1588,9 +1588,9 @@ static void test_marks(void) {
     yeye_close(e);
 }
 
-/* yeye_read() (v0.7.0): a value and its records, an unknown name, the
+/* yeye_eyelink_read() (v0.7.0): a value and its records, an unknown name, the
  * argument checks, a read that timed out whose reply comes late (both of
- * the fake's library models), the simulation, and tracker_mode. */
+ * the fake's library models), the simulation, and eyelink_mode. */
 static int read_rec(const char* name, int k) {
     /* the k-th COMMAND record of a read, followed by its TEXT "read" name */
     int i;
@@ -1618,34 +1618,34 @@ static void test_read(void) {
     CHECK(yeye_wait_running(e, YRT_S(2)) == YEYE_RUNNING);
     /* eye.h's own screen_pixel_coords at the connect, as the tracker
      * formats it */
-    CHECK(yeye_read(e, "screen_pixel_coords", reply, sizeof reply, YRT_S(1)) == YEYE_OK);
+    CHECK(yeye_eyelink_read(e, "screen_pixel_coords", reply, sizeof reply, YRT_S(1)) == YEYE_OK);
     CHECKF(strcmp(reply, "0.000000,0.000000,1919.000000,1079.000000") == 0, "%s", reply);
-    CHECK(yeye_read(e, "sample_rate", reply, sizeof reply, YRT_S(1)) == YEYE_OK);
+    CHECK(yeye_eyelink_read(e, "sample_rate", reply, sizeof reply, YRT_S(1)) == YEYE_OK);
     CHECKF(strcmp(reply, "1000") == 0, "%s", reply);
     CHECK(strcmp(F->var_last, "sample_rate") == 0);
     /* a reply cut to cap */
-    CHECK(yeye_read(e, "screen_pixel_coords", small, sizeof small, YRT_S(1)) == YEYE_OK);
+    CHECK(yeye_eyelink_read(e, "screen_pixel_coords", small, sizeof small, YRT_S(1)) == YEYE_OK);
     CHECKF(strcmp(small, "0.00000") == 0, "%s", small);
     /* a name the tracker does not know: its reply, and TRACKER */
-    CHECK(yeye_read(e, "no_such_variable", reply, sizeof reply, YRT_S(1)) == YEYE_ERR_TRACKER);
+    CHECK(yeye_eyelink_read(e, "no_such_variable", reply, sizeof reply, YRT_S(1)) == YEYE_ERR_TRACKER);
     CHECKF(strcmp(reply, "Unknown Variable Name") == 0, "%s", reply);
     CHECK(strstr(yeye_error(e), "Unknown Variable Name") != NULL);
     /* a Pupil Core notification: NA, no request (v0.7.0) */
-    CHECK(yeye_notify(e, "ysp.x", NULL, 0, YRT_S(1)) == YEYE_ERR_NA);
+    CHECK(yeye_pupil_core_notify(e, "ysp.x", NULL, 0, YRT_S(1)) == YEYE_ERR_NA);
     /* arguments: no request reaches the library */
     k = F->var_reads;
-    CHECK(yeye_read(e, "", reply, sizeof reply, YRT_S(1)) == YEYE_ERR_ARG);
-    CHECK(yeye_read(e, NULL, reply, sizeof reply, YRT_S(1)) == YEYE_ERR_ARG);
-    CHECK(yeye_read(e, "sample_rate = 500", reply, sizeof reply, YRT_S(1)) == YEYE_ERR_ARG);
-    CHECK(yeye_read(e, "a=b", reply, sizeof reply, YRT_S(1)) == YEYE_ERR_ARG);
-    CHECK(yeye_read(e, "sample rate", reply, sizeof reply, YRT_S(1)) == YEYE_ERR_ARG);
-    CHECK(yeye_read(e, "tab\there", reply, sizeof reply, YRT_S(1)) == YEYE_ERR_ARG);
-    CHECK(yeye_read(e, "del\x7f", reply, sizeof reply, YRT_S(1)) == YEYE_ERR_ARG);
+    CHECK(yeye_eyelink_read(e, "", reply, sizeof reply, YRT_S(1)) == YEYE_ERR_ARG);
+    CHECK(yeye_eyelink_read(e, NULL, reply, sizeof reply, YRT_S(1)) == YEYE_ERR_ARG);
+    CHECK(yeye_eyelink_read(e, "sample_rate = 500", reply, sizeof reply, YRT_S(1)) == YEYE_ERR_ARG);
+    CHECK(yeye_eyelink_read(e, "a=b", reply, sizeof reply, YRT_S(1)) == YEYE_ERR_ARG);
+    CHECK(yeye_eyelink_read(e, "sample rate", reply, sizeof reply, YRT_S(1)) == YEYE_ERR_ARG);
+    CHECK(yeye_eyelink_read(e, "tab\there", reply, sizeof reply, YRT_S(1)) == YEYE_ERR_ARG);
+    CHECK(yeye_eyelink_read(e, "del\x7f", reply, sizeof reply, YRT_S(1)) == YEYE_ERR_ARG);
     memset(big, 'v', sizeof big);
     big[YEYE_TEXT_MAX] = '\0';
-    CHECK(yeye_read(e, big, reply, sizeof reply, YRT_S(1)) == YEYE_ERR_ARG);
+    CHECK(yeye_eyelink_read(e, big, reply, sizeof reply, YRT_S(1)) == YEYE_ERR_ARG);
     big[YEYE_TEXT_MAX - 1] = '\0';   /* 240: sent; the fake does not know it */
-    CHECK(yeye_read(e, big, reply, sizeof reply, YRT_S(1)) == YEYE_ERR_TRACKER);
+    CHECK(yeye_eyelink_read(e, big, reply, sizeof reply, YRT_S(1)) == YEYE_ERR_TRACKER);
     CHECK(F->var_reads == k + 1);
     /* the records: COMMAND (READ) and TEXT "read", "reply" */
     ring_drain();
@@ -1666,55 +1666,55 @@ static void test_read(void) {
         F->var_naive = naive;
         F->var_delay_ms = 60;
         CHECK(yeye_command(e, "sample_rate = 1000", NULL, 0, YRT_S(1)) == YEYE_OK);
-        CHECK(yeye_read(e, "sample_rate", reply, sizeof reply, YRT_MS(10)) == YEYE_ERR_TIMEOUT);
+        CHECK(yeye_eyelink_read(e, "sample_rate", reply, sizeof reply, YRT_MS(10)) == YEYE_ERR_TIMEOUT);
         /* the slot frees at the request's deadline */
-        for (k = 0; k < 100 && yeye_read(e, "x", NULL, 0, 0) == YEYE_ERR_BUSY; k++) { (void)yeye_poll(e); sleep_ms(1); }
+        for (k = 0; k < 100 && yeye_eyelink_read(e, "x", NULL, 0, 0) == YEYE_ERR_BUSY; k++) { (void)yeye_poll(e); sleep_ms(1); }
         for (k = 0; k < 200 && yeye_command(e, "sample_rate = 500", NULL, 0, YRT_S(1)) == YEYE_ERR_BUSY; k++) {
             (void)yeye_poll(e);
             sleep_ms(1);
         }
         F->var_delay_ms = 1;
         if (naive) sleep_ms(120);   /* the late "1000" is in before the next read */
-        CHECK(yeye_read(e, "sample_rate", reply, sizeof reply, YRT_S(1)) == YEYE_OK);
+        CHECK(yeye_eyelink_read(e, "sample_rate", reply, sizeof reply, YRT_S(1)) == YEYE_OK);
         CHECKF(strcmp(reply, "500") == 0, "naive %d: %s", naive, reply);
         /* a late reply that lands while the next read waits: the library's
          * serial number keeps it out (naive 0 only) */
         if (!naive) {
             F->var_delay_ms = 60;
-            CHECK(yeye_read(e, "sample_rate", reply, sizeof reply, YRT_MS(10)) == YEYE_ERR_TIMEOUT);
+            CHECK(yeye_eyelink_read(e, "sample_rate", reply, sizeof reply, YRT_MS(10)) == YEYE_ERR_TIMEOUT);
             for (k = 0; k < 200 && yeye_command(e, "sample_rate = 250", NULL, 0, YRT_S(1)) == YEYE_ERR_BUSY; k++) {
                 (void)yeye_poll(e);
                 sleep_ms(1);
             }
             F->var_delay_ms = 100;   /* this one comes after the late one */
-            CHECK(yeye_read(e, "sample_rate", reply, sizeof reply, YRT_S(1)) == YEYE_OK);
+            CHECK(yeye_eyelink_read(e, "sample_rate", reply, sizeof reply, YRT_S(1)) == YEYE_OK);
             CHECKF(strcmp(reply, "250") == 0, "%s", reply);
         }
     }
     F->var_naive = 0;
     F->var_delay_ms = 0;
     /* timeout 0: queued; the reader logs the answer */
-    CHECK(yeye_read(e, "sample_rate", reply, sizeof reply, 0) == YEYE_OK);
+    CHECK(yeye_eyelink_read(e, "sample_rate", reply, sizeof reply, 0) == YEYE_OK);
     CHECK(reply[0] == '\0');
     for (k = 0; k < 50; k++) { (void)yeye_poll(e); sleep_ms(1); }
     ring_drain();
     CHECK(read_rec("sample_rate", 4) >= 0);
-    /* tracker_mode: the fake's mode bits */
+    /* eyelink_mode: the fake's mode bits */
     yeye_stats_get(e, &st);
-    CHECKF(st.tracker_mode == 1, "%d", st.tracker_mode);
+    CHECKF(st.eyelink_mode == 1, "%d", st.eyelink_mode);
     CHECK(yeye_record_start(e, YRT_S(2)) == YEYE_OK);
     for (k = 0; k < 200; k++) {
         (void)yeye_poll(e);
         yeye_stats_get(e, &st);
-        if (st.tracker_mode & YEYE_EL_MODE_RECORD) break;
+        if (st.eyelink_mode & YEYE_EL_MODE_RECORD) break;
         sleep_ms(1);
     }
-    CHECKF(st.tracker_mode == YEYE_EL_MODE_RECORD, "%d", st.tracker_mode);
+    CHECKF(st.eyelink_mode == YEYE_EL_MODE_RECORD, "%d", st.eyelink_mode);
     CHECK(yeye_record_stop(e, YRT_S(2)) == YEYE_OK);
     yeye_close(e);
     yeye_stats_get(e, &st);
-    CHECK(st.tracker_mode == -1);
-    CHECK(yeye_read(e, "sample_rate", reply, sizeof reply, YRT_S(1)) == YEYE_ERR_STATE);
+    CHECK(st.eyelink_mode == -1);
+    CHECK(yeye_eyelink_read(e, "sample_rate", reply, sizeof reply, YRT_S(1)) == YEYE_ERR_STATE);
     /* the simulation never answers a read: NA at once, logged */
     reset_all();
     ring_open();
@@ -1725,7 +1725,7 @@ static void test_read(void) {
     CHECK(yeye_open(e, &d));
     CHECK(yeye_wait_running(e, YRT_S(2)) == YEYE_RUNNING);
     k = F->var_reads;
-    CHECK(yeye_read(e, "sample_rate", reply, sizeof reply, YRT_S(1)) == YEYE_ERR_NA);
+    CHECK(yeye_eyelink_read(e, "sample_rate", reply, sizeof reply, YRT_S(1)) == YEYE_ERR_NA);
     CHECK(F->var_reads == k);
     yeye_close(e);
     ring_drain();
@@ -1737,12 +1737,12 @@ static void test_read(void) {
     CHECK(yeye_open(e, &d));
     CHECK(yeye_wait_running(e, YRT_S(2)) == YEYE_RUNNING);
     F->var_delay_ms = 5;
-    CHECK(yeye_read(e, "sample_rate", reply, sizeof reply, YRT_S(1)) == YEYE_OK);
+    CHECK(yeye_eyelink_read(e, "sample_rate", reply, sizeof reply, YRT_S(1)) == YEYE_OK);
     CHECKF(strcmp(reply, "1000") == 0, "%s", reply);
     yeye_close(e);
 }
 
-/* desc.restore (v0.7.0): read at the first connect before eye.h's own
+/* desc.eyelink_restore (v0.7.0): read at the first connect before eye.h's own
  * screen_pixel_coords, kept across a reconnect, written back at the close
  * after the recording stopped; a name that cannot be read skipped; the
  * checks at the open; the simulation. */
@@ -1792,22 +1792,22 @@ static void test_restore(void) {
     F->rate_rec_lock = 1;
     base_desc(&d);
     d.ring = &g_ring;
-    d.restore = names;
+    d.eyelink_restore = names;
     d.manual = true;
     CHECK(yeye_open(e, &d));
-    CHECK(yeye_saved(e, 0, v, sizeof v) == YEYE_ERR_STATE);   /* not connected yet */
+    CHECK(yeye_eyelink_saved(e, 0, v, sizeof v) == YEYE_ERR_STATE);   /* not connected yet */
     CHECK(yeye_wait_running(e, YRT_S(2)) == YEYE_RUNNING);
     /* read before eye.h's command: the tracker's value, not 1919 x 1079 */
-    CHECK(yeye_saved(e, 0, v, sizeof v) == YEYE_OK);
+    CHECK(yeye_eyelink_saved(e, 0, v, sizeof v) == YEYE_OK);
     CHECKF(strcmp(v, "0.000000,0.000000,1023.000000,767.000000") == 0, "%s", v);
     k = cmd_index("screen_pixel_coords", 0);
     CHECK(k >= 0);
-    CHECK(yeye_saved(e, 1, v, sizeof v) == YEYE_OK && strcmp(v, "1000") == 0);
-    CHECK(yeye_saved(e, 2, v, sizeof v) == YEYE_ERR_TRACKER && strcmp(v, "Unknown Variable Name") == 0);
-    CHECK(yeye_saved(e, 3, v, sizeof v) == YEYE_OK && strcmp(v, "LEFT,RIGHT,9") == 0);
-    CHECK(yeye_saved(e, 4, v, sizeof v) == YEYE_ERR_ARG && strlen(v) == 199);   /* too long to write back */
-    CHECK(yeye_saved(e, 5, v, sizeof v) == YEYE_ERR_ARG && yeye_saved(e, -1, v, sizeof v) == YEYE_ERR_ARG);
-    CHECK(yeye_read(e, "screen_pixel_coords", v, sizeof v, YRT_S(1)) == YEYE_OK);
+    CHECK(yeye_eyelink_saved(e, 1, v, sizeof v) == YEYE_OK && strcmp(v, "1000") == 0);
+    CHECK(yeye_eyelink_saved(e, 2, v, sizeof v) == YEYE_ERR_TRACKER && strcmp(v, "Unknown Variable Name") == 0);
+    CHECK(yeye_eyelink_saved(e, 3, v, sizeof v) == YEYE_OK && strcmp(v, "LEFT,RIGHT,9") == 0);
+    CHECK(yeye_eyelink_saved(e, 4, v, sizeof v) == YEYE_ERR_ARG && strlen(v) == 199);   /* too long to write back */
+    CHECK(yeye_eyelink_saved(e, 5, v, sizeof v) == YEYE_ERR_ARG && yeye_eyelink_saved(e, -1, v, sizeof v) == YEYE_ERR_ARG);
+    CHECK(yeye_eyelink_read(e, "screen_pixel_coords", v, sizeof v, YRT_S(1)) == YEYE_OK);
     CHECKF(strcmp(v, "0.000000,0.000000,1919.000000,1079.000000") == 0, "%s", v);
     ring_drain();
     CHECK(count_cmd_rec(YEYE_CMD_SAVE, YEYE_OK) == 3 && count_cmd_rec(YEYE_CMD_SAVE, YEYE_ERR_TRACKER) == 1 &&
@@ -1821,7 +1821,7 @@ static void test_restore(void) {
     FAKE_ST(&F->link_down, 0);
     CHECK(wait_state(e, YEYE_RUNNING, 3000));
     CHECK(F->var_reads == reads);
-    CHECK(yeye_saved(e, 1, v, sizeof v) == YEYE_OK && strcmp(v, "1000") == 0);
+    CHECK(yeye_eyelink_saved(e, 1, v, sizeof v) == YEYE_OK && strcmp(v, "1000") == 0);
     /* the close: the recording stops first (the fake refuses a sample rate
      * while recording), then each value read goes back in order */
     CHECK(yeye_record_start(e, YRT_S(2)) == YEYE_OK);
@@ -1841,7 +1841,7 @@ static void test_restore(void) {
     CHECKF(strcmp(v, "LEFT,RIGHT,9") == 0, "%s", v);
     ring_drain();
     CHECK(count_cmd_rec(YEYE_CMD_RESTORE, YEYE_OK) == 3 && count_cmd_rec(YEYE_CMD_SAVE, YEYE_OK) == 3);
-    CHECK(yeye_saved(e, 0, v, sizeof v) == YEYE_ERR_STATE);   /* closed */
+    CHECK(yeye_eyelink_saved(e, 0, v, sizeof v) == YEYE_ERR_STATE);   /* closed */
 
     /* a read that times out at the connect: logged, skipped, RUNNING */
     reset_all();
@@ -1849,11 +1849,11 @@ static void test_restore(void) {
     F->var_delay_ms = 700;
     base_desc(&d);
     d.ring = &g_ring;
-    d.restore = names2;
+    d.eyelink_restore = names2;
     CHECK(yeye_open(e, &d));
     CHECK(yeye_wait_running(e, YRT_S(3)) == YEYE_RUNNING);
-    CHECK(yeye_saved(e, 0, v, sizeof v) == YEYE_ERR_TIMEOUT);
-    CHECK(yeye_saved(e, 1, v, sizeof v) == YEYE_ERR_TIMEOUT);
+    CHECK(yeye_eyelink_saved(e, 0, v, sizeof v) == YEYE_ERR_TIMEOUT);
+    CHECK(yeye_eyelink_saved(e, 1, v, sizeof v) == YEYE_ERR_TIMEOUT);
     n0 = F->n_cmds;
     yeye_close(e);
     CHECK(cmd_index("screen_pixel_coords", n0) < 0 && cmd_index("sample_rate", n0) < 0);
@@ -1865,7 +1865,7 @@ static void test_restore(void) {
     ring_open();
     base_desc(&d);
     d.ring = &g_ring;
-    d.restore = names2;
+    d.eyelink_restore = names2;
     CHECK(yeye_open(e, &d));
     CHECK(yeye_wait_running(e, YRT_S(2)) == YEYE_RUNNING);
     FAKE_ST(&F->link_down, 1);
@@ -1880,39 +1880,39 @@ static void test_restore(void) {
     reset_all();
     base_desc(&d);
     d.dummy = true;
-    d.restore = names2;
+    d.eyelink_restore = names2;
     CHECK(yeye_open(e, &d));
     CHECK(yeye_wait_running(e, YRT_S(2)) == YEYE_RUNNING);
-    CHECK(yeye_saved(e, 0, v, sizeof v) == YEYE_ERR_NA && yeye_saved(e, 1, v, sizeof v) == YEYE_ERR_NA);
+    CHECK(yeye_eyelink_saved(e, 0, v, sizeof v) == YEYE_ERR_NA && yeye_eyelink_saved(e, 1, v, sizeof v) == YEYE_ERR_NA);
     n0 = F->n_cmds;
     yeye_close(e);
     CHECK(cmd_index("sample_rate", n0) < 0);
 
     /* the open's checks */
     base_desc(&d);
-    d.restore = "sample rate";
-    CHECK(!yeye_open(e, &d) && strstr(yeye_error(e), "desc.restore[0]"));
-    d.restore = "a\n\nb c";   /* the empty line skipped: the second name */
-    CHECK(!yeye_open(e, &d) && strstr(yeye_error(e), "desc.restore[1]"));
-    d.restore = "sample_rate\r\n";   /* CRLF: the CR is part of the name */
-    CHECK(!yeye_open(e, &d) && strstr(yeye_error(e), "desc.restore[0]"));
+    d.eyelink_restore = "sample rate";
+    CHECK(!yeye_open(e, &d) && strstr(yeye_error(e), "desc.eyelink_restore[0]"));
+    d.eyelink_restore = "a\n\nb c";   /* the empty line skipped: the second name */
+    CHECK(!yeye_open(e, &d) && strstr(yeye_error(e), "desc.eyelink_restore[1]"));
+    d.eyelink_restore = "sample_rate\r\n";   /* CRLF: the CR is part of the name */
+    CHECK(!yeye_open(e, &d) && strstr(yeye_error(e), "desc.eyelink_restore[0]"));
     memset(big, 'a', sizeof big);
-    big[YEYE_VAR_NAME_MAX] = '\0';
-    d.restore = big;
-    CHECK(!yeye_open(e, &d) && strstr(yeye_error(e), "desc.restore[0]"));
-    big[YEYE_VAR_NAME_MAX - 1] = '\0';   /* 63: taken */
+    big[YEYE_EYELINK_VAR_NAME_MAX] = '\0';
+    d.eyelink_restore = big;
+    CHECK(!yeye_open(e, &d) && strstr(yeye_error(e), "desc.eyelink_restore[0]"));
+    big[YEYE_EYELINK_VAR_NAME_MAX - 1] = '\0';   /* 63: taken */
     CHECK(yeye_open(e, &d));
     yeye_close(e);
     /* no names: "" and empty lines, as NULL */
-    d.restore = "\n\n";
+    d.eyelink_restore = "\n\n";
     CHECK(yeye_open(e, &d));
-    CHECK(yeye_saved(e, 0, v, sizeof v) == YEYE_ERR_ARG);
+    CHECK(yeye_eyelink_saved(e, 0, v, sizeof v) == YEYE_ERR_ARG);
     yeye_close(e);
     many[0] = '\0';
-    for (k = 0; k <= YEYE_RESTORE_MAX; k++) snprintf(many + strlen(many), sizeof many - strlen(many), "v%d\n", k);
-    d.restore = many;   /* 17 */
+    for (k = 0; k <= YEYE_EYELINK_RESTORE_MAX; k++) snprintf(many + strlen(many), sizeof many - strlen(many), "v%d\n", k);
+    d.eyelink_restore = many;   /* 17 */
     CHECK(!yeye_open(e, &d) && strstr(yeye_error(e), "at most 16"));
-    d.restore = names;
+    d.eyelink_restore = names;
     d.backend = YEYE_BACKEND_PUPIL_CORE;
     d.eyelink_fns = NULL;
     CHECK(!yeye_open(e, &d) && strstr(yeye_error(e), "reads no variables"));
@@ -2581,7 +2581,7 @@ static void test_commands(void) {
     base_desc(&d);
     d.ring = &g_ring;
     d.commands = cmds;
-    d.restore = "sample_rate";
+    d.eyelink_restore = "sample_rate";
     CHECK(yeye_open(e, &d));
     CHECK(yeye_wait_running(e, YRT_S(3)) == YEYE_RUNNING);
     /* the order: the restore's read, eye.h's screen_pixel_coords, then the
@@ -2589,8 +2589,8 @@ static void test_commands(void) {
     k = cmd_index("screen_pixel_coords", 0);
     CHECK(k >= 0 && cmd_index("calibration_type = HV5", 0) == k + 1 && cmd_index("bad thing", 0) == k + 2 &&
           cmd_index("sample_rate = 500", 0) == k + 3);
-    CHECK(yeye_saved(e, 0, v, sizeof v) == YEYE_OK && strcmp(v, "1000") == 0);   /* read before the command */
-    CHECK(yeye_read(e, "sample_rate", v, sizeof v, YRT_S(1)) == YEYE_OK && strcmp(v, "500") == 0);
+    CHECK(yeye_eyelink_saved(e, 0, v, sizeof v) == YEYE_OK && strcmp(v, "1000") == 0);   /* read before the command */
+    CHECK(yeye_eyelink_read(e, "sample_rate", v, sizeof v, YRT_S(1)) == YEYE_OK && strcmp(v, "500") == 0);
     yeye_stats_get(e, &st);
     CHECK(st.commands_failed == 1);
     ring_drain();

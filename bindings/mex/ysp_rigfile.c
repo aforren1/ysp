@@ -62,8 +62,10 @@
  * load takes; the message names control characters and UTF-8. 2.5.0
  * (v0.11.0): role eye has commands and restore, cell rows; 'desc' of an
  * eye role carries them for ysp_eye('open') (ysp_eye 2.4.0); 'set_option'
- * takes a cell array of strings as a JSON list. */
-#define RM_BINDING_VERSION "2.5.0"
+ * takes a cell array of strings as a JSON list. 3.0.0 (v0.11.1): 'desc' of
+ * an eyelink role names the restore list eyelink_restore, the field of
+ * ysp_eye 3.0.0's open; role eye keeps restore, the profile's option. */
+#define RM_BINDING_VERSION "3.0.0"
 
 static void rm_destroy(void* p) { free(p); }
 
@@ -458,9 +460,9 @@ static mxArray* rm_desc_eye(yrig_profile* p, const char* name) {
         mxAddField(s, "commands");
         mxSetField(s, 0, "commands", rm_lines(d.commands));
     }
-    if (d.restore) {
-        mxAddField(s, "restore");
-        mxSetField(s, 0, "restore", rm_lines(d.restore));
+    if (d.eyelink_restore) {
+        mxAddField(s, "eyelink_restore");
+        mxSetField(s, 0, "eyelink_restore", rm_lines(d.eyelink_restore));
     }
     if (d.backend == YEYE_BACKEND_WEBCAM) {
         mxAddField(s, "cam");
