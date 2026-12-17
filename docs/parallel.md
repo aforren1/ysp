@@ -1,7 +1,9 @@
 # ysp/parallel.h design
 
-Status: **v0.4.1, implemented.** Linux (ppdev and direct port I/O) is
-tested; the Windows InpOut backend compiles but has not run on a port. The
+Status: **v0.4.1, implemented.** No port was opened on any platform. On
+Linux, only the pulse deadline ran (`tests/adapt/parallel_test.c`); ppdev,
+direct port I/O and the Windows InpOut backend compile but never ran on a
+port (Windows: stand-in `Out32` and `Inp32`, no driver). The
 header's top comment is the manual. This page records why the API looks the
 way it does. Until v0.4.0 the design notes lived only in the header.
 
