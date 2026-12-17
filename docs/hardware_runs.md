@@ -91,7 +91,7 @@ Make one folder for each run outside the repository, for example
 4. A photo of the wiring.
 
 Raw results of earlier runs are in `tests/compare/serial_pulse/results/`
-(docs/device.md:1323). Copy a run folder there only if you want it in the
+(docs/device.md:1330). Copy a run folder there only if you want it in the
 repository.
 
 ### Builds
@@ -161,7 +161,7 @@ build/linux/rigfile_profile --new <RIG_NAME>
 ```
 
 `rigfile_profile --bind ROLE FAMILY KEY` binds a role. A new binding
-removes the role's old numbers (docs/device.md:227), so bind first and
+removes the role's old numbers (docs/device.md:233), so bind first and
 measure next. Three tools write results into the profile:
 
 - `device_out_latency --store` writes an output's `latency`.
@@ -172,7 +172,7 @@ measure next. Three tools write results into the profile:
 Each result file goes to `loopback/<sha256>.txt` beside the profile.
 `rigfile_profile` with no option prints the profile and checks each file.
 Exit code 3 tells you that a file is missing or changed. That role then
-runs at tier UNKNOWN (docs/device.md:242).
+runs at tier UNKNOWN (docs/device.md:249).
 
 ### Linux permissions
 
@@ -288,7 +288,7 @@ back onto it for run 1b.
    build/linux/rigfile_bounds --role photo --ref <BOARD_B_KEY> --store
    ```
    The program pulses board B's pin 200 times for 20 ms. It matches each
-   of the 400 changes to an edge of board A (docs/device.md:247-279).
+   of the 400 changes to an edge of board A (docs/device.md:254-286).
 7. Check the profile: `build/linux/rigfile_profile`. The `photo` role
    shows its bounds with the check `ok`. The role in `profile.json` has
    this form (rigfile.h:41-85). `--store` writes the numbers. `n` is the
@@ -311,13 +311,13 @@ back onto it for run 1b.
   `ysp-line 1 teensy photodiode` (or `rp2040`). The fit gets a slope.
   The exit code is 0.
 - Step 4: the exit code is 0. At least 90% of the pulses gave an edge
-  (out_latency.c:739). Expect `missed` 0.
+  (out_latency.c:764). Expect `missed` 0.
 - Step 6: the exit code is 0. At least 90% of the 400 changes matched,
   and `extra` is 0 (bounds.c:672). An `extra` above 0 is a wire or
-  contact fault (docs/device.md:268-269).
+  contact fault (docs/device.md:275-276).
 - The repository sets no numeric limit for the latency or the bounds.
   Compare with the simulation (`--sim`: DTR median 577 us, self loop
-  122 us, docs/device.md:1125-1126). Record the numbers.
+  122 us, docs/device.md:1132-1133). Record the numbers.
 
 ### Run 1b: prepare the HID bench
 
@@ -406,7 +406,7 @@ person who is sensitive to flicker can see the screen.
    build/linux/rigfile_onset run.csv --store
    ```
    If the CSV has two presentation paths, add `--path N` to keep one path
-   (docs/device.md:283-301).
+   (docs/device.md:290-308).
 4. Do steps 2 and 3 again for each path that you use. On Windows, use
    `--backend dxgi` and then `--backend composition`. The Linux desktop
    has two X screens, and SDL 3 drives one screen in each process. If you
@@ -416,7 +416,7 @@ person who is sensitive to flicker can see the screen.
    laptop and the Mac mini. Do them on each display mode and rate that
    you use.
 
-**Do not use `screen_loopback` with this board.** docs/device.md:287
+**Do not use `screen_loopback` with this board.** docs/device.md:294
 offers `screen_loopback <port> 3600 run.csv` as another way. That program
 reads the binary `0xA5`/`0x5A` frames of `YBOX_PHOTO`. These frames come
 from the sketch in its own comment (screen_loopback.c:13-35). It does not
@@ -439,7 +439,7 @@ of the output names the backend and the path.
   tier that you give.
 
 **Note:** the player does not read `display.onset_offset_s` yet. Give the
-value to `yscr_desc.onset_offset_ns` in your program (docs/device.md:298).
+value to `yscr_desc.onset_offset_ns` in your program (docs/device.md:305).
 
 ### Run 2b: the audio line-in loopback
 
@@ -530,17 +530,22 @@ if you have one. A divider or a level shifter for 5 V outputs.
    `/dev/parport0`, not the base (device.h:1219-1233): use the device
    path.
 3. Check every data line in one run. Board A has one input, so the
-   program asks you to move the wire. Connect board A's pin 2 to data
-   line 0 (bit 0), then run the command for your box:
+   program asks you to move the wire. Connect data line 0 (bit 0) to
+   board A's pin 2, through the divider for a 5 V output. Then run the
+   command for your box:
    ```sh
-   build/linux/device_out_latency --out <FAMILY>:<KEY> --in <BOARD_A_KEY> --walk
+   build/linux/device_out_latency --out <FAMILY>:<KEY> --in <BOARD_A_KEY> --walk | tee walk.txt
    ```
    Use the `--out` value of step 2. For each line (8 lines; 2 for DTR
-   and RTS), the program prints the line and waits. Move the wire to that
-   line and push Enter. The program sends each one-bit code (1, 2, 4, ...)
-   10 times (`--n`) and counts the edges. At the end it prints a table:
-   one row for each wired line, one column for each code, and the median
-   latency of each line. A scope on all lines is an alternative.
+   and RTS), the program shows the line on stderr and waits. Move the
+   wire to that line and push Enter. **Caution:** with a divider, move the
+   divider's input and keep the divider between the line and pin 2. A
+   5 V line on pin 2 can damage a Teensy 4.x or an RP2040. The program
+   sends each one-bit code (1, 2, 4, ...) 10 times (`--n`) and counts the
+   edges. At the end it prints a table: one row for each wired line, one
+   column for each code (0x1, 0x2, ...), and the median latency of each
+   line. A box with fewer lines than its family takes `--lines N`. A scope
+   on all lines is an alternative.
    `parallel_trigger --port <PORT> 0x02` sends one code to a parallel
    port (`--port`: `/dev/parport<N>` on Linux, `0x<BASE>` on Windows).
 4. On Windows, install InpOut as administrator: `inpoutx64.dll` and its
@@ -587,8 +592,8 @@ a width; no tool sets it:
 }
 ```
 
-**Save:** each `out_latency.txt` (rename it for the box), the output of
-step 3, the player's data folder.
+**Save:** each `out_latency.txt` (rename it for the box), `walk.txt` of
+step 3 (rename it for the box), the player's data folder.
 
 **Pass:**
 
@@ -596,6 +601,7 @@ step 3, the player's data folder.
   edge). Expect `missed` 0.
 - Step 3: `device_out_latency --walk` exits 0. Each line's own code gave
   an edge for at least 9 of 10 pulses, and no other code gave an edge.
+  Exit 2 means that stdin ended before the last line.
 - `width_at_input_median_s` is within 1 ms of the width that you asked
   for. It is 8 ms for BioSemi and MMBT-S switch P.
 - The repository sets no latency limit. For comparison: host-timed
@@ -802,7 +808,10 @@ until the next calibration: calibrate again before the next real session.
    without a reply, EyeLink's mode bits (`mode`; 0x4 is record mode,
    eye.h:1212-1219), and the gaze. It sends the mark `eye_check <n>` each
    second. To set the tracker's screen to your display, add
-   `--screen 1920 1080` (`desc.screen_w`, `screen_h`).
+   `--screen 1920 1080 --restore screen_pixel_coords`. `--screen` sets
+   the Host PC's `screen_pixel_coords` (`desc.screen_w`, `screen_h`), and
+   `--restore` puts the old value back at the close, so step 7 reads the
+   tracker's own value.
 4. While step 3 runs, list the policies of the threads (item 6 of
    docs/eye.md:824):
    ```sh
@@ -970,7 +979,7 @@ until the next calibration: calibrate again before the next real session.
 **Prerequisites:**
 
 - Neon: the Companion app on the phone, on the rig's network, with a
-  fixed address `<NEON_IP>` (docs/device.md:470). The app's HTTP API is
+  fixed address `<NEON_IP>` (docs/device.md:477). The app's HTTP API is
   on port 8080. The RTSP and Time Echo ports come from `GET /api/status`.
   Neon needs no library.
 - Core: Pupil Capture 2.0 or later on `<CORE_HOST>` (127.0.0.1 if it is
@@ -1111,7 +1120,7 @@ on DOUT then records stray codes. Do step 8 after the run.
    build/linux/rigfile_profile --option io din '{"box": 255, "sync": 256, "active_low": 0}'
    build/linux/rigfile_profile --option io pixel_mode gb
    ```
-   Add `"pulse_s": 0.002` with a text editor (docs/device.md:513-514). The
+   Add `"pulse_s": 0.002` with a text editor (docs/device.md:520-521). The
    role then has this form (checked with `rigfile_profile`):
    ```json
    "io": {
@@ -1199,9 +1208,9 @@ on DOUT then records stray codes. Do step 8 after the run.
 | Run | Open item | Source |
 |---|---|---|
 | 1 | "NO BYTE FROM OR TO A VENDOR DEVICE has been exchanged ... no board has run it here" (the ysp_line part) | box.h:215-219 |
-| 1 | The firmware is not flashed and not run | docs/box.md:211; docs/device.md:1129; docs/status.md, box row |
+| 1 | The firmware is not flashed and not run | docs/box.md:211; docs/device.md:1136; docs/status.md, box row |
 | 1 | "The device clock fit: no real device has fed it" | docs/status.md, rt row |
-| 1 | device.h inputs are tier UNKNOWN; a line role with `bounds` gets tier 1 | device.h:149-150; docs/device.md:278 |
+| 1 | device.h inputs are tier UNKNOWN; a line role with `bounds` gets tier 1 | device.h:149-150; docs/device.md:285 |
 | 1b | "DRAFT. Not compiled, not flashed and not run" | ysp_hid_echo.ino:4 |
 | 1b | The descriptor that the bench's first row asks for | docs/hid_design.md 6.2 |
 | 2 | "No photodiode has been attached ... UNMEASURED, and desc.onset_offset_ns stays 0 until it is" | screen.h:2614-2617 |
@@ -1213,7 +1222,7 @@ on DOUT then records stray codes. Do step 8 after the run.
 | 2b | "No loopback cable; `--line` is built, not run"; every Linux path is tier 3 | docs/audio.md:3770-3784, 3093-3094; audio.h:260-265 |
 | 3 | "No family here has been checked on its device." | box.h:177 |
 | 3 | "No vendor box, line board, parallel port or FTDI bridge has been opened." | device.h:477-479 |
-| 3 | "Not measured: a real TriggerBox, BioSemi, MMBT-S, XID box or line board ... the parallel port ... an FTDI or other bridge" | docs/device.md:1179-1181, 1683-1689 |
+| 3 | "Not measured: a real TriggerBox, BioSemi, MMBT-S, XID box or line board ... the parallel port ... an FTDI or other bridge" | docs/device.md:1186-1188, 1690-1696 |
 | 3 | "none of these paths has sent a code to a trigger box or a recorder yet" | docs/triggers.md:9-14 |
 | 3 | "Windows (UNTESTED - compiled in CI but not run on real hardware"; "No port was opened" | parallel.h:106; docs/parallel.md:3, 65-66 |
 | 3 | "Not measured: FTDI and other bridges, RS-232" | serial.h:176-177 |
@@ -1236,20 +1245,20 @@ on DOUT then records stray codes. Do step 8 after the run.
 | 9 | "It has not run: no camera was attached" | webcam.c:26 |
 | 9 | "Webcam: what a camera run must measure" | docs/eye.md:1744-1775 |
 | 10 | "No VPixx device was attached during this work." | docs/dpx.md:13 |
-| 10 | "None has run against a VPixx device" | info.c:26-27 |
+| 10 | "None has run against a VPixx device" | info.c:27-28 |
 | 10 | "What a loopback must measure"; "What a PROPixx and a photodiode must measure", items 1 to 8 | docs/dpx.md:768-804 |
 | 10 | The open questions | docs/dpx.md:850-860 |
-| 10 | No tool measures `latency` or `bounds` for a dpx role | docs/device.md:595 |
+| 10 | No tool measures `latency` or `bounds` for a dpx role | docs/device.md:602 |
 
 ## Reference: where to record the results
 
 | Run | Rig profile | Docs |
 |---|---|---|
-| 1 | `roles.<role>.bounds` | docs/device.md "Results" (a new subsection), "What needs the user's hardware" (:1660), "Not done" (:1678); docs/box.md "Verification" (:189-212); box.h and device.h STATUS; docs/status.md rows box, device, rigfile, rt and the machine paragraph; README status words for box and rigfile |
+| 1 | `roles.<role>.bounds` | docs/device.md "Results" (a new subsection), "What needs the user's hardware" (:1667), "Not done" (:1685); docs/box.md "Verification" (:189-212); box.h and device.h STATUS; docs/status.md rows box, device, rigfile, rt and the machine paragraph; README status words for box and rigfile |
 | 1b | none | docs/hid_design.md 6.2 (the descriptor values replace the assumption of section 4.3); the header comment of ysp_hid_echo.ino |
 | 2 | `display.onset_offset_s`, `display.latency` | docs/screen.md tier table (:686-697) and "Not measured" (:5459 on); screen.h STATUS; docs/rig_spec.md:1343-1352; docs/status.md screen row and the machine paragraph |
 | 2b | none (the profile has no audio field) | docs/audio.md tiers (:70-83) and the Linux sections; audio.h STATUS; docs/status.md audio row |
-| 3 | `roles.trig.latency` | docs/device.md "Results" (a subsection for each box) and the hardware table (:1660); docs/box.md "Verification"; docs/triggers.md "What was measured"; docs/parallel.md (its Status line); docs/serial.md for an FTDI bridge; docs/status.md rows parallel, box and device; README status words for parallel and box |
+| 3 | `roles.trig.latency` | docs/device.md "Results" (a subsection for each box) and the hardware table (:1667); docs/box.md "Verification"; docs/triggers.md "What was measured"; docs/parallel.md (its Status line); docs/serial.md for an FTDI bridge; docs/status.md rows parallel, box and device; README status words for parallel and box |
 | 4 | none | docs/parallel.md (a new section); docs/status.md parallel row |
 | 5 | `roles.resp.bounds` | docs/box.md "Verification"; docs/device.md "Results"; docs/devices_spec.md table 10.1; docs/status.md box and device rows |
 | 6 | none (an lsl role has no tool for `bounds`) | docs/net.md "Results" (a new table beside "Real liblsl: Windows and WSL2", :470) and "Not done"; net.h STATUS; docs/status.md net row; README status word for net |
@@ -1267,8 +1276,8 @@ These gaps do not stop a first run. They limit what a run can measure.
 | 1 | `tests/loopback/device_loopback.c` simulates the board in a host thread. It cannot run against the real firmware | device_loopback.c:9-17 |
 | 1 | The firmware increments a `lost` counter that it never reports. It never sends the `A` and `#` lines of the protocol table | ysp_line.ino:76, 80; docs/box.md:79 |
 | 1b | `ysp/hid.h`, `hid_bench.c`, the uhid probe and tests, and `docs/hid.md` do not exist | docs/hid_design.md:713, 789, 887, 891, 903-904 |
-| 2 | `screen_loopback` reads YBOX_PHOTO frames, not ysp_line, though docs/device.md offers it as another way | docs/device.md:287; screen_loopback.c:13-35 |
-| 2 | The player does not read `display.onset_offset_s` | docs/device.md:298 |
+| 2 | `screen_loopback` reads YBOX_PHOTO frames, not ysp_line, though docs/device.md offers it as another way | docs/device.md:294; screen_loopback.c:13-35 |
+| 2 | The player does not read `display.onset_offset_s` | docs/device.md:305 |
 | 2b | `audio_loopback --line` passes when it finds one click. audio.h:615 names a TTL option on `audio_loopback_latency` that does not exist | audio_loopback.c:703, 717; audio.h:615 |
 | 3 | `device_trigger_flip` runs on the simulated display only | trigger_flip.c:7-8 |
 | 3 | The player does not include parallel.h, so a `trig` role of family `parallel` fails at open in the player. `trial_eeg_triggers` opens one | device.h:2138-2139; player/lower.c:1985 |
@@ -1282,5 +1291,5 @@ These gaps do not stop a first run. They limit what a run can measure.
 | 7 | No tool measures the sample time against light (an LED or an artificial eye switched on the rig clock) | docs/eye.md:831-837 |
 | 8 | No example pack has a gaze role in `device` units for a Pupil tracker | tests/player/gaze/experiment.json |
 | 9 | `eye_webcam` has no flash mode and no ring, so the flash item cannot run | docs/eye.md:1754-1759 |
-| 10 | No program times DIN against a reference or DOUT against the MARK record. No tool writes a dpx role's `latency` or `bounds` | docs/dpx.md:835-838; docs/device.md:595 |
+| 10 | No program times DIN against a reference or DOUT against the MARK record. No tool writes a dpx role's `latency` or `bounds` | docs/dpx.md:835-838; docs/device.md:602 |
 | 10 | `gfx_subframes` draws a moving disc. The script that puts one code in one sub-frame at a time does not exist | docs/dpx.md:783-785 |

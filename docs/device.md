@@ -205,13 +205,19 @@ against an in-process model and print the model's true latencies beside
 the measured ones.
 
 To check every data line of an output with the board's one input, add
-`--walk`. For each line, the program asks you to move the wire to it and
-to push Enter. Then it sends each one-bit code (1, 2, 4, ...) 10 times
-(`--n`) and prints a table of the edges: a row for each wired line, a
-column for each code. It exits 0 when each line answered its own code in
-at least 90% of the pulses and no other code. This finds a dead line, two
-swapped lines and a short between two. `--sim --walk` runs it on the
-simulated adapter's DTR and RTS, and the simulation moves the wire.
+`--walk`. For each line, the program asks you (on stderr) to move the
+wire to it and to push Enter. For a 5 V output, move the divider's input
+and keep the divider between the line and the board's pin. Then the
+program sends each one-bit code (1, 2, 4, ...) 10 times (`--n`) and
+prints a table of the edges: a row for each wired line, a column for each
+code. It exits 0 when each line answered its own code in at least 90% of
+the pulses, rounded up (all of them for `--n` 9 or fewer), and no other
+code; 2 when stdin ends first. This finds a dead line, two swapped lines
+and a short between two. `--lines N` checks lines 0 to N-1 only: the
+family gives 8, 2 for `lines` and 16 for `xid`, and a line board with the
+default firmware has one output pin (`--lines 1`). `--sim --walk` runs it
+on the simulated adapter's DTR and RTS, and the simulation moves the
+wire.
 
 ## How-to: keep a rig's devices and latencies in its rig profile
 
@@ -233,7 +239,8 @@ user's config folder: `%APPDATA%\ysp\rig\profile.json` on Windows,
    and the profile gets the role's family, key and summary. For `biosemi`
    and `mmbts` at switch P, it also gets `pulse_s` 0.008: the box ends
    each code after 8 ms, and the rig's `pulse_s` replaces a program's
-   other width.
+   other width. A role bound before to another device, or to the other
+   MMBT-S switch, loses its `pulse_s`.
 5. Check the profile: `rigfile_profile`. It prints each role, the check of
    each loopback file (`ok`, `missing`, `changed`, `differs`), the notes,
    and the profile's SHA-256. Exit code 3 means that a file failed its

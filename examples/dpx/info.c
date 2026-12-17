@@ -16,7 +16,8 @@
  *   the write's start, the device time the marker latched, that time on
  *   the ysp_rt clock (absolute, as photodiode_check --monitor gives its
  *   start), and the mapped time minus the write's start. The map needs
- *   the clock fit, so the first markers can have none.
+ *   the clock fit, so the first markers can have none. The first pulse
+ *   is 1 s in, so --pulse needs --seconds 2 or more.
  *
  *   Exit 0; 1 when no device answers (no device server, no device, another
  *   serial) or --pulse got no marker; 2 when libdpx is not found or the
@@ -65,7 +66,8 @@ static void on_event(void* ctx, const yin_event* e) {
 }
 
 static void usage(void) {
-    fprintf(stderr, "usage: dpx_info [--seconds S] [--key dpx:<serial>] [--lib PATH] [--pulse]\n");
+    fprintf(stderr, "usage: dpx_info [--seconds S] [--key dpx:<serial>] [--lib PATH] [--pulse]\n"
+                    "  --pulse needs --seconds 2 or more: the first pulse is 1 s in\n");
 }
 
 /* The bin that holds quantile q of the UPDATE round trips. */
@@ -106,7 +108,8 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i], "--pulse")) pulse = 1;
         else { usage(); return 2; }
     }
-    if (!(seconds > 0.0 && seconds < 86400.0)) { usage(); return 2; }
+    /* the first pulse is 1 s in, and its marker needs the next poll */
+    if (!(seconds > 0.0 && seconds < 86400.0) || (pulse && seconds < 2.0)) { usage(); return 2; }
 
     if (!ydpx_lib_open(&lib, path)) {
         fprintf(stderr, "dpx_info: %s\n", ydpx_lib_error(&lib));

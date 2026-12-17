@@ -42,6 +42,9 @@
  *   save, connect command, notification and restore with its result and
  *   the tracker's reply, so the restore at the close shows too.
  *
+ * --notify-end is sent on every path after the connect, also when the
+ * recording did not start.
+ *
  * Exit code 0 when the tracker ran and recorded and every --read and
  * --notify was answered (the refusal of no_such_variable counts as an
  * answer); 1 when it did not connect or a step failed; 2 for a usage error
@@ -145,7 +148,7 @@ int main(int argc, char** argv) {
     const char* notify[MAX_LIST];
     const char* notify_end[MAX_LIST];
     int n_restore = 0, n_commands = 0, n_reads = 0, n_notify = 0, n_notify_end = 0;
-    int seconds = 10, i, rc, failed = 0, record = 1, bad = 0;
+    int seconds = 10, i, rc, failed = 0, record = 1, bad = 0, rec_failed = 0;
     memset(&d, 0, sizeof d);
     d.backend = YEYE_BACKEND_EYELINK;
     d.device = 1;
@@ -250,11 +253,13 @@ int main(int argc, char** argv) {
         failed = 1;
     }
     if (record && yeye_record_start(e, YRT_S(2)) != YEYE_OK) {
+        /* on to --notify-end and the close: a recording that --notify
+         * started in Capture must not outlive the program */
         fprintf(stderr, "eye_check: record: %s\n", yeye_error(e));
-        yeye_close(e);
-        print_records(&ring);
-        text_flush();
-        return 1;
+        failed = 1;
+        rec_failed = 1;
+        record = 0;
+        seconds = 0;
     }
     for (i = 1; i <= seconds; i++) {
         yeye_sample s;
@@ -286,8 +291,10 @@ int main(int argc, char** argv) {
     if (edf) {
         int64_t got;
         if (yeye_file_close(e, YRT_S(5)) != YEYE_OK) failed = 1;
-        got = yeye_file_receive(e, "", out, YRT_S(120));
-        if (got < 0) {
+        got = rec_failed ? 0 : yeye_file_receive(e, "", out, YRT_S(120));
+        if (rec_failed) {
+            printf("not received: the recording did not start\n");
+        } else if (got < 0) {
             fprintf(stderr, "eye_check: receive: %s\n", yeye_error(e));
             failed = 1;
         } else {
