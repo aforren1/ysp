@@ -2586,13 +2586,12 @@ static void measure(const char* what) {
     }
 }
 
-/* desc.commands (v0.7.0): sent at each connect after eye.h's own, logged,
- * counted when refused; the connect goes on. */
 /* v0.8.1, from the review of v0.7.0: a close during a connect ends its
  * setup between steps and logs what it read and sent; a reconnect that
  * the close ended writes the values back without a "link down" text; the
  * restore stops a recording that the tracker has and eye.h does not know
- * of; a value that is empty or has a control byte is not written back. */
+ * of; a value that is empty, blank or has a control byte is not written
+ * back. */
 static void test_close_connect(void) {
     yeye_desc d;
     yeye_tracker* e = &g_e;
@@ -2621,8 +2620,9 @@ static void test_close_connect(void) {
     CHECK(count_cmd_rec(YEYE_CMD_SAVE, YEYE_ERR_TIMEOUT) == 1 && count_cmd_rec(YEYE_CMD_SAVE, YEYE_ERR_STATE) == 2);
     CHECK(count_cmd_rec(YEYE_CMD_RESTORE, YEYE_OK) == 0 && !find_text("link down"));
 
-    /* the first connect's reads done, the close during its commands (300 ms
-     * each): the SAVE and CONNECT records, then the value written back */
+    /* the first connect's reads done, the close during its first command
+     * (300 ms each; the fake logs a command when it is sent): the SAVE and
+     * CONNECT records, then the value written back */
     reset_all();
     ring_open();
     F->cmd_delay_ms = 300;
@@ -2637,7 +2637,7 @@ static void test_close_connect(void) {
     yeye_close(e);
     dt = yrt_real_ns() - t0;
     CHECKF(dt < YRT_MS(1500), "%lld ns", (long long)dt);
-    CHECK(cmd_index("calibration_type = HV9", 0) < 0);
+    CHECK(cmd_index("calibration_type = HV5", 0) < 0 && cmd_index("calibration_type = HV9", 0) < 0);
     k = cmd_index("sample_rate = 1000", 0);
     CHECK(k >= 0);
     fake_el__var_get_ext("sample_rate", v, sizeof v);
@@ -2688,8 +2688,9 @@ static void test_close_connect(void) {
     fake_el__var_get_ext("sample_rate", v, sizeof v);
     CHECKF(strcmp(v, "1000") == 0, "%s", v);
 
-    /* values that are not one line: an empty one and one with a CR are
-     * refused at the save; a line end at the end is left out */
+    /* values that are not one line: an empty one, one with a CR and a
+     * blank one are refused at the save; a line end at the end is left
+     * out of the command written back, not out of the saved value */
     reset_all();
     ring_open();
     strcpy(F->var_name[0], "v_empty");
@@ -2698,22 +2699,27 @@ static void test_close_connect(void) {
     strcpy(F->var_val[1], "1\r2");
     strcpy(F->var_name[2], "v_nl");
     strcpy(F->var_val[2], "7\r\n");
-    F->var_n = 3;
+    strcpy(F->var_name[3], "v_blank");
+    strcpy(F->var_val[3], "   \r\n");
+    F->var_n = 4;
     base_desc(&d);
     d.ring = &g_ring;
-    d.eyelink_restore = "v_empty\nv_cr\nv_nl";
+    d.eyelink_restore = "v_empty\nv_cr\nv_nl\nv_blank";
     CHECK(yeye_open(e, &d));
     CHECK(yeye_wait_running(e, YRT_S(2)) == YEYE_RUNNING);
     CHECK(yeye_eyelink_saved(e, 0, v, sizeof v) == YEYE_ERR_ARG && v[0] == '\0');
     CHECK(yeye_eyelink_saved(e, 1, v, sizeof v) == YEYE_ERR_ARG && strcmp(v, "1\r2") == 0);
     CHECK(yeye_eyelink_saved(e, 2, v, sizeof v) == YEYE_OK && strcmp(v, "7\r\n") == 0);
+    CHECK(yeye_eyelink_saved(e, 3, v, sizeof v) == YEYE_ERR_ARG && strcmp(v, "   \r\n") == 0);
     n0 = F->n_cmds;
     yeye_close(e);
-    CHECK(cmd_index("v_empty", n0) < 0 && cmd_index("v_cr", n0) < 0);
+    CHECK(cmd_index("v_empty", n0) < 0 && cmd_index("v_cr", n0) < 0 && cmd_index("v_blank", n0) < 0);
     k = cmd_index("v_nl", n0);
     CHECKF(k >= 0 && strcmp(F->cmds[k], "v_nl = 7") == 0, "%s", k >= 0 ? F->cmds[k] : "(none)");
 }
 
+/* desc.commands (v0.7.0): sent at each connect after eye.h's own, logged,
+ * counted when refused; the connect goes on. */
 static void test_commands(void) {
     static const char cmds[] = "calibration_type = HV5\nbad thing\n\nsample_rate = 500\n";
     yeye_desc d;

@@ -3412,9 +3412,9 @@ id = "eye-109"
 name = "an empty value written back"
 test = "eye"
 why = "v0.8.1 (review of v0.7.0): \"name = \" is not the setting that was read."
-find = """    if (n == 0) return -1;
-    for (i = 0; i < n; i++)"""
-replace = """    for (i = 0; i < n; i++)"""
+find = """    if (i == n) return -1;   /* empty or blank */
+"""
+replace = ""
 
 [[mutant]]
 id = "eye-110"
@@ -3432,3 +3432,11 @@ why = "v0.8.1: a reply that ends with a line end would be refused (or sent with 
 find = """    while (n > 0 && (value[n - 1] == '\\n' || value[n - 1] == '\\r')) n--;
 """
 replace = ""
+
+[[mutant]]
+id = "eye-112"
+name = "a value of spaces only written back"
+test = "eye"
+why = "v0.8.1 (review of 0.8.1): \"name =    \" is not the setting that was read; only an empty value would be refused."
+find = """    for (i = 0; i < n && value[i] == ' '; i++) {}"""
+replace = """    for (i = 0; i < n && 0; i++) {}"""

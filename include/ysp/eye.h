@@ -465,9 +465,10 @@
  *   yeye_close() stops a recording (eye.h's, or one the tracker reports:
  *   v0.8.1) and ends a calibration, then sends "<name> = <value>" for each
  *   value it read, in order, before it closes the link. A value that is
- *   empty, has a control byte, or makes a command past 240 characters is
- *   refused at the save (YEYE_ERR_ARG); a line end at its end is left out
- *   (v0.8.1). A reconnect reads nothing again (the tracker then holds
+ *   empty or only spaces, has a control byte, or makes a command past 240
+ *   characters is refused at the save (YEYE_ERR_ARG); a line end at its
+ *   end is left out of the command written back, not out of
+ *   yeye_eyelink_saved() or the SAVE record (v0.8.1). A reconnect reads nothing again (the tracker then holds
  *   this session's settings). A name the tracker refuses or does not answer is logged and
  *   skipped; the connect goes on. The value goes back as the tracker wrote
  *   it, except that numbers between commas ("0.000000,0.000000,1023.000000,
@@ -791,9 +792,10 @@
  *          logs the SAVE and CONNECT records, and writes back what was
  *          read; a reconnect the close ended no longer also logs "link
  *          down: not written"; the restore stops a recording the tracker
- *          reports, not only eye.h's; a saved value that is empty or has
- *          a control byte is YEYE_ERR_ARG (a line end at its end is left
- *          out). Docs: Core's connect commands take up to 2 s each, not
+ *          reports, not only eye.h's; a saved value that is empty, only
+ *          spaces, or has a control byte is YEYE_ERR_ARG (a line end at
+ *          its end is left out of the command written back only).
+ *          yeye__join() with no room returns -1 without a write. Docs: Core's connect commands take up to 2 s each, not
  *          500 ms; argument checks come before YEYE_ERR_NA. No layout
  *          change.
  *   v0.8.0 - The calls, fields and limits of v0.7.0 that work on one
@@ -2281,6 +2283,7 @@ static void yeye__rec(yeye_tracker* e, uint16_t kind, int64_t t, const yrt_paylo
  * cannot see the callers' length checks. */
 static int yeye__join(char* out, size_t cap, const char* a, const char* b, const char* c) {
     size_t na = strlen(a), nb = strlen(b), nc = strlen(c);
+    if (cap == 0) return -1;
     if (na + nb + nc >= cap) {
         out[0] = '\0';
         return -1;
@@ -2471,17 +2474,18 @@ static void yeye__restore_value(char* v) {
  * command does not fit one command (240 characters, the limit of
  * yeye_command(); the library trims past 243). A value cut to fit would
  * set the tracker to another value. A line end at the value's end is
- * left out (a command is one line); an empty value, or one with a
- * control byte in it, is -1 too (v0.8.1): "name = " is not the setting
- * that was read, and desc.commands refuses control bytes for the same
- * reason. */
+ * left out of the command (a command is one line); a value that is empty
+ * or only spaces, or one with a control byte in it, is -1 too (v0.8.1):
+ * "name = " is not the setting that was read, and desc.commands refuses
+ * control bytes for the same reason. */
 static int yeye__restore_cmd(const char* name, const char* value, char* text) {
     char val[YEYE_EYELINK_VALUE_MAX];
     size_t i, n = strlen(value);
     text[0] = '\0';
     if (n >= sizeof val) return -1;
     while (n > 0 && (value[n - 1] == '\n' || value[n - 1] == '\r')) n--;
-    if (n == 0) return -1;
+    for (i = 0; i < n && value[i] == ' '; i++) {}
+    if (i == n) return -1;   /* empty or blank */
     for (i = 0; i < n; i++)
         if ((unsigned char)value[i] < 0x20 || (unsigned char)value[i] == 0x7f) return -1;
     memcpy(val, value, n);
@@ -2501,8 +2505,8 @@ static bool yeye__stopping(yeye_tracker* e) {
 }
 
 /* desc.eyelink_restore at the first connect, on the connect helper:
- * EyeLink calls it before its own screen_pixel_coords, the core after any other
- * backend's connect. Once per connect, and only until a connect succeeded
+ * yeye__conn_setup() calls it for every backend, before the backend's own
+ * commands (EyeLink's screen_pixel_coords). Once per connect, and only until a connect succeeded
  * with it (rs_saved): a reconnect would read the values this session set.
  * A name that cannot be read is kept with its error and skipped at the
  * close; the connect goes on. */
@@ -11083,20 +11087,17 @@ static int yeye__demote_new(const int32_t* before, int nb) {
 }
 #endif
 
-/* The backend's connect, then desc.eyelink_restore for a backend that did not
- * read it inside its connect (EyeLink reads it before its own command),
- * then desc.commands, after every command of eye.h. A refused command
- * does not fail the connect: the connect is also the reconnect, and a
- * session that cannot come back after a link loss for one setting loses
- * more than the setting. The reader logs each answer and counts the
- * failures. */
 /* After a connect that opened the link, and after the real-time fix-up
  * (v0.8.1: the reads and commands take up to 16 x 500 ms each, and a
  * library thread left at SCHED_RR 99 or a changed priority class must not
  * wait for them): desc.eyelink_restore's reads, the backend's own
- * commands (EyeLink's screen_pixel_coords), then desc.commands. A
- * yeye_close() meanwhile ends it between steps: the close waits for one
- * step at most, not for all of them. */
+ * commands (EyeLink's screen_pixel_coords), then desc.commands, after
+ * every command of eye.h. A refused command does not fail the connect:
+ * the connect is also the reconnect, and a session that cannot come back
+ * after a link loss for one setting loses more than the setting. The
+ * reader logs each answer and counts the failures. A yeye_close()
+ * meanwhile ends it between steps: the close waits for one step at most,
+ * not for all of them. */
 static void yeye__conn_setup(yeye_tracker* e) {
     const yeye__backend* be = yeye__be(e);
     int k;
