@@ -9,7 +9,7 @@
 # v0.3.5's 5 (raw mice; the 2 on its queue went with the queue),
 # v0.4.0's 6 (the input bridge), v0.4.1's 15 (the key filter, kd-) and
 # v0.4.2's 3 (kd-16 to kd-18, the key-up fix) and 13 (the sync guard,
-# sg-), v0.4.3's 9 (eg-, held frames), v0.4.4's 20 (dp-, the depth policy, the guessed grid, early flips), v0.5.0's 20 (st-, settling at open), v0.5.1's 7 (fg-, the foreground and the slot held after settling), v0.5.2's 7 (ch-, the context hook; ch-06 runs the gfx test), v0.6.0's 2 (cv-, the messages), v0.10.0's 19 (wt-, the window thread; wt-20 on run tests/adapt/screen_window_test.c on real windows), v0.10.1's 4 (gp-, the grid after a gap), v0.10.2's 1 (fg-08, the next screen's raise, on real windows), v0.10.3's 1 (bf-01, GL between frames on COMPOSITION), v0.10.4's 5 (lk-01, lk-02, the handles; bf-02, bf-03, no free buffer; ds-01, display ids), v0.11.0's 10 (mt-, the METAL backend; mt-08 to mt-10 on run tests/adapt/screen_metal_test.c on a Mac), v0.22.0's 13 (bg-, the input bridge's gate). The 29 earlier mutants (docs/screen.md,
+# sg-), v0.4.3's 9 (eg-, held frames), v0.4.4's 20 (dp-, the depth policy, the guessed grid, early flips), v0.5.0's 20 (st-, settling at open), v0.5.1's 7 (fg-, the foreground and the slot held after settling), v0.5.2's 7 (ch-, the context hook; ch-06 runs the gfx test), v0.6.0's 2 (cv-, the messages), v0.10.0's 19 (wt-, the window thread; wt-20 on run tests/adapt/screen_window_test.c on real windows), v0.10.1's 4 (gp-, the grid after a gap), v0.10.2's 1 (fg-08, the next screen's raise, on real windows), v0.10.3's 1 (bf-01, GL between frames on COMPOSITION), v0.10.4's 5 (lk-01, lk-02, the handles; bf-02, bf-03, no free buffer; ds-01, display ids), v0.11.0's 10 (mt-, the METAL backend; mt-08 to mt-10 on run tests/adapt/screen_metal_test.c on a Mac), v0.22.0's 16 (bg-, the input bridge's gate). The 29 earlier mutants (docs/screen.md,
 # "Mutations") were run from scripts that were not kept.
 header = "ysp/screen.h"
 
@@ -352,7 +352,7 @@ id = "bg-01"
 name = "the last close does not wait for a push in progress"
 test = "screen"
 why = "SDL's quit destroys the locks a push inside SDL_PushEvent() holds; the close waits for it, and keeps SDL up when the wait runs out (v0.22.0)."
-find = '    while (yscr__a_load(&yscr__in.busy) > self) {'
+find = '    while (yscr__a_load(&yscr__in.busy) > 0) {'
 replace = '    while (0) {'
 
 [[mutant]]
@@ -379,7 +379,7 @@ id = "bg-03"
 name = "a session's refused doorbells rung in the next"
 test = "screen"
 why = "The first screen up drops what the session before left in the store, or its records come back as this session's events (v0.22.0)."
-find = '    if (yscr__a_load(&yscr__in.up) == 0 && yscr__a_load(&yscr__in.busy) == 0) {'
+find = '    if (first && (!kept || yscr__a_load(&yscr__in.busy) == 0)) {'
 replace = '    if (0) {'
 
 [[mutant]]
@@ -408,11 +408,11 @@ replace = '    if (r >= 0) return 1;'
 
 [[mutant]]
 id = "bg-07"
-name = "a close from inside a push waits for itself"
+name = "a close from inside a push waits"
 test = "screen"
-why = "A close from an event watch is inside a push; it must not wait for its own (1 s for nothing) and must keep SDL up (v0.22.0)."
-find = '    while (yscr__a_load(&yscr__in.busy) > self) {'
-replace = '    while (yscr__a_load(&yscr__in.busy) > 0) {'
+why = "A close inside an event watch (unsupported) holds SDL's watch lock, so other producers block on it and a wait only runs out; it returns at once and keeps SDL up (v0.22.0)."
+find = "    if (self > 0) return -1;\n"
+replace = ""
 
 [[mutant]]
 id = "bg-08"
@@ -443,8 +443,8 @@ id = "bg-11"
 name = "the store reset under a push still inside"
 test = "screen"
 why = "After a close kept SDL up, a push may still write its slot; the next open must not reset the store under it (v0.22.0)."
-find = '    if (yscr__a_load(&yscr__in.up) == 0 && yscr__a_load(&yscr__in.busy) == 0) {'
-replace = '    if (yscr__a_load(&yscr__in.up) == 0) {'
+find = '    if (first && (!kept || yscr__a_load(&yscr__in.busy) == 0)) {'
+replace = '    if (first) {'
 
 [[mutant]]
 id = "bg-12"
@@ -453,6 +453,30 @@ test = "screen_glx"
 why = "A close that leaves SDL up says so, or the caller cannot know (v0.22.0)."
 find = '    if (c.kept && !s->error[0])'
 replace = '    if (0)'
+
+[[mutant]]
+id = "bg-13"
+name = "a push being refused skips the first open's reset"
+test = "screen"
+why = "busy also counts pushes being refused; without a kept SDL it must not stop the reset, or a reader pushing during open replays the last session's doorbells (v0.22.0)."
+find = '    if (first && (!kept || yscr__a_load(&yscr__in.busy) == 0)) {'
+replace = '    if (first && yscr__a_load(&yscr__in.busy) == 0) {'
+
+[[mutant]]
+id = "bg-14"
+name = "a kept SDL's queue not flushed at the next open"
+test = "screen_glx"
+why = "After a close kept SDL up, its queue holds the last session's events; the next first screen drops them (v0.22.0)."
+find = "    if (first && kept) SDL_FlushEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST);\n"
+replace = ""
+
+[[mutant]]
+id = "bg-15"
+name = "the Linux raw mouse reader stopped from its own thread"
+test = "screen_glx"
+why = "A close in a watch on the reader's push runs on the reader: a join of itself fails and the free pulls its nodes from under it (v0.22.0)."
+find = "    if (yscr__a_load(&yscr__lm.users) == 1 && pthread_equal(pthread_self(), yscr__lm.th)) return 0;\n"
+replace = ""
 
 # --- v0.4.1: the second-report filter (INPUT, "Second key reports"; was
 # ysp/response.h's R3 and its d-01 to d-04) ----------------------------------

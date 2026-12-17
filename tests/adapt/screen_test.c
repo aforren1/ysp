@@ -2158,10 +2158,14 @@ static void test_bridge_gate(void) {
     yscr_get_input_stats(&st);
     CHECK_I(st.closed, 1);
     CHECK_I(st.sdl_kept, 0);
-    /* the next open: the old session's refused doorbell is not rung in
-     * the new one, and its record does not count as overwritten */
+    /* the next open, with a reader's push being refused at that moment
+     * (busy counts it before it reads up): the old session's refused
+     * doorbell is not rung in the new one, and its record does not count
+     * as overwritten */
     g_nbells = 0;
+    yscr__a_inc(&yscr__in.busy);
     yscr__in_up();
+    yscr__a_dec(&yscr__in.busy);
     CHECK_I(yscr__in.pending, 0);
     CHECK_I(yscr__in_rebell(), 0);
     CHECK_I(g_nbells, 0);
@@ -2199,16 +2203,20 @@ static void test_bridge_gate(void) {
     CHECK(g_vt == t0);
     yscr__a_dec(&yscr__in.busy);
     /* a close from inside a push on the same thread (an event watch that
-     * closes): no wait for itself, SDL kept up, counted */
+     * closes; unsupported): it holds SDL's watch lock, so another thread's
+     * push (busy held here) waits on it. No wait at all, SDL kept up,
+     * counted */
     bridge_reset();                                      /* keep back to 0 */
     yscr__in.up = 0;
     yscr__in_up();
+    yscr__a_inc(&yscr__in.busy);
     t0 = g_vt;
     g_bell_close = 1;
     g_bell_down = 99;
     CHECK_I(yscr_push_input(&e), YSCR_OK);
     CHECK_I(g_bell_down, -1);
     CHECK(g_vt == t0);
+    yscr__a_dec(&yscr__in.busy);
     CHECK_I(yscr__in.busy, 0);
     CHECK_I(yscr__in.keep, 1);
     yscr_get_input_stats(&st);

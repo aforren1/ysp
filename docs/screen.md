@@ -1494,9 +1494,12 @@ The decision. The header gates its own pushes:
 | A push counts itself busy before it reads the gate; the last close shuts the gate before it reads the count (both sequentially consistent) | The close sees the push in progress, or the push sees the shut gate. |
 | The last close waits up to 1 s for pushes in progress, then quits SDL | A push takes 2 us; a push stuck in a caller's event watch must not hang the close. |
 | When the wait runs out, SDL's video stays up to the process's end: SDL is never quit again, no later close waits, `yscr_input_stats.sdl_kept` counts it, and `yscr_error()` says so | SDL 3.4.18 calls the watches with the watch list's lock held (`SDL_DispatchEventWatchList()`), and its quit destroys that lock and frees the list (`SDL_QuitEventWatchList()`): quitting would turn the hang the bound avoids into a use-after-free. A leaked SDL costs memory, not correctness. |
-| A close from inside a push (an SDL event watch that calls `yscr_close()`) does not wait for its own push, and leaves SDL up the same way | Waiting would last the whole bound for nothing. Quitting SDL there frees the lock the calling thread holds. Refusing the close would leave the window, the mode and the ramp, and `yscr_close()` returns nothing to say so. The closing thread's push count (thread-local) goes with the close to the window thread. |
+| The supported caller of `yscr_close()` is the thread that owns the screen, outside any SDL callback. A close from an SDL event watch or filter is unsupported | SDL calls a watch with its watch list's lock held, and the close would quit SDL, or wait on threads blocked on that lock, from inside it. |
+| Where the header sees an unsupported close, it stops the undefined behavior and says so in `yscr_error()`: inside a push through `yscr_push_input()` (a thread-local depth), the gate shuts at once, with no wait, and SDL is kept up; with the window thread (Windows) the window and the thread also stay; on the raw mouse reader's own thread the reader stays and a later `raw_mice` open shares it | Other producers block on the watch lock the closer holds, so a wait could only run out. The window thread's `SDL_DestroyWindow()` would block on that lock for the 5 s bound and leave the thread stuck. A reader cannot join itself (Linux: `EDEADLK`), and freeing its nodes under it is a use-after-free. |
+| Not covered: a close from a watch that `SDL_PumpEvents()`, a refused doorbell rung again from `yscr_poll()`, or SDL's own events run. The depth there is 0, and the close quits SDL under the held lock | Undefined. Covering it would need SDL's own state. |
 | `yscr_error()` keeps a failed open's own message | The open's reason is the one the caller needs; `sdl_kept` still counts the close. |
-| The first screen up drops what an earlier session left in the store, unless a push is still inside | Its refused doorbells would come back as this session's events, and its undecoded records would count as overwritten. A push still inside (after a close that kept SDL up) writes its slot. |
+| The first screen up drops what an earlier session left in the store, unless SDL was kept and a push is still inside | Its refused doorbells would come back as this session's events, and its undecoded records would count as overwritten. `busy` also counts pushes being refused (they count themselves before they read the gate), so it is read only after a kept close, when a push can still be inside. |
+| After a kept close, the next first screen up drops every event in SDL's queue, and an open with another `desc.x_display` is refused | The queue holds the last session's events. SDL's video stays up on the first X display. |
 | The doorbell type stays registered | SDL never reuses a registered number, also after its quit (3.4.18's counter is not reset). |
 
 Measured (the Linux desktop, i5-14500, SDL 3.4.18, 2026-12-17):
@@ -1506,11 +1509,14 @@ Measured (the Linux desktop, i5-14500, SDL 3.4.18, 2026-12-17):
 | The gate's cost (the seam's doorbell, 10^6 pushes, best of 15, CPU 4, 3 runs) | 27.5 ns without, 36.9 to 38.5 ns with: 9.4 to 11.0 ns a push |
 | `test_screen_glx` part 5: a failed open (`vblank_mode=0`) with a thread pushing every 200 us | The first push that got in was held inside the doorbell until the gate shut, then 20 ms more: SDL's events were still up. 118 to 152 later pushes returned `YSCR_ERR_CLOSED`; a push after the close stored nothing |
 | The same with the close's wait removed | SDL quit under the held push |
-| `test_screen_glx` part 13: an SDL event watch closes a 320 x 200 window when a doorbell passes | The close inside the push took 3.0 ms (no wait for itself), SDL's events stayed up, `sdl_kept` 1, and `yscr_error()` said why |
-| The core test's gate case (virtual clock) | A push after the last close (counted in `closed`); the next session's store; two screens; another thread's push inside past the bound (the close waits 1 s, keeps SDL up, counts it); the next open with that push still inside (no reset, no wait at its close); a close from inside a push (no wait, SDL kept) |
+| `test_screen_glx` part 13: an SDL event watch closes a 320 x 200 window when a doorbell passes (unsupported) | The guard returned in 2.1 to 3.0 ms (no wait), SDL's events stayed up, `sdl_kept` 1, and `yscr_error()` named the unsupported close. An event pushed into the kept SDL's queue was gone after the next open, and that screen closed in 18.7 ms |
+| `test_screen_glx`, no display: the Linux raw mouse reader's stop on the reader's own thread | Returns 0, no join, no free, the reader kept |
+| The core test's gate case (virtual clock) | A push after the last close (counted in `closed`); the next open with a push being refused at that moment (the store still reset); two screens; another thread's push inside past the bound (the close waits 1 s, keeps SDL up, counts it); the next open with that push still inside (no reset, no wait at its close); a close inside a push while another thread's push waits (no wait, SDL kept) |
 
-Mutants `bg-00` to `bg-12`, 13 of 13 killed (`bg-04`, `bg-05`, `bg-08`
-and `bg-12` by the GLX test).
+Mutants `bg-00` to `bg-15`, 16 of 16 killed (`bg-04`, `bg-05`, `bg-08`,
+`bg-12`, `bg-14` and `bg-15` by the GLX test). The Windows window-thread
+guard and the Windows and macOS reader guards have no test and no
+mutant: they were not built on this machine.
 
 ### Second key reports (v0.4.1)
 

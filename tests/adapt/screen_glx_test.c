@@ -31,10 +31,14 @@
  *      it before SDL quits). After the close, pushes return
  *      YSCR_ERR_CLOSED and store nothing.
  *  13. Last (v0.22.0): an SDL event watch closes a 320 x 200 window when
- *      a doorbell passes, so the close runs inside yscr_push_input(). It
- *      must not wait for its own push (under 500 ms, against the 1 s
- *      bound), must leave SDL's events up (sdl_kept 1) and say so in
- *      yscr_error().
+ *      a doorbell passes, so the close runs inside yscr_push_input(). That
+ *      is unsupported; the header's guard must return at once (under
+ *      500 ms, against the 1 s bound), leave SDL's events up (sdl_kept 1)
+ *      and say so in yscr_error(). Then an event pushed into the kept
+ *      SDL's queue is gone after the next open (the first screen up
+ *      flushes it), and that screen closes without a wait.
+ *   0. Also: the Linux raw mouse reader's stop called on the reader's own
+ *      thread (as a watch on its push would) neither joins nor frees.
  *   6. In an 800 x 600 window (the Present copy path): depth 1, so 60
  *      frames each show on the next vblank, tier 2.
  *   7. desc.x11_override_redirect: the fullscreen window is
@@ -975,6 +979,22 @@ int main(int argc, char** argv) {
     if (argc == 3 && !strcmp(argv[1], "--panic-child")) return panic_child(atoi(argv[2]));
     if (argc == 2 && !strcmp(argv[1], "--screen1-child")) return screen1_child();
     part0();
+    {   /* the raw mouse reader's stop on its own thread (unsupported): no
+         * join of itself, no free under it, the reader kept for later */
+        int32_t users0 = yscr__lm.users;
+        pthread_t th0 = yscr__lm.th;
+        int st0 = yscr__lm.stop[0], st1 = yscr__lm.stop[1], ino0 = yscr__lm.ino;
+        yscr__lm.users = 1;
+        yscr__lm.th = pthread_self();
+        yscr__lm.stop[0] = yscr__lm.stop[1] = yscr__lm.ino = -1;
+        CHECK(yscr__lm_stop() == 0);
+        CHECK(yscr__lm.users == 1);
+        yscr__lm.users = users0;
+        yscr__lm.th = th0;
+        yscr__lm.stop[0] = st0;
+        yscr__lm.stop[1] = st1;
+        yscr__lm.ino = ino0;
+    }
     if (!dsp || !dsp[0]) {
         printf("screen_glx_test: SKIP (no DISPLAY)%s\n", g_failures ? "; part 0 FAILED" : "");
         return g_failures ? 1 : 0;
@@ -1172,9 +1192,37 @@ int main(int argc, char** argv) {
             CHECK(took < YRT_MS(500));   /* no wait for itself (1 s bound) */
             CHECK(st.sdl_kept == 1);
             CHECK(SDL_WasInit(SDL_INIT_EVENTS) != 0);
-            CHECK(strstr(yscr_error(&sc), "inside yscr_push_input()") != NULL);
+            CHECK(strstr(yscr_error(&sc), "inside an SDL event watch") != NULL);
             CHECK(yscr_push_input(&e) == YSCR_ERR_CLOSED);
             SDL_RemoveEventWatch(close_watch, NULL);
+        }
+        if (SDL_WasInit(SDL_INIT_EVENTS)) {   /* SDL kept: its queue at the next open */
+            SDL_Event mark;
+            Uint32 type = SDL_RegisterEvents(1);
+            int n_seen = 0, k;
+            memset(&mark, 0, sizeof mark);
+            mark.type = type;
+            CHECK(type != 0 && SDL_PushEvent(&mark));
+            memset(&sc, 0, sizeof sc);
+            CHECK(yscr_open(&sc, &d));
+            if (yscr_is_open(&sc)) {
+                for (k = 0; k < 10; k++) {
+                    yscr_frame fr;
+                    SDL_Event ev;
+                    int64_t t_ev;
+                    if (yscr_begin(&sc, &fr) != YSCR_OK) break;
+                    while (yscr_poll(&sc, &ev, &t_ev)) if (ev.type == type) n_seen++;
+                    clear(&sc);
+                    yscr_flip(&sc);
+                }
+                t0 = (int64_t)yrt_now_ns();
+                yscr_close(&sc);
+                took = (int64_t)yrt_now_ns() - t0;
+                printf("after the kept SDL: the last session's event seen %d times; the close took %.1f ms\n", n_seen,
+                       (double)took / 1e6);
+                CHECK(n_seen == 0);
+                CHECK(took < YRT_MS(500));
+            }
         }
     }
 

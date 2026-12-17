@@ -1483,15 +1483,26 @@
  *   free the lock and the watch list the push still holds, so close
  *   leaves SDL's video up to the process's end: SDL is never quit again,
  *   no later close waits, yscr_input_stats.sdl_kept counts it and
- *   yscr_error() says so (unless it holds a failed open's message). A
- *   close from inside a push (an SDL event watch that calls close() while
- *   SDL_PushEvent() runs it) does not wait for its own push and leaves
- *   SDL up the same way: quitting SDL there frees the lock the calling
- *   thread holds, and refusing the close would leave the window, the mode
- *   and the ramp as they were, with close() returning nothing to say so.
+ *   yscr_error() says so (unless it holds a failed open's message). The
+ *   next first screen up then drops every event in SDL's queue (the last
+ *   session's), and an open with another desc.x_display is refused (SDL's
+ *   video is up on the first one).
+ *   Unsupported: close() from inside an SDL callback (an event watch or
+ *   filter). The supported caller is the thread that owns the screen,
+ *   outside any SDL callback. The header only stops the undefined
+ *   behavior it can see: a close inside a push through
+ *   yscr_push_input() (a thread-local depth) shuts the gate at once and
+ *   keeps SDL up, since that thread holds SDL's watch lock and SDL's quit
+ *   would free it; with the window thread (Windows) it also leaves the
+ *   window and the thread, whose SDL_DestroyWindow() would block on that
+ *   lock; on the raw mouse reader's own thread it leaves the reader
+ *   running (a join of itself, and a free under it). A watch run by
+ *   SDL_PumpEvents(), by a refused doorbell rung again from yscr_poll(),
+ *   or by SDL's own events has depth 0, and a close there quits SDL under
+ *   the held lock: undefined.
  *   The first screen up drops the records and refused doorbells an
  *   earlier session left, which would else come back as this session's
- *   events, unless a push is still inside (after a close that kept SDL).
+ *   events, unless SDL was kept and a push is still inside.
  *   Measured (AC, the timing guard, a 320 x 200 window): 4 producer
  *   threads at about 1 kHz each, 8000 events, every one decoded once and
  *   in each producer's order, none lost; yscr_push_input() 1.9 to 2.6 us
@@ -1961,9 +1972,12 @@
  *          a failed open (the player opens its VPixx and box devices
  *          before the screen) met that quit. The first screen up drops
  *          the records and refused doorbells an earlier session left.
- *          When the wait runs out, or close() runs inside a push (an SDL
- *          event watch), SDL's video stays up to the process's end, and
- *          yscr_error() says so. yscr_input_stats grows by closed (pushes
+ *          When the wait runs out, SDL's video stays up to the process's
+ *          end, and yscr_error() says so. close() inside an SDL callback
+ *          is unsupported; where the header sees it (inside
+ *          yscr_push_input(), on the raw mouse reader's thread) it keeps
+ *          SDL, the reader or the window thread up instead of freeing
+ *          what that thread holds. yscr_input_stats grows by closed (pushes
  *          refused YSCR_ERR_CLOSED) and sdl_kept (such closes): a minor
  *          version. A push costs 9.4 to 11.0 ns more (27.5 against 36.9
  *          to 38.5 ns on the seam).
@@ -2461,10 +2475,15 @@
  *   pushing every 200 us: its held push saw SDL's events still up 20 ms
  *   after the gate shut, and 118 to 152 later pushes returned
  *   YSCR_ERR_CLOSED, 4 of 4 runs. With the wait removed, SDL quit under
- *   the held push. Part 13: an event watch's close inside a push took
- *   3.0 ms, left SDL's events up, sdl_kept 1. The core test's gate case
+ *   the held push. Part 13 (an unsupported close from an event watch):
+ *   the guard returned in 2.1 ms with no wait, SDL's events up, sdl_kept
+ *   1, the error naming the watch; an event left in the kept SDL's queue
+ *   was gone after the next open. The raw mouse reader's stop on its own
+ *   thread returned 0 and kept the reader. The core test's gate case
  *   also runs the bound running out with another thread's push inside.
- *   Mutants bg-00 to bg-12, 13 of 13 killed. Part 10 (":0.1")
+ *   Mutants bg-00 to bg-15, 16 of 16 killed. Not built here: the Windows
+ *   window-thread guard, the Windows and macOS reader guards. Part 10
+ *   (":0.1")
  *   fails here with and without this change: its window opens on X
  *   screen 0.
  *   STATUS: v0.20.0 (2026-11-18, the Linux desktop): tests/adapt/
@@ -3898,7 +3917,13 @@ YSCR_API int yscr_mode_multiple_in(const yscr_mode* modes, int n,
 YSCR_API bool        yscr_open(yscr_screen* s, const yscr_desc* desc);
 
 /* Lets the last flip complete (its record reaches the ring), then closes
- * everything open() opened. Safe on a closed or zeroed handle. */
+ * everything open() opened. Safe on a closed or zeroed handle. Call it on
+ * the thread that owns the screen, outside any SDL callback: a close from
+ * an SDL event watch or event filter is unsupported (INPUT, "The gate").
+ * Where the header can see it (a watch run by yscr_push_input(), on the
+ * raw mouse reader's thread), close keeps SDL's video, the reader or the
+ * window thread up to the process's end and says so in yscr_error();
+ * elsewhere the behavior is undefined. */
 YSCR_API void        yscr_close(yscr_screen* s);
 
 /* The message of the last call on s that failed (open() clears it):
@@ -4750,7 +4775,11 @@ static void yscr__in_leave(void) {
  * while a push is still inside (a close that kept SDL up after its wait):
  * that push writes its slot. */
 static void yscr__in_up(void) {
-    if (yscr__a_load(&yscr__in.up) == 0 && yscr__a_load(&yscr__in.busy) == 0) {
+    int first = yscr__a_load(&yscr__in.up) == 0, kept = yscr__a_load(&yscr__in.keep) != 0;
+    /* busy also counts pushes being refused (they count themselves before
+     * they read up), so it says nothing unless SDL was kept: only then can
+     * a push still be inside */
+    if (first && (!kept || yscr__a_load(&yscr__in.busy) == 0)) {
         uint32_t i;
         for (i = 0; i < (uint32_t)YSCR_INPUT_STORE; i++) {
             yscr__a_store(&yscr__in.slot[i].bell, 0);
@@ -4758,15 +4787,20 @@ static void yscr__in_up(void) {
         }
         yscr__a_store(&yscr__in.pending, 0);
     }
+#if !defined(YSCR_NO_SDL)
+    /* SDL kept up: its queue still holds the last session's events */
+    if (first && kept) SDL_FlushEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST);
+#endif
     yscr__a_inc(&yscr__in.up);
 }
 
 /* Before a screen takes SDL's video down. The last one shuts the gate and
- * waits for the pushes in progress other than the closing thread's own
- * (self), at most YSCR__IN_QUIET_NS: a producer stuck in SDL (a caller's
- * event watch that blocks) must not hang close. 1: none is inside, SDL
- * may quit. 0: the wait ran out. -1: the closing thread is itself inside
- * a push (an event watch that closed). Once a close kept SDL up, SDL
+ * waits for the pushes in progress, at most YSCR__IN_QUIET_NS: a producer
+ * stuck in SDL (a caller's event watch that blocks) must not hang close.
+ * 1: none is inside, SDL may quit. 0: the wait ran out. -1: the closing
+ * thread is inside a push (self > 0: an event watch that closed, which is
+ * unsupported). It holds SDL's watch lock, so other producers block on it
+ * and a wait would only run out: no wait. Once a close kept SDL up, SDL
  * never quits again, so no later close waits. */
 #ifndef YSCR__IN_QUIET_NS
 #define YSCR__IN_QUIET_NS 1000000000LL
@@ -4776,13 +4810,14 @@ static int yscr__in_down(int32_t self) {
     int64_t end;
     do { v = yscr__a_load(&yscr__in.up); } while (v > 0 && !yscr__a_cas(&yscr__in.up, v, v - 1));
     if (v != 1 || yscr__a_load(&yscr__in.keep)) return 1;
+    if (self > 0) return -1;
     end = yscr__now() + YSCR__IN_QUIET_NS;
-    while (yscr__a_load(&yscr__in.busy) > self) {
+    while (yscr__a_load(&yscr__in.busy) > 0) {
         int64_t now = yscr__now();
         if (now >= end) return 0;
         YSCR__SLEEP_UNTIL(now + 100000, 0);
     }
-    return self > 0 ? -1 : 1;
+    return 1;
 }
 
 /* The window part of close(): 1 when SDL's video may go down. Else SDL
@@ -8764,15 +8799,19 @@ static const char* yscr__rm_start(int64_t mach_off) {
     return NULL;
 }
 
-static void yscr__rm_stop(void) {
-    if (yscr__a_load(&yscr__rm.users) <= 0) return;
+/* 1 stopped or still used; 0 on the reader itself (unsupported; as
+ * yscr__lm_stop()) */
+static int yscr__rm_stop(void) {
+    if (yscr__a_load(&yscr__rm.users) <= 0) return 1;
+    if (yscr__a_load(&yscr__rm.users) == 1 && pthread_equal(pthread_self(), yscr__rm.thread)) return 0;
     yscr__a_dec(&yscr__rm.users);
-    if (yscr__a_load(&yscr__rm.users) > 0) return;
+    if (yscr__a_load(&yscr__rm.users) > 0) return 1;
     yscr__a_store(&yscr__rm.quit, 1);
     if (yscr__rm.loop) { yscr__mx.CFRunLoopStop(yscr__rm.loop); yscr__mx.CFRunLoopWakeUp(yscr__rm.loop); }
     pthread_join(yscr__rm.thread, NULL);
     yscr__rm.loop = NULL;
     YSCR__MRELEASE(yscr__rm.app);
+    return 1;
 }
 
 /* Once a frame (begin()): the reader's devices as YSCR_EV_DEVICE records,
@@ -10990,6 +11029,7 @@ static struct {
     volatile int32_t users;
     volatile int32_t registered;   /* the reader's registration is in place */
     HANDLE thread, quit, ready;
+    DWORD  tid;                    /* the reader's, for the stop's self check */
     HWND   hwnd;
     UINT   offset;                 /* RAWINPUTHEADER as GetRawInputBuffer lays it */
     uint64_t buf[2048];            /* 16 KB, 8-byte aligned for GetRawInputBuffer */
@@ -11103,7 +11143,7 @@ static const char* yscr__rm_start(void) {
     yscr__a_store(&yscr__rm.registered, 0);
     yscr__rm.quit = CreateEventW(NULL, TRUE, FALSE, NULL);
     yscr__rm.ready = CreateEventW(NULL, TRUE, FALSE, NULL);
-    yscr__rm.thread = (yscr__rm.quit && yscr__rm.ready) ? CreateThread(NULL, 0, yscr__rm_main, NULL, 0, NULL) : NULL;
+    yscr__rm.thread = (yscr__rm.quit && yscr__rm.ready) ? CreateThread(NULL, 0, yscr__rm_main, NULL, 0, &yscr__rm.tid) : NULL;
     if (!yscr__rm.thread || WaitForSingleObject(yscr__rm.ready, 2000) != WAIT_OBJECT_0 ||
         !yscr__a_load(&yscr__rm.registered)) {
         if (yscr__rm.thread) {
@@ -11120,15 +11160,21 @@ static const char* yscr__rm_start(void) {
     return NULL;
 }
 
-static void yscr__rm_stop(void) {
-    if (yscr__a_load(&yscr__rm.users) <= 0) return;
-    if (InterlockedDecrement((volatile LONG*)&yscr__rm.users) > 0) return;
+/* 1 stopped or still used; 0 on the reader itself (unsupported; as
+ * yscr__lm_stop(): its wait for itself would last the 2 s and the handles
+ * close under it) */
+static int yscr__rm_stop(void) {
+    if (yscr__a_load(&yscr__rm.users) <= 0) return 1;
+    if (yscr__a_load(&yscr__rm.users) == 1 && yscr__rm.thread && GetCurrentThreadId() == yscr__rm.tid) return 0;
+    if (InterlockedDecrement((volatile LONG*)&yscr__rm.users) > 0) return 1;
     SetEvent(yscr__rm.quit);
     WaitForSingleObject(yscr__rm.thread, 2000);
     CloseHandle(yscr__rm.thread);
     CloseHandle(yscr__rm.quit);
     CloseHandle(yscr__rm.ready);
     yscr__rm.thread = yscr__rm.quit = yscr__rm.ready = NULL;
+    yscr__rm.tid = 0;
+    return 1;
 }
 
 /* The guard's Windows side: is the registration still the reader's, and
@@ -13068,18 +13114,24 @@ static const char* yscr__lm_start(void) {
     return NULL;
 }
 
-static void yscr__lm_stop(void) {
+/* 1 stopped or still used; 0 when called on the reader itself (an SDL
+ * event watch that closed on the reader's push, unsupported): a join of
+ * itself fails and the free would pull its nodes from under it, so the
+ * reader stays and a later raw_mice open shares it. */
+static int yscr__lm_stop(void) {
     char b = 0;
-    if (yscr__a_load(&yscr__lm.users) <= 0) return;
+    if (yscr__a_load(&yscr__lm.users) <= 0) return 1;
+    if (yscr__a_load(&yscr__lm.users) == 1 && pthread_equal(pthread_self(), yscr__lm.th)) return 0;
     yscr__a_dec(&yscr__lm.users);
-    if (yscr__a_load(&yscr__lm.users) > 0) return;
+    if (yscr__a_load(&yscr__lm.users) > 0) return 1;
     if (write(yscr__lm.stop[1], &b, 1) != 1) { }
     pthread_join(yscr__lm.th, NULL);
     yscr__lm_free();
+    return 1;
 }
 #else
 static const char* yscr__lm_start(void) { return "desc.raw_mice needs threads (built with YRT_NO_THREADS)"; }
-static void yscr__lm_stop(void) { }
+static int yscr__lm_stop(void) { return 1; }
 #endif
 
 #endif /* YSCR__GLX */
@@ -15344,7 +15396,16 @@ static void yscr__wt_close(yscr_screen* s) {
     yscr__wclose c;
     yscr__wclose_take(s, &c);
 #if defined(YSCR__WT)
-    if (s->wt) {
+    if (s->wt && c.in_push > 0) {
+        /* Unsupported (a close inside an SDL event watch): this thread
+         * holds the watch lock, and the window thread's SDL_DestroyWindow()
+         * would block on it for the 5 s bound and leave the thread stuck.
+         * The window and the thread stay; the gate shuts here and SDL is
+         * kept up. */
+        (void)yscr__in_close(c.in_push);
+        c.kept = 3;
+        s->wt = 0;
+    } else if (s->wt) {
         static yscr__wclose held;   /* one close at a time (MEMORY AND THREADS) */
         int rc = YSCR_ERR_LOST;
         if (!yscr__wt.stuck) {
@@ -15365,8 +15426,12 @@ static void yscr__wt_close(yscr_screen* s) {
         yscr__copy(s->error, sizeof s->error, c.kept == 1
                    ? "ysp_screen: close: a push into the input bridge was still inside SDL after 1 s; SDL's video "
                      "stays up until the process ends (yscr_input_stats.sdl_kept)"
-                   : "ysp_screen: close: called from inside yscr_push_input() (an SDL event watch); SDL's video "
-                     "stays up until the process ends (yscr_input_stats.sdl_kept)");
+                   : c.kept == 2
+                   ? "ysp_screen: close: called inside an SDL event watch (a yscr_push_input()), which is unsupported; "
+                     "SDL's video stays up until the process ends (yscr_input_stats.sdl_kept)"
+                   : "ysp_screen: close: called inside an SDL event watch (a yscr_push_input()) with the window "
+                     "thread, which is unsupported; the window, the window thread and SDL's video stay until the "
+                     "process ends");
     if (s->wt_user) {
         s->wt_user = 0;
         if (--yscr__wt_mode_users == 0) {
@@ -15802,11 +15867,15 @@ YSCR_API bool yscr_open(yscr_screen* s, const yscr_desc* desc) {
 YSCR_API void yscr_close(yscr_screen* s) {
     if (!s) return;
     if (s->raw_mice) {
+        int stopped = 1;
 #if defined(YSCR__DXGI) || defined(YSCR__METAL)
-        yscr__rm_stop();
+        stopped = yscr__rm_stop();
 #elif defined(YSCR__GLX)
-        yscr__lm_stop();
+        stopped = yscr__lm_stop();
 #endif
+        if (!stopped)
+            yscr__copy(s->error, sizeof s->error, "ysp_screen: close: called on the raw mouse reader's thread (an SDL "
+                       "event watch on its push), which is unsupported; the reader stays until the process ends");
         s->raw_mice = 0;
     }
     if (s->pr && s->pr_open && s->open) {
