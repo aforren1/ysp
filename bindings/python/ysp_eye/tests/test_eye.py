@@ -309,6 +309,68 @@ def test_command(eye):
     assert wait_for(lambda: eye.stats()["last_result"] == ye.ErrorCode.OK)
 
 
+def test_read(eye):
+    # the fake answers as the tracker formats it; eye.h set the coordinates
+    assert eye.read("screen_pixel_coords") == "0.000000,0.000000,1919.000000,1079.000000"
+    assert eye.read("sample_rate") == "1000"
+    with pytest.raises(ye.Error) as ex:
+        eye.read("no_such_variable")
+    assert ex.value.args[1] == ye.ErrorCode.TRACKER and "Unknown Variable Name" in ex.value.args[0]
+    for bad in ("", "a b", "a=b", "x" * 241):
+        with pytest.raises(ye.Error) as ex:
+            eye.read(bad)
+        assert ex.value.args[1] == ye.ErrorCode.ARG
+    assert eye.read("sample_rate", timeout=0) is None   # queued
+    assert wait_for(lambda: eye.stats()["last_result"] == ye.ErrorCode.OK)
+    assert eye.stats()["tracker_mode"] == 1   # the fake's offline mode bit
+    with pytest.raises(ye.Error) as ex:   # a Pupil Core notification
+        eye.notify("ysp.x")
+    assert ex.value.args[1] == ye.ErrorCode.NA
+
+
+def test_restore():
+    t = open_fake(restore=["screen_pixel_coords", "sample_rate", "no_such_variable"])
+    try:
+        assert t.wait_running(3.0)
+        # read before eye.h's own screen_pixel_coords: the fake's first value
+        assert t.saved() == {"screen_pixel_coords": "0.000000,0.000000,1023.000000,767.000000",
+                             "sample_rate": "1000", "no_such_variable": None}
+        t.command("sample_rate = 500")
+        assert t.read("sample_rate") == "500"
+    finally:
+        t.close()
+    t = open_fake()
+    try:
+        assert t.wait_running(3.0)
+        assert t.read("sample_rate") == "1000"   # written back at the close
+        assert t.saved() == {}
+    finally:
+        t.close()
+    for bad, exc in ((["a b"], ye.Error), ("sample_rate", TypeError), ([1], TypeError),
+                     (["x"] * 17, ValueError), (["x" * 300], ValueError)):
+        with pytest.raises(exc):
+            open_fake(restore=bad)
+    with pytest.raises(ye.Error):   # Core reads no variables
+        ye.Tracker(ye.Backend.PUPIL_CORE, address="127.0.0.1", restore=["sample_rate"], no_elevate=True)
+
+
+def test_commands():
+    t = open_fake(commands=["calibration_type = HV5", "bad thing", "sample_rate = 500"], restore=["sample_rate"])
+    try:
+        assert t.wait_running(3.0)
+        assert t.stats()["commands_failed"] == 1   # the fake refuses "bad ..."
+        assert t.read("sample_rate") == "500"
+        assert t.saved() == {"sample_rate": "1000"}   # read before the commands
+    finally:
+        t.close()
+    for bad, exc in ((["a\tb"], ye.Error), (["a\nb"], ValueError), ([""], ValueError), ("x = 1", TypeError),
+                     (["x"] * 17, ValueError)):
+        with pytest.raises(exc):
+            open_fake(commands=bad)
+    with pytest.raises(ye.Error):   # Neon takes no commands
+        ye.Tracker(ye.Backend.PUPIL_NEON, address="127.0.0.1", commands=["x"], no_elevate=True)
+
+
 def test_files(eye, tmp_path):
     with pytest.raises(ye.Error) as ex:
         eye.file_open("toolongname.edf")

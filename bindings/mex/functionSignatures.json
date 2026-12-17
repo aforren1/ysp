@@ -3790,6 +3790,91 @@
               "kind": "required",
               "type": [
                 "char",
+                "choices={'read'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "name",
+              "kind": "required",
+              "type": "char"
+            },
+            {
+              "name": "timeout",
+              "kind": "ordered",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'saved'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'notify'}"
+              ]
+            },
+            {
+              "name": "h",
+              "kind": "required",
+              "type": [
+                "uint64",
+                "scalar"
+              ]
+            },
+            {
+              "name": "subject",
+              "kind": "required",
+              "type": "char"
+            },
+            {
+              "name": "payload",
+              "kind": "ordered",
+              "type": "uint8"
+            },
+            {
+              "name": "timeout",
+              "kind": "ordered",
+              "type": [
+                "numeric",
+                "scalar"
+              ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
                 "choices={'file_open'}"
               ]
             },

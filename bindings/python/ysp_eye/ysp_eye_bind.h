@@ -267,7 +267,7 @@ YEB_FN const yin_event* yeb_queue_at(const yeb_queue* q, uint64_t i) { return &q
 #define YEB_QUEUE_MAX      (1u << 20)
 
 typedef struct yeb_eye {
-    yeye_tracker*    e;           /* calloc'd: about 350 KB                    */
+    yeye_tracker*    e;           /* calloc'd: about 396 KB                    */
     yeye_stream      stream;      /* points into stream_mem: never moves       */
     unsigned char*   stream_mem;
     yeye_sample*     scratch;     /* the drain's copy: stream_n samples        */

@@ -146,6 +146,12 @@ function test_mex_eye()
     expect_error('ysp_eye:tracker', @() ysp_eye('command', h, 'bad thing'));
     check(isempty(ysp_eye('command', h, 'y = 2', 0)), 'command queued');
     check(wait_until(@() strcmp(getfield(ysp_eye('stats', h), 'last_result'), 'ok'), 2), 'queued command done');
+    check(strcmp(ysp_eye('read', h, 'sample_rate'), '1000'), 'read');
+    check(strcmp(ysp_eye('read', h, 'screen_pixel_coords'), '0.000000,0.000000,1919.000000,1079.000000'), 'read coords');
+    expect_error('ysp_eye:tracker', @() ysp_eye('read', h, 'no_such_variable'));
+    expect_error('ysp_eye:arg', @() ysp_eye('read', h, 'a b'));
+    check(getfield(ysp_eye('stats', h), 'tracker_mode') == 1, 'tracker_mode');
+    expect_error('ysp_eye:na', @() ysp_eye('notify', h, 'ysp.x'));   % Pupil Core only
     expect_error('ysp_eye:arg', @() ysp_eye('file_open', h, 'toolongname.edf'));
     ysp_eye('file_open', h, 'S01.edf');
     check(getfield(ysp_eye('fake_state'), 'file_open') == 1, 'file open');
@@ -220,6 +226,33 @@ function test_mex_eye()
     check(strcmp(ysp_eye('state', h), 'failed'), 'FAILED');
     ysp_eye('close', h);
 
+    % ---- restore (2.4.0): read at the first connect, written back at the close ----
+    ysp_eye('fake_reset');
+    h = open_fake(struct('restore', {{'screen_pixel_coords', 'sample_rate', 'no_such_variable'}}));
+    check(ysp_eye('wait_running', h, 3), 'restore: RUNNING');
+    [vals, names] = ysp_eye('saved', h);
+    check(isequal(names, {'screen_pixel_coords', 'sample_rate', 'no_such_variable'}), 'saved: names');
+    check(strcmp(vals{1}, '0.000000,0.000000,1023.000000,767.000000') && strcmp(vals{2}, '1000') && isempty(vals{3}), ...
+          'saved: the values before the open''s command');
+    ysp_eye('command', h, 'sample_rate = 500');
+    check(strcmp(ysp_eye('read', h, 'sample_rate'), '500'), 'restore: changed');
+    ysp_eye('close', h);
+    h = open_fake(struct());
+    check(ysp_eye('wait_running', h, 3), 'restore: RUNNING again');
+    check(strcmp(ysp_eye('read', h, 'sample_rate'), '1000'), 'restore: written back at the close');
+    check(isempty(ysp_eye('saved', h)), 'saved: none without restore');
+    ysp_eye('close', h);
+    expect_error('ysp_eye:arg', @() open_fake(struct('restore', 'sample_rate')));
+    expect_error('ysp_eye:arg', @() open_fake(struct('restore', {{1}})));
+    expect_error('ysp_eye:open', @() open_fake(struct('restore', {{'a b'}})));
+    % ---- commands (2.4.0): sent at each connect, a refusal counted ----
+    h = open_fake(struct('commands', {{'calibration_type = HV5', 'bad thing'}}));
+    check(ysp_eye('wait_running', h, 3), 'commands: RUNNING');
+    check(getfield(ysp_eye('stats', h), 'commands_failed') == 1, 'commands: one refused');
+    ysp_eye('close', h);
+    expect_error('ysp_eye:arg', @() open_fake(struct('commands', {{sprintf('a\nb')}})));
+    expect_error('ysp_eye:open', @() open_fake(struct('commands', {{sprintf('a\tb')}})));
+
     % ---- close during OPENING: waits for the connect, then closes its link ----
     ysp_eye('fake_reset', struct('open_block_ms', 600));
     h = open_fake(struct());
@@ -289,6 +322,12 @@ function test_mex_eye()
     g = ysp_eye('newest_row', h);
     check(g(2) == 300 && g(3) == 300, 'mouse: the offset corrected');
     check(strcmp(ysp_eye('command', h, 'x = 1'), 'ignored by the mouse emulation'), 'mouse: command');
+    ysp_eye('notify', h, 'ysp.x');   % 2.4.0: logged, ignored
+    ysp_eye('notify', h, 'ysp.x', uint8([129 161 110 1]));
+    ysp_eye('notify', h, 'ysp.x', [], 0.5);
+    expect_error('ysp_eye:arg', @() ysp_eye('notify', h, 'a b'));
+    expect_error('ysp_eye:arg', @() ysp_eye('notify', h, 'ysp.x', uint8([145 1])));   % not a map
+    expect_error('ysp_eye:arg', @() ysp_eye('notify', h, 'ysp.x', 'text'));
     % ---- functionSignatures.json (MATLAB's tab completion) matches the MEX ----
     txt = fileread(fullfile(here, 'functionSignatures.json'));
     jsondecode(txt);   % parses
@@ -297,9 +336,9 @@ function test_mex_eye()
     tok = regexp(txt, '"name": "command",\s*"kind": "required",\s*"type": \[\s*"char",\s*"choices=\{([^}]*)\}"', 'tokens');
     cmds = {};
     for i = 1:numel(tok), cmds = [cmds, choices(tok{i}{1})]; end %#ok<AGROW>
-    % 41 since 2.3.0: cal_shown; 40 since 2.2.0: cam_feed, cam_stats,
+    % 44 since 2.4.0: read, saved, notify; 41 since 2.3.0: cal_shown; 40 since 2.2.0: cam_feed, cam_stats,
     % cam_lost (test_mex_eye_webcam.m)
-    check(numel(cmds) == 41 && numel(unique(cmds)) == numel(cmds), 'signatures: %d commands', numel(cmds));
+    check(numel(cmds) == 44 && numel(unique(cmds)) == numel(cmds), 'signatures: %d commands', numel(cmds));
     for i = 1:numel(cmds)
         try
             ysp_eye(cmds{i});

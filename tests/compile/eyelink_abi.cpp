@@ -60,6 +60,8 @@ YEYE_ABI(eyelink_cal_message);
 YEYE_ABI(eyelink_send_keybutton);
 YEYE_ABI(eyelink_driftcorr_start);
 YEYE_ABI(eyelink_apply_driftcorr);
+YEYE_ABI(eyelink_read_request);
+YEYE_ABI(eyelink_read_reply);
 
 /* The structs the backend reads, field by field. */
 #define YEYE_OFF(mine, theirs, f)                                                                    \
@@ -104,6 +106,11 @@ static_assert(ABORT_RESULT == YEYE__EL_ABORT_RESULT, "ABORT_RESULT");
 static_assert(WRONG_LINK_VERSION == YEYE__EL_WRONG_LINK, "WRONG_LINK_VERSION");
 static_assert(IN_SETUP_MODE == YEYE__EL_IN_SETUP && IN_RECORD_MODE == YEYE__EL_IN_RECORD, "modes");
 static_assert(IN_TARGET_MODE == YEYE__EL_IN_TARGET, "IN_TARGET_MODE");
+static_assert(IN_IDLE_MODE == YEYE_EL_MODE_IDLE && IN_SETUP_MODE == YEYE_EL_MODE_SETUP &&
+              IN_RECORD_MODE == YEYE_EL_MODE_RECORD && IN_TARGET_MODE == YEYE_EL_MODE_TARGET &&
+              IN_DRIFTCORR_MODE == YEYE_EL_MODE_DRIFTCORR && IN_IMAGE_MODE == YEYE_EL_MODE_IMAGE &&
+              IN_USER_MENU == YEYE_EL_MODE_USER_MENU && IN_PLAYBACK_MODE == YEYE_EL_MODE_PLAYBACK &&
+              IN_DISCONNECT_MODE == YEYE_EL_MODE_DISCONNECT, "YEYE_EL_MODE_*");
 static_assert(KB_PRESS == YEYE__EL_KB_PRESS, "KB_PRESS");
 static_assert((RECORD_FILE_SAMPLES | RECORD_FILE_EVENTS | RECORD_LINK_SAMPLES | RECORD_LINK_EVENTS) ==
               YEYE__EL_RECORD_ALL, "RECORD_* flags");

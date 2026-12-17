@@ -873,8 +873,8 @@ id = "rig-98"
 name = "buttons on an eye tracker"
 test = "rig"
 why = "A tracker's events have no button codes; a map there would never apply."
-find = '''static const int yrig__oallow[] = { 1, 1, 1, 1 | 2 | 32, 4, 4 | 8 | 16, 8, 32, 32, 32, 32, 32, 32, 128, 128, 128, 128, 4 };'''
-replace = '''static const int yrig__oallow[] = { 1, 1, 1, 1 | 2 | 4 | 32, 4, 4 | 8 | 16, 8, 32, 32, 32, 32, 32, 32, 128, 128, 128, 128, 4 };'''
+find = '''static const int yrig__oallow[] = { 1, 1, 1, 1 | 2 | 32, 4, 4 | 8 | 16, 8,'''
+replace = '''static const int yrig__oallow[] = { 1, 1, 1, 1 | 2 | 4 | 32, 4, 4 | 8 | 16, 8,'''
 
 [[mutant]]
 id = "rig-99"
@@ -1710,8 +1710,8 @@ id = "rig-196"
 name = "edf allowed on every eye family"
 test = "rig"
 why = "Only EyeLink has a file on its host; edf on a Pupil role would say something no program does."
-find = '''128, 128, 128, 128, 4 };'''
-replace = '''128, 128, 128, 128, 4 | 8 | 16 | 64 | 128 };'''
+find = '''128, 128, 128, 128, 4, 4 | 16, 4 };'''
+replace = '''128, 128, 128, 128, 4 | 8 | 16 | 64 | 128, 4 | 16, 4 };'''
 
 [[mutant]]
 id = "rig-197"
@@ -1852,3 +1852,151 @@ test = "rig"
 why = "No JSON text holds invalid UTF-8: the bound profile does not write, so the rig cannot be saved."
 find = '''    if (!yjs_utf8_ok(key, strlen(key)) || !yrig__no_ctl(key) || (family == YRIG_FAMILY_LSL && !yrig__lsl_fields_ok(key)))'''
 replace = '''    if (!yrig__no_ctl(key) || (family == YRIG_FAMILY_LSL && !yrig__lsl_fields_ok(key)))'''
+
+[[mutant]]
+id = "rig-213"
+name = "commands on every family"
+test = "rig"
+why = "A Neon, mouse or webcam role with commands loads; yeye_open() then refuses the desc, and a dpx role carries a field no header reads (v0.11.0)."
+find = '''"cpus", "edf", "commands", "restore", NULL };
+static const int yrig__oallow[] = { 1, 1, 1, 1 | 2 | 32, 4, 4 | 8 | 16, 8, 32, 32, 32, 32, 32, 32, 128, 128, 128, 128, 4, 4 | 16, 4 };'''
+replace = '''"cpus", "edf", "commands", "restore", NULL };
+static const int yrig__oallow[] = { 1, 1, 1, 1 | 2 | 32, 4, 4 | 8 | 16, 8, 32, 32, 32, 32, 32, 32, 128, 128, 128, 128, 4, 255, 4 };'''
+
+[[mutant]]
+id = "rig-214"
+name = "restore on pupil_core"
+test = "rig"
+why = "Pupil Core reads no variables: yeye_open() refuses the desc the profile gives (v0.11.0)."
+find = '''128, 128, 128, 128, 4, 4 | 16, 4 };'''
+replace = '''128, 128, 128, 128, 4, 4 | 16, 4 | 16 };'''
+
+[[mutant]]
+id = "rig-215"
+name = "more than 16 lines"
+test = "rig"
+why = "ysp/eye.h takes at most 16 of each: a profile that loads would not open (v0.11.0)."
+find = '''    if (v->n > YRIG__EYE_LINES) return yrig__bad'''
+replace = '''    if (v->n > YRIG__EYE_LINES + 1) return yrig__bad'''
+
+[[mutant]]
+id = "rig-216"
+name = "a command of 241 bytes"
+test = "rig"
+why = "ysp/eye.h's commands are at most 240 bytes: yeye_open() refuses the desc (v0.11.0)."
+find = '''e->n <= (names ? 63u : 240u);'''
+replace = '''e->n <= (names ? 63u : 241u);'''
+
+[[mutant]]
+id = "rig-217"
+name = "a name of 64 bytes"
+test = "rig"
+why = "ysp/eye.h's names are at most 63 bytes: yeye_open() refuses the desc (v0.11.0)."
+find = '''e->n <= (names ? 63u : 240u);'''
+replace = '''e->n <= (names ? 64u : 240u);'''
+
+[[mutant]]
+id = "rig-218"
+name = "an empty string in a list"
+test = "rig"
+why = "An empty line is no line to ysp/eye.h: the list read back would differ from the one written, and the hash would change at the next write (v0.11.0)."
+find = '''bool ok = e->type == YJS_STRING && e->n > 0 && e->n <='''
+replace = '''bool ok = e->type == YJS_STRING && e->n <='''
+
+[[mutant]]
+id = "rig-219"
+name = "a control byte in a command"
+test = "rig"
+why = "A newline would split one command into two, and yeye_open() refuses other control bytes (v0.11.0)."
+find = '''|| c == '_' : c >= 0x20 && c != 0x7F;'''
+replace = '''|| c == '_' : c != 0x7F;'''
+
+[[mutant]]
+id = "rig-220"
+name = "DEL in a command"
+test = "rig"
+why = "yeye_open() refuses 0x7F in a command: a profile that loads would not open (v0.11.0)."
+find = '''|| c == '_' : c >= 0x20 && c != 0x7F;'''
+replace = '''|| c == '_' : c >= 0x20;'''
+
+[[mutant]]
+id = "rig-221"
+name = "any character in a name"
+test = "rig"
+why = "A space in a name sends \"<name> = <value>\" for another variable at the close (v0.11.0)."
+find = '''            ok = names ? (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' : c >= 0x20 && c != 0x7F;'''
+replace = '''            ok = names ? c >= 0x20 : c >= 0x20 && c != 0x7F;'''
+
+[[mutant]]
+id = "rig-222"
+name = "a joined list one byte past the buffer"
+test = "rig"
+why = "The last byte holds the terminating NUL: a list that fills the buffer would overrun it (v0.11.0)."
+find = '''        if (at + (i > 0) + e->n >= cap)'''
+replace = '''        if (at + (i > 0) + e->n > cap)'''
+
+[[mutant]]
+id = "rig-223"
+name = "an empty list"
+test = "rig"
+why = "An empty list writes as no option: the profile's text and its hash change at the next write (v0.11.0)."
+find = '''    if (v->type != YJS_ARRAY || v->n == 0)
+        return yrig__bad(r, v, f, names ?'''
+replace = '''    if (v->type != YJS_ARRAY)
+        return yrig__bad(r, v, f, names ?'''
+
+[[mutant]]
+id = "rig-224"
+name = "commands not written"
+test = "rig"
+why = "The written profile loses the role's commands, and its hash is the one without them (v0.11.0)."
+find = '''        if (ok && ro->eye.commands[0]) ok = yrig__set_lines(a, opt, "commands", ro->eye.commands);'''
+replace = '''        if (0) ok = yrig__set_lines(a, opt, "commands", ro->eye.commands);'''
+
+[[mutant]]
+id = "rig-225"
+name = "empty lines written"
+test = "rig"
+why = "A list edited in memory with an empty line writes an empty string, which the read-back refuses: the profile does not save (v0.11.0)."
+find = '''        if (n) ok = yjs_push(a, l, yjs_new_string(a, s, n)) == YJS_OK;'''
+replace = '''        ok = yjs_push(a, l, yjs_new_string(a, s, n)) == YJS_OK;'''
+
+[[mutant]]
+id = "rig-226"
+name = "yrig_bind() keeps commands at another family"
+test = "rig"
+why = "EyeLink commands sent to Pupil Remote, or the reverse: each is another tracker's language, and a Neon role with commands does not load (v0.11.0)."
+find = '''    if (family != r->family_id) r->eye.commands[0] = '\0';'''
+replace = '''    if (!YRIG__EYE(family)) r->eye.commands[0] = '\0';'''
+
+[[mutant]]
+id = "rig-227"
+name = "yrig_bind() keeps restore off eyelink"
+test = "rig"
+why = "A pupil_core role with restore does not load: the bound profile does not save (v0.11.0)."
+find = '''    if (family != YRIG_FAMILY_EYELINK) r->eye.restore[0] = '\0';'''
+replace = '''    if (!YRIG__EYE(family)) r->eye.restore[0] = '\0';'''
+
+[[mutant]]
+id = "rig-228"
+name = "yrig_set_option() drops restore"
+test = "rig"
+why = "The setter checks the value and then keeps the old list: the profile holds a list other than the one set (v0.11.0)."
+find = '''        memcpy(r->eye.restore, nr->eye.restore, sizeof r->eye.restore);'''
+replace = '''        (void)0;'''
+
+[[mutant]]
+id = "rig-229"
+name = "the glue drops restore"
+test = "rig"
+why = "The tracker saves and restores nothing although the rig names the variables (v0.11.0)."
+find = '''    d->restore = r->eye.restore[0] ? r->eye.restore : NULL;'''
+replace = '''    d->restore = NULL;'''
+
+[[mutant]]
+id = "rig-230"
+name = "the glue keeps a stale list"
+test = "rig"
+why = "A desc reused from another role's open keeps that role's commands, which go to this tracker (v0.11.0)."
+find = '''    d->commands = r->eye.commands[0] ? r->eye.commands : NULL;'''
+replace = '''    if (r->eye.commands[0]) d->commands = r->eye.commands;'''

@@ -5,7 +5,9 @@
  * listener on [::1] and 127.0.0.1: accepted by yeye_open(), not RUNNING,
  * and closed. A mouse role (v0.8.0) RUNNING with its source's tier SIM
  * kept, and a webcam role whose glue-filled descs pass ysp/eye.h's checks
- * and stop at the runtime's load (none at the path given).
+ * and stop at the runtime's load (none at the path given). The EyeLink
+ * role's commands and restore lists (v0.11.0) reach the library: the
+ * commands at the connect, the saved value at the close.
  * tests/adapt/rigfile_test.c checks the glue's fields.
  * Self-checking: exit 0 on pass. Real time and threads, about 1 s. */
 #if defined(_MSC_VER) && !defined(_CRT_SECURE_NO_WARNINGS)
@@ -26,7 +28,9 @@ static int g_fail = 0, g_checks = 0;
 static const char PROFILE[] =
     "{\"format\": \"ysp-rig 1\", \"rig\": \"r\", \"written\": \"2026-12-13T10:00:00Z\", \"roles\": {\n"
     " \"gaze\": {\"family\": \"eyelink\", \"key\": \"eyelink:100.1.1.7\",\n"
-    "          \"options\": {\"clock\": \"sdk\", \"max_width_s\": 0.004}},\n"
+    "          \"options\": {\"clock\": \"sdk\", \"max_width_s\": 0.004,\n"
+    "                      \"commands\": [\"calibration_type = HV5\", \"heuristic_filter = 1 2\"],\n"
+    "                      \"restore\": [\"sample_rate\"]}},\n"
     " \"core6\": {\"family\": \"pupil_core\", \"key\": \"pupil_core:[::1]:1\"},\n"
     " \"core4\": {\"family\": \"pupil_core\", \"key\": \"pupil_core:127.0.0.1:1\"},\n"
     " \"emu\": {\"family\": \"mouse\", \"key\": \"mouse:\"},\n"
@@ -35,10 +39,17 @@ static const char PROFILE[] =
     "}, \"view\": {\"distance_mm\": 570, \"width_mm\": 518.4, \"width_px\": 1920}}\n";
 
 static yrig_profile g_p;
-static yeye_tracker g_e;   /* about 350 KB: static */
+static yeye_tracker g_e;   /* about 396 KB: static */
 static yeye_eyelink_fns g_fns;
 
 static int64_t host_now(void) { return yrt_now_ns(); }
+
+static int cmd_at(const fake_el* F, const char* text) {
+    int k;
+    for (k = 0; k < F->n_cmds; k++)
+        if (strcmp(F->cmds[k], text) == 0) return k;
+    return -1;
+}
 
 static void core_refused(const char* role) {
     yeye_desc d;
@@ -91,7 +102,19 @@ int main(void) {
     /* EyeLink reports no serial, and its key takes none: the glue gives
      * none, which yeye_open() would refuse on EyeLink */
     CHECK(info.serial[0] == '\0' && d.serial == NULL);
-    yeye_close(&g_e);
+    {
+        /* the commands in the list's order; the saved value back at the
+         * close, after the command that changed it */
+        char v[32];
+        int a = cmd_at(F, "calibration_type = HV5"), b = cmd_at(F, "heuristic_filter = 1 2");
+        CHECK(a >= 0 && b == a + 1);
+        CHECK(yeye_saved(&g_e, 0, v, sizeof v) == YEYE_OK);
+        snprintf(err, sizeof err, "sample_rate = %s", v);
+        CHECK(yeye_command(&g_e, "sample_rate = 250", NULL, 0, YRT_S(1)) == YEYE_OK);
+        yeye_close(&g_e);
+        CHECK(cmd_at(F, err) > cmd_at(F, "sample_rate = 250") && cmd_at(F, "sample_rate = 250") > b);
+        printf("  gaze: commands at the connect, \"%s\" at the close\n", err);
+    }
     CHECK(F->opens == 1 && F->closes == 1);
     printf("  gaze: RUNNING, the library got %s\n", F->address);
 

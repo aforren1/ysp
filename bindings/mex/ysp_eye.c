@@ -72,7 +72,10 @@
 #include <limits.h>
 
 /* The binding's own version; the second output of 'version' is the header's. */
-/* 2.3.0: 'cal_shown', a target's flip onset (ysp/eye.h v0.6.0, 2026-12-15).
+/* 2.4.0: 'read', an EyeLink variable's value; stats.tracker_mode; the open's
+ * restore (a cell of names) and 'saved'; 'notify', a Pupil Core
+ * notification (ysp/eye.h v0.7.0, 2026-12-16).
+ * 2.3.0: 'cal_shown', a target's flip onset (ysp/eye.h v0.6.0, 2026-12-15).
  * 2.2.0: the webcam: backend 'webcam', the open's cam struct, 'cam_feed',
  * 'cam_stats', 'cam_lost' (2026-12-14).
  * 2.1.0: the shared tables (bindings/share/): 'constants' Kind has USER, as
@@ -80,7 +83,7 @@
  * 2.0.0: an enum is its name only, in and out (docs/bindings.md, "One way");
  * 'constants' only for the numeric arrays; no 'strerror', no *_name fields.
  * 1.1.0: info.serial, open fields serial and mouse, 'mouse_feed' (ysp/eye.h v0.2.0) */
-#define EM_BINDING_VERSION "2.3.0"
+#define EM_BINDING_VERSION "2.4.0"
 
 typedef struct em_eye {
     yeb_eye  b;
@@ -376,7 +379,8 @@ static mxArray* em_stats(em_eye* t) {
                                "no_sink", "marks", "marks_failed", "probes", "probe_timeouts", "last_rx", "latency",
                                "latency_max", "busy", "bracket_minus_sdk", "measured_hz", "last_result", "bracket",
                                "sdk", "queued", "queue_events", "queue_dropped", "queue_max_used", "queue_capacity",
-                               "stream_capacity", "stream_pending", "stream_dropped" };
+                               "stream_capacity", "stream_pending", "stream_dropped", "tracker_mode",
+                               "commands_failed" };
     yeye_stats st;
     yeb_queue* q = &t->b.q;
     mxArray* s;
@@ -406,6 +410,8 @@ static mxArray* em_stats(em_eye* t) {
     em_set(s, "bracket_minus_sdk", em_d((double)st.bracket_minus_sdk_ns / 1e9));
     em_set(s, "measured_hz", em_d(st.measured_hz));
     em_set(s, "last_result", em_name(YEB_ERROR_CODE, st.last_result));
+    em_set(s, "tracker_mode", em_d(st.tracker_mode));
+    em_set(s, "commands_failed", em_d(st.commands_failed));
     em_set(s, "bracket", em_fit(&st.bracket));
     em_set(s, "sdk", em_fit(&st.sdk));
     yeb_lock(&q->lock);
@@ -549,11 +555,41 @@ static void em_cam(const mxArray* s, yeye_cam_desc* cd) {
     }
 }
 
+/* A cell of strings for the desc (restore, commands): one mxMalloc'd
+ * string, a line each, as the header takes them (it copies them at open).
+ * An entry that is empty or holds a line break would shift the header's
+ * numbering; the rest is the header's to check. NULL for an empty cell. */
+#define EM_LIST_MAX 16
+static const char* em_strlist(const mxArray* v, const char* what) {
+    size_t i, n, at = 0;
+    char* out;
+    if (!mxIsCell(v)) pm_err("arg", "%s: a cell array of strings", what);
+    n = mxGetNumberOfElements(v);
+    if (n > EM_LIST_MAX) pm_err("arg", "%s: at most %d entries", what, EM_LIST_MAX);
+    if (n == 0) return NULL;
+    out = (char*)mxMalloc(n * 256 + 1);
+    for (i = 0; i < n; i++) {
+        const mxArray* c = mxGetCell(v, (mwIndex)i);
+        char* s;
+        size_t k;
+        if (!c || !mxIsChar(c)) pm_err("arg", "%s{%d}: a string", what, (int)i + 1);
+        s = mxArrayToString(c);
+        k = s ? strlen(s) : 0;
+        if (k < 1 || k > 255 || memchr(s, '\n', k))
+            pm_err("arg", "%s{%d}: 1 to 255 characters, no line break", what, (int)i + 1);
+        memcpy(out + at, s, k);
+        at += k;
+        out[at++] = '\n';
+    }
+    out[at - 1] = '\0';
+    return out;
+}
+
 static void cmd_open(mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
     static const char* const fields[] = { "backend", "address", "port", "role", "device", "lib_path", "dummy",
                                           "screen", "gaze_events", "stream", "queue", "clock", "msg_offset", "probe",
                                           "max_width", "retry", "silent", "poll", "no_elevate", "neon_tcp", "fake",
-                                          "serial", "mouse", "cam" };
+                                          "serial", "mouse", "cam", "restore", "commands" };
     const mxArray* s;
     const mxArray* v;
     yeye_desc d;
@@ -627,6 +663,8 @@ static void cmd_open(mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
     if ((v = pm_field(s, "no_elevate"))) d.no_elevate = pm_bool(v, "no_elevate") != 0;
     if ((v = pm_field(s, "neon_tcp"))) d.neon_tcp = pm_bool(v, "neon_tcp") != 0;
     if ((v = pm_field(s, "serial"))) d.serial = pm_string(v, "serial");
+    if ((v = pm_field(s, "restore"))) d.restore = em_strlist(v, "restore");
+    if ((v = pm_field(s, "commands"))) d.commands = em_strlist(v, "commands");
     if ((v = pm_field(s, "fake"))) fake = pm_bool(v, "fake");
     if (fake && d.backend != YEYE_BACKEND_EYELINK) pm_err("arg", "fake: only with backend 'eyelink'");
     if (fake && d.lib_path) pm_err("arg", "fake: no lib_path with the fake");
@@ -972,6 +1010,51 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         rc = yeye_command(t->b.e, pm_string(prhs[2], "text"), reply, sizeof reply, timeout);
         if (rc < 0) em_fail(t, "command", rc);
         plhs[0] = timeout == 0 ? mxCreateDoubleMatrix(0, 0, mxREAL) : mxCreateString(reply);
+        return;
+    }
+    if (strcmp(cmd, "read") == 0) {
+        em_eye* t = em_open_get(prhs[1]);
+        char reply[256];
+        int64_t timeout;
+        int rc;
+        pm_nargs(nrhs, 3, "value = ysp_eye('read', h, name, [timeout])");
+        timeout = em_opt_timeout(nrhs, prhs, 3, YRT_S(1), 0);
+        rc = yeye_read(t->b.e, pm_string(prhs[2], "name"), reply, sizeof reply, timeout);
+        if (rc < 0) em_fail(t, "read", rc);
+        plhs[0] = timeout == 0 ? mxCreateDoubleMatrix(0, 0, mxREAL) : mxCreateString(reply);
+        return;
+    }
+    if (strcmp(cmd, "notify") == 0) {
+        em_eye* t = em_open_get(prhs[1]);
+        const void* p = NULL;
+        size_t n = 0;
+        int64_t timeout;
+        int rc;
+        pm_nargs(nrhs, 3, "ysp_eye('notify', h, subject, [payload], [timeout])");
+        if (nrhs > 3 && !mxIsEmpty(prhs[3])) p = pm_bytes_in(prhs[3], "payload", &n);
+        timeout = em_opt_timeout(nrhs, prhs, 4, YRT_S(1), 0);
+        rc = yeye_notify(t->b.e, pm_string(prhs[2], "subject"), p, n, timeout);
+        if (rc < 0) em_fail(t, "notify", rc);
+        return;
+    }
+    if (strcmp(cmd, "saved") == 0) {
+        em_eye* t = em_open_get(prhs[1]);
+        int n = t->b.e->rs_n, k, rc;
+        mxArray *names = mxCreateCellMatrix(1, (mwSize)n), *vals = mxCreateCellMatrix(1, (mwSize)n);
+        char value[YEYE_VALUE_MAX];
+        for (k = 0; k < n; k++) {
+            rc = yeye_saved(t->b.e, k, value, sizeof value);
+            if (rc == YEYE_ERR_STATE) {
+                mxDestroyArray(names);
+                mxDestroyArray(vals);
+                pm_err(em_id(rc), "saved: the first connect has not read them yet");
+            }
+            mxSetCell(names, (mwIndex)k, mxCreateString(t->b.e->rs_name[k]));
+            mxSetCell(vals, (mwIndex)k, rc == YEYE_OK ? mxCreateString(value) : mxCreateDoubleMatrix(0, 0, mxREAL));
+        }
+        plhs[0] = vals;
+        if (nlhs > 1) plhs[1] = names;
+        else mxDestroyArray(names);
         return;
     }
     if (strcmp(cmd, "record_start") == 0 || strcmp(cmd, "record_stop") == 0) {

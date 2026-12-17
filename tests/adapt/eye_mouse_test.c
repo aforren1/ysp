@@ -677,6 +677,9 @@ static void test_marks(void) {
     mdesc(&d, &m);
     m.clock_offset_ns = YRT_S(5);
     m.drift_ppm = 0.0;
+    /* v0.7.0: an EyeLink program's restore list runs; nothing is saved */
+    d.restore = "sample_rate";
+    d.commands = "calibration_type = HV5";   /* and its connect commands: logged, ignored */
     CHECK(open_manual(&d));
     CHECK(yeye_mouse_feed(&g_e, 1, 1, T0, 0) == YEYE_OK);
     run_to(T0 + YRT_MS(10), YRT_US(500));
@@ -701,12 +704,41 @@ static void test_marks(void) {
     CHECK(yeye_record_state(&g_e) == YEYE_RECORD_OFF);
     CHECK(count_rec(YEYE_REC_RECORD) >= 3);
 
+    /* a read (v0.7.0): the emulation has no tracker state to report */
+    {
+        char rb[16] = "x";
+        CHECK(yeye_read(&g_e, "sample_rate", rb, sizeof rb, YRT_S(1)) == YEYE_ERR_NA && rb[0] == '\0');
+        CHECK(yeye_saved(&g_e, 0, rb, sizeof rb) == YEYE_ERR_NA);
+        r = find_rec(YEYE_REC_COMMAND, 0);
+        CHECK(r && r->u.u32[1] == YEYE_CMD_SAVE && r->u.i32[0] == YEYE_ERR_NA);
+        r = find_rec(YEYE_REC_COMMAND, 1);
+        CHECK(r && r->u.u32[1] == YEYE_CMD_CONNECT && r->u.i32[0] == YEYE_OK);
+        CHECK(find_text("cmd calibration_type = HV5"));
+    }
     /* a command: taken, logged, not acted on */
     CHECK(yeye_command(&g_e, "calibration_type = HV5", NULL, 0, 0) == YEYE_OK);
     run_to(T0 + YRT_MS(66), YRT_US(500));
-    r = find_rec(YEYE_REC_COMMAND, 0);
-    CHECK(r && r->u.i32[0] == YEYE_OK);
+    r = find_rec(YEYE_REC_COMMAND, 2);   /* 0: the restore list's SAVE, 1: desc.commands */
+    CHECK(r && r->u.i32[0] == YEYE_OK && r->u.u32[1] == YEYE_CMD_COMMAND);
     CHECK(find_text("reply ignored by the mouse"));
+    /* a notification (v0.7.0): as a command, checked, then logged */
+    CHECK(yeye_notify(&g_e, "ysp bad", NULL, 0, 0) == YEYE_ERR_ARG);
+    CHECK(yeye_notify(&g_e, "ysp.x", "\x81\xa1n\x01", 4, 0) == YEYE_OK);
+    run_to(T0 + YRT_MS(68), YRT_US(500));
+    r = find_rec(YEYE_REC_COMMAND, 3);
+    CHECK(r && r->u.i32[0] == YEYE_OK && r->u.u32[1] == YEYE_CMD_NOTIFY);
+    CHECK(find_text("notify ysp.x"));
+    {   /* {"b": bin}: 1024 bytes taken, 1025 refused */
+        static unsigned char big[1100];
+        size_t len = 1019;
+        big[0] = 0x81; big[1] = 0xa1; big[2] = 'b'; big[3] = 0xc5;
+        big[4] = (unsigned char)(len >> 8); big[5] = (unsigned char)len;
+        CHECK(yeye_notify(&g_e, "ysp.big", big, 6 + len, 0) == YEYE_ERR_ARG && strstr(yeye_error(&g_e), "1024"));
+        len = 1018;
+        big[4] = (unsigned char)(len >> 8); big[5] = (unsigned char)len;
+        CHECK(yeye_notify(&g_e, "ysp.big", big, 6 + len, 0) == YEYE_OK);
+        run_to(T0 + YRT_MS(69), YRT_US(500));
+    }
 
     /* the feed ring: 1024 wait, the next is refused and logged */
     for (i = 0; i < 1024; i++)

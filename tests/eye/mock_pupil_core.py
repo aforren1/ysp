@@ -219,7 +219,12 @@ def remote(ctx, rep, pub_url, sub_url, version):
                 payload = msgpack.unpackb(frames[1], raw=False)
             except Exception:
                 payload = None
-            log({"kind": "notify", "topic": msg, "payload": payload})
+            # Capture's plugins dispatch on notification["subject"] (plugin.py
+            # on_notify); a payload whose subject is not the topic's tail
+            # reaches the wrong handlers, one without it raises KeyError
+            subject_ok = (msg.startswith("notify.") and isinstance(payload, dict) and
+                          payload.get("subject") == msg[len("notify."):])
+            log({"kind": "notify", "topic": msg, "payload": payload, "subject_ok": subject_ok})
             mode = msg.split(".")[1] if msg.count(".") >= 2 else ""
             if msg in ("notify.calibration.should_start", "notify.validation.should_start"):
                 threading.Thread(target=choreography, args=(ctx, pub_url, mode), daemon=True).start()

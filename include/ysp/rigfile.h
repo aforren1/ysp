@@ -1,4 +1,4 @@
-/* ysp/rigfile.h - v0.10.1 - public domain single-header rig profile
+/* ysp/rigfile.h - v0.11.0 - public domain single-header rig profile
  *
  *   The file on a rig that says which device plays each role and what the
  *   rig's loopbacks measured, kept outside every pack (docs/devices_spec.md
@@ -21,7 +21,7 @@
  *       #define YSP_RIGFILE_IMPLEMENTATION
  *       #include "ysp/rigfile.h"
  *
- *       static yrig_profile prof;                      // about 50 KB
+ *       static yrig_profile prof;                      // about 110 KB
  *       static ydev_device resp;
  *       char err[256], hash[65];
  *       int i;
@@ -179,6 +179,20 @@
  *                   open one. Not a desc field: ysp/eye.h opens a file
  *                   only at yeye_file_open(), so the program reads
  *                   yrig_role.eye.edf_off (GLUE)
+ *     commands      eyelink, pupil_core (v0.11.0): a list of 1 to 16
+ *                   commands that ysp/eye.h sends at every connect, in
+ *                   the list's order (desc.commands; docs/eye.md,
+ *                   "Connect commands"). Each is 1 to 240 bytes with no
+ *                   control character, in the tracker's own language
+ *                   (an EyeLink command such as "calibration_type =
+ *                   HV9"); at most 1023 bytes with a newline between
+ *                   each two.
+ *                   yrig_bind() to another family clears it
+ *     restore       eyelink (v0.11.0): a list of 1 to 16 variable names,
+ *                   each 1 to 63 of A-Z a-z 0-9 _, that ysp/eye.h reads
+ *                   at the first connect and writes back at yeye_close()
+ *                   (desc.restore; docs/eye.md, "Save and restore"); at
+ *                   most 511 bytes with a newline between each two
  *     model         dpx: the I/O device ydpx_identity() must report:
  *                   "DATAPixx", "DATAPixx2", "DATAPixx3", "VIEWPixx" or
  *                   "PROPixx controller"; unset, any
@@ -397,7 +411,9 @@
  *         desc.mouse and desc.cam stay the caller's. An eyelink role's
  *         edf option has no desc field: a program that opens the
  *         tracker's file reads r->eye.edf_off and opens none when it
- *         is true (v0.9.0)
+ *         is true (v0.9.0). commands and restore (v0.11.0) point into
+ *         p, NULL when the role does not state them; with ysp/eye.h
+ *         before v0.7.0 a role that states one is refused
  *     yrig_eye_cam_desc(p, role, &c, err, cap)   a webcam role only
  *         (v0.8.0): fills a yeye_cam_desc's max_w and max_h, threads,
  *         workers and cpus when the role states them, and ppd from
@@ -428,6 +444,16 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.11.0 - The options commands (eyelink, pupil_core) and restore
+ *          (eyelink): lists of strings that yrig_eye_desc() gives to
+ *          ysp/eye.h v0.7.0's desc.commands and desc.restore. The load
+ *          refuses what yeye_open() would (count, length, characters).
+ *          yrig_eye grows at its end (commands[1024], restore[512]):
+ *          yrig_profile is 112,840 bytes, was 63,688 (GCC 12, x86-64).
+ *          yrig_bind() to another family clears commands, and to a
+ *          family other than eyelink clears restore. A profile without
+ *          these options writes and hashes as in v0.10.1; a v0.10.1
+ *          reader refuses them (an unknown key).
  *   v0.10.1 - yrig_bind() takes a ' in a key of a ysp/box.h family, dpx
  *          or webcam, as the load does. v0.10.0 refused it, so a profile
  *          that loaded did not bind again, and a device whose serial
@@ -532,6 +558,10 @@
  *   v0.1.0 - first version: the "ysp-rig 1" format, load, check, write,
  *          hash, bind, store a loopback result.
  *
+ *   STATUS: v0.11.0, 2026-12-16 (docs/device.md, "Connect commands
+ *   and restore lists"): tests/adapt/rigfile_test.c and
+ *   rigfile_eye_test.c on Linux (GCC 12): the lists' load, refusals,
+ *   write, bind and set_option, and yrig_eye_desc() to yeye_open().
  *   STATUS: v0.10.1, 2026-12-16 (docs/device.md, "One key rule for the
  *   load and the bind"): tests/adapt/rigfile_test.c on Linux (GCC 12), as
  *   C, C++17 and under ASan and UBSan: each family's keys with ', %27 and
@@ -576,9 +606,9 @@
 #define YSP_RIGFILE_H_INCLUDED
 
 #define YRIG_VERSION_MAJOR 0
-#define YRIG_VERSION_MINOR 10
-#define YRIG_VERSION_PATCH 1
-#define YRIG_VERSION_STRING "0.10.1"
+#define YRIG_VERSION_MINOR 11
+#define YRIG_VERSION_PATCH 0
+#define YRIG_VERSION_STRING "0.11.0"
 
 #include "ysp/device.h"
 #include "ysp/json.h"
@@ -698,6 +728,10 @@ typedef struct yrig_eye {
     /* v0.9.0, eyelink only; false elsewhere. Zero is the default, so a
      * role made by memset opens a file as an unset option does */
     bool     edf_off;            /* options.edf false: no file on the Host PC */
+    /* v0.11.0: the lists as yeye_desc.commands and .restore take them,
+     * one line each, joined by '\n'; "" = the option is not stated */
+    char     commands[1024];     /* options.commands: eyelink, pupil_core     */
+    char     restore[512];       /* options.restore: eyelink                  */
 } yrig_eye;
 
 /* A VPixx device's part of a role (v0.7.0). */
@@ -923,7 +957,8 @@ static inline const yrig_role* yrig__glue_role(const yrig_profile* p, const char
 #endif
 static inline bool yrig__eye_fam(int f) { return YRIG__EYE(f); }
 /* A yeye_desc's backend, address, port, role, clock, max_width_ns,
- * neon_tcp and serial from the role (GLUE); the rest is the caller's. */
+ * neon_tcp, serial, commands and restore from the role (GLUE); the rest
+ * is the caller's. */
 static inline int yrig_eye_desc(const yrig_profile* p, const char* role, yeye_desc* d, char* err, size_t cap) {
     int rc, fam;
     char host[64], serial[64];
@@ -965,6 +1000,17 @@ static inline int yrig_eye_desc(const yrig_profile* p, const char* role, yeye_de
     /* ysp/eye.h checks it at every connect, a reconnect too, before any
      * sample: an address can move to another phone on the rig's network */
     d->serial = r->eye.serial[0] ? r->eye.serial : NULL;
+#if YEYE_VERSION_MAJOR > 0 || YEYE_VERSION_MINOR >= 7
+    /* v0.11.0: NULL when not stated, so a desc reused from another role's
+     * open does not carry its commands over */
+    d->commands = r->eye.commands[0] ? r->eye.commands : NULL;
+    d->restore = r->eye.restore[0] ? r->eye.restore : NULL;
+#else
+    if (r->eye.commands[0] || r->eye.restore[0]) {
+        if (err && cap) snprintf(err, cap, "roles.%s.options: commands and restore need ysp/eye.h v0.7.0 or later", r->name);
+        return YRIG_ERR_FORMAT;
+    }
+#endif
     return YRIG_OK;
 }
 
@@ -1820,9 +1866,41 @@ static int yrig__family_id(const char* name) { return yrig_family_id(name); }
  * mouse, 128 webcam. The reader and yrig_set_option() share them. */
 static const char* const yrig__okeys[] = { "baud", "latched", "ftdi_latency_s", "buttons", "clock", "max_width_s", "tcp", "model",
                                            "din", "debounce", "pixel_mode", "rear", "ceiling", "camera_size", "threads", "workers",
-                                           "cpus", "edf", NULL };
-static const int yrig__oallow[] = { 1, 1, 1, 1 | 2 | 32, 4, 4 | 8 | 16, 8, 32, 32, 32, 32, 32, 32, 128, 128, 128, 128, 4 };
+                                           "cpus", "edf", "commands", "restore", NULL };
+static const int yrig__oallow[] = { 1, 1, 1, 1 | 2 | 32, 4, 4 | 8 | 16, 8, 32, 32, 32, 32, 32, 32, 128, 128, 128, 128, 4, 4 | 16, 4 };
 #define YRIG__MAX_CPU 1023   /* yeye_cam_desc.cpus: 16 words of 64 */
+#define YRIG__EYE_LINES 16   /* YEYE_COMMANDS_MAX and YEYE_RESTORE_MAX */
+
+/* options.commands (names false) or options.restore (names true): a list
+ * of the strings ysp/eye.h's yeye_open() takes, so a profile that loads
+ * opens. Joined by '\n' into dst, as yeye_desc holds them. */
+static int yrig__lines(yrig__rd* r, const yjs_value* v, const char* f, char* dst, size_t cap, bool names) {
+    uint32_t i, k;
+    size_t at = 0;
+    if (v->type != YJS_ARRAY || v->n == 0)
+        return yrig__bad(r, v, f, names ? "must be a list of variable names, at least one" : "must be a list of commands, at least one");
+    if (v->n > YRIG__EYE_LINES) return yrig__bad(r, v, f, "at most %d %s", YRIG__EYE_LINES, names ? "names" : "commands");
+    for (i = 0; i < v->n; i++) {
+        const yjs_value* e = yjs_at(v, (size_t)i);
+        bool ok = e->type == YJS_STRING && e->n > 0 && e->n <= (names ? 63u : 240u);
+        for (k = 0; ok && k < e->n; k++) {
+            unsigned char c = (unsigned char)e->u.s[k];
+            ok = names ? (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' : c >= 0x20 && c != 0x7F;
+        }
+        if (!ok)
+            return yrig__bad(r, e, f, names ? "[%u] is not a variable's name (1 to 63 of A-Z a-z 0-9 _)"
+                                            : "[%u] is not a command (1 to 240 bytes, no control character)",
+                             (unsigned)i);
+        if (at + (i > 0) + e->n >= cap)
+            return yrig__bad(r, e, f, "longer than %u bytes, one newline between each two", (unsigned)(cap - 1));
+        if (i > 0) dst[at++] = '\n';
+        memcpy(dst + at, e->u.s, e->n);
+        at += e->n;
+    }
+    dst[at] = '\0';
+    return YRIG_OK;
+}
+
 static int yrig__fbit(int family_id) { return YRIG__XFAM(family_id) ? 2 << (family_id - YRIG_FAMILY_LSL) : 1; }
 
 static int yrig__role(yrig__rd* r, const yjs_member* m, yrig_role* ro) {
@@ -1965,6 +2043,14 @@ static int yrig__role(yrig__rd* r, const yjs_member* m, yrig_role* ro) {
             snprintf(f, sizeof f, "roles.%s.options.edf", ro->name);
             if (yjs_bool(v, &on) != YJS_OK) return yrig__bad(r, v, f, "must be true or false");
             ro->eye.edf_off = !on;
+        }
+        if ((v = yjs_get(opt, "commands")) != NULL) {
+            snprintf(f, sizeof f, "roles.%s.options.commands", ro->name);
+            if ((rc = yrig__lines(r, v, f, ro->eye.commands, sizeof ro->eye.commands, false)) != YRIG_OK) return rc;
+        }
+        if ((v = yjs_get(opt, "restore")) != NULL) {
+            snprintf(f, sizeof f, "roles.%s.options.restore", ro->name);
+            if ((rc = yrig__lines(r, v, f, ro->eye.restore, sizeof ro->eye.restore, true)) != YRIG_OK) return rc;
         }
         if ((v = yjs_get(opt, "model")) != NULL) {
             int k = 0;
@@ -2523,6 +2609,20 @@ static bool yrig__set_str(yjs_arena* a, yjs_value* o, const char* key, const cha
     return yjs_set(a, o, key, yjs_new_stringz(a, s)) == YJS_OK;
 }
 
+/* A yrig_eye line list as a JSON list; empty lines are none, as
+ * ysp/eye.h reads them. A list edited in memory goes out as it is, and
+ * the read-back refuses what the reader would. */
+static bool yrig__set_lines(yjs_arena* a, yjs_value* o, const char* key, const char* s) {
+    yjs_value* l = yjs_new(a, YJS_ARRAY);
+    bool ok = l != NULL;
+    while (ok && *s) {
+        size_t n = strcspn(s, "\n");
+        if (n) ok = yjs_push(a, l, yjs_new_string(a, s, n)) == YJS_OK;
+        s += n + (s[n] == '\n');
+    }
+    return ok && yjs_set(a, o, key, l) == YJS_OK;
+}
+
 static yjs_value* yrig__lb_json(yjs_arena* a, const yrig_loopback* lb, bool latency) {
     yjs_value* o = yjs_new(a, YJS_OBJECT);
     bool ok = o && yjs_set(a, o, "n", yjs_new_int(a, lb->n)) == YJS_OK && yrig__set_str(a, o, "date", lb->date) &&
@@ -2590,6 +2690,10 @@ static yjs_value* yrig__json(yjs_arena* a, const yrig_profile* p) {
         if (ok && ro->eye.tcp) ok = yjs_set(a, opt, "tcp", yjs_new(a, YJS_TRUE)) == YJS_OK;
         /* v0.9.0: true is the default, left out */
         if (ok && ro->eye.edf_off) ok = yjs_set(a, opt, "edf", yjs_new(a, YJS_FALSE)) == YJS_OK;
+        /* v0.11.0: one string a line, empty lines left out as ysp/eye.h
+         * does */
+        if (ok && ro->eye.commands[0]) ok = yrig__set_lines(a, opt, "commands", ro->eye.commands);
+        if (ok && ro->eye.restore[0]) ok = yrig__set_lines(a, opt, "restore", ro->eye.restore);
         if (ok && ro->dpx.model[0]) ok = yrig__set_str(a, opt, "model", ro->dpx.model);
         if (ok && ro->dpx.din_set) {
             yjs_value* dn = yjs_new(a, YJS_OBJECT);
@@ -2821,6 +2925,9 @@ YRIG_API int yrig_bind(yrig_profile* p, const char* role, int family, const char
         r->n_buttons = 0;
         if (r->pulse_ns >= 0 && !YRIG__DPX_PULSE_OK(r->pulse_ns)) r->pulse_ns = -1;
     }
+    /* commands are in the tracker's own language: another family's mean
+     * nothing to it (v0.11.0) */
+    if (family != r->family_id) r->eye.commands[0] = '\0';
     fname = yrig_family_name(family);
     yrig__copy(r->family, sizeof r->family, fname, strlen(fname));
     r->family_id = family;
@@ -2843,6 +2950,7 @@ YRIG_API int yrig_bind(yrig_profile* p, const char* role, int family, const char
     if (family != YRIG_FAMILY_EYELINK && family != YRIG_FAMILY_PUPIL_NEON && family != YRIG_FAMILY_PUPIL_CORE) r->eye.max_width_ns = -1;
     if (family != YRIG_FAMILY_PUPIL_NEON) r->eye.tcp = false;
     if (family != YRIG_FAMILY_EYELINK) r->eye.edf_off = false;
+    if (family != YRIG_FAMILY_EYELINK) r->eye.restore[0] = '\0';
     if (family == YRIG_FAMILY_WEBCAM) {
         yrig__copy(r->eye.camera, sizeof r->eye.camera, key + YRIG__CAM_PREFIX, strlen(key + YRIG__CAM_PREFIX));
     } else {
@@ -2946,6 +3054,8 @@ YRIG_API int yrig_set_option(yrig_profile* p, const char* role, const char* name
         r->eye.max_width_ns = nr->eye.max_width_ns;
         r->eye.tcp = nr->eye.tcp;
         r->eye.edf_off = nr->eye.edf_off;
+        memcpy(r->eye.commands, nr->eye.commands, sizeof r->eye.commands);
+        memcpy(r->eye.restore, nr->eye.restore, sizeof r->eye.restore);
         r->eye.cam_w = nr->eye.cam_w;
         r->eye.cam_h = nr->eye.cam_h;
         r->eye.threads = nr->eye.threads;

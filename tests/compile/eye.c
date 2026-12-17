@@ -50,6 +50,9 @@ typedef struct eye_api {
     uint32_t (*stream_dropped)(yeye_stream*);
     int  (*mouse_feed)(yeye_tracker*, float, float, int64_t, uint32_t);
     int  (*cal_shown)(yeye_tracker*, uint32_t, int64_t);   /* v0.6.0 */
+    int  (*read)(yeye_tracker*, const char*, char*, size_t, int64_t);   /* v0.7.0 */
+    int  (*saved)(yeye_tracker*, int, char*, size_t);                    /* v0.7.0 */
+    int  (*notify)(yeye_tracker*, const char*, const void*, size_t, int64_t);   /* v0.7.0 */
 } eye_api;
 
 static const eye_api g_api = {
@@ -58,7 +61,7 @@ static const eye_api g_api = {
     yeye_map_time, yeye_mark, yeye_command, yeye_record_start, yeye_record_stop, yeye_record_state,
     yeye_file_open, yeye_file_close, yeye_file_receive, yeye_cal_start, yeye_cal_poll, yeye_cal_accept,
     yeye_cal_key, yeye_cal_stop, yeye_stream_init, yeye_stream_read, yeye_stream_capacity, yeye_stream_dropped,
-    yeye_mouse_feed, yeye_cal_shown
+    yeye_mouse_feed, yeye_cal_shown, yeye_read, yeye_saved, yeye_notify
 };
 
 /* The webcam backend's entry points (YEYE_BACKEND_WEBCAM). */
@@ -125,6 +128,26 @@ int main(void) {
     ok = ok && g_api.mouse_feed(&e, 1, 1, 0, 0) == YEYE_ERR_STATE;
     /* v0.6.0: a target's onset on a closed instance; the record's kind */
     ok = ok && g_api.cal_shown(&e, 1, 1) == YEYE_ERR_STATE && YEYE_REC_CAL_TARGET == 41u;
+    /* v0.7.0: a read on a closed instance; the record's kind */
+    ok = ok && g_api.read(&e, "sample_rate", NULL, 0, 0) == YEYE_ERR_STATE && YEYE_CMD_READ == 1u;
+    ok = ok && g_api.saved(&e, 0, NULL, 0) == YEYE_ERR_STATE && YEYE_CMD_RESTORE == 3u;
+    ok = ok && g_api.notify(&e, "ysp.x", NULL, 0, 0) == YEYE_ERR_STATE && YEYE_CMD_NOTIFY == 4u;
+    ok = ok && g_api.notify(&e, "", NULL, 0, 0) == YEYE_ERR_ARG && YEYE_NOTIFY_MAX == 1024;
+    {   /* v0.7.0: connect commands on a backend that takes none */
+        yeye_desc c = d;
+        c.backend = YEYE_BACKEND_PUPIL_NEON;
+        c.address = "127.0.0.1";
+        c.commands = "x";
+        ok = ok && !g_api.open(&e, &c) && strstr(g_api.error(&e), "takes no commands") != NULL &&
+             YEYE_CMD_CONNECT == 5u && YEYE_COMMANDS_MAX == 16;
+    }
+    {   /* v0.7.0: a restore list on a backend that reads no variables */
+        yeye_desc c = d;
+        c.backend = YEYE_BACKEND_PUPIL_NEON;
+        c.address = "127.0.0.1";
+        c.restore = "sample_rate";
+        ok = ok && !g_api.open(&e, &c) && strstr(g_api.error(&e), "desc.restore") != NULL;
+    }
     ok = ok && g_api.stream_init(&s, mem, sizeof mem) == 0 && g_api.stream_capacity(&s) == 64;
     ok = ok && sizeof(yeye_sample) == 64 && strcmp(g_api.version(), YEYE_VERSION_STRING) == 0;
     {   /* v0.2.0: the unit's serial; "" before a connect */

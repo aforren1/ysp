@@ -59,8 +59,11 @@
  * (ysp/rigfile.h v0.9.0): role eye has edf, false when the program opens
  * no data file on an EyeLink Host PC. 2.4.1 (v0.10.0): the bind message
  * gives the lsl key rule. 2.4.2 (v0.10.1): a ' binds in any key that the
- * load takes; the message names control characters and UTF-8. */
-#define RM_BINDING_VERSION "2.4.2"
+ * load takes; the message names control characters and UTF-8. 2.5.0
+ * (v0.11.0): role eye has commands and restore, cell rows; 'desc' of an
+ * eye role carries them for ysp_eye('open') (ysp_eye 2.4.0); 'set_option'
+ * takes a cell array of strings as a JSON list. */
+#define RM_BINDING_VERSION "2.5.0"
 
 static void rm_destroy(void* p) { free(p); }
 
@@ -71,7 +74,7 @@ static void rm_fail(int rc, const char* msg) {
 
 /* A value for 'set_option' as the JSON text yrig_set_option() takes: [] is
  * null, a logical or real scalar a literal, a scalar struct of those an
- * object (din). A char value goes as it is, so the option keeps the file's
+ * object (din), a cell array of strings a list (commands, restore). A char value goes as it is, so the option keeps the file's
  * one set of checks. False when it does not fit in cap or has another
  * type. */
 static bool rm_json(const mxArray* a, char* out, size_t cap, bool top) {
@@ -96,6 +99,18 @@ static bool rm_json(const mxArray* a, char* out, size_t cap, bool top) {
         }
         mxFree(s);
         return ok;
+    }
+    if (mxIsCell(a) && top) {   /* before the [] test: {} is an empty list */
+        size_t i, cn = mxGetNumberOfElements(a);
+        if ((size_t)snprintf(out + n, cap - n, "[") >= cap - n) return false;
+        for (i = 0; i < cn; i++) {
+            const mxArray* c = mxGetCell(a, (mwIndex)i);
+            n = strlen(out);
+            if (!c || !mxIsChar(c) || (i && (size_t)snprintf(out + n, cap - n, ", ") >= cap - n) || !rm_json(c, out, cap, false))
+                return false;
+        }
+        n = strlen(out);
+        return (size_t)snprintf(out + n, cap - n, "]") < cap - n;
     }
     if (mxIsEmpty(a)) return (size_t)snprintf(out + n, cap - n, "null") < cap - n;
     if (mxGetNumberOfElements(a) != 1) return false;
@@ -149,14 +164,38 @@ static mxArray* rm_lb(const yrig_loopback* lb, int latency) {
 
 static mxArray* rm_opt_s(int64_t ns) { return ns < 0 ? rm_empty() : rm_d(rm_s(ns)); }
 
+/* A yrig_eye line list (commands, restore) as a cell row; empty lines are
+ * none, as ysp/eye.h reads them. */
+static mxArray* rm_lines(const char* s) {
+    const char* p;
+    mwSize n = 0, k = 0;
+    mxArray* c;
+    for (p = s; *p; p++)
+        if (*p != '\n' && (p == s || p[-1] == '\n')) n++;
+    c = mxCreateCellMatrix(1, n);
+    while (*s) {
+        size_t len = strcspn(s, "\n");
+        if (len) {
+            char buf[256];
+            if (len >= sizeof buf) len = sizeof buf - 1;   /* the reader's limit is 240 */
+            memcpy(buf, s, len);
+            buf[len] = '\0';
+            mxSetCell(c, k++, mxCreateString(buf));
+        }
+        s += strcspn(s, "\n");
+        if (*s) s++;
+    }
+    return c;
+}
+
 /* [] off the eye families, so a script can test the family with isempty. */
 static mxArray* rm_eye(const yrig_role* r) {
     static const char* f[] = { "host", "port", "serial", "clock", "max_width", "tcp",
-                               "camera", "camera_size", "threads", "workers", "cpus", "edf" };
+                               "camera", "camera_size", "threads", "workers", "cpus", "edf", "commands", "restore" };
     mxArray *s, *cpus;
     int c, n = 0;
     if (!YRIG__EYE(r->family_id)) return rm_empty();
-    s = mxCreateStructMatrix(1, 1, 12, f);
+    s = mxCreateStructMatrix(1, 1, 14, f);
     mxSetField(s, 0, "host", mxCreateString(r->eye.host));
     mxSetField(s, 0, "port", rm_d(r->eye.port));
     mxSetField(s, 0, "serial", mxCreateString(r->eye.serial));
@@ -165,6 +204,8 @@ static mxArray* rm_eye(const yrig_role* r) {
     mxSetField(s, 0, "tcp", mxCreateLogicalScalar(r->eye.tcp));
     /* the option as the profile spells it: false turns the EDF off */
     mxSetField(s, 0, "edf", mxCreateLogicalScalar(!r->eye.edf_off));
+    mxSetField(s, 0, "commands", rm_lines(r->eye.commands));
+    mxSetField(s, 0, "restore", rm_lines(r->eye.restore));
     mxSetField(s, 0, "camera", mxCreateString(r->eye.camera));
     if (r->eye.cam_w > 0 && r->eye.cam_h > 0) {
         mxArray* wh = mxCreateDoubleMatrix(1, 2, mxREAL);
@@ -413,6 +454,14 @@ static mxArray* rm_desc_eye(yrig_profile* p, const char* name) {
         mxAddField(s, "max_width");
         mxSetField(s, 0, "max_width", rm_d(rm_s(d.max_width_ns)));
     }
+    if (d.commands) {   /* a cell row, as ysp_eye('open') takes it */
+        mxAddField(s, "commands");
+        mxSetField(s, 0, "commands", rm_lines(d.commands));
+    }
+    if (d.restore) {
+        mxAddField(s, "restore");
+        mxSetField(s, 0, "restore", rm_lines(d.restore));
+    }
     if (d.backend == YEYE_BACKEND_WEBCAM) {
         mxAddField(s, "cam");
         mxSetField(s, 0, "cam", rm_desc_cam(p, name));
@@ -611,7 +660,7 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         v[0] = '\0';
         if (!rm_json(prhs[4], v, sizeof v, true))
             pm_err("arg", "set_option: value is a string (JSON, a bare word a string), [], a logical or real scalar, "
-                          "or a scalar struct of those, below 4096 bytes as JSON");
+                          "a scalar struct of those, or a cell array of strings, below 4096 bytes as JSON");
         rc = yrig_set_option(p, pm_string(prhs[2], "role"), pm_string(prhs[3], "name"), v, err, sizeof err);
         if (rc != YRIG_OK) rm_fail(rc, err);
         return;

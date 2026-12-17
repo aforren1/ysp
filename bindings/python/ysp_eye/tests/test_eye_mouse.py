@@ -145,6 +145,17 @@ def test_marks_commands_files_record():
         eye.mouse_feed(10.0, 10.0)
         assert eye.mark("TRIAL 1") >= 1
         assert eye.command("calibration_type = HV9") == "ignored by the mouse emulation"
+        # a Pupil Core notification (0.7.0): checked, logged, ignored
+        assert eye.notify("ysp.x") is None
+        assert eye.notify("ysp.x", b"\x81\xa1n\x01") is None
+        assert eye.notify("ysp.x", bytearray(b"\x80")) is None   # any buffer
+        for subject, payload in (("a b", None), ("ysp.x", b"\x91\x01"), ("ysp.x", b"\x81\xa7subject\xa1x"),
+                                 ("ysp.x", b"\x81\xa1b\xc5\x03\xfb" + bytes(1019))):
+            with pytest.raises(ye.Error) as ex:
+                eye.notify(subject, payload)
+            assert ex.value.args[1] == ye.ErrorCode.ARG
+        with pytest.raises(TypeError):
+            eye.notify("ysp.x", "not bytes")
         with pytest.raises(ye.Error) as ex:
             eye.file_open("S01")
         assert ex.value.args[1] == ye.ErrorCode.NA
