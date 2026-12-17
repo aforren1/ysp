@@ -4124,7 +4124,7 @@ static int v2_gaze_both(pl_player* p, int r, const yin_event* in, int64_t prev) 
     }
     g->pend_ev = *in;
     g->pend_ev.code = YIN_EYE_BOTH;
-    g->pend_ev.aux = (uint32_t)in->code;   /* which eye waits */
+    g->pend_ev.aux = (float)in->code;   /* which eye waits; aux is float, codes 0..2 are exact */
     g->pend_poll = p->v2s->n_polls;
     g->pend = true;
     return 0;
