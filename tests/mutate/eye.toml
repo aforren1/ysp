@@ -732,8 +732,8 @@ name = "a read in the simulation waits"
 test = "eye"
 why = "v0.7.0: libeyelink_core's simulation never answers a read; the caller waits its whole timeout for nothing."
 find = """    if (e->d.dummy) return YEYE_ERR_NA;
-    snprintf(buf, sizeof buf, "%s", name);"""
-replace = """    snprintf(buf, sizeof buf, "%s", name);"""
+    if (yeye__join(buf, sizeof buf, name, "", "") < 0) return YEYE_ERR_ARG;"""
+replace = """    if (yeye__join(buf, sizeof buf, name, "", "") < 0) return YEYE_ERR_ARG;"""
 
 [[mutant]]
 id = "eye-77"
@@ -803,8 +803,8 @@ name = "a name that was not read written back"
 test = "eye"
 why = "v0.7.0: \"no_such_variable = Unknown Variable Name\" would go to the tracker."
 find = """        if (e->rs_rc[k] != YEYE_OK) continue;
-        yeye__restore_value"""
-replace = """        yeye__restore_value"""
+        /* the save refused"""
+replace = """        /* the save refused"""
 
 [[mutant]]
 id = "eye-85"
@@ -836,9 +836,9 @@ replace = ""
 id = "eye-88"
 name = "a value too long for a command kept"
 test = "eye"
-why = "v0.7.0: \"name = value\" past 240 characters would be cut and written back wrong."
-find = """        if (rc == YEYE_OK && (strlen(r) >= YEYE_EYELINK_VALUE_MAX || strlen(e->rs_name[k]) + 3 + strlen(r) >= YEYE_TEXT_MAX))"""
-replace = """        if (rc == YEYE_OK && strlen(r) >= YEYE_EYELINK_VALUE_MAX)"""
+why = "v0.7.0: \"name = value\" past 240 characters would be cut and written back wrong. v0.8.1: the check is in yeye__restore_cmd()."
+find = """        if (rc == YEYE_OK && yeye__restore_cmd(e->rs_name[k], r, text) < 0) rc = YEYE_ERR_ARG;"""
+replace = """        (void)text;"""
 
 [[mutant]]
 id = "eye-89"
@@ -3173,10 +3173,8 @@ id = "pupil-49"
 name = "a notification's topic without notify."
 test = "pupil_live"
 why = "v0.7.0: Capture's plugins subscribe to notify.<subject>; another topic is forwarded and never handled."
-find = '''    snprintf(topic, sizeof topic, "notify.%s", subject);
-    b->cmd_reply[0] = '\0';'''
-replace = '''    snprintf(topic, sizeof topic, "%s", subject);
-    b->cmd_reply[0] = '\0';'''
+find = '''    if (yeye__join(topic, sizeof topic, "notify.", subject, "") < 0) return YEYE_ERR_ARG;'''
+replace = '''    if (yeye__join(topic, sizeof topic, "", subject, "") < 0) return YEYE_ERR_ARG;'''
 
 [[mutant]]
 id = "pupil-50"
@@ -3330,3 +3328,33 @@ test = "eye"
 why = "v0.7.0: the 17th command would be written past the copies."
 find = '''            if (k == YEYE_COMMANDS_MAX) YEYE__FAIL("desc.commands: at most %d commands", YEYE_COMMANDS_MAX);'''
 replace = ''''''
+
+[[mutant]]
+id = "eye-102"
+name = "a command of 241 characters taken"
+test = "eye"
+why = "v0.8.1: yeye__join() would take a text one byte past its buffer: the 241-character restore command would be saved as OK, its NUL written past text[]."
+find = """    if (na + nb + nc >= cap) {"""
+replace = """    if (na + nb + nc > cap) {"""
+
+[[mutant]]
+id = "eye-103"
+name = "a restore command cut, not refused"
+test = "eye"
+why = "v0.8.1: the 241-character restore command would go to the tracker cut to 240, setting another value."
+find = """    if (na + nb + nc >= cap) {
+        out[0] = '\\0';
+        return -1;
+    }"""
+replace = """    if (na + nb + nc >= cap) {
+        size_t m = cap - 1;
+        nc = 0;
+        if (na > m) na = m;
+        if (nb > m - na) nb = m - na;
+        nc = m - na - nb < strlen(c) ? m - na - nb : strlen(c);
+        memcpy(out, a, na);
+        memcpy(out + na, b, nb);
+        memcpy(out + na + nb, c, nc);
+        out[m] = '\\0';
+        return (int)m;
+    }"""

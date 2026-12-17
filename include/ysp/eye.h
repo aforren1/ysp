@@ -1,4 +1,4 @@
-/* ysp/eye.h - v0.8.0 - public domain single-header eye-tracker glue
+/* ysp/eye.h - v0.8.1 - public domain single-header eye-tracker glue
  *
  *   One API for eye trackers, with backends: SR Research EyeLink, Pupil
  *   Labs Neon, Pupil Labs Core, a mouse emulation and a webcam. A tracker instance connects, says
@@ -761,6 +761,17 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.8.1 - Texts for a tracker (a command, a read's name, Core's
+ *          notification topic, a restore's "name = value") are joined
+ *          with memcpy and refused when they do not fit, not cut with
+ *          snprintf; replies and saved values for the caller are cut
+ *          the same way. GCC 15 and 16 (CI) failed the build with
+ *          -Werror=format-truncation in yeye__restore() and
+ *          yeye__el_var(). Not a behavior bug: the callers already
+ *          refused what would not fit (the save refuses a "name = value"
+ *          past 240 characters), which the compiler could not see. The
+ *          save and the close now use one check (yeye__restore_cmd()).
+ *          No layout change.
  *   v0.8.0 - The calls, fields and limits of v0.7.0 that work on one
  *          backend have the backend in their name, as yeye_mouse_feed()
  *          and yeye_cam_feed() do: yeye_eyelink_read(),
@@ -1086,8 +1097,8 @@
 
 #define YEYE_VERSION_MAJOR 0
 #define YEYE_VERSION_MINOR 8
-#define YEYE_VERSION_PATCH 0
-#define YEYE_VERSION_STRING "0.8.0"
+#define YEYE_VERSION_PATCH 1
+#define YEYE_VERSION_STRING "0.8.1"
 
 #include "ysp/rt.h"
 #include "ysp/input.h"
@@ -2239,6 +2250,34 @@ static void yeye__rec(yeye_tracker* e, uint16_t kind, int64_t t, const yrt_paylo
     (void)yrt_ring_push(e->d.ring, &ev);
 }
 
+/* A text for a tracker (a command, a read's name, a topic): a, b and c
+ * joined, or -1 and out empty when they do not fit cap. Cut short, it
+ * would be another command, so the callers refuse it (v0.8.1). memcpy,
+ * not snprintf: GCC 15 and 16 warn (-Wformat-truncation) where they
+ * cannot see the callers' length checks. */
+static int yeye__join(char* out, size_t cap, const char* a, const char* b, const char* c) {
+    size_t na = strlen(a), nb = strlen(b), nc = strlen(c);
+    if (na + nb + nc >= cap) {
+        out[0] = '\0';
+        return -1;
+    }
+    memcpy(out, a, na);
+    memcpy(out + na, b, nb);
+    memcpy(out + na + nb, c, nc + 1);
+    return (int)(na + nb + nc);
+}
+
+/* A text for the caller or the log (a reply, a saved value), cut to cap
+ * as documented. Not snprintf, for the same warning. */
+static void yeye__cut(char* out, size_t cap, const char* s) {
+    size_t n;
+    if (!out || !cap) return;
+    n = strlen(s);
+    if (n >= cap) n = cap - 1;
+    memcpy(out, s, n);
+    out[n] = '\0';
+}
+
 /* TEXT records "<what> <text>", as many as the text needs: 34 characters
  * each, fewer when "<what> " leaves less room in the 40-byte payload
  * (ysp/net.h's rule). `what` is one of this file's short literals. */
@@ -2378,6 +2417,44 @@ static int yeye__cmd_wait(yeye_tracker* e, const char* text, char* reply, size_t
     return rc != YEYE_OK ? rc : yeye__wait_poll(e, 0, reply, cap, wait_ns);
 }
 
+/* A value of numbers between commas ("0.000000,0.000000,1023.000000,
+ * 767.000000", screen_pixel_coords as a read answers it) goes back with
+ * spaces: the form of the SDK's and PsychoPy's numeric commands. A list of
+ * words keeps its commas, as the SDK's "link_sample_data = LEFT,RIGHT,..."
+ * (docs/eye.md, "Save and restore"). */
+static void yeye__restore_value(const char* v, char* out, size_t cap) {
+    size_t i, n = strlen(v);
+    int numbers = n > 0, commas = 0;
+    for (i = 0; i < n && numbers; i++) {
+        char c = v[i];
+        if (c == ',') {
+            commas++;
+            numbers = i > 0 && i + 1 < n && v[i + 1] != ',';
+        } else {
+            numbers = (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '+' || c == 'e' || c == 'E';
+        }
+    }
+    yeye__cut(out, cap, v);
+    if (numbers && commas)
+        for (i = 0; out[i]; i++)
+            if (out[i] == ',') out[i] = ' ';
+}
+
+/* The command that writes a saved value back, "name = value", in text
+ * (YEYE_TEXT_MAX bytes); -1 when the value does not fit rs_val or the
+ * command does not fit one command (240 characters, the limit of
+ * yeye_command(); the library trims past 243). A value cut to fit would
+ * set the tracker to another value. */
+static int yeye__restore_cmd(const char* name, const char* value, char* text) {
+    char val[YEYE_EYELINK_VALUE_MAX];
+    if (strlen(value) >= sizeof val) {
+        text[0] = '\0';
+        return -1;
+    }
+    yeye__restore_value(value, val, sizeof val);
+    return yeye__join(text, YEYE_TEXT_MAX, name, " = ", val);
+}
+
 /* desc.eyelink_restore at the first connect, on the connect helper:
  * EyeLink calls it before its own screen_pixel_coords, the core after any other
  * backend's connect. Once per connect, and only until a connect succeeded
@@ -2389,13 +2466,12 @@ static void yeye__save(yeye_tracker* e) {
     if (e->rs_saved || e->conn_saved || e->rs_n == 0) return;
     e->conn_saved = 1;
     for (k = 0; k < e->rs_n; k++) {
-        char r[256];
+        char r[256], text[YEYE_TEXT_MAX];
         int rc = yeye__var_wait(e, e->rs_name[k], r, sizeof r, YRT_MS(500));
-        /* "name = value" must fit a command (240): a value cut to fit would
-         * be written back wrong */
-        if (rc == YEYE_OK && (strlen(r) >= YEYE_EYELINK_VALUE_MAX || strlen(e->rs_name[k]) + 3 + strlen(r) >= YEYE_TEXT_MAX))
-            rc = YEYE_ERR_ARG;
-        snprintf(e->rs_val[k], sizeof e->rs_val[k], "%.199s", r);
+        /* refused here, not at the close: yeye_eyelink_saved() and the SAVE
+         * record then say that it will not go back */
+        if (rc == YEYE_OK && yeye__restore_cmd(e->rs_name[k], r, text) < 0) rc = YEYE_ERR_ARG;
+        yeye__cut(e->rs_val[k], sizeof e->rs_val[k], r);
         e->rs_rc[k] = rc;
     }
 }
@@ -2947,7 +3023,7 @@ static int yeye__el_message(yeye_tracker* e, const char* text, int64_t t_ns, int
 
 static int yeye__el_command(yeye_tracker* e, const char* text) {
     char buf[YEYE_TEXT_MAX];
-    snprintf(buf, sizeof buf, "%s", text);
+    if (yeye__join(buf, sizeof buf, text, "", "") < 0) return YEYE_ERR_ARG;
     return yeye__elb(e)->f.eyelink_send_command(buf) == 0 ? YEYE_OK : YEYE_ERR_TRACKER;
 }
 
@@ -2957,7 +3033,7 @@ static int yeye__el_command_poll(yeye_tracker* e, char* reply, size_t cap) {
     int r = b->f.eyelink_command_result();
     if (r == YEYE__EL_NO_REPLY) return YEYE__PENDING;
     memset(buf, 0, sizeof buf);
-    if (b->f.eyelink_last_message(buf) > 0 && reply && cap) snprintf(reply, cap, "%s", buf);
+    if (b->f.eyelink_last_message(buf) > 0) yeye__cut(reply, cap, buf);
     return r == YEYE__EL_OK_RESULT ? YEYE_OK : YEYE_ERR_TRACKER;
 }
 
@@ -2973,7 +3049,7 @@ static int yeye__el_var(yeye_tracker* e, const char* name) {
     yeye__el* b = yeye__elb(e);
     char buf[YEYE_TEXT_MAX];
     if (e->d.dummy) return YEYE_ERR_NA;
-    snprintf(buf, sizeof buf, "%s", name);
+    if (yeye__join(buf, sizeof buf, name, "", "") < 0) return YEYE_ERR_ARG;
     memset(b->var_buf, 0, sizeof b->var_buf);
     (void)b->f.eyelink_read_reply(b->var_buf);
     return b->f.eyelink_read_request(buf) == 0 ? YEYE_OK : YEYE_ERR_TRACKER;
@@ -2992,7 +3068,7 @@ static int yeye__el_var_poll(yeye_tracker* e, char* reply, size_t cap) {
     memset(b->var_buf, 0, sizeof b->var_buf);
     if (b->f.eyelink_read_reply(b->var_buf) != YEYE__EL_OK_RESULT) return YEYE__PENDING;
     b->var_buf[sizeof b->var_buf - 1] = '\0';
-    if (reply && cap) snprintf(reply, cap, "%s", b->var_buf);
+    yeye__cut(reply, cap, b->var_buf);
     return yeye__el_unknown_var(b->var_buf) ? YEYE_ERR_TRACKER : YEYE_OK;
 }
 
@@ -6950,7 +7026,7 @@ static int yeye__plb_notify(yeye_tracker* e, const char* subject, const uint8_t*
     yeye__plb* b = yeye__plb_of(e);
     char topic[8 + YEYE_PUPIL_CORE_SUBJECT_MAX];
     int rc;
-    snprintf(topic, sizeof topic, "notify.%s", subject);
+    if (yeye__join(topic, sizeof topic, "notify.", subject, "") < 0) return YEYE_ERR_ARG;
     b->cmd_reply[0] = '\0';
     rc = yeye__pl_core_request(&b->u.c, topic, payload, n, b->cmd_reply, sizeof b->cmd_reply, YEYE__PL_REQ_NS, NULL,
                                NULL);
@@ -6965,7 +7041,7 @@ static int yeye__plb_notify(yeye_tracker* e, const char* subject, const uint8_t*
 
 static int yeye__plb_command_poll(yeye_tracker* e, char* reply, size_t cap) {
     yeye__plb* b = yeye__plb_of(e);
-    if (reply && cap) snprintf(reply, cap, "%s", b->cmd_reply);
+    yeye__cut(reply, cap, b->cmd_reply);
     return b->cmd_rc;
 }
 
@@ -7497,7 +7573,7 @@ static int yeye__mb_notify(yeye_tracker* e, const char* subject, const uint8_t* 
 
 static int yeye__mb_command_poll(yeye_tracker* e, char* reply, size_t cap) {
     (void)e;
-    if (reply && cap) snprintf(reply, cap, "ignored by the mouse emulation");
+    yeye__cut(reply, cap, "ignored by the mouse emulation");
     return YEYE_OK;
 }
 
@@ -11661,7 +11737,7 @@ static int yeye__request_blob(yeye_tracker* e, int op, const char* a, const char
         yeye__lock(yeye__mx(e));
         if (e->req.state == YEYE__REQ_DONE) {
             int rc = e->req.result;
-            if (reply && cap) snprintf(reply, cap, "%s", e->req.reply);
+            yeye__cut(reply, cap, e->req.reply);
             if (value) *value = e->req.value;
             if (rc < 0) snprintf(e->err, sizeof e->err, "ysp_eye: %s%s%.200s", yeye_strerror(rc),
                                  e->req.reply[0] ? ": " : "", e->req.reply);
@@ -11965,29 +12041,6 @@ YEYE_API bool yeye_open(yeye_tracker* e, const yeye_desc* desc) {
     return true;
 }
 
-/* A value of numbers between commas ("0.000000,0.000000,1023.000000,
- * 767.000000", screen_pixel_coords as a read answers it) goes back with
- * spaces: the form of the SDK's and PsychoPy's numeric commands. A list of
- * words keeps its commas, as the SDK's "link_sample_data = LEFT,RIGHT,..."
- * (docs/eye.md, "Save and restore"). */
-static void yeye__restore_value(const char* v, char* out, size_t cap) {
-    size_t i, n = strlen(v);
-    int numbers = n > 0, commas = 0;
-    for (i = 0; i < n && numbers; i++) {
-        char c = v[i];
-        if (c == ',') {
-            commas++;
-            numbers = i > 0 && i + 1 < n && v[i + 1] != ',';
-        } else {
-            numbers = (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '+' || c == 'e' || c == 'E';
-        }
-    }
-    snprintf(out, cap, "%s", v);
-    if (numbers && commas)
-        for (i = 0; out[i]; i++)
-            if (out[i] == ',') out[i] = ' ';
-}
-
 /* desc.eyelink_restore at the close, with the link up and the reader ended: the
  * recording stopped and a procedure ended first (the tracker refuses a
  * sample_rate while it records), then each value that was read goes back
@@ -12004,13 +12057,14 @@ static void yeye__restore(yeye_tracker* e, int recording) {
     }
     if (yeye__cal_active(e) && be->cal) (void)be->cal(e, YEYE__CAL_STOP, 0, 0.0f, 0.0f);
     for (k = 0; k < e->rs_n; k++) {
-        char text[YEYE_TEXT_MAX], reply[256], val[YEYE_EYELINK_VALUE_MAX];
+        char text[YEYE_TEXT_MAX], reply[256];
         yrt_payload u;
         int64_t t;
         int rc;
         if (e->rs_rc[k] != YEYE_OK) continue;
-        yeye__restore_value(e->rs_val[k], val, sizeof val);
-        snprintf(text, sizeof text, "%s = %s", e->rs_name[k], val);
+        /* the save refused what does not fit (YEYE_ERR_ARG); never a
+         * command cut short */
+        if (yeye__restore_cmd(e->rs_name[k], e->rs_val[k], text) < 0) continue;
         rc = yeye__cmd_wait(e, text, reply, sizeof reply, YRT_MS(500));
         t = yeye__now(e);
         memset(&u, 0, sizeof u);
@@ -12248,7 +12302,7 @@ YEYE_API int yeye_eyelink_saved(yeye_tracker* e, int k, char* value, size_t cap)
     if (!e->rs_saved) rc = YEYE_ERR_STATE;
     else {
         rc = e->rs_rc[k];
-        if (value && cap) snprintf(value, cap, "%s", e->rs_val[k]);
+        yeye__cut(value, cap, e->rs_val[k]);
     }
     yeye__unlock(yeye__mx(e));
     return rc;
