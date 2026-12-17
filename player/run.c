@@ -66,6 +66,9 @@ static int pl_wq_run(pl_player* p, pl_wjob* j) {
     case PL_WJ_FRAME:
         if (yds_write_frame(&p->ds, &j->u.frame) < 0) { snprintf(p->werror, sizeof p->werror, "frames.csv: %s", yds_error(&p->ds)); rc = -1; }
         break;
+    case PL_WJ_EVENT_TEXT:   /* the text waits in its slot of the side buffer */
+        j->u.event.text = (const char*)(p->wq_rows + (size_t)(j - p->wq) * PL_WQ_ROW_BYTES);
+        /* fall through */
     case PL_WJ_EVENT:
         if (yds_write_event(&p->ds, &j->u.event) < 0) { snprintf(p->werror, sizeof p->werror, "events.csv: %s", yds_error(&p->ds)); rc = -1; }
         break;
@@ -156,6 +159,39 @@ int pl_wq_push_row(pl_player* p, int stream, const void* row, size_t n) {
     memcpy(p->wq_rows + (size_t)slot * PL_WQ_ROW_BYTES, row, n);
     p->wq[slot].type = PL_WJ_ROWBUF;
     p->wq[slot].id = stream;
+    pl_st(&p->wq_tail, p->wq_tail + 1);
+    return 0;
+}
+
+int pl_event_text(pl_player* p, const yds_event* ev, const char* text) {
+    pl_wjob j;
+    size_t n = strlen(text);
+    int slot;
+    if (n > (size_t)PL_WQ_ROW_BYTES - 1) n = (size_t)PL_WQ_ROW_BYTES - 1;
+    /* the rows queued before it go first: events.csv keeps the drain's order */
+    if (pl_events_flush(p, false) < 0) return -1;
+    j.id = 0;
+    j.u.event = *ev;
+    if (!p->writer_open) {
+        char buf[PL_WQ_ROW_BYTES];
+        memcpy(buf, text, n);
+        buf[n] = '\0';
+        j.type = PL_WJ_EVENT;
+        j.u.event.text = buf;   /* written before the call returns */
+        return pl_wq_push(p, &j);
+    }
+    if (!p->wq_rows) { pl_fail(p, "events.csv: no room in the writer's side buffer for a text"); return -1; }
+    if (pl_ld(&p->wfail)) { pl_fail(p, "%s", p->werror); return -1; }
+    while (p->wq_tail - pl_ld(&p->wq_head) >= PL_WRITE_QUEUE) {
+        yrt_sleep_ns(YRT_MS(1));
+        if (pl_ld(&p->wfail)) { pl_fail(p, "%s", p->werror); return -1; }
+    }
+    slot = p->wq_tail % PL_WRITE_QUEUE;
+    memcpy(p->wq_rows + (size_t)slot * PL_WQ_ROW_BYTES, text, n);
+    p->wq_rows[(size_t)slot * PL_WQ_ROW_BYTES + n] = '\0';
+    j.type = PL_WJ_EVENT_TEXT;
+    j.u.event.text = NULL;   /* the writer points it at the slot */
+    p->wq[slot] = j;
     pl_st(&p->wq_tail, p->wq_tail + 1);
     return 0;
 }
@@ -388,6 +424,15 @@ static int pl_dataset_open(pl_player* p) {
     yjs_set(&a, s, "session_fields", fields);
     yscr_describe(&p->scr, line, sizeof line);
     yjs_set(&a, s, "screen", yjs_new_stringz(&a, line));
+    if (!p->args.sim || p->have_rig) {
+        /* every onset of the data includes it (docs/player.md, "Reference:
+         * data"); the check says whether the photodiode run behind it is
+         * the file the profile names. A --sim run without a profile keeps
+         * its bytes. */
+        yjs_set(&a, s, "display_onset_offset_s", yjs_new_fixed(&a, p->onset_offset_ns, 9));
+        if (p->have_rig && p->rig->display.set)
+            yjs_set(&a, s, "display_onset_offset_check", yjs_new_stringz(&a, yrig_check_name(p->rig->display.latency.check)));
+    }
     if (p->have_cal) {
         ycol_ctx_describe(&p->cx, line, sizeof line);
         yjs_set(&a, s, "color", yjs_new_stringz(&a, line));
@@ -1815,6 +1860,11 @@ static int pl_device_rec(pl_player* p, const yrt_event* r) {
         yds_event_from_input(&ev, &in, ro->def->name, p->in_trial && in.t >= p->trial_start_onset ? p->global_trial - 1 : YTR_MISSING_INT);
         return pl_event_queue(p, &ev);
     }
+    /* an eye tracker's log: its commands, state, file and clocks (0.20.0) */
+    {
+        int rc = pl_xdev_log(p, r);
+        if (rc != 0) return rc < 0 ? -1 : 0;
+    }
     if (pl_xdev_mark_of(r, &t0, &t1, &mark_t, &fl)) {
         /* an eye tracker's mark: its record has no code, so it is matched
          * by its time, a press's (the frame loop's, exact) or a flip's */
@@ -1870,14 +1920,21 @@ static int pl_device_rec(pl_player* p, const yrt_event* r) {
  * write, and a vsync write returns before its sync (up to a frame). */
 #define PL_MARK_WAIT_NS 100000000LL
 
-static int pl_devices_drain(pl_player* p) {
+int pl_devices_drain(pl_player* p) {
     int n, i;
     yrt_event ready;
     if (!p->ring_open) return 0;
     while ((n = yrt_ring_drain(&p->ring, p->dev_recs, PL_DEV_DRAIN)) > 0) {
         for (i = 0; i < n; i++) {
             const yrt_event* r = &p->dev_recs[i];
-            int h = pl_xdev_out_hold(p, r, &ready);
+            int h;
+            /* the ring refused records since the last drain: counted for
+             * session.json; a producer never waits for room */
+            if (r->source == YRT_SRC_RT && r->kind == YRT_KIND_LOSS) {
+                p->ring_lost += r->u.u64[0];
+                continue;
+            }
+            h = pl_xdev_out_hold(p, r, &ready);
             if (h == 0) continue;
             if (pl_device_rec(p, h > 0 ? &ready : r) < 0) return -1;
         }
@@ -2942,6 +2999,10 @@ int pl_run(pl_player* p) {
             /* what each eye tracker and VPixx device counted (devices.c) */
             yjs_value* xs = pl_xdev_session_end(p, &a);
             if (xs && yds_session_set(&p->ds, "devices_end", xs) < 0) pl_fail(p, "session.json: %s", yds_error(&p->ds));
+            /* device records the ring refused, all producers: 0 means every
+             * record reached its row */
+            if (!p->args.sim && yds_session_set(&p->ds, "device_ring_lost", yjs_new_int(&a, (int64_t)p->ring_lost)) < 0)
+                pl_fail(p, "session.json: %s", yds_error(&p->ds));
         }
         /* leaf runs past the log: their seeds re-derive from the session's */
         if (yds_session_set(&p->ds, "node_seeds_unlogged", yjs_new_int(&a, p->n_seeds_unlogged)) < 0) pl_fail(p, "session.json: %s", yds_error(&p->ds));
@@ -2964,6 +3025,23 @@ int pl_run(pl_player* p) {
             if (yds_session_set(&p->ds, "aborted", o) < 0) pl_fail(p, "session.json: %s", yds_error(&p->ds));
         }
         yjs_arena_free(&a);
+    }
+    if (!p->args.sim) {
+        /* then each tracker's close (its restore list), the ring's last
+         * records and the texts still joining: rows written in place, as
+         * the writer is closed. After session.json's end fields: a close
+         * can take seconds (the connect's helper, 500 ms a restore), and a
+         * process killed in it, or a drain that fails, then loses these
+         * rows only, not devices_end with the file's SHA-256 */
+        uint64_t lost = p->ring_lost;
+        pl_xdev_close_eyes(p);
+        if (pl_devices_drain(p) < 0 || pl_xdev_log_flush(p) < 0 || pl_events_flush(p, true) < 0) return -1;
+        if (p->ring_lost != lost) {
+            yjs_arena a;
+            yjs_arena_init_heap(&a, 0);
+            if (yds_session_set(&p->ds, "device_ring_lost", yjs_new_int(&a, (int64_t)p->ring_lost)) < 0) pl_fail(p, "session.json: %s", yds_error(&p->ds));
+            yjs_arena_free(&a);
+        }
     }
     if (p->trace_file) { fclose((FILE*)p->trace_file); p->trace_file = NULL; }
     if (yds_finish(&p->ds) < 0) { pl_fail(p, "the data set: %s", yds_error(&p->ds)); return -1; }

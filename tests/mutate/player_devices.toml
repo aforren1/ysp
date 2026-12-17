@@ -13,6 +13,16 @@ libs = ["-L$YSP_SDL3/lib", "-Wl,-rpath,$YSP_SDL3/lib", "-lSDL3", "-lm", "-lpthre
 # ends only at this timeout
 timeout = 60
 
+# pl_check() (tests/player/check_test.c), as in player_lower.toml
+[test.check]
+source = "tests/player/check_test.c"
+compiler = "gcc"
+flags = ["-std=c11", "-O1", "-w", "-DYSCR_NO_SDL", "-DPL_CHECK_MUT", "-I$YSP_MINIAUDIO"]
+libs = ["-lm", "-lpthread", "-ldl"]
+timeout = 300
+env = { YPL_REPO = "{repo}" }
+env_default = { YPAK = "{repo}/build/linux/pack/ypak" }
+
 # the frame loop's part: tests/player/real_test.py's devices case (a
 # window, uinput, player_fake_devices in YPL_BIN/player)
 [test.real]
@@ -38,7 +48,7 @@ id = "dv-01"
 name = "a VPixx code at the flip is written at the flip"
 test = "devices"
 why = "A vsync write waits in the device for the next sync: it starts half a frame before the flip, so the sync it waits for is the flip's."
-find = '''    if (x->fam->kind == PL_X_DPX) return ydpx_trigger_channel(x->dpx, -x->period_ns / 2);'''
+find = '''    if (x->fam->kind == PL_X_DPX) return ydpx_trigger_channel(x->dpx, -x->period_ns / 2 - p->onset_offset_ns);'''
 replace = '''    if (x->fam->kind == PL_X_DPX) return ydpx_trigger_channel(x->dpx, 0);'''
 
 [[mutant]]
@@ -78,7 +88,7 @@ id = "dv-05"
 name = "the session's end does not stop the recording"
 test = "devices"
 why = "The tracker's own file ends with the session; its last samples come before the close."
-find = '''        if (x && x->eye_open && yeye_record_state(x->eye) != YEYE_RECORD_OFF) (void)yeye_record_stop(x->eye, YRT_S(PL_EYE_RECORD_S));'''
+find = '''        if (yeye_record_state(x->eye) != YEYE_RECORD_OFF) (void)yeye_record_stop(x->eye, YRT_S(PL_EYE_RECORD_S));'''
 replace = ''''''
 
 [[mutant]]
@@ -282,3 +292,111 @@ test = "devices"
 why = "A reader stuck inside a push held the close, and the display's mode and ramp, for ever."
 find = '''        if (yrt_now_ns() >= end) return false;'''
 replace = '''        (void)end;'''
+
+# 0.20.0: the rig's display onset offset in a VPixx channel, and the
+# tracker's log (pl_xdev_log(), pl_xdev_close_eyes()): devices_test.c's
+# log_cases() and its VPixx channel check.
+[[mutant]]
+id = "dv-26"
+name = "a VPixx channel keeps the display's onset offset"
+test = "devices"
+why = "The screen adds the offset to the channel's deadline; a DOUT vsync write that starts after the vblank goes out a frame late."
+find = '''    if (x->fam->kind == PL_X_DPX) return ydpx_trigger_channel(x->dpx, -x->period_ns / 2 - p->onset_offset_ns);'''
+replace = '''    if (x->fam->kind == PL_X_DPX) return ydpx_trigger_channel(x->dpx, -x->period_ns / 2);'''
+
+[[mutant]]
+id = "dv-27"
+name = "a mark's text is a row"
+test = "devices"
+why = "The out row has the mark's code; a text row for every mark doubles the marks in events.csv."
+find = '''    if (w == 4 && memcmp(t, "mark", 4) == 0) return pl_xdev_log_text_out(p, r);'''
+replace = '''    if (0) return pl_xdev_log_text_out(p, r);'''
+
+[[mutant]]
+id = "dv-28"
+name = "a TEXT record's pieces are not joined"
+test = "devices"
+why = "A command of 240 characters would be 8 rows of 34."
+find = '''    x->log_more = piece == room;'''
+replace = '''    x->log_more = false;'''
+
+[[mutant]]
+id = "dv-29"
+name = "pieces of two times are joined"
+test = "devices"
+why = "Two texts of one what, the first of whole pieces, are two records: one row would hold both."
+find = '''    if (x->log_n && x->log_more && x->log_t == e->t_ns && x->log_what == w + 1 && memcmp(x->log_text, t, w) == 0) {'''
+replace = '''    if (x->log_n && x->log_more && x->log_what == w + 1 && memcmp(x->log_text, t, w) == 0) {'''
+
+[[mutant]]
+id = "dv-30"
+name = "a cut text is not flagged"
+test = "devices"
+why = "A text longer than the writer's slot is cut; flags 1 is the only sign that the row is not the whole text."
+find = '''            x->log_cut = true;'''
+replace = ''''''
+
+[[mutant]]
+id = "dv-31"
+name = "CLOCKS records are not written"
+test = "devices"
+why = "The BRACKET map minus the SDK map once a second is the session's evidence for the clock maps (ysp/eye.h, CLOCKS)."
+find = '''        return pl_wq_push_row(p, r->clock_stream, &c, sizeof c) < 0 ? -1 : 1;'''
+replace = '''        return 1;'''
+
+[[mutant]]
+id = "dv-32"
+name = "commands_failed is not in devices_end"
+test = "devices"
+why = "A program that needs its connect commands checks commands_failed (docs/eye.md, Connect commands)."
+find = '''            yjs_set(a, o, "commands_failed", yjs_new_int(a, (int64_t)st.commands_failed));'''
+replace = ''''''
+
+[[mutant]]
+id = "dv-33"
+name = "eyelink_mode is read after the recording stops"
+test = "devices"
+why = "After the stop the mode is always idle: an operator's setup or offline during the session would not show."
+find = '''            x->mode_taken = true;'''
+replace = ''''''
+
+[[mutant]]
+id = "dv-35"
+name = "the end does not close the tracker before the last drain"
+test = "devices"
+why = "yeye_close() writes the restore list back and logs it (RESTORE); after the data set closes, the log is lost."
+find = '''        yeye_close(x->eye);
+        x->eye_open = false;
+    }
+}'''
+replace = '''        x->eye_open = false;
+    }
+}'''
+
+[[mutant]]
+id = "dv-36"
+name = "another record of the role does not end its text"
+test = "devices"
+why = "A text of whole pieces then waits past the next record: events.csv's order would not be the tracker's."
+find = '''    /* any other record of the role ends its text */
+    if (pl_xdev_log_text_out(p, r) < 0) return -1;'''
+replace = ''''''
+
+[[mutant]]
+id = "dv-37"
+name = "the clocks' stream name is on the stack"
+test = "check"
+why = "pl_check() keeps each stream's name for the later names' checks: a name in a block that has ended is read after its scope (the review of 376cf227)."
+find = '''            snprintf(r->clock_name, sizeof r->clock_name, "%s_clocks", r->def->name);
+            if ((r->clock_stream = pl_stream(p, r->clock_name,'''
+replace = '''            char name[YDS_MAX_NAME + 8];
+            snprintf(name, sizeof name, "%s_clocks", r->def->name);
+            if ((r->clock_stream = pl_stream(p, name,'''
+
+[[mutant]]
+id = "dv-38"
+name = "a label with a space ends at its first word"
+test = "devices"
+why = "ysp/eye.h's \"no eye events\" leaves 25 characters a piece, not 34: a long error would be rows that do not join (the review of 376cf227)."
+find = '''        if (n >= m && memcmp(t, spaced[i], m) == 0 && (n == m || t[m] == ' ')) w = m;'''
+replace = '''        (void)m;'''

@@ -44,7 +44,7 @@
 extern "C" {
 #endif
 
-#define PL_VERSION_STRING "0.19.0"
+#define PL_VERSION_STRING "0.20.0"
 /* The newest format version this player lowers (2: format part 3, in
  * v2.c). session.json's format_version is the definition's. */
 #define PL_FORMAT_VERSION 2
@@ -316,6 +316,11 @@ typedef struct pl_role {
     uint32_t    device;        /* its events' device and its records' aux: the
                                 * index in dev_roles; 0 without a device     */
     int         stream;        /* an eye role's samples (devices.c); -1 none  */
+    int         clock_stream;  /* an eye role's CLOCKS records (devices.c);
+                                * -1 none                                     */
+    /* the clock stream's name: pl_check() keeps a pointer to each stream's
+     * name for the later names' checks, so it outlives pl_xdev_streams() */
+    char        clock_name[YDS_MAX_NAME + 8];
 } pl_role;
 
 /* A code a trigger channel fired, until the device's record of the write
@@ -420,10 +425,12 @@ typedef struct pl_row {
 /* A write for the data set's writer (pl_wq_*, run.c): a real run's frame
  * thread never calls write() itself, because on ext4 one append blocked a
  * frame for 18 ms while the kernel wrote the file back (docs/player.md). */
-enum { PL_WJ_FRAME = 1, PL_WJ_EVENT, PL_WJ_STREAM, PL_WJ_ROW, PL_WJ_ROWBUF };
+enum { PL_WJ_FRAME = 1, PL_WJ_EVENT, PL_WJ_STREAM, PL_WJ_ROW, PL_WJ_ROWBUF, PL_WJ_EVENT_TEXT };
 /* A version 2 trace row (v2.c) is too wide for the job: it waits in the
  * queue's side buffer (pl_player.wq_rows), in its job's slot, so the job
- * stays 160 bytes and the side buffer exists only for a session with traces. */
+ * stays 160 bytes and the side buffer exists only for a session with traces
+ * or eye roles. An eye tracker's TEXT row (PL_WJ_EVENT_TEXT) keeps its text
+ * there too: the frame thread's copy is reused before the writer runs. */
 enum { PL_WQ_ROW_BYTES = 296 };
 typedef struct pl_rdk_step_row { int trial_index, update; int64_t t_ns; double coherence, direction, speed; } pl_rdk_step_row;
 typedef struct pl_wjob {
@@ -636,6 +643,8 @@ struct pl_player {
     bool      have_rig;
     char      rig_hash[65];
     char      rig_path[PL_MAX_PATH];   /* the profile's file ("" without one) */
+    int64_t   onset_offset_ns; /* the rig's display.onset_offset_s, given to the
+                                * screen: 0 without a profile that sets it  */
     ycol_cal  cal;
     bool      have_cal;
     ycol_ctx  cx;
@@ -653,6 +662,7 @@ struct pl_player {
     unsigned char* ring_mem;
     bool        ring_open;
     yrt_event*  dev_recs;          /* PL_DEV_DRAIN, for the drain        */
+    uint64_t    ring_lost;         /* records the full ring refused      */
     ygfx_file_cache pcache;        /* compiled programs (a real run)     */
     ygfx_view   view;              /* deg: from the mode the screen got  */
 
@@ -966,6 +976,10 @@ bool pl_track_done(void* ctx);
 void pl_row_write_oldest(pl_player* p);
 int  pl_event_queue(pl_player* p, const yds_event* ev);
 int  pl_events_flush(pl_player* p, bool all);
+/* An events.csv row whose text the caller reuses at once: the text goes
+ * with the row into the writer's side buffer, cut to PL_WQ_ROW_BYTES - 1
+ * bytes. After the rows queued before it. */
+int  pl_event_text(pl_player* p, const yds_event* ev, const char* text);
 void pl_trigger_sink(void* ctx, const yscr_trigger_info* info);
 /* A code queued on trigger channel ch (queue q: 0 a flip's, 1 the frame
  * loop's) until its device record comes (run.c; a test reaches it). */
@@ -1000,6 +1014,17 @@ void pl_xdev_close(pl_player* p, pl_role* r);
 /* -1: take r as it is; 0: r is held or used; 1: take *ready now */
 int  pl_xdev_out_hold(pl_player* p, const yrt_event* r, yrt_event* ready);
 bool pl_xdev_out_stale(pl_player* p, int64_t before, yrt_event* ready);
+/* An eye tracker's log record (ysp/eye.h, RECORDS) as a row of the data
+ * (0.20.0): 1 taken, 0 not one (MARK is the caller's), -1 a write failed.
+ * flush: the TEXT rows still joining, at the end. */
+int  pl_xdev_log(pl_player* p, const yrt_event* r);
+int  pl_xdev_log_flush(pl_player* p);
+/* The end, after the files: each tracker's counts taken, then closed, so
+ * its close's records (the restore list) reach the ring. */
+void pl_xdev_close_eyes(pl_player* p);
+/* The device ring's records since the last drain into the data (run.c; a
+ * test reaches it). A LOSS record adds to ring_lost. */
+int  pl_devices_drain(pl_player* p);
 void* pl_xdev_instance(const pl_role* r);   /* the yeye_tracker or ydpx_dev (tests) */
 int  pl_xdev_streams(pl_player* p);
 void pl_xdev_session(pl_player* p, const pl_role* r, yjs_arena* a, yjs_value* o);

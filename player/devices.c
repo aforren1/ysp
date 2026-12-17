@@ -103,6 +103,17 @@ struct pl_xdev {
     int64_t      edf_bytes;
     char         edf_sha256[65];
     char         edf_err[300];
+    /* the tracker's log (0.20.0): a TEXT record's pieces, joined */
+    char         log_text[PL_WQ_ROW_BYTES];
+    size_t       log_n;         /* bytes in log_text; 0: no text joining      */
+    size_t       log_what;      /* the length of its "<what> "                */
+    int64_t      log_t;
+    int          log_trial;
+    bool         log_more;      /* its last piece was full: one may follow    */
+    bool         log_cut;       /* longer than log_text: cut                  */
+    /* at the end (pl_xdev_end()) */
+    int          end_mode;      /* yeye_stats.eyelink_mode, before the stop   */
+    bool         mode_taken;    /* ... taken                                  */
     /* dpx */
     ydpx_lib     lib;
     bool         lib_open;
@@ -133,6 +144,23 @@ static const ytr_col pl_eye_cols[] = {
     YTR_COL_D(pl_eye_row, ppd_x, YTR_COL_DOUBLE, 3),   YTR_COL_D(pl_eye_row, ppd_y, YTR_COL_DOUBLE, 3),
     YTR_COL(pl_eye_row, seq, YTR_COL_INT64),           YTR_COL(pl_eye_row, flags, YTR_COL_INT),
     YTR_COL(pl_eye_row, unc_us, YTR_COL_INT),
+};
+
+/* A CLOCKS record (ysp/eye.h, RECORDS) as a row of
+ * streams/<role>_clocks.csv: once a second, the BRACKET map minus the SDK
+ * map, the BRACKET width, the SDK spread, the newest sample's arrival minus
+ * its t, the BRACKET pairs and the probes with no reply. Durations in
+ * seconds (TIME_NS). */
+typedef struct pl_clock_row {
+    int64_t t_ns, bracket_minus_sdk_ns, bracket_width_ns, sdk_spread_ns, latency_ns;
+    int64_t bracket_pairs, probes_unanswered;
+} pl_clock_row;
+
+static const ytr_col pl_clock_cols[] = {
+    YTR_COL_D(pl_clock_row, t_ns, YTR_COL_TIME_NS, 9),          YTR_COL_D(pl_clock_row, bracket_minus_sdk_ns, YTR_COL_TIME_NS, 9),
+    YTR_COL_D(pl_clock_row, bracket_width_ns, YTR_COL_TIME_NS, 9), YTR_COL_D(pl_clock_row, sdk_spread_ns, YTR_COL_TIME_NS, 9),
+    YTR_COL_D(pl_clock_row, latency_ns, YTR_COL_TIME_NS, 9),    YTR_COL(pl_clock_row, bracket_pairs, YTR_COL_INT64),
+    YTR_COL(pl_clock_row, probes_unanswered, YTR_COL_INT64),
 };
 
 static const pl_family* pl_family_of(const char* name) {
@@ -517,6 +545,9 @@ int pl_xdev_open_eye(pl_player* p, pl_role* r, yeye_desc* d) {
     x->edf_name[0] = x->edf_err[0] = x->edf_sha256[0] = '\0';
     x->edf_done = x->edf_ok = x->edf_lost = false;
     x->edf_bytes = 0;
+    x->mode_taken = false;
+    x->log_n = 0;
+    x->log_more = x->log_cut = false;
     d->device = x->device;
     d->sink = pl_xdev_sink;
     d->sink_ctx = x;
@@ -637,9 +668,11 @@ int pl_xdev_open(pl_player* p, pl_role* r, bool screen_open) {
 yscr_trigger_desc pl_xdev_trigger(pl_player* p, pl_role* r) {
     yscr_trigger_desc t;
     pl_xdev* x = r->x;
-    (void)p;
     memset(&t, 0, sizeof t);
-    if (x->fam->kind == PL_X_DPX) return ydpx_trigger_channel(x->dpx, -x->period_ns / 2);
+    /* a DOUT vsync write goes out at the device's next video sync, which
+     * is the vblank, not the light: it must start half a period before the
+     * vblank, so the screen's onset offset comes out of the channel's */
+    if (x->fam->kind == PL_X_DPX) return ydpx_trigger_channel(x->dpx, -x->period_ns / 2 - p->onset_offset_ns);
     /* the tracker is not open yet: yeye_trigger_channel() reads its role */
     t.fn = yeye_trigger_fn;
     t.ctx = x->eye;
@@ -770,7 +803,16 @@ int pl_xdev_end(pl_player* p) {
     p->xdev_ending = true;
     for (i = 0; p->roles && i < p->def->n_roles; i++) {
         pl_xdev* x = p->roles[i].x;
-        if (x && x->eye_open && yeye_record_state(x->eye) != YEYE_RECORD_OFF) (void)yeye_record_stop(x->eye, YRT_S(PL_EYE_RECORD_S));
+        if (!x || !x->eye_open) continue;
+        {
+            /* EyeLink's mode as the trials ended, before the stop leaves
+             * record mode: an operator's setup or offline shows here */
+            yeye_stats st;
+            yeye_stats_get(x->eye, &st);
+            x->end_mode = st.eyelink_mode;
+            x->mode_taken = true;
+        }
+        if (yeye_record_state(x->eye) != YEYE_RECORD_OFF) (void)yeye_record_stop(x->eye, YRT_S(PL_EYE_RECORD_S));
     }
     return pl_xdev_frame(p);
 }
@@ -829,6 +871,207 @@ bool pl_xdev_out_stale(pl_player* p, int64_t before, yrt_event* ready) {
     return false;
 }
 
+/* --- the tracker's log (0.20.0) ------------------------------------------- */
+
+/* The eye role whose instance has index device, or NULL. */
+static pl_role* pl_xdev_eye_role(pl_player* p, uint32_t device) {
+    int i;
+    for (i = 0; device && p->roles && i < p->def->n_roles; i++)
+        if (p->roles[i].x && p->roles[i].device == device && p->roles[i].x->eye) return &p->roles[i];
+    return NULL;
+}
+
+/* The trial whose first onset t is at or after, else missing: as the
+ * tracker's events (pl_device_rec()). */
+static int pl_xdev_trial_at(const pl_player* p, int64_t t) {
+    return p->in_trial && t >= p->trial_start_onset ? p->global_trial - 1 : YTR_MISSING_INT;
+}
+
+/* The TEXT row joining on the role, written: its pieces are in. flags 1:
+ * cut to the side buffer's slot. */
+static int pl_xdev_log_text_out(pl_player* p, pl_role* r) {
+    pl_xdev* x = r->x;
+    yds_event ev;
+    if (!x->log_n) return 0;
+    yds_event_init(&ev);
+    ev.t_ns = x->log_t;
+    ev.trial_index = x->log_trial;
+    ev.kind = "eye_text";
+    ev.role = r->def->name;
+    ev.flags = x->log_cut ? 1 : 0;
+    x->log_text[x->log_n] = '\0';
+    x->log_n = 0;
+    x->log_more = x->log_cut = false;
+    return p->ds_open ? pl_event_text(p, &ev, x->log_text) : 0;
+}
+
+/* A TEXT record: "<what> <piece>", a piece of 34 characters at most, fewer
+ * when the what leaves less room in the payload (ysp/eye.h, yeye__text()).
+ * A text's pieces share the record's time and what, and each but the last
+ * is full: a piece that continues the text joining is added to it; a
+ * piece short of full ends it, so only a text whose last piece is full
+ * waits, for the role's next record or the end. */
+static int pl_xdev_log_text(pl_player* p, pl_role* r, const yrt_event* e) {
+    enum { CAP = (int)sizeof(((yrt_payload*)0)->text) };
+    pl_xdev* x = r->x;
+    const char* t = e->u.text;
+    size_t n = 0, w, room, piece;
+    /* ysp/eye.h's labels are one word but these: a label's length sets
+     * the room of its pieces, so a space in it must not end it */
+    static const char* const spaced[] = { "no eye events" };
+    size_t i;
+    while (n < (size_t)CAP && t[n]) n++;
+    for (w = 0; w < n && t[w] != ' '; w++) {}
+    for (i = 0; i < sizeof spaced / sizeof spaced[0]; i++) {
+        size_t m = strlen(spaced[i]);
+        if (n >= m && memcmp(t, spaced[i], m) == 0 && (n == m || t[m] == ' ')) w = m;
+    }
+    /* a mark's text: the out row has its code, the tracker's file the text */
+    if (w == 4 && memcmp(t, "mark", 4) == 0) return pl_xdev_log_text_out(p, r);
+    piece = w < n ? n - w - 1 : 0;
+    room = (size_t)CAP - 2 - w;
+    if (room > 34) room = 34;
+    if (x->log_n && x->log_more && x->log_t == e->t_ns && x->log_what == w + 1 && memcmp(x->log_text, t, w) == 0) {
+        size_t k = piece;
+        if (x->log_n + k > sizeof x->log_text - 1) {
+            k = sizeof x->log_text - 1 - x->log_n;
+            x->log_cut = true;
+        }
+        memcpy(x->log_text + x->log_n, t + w + 1, k);
+        x->log_n += k;
+    } else {
+        if (pl_xdev_log_text_out(p, r) < 0) return -1;
+        memcpy(x->log_text, t, n);   /* n < CAP < the buffer */
+        x->log_n = n;
+        if (w == n) x->log_text[x->log_n++] = ' ';   /* "<what>" alone: an empty text */
+        x->log_what = w + 1;
+        x->log_t = e->t_ns;
+        x->log_trial = pl_xdev_trial_at(p, e->t_ns);
+    }
+    x->log_more = piece == room;
+    return x->log_more ? 0 : pl_xdev_log_text_out(p, r);
+}
+
+static const char* pl_record_state_name(uint32_t s) {
+    static const char* const N[] = { "off", "starting", "on", "stopping" };
+    return s < 4 ? N[s] : "?";
+}
+
+static const char* pl_command_name(uint32_t what) {
+    static const char* const N[] = { "command", "read", "save", "restore", "notify", "connect" };
+    return what < 6 ? N[what] : "?";
+}
+
+static const char* pl_file_op_name(uint32_t op) {
+    return op == YEYE_FILE_OPEN ? "open" : op == YEYE_FILE_CLOSE ? "close" : op == YEYE_FILE_RECEIVE ? "receive" : "?";
+}
+
+/* The records ysp/eye.h writes to the ring (RECORDS) but MARK, which is an
+ * out row (pl_device_rec()): each as an events.csv row of kind eye_<record>,
+ * in the ring's order; CLOCKS as a row of streams/<role>_clocks.csv. The
+ * frame thread's drain: no allocation, the rows go to the writer's queue.
+ * CAL, CAL_TARGET and CAM are not written: the player starts no
+ * calibration and feeds no camera. */
+int pl_xdev_log(pl_player* p, const yrt_event* e) {
+    pl_role* r;
+    yds_event ev;
+    if (e->source != YRT_SRC_EYE || !(r = pl_xdev_eye_role(p, e->aux))) return 0;
+    if (e->kind == YEYE_REC_TEXT) return pl_xdev_log_text(p, r, e) < 0 ? -1 : 1;
+    /* any other record of the role ends its text */
+    if (pl_xdev_log_text_out(p, r) < 0) return -1;
+    if (e->kind == YEYE_REC_MARK) return 0;
+    if (!p->ds_open) return 1;
+    if (e->kind == YEYE_REC_CLOCKS) {
+        pl_clock_row c;
+        if (r->clock_stream < 0) return 1;
+        c.t_ns = e->t_ns;
+        c.bracket_minus_sdk_ns = e->u.i64[0];
+        c.bracket_width_ns = e->u.i64[1];
+        c.sdk_spread_ns = e->u.i64[2];
+        c.latency_ns = e->u.i64[3];
+        c.bracket_pairs = (int64_t)e->u.u32[8];
+        c.probes_unanswered = (int64_t)e->u.u32[9];
+        return pl_wq_push_row(p, r->clock_stream, &c, sizeof c) < 0 ? -1 : 1;
+    }
+    yds_event_init(&ev);
+    ev.t_ns = e->t_ns;
+    ev.role = r->def->name;
+    switch (e->kind) {
+    case YEYE_REC_STATE:
+        ev.kind = "eye_state";
+        ev.code = (int64_t)e->u.u32[1];
+        ev.control = (int64_t)e->u.u32[0];
+        ev.flags = (int)e->u.u32[2];
+        ev.text = yeye_state_name((int)e->u.u32[1]);
+        break;
+    case YEYE_REC_GAP:
+        ev.kind = "eye_gap";
+        ev.t_ns = e->u.i64[0];
+        ev.end_ns = e->u.i64[1];
+        break;
+    case YEYE_REC_IDENT:
+        ev.kind = "eye_ident";
+        ev.code = (int64_t)e->u.u32[0];
+        ev.control = (int64_t)e->u.u32[1];
+        ev.flags = (int)e->u.i32[2];
+        if (e->u.u32[3]) ev.value = (double)e->u.u32[3];
+        ev.text = yeye_backend_name((int)e->u.u32[0]);
+        break;
+    case YEYE_REC_RECORD:
+        ev.kind = "eye_record";
+        ev.code = (int64_t)e->u.u32[1];
+        ev.control = (int64_t)e->u.u32[0];
+        ev.flags = (int)e->u.u32[2];
+        ev.text = pl_record_state_name(e->u.u32[1]);
+        break;
+    case YEYE_REC_DATA_GAP:
+        ev.kind = "eye_data_gap";
+        ev.ticks = e->u.i64[0];
+        break;
+    case YEYE_REC_DROP:
+        ev.kind = "eye_drop";
+        ev.value = (double)e->u.u64[0];
+        break;
+    case YEYE_REC_COMMAND:
+        ev.kind = "eye_command";
+        ev.code = (int64_t)e->u.i32[0];
+        ev.control = (int64_t)e->u.u32[1];
+        ev.text = pl_command_name(e->u.u32[1]);
+        break;
+    case YEYE_REC_FILE:
+        ev.kind = "eye_file";
+        ev.code = (int64_t)e->u.i32[1];
+        ev.control = (int64_t)e->u.u32[0];
+        ev.value = (double)e->u.i64[1];
+        ev.text = pl_file_op_name(e->u.u32[0]);
+        break;
+    default:
+        return 1;
+    }
+    ev.trial_index = pl_xdev_trial_at(p, ev.t_ns);
+    return pl_event_queue(p, &ev) < 0 ? -1 : 1;
+}
+
+int pl_xdev_log_flush(pl_player* p) {
+    int i;
+    for (i = 0; p->roles && i < p->def->n_roles; i++)
+        if (p->roles[i].x && p->roles[i].x->eye && pl_xdev_log_text_out(p, &p->roles[i]) < 0) return -1;
+    return 0;
+}
+
+/* After session.json's end fields (devices_end has the open trackers'
+ * counts): each tracker's close, which writes the restore list back
+ * (ysp/eye.h, RESTORE records) and logs it. */
+void pl_xdev_close_eyes(pl_player* p) {
+    int i;
+    for (i = 0; p->roles && i < p->def->n_roles; i++) {
+        pl_xdev* x = p->roles[i].x;
+        if (!x || !x->eye_open) continue;
+        yeye_close(x->eye);
+        x->eye_open = false;
+    }
+}
+
 void pl_xdev_close(pl_player* p, pl_role* r) {
     pl_xdev* x = r->x;
     (void)p;
@@ -850,8 +1093,16 @@ int pl_xdev_streams(pl_player* p) {
     for (i = 0; p->roles && i < p->def->n_roles; i++) {
         pl_role* r = &p->roles[i];
         r->stream = -1;
+        r->clock_stream = -1;
         if (!pl_role_eye_stream(r->def)) continue;
         if ((r->stream = pl_stream(p, r->def->name, pl_eye_cols, (int)(sizeof pl_eye_cols / sizeof pl_eye_cols[0]))) < 0) return -1;
+        {
+            /* the tracker's CLOCKS records (0.20.0). The role's own stream
+             * took its name, so it fits here; a name past YDS_MAX_NAME is
+             * the stream's refusal, by name */
+            snprintf(r->clock_name, sizeof r->clock_name, "%s_clocks", r->def->name);
+            if ((r->clock_stream = pl_stream(p, r->clock_name, pl_clock_cols, (int)(sizeof pl_clock_cols / sizeof pl_clock_cols[0]))) < 0) return -1;
+        }
         if (!p->checking && !p->wq_rows && p->writer_open) {
             /* the writer's side buffer: a sample row is wider than a job */
             p->wq_rows = (unsigned char*)pl_alloc(p, (size_t)PL_WRITE_QUEUE * PL_WQ_ROW_BYTES);
@@ -939,6 +1190,12 @@ yjs_value* pl_xdev_session_end(pl_player* p, yjs_arena* a) {
             yjs_set(a, o, "marks", yjs_new_int(a, (int64_t)st.marks));
             yjs_set(a, o, "marks_failed", yjs_new_int(a, (int64_t)st.marks_failed));
             yjs_set(a, o, "record_restarts", yjs_new_int(a, (int64_t)x->record_restarts));
+            /* the last connect's: each connect's commands are eye_command
+             * rows of events.csv (0.20.0) */
+            yjs_set(a, o, "commands_failed", yjs_new_int(a, (int64_t)st.commands_failed));
+            /* an early end (an error) comes with no pl_xdev_end(): now's */
+            if (info.backend == YEYE_BACKEND_EYELINK)
+                yjs_set(a, o, "eyelink_mode", yjs_new_int(a, (int64_t)(x->mode_taken ? x->end_mode : st.eyelink_mode)));
             if (x->edf_name[0] && x->edf_done) {
                 yjs_value* f = yjs_new(a, YJS_OBJECT);
                 char name[80];

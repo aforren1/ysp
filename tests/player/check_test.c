@@ -404,6 +404,25 @@ static void case_run_only(void) {
         { "trace streams", "visuomotor", { "\"path\": {" },
           { "\"Path\": { \"control\": \"trace\", \"of\": [\"hand\"] },\n        \"path\": {" },
           PL_CHECK_REFUSED, PL_OBJ_TEMPLATE, "reach", "the stream 'path': ysp_dataset: yds_stream: 'path' is taken by 'Path' (names differ in more than case)" },
+        /* two eye roles (player 0.20.0): each takes <role> and
+         * <role>_clocks, and the check keeps every name it saw, so the
+         * clocks' names must outlive the call that made them */
+        { "two eye roles", "oddball", { "\"light\": {" },
+          { "\"eyeA\": { \"direction\": \"in\", \"family\": [\"eyelink\"], \"required\": true },\n"
+            "    \"eyeB\": { \"direction\": \"in\", \"family\": [\"eyelink\"], \"required\": true },\n    \"light\": {" },
+          PL_CHECK_OK, PL_OBJ_NONE, NULL, NULL },
+        /* ... and a version 2 trace's check after them */
+        { "two eye roles, traces", "visuomotor", { "\"roles\": {" },
+          { "\"devices\": { \"eyeA\": { \"direction\": \"in\", \"family\": [\"eyelink\"], \"required\": true },\n"
+            "    \"eyeB\": { \"direction\": \"in\", \"family\": [\"pupil_core\"], \"required\": true } },\n  \"roles\": {" },
+          PL_CHECK_OK, PL_OBJ_NONE, NULL, NULL },
+        /* a trace named as the second role's clocks */
+        { "eye clocks taken", "visuomotor", { "\"roles\": {", "\"path\": {" },
+          { "\"devices\": { \"eyeA\": { \"direction\": \"in\", \"family\": [\"eyelink\"], \"required\": true },\n"
+            "    \"eyeB\": { \"direction\": \"in\", \"family\": [\"pupil_core\"], \"required\": true } },\n  \"roles\": {",
+            "\"eyeB_clocks\": { \"control\": \"trace\", \"of\": [\"hand\"] },\n        \"path\": {" },
+          PL_CHECK_REFUSED, PL_OBJ_TEMPLATE, "reach",
+          "the stream 'eyeB_clocks': ysp_dataset: yds_stream: 'eyeB_clocks' is taken by 'eyeB_clocks' (names differ in more than case)" },
         /* a trace's columns: hand_x is the role's lane and a control */
         { "trace columns", "visuomotor", { "\"of\": [\"hand\", \"cursor\"]", "\"aid\": {" },
           { "\"of\": [\"hand\", \"hand_x\"]", "\"hand_x\": { \"control\": \"distance\", \"of\": \"hand\" },\n        \"aid\": {" }, PL_CHECK_REFUSED,

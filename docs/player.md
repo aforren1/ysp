@@ -1,6 +1,12 @@
 # The player
 
-Status: v0.19.0, 2026-12-16 (0.19.0: a gaze role reads an eye tracker
+Status: v0.20.0, 2026-12-17 (0.20.0: the rig profile's
+`display.onset_offset_s` goes to the screen, so every onset in the data
+set includes it, and `session.json` names it; an eye tracker's log
+(commands, restores, the file's operations, state changes, texts) is in
+`events.csv` and its clock checks in `streams/<role>_clocks.csv`, see
+[The tracker's log](#the-trackers-log-0200);
+0.19.0: a gaze role reads an eye tracker
 role through the rig profile's eye adapter, see
 [How-to: read gaze into a gaze role](#how-to-read-gaze-into-a-gaze-role);
 0.18.0: an EyeLink role's data file, the
@@ -167,7 +173,7 @@ What the player does with the role:
 | Step | Eye tracker | VPixx device |
 |---|---|---|
 | Open | After the display (step 5), because EyeLink takes the display's size in pixels. It waits up to 10 s for the tracker to connect, then up to 2 s for the recording to start | Before the display (step 4), because a code at a flip needs the device's video period. A role with `direction` `out` needs a video period; the start stops without one |
-| A code at a flip (`"trigger"` in a trial) | A message `TRIG <code>` at the flip's time (`yeye_trigger_fn`): the tracker's file has the code at the flip | A DOUT pulse of `pulse_s` at the vertical sync. The write starts half a video period before the flip, and the device holds it until the sync |
+| A code at a flip (`"trigger"` in a trial) | A message `TRIG <code>` at the flip's time (`yeye_trigger_fn`): the tracker's file has the code at the flip | A DOUT pulse of `pulse_s` at the vertical sync. The write starts half a video period before the sync, and the device holds it until the sync. With the display's onset offset (0.20.0) the flip's onset is the sync plus the offset, so the pulse comes the offset before the light |
 | A response's code (`response.trigger`) | A message `TRIG <code>` at the press's time | A DOUT pulse of `pulse_s` at once (a set of the code when the role has no `pulse_s`). No response rule: the frame loop writes it, up to a frame after the press, as for a keyboard role |
 | Events | Fixations, saccades, blinks: rows of `events.csv`, `kind` `eye` | DIN changes: rows of `events.csv`, `kind` `box`, `control` the DIN bit + 1 |
 | A response on the role | Refused: a response takes keys or buttons. Gaze goes to a version 2 gaze role (0.19.0, [How-to: read gaze into a gaze role](#how-to-read-gaze-into-a-gaze-role)) | Its buttons, as a box's: the definition's `buttons` map `control` to a choice |
@@ -221,6 +227,88 @@ Not done, and why:
   the buttons are responses only, and the stream keeps its gaze.
 - The data set's `clock.csv` does not get the devices' clock fits, as for
   the other devices.
+
+### The tracker's log (0.20.0)
+
+ysp/eye.h writes a record for each thing that the tracker connection does
+(docs/eye.md, RECORDS). From 0.20.0 the player keeps these records in the
+data set. Before 0.20.0 it kept the MARK records only, as `out` rows.
+
+| Record | Where | Columns |
+|---|---|---|
+| STATE | `events.csv`, `kind` `eye_state` | `code` the new state, `control` the old state, `flags` the reason, `text` the new state's name (`opening`, `running`, `lost`, `closed` and others) |
+| GAP | `events.csv`, `kind` `eye_gap` | `t_s` the last data before the gap, `end_s` the first data after it |
+| IDENT | `events.csv`, `kind` `eye_ident` | `code` the backend, `control` the tracker's kind, `flags` the eyes, `value` the sample rate in Hz when known, `text` the backend's name. The TEXT records `model`, `lib` and `path` follow it |
+| RECORD | `events.csv`, `kind` `eye_record` | `code` the new recording state, `control` the old one, `flags` the reason, `text` `off`, `starting`, `on` or `stopping` |
+| COMMAND | `events.csv`, `kind` `eye_command` | `code` the result (0 OK, below 0 an error), `control` the kind, `text` `command`, `read`, `save`, `restore`, `notify` or `connect`. The `eye_text` rows that follow give the command and the reply |
+| FILE | `events.csv`, `kind` `eye_file` | `code` the result, `control` the operation, `value` the bytes, `text` `open`, `close` or `receive` |
+| DATA_GAP | `events.csv`, `kind` `eye_data_gap` | `ticks` the tracker's time of the gap flag, in ns |
+| DROP | `events.csv`, `kind` `eye_drop` | `value` the samples that the tracker's ring refused, in all |
+| TEXT | `events.csv`, `kind` `eye_text` | `text` the record's subject and its text, for example `cmd sample_rate = 1000` or `reply ok sample_rate = 1000`. eye.h cuts a long text into pieces of 34 characters at most. The player joins the pieces into one row. A text longer than 295 bytes is cut, and its row has `flags` 1. The `mark` texts are not written: the `out` row has the code, and the tracker's file has the text |
+| CLOCKS | `streams/<role>_clocks.csv`, once a second | `t_s`, `bracket_minus_sdk_s`, `bracket_width_s`, `sdk_spread_s`, `latency_s` (the newest sample's arrival minus its time), `bracket_pairs`, `probes_unanswered` |
+| MARK | `events.csv`, `kind` `out` (0.16.0) | See [Reference: data](#reference-data) |
+| CAL, CAL_TARGET, CAM | Not written | The player starts no calibration and feeds no camera |
+
+Every row has the role in `role`. Its `trial_index` is the trial whose
+first onset the record's time is at or after, as for the tracker's events.
+The rows come in the order of the records.
+
+The connect writes its rows before the first trial: a SAVE for each name
+of the rig profile's `restore` option, then a CONNECT for each command of
+its `commands` option. The end writes a RESTORE for each saved name, after
+the copy of the tracker's file. Example rows from
+`tests/player/real_test.py devices` (the fake tracker refuses a command
+that starts with `bad`):
+
+```text
+kind,role,code,control,text
+eye_command,eye,0,2,save
+eye_text,eye,,,read sample_rate
+eye_text,eye,,,reply 1000
+eye_command,eye,-5,5,connect
+eye_text,eye,,,cmd bad_setting = 1
+eye_text,eye,,,reply error: bad_setting = 1
+```
+
+The end goes in this order: the copy of the tracker's file, then
+`session.json`'s end fields (`devices_end` with the tracker still open),
+then the tracker's close, which writes the restore list back and can take
+seconds (up to about 3 s for the connect's helper with no tracker, and
+about 500 ms a restore command), then the last rows of `events.csv`. A
+process that is stopped during the close, or a write that fails then,
+loses only the RESTORE rows and the last state rows. `device_ring_lost`
+is written again if the last records overfilled the ring.
+
+`session.json` `devices_end` has `commands_failed` for each tracker (the
+commands of the last connect that the tracker refused or did not answer
+in 500 ms). A failed restore command shows only as an `eye_command` row
+`restore` with `code` below 0 in `events.csv`: `commands_failed` counts
+the connect's commands only, and the player reads `devices_end` before
+the close that sends the restore list. An EyeLink tracker also has `eyelink_mode`: the
+`eyelink_current_mode()` bits before the recording stops at the end (4
+when the tracker was recording; -1 when it was not running).
+
+The drain reads the records each frame, from a ring of 4,096 records
+(`PL_DEV_RING`). A full ring refuses a record and does not block the
+tracker's thread. `session.json` `device_ring_lost` counts the records
+that the ring refused, from all devices. A value above 0 tells you that
+rows are missing.
+
+Each eye tracker role uses two of the data set's 16 streams
+(ysp/dataset.h, `YDS_MAX_STREAMS`): `<role>` and `<role>_clocks`. The
+player 0.19.0 took these set-ups, and 0.20.0 refuses them at load
+(`pl_check()` too), with the stream's name:
+
+- More than 8 eye tracker roles, or fewer when rdk stimuli and version 2
+  traces also take streams (each takes one).
+- An eye tracker role whose name has 57 to 63 bytes: `<role>_clocks` is
+  then longer than a stream's name can be (63 bytes).
+- An eye tracker role `<role>` when another stream has the name
+  `<role>_clocks`: another eye tracker role, an rdk stimulus or a version
+  2 trace. The names are compared without case.
+
+A role that is not an eye tracker role takes no stream, so its name can
+be `<role>_clocks`.
 
 ## How-to: run a pack on the simulated display
 
@@ -525,24 +613,81 @@ differ:
 | Item | Real run | `--sim` |
 |---|---|---|
 | `events.csv` `onset`, `offset` and `set` rows | The timeline's landing: `t_s` the planned onset of the landing frame, `residual_s` the landing's residual. Not the flip record: the measured onset of a stimulus is its `<name>_onset_s` in `trials.csv`, and `rt_s` counts from that (`onset_src` 1). Under GLX_OML the flip record's onset is a whole microsecond and the landing is the vsync model's, so the two differ by about 1 us on the Linux desktop (`real_test.py devices_resp`: -0.84 to +1.16 us) | The same rows |
-| `events.csv` `out` rows | From the device's own record of each write (`YDEV_REC_OUT`): `t_s` the write's start, `end_s` its end, `deadline_s` the flip's vblank (a code at a flip), or the press (a response's code), `flags` the `YDEV_OUT_*` bits. One row a code: a pulse's trailing edge is in the device's log only. A VPixx device's row (0.16.0): `t_s` and `end_s` the device's time of the edge (its marker, mapped to ysp_rt; at the sync for a code at a flip), `ticks` the device's ns, `flags` with 0x2000 (`PL_OUT_MARKED`); a row whose marker did not come within 0.1 s (`PL_MARK_WAIT_NS`; ysp/dpx.h's `marks_lost`) keeps the write's times and has no 0x2000. An eye tracker's row (0.16.0): from its mark's record, `t_s` the send's start, `end_s` its end, `flags` 0x20 for a code at a flip and 0x8 for a send the library refused | The deadline as the write's time, flags 1 for a response's code |
+| `events.csv` `out` rows | From the device's own record of each write (`YDEV_REC_OUT`): `t_s` the write's start, `end_s` its end, `deadline_s` the flip's onset (a code at a flip: its vblank plus the display's onset offset, 0.20.0), or the press (a response's code), `flags` the `YDEV_OUT_*` bits. One row a code: a pulse's trailing edge is in the device's log only. A VPixx device's row (0.16.0): `t_s` and `end_s` the device's time of the edge (its marker, mapped to ysp_rt; at the sync for a code at a flip, so `t_s` minus `deadline_s` is about minus the display's onset offset), `ticks` the device's ns, `flags` with 0x2000 (`PL_OUT_MARKED`); a row whose marker did not come within 0.1 s (`PL_MARK_WAIT_NS`; ysp/dpx.h's `marks_lost`) keeps the write's times and has no 0x2000. An eye tracker's row (0.16.0): from its mark's record, `t_s` the send's start, `end_s` its end, `flags` 0x20 for a code at a flip and 0x8 for a send the library refused | The deadline as the write's time, flags 1 for a response's code |
+| `events.csv` rows with `kind` `eye_state`, `eye_gap`, `eye_ident`, `eye_record`, `eye_command`, `eye_file`, `eye_data_gap`, `eye_drop`, `eye_text` (0.20.0) | An eye tracker's log ([The tracker's log](#the-trackers-log-0200)) | None |
+| `streams/<role>_clocks.csv` (0.20.0) | A role that lists an eye family: the tracker's CLOCKS records, once a second ([The tracker's log](#the-trackers-log-0200)) | The same header, no rows |
 | `events.csv` `box` and `eye` rows (0.16.0) | An eye tracker's events (`eye`) and a VPixx device's DIN changes (`box`), with the role, from the time the device opens to its close; `trial_index` the trial whose first onset the event is at or after, else empty. A box's events other than the response are not written | None |
 | `streams/<role>.csv` (0.16.0) | A role that lists an eye family: every sample, `t_s` (ysp_rt), `dev_s` (the tracker's clock), `x_left`, `y_left`, `x_right`, `y_right` (the role's units), `pupil_left`, `pupil_right`, `q_left`, `q_right`, `ppd_x`, `ppd_y`, `seq`, `flags` and `unc_us` (ysp/eye.h's `yeye_sample`); empty cells for an eye with no data | The same header, no rows |
-| `session.json` `devices_end` (0.16.0) | One object per open eye tracker or VPixx device: `state`, `opens`, `events`; an eye tracker's `rate_hz`, `samples`, `rows` (in the stream), `dropped`, `link_gaps`, `marks`, `marks_failed`, `record_restarts`; a VPixx device's `outs`, `outs_failed`, `marks_lost`. An EyeLink role with a file (0.18.0): `edf`, with `host_file` (the name on the Host PC), `complete` (`false` when a lost link closed the file), and `file` (`<role>.edf`), `bytes`, `sha256` after a copy, or `error` after a failed copy. Also written by an early end (an error) that copied the file | Not written |
+| `session.json` `devices_end` (0.16.0) | One object per open eye tracker or VPixx device: `state`, `opens`, `events`; an eye tracker's `rate_hz`, `samples`, `rows` (in the stream), `dropped`, `link_gaps`, `marks`, `marks_failed`, `record_restarts`, `commands_failed` (0.20.0), and for EyeLink `eyelink_mode` (0.20.0); a VPixx device's `outs`, `outs_failed`, `marks_lost`. An EyeLink role with a file (0.18.0): `edf`, with `host_file` (the name on the Host PC), `complete` (`false` when a lost link closed the file), and `file` (`<role>.edf`), `bytes`, `sha256` after a copy, or `error` after a failed copy. Also written by an early end (an error) that copied the file | Not written |
 | `<role>.edf` (0.18.0) | An EyeLink role's data file, copied from the Host PC at the end (How-to: use an eye tracker or a VPixx device, "The tracker's file"). None when the rig profile has `"edf": false` or the copy failed | None |
 | `<role>_lag_max_s` | The largest write start minus deadline of the trial's codes (a VPixx role's: the edge's device time minus deadline): exactly the largest `t_s` minus `deadline_s` of its `out` rows in `events.csv` | 0 |
 | `<role>_n` | The codes the trial asked for, its rule's fires included | The codes asked for |
 | `<role>_failed` | The codes whose write failed, and the codes whose device record never came (a trigger whose flip was not shown, a full ring) | The codes the screen refused |
 | When the row is written | When its last frame's flip record and every one of its codes' device records are in, on every output channel, or 0.5 s (`PL_OUT_WAIT_NS`, 30 frames at 60 Hz) after its last frame, with the codes still owed counted in `_failed`. A record that comes after that has `flags` 0x4000 (`PL_OUT_AFTER_ROW`) in `events.csv`: its row counted it failed. At the session's end the player shows 133 ms more frames (`PL_END_DRAIN_NS`, 8 at 60 Hz), and up to 0.5 s plus 33 ms (`PL_RECORD_LAG_NS`: the record that passes a row's bound comes up to 2 frames at 60 Hz after its flip; 32 frames at 60 Hz) while a row still waits for a code's record. Each time is a whole number of frames of the display, rounded up | When its last frame's flip record is in; 133 ms of frames at the end |
 | `session.json` `devices` | `bound` (a family, `keyboard` or `none`), `key`, `port`, `ident`, `tier` (every bound role; an output's is 0, UNKNOWN), `min_tier` and `below_tier` where they apply, and `rule` (the output a device role's rule writes to). An eye tracker (0.16.0): `backend`, `lib`, `lib_path`, `rate_hz` (when known at the open), `units`, `pupil_unit`, `scene_w` and `scene_h` (scene units), `stream`; an EyeLink role (0.18.0): `edf_host_file`, or `edf_off` `true` when the rig profile turns the file off. A VPixx device: `video_period_s`, `pulse_s` | `bound` only (`sim` or the rig's family) |
+| `session.json` `display_onset_offset_s`, `display_onset_offset_check` (0.20.0) | `display_onset_offset_s` the rig profile's `display.onset_offset_s`, 0 without a profile or without its `display`. `display_onset_offset_check` the check of the photodiode run behind it (`none`, `ok`, `missing`, `changed`, `differs` or `not run`: ysp/rigfile.h's `yrig_check_name()`), when the profile has a `display`. See "The display's onset offset" below | The same fields when `--rig` names a profile; none without one |
+| `session.json` `device_ring_lost` (0.20.0) | The device records that the player's ring refused, from all devices. 0 tells you that every record reached its row | Not written |
 | `session.json` | `rig_profile` (the file, or `null`), `allow_below_tier`, `gfx` (the program cache's hits), `view_distance_mm` and `view_width_mm` (deg units), `start_utc` (the time), `aborted` after Shift+Esc | `start_utc` fixed |
 | `frames.csv` phase columns | The CPU costs | Empty: they would differ between two runs |
 | `panic.json` | After a panic only | Never |
 
+### The display's onset offset (0.20.0)
+
+The rig profile's `display.onset_offset_s` is the time from the vblank
+to the light, from a photodiode run (docs/device.md, "How-to: set the
+display's onset offset from a photodiode run"). The player gives it to
+the screen (`yscr_desc.onset_offset_ns`), in a real run and in `--sim`
+with `--rig`. Every onset that the screen gives then includes it:
+
+- `frames.csv`: `target_s`, `planned_s` and `onset_s`.
+- `events.csv`: `t_s` of the `onset`, `offset` and `set` rows, and
+  `deadline_s` of a code at a flip.
+- `trials.csv`: each `<stimulus>_onset_s` and `<stimulus>_offset_s`.
+
+In a real run the participant's input does not move: a key, a button or
+a gaze sample has the time that its device gives. So the times that
+count from an onset change their meaning from 0.19.0 to 0.20.0. They now
+count from the light, not from the vblank:
+
+| Value | Change with an offset x |
+|---|---|
+| `rt_s` (version 1 and 2) | x less: the press minus the light, not minus the vblank |
+| A version 2 `time` column of a hit that the input sets (for example a `stay_s` from the first gaze sample in a region) | x less |
+| The response window, `minimum_valid_rt_s` and `duration_s` | They start at the light. A press in the x before the light is before the window |
+| Version 2 controls armed at the trial's start, and a signal choice's window | They arm at the light |
+| `exit_lag_max_s` and `session.json` `exit_lag` (version 2) | x more: an exit's lag is its frame's onset minus the exit's time |
+| A VPixx role's `<role>_lag_max_s`, and `t_s` minus `deadline_s` of its `out` rows | About minus x: the DOUT edge comes at the sync, the deadline at the light |
+
+Do not compare these values between data sets with different offsets, or
+between a 0.20.0 data set and an older one, unless you add or subtract the
+offset. `--sim` moves its scripted presses and its `--samples` with the
+onsets (they count from an onset), so in `--sim` these values do not
+change; a real run's do (`real_test.py devices_resp_offset`,
+`player_test.py t_onset_offset_v2`, Results).
+
+Trigger timing by device type. Analyses that mix devices must take the
+difference into account:
+
+| Device | A code at a flip |
+|---|---|
+| A box (ysp/device.h: TriggerBox, XID, parallel port, LINE board) | Written at the flip's onset, so at the light |
+| A VPixx device (DOUT) | Latched at the device's vertical sync, so its edge is the offset before the light. The player takes the offset out of the write's time |
+| An EyeLink tracker (a mark) | The flip's onset, so the light, as the mark's time |
+
+A response's code is not at a flip, and the offset does not change it.
+
+`session.json` `display_onset_offset_s` gives the offset of the run.
+Without a profile, or with a profile that has no `display`, the offset is
+0. A data set written before 0.20.0 has no field: its onsets are the
+vblank's.
+
 Not done in the data set, and why: `clock.csv` is empty (no device clock
 fit is logged yet, in either mode); a box's (ysp/device.h) input events
 other than the response are not in `events.csv` (as in `--sim`); an eye
-tracker's and a VPixx device's are (0.16.0).
+tracker's and a VPixx device's are (0.16.0). After an error that stops the
+session, the trackers close after the data set closes, so their last
+records (RESTORE and the last state changes) are not in `events.csv`: the
+end sequence that writes them belongs to a normal end and Shift+Esc.
 
 ### Version 2 data
 
@@ -1714,6 +1859,30 @@ frame, F40, F41, 3.11 rule 8 and the trial's end.
 
 ## Results
 
+### The display's onset offset and the tracker's log (0.20.0, 2026-12-17)
+
+Linux desktop (i5-14500, GCC 12.2, Debian 12, AMD RX 6600, X11 at
+1920x1080 60 Hz, GLX_OML, SDL 3.4.18). No photodiode and no EyeLink are
+attached: the offset is a made-up value, and the tracker is the fake
+library of tests/adapt.
+
+| Check | Result |
+|---|---|
+| `player_test.py` `t_onset_offset` (`--sim`) | Two profiles, one with `display.onset_offset_s` 0.012345679 and one without: every `target_s`, `planned_s`, `onset_s` (`frames.csv`), `t_s` and `deadline_s` (`events.csv`) and `s_onset_s`, `s_offset_s` (`trials.csv`) differs by exactly 12,345,679 ns, and no other column changes (`rt_s` the same, as `--sim`'s scripted press moves with the onset). `session.json`: 0 and 0.012345679, the check `none`; no field without `--rig`. The whole file 86 of 86 |
+| `player_test.py` `t_onset_offset_v2` (`--sim`) | The gaze definition with `--samples` at the same clock times in both runs, 50 ms after the first onset of the run without the offset (`--samples` counts from the first frame's onset, so each run's file comes from that onset as a probe run of the same rig measured it): every common frame's `onset_s` and trial 0's onset row move by exactly +12,345,679 ns; `near_s` (0.2 s from the first sample) is exactly 12,345,679 ns less (0.250000000 s, then 0.237654321 s). With the offset not given to the screen (`sd.onset_offset_ns` removed), 3 checks fail, `near_s` among them (0.25 s in both runs) |
+| `real_test.py devices_resp_offset` | `devices_resp` with the offset 0.012345679: the fake's presses keep their own 700 ms clock. 12 trials: each `pic_onset_s` is a whole microsecond plus 679 ns (GLX_OML's UST plus the offset; another backend prints a SKIP line for this check), and `rt_s` is exactly the press minus that onset, so it is the offset less than the press minus the vblank; 0 failures |
+| `check_test.c` (`pl_check()`) | Two eye roles (version 1), two eye roles with version 2 traces after them: accepted; a trace named `eyeB_clocks`: refused by the stream's name. Before the fix (a clocks name on the stack) the first two were refused with "'eyeB_clocks' is taken by 'eyeB_clocks'" (Release, GCC 12). 111 of 111; under ASan and UBSan 111 of 111, no report |
+| `real_test.py oddball_offset` | The oddball example, 12 trials, with the same offset: 1,282 frames, 0 dropped. Each flip record's onset is a whole microsecond plus 679 ns (GLX_OML's UST plus the offset). Each of the 12 codes at a flip has an onset of its trial as its deadline; write start minus deadline p50 2.0 us, max 2.6 us. The same run without the offset (`oddball`): every onset a whole microsecond, p50 2.1 us, max 4.5 us. 0 failures in each |
+| `real_test.py devices` | 8 trials, the fakes: 34 `eye_*` rows, 5 `eye_command` rows (2 SAVE, 2 CONNECT, 1 RESTORE) each with its command and reply, `eye_file` open, close and receive 4096, `eye_record` `starting` to `off`, `eye_state` `opening` to `closed`; 14 CLOCKS rows over 14.2 s; `commands_failed` 1 (the fake refuses `bad_setting = 1`), `eyelink_mode` 4 (recording); `device_ring_lost` 0. Frame work p50 29.9 us, p99 60.2 us, max 361 us, 0 frames over the period (0.18.0: p50 28.5 us, p99 81.4 us). `devices_abort` (Shift+Esc in trial 4) also has its RESTORE row. `devices_resp` and `devices_badopen` pass. After the review's reorder (session.json's end fields before the close): the same counts, 0 failures |
+| `real_test.py alloc_devices` | The `devices` run through `player_alloc_test --real`: 0 heap calls on the frame thread inside `pl_frame()`, with the log rows, the marks and the DOUT codes |
+| `real_test.py gaze` | The mouse emulation writes its `eye_ident`, `eye_record`, `eye_state` and `eye_text` rows and its CLOCKS rows; 0 failures |
+| `test_player_devices` (ctest) | The log through `pl_xdev_log()` on the fake: the commands and their texts, `commands_failed` 1, `eyelink_mode` 4; TEXT records whose full pieces join into one row, a `mark` text not written, a text cut at 295 bytes with `flags` 1, two texts at two times in two rows; a ring of 4,096 pushed past full by 10, then by 3: `ring_lost` 10, then 13, no push blocked. The VPixx channel offset with an onset offset of 5 ms: minus half the period minus 5 ms. 5 of 5 runs passed; under ASan and UBSan (GCC 12, `setarch -R`) 3 of 3, no report. ctest `player`: 5 of 5 |
+| Mutants | player_devices.toml `dv-26` to `dv-33`, `dv-35` to `dv-38`, player_run.toml `rr-24` to `rr-29`, player_lower.toml `pl-32`: 19 of 19 killed (`dv-37`, the clocks name on the stack, through `check_test.c`; `dv-34` removed with the snapshot it tested). Moved anchors, run again and killed: `dv-01`, `dv-05`, `rr-20`, `rr-23`, `rr-26`. `--check`: 0 mismatches in the three lists |
+
+Not measured: the offset against a photodiode (no photodiode attached),
+and the log of a real EyeLink or Pupil tracker (hardware_runs.md, Run 7
+and Run 8).
+
 ### Gaze roles on a rig (0.19.0, 2026-12-16)
 
 Linux desktop (i5-14500, GCC 12.2, Debian 12, X11 at 1920x1080 60 Hz,
@@ -2736,12 +2905,18 @@ real tracker, and a 500 Hz display (8 events a frame).
 - A real window on Windows (COMPOSITION, DXGI_FLIP) and macOS (METAL): CI
   builds the player there and runs `--sim`; no real run was made.
 - A photodiode run for the display's onsets and a line-in run for a
-  sound: the tiers in the data are the screen's software times. A sound
+  sound: the tiers in the data are the screen's software times. The
+  player applies the profile's `display.onset_offset_s` (0.20.0), but no
+  run here had a measured one. A sound
   in a real run uses `YAU_BACKEND_AUTO` (ALSA exclusive on Linux); no
   worked example has one, and no real run played one.
 - A real response box (XID) and a real trigger box: the devices here were
   a TriggerBox and a LINE board emulated on pty pairs.
-- `clock.csv`: the devices' clock fits are not logged.
+- `clock.csv`: the devices' clock fits are not logged. An eye tracker's
+  CLOCKS records (0.20.0) are in `streams/<role>_clocks.csv`; its fits
+  are not.
+- An eye tracker's last records after an error that stops the session:
+  the trackers close after the data set (Reference: data).
 - The loop as ysp/app.h's `yscr_run` when rig_spec 4.2.1 exists: `pl_run`
   and `pl_frame` are its two parts.
 - A removed mouse is seen only through SDL's `SDL_EVENT_MOUSE_REMOVED`,

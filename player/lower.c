@@ -1949,6 +1949,7 @@ static int pl_roles_bind(pl_player* p) {
         r->trigger = pl_trigger_channel(p, r->def->name);
         r->rule_out = -1;
         r->stream = -1;
+        r->clock_stream = -1;
         /* pl_check(): a required role that the keyboard cannot take needs a
          * device in the rig profile; --sim binds none */
         if (p->checking && r->def->required && !(r->def->direction == 0 && pl_role_lists(r->def, "keyboard")))
@@ -2426,6 +2427,14 @@ static int pl_screen_open(pl_player* p) {
     sd.windowed = p->args.sim || p->args.windowed;
     sd.sim_period_ns = p->args.sim ? p->args.sim_period_ns : 0;
     sd.min_tier = p->def->min_tier;
+    /* the rig's photodiode offset (docs/device.md, display.onset_offset_s):
+     * the screen adds it to every onset it gives, so the data's onsets are
+     * the light's and a code at a flip goes out at the light. --sim with
+     * --rig too: a simulated session then has the rig's onsets. Set before
+     * the trigger channels, as a VPixx channel's offset takes it out again
+     * (pl_xdev_trigger()). */
+    p->onset_offset_ns = p->have_rig && p->rig->display.set ? p->rig->display.onset_offset_ns : 0;
+    sd.onset_offset_ns = p->onset_offset_ns;
     /* a signal role's raw mouse (G18): every mouse's counts, read apart
      * from the system cursor (ysp/screen.h, INPUT) */
     sd.raw_mice = false;
