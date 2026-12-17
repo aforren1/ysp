@@ -1926,8 +1926,11 @@ static bool pl_role_lists(const yexp_role* r, const char* family) {
 /* A box's events go to the screen's input bridge, where yrsp_feed_screen()
  * reads them with the keys: one loop for every input (ysp/screen.h). */
 static void pl_dev_sink(void* ctx, const yin_event* e) {
-    (void)ctx;
-    yscr_push_input(e);
+    pl_player* p = (pl_player*)ctx;
+    if (pl_gate_enter(&p->dev_gate)) {
+        yscr_push_input(e);
+        pl_gate_leave(&p->dev_gate);
+    }
 }
 
 /* What each role is bound to. A real run refuses a required role that has
@@ -1974,6 +1977,7 @@ static int pl_role_open(pl_player* p, pl_role* r) {
     if (!r->dev) return -1;
     memset(&base, 0, sizeof base);
     base.sink = pl_dev_sink;
+    base.sink_ctx = p;
     base.ring = &p->ring;
     base.roles = &p->dev_roles;
     base.pulse_ns = r->def->pulse_ns;   /* the rig's pulse_s, when it fixes one, wins (yrig_desc()) */
@@ -2424,7 +2428,13 @@ static int pl_screen_open(pl_player* p) {
     sd.min_tier = p->def->min_tier;
     /* a signal role's raw mouse (G18): every mouse's counts, read apart
      * from the system cursor (ysp/screen.h, INPUT) */
-    sd.raw_mice = !p->args.sim && p->def->n_sigroles > 0 && p->have_rig && p->rig->n_signals > 0;
+    sd.raw_mice = false;
+    for (i = 0; !p->args.sim && p->have_rig && i < p->def->n_sigroles; i++) {
+        /* only for a raw_mouse signal: an eye signal's gaze comes over the
+         * input bridge, and the raw reader needs the evdev rule (0.19.0) */
+        const yrig_signal* sg = yrig_find_signal(p->rig, p->def->sigroles[i].name);
+        if (sg && sg->adapter == YRIG_ADAPTER_RAW_MOUSE) sd.raw_mice = true;
+    }
     if (!p->args.sim && !sd.windowed) {
         /* Shift+Esc 3 times when the loop hangs */
         sd.panic = true;
@@ -2649,6 +2659,7 @@ static int pl_load_pack(pl_player* p, const ypak_desc* pd) {
         pl_fail(p, "signal role '%s': a real run needs a rig profile with its signals (--rig, rigfile_profile --signal)", p->def->sigroles[0].name);
         return -1;
     }
+    if (pl_v2_eye_roles(p) < 0) return -1;
     if (pl_allow_check(p) < 0 || pl_channels_assign(p) < 0) return -1;
     if (pl_writer_open(p) < 0 || pl_roles_bind(p) < 0 || pl_roles_tier(p) < 0 || pl_rules_check(p) < 0 || pl_outputs_open(p) < 0) return -1;
     if (pl_screen_open(p) < 0) return -1;
@@ -2949,7 +2960,9 @@ void pl_close(pl_player* p) {
     if (p->ds_open) yds_close(&p->ds);
     if (p->gfx_open) ygfx_close(&p->gfx);
     /* the screen first: its trigger worker writes through the outputs, and
-     * its close puts the display's mode and ramp back */
+     * its close puts the display's mode and ramp back. The trackers' and
+     * VPixx readers stop pushing into its input bridge before */
+    pl_xdev_quiet(p);
     if (p->scr_open) yscr_close(&p->scr);
     pl_devices_close(p);
     if (p->trace_file) { fclose((FILE*)p->trace_file); p->trace_file = NULL; }

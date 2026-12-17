@@ -2894,10 +2894,13 @@ change. `test_source_code`: binocular events of three codes, sources for
 left, right and every code, their values, `ysig_check()` refusing
 `by_code` 2, and `ysig_set()` of the code.
 
-The rig file (include/ysp/rigfile.h) has a signal adapter for raw mice
-only, and the player builds pen and raw-mouse sources (player/v2.c).
-Neither has an eye adapter, so neither has a code to lower. When an eye
-adapter comes, its eye key lowers to `by_code` 1 and `code`.
+The rig file (include/ysp/rigfile.h) had a signal adapter for raw mice
+only until v0.12.0 (2026-12-16), which adds the `eye` adapter. The
+player 0.19.0 lowers its eye key to `by_code` 1 and `code`: `left` 0,
+`right` 1, `both` 2 (the player pairs a sample's two eyes into one
+event of code 2, and holds an eye read at the end of a poll to the end
+of the next poll's drain; docs/player.md, "Explanation: gaze roles on a
+rig").
 
 **Gates (2026-12-15, Linux desktop, i5-14500, GCC 12.2, `-O2`, one run
 at a time).** The oracle with ctest's switches and
@@ -3849,6 +3852,8 @@ in that `ysig_frame()` (0.51 us over 57 nodes).
   state calls after it, `late_unverified`): since v0.8.1's fix the
   oracle finds no wrong case that needs it (design notes, "v0.8.1"). Not
   removed: that changes ctest's counts.
-- An eye adapter in the rig file and the player (`by_code`, `code`).
+- An eye adapter in the rig file and the player: done in ysp/rigfile.h
+  0.12.0 and the player 0.19.0 (2026-12-16), with ysp/eye.h's mouse
+  emulation and `--sim`; not run with a real tracker.
 - Not run: macOS, a window, a real device, a photodiode. MSVC: the
   compile checks and the test in CI only.

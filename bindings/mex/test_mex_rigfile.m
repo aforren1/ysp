@@ -16,7 +16,7 @@ function test_mex_rigfile()
     addpath(here);
     [bv, hv] = ysp_rigfile('version');
     fprintf('ysp_rigfile %s (ysp/rigfile.h %s)\n', bv, hv);
-    check(strcmp(bv, '3.0.0'), 'version');
+    check(strcmp(bv, '3.1.0'), 'version');
 
     % ---- names in ----
     p = ysp_rigfile('new', 'booth-2');
@@ -74,8 +74,27 @@ function test_mex_rigfile()
     t = si.roles(1);
     check(strcmp(t.latency.check, 'not_run') && ~isfield(t.latency, 'check_name'), 'check: a name, no check_name');
     check(strcmp(si.signals(1).adapter, 'raw_mouse') && strcmp(si.signals(1).units, 'display_cm') && ...
-          strcmp(si.signals(1).device, 'click'), 'signals: names');
+          strcmp(si.signals(1).device, 'click') && isempty(si.signals(1).tracker) && isempty(si.signals(1).eye), 'signals: names');
     ysp_rigfile('close', sp);
+    % rigfile.h v0.12.0: an eye signal reads an eye tracker role
+    gp = ysp_rigfile('parse', ['{"format": "ysp-rig 1", "rig": "r", "written": "2026-12-16T00:00:00Z", "roles": {' ...
+        '"tracker": {"family": "mouse", "key": "mouse:"}}, "signals": {"gaze": {"adapter": "eye", "role": "tracker", ' ...
+        '"eye": "both", "units": "display_px", "late_s": 0.004}}}']);
+    gi = ysp_rigfile('info', gp);
+    g1 = gi.signals(1);
+    check(strcmp(g1.adapter, 'eye') && strcmp(g1.tracker, 'tracker') && strcmp(g1.eye, 'both') && ...
+          strcmp(g1.units, 'display_px') && isempty(g1.per_count) && isempty(g1.device) && abs(g1.late - 0.004) < 1e-12, ...
+          'signals: an eye signal');
+    % the role it reads: not removed, not bound to a box (3.1.0's message)
+    check(~ysp_rigfile('remove', gp, 'tracker'), 'remove: a role an eye signal reads stays');
+    try
+        ysp_rigfile('bind', gp, 'tracker', 'xid', 'serial:0403:6001:FT4ABC13:');
+        check(false, 'bind: a role an eye signal reads, to a box');
+    catch e
+        check(strcmp(e.identifier, 'ysp_rigfile:format') && ~isempty(strfind(e.message, 'an eye signal reads the role')), ...
+              ['bind: an eye signal reads the role: ' e.message]);
+    end
+    ysp_rigfile('close', gp);
 
     % ---- eye tracker and VPixx roles: ysp_eye's and ysp_dpx's names ----
     ep = ysp_rigfile('parse', ['{"format": "ysp-rig 1", "rig": "r", "written": "2026-12-13T00:00:00Z", "roles": {' ...

@@ -506,24 +506,16 @@ id = "rig-56"
 name = "any signal name"
 test = "rig"
 why = "A signal name is a definition's role name and a field path; a space breaks both."
-find = '''static int yrig__signal(yrig__rd* r, const yjs_member* m, yrig_signal* sg) {
-    static const char* const keys[] = { "adapter", "units", "per_count", "bounds", "device", "late_s", NULL };
-    static const char* const bkeys[] = { "lo", "hi", NULL };
-    static const char* const devices[3] = { "", "any", "click" };
-    const yjs_value* o = m->value;
-    const yjs_value* v;
-    char f[96];
-    int rc, k;
-    if (!yrig__name_ok(m->key, 31, true)) {'''
-replace = '''static int yrig__signal(yrig__rd* r, const yjs_member* m, yrig_signal* sg) {
-    static const char* const keys[] = { "adapter", "units", "per_count", "bounds", "device", "late_s", NULL };
-    static const char* const bkeys[] = { "lo", "hi", NULL };
-    static const char* const devices[3] = { "", "any", "click" };
-    const yjs_value* o = m->value;
-    const yjs_value* v;
-    char f[96];
-    int rc, k;
-    if (0) {'''
+find = '''    if (!yrig__name_ok(m->key, 31, true)) {
+        uint32_t line, col;
+        yjs_line_col(r->text, r->n, m->key_pos, &line, &col);
+        return yrig__err(r->err, r->cap, YRIG_ERR_FORMAT,
+                         "%s: signals: '''
+replace = '''    if (0) {
+        uint32_t line, col;
+        yjs_line_col(r->text, r->n, m->key_pos, &line, &col);
+        return yrig__err(r->err, r->cap, YRIG_ERR_FORMAT,
+                         "%s: signals: '''
 
 [[mutant]]
 id = "rig-57"
@@ -631,8 +623,10 @@ id = "rig-69"
 name = "late_s of any length"
 test = "rig"
 why = "A late_s of an hour makes the player wait an hour for complete input."
-find = '''    return yrig__secs(r, o, "late_s", f, &sg->late_ns, 0, (int64_t)1000000000, false);'''
-replace = '''    return yrig__secs(r, o, "late_s", f, &sg->late_ns, -YRIG__S_MAX, YRIG__S_MAX, false);'''
+find = '''    return yrig__secs(r, o, "late_s", f, &sg->late_ns, 0, (int64_t)1000000000, false);
+}'''
+replace = '''    return yrig__secs(r, o, "late_s", f, &sg->late_ns, -YRIG__S_MAX, YRIG__S_MAX, false);
+}'''
 
 [[mutant]]
 id = "rig-70"
@@ -679,8 +673,9 @@ id = "rig-75"
 name = "late_s not written"
 test = "rig"
 why = "A saved profile would lose the measured lateness."
-find = '''    if (ok && sg->late_ns >= 0) ok = yrig__set_secs(a, o, "late_s", sg->late_ns);'''
-replace = ''''''
+find = '''    if (ok && sg->late_ns >= 0) ok = yrig__set_secs(a, o, "late_s", sg->late_ns);
+    return ok ? o : NULL;'''
+replace = '''    return ok ? o : NULL;'''
 
 [[mutant]]
 id = "rig-76"
@@ -2008,3 +2003,141 @@ test = "rig"
 why = "With ysp/eye.h v0.8.0 the glue refuses every role with commands or restore, although eye.h takes them (v0.11.1)."
 find = '''#if YEYE_VERSION_MAJOR > 0 || YEYE_VERSION_MINOR >= 8'''
 replace = '''#if YEYE_VERSION_MAJOR > 0 || YEYE_VERSION_MINOR >= 9'''
+
+[[mutant]]
+id = "rig-232"
+name = "the eye adapter not read"
+test = "rig"
+why = "A profile with a gaze signal fails to load on every rig (v0.12.0)."
+find = '''!(sg->adapter = yrig__pick(v, yrig__adapters, 2)))'''
+replace = '''!(sg->adapter = yrig__pick(v, yrig__adapters, 1)))'''
+
+[[mutant]]
+id = "rig-233"
+name = "an eye signal in any units"
+test = "rig"
+why = "A tracker gives display px or its own units; cm or deg would be read as px, scaled wrong by the view's factor (v0.12.0)."
+find = '''        if (sg->units != YRIG_UNITS_DISPLAY_PX && sg->units != YRIG_UNITS_DEVICE)'''
+replace = '''        if (0)'''
+
+[[mutant]]
+id = "rig-234"
+name = "per_count on an eye signal taken"
+test = "rig"
+why = "The program applies no scale to gaze: a per_count in the file would be dropped in silence (v0.12.0)."
+find = '''        if ((rc = yrig__signal_only(r, o, sg, "per_count", "raw_mouse")) != YRIG_OK) return rc;'''
+replace = '''        (void)0;'''
+
+[[mutant]]
+id = "rig-235"
+name = "bounds on an eye signal taken"
+test = "rig"
+why = "The program bounds no gaze: bounds in the file would be dropped in silence (v0.12.0)."
+find = '''        if ((rc = yrig__signal_only(r, o, sg, "bounds", "raw_mouse")) != YRIG_OK) return rc;'''
+replace = '''        (void)0;'''
+
+[[mutant]]
+id = "rig-236"
+name = "device on an eye signal taken"
+test = "rig"
+why = "A click binds a mouse, not a tracker: the key would be dropped in silence (v0.12.0)."
+find = '''        if ((rc = yrig__signal_only(r, o, sg, "device", "raw_mouse")) != YRIG_OK) return rc;'''
+replace = '''        (void)0;'''
+
+[[mutant]]
+id = "rig-237"
+name = "an eye signal's role not checked"
+test = "rig"
+why = "A signal that names no role, or a misspelled one, loads, and the session fails at its start (v0.12.0)."
+find = '''        if (!yrig__eye_role_ok(p, sg->role))'''
+replace = '''        if (0)'''
+
+[[mutant]]
+id = "rig-238"
+name = "an eye signal reads any family"
+test = "rig"
+why = "A signal on a response box's role loads; the box gives no gaze (v0.12.0)."
+find = '''    return ro && YRIG__EYE(ro->family_id);'''
+replace = '''    return ro != NULL;'''
+
+[[mutant]]
+id = "rig-239"
+name = "an eye signal's eye optional"
+test = "rig"
+why = "With no eye the program cannot pick the left or the right eye's samples (v0.12.0)."
+find = '''        if (!(v = yjs_get(o, "eye"))) return yrig__bad(r, o, f, "is missing");'''
+replace = '''        if (!(v = yjs_get(o, "eye"))) return YRIG_OK;'''
+
+[[mutant]]
+id = "rig-240"
+name = "eye both not read"
+test = "rig"
+why = "A binocular mean, the common fixation check, is refused (v0.12.0)."
+find = '''!(sg->eye = yrig__pick(v, yrig__eyes, 3)))'''
+replace = '''!(sg->eye = yrig__pick(v, yrig__eyes, 2)))'''
+
+[[mutant]]
+id = "rig-241"
+name = "an eye signal's late_s dropped"
+test = "rig"
+why = "The measured bound is lost; a real run then refuses the tracker or waits on another bound (v0.12.0)."
+find = '''        return yrig__secs(r, o, "late_s", f, &sg->late_ns, 0, (int64_t)1000000000, false);
+    }'''
+replace = '''        return YRIG_OK;
+    }'''
+
+[[mutant]]
+id = "rig-242"
+name = "role on a raw mouse taken"
+test = "rig"
+why = "A raw mouse reads no tracker: the key would be dropped in silence (v0.12.0)."
+find = '''    if ((rc = yrig__signal_only(r, o, sg, "role", "eye")) != YRIG_OK) return rc;'''
+replace = '''    (void)0;'''
+
+[[mutant]]
+id = "rig-243"
+name = "the write drops an eye signal's role"
+test = "rig"
+why = "The saved profile does not load: its eye signal names no role (v0.12.0)."
+find = '''yrig__set_str(a, o, "role", sg->role) && '''
+replace = ''''''
+
+[[mutant]]
+id = "rig-244"
+name = "the write keeps an eye signal with bounds"
+test = "rig"
+why = "Bounds set in memory on an eye signal are dropped from the bytes; the write must refuse, not lose them (v0.12.0)."
+find = '''sg->device != YRIG_DEVICE_ANY || sg->bounded || !sg->role[0]) return NULL;'''
+replace = '''sg->device != YRIG_DEVICE_ANY || !sg->role[0]) return NULL;'''
+
+[[mutant]]
+id = "rig-245"
+name = "a role an eye signal reads removed"
+test = "rig"
+why = "The signal names a role that is gone: the profile no longer loads (v0.12.0)."
+find = '''    if (!r || yrig__eye_signal_reads(p, role)) return false;'''
+replace = '''    if (!r) return false;'''
+
+[[mutant]]
+id = "rig-246"
+name = "a role an eye signal reads bound to a box"
+test = "rig"
+why = "The bound profile does not load: its eye signal reads a role that gives no gaze (v0.12.0)."
+find = '''    if (r && !YRIG__EYE(family) && yrig__eye_signal_reads(p, role)) return YRIG_ERR_FORMAT;'''
+replace = '''    (void)0;'''
+
+[[mutant]]
+id = "rig-247"
+name = "yrig_eye_name() without both"
+test = "rig"
+why = "A binocular signal is written with no eye, and the write refuses it (v0.12.0)."
+find = '''return eye >= 1 && eye <= 3 ? yrig__eyes[eye] : "";'''
+replace = '''return eye >= 1 && eye <= 2 ? yrig__eyes[eye] : "";'''
+
+[[mutant]]
+id = "rig-248"
+name = "the write keeps a raw mouse with a tracker role"
+test = "rig"
+why = "A role set in memory on a raw mouse is dropped from the bytes; the write must refuse, not lose it (v0.12.0)."
+find = '''(sg->device != YRIG_DEVICE_ANY && sg->device != YRIG_DEVICE_CLICK) || sg->role[0] ||'''
+replace = '''(sg->device != YRIG_DEVICE_ANY && sg->device != YRIG_DEVICE_CLICK) ||'''

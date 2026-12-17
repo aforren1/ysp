@@ -44,6 +44,12 @@
  *       X or X,Y (a negative Y turns y up); DEVICE any or click. Other
  *       units drop the role's bounds, which were in the old ones; late_s
  *       stays. Edit the file for bounds and late_s.
+ *   rigfile_profile --eye-signal ROLE TRACKER EYE UNITS [--rig NAME | --file PATH] [--dir DIR]
+ *       Sets an eye adapter for the gaze signal role ROLE (ysp/rigfile.h
+ *       v0.12.0): the gaze of TRACKER, an eye tracker role of the profile;
+ *       EYE left, right or both; UNITS display_px (EyeLink, the mouse
+ *       emulation) or device (Pupil's scene camera units). late_s stays;
+ *       edit the file for it.
  *   rigfile_profile --unsignal ROLE [--rig NAME | --file PATH] [--dir DIR]
  *       Removes the signal role ROLE.
  *   --dir DIR is a rig folder other than the user's (yrig_dir()).
@@ -76,6 +82,7 @@ static void usage(void) {
                     "       rigfile_profile --option ROLE NAME VALUE [--rig NAME | --file PATH] [--dir DIR]\n"
                     "       rigfile_profile --view DISTANCE_MM WIDTH_MM WIDTH_PX [--rig NAME | --file PATH] [--dir DIR]\n"
                     "       rigfile_profile --signal ROLE UNITS PER_COUNT DEVICE [--rig NAME | --file PATH] [--dir DIR]\n"
+                    "       rigfile_profile --eye-signal ROLE TRACKER EYE UNITS [--rig NAME | --file PATH] [--dir DIR]\n"
                     "       rigfile_profile --unsignal ROLE [--rig NAME | --file PATH] [--dir DIR]\n");
 }
 
@@ -200,8 +207,12 @@ static int show(const yrig_profile* p, const char* path) {
                yrig_ppd(p));
     for (i = 0; i < p->n_signals; i++) {
         const yrig_signal* s = &p->signal[i];
-        printf("signal %-12s %s %s, %g,%g per count, device %s", s->name, yrig_adapter_name(s->adapter), yrig_units_name(s->units),
-               s->per_count[0], s->per_count[1], s->device == YRIG_DEVICE_CLICK ? "click" : "any");
+        if (s->adapter == YRIG_ADAPTER_EYE)
+            printf("signal %-12s %s %s, role %s, eye %s", s->name, yrig_adapter_name(s->adapter), yrig_units_name(s->units), s->role,
+                   yrig_eye_name(s->eye));
+        else
+            printf("signal %-12s %s %s, %g,%g per count, device %s", s->name, yrig_adapter_name(s->adapter), yrig_units_name(s->units),
+                   s->per_count[0], s->per_count[1], s->device == YRIG_DEVICE_CLICK ? "click" : "any");
         if (s->bounded) printf(", bounds %g,%g to %g,%g", s->lo[0], s->lo[1], s->hi[0], s->hi[1]);
         if (s->late_ns >= 0) { secs(a, sizeof a, s->late_ns); printf(", late %s s", a); }
         printf("\n");
@@ -220,6 +231,7 @@ int main(int argc, char** argv) {
     const char* view[3] = { NULL, NULL, NULL };
     const char* opt[3] = { NULL, NULL, NULL };
     const char* sig[4] = { NULL, NULL, NULL, NULL };
+    const char* esig[4] = { NULL, NULL, NULL, NULL };
     const char* unsig = NULL;
     int changes, i, do_list = 0, canonical = 0, rc;
     char dir[600], path[700], err[512];
@@ -239,10 +251,14 @@ int main(int argc, char** argv) {
             sig[0] = argv[i + 1]; sig[1] = argv[i + 2]; sig[2] = argv[i + 3]; sig[3] = argv[i + 4];
             i += 4;
         }
+        else if (strcmp(a, "--eye-signal") == 0 && i + 4 < argc) {
+            esig[0] = argv[i + 1]; esig[1] = argv[i + 2]; esig[2] = argv[i + 3]; esig[3] = argv[i + 4];
+            i += 4;
+        }
         else if (strcmp(a, "--unsignal") == 0 && v) { unsig = v; i++; }
         else { usage(); return 2; }
     }
-    changes = (bind[0] != NULL) + (opt[0] != NULL) + (view[0] != NULL) + (sig[0] != NULL) + (unsig != NULL);
+    changes = (bind[0] != NULL) + (opt[0] != NULL) + (view[0] != NULL) + (sig[0] != NULL) + (esig[0] != NULL) + (unsig != NULL);
     if ((name && file) || (new_rig && changes) || changes > 1 || (do_list && (file || new_rig || changes))) {
         usage();
         return 2;
@@ -339,6 +355,35 @@ int main(int argc, char** argv) {
         s->per_count[0] = x;
         s->per_count[1] = y;
         s->device = strcmp(sig[3], "click") == 0 ? YRIG_DEVICE_CLICK : YRIG_DEVICE_ANY;
+        s->role[0] = '\0';   /* an eye signal's, which a raw mouse has not */
+        s->eye = 0;
+    }
+    if (esig[0]) {
+        int units = 0, eye = 0, k;
+        yrig_signal* s;
+        for (k = 1; k <= 5; k++)
+            if (strcmp(yrig_units_name(k), esig[3]) == 0) units = k;
+        for (k = 1; k <= 3; k++)
+            if (strcmp(yrig_eye_name(k), esig[2]) == 0) eye = k;
+        /* the role's checks are the read-back's (yrig_save_file()) */
+        if (!units || !eye || strlen(esig[1]) >= sizeof s->role) {
+            fprintf(stderr, "rigfile_profile: --eye-signal takes ROLE, TRACKER (a role of the profile), EYE (left, right or both) and "
+                            "UNITS (display_px or device)\n");
+            return 2;
+        }
+        s = yrig_add_signal(&g_p, esig[0]);
+        if (!s) {
+            fprintf(stderr, "rigfile_profile: cannot set \"%s\": a role is 1 to 31 of A-Z a-z 0-9 _ . -, and a profile has at most %d "
+                            "signals\n", esig[0], YRIG_MAX_SIGNALS);
+            return 2;
+        }
+        s->adapter = YRIG_ADAPTER_EYE;
+        s->units = units;
+        s->per_count[0] = s->per_count[1] = 1.0;
+        s->bounded = false;
+        s->device = YRIG_DEVICE_ANY;
+        snprintf(s->role, sizeof s->role, "%s", esig[1]);
+        s->eye = eye;
     }
     if (unsig && !yrig_remove_signal(&g_p, unsig)) {
         fprintf(stderr, "rigfile_profile: the profile has no signal \"%s\"\n", unsig);

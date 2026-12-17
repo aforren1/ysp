@@ -35,6 +35,16 @@
  * in place of the late value (tests: a report later than its bound).
  * --test-live-cap N (a real run): one poll holds N raw mouse samples, not
  * 8,192 (tests: a full buffer stops the session).
+ * --test-eye-mouse-hz N (a real run): the mouse emulation's sample rate,
+ * so a 2 kHz binocular tracker's load is measured with no tracker (tests:
+ * a gaze role's frame cost).
+ * --test-stall S (a real run, 0 < S <= 10): the frame loop sleeps S seconds
+ * once, at the first trial's tenth frame (tests: a gaze role's samples
+ * that the input bridge cannot hold stop the session).
+ * --test-eye-split S (a real run, 0 < S <= 1): each gaze sample's stamp S
+ * seconds early, as a tracker's clock map puts it before the push, and a
+ * poll's last right-eye sample held to the next poll (tests: a sample's
+ * two eyes that reach two polls are one sample of eye both).
  * --test-feed-each: each sample in its own ysig_feed(), its hits taken
  * before the next sample, in place of one ysig_feed_n() a poll (tests:
  * format 3.11 rule 4's check that both give the same results).
@@ -122,6 +132,9 @@ static int run_main(pl_args* ap, int argc, char** argv) {
         else if (!strcmp(s, "--test-record-late") && v) { a.record_late_ns = (int64_t)llround(atof(v) * 1e9); i++; }
         else if (!strcmp(s, "--test-record-delay") && v) { a.record_delay = atoi(v); i++; }
         else if (!strcmp(s, "--test-live-cap") && v) { a.live_cap = atoi(v); i++; }
+        else if (!strcmp(s, "--test-eye-mouse-hz") && v) { a.eye_mouse_hz = atoi(v); i++; }
+        else if (!strcmp(s, "--test-stall") && v) { a.stall_ns = (int64_t)llround(atof(v) * 1e9); if (a.stall_ns <= 0) a.stall_ns = -1; i++; }
+        else if (!strcmp(s, "--test-eye-split") && v) { a.eye_split_ns = (int64_t)llround(atof(v) * 1e9); if (a.eye_split_ns <= 0) a.eye_split_ns = -1; i++; }
         else if (!strcmp(s, "--test-feed-each")) a.feed_each = true;
         else if (!strcmp(s, "--trace-channels") && v) { a.trace_path = v; i++; }
         else if (!strcmp(s, "--rdk-buffer") && v) { a.rdk_buffer = atoi(v); i++; }
@@ -226,6 +239,18 @@ static int run_main(pl_args* ap, int argc, char** argv) {
     }
     if (a.live_cap && (a.sim || a.live_cap < 1 || a.live_cap > 8192)) {
         fprintf(stderr, "ysp_player: --test-live-cap is for a real run, 1 to 8192 samples\n");
+        return 2;
+    }
+    if (a.eye_mouse_hz && (a.sim || a.eye_mouse_hz < 1 || a.eye_mouse_hz > 2000)) {
+        fprintf(stderr, "ysp_player: --test-eye-mouse-hz is for a real run, 1 to 2000\n");
+        return 2;
+    }
+    if (a.stall_ns && (a.sim || a.stall_ns < 0 || a.stall_ns > 10000000000LL)) {
+        fprintf(stderr, "ysp_player: --test-stall is for a real run, more than 0 to 10 s\n");
+        return 2;
+    }
+    if (a.eye_split_ns && (a.sim || a.eye_split_ns < 0 || a.eye_split_ns > 1000000000LL)) {
+        fprintf(stderr, "ysp_player: --test-eye-split is for a real run, more than 0 to 1 s\n");
         return 2;
     }
     if (a.record_delay < 0 || a.record_delay > 8 || a.record_late_ns < 0) {

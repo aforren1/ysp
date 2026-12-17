@@ -8,8 +8,12 @@ v0.1.0 on 2026-11-07, v0.8.1 now; [sig.md](sig.md) is its manual). Step
 (`examples/response/trial_visuomotor.c`, `--pen`). Step 5 is
 ysp/experiment.h 0.3.0 and the player: format version 2 from player
 0.3.0, signal roles on a rig from 0.13.0 ([player.md](player.md)). Of
-step 7, gaze goes into a graph in C (`examples/eye/trial_fixation_check.c`),
-not in the player. Steps 6 and 8 are not built ([sig.md](sig.md), "Not
+step 7, gaze goes into a graph in C (`examples/eye/trial_fixation_check.c`)
+and, from 2026-12-16, into the player: the rig profile's `eye` adapter
+(ysp/rigfile.h 0.12.0) gives a gaze role an eye tracker role (player
+0.19.0; `tests/player/gaze` is 15.5's window, run with ysp/eye.h's mouse
+emulation, not with a tracker). The gamepad source is not built. Steps 6
+and 8 are not built ([sig.md](sig.md), "Not
 done"). Section 14 lists where the header
 differs from this draft and why; the sections below say so where they
 changed. Section 15 tests the designer-level components on paper. Read it with
@@ -806,8 +810,9 @@ were not decided.
 
 ## 13. Order of work
 
-State on 2026-12-16: steps 2 to 5 are built, and part of step 7 (the
-status line at the top of this page has the versions).
+State on 2026-12-16: steps 2 to 5 are built, and part of step 7 (gaze
+in the player, with no tracker on a rig yet; no gamepad source). The
+status line at the top of this page has the versions.
 
 1. Settle section 11's detector question and the name.
 2. The header with sources, `integrate`, `affine`, `select`, `join`,

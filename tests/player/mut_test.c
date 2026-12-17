@@ -371,12 +371,16 @@ static int run_shapes(void) {
     /* YPL_HZ: the simulated display's rate (a mutant's env); some 0.12.0
      * rules show only at 500 Hz, where a frame is shorter than the lateness */
     const char* hz = getenv("YPL_HZ");
-    char hzarg[64] = "";
+    /* YPL_ONLY: one case of player_test.py (a mutant's env), so a mutant
+     * that only one case can see does not run the whole suite */
+    const char* only = getenv("YPL_ONLY");
+    char hzarg[160] = "";
     ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1);
     int rc;
     if (n <= 0 || !repo || !bin) { printf("run_shapes needs YPL_REPO and YPL_BIN\n"); return 2; }
     self[n] = 0;
-    if (hz && *hz) snprintf(hzarg, sizeof hzarg, " --hz '%s'", hz);
+    if (hz && *hz) snprintf(hzarg, sizeof hzarg, " --hz '%.40s'", hz);
+    if (only && *only) snprintf(hzarg + strlen(hzarg), sizeof hzarg - strlen(hzarg), " --only '%.64s'", only);
     snprintf(cmd, sizeof cmd, "YPL_AS_PLAYER=1 python3 '%s/tests/player/player_test.py' --bin '%s' --player '%s'%s --out '%s/shapes' > '%s/shapes.txt' 2>&1; st=$?; grep -E 'FAIL|cases' '%s/shapes.txt' | head -12; exit $st", repo, bin, self, hzarg, workdir, workdir, workdir);
     rc = system(cmd);
     return WEXITSTATUS(rc);

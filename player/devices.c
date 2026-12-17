@@ -29,6 +29,14 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#if defined(_MSC_VER)
+#include <intrin.h>
+static long pl_xa_add(long* x, long v) { return _InterlockedExchangeAdd((volatile long*)x, v) + v; }
+static long pl_xa_ld(long* x) { return _InterlockedCompareExchange((volatile long*)x, 0, 0); }
+#else
+static long pl_xa_add(long* x, long v) { return __atomic_add_fetch(x, v, __ATOMIC_SEQ_CST); }
+static long pl_xa_ld(long* x) { return __atomic_load_n(x, __ATOMIC_SEQ_CST); }
+#endif
 
 /* player.h declares it only after ysp/eye.h, which it does not include */
 int pl_xdev_open_eye(pl_player* p, pl_role* r, yeye_desc* d);
@@ -73,6 +81,11 @@ struct pl_xdev {
     yeye_tracker* eye;          /* about 350 KB: allocated, not inline        */
     bool         eye_open;
     bool         feed_mouse;    /* the mouse emulation: the screen's mouse    */
+    float        mx, my;        /* ... its newest position (0.19.0)           */
+    bool         have_pos;
+    uint32_t     buttons;       /* ... YEYE_FEED_* of the buttons held        */
+    bool         feed_buttons;  /* ... and its buttons, for a gaze role only  */
+    pl_gate      gate;          /* the sink's way into the bridge             */
     yeye_stream  stream;
     yeye_sample* buf;
     int64_t      record_asked;  /* the last yeye_record_start() after a loss */
@@ -172,8 +185,61 @@ static void pl_xdev_sink(void* ctx, const yin_event* e) {
     r.kind = 1;
     r.aux = x->device;
     memcpy(r.u.bytes, (const unsigned char*)e + sizeof e->t, sizeof(yin_event) - sizeof e->t);
-    if (x->p->ring_open) (void)yrt_ring_push(&x->p->ring, &r);
-    (void)yscr_push_input(e);
+    /* a gaze sample (desc.gaze_events, for a gaze role) is in the role's
+     * stream already: as a row of events.csv it would be 4000 a second */
+    if (x->p->ring_open && !(e->kind == YIN_KIND_EYE && e->control == YIN_EYE_GAZE && e->type == YIN_SAMPLE))
+        (void)yrt_ring_push(&x->p->ring, &r);
+    if (pl_gate_enter(&x->gate)) {
+        (void)yscr_push_input(e);
+        pl_gate_leave(&x->gate);
+    }
+}
+
+/* A reader thread's push into the screen's input bridge, unless the gate
+ * is off: busy before the flag's read, so pl_gate_wait() sees either the
+ * push in progress or the flag before it */
+bool pl_gate_enter(pl_gate* g) {
+    pl_xa_add(&g->busy, 1);
+    if (!pl_xa_ld(&g->off)) return true;
+    pl_xa_add(&g->busy, -1);
+    return false;
+}
+
+void pl_gate_leave(pl_gate* g) { pl_xa_add(&g->busy, -1); }
+
+void pl_gate_off(pl_gate* g) { (void)pl_xa_add(&g->off, 1); }
+
+/* Up to wait_ns for the pushes in progress: a reader stuck inside one
+ * (SDL's lock held elsewhere) must not hold the close for ever */
+bool pl_gate_wait(pl_gate* g, int64_t wait_ns) {
+    int64_t end = yrt_now_ns() + wait_ns;
+    while (pl_xa_ld(&g->busy) != 0) {
+        if (yrt_now_ns() >= end) return false;
+        yrt_sleep_ns(YRT_US(100));
+    }
+    return true;
+}
+
+/* Before the screen closes: no reader thread (a tracker's, a VPixx
+ * device's, a box's) pushes into the input bridge any more, and none is
+ * inside a push. An early end (an error) closes the screen while the
+ * devices still run; a push into SDL's queue as SDL quits blocked on its
+ * lock for ever (a 2 kHz tracker's gaze events, the player 0.19.0's stall
+ * test), and yeye_close() waited on that thread. */
+void pl_xdev_quiet(pl_player* p) {
+    int i;
+    pl_gate_off(&p->dev_gate);
+    for (i = 0; p->roles && i < p->def->n_roles; i++)
+        if (p->roles[i].x) pl_gate_off(&p->roles[i].x->gate);
+    if (!pl_gate_wait(&p->dev_gate, PL_GATE_WAIT_NS))
+        fprintf(stderr, "ysp_player: a box device's reader is still inside a push to the input bridge after %.1f s; the screen closes anyway\n",
+                (double)PL_GATE_WAIT_NS / 1e9);
+    for (i = 0; p->roles && i < p->def->n_roles; i++) {
+        pl_xdev* x = p->roles[i].x;
+        if (x && !pl_gate_wait(&x->gate, PL_GATE_WAIT_NS))
+            fprintf(stderr, "ysp_player: the role '%s': its reader is still inside a push to the input bridge after %.1f s; the screen closes anyway\n",
+                    p->roles[i].def->name, (double)PL_GATE_WAIT_NS / 1e9);
+    }
 }
 
 bool pl_xdev_input_of(const yrt_event* r, yin_event* out) {
@@ -478,6 +544,9 @@ int pl_xdev_open_eye(pl_player* p, pl_role* r, yeye_desc* d) {
     /* the emulation's gaze is the screen's mouse (pl_xdev_input()) */
     if (d->backend == YEYE_BACKEND_MOUSE) {
         x->feed_mouse = true;
+        /* a gaze role's run: the buttons take the eyes away. Elsewhere a
+         * button is a response, and the stream keeps its gaze */
+        x->feed_buttons = d->gaze_events;
         p->xdev_feeds = true;
     }
     if (yeye_wait_running(x->eye, YRT_S(PL_EYE_WAIT_S)) < 0) {
@@ -509,11 +578,20 @@ int pl_xdev_open_eye(pl_player* p, pl_role* r, yeye_desc* d) {
 
 static int pl_eye_open(pl_player* p, pl_role* r) {
     yeye_desc d;
+    yeye_mouse_desc k;
     char err[400];
     memset(&d, 0, sizeof d);
     if (yrig_eye_desc(p->rig, r->def->name, &d, err, sizeof err) != YRIG_OK) {
         pl_fail(p, "the role '%s': %s", r->def->name, err);
         return -1;
+    }
+    /* every sample as an event too, for a gaze role's graph (0.19.0);
+     * off otherwise: the stream has every sample */
+    d.gaze_events = pl_v2_gaze_wanted(p, r->def->name);
+    memset(&k, 0, sizeof k);
+    if (d.backend == YEYE_BACKEND_MOUSE && p->args.eye_mouse_hz) {
+        k.rate_hz = p->args.eye_mouse_hz;
+        d.mouse = &k;   /* copied at the open */
     }
     return pl_xdev_open_eye(p, r, &d);
 }
@@ -650,13 +728,37 @@ int pl_xdev_frame(pl_player* p) {
 }
 
 /* The mouse emulation's gaze: the screen's mouse positions with their
- * times (ysp/eye.h, MOUSE), for a family that takes them. */
+ * times (ysp/eye.h, MOUSE), for a family that takes them. When a gaze role
+ * reads the role (0.19.0), a button held takes the eyes away, as in
+ * examples/eye/mouse_gaze.c: the right one closes them (a blink), the
+ * middle one puts them out of view, so a desk can lose the track that the
+ * role's signal_lost reads. Without a gaze role the buttons stay
+ * responses only: a right click would write a blink into the stream. */
 void pl_xdev_input(pl_player* p, const yin_event* in) {
     int i;
-    if (!p->xdev_feeds || in->kind != YIN_KIND_MOUSE || in->type != YIN_SAMPLE || in->control != YIN_AXIS_POSITION) return;
+    uint32_t bit = 0;
+    bool pos;
+    if (!p->xdev_feeds || in->kind != YIN_KIND_MOUSE) return;
+    pos = in->type == YIN_SAMPLE && in->control == YIN_AXIS_POSITION;
+    if (!pos) {
+        if (in->type != YIN_PRESS && in->type != YIN_RELEASE) return;
+        bit = in->control == 3 ? YEYE_FEED_BLINK : in->control == 2 ? YEYE_FEED_LOST : 0u;
+        if (!bit) return;
+    }
     for (i = 0; i < p->def->n_roles; i++) {
         pl_xdev* x = p->roles[i].x;
-        if (x && x->eye_open && x->feed_mouse) (void)yeye_mouse_feed(x->eye, in->x, in->y, in->t, 0);
+        if (!x || !x->eye_open || !x->feed_mouse || (!pos && !x->feed_buttons)) continue;
+        if (pos) {
+            x->mx = in->x;
+            x->my = in->y;
+            x->have_pos = true;
+        } else if (in->type == YIN_PRESS) {
+            x->buttons |= bit;
+        } else {
+            x->buttons &= ~bit;
+        }
+        /* with a flag the position is ignored; with none, it is needed */
+        if (x->have_pos || x->buttons) (void)yeye_mouse_feed(x->eye, x->mx, x->my, in->t, x->buttons);
     }
 }
 

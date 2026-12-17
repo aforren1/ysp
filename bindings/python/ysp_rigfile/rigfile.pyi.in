@@ -122,10 +122,12 @@ class _SignalBounds(TypedDict):
 class _Signal(TypedDict):
     adapter: Adapter
     units: Units
-    per_count: tuple[float, float]
-    device: SignalDevice
+    per_count: tuple[float, float] | None
+    device: SignalDevice | None
     bounds: _SignalBounds | None
     late: float | None
+    tracker: str | None
+    eye: Eye | None
 
 @final
 class Profile:
@@ -146,6 +148,7 @@ class Profile:
         bounds: _SignalBounds | None = None,
         late_s: float | None = None,
     ) -> None: ...
+    def set_eye_signal(self, role: str, tracker: str, eye: Eye, units: Units, late_s: float | None = None) -> None: ...
     def set_option(self, role: str, name: str, value: object, /) -> None: ...
     def remove_signal(self, role: str, /) -> bool: ...
     def units_factor(self, from_units: Units, to_units: Units, /) -> float: ...

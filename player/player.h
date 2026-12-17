@@ -44,7 +44,7 @@
 extern "C" {
 #endif
 
-#define PL_VERSION_STRING "0.18.0"
+#define PL_VERSION_STRING "0.19.0"
 /* The newest format version this player lowers (2: format part 3, in
  * v2.c). session.json's format_version is the definition's. */
 #define PL_FORMAT_VERSION 2
@@ -154,6 +154,12 @@ typedef struct pl_v2 pl_v2;          /* a template's version 2 runtime (v2.c) */
 typedef struct pl_v2_row pl_v2_row;  /* a row's version 2 cells (v2.c)        */
 
 typedef struct pl_player pl_player;
+
+/* A device sink's gate into the screen's input bridge (devices.c): the
+ * close shuts it before the screen goes, and waits for a push in progress
+ * (pl_xdev_quiet()). */
+typedef struct pl_gate { long off, busy; } pl_gate;
+#define PL_GATE_WAIT_NS 1500000000LL   /* the close's wait for one gate */
 
 /* --- values (2.2) ----------------------------------------------------- */
 
@@ -453,6 +459,11 @@ typedef struct pl_args {
     int64_t record_late_ns;    /* tests (--sim): every flip record's onset this much late */
     int record_delay;          /* tests (--sim): records handed on this many frames late */
     int live_cap;              /* tests (a real run): raw mouse samples one poll holds; 0 the default */
+    int eye_mouse_hz;          /* tests (a real run): the mouse emulation's
+                                * rate, 1 to 2000; 0 its default (1000)    */
+    int64_t eye_split_ns;      /* tests (a real run): gaze stamps this much
+                                * early, and a poll's last right eye goes to
+                                * the next poll; 0: off                     */
     int64_t plan_early_ns;     /* tests: a response's plan onset this much
                                 * before the timeline's (--sim)             */
     int   lose_code;           /* tests: the screen never writes the Nth code
@@ -460,6 +471,8 @@ typedef struct pl_args {
     int   hang_trial;          /* tests: the frame loop stops in session
                                 * trial hang_trial - 1 (the panic watchdog's
                                 * case); 0: never                          */
+    int64_t stall_ns;          /* tests (a real run): the frame loop sleeps
+                                * this long once, in the first trial       */
     const char* trace_path;    /* a test's view of every channel per frame  */
     int   rdk_buffer;          /* tests: an RDK's step buffer, to make it
                                 * flush often; 0 is PL_RDK_STEPS             */
@@ -789,6 +802,8 @@ struct pl_player {
     bool      checking;       /* stand-ins for the rig, the session, the
                                * screen and the audio device; no stderr     */
     bool      pack_reader;    /* entries come whole through a cursor       */
+    bool      stalled;        /* --test-stall ran                          */
+    pl_gate   dev_gate;       /* the boxes' sink (pl_xdev_quiet())         */
     const ycol_cal* check_cal; /* pl_check_desc.cal                        */
     pl_need*  needs; int n_needs, c_needs;
     int       at_obj;         /* the object the load is at (PL_OBJ_*)      */
@@ -886,6 +901,11 @@ int  pl_v2_poll_screen(pl_player* p, const yscr_frame* f);
 void pl_v2_feed_keys(pl_player* p);
 int  pl_v2_bind_wait(pl_player* p);
 int  pl_v2_sigrole_check(pl_player* p, const yexp_sigrole* r, char* msg, size_t cap);
+/* 0.19.0: the rig's eye signals against the definition's device roles,
+ * before a device or the screen opens; whether an eye signal reads the
+ * device role (its tracker sends gaze events, devices.c) */
+int  pl_v2_eye_roles(pl_player* p);
+bool pl_v2_gaze_wanted(const pl_player* p, const char* role);
 int  pl_v2_response(pl_player* p, const yrsp_result* r, const yscr_frame* f);
 void pl_v2_on_onset(pl_player* p, const ytl_event* e, int stim);
 int  pl_v2_step_ops(pl_player* p, const yexp_step* s, ytl_op* ops, int c, int cap);
@@ -971,6 +991,11 @@ bool pl_xdev_mark_of(const yrt_event* r, int64_t* t0, int64_t* t1, int64_t* t_ns
 int  pl_xdev_frame(pl_player* p);
 void pl_xdev_input(pl_player* p, const yin_event* in);
 int  pl_xdev_end(pl_player* p);
+void pl_xdev_quiet(pl_player* p);
+bool pl_gate_enter(pl_gate* g);   /* true: push, then pl_gate_leave() */
+void pl_gate_leave(pl_gate* g);
+void pl_gate_off(pl_gate* g);
+bool pl_gate_wait(pl_gate* g, int64_t wait_ns);   /* false: still busy */
 void pl_xdev_close(pl_player* p, pl_role* r);
 /* -1: take r as it is; 0: r is held or used; 1: take *ready now */
 int  pl_xdev_out_hold(pl_player* p, const yrt_event* r, yrt_event* ready);

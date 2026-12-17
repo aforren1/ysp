@@ -360,6 +360,48 @@ with bounds and `late_s` (ysp.rigfile 0.6.0.1).
 The player (0.13.0) reads `signals`: docs/player.md, "How-to: run a
 version 2 definition with signal roles on a rig".
 
+## How-to: read an eye tracker's gaze into a gaze role
+
+A version 2 definition with a role of type `gaze` (experiment_format.md
+3.5, signal_spec.md 15.5) reads an eye tracker. The tracker is a role of
+the profile's `roles` (the previous how-tos); the eye adapter (ysp/rigfile.h
+v0.12.0) says which tracker role and which eye feed the gaze role.
+
+1. Bind the tracker:
+   `rigfile_profile --bind tracker eyelink eyelink:100.1.1.1`, or
+   `--bind tracker mouse mouse:` for ysp/eye.h's mouse emulation.
+2. Choose the units. `display_px` is for EyeLink, the mouse emulation
+   and the webcam: the program sets the tracker's screen coordinates to
+   the display's mode, so its gaze is in display pixels (the player 0.19.0
+   does not open a webcam role yet). Pupil Neon and
+   Pupil Core give gaze in the scene camera's units: give `device`.
+3. Choose the eye: `left`, `right`, or `both` (the mean of the eyes that
+   one sample has; one eye when the other is lost).
+4. Set the signal:
+   `rigfile_profile --eye-signal eye tracker both display_px`.
+5. Give `late_s`: edit the file. A tracker's samples come over its link
+   and a reader thread, and the player takes no default for a tracker
+   (docs/player.md, "Where each bound comes from"). For the mouse
+   emulation it takes 4 ms.
+
+The signal in the file:
+
+```json
+"signals": {
+  "eye": { "adapter": "eye", "eye": "both", "late_s": 0.006, "role": "tracker", "units": "display_px" }
+}
+```
+
+An eye signal has no `per_count`, `bounds` or `device`: the profile
+refuses them. The profile refuses a `role` that is not an eye tracker
+role (eyelink, pupil_neon, pupil_core, mouse, webcam). `yrig_remove()`
+refuses the tracker role while a signal reads it, and `yrig_bind()`
+refuses to bind it to a family that is not an eye tracker. In Python,
+`Profile.set_eye_signal("eye", "tracker", Eye.BOTH, Units.DISPLAY_PX,
+late_s=0.006)` does the same (ysp.rigfile 0.12.0.0).
+
+The player (0.19.0) reads it: docs/player.md, "Gaze roles on a rig".
+
 ## How-to: open a role's device from the profile
 
 ```c
@@ -857,6 +899,24 @@ on two EyeLink rigs with other illuminator or filter settings.
 | The glue | `yrig_eye_desc()` sets `desc.commands` and `desc.eyelink_restore`, NULL when the role states none. Built against `ysp/eye.h` before v0.8.0, it refuses a role that states one | NULL, so a desc reused from another role's open does not keep that role's commands |
 | Version | Minor (0.11.0) | `yrig_eye` grows, and the format takes two new options. A profile without them writes and hashes as in v0.10.1; a v0.10.1 reader refuses them (an unknown key). `ysp-rigfile` 0.11.0.0, MEX `ysp_rigfile` 2.5.0 |
 | The option's name after `ysp/eye.h` v0.8.0 | The option stays `restore`, and so does `yrig_eye.restore`; the glue sets `desc.eyelink_restore`. The bindings' desc follows the eye bindings: `desc()["eyelink_restore"]` (`ysp-rigfile` 0.11.1.0), the MEX `'desc'` field `eyelink_restore` (`ysp_rigfile` 3.0.0); `role()['eye']['restore']` and `info`'s `eye.restore` keep the option's name. Patch (0.11.1): a code change only, no layout or format change | The option sits on an `eyelink` role, so its name needs no backend. The desc is the eye binding's open arguments, which carry the backend in the name (docs/eye.md, "Decisions") |
+
+### The eye adapter (`ysp/rigfile.h` v0.12.0, 2026-12-16)
+
+A gaze role (experiment_format.md 3.5) had no adapter: the profile's
+`signals` knew `raw_mouse` only, and the player refused a gaze role on a
+rig. signal_spec.md 15.5 (a gaze-contingent window) needs one.
+
+| Question | Decision | Why |
+|---|---|---|
+| Where the tracker is | The signal names a role of `roles` (`"role": "tracker"`); that role binds the tracker | The tracker is a device with a key, options, a clock and a file. One place says which tracker the rig has; the signal says only which of its samples a gaze role reads |
+| Units | `display_px` or `device` only | The program sets EyeLink's and the mouse emulation's screen coordinates to the display's mode, so their gaze is display px. Pupil gaze is in the scene camera's units; a map to the display is a calibration the profile does not hold. cm and deg come from px through `view`, in the program, as for a raw mouse |
+| Scale | None: no `per_count`, `bounds` or `device` (each refused by field) | A tracker's px are the display's; a scale would be a calibration error. A click binds a mouse, not a tracker |
+| The eye | `left`, `right` or `both`, required; `YRIG_EYE_*` is ysp/input.h's `YIN_EYE_*` plus 1 | `both` is the fixation check's usual input. With no default, a profile cannot read one eye in silence |
+| `late_s` | As for a raw mouse: 0 to 1 s, optional | The program's bound for complete input. A tracker's link differs by model and host, so the program decides the default (none for a real tracker) |
+| The roles' order | The reader reads `roles` before `signals` | The check that the role is an eye tracker needs `roles`; a JSON object has no order, so the reader does not depend on the text's |
+| Remove and bind | `yrig_remove()` refuses the role; `yrig_bind()` to a family that is not an eye tracker returns `YRIG_ERR_FORMAT` | A profile that the program changed must load again (json_fuzz target 2's rule) |
+| Storage | `yrig_signal` grows at its end: `role[32]`, `eye`. `yrig_profile` 112,840 to 113,480 bytes (GCC 12, x86-64) | Fixed size, no allocation, as the rest of the profile |
+| Version | Minor (0.12.0) | A struct grows and the format takes a new adapter. A profile with no eye signal writes and hashes as in v0.11.1; a v0.11.1 reader refuses `"adapter": "eye"` by name. `ysp-rigfile` 0.12.0.0, MEX `ysp_rigfile` 3.1.0 |
 
 ### Open, close and the wait for RUNNING (v0.3.0)
 
@@ -1471,16 +1531,32 @@ reach `ysp/eye.h` and the fake libeyelink_core only; no tracker.
 | MEX `ysp_rigfile` 2.5.0 | `test_mex_rigfile.m` passes in Octave 7.3 (77 checks; `ysp_eye` built, `ysp_device` and `ysp_dpx` not). MATLAB R2024a not run: it asks for a MathWorks sign-in here |
 | v0.11.1 (2026-12-16) | The glue sets `desc.eyelink_restore` (ysp/eye.h v0.8.0). `test_rigfile` 2124 checks, `test_rigfile_eye` 44, the compile checks pass. `rig-229` (its anchor holds the new field) and `rig-231` (new: the eye.h gate one minor too high) killed. `ysp.rigfile` 0.11.1.0 30 pass (CPython 3.12, with `ysp.eye` 0.8.0); MEX `ysp_rigfile` 3.0.0 77 checks in Octave 7.3. MATLAB not run |
 
+### The eye adapter (v0.12.0)
+
+On 2026-12-16, GCC 12.2 on Debian 12 (Linux 6.11, x86-64, Core
+i5-14500). Files only; the player's runs are in docs/player.md, "Gaze
+roles on a rig".
+
+| Check | Result |
+|---|---|
+| `tests/adapt/rigfile_test.c` (`check_eye_signals()`) | 2225 checks pass as C11 -O2 and as C++17; 2226 under ASan and UBSan (`setarch -R`; one check depends on the working folder). Four signals (eye both on a mouse role, eye left with `late_s` on an eyelink role, a raw mouse, eye right in `device` units): the block's exact bytes and a hash; parsed back to the same values and hash; a hand edit in another spelling gives the same hash; signals before roles in the text read the same. Refused by field: no `role`, no `eye`, an unknown eye, `per_count`, `bounds` and `device` on an eye signal, `role` and `eye` on a raw mouse, units `display_cm`, `display_deg` and `workspace_cm`, a role that is not in `roles`, a role of a box, lsl and dpx family; taken on each of the five eye tracker families. `yrig_remove()` refuses the tracker role, `yrig_bind()` refuses a box family on it and takes another tracker family. In memory: an eye signal with bounds, a click device, no role or an eye of 0 or 4, and a raw mouse with a role or an eye, are not written. 20,000 random edits of the profile: each valid one canonical and stable |
+| Compile checks (`tests/compile/rigfile.c`, `.cpp`) | A v0.12.0 block: `yrig_eye_name()` in the table, an eye signal on a `mouse` role hashed, `yrig_remove()` of that role refused until the signal goes. Pass as C and C++17 |
+| `rigfile_profile --eye-signal` | Written, shown and hashed; a role that is not in `roles` refused by the save's read-back (exit 1); `--signal` on that role makes it a raw mouse again |
+| Fuzzing | Seeds `profile12` (two eye signals and a raw mouse) and `profile12_box` (a box key on the tracker role) for target 2 of `tests/fuzz/json_fuzz.c`; the 34 seeds and 20,000 random mutations of `profile12` replay clean under ASan and UBSan. No libFuzzer run: no clang here |
+| Mutants (`tests/mutate/rigfile.toml`) | `rig-232` to `rig-248`: 17 of 17 killed. The anchors of `rig-56`, `rig-69` and `rig-75` moved; killed. The whole list: 239 killed, 3 skipped (macOS), and `rig-46` to `rig-51` survive on Linux as before (Windows code with no `platform`) |
+| `ysp.rigfile` 0.12.0.0 | `test_eye_signals`: `set_eye_signal()`, the refusals with the reader's message, `signals` with `tracker` and `eye`, the bind and remove rules, `set_signal()` making an eye signal a raw mouse again (it clears `role` and `eye`). 31 pass (CPython 3.12, Linux); `gen_stubs.py --check` and stubtest clean |
+| MEX `ysp_rigfile` 3.1.0 | `test_mex_rigfile.m` 75 checks pass in Octave 7.3 (the bind of a role an eye signal reads gives its own message; `'remove'` of it false) (`ysp_device`, `ysp_eye`, `ysp_dpx` not built). MATLAB R2024a did not start here (error 5201, its licensing service) |
+
 ## Bindings
 
 `ysp/device.h` and `ysp/rigfile.h` have Python and MATLAB/Octave bindings
 (2026-10-25): the distributions `ysp-device` 0.5.1 (`ysp.device`) and
 `ysp-rigfile` 0.5.1 (`ysp.rigfile`; 0.6.0.1 since 2026-11-16, with the
 signal adapters; 0.7.0 since 2026-12-13, with the eye tracker and VPixx
-roles; 0.8.0.0 since 2026-12-14, with the mouse and webcam roles; 0.8.0.1 since 2026-12-15, a webcam role's `desc()`; 0.9.0.0 since 2026-12-15, an EyeLink role's `edf`; 0.11.0.0 since 2026-12-16, the `commands` and `restore` lists; 0.11.1.0 the same day, `desc()`'s `eyelink_restore`), and the MEX functions `ysp_device` 1.0.1 and
+roles; 0.8.0.0 since 2026-12-14, with the mouse and webcam roles; 0.8.0.1 since 2026-12-15, a webcam role's `desc()`; 0.9.0.0 since 2026-12-15, an EyeLink role's `edf`; 0.11.0.0 since 2026-12-16, the `commands` and `restore` lists; 0.11.1.0 the same day, `desc()`'s `eyelink_restore`; 0.12.0.0 the same day, `set_eye_signal()`), and the MEX functions `ysp_device` 1.0.1 and
 `ysp_rigfile` 1.0.0 (1.1.0 since 2026-11-16: `info.signals`; 1.2.0 since
 2026-12-13: a role's `eye` and `dpx`, `'set_option'`; 2.2.0 since
-2026-12-14: the mouse and webcam roles; 2.3.0 since 2026-12-15: a webcam role's `'desc'`; 2.4.0 since 2026-12-15: `eye.edf`; 2.5.0 since 2026-12-16: `eye.commands` and `eye.restore`; 3.0.0 the same day: `'desc'`'s `eyelink_restore`). Since 2026-12-14,
+2026-12-14: the mouse and webcam roles; 2.3.0 since 2026-12-15: a webcam role's `'desc'`; 2.4.0 since 2026-12-15: `eye.edf`; 2.5.0 since 2026-12-16: `eye.commands` and `eye.restore`; 3.0.0 the same day: `'desc'`'s `eyelink_restore`; 3.1.0 the same day: `info.signals`' `tracker` and `eye`). Since 2026-12-14,
 `ysp-device` 0.5.2.1, `ysp-rigfile` 0.7.0.1 and the MEX `ysp_device` 2.0.0
 and `ysp_rigfile` 2.0.0 use one spelling for each enum value
 (docs/bindings.md, "One way: enums"; the decision below). The user is a PsychoPy or Psychtoolbox experiment:
@@ -1497,7 +1573,7 @@ reference.
 | Binding | Surface |
 |---|---|
 | `ysp.device` | `Device` (open, `wait_running`, `poll`, `wait`, `clear`, `pending`, `set`, `pulse`, `mark`, `last_out`, `stats`, `source`, `state`, `error`, `close`), `Rule` (`arm`, `window`, `disarm`, `info`, `fires`, `close`), `Sim`, `Event`, `now`, `list_ports`, `key_match`, `roles`, the enums `State`, `ErrorCode` and `OutFlag`, and `MAX_ROLES`. `Family` comes from `ysp.box`, `Kind` and `Tier` from `ysp.input` (0.5.2.1) |
-| `ysp.rigfile` | `load`, `load_file`, `parse`, `dir`, `path`, `Profile` (`notes`, `roles`, `role`, `desc`, `source`, `display`, `view`, `ppd`, `signals`, `text`, `hash`, `bind`, `remove`, `set_view`, `clear_view`, `set_signal`, `remove_signal`, `set_option`, `units_factor`, `save`, `save_file`); `role()` gives `eye` and `dpx` (0.7.0), `set_option()` (0.7.0); the enums `Family` (the families other headers open), `Check`, `ErrorCode`, `Units`, `SignalDevice`, `Adapter`, and `FORMAT`, `MAX_ROLES` (0.7.0.1). `desc()` gives `ysp.eye.Tracker`'s arguments for an eye role and `ysp.dpx.Dpx`'s for a dpx role (0.7.0.1) |
+| `ysp.rigfile` | `load`, `load_file`, `parse`, `dir`, `path`, `Profile` (`notes`, `roles`, `role`, `desc`, `source`, `display`, `view`, `ppd`, `signals`, `text`, `hash`, `bind`, `remove`, `set_view`, `clear_view`, `set_signal`, `set_eye_signal`, `remove_signal`, `set_option`, `units_factor`, `save`, `save_file`); `role()` gives `eye` and `dpx` (0.7.0), `set_option()` (0.7.0), `set_eye_signal()` and the enum `Eye` (0.12.0.0); the enums `Family` (the families other headers open), `Check`, `ErrorCode`, `Units`, `SignalDevice`, `Adapter`, and `FORMAT`, `MAX_ROLES` (0.7.0.1). `desc()` gives `ysp.eye.Tracker`'s arguments for an eye role and `ysp.dpx.Dpx`'s for a dpx role (0.7.0.1) |
 | `ysp_device`, `ysp_rigfile` (MEX) | The same commands, with handles; `ysp_rigfile('desc', p, role)` is the struct that `ysp_device('open', ...)` takes, or for an eye or dpx role the one `ysp_eye('open', ...)` or `ysp_dpx('open', ...)` takes (`ysp_rigfile` 2.0.0). `ysp_device` 2.0.0: enums are names in and out; `'constants'` has only `Kind`, `EventType`, `EventFlag`, `Tier` and `MAX_ROLES`. `ysp_rigfile` 1.1.0: `info.signals` (read only; no setters yet). 1.2.0: a role's `eye` and `dpx` structs (`[]` off those families), `'bind'` with their families, `'set_option'`. 2.0.0: names in and out (family, check, kind, tier, clock, pixel_mode, model), no `family_id`, `*_name` fields or `'check_name'` |
 
 ### Decisions

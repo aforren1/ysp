@@ -79,9 +79,9 @@ typedef struct {
 
 /* ---- enums ------------------------------------------------------------------ */
 
-enum { RG_FAMILY, RG_CHECK, RG_ERR, RG_UNITS, RG_SIGDEV, RG_ADAPTER, RG_BOX_FAMILY, RG_KIND, RG_TIER, RG_N_ENUMS };
+enum { RG_FAMILY, RG_CHECK, RG_ERR, RG_UNITS, RG_SIGDEV, RG_ADAPTER, RG_EYE, RG_BOX_FAMILY, RG_KIND, RG_TIER, RG_N_ENUMS };
 static const ysp_enum* const rg_sets[RG_N_ENUMS] = { &yrb_family, &yrb_check, &yrb_err, &yrb_units, &yrb_sigdev,
-                                                     &yrb_adapter, &ysp_box_family, &ysp_input_kind, &ysp_input_tier };
+                                                     &yrb_adapter, &yrb_eye, &ysp_box_family, &ysp_input_kind, &ysp_input_tier };
 static ysp_penum rg_enum[RG_N_ENUMS];
 
 /* ysp.eye's and ysp.dpx's classes, imported at the first eye or dpx role:
@@ -526,6 +526,12 @@ static PyObject* Profile_bind(PyObject* self, PyObject* args) {
     if (ysp_penum_arg(&rg_enum[is_box ? RG_BOX_FAMILY : RG_FAMILY], fam_o, "family", &fam) < 0) return NULL;
     rc = yrig_bind(p, role, fam, key);
     if (rc == YRIG_ERR_FULL) return rg_fail(rc, "bind: the profile has 32 roles (YRIG_MAX_ROLES)");
+    if (rc == YRIG_ERR_FORMAT) {
+        int i;
+        for (i = 0; i < p->n_signals; i++)
+            if (p->signal[i].adapter == YRIG_ADAPTER_EYE && strcmp(p->signal[i].role, role) == 0)
+                return rg_fail(rc, "bind: an eye signal reads the role: an eye tracker family only, or remove the signal first");
+    }
     if (rc != YRIG_OK)
         return rg_fail(rc, "bind: a role name of 1 to 31 of A-Z a-z 0-9 _ . -, a key below 160 bytes "
                            "of UTF-8 without a control character (an lsl key: no field, %XX decoded, with a control byte or both ' and "
@@ -670,11 +676,68 @@ static PyObject* Profile_set_signal(PyObject* self, PyObject* args, PyObject* kw
     s->lo[0] = lo[0]; s->lo[1] = lo[1];
     s->hi[0] = hi[0]; s->hi[1] = hi[1];
     s->late_ns = late_ns;
+    /* an eye signal made a raw mouse: the reader refuses its role and eye */
+    s->role[0] = '\0';
+    s->eye = 0;
     /* refused now, with the reader's message, not at the next save */
     if (rg_check(p, err, sizeof err) < 0) {
         if (existed) *s = old;
         else yrig_remove_signal(p, role);
         PyErr_Format(PyExc_ValueError, "set_signal: %s", err);
+        return NULL;
+    }
+    Py_RETURN_NONE;
+}
+
+/* An eye adapter (rigfile.h v0.12.0): the same check as set_signal(). */
+static PyObject* Profile_set_eye_signal(PyObject* self, PyObject* args, PyObject* kwds) {
+    static char* kw[] = { "role", "tracker", "eye", "units", "late_s", NULL };
+    const char *role, *tracker;
+    PyObject *eye_o, *units_o, *late = Py_None;
+    yrig_profile* p = rg_prof(self);
+    yrig_signal old, *s;
+    int u = 0, eye = 0, existed;
+    int64_t late_ns = -1;
+    char err[512];
+    if (!p || !PyArg_ParseTupleAndKeywords(args, kwds, "ssOO|O", kw, &role, &tracker, &eye_o, &units_o, &late)) return NULL;
+    if (ysp_penum_arg(&rg_enum[RG_EYE], eye_o, "eye", &eye) < 0 || ysp_penum_arg(&rg_enum[RG_UNITS], units_o, "units", &u) < 0)
+        return NULL;
+    if (late != Py_None) {
+        double sec = PyFloat_AsDouble(late);
+        if (PyErr_Occurred()) return NULL;
+        if (!(sec >= 0.0 && sec <= 1.0)) {
+            PyErr_SetString(PyExc_ValueError, "set_eye_signal: late_s is 0 to 1 (seconds) or None");
+            return NULL;
+        }
+        late_ns = (int64_t)llround(sec * 1e9);
+    }
+    /* the struct holds 31 bytes: a longer name is not a role's, and the
+     * reader's message says so */
+    if (strlen(tracker) > 31) {
+        PyErr_Format(PyExc_ValueError, "set_eye_signal: tracker \"%.40s\" is not a role name (1 to 31 of A-Z a-z 0-9 _ . -)", tracker);
+        return NULL;
+    }
+    existed = yrig_find_signal(p, role) != NULL;
+    s = yrig_add_signal(p, role);
+    if (!s) {
+        PyErr_Format(RgError, "set_eye_signal: \"%.40s\" is not a role name (1 to 31 of A-Z a-z 0-9 _ . -), or the profile has %d signals",
+                     role, YRIG_MAX_SIGNALS);
+        return NULL;
+    }
+    old = *s;
+    s->adapter = YRIG_ADAPTER_EYE;
+    s->units = u;
+    s->device = YRIG_DEVICE_ANY;
+    s->per_count[0] = s->per_count[1] = 1.0;
+    s->bounded = false;
+    s->lo[0] = s->lo[1] = s->hi[0] = s->hi[1] = 0.0;
+    s->late_ns = late_ns;
+    snprintf(s->role, sizeof s->role, "%s", tracker);
+    s->eye = eye;
+    if (rg_check(p, err, sizeof err) < 0) {
+        if (existed) *s = old;
+        else yrig_remove_signal(p, role);
+        PyErr_Format(PyExc_ValueError, "set_eye_signal: %s", err);
         return NULL;
     }
     Py_RETURN_NONE;
@@ -734,14 +797,28 @@ static PyObject* Profile_get_signals(PyObject* self, void* c) {
     if (!p || !(d = PyDict_New())) return NULL;
     for (i = 0; i < p->n_signals; i++) {
         const yrig_signal* s = &p->signal[i];
+        bool eye = s->adapter == YRIG_ADAPTER_EYE;
         PyObject* b = s->bounded ? Py_BuildValue("{s:N,s:N}", "lo", rg_pair(s->lo), "hi", rg_pair(s->hi)) : (Py_INCREF(Py_None), Py_None);
         PyObject* late = s->late_ns >= 0 ? rg_s(s->late_ns) : (Py_INCREF(Py_None), Py_None);
-        PyObject* v = b && late ? Py_BuildValue("{s:N,s:N,s:N,s:N,s:N,s:N}", "adapter",
-                                                ysp_penum_out(&rg_enum[RG_ADAPTER], s->adapter), "units",
-                                                ysp_penum_out(&rg_enum[RG_UNITS], s->units), "per_count",
-                                                rg_pair(s->per_count), "device", ysp_penum_out(&rg_enum[RG_SIGDEV], s->device),
-                                                "bounds", b, "late", late)
-                                : NULL;
+        /* an eye signal has no scale and no mouse; a raw mouse no tracker */
+        PyObject* pc = eye ? (Py_INCREF(Py_None), Py_None) : rg_pair(s->per_count);
+        PyObject* dev = eye ? (Py_INCREF(Py_None), Py_None) : ysp_penum_out(&rg_enum[RG_SIGDEV], s->device);
+        PyObject* tr = eye ? PyUnicode_FromString(s->role) : (Py_INCREF(Py_None), Py_None);
+        PyObject* ey = eye ? ysp_penum_out(&rg_enum[RG_EYE], s->eye) : (Py_INCREF(Py_None), Py_None);
+        PyObject* v = NULL;
+        /* Py_BuildValue() takes the N references, on failure too */
+        if (b && late && pc && dev && tr && ey)
+            v = Py_BuildValue("{s:N,s:N,s:N,s:N,s:N,s:N,s:N,s:N}", "adapter", ysp_penum_out(&rg_enum[RG_ADAPTER], s->adapter), "units",
+                              ysp_penum_out(&rg_enum[RG_UNITS], s->units), "per_count", pc, "device", dev, "bounds", b, "late", late,
+                              "tracker", tr, "eye", ey);
+        else {
+            Py_XDECREF(b);
+            Py_XDECREF(late);
+            Py_XDECREF(pc);
+            Py_XDECREF(dev);
+            Py_XDECREF(tr);
+            Py_XDECREF(ey);
+        }
         if (!v || PyDict_SetItemString(d, s->name, v) < 0) {
             Py_XDECREF(v);
             Py_DECREF(d);
@@ -885,7 +962,9 @@ static PyGetSetDef Profile_getset[] = {
     { "ppd", Profile_get_ppd, NULL, "Pixels per degree at the screen's center from view; 0 without one.", NULL },
     { "signals", Profile_get_signals, NULL,
       "dict {role: dict}: each signal role's adapter (an Adapter), units (Units), per_count (x, y), device "
-      "(SignalDevice), bounds ({'lo': (x, y), 'hi': (x, y)} or None) and late (seconds or None) (SIGNALS).", NULL },
+      "(SignalDevice), bounds ({'lo': (x, y), 'hi': (x, y)} or None), late (seconds or None), tracker (the eye "
+      "tracker's role) and eye (an Eye) (SIGNALS). A raw mouse has tracker and eye None; an eye signal has "
+      "per_count, device and bounds None.", NULL },
     { "text", Profile_get_text, NULL, "The canonical JSON text (yrig_write).", NULL },
     { "hash", Profile_get_hash, NULL, "The SHA-256 of the canonical text, hex: name it in the data file's header.", NULL },
     { NULL }
@@ -922,7 +1001,9 @@ static PyMethodDef Profile_methods[] = {
       "Bind a role (added when new) to a device; drops its latency and bounds, which belonged to the old device, "
       "and options of another family. family: a ysp.box.Family, or a Family (lsl, eyelink, pupil_neon, "
       "pupil_core, dpx, mouse, webcam)." },
-    { "remove", Profile_remove, METH_VARARGS, "remove($self, role, /)\n--\n\nRemove a role; whether it was there." },
+    { "remove", Profile_remove, METH_VARARGS,
+      "remove($self, role, /)\n--\n\nRemove a role; True when it was there and went, False when there was none or an eye "
+      "signal reads it (remove or change that signal first)." },
     { "set_view", (PyCFunction)(void (*)(void))Profile_set_view, METH_VARARGS | METH_KEYWORDS,
       "set_view($self, /, distance_mm, width_mm, width_px)\n--\n\nThe viewing geometry. It changes the hash." },
     { "clear_view", Profile_clear_view, METH_NOARGS, "clear_view($self, /)\n--\n\nNo viewing geometry." },
@@ -931,6 +1012,11 @@ static PyMethodDef Profile_methods[] = {
       "A raw mouse adapter for the signal role (added when new). units: a Units; per_count a number or (x, y); "
       "device a SignalDevice; bounds {'lo': (x, y), 'hi': (x, y)}. Raises ValueError, and changes nothing, for a "
       "value the file refuses (0, a range, ANY beside another mouse)." },
+    { "set_eye_signal", (PyCFunction)(void (*)(void))Profile_set_eye_signal, METH_VARARGS | METH_KEYWORDS,
+      "set_eye_signal($self, /, role, tracker, eye, units, late_s=None)\n--\n\n"
+      "An eye adapter for the gaze signal role (added when new): the gaze of the role tracker, an eye tracker "
+      "role of this profile. eye: an Eye; units: Units.DISPLAY_PX or Units.DEVICE. Raises ValueError, and changes "
+      "nothing, for a value the file refuses (no such role, not an eye tracker, other units)." },
     { "set_option", Profile_set_option, METH_VARARGS,
       "set_option($self, role, name, value, /)\n--\n\n"
       "One option of the role, value as in the file: set_option('eye', 'clock', 'sdk'), set_option('io', 'din', "

@@ -1,21 +1,27 @@
 # Devices: specification draft
 
-Status: draft for review, 2026-10-08; decisions in section 16. Steps 1
-to 3 of section 14.2 are built: `ysp/rt.h` v0.6.0 and v0.7.0 (the fit,
-the per-user folders), `ysp/input.h` v0.3.0, `ysp/response.h` v0.1.4,
-`ysp/box.h` v0.1.0 and v0.2.0 (outputs), `ysp/device.h` v0.1.0 and v0.2.0
-(outputs, the trigger channel, roles), `firmware/ysp_line/`,
-`examples/device/photodiode_check.c`, `out_latency.c` and
-`trigger_flip.c` (docs/rt.md, docs/box.md, docs/device.md). The rig
-profile (section 11.2) was decided on 2026-10-09 and is built:
-`ysp/rigfile.h` v0.1.0 on the strict JSON reader `ysp/json.h` v0.1.0. Step
-4 of section 14.2 (LSL) is built on 2026-10-09: `ysp/net.h` v0.1.0 and
-`ysp/rigfile.h` v0.2.0 (family `lsl`) (docs/net.md). Step 6's eye
-trackers are built on 2026-12-13: `ysp/eye.h` v0.1.0 with the EyeLink,
-Pupil Labs Neon and Pupil Labs Core backends (docs/eye.md). The rest is
-not built. No device in this document was attached to the
-development machine, and no timing number in it was measured on a device
-here. A number from another source carries its
+Status: draft for review, 2026-10-08; decisions in section 16. State on
+2026-12-17, by the steps of section 14.2: step 1 is `ysp/rt.h` (the fit;
+v0.12.0 now), `ysp/input.h` (v0.7.0) and `ysp/response.h` (v0.9.0).
+Steps 2 and 3 are `ysp/device.h` (v0.6.1) and `ysp/box.h` (v0.3.1):
+inputs, outputs, the trigger channel, roles, `firmware/ysp_line/` and
+the tools in `examples/device/` (docs/device.md, docs/box.md); the
+`ysp/screen.h` match key (decision 11) is not built. The rig profile
+(section 11.2) is `ysp/rigfile.h` (v0.1.0 on 2026-10-09, v0.12.0 now) on
+`ysp/json.h` (v0.2.1); its signal block has a raw mouse adapter (v0.6.0)
+and an eye adapter (v0.12.0). Step 4 is `ysp/net.h` (v0.4.0, LSL;
+docs/net.md). Step 5 is not built. Of step 6: `ysp/eye.h` (v0.8.1;
+EyeLink, Pupil Labs Neon and Core, the mouse emulation and a webcam
+backend; docs/eye.md), audio capture and the voice key in `ysp/audio.h`
+(v0.9.1), and `ysp/dpx.h` (v0.2.1, VPixx); Tobii, DAQ glue and
+`ysp/hid.h` (designed in hid_design.md) are not built. docs/status.md
+has each header's state. One device was attached: a Teensy 4.0 echo
+board on native USB, which ran `ysp/serial.h` and `ysp/device.h`'s
+host-timed outputs on the Windows 11 laptop, the Linux desktop and the
+M2 Mac mini (docs/status.md, "Verified on hardware"). No photodiode,
+response box, trigger box, LabStreamer, eye tracker or VPixx device was
+attached, and no timing number in this document was measured on a
+device. A number from another source carries its
 source. "Unverified" marks a statement that was not checked against a
 primary source (a manual, a specification or source code). Research
 notes: `C:\tmp\psy-work\devices\`.
@@ -786,7 +792,9 @@ the role's units, `late_s`, and the profile's hash.
   (docs/player.md, "What a real-window run needs next").
 - Later presets: `pen` (needs pen events from ysp/screen.h, which it
   does not deliver yet), a stream sample (signal_spec 5.5, not read
-  yet), an absolute pointer. A stable mouse key (the USB location on
+  yet), an absolute pointer. The `eye` preset is built (ysp/rigfile.h
+  0.12.0, the player 0.19.0, 2026-12-16; docs/device.md, "The eye
+  adapter"); a map of Pupil gaze to the display is not. A stable mouse key (the USB location on
   each OS) as a third `device` value, for unattended sessions. The
   calibration procedure of signal_spec 5.5.
 

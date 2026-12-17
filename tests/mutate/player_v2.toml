@@ -836,7 +836,7 @@ name = "complete-to without the newest stamp"
 test = "player"
 count = 2
 why = "C(d)'s S(d) - 1 ns part: after a report stamped S(d) none of d stamped before it comes."
-find = '''        if (!(S->sig && S->sig[r].any) && S->newest[r] != INT64_MIN && S->newest[r] - 1 > c) c = S->newest[r] - 1;
+find = '''        if (!(S->sig && (S->sig[r].any || S->sig[r].eye)) && S->newest[r] != INT64_MIN && S->newest[r] - 1 > c) c = S->newest[r] - 1;
 '''
 replace = ''''''
 
@@ -1196,8 +1196,10 @@ id = "v2-138"
 name = "the profile's late_s ignored"
 test = "player"
 why = "late_s is the rig's measured lateness: the bound B the player waits for complete input on."
-find = '''                if (sg->late_ns >= 0) S->bnd[i] = sg->late_ns;'''
-replace = '''                if (0) S->bnd[i] = sg->late_ns;'''
+find = '''                if (sg->late_ns >= 0) S->bnd[i] = sg->late_ns;
+                else if (S->real) S->bnd[i] = V2_RAW_MOUSE_LATE_NS;'''
+replace = '''                if (0) S->bnd[i] = sg->late_ns;
+                else if (S->real) S->bnd[i] = V2_RAW_MOUSE_LATE_NS;'''
 
 [[mutant]]
 id = "v2-139"
@@ -1212,17 +1214,17 @@ id = "v2-140"
 name = "the profile wins over --sim-gain"
 test = "player"
 why = "--sim-gain names its role's adapter for a test; a profile on the rig must not change that run."
-find = '''        if (p->args.sim && (S->gain[i] > 0 || !sg || !v2_relative(r))) continue;   /* --sim's adapter */'''
-replace = '''        if (p->args.sim && (!sg || !v2_relative(r))) continue;   /* --sim's adapter */'''
+find = '''        if (p->args.sim && (S->gain[i] > 0 || !sg || (!v2_relative(r) && sg->adapter != YRIG_ADAPTER_EYE))) continue;'''
+replace = '''        if (p->args.sim && (!sg || (!v2_relative(r) && sg->adapter != YRIG_ADAPTER_EYE))) continue;'''
 
 [[mutant]]
 id = "v2-141"
 name = "a role's type not checked against the adapter"
 test = "player"
 why = "Format 3.5: a position2d role takes a relative adapter only with allow_relative; the refusal names the role and the rule."
-find = '''    if (!v2_relative(r)) {
+find = '''    } else if (!v2_relative(r)) {
         snprintf(msg, cap, "the rig's adapter %s gives position2d_relative'''
-replace = '''    if (0) {
+replace = '''    } else if (0) {
         snprintf(msg, cap, "the rig's adapter %s gives position2d_relative'''
 
 [[mutant]]
@@ -1290,11 +1292,15 @@ replace = '''        fi.poll_ns = f->onset;'''
 
 [[mutant]]
 id = "v2-148"
+env = { YPL_REAL_CASES = "signals" }
 name = "a role's samples dropped before the first binding ends"
 test = "real"
 why = "The session starts at the last click; samples of the first bound mouse while the second waits would move its role before the session."
-find = '''        if (!S->bound0) continue;   /* the session starts at the last click */'''
-replace = ''''''
+find = '''            continue;
+        }
+        if (!S->bound0) continue;   /* the session starts at the last click */'''
+replace = '''            continue;
+        }'''
 
 [[mutant]]
 id = "v2-149"
@@ -1330,8 +1336,8 @@ name = "a device any role complete to its newest stamp"
 test = "player"
 count = 2
 why = "A mouse not heard from yet can send a report stamped before another mouse's newest, within its bound: the timed exit after it went first (t_v2_any_unseen; the review of 0.13.1)."
-find = '''        if (!(S->sig && S->sig[r].any) && S->newest[r] != INT64_MIN'''
-replace = '''        if (S->newest[r] != INT64_MIN'''
+find = '''        if (!(S->sig && (S->sig[r].any || S->sig[r].eye)) && S->newest[r] != INT64_MIN'''
+replace = '''        if (!(S->sig && S->sig[r].eye) && S->newest[r] != INT64_MIN'''
 
 [[mutant]]
 id = "v2-153"
@@ -1353,14 +1359,15 @@ replace = '''    if (0) {'''
 
 [[mutant]]
 id = "v2-155"
+env = { YPL_REAL_CASES = "livecap" }
 name = "a full poll buffer drops counts"
 test = "real"
 why = "A dropped count moves the role for the rest of the session, and 0.13.1 only counted it (real_test.py livecap; the review of 0.13.1)."
-find = '''            S->n_live_lost++;
-            pl_fail(p,'''
-replace = '''            S->n_live_lost++;
-            continue;
-            pl_fail(p,'''
+find = '''        S->n_live_lost++;
+        pl_fail(p,'''
+replace = '''        S->n_live_lost++;
+        return 0;
+        pl_fail(p,'''
 
 # 0.15.0: a trace's stream through pl_stream(), so pl_check() checks it
 
@@ -1380,3 +1387,151 @@ why = "The designer shows a refusal on its object: the template of the refused t
 find = '''        pl_at(p, PL_OBJ_TEMPLATE, v->def->name);
         for (i = 0; i < v->n_traces; i++, n++)'''
 replace = '''        for (i = 0; i < v->n_traces; i++, n++)'''
+
+# 0.19.0: gaze roles (the rig's eye adapter). --sim: t_v2_gaze alone
+# (YPL_ONLY); the real path: real_test.py's gaze case on the mouse
+# emulation.
+[[mutant]]
+id = "gz-01"
+env = { YPL_ONLY = "t_v2_gaze" }
+name = "the display's center not taken off the gaze"
+test = "player"
+why = "A tracker's px start at the window's top left; a role in display units starts at the center (3.4, D22): every region is off by half the display."
+find = '''                an[1].p[YSIG_AFFINE_PRE_X] = sg->cx;'''
+replace = '''                an[1].p[YSIG_AFFINE_PRE_X] = 0;'''
+
+[[mutant]]
+id = "gz-02"
+env = { YPL_ONLY = "t_v2_gaze" }
+name = "gaze px not converted to the role's units"
+test = "player"
+why = "A role in cm reads px: a 1 cm fixation region is 1 px."
+find = '''                an[1].p[YSIG_AFFINE_M_XX] = an[1].p[YSIG_AFFINE_M_YY] = sg->factor;'''
+replace = '''                an[1].p[YSIG_AFFINE_M_XX] = an[1].p[YSIG_AFFINE_M_YY] = 1;'''
+
+[[mutant]]
+id = "gz-03"
+env = { YPL_ONLY = "t_v2_gaze" }
+name = "an eye signal's tracker need not be a device role"
+test = "player"
+why = "The tracker would open with no role of the definition: no stream, no file, no marks."
+find = '''        if (k == p->def->n_roles) {
+            pl_fail(p, "signal role '%s': the rig's eye signal reads the role '%s', which the definition's devices do not list: list it, with "'''
+replace = '''        if (0) {
+            pl_fail(p, "signal role '%s': the rig's eye signal reads the role '%s', which the definition's devices do not list: list it, with "'''
+
+[[mutant]]
+id = "gz-04"
+env = { YPL_ONLY = "t_v2_gaze" }
+name = "an eye signal reads an output role"
+test = "player"
+why = "An output role's tracker sends no samples that a role reads."
+find = '''        if (p->def->roles[k].direction == 1) {'''
+replace = '''        if (0) {'''
+
+[[mutant]]
+id = "gz-05"
+env = { YPL_ONLY = "t_v2_gaze" }
+name = "the eye adapter on a role of another type"
+test = "player"
+why = "A position2d role's controls take gaze with no check (experiment_format 3.5)."
+find = '''        if (r->type != YEXP_SIG_GAZE) {'''
+replace = '''        if (0) {'''
+
+[[mutant]]
+id = "gz-06"
+env = { YPL_ONLY = "t_v2_gaze" }
+name = "a Pupil tracker's gaze read as display px"
+test = "player"
+why = "Scene camera px are not the display's: every position is wrong with no error."
+find = '''            (ro->family_id == YRIG_FAMILY_PUPIL_NEON || ro->family_id == YRIG_FAMILY_PUPIL_CORE)) {'''
+replace = '''            (0)) {'''
+
+[[mutant]]
+id = "gz-07"
+env = { YPL_ONLY = "t_v2_gaze" }
+name = "--sim skips the profile's eye adapter"
+test = "player"
+why = "A --sim run of a gaze role cannot use the rig's lowering, so no test covers it."
+find = '''(!v2_relative(r) && sg->adapter != YRIG_ADAPTER_EYE))) continue;'''
+replace = '''(!v2_relative(r)))) continue;'''
+
+[[mutant]]
+id = "gz-08"
+env = { YPL_ONLY = "t_v2_gaze" }
+name = "--sim's gaze rows of another eye"
+test = "player"
+why = "The source takes the role's eye by code: rows of the other eye feed nothing."
+find = '''            e->code = (uint32_t)S->sig[sm->role].code;'''
+replace = '''            e->code = (uint32_t)S->sig[sm->role].code ^ 1u;'''
+
+[[mutant]]
+id = "gz-09"
+env = { YPL_REAL_CASES = "gaze" }
+name = "a lost eye not counted"
+test = "real"
+why = "session.json's track_losses is the record of the tracker's losses."
+find = '''            if (in->t >= S->run_t0 && S->bound0 && in->value == 0.0f && (g->code == YIN_EYE_BOTH || (int)in->code == g->code)) g->losses++;'''
+replace = '''            (void)0;'''
+
+[[mutant]]
+id = "gz-10"
+env = { YPL_REAL_CASES = "gaze" }
+name = "a both role takes no sample"
+test = "real"
+why = "eye both: no event has code BOTH, so without the pairing the role reads nothing."
+find = '''        if (g->code == YIN_EYE_BOTH) {
+            yin_event e = *in;'''
+replace = '''        if (0) {
+            yin_event e = *in;'''
+
+[[mutant]]
+id = "gz-11"
+env = { YPL_REAL_CASES = "gaze" }
+name = "a both role takes each eye apart"
+test = "real"
+why = "Two samples at one time, not their mean: twice the rate, and a one-eye offset jitters the role."
+find = '''        if (m.t == in->t && m.aux != in->code) {'''
+replace = '''        if (0) {'''
+
+# 0.19.0 review fixes: a sample's eyes in two polls, with a tracker's
+# early stamps (real_test.py gaze, its split and stall runs); the samples
+# before the run; the bridge's loss; the late_s refusal before the devices
+[[mutant]]
+id = "gz-12"
+env = { YPL_REAL_CASES = "gaze" }
+name = "a held eye flushed before the poll drains"
+test = "real"
+why = "A tracker stamps ms before the push: an eye read at a poll's end went alone before its other eye, then that one alone, two samples at one stamp."
+find = '''        S->bridge_over0 = st.overwritten;
+    }'''
+replace = '''        S->bridge_over0 = st.overwritten;
+    }
+    if (v2_gaze_flush(p, prev) < 0) return -1;'''
+
+[[mutant]]
+id = "gz-13"
+env = { YPL_REAL_CASES = "gaze" }
+name = "gaze samples from before the run fed"
+test = "real"
+why = "The bridge holds up to 4,096 samples from the tracker's open: the first poll fed them all, stale."
+find = '''        if (in->t < S->run_t0) { g->before_start++; continue; }'''
+replace = '''        if (0) { g->before_start++; continue; }'''
+
+[[mutant]]
+id = "gz-14"
+env = { YPL_REAL_CASES = "gaze" }
+name = "the bridge's loss does not stop the session"
+test = "real"
+why = "Gaze samples the bridge lost read as a lost track (signal_lost), as a full poll's would."
+find = '''        if (st.overwritten != S->bridge_over0) {'''
+replace = '''        if (0) {'''
+
+[[mutant]]
+id = "gz-15"
+env = { YPL_REAL_CASES = "gaze" }
+name = "a tracker with no late_s not refused before the devices"
+test = "real"
+why = "No default bound holds for a tracker's link; refused after the open, the tracker had connected and recorded."
+find = '''            if (!ro || ro->family_id != YRIG_FAMILY_MOUSE) {'''
+replace = '''            if (0) {'''

@@ -7,7 +7,7 @@
  *
  *   - This module's sets: the families of other headers (Family), a
  *     loopback file's check, the error codes, a signal's units, device and
- *     adapter.
+ *     adapter, a gaze signal's eye.
  *   - The sets a rig profile hands to another module, as that module's
  *     class: a role's family is ysp.box.Family for a box device and
  *     ysp.rigfile.Family for the others; an eye role's backend and clock
@@ -50,7 +50,8 @@ static const ysp_enum_member yrb_m_units[] = {
     { "device", YRIG_UNITS_DEVICE }
 };
 static const ysp_enum_member yrb_m_sigdev[] = { { "any", YRIG_DEVICE_ANY }, { "click", YRIG_DEVICE_CLICK } };
-static const ysp_enum_member yrb_m_adapter[] = { { "raw_mouse", YRIG_ADAPTER_RAW_MOUSE } };
+static const ysp_enum_member yrb_m_adapter[] = { { "raw_mouse", YRIG_ADAPTER_RAW_MOUSE }, { "eye", YRIG_ADAPTER_EYE } };
+static const ysp_enum_member yrb_m_eye[] = { { "left", YRIG_EYE_LEFT }, { "right", YRIG_EYE_RIGHT }, { "both", YRIG_EYE_BOTH } };
 
 #define YRB_E(cls, m, doc) YSP_ENUM_DEF("ysp.rigfile", cls, 0, m, doc)
 static const ysp_enum yrb_family = YRB_E("Family", yrb_m_family,
@@ -61,6 +62,7 @@ static const ysp_enum yrb_units = YRB_E("Units", yrb_m_units, "A signal's units 
 static const ysp_enum yrb_sigdev = YRB_E("SignalDevice", yrb_m_sigdev,
                                          "Which mouse a signal takes: ANY, or CLICK (the one clicked first).");
 static const ysp_enum yrb_adapter = YRB_E("Adapter", yrb_m_adapter, "A signal's adapter.");
+static const ysp_enum yrb_eye = YRB_E("Eye", yrb_m_eye, "The eye a gaze signal takes: LEFT, RIGHT, or BOTH (their mean).");
 #undef YRB_E
 
 /* ---- other modules' sets, as a profile holds them ----------------------------- */

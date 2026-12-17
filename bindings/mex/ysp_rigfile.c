@@ -64,8 +64,11 @@
  * eye role carries them for ysp_eye('open') (ysp_eye 2.4.0); 'set_option'
  * takes a cell array of strings as a JSON list. 3.0.0 (v0.11.1): 'desc' of
  * an eyelink role names the restore list eyelink_restore, the field of
- * ysp_eye 3.0.0's open; role eye keeps restore, the profile's option. */
-#define RM_BINDING_VERSION "3.0.0"
+ * ysp_eye 3.0.0's open; role eye keeps restore, the profile's option.
+ * 3.1.0 (v0.12.0): info.signals has tracker and eye, the eye adapter's
+ * role and eye ('left', 'right', 'both'; '' for a raw mouse); an eye
+ * signal's per_count and device are empty. */
+#define RM_BINDING_VERSION "3.1.0"
 
 static void rm_destroy(void* p) { free(p); }
 
@@ -282,7 +285,7 @@ static const char* rm_role_fields[] = { "name", "family", "key", "baud", "latche
 
 static mxArray* rm_info(const yrig_profile* p) {
     static const char* f[] = { "rig", "written", "dir", "notes", "hash", "ppd", "view", "display", "roles", "signals" };
-    static const char* fs[] = { "name", "adapter", "units", "per_count", "device", "lo", "hi", "late" };
+    static const char* fs[] = { "name", "adapter", "units", "per_count", "device", "lo", "hi", "late", "tracker", "eye" };
     static const char* fv[] = { "distance_mm", "width_mm", "width_px" };
     static const char* fd[] = { "onset_offset", "latency", "calibration", "calibration_sha256", "calibration_check" };
     mxArray* s = mxCreateStructMatrix(1, 1, 10, f);
@@ -320,17 +323,28 @@ static mxArray* rm_info(const yrig_profile* p) {
     roles = mxCreateStructMatrix(1, (size_t)p->n_roles, RM_ROLE_NF, rm_role_fields);
     for (i = 0; i < p->n_roles && i < YRIG_MAX_ROLES; i++) rm_role_into(roles, (size_t)i, &p->role[i]);
     mxSetField(s, 0, "roles", roles);
-    sigs = mxCreateStructMatrix(1, (size_t)p->n_signals, 8, fs);
+    sigs = mxCreateStructMatrix(1, (size_t)p->n_signals, 10, fs);
     for (i = 0; i < p->n_signals && i < YRIG_MAX_SIGNALS; i++) {
         const yrig_signal* g = &p->signal[i];
-        mxArray* pc = mxCreateDoubleMatrix(1, 2, mxREAL);
-        mxGetPr(pc)[0] = g->per_count[0];
-        mxGetPr(pc)[1] = g->per_count[1];
+        bool eye = g->adapter == YRIG_ADAPTER_EYE;
         mxSetField(sigs, (size_t)i, "name", mxCreateString(g->name));
         mxSetField(sigs, (size_t)i, "adapter", pm_enum_out(&yrb_adapter, g->adapter));
         mxSetField(sigs, (size_t)i, "units", pm_enum_out(&yrb_units, g->units));
-        mxSetField(sigs, (size_t)i, "per_count", pc);
-        mxSetField(sigs, (size_t)i, "device", pm_enum_out(&yrb_sigdev, g->device));
+        /* an eye signal has no scale and no mouse; a raw mouse no tracker */
+        if (eye) {
+            mxSetField(sigs, (size_t)i, "per_count", rm_empty());
+            mxSetField(sigs, (size_t)i, "device", rm_empty());
+            mxSetField(sigs, (size_t)i, "tracker", mxCreateString(g->role));
+            mxSetField(sigs, (size_t)i, "eye", pm_enum_out(&yrb_eye, g->eye));
+        } else {
+            mxArray* pc = mxCreateDoubleMatrix(1, 2, mxREAL);
+            mxGetPr(pc)[0] = g->per_count[0];
+            mxGetPr(pc)[1] = g->per_count[1];
+            mxSetField(sigs, (size_t)i, "per_count", pc);
+            mxSetField(sigs, (size_t)i, "device", pm_enum_out(&yrb_sigdev, g->device));
+            mxSetField(sigs, (size_t)i, "tracker", mxCreateString(""));
+            mxSetField(sigs, (size_t)i, "eye", mxCreateString(""));
+        }
         if (g->bounded) {
             mxArray* lo = mxCreateDoubleMatrix(1, 2, mxREAL);
             mxArray* hi = mxCreateDoubleMatrix(1, 2, mxREAL);
@@ -642,6 +656,14 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         pm_nargs(nrhs, 5, "ysp_rigfile('bind', p, role, family, key)");
         rc = yrig_bind(p, pm_string(prhs[2], "role"), rm_family(prhs[3]), pm_string(prhs[4], "key"));
         if (rc == YRIG_ERR_FULL) rm_fail(rc, "bind: the profile has 32 roles (YRIG_MAX_ROLES)");
+        if (rc == YRIG_ERR_FORMAT) {
+            /* rigfile.h v0.12.0: the one format refusal of a bind */
+            int i;
+            const char* role = pm_string(prhs[2], "role");
+            for (i = 0; i < p->n_signals; i++)
+                if (p->signal[i].adapter == YRIG_ADAPTER_EYE && strcmp(p->signal[i].role, role) == 0)
+                    rm_fail(rc, "bind: an eye signal reads the role: an eye tracker family only, or remove the signal first");
+        }
         if (rc != YRIG_OK)
             rm_fail(rc, "bind: a role name of 1 to 31 of A-Z a-z 0-9 _ . -, a key below 160 bytes of UTF-8 without a control character "
                         "(an lsl key: no field, %XX decoded, with a control byte or both ' and \"); "
@@ -652,6 +674,8 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         return;
     }
     if (strcmp(cmd, "remove") == 0) {
+        /* false when there was no such role, or an eye signal reads it
+         * (rigfile.h v0.12.0: remove or change the signal first) */
         pm_nargs(nrhs, 3, "removed = ysp_rigfile('remove', p, role)");
         plhs[0] = mxCreateLogicalScalar(yrig_remove(p, pm_string(prhs[2], "role")));
         return;

@@ -2393,7 +2393,13 @@ int pl_frame(pl_player* p, const yscr_frame* f) {
     /* a real run with signal roles: the screen's queue once, here, so the
      * raw mice's counts reach the graphs before a trial's reset at this
      * onset; its keys go to the collectors where they did (below) */
-    if (pl_v2_polls(p) && pl_v2_poll_screen(p, f) < 0) return -1;
+    if (pl_v2_polls(p)) {
+        int prc;
+        YRT_ZONE(zp, "pl.v2_poll");
+        prc = pl_v2_poll_screen(p, f);
+        YRT_ZONE_END(zp);
+        if (prc < 0) return -1;
+    }
 #endif
     if (!p->in_trial) {
         int64_t t0 = p->args.measure ? yrt_real_ns() : 0, wr0 = p->work_wr_ns;
@@ -2631,6 +2637,11 @@ int pl_frame(pl_player* p, const yscr_frame* f) {
          * nothing is shown, as on any frame between two trials */
         ygfx_begin(&p->gfx, f);
         ygfx_end(&p->gfx);
+    }
+    if (p->args.stall_ns > 0 && !p->stalled && p->in_trial && f->index - p->trial_first_frame >= 10) {
+        /* tests: one long frame, as a stalled disk or a busy machine's */
+        p->stalled = true;
+        yrt_sleep_ns(p->args.stall_ns);
     }
     if (p->args.hang_trial && p->in_trial && p->global_trial == p->args.hang_trial && f->index - p->trial_first_frame >= 10) {
         /* tests: a loop that never comes back, as a hung program's, so the
