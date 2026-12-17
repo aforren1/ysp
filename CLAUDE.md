@@ -10,9 +10,10 @@ measurements), `firmware/` (Teensy and RP2040 sketches).
 
 Plans: `docs/rig_spec.md` (display, audio, video, pack, player,
 designer; section 11 is the order of work, 13 the open questions),
-`docs/devices_spec.md` and `docs/signal_spec.md` (continuous input to
-stimuli; draft, not built). Design notes in a header's doc win where they
-disagree with the spec. Read the relevant sections before proposing
+`docs/devices_spec.md` (devices, roles, the rig profile) and
+`docs/signal_spec.md` (continuous input to stimuli): drafts, partly
+built; each spec's Status paragraph says which steps are. Design notes
+in a header's doc win where they disagree with the spec. Read the relevant sections before proposing
 anything; some options were measured and reversed, and the specs say why.
 
 ## Rules
