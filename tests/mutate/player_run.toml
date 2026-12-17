@@ -843,9 +843,8 @@ env = { YPL_REAL_CASES = "devices" }
 name = "the session's end does not copy the tracker's file"
 test = "real"
 why = "The EDF would stay on the Host PC after every session (0.18.0); pl_close() copies only after an error."
-find = '''        (void)pl_xdev_edf(p);
-        /* then each'''
-replace = '''        /* then each'''
+find = '''    if (!p->args.sim) (void)pl_xdev_edf(p);'''
+replace = ''''''
 
 # 0.20.0: the tracker's log through the writer, the ring's losses, the
 # trackers' close at the end, the display onset offset in session.json.
@@ -899,3 +898,12 @@ test = "player"
 why = "Every onset of the data includes the offset; the data must say by how much."
 find = '''        yjs_set(&a, s, "display_onset_offset_s", yjs_new_fixed(&a, p->onset_offset_ns, 9));'''
 replace = ''''''
+
+[[mutant]]
+id = "rr-29"
+env = { YPL_REAL_CASES = "devices" }
+name = "the trackers close before session.json's end fields"
+test = "real"
+why = "devices_end takes an open tracker's counts; a close first leaves the tracker out of it (and a kill during a close of seconds would lose the end fields)."
+find = '''    if (!p->args.sim) (void)pl_xdev_edf(p);'''
+replace = '''    if (!p->args.sim) { (void)pl_xdev_edf(p); pl_xdev_close_eyes(p); }'''

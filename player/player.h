@@ -318,6 +318,9 @@ typedef struct pl_role {
     int         stream;        /* an eye role's samples (devices.c); -1 none  */
     int         clock_stream;  /* an eye role's CLOCKS records (devices.c);
                                 * -1 none                                     */
+    /* the clock stream's name: pl_check() keeps a pointer to each stream's
+     * name for the later names' checks, so it outlives pl_xdev_streams() */
+    char        clock_name[YDS_MAX_NAME + 8];
 } pl_role;
 
 /* A code a trigger channel fired, until the device's record of the write

@@ -111,12 +111,9 @@ struct pl_xdev {
     int          log_trial;
     bool         log_more;      /* its last piece was full: one may follow    */
     bool         log_cut;       /* longer than log_text: cut                  */
-    /* at the end, before the close (pl_xdev_close_eyes()) */
+    /* at the end (pl_xdev_end()) */
     int          end_mode;      /* yeye_stats.eyelink_mode, before the stop   */
-    bool         mode_taken;    /* ... taken (pl_xdev_end())                  */
-    bool         end_taken;     /* end_st and end_info hold the counts        */
-    yeye_stats   end_st;
-    yeye_info    end_info;
+    bool         mode_taken;    /* ... taken                                  */
     /* dpx */
     ydpx_lib     lib;
     bool         lib_open;
@@ -548,7 +545,7 @@ int pl_xdev_open_eye(pl_player* p, pl_role* r, yeye_desc* d) {
     x->edf_name[0] = x->edf_err[0] = x->edf_sha256[0] = '\0';
     x->edf_done = x->edf_ok = x->edf_lost = false;
     x->edf_bytes = 0;
-    x->mode_taken = x->end_taken = false;
+    x->mode_taken = false;
     x->log_n = 0;
     x->log_more = x->log_cut = false;
     d->device = x->device;
@@ -919,8 +916,16 @@ static int pl_xdev_log_text(pl_player* p, pl_role* r, const yrt_event* e) {
     pl_xdev* x = r->x;
     const char* t = e->u.text;
     size_t n = 0, w, room, piece;
+    /* ysp/eye.h's labels are one word but these: a label's length sets
+     * the room of its pieces, so a space in it must not end it */
+    static const char* const spaced[] = { "no eye events" };
+    size_t i;
     while (n < (size_t)CAP && t[n]) n++;
     for (w = 0; w < n && t[w] != ' '; w++) {}
+    for (i = 0; i < sizeof spaced / sizeof spaced[0]; i++) {
+        size_t m = strlen(spaced[i]);
+        if (n >= m && memcmp(t, spaced[i], m) == 0 && (n == m || t[m] == ' ')) w = m;
+    }
     /* a mark's text: the out row has its code, the tracker's file the text */
     if (w == 4 && memcmp(t, "mark", 4) == 0) return pl_xdev_log_text_out(p, r);
     piece = w < n ? n - w - 1 : 0;
@@ -1054,18 +1059,14 @@ int pl_xdev_log_flush(pl_player* p) {
     return 0;
 }
 
-/* After the files' copies: each tracker's counts for session.json, then
- * its close, which writes the restore list back (ysp/eye.h, RESTORE
- * records) and logs it. */
+/* After session.json's end fields (devices_end has the open trackers'
+ * counts): each tracker's close, which writes the restore list back
+ * (ysp/eye.h, RESTORE records) and logs it. */
 void pl_xdev_close_eyes(pl_player* p) {
     int i;
     for (i = 0; p->roles && i < p->def->n_roles; i++) {
         pl_xdev* x = p->roles[i].x;
         if (!x || !x->eye_open) continue;
-        yeye_stats_get(x->eye, &x->end_st);
-        memset(&x->end_info, 0, sizeof x->end_info);
-        yeye_info_get(x->eye, &x->end_info);
-        x->end_taken = true;
         yeye_close(x->eye);
         x->eye_open = false;
     }
@@ -1099,9 +1100,8 @@ int pl_xdev_streams(pl_player* p) {
             /* the tracker's CLOCKS records (0.20.0). The role's own stream
              * took its name, so it fits here; a name past YDS_MAX_NAME is
              * the stream's refusal, by name */
-            char name[YDS_MAX_NAME + 8];
-            snprintf(name, sizeof name, "%s_clocks", r->def->name);
-            if ((r->clock_stream = pl_stream(p, name, pl_clock_cols, (int)(sizeof pl_clock_cols / sizeof pl_clock_cols[0]))) < 0) return -1;
+            snprintf(r->clock_name, sizeof r->clock_name, "%s_clocks", r->def->name);
+            if ((r->clock_stream = pl_stream(p, r->clock_name, pl_clock_cols, (int)(sizeof pl_clock_cols / sizeof pl_clock_cols[0]))) < 0) return -1;
         }
         if (!p->checking && !p->wq_rows && p->writer_open) {
             /* the writer's side buffer: a sample row is wider than a job */
@@ -1167,22 +1167,16 @@ yjs_value* pl_xdev_session_end(pl_player* p, yjs_arena* a) {
         const pl_role* r = &p->roles[i];
         pl_xdev* x = r->x;
         yjs_value* o;
-        if (!x || (!x->eye_open && !x->end_taken && !x->dpx_open)) continue;
+        if (!x || (!x->eye_open && !x->dpx_open)) continue;
         if (!arr) arr = yjs_new(a, YJS_ARRAY);
         o = yjs_new(a, YJS_OBJECT);
         yjs_set(a, o, "role", yjs_new_stringz(a, r->def->name));
-        if (x->eye_open || x->end_taken) {
+        if (x->eye_open) {
             yeye_stats st;
             yeye_info info;
-            /* closed at the end (pl_xdev_close_eyes()): its counts then */
-            if (x->eye_open) {
-                memset(&info, 0, sizeof info);
-                yeye_stats_get(x->eye, &st);
-                yeye_info_get(x->eye, &info);
-            } else {
-                st = x->end_st;
-                info = x->end_info;
-            }
+            memset(&info, 0, sizeof info);
+            yeye_stats_get(x->eye, &st);
+            yeye_info_get(x->eye, &info);
             yjs_set(a, o, "state", yjs_new_stringz(a, yeye_state_name(st.state)));
             /* EyeLink reports its rate with the first sample, after the
              * start row */

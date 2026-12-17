@@ -13,6 +13,16 @@ libs = ["-L$YSP_SDL3/lib", "-Wl,-rpath,$YSP_SDL3/lib", "-lSDL3", "-lm", "-lpthre
 # ends only at this timeout
 timeout = 60
 
+# pl_check() (tests/player/check_test.c), as in player_lower.toml
+[test.check]
+source = "tests/player/check_test.c"
+compiler = "gcc"
+flags = ["-std=c11", "-O1", "-w", "-DYSCR_NO_SDL", "-DPL_CHECK_MUT", "-I$YSP_MINIAUDIO"]
+libs = ["-lm", "-lpthread", "-ldl"]
+timeout = 300
+env = { YPL_REPO = "{repo}" }
+env_default = { YPAK = "{repo}/build/linux/pack/ypak" }
+
 # the frame loop's part: tests/player/real_test.py's devices case (a
 # window, uinput, player_fake_devices in YPL_BIN/player)
 [test.real]
@@ -351,14 +361,6 @@ find = '''            x->mode_taken = true;'''
 replace = ''''''
 
 [[mutant]]
-id = "dv-34"
-name = "a tracker closed at the end has no devices_end row"
-test = "devices"
-why = "pl_xdev_close_eyes() runs before session.json's end: its counts must come from before the close."
-find = '''        x->end_taken = true;'''
-replace = ''''''
-
-[[mutant]]
 id = "dv-35"
 name = "the end does not close the tracker before the last drain"
 test = "devices"
@@ -379,3 +381,22 @@ why = "A text of whole pieces then waits past the next record: events.csv's orde
 find = '''    /* any other record of the role ends its text */
     if (pl_xdev_log_text_out(p, r) < 0) return -1;'''
 replace = ''''''
+
+[[mutant]]
+id = "dv-37"
+name = "the clocks' stream name is on the stack"
+test = "check"
+why = "pl_check() keeps each stream's name for the later names' checks: a name in a block that has ended is read after its scope (the review of 376cf227)."
+find = '''            snprintf(r->clock_name, sizeof r->clock_name, "%s_clocks", r->def->name);
+            if ((r->clock_stream = pl_stream(p, r->clock_name,'''
+replace = '''            char name[YDS_MAX_NAME + 8];
+            snprintf(name, sizeof name, "%s_clocks", r->def->name);
+            if ((r->clock_stream = pl_stream(p, name,'''
+
+[[mutant]]
+id = "dv-38"
+name = "a label with a space ends at its first word"
+test = "devices"
+why = "ysp/eye.h's \"no eye events\" leaves 25 characters a piece, not 34: a long error would be rows that do not join (the review of 376cf227)."
+find = '''        if (n >= m && memcmp(t, spaced[i], m) == 0 && (n == m || t[m] == ' ')) w = m;'''
+replace = '''        (void)m;'''

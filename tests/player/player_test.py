@@ -409,6 +409,66 @@ def t_onset_offset(ctx):
           "onset_offset: rt_s changed: %s %s" % ([t["rt_s"] for t in a.trials], [t["rt_s"] for t in b.trials]))
 
 
+def t_onset_offset_v2(ctx):
+    # The rig's display.onset_offset_s (player 0.20.0) on a version 2 gaze
+    # definition with --samples: the samples' times are the tracker's and
+    # do not move with the display, so this shows what a real run's data
+    # does. The onsets move by +x; a time from the onset to a hit that the
+    # samples' times set (near_s: stay_s from the first sample) moves by
+    # -x, as a real press's rt_s does
+    x = 12345679
+    sig = {"adapter": "eye", "role": "tracker", "eye": "left", "units": "display_px"}
+    rigs = []
+    for k, off in enumerate((None, x / 1e9)):
+        rig = os.path.join(ctx.out, "onset_v2_rig%d" % k)
+        os.makedirs(rig, exist_ok=True)
+        subprocess.run([ctx.make_rig, rig], check=True, stdout=subprocess.DEVNULL)
+        path = os.path.join(rig, "profile.json")
+        with open(path) as f:
+            prof = json.load(f)
+        prof["roles"] = {"tracker": {"family": "mouse", "key": "mouse:"}}
+        prof["signals"] = {"eye": sig}
+        if off is not None:
+            prof["display"]["onset_offset_s"] = off
+        with open(path, "w", newline="\n") as f:
+            json.dump(prof, f)
+        rigs.append(path)
+    probe = Run(ctx, "onset_v2_probe", gaze_def(), args=["--rig", rigs[0], "--max-seconds", "30"])
+    try:
+        with open(os.path.join(probe.data, "session.json")) as f:
+            cx, cy = json.load(f)["signal_roles"][0]["center_px"][:2]
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
+        check(False, "onset_offset_v2: the probe: %d %s" % (probe.rc, probe.err[-300:]))
+        return
+    # --samples counts from the first frame's onset, which moves by x: the
+    # run without the offset gets its samples x later, so both runs' samples
+    # are at the same times on the clock, as a real tracker's are
+    def samples(name, shift):
+        ts = [k * 1000000 for k in range(800)] + [1100000000 + k * 1000000 for k in range(8000)]
+        sp = os.path.join(ctx.out, "onset_v2_%s.csv" % name)
+        with open(sp, "w", newline="\n") as f:
+            f.write("t_s,role,x,y\n")
+            for t in ts:
+                f.write("%d.%09d,eye,%g,%g\n" % ((t + shift) // 1000000000, (t + shift) % 1000000000, cx + 3, cy))
+        return sp
+    a = Run(ctx, "onset_v2_0", gaze_def(), args=["--rig", rigs[0], "--samples", samples("0", x), "--max-seconds", "30"])
+    b = Run(ctx, "onset_v2_1", gaze_def(), args=["--rig", rigs[1], "--samples", samples("1", 0), "--max-seconds", "30"])
+    if not check(a.rc == 0 and b.rc == 0, "onset_offset_v2: exits %d %d %s" % (a.rc, b.rc, (a.err + b.err)[-300:])):
+        return
+    fa = {r["frame"]: r for r in a.read("frames.csv")}
+    fb = {r["frame"]: r for r in b.read("frames.csv")}
+    common = sorted(set(fa) & set(fb), key=int)
+    moved = [ns_of(fb[k]["onset_s"]) - ns_of(fa[k]["onset_s"]) for k in common if fa[k]["onset_s"] and fb[k]["onset_s"]]
+    check(len(moved) > 10 and all(m == x for m in moved), "onset_offset_v2: a frame's onset_s moved by %s, want %d" % (sorted(set(moved)), x))
+    oa = [e for e in a.events if e["kind"] == "onset" and e["trial_index"] == "0"]
+    ob = [e for e in b.events if e["kind"] == "onset" and e["trial_index"] == "0"]
+    check(len(oa) == 1 and len(ob) == 1 and ns_of(ob[0]["t_s"]) - ns_of(oa[0]["t_s"]) == x,
+          "onset_offset_v2: trial 0's onset row %s %s" % (oa[:1], ob[:1]))
+    ta, tb = a.trials[0], b.trials[0]
+    check(ta["near_s"] and tb["near_s"] and ns_of(ta["near_s"]) - ns_of(tb["near_s"]) == x,
+          "onset_offset_v2: near_s %s without the offset, %s with it: want %d ns less" % (ta["near_s"], tb["near_s"], x))
+
+
 def t_eye_streams(ctx):
     # An eye role on --sim (player 0.20.0): streams/<role>.csv and
     # streams/<role>_clocks.csv with their headers and no rows, as a real
@@ -427,6 +487,20 @@ def t_eye_streams(ctx):
     devs["eye_clocks"] = {"direction": "in", "family": ["eyelink"], "required": True}
     r = Run(ctx, "eye_streams_taken", d)
     check(r.rc != 0 and "eye_clocks" in r.err and "taken" in r.err, "eye_streams: a role named eye_clocks: exit %d %s" % (r.rc, r.err[-300:]))
+    # a keyboard role takes no stream: its name can be eye_clocks
+    devs["eye_clocks"] = {"direction": "in", "family": ["keyboard"], "required": False}
+    r = Run(ctx, "eye_streams_kb", d)
+    check(r.rc == 0, "eye_streams: a keyboard role named eye_clocks: exit %d %s" % (r.rc, r.err[-300:]))
+    del devs["eye_clocks"]
+    # an eye role's name of 57 bytes: its clocks' would have 64
+    long = "e" * 57
+    devs[long] = {"direction": "in", "family": ["eyelink"], "required": True}
+    r = Run(ctx, "eye_streams_long", d)
+    check(r.rc != 0 and (long + "_clocks") in r.err and "at most 63" in r.err, "eye_streams: a role name of 57 bytes: exit %d %s" % (r.rc, r.err[-300:]))
+    del devs[long]
+    devs["e" * 56] = {"direction": "in", "family": ["eyelink"], "required": True}
+    r = Run(ctx, "eye_streams_56", d)
+    check(r.rc == 0, "eye_streams: a role name of 56 bytes: exit %d %s" % (r.rc, r.err[-300:]))
 
 
 def t_after_timing(ctx):
@@ -3586,7 +3660,7 @@ TESTS = [t_nested, t_if_unless, t_empty_and_zero, t_loop, t_requeue, t_track_end
          t_r2_release_other_template, t_r2_yield_draws_nothing, t_r2_low, t_r2_relaxed, t_r4_leaf_loop_done_track, t_r4_requeue_full,
          t_r5_wait_final, t_r6_allow_below, t_v2_states, t_v2_until, t_v2_hand, t_v2_rig_signals, t_v2_gaze, t_v2_two_templates_late, t_v2_rule5, t_v2_review2, t_v2_review3, t_v2_f34, t_v2_ties, t_v2_review4, t_v2_review5, t_v2_findings, t_v2_corpus, t_v2_window_8k, t_v2_two_hands, t_v2_two_exits_one_ctl, t_v2_n1_tie, t_v2_n1_chain, t_v2_n1_derived, t_v2_resp_pend_first, t_v2_barrier, t_v2_resp_plim, t_v2_signal_from_first, t_v2_beyond_bound0, t_v2_frame_rows_late, t_v2_ended_hits, t_v2_move_origin, t_v2_signal_column_late,
          t_v2_newest_stamp, t_v2_cross_roles, t_v2_entry_frame_after, t_v2_window_reach, t_v2_frame_rows_long,
-         t_v2_resp_pend_hit, t_v2_any_unseen, t_v2_limited_feed, t_onset_offset, t_eye_streams]
+         t_v2_resp_pend_hit, t_v2_any_unseen, t_v2_limited_feed, t_onset_offset, t_onset_offset_v2, t_eye_streams]
 
 
 def main():

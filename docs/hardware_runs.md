@@ -963,7 +963,8 @@ until the next calibration: calibrate again before the next real session.
   - With the `commands` option: an `eye_command` row `connect` for each
     command, with `code` 0.
   - `session.json` `devices_end`, role `tracker`: `commands_failed` 0,
-    and `eyelink_mode` has bit 4 (record mode). `device_ring_lost` is 0.
+    and `eyelink_mode` has the bit 0x4 (`YEYE_EL_MODE_RECORD`, record
+    mode). `device_ring_lost` is 0.
   - `streams/tracker_clocks.csv` has about one row a second. Record the
     p50 and max of `bracket_width_s` and `latency_s`.
 - Step 12: each command returns without an error.

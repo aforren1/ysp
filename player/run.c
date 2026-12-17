@@ -2978,14 +2978,7 @@ int pl_run(pl_player* p) {
     /* the trackers' files, after the rows: a copy that fails or takes
      * minutes holds up nothing else, and session.json then says how it went
      * (devices_end); a failure is pl_fail()'s and the run's exit code */
-    if (!p->args.sim) {
-        (void)pl_xdev_edf(p);
-        /* then each tracker's close (its restore list), the ring's last
-         * records and the texts still joining: rows written in place, as
-         * the writer is closed */
-        pl_xdev_close_eyes(p);
-        if (pl_devices_drain(p) < 0 || pl_xdev_log_flush(p) < 0 || pl_events_flush(p, true) < 0) return -1;
-    }
+    if (!p->args.sim) (void)pl_xdev_edf(p);
     {
         char buf[32];
         yjs_arena a;
@@ -3032,6 +3025,23 @@ int pl_run(pl_player* p) {
             if (yds_session_set(&p->ds, "aborted", o) < 0) pl_fail(p, "session.json: %s", yds_error(&p->ds));
         }
         yjs_arena_free(&a);
+    }
+    if (!p->args.sim) {
+        /* then each tracker's close (its restore list), the ring's last
+         * records and the texts still joining: rows written in place, as
+         * the writer is closed. After session.json's end fields: a close
+         * can take seconds (the connect's helper, 500 ms a restore), and a
+         * process killed in it, or a drain that fails, then loses these
+         * rows only, not devices_end with the file's SHA-256 */
+        uint64_t lost = p->ring_lost;
+        pl_xdev_close_eyes(p);
+        if (pl_devices_drain(p) < 0 || pl_xdev_log_flush(p) < 0 || pl_events_flush(p, true) < 0) return -1;
+        if (p->ring_lost != lost) {
+            yjs_arena a;
+            yjs_arena_init_heap(&a, 0);
+            if (yds_session_set(&p->ds, "device_ring_lost", yjs_new_int(&a, (int64_t)p->ring_lost)) < 0) pl_fail(p, "session.json: %s", yds_error(&p->ds));
+            yjs_arena_free(&a);
+        }
     }
     if (p->trace_file) { fclose((FILE*)p->trace_file); p->trace_file = NULL; }
     if (yds_finish(&p->ds) < 0) { pl_fail(p, "the data set: %s", yds_error(&p->ds)); return -1; }

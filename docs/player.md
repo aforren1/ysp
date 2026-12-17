@@ -270,6 +270,15 @@ eye_text,eye,,,cmd bad_setting = 1
 eye_text,eye,,,reply error: bad_setting = 1
 ```
 
+The end goes in this order: the copy of the tracker's file, then
+`session.json`'s end fields (`devices_end` with the tracker still open),
+then the tracker's close, which writes the restore list back and can take
+seconds (up to about 3 s for the connect's helper with no tracker, and
+about 500 ms a restore command), then the last rows of `events.csv`. A
+process that is stopped during the close, or a write that fails then,
+loses only the RESTORE rows and the last state rows. `device_ring_lost`
+is written again if the last records overfilled the ring.
+
 `session.json` `devices_end` has `commands_failed` for each tracker (the
 commands of the last connect that the tracker refused or did not answer
 in 500 ms). An EyeLink tracker also has `eyelink_mode`: the
@@ -282,9 +291,21 @@ tracker's thread. `session.json` `device_ring_lost` counts the records
 that the ring refused, from all devices. A value above 0 tells you that
 rows are missing.
 
-Each eye tracker role uses two of the data set's 16 streams (ysp/data.h,
-`YDS_MAX_STREAMS`): `<role>` and `<role>_clocks`. A role with the name
-`<role>_clocks` of another role is refused.
+Each eye tracker role uses two of the data set's 16 streams
+(ysp/dataset.h, `YDS_MAX_STREAMS`): `<role>` and `<role>_clocks`. The
+player 0.19.0 took these set-ups, and 0.20.0 refuses them at load
+(`pl_check()` too), with the stream's name:
+
+- More than 8 eye tracker roles, or fewer when rdk stimuli and version 2
+  traces also take streams (each takes one).
+- An eye tracker role whose name has 57 to 63 bytes: `<role>_clocks` is
+  then longer than a stream's name can be (63 bytes).
+- An eye tracker role `<role>` when another stream has the name
+  `<role>_clocks`: another eye tracker role, an rdk stimulus or a version
+  2 trace. The names are compared without case.
+
+A role that is not an eye tracker role takes no stream, so its name can
+be `<role>_clocks`.
 
 ## How-to: run a pack on the simulated display
 
@@ -620,13 +641,37 @@ with `--rig`. Every onset that the screen gives then includes it:
   `deadline_s` of a code at a flip.
 - `trials.csv`: each `<stimulus>_onset_s` and `<stimulus>_offset_s`.
 
-`rt_s` does not change: the press and the onset are on the same clock,
-and the onset moves by the offset. A code at a flip goes to the box at
-the flip's onset, so at the light. A VPixx device's DOUT code is latched
-at the device's vertical sync, so its edge is the offset before the light
-(the player takes the offset out of the write's time). An EyeLink mark
-has the flip's onset as its time. A response's code is not at a flip,
-and the offset does not change it.
+In a real run the participant's input does not move: a key, a button or
+a gaze sample has the time that its device gives. So the times that
+count from an onset change their meaning from 0.19.0 to 0.20.0. They now
+count from the light, not from the vblank:
+
+| Value | Change with an offset x |
+|---|---|
+| `rt_s` (version 1 and 2) | x less: the press minus the light, not minus the vblank |
+| A version 2 `time` column of a hit that the input sets (for example a `stay_s` from the first gaze sample in a region) | x less |
+| The response window, `minimum_valid_rt_s` and `duration_s` | They start at the light. A press in the x before the light is before the window |
+| Version 2 controls armed at the trial's start, and a signal choice's window | They arm at the light |
+| `exit_lag_max_s` and `session.json` `exit_lag` (version 2) | x more: an exit's lag is its frame's onset minus the exit's time |
+| A VPixx role's `<role>_lag_max_s`, and `t_s` minus `deadline_s` of its `out` rows | About minus x: the DOUT edge comes at the sync, the deadline at the light |
+
+Do not compare these values between data sets with different offsets, or
+between a 0.20.0 data set and an older one, unless you add or subtract the
+offset. `--sim` moves its scripted presses and its `--samples` with the
+onsets (they count from an onset), so in `--sim` these values do not
+change; a real run's do (`real_test.py devices_resp_offset`,
+`player_test.py t_onset_offset_v2`, Results).
+
+Trigger timing by device type. Analyses that mix devices must take the
+difference into account:
+
+| Device | A code at a flip |
+|---|---|
+| A box (ysp/device.h: TriggerBox, XID, parallel port, LINE board) | Written at the flip's onset, so at the light |
+| A VPixx device (DOUT) | Latched at the device's vertical sync, so its edge is the offset before the light. The player takes the offset out of the write's time |
+| An EyeLink tracker (a mark) | The flip's onset, so the light, as the mark's time |
+
+A response's code is not at a flip, and the offset does not change it.
 
 `session.json` `display_onset_offset_s` gives the offset of the run.
 Without a profile, or with a profile that has no `display`, the offset is

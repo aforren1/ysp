@@ -69,6 +69,11 @@ Cases (--only takes one name):
                             device's reader pushes into the input bridge
                             (a press every 4 ms): 5 runs, each exit 1
                             with the screen's message
+  devices_resp_offset       devices_resp with the rig's
+                            display.onset_offset_s: the presses keep
+                            their clock, each onset is the UST plus the
+                            offset, rt_s is the offset less than the
+                            press minus the vblank
   alloc_devices             devices' first run through player_alloc_test
                             --real: the tracker's log rows (commands,
                             texts, CLOCKS) and the marks with no heap
@@ -1378,7 +1383,7 @@ def case_devices(ctx, abort_after=None, alloc=False):
            "%.3f to %.3f ms from the flip" % (1e3 * min(lag), 1e3 * max(lag)) if lag else "(none)"), flush=True)
 
 
-def case_devices_resp(ctx):
+def case_devices_resp(ctx, offset_ns=0):
     """oddball with its response on the VPixx role too (direction both, the
     definition's buttons): the fake's red button (DIN 0, control 1, "left")
     goes down every 0.7 s, so each 1 s window has a press. Each trial's
@@ -1397,27 +1402,37 @@ def case_devices_resp(ctx):
     taken for both columns is caught. The press is the right one: min_rt
     <= rt_s < the window's duration, and no press row in [onset + min_rt,
     the press) of that trial. The fake's period is set to its 700 ms
-    default (YSP_FAKE_PRESS_EVERY_MS), so each window holds one press."""
-    print("== devices_resp", flush=True)
+    default (YSP_FAKE_PRESS_EVERY_MS), so each window holds one press.
+
+    With offset_ns (devices_resp_offset, player 0.20.0): the rig profile's
+    display.onset_offset_s. The fake's presses keep their own clock, as a
+    participant's do, while every onset moves to the light: each onset is
+    the flip's UST plus the offset (its ns mod 1000 are the offset's), and
+    rt_s is the press minus that onset, so it is exactly the offset less
+    than the press minus the vblank."""
+    name = "devices_resp_offset" if offset_ns else "devices_resp"
+    print("== %s" % name, flush=True)
     lib = os.path.join(ctx.bin, "player", "player_fake_devices.so")
     if not os.path.exists(lib):
-        print("  devices_resp: SKIP, no %s" % lib, flush=True)
+        print("  %s: SKIP, no %s" % (name, lib), flush=True)
         return
 
     def edit(dd):
         dd["devices"]["trig"].update({"family": ["dpx"], "direction": "both", "buttons": {"1": "left", "2": "right"}})
         dd["devices"]["resp"]["required"] = False
         dd["trials"]["oddball"]["response"]["role"] = "trig"
-    pack, dd = oddball_variant(ctx, "devices_resp", edit)
+    pack, dd = oddball_variant(ctx, name, edit)
     frm, duration, min_rt = the_response(dd)
-    rig = make_rig(ctx, "devices_resp")
+    rig = make_rig(ctx, name)
     with open(rig) as f:
         prof = json.load(f)
     prof["roles"]["trig"] = {"family": "dpx", "key": "dpx:"}
+    if offset_ns:
+        prof["display"]["onset_offset_s"] = offset_ns / 1e9
     with open(rig, "w", newline="\n") as f:
         json.dump(prof, f, indent=2, sort_keys=True)
         f.write("\n")
-    sim_dir, trials, events, frames = plan_from_sim(ctx, "devices_resp", pack, rig, ctx.trials)
+    sim_dir, trials, events, frames = plan_from_sim(ctx, name, pack, rig, ctx.trials)
     plan = timing_plan(trials, events, frames, frm, duration)
     for tr in plan:
         tr["_duration"] = duration
@@ -1426,15 +1441,15 @@ def case_devices_resp(ctx):
     os.environ["YSP_FAKE_PRESS_EVERY_MS"] = "700"
     try:
         # silent_every 1: no key from the participant, the fake presses
-        rc, d, sent, out = run_real(ctx, "devices_resp", pack, plan, rig, extra=ctx.odd_extra, silent_every=1)
+        rc, d, sent, out = run_real(ctx, name, pack, plan, rig, extra=ctx.odd_extra, silent_every=1)
     finally:
         for k, v in old.items():
             if v is None:
                 os.environ.pop(k, None)
             else:
                 os.environ[k] = v
-    print("  devices_resp: exit %s; %s" % (rc, out.strip().replace("\n", " | ")[-200:]), flush=True)
-    if not check(rc == 0, "devices_resp: exit %s" % rc):
+    print("  %s: exit %s; %s" % (name, rc, out.strip().replace("\n", " | ")[-200:]), flush=True)
+    if not check(rc == 0, "%s: exit %s" % (name, rc)):
         return
     rows = read_csv(os.path.join(d, "trials.csv"))
     ev = read_csv(os.path.join(d, "events.csv"))
@@ -1472,7 +1487,18 @@ def case_devices_resp(ctx):
         if on != "" and ti in landing:
             off.append(ns(on) - landing[ti])
         check(row["trig_failed"] == "0", "devices_resp: trial %s trig_failed %s" % (ti, row["trig_failed"]))
-    check(exact == len(rows), "devices_resp: rt_s is the press minus the onset in %d of %d trials" % (exact, len(rows)))
+    check(exact == len(rows), "%s: rt_s is the press minus the onset in %d of %d trials" % (name, exact, len(rows)))
+    with open(os.path.join(d, "session.json")) as fj:
+        sj = json.load(fj)
+    check(ns(str(sj.get("display_onset_offset_s"))) == offset_ns, "%s: session.json display_onset_offset_s %s" % (name, sj.get("display_onset_offset_s")))
+    if offset_ns and "glx_oml" in sj.get("screen", "").lower():
+        # the onset is the UST (whole us) plus the offset; rt_s from the
+        # vblank (the onset minus the offset) is rt_s plus the offset
+        ons = [ns(r[frm + "_onset_s"]) for r in rows if r.get(frm + "_onset_s")]
+        check(ons and all(o % 1000 == offset_ns % 1000 for o in ons), "%s: onsets not the UST plus the offset: %s" % (name, [o % 1000 for o in ons]))
+        vb = [(ns(resp[r["trial_index"]]["t_s"]) - (ns(r[frm + "_onset_s"]) - offset_ns)) - ns(r["rt_s"])
+              for r in rows if r["trial_index"] in resp and r.get(frm + "_onset_s") and r["rt_s"]]
+        check(len(vb) == len(rows) and all(v == offset_ns for v in vb), "%s: the press minus the vblank minus rt_s: %s" % (name, sorted(set(vb))))
     check(len(off) == len(rows) and all(2 * abs(x) < period for x in off),
           "devices_resp: %s_onset_s minus the planned landing, ns, not all under half a frame (%d ns): %s" % (frm, period, off))
     codes = [e for e in ev if e["kind"] == "out" and e["role"] == "trig" and not int(e["flags"]) & 0x20]
@@ -2202,7 +2228,7 @@ def main():
     ctx = Ctx(a)
     os.makedirs(ctx.out, exist_ok=True)
     cases = ["rdk", "afc2", "stroop", "oddball", "oddball_offset", "noafter", "lost", "rule", "rule2", "lateread", "fewer", "maxfires", "abort", "panic", "refuse", "alloc",
-             "signals", "signals_examples", "livecap", "devices", "alloc_devices", "gaze"] + sorted(GAZE_COST)
+             "signals", "signals_examples", "livecap", "devices", "devices_resp_offset", "alloc_devices", "gaze"] + sorted(GAZE_COST)
     for c in cases:
         if a.only and c != a.only and not (a.only in ("devices_resp", "devices_badopen") and c == "devices"):
             continue
@@ -2244,6 +2270,9 @@ def main():
         elif c == "oddball_offset":
             # 12.345679 ms: its ns digits show in every onset (check_onset_offset())
             case_example(ctx, "oddball", offset_ns=12345679)
+        elif c == "devices_resp_offset":
+            # 12.345679 ms: the fake's presses do not move, the onsets do
+            case_devices_resp(ctx, offset_ns=12345679)
         elif c == "alloc_devices":
             case_devices(ctx, alloc=True)
         elif c == "devices":

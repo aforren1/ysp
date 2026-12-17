@@ -538,8 +538,8 @@ static const char g_rig_log[] =
 
 /* A session's log into a data set: the connect's SAVE and CONNECT records
  * with their texts, CLOCKS once a second into streams/eye_clocks.csv, the
- * close's RESTORE after pl_xdev_close_eyes(), commands_failed and
- * eyelink_mode in the end's counts. Then made TEXT records at the
+ * end's counts (commands_failed, eyelink_mode) before the close, then the
+ * close's RESTORE after pl_xdev_close_eyes(). Then made TEXT records at the
  * joining's edges: a text of whole pieces waits for the role's next
  * record; one past the side buffer's slot is cut and flagged; a mark's
  * text makes no row; two texts of one what at two times are two rows. */
@@ -570,9 +570,7 @@ static void log_cases(void) {
     CHECK(pl_xdev_end(p) == 0);
     /* the reader reads the mode every 50 ms: after this the stats say idle */
     yrt_sleep_ns(YRT_MS(150));
-    pl_xdev_close_eyes(p);
-    CHECK(yeye_state((yeye_tracker*)pl_xdev_instance(r)) == YEYE_CLOSED);
-    CHECK(log_drain(p) > 0);
+    /* session.json's end fields, then the close (pl_run()'s order) */
     yjs_arena_init_heap(&a, 0);
     arr = pl_xdev_session_end(p, &a);
     CHECK(arr && arr->n == 1);
@@ -582,6 +580,9 @@ static void log_cases(void) {
         CHECK(strcmp(json_str(yjs_at(arr, 0), "state"), "running") == 0);
     }
     yjs_arena_free(&a);
+    pl_xdev_close_eyes(p);
+    CHECK(yeye_state((yeye_tracker*)pl_xdev_instance(r)) == YEYE_CLOSED);
+    CHECK(log_drain(p) > 0);
     {
         /* made records, after the session's: the role is closed, its
          * instance and index stay */
@@ -608,6 +609,9 @@ static void log_cases(void) {
         log_text_rec(p, r->device, t + 6, "connect", "0123456789012345678901234567890");   /* 31: full for "connect" */
         log_text_rec(p, r->device, t + 7, "connect", "x");   /* the same what, a later time: its own text */
         log_text_rec(p, r->device, t + 8, "connect", "0123456789012345678901234567890");
+        /* a label with a space (ysp/eye.h's "no eye events"): 25 is full */
+        log_text_rec(p, r->device, t + 9, "no eye events", "0123456789012345678901234");
+        log_text_rec(p, r->device, t + 9, "no eye events", "xyz");
         CHECK(pl_xdev_log_flush(p) == 0);   /* the end: the last text */
     }
     {
@@ -657,9 +661,9 @@ static void log_cases(void) {
         CHECK(restore > at && restore + 2 < n && strcmp(rows[restore].code, "0") == 0 && strcmp(rows[restore + 1].text, "cmd sample_rate = 1000") == 0);
         CHECK(state_closed > restore);
         /* the made records, in order, at the end */
-        CHECK(n >= 8);
-        if (n >= 8) {
-            const log_row* m = &rows[n - 8];
+        CHECK(n >= 9);
+        if (n >= 9) {
+            const log_row* m = &rows[n - 9];
             CHECK(strcmp(m[0].kind, "eye_text") == 0 && strcmp(m[0].text, "cmd 0123456789012345678901234567890123abcdefghijabcdefghijabcdefghijabcd") == 0);
             CHECK(strcmp(m[1].kind, "eye_drop") == 0);
             /* no mark row; the path cut at the slot, flagged 1 */
@@ -668,6 +672,7 @@ static void log_cases(void) {
             CHECK(strcmp(m[3].text, "lost a") == 0 && strcmp(m[4].text, "lost b") == 0 && strcmp(m[3].flags, "0") == 0);
             CHECK(strcmp(m[5].kind, "eye_text") == 0 && strcmp(m[5].text, "connect 0123456789012345678901234567890") == 0);
             CHECK(strcmp(m[6].text, "connect x") == 0 && strcmp(m[7].text, "connect 0123456789012345678901234567890") == 0);
+            CHECK(strcmp(m[8].kind, "eye_text") == 0 && strcmp(m[8].text, "no eye events 0123456789012345678901234xyz") == 0);
         }
     }
     snprintf(path, sizeof path, "%s/streams/eye_clocks.csv", ds);
