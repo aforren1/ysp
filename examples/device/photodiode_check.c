@@ -9,6 +9,9 @@
  *       time, the read time it came with, and the fit, then the device's
  *       statistics. Works for any family: an XID box's presses, a line
  *       board's edges. The hand test of a device before a window is in it.
+ *       Times are from the run's start; its first line gives that start
+ *       on the ysp_rt clock, which another program on this host reads too
+ *       (dpx_info --pulse prints its markers on it).
  *   photodiode_check --key KEY [--frames N] [--csv FILE] [--invert]
  *                    [--backend dxgi|composition]
  *       A window. A 64-pixel patch in the top-left corner runs a
@@ -123,6 +126,7 @@ static int monitor(ydev_desc* d, double secs) {
     int64_t end;
     int last = -1;
     t0 = yrt_now_ns();
+    printf("monitor: t 0 is %.6f s on the ysp_rt clock\n", (double)t0 / 1e9);
     d->sink = to_console;
     d->sink_ctx = &t0;
     if (!ydev_open(&g_dev, d)) { fprintf(stderr, "%s\n", ydev_error(&g_dev)); return 2; }

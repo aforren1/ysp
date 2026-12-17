@@ -171,6 +171,7 @@ jobs:
           }
           if [ "$RUNNER_OS" != macOS ]; then
             expect 1 "$bin/parallel_trigger"           # no port: open fails
+            expect 2 "$bin/parallel_trigger" --port 0xZZ
           fi
           expect 2 "$bin/serial_trigger"               # no args: usage
           expect 1 "$bin/serial_trigger" /dev/nothing  # open fails
@@ -244,6 +245,19 @@ jobs:
           # the CLI on it; a second --new must not replace it.
           rig="$RUNNER_TEMP/rig"
           expect 0 "$bin/device_out_latency" --sim --n 20 --warmup 1 --file "$RUNNER_TEMP/out_latency.txt" --store --rig-dir "$rig"
+          # A role rebound from a BioSemi keeps no 8 ms pulse_s: the rig's width
+          # would win over every later box's. The profile is edited by hand, as
+          # no tool sets pulse_s for a biosemi role without a run.
+          expect 0 "$bin/rigfile_profile" --dir "$rig" --rig wid --new "width"
+          expect 0 "$bin/rigfile_profile" --dir "$rig" --rig wid --bind trig biosemi serial:0403:6001:B1:
+          sed 's/"family": "biosemi",/"family": "biosemi", "pulse_s": 0.008,/' "$rig/wid.json" > "$rig/wid.tmp"
+          mv "$rig/wid.tmp" "$rig/wid.json"
+          grep -q '"pulse_s": 0.008' "$rig/wid.json" || { echo "::error::the test profile has no pulse_s"; exit 1; }
+          expect 0 "$bin/device_out_latency" --sim --n 5 --warmup 1 --file "$RUNNER_TEMP/ol_wid.txt" --store --rig-dir "$rig" --rig wid
+          if grep -q pulse_s "$rig/wid.json"; then echo "::error::pulse_s kept after the role was rebound"; exit 1; fi
+          # Each data line in turn (the simulated adapter's DTR and RTS); a walk stores nothing.
+          expect 0 "$bin/device_out_latency" --sim --walk --n 3 --warmup 1
+          expect 2 "$bin/device_out_latency" --sim --walk --store --rig-dir "$rig"
           expect 0 "$bin/rigfile_profile" --dir "$rig"
           expect 0 "$bin/rigfile_profile" --dir "$rig" --bind resp xid serial:0403:6001:FT4ABC12:
           expect 0 "$bin/rigfile_profile" --dir "$rig" --rig second --new "second rig"
