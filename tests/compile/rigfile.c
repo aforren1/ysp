@@ -59,6 +59,7 @@ typedef struct rigfile_api {
     double (*units_factor)(const yrig_profile*, int, int);
     const char* (*units_name)(int);
     const char* (*adapter_name)(int);
+    const char* (*eye_name)(int);   /* v0.12.0 */
 } rigfile_api;
 
 /* The glue (v0.7.0), the same way. */
@@ -78,7 +79,7 @@ static const rigfile_api g_api = {
     yrig_find, yrig_add, yrig_remove, yrig_bind, yrig_set_option, yrig_store_loopback,
     yrig_read_latency, yrig_read_loopback, yrig_sha256, yrig_desc, yrig_open_device, yrig_source,
     yrig_source_role, yrig_ppd, yrig_find_signal, yrig_add_signal, yrig_remove_signal, yrig_units_factor,
-    yrig_units_name, yrig_adapter_name
+    yrig_units_name, yrig_adapter_name, yrig_eye_name
 };
 
 static yrig_profile g_prof;
@@ -148,6 +149,20 @@ int main(void) {
             sizeof g_prof.role[0].eye.restore != 512 || g_api.hash(&g_prof, hash) != YRIG_OK)
             return 11;
         if (!g_api.remove(&g_prof, "gaze")) return 11;
+    }
+    {   /* v0.12.0: an eye signal on a tracker role, which it holds */
+        yrig_signal* s;
+        if (g_api.bind(&g_prof, "tracker", YRIG_FAMILY_MOUSE, "mouse:") != YRIG_OK) return 12;
+        s = g_api.add_signal(&g_prof, "gaze");
+        if (!s) return 12;
+        s->adapter = YRIG_ADAPTER_EYE;
+        s->units = YRIG_UNITS_DISPLAY_PX;
+        s->eye = YRIG_EYE_BOTH;
+        memcpy(s->role, "tracker", sizeof "tracker");
+        if (g_api.hash(&g_prof, hash) != YRIG_OK || strcmp(g_api.eye_name(s->eye), "both") != 0 ||
+            strcmp(g_api.adapter_name(s->adapter), "eye") != 0 || g_api.remove(&g_prof, "tracker") ||
+            sizeof s->role != 32 || !g_api.remove_signal(&g_prof, "gaze") || !g_api.remove(&g_prof, "tracker"))
+            return 12;
     }
     {   /* v0.6.0: a signal, written and hashed */
         yrig_signal* s = g_api.add_signal(&g_prof, "hand");

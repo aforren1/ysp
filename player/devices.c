@@ -73,6 +73,9 @@ struct pl_xdev {
     yeye_tracker* eye;          /* about 350 KB: allocated, not inline        */
     bool         eye_open;
     bool         feed_mouse;    /* the mouse emulation: the screen's mouse    */
+    float        mx, my;        /* ... its newest position (0.19.0)           */
+    bool         have_pos;
+    uint32_t     buttons;       /* ... YEYE_FEED_* of the buttons held        */
     yeye_stream  stream;
     yeye_sample* buf;
     int64_t      record_asked;  /* the last yeye_record_start() after a loss */
@@ -172,7 +175,10 @@ static void pl_xdev_sink(void* ctx, const yin_event* e) {
     r.kind = 1;
     r.aux = x->device;
     memcpy(r.u.bytes, (const unsigned char*)e + sizeof e->t, sizeof(yin_event) - sizeof e->t);
-    if (x->p->ring_open) (void)yrt_ring_push(&x->p->ring, &r);
+    /* a gaze sample (desc.gaze_events, for a gaze role) is in the role's
+     * stream already: as a row of events.csv it would be 4000 a second */
+    if (x->p->ring_open && !(e->kind == YIN_KIND_EYE && e->control == YIN_EYE_GAZE && e->type == YIN_SAMPLE))
+        (void)yrt_ring_push(&x->p->ring, &r);
     (void)yscr_push_input(e);
 }
 
@@ -503,17 +509,41 @@ int pl_xdev_open_eye(pl_player* p, pl_role* r, yeye_desc* d) {
     yeye_info_get(x->eye, &info);
     x->units = info.units;
     x->pupil_unit = info.pupil_unit;
+    if (d->gaze_events && info.units != YEYE_UNITS_SCREEN_PX && p->have_rig) {
+        /* a signal in display px reads a tracker whose gaze is not the
+         * display's (a scene camera): the role's values would be wrong */
+        int i;
+        for (i = 0; i < p->def->n_sigroles; i++) {
+            const yrig_signal* sg = yrig_find_signal(p->rig, p->def->sigroles[i].name);
+            if (sg && sg->adapter == YRIG_ADAPTER_EYE && sg->units == YRIG_UNITS_DISPLAY_PX && strcmp(sg->role, r->def->name) == 0) {
+                pl_fail(p, "signal role '%s': the rig's eye signal is in display_px, and the role '%s' (%s) gives its gaze in %s units, not the "
+                           "display's: give the signal units device",
+                        p->def->sigroles[i].name, r->def->name, yeye_backend_name(d->backend),
+                        info.units == YEYE_UNITS_SCENE_PX ? "scene camera px" : info.units == YEYE_UNITS_SCENE_NORM ? "scene camera 0 to 1" : "other");
+                return -1;
+            }
+        }
+    }
     r->source = yrig_source_role(p->have_rig ? p->rig : NULL, r->def->name, yeye_source(x->eye));
     return 0;
 }
 
 static int pl_eye_open(pl_player* p, pl_role* r) {
     yeye_desc d;
+    yeye_mouse_desc k;
     char err[400];
     memset(&d, 0, sizeof d);
     if (yrig_eye_desc(p->rig, r->def->name, &d, err, sizeof err) != YRIG_OK) {
         pl_fail(p, "the role '%s': %s", r->def->name, err);
         return -1;
+    }
+    /* every sample as an event too, for a gaze role's graph (0.19.0);
+     * off otherwise: the stream has every sample */
+    d.gaze_events = pl_v2_gaze_wanted(p, r->def->name);
+    memset(&k, 0, sizeof k);
+    if (d.backend == YEYE_BACKEND_MOUSE && p->args.eye_mouse_hz) {
+        k.rate_hz = p->args.eye_mouse_hz;
+        d.mouse = &k;   /* copied at the open */
     }
     return pl_xdev_open_eye(p, r, &d);
 }
@@ -650,13 +680,35 @@ int pl_xdev_frame(pl_player* p) {
 }
 
 /* The mouse emulation's gaze: the screen's mouse positions with their
- * times (ysp/eye.h, MOUSE), for a family that takes them. */
+ * times (ysp/eye.h, MOUSE), for a family that takes them. A button held
+ * takes the eyes away, as in examples/eye/mouse_gaze.c (0.19.0): the right
+ * one closes them (a blink), the middle one puts them out of view, so a
+ * desk can lose the track that a gaze role's signal_lost reads. */
 void pl_xdev_input(pl_player* p, const yin_event* in) {
     int i;
-    if (!p->xdev_feeds || in->kind != YIN_KIND_MOUSE || in->type != YIN_SAMPLE || in->control != YIN_AXIS_POSITION) return;
+    uint32_t bit = 0;
+    bool pos;
+    if (!p->xdev_feeds || in->kind != YIN_KIND_MOUSE) return;
+    pos = in->type == YIN_SAMPLE && in->control == YIN_AXIS_POSITION;
+    if (!pos) {
+        if (in->type != YIN_PRESS && in->type != YIN_RELEASE) return;
+        bit = in->control == 3 ? YEYE_FEED_BLINK : in->control == 2 ? YEYE_FEED_LOST : 0u;
+        if (!bit) return;
+    }
     for (i = 0; i < p->def->n_roles; i++) {
         pl_xdev* x = p->roles[i].x;
-        if (x && x->eye_open && x->feed_mouse) (void)yeye_mouse_feed(x->eye, in->x, in->y, in->t, 0);
+        if (!x || !x->eye_open || !x->feed_mouse) continue;
+        if (pos) {
+            x->mx = in->x;
+            x->my = in->y;
+            x->have_pos = true;
+        } else if (in->type == YIN_PRESS) {
+            x->buttons |= bit;
+        } else {
+            x->buttons &= ~bit;
+        }
+        /* with a flag the position is ignored; with none, it is needed */
+        if (x->have_pos || x->buttons) (void)yeye_mouse_feed(x->eye, x->mx, x->my, in->t, x->buttons);
     }
 }
 

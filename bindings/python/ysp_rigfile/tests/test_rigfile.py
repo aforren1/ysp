@@ -342,10 +342,10 @@ def test_signals():
                  bounds={"lo": (-20, -15), "hi": (20, 15.5)}, late_s=0.004)
     assert p.signals == {
         "left": {"adapter": yr.Adapter.RAW_MOUSE, "units": U.DISPLAY_CM, "per_count": (0.0078125, 0.0078125),
-                 "device": yr.SignalDevice.CLICK, "bounds": None, "late": None},
+                 "device": yr.SignalDevice.CLICK, "bounds": None, "late": None, "tracker": None, "eye": None},
         "right": {"adapter": yr.Adapter.RAW_MOUSE, "units": U.DISPLAY_CM, "per_count": (0.0078125, -0.0078125),
                   "device": yr.SignalDevice.CLICK, "bounds": {"lo": (-20.0, -15.0), "hi": (20.0, 15.5)},
-                  "late": 0.004},
+                  "late": 0.004, "tracker": None, "eye": None},
     }
     sig = p.signals["left"]
     assert sig["adapter"] is yr.Adapter.RAW_MOUSE and sig["units"] is U.DISPLAY_CM
@@ -390,6 +390,51 @@ def test_signals():
     p.clear_view()
     assert p.remove_signal("left") and p.remove_signal("right") and not p.remove_signal("right")
     assert p.hash == h0
+
+
+def test_eye_signals():
+    # rigfile.h v0.12.0: a gaze signal role read from an eye tracker role
+    U, E = yr.Units, yr.Eye
+    p = yr.Profile("booth-2")
+    p.bind("tracker", yr.Family.EYELINK, "eyelink:100.1.1.1")
+    p.bind("emu", yr.Family.MOUSE, "mouse:")
+    p.bind("resp", yb.Family.XID, "serial:0403:6001:FT4ABC12:")
+    h0 = p.hash
+    p.set_eye_signal("gaze", "tracker", E.LEFT, U.DISPLAY_PX, late_s=0.006)
+    p.set_eye_signal("desk", "emu", E.BOTH, U.DEVICE)
+    assert p.signals == {
+        "gaze": {"adapter": yr.Adapter.EYE, "units": U.DISPLAY_PX, "per_count": None, "device": None, "bounds": None,
+                 "late": 0.006, "tracker": "tracker", "eye": E.LEFT},
+        "desk": {"adapter": yr.Adapter.EYE, "units": U.DEVICE, "per_count": None, "device": None, "bounds": None,
+                 "late": None, "tracker": "emu", "eye": E.BOTH},
+    }
+    assert '"adapter": "eye",' in p.text and '"eye": "left",' in p.text and '"role": "tracker",' in p.text
+    q = yr.parse(p.text)
+    assert q.signals == p.signals and q.hash == p.hash
+    h1 = p.hash
+    assert h1 != h0
+    # refused with the reader's message, and nothing changes
+    with pytest.raises(ValueError, match="eye tracker"):
+        p.set_eye_signal("gaze", "resp", E.LEFT, U.DISPLAY_PX)
+    with pytest.raises(ValueError, match="eye tracker"):
+        p.set_eye_signal("gaze", "nobody", E.LEFT, U.DISPLAY_PX)
+    with pytest.raises(ValueError, match="display_px or device"):
+        p.set_eye_signal("gaze", "tracker", E.LEFT, U.DISPLAY_CM)
+    with pytest.raises(ValueError):
+        p.set_eye_signal("gaze", "tracker", E.LEFT, U.DISPLAY_PX, late_s=2)
+    with pytest.raises(ValueError, match="role name"):
+        p.set_eye_signal("gaze", "t" * 40, E.LEFT, U.DISPLAY_PX)
+    for bad in ("left", 1, U.DISPLAY_PX, None):
+        with pytest.raises(TypeError, match="eye: expected ysp.rigfile.Eye"):
+            p.set_eye_signal("gaze", "tracker", bad, U.DISPLAY_PX)
+    assert p.hash == h1
+    # the role a signal reads stays an eye tracker
+    with pytest.raises(yr.Error, match="an eye signal reads the role"):
+        p.bind("tracker", yb.Family.XID, "serial:0403:6001:FT4ABC13:")
+    assert not p.remove("tracker")
+    p.bind("tracker", yr.Family.MOUSE, "mouse:")
+    assert p.signals["gaze"]["tracker"] == "tracker"
+    assert p.remove_signal("gaze") and p.remove("tracker")
 
 
 EYEDPX = (
@@ -710,7 +755,8 @@ def test_enum_classes():
     assert [m.name for m in yr.Check] == ["NONE", "OK", "MISSING", "CHANGED", "DIFFERS", "NOT_RUN"]
     assert yr.ErrorCode.OK == 0 and yr.ErrorCode.FULL == -7
     assert [m.name for m in yr.Units] == ["DISPLAY_PX", "DISPLAY_CM", "DISPLAY_DEG", "WORKSPACE_CM", "DEVICE"]
-    assert [m.name for m in yr.SignalDevice] == ["ANY", "CLICK"] and [m.name for m in yr.Adapter] == ["RAW_MOUSE"]
+    assert [m.name for m in yr.SignalDevice] == ["ANY", "CLICK"] and [m.name for m in yr.Adapter] == ["RAW_MOUSE", "EYE"]
+    assert [m.name for m in yr.Eye] == ["LEFT", "RIGHT", "BOTH"] and yr.Eye.LEFT == 1
     # no value in both family classes: a role's family is a member of one
     assert not {int(m) for m in yr.Family} & {int(m) for m in yb.Family}
 
@@ -719,7 +765,7 @@ def test_one_spelling():
     """The sets other modules own are theirs, not re-exported; no flat
     constants, no *_name twins (docs/bindings.md, "One way: enums")."""
     public = {n for n in dir(yr) if not n.startswith("_")}
-    assert public == {"Adapter", "Check", "Error", "ErrorCode", "FORMAT", "Family", "Folder", "MAX_ROLES",
+    assert public == {"Adapter", "Check", "Error", "ErrorCode", "Eye", "FORMAT", "Family", "Folder", "MAX_ROLES",
                       "Missing", "Profile", "SignalDevice", "Units", "dir", "load", "load_file", "parse", "path"}
 
 

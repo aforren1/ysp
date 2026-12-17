@@ -1,0 +1,35 @@
+{
+  "format": "ysp-experiment", "version": 2, "name": "gaze_contingent",
+  "display": { "background": [0.3, 0.3, 0.3] },
+  "devices": { "tracker": { "direction": "in", "family": ["eyelink", "pupil_neon", "pupil_core", "mouse"], "required": true } },
+  "roles": { "eye": { "type": "gaze", "units": "display_px" } },
+  "stimuli": {
+    "fix":     { "kind": "shape", "shape": "circle", "w": 12, "h": 12, "color": [0.9, 0.9, 0.9] },
+    "blurred": { "kind": "shape", "w": 1200, "h": 700, "color": [0.45, 0.45, 0.5] },
+    "sharp":   { "kind": "shape", "shape": "circle", "w": 160, "h": 160, "color": [0.9, 0.85, 0.6], "layer": 1 }
+  },
+  "trials": {
+    "view": {
+      "controls": {
+        "window":  { "control": "cursor", "role": "eye", "stimulus": "sharp" },
+        "lost":    { "control": "signal_lost", "of": "eye", "after_s": 0.1 },
+        "on_fix":  { "control": "region", "of": "eye", "radius": 40, "stay_s": 0.3 },
+        "gaze":    { "control": "trace", "of": ["eye"], "from": "on_fix" }
+      },
+      "states": [
+        { "name": "fixate", "steps": [{ "on": "fix" }], "exits": [{ "on": "on_fix", "to": "free" }] },
+        { "name": "free",
+          "steps": [{ "off": "fix" }, { "on": ["blurred", "sharp"] },
+                    { "set": "sharp", "props": { "visible": { "when": "lost", "then": 0, "else": 1 } } },
+                    { "wait_s": 3 }] }
+      ],
+      "record": ["blurred"],
+      "columns": {
+        "fix_s": { "time": "on_fix", "from": "fix" },
+        "lost_s": { "time": "lost", "from": "blurred" },
+        "end_x": { "signal": "window.x" }, "end_y": { "signal": "window.y" }
+      }
+    }
+  },
+  "timeline": [{ "name": "main", "trial": "view", "rules": ["reps 4"] }]
+}

@@ -2393,7 +2393,13 @@ int pl_frame(pl_player* p, const yscr_frame* f) {
     /* a real run with signal roles: the screen's queue once, here, so the
      * raw mice's counts reach the graphs before a trial's reset at this
      * onset; its keys go to the collectors where they did (below) */
-    if (pl_v2_polls(p) && pl_v2_poll_screen(p, f) < 0) return -1;
+    if (pl_v2_polls(p)) {
+        int prc;
+        YRT_ZONE(zp, "pl.v2_poll");
+        prc = pl_v2_poll_screen(p, f);
+        YRT_ZONE_END(zp);
+        if (prc < 0) return -1;
+    }
 #endif
     if (!p->in_trial) {
         int64_t t0 = p->args.measure ? yrt_real_ns() : 0, wr0 = p->work_wr_ns;

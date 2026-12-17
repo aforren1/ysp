@@ -1,4 +1,4 @@
-/* ysp/rigfile.h - v0.11.1 - public domain single-header rig profile
+/* ysp/rigfile.h - v0.12.0 - public domain single-header rig profile
  *
  *   The file on a rig that says which device plays each role and what the
  *   rig's loopbacks measured, kept outside every pack (docs/devices_spec.md
@@ -118,7 +118,8 @@
  *   profile with no eyelink, pupil_neon, pupil_core or dpx role the bytes
  *   that v0.6.0 gave it, and one with no mouse or webcam role the bytes
  *   that v0.7.0 gave it. edf true is the default and is left out, so a
- *   profile without "edf": false has the bytes that v0.8.0 gave it.
+ *   profile without "edf": false has the bytes that v0.8.0 gave it. A
+ *   profile with no eye signal has the bytes that v0.11.1 gave it.
  *
  *   ---------------------------------------------------------------------
  *   OTHER HEADERS' FAMILIES (v0.7.0)
@@ -273,25 +274,39 @@
  *   signals says which device feeds each signal role of a version 2
  *   definition (docs/experiment_format.md 3.5), in which units, at which
  *   scale: the rig's part of an adapter (docs/devices_spec.md 11.2, "The
- *   signal block"; gap G18). A signal is not a ysp/device.h role: a raw
- *   mouse comes through ysp/screen.h's desc.raw_mice and has no match key.
- *     adapter    "raw_mouse", a raw mouse's counts, integrated; the only
- *                preset                                         required
+ *   signal block"; gap G18). A raw_mouse signal is not a ysp/device.h
+ *   role: a raw mouse comes through ysp/screen.h's desc.raw_mice and has
+ *   no match key. An eye signal reads a role of roles (v0.12.0).
+ *     adapter    "raw_mouse", a raw mouse's counts, integrated; "eye", an
+ *                eye tracker role's gaze (v0.12.0)             required
  *     units      the adapter's: "display_px", "display_cm",
- *                "display_deg", "workspace_cm", "device"        required
- *     per_count  the scale per count in units: a number for both lanes,
- *                or [x, y]; each not 0, magnitude at most 1e6; a
- *                negative y turns y up                          required
- *     bounds     { lo: [x, y], hi: [x, y] } in units, lo below hi in
- *                each lane, each magnitude at most 1e9: the integrator's
- *                bounds
- *     device     "any", every raw mouse's counts (the default); "click",
- *                the mouse of a click at the start
+ *                "display_deg", "workspace_cm", "device"; for eye,
+ *                "display_px" or "device" only                  required
+ *     per_count  raw_mouse only: the scale per count in units: a number
+ *                for both lanes, or [x, y]; each not 0, magnitude at most
+ *                1e6; a negative y turns y up                   required
+ *     bounds     raw_mouse only: { lo: [x, y], hi: [x, y] } in units, lo
+ *                below hi in each lane, each magnitude at most 1e9: the
+ *                integrator's bounds
+ *     device     raw_mouse only: "any", every raw mouse's counts (the
+ *                default); "click", the mouse of a click at the start
+ *     role       eye only: the role of roles that gives the gaze; its
+ *                family is eyelink, pupil_neon, pupil_core, mouse or
+ *                webcam                                         required
+ *     eye        eye only: "left", "right", or "both" (the mean of the
+ *                eyes a sample has)                             required
  *     late_s     the longest time after its stamp that a report of this
  *                device reaches the program, measured on this rig, 0 to
  *                1; unset, the program's default
  *   A raw_mouse signal with device "any" must be the only raw_mouse
- *   signal: it takes every mouse's counts, a bound one's too.
+ *   signal: it takes every mouse's counts, a bound one's too. An eye
+ *   signal has no scale: display_px is the tracker's screen coordinates
+ *   set to the display's mode (ysp/eye.h's desc.screen_w and screen_h),
+ *   which only EyeLink and the mouse emulation give; Pupil gaze is in the
+ *   scene camera's units, so its signal states "device". yrig_eye_name()
+ *   names YRIG_EYE_*. yrig_remove() refuses a role that an eye signal
+ *   reads, and yrig_bind() refuses to bind it to a family that is not an
+ *   eye tracker (YRIG_ERR_FORMAT); remove or change the signal first.
  *   yrig_units_factor() gives the factor from one unit to another: 1 for
  *   the same units; for two display units, through view (width_px /
  *   width_mm pixels per mm, yrig_ppd() per degree); else 0, which the
@@ -446,6 +461,16 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.12.0 - The signal adapter "eye" (SIGNALS): a gaze signal role read
+ *          from an eye tracker role of roles, with role and eye
+ *          ("left", "right", "both") and units display_px or device; no
+ *          per_count, bounds or device. YRIG_ADAPTER_EYE, YRIG_EYE_*,
+ *          yrig_eye_name(). yrig_signal grows at its end (role[32],
+ *          eye): yrig_profile is 113,480 bytes, was 112,840 (GCC 12,
+ *          x86-64). yrig_remove() refuses a role an eye signal reads;
+ *          yrig_bind() refuses to bind it to a family that is not an eye
+ *          tracker. A profile with no eye signal keeps its bytes and its
+ *          hash.
  *   v0.11.1 - yrig_eye_desc() sets ysp/eye.h v0.8.0's desc.eyelink_restore
  *          (v0.7.0's name is gone), so the lists need ysp/eye.h v0.8.0;
  *          with an older eye.h a role that states one is refused, as
@@ -565,6 +590,11 @@
  *   v0.1.0 - first version: the "ysp-rig 1" format, load, check, write,
  *          hash, bind, store a loopback result.
  *
+ *   STATUS: v0.12.0, 2026-12-16 (docs/device.md, "The eye adapter"):
+ *   tests/adapt/rigfile_test.c on Linux (GCC 12): the block's load,
+ *   refusals, write, hash, bind and remove rules. The player 0.19.0 reads
+ *   it (docs/player.md, "Gaze roles on a rig"): --sim, and a real window
+ *   on the mouse emulation; no tracker attached.
  *   STATUS: v0.11.0, 2026-12-16 (docs/device.md, "Connect commands
  *   and restore lists"): tests/adapt/rigfile_test.c and
  *   rigfile_eye_test.c on Linux (GCC 12): the lists' load, refusals,
@@ -613,9 +643,9 @@
 #define YSP_RIGFILE_H_INCLUDED
 
 #define YRIG_VERSION_MAJOR 0
-#define YRIG_VERSION_MINOR 11
-#define YRIG_VERSION_PATCH 1
-#define YRIG_VERSION_STRING "0.11.1"
+#define YRIG_VERSION_MINOR 12
+#define YRIG_VERSION_PATCH 0
+#define YRIG_VERSION_STRING "0.12.0"
 
 #include "ysp/device.h"
 #include "ysp/json.h"
@@ -688,6 +718,7 @@ extern "C" {
 
 /* A signal's adapter, units and device (SIGNALS); 0 is none. */
 #define YRIG_ADAPTER_RAW_MOUSE   1
+#define YRIG_ADAPTER_EYE         2   /* v0.12.0: an eye tracker role's gaze */
 #define YRIG_UNITS_DISPLAY_PX    1
 #define YRIG_UNITS_DISPLAY_CM    2
 #define YRIG_UNITS_DISPLAY_DEG   3
@@ -695,6 +726,11 @@ extern "C" {
 #define YRIG_UNITS_DEVICE        5
 #define YRIG_DEVICE_ANY          0
 #define YRIG_DEVICE_CLICK        1
+/* An eye signal's eye (v0.12.0): ysp/input.h's YIN_EYE_* code plus 1, so
+ * 0 stays "none" as for the other ids. */
+#define YRIG_EYE_LEFT            1
+#define YRIG_EYE_RIGHT           2
+#define YRIG_EYE_BOTH            3
 
 /* A loopback's summary: latency (an output, the display) uses n, p5,
  * median, p95, max; bounds (an input) uses n, lo, hi. */
@@ -798,6 +834,9 @@ typedef struct yrig_signal {
     bool     bounded;            /* lo and hi hold                            */
     double   lo[2], hi[2];
     int64_t  late_ns;            /* -1 = not stated: the program's default    */
+    /* v0.12.0, adapter eye only; "" and 0 for raw_mouse */
+    char     role[32];           /* the eye tracker's role in roles           */
+    int      eye;                /* YRIG_EYE_*                                */
 } yrig_signal;
 
 typedef struct yrig_profile {
@@ -869,9 +908,11 @@ YRIG_API bool yrig_remove_signal(yrig_profile* p, const char* name);
 /* The factor from units from to units to (YRIG_UNITS_*): 1 for the same
  * units, through view for two display units, else 0. */
 YRIG_API double yrig_units_factor(const yrig_profile* p, int from, int to);
-/* "display_px", ...; "raw_mouse"; "" for 0 or an unknown id. */
+/* "display_px", ...; "raw_mouse", "eye"; "left", "right", "both"; "" for
+ * 0 or an unknown id. */
 YRIG_API const char* yrig_units_name(int units);
 YRIG_API const char* yrig_adapter_name(int adapter);
+YRIG_API const char* yrig_eye_name(int eye);
 
 /* --- loopback files ------------------------------------------------------------ */
 /* Writes data to dir/loopback/<sha256>.txt; sha_hex gets the name. */
@@ -1198,10 +1239,12 @@ YRIG_API const char* yrig_check_name(int check) {
 }
 
 static const char* const yrig__units[6] = { "", "display_px", "display_cm", "display_deg", "workspace_cm", "device" };
-static const char* const yrig__adapters[2] = { "", "raw_mouse" };
+static const char* const yrig__adapters[3] = { "", "raw_mouse", "eye" };
+static const char* const yrig__eyes[4] = { "", "left", "right", "both" };
 
 YRIG_API const char* yrig_units_name(int units) { return units >= 1 && units <= 5 ? yrig__units[units] : ""; }
-YRIG_API const char* yrig_adapter_name(int adapter) { return adapter == YRIG_ADAPTER_RAW_MOUSE ? yrig__adapters[1] : ""; }
+YRIG_API const char* yrig_adapter_name(int adapter) { return adapter >= 1 && adapter <= 2 ? yrig__adapters[adapter] : ""; }
+YRIG_API const char* yrig_eye_name(int eye) { return eye >= 1 && eye <= 3 ? yrig__eyes[eye] : ""; }
 
 /* The families another header opens (YRIG_FAMILY_LSL and on): their
  * names, which are their keys' prefixes too. */
@@ -2249,8 +2292,25 @@ static int yrig__xy(yrig__rd* r, const yjs_value* v, const char* field, double o
     return YRIG_OK;
 }
 
-static int yrig__signal(yrig__rd* r, const yjs_member* m, yrig_signal* sg) {
-    static const char* const keys[] = { "adapter", "units", "per_count", "bounds", "device", "late_s", NULL };
+/* A key of one adapter on a signal of the other: refused by name, as an
+ * unknown key is, so a raw_mouse field on an eye signal is not ignored. */
+static int yrig__signal_only(yrig__rd* r, const yjs_value* o, const yrig_signal* sg, const char* key, const char* adapter) {
+    const yjs_value* v = yjs_get(o, key);
+    char f[96];
+    if (!v) return YRIG_OK;
+    snprintf(f, sizeof f, "signals.%s.%s", sg->name, key);
+    return yrig__bad(r, v, f, "is for the %s adapter only", adapter);
+}
+
+/* An eye signal's role: a role of roles bound to an eye tracker, read
+ * before signals (v0.12.0). */
+static bool yrig__eye_role_ok(const yrig_profile* p, const char* role) {
+    const yrig_role* ro = yrig_find(p, role);
+    return ro && YRIG__EYE(ro->family_id);
+}
+
+static int yrig__signal(yrig__rd* r, const yrig_profile* p, const yjs_member* m, yrig_signal* sg) {
+    static const char* const keys[] = { "adapter", "units", "per_count", "bounds", "device", "late_s", "role", "eye", NULL };
     static const char* const bkeys[] = { "lo", "hi", NULL };
     static const char* const devices[3] = { "", "any", "click" };
     const yjs_value* o = m->value;
@@ -2271,12 +2331,37 @@ static int yrig__signal(yrig__rd* r, const yjs_member* m, yrig_signal* sg) {
     if ((rc = yrig__keys(r, o, f, keys)) != YRIG_OK) return rc;
     snprintf(f, sizeof f, "signals.%s.adapter", sg->name);
     if (!(v = yjs_get(o, "adapter"))) return yrig__bad(r, o, f, "is missing");
-    if (v->type != YJS_STRING || !(sg->adapter = yrig__pick(v, yrig__adapters, 1)))
-        return yrig__bad(r, v, f, "must be \"raw_mouse\"");
+    if (v->type != YJS_STRING || !(sg->adapter = yrig__pick(v, yrig__adapters, 2)))
+        return yrig__bad(r, v, f, "must be \"raw_mouse\" or \"eye\"");
     snprintf(f, sizeof f, "signals.%s.units", sg->name);
     if (!(v = yjs_get(o, "units"))) return yrig__bad(r, o, f, "is missing");
     if (v->type != YJS_STRING || !(sg->units = yrig__pick(v, yrig__units, 5)))
         return yrig__bad(r, v, f, "must be display_px, display_cm, display_deg, workspace_cm or device");
+    if (sg->adapter == YRIG_ADAPTER_EYE) {
+        /* the tracker's own units: display pixels (EyeLink, the mouse,
+         * the webcam: the program sets them to the display's) or its
+         * device's (a scene camera's). The program converts display px to
+         * a role's cm or deg through view; a tracker gives neither */
+        if (sg->units != YRIG_UNITS_DISPLAY_PX && sg->units != YRIG_UNITS_DEVICE)
+            return yrig__bad(r, v, f, "must be display_px or device for the eye adapter (the tracker's units)");
+        if ((rc = yrig__signal_only(r, o, sg, "per_count", "raw_mouse")) != YRIG_OK) return rc;
+        if ((rc = yrig__signal_only(r, o, sg, "bounds", "raw_mouse")) != YRIG_OK) return rc;
+        if ((rc = yrig__signal_only(r, o, sg, "device", "raw_mouse")) != YRIG_OK) return rc;
+        snprintf(f, sizeof f, "signals.%s.role", sg->name);
+        if ((rc = yrig__str(r, o, "role", f, sg->role, 31, true)) != YRIG_OK) return rc;
+        if (!yrig__name_ok(sg->role, 31, true)) return yrig__bad(r, yjs_get(o, "role"), f, "is not a role name (1 to 31 of A-Z a-z 0-9 _ . -)");
+        if (!yrig__eye_role_ok(p, sg->role))
+            return yrig__bad(r, yjs_get(o, "role"), f, "must name a role of roles bound to an eye tracker (eyelink, pupil_neon, pupil_core, mouse, "
+                                                       "webcam)");
+        snprintf(f, sizeof f, "signals.%s.eye", sg->name);
+        if (!(v = yjs_get(o, "eye"))) return yrig__bad(r, o, f, "is missing");
+        if (v->type != YJS_STRING || !(sg->eye = yrig__pick(v, yrig__eyes, 3))) return yrig__bad(r, v, f, "must be left, right or both");
+        sg->per_count[0] = sg->per_count[1] = 1.0;   /* as yrig_add_signal() leaves it */
+        snprintf(f, sizeof f, "signals.%s.late_s", sg->name);
+        return yrig__secs(r, o, "late_s", f, &sg->late_ns, 0, (int64_t)1000000000, false);
+    }
+    if ((rc = yrig__signal_only(r, o, sg, "role", "eye")) != YRIG_OK) return rc;
+    if ((rc = yrig__signal_only(r, o, sg, "eye", "eye")) != YRIG_OK) return rc;
     snprintf(f, sizeof f, "signals.%s.per_count", sg->name);
     if (!(v = yjs_get(o, "per_count"))) return yrig__bad(r, o, f, "is missing");
     if ((rc = yrig__xy(r, v, f, sg->per_count, 1e6, true, true)) != YRIG_OK) return rc;
@@ -2544,7 +2629,7 @@ static int yrig__parse(yrig_profile* p, const char* text, size_t n, const char* 
     if (rc == YRIG_OK && (v = yjs_get(root, "signals")) != NULL) {
         if (v->type != YJS_OBJECT) rc = yrig__bad(&r, v, "signals", "must be an object");
         else if (v->n > YRIG_MAX_SIGNALS) rc = yrig__bad(&r, v, "signals", "more than %d signals", YRIG_MAX_SIGNALS);
-        for (i = 0; rc == YRIG_OK && i < v->n; i++) rc = yrig__signal(&r, &v->u.members[i], &p->signal[i]);
+        for (i = 0; rc == YRIG_OK && i < v->n; i++) rc = yrig__signal(&r, p, &v->u.members[i], &p->signal[i]);
         if (rc == YRIG_OK) {
             p->n_signals = (int)v->n;
             rc = yrig__signals_check(p, err, cap, what);
@@ -2656,7 +2741,18 @@ static yjs_value* yrig__signal_json(yjs_arena* a, const yrig_signal* sg) {
     yjs_value* o = yjs_new(a, YJS_OBJECT);
     const char* un = yrig_units_name(sg->units);
     bool ok;
-    if (sg->adapter != YRIG_ADAPTER_RAW_MOUSE || !un[0] || (sg->device != YRIG_DEVICE_ANY && sg->device != YRIG_DEVICE_CLICK)) return NULL;
+    if (sg->adapter == YRIG_ADAPTER_EYE) {
+        /* bounds or a click device would be dropped in silence: the
+         * reader refuses them on an eye signal */
+        if (!un[0] || !yrig_eye_name(sg->eye)[0] || sg->device != YRIG_DEVICE_ANY || sg->bounded || !sg->role[0]) return NULL;
+        ok = o && yrig__set_str(a, o, "adapter", yrig__adapters[sg->adapter]) && yrig__set_str(a, o, "units", un) &&
+             yrig__set_str(a, o, "role", sg->role) && yrig__set_str(a, o, "eye", yrig__eyes[sg->eye]);
+        if (ok && sg->late_ns >= 0) ok = yrig__set_secs(a, o, "late_s", sg->late_ns);
+        return ok ? o : NULL;
+    }
+    if (sg->adapter != YRIG_ADAPTER_RAW_MOUSE || !un[0] || (sg->device != YRIG_DEVICE_ANY && sg->device != YRIG_DEVICE_CLICK) || sg->role[0] ||
+        sg->eye)
+        return NULL;
     ok = o && yrig__set_str(a, o, "adapter", yrig__adapters[sg->adapter]) && yrig__set_str(a, o, "units", un) &&
          yjs_set(a, o, "per_count", yrig__xy_json(a, sg->per_count, true)) == YJS_OK;
     if (ok && sg->bounded) {
@@ -2895,10 +2991,19 @@ YRIG_API yrig_role* yrig_add(yrig_profile* p, const char* role) {
     return r;
 }
 
+/* Whether an eye signal reads the role (v0.12.0). */
+static bool yrig__eye_signal_reads(const yrig_profile* p, const char* role) {
+    int i;
+    for (i = 0; i < p->n_signals && i < YRIG_MAX_SIGNALS; i++)
+        if (p->signal[i].adapter == YRIG_ADAPTER_EYE && strcmp(p->signal[i].role, role) == 0) return true;
+    return false;
+}
+
 YRIG_API bool yrig_remove(yrig_profile* p, const char* role) {
     yrig_role* r = yrig_find(p, role);
     int i;
-    if (!r) return false;
+    /* the signal would name no role, and the profile would not load */
+    if (!r || yrig__eye_signal_reads(p, role)) return false;
     i = (int)(r - p->role);
     memmove(&p->role[i], &p->role[i + 1], (size_t)(p->n_roles - i - 1) * sizeof(yrig_role));
     p->n_roles--;
@@ -2924,6 +3029,9 @@ YRIG_API int yrig_bind(yrig_profile* p, const char* role, int family, const char
     if (YRIG__EYE(family) && !yrig__eye_key(family, key, host, &port, serial)) return YRIG_ERR_ARG;
     if (family == YRIG_FAMILY_DPX && strlen(key) >= 80) return YRIG_ERR_ARG;
     r = yrig_find(p, role);
+    /* an eye signal reads an eye tracker's gaze: the bound profile must
+     * load (v0.12.0) */
+    if (r && !YRIG__EYE(family) && yrig__eye_signal_reads(p, role)) return YRIG_ERR_FORMAT;
     if (!r && p->n_roles >= YRIG_MAX_ROLES) return YRIG_ERR_FULL;
     if (!r && !(r = yrig_add(p, role))) return YRIG_ERR_ARG;
     /* another family's button codes mean other buttons, and its pulse may

@@ -786,7 +786,9 @@ the role's units, `late_s`, and the profile's hash.
   (docs/player.md, "What a real-window run needs next").
 - Later presets: `pen` (needs pen events from ysp/screen.h, which it
   does not deliver yet), a stream sample (signal_spec 5.5, not read
-  yet), an absolute pointer. A stable mouse key (the USB location on
+  yet), an absolute pointer. The `eye` preset is built (ysp/rigfile.h
+  0.12.0, the player 0.19.0, 2026-12-16; docs/device.md, "The eye
+  adapter"); a map of Pupil gaze to the display is not. A stable mouse key (the USB location on
   each OS) as a third `device` value, for unattended sessions. The
   calibration procedure of signal_spec 5.5.
 

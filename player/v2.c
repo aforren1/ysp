@@ -340,6 +340,15 @@ typedef struct pl_v2_session {
         bool optional_unbound; /* required false and no signal: no input     */
         int64_t late_max;      /* the largest P' - t of a sample (P' the     */
         int64_t fed;           /* poll before the one that read it)          */
+        /* 0.19.0: the eye adapter (devices_spec.md 11.2): a tracker's gaze
+         * events, one eye's or a sample's mean of both */
+        bool eye;
+        int code;              /* the graph's source code: YIN_EYE_*          */
+        int tracker;           /* the definition's device role it reads       */
+        bool pend;             /* both: a sample's first eye, held for its   */
+        yin_event pend_ev;     /* second (the two can reach two polls)       */
+        int64_t losses;        /* PROXIMITY 0 of the role's eye              */
+        double cx, cy;         /* the display's center, tracker px           */
     }* sig;
     /* a real run's input, polled once a frame (pl_v2_poll_screen()) */
     bool real;
@@ -1613,8 +1622,12 @@ static int64_t v2_horizon(const pl_player* p, const pl_v2* v) {
         if (c > S->plim) c = S->plim;
         /* device "any": a mouse not heard from yet can send a report
          * stamped before another mouse's newest and still be within its
-         * bound, so no newest stamp raises the claim (docs/player.md, L4) */
-        if (!(S->sig && S->sig[r].any) && S->newest[r] != INT64_MIN && S->newest[r] - 1 > c) c = S->newest[r] - 1;
+         * bound, so no newest stamp raises the claim (docs/player.md, L4).
+         * An eye: ysp/eye.h maps a device clock by a fit that moves, so a
+         * later sample's stamp can come before an earlier one's (0.19.0) */
+        if (!(S->sig && (S->sig[r].any || S->sig[r].eye)) && S->newest[r] != INT64_MIN && S->newest[r] - 1 > c) c = S->newest[r] - 1;
+        /* an eye's sample held for its other eye (both) is not fed yet */
+        if (S->sig && S->sig[r].pend && S->sig[r].pend_ev.t - 1 < c) c = S->sig[r].pend_ev.t - 1;
         if (c < g) g = c;
     }
     return g;
@@ -1633,7 +1646,8 @@ static int64_t v2_horizon_all(const pl_player* p) {
     for (r = 0; r < p->def->n_sigroles; r++) {
         c = S->poll - S->bnd[r];
         if (c > S->plim) c = S->plim;
-        if (!(S->sig && S->sig[r].any) && S->newest[r] != INT64_MIN && S->newest[r] - 1 > c) c = S->newest[r] - 1;
+        if (!(S->sig && (S->sig[r].any || S->sig[r].eye)) && S->newest[r] != INT64_MIN && S->newest[r] - 1 > c) c = S->newest[r] - 1;
+        if (S->sig && S->sig[r].pend && S->sig[r].pend_ev.t - 1 < c) c = S->sig[r].pend_ev.t - 1;
         if (c < g) g = c;
     }
     return g;
@@ -1754,6 +1768,35 @@ static int v2_adapters(pl_player* p, pl_v2* v) {
         v->roles[i].type = (uint8_t)ty[r->type];
         v->roles[i].units = (uint8_t)un[r->units];
         v->roles[i].allow_relative = r->allow_relative;
+        if (sg && sg->eye) {
+            /* the tracker's gaze events of the role's eye (the player made
+             * the device the role's, and a mean of both the code BOTH) */
+            an[0] = ysig_node_of(YSIG_OP_SOURCE, -1, -1);
+            an[0].lanes = 2;
+            an[0].p[YSIG_SOURCE_KIND] = YIN_KIND_EYE;
+            an[0].p[YSIG_SOURCE_CONTROL] = YIN_EYE_GAZE;
+            an[0].p[YSIG_SOURCE_DEVICE] = i + 1;
+            an[0].p[YSIG_SOURCE_BY_CODE] = 1;
+            an[0].p[YSIG_SOURCE_CODE] = sg->code;
+            an[0].history = V2_HISTORY;
+            memset(&v->adapters[i], 0, sizeof v->adapters[i]);
+            v->adapters[i].role = r->name;
+            v->adapters[i].name = "eye";
+            v->adapters[i].type = YSIG_TYPE_GAZE;
+            v->adapters[i].units = (uint8_t)un[r->units];
+            v->adapters[i].nodes = an;
+            v->adapters[i].n_nodes = 1;
+            if (sg->sg->units == YRIG_UNITS_DISPLAY_PX) {
+                /* display px from the center, then the role's units */
+                an[1] = ysig_node_of(YSIG_OP_AFFINE, 0, -1);
+                an[1].p[YSIG_AFFINE_M_XX] = an[1].p[YSIG_AFFINE_M_YY] = sg->factor;
+                an[1].p[YSIG_AFFINE_PRE_X] = sg->cx;
+                an[1].p[YSIG_AFFINE_PRE_Y] = sg->cy;
+                an[1].history = V2_HISTORY;
+                v->adapters[i].n_nodes = 2;
+            }
+            continue;
+        }
         if (!(r->type == YEXP_SIG_POSITION2D_RELATIVE || (r->type == YEXP_SIG_POSITION2D && r->allow_relative))) {
             /* an absolute role: its samples are positions in the role's
              * units, times --sim-gain (1 by default), a pen's events */
@@ -1916,6 +1959,11 @@ static int v2_binds(pl_player* p, pl_v2* v) {
  * at 1 kHz, 60 s): 0 idle, 1.6 ms with a busy loop on each of the 20
  * cores, 15 ms at twice that. 4 ms: the loaded case and a margin. */
 #define V2_RAW_MOUSE_LATE_NS 4000000LL
+/* ysp/eye.h's mouse emulation (0.19.0): a sample leaves on the reader's
+ * 0.5 ms step and crosses the input bridge to the next poll. late_seen_s
+ * 0.46 to 0.49 ms at 1 and 2 kHz (real_test.py gaze, i5-14500, 60 Hz,
+ * idle desktop); 4 ms, as the raw mouse's, leaves the loaded case room. */
+#define V2_EYE_MOUSE_LATE_NS 4000000LL
 
 static bool v2_relative(const yexp_sigrole* r) {
     return r->type == YEXP_SIG_POSITION2D_RELATIVE || (r->type == YEXP_SIG_POSITION2D && r->allow_relative);
@@ -1935,7 +1983,22 @@ int pl_v2_sigrole_check(pl_player* p, const yexp_sigrole* r, char* msg, size_t c
         }
         return 0;
     }
-    if (!v2_relative(r)) {
+    if (sg->adapter == YRIG_ADAPTER_EYE) {
+        const yrig_role* ro = yrig_find(p->rig, sg->role);
+        static const char* const tn[] = { "position2d", "position2d_relative", "position3d", "scalar", "gaze" };
+        if (r->type != YEXP_SIG_GAZE) {
+            snprintf(msg, cap, "the rig's adapter eye gives gaze, which a role of type %s does not take", tn[r->type]);
+            return 1;
+        }
+        /* a scene camera's gaze is not the display's: ysp/eye.h maps it
+         * only through desc.map, which the player does not build */
+        if (sg->units == YRIG_UNITS_DISPLAY_PX && ro &&
+            (ro->family_id == YRIG_FAMILY_PUPIL_NEON || ro->family_id == YRIG_FAMILY_PUPIL_CORE)) {
+            snprintf(msg, cap, "the rig's eye signal reads '%s', a %s tracker, whose gaze is in its scene camera's units, not the display's: give the signal units device",
+                     sg->role, ro->family);
+            return 1;
+        }
+    } else if (!v2_relative(r)) {
         snprintf(msg, cap, "the rig's adapter %s gives position2d_relative, which this role takes only as position2d with allow_relative",
                  yrig_adapter_name(sg->adapter));
         return 1;
@@ -1955,6 +2018,48 @@ int pl_v2_sigrole_check(pl_player* p, const yexp_sigrole* r, char* msg, size_t c
         return 1;
     }
     return 0;
+}
+
+/* An eye signal's tracker is a device role of the definition (0.19.0): the
+ * player opens a device for a role the definition lists, and that role
+ * gets the tracker's stream, its file and its marks, so the signal reads
+ * the role, not a device of its own. Before a device or the screen opens. */
+int pl_v2_eye_roles(pl_player* p) {
+    int i, k;
+    if (!p->have_rig) return 0;
+    for (i = 0; i < p->def->n_sigroles; i++) {
+        const yexp_sigrole* r = &p->def->sigroles[i];
+        const yrig_signal* sg = yrig_find_signal(p->rig, r->name);
+        if (!sg || sg->adapter != YRIG_ADAPTER_EYE) continue;
+        for (k = 0; k < p->def->n_roles; k++)
+            if (strcmp(p->def->roles[k].name, sg->role) == 0) break;
+        if (k == p->def->n_roles) {
+            pl_fail(p, "signal role '%s': the rig's eye signal reads the role '%s', which the definition's devices do not list: list it, with "
+                       "its eye tracker families and direction in",
+                    r->name, sg->role);
+            return -1;
+        }
+        if (p->def->roles[k].direction == 1) {
+            pl_fail(p, "signal role '%s': the rig's eye signal reads the role '%s', which the definition makes an output: give it direction "
+                       "in or both",
+                    r->name, sg->role);
+            return -1;
+        }
+    }
+    return 0;
+}
+
+/* Whether a signal role of the definition reads the device role's gaze:
+ * its tracker then sends every sample as an event (desc.gaze_events). A
+ * profile's signal that the definition does not use turns nothing on. */
+bool pl_v2_gaze_wanted(const pl_player* p, const char* role) {
+    int i;
+    if (!p->have_rig || !p->def || !role) return false;
+    for (i = 0; i < p->def->n_sigroles; i++) {
+        const yrig_signal* sg = yrig_find_signal(p->rig, p->def->sigroles[i].name);
+        if (sg && sg->adapter == YRIG_ADAPTER_EYE && strcmp(sg->role, role) == 0) return true;
+    }
+    return false;
 }
 
 /* Each signal role's adapter: the profile's (a real run; --sim when no
@@ -1979,7 +2084,9 @@ static int v2_rig_signals(pl_player* p) {
         g->sign[0] = g->sign[1] = 1;
         g->gain[0] = g->gain[1] = S->gain[i];
         g->factor = 1;
-        if (p->args.sim && (S->gain[i] > 0 || !sg || !v2_relative(r))) continue;   /* --sim's adapter */
+        /* --sim's adapter, but for an eye signal: its samples file rows are
+         * the tracker's, through the profile's lowering */
+        if (p->args.sim && (S->gain[i] > 0 || !sg || (!v2_relative(r) && sg->adapter != YRIG_ADAPTER_EYE))) continue;
         if (!sg) {
             if (!p->args.sim && r->required) { pl_fail(p, "signal role '%s': the rig profile has no signal for it", r->name); return -1; }
             g->optional_unbound = true;   /* no mouse feeds it: it reads its origin */
@@ -1989,6 +2096,38 @@ static int v2_rig_signals(pl_player* p) {
         if (pl_v2_sigrole_check(p, r, msg, sizeof msg)) { pl_fail(p, "signal role '%s': %s", r->name, msg); return -1; }
         g->sg = sg;
         g->factor = yrig_units_factor(p->rig, sg->units, r->units + 1);
+        if (sg->adapter == YRIG_ADAPTER_EYE) {
+            const yrig_role* ro = yrig_find(p->rig, sg->role);
+            float cx = 0, cy = 0;
+            bool test_bound = false;
+            g->eye = true;
+            g->code = sg->eye == YRIG_EYE_LEFT ? YIN_EYE_LEFT : sg->eye == YRIG_EYE_RIGHT ? YIN_EYE_RIGHT : YIN_EYE_BOTH;
+            for (k = 0; k < p->def->n_roles; k++)
+                if (strcmp(p->def->roles[k].name, sg->role) == 0) break;
+            if (k == p->def->n_roles) { pl_fail(p, "signal role '%s': no device role '%s'", r->name, sg->role); return -1; }
+            g->tracker = k;
+            /* the tracker's px have the window's origin, top left; the
+             * role's display units the display's center (3.4, D22) */
+            ygfx_center(&p->gfx, &cx, &cy);
+            g->cx = cx;
+            g->cy = cy;
+            for (k = 0; k < p->args.n_lates; k++) if (strcmp(p->args.lates[k].name, r->name) == 0) test_bound = true;
+            for (k = 0; k < p->args.n_bounds; k++) if (strcmp(p->args.bounds[k].name, r->name) == 0) test_bound = true;
+            if (!test_bound) {
+                if (sg->late_ns >= 0) S->bnd[i] = sg->late_ns;
+                else if (S->real && ro && ro->family_id == YRIG_FAMILY_MOUSE) S->bnd[i] = V2_EYE_MOUSE_LATE_NS;
+                else if (S->real) {
+                    /* a tracker's samples come over its link and through
+                     * its reader thread: no default holds for every one
+                     * (docs/player.md, "Where each bound comes from") */
+                    pl_fail(p, "signal role '%s': the rig's eye signal states no late_s, and the player takes no default for a %s tracker: run once "
+                               "with a large late_s (0.05), then set late_s to the session's late_seen_s plus a margin",
+                            r->name, ro ? ro->family : "");
+                    return -1;
+                }
+            }
+            continue;
+        }
         g->bounded = sg->bounded;
         for (k = 0; k < 2; k++) {
             double q = sg->per_count[k] * g->factor;
@@ -3748,7 +3887,12 @@ static int v2_feed(pl_player* p, const yscr_frame* f, int64_t limit) {
         yin_event* e = &S->batch[nb++];
         memset(e, 0, sizeof *e);
         e->t = S->t0 + sm->t;
-        {
+        if (S->sig && S->sig[sm->role].eye) {
+            /* a tracker's sample of the role's eye, in its px */
+            e->kind = YIN_KIND_EYE;
+            e->control = YIN_EYE_GAZE;
+            e->code = (uint32_t)S->sig[sm->role].code;
+        } else {
             const yexp_sigrole* sr = &p->def->sigroles[sm->role];
             bool rel = sr->type == YEXP_SIG_POSITION2D_RELATIVE || (sr->type == YEXP_SIG_POSITION2D && sr->allow_relative);
             e->kind = rel ? YIN_KIND_MOUSE : YIN_KIND_PEN;
@@ -3914,6 +4058,78 @@ int pl_v2_bind_wait(pl_player* p) {
 }
 
 #if !defined(YSCR_NO_SDL)
+/* One sample into the role's live input, its device the role's. P' - t,
+ * with P' the poll before this one, is how long after a poll it missed the
+ * sample came: its largest is the role's lateness seen (session.json). */
+static int v2_live_push(pl_player* p, int r, const yin_event* in, int64_t prev) {
+    pl_v2_session* S = p->v2s;
+    if (S->n_live >= S->cap_live) {
+        /* a dropped count moves the role for the rest of the session, a
+         * dropped gaze sample can fake a loss: stop, as the guard does for
+         * a report later than its bound */
+        S->n_live_lost++;
+        pl_fail(p, "signal role '%s': more than %d %s samples in one poll (a long frame); the session stops rather than lose them",
+                p->def->sigroles[r].name, S->cap_live, S->sig[r].eye ? "gaze" : "raw mouse");
+        return -1;
+    }
+    if (prev && prev - in->t > S->sig[r].late_max) S->sig[r].late_max = prev - in->t;
+    S->live[S->n_live] = *in;
+    S->live[S->n_live].device = (uint32_t)r + 1;
+    S->n_live++;
+    return 0;
+}
+
+/* A gaze role of eye both: one sample with the mean of the eyes a tracker
+ * sample has. ysp/eye.h sends a sample's left eye, then its right, at one
+ * stamp; the right one can reach the next poll, so the left waits for it
+ * (the horizon stays before it, v2_horizon()). */
+static int v2_gaze_both(pl_player* p, int r, const yin_event* in, int64_t prev) {
+    struct v2_sig* g = &p->v2s->sig[r];
+    if (g->pend) {
+        yin_event m = g->pend_ev;
+        g->pend = false;
+        if (m.t == in->t && m.aux != in->code) {
+            m.x = 0.5f * (m.x + in->x);
+            m.y = 0.5f * (m.y + in->y);
+            m.value = 0.5f * (m.value + in->value);
+            return v2_live_push(p, r, &m, prev);
+        }
+        if (v2_live_push(p, r, &m, prev) < 0) return -1;   /* one eye in that sample */
+    }
+    g->pend_ev = *in;
+    g->pend_ev.code = YIN_EYE_BOTH;
+    g->pend_ev.aux = (uint32_t)in->code;   /* which eye waits */
+    g->pend = true;
+    return 0;
+}
+
+/* An eye tracker's event: a gaze sample to each gaze role that reads its
+ * eye; a lost eye (PROXIMITY 0) counted. 1 when a role took the sample: no
+ * collector reads gaze, and 4000 a second would fill their buffer. */
+static int v2_gaze_in(pl_player* p, const yin_event* in, int64_t prev) {
+    pl_v2_session* S = p->v2s;
+    int r, took = 0;
+    if (in->control != YIN_EYE_GAZE) return 0;
+    for (r = 0; r < p->def->n_sigroles; r++) {
+        struct v2_sig* g = &S->sig[r];
+        if (!g->eye || !p->roles || p->roles[g->tracker].device == 0 || in->device != p->roles[g->tracker].device) continue;
+        if (in->type == YIN_PROXIMITY) {
+            if (in->value == 0.0f && (g->code == YIN_EYE_BOTH || (int)in->code == g->code)) g->losses++;
+            continue;
+        }
+        if (in->type != YIN_SAMPLE) continue;
+        took = 1;
+        if (!S->bound0) continue;   /* the session starts at the last click */
+        if (g->code == YIN_EYE_BOTH) {
+            yin_event e = *in;
+            if (v2_gaze_both(p, r, &e, prev) < 0) return -1;
+        } else if ((int)in->code == g->code && v2_live_push(p, r, in, prev) < 0) {
+            return -1;
+        }
+    }
+    return took;
+}
+
 /* The screen's queue, once a frame before anything reads it: every input
  * kept for the collectors (pl_v2_feed_keys(), where yrsp_feed_screen()
  * fed them), each raw mouse's counts for its role's graph (the device
@@ -3924,6 +4140,7 @@ int pl_v2_poll_screen(pl_player* p, const yscr_frame* f) {
     SDL_Event ev;
     yrsp_input in;
     int64_t prev;
+    int r0;
     (void)f;
     if (!S || !S->real) return 0;
     if (S->live_next > 0) {
@@ -3934,11 +4151,23 @@ int pl_v2_poll_screen(pl_player* p, const yscr_frame* f) {
     S->n_keys = 0;
     prev = S->live_poll;
     S->live_poll = yrt_now_ns();
+    /* a both role's eye that waited a whole poll for its other eye: the
+     * sample had one eye (the second follows the first by microseconds) */
+    for (r0 = 0; r0 < p->def->n_sigroles; r0++)
+        if (S->sig[r0].pend && S->sig[r0].pend_ev.t < prev) {
+            S->sig[r0].pend = false;
+            if (v2_live_push(p, r0, &S->sig[r0].pend_ev, prev) < 0) return -1;
+        }
     while (yscr_poll(&p->scr, &ev, NULL)) {
         int r = -1;
         bool raw;
         if (ev.type == SDL_EVENT_MOUSE_REMOVED) v2_mouse_removed(p, (uint32_t)ev.mdevice.which, S->live_poll);
         if (!yscr_event_input(&p->scr, &ev, &in)) continue;
+        if (in.kind == YIN_KIND_EYE) {
+            int took = v2_gaze_in(p, &in, prev);
+            if (took < 0) return -1;
+            if (took) continue;
+        }
         pl_xdev_input(p, &in);   /* an eye role that takes the mouse (devices.c) */
         raw = ev.type == yscr_input_event_type() && in.kind == YIN_KIND_MOUSE;
         if (raw && in.type == YIN_SAMPLE && in.control == YIN_AXIS_DELTA) r = v2_role_of_mouse(p, in.device);
@@ -3962,22 +4191,9 @@ int pl_v2_poll_screen(pl_player* p, const yscr_frame* f) {
             continue;
         }
         if (!S->bound0) continue;   /* the session starts at the last click */
-        if (S->n_live >= S->cap_live) {
-            /* a dropped count moves the role for the rest of the session:
-             * stop, as the guard does for a report later than its bound */
-            S->n_live_lost++;
-            pl_fail(p, "signal role '%s': more than %d raw mouse samples in one poll (a long frame); the session stops rather than lose counts",
-                    p->def->sigroles[r].name, S->cap_live);
-            return -1;
-        }
-        /* P' - t, with P' the poll before this one, is how long after a
-         * poll it missed the sample came: its largest is the role's
-         * lateness seen (session.json). Taken here, as every sample passes
-         * once; a feed with a limit leaves some for the next */
-        if (prev && prev - in.t > S->sig[r].late_max) S->sig[r].late_max = prev - in.t;
-        S->live[S->n_live] = in;
-        S->live[S->n_live].device = (uint32_t)r + 1;
-        S->n_live++;
+        /* taken here, as every sample passes once; a feed with a limit
+         * leaves some for the next */
+        if (v2_live_push(p, r, &in, prev) < 0) return -1;
     }
     return 0;
 }
@@ -5199,8 +5415,20 @@ static yjs_value* v2_sigroles_json(pl_player* p, yjs_arena* a) {
             yjs_push(a, pc, yjs_new_double(a, sg->per_count[0]));
             yjs_push(a, pc, yjs_new_double(a, sg->per_count[1]));
             yjs_set(a, o, "adapter", yjs_new_stringz(a, yrig_adapter_name(sg->adapter)));
-            yjs_set(a, o, "device", yjs_new_stringz(a, sg->device == YRIG_DEVICE_CLICK ? "click" : "any"));
-            yjs_set(a, o, "per_count", pc);
+            if (g->eye) {
+                /* the tracker's role and eye; the display's center that the
+                 * tracker's px are taken from (0.19.0) */
+                yjs_value* c = yjs_new(a, YJS_ARRAY);
+                yjs_push(a, c, yjs_new_double(a, g->cx));
+                yjs_push(a, c, yjs_new_double(a, g->cy));
+                yjs_set(a, o, "device", yjs_new_stringz(a, sg->role));
+                yjs_set(a, o, "eye", yjs_new_stringz(a, yrig_eye_name(sg->eye)));
+                yjs_set(a, o, "per_count", yjs_new(a, YJS_NULL));
+                yjs_set(a, o, "center_px", sg->units == YRIG_UNITS_DISPLAY_PX ? c : yjs_new(a, YJS_NULL));
+            } else {
+                yjs_set(a, o, "device", yjs_new_stringz(a, sg->device == YRIG_DEVICE_CLICK ? "click" : "any"));
+                yjs_set(a, o, "per_count", pc);
+            }
             yjs_set(a, o, "adapter_units", yjs_new_stringz(a, yrig_units_name(sg->units)));
             yjs_set(a, o, "factor", yjs_new_double(a, g->factor));
             if (sg->bounded) {
@@ -5223,7 +5451,10 @@ static yjs_value* v2_sigroles_json(pl_player* p, yjs_arena* a) {
             if (S->real) {
                 yjs_set(a, o, "late_seen_s", yjs_new_fixed(a, g->late_max, 9));
                 yjs_set(a, o, "samples", yjs_new_int(a, g->fed));
-                if (g->dev) {
+                if (g->eye) yjs_set(a, o, "track_losses", yjs_new_int(a, g->losses));
+                if (g->eye) {
+                    yjs_set(a, o, "mouse", yjs_new(a, YJS_NULL));
+                } else if (g->dev) {
                     yjs_value* m = yjs_new(a, YJS_OBJECT);
                     yjs_set(a, m, "id", yjs_new_int(a, (int64_t)g->dev));
                     yjs_set(a, m, "name", yjs_new_stringz(a, g->dev_name));
@@ -5275,6 +5506,21 @@ static int v2_bindings_json(pl_player* p, yjs_arena* a) {
         yjs_set(a, rm, "inputs_lost", yjs_new_int(a, S->n_keys_lost));
         if (yds_session_set(&p->ds, "raw_mice", rm) < 0) return -1;
     }
+#if !defined(YSCR_NO_SDL)
+    {
+        /* the input bridge's losses (ysp/screen.h): a gaze role's samples
+         * cross it, 4000 a second from a 2 kHz binocular tracker */
+        yscr_input_stats st;
+        yjs_value* ib = yjs_new(a, YJS_OBJECT);
+        memset(&st, 0, sizeof st);
+        yscr_get_input_stats(&st);
+        yjs_set(a, ib, "stored", yjs_new_int(a, st.stored));
+        yjs_set(a, ib, "overwritten", yjs_new_int(a, st.overwritten));
+        yjs_set(a, ib, "refused", yjs_new_int(a, st.refused));
+        yjs_set(a, ib, "lost", yjs_new_int(a, st.lost));
+        if (yds_session_set(&p->ds, "input_bridge", ib) < 0) return -1;
+    }
+#endif
     /* the roles again: the bound mice, the samples, the lateness seen */
     return yds_session_set(&p->ds, "signal_roles", v2_sigroles_json(p, a));
 }

@@ -53,6 +53,15 @@ Cases (--only takes one name):
                             answered by the fake's button; then Shift+Esc
                             in the middle (devices_abort): exit 3, and
                             the file still copied
+  gaze                      the gaze example (signal_spec.md 15.5) on the
+                            mouse emulation, a uinput absolute pointer
+                            on a path: each fixation, the end position,
+                            a lost track (the middle button) as one
+                            signal_lost hit, session.json's gaze role
+  gaze_cost2000 gaze_cost50 gaze_cost2000l
+                            (by name only) the frame work of a gaze role
+                            at 2 kHz binocular, at 50 Hz, and at 2 kHz
+                            with one eye taken
   signals_examples          G18: bimanual (two mice by click) and
                             visuomotor (one, device any) on uinput mice
                             on circles for 15 s, then Shift+Esc: exit 3,
@@ -98,6 +107,9 @@ UI_DEV_CREATE = 0x5501
 UI_DEV_DESTROY = 0x5502
 UI_SET_RELBIT = 0x40045566
 EV_REL, REL_X, REL_Y, REL_WHEEL, BTN_LEFT = 2, 0, 1, 8, 0x110
+UI_SET_ABSBIT = 0x40045567
+UI_ABS_SETUP = 0x401C5504
+EV_ABS, ABS_X, ABS_Y, BTN_RIGHT, BTN_MIDDLE = 3, 0, 1, 0x111, 0x112
 
 
 def check(cond, msg):
@@ -178,6 +190,88 @@ class Mouse:
         os.write(self.fd, self._ev(EV_KEY, BTN_LEFT, 1) + self._ev(EV_SYN, 0, 0))
         time.sleep(0.05)
         os.write(self.fd, self._ev(EV_KEY, BTN_LEFT, 0) + self._ev(EV_SYN, 0, 0))
+
+    def close(self):
+        if not self.open:
+            return
+        self.open = False
+        try:
+            fcntl.ioctl(self.fd, UI_DEV_DESTROY)
+        finally:
+            os.close(self.fd)
+
+
+class Pointer:
+    """A uinput absolute pointer (a QEMU tablet's shape: ABS_X, ABS_Y and
+    buttons, no touch): no acceleration. X's map from its range to the
+    screen is not the identity on every desktop (here x went 2 px a count),
+    so calibrate() measures it with XQueryPointer. Its middle button held
+    is the mouse emulation's lost track (player 0.19.0)."""
+
+    def __init__(self, name, w, h):
+        self.map = [(1.0, 0.0), (1.0, 0.0)]   # screen = a * count + b, per axis
+        self.fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
+        fcntl.ioctl(self.fd, UI_SET_EVBIT, EV_KEY)
+        for b in (BTN_LEFT, BTN_RIGHT, BTN_MIDDLE):
+            fcntl.ioctl(self.fd, UI_SET_KEYBIT, b)
+        fcntl.ioctl(self.fd, UI_SET_EVBIT, EV_ABS)
+        for code, hi in ((ABS_X, w - 1), (ABS_Y, h - 1)):
+            fcntl.ioctl(self.fd, UI_SET_ABSBIT, code)
+            fcntl.ioctl(self.fd, UI_ABS_SETUP, struct.pack("H2x6i", code, 0, 0, hi, 0, 0, 0))
+        setup = struct.pack("HHHH80sI", 3, 0x1234, 0x567A, 1, name.encode(), 0)
+        fcntl.ioctl(self.fd, UI_DEV_SETUP, setup)
+        fcntl.ioctl(self.fd, UI_DEV_CREATE)
+        self.open = True
+
+    def _ev(self, typ, code, value):
+        return struct.pack("llHHi", 0, 0, typ, code, value)
+
+    def _raw(self, cx, cy):
+        os.write(self.fd, self._ev(EV_ABS, ABS_X, int(round(cx))) + self._ev(EV_ABS, ABS_Y, int(round(cy))) + self._ev(EV_SYN, 0, 0))
+
+    def at(self, x, y):
+        (ax, bx), (ay, by) = self.map
+        self._raw((x - bx) / ax, (y - by) / ay)
+
+    def calibrate(self, w, h):
+        """Two points well inside the screen; False when X gives no root
+        position or a map that does not move."""
+        import ctypes
+        try:
+            xl = ctypes.cdll.LoadLibrary("libX11.so.6")
+        except OSError:
+            return False
+        xl.XOpenDisplay.restype = ctypes.c_void_p
+        xl.XDefaultRootWindow.restype = ctypes.c_ulong
+        xl.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+        xl.XQueryPointer.argtypes = [ctypes.c_void_p, ctypes.c_ulong] + [ctypes.c_void_p] * 7
+        xl.XCloseDisplay.argtypes = [ctypes.c_void_p]
+        dpy = xl.XOpenDisplay(None)
+        if not dpy:
+            return False
+        root = xl.XDefaultRootWindow(dpy)
+        pts = []
+        for c in ((w * 0.1, h * 0.1), (w * 0.4, h * 0.6)):
+            for _ in range(2):   # the first event after a create can be lost
+                self._raw(*c)
+                time.sleep(0.15)
+            v = [ctypes.c_int() for _ in range(4)]
+            r, ch, m = ctypes.c_ulong(), ctypes.c_ulong(), ctypes.c_uint()
+            xl.XQueryPointer(dpy, root, ctypes.byref(r), ctypes.byref(ch), *[ctypes.byref(x) for x in v], ctypes.byref(m))
+            pts.append((c, (v[0].value, v[1].value)))
+        xl.XCloseDisplay(dpy)
+        (c0, s0), (c1, s1) = pts
+        mp = []
+        for k in range(2):
+            if s1[k] == s0[k]:
+                return False
+            a = (s1[k] - s0[k]) / (c1[k] - c0[k])
+            mp.append((a, s0[k] - a * c0[k]))
+        self.map = mp
+        return True
+
+    def button(self, b, down):
+        os.write(self.fd, self._ev(EV_KEY, b, 1 if down else 0) + self._ev(EV_SYN, 0, 0))
 
     def close(self):
         if not self.open:
@@ -1594,6 +1688,145 @@ def case_signals_examples(ctx):
         check(gap < 60, "%s: %d frames of no trial between trials (want under 60, a second)" % (name, gap))
 
 
+def gaze_run(ctx, tag, reps, eye="both", hz=None, lose_cycle=None, extra=None):
+    """tests/player/gaze (signal_spec.md 15.5) on the mouse emulation: the
+    pointer cycles 3.6 s at a time: at the center 0.6 s (the 0.3 s
+    fixation), on a 200 px circle 2.4 s, at (+200, 0) 0.6 s. A trial ends
+    3 s after its fixation, so in the last part. In cycle lose_cycle the
+    middle button is held from 1.5 to 1.9 s: the emulation's lost track."""
+    pack, definition = build_pack(ctx, "gaze")
+    if reps != 4:
+        definition["timeline"][0]["rules"] = ["reps %d" % reps]
+        work = os.path.join(ctx.out, "gaze_src")
+        with open(os.path.join(work, "experiment.json"), "w", newline="\n") as f:
+            json.dump(definition, f)
+        subprocess.check_call([ctx.ypak, "build", "pack.json", "-o", pack], cwd=work, stdout=subprocess.DEVNULL)
+    rig = make_rig(ctx, "gaze_" + tag)
+    with open(rig) as f:
+        prof = json.load(f)
+    prof["roles"]["tracker"] = {"family": "mouse", "key": "mouse:"}
+    prof["signals"] = {"eye": {"adapter": "eye", "role": "tracker", "eye": eye, "units": "display_px"}}
+    with open(rig, "w", newline="\n") as f:
+        json.dump(prof, f, indent=2, sort_keys=True)
+    w, h = prof["view"]["width_px"], round(prof["view"]["width_px"] * 9 / 16)
+    d = os.path.join(ctx.out, "gaze_%s_real" % tag)
+    shutil.rmtree(d, ignore_errors=True)
+    cmd = [ctx.player, pack, "--out", d, "--seed", "11", "--field", "participant=1", "--rig", rig, "--measure"]
+    if hz:
+        cmd += ["--test-eye-mouse-hz", str(hz)]
+    cmd += extra or []
+    cfg = os.path.join(ctx.out, "config")
+    os.makedirs(cfg, mode=0o700, exist_ok=True)
+    ptr = Pointer("ysp-test-pointer", w, h)
+    time.sleep(1.5)
+    if not check(ptr.calibrate(w, h), "gaze %s: the pointer's map to the screen" % tag):
+        ptr.close()
+        return None
+    print("  pointer: screen = %s" % ["%.4f count + %.2f" % m for m in ptr.map], flush=True)
+    lines = []
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=dict(os.environ, XDG_CONFIG_HOME=cfg))
+    th = threading.Thread(target=lambda: [lines.append(l) for l in p.stdout], daemon=True)
+    th.start()
+    cx, cy = w / 2, h / 2
+    try:
+        end = time.monotonic() + 10
+        while time.monotonic() < end and not any("running" in l for l in lines):
+            time.sleep(0.01)
+        time.sleep(0.5)
+        if not check(focus_pid() == p.pid, "gaze %s: the player's window has no focus" % tag):
+            return None
+        k = 0
+        while p.poll() is None and k < reps + 3:
+            t0 = time.monotonic()
+            held = False
+            while p.poll() is None:
+                u = time.monotonic() - t0
+                if u >= 3.6:
+                    break
+                if u < 0.6:
+                    ptr.at(cx, cy)
+                elif u < 3.0:
+                    a = 2 * math.pi * (u - 0.6) / 1.2
+                    ptr.at(cx + 200 * math.cos(a), cy + 200 * math.sin(a))
+                else:
+                    ptr.at(cx + 200, cy)
+                lose = k == lose_cycle and 1.5 <= u < 1.9
+                if lose != held:
+                    ptr.button(BTN_MIDDLE, lose)
+                    held = lose
+                time.sleep(0.002)
+            if held:
+                ptr.button(BTN_MIDDLE, False)
+            k += 1
+        try:
+            p.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            pass
+    finally:
+        if p.poll() is None:
+            p.kill()
+            p.wait()
+            restore_display()
+        ptr.close()
+    th.join(timeout=2)
+    out = "".join(lines)
+    if not check(p.returncode == 0, "gaze %s: exit %s: %s" % (tag, p.returncode, out[-800:])):
+        return None
+    with open(os.path.join(d, "session.json")) as f:
+        sj = json.load(f)
+    frames = read_csv(os.path.join(d, "frames.csv"))
+    dropped = sum(1 for r in frames if r.get("dropped") not in ("", "0", None))
+    print("  gaze %s: %d frames, %d dropped; %s" % (tag, len(frames), dropped, " | ".join(l.strip() for l in lines if "frame work" in l or "the input" in l)),
+          flush=True)
+    return d, sj, read_csv(os.path.join(d, "trials.csv")), out
+
+
+def case_gaze(ctx):
+    """The gaze example on the mouse emulation (1000 Hz, both eyes): each
+    trial fixated, ended at the pointer's (+200, 0); the third cycle's lost
+    track is a signal_lost hit in one trial only; session.json's gaze role."""
+    print("== gaze", flush=True)
+    r = gaze_run(ctx, "both", 4, lose_cycle=2)
+    if not r:
+        return
+    d, sj, rows, out = r
+    check(len(rows) == 4, "gaze: 4 trials: %d" % len(rows))
+    ends = [(float(x["end_x"]), float(x["end_y"])) for x in rows]
+    check(all(abs(x - 200) <= 2 and abs(y) <= 2 for x, y in ends), "gaze: each trial ends with the gaze at (+200, 0) from the center: %s" % ends)
+    lost = [x["lost_s"] for x in rows]
+    hit = [float(v) for v in lost if v != ""]
+    check(len(hit) == 1 and 1.1 <= hit[0] <= 1.6, "gaze: one trial lost, about 1.3 s after its free view's onset: %s" % lost)
+    fx = [float(x["fix_s"]) for x in rows]
+    check(all(v >= 0.3 for v in fx), "gaze: each fixation at least 0.3 s after the point: %s" % fx)
+    sr = sj.get("signal_roles", [{}])[0]
+    print("  eye: samples %s, track_losses %s, late_s %s (%s), late_seen_s %s; input_bridge %s" %
+          (sr.get("samples"), sr.get("track_losses"), sr.get("late_s"), sr.get("late_s_from"), sr.get("late_seen_s"), sj.get("input_bridge")), flush=True)
+    check(sr.get("adapter") == "eye" and sr.get("device") == "tracker" and sr.get("eye") == "both" and sr.get("center_px") == [960, 540],
+          "gaze: session.json's role: %s" % sr)
+    check(sr.get("track_losses", 0) >= 1 and sr.get("samples", 0) > 10000, "gaze: fed, and the lost track counted: %s" % sr)
+    # one sample a tracker sample: the two eyes are one mean, not two
+    nf = len(read_csv(os.path.join(d, "frames.csv")))
+    check(sr.get("samples", 0) <= 1000 * nf / 60 * 1.02, "gaze: at most 1000 samples a second over %d frames: %s" % (nf, sr.get("samples")))
+    check(sr.get("late_seen_s", 1) <= sr.get("late_s", 0), "gaze: no sample later than the bound: %s" % sr)
+    ib = sj.get("input_bridge", {})
+    check(ib.get("overwritten") == 0 and ib.get("lost") == 0, "gaze: the input bridge lost nothing: %s" % ib)
+
+
+GAZE_COST = {"gaze_cost2000": (2000, "both"), "gaze_cost50": (50, "both"), "gaze_cost2000l": (2000, "left")}
+
+
+def case_gaze_cost(ctx, name):
+    """The frame work of a gaze role: 2 kHz binocular is 67 events a frame
+    at 60 Hz; 50 Hz is 2 a frame; 2 kHz with one eye taken. The same
+    pack, pointer path and rig, 12 trials (about 45 s) a run."""
+    print("== %s" % name, flush=True)
+    hz, eye = GAZE_COST[name]
+    r = gaze_run(ctx, name, 12, eye=eye, hz=hz)
+    if r:
+        sr = r[1].get("signal_roles", [{}])[0]
+        print("  %s: samples %s, late_seen_s %s; input_bridge %s" % (name, sr.get("samples"), sr.get("late_seen_s"), r[1].get("input_bridge")), flush=True)
+
+
 def case_refuse(ctx):
     print("== refuse", flush=True)
     pack, definition = build_pack(ctx, "afc2")
@@ -1707,7 +1940,7 @@ def main():
     ctx = Ctx(a)
     os.makedirs(ctx.out, exist_ok=True)
     cases = ["rdk", "afc2", "stroop", "oddball", "noafter", "lost", "rule", "rule2", "lateread", "fewer", "maxfires", "abort", "panic", "refuse", "alloc",
-             "signals", "signals_examples", "livecap", "devices"]
+             "signals", "signals_examples", "livecap", "devices", "gaze"] + sorted(GAZE_COST)
     for c in cases:
         if a.only and c != a.only:
             continue
@@ -1737,6 +1970,11 @@ def main():
             case_signals_examples(ctx)
         elif c == "livecap":
             case_livecap(ctx)
+        elif c == "gaze":
+            case_gaze(ctx)
+        elif c in GAZE_COST:
+            if a.only == c:   # a measurement: by name only
+                case_gaze_cost(ctx, c)
         elif c == "devices":
             case_devices(ctx)
             case_devices_resp(ctx)

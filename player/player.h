@@ -44,7 +44,7 @@
 extern "C" {
 #endif
 
-#define PL_VERSION_STRING "0.18.0"
+#define PL_VERSION_STRING "0.19.0"
 /* The newest format version this player lowers (2: format part 3, in
  * v2.c). session.json's format_version is the definition's. */
 #define PL_FORMAT_VERSION 2
@@ -453,6 +453,8 @@ typedef struct pl_args {
     int64_t record_late_ns;    /* tests (--sim): every flip record's onset this much late */
     int record_delay;          /* tests (--sim): records handed on this many frames late */
     int live_cap;              /* tests (a real run): raw mouse samples one poll holds; 0 the default */
+    int eye_mouse_hz;          /* tests (a real run): the mouse emulation's
+                                * rate, 1 to 2000; 0 its default (1000)    */
     int64_t plan_early_ns;     /* tests: a response's plan onset this much
                                 * before the timeline's (--sim)             */
     int   lose_code;           /* tests: the screen never writes the Nth code
@@ -886,6 +888,11 @@ int  pl_v2_poll_screen(pl_player* p, const yscr_frame* f);
 void pl_v2_feed_keys(pl_player* p);
 int  pl_v2_bind_wait(pl_player* p);
 int  pl_v2_sigrole_check(pl_player* p, const yexp_sigrole* r, char* msg, size_t cap);
+/* 0.19.0: the rig's eye signals against the definition's device roles,
+ * before a device or the screen opens; whether an eye signal reads the
+ * device role (its tracker sends gaze events, devices.c) */
+int  pl_v2_eye_roles(pl_player* p);
+bool pl_v2_gaze_wanted(const pl_player* p, const char* role);
 int  pl_v2_response(pl_player* p, const yrsp_result* r, const yscr_frame* f);
 void pl_v2_on_onset(pl_player* p, const ytl_event* e, int stim);
 int  pl_v2_step_ops(pl_player* p, const yexp_step* s, ytl_op* ops, int c, int cap);

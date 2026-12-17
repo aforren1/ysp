@@ -2424,7 +2424,13 @@ static int pl_screen_open(pl_player* p) {
     sd.min_tier = p->def->min_tier;
     /* a signal role's raw mouse (G18): every mouse's counts, read apart
      * from the system cursor (ysp/screen.h, INPUT) */
-    sd.raw_mice = !p->args.sim && p->def->n_sigroles > 0 && p->have_rig && p->rig->n_signals > 0;
+    sd.raw_mice = false;
+    for (i = 0; !p->args.sim && p->have_rig && i < p->def->n_sigroles; i++) {
+        /* only for a raw_mouse signal: an eye signal's gaze comes over the
+         * input bridge, and the raw reader needs the evdev rule (0.19.0) */
+        const yrig_signal* sg = yrig_find_signal(p->rig, p->def->sigroles[i].name);
+        if (sg && sg->adapter == YRIG_ADAPTER_RAW_MOUSE) sd.raw_mice = true;
+    }
     if (!p->args.sim && !sd.windowed) {
         /* Shift+Esc 3 times when the loop hangs */
         sd.panic = true;
@@ -2649,6 +2655,7 @@ static int pl_load_pack(pl_player* p, const ypak_desc* pd) {
         pl_fail(p, "signal role '%s': a real run needs a rig profile with its signals (--rig, rigfile_profile --signal)", p->def->sigroles[0].name);
         return -1;
     }
+    if (pl_v2_eye_roles(p) < 0) return -1;
     if (pl_allow_check(p) < 0 || pl_channels_assign(p) < 0) return -1;
     if (pl_writer_open(p) < 0 || pl_roles_bind(p) < 0 || pl_roles_tier(p) < 0 || pl_rules_check(p) < 0 || pl_outputs_open(p) < 0) return -1;
     if (pl_screen_open(p) < 0) return -1;

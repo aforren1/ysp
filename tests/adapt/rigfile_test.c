@@ -1847,7 +1847,9 @@ static void check_signals(void) {
     CHECK_S(yrig_units_name(-1), "");
     CHECK_S(yrig_adapter_name(YRIG_ADAPTER_RAW_MOUSE), "raw_mouse");
     CHECK_S(yrig_adapter_name(0), "");
-    CHECK_S(yrig_adapter_name(2), "");
+    CHECK_S(yrig_adapter_name(YRIG_ADAPTER_EYE), "eye");
+    CHECK_S(yrig_adapter_name(3), "");
+    CHECK_S(yrig_adapter_name(-1), "");
     /* the factors: the same units 1 with no view; display units through
      * view; workspace_cm and device to nothing else */
     build_golden(&g_q);
@@ -3483,6 +3485,265 @@ static void check_key_quotes(void) {
     printf("  keys and quotes, the load and yrig_bind() (v0.10.1): ok\n");
 }
 
+
+/* ------------------------------------------------- the eye adapter (v0.12.0) */
+
+/* The canonical bytes: an EyeLink role read by two eye signals (one eye
+ * each), the mouse emulation by one of both eyes, a raw mouse beside them. */
+static const char EYESIG[] =
+    "{\n"
+    "  \"format\": \"ysp-rig 1\",\n"
+    "  \"rig\": \"eyes\",\n"
+    "  \"roles\": {\n"
+    "    \"emu\": {\n"
+    "      \"family\": \"mouse\",\n"
+    "      \"key\": \"mouse:\"\n"
+    "    },\n"
+    "    \"resp\": {\n"
+    "      \"family\": \"xid\",\n"
+    "      \"key\": \"serial:0403:6001:XID001:\"\n"
+    "    },\n"
+    "    \"tracker\": {\n"
+    "      \"family\": \"eyelink\",\n"
+    "      \"key\": \"eyelink:100.1.1.1\"\n"
+    "    }\n"
+    "  },\n"
+    "  \"signals\": {\n"
+    "    \"desk\": {\n"
+    "      \"adapter\": \"eye\",\n"
+    "      \"eye\": \"both\",\n"
+    "      \"role\": \"emu\",\n"
+    "      \"units\": \"display_px\"\n"
+    "    },\n"
+    "    \"gaze\": {\n"
+    "      \"adapter\": \"eye\",\n"
+    "      \"eye\": \"left\",\n"
+    "      \"late_s\": 0.006,\n"
+    "      \"role\": \"tracker\",\n"
+    "      \"units\": \"display_px\"\n"
+    "    },\n"
+    "    \"hand\": {\n"
+    "      \"adapter\": \"raw_mouse\",\n"
+    "      \"per_count\": 0.25,\n"
+    "      \"units\": \"display_px\"\n"
+    "    },\n"
+    "    \"right\": {\n"
+    "      \"adapter\": \"eye\",\n"
+    "      \"eye\": \"right\",\n"
+    "      \"role\": \"tracker\",\n"
+    "      \"units\": \"device\"\n"
+    "    }\n"
+    "  },\n"
+    "  \"written\": \"2026-12-16T10:00:00Z\"\n"
+    "}\n";
+
+#define ES_REFUSE(find, repl, says) refuse_in(__LINE__, EYESIG, find, repl, YRIG_ERR_FORMAT, says)
+#define ES_TAKES(find, repl) refuse_in(__LINE__, EYESIG, find, repl, YRIG_OK, "")
+#define ES_GAZE "\"eye\": \"left\",\n      \"late_s\": 0.006,\n      \"role\": \"tracker\",\n      \"units\": \"display_px\"\n"
+
+static void check_eye_signals(void) {
+    static char t[1 << 14];
+    char h0[65], h1[65], sha[65];
+    yrig_signal* s;
+    size_t n;
+    int i;
+    CHECK_S(yrig_eye_name(YRIG_EYE_LEFT), "left");
+    CHECK_S(yrig_eye_name(YRIG_EYE_RIGHT), "right");
+    CHECK_S(yrig_eye_name(YRIG_EYE_BOTH), "both");
+    CHECK_S(yrig_eye_name(0), "");
+    CHECK_S(yrig_eye_name(4), "");
+    CHECK_S(yrig_eye_name(-1), "");
+    /* read, every field, and written back to the same bytes */
+    CHECK_I(yrig_parse(&g_q, EYESIG, strlen(EYESIG), NULL, g_err, sizeof g_err), YRIG_OK);
+    CHECK_I(g_q.n_signals, 4);
+    s = yrig_find_signal(&g_q, "gaze");
+    CHECK(s && s->adapter == YRIG_ADAPTER_EYE && s->eye == YRIG_EYE_LEFT && s->units == YRIG_UNITS_DISPLAY_PX && s->late_ns == 6000000);
+    CHECK(s && strcmp(s->role, "tracker") == 0 && s->device == YRIG_DEVICE_ANY && !s->bounded);
+    CHECK(s && s->per_count[0] == 1.0 && s->per_count[1] == 1.0);
+    s = yrig_find_signal(&g_q, "desk");
+    CHECK(s && s->eye == YRIG_EYE_BOTH && strcmp(s->role, "emu") == 0 && s->late_ns == -1);
+    s = yrig_find_signal(&g_q, "right");
+    CHECK(s && s->eye == YRIG_EYE_RIGHT && s->units == YRIG_UNITS_DEVICE);
+    s = yrig_find_signal(&g_q, "hand");
+    CHECK(s && s->adapter == YRIG_ADAPTER_RAW_MOUSE && s->role[0] == '\0' && s->eye == 0);
+    n = yrig_write(&g_q, g_buf, sizeof g_buf);
+    CHECK(n == strlen(EYESIG) && memcmp(g_buf, EYESIG, n) == 0);
+    sha_hex(EYESIG, strlen(EYESIG), sha);
+    CHECK_I(yrig_hash(&g_q, h0), YRIG_OK);
+    CHECK_S(h0, sha);
+    /* built in memory: the same bytes */
+    {
+        yrig_role* r;
+        yrig_init(&g_p, "eyes");
+        snprintf(g_p.written, sizeof g_p.written, "2026-12-16T10:00:00Z");
+        CHECK_I(yrig_bind(&g_p, "tracker", YRIG_FAMILY_EYELINK, "eyelink:100.1.1.1"), YRIG_OK);
+        CHECK_I(yrig_bind(&g_p, "emu", YRIG_FAMILY_MOUSE, "mouse:"), YRIG_OK);
+        CHECK_I(yrig_bind(&g_p, "resp", YBOX_XID, "serial:0403:6001:XID001:"), YRIG_OK);
+        r = yrig_find(&g_p, "resp");
+        CHECK(r != NULL);
+        s = yrig_add_signal(&g_p, "gaze");
+        if (s) {
+            s->adapter = YRIG_ADAPTER_EYE;
+            s->units = YRIG_UNITS_DISPLAY_PX;
+            snprintf(s->role, sizeof s->role, "tracker");
+            s->eye = YRIG_EYE_LEFT;
+            s->late_ns = 6000000;
+        }
+        s = yrig_add_signal(&g_p, "right");
+        if (s) {
+            s->adapter = YRIG_ADAPTER_EYE;
+            s->units = YRIG_UNITS_DEVICE;
+            snprintf(s->role, sizeof s->role, "tracker");
+            s->eye = YRIG_EYE_RIGHT;
+        }
+        s = yrig_add_signal(&g_p, "hand");
+        if (s) {
+            s->adapter = YRIG_ADAPTER_RAW_MOUSE;
+            s->units = YRIG_UNITS_DISPLAY_PX;
+            s->per_count[0] = s->per_count[1] = 0.25;
+        }
+        s = yrig_add_signal(&g_p, "desk");
+        if (s) {
+            s->adapter = YRIG_ADAPTER_EYE;
+            s->units = YRIG_UNITS_DISPLAY_PX;
+            snprintf(s->role, sizeof s->role, "emu");
+            s->eye = YRIG_EYE_BOTH;
+        }
+        CHECK_I(yrig_hash(&g_p, h1), YRIG_OK);
+        CHECK_S(h1, h0);
+    }
+    /* a hand edit's spelling and key order: one hash */
+    CHECK(subst(t, EYESIG, ES_GAZE, "\"units\": \"display_px\", \"role\": \"tracker\", \"late_s\": 6e-3, \"eye\": \"left\"\n"));
+    CHECK_I(yrig_parse(&g_p, t, strlen(t), NULL, g_err, sizeof g_err), YRIG_OK);
+    CHECK_I(yrig_hash(&g_p, h1), YRIG_OK);
+    CHECK_S(h1, h0);
+    /* the refusals, each naming the field */
+    ES_REFUSE("\"role\": \"tracker\",\n      \"units\": \"display_px\"", "\"units\": \"display_px\"", "signals.gaze.role: is missing");
+    ES_REFUSE("\"role\": \"tracker\",\n      \"units\": \"display_px\"", "\"role\": \"nobody\",\n      \"units\": \"display_px\"",
+              "signals.gaze.role: must name a role of roles bound to an eye tracker");
+    ES_REFUSE("\"role\": \"tracker\",\n      \"units\": \"display_px\"", "\"role\": \"resp\",\n      \"units\": \"display_px\"",
+              "signals.gaze.role: must name a role of roles bound to an eye tracker");
+    ES_REFUSE("\"role\": \"tracker\",\n      \"units\": \"display_px\"", "\"role\": \"Tracker\",\n      \"units\": \"display_px\"",
+              "signals.gaze.role: must name a role");
+    ES_REFUSE("\"role\": \"tracker\",\n      \"units\": \"display_px\"", "\"role\": \"bad name\",\n      \"units\": \"display_px\"",
+              "signals.gaze.role: is not a role name");
+    ES_REFUSE("\"role\": \"tracker\",\n      \"units\": \"display_px\"", "\"role\": \"\",\n      \"units\": \"display_px\"",
+              "signals.gaze.role: must be 1 to 31 bytes");
+    ES_REFUSE("\"role\": \"tracker\",\n      \"units\": \"display_px\"", "\"role\": [\"tracker\"],\n      \"units\": \"display_px\"",
+              "signals.gaze.role: must be a string");
+    ES_REFUSE("\"eye\": \"left\",\n", "", "signals.gaze.eye: is missing");
+    ES_REFUSE("\"eye\": \"left\"", "\"eye\": \"cyclops\"", "signals.gaze.eye: must be left, right or both");
+    ES_REFUSE("\"eye\": \"left\"", "\"eye\": \"Left\"", "signals.gaze.eye: must be left, right or both");
+    ES_REFUSE("\"eye\": \"left\"", "\"eye\": 0", "signals.gaze.eye: must be left, right or both");
+    ES_REFUSE("\"eye\": \"left\"", "\"eye\": \"\"", "signals.gaze.eye: must be left, right or both");
+    ES_REFUSE(ES_GAZE, "\"eye\": \"left\", \"role\": \"tracker\", \"units\": \"display_cm\"\n",
+              "signals.gaze.units: must be display_px or device for the eye adapter");
+    ES_REFUSE(ES_GAZE, "\"eye\": \"left\", \"role\": \"tracker\", \"units\": \"display_deg\"\n", "signals.gaze.units: must be display_px or device");
+    ES_REFUSE(ES_GAZE, "\"eye\": \"left\", \"role\": \"tracker\", \"units\": \"workspace_cm\"\n", "signals.gaze.units: must be display_px or device");
+    ES_REFUSE(ES_GAZE, "\"eye\": \"left\", \"role\": \"tracker\", \"units\": \"pixels\"\n", "signals.gaze.units: must be display_px, display_cm");
+    ES_TAKES(ES_GAZE, "\"eye\": \"left\", \"role\": \"tracker\", \"units\": \"device\"\n");
+    /* the raw mouse's fields on an eye signal, and the eye's on a raw mouse */
+    ES_REFUSE(ES_GAZE, ES_GAZE ", \"per_count\": 1\n", "signals.gaze.per_count: is for the raw_mouse adapter only");
+    ES_REFUSE(ES_GAZE, ES_GAZE ", \"bounds\": {\"lo\": [0, 0], \"hi\": [1, 1]}\n", "signals.gaze.bounds: is for the raw_mouse adapter only");
+    ES_REFUSE(ES_GAZE, ES_GAZE ", \"device\": \"any\"\n", "signals.gaze.device: is for the raw_mouse adapter only");
+    ES_REFUSE(ES_GAZE, ES_GAZE ", \"device\": \"click\"\n", "signals.gaze.device: is for the raw_mouse adapter only");
+    ES_REFUSE("\"per_count\": 0.25,", "\"per_count\": 0.25, \"role\": \"emu\",", "signals.hand.role: is for the eye adapter only");
+    ES_REFUSE("\"per_count\": 0.25,", "\"per_count\": 0.25, \"eye\": \"left\",", "signals.hand.eye: is for the eye adapter only");
+    ES_REFUSE("\"eye\": \"left\",", "\"eye\": \"left\", \"gain\": 1,", "signals.gaze: unknown key \"gain\"");
+    ES_REFUSE("\"late_s\": 0.006", "\"late_s\": 1.5", "signals.gaze.late_s: 1.5 is out of range");
+    ES_TAKES("\"late_s\": 0.006", "\"late_s\": 1");
+    ES_REFUSE("\"adapter\": \"eye\",\n      \"eye\": \"left\"", "\"adapter\": \"eyes\",\n      \"eye\": \"left\"",
+              "signals.gaze.adapter: must be \"raw_mouse\" or \"eye\"");
+    /* a webcam and the Pupil trackers are eye trackers too; an lsl stream
+     * and a VPixx device are not */
+    ES_TAKES("\"family\": \"eyelink\",\n      \"key\": \"eyelink:100.1.1.1\"", "\"family\": \"pupil_core\",\n      \"key\": \"pupil_core:127.0.0.1:50020\"");
+    ES_TAKES("\"family\": \"eyelink\",\n      \"key\": \"eyelink:100.1.1.1\"", "\"family\": \"pupil_neon\",\n      \"key\": \"pupil_neon:neon.local:8080\"");
+    ES_TAKES("\"family\": \"eyelink\",\n      \"key\": \"eyelink:100.1.1.1\"", "\"family\": \"webcam\",\n      \"key\": \"webcam:\"");
+    ES_REFUSE("\"family\": \"eyelink\",\n      \"key\": \"eyelink:100.1.1.1\"", "\"family\": \"dpx\",\n      \"key\": \"dpx:\"",
+              "signals.gaze.role: must name a role of roles bound to an eye tracker");
+    ES_REFUSE("\"family\": \"eyelink\",\n      \"key\": \"eyelink:100.1.1.1\"", "\"family\": \"lsl\",\n      \"key\": \"lsl:a:b:c:d\"",
+              "signals.gaze.role: must name a role");
+    /* a raw mouse of device any beside eye signals: the any rule counts
+     * raw mice only */
+    CHECK_I(yrig_parse(&g_q, EYESIG, strlen(EYESIG), NULL, g_err, sizeof g_err), YRIG_OK);
+    /* the binding keeps the reference whole: a bind to another eye family
+     * goes, to a box is refused and changes nothing; a role an eye signal
+     * reads is not removed */
+    CHECK_I(yrig_bind(&g_q, "tracker", YRIG_FAMILY_PUPIL_CORE, "pupil_core:127.0.0.1:50020"), YRIG_OK);
+    CHECK_I(yrig_hash(&g_q, h1), YRIG_OK);
+    CHECK_I(yrig_bind(&g_q, "tracker", YBOX_XID, "serial:0403:6001:XID002:"), YRIG_ERR_FORMAT);
+    CHECK_S(yrig_find(&g_q, "tracker")->family, "pupil_core");
+    CHECK_I(yrig_bind(&g_q, "tracker", YRIG_FAMILY_DPX, "dpx:"), YRIG_ERR_FORMAT);
+    CHECK_I(yrig_bind(&g_q, "tracker", YRIG_FAMILY_LSL, "lsl:a:b:c:d"), YRIG_ERR_FORMAT);
+    CHECK_I(yrig_bind(&g_q, "emu", YBOX_XID, "serial:0403:6001:XID002:"), YRIG_ERR_FORMAT);
+    CHECK_I(yrig_bind(&g_q, "resp", YRIG_FAMILY_MOUSE, "mouse:"), YRIG_OK);   /* no signal reads it */
+    CHECK_I(yrig_bind(&g_q, "resp", YBOX_XID, "serial:0403:6001:XID001:"), YRIG_OK);
+    CHECK(!yrig_remove(&g_q, "tracker"));
+    CHECK(!yrig_remove(&g_q, "emu"));
+    CHECK_I(g_q.n_roles, 3);
+    CHECK(yrig_remove_signal(&g_q, "gaze"));
+    CHECK(!yrig_remove(&g_q, "tracker"));   /* "right" reads it still */
+    CHECK(yrig_remove_signal(&g_q, "right"));
+    CHECK(yrig_remove(&g_q, "tracker"));
+    CHECK_I(yrig_bind(&g_q, "emu", YRIG_FAMILY_WEBCAM, "webcam:"), YRIG_OK);
+    CHECK_I(yrig_hash(&g_q, h1), YRIG_OK);
+    CHECK(yrig_remove_signal(&g_q, "desk"));
+    CHECK_I(yrig_bind(&g_q, "emu", YBOX_XID, "serial:0403:6001:XID002:"), YRIG_OK);
+    CHECK(yrig_remove(&g_q, "emu"));
+    CHECK_I(yrig_hash(&g_q, h1), YRIG_OK);
+    /* values in memory that the format cannot hold: no bytes or no hash */
+    CHECK_I(yrig_parse(&g_q, EYESIG, strlen(EYESIG), NULL, g_err, sizeof g_err), YRIG_OK);
+    s = yrig_find_signal(&g_q, "gaze");
+    if (s) {
+        s->eye = 0;
+        CHECK(yrig_write(&g_q, g_buf, sizeof g_buf) == 0);
+        s->eye = 4;
+        CHECK(yrig_write(&g_q, g_buf, sizeof g_buf) == 0);
+        s->eye = YRIG_EYE_LEFT;
+        s->role[0] = '\0';
+        CHECK(yrig_write(&g_q, g_buf, sizeof g_buf) == 0);
+        snprintf(s->role, sizeof s->role, "resp");               /* not an eye tracker */
+        CHECK(yrig_write(&g_q, g_buf, sizeof g_buf) > 0);
+        CHECK_I(yrig_hash(&g_q, h1), YRIG_ERR_FORMAT);
+        snprintf(s->role, sizeof s->role, "gone");               /* no such role */
+        CHECK_I(yrig_hash(&g_q, h1), YRIG_ERR_FORMAT);
+        snprintf(s->role, sizeof s->role, "tracker");
+        s->bounded = true;
+        CHECK(yrig_write(&g_q, g_buf, sizeof g_buf) == 0);
+        s->bounded = false;
+        s->device = YRIG_DEVICE_CLICK;
+        CHECK(yrig_write(&g_q, g_buf, sizeof g_buf) == 0);
+        s->device = YRIG_DEVICE_ANY;
+        s->units = YRIG_UNITS_DISPLAY_CM;                       /* written, refused on read-back */
+        CHECK_I(yrig_hash(&g_q, h1), YRIG_ERR_FORMAT);
+        s->units = YRIG_UNITS_DISPLAY_PX;
+        CHECK_I(yrig_hash(&g_q, h1), YRIG_OK);
+        CHECK_S(h1, h0);
+    }
+    s = yrig_find_signal(&g_q, "hand");
+    if (s) {
+        snprintf(s->role, sizeof s->role, "emu");
+        CHECK(yrig_write(&g_q, g_buf, sizeof g_buf) == 0);
+        s->role[0] = '\0';
+        s->eye = YRIG_EYE_LEFT;
+        CHECK(yrig_write(&g_q, g_buf, sizeof g_buf) == 0);
+        s->eye = 0;
+        CHECK_I(yrig_hash(&g_q, h1), YRIG_OK);
+    }
+    /* the signals before the roles in the text: read in either order */
+    {
+        static const char swapped[] =
+            "{\"signals\":{\"g\":{\"adapter\":\"eye\",\"eye\":\"right\",\"role\":\"t\",\"units\":\"display_px\"}},"
+            "\"format\":\"ysp-rig 1\",\"rig\":\"r\",\"written\":\"2026-01-01T00:00:00Z\",\"roles\":{\"t\":{\"family\":\"mouse\",\"key\":\"mouse:\"}}}";
+        CHECK_I(yrig_parse(&g_q, swapped, strlen(swapped), NULL, g_err, sizeof g_err), YRIG_OK);
+    }
+    /* damage, as for the other blocks */
+    i = damage(EYESIG, strlen(EYESIG));
+    CHECK(i > 0);
+    printf("  damage: 20000 edits of a profile with eye signals, %d still valid, each canonical and stable\n", i);
+    printf("  the eye adapter (v0.12.0): ok\n");
+}
+
 int main(void) {
     printf("ysp_rig %s (ysp_json %s, ysp_device %s)\n", yrig_version(), yjs_version(), ydev_version());
     CHECK_S(yrig_version(), YRIG_VERSION_STRING);
@@ -3507,6 +3768,7 @@ int main(void) {
     check_edf();
     check_key_quotes();
     check_lists();
+    check_eye_signals();
     if (g_failures) {
         fprintf(stderr, "rigfile_test: %d of %d checks FAILED\n", g_failures, g_checks);
         return 1;

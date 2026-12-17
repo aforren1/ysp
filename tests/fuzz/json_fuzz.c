@@ -378,6 +378,12 @@ int main(int argc, char** argv) {
         "\"pupil_core:127.0.0.1:50020\", \"options\": {\"commands\": [\"C\"]}}, \"eye\": {\"family\": \"eyelink\", \"key\": "
         "\"eyelink:100.1.1.1\", \"options\": {\"commands\": [\"calibration_type = HV5\", \"sample_rate = 500\"], \"restore\": "
         "[\"sample_rate\", \"screen_pixel_coords\"]}}}, \"written\": \"2026-12-16T10:00:00Z\"}";
+    static const char profile12[] =   /* ysp/rigfile.h v0.12.0: eye signals that read tracker roles */
+        "{\"format\": \"ysp-rig 1\", \"rig\": \"v12\", \"roles\": {\"emu\": {\"family\": \"mouse\", \"key\": \"mouse:\"}, "
+        "\"eye\": {\"family\": \"eyelink\", \"key\": \"eyelink:100.1.1.1\"}}, \"signals\": {\"desk\": {\"adapter\": \"eye\", "
+        "\"eye\": \"both\", \"role\": \"emu\", \"units\": \"device\"}, \"gaze\": {\"adapter\": \"eye\", \"eye\": \"left\", "
+        "\"late_s\": 0.006, \"role\": \"eye\", \"units\": \"display_px\"}, \"hand\": {\"adapter\": \"raw_mouse\", "
+        "\"per_count\": 0.25, \"units\": \"display_px\"}}, \"written\": \"2026-12-16T10:00:00Z\"}";
     static const char bnd[] = "format ysp-in-bounds 1\ndate 2026-10-13T10:00:00Z\nn 398\nlo_s -0.000312000\nhi_s 0.001104000\n";
     static const char ons[] = "format ysp-display-onset 1\ndate 2026-10-13T10:05:00Z\nn 1180\np5_s 0.012010000\nmedian_s 0.012300000\n"
                               "p95_s 0.012610000\nmax_s 0.013000000\nonset_offset_s 0.012300000\n";
@@ -416,7 +422,10 @@ int main(int argc, char** argv) {
     put_option(argv[1], "profile10_cam", 0, profile10, "key", "webcam:it's");               /* cam */
     put(argv[1], "profile11", 2, 0, profile11);
     put_option(argv[1], "profile11_restore", 1, profile11, "restore", "[\"a\", \"b_2\"]");   /* eye */
-    printf("json_fuzz: wrote %u seeds to %s\n", (unsigned)(2 * (sizeof docs / sizeof docs[0]) + 24), argv[1]);
+    put(argv[1], "profile12", 2, 0, profile12);
+    /* eye: a box key, which an eye signal's role refuses */
+    put_option(argv[1], "profile12_box", 1, profile12, "key", "serial:0403:6001:FT1:");
+    printf("json_fuzz: wrote %u seeds to %s\n", (unsigned)(2 * (sizeof docs / sizeof docs[0]) + 26), argv[1]);
     return 0;
 }
 #elif defined(YSP_FUZZ_REPLAY)

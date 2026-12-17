@@ -68,7 +68,7 @@ id = "dv-04"
 name = "the mouse emulation gets no positions"
 test = "devices"
 why = "The mouse backend's gaze is the screen's mouse: the frame loop feeds it."
-find = '''        if (x && x->eye_open && x->feed_mouse) (void)yeye_mouse_feed(x->eye, in->x, in->y, in->t, 0);'''
+find = '''        if (x->have_pos || x->buttons) (void)yeye_mouse_feed(x->eye, x->mx, x->my, in->t, x->buttons);'''
 replace = ''''''
 
 [[mutant]]
@@ -227,3 +227,22 @@ test = "devices"
 why = "session.json's SHA-256 must be that of the bytes in the data set."
 find = '''    for (i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", d[i]);'''
 replace = '''    for (i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", 0);'''
+
+# 0.19.0: a gaze role on the mouse emulation (real_test.py's gaze case)
+[[mutant]]
+id = "dv-gz-1"
+env = { YPL_REAL_CASES = "gaze" }
+name = "the tracker sends no gaze events"
+test = "real"
+why = "desc.gaze_events off: a gaze role reads nothing, and every fixation waits for ever."
+find = '''    d.gaze_events = pl_v2_gaze_wanted(p, r->def->name);'''
+replace = '''    d.gaze_events = false;'''
+
+[[mutant]]
+id = "dv-gz-2"
+env = { YPL_REAL_CASES = "gaze" }
+name = "the middle button loses no track"
+test = "real"
+why = "The mouse emulation's lost track is the only way to test signal_lost with no tracker."
+find = '''in->control == 2 ? YEYE_FEED_LOST : 0u'''
+replace = '''0u'''

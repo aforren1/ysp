@@ -1268,6 +1268,114 @@ def t_v2_rig_signals(ctx):
     check(r.rc == 2 and "or a rig profile with its signal" in r.err, "rig signals: --sim with no signal and no --sim-gain: exit %d %s" % (r.rc, r.err[:200]))
 
 
+def gaze_def(units="display_px", tracker=True, rtype="gaze", direction="in", center=(3, 0)):
+    """signal_spec.md 15.5's graph as the player takes it: a window that
+    follows the gaze, a fixation region and signal_lost. The tracker is a
+    device role of the definition (player 0.19.0)."""
+    roles = {"eye": {"type": rtype, "units": units}}
+    stim = {"sharp": {"kind": "shape", "w": 4, "h": 4}}
+    t = {"controls": {
+            "window": {"control": "cursor", "role": "eye", "stimulus": "sharp"},
+            "lost": {"control": "signal_lost", "of": "eye", "after_s": 0.1},
+            "near": {"control": "region", "of": "eye", "radius": 1, "center": list(center), "stay_s": 0.2}},
+         "states": [
+            {"name": "view", "steps": [{"on": "sharp"}],
+             "exits": [{"on": "lost", "to": "end", "outcome": "lost"}, {"after_s": 3, "to": "end", "outcome": "done"}]}],
+         "columns": {"near_s": {"time": "near", "from": "sharp"}, "lost_s": {"time": "lost", "from": "sharp"},
+                     "end_x": {"signal": "window.x"}, "end_y": {"signal": "window.y"}, "near_x": {"hit": "near.x"}}}
+    if units == "device":
+        # a cursor takes display units only (3.4)
+        del t["controls"]["window"]
+        del t["columns"]["end_x"], t["columns"]["end_y"]
+    d = v2base({"t": t}, [{"name": "l", "trial": "t", "rules": ["reps 2"]}], stimuli=stim, roles=roles,
+               extra={"display": {"units": {"display_px": "px", "display_cm": "cm", "display_deg": "deg"}.get(units, "px")}})
+    if tracker:
+        d["devices"] = {"tracker": {"direction": direction, "family": ["eyelink", "pupil_core", "mouse"], "required": True}}
+    return d
+
+
+def gaze_rig(ctx, name, signal, family="mouse", key="mouse:"):
+    rig = os.path.join(ctx.out, "v2_gazerig_" + name)
+    os.makedirs(rig, exist_ok=True)
+    prof = {"format": "ysp-rig 1", "rig": "t", "written": "2026-12-16T00:00:00Z", "roles": {"tracker": {"family": family, "key": key}},
+            "signals": {"eye": signal}, "view": {"distance_mm": 570, "width_mm": 320, "width_px": 1024}}
+    path = os.path.join(rig, "profile.json")
+    with open(path, "w", newline="\n") as f:
+        json.dump(prof, f)
+    return path
+
+
+def t_v2_gaze(ctx):
+    # signal_spec.md 15.5 on --sim with the rig's eye adapter (player
+    # 0.19.0): a gaze role's samples are the tracker's, in its px from the
+    # window's top left; the adapter takes the display's center off and
+    # converts to the role's units; signal_lost fires after_s past the
+    # last sample of a gap; the checks refuse by name
+    sig = {"adapter": "eye", "role": "tracker", "eye": "left", "units": "display_px"}
+    # the simulated display's center, from a first run's session.json
+    probe = Run(ctx, "v2_gaze_probe", gaze_def(), args=["--rig", gaze_rig(ctx, "px", sig), "--max-seconds", "30"])
+    try:
+        with open(os.path.join(probe.data, "session.json")) as f:
+            sr = json.load(f)["signal_roles"][0]
+    except (OSError, ValueError, KeyError, IndexError) as e:
+        sr = {"error": str(e)}
+    check(probe.rc == 0 and sr.get("adapter") == "eye" and sr.get("device") == "tracker" and sr.get("eye") == "left" and
+          sr.get("per_count") is None and sr.get("adapter_units") == "display_px" and sr.get("factor") == 1 and
+          isinstance(sr.get("center_px"), list), "gaze: session.json names the eye adapter: %d %s %s" % (probe.rc, sr, probe.err[:300]))
+    cx, cy = (sr.get("center_px") or [0, 0])[:2]
+    # no samples: no gaze, so the track is lost after_s past the trial's start
+    check(probe.rc == 0 and len(probe.trials) == 2 and all(x["outcome"] == "lost" for x in probe.trials),
+          "gaze: no samples, each trial lost: %s" % [x.get("outcome") for x in probe.trials])
+    # 1 kHz at 3 px right of the center (tracker px), from 0 to 0.8 s; a gap
+    # of 0.3 s; then 0.5 s more; the second trial has samples to its end
+    def gaze_samples(name, dx, dy, gap=True):
+        smp = [(0.001 * k, "eye", cx + dx, cy + dy) for k in range(800)]
+        if not gap:
+            smp += [(0.8 + 0.001 * k, "eye", cx + dx, cy + dy) for k in range(0, 9000)]
+        else:
+            smp += [(1.1 + 0.001 * k, "eye", cx + dx, cy + dy) for k in range(0, 8000)]
+        sp = os.path.join(ctx.out, "v2_gaze_%s.csv" % name)
+        write_samples(sp, smp)
+        return sp
+    r = Run(ctx, "v2_gaze_px", gaze_def(), args=["--rig", gaze_rig(ctx, "px", sig), "--samples", gaze_samples("px", 3, 0), "--max-seconds", "30"])
+    check(r.rc == 0 and len(r.trials) == 2, "gaze px: exit %d %s" % (r.rc, r.err[:300]))
+    if r.rc == 0 and len(r.trials) == 2:
+        t0 = r.trials[0]
+        # held 0.2 s from the first sample; lost 0.1 s after the last before the gap
+        check(t0["outcome"] == "lost" and abs(float(t0["lost_s"]) - (0.799 + 0.1)) < 0.0015, "gaze px: lost 0.1 s past the gap's start: %s" % t0)
+        check(abs(float(t0["near_s"]) - 0.2) < 0.0015, "gaze px: near the point 0.2 s from the first sample: %s" % t0["near_s"])
+        check(abs(float(t0["end_x"]) - 3) < 1e-6 and abs(float(t0["end_y"])) < 1e-6, "gaze px: the window at (3, 0) from the center: %s %s"
+              % (t0["end_x"], t0["end_y"]))
+        tr = [e for e in r.events if e.get("kind") == "state"]
+        check(len(tr) >= 2, "gaze px: state rows: %d" % len(tr))
+    # the role in cm: through the view (1024 px over 320 mm, 32 px a cm),
+    # the same hit at 3 cm from 96 px
+    rc = Run(ctx, "v2_gaze_cm", gaze_def("display_cm"), args=["--rig", gaze_rig(ctx, "px", sig), "--samples", gaze_samples("cm", 96, -32), "--max-seconds", "30"])
+    check(rc.rc == 0 and rc.trials and abs(float(rc.trials[0]["end_x"]) - 3) < 1e-6 and abs(float(rc.trials[0]["end_y"]) + 1) < 1e-6,
+          "gaze cm: 96 px right and 32 px up is (3, -1) cm: %d %s %s" % (rc.rc, rc.trials[:1], rc.err[:300]))
+    # no gap: the trial runs to its 3 s
+    rn = Run(ctx, "v2_gaze_nogap", gaze_def(), args=["--rig", gaze_rig(ctx, "px", sig), "--samples", gaze_samples("nogap", 3, 0, gap=False),
+                                                     "--max-seconds", "30"])
+    check(rn.rc == 0 and rn.trials and rn.trials[0]["outcome"] == "done" and rn.trials[0]["lost_s"] == "",
+          "gaze: with no gap the trial runs to its end: %d %s" % (rn.rc, rn.trials[:1]))
+    # units device: the tracker's own, as is, for a role in device units
+    rd = Run(ctx, "v2_gaze_dev", gaze_def("device", center=(cx + 3, cy)), args=["--rig", gaze_rig(ctx, "dev", dict(sig, units="device"), "pupil_core", "pupil_core:127.0.0.1:50020"),
+                                                          "--samples", gaze_samples("dev", 3, 0), "--max-seconds", "30"])
+    check(rd.rc == 0 and rd.trials and abs(float(rd.trials[0]["near_x"]) - (cx + 3)) < 1e-4,
+          "gaze device units: the tracker's px as they come: %d %s %s" % (rd.rc, rd.trials[:1], rd.err[:300]))
+    # the checks, by name
+    pos = gaze_samples("px", 3, 0)
+    for nm, dd, rig, want in (
+            ("nodev", gaze_def(tracker=False), gaze_rig(ctx, "px", sig), "which the definition's devices do not list"),
+            ("out", gaze_def(direction="out"), gaze_rig(ctx, "px", sig), "which the definition makes an output"),
+            ("type", gaze_def(rtype="position2d"), gaze_rig(ctx, "px", sig), "gives gaze, which a role of type position2d"),
+            ("scene", gaze_def(), gaze_rig(ctx, "scene", sig, "pupil_core", "pupil_core:127.0.0.1:50020"), "scene camera"),
+            ("units", gaze_def("display_px"), gaze_rig(ctx, "dev", dict(sig, units="device"), "pupil_core", "pupil_core:127.0.0.1:50020"),
+             "do not convert")):
+        r = Run(ctx, "v2_gaze_" + nm, dd, args=["--rig", rig, "--samples", pos])
+        check(r.rc != 0 and "signal role 'eye'" in r.err and want in r.err, "gaze refused (%s): exit %d %s" % (nm, r.rc, r.err[:300]))
+
+
 def t_v2_two_templates_late(ctx):
     # a definition of two templates (the bimanual example), both hands at
     # 500 reports a second, 3 and 2 ms late: the graph with no trial takes
@@ -3375,7 +3483,7 @@ TESTS = [t_nested, t_if_unless, t_empty_and_zero, t_loop, t_requeue, t_track_end
          t_fix_record_inherit, t_fix_backward_at, t_fix_refusals, t_fix_michelson_order, t_fix_texture_vars, t_fix_walk_budget,
          t_fix_data_set, t_fix_check_all_leaves, t_fix_release_order, t_fix_key_var_reapply,
          t_r2_release_other_template, t_r2_yield_draws_nothing, t_r2_low, t_r2_relaxed, t_r4_leaf_loop_done_track, t_r4_requeue_full,
-         t_r5_wait_final, t_r6_allow_below, t_v2_states, t_v2_until, t_v2_hand, t_v2_rig_signals, t_v2_two_templates_late, t_v2_rule5, t_v2_review2, t_v2_review3, t_v2_f34, t_v2_ties, t_v2_review4, t_v2_review5, t_v2_findings, t_v2_corpus, t_v2_window_8k, t_v2_two_hands, t_v2_two_exits_one_ctl, t_v2_n1_tie, t_v2_n1_chain, t_v2_n1_derived, t_v2_resp_pend_first, t_v2_barrier, t_v2_resp_plim, t_v2_signal_from_first, t_v2_beyond_bound0, t_v2_frame_rows_late, t_v2_ended_hits, t_v2_move_origin, t_v2_signal_column_late,
+         t_r5_wait_final, t_r6_allow_below, t_v2_states, t_v2_until, t_v2_hand, t_v2_rig_signals, t_v2_gaze, t_v2_two_templates_late, t_v2_rule5, t_v2_review2, t_v2_review3, t_v2_f34, t_v2_ties, t_v2_review4, t_v2_review5, t_v2_findings, t_v2_corpus, t_v2_window_8k, t_v2_two_hands, t_v2_two_exits_one_ctl, t_v2_n1_tie, t_v2_n1_chain, t_v2_n1_derived, t_v2_resp_pend_first, t_v2_barrier, t_v2_resp_plim, t_v2_signal_from_first, t_v2_beyond_bound0, t_v2_frame_rows_late, t_v2_ended_hits, t_v2_move_origin, t_v2_signal_column_late,
          t_v2_newest_stamp, t_v2_cross_roles, t_v2_entry_frame_after, t_v2_window_reach, t_v2_frame_rows_long,
          t_v2_resp_pend_hit, t_v2_any_unseen, t_v2_limited_feed]
 
@@ -3415,8 +3523,9 @@ def main():
             return 2
     if a.player:
         ctx.player = a.player
+    only = set(a.only.split(",")) if a.only else None   # NAME[,NAME...]
     for t in TESTS + [t_sound]:
-        if a.only and t.__name__ != a.only:
+        if only and t.__name__ not in only:
             continue
         cases += 1
         print("%s" % t.__name__)
