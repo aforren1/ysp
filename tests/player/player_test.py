@@ -411,11 +411,13 @@ def t_onset_offset(ctx):
 
 def t_onset_offset_v2(ctx):
     # The rig's display.onset_offset_s (player 0.20.0) on a version 2 gaze
-    # definition with --samples: the samples' times are the tracker's and
-    # do not move with the display, so this shows what a real run's data
-    # does. The onsets move by +x; a time from the onset to a hit that the
-    # samples' times set (near_s: stay_s from the first sample) moves by
-    # -x, as a real press's rt_s does
+    # definition with --samples, the samples at the same clock times in both
+    # runs, as a real tracker's are: the onsets move by +x, and a time from
+    # the onset to a hit that the samples set (near_s: stay_s from the first
+    # sample, 50 ms after the first onset) is x less, as a real press's
+    # rt_s is. --samples counts from the first frame's onset, so each run's
+    # file comes from that onset as a probe of the same rig measured it,
+    # not from what the player is expected to do
     x = 12345679
     sig = {"adapter": "eye", "role": "tracker", "eye": "left", "units": "display_px"}
     rigs = []
@@ -433,30 +435,33 @@ def t_onset_offset_v2(ctx):
         with open(path, "w", newline="\n") as f:
             json.dump(prof, f)
         rigs.append(path)
-    probe = Run(ctx, "onset_v2_probe", gaze_def(), args=["--rig", rigs[0], "--max-seconds", "30"])
-    try:
-        with open(os.path.join(probe.data, "session.json")) as f:
-            cx, cy = json.load(f)["signal_roles"][0]["center_px"][:2]
-    except (OSError, ValueError, KeyError, IndexError, TypeError):
-        check(False, "onset_offset_v2: the probe: %d %s" % (probe.rc, probe.err[-300:]))
-        return
-    # --samples counts from the first frame's onset, which moves by x: the
-    # run without the offset gets its samples x later, so both runs' samples
-    # are at the same times on the clock, as a real tracker's are
-    def samples(name, shift):
-        ts = [k * 1000000 for k in range(800)] + [1100000000 + k * 1000000 for k in range(8000)]
-        sp = os.path.join(ctx.out, "onset_v2_%s.csv" % name)
+    t0 = []
+    for k in range(2):
+        probe = Run(ctx, "onset_v2_probe%d" % k, gaze_def(), args=["--rig", rigs[k], "--max-seconds", "30"])
+        try:
+            with open(os.path.join(probe.data, "session.json")) as f:
+                cx, cy = json.load(f)["signal_roles"][0]["center_px"][:2]
+            t0.append(ns_of(next(r["onset_s"] for r in probe.read("frames.csv") if r["frame"] == "0")))
+        except (OSError, ValueError, KeyError, IndexError, TypeError, StopIteration):
+            check(False, "onset_offset_v2: probe %d: %d %s" % (k, probe.rc, probe.err[-300:]))
+            return
+    clock = [t0[0] + 50000000 + j * 1000000 for j in range(800)] + [t0[0] + 1150000000 + j * 1000000 for j in range(8000)]
+
+    def samples(k):
+        sp = os.path.join(ctx.out, "onset_v2_%d.csv" % k)
         with open(sp, "w", newline="\n") as f:
             f.write("t_s,role,x,y\n")
-            for t in ts:
-                f.write("%d.%09d,eye,%g,%g\n" % ((t + shift) // 1000000000, (t + shift) % 1000000000, cx + 3, cy))
+            for t in clock:
+                f.write("%d.%09d,eye,%g,%g\n" % ((t - t0[k]) // 1000000000, (t - t0[k]) % 1000000000, cx + 3, cy))
         return sp
-    a = Run(ctx, "onset_v2_0", gaze_def(), args=["--rig", rigs[0], "--samples", samples("0", x), "--max-seconds", "30"])
-    b = Run(ctx, "onset_v2_1", gaze_def(), args=["--rig", rigs[1], "--samples", samples("1", 0), "--max-seconds", "30"])
+    a = Run(ctx, "onset_v2_0", gaze_def(), args=["--rig", rigs[0], "--samples", samples(0), "--max-seconds", "30"])
+    b = Run(ctx, "onset_v2_1", gaze_def(), args=["--rig", rigs[1], "--samples", samples(1), "--max-seconds", "30"])
     if not check(a.rc == 0 and b.rc == 0, "onset_offset_v2: exits %d %d %s" % (a.rc, b.rc, (a.err + b.err)[-300:])):
         return
     fa = {r["frame"]: r for r in a.read("frames.csv")}
     fb = {r["frame"]: r for r in b.read("frames.csv")}
+    check([ns_of(fa["0"]["onset_s"]), ns_of(fb["0"]["onset_s"])] == t0, "onset_offset_v2: the first onsets %s %s, the probes' %s" %
+          (fa["0"]["onset_s"], fb["0"]["onset_s"], t0))
     common = sorted(set(fa) & set(fb), key=int)
     moved = [ns_of(fb[k]["onset_s"]) - ns_of(fa[k]["onset_s"]) for k in common if fa[k]["onset_s"] and fb[k]["onset_s"]]
     check(len(moved) > 10 and all(m == x for m in moved), "onset_offset_v2: a frame's onset_s moved by %s, want %d" % (sorted(set(moved)), x))

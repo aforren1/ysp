@@ -72,8 +72,8 @@ Cases (--only takes one name):
   devices_resp_offset       devices_resp with the rig's
                             display.onset_offset_s: the presses keep
                             their clock, each onset is the UST plus the
-                            offset, rt_s is the offset less than the
-                            press minus the vblank
+                            offset (GLX_OML only, else a SKIP line),
+                            rt_s the press minus that onset
   alloc_devices             devices' first run through player_alloc_test
                             --real: the tracker's log rows (commands,
                             texts, CLOCKS) and the marks with no heap
@@ -1491,14 +1491,16 @@ def case_devices_resp(ctx, offset_ns=0):
     with open(os.path.join(d, "session.json")) as fj:
         sj = json.load(fj)
     check(ns(str(sj.get("display_onset_offset_s"))) == offset_ns, "%s: session.json display_onset_offset_s %s" % (name, sj.get("display_onset_offset_s")))
-    if offset_ns and "glx_oml" in sj.get("screen", "").lower():
-        # the onset is the UST (whole us) plus the offset; rt_s from the
-        # vblank (the onset minus the offset) is rt_s plus the offset
-        ons = [ns(r[frm + "_onset_s"]) for r in rows if r.get(frm + "_onset_s")]
-        check(ons and all(o % 1000 == offset_ns % 1000 for o in ons), "%s: onsets not the UST plus the offset: %s" % (name, [o % 1000 for o in ons]))
-        vb = [(ns(resp[r["trial_index"]]["t_s"]) - (ns(r[frm + "_onset_s"]) - offset_ns)) - ns(r["rt_s"])
-              for r in rows if r["trial_index"] in resp and r.get(frm + "_onset_s") and r["rt_s"]]
-        check(len(vb) == len(rows) and all(v == offset_ns for v in vb), "%s: the press minus the vblank minus rt_s: %s" % (name, sorted(set(vb))))
+    if offset_ns:
+        # rt_s is the press minus the onset (exact, above); the onset is the
+        # UST (whole us) plus the offset, so rt_s is the offset less than the
+        # press minus the vblank. Only GLX_OML's onsets show the UST
+        if "glx_oml" in sj.get("screen", "").lower():
+            ons = [ns(r[frm + "_onset_s"]) for r in rows if r.get(frm + "_onset_s")]
+            check(len(ons) == len(rows) and all(o % 1000 == offset_ns % 1000 for o in ons),
+                  "%s: onsets not the UST plus the offset: %s" % (name, [o % 1000 for o in ons]))
+        else:
+            print("  %s: SKIP the onsets' check: not GLX_OML (%s)" % (name, sj.get("screen", "")[:80]), flush=True)
     check(len(off) == len(rows) and all(2 * abs(x) < period for x in off),
           "devices_resp: %s_onset_s minus the planned landing, ns, not all under half a frame (%d ns): %s" % (frm, period, off))
     codes = [e for e in ev if e["kind"] == "out" and e["role"] == "trig" and not int(e["flags"]) & 0x20]
