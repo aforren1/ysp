@@ -34,8 +34,9 @@
  *      a doorbell passes, so the close runs inside yscr_push_input(). That
  *      is unsupported and refused at entry: the window stays open and
  *      shows frames, yscr_error() says so, close_refused counts it, and
- *      the owner's close then quits SDL's video. Then another thread's
- *      push is held 1.5 s inside while the owner closes: the close
+ *      the owner's close then quits SDL's video. Then, after another
+ *      refused close, another thread's push is held 1.5 s inside while
+ *      the owner closes (yscr_error() keeps both messages): the close
  *      waits the 1 s bound and keeps SDL up (sdl_kept 1). An event pushed
  *      into the kept SDL's queue is gone after the next open (the first
  *      screen up flushes it); one pushed after that session is seen in
@@ -1275,6 +1276,17 @@ int main(int argc, char** argv) {
         yscr_get_input_stats(&st0);
         CHECK(yscr_open(&sc, &d));
         if (yscr_is_open(&sc)) {
+            yin_event e;
+            /* first a refused close (its message must stay ahead of the
+             * kept SDL's) */
+            memset(&e, 0, sizeof e);
+            e.kind = YIN_KIND_BOX;
+            CHECK(SDL_AddEventWatch(close_watch, NULL));
+            g_watch_closed = 0;
+            g_close_in_watch = &sc;
+            CHECK(yscr_push_input(&e) == YSCR_OK);
+            SDL_RemoveEventWatch(close_watch, NULL);
+            CHECK(g_watch_closed == 1 && yscr_is_open(&sc));
             g_held = 0;
             g_hold_long = 1;
             CHECK(pthread_create(&th, NULL, push_once, NULL) == 0);
@@ -1293,6 +1305,7 @@ int main(int argc, char** argv) {
             CHECK(took >= YRT_MS(1000) && took < YRT_MS(1500));
             CHECK(st.sdl_kept == st0.sdl_kept + 1);
             CHECK(SDL_WasInit(SDL_INIT_EVENTS) != 0);
+            CHECK(strstr(yscr_error(&sc), "close: refused") != NULL);
             CHECK(strstr(yscr_error(&sc), "after 1 s") != NULL);
         } else CHECK(0);
         if (SDL_WasInit(SDL_INIT_EVENTS)) {   /* SDL kept: its queue at the next two opens */

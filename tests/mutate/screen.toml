@@ -9,7 +9,7 @@
 # v0.3.5's 5 (raw mice; the 2 on its queue went with the queue),
 # v0.4.0's 6 (the input bridge), v0.4.1's 15 (the key filter, kd-) and
 # v0.4.2's 3 (kd-16 to kd-18, the key-up fix) and 13 (the sync guard,
-# sg-), v0.4.3's 9 (eg-, held frames), v0.4.4's 20 (dp-, the depth policy, the guessed grid, early flips), v0.5.0's 20 (st-, settling at open), v0.5.1's 7 (fg-, the foreground and the slot held after settling), v0.5.2's 7 (ch-, the context hook; ch-06 runs the gfx test), v0.6.0's 2 (cv-, the messages), v0.10.0's 19 (wt-, the window thread; wt-20 on run tests/adapt/screen_window_test.c on real windows), v0.10.1's 4 (gp-, the grid after a gap), v0.10.2's 1 (fg-08, the next screen's raise, on real windows), v0.10.3's 1 (bf-01, GL between frames on COMPOSITION), v0.10.4's 5 (lk-01, lk-02, the handles; bf-02, bf-03, no free buffer; ds-01, display ids), v0.11.0's 10 (mt-, the METAL backend; mt-08 to mt-10 on run tests/adapt/screen_metal_test.c on a Mac), v0.22.0's 18 (bg-, the input bridge's gate). The 29 earlier mutants (docs/screen.md,
+# sg-), v0.4.3's 9 (eg-, held frames), v0.4.4's 20 (dp-, the depth policy, the guessed grid, early flips), v0.5.0's 20 (st-, settling at open), v0.5.1's 7 (fg-, the foreground and the slot held after settling), v0.5.2's 7 (ch-, the context hook; ch-06 runs the gfx test), v0.6.0's 2 (cv-, the messages), v0.10.0's 19 (wt-, the window thread; wt-20 on run tests/adapt/screen_window_test.c on real windows), v0.10.1's 4 (gp-, the grid after a gap), v0.10.2's 1 (fg-08, the next screen's raise, on real windows), v0.10.3's 1 (bf-01, GL between frames on COMPOSITION), v0.10.4's 5 (lk-01, lk-02, the handles; bf-02, bf-03, no free buffer; ds-01, display ids), v0.11.0's 10 (mt-, the METAL backend; mt-08 to mt-10 on run tests/adapt/screen_metal_test.c on a Mac), v0.22.0's 20 (bg-, the input bridge's gate). The 29 earlier mutants (docs/screen.md,
 # "Mutations") were run from scripts that were not kept.
 header = "ysp/screen.h"
 
@@ -462,8 +462,10 @@ id = "bg-12"
 name = "a kept SDL not said in yscr_error()"
 test = "screen_glx"
 why = "A close that leaves SDL up says so, or the caller cannot know (v0.22.0)."
-find = '    if (c.kept && !s->error[0])'
-replace = '    if (0)'
+find = '''    if (c.kept) {
+        size_t n = strlen(s->error);'''
+replace = '''    if (0) {
+        size_t n = strlen(s->error);'''
 
 [[mutant]]
 id = "bg-13"
@@ -508,6 +510,24 @@ test = "screen"
 why = "A refused close changes nothing; the count in yscr_input_stats and yscr_error() are its only traces (v0.22.0)."
 find = "        yscr__a_inc(&yscr__in.close_refused);\n"
 replace = ""
+
+[[mutant]]
+id = "bg-18"
+name = "a kept SDL's message hidden behind an earlier one"
+test = "screen_glx"
+why = "A refused close or a failed open leaves a message; the kept SDL's must follow it, or the caller cannot know SDL stays up (v0.22.0)."
+find = """        else
+            yscr__copy(s->error + n, sizeof s->error - n,"""
+replace = """        else if (0)
+            yscr__copy(s->error + n, sizeof s->error - n,"""
+
+[[mutant]]
+id = "bg-19"
+name = "window thread ON after a kept SDL refused with the general message"
+test = "screen"
+why = "After a close kept SDL's video up, SDL's main thread is the thread that started it (on Windows, a window thread that has ended); the refusal says so (v0.22.0)."
+find = "        else if (sdl_elsewhere == 2)"
+replace = "        else if (0)"
 
 # --- v0.4.1: the second-report filter (INPUT, "Second key reports"; was
 # ysp/response.h's R3 and its d-01 to d-04) ----------------------------------

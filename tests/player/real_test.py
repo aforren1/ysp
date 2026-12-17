@@ -1282,7 +1282,10 @@ def case_devices_resp(ctx):
     trial in 2 of those runs. Both columns carry exact ns, so the check
     is exact. A second, coarse check does not use the flip record: the
     onset is within half a frame of the planned landing, so a wrong frame
-    taken for both columns is caught."""
+    taken for both columns is caught. The press is the right one: min_rt
+    <= rt_s < the window's duration, and no press row in [onset + min_rt,
+    the press) of that trial. The fake's period is set to its 700 ms
+    default (YSP_FAKE_PRESS_EVERY_MS), so each window holds one press."""
     print("== devices_resp", flush=True)
     lib = os.path.join(ctx.bin, "player", "player_fake_devices.so")
     if not os.path.exists(lib):
@@ -1306,8 +1309,9 @@ def case_devices_resp(ctx):
     plan = timing_plan(trials, events, frames, frm, duration)
     for tr in plan:
         tr["_duration"] = duration
-    old = {k: os.environ.get(k) for k in ("YSP_DPX_PATH",)}
+    old = {k: os.environ.get(k) for k in ("YSP_DPX_PATH", "YSP_FAKE_PRESS_EVERY_MS")}
     os.environ["YSP_DPX_PATH"] = lib
+    os.environ["YSP_FAKE_PRESS_EVERY_MS"] = "700"
     try:
         # silent_every 1: no key from the participant, the fake presses
         rc, d, sent, out = run_real(ctx, "devices_resp", pack, plan, rig, extra=ctx.odd_extra, silent_every=1)
@@ -1333,6 +1337,8 @@ def case_devices_resp(ctx):
     check(len(rows) == len(plan), "devices_resp: %d rows, %d trials" % (len(rows), len(plan)))
     exact = 0
     off = []
+    min_ns = int(round(min_rt * 1e9))
+    dur_ns = int(round(duration * 1e9))
     for row in rows:
         ti = row["trial_index"]
         if not check(row["response"] == "left", "devices_resp: trial %s response %r" % (ti, row["response"])):
@@ -1344,6 +1350,13 @@ def case_devices_resp(ctx):
               (ti, frm, on, row["onset_src"]))
         if t is not None and on != "":
             exact += (t - ns(on)) == ns(row["rt_s"])
+            rt = ns(row["rt_s"])
+            check(min_ns <= rt and (dur_ns <= 0 or rt < dur_ns),
+                  "devices_resp: trial %s rt_s %s outside [%s, %s) s" % (ti, row["rt_s"], min_rt, duration))
+            first = ns(on) + min_ns
+            early = [p for p in presses if first <= p < t]
+            check(not early, "devices_resp: trial %s: a press %s ns before the response, after onset + min_rt" %
+                  (ti, [t - p for p in early]))
         if on != "" and ti in landing:
             off.append(ns(on) - landing[ti])
         check(row["trig_failed"] == "0", "devices_resp: trial %s trig_failed %s" % (ti, row["trig_failed"]))
@@ -1352,7 +1365,9 @@ def case_devices_resp(ctx):
           "devices_resp: %s_onset_s minus the planned landing, ns, not all under half a frame (%d ns): %s" % (frm, period, off))
     codes = [e for e in ev if e["kind"] == "out" and e["role"] == "trig" and not int(e["flags"]) & 0x20]
     check(sorted(int(e["code"]) for e in codes) == [101] * len(rows), "devices_resp: response codes %s" % [e["code"] for e in codes])
-    print("  devices_resp: %d trials answered by the fake's button, %d press rows" % (len(rows), len(presses)), flush=True)
+    rts = [float(r["rt_s"]) for r in rows if r["rt_s"]]
+    print("  devices_resp: %d trials answered by the fake's button, %d press rows; rt_s %.3f to %.3f s, window [%g, %g) s" %
+          (len(rows), len(presses), min(rts or [0]), max(rts or [0]), min_rt, duration), flush=True)
 
 
 def case_devices_badopen(ctx, runs=5):

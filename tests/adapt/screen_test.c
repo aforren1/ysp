@@ -5193,6 +5193,12 @@ static void test_window_thread(void) {
     CHECK(e && strstr(e, "one mode per process") != NULL);
     CHECK_I(yscr__wt_decide(ON, 1, 1, 0, 1, &why, &e), 0);
     CHECK(e && strstr(e, "main thread") != NULL);
+    /* v0.22.0: SDL's video kept up by an earlier close (2): ON names it,
+     * AUTO takes the window thread off as for any SDL up elsewhere */
+    CHECK_I(yscr__wt_decide(ON, 1, 1, 0, 2, &why, &e), 0);
+    CHECK(e && strstr(e, "sdl_kept") != NULL);
+    CHECK_I(yscr__wt_decide(A, 1, 1, 0, 2, &why, &e), OFF);
+    CHECK_I(why, YSCR__WT_WHY_SDL);
     CHECK_I(yscr__wt_decide(ON, 1, 1, ON, 0, &why, &e), ON);
     CHECK_I(yscr__wt_decide(OFF, 1, 1, 0, 1, &why, &e), OFF);
     CHECK_I(why, YSCR__WT_WHY_NAMED);
