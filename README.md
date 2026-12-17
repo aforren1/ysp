@@ -104,6 +104,8 @@ presets, the liblsl fetch, a build without CMake and the CMake groups.
 2. How-to: [choose a trigger path](docs/triggers.md), then the how-to
    guides in [response](docs/response.md), [device](docs/device.md),
    [net](docs/net.md) and [json](docs/json.md).
+   For the first run of a device header on its hardware, see
+   [docs/hardware_runs.md](docs/hardware_runs.md).
 3. Reference: the top comment of each header, and
    [docs/status.md](docs/status.md).
 4. Explanation: `docs/<name>.md`, the design decisions and measurements of

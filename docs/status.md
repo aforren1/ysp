@@ -25,6 +25,8 @@ native USB (the serial and device rows), on this laptop, on the Linux
 desktop and, on 2026-11-05, on the Mac below. "Sim" below means simulated displays,
 fake transports, virtual serial pairs, null audio devices or software
 renderers, in tests and CI.
+[How-to: run each device header on its hardware](hardware_runs.md)
+gives the first run of each header that has not run on its device.
 
 An Apple M2 Mac mini (macOS 27.0.1, Apple clang 21, arm64, APFS) ran
 the tests of every header on 2026-11-04 with the `macos` and
