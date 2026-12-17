@@ -48,8 +48,9 @@ static void varm(struct yscr_screen* s, long long t);
 /* The input bridge's doorbells: recorded here in the order rung, refused
  * while g_bell_refuse is set (SDL's queue full). Threads ring them. */
 static int g_bell_refuse;
-/* v0.21.1: set, the doorbell runs the last close's gate (yscr__in_down())
- * from inside a push and keeps what it returned in g_bell_down */
+/* v0.22.0: set, the doorbell runs the last close's gate (yscr__in_close())
+ * from inside a push, as an SDL event watch that closes would, and keeps
+ * what it returned in g_bell_down */
 static int g_bell_close, g_bell_down;
 static volatile long g_nbells;
 static int g_bells[16384];
@@ -2078,7 +2079,7 @@ static int test_bell(int seq) {
     long k;
     if (g_bell_close) {
         g_bell_close = 0;
-        g_bell_down = yscr__in_down();
+        g_bell_down = yscr__in_close(yscr__in_depth);
     }
     if (g_bell_refuse) return 0;
 #if defined(_WIN32)
@@ -2130,26 +2131,33 @@ static void* bridge_producer(void* arg) {
 #endif
 }
 
-/* v0.21.1: the gate around SDL's quit. A failed open closes, and with it
+/* v0.22.0: the gate around SDL's quit. A failed open closes, and with it
  * SDL's video, while a device's reader thread may push (the player opens
  * its VPixx and box devices before the screen). */
 static void test_bridge_gate(void) {
     yin_event e = box_event(1);
+    yscr_input_stats st;
     int i, refused_bells = 0, live = 0;
     long long t0;
     int was_virtual = g_virtual;
+    g_virtual = 1;
     CHECK_I(yscr__in.up, 1);
-    /* a refused doorbell, then the last close: pushes return CLOSED and
-     * store nothing */
+    /* a refused doorbell, then the last close: pushes return CLOSED, store
+     * nothing and are counted */
     g_bell_refuse = 1;
     CHECK_I(yscr_push_input(&e), YSCR_OK);
     g_bell_refuse = 0;
     CHECK_I(yscr__in.pending, 1);
-    CHECK_I(yscr__in_down(), 1);
+    t0 = g_vt;
+    CHECK_I(yscr__in_close(0), 1);
+    CHECK(g_vt == t0);                                   /* nothing inside: no wait */
     CHECK_I(yscr__in.up, 0);
     CHECK_I(yscr_push_input(&e), YSCR_ERR_CLOSED);
     CHECK_I(yscr__in.next, 1);
     CHECK_I(yscr__in.busy, 0);
+    yscr_get_input_stats(&st);
+    CHECK_I(st.closed, 1);
+    CHECK_I(st.sdl_kept, 0);
     /* the next open: the old session's refused doorbell is not rung in
      * the new one, and its record does not count as overwritten */
     g_nbells = 0;
@@ -2167,18 +2175,44 @@ static void test_bridge_gate(void) {
     CHECK_I(yscr__in.overwritten, 0);
     /* two screens up: the first close keeps the gate open */
     yscr__in_up();
-    CHECK_I(yscr__in_down(), 1);
+    CHECK_I(yscr__in_close(0), 1);
     CHECK_I(yscr_push_input(&e), YSCR_OK);
-    /* the last close while a push is inside SDL: the close sees it and
-     * waits (here for the bound, since the push is on its own thread) */
-    g_virtual = 1;
+    /* the last close while another thread's push is inside SDL (busy held
+     * here): the close waits the bound, then keeps SDL up and counts it */
+    yscr__a_inc(&yscr__in.busy);
+    t0 = g_vt;
+    CHECK_I(yscr__in_close(0), 0);
+    CHECK(g_vt - t0 >= YSCR__IN_QUIET_NS);
+    CHECK_I(yscr__in.keep, 1);
+    yscr_get_input_stats(&st);
+    CHECK_I(st.sdl_kept, 1);
+    CHECK_I(yscr_push_input(&e), YSCR_ERR_CLOSED);
+    /* the next open with that push still inside: the store is not reset
+     * under it, and its later close does not wait (SDL never quits now) */
+    yscr__in.slot[5].bell = 1;
+    yscr__in.pending = 1;
+    yscr__in_up();
+    CHECK_I(yscr__in.slot[5].bell, 1);
+    CHECK_I(yscr__in.pending, 1);
+    t0 = g_vt;
+    CHECK_I(yscr__in_close(0), 1);
+    CHECK(g_vt == t0);
+    yscr__a_dec(&yscr__in.busy);
+    /* a close from inside a push on the same thread (an event watch that
+     * closes): no wait for itself, SDL kept up, counted */
+    bridge_reset();                                      /* keep back to 0 */
+    yscr__in.up = 0;
+    yscr__in_up();
     t0 = g_vt;
     g_bell_close = 1;
-    g_bell_down = -1;
+    g_bell_down = 99;
     CHECK_I(yscr_push_input(&e), YSCR_OK);
-    CHECK_I(g_bell_down, 0);
-    CHECK(g_vt - t0 >= YSCR__IN_QUIET_NS);
+    CHECK_I(g_bell_down, -1);
+    CHECK(g_vt == t0);
     CHECK_I(yscr__in.busy, 0);
+    CHECK_I(yscr__in.keep, 1);
+    yscr_get_input_stats(&st);
+    CHECK_I(st.sdl_kept, 1);
     CHECK_I(yscr_push_input(&e), YSCR_ERR_CLOSED);
     g_virtual = was_virtual;
     yscr__in_up();                                       /* as the cases after this one found it */

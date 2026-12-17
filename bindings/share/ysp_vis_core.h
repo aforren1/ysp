@@ -84,7 +84,7 @@
 
 /* The distribution's version tracks screen.h's, with a fourth number for a
  * change of the binding alone (docs/bindings.md, ysp-vis). None on
- * screen.h 0.21.1 (the input bridge's gate). Before, on 0.21.0: .4: built on
+ * screen.h 0.22.0 (the input bridge's gate). Before, on 0.21.0: .4: built on
  * ysp/timeline.h 0.9.0, whose shared table refuses another minor (the
  * ysp-timeline range moves to >=0.9,<0.10). .3: the
  * CPython 3.11 floor, buffers read in place (pixels, numbers, a

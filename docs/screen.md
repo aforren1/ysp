@@ -1473,7 +1473,7 @@ the store. Mutants `br-00` to `br-05`, caught; the whole list, 33 of
 second one that catches the same fault (the mutant now removes both),
 and the loss record had a redundant early return (removed).
 
-### The gate around SDL's quit (v0.21.1)
+### The gate around SDL's quit (v0.22.0)
 
 The problem. SDL's quit destroys the locks of its event queue and of
 its event watches (SDL 3.4.18, `SDL_StopEventLoop()`). A producer thread
@@ -1490,23 +1490,27 @@ The decision. The header gates its own pushes:
 | Rule | Why |
 |---|---|
 | A push reaches SDL only while a screen has SDL's video up, from the window part of `yscr_open()` to the last such `yscr_close()` | Outside that, SDL may be down or going down. |
-| Outside that, `yscr_push_input()` returns `YSCR_ERR_CLOSED` and stores nothing | A stored record with no SDL would be rung in the next session. |
+| Outside that, `yscr_push_input()` returns `YSCR_ERR_CLOSED`, stores nothing and counts it (`yscr_input_stats.closed`) | A stored record with no SDL would be rung in the next session. Callers ignore the return, so the count is the trace of drops during a close. |
 | A push counts itself busy before it reads the gate; the last close shuts the gate before it reads the count (both sequentially consistent) | The close sees the push in progress, or the push sees the shut gate. |
 | The last close waits up to 1 s for pushes in progress, then quits SDL | A push takes 2 us; a push stuck in a caller's event watch must not hang the close. |
-| The first screen up drops what an earlier session left in the store | Its refused doorbells would come back as this session's events, and its undecoded records would count as overwritten. |
+| When the wait runs out, SDL's video stays up to the process's end: SDL is never quit again, no later close waits, `yscr_input_stats.sdl_kept` counts it, and `yscr_error()` says so | SDL 3.4.18 calls the watches with the watch list's lock held (`SDL_DispatchEventWatchList()`), and its quit destroys that lock and frees the list (`SDL_QuitEventWatchList()`): quitting would turn the hang the bound avoids into a use-after-free. A leaked SDL costs memory, not correctness. |
+| A close from inside a push (an SDL event watch that calls `yscr_close()`) does not wait for its own push, and leaves SDL up the same way | Waiting would last the whole bound for nothing. Quitting SDL there frees the lock the calling thread holds. Refusing the close would leave the window, the mode and the ramp, and `yscr_close()` returns nothing to say so. The closing thread's push count (thread-local) goes with the close to the window thread. |
+| `yscr_error()` keeps a failed open's own message | The open's reason is the one the caller needs; `sdl_kept` still counts the close. |
+| The first screen up drops what an earlier session left in the store, unless a push is still inside | Its refused doorbells would come back as this session's events, and its undecoded records would count as overwritten. A push still inside (after a close that kept SDL up) writes its slot. |
 | The doorbell type stays registered | SDL never reuses a registered number, also after its quit (3.4.18's counter is not reset). |
 
 Measured (the Linux desktop, i5-14500, SDL 3.4.18, 2026-12-17):
 
 | Check | Result |
 |---|---|
-| The gate's cost (the seam's doorbell, 10^6 pushes, best of 15, CPU 4) | 27.5 ns without, 38.0 ns with: 10.5 ns a push |
-| `test_screen_glx` part 5: a failed open (`vblank_mode=0`) with a thread pushing every 200 us | The first push that got in was held inside the doorbell until the gate shut, then 20 ms more: SDL's events were still up. 121 to 152 later pushes returned `YSCR_ERR_CLOSED`; a push after the close stored nothing |
+| The gate's cost (the seam's doorbell, 10^6 pushes, best of 15, CPU 4, 3 runs) | 27.5 ns without, 36.9 to 38.5 ns with: 9.4 to 11.0 ns a push |
+| `test_screen_glx` part 5: a failed open (`vblank_mode=0`) with a thread pushing every 200 us | The first push that got in was held inside the doorbell until the gate shut, then 20 ms more: SDL's events were still up. 118 to 152 later pushes returned `YSCR_ERR_CLOSED`; a push after the close stored nothing |
 | The same with the close's wait removed | SDL quit under the held push |
-| The core test's gate case | A push after the last close, two screens, the next session's store, and the close's wait for a push inside |
+| `test_screen_glx` part 13: an SDL event watch closes a 320 x 200 window when a doorbell passes | The close inside the push took 3.0 ms (no wait for itself), SDL's events stayed up, `sdl_kept` 1, and `yscr_error()` said why |
+| The core test's gate case (virtual clock) | A push after the last close (counted in `closed`); the next session's store; two screens; another thread's push inside past the bound (the close waits 1 s, keeps SDL up, counts it); the next open with that push still inside (no reset, no wait at its close); a close from inside a push (no wait, SDL kept) |
 
-Mutants `bg-00` to `bg-05`, 6 of 6 killed (`bg-04` and `bg-05` by the
-GLX test).
+Mutants `bg-00` to `bg-12`, 13 of 13 killed (`bg-04`, `bg-05`, `bg-08`
+and `bg-12` by the GLX test).
 
 ### Second key reports (v0.4.1)
 

@@ -25,11 +25,16 @@
  *      stamps' spread is printed (ysp/input.h's Linux mouse bounds).
  *   5. With vblank_mode=0 in the environment, open() refuses. A thread
  *      pushes into the input bridge all the while, as a device's reader
- *      does (v0.21.1): its first push that gets in is held inside the
+ *      does (v0.22.0): its first push that gets in is held inside the
  *      doorbell until the failed open's close shuts the gate, then 20 ms
  *      more, and SDL's events must still be up then (the close waits for
  *      it before SDL quits). After the close, pushes return
  *      YSCR_ERR_CLOSED and store nothing.
+ *  13. Last (v0.22.0): an SDL event watch closes a 320 x 200 window when
+ *      a doorbell passes, so the close runs inside yscr_push_input(). It
+ *      must not wait for its own push (under 500 ms, against the 1 s
+ *      bound), must leave SDL's events up (sdl_kept 1) and say so in
+ *      yscr_error().
  *   6. In an 800 x 600 window (the Present copy path): depth 1, so 60
  *      frames each show on the next vblank, tier 2.
  *   7. desc.x11_override_redirect: the fullscreen window is
@@ -136,6 +141,22 @@ static int test_bell(int seq) {
 }
 
 static volatile int g_push_stop, g_push_ok, g_push_closed;
+
+/* Part 13: an SDL event watch that closes the screen when a doorbell
+ * passes, from inside yscr_push_input() */
+static yscr_screen* g_close_in_watch;
+static int g_watch_closed;
+
+static bool SDLCALL close_watch(void* ud, SDL_Event* ev) {
+    (void)ud;
+    if (g_close_in_watch && ev->type == yscr_input_event_type()) {
+        yscr_screen* sc = g_close_in_watch;
+        g_close_in_watch = NULL;
+        yscr_close(sc);
+        g_watch_closed = 1;
+    }
+    return true;
+}
 
 static void* pusher(void* arg) {
     (void)arg;
@@ -1119,6 +1140,43 @@ int main(int argc, char** argv) {
         CHECK(st1.stored == st0.stored);
     }
     unsetenv("vblank_mode");
+
+    {   /* part 13: a close from inside a push (an event watch). Last: SDL
+         * stays up to the process's end after it */
+        static yscr_screen sc;
+        yscr_desc d;
+        yscr_input_stats st;
+        yin_event e;
+        int64_t t0, took;
+        memset(&d, 0, sizeof d);
+        d.backend = YSCR_BACKEND_GLX_OML;
+        d.windowed = true;
+        d.window_w = 320;
+        d.window_h = 200;
+        memset(&sc, 0, sizeof sc);
+        CHECK(yscr_open(&sc, &d));
+        if (yscr_is_open(&sc)) {
+            CHECK(SDL_AddEventWatch(close_watch, NULL));
+            g_close_in_watch = &sc;
+            memset(&e, 0, sizeof e);
+            e.kind = YIN_KIND_BOX;
+            t0 = (int64_t)yrt_now_ns();
+            CHECK(yscr_push_input(&e) == YSCR_OK);
+            took = (int64_t)yrt_now_ns() - t0;
+            yscr_get_input_stats(&st);
+            printf("close from inside a push: closed %s in %.1f ms, sdl_kept %u, SDL's events %s; \"%s\"\n",
+                   g_watch_closed ? "yes" : "no", (double)took / 1e6, st.sdl_kept,
+                   SDL_WasInit(SDL_INIT_EVENTS) ? "up" : "down", yscr_error(&sc));
+            CHECK(g_watch_closed == 1);
+            CHECK(!yscr_is_open(&sc));
+            CHECK(took < YRT_MS(500));   /* no wait for itself (1 s bound) */
+            CHECK(st.sdl_kept == 1);
+            CHECK(SDL_WasInit(SDL_INIT_EVENTS) != 0);
+            CHECK(strstr(yscr_error(&sc), "inside yscr_push_input()") != NULL);
+            CHECK(yscr_push_input(&e) == YSCR_ERR_CLOSED);
+            SDL_RemoveEventWatch(close_watch, NULL);
+        }
+    }
 
     if (g_failures) return 1;
     printf("screen_glx_test: all checks passed\n");

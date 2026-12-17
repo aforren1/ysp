@@ -1280,7 +1280,9 @@ def case_devices_resp(ctx):
     -0.84 to +1.16 us over 4 runs of 16 trials on the i5-14500 desktop
     (2026-12-17), and the old 1 us check against the landing failed one
     trial in 2 of those runs. Both columns carry exact ns, so the check
-    is exact."""
+    is exact. A second, coarse check does not use the flip record: the
+    onset is within half a frame of the planned landing, so a wrong frame
+    taken for both columns is caught."""
     print("== devices_resp", flush=True)
     lib = os.path.join(ctx.bin, "player", "player_fake_devices.so")
     if not os.path.exists(lib):
@@ -1322,8 +1324,15 @@ def case_devices_resp(ctx):
     ev = read_csv(os.path.join(d, "events.csv"))
     presses = [ns(e["t_s"]) for e in ev if e["kind"] == "box" and e["role"] == "trig" and e["type"] == "1" and e["control"] == "1"]
     resp = {e["trial_index"]: e for e in ev if e["kind"] == "response"}
+    # the planned landing, independent of the flip record: a wrong frame
+    # taken for both rt_s and <from>_onset_s is a whole frame off it
+    landing = {e["trial_index"]: ns(e["t_s"]) for e in ev if e["kind"] == "onset" and e["stimulus"] == frm}
+    fr = [ns(f["onset_s"]) for f in read_csv(os.path.join(d, "frames.csv")) if f["onset_s"]]
+    gaps = sorted(b - a for a, b in zip(fr, fr[1:]) if b > a)
+    period = gaps[len(gaps) // 2] if gaps else 16666667
     check(len(rows) == len(plan), "devices_resp: %d rows, %d trials" % (len(rows), len(plan)))
     exact = 0
+    off = []
     for row in rows:
         ti = row["trial_index"]
         if not check(row["response"] == "left", "devices_resp: trial %s response %r" % (ti, row["response"])):
@@ -1335,8 +1344,12 @@ def case_devices_resp(ctx):
               (ti, frm, on, row["onset_src"]))
         if t is not None and on != "":
             exact += (t - ns(on)) == ns(row["rt_s"])
+        if on != "" and ti in landing:
+            off.append(ns(on) - landing[ti])
         check(row["trig_failed"] == "0", "devices_resp: trial %s trig_failed %s" % (ti, row["trig_failed"]))
     check(exact == len(rows), "devices_resp: rt_s is the press minus the onset in %d of %d trials" % (exact, len(rows)))
+    check(len(off) == len(rows) and all(2 * abs(x) < period for x in off),
+          "devices_resp: %s_onset_s minus the planned landing, ns, not all under half a frame (%d ns): %s" % (frm, period, off))
     codes = [e for e in ev if e["kind"] == "out" and e["role"] == "trig" and not int(e["flags"]) & 0x20]
     check(sorted(int(e["code"]) for e in codes) == [101] * len(rows), "devices_resp: response codes %s" % [e["code"] for e in codes])
     print("  devices_resp: %d trials answered by the fake's button, %d press rows" % (len(rows), len(presses)), flush=True)
@@ -1347,7 +1360,7 @@ def case_devices_badopen(ctx, runs=5):
     fails after SDL's video is up (GLX_OML refuses swap interval 0). The
     fake VPixx device opens before the screen, and with its button pressed
     every 4 ms (YSP_FAKE_PRESS_EVERY_MS) its reader pushes into the input
-    bridge while the open fails and SDL quits (ysp/screen.h 0.21.1's
+    bridge while the open fails and SDL quits (ysp/screen.h 0.22.0's
     gate). Counted once with a temporary counter in the header: 56 to 71
     pushes got in during each open, and 11 or 12 were refused CLOSED.
     Each run: exit 1 with the screen's message, in under 20 s. The race

@@ -1,4 +1,4 @@
-/* ysp/screen.h - v0.21.1 - public domain single-header display library
+/* ysp/screen.h - v0.22.0 - public domain single-header display library
  *
  *   The window, the GL ES 3.0 context, the display mode and the swap path
  *   of a stimulus display, with flip at a time: each frame learns the
@@ -1471,16 +1471,27 @@
  *   to [3]: overwritten, refused, lost, still waiting; totals);
  *   yscr_get_input_stats() reads them. yscr_push_input() is for any
  *   thread; yscr_poll() and yscr_event_input() for one thread.
- *   The gate (v0.21.1). A push reaches SDL only while a screen has SDL's
+ *   The gate (v0.22.0). A push reaches SDL only while a screen has SDL's
  *   video up: from the window part of open() to the last such close().
  *   Outside that, yscr_push_input() returns YSCR_ERR_CLOSED and stores
- *   nothing. SDL's quit destroys the locks of its event queue and event
- *   watches, so the last close waits for the pushes in progress, at most
- *   1 s (a push stuck in a caller's event watch), before SDL quits. A
- *   failed open closes the same way, so a device reader may push while
- *   open() runs. The first screen up drops the records and refused
- *   doorbells an earlier session left, which would else come back as
- *   this session's events.
+ *   nothing; yscr_input_stats.closed counts those. SDL's quit destroys
+ *   the locks of its event queue and event watches, so the last close
+ *   waits for the pushes in progress before SDL quits. A failed open
+ *   closes the same way, so a device reader may push while open() runs.
+ *   After the bound. The wait is at most 1 s (a push stuck in a caller's
+ *   event watch must not hang close). When it runs out, SDL's quit would
+ *   free the lock and the watch list the push still holds, so close
+ *   leaves SDL's video up to the process's end: SDL is never quit again,
+ *   no later close waits, yscr_input_stats.sdl_kept counts it and
+ *   yscr_error() says so (unless it holds a failed open's message). A
+ *   close from inside a push (an SDL event watch that calls close() while
+ *   SDL_PushEvent() runs it) does not wait for its own push and leaves
+ *   SDL up the same way: quitting SDL there frees the lock the calling
+ *   thread holds, and refusing the close would leave the window, the mode
+ *   and the ramp as they were, with close() returning nothing to say so.
+ *   The first screen up drops the records and refused doorbells an
+ *   earlier session left, which would else come back as this session's
+ *   events, unless a push is still inside (after a close that kept SDL).
  *   Measured (AC, the timing guard, a 320 x 200 window): 4 producer
  *   threads at about 1 kHz each, 8000 events, every one decoded once and
  *   in each producer's order, none lost; yscr_push_input() 1.9 to 2.6 us
@@ -1940,8 +1951,8 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
- *   v0.21.1 - The input bridge's gate (INPUT, "The input bridge";
- *          docs/screen.md, v0.21.1): yscr_push_input() reaches SDL only
+ *   v0.22.0 - The input bridge's gate (INPUT, "The input bridge";
+ *          docs/screen.md, v0.22.0): yscr_push_input() reaches SDL only
  *          while a screen has SDL's video up, else YSCR_ERR_CLOSED with
  *          nothing stored, and the last such screen's close waits up to
  *          1 s for a push in progress before SDL quits. SDL's quit
@@ -1950,7 +1961,12 @@
  *          a failed open (the player opens its VPixx and box devices
  *          before the screen) met that quit. The first screen up drops
  *          the records and refused doorbells an earlier session left.
- *          A push costs 10.5 ns more (27.5 to 38.0 ns on the seam).
+ *          When the wait runs out, or close() runs inside a push (an SDL
+ *          event watch), SDL's video stays up to the process's end, and
+ *          yscr_error() says so. yscr_input_stats grows by closed (pushes
+ *          refused YSCR_ERR_CLOSED) and sdl_kept (such closes): a minor
+ *          version. A push costs 9.4 to 11.0 ns more (27.5 against 36.9
+ *          to 38.5 ns on the seam).
  *   v0.21.0 - SUB-FRAMES (docs/dpx.md; docs/screen.md, v0.21.0): the
  *          caller's sub-frame layout, yscr_subframes (n up to
  *          YSCR_MAX_SUBFRAMES 12, a rectangle, channel, onset and length
@@ -2438,14 +2454,17 @@
  *          groups, input restamping, mode lists and the parameter table.
  *          The other swap paths are stubs that refuse to open.
  *
- *   STATUS: v0.21.1 (2026-12-17, the Linux desktop, SDL 3.4.18):
+ *   STATUS: v0.22.0 (2026-12-17, the Linux desktop, SDL 3.4.18):
  *   screen_test.c's gate case (a push after the last close, the next
  *   session's store, two screens, the close's wait for a push inside);
  *   test_screen_glx part 5, a failed open (vblank_mode=0) with a thread
  *   pushing every 200 us: its held push saw SDL's events still up 20 ms
- *   after the gate shut, and 121 to 152 later pushes returned
- *   YSCR_ERR_CLOSED, 3 of 3 runs. With the wait removed, SDL quit under
- *   the held push. Mutants bg-00 to bg-05 killed. Part 10 (":0.1")
+ *   after the gate shut, and 118 to 152 later pushes returned
+ *   YSCR_ERR_CLOSED, 4 of 4 runs. With the wait removed, SDL quit under
+ *   the held push. Part 13: an event watch's close inside a push took
+ *   3.0 ms, left SDL's events up, sdl_kept 1. The core test's gate case
+ *   also runs the bound running out with another thread's push inside.
+ *   Mutants bg-00 to bg-12, 13 of 13 killed. Part 10 (":0.1")
  *   fails here with and without this change: its window opens on X
  *   screen 0.
  *   STATUS: v0.20.0 (2026-11-18, the Linux desktop): tests/adapt/
@@ -2843,9 +2862,9 @@
 #define YSP_SCREEN_H_INCLUDED
 
 #define YSCR_VERSION_MAJOR 0
-#define YSCR_VERSION_MINOR 21
-#define YSCR_VERSION_PATCH 1
-#define YSCR_VERSION_STRING "0.21.1"
+#define YSCR_VERSION_MINOR 22
+#define YSCR_VERSION_PATCH 0
+#define YSCR_VERSION_STRING "0.22.0"
 
 #include "ysp/rt.h"
 #include "ysp/input.h"
@@ -3133,6 +3152,10 @@ typedef struct yscr_input_stats {
     uint32_t lost;          /* doorbells decoded after their record was gone   */
     uint32_t key_doubles;   /* second key-downs dropped (v0.4.1)               */
     uint32_t key_double_ups;/* their key-ups dropped                           */
+    uint32_t closed;        /* pushes refused, YSCR_ERR_CLOSED (v0.22.0)       */
+    uint32_t sdl_kept;      /* closes that left SDL's video up: a push still
+                             * inside after 1 s, or a close from inside a
+                             * push (v0.22.0; INPUT, "The gate")            */
 } yscr_input_stats;
 
 /* --- abort and panic (ABORT, PANIC) --------------------------------------- */
@@ -4062,9 +4085,10 @@ YSCR_API bool    yscr_poll_mouse(yscr_screen* s, yscr_mouse_event* out);
  * t, the producer's ysp_rt stamp, is kept as given) and push one doorbell,
  * an SDL event of type yscr_input_event_type(), into SDL's queue.
  * YSCR_OK (also when SDL refused the doorbell: it is pushed again
- * later), YSCR_ERR_ARG, YSCR_ERR_CLOSED (nothing stored) while no
- * screen has SDL's video up: before the window part of the first open
- * and after the last such screen's close (v0.21.1). */
+ * later), YSCR_ERR_ARG, YSCR_ERR_CLOSED (nothing stored, counted in
+ * yscr_input_stats.closed) while no screen has SDL's video up: before the
+ * window part of the first open and after the last such screen's close
+ * (v0.22.0). */
 YSCR_API int      yscr_push_input(const yin_event* e);
 
 /* The doorbell's SDL event type; 0 before the first screen with SDL. */
@@ -4631,6 +4655,9 @@ static struct {
     uint32_t type;            /* the doorbell's SDL type; 0 = no SDL yet       */
     volatile int32_t up;      /* screens with SDL's video up (yscr__in_up())   */
     volatile int32_t busy;    /* pushes inside the gate (yscr__in_enter())     */
+    volatile int32_t closed;  /* pushes refused: no screen's SDL up            */
+    volatile int32_t keep;    /* 1: a close left SDL's video up (in_close())   */
+    volatile int32_t kept;    /* closes that did                               */
     uint32_t mouse_next;      /* yscr_poll_mouse()'s scan; the frame thread  */
     uint32_t logged[4];       /* the counters the last record showed           */
     yscr__key key[YSCR__KEYS];/* the key filter's table; the frame thread      */
@@ -4677,30 +4704,53 @@ static int yscr__doorbell(int32_t seq) {
 #endif
 #endif
 
-/* The gate (v0.21.1). SDL's quit destroys its queue's and its event
+/* The gate (v0.22.0). SDL's quit destroys its queue's and its event
  * watches' locks while a producer thread may be inside SDL_PushEvent()
  * (SDL 3.4.18, SDL_StopEventLoop()): a push then blocked for ever or
  * touched freed memory. A producer is busy before it reads up, and the
  * last screen's close lowers up before it reads busy (both seq_cst), so
  * the close sees the push in progress or the push sees the close. */
+#ifndef YSCR__THREAD_LOCAL
+#if defined(__cplusplus)
+#define YSCR__THREAD_LOCAL thread_local
+#elif defined(_MSC_VER)
+#define YSCR__THREAD_LOCAL __declspec(thread)
+#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+#define YSCR__THREAD_LOCAL _Thread_local
+#else
+#define YSCR__THREAD_LOCAL __thread
+#endif
+#endif
+/* The pushes this thread is inside: a close from a caller's event watch,
+ * which SDL_PushEvent() runs, is one, and must not wait for itself. */
+static YSCR__THREAD_LOCAL int32_t yscr__in_depth;
+
 static int yscr__in_enter(void) {
     yscr__a_inc(&yscr__in.busy);
-    if (yscr__a_load(&yscr__in.up) > 0 && yscr__in.type) return 1;
+    if (yscr__a_load(&yscr__in.up) > 0 && yscr__in.type) {
+        yscr__in_depth++;
+        return 1;
+    }
     yscr__a_dec(&yscr__in.busy);
+    yscr__a_inc(&yscr__in.closed);
     return 0;
 }
 
-static void yscr__in_leave(void) { yscr__a_dec(&yscr__in.busy); }
+static void yscr__in_leave(void) {
+    yscr__in_depth--;
+    yscr__a_dec(&yscr__in.busy);
+}
 
 /* Only SDL's window part raises and lowers the gate; the seam's test
  * (a YSCR__DOORBELL of its own) calls them too. */
 #if !defined(YSCR_NO_SDL) || !defined(YSCR__OWN_DOORBELL)
 /* A screen's SDL video is up. The first one drops what a session before
- * left in the store: no producer is inside (the gate was shut), and a
- * refused doorbell of that session would else be rung again in this one,
- * a stale record counted as overwritten. */
+ * left in the store, and a refused doorbell of that session would else
+ * be rung again in this one, a stale record counted as overwritten. Not
+ * while a push is still inside (a close that kept SDL up after its wait):
+ * that push writes its slot. */
 static void yscr__in_up(void) {
-    if (yscr__a_load(&yscr__in.up) == 0) {
+    if (yscr__a_load(&yscr__in.up) == 0 && yscr__a_load(&yscr__in.busy) == 0) {
         uint32_t i;
         for (i = 0; i < (uint32_t)YSCR_INPUT_STORE; i++) {
             yscr__a_store(&yscr__in.slot[i].bell, 0);
@@ -4712,24 +4762,39 @@ static void yscr__in_up(void) {
 }
 
 /* Before a screen takes SDL's video down. The last one shuts the gate and
- * waits for the pushes in progress, at most YSCR__IN_QUIET_NS: a producer
- * stuck in SDL (a caller's event watch that blocks) must not hang close.
- * 1 when none is left inside. */
+ * waits for the pushes in progress other than the closing thread's own
+ * (self), at most YSCR__IN_QUIET_NS: a producer stuck in SDL (a caller's
+ * event watch that blocks) must not hang close. 1: none is inside, SDL
+ * may quit. 0: the wait ran out. -1: the closing thread is itself inside
+ * a push (an event watch that closed). Once a close kept SDL up, SDL
+ * never quits again, so no later close waits. */
 #ifndef YSCR__IN_QUIET_NS
 #define YSCR__IN_QUIET_NS 1000000000LL
 #endif
-static int yscr__in_down(void) {
+static int yscr__in_down(int32_t self) {
     int32_t v;
     int64_t end;
     do { v = yscr__a_load(&yscr__in.up); } while (v > 0 && !yscr__a_cas(&yscr__in.up, v, v - 1));
-    if (v != 1) return 1;
+    if (v != 1 || yscr__a_load(&yscr__in.keep)) return 1;
     end = yscr__now() + YSCR__IN_QUIET_NS;
-    while (yscr__a_load(&yscr__in.busy) > 0) {
+    while (yscr__a_load(&yscr__in.busy) > self) {
         int64_t now = yscr__now();
         if (now >= end) return 0;
         YSCR__SLEEP_UNTIL(now + 100000, 0);
     }
-    return 1;
+    return self > 0 ? -1 : 1;
+}
+
+/* The window part of close(): 1 when SDL's video may go down. Else SDL
+ * stays up to the process's end (its quit would free the lock and the
+ * watch list a push still holds: SDL_DispatchEventWatchList() calls the
+ * watches with the list's lock held), counted in sdl_kept. */
+static int yscr__in_close(int32_t self) {
+    int r = yscr__in_down(self);
+    if (r == 1) return 1;
+    yscr__a_store(&yscr__in.keep, 1);
+    yscr__a_inc(&yscr__in.kept);
+    return r;
 }
 #endif
 
@@ -14933,6 +14998,8 @@ typedef struct yscr__wclose {
     void*       icon[2];
     void*       pads[YSCR__MAX_PADS];
     int32_t     cursor_hidden, gamepad, video, on_wt;
+    int32_t     in_push;    /* the pushes the closing thread is inside      */
+    int32_t     kept;       /* out: SDL kept up, 1 the wait ran out, 2 in_push */
 } yscr__wclose;
 
 static void yscr__wclose_take(yscr_screen* s, yscr__wclose* c) {
@@ -14945,6 +15012,7 @@ static void yscr__wclose_take(yscr_screen* s, yscr__wclose* c) {
     c->gamepad = s->sdl_gamepad;
     c->video = s->sdl_video;
     c->on_wt = s->wt;
+    c->in_push = yscr__in_depth;   /* on the closing thread, not the window thread */
     s->sdl_gamepad = 0;
 }
 
@@ -14971,8 +15039,10 @@ static void yscr__window_close(void* p) {
         SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
     }
     if (c->video) {
-        (void)yscr__in_down();   /* no producer inside SDL as it quits */
-        yscr__video_down();
+        /* no producer inside SDL as it quits; else SDL stays up */
+        int r = yscr__in_close(c->in_push);
+        if (r == 1) yscr__video_down();
+        else c->kept = r == 0 ? 1 : 2;
     }
     (void)k;
 }
@@ -15284,11 +15354,19 @@ static void yscr__wt_close(yscr_screen* s) {
         if (rc < 0)
             yscr__copy(s->error, sizeof s->error, "ysp_screen: close: the window thread did not answer in 5 s; "
                        "its window stays until the process ends");
+        else c.kept = held.kept;
         yscr__wt_release();
         s->wt = 0;
     } else
 #endif
     yscr__window_close_cb(&c);
+    /* a failed open's own message stays: the count is in sdl_kept */
+    if (c.kept && !s->error[0])
+        yscr__copy(s->error, sizeof s->error, c.kept == 1
+                   ? "ysp_screen: close: a push into the input bridge was still inside SDL after 1 s; SDL's video "
+                     "stays up until the process ends (yscr_input_stats.sdl_kept)"
+                   : "ysp_screen: close: called from inside yscr_push_input() (an SDL event watch); SDL's video "
+                     "stays up until the process ends (yscr_input_stats.sdl_kept)");
     if (s->wt_user) {
         s->wt_user = 0;
         if (--yscr__wt_mode_users == 0) {
@@ -16882,6 +16960,8 @@ YSCR_API void yscr_get_input_stats(yscr_input_stats* out) {
     out->lost = (uint32_t)yscr__a_load(&yscr__in.lost);
     out->key_doubles = (uint32_t)yscr__a_load(&yscr__in.key_doubles);
     out->key_double_ups = (uint32_t)yscr__a_load(&yscr__in.key_double_ups);
+    out->closed = (uint32_t)yscr__a_load(&yscr__in.closed);
+    out->sdl_kept = (uint32_t)yscr__a_load(&yscr__in.kept);
 }
 
 YSCR_API bool yscr_key_filter(yscr_screen* s, const yin_event* e) {
