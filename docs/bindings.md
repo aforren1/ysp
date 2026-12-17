@@ -1471,7 +1471,9 @@ and `Cones`), and the MEX `ysp_screen`, `ysp_gfx`, `ysp_video` and
 `ysp_vis` 2.0.0 (from 1.7.1: results changed type, and a movie record's
 `decision` and `why` became numbers).
 
-`ysp-vis` is 0.21.0.4 (2026-12-15: built on `ysp/timeline.h` 0.9.0, so
+`ysp-vis` is 0.21.1 (2026-12-17: `ysp/screen.h` 0.21.1, the input
+bridge's gate around SDL's quit; no change to the binding's API).
+0.21.0.4 (2026-12-15: built on `ysp/timeline.h` 0.9.0, so
 `ysp-timeline` `>=0.9,<0.10`). 0.21.0.3 (2026-12-15: the CPython 3.11 floor; buffers
 read in place; `SeqWriter.write` takes any buffer). 0.21.0.2 (2026-12-14: enums as `IntEnum` and `IntFlag`
 members only, `Space` and `Cones` from `ysp.color`, the stubs

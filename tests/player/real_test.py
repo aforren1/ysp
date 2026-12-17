@@ -54,8 +54,14 @@ Cases (--only takes one name):
                             press minus the flip record's onset to the
                             ns; then Shift+Esc in the middle
                             (devices_abort): exit 3, and the file still
-                            copied
+                            copied; then devices_badopen
   devices_resp              the second part of devices only
+  devices_badopen           the last part of devices only: the devices'
+                            definition with vblank_mode=0, so the
+                            screen's open fails while the fake VPixx
+                            device's reader pushes into the input bridge
+                            (a press every 4 ms): 5 runs, each exit 1
+                            with the screen's message
   gaze                      the gaze example (signal_spec.md 15.5) on the
                             mouse emulation, a uinput absolute pointer
                             on a path: each fixation, the end position,
@@ -1336,6 +1342,60 @@ def case_devices_resp(ctx):
     print("  devices_resp: %d trials answered by the fake's button, %d press rows" % (len(rows), len(presses)), flush=True)
 
 
+def case_devices_badopen(ctx, runs=5):
+    """devices' definition and rig with vblank_mode=0, so the screen's open
+    fails after SDL's video is up (GLX_OML refuses swap interval 0). The
+    fake VPixx device opens before the screen, and with its button pressed
+    every 4 ms (YSP_FAKE_PRESS_EVERY_MS) its reader pushes into the input
+    bridge while the open fails and SDL quits (ysp/screen.h 0.21.1's
+    gate). Counted once with a temporary counter in the header: 56 to 71
+    pushes got in during each open, and 11 or 12 were refused CLOSED.
+    Each run: exit 1 with the screen's message, in under 20 s. The race
+    itself is too narrow to show here: 60 runs with screen.h 0.21.0 and
+    a press every 1 ms all ended with exit 1. test_screen_glx part 5
+    checks the gate's wait itself."""
+    name = "devices_badopen"
+    print("== %s" % name, flush=True)
+    lib = os.path.join(ctx.bin, "player", "player_fake_devices.so")
+    if not os.path.exists(lib):
+        print("  %s: SKIP, no %s" % (name, lib), flush=True)
+        return
+
+    def edit(dd):
+        dd["devices"]["trig"].update({"family": ["dpx"], "direction": "both", "buttons": {"1": "left", "2": "right"}})
+        dd["devices"]["eye"] = {"direction": "both", "family": ["eyelink"], "required": True}
+    pack, dd = oddball_variant(ctx, name, edit)
+    rig = make_rig(ctx, name)
+    with open(rig) as f:
+        prof = json.load(f)
+    prof["roles"]["trig"] = {"family": "dpx", "key": "dpx:"}
+    prof["roles"]["eye"] = {"family": "eyelink", "key": "eyelink:100.1.1.1"}
+    with open(rig, "w", newline="\n") as f:
+        json.dump(prof, f, indent=2, sort_keys=True)
+        f.write("\n")
+    cfg = os.path.join(ctx.out, "config")
+    os.makedirs(cfg, mode=0o700, exist_ok=True)
+    env = dict(os.environ, XDG_CONFIG_HOME=cfg, YSP_DPX_PATH=lib, YSP_EYELINK_PATH=lib, vblank_mode="0", YSP_FAKE_PRESS_EVERY_MS="4")
+    took = []
+    for i in range(runs):
+        d = os.path.join(ctx.out, name + "_real")
+        shutil.rmtree(d, ignore_errors=True)
+        cmd = [ctx.player, pack, "--out", d, "--seed", "11", "--field", "participant=1", "--rig", rig] + list(ctx.odd_extra)
+        if ctx.windowed:
+            cmd += ["--windowed"]
+        t0 = time.monotonic()
+        try:
+            r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env, timeout=20)
+        except subprocess.TimeoutExpired:
+            check(False, "%s: run %d did not end in 20 s" % (name, i))
+            return
+        took.append(time.monotonic() - t0)
+        if not check(r.returncode == 1 and "the screen:" in r.stdout and "swap interval" in r.stdout,
+                     "%s: run %d: exit %s; %s" % (name, i, r.returncode, r.stdout.strip().replace("\n", " | ")[-300:])):
+            return
+    print("  %s: %d runs, each exit 1 with the screen's message, %.2f to %.2f s" % (name, runs, min(took), max(took)), flush=True)
+
+
 def case_alloc(ctx):
     print("== alloc", flush=True)
     keep = ctx.player
@@ -2004,7 +2064,7 @@ def main():
     cases = ["rdk", "afc2", "stroop", "oddball", "noafter", "lost", "rule", "rule2", "lateread", "fewer", "maxfires", "abort", "panic", "refuse", "alloc",
              "signals", "signals_examples", "livecap", "devices", "gaze"] + sorted(GAZE_COST)
     for c in cases:
-        if a.only and c != a.only and not (a.only == "devices_resp" and c == "devices"):
+        if a.only and c != a.only and not (a.only in ("devices_resp", "devices_badopen") and c == "devices"):
             continue
         if c in ("abort", "panic"):
             case_abort(ctx, c)
@@ -2039,10 +2099,13 @@ def main():
                 case_gaze_cost(ctx, c)
         elif c == "devices" and a.only == "devices_resp":
             case_devices_resp(ctx)
+        elif c == "devices" and a.only == "devices_badopen":
+            case_devices_badopen(ctx)
         elif c == "devices":
             case_devices(ctx)
             case_devices_resp(ctx)
             case_devices(ctx, abort_after=4)
+            case_devices_badopen(ctx)
         else:
             case_example(ctx, c)
     print("%d failures" % fails)

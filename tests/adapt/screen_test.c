@@ -48,6 +48,9 @@ static void varm(struct yscr_screen* s, long long t);
 /* The input bridge's doorbells: recorded here in the order rung, refused
  * while g_bell_refuse is set (SDL's queue full). Threads ring them. */
 static int g_bell_refuse;
+/* v0.21.1: set, the doorbell runs the last close's gate (yscr__in_down())
+ * from inside a push and keeps what it returned in g_bell_down */
+static int g_bell_close, g_bell_down;
 static volatile long g_nbells;
 static int g_bells[16384];
 static int test_bell(int seq);
@@ -2073,6 +2076,10 @@ static void test_devices(void) {
 
 static int test_bell(int seq) {
     long k;
+    if (g_bell_close) {
+        g_bell_close = 0;
+        g_bell_down = yscr__in_down();
+    }
     if (g_bell_refuse) return 0;
 #if defined(_WIN32)
     k = InterlockedIncrement(&g_nbells) - 1;
@@ -2085,8 +2092,10 @@ static int test_bell(int seq) {
 
 static void bridge_reset(void) {
     uint32_t type = yscr__in.type;
+    int32_t up = yscr__in.up;
     memset(&yscr__in, 0, sizeof yscr__in);
     yscr__in.type = type;
+    yscr__in.up = up;
     g_nbells = 0;
     g_bell_refuse = 0;
 }
@@ -2121,6 +2130,61 @@ static void* bridge_producer(void* arg) {
 #endif
 }
 
+/* v0.21.1: the gate around SDL's quit. A failed open closes, and with it
+ * SDL's video, while a device's reader thread may push (the player opens
+ * its VPixx and box devices before the screen). */
+static void test_bridge_gate(void) {
+    yin_event e = box_event(1);
+    int i, refused_bells = 0, live = 0;
+    long long t0;
+    int was_virtual = g_virtual;
+    CHECK_I(yscr__in.up, 1);
+    /* a refused doorbell, then the last close: pushes return CLOSED and
+     * store nothing */
+    g_bell_refuse = 1;
+    CHECK_I(yscr_push_input(&e), YSCR_OK);
+    g_bell_refuse = 0;
+    CHECK_I(yscr__in.pending, 1);
+    CHECK_I(yscr__in_down(), 1);
+    CHECK_I(yscr__in.up, 0);
+    CHECK_I(yscr_push_input(&e), YSCR_ERR_CLOSED);
+    CHECK_I(yscr__in.next, 1);
+    CHECK_I(yscr__in.busy, 0);
+    /* the next open: the old session's refused doorbell is not rung in
+     * the new one, and its record does not count as overwritten */
+    g_nbells = 0;
+    yscr__in_up();
+    CHECK_I(yscr__in.pending, 0);
+    CHECK_I(yscr__in_rebell(), 0);
+    CHECK_I(g_nbells, 0);
+    for (i = 0; i < YSCR_INPUT_STORE; i++) {
+        if (yscr__in.slot[i].bell) refused_bells++;
+        if (yscr__in.slot[i].state == 1) live++;
+    }
+    CHECK_I(refused_bells, 0);
+    CHECK_I(live, 0);
+    CHECK_I(yscr_push_input(&e), YSCR_OK);
+    CHECK_I(yscr__in.overwritten, 0);
+    /* two screens up: the first close keeps the gate open */
+    yscr__in_up();
+    CHECK_I(yscr__in_down(), 1);
+    CHECK_I(yscr_push_input(&e), YSCR_OK);
+    /* the last close while a push is inside SDL: the close sees it and
+     * waits (here for the bound, since the push is on its own thread) */
+    g_virtual = 1;
+    t0 = g_vt;
+    g_bell_close = 1;
+    g_bell_down = -1;
+    CHECK_I(yscr_push_input(&e), YSCR_OK);
+    CHECK_I(g_bell_down, 0);
+    CHECK(g_vt - t0 >= YSCR__IN_QUIET_NS);
+    CHECK_I(yscr__in.busy, 0);
+    CHECK_I(yscr_push_input(&e), YSCR_ERR_CLOSED);
+    g_virtual = was_virtual;
+    yscr__in_up();                                       /* as the cases after this one found it */
+    bridge_reset();
+}
+
 /* v0.4.0: the input bridge on its seam (no SDL): store, doorbell, decode. */
 static void test_bridge(void) {
     static script c;
@@ -2134,6 +2198,9 @@ static void test_bridge(void) {
     CHECK_I(yscr_push_input(&e), YSCR_ERR_CLOSED);     /* no SDL screen yet */
     CHECK_I(yscr_push_input(NULL), YSCR_ERR_ARG);
     yscr__in.type = 0x8001;                              /* as SDL_RegisterEvents gives */
+    CHECK_I(yscr_push_input(&e), YSCR_ERR_CLOSED);     /* registered, no screen's SDL up */
+    CHECK_I(yscr__in.next, 0);
+    yscr__in_up();                                       /* the window part of an open */
     CHECK_I(yscr_input_event_type(), 0x8001);
     /* in order, each doorbell its own record, the producer's stamp kept */
     for (i = 0; i < 3; i++) { e = box_event(i); CHECK_I(yscr_push_input(&e), YSCR_OK); }
@@ -2248,6 +2315,7 @@ static void test_bridge(void) {
         }
     CHECK_I(recs, 1);
     bridge_reset();
+    test_bridge_gate();
 }
 
 /* v0.4.1: the second-report filter (INPUT, "Second key reports") on

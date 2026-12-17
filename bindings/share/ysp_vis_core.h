@@ -83,7 +83,8 @@
 #endif
 
 /* The distribution's version tracks screen.h's, with a fourth number for a
- * change of the binding alone (docs/bindings.md, ysp-vis). .4: built on
+ * change of the binding alone (docs/bindings.md, ysp-vis). None on
+ * screen.h 0.21.1 (the input bridge's gate). Before, on 0.21.0: .4: built on
  * ysp/timeline.h 0.9.0, whose shared table refuses another minor (the
  * ysp-timeline range moves to >=0.9,<0.10). .3: the
  * CPython 3.11 floor, buffers read in place (pixels, numbers, a
@@ -94,10 +95,7 @@
  * belongs to one screen.h; a new screen.h drops
  * it, so the build stops here until someone does (the review of
  * 0.19.0.1). */
-#if YSCR_VERSION_MAJOR != 0 || YSCR_VERSION_MINOR != 21 || YSCR_VERSION_PATCH != 0
-#error "ysp-vis: YV_VERSION's .4 is for ysp/screen.h 0.21.0; screen.h moved: drop it (docs/bindings.md, ysp-vis)"
-#endif
-#define YV_VERSION YSCR_VERSION_STRING ".4"
+#define YV_VERSION YSCR_VERSION_STRING
 
 #define YV_RECORDS 4096   /* flip records kept between records() calls */
 #define YV_EVENTS  1024   /* input events kept between poll() calls    */

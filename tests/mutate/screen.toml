@@ -7,7 +7,7 @@
 # 41 that ysp/screen.h's header comment counts, v0.3.2's 2 (text input,
 # both killed on 2026-10-07), v0.3.3's 5 (input), v0.3.4's 3 (devices),
 # v0.3.5's 5 (raw mice; the 2 on its queue went with the queue),
-# v0.4.0's 6 (the input bridge), v0.4.1's 15 (the key filter, kd-) and
+# v0.4.0's 6 (the input bridge), v0.21.1's 6 (bg-, the bridge's gate), v0.4.1's 15 (the key filter, kd-) and
 # v0.4.2's 3 (kd-16 to kd-18, the key-up fix) and 13 (the sync guard,
 # sg-), v0.4.3's 9 (eg-, held frames), v0.4.4's 20 (dp-, the depth policy, the guessed grid, early flips), v0.5.0's 20 (st-, settling at open), v0.5.1's 7 (fg-, the foreground and the slot held after settling), v0.5.2's 7 (ch-, the context hook; ch-06 runs the gfx test), v0.6.0's 2 (cv-, the messages), v0.10.0's 19 (wt-, the window thread; wt-20 on run tests/adapt/screen_window_test.c on real windows), v0.10.1's 4 (gp-, the grid after a gap), v0.10.2's 1 (fg-08, the next screen's raise, on real windows), v0.10.3's 1 (bf-01, GL between frames on COMPOSITION), v0.10.4's 5 (lk-01, lk-02, the handles; bf-02, bf-03, no free buffer; ds-01, display ids), v0.11.0's 10 (mt-, the METAL backend; mt-08 to mt-10 on run tests/adapt/screen_metal_test.c on a Mac). The 29 earlier mutants (docs/screen.md,
 # "Mutations") were run from scripts that were not kept.
@@ -334,6 +334,73 @@ test = "screen"
 why = "The YSCR_EV_INPUT_LOST record is written when a count moves, not every frame (v0.4.0)."
 find = '    if (v[0] == yscr__in.logged[0] && v[1] == yscr__in.logged[1] && v[2] == yscr__in.logged[2]) {'
 replace = '    if (0) {'
+
+# --- v0.21.1: the bridge's gate around SDL's quit (bg-). bg-00 to bg-03 run
+# the core test, bg-04 and bg-05 the GLX test's part 5 (a failed open with
+# a pushing thread) ---------------------------------------------------------
+
+[[mutant]]
+id = "bg-00"
+name = "pushes after the last close go into SDL"
+test = "screen"
+why = "With no screen's SDL up, a push returns YSCR_ERR_CLOSED and stores nothing; else a reader thread pushes into an SDL that quit (v0.21.1)."
+find = '    if (yscr__a_load(&yscr__in.up) > 0 && yscr__in.type) return 1;'
+replace = '    if (yscr__in.type) return 1;'
+
+[[mutant]]
+id = "bg-01"
+name = "the last close does not wait for a push in progress"
+test = "screen"
+why = "SDL's quit destroys the locks a push inside SDL_PushEvent() holds; the close waits for it (v0.21.1)."
+find = '''    while (yscr__a_load(&yscr__in.busy) > 0) {
+        int64_t now = yscr__now();'''
+replace = '''    while (0) {
+        int64_t now = yscr__now();'''
+
+[[mutant]]
+id = "bg-02"
+name = "a push outside the gate's count"
+test = "screen"
+why = "A push must be counted busy until its doorbell is in SDL, or the close cannot see it (v0.21.1)."
+find = '''    seq = yscr__in_store(e, origin);
+    if (!YSCR__DOORBELL(seq)) {'''
+replace = '''    yscr__in_leave();
+    seq = yscr__in_store(e, origin);
+    if (!YSCR__DOORBELL(seq)) {'''
+[[mutant.also]]
+find = '''    }
+    yscr__in_leave();
+    return 0;
+}'''
+replace = '''    }
+    return 0;
+}'''
+
+[[mutant]]
+id = "bg-03"
+name = "a session's refused doorbells rung in the next"
+test = "screen"
+why = "The first screen up drops what the session before left in the store, or its records come back as this session's events (v0.21.1)."
+find = '''    if (yscr__a_load(&yscr__in.up) == 0) {
+        uint32_t i;'''
+replace = '''    if (0) {
+        uint32_t i;'''
+
+[[mutant]]
+id = "bg-04"
+name = "the window's close skips the gate"
+test = "screen_glx"
+why = "A failed open's close takes SDL's video down while a device's reader pushes; the gate must shut and wait first (v0.21.1)."
+find = "        (void)yscr__in_down();   /* no producer inside SDL as it quits */\n"
+replace = ""
+
+[[mutant]]
+id = "bg-05"
+name = "the window's open does not raise the gate"
+test = "screen_glx"
+why = "Without the gate up, no push reaches SDL while a screen is open (v0.21.1)."
+find = "    yscr__in_up();\n    if (desc->gamepads) {"
+replace = "    if (desc->gamepads) {"
 
 # --- v0.4.1: the second-report filter (INPUT, "Second key reports"; was
 # ysp/response.h's R3 and its d-01 to d-04) ----------------------------------

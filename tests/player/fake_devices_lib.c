@@ -46,10 +46,24 @@ static void fake_devices_defaults(void) {
 /* real_test.py is Linux only, so the CMake target is too */
 __attribute__((constructor)) static void fake_devices_init(void) { fake_devices_defaults(); }
 
+/* YSP_FAKE_PRESS_EVERY_MS: another period, the button down half of it
+ * (real_test.py's devices_badopen: a reader that pushes while the
+ * screen's open fails) */
+static int64_t fake_press_every(void) {
+    static int64_t every = -1;
+    if (every < 0) {
+        const char* v = getenv("YSP_FAKE_PRESS_EVERY_MS");
+        long ms = v ? strtol(v, NULL, 10) : 0;
+        every = ms > 0 ? (int64_t)ms * 1000000 : PRESS_EVERY_NS;
+    }
+    return every;
+}
+
 YDPXFAKE_API void DPxUpdateRegCache(void) {
     int64_t now = ydpxfake__now();
-    int64_t phase = (now - ydpxfake_g.boot_host) % PRESS_EVERY_NS;
-    uint32_t want = phase < PRESS_FOR_NS ? 0x1Eu : 0x1Fu;
+    int64_t every = fake_press_every();
+    int64_t phase = (now - ydpxfake_g.boot_host) % every;
+    uint32_t want = phase < (every == PRESS_EVERY_NS ? PRESS_FOR_NS : every / 2) ? 0x1Eu : 0x1Fu;
     if (ydpxfake_g.open && (ydpxfake_g.din_value & 0x1Fu) != want) ydpxfake_din_at(now, want);
     ydpxfake__update_real();
 }

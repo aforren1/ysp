@@ -23,7 +23,13 @@
  *      before the injection, and with the per-event tier ysp/input.h gives
  *      its `which` (XTEST's are 0, the core pointer's: tier 3); the
  *      stamps' spread is printed (ysp/input.h's Linux mouse bounds).
- *   5. With vblank_mode=0 in the environment, open() refuses.
+ *   5. With vblank_mode=0 in the environment, open() refuses. A thread
+ *      pushes into the input bridge all the while, as a device's reader
+ *      does (v0.21.1): its first push that gets in is held inside the
+ *      doorbell until the failed open's close shuts the gate, then 20 ms
+ *      more, and SDL's events must still be up then (the close waits for
+ *      it before SDL quits). After the close, pushes return
+ *      YSCR_ERR_CLOSED and store nothing.
  *   6. In an 800 x 600 window (the Present copy path): depth 1, so 60
  *      frames each show on the next vblank, tier 2.
  *   7. desc.x11_override_redirect: the fullscreen window is
@@ -71,6 +77,11 @@
  * not open is a failure: open() refuses on purpose when Present's events
  * or clock are not what it measured, and a fault there looks the same.
  */
+/* Part 5's doorbell: the header's own, but with g_hold set the first
+ * push holds inside it (see part 5) */
+static volatile int g_hold, g_held, g_down_inside;
+static int test_bell(int seq);
+#define YSCR__DOORBELL(seq) test_bell(seq)
 #define YSP_SCREEN_IMPLEMENTATION
 #include "ysp/screen.h"
 
@@ -82,6 +93,7 @@
 #include <sys/ioctl.h>
 #include <sys/wait.h>
 #include <linux/uinput.h>
+#include <pthread.h>
 
 static int g_failures = 0;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "screen_glx_test: FAIL line %d: %s\n", __LINE__, #c); g_failures++; } } while (0)
@@ -102,6 +114,45 @@ static void on_flip(void* ctx, const yscr_record* r, const yscr_trigger_result* 
     if (r->path == YSCR_PATH_INDEPENDENT) s->independent++;
     if (r->tier == YSCR_TIER_1) s->tier1++;
     if (r->onset > now - 1000000000LL && r->onset <= now + 2000000LL) s->on_clock++;
+}
+
+static int test_bell(int seq) {
+    SDL_Event ev;
+    if (!yscr__in.type) return 0;
+    if (__atomic_exchange_n(&g_hold, 0, __ATOMIC_SEQ_CST)) {
+        int64_t end = (int64_t)yrt_now_ns() + YRT_S(3);
+        g_held = 1;
+        while (__atomic_load_n(&yscr__in.up, __ATOMIC_SEQ_CST) > 0 && (int64_t)yrt_now_ns() < end) yrt_sleep_ns(YRT_US(100));
+        yrt_sleep_ns(YRT_MS(20));
+        if (!SDL_WasInit(SDL_INIT_EVENTS)) {   /* SDL quit under this push */
+            g_down_inside = 1;
+            return 0;
+        }
+    }
+    memset(&ev, 0, sizeof ev);
+    ev.type = yscr__in.type;
+    ev.user.code = seq;
+    return SDL_PushEvent(&ev) ? 1 : 0;
+}
+
+static volatile int g_push_stop, g_push_ok, g_push_closed;
+
+static void* pusher(void* arg) {
+    (void)arg;
+    while (!__atomic_load_n(&g_push_stop, __ATOMIC_SEQ_CST)) {
+        yin_event e;
+        int rc;
+        memset(&e, 0, sizeof e);
+        e.t = (int64_t)yrt_now_ns();
+        e.kind = YIN_KIND_BOX;
+        e.type = YIN_PRESS;
+        e.control = 1;
+        rc = yscr_push_input(&e);
+        if (rc == YSCR_OK) g_push_ok++;
+        else if (rc == YSCR_ERR_CLOSED) g_push_closed++;
+        yrt_sleep_ns(YRT_US(200));
+    }
+    return NULL;
 }
 
 static int open_glx(yscr_screen* s) {
@@ -1038,10 +1089,35 @@ int main(int argc, char** argv) {
     /* Mesa reads vblank_mode when a display's driver screen is made, and
      * open() makes its own display connection. */
     setenv("vblank_mode", "0", 1);
-    memset(&scr, 0, sizeof scr);
-    CHECK(!open_glx(&scr));
-    CHECK(strstr(yscr_error(&scr), "swap interval") != NULL);
-    if (yscr_is_open(&scr)) yscr_close(&scr);
+    {
+        pthread_t th;
+        yscr_input_stats st0, st1;
+        yin_event e;
+        /* the open's SDL is the only one, so its close quits SDL's events */
+        CHECK(SDL_WasInit(SDL_INIT_EVENTS) == 0);
+        g_hold = 1;
+        CHECK(pthread_create(&th, NULL, pusher, NULL) == 0);
+        yrt_sleep_ns(YRT_MS(5));
+        memset(&scr, 0, sizeof scr);
+        CHECK(!open_glx(&scr));
+        CHECK(strstr(yscr_error(&scr), "swap interval") != NULL);
+        if (yscr_is_open(&scr)) yscr_close(&scr);
+        yrt_sleep_ns(YRT_MS(5));
+        __atomic_store_n(&g_push_stop, 1, __ATOMIC_SEQ_CST);
+        pthread_join(th, NULL);
+        yscr_get_input_stats(&st0);
+        memset(&e, 0, sizeof e);
+        e.kind = YIN_KIND_BOX;
+        CHECK(yscr_push_input(&e) == YSCR_ERR_CLOSED);
+        yscr_get_input_stats(&st1);
+        printf("failed open with a pusher: %d pushes in, %d refused closed, one held %s, SDL %s under it\n",
+               g_push_ok, g_push_closed, g_held ? "yes" : "no", g_down_inside ? "quit" : "did not quit");
+        CHECK(g_held == 1);
+        CHECK(g_down_inside == 0);
+        CHECK(g_push_ok >= 1);
+        CHECK(g_push_closed >= 2);
+        CHECK(st1.stored == st0.stored);
+    }
     unsetenv("vblank_mode");
 
     if (g_failures) return 1;

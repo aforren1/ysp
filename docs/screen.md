@@ -1473,6 +1473,41 @@ the store. Mutants `br-00` to `br-05`, caught; the whole list, 33 of
 second one that catches the same fault (the mutant now removes both),
 and the loss record had a redundant early return (removed).
 
+### The gate around SDL's quit (v0.21.1)
+
+The problem. SDL's quit destroys the locks of its event queue and of
+its event watches (SDL 3.4.18, `SDL_StopEventLoop()`). A producer thread
+inside `SDL_PushEvent()` at that time blocks on a destroyed lock or
+touches freed memory. The player's 0.19.0 stall test saw a reader block
+for ever, and the player shut its own gate before `yscr_close()`. A
+failed `yscr_open()` also closes, and so quits SDL, inside the call:
+the player opens its VPixx and box devices before the screen, so their
+readers can push while an open fails, and no gate of the caller can
+close in time.
+
+The decision. The header gates its own pushes:
+
+| Rule | Why |
+|---|---|
+| A push reaches SDL only while a screen has SDL's video up, from the window part of `yscr_open()` to the last such `yscr_close()` | Outside that, SDL may be down or going down. |
+| Outside that, `yscr_push_input()` returns `YSCR_ERR_CLOSED` and stores nothing | A stored record with no SDL would be rung in the next session. |
+| A push counts itself busy before it reads the gate; the last close shuts the gate before it reads the count (both sequentially consistent) | The close sees the push in progress, or the push sees the shut gate. |
+| The last close waits up to 1 s for pushes in progress, then quits SDL | A push takes 2 us; a push stuck in a caller's event watch must not hang the close. |
+| The first screen up drops what an earlier session left in the store | Its refused doorbells would come back as this session's events, and its undecoded records would count as overwritten. |
+| The doorbell type stays registered | SDL never reuses a registered number, also after its quit (3.4.18's counter is not reset). |
+
+Measured (the Linux desktop, i5-14500, SDL 3.4.18, 2026-12-17):
+
+| Check | Result |
+|---|---|
+| The gate's cost (the seam's doorbell, 10^6 pushes, best of 15, CPU 4) | 27.5 ns without, 38.0 ns with: 10.5 ns a push |
+| `test_screen_glx` part 5: a failed open (`vblank_mode=0`) with a thread pushing every 200 us | The first push that got in was held inside the doorbell until the gate shut, then 20 ms more: SDL's events were still up. 121 to 152 later pushes returned `YSCR_ERR_CLOSED`; a push after the close stored nothing |
+| The same with the close's wait removed | SDL quit under the held push |
+| The core test's gate case | A push after the last close, two screens, the next session's store, and the close's wait for a push inside |
+
+Mutants `bg-00` to `bg-05`, 6 of 6 killed (`bg-04` and `bg-05` by the
+GLX test).
+
 ### Second key reports (v0.4.1)
 
 SDL 3.4 reports a key with no scan code two times ("The double key report
