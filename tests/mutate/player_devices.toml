@@ -9,7 +9,9 @@ source = "tests/player/devices_test.c"
 compiler = "gcc"
 flags = ["-std=c11", "-O1", "-w", "-DPL_DEVICES_MUT", "-I$YSP_SDL3/include", "-I$YSP_MINIAUDIO"]
 libs = ["-L$YSP_SDL3/lib", "-Wl,-rpath,$YSP_SDL3/lib", "-lSDL3", "-lm", "-lpthread", "-ldl"]
-timeout = 120
+# the test takes about 5 s (Linux desktop); dv-gt-3's wait with no bound
+# ends only at this timeout
+timeout = 60
 
 # the frame loop's part: tests/player/real_test.py's devices case (a
 # window, uinput, player_fake_devices in YPL_BIN/player)
@@ -254,3 +256,29 @@ test = "devices"
 why = "A right-click response would write a blink into the tracker's stream."
 find = '''        x->feed_buttons = d->gaze_events;'''
 replace = '''        x->feed_buttons = true;'''
+
+# The close's gate into the input bridge (test_player_devices' gate_cases()
+# and a held box push through pl_xdev_quiet())
+[[mutant]]
+id = "dv-gt-1"
+name = "the close does not wait for a push in progress"
+test = "devices"
+why = "SDL quits while a reader is inside SDL_PushEvent(): the push blocked for ever on SDL's lock, and yeye_close() with it."
+find = '''    while (pl_xa_ld(&g->busy) != 0) {'''
+replace = '''    while (0) {'''
+
+[[mutant]]
+id = "dv-gt-2"
+name = "a sink pushes after the gate is off"
+test = "devices"
+why = "A push that starts after the close's wait reaches SDL as it quits."
+find = '''    if (!pl_xa_ld(&g->off)) return true;'''
+replace = '''    return true;'''
+
+[[mutant]]
+id = "dv-gt-3"
+name = "the close waits for ever"
+test = "devices"
+why = "A reader stuck inside a push held the close, and the display's mode and ramp, for ever."
+find = '''        if (yrt_now_ns() >= end) return false;'''
+replace = '''        (void)end;'''

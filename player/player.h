@@ -155,6 +155,12 @@ typedef struct pl_v2_row pl_v2_row;  /* a row's version 2 cells (v2.c)        */
 
 typedef struct pl_player pl_player;
 
+/* A device sink's gate into the screen's input bridge (devices.c): the
+ * close shuts it before the screen goes, and waits for a push in progress
+ * (pl_xdev_quiet()). */
+typedef struct pl_gate { long off, busy; } pl_gate;
+#define PL_GATE_WAIT_NS 1500000000LL   /* the close's wait for one gate */
+
 /* --- values (2.2) ----------------------------------------------------- */
 
 typedef struct pl_val {
@@ -797,8 +803,7 @@ struct pl_player {
                                * screen and the audio device; no stderr     */
     bool      pack_reader;    /* entries come whole through a cursor       */
     bool      stalled;        /* --test-stall ran                          */
-    long      dev_push_off;   /* the boxes' sink pushes no more, and its  */
-    long      dev_push_busy;  /* pushes in progress (pl_xdev_quiet())     */
+    pl_gate   dev_gate;       /* the boxes' sink (pl_xdev_quiet())         */
     const ycol_cal* check_cal; /* pl_check_desc.cal                        */
     pl_need*  needs; int n_needs, c_needs;
     int       at_obj;         /* the object the load is at (PL_OBJ_*)      */
@@ -987,7 +992,10 @@ int  pl_xdev_frame(pl_player* p);
 void pl_xdev_input(pl_player* p, const yin_event* in);
 int  pl_xdev_end(pl_player* p);
 void pl_xdev_quiet(pl_player* p);
-void pl_bridge_push(long* off, long* busy, const yin_event* e);
+bool pl_gate_enter(pl_gate* g);   /* true: push, then pl_gate_leave() */
+void pl_gate_leave(pl_gate* g);
+void pl_gate_off(pl_gate* g);
+bool pl_gate_wait(pl_gate* g, int64_t wait_ns);   /* false: still busy */
 void pl_xdev_close(pl_player* p, pl_role* r);
 /* -1: take r as it is; 0: r is held or used; 1: take *ready now */
 int  pl_xdev_out_hold(pl_player* p, const yrt_event* r, yrt_event* ready);

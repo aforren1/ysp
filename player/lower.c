@@ -1927,7 +1927,10 @@ static bool pl_role_lists(const yexp_role* r, const char* family) {
  * reads them with the keys: one loop for every input (ysp/screen.h). */
 static void pl_dev_sink(void* ctx, const yin_event* e) {
     pl_player* p = (pl_player*)ctx;
-    pl_bridge_push(&p->dev_push_off, &p->dev_push_busy, e);
+    if (pl_gate_enter(&p->dev_gate)) {
+        yscr_push_input(e);
+        pl_gate_leave(&p->dev_gate);
+    }
 }
 
 /* What each role is bound to. A real run refuses a required role that has

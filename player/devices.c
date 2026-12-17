@@ -85,8 +85,7 @@ struct pl_xdev {
     bool         have_pos;
     uint32_t     buttons;       /* ... YEYE_FEED_* of the buttons held        */
     bool         feed_buttons;  /* ... and its buttons, for a gaze role only  */
-    long         push_off;      /* the sink pushes no more (pl_xdev_quiet())  */
-    long         push_busy;     /* the sink's pushes in progress              */
+    pl_gate      gate;          /* the sink's way into the bridge             */
     yeye_stream  stream;
     yeye_sample* buf;
     int64_t      record_asked;  /* the last yeye_record_start() after a loss */
@@ -190,16 +189,35 @@ static void pl_xdev_sink(void* ctx, const yin_event* e) {
      * stream already: as a row of events.csv it would be 4000 a second */
     if (x->p->ring_open && !(e->kind == YIN_KIND_EYE && e->control == YIN_EYE_GAZE && e->type == YIN_SAMPLE))
         (void)yrt_ring_push(&x->p->ring, &r);
-    pl_bridge_push(&x->push_off, &x->push_busy, e);
+    if (pl_gate_enter(&x->gate)) {
+        (void)yscr_push_input(e);
+        pl_gate_leave(&x->gate);
+    }
 }
 
-/* A reader thread's push into the screen's input bridge, unless
- * pl_xdev_quiet() turned it off: busy before the flag's read, so the quiet
- * sees either the push in progress or the flag before it */
-void pl_bridge_push(long* off, long* busy, const yin_event* e) {
-    pl_xa_add(busy, 1);
-    if (!pl_xa_ld(off)) (void)yscr_push_input(e);
-    pl_xa_add(busy, -1);
+/* A reader thread's push into the screen's input bridge, unless the gate
+ * is off: busy before the flag's read, so pl_gate_wait() sees either the
+ * push in progress or the flag before it */
+bool pl_gate_enter(pl_gate* g) {
+    pl_xa_add(&g->busy, 1);
+    if (!pl_xa_ld(&g->off)) return true;
+    pl_xa_add(&g->busy, -1);
+    return false;
+}
+
+void pl_gate_leave(pl_gate* g) { pl_xa_add(&g->busy, -1); }
+
+void pl_gate_off(pl_gate* g) { (void)pl_xa_add(&g->off, 1); }
+
+/* Up to wait_ns for the pushes in progress: a reader stuck inside one
+ * (SDL's lock held elsewhere) must not hold the close for ever */
+bool pl_gate_wait(pl_gate* g, int64_t wait_ns) {
+    int64_t end = yrt_now_ns() + wait_ns;
+    while (pl_xa_ld(&g->busy) != 0) {
+        if (yrt_now_ns() >= end) return false;
+        yrt_sleep_ns(YRT_US(100));
+    }
+    return true;
 }
 
 /* Before the screen closes: no reader thread (a tracker's, a VPixx
@@ -210,13 +228,17 @@ void pl_bridge_push(long* off, long* busy, const yin_event* e) {
  * test), and yeye_close() waited on that thread. */
 void pl_xdev_quiet(pl_player* p) {
     int i;
-    (void)pl_xa_add(&p->dev_push_off, 1);
+    pl_gate_off(&p->dev_gate);
     for (i = 0; p->roles && i < p->def->n_roles; i++)
-        if (p->roles[i].x) (void)pl_xa_add(&p->roles[i].x->push_off, 1);
-    while (pl_xa_ld(&p->dev_push_busy) != 0) yrt_sleep_ns(YRT_US(100));
+        if (p->roles[i].x) pl_gate_off(&p->roles[i].x->gate);
+    if (!pl_gate_wait(&p->dev_gate, PL_GATE_WAIT_NS))
+        fprintf(stderr, "ysp_player: a box device's reader is still inside a push to the input bridge after %.1f s; the screen closes anyway\n",
+                (double)PL_GATE_WAIT_NS / 1e9);
     for (i = 0; p->roles && i < p->def->n_roles; i++) {
         pl_xdev* x = p->roles[i].x;
-        while (x && pl_xa_ld(&x->push_busy) != 0) yrt_sleep_ns(YRT_US(100));
+        if (x && !pl_gate_wait(&x->gate, PL_GATE_WAIT_NS))
+            fprintf(stderr, "ysp_player: the role '%s': its reader is still inside a push to the input bridge after %.1f s; the screen closes anyway\n",
+                    p->roles[i].def->name, (double)PL_GATE_WAIT_NS / 1e9);
     }
 }
 

@@ -16,6 +16,11 @@
  * rows' output counts, streams/<role>.csv) runs in a real window
  * (tests/player/real_test.py, case devices).
  *
+ * The close's gate (0.19.0): a sink's push into the input bridge stops
+ * when the gate is off, and the close waits for a push in progress up to
+ * PL_GATE_WAIT_NS (gate_cases(), and a held box push through
+ * pl_xdev_quiet()).
+ *
  * The tracker's file (0.18.0): the EyeLink role opens one on the Host PC
  * with a name from the time, before its recording; the end copies it into
  * the data set's folder with its size and SHA-256 (the main run, whose
@@ -442,6 +447,29 @@ static void edf_cases(void) {
     }
 }
 
+/* A sink's gate into the input bridge (pl_gate_*, devices.c), with no
+ * thread: a push in progress is an enter with no leave yet */
+static void gate_cases(void) {
+    pl_gate g;
+    int64_t t0, dt;
+    memset(&g, 0, sizeof g);
+    CHECK(pl_gate_enter(&g));   /* open: the push goes */
+    pl_gate_leave(&g);
+    CHECK(pl_gate_wait(&g, 0));
+    CHECK(pl_gate_enter(&g));   /* a push in progress ... */
+    pl_gate_off(&g);
+    CHECK(!pl_gate_enter(&g));   /* ... the gate off: no new one */
+    t0 = yrt_now_ns();
+    CHECK(!pl_gate_wait(&g, YRT_MS(100)));   /* waits for it, then gives up */
+    dt = yrt_now_ns() - t0;
+    CHECK(dt >= YRT_MS(100) && dt < YRT_MS(600));
+    pl_gate_leave(&g);   /* it ends */
+    t0 = yrt_now_ns();
+    CHECK(pl_gate_wait(&g, YRT_S(1)));
+    CHECK(yrt_now_ns() - t0 < YRT_MS(50));
+    CHECK(!pl_gate_enter(&g) && g.busy == 0);
+}
+
 int main(void) {
     static const char* const fam_eye[] = { "eyelink", "keyboard" };
     static const char* const fam_dpx[] = { "dpx" };
@@ -733,6 +761,18 @@ int main(void) {
         }
         yjs_arena_free(&a);
     }
+    /* the close's quiet (0.19.0): a box reader held inside a push; the
+     * quiet waits PL_GATE_WAIT_NS for it, then goes on */
+    {
+        int64_t t0 = yrt_now_ns(), dt;
+        CHECK(pl_gate_enter(&p->dev_gate));
+        pl_xdev_quiet(p);
+        dt = yrt_now_ns() - t0;
+        CHECK(dt >= PL_GATE_WAIT_NS && dt < PL_GATE_WAIT_NS + YRT_S(1));
+        CHECK(!pl_gate_enter(&p->dev_gate));   /* off: no push after it */
+        pl_gate_leave(&p->dev_gate);
+        CHECK(pl_gate_wait(&p->dev_gate, 0));
+    }
     for (i = 0; i < 5; i++) pl_xdev_close(p, &p->roles[i]);
     CHECK(yeye_state((yeye_tracker*)pl_xdev_instance(eye)) == YEYE_CLOSED);
     CHECK(ydpxfake_g.opens >= 1 && ydpxfake_g.closes == ydpxfake_g.opens);
@@ -754,6 +794,7 @@ int main(void) {
         snprintf(path, sizeof path, "%s/eye.edf", g_dir);
         CHECK(remove(path) == 0);
     }
+    gate_cases();
     edf_cases();
     CHECK(dt_rmdir(g_dir) == 0);
     printf("%s: %d failure%s\n", g_fail ? "FAIL" : "ok", g_fail, g_fail == 1 ? "" : "s");

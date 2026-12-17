@@ -4157,16 +4157,17 @@ static int v2_gaze_in(pl_player* p, const yin_event* in, int64_t prev) {
     for (r = 0; r < p->def->n_sigroles; r++) {
         struct v2_sig* g = &S->sig[r];
         if (!g->eye || !p->roles || p->roles[g->tracker].device == 0 || in->device != p->roles[g->tracker].device) continue;
+        /* a tracker records from its open, and the bridge holds its
+         * events until the first poll: those are not the run's. The
+         * session's input starts at the last binding click */
         if (in->type == YIN_PROXIMITY) {
-            if (in->value == 0.0f && (g->code == YIN_EYE_BOTH || (int)in->code == g->code)) g->losses++;
+            if (in->t >= S->run_t0 && S->bound0 && in->value == 0.0f && (g->code == YIN_EYE_BOTH || (int)in->code == g->code)) g->losses++;
             continue;
         }
         if (in->type != YIN_SAMPLE) continue;
         took = 1;
-        if (!S->bound0) continue;   /* the session starts at the last click */
-        /* a tracker records from its open, and the bridge holds the
-         * samples until the first poll: those are not the run's */
         if (in->t < S->run_t0) { g->before_start++; continue; }
+        if (!S->bound0) continue;
         if (g->code == YIN_EYE_BOTH) {
             yin_event e = *in;
             if (v2_gaze_both(p, r, &e, prev) < 0) return -1;
@@ -4197,7 +4198,14 @@ int pl_v2_poll_screen(pl_player* p, const yscr_frame* f) {
     S->n_keys = 0;
     prev = S->live_poll;
     S->live_poll = yrt_now_ns();
-    if (S->n_polls++ == 0) S->run_t0 = S->live_poll;
+    if (S->n_polls++ == 0) {
+        /* what the bridge lost while the session started, before any
+         * drain: the store fills from the devices' open */
+        yscr_input_stats st;
+        yscr_get_input_stats(&st);
+        S->run_t0 = S->live_poll;
+        S->bridge_over0 = st.overwritten;
+    }
     if (S->split_have) {
         S->split_have = false;
         if (v2_gaze_in(p, &S->split_ev, prev) < 0) return -1;
@@ -4255,18 +4263,17 @@ int pl_v2_poll_screen(pl_player* p, const yscr_frame* f) {
         if (v2_live_push(p, r, &in, prev) < 0) return -1;
     }
     if (v2_gaze_flush(p, prev) < 0) return -1;
-    if (S->gaze || S->n_polls == 1) {
-        /* the bridge's store ran full between two polls: gaze samples are
-         * gone, and a gap reads as a lost track (signal_lost), so stop as
-         * for a full poll (v2_live_push()). Before the run's first poll
-         * the tracker filled it while the session started: counted apart */
+    if (S->gaze) {
+        /* the bridge's store ran full in the run: input is gone, of any
+         * producer (the count is the bridge's, not gaze's), and a gaze
+         * role reads a gap as a lost track (signal_lost), so stop as for
+         * a full poll (v2_live_push()) */
         yscr_input_stats st;
         yscr_get_input_stats(&st);
-        if (S->n_polls == 1) {
-            S->bridge_over0 = st.overwritten;
-        } else if (st.overwritten != S->bridge_over0) {
-            pl_fail(p, "the input bridge lost %u events between two polls (a long frame); a gaze role would read the gap as a lost track, so the "
-                       "session stops rather than lose them",
+        if (st.overwritten != S->bridge_over0) {
+            pl_fail(p, "the input bridge overwrote %u records since the first frame (a long frame): input was lost (gaze samples, mice, keys or "
+                       "box events: the bridge does not say which), and a gaze role would read a gap as a lost track, so the session stops "
+                       "(session.json input_bridge)",
                     (unsigned)(st.overwritten - S->bridge_over0));
             return -1;
         }

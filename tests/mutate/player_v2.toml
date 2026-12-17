@@ -1471,7 +1471,7 @@ env = { YPL_REAL_CASES = "gaze" }
 name = "a lost eye not counted"
 test = "real"
 why = "session.json's track_losses is the record of the tracker's losses."
-find = '''            if (in->value == 0.0f && (g->code == YIN_EYE_BOTH || (int)in->code == g->code)) g->losses++;'''
+find = '''            if (in->t >= S->run_t0 && S->bound0 && in->value == 0.0f && (g->code == YIN_EYE_BOTH || (int)in->code == g->code)) g->losses++;'''
 replace = '''            (void)0;'''
 
 [[mutant]]
@@ -1503,8 +1503,10 @@ env = { YPL_REAL_CASES = "gaze" }
 name = "a held eye flushed before the poll drains"
 test = "real"
 why = "A tracker stamps ms before the push: an eye read at a poll's end went alone before its other eye, then that one alone, two samples at one stamp."
-find = '''    if (S->n_polls++ == 0) S->run_t0 = S->live_poll;'''
-replace = '''    if (S->n_polls++ == 0) S->run_t0 = S->live_poll;
+find = '''        S->bridge_over0 = st.overwritten;
+    }'''
+replace = '''        S->bridge_over0 = st.overwritten;
+    }
     if (v2_gaze_flush(p, prev) < 0) return -1;'''
 
 [[mutant]]
@@ -1522,8 +1524,8 @@ env = { YPL_REAL_CASES = "gaze" }
 name = "the bridge's loss does not stop the session"
 test = "real"
 why = "Gaze samples the bridge lost read as a lost track (signal_lost), as a full poll's would."
-find = '''        } else if (st.overwritten != S->bridge_over0) {'''
-replace = '''        } else if (0) {'''
+find = '''        if (st.overwritten != S->bridge_over0) {'''
+replace = '''        if (0) {'''
 
 [[mutant]]
 id = "gz-15"

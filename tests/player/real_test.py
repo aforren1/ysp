@@ -1857,7 +1857,7 @@ def case_gaze(ctx):
     # one 1.5 s frame at 2 kHz binocular: 6,000 events for a store of 4,096
     r = gaze_run(ctx, "stall", 2, hz=2000, extra=["--test-stall", "1.5"], want_rc=1)
     if r:
-        check("the input bridge lost" in r[3] and "lost track" in r[3], "gaze stall: the session stops on the bridge's loss: %s" % r[3][-400:])
+        check("the input bridge overwrote" in r[3] and "input was lost" in r[3], "gaze stall: the session stops on the bridge's loss: %s" % r[3][-400:])
 
 
 GAZE_COST = {"gaze_cost2000": (2000, "both"), "gaze_cost50": (50, "both"), "gaze_cost2000l": (2000, "left")}
