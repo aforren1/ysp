@@ -189,8 +189,9 @@ The loopback of devices_spec section 12. The input is a board with
 | A trigger box's bit 0 | its bit 0 line to the board's pin 2, grounds joined (check the box's output voltage against the board's input range first) | `device_out_latency --out triggerbox:<key> --in <board key>` |
 
 The program waits 6 s (`--warmup`) for the board's clock fit, sends 200
-pulses (`--n`) of 5 ms (`--width`) 50 to 150 ms apart, and takes the first
-edge of either polarity after each write. It prints n, missed, min, p5,
+pulses (`--n`) of 5 ms (`--width`; 8 ms for `biosemi` and `mmbts`, which
+refuse another width) 50 to 150 ms apart, and takes the first edge of
+either polarity after each write. It prints n, missed, min, p5,
 median, p95, max and mean in seconds, writes them with the samples to
 `out_latency.txt` (`--file`), and prints the file's SHA-256: the rig
 profile names the file by that hash (devices_spec 11.2). With `--store`
@@ -202,6 +203,15 @@ change ("O" reports) minus the write.
 `device_out_latency --sim` and `--sim --self` run the same procedure
 against an in-process model and print the model's true latencies beside
 the measured ones.
+
+To check every data line of an output with the board's one input, add
+`--walk`. For each line, the program asks you to move the wire to it and
+to push Enter. Then it sends each one-bit code (1, 2, 4, ...) 10 times
+(`--n`) and prints a table of the edges: a row for each wired line, a
+column for each code. It exits 0 when each line answered its own code in
+at least 90% of the pulses and no other code. This finds a dead line, two
+swapped lines and a short between two. `--sim --walk` runs it on the
+simulated adapter's DTR and RTS, and the simulation moves the wire.
 
 ## How-to: keep a rig's devices and latencies in its rig profile
 
@@ -220,7 +230,10 @@ user's config folder: `%APPDATA%\ysp\rig\profile.json` on Windows,
    wiring of the previous how-to):
    `device_out_latency --out triggerbox:serial:0403:6001:TB0123: --in <board key> --store --role trig`.
    The result file goes to `loopback\<sha256>.txt` beside the profile,
-   and the profile gets the role's family, key and summary.
+   and the profile gets the role's family, key and summary. For `biosemi`
+   and `mmbts` at switch P, it also gets `pulse_s` 0.008: the box ends
+   each code after 8 ms, and the rig's `pulse_s` replaces a program's
+   other width.
 5. Check the profile: `rigfile_profile`. It prints each role, the check of
    each loopback file (`ok`, `missing`, `changed`, `differs`), the notes,
    and the profile's SHA-256. Exit code 3 means that a file failed its
