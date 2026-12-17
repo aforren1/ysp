@@ -2588,6 +2588,132 @@ static void measure(const char* what) {
 
 /* desc.commands (v0.7.0): sent at each connect after eye.h's own, logged,
  * counted when refused; the connect goes on. */
+/* v0.8.1, from the review of v0.7.0: a close during a connect ends its
+ * setup between steps and logs what it read and sent; a reconnect that
+ * the close ended writes the values back without a "link down" text; the
+ * restore stops a recording that the tracker has and eye.h does not know
+ * of; a value that is empty or has a control byte is not written back. */
+static void test_close_connect(void) {
+    yeye_desc d;
+    yeye_tracker* e = &g_e;
+    char v[256];
+    int k, n0;
+    int64_t t0, dt;
+
+    /* reads that time out (700 ms): the close after the first one starts
+     * waits for that one only, not for 3 reads and 2 commands */
+    reset_all();
+    ring_open();
+    F->var_delay_ms = 700;
+    base_desc(&d);
+    d.ring = &g_ring;
+    d.eyelink_restore = "sample_rate\nscreen_pixel_coords\ncalibration_type";
+    d.commands = "calibration_type = HV5\nsample_rate = 500";
+    CHECK(yeye_open(e, &d));
+    for (k = 0; k < 2000 && FAKE_LD(&F->var_reads) < 1; k++) sleep_ms(1);
+    CHECK(FAKE_LD(&F->var_reads) == 1);
+    t0 = yrt_real_ns();
+    yeye_close(e);
+    dt = yrt_real_ns() - t0;
+    CHECKF(dt < YRT_MS(900), "%lld ns", (long long)dt);   /* one read's 500 ms, not three */
+    CHECK(F->var_reads == 1 && cmd_index("calibration_type", 0) < 0 && cmd_index("sample_rate", 0) < 0);
+    ring_drain();
+    CHECK(count_cmd_rec(YEYE_CMD_SAVE, YEYE_ERR_TIMEOUT) == 1 && count_cmd_rec(YEYE_CMD_SAVE, YEYE_ERR_STATE) == 2);
+    CHECK(count_cmd_rec(YEYE_CMD_RESTORE, YEYE_OK) == 0 && !find_text("link down"));
+
+    /* the first connect's reads done, the close during its commands (300 ms
+     * each): the SAVE and CONNECT records, then the value written back */
+    reset_all();
+    ring_open();
+    F->cmd_delay_ms = 300;
+    base_desc(&d);
+    d.ring = &g_ring;
+    d.eyelink_restore = "sample_rate";
+    d.commands = "sample_rate = 500\ncalibration_type = HV5\ncalibration_type = HV9";
+    CHECK(yeye_open(e, &d));
+    for (k = 0; k < 3000 && cmd_index("sample_rate = 500", 0) < 0; k++) sleep_ms(1);
+    CHECK(cmd_index("sample_rate = 500", 0) >= 0);
+    t0 = yrt_real_ns();
+    yeye_close(e);
+    dt = yrt_real_ns() - t0;
+    CHECKF(dt < YRT_MS(1500), "%lld ns", (long long)dt);
+    CHECK(cmd_index("calibration_type = HV9", 0) < 0);
+    k = cmd_index("sample_rate = 1000", 0);
+    CHECK(k >= 0);
+    fake_el__var_get_ext("sample_rate", v, sizeof v);
+    CHECKF(strcmp(v, "1000") == 0, "%s", v);
+    ring_drain();
+    CHECK(count_cmd_rec(YEYE_CMD_SAVE, YEYE_OK) == 1 && count_cmd_rec(YEYE_CMD_RESTORE, YEYE_OK) == 1);
+    CHECK(count_cmd_rec(YEYE_CMD_CONNECT, YEYE_OK) >= 1 && find_text("sample_rate = 500"));
+    CHECK(!find_text("link down"));
+
+    /* a reconnect that the close ends: written back, no "link down" text */
+    reset_all();
+    ring_open();
+    base_desc(&d);
+    d.ring = &g_ring;
+    d.eyelink_restore = "sample_rate";
+    d.commands = "sample_rate = 500\ncalibration_type = HV5";
+    CHECK(yeye_open(e, &d));
+    CHECK(yeye_wait_running(e, YRT_S(2)) == YEYE_RUNNING);
+    FAKE_ST(&F->link_down, 1);
+    CHECK(wait_state(e, YEYE_LOST, 2000));
+    F->cmd_delay_ms = 300;
+    n0 = F->n_cmds;
+    FAKE_ST(&F->link_down, 0);
+    for (k = 0; k < 5000 && cmd_index("sample_rate = 500", n0) < 0; k++) sleep_ms(1);
+    CHECK(cmd_index("sample_rate = 500", n0) >= 0);
+    yeye_close(e);
+    CHECK(cmd_index("sample_rate = 1000", n0) >= 0);
+    ring_drain();
+    CHECK(count_cmd_rec(YEYE_CMD_RESTORE, YEYE_OK) == 1 && !find_text("link down"));
+
+    /* a recording the Host PC's operator started: stopped before the
+     * restore (the fake refuses a sample rate while it records) */
+    reset_all();
+    ring_open();
+    F->rate_rec_lock = 1;
+    base_desc(&d);
+    d.ring = &g_ring;
+    d.eyelink_restore = "sample_rate";
+    CHECK(yeye_open(e, &d));
+    CHECK(yeye_wait_running(e, YRT_S(2)) == YEYE_RUNNING);
+    CHECK(yeye_command(e, "sample_rate = 500", NULL, 0, YRT_S(1)) == YEYE_OK);
+    F->mode = 4;
+    FAKE_ST(&F->recording, 1);
+    sleep_ms(120);   /* the reader's mode polls see it; its record state stays OFF */
+    CHECK(yeye_record_state(e) == YEYE_RECORD_OFF);
+    yeye_close(e);
+    CHECK(!F->recording);
+    fake_el__var_get_ext("sample_rate", v, sizeof v);
+    CHECKF(strcmp(v, "1000") == 0, "%s", v);
+
+    /* values that are not one line: an empty one and one with a CR are
+     * refused at the save; a line end at the end is left out */
+    reset_all();
+    ring_open();
+    strcpy(F->var_name[0], "v_empty");
+    F->var_val[0][0] = '\0';
+    strcpy(F->var_name[1], "v_cr");
+    strcpy(F->var_val[1], "1\r2");
+    strcpy(F->var_name[2], "v_nl");
+    strcpy(F->var_val[2], "7\r\n");
+    F->var_n = 3;
+    base_desc(&d);
+    d.ring = &g_ring;
+    d.eyelink_restore = "v_empty\nv_cr\nv_nl";
+    CHECK(yeye_open(e, &d));
+    CHECK(yeye_wait_running(e, YRT_S(2)) == YEYE_RUNNING);
+    CHECK(yeye_eyelink_saved(e, 0, v, sizeof v) == YEYE_ERR_ARG && v[0] == '\0');
+    CHECK(yeye_eyelink_saved(e, 1, v, sizeof v) == YEYE_ERR_ARG && strcmp(v, "1\r2") == 0);
+    CHECK(yeye_eyelink_saved(e, 2, v, sizeof v) == YEYE_OK && strcmp(v, "7\r\n") == 0);
+    n0 = F->n_cmds;
+    yeye_close(e);
+    CHECK(cmd_index("v_empty", n0) < 0 && cmd_index("v_cr", n0) < 0);
+    k = cmd_index("v_nl", n0);
+    CHECKF(k >= 0 && strcmp(F->cmds[k], "v_nl = 7") == 0, "%s", k >= 0 ? F->cmds[k] : "(none)");
+}
+
 static void test_commands(void) {
     static const char cmds[] = "calibration_type = HV5\nbad thing\n\nsample_rate = 500\n";
     yeye_desc d;
@@ -2709,6 +2835,7 @@ int main(int argc, char** argv) {
     test_read();
     test_restore();
     test_commands();
+    test_close_connect();
     test_connect();
     test_sched();
     test_table_path();
