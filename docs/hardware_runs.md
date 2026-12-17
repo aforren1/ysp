@@ -9,7 +9,8 @@ result settles.
 
 The guide does not explain the designs. Each header's top comment is the
 reference, and `docs/<name>.md` has the design notes. The line numbers in
-this guide are for commit 3ba45d83; search for the quoted text if a line
+this guide are for commit 3ba45d83 (docs/status.md is cited by row);
+search for the quoted text if a line
 moved.
 
 ## Order of the runs
@@ -50,6 +51,11 @@ Replace these with your rig's facts.
 | `<NEON_IP>`, `<CORE_HOST>` | The Neon phone's address; the Pupil Capture machine's address |
 | `<SERIAL>`, `<MODEL>` | The VPixx device's serial and model |
 | `<KEY>`, `<XID_KEY>` | A box's match key, from `device_out_latency --list` |
+| `<BOX_PORT>`, `<ADAPTER_PORT>`, `<ADAPTER_KEY>` | A box's or a USB-serial adapter's port name and match key |
+| `<BASE>` | A parallel port's I/O base address on Windows, from Device Manager |
+| `<OUT>`, `<IN>` | Audio output and input names, or a part of the name that only one device has |
+| `<REPO>`, `<WORK_DIR>`, `<RUN_DIR>`, `<RIG_NAME>` | The repository, a work folder outside it, the run's folder, the rig's name |
+| Others (`<PERIOD_NS>`, `<DTR_MEDIAN_NS>`, `<RAWHID_VALUE>`, `<REMOTE_DATA_KEY>`) | Values that an earlier step prints |
 
 ### Measurement rules
 
@@ -184,9 +190,11 @@ between them. Measure the output with a meter first. An RS-232-level DTR
 
 - box.h:215-219: "NO BYTE FROM OR TO A VENDOR DEVICE has been exchanged
   ... no board has run it here" (the ysp_line part).
-- docs/box.md:211, docs/device.md:1116 and docs/status.md:60: the
+- docs/box.md:211, docs/device.md:1116 and the box row of docs/status.md
+  ("Verified on hardware"): the
   firmware "not flashed, not run".
-- docs/status.md:53: "The device clock fit: no real device has fed it".
+- docs/status.md, the rt row: "The device clock fit: no real device has
+  fed it".
 - device.h:149-150: device.h inputs are tier UNKNOWN; with `bounds`, a
   line role gets tier 1 (docs/device.md:265).
 
@@ -281,8 +289,8 @@ it for run 1b.
 - docs/box.md, "Verification" (:189-212): the firmware row.
 - box.h and device.h STATUS comments; a version bump per CLAUDE.md,
   "Changing a header", if you change the text of a header.
-- docs/status.md: the box, device and rigfile rows (:60-62), the rt row
-  (:53, "no real device has fed it"), and the machine paragraph (:14-26).
+- docs/status.md, "Verified on hardware": the box, device, rigfile and rt
+  rows, and the machine paragraph.
 - README.md, Headers table: the box and rigfile status words.
 
 **Known gaps:**
@@ -322,12 +330,14 @@ not run". The descriptor that hid_design.md 6.2's first row asks for.
 5. The CDC half: flash `firmware/ysp_echo` (USB type Serial) and run the
    C floor of serial_bench:
    ```sh
-   cc -O2 -Wall -Iinclude -o /tmp/raw_posix tests/compare/serial_bench/raw_posix.c -lpthread -lm
-   /tmp/raw_posix /dev/ttyACM<N> <RUN_DIR>
+   cc -O2 -Wall -Iinclude -o <RUN_DIR>/board_check tests/compare/serial_pulse/board_check.c -lpthread
+   <RUN_DIR>/board_check /dev/ttyACM<N>
+   cc -O2 -Wall -Iinclude -o <RUN_DIR>/raw_posix tests/compare/serial_bench/raw_posix.c -lpthread -lm
+   <RUN_DIR>/raw_posix /dev/ttyACM<N> <RUN_DIR>
    ```
-   This is the "Same board on CDC" row (hid_design.md:722-724). Run the
-   functional check first: `tests/compare/serial_pulse/board_check.c`
-   (no timing; build it the same way).
+   `board_check` is a functional check with no timing (board_check.c:1-4);
+   run it first. `raw_posix` gives the "Same board on CDC" row
+   (hid_design.md:722-724).
 
 **Pass:** the descriptor shows Raw HID with 64-byte reports; your user
 can open the hidraw node without root.
@@ -422,7 +432,8 @@ line names the backend and the path).
   `yscr_desc.onset_offset_ns` by hand (docs/device.md:285).
 - docs/screen.md: the tier table (:686-697) and "Not measured" (:5459 on).
 - screen.h STATUS; docs/rig_spec.md:1343-1352 (the per-platform tier).
-- docs/status.md, the screen row (:46) and the machine paragraph.
+- docs/status.md, "Verified on hardware": the screen row and the machine
+  paragraph.
 
 ### Run 2b: the audio line-in loopback
 
