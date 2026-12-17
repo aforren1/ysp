@@ -35,6 +35,22 @@ display's light.
 
 ## Before you start
 
+### Placeholders
+
+Replace these with your rig's facts.
+
+| Placeholder | Meaning |
+|---|---|
+| `<SDL3_PREFIX>` | The SDL3 install, 3.4.18 or later (on the Linux desktop, the 3.4.18 prefix in your home folder) |
+| `<BOARD_A_KEY>`, `<BOARD_B_KEY>` | The match keys of the two ysp_line boards, from `photodiode_check --list` |
+| `<PORT>` | The board's port for an upload: `/dev/ttyACM0`, `COM3`, `/dev/cu.usbmodem...` |
+| `<TRIGGER_MACHINE>`, `<XID_MACHINE>`, `<PUPIL_MACHINE>`, `<EYELINK_DISPLAY_PC>` | The machine that the device is on |
+| `<SECOND_MACHINE>` | The second machine of the LSL run |
+| `<HOST_PC_IP>` | The EyeLink Host PC's address |
+| `<NEON_IP>`, `<CORE_HOST>` | The Neon phone's address; the Pupil Capture machine's address |
+| `<SERIAL>`, `<MODEL>` | The VPixx device's serial and model |
+| `<KEY>`, `<XID_KEY>` | A box's match key, from `device_out_latency --list` |
+
 ### Measurement rules
 
 These come from CLAUDE.md. Obey them for every timing run.
@@ -177,7 +193,9 @@ between them. Measure the output with a meter first. An RS-232-level DTR
 **Hardware:** two boards, each a Teensy 4.0, Teensy 4.1 or Raspberry Pi
 Pico. Board A is the device under test; board B is the reference. Jumper
 wires. The firmware senses one input, pin 2, and drives up to 8 outputs,
-the first on pin 3 (ysp_line.ino:27-57).
+the first on pin 3 (ysp_line.ino:27-57). The Teensy 4.0 that ran
+`firmware/ysp_echo` can be one of the boards; flash `ysp_echo` back onto
+it for run 1b.
 
 **Prerequisites:**
 
@@ -229,7 +247,15 @@ the first on pin 3 (ysp_line.ino:27-57).
    of the 400 changes to board A's edges (docs/device.md:234-266). Save
    `in_bounds.txt`.
 6. Check the profile: `build/linux/rigfile_profile`. The `photo` role shows
-   its bounds with the check `ok`.
+   its bounds with the check `ok`. The role in `profile.json` then has
+   this form (rigfile.h:41-85; `--store` writes the numbers):
+   ```json
+   "photo": {
+     "family": "line",
+     "key": "serial:16C0:0483:<serial>:",
+     "bounds": { "date": "<date>", "hi_s": <hi>, "lo_s": <lo>, "n": 200, "sha256": "<file hash>" }
+   }
+   ```
 7. Do steps 2 to 6 again on the Windows laptop (`msvc-full`) and on the
    Mac mini (`macos`).
 
@@ -361,8 +387,9 @@ person who is sensitive to flicker can see the screen.
    If the CSV has two presentation paths, add `--path N` for one path
    (docs/device.md:270-288).
 4. Do it again for each path that you use: on Windows,
-   `--backend dxgi` and `--backend composition`; on Linux, a second run
-   in a window if you run windowed. One run per path.
+   `--backend dxgi` and `--backend composition`. One run per path. The
+   Linux desktop has two X screens; SDL 3 drives one per process, so run
+   once per screen (`DISPLAY=:0.0`, then `DISPLAY=:0.1`) if you use both.
 5. Do steps 1 to 4 on each platform: the Linux desktop, the Windows
    laptop, the Mac mini (on each display mode and rate that you use).
 
@@ -513,7 +540,23 @@ pin 2 (D0) to pin 2 of the board, and a ground pin (18 to 25) to ground.
    Wire the box's bit 0 to board A and a photodiode to board B, if you
    want to see the code against the light. The definition asks the display
    for tier 1 and `resp` for tier 2; drop `--allow-below-tier` for a role
-   once it has a checked loopback.
+   once it has a checked loopback. The definition's `pulse_s` is 0.002:
+   for BioSemi and MMBT-S switch P, set it to 0 or 0.008 in your copy.
+
+After step 2, the role in `profile.json` has this form (the numbers are
+`--store`'s; the shape is that of tests/adapt/rigfile_test.c:147-160):
+
+```json
+"trig": {
+  "family": "triggerbox",
+  "key": "serial:0403:6001:<serial>:",
+  "pulse_s": 0.002,
+  "latency": { "date": "<date>", "max_s": <max>, "median_s": <median>, "n": 200,
+               "p5_s": <p5>, "p95_s": <p95>, "sha256": "<file hash>" }
+}
+```
+
+Add `pulse_s` by text editor; no tool sets it.
 
 **Pass:**
 
@@ -552,22 +595,26 @@ words for parallel and box.
 `ypar_set_data_dir(p, true)` (parallel.h:628-633, 685-690). None has run
 on a port.
 
-**Wiring:** board A's pin 3 to a status pin of the port through a
-level shifter (the status inputs are 5 V TTL with pull-ups): pin 10
-(ACK), 11 (BUSY), 12 (PAPER), 13 (SELECT) or 15 (ERROR)
-(parallel.h:153-155, 430-443). Grounds joined.
+**Wiring:** the status inputs are pin 10 (ACK), 11 (BUSY), 12 (PAPER),
+13 (SELECT) and 15 (ERROR) (parallel.h:153-155, 430-443). Most ports pull
+them up, so a wire from the pin to a ground pin (18 to 25) gives a low
+level, and no wire a high level. Do not drive them from a Teensy 4.x
+output: a 5 V pull-up into a 3.3 V pin needs a level shifter.
 
 **Steps:**
 
-1. Drive board A's output high, then read the status once:
+1. With no wire, read the status once:
    ```sh
    build/linux/parallel_trigger 0x00
    ```
-   The program prints `status = 0x.. busy= ack= paper= select= error=`.
-2. Drive the output low and run it again. The bit of the wired pin must
-   change. BUSY is inverted in hardware.
+   The program pulses the data lines with code 0 (no change), then prints
+   `status = 0x.. busy= ack= paper= select= error=`.
+2. Connect one status pin to ground and run it again. Do this for each of
+   the five pins. BUSY is inverted in hardware.
+3. On Windows, do the same after the InpOut install of run 3, step 4.
 
-**Pass:** each wired status pin follows the board's level.
+**Pass:** each status pin's bit changes when you ground it, and no other
+bit changes.
 
 **Known gap:** no program polls or times the status lines, and
 `YBOX_PARALLEL` is output only (box.h:446). A timed input needs a new
@@ -804,7 +851,30 @@ the net row; the README status word for net.
    <REPO>/build/linux/rigfile_profile --eye-signal eye tracker both display_px
    ```
    `--eye-signal` leaves `late_s` out (profile.c:47-52). Open the profile
-   and add `"late_s": 0.05` to `signals.eye`. Then run:
+   and add `"late_s": 0.05` to `signals.eye`. To have the player's
+   connect send commands and restore variables, also set the role's
+   options:
+   ```sh
+   <REPO>/build/linux/rigfile_profile --option tracker commands '["sample_rate = 1000"]'
+   <REPO>/build/linux/rigfile_profile --option tracker restore '["sample_rate", "screen_pixel_coords"]'
+   ```
+   The profile then has (checked with `rigfile_profile`, rigfile.h 0.12.0):
+   ```json
+   "roles": {
+     "tracker": {
+       "family": "eyelink",
+       "key": "eyelink:<HOST_PC_IP>",
+       "options": {
+         "commands": ["sample_rate = 1000"],
+         "restore": ["sample_rate", "screen_pixel_coords"]
+       }
+     }
+   },
+   "signals": {
+     "eye": { "adapter": "eye", "eye": "both", "late_s": 0.05, "role": "tracker", "units": "display_px" }
+   }
+   ```
+   Then run:
    ```sh
    <REPO>/build/linux/player/ysp_player gaze.ysppak --out run1 --field participant=1
    ```
@@ -904,7 +974,13 @@ app accepts this" (docs/eye.md:105-107).
    and `rigfile_profile --eye-signal eye tracker both device`, add
    `late_s` 0.05, and measure `late_seen_s` as in run 7, step 8. The
    example's layout assumes display pixels, so check only the
-   `session.json` counts.
+   `session.json` counts. The roles in the profile:
+   ```json
+   "neon": { "family": "pupil_neon", "key": "pupil_neon:<NEON_IP>:8080", "options": { "tcp": true } },
+   "core": { "family": "pupil_core", "key": "pupil_core:<CORE_HOST>:50020" }
+   ```
+   (bindings/python/ysp_rigfile/tests/test_rigfile.py:447-450). Leave
+   out `tcp` unless step 2 showed that the app accepts it.
 
 **Pass:** RUNNING within 10 s; measured Hz equal to the device's rate;
 marks reach the recording (Neon Cloud or Pupil Player); the BRACKET width
@@ -976,9 +1052,24 @@ shared network, block that port (docs/dpx.md:79-80). Name libdpx in
    1 ms pulse on DOUT. Measure the width on the scope or in
    `photodiode_check --key <BOARD_A_KEY> --monitor 70` (a second
    terminal). `dpx_info` does not print each pulse's MARK record
-   (info.c sets no ring). For the device time of each pulse, use the
-   binding: `Dpx("io").pulse(1, 0.001)`, then `records()` returns the
-   `mark` records with the device time and its map.
+   (info.c sets no ring). For the device time of each pulse and its map
+   to the rig clock, use the binding:
+   ```sh
+   ~/ysp-venv/bin/python - <<'EOF'
+   import time, ysp.dpx as d
+   x = d.Dpx("io", key="dpx:<SERIAL>")
+   for i in range(60):
+       x.pulse(1, 0.001)
+       time.sleep(1)
+       for r in x.records():
+           if r["kind"] == d.RecordKind.MARK:
+               print(r["out_t_before"], r["device_ns"], r["mapped"])
+   x.close()
+   EOF
+   ```
+   `mapped` is the pulse's device time on the rig clock, in seconds. The
+   board's edge times from `photodiode_check --monitor` are on the same
+   clock; compare the two lists.
 3. DIN: wire board B's pin 3 to DIN bit 0 (check the level), and press a
    RESPONSEPixx button if you have one. Run `dpx_info --seconds 60` and
    pulse the board with
@@ -991,7 +1082,20 @@ shared network, block that port (docs/dpx.md:79-80). Name libdpx in
    build/linux/rigfile_profile --option io din '{"box": 255, "sync": 256, "active_low": 0}'
    build/linux/rigfile_profile --option io pixel_mode gb
    ```
-   Add `"pulse_s": 0.002` by text editor (docs/device.md:500-501).
+   Add `"pulse_s": 0.002` by text editor (docs/device.md:500-501). The
+   role then has this form (checked with `rigfile_profile`):
+   ```json
+   "io": {
+     "family": "dpx",
+     "key": "dpx:<SERIAL>",
+     "pulse_s": 0.002,
+     "options": {
+       "din": { "active_low": 0, "box": 255, "sync": 256 },
+       "model": "<MODEL>",
+       "pixel_mode": "gb"
+     }
+   }
+   ```
 5. Pixel Mode and the vsync trigger: copy `tests/player/oddball/`, put
    `dpx` in the `trig` role's `family`, bind `trig` as in step 4, and run
    the player as in run 3, step 5. Put a photodiode on the screen and DOUT
