@@ -283,7 +283,10 @@ virtual clock and prints the model's truth beside the measurement.
 3. If the CSV has rows of two presentation paths (composed and
    independent, for example), the program refuses it. Give `--path N` to
    keep one path; the offset is for that path only.
-4. Give the profile's `display.onset_offset_ns` to `yscr_desc.onset_offset_ns`.
+4. The player (0.20.0) gives the profile's offset to the screen and
+   writes it to `session.json` (docs/player.md, "The display's onset
+   offset"). In your own program, give the profile's
+   `display.onset_offset_ns` to `yscr_desc.onset_offset_ns`.
    `rigfile_profile` shows the run with its check; a changed or missing
    file, or an offset edited by hand, gives a note.
 

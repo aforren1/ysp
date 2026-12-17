@@ -167,7 +167,8 @@ measure next. Three tools write results into the profile:
 - `device_out_latency --store` writes an output's `latency`.
 - `rigfile_bounds --store` writes an input's `bounds`.
 - `rigfile_onset --store` writes `display.onset_offset_s` and
-  `display.latency`.
+  `display.latency`. The player (0.20.0) gives the offset to the screen,
+  so each onset in its data includes it.
 
 Each result file goes to `loopback/<sha256>.txt` beside the profile.
 `rigfile_profile` with no option prints the profile and checks each file.
@@ -438,8 +439,10 @@ of the output names the backend and the path.
   and no outlier is the size of a frame. State the SD and p99 with the
   tier that you give.
 
-**Note:** the player does not read `display.onset_offset_s` yet. Give the
-value to `yscr_desc.onset_offset_ns` in your program (docs/device.md:285).
+**Note:** the player (0.20.0) reads `display.onset_offset_s` and gives it
+to the screen. `session.json` `display_onset_offset_s` shows the value of
+each run (docs/player.md, "The display's onset offset"). In your own
+program, give the value to `yscr_desc.onset_offset_ns`.
 
 ### Run 2b: the audio line-in loopback
 
@@ -950,6 +953,19 @@ until the next calibration: calibrate again before the next real session.
   above 0. `one_eye` is a total for the session: it is above 0 after the
   one-eye closure. The top-level `input_bridge` has `overwritten` 0 and
   `lost` 0. These are the checks of tests/player/real_test.py:1812-1825.
+- Step 10, `run1`, the tracker's log (player 0.20.0; docs/player.md,
+  "The tracker's log"):
+  - `events.csv` has an `eye_command` row with `text` `save` and `code`
+    0 for each name of the `restore` option, before the first trial.
+    Each one has the `eye_text` rows `read <name>` and `reply <value>`.
+  - After the `eye_file` row `receive`, it has an `eye_command` row
+    `restore` with `code` 0 for each saved name.
+  - With the `commands` option: an `eye_command` row `connect` for each
+    command, with `code` 0.
+  - `session.json` `devices_end`, role `tracker`: `commands_failed` 0,
+    and `eyelink_mode` has bit 4 (record mode). `device_ring_lost` is 0.
+  - `streams/tracker_clocks.csv` has about one row a second. Record the
+    p50 and max of `bracket_width_s` and `latency_s`.
 - Step 12: each command returns without an error.
 
 ## Run 8: Pupil Labs Neon and Core
@@ -1256,7 +1272,6 @@ These gaps do not stop a first run. They limit what a run can measure.
 | 1 | The firmware increments a `lost` counter that it never reports. It never sends the `A` and `#` lines of the protocol table | ysp_line.ino:76, 80; docs/box.md:79 |
 | 1b | `ysp/hid.h`, `hid_bench.c`, the uhid probe and tests, and `docs/hid.md` do not exist | docs/hid_design.md:713, 789, 887, 891, 903-904 |
 | 2 | `screen_loopback` reads YBOX_PHOTO frames, not ysp_line, though docs/device.md offers it as another way | docs/device.md:274; screen_loopback.c:13-35 |
-| 2 | The player does not read `display.onset_offset_s` | docs/device.md:285 |
 | 2b | `audio_loopback --line` passes when it finds one click. audio.h:615 names a TTL option on `audio_loopback_latency` that does not exist | audio_loopback.c:703, 717; audio.h:615 |
 | 3 | No program checks the 8 data lines in one run; `device_out_latency` sends code 1 only | out_latency.c:512 |
 | 3 | `device_trigger_flip` has no `parallel` family and runs on the simulated display only | trigger_flip.c:7-8, 71-80 |
@@ -1267,7 +1282,6 @@ These gaps do not stop a first run. They limit what a run can measure.
 | 5 | A StimTracker's light sensor cannot be checked against the display. `photodiode_check --family xid` opens the device as kind BOX, and the window test keeps only SYNC edges | photodiode_check.c:188, 250, 280 |
 | 6 | No program compares the clocks of two machines against a shared event. No pylsl script is in the repository | docs/net.md:548-549 |
 | 7 | No program draws calibration targets from `yeye_cal_poll()` | examples/eye/; example.py draws nothing |
-| 7 | The player drops each eye record but MARK. A player run keeps no COMMAND, SAVE, RESTORE or CLOCKS record, and the player does not read `commands_failed` | run.c:1811-1830 |
 | 7 | No C program calls `yeye_eyelink_read()`, `desc.eyelink_restore`, `desc.commands` or `yeye_pupil_core_notify()`. `eye_check` sets no screen size and no ring, and opens EyeLink only | examples/eye/check.c |
 | 7 | No tool measures the sample time against light (an LED or an artificial eye switched on the rig clock) | docs/eye.md:831-837 |
 | 8 | No example pack has a gaze role in `device` units for a Pupil tracker | tests/player/gaze/experiment.json |

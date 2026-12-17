@@ -16,6 +16,13 @@ Cases (--only takes one name):
                             residuals are reported. oddball's trigger role
                             is a TriggerBox on a pty pair: the bytes read
                             are the codes events.csv says went out.
+  oddball_offset            oddball with display.onset_offset_s
+                            12.345679 ms in its rig profile: session.json
+                            names it, each flip record's onset is a
+                            whole microsecond (GLX_OML's UST) plus it,
+                            and each code at a flip has its frame's onset
+                            row as its deadline (oddball checks the same
+                            with 0)
   rule                      oddball with its response role on a LINE board
                             emulated on a second pty pair: the presses
                             come over the input bridge, the response's
@@ -62,7 +69,11 @@ Cases (--only takes one name):
                             device's reader pushes into the input bridge
                             (a press every 4 ms): 5 runs, each exit 1
                             with the screen's message
-  gaze                      the gaze example (signal_spec.md 15.5) on the
+  alloc_devices             devices' first run through player_alloc_test
+                            --real: the tracker's log rows (commands,
+                            texts, CLOCKS) and the marks with no heap
+                            call on the frame thread
+  gaze                    the gaze example (signal_spec.md 15.5) on the
                             mouse emulation, a uinput absolute pointer
                             on a path: each fixation, the end position,
                             a lost track (the middle button) as one
@@ -701,14 +712,54 @@ def check_data(name, sim_dir, d, plan, sent, frm, duration, min_rt):
     return rows
 
 
-def case_example(ctx, name):
-    print("== %s" % name, flush=True)
+def check_onset_offset(name, d, offset_ns):
+    """The rig profile's display.onset_offset_s (player 0.20.0) in every
+    onset of a real run: session.json names it; each flip record with the
+    OS's time of its vblank has onset_s minus the offset on GLX_OML's UST,
+    whole microseconds (onset_ns mod 1000 is the offset's); each code at
+    a flip has an onset row of its trial as its deadline, and its write
+    starts after it (check_bytes()), so the box writes at the light, not
+    at the vblank."""
+    with open(os.path.join(d, "session.json")) as f:
+        sj = json.load(f)
+    check(sj.get("display_onset_offset_s") is not None and ns(str(sj["display_onset_offset_s"])) == offset_ns,
+          "%s: session.json display_onset_offset_s %s, the profile's %d ns" % (name, sj.get("display_onset_offset_s"), offset_ns))
+    if "glx_oml" not in sj.get("screen", "").lower():
+        print("  %s: not GLX_OML (%s): the whole-microsecond check is skipped" % (name, sj.get("screen", "")[:60]), flush=True)
+    else:
+        # ESTIMATED, GRID_UNSTABLE, SKIPPED, CANCELED, ONSET_PLANNED: no UST
+        timed = [f for f in read_csv(os.path.join(d, "frames.csv")) if f["onset_s"] and not int(f["flags"]) & 0x1D2]
+        bad = [f["frame"] for f in timed if ns(f["onset_s"]) % 1000 != offset_ns % 1000]
+        check(len(timed) > 0 and not bad, "%s: %d of %d flip records' onsets are not a whole microsecond plus the offset: frames %s" %
+              (name, len(bad), len(timed), bad[:10]))
+        print("  %s: %d flip records, each onset_s a whole microsecond + %d ns" % (name, len(timed), offset_ns % 1000), flush=True)
+    events = read_csv(os.path.join(d, "events.csv"))
+    onsets = {}
+    for e in events:
+        if e["kind"] == "onset":
+            onsets.setdefault(e["trial_index"], set()).add(ns(e["t_s"]))
+    flips = [e for e in events if e["kind"] == "out" and int(e["flags"]) & 0x20]
+    bad = [e["trial_index"] for e in flips if ns(e["deadline_s"]) not in onsets.get(e["trial_index"], set())]
+    check(len(flips) > 0 and not bad, "%s: %d codes at a flip whose deadline is no onset row of their trial: trials %s" % (name, len(bad), bad[:10]))
+
+
+def case_example(ctx, name, offset_ns=0):
+    tag = name if not offset_ns else name + "_offset"
+    print("== %s" % tag, flush=True)
     pack, definition = build_pack(ctx, name)
     frm, duration, min_rt = the_response(definition)
     pty = Pty() if name == "oddball" else None
     try:
         needs_rig = definition.get("display", {}).get("units") == "deg" or name == "oddball"
-        rig = make_rig(ctx, name, pty.a if pty else None) if needs_rig else None
+        rig = make_rig(ctx, tag, pty.a if pty else None) if needs_rig else None
+        if offset_ns:
+            with open(rig) as f:
+                prof = json.load(f)
+            prof["display"]["onset_offset_s"] = offset_ns / 1e9
+            with open(rig, "w", newline="\n") as f:
+                json.dump(prof, f, indent=2, sort_keys=True)
+                f.write("\n")
+        name = tag
         sim_dir, trials, events, frames = plan_from_sim(ctx, name, pack, rig, ctx.trials)
         plan = timing_plan(trials, events, frames, frm, duration)
         keys = key_of(definition)
@@ -717,7 +768,7 @@ def case_example(ctx, name):
             tr["name"] = tr["key"]
             tr["key"] = keys[tr["key"]]
         t0 = time.monotonic()
-        rc, d, sent, out = run_real(ctx, name, pack, plan, rig, extra=ctx.odd_extra if name == "oddball" else [])
+        rc, d, sent, out = run_real(ctx, name, pack, plan, rig, extra=ctx.odd_extra if name.startswith("oddball") else [])
         took = time.monotonic() - t0
         print("  %s: exit %s after %.1f s; %s" % (name, rc, took, out.strip().replace("\n", " | ")), flush=True)
         if not check(rc == 0, "%s: exit %s" % (name, rc)):
@@ -727,7 +778,7 @@ def case_example(ctx, name):
         with open(os.path.join(d, "session.json")) as f:
             used = json.load(f).get("rig_profile", "missing")
         check(used == rig, "%s: session.json rig_profile %s, the run's %s" % (name, used, rig))
-        if name == "oddball":
+        if name.startswith("oddball"):
             with open(os.path.join(d, "session.json")) as f:
                 sj = json.load(f)
             resp = [r for r in sj["devices"] if r["role"] == "resp"][0]
@@ -735,6 +786,7 @@ def case_example(ctx, name):
                   "oddball: session.json says the keyboard ran below its min_tier: %s" % resp)
         if pty:
             check_bytes(name, d, pty, rows)
+            check_onset_offset(name, d, offset_ns)
     finally:
         if pty:
             pty.close()
@@ -1156,7 +1208,50 @@ def check_edf(name, d, dev, end, out):
     check(("copying the tracker's file %s" % host) in out, "%s: no line about the copy in the output" % name)
 
 
-def case_devices(ctx, abort_after=None):
+def check_eye_log(name, d, end):
+    """The tracker's log (player 0.20.0): ysp/eye.h's records as rows. The
+    connect's SAVE and CONNECT records with their texts, the close's
+    RESTORE (after the file's copy), the file's operations, the state and
+    record changes; CLOCKS once a second in streams/eye_clocks.csv;
+    commands_failed and eyelink_mode in devices_end."""
+    ev = [e for e in read_csv(os.path.join(d, "events.csv")) if e["kind"].startswith("eye_") and e["role"] == "eye"]
+    # each command row and the text rows of the role up to its next row;
+    # the replies are the fake's (eyelink_last_message(), eyelink_read_reply())
+    cmds, last = [], None
+    for e in ev:
+        if e["kind"] == "eye_command":
+            cmds.append([e["text"], int(e["code"]), []])
+        elif e["kind"] == "eye_text" and last == "eye_command":
+            cmds[-1][2].append(e["text"])
+            continue
+        last = e["kind"]
+    want = [["save", 0, ["read sample_rate", "reply 1000"]],
+            ["save", -5, ["read no_such_variable", "reply Unknown Variable Name"]],
+            ["connect", -5, ["cmd bad_setting = 1", "reply error: bad_setting = 1"]],
+            ["connect", 0, ["cmd sample_rate = 1000", "reply ok sample_rate = 1000"]],
+            ["restore", 0, ["cmd sample_rate = 1000", "reply ok sample_rate = 1000"]]]
+    got = cmds
+    check(got == want, "%s: the eye_command rows and their texts %s, want %s" % (name, got, want))
+    files = [(e["text"], int(e["code"])) for e in ev if e["kind"] == "eye_file"]
+    check(files == [("open", 0), ("close", 0), ("receive", 4096)] or files[:3] == [("open", 0), ("close", 0), ("receive", 0)],
+          "%s: eye_file rows %s" % (name, files))
+    recs = [e["text"] for e in ev if e["kind"] == "eye_record"]
+    states = [e["text"] for e in ev if e["kind"] == "eye_state"]
+    check("on" in recs and recs[-1] == "off" and "running" in states and states[-1] == "closed",
+          "%s: eye_record %s, eye_state %s" % (name, recs, states))
+    cl = read_csv(os.path.join(d, "streams", "eye_clocks.csv"))
+    st = read_csv(os.path.join(d, "streams", "eye.csv"))
+    span = float(st[-1]["t_s"]) - float(st[0]["t_s"]) if len(st) > 1 else 0.0
+    check(len(cl) >= int(span) - 1 and all(r["bracket_pairs"] != "" for r in cl),
+          "%s: streams/eye_clocks.csv has %d rows over %.1f s of samples" % (name, len(cl), span))
+    e = end.get("eye", {})
+    check(e.get("commands_failed") == 1 and e.get("eyelink_mode") == 4,
+          "%s: devices_end eye commands_failed %s eyelink_mode %s (the fake records in mode 4)" % (name, e.get("commands_failed"), e.get("eyelink_mode")))
+    print("  %s: %d eye_ rows (%d commands), %d CLOCKS rows over %.1f s, commands_failed %s" %
+          (name, len(ev), len(cmds), len(cl), span, e.get("commands_failed")), flush=True)
+
+
+def case_devices(ctx, abort_after=None, alloc=False):
     """oddball with its trigger role on a VPixx device and an EyeLink role
     that gets the same codes as marks, both the fakes of tests/adapt in one
     library (player_fake_devices, YSP_DPX_PATH and YSP_EYELINK_PATH). Every
@@ -1165,8 +1260,10 @@ def case_devices(ctx, abort_after=None):
     RESPONSEPixx presses and the tracker's events are rows of events.csv
     with the role's device index; the tracker's file is in the data set.
     With abort_after (devices_abort): Shift+Esc in that trial, exit 3, and
-    the file is still copied."""
-    name = "devices" if abort_after is None else "devices_abort"
+    the file is still copied. With alloc (alloc_devices): the real run
+    through player_alloc_test, so the tracker's log rows (player 0.20.0)
+    are written with no heap call on the frame thread."""
+    name = "alloc_devices" if alloc else "devices" if abort_after is None else "devices_abort"
     print("== %s" % name, flush=True)
     lib = os.path.join(ctx.bin, "player", "player_fake_devices.so")
     if not os.path.exists(lib):
@@ -1185,12 +1282,18 @@ def case_devices(ctx, abort_after=None):
     with open(rig) as f:
         prof = json.load(f)
     prof["roles"]["trig"] = {"family": "dpx", "key": "dpx:"}
-    prof["roles"]["eye"] = {"family": "eyelink", "key": "eyelink:100.1.1.1"}
+    # connect commands and a restore list (player 0.20.0's tracker log): the
+    # fake refuses a command that starts with "bad" and does not know
+    # no_such_variable
+    prof["roles"]["eye"] = {"family": "eyelink", "key": "eyelink:100.1.1.1",
+                            "options": {"commands": ["bad_setting = 1", "sample_rate = 1000"],
+                                        "restore": ["sample_rate", "no_such_variable"]}}
     with open(rig, "w", newline="\n") as f:
         json.dump(prof, f, indent=2, sort_keys=True)
         f.write("\n")
     sim_dir, trials, events, frames = plan_from_sim(ctx, name, pack, rig, ctx.trials)
     check(os.path.exists(os.path.join(sim_dir, "streams", "eye.csv")), "devices: --sim has no streams/eye.csv")
+    check(os.path.exists(os.path.join(sim_dir, "streams", "eye_clocks.csv")), "devices: --sim has no streams/eye_clocks.csv")
     plan = timing_plan(trials, events, frames, frm, duration)
     keys = key_of(dd)
     for tr in plan:
@@ -1202,7 +1305,13 @@ def case_devices(ctx, abort_after=None):
     os.environ["YSP_EYELINK_PATH"] = lib
     try:
         t0 = time.monotonic()
-        rc, d, sent, out = run_real(ctx, name, pack, plan, rig, extra=ctx.odd_extra, abort_after=abort_after)
+        keep = ctx.player
+        if alloc:
+            ctx.player = os.path.join(ctx.bin, "player", "player_alloc_test")
+        try:
+            rc, d, sent, out = run_real(ctx, name, pack, plan, rig, extra=ctx.odd_extra + (["--real"] if alloc else []), abort_after=abort_after)
+        finally:
+            ctx.player = keep
         took = time.monotonic() - t0
     finally:
         for k, v in old.items():
@@ -1213,6 +1322,8 @@ def case_devices(ctx, abort_after=None):
     print("  %s: exit %s after %.1f s; %s" % (name, rc, took, out.strip().replace("\n", " | ")), flush=True)
     if not check(rc == (0 if abort_after is None else 3), "%s: exit %s" % (name, rc)):
         return
+    if alloc:
+        check("inside pl_frame: 0" in out, "%s: heap calls on the frame thread: %s" % (name, out.strip()[-200:]))
     rows = read_csv(os.path.join(d, "trials.csv"))
     ev = read_csv(os.path.join(d, "events.csv"))
     with open(os.path.join(d, "session.json")) as f:
@@ -1220,6 +1331,7 @@ def case_devices(ctx, abort_after=None):
     dev = {r["role"]: r for r in sj["devices"]}
     end = {r["role"]: r for r in sj.get("devices_end", [])}
     check_edf(name, d, dev, end, out)
+    check_eye_log(name, d, end)
     if abort_after is not None:
         check(sj.get("aborted", {}).get("trials_written") == len(rows) and len(rows) <= abort_after,
               "%s: session.json aborted %s, %d rows" % (name, sj.get("aborted"), len(rows)))
@@ -2089,8 +2201,8 @@ def main():
         return 0
     ctx = Ctx(a)
     os.makedirs(ctx.out, exist_ok=True)
-    cases = ["rdk", "afc2", "stroop", "oddball", "noafter", "lost", "rule", "rule2", "lateread", "fewer", "maxfires", "abort", "panic", "refuse", "alloc",
-             "signals", "signals_examples", "livecap", "devices", "gaze"] + sorted(GAZE_COST)
+    cases = ["rdk", "afc2", "stroop", "oddball", "oddball_offset", "noafter", "lost", "rule", "rule2", "lateread", "fewer", "maxfires", "abort", "panic", "refuse", "alloc",
+             "signals", "signals_examples", "livecap", "devices", "alloc_devices", "gaze"] + sorted(GAZE_COST)
     for c in cases:
         if a.only and c != a.only and not (a.only in ("devices_resp", "devices_badopen") and c == "devices"):
             continue
@@ -2129,6 +2241,11 @@ def main():
             case_devices_resp(ctx)
         elif c == "devices" and a.only == "devices_badopen":
             case_devices_badopen(ctx)
+        elif c == "oddball_offset":
+            # 12.345679 ms: its ns digits show in every onset (check_onset_offset())
+            case_example(ctx, "oddball", offset_ns=12345679)
+        elif c == "alloc_devices":
+            case_devices(ctx, alloc=True)
         elif c == "devices":
             case_devices(ctx)
             case_devices_resp(ctx)

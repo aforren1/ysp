@@ -272,6 +272,7 @@ static pl_role* edf_setup(const char* rig, const char* out) {
     p->roles[0].rig = yrig_find(&g_rig2, "eye");
     p->roles[0].trigger = 0;
     p->roles[0].stream = -1;
+    p->roles[0].clock_stream = -1;
     p->test_eyelink_fns = &g_fns;
     fake_el_reset();
     fake_el_s.edf_check_src = 1;
@@ -447,6 +448,247 @@ static void edf_cases(void) {
     }
 }
 
+/* --- the tracker's log (0.20.0) --------------------------------------------- */
+
+/* Every record in the role's ring so far through pl_xdev_log(), as the
+ * frame loop's drain gives it: the inputs and marks are the drain's. */
+static int log_drain(pl_player* p) {
+    static yrt_event recs[512];
+    int n, i, k = 0;
+    while ((n = yrt_ring_drain(&p->ring, recs, 512)) > 0)
+        for (i = 0; i < n; i++)
+            if (pl_xdev_log(p, &recs[i]) == 1) k++;
+    return k;
+}
+
+/* A TEXT record of the role: "<what> <piece>", as ysp/eye.h writes one. */
+static void log_text_rec(pl_player* p, uint32_t device, int64_t t, const char* what, const char* piece) {
+    yrt_event e;
+    memset(&e, 0, sizeof e);
+    e.source = YRT_SRC_EYE;
+    e.kind = YEYE_REC_TEXT;
+    e.aux = device;
+    e.t_ns = t;
+    {
+        size_t w = strlen(what), k = strlen(piece);
+        CHECK(w + 1 + k < sizeof e.u.text);
+        if (w + 1 + k >= sizeof e.u.text) return;
+        memcpy(e.u.text, what, w);
+        e.u.text[w] = ' ';
+        memcpy(e.u.text + w + 1, piece, k);   /* the memset's zero ends it */
+    }
+    CHECK(pl_xdev_log(p, &e) == 1);
+}
+
+/* s into out, cut to cap; not snprintf, which GCC 15 warns may cut */
+static void cut(char* out, size_t cap, const char* s) {
+    size_t n = strlen(s);
+    if (n >= cap) n = cap - 1;
+    memcpy(out, s, n);
+    out[n] = '\0';
+}
+
+/* events.csv's eye_ rows of the data set, in order: kind, code and text
+ * (the last column; no text here has a comma). */
+typedef struct log_row { char kind[24]; char code[24]; char flags[8]; char text[300]; } log_row;
+static int log_rows(const char* dir, log_row* out, int cap) {
+    char path[256], line[1024];
+    FILE* f;
+    int n = 0;
+    snprintf(path, sizeof path, "%s/events.csv", dir);
+    if (!(f = fopen(path, "rb"))) return -1;
+    while (n < cap && fgets(line, sizeof line, f)) {
+        char* col[20];
+        char* c = line;
+        int k = 0;
+        line[strcspn(line, "\r\n")] = '\0';
+        while (k < 19) {
+            col[k++] = c;
+            c = strchr(c, ',');
+            if (!c) break;
+            *c++ = '\0';
+        }
+        if (k < 19 || !c) continue;
+        col[19] = c;
+        if (strncmp(col[2], "eye_", 4) != 0) continue;
+        cut(out[n].kind, sizeof out[n].kind, col[2]);
+        cut(out[n].code, sizeof out[n].code, col[8]);
+        cut(out[n].flags, sizeof out[n].flags, col[17]);
+        cut(out[n].text, sizeof out[n].text, col[19]);
+        n++;
+    }
+    fclose(f);
+    return n;
+}
+
+static long count_lines(const char* path) {
+    char line[512];
+    long n = 0;
+    FILE* f = fopen(path, "rb");
+    if (!f) return -1;
+    while (fgets(line, sizeof line, f)) n++;
+    fclose(f);
+    return n;
+}
+
+static const char g_rig_log[] =
+    "{\"format\": \"ysp-rig 1\", \"rig\": \"r\", \"written\": \"2026-12-17T10:00:00Z\", \"roles\": {\n"
+    " \"eye\": {\"family\": \"eyelink\", \"key\": \"eyelink:100.1.1.1\", \"options\": {\"edf\": false,\n"
+    "   \"commands\": [\"bad_setting = 1\", \"sample_rate = 1000\"], \"restore\": [\"sample_rate\", \"no_such_variable\"]}}}}\n";
+
+/* A session's log into a data set: the connect's SAVE and CONNECT records
+ * with their texts, CLOCKS once a second into streams/eye_clocks.csv, the
+ * close's RESTORE after pl_xdev_close_eyes(), commands_failed and
+ * eyelink_mode in the end's counts. Then made TEXT records at the
+ * joining's edges: a text of whole pieces waits for the role's next
+ * record; one past the side buffer's slot is cut and flagged; a mark's
+ * text makes no row; two texts of one what at two times are two rows. */
+static void log_cases(void) {
+    static const ytr_col cols[] = { YTR_COL_TEXT("participant", "1") };
+    static log_row rows[128];
+    pl_player* p = &g_p2;
+    pl_role* r;
+    yds_desc d;
+    char ds[96], path[256];
+    int n, i, k;
+    yjs_arena a;
+    const yjs_value* arr;
+    snprintf(ds, sizeof ds, "%s/log", g_dir);
+    r = edf_setup(g_rig_log, ds);
+    if (!r) return;
+    memset(&d, 0, sizeof d);
+    d.dir = ds;
+    d.trial_cols = cols;
+    d.n_trial_cols = 1;
+    CHECK(yds_open(&p->ds, &d));
+    p->ds_open = true;
+    p->events = (yds_event*)calloc(PL_EVENT_QUEUE, sizeof(yds_event));
+    CHECK(pl_xdev_streams(p) == 0 && r->stream >= 0 && r->clock_stream >= 0);
+    /* two CLOCKS records: one a second from the connect */
+    yrt_sleep_ns(YRT_MS(2300));
+    CHECK(log_drain(p) > 0);
+    CHECK(pl_xdev_end(p) == 0);
+    /* the reader reads the mode every 50 ms: after this the stats say idle */
+    yrt_sleep_ns(YRT_MS(150));
+    pl_xdev_close_eyes(p);
+    CHECK(yeye_state((yeye_tracker*)pl_xdev_instance(r)) == YEYE_CLOSED);
+    CHECK(log_drain(p) > 0);
+    yjs_arena_init_heap(&a, 0);
+    arr = pl_xdev_session_end(p, &a);
+    CHECK(arr && arr->n == 1);
+    if (arr && arr->n == 1) {
+        CHECK(json_int(yjs_at(arr, 0), "commands_failed") == 1);
+        CHECK(json_int(yjs_at(arr, 0), "eyelink_mode") == YEYE_EL_MODE_RECORD);   /* the fake's mode while it records */
+        CHECK(strcmp(json_str(yjs_at(arr, 0), "state"), "running") == 0);
+    }
+    yjs_arena_free(&a);
+    {
+        /* made records, after the session's: the role is closed, its
+         * instance and index stay */
+        int64_t t = yrt_now_ns();
+        yrt_event e;
+        log_text_rec(p, r->device, t, "cmd", "0123456789012345678901234567890123");   /* 34: full */
+        log_text_rec(p, r->device, t, "cmd", "abcdefghijabcdefghijabcdefghijabcd");   /* full again */
+        memset(&e, 0, sizeof e);
+        e.source = YRT_SRC_DEVICE;   /* another source between: not the role's */
+        e.aux = r->device;
+        CHECK(pl_xdev_log(p, &e) == 0);
+        memset(&e, 0, sizeof e);
+        e.source = YRT_SRC_EYE;
+        e.kind = YEYE_REC_DROP;   /* the role's next record ends the text */
+        e.aux = r->device;
+        e.t_ns = t + 1;
+        e.u.u64[0] = 7;
+        CHECK(pl_xdev_log(p, &e) == 1);
+        log_text_rec(p, r->device, t + 2, "mark", "TRIG 5");
+        for (k = 0; k < 12; k++) log_text_rec(p, r->device, t + 3, "path", "0123456789012345678901234567890123");   /* 34: full */
+        log_text_rec(p, r->device, t + 3, "path", "end");
+        log_text_rec(p, r->device, t + 4, "lost", "a");
+        log_text_rec(p, r->device, t + 5, "lost", "b");
+        log_text_rec(p, r->device, t + 6, "connect", "0123456789012345678901234567890");   /* 31: full for "connect" */
+        log_text_rec(p, r->device, t + 7, "connect", "x");   /* the same what, a later time: its own text */
+        log_text_rec(p, r->device, t + 8, "connect", "0123456789012345678901234567890");
+        CHECK(pl_xdev_log_flush(p) == 0);   /* the end: the last text */
+    }
+    {
+        /* a full ring (0.20.0): the drain counts what it refused, from
+         * the LOSS record that heads its next output */
+        yrt_event e;
+        memset(&e, 0, sizeof e);
+        e.source = YRT_SRC_DEVICE;   /* a record the drain takes and drops */
+        e.kind = YDEV_REC_STATE;
+        e.aux = 99;
+        p->dev_recs = (yrt_event*)calloc(PL_DEV_DRAIN, sizeof(yrt_event));
+        p->ring_lost = 0;
+        for (k = 0; k < 4096 + 10; k++) (void)yrt_ring_push(&p->ring, &e);
+        CHECK(pl_devices_drain(p) == 0 && p->ring_lost == 10);
+        for (k = 0; k < 4096 + 3; k++) (void)yrt_ring_push(&p->ring, &e);
+        CHECK(pl_devices_drain(p) == 0 && p->ring_lost == 13);
+        free(p->dev_recs);
+        p->dev_recs = NULL;
+    }
+    CHECK(pl_events_flush(p, true) == 0);
+    CHECK(yds_finish(&p->ds) == 0);
+    yds_close(&p->ds);
+    p->ds_open = false;
+    n = log_rows(ds, rows, 128);
+    CHECK(n > 0);
+    {
+        /* the commands, each with its texts after it */
+        static const char* const want[][3] = {
+            { "eye_command", "0", "save" },      { "eye_text", "", "read sample_rate" },      { "eye_text", "", "reply 1000" },
+            { "eye_command", "-5", "save" },     { "eye_text", "", "read no_such_variable" }, { "eye_text", "", "reply Unknown Variable Name" },
+            { "eye_command", "-5", "connect" },  { "eye_text", "", "cmd bad_setting = 1" },   { "eye_text", "", "reply error: bad_setting = 1" },
+            { "eye_command", "0", "connect" },   { "eye_text", "", "cmd sample_rate = 1000" }, { "eye_text", "", "reply ok sample_rate = 1000" },
+        };
+        int at = -1, restore = -1, state_closed = -1;
+        for (i = 0; i < n && at < 0; i++)
+            if (strcmp(rows[i].kind, "eye_command") == 0) at = i;
+        CHECK(at >= 0 && at + 12 <= n);
+        for (k = 0; at >= 0 && k < 12 && at + k < n; k++) {
+            CHECK(strcmp(rows[at + k].kind, want[k][0]) == 0 && strcmp(rows[at + k].code, want[k][1]) == 0 && strcmp(rows[at + k].text, want[k][2]) == 0);
+            if (strcmp(rows[at + k].text, want[k][2]) != 0) printf("  row %d: %s %s '%s'\n", at + k, rows[at + k].kind, rows[at + k].code, rows[at + k].text);
+        }
+        for (i = 0; i < n; i++) {
+            if (strcmp(rows[i].kind, "eye_command") == 0 && strcmp(rows[i].text, "restore") == 0) restore = i;
+            if (strcmp(rows[i].kind, "eye_state") == 0 && strcmp(rows[i].text, "closed") == 0) state_closed = i;
+        }
+        /* the close: the restore's command, then the closed state */
+        CHECK(restore > at && restore + 2 < n && strcmp(rows[restore].code, "0") == 0 && strcmp(rows[restore + 1].text, "cmd sample_rate = 1000") == 0);
+        CHECK(state_closed > restore);
+        /* the made records, in order, at the end */
+        CHECK(n >= 8);
+        if (n >= 8) {
+            const log_row* m = &rows[n - 8];
+            CHECK(strcmp(m[0].kind, "eye_text") == 0 && strcmp(m[0].text, "cmd 0123456789012345678901234567890123abcdefghijabcdefghijabcdefghijabcd") == 0);
+            CHECK(strcmp(m[1].kind, "eye_drop") == 0);
+            /* no mark row; the path cut at the slot, flagged 1 */
+            CHECK(strcmp(m[2].kind, "eye_text") == 0 && strlen(m[2].text) == (size_t)PL_WQ_ROW_BYTES - 1 && strncmp(m[2].text, "path 0123", 9) == 0 &&
+                  strcmp(m[2].flags, "1") == 0);
+            CHECK(strcmp(m[3].text, "lost a") == 0 && strcmp(m[4].text, "lost b") == 0 && strcmp(m[3].flags, "0") == 0);
+            CHECK(strcmp(m[5].kind, "eye_text") == 0 && strcmp(m[5].text, "connect 0123456789012345678901234567890") == 0);
+            CHECK(strcmp(m[6].text, "connect x") == 0 && strcmp(m[7].text, "connect 0123456789012345678901234567890") == 0);
+        }
+    }
+    snprintf(path, sizeof path, "%s/streams/eye_clocks.csv", ds);
+    CHECK(count_lines(path) >= 3);   /* the header and 2 seconds */
+    edf_teardown();
+    free(p->events);
+    p->events = NULL;
+    {
+        static const char* const files[] = { "session.json", "trials.csv", "frames.csv", "events.csv", "clock.csv", "streams/eye.csv",
+                                             "streams/eye_clocks.csv" };
+        size_t f;
+        for (f = 0; f < sizeof files / sizeof files[0]; f++) {
+            snprintf(path, sizeof path, "%s/%s", ds, files[f]);
+            (void)remove(path);
+        }
+        snprintf(path, sizeof path, "%s/streams", ds);
+        (void)dt_rmdir(path);
+        CHECK(dt_rmdir(ds) == 0);
+    }
+}
+
 /* A sink's gate into the input bridge (pl_gate_*, devices.c), with no
  * thread: a push in progress is an enter with no leave yet */
 static void gate_cases(void) {
@@ -524,6 +766,7 @@ int main(void) {
         p->roles[i].rig = yrig_find(&g_rig_p, roles[i].name);
         p->roles[i].trigger = roles[i].direction ? (i == 0 ? 0 : 1) : -1;
         p->roles[i].stream = -1;
+        p->roles[i].clock_stream = -1;
     }
     eye = &p->roles[0];
     mouse = &p->roles[1];
@@ -548,6 +791,12 @@ int main(void) {
     CHECK(vpx->x && vpx->device > 0 && ydpx_state((ydpx_dev*)pl_xdev_instance(vpx)) == YDPX_RUNNING);
     CHECK(eye->x && eye->device > 0 && eye->device != vpx->device);
     CHECK(yeye_state((yeye_tracker*)pl_xdev_instance(eye)) == YEYE_CLOSED);
+    /* the rig's display onset offset (0.20.0) comes out of a VPixx
+     * channel's: its write still starts half a period before the vblank */
+    p->onset_offset_ns = 5000000;
+    tv = pl_xdev_trigger(p, vpx);
+    CHECK(tv.offset_ns == -8333333 / 2 - 5000000);
+    p->onset_offset_ns = 0;
     tv = pl_xdev_trigger(p, vpx);
     te = pl_xdev_trigger(p, eye);
     CHECK(tv.offset_ns == -8333333 / 2 && tv.ctx == pl_xdev_instance(vpx) && strcmp(tv.name, "vpx") == 0);
@@ -796,6 +1045,7 @@ int main(void) {
     }
     gate_cases();
     edf_cases();
+    log_cases();
     CHECK(dt_rmdir(g_dir) == 0);
     printf("%s: %d failure%s\n", g_fail ? "FAIL" : "ok", g_fail, g_fail == 1 ? "" : "s");
     return g_fail ? 1 : 0;
