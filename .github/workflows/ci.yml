@@ -171,6 +171,7 @@ jobs:
           }
           if [ "$RUNNER_OS" != macOS ]; then
             expect 1 "$bin/parallel_trigger"           # no port: open fails
+            expect 2 "$bin/parallel_trigger" --port 0xZZ
           fi
           expect 2 "$bin/serial_trigger"               # no args: usage
           expect 1 "$bin/serial_trigger" /dev/nothing  # open fails
@@ -244,6 +245,9 @@ jobs:
           # the CLI on it; a second --new must not replace it.
           rig="$RUNNER_TEMP/rig"
           expect 0 "$bin/device_out_latency" --sim --n 20 --warmup 1 --file "$RUNNER_TEMP/out_latency.txt" --store --rig-dir "$rig"
+          # Each data line in turn (the simulated adapter's DTR and RTS); a walk stores nothing.
+          expect 0 "$bin/device_out_latency" --sim --walk --n 3 --warmup 1
+          expect 2 "$bin/device_out_latency" --sim --walk --store --rig-dir "$rig"
           expect 0 "$bin/rigfile_profile" --dir "$rig"
           expect 0 "$bin/rigfile_profile" --dir "$rig" --bind resp xid serial:0403:6001:FT4ABC12:
           expect 0 "$bin/rigfile_profile" --dir "$rig" --rig second --new "second rig"

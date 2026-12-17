@@ -13,15 +13,25 @@
  *     sudo usermod -aG lp $USER && newgrp lp    # one-time: grant access
  *     ./parallel_trigger
  *
- * Usage: parallel_trigger [trigger_byte]
+ * Usage: parallel_trigger [--port PORT] [trigger_byte]
  *
- * Exit codes: 0 success, 1 no usable port (or a write failed).
+ *   --port PORT  the port: a ppdev path on Linux ("/dev/parport1"), or an
+ *                I/O base address ("0xD010", from Device Manager or
+ *                /proc/ioports) for a PCIe card. Default: /dev/parport0 on
+ *                Linux, 0x378 (LPT1) on Windows. A base address on Linux
+ *                uses raw port I/O and needs root (BACKENDS in
+ *                ysp/parallel.h); nothing checks that the address is a
+ *                parallel port.
+ *
+ * Exit codes: 0 success, 1 no usable port (or a write failed), 2 a bad
+ * argument.
  */
 #define YSP_PARALLEL_IMPLEMENTATION
 #include "ysp/parallel.h"
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #if defined(_WIN32)
     #ifndef WIN32_LEAN_AND_MEAN
@@ -46,7 +56,8 @@ static void demo_sleep_ms(unsigned ms) {
 }
 
 int main(int argc, char** argv) {
-    unsigned long code = (argc > 1) ? strtoul(argv[1], NULL, 0) : 0x01;
+    unsigned long code = 0x01;
+    int i;
 
     ypar_port pp = { 0 };
     /* All defaults: ppdev "/dev/parport0" on Linux, inpout @ LPT1 on Windows.
@@ -54,6 +65,42 @@ int main(int argc, char** argv) {
      *     ypar_desc desc = { .backend = YPAR_BACKEND_DIRECT, .base_addr = YPAR_LPT1 };
      */
     ypar_desc desc = {0};
+    for (i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--port") && i + 1 < argc) {
+            const char* a = argv[++i];
+            if (a[0] == '0' && (a[1] == 'x' || a[1] == 'X')) {
+                char* end;
+                unsigned long base = strtoul(a, &end, 16);
+                if (*end || base == 0 || base > 0xFFFC) {
+                    fprintf(stderr, "parallel_trigger: --port %s is not an I/O base address\n", a);
+                    return 2;
+                }
+                desc.base_addr = (uint16_t)base;
+#if !defined(_WIN32)
+                /* ppdev names a device, not an address */
+                desc.backend = YPAR_BACKEND_DIRECT;
+#endif
+            } else {
+#if defined(_WIN32)
+                /* InpOut takes an address only; a name would open LPT1 */
+                fprintf(stderr, "parallel_trigger: on Windows --port takes the I/O base address (0x...)\n");
+                return 2;
+#else
+                desc.device = a;
+#endif
+            }
+        } else if (argv[i][0] != '-') {
+            char* end;
+            code = strtoul(argv[i], &end, 0);
+            if (*end || code > 0xFF) {
+                fprintf(stderr, "parallel_trigger: %s is not a byte\n", argv[i]);
+                return 2;
+            }
+        } else {
+            fprintf(stderr, "usage: parallel_trigger [--port /dev/parportN | --port 0xBASE] [trigger_byte]\n");
+            return 2;
+        }
+    }
     if (!ypar_open(&pp, &desc)) {
         fprintf(stderr, "ypar_open failed: %s\n", ypar_error(&pp));
         return 1;

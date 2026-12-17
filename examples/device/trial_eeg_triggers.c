@@ -25,7 +25,8 @@
  * has one, else an in-process TriggerBox that keeps its bytes (no
  * hardware). --sim always uses the in-process box unless --rig names a
  * profile. Each code is a pulse of --pulse s (default 0.005), or the
- * width the rig fixes.
+ * width the rig fixes. A role of family parallel opens the port of its key
+ * (ysp/parallel.h; not on macOS).
  *
  * Why the paths differ: the stimulus and end codes go to the screen's
  * trigger worker, which writes them at the planned vblank (AT THE FLIP in
@@ -85,6 +86,11 @@
 #define YSP_RESPONSE_IMPLEMENTATION
 #include "ysp/response.h"
 /* after ysp/screen.h: ysp/device.h then gives the trigger channel */
+#if !defined(__APPLE__)
+/* before ysp/device.h: a "trig" role of family parallel needs the transport */
+#define YSP_PARALLEL_IMPLEMENTATION
+#include "ysp/parallel.h"
+#endif
 #define YSP_RIGFILE_IMPLEMENTATION
 #include "ysp/rigfile.h"
 
@@ -153,6 +159,9 @@ static uint64_t table_arena[1024];
 static ytb_table tab;
 static yrig_profile prof;
 static ydev_device trig;
+#if !defined(__APPLE__)
+static ypar_port par;
+#endif
 static yrt_ring ring;
 static unsigned char ring_mem[YRT_RING_BYTES(4096)];
 static yrt_event recs[256];
@@ -252,6 +261,9 @@ int main(int argc, char** argv) {
         if (role) {
             for (i = 0; i < prof.n_notes; i++) printf("rig profile: %s\n", prof.notes[i]);
             if (ybox_fixed_pulse_ns(role->family_id) > 0 && !role->latched) od.pulse_ns = 0;   /* the box's own width */
+#if !defined(__APPLE__)
+            if (role->family_id == YBOX_PARALLEL) od.transport = ydev_parallel_transport(&par);
+#endif
             od.device = 1;
             if (!yrig_open_device(&trig, &prof, "trig", &od)) return fail(ydev_error(&trig));
             yrig_hash(&prof, hash);

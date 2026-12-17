@@ -12,10 +12,15 @@
  *   the end, the round trips of each kind (count, mean, longest), the clock
  *   fit (drift, widest bracket, spread) and the reader thread's CPU time.
  *   --pulse sends a 1 ms pulse of code 1 on DOUT 15:0 each second and
- *   prints the device time its marker latched.
+ *   prints its MARK record (RECORDS in ysp/dpx.h) as the reader takes it:
+ *   the write's start, the device time the marker latched, that time on
+ *   the ysp_rt clock (absolute, as photodiode_check --monitor gives its
+ *   start), and the mapped time minus the write's start. The map needs
+ *   the clock fit, so the first markers can have none.
  *
  *   Exit 0; 1 when no device answers (no device server, no device, another
- *   serial); 2 when libdpx is not found or the arguments are wrong.
+ *   serial) or --pulse got no marker; 2 when libdpx is not found or the
+ *   arguments are wrong.
  *
  *   The numbers are what docs/dpx.md, "Measure a device", asks a first run
  *   on a rig to record. None has run against a VPixx device: none was on
@@ -29,6 +34,28 @@
 #include <string.h>
 
 static int64_t g_t0;
+static unsigned char g_ring_mem[YRT_RING_BYTES(16384)];
+static yrt_event g_recs[1024];
+
+/* The MARK records since the last call; the CLOCK and FIT records beside
+ * them are the fit's, read through ydpx_stats_get() at the end. */
+static int print_marks(yrt_ring* ring) {
+    int n, k, marks = 0;
+    while ((n = yrt_ring_drain(ring, g_recs, 1024)) > 0)
+        for (k = 0; k < n; k++) {
+            const yrt_event* r = &g_recs[k];
+            if (r->source != YRT_SRC_DEVICE || r->kind != YDPX_REC_MARK) continue;
+            marks++;
+            printf("  marker: code %u, write at %+.6f s, device %.6f s", (unsigned)r->u.u32[6],
+                   (double)(r->u.i64[2] - g_t0) / 1e9, (double)r->u.i64[0] / 1e9);
+            if (r->u.i64[1])
+                printf(", ysp_rt %.6f s, mapped minus write %+.1f us\n", (double)r->u.i64[1] / 1e9,
+                       (double)(r->u.i64[1] - r->u.i64[2]) / 1e3);
+            else
+                printf(", no map yet\n");
+        }
+    return marks;
+}
 
 static void on_event(void* ctx, const yin_event* e) {
     (void)ctx;
@@ -63,11 +90,13 @@ int main(int argc, char** argv) {
     ydpx_video_info vi;
     ydpx_stats st;
     ydpx_desc d;
+    yrt_ring ring;
+    yrt_ring_desc rd;
     char err[160];
     const char* path = NULL;
     const char* key = "dpx:";
     double seconds = 5.0;
-    int pulse = 0, i, n;
+    int pulse = 0, i, n, marks = 0;
     int64_t end, next_pulse;
 
     for (i = 1; i < argc; i++) {
@@ -94,13 +123,22 @@ int main(int argc, char** argv) {
         printf("found: %-18s rev %3u  part %d  serial %s\n", ydpx_model_name(ids[i].model), ids[i].firmware,
                ids[i].part, ids[i].serial[0] ? ids[i].serial : "?");
 
+    memset(&rd, 0, sizeof rd);
+    rd.memory = g_ring_mem;
+    rd.bytes = sizeof g_ring_mem;
+    if (!yrt_ring_open(&ring, &rd)) {
+        ydpx_lib_close(&lib);
+        return 2;
+    }
     memset(&d, 0, sizeof d);
     d.lib = &lib;
+    d.ring = &ring;
     d.role = "vpixx";
     d.key = key;
     d.device = 1;
     d.sink = on_event;
     g_t0 = yrt_now_ns();
+    printf("t 0 is %.6f s on the ysp_rt clock\n", (double)g_t0 / 1e9);
     if (!ydpx_open(&dev, &d)) {
         fprintf(stderr, "dpx_info: %s\n", ydpx_error(&dev));
         ydpx_lib_close(&lib);
@@ -136,6 +174,7 @@ int main(int argc, char** argv) {
             next_pulse += 1000000000;
         }
         (void)yrt_sleep_ns(10000000);
+        marks += print_marks(&ring);
     }
     ydpx_stats_get(&dev, &st);
     printf("state %s after %u open(s); %llu polls, %llu DIN records, %llu events, %llu outputs (%llu failed), "
@@ -159,6 +198,8 @@ int main(int argc, char** argv) {
     printf("reader: %.1f ms of CPU, longest poll %.1f us\n", (double)st.reader_cpu_ns / 1e6,
            (double)st.poll_max_ns / 1e3);
     ydpx_close(&dev);
+    marks += print_marks(&ring);
+    if (pulse) printf("markers printed: %d\n", marks);
     ydpx_lib_close(&lib);
-    return 0;
+    return pulse && marks == 0 ? 1 : 0;
 }

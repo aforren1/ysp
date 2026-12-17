@@ -10,7 +10,10 @@
  *       seconds (default 0.002). Without --out the output is an in-process
  *       trigger box that keeps its writes (no hardware). With --out it is a
  *       real one: FAMILY is triggerbox, biosemi, mmbts, mmbts-s, lines,
- *       line or xid, KEY its match key (device_out_latency --list).
+ *       line, xid or parallel, KEY its match key (device_out_latency
+ *       --list; parallel: "parallel:", "parallel:0x378" or
+ *       "parallel:/dev/parport0"). Codes wrap at the family's largest
+ *       (3 for lines).
  *       It prints, per trigger, the planned vblank (the deadline), the
  *       write's start and length, and the pulse's end; then p50, p99 and
  *       max of write start minus deadline. A windowed program changes only
@@ -33,6 +36,11 @@
 #endif
 #define YSP_SCREEN_IMPLEMENTATION
 #include "ysp/screen.h"
+#if !defined(__APPLE__)
+/* before ysp/device.h: its implementation then has the parallel transport */
+#define YSP_PARALLEL_IMPLEMENTATION
+#include "ysp/parallel.h"
+#endif
 #define YSP_DEVICE_IMPLEMENTATION
 #include "ysp/device.h"
 
@@ -76,10 +84,16 @@ static int family_of(const char* s, bool* latched) {
     if (!strcmp(s, "lines")) return YBOX_LINES;
     if (!strcmp(s, "line")) return YBOX_LINE;
     if (!strcmp(s, "xid")) return YBOX_XID;
+#if !defined(__APPLE__)
+    if (!strcmp(s, "parallel")) return YBOX_PARALLEL;
+#endif
     return 0;
 }
 
 static ydev_device g_out;
+#if !defined(__APPLE__)
+static ypar_port g_par;
+#endif
 static yscr_screen g_scr;
 static unsigned char g_mem[YRT_RING_BYTES(16384)];
 static yrt_event g_rec[16384];
@@ -135,6 +149,9 @@ int main(int argc, char** argv) {
         od.key = key;
         if (!od.family) { fprintf(stderr, "unknown family %s\n", fam); return 2; }
         if (ybox_fixed_pulse_ns(od.family) > 0 && !latched) od.pulse_ns = 0;   /* the box's own 8 ms */
+#if !defined(__APPLE__)
+        if (od.family == YBOX_PARALLEL) od.transport = ydev_parallel_transport(&g_par);
+#endif
     } else {
         od.family = YBOX_TRIGGERBOX;
         od.key = "sim:box";
@@ -167,7 +184,8 @@ int main(int argc, char** argv) {
     for (i = 0; i < frames; i++) {
         if (yscr_begin(&g_scr, &f) != YSCR_OK) break;
         if (i % every == every - 1) {
-            code = code % 255 + 1;
+            uint32_t top = ybox_code_max(od.family) < 255u ? ybox_code_max(od.family) : 255u;
+            code = code % top + 1;
             if (yscr_trigger(&g_scr, 0, code) == YSCR_OK) ntrig++;
         }
         if (yscr_flip(&g_scr) != YSCR_OK) break;

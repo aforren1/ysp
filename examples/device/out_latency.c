@@ -6,7 +6,7 @@
  *   device_out_latency --list
  *       Lists the serial ports with their match keys. No device needed.
  *   device_out_latency --out FAMILY:KEY [--in KEY] [--n 200] [--width S]
- *                      [--warmup S] [--file PATH]
+ *                      [--warmup S] [--file PATH] [--walk]
  *       FAMILY is lines (a serial port's DTR, bit 0, and RTS, bit 1),
  *       line, triggerbox, biosemi, mmbts, mmbts-s (switch S), xid, or
  *       parallel (KEY "parallel:", "parallel:0x378" or
@@ -15,18 +15,33 @@
  *       input pin (YSP_PIN, default 2) takes the output's line, bit 0 of
  *       the code; without --in, the --out board is wired to itself (its
  *       output pin 3 to its input pin 2). The program pulses code 1 for
- *       --width seconds (default 0.005) every 50 to 150 ms, takes the first
+ *       --width seconds every 50 to 150 ms (default 0.008 for biosemi and
+ *       mmbts, which refuse any other width, else 0.005), takes the first
  *       edge of either polarity the input reports after each write (a
  *       TTL-level adapter drives DTR low when it is asserted), and reports
  *       edge minus the time before the write: n, missed, min, p5, median,
  *       p95, max, mean, in seconds. With a line board as the output it also
  *       reports the board's own time of its pin change ("O" reports) minus
  *       the write.
+ *   device_out_latency --out FAMILY:KEY --in KEY --walk [--n 10] ...
+ *       Checks every data line of the output in one run, with one input
+ *       pin: for each line k (bit k of the code; 8 lines, 2 for lines, 16
+ *       for xid) it asks you to move the input's wire to that line and to
+ *       press Enter, then pulses each one-bit code 1, 2, 4, ... --n times
+ *       (default 10). It prints a table: a row for each wired line, a
+ *       column for each code sent, the pulses that gave an edge in each
+ *       cell, and each line's median latency. Exit 0 when each line's own
+ *       code gave an edge for at least 90% of its pulses and no other code
+ *       gave one: no dead line, no swapped lines, no short between two.
+ *       It writes no file and cannot --store. With --sim, the simulation
+ *       moves the wire and nothing is asked.
  *   device_out_latency ... --store [--rig NAME] [--rig-dir DIR] [--role ROLE]
  *       Also keeps the result file in the rig profile's folder
  *       (loopback/<sha256>.txt, ysp/rigfile.h) and writes ROLE's (default
  *       trig) family, key and latency summary into the profile: the user's
  *       profile.json, or NAME.json, in the user's rig folder or in DIR.
+ *       For biosemi and mmbts (switch P) it also writes the role's pulse_s,
+ *       0.008: the box ends each code after 8 ms by itself.
  *       A role bound to another device is bound again; its old numbers go.
  *   device_out_latency --sim [--self] [--n 200] ...
  *       The same run against an in-process simulation: a USB-serial
@@ -45,8 +60,8 @@
  * Edge times are the input board's own (FIT through ysp/rt.h), so the
  * file also states the input's per-event uncertainty (unc_us).
  *
- * Exit code 0 when at least 90% of the pulses gave an edge; 1 otherwise; 2
- * for a usage or setup error.
+ * Exit code 0 when at least 90% of the pulses gave an edge (--walk: as
+ * above); 1 otherwise; 2 for a usage or setup error.
  */
 #if defined(_MSC_VER) && !defined(_CRT_SECURE_NO_WARNINGS)
 #define _CRT_SECURE_NO_WARNINGS
@@ -100,6 +115,7 @@ typedef struct simboard {
     uint8_t   q[SIMQ];       /* bytes to the host and when each arrives    */
     int64_t   qt[SIMQ];
     uint32_t  qh, qtail;
+    int       wire;          /* the output's line wired to the input       */
     int64_t   pin_at[64];    /* scheduled changes of the input pin         */
     int       pin_lvl[64];
     int       npin;
@@ -218,7 +234,7 @@ static int sim_write(void* conn, const uint8_t* buf, int n) {
             sim_send(b, at, s, k);
             b->call_t = t;
             b->want_truth = 1;
-            sim_pin(b, at, (int)(code & 1u));
+            sim_pin(b, at, (int)((code >> b->wire) & 1u));
             if (us) {
                 k = snprintf(s, sizeof s, "O %lu 0\n", (unsigned long)sim_ticks(b, at + (int64_t)us * 1000));
                 sim_send(b, at + (int64_t)us * 1000, s, k);
@@ -244,10 +260,11 @@ static int ad_write(void* conn, const uint8_t* buf, int n) { (void)conn; (void)b
 static int ad_lines(void* conn, uint32_t code, uint32_t changed) {
     simboard* b = (simboard*)conn;
     int64_t t = yrt_now_ns();
-    if (!(changed & 1u)) return 0;
+    uint32_t bit = 1u << b->wire;
+    if (!(changed & bit)) return 0;
     sim_lock(&b->mx);
-    if (code & 1u) { b->call_t = t; b->want_truth = 1; }
-    sim_pin(b, t + 50000 + (int64_t)(sim_u01(b) * 1000000.0), (code & 1u) ? 0 : 1);
+    if (code & bit) { b->call_t = t; b->want_truth = 1; }
+    sim_pin(b, t + 50000 + (int64_t)(sim_u01(b) * 1000000.0), (code & bit) ? 0 : 1);
     sim_unlock(&b->mx);
     return 0;
 }
@@ -318,7 +335,8 @@ static int list_ports(void) {
 static void usage(void) {
     fprintf(stderr, "usage: device_out_latency --list\n"
                     "       device_out_latency --out FAMILY:KEY [--in KEY] [--n N] [--width S] [--warmup S] [--file PATH]\n"
-                    "       device_out_latency --sim [--self] [--n N] [--width S] [--warmup S] [--file PATH]\n"
+                    "       device_out_latency --out FAMILY:KEY [--in KEY] --walk [--n N] [--width S] [--warmup S]\n"
+                    "       device_out_latency --sim [--self] [--walk] [--n N] [--width S] [--warmup S] [--file PATH]\n"
                     "       ... --store [--rig NAME] [--rig-dir DIR] [--role ROLE]\n");
 }
 
@@ -329,6 +347,94 @@ static ypar_port   g_par;
 #endif
 static double      g_lat[MAXN], g_rep[MAXN], g_wid[MAXN], g_unc[MAXN];
 static yrig_profile g_prof;
+
+/* One pulse of code: the first edge the input reports after the write, and
+ * the one after it. 1 with an edge, 0 without, -1 when the write failed.
+ * *wid is -1 without a second edge. */
+static int pulse_once(uint32_t code, double width_s, double* lat, double* unc, double* wid) {
+    ydev_out_info oi;
+    int64_t until, first = 0;
+    int got = 0, rc;
+    *wid = -1.0;
+    rc = ydev_out_pulse(&g_out, code, (int64_t)(width_s * 1e9 + 0.5));
+    ydev_out_last(&g_out, &oi);
+    if (rc != YDEV_OK) { fprintf(stderr, "out_latency: pulse of code %u: error %d\n", (unsigned)code, rc); return -1; }
+    until = oi.t_before + 100000000;
+    while (yrt_now_ns() < until && got < 2) {
+        yrt_event r[16];
+        int k, m = yrt_ring_drain(&g_edges, r, 16);
+        for (k = 0; k < m; k++) {
+            int64_t t = (int64_t)r[k].t_ns;
+            if (t < oi.t_before - 5000000) continue;
+            if (got == 0) {
+                *lat = (double)(t - oi.t_before) / 1e9;
+                *unc = (double)r[k].aux * 1e-6;
+                first = t;
+                got = 1;
+            } else if (got == 1) {
+                *wid = (double)(t - first) / 1e9;
+                got = 2;
+            }
+        }
+        if (m == 0) (void)yrt_sleep_ns(200000);
+    }
+    (void)yrt_sleep_ns((int64_t)(50e6 + 100e6 * (double)rand() / (double)RAND_MAX));
+    return got ? 1 : 0;
+}
+
+/* --walk: every one-bit code into each line in turn. 0 when each line
+ * answers its own code only, 1 otherwise, 2 when stdin ended. */
+static int walk(int nbits, int n, double width_s, int sim) {
+    static int hits[16][16];
+    static double lat[16][MAXN];
+    int k, j, i, nl[16], bad = 0;
+    char line[64];
+    for (k = 0; k < nbits; k++) {
+        if (sim) {
+            sim_lock(&g_sim.mx);
+            g_sim.wire = k;
+            sim_unlock(&g_sim.mx);
+        } else {
+            printf("walk: move the input's wire to line %d (bit %d, code 0x%X); then press Enter\n", k, k, 1u << k);
+            fflush(stdout);
+            if (!fgets(line, sizeof line, stdin)) { fprintf(stderr, "out_latency: stdin ended\n"); return 2; }
+        }
+        {
+            /* edges of the wire's move are not a pulse's */
+            yrt_event junk[256];
+            (void)yrt_sleep_ns(200000000);
+            while (yrt_ring_drain(&g_edges, junk, 256) > 0) { }
+        }
+        nl[k] = 0;
+        for (i = 0; i < n; i++)
+            for (j = 0; j < nbits; j++) {
+                double l = 0.0, u = 0.0, w = 0.0;
+                if (pulse_once(1u << j, width_s, &l, &u, &w) == 1) {
+                    hits[k][j]++;
+                    if (j == k && nl[k] < MAXN) lat[k][nl[k]++] = l;
+                }
+            }
+        printf("walk: line %d: %d of %d pulses of its code gave an edge\n", k, hits[k][k], n);
+    }
+    printf("walk: edges for each wired line (row) and code sent (column), %d pulses a cell\n  line ", n);
+    for (j = 0; j < nbits; j++) printf(" %5X", 1u << j);
+    printf("   median latency\n");
+    for (k = 0; k < nbits; k++) {
+        int ok = hits[k][k] >= ((n * 9) / 10 > 0 ? (n * 9) / 10 : 1);
+        printf("  %4d ", k);
+        for (j = 0; j < nbits; j++) {
+            printf(" %5d", hits[k][j]);
+            if (j != k && hits[k][j]) ok = 0;
+        }
+        qsort(lat[k], (size_t)nl[k], sizeof lat[k][0], cmp_d);
+        if (nl[k]) printf("   %.7f s", pctl(lat[k], nl[k], 0.5));
+        else printf("   -");
+        printf("%s\n", ok ? "" : "   FAIL");
+        if (!ok) bad = 1;
+    }
+    printf("walk: %s\n", bad ? "FAIL: a line missed its own code, or answered another" : "each line answered its own code only");
+    return bad;
+}
 
 /* The result into the rig profile (--store): the file to loopback/, the
  * role's family, key and summary to the profile. 0, or 2 with a message. */
@@ -366,6 +472,9 @@ static int store(const char* text, size_t tl, const char* rig_name, const char* 
     }
     r = yrig_find(&g_prof, role);
     r->latched = latched;
+    /* the box's own width is the rig's: a program's other width would be
+     * refused by the device layer, and the rig's pulse_s wins over it */
+    if (ybox_fixed_pulse_ns(fam) > 0 && !latched) r->pulse_ns = ybox_fixed_pulse_ns(fam);
     if (yrig_store_loopback(dir, text, tl, sha, err, sizeof err) != YRIG_OK) {
         fprintf(stderr, "out_latency: not stored: %s\n", err);
         return 2;
@@ -386,9 +495,9 @@ int main(int argc, char** argv) {
     const char* rig_name = NULL;
     const char* rig_dir = NULL;
     const char* role = "trig";
-    int do_store = 0;
-    int n = 200, i, sim = 0, self = 0, fam = 0, nl = 0, nr = 0, nw = 0, nu = 0, missed = 0;
-    double width_s = 0.005, warmup_s = 6.0;
+    int do_store = 0, do_walk = 0;
+    int n = 0, i, sim = 0, self = 0, fam = 0, nl = 0, nr = 0, nw = 0, nu = 0, missed = 0;
+    double width_s = -1.0, warmup_s = 6.0;
     bool latched = false;
     char out_key[256], famname[32];
     ydev_desc od, id;
@@ -404,6 +513,7 @@ int main(int argc, char** argv) {
         if (strcmp(a, "--list") == 0) return list_ports();
         else if (strcmp(a, "--sim") == 0) sim = 1;
         else if (strcmp(a, "--self") == 0) self = 1;
+        else if (strcmp(a, "--walk") == 0) do_walk = 1;
         else if (strcmp(a, "--out") == 0 && v) { out_arg = v; i++; }
         else if (strcmp(a, "--in") == 0 && v) { in_key = v; i++; }
         else if (strcmp(a, "--n") == 0 && v) { n = atoi(v); i++; }
@@ -416,7 +526,12 @@ int main(int argc, char** argv) {
         else if (strcmp(a, "--role") == 0 && v) { role = v; i++; }
         else { usage(); return 2; }
     }
-    if (n < 1 || n > MAXN || width_s <= 0.0 || width_s > 0.04 || warmup_s < 0.0) { usage(); return 2; }
+    if (n == 0) n = do_walk ? 10 : 200;
+    if (n < 1 || n > MAXN || (width_s != -1.0 && (width_s <= 0.0 || width_s > 0.04)) || warmup_s < 0.0 ||
+        (do_walk && do_store)) {
+        usage();
+        return 2;
+    }
     if (sim) {
         snprintf(famname, sizeof famname, "%s", self ? "line" : "lines");
         fam = self ? YBOX_LINE : YBOX_LINES;
@@ -435,6 +550,9 @@ int main(int argc, char** argv) {
         }
         self = !in_key;
     }
+    /* a fixed-width family refuses every other width (ydev_out_pulse()) */
+    if (width_s < 0.0)
+        width_s = ybox_fixed_pulse_ns(fam) > 0 && !latched ? (double)ybox_fixed_pulse_ns(fam) / 1e9 : 0.005;
 
     memset(&rd, 0, sizeof rd);
     rd.memory = g_edge_mem;
@@ -505,35 +623,27 @@ int main(int argc, char** argv) {
         while (yrt_ring_drain(&g_edges, junk, 256) > 0) { }
     }
 
+    if (do_walk) {
+        uint32_t cm = ybox_code_max(fam);
+        int nbits = 0, rc;
+        while (nbits < 16 && (cm >> nbits) & 1u) nbits++;
+        printf("out_latency: walk over %d lines, %d pulses of each code on each line, %.4f s wide\n", nbits, n, width_s);
+        rc = walk(nbits, n, width_s, sim);
+        ydev_close(&g_out);
+        if (!self) ydev_close(&g_in);
+        return rc;
+    }
+
     for (i = 0; i < n; i++) {
-        ydev_out_info oi;
-        int64_t until;
-        int got = 0, rc;
-        rc = ydev_out_pulse(&g_out, 1, (int64_t)(width_s * 1e9 + 0.5));
-        ydev_out_last(&g_out, &oi);
-        if (rc != YDEV_OK) { fprintf(stderr, "out_latency: pulse %d: error %d\n", i, rc); missed++; continue; }
-        until = oi.t_before + 100000000;
-        while (yrt_now_ns() < until && got < 2) {
-            yrt_event r[16];
-            int k, m = yrt_ring_drain(&g_edges, r, 16);
-            for (k = 0; k < m; k++) {
-                int64_t t = (int64_t)r[k].t_ns;
-                if (t < oi.t_before - 5000000) continue;
-                if (got == 0) {
-                    g_lat[nl++] = (double)(t - oi.t_before) / 1e9;
-                    g_unc[nu++] = (double)r[k].aux * 1e-6;
-                    g_wid[nw] = (double)t;
-                    got = 1;
-                } else if (got == 1) {
-                    g_wid[nw] = ((double)t - g_wid[nw]) / 1e9;
-                    nw++;
-                    got = 2;
-                }
-            }
-            if (m == 0) (void)yrt_sleep_ns(200000);
+        double l = 0.0, u = 0.0, w = -1.0;
+        int got = pulse_once(1, width_s, &l, &u, &w);
+        if (got == 1) {
+            g_lat[nl++] = l;
+            g_unc[nu++] = u;
+            if (w >= 0.0) g_wid[nw++] = w;
+        } else {
+            missed++;
         }
-        if (!got) missed++;
-        (void)yrt_sleep_ns((int64_t)(50e6 + 100e6 * (double)rand() / (double)RAND_MAX));
     }
     ydev_get_stats(&g_out, &ost);
     if (!self) ydev_get_stats(&g_in, &ist); else ist = ost;
