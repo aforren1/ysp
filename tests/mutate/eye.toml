@@ -753,25 +753,25 @@ replace = """    u.u32[1] = op == YEYE__OP_NOTIFY ? YEYE_CMD_NOTIFY : YEYE_CMD_C
 
 [[mutant]]
 id = "eye-79"
-name = "tracker_mode not read while RUNNING"
+name = "eyelink_mode not read while RUNNING"
 test = "eye"
-why = "v0.7.0: yeye_stats.tracker_mode keeps the mode of the connect; a recording started later does not show."
-find = """        e->st.tracker_mode = be->mode ? be->mode(e) : -1;
+why = "v0.7.0: yeye_stats.eyelink_mode keeps the mode of the connect; a recording started later does not show."
+find = """        e->st.eyelink_mode = be->mode ? be->mode(e) : -1;
         if (e->record == YEYE_RECORD_ON"""
 replace = """        if (e->record == YEYE_RECORD_ON"""
 
 [[mutant]]
 id = "eye-80"
-name = "tracker_mode kept after the close"
+name = "eyelink_mode kept after the close"
 test = "eye"
 why = "v0.7.0: a closed tracker has no mode; the last one read would look current."
-find = """    e->st.tracker_mode = -1;
+find = """    e->st.eyelink_mode = -1;
     yeye__set_state(e, YEYE_CLOSED, YEYE_WHY_STOP);"""
 replace = """    yeye__set_state(e, YEYE_CLOSED, YEYE_WHY_STOP);"""
 
 [[mutant]]
 id = "eye-81"
-name = "desc.restore read after eye.h's own command"
+name = "desc.eyelink_restore read after eye.h's own command"
 test = "eye"
 why = "v0.7.0: the core's read after the connect sees the screen_pixel_coords eye.h just sent, not the tracker's own value."
 find = """    /* before any command of ours: the tracker's own values */
@@ -781,7 +781,7 @@ replace = ""
 
 [[mutant]]
 id = "eye-82"
-name = "desc.restore read again at a reconnect"
+name = "desc.eyelink_restore read again at a reconnect"
 test = "eye"
 why = "v0.7.0: after a reconnect the tracker holds this session's settings; a second read would restore them."
 find = """    if (e->rs_saved || e->conn_saved || e->rs_n == 0) return;"""
@@ -837,12 +837,12 @@ id = "eye-88"
 name = "a value too long for a command kept"
 test = "eye"
 why = "v0.7.0: \"name = value\" past 240 characters would be cut and written back wrong."
-find = """        if (rc == YEYE_OK && (strlen(r) >= YEYE_VALUE_MAX || strlen(e->rs_name[k]) + 3 + strlen(r) >= YEYE_TEXT_MAX))"""
-replace = """        if (rc == YEYE_OK && strlen(r) >= YEYE_VALUE_MAX)"""
+find = """        if (rc == YEYE_OK && (strlen(r) >= YEYE_EYELINK_VALUE_MAX || strlen(e->rs_name[k]) + 3 + strlen(r) >= YEYE_TEXT_MAX))"""
+replace = """        if (rc == YEYE_OK && strlen(r) >= YEYE_EYELINK_VALUE_MAX)"""
 
 [[mutant]]
 id = "eye-89"
-name = "yeye_saved() before the first connect read"
+name = "yeye_eyelink_saved() before the first connect read"
 test = "eye"
 why = "v0.7.0: zeros would read as a successful empty value."
 find = """    if (!e->rs_saved) rc = YEYE_ERR_STATE;
@@ -851,7 +851,7 @@ replace = """    {"""
 
 [[mutant]]
 id = "eye-90"
-name = "desc.restore's names not checked"
+name = "desc.eyelink_restore's names not checked"
 test = "eye"
 why = "v0.7.0: \"sample rate\" would go out as a read of another variable."
 find = """                     s[i] == '_';
@@ -861,7 +861,7 @@ replace = """                     s[i] == '_' || s[i] == ' ';
 
 [[mutant]]
 id = "eye-91"
-name = "desc.restore on a backend without reads"
+name = "desc.eyelink_restore on a backend without reads"
 test = "eye"
 why = "v0.7.0: Pupil Core would take the list and never read or restore it."
 find = """    if (e->rs_n > 0 && desc->backend != YEYE_BACKEND_EYELINK && desc->backend != YEYE_BACKEND_MOUSE)"""
@@ -3217,7 +3217,7 @@ id = "pupil-54"
 name = "a notification's payload size not bounded"
 test = "mouse"
 why = "v0.7.0: the bound is the API's, documented; without it a payload of 1025 to 1184 bytes is taken."
-find = '''    if (n > YEYE_NOTIFY_MAX || (n && !payload)) {'''
+find = '''    if (n > YEYE_PUPIL_CORE_NOTIFY_MAX || (n && !payload)) {'''
 replace = '''    if (n && !payload) {'''
 
 [[mutant]]
@@ -3316,7 +3316,7 @@ replace = '''            ok = n <= YEYE_TEXT_MAX;
 
 [[mutant]]
 id = "eye-100"
-name = "an empty line ends desc.restore and desc.commands"
+name = "an empty line ends desc.eyelink_restore and desc.commands"
 test = "eye"
 why = "v0.7.0: a list written with a blank line, or with a newline first, would lose the entries after it in silence."
 find = '''    while (s[i] == '\n') i++;

@@ -1385,7 +1385,12 @@ no number of its own until 2.0.0 (group 4, below): `'version'` returned the
 header's. The adaptive MEX functions and `ysp_trials` had none either
 until 2.0.0 (group 3, below).
 
-`ysp-eye` is 0.6.0 (2026-12-15: the header's v0.6.0, `cal_shown()`;
+`ysp-eye` is 0.8.0 (2026-12-16: the header's v0.8.0; a method or
+argument that works on one backend has the backend in its name, as the
+header's call: `eyelink_read()`, `eyelink_saved()`, `pupil_core_notify()`,
+`eyelink_restore=`, `stats()["eyelink_mode"]`; 0.7.0's names are gone).
+0.7.0 (2026-12-16: the header's v0.7.0, variable reads, save and restore,
+notifications, `commands=`). 0.6.0 (2026-12-15: the header's v0.6.0, `cal_shown()`;
 the fourth number goes away with the header's move). 0.5.1.3 (2026-12-15: binding change 3, a wait that the
 exit's close ends does not return). 0.5.1.2 (2026-12-15: binding change 2, the CPython 3.11
 floor, `cam_feed` reads the frame in place). 0.5.1.1 (2026-12-15: the
@@ -1401,7 +1406,11 @@ binding change 1: `Kind`, `EventType`, `EventFlag` and `Tier` are
 members only, the flat constants and the `*_name` functions and fields
 removed, the stub `ysp-stubs/eye.pyi`; 0.2.0 was the header's,
 2026-12-13: `info()["serial"]`, the mouse emulation's backend, `mouse=`
-and `mouse_feed()`). `ysp_eye('version')` returns 2.3.0 (2026-12-15: `'cal_shown'`; 2.2.0, 2026-12-14: backend `'webcam'`,
+and `mouse_feed()`). `ysp_eye('version')` returns 3.0.0 (2026-12-16: `'eyelink_read'`,
+`'eyelink_saved'`, `'pupil_core_notify'`, the open field
+`eyelink_restore`, `stats.eyelink_mode`; the major number moved because
+2.4.0's commands and field are renamed; 2.4.0, the same day: the
+header's v0.7.0 calls and the open field `commands`; 2.3.0, 2026-12-15: `'cal_shown'`; 2.2.0, 2026-12-14: backend `'webcam'`,
 the open field `cam`, `'cam_feed'`, `'cam_lost'` and `'cam_stats'`; 2.1.0,
 the same day: the input sets' names from the shared tables, which add `'user'` to `Kind` in
 `'constants'`; 2.0.0, the same day:

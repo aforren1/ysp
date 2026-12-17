@@ -144,7 +144,7 @@ int main(void) {
             g_api.set_option(&g_prof, "gaze", "commands", "[\"a = 1\", \"b = 2\"]", err, sizeof err) != YRIG_OK ||
             g_api.set_option(&g_prof, "gaze", "restore", "[\"sample_rate\"]", err, sizeof err) != YRIG_OK ||
             g_glue.eye_desc(&g_prof, "gaze", &e, err, sizeof err) != YRIG_OK || !e.commands || strcmp(e.commands, "a = 1\nb = 2") != 0 ||
-            !e.restore || strcmp(e.restore, "sample_rate") != 0 || sizeof g_prof.role[0].eye.commands != 1024 ||
+            !e.eyelink_restore || strcmp(e.eyelink_restore, "sample_rate") != 0 || sizeof g_prof.role[0].eye.commands != 1024 ||
             sizeof g_prof.role[0].eye.restore != 512 || g_api.hash(&g_prof, hash) != YRIG_OK)
             return 11;
         if (!g_api.remove(&g_prof, "gaze")) return 11;

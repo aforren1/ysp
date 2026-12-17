@@ -16,7 +16,7 @@ function test_mex_rigfile()
     addpath(here);
     [bv, hv] = ysp_rigfile('version');
     fprintf('ysp_rigfile %s (ysp/rigfile.h %s)\n', bv, hv);
-    check(strcmp(bv, '2.5.0'), 'version');
+    check(strcmp(bv, '3.0.0'), 'version');
 
     % ---- names in ----
     p = ysp_rigfile('new', 'booth-2');
@@ -119,9 +119,9 @@ function test_mex_rigfile()
           ~isempty(strfind(ysp_rigfile('text', ep), '"restore": ["sample_rate"]')) && ~strcmp(ysp_rigfile('hash', ep), h0), ...
           'lists: set from a cell and from JSON, read as cell rows, a new hash');
     gd = ysp_rigfile('desc', ep, 'gaze');
-    check(isequal(gd.commands, g.eye.commands) && isequal(gd.restore, {'sample_rate'}), 'lists: in the desc');
+    check(isequal(gd.commands, g.eye.commands) && isequal(gd.eyelink_restore, {'sample_rate'}), 'lists: in the desc');
     nd = ysp_rigfile('desc', ep, 'neon');
-    check(~isfield(nd, 'commands') && ~isfield(nd, 'restore'), 'lists: not in a desc without them');
+    check(~isfield(nd, 'commands') && ~isfield(nd, 'eyelink_restore'), 'lists: not in a desc without them');
     expect_error('ysp_rigfile:format', @() ysp_rigfile('set_option', ep, 'neon', 'commands', {'x'}));
     expect_error('ysp_rigfile:format', @() ysp_rigfile('set_option', ep, 'gaze', 'restore', {'sample rate'}));
     expect_error('ysp_rigfile:format', @() ysp_rigfile('set_option', ep, 'gaze', 'commands', {}));
@@ -132,7 +132,7 @@ function test_mex_rigfile()
         gd.no_elevate = true;
         gh = ysp_eye('open', gd);
         check(ysp_eye('wait_running', gh, 3), 'ysp_eye: the role with lists RUNNING: %s', ysp_eye('error', gh));
-        [~, names] = ysp_eye('saved', gh);
+        [~, names] = ysp_eye('eyelink_saved', gh);
         check(isequal(names, {'sample_rate'}), 'ysp_eye: the restore list saved');
         ysp_eye('close', gh);
     end

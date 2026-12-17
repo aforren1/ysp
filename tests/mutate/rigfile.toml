@@ -1990,8 +1990,8 @@ id = "rig-229"
 name = "the glue drops restore"
 test = "rig"
 why = "The tracker saves and restores nothing although the rig names the variables (v0.11.0)."
-find = '''    d->restore = r->eye.restore[0] ? r->eye.restore : NULL;'''
-replace = '''    d->restore = NULL;'''
+find = '''    d->eyelink_restore = r->eye.restore[0] ? r->eye.restore : NULL;'''
+replace = '''    d->eyelink_restore = NULL;'''
 
 [[mutant]]
 id = "rig-230"
@@ -2000,3 +2000,11 @@ test = "rig"
 why = "A desc reused from another role's open keeps that role's commands, which go to this tracker (v0.11.0)."
 find = '''    d->commands = r->eye.commands[0] ? r->eye.commands : NULL;'''
 replace = '''    if (r->eye.commands[0]) d->commands = r->eye.commands;'''
+
+[[mutant]]
+id = "rig-231"
+name = "the lists' ysp/eye.h gate one minor too high"
+test = "rig"
+why = "With ysp/eye.h v0.8.0 the glue refuses every role with commands or restore, although eye.h takes them (v0.11.1)."
+find = '''#if YEYE_VERSION_MAJOR > 0 || YEYE_VERSION_MINOR >= 8'''
+replace = '''#if YEYE_VERSION_MAJOR > 0 || YEYE_VERSION_MINOR >= 9'''

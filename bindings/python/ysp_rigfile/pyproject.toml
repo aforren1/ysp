@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ysp-rigfile"
-version = "0.11.0.0"  # ysp/rigfile.h v0.11.0 (commands and restore lists), binding change 0: role()["eye"] and desc() carry them; on 0.10.1 (a quote binds in any key the load takes), 0: the bind message; on 0.10.0 (lsl keys: ysp/net.h 0.4.0's rule), binding change 0: the bind message; on 0.9.0, 1: the CPython 3.11 floor (0.8.0.2 on its branch); 0: ysp/rigfile.h v0.9.0, binding change 0: role()["eye"]["edf"] (on 0.8.0, 1: desc() of a webcam role with cam=; 0: mouse and webcam families; on 0.7.0, 2: a source's kind may be Kind.user(n); 1: enums as members only, desc() for eye and dpx roles, the stub); tests/test_rigfile.py checks it against __version__
+version = "0.11.1.0"  # ysp/rigfile.h v0.11.1 (sets ysp/eye.h 0.8.0's desc.eyelink_restore), binding change 0: desc() of an eyelink role gives eyelink_restore= (ysp-eye 0.8.0), role()["eye"]["restore"] unchanged; on 0.11.0 (commands and restore lists), 0: role()["eye"] and desc() carry them; on 0.10.1 (a quote binds in any key the load takes), 0: the bind message; on 0.10.0 (lsl keys: ysp/net.h 0.4.0's rule), binding change 0: the bind message; on 0.9.0, 1: the CPython 3.11 floor (0.8.0.2 on its branch); 0: ysp/rigfile.h v0.9.0, binding change 0: role()["eye"]["edf"] (on 0.8.0, 1: desc() of a webcam role with cam=; 0: mouse and webcam families; on 0.7.0, 2: a source's kind may be Kind.user(n); 1: enums as members only, desc() for eye and dpx roles, the stub); tests/test_rigfile.py checks it against __version__
 description = "The rig profile: the device of each role, loopback results, viewing geometry"
 readme = "README.md"
 requires-python = ">=3.11"

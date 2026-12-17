@@ -108,7 +108,7 @@ int main(void) {
         char v[32];
         int a = cmd_at(F, "calibration_type = HV5"), b = cmd_at(F, "heuristic_filter = 1 2");
         CHECK(a >= 0 && b == a + 1);
-        CHECK(yeye_saved(&g_e, 0, v, sizeof v) == YEYE_OK);
+        CHECK(yeye_eyelink_saved(&g_e, 0, v, sizeof v) == YEYE_OK);
         snprintf(err, sizeof err, "sample_rate = %s", v);
         CHECK(yeye_command(&g_e, "sample_rate = 250", NULL, 0, YRT_S(1)) == YEYE_OK);
         yeye_close(&g_e);

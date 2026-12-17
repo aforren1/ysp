@@ -258,12 +258,12 @@ def core_compare(log, out, sc):
             at.setdefault(key, i)
         check("nope_at_connect" in at and at.get("notify.start_plugin", 1 << 30) < at.get("c", -1) < at["nope_at_connect"],
               "core normal: desc.commands not sent in order after start_plugin")
-        # yeye_notify() (eye.h v0.7.0): the subject merged before the caller's pairs
+        # yeye_pupil_core_notify() (eye.h v0.7.0): the subject merged before the caller's pairs
         got = {r["topic"]: r["payload"] for r in mlog if r.get("kind") == "notify"}
         check(got.get("notify.ysp.test") == {"subject": "ysp.test", "label": "go", "n": 3} and
               got.get("notify.ysp.empty") == {"subject": "ysp.empty"} and "notify.ysp.queued" in got and
               not any(t.startswith("notify.ysp.bad") or t.startswith("notify.ysp bad") for t in got),
-              "core normal: yeye_notify() payloads %s" % {t: p for t, p in got.items() if t.startswith("notify.ysp")})
+              "core normal: yeye_pupil_core_notify() payloads %s" % {t: p for t, p in got.items() if t.startswith("notify.ysp")})
     if sc == "negative":
         devs = [r["dev"] for r in S]
         check(devs and min(devs) < 0 < max(devs), "core negative: the device time did not cross 0")

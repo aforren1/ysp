@@ -466,7 +466,7 @@ static int ey_opt_s(PyObject* o, const char* what, int flags, int64_t* out) {
 /* The MOUSE knobs from a dict (yeye_mouse_desc's fields; the times in
  * seconds). An unknown key is an error: a misspelled knob would otherwise
  * run with its default. The header checks the ranges. */
-/* A list of strings for the desc (restore, commands): one string, a line
+/* A list of strings for the desc (eyelink_restore, commands): one string, a line
  * each, as the header takes them. An entry that is empty or holds a line
  * break would shift the header's numbering, so it is refused here; the
  * rest is the header's to check, and its error names the entry. */
@@ -682,7 +682,7 @@ static int Tracker_init(PyObject* self, PyObject* args, PyObject* kwds) {
 static int tracker_open(TrackerObject* t, PyObject* args, PyObject* kwds, PyObject** cam_keep) {
     static char* kw[] = { "backend", "address", "port", "role", "device", "lib_path", "dummy", "screen",
                           "gaze_events", "stream", "queue", "clock", "msg_offset", "probe", "max_width", "retry",
-                          "silent", "poll", "no_elevate", "neon_tcp", "fake", "serial", "mouse", "cam", "restore",
+                          "silent", "poll", "no_elevate", "neon_tcp", "fake", "serial", "mouse", "cam", "eyelink_restore",
                           "commands", NULL };
     PyObject *backend_o, *screen_o = NULL, *clock_o = NULL, *msg_o = NULL, *probe_o = NULL, *mw_o = NULL,
              *retry_o = NULL, *silent_o = NULL, *poll_o = NULL, *mouse_o = NULL, *cam_o = NULL, *restore_o = NULL,
@@ -747,7 +747,7 @@ static int tracker_open(TrackerObject* t, PyObject* args, PyObject* kwds, PyObje
     d.no_elevate = no_elevate ? true : false;
     d.neon_tcp = neon_tcp ? true : false;
     d.serial = serial;
-    if (ey_strlist(restore_o, "restore", rs_buf, &d.restore) < 0 ||
+    if (ey_strlist(restore_o, "eyelink_restore", rs_buf, &d.eyelink_restore) < 0 ||
         ey_strlist(commands_o, "commands", cc_buf, &d.commands) < 0)
         return -1;
     if (screen_o && screen_o != Py_None) {
@@ -1266,7 +1266,7 @@ static PyObject* Tracker_command(PyObject* self, PyObject* args, PyObject* kwds)
     return PyUnicode_DecodeUTF8(reply, (Py_ssize_t)strlen(reply), "replace");
 }
 
-static PyObject* Tracker_read(PyObject* self, PyObject* args, PyObject* kwds) {
+static PyObject* Tracker_eyelink_read(PyObject* self, PyObject* args, PyObject* kwds) {
     static char* kw[] = { "name", "timeout", NULL };
     TrackerObject* t = TR(self);
     const char* name;
@@ -1278,25 +1278,25 @@ static PyObject* Tracker_read(PyObject* self, PyObject* args, PyObject* kwds) {
     if (t_o && t_o != Py_None && ey_seconds(t_o, "timeout", 0, &timeout) < 0) return NULL;
     if (tr_enter(t) < 0) return NULL;
     Py_BEGIN_ALLOW_THREADS
-    rc = yeye_read(t->b->e, name, reply, sizeof reply, timeout);
+    rc = yeye_eyelink_read(t->b->e, name, reply, sizeof reply, timeout);
     Py_END_ALLOW_THREADS
     tr_leave(t);
-    if (rc < 0) return ey_rc(t, rc, "read");
+    if (rc < 0) return ey_rc(t, rc, "eyelink_read");
     if (timeout == 0) Py_RETURN_NONE;
     return PyUnicode_DecodeUTF8(reply, (Py_ssize_t)strlen(reply), "replace");
 }
 
-static PyObject* Tracker_saved(PyObject* self, PyObject* Py_UNUSED(a)) {
+static PyObject* Tracker_eyelink_saved(PyObject* self, PyObject* Py_UNUSED(a)) {
     TrackerObject* t = TR(self);
     PyObject* d;
-    char value[YEYE_VALUE_MAX];
+    char value[YEYE_EYELINK_VALUE_MAX];
     int k, n, rc = YEYE_OK;
     if (tr_enter(t) < 0) return NULL;
     n = t->b->e->rs_n;
     d = PyDict_New();
     for (k = 0; d && k < n; k++) {
         PyObject* v;
-        rc = yeye_saved(t->b->e, k, value, sizeof value);
+        rc = yeye_eyelink_saved(t->b->e, k, value, sizeof value);
         if (rc == YEYE_ERR_STATE) break;
         v = rc == YEYE_OK ? PyUnicode_DecodeUTF8(value, (Py_ssize_t)strlen(value), "replace") : (Py_INCREF(Py_None), Py_None);
         if (!v || PyDict_SetItemString(d, t->b->e->rs_name[k], v) < 0) Py_CLEAR(d);
@@ -1305,12 +1305,12 @@ static PyObject* Tracker_saved(PyObject* self, PyObject* Py_UNUSED(a)) {
     tr_leave(t);
     if (rc == YEYE_ERR_STATE) {
         Py_XDECREF(d);
-        return ey_fail(EyError, YEYE_ERR_STATE, "saved: the first connect has not read them yet");
+        return ey_fail(EyError, YEYE_ERR_STATE, "eyelink_saved: the first connect has not read them yet");
     }
     return d;
 }
 
-static PyObject* Tracker_notify(PyObject* self, PyObject* args, PyObject* kwds) {
+static PyObject* Tracker_pupil_core_notify(PyObject* self, PyObject* args, PyObject* kwds) {
     static char* kw[] = { "subject", "payload", "timeout", NULL };
     TrackerObject* t = TR(self);
     const char* subject;
@@ -1333,11 +1333,11 @@ static PyObject* Tracker_notify(PyObject* self, PyObject* args, PyObject* kwds) 
         return NULL;
     }
     Py_BEGIN_ALLOW_THREADS
-    rc = yeye_notify(t->b->e, subject, have ? view.buf : NULL, have ? (size_t)view.len : 0, timeout);
+    rc = yeye_pupil_core_notify(t->b->e, subject, have ? view.buf : NULL, have ? (size_t)view.len : 0, timeout);
     Py_END_ALLOW_THREADS
     tr_leave(t);
     if (have) PyBuffer_Release(&view);
-    if (rc < 0) return ey_rc(t, rc, "notify");
+    if (rc < 0) return ey_rc(t, rc, "pupil_core_notify");
     Py_RETURN_NONE;
 }
 
@@ -1549,7 +1549,7 @@ static PyObject* Tracker_stats(PyObject* self, PyObject* Py_UNUSED(a)) {
                         "queued", (unsigned long long)qn, "queue_events", (unsigned long long)qev,
                         "queue_dropped", (unsigned long long)qdrop, "queue_max_used", (unsigned long long)qmax,
                         "queue_capacity", (unsigned long)q->cap, "stream_capacity", (unsigned long)t->b->stream_n,
-                        "stream_pending", (unsigned long)yeb_stream_pending(t->b), "tracker_mode", s.tracker_mode,
+                        "stream_pending", (unsigned long)yeb_stream_pending(t->b), "eyelink_mode", s.eyelink_mode,
                         "commands_failed", s.commands_failed);
     return out;
 }
@@ -1697,24 +1697,24 @@ static PyMethodDef Tracker_methods[] = {
       "command($self, /, text, timeout=1.0)\n--\n\n"
       "A raw command and the tracker's reply. timeout 0 queues it and returns None. Raises Error (code "
       "ErrorCode.TRACKER) when the tracker refuses it." },
-    { "read", EY_FN(Tracker_read), EY_KW,
-      "read($self, /, name, timeout=1.0)\n--\n\n"
+    { "eyelink_read", EY_FN(Tracker_eyelink_read), EY_KW,
+      "eyelink_read($self, /, name, timeout=1.0)\n--\n\n"
       "EyeLink: the value of the tracker's variable name ('sample_rate', 'screen_pixel_coords') as the tracker "
       "writes it, for example '0.000000,0.000000,1919.000000,1079.000000'. timeout 0 queues it and returns None "
       "(the record has the reply). Raises Error (ErrorCode.TRACKER: the tracker does not know the name; NA: "
       "another backend or the library's simulation; ARG: empty, over 240 characters, a space, '=' or a control "
       "character)." },
-    { "notify", EY_FN(Tracker_notify), EY_KW,
-      "notify($self, /, subject, payload=None, timeout=1.0)\n--\n\n"
+    { "pupil_core_notify", EY_FN(Tracker_pupil_core_notify), EY_KW,
+      "pupil_core_notify($self, /, subject, payload=None, timeout=1.0)\n--\n\n"
       "Pupil Core: a notification through Pupil Remote, topic 'notify.<subject>'. payload: the other keys as one "
       "msgpack map (bytes, for example msgpack.packb({'name': 'Annotation_Capture'}, use_bin_type=True)), at most "
       "1024 bytes; eye.h writes 'subject'. timeout 0 queues it. Raises Error (ARG: a subject other than 1 "
       "to 127 letters, digits, '.', '_' or '-', or a payload that is not one map of string keys, or has 'subject' "
       "or 'topic'; NA: EyeLink, Neon, the webcam; TRACKER: Capture did not forward it). The mouse emulation "
       "logs it and ignores it." },
-    { "saved", Tracker_saved, METH_NOARGS,
-      "saved($self, /)\n--\n\n"
-      "EyeLink: what the first connect read for each name of restore=, before any command: a dict of name to "
+    { "eyelink_saved", Tracker_eyelink_saved, METH_NOARGS,
+      "eyelink_saved($self, /)\n--\n\n"
+      "EyeLink: what the first connect read for each name of eyelink_restore=, before any command: a dict of name to "
       "value, None for a name the tracker refused, did not answer, or whose value is too long to write back (the "
       "COMMAND record says which). close() writes each value back. Raises Error (ErrorCode.STATE) before the "
       "first connect has read them." },
@@ -1792,7 +1792,7 @@ static PyType_Slot Tracker_slots[] = {
                         "dummy=False, screen=None, gaze_events=False, stream=16384, queue=4096, "
                         "clock=Clock.BRACKET, msg_offset=MsgOffset.TEXT, probe=None, max_width=None, retry=None, "
                         "silent=None, poll=None, no_elevate=False, neon_tcp=False, fake=False, serial=None, "
-                        "mouse=None, cam=None, restore=None, commands=None)\n--\n\n"
+                        "mouse=None, cam=None, eyelink_restore=None, commands=None)\n--\n\n"
                         "An eye tracker (ysp/eye.h). backend: a Backend (MOUSE: the emulation, gaze from "
                         "mouse_feed()). serial (Neon): the module serial to accept; another unit, at a connect or "
                         "a reconnect, ends the tracker State.FAILED before any sample. Returns while the reader "
@@ -1804,9 +1804,9 @@ static PyType_Slot Tracker_slots[] = {
                         "settings (model_dir, max_w, max_h, threads, settle, capture, ppd, lambda, max_rows, "
                         "image_mode, cpus a collection of CPU numbers, workers; times in seconds; 0 or absent: the "
                         "default); lib_path is ONNX Runtime's library, else $YSP_ONNXRUNTIME_PATH, else the "
-                        "platform's names; model_dir else $YSP_EYE_CAM_MODELS. restore (EyeLink; MOUSE takes it "
-                        "and saves nothing): up to 16 variable names that the first connect reads before any "
-                        "command and close() writes back (saved()). commands (EyeLink, Core; MOUSE logs and ignores "
+                        "platform's names; model_dir else $YSP_EYE_CAM_MODELS. eyelink_restore (EyeLink; MOUSE "
+                        "takes it and saves nothing): up to 16 variable names that the first connect reads before "
+                        "any command and close() writes back (eyelink_saved()). commands (EyeLink, Core; MOUSE logs and ignores "
                         "them): up to 16 commands sent at each connect after the header's own; a refused one is "
                         "logged and counted in stats()['commands_failed'], and the connect goes on." },
     { Py_tp_new, (void*)PyType_GenericNew },

@@ -3201,7 +3201,7 @@ static void check_edf(void) {
 }
 
 /* v0.11.0: the lists commands (eyelink, pupil_core) and restore
- * (eyelink), as ysp/eye.h's desc.commands and desc.restore take them. */
+ * (eyelink), as ysp/eye.h's desc.commands and desc.eyelink_restore take them. */
 #define LS_CMDS "\"commands\": [\"calibration_type = HV5\", \"sample_rate = 500\"],\n"
 #define LS_RS "\"restore\": [\"sample_rate\", \"screen_pixel_coords\"]\n"
 #define LS_REFUSE(cmds, says) ED_REFUSE("\"max_width_s\": 0.002\n", "\"max_width_s\": 0.002, \"commands\": " cmds "\n", says)
@@ -3232,9 +3232,9 @@ static void check_lists(void) {
     r = ROLE(&g_q, "eye");
     CHECK(r->eye.commands[0] == '\0' && r->eye.restore[0] == '\0');
     memset(&d, 0, sizeof d);
-    d.commands = d.restore = "stale";
+    d.commands = d.eyelink_restore = "stale";
     CHECK_I(yrig_eye_desc(&g_q, "eye", &d, g_err, sizeof g_err), YRIG_OK);
-    CHECK(d.commands == NULL && d.restore == NULL);
+    CHECK(d.commands == NULL && d.eyelink_restore == NULL);
 
     /* read, written in their canonical place, a hash of their own */
     CHECK(subst(t, EYEDPX, "        \"max_width_s\": 0.002\n",
@@ -3254,11 +3254,11 @@ static void check_lists(void) {
     /* the glue: pointers into the profile, NULL off the roles that state none */
     memset(&d, 0, sizeof d);
     CHECK_I(yrig_eye_desc(&g_q, "eye", &d, g_err, sizeof g_err), YRIG_OK);
-    CHECK(d.commands == r->eye.commands && d.restore == r->eye.restore);
+    CHECK(d.commands == r->eye.commands && d.eyelink_restore == r->eye.restore);
     CHECK_I(yrig_eye_desc(&g_q, "core", &d, g_err, sizeof g_err), YRIG_OK);
-    CHECK(d.commands == ROLE(&g_q, "core")->eye.commands && d.restore == NULL);
+    CHECK(d.commands == ROLE(&g_q, "core")->eye.commands && d.eyelink_restore == NULL);
     CHECK_I(yrig_eye_desc(&g_q, "neon", &d, g_err, sizeof g_err), YRIG_OK);
-    CHECK(d.commands == NULL && d.restore == NULL);
+    CHECK(d.commands == NULL && d.eyelink_restore == NULL);
 
     /* the limits ysp/eye.h's yeye_open() has: 16 of each; 240-byte
      * commands; 63-byte names; the buffers, 1023 and 511 bytes joined */
