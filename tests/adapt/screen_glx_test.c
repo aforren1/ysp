@@ -23,7 +23,24 @@
  *      before the injection, and with the per-event tier ysp/input.h gives
  *      its `which` (XTEST's are 0, the core pointer's: tier 3); the
  *      stamps' spread is printed (ysp/input.h's Linux mouse bounds).
- *   5. With vblank_mode=0 in the environment, open() refuses.
+ *   5. With vblank_mode=0 in the environment, open() refuses. A thread
+ *      pushes into the input bridge all the while, as a device's reader
+ *      does (v0.22.0): its first push that gets in is held inside the
+ *      doorbell until the failed open's close shuts the gate, then 20 ms
+ *      more, and SDL's events must still be up then (the close waits for
+ *      it before SDL quits). After the close, pushes return
+ *      YSCR_ERR_CLOSED and store nothing.
+ *  13. Last (v0.22.0): an SDL event watch closes a 320 x 200 window when
+ *      a doorbell passes, so the close runs inside yscr_push_input(). That
+ *      is unsupported and refused at entry: the window stays open and
+ *      shows frames, yscr_error() says so, close_refused counts it, and
+ *      the owner's close then quits SDL's video. Then, after another
+ *      refused close, another thread's push is held 1.5 s inside while
+ *      the owner closes (yscr_error() keeps both messages): the close
+ *      waits the 1 s bound and keeps SDL up (sdl_kept 1). An event pushed
+ *      into the kept SDL's queue is gone after the next open (the first
+ *      screen up flushes it); one pushed after that session is seen in
+ *      the next (the flush is once).
  *   6. In an 800 x 600 window (the Present copy path): depth 1, so 60
  *      frames each show on the next vblank, tier 2.
  *   7. desc.x11_override_redirect: the fullscreen window is
@@ -59,7 +76,10 @@
  *      the left button, and the move. With the focus moved to the root
  *      window, 5 more clicks give nothing. The describe line's raw_mice=
  *      counts at least the 40 reports, 10 dropped without the focus and
- *      no SYN_DROPPED (v0.18.0). Skipped like part 11.
+ *      no SYN_DROPPED (v0.18.0). Then (v0.22.0) an SDL event watch
+ *      closes the screen on the reader's push, on the reader's thread:
+ *      refused, the screen and the reader stay, and the owner's close
+ *      stops the reader. Skipped like part 11.
  *
  *   0. With no display (v0.18.0): on SIM, yscr_event_input_at() gives an
  *      SDL event the caller's time, and desc.keep_synthetic keeps a pen's
@@ -71,6 +91,11 @@
  * not open is a failure: open() refuses on purpose when Present's events
  * or clock are not what it measured, and a fault there looks the same.
  */
+/* Part 5's doorbell: the header's own, but with g_hold set the first
+ * push holds inside it (see part 5) */
+static volatile int g_hold, g_held, g_down_inside, g_hold_long;
+static int test_bell(int seq);
+#define YSCR__DOORBELL(seq) test_bell(seq)
 #define YSP_SCREEN_IMPLEMENTATION
 #include "ysp/screen.h"
 
@@ -82,6 +107,7 @@
 #include <sys/ioctl.h>
 #include <sys/wait.h>
 #include <linux/uinput.h>
+#include <pthread.h>
 
 static int g_failures = 0;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "screen_glx_test: FAIL line %d: %s\n", __LINE__, #c); g_failures++; } } while (0)
@@ -102,6 +128,80 @@ static void on_flip(void* ctx, const yscr_record* r, const yscr_trigger_result* 
     if (r->path == YSCR_PATH_INDEPENDENT) s->independent++;
     if (r->tier == YSCR_TIER_1) s->tier1++;
     if (r->onset > now - 1000000000LL && r->onset <= now + 2000000LL) s->on_clock++;
+}
+
+static int test_bell(int seq) {
+    SDL_Event ev;
+    if (!yscr__in.type) return 0;
+    if (__atomic_exchange_n(&g_hold_long, 0, __ATOMIC_SEQ_CST)) {
+        /* part 13: a push held 1.5 s inside (a caller's watch that blocks,
+         * here before SDL's lock, so the close's window events pass) */
+        __atomic_store_n(&g_held, 1, __ATOMIC_SEQ_CST);
+        yrt_sleep_ns(YRT_MS(1500));
+    }
+    if (__atomic_exchange_n(&g_hold, 0, __ATOMIC_SEQ_CST)) {
+        int64_t end = (int64_t)yrt_now_ns() + YRT_S(3);
+        g_held = 1;
+        while (__atomic_load_n(&yscr__in.up, __ATOMIC_SEQ_CST) > 0 && (int64_t)yrt_now_ns() < end) yrt_sleep_ns(YRT_US(100));
+        yrt_sleep_ns(YRT_MS(20));
+        if (!SDL_WasInit(SDL_INIT_EVENTS)) {   /* SDL quit under this push */
+            g_down_inside = 1;
+            return 0;
+        }
+    }
+    memset(&ev, 0, sizeof ev);
+    ev.type = yscr__in.type;
+    ev.user.code = seq;
+    return SDL_PushEvent(&ev) ? 1 : 0;
+}
+
+static volatile int g_push_stop, g_push_ok, g_push_closed;
+
+/* Part 13: an SDL event watch that closes the screen when a doorbell
+ * passes, from inside yscr_push_input() */
+static yscr_screen* volatile g_close_in_watch;
+static volatile int g_watch_closed, g_watch_off_main;
+static pthread_t g_main_thread;
+
+/* ud non-NULL: only on another thread than main (part 12's reader) */
+static bool SDLCALL close_watch(void* ud, SDL_Event* ev) {
+    int off_main = !pthread_equal(pthread_self(), g_main_thread);
+    if (ud && !off_main) return true;
+    if (g_close_in_watch && ev->type == yscr_input_event_type()) {
+        yscr_screen* sc = g_close_in_watch;
+        g_close_in_watch = NULL;
+        yscr_close(sc);
+        g_watch_off_main = off_main;
+        __atomic_store_n(&g_watch_closed, 1, __ATOMIC_SEQ_CST);
+    }
+    return true;
+}
+
+static void* push_once(void* arg) {
+    yin_event e;
+    (void)arg;
+    memset(&e, 0, sizeof e);
+    e.kind = YIN_KIND_BOX;
+    (void)yscr_push_input(&e);
+    return NULL;
+}
+
+static void* pusher(void* arg) {
+    (void)arg;
+    while (!__atomic_load_n(&g_push_stop, __ATOMIC_SEQ_CST)) {
+        yin_event e;
+        int rc;
+        memset(&e, 0, sizeof e);
+        e.t = (int64_t)yrt_now_ns();
+        e.kind = YIN_KIND_BOX;
+        e.type = YIN_PRESS;
+        e.control = 1;
+        rc = yscr_push_input(&e);
+        if (rc == YSCR_OK) g_push_ok++;
+        else if (rc == YSCR_ERR_CLOSED) g_push_closed++;
+        yrt_sleep_ns(YRT_US(200));
+    }
+    return NULL;
 }
 
 static int open_glx(yscr_screen* s) {
@@ -576,7 +676,42 @@ static void part12(void) {
         CHECK(r != NULL);
         CHECK(rep_n >= 40 && nodes >= 1 && unf >= 10 && syn == 0);
     }
+    {   /* v0.22.0: a watch closes the screen on the reader's push, on the
+         * reader's thread (unsupported): refused, the screen and the reader
+         * stay, then the owner's close stops the reader */
+        yscr_input_stats st0, st1;
+        int k;
+        yscr_get_input_stats(&st0);
+        g_watch_closed = 0;
+        g_close_in_watch = &scr;
+        CHECK(SDL_AddEventWatch(close_watch, (void*)1));
+        for (k = 0; k < 100 && !__atomic_load_n(&g_watch_closed, __ATOMIC_SEQ_CST); k++) {
+            yscr_frame f;
+            SDL_Event ev;
+            int64_t t_ev;
+            if (k % 10 == 0) {
+                uinput_ev(m, EV_REL, REL_X, 1);
+                uinput_ev(m, EV_SYN, SYN_REPORT, 0);
+            }
+            if (yscr_begin(&scr, &f) != YSCR_OK) break;
+            while (yscr_poll(&scr, &ev, &t_ev)) { }
+            clear(&scr);
+            yscr_flip(&scr);
+        }
+        SDL_RemoveEventWatch(close_watch, (void*)1);
+        g_close_in_watch = NULL;
+        yscr_get_input_stats(&st1);
+        printf("raw mice: a close on the reader's thread: %s, %s, the screen %s, reader users %d; \"%s\"\n",
+               g_watch_closed ? "ran" : "did not run", g_watch_off_main ? "off main" : "on main",
+               yscr_is_open(&scr) ? "open" : "closed", (int)yscr__lm.users, yscr_error(&scr));
+        CHECK(g_watch_closed == 1 && g_watch_off_main == 1);
+        CHECK(yscr_is_open(&scr));
+        CHECK(yscr__lm.users == 1);
+        CHECK(st1.close_refused == st0.close_refused + 1);
+        CHECK(strstr(yscr_error(&scr), "close: refused") != NULL);
+    }
     yscr_close(&scr);
+    CHECK(yscr__lm.users == 0);
     ioctl(m, UI_DEV_DESTROY);
     close(m);
     printf("raw mice: %d clicks injected, %d presses, %d with the kernel's time, %d with SDL's id %u, %d moves, "
@@ -902,6 +1037,7 @@ int main(int argc, char** argv) {
     const char* dsp = getenv("DISPLAY");
     if (argc == 3 && !strcmp(argv[1], "--panic-child")) return panic_child(atoi(argv[2]));
     if (argc == 2 && !strcmp(argv[1], "--screen1-child")) return screen1_child();
+    g_main_thread = pthread_self();
     part0();
     if (!dsp || !dsp[0]) {
         printf("screen_glx_test: SKIP (no DISPLAY)%s\n", g_failures ? "; part 0 FAILED" : "");
@@ -1038,11 +1174,172 @@ int main(int argc, char** argv) {
     /* Mesa reads vblank_mode when a display's driver screen is made, and
      * open() makes its own display connection. */
     setenv("vblank_mode", "0", 1);
-    memset(&scr, 0, sizeof scr);
-    CHECK(!open_glx(&scr));
-    CHECK(strstr(yscr_error(&scr), "swap interval") != NULL);
-    if (yscr_is_open(&scr)) yscr_close(&scr);
+    {
+        pthread_t th;
+        yscr_input_stats st0, st1;
+        yin_event e;
+        /* the open's SDL is the only one, so its close quits SDL's events */
+        CHECK(SDL_WasInit(SDL_INIT_EVENTS) == 0);
+        g_hold = 1;
+        CHECK(pthread_create(&th, NULL, pusher, NULL) == 0);
+        yrt_sleep_ns(YRT_MS(5));
+        memset(&scr, 0, sizeof scr);
+        CHECK(!open_glx(&scr));
+        CHECK(strstr(yscr_error(&scr), "swap interval") != NULL);
+        if (yscr_is_open(&scr)) yscr_close(&scr);
+        yrt_sleep_ns(YRT_MS(5));
+        __atomic_store_n(&g_push_stop, 1, __ATOMIC_SEQ_CST);
+        pthread_join(th, NULL);
+        yscr_get_input_stats(&st0);
+        memset(&e, 0, sizeof e);
+        e.kind = YIN_KIND_BOX;
+        CHECK(yscr_push_input(&e) == YSCR_ERR_CLOSED);
+        yscr_get_input_stats(&st1);
+        printf("failed open with a pusher: %d pushes in, %d refused closed, one held %s, SDL %s under it\n",
+               g_push_ok, g_push_closed, g_held ? "yes" : "no", g_down_inside ? "quit" : "did not quit");
+        CHECK(g_held == 1);
+        CHECK(g_down_inside == 0);
+        CHECK(g_push_ok >= 1);
+        CHECK(g_push_closed >= 2);
+        CHECK(st1.stored == st0.stored);
+    }
     unsetenv("vblank_mode");
+
+    {   /* part 13: a close from inside a push (an event watch): refused,
+         * the screen stays */
+        static yscr_screen sc;
+        yscr_desc d;
+        yscr_input_stats st0, st;
+        yin_event e;
+        int64_t t0, took;
+        int k, frames = 0;
+        memset(&d, 0, sizeof d);
+        d.backend = YSCR_BACKEND_GLX_OML;
+        d.windowed = true;
+        d.window_w = 320;
+        d.window_h = 200;
+        memset(&sc, 0, sizeof sc);
+        yscr_get_input_stats(&st0);
+        CHECK(yscr_open(&sc, &d));
+        if (yscr_is_open(&sc)) {
+            CHECK(SDL_AddEventWatch(close_watch, NULL));
+            g_watch_closed = 0;
+            g_close_in_watch = &sc;
+            memset(&e, 0, sizeof e);
+            e.kind = YIN_KIND_BOX;
+            t0 = (int64_t)yrt_now_ns();
+            CHECK(yscr_push_input(&e) == YSCR_OK);
+            took = (int64_t)yrt_now_ns() - t0;
+            SDL_RemoveEventWatch(close_watch, NULL);
+            yscr_get_input_stats(&st);
+            for (k = 0; k < 5; k++) {
+                yscr_frame fr;
+                SDL_Event ev;
+                int64_t t_ev;
+                if (yscr_begin(&sc, &fr) != YSCR_OK) break;
+                while (yscr_poll(&sc, &ev, &t_ev)) { }
+                clear(&sc);
+                if (yscr_flip(&sc) == YSCR_OK) frames++;
+            }
+            printf("close from inside a push: refused in %.3f ms, the screen %s, %d of 5 frames after, "
+                   "close_refused %u; \"%s\"\n", (double)took / 1e6, yscr_is_open(&sc) ? "open" : "closed", frames,
+                   st.close_refused - st0.close_refused, yscr_error(&sc));
+            CHECK(g_watch_closed == 1);
+            CHECK(yscr_is_open(&sc));
+            CHECK(frames == 5);
+            CHECK(st.close_refused == st0.close_refused + 1);
+            CHECK(strstr(yscr_error(&sc), "close: refused") != NULL);
+            yscr_close(&sc);
+            yscr_get_input_stats(&st);
+            printf("  the owner's close: the screen %s, SDL's video %s, sdl_kept %u\n",
+                   yscr_is_open(&sc) ? "open" : "closed", SDL_WasInit(SDL_INIT_VIDEO) ? "up" : "down", st.sdl_kept);
+            CHECK(!yscr_is_open(&sc));
+            CHECK(SDL_WasInit(SDL_INIT_VIDEO) == 0);
+            CHECK(st.sdl_kept == st0.sdl_kept);
+            CHECK(yscr_push_input(&e) == YSCR_ERR_CLOSED);
+        }
+    }
+
+    {   /* part 13, then: a push held 1.5 s inside while the owner closes.
+         * Last: SDL stays up to the process's end after it */
+        static yscr_screen sc;
+        yscr_desc d;
+        yscr_input_stats st0, st;
+        pthread_t th;
+        int64_t t0, took;
+        memset(&d, 0, sizeof d);
+        d.backend = YSCR_BACKEND_GLX_OML;
+        d.windowed = true;
+        d.window_w = 320;
+        d.window_h = 200;
+        memset(&sc, 0, sizeof sc);
+        yscr_get_input_stats(&st0);
+        CHECK(yscr_open(&sc, &d));
+        if (yscr_is_open(&sc)) {
+            yin_event e;
+            /* first a refused close (its message must stay ahead of the
+             * kept SDL's) */
+            memset(&e, 0, sizeof e);
+            e.kind = YIN_KIND_BOX;
+            CHECK(SDL_AddEventWatch(close_watch, NULL));
+            g_watch_closed = 0;
+            g_close_in_watch = &sc;
+            CHECK(yscr_push_input(&e) == YSCR_OK);
+            SDL_RemoveEventWatch(close_watch, NULL);
+            CHECK(g_watch_closed == 1 && yscr_is_open(&sc));
+            g_held = 0;
+            g_hold_long = 1;
+            CHECK(pthread_create(&th, NULL, push_once, NULL) == 0);
+            t0 = (int64_t)yrt_now_ns();
+            while (__atomic_load_n(&g_held, __ATOMIC_SEQ_CST) == 0 && (int64_t)yrt_now_ns() - t0 < YRT_S(3))
+                yrt_sleep_ns(YRT_MS(1));
+            CHECK(g_held == 1);   /* the push got in */
+            t0 = (int64_t)yrt_now_ns();
+            yscr_close(&sc);
+            took = (int64_t)yrt_now_ns() - t0;
+            pthread_join(th, NULL);
+            yscr_get_input_stats(&st);
+            printf("a push held inside: the close took %.1f ms, sdl_kept %u, SDL's events %s; \"%s\"\n",
+                   (double)took / 1e6, st.sdl_kept - st0.sdl_kept, SDL_WasInit(SDL_INIT_EVENTS) ? "up" : "down",
+                   yscr_error(&sc));
+            CHECK(took >= YRT_MS(1000) && took < YRT_MS(1500));
+            CHECK(st.sdl_kept == st0.sdl_kept + 1);
+            CHECK(SDL_WasInit(SDL_INIT_EVENTS) != 0);
+            CHECK(strstr(yscr_error(&sc), "close: refused") != NULL);
+            CHECK(strstr(yscr_error(&sc), "after 1 s") != NULL);
+        } else CHECK(0);
+        if (SDL_WasInit(SDL_INIT_EVENTS)) {   /* SDL kept: its queue at the next two opens */
+            Uint32 type = SDL_RegisterEvents(1);
+            int n_seen[2] = { 0, 0 }, k, round;
+            CHECK(type != 0);
+            for (round = 0; round < 2; round++) {
+                SDL_Event mark;
+                memset(&mark, 0, sizeof mark);
+                mark.type = type;
+                CHECK(SDL_PushEvent(&mark));
+                memset(&sc, 0, sizeof sc);
+                CHECK(yscr_open(&sc, &d));
+                if (!yscr_is_open(&sc)) break;
+                for (k = 0; k < 10; k++) {
+                    yscr_frame fr;
+                    SDL_Event ev;
+                    int64_t t_ev;
+                    if (yscr_begin(&sc, &fr) != YSCR_OK) break;
+                    while (yscr_poll(&sc, &ev, &t_ev)) if (ev.type == type) n_seen[round]++;
+                    clear(&sc);
+                    yscr_flip(&sc);
+                }
+                t0 = (int64_t)yrt_now_ns();
+                yscr_close(&sc);
+                took = (int64_t)yrt_now_ns() - t0;
+                printf("after the kept SDL, session %d: an event pushed before its open seen %d times; the close "
+                       "took %.1f ms\n", round + 1, n_seen[round], (double)took / 1e6);
+                CHECK(took < YRT_MS(500));
+            }
+            CHECK(n_seen[0] == 0);   /* flushed: the last session's */
+            CHECK(n_seen[1] == 1);   /* the flush is once */
+        }
+    }
 
     if (g_failures) return 1;
     printf("screen_glx_test: all checks passed\n");

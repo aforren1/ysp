@@ -50,9 +50,18 @@ Cases (--only takes one name):
                             the tracker's file (EDF) copied into the data
                             set with its SHA-256 in session.json; then
                             its response on the VPixx role: each trial
-                            answered by the fake's button; then Shift+Esc
-                            in the middle (devices_abort): exit 3, and
-                            the file still copied
+                            answered by the fake's button, rt_s the
+                            press minus the flip record's onset to the
+                            ns; then Shift+Esc in the middle
+                            (devices_abort): exit 3, and the file still
+                            copied; then devices_badopen
+  devices_resp              the second part of devices only
+  devices_badopen           the last part of devices only: the devices'
+                            definition with vblank_mode=0, so the
+                            screen's open fails while the fake VPixx
+                            device's reader pushes into the input bridge
+                            (a press every 4 ms): 5 runs, each exit 1
+                            with the screen's message
   gaze                      the gaze example (signal_spec.md 15.5) on the
                             mouse emulation, a uinput absolute pointer
                             on a path: each fixation, the end position,
@@ -1262,7 +1271,21 @@ def case_devices_resp(ctx):
     definition's buttons): the fake's red button (DIN 0, control 1, "left")
     goes down every 0.7 s, so each 1 s window has a press. Each trial's
     response is "left" at the time of a press row of events.csv, and its
-    code goes out on the same device."""
+    code goes out on the same device.
+
+    rt_s counts from the flip record's onset (`<from>_onset_s`, onset_src
+    1), not from the `onset` row of events.csv: that row is the timeline's
+    landing, the plan. GLX_OML's onsets are whole microseconds (UST) and
+    the plan is the vsync model's, so the two differ by the model's error:
+    -0.84 to +1.16 us over 4 runs of 16 trials on the i5-14500 desktop
+    (2026-12-17), and the old 1 us check against the landing failed one
+    trial in 2 of those runs. Both columns carry exact ns, so the check
+    is exact. A second, coarse check does not use the flip record: the
+    onset is within half a frame of the planned landing, so a wrong frame
+    taken for both columns is caught. The press is the right one: min_rt
+    <= rt_s < the window's duration, and no press row in [onset + min_rt,
+    the press) of that trial. The fake's period is set to its 700 ms
+    default (YSP_FAKE_PRESS_EVERY_MS), so each window holds one press."""
     print("== devices_resp", flush=True)
     lib = os.path.join(ctx.bin, "player", "player_fake_devices.so")
     if not os.path.exists(lib):
@@ -1286,8 +1309,9 @@ def case_devices_resp(ctx):
     plan = timing_plan(trials, events, frames, frm, duration)
     for tr in plan:
         tr["_duration"] = duration
-    old = {k: os.environ.get(k) for k in ("YSP_DPX_PATH",)}
+    old = {k: os.environ.get(k) for k in ("YSP_DPX_PATH", "YSP_FAKE_PRESS_EVERY_MS")}
     os.environ["YSP_DPX_PATH"] = lib
+    os.environ["YSP_FAKE_PRESS_EVERY_MS"] = "700"
     try:
         # silent_every 1: no key from the participant, the fake presses
         rc, d, sent, out = run_real(ctx, "devices_resp", pack, plan, rig, extra=ctx.odd_extra, silent_every=1)
@@ -1303,23 +1327,101 @@ def case_devices_resp(ctx):
     rows = read_csv(os.path.join(d, "trials.csv"))
     ev = read_csv(os.path.join(d, "events.csv"))
     presses = [ns(e["t_s"]) for e in ev if e["kind"] == "box" and e["role"] == "trig" and e["type"] == "1" and e["control"] == "1"]
-    onset = {e["trial_index"]: ns(e["t_s"]) for e in ev if e["kind"] == "onset" and e["stimulus"] == frm}
     resp = {e["trial_index"]: e for e in ev if e["kind"] == "response"}
+    # the planned landing, independent of the flip record: a wrong frame
+    # taken for both rt_s and <from>_onset_s is a whole frame off it
+    landing = {e["trial_index"]: ns(e["t_s"]) for e in ev if e["kind"] == "onset" and e["stimulus"] == frm}
+    fr = [ns(f["onset_s"]) for f in read_csv(os.path.join(d, "frames.csv")) if f["onset_s"]]
+    gaps = sorted(b - a for a, b in zip(fr, fr[1:]) if b > a)
+    period = gaps[len(gaps) // 2] if gaps else 16666667
     check(len(rows) == len(plan), "devices_resp: %d rows, %d trials" % (len(rows), len(plan)))
     exact = 0
+    off = []
+    min_ns = int(round(min_rt * 1e9))
+    dur_ns = int(round(duration * 1e9))
     for row in rows:
         ti = row["trial_index"]
         if not check(row["response"] == "left", "devices_resp: trial %s response %r" % (ti, row["response"])):
             continue
         t = ns(resp[ti]["t_s"]) if ti in resp else None
         check(t is not None and t in presses, "devices_resp: trial %s's response at %s is no press row" % (ti, t))
-        if t is not None and ti in onset:
-            exact += abs((t - onset[ti]) - ns(row["rt_s"])) <= 1000
+        on = row.get(frm + "_onset_s", "")
+        check(on != "" and row["onset_src"] == "1", "devices_resp: trial %s: %s_onset_s %r, onset_src %r (1: the flip record)" %
+              (ti, frm, on, row["onset_src"]))
+        if t is not None and on != "":
+            exact += (t - ns(on)) == ns(row["rt_s"])
+            rt = ns(row["rt_s"])
+            check(min_ns <= rt and (dur_ns <= 0 or rt < dur_ns),
+                  "devices_resp: trial %s rt_s %s outside [%s, %s) s" % (ti, row["rt_s"], min_rt, duration))
+            first = ns(on) + min_ns
+            early = [p for p in presses if first <= p < t]
+            check(not early, "devices_resp: trial %s: a press %s ns before the response, after onset + min_rt" %
+                  (ti, [t - p for p in early]))
+        if on != "" and ti in landing:
+            off.append(ns(on) - landing[ti])
         check(row["trig_failed"] == "0", "devices_resp: trial %s trig_failed %s" % (ti, row["trig_failed"]))
     check(exact == len(rows), "devices_resp: rt_s is the press minus the onset in %d of %d trials" % (exact, len(rows)))
+    check(len(off) == len(rows) and all(2 * abs(x) < period for x in off),
+          "devices_resp: %s_onset_s minus the planned landing, ns, not all under half a frame (%d ns): %s" % (frm, period, off))
     codes = [e for e in ev if e["kind"] == "out" and e["role"] == "trig" and not int(e["flags"]) & 0x20]
     check(sorted(int(e["code"]) for e in codes) == [101] * len(rows), "devices_resp: response codes %s" % [e["code"] for e in codes])
-    print("  devices_resp: %d trials answered by the fake's button, %d press rows" % (len(rows), len(presses)), flush=True)
+    rts = [float(r["rt_s"]) for r in rows if r["rt_s"]]
+    print("  devices_resp: %d trials answered by the fake's button, %d press rows; rt_s %.3f to %.3f s, window [%g, %g) s" %
+          (len(rows), len(presses), min(rts or [0]), max(rts or [0]), min_rt, duration), flush=True)
+
+
+def case_devices_badopen(ctx, runs=5):
+    """devices' definition and rig with vblank_mode=0, so the screen's open
+    fails after SDL's video is up (GLX_OML refuses swap interval 0). The
+    fake VPixx device opens before the screen, and with its button pressed
+    every 4 ms (YSP_FAKE_PRESS_EVERY_MS) its reader pushes into the input
+    bridge while the open fails and SDL quits (ysp/screen.h 0.22.0's
+    gate). Counted once with a temporary counter in the header: 56 to 71
+    pushes got in during each open, and 11 or 12 were refused CLOSED.
+    Each run: exit 1 with the screen's message, in under 20 s. The race
+    itself is too narrow to show here: 60 runs with screen.h 0.21.0 and
+    a press every 1 ms all ended with exit 1. test_screen_glx part 5
+    checks the gate's wait itself."""
+    name = "devices_badopen"
+    print("== %s" % name, flush=True)
+    lib = os.path.join(ctx.bin, "player", "player_fake_devices.so")
+    if not os.path.exists(lib):
+        print("  %s: SKIP, no %s" % (name, lib), flush=True)
+        return
+
+    def edit(dd):
+        dd["devices"]["trig"].update({"family": ["dpx"], "direction": "both", "buttons": {"1": "left", "2": "right"}})
+        dd["devices"]["eye"] = {"direction": "both", "family": ["eyelink"], "required": True}
+    pack, dd = oddball_variant(ctx, name, edit)
+    rig = make_rig(ctx, name)
+    with open(rig) as f:
+        prof = json.load(f)
+    prof["roles"]["trig"] = {"family": "dpx", "key": "dpx:"}
+    prof["roles"]["eye"] = {"family": "eyelink", "key": "eyelink:100.1.1.1"}
+    with open(rig, "w", newline="\n") as f:
+        json.dump(prof, f, indent=2, sort_keys=True)
+        f.write("\n")
+    cfg = os.path.join(ctx.out, "config")
+    os.makedirs(cfg, mode=0o700, exist_ok=True)
+    env = dict(os.environ, XDG_CONFIG_HOME=cfg, YSP_DPX_PATH=lib, YSP_EYELINK_PATH=lib, vblank_mode="0", YSP_FAKE_PRESS_EVERY_MS="4")
+    took = []
+    for i in range(runs):
+        d = os.path.join(ctx.out, name + "_real")
+        shutil.rmtree(d, ignore_errors=True)
+        cmd = [ctx.player, pack, "--out", d, "--seed", "11", "--field", "participant=1", "--rig", rig] + list(ctx.odd_extra)
+        if ctx.windowed:
+            cmd += ["--windowed"]
+        t0 = time.monotonic()
+        try:
+            r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env, timeout=20)
+        except subprocess.TimeoutExpired:
+            check(False, "%s: run %d did not end in 20 s" % (name, i))
+            return
+        took.append(time.monotonic() - t0)
+        if not check(r.returncode == 1 and "the screen:" in r.stdout and "swap interval" in r.stdout,
+                     "%s: run %d: exit %s; %s" % (name, i, r.returncode, r.stdout.strip().replace("\n", " | ")[-300:])):
+            return
+    print("  %s: %d runs, each exit 1 with the screen's message, %.2f to %.2f s" % (name, runs, min(took), max(took)), flush=True)
 
 
 def case_alloc(ctx):
@@ -1990,7 +2092,7 @@ def main():
     cases = ["rdk", "afc2", "stroop", "oddball", "noafter", "lost", "rule", "rule2", "lateread", "fewer", "maxfires", "abort", "panic", "refuse", "alloc",
              "signals", "signals_examples", "livecap", "devices", "gaze"] + sorted(GAZE_COST)
     for c in cases:
-        if a.only and c != a.only:
+        if a.only and c != a.only and not (a.only in ("devices_resp", "devices_badopen") and c == "devices"):
             continue
         if c in ("abort", "panic"):
             case_abort(ctx, c)
@@ -2023,10 +2125,15 @@ def main():
         elif c in GAZE_COST:
             if a.only == c:   # a measurement: by name only
                 case_gaze_cost(ctx, c)
+        elif c == "devices" and a.only == "devices_resp":
+            case_devices_resp(ctx)
+        elif c == "devices" and a.only == "devices_badopen":
+            case_devices_badopen(ctx)
         elif c == "devices":
             case_devices(ctx)
             case_devices_resp(ctx)
             case_devices(ctx, abort_after=4)
+            case_devices_badopen(ctx)
         else:
             case_example(ctx, c)
     print("%d failures" % fails)
