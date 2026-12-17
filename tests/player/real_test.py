@@ -50,9 +50,12 @@ Cases (--only takes one name):
                             the tracker's file (EDF) copied into the data
                             set with its SHA-256 in session.json; then
                             its response on the VPixx role: each trial
-                            answered by the fake's button; then Shift+Esc
-                            in the middle (devices_abort): exit 3, and
-                            the file still copied
+                            answered by the fake's button, rt_s the
+                            press minus the flip record's onset to the
+                            ns; then Shift+Esc in the middle
+                            (devices_abort): exit 3, and the file still
+                            copied
+  devices_resp              the second part of devices only
   gaze                      the gaze example (signal_spec.md 15.5) on the
                             mouse emulation, a uinput absolute pointer
                             on a path: each fixation, the end position,
@@ -1262,7 +1265,16 @@ def case_devices_resp(ctx):
     definition's buttons): the fake's red button (DIN 0, control 1, "left")
     goes down every 0.7 s, so each 1 s window has a press. Each trial's
     response is "left" at the time of a press row of events.csv, and its
-    code goes out on the same device."""
+    code goes out on the same device.
+
+    rt_s counts from the flip record's onset (`<from>_onset_s`, onset_src
+    1), not from the `onset` row of events.csv: that row is the timeline's
+    landing, the plan. GLX_OML's onsets are whole microseconds (UST) and
+    the plan is the vsync model's, so the two differ by the model's error:
+    -0.84 to +1.16 us over 4 runs of 16 trials on the i5-14500 desktop
+    (2026-12-17), and the old 1 us check against the landing failed one
+    trial in 2 of those runs. Both columns carry exact ns, so the check
+    is exact."""
     print("== devices_resp", flush=True)
     lib = os.path.join(ctx.bin, "player", "player_fake_devices.so")
     if not os.path.exists(lib):
@@ -1303,7 +1315,6 @@ def case_devices_resp(ctx):
     rows = read_csv(os.path.join(d, "trials.csv"))
     ev = read_csv(os.path.join(d, "events.csv"))
     presses = [ns(e["t_s"]) for e in ev if e["kind"] == "box" and e["role"] == "trig" and e["type"] == "1" and e["control"] == "1"]
-    onset = {e["trial_index"]: ns(e["t_s"]) for e in ev if e["kind"] == "onset" and e["stimulus"] == frm}
     resp = {e["trial_index"]: e for e in ev if e["kind"] == "response"}
     check(len(rows) == len(plan), "devices_resp: %d rows, %d trials" % (len(rows), len(plan)))
     exact = 0
@@ -1313,8 +1324,11 @@ def case_devices_resp(ctx):
             continue
         t = ns(resp[ti]["t_s"]) if ti in resp else None
         check(t is not None and t in presses, "devices_resp: trial %s's response at %s is no press row" % (ti, t))
-        if t is not None and ti in onset:
-            exact += abs((t - onset[ti]) - ns(row["rt_s"])) <= 1000
+        on = row.get(frm + "_onset_s", "")
+        check(on != "" and row["onset_src"] == "1", "devices_resp: trial %s: %s_onset_s %r, onset_src %r (1: the flip record)" %
+              (ti, frm, on, row["onset_src"]))
+        if t is not None and on != "":
+            exact += (t - ns(on)) == ns(row["rt_s"])
         check(row["trig_failed"] == "0", "devices_resp: trial %s trig_failed %s" % (ti, row["trig_failed"]))
     check(exact == len(rows), "devices_resp: rt_s is the press minus the onset in %d of %d trials" % (exact, len(rows)))
     codes = [e for e in ev if e["kind"] == "out" and e["role"] == "trig" and not int(e["flags"]) & 0x20]
@@ -1990,7 +2004,7 @@ def main():
     cases = ["rdk", "afc2", "stroop", "oddball", "noafter", "lost", "rule", "rule2", "lateread", "fewer", "maxfires", "abort", "panic", "refuse", "alloc",
              "signals", "signals_examples", "livecap", "devices", "gaze"] + sorted(GAZE_COST)
     for c in cases:
-        if a.only and c != a.only:
+        if a.only and c != a.only and not (a.only == "devices_resp" and c == "devices"):
             continue
         if c in ("abort", "panic"):
             case_abort(ctx, c)
@@ -2023,6 +2037,8 @@ def main():
         elif c in GAZE_COST:
             if a.only == c:   # a measurement: by name only
                 case_gaze_cost(ctx, c)
+        elif c == "devices" and a.only == "devices_resp":
+            case_devices_resp(ctx)
         elif c == "devices":
             case_devices(ctx)
             case_devices_resp(ctx)
