@@ -246,12 +246,10 @@ jobs:
           rig="$RUNNER_TEMP/rig"
           expect 0 "$bin/device_out_latency" --sim --n 20 --warmup 1 --file "$RUNNER_TEMP/out_latency.txt" --store --rig-dir "$rig"
           # A role rebound from a BioSemi keeps no 8 ms pulse_s: the rig's width
-          # would win over every later box's. The profile is edited by hand, as
-          # no tool sets pulse_s for a biosemi role without a run.
+          # would win over every later box's. --pulse sets it without a run.
           expect 0 "$bin/rigfile_profile" --dir "$rig" --rig wid --new "width"
           expect 0 "$bin/rigfile_profile" --dir "$rig" --rig wid --bind trig biosemi serial:0403:6001:B1:
-          sed 's/"family": "biosemi",/"family": "biosemi", "pulse_s": 0.008,/' "$rig/wid.json" > "$rig/wid.tmp"
-          mv "$rig/wid.tmp" "$rig/wid.json"
+          expect 0 "$bin/rigfile_profile" --dir "$rig" --rig wid --pulse trig 0.008
           grep -q '"pulse_s": 0.008' "$rig/wid.json" || { echo "::error::the test profile has no pulse_s"; exit 1; }
           expect 0 "$bin/device_out_latency" --sim --n 5 --warmup 1 --file "$RUNNER_TEMP/ol_wid.txt" --store --rig-dir "$rig" --rig wid
           if grep -q pulse_s "$rig/wid.json"; then echo "::error::pulse_s kept after the role was rebound"; exit 1; fi
@@ -291,6 +289,20 @@ jobs:
           expect 0 "$bin/rigfile_profile" --dir "$rig" --rig eye --option io pixel_mode rgb
           expect 0 "$bin/rigfile_profile" --dir "$rig" --rig eye --option io rear true
           expect 0 "$bin/rigfile_profile" --dir "$rig" --rig eye --option io rear null
+          # A role's pulse_s (--pulse): the load's checks refuse a dpx width
+          # outside ysp/dpx.h's 100 ns to 4.294967295 s, any width on an eye
+          # tracker, 0 and no such role (1); a width that is not a number is
+          # a usage error (2); null removes it.
+          expect 0 "$bin/rigfile_profile" --dir "$rig" --rig eye --pulse io 0.002
+          expect 1 "$bin/rigfile_profile" --dir "$rig" --rig eye --pulse io 0.00000005
+          expect 1 "$bin/rigfile_profile" --dir "$rig" --rig eye --pulse io 4.3
+          expect 1 "$bin/rigfile_profile" --dir "$rig" --rig eye --pulse io 0
+          expect 1 "$bin/rigfile_profile" --dir "$rig" --rig eye --pulse gaze 0.002
+          expect 1 "$bin/rigfile_profile" --dir "$rig" --rig eye --pulse nope 0.002
+          expect 2 "$bin/rigfile_profile" --dir "$rig" --rig eye --pulse io 2ms
+          grep -q '"pulse_s": 0.002' "$rig/eye.json" || { echo "::error::--pulse wrote no pulse_s"; exit 1; }
+          expect 0 "$bin/rigfile_profile" --dir "$rig" --rig eye --pulse io null
+          if grep -q pulse_s "$rig/eye.json"; then echo "::error::--pulse null kept pulse_s"; exit 1; fi
           expect 1 "$bin/rigfile_profile" --dir "$rig" --rig eye --option neon clock sdk
           expect 1 "$bin/rigfile_profile" --dir "$rig" --rig eye --option io din '{"box": 3, "sync": 2, "active_low": 0}'
           expect 1 "$bin/rigfile_profile" --dir "$rig" --rig eye --option nope tcp true
@@ -339,6 +351,42 @@ jobs:
           expect 2 "$bin/eye_check"                    # no libeyelink_core
           # ysp/dpx.h loads libdpx at run time; CI has none: exit 2.
           expect 2 "$bin/dpx_info"
+
+      # The hand-test examples against the vendor libraries' fakes, which
+      # set their defaults when they load (tests/adapt/dpx_fake_lib.c,
+      # eye_fake_eyelink.c): dpx_info on a simulated DATAPixx3 (a pulse and
+      # its MARK record, the clock fit), eye_check on a simulated EyeLink
+      # (a save and restore, a connect command, a read and a refused one,
+      # the mode bits). About 3 s and 2 s.
+      - name: Examples on the vendor library fakes
+        shell: bash
+        run: |
+          set -u
+          if [ "$RUNNER_OS" = Windows ]; then bin=build/Release; else bin=build; fi
+          first() { for f in "$@"; do if [ -f "$f" ]; then echo "$f"; return 0; fi; done; echo "::error::none of $*" >&2; return 1; }
+          has() { grep -qF -- "$2" "$1" || { echo "::error::no line with '$2' in $1"; cat "$1"; exit 1; }; }
+          out="$RUNNER_TEMP/dpx_info.txt"
+          rc=0
+          YSP_DPX_PATH=$(first "$bin/dpx_fake.so" "$bin/dpx_fake.dll") "$bin/dpx_info" --seconds 3 --pulse > "$out" 2>&1 || rc=$?
+          cat "$out"
+          if [ "$rc" -ne 0 ]; then echo "::error::dpx_info exited $rc, expected 0"; exit 1; fi
+          has "$out" "open: DATAPixx3 rev 30"
+          has "$out" "marker: code 1, write at"
+          has "$out" "clock fit: ready"
+          out="$RUNNER_TEMP/eye_check.txt"
+          rc=0
+          YSP_EYELINK_PATH=$(first "$bin/eye_fake_eyelink.so" "$bin/eye_fake_eyelink.dylib" "$bin/eye_fake_eyelink.dll") \
+            "$bin/eye_check" --seconds 2 --restore sample_rate --restore calibration_type \
+            --command "sample_rate = 500" --read sample_rate --read no_such_variable > "$out" 2>&1 || rc=$?
+          cat "$out"
+          if [ "$rc" -ne 0 ]; then echo "::error::eye_check exited $rc, expected 0"; exit 1; fi
+          has "$out" 'saved sample_rate = "1000"'
+          has "$out" "saved calibration_type: the tracker refused or failed: Unknown Variable Name"
+          has "$out" "commands: 1 sent at the connect, commands_failed 0"
+          has "$out" 'read sample_rate = "500"'
+          has "$out" "read no_such_variable: the tracker refused or failed: Unknown Variable Name"
+          has "$out" "mode 0x4"
+          has "$out" "cmd sample_rate = 1000"
 
   # --------------------------------------------------------------------- #
   # Extra Linux toolchains and flag sets, one matrix entry each:           #

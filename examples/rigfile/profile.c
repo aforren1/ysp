@@ -32,6 +32,14 @@
  *       or din '{"box": 31, "sync": 256, "active_low": 31}' on a dpx role;
  *       baud 115200 on a serial box. VALUE is JSON, a bare word a string;
  *       null removes the option. The load's checks refuse a value (1).
+ *   rigfile_profile --pulse ROLE SECONDS [--rig NAME | --file PATH] [--dir DIR]
+ *       Sets the fixed pulse width of ROLE (pulse_s, docs/device.md), for
+ *       example 0.002; null removes it. The load's checks refuse a width
+ *       (1): above 0 and at most 10 s, 100 ns to 4.294967295 s on a dpx
+ *       role, and any width on a family without a pulse (lsl, eyelink,
+ *       pupil_neon, pupil_core, mouse, webcam). SECONDS is a JSON number,
+ *       rounded to the ns as the load rounds it; another word is a usage
+ *       error (2), before the role is looked up.
  *   rigfile_profile --view DISTANCE_MM WIDTH_MM WIDTH_PX [--rig NAME | --file PATH] [--dir DIR]
  *       Sets the viewing geometry (ysp/rigfile.h v0.5.0, VIEWING
  *       GEOMETRY): the eye to the screen's center, the lit image's width,
@@ -80,6 +88,7 @@ static void usage(void) {
                     "       rigfile_profile --new RIGNAME [--rig NAME | --file PATH] [--dir DIR]\n"
                     "       rigfile_profile --bind ROLE FAMILY KEY [--rig NAME | --file PATH] [--dir DIR]\n"
                     "       rigfile_profile --option ROLE NAME VALUE [--rig NAME | --file PATH] [--dir DIR]\n"
+                    "       rigfile_profile --pulse ROLE SECONDS|null [--rig NAME | --file PATH] [--dir DIR]\n"
                     "       rigfile_profile --view DISTANCE_MM WIDTH_MM WIDTH_PX [--rig NAME | --file PATH] [--dir DIR]\n"
                     "       rigfile_profile --signal ROLE UNITS PER_COUNT DEVICE [--rig NAME | --file PATH] [--dir DIR]\n"
                     "       rigfile_profile --eye-signal ROLE TRACKER EYE UNITS [--rig NAME | --file PATH] [--dir DIR]\n"
@@ -230,6 +239,7 @@ int main(int argc, char** argv) {
     const char* bind[3] = { NULL, NULL, NULL };
     const char* view[3] = { NULL, NULL, NULL };
     const char* opt[3] = { NULL, NULL, NULL };
+    const char* pulse[2] = { NULL, NULL };
     const char* sig[4] = { NULL, NULL, NULL, NULL };
     const char* esig[4] = { NULL, NULL, NULL, NULL };
     const char* unsig = NULL;
@@ -246,6 +256,7 @@ int main(int argc, char** argv) {
         else if (strcmp(a, "--new") == 0 && v) { new_rig = v; i++; }
         else if (strcmp(a, "--bind") == 0 && i + 3 < argc) { bind[0] = argv[i + 1]; bind[1] = argv[i + 2]; bind[2] = argv[i + 3]; i += 3; }
         else if (strcmp(a, "--option") == 0 && i + 3 < argc) { opt[0] = argv[i + 1]; opt[1] = argv[i + 2]; opt[2] = argv[i + 3]; i += 3; }
+        else if (strcmp(a, "--pulse") == 0 && i + 2 < argc) { pulse[0] = argv[i + 1]; pulse[1] = argv[i + 2]; i += 2; }
         else if (strcmp(a, "--view") == 0 && i + 3 < argc) { view[0] = argv[i + 1]; view[1] = argv[i + 2]; view[2] = argv[i + 3]; i += 3; }
         else if (strcmp(a, "--signal") == 0 && i + 4 < argc) {
             sig[0] = argv[i + 1]; sig[1] = argv[i + 2]; sig[2] = argv[i + 3]; sig[3] = argv[i + 4];
@@ -258,7 +269,7 @@ int main(int argc, char** argv) {
         else if (strcmp(a, "--unsignal") == 0 && v) { unsig = v; i++; }
         else { usage(); return 2; }
     }
-    changes = (bind[0] != NULL) + (opt[0] != NULL) + (view[0] != NULL) + (sig[0] != NULL) + (esig[0] != NULL) + (unsig != NULL);
+    changes = (bind[0] != NULL) + (opt[0] != NULL) + (pulse[0] != NULL) + (view[0] != NULL) + (sig[0] != NULL) + (esig[0] != NULL) + (unsig != NULL);
     if ((name && file) || (new_rig && changes) || changes > 1 || (do_list && (file || new_rig || changes))) {
         usage();
         return 2;
@@ -311,6 +322,29 @@ int main(int argc, char** argv) {
             fprintf(stderr, "rigfile_profile: --option: %s\n", err);
             return rc == YRIG_ERR_ARG ? 2 : 1;
         }
+    }
+    if (pulse[0]) {
+        yrig_role* r = yrig_find(&g_p, pulse[0]);
+        int clear = strcmp(pulse[1], "null") == 0, prc = YJS_OK;
+        int64_t ns = -1;
+        /* the reader's conversion (yjs_fixed(), to the nearest ns), so the
+         * width written is the width the next load reads */
+        if (!clear) prc = yjs_parse_fixed(pulse[1], strlen(pulse[1]), 9, &ns);
+        if (prc != YJS_OK && prc != YJS_ERR_RANGE) {
+            fprintf(stderr, "rigfile_profile: --pulse takes ROLE and SECONDS (a JSON number) or null\n");
+            return 2;
+        }
+        if (!r) {
+            fprintf(stderr, "rigfile_profile: the profile has no role \"%s\"\n", pulse[0]);
+            return 1;
+        }
+        /* in memory a negative width means none, which the writer leaves
+         * out; the save's read-back checks the rest (range, family, dpx) */
+        if (!clear && (prc != YJS_OK || ns <= 0)) {
+            fprintf(stderr, "rigfile_profile: roles.%s.pulse_s: %s is out of range\n", r->name, pulse[1]);
+            return 1;
+        }
+        r->pulse_ns = ns;
     }
     if (view[0]) {
         /* the same ranges as the file's, so a typo is refused here, not at the next load */

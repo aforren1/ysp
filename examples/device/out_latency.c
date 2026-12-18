@@ -9,8 +9,8 @@
  *                      [--warmup S] [--file PATH] [--walk]
  *       FAMILY is lines (a serial port's DTR, bit 0, and RTS, bit 1),
  *       line, triggerbox, biosemi, mmbts, mmbts-s (switch S), xid, or
- *       parallel (KEY "parallel:", "parallel:0x378" or
- *       "parallel:/dev/parport0"). KEY is a match key (ysp/device.h, MATCH
+ *       parallel (KEY "parallel:", "parallel:/dev/parport0" on Linux or
+ *       "parallel:0x378" on Windows). KEY is a match key (ysp/device.h, MATCH
  *       KEYS). --in is the line-protocol board (firmware/ysp_line/) whose
  *       input pin (YSP_PIN, default 2) takes the output's line, bit 0 of
  *       the code; without --in, the --out board is wired to itself (its

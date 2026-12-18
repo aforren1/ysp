@@ -530,9 +530,10 @@ if you have one. A divider or a level shifter for 5 V outputs.
 
    On Linux, ppdev gives each port its own device: the first is
    `/dev/parport0`, and a PCIe card is often `/dev/parport1`
-   (`ls /dev/parport*`). On Linux, a `parallel:0x<BASE>` key opens
-   `/dev/parport0`, not the base (device.h:1219-1233): use the device
-   path.
+   (`ls /dev/parport*`). On Linux, use the device path: ysp/device.h
+   refuses a `parallel:0x<BASE>` key and names the path form (v0.7.0).
+   If the open fails, the message gives the reason, for example
+   `open(/dev/parport1): Permission denied` (add the user to group `lp`).
 3. Check every data line in one run. Board A has one input, so the
    program asks you to move the wire. Connect data line 0 (bit 0) to
    board A's pin 2, through the divider for a 5 V output. Then run the
@@ -577,8 +578,9 @@ if you have one. A divider or a level shifter for 5 V outputs.
    For the parallel port, put `parallel` in the `trig` role's `family`
    list. The player opens a `parallel` role from version 0.21.0
    (player/lower.c, `pl_role_open()`; docs/player.md, "How-to: run a
-   session", step 4). On Linux, give the device path in the key
-   (`parallel:/dev/parport<N>`). For a check without the player, run
+   session", step 4). Give the key of step 2: the device path on Linux
+   (`parallel:/dev/parport<N>`), the base on Windows
+   (`parallel:0x<BASE>`). For a check without the player, run
    `build/linux/trial_eeg_triggers --reps 5`. It opens the profile's
    `trig` role and writes stimulus, response and end codes
    (examples/device/trial_eeg_triggers.c:1-29).
@@ -586,16 +588,17 @@ if you have one. A divider or a level shifter for 5 V outputs.
 After step 2, the role in `profile.json` has this form. `--store` writes
 the numbers. The form is that of tests/adapt/rigfile_test.c:147-160.
 For BioSemi and MMBT-S switch P, `--store` also writes `pulse_s` 0.008.
-For another family, add `pulse_s` with a text editor if the rig must fix
-a width; no tool sets it:
+For another family, if the rig must fix a width, run
+`build/linux/rigfile_profile --pulse trig 0.002` (`--pulse trig null`
+removes it):
 
 ```json
 "trig": {
   "family": "triggerbox",
   "key": "serial:0403:6001:<serial>:",
-  "pulse_s": 0.002,
   "latency": { "date": "<date>", "max_s": <max>, "median_s": <median>, "n": 200,
-               "p5_s": <p5>, "p95_s": <p95>, "sha256": "<file hash>" }
+               "p5_s": <p5>, "p95_s": <p95>, "sha256": "<file hash>" },
+  "pulse_s": 0.002
 }
 ```
 
@@ -1140,19 +1143,21 @@ on DOUT then records stray codes. Do step 8 after the run.
    build/linux/rigfile_profile --option io model <MODEL>
    build/linux/rigfile_profile --option io din '{"box": 255, "sync": 256, "active_low": 0}'
    build/linux/rigfile_profile --option io pixel_mode gb
+   build/linux/rigfile_profile --pulse io 0.002
    ```
-   Add `"pulse_s": 0.002` with a text editor (docs/device.md:520-521). The
-   role then has this form (checked with `rigfile_profile`):
+   A dpx pulse is 100 ns to 4.294967295 s: `--pulse` refuses another
+   width (exit 1). The role then has this form in the file (the tool
+   writes it; `rigfile_profile` checks it):
    ```json
    "io": {
      "family": "dpx",
      "key": "dpx:<SERIAL>",
-     "pulse_s": 0.002,
      "options": {
        "din": { "active_low": 0, "box": 255, "sync": 256 },
        "model": "<MODEL>",
        "pixel_mode": "gb"
-     }
+     },
+     "pulse_s": 0.002
    }
    ```
 5. Pixel Mode and the vsync trigger. Copy `tests/player/oddball/`. Put
@@ -1300,7 +1305,6 @@ These gaps do not stop a first run. They limit what a run can measure.
 | 2 | `screen_loopback` reads YBOX_PHOTO frames, not ysp_line, though docs/device.md offers it as another way | docs/device.md:294; screen_loopback.c:13-35 |
 | 2b | `audio_loopback --line` passes when it finds one click. audio.h:615 names a TTL option on `audio_loopback_latency` that does not exist | audio_loopback.c:703, 717; audio.h:615 |
 | 3 | `device_trigger_flip` runs on the simulated display only | trigger_flip.c:7-8 |
-| 3 | On Linux, a `parallel:0x<BASE>` key opens `/dev/parport0` through ppdev and does not use the base. Give the device path | device.h:1219-1233; parallel.h:867-880 |
 | 3 | `ftdi_latency_s` in the profile is stored but not given to the device layer | rigfile.h:2055, 2784 |
 | 4 | No program polls or times the status lines. `YBOX_PARALLEL` is output only | box.h:446 |
 | 5 | A StimTracker's light sensor cannot be checked against the display. `photodiode_check --family xid` opens the device as kind BOX, and the window test keeps only SYNC edges | photodiode_check.c:192, 254, 284 |

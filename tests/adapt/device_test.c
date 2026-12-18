@@ -216,7 +216,8 @@ static void b_hear(board* b, uint8_t c, int64_t t) {
 static void* t_open(void* user, const char* key, char* found, size_t cap) {
     board* b = (board*)user;
     int64_t t = now_fn(NULL);
-    if (b_gone(b, t) || !ydev_key_match(key, "serial:16C0:0483:SIM1:1-1")) return NULL;
+    if (b_gone(b, t)) { snprintf(found, cap, "SIM1 is unplugged"); return NULL; }  /* v0.7.0: the reason */
+    if (!ydev_key_match(key, "serial:16C0:0483:SIM1:1-1")) return NULL;
     if (b->opens > 0 && b->reset_on_return) { b->t0 = t; b->u0 = 0; }
     b->open = true;
     b->opens++;
@@ -676,6 +677,9 @@ static void test_thread_policy(void) {
         memset(&sp, 0, sizeof sp);
         sp.sched_priority = 1;
         if (pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp) != 0) _exit(5);
+        /* the child's own checks only: a failure the parent already counted
+         * must not fail this check too, or a mutant's summary names it */
+        g_failures = 0;
         g_sink_policy = -1;
         test_thread();
         _exit(g_failures ? 1 : g_sink_policy == SCHED_OTHER ? 0 : 2);
@@ -878,6 +882,63 @@ static void test_desc(void) {
 
 /* ydev_open() returns while OPENING; ydev_wait_running() waits for
  * RUNNING (v0.3.0). The v0.2 USAGE pulsed at once and lost that trigger. */
+/* v0.7.0: the serial transport's reason for a failed open reaches the
+ * wait's message. Before, it said only "did not run in time (state
+ * opening)": a missing port, a refused one and a key that matched nothing
+ * read the same. */
+static bool wait_says(const char* key, const char* want) {
+    ydev_desc d;
+    bool ok;
+    memset(&d, 0, sizeof d);
+    d.role = "resp";
+    d.family = YBOX_LINE;
+    d.key = key;
+    d.device = 1;
+    d.manual = true;
+    d.now = now_fn;
+    if (!ydev_open(&g_dev, &d)) return false;
+    ok = ydev_wait_running(&g_dev, YRT_S(1)) == YDEV_ERR_TIMEOUT &&
+         strstr(ydev_error(&g_dev), "did not run in time (state opening): ") != NULL &&
+         strstr(ydev_error(&g_dev), want) != NULL;
+    if (!ok) fprintf(stderr, "device_test: %s: \"%s\"\n", key, ydev_error(&g_dev));
+    ydev_close(&g_dev);
+    return ok;
+}
+
+static void test_open_reasons(void) {
+    CHECK(wait_says("port:ysp-device-test-no-such-port", "ysp-device-test-no-such-port"));
+    CHECK(wait_says("port:", "names no port"));
+    CHECK(wait_says("serial:FFFF:FFFE:ysp-device-test:", "no listed serial port matches the key"));
+    /* the port opened, then failed while the board was asked who it is */
+    board_init(YBOX_LINE, 0.0, 125000.0, 50000.0);
+    g_b.fail_next_read = true;
+    {
+        ydev_desc d = desc_for(YBOX_LINE);
+        CHECK(ydev_open(&g_dev, &d));
+        CHECK_I(ydev_wait_running(&g_dev, 0), YDEV_ERR_TIMEOUT);
+        CHECK(strstr(ydev_error(&g_dev), "(state opening): the port failed during identify") != NULL);
+        ydev_close(&g_dev);
+    }
+    /* the longest reason and role still fit the message, the reason whole */
+    {
+        ydev_desc d = desc_for(YBOX_LINE);
+        char role[YDEV_ROLE_MAX];
+        memset(role, 'r', sizeof role - 1);
+        role[sizeof role - 1] = '\0';
+        d.role = role;
+        CHECK(ydev_open(&g_dev, &d));
+        memset(g_dev.open_err, 'w', sizeof g_dev.open_err - 1);
+        g_dev.open_err[sizeof g_dev.open_err - 1] = '\0';
+        g_dev.next_try = INT64_MAX;    /* no open to replace it */
+        CHECK_I(ydev_wait_running(&g_dev, 0), YDEV_ERR_TIMEOUT);
+        CHECK_I((long long)strlen(ydev_error(&g_dev)),
+                (long long)(strlen("ysp_device: : the device did not run in time (state opening): ") +
+                            (sizeof role - 1) + (sizeof g_dev.open_err - 1)));
+        ydev_close(&g_dev);
+    }
+    printf("  a failed open's reason in the wait's message: ok\n");
+}
+
 static void test_wait_running(void) {
     char key[64];
     ring_reset();
@@ -900,9 +961,18 @@ static void test_wait_running(void) {
     g_b.gone_until = g_now + 1500000000LL;
     run_until(g_now + 500000000LL);
     CHECK_I(ydev_state(&g_dev), YDEV_LOST);
+    run_until(g_now + 1000000000LL);   /* v0.7.0: a reopen failed, and says why */
+    CHECK_I(ydev_wait_running(&g_dev, 0), YDEV_ERR_TIMEOUT);
+    CHECK(strstr(ydev_error(&g_dev), "did not run in time (state lost): SIM1 is unplugged") != NULL);
     run_until(g_now + 2500000000LL);   /* the caller's clock passes the gap */
     CHECK_I(ydev_wait_running(&g_dev, 0), YDEV_RUNNING);
     CHECK_I(g_b.opens, 2);
+    /* lost again, before a reopen: the good open cleared the old reason */
+    g_b.gone_from = g_now;
+    g_b.gone_until = g_now + 1500000000LL;
+    run_until(g_now + 500000000LL);
+    CHECK_I(ydev_wait_running(&g_dev, 0), YDEV_ERR_TIMEOUT);
+    CHECK(strstr(ydev_error(&g_dev), "(state lost)") != NULL && strstr(ydev_error(&g_dev), "unplugged") == NULL);
     ydev_close(&g_dev);
     /* closed: the wait ends at once with a message */
     CHECK_I(ydev_wait_running(&g_dev, YRT_S(1)), YDEV_ERR_STATE);
@@ -916,8 +986,9 @@ static void test_wait_running(void) {
         CHECK(ydev_open(&g_dev, &d));
     }
     CHECK_I(ydev_wait_running(&g_dev, YRT_S(1)), YDEV_ERR_TIMEOUT);
-    CHECK(strstr(ydev_error(&g_dev), "did not run in time") != NULL);
+    CHECK(strstr(ydev_error(&g_dev), "did not run in time (state opening): SIM1 is unplugged") != NULL);
     ydev_close(&g_dev);
+    test_open_reasons();
     CHECK(strcmp(ydev_strerror(YDEV_ERR_TIMEOUT), "the device did not run in time") == 0);
     CHECK(strcmp(ydev_strerror(0), "ok") == 0);
     printf("  wait for RUNNING, the copied key, a refused early pulse: ok\n");

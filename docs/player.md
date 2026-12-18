@@ -73,11 +73,15 @@ ysp_player PACK.ysppak --out DIR --seed 7 --field participant=1
 4. It opens each bound device and waits up to 3 s for it to run. A device
    that does not answer as its family must stops the start. A role of
    family `parallel` (0.21.0) opens the port of its key through
-   ysp/parallel.h, for example `"key": "parallel:/dev/parport0"` on
-   Linux (docs/device.md). With no port at the key, the start stops with
-   `did not start`. ysp/parallel.h has ports for Windows and Linux only:
-   on another system (macOS, for example) the start stops with the
-   role's name.
+   ysp/parallel.h: on Linux the device path, for example `"key":
+   "parallel:/dev/parport0"`; on Windows the I/O base,
+   `"key": "parallel:0x<BASE>"` (docs/device.md). With no port at the
+   key, the start stops with `did not start` and the open's reason. A
+   key of the other platform's form, or a name that is not an absolute
+   path on Linux, stops the start at once with `ysp_device: desc.key:
+   ...` (ysp/device.h 0.7.0). ysp/parallel.h has ports for Windows and
+   Linux only: on another system (macOS, for example) the start stops
+   with the role's name.
 5. It opens the display that `YSCR_BACKEND_AUTO` picks (GLX_OML on X11),
    full screen, with the panic watchdog armed, and compiles the programs
    into the user's program cache (ysp/gfx.h, PROGRAM CACHE).
@@ -1912,13 +1916,14 @@ tests/adapt.
 
 | Check | Result |
 |---|---|
-| `player_test.py` `t_parallel` | `--sim` with an output role on `parallel:/dev/parport90` and with the same role on a TriggerBox: `trials.csv`, `events.csv` and `frames.csv` byte-identical. A real run with the parallel profile: exit 1, `the role 'z_out' (parallel at parallel:/dev/parport90) did not start: ysp_device: z_out: the device did not run in time (state opening)`, after the 3 s wait, before the display and the data set; `strace` showed the reader opening `/dev/parport90` (ENOENT) 3 times in the 3 s. Before 0.21.0 the open was refused at once: `YBOX_PARALLEL needs desc.transport`. Also with no `DISPLAY` |
+| `player_test.py` `t_parallel` | `--sim` with an output role on `parallel:/dev/parport90` and with the same role on a TriggerBox: `trials.csv`, `events.csv` and `frames.csv` byte-identical. A real run with the parallel profile: exit 1, `the role 'z_out' (parallel at parallel:/dev/parport90) did not start: ysp_device: z_out: the device did not run in time (state opening)`, after the 3 s wait, before the display and the data set; `strace` showed the reader opening `/dev/parport90` (ENOENT) 3 times in the 3 s. Before 0.21.0 the open was refused at once: `YBOX_PARALLEL needs desc.transport`. Also with no `DISPLAY`. After the merge of ysp/device.h 0.7.0 the message ends with the open's reason, `open(/dev/parport90): No such file or directory`, and the key `parallel:0x378` stops the start at once (36 ms) with `ysp_device: desc.key: on Linux, ppdev opens a device, not a base`; on Windows the test expects the path key's refusal, `desc.key: on Windows, InpOut opens a base` (not run here) |
 | `mut_test.c` `case_parallel` | The same failure in process, in the build without SDL (outputs open before the display) |
 | `test_player_devices` | An early end through `pl_close()` with a data set open, the connect's commands and a restore list: `devices_end` with `state` `running`, `commands_failed` 1, `eyelink_mode` 4 and `rows` equal to `samples` (155 to 174 over 5 runs); `device_ring_lost` 0; `events.csv`: the connect's rows, the recording `off`, the file's `receive`, then one RESTORE with `cmd sample_rate = 1000` and its reply, and `eye_state` `closed` as the last row. The close with a push held in the tracker's gate: it waits 1.5 s, leaves the tracker running and closes nothing; with the push done it closes it. 5 of 5 runs |
 | `real_test.py devices_error` | The `devices` set-up with `--max-seconds 6`: exit 1 after 3 trials (the session's budget), the tracker's file copied with its SHA-256, 34 `eye_*` rows with 5 `eye_command` rows (2 SAVE, 2 CONNECT, 1 RESTORE), the recording `off` and the state `closed` last, 6 CLOCKS rows over 6.0 s, `devices_end` `state` `running`, `commands_failed` 1, `eyelink_mode` 4. Before 0.21.0 (mutant `pl-41`): no RESTORE row, and the last state `running` |
 | Runs with no parallel role | 0.20.0 and 0.21.0 built with the same flags, `--sim`, seed 7, the test profile: `rdk`, `afc2`, `stroop`, `oddball`, `gaze` and `visuomotor` (which ends in an error with no input): every file byte-identical except `session.json`'s `player_version` |
 | Other checks | `player_test.py` 87 of 87; ctest `player` 5 of 5; `test_player_devices` under ASan and UBSan (GCC 12, `setarch -R`) 3 of 3 runs, no report; `real_test.py` `devices` (with `devices_resp`, `devices_abort`, `devices_error`, `devices_badopen`), `alloc_devices`, `gaze` and `oddball`, 8 trials each: 0 failures |
 | The close's wait after the review | With a push held in the tracker's gate, the early end's close waits 1.5 s and writes its line on stderr; `pl_xdev_quiet()` then returns in under 100 ms (before: another 1.5 s and a second line). `test_player_devices` 3 of 3 runs. `real_test.py devices_error` again: `trials.csv` trials 0 to 2, `events.csv` 22 rows of trial 3 (`onset`, `eye`, `box`, `eye_*`) |
+| After the merge of main (ysp/device.h 0.7.0) | `player_test.py` 87 of 87; ctest `player` and `device` 11 of 11; `real_test.py devices` (with `devices_resp`, `devices_abort`, `devices_error`, `devices_badopen`), 8 trials: 0 failures; `test_player_devices` under ASan and UBSan 3 of 3, no report; `pl-33` and `pl-34` run again, killed; `--check` on the six player lists and device.toml: 0 mismatches |
 | Mutants | player_lower.toml `pl-33` to `pl-41`, player_devices.toml `dv-39` to `dv-43`: 14 of 14 killed (`dv-43`: the second full wait; `dv-39` run again after its anchor moved). Moved anchors, run again and killed: `ck-29`, `ck-30`. `--check`: 0 mismatches in the six player lists |
 
 ### The display's onset offset and the tracker's log (0.20.0, 2026-12-17)

@@ -715,6 +715,13 @@ if(YSP_BUILD_TESTS AND TARGET test_device)
     add_test(NAME device_key_fuzz_seeds COMMAND device_key_fuzz 0)
 endif()
 
+# ysp/device.h's parallel transport: its match key on each platform
+# (v0.7.0). It needs ysp/parallel.h, which builds on Windows and Linux only.
+if(YSP_BUILD_TESTS AND TARGET test_device AND TARGET test_parallel)
+    ysp_add_program(test_device_parallel tests/adapt/device_parallel_test.c devices)
+    add_test(NAME test_device_parallel COMMAND test_device_parallel)
+endif()
+
 # ysp/net.h's match keys: a rig profile's key is the pattern, a stream's
 # fields come from the network, and the predicate goes to every outlet.
 # Self-driven (tests/fuzz/net_key_fuzz.c: net_key_fuzz N [seed]); the seeds

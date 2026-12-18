@@ -349,9 +349,12 @@ def t_parallel(ctx):
     # profile that puts the output role on a parallel port gives the same
     # trials, events and frames as one with a TriggerBox. A real run opens
     # the port: with no port at the key it fails at the role's start (the
-    # reader thread's open), not for a missing transport. The real run
-    # stops before the display opens, so it needs no display. On macOS,
-    # which ysp/parallel.h does not support, the role is refused by name.
+    # reader thread's open, its reason in the message), not for a missing
+    # transport. The real run stops before the display opens, so it needs
+    # no display. A key of the other platform's form fails at once
+    # (ysp/device.h 0.7.0): on Windows the path key itself, so no byte
+    # goes to a runner's port. On macOS, which ysp/parallel.h does not
+    # support, the role is refused by name.
     devs = {"r": {"direction": "in", "family": ["keyboard"], "required": True},
             "z_out": {"direction": "out", "family": ["parallel", "triggerbox"], "required": True}}
     d = base({"t": tmpl(events=[{"on": "s"}, {"trigger": 3, "role": "z_out"}, {"wait_s": 0.2}, {"off": "s"}])},
@@ -374,24 +377,36 @@ def t_parallel(ctx):
     if check(a.rc == 0 and b.rc == 0, "parallel: --sim exits %d %d: %s" % (a.rc, b.rc, (a.err + b.err)[-300:])):
         for f in ("trials.csv", "events.csv", "frames.csv"):
             check(same_file(os.path.join(a.data, f), os.path.join(b.data, f)), "parallel: --sim's %s differs with a parallel role" % f)
-    if sys.platform == "win32":
-        # Windows opens LPT1's base through InpOut whatever the key says
-        # (ysp/parallel.h): a runner must not get a byte on a real port
-        print("  parallel: the real run's part skipped on Windows")
-        return
     out = os.path.join(ctx.out, "parallel_real")
-    shutil.rmtree(out, ignore_errors=True)
-    r = subprocess.run([ctx.player, b.pack, "--out", out, "--rig", rigs[1], "--field", "participant=3", "--allow-below-tier", "r,z_out"],
-                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
-    text = r.stdout.decode("utf-8", "replace")
-    if r.returncode == 2 and "built without SDL" in text:
+
+    def real(rig):
+        shutil.rmtree(out, ignore_errors=True)
+        r = subprocess.run([ctx.player, b.pack, "--out", out, "--rig", rig, "--field", "participant=3", "--allow-below-tier", "r,z_out"],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+        return r.returncode, r.stdout.decode("utf-8", "replace")
+    rc, text = real(rigs[1])
+    if rc == 2 and "built without SDL" in text:
         print("  parallel: the real run's part skipped: %s" % text.strip()[-120:])
         return
-    if sys.platform.startswith("linux"):
-        check(r.returncode == 1 and ("the role 'z_out' (parallel at parallel:%s) did not start" % port) in text and "transport" not in text,
-              "parallel: a real run with no port at the key: exit %d: %s" % (r.returncode, text.strip()[-300:]))
+    if sys.platform == "win32":
+        check(rc == 1 and "the role 'z_out' (parallel at parallel:%s)" % port in text and
+              "ysp_device: desc.key: on Windows, InpOut opens a base" in text,
+              "parallel: a real run with a path key on Windows: exit %d: %s" % (rc, text.strip()[-300:]))
+    elif sys.platform.startswith("linux"):
+        check(rc == 1 and ("the role 'z_out' (parallel at parallel:%s) did not start" % port) in text and
+              ("open(%s)" % port) in text and "transport" not in text,
+              "parallel: a real run with no port at the key: exit %d: %s" % (rc, text.strip()[-300:]))
+        # a base key, Windows' form: refused at once, before the wait
+        with open(rigs[1]) as f:
+            prof = json.load(f)
+        prof["roles"]["z_out"]["key"] = "parallel:0x378"
+        with open(rigs[1], "w", newline="\n") as f:
+            json.dump(prof, f)
+        rc, text = real(rigs[1])
+        check(rc == 1 and "ysp_device: desc.key: on Linux, ppdev opens a device" in text and "did not start" not in text,
+              "parallel: a real run with a base key on Linux: exit %d: %s" % (rc, text.strip()[-300:]))
     else:
-        check(r.returncode == 1 and "has no port for this system" in text, "parallel: a real run on %s: exit %d: %s" % (sys.platform, r.returncode, text.strip()[-300:]))
+        check(rc == 1 and "has no port for this system" in text, "parallel: a real run on %s: exit %d: %s" % (sys.platform, rc, text.strip()[-300:]))
     check(not os.path.exists(out), "parallel: a real run that failed at the role's open made a data set")
 
 

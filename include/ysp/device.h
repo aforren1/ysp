@@ -1,4 +1,4 @@
-/* ysp/device.h - v0.6.1 - public domain single-header device layer
+/* ysp/device.h - v0.7.0 - public domain single-header device layer
  *
  *   A response box, a trigger box or a microcontroller board as a producer
  *   of ysp/input.h events with times on the ysp_rt clock, and as a target
@@ -71,6 +71,8 @@
  *   from another FTDI cable. "port:COM5" or "port:/dev/ttyACM0" names a
  *   port instead, which a replug can change. ydev_port_key() writes the
  *   key of a listed port; ydev_key_match() is the rule.
+ *   The parallel port's keys ("parallel:", a ppdev device on Linux, an
+ *   I/O base on Windows) are at ydev_parallel_transport().
  *   ESCAPES (v0.6.0). A field holds '%', a space, a control byte and a
  *   byte above 0x7E as '%' and two hex digits ("%25", "%20"); vid, pid
  *   and serial also hold ':' as "%3A", so a serial number "AB:12" is
@@ -121,7 +123,11 @@
  *   YDEV_ERR_STATE. It returns YDEV_RUNNING, YDEV_ERR_TIMEOUT, or
  *   YDEV_ERR_STATE when the instance ends FAILED (a wrong device) or is
  *   CLOSED, with the reason in ydev_error(). In manual mode it calls
- *   ydev_poll() itself.
+ *   ydev_poll() itself. A failed open is not an end: the instance tries
+ *   again every retry_ns, because the device can be plugged in later. So
+ *   the wait times out, and its message gives the last open's reason
+ *   (v0.7.0): "... did not run in time (state opening): open(/dev/
+ *   ttyACM0): No such file or directory".
  *   Each open starts a new fit: a device's clock can reset on power-up.
  *   Events of a LOST interval are lost; the GAP record gives the last time
  *   a byte arrived before and the time the device ran again.
@@ -369,6 +375,23 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.7.0 - The parallel key by platform: on Linux ydev_open() refuses
+ *          "parallel:0x<BASE>" and names "parallel:/dev/parport<N>"; on
+ *          Windows it refuses a device path and names "parallel:0x<BASE>".
+ *          ppdev ignored the base and opened /dev/parport0, and InpOut
+ *          ignored the path and wrote to 0x378: both drove the default
+ *          port in silence, maybe another card. A base is 1 to 4 hex
+ *          digits, 0x1 to 0xFFFC (strtoul() took "0x378x" as 0x378 and
+ *          the cast wrapped 0x10378 to 0x378). On Linux a device is an
+ *          absolute path: "parallel:LPT1" opened LPT1 in the working
+ *          folder. A failed open's reason:
+ *          a transport may write it into found when its open returns NULL;
+ *          the serial and parallel transports write the error of
+ *          yser_open() or ypar_open(), or that no listed port matched.
+ *          ydev_wait_running()'s timeout message ends with the last one
+ *          while the instance is OPENING or LOST. ydev_device.err is 256
+ *          bytes, open_err new (minor: the struct's layout and a key that
+ *          opened before is refused).
  *   v0.6.1 - Documentation only: the instance is about 61 KB with ysp/rt.h
  *          0.12.0, whose yrt_fit keeps the BRACKET lower bounds (16 KB
  *          more). The fit's BRACKET slope comes from ysp/rt.h; no code
@@ -440,6 +463,12 @@
  *          thread or manual polling, BRACKET fits with timer queries,
  *          match keys, identify, reconnect, records in a ysp/rt.h ring.
  *
+ *   STATUS: v0.7.0, 2026-12-18 (docs/device.md, "Parallel keys and open
+ *   reasons"): tests/adapt/device_parallel_test.c checks the keys on
+ *   Linux (the refused base, a missing device's reason) and
+ *   tests/adapt/device_test.c the serial transport's reasons; Linux, GCC
+ *   12.2, also under ASan and UBSan. The Windows branch did not build
+ *   here. No parallel port was opened.
  *   STATUS: v0.6.0, 2026-12-16 (docs/device.md, "Match key escapes"):
  *   tests/adapt/device_test.c checks the escapes, the unchanged keys and
  *   the limits; tests/fuzz/device_key_fuzz.c, 20,000,000 inputs under
@@ -485,9 +514,9 @@
 #define YSP_DEVICE_H_INCLUDED
 
 #define YDEV_VERSION_MAJOR 0
-#define YDEV_VERSION_MINOR 6
-#define YDEV_VERSION_PATCH 1
-#define YDEV_VERSION_STRING "0.6.1"
+#define YDEV_VERSION_MINOR 7
+#define YDEV_VERSION_PATCH 0
+#define YDEV_VERSION_STRING "0.7.0"
 
 #include "ysp/rt.h"
 #include "ysp/input.h"
@@ -572,7 +601,10 @@ typedef enum ydev_lifecycle {
  * interrupt (from ydev_close()). */
 typedef struct ydev_transport {
     /* Find and open the device at key; NULL when it is not there (the
-     * instance tries again later). found: a name for the log. */
+     * instance tries again later). found: a name for the log. On NULL,
+     * found may hold the reason (v0.7.0): ydev_wait_running() gives the
+     * last one in its timeout message, because the open itself is
+     * retried and never fails the instance. */
     void* (*open)(void* user, const char* key, char* found, size_t found_cap);
     /* > 0 bytes, 0 after timeout_ns (ns) with none, < 0 the device is
      * gone. */
@@ -714,7 +746,9 @@ typedef struct ydev_device {
     int            role;            /* the slot in desc.roles + 1, or 0        */
     char           key_buf[YDEV_KEY_MAX];   /* d.key points here               */
     char           role_buf[YDEV_ROLE_MAX]; /* d.role points here              */
-    char           err[160];
+    char           err[256];
+    char           open_err[128];   /* the last failed open's reason (v0.7.0);
+                                     * under the lock                         */
 } ydev_device;
 
 YDEV_API const char* ydev_version(void);
@@ -932,9 +966,13 @@ static inline yscr_trigger_desc ydev_trigger_channel(ydev_device* dev, int64_t o
 extern "C" {
 #endif
 /* The parallel port as a transport for YBOX_PARALLEL: key "parallel:" (the
- * default port), "parallel:0x378" (a base address) or
- * "parallel:/dev/parport0" (Linux). The caller owns port, zeroed. Built
- * where the implementation sees ysp/parallel.h first. */
+ * default port: /dev/parport0 on Linux, 0x378 on Windows),
+ * "parallel:/dev/parport1" (Linux: a ppdev device, an absolute path) or
+ * "parallel:0xD010" (Windows: an I/O base, 1 to 4 hex digits, 0x1 to
+ * 0xFFFC). Since v0.7.0 ydev_open() refuses the other platform's form: a
+ * base on Linux opened /dev/parport0 and a path on Windows opened 0x378,
+ * both in silence. The caller owns port, zeroed. Built where the
+ * implementation sees ysp/parallel.h first. */
 YDEV_API ydev_transport ydev_parallel_transport(ypar_port* port);
 #ifdef __cplusplus
 }
@@ -1163,12 +1201,16 @@ static void* ydev__ser_open(void* user, const char* key, char* found, size_t fou
     int n, i;
     if (strncmp(key, "port:", 5) == 0) {
         name = key + 5;
+        if (!name[0]) { snprintf(found, found_cap, "the key port: names no port"); return NULL; }
     } else {
         n = yser_list_ports(info, 32);
         for (i = 0; i < n && !name; i++)
             if (ydev_port_key(&info[i], k, sizeof k) > 0 && ydev_key_match(key, k)) name = info[i].name;
+        if (!name) {
+            snprintf(found, found_cap, "no listed serial port matches the key (%d listed)", n < 0 ? 0 : n);
+            return NULL;
+        }
     }
-    if (!name || !name[0]) return NULL;
     memset(&sd, 0, sizeof sd);
     sd.device = name;
     sd.baud = dev->d.baud ? dev->d.baud : ybox_default_baud(dev->d.family);
@@ -1177,7 +1219,10 @@ static void* ydev__ser_open(void* user, const char* key, char* found, size_t fou
     sd.min_hold_ns = dev->d.min_hold_ns;   /* port.min_hold_ns then agrees */
     /* DTR and RTS as outputs start idle; yser_open() raises both otherwise */
     sd.dtr_low_on_open = sd.rts_low_on_open = dev->d.family == YBOX_LINES;
-    if (!yser_open(&dev->port, &sd)) return NULL;
+    if (!yser_open(&dev->port, &sd)) {
+        snprintf(found, found_cap, "%s", yser_error(&dev->port));
+        return NULL;
+    }
     snprintf(found, found_cap, "%s", name);
     return &dev->port;
 }
@@ -1217,17 +1262,71 @@ YDEV_API ydev_transport ydev_serial_transport(ydev_device* dev) {
 /* --- the parallel transport (when ysp/parallel.h came first) ------------------ */
 
 #if defined(YSP_PARALLEL_H_INCLUDED)
+/* "0x" and 1 to 4 hex digits, 0x1 to 0xFFFC: the base, else -1. Parsed
+ * whole: strtoul() stopped at the first wrong byte, and the uint16_t cast
+ * wrapped 0x10378 to 0x378. 0 is ysp/parallel.h's default, LPT1, and the
+ * control register at base + 2 wraps above 0xFFFC. */
+static long ydev__par_base(const char* a) {
+    unsigned v = 0;
+    int i;
+    if (a[0] != '0' || (a[1] != 'x' && a[1] != 'X')) return -1;
+    for (i = 2; a[i]; i++) {
+        int h = ydev__hexv(a[i]);
+        if (h < 0 || i > 5) break;
+        v = v * 16u + (unsigned)h;
+    }
+    if (a[i] || i == 2 || v == 0 || v > 0xFFFCu) return -1;
+    return (long)v;
+}
+
+/* The key into pd: 0, or -1 with the reason in why. ppdev opens a device
+ * path and ignores a base; InpOut writes a base and ignores a path. So the
+ * other platform's form is refused, not passed on: it would drive the
+ * default port in silence. */
+static int ydev__par_key(const char* key, ypar_desc* pd, char* why, size_t why_cap) {
+    const char* a;
+    memset(pd, 0, sizeof *pd);
+    if (strncmp(key, "parallel:", 9) != 0) {
+        snprintf(why, why_cap, "a parallel key starts with parallel:");
+        return -1;
+    }
+    a = key + 9;
+    if (!a[0]) return 0;
+#if defined(_WIN32)
+    if (a[0] == '0' && (a[1] == 'x' || a[1] == 'X')) {
+        long v = ydev__par_base(a);
+        if (v < 0) {
+            snprintf(why, why_cap, "a parallel base is 0x and 1 to 4 hex digits, 0x1 to 0xFFFC");
+            return -1;
+        }
+        pd->base_addr = (uint16_t)v;
+        return 0;
+    }
+    snprintf(why, why_cap, "on Windows, InpOut opens a base, not a device: give parallel:0x<BASE> "
+                           "(Device Manager, the port's Resources)");
+    return -1;
+#else
+    /* only an absolute path: "LPT1" or "378" would open a file of that
+     * name in the working folder, and fail only at the wait */
+    if (a[0] != '/') {
+        snprintf(why, why_cap, "on Linux, ppdev opens a device, not %s: give parallel:/dev/parport<N> "
+                               "(ls /dev/parport*)", ydev__par_base(a) >= 0 ? "a base" : "a base or a name");
+        return -1;
+    }
+    pd->device = a;
+    return 0;
+#endif
+}
+
 static void* ydev__par_open(void* user, const char* key, char* found, size_t found_cap) {
     ypar_port* port = (ypar_port*)user;
     ypar_desc pd;
-    const char* a;
-    if (strncmp(key, "parallel:", 9) != 0) return NULL;
-    a = key + 9;
-    memset(&pd, 0, sizeof pd);
-    if (a[0] == '0' && (a[1] == 'x' || a[1] == 'X')) pd.base_addr = (uint16_t)strtoul(a, NULL, 16);
-    else if (a[0]) pd.device = a;
-    if (!ypar_open(port, &pd)) return NULL;
-    snprintf(found, found_cap, "%s", a[0] ? a : "parallel (default)");
+    if (ydev__par_key(key, &pd, found, found_cap) < 0) return NULL;
+    if (!ypar_open(port, &pd)) {
+        snprintf(found, found_cap, "%s", ypar_error(port));
+        return NULL;
+    }
+    snprintf(found, found_cap, "%s", key[9] ? key + 9 : "parallel (default)");
     return port;
 }
 
@@ -1942,9 +2041,18 @@ static void ydev__fit_start(ydev_device* dev) {
     dev->probe_pending = 0;
 }
 
+/* The reason of a failed open, for ydev_wait_running(); "" after a good
+ * open. Under the lock: the waiting thread reads it. */
+static void ydev__open_err(ydev_device* dev, const char* why) {
+    ydev__lock(ydev__mx(dev));
+    snprintf(dev->open_err, sizeof dev->open_err, "%s", why);
+    ydev__unlock(ydev__mx(dev));
+}
+
 /* OPENING or LOST: try the key once. */
 static void ydev__try_open(ydev_device* dev) {
-    char found[64];
+    /* the size of open_err: a failed open writes its reason here */
+    char found[sizeof dev->open_err];
     void* c;
     int r;
     int64_t now = ydev__now(dev);
@@ -1952,15 +2060,20 @@ static void ydev__try_open(ydev_device* dev) {
     dev->next_try = ydev__after(now, dev->d.retry_ns);
     found[0] = '\0';
     c = dev->tr.open(dev->tr.user, dev->d.key, found, sizeof found);
-    if (!c) return;
+    if (!c) { ydev__open_err(dev, found); return; }
     ydev__lock(ydev__mx(dev));
     dev->conn = c;
+    dev->open_err[0] = '\0';
     ydev__unlock(ydev__mx(dev));
-    snprintf(dev->st.found, sizeof dev->st.found, "%s", found);
+    snprintf(dev->st.found, sizeof dev->st.found, "%.*s", (int)sizeof dev->st.found - 1, found);
     ydev__text(dev, "port", found);
     dev->st.last_rx_ns = 0;
     r = ydev__identify(dev);
-    if (r == -2) { ydev__close_conn(dev); return; }
+    if (r == -2) {
+        ydev__close_conn(dev);
+        ydev__open_err(dev, "the port failed during identify");
+        return;
+    }
     if (r == -1) {
         ydev__close_conn(dev);
         /* under the lock: ydev_wait_running() writes the message too */
@@ -2137,6 +2250,17 @@ YDEV_API bool ydev_open(ydev_device* dev, const ydev_desc* desc) {
     if (!desc->key || !desc->key[0]) YDEV__FAIL("desc.key is required (MATCH KEYS)");
     if (desc->family == YBOX_PARALLEL && !desc->transport.open)
         YDEV__FAIL("YBOX_PARALLEL needs desc.transport = ydev_parallel_transport(&port)");
+#if defined(YSP_PARALLEL_H_INCLUDED)
+    if (desc->transport.open == ydev__par_open) {
+        /* a key that can never open fails here, not after the wait */
+        ypar_desc pd;
+        char why[sizeof dev->open_err];
+        if (ydev__par_key(desc->key, &pd, why, sizeof why) < 0) {
+            snprintf(dev->err, sizeof dev->err, "ysp_device: desc.key: %s", why);
+            return false;
+        }
+    }
+#endif
     if (strncmp(desc->key, "serial:", 7) != 0 && strncmp(desc->key, "port:", 5) != 0 && !desc->transport.open)
         YDEV__FAIL("desc.key must start with serial: or port:");
     if (desc->device == 0 && !desc->roles) YDEV__FAIL("desc.device must be > 0 (0 means unknown in ysp/input.h), or set desc.roles");
@@ -2301,12 +2425,16 @@ YDEV_API int ydev_poll(ydev_device* dev, int64_t timeout_ns) {
 }
 
 /* The wait's failure message, under the lock: the reader thread writes the
- * FAILED message there. */
+ * FAILED message there. While the instance looks for the device, the last
+ * open's reason follows: "did not run in time" alone did not tell a
+ * missing port from a refused one. */
 static int ydev__wait_fail(ydev_device* dev, int rc, int state) {
     ydev__lock(ydev__mx(dev));
-    if (state != YDEV_FAILED || !dev->err[0])
-        snprintf(dev->err, sizeof dev->err, "ysp_device: %s: %s (state %s)", dev->d.role,
-                 ydev_strerror(rc), ydev_state_name(state));
+    if (state != YDEV_FAILED || !dev->err[0]) {
+        bool why = (state == YDEV_OPENING || state == YDEV_LOST) && dev->open_err[0] != '\0';
+        snprintf(dev->err, sizeof dev->err, "ysp_device: %s: %s (state %s)%s%s", dev->d.role,
+                 ydev_strerror(rc), ydev_state_name(state), why ? ": " : "", why ? dev->open_err : "");
+    }
     ydev__unlock(ydev__mx(dev));
     return rc;
 }
