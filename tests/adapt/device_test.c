@@ -1134,7 +1134,7 @@ static void test_which_port(void) {
     /* texts of one word in a row come apart by the end rule alone: full
      * (31 for "refused"), two full, short, empty, a full one and a rest */
     {
-        static const char* const want[] = {
+        static const char* const texts5[] = {
             "0123456789012345678901234567890",
             "abcdefghijabcdefghijabcdefghijaABCDEFGHIJABCDEFGHIJABCDEFGHIJA",
             "short", "", "0123456789012345678901234567890-and-more"
@@ -1144,10 +1144,10 @@ static void test_which_port(void) {
         memset(got, 0, sizeof got);
         CHECK(ydev_open(&a, &d));
         ring_reset();
-        for (j = 0; j < 5; j++) ydev__text(&a, "refused", want[j]);
+        for (j = 0; j < 5; j++) ydev__text(&a, "refused", texts5[j]);
         ydev_close(&a);
         CHECK_I(split_texts("refused", got, 8), 5);
-        for (j = 0; j < 5; j++) CHECK(strcmp(got[j], want[j]) == 0);
+        for (j = 0; j < 5; j++) CHECK(strcmp(got[j], texts5[j]) == 0);
     }
     printf("  41 listed ports, the key's at the end: ok\n");
 

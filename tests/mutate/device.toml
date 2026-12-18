@@ -1122,3 +1122,41 @@ find = '''            if (pin)
                 /* mid-session a new key is no remedy'''
 replace = '''            if (0)
                 /* mid-session a new key is no remedy'''
+
+# v0.8.0, the parallel port that opened (stats.found). The call in
+# ydev__par_open() has no mutant: only a real port reaches it.
+[[mutant]]
+id = "par-10"
+name = "the listed port's name not recorded"
+test = "device_parallel_linux"
+why = "An empty key names no port: the port's own name says which one the list gave."
+find = '''    else if (port->name[0]) snprintf(found, found_cap, "%.63s", port->name);'''
+replace = '''    else if (0) snprintf(found, found_cap, "%.63s", port->name);'''
+
+[[mutant]]
+id = "par-11"
+name = "the listed port's base not recorded"
+test = "device_parallel_linux"
+why = "A port without a name (direct, a Windows base) is known by its base."
+find = '''    else if (port->base_addr) snprintf(found, found_cap, "0x%X", (unsigned)port->base_addr);'''
+replace = '''    else if (0) snprintf(found, found_cap, "0x%X", (unsigned)port->base_addr);'''
+
+[[mutant]]
+id = "par-12"
+name = "the port's name over a named key"
+test = "device_parallel_linux"
+why = "ypar_port.name holds 63 bytes; the key holds the whole path that opened."
+find = '''    if (key[9]) snprintf(found, found_cap, "%s", key + 9);
+    else if (port->name[0])'''
+replace = '''    if (key[9] && !port->name[0]) snprintf(found, found_cap, "%s", key + 9);
+    else if (port->name[0])'''
+
+[[mutant]]
+id = "par-13"
+name = "the empty key opened as /dev/parport0"
+test = "device_parallel_linux"
+why = "Since ysp/parallel.h v0.6.0 the empty key takes the only listed port; a guessed default hides the reason."
+find = '''    a = key + 9;
+    if (!a[0]) return 0;'''
+replace = '''    a = key + 9;
+    if (!a[0]) a = "/dev/parport0";'''

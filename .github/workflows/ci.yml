@@ -220,6 +220,9 @@ jobs:
           # The signal path's bench in its short form: it runs and checks its replay, it times nothing.
           expect 0 "$bin/sig_bench" --quick
           expect 2 "$bin/sig_bench" --bogus
+          # The device reader's step bench in its short form: it runs, it times nothing.
+          expect 0 "$bin/device_bench" --quick
+          expect 2 "$bin/device_bench" --bogus
           # The outline examples need a font file: without one, usage and
           # "no font here" exits (the bench is built, not timed).
           expect 2 "$bin/outline_font"
