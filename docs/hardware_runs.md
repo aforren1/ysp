@@ -583,16 +583,17 @@ if you have one. A divider or a level shifter for 5 V outputs.
 After step 2, the role in `profile.json` has this form. `--store` writes
 the numbers. The form is that of tests/adapt/rigfile_test.c:147-160.
 For BioSemi and MMBT-S switch P, `--store` also writes `pulse_s` 0.008.
-For another family, add `pulse_s` with a text editor if the rig must fix
-a width; no tool sets it:
+For another family, if the rig must fix a width, run
+`build/linux/rigfile_profile --pulse trig 0.002` (`--pulse trig null`
+removes it):
 
 ```json
 "trig": {
   "family": "triggerbox",
   "key": "serial:0403:6001:<serial>:",
-  "pulse_s": 0.002,
   "latency": { "date": "<date>", "max_s": <max>, "median_s": <median>, "n": 200,
-               "p5_s": <p5>, "p95_s": <p95>, "sha256": "<file hash>" }
+               "p5_s": <p5>, "p95_s": <p95>, "sha256": "<file hash>" },
+  "pulse_s": 0.002
 }
 ```
 
@@ -1137,19 +1138,21 @@ on DOUT then records stray codes. Do step 8 after the run.
    build/linux/rigfile_profile --option io model <MODEL>
    build/linux/rigfile_profile --option io din '{"box": 255, "sync": 256, "active_low": 0}'
    build/linux/rigfile_profile --option io pixel_mode gb
+   build/linux/rigfile_profile --pulse io 0.002
    ```
-   Add `"pulse_s": 0.002` with a text editor (docs/device.md:520-521). The
-   role then has this form (checked with `rigfile_profile`):
+   A dpx pulse is 100 ns to 4.294967295 s: `--pulse` refuses another
+   width (exit 1). The role then has this form in the file (the tool
+   writes it; `rigfile_profile` checks it):
    ```json
    "io": {
      "family": "dpx",
      "key": "dpx:<SERIAL>",
-     "pulse_s": 0.002,
      "options": {
        "din": { "active_low": 0, "box": 255, "sync": 256 },
        "model": "<MODEL>",
        "pixel_mode": "gb"
-     }
+     },
+     "pulse_s": 0.002
    }
    ```
 5. Pixel Mode and the vsync trigger. Copy `tests/player/oddball/`. Put

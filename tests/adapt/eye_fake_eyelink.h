@@ -219,9 +219,9 @@ static double fake_el__rand01(void) {
 #define FAKE_ST(p, v) __atomic_store_n((p), (v), __ATOMIC_RELEASE)
 #endif
 
-#if !defined(FAKE_EL_EXPORT)
-/* Defaults (the in-process copy; eye_test.c repeats this for the shared
- * library's). */
+#if !defined(FAKE_EL_EXPORT) || defined(FAKE_EL_LOAD_DEFAULTS)
+/* Defaults (the in-process copy, and eye_fake_eyelink.c's at its load;
+ * eye_test.c repeats this for the shared library's). */
 static void fake_el_reset(void) {
     fake_el* f = &fake_el_s;
     int64_t (*now)(void) = f->now;

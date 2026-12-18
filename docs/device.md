@@ -240,7 +240,8 @@ user's config folder: `%APPDATA%\ysp\rig\profile.json` on Windows,
    and `mmbts` at switch P, it also gets `pulse_s` 0.008: the box ends
    each code after 8 ms, and the rig's `pulse_s` replaces a program's
    other width. A role bound before to another device, or to the other
-   MMBT-S switch, loses its `pulse_s`.
+   MMBT-S switch, loses its `pulse_s`. For another family,
+   `rigfile_profile --pulse trig 0.002` fixes the width.
 5. Check the profile: `rigfile_profile`. It prints each role, the check of
    each loopback file (`ok`, `missing`, `changed`, `differs`), the notes,
    and the profile's SHA-256. Exit code 3 means that a file failed its
@@ -516,8 +517,20 @@ sink).
    "Save and restore"); `yrig_eye_desc()` gives the list to
    `desc.eyelink_restore`. In Python, `Profile.set_option("io", "din", {...})`
    does the same; in MATLAB, `ysp_rigfile('set_option', p, 'io', 'din',
-   struct(...))`. Both call `yrig_set_option()`. A dpx `pulse_s` is not
-   an option: add it to the file in a text editor.
+   struct(...))`. Both call `yrig_set_option()`.
+
+   A role's fixed pulse width, `pulse_s`, is not an option. Set it with
+   `--pulse ROLE SECONDS`, and remove it with `--pulse ROLE null`:
+
+   ```sh
+   rigfile_profile --pulse io 0.002
+   ```
+
+   The load's checks refuse a width before the write (exit 1): above 0
+   and at most 10 s, 100 ns to 4.294967295 s on a dpx role, and any width
+   on a family without a pulse (`lsl`, `eyelink`, `pupil_neon`,
+   `pupil_core`, `mouse`, `webcam`). A value that is not a JSON number
+   is a usage error (exit 2), before the role is looked up.
 3. Check the profile: `rigfile_profile`. It prints each role with its
    options. A load refuses a bad value and names the field, for example
    `roles.io.options.din: box and sync share a bit`.
