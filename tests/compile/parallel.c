@@ -50,14 +50,17 @@ int main(void) {
     if (g_api.set_control_bit(&p, YPAR_CONTROL_INIT, true) != YPAR_ERR_CLOSED) return 5;
     if (strcmp(g_api.strerror(YPAR_ERR_ARG), "bad argument") != 0) return 6;
     /* v0.5.0: the default backend refuses the other platform's field before
-     * it touches a device, so this runs on a machine with a port too. */
+     * it touches a device. The desc also names a missing DLL or device, so
+     * even a broken check cannot open a real port. */
     {
         ypar_desc d;
         memset(&d, 0, sizeof d);
 #if defined(_WIN32)
         d.device = "LPT2";
+        d.dll_path = "C:\\ysp-test-no-such-dir\\inpoutx64.dll";
 #else
         d.base_addr = YPAR_LPT1;
+        d.device = "/dev/ysp-test-no-such-parport";
 #endif
         if (g_api.open(&p, &d) || g_api.is_open(&p)) return 8;
         if (strncmp(g_api.error(&p), "desc.", 5) != 0) return 9;

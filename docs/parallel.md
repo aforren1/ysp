@@ -140,12 +140,18 @@ relative path. Now a C caller, `ysp.parallel` and the MEX
 `ysp_parallel` get the same rule.
 
 Tests, on the Linux desktop (Debian 12, GCC 12.2), 2026-12-18:
-`tests/adapt/parallel_test.c` has 50 checks (C99, C11, C++17,
+`tests/adapt/parallel_test.c` has 56 checks (C99, C11, C++17,
 `YPAR_NO_THREADS`, and ASan with UBSan and TSan under `setarch -R`). The
 rule for each backend, and `ypar_open()`: a base on ppdev refused (with
 and without a device); a device and `exclusive` on direct refused before
-`ioperm()`; zero fields reach `/dev/parport0` and 0x378. The direct opens
-run only when the user is not root, so a broken check cannot reach a port.
+`ioperm()`; zero fields reach `/dev/parport0` and 0x378. No check opens a
+real port, even with the rule broken. The ppdev checks name a missing
+device. The 3 checks that reach the default device run only where
+`/dev/parport0` does not exist; elsewhere the test prints a SKIP line,
+because PPCLAIM blocks while another process holds the port. The direct
+opens run only when the user is not root. The Windows checks name a DLL
+that cannot load. The Python and MEX tests skip their refusals where a
+real port could open (`/dev/parport0`, or an installed InpOut DLL).
 Against the v0.4.1 header, the 5 refusal checks of `ypar_open()` fail: 3
 for a base on ppdev, 2 for a device and `exclusive` on direct. On Windows the test opens
 with `device = "LPT2"` and with `exclusive`, and expects the refusal
