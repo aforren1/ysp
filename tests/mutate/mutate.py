@@ -195,14 +195,20 @@ CLEANUP = []    # the temporary work directory, removed by stop_all() too
 SIGS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP) if not WIN else ()
 
 
-def session_pids(sid):
-    """The processes of session sid that are not zombies (Linux /proc;
-    empty elsewhere). A zombie has ended; only its parent can remove it."""
-    pids = []
+def proc_scan(sids):
+    """{sid: [(pid, process group), ...]}: the processes of these sessions
+    that still run, from one pass over /proc (Linux; empty elsewhere, and
+    where /proc is missing or hidden). A zombie has ended, unless it is a
+    leader whose main thread called pthread_exit() while other threads
+    run: then /proc/N/task lists more than one."""
+    out = {s: [] for s in sids}
+    if not LINUX or not sids:
+        return out
     try:
         names = os.listdir("/proc")
     except OSError:
-        return pids
+        return out
+    want = {str(s): s for s in sids}
     me = os.getpid()
     for n in names:
         if not n.isdigit() or int(n) == me:
@@ -213,47 +219,79 @@ def session_pids(sid):
         except OSError:
             continue
         rest = st[st.rfind(")") + 2:].split()
-        if len(rest) > 3 and rest[3] == str(sid) and rest[0] != "Z":
-            pids.append(int(n))
-    return pids
+        if len(rest) < 4 or rest[3] not in want:
+            continue
+        if rest[0] == "Z":
+            try:
+                if len(os.listdir("/proc/%s/task" % n)) <= 1:
+                    continue
+            except OSError:
+                continue
+        out[want[rest[3]]].append((int(n), int(rest[2])))
+    return out
+
+
+def zombie(pid):
+    """Whether /proc shows pid as ended and not yet reaped. False when
+    /proc says nothing (missing, hidepid): the caller then trusts poll()."""
+    try:
+        with open("/proc/%d/stat" % pid, "rb") as f:
+            st = f.read().decode("latin-1")
+        return st[st.rfind(")") + 2:].split()[0] == "Z" and len(os.listdir("/proc/%d/task" % pid)) <= 1
+    except (OSError, IndexError):
+        return False
 
 
 def running(ps):
-    """Whether any process of these tests' sessions still runs. On Linux by
-    /proc, so a test whose first process ended but whose children run
-    (rt_test's SCHED_FIFO child) counts, and without Popen.wait(), which
-    can block for its whole timeout when stop_all() runs inside a wait on
-    the same Popen. Elsewhere by the process group."""
-    if LINUX:
-        return any(session_pids(p.pid) for p in ps)
+    """Whether any process of these tests' sessions still runs: one /proc
+    scan for all of them (Linux), so a test whose first process ended but
+    whose children run (rt_test's SCHED_FIFO child) counts; else the first
+    process by poll(), so a /proc that is missing or hidden still gives
+    the grace. poll() reads None while this thread is inside a wait on
+    the same Popen (stop_all() run in it); a zombie in /proc then says
+    the first process ended. Elsewhere also the process group."""
+    live = proc_scan([p.pid for p in ps])
     for p in ps:
-        p.poll()
-        try:
-            os.killpg(p.pid, 0)
+        if live.get(p.pid):
             return True
-        except OSError:
-            pass
+        if p.poll() is None and not zombie(p.pid):
+            return True
+        if not LINUX:
+            try:
+                os.killpg(p.pid, 0)
+                return True
+            except OSError:
+                pass
     return False
 
 
 def stop_sessions(ps):
-    """Tests that must end: SIGTERM to each one's process group, so a
-    test's guard can put the desktop back, then one shared grace (the
-    longest of theirs), then SIGKILL to every process in each one's session
-    (a guard's child and its children have process groups of their own; on
-    Linux, where /proc lists sessions; elsewhere the group alone)."""
+    """Processes that must end: SIGTERM to each one's process group, so a
+    test's guard can put the desktop back, then up to one shared grace
+    (the longest of theirs) while any of them runs, then SIGKILL to every
+    process in each one's session (on Linux, where /proc lists sessions;
+    elsewhere the group alone). A child in a process group of its own gets
+    the SIGTERM only from its parent, or the SIGKILL. A --guard run's
+    session gets the SIGTERM in every process group: a guard can start
+    the --run-one in a group of its own (a shell with job control)."""
     for p in ps:
         try:
             os.killpg(p.pid, signal.SIGTERM)
         except OSError:
             pass
+    for sid, procs in proc_scan([p.pid for p in ps if getattr(p, "ysp_groups", False)]).items():
+        for g in sorted({g for _, g in procs if g != sid}):
+            try:
+                os.killpg(g, signal.SIGTERM)
+            except OSError:
+                pass
     end = time.monotonic() + max([getattr(p, "ysp_grace", GRACE_S) for p in ps] or [0])
     while time.monotonic() < end and running(ps):
         time.sleep(0.05)
     for _ in range(3):
-        left = []
+        live = proc_scan([p.pid for p in ps])
+        left = [q for procs in live.values() for q, _ in procs]
         for p in ps:
-            left += session_pids(p.pid)
             try:
                 os.killpg(p.pid, signal.SIGKILL)
             except OSError:
@@ -275,7 +313,7 @@ def park():
         time.sleep(3600)
 
 
-def run_bounded(cmd, timeout, capture, grace=GRACE_S, **kw):
+def run_bounded(cmd, timeout, capture, grace=GRACE_S, groups=False, **kw):
     """subprocess.run with a timeout (None: none) that ends the process's
     whole session (POSIX). Returns (returncode or None at the timeout,
     output). Tests, compilers and guard runs all start here, so
@@ -306,6 +344,7 @@ def run_bounded(cmd, timeout, capture, grace=GRACE_S, **kw):
                 p = subprocess.Popen(cmd, stdout=pipe, stderr=pipe, text=capture,
                                      errors="replace" if capture else None, start_new_session=True, **kw)
                 p.ysp_grace = grace
+                p.ysp_groups = groups
                 LIVE.add(p)
     finally:
         if main:
@@ -387,7 +426,7 @@ def run(exe, test, mutant, cwd):
         genv["YSP_MUT_RUN_ENV"] = json.dumps(env)
         # No timeout here, and a longer grace: the --run-one inside has its
         # own GRACE_S for the test, and its SIGKILLs must come before ours.
-        rc, out = run_bounded(cmd, None, True, grace=GRACE_S + 5, env=genv, cwd=cwd)
+        rc, out = run_bounded(cmd, None, True, grace=GRACE_S + 5, groups=True, env=genv, cwd=cwd)
         if TIMEOUT_MARK in out:
             return None, set(), ""
         return rc, fail_keys(out, test.get("ignore", [])), out

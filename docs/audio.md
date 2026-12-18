@@ -3801,7 +3801,12 @@ The first of these that answers:
    when the card does not have it. An `ALSA_PCM_DEVICE` that is no
    number is refused where AUTO uses it (here, and for a hw name with no
    device in rule 3), and passed over where it does not (rule 2,
-   `defaults.pcm.card`), as alsa-lib reads it.
+   `defaults.pcm.card`), as alsa-lib reads it. AUTO reads only decimal
+   digits, at most 4. alsa-lib's `igetenv` reads the value as C's
+   `strtol()` with base 0 (measured with alsa-lib 1.2.8 on the Linux
+   desktop, by the `hw:1` definition's `device`): `010` is 8 there and
+   10 in AUTO, `0x3` and ` 3` are 3 there and refused by AUTO, and `08`
+   is refused there and 8 in AUTO.
 2. The sound server's default sink (an input: its default source), when
    it is a card's (its `alsa.card` and `alsa.device` properties). With
    a server running, alsa-lib's "default" is the server, and the server
