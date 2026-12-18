@@ -950,6 +950,46 @@ static int no_primary_child(void) {
     return fail;
 }
 
+/* Part 14's third child: SDL's video up on ":0.1", then $DISPLAY set to
+ * ":0.0". A window opened after that is on SDL's server and screen, and
+ * the header's connections for it must go there too (SDL's display
+ * string, not $DISPLAY): x_display ":0.1". With SDL_VIDEO_DISPLAY_PRIORITY
+ * set the walk is not used, so x_display is "" in the list and for the
+ * window. Exit 0 when every check holds. */
+static int dstr_child(void) {
+    static yscr_screen a;
+    yscr_desc d;
+    yscr_display_info di, list[16];
+    yscr_frame f;
+    int fail = 0, i, k, n;
+    setenv("DISPLAY", ":0.1", 1);
+    if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) { fprintf(stderr, "dstr child: %s\n", SDL_GetError()); return 2; }
+    setenv("DISPLAY", ":0.0", 1);
+    for (k = 0; k < 2; k++) {
+        if (k == 1) SDL_SetHint("SDL_VIDEO_DISPLAY_PRIORITY", "ysp-test");
+        memset(&d, 0, sizeof d);
+        d.backend = YSCR_BACKEND_GLX_OML;
+        d.windowed = true;
+        if (!yscr_open(&a, &d)) {
+            printf("  dstr child%s: %s\n", k ? " (priority)" : "", yscr_error(&a));
+            fail |= 4 << k;
+            continue;
+        }
+        for (i = 0; i < 5; i++) { if (yscr_begin(&a, &f) != YSCR_OK) break; yscr_flip(&a); }
+        yscr_get_display(&a, &di);
+        printf("  a window from :0.1 with $DISPLAY :0.0%s: '%s', x_display '%s'\n", k ? ", the priority hint set" : "",
+               di.name, di.x_display);
+        if (strcmp(di.x_display, k ? "" : ":0.1") != 0) fail |= 16 << k;
+        yscr_close(&a);
+    }
+    n = yscr_displays(list, 16);
+    for (i = 0; i < n && i < 16; i++) if (list[i].x_display[0]) fail |= 64;
+    printf("  the list with the priority hint set: %d displays, x_display %s\n", n, (fail & 64) ? "SET" : "empty");
+    SDL_QuitSubSystem(SDL_INIT_VIDEO);
+    fflush(stdout);
+    return fail;
+}
+
 /* Screen 1's primary output, put back at every exit once cleared. */
 static char g_prim1[64];
 static void restore_prim1(void) {
@@ -977,13 +1017,18 @@ static void ramps_take(void) {
         uint8_t* res = root ? yscr__xx.res_current_reply(xc, yscr__xx.res_current(xc, root), NULL) : NULL;
         if (!res) continue;
         nc = yscr__xx.res_current_crtcs_length(res);
-        for (k = 0; k < nc && g_n_ramps < 8; k++) {
+        for (k = 0; k < nc; k++) {
             uint32_t c = yscr__xx.res_current_crtcs(res)[k], md = 0;
             uint8_t* ci = yscr__xx.crtc_info_reply(xc, yscr__xx.crtc_info(xc, c, 0), NULL);
             uint8_t* g;
             uint16_t n = 0;
             if (ci) { memcpy(&md, ci + 20, 4); free(ci); }
             if (!md) continue;
+            if (g_n_ramps == 8) {
+                fprintf(stderr, "screen_glx_test: more than 8 lit CRTCs: part 14 does not put back CRTC %u's ramp\n",
+                        (unsigned)c);
+                continue;
+            }
             g = yscr__xx.crtc_gamma_reply(xc, yscr__xx.crtc_gamma(xc, c), NULL);
             if (g) memcpy(&n, g + 8, 2);
             if (g && n >= 2 && n <= 4096) {
@@ -1042,6 +1087,13 @@ static void part14_child(const char* self) {
     if (screens < 2) { printf("other X screen: skipped (%d X screen)\n", screens); return; }
     pid = fork();
     if (pid == 0) { prctl(PR_SET_PDEATHSIG, SIGKILL); execl(self, self, "--other-screen-child", (char*)NULL); _exit(5); }
+    g_kid = pid;
+    waitpid(pid, &status, 0);
+    g_kid = 0;
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    status = 0;
+    pid = fork();
+    if (pid == 0) { prctl(PR_SET_PDEATHSIG, SIGKILL); execl(self, self, "--dstr-child", (char*)NULL); _exit(5); }
     g_kid = pid;
     waitpid(pid, &status, 0);
     g_kid = 0;
@@ -1297,8 +1349,8 @@ static void cfg_put_back(void* xc, const crtc_cfg* c, const uint16_t* id, uint16
                                                                           c->n_out, c->out), NULL));
         yrt_sleep_ns(YRT_MS(150));
     }
-    if (c->n_ramp == n) yscr__xg_set(xc, c->crtc, n, c->ramp[0], c->ramp[1], c->ramp[2]);
-    else yscr__xg_set(xc, c->crtc, n, id, id, id);
+    if (n && c->n_ramp == n) yscr__xg_set(xc, c->crtc, n, c->ramp[0], c->ramp[1], c->ramp[2]);
+    else if (n && id) yscr__xg_set(xc, c->crtc, n, id, id, id);
 }
 
 /* Parts 8 and 9's CRTC while they change it, put back by exit() too (the
@@ -1311,7 +1363,7 @@ static void live_put_back(void) {
     g_live_on = 0;
     xc = yscr__x.connect(NULL, NULL);
     if (!xc) return;
-    if (g_live.n_ramp) cfg_put_back(xc, &g_live, g_live.ramp[0], g_live.n_ramp);   /* the ramp taken, not identity */
+    cfg_put_back(xc, &g_live, NULL, g_live.n_ramp);   /* the mode; the ramp taken, not identity, when it was read */
     yscr__x.disconnect(xc);
 }
 static void live_take(void* xc, uint32_t crtc) {
@@ -1545,6 +1597,8 @@ static void guard_restore(void) {
     guard_out now[16];
     char cmd[400];
     int k, j, n = 0, done = 0, pass;
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
     /* the modes and the primary first: a mode set, and xrandr's
      * --primary, reset ramps (measured; see ramps_take()), so the gamma
      * comes after them */
@@ -1574,7 +1628,9 @@ static void guard_restore(void) {
             }
         }
     }
-    fprintf(stderr, "screen_glx_test: the guard checked %d outputs and put back %d settings\n", g_n_gout, done);
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    fprintf(stderr, "screen_glx_test: the guard checked %d outputs and put back %d settings in %.0f ms\n", g_n_gout, done,
+            (double)(t1.tv_sec - t0.tv_sec) * 1e3 + (double)(t1.tv_nsec - t0.tv_nsec) / 1e6);
 }
 
 #define GUARD_NAME "screen_glx_test"
@@ -1709,6 +1765,7 @@ int main(int argc, char** argv) {
     if (argc == 2 && !strcmp(argv[1], "--screen1-child")) return screen1_child();
     if (argc == 2 && !strcmp(argv[1], "--other-screen-child")) return other_screen_child();
     if (argc == 2 && !strcmp(argv[1], "--no-primary-child")) return no_primary_child();
+    if (argc == 2 && !strcmp(argv[1], "--dstr-child")) return dstr_child();
     if (dsp && dsp[0]) {
         int is_child = 0, rc = guard(&is_child);
         if (!is_child) return rc;

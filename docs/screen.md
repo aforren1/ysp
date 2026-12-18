@@ -5609,6 +5609,11 @@ second, 3840 and -1 on none; y 0 and 1079 are on the display, 1080 and
 new center, while `SDL_GetWindowPosition()` still gives the old position
 (a managed fullscreen window stays where xfwm4 put it, so it cannot
 stand in); SDL's display string for the window is the test's $DISPLAY.
+A third child sets DISPLAY to `:0.1`, starts SDL's video, and then sets
+DISPLAY to `:0.0`: a window opened after that has `x_display` `:0.1`,
+because the header's walk asks SDL's display string, not $DISPLAY
+(`glx-56`). With `SDL_VIDEO_DISPLAY_PRIORITY` set, the window's and the
+list's `x_display` are empty (`glx-57`).
 
 The test runs in a child under a guard process. At SIGINT, SIGTERM or
 SIGHUP, the guard sends SIGTERM to the child's process group. One thread
@@ -5624,6 +5629,15 @@ gamma that `xrandr --gamma` sets is a curve, not a calibration's table.
 Ctrl-Z stops the guard and the child's group, and `fg` continues both.
 SIGCHLD ignored on entry is set back to the default, so the wait ends.
 
+The order at a timeout of `mutate.py`, or at a signal to it: SIGTERM to
+the test's group; the child's `exit()` (the panic child waits at most
+2 s for its own child), or the guard's kill at 3 s; the guard's
+put-back; the guard's exit. `mutate.py` sends SIGKILL to the session
+10 s after its SIGTERM. The guard's put-back took at most 0.56 s (546
+to 556 ms with the mode switched, 217 ms with only the primary cleared;
+the line `the guard checked 2 outputs and put back N settings in M ms`),
+so it ends about 3.6 s after the SIGTERM, before the SIGKILL.
+
 Measured on the Linux desktop, 2026-12-18, with a ramp on
 DisplayPort-4 that no gamma curve gives (steps, blue at 3/4; set with
 `XRRSetCrtcGamma()`), read back by its SHA-256:
@@ -5637,11 +5651,14 @@ DisplayPort-4 that no gamma curve gives (steps, blue at 3/4; set with
 | The child's signal thread stopped (ptrace), then SIGINT | Killed after 3 s; exit in 3.57 s; the guard put back the mode and the gamma as a curve |
 | SIGCHLD ignored on entry | All checks passed (before the fix, the guard's `system()` failed and the test ran without it) |
 | `mutate.py` timeout at 16 s (the panic child's mode) | The ramp as at the start, the mode back |
+| `mutate.py --run-one 16`, the child's signal thread stopped (ptrace) at the mode switch (15.4 s) | The guard killed the child at 3 s and put back 1 setting in 546 ms; the runner ended 4.26 s after the stop began (19.6 s), exit 124; the mode, the gamma and screen 1's primary back |
+| SIGTERM to `mutate.py --run-one 100` at the mode switch, the signal thread stopped | The guard killed the child at 3 s and put back 1 setting in 549 ms; the runner ended 3.57 s after the SIGTERM, exit 143; as above |
 
 No test process was left in any case.
 Mutants `fd-01` to `fd-05` (5 of 5 killed) and
-`glx-40` to `glx-55` (16 of 16 killed; `glx-40`, `glx-45`, `glx-46` and
-`glx-48` at 7ff77160, the others again after the third review). `glx-51` to `glx-54` are the
+`glx-40` to `glx-57` (18 of 18 killed; `glx-40`, `glx-45`, `glx-46` and
+`glx-48` at 7ff77160, `glx-41` to `glx-55` again after the third review,
+`glx-56` and `glx-57` after the fourth). `glx-51` to `glx-54` are the
 edges of `yscr__xo_pick()`; `glx-55` (the header's connections on
 $DISPLAY, not SDL's display string) is killed by a direct check of the
 display string, because the test sets $DISPLAY before SDL starts and
@@ -5655,6 +5672,13 @@ display that SDL does not list first; the walk's skip of a disconnected
 output. A mutant that drops the skip (`oi[24] == 1`) survives with
 screen 1's monitor on, because no output is then disconnected with a
 CRTC; it was not run with the monitor off, and it is not in the list.
+`SDL_SyncWindow()` before the display check of a windowed open: without
+it the check could read a window that is not mapped yet, but whether it
+does depends on the window manager's timing, so no check fails every
+time. The display string that `yscr__x_window_rect()` connects to: a
+connection to `NULL` ($DISPLAY) reaches the same X server, and the
+window's geometry reads the same from any screen's connection, so a
+mutant that passes `NULL` would survive (not run, not in the list).
 
 ## Not measured
 

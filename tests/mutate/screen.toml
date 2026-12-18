@@ -2802,3 +2802,19 @@ test = "screen_glx"
 why = "The header's own connections must go to the server and screen SDL opened, whatever $DISPLAY says by then."
 find = "    return xd && yscr__x_load() ? yscr__x.DisplayString(xd) : NULL;"
 replace = "    (void)xd; return NULL;"
+
+[[mutant]]
+id = "glx-56"
+name = "the window's walk on $DISPLAY"
+test = "screen_glx"
+why = "After SDL's video started, $DISPLAY may name another screen; the walk for the window must be on SDL's."
+find = "    nx = yscr__xo_list(dstr, xo, &def);"
+replace = "    nx = yscr__xo_list(NULL, xo, &def);"
+
+[[mutant]]
+id = "glx-57"
+name = "the window's x_display with the priority hint"
+test = "screen_glx"
+why = "With SDL_VIDEO_DISPLAY_PRIORITY the walk is not SDL's order, so the X screen is unknown and must be empty, as in the list."
+find = "    if (pri && pri[0]) return SDL_GetDisplayForWindow(w);"
+replace = "    if (pri && pri[0]) { yscr__x_display_of(dstr, 0, xd, xd_cap); return SDL_GetDisplayForWindow(w); }"

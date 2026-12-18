@@ -3797,7 +3797,8 @@ The first of these that answers:
 1. `ALSA_PCM_CARD`, else `ALSA_CARD` (a card's number or id), as
    alsa-lib's default PCM reads them. A variable that names no card is
    refused: the user asked for a card, and a typo must not play to
-   another one.
+   another one. With `ALSA_PCM_DEVICE` set too, that device, refused
+   when the card does not have it.
 2. The sound server's default sink (an input: its default source), when
    it is a card's (its `alsa.card` and `alsa.device` properties). With
    a server running, alsa-lib's "default" is the server, and the server
@@ -3811,10 +3812,14 @@ The first of these that answers:
    `hw` (its `card` and `device`), or any type whose `slave.pcm` is
    `"hw:..."` or `"plughw:..."` (a `plug` or a `dmix`, for example).
    The hw PCM's arguments `CARD`, `DEV` and `SUBDEV` are read by place
-   (`hw:1,3`) or by key in any order (`hw:DEV=3,CARD=1`). Else
+   (`hw:1,3`) or by key in any order (`hw:DEV=3,CARD=1`). The card's
+   text is a number or an id, only `A-Z`, `a-z`, `0-9`, `_` and `-`.
+   With no device given, `ALSA_PCM_DEVICE`, else `defaults.pcm.device`:
+   the stock `pcm.hw` and `pcm.plughw` take `DEV` in that order. Else
    `defaults.pcm.card` with `defaults.pcm.device`, which the stock
    default PCM uses. A form that this does not read (a `slave.pcm` that
-   names another PCM, another key, a key with no card) goes on to
+   names another PCM, another key, a key with no card, card text such as
+   `hw:{CARD 1}` or with a space) goes on to
    `defaults.pcm.card` and is never refused: it is no proof that a card
    is missing. A card that is not there is refused, naming it, as a
    variable that names no card is: alsa-lib's own default PCM fails on
@@ -3825,8 +3830,9 @@ The first of these that answers:
    AUTO takes the card's lowest, where the stock default PCM fails.
 4. Card 0.
 
-The device is the sink's `alsa.device` (rule 2) when the card has it, or
-the configuration's device (rule 3), else the card's lowest PCM that
+The device is `ALSA_PCM_DEVICE` (rule 1), the sink's `alsa.device`
+(rule 2) when the card has it, or the configuration's device (rule 3),
+else the card's lowest PCM that
 `/proc/asound/cardN/pcmD{p,c}` lists.
 The describe line's backend field says where the card came from
 (`ALSA,auto-card=env`, `pulse-default`, `alsa-conf` or `card0`), and
@@ -3844,6 +3850,9 @@ monitor; no `asound.conf` or `.asoundrc`):
 | The desktop as it is, input | `:0,0` (`alsa-conf`: the default source is a monitor) |
 | `ALSA_CARD=1` | `:1,3` (`env`; before: `:1,0`, which does not open) |
 | `ALSA_PCM_CARD=1 ALSA_CARD=0` | `:1,3` (`env`) |
+| `ALSA_PCM_CARD=1 ALSA_PCM_DEVICE=7` | `:1,7` (`env`; 4b63834f: `:1,3`) |
+| `ALSA_CARD=1 ALSA_PCM_DEVICE=1` (card 1 has no device 1) | refused, naming the variable, the device and the card |
+| `ALSA_PCM_DEVICE=x` | refused, naming the variable |
 | `ALSA_CARD=no_such_card` | refused, naming the variable |
 | `defaults.pcm.card 1`, no server | `:1,3` (`alsa-conf`) |
 | `pcm.!default { type hw card 1 }`, no server | `:1,3` (`alsa-conf`) |
@@ -3852,6 +3861,7 @@ monitor; no `asound.conf` or `.asoundrc`):
 | `pcm.!default { type plug slave.pcm "hw:1,7" }`, no server | `:1,7` (`alsa-conf`; 6810b59e: `:1,3`) |
 | `pcm.!default "plughw:1"`, no server | `:1,3` (`alsa-conf`; 7ff77160: `:0,0`) |
 | `pcm.!default "hw:1,7"`, no server | `:1,7` (`alsa-conf`; 7ff77160: `:0,0`) |
+| `pcm.!default "plughw:1"` and `ALSA_PCM_DEVICE=7`, no server | `:1,7` (`alsa-conf`; 4b63834f: `:1,3`) |
 | `pcm.!default { type plug slave.pcm "hw:DEV=7,CARD=1" }`, no server | `:1,7` (`alsa-conf`; 7ff77160: refused, "names card 'DEV=7'") |
 | `defaults.pcm.card 1` and `defaults.pcm.device 7`, no server | `:1,7` (`alsa-conf`; 7ff77160: `:1,3`) |
 | `pcm.!default { type plug slave.pcm "hw:CARD=1,FOO=7" }` (a key not read) and `defaults.pcm.card 0`, no server | `:0,0` (`alsa-conf`: `defaults.pcm.card`) |
@@ -3935,8 +3945,12 @@ so the version is 0.10.0.
   `"hw:DEV=D,CARD=N"`, and `defaults.pcm.device` give the other card and
   the device; a key not read goes on to `defaults.pcm.card`; a card that
   is not there, and a device the card does not have, are refused,
-  naming them. `yau__alsa_hw_name()` reads 17 PCM names, the 6 it does
-  not read among them. Part 0: the describe line's `auto-card=` and
+  naming them. `ALSA_PCM_DEVICE` with `ALSA_PCM_CARD`, with a string
+  `pcm.!default` that gives no device, a device the card does not have
+  and one that is no number. Each child runs with `ALSA_CARD`,
+  `ALSA_PCM_CARD` and `ALSA_PCM_DEVICE` unset unless the case sets them.
+  `yau__alsa_hw_name()` reads 22 PCM names, the 11 it does not read
+  among them. Part 0: the describe line's `auto-card=` and
   `id=':0,0'`, a name other than "Playback Device", and one device the
   AUTO list marks as default, AUTO's.
 - `test_audio_alsa_capture` part 0: the id and `auto-card=` in the
@@ -3977,6 +3991,11 @@ so the version is 0.10.0.
   `alsa-48` and `alsa-52` have new anchors. `alsa-06`, `alsa-07`,
   `alsa-10`, `alsa-47`, `alsa-48`, `alsa-50`, `alsa-51` and `alsa-52`
   were run again: killed.
+- After the fourth review (2026-12-18): `alsa-59` (any card text taken),
+  `alsa-60` (`ALSA_PCM_DEVICE` not read) and `alsa-61` (an
+  `ALSA_PCM_DEVICE` the card does not have passed over): 3 of 3 killed.
+  `alsa-40` has a new anchor and is killed. `alsa-52`, `alsa-53`,
+  `alsa-54`, `alsa-56` and `alsa-57` were run again: killed.
 
 `test_audio_alsa` runs the test in a child in its own process group.
 The first process, the guard, starts no thread: it reads the sound
@@ -3993,8 +4012,21 @@ back. It resumes a sink that was suspended at the start too: with
 `module-suspend-on-idle` (stock PulseAudio) an idle sink reads
 SUSPENDED, so a guard that resumed only the sinks not suspended at the
 start would leave such a desktop silent after a Ctrl-C during AUTO's
-open; the server suspends an idle sink again. A child that ends
-normally has put everything back itself. Ctrl-Z stops the guard and the
+open; the server suspends an idle sink again. So the guard also
+resumes a sink or source that the user suspended on purpose before the
+run: the guard cannot tell a suspend by `module-suspend-on-idle` from a
+user's suspend, as both read SUSPENDED, and a silent desktop is the
+worse error. A child that ends normally has put everything back itself.
+The guard's own put-back took 15 to 21 ms (Linux desktop, 2026-12-18:
+the child killed at AUTO's suspend and at part 5's null sinks, and the
+child's watcher stopped by `ptrace` so that the 3 s kill came first).
+`mutate.py` waits 10 s after its SIGTERM before it sends SIGKILL, so the
+order is: SIGTERM, the child's `exit()` (or the guard's kill at 3 s), the
+guard's put-back, then the guard's exit. Under `mutate.py --run-one`,
+with the watcher stopped, the runner ended 3.07 s after a SIGINT to it
+and 3.1 s after the end of a 2 s timeout, each time with the sink IDLE,
+the default sink back, no null sink left and no process left in the
+test's session. Ctrl-Z stops the guard and the
 child's group, and `fg` continues both. The guard sets SIGCHLD back to
 the default if it was ignored on entry, so its wait ends. The guard's
 own death kills the child (`PR_SET_PDEATHSIG`), and the child's kills

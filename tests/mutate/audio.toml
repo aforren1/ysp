@@ -1344,7 +1344,7 @@ id = "alsa-40"
 name = "alsa-lib's configuration not read"
 test = "audio_alsa"
 why = "With no server, alsa-lib's default is defaults.pcm.card; card 0 would be another card than the one configured."
-find = "        conf_card = yau__alsa_conf_card(ctx->alsa.asoundSO, &conf_dev, bad, sizeof bad);"
+find = "        conf_card = yau__alsa_conf_card(ctx->alsa.asoundSO, env_dev, &conf_dev, bad, sizeof bad);"
 replace = "        (void)0;"
 
 [[mutant]]
@@ -1566,3 +1566,27 @@ test = "audio_alsa"
 why = "Every machine has it: on a card with no device 0 (an HDMI card) AUTO would refuse a plain defaults.pcm.card."
 find = "        && *s >= '1' && *s <= '9')"
 replace = "        && *s >= '0' && *s <= '9')"
+
+[[mutant]]
+id = "alsa-59"
+name = "any card text taken"
+test = "audio_alsa"
+why = "alsa-lib takes hw:{CARD 1}; a reader that takes '{CARD 1}' as a card's name refuses a configuration that works."
+find = "            for (i = 0; i < k; i++)\n                if (!((v[i] >= 'a'"
+replace = "            for (i = 0; i < 0; i++)\n                if (!((v[i] >= 'a'"
+
+[[mutant]]
+id = "alsa-60"
+name = "ALSA_PCM_DEVICE not read"
+test = "audio_alsa"
+why = "alsa.conf's hw and plughw take DEV from it before defaults.pcm.device."
+find = "        env_dev = atoi(evd);"
+replace = "        (void)atoi(evd);"
+
+[[mutant]]
+id = "alsa-61"
+name = "an ALSA_PCM_DEVICE the card does not have passed over"
+test = "audio_alsa"
+why = "The card's lowest is a device the user did not name."
+find = "        if (!yau__alsa_has_pcm(card, env_dev, capture)) {"
+replace = "        if (0) {"

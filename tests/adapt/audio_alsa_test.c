@@ -164,7 +164,10 @@ static void part5(void) {
             /* forms this does not read: no card, another key, a device
              * that is no number, a fourth place */
             { "hw:DEV=3", "", -1 }, { "hw:CARD=1,FOO=2", "", -1 }, { "hw:1,x", "", -1 }, { "hw:1,2,0,5", "", -1 },
-            { "hw:1,", "1", -1 }, { "hw:,3", "", -1 } };
+            { "hw:1,", "1", -1 }, { "hw:,3", "", -1 },
+            /* card text other than a number or an id: alsa-lib takes
+             * "{CARD 1}"; it is not refused, it goes on */
+            { "hw:{CARD 1}", "", -1 }, { "hw:\"", "", -1 }, { "hw:1 ,3", "", -1 }, { "plughw:CARD=a.b", "", -1 } };
         char cn[64];
         int k, dv;
         for (k = 0; k < (int)(sizeof hw / sizeof hw[0]); k++) {
@@ -196,12 +199,37 @@ static void part5(void) {
     run_child("ALSA_CARD=no_such_card", "--auto", line, sizeof line);
     printf("  ALSA_CARD=no_such_card: %s\n", line);
     CHECK(strncmp(line, "ERR ", 4) == 0 && strstr(line, "ALSA_CARD='no_such_card'") != NULL);
+    {   /* ALSA_PCM_DEVICE, which alsa.conf's hw and plughw read */
+        int miss = 1;
+        char path[64], want_d[64];
+        for (; miss < 64; miss++) {
+            snprintf(path, sizeof path, "/proc/asound/card%d/pcm%dp", other, miss);
+            if (access(path, F_OK) != 0) break;
+        }
+        if (d1 < 0) {
+            printf("  ALSA_PCM_DEVICE: skipped (card %d has one playback PCM)\n", other);
+        } else {
+            snprintf(want_d, sizeof want_d, ":%d,%d ", other, d1);
+            snprintf(env, sizeof env, "ALSA_PCM_CARD=%d ALSA_PCM_DEVICE=%d", other, d1);
+            run_child(env, "--auto", line, sizeof line);
+            printf("  %s: %s\n", env, line);
+            CHECK(strncmp(line, want_d, strlen(want_d)) == 0 && strstr(line, " env") != NULL);
+        }
+        snprintf(env, sizeof env, "ALSA_CARD=%d ALSA_PCM_DEVICE=%d", other, miss);
+        run_child(env, "--auto", line, sizeof line);
+        printf("  %s (no device %d): %s\n", env, miss, line);
+        snprintf(path, sizeof path, "ALSA_PCM_DEVICE=%d,", miss);
+        CHECK(strncmp(line, "ERR ", 4) == 0 && strstr(line, path) != NULL);
+        run_child("ALSA_CARD=0 ALSA_PCM_DEVICE=x", "--auto", line, sizeof line);
+        printf("  ALSA_PCM_DEVICE=x: %s\n", line);
+        CHECK(strncmp(line, "ERR ", 4) == 0 && strstr(line, "ALSA_PCM_DEVICE='x'") != NULL);
+    }
     /* alsa-lib's configuration, no sound server */
     snprintf(conf, sizeof conf, "/tmp/ysp_alsa_test_%d.conf", (int)getpid());
     f = fopen(conf, "w");
     CHECK(f != NULL);
     if (f) { fprintf(f, "defaults.pcm.card %d\n", other); fclose(f); }
-    snprintf(env, sizeof env, "-u ALSA_CARD -u ALSA_PCM_CARD PULSE_SERVER=unix:/nonexistent/ysp "
+    snprintf(env, sizeof env, "-u ALSA_CARD -u ALSA_PCM_CARD -u ALSA_PCM_DEVICE PULSE_SERVER=unix:/nonexistent/ysp "
              "ALSA_CONFIG_PATH=/usr/share/alsa/alsa.conf:%s", conf);
     run_child(env, "--auto", line, sizeof line);
     printf("  defaults.pcm.card %d, no server: %s\n", other, line);
@@ -241,6 +269,17 @@ static void part5(void) {
             run_child(env, "--auto", line, sizeof line);
             printf("  %s, card %d, no server: %s\n", what[k], other, line);
             CHECK(strncmp(line, w, wl) == 0 && (k == 8 || line[wl] == ' ') && strstr(line, " alsa-conf") != NULL);
+        }
+        if (other != 0 && d1 >= 0) {   /* ALSA_PCM_DEVICE gives a string's device, as alsa.conf's plughw takes it */
+            char env2[1000];
+            f = fopen(conf, "w");
+            CHECK(f != NULL);
+            if (f) { fprintf(f, "defaults.pcm.card 0\npcm.!default \"plughw:%d\"\n", other); fclose(f); }
+            snprintf(env2, sizeof env2, "%s ALSA_PCM_DEVICE=%d", env, d1);
+            run_child(env2, "--auto", line, sizeof line);
+            printf("  the string plughw:%d with ALSA_PCM_DEVICE=%d, no server: %s\n", other, d1, line);
+            CHECK(strncmp(line, want_d, strlen(want_d)) == 0 && line[strlen(want_d)] == ' '
+                  && strstr(line, " alsa-conf") != NULL);
         }
         {   /* a device the configuration names that the card does not
              * have: refused, as alsa-lib's default PCM fails on it */
@@ -293,7 +332,7 @@ static void part5(void) {
     CHECK(g_def_sink[0] != 0);
     if (!g_def_sink[0]) return;
     atexit(undo_default_sink);
-    run_child("-u ALSA_CARD -u ALSA_PCM_CARD", "--auto", line, sizeof line);
+    run_child("-u ALSA_CARD -u ALSA_PCM_CARD -u ALSA_PCM_DEVICE", "--auto", line, sizeof line);
     printf("  the desktop's default sink %s: %s\n", g_def_sink, line);
     if (strncmp(g_def_sink, "alsa_", 5) == 0) CHECK(strstr(line, " pulse-default") != NULL);
     {   /* a default source that is a sink's monitor is no capture device */
@@ -301,7 +340,7 @@ static void part5(void) {
         f = popen("pactl get-default-source 2>/dev/null", "r");
         if (f) { if (!fgets(src, sizeof src, f)) src[0] = 0; pclose(f); }
         src[strcspn(src, "\r\n")] = 0;
-        run_child("-u ALSA_CARD -u ALSA_PCM_CARD", "--auto c", line, sizeof line);
+        run_child("-u ALSA_CARD -u ALSA_PCM_CARD -u ALSA_PCM_DEVICE", "--auto c", line, sizeof line);
         printf("  the desktop's default source %s: capture %s\n", src, line);
         if (strlen(src) > 8 && strcmp(src + strlen(src) - 8, ".monitor") == 0) CHECK(strstr(line, " alsa-conf") != NULL);
         else if (strncmp(src, "alsa_input", 10) == 0) CHECK(strstr(line, " pulse-default") != NULL);
@@ -317,11 +356,11 @@ static void part5(void) {
     g_mod5[1][strcspn(g_mod5[1], "\r\n")] = 0;
     CHECK(g_mod5[0][0] && g_mod5[1][0]);
     CHECK(system("pactl set-default-sink ysp_alsa_test5") == 0);
-    run_child("-u ALSA_CARD -u ALSA_PCM_CARD", "--auto", line, sizeof line);
+    run_child("-u ALSA_CARD -u ALSA_PCM_CARD -u ALSA_PCM_DEVICE", "--auto", line, sizeof line);
     printf("  default sink on card %d device %d: %s\n", other, d1 >= 0 ? d1 : d0, line);
     CHECK(strncmp(line, want, strlen(want)) == 0 && strstr(line, " pulse-default") != NULL);
     CHECK(system("pactl set-default-sink ysp_alsa_test5n") == 0);
-    run_child("-u ALSA_CARD -u ALSA_PCM_CARD", "--auto", line, sizeof line);
+    run_child("-u ALSA_CARD -u ALSA_PCM_CARD -u ALSA_PCM_DEVICE", "--auto", line, sizeof line);
     printf("  default sink on no card: %s\n", line);
     CHECK(strstr(line, " alsa-conf") != NULL);
     undo_default_sink();
@@ -382,6 +421,8 @@ static void guard_snapshot(void) {
 static void guard_restore(void) {
     char cmd[512];
     int k;
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
     (void)!system("pactl list short modules 2>/dev/null | awk '/ysp_alsa_test/{print $1}' | "
                   "xargs -r -n1 pactl unload-module");
     for (k = 0; k < g_n_awake; k++) {
@@ -393,8 +434,10 @@ static void guard_restore(void) {
         snprintf(cmd, sizeof cmd, "pactl set-default-sink '%s' 2>/dev/null", g_guard_sink);
         (void)!system(cmd);
     }
-    fprintf(stderr, "audio_alsa_test: the guard put the sound server back (%d sinks and sources, default %s)\n",
-            g_n_awake, g_guard_sink[0] ? g_guard_sink : "(none)");
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    fprintf(stderr, "audio_alsa_test: the guard put the sound server back (%d sinks and sources, default %s) in %.0f ms\n",
+            g_n_awake, g_guard_sink[0] ? g_guard_sink : "(none)",
+            (double)(t1.tv_sec - t0.tv_sec) * 1e3 + (double)(t1.tv_nsec - t0.tv_nsec) / 1e6);
 }
 
 #define GUARD_NAME "audio_alsa_test"
@@ -540,11 +583,13 @@ int main(int argc, char** argv) {
             mod[strcspn(mod, "\r\n")] = 0;
             /* this process's child, not a shell's: it dies with the test
              * (PDEATHSIG), also when the guard is killed with -9 */
+            pid_t self = getpid();
             g_pacat = fork();
             if (g_pacat == 0) {
                 sigset_t all;
                 int nul = open("/dev/null", O_WRONLY);
                 prctl(PR_SET_PDEATHSIG, SIGKILL);
+                if (getppid() != self) _exit(1);   /* the test died before the prctl */
                 sigfillset(&all);
                 sigprocmask(SIG_UNBLOCK, &all, NULL);   /* not the test's blocked TERM */
                 if (nul >= 0) { dup2(nul, 1); dup2(nul, 2); }
