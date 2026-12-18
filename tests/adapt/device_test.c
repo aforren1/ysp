@@ -1022,21 +1022,27 @@ static int retry(ydev_device* dev) {
 }
 
 /* The TEXT records of kind `what` joined, as a reader puts them together;
- * how many begin with `first`. */
+ * how many begin with `first`. g_ntext: how many records of the kind. */
+static int g_ntext;
 static int texts(const char* what, const char* first, char* out, size_t cap) {
     int n = yrt_ring_drain(&g_ring, g_rec, 16384), i, starts = 0;
     size_t w = strlen(what), at = 0;
     if (cap) out[0] = '\0';
+    g_ntext = 0;
     for (i = 0; i < n; i++) {
         const char* t = g_rec[i].u.text;
         if (g_rec[i].source != YRT_SRC_DEVICE || g_rec[i].kind != YDEV_REC_TEXT) continue;
         if (strncmp(t, what, w) != 0 || t[w] != ' ') continue;
+        g_ntext++;
         if (first && strncmp(t + w + 1, first, strlen(first)) == 0) starts++;
         if (at + strlen(t + w + 1) < cap) { strcpy(out + at, t + w + 1); at += strlen(t + w + 1); }
     }
     return starts;
 }
 
+
+/* A wrapper's own close, which leaves the held list alone. */
+static void wrap_close(void* conn) { yser_close((yser_port*)conn); }
 
 /* A pseudo-terminal: the master's descriptor and the slave's name. */
 static int pty_open(char* name, size_t cap) {
@@ -1068,7 +1074,7 @@ static void test_which_port(void) {
      * its 32 entries (the listing returns the count, not what it wrote) */
     g_nports = 0;
     for (i = 0; i < 40; i++) {
-        char nm[32], ser[16];
+        char nm[40], ser[16];
         snprintf(nm, sizeof nm, "/dev/ysp-device-test-%02d", i);
         snprintf(ser, sizeof ser, "N%02d", i);
         port_set(i, nm, 0x0403, 0x6001, ser, "");
@@ -1097,6 +1103,16 @@ static void test_which_port(void) {
     CHECK(strstr(ydev_error(&a), "the serial port listing failed") != NULL);
     ydev_close(&a);
     g_list_err = 0;
+    /* a text of exactly one full record gets an empty one after it: a
+     * reader ends a text at a shorter record */
+    g_nports = 0;
+    port_set(0, pty1, 0x16C0, 0x0483, "ABCDEFGHI", "1-9:1.0");
+    d = port_desc("photo", "serial:16C0:0483:ABCDEFGHI:", 1);
+    CHECK(ydev_open(&a, &d));
+    CHECK_I(ydev_wait_running(&a, 0), YDEV_RUNNING);
+    ydev_close(&a);
+    CHECK(texts("key", "serial:16C0:0483:ABCDEFGHI:1-9:1.0", buf, sizeof buf) == 1);
+    CHECK(g_ntext == 2 && strcmp(buf, "serial:16C0:0483:ABCDEFGHI:1-9:1.0") == 0);
     printf("  41 listed ports, the key's at the end: ok\n");
 
     /* 2. A key that matches two ports names neither: v0.7.0 took the first
@@ -1116,6 +1132,16 @@ static void test_which_port(void) {
     ydev_close(&a);
     /* logged once, not at every retry */
     CHECK_I(texts("refused", "the key matches 2 listed ports", buf, sizeof buf), 1);
+    /* and again after another reason, logged or not */
+    CHECK(ydev_open(&a, &d));
+    CHECK_I(ydev_wait_running(&a, 0), YDEV_ERR_TIMEOUT);
+    g_list_err = YSER_ERR_IO;
+    CHECK_I(retry(&a), YDEV_OPENING);
+    g_list_err = 0;
+    CHECK_I(retry(&a), YDEV_OPENING);
+    CHECK_I(retry(&a), YDEV_OPENING);
+    ydev_close(&a);
+    CHECK_I(texts("refused", "the key matches 2 listed ports", buf, sizeof buf), 2);
     d = port_desc("photo", "serial:", 1);
     CHECK(ydev_open(&a, &d));
     CHECK_I(ydev_wait_running(&a, 0), YDEV_ERR_TIMEOUT);
@@ -1126,17 +1152,23 @@ static void test_which_port(void) {
     CHECK(ydev_open(&a, &d));
     CHECK_I(ydev_wait_running(&a, 0), YDEV_ERR_TIMEOUT);
     CHECK(strstr(ydev_error(&a), "open(/dev/ysp-device-test-b)") != NULL);
-    /* a failed open does not keep the port in the held list */
+    /* a failed open does not keep the port in the held list, for itself
+     * or for another instance */
     CHECK_I(retry(&a), YDEV_OPENING);
     CHECK_I(ydev_wait_running(&a, 0), YDEV_ERR_TIMEOUT);
     CHECK(strstr(ydev_error(&a), "open(/dev/ysp-device-test-b)") != NULL);
+    d = port_desc("photo2", "serial:16C0:0483:S2:", 2);
+    CHECK(ydev_open(&b, &d));
+    CHECK_I(ydev_wait_running(&b, 0), YDEV_ERR_TIMEOUT);
+    CHECK(strstr(ydev_error(&b), "open(/dev/ysp-device-test-b)") != NULL);
+    ydev_close(&b);
     ydev_close(&a);
     /* many: each key whole, the rest counted. Each port is 90 characters
      * of the reason: 4 fit with room for the count, a fifth would not
      * leave it (wp-16) */
     g_nports = 0;
     for (i = 0; i < 40; i++) {
-        char nm[32], ser[64];
+        char nm[40], ser[64];
         snprintf(nm, sizeof nm, "/dev/ysp-device-test-%02d", i);
         snprintf(ser, sizeof ser, "TEENSY-WITH-A-LONG-SERIAL-NO-%02d", i);
         port_set(i, nm, 0x16C0, 0x0483, ser, "1-1.4.4.4:1.0");
@@ -1191,6 +1223,22 @@ static void test_which_port(void) {
     CHECK(strcmp(st.found, pty3) == 0 && st.opens == 2 && strcmp(st.location, "1-4:1.0") == 0);
     ydev_close(&a);
     CHECK_I(texts("refused", "the device that ran first", buf, sizeof buf), 1);
+    /* two boards with the pinned serial number (a constant one): the
+     * remedy is mid-session, not a new key */
+    g_nports = 0;
+    port_set(0, pty3, 0x16C0, 0x0483, "S1", "1-4:1.0");
+    CHECK(ydev_open(&a, &d));
+    CHECK_I(ydev_wait_running(&a, 0), YDEV_RUNNING);
+    ydev__lose(&a, YDEV_WHY_DISCONNECTED);
+    g_nports = 0;
+    port_set(0, "/dev/ysp-device-test-c", 0x16C0, 0x0483, "S1", "1-5:1.0");
+    port_set(1, "/dev/ysp-device-test-d", 0x16C0, 0x0483, "S1", "1-6:1.0");
+    CHECK_I(retry(&a), YDEV_LOST);
+    CHECK_I(ydev_wait_running(&a, 0), YDEV_ERR_TIMEOUT);
+    CHECK(strstr(ydev_error(&a), "the device that ran first (serial:16C0:0483:S1:) matches 2 listed ports: "
+                                 "unplug the others, or close and open the instance: "
+                                 "serial:16C0:0483:S1:1-5:1.0 (/dev/ysp-device-test-c)") != NULL);
+    ydev_close(&a);
     /* without a serial number the location is the identity; two ports of
      * one serial number (an FT2232) need the location too */
     g_nports = 0;
@@ -1239,8 +1287,60 @@ static void test_which_port(void) {
 #endif
     ydev_close(&a);
     CHECK_I(retry(&b), YDEV_RUNNING);
+    /* a lost instance's port is closed, so another may take it */
+    ydev__lose(&b, YDEV_WHY_DISCONNECTED);
+    d = port_desc("photo", "serial:16C0:0483:S2:", 1);
+    CHECK(ydev_open(&a, &d));
+    CHECK_I(ydev_wait_running(&a, 0), YDEV_RUNNING);
+    ydev_close(&a);
     ydev_close(&b);
+#if defined(__linux__) || defined(__APPLE__)
+    if (geteuid() != 0) {
+        /* another program holds it exclusive: the OS refuses the open
+         * (EBUSY; macOS's flock EWOULDBLOCK), and the reason says why */
+        yser_port other;
+        yser_desc sd;
+        memset(&other, 0, sizeof other);
+        memset(&sd, 0, sizeof sd);
+        sd.device = pty2;
+        sd.exclusive = true;
+        CHECK(yser_open(&other, &sd));
+        d = port_desc("photo", "serial:16C0:0483:S2:", 1);
+        CHECK(ydev_open(&a, &d));
+        CHECK_I(ydev_wait_running(&a, 0), YDEV_ERR_TIMEOUT);
+        CHECK(strstr(ydev_error(&a), "the port is held by another program (a serial monitor, an uploader) "
+                                     "or handle: close it") != NULL);
+        yser_close(&other);
+        CHECK_I(retry(&a), YDEV_RUNNING);
+        ydev_close(&a);
+        CHECK_I(texts("refused", NULL, buf, sizeof buf), 0);
+        CHECK(strstr(buf, "held by another program") != NULL);
+    }
+#endif
     printf("  one port, one instance: the second refused, then taken: ok\n");
+
+    /* 6. A wrapped transport whose close calls yser_close() itself: after
+     * a loss the instance must not find the port held by itself */
+    {
+        ydev_transport t = ydev_serial_transport(&a);
+        t.close = wrap_close;
+        g_nports = 0;
+        port_set(0, pty2, 0x16C0, 0x0483, "S2", "1-2:1.0");
+        d = port_desc("photo", "serial:16C0:0483:S2:", 1);
+        d.transport = t;
+        CHECK(ydev_open(&a, &d));
+        CHECK_I(ydev_wait_running(&a, 0), YDEV_RUNNING);
+        ydev__lose(&a, YDEV_WHY_DISCONNECTED);
+        CHECK_I(retry(&a), YDEV_RUNNING);
+        ydev_get_stats(&a, &st);
+        CHECK_I(st.opens, 2);
+        ydev_close(&a);
+        d = port_desc("photo2", "serial:16C0:0483:S2:", 2);
+        CHECK(ydev_open(&b, &d));                       /* the close freed it */
+        CHECK_I(ydev_wait_running(&b, 0), YDEV_RUNNING);
+        ydev_close(&b);
+    }
+    printf("  a wrapped transport's own close, a loss and a reconnect: ok\n");
 
     /* 5. Ports without USB identity: "serial:" matches none of them, and
      * "port:" names one */

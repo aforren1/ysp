@@ -911,9 +911,12 @@ id = "rsn-04"
 name = "the serial open's reason dropped"
 test = "device"
 why = "yser_open() names the port and the OS's error; the wait must give it."
-find = '''    if (!yser_open(&dev->port, &sd)) {
+find = '''        } else
+#endif
         snprintf(found, found_cap, "%s", yser_error(&dev->port));'''
-replace = '''    if (!yser_open(&dev->port, &sd)) {'''
+replace = '''        } else
+#endif
+        {}'''
 
 [[mutant]]
 id = "rsn-05"
@@ -940,7 +943,7 @@ why = "A port that opens and then fails would read as no reason at all."
 find = '''        ydev__open_err(dev, "the port failed during identify");'''
 replace = ''''''
 
-# v0.8.0: which port the serial transport opens (wp-01 to wp-16): more
+# v0.8.0: which port the serial transport opens (wp-01 to wp-21): more
 # ports than the stack list, an ambiguous key, the pin, one port per
 # instance, port: keys for ports without USB identity, the match kept.
 # test_which_port() runs on POSIX (pseudo-terminals); wp-07 needs a user
@@ -1042,30 +1045,24 @@ id = "wp-12"
 name = "TEXT records cut to one"
 test = "device_linux"
 why = "A key cut to 34 characters names another device or none."
-find = '''    } while (i < n);
-}
-
-static void ydev__set_state('''
-replace = '''    } while (0);
-}
-
-static void ydev__set_state('''
+find = '''    } while (k == room);    /* a full record continues: the text ends at a shorter one */'''
+replace = '''    } while (0);'''
 
 [[mutant]]
 id = "wp-13"
 name = "a refusal logged at every retry"
 test = "device_linux"
 why = "One reason a second for a whole session would crowd the ring."
-find = '''            if (h != dev->noted) ydev__text(dev, "refused", found);'''
-replace = '''            ydev__text(dev, "refused", found);'''
+find = '''            if (dev->ser_note && h != dev->noted) ydev__text(dev, "refused", found);'''
+replace = '''            if (dev->ser_note) ydev__text(dev, "refused", found);'''
 
 [[mutant]]
 id = "wp-14"
 name = "a refusal not logged"
 test = "device_linux"
 why = "A role left LOST in mid-session: only the log says why."
-find = '''        if (dev->ser_note) {'''
-replace = '''        if (0) {'''
+find = '''            if (dev->ser_note && h != dev->noted) ydev__text(dev, "refused", found);'''
+replace = '''            if (0) ydev__text(dev, "refused", found);'''
 
 [[mutant]]
 id = "wp-15"
@@ -1082,3 +1079,46 @@ test = "device_linux"
 why = "The reason must say how many ports it did not list."
 find = '''        if (at + need + 24u >= cap) break;'''
 replace = '''        if (at + need >= cap) break;'''
+
+[[mutant]]
+id = "wp-17"
+name = "a hold kept after a wrapper's own close"
+test = "device_linux"
+why = "A wrapped transport that closes the port itself: every reconnect found the port held by the instance."
+find = '''     * reconnect would find it held by the instance itself */
+    if (dev->held[0]) ydev__unhold(dev);'''
+replace = '''     * reconnect would find it held by the instance itself */'''
+
+[[mutant]]
+id = "wp-18"
+name = "the OS's refusal not explained"
+test = "device_linux"
+why = "EBUSY alone does not say that a serial monitor or an uploader holds the port."
+find = '''        if (busy) {'''
+replace = '''        if (0) {'''
+
+[[mutant]]
+id = "wp-19"
+name = "a refusal not logged again after another reason"
+test = "device_linux"
+why = "A refusal that comes back after a missing port is new to the data."
+find = '''            dev->noted = h;'''
+replace = '''            if (dev->ser_note) dev->noted = h;'''
+
+[[mutant]]
+id = "wp-20"
+name = "no end record for a full text"
+test = "device_linux"
+why = "A reader ends a text at a shorter record: a full last one would join the next text."
+find = '''    } while (k == room);    /* a full record continues: the text ends at a shorter one */'''
+replace = '''    } while (i < n);'''
+
+[[mutant]]
+id = "wp-21"
+name = "a new key as the remedy in mid-session"
+test = "device_linux"
+why = "With a pin, two boards with one serial number need an unplug or a new instance, not a new key."
+find = '''            if (pin)
+                /* mid-session a new key is no remedy'''
+replace = '''            if (0)
+                /* mid-session a new key is no remedy'''

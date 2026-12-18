@@ -123,7 +123,15 @@
  *       FT2232, which share one). Another board that matches only the key
  *       is not taken, and the reason says so: "the device that ran first
  *       (...) is not listed; other ports match the key, not taken: ...".
- *       Close and open the instance to take it.
+ *       Close and open the instance to take it. So a board without a
+ *       serial number that moves to another USB socket in mid-session
+ *       does not reconnect until the instance is closed and opened. The
+ *       pin assumes that serial numbers are unique: boards that ship one
+ *       constant serial number (a CP210x's default "0001") match one
+ *       pin, so such a board swapped in after a loss is taken silently,
+ *       and with two of them listed the open is refused: "the device that
+ *       ran first (...) matches 2 listed ports: unplug the others, or close
+ *       and open the instance: ...".
  *     - the port opens with ysp/serial.h's exclusive (TIOCEXCL on Linux and
  *       macOS, with flock() on macOS; a Windows port is always exclusive),
  *       so another process cannot open it while the instance holds it. In
@@ -131,9 +139,14 @@
  *       instance holds is refused before the OS is asked: "/dev/ttyACM0 is
  *       held by role resp in this process: one port, one instance". The
  *       list is per copy of the implementation; the OS's exclusive covers
- *       the rest, except for root on Linux, which passes TIOCEXCL.
+ *       the rest, except for root on Linux, which passes TIOCEXCL. When
+ *       the OS refuses the open (EBUSY; on macOS the flock's EWOULDBLOCK),
+ *       the reason adds "the port is held by another program (a serial
+ *       monitor, an uploader) or handle: close it". A wrapped transport
+ *       may close the port its own way: the next open releases the hold.
  *   A refusal of these kinds is also one TEXT record set "refused ...",
- *   once for each new reason. The open names the port's full key,
+ *   once while the reason stays the same, and again after any other
+ *   failed open's reason. The open names the port's full key,
  *   serial number and location in ydev_stats (port_key, serial_number,
  *   location; "" for another transport) and in a TEXT "key ..." record.
  *
@@ -212,8 +225,12 @@
  *   u32[3] the instance's open count), YDEV_REC_GAP (i64[0] the last byte
  *   before the loss, i64[1] running again), YDEV_REC_TEXT ("role ...",
  *   "port ...", "key ...", "ident ...", "pin ...", "refused ..."; since
- *   v0.8.0 a longer text takes more records of one kind, 34 characters of
- *   text each, as "mark"; before, one record cut it at 39 characters),
+ *   v0.8.0 a longer text takes more records of one word, each with 38
+ *   minus the word's length characters of text, at most 34 ("refused"
+ *   31, "ident" 33, the others 34); a full record continues the text and
+ *   a shorter one, empty if need be, ends it; before, one record cut the
+ *   text at 39 characters. "mark" records follow their YDEV_REC_OUT
+ *   record, 34 characters each, and the next OUT record ends them),
  *   YDEV_REC_GARBAGE (u64[0] the decoder's total, at most one a second).
  *   Nothing allocates after ydev_open() but the serial transport's open,
  *   whose port listing allocates in ysp/serial.h; the instance holds its
@@ -833,7 +850,7 @@ typedef struct ydev_device {
     char           held[128];
     struct ydev_device* held_next;
     int            ser_note;        /* the failed open's reason goes to the log */
-    uint32_t       noted;           /* the hash of the reason logged last      */
+    uint32_t       noted;           /* the hash of the last failed open's reason */
 } ydev_device;
 
 YDEV_API const char* ydev_version(void);
@@ -1084,6 +1101,9 @@ YDEV_API ydev_transport ydev_parallel_transport(ypar_port* port);
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
+#if !defined(_WIN32)
+#include <errno.h>          /* the exclusive open's EBUSY */
+#endif
 
 #if defined(_WIN32)
     #ifndef WIN32_LEAN_AND_MEAN
@@ -1419,6 +1439,10 @@ static void* ydev__ser_open(void* user, const char* key, char* found, size_t fou
     void* conn = NULL;
     dev->ser_key[0] = dev->ser_serial[0] = dev->ser_location[0] = dev->ser_pin[0] = '\0';
     dev->ser_note = 0;
+    /* the instance opens only without a connection, so a port still held
+     * was closed another way (a wrapped transport's own close): every
+     * reconnect would find it held by the instance itself */
+    if (dev->held[0]) ydev__unhold(dev);
     if (by_name && !key[5]) { snprintf(found, found_cap, "the key port: names no port"); return NULL; }
     n = YDEV__LIST_PORTS(stack, YDEV__PORTS_STACK);
     if (n > YDEV__PORTS_STACK) {
@@ -1449,10 +1473,13 @@ static void* ydev__ser_open(void* user, const char* key, char* found, size_t fou
             /* the first in name order was taken before v0.8.0: which board
              * a role got depended on the OS's numbering */
             dev->ser_note = 1;
-            if (pin) snprintf(found, found_cap, "pinned to %s: ", pin);
-            else found[0] = '\0';
-            i = (int)strlen(found);
-            snprintf(found + i, found_cap - (size_t)i, "the key matches %d listed ports, give one of their keys: ", cands);
+            if (pin)
+                /* mid-session a new key is no remedy: boards that share a
+                 * serial number (a CP210x's default "0001") match the pin */
+                snprintf(found, found_cap, "the device that ran first (%s) matches %d listed ports: unplug the "
+                                           "others, or close and open the instance: ", pin, cands);
+            else
+                snprintf(found, found_cap, "the key matches %d listed ports, give one of their keys: ", cands);
             ydev__ser_list(found, found_cap, info, n, key, pin, true, cands);
             goto done;
         }
@@ -1488,7 +1515,24 @@ static void* ydev__ser_open(void* user, const char* key, char* found, size_t fou
     /* another process (a second experiment, a serial monitor) would read
      * part of the bytes: refused (Windows refuses it anyway) */
     sd.exclusive = true;
+#if !defined(_WIN32)
+    errno = 0;
+#endif
     if (!yser_open(&dev->port, &sd)) {
+#if !defined(_WIN32)
+        /* TIOCEXCL refuses open() with EBUSY, and macOS's flock() with
+         * EWOULDBLOCK; the OS's text does not say who holds the port */
+        int e = errno;
+        bool busy = e == EBUSY;
+#if defined(__APPLE__)
+        busy = busy || e == EWOULDBLOCK;
+#endif
+        if (busy) {
+            dev->ser_note = 1;
+            snprintf(found, found_cap, "%s; the port is held by another program (a serial monitor, an "
+                                       "uploader) or handle: close it", yser_error(&dev->port));
+        } else
+#endif
         snprintf(found, found_cap, "%s", yser_error(&dev->port));
         ydev__unhold(dev);
         goto done;
@@ -1652,14 +1696,17 @@ static void ydev__rec(ydev_device* dev, uint16_t kind, const yrt_payload* u) {
     if (dev->d.ring) ydev__rec_at(dev, kind, ydev__now(dev), u);
 }
 
-/* TEXT records "<what> <text>", as many as the text needs (v0.8.0): the
- * text after "<what> " in each, at most 34 characters, as ydev_out_mark()
- * and ysp/net.h write theirs. One record cut a key to its first 34
- * characters, which named another device or none. `what` is one of this
- * file's short literals. */
+/* TEXT records "<what> <text>", as many as the text needs (v0.8.0): 38
+ * minus the word's length characters of text in each, at most 34
+ * ("refused" 31, "ident" 33, "port" and "key" 34), as ysp/net.h sizes
+ * its own. A full record continues the text and a shorter one ends it, so a
+ * text whose length is a multiple of that gets an empty last record; two
+ * texts of one word in a row are not joined. One record cut a key to its
+ * first 34 characters, which named another device or none. `what` is one
+ * of this file's short literals. */
 static void ydev__text(ydev_device* dev, const char* what, const char* text) {
     enum { CAP = (int)sizeof(((yrt_payload*)0)->text) };
-    size_t n, i = 0, w = strlen(what), room;
+    size_t n, i = 0, w = strlen(what), room, k;
     if (!dev->d.ring) return;
     if (!text) text = "";
     n = strlen(text);
@@ -1668,14 +1715,14 @@ static void ydev__text(ydev_device* dev, const char* what, const char* text) {
     if (room > 34) room = 34;
     do {
         yrt_payload u;
-        size_t k = n - i < room ? n - i : room;
+        k = n - i < room ? n - i : room;
         memset(&u, 0, sizeof u);
         memcpy(u.text, what, w);
         u.text[w] = ' ';
         memcpy(u.text + w + 1, text + i, k);
         ydev__rec(dev, (uint16_t)YDEV_REC_TEXT, &u);
         i += k;
-    } while (i < n);
+    } while (k == room);    /* a full record continues: the text ends at a shorter one */
 }
 
 static void ydev__set_state(ydev_device* dev, int s, uint32_t why) {
@@ -1692,6 +1739,10 @@ static void ydev__set_state(ydev_device* dev, int s, uint32_t why) {
     dev->st.state = s;
 }
 
+/* The whole stats each step, their strings too (1120 bytes): copying
+ * only the strings that changed at an open saved 8 to 13 ns of a step
+ * that takes 0.24 to 3.6 us (docs/device.md, "Which port"), and a flag
+ * for them is one more thing each writer must set. */
 static void ydev__publish(ydev_device* dev) {
     yrt_fit_get(&dev->fit, &dev->st.fit);
     ydev__lock(ydev__mx(dev));
@@ -2373,11 +2424,12 @@ static void ydev__try_open(ydev_device* dev) {
     c = dev->tr.open(dev->tr.user, dev->d.key, found, sizeof found);
     if (!c) {
         ydev__open_err(dev, found);
-        if (dev->ser_note) {
+        {
             /* a refusal the data must show (an ambiguous key, another
-             * board, a held port): once, not at every retry */
+             * board, a held port): once while the reason stays, again
+             * after any other reason */
             uint32_t h = ydev__hash(found);
-            if (h != dev->noted) ydev__text(dev, "refused", found);
+            if (dev->ser_note && h != dev->noted) ydev__text(dev, "refused", found);
             dev->noted = h;
         }
         return;
