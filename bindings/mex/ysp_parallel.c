@@ -8,6 +8,7 @@
  *     h = ysp_parallel('open', 'ppdev', '/dev/parport1') % ppdev device (Linux)
  *     h = ysp_parallel('open', 'direct', 888)           % raw x86 I/O @ base (root)
  *     h = ysp_parallel('open', 'inpout', 888)           % Windows inpout @ base
+ *     % the other form ('ppdev', 888; 'inpout', 'LPT2') is ysp_parallel:open
  *     % optional trailing struct tunes the async-worker RT reservation (s):
  *     h = ysp_parallel('open', struct('runtime',5e-4,'deadline',2e-3))
  *

@@ -20,7 +20,9 @@ def main():
     # For raw x86 port I/O instead (root):
     #     ypar.Port(backend=ypar.Backend.DIRECT, base_addr=ypar.LPT1)
     with ypar.Port() as port:
-        print(f"port open (backend {port.backend.name}, base 0x{port.base_addr:X}, "
+        # ppdev never learns the base, and 0x0 would read as an address
+        base = f"0x{port.base_addr:X}" if port.base_addr else "unknown"
+        print(f"port open (backend {port.backend.name}, base {base}, "
               f"async policy {port.async_policy.name})")
 
         port.pulse(code, width=0.002)          # blocking 2 ms trigger (seconds)

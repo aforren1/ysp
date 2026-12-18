@@ -54,6 +54,25 @@ function test_mex_parallel()
         absent = {'PPDEV', '/dev/ysp-test-no-such-parport'};
     end
     open_or_fail(@() ysp_parallel('open', absent{:}));
+    % ysp/parallel.h v0.5.0: the form the backend does not read is refused
+    % before the device, with the form to use; it used to open the default
+    % port. With the rule broken these would open a real port, so they run
+    % only where none can open: no InpOut DLL (Windows), no /dev/parport0.
+    if ispc
+        sys32 = fullfile(getenv('SystemRoot'), 'System32');
+        if exist(fullfile(sys32, 'inpoutx64.dll'), 'file') || exist(fullfile(sys32, 'inpout32.dll'), 'file')
+            fprintf('SKIP the refusals: an InpOut DLL is installed\n');
+        else
+            refused('desc.device "LPT2": the inpout backend', 'inpout', 'LPT2');
+            refused('desc.device "LPT2": the inpout backend', 'default', 'LPT2');
+        end
+    elseif exist('/dev/parport0', 'file')
+        fprintf('SKIP the refusals: /dev/parport0 exists\n');
+    else
+        refused('desc.base_addr 0x378: the ppdev backend', 'ppdev', 888);
+        refused('desc.base_addr 0x378: the ppdev backend', 'default', 888);
+        refused('desc.device "/dev/parport0": the direct backend', 'direct', '/dev/parport0');
+    end
 
     % ---- functionSignatures.json (MATLAB's tab completion) matches the MEX ----
     txt = fileread(fullfile(here, 'functionSignatures.json'));
@@ -117,6 +136,19 @@ function open_or_fail(f)
     catch e
         check(strcmp(e.identifier, 'ysp_parallel:open'), 'open with a name: %s (%s)', e.identifier, e.message);
     end
+end
+
+function refused(prefix, varargin)
+    opened = false;
+    try
+        h = ysp_parallel('open', varargin{:});
+        opened = true;
+        ysp_parallel('close', h);
+    catch e
+        check(strcmp(e.identifier, 'ysp_parallel:open') && strncmp(e.message, prefix, numel(prefix)), ...
+            'open %s: %s (%s), expected "%s..."', varargin{1}, e.identifier, e.message, prefix);
+    end
+    check(~opened, 'open %s: opened, expected the refusal "%s"', varargin{1}, prefix);
 end
 
 function c = choices(list)

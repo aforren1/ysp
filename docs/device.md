@@ -1745,10 +1745,12 @@ compared: pair a reading of each clock before you mix their times.
   MSVC, MinGW and gcc, never run on a port (no LPT port here;
   devices_spec 16, decision 12). v0.7.0's key checks ran on Linux only;
   the Windows branch (a base taken, a path refused) did not build here.
-- ysp/parallel.h itself still ignores `desc.base_addr` on ppdev (Linux)
-  and `desc.device` on InpOut (Windows): `ysp.parallel.Port(base_addr=)`
-  without `backend=DIRECT` opens `/dev/parport0`. Only this layer
-  refuses the other platform's form.
+- ysp/parallel.h v0.5.0 also refuses the other platform's form:
+  `ypar_open()` fails on `desc.base_addr` with ppdev (Linux) and on
+  `desc.device` with InpOut (Windows), so `ysp.parallel.Port(base_addr=)`
+  without `backend=DIRECT` raises. Before v0.5.0 it opened
+  `/dev/parport0`. This layer's own check still fails earlier: at
+  `ydev_open()`, not when the port opens after the wait.
 - The rig profile's eye tracker and VPixx roles (v0.7.0): no device run,
   no loopback tool for their `latency` and `bounds`, and no CLI or binding
   setter for their options (edit the file). The player opens them from

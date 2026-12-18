@@ -1,4 +1,4 @@
-/* ysp/parallel.h - v0.4.1 - public domain single-header parallel-port library
+/* ysp/parallel.h - v0.5.0 - public domain single-header parallel-port library
  *
  *   A small C library for reading and writing the PC parallel port (LPT).
  *   Built for low-latency 8-bit trigger output of the kind used in
@@ -144,6 +144,12 @@
  *   port on any platform.
  *
  *   YPAR_BACKEND_DEFAULT picks ppdev on Linux and inpout on Windows.
+ *
+ *   Each backend reads one way to name the port: ppdev a device path
+ *   (desc.device), direct and inpout an I/O base (desc.base_addr).
+ *   ypar_open() refuses the other field when it is set, and exclusive on a
+ *   backend other than ppdev, rather than open the default port; see
+ *   ypar_desc.
  *
  *   ---------------------------------------------------------------------
  *   REGISTER MODEL
@@ -292,6 +298,15 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.5.0 - ypar_open() refuses a set ypar_desc field that the backend
+ *          does not read: base_addr with ppdev, device or exclusive with
+ *          direct or inpout. The error names the field to use. Before, the
+ *          field was dropped and the open drove the default port of the
+ *          other field: base_addr 0x378 on Linux opened /dev/parport0, and
+ *          device "LPT2" on Windows wrote to 0x378. A desc that opened
+ *          before can now fail; zero fields keep their defaults. A ppdev
+ *          handle's base_addr is 0 (unknown), not YPAR_LPT1. Windows
+ *          ypar_list_ports() names are for display only.
  *   v0.4.1 - A pulse width near INT64_MAX: the trailing edge's deadline
  *          is the onset write's time plus the width, saturated at
  *          INT64_MAX. ypar_pulse_async() then holds the value until the
@@ -355,9 +370,9 @@
 /* The version of this header, for a binding's __version__ and for a log line.
  * The string always matches the three numbers. */
 #define YPAR_VERSION_MAJOR  0
-#define YPAR_VERSION_MINOR  4
-#define YPAR_VERSION_PATCH  1
-#define YPAR_VERSION_STRING "0.4.1"
+#define YPAR_VERSION_MINOR  5
+#define YPAR_VERSION_PATCH  0
+#define YPAR_VERSION_STRING "0.5.0"
 
 /* Feature-test macro for the Linux implementation. This header's own needs
  * are modest, but the ysp/rt.h implementation it pulls in below wants
@@ -496,13 +511,21 @@ typedef yrt_policy ypar_async_policy;
 #define YPAR_ASYNC_TIME_CRITICAL YRT_POLICY_TIME_CRITICAL /* Windows        */
 #define YPAR_ASYNC_NORMAL        YRT_POLICY_NORMAL        /* nothing granted*/
 
-/* Open description. Zero-initialize it and only set what you need; missing
- * fields fall back to sensible defaults inside ypar_open(). */
+/* Open description. Zero-initialize it and only set what you need; zero
+ * fields take the defaults below. device, base_addr and exclusive each
+ * belong to some backends only, and ypar_open() FAILS if one is set for a
+ * backend that does not read it (v0.5.0): a port named in a field the
+ * backend ignores used to open the default port instead, in silence.
+ *   ppdev:          device (default "/dev/parport0"), exclusive. base_addr 0.
+ *   direct, inpout: base_addr (default YPAR_LPT1, 0x378). device NULL,
+ *                   exclusive false.
+ * The direct default is below 0x400, so it takes ioperm() on its 3
+ * registers, not iopl(3) on every port. */
 typedef struct ypar_desc {
     ypar_backend backend;   /* default: YPAR_BACKEND_DEFAULT          */
-    const char*  device;    /* ppdev path, default "/dev/parport0"    */
-    uint16_t     base_addr; /* direct/inpout base, default YPAR_LPT1   */
-    bool         exclusive; /* ppdev: claim the port exclusively (PPEXCL) */
+    const char*  device;    /* ppdev only: path, default "/dev/parport0" */
+    uint16_t     base_addr; /* direct/inpout only: base, default YPAR_LPT1 */
+    bool         exclusive; /* ppdev only: claim the port exclusively (PPEXCL) */
     ypar_sched_deadline sched; /* async-worker RT params; all-zero = defaults */
     /* Windows/inpout: full path of the inpout DLL to load, e.g.
      * "C:\\rig\\inpoutx64.dll". NULL (the default) searches the executable's
@@ -545,9 +568,10 @@ typedef struct ypar_port {
 
 /* One detected parallel port, as returned by ypar_list_ports(). */
 typedef struct ypar_port_info {
-    char         name[64];  /* openable identifier: ppdev path (Linux) or
-                             * "LPTn" (Windows). Pass to ypar_desc.device on
-                             * Linux; on Windows it is informational. */
+    char         name[64];  /* ppdev path (Linux): pass it as ypar_desc.device.
+                             * "LPTn" (Windows): for display only. inpout
+                             * takes a base, and ypar_open() refuses a
+                             * device; find the base in Device Manager. */
     ypar_backend backend;   /* backend this entry was discovered for */
     uint16_t     base_addr; /* I/O base if known, else 0 */
 } ypar_port_info;
@@ -562,8 +586,11 @@ typedef struct ypar_port_info {
  *            carry the device path and YPAR_BACKEND_PPDEV. For raw DIRECT
  *            access, find base addresses in /proc/ioports instead.
  *   Windows: lists LPT* DOS devices via QueryDosDevice; entries carry the name
- *            and YPAR_BACKEND_INPOUT with base_addr 0 (supply the real base
- *            address yourself via ypar_desc.base_addr).
+ *            and YPAR_BACKEND_INPOUT with base_addr 0. The name does not
+ *            open the port: ypar_open() refuses it as desc.device. Find the
+ *            base in Device Manager (the port, then Resources) and give it
+ *            as ypar_desc.base_addr. The library does not map a name to its
+ *            base.
  *
  * Typical use:
  *   int n = ypar_list_ports(NULL, 0);
@@ -579,6 +606,10 @@ YPAR_API int ypar_list_ports(ypar_port_info* out, int max);
  * `p` must be zeroed or closed: a fresh handle has no valid is_open flag, so
  * ypar_open() cannot detect and close a still-open port for you. Opening an
  * open handle leaks its descriptor and orphans its async worker.
+ *
+ * Fails, before it touches the system, if desc sets a field the backend
+ * does not read (base_addr with ppdev; device or exclusive with direct or
+ * inpout); ypar_error() names the field to use. See ypar_desc.
  *
  * Forces the data direction to forward (output) so a port left in reverse
  * mode by a previous client does not tri-state every trigger byte; see
@@ -790,6 +821,50 @@ static bool ypar__set_sched(ypar_port* p, const ypar_desc* d) {
     return true;
 }
 
+/* Refuse a set desc field that backend b does not read, and resolve
+ * p->base_addr. Until v0.5.0 such a field was dropped and the open drove the
+ * other field's default port: base_addr 0x378 on ppdev opened /dev/parport0,
+ * device "LPT2" on inpout wrote to 0x378. A trigger on the wrong port is
+ * missing from the recording with nothing to show why, so the open fails
+ * instead. Zero fields still take their defaults. Both platforms share it,
+ * so a Linux test can run the inpout rule. An unknown backend passes, and
+ * the caller names it. */
+static bool ypar__check_desc(ypar_port* p, ypar_backend b, const ypar_desc* d) {
+    const char* name = b == YPAR_BACKEND_DIRECT ? "direct" : "inpout";
+    const char* where = b == YPAR_BACKEND_DIRECT
+        ? "/proc/ioports" : "Device Manager, the port's Resources";
+    if (b == YPAR_BACKEND_PPDEV) {
+        if (d->base_addr) {
+            ypar__set_error(p, "desc.base_addr 0x%X: the ppdev backend opens a "
+                               "device, not a base; give desc.device "
+                               "(/dev/parport<N>) and base_addr 0, or "
+                               "YPAR_BACKEND_DIRECT for port I/O at a base",
+                            (unsigned)d->base_addr);
+            return false;
+        }
+        /* ppdev never learns the base; YPAR_LPT1 here would be a guess the
+         * handle reports as fact. */
+        p->base_addr = 0;
+        return true;
+    }
+    if (b != YPAR_BACKEND_DIRECT && b != YPAR_BACKEND_INPOUT) return true;
+    if (d->device) {
+        ypar__set_error(p, "desc.device \"%.64s\": the %s backend writes at "
+                           "an I/O base, not a device; give desc.base_addr "
+                           "(0x<BASE>, from %s) and device NULL",
+                        d->device, name, where);
+        return false;
+    }
+    if (d->exclusive) {
+        ypar__set_error(p, "desc.exclusive: the %s backend cannot claim the "
+                           "port, so nothing keeps another process off it; "
+                           "only ppdev can. Set exclusive false", name);
+        return false;
+    }
+    p->base_addr = d->base_addr ? d->base_addr : YPAR_LPT1;
+    return true;
+}
+
 /* Per-platform data write that sets p->error but takes no data lock. The
  * public ypar_write_data() wraps it with the lock and pending-pulse cancel. */
 static int ypar__write_data_nolock(ypar_port* p, uint8_t value);
@@ -870,7 +945,7 @@ bool ypar_open(ypar_port* p, const ypar_desc* desc) {
         ypar__set_error(p, "inpout backend is Windows-only");
         return false;
     }
-    p->base_addr = d.base_addr ? d.base_addr : YPAR_LPT1;
+    if (!ypar__check_desc(p, p->backend, &d)) return false;
 
     /* A *valid* reservation the kernel merely cannot admit still falls back
      * to FIFO; only a malformed one fails the open. */
@@ -1109,7 +1184,7 @@ bool ypar_open(ypar_port* p, const ypar_desc* desc) {
         ypar__set_error(p, "only the inpout backend is available on Windows");
         return false;
     }
-    p->base_addr = d.base_addr ? d.base_addr : YPAR_LPT1;
+    if (!ypar__check_desc(p, p->backend, &d)) return false;
     /* Windows grants no reservation, but a malformed one is still a caller
      * error and fails here, so the same desc is accepted or rejected on both
      * platforms rather than only on Linux. */

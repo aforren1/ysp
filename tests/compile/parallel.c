@@ -35,12 +35,12 @@ static const parallel_api g_api = {
     ypar_read_control, ypar_write_control, ypar_set_control_bit
 };
 
-typedef char ypar_version_is_0_4[YPAR_VERSION_MAJOR == 0 && YPAR_VERSION_MINOR == 4 ? 1 : -1];
+typedef char ypar_version_is_0_5[YPAR_VERSION_MAJOR == 0 && YPAR_VERSION_MINOR == 5 ? 1 : -1];
 
 int main(void) {
     ypar_port p;
     memset(&p, 0, sizeof p);
-    (void)sizeof(ypar_version_is_0_4);
+    (void)sizeof(ypar_version_is_0_5);
     /* A zeroed handle is closed: every call returns the code and writes the
      * message, and close is safe on it twice. No port is touched. */
     if (g_api.pulse(&p, 1, YRT_MS(2)) != YPAR_ERR_CLOSED) return 1;
@@ -49,6 +49,22 @@ int main(void) {
     if (g_api.get_status_bit(&p, YPAR_STATUS_BUSY) != YPAR_ERR_CLOSED) return 4;
     if (g_api.set_control_bit(&p, YPAR_CONTROL_INIT, true) != YPAR_ERR_CLOSED) return 5;
     if (strcmp(g_api.strerror(YPAR_ERR_ARG), "bad argument") != 0) return 6;
+    /* v0.5.0: the default backend refuses the other platform's field before
+     * it touches a device. The desc also names a missing DLL or device, so
+     * even a broken check cannot open a real port. */
+    {
+        ypar_desc d;
+        memset(&d, 0, sizeof d);
+#if defined(_WIN32)
+        d.device = "LPT2";
+        d.dll_path = "C:\\ysp-test-no-such-dir\\inpoutx64.dll";
+#else
+        d.base_addr = YPAR_LPT1;
+        d.device = "/dev/ysp-test-no-such-parport";
+#endif
+        if (g_api.open(&p, &d) || g_api.is_open(&p)) return 8;
+        if (strncmp(g_api.error(&p), "desc.", 5) != 0) return 9;
+    }
     g_api.close(&p);
     g_api.close(&p);
     return g_api.is_open(&p) ? 7 : 0;
