@@ -20,6 +20,13 @@
 #include "ysp/response.h"
 #define YSP_RDK_IMPLEMENTATION
 #include "ysp/rdk.h"
+#if defined(_WIN32) || defined(__linux__)
+/* before ysp/rigfile.h, which implements ysp/device.h: device.h builds its
+ * parallel transport only when it sees ysp/parallel.h first, and a role of
+ * family parallel needs it (lower.c). ysp/parallel.h has no macOS port. */
+#define YSP_PARALLEL_IMPLEMENTATION
+#include "ysp/parallel.h"
+#endif
 #define YSP_RIGFILE_IMPLEMENTATION
 #include "ysp/rigfile.h"
 /* after ysp/gfx.h, as examples/eye/mouse_gaze.c builds them: eye trackers

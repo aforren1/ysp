@@ -440,6 +440,57 @@ static void case_v2(void) {
     pl_close(&P);
 }
 
+/* A role of family parallel (0.21.0): a real run opens the port of its key
+ * through ysp/parallel.h. With no port there, the role does not start (its
+ * reader's open fails), after the 3 s wait; before 0.21.0 the open was
+ * refused at once for a missing transport. Outputs open before the screen,
+ * so the build without SDL reaches it. On the real clock: the device's
+ * reader thread waits on it, and no thread here drives a virtual one. */
+static void case_parallel(void) {
+    const char* d = "{\"format\":\"ysp-experiment\",\"version\":1,\"name\":\"t\",\"devices\":{\"r\":{\"direction\":\"in\",\"family\":[\"keyboard\"],"
+                    "\"required\":true},\"z\":{\"direction\":\"out\",\"family\":[\"parallel\"],\"required\":true}},"
+                    "\"stimuli\":{\"s\":{\"kind\":\"shape\",\"w\":2,\"h\":2}},"
+                    "\"trials\":{\"t\":{\"events\":[{\"on\":\"s\"},{\"trigger\":1,\"role\":\"z\"},{\"wait_s\":0.1}]}},\"timeline\":[{\"name\":\"a\",\"trial\":\"t\"}]}";
+    char out[400], rig[400], port[64];
+    pl_args a;
+    FILE* fp;
+    int rc, n = 90;
+    struct stat st;
+    while (n < 200) {
+        snprintf(port, sizeof port, "/dev/parport%d", n);
+        if (stat(port, &st) != 0) break;
+        n++;
+    }
+    snprintf(rig, sizeof rig, "%s/parallel_rig.json", workdir);
+    fp = fopen(rig, "w");
+    if (!fp) { CHECK(0, "cannot write %s", rig); return; }
+    fprintf(fp, "{\"format\": \"ysp-rig 1\", \"rig\": \"r\", \"written\": \"2026-12-18T10:00:00Z\", \"roles\": "
+                "{\"z\": {\"family\": \"parallel\", \"key\": \"parallel:%s\"}}}\n", port);
+    fclose(fp);
+    memset(&a, 0, sizeof a);
+    snprintf(out, sizeof out, "%s/parallel", workdir);
+    a.pack_path = packpath;
+    a.out_dir = out;
+    a.rig_path = rig;
+    a.allow_below = "r,z";
+    a.have_seed = true;
+    a.def_text = d;
+    a.def_len = strlen(d);
+    a.n_fields = 1;
+    a.fields[0].name = "participant";
+    a.fields[0].value = "3";
+    a.max_seconds = 600;
+    memset(&P, 0, sizeof P);
+    yrt_virtual_end();
+    rc = pl_load(&P, &a);
+    CHECK(rc != 0 && strstr(P.error, "the role 'z' (parallel at parallel:/dev/parport") && strstr(P.error, "did not start") &&
+              !strstr(P.error, "transport"),
+          "a parallel role with no port at its key: %s", P.error);
+    pl_close(&P);
+    memset(&P, 0, sizeof P);
+    yrt_virtual_begin(0);
+}
+
 int main(int argc, char** argv) {
     const char* ypak = getenv("YPAK");
     char cmd[1024];
@@ -470,6 +521,7 @@ int main(int argc, char** argv) {
     case_out_queue();
     case_v2();
     case_v2_outcome();
+    case_parallel();
     if (fails == 0 && run_shapes() != 0) { fails++; printf("FAIL line %d: the system tests\n", __LINE__); }
     snprintf(cmd, sizeof cmd, "rm -r %s", workdir);
     (void)!system(cmd);

@@ -7,6 +7,13 @@
  * stops with a message rather than running as something else.
  */
 #include "player.h"
+#if defined(_WIN32) || defined(__linux__)
+/* ysp/device.h again after ysp/parallel.h: its parallel glue
+ * (ydev_parallel_transport()) for a role of family parallel. ysp/parallel.h
+ * has Windows and Linux ports only. */
+#include "ysp/parallel.h"
+#include "ysp/device.h"
+#endif
 
 #include <math.h>
 #include <stdarg.h>
@@ -1983,6 +1990,20 @@ static int pl_role_open(pl_player* p, pl_role* r) {
     base.roles = &p->dev_roles;
     base.pulse_ns = r->def->pulse_ns;   /* the rig's pulse_s, when it fixes one, wins (yrig_desc()) */
     base.rule = r->rule;
+    if (r->rig->family_id == YBOX_PARALLEL) {
+#if defined(_WIN32) || defined(__linux__)
+        /* the port outlives the device: freed with the player's blocks,
+         * after pl_devices_close() */
+        ypar_port* port = (ypar_port*)pl_alloc(p, sizeof(ypar_port));
+        if (!port) return -1;
+        base.transport = ydev_parallel_transport(port);
+#else
+        pl_fail(p, "the role '%s' (parallel at %s): ysp/parallel.h has no port for this system (Windows and Linux only)", r->def->name,
+                r->rig->key);
+        r->dev = NULL;   /* never opened: nothing for the close */
+        return -1;
+#endif
+    }
     if (!yrig_open_device(r->dev, p->rig, r->def->name, &base)) {
         pl_fail(p, "the role '%s' (%s at %s): %s", r->def->name, r->rig->family, r->rig->key, ydev_error(r->dev));
         ydev_close(r->dev);
@@ -2934,6 +2955,43 @@ int pl_check(pl_player* p, const pl_check_desc* d, pl_check_result* r) {
     return r->status;
 }
 
+/* pl_close()'s end for the trackers, in pl_run()'s order. First each
+ * recording stops (EyeLink's mode taken before) and its last samples go to
+ * the stream. Then the file's copy, with the rows already on disk. Then
+ * session.json's end fields (devices_end with the trackers open). Then
+ * each tracker's close, which writes the restore list back. Then the
+ * ring's last records into events.csv, written in place because the writer
+ * is closed. The time has limits: 2 s a recording's stop (PL_EYE_RECORD_S),
+ * PL_GATE_WAIT_NS a tracker for its pushes to stop, then yeye_close() (up
+ * to about 3 s for the connect's helper and 500 ms a restore command), and
+ * the drains: the ring's PL_DEV_RING records and what the devices still
+ * open add meanwhile. A failure keeps the first error (pl_fail()). */
+static void pl_close_eyes(pl_player* p) {
+    yjs_arena a;
+    yjs_value* xs;
+    uint64_t lost;
+    bool drain;
+    /* a load that failed after the data set opened: pl_run() made no queue */
+    if (!p->events) p->events = (yds_event*)pl_alloc(p, sizeof(yds_event) * PL_EVENT_QUEUE);
+    drain = p->ring_open && p->events && p->dev_recs;
+    (void)pl_xdev_end(p);
+    if (drain) (void)pl_devices_drain(p);
+    (void)pl_xdev_edf(p);
+    lost = p->ring_lost;
+    yjs_arena_init_heap(&a, 0);
+    xs = pl_xdev_session_end(p, &a);
+    if (xs) (void)yds_session_set(&p->ds, "devices_end", xs);
+    if (p->ring_open) (void)yds_session_set(&p->ds, "device_ring_lost", yjs_new_int(&a, (int64_t)p->ring_lost));
+    yjs_arena_free(&a);
+    (void)pl_xdev_close_eyes_early(p);
+    if (!drain || pl_devices_drain(p) < 0 || pl_xdev_log_flush(p) < 0 || pl_events_flush(p, true) < 0) return;
+    if (p->ring_lost != lost) {
+        yjs_arena_init_heap(&a, 0);
+        (void)yds_session_set(&p->ds, "device_ring_lost", yjs_new_int(&a, (int64_t)p->ring_lost));
+        yjs_arena_free(&a);
+    }
+}
+
 void pl_close(pl_player* p) {
     int i;
     (void)pl_writer_close(p);   /* its last writes go to the data set, still open */
@@ -2950,22 +3008,11 @@ void pl_close(pl_player* p) {
     for (i = 0; i < p->n_tmpls && p->tmpls; i++)
         if (p->tmpls[i].collector) yrsp_close(p->tmpls[i].collector);
     if (p->audio_open) yau_close(&p->audio);
-    /* An early end (an error after the tracker opened its file): the copy
-     * is still tried, with the rows already on disk, and session.json says
-     * how it went. pl_run() took the file at a normal end or a Shift+Esc. */
-    if (pl_xdev_edf_pending(p)) {
-        if (p->ds_open && !p->ds.finished) {
-            yjs_arena a;
-            yjs_value* xs;
-            yjs_arena_init_heap(&a, 0);
-            (void)pl_xdev_edf(p);
-            xs = pl_xdev_session_end(p, &a);
-            if (xs) (void)yds_session_set(&p->ds, "devices_end", xs);
-            yjs_arena_free(&a);
-        } else {
-            pl_xdev_edf_left(p);
-        }
-    }
+    /* An early end (an error) after a tracker opened: pl_run()'s end
+     * sequence, so that the data set gets the tracker's file and its log.
+     * A normal end or a Shift+Esc closed the trackers in pl_run(). */
+    if (p->ds_open && !p->ds.finished && pl_xdev_eyes_open(p)) pl_close_eyes(p);
+    else if (pl_xdev_edf_pending(p)) pl_xdev_edf_left(p);
     if (p->ds_open) yds_close(&p->ds);
     if (p->gfx_open) ygfx_close(&p->gfx);
     /* the screen first: its trigger worker writes through the outputs, and

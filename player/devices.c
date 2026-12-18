@@ -181,6 +181,8 @@ void* pl_xdev_instance(const pl_role* r) {
     return r->x->fam->kind == PL_X_EYE ? (void*)r->x->eye : (void*)r->x->dpx;
 }
 
+pl_gate* pl_xdev_gate(pl_role* r) { return r->x ? &r->x->gate : NULL; }
+
 bool pl_role_eye_stream(const yexp_role* r) {
     int i;
     for (i = 0; i < r->n_family; i++)
@@ -1070,6 +1072,34 @@ void pl_xdev_close_eyes(pl_player* p) {
         yeye_close(x->eye);
         x->eye_open = false;
     }
+}
+
+/* An early end's close (an error; pl_close()), with the screen and the data
+ * set still open: each tracker's pushes into the input bridge stop first.
+ * A tracker whose reader is still inside a push after PL_GATE_WAIT_NS stays
+ * open, because yeye_close() joins that thread with no time limit;
+ * pl_devices_close() closes it after the screen, and its close writes no
+ * rows. Returns the number of trackers closed. */
+int pl_xdev_close_eyes_early(pl_player* p) {
+    int i, n = 0;
+    for (i = 0; p->roles && i < p->def->n_roles; i++) {
+        pl_xdev* x = p->roles[i].x;
+        if (!x || !x->eye_open) continue;
+        pl_gate_off(&x->gate);
+        if (!pl_gate_wait(&x->gate, PL_GATE_WAIT_NS)) continue;
+        yeye_close(x->eye);
+        x->eye_open = false;
+        n++;
+    }
+    return n;
+}
+
+/* A tracker that has not closed yet. */
+bool pl_xdev_eyes_open(const pl_player* p) {
+    int i;
+    for (i = 0; p->roles && i < p->def->n_roles; i++)
+        if (p->roles[i].x && p->roles[i].x->eye_open) return true;
+    return false;
 }
 
 void pl_xdev_close(pl_player* p, pl_role* r) {

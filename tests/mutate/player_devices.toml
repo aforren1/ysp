@@ -400,3 +400,42 @@ test = "devices"
 why = "ysp/eye.h's \"no eye events\" leaves 25 characters a piece, not 34: a long error would be rows that do not join (the review of 376cf227)."
 find = '''        if (n >= m && memcmp(t, spaced[i], m) == 0 && (n == m || t[m] == ' ')) w = m;'''
 replace = '''        (void)m;'''
+
+# 0.21.0: the early end's close of the trackers (pl_close()'s, before the
+# data set closes), with a push into the bridge held in progress
+[[mutant]]
+id = "dv-39"
+name = "the early close does not wait for the tracker's push"
+test = "devices"
+why = "yeye_close() joins the reader thread with no time limit; a reader stuck inside a push would hold the close for ever."
+find = '''        if (!pl_gate_wait(&x->gate, PL_GATE_WAIT_NS)) continue;
+        yeye_close(x->eye);'''
+replace = '''        yeye_close(x->eye);'''
+
+[[mutant]]
+id = "dv-40"
+name = "the early close leaves the tracker marked open"
+test = "devices"
+why = "pl_close() asks whether a tracker is open; a closed one counted open runs the end again."
+find = '''        yeye_close(x->eye);
+        x->eye_open = false;
+        n++;'''
+replace = '''        yeye_close(x->eye);
+        n++;'''
+
+[[mutant]]
+id = "dv-41"
+name = "no tracker counts as open"
+test = "devices"
+why = "pl_close() runs the early end only for an open tracker: the file's copy and the log rows depend on it."
+find = '''        if (p->roles[i].x && p->roles[i].x->eye_open) return true;'''
+replace = ''''''
+
+[[mutant]]
+id = "dv-42"
+name = "the early close counts none"
+test = "devices"
+why = "The count says which trackers closed; a tracker left open must not look closed."
+find = '''        x->eye_open = false;
+        n++;'''
+replace = '''        x->eye_open = false;'''

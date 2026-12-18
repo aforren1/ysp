@@ -560,7 +560,7 @@ if you have one. A divider or a level shifter for 5 V outputs.
    into `<WORK_DIR>`. Put your box's family in the `trig` role's `family`
    list. The definition's `pulse_s` is 0.002. For BioSemi and MMBT-S
    switch P, the profile's `pulse_s` 0.008 from step 2 replaces it: the
-   rig's width wins (player/lower.c:1983, rigfile.h:3285). Do not edit
+   rig's width wins (player/lower.c:1991, rigfile.h:3285). Do not edit
    the definition. Then run:
    ```sh
    <REPO>/build/linux/pack/ypak build pack.json -o oddball.ysppak
@@ -574,10 +574,13 @@ if you have one. A divider or a level shifter for 5 V outputs.
    runs were measured on Linux X11 only (docs/player.md:27). On a Windows
    EEG rig, this step runs on an unchecked platform.
 
-   The player cannot open a `parallel` role: it does not include
-   parallel.h (device.h:2138-2139). For the parallel port, run
-   `build/linux/trial_eeg_triggers --reps 5` instead. It opens the
-   profile's `trig` role and writes stimulus, response and end codes
+   For the parallel port, put `parallel` in the `trig` role's `family`
+   list. The player opens a `parallel` role from version 0.21.0
+   (player/lower.c, `pl_role_open()`; docs/player.md, "How-to: run a
+   session", step 4). On Linux, give the device path in the key
+   (`parallel:/dev/parport<N>`). For a check without the player, run
+   `build/linux/trial_eeg_triggers --reps 5`. It opens the profile's
+   `trig` role and writes stimulus, response and end codes
    (examples/device/trial_eeg_triggers.c:1-29).
 
 After step 2, the role in `profile.json` has this form. `--store` writes
@@ -1297,7 +1300,6 @@ These gaps do not stop a first run. They limit what a run can measure.
 | 2 | `screen_loopback` reads YBOX_PHOTO frames, not ysp_line, though docs/device.md offers it as another way | docs/device.md:294; screen_loopback.c:13-35 |
 | 2b | `audio_loopback --line` passes when it finds one click. audio.h:615 names a TTL option on `audio_loopback_latency` that does not exist | audio_loopback.c:703, 717; audio.h:615 |
 | 3 | `device_trigger_flip` runs on the simulated display only | trigger_flip.c:7-8 |
-| 3 | The player does not include parallel.h, so a `trig` role of family `parallel` fails at open in the player. `trial_eeg_triggers` opens one | device.h:2138-2139; player/lower.c:1985 |
 | 3 | On Linux, a `parallel:0x<BASE>` key opens `/dev/parport0` through ppdev and does not use the base. Give the device path | device.h:1219-1233; parallel.h:867-880 |
 | 3 | `ftdi_latency_s` in the profile is stored but not given to the device layer | rigfile.h:2055, 2784 |
 | 4 | No program polls or times the status lines. `YBOX_PARALLEL` is output only | box.h:446 |

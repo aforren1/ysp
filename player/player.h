@@ -44,7 +44,7 @@
 extern "C" {
 #endif
 
-#define PL_VERSION_STRING "0.20.0"
+#define PL_VERSION_STRING "0.21.0"
 /* The newest format version this player lowers (2: format part 3, in
  * v2.c). session.json's format_version is the definition's. */
 #define PL_FORMAT_VERSION 2
@@ -1022,10 +1022,15 @@ int  pl_xdev_log_flush(pl_player* p);
 /* The end, after the files: each tracker's counts taken, then closed, so
  * its close's records (the restore list) reach the ring. */
 void pl_xdev_close_eyes(pl_player* p);
+/* An early end's close before the data set closes (0.21.0): the trackers
+ * whose pushes stopped; the number closed. open: a tracker not closed. */
+int  pl_xdev_close_eyes_early(pl_player* p);
+bool pl_xdev_eyes_open(const pl_player* p);
 /* The device ring's records since the last drain into the data (run.c; a
  * test reaches it). A LOSS record adds to ring_lost. */
 int  pl_devices_drain(pl_player* p);
 void* pl_xdev_instance(const pl_role* r);   /* the yeye_tracker or ydpx_dev (tests) */
+pl_gate* pl_xdev_gate(pl_role* r);         /* its sink's gate into the bridge (tests) */
 int  pl_xdev_streams(pl_player* p);
 void pl_xdev_session(pl_player* p, const pl_role* r, yjs_arena* a, yjs_value* o);
 yjs_value* pl_xdev_session_end(pl_player* p, yjs_arena* a);

@@ -26,7 +26,8 @@
  * the data set's folder with its size and SHA-256 (the main run, whose
  * link was lost, so the file is not complete), and edf_cases() runs four
  * more sessions: a whole one, the rig's "edf": false, a transfer that
- * fails, and an early end through pl_close() with a data set open.
+ * fails, and an early end through pl_close() with a data set open (from
+ * 0.21.0 with the close's log rows in events.csv).
  */
 #if !defined(_WIN32) && !defined(_POSIX_C_SOURCE) && !defined(_DEFAULT_SOURCE)
 #define _DEFAULT_SOURCE 1   /* the fakes' clock_gettime() and nanosleep() under -std=c11 */
@@ -312,6 +313,15 @@ static const char g_rig_off[] =
     "{\"format\": \"ysp-rig 1\", \"rig\": \"r\", \"written\": \"2026-12-15T10:00:00Z\", \"roles\": {\n"
     " \"eye\": {\"family\": \"eyelink\", \"key\": \"eyelink:100.1.1.1\", \"options\": {\"edf\": false}}}}\n";
 
+static const char g_rig_early[] =
+    "{\"format\": \"ysp-rig 1\", \"rig\": \"r\", \"written\": \"2026-12-18T10:00:00Z\", \"roles\": {\n"
+    " \"eye\": {\"family\": \"eyelink\", \"key\": \"eyelink:100.1.1.1\", \"options\": {\n"
+    "   \"commands\": [\"bad_setting = 1\", \"sample_rate = 1000\"], \"restore\": [\"sample_rate\", \"no_such_variable\"]}}}}\n";
+
+typedef struct log_row log_row;
+static int log_rows(const char* dir, log_row* out, int cap);
+static void edf_early_log(const char* ds);
+
 static void edf_cases(void) {
     pl_player* p = &g_p2;
     pl_role* r;
@@ -387,7 +397,10 @@ static void edf_cases(void) {
     }
 
     /* an early end (an error in the run): pl_close() still copies the
-     * file, with the recording on, and puts devices_end in session.json */
+     * file, with the recording on, and puts devices_end in session.json.
+     * From 0.21.0 it also closes the tracker before the data set, after
+     * devices_end, and writes the close's log rows: the RESTORE and the
+     * closed state (edf_early_log()) */
     {
         static const ytr_col cols[] = { YTR_COL_TEXT("participant", "1") };
         static char text[1 << 16];
@@ -400,7 +413,7 @@ static void edf_cases(void) {
         yjs_error je;
         const yjs_value* arr, *e;
         snprintf(ds, sizeof ds, "%s/ds", g_dir);
-        r = edf_setup(g_rig_eye, ds);
+        r = edf_setup(g_rig_early, ds);
         CHECK(r && yeye_record_state((yeye_tracker*)pl_xdev_instance(r)) == YEYE_RECORD_ON);
         memset(&d, 0, sizeof d);
         d.dir = ds;
@@ -408,9 +421,16 @@ static void edf_cases(void) {
         d.n_trial_cols = 1;
         CHECK(yds_open(&p->ds, &d));
         p->ds_open = true;
+        /* the drain's buffer is pl_outputs_open()'s; pl_close() makes the
+         * event queue that pl_run() did not */
+        p->dev_recs = (yrt_event*)calloc(PL_DEV_DRAIN, sizeof(yrt_event));
+        yrt_sleep_ns(YRT_MS(150));   /* the reader reads EyeLink's mode every 50 ms */
         pl_close(p);   /* the error path's close: frees the blocks, closes the role */
+        free(p->dev_recs);
+        p->dev_recs = NULL;
         /* the instance is freed: the fake says what happened */
         CHECK(fake_el_s.receives == 1 && !fake_el_s.recording && fake_el_s.file_closes == 1);
+        CHECK(fake_el_s.connected == 0);
         snprintf(path, sizeof path, "%s/session.json", ds);
         f = fopen(path, "rb");
         n = f ? fread(text, 1, sizeof text - 1, f) : 0;
@@ -421,7 +441,15 @@ static void edf_cases(void) {
         e = arr && arr->n == 1 ? yjs_at(arr, 0) : NULL;
         CHECK(e && strcmp(json_str(e, "role"), "eye") == 0);
         check_copied(e ? yjs_get(e, "edf") : NULL, ds, "eye", true);
+        /* written before the close: the tracker still running, the
+         * connect's one refused command */
+        CHECK(e && strcmp(json_str(e, "state"), "running") == 0 && json_int(e, "commands_failed") == 1);
+        CHECK(e && json_int(e, "eyelink_mode") == YEYE_EL_MODE_RECORD);   /* taken before the recording stopped */
+        /* the recording's stop read its last samples (pl_xdev_end()) */
+        CHECK(e && json_int(e, "rows") > 0 && json_int(e, "rows") == json_int(e, "samples"));
+        CHECK(root && yjs_get(root, "device_ring_lost") && json_int(root, "device_ring_lost") == 0);
         yjs_arena_free(&ja);
+        edf_early_log(ds);
         p->blocks = NULL;
         free(p->roles);
         p->roles = NULL;
@@ -436,6 +464,28 @@ static void edf_cases(void) {
             (void)dt_rmdir(path);
             CHECK(dt_rmdir(ds) == 0);
         }
+    }
+
+    /* the early end's close (0.21.0) with a push in progress into the
+     * bridge: it waits PL_GATE_WAIT_NS, then leaves the tracker open, as
+     * yeye_close() would join a reader stuck in that push; with the push
+     * done it closes the tracker */
+    {
+        pl_gate* g;
+        int64_t t0, dt;
+        r = edf_setup(g_rig_eye, g_dir);
+        g = r ? pl_xdev_gate(r) : NULL;
+        CHECK(g && pl_gate_enter(g));
+        t0 = yrt_now_ns();
+        CHECK(pl_xdev_close_eyes_early(p) == 0 && pl_xdev_eyes_open(p));
+        dt = yrt_now_ns() - t0;
+        CHECK(dt >= PL_GATE_WAIT_NS && dt < PL_GATE_WAIT_NS + YRT_MS(500));
+        CHECK(r && yeye_state((yeye_tracker*)pl_xdev_instance(r)) == YEYE_RUNNING);
+        if (g) pl_gate_leave(g);
+        CHECK(pl_xdev_close_eyes_early(p) == 1 && !pl_xdev_eyes_open(p));
+        CHECK(r && yeye_state((yeye_tracker*)pl_xdev_instance(r)) == YEYE_CLOSED);
+        CHECK(g && !pl_gate_enter(g));   /* the gate stays off */
+        edf_teardown();
     }
 
     /* a start that fails before the data set: the name to stderr, done */
@@ -490,7 +540,7 @@ static void cut(char* out, size_t cap, const char* s) {
 
 /* events.csv's eye_ rows of the data set, in order: kind, code and text
  * (the last column; no text here has a comma). */
-typedef struct log_row { char kind[24]; char code[24]; char flags[8]; char text[300]; } log_row;
+struct log_row { char kind[24]; char code[24]; char flags[8]; char text[300]; };
 static int log_rows(const char* dir, log_row* out, int cap) {
     char path[256], line[1024];
     FILE* f;
@@ -519,6 +569,32 @@ static int log_rows(const char* dir, log_row* out, int cap) {
     }
     fclose(f);
     return n;
+}
+
+/* events.csv of pl_close()'s early end (edf_cases()): the connect's rows,
+ * the recording off and the file's copy (the copy stops the recording),
+ * then the close's rows: the RESTORE of the one saved value with its
+ * texts, and the state closed as the last row. */
+static void edf_early_log(const char* ds) {
+    static log_row rows[128];
+    int n = log_rows(ds, rows, 128), i, connect = -1, receive = -1, restore = -1, off = -1, closed = -1, restores = 0;
+    CHECK(n > 0);
+    for (i = 0; i < n; i++) {
+        if (strcmp(rows[i].kind, "eye_command") == 0 && strcmp(rows[i].text, "connect") == 0) connect = i;
+        if (strcmp(rows[i].kind, "eye_file") == 0 && strcmp(rows[i].text, "receive") == 0) receive = i;
+        if (strcmp(rows[i].kind, "eye_command") == 0 && strcmp(rows[i].text, "restore") == 0) {
+            restore = i;
+            restores++;
+        }
+        if (strcmp(rows[i].kind, "eye_record") == 0 && strcmp(rows[i].text, "off") == 0) off = i;
+        if (strcmp(rows[i].kind, "eye_state") == 0 && strcmp(rows[i].text, "closed") == 0) closed = i;
+    }
+    CHECK(connect >= 0 && receive > connect && restore > receive && restores == 1);
+    CHECK(restore >= 0 && restore + 2 < n && strcmp(rows[restore].code, "0") == 0 && strcmp(rows[restore + 1].text, "cmd sample_rate = 1000") == 0 &&
+          strcmp(rows[restore + 2].text, "reply ok sample_rate = 1000") == 0);
+    CHECK(off > connect && off < receive && closed > restore && closed == n - 1);
+    if (restore < 0 || closed < 0)
+        for (i = 0; i < n; i++) printf("  row %d: %s %s '%s'\n", i, rows[i].kind, rows[i].code, rows[i].text);
 }
 
 static long count_lines(const char* path) {

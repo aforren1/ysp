@@ -1,6 +1,11 @@
 # The player
 
-Status: v0.20.0, 2026-12-17 (0.20.0: the rig profile's
+Status: v0.21.0, 2026-12-18 (0.21.0: a role of family `parallel` opens
+its port through ysp/parallel.h on Windows and Linux; after an error that
+stops the session, the trackers close before the data set does, so the
+tracker's log keeps its RESTORE and last state rows, see
+[The tracker's log](#the-trackers-log-0200);
+0.20.0: the rig profile's
 `display.onset_offset_s` goes to the screen, so every onset in the data
 set includes it, and `session.json` names it; an eye tracker's log
 (commands, restores, the file's operations, state changes, texts) is in
@@ -66,7 +71,13 @@ ysp_player PACK.ysppak --out DIR --seed 7 --field participant=1
    role; see "Explanation: what lowering decided"), so that refusal sends
    no byte to a trigger box either.
 4. It opens each bound device and waits up to 3 s for it to run. A device
-   that does not answer as its family must stops the start.
+   that does not answer as its family must stops the start. A role of
+   family `parallel` (0.21.0) opens the port of its key through
+   ysp/parallel.h, for example `"key": "parallel:/dev/parport0"` on
+   Linux (docs/device.md). With no port at the key, the start stops with
+   `did not start`. ysp/parallel.h has ports for Windows and Linux only:
+   on another system (macOS, for example) the start stops with the
+   role's name.
 5. It opens the display that `YSCR_BACKEND_AUTO` picks (GLX_OML on X11),
    full screen, with the panic watchdog armed, and compiles the programs
    into the user's program cache (ysp/gfx.h, PROGRAM CACHE).
@@ -203,7 +214,7 @@ the player received are in `streams/<role>.csv` in every case.
 | The copy | After every row of the data set is on disk. The player closes the file and copies it to `DIR/<role>.edf.part`. Then it reads the copy back, counts its bytes, computes its SHA-256, and renames it to `DIR/<role>.edf`. A copy that stops halfway never gets the final name. The player waits up to 600 s for the copy (`PL_EDF_RECEIVE_S`) |
 | `session.json` | `devices`: `edf_host_file` (the name, written at the start, so a session that crashes still names its file) or `edf_off: true`. `devices_end`: `edf` with `host_file`, `complete`, and `file`, `bytes`, `sha256` after a copy, or `error` after a failed one |
 | A failed copy | The player writes `the tracker's file <name> was not copied: <why>; it stays on the Host PC` (stderr) and in `edf.error`, and exits with code 1. Every other file of the data set is complete. No partial `.edf` stays in the folder |
-| Shift+Esc, or an error | Shift+Esc ends as a normal end: the copy runs, and the exit code is 3 (1 if the copy fails). After an error that stops the session, the player still stops the recording and copies the file before it closes the data set; `devices_end` then has the `edf` object. A start that fails before the data set exists writes the file's name to stderr: the file stays on the Host PC. The panic exit (Shift+Esc three times, code 99) ends the process at once: the file stays on the Host PC |
+| Shift+Esc, or an error | Shift+Esc ends as a normal end: the copy runs, and the exit code is 3 (1 if the copy fails). After an error that stops the session, the player still stops the recording and copies the file before it closes the data set; `devices_end` then has the `edf` object. From 0.21.0 it also closes the tracker before the data set closes (see "The tracker's log"). A start that fails before the data set exists writes the file's name to stderr: the file stays on the Host PC. The panic exit (Shift+Esc three times, code 99) ends the process at once: the file stays on the Host PC |
 | A lost link | The disconnect closes the file on the Host PC. The player does not open another one, because a new file with the same name would overwrite it. At the end it copies the file, and `edf.complete` is `false`: the file ends at the loss. The samples after the reconnect are in `streams/<role>.csv` only |
 | During the copy | The display shows the last frame until the copy ends. The copy holds the tracker's reader thread; no samples arrive, but the recording has stopped already |
 
@@ -278,6 +289,19 @@ about 500 ms a restore command), then the last rows of `events.csv`. A
 process that is stopped during the close, or a write that fails then,
 loses only the RESTORE rows and the last state rows. `device_ring_lost`
 is written again if the last records overfilled the ring.
+
+An error that stops the session after the data set opened (an early end)
+goes in the same order from 0.21.0: each recording stops (2 s at most)
+and its last samples go to `streams/<role>.csv`, the file is copied,
+`devices_end` and `device_ring_lost` are written, the trackers close,
+and their last rows go to `events.csv`. Then the data set closes, and
+then the display. Before 0.21.0 the trackers closed after the data set,
+so these rows were missing. Before a tracker closes, its pushes into the
+display's input stop; if a push does not end in 1.5 s
+(`PL_GATE_WAIT_NS`), that tracker closes after the display, as before
+0.21.0, and its last rows are not written. A failure in these steps
+does not replace the error that stopped the session. A process that
+ends at once (the panic exit, code 99) writes none of this.
 
 `session.json` `devices_end` has `commands_failed` for each tracker (the
 commands of the last connect that the tracker refused or did not answer
@@ -618,7 +642,7 @@ differ:
 | `streams/<role>_clocks.csv` (0.20.0) | A role that lists an eye family: the tracker's CLOCKS records, once a second ([The tracker's log](#the-trackers-log-0200)) | The same header, no rows |
 | `events.csv` `box` and `eye` rows (0.16.0) | An eye tracker's events (`eye`) and a VPixx device's DIN changes (`box`), with the role, from the time the device opens to its close; `trial_index` the trial whose first onset the event is at or after, else empty. A box's events other than the response are not written | None |
 | `streams/<role>.csv` (0.16.0) | A role that lists an eye family: every sample, `t_s` (ysp_rt), `dev_s` (the tracker's clock), `x_left`, `y_left`, `x_right`, `y_right` (the role's units), `pupil_left`, `pupil_right`, `q_left`, `q_right`, `ppd_x`, `ppd_y`, `seq`, `flags` and `unc_us` (ysp/eye.h's `yeye_sample`); empty cells for an eye with no data | The same header, no rows |
-| `session.json` `devices_end` (0.16.0) | One object per open eye tracker or VPixx device: `state`, `opens`, `events`; an eye tracker's `rate_hz`, `samples`, `rows` (in the stream), `dropped`, `link_gaps`, `marks`, `marks_failed`, `record_restarts`, `commands_failed` (0.20.0), and for EyeLink `eyelink_mode` (0.20.0); a VPixx device's `outs`, `outs_failed`, `marks_lost`. An EyeLink role with a file (0.18.0): `edf`, with `host_file` (the name on the Host PC), `complete` (`false` when a lost link closed the file), and `file` (`<role>.edf`), `bytes`, `sha256` after a copy, or `error` after a failed copy. Also written by an early end (an error) that copied the file | Not written |
+| `session.json` `devices_end` (0.16.0) | One object per open eye tracker or VPixx device: `state`, `opens`, `events`; an eye tracker's `rate_hz`, `samples`, `rows` (in the stream), `dropped`, `link_gaps`, `marks`, `marks_failed`, `record_restarts`, `commands_failed` (0.20.0), and for EyeLink `eyelink_mode` (0.20.0); a VPixx device's `outs`, `outs_failed`, `marks_lost`. An EyeLink role with a file (0.18.0): `edf`, with `host_file` (the name on the Host PC), `complete` (`false` when a lost link closed the file), and `file` (`<role>.edf`), `bytes`, `sha256` after a copy, or `error` after a failed copy. Also written by an early end (an error) with a tracker open (0.21.0; before, only an early end that copied a file) | Not written |
 | `<role>.edf` (0.18.0) | An EyeLink role's data file, copied from the Host PC at the end (How-to: use an eye tracker or a VPixx device, "The tracker's file"). None when the rig profile has `"edf": false` or the copy failed | None |
 | `<role>_lag_max_s` | The largest write start minus deadline of the trial's codes (a VPixx role's: the edge's device time minus deadline): exactly the largest `t_s` minus `deadline_s` of its `out` rows in `events.csv` | 0 |
 | `<role>_n` | The codes the trial asked for, its rule's fires included | The codes asked for |
@@ -684,10 +708,9 @@ vblank's.
 Not done in the data set, and why: `clock.csv` is empty (no device clock
 fit is logged yet, in either mode); a box's (ysp/device.h) input events
 other than the response are not in `events.csv` (as in `--sim`); an eye
-tracker's and a VPixx device's are (0.16.0). After an error that stops the
-session, the trackers close after the data set closes, so their last
-records (RESTORE and the last state changes) are not in `events.csv`: the
-end sequence that writes them belongs to a normal end and Shift+Esc.
+tracker's and a VPixx device's are (0.16.0). From 0.21.0, an error that
+stops the session also writes the trackers' last records (RESTORE and the
+last state changes) before the data set closes ("The tracker's log").
 
 ### Version 2 data
 
@@ -1859,6 +1882,23 @@ frame, F40, F41, 3.11 rule 8 and the trial's end.
 
 ## Results
 
+### A parallel role and the tracker's log after an error (0.21.0, 2026-12-18)
+
+Linux desktop (i5-14500, GCC 12.2, Debian 12, X11 at 1920x1080 60 Hz,
+GLX_OML, SDL 3.4.18). No parallel port is installed (no `/dev/parport*`),
+and no EyeLink is attached: the tracker is the fake library of
+tests/adapt.
+
+| Check | Result |
+|---|---|
+| `player_test.py` `t_parallel` | `--sim` with an output role on `parallel:/dev/parport90` and with the same role on a TriggerBox: `trials.csv`, `events.csv` and `frames.csv` byte-identical. A real run with the parallel profile: exit 1, `the role 'z_out' (parallel at parallel:/dev/parport90) did not start: ysp_device: z_out: the device did not run in time (state opening)`, after the 3 s wait, before the display and the data set; `strace` showed the reader opening `/dev/parport90` (ENOENT) 3 times in the 3 s. Before 0.21.0 the open was refused at once: `YBOX_PARALLEL needs desc.transport`. Also with no `DISPLAY` |
+| `mut_test.c` `case_parallel` | The same failure in process, in the build without SDL (outputs open before the display) |
+| `test_player_devices` | An early end through `pl_close()` with a data set open, the connect's commands and a restore list: `devices_end` with `state` `running`, `commands_failed` 1, `eyelink_mode` 4 and `rows` equal to `samples` (155 to 174 over 5 runs); `device_ring_lost` 0; `events.csv`: the connect's rows, the recording `off`, the file's `receive`, then one RESTORE with `cmd sample_rate = 1000` and its reply, and `eye_state` `closed` as the last row. The close with a push held in the tracker's gate: it waits 1.5 s, leaves the tracker running and closes nothing; with the push done it closes it. 5 of 5 runs |
+| `real_test.py devices_error` | The `devices` set-up with `--max-seconds 6`: exit 1 after 3 trials (the session's budget), the tracker's file copied with its SHA-256, 34 `eye_*` rows with 5 `eye_command` rows (2 SAVE, 2 CONNECT, 1 RESTORE), the recording `off` and the state `closed` last, 6 CLOCKS rows over 6.0 s, `devices_end` `state` `running`, `commands_failed` 1, `eyelink_mode` 4. Before 0.21.0 (mutant `pl-41`): no RESTORE row, and the last state `running` |
+| Runs with no parallel role | 0.20.0 and 0.21.0 built with the same flags, `--sim`, seed 7, the test profile: `rdk`, `afc2`, `stroop`, `oddball`, `gaze` and `visuomotor` (which ends in an error with no input): every file byte-identical except `session.json`'s `player_version` |
+| Other checks | `player_test.py` 87 of 87; ctest `player` 5 of 5; `test_player_devices` under ASan and UBSan (GCC 12, `setarch -R`) 3 of 3 runs, no report; `real_test.py` `devices` (with `devices_resp`, `devices_abort`, `devices_error`, `devices_badopen`), `alloc_devices`, `gaze` and `oddball`, 8 trials each: 0 failures |
+| Mutants | player_lower.toml `pl-33` to `pl-41`, player_devices.toml `dv-39` to `dv-42`: 13 of 13 killed. Moved anchors, run again and killed: `ck-29`, `ck-30`. `--check`: 0 mismatches in the six player lists |
+
 ### The display's onset offset and the tracker's log (0.20.0, 2026-12-17)
 
 Linux desktop (i5-14500, GCC 12.2, Debian 12, AMD RX 6600, X11 at
@@ -2915,8 +2955,6 @@ real tracker, and a 500 Hz display (8 events a frame).
 - `clock.csv`: the devices' clock fits are not logged. An eye tracker's
   CLOCKS records (0.20.0) are in `streams/<role>_clocks.csv`; its fits
   are not.
-- An eye tracker's last records after an error that stops the session:
-  the trackers close after the data set (Reference: data).
 - The loop as ysp/app.h's `yscr_run` when rig_spec 4.2.1 exists: `pl_run`
   and `pl_frame` are its two parts.
 - A removed mouse is seen only through SDL's `SDL_EVENT_MOUSE_REMOVED`,
@@ -2958,7 +2996,10 @@ real tracker, and a 500 Hz display (8 events a frame).
   eye's PROXIMITY, and the pairing of `both` with a tracker's own event
   order were not seen.
 - The close's gate with a real second thread: the tests hold a push on
-  the test's own thread.
+  the test's own thread. This is also true for the early end's close of
+  a tracker (0.21.0).
+- A `parallel` role on a real port (0.21.0): no port is installed here,
+  so only the failed open of a missing port ran.
 - `before_start` while a click binds a mouse, and the track losses
   before the session's start: no test has a gaze role beside a raw
   mouse role, or a PROXIMITY 0 before the first poll.
