@@ -3798,7 +3798,10 @@ The first of these that answers:
    alsa-lib's default PCM reads them. A variable that names no card is
    refused: the user asked for a card, and a typo must not play to
    another one. With `ALSA_PCM_DEVICE` set too, that device, refused
-   when the card does not have it.
+   when the card does not have it. An `ALSA_PCM_DEVICE` that is no
+   number is refused where AUTO uses it (here, and for a hw name with no
+   device in rule 3), and passed over where it does not (rule 2,
+   `defaults.pcm.card`), as alsa-lib reads it.
 2. The sound server's default sink (an input: its default source), when
    it is a card's (its `alsa.card` and `alsa.device` properties). With
    a server running, alsa-lib's "default" is the server, and the server
@@ -3814,10 +3817,12 @@ The first of these that answers:
    The hw PCM's arguments `CARD`, `DEV` and `SUBDEV` are read by place
    (`hw:1,3`) or by key in any order (`hw:DEV=3,CARD=1`). The card's
    text is a number or an id, only `A-Z`, `a-z`, `0-9`, `_` and `-`.
-   With no device given, `ALSA_PCM_DEVICE`, else `defaults.pcm.device`:
-   the stock `pcm.hw` and `pcm.plughw` take `DEV` in that order. Else
-   `defaults.pcm.card` with `defaults.pcm.device`, which the stock
-   default PCM uses. A form that this does not read (a `slave.pcm` that
+   A hw or plughw name with no device takes `ALSA_PCM_DEVICE`, else
+   `defaults.pcm.device`: the stock `pcm.hw` and `pcm.plughw` take `DEV`
+   in that order. Else `defaults.pcm.card` with `defaults.pcm.device`,
+   which the stock default PCM uses. That PCM does not read
+   `ALSA_PCM_DEVICE` (on HDA-Intel it goes through `dmix` and `dsnoop`),
+   so AUTO does not read it there either. A form that this does not read (a `slave.pcm` that
    names another PCM, another key, a key with no card, card text such as
    `hw:{CARD 1}` or with a space) goes on to
    `defaults.pcm.card` and is never refused: it is no proof that a card
@@ -3852,7 +3857,8 @@ monitor; no `asound.conf` or `.asoundrc`):
 | `ALSA_PCM_CARD=1 ALSA_CARD=0` | `:1,3` (`env`) |
 | `ALSA_PCM_CARD=1 ALSA_PCM_DEVICE=7` | `:1,7` (`env`; 4b63834f: `:1,3`) |
 | `ALSA_CARD=1 ALSA_PCM_DEVICE=1` (card 1 has no device 1) | refused, naming the variable, the device and the card |
-| `ALSA_PCM_DEVICE=x` | refused, naming the variable |
+| `ALSA_CARD=0 ALSA_PCM_DEVICE=x` | refused, naming the variable |
+| `ALSA_PCM_DEVICE=x`, the desktop as it is | `:0,0` (`pulse-default`; 378f12de: refused) |
 | `ALSA_CARD=no_such_card` | refused, naming the variable |
 | `defaults.pcm.card 1`, no server | `:1,3` (`alsa-conf`) |
 | `pcm.!default { type hw card 1 }`, no server | `:1,3` (`alsa-conf`) |
@@ -3862,6 +3868,11 @@ monitor; no `asound.conf` or `.asoundrc`):
 | `pcm.!default "plughw:1"`, no server | `:1,3` (`alsa-conf`; 7ff77160: `:0,0`) |
 | `pcm.!default "hw:1,7"`, no server | `:1,7` (`alsa-conf`; 7ff77160: `:0,0`) |
 | `pcm.!default "plughw:1"` and `ALSA_PCM_DEVICE=7`, no server | `:1,7` (`alsa-conf`; 4b63834f: `:1,3`) |
+| `pcm.!default "plughw:1"` and `ALSA_PCM_DEVICE=x`, no server | refused, naming the variable |
+| `pcm.!default "plughw:1"` and `ALSA_PCM_DEVICE=1` (card 1 has no device 1), no server | refused, naming device 1 of card '1' and `ALSA_PCM_DEVICE` as its source |
+| `pcm.!default "hw:1,1"` and `ALSA_PCM_DEVICE=1`, no server | refused, naming device 1 of card '1' and the configuration as its source (378f12de: `ALSA_PCM_DEVICE`) |
+| `defaults.pcm.card 1` and `ALSA_PCM_DEVICE=0` (card 1 has no device 0), no server | `:1,3` (`alsa-conf`; 378f12de: refused) |
+| `defaults.pcm.card 1` and `ALSA_PCM_DEVICE=x`, no server | `:1,3` (`alsa-conf`; 378f12de: refused) |
 | `pcm.!default { type plug slave.pcm "hw:DEV=7,CARD=1" }`, no server | `:1,7` (`alsa-conf`; 7ff77160: refused, "names card 'DEV=7'") |
 | `defaults.pcm.card 1` and `defaults.pcm.device 7`, no server | `:1,7` (`alsa-conf`; 7ff77160: `:1,3`) |
 | `pcm.!default { type plug slave.pcm "hw:CARD=1,FOO=7" }` (a key not read) and `defaults.pcm.card 0`, no server | `:0,0` (`alsa-conf`: `defaults.pcm.card`) |
@@ -3947,7 +3958,8 @@ so the version is 0.10.0.
   is not there, and a device the card does not have, are refused,
   naming them. `ALSA_PCM_DEVICE` with `ALSA_PCM_CARD`, with a string
   `pcm.!default` that gives no device, a device the card does not have
-  and one that is no number. Each child runs with `ALSA_CARD`,
+  and one that is no number, each row of the table; the source that the
+  refusal names. Each child runs with `ALSA_CARD`,
   `ALSA_PCM_CARD` and `ALSA_PCM_DEVICE` unset unless the case sets them.
   `yau__alsa_hw_name()` reads 22 PCM names, the 11 it does not read
   among them. Part 0: the describe line's `auto-card=` and
@@ -3996,6 +4008,13 @@ so the version is 0.10.0.
   `ALSA_PCM_DEVICE` the card does not have passed over): 3 of 3 killed.
   `alsa-40` has a new anchor and is killed. `alsa-52`, `alsa-53`,
   `alsa-54`, `alsa-56` and `alsa-57` were run again: killed.
+- After the fifth review (2026-12-18): `alsa-62` (`ALSA_PCM_DEVICE`
+  taken for `defaults.pcm.card`), `alsa-63` and `alsa-64` (a malformed
+  `ALSA_PCM_DEVICE` passed over under rule 1 and for a hw name),
+  `alsa-65` (a malformed one refused where no rule uses it) and
+  `alsa-66` (a configured device blamed on `ALSA_PCM_DEVICE`): 5 of 5
+  killed. `alsa-40`, `alsa-56` and `alsa-60` have new anchors;
+  `alsa-40`, `alsa-56` to `alsa-61` were run again: killed.
 
 `test_audio_alsa` runs the test in a child in its own process group.
 The first process, the guard, starts no thread: it reads the sound

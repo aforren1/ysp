@@ -109,7 +109,9 @@ static void run_child(const char* env, const char* arg, char* out, size_t cap) {
     char cmd[2048];
     FILE* f;
     out[0] = 0;
-    snprintf(cmd, sizeof cmd, "env %s '%s' %s 2>&1", env, g_self, arg);
+    /* every child without the caller's ALSA variables: a case sets the
+     * ones it tests, and one left set would answer before its rule */
+    snprintf(cmd, sizeof cmd, "env -u ALSA_CARD -u ALSA_PCM_CARD -u ALSA_PCM_DEVICE %s '%s' %s 2>&1", env, g_self, arg);
     f = popen(cmd, "r");
     if (!f) return;
     if (!fgets(out, (int)cap, f)) out[0] = 0;
@@ -270,16 +272,45 @@ static void part5(void) {
             printf("  %s, card %d, no server: %s\n", what[k], other, line);
             CHECK(strncmp(line, w, wl) == 0 && (k == 8 || line[wl] == ' ') && strstr(line, " alsa-conf") != NULL);
         }
-        if (other != 0 && d1 >= 0) {   /* ALSA_PCM_DEVICE gives a string's device, as alsa.conf's plughw takes it */
-            char env2[1000];
-            f = fopen(conf, "w");
-            CHECK(f != NULL);
-            if (f) { fprintf(f, "defaults.pcm.card 0\npcm.!default \"plughw:%d\"\n", other); fclose(f); }
-            snprintf(env2, sizeof env2, "%s ALSA_PCM_DEVICE=%d", env, d1);
-            run_child(env2, "--auto", line, sizeof line);
-            printf("  the string plughw:%d with ALSA_PCM_DEVICE=%d, no server: %s\n", other, d1, line);
-            CHECK(strncmp(line, want_d, strlen(want_d)) == 0 && line[strlen(want_d)] == ' '
-                  && strstr(line, " alsa-conf") != NULL);
+        if (other != 0) {   /* ALSA_PCM_DEVICE: a hw name's device, as alsa.conf's pcm.plughw takes it; never
+                             * defaults.pcm.card's, which the stock default PCM opens without it */
+            enum { NE = 6 };
+            static const char* const pcm[NE] = { "pcm.!default \"plughw:%d\"\n", "pcm.!default \"plughw:%d\"\n",
+                                                 "pcm.!default \"plughw:%d\"\n", "pcm.!default \"hw:%d,%d\"\n",
+                                                 "defaults.pcm.card %d\n", "defaults.pcm.card %d\n" };
+            char env2[1000], want_e[64], dv[NE][16], text[64];
+            int miss = 1, e;
+            for (; miss < 64; miss++) {
+                char path[64];
+                snprintf(path, sizeof path, "/proc/asound/card%d/pcm%dp", other, miss);
+                if (access(path, F_OK) != 0) break;
+            }
+            snprintf(dv[0], 16, "%d", d1);
+            snprintf(dv[1], 16, "x");
+            snprintf(dv[2], 16, "%d", miss);
+            snprintf(dv[3], 16, "%d", miss);   /* the configuration's device, equal to the variable */
+            snprintf(dv[4], 16, "%d", d0 == 0 ? d1 : 0);   /* 0 on an HDMI card: 4b63834f refused it */
+            snprintf(dv[5], 16, "x");
+            for (e = 0; e < NE; e++) {
+                int ok;
+                if (e == 0 && d1 < 0) { printf("  plughw:%d with ALSA_PCM_DEVICE: skipped (one playback PCM)\n", other); continue; }
+                if (e == 4 && d0 == 0 && d1 < 0) continue;
+                f = fopen(conf, "w");
+                CHECK(f != NULL);
+                snprintf(text, sizeof text, pcm[e], other, miss);
+                if (f) { fprintf(f, "defaults.pcm.card 0\n%s", text); fclose(f); }
+                snprintf(env2, sizeof env2, "%s ALSA_PCM_DEVICE=%s", env, dv[e]);
+                run_child(env2, "--auto", line, sizeof line);
+                printf("  %.*s with ALSA_PCM_DEVICE=%s, no server: %s\n", (int)strcspn(text, "\n"), text, dv[e], line);
+                if (e == 0) snprintf(want_e, sizeof want_e, ":%d,%d ", other, d1);
+                else snprintf(want_e, sizeof want_e, ":%d,%d ", other, d0);
+                if (e == 1) ok = strncmp(line, "ERR ", 4) == 0 && strstr(line, "ALSA_PCM_DEVICE='x'") != NULL;
+                else if (e == 2) ok = strncmp(line, "ERR ", 4) == 0 && strstr(line, "ALSA_PCM_DEVICE, which") != NULL;
+                else if (e == 3) ok = strncmp(line, "ERR ", 4) == 0 && strstr(line, "ALSA_PCM_DEVICE") == NULL
+                                      && strstr(line, "asound.conf") != NULL;
+                else ok = strncmp(line, want_e, strlen(want_e)) == 0 && strstr(line, " alsa-conf") != NULL;
+                CHECK(ok);
+            }
         }
         {   /* a device the configuration names that the card does not
              * have: refused, as alsa-lib's default PCM fails on it */
@@ -335,6 +366,11 @@ static void part5(void) {
     run_child("-u ALSA_CARD -u ALSA_PCM_CARD -u ALSA_PCM_DEVICE", "--auto", line, sizeof line);
     printf("  the desktop's default sink %s: %s\n", g_def_sink, line);
     if (strncmp(g_def_sink, "alsa_", 5) == 0) CHECK(strstr(line, " pulse-default") != NULL);
+    if (strncmp(g_def_sink, "alsa_", 5) == 0) {   /* a malformed ALSA_PCM_DEVICE that no rule uses is not refused */
+        run_child("ALSA_PCM_DEVICE=x", "--auto", line, sizeof line);
+        printf("  the desktop's default sink with ALSA_PCM_DEVICE=x: %s\n", line);
+        CHECK(strstr(line, " pulse-default") != NULL);
+    }
     {   /* a default source that is a sink's monitor is no capture device */
         char src[256] = { 0 };
         f = popen("pactl get-default-source 2>/dev/null", "r");

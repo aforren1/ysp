@@ -35,6 +35,7 @@ from concurrent.futures import ThreadPoolExecutor
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 WIN = os.name == "nt"
+LINUX = sys.platform.startswith("linux")
 QUIET = os.environ.get("YSP_QUIET_FLAG", "C:/tmp/psy-quiet" if WIN else "/tmp/psy-quiet")
 LOCK = os.environ.get("YSP_MEASURE_LOCK", "C:/tmp/psy-measure.lock" if WIN else "/tmp/psy-measure.lock")
 EXE = ".exe" if WIN else ""
@@ -43,6 +44,8 @@ _print_lock = threading.Lock()
 
 
 def say(*a):
+    if STOPPING:   # stop_all() began: a result now would be a test it ended
+        return
     with _print_lock:
         print(*a, flush=True)
 
@@ -140,10 +143,12 @@ def build(test, inc, src_dir, out_dir, tag):
         cmd = [gcc] + flags + ["-I" + inc, "-o", exe, src] + libs
         env = dict(os.environ)
         env["PATH"] = os.path.dirname(gcc) + os.pathsep + env.get("PATH", "")
-    r = subprocess.run(cmd, capture_output=True, text=True, env=env, cwd=out_dir)
-    if r.returncode != 0 or not os.path.exists(exe):
-        msg = [l for l in (r.stdout + r.stderr).splitlines() if "error" in l.lower()]
-        return None, (msg[0] if msg else (r.stdout + r.stderr).strip()[:300])
+    # in a session of its own and in LIVE, as a test: stop_all() stops a
+    # compiler too, which a signal to this script alone would not reach
+    rc, out = run_bounded(cmd, None, True, env=env, cwd=out_dir)
+    if rc != 0 or not os.path.exists(exe):
+        msg = [l for l in out.splitlines() if "error" in l.lower()]
+        return None, (msg[0] if msg else out.strip()[:300])
     return exe, None
 
 
@@ -183,7 +188,7 @@ GUARD = []   # --guard: the command that each test run goes through
 # (docs/screen.md "The display a run used"); a SIGKILL during that restore
 # would leave a mode or a ramp set. 10 s leaves the restore 6 s.
 GRACE_S = 10
-LIVE = set()   # the tests running now (POSIX), stopped when this script is
+LIVE = set()   # the tests, compilers and guard runs now (POSIX), stopped when this script is
 LIVE_LOCK = threading.RLock()   # the handler below can run while this thread holds it
 STOPPING = []   # not empty once stop_all() has begun: no test starts, no result is kept
 CLEANUP = []    # the temporary work directory, removed by stop_all() too
@@ -191,14 +196,16 @@ SIGS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP) if not WIN else ()
 
 
 def session_pids(sid):
-    """Every process in session sid (Linux /proc; empty elsewhere)."""
+    """The processes of session sid that are not zombies (Linux /proc;
+    empty elsewhere). A zombie has ended; only its parent can remove it."""
     pids = []
     try:
         names = os.listdir("/proc")
     except OSError:
         return pids
+    me = os.getpid()
     for n in names:
-        if not n.isdigit():
+        if not n.isdigit() or int(n) == me:
             continue
         try:
             with open("/proc/%s/stat" % n, "rb") as f:
@@ -206,32 +213,47 @@ def session_pids(sid):
         except OSError:
             continue
         rest = st[st.rfind(")") + 2:].split()
-        if len(rest) > 3 and rest[3] == str(sid):
+        if len(rest) > 3 and rest[3] == str(sid) and rest[0] != "Z":
             pids.append(int(n))
     return pids
 
 
+def running(ps):
+    """Whether any process of these tests' sessions still runs. On Linux by
+    /proc, so a test whose first process ended but whose children run
+    (rt_test's SCHED_FIFO child) counts, and without Popen.wait(), which
+    can block for its whole timeout when stop_all() runs inside a wait on
+    the same Popen. Elsewhere by the process group."""
+    if LINUX:
+        return any(session_pids(p.pid) for p in ps)
+    for p in ps:
+        p.poll()
+        try:
+            os.killpg(p.pid, 0)
+            return True
+        except OSError:
+            pass
+    return False
+
+
 def stop_sessions(ps):
     """Tests that must end: SIGTERM to each one's process group, so a
-    test's guard can put the desktop back, then one shared GRACE_S, then
-    SIGKILL to every process in each one's session (a guard's child and
-    its children have process groups of their own; on Linux, where /proc
-    lists sessions; elsewhere the group alone)."""
+    test's guard can put the desktop back, then one shared grace (the
+    longest of theirs), then SIGKILL to every process in each one's session
+    (a guard's child and its children have process groups of their own; on
+    Linux, where /proc lists sessions; elsewhere the group alone)."""
     for p in ps:
         try:
             os.killpg(p.pid, signal.SIGTERM)
         except OSError:
             pass
-    end = time.monotonic() + GRACE_S
-    for p in ps:
-        try:
-            p.wait(timeout=max(0.0, end - time.monotonic()))
-        except subprocess.TimeoutExpired:
-            pass
+    end = time.monotonic() + max([getattr(p, "ysp_grace", GRACE_S) for p in ps] or [0])
+    while time.monotonic() < end and running(ps):
+        time.sleep(0.05)
     for _ in range(3):
         left = []
         for p in ps:
-            left += [q for q in session_pids(p.pid) if q != os.getpid()]
+            left += session_pids(p.pid)
             try:
                 os.killpg(p.pid, signal.SIGKILL)
             except OSError:
@@ -253,9 +275,11 @@ def park():
         time.sleep(3600)
 
 
-def run_bounded(cmd, timeout, capture, **kw):
-    """subprocess.run with a timeout that ends the test's whole session
-    (POSIX). Returns (returncode or None at the timeout, output)."""
+def run_bounded(cmd, timeout, capture, grace=GRACE_S, **kw):
+    """subprocess.run with a timeout (None: none) that ends the process's
+    whole session (POSIX). Returns (returncode or None at the timeout,
+    output). Tests, compilers and guard runs all start here, so
+    stop_all() finds each one in LIVE."""
     if WIN:
         try:
             r = subprocess.run(cmd, capture_output=capture, text=capture, timeout=timeout,
@@ -266,9 +290,9 @@ def run_bounded(cmd, timeout, capture, **kw):
     pipe = subprocess.PIPE if capture else None
     # The start and the entry in LIVE as one step under LIVE_LOCK:
     # stop_all() runs before it (and this thread parks) or after it (and
-    # stops this test with the others). A worker thread cannot run the
+    # stops this process with the others). A worker thread cannot run the
     # handler; on the main thread (--run-one, one thread) the signals are
-    # blocked across the step, and unblocked in the test, which would
+    # blocked across the step, and unblocked in the child, which would
     # otherwise inherit the mask and never see its SIGTERM.
     main = threading.current_thread() is threading.main_thread()
     if main:
@@ -281,6 +305,7 @@ def run_bounded(cmd, timeout, capture, **kw):
             else:
                 p = subprocess.Popen(cmd, stdout=pipe, stderr=pipe, text=capture,
                                      errors="replace" if capture else None, start_new_session=True, **kw)
+                p.ysp_grace = grace
                 LIVE.add(p)
     finally:
         if main:
@@ -288,18 +313,27 @@ def run_bounded(cmd, timeout, capture, **kw):
     if p is None:
         park()
     try:
-        out, err = p.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        if STOPPING:
-            park()
-        stop_sessions([p])
         try:
-            p.communicate(timeout=10)
-        except (subprocess.TimeoutExpired, ValueError):
-            pass
-        if STOPPING:
-            park()
-        return None, ""
+            out, err = p.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            if STOPPING:
+                park()
+            stop_sessions([p])
+            try:
+                p.communicate(timeout=10)
+            except (subprocess.TimeoutExpired, ValueError):
+                pass
+            if STOPPING:
+                park()
+            return None, ""
+        except BaseException:
+            stop_sessions([p])
+            raise
+        # The first process ended; a child it left (one that closed its
+        # output, or any with no capture) is a leak of this run, and
+        # would outlive a later stop_all().
+        if not STOPPING and running([p]):
+            stop_sessions([p])
     finally:
         with LIVE_LOCK:
             LIVE.discard(p)
@@ -309,27 +343,32 @@ def run_bounded(cmd, timeout, capture, **kw):
 
 
 def stop_all(sig=None, frame=None):
-    """This script stopped (Ctrl-C, SIGTERM, SIGHUP): its tests are in
-    sessions of their own, which the signal does not reach, so they are
-    stopped as at a timeout, all at once; no worker starts another."""
+    """This script stopped (Ctrl-C, SIGTERM, SIGHUP): its tests and
+    compilers are in sessions of their own, which the signal does not
+    reach, so they are stopped as at a timeout, all at once; no worker
+    starts another."""
     with LIVE_LOCK:
         if STOPPING:
             return
         STOPPING.append(sig)
-        live = [p for p in LIVE if p.poll() is None]
+        # every entry, also one whose first process ended: its session
+        # can still hold children (stop_sessions() copes with the dead)
+        live = list(LIVE)
     try:
-        print("mutate.py: signal %s: stopping %d running test(s)" % (sig, len(live)), file=sys.stderr, flush=True)
-    except (OSError, ValueError):
-        pass
-    stop_sessions(live)
-    for d in CLEANUP:
-        shutil.rmtree(d, ignore_errors=True)
-    # not sys.exit(): the pool would wait for the mutants still queued
-    try:
-        sys.stdout.flush()
-    except (OSError, ValueError):
-        pass
-    os._exit(128 + (sig or signal.SIGINT))
+        # os.write, not print, and no flush of sys.stdout: the signal can
+        # come inside a write on this thread (a second write raises
+        # RuntimeError, reentrant BufferedWriter) or while a worker blocks
+        # in one (a flush would wait for it). say() flushes each line.
+        try:
+            os.write(2, ("mutate.py: signal %s: stopping %d running process(es)\n" % (sig, len(live))).encode())
+        except OSError:
+            pass
+        stop_sessions(live)
+        for d in CLEANUP:
+            shutil.rmtree(d, ignore_errors=True)
+    finally:
+        # not sys.exit(): the pool would wait for the mutants still queued
+        os._exit(128 + (sig or signal.SIGINT))
 
 
 def run(exe, test, mutant, cwd):
@@ -346,11 +385,12 @@ def run(exe, test, mutant, cwd):
         # the guard's own tools.
         genv = dict(os.environ)
         genv["YSP_MUT_RUN_ENV"] = json.dumps(env)
-        r = subprocess.run(cmd, capture_output=True, text=True, env=genv, cwd=cwd, errors="replace")
-        out = r.stdout + r.stderr
+        # No timeout here, and a longer grace: the --run-one inside has its
+        # own GRACE_S for the test, and its SIGKILLs must come before ours.
+        rc, out = run_bounded(cmd, None, True, grace=GRACE_S + 5, env=genv, cwd=cwd)
         if TIMEOUT_MARK in out:
             return None, set(), ""
-        return r.returncode, fail_keys(out, test.get("ignore", [])), out
+        return rc, fail_keys(out, test.get("ignore", [])), out
     rc, out = run_bounded([exe], t, True, env=env, cwd=cwd)
     if rc is None:
         return None, set(), ""
@@ -478,10 +518,17 @@ def main():
         say("anchors: %d not matching" % bad)
         return 1 if bad else 0
 
-    work = a.work or tempfile.mkdtemp(prefix="ysp-mutate-")
+    # one step for the signals: a stop_all() between the two would leave
+    # the directory
+    old = signal.pthread_sigmask(signal.SIG_BLOCK, SIGS) if SIGS else None
+    try:
+        work = a.work or tempfile.mkdtemp(prefix="ysp-mutate-")
+        if not a.keep and not a.work:
+            CLEANUP.append(work)
+    finally:
+        if SIGS:
+            signal.pthread_sigmask(signal.SIG_SETMASK, old)
     os.makedirs(work, exist_ok=True)
-    if not a.keep and not a.work:
-        CLEANUP.append(work)
     hdr, tdir = snapshot(work)
     texts = {}
 
@@ -588,6 +635,8 @@ def main():
                 say("  %-10s %-12s %s: %s" % (m["id"], st, m["name"], detail))
                 return True
             st, detail = one(L, m)
+            if STOPPING:   # a build or a check stop_all() cut short
+                park()
             results[m["id"]] = (st, detail)
             exp = m.get("expect", "killed")
             ok = (st == "killed" or st == "timeout") if exp == "killed" else st == "survived"

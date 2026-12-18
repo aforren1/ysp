@@ -1344,7 +1344,7 @@ id = "alsa-40"
 name = "alsa-lib's configuration not read"
 test = "audio_alsa"
 why = "With no server, alsa-lib's default is defaults.pcm.card; card 0 would be another card than the one configured."
-find = "        conf_card = yau__alsa_conf_card(ctx->alsa.asoundSO, env_dev, &conf_dev, bad, sizeof bad);"
+find = "        conf_card = yau__alsa_conf_card(ctx->alsa.asoundSO, env_dev, &conf_dev, &conf_env, bad, sizeof bad);"
 replace = "        (void)0;"
 
 [[mutant]]
@@ -1548,8 +1548,8 @@ id = "alsa-56"
 name = "defaults.pcm.device not read"
 test = "audio_alsa"
 why = "The stock default PCM opens defaults.pcm.card's device defaults.pcm.device."
-find = '    if (c[0] && *dev < 0 && def_dev && search(top, "defaults.pcm.device", &node) == 0 && ascii(node, &s) == 0 && s'
-replace = '    if (0 && c[0] && *dev < 0 && def_dev && search(top, "defaults.pcm.device", &node) == 0 && ascii(node, &s) == 0 && s'
+find = '    if (c[0] && *dev < 0 && def_dev && !*dev_env && search(top, "defaults.pcm.device", &node) == 0 && ascii(node, &s) == 0 && s'
+replace = '    if (0 && c[0] && *dev < 0 && def_dev && !*dev_env && search(top, "defaults.pcm.device", &node) == 0 && ascii(node, &s) == 0 && s'
 
 [[mutant]]
 id = "alsa-57"
@@ -1580,8 +1580,8 @@ id = "alsa-60"
 name = "ALSA_PCM_DEVICE not read"
 test = "audio_alsa"
 why = "alsa.conf's hw and plughw take DEV from it before defaults.pcm.device."
-find = "        env_dev = atoi(evd);"
-replace = "        (void)atoi(evd);"
+find = "        env_dev = i < k || k > 4 ? -2 : atoi(evd);"
+replace = "        env_dev = i < k || k > 4 ? -2 : -1;"
 
 [[mutant]]
 id = "alsa-61"
@@ -1590,3 +1590,43 @@ test = "audio_alsa"
 why = "The card's lowest is a device the user did not name."
 find = "        if (!yau__alsa_has_pcm(card, env_dev, capture)) {"
 replace = "        if (0) {"
+
+[[mutant]]
+id = "alsa-62"
+name = "ALSA_PCM_DEVICE taken for defaults.pcm.card"
+test = "audio_alsa"
+why = "The stock default PCM never reads it: ALSA_PCM_DEVICE=0 on an HDMI-only default card was refused, where 4b63834f played the card's lowest."
+find = "    if (c[0] && *dev < 0 && hw_form && env_dev != -1) {   /* ALSA_PCM_DEVICE, as alsa.conf's pcm.hw reads it */"
+replace = "    if (c[0] && *dev < 0 && def_dev && env_dev != -1) {"
+
+[[mutant]]
+id = "alsa-63"
+name = "a malformed ALSA_PCM_DEVICE with ALSA_CARD passed over"
+test = "audio_alsa"
+why = "The user asked for a device by the variable; a typo must not give the card's lowest."
+find = "    if (*from == YAU__CARD_ENV && env_dev == -2) {"
+replace = "    if (0) {"
+
+[[mutant]]
+id = "alsa-64"
+name = "a malformed ALSA_PCM_DEVICE for a hw name passed over"
+test = "audio_alsa"
+why = "alsa.conf's plughw reads it there, and alsa-lib's open fails on it."
+find = "        if (conf_card >= 0 && conf_env && env_dev == -2) {"
+replace = "        if (0) {"
+
+[[mutant]]
+id = "alsa-65"
+name = "a malformed ALSA_PCM_DEVICE refused where no rule uses it"
+test = "audio_alsa"
+why = "Refused only where it is used: a default sink and defaults.pcm.card do not read it."
+find = "        if (conf_card >= 0 && conf_env && env_dev == -2) {"
+replace = "        if (env_dev == -2) {"
+
+[[mutant]]
+id = "alsa-66"
+name = "a configured device blamed on ALSA_PCM_DEVICE"
+test = "audio_alsa"
+why = "The message says where the device came from; equal numbers do not say it."
+find = '                     conf_env ? "ALSA_PCM_DEVICE, which that hw name takes" : "asound.conf or .asoundrc",'
+replace = '                     conf_dev == env_dev ? "ALSA_PCM_DEVICE, which that hw name takes" : "asound.conf or .asoundrc",'
