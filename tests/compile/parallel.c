@@ -35,12 +35,15 @@ static const parallel_api g_api = {
     ypar_read_control, ypar_write_control, ypar_set_control_bit
 };
 
-typedef char ypar_version_is_0_5[YPAR_VERSION_MAJOR == 0 && YPAR_VERSION_MINOR == 5 ? 1 : -1];
+typedef char ypar_version_is_0_6[YPAR_VERSION_MAJOR == 0 && YPAR_VERSION_MINOR == 6 ? 1 : -1];
+/* v0.6.0: the handle names what it opened */
+typedef char ypar_port_has_name[sizeof(((ypar_port*)0)->name) == 64 ? 1 : -1];
 
 int main(void) {
     ypar_port p;
     memset(&p, 0, sizeof p);
-    (void)sizeof(ypar_version_is_0_5);
+    (void)sizeof(ypar_version_is_0_6);
+    (void)sizeof(ypar_port_has_name);
     /* A zeroed handle is closed: every call returns the code and writes the
      * message, and close is safe on it twice. No port is touched. */
     if (g_api.pulse(&p, 1, YRT_MS(2)) != YPAR_ERR_CLOSED) return 1;
@@ -64,6 +67,7 @@ int main(void) {
 #endif
         if (g_api.open(&p, &d) || g_api.is_open(&p)) return 8;
         if (strncmp(g_api.error(&p), "desc.", 5) != 0) return 9;
+        if (p.name[0] != '\0') return 10;   /* refused before a port was chosen */
     }
     g_api.close(&p);
     g_api.close(&p);

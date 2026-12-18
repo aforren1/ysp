@@ -331,6 +331,47 @@ static void test_basics(void) {
     base_desc(&d);
     d.msg_offset = 7;
     CHECK(!yeye_open(e, &d));
+    /* v0.9.0: a field the backend does not read is refused. dummy on Neon
+     * and Core connected to the device; a port on EyeLink, the mouse and
+     * the webcam named nothing they open. */
+    {
+        static const int no_sim[4] = { YEYE_BACKEND_PUPIL_NEON, YEYE_BACKEND_PUPIL_CORE, YEYE_BACKEND_MOUSE,
+                                       YEYE_BACKEND_WEBCAM };
+        static const char* const hint[4] = { "tests/eye/mock_neon.py", "tests/eye/mock_pupil_core.py",
+                                             "Leave dummy false", "yeye_cam_feed" };
+        static const int no_port[3] = { YEYE_BACKEND_EYELINK, YEYE_BACKEND_MOUSE, YEYE_BACKEND_WEBCAM };
+        int i;
+        for (i = 0; i < 4; i++) {
+            base_desc(&d);
+            d.backend = no_sim[i];
+            d.address = "127.0.0.1";
+            d.port = 1;   /* nothing answers there, were the open to go on */
+            d.screen_w = d.screen_h = 0;
+            if (i >= 2) d.address = NULL, d.port = 0;
+            d.dummy = true;
+            CHECK(!yeye_open(e, &d));
+            CHECKF(strstr(yeye_error(e), "desc.dummy: EyeLink's simulation; ") && strstr(yeye_error(e), hint[i]) &&
+                       strstr(yeye_error(e), yeye_backend_name(no_sim[i])),
+                   "%s", yeye_error(e));
+            CHECK(yeye_state(e) == YEYE_CLOSED);
+            yeye_close(e);
+        }
+        for (i = 0; i < 3; i++) {
+            base_desc(&d);
+            d.backend = no_port[i];
+            d.screen_w = d.screen_h = 0;
+            d.port = 8080;
+            CHECK(!yeye_open(e, &d));
+            CHECKF(strstr(yeye_error(e), "desc.port 8080: ") && strstr(yeye_error(e), yeye_backend_name(no_port[i])) &&
+                       strstr(yeye_error(e), "takes no port"),
+                   "%s", yeye_error(e));
+            yeye_close(e);
+        }
+        /* only the backends that connect have an address to log */
+        CHECK(yeye__has_address(YEYE_BACKEND_EYELINK) && yeye__has_address(YEYE_BACKEND_PUPIL_NEON) &&
+              yeye__has_address(YEYE_BACKEND_PUPIL_CORE));
+        CHECK(!yeye__has_address(YEYE_BACKEND_MOUSE) && !yeye__has_address(YEYE_BACKEND_WEBCAM));
+    }
 
     /* the Pupil backends (tests/adapt/eye_pupil_test.c runs them): Neon
      * needs the phone's address; Core opens and retries while nothing
@@ -775,6 +816,7 @@ static void test_run(int rate, double ppm, int seconds, int newest_readers) {
     CHECK(find_text("mark future mark"));
     CHECK(find_text("cmd sample_rate"));
     CHECK(find_text("role eye"));
+    CHECK(find_text("address 100.1.1.1"));   /* the default, filled in */
 }
 
 /* 2 kHz: the half-ms flag; eyes and track loss: PROXIMITY; the map; gaze
@@ -1200,14 +1242,16 @@ static void test_close_and_files(void) {
         CHECK(yeye_record_start(e, YRT_S(1)) == YEYE_OK);
         sleep_ms(250);
         n = yeye_stream_read(&small, buf, 128);
-        yeye_stats_get(e, &st);
         CHECK(n == 64);
         for (i = 1; i < n; i++)
             if (buf[i].seq != buf[i - 1].seq + 1) consecutive = 0;
         CHECK(consecutive);
         CHECK(n > 0 && buf[0].seq == 1);
-        CHECKF(st.dropped > 100 && st.dropped == yeye_stream_dropped(&small), "%llu", (unsigned long long)st.dropped);
+        /* compared after close: the reader puts samples until it is joined,
+         * so two counts taken while it runs can differ by one */
         yeye_close(e);
+        yeye_stats_get(e, &st);
+        CHECKF(st.dropped > 100 && st.dropped == yeye_stream_dropped(&small), "%llu", (unsigned long long)st.dropped);
         ring_drain();
         CHECK(count_rec(YEYE_REC_DROP) == 1);
     }

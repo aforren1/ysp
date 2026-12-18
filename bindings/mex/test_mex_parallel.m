@@ -6,9 +6,12 @@ function test_mex_parallel()
 %   Build first (run build.m), then from this directory:  test_mex_parallel
 %
 %   No port is needed: the times and names are checked before the open, and
-%   without a port the open fails with ysp_parallel:open. With a port (the
-%   default one of ysp/parallel.h opens), the registers' names and the pulse
-%   widths are checked too. ysp_parallel is not built on macOS.
+%   where the system lists no port, an empty 'open' fails with
+%   ysp_parallel:open and says what to check (ysp/parallel.h 0.6.0). A test
+%   does not open a real port unless asked: with YSP_PARALLEL_TEST_PORT=1 in
+%   the environment, an empty 'open' takes the only port listed, and the
+%   registers' names, the pulse widths and 'info' are checked on it (it
+%   writes to the port). ysp_parallel is not built on macOS.
 
     here = fileparts(mfilename('fullpath'));
     addpath(here);
@@ -20,7 +23,7 @@ function test_mex_parallel()
     end
 
     [v, hv] = ysp_parallel('version');
-    check(strcmp(v, '2.0.0') && ischar(hv) && ~isempty(hv), 'ysp_parallel version %s', v);
+    check(strcmp(v, '2.1.0') && ischar(hv) && ~isempty(hv), 'ysp_parallel version %s', v);
     % Times are seconds.
     t0 = ysp_parallel('now');
     pause(0.05);
@@ -33,6 +36,7 @@ function test_mex_parallel()
     expect_error('ysp_parallel:arg', @() ysp_parallel('open', struct('period', 1e10)));
     expect_error('ysp_parallel:arg', @() ysp_parallel('open', struct('runtime_ns', 5e5)));
     expect_error('ysp_parallel:handle', @() ysp_parallel('status', uint64(2^40)));
+    expect_error('ysp_parallel:handle', @() ysp_parallel('info', uint64(2^40)));
 
     % ---- names only (docs/bindings.md, "One way: enums") ----
     lst = ysp_parallel('list');
@@ -48,26 +52,30 @@ function test_mex_parallel()
     expect_error('ysp_parallel:usage', @() ysp_parallel('open', 'direct', 888, 1));
     msg = error_message(@() ysp_parallel('open', 'drect'));
     check(isequal(listed(msg), {'default', 'ppdev', 'direct', 'inpout'}), 'backend names in the refusal: %s', msg);
+    inpout = false;
     if ispc
-        absent = {'INPOUT', 1};
-    else
-        absent = {'PPDEV', '/dev/ysp-test-no-such-parport'};
+        sys32 = fullfile(getenv('SystemRoot'), 'System32');
+        inpout = exist(fullfile(sys32, 'inpoutx64.dll'), 'file') || exist(fullfile(sys32, 'inpout32.dll'), 'file');
     end
-    open_or_fail(@() ysp_parallel('open', absent{:}));
+    if ~ispc
+        open_or_fail(@() ysp_parallel('open', 'PPDEV', '/dev/ysp-test-no-such-parport'));
+    elseif ~inpout   % with InpOut, base 1 would write to I/O port 3
+        open_or_fail(@() ysp_parallel('open', 'INPOUT', 1));
+    end
     % ysp/parallel.h v0.5.0: the form the backend does not read is refused
     % before the device, with the form to use; it used to open the default
     % port. With the rule broken these would open a real port, so they run
-    % only where none can open: no InpOut DLL (Windows), no /dev/parport0.
+    % only where none can open: no InpOut DLL (Windows), no port listed
+    % (Linux; a dropped base opens the only one listed).
     if ispc
-        sys32 = fullfile(getenv('SystemRoot'), 'System32');
-        if exist(fullfile(sys32, 'inpoutx64.dll'), 'file') || exist(fullfile(sys32, 'inpout32.dll'), 'file')
+        if inpout
             fprintf('SKIP the refusals: an InpOut DLL is installed\n');
         else
             refused('desc.device "LPT2": the inpout backend', 'inpout', 'LPT2');
             refused('desc.device "LPT2": the inpout backend', 'default', 'LPT2');
         end
-    elseif exist('/dev/parport0', 'file')
-        fprintf('SKIP the refusals: /dev/parport0 exists\n');
+    elseif ~isempty(lst)
+        fprintf('SKIP the refusals: this system lists a port\n');
     else
         refused('desc.base_addr 0x378: the ppdev backend', 'ppdev', 888);
         refused('desc.base_addr 0x378: the ppdev backend', 'default', 888);
@@ -84,7 +92,7 @@ function test_mex_parallel()
     cmds = {};
     for i = 1:numel(tok), cmds = [cmds, choices(tok{i}{1})]; end %#ok<AGROW>
     cmds = unique(cmds, 'stable');   % 'open' has two forms
-    check(numel(cmds) == 13, 'signatures: %d commands', numel(cmds));
+    check(numel(cmds) == 14, 'signatures: %d commands', numel(cmds));
     for i = 1:numel(cmds)
         if strcmp(cmds{i}, 'open'), continue; end   % would open a port where there is one
         m = error_message(@() ysp_parallel(cmds{i}));
@@ -93,17 +101,31 @@ function test_mex_parallel()
     check(isequal(sig_choices(ent, 'backend'), {'default', 'ppdev', 'direct', 'inpout'}), 'signatures: backend names');
     check(isequal(sig_choices(ent, 'bits'), {'strobe', 'autofeed', 'init', 'select', 'dir'}), 'signatures: control names');
 
-    % ---- a port, where there is one ----
-    try
-        h = ysp_parallel('open', struct('runtime', 5e-4, 'deadline', 2e-3, 'period', 2e-3));
-    catch e
-        check(strcmp(e.identifier, 'ysp_parallel:open'), ...
-            'expected ysp_parallel:open without a port, got %s (%s)', e.identifier, e.message);
-        fprintf('ysp_parallel %s: no port, the register checks skipped\n', v);
+    % ---- an empty 'open': the only port listed (ysp/parallel.h 0.6.0) ----
+    if ~strcmp(getenv('YSP_PARALLEL_TEST_PORT'), '1')
+        if ispc && inpout
+            % with the rule broken, the open would load InpOut and write to
+            % a guessed base
+            fprintf('SKIP the empty open: an InpOut DLL is installed\n');
+        elseif isempty(lst)
+            if ispc
+                want = 'no parallel port listed: Windows lists no LPT port with an I/O base';
+            else
+                want = 'no parallel port listed: no /dev/parport<N> that this user can read and write';
+            end
+            refused(want, 'default');
+        else
+            fprintf('SKIP the empty open: this system lists a port (YSP_PARALLEL_TEST_PORT=1 opens it)\n');
+        end
+        fprintf('ysp_parallel %s: the register checks skipped (no YSP_PARALLEL_TEST_PORT=1)\n', v);
         fprintf('PASS (%d checks)\n', YSP_PARALLEL_CHECKS);
         return;
     end
+    h = ysp_parallel('open', struct('runtime', 5e-4, 'deadline', 2e-3, 'period', 2e-3));
     closer = onCleanup(@() ysp_parallel('close', h));   %#ok<NASGU>
+    in = ysp_parallel('info', h);
+    check(any(strcmp(in.backend, {'ppdev', 'inpout'})) && ischar(in.name) && isnumeric(in.base_addr), 'info');
+    fprintf('ysp_parallel: opened %s (%s, base 0x%X)\n', in.name, in.backend, in.base_addr);
     s = ysp_parallel('sched', h);
     check(s.runtime > 0 && s.runtime <= s.deadline && s.deadline <= s.period && s.period < 1, ...
         'sched is not in seconds: %g %g %g', s.runtime, s.deadline, s.period);

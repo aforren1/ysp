@@ -39,6 +39,10 @@ function test_mex_eye()
     expect_error('ysp_eye:arg', @() ysp_eye('open', struct('backend', 'eyelink', 'colour', 1)));
     expect_error('ysp_eye:open', @() ysp_eye('open', struct('backend', 'pupil_neon')));   % no address
     expect_error('ysp_eye:open', @() ysp_eye('open', struct('backend', 'eyelink', 'fake', true, 'serial', 'SN-1')));   % EyeLink reports no serial (1.1.0)
+    % ysp/eye.h 0.9.0: a field the backend does not read
+    expect_error('ysp_eye:open', @() ysp_eye('open', struct('backend', 'pupil_core', 'dummy', true)));
+    expect_error('ysp_eye:open', @() ysp_eye('open', struct('backend', 'mouse', 'port', 8080)));
+    expect_error('ysp_eye:open', @() ysp_eye('open', struct('backend', 'eyelink', 'fake', true, 'port', 8080)));
 
     % ---- open, RUNNING, info ----
     h = open_fake(struct('clock', 'SDK', 'msg_offset', 'Text'));   % names in any case

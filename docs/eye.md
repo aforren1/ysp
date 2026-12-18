@@ -1,6 +1,6 @@
 # ysp/eye.h
 
-Status: v0.8.1, 2026-12-17. One header for eye trackers, with five
+Status: v0.9.0, 2026-12-18. One header for eye trackers, with five
 backends: SR Research EyeLink, Pupil Labs Neon, Pupil Labs Core, a webcam
 (v0.2.0; in a browser from v0.3.0, see [web.md](web.md#inference-in-the-browser)), and a
 mouse emulation that needs no device (v0.2.0). This is step 6 of
@@ -821,6 +821,44 @@ whether its payload decodes to a map whose `subject` is the topic's
 tail (`subject_ok`); `run_pupil_tests.py` fails on any that is not, eye.h's
 own (`start_plugin`, `calibration.should_start`) included.
 
+## Fields each backend reads (v0.9.0)
+
+`yeye_open()` refuses a `yeye_desc` field that the chosen backend does not
+read, as ysp/parallel.h v0.5.0 does. Until v0.8.1 the open dropped such a
+field and went on:
+
+- `dummy` on Neon or Core: the open connected to the real phone or to Pupil
+  Capture. A caller who asked for a simulation got a real connect.
+- `port` on EyeLink, the mouse or the webcam: nothing reads it, so a port
+  that names a service did nothing.
+
+| Field | Read by | Refused on | The message says |
+|---|---|---|---|
+| `dummy` | EyeLink | Neon, Core, the mouse, the webcam | Neon: use `tests/eye/mock_neon.py`; Core: use `tests/eye/mock_pupil_core.py` (give its address and port); the mouse: it is an emulation already; the webcam: feed recorded frames (`yeye_cam_feed()`) |
+| `port` (not 0) | Neon, Core | EyeLink, the mouse, the webcam | leave it 0 |
+
+A desc that opened before can now fail. The rig profile gives port 0 for
+EyeLink, the mouse and the webcam (`yrig_eye_desc()`), so the player is
+not affected.
+
+The mouse and the webcam have no address. They write no `address` TEXT
+record at the open, and their `yeye_tracker` address (`addr_buf`, which
+the bindings return as `address`) is `""`. Before, the mouse logged
+`(emulation)`, and the webcam logged EyeLink's default `100.1.1.1` and
+reported it as its address, though it never used one. `desc.address` on
+these two is still ignored, not refused: the rig profile already gives
+them `NULL`.
+
+Tests, on the Linux desktop (Debian 12, GCC 12.2), 2026-12-18:
+`test_eye` refuses `dummy` on the four other backends and `port` 8080 on
+the three, before any connect, and checks EyeLink's `address 100.1.1.1`
+record; `test_eye_mouse` checks that the mouse logs no address.
+Against the v0.8.1 header, 15 checks of `test_eye` and 1 of
+`test_eye_mouse` fail. `tests/compile/eye.c` opens Core with `dummy` and
+EyeLink with a port, and expects both refusals. `ysp-eye` 0.9.0: 50
+tests of `test_eye.py` pass (1 new). `test_mex_eye.m` has the three new
+refusals; it did not run here (no MATLAB license, no `mkoctfile`).
+
 ## What a loopback must measure
 
 `yeye_source()` says tier UNKNOWN. This section is for EyeLink; the
@@ -1021,6 +1059,14 @@ pending list, 17.4 ns a feed (1000 feeds 125 us apart, 1 s latency at
 
 `tests/mutate/eye.toml`, the core dumps off (an `LD_PRELOAD` shim calling
 `prctl(PR_SET_DUMPABLE, 0)`).
+
+v0.9.0 (2026-12-18, the Linux desktop, `-j 3` and `-j 4`): 7 new, all
+killed. `eye-113` (`dummy` taken on every backend) and `eye-114` (refused
+on Neon and Core only), `eye-115` (a port taken on every backend) and
+`eye-116` (a port taken on EyeLink), `eye-117` (the webcam has an
+address), all by `test_eye`'s refusals; `mouse-56` (every backend logs an
+address) and `mouse-57` (the mouse gets EyeLink's address), by
+`test_eye_mouse`.
 
 v0.8.1 (2026-12-17, the Linux desktop, `-j 6`): the texts for a tracker
 joined with `yeye__join()`. `eye-102` (a 241-character command taken)
