@@ -82,7 +82,8 @@ int main(int argc, char** argv) {
 #endif
             } else {
 #if defined(_WIN32)
-                /* InpOut takes an address only; a name would open LPT1 */
+                /* InpOut takes an address only; ypar_open() would refuse a
+                 * name too, but not name the flag to change */
                 fprintf(stderr, "parallel_trigger: on Windows --port takes the I/O base address (0x...)\n");
                 return 2;
 #else

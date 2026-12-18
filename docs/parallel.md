@@ -1,7 +1,7 @@
 # ysp/parallel.h design
 
-Status: **v0.4.1, implemented.** No port was opened on any platform. On
-Linux, only the pulse deadline ran (`tests/adapt/parallel_test.c`); ppdev,
+Status: **v0.5.0, implemented.** No port was opened on any platform. On
+Linux, the pulse deadline and the open's refusals ran; ppdev,
 direct port I/O and the Windows InpOut backend compile but never ran on a
 port (Windows: stand-in `Out32` and `Inp32`, no driver). The
 header's top comment is the manual. This page records why the API looks the
@@ -87,6 +87,77 @@ checks on MSVC 19.44 and MinGW-w64 gcc 16.1 (2026-10-27), 7 on WSL2 gcc
 11.4 (the deadline only; a ppdev or I/O port write cannot be faked), also
 with ASan and UBSan. Mutants (`tests/mutate/parallel.toml`, new): 4 of 4
 killed.
+
+## Fields each backend reads (v0.5.0)
+
+`ypar_desc` names the port in two ways: `device` (a ppdev path) and
+`base_addr` (an I/O base for direct and InpOut). Until v0.4.1, each backend
+read its own field, dropped the other and took its own default. The
+result was an open that drove a different port and returned success:
+
+- Linux, the default backend (ppdev): `base_addr = 0x378`, from C or from
+  `ysp.parallel.Port(base_addr=0x378)`, opened `/dev/parport0`. A PCIe
+  card's base did the same.
+- Windows (InpOut only): `device = "LPT2"`, the name that
+  `ypar_list_ports()` gives, wrote to 0x378.
+
+The triggers then go to the wrong port, and the recording shows no
+error. v0.5.0 refuses the field instead. `ypar_open()` fails, before it
+touches a device, when one of these is set:
+
+| Backend | Refused | The message tells you to give |
+|---|---|---|
+| ppdev | `base_addr` not 0 | `device` (`/dev/parport<N>`), or `YPAR_BACKEND_DIRECT` |
+| direct | `device` not NULL; `exclusive` | `base_addr` (`0x<BASE>`, from `/proc/ioports`) |
+| InpOut | `device` not NULL; `exclusive` | `base_addr` (`0x<BASE>`, from Device Manager, the port's Resources) |
+
+Zero fields keep their defaults, so a zeroed desc opens as before.
+Other decisions:
+
+- **`exclusive` is refused too.** Only ppdev can claim a port
+  (`PPEXCL`). On direct and InpOut, nothing keeps another process off the
+  port, so `exclusive` asked for something that did not occur.
+- **`dll_path` stays ignored on Linux.** It names a file that only Windows
+  loads. Nothing on Linux can go to the wrong port because of it, and the
+  header documented it as ignored.
+- **The direct default stays 0x378 (`YPAR_LPT1`).** It is below 0x400, so
+  the grant is `ioperm()` on its 3 registers, not `iopl(3)` on every port.
+  If the default is wrong for a machine, the write reaches 3 registers,
+  not every port.
+- **A ppdev handle's `base_addr` is 0.** It was `YPAR_LPT1`, which ppdev
+  never reads and which `ysp.parallel.Port.base_addr` reported as fact.
+  0 means "not known", as in `ypar_list_ports()`.
+- **The Windows list gives names for display only.** `ypar_list_ports()`
+  gives `LPTn` with `base_addr` 0. Windows can map a name to its I/O
+  resource through SetupAPI, but no machine here has a port to test it
+  on, so the library does not. Find the base in Device Manager.
+- **One rule for both platforms.** `ypar__check_desc()` is shared code,
+  so the Linux test runs the InpOut rule too.
+
+`ysp/device.h` v0.7.0 already refused the other platform's form in its
+`parallel:` keys, at `ydev_open()`. It still does, and it also refuses a
+relative path. Now a C caller, `ysp.parallel` and the MEX
+`ysp_parallel` get the same rule.
+
+Tests, on the Linux desktop (Debian 12, GCC 12.2), 2026-12-18:
+`tests/adapt/parallel_test.c` has 50 checks (C99, C11, C++17,
+`YPAR_NO_THREADS`, and ASan with UBSan and TSan under `setarch -R`). The
+rule for each backend, and `ypar_open()`: a base on ppdev refused (with
+and without a device); a device and `exclusive` on direct refused before
+`ioperm()`; zero fields reach `/dev/parport0` and 0x378. The direct opens
+run only when the user is not root, so a broken check cannot reach a port.
+Against the v0.4.1 header, the 5 refusal checks of `ypar_open()` fail: 3
+for a base on ppdev, 2 for a device and `exclusive` on direct. On Windows the test opens
+with `device = "LPT2"` and with `exclusive`, and expects the refusal
+before `LoadLibrary`; that part is built in CI and did not run here.
+`tests/compile/parallel.c` opens the default backend with the other
+platform's field and expects a refusal.
+Mutants (`tests/mutate/parallel.toml`): `fld-01` to `fld-08` are new. On
+Linux, 9 of 12 are killed and 3 are Windows-only (`ovf-03`, `ovf-04`,
+`fld-08`, now marked `platform = "win32"`), not run here.
+`ysp-parallel` 0.5.0: 29 tests pass on CPython 3.12 (3 new). The MEX test
+has the new refusals; neither MATLAB nor Octave's `mkoctfile` ran on this
+machine, so it did not run.
 
 ## Bindings
 

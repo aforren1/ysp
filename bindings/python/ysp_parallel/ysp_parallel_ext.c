@@ -49,7 +49,7 @@
  * a change gets a new version without naming a header that does not exist.
  * When the header's version moves, drop the suffix here and in
  * pyproject.toml; tests/test_parallel.py checks that the two agree. */
-#define PP_VERSION YPAR_VERSION_STRING ".3"   /* .3: the CPython 3.11 floor (2026-12-15); .2: enums as members only, Policy from ysp.rt (2026-12-14); .1: the CPython 3.10 floor */
+#define PP_VERSION YPAR_VERSION_STRING   /* a binding-only change adds a fourth number (docs/bindings.md, "Versions") */
 
 /* An OS mutex, not PyThread_type_lock: the PyThread_* functions are listed
  * in the stable ABI, but python3.dll did not export them before CPython 3.10
@@ -421,7 +421,7 @@ static PyObject* Port_get_async_policy(PyObject* self, void* Py_UNUSED(closure))
 
 static PyGetSetDef Port_getset[] = {
     { "is_open",   Port_get_is_open,   NULL, "True while the port is open.", NULL },
-    { "base_addr", Port_get_base_addr, NULL, "Resolved I/O base address.",   NULL },
+    { "base_addr", Port_get_base_addr, NULL, "I/O base of a DIRECT or INPOUT port (base_addr 0: LPT1); 0 for PPDEV, which names a device.", NULL },
     { "backend",   Port_get_backend,   NULL, "Active backend, a Backend (never DEFAULT once open).", NULL },
     { "async_policy", Port_get_async_policy, NULL,
       "Scheduling policy the async-pulse worker obtained, a ysp.rt.Policy. Log it "
@@ -468,8 +468,10 @@ static PyMethodDef Port_methods[] = {
 static PyType_Slot Port_slots[] = {
     { Py_tp_doc,     (void*)"Port(device=None, backend=Backend.DEFAULT, base_addr=0, exclusive=False, "
                             "rt_runtime=0, rt_deadline=0, rt_period=0)\n--\n\n"
-                            "Parallel port handle. backend: a Backend; base_addr: the I/O base for DIRECT "
-                            "and INPOUT (0: LPT1). The rt_* "
+                            "Parallel port handle. backend: a Backend. device: the path for PPDEV "
+                            "(None: /dev/parport0). base_addr: the I/O base for DIRECT and INPOUT "
+                            "(0: LPT1). exclusive: PPDEV only. A field the backend does not read "
+                            "raises Error, so base_addr on Linux needs Backend.DIRECT. The rt_* "
                             "times are seconds; 0 means the library default." },
     { Py_tp_new,     (void*)PyType_GenericNew },
     { Py_tp_init,    (void*)Port_init },
@@ -541,7 +543,9 @@ static PyMethodDef module_methods[] = {
       "cost." },
     { "list_ports", mod_list_ports, METH_NOARGS,
       "list_ports($module, /)\n--\n\nEnumerate available parallel ports without "
-      "opening them, as a list of dicts: 'name', 'backend' (a Backend), 'base_addr'." },
+      "opening them, as a list of dicts: 'name', 'backend' (a Backend), 'base_addr'. "
+      "A PPDEV name is the device for Port(device=); a Windows 'LPTn' name is for display "
+      "only: Port() takes the base from Device Manager." },
     { NULL }
 };
 

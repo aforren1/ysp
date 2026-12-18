@@ -1,7 +1,9 @@
-# ysp/parallel.h mutants: the trailing edge's deadline (v0.4.1). The test
-# runs ypar_pulse() and ypar_pulse_async() on a handle with stand-in Out32
-# and Inp32 functions, so it needs Windows (and no port); it takes about
-# a second. docs/parallel.md lists the results.
+# ysp/parallel.h mutants: the trailing edge's deadline (v0.4.1) and the
+# desc fields each backend reads (v0.5.0). The test runs ypar_pulse() and
+# ypar_pulse_async() on a handle with stand-in Out32 and Inp32 functions,
+# which needs Windows, so the ovf-03 and ovf-04 mutants run there only; the
+# field rule and the Linux ypar_open() refusals run anywhere, without a
+# port. It takes about a second. docs/parallel.md lists the results.
 header = "ysp/parallel.h"
 
 [test.parallel]
@@ -29,6 +31,7 @@ replace = '''    return width_ns == INT64_MAX ? INT64_MAX : t + width_ns;'''
 
 [[mutant]]
 id = "ovf-03"
+platform = "win32"
 name = "the async deadline is the plain sum"
 test = "parallel"
 why = "ypar_pulse_async() with a width near INT64_MAX must hold the value, not write the 0 at once."
@@ -37,8 +40,93 @@ replace = '''    int64_t off_at = yrt_now_ns() + width_ns;'''
 
 [[mutant]]
 id = "ovf-04"
+platform = "win32"
 name = "the blocking deadline is the plain sum"
 test = "parallel"
 why = "ypar_pulse() with a width near INT64_MAX must wait to the clock's end, not return at once."
 find = '''        (void)yrt_sleep_until(ypar__off_at(yrt_now_ns(), width_ns), YRT_DEFAULT_SPIN_NS);'''
 replace = '''        (void)yrt_sleep_until(yrt_now_ns() + width_ns, YRT_DEFAULT_SPIN_NS);'''
+
+[[mutant]]
+id = "fld-01"
+name = "ppdev takes a base in silence"
+test = "parallel"
+why = "A base on ppdev opened /dev/parport0: Port(base_addr=0x378) on Linux drove another port."
+find = '''        if (d->base_addr) {
+            ypar__set_error(p, "desc.base_addr 0x%X: the ppdev backend opens a "'''
+replace = '''        if (0) {
+            ypar__set_error(p, "desc.base_addr 0x%X: the ppdev backend opens a "'''
+
+[[mutant]]
+id = "fld-02"
+name = "direct and inpout take a device in silence"
+test = "parallel"
+why = "device \"LPT2\" on Windows wrote to 0x378; on direct a device path drove LPT1."
+find = '''    if (d->device) {
+        ypar__set_error(p, "desc.device'''
+replace = '''    if (0) {
+        ypar__set_error(p, "desc.device'''
+
+[[mutant]]
+id = "fld-03"
+name = "direct and inpout take exclusive in silence"
+test = "parallel"
+why = "Only ppdev can claim a port; exclusive elsewhere promised what nothing kept."
+find = '''    if (d->exclusive) {'''
+replace = '''    if (0) {'''
+
+[[mutant]]
+id = "fld-04"
+name = "the rule skips inpout"
+test = "parallel"
+why = "The Windows rule runs in the Linux test through the shared helper."
+find = '''    if (b != YPAR_BACKEND_DIRECT && b != YPAR_BACKEND_INPOUT) return true;'''
+replace = '''    if (b != YPAR_BACKEND_DIRECT) return true;'''
+
+[[mutant]]
+id = "fld-05"
+name = "a ppdev handle reports LPT1 as its base"
+test = "parallel"
+why = "ppdev never learns the base: a handle must not report 0x378 as fact."
+find = '''        p->base_addr = 0;
+        return true;'''
+replace = '''        p->base_addr = YPAR_LPT1;
+        return true;'''
+
+[[mutant]]
+id = "fld-06"
+name = "a zero base stays zero on direct and inpout"
+test = "parallel"
+why = "Zero fields keep their defaults: base 0 is LPT1."
+find = '''    p->base_addr = d->base_addr ? d->base_addr : YPAR_LPT1;'''
+replace = '''    p->base_addr = d->base_addr;'''
+
+[[mutant]]
+id = "fld-07"
+name = "the Linux open skips the rule"
+test = "parallel"
+why = "The v0.4.1 open: a base on ppdev and a device on direct were dropped."
+platform = "linux"
+find = '''        ypar__set_error(p, "inpout backend is Windows-only");
+        return false;
+    }
+    if (!ypar__check_desc(p, p->backend, &d)) return false;'''
+replace = '''        ypar__set_error(p, "inpout backend is Windows-only");
+        return false;
+    }
+    p->base_addr = d.base_addr ? d.base_addr : YPAR_LPT1;'''
+
+[[mutant]]
+id = "fld-08"
+name = "the Windows open skips the rule"
+test = "parallel"
+why = "The v0.4.1 open: device \"LPT2\" was dropped and 0x378 driven."
+platform = "win32"
+find = '''        ypar__set_error(p, "only the inpout backend is available on Windows");
+        return false;
+    }
+    if (!ypar__check_desc(p, p->backend, &d)) return false;'''
+replace = '''        ypar__set_error(p, "only the inpout backend is available on Windows");
+        return false;
+    }
+    p->base_addr = d.base_addr ? d.base_addr : YPAR_LPT1;'''

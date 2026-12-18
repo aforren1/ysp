@@ -78,6 +78,15 @@ ypar.Port(backend=ypar.Backend.DIRECT, base_addr=ypar.LPT1)   # Linux raw I/O (r
 ypar.Port(backend=ypar.Backend.INPOUT, base_addr=0x378)       # Windows inpout
 ```
 
+Each backend takes one way to name the port: PPDEV takes `device` (a
+path), DIRECT and INPOUT take `base_addr` (an I/O base). Since 0.5.0,
+`Port()` raises `ypar.Error` for a field the backend does not read, and
+for `exclusive` on a backend other than PPDEV. Before, it dropped the field
+and opened the default port. So on Linux, `Port(base_addr=0x378)` raises:
+give `backend=ypar.Backend.DIRECT` too. On Windows, a `list_ports()` name
+such as `"LPT2"` is for display only: give the base from Device Manager.
+A PPDEV port's `base_addr` is 0.
+
 ## Enums
 
 Each set is one `enum.IntEnum` or `enum.IntFlag` class, and each argument

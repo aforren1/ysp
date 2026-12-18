@@ -142,6 +142,13 @@ ysp_parallel('control',    h, {'init', 'select'});  % set these, clear the rest
 ysp_parallel('close',      h);
 ```
 
+ppdev takes a device path; direct and inpout take a base address. Since
+ysp/parallel.h v0.5.0, the other form raises `ysp_parallel:open` and the
+message names the form to use: `'open', 'ppdev', 888` and `'open',
+'inpout', 'LPT2'` are refused. Before, the open dropped it and opened the
+default port. A Windows `'list'` name is for display only: give the base
+from Device Manager.
+
 The backend, the status lines and the control lines are names, matched
 without case. A number in their place raises `ysp_parallel:arg`. The data
 byte stays a number, because a trigger code is a number.

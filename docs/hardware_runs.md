@@ -621,7 +621,7 @@ step 3 (rename it for the box), the player's data folder.
 ## Run 4: parallel port line input
 
 **Wiring:** the status inputs are pin 10 (ACK), 11 (BUSY), 12 (PAPER),
-13 (SELECT) and 15 (ERROR) (parallel.h:153-155, 430-443). Most ports pull
+13 (SELECT) and 15 (ERROR) (parallel.h:160-162, 445-458). Most ports pull
 them up. A wire from the pin to a ground pin (18 to 25) gives a low
 level. No wire gives a high level. Do not drive these pins from a
 Teensy 4.x or an RP2040 output: a 5 V pull-up into a 3.3 V pin needs a
@@ -1252,7 +1252,7 @@ on DOUT then records stray codes. Do step 8 after the run.
 | 3 | "none of these paths has sent a code to a trigger box or a recorder yet" | docs/triggers.md:9-14 |
 | 3 | "Windows (UNTESTED - compiled in CI but not run on real hardware"; "No port was opened" | parallel.h:106; docs/parallel.md:3, 65-66 |
 | 3 | "Not measured: FTDI and other bridges, RS-232" | serial.h:176-177 |
-| 4 | The input calls of parallel.h never ran on a port | parallel.h:628-633, 685-690 |
+| 4 | The input calls of parallel.h never ran on a port | parallel.h:659-664, 716-721 |
 | 5 | XID: "No box" | docs/devices_spec.md:513 |
 | 5 | No Cedrus byte | docs/box.md:203-212; box.h:177 |
 | 6 | "no loopback has checked an LSL source" (tier UNKNOWN) | net.h:182; docs/net.md:147 |

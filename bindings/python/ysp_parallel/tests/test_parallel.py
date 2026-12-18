@@ -91,6 +91,44 @@ def test_open_without_a_port():
         assert 0 < s["runtime"] <= s["deadline"] <= s["period"] < 1
 
 
+# A field the backend does not read raises before any device is touched
+# (ysp/parallel.h v0.5.0). Before, Port(base_addr=0x378) on Linux opened
+# /dev/parport0, and Port(device="LPT2") on Windows wrote to 0x378.
+WIN = os.name == "nt"
+
+
+def test_ppdev_refuses_a_base():
+    if WIN:
+        pytest.skip("ppdev is Linux only")
+    for kw in ({"base_addr": 0x378},
+               {"base_addr": 0x378, "device": "/dev/ysp-test-no-such-parport"},
+               {"base_addr": 0x278, "backend": ypar.Backend.PPDEV}):
+        with pytest.raises(ypar.Error, match=r"^desc\.base_addr 0x[0-9A-F]+: the ppdev backend.*desc\.device"):
+            ypar.Port(**kw)
+
+
+def test_base_backends_refuse_a_device():
+    # DIRECT on Linux, the default INPOUT on Windows; the refusal comes
+    # before ioperm() or LoadLibrary
+    b = ypar.Backend.INPOUT if WIN else ypar.Backend.DIRECT
+    name = "inpout" if WIN else "direct"
+    for kw in ({"device": "LPT2"}, {"exclusive": True}):
+        if WIN:
+            kws = [kw, dict(kw, backend=b)]
+        else:
+            kws = [dict(kw, backend=b)]
+        for k in kws:
+            with pytest.raises(ypar.Error, match=r"^desc\.(device|exclusive)\b.* the %s backend" % name):
+                ypar.Port(**k)
+
+
+def test_a_named_device_reaches_ppdev():
+    if WIN:
+        pytest.skip("ppdev is Linux only")
+    with pytest.raises(ypar.Error, match=r"^open\(/dev/ysp-test-no-such-parport\)"):
+        ypar.Port(device="/dev/ysp-test-no-such-parport", exclusive=True)
+
+
 # --- one way: enums (docs/bindings.md, "One way: enums") -----------------------
 
 def test_classes():
