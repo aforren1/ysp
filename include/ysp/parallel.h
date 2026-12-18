@@ -1,4 +1,4 @@
-/* ysp/parallel.h - v0.6.0 - public domain single-header parallel-port library
+/* ysp/parallel.h - v0.6.1 - public domain single-header parallel-port library
  *
  *   A small C library for reading and writing the PC parallel port (LPT).
  *   Built for low-latency 8-bit trigger output of the kind used in
@@ -304,6 +304,9 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.6.1 - ypar_open() copies a listed port's name with "%.63s": GCC 13
+ *          could not bound "%s" from a list entry and failed the build
+ *          under -Werror=format-truncation (CI, Headers ubuntu-latest).
  *   v0.6.0 - A desc that names no port (device NULL, base_addr 0) opens
  *          the only port the system lists, and fails when it lists none
  *          or several; the message names each port found, with its base,
@@ -393,8 +396,8 @@
  * The string always matches the three numbers. */
 #define YPAR_VERSION_MAJOR  0
 #define YPAR_VERSION_MINOR  6
-#define YPAR_VERSION_PATCH  0
-#define YPAR_VERSION_STRING "0.6.0"
+#define YPAR_VERSION_PATCH  1
+#define YPAR_VERSION_STRING "0.6.1"
 
 /* Feature-test macro for the Linux implementation. This header's own needs
  * are modest, but the ysp/rt.h implementation it pulls in below wants
@@ -1125,7 +1128,7 @@ bool ypar_open(ypar_port* p, const ypar_desc* desc) {
             int n = ypar_list_ports(v, YPAR__LIST_MAX);
             int i = ypar__pick(p, YPAR_BACKEND_PPDEV, v, n, ypar__dev_prefix, false);
             if (i < 0) return false;
-            snprintf(p->name, sizeof p->name, "%s", v[i].name);
+            snprintf(p->name, sizeof p->name, "%.63s", v[i].name);
             p->base_addr = v[i].base_addr;
             path = p->name;
         } else {
@@ -1401,7 +1404,7 @@ bool ypar_open(ypar_port* p, const ypar_desc* desc) {
         int i = ypar__pick(p, YPAR_BACKEND_INPOUT, v, n, NULL, ypar__wow64());
         if (i < 0) return false;
         p->base_addr = v[i].base_addr;
-        snprintf(p->name, sizeof p->name, "%s", v[i].name);
+        snprintf(p->name, sizeof p->name, "%.63s", v[i].name);
     }
 
     /* LOAD_LIBRARY_SEARCH_DEFAULT_DIRS: the EXECUTABLE's directory, System32

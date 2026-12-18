@@ -1322,7 +1322,7 @@ v0.7.1 (its documentation only). `ysp-parallel` 0.4.1 was `ysp/parallel.h`
 v0.4.1, without the fourth number, 0.5.0 was `ysp/parallel.h` v0.5.0
 (a desc field that the backend does not read raises), and 0.6.0 is
 `ysp/parallel.h` v0.6.0 (`Port()` with no port named takes the only one
-listed; `Port.name`). The MEX `ysp_parallel` is 2.1.0 with it (`'info'`). PEP 440 accepts the fourth
+listed; `Port.name`); 0.6.1 is v0.6.1 (a build fix). The MEX `ysp_parallel` is 2.1.0 with it (`'info'`). PEP 440 accepts the fourth
 number as a release segment, and 0.5.0.1 sorts after 0.5.0 and before
 0.5.1. A post-release (0.5.0.post1) was not used: it means "no code
 changed", and this change breaks the API. Each package's tests check that

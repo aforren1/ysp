@@ -241,7 +241,7 @@ name = "the handle does not name the chosen device"
 test = "parallel"
 platform = "linux"
 why = "The open uses the handle's copy of the name, and a log needs to say which port an empty desc opened."
-find = '''            snprintf(p->name, sizeof p->name, "%s", v[i].name);
+find = '''            snprintf(p->name, sizeof p->name, "%.63s", v[i].name);
             p->base_addr = v[i].base_addr;
             path = p->name;'''
 replace = '''            p->base_addr = v[i].base_addr;

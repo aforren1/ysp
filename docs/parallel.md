@@ -1,6 +1,6 @@
 # ysp/parallel.h design
 
-Status: **v0.6.0, implemented.** No port was opened on any platform. On
+Status: **v0.6.1, implemented.** No port was opened on any platform. On
 Linux, the pulse deadline, the open's refusals and an empty desc's choice
 (on stand-in files) ran; ppdev,
 direct port I/O and the Windows InpOut backend compile but never ran on a

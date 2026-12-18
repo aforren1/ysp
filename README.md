@@ -10,7 +10,7 @@ C11 or C++17, and its top comment is its manual.
 | Header | Prefix | Purpose | Version | Status |
 |---|---|---|---|---|
 | [rt](docs/rt.md) | `yrt_` | Clock, deadline waits, worker, pump, event ring, clock fit, virtual clock | 0.12.0 | 3 machines |
-| [parallel](docs/parallel.md) | `ypar_` | Parallel port trigger output and line input | 0.6.0 | no device |
+| [parallel](docs/parallel.md) | `ypar_` | Parallel port trigger output and line input | 0.6.1 | no device |
 | [serial](docs/serial.md) | `yser_` | Serial port byte I/O for trigger and response boxes | 0.7.1 | 3 machines |
 | [trials](docs/trials.md) | `ytr_` | Trial orders, blocks, adaptive tracks, jitter, variables per trial, walks, replay, a CSV row per trial | 0.8.1 | tested |
 | [dataset](docs/dataset.md) | `yds_` | A session's data set: session.json, trial, frame, event, clock and stream tables, a zip for the web | 0.4.0 | tested |
