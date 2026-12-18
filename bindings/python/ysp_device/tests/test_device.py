@@ -70,6 +70,10 @@ def test_enums():
     assert yd.key_match("serial:16C0:0483::", "serial:16c0:0483:ABC:1-1")
     assert not yd.key_match("serial:0403:6001::", "serial:16C0:0483:ABC:1-1")
     assert isinstance(yd.list_ports(), list)
+    for p in yd.list_ports():
+        # 0.8.0: a port without a USB vid and pid is named, not "serial:0000:0000::"
+        assert p["key"] == ("port:" + p["name"] if p["vid"] == 0 and p["pid"] == 0 else p["key"])
+        assert p["key"].startswith("serial:") != (p["vid"] == 0 and p["pid"] == 0)
     assert abs(yd.now() - yd.now()) < 1.0
 
 
@@ -169,6 +173,8 @@ def test_events_on_the_rt_clock(line):
     assert dev.device == yd.roles()["photo"]
     st = dev.stats()
     assert st["ident"].startswith("ysp-line 1") and st["found"] == "sim line"
+    # 0.8.0: the port as listed; a Sim is not a listed port
+    assert st["port_key"] == "" and st["serial_number"] == "" and st["location"] == "" and st["pin"] == ""
     t0 = yd.now() + 0.2
     truth = []
     for i in range(20):

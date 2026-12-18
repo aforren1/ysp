@@ -1,6 +1,6 @@
 # ysp/device.h
 
-Status: v0.7.0, 2026-12-18 (a parallel key of the other platform's form is refused; the wait's timeout message gives the open's reason); v0.6.1, 2026-12-16 (documentation only: the instance is about 61 KB with ysp/rt.h 0.12.0's fit; a BRACKET clock fit now uses the bracket's start, docs/rt.md, "Quantized replies"); v0.6.0, 2026-12-16 (match key escapes); v0.5.0, 2026-10-21 (response rules); v0.3.0, 2026-10-10 (v0.2.0, 2026-10-08, for the outputs); the rig profile, `ysp/rigfile.h` v0.2.0,
+Status: v0.8.0, 2026-12-18 (a key must match exactly one listed port; the first device that runs is pinned; ports open exclusive; `port:<name>` keys for ports without USB identity); v0.7.0, 2026-12-18 (a parallel key of the other platform's form is refused; the wait's timeout message gives the open's reason); v0.6.1, 2026-12-16 (documentation only: the instance is about 61 KB with ysp/rt.h 0.12.0's fit; a BRACKET clock fit now uses the bracket's start, docs/rt.md, "Quantized replies"); v0.6.0, 2026-12-16 (match key escapes); v0.5.0, 2026-10-21 (response rules); v0.3.0, 2026-10-10 (v0.2.0, 2026-10-08, for the outputs); the rig profile, `ysp/rigfile.h` v0.2.0,
 2026-10-09 (v0.2.0 adds roles bound to LSL streams, docs/net.md; v0.3.0,
 2026-10-10, opens the device with `yrig_open_device()`; v0.4.0, 2026-10-13,
 adds the photodiode run behind the display's onset offset and the input
@@ -38,9 +38,12 @@ open, the results, and what needs the user's hardware.
 1. List the ports: `device_out_latency --list`, `ysp.device.list_ports()`
    or `ysp_device('list')`. Copy the key of the device. Do not type it
    again from the serial number: the listing gives the escapes.
-2. To match more devices, make fields empty. `serial:16C0:0483::` is any
-   Teensy in serial mode. `serial:0403:6001:FT4ABC12:` is one FTDI cable
-   at any location.
+2. To match a device on any computer, make fields empty. A key must match
+   exactly one listed port when the instance opens. `serial:16C0:0483::`
+   is the one Teensy in serial mode on this computer: with one Teensy,
+   use it. With two, the open is refused and its reason lists each
+   Teensy's full key; copy the one you want. `serial:0403:6001:FT4ABC12:`
+   is one FTDI cable at any location.
 3. If you must type a serial number, write each of these bytes as `%`
    and two hex digits: `%` as `%25`, `:` as `%3A`, a space as `%20`, and
    each control byte and byte above 0x7E. Serial number `AB:12` is
@@ -49,14 +52,19 @@ open, the results, and what needs the user's hardware.
    `1-1.4:1.0` names one interface of the port. `1-1.4` names the port
    and matches each interface on it.
 5. Check the key: `ydev_key_match(key, listed_key)`
-   (`ysp.device.key_match()`, `ysp_device('key_match', ...)`) must be true.
+   (`ysp.device.key_match()`, `ysp_device('key_match', ...)`) must be true
+   for exactly one listed key.
+6. A port without a USB vid and pid (a motherboard UART such as
+   `/dev/ttyS0` or `COM1`, and every port on macOS) lists as
+   `port:<name>`. Copy that key as it is. On macOS, `ysp/serial.h` lists
+   no USB fields, so a `serial:` key does not match any port there.
 
 ## Reference: match keys
 
 | Key | Fields |
 |---|---|
 | `serial:<vid>:<pid>:<serial>:<location>` | vid and pid: four hex digits. serial: the USB serial number. location: the bus position (`1-1.4:1.0` on Linux, `Port_#0003.Hub_#0001` or an FTDI port letter on Windows) |
-| `port:<name>` | The OS's port name, compared exactly (`port:COM5`, `port:/dev/ttyACM0`) |
+| `port:<name>` | The OS's port name, compared exactly (`port:COM5`, `port:/dev/ttyACM0`). `ydev_port_key()` writes it for a port without a USB vid and pid (v0.8.0) |
 | `parallel:` | The parallel port transport, default port: `/dev/parport0` on Linux, base 0x378 on Windows |
 | `parallel:/dev/parport<N>` | Linux only: a ppdev device, an absolute path. A PCIe card is often `/dev/parport1` (`ls /dev/parport*`) |
 | `parallel:0x<BASE>` | Windows only: an I/O base, 1 to 4 hex digits, 0x1 to 0xFFFC (Device Manager, the port's Resources) |
@@ -72,6 +80,15 @@ open, the results, and what needs the user's hardware.
 | A location with `:` | Matches the whole location: one interface |
 | Length | `ydev_port_key()` writes at most `YDEV_PORT_KEY_MAX - 1` (300) characters. It refuses a key that does not fit its buffer: it returns -1 and writes an empty string. A `desc.key` and a rig profile's key hold at most `YDEV_KEY_MAX - 1` (159) |
 | Unchanged keys | A key without the escaped bytes is the same as in v0.5.2. This includes every Linux key with a `:` in its location |
+
+| Rule (v0.8.0) | Detail |
+|---|---|
+| One port | A `serial:` key must match exactly one listed port. A key that matches two or more opens none: the reason lists each one's full key and name. A key with empty fields that matches one port opens it |
+| The pin | The first open that reaches RUNNING pins the instance (`ydev_stats.pin`). Later opens take only a port that matches the key and the pin. The pin is `serial:<vid>:<pid>:<serial>:` when that serial number names one listed port, else the port's full key |
+| Another board | A port that matches the key but not the pin is not opened. The reason names it. Close and open the instance to take it |
+| One instance a port | The port opens exclusive (`yser_desc.exclusive`). A second instance in the process whose key gives a held port is refused: "`<port>` is held by role `<role>` in this process" |
+| No USB identity | A port without a vid and pid has the key `port:<name>`. Before v0.8.0 each such port had `serial:0000:0000::` |
+| macOS | `yser_list_ports()` lists names only, so every macOS port has a `port:` key, and a `serial:` key matches no port |
 
 The planned `hid:` key of `ysp/hid.h` (docs/hid_design.md, section 4.2)
 uses the same escapes.
@@ -1120,6 +1137,38 @@ time (state opening)".
 | Buffers | `err` 160 to 256 bytes, `open_err` 128 | The longest message (a 31-character role, a 127-character reason) fits whole; a test checks it. The instance is 61,616 bytes (GCC 12, x86-64), 224 more |
 | Version | Minor (0.7.0) | The struct's layout changes, and a key that opened before is refused |
 
+### Which port (v0.8.0)
+
+An audit of v0.7.0 found five faults in how the serial transport picks a
+port. With more than 32 listed ports, the open read past its 32-entry
+list: `yser_list_ports()` returns the count, not what it wrote. A key
+with empty fields (`serial:16C0:0483::`, or `serial:`, which matched
+every port on this desktop) opened the first match in name order, with
+no check. Each reopen ran the match again, so after a replug or a loss a
+wildcard key could attach the role to the other identical board. The
+port opened without `exclusive`: two `yser_open()` calls with one desc
+both succeeded on a pseudo-terminal, so two roles with one key would
+each read part of the bytes. Each port without USB identity had the key
+`serial:0000:0000::` (`/dev/ttyS0` and `/dev/ttyS1` here, every port on
+macOS).
+
+| Question | Decision | Why |
+|---|---|---|
+| More than 32 ports | The open lists into 32 entries on the reader's stack; when the count is larger, it allocates that many and lists again. A port that came between the two calls is not in the list | A clamp to 32 would hide the ports after the 32nd. The usual machine lists a handful, so the usual open does not allocate. `yser_list_ports()` allocates anyway, so "nothing allocates after `ydev_open()`" was not true of the open before either; the read loop still does not allocate |
+| A key that matches two or more ports | Refused. The reason lists each port's full key and name, comma-separated, each whole or not at all, then "and N more". The instance stays OPENING and tries again every `retry_ns` | `ysp/net.h` refuses an ambiguous inlet key the same way. Name order chose the board, so the data could come from the wrong one with no sign. The full keys let the user copy one. A cut key would name another device or none. A second board can be unplugged, so the refusal is not final |
+| A key with empty fields that matches one port | Opens it | Most rigs have one board of each kind. `serial:16C0:0483::` is the easy way to say "the Teensy on this computer", and stays valid until a second one is plugged in |
+| What the pin holds | `serial:<vid>:<pid>:<serial>:` when that serial number matches one listed port; else the full key, with the location | The serial number follows the board into another USB socket, and a replug into another socket is common. A board without a serial number, or the two ports of an FT2232 (one serial number), are told apart only by the location, so the pin keeps it |
+| When the pin is set | At the first open that reaches RUNNING. It stays until `ydev_open()` again | A port that failed identify did not prove which device it is. A board swapped in during a session is another device: close and open the instance to take it |
+| Another board that matches the key | Not opened. The reason says "the device that ran first (pin) is not listed; other ports match the key, not taken: ..." | A silent switch puts another device's events under the role. The reason tells the user what the instance sees |
+| Two instances, one port | `yser_desc.exclusive` on every open. In one process, a list of held ports refuses a second instance before the OS is asked, with the holder's role in the reason | `exclusive` is `TIOCEXCL` on Linux and macOS, with `flock()` on macOS (ysp/serial.h v0.6.3); a Windows port is always exclusive, so there the second open failed with "Access is denied" and retried for ever. Root on Linux passes `TIOCEXCL`. The OS's text does not name the role |
+| Where the held list lives | Static in the implementation, behind its own lock (a pthread mutex, an SRWLOCK on Windows). An instance leaves it when its port closes | No allocation, no limit: each instance links itself. Each copy of the implementation has its own list (`ysp.rigfile`'s copy never opens a device); the OS's exclusive covers the rest |
+| A port without USB identity | `ydev_port_key()` writes `port:<name>`; `-1` and `""` without a name | Every such port had one key, so `serial:0000:0000::` matched all of them. A name is all that tells them apart. The name stays as it is (no escapes): `port:` keys compare the name exactly, as before |
+| macOS USB identity | Not done. A `serial:` key matches no macOS port; give `port:/dev/cu.<name>` | `ysp/serial.h` lists names only on macOS, because IOKit would link two frameworks into every implementation. Its FTDI and Apple names carry the serial number |
+| What the open records | `ydev_stats` gives `found` (the OS name, now 128 bytes), `port_key` (the full key, escaped), `serial_number`, `location` and `pin`; TEXT records `port`, `key` and, at the first RUNNING, `pin` | The player's session rows need the device's identity, not only a port name a replug changes. TEXT records hold 39 characters, so a long text takes more records of one kind, 34 characters each, as `mark` and `ysp/net.h` do. One record cut a key |
+| A refusal in the log | A TEXT `refused ...` set, once for each new reason, for an ambiguous key, another board and a held port | In mid-session nobody calls `ydev_wait_running()`, so a LOST role's reason must be in the data. Once, because a retry comes every second |
+| Buffers | `open_err` 128 to 512 bytes, `err` 256 to 640 | An ambiguous key's reason lists ports. The instance is 64,768 bytes (GCC 12, x86-64), 3,152 more |
+| Version | Minor (0.8.0) | The struct's layout changes, and keys that opened before are refused: an ambiguous key, a second instance on one port, `serial:0000:0000::` |
+
 ## Results
 
 On 2026-10-08, MSVC 19.44 and MinGW-w64 gcc 16.1 on Windows 11, gcc 11.4
@@ -1432,6 +1481,23 @@ port is on this machine, and no Windows build was possible.
 | Mutants (`tests/mutate/device.toml`) | `par-01` to `par-09` (new test `device_parallel_linux`) and `rsn-01` to `rsn-07`: 16 of 16 killed. `dev-06`, `dev-25` to `dev-28`, `ovf-03`, `ovf-04` and `dev-thr-00`, whose code moved or is next to the change: 8 of 8 killed. The child of `test_thread_policy()` used to inherit the parent's failure count, so every earlier failure also failed "thread policy", and each `rsn-` mutant named that check first. The child now counts only its own checks; each `rsn-` mutant fails only the check written for it |
 | Python `ysp-device` 0.7.0 | 25 tests pass (CPython 3.12); stubtest clean. `Device(family=PARALLEL, key="parallel:0x378")` raises `Error` with the message |
 
+### Which port (v0.8.0)
+
+Linux desktop (Debian 12, GCC 12.2, i5-14500), 2026-12-18. No real serial
+device was opened: the transport's listing came from a test seam
+(`YDEV__LIST_PORTS`, not API), and the ports it named were
+pseudo-terminals the test made.
+
+| Check | Result |
+|---|---|
+| `tests/adapt/device_test.c` | 3689 checks pass (80 new), also under ASan and UBSan (`setarch -R`). 41 listed ports with the key's port last: it opens, and the listing's failure has its own reason. Two Teensies: `serial:16C0:0483::` and `serial:` refused with each full key; one field more opens the one; 40 ports: 4 keys whole, then "and 36 more"; the refusal logged once in 5 tries. The pin: a board lost, another Teensy listed and refused with its key, the first back under another name and socket and taken (opens 2). Pins without a serial number and of an FT2232 port. A second instance refused with the holder's role; a plain `yser_open()` of the held pseudo-terminal fails with `EBUSY` (`TIOCEXCL`); after the first closes, the second runs. `port:` keys of ports without USB identity; `serial:` matches none of them. The stats and the TEXT records (a 39-character key in two records) |
+| `tests/fuzz/device_key_fuzz.c` | 2 new seeds (a port without a vid and pid, with and without a name); 2,000,000 self-driven inputs under ASan and UBSan, no report |
+| `tests/compile/device.c` | A `port:` key and the new stats fields; C11 and C++17 with `-Werror`, also at `-O1`, `-Os`, `-Og`, `-O2` and `-O3` |
+| `tests/loopback/device_loopback.c` | Passes on a `pty_pair.py` pair with the exclusive open |
+| Mutants (`tests/mutate/device.toml`) | `wp-01` to `wp-16`: 16 of 16 killed. `rsn-04` to `rsn-06` moved to the new code. All 121: as expected (`dev-11` and `ovf-06` survive, as before; `dev-09` times out, which counts as caught) |
+| Python `ysp-device` 0.8.0 | 25 tests pass (CPython 3.12); stubtest clean; `list_ports()` gives `port:/dev/ttyS0` and `port:/dev/ttyS1` on this desktop |
+| MEX `ysp_device` 2.2.0 | Builds against MATLAB R2024a's `mex.h` with `-Werror`. Not run: MATLAB's license service did not start, and no `mkoctfile` is installed |
+
 ### The rig profile (v0.1.0)
 
 On 2026-10-09, MSVC 19.44 and MinGW-w64 gcc 16.1 on Windows 11, gcc 11.4
@@ -1738,6 +1804,13 @@ compared: pair a reading of each clock before you mix their times.
 
 ## Not done
 
+- v0.8.0's port choice ran on Linux only, against pseudo-terminals. The
+  Windows branches (the held list's SRWLOCK, COM names compared without
+  case) did not build here. macOS gives no USB identity in the listing
+  (`ysp/serial.h` lists names only), so a `serial:` key matches no macOS
+  port and `port:` is the only key there; IOKit identity is not done.
+  Root on Linux passes `TIOCEXCL`, so another process can open a held
+  port; the held list covers instances of one implementation copy only.
 - The `ysp/screen.h` match key for keyboard-mode boxes; HID, network and
   vendor transports; EyeLink markers. LSL markers are `ysp/net.h`'s
   (`ynet_out_mark()`); `ydev_out_mark()` text still goes to the log only.

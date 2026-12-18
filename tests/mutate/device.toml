@@ -912,26 +912,25 @@ name = "the serial open's reason dropped"
 test = "device"
 why = "yser_open() names the port and the OS's error; the wait must give it."
 find = '''    if (!yser_open(&dev->port, &sd)) {
-        snprintf(found, found_cap, "%s", yser_error(&dev->port));
-        return NULL;
-    }'''
-replace = '''    if (!yser_open(&dev->port, &sd)) return NULL;'''
+        snprintf(found, found_cap, "%s", yser_error(&dev->port));'''
+replace = '''    if (!yser_open(&dev->port, &sd)) {'''
 
 [[mutant]]
 id = "rsn-05"
 name = "no reason when no port matches"
 test = "device"
 why = "A key that matches no listed port is the usual fault of a typed key."
-find = '''            snprintf(found, found_cap, "no listed serial port matches the key (%d listed)", n < 0 ? 0 : n);'''
-replace = ''''''
+find = '''            else snprintf(found, found_cap, "no listed serial port matches the key (%d listed)", n);'''
+replace = '''            else {}'''
 
 [[mutant]]
 id = "rsn-06"
 name = "the reason not kept"
 test = "device"
 why = "The transport writes the reason into found; the instance must keep it."
-find = '''    if (!c) { ydev__open_err(dev, found); return; }'''
-replace = '''    if (!c) return;'''
+find = '''    if (!c) {
+        ydev__open_err(dev, found);'''
+replace = '''    if (!c) {'''
 
 [[mutant]]
 id = "rsn-07"
@@ -940,3 +939,146 @@ test = "device"
 why = "A port that opens and then fails would read as no reason at all."
 find = '''        ydev__open_err(dev, "the port failed during identify");'''
 replace = ''''''
+
+# v0.8.0: which port the serial transport opens (wp-01 to wp-16): more
+# ports than the stack list, an ambiguous key, the pin, one port per
+# instance, port: keys for ports without USB identity, the match kept.
+# test_which_port() runs on POSIX (pseudo-terminals); wp-07 needs a user
+# who is not root (root passes TIOCEXCL).
+
+[[mutant]]
+id = "wp-01"
+name = "a long port list cut to the stack's 32"
+test = "device_linux"
+why = "A port past the 32nd is never found, and v0.7.0 read past the list."
+find = '''    if (n > YDEV__PORTS_STACK) {'''
+replace = '''    if (n > YDEV__PORTS_STACK) n = YDEV__PORTS_STACK;
+    if (0) {'''
+
+[[mutant]]
+id = "wp-02"
+name = "an ambiguous key takes a port"
+test = "device_linux"
+why = "Which of two identical boards a role got depended on the OS's numbering."
+find = '''        if (cands > 1) {'''
+replace = '''        if (0) {'''
+
+[[mutant]]
+id = "wp-03"
+name = "the pin not applied"
+test = "device_linux"
+why = "After a loss the role would attach to the other board that matches its key."
+find = '''            if (pin && !ydev_key_match(pin, k)) continue;'''
+replace = ''''''
+
+[[mutant]]
+id = "wp-04"
+name = "no pin"
+test = "device_linux"
+why = "The first good open names the device for every later one."
+find = '''    if (!dev->st.pin[0] && dev->ser_pin[0]) {'''
+replace = '''    if (0) {'''
+
+[[mutant]]
+id = "wp-05"
+name = "the pin always holds the location"
+test = "device_linux"
+why = "A board with a serial number, back in another USB socket, is the same board."
+find = '''            if (same == 1) return;'''
+replace = ''''''
+
+[[mutant]]
+id = "wp-06"
+name = "the pin a serial number that two ports share"
+test = "device_linux"
+why = "The two ports of an FT2232 share a serial number: the pin needs the location."
+find = '''            if (same == 1) return;'''
+replace = '''            if (same >= 1) return;'''
+
+[[mutant]]
+id = "wp-07"
+name = "the port not exclusive"
+test = "device_linux"
+why = "Another process would read part of the tty's bytes."
+find = '''    sd.exclusive = true;'''
+replace = '''    sd.exclusive = false;'''
+
+[[mutant]]
+id = "wp-08"
+name = "no held-port check"
+test = "device_linux"
+why = "The second role's reason must name the role that holds the port."
+find = '''    if (strlen(name) < sizeof dev->held && !ydev__hold(dev, name, who, sizeof who)) {'''
+replace = '''    if (0) {'''
+
+[[mutant]]
+id = "wp-09"
+name = "a closed port stays held"
+test = "device_linux"
+why = "After the first instance closes, the port is free for another."
+find = '''    yser_close((yser_port*)conn);
+    ydev__unhold(dev);'''
+replace = '''    yser_close((yser_port*)conn);'''
+
+[[mutant]]
+id = "wp-10"
+name = "a failed open keeps the port held"
+test = "device_linux"
+why = "The next try would find the port held by the instance itself."
+find = '''        snprintf(found, found_cap, "%s", yser_error(&dev->port));
+        ydev__unhold(dev);'''
+replace = '''        snprintf(found, found_cap, "%s", yser_error(&dev->port));'''
+
+[[mutant]]
+id = "wp-11"
+name = "every port without USB identity one key"
+test = "device"
+why = "serial:0000:0000:: matched every UART and every macOS port."
+find = '''    if (p->vid == 0 && p->pid == 0) {'''
+replace = '''    if (0) {'''
+
+[[mutant]]
+id = "wp-12"
+name = "TEXT records cut to one"
+test = "device_linux"
+why = "A key cut to 34 characters names another device or none."
+find = '''    } while (i < n);
+}
+
+static void ydev__set_state('''
+replace = '''    } while (0);
+}
+
+static void ydev__set_state('''
+
+[[mutant]]
+id = "wp-13"
+name = "a refusal logged at every retry"
+test = "device_linux"
+why = "One reason a second for a whole session would crowd the ring."
+find = '''            if (h != dev->noted) ydev__text(dev, "refused", found);'''
+replace = '''            ydev__text(dev, "refused", found);'''
+
+[[mutant]]
+id = "wp-14"
+name = "a refusal not logged"
+test = "device_linux"
+why = "A role left LOST in mid-session: only the log says why."
+find = '''        if (dev->ser_note) {'''
+replace = '''        if (0) {'''
+
+[[mutant]]
+id = "wp-15"
+name = "the port's key not kept"
+test = "device_linux"
+why = "The session's data names the device by its full key."
+find = '''    memcpy(dev->st.port_key, dev->ser_key, sizeof dev->st.port_key);'''
+replace = ''''''
+
+[[mutant]]
+id = "wp-16"
+name = "no room kept for the count of the rest"
+test = "device_linux"
+why = "The reason must say how many ports it did not list."
+find = '''        if (at + need + 24u >= cap) break;'''
+replace = '''        if (at + need >= cap) break;'''
