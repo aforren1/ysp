@@ -2626,3 +2626,84 @@ test = "screen"
 why = "Without a new generation, a record of the old layout reads as one of the new."
 find = "    s->sub_gen++;\n"
 replace = ""
+
+# v0.23.0: NAMING A DISPLAY and THE DISPLAY USED (screen_test.c's
+# test_find_display), and GLX_OML's refusal of a display on another X
+# screen (screen_glx_test.c part 14). Not reached on this machine: the
+# remap of display 0 to $DISPLAY's screen (SDL lists that screen's primary
+# first), a fullscreen window that lands elsewhere, and the walk's skip of
+# a disconnected output: a mutant dropping it survived with screen 1's
+# monitor on (nothing disconnected with a CRTC), so it is not listed.
+
+[[mutant]]
+id = "fd-01"
+name = "the name not compared"
+test = "screen"
+why = "Two monitors of one size would both match a profile's name."
+find = "        if (by_name && strcmp(d->name, name) != 0) continue;"
+replace = "        (void)0;"
+
+[[mutant]]
+id = "fd-02"
+name = "the height not compared"
+test = "screen"
+why = "A monitor at the same place in another mode is not the one the profile was measured on."
+find = "        if (bounds && (d->x != bounds[0] || d->y != bounds[1] || d->w != bounds[2] || d->h != bounds[3])) continue;"
+replace = "        if (bounds && (d->x != bounds[0] || d->y != bounds[1] || d->w != bounds[2])) continue;"
+
+[[mutant]]
+id = "fd-03"
+name = "the first of two matches taken"
+test = "screen"
+why = "Two monitors of one model have one name; the run must not pick one silently."
+find = "    if (hits == 1) {\n        if (out) *out = list[hit];"
+replace = "    if (hits >= 1) {\n        if (out) *out = list[hit];"
+
+[[mutant]]
+id = "fd-04"
+name = "neither name nor bounds accepted"
+test = "screen"
+why = "An empty monitor entry would match every display."
+find = "    if ((!by_name && !bounds) || n < 0 || (n > 0 && !list)) {"
+replace = "    if (n < 0 || (n > 0 && !list)) {"
+
+[[mutant]]
+id = "fd-05"
+name = "the refusal without the displays"
+test = "screen"
+why = "The operator corrects the profile from the list in the message."
+find = "    for (i = 0; i < n && at < err_cap; i++)\n        at += (size_t)snprintf(err + at, err_cap - at, \" '%s' at %d,%d %dx%d%s;\""
+replace = "    for (i = 0; 0; i++)\n        at += (size_t)snprintf(err + at, err_cap - at, \" '%s' at %d,%d %dx%d%s;\""
+
+[[mutant]]
+id = "glx-40"
+name = "a display on another X screen not refused"
+test = "screen_glx"
+why = "SDL 3 puts the window on $DISPLAY's screen and reports the display asked for: the mode switch and the data name the wrong output."
+find = "    } else if (xo[at].screen != def) {\n        if (asked)"
+replace = "    } else if (0) {\n        if (asked)"
+
+[[mutant]]
+id = "glx-41"
+name = "the refusal names $DISPLAY's screen"
+test = "screen_glx"
+why = "The message's desc.x_display is the one that reaches the display asked for."
+find = '''        snprintf(want, sizeof want, "%.*s.%d", len, dstr ? dstr : "", xo[at].screen);'''
+replace = '''        snprintf(want, sizeof want, "%.*s.%d", len, dstr ? dstr : "", def);'''
+
+[[mutant]]
+id = "glx-42"
+name = "the display used not read"
+test = "screen_glx"
+why = "describe, yscr_get_display() and the player's session.json say which display the window is on."
+find = "    yscr__display_info_of(SDL_GetDisplayForWindow(s->window), &s->disp);"
+replace = "    s->disp.id = (uint32_t)id;"
+
+[[mutant]]
+id = "glx-43"
+name = "the describe line without the display"
+test = "screen_glx"
+why = "An SDL id names a display for one process only; the line must carry its name and bounds."
+find = '''        snprintf(disp_s, sizeof disp_s, "'%s'(id=%u,%d,%d,%dx%d)", s->disp.name, (unsigned)s->disp.id, (int)s->disp.x,
+                 (int)s->disp.y, (int)s->disp.w, (int)s->disp.h);'''
+replace = '''        snprintf(disp_s, sizeof disp_s, "none");'''

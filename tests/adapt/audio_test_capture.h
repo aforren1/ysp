@@ -58,6 +58,9 @@ static int sc_open(void* ctx, const yau_device_open* in, yau_device_caps* caps, 
     caps->pos_source = s->pos_source;
     caps->tier = s->tier;
     snprintf(caps->name, sizeof caps->name, "scripted input");
+#if YAU_VERSION_MINOR >= 10
+    snprintf(caps->id, sizeof caps->id, "scripted:in");
+#endif
     return 0;
 }
 static int sc_start(void* ctx, yau_render_fn b, void* host) {
@@ -271,13 +274,34 @@ static void test_capture_overflow(void) {
     {
         yrt_event ev[64];
         int m = yrt_ring_drain(&g_cring, ev, 64), j, drops = 0;
-        for (j = 0; j < m; j++)
+#if YAU_VERSION_MINOR >= 10
+        int named = 0;
+        yau_capture_info ci;
+        char line[1024];
+#endif
+        for (j = 0; j < m; j++) {
             if (ev[j].source == YRT_SRC_AUDIO && ev[j].kind == YAU_EV_CAP_DROP) {
                 drops++;
                 CHECK_I(ev[j].u.i64[0], 4800);
                 CHECK_I(ev[j].u.i64[1], 21 * 480);
             }
+#if YAU_VERSION_MINOR >= 10
+            /* the input's name and id at open, one record each here */
+            if (ev[j].source == YRT_SRC_AUDIO && ev[j].kind == YAU_EV_CAP_NAME) {
+                CHECK_I(ev[j].u.u16[19], 0);
+                CHECK(strcmp((const char*)ev[j].u.bytes, ev[j].u.u16[18] ? "scripted:in" : "scripted input") == 0);
+                named++;
+            }
+#endif
+        }
         CHECK_I(drops, 1);
+#if YAU_VERSION_MINOR >= 10
+        CHECK_I(named, 2);
+        yau_capture_get_info(&g_cap, &ci);
+        CHECK(strcmp(ci.id, "scripted:in") == 0);
+        yau_capture_describe(&g_cap, line, sizeof line);
+        CHECK(strstr(line, "device='scripted input' id='scripted:in'") != NULL);
+#endif
     }
     /* a copy across the wrap and a gap: read stops at the gap */
     {

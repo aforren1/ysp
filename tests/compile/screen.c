@@ -107,6 +107,18 @@ int main(void) {
             return 20;
         yscr_close(&k);
     }
+    {   /* v0.23.0: the simulated display has no window, so no display */
+        yscr_display_info di, list[1], out;
+        const int32_t b[4] = { 0, 0, 1920, 1080 };
+        char err[256];
+        di.id = 7;
+        yscr_get_display(&s, &di);
+        if (di.id != 0) return 25;
+        memset(list, 0, sizeof list);
+        list[0].id = 3; list[0].w = 1920; list[0].h = 1080;
+        if (yscr_find_display_in(list, 1, NULL, b, &out, err, sizeof err) != YSCR_OK || out.id != 3) return 26;
+        if (yscr_find_display_in(list, 1, "x", b, &out, err, sizeof err) != YSCR_ERR_ARG || !err[0]) return 27;
+    }
     yscr_close(&s);
 #if !defined(__EMSCRIPTEN__)
     memset(&d, 0, sizeof d);

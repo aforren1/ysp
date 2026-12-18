@@ -1095,8 +1095,16 @@ static int pl_stim_make(pl_player* p, pl_stim* s) {
                  * check has no audio thread and needs no virtual clock */
                 ad.backend = YAU_BACKEND_CUSTOM;
                 ad.dev = &pl_check_audio;
+            } else if (!p->args.sim && p->have_rig && p->rig->audio.set) {
+                /* the rig's sound device (ysp/rigfile.h, audio): an id or a
+                 * part of a name that one device has, as desc.device takes it */
+                ad.device = p->rig->audio.device;
             }
-            if (!yau_open(&p->audio, &ad)) { pl_fail(p, "audio: %s", yau_error(&p->audio)); return -1; }
+            if (!yau_open(&p->audio, &ad)) {
+                if (ad.device) pl_fail(p, "audio (the rig profile's audio.device '%s'): %s", ad.device, yau_error(&p->audio));
+                else pl_fail(p, "audio: %s", yau_error(&p->audio));
+                return -1;
+            }
             p->audio_open = true;
         }
         if (!a || a->value->kind != YEXP_V_STRING) { pl_fail(p, "stimulus '%s': a sound's 'audio' must be a literal entry name", d->name); return -1; }
@@ -2497,6 +2505,19 @@ static int pl_screen_open(pl_player* p) {
         return 0;
     }
     if (!p->args.sim) c.gd.cache = pl_program_cache(p);
+    if (!p->args.sim && p->have_rig && p->rig->monitor.set) {
+        /* the rig's display by name and bounds (ysp/rigfile.h, monitor):
+         * an SDL id names a display for one process only */
+        const yrig_monitor* m = &p->rig->monitor;
+        const int32_t b[4] = { m->x, m->y, m->w, m->h };
+        yscr_display_info di;
+        char err[1024];
+        if (yscr_find_display(m->name[0] ? m->name : NULL, m->has_bounds ? b : NULL, &di, err, sizeof err) != YSCR_OK) {
+            pl_fail(p, "the rig profile's monitor: %s", err);
+            return -1;
+        }
+        sd.display = di.id;
+    }
     if (p->n_triggers) {
         /* a bound output role's device writes at the flip's vblank
          * (ysp/device.h, AT THE FLIP); a role with no device (--sim, an
@@ -2524,7 +2545,9 @@ static int pl_screen_open(pl_player* p) {
     sd.on_context_ctx = &c;
     if (!yscr_open(&p->scr, &sd)) {
         ygfx_close(&p->gfx);
-        pl_fail(p, "the screen: %s", yscr_error(&p->scr));
+        /* the player has no desc.x_display: its X screen is DISPLAY's */
+        pl_fail(p, "the screen: %s%s", yscr_error(&p->scr),
+                strstr(yscr_error(&p->scr), "desc.x_display") ? " (the player opens DISPLAY's X screen: set DISPLAY to it)" : "");
         return -1;
     }
     p->scr_open = true;

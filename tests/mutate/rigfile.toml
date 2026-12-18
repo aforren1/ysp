@@ -334,8 +334,8 @@ id = "rig-38"
 name = "view is an unknown key"
 test = "rig"
 why = "v0.5.0: a profile with the geometry would be refused, so no program gets degrees from it."
-find = '''    static const char* const keys[] = { "format", "rig", "written", "roles", "display", "view", "signals", NULL };'''
-replace = '''    static const char* const keys[] = { "format", "rig", "written", "roles", "display", "signals", NULL };'''
+find = '''    static const char* const keys[] = { "format", "rig", "written", "roles", "display", "view", "signals", "audio", "monitor", NULL };'''
+replace = '''    static const char* const keys[] = { "format", "rig", "written", "roles", "display", "signals", "audio", "monitor", NULL };'''
 
 [[mutant]]
 id = "rig-39"
@@ -498,8 +498,8 @@ id = "rig-55"
 name = "signals not a known key"
 test = "rig"
 why = "A v0.6.0 profile with signals would not load at all."
-find = '''"view", "signals", NULL };'''
-replace = '''"view", NULL };'''
+find = '''"view", "signals", "audio", "monitor", NULL };'''
+replace = '''"view", "audio", "monitor", NULL };'''
 
 [[mutant]]
 id = "rig-56"
@@ -2141,3 +2141,143 @@ test = "rig"
 why = "A role set in memory on a raw mouse is dropped from the bytes; the write must refuse, not lose it (v0.12.0)."
 find = '''(sg->device != YRIG_DEVICE_ANY && sg->device != YRIG_DEVICE_CLICK) || sg->role[0] ||'''
 replace = '''(sg->device != YRIG_DEVICE_ANY && sg->device != YRIG_DEVICE_CLICK) ||'''
+
+[[mutant]]
+id = "rig-249"
+name = "audio without a device"
+test = "rig"
+why = "An audio block with no device would load as set with an empty device, which no program can open (v0.13.0)."
+find = '''    if ((rc = yrig__str(r, o, "device", "audio.device", au->device, sizeof au->device - 1, true)) != YRIG_OK) return rc;'''
+replace = '''    if ((rc = yrig__str(r, o, "device", "audio.device", au->device, sizeof au->device - 1, false)) != YRIG_OK) return rc;'''
+
+[[mutant]]
+id = "rig-250"
+name = "an empty monitor"
+test = "rig"
+why = "monitor {} matches every display, so it chooses none (v0.13.0)."
+find = '''    if (!m->name[0] && !m->has_bounds) return yrig__bad(r, o, "monitor", "needs name, bounds or both");'''
+replace = '''    if (0) return yrig__bad(r, o, "monitor", "needs name, bounds or both");'''
+
+[[mutant]]
+id = "rig-251"
+name = "bounds of five numbers"
+test = "rig"
+why = "A fifth number is a typo or another format; the reader would drop it in silence (v0.13.0)."
+find = '''    if (b->type != YJS_ARRAY || b->n != 4) return yrig__bad(r, b, "monitor.bounds", "must be [x, y, w, h]");'''
+replace = '''    if (b->type != YJS_ARRAY || b->n < 4) return yrig__bad(r, b, "monitor.bounds", "must be [x, y, w, h]");'''
+
+[[mutant]]
+id = "rig-252"
+name = "x and y one below the range"
+test = "rig"
+why = "The range is the file's contract with the program (v0.13.0)."
+find = '''int64_t lo = k < 2 ? -(int64_t)YRIG__MON_XY : 1,'''
+replace = '''int64_t lo = k < 2 ? -(int64_t)YRIG__MON_XY - 1 : 1,'''
+
+[[mutant]]
+id = "rig-253"
+name = "a display 0 pixels wide"
+test = "rig"
+why = "No display is 0 pixels wide; a bounds match with w or h 0 can never succeed (v0.13.0)."
+find = '''int64_t lo = k < 2 ? -(int64_t)YRIG__MON_XY : 1,'''
+replace = '''int64_t lo = k < 2 ? -(int64_t)YRIG__MON_XY : 0,'''
+
+[[mutant]]
+id = "rig-254"
+name = "w and h one above the range"
+test = "rig"
+why = "The range is the file's contract with the program (v0.13.0)."
+find = '''#define YRIG__MON_WH 1000000'''
+replace = '''#define YRIG__MON_WH 1000001'''
+
+[[mutant]]
+id = "rig-255"
+name = "x and y one above the range"
+test = "rig"
+why = "The range is the file's contract with the program (v0.13.0)."
+find = '''#define YRIG__MON_XY 1000000   /* desktop pixels a display's origin may be at */'''
+replace = '''#define YRIG__MON_XY 1000001   /* desktop pixels a display's origin may be at */'''
+
+[[mutant]]
+id = "rig-256"
+name = "bounds that are not integers"
+test = "rig"
+why = "1080.5 pixels is a typo; read as an integer it would match a display it does not name (v0.13.0)."
+find = '''            if (e->type != YJS_NUMBER || yjs_int64(e, &v[k]) != YJS_OK) return yrig__bad(r, e, "monitor.bounds", "must be [x, y, w, h], integers");'''
+replace = '''            if (e->type != YJS_NUMBER || (yjs_int64(e, &v[k]), 0)) return yrig__bad(r, e, "monitor.bounds", "must be [x, y, w, h], integers");'''
+
+[[mutant]]
+id = "rig-257"
+name = "the write drops the monitor's name"
+test = "rig"
+why = "The profile read back names another display, or every display (v0.13.0)."
+find = '''        if (ok && p->monitor.name[0]) ok = yrig__set_str(a, m, "name", p->monitor.name);'''
+replace = '''        (void)0;'''
+
+[[mutant]]
+id = "rig-258"
+name = "the write keeps an unset audio"
+test = "rig"
+why = "A profile without audio must keep v0.12.0's bytes and hash (v0.13.0)."
+find = '''    if (ok && p->audio.set) {'''
+replace = '''    if (ok) {'''
+
+[[mutant]]
+id = "rig-259"
+name = "the write keeps an unset monitor"
+test = "rig"
+why = "A profile without monitor must keep v0.12.0's bytes and hash (v0.13.0)."
+find = '''    if (ok && p->monitor.set) {'''
+replace = '''    if (ok) {'''
+
+[[mutant]]
+id = "rig-260"
+name = "yrig_set_audio() keeps a refused device"
+test = "rig"
+why = "A refused value must change nothing; the next save would fail on it (v0.13.0)."
+find = '''    if (rc == YRIG_OK) p->audio = au;'''
+replace = '''    p->audio = au;'''
+
+[[mutant]]
+id = "rig-261"
+name = "yrig_set_monitor() keeps a refused monitor"
+test = "rig"
+why = "A refused value must change nothing; the next save would fail on it (v0.13.0)."
+find = '''    if (rc == YRIG_OK) p->monitor = m;'''
+replace = '''    p->monitor = m;'''
+
+[[mutant]]
+id = "rig-262"
+name = "yrig_set_audio(NULL) keeps the device"
+test = "rig"
+why = "NULL is the way to remove the device (v0.13.0)."
+find = '''        memset(&p->audio, 0, sizeof p->audio);
+        return YRIG_OK;'''
+replace = '''        return YRIG_OK;'''
+
+[[mutant]]
+id = "rig-263"
+name = "yrig_set_monitor(NULL, NULL) keeps the monitor"
+test = "rig"
+why = "Neither part is the way to remove the monitor (v0.13.0)."
+find = '''        memset(&p->monitor, 0, sizeof p->monitor);
+        return YRIG_OK;'''
+replace = '''        return YRIG_OK;'''
+
+[[mutant]]
+id = "rig-264"
+name = "the setters return the reader's code"
+test = "rig"
+why = "A refused argument is YRIG_ERR_ARG, as yrig_set_option() and yrig_bind() say for theirs (v0.13.0)."
+find = '''    if (rc == YRIG_OK) p->audio = au;
+    return rc == YRIG_ERR_FORMAT ? YRIG_ERR_ARG : rc;'''
+replace = '''    if (rc == YRIG_OK) p->audio = au;
+    return rc;'''
+
+[[mutant]]
+id = "rig-265"
+name = "audio and monitor unknown keys"
+test = "rig"
+why = "A v0.13.0 profile with the outputs would not load at all."
+find = '''"view", "signals", "audio", "monitor", NULL };'''
+replace = '''"view", "signals", NULL };'''

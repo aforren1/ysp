@@ -1081,7 +1081,7 @@ static int damage(const char* base, size_t gn) {
             n2 = yrig_write(&g_q, t2, sizeof t2);
             if (n1 != n2 || memcmp(t1, t2, n1) != 0) bad++;
             ok++;
-        } else if (!g_err[0] || g_q.n_roles != 0 || g_q.n_signals != 0) {
+        } else if (!g_err[0] || g_q.n_roles != 0 || g_q.n_signals != 0 || g_q.audio.set || g_q.monitor.set) {
             bad++;
         }
     }
@@ -3744,6 +3744,184 @@ static void check_eye_signals(void) {
     printf("  the eye adapter (v0.12.0): ok\n");
 }
 
+/* ------------------------------------------- audio and monitor (v0.13.0) */
+
+static const char AUDIO_BLOCK[] =
+    "{\n"
+    "  \"audio\": {\n"
+    "    \"device\": \"ALC3246 Analog\"\n"
+    "  },\n"
+    "  \"display\": {\n";
+static const char MONITOR_BLOCK[] =
+    "  \"format\": \"ysp-rig 1\",\n"
+    "  \"monitor\": {\n"
+    "    \"bounds\": [-1920, 0, 1920, 1080],\n"
+    "    \"name\": \"MD-2402 24\\\"\"\n"
+    "  },\n"
+    "  \"rig\": ";
+
+static void check_outputs(void) {
+    size_t n, n0;
+    char h0[65], h1[65], h2[65], want[65], d256[257], n64[65];
+    int32_t b[4] = { -1920, 0, 1920, 1080 };
+    yrig_profile* keep = (yrig_profile*)malloc(sizeof *keep);
+    CHECK(keep != NULL);
+    if (!keep) return;
+    /* GOLDEN has neither: its bytes and hash are v0.12.0's */
+    build_golden(&g_p);
+    CHECK(!g_p.audio.set && !g_p.monitor.set);
+    n0 = yrig_write(&g_p, g_buf, sizeof g_buf);
+    CHECK(n0 == sizeof GOLDEN - 1 && memcmp(g_buf, GOLDEN, n0) == 0);
+    CHECK_I(yrig_hash(&g_p, h0), YRIG_OK);
+    sha_hex(GOLDEN, sizeof GOLDEN - 1, want);
+    CHECK_S(h0, want);
+    /* the setters, then the canonical bytes: audio first, monitor after
+     * format, bounds before name */
+    CHECK_I(yrig_set_audio(&g_p, "ALC3246 Analog", g_err, sizeof g_err), YRIG_OK);
+    CHECK(g_p.audio.set);
+    CHECK_S(g_p.audio.device, "ALC3246 Analog");
+    CHECK_I(yrig_set_monitor(&g_p, "MD-2402 24\"", b, g_err, sizeof g_err), YRIG_OK);
+    CHECK(g_p.monitor.set && g_p.monitor.has_bounds && g_p.monitor.x == -1920 && g_p.monitor.y == 0 && g_p.monitor.w == 1920 &&
+          g_p.monitor.h == 1080);
+    CHECK_S(g_p.monitor.name, "MD-2402 24\"");
+    n = yrig_write(&g_p, g_buf, sizeof g_buf);
+    CHECK(n == n0 + strlen("  \"audio\": {\n    \"device\": \"ALC3246 Analog\"\n  },\n") + strlen(MONITOR_BLOCK) -
+                   strlen("  \"format\": \"ysp-rig 1\",\n  \"rig\": "));
+    CHECK(memcmp(g_buf, AUDIO_BLOCK, sizeof AUDIO_BLOCK - 1) == 0);
+    CHECK(strstr(g_buf, MONITOR_BLOCK) != NULL);
+    CHECK_I(yrig_hash(&g_p, h1), YRIG_OK);
+    CHECK(strcmp(h1, h0) != 0);
+    /* parse back: the same values, bytes and hash */
+    CHECK_I(yrig_parse(&g_q, g_buf, n, NULL, g_err, sizeof g_err), YRIG_OK);
+    CHECK(g_q.audio.set && strcmp(g_q.audio.device, "ALC3246 Analog") == 0);
+    CHECK(g_q.monitor.set && g_q.monitor.has_bounds && g_q.monitor.x == -1920 && g_q.monitor.w == 1920 && g_q.monitor.h == 1080 &&
+          strcmp(g_q.monitor.name, "MD-2402 24\"") == 0);
+    CHECK_I(yrig_hash(&g_q, h2), YRIG_OK);
+    CHECK_S(h2, h1);
+    {   /* damage, as for the other blocks */
+        int ok = damage(g_buf, n);
+        CHECK(ok > 0);
+        printf("  damage: 20000 edits of a profile with audio and monitor, %d still valid, each canonical and stable\n", ok);
+    }
+    /* a name alone and bounds alone */
+    {
+        static const char t1[] = "{\"format\":\"ysp-rig 1\",\"rig\":\"r\",\"written\":\"2026-01-01T00:00:00Z\",\"roles\":{},"
+                                 "\"monitor\":{\"name\":\"DP-1\"}}";
+        static const char t2[] = "{\"format\":\"ysp-rig 1\",\"rig\":\"r\",\"written\":\"2026-01-01T00:00:00Z\",\"roles\":{},"
+                                 "\"monitor\":{\"bounds\":[0,0,1,1]}}";
+        CHECK_I(yrig_parse(&g_q, t1, sizeof t1 - 1, NULL, g_err, sizeof g_err), YRIG_OK);
+        CHECK(g_q.monitor.set && !g_q.monitor.has_bounds && strcmp(g_q.monitor.name, "DP-1") == 0 && !g_q.audio.set);
+        n = yrig_write(&g_q, g_buf, sizeof g_buf);
+        CHECK(n > 0 && strstr(g_buf, "  \"monitor\": {\n    \"name\": \"DP-1\"\n  },\n") != NULL);
+        CHECK(strstr(g_buf, "bounds") == NULL);
+        CHECK_I(yrig_parse(&g_q, t2, sizeof t2 - 1, NULL, g_err, sizeof g_err), YRIG_OK);
+        CHECK(g_q.monitor.set && g_q.monitor.has_bounds && !g_q.monitor.name[0] && g_q.monitor.w == 1 && g_q.monitor.h == 1);
+        n = yrig_write(&g_q, g_buf, sizeof g_buf);
+        CHECK(n > 0 && strstr(g_buf, "\"monitor\": {\n    \"bounds\": [0, 0, 1, 1]\n  },\n") != NULL);
+        CHECK(strstr(g_buf, "\"name\"") == NULL);
+    }
+    /* refusals, by field */
+    build_golden(&g_p);
+    CHECK_I(yrig_set_audio(&g_p, "ALC3246 Analog", g_err, sizeof g_err), YRIG_OK);
+    CHECK_I(yrig_set_monitor(&g_p, "MD-2402 24\"", b, g_err, sizeof g_err), YRIG_OK);
+    yrig_write(&g_p, g_buf, sizeof g_buf);
+    memset(d256, 'd', 256);
+    d256[256] = '\0';
+    memset(n64, 'n', 64);
+    n64[64] = '\0';
+    refuse_in(__LINE__, g_buf, "\"device\": \"ALC3246 Analog\"", "\"device\": \"\"", YRIG_ERR_FORMAT, "audio.device: must be 1 to 255 bytes");
+    {
+        static char t[400];
+        snprintf(t, sizeof t, "\"device\": \"%s\"", d256);
+        refuse_in(__LINE__, g_buf, "\"device\": \"ALC3246 Analog\"", t, YRIG_ERR_FORMAT, "audio.device: must be 1 to 255 bytes");
+        t[strlen(t) - 2] = '"';
+        t[strlen(t) - 1] = '\0';   /* 255 bytes */
+        refuse_in(__LINE__, g_buf, "\"device\": \"ALC3246 Analog\"", t, YRIG_OK, "");
+        snprintf(t, sizeof t, "\"name\": \"%s\"", n64);
+        refuse_in(__LINE__, g_buf, "\"name\": \"MD-2402 24\\\"\"", t, YRIG_ERR_FORMAT, "monitor.name: must be 1 to 63 bytes");
+        t[strlen(t) - 2] = '"';
+        t[strlen(t) - 1] = '\0';   /* 63 bytes */
+        refuse_in(__LINE__, g_buf, "\"name\": \"MD-2402 24\\\"\"", t, YRIG_OK, "");
+    }
+    refuse_in(__LINE__, g_buf, "\"device\": \"ALC3246 Analog\"", "\"device\": \"a\\tb\"", YRIG_ERR_FORMAT, "audio.device: has a control character");
+    refuse_in(__LINE__, g_buf, "\"device\": \"ALC3246 Analog\"", "\"device\": 3", YRIG_ERR_FORMAT, "audio.device: must be a string");
+    refuse_in(__LINE__, g_buf, "    \"device\": \"ALC3246 Analog\"\n", "", YRIG_ERR_FORMAT, "audio.device: is missing");
+    refuse_in(__LINE__, g_buf, "\"device\": \"ALC3246 Analog\"", "\"device\": \"x\", \"rate\": 48000", YRIG_ERR_FORMAT,
+              "audio: unknown key \"rate\"");
+    refuse_in(__LINE__, g_buf, "\"audio\": {", "\"audio\": [], \"a2\": {", YRIG_ERR_FORMAT, "unknown key \"a2\"");
+    refuse_in(__LINE__, g_buf, "  \"audio\": {\n    \"device\": \"ALC3246 Analog\"\n  },\n", "  \"audio\": \"x\",\n", YRIG_ERR_FORMAT,
+              "audio: must be an object");
+    refuse_in(__LINE__, g_buf, "\"name\": \"MD-2402 24\\\"\"", "\"name\": \"\"", YRIG_ERR_FORMAT, "monitor.name: must be 1 to 63 bytes");
+    refuse_in(__LINE__, g_buf, "\"name\": \"MD-2402 24\\\"\"", "\"name\": \"a\\u0001\"", YRIG_ERR_FORMAT, "monitor.name: has a control character");
+    refuse_in(__LINE__, g_buf, "\"name\": \"MD-2402 24\\\"\"", "\"name\": null", YRIG_ERR_FORMAT, "monitor.name: must be a string");
+    refuse_in(__LINE__, g_buf, "\"name\": \"MD-2402 24\\\"\"", "\"name\": \"x\", \"id\": 1", YRIG_ERR_FORMAT, "monitor: unknown key \"id\"");
+    refuse_in(__LINE__, g_buf, "  \"monitor\": {\n    \"bounds\": [-1920, 0, 1920, 1080],\n    \"name\": \"MD-2402 24\\\"\"\n  },\n",
+              "  \"monitor\": {},\n", YRIG_ERR_FORMAT, "monitor: needs name, bounds or both");
+    refuse_in(__LINE__, g_buf, "\"monitor\": {", "\"monitor\": 1, \"m2\": {", YRIG_ERR_FORMAT, "unknown key \"m2\"");
+    refuse_in(__LINE__, g_buf, "1920, 1080]", "1920, 1080, 1]", YRIG_ERR_FORMAT, "monitor.bounds: must be [x, y, w, h]");
+    refuse_in(__LINE__, g_buf, "1920, 1080]", "1920]", YRIG_ERR_FORMAT, "monitor.bounds: must be [x, y, w, h]");
+    refuse_in(__LINE__, g_buf, "[-1920, 0, 1920, 1080]", "{}", YRIG_ERR_FORMAT, "monitor.bounds: must be [x, y, w, h]");
+    refuse_in(__LINE__, g_buf, "1920, 1080]", "1920, 1080.5]", YRIG_ERR_FORMAT, "monitor.bounds: must be [x, y, w, h], integers");
+    refuse_in(__LINE__, g_buf, "1920, 1080]", "1920, \"1080\"]", YRIG_ERR_FORMAT, "monitor.bounds: must be [x, y, w, h], integers");
+    refuse_in(__LINE__, g_buf, "1920, 1080]", "0, 1080]", YRIG_ERR_FORMAT, "monitor.bounds: 0 is out of range");
+    refuse_in(__LINE__, g_buf, "1920, 1080]", "1920, 0]", YRIG_ERR_FORMAT, "monitor.bounds: 0 is out of range");
+    refuse_in(__LINE__, g_buf, "1920, 1080]", "1920, 1000000]", YRIG_OK, "");
+    refuse_in(__LINE__, g_buf, "1920, 1080]", "1920, 1000001]", YRIG_ERR_FORMAT, "monitor.bounds: 1000001 is out of range");
+    refuse_in(__LINE__, g_buf, "1920, 1080]", "1000001, 1080]", YRIG_ERR_FORMAT, "monitor.bounds: 1000001 is out of range");
+    refuse_in(__LINE__, g_buf, "[-1920,", "[-1000000,", YRIG_OK, "");
+    refuse_in(__LINE__, g_buf, "[-1920,", "[-1000001,", YRIG_ERR_FORMAT, "monitor.bounds: -1000001 is out of range");
+    refuse_in(__LINE__, g_buf, "[-1920,", "[1000001,", YRIG_ERR_FORMAT, "monitor.bounds: 1000001 is out of range");
+    refuse_in(__LINE__, g_buf, "[-1920, 0,", "[-1920, -1000001,", YRIG_ERR_FORMAT,
+              "monitor.bounds: -1000001 is out of range");
+    refuse_in(__LINE__, g_buf, "[-1920, 0,", "[-1920, 1000000,", YRIG_OK, "");
+    /* the setters refuse what the load refuses and change nothing */
+    *keep = g_p;
+    CHECK_I(yrig_set_audio(&g_p, d256, g_err, sizeof g_err), YRIG_ERR_ARG);
+    CHECK_HAS(g_err, "audio.device: must be 1 to 255 bytes");
+    CHECK_I(yrig_set_audio(&g_p, "a\nb", g_err, sizeof g_err), YRIG_ERR_ARG);
+    CHECK_HAS(g_err, "audio.device: has a control character");
+    CHECK_I(yrig_set_monitor(&g_p, n64, NULL, g_err, sizeof g_err), YRIG_ERR_ARG);
+    CHECK_HAS(g_err, "monitor.name: must be 1 to 63 bytes");
+    b[2] = 0;
+    CHECK_I(yrig_set_monitor(&g_p, "x", b, g_err, sizeof g_err), YRIG_ERR_ARG);
+    CHECK_HAS(g_err, "monitor.bounds: 0 is out of range");
+    b[2] = 1920;
+    b[0] = -1000001;
+    CHECK_I(yrig_set_monitor(&g_p, NULL, b, g_err, sizeof g_err), YRIG_ERR_ARG);
+    CHECK_HAS(g_err, "monitor.bounds: -1000001 is out of range");
+    b[0] = -1920;
+    CHECK(memcmp(keep, &g_p, sizeof *keep) == 0);
+    CHECK_I(yrig_set_audio(NULL, "x", g_err, sizeof g_err), YRIG_ERR_ARG);
+    CHECK_I(yrig_set_monitor(NULL, "x", NULL, g_err, sizeof g_err), YRIG_ERR_ARG);
+    /* bounds only through the setter: the name goes */
+    CHECK_I(yrig_set_monitor(&g_p, "", b, g_err, sizeof g_err), YRIG_OK);
+    CHECK(g_p.monitor.set && g_p.monitor.has_bounds && !g_p.monitor.name[0]);
+    CHECK_I(yrig_set_monitor(&g_p, "DP-1", NULL, g_err, sizeof g_err), YRIG_OK);
+    CHECK(g_p.monitor.set && !g_p.monitor.has_bounds && g_p.monitor.w == 0 && strcmp(g_p.monitor.name, "DP-1") == 0);
+    /* clear: back to v0.12.0's bytes and hash */
+    CHECK_I(yrig_set_audio(&g_p, NULL, g_err, sizeof g_err), YRIG_OK);
+    CHECK_I(yrig_set_monitor(&g_p, NULL, NULL, g_err, sizeof g_err), YRIG_OK);
+    CHECK(!g_p.audio.set && !g_p.monitor.set);
+    CHECK_I(yrig_hash(&g_p, h2), YRIG_OK);
+    CHECK_S(h2, h0);
+    CHECK_I(yrig_set_audio(&g_p, "x", g_err, sizeof g_err), YRIG_OK);
+    CHECK_I(yrig_set_audio(&g_p, "", g_err, sizeof g_err), YRIG_OK);
+    CHECK_I(yrig_set_monitor(&g_p, "x", NULL, g_err, sizeof g_err), YRIG_OK);
+    CHECK_I(yrig_set_monitor(&g_p, "", NULL, g_err, sizeof g_err), YRIG_OK);
+    CHECK(!g_p.audio.set && !g_p.monitor.set);
+    /* a monitor in memory that the format cannot hold is not written or
+     * hashed: the writer's bytes go through the reader */
+    g_q = g_p;
+    g_q.monitor.set = true;
+    CHECK_I(yrig_hash(&g_q, h2), YRIG_ERR_FORMAT);
+    g_q.monitor.has_bounds = true;
+    g_q.monitor.w = 0;
+    g_q.monitor.h = 5;
+    CHECK_I(yrig_hash(&g_q, h2), YRIG_ERR_FORMAT);
+    free(keep);
+    printf("  audio and monitor (v0.13.0): ok\n");
+}
+
 int main(void) {
     printf("ysp_rig %s (ysp_json %s, ysp_device %s)\n", yrig_version(), yjs_version(), ydev_version());
     CHECK_S(yrig_version(), YRIG_VERSION_STRING);
@@ -3769,6 +3947,7 @@ int main(void) {
     check_key_quotes();
     check_lists();
     check_eye_signals();
+    check_outputs();
     if (g_failures) {
         fprintf(stderr, "rigfile_test: %d of %d checks FAILED\n", g_failures, g_checks);
         return 1;

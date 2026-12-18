@@ -57,7 +57,7 @@
 /* The header's version and the binding's change (tests check pyproject.toml):
  * .1, the enum classes (binding change 1, 2026-12-14); .2, the CPython 3.11
  * floor, samples read in place (binding change 2, 2026-12-15). */
-#define AU_VERSION YAU_VERSION_STRING ".2"
+#define AU_VERSION YAU_VERSION_STRING
 #define AU_S_MAX 4611686018.0
 
 static PyObject *AuError, *AuArgumentError, *AuClosedError, *AuFullError, *AuFormatError, *AuNotFoundError,
@@ -572,8 +572,8 @@ static PyObject* Audio_caps(PyObject* self, PyObject* unused) {
     if (!au_ready(o)) return NULL;
     yau_get_caps(&o->box->au, &c);
     r = c.rate ? (double)c.rate : 1.0;
-    return Py_BuildValue("{s:N,s:s,s:I,s:i,s:i,s:d,s:i,s:d,s:i,s:N,s:N,s:N,s:d,s:d,s:I,s:d,s:L,s:I,s:N,s:N,s:N,s:s,s:I,s:i}",
-        "backend", AU_OUT(YAB_BACKEND, c.backend), "name", c.name, "rate", (unsigned)c.rate, "channels", (int)c.channels,
+    return Py_BuildValue("{s:N,s:s,s:s,s:I,s:i,s:i,s:d,s:i,s:d,s:i,s:N,s:N,s:N,s:d,s:d,s:I,s:d,s:L,s:I,s:N,s:N,s:N,s:s,s:I,s:i}",
+        "backend", AU_OUT(YAB_BACKEND, c.backend), "name", c.name, "id", c.id, "rate", (unsigned)c.rate, "channels", (int)c.channels,
         "out", (int)c.out, "period", c.period / r, "period_frames", (int)c.period, "buffer", c.buffer / r,
         "buffer_frames", (int)c.buffer, "exclusive", PyBool_FromLong(c.exclusive), "low_latency", PyBool_FromLong(c.low_latency),
         "pos_source", AU_OUT(YAB_POS_SOURCE, c.pos_source), "drift_ppm", c.drift_ppm,
@@ -1448,8 +1448,8 @@ static PyObject* Capture_info(PyObject* self, PyObject* unused) {
     yau_capture_update(o->c);
     yau_capture_get_info(o->c, &i);
     r = i.rate ? (double)i.rate : 1.0;
-    return Py_BuildValue("{s:s,s:I,s:i,s:i,s:d,s:d,s:N,s:N,s:N,s:N,s:d,s:d,s:I,s:I,s:I,s:I,s:L,s:L,s:L,s:L,s:N,s:N}",
-        "name", i.name, "rate", (unsigned)i.rate, "channels", (int)i.channels, "in", (int)i.in, "period", i.period / r,
+    return Py_BuildValue("{s:s,s:s,s:I,s:i,s:i,s:d,s:d,s:N,s:N,s:N,s:N,s:d,s:d,s:I,s:I,s:I,s:I,s:L,s:L,s:L,s:L,s:N,s:N}",
+        "name", i.name, "id", i.id, "rate", (unsigned)i.rate, "channels", (int)i.channels, "in", (int)i.in, "period", i.period / r,
         "buffer", i.buffer / r, "exclusive", PyBool_FromLong(i.exclusive), "fit_ready", PyBool_FromLong(i.fit_ready),
         "pos_source", AU_OUT(YAB_POS_SOURCE, i.pos_source), "tier", AU_OUT(YAB_TIER, i.tier), "drift_ppm", i.drift_ppm,
         "fit_spread", i.fit_spread_ns / 1e9, "fit_points", (unsigned)i.fit_points, "xruns", (unsigned)i.xruns,

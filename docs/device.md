@@ -338,6 +338,47 @@ The hash of the profile changes with `view`, so a data file's header
 names the geometry its degrees came from. Change the chin rest or the
 mode, and measure again.
 
+## How-to: name the rig's sound device and display
+
+Without a name in the profile, a program plays to the OS's default sound
+device and opens the primary display. A cable, a driver update or a
+desktop setting can change both, and the program does not see it. The
+rig profile keeps the names in `audio` and `monitor` (ysp/rigfile.h
+v0.13.0, OUTPUTS).
+
+1. Find the sound device. Run the player once and read `audio_device`
+   in its `session.json` (`name` and `id`; the `audio` describe line has
+   `device='...'` and `id='...'` too). In C, `yau_list_devices()` lists each device's name
+   and id.
+2. Set it: `rigfile_profile --audio "ALC3246 Analog"`. Give a part of
+   the name that only one device has, or the id. On Linux an ALSA id
+   (`:1,3`) holds the card number, which can change between boots when a
+   USB card is plugged in: prefer a part of the name there.
+3. Find the display. `yscr_displays()` gives each display's name and
+   desktop bounds (x, y, w, h); the player's `session.json` gives the one
+   it opened.
+4. Set it: `rigfile_profile --monitor "DELL U2412M" 1920,0,1920,1200`.
+   Give `-` for the name to match by bounds only (two monitors of the
+   same model), or leave out the bounds to match by name only (a
+   rearrangement of monitors of different models). With two X screens
+   on Linux, each screen's displays start at 0,0, so give the name. Every part you give
+   must match one display, and only one, or the program refuses to start
+   and lists the displays.
+5. Check: `rigfile_profile` shows `audio:` and `monitor:` lines.
+   `rigfile_profile --audio null` and `--monitor null` remove them.
+
+The hash of the profile changes with `audio` and `monitor`, so a data
+file's header names the devices its times came from. In Python,
+`Profile.set_audio()` and `Profile.set_monitor()` do the same
+(`ysp.rigfile` 0.13.0.0).
+
+In the file:
+
+```json
+"audio": { "device": "ALC3246 Analog" },
+"monitor": { "bounds": [1920, 0, 1920, 1200], "name": "DELL U2412M" }
+```
+
 ## How-to: set a signal role's adapter
 
 A version 2 definition with a signal role (experiment_format.md 3.5)
@@ -957,6 +998,25 @@ rig. signal_spec.md 15.5 (a gaze-contingent window) needs one.
 | Remove and bind | `yrig_remove()` refuses the role; `yrig_bind()` to a family that is not an eye tracker returns `YRIG_ERR_FORMAT` | A profile that the program changed must load again (json_fuzz target 2's rule) |
 | Storage | `yrig_signal` grows at its end: `role[32]`, `eye`. `yrig_profile` 112,840 to 113,480 bytes (GCC 12, x86-64) | Fixed size, no allocation, as the rest of the profile |
 | Version | Minor (0.12.0) | A struct grows and the format takes a new adapter. A profile with no eye signal writes and hashes as in v0.11.1; a v0.11.1 reader refuses `"adapter": "eye"` by name. `ysp-rigfile` 0.12.0.0, MEX `ysp_rigfile` 3.1.0 |
+
+### The sound device and the display (`ysp/rigfile.h` v0.13.0, 2026-12-18)
+
+The player opened the OS's default sound device (on Linux, the card
+ysp/audio.h's AUTO picks) and the primary display. A rig with an HDMI
+codec, a USB sound card or a second monitor could run on the wrong one
+with no error.
+
+| Question | Decision | Why |
+|---|---|---|
+| Where | Two top-level keys, `audio` and `monitor`, not fields of `display` | `display` holds the photodiode run, and its `onset_offset_s` is required. A rig names its display before it measures it |
+| The sound device | `audio.device`: what ysp/audio.h's `desc.device` takes, an id or a part of a name that only one device has; 1 to 255 bytes | audio.h already refuses a name part that two devices share and lists their ids. A name part survives an ALSA card number that moves between boots |
+| The display | `monitor`: `name`, `bounds` (`[x, y, w, h]`) or both; every part given must match, and exactly one display | SDL numbers the displays again at each start, so an id is not stable. ysp/screen.h maps a stale id back by name and bounds already; the profile keeps those two. A name alone survives a rearrangement; bounds alone tell two monitors of one model apart |
+| Who matches | The program, through ysp/screen.h's `yscr_find_display()` (screen.h v0.23.0) and audio.h's `desc.device` | This header includes neither header, as for the eye tracker and VPixx glue's targets |
+| An empty `monitor` | Refused: "needs name, bounds or both" | It would match every display, which chooses none |
+| Ranges | `name` 1 to 63 bytes (`yscr_display_info.name` is 64 bytes); x and y -1,000,000 to 1,000,000, w and h 1 to 1,000,000; integers | The struct's sizes, and no display is 0 pixels wide |
+| Setters | `yrig_set_audio()`, `yrig_set_monitor()`: the value goes through the reader, so a refusal has the load's message and changes nothing; `YRIG_ERR_ARG` for it. NULL (and "") removes | As `yrig_set_option()` |
+| Storage | `yrig_profile` grows at its end: `audio` (`device[256]`), `monitor` (`name[64]`, bounds). 113,480 to 113,824 bytes (GCC 12, x86-64) | Fixed size, no allocation |
+| Version | Minor (0.13.0) | A struct grows and the format takes two keys. A profile without them writes and hashes as in v0.12.0; a v0.12.0 reader refuses them by name. `ysp-rigfile` 0.13.0.0 |
 
 ### Open, close and the wait for RUNNING (v0.3.0)
 
@@ -1621,13 +1681,28 @@ roles on a rig".
 | `ysp.rigfile` 0.12.0.0 | `test_eye_signals`: `set_eye_signal()`, the refusals with the reader's message, `signals` with `tracker` and `eye`, the bind and remove rules, `set_signal()` making an eye signal a raw mouse again (it clears `role` and `eye`). 31 pass (CPython 3.12, Linux); `gen_stubs.py --check` and stubtest clean |
 | MEX `ysp_rigfile` 3.1.0 | `test_mex_rigfile.m` 75 checks pass in Octave 7.3 (the bind of a role an eye signal reads gives its own message; `'remove'` of it false) (`ysp_device`, `ysp_eye`, `ysp_dpx` not built). MATLAB R2024a did not start here (error 5201, its licensing service) |
 
+### The sound device and the display (v0.13.0)
+
+On 2026-12-18, GCC 12.2 on Debian 12 (Linux 6.11, x86-64, Core
+i5-14500). Files only; the player's runs are in docs/player.md.
+
+| Check | Result |
+|---|---|
+| `tests/adapt/rigfile_test.c` (`check_outputs()`) | 2326 checks pass as C11 -O2 and as C++17. GOLDEN without the keys keeps its bytes and hash; with both, the exact bytes (`audio` first, `monitor` after `format`, `bounds` before `name`, bounds on one line), parsed back to the same values and hash; a name alone and bounds alone. Refused by field: an empty or 256-byte device (255 taken), a control character, a number, no device, an unknown key, `audio` not an object; an empty or 64-byte name (63 taken), a control character, null, an unknown key, an empty `monitor`, bounds of 3 or 5 numbers or an object, 1080.5 and "1080", w or h 0, w or h 1,000,001 (1,000,000 taken), x and y -1,000,001 and 1,000,001 (-1,000,000 and 1,000,000 taken). The setters refuse the same values with the load's message and `YRIG_ERR_ARG`, and change nothing; NULL and "" remove; after both are removed the hash is GOLDEN's. In memory, a monitor with neither part, or w 0, is not written or hashed. 20,000 random edits of the profile: each valid one canonical and stable |
+| Compile checks (`tests/compile/rigfile.c`, `.cpp`) | A v0.13.0 block: both setters in the table, the fields' sizes, a hash, the removal. Pass as C and C++17 |
+| `rigfile_profile --audio`, `--monitor` | Written, shown and hashed; `--monitor - 0,0,0,1` refused by the load's check (exit 1); `--monitor - 0,0,1` and `--monitor -` without bounds a usage error (2); a tab in the device refused (1); `null` removes each, and the bytes are those of a profile without them |
+| Mutants (`tests/mutate/rigfile.toml`) | `rig-249` to `rig-265`: 17 of 17 killed. The anchors of `rig-38` and `rig-55` moved (the root's key list); killed. The whole list: 256 killed, 3 skipped (macOS), and `rig-46` to `rig-51` survive on Linux as before |
+| Fuzz (`tests/fuzz/json_fuzz.c`) | Seed `profile13` (both keys, a name with a quote, a negative x). The seeds and 20,000 random mutations of `profile13` replay clean under ASan and UBSan (`setarch -R`, GCC 12.2). No libFuzzer campaign: no clang here |
+| `ysp.rigfile` 0.13.0.0 | `test_audio_and_monitor`: the properties, the setters and their refusals with the reader's message, `TypeError` for bounds that are not four ints (a bool, a float), the canonical order, the removal back to the old hash. 32 pass (CPython 3.12, Linux, with `ysp-device`, `ysp-eye` and `ysp-dpx`); `gen_stubs.py --check` and stubtest clean |
+| MEX `ysp_rigfile` | Not changed: `info` has no `audio` or `monitor` yet (no `mkoctfile` on this machine to build it) |
+
 ## Bindings
 
 `ysp/device.h` and `ysp/rigfile.h` have Python and MATLAB/Octave bindings
 (2026-10-25): the distributions `ysp-device` 0.5.1 (`ysp.device`) and
 `ysp-rigfile` 0.5.1 (`ysp.rigfile`; 0.6.0.1 since 2026-11-16, with the
 signal adapters; 0.7.0 since 2026-12-13, with the eye tracker and VPixx
-roles; 0.8.0.0 since 2026-12-14, with the mouse and webcam roles; 0.8.0.1 since 2026-12-15, a webcam role's `desc()`; 0.9.0.0 since 2026-12-15, an EyeLink role's `edf`; 0.11.0.0 since 2026-12-16, the `commands` and `restore` lists; 0.11.1.0 the same day, `desc()`'s `eyelink_restore`; 0.12.0.0 the same day, `set_eye_signal()`), and the MEX functions `ysp_device` 1.0.1 and
+roles; 0.8.0.0 since 2026-12-14, with the mouse and webcam roles; 0.8.0.1 since 2026-12-15, a webcam role's `desc()`; 0.9.0.0 since 2026-12-15, an EyeLink role's `edf`; 0.11.0.0 since 2026-12-16, the `commands` and `restore` lists; 0.11.1.0 the same day, `desc()`'s `eyelink_restore`; 0.12.0.0 the same day, `set_eye_signal()`; 0.13.0.0 since 2026-12-18, `audio`, `monitor` and their setters), and the MEX functions `ysp_device` 1.0.1 and
 `ysp_rigfile` 1.0.0 (1.1.0 since 2026-11-16: `info.signals`; 1.2.0 since
 2026-12-13: a role's `eye` and `dpx`, `'set_option'`; 2.2.0 since
 2026-12-14: the mouse and webcam roles; 2.3.0 since 2026-12-15: a webcam role's `'desc'`; 2.4.0 since 2026-12-15: `eye.edf`; 2.5.0 since 2026-12-16: `eye.commands` and `eye.restore`; 3.0.0 the same day: `'desc'`'s `eyelink_restore`; 3.1.0 the same day: `info.signals`' `tracker` and `eye`). Since 2026-12-14,
@@ -1647,7 +1722,7 @@ reference.
 | Binding | Surface |
 |---|---|
 | `ysp.device` | `Device` (open, `wait_running`, `poll`, `wait`, `clear`, `pending`, `set`, `pulse`, `mark`, `last_out`, `stats`, `source`, `state`, `error`, `close`), `Rule` (`arm`, `window`, `disarm`, `info`, `fires`, `close`), `Sim`, `Event`, `now`, `list_ports`, `key_match`, `roles`, the enums `State`, `ErrorCode` and `OutFlag`, and `MAX_ROLES`. `Family` comes from `ysp.box`, `Kind` and `Tier` from `ysp.input` (0.5.2.1) |
-| `ysp.rigfile` | `load`, `load_file`, `parse`, `dir`, `path`, `Profile` (`notes`, `roles`, `role`, `desc`, `source`, `display`, `view`, `ppd`, `signals`, `text`, `hash`, `bind`, `remove`, `set_view`, `clear_view`, `set_signal`, `set_eye_signal`, `remove_signal`, `set_option`, `units_factor`, `save`, `save_file`); `role()` gives `eye` and `dpx` (0.7.0), `set_option()` (0.7.0), `set_eye_signal()` and the enum `Eye` (0.12.0.0); the enums `Family` (the families other headers open), `Check`, `ErrorCode`, `Units`, `SignalDevice`, `Adapter`, and `FORMAT`, `MAX_ROLES` (0.7.0.1). `desc()` gives `ysp.eye.Tracker`'s arguments for an eye role and `ysp.dpx.Dpx`'s for a dpx role (0.7.0.1) |
+| `ysp.rigfile` | `load`, `load_file`, `parse`, `dir`, `path`, `Profile` (`notes`, `roles`, `role`, `desc`, `source`, `display`, `view`, `ppd`, `signals`, `text`, `hash`, `bind`, `remove`, `set_view`, `clear_view`, `set_signal`, `set_eye_signal`, `remove_signal`, `set_option`, `units_factor`, `save`, `save_file`); `role()` gives `eye` and `dpx` (0.7.0), `set_option()` (0.7.0), `set_eye_signal()` and the enum `Eye` (0.12.0.0), `audio`, `monitor`, `set_audio`, `clear_audio`, `set_monitor`, `clear_monitor` (0.13.0.0); the enums `Family` (the families other headers open), `Check`, `ErrorCode`, `Units`, `SignalDevice`, `Adapter`, and `FORMAT`, `MAX_ROLES` (0.7.0.1). `desc()` gives `ysp.eye.Tracker`'s arguments for an eye role and `ysp.dpx.Dpx`'s for a dpx role (0.7.0.1) |
 | `ysp_device`, `ysp_rigfile` (MEX) | The same commands, with handles; `ysp_rigfile('desc', p, role)` is the struct that `ysp_device('open', ...)` takes, or for an eye or dpx role the one `ysp_eye('open', ...)` or `ysp_dpx('open', ...)` takes (`ysp_rigfile` 2.0.0). `ysp_device` 2.0.0: enums are names in and out; `'constants'` has only `Kind`, `EventType`, `EventFlag`, `Tier` and `MAX_ROLES`. `ysp_rigfile` 1.1.0: `info.signals` (read only; no setters yet). 1.2.0: a role's `eye` and `dpx` structs (`[]` off those families), `'bind'` with their families, `'set_option'`. 2.0.0: names in and out (family, check, kind, tier, clock, pixel_mode, model), no `family_id`, `*_name` fields or `'check_name'` |
 
 ### Decisions

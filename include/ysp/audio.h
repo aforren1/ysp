@@ -1,4 +1,4 @@
-/* ysp/audio.h - v0.9.1 - public domain single-header audio library
+/* ysp/audio.h - v0.10.0 - public domain single-header audio library
  *
  *   Sound at a time on the ysp/rt.h clock. A buffer is played with
  *   yau_play_at(buf, t); the header plans its first sample on the device
@@ -303,6 +303,12 @@
  *     YAU_EV_OPEN    i32[0] rate, [1] channels, [2] device format
  *                      (YAU_OUT_*), [3] period, [4] buffer, [5] exclusive,
  *                      [6] low latency, [7] backend, [8] reports (0 or 1)
+ *     YAU_EV_NAME    (v0.10.0) after OPEN: the device's name (u16[18] 0)
+ *                      and its id (u16[18] 1, DEVICES), each in parts of
+ *                      at most YAU_EV_NAME_BYTES (35) bytes in bytes[0..35]
+ *                      with a NUL after, u16[19] the part's number from
+ *                      0; joined in order they are caps.name and caps.id
+ *                      (one part holding "" for an empty one)
  *     and once a second a raw position report, YRT_SRC_RT /
  *     YRT_KIND_CLOCK: u.u64[0] the position in stream frames, u.u64[1] 0
  *     (the stamp is the device's), aux 0x41550000 + device_index, so the
@@ -712,7 +718,8 @@
  *   keep_sound_server counts as yau_desc's: either keeps the card's
  *   sound server.
  *
- *   RECORDS (desc.ring): YAU_EV_CAP_OPEN, _FIT (as YAU_EV_FIT, in capture
+ *   RECORDS (desc.ring): YAU_EV_CAP_OPEN, _NAME (as YAU_EV_NAME, v0.10.0),
+ *   _FIT (as YAU_EV_FIT, in capture
  *   frames), _XRUN, _DROP (their fields at the YAU_EV_CAP_* definitions),
  *   and once a second the raw report, YRT_KIND_CLOCK with aux 0x41430000 +
  *   device_index, u.u64[0] the capture frame.
@@ -783,10 +790,9 @@
  *     test laptop's driver underran for the whole run in half the opens).
  *     Positions: IAudioClock, called in each callback.
  *   YAU_BACKEND_ALSA (Linux; AUTO there, exclusive, v0.9.0)
- *     AUTO on Linux is ALSA exclusive on the default card's first playback
- *     device (ALSA_CARD, as alsa-lib reads it, else card 0) unless
- *     desc.device names one, at 32 bits for a project of 24 bits or more:
- *     the fastest path measured here. AUTO takes the card for this
+ *     AUTO on Linux is ALSA exclusive on a device of AUTO'S CARD (below)
+ *     unless desc.device names one, at 32 bits for a project of 24 bits
+ *     or more: the fastest path measured here. AUTO takes the card for this
  *     program alone: while it is open, the desktop's other sound on that
  *     card stops (its PulseAudio sinks and sources are suspended, below),
  *     also on a machine where a person works beside the rig. A program
@@ -822,6 +828,38 @@
  *     callback (SCHED_FIFO under an rtprio grant): miniaudio's "highest"
  *     keeps the creator's policy there, and this kept 64-frame periods
  *     whole under load (above).
+ *     AUTO'S CARD (v0.10.0). The first of these that answers:
+ *       1. ALSA_PCM_CARD, else ALSA_CARD (a card's number or id), as
+ *          alsa-lib's default PCM reads them; one that names no card is
+ *          refused, not passed over;
+ *       2. the sound server's default sink (capture: default source),
+ *          when it is a card's (its alsa.card and alsa.device), the
+ *          device the desktop plays to: with a server running,
+ *          alsa-lib's "default" is that server, which plays to that sink
+ *          whatever the configuration's card is;
+ *       3. alsa-lib's defaults.pcm.card (asound.conf, .asoundrc), its
+ *          default when no server runs;
+ *       4. card 0.
+ *     The device is the sink's alsa.device (rule 2) when the card has it,
+ *     else the card's lowest that /proc/asound lists: miniaudio's list
+ *     also holds ids such as ":1,0" made from an hdmi: hint's index on a
+ *     card whose devices start at 3, which do not open. Until v0.10.0
+ *     AUTO took ALSA_CARD, else card 0, and its lowest listed device: on
+ *     a desktop whose default output is another card (a USB interface,
+ *     an HDMI codec probed first) it played to, and silenced, the wrong
+ *     card, and on card 1 here it took ":1,0". A desktop with HDMI and
+ *     analog outputs is not refused: the rule picks one and says which.
+ *     The describe line's backend field says where the card came from
+ *     (ALSA,auto-card=env, pulse-default, alsa-conf or card0) and its
+ *     id field which device it is; yau_list_devices(YAU_BACKEND_AUTO)
+ *     marks that device is_default, without opening it. This desktop:
+ *     cards 0 (HDA Intel PCH: analog 0, HDMI 3, 7, 8, 9) and 1 (HDA ATI
+ *     HDMI: 3, 7, 8, 9, 10), PulseAudio's default sink on card 0 device
+ *     0, so AUTO takes ":0,0" (pulse-default; with card 1's HDMI sink
+ *     the default, ":1,9"); its default source is the
+ *     sink's monitor, so AUTO's input is ":0,0" from defaults.pcm.card
+ *     (alsa-conf). The check asks the sound server once per open (25 to
+ *     28 ms here, against 11 to 14 ms for the list alone without one).
  *     EXCLUSIVE START (v0.5.1) is WASAPI's alone: miniaudio starts the
  *     PCM before its first write and recovers the underrun at that write,
  *     and the position counts only the frames the header handed over, so
@@ -839,8 +877,8 @@
  *     to 4 us, the shortest safe lead 15 to 17 ms here. Tier 3: no
  *     loopback.
  *   CAPTURE on Linux (v0.9.0; docs/audio.md, "Linux: capture")
- *     AUTO: ALSA exclusive on the default card's first capture device
- *     (hw:0,0 here), 32 bits for a desc of 24 bits or more (16 for
+ *     AUTO: ALSA exclusive on a capture device of AUTO'S CARD (hw:0,0
+ *     here), 32 bits for a desc of 24 bits or more (16 for
  *     YAU_S16), the desc's rate, as the output. ALSA exclusive needs a
  *     card's device in desc.device, as the output. Positions: the frames
  *     handed over, this block included, plus snd_pcm_status()'s delay
@@ -1020,9 +1058,21 @@
  *   refused, and the message lists their ids: names repeat (one Linux
  *   desktop lists "HDA Intel PCH, HDMI 1" twice). Until v0.9.0 the first
  *   match was taken. yau_list_devices() gives each playback device's name,
- *   id and whether it is the backend's default; yau_list_inputs() the
+ *   id and whether it is the backend's default (for AUTO on Linux, the
+ *   device AUTO opens, v0.10.0); yau_list_inputs() the
  *   same for capture devices, and a capture desc.device follows the same
  *   rule (a PulseAudio source name is an input's id).
+ *   THE DEVICE OPENED (v0.10.0). caps.name and caps.id (yau_capture_info's
+ *   for an input) say which device opened, and the describe line has both
+ *   (device='HDA Intel PCH, ALC3246 Analog' id=':0,0'), as do the ring's
+ *   YAU_EV_NAME (YAU_EV_CAP_NAME) records at open: the name alone
+ *   repeats. The name is the device list's for that id (until v0.10.0 an
+ *   ALSA card's device said "Playback Device"). id is "" when the backend
+ *   opened its own default and does not say which (ALSA's "default"); a
+ *   PulseAudio stream says its sink or source. An ALSA id is card and
+ *   device, and the card's number can change between boots (a USB
+ *   interface plugged in first): to name a device across boots, give
+ *   desc.device a part of its name.
  *
  *   ---------------------------------------------------------------------
  *   DEVICE (the Audio device extension)
@@ -1129,6 +1179,27 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.10.0 - AUTO'S CARD on Linux (BACKENDS): ALSA_PCM_CARD or ALSA_CARD,
+ *          else the sound server's default sink (input: default source)
+ *          when it is a card's, else alsa-lib's defaults.pcm.card, else
+ *          card 0; on that card the sink's device or the lowest device
+ *          /proc/asound lists. v0.9.x took ALSA_CARD else card 0 and the
+ *          lowest listed id, so a desktop whose default output was another
+ *          card got the wrong one, and a card whose devices start above 0
+ *          got an id that does not open; its doc said "ALSA_CARD, as
+ *          alsa-lib reads it", which alsa-lib does not do alone. A
+ *          variable that names no card is refused. Changes AUTO's device
+ *          where the default sink is not on card 0 or ALSA_PCM_CARD is
+ *          set. yau_list_devices(AUTO) marks AUTO's device is_default.
+ *          THE DEVICE OPENED (DEVICES): caps.id, yau_capture_info.id and
+ *          yau_device_caps.id (a CUSTOM device may fill it; open() zeroes
+ *          the caps before the device's open), an id='' field after
+ *          device= in both describe lines, the backend field's
+ *          auto-card=, and ring records YAU_EV_NAME (13) and
+ *          YAU_EV_CAP_NAME (14) after the OPEN records. caps.name is the
+ *          device list's name for the id ("Playback Device" before, for
+ *          an ALSA card's device). yau_caps, yau_capture_info and
+ *          yau_device_caps grow by 256 bytes at their ends.
  *   v0.9.1 - Documentation only (BACKENDS): AUTO on Linux takes the card
  *          for the program alone, and through PulseAudio the project's
  *          format must not be wider than the sink's (s16le unless
@@ -1652,9 +1723,9 @@
 #define YSP_AUDIO_H_INCLUDED
 
 #define YAU_VERSION_MAJOR 0
-#define YAU_VERSION_MINOR 9
-#define YAU_VERSION_PATCH 1
-#define YAU_VERSION_STRING "0.9.1"
+#define YAU_VERSION_MINOR 10
+#define YAU_VERSION_PATCH 0
+#define YAU_VERSION_STRING "0.10.0"
 
 #include "ysp/rt.h"
 
@@ -1725,6 +1796,9 @@ extern "C" {
 #define YAU_EV_CLAIM 6u   /* the OS LATENCY CLAIMS, at open           */
 #define YAU_EV_STREAM 7u  /* a stream's start: its origin              */
 #define YAU_EV_GAP   8u   /* a stream's run of missing samples         */
+#define YAU_EV_NAME  13u  /* v0.10.0, at open: the device's name and id,
+                           * 35 bytes a record (THE RING)              */
+#define YAU_EV_NAME_BYTES 35
 #define YAU_EV_TIER_OF(w)   ((unsigned)(w) & 0x7u)
 #define YAU_EV_DEVICE_OF(w) (((unsigned)(w) >> 3) & 0x7u)
 #define YAU_EV_GEN_OF(w)    ((unsigned)(w) >> 6)
@@ -1890,6 +1964,8 @@ typedef struct yau_device_caps {
     char     os_latency_src[32];   /* the API the claim comes from            */
     int32_t  queue;             /* periods kept ahead of the device; 0 = the
                                  * backend's own                             */
+    char     id[256];           /* v0.10.0: the device's id as desc.device
+                                 * takes it (DEVICES); "" = not known         */
 } yau_device_caps;
 
 #define YAU_DEVICE_VERSION 1
@@ -1975,6 +2051,8 @@ typedef struct yau_caps {
     uint32_t   gaps;            /* stream GAPS since open, every stream      */
     int32_t    queue;           /* periods queued ahead of the device; 0 = the
                                  * backend's own (QUEUE)                     */
+    char       id[256];         /* v0.10.0: the device's id (DEVICES); names
+                                 * repeat, ids do not; "" = not known        */
 } yau_caps;
 
 typedef struct yau_param {
@@ -2160,6 +2238,7 @@ typedef struct yau_wav_msg { int64_t seek; } yau_wav_msg;   /* -1 = wake only */
                                  * before the loss was found (LOSS)           */
 #define YAU_EV_CAP_DROP 12u     /* the ring had no room: i64[0] the first
                                  * frame dropped, [1] frames dropped          */
+#define YAU_EV_CAP_NAME 14u     /* v0.10.0: as YAU_EV_NAME, the input's      */
 
 /* What a gap in the capture frames is (yau_capture_acquire's *gap). */
 #define YAU_GAP_DROP 1          /* a reader fell behind; the ring was full   */
@@ -2212,6 +2291,7 @@ typedef struct yau_capture_info {
     int64_t  os_stream_latency_ns;
     char     os_latency_src[32];
     char     name[64];
+    char     id[256];           /* v0.10.0: the input's id (DEVICES); "" = not known */
 } yau_capture_info;
 
 /* --- detectors (DETECTORS, v0.5.0): pure, no handle, no allocation ------------ */
@@ -3205,6 +3285,24 @@ static void yau__ring(yau_audio* au, uint16_t kind, int64_t t, uint32_t aux, con
     ev.aux = aux;
     ev.u = *u;
     (void)yrt_ring_push(au->desc.ring, &ev);
+}
+
+/* YAU_EV_NAME's payloads for one text (field 0 the name, 1 the id): the
+ * name alone repeats (two "HDMI 1" on one desktop), so the id goes in the
+ * data too; one record holds "" for an empty text. */
+static int yau__name_records(const char* text, uint16_t field, yrt_payload* out, int max) {
+    size_t n = strlen(text), at = 0;
+    int k = 0;
+    do {
+        size_t m = n - at < YAU_EV_NAME_BYTES ? n - at : YAU_EV_NAME_BYTES;
+        memset(&out[k], 0, sizeof out[k]);
+        memcpy(out[k].bytes, text + at, m);
+        out[k].u16[18] = field;
+        out[k].u16[19] = (uint16_t)k;
+        at += m;
+        k++;
+    } while (at < n && k < max);
+    return k;
 }
 
 static int yau__path_tier(const yau_audio* au) {
@@ -4311,6 +4409,7 @@ typedef struct yau__ma {
     int        suspended;   /* the ALSA card + 1 whose sound server sinks and
                              * sources this handle suspended; 0 = none     */
     int        elevated;    /* Linux: the device thread took ysp/rt.h's ladder */
+    int        card_from;   /* Linux AUTO: where the card came from (YAU__CARD_*) */
     yau_audio* au;
     yau_render_fn render;
     void*      host;
@@ -5287,6 +5386,22 @@ static int yau__pulse_source(const char* name, int* card, int* monitor) {
 }
 #endif
 
+/* Where AUTO's card came from on Linux (BACKENDS, "AUTO's card on Linux"),
+ * for the describe line; 0 elsewhere. */
+#define YAU__CARD_ENV   1   /* ALSA_PCM_CARD or ALSA_CARD                     */
+#define YAU__CARD_PULSE 2   /* the sound server's default sink or source      */
+#define YAU__CARD_CONF  3   /* alsa-lib's defaults.pcm.card                    */
+#define YAU__CARD_ZERO  4   /* none of them answered                          */
+static const char* yau__card_from(int from) {
+    switch (from) {
+    case YAU__CARD_ENV:   return "env";
+    case YAU__CARD_PULSE: return "pulse-default";
+    case YAU__CARD_CONF:  return "alsa-conf";
+    case YAU__CARD_ZERO:  return "card0";
+    default:              return "";
+    }
+}
+
 /* A device id as desc.device takes it. ALSA's ":0,0" is miniaudio's: hw:0,0
  * in exclusive mode, dmix or plughw on that card and device in shared. */
 static void yau__ma_id_str(ma_backend b, const ma_device_id* id, char* out, size_t cap) {
@@ -5300,6 +5415,42 @@ static void yau__ma_id_str(ma_backend b, const ma_device_id* id, char* out, size
     if (b == ma_backend_alsa) snprintf(out, cap, "%s", id->alsa);
     else if (b == ma_backend_pulseaudio) snprintf(out, cap, "%s", id->pulse);
     else if (b == ma_backend_coreaudio) snprintf(out, cap, "%s", id->coreaudio);
+}
+
+/* The opened device's id and name for caps: names repeat, ids do not.
+ * miniaudio keeps the id it was given, and on WASAPI and CoreAudio the
+ * default's too; a PulseAudio stream says which sink or source it went to.
+ * id "" when the backend opened its default and does not say (ALSA's
+ * "default"). The name is the device list's for that id: miniaudio's own
+ * for an ALSA card's device is "Playback Device". */
+static void yau__ma_open_names(ma_context* ctx, ma_device* d, int capture, char* id, size_t id_cap, char* name,
+                               size_t name_cap) {
+    ma_device_info* infos = NULL;
+    ma_uint32 n = 0, i;
+    char each[256];
+    yau__ma_id_str(ctx->backend, capture ? &d->capture.id : &d->playback.id, id, id_cap);
+#if defined(MA_SUPPORT_PULSEAUDIO)
+    if (!id[0] && ctx->backend == ma_backend_pulseaudio && ctx->pulse.pa_stream_get_device_name) {
+        typedef const char* (*name_fn)(void*);
+        void* s = capture ? d->pulse.pStreamCapture : d->pulse.pStreamPlayback;
+        const char* sink = s ? ((name_fn)ctx->pulse.pa_stream_get_device_name)(s) : NULL;
+        if (sink) snprintf(id, id_cap, "%s", sink);
+    }
+#endif
+    if (!id[0] || ctx->backend == ma_backend_null
+        || (capture ? ma_context_get_devices(ctx, NULL, NULL, &infos, &n)
+                    : ma_context_get_devices(ctx, &infos, &n, NULL, NULL)) != MA_SUCCESS)
+        return;
+    for (i = 0; i < n; i++) {
+        yau__ma_id_str(ctx->backend, &infos[i].id, each, sizeof each);
+        if (strcmp(each, id) == 0) {
+            size_t k = strlen(infos[i].name);
+            if (k >= name_cap) k = name_cap - 1;
+            memcpy(name, infos[i].name, k);
+            name[k] = 0;
+            return;
+        }
+    }
 }
 
 /* desc.device: an exact id, else a part of the name only one device has.
@@ -5340,28 +5491,164 @@ static ma_device_id* yau__ma_pick(ma_backend b, const char* want, ma_device_info
 }
 
 #if YAU__LINUX
-/* The default ALSA card: ALSA_CARD as alsa-lib reads it, else card 0. */
-static int yau__ma_alsa_card0(ma_context* ctx) {
-    typedef int (*card_index_fn)(const char*);
-    const char* env = getenv("ALSA_CARD");
-    card_index_fn card_index = (card_index_fn)ma_dlsym(NULL, ctx->alsa.asoundSO, "snd_card_get_index");
-    return env && env[0] && card_index ? card_index(env) : 0;
+/* Whether the card has that PCM. miniaudio's list also turns an hdmi: or
+ * iec958: hint's index into a device number (here ":1,0" for "HDMI 0" of a
+ * card whose PCMs are 3, 7, 8, 9 and 10), and hw:1,0 does not open; the
+ * kernel's list says which are real. 1 when /proc/asound is not there. */
+static int yau__alsa_has_pcm(int card, int dev, int capture) {
+    char path[64];
+    if (access("/proc/asound/cards", F_OK) != 0) return 1;
+    snprintf(path, sizeof path, "/proc/asound/card%d/pcm%d%c", card, dev, capture ? 'c' : 'p');
+    return access(path, F_OK) == 0;
 }
 
-/* A card's first device in miniaudio's list (playback or capture, as the
- * list is): AUTO's device on Linux (BACKENDS). */
-static ma_device_id* yau__ma_alsa_first(ma_backend b, ma_device_info* infos, ma_uint32 n, int card) {
+/* A card's device in miniaudio's list (playback or capture, as the list
+ * is): dev when the card has it, else the card's lowest. */
+static ma_device_id* yau__ma_alsa_dev(ma_backend b, ma_device_info* infos, ma_uint32 n, int card, int dev,
+                                      int capture) {
     ma_device_id* pick = NULL;
     ma_uint32 i;
     int best = -1, c, dv;
     char id[256];
     for (i = 0; i < n; i++) {
         yau__ma_id_str(b, &infos[i].id, id, sizeof id);
-        if (sscanf(id, ":%d,%d", &c, &dv) == 2 && c == card && (best < 0 || dv < best)) {
-            best = dv;
-            pick = &infos[i].id;
-        }
+        if (sscanf(id, ":%d,%d", &c, &dv) != 2 || c != card || !yau__alsa_has_pcm(c, dv, capture)) continue;
+        if (dv == dev) return &infos[i].id;
+        if (best < 0 || dv < best) { best = dv; pick = &infos[i].id; }
     }
+    return pick;
+}
+
+/* The rule on its facts, apart from where they come from (the test gives
+ * it each case). A variable the user set for this process comes first, as
+ * in alsa-lib's own default PCM; then the device the desktop plays to,
+ * because with a sound server running alsa-lib's "default" is that
+ * server and the server sends it to its default sink, whatever the
+ * configuration's card says; then the configuration's card, which is
+ * alsa-lib's default when no server runs; then card 0. A fact is -1 when
+ * it is not there; env_card -2 when a variable names no card. Returns the
+ * YAU__CARD_* source and sets *card and *dev (-1: the card's lowest). */
+static int yau__alsa_rule(int env_card, int pulse_card, int pulse_dev, int conf_card, int* card, int* dev) {
+    *dev = -1;
+    if (env_card != -1) { *card = env_card; return YAU__CARD_ENV; }
+    if (pulse_card >= 0) { *card = pulse_card; *dev = pulse_dev; return YAU__CARD_PULSE; }
+    if (conf_card >= 0) { *card = conf_card; return YAU__CARD_CONF; }
+    *card = 0;
+    return YAU__CARD_ZERO;
+}
+
+/* The sound server's default sink (capture: source), when it is on an ALSA
+ * card: 1 with its card and device (-1 when the sink does not say). 0 with
+ * no server, or a default on no card (a null, network or Bluetooth sink),
+ * or, for capture, a default source that is a sink's monitor (as on this
+ * desktop): a monitor is not a capture device of its card. */
+typedef struct yau__pa_srv_info {   /* pa_server_info, up to the fields read */
+    const char* user_name;
+    const char* host_name;
+    const char* server_version;
+    const char* server_name;
+    struct { int format; uint32_t rate; uint8_t channels; } sample_spec;
+    const char* default_sink_name;
+    const char* default_source_name;
+} yau__pa_srv_info;
+typedef void  (*yau__pa_srv_cb)(void*, const yau__pa_srv_info*, void*);
+typedef void* (*yau__pa_srv_fn)(void*, yau__pa_srv_cb, void*);
+typedef struct yau__pa_def { yau__pac* p; int capture, found, card, dev; uint32_t monitor; char name[256]; } yau__pa_def;
+static void yau__pa_def_srv(void* ctx, const yau__pa_srv_info* i, void* ud) {
+    yau__pa_def* d = (yau__pa_def*)ud;
+    const char* s = i ? (d->capture ? i->default_source_name : i->default_sink_name) : NULL;
+    (void)ctx;
+    if (s) snprintf(d->name, sizeof d->name, "%s", s);
+}
+static void yau__pa_def_dev(void* ctx, const yau__pa_dev_info* i, int eol, void* ud) {
+    yau__pa_def* d = (yau__pa_def*)ud;
+    const char* s;
+    (void)ctx;
+    if (eol || !i) return;
+    d->found = 1;
+    d->card = yau__pa_card_of(d->p, i);
+    s = i->proplist ? d->p->pl_gets(i->proplist, "alsa.device") : NULL;
+    d->dev = s && s[0] >= '0' && s[0] <= '9' ? atoi(s) : -1;
+    d->monitor = d->capture ? i->monitor : 0xFFFFFFFFu;
+}
+static int yau__pulse_default(int capture, int* card, int* dev) {
+    yau__pac p;
+    yau__pa_def d;
+    yau__pa_srv_fn srv;
+    yau__pa_byname_fn by_name;
+    void* op;
+    int ok;
+    if (!yau__pac_open(&p)) return 0;
+    memset(&d, 0, sizeof d);
+    d.p = &p;
+    d.capture = capture;
+    srv = (yau__pa_srv_fn)ma_dlsym(NULL, p.lib, "pa_context_get_server_info");
+    by_name = capture ? p.source_by_name
+                      : (yau__pa_byname_fn)ma_dlsym(NULL, p.lib, "pa_context_get_sink_info_by_name");
+    op = srv ? srv(p.c, yau__pa_def_srv, &d) : NULL;
+    ok = op && yau__pac_wait(&p, &op, 1) && d.name[0] && by_name;
+    if (ok) {
+        op = by_name(p.c, d.name, yau__pa_def_dev, &d);
+        ok = yau__pac_wait(&p, &op, 1) && d.found && d.card >= 0 && d.monitor == 0xFFFFFFFFu;
+    }
+    yau__pac_close(&p);
+    if (ok) { *card = d.card; *dev = d.dev; }
+    return ok;
+}
+
+/* alsa-lib's defaults.pcm.card from its configuration (asound.conf,
+ * .asoundrc, ALSA_CONFIG_PATH), as a card index; -1 when it cannot be
+ * read or names no card. */
+static int yau__alsa_conf_card(void* so) {
+    typedef int (*ref_fn)(void**);
+    typedef int (*search_fn)(void*, const char*, void**);
+    typedef int (*ascii_fn)(const void*, char**);
+    typedef int (*unref_fn)(void*);
+    typedef int (*index_fn)(const char*);
+    ref_fn update_ref = (ref_fn)ma_dlsym(NULL, so, "snd_config_update_ref");
+    search_fn search = (search_fn)ma_dlsym(NULL, so, "snd_config_search");
+    ascii_fn ascii = (ascii_fn)ma_dlsym(NULL, so, "snd_config_get_ascii");
+    unref_fn unref = (unref_fn)ma_dlsym(NULL, so, "snd_config_unref");
+    index_fn card_index = (index_fn)ma_dlsym(NULL, so, "snd_card_get_index");
+    void *top = NULL, *node = NULL;
+    char* s = NULL;
+    int card = -1;
+    if (!update_ref || !search || !ascii || !unref || !card_index || update_ref(&top) < 0 || !top) return -1;
+    if (search(top, "defaults.pcm.card", &node) == 0 && ascii(node, &s) == 0 && s) {
+        card = card_index(s);
+        free(s);
+    }
+    unref(top);
+    return card >= 0 ? card : -1;
+}
+
+/* AUTO's card on Linux and the device on it (BACKENDS). *from gets the
+ * YAU__CARD_* source; NULL when the card has no such device, with the
+ * message in err. */
+static ma_device_id* yau__ma_alsa_auto(ma_context* ctx, int capture, ma_device_info* infos, ma_uint32 n,
+                                       int* from, char* err, size_t err_cap) {
+    typedef int (*index_fn)(const char*);
+    index_fn card_index = (index_fn)ma_dlsym(NULL, ctx->alsa.asoundSO, "snd_card_get_index");
+    const char* var = getenv("ALSA_PCM_CARD") && getenv("ALSA_PCM_CARD")[0] ? "ALSA_PCM_CARD" : "ALSA_CARD";
+    const char* env = getenv(var);
+    int env_card = -1, pulse_card = -1, pulse_dev = -1, conf_card = -1, card, dev;
+    ma_device_id* pick;
+    if (env && env[0]) {
+        env_card = card_index ? card_index(env) : -2;
+        if (env_card < 0) {
+            snprintf(err, err_cap, "ysp_audio: AUTO: %s='%s' names no ALSA card (/proc/asound/cards lists them)", var, env);
+            return NULL;
+        }
+    } else if (!yau__pulse_default(capture, &pulse_card, &pulse_dev)) {
+        conf_card = yau__alsa_conf_card(ctx->alsa.asoundSO);
+    }
+    *from = yau__alsa_rule(env_card, pulse_card, pulse_dev, conf_card, &card, &dev);
+    pick = yau__ma_alsa_dev(ctx->backend, infos, n, card, dev, capture);
+    if (!pick)
+        snprintf(err, err_cap, "ysp_audio: AUTO found no %s device on ALSA card %d (from %s%s%s; desc.device "
+                 "names one; YAU_BACKEND_PULSE %s through the sound server)", capture ? "capture" : "playback", card,
+                 yau__card_from(*from), *from == YAU__CARD_ENV ? " " : "", *from == YAU__CARD_ENV ? var : "",
+                 capture ? "records" : "plays");
     return pick;
 }
 #endif
@@ -5499,14 +5786,14 @@ static int yau__ma_open(void* ctx, const yau_device_open* in, yau_device_caps* c
     }
 #if YAU__LINUX
     if (m->auto_pick && !pick && m->backend == ma_backend_alsa) {
-        int card = yau__ma_alsa_card0(&m->ctx);
-        if (ma_context_get_devices(&m->ctx, &infos, &ninfo, NULL, NULL) == MA_SUCCESS)
-            pick = yau__ma_alsa_first(m->backend, infos, ninfo, card);
-        if (!pick) {
-            snprintf(err, err_cap, "ysp_audio: AUTO found no playback device on ALSA card %d (ALSA_CARD picks "
-                     "another; desc.device names one; YAU_BACKEND_PULSE plays through the sound server)", card);
+        int from = 0;
+        if (ma_context_get_devices(&m->ctx, &infos, &ninfo, NULL, NULL) != MA_SUCCESS) {
+            snprintf(err, err_cap, "ysp_audio: ALSA did not list its devices");
             return YAU_ERR_LOST;
         }
+        pick = yau__ma_alsa_auto(&m->ctx, 0, infos, ninfo, &from, err, err_cap);
+        if (!pick) return from ? YAU_ERR_LOST : YAU_ERR_ARG;
+        m->card_from = from;
     }
 #endif
     if (m->backend == ma_backend_alsa && excl
@@ -5632,6 +5919,7 @@ static int yau__ma_open(void* ctx, const yau_device_open* in, yau_device_caps* c
         memcpy(caps->name, m->dev.playback.name, k);
         caps->name[k] = 0;
     }
+    yau__ma_open_names(&m->ctx, &m->dev, 0, caps->id, sizeof caps->id, caps->name, sizeof caps->name);
     if (!m->dev.playback.converter.isPassthrough || m->dev.playback.format != m->dev.playback.internalFormat
         || m->dev.sampleRate != m->dev.playback.internalSampleRate
         || m->dev.playback.channels != m->dev.playback.internalChannels) {
@@ -6015,7 +6303,8 @@ static int yau__ma_describe(void* ctx, char* buf, size_t cap) {
     }
 #endif
     /* the describe line's backend= field: one token on the native backends */
-    return snprintf(buf, cap, "%s%s", ma_get_backend_name(m->backend), m->suspended ? ",sound-server-suspended" : "");
+    return snprintf(buf, cap, "%s%s%s%s", ma_get_backend_name(m->backend), m->card_from ? ",auto-card=" : "",
+                    yau__card_from(m->card_from), m->suspended ? ",sound-server-suspended" : "");
 }
 
 static const yau_device yau__ma_device = {
@@ -6043,6 +6332,7 @@ typedef struct yau__mac {
     int        keep_server; /* 2: its keep_sound_server (as yau__ma's bits)  */
     int        suspended;   /* the ALSA card + 1 this input suspended; 0 = none */
     int        elevated;    /* Linux: the device thread took ysp/rt.h's ladder */
+    int        card_from;   /* Linux AUTO: where the card came from (YAU__CARD_*) */
 #if defined(MA_SUPPORT_ALSA)
     yau__alc   al;          /* hw:: the status reader and its counts        */
 #endif
@@ -6144,6 +6434,7 @@ static int yau__mac_caps(ma_device* d, int is_null, yau_device_caps* caps, char*
     if (k >= sizeof caps->name) k = sizeof caps->name - 1;
     memcpy(caps->name, d->capture.name, k);
     caps->name[k] = 0;
+    yau__ma_open_names(d->pContext, d, 1, caps->id, sizeof caps->id, caps->name, sizeof caps->name);
     if (!d->capture.converter.isPassthrough || d->capture.format != d->capture.internalFormat
         || d->sampleRate != d->capture.internalSampleRate || d->capture.channels != d->capture.internalChannels) {
         snprintf(err, err_cap, "ysp_audio: miniaudio would convert between input '%s' and the program; the "
@@ -6183,7 +6474,7 @@ static ma_device_id* yau__mac_first(ma_context* ctx, int card) {
     ma_device_info* infos = NULL;
     ma_uint32 n = 0;
     if (ma_context_get_devices(ctx, NULL, NULL, &infos, &n) != MA_SUCCESS) return NULL;
-    return yau__ma_alsa_first(ctx->backend, infos, n, card);
+    return yau__ma_alsa_dev(ctx->backend, infos, n, card, -1, 1);
 }
 #endif
 
@@ -6375,13 +6666,16 @@ static int yau__mac_open(void* ctx, const yau_device_open* in, yau_device_caps* 
     if (rc < 0) return rc;
 #if YAU__LINUX
     if (m->auto_pick && !dc.capture.pDeviceID && m->backend == ma_backend_alsa) {
-        int card = yau__ma_alsa_card0(&m->ctx);
-        dc.capture.pDeviceID = yau__mac_first(&m->ctx, card);
-        if (!dc.capture.pDeviceID) {
-            snprintf(err, err_cap, "ysp_audio: AUTO found no capture device on ALSA card %d (ALSA_CARD picks "
-                     "another; desc.device names one; YAU_BACKEND_PULSE records through the sound server)", card);
+        ma_device_info* infos = NULL;
+        ma_uint32 n = 0;
+        int from = 0;
+        if (ma_context_get_devices(&m->ctx, NULL, NULL, &infos, &n) != MA_SUCCESS) {
+            snprintf(err, err_cap, "ysp_audio: ALSA did not list its inputs");
             return YAU_ERR_LOST;
         }
+        dc.capture.pDeviceID = yau__ma_alsa_auto(&m->ctx, 1, infos, n, &from, err, err_cap);
+        if (!dc.capture.pDeviceID) return from ? YAU_ERR_LOST : YAU_ERR_ARG;
+        m->card_from = from;
     }
 #endif
     hw = m->backend == ma_backend_alsa && excl;
@@ -6473,7 +6767,8 @@ static void yau__mac_close(void* ctx) {
 
 static int yau__mac_describe(void* ctx, char* buf, size_t cap) {
     yau__mac* m = (yau__mac*)ctx;
-    return snprintf(buf, cap, "%s%s", ma_get_backend_name(m->backend), m->suspended ? ",sound-server-suspended" : "");
+    return snprintf(buf, cap, "%s%s%s%s", ma_get_backend_name(m->backend), m->card_from ? ",auto-card=" : "",
+                    yau__card_from(m->card_from), m->suspended ? ",sound-server-suspended" : "");
 }
 
 static const yau_device yau__mac_device = {
@@ -6637,6 +6932,15 @@ static int yau__list(yau_backend backend, int capture, yau_device_entry* out, in
     r = capture ? ma_context_get_devices(&c, NULL, NULL, &infos, &n)
                 : ma_context_get_devices(&c, &infos, &n, NULL, NULL);
     if (r != MA_SUCCESS) { ma_context_uninit(&c); return YAU_ERR_LOST; }
+#if YAU__LINUX
+    /* AUTO's default is the device AUTO opens, which is not ALSA's */
+    if (backend == YAU_BACKEND_AUTO && b == ma_backend_alsa) {
+        char err[256];
+        int from = 0;
+        const ma_device_id* pick = yau__ma_alsa_auto(&c, capture, infos, n, &from, err, sizeof err);
+        for (i = 0; i < n; i++) infos[i].isDefault = &infos[i].id == pick;
+    }
+#endif
     for (i = 0; i < n && (int)i < cap; i++) {
         memset(&out[i], 0, sizeof out[i]);
         snprintf(out[i].name, sizeof out[i].name, "%s", infos[i].name);
@@ -7130,6 +7434,8 @@ YAU_API void yau_get_caps(const yau_audio* au, yau_caps* out) {
     out->worst_tier = (yau_tier)au->worst_tier_ft;
     memcpy(out->map, au->dcaps.map, sizeof out->map);
     memcpy(out->name, au->dcaps.name, sizeof out->name);
+    memcpy(out->id, au->dcaps.id, sizeof out->id);
+    out->id[sizeof out->id - 1] = 0;
     out->os_latency_ns = au->dcaps.os_latency_ns;
     out->os_stream_latency_ns = au->dcaps.os_stream_latency_ns;
     memcpy(out->os_latency_src, au->dcaps.os_latency_src, sizeof out->os_latency_src);
@@ -7161,10 +7467,10 @@ YAU_API int yau_describe(const yau_audio* au, char* buf, size_t cap) {
     if (au->dev && au->dev->describe) (void)au->dev->describe(au->dev_ctx, be, sizeof be);
     else snprintf(be, sizeof be, "%s", au->dev && au->dev->name ? au->dev->name : "?");
     return snprintf(buf, cap,
-        "ysp_audio: backend=%s device='%s' rate=%u ch=%u out=%s period=%d buffer=%d queue=%d "
+        "ysp_audio: backend=%s device='%s' id='%s' rate=%u ch=%u out=%s period=%d buffer=%d queue=%d "
         "share=%s%s pos=%s drift=%+.2fppm spread=%.0fns lead=%.2fms xruns=%u gaps=%u worst_tier=%d "
         "os_claim=%s%s",
-        be, c.name, (unsigned)c.rate, (unsigned)c.channels, yau__out_name(c.out),
+        be, c.name, c.id, (unsigned)c.rate, (unsigned)c.channels, yau__out_name(c.out),
         (int)c.period, (int)c.buffer, (int)c.queue, c.exclusive ? "exclusive" : "shared",
         c.low_latency ? "(ac3)" : "", c.pos_source == YAU_POS_DEVICE ? "device" : "callback",
         c.drift_ppm, c.fit_spread_ns, (double)c.lead_ns / 1e6, (unsigned)c.xruns,
@@ -7462,6 +7768,14 @@ YAU_API bool yau_open(yau_audio* au, const yau_desc* desc) {
         u.i64[1] = au->dcaps.os_stream_latency_ns;
         memcpy(u.bytes + 16, au->dcaps.os_latency_src, 23);
         yau__ring(au, (uint16_t)YAU_EV_CLAIM, YAU__NOW(), d.device_index, &u);
+        {
+            yrt_payload v[8];
+            int k, fld, n;
+            for (fld = 0; fld < 2; fld++) {
+                n = yau__name_records(fld ? au->dcaps.id : au->dcaps.name, (uint16_t)fld, v, 8);
+                for (k = 0; k < n; k++) yau__ring(au, (uint16_t)YAU_EV_NAME, YAU__NOW(), d.device_index, &v[k]);
+            }
+        }
     }
     rc = au->dev->start(au->dev_ctx, yau_render, au);
     if (rc < 0) {
@@ -8793,6 +9107,8 @@ YAU_API void yau_capture_get_info(const yau_capture* c, yau_capture_info* out) {
     out->os_latency_src[sizeof out->os_latency_src - 1] = 0;
     memcpy(out->name, c->dcaps.name, sizeof out->name);
     out->name[sizeof out->name - 1] = 0;
+    memcpy(out->id, c->dcaps.id, sizeof out->id);
+    out->id[sizeof out->id - 1] = 0;
 }
 
 YAU_API int yau_capture_describe(const yau_capture* c, char* buf, size_t cap) {
@@ -8809,10 +9125,10 @@ YAU_API int yau_capture_describe(const yau_capture* c, char* buf, size_t cap) {
     if (c->dev && c->dev->describe) (void)c->dev->describe(c->dev_ctx, be, sizeof be);
     else snprintf(be, sizeof be, "%s", c->dev && c->dev->name ? c->dev->name : "?");
     return snprintf(buf, cap,
-        "ysp_audio capture: backend=%s%s device='%s' rate=%u ch=%u in=%s period=%d buffer=%d share=%s pos=%s "
+        "ysp_audio capture: backend=%s%s device='%s' id='%s' rate=%u ch=%u in=%s period=%d buffer=%d share=%s pos=%s "
         "drift=%+.2fppm spread=%.0fns points=%u set_aside=%u xruns=%u lost=%lld drops=%u dropped=%lld tier=%d "
         "os_claim=%s%s",
-        c->duplex ? "duplex," : "", be, in.name, (unsigned)in.rate, (unsigned)in.channels, yau__out_name(in.in),
+        c->duplex ? "duplex," : "", be, in.name, in.id, (unsigned)in.rate, (unsigned)in.channels, yau__out_name(in.in),
         (int)in.period, (int)in.buffer, in.exclusive ? "exclusive" : "shared",
         in.pos_source == YAU_POS_DEVICE ? "device" : "callback", in.drift_ppm, in.fit_spread_ns,
         (unsigned)in.fit_points, (unsigned)in.set_aside, (unsigned)in.xruns, (long long)in.lost,
@@ -8908,6 +9224,14 @@ static int yau__cap_setup(yau_capture* c) {
         u.i32[7] = (int32_t)c->desc.backend;
         u.i32[8] = c->dcaps.pos_source;
         yau__cring(c, (uint16_t)YAU_EV_CAP_OPEN, YAU__NOW(), c->desc.device_index, &u);
+        {
+            yrt_payload v[8];
+            int k, fld, n;
+            for (fld = 0; fld < 2; fld++) {
+                n = yau__name_records(fld ? c->dcaps.id : c->dcaps.name, (uint16_t)fld, v, 8);
+                for (k = 0; k < n; k++) yau__cring(c, (uint16_t)YAU_EV_CAP_NAME, YAU__NOW(), c->desc.device_index, &v[k]);
+            }
+        }
     }
     return 0;
 }

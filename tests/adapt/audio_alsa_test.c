@@ -25,6 +25,17 @@
  *      ALSA's status, no underrun or halt, the fit's spread under 50 us,
  *      the drift within 100 ppm, and the frame written last plays after
  *      now and within 1 s.
+ *   5. AUTO's card (v0.10.0): the rule on its facts; then this program
+ *      again, with each case's environment, says what AUTO takes and
+ *      why: ALSA_CARD and ALSA_PCM_CARD (which wins), a variable that
+ *      names no card (refused, named), alsa-lib's defaults.pcm.card from
+ *      an ALSA_CONFIG_PATH file with no sound server (PULSE_SERVER at no
+ *      socket), the sound server's default sink when it is a card's
+ *      (a null sink this test loads with alsa.card and alsa.device, made
+ *      the default for the run and put back), and not when it is on no
+ *      card. AUTO never takes a device the card does not have (miniaudio
+ *      lists ":1,0" for an hdmi: hint on a card whose PCMs start at 3).
+ *      The describe line of part 0 has the device's id and auto-card=.
  *
  * Exit 0 on pass, 1 on a failed check; 0 with "SKIP" when the device does
  * not open, unless YAU_ALSA_TEST_REQUIRE=1 (the mutation list).
@@ -43,6 +54,167 @@ static int g_failures = 0;
 
 static yau_device_entry g_list[128];
 
+/* Part 5's child: AUTO's playback (or, with "c", capture) device and why,
+ * under this process's environment. */
+static int auto_child(int capture) {
+    ma_context ctx;
+    ma_backend b = ma_backend_alsa;
+    ma_device_info* infos = NULL;
+    ma_uint32 n = 0;
+    ma_device_id* pick;
+    char err[512], id[256];
+    int from = 0;
+    if (ma_context_init(&b, 1, NULL, &ctx) != MA_SUCCESS) { printf("ERR context\n"); return 1; }
+    if ((capture ? ma_context_get_devices(&ctx, NULL, NULL, &infos, &n)
+                 : ma_context_get_devices(&ctx, &infos, &n, NULL, NULL)) != MA_SUCCESS) {
+        printf("ERR list\n");
+        return 1;
+    }
+    err[0] = 0;
+    pick = yau__ma_alsa_auto(&ctx, capture, infos, n, &from, err, sizeof err);
+    if (pick) {
+        yau__ma_id_str(b, pick, id, sizeof id);
+        printf("%s %s\n", id, yau__card_from(from));
+    } else {
+        printf("ERR %s\n", err);
+    }
+    ma_context_uninit(&ctx);
+    return 0;
+}
+
+/* Runs this program as part 5's child with env before it; out gets its
+ * line. */
+static char g_self[512];
+static void run_child(const char* env, const char* arg, char* out, size_t cap) {
+    char cmd[2048];
+    FILE* f;
+    out[0] = 0;
+    snprintf(cmd, sizeof cmd, "env %s '%s' %s 2>&1", env, g_self, arg);
+    f = popen(cmd, "r");
+    if (!f) return;
+    if (!fgets(out, (int)cap, f)) out[0] = 0;
+    pclose(f);
+    out[strcspn(out, "\r\n")] = 0;
+}
+
+/* The default sink before part 5 changed it, put back at every exit. */
+static char g_def_sink[256] = "", g_mod5[2][32] = { "", "" };
+static void undo_default_sink(void) {
+    char cmd[400];
+    int k;
+    if (g_def_sink[0]) { snprintf(cmd, sizeof cmd, "pactl set-default-sink '%s'", g_def_sink); (void)!system(cmd); g_def_sink[0] = 0; }
+    for (k = 0; k < 2; k++)
+        if (g_mod5[k][0]) { snprintf(cmd, sizeof cmd, "pactl unload-module %s", g_mod5[k]); (void)!system(cmd); g_mod5[k][0] = 0; }
+}
+
+/* The lowest playback PCM of a card from the kernel's list, and the next
+ * one above it (-1 when none). */
+static int card_pcms(int card, int* second) {
+    int d, first = -1;
+    char path[64];
+    *second = -1;
+    for (d = 0; d < 64; d++) {
+        snprintf(path, sizeof path, "/proc/asound/card%d/pcm%dp", card, d);
+        if (access(path, F_OK) != 0) continue;
+        if (first < 0) first = d;
+        else if (*second < 0) *second = d;
+    }
+    return first;
+}
+
+static void part5(void) {
+    char line[600], want[64], conf[600], env[900];
+    int c, other = 0, d0, d1, card, dev;
+    FILE* f;
+    int server = access("/usr/bin/pactl", X_OK) == 0 && system("pactl info > /dev/null 2>&1") == 0;
+    /* the rule alone */
+    CHECK(yau__alsa_rule(2, 1, 3, 0, &card, &dev) == YAU__CARD_ENV && card == 2 && dev == -1);
+    CHECK(yau__alsa_rule(-2, 1, 3, 0, &card, &dev) == YAU__CARD_ENV && card == -2);
+    CHECK(yau__alsa_rule(-1, 1, 3, 0, &card, &dev) == YAU__CARD_PULSE && card == 1 && dev == 3);
+    CHECK(yau__alsa_rule(-1, -1, -1, 2, &card, &dev) == YAU__CARD_CONF && card == 2 && dev == -1);
+    CHECK(yau__alsa_rule(-1, -1, -1, -1, &card, &dev) == YAU__CARD_ZERO && card == 0 && dev == -1);
+    CHECK(strcmp(yau__card_from(YAU__CARD_PULSE), "pulse-default") == 0);
+    /* the highest card with a playback PCM: the case of a USB interface or
+     * an HDMI codec beside card 0 */
+    for (c = 0; c < 32; c++) if (card_pcms(c, &d1) >= 0) other = c;
+    d0 = card_pcms(other, &d1);
+    printf("part 5: the other card is %d, its PCMs %d and %d\n", other, d0, d1);
+    snprintf(want, sizeof want, ":%d,%d", other, d0);
+    snprintf(env, sizeof env, "ALSA_CARD=%d", other);
+    run_child(env, "--auto", line, sizeof line);
+    printf("  ALSA_CARD=%d: %s\n", other, line);
+    CHECK(strncmp(line, want, strlen(want)) == 0 && line[strlen(want)] == ' ' && strstr(line, " env") != NULL);
+    snprintf(env, sizeof env, "ALSA_CARD=0 ALSA_PCM_CARD=%d", other);
+    run_child(env, "--auto", line, sizeof line);
+    printf("  ALSA_PCM_CARD=%d ALSA_CARD=0: %s\n", other, line);
+    CHECK(strncmp(line, want, strlen(want)) == 0 && strstr(line, " env") != NULL);
+    run_child("ALSA_CARD=no_such_card", "--auto", line, sizeof line);
+    printf("  ALSA_CARD=no_such_card: %s\n", line);
+    CHECK(strncmp(line, "ERR ", 4) == 0 && strstr(line, "ALSA_CARD='no_such_card'") != NULL);
+    /* alsa-lib's configuration, no sound server */
+    snprintf(conf, sizeof conf, "/tmp/ysp_alsa_test_%d.conf", (int)getpid());
+    f = fopen(conf, "w");
+    CHECK(f != NULL);
+    if (f) { fprintf(f, "defaults.pcm.card %d\n", other); fclose(f); }
+    snprintf(env, sizeof env, "-u ALSA_CARD -u ALSA_PCM_CARD PULSE_SERVER=unix:/nonexistent/ysp "
+             "ALSA_CONFIG_PATH=/usr/share/alsa/alsa.conf:%s", conf);
+    run_child(env, "--auto", line, sizeof line);
+    printf("  defaults.pcm.card %d, no server: %s\n", other, line);
+    CHECK(strncmp(line, want, strlen(want)) == 0 && strstr(line, " alsa-conf") != NULL);
+    remove(conf);
+    /* every card's AUTO device is one the kernel lists */
+    for (c = 0; c <= other; c++) {
+        int dd = -1, cc = -1;
+        char path[64];
+        if (card_pcms(c, &d1) < 0) continue;
+        snprintf(env, sizeof env, "ALSA_CARD=%d", c);
+        run_child(env, "--auto", line, sizeof line);
+        CHECK(sscanf(line, ":%d,%d", &cc, &dd) == 2 && cc == c);
+        snprintf(path, sizeof path, "/proc/asound/card%d/pcm%dp", cc, dd);
+        CHECK(access(path, F_OK) == 0);
+    }
+    if (!server) { printf("  no PulseAudio: the sound server's cases skipped\n"); return; }
+    /* the sound server's default sink */
+    f = popen("pactl get-default-sink 2>/dev/null", "r");
+    if (f) { if (!fgets(g_def_sink, sizeof g_def_sink, f)) g_def_sink[0] = 0; pclose(f); }
+    g_def_sink[strcspn(g_def_sink, "\r\n")] = 0;
+    CHECK(g_def_sink[0] != 0);
+    if (!g_def_sink[0]) return;
+    atexit(undo_default_sink);
+    run_child("-u ALSA_CARD -u ALSA_PCM_CARD", "--auto", line, sizeof line);
+    printf("  the desktop's default sink %s: %s\n", g_def_sink, line);
+    if (strncmp(g_def_sink, "alsa_", 5) == 0) CHECK(strstr(line, " pulse-default") != NULL);
+    {   /* a default source that is a sink's monitor is no capture device */
+        char src[256] = { 0 };
+        f = popen("pactl get-default-source 2>/dev/null", "r");
+        if (f) { if (!fgets(src, sizeof src, f)) src[0] = 0; pclose(f); }
+        src[strcspn(src, "\r\n")] = 0;
+        run_child("-u ALSA_CARD -u ALSA_PCM_CARD", "--auto c", line, sizeof line);
+        printf("  the desktop's default source %s: capture %s\n", src, line);
+        if (strlen(src) > 8 && strcmp(src + strlen(src) - 8, ".monitor") == 0) CHECK(strstr(line, " alsa-conf") != NULL);
+        else if (strncmp(src, "alsa_input", 10) == 0) CHECK(strstr(line, " pulse-default") != NULL);
+    }
+    snprintf(want, sizeof want, ":%d,%d", other, d1 >= 0 ? d1 : d0);
+    snprintf(line, sizeof line, "pactl load-module module-null-sink sink_name=ysp_alsa_test5 "
+             "'sink_properties=\"alsa.card=%d alsa.device=%d\"' 2>/dev/null", other, d1 >= 0 ? d1 : d0);
+    f = popen(line, "r");
+    if (f) { if (!fgets(g_mod5[0], sizeof g_mod5[0], f)) g_mod5[0][0] = 0; pclose(f); }
+    g_mod5[0][strcspn(g_mod5[0], "\r\n")] = 0;
+    f = popen("pactl load-module module-null-sink sink_name=ysp_alsa_test5n 2>/dev/null", "r");
+    if (f) { if (!fgets(g_mod5[1], sizeof g_mod5[1], f)) g_mod5[1][0] = 0; pclose(f); }
+    g_mod5[1][strcspn(g_mod5[1], "\r\n")] = 0;
+    CHECK(g_mod5[0][0] && g_mod5[1][0]);
+    CHECK(system("pactl set-default-sink ysp_alsa_test5") == 0);
+    run_child("-u ALSA_CARD -u ALSA_PCM_CARD", "--auto", line, sizeof line);
+    printf("  default sink on card %d device %d: %s\n", other, d1 >= 0 ? d1 : d0, line);
+    CHECK(strncmp(line, want, strlen(want)) == 0 && strstr(line, " pulse-default") != NULL);
+    CHECK(system("pactl set-default-sink ysp_alsa_test5n") == 0);
+    run_child("-u ALSA_CARD -u ALSA_PCM_CARD", "--auto", line, sizeof line);
+    printf("  default sink on no card: %s\n", line);
+    CHECK(strstr(line, " alsa-conf") != NULL);
+    undo_default_sink();
+}
+
 /* the null sink and its player, gone at every exit (a failed check
  * returns early) */
 static char g_mod[32] = "", g_pid[32] = "";
@@ -52,7 +224,7 @@ static void undo_null_sink(void) {
     if (g_mod[0]) { snprintf(cmd, sizeof cmd, "pactl unload-module %s", g_mod); (void)!system(cmd); g_mod[0] = 0; }
 }
 
-int main(void) {
+int main(int argc, char** argv) {
     static yau_audio au;
     yau_desc d;
     yau_caps c;
@@ -62,6 +234,11 @@ int main(void) {
     int n, i, j, found = 0, dup = -1;
     int64_t end, t_now, t_last;
     if (!dev || !dev[0]) dev = "hw:0,0";
+    if (argc > 1 && strcmp(argv[1], "--auto") == 0) return auto_child(argc > 2);
+    {
+        ssize_t k = readlink("/proc/self/exe", g_self, sizeof g_self - 1);
+        g_self[k > 0 ? k : 0] = 0;
+    }
     /* 0 */
     {
         int server = access("/usr/bin/pactl", X_OK) == 0 && system("pactl info > /dev/null 2>&1") == 0;
@@ -92,6 +269,23 @@ int main(void) {
         CHECK(strstr(line, "share=exclusive") != NULL);
         CHECK(strstr(line, "out=s32") != NULL);
         CHECK(strstr(line, "pos=device") != NULL);
+        CHECK(strstr(line, "auto-card=") != NULL);   /* v0.10.0: where the card came from */
+        {
+            char want_id[80];
+            int k, nd, defs = 0, hit = 0;
+            snprintf(want_id, sizeof want_id, "id=':%s'", strncmp(dev, "hw:", 3) == 0 ? dev + 3 : dev);
+            CHECK(strstr(line, want_id) != NULL);
+            /* the list's name for the id: miniaudio's own is "Playback Device" */
+            CHECK(strstr(line, "device='Playback Device'") == NULL && strstr(line, "device=''") == NULL);
+            /* the list marks AUTO's device, and only it */
+            nd = yau_list_devices(YAU_BACKEND_AUTO, g_list, 128);
+            for (k = 0; k < nd && k < 128; k++)
+                if (g_list[k].is_default) {
+                    defs++;
+                    if (strncmp(want_id + 4, g_list[k].id, strlen(g_list[k].id)) == 0 && want_id[4 + strlen(g_list[k].id)] == '\'') hit = 1;
+                }
+            CHECK(defs == 1 && hit);
+        }
         {   /* the default card's first device is the one running */
             int cc = 0, dd = 0;
             char path[96];
@@ -201,6 +395,8 @@ int main(void) {
     d.period = 0;
     CHECK(yau_open(&au, &d));
     if (yau_is_open(&au)) yau_close(&au);
+    /* 5 */
+    part5();
     if (g_failures) return 1;
     printf("audio_alsa_test: all checks passed\n");
     return 0;

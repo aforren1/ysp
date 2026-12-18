@@ -81,6 +81,20 @@
  *      refused, the screen and the reader stay, and the owner's close
  *      stops the reader. Skipped like part 11.
  *
+ *  14. The display used (v0.23.0), in the run of parts 1 to 4: the
+ *      fullscreen window's yscr_get_display() is SDL's primary, by id,
+ *      name and bounds; the describe line has sdl_display='<name>'(id=...);
+ *      yscr_find_display() finds it by name and bounds, and by each alone
+ *      where no other display has it (each X screen's displays start at
+ *      0,0, so with two X screens bounds alone name two), and
+ *      refuses a name no display has, listing the displays. Then, with
+ *      two X screens, in a child on ":0.1": a desc.display that SDL lists
+ *      on X screen 0 is refused before any window, the message naming
+ *      desc.x_display ":0.0" (SDL would put the window on screen 1 and
+ *      report screen 0's display); and, when no display SDL lists is on
+ *      X screen 1 (its output disconnected, as on this desktop with the
+ *      second monitor off), desc.display 0 is refused, the message saying so (before
+ *      v0.23.0 it opened on screen 1 with screen 0's mode and bounds).
  *   0. With no display (v0.18.0): on SIM, yscr_event_input_at() gives an
  *      SDL event the caller's time, and desc.keep_synthetic keeps a pen's
  *      mouse button, flagged YIN_SYNTHETIC; without it, it is dropped.
@@ -806,6 +820,110 @@ static void part10(const char* self) {
     CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
 }
 
+/* Part 14's child, on ":0.1": exit 0 when every check holds. */
+static int other_screen_child(void) {
+    static yscr_screen a;
+    yscr_desc d;
+    yscr__xo xo[YSCR__XO_MAX];
+    SDL_DisplayID* ids;
+    int n = 0, nx, def = -1, i, on1 = 0, fail = 0, tried = 0;
+    setenv("DISPLAY", ":0.1", 1);
+    if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) { fprintf(stderr, "other screen child: %s\n", SDL_GetError()); return 2; }
+    ids = SDL_GetDisplays(&n);
+    nx = yscr__xo_list(xo, &def);
+    printf("other screen child: SDL lists %d displays, the RandR walk %d, $DISPLAY's screen %d\n", n, nx, def);
+    if (nx != n || def != 1) fail |= 4;
+    for (i = 0; i < n && i < nx; i++) {
+        SDL_Rect r;
+        SDL_GetDisplayBounds(ids[i], &r);
+        printf("  %u '%s' at %d,%d %dx%d: X screen %d\n", (unsigned)ids[i], SDL_GetDisplayName(ids[i]), r.x, r.y, r.w,
+               r.h, xo[i].screen);
+        if (xo[i].screen == 1) on1++;
+    }
+    for (i = 0; i < n && i < nx && !tried; i++) {
+        if (xo[i].screen == 1) continue;
+        tried = 1;
+        memset(&d, 0, sizeof d);
+        d.backend = YSCR_BACKEND_GLX_OML;
+        d.x_display = ":0.1";
+        d.display = (uint32_t)ids[i];
+        if (yscr_open(&a, &d)) { fail |= 8; yscr_close(&a); }
+        else {
+            printf("  display %u: %s\n", (unsigned)ids[i], yscr_error(&a));
+            if (!strstr(yscr_error(&a), "desc.x_display \":0.0\"")) fail |= 16;
+        }
+    }
+    SDL_free(ids);
+    if (!on1) {
+        memset(&d, 0, sizeof d);
+        d.backend = YSCR_BACKEND_GLX_OML;
+        d.x_display = ":0.1";
+        if (yscr_open(&a, &d)) { fail |= 32; yscr_close(&a); }
+        else {
+            printf("  display 0: %s\n", yscr_error(&a));
+            if (!strstr(yscr_error(&a), "has no display SDL lists")) fail |= 64;
+        }
+    }
+    SDL_QuitSubSystem(SDL_INIT_VIDEO);
+    fflush(stdout);
+    return fail;
+}
+
+static void part14_child(const char* self) {
+    void* xc = yscr__x_load() ? yscr__x.connect(":0", NULL) : NULL;
+    int screens = 0, status = 0;
+    pid_t pid;
+    if (xc && yscr__xx_load()) {
+        yscr__xcb_screen_it it = yscr__xx.roots(yscr__xx.get_setup(xc));
+        for (; it.rem > 0; yscr__xx.screen_next(&it)) screens++;
+    }
+    if (xc) yscr__x.disconnect(xc);
+    if (screens < 2) { printf("other X screen: skipped (%d X screen)\n", screens); return; }
+    pid = fork();
+    if (pid == 0) { execl(self, self, "--other-screen-child", (char*)NULL); _exit(5); }
+    waitpid(pid, &status, 0);
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+}
+
+/* Part 14 on the open fullscreen screen: the display it is on. */
+static void part14(yscr_screen* scr, const char* line) {
+    yscr_display_info di, list[16], found;
+    char want[160], err[1024];
+    int32_t b[4];
+    int n = yscr_displays(list, 16), i, primary = -1;
+    yscr_get_display(scr, &di);
+    for (i = 0; i < n && i < 16; i++) if (list[i].primary) primary = i;
+    printf("display: %u '%s' at %d,%d %dx%d%s\n", (unsigned)di.id, di.name, (int)di.x, (int)di.y, (int)di.w, (int)di.h,
+           di.primary ? " (primary)" : "");
+    CHECK(primary >= 0);
+    if (primary < 0) return;
+    CHECK(di.id == list[primary].id && di.primary);
+    CHECK(!strcmp(di.name, list[primary].name));
+    CHECK(di.x == list[primary].x && di.y == list[primary].y && di.w == list[primary].w && di.h == list[primary].h);
+    snprintf(want, sizeof want, " sdl_display='%s'(id=%u,%d,%d,%dx%d) ", di.name, (unsigned)di.id, (int)di.x, (int)di.y,
+             (int)di.w, (int)di.h);
+    CHECK(strstr(line, want) != NULL);
+    CHECK(strstr(line, "window-on-other-display") == NULL);
+    b[0] = di.x; b[1] = di.y; b[2] = di.w; b[3] = di.h;
+    {   /* each X screen's displays start at 0,0: bounds alone can name two
+         * (this desktop with its second monitor on) */
+        int same_b = 0, same_n = 0;
+        for (i = 0; i < n && i < 16; i++) {
+            if (list[i].x == di.x && list[i].y == di.y && list[i].w == di.w && list[i].h == di.h) same_b++;
+            if (!strcmp(list[i].name, di.name)) same_n++;
+        }
+        printf("  displays %d, with its bounds %d, with its name %d\n", n, same_b, same_n);
+        if (same_b == 1) CHECK(yscr_find_display(NULL, b, &found, err, sizeof err) == YSCR_OK && found.id == di.id);
+        else CHECK(yscr_find_display(NULL, b, &found, err, sizeof err) == YSCR_ERR_ARG && strstr(err, "more than one") != NULL);
+        if (same_n == 1) CHECK(yscr_find_display(di.name, NULL, &found, err, sizeof err) == YSCR_OK && found.id == di.id);
+    }
+    CHECK(yscr_find_display(di.name, b, &found, err, sizeof err) == YSCR_OK && found.id == di.id);
+    CHECK(yscr_find_display("no such display", NULL, &found, err, sizeof err) == YSCR_ERR_ARG);
+    printf("  a name no display has: %s\n", err);
+    snprintf(want, sizeof want, "'%s' at %d,%d %dx%d", di.name, (int)di.x, (int)di.y, (int)di.w, (int)di.h);
+    CHECK(strstr(err, want) != NULL);
+}
+
 /* Part 8's child: open, report, hang. */
 static int panic_child(int fd) {
     static yscr_screen sc;
@@ -1037,6 +1155,7 @@ int main(int argc, char** argv) {
     const char* dsp = getenv("DISPLAY");
     if (argc == 3 && !strcmp(argv[1], "--panic-child")) return panic_child(atoi(argv[2]));
     if (argc == 2 && !strcmp(argv[1], "--screen1-child")) return screen1_child();
+    if (argc == 2 && !strcmp(argv[1], "--other-screen-child")) return other_screen_child();
     g_main_thread = pthread_self();
     part0();
     if (!dsp || !dsp[0]) {
@@ -1100,6 +1219,7 @@ int main(int argc, char** argv) {
     }
     yscr_describe(&scr, line, sizeof line);
     printf("%s\n", line);
+    part14(&scr, line);
     yscr_close(&scr);
 
     printf("run 1: %d records, observed %d, on plan %d, independent %d, tier 1 %d, on the clock %d\n",
@@ -1168,6 +1288,7 @@ int main(int argc, char** argv) {
     part8(argv[0]);
     part9();
     part10(argv[0]);
+    part14_child(argv[0]);
     part11();
     part12();
 

@@ -5187,6 +5187,12 @@ other X screen (1 vblank) and when it closed (2 vblanks). Between those,
 no drop. So start the operator program before the run.
 `test_screen_glx` part 10; mutants `glx-16` and `glx-17`, killed.
 
+v0.23.0: open() refuses a `desc.display` on another X screen than
+$DISPLAY's, before it makes the window, and the message names the
+`desc.x_display` for it. Before, the window opened on $DISPLAY's screen
+while SDL reported, and switched the mode of, the display asked for
+([The display a run used](#the-display-a-run-used-v0230)).
+
 ### vblank_mode=0
 
 Under `vblank_mode=0`, Mesa makes the swap interval 0, and Present then
@@ -5502,6 +5508,65 @@ record's `subframes_ns` read it (docs/bindings.md, ysp-vis).
 
 Not measured: any sub-frame's light. What a photodiode run must measure
 is in [dpx.md](dpx.md#what-a-propixx-and-a-photodiode-must-measure).
+
+## The display a run used (v0.23.0)
+
+An SDL display id holds for one process: SDL numbers the displays again
+each time its video starts. So a rig profile (ysp/rigfile.h 0.13.0,
+`monitor`) cannot keep an id, and a data file that keeps only the id
+asked for does not say which monitor ran. Before v0.23.0 the player
+always opened display 0, and nothing checked where the window went.
+
+| Change | Why |
+|---|---|
+| `yscr_find_display(name, bounds)` and `yscr_find_display_in(list, ...)`: the one display that has every field given (the name exactly, all four bounds) | A profile names a monitor by its name, its desktop bounds or both. No match, or more than one, is `YSCR_ERR_ARG`, and the message lists the displays. A near match (the name at other bounds) is refused, not taken: the operator corrects the file or the arrangement |
+| `yscr_get_display()` and the describe line's `sdl_display='<name>'(id=<id>,<x>,<y>,<w>x<h>)`, from `SDL_GetDisplayForWindow()` after the window is made | The data says which display ran, by a name and bounds that hold on the next run. The field is `sdl_display`, because the GLX presenter's `display=` already names the RandR output |
+| A fullscreen window on another display than the one asked for fails open(); a window (`desc.windowed`) there opens with `WARNING=window-on-other-display` | A fullscreen run on the wrong monitor has the wrong mode, grid and calibration. A window manager may place a window where it likes, and a windowed run is a development run |
+| GLX_OML: a `desc.display` on another X screen than $DISPLAY's is refused before the window, naming the `desc.x_display` for it | SDL 3 puts every window on $DISPLAY's screen (Two X screens). SDL does not say which X screen a display is on, so open() walks RandR in SDL's order (the default screen's primary output, then each screen's outputs that are not disconnected and have a CRTC) and uses the walk only when it gives SDL's list, display by display, by bounds. Without RandR, with `SDL_VIDEO_DISPLAY_PRIORITY` set, or when the walk differs, open() goes on as before |
+| GLX_OML: `desc.display` 0 is the first display on $DISPLAY's screen; with no display SDL lists on that screen, open() is refused | SDL's primary is the default screen's primary output. With that output disconnected (its CRTC still on), SDL listed only screen 0's display, and a window opened from `:0.1` went to screen 1 with screen 0's mode and bounds |
+
+`yscr_screen` grows from 26,536 to 26,672 bytes (x86-64, GCC 12.2): a
+`yscr_display_info` and a flag.
+
+Measured on the Linux desktop (two X screens, ZaphodHeads; SDL
+3.4.18), 2026-12-18:
+
+- Screen 1's monitor off (DisplayPort-5 reported disconnected, its CRTC
+  still on): SDL listed 1 display from `:0.1`, the RandR walk 1.
+  `desc.display` 0 from `:0.1` is refused ("X screen 1 ($DISPLAY :0.1)
+  has no display SDL lists"); `test_screen_glx` part 10, which opens on
+  `:0.1`, fails at that refusal, and failed on main before (its window
+  had screen 0's display).
+- Screen 1's monitor on: SDL listed 2 displays from each X screen, the
+  walk 2. Both are at 0,0 1920x1080, because each X screen's displays
+  start at 0,0, so the bounds alone name two and are refused. Asked for
+  screen 0's display from `:0.1`, open() refused with `desc.x_display
+  ":0.0"` in the message; part 10 passes.
+- The player with a rig profile that names screen 1's monitor, from
+  `:0.0`: refused before a data folder; with `DISPLAY=:0.1`, it ran on
+  that monitor, and session.json's `display` names it.
+
+### Tests
+
+`tests/adapt/screen_test.c`, `test_find_display()`: a match by name, by
+bounds and by both; a near match, no match, two matches and an empty
+query refused, each message with the displays; a short error buffer;
+`yscr_get_display()` on a closed screen and on NULL. The compile checks
+take the calls. `test_screen_glx` part 14: on the fullscreen screen,
+`yscr_get_display()` is SDL's primary by id, name and bounds, the
+describe line names it, and `yscr_find_display()` finds it (by bounds
+alone only where no other display has them); in a child on `:0.1`, a
+display on screen 0 is refused with `desc.x_display ":0.0"`, and with no
+display on screen 1, `desc.display` 0 is refused. Mutants `fd-01` to
+`fd-05` (5 of 5 killed) and `glx-40` to `glx-43` (4 of 4 killed).
+
+Not tested: a fullscreen window that lands on another display, and a
+window placed on another one (one window manager, no such placement
+here); the remap of `desc.display` 0 when $DISPLAY's screen has a
+display that SDL does not list first; the walk's skip of a disconnected
+output. A mutant that drops the skip (`oi[24] == 1`) survives with
+screen 1's monitor on, because no output is then disconnected with a
+CRTC; it was not run with the monitor off, and it is not in the list.
 
 ## Not measured
 

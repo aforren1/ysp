@@ -584,6 +584,90 @@ static PyObject* Profile_clear_view(PyObject* self, PyObject* Py_UNUSED(a)) {
     Py_RETURN_NONE;
 }
 
+static PyObject* Profile_set_audio(PyObject* self, PyObject* args, PyObject* kwds) {
+    static char* kw[] = { "device", NULL };
+    const char* dev;
+    char err[512];
+    int rc;
+    yrig_profile* p = rg_prof(self);
+    if (!p || !PyArg_ParseTupleAndKeywords(args, kwds, "s", kw, &dev)) return NULL;
+    /* "" would clear it in C; here clear_audio() says so */
+    if (!dev[0]) {
+        PyErr_SetString(PyExc_ValueError, "set_audio: the rig profile: audio.device: must be 1 to 255 bytes");
+        return NULL;
+    }
+    rc = yrig_set_audio(p, dev, err, sizeof err);
+    if (rc == YRIG_OK) Py_RETURN_NONE;
+    if (rc == YRIG_ERR_ARG || rc == YRIG_ERR_FORMAT) {
+        PyErr_Format(PyExc_ValueError, "set_audio: %s", err);
+        return NULL;
+    }
+    return rg_fail(rc, err);
+}
+
+static PyObject* Profile_clear_audio(PyObject* self, PyObject* Py_UNUSED(a)) {
+    yrig_profile* p = rg_prof(self);
+    if (!p) return NULL;
+    memset(&p->audio, 0, sizeof p->audio);
+    Py_RETURN_NONE;
+}
+
+static PyObject* Profile_set_monitor(PyObject* self, PyObject* args, PyObject* kwds) {
+    static char* kw[] = { "name", "bounds", NULL };
+    const char* name = NULL;
+    PyObject* bo = Py_None;
+    int32_t b[4];
+    char err[512];
+    int rc, k;
+    yrig_profile* p = rg_prof(self);
+    if (!p || !PyArg_ParseTupleAndKeywords(args, kwds, "|zO", kw, &name, &bo)) return NULL;
+    if (bo != Py_None) {
+        if (!PySequence_Check(bo) || PySequence_Size(bo) != 4) {
+            if (!PyErr_Occurred()) PyErr_SetString(PyExc_TypeError, "bounds: (x, y, w, h), four ints");
+            return NULL;
+        }
+        for (k = 0; k < 4; k++) {
+            PyObject* v = PySequence_GetItem(bo, k);
+            long x;
+            if (!v) return NULL;
+            /* an int, not a bool or a float: a pixel count */
+            if (!PyLong_Check(v) || PyBool_Check(v)) {
+                Py_DECREF(v);
+                PyErr_SetString(PyExc_TypeError, "bounds: (x, y, w, h), four ints");
+                return NULL;
+            }
+            x = PyLong_AsLong(v);
+            Py_DECREF(v);
+            if (x == -1 && PyErr_Occurred()) return NULL;
+            /* the file's range is the reader's; this keeps the value in an int32 first */
+            if (x < -2000000000L || x > 2000000000L) {
+                PyErr_Format(PyExc_ValueError, "set_monitor: bounds[%d] %ld is out of range", k, x);
+                return NULL;
+            }
+            b[k] = (int32_t)x;
+        }
+    }
+    if ((!name || !name[0]) && bo == Py_None) {
+        PyErr_SetString(PyExc_ValueError, "set_monitor: the rig profile: monitor: needs name, bounds or both "
+                                          "(clear_monitor() removes it)");
+        return NULL;
+    }
+    rc = yrig_set_monitor(p, name, bo != Py_None ? b : NULL, err, sizeof err);
+    if (rc == YRIG_OK) Py_RETURN_NONE;
+    if (rc == YRIG_ERR_ARG || rc == YRIG_ERR_FORMAT) {
+        PyErr_Format(PyExc_ValueError, "set_monitor: %s", err);
+        return NULL;
+    }
+    return rg_fail(rc, err);
+}
+
+static PyObject* Profile_clear_monitor(PyObject* self, PyObject* Py_UNUSED(a)) {
+    yrig_profile* p = rg_prof(self);
+    if (!p) return NULL;
+    memset(&p->monitor, 0, sizeof p->monitor);
+    Py_RETURN_NONE;
+}
+
 /* x, or (x, y), into xy. */
 static int rg_xy(PyObject* o, double xy[2], const char* what) {
     if (PyFloat_Check(o) || PyLong_Check(o)) {
@@ -932,6 +1016,31 @@ static PyObject* Profile_get_view(PyObject* self, void* c) {
                          "width_px", (int)p->view.width_px);
 }
 
+static PyObject* Profile_get_audio(PyObject* self, void* c) {
+    yrig_profile* p = rg_prof(self);
+    (void)c;
+    if (!p) return NULL;
+    if (!p->audio.set) Py_RETURN_NONE;
+    return Py_BuildValue("{s:s}", "device", p->audio.device);
+}
+
+static PyObject* Profile_get_monitor(PyObject* self, void* c) {
+    yrig_profile* p = rg_prof(self);
+    const yrig_monitor* m;
+    PyObject *name, *bounds;
+    (void)c;
+    if (!p) return NULL;
+    m = &p->monitor;
+    if (!m->set) Py_RETURN_NONE;
+    if (m->name[0]) name = PyUnicode_FromString(m->name);
+    else { name = Py_None; Py_INCREF(name); }
+    if (!name) return NULL;
+    if (m->has_bounds) bounds = Py_BuildValue("(iiii)", (int)m->x, (int)m->y, (int)m->w, (int)m->h);
+    else { bounds = Py_None; Py_INCREF(bounds); }
+    if (!bounds) { Py_DECREF(name); return NULL; }
+    return Py_BuildValue("{s:N,s:N}", "name", name, "bounds", bounds);
+}
+
 static PyObject* Profile_get_ppd(PyObject* self, void* c) {
     yrig_profile* p = rg_prof(self);
     (void)c;
@@ -959,6 +1068,11 @@ static PyGetSetDef Profile_getset[] = {
       "dict or None: onset_offset (seconds; yscr_desc.onset_offset_ns), onset_offset_ns, latency (the photodiode "
       "run, or None), calibration (a file name), calibration_sha256, calibration_check (a Check).", NULL },
     { "view", Profile_get_view, NULL, "dict or None: distance_mm, width_mm, width_px (VIEWING GEOMETRY).", NULL },
+    { "audio", Profile_get_audio, NULL,
+      "dict or None: device, the sound device the program plays to (ysp/audio.h's desc.device; OUTPUTS).", NULL },
+    { "monitor", Profile_get_monitor, NULL,
+      "dict or None: name (str or None) and bounds ((x, y, w, h) or None), the display the program opens "
+      "(ysp/screen.h's yscr_find_display(); OUTPUTS).", NULL },
     { "ppd", Profile_get_ppd, NULL, "Pixels per degree at the screen's center from view; 0 without one.", NULL },
     { "signals", Profile_get_signals, NULL,
       "dict {role: dict}: each signal role's adapter (an Adapter), units (Units), per_count (x, y), device "
@@ -1007,6 +1121,18 @@ static PyMethodDef Profile_methods[] = {
     { "set_view", (PyCFunction)(void (*)(void))Profile_set_view, METH_VARARGS | METH_KEYWORDS,
       "set_view($self, /, distance_mm, width_mm, width_px)\n--\n\nThe viewing geometry. It changes the hash." },
     { "clear_view", Profile_clear_view, METH_NOARGS, "clear_view($self, /)\n--\n\nNo viewing geometry." },
+    { "set_audio", (PyCFunction)(void (*)(void))Profile_set_audio, METH_VARARGS | METH_KEYWORDS,
+      "set_audio($self, /, device)\n--\n\n"
+      "The sound device the program plays to: an id or a part of a name only one device has (ysp/audio.h's "
+      "desc.device). Raises ValueError with the reader's message, and changes nothing, for a value the file "
+      "refuses. It changes the hash." },
+    { "clear_audio", Profile_clear_audio, METH_NOARGS, "clear_audio($self, /)\n--\n\nNo sound device: the OS's default." },
+    { "set_monitor", (PyCFunction)(void (*)(void))Profile_set_monitor, METH_VARARGS | METH_KEYWORDS,
+      "set_monitor($self, /, name=None, bounds=None)\n--\n\n"
+      "The display the program opens: its name as yscr_displays() gives it, its desktop bounds (x, y, w, h), or "
+      "both; every part given must match one display, and only one. Raises ValueError with the reader's message, "
+      "and changes nothing, for a value the file refuses or neither part. It changes the hash." },
+    { "clear_monitor", Profile_clear_monitor, METH_NOARGS, "clear_monitor($self, /)\n--\n\nNo display: the primary one." },
     { "set_signal", (PyCFunction)(void (*)(void))Profile_set_signal, METH_VARARGS | METH_KEYWORDS,
       "set_signal($self, /, role, units, per_count, device=ysp.rigfile.SignalDevice.ANY, bounds=None, late_s=None)\n--\n\n"
       "A raw mouse adapter for the signal role (added when new). units: a Units; per_count a number or (x, y); "

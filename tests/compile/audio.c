@@ -115,6 +115,14 @@ int main(void) {
     if (id <= 0) { yau_close(au); free(au); return 5; }
     rc = yau_wait(au, id, 2000000000LL, &r);
     if (rc != YAU_OK || r.tier != YAU_TIER_SIM) { yau_close(au); free(au); return 6; }
+    {   /* v0.10.0: the device's id (the null device has none) and its records' kinds */
+        yau_caps c;
+        yau_get_caps(au, &c);
+        if (sizeof c.id != 256 || c.id[sizeof c.id - 1] != 0 || YAU_EV_NAME != 13u || YAU_EV_CAP_NAME != 14u ||
+            YAU_EV_NAME_BYTES != 35) {
+            yau_close(au); free(au); return 19;
+        }
+    }
     {
         /* the same tone through a stream */
         static yau_stream st;

@@ -384,6 +384,9 @@ int main(int argc, char** argv) {
         "\"eye\": \"both\", \"role\": \"emu\", \"units\": \"device\"}, \"gaze\": {\"adapter\": \"eye\", \"eye\": \"left\", "
         "\"late_s\": 0.006, \"role\": \"eye\", \"units\": \"display_px\"}, \"hand\": {\"adapter\": \"raw_mouse\", "
         "\"per_count\": 0.25, \"units\": \"display_px\"}}, \"written\": \"2026-12-16T10:00:00Z\"}";
+    static const char profile13[] =   /* ysp/rigfile.h v0.13.0: the sound device and the display */
+        "{\"audio\": {\"device\": \":0,0\"}, \"format\": \"ysp-rig 1\", \"monitor\": {\"bounds\": [-1920, 0, 1920, 1080], "
+        "\"name\": \"MD-2402 24\\\"\"}, \"rig\": \"v13\", \"roles\": {}, \"written\": \"2026-12-18T10:00:00Z\"}";
     static const char bnd[] = "format ysp-in-bounds 1\ndate 2026-10-13T10:00:00Z\nn 398\nlo_s -0.000312000\nhi_s 0.001104000\n";
     static const char ons[] = "format ysp-display-onset 1\ndate 2026-10-13T10:05:00Z\nn 1180\np5_s 0.012010000\nmedian_s 0.012300000\n"
                               "p95_s 0.012610000\nmax_s 0.013000000\nonset_offset_s 0.012300000\n";
@@ -425,7 +428,8 @@ int main(int argc, char** argv) {
     put(argv[1], "profile12", 2, 0, profile12);
     /* eye: a box key, which an eye signal's role refuses */
     put_option(argv[1], "profile12_box", 1, profile12, "key", "serial:0403:6001:FT1:");
-    printf("json_fuzz: wrote %u seeds to %s\n", (unsigned)(2 * (sizeof docs / sizeof docs[0]) + 26), argv[1]);
+    put(argv[1], "profile13", 2, 0, profile13);
+    printf("json_fuzz: wrote %u seeds to %s\n", (unsigned)(2 * (sizeof docs / sizeof docs[0]) + 27), argv[1]);
     return 0;
 }
 #elif defined(YSP_FUZZ_REPLAY)

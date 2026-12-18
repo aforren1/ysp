@@ -254,6 +254,14 @@ int main(void) {
             char line[640];
             yau_capture_describe(&g_cap, line, sizeof line);
             CHECK(strstr(line, "backend=ALSA") != NULL);
+#if YAU_VERSION_MINOR >= 10
+            {   /* v0.10.0: the device's id and where the card came from */
+                char want[300];
+                snprintf(want, sizeof want, " id='%s' ", id);
+                CHECK(strstr(line, want) != NULL && strstr(line, "auto-card=") != NULL);
+                CHECK(strcmp(in.id, id) == 0);
+            }
+#endif
             if (held) CHECK(strstr(line, "sound-server-suspended") != NULL);
             else CHECK(strstr(line, "sound-server-suspended") == NULL);
         }

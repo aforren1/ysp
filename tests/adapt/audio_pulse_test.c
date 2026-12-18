@@ -80,6 +80,18 @@ int main(void) {
            c.fit_spread_ns / 1e3, (unsigned)c.xruns);
     CHECK(c.pos_source == YAU_POS_DEVICE);
     CHECK(strstr(line, "pulse:timing-info") != NULL);
+#if YAU_VERSION_MINOR >= 10
+    {   /* v0.10.0: the sink the stream went to, by its name, which is the
+         * server's default here (no desc.device) */
+        char sink[256] = { 0 };
+        FILE* f = popen("pactl get-default-sink 2>/dev/null", "r");
+        if (f) { if (!fgets(sink, sizeof sink, f)) sink[0] = 0; pclose(f); }
+        sink[strcspn(sink, "\r\n")] = 0;
+        printf("id '%s', the server's default sink '%s'\n", c.id, sink);
+        CHECK(c.id[0] != 0 && strstr(line, " id=''") == NULL);
+        if (sink[0]) CHECK(strcmp(c.id, sink) == 0);
+    }
+#endif
     CHECK(c.xruns == 0);
     CHECK(c.fit_spread_ns > 0 && c.fit_spread_ns < 20000);
     CHECK(fabs(c.drift_ppm) < 100);

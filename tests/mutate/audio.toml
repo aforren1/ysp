@@ -407,8 +407,8 @@ id = "alsa-10"
 name = "the default card's last device"
 test = "audio_alsa"
 why = "AUTO takes the default card's first playback device (here the analog output; the later ones are HDMI)."
-find = "        if (sscanf(id, \":%d,%d\", &c, &dv) == 2 && c == card && (best < 0 || dv < best)) {"
-replace = "        if (sscanf(id, \":%d,%d\", &c, &dv) == 2 && c == card && (best < 0 || dv > best)) {"
+find = "        if (best < 0 || dv < best) { best = dv; pick = &infos[i].id; }"
+replace = "        if (best < 0 || dv > best) { best = dv; pick = &infos[i].id; }"
 
 # v0.4.1: the Web Audio path's two rules in the core (BACKENDS, WEB).
 
@@ -1292,3 +1292,173 @@ find = '''        if (c->ok) {
             if (!c->have0) {'''
 replace = '''        if (1) {
             if (!c->have0) {'''
+
+# v0.10.0: AUTO's card on Linux and the device opened, by its id
+# (docs/audio.md, "AUTO's card (v0.10.0)"). The rule's order is checked on
+# its facts (part 5's yau__alsa_rule() calls) and end to end in child
+# processes with ALSA_CARD, ALSA_PCM_CARD, an alsa-lib configuration and
+# null sinks that carry alsa.card and alsa.device.
+
+[[mutant]]
+id = "alsa-35"
+name = "a PCM the kernel does not list taken"
+test = "audio_alsa"
+why = "miniaudio lists \":1,0\" for card 1's first HDMI hint; hw:1,0 does not open, and AUTO on that card would fail."
+find = "        if (sscanf(id, \":%d,%d\", &c, &dv) != 2 || c != card || !yau__alsa_has_pcm(c, dv, capture)) continue;"
+replace = "        if (sscanf(id, \":%d,%d\", &c, &dv) != 2 || c != card) continue;"
+
+[[mutant]]
+id = "alsa-36"
+name = "ALSA_CARD after the sound server's sink"
+test = "audio_alsa"
+why = "A variable the user set for this process comes first, as in alsa-lib's default PCM."
+find = "    if (env_card != -1) { *card = env_card; return YAU__CARD_ENV; }"
+replace = "    if (env_card != -1 && pulse_card < 0) { *card = env_card; return YAU__CARD_ENV; }"
+
+[[mutant]]
+id = "alsa-37"
+name = "the configuration's card before the sound server's sink"
+test = "audio_alsa"
+why = "With a server running, alsa-lib's default is the server, which plays to its default sink whatever defaults.pcm.card says."
+find = "    if (pulse_card >= 0) { *card = pulse_card; *dev = pulse_dev; return YAU__CARD_PULSE; }"
+replace = "    if (pulse_card >= 0 && conf_card < 0) { *card = pulse_card; *dev = pulse_dev; return YAU__CARD_PULSE; }"
+
+[[mutant]]
+id = "alsa-38"
+name = "the sink's device dropped"
+test = "audio_alsa"
+why = "The desktop plays to that device of the card (an HDMI output, not the analog one)."
+find = "    if (pulse_card >= 0) { *card = pulse_card; *dev = pulse_dev; return YAU__CARD_PULSE; }"
+replace = "    if (pulse_card >= 0) { *card = pulse_card; return YAU__CARD_PULSE; }"
+
+[[mutant]]
+id = "alsa-39"
+name = "a sink's monitor taken as the default input"
+test = "audio_alsa"
+why = "A monitor is not a capture device of its card; this desktop's default source is one."
+find = "        ok = yau__pac_wait(&p, &op, 1) && d.found && d.card >= 0 && d.monitor == 0xFFFFFFFFu;"
+replace = "        ok = yau__pac_wait(&p, &op, 1) && d.found && d.card >= 0;"
+
+[[mutant]]
+id = "alsa-40"
+name = "alsa-lib's configuration not read"
+test = "audio_alsa"
+why = "With no server, alsa-lib's default is defaults.pcm.card; card 0 would be another card than the one configured."
+find = "        conf_card = yau__alsa_conf_card(ctx->alsa.asoundSO);"
+replace = "        (void)0;"
+
+[[mutant]]
+id = "alsa-41"
+name = "a variable that names no card passed over"
+test = "audio_alsa"
+why = "A typo in ALSA_CARD would play to some card; the user asked for one."
+find = "        if (env_card < 0) {"
+replace = "        if (0) {"
+
+[[mutant]]
+id = "alsa-42"
+name = "ALSA_PCM_CARD not read"
+test = "audio_alsa"
+why = "alsa-lib's default PCM reads ALSA_PCM_CARD before ALSA_CARD."
+find = '''    const char* var = getenv("ALSA_PCM_CARD") && getenv("ALSA_PCM_CARD")[0] ? "ALSA_PCM_CARD" : "ALSA_CARD";'''
+replace = '''    const char* var = "ALSA_CARD";'''
+
+[[mutant]]
+id = "alsa-43"
+name = "the sound server not asked"
+test = "audio_alsa"
+why = "The desktop's default output on another card would be silenced while AUTO plays to card 0."
+find = "    } else if (!yau__pulse_default(capture, &pulse_card, &pulse_dev)) {"
+replace = "    } else if (1) {"
+
+[[mutant]]
+id = "alsa-44"
+name = "the device's name not looked up by its id"
+test = "audio_alsa"
+why = "miniaudio names an ALSA card's device \"Playback Device\"; the data would not say which."
+find = '''        yau__ma_id_str(ctx->backend, &infos[i].id, each, sizeof each);
+        if (strcmp(each, id) == 0) {'''
+replace = '''        yau__ma_id_str(ctx->backend, &infos[i].id, each, sizeof each);
+        if (0) {'''
+
+[[mutant]]
+id = "alsa-45"
+name = "the list marks ALSA's default, not AUTO's device"
+test = "audio_alsa"
+why = "A setup screen would show a device AUTO does not open."
+find = "        for (i = 0; i < n; i++) infos[i].isDefault = &infos[i].id == pick;"
+replace = "        (void)pick;"
+
+[[mutant]]
+id = "alsa-46"
+name = "the describe line without auto-card="
+test = "audio_alsa"
+why = "Where the card came from is what tells a wrong default from a wrong rule."
+find = '''    return snprintf(buf, cap, "%s%s%s%s", ma_get_backend_name(m->backend), m->card_from ? ",auto-card=" : "",
+                    yau__card_from(m->card_from), m->suspended ? ",sound-server-suspended" : "");
+}
+
+static const yau_device yau__ma_device = {'''
+replace = '''    return snprintf(buf, cap, "%s%s", ma_get_backend_name(m->backend),
+                    m->suspended ? ",sound-server-suspended" : "");
+}
+
+static const yau_device yau__ma_device = {'''
+
+[[mutant]]
+id = "pulse-16"
+name = "the stream's sink not read"
+test = "audio_pulse"
+why = "With no desc.device, miniaudio keeps no id; the stream says which sink it went to."
+find = "        if (sink) snprintf(id, id_cap, \"%s\", sink);"
+replace = "        (void)sink;"
+
+[[mutant]]
+id = "name-01"
+name = "the output's name and id records swapped"
+test = "audio"
+why = "u16[18] says which text a record holds; a reader would put the id in the name."
+find = "                n = yau__name_records(fld ? au->dcaps.id : au->dcaps.name, (uint16_t)fld, v, 8);"
+replace = "                n = yau__name_records(fld ? au->dcaps.id : au->dcaps.name, (uint16_t)!fld, v, 8);"
+
+[[mutant]]
+id = "name-02"
+name = "the input's name records not pushed"
+test = "audio"
+why = "The ring is the data's record of the input; its device would be missing."
+find = "                for (k = 0; k < n; k++) yau__cring(c, (uint16_t)YAU_EV_CAP_NAME, YAU__NOW(), c->desc.device_index, &v[k]);"
+replace = "                (void)k;"
+
+[[mutant]]
+id = "name-03"
+name = "every part numbered 0"
+test = "audio"
+why = "A reader joins the parts of a long id in order of u16[19]."
+find = "        out[k].u16[19] = (uint16_t)k;"
+replace = "        out[k].u16[19] = 0;"
+
+[[mutant]]
+id = "name-04"
+name = "a part of 36 bytes"
+test = "audio"
+why = "Byte 35 is the record's terminating 0; a full 36 would leave a part unterminated."
+find = "        size_t m = n - at < YAU_EV_NAME_BYTES ? n - at : YAU_EV_NAME_BYTES;"
+replace = "        size_t m = n - at < YAU_EV_NAME_BYTES + 1 ? n - at : YAU_EV_NAME_BYTES + 1;"
+
+[[mutant]]
+id = "name-05"
+name = "caps.id not copied"
+test = "audio"
+why = "yau_get_caps() is how a program records the device by its id."
+find = '''    memcpy(out->id, au->dcaps.id, sizeof out->id);
+    out->id[sizeof out->id - 1] = 0;'''
+replace = '''    out->id[0] = 0;'''
+
+[[mutant]]
+id = "name-06"
+name = "the input's id not copied"
+test = "audio"
+why = "yau_capture_get_info() is how a program records the input by its id."
+find = '''    memcpy(out->id, c->dcaps.id, sizeof out->id);
+    out->id[sizeof out->id - 1] = 0;'''
+replace = '''    out->id[0] = 0;'''

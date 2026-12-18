@@ -60,6 +60,18 @@
  *       edit the file for it.
  *   rigfile_profile --unsignal ROLE [--rig NAME | --file PATH] [--dir DIR]
  *       Removes the signal role ROLE.
+ *   rigfile_profile --audio DEVICE|null [--rig NAME | --file PATH] [--dir DIR]
+ *       Sets the sound device the program plays to (ysp/rigfile.h v0.13.0,
+ *       OUTPUTS): ysp/audio.h's desc.device, an id or a part of a name
+ *       that only one device has (yau_list_devices(); the describe line's
+ *       device= and id=). null removes it. The load's checks refuse a
+ *       value (1): 1 to 255 bytes, no control character.
+ *   rigfile_profile --monitor NAME|-|null [X,Y,W,H] [--rig NAME | --file PATH] [--dir DIR]
+ *       Sets the display the program opens (OUTPUTS): its name as
+ *       ysp/screen.h's yscr_displays() gives it ("-" for none), and its
+ *       desktop bounds in pixels. Every part given must match one display,
+ *       and only one. null removes it. Bounds that are not four integers
+ *       are a usage error (2); the load's checks refuse a value (1).
  *   --dir DIR is a rig folder other than the user's (yrig_dir()).
  *
  * Exit code 0 when the profile is valid and every file it names checks; 3
@@ -92,7 +104,9 @@ static void usage(void) {
                     "       rigfile_profile --view DISTANCE_MM WIDTH_MM WIDTH_PX [--rig NAME | --file PATH] [--dir DIR]\n"
                     "       rigfile_profile --signal ROLE UNITS PER_COUNT DEVICE [--rig NAME | --file PATH] [--dir DIR]\n"
                     "       rigfile_profile --eye-signal ROLE TRACKER EYE UNITS [--rig NAME | --file PATH] [--dir DIR]\n"
-                    "       rigfile_profile --unsignal ROLE [--rig NAME | --file PATH] [--dir DIR]\n");
+                    "       rigfile_profile --unsignal ROLE [--rig NAME | --file PATH] [--dir DIR]\n"
+                    "       rigfile_profile --audio DEVICE|null [--rig NAME | --file PATH] [--dir DIR]\n"
+                    "       rigfile_profile --monitor NAME|-|null [X,Y,W,H] [--rig NAME | --file PATH] [--dir DIR]\n");
 }
 
 static int list(const char* dir) {
@@ -226,6 +240,14 @@ static int show(const yrig_profile* p, const char* path) {
         if (s->late_ns >= 0) { secs(a, sizeof a, s->late_ns); printf(", late %s s", a); }
         printf("\n");
     }
+    if (p->audio.set) printf("audio: device \"%s\"\n", p->audio.device);
+    if (p->monitor.set) {
+        printf("monitor:");
+        if (p->monitor.name[0]) printf(" name \"%s\"", p->monitor.name);
+        if (p->monitor.has_bounds)
+            printf(" bounds %d,%d %dx%d", (int)p->monitor.x, (int)p->monitor.y, (int)p->monitor.w, (int)p->monitor.h);
+        printf("\n");
+    }
     for (i = 0; i < p->n_notes; i++) printf("note: %s\n", p->notes[i]);
     if (yrig_hash(p, hash) == YRIG_OK) printf("sha256 %s\n", hash);
     return bad ? 3 : 0;
@@ -243,6 +265,8 @@ int main(int argc, char** argv) {
     const char* sig[4] = { NULL, NULL, NULL, NULL };
     const char* esig[4] = { NULL, NULL, NULL, NULL };
     const char* unsig = NULL;
+    const char* audio = NULL;
+    const char* mon[2] = { NULL, NULL };
     int changes, i, do_list = 0, canonical = 0, rc;
     char dir[600], path[700], err[512];
     for (i = 1; i < argc; i++) {
@@ -267,9 +291,17 @@ int main(int argc, char** argv) {
             i += 4;
         }
         else if (strcmp(a, "--unsignal") == 0 && v) { unsig = v; i++; }
+        else if (strcmp(a, "--audio") == 0 && v) { audio = v; i++; }
+        else if (strcmp(a, "--monitor") == 0 && v) {
+            mon[0] = v;
+            i++;
+            /* bounds are optional; "-1920,0,..." starts with one '-', an option with two */
+            if (i + 1 < argc && strncmp(argv[i + 1], "--", 2) != 0) { mon[1] = argv[i + 1]; i++; }
+        }
         else { usage(); return 2; }
     }
-    changes = (bind[0] != NULL) + (opt[0] != NULL) + (pulse[0] != NULL) + (view[0] != NULL) + (sig[0] != NULL) + (esig[0] != NULL) + (unsig != NULL);
+    changes = (bind[0] != NULL) + (opt[0] != NULL) + (pulse[0] != NULL) + (view[0] != NULL) + (sig[0] != NULL) + (esig[0] != NULL) + (unsig != NULL) +
+              (audio != NULL) + (mon[0] != NULL);
     if ((name && file) || (new_rig && changes) || changes > 1 || (do_list && (file || new_rig || changes))) {
         usage();
         return 2;
@@ -418,6 +450,41 @@ int main(int argc, char** argv) {
         s->device = YRIG_DEVICE_ANY;
         snprintf(s->role, sizeof s->role, "%s", esig[1]);
         s->eye = eye;
+    }
+    if (audio) {
+        rc = yrig_set_audio(&g_p, strcmp(audio, "null") == 0 ? NULL : audio, err, sizeof err);
+        if (rc != YRIG_OK) {
+            fprintf(stderr, "rigfile_profile: --audio: %s\n", err);
+            return 1;
+        }
+    }
+    if (mon[0]) {
+        int32_t b[4];
+        const char* nm = strcmp(mon[0], "-") == 0 || strcmp(mon[0], "null") == 0 ? NULL : mon[0];
+        if (strcmp(mon[0], "null") == 0 && mon[1]) { usage(); return 2; }
+        if (mon[1]) {
+            const char* at = mon[1];
+            char* e;
+            int k;
+            for (k = 0; k < 4; k++) {
+                long x = strtol(at, &e, 10);
+                /* the load's range comes after; this only keeps a long's value in an int32 */
+                if (e == at || (k < 3 ? *e != ',' : *e != '\0') || x < -2000000000L || x > 2000000000L) {
+                    fprintf(stderr, "rigfile_profile: --monitor takes NAME (or - for none) and optional bounds X,Y,W,H, four integers\n");
+                    return 2;
+                }
+                b[k] = (int32_t)x;
+                at = e + 1;
+            }
+        } else if (!nm && strcmp(mon[0], "null") != 0) {
+            fprintf(stderr, "rigfile_profile: --monitor - needs bounds X,Y,W,H\n");
+            return 2;
+        }
+        rc = yrig_set_monitor(&g_p, nm, mon[1] ? b : NULL, err, sizeof err);
+        if (rc != YRIG_OK) {
+            fprintf(stderr, "rigfile_profile: --monitor: %s\n", err);
+            return 1;
+        }
     }
     if (unsig && !yrig_remove_signal(&g_p, unsig)) {
         fprintf(stderr, "rigfile_profile: the profile has no signal \"%s\"\n", unsig);

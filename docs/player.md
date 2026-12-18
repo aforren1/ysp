@@ -1,6 +1,10 @@
 # The player
 
-Status: v0.21.0, 2026-12-18 (0.21.0: a role of family `parallel` opens
+Status: v0.22.0, 2026-12-18 (0.22.0: the rig profile's `monitor` names
+the display the session opens on, and its `audio.device` the sound
+device; `session.json` names the display and the sound device used, see
+[The display and the sound device](#the-display-and-the-sound-device-0220);
+0.21.0: a role of family `parallel` opens
 its port through ysp/parallel.h on Windows and Linux; after an error that
 stops the session, the trackers close before the data set does, so the
 tracker's log keeps its RESTORE and last state rows, see
@@ -84,7 +88,10 @@ ysp_player PACK.ysppak --out DIR --seed 7 --field participant=1
    with the role's name.
 5. It opens the display that `YSCR_BACKEND_AUTO` picks (GLX_OML on X11),
    full screen, with the panic watchdog armed, and compiles the programs
-   into the user's program cache (ysp/gfx.h, PROGRAM CACHE).
+   into the user's program cache (ysp/gfx.h, PROGRAM CACHE). The
+   display is the rig profile's `monitor` (0.22.0), else the primary;
+   a pack with sounds opens the profile's `audio.device`, else the
+   default ([The display and the sound device](#the-display-and-the-sound-device-0220)).
 6. It shows 30 blank frames (about 0.5 s). If the definition sets
    `display.min_tier` and these frames are of a worse tier, the start stops
    here, before the data set folder exists.
@@ -676,9 +683,44 @@ differ:
 | `session.json` `devices` | `bound` (a family, `keyboard` or `none`), `key`, `port`, `ident`, `tier` (every bound role; an output's is 0, UNKNOWN), `min_tier` and `below_tier` where they apply, and `rule` (the output a device role's rule writes to). An eye tracker (0.16.0): `backend`, `lib`, `lib_path`, `rate_hz` (when known at the open), `units`, `pupil_unit`, `scene_w` and `scene_h` (scene units), `stream`; an EyeLink role (0.18.0): `edf_host_file`, or `edf_off` `true` when the rig profile turns the file off. A VPixx device: `video_period_s`, `pulse_s` | `bound` only (`sim` or the rig's family) |
 | `session.json` `display_onset_offset_s`, `display_onset_offset_check` (0.20.0) | `display_onset_offset_s` the rig profile's `display.onset_offset_s`, 0 without a profile or without its `display`. `display_onset_offset_check` the check of the photodiode run behind it (`none`, `ok`, `missing`, `changed`, `differs` or `not run`: ysp/rigfile.h's `yrig_check_name()`), when the profile has a `display`. See "The display's onset offset" below | The same fields when `--rig` names a profile; none without one |
 | `session.json` `device_ring_lost` (0.20.0) | The device records that the player's ring refused, from all devices. 0 tells you that every record reached its row | Not written |
+| `session.json` `display` (0.22.0) | The display the window is on: `name`, `bounds` (`[x, y, w, h]`, desktop pixels), `primary`, and `from_rig` (`true` when the rig profile's `monitor` chose it) | Not written |
+| `session.json` `audio_device` (0.22.0) | A pack with sounds: the device opened, `name` and `id` (the id `desc.device` takes, ysp/audio.h 0.10.0), and `from_rig` (`true` when the profile's `audio.device` chose it). The `audio` line also names both | `name` `virtual null`, `id` empty, `from_rig` `false` |
 | `session.json` | `rig_profile` (the file, or `null`), `allow_below_tier`, `gfx` (the program cache's hits), `view_distance_mm` and `view_width_mm` (deg units), `start_utc` (the time), `aborted` after Shift+Esc | `start_utc` fixed |
 | `frames.csv` phase columns | The CPU costs | Empty: they would differ between two runs |
 | `panic.json` | After a panic only | Never |
+
+### The display and the sound device (0.22.0)
+
+Before 0.22.0 the player opened display 0 (the primary) and AUTO's
+default sound device, and the data said neither by a name that holds on
+the next run. A rig with an operator monitor, or a sound interface
+beside the desktop's codec, could run on the wrong one.
+
+| Rig profile (ysp/rigfile.h 0.13.0) | What the player does |
+|---|---|
+| `"monitor": {"name": ..., "bounds": [x, y, w, h]}` (either or both) | `yscr_find_display()` gives the one display with every field given, and the screen opens on it. No display, or more than one, stops the start with the displays listed, before the data set folder exists. Each X screen's displays start at 0,0, so on a desktop with two X screens give the name |
+| `"audio": {"device": ...}` | The device's id (ALSA `:card,device`, a PulseAudio sink, a WASAPI endpoint id, a CoreAudio UID) or a part of its name that one device has, as `desc.device` takes it. A device that does not open stops the start, naming the profile's field |
+
+`--sim` uses neither. Set them with `rigfile_profile --monitor NAME
+[X,Y,W,H]` and `--audio DEVICE` (examples/rigfile/profile.c); the
+display list is in `yscr_find_display()`'s refusal, the sound devices in
+`yau_list_devices()`.
+
+On X11 (GLX_OML), the player opens DISPLAY's X screen. A monitor on
+another X screen is refused, and the message names the X display to
+use: run the player with `DISPLAY` set to it. Measured on the Linux
+desktop (two X screens, one monitor each), 2026-12-18: a profile that
+names screen 1's monitor was refused from `:0.0` before the data set
+folder existed, and ran on that monitor with `DISPLAY=:0.1`.
+
+Tests: `real_test.py --only refuse` (an X display): a monitor and a
+sound device the machine does not have, each refused by name before
+the data set folder; the display of a run without `monitor` named back
+by name and bounds, and `session.json` `display` with `from_rig`; a
+monitor on the other X screen refused, then run with `DISPLAY` set;
+`audio.device` `:0,0` with a sound pack, and `session.json`
+`audio_device` with its id. Not tested: a sound device's name part in
+the profile, and a profile on Windows or macOS.
 
 ### The display's onset offset (0.20.0)
 
