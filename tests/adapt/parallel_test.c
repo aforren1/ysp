@@ -5,11 +5,15 @@
  *         tests/adapt/parallel_test.c -lm -lpthread              (Linux)
  *
  * The desc fields each backend reads (v0.5.0): the rule on every platform,
- * and ypar_open()'s refusals, which come before any device is touched. No
- * check opens a real port, even with the rule broken: ppdev descs name a
- * missing device (the default one only where /dev/parport0 is absent),
- * Windows descs a DLL that cannot load, and DIRECT runs only for a user who
- * is not root. The trailing-edge deadline (v0.4.1) on every platform. On Windows a
+ * and ypar_open()'s refusals, which come before any device is touched. An
+ * empty desc's port (v0.6.0): the rule (a list in, a choice or a refusal
+ * out) on every platform; on Linux the list and the open through the
+ * header's seams, a folder of files standing in for /dev/parport<N> and
+ * /proc/sys/dev/parport. No check opens a real port, even with a rule
+ * broken: ppdev descs name a missing device or a stand-in file, an empty
+ * desc runs on the real system only where it has no port, Windows descs
+ * name a DLL that cannot load, and DIRECT runs only for a user who is not
+ * root. The trailing-edge deadline (v0.4.1) on every platform. On Windows a
  * handle opened by hand, with Out32 and Inp32 replaced by functions that
  * keep each write, runs ypar_pulse() and ypar_pulse_async() with no driver:
  * the test includes the implementation and fills the handle as
@@ -23,9 +27,11 @@
 #include "ysp/parallel.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #if !defined(_WIN32)
 #include <unistd.h>
+#include <sys/stat.h>
 #endif
 
 static int g_failures = 0;
@@ -114,11 +120,13 @@ static void test_check_desc(void) {
         CHECK(!ypar__check_desc(&p, b, &d));
         snprintf(want, sizeof want, "desc.exclusive: the %s backend", name);
         CHECK(starts(p.error, want));
-        /* zero: the base defaults to LPT1 */
+        /* zero: 0, for the open to take the only port listed (v0.6.0);
+         * it was LPT1 */
         memset(&p, 0, sizeof p); memset(&d, 0, sizeof d);
+        p.base_addr = 0xBEEF;
         d.dll_path = "C:\\rig\\inpoutx64.dll";   /* read by inpout, ignored by direct */
         CHECK(ypar__check_desc(&p, b, &d));
-        CHECK_I(p.base_addr, YPAR_LPT1);
+        CHECK_I(p.base_addr, 0);
         CHECK_I(p.error[0], 0);
         /* a base is taken as given */
         memset(&p, 0, sizeof p); memset(&d, 0, sizeof d);
@@ -132,6 +140,80 @@ static void test_check_desc(void) {
     d.base_addr = 1;
     CHECK(ypar__check_desc(&p, (ypar_backend)9, &d));
     printf("  each backend refuses the fields it does not read: ok\n");
+}
+
+static ypar_port_info info(const char* name, uint16_t base) {
+    ypar_port_info e;
+    memset(&e, 0, sizeof e);
+    snprintf(e.name, sizeof e.name, "%s", name);
+    e.base_addr = base;
+    return e;
+}
+
+/* v0.6.0: an empty desc's port is the only one listed. ppdev counts every
+ * entry, direct and inpout only those with a base. A list in, a choice or a
+ * refusal out, the same code on every platform. */
+static void test_pick(void) {
+    ypar_port p;
+    ypar_port_info v[YPAR__LIST_MAX];
+    int i;
+    memset(v, 0, sizeof v);
+    /* none */
+    memset(&p, 0, sizeof p);
+    CHECK_I(ypar__pick(&p, YPAR_BACKEND_PPDEV, v, 0, "/dev/parport"), -1);
+    CHECK(starts(p.error, "no parallel port listed: no /dev/parport<N> that this user can read and write"));
+    CHECK(has(p.error, "modprobe ppdev") && has(p.error, "group lp") && has(p.error, "give desc.device"));
+    memset(&p, 0, sizeof p);
+    CHECK_I(ypar__pick(&p, YPAR_BACKEND_DIRECT, v, 0, "/dev/parport"), -1);
+    CHECK(starts(p.error, "no parallel port listed: /proc/sys/dev/parport gives no I/O base"));
+    CHECK(has(p.error, "parport_pc") && has(p.error, "desc.base_addr (0x<BASE>, from /proc/ioports)"));
+    memset(&p, 0, sizeof p);
+    CHECK_I(ypar__pick(&p, YPAR_BACKEND_INPOUT, v, 0, NULL), -1);
+    CHECK(starts(p.error, "no parallel port listed: Windows lists no LPT port with an I/O base. Give desc.base_addr"));
+    CHECK(has(p.error, "Device Manager"));
+    /* one: taken, base or not on ppdev */
+    v[0] = info("/dev/parport1", 0);
+    memset(&p, 0, sizeof p);
+    CHECK_I(ypar__pick(&p, YPAR_BACKEND_PPDEV, v, 1, "/dev/parport"), 0);
+    CHECK_I(p.error[0], 0);
+    v[0] = info("parport0", 0xD010);
+    CHECK_I(ypar__pick(&p, YPAR_BACKEND_DIRECT, v, 1, NULL), 0);
+    v[0] = info("LPT1", 0x378);
+    CHECK_I(ypar__pick(&p, YPAR_BACKEND_INPOUT, v, 1, NULL), 0);
+    /* inpout: an LPT with no I/O base (a redirected printer) is listed and
+     * does not count, either side of the one with a base */
+    v[0] = info("LPT1", 0);
+    v[1] = info("LPT2", 0xD010);
+    CHECK_I(ypar__pick(&p, YPAR_BACKEND_INPOUT, v, 2, NULL), 1);
+    v[2] = info("LPT3", 0);
+    CHECK_I(ypar__pick(&p, YPAR_BACKEND_INPOUT, v, 3, NULL), 1);
+    memset(&p, 0, sizeof p);
+    v[1] = info("LPT2", 0);
+    CHECK_I(ypar__pick(&p, YPAR_BACKEND_INPOUT, v, 2, NULL), -1);
+    CHECK(starts(p.error, "no parallel port listed: Windows lists no LPT port with an I/O base; "
+                          "found LPT1 (no I/O base), LPT2 (no I/O base). Give desc.base_addr"));
+    /* several: each named with its base, and the field to give */
+    v[0] = info("/dev/parport0", 0x378);
+    v[1] = info("/dev/parport1", 0);
+    memset(&p, 0, sizeof p);
+    CHECK_I(ypar__pick(&p, YPAR_BACKEND_PPDEV, v, 2, "/dev/parport"), -1);
+    CHECK(starts(p.error, "2 parallel ports listed: /dev/parport0 (0x378), /dev/parport1 (base not known). "));
+    CHECK(has(p.error, "give desc.device"));
+    v[0] = info("LPT1", 0x378);
+    v[1] = info("LPT2", 0xD010);
+    v[2] = info("LPT3", 0);
+    memset(&p, 0, sizeof p);
+    CHECK_I(ypar__pick(&p, YPAR_BACKEND_INPOUT, v, 3, NULL), -1);
+    CHECK(starts(p.error, "2 parallel ports listed: LPT1 (0x378), LPT2 (0xD010), LPT3 (no I/O base). "));
+    CHECK(has(p.error, "give desc.base_addr"));
+    /* a list longer than the open keeps is several, even with one kept */
+    v[0] = info("LPT1", 0x378);
+    for (i = 1; i < YPAR__LIST_MAX; i++) v[i] = info("LPT9", 0);
+    memset(&p, 0, sizeof p);
+    CHECK_I(ypar__pick(&p, YPAR_BACKEND_INPOUT, v, YPAR__LIST_MAX, NULL), 0);
+    CHECK_I(ypar__pick(&p, YPAR_BACKEND_INPOUT, v, YPAR__LIST_MAX + 1, NULL), -1);
+    CHECK(starts(p.error, "2 parallel ports listed: LPT1 (0x378), LPT9"));
+    printf("  an empty desc takes the only port listed: ok\n");
 }
 
 /* ypar_open() itself: each refusal comes before the device. No desc here
@@ -167,6 +249,25 @@ static void open_reaches(const ypar_desc* d, const char* prefix, int line) {
 }
 #define OPEN_REACHES(d, prefix) open_reaches((d), (prefix), __LINE__)
 
+#if !defined(_WIN32)
+/* A real port, or a record of one, on this system. */
+static int system_has_port(void) {
+    char path[48];
+    int i;
+    if (access("/proc/sys/dev/parport", F_OK) == 0) {
+        for (i = 0; i < 16; i++) {
+            snprintf(path, sizeof path, "/proc/sys/dev/parport/parport%d", i);
+            if (access(path, F_OK) == 0) return 1;
+        }
+    }
+    for (i = 0; i < 16; i++) {
+        snprintf(path, sizeof path, "/dev/parport%d", i);
+        if (access(path, F_OK) == 0) return 1;
+    }
+    return 0;
+}
+#endif
+
 static void test_open_fields(void) {
     ypar_desc d;
 #if defined(_WIN32)
@@ -190,12 +291,27 @@ static void test_open_fields(void) {
     d.base_addr = 0x278;
     d.dll_path = no_dll;
     OPEN_REACHES(&d, "LoadLibrary C:\\ysp-test-no-such-dir\\inpoutx64.dll failed");
+    /* v0.6.0: no base, so the only LPT port Windows lists with one. A CI
+     * runner has none; a machine with one port reaches the DLL, which does
+     * not load, so nothing is written either way. */
+    {
+        ypar_port_info v[YPAR__LIST_MAX];
+        int n = ypar_list_ports(v, YPAR__LIST_MAX), i, k = 0;
+        for (i = 0; i < n && i < YPAR__LIST_MAX; i++) k += v[i].base_addr != 0;
+        if (n > YPAR__LIST_MAX) k = 2;
+        printf("  Windows lists %d LPT port(s), %d with an I/O base\n", n, k);
+        memset(&d, 0, sizeof d);
+        d.dll_path = no_dll;
+        if (k == 1) OPEN_REACHES(&d, "LoadLibrary C:\\ysp-test-no-such-dir\\inpoutx64.dll failed");
+        else if (k == 0) OPEN_FAILS(&d, "no parallel port listed: Windows lists no LPT port with an I/O base");
+        else OPEN_FAILS(&d, "parallel ports listed: ");
+    }
 #else
     /* A unit test must not open a real port: PPCLAIM blocks while another
      * process (the player) holds it, and an open port gets driven. Where
-     * /dev/parport0 exists, the checks that reach it, or would if the rule
+     * this system has a port, the checks that would reach it, if a rule
      * broke, are skipped. The others name a device that does not exist. */
-    const int real_port = access("/dev/parport0", F_OK) == 0;
+    const int real_port = system_has_port();
     /* the default backend is ppdev: a base used to open /dev/parport0 */
     memset(&d, 0, sizeof d);
     d.base_addr = 0x378;
@@ -207,12 +323,13 @@ static void test_open_fields(void) {
         memset(&d, 0, sizeof d);
         d.base_addr = 0x378;
         OPEN_FAILS(&d, "desc.base_addr 0x378: the ppdev backend");
-        /* zero fields: the default device */
-        OPEN_REACHES(NULL, "open(/dev/parport0): ");
+        /* zero fields: the only port listed, and this system has none
+         * (v0.6.0; it was /dev/parport0) */
+        OPEN_FAILS(NULL, "no parallel port listed: no /dev/parport<N> that this user can ");
         memset(&d, 0, sizeof d);
-        OPEN_REACHES(&d, "open(/dev/parport0): ");
+        OPEN_FAILS(&d, "no parallel port listed: no /dev/parport<N> that this user can ");
     } else {
-        printf("  SKIP 3 checks: /dev/parport0 exists, and a unit test does not open a real port\n");
+        printf("  SKIP 3 checks: this system has a parallel port, and a unit test does not open a real port\n");
     }
     /* zero fields but the device: the one named */
     memset(&d, 0, sizeof d);
@@ -234,10 +351,10 @@ static void test_open_fields(void) {
         d.backend = YPAR_BACKEND_DIRECT;
         d.exclusive = true;
         OPEN_FAILS(&d, "desc.exclusive: the direct backend");
-        /* zero fields: LPT1, which this user may not touch */
+        /* zero fields: the only base /proc lists (v0.6.0; it was 0x378) */
         memset(&d, 0, sizeof d);
         d.backend = YPAR_BACKEND_DIRECT;
-        OPEN_FAILS(&d, "I/O permission for base 0x378: ");
+        if (!real_port) OPEN_FAILS(&d, "no parallel port listed: /proc/sys/dev/parport gives no I/O base");
         d.base_addr = 0x278;
         OPEN_FAILS(&d, "I/O permission for base 0x278: ");
     } else {
@@ -247,6 +364,175 @@ static void test_open_fields(void) {
 #endif
     printf("  ypar_open() refuses them before the device: ok\n");
 }
+
+#if !defined(_WIN32)
+
+static char g_dir[64];
+
+/* A stand-in file at g_dir/rel with text, or removed when text is NULL. */
+static void put(const char* rel, const char* text) {
+    char path[160];
+    FILE* f;
+    snprintf(path, sizeof path, "%s/%s", g_dir, rel);
+    if (!text) { remove(path); return; }
+    f = fopen(path, "w");
+    if (f) { fputs(text, f); fclose(f); }
+}
+static void mk(const char* rel) {
+    char path[160];
+    snprintf(path, sizeof path, "%s/%s", g_dir, rel);
+    (void)mkdir(path, 0700);
+}
+static void rm(const char* rel) {
+    char path[160];
+    snprintf(path, sizeof path, "%s/%s", g_dir, rel);
+    (void)rmdir(path);
+}
+
+/* The list and an empty desc on Linux (v0.6.0), through the header's seams:
+ * <dir>/dev/parport<N> stand in for the ppdev nodes (regular files, so an
+ * open reaches PPCLAIM and fails there with ENOTTY), and
+ * <dir>/proc/parport<N>/base-addr for parport_pc's records. An empty desc
+ * opens only where the system has no port: with the seams ignored (a
+ * broken header) it would reach a real one. */
+static void test_seams(void) {
+    const int may_open = !system_has_port();
+    static char dev[80], proc[80], p2[96], p5[96];
+    const char* tmp = getenv("TMPDIR");
+    const char* const dev0 = ypar__dev_prefix;
+    const char* const proc0 = ypar__proc_prefix;
+    ypar_port_info v[4];
+    ypar_port p;
+    ypar_desc d;
+    char want[256];
+    if (!tmp || !tmp[0] || strlen(tmp) > 36) tmp = "/tmp";
+    snprintf(g_dir, sizeof g_dir, "%s/ypar-test-XXXXXX", tmp);
+    if (!mkdtemp(g_dir)) {
+        printf("  SKIP the list's checks: no folder in %s\n", tmp);
+        return;
+    }
+    mk("dev");
+    mk("proc");
+    snprintf(dev, sizeof dev, "%s/dev/parport", g_dir);
+    snprintf(proc, sizeof proc, "%s/proc/parport", g_dir);
+    snprintf(p2, sizeof p2, "%s2", dev);
+    snprintf(p5, sizeof p5, "%s5", dev);
+    ypar__dev_prefix = dev;
+    ypar__proc_prefix = proc;
+
+    /* none: the message names the nodes and what to check */
+    CHECK_I(ypar_list_ports(v, 4), 0);
+    if (may_open) {
+        memset(&p, 0, sizeof p);
+        CHECK(!ypar_open(&p, NULL));
+        snprintf(want, sizeof want, "no parallel port listed: no %.40s<N> that this user can read and write", dev);
+        CHECK(starts(p.error, want) && has(p.error, "group lp"));
+    }
+
+    /* one, with parport_pc's base (decimal, then the ECP base) */
+    put("dev/parport2", "");
+    mk("proc/parport2");
+    put("proc/parport2/base-addr", "888\t1912\n");
+    CHECK_I(ypar_list_ports(NULL, 0), 1);
+    memset(v, 0, sizeof v);
+    CHECK_I(ypar_list_ports(v, 4), 1);
+    CHECK(strcmp(v[0].name, p2) == 0 && v[0].backend == YPAR_BACKEND_PPDEV);
+    CHECK_I(v[0].base_addr, 0x378);
+    /* an empty desc opens it: the stand-in fails at PPCLAIM, and the
+     * handle names what it opened */
+    if (may_open) {
+        memset(&p, 0, sizeof p);
+        CHECK(!ypar_open(&p, NULL));
+        snprintf(want, sizeof want, "PPCLAIM(%s): ", p2);
+        CHECK(starts(p.error, want));
+        CHECK(strcmp(p.name, p2) == 0);
+        CHECK_I(p.base_addr, 0x378);
+    }
+    /* records that give no base */
+    put("proc/parport2/base-addr", "x");
+    CHECK(ypar_list_ports(v, 4) == 1 && v[0].base_addr == 0);
+    put("proc/parport2/base-addr", "0\t0\n");
+    CHECK(ypar_list_ports(v, 4) == 1 && v[0].base_addr == 0);
+    put("proc/parport2/base-addr", "65533\n");
+    CHECK(ypar_list_ports(v, 4) == 1 && v[0].base_addr == 0);
+    put("proc/parport2/base-addr", "888\t1912\n");
+
+    /* two: refused, each named with its base */
+    put("dev/parport5", "");
+    mk("proc/parport5");
+    put("proc/parport5/base-addr", "53264\t53248\n");
+    CHECK_I(ypar_list_ports(v, 4), 2);
+    CHECK(strcmp(v[1].name, p5) == 0 && v[1].base_addr == 0xD010);
+    CHECK_I(ypar_list_ports(v, 1), 2);   /* counted past max */
+    if (may_open) {
+        memset(&p, 0, sizeof p);
+        CHECK(!ypar_open(&p, NULL));
+        snprintf(want, sizeof want, "2 parallel ports listed: %s (0x378), %s (0xD010). ", p2, p5);
+        CHECK(starts(p.error, want) && has(p.error, "give desc.device"));
+        CHECK_I(p.name[0], 0);
+    }
+    /* a device named opens as in v0.5.0, with no list; /proc gives its base */
+    memset(&p, 0, sizeof p);
+    memset(&d, 0, sizeof d);
+    d.device = p5;
+    CHECK(!ypar_open(&p, &d));
+    snprintf(want, sizeof want, "PPCLAIM(%s): ", p5);
+    CHECK(starts(p.error, want));
+    CHECK(strcmp(p.name, p5) == 0);
+    CHECK_I(p.base_addr, 0xD010);
+    if (geteuid() != 0) {
+        char path[160];
+        /* a node this user cannot write is not listed, so the other one is
+         * the only one */
+        snprintf(path, sizeof path, "%s", p5);
+        CHECK(chmod(path, 0400) == 0);
+        CHECK_I(ypar_list_ports(v, 4), 1);
+        if (may_open) {
+            memset(&p, 0, sizeof p);
+            CHECK(!ypar_open(&p, NULL));
+            snprintf(want, sizeof want, "PPCLAIM(%s): ", p2);
+            CHECK(starts(p.error, want));
+        }
+        (void)chmod(path, 0600);
+#if defined(YPAR__HAVE_IOPORT)
+        /* direct: the bases parport_pc found, whatever the nodes */
+        memset(&d, 0, sizeof d);
+        d.backend = YPAR_BACKEND_DIRECT;
+        memset(&p, 0, sizeof p);
+        CHECK(!ypar_open(&p, &d));
+        CHECK(starts(p.error, "2 parallel ports listed: parport2 (0x378), parport5 (0xD010). "));
+        CHECK(has(p.error, "give desc.base_addr"));
+        /* a base named: no list, as in v0.5.0 */
+        d.base_addr = 0x278;
+        OPEN_FAILS(&d, "I/O permission for base 0x278: ");
+        d.base_addr = 0;
+        put("dev/parport2", NULL);
+        put("dev/parport5", NULL);
+        put("proc/parport2/base-addr", NULL);
+        CHECK_I(ypar__proc_list(v, 4), 1);
+        OPEN_FAILS(&d, "I/O permission for base 0xD010: ");   /* this user may not */
+        put("proc/parport5/base-addr", NULL);
+        OPEN_FAILS(&d, "no parallel port listed: /proc/sys/dev/parport gives no I/O base");
+#endif
+    } else {
+        printf("  SKIP the unwritable node and direct: root may write anything\n");
+    }
+    if (!may_open) printf("  SKIP 5 empty-desc opens: this system has a parallel port, and a unit test does not open a real port\n");
+    put("dev/parport2", NULL);
+    put("dev/parport5", NULL);
+    put("proc/parport2/base-addr", NULL);
+    put("proc/parport5/base-addr", NULL);
+    rm("proc/parport2");
+    rm("proc/parport5");
+    rm("proc");
+    rm("dev");
+    (void)rmdir(g_dir);
+    ypar__dev_prefix = dev0;
+    ypar__proc_prefix = proc0;
+    printf("  Linux: the list's bases, and an empty desc on stand-in ports: ok\n");
+}
+
+#endif
 
 #if defined(_WIN32)
 
@@ -319,7 +605,11 @@ int main(void) {
     printf("ysp_parallel %s\n", YPAR_VERSION_STRING);
     test_off_at();
     test_check_desc();
+    test_pick();
     test_open_fields();
+#if !defined(_WIN32)
+    test_seams();
+#endif
 #if defined(_WIN32)
     test_pulses();
 #else

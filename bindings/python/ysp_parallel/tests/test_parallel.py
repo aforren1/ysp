@@ -81,15 +81,27 @@ def test_sched_in_seconds():
 
 
 def test_open_without_a_port():
-    # No parallel port on a CI runner or on most machines. With one present
-    # the open succeeds, and the effective reservation reads back in seconds.
-    try:
-        port = ypar.Port(rt_runtime=0.0005, rt_deadline=0.002, rt_period=0.002)
-    except ypar.Error:
-        return
-    with port:
-        s = port.sched
-        assert 0 < s["runtime"] <= s["deadline"] <= s["period"] < 1
+    # Port() with no device and no base opens the only port the system
+    # lists (ysp/parallel.h v0.6.0; before, /dev/parport0 or 0x378). A unit
+    # test must not open a real port, so this runs only where the list is
+    # empty (a CI runner, most machines): the refusal says what to check.
+    if ypar.list_ports():
+        pytest.skip("this system lists a parallel port, and a unit test does not open a real port")
+    if WIN:
+        want = r"^no parallel port listed: Windows lists no LPT port with an I/O base.*desc\.base_addr"
+    else:
+        want = r"^no parallel port listed: no /dev/parport<N> that this user can read and write.*group lp"
+    with pytest.raises(ypar.Error, match=want):
+        ypar.Port(rt_runtime=0.0005, rt_deadline=0.002, rt_period=0.002)
+
+
+def test_what_was_opened():
+    # v0.6.0: name and base_addr say which port a Port drives; "" and 0
+    # before an open
+    p = unopened()
+    assert p.name == "" and p.base_addr == 0
+    for info in ypar.list_ports():
+        assert isinstance(info["name"], str) and isinstance(info["base_addr"], int)
 
 
 # A field the backend does not read raises before any device is touched

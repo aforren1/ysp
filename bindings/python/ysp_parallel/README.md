@@ -59,10 +59,11 @@ The wheel carries the type stub `ysp-stubs/parallel.pyi` (docs/bindings.md,
 import ysp.parallel as ypar
 
 for info in ypar.list_ports():            # enumerate without opening
-    print(info)                         # {'name': '/dev/parport0', 'backend': <Backend.PPDEV: 1>, 'base_addr': 0}
+    print(info)                         # {'name': '/dev/parport0', 'backend': <Backend.PPDEV: 1>, 'base_addr': 888}
 
-# Defaults: ppdev /dev/parport0 (Linux), inpout @ LPT1 (Windows).
+# No device and no base: the only port listed (ppdev on Linux, inpout on Windows).
 with ypar.Port() as port:                 # or ypar.Port(device="/dev/parport1")
+    print(port.name, hex(port.base_addr))  # what was opened
     port.write_data(0x55)               # latch a trigger byte
     port.pulse(0x55, width=0.002)       # blocking: 0x55 for 2 ms, then 0
     port.pulse_async(0x55, width=0.002) # returns immediately; worker drops it
@@ -84,8 +85,16 @@ path), DIRECT and INPOUT take `base_addr` (an I/O base). Since 0.5.0,
 for `exclusive` on a backend other than PPDEV. Before, it dropped the field
 and opened the default port. So on Linux, `Port(base_addr=0x378)` raises:
 give `backend=ypar.Backend.DIRECT` too. On Windows, a `list_ports()` name
-such as `"LPT2"` is for display only: give the base from Device Manager.
-A PPDEV port's `base_addr` is 0.
+such as `"LPT2"` is for display only: give its `base_addr`.
+
+`Port()` with no `device` and no `base_addr` opens the only port that the
+system lists (0.6.0): PPDEV the devices of `list_ports()`, DIRECT the
+bases in `/proc/sys/dev/parport`, INPOUT the LPT ports Windows lists with
+an I/O base. With none or several, it raises `ypar.Error`, and the message
+names each port found with its base. Before 0.6.0 it opened
+`/dev/parport0` or wrote to 0x378. `port.name` and `port.base_addr` say
+what was opened (`""` and 0 when not known); a PPDEV port's `base_addr` is
+the one `/proc/sys/dev/parport` gives its device.
 
 ## Enums
 
@@ -182,7 +191,7 @@ See DIRECT IS PER-THREAD in [ysp/parallel.h](../../../include/ysp/parallel.h).
 | `port.pulse_async(value, width)` | non-blocking pulse via the RT worker thread |
 | `port.read_status() -> Status` / `port.get_status_bit(mask: Status) -> bool` | status register |
 | `port.read_control() -> Control` / `port.write_control(value: Control)` / `port.set_control_bit(mask: Control, on)` | control register |
-| `port.close()`, `port.is_open`, `port.base_addr`, `port.backend`, `port.sched`, `port.async_policy` | lifecycle / info; `sched` is the worker's effective `{runtime, deadline, period}` in seconds; `async_policy` is the policy the worker obtained (a `ysp.rt.Policy`), log it with timing data |
+| `port.close()`, `port.is_open`, `port.name`, `port.base_addr`, `port.backend`, `port.sched`, `port.async_policy` | lifecycle / info; `name` and `base_addr` are what was opened; `sched` is the worker's effective `{runtime, deadline, period}` in seconds; `async_policy` is the policy the worker obtained (a `ysp.rt.Policy`), log it with timing data |
 
 Errors raise `ypar.Error`. Constants: `LPT1/2/3`,
 `DEFAULT_RT_{RUNTIME,DEADLINE,PERIOD}` (seconds). `Port` is a
@@ -190,7 +199,13 @@ context manager (`with ypar.Port() as port:`).
 
 ## Version
 
-`ysp-parallel` 0.5.0 is `ysp/parallel.h` v0.5.0, without a fourth number.
+`ysp-parallel` 0.6.0 is `ysp/parallel.h` v0.6.0. `Port()` with no device
+and no base opens the only port listed and raises with none or several
+(0.5.0 opened `/dev/parport0` or 0x378), so a call that opened before can
+now raise. New `port.name`; `list_ports()` gives the bases it can find.
+The Windows lookup of a base has not run on a machine with a port.
+
+0.5.0 was `ysp/parallel.h` v0.5.0, without a fourth number.
 `Port()` raises `ypar.Error` for a field the backend does not read:
 `base_addr` with PPDEV, `device` or `exclusive` with DIRECT or INPOUT.
 0.4.1.3 dropped the field and opened the default port, so a call that

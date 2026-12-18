@@ -1,5 +1,7 @@
-# ysp/parallel.h mutants: the trailing edge's deadline (v0.4.1) and the
-# desc fields each backend reads (v0.5.0). The test runs ypar_pulse() and
+# ysp/parallel.h mutants: the trailing edge's deadline (v0.4.1), the
+# desc fields each backend reads (v0.5.0) and an empty desc's port, the
+# only one listed (v0.6.0; on Linux through the header's seams, stand-in
+# files for /dev/parport<N> and /proc/sys/dev/parport). The test runs ypar_pulse() and
 # ypar_pulse_async() on a handle with stand-in Out32 and Inp32 functions,
 # which needs Windows, so the ovf-03 and ovf-04 mutants run there only; the
 # field rule and the Linux ypar_open() refusals run anywhere, without a
@@ -95,11 +97,13 @@ replace = '''        p->base_addr = YPAR_LPT1;
 
 [[mutant]]
 id = "fld-06"
-name = "a zero base stays zero on direct and inpout"
+name = "a zero base is LPT1 on direct and inpout"
 test = "parallel"
-why = "Zero fields keep their defaults: base 0 is LPT1."
-find = '''    p->base_addr = d->base_addr ? d->base_addr : YPAR_LPT1;'''
-replace = '''    p->base_addr = d->base_addr;'''
+why = "v0.6.0: base 0 means the only port listed; the v0.5.0 default 0x378 was a guess."
+find = '''    p->base_addr = d->base_addr;
+    return true;'''
+replace = '''    p->base_addr = d->base_addr ? d->base_addr : YPAR_LPT1;
+    return true;'''
 
 [[mutant]]
 id = "fld-07"
@@ -130,3 +134,135 @@ replace = '''        ypar__set_error(p, "only the inpout backend is available on
         return false;
     }
     p->base_addr = d.base_addr ? d.base_addr : YPAR_LPT1;'''
+
+[[mutant]]
+id = "lst-01"
+name = "an empty ppdev desc opens /dev/parport0"
+test = "parallel"
+platform = "linux"
+why = "v0.5.0's guess: a rig whose port is /dev/parport1, or that has none, got an open of a port that is not its."
+find = '''        const char* path = d.device;
+        if (!path) {'''
+replace = '''        const char* path = d.device ? d.device : "/dev/parport0";
+        if (!path) {'''
+
+[[mutant]]
+id = "lst-02"
+name = "an empty direct desc writes to 0x378"
+test = "parallel"
+platform = "linux"
+why = "As root, raw port I/O at a guessed base writes to whatever device owns it."
+find = '''        if (!p->base_addr) {
+            /* Not 0x378'''
+replace = '''        if (!p->base_addr) p->base_addr = YPAR_LPT1;
+        if (!p->base_addr) {
+            /* Not 0x378'''
+
+[[mutant]]
+id = "lst-03"
+name = "the first of several ports taken"
+test = "parallel"
+why = "With two ports, the triggers must go to the one the rig names; the first one listed may be the other."
+find = '''    if (k == 1) return pick;'''
+replace = '''    if (k >= 1) return pick;'''
+
+[[mutant]]
+id = "lst-04"
+name = "an LPT with no I/O base counts on inpout"
+test = "parallel"
+why = "A redirected printer has a name and no base: InpOut cannot drive it, and the real port beside it would count as one of two."
+find = '''        if (b == YPAR_BACKEND_PPDEV || v[i].base_addr) { k++; pick = i; }'''
+replace = '''        if (1) { k++; pick = i; }'''
+
+[[mutant]]
+id = "lst-05"
+name = "a ppdev node counts only with a base"
+test = "parallel"
+why = "ppdev opens the device; without parport_pc's record the base is unknown, and the node still opens."
+find = '''        if (b == YPAR_BACKEND_PPDEV || v[i].base_addr) { k++; pick = i; }'''
+replace = '''        if (v[i].base_addr) { k++; pick = i; }'''
+
+[[mutant]]
+id = "lst-06"
+name = "the ports past the kept ones not counted"
+test = "parallel"
+why = "A list longer than the open keeps is several, even when one kept entry has a base."
+find = '''    if (n > m) k += n - m;
+'''
+replace = ""
+
+[[mutant]]
+id = "lst-07"
+name = "no ppdev port: no hint"
+test = "parallel"
+why = "An empty list most often means ppdev is not loaded or the user is not in lp; 'none' alone does not say what to do."
+find = '''"Is ppdev loaded (modprobe ppdev), and is the user in group lp? Else give "'''
+replace = '''"Give "'''
+
+[[mutant]]
+id = "lst-08"
+name = "/proc's base read as hex"
+test = "parallel"
+platform = "linux"
+why = "parport_pc writes base-addr in decimal: 888 is 0x378."
+find = '''    v = strtoul(buf, &end, 10);'''
+replace = '''    v = strtoul(buf, &end, 16);'''
+
+[[mutant]]
+id = "lst-09"
+name = "a base past 0xFFFC taken"
+test = "parallel"
+platform = "linux"
+why = "The 3 registers of a base above 0xFFFC pass the end of the I/O space."
+find = '''    if (end == buf || v == 0 || v > 0xFFFCu) return 0;'''
+replace = '''    if (end == buf || v == 0 || v > 0xFFFFu) return 0;'''
+
+[[mutant]]
+id = "lst-10"
+name = "the Linux list gives no base"
+test = "parallel"
+platform = "linux"
+why = "v0.5.0's list: two ports were two names, with nothing to tell the card from the onboard port."
+find = '''            e->base_addr = ypar__proc_base(i);'''
+replace = '''            e->base_addr = 0;'''
+
+[[mutant]]
+id = "lst-11"
+name = "a named device's base not looked up"
+test = "parallel"
+platform = "linux"
+why = "The handle records the base of the device it opened when /proc gives one."
+find = '''            p->base_addr = ypar__dev_base(path);'''
+replace = '''            p->base_addr = 0;'''
+
+[[mutant]]
+id = "lst-12"
+name = "the handle does not name the chosen device"
+test = "parallel"
+platform = "linux"
+why = "The open uses the handle's copy of the name, and a log needs to say which port an empty desc opened."
+find = '''            snprintf(p->name, sizeof p->name, "%s", v[i].name);
+            p->base_addr = v[i].base_addr;
+            path = p->name;'''
+replace = '''            p->base_addr = v[i].base_addr;
+            path = p->name;'''
+
+[[mutant]]
+id = "lst-13"
+name = "a node this user cannot write listed"
+test = "parallel"
+platform = "linux"
+why = "A node the user cannot open would be the only one listed and fail with EACCES, though another port could open."
+find = '''        if (access(path, R_OK | W_OK) != 0) continue;'''
+replace = '''        if (access(path, F_OK) != 0) continue;'''
+
+[[mutant]]
+id = "lst-14"
+name = "an empty inpout desc writes to 0x378"
+test = "parallel"
+platform = "win32"
+why = "v0.5.0's guess on Windows: a PCIe card at 0xD010 got no triggers, and 0x378 got bytes."
+find = '''        int i = ypar__pick(p, YPAR_BACKEND_INPOUT, v, n, NULL);
+        if (i < 0) return false;'''
+replace = '''        int i = 0;
+        (void)n; v[0].base_addr = YPAR_LPT1; v[0].name[0] = 0;'''

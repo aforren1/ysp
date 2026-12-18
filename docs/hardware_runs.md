@@ -553,10 +553,17 @@ if you have one. A divider or a level shifter for 5 V outputs.
    on all lines is an alternative.
    `parallel_trigger --port <PORT> 0x02` sends one code to a parallel
    port (`--port`: `/dev/parport<N>` on Linux, `0x<BASE>` on Windows).
+   Without `--port`, it opens the only port the system lists; with none or
+   several, it stops and names each port found with its base
+   (ysp/parallel.h v0.6.0).
 4. On Windows, install InpOut as administrator: `inpoutx64.dll` and its
    driver (parallel.h:106-140, docs/parallel.md). Memory Integrity or the
    driver blocklist can block the driver (devices_spec.md:129). Then do
-   the Windows parallel row of step 2. Get the base from Device Manager.
+   the Windows parallel row of step 2. Get the base from Device Manager,
+   or run `parallel_trigger` without `--port`: with one LPT port it uses
+   that port's base and prints it; with none or several, the message
+   lists what Windows found. The Windows lookup has not run on a machine
+   with a port: compare its base with Device Manager's.
 5. Codes at the flip in the player (optional). Copy `tests/player/oddball/`
    into `<WORK_DIR>`. Put your box's family in the `trig` role's `family`
    list. The definition's `pulse_s` is 0.002. For BioSemi and MMBT-S
@@ -631,15 +638,18 @@ level shifter.
 
 1. With no wire, read the status once:
    ```sh
-   build/linux/parallel_trigger --port /dev/parport<N> 0x00
+   build/linux/parallel_trigger 0x00
    ```
    The program pulses the data lines with code 0 (no change). Then it
    prints `status = 0x.. busy= ack= paper= select= error=`. Without
-   `--port`, it opens `/dev/parport0` on Linux and base 0x378 on Windows.
+   `--port`, it opens the only port the system lists and prints its name
+   and base. With two ports, it stops and lists them: give one with
+   `--port /dev/parport<N>`.
 2. Connect one status pin to ground. Run the program again. Do this for
    each of the five pins. BUSY is inverted in the hardware.
 3. On Windows, do steps 1 and 2 after the InpOut install of run 3, step 4.
-   Give the base from Device Manager: `parallel_trigger --port 0x<BASE> 0x00`.
+   With one LPT port, `parallel_trigger 0x00` finds its base. Else give
+   the base from Device Manager: `parallel_trigger --port 0x<BASE> 0x00`.
 
 **Save:** the output of each read, with the pin that was grounded.
 
