@@ -86,6 +86,7 @@ struct pl_xdev {
     uint32_t     buttons;       /* ... YEYE_FEED_* of the buttons held        */
     bool         feed_buttons;  /* ... and its buttons, for a gaze role only  */
     pl_gate      gate;          /* the sink's way into the bridge             */
+    bool         gate_stuck;    /* the early end's close gave up on a push    */
     yeye_stream  stream;
     yeye_sample* buf;
     int64_t      record_asked;  /* the last yeye_record_start() after a loss */
@@ -266,7 +267,10 @@ void pl_xdev_quiet(pl_player* p) {
                 (double)PL_GATE_WAIT_NS / 1e9);
     for (i = 0; p->roles && i < p->def->n_roles; i++) {
         pl_xdev* x = p->roles[i].x;
-        if (x && !pl_gate_wait(&x->gate, PL_GATE_WAIT_NS))
+        /* a tracker the early end's close waited for already
+         * (pl_xdev_close_eyes_early()): no second full wait, and its line
+         * is on stderr */
+        if (x && !pl_gate_wait(&x->gate, x->gate_stuck ? 0 : PL_GATE_WAIT_NS) && !x->gate_stuck)
             fprintf(stderr, "ysp_player: the role '%s': its reader is still inside a push to the input bridge after %.1f s; the screen closes anyway\n",
                     p->roles[i].def->name, (double)PL_GATE_WAIT_NS / 1e9);
     }
@@ -1079,14 +1083,21 @@ void pl_xdev_close_eyes(pl_player* p) {
  * A tracker whose reader is still inside a push after PL_GATE_WAIT_NS stays
  * open, because yeye_close() joins that thread with no time limit;
  * pl_devices_close() closes it after the screen, and its close writes no
- * rows. Returns the number of trackers closed. */
+ * rows. pl_xdev_quiet() then does not wait for it again. Returns the number
+ * of trackers closed. */
 int pl_xdev_close_eyes_early(pl_player* p) {
     int i, n = 0;
     for (i = 0; p->roles && i < p->def->n_roles; i++) {
         pl_xdev* x = p->roles[i].x;
         if (!x || !x->eye_open) continue;
         pl_gate_off(&x->gate);
-        if (!pl_gate_wait(&x->gate, PL_GATE_WAIT_NS)) continue;
+        if (!pl_gate_wait(&x->gate, PL_GATE_WAIT_NS)) {
+            x->gate_stuck = true;
+            fprintf(stderr, "ysp_player: the role '%s': its reader is still inside a push to the input bridge after %.1f s; the tracker closes "
+                            "after the screen, and its last rows are not written\n",
+                    p->roles[i].def->name, (double)PL_GATE_WAIT_NS / 1e9);
+            continue;
+        }
         yeye_close(x->eye);
         x->eye_open = false;
         n++;

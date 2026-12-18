@@ -468,7 +468,8 @@ static void edf_cases(void) {
 
     /* the early end's close (0.21.0) with a push in progress into the
      * bridge: it waits PL_GATE_WAIT_NS, then leaves the tracker open, as
-     * yeye_close() would join a reader stuck in that push; with the push
+     * yeye_close() would join a reader stuck in that push, and the screen's
+     * close (pl_xdev_quiet()) does not wait for it again; with the push
      * done it closes the tracker */
     {
         pl_gate* g;
@@ -481,6 +482,10 @@ static void edf_cases(void) {
         dt = yrt_now_ns() - t0;
         CHECK(dt >= PL_GATE_WAIT_NS && dt < PL_GATE_WAIT_NS + YRT_MS(500));
         CHECK(r && yeye_state((yeye_tracker*)pl_xdev_instance(r)) == YEYE_RUNNING);
+        /* the screen's close: no second full wait for that push */
+        t0 = yrt_now_ns();
+        pl_xdev_quiet(p);
+        CHECK(yrt_now_ns() - t0 < YRT_MS(100));
         if (g) pl_gate_leave(g);
         CHECK(pl_xdev_close_eyes_early(p) == 1 && !pl_xdev_eyes_open(p));
         CHECK(r && yeye_state((yeye_tracker*)pl_xdev_instance(r)) == YEYE_CLOSED);

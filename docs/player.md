@@ -296,12 +296,33 @@ and its last samples go to `streams/<role>.csv`, the file is copied,
 `devices_end` and `device_ring_lost` are written, the trackers close,
 and their last rows go to `events.csv`. Then the data set closes, and
 then the display. Before 0.21.0 the trackers closed after the data set,
-so these rows were missing. Before a tracker closes, its pushes into the
-display's input stop; if a push does not end in 1.5 s
-(`PL_GATE_WAIT_NS`), that tracker closes after the display, as before
-0.21.0, and its last rows are not written. A failure in these steps
-does not replace the error that stopped the session. A process that
-ends at once (the panic exit, code 99) writes none of this.
+so these rows were missing. A failure in these steps does not replace
+the error that stopped the session. A process that ends at once (the
+panic exit, code 99) writes none of this.
+
+The drain also writes rows that are not the tracker's. An early end with
+a tracker role open writes to `events.csv` the rows that the frame loop
+had queued when the error came (for example the failed trial's `onset`
+rows) and the device records since the last frame: box and VPixx rows,
+`out` rows, the tracker's events. An early end with no tracker role open
+does not write these rows, as before 0.21.0. So after an error, whether
+these rows are in the data set depends on whether the definition has a
+tracker role. These rows have the `trial_index` of the trial that ran at
+the error, which has no row in `trials.csv`: in `real_test.py
+devices_error`, `trials.csv` has trials 0 to 2, and `events.csv` has
+rows of trial 3 (an `onset` row, `eye`, `box` and `eye_*` rows).
+
+The time of an early end, for each tracker, in this order: up to 2 s for
+the recording to stop (`PL_EYE_RECORD_S`), up to 600 s for the copy of
+the tracker's file (`PL_EDF_RECEIVE_S`), up to 1.5 s for the pushes into
+the display's input to stop (`PL_GATE_WAIT_NS`), then the tracker's
+close (about 3 s for the connect's helper and 500 ms a restore command).
+If a push does not end in the 1.5 s, the player writes a line on stderr
+and does not close that tracker before the data set: its last rows are
+not written. The display's close does not wait for that push again
+(0.21.0). Then that tracker closes after the display, as before 0.21.0,
+and that close has no time limit: `yeye_close()` waits for the reader
+thread, which is still in the push.
 
 `session.json` `devices_end` has `commands_failed` for each tracker (the
 commands of the last connect that the tracker refused or did not answer
@@ -1897,7 +1918,8 @@ tests/adapt.
 | `real_test.py devices_error` | The `devices` set-up with `--max-seconds 6`: exit 1 after 3 trials (the session's budget), the tracker's file copied with its SHA-256, 34 `eye_*` rows with 5 `eye_command` rows (2 SAVE, 2 CONNECT, 1 RESTORE), the recording `off` and the state `closed` last, 6 CLOCKS rows over 6.0 s, `devices_end` `state` `running`, `commands_failed` 1, `eyelink_mode` 4. Before 0.21.0 (mutant `pl-41`): no RESTORE row, and the last state `running` |
 | Runs with no parallel role | 0.20.0 and 0.21.0 built with the same flags, `--sim`, seed 7, the test profile: `rdk`, `afc2`, `stroop`, `oddball`, `gaze` and `visuomotor` (which ends in an error with no input): every file byte-identical except `session.json`'s `player_version` |
 | Other checks | `player_test.py` 87 of 87; ctest `player` 5 of 5; `test_player_devices` under ASan and UBSan (GCC 12, `setarch -R`) 3 of 3 runs, no report; `real_test.py` `devices` (with `devices_resp`, `devices_abort`, `devices_error`, `devices_badopen`), `alloc_devices`, `gaze` and `oddball`, 8 trials each: 0 failures |
-| Mutants | player_lower.toml `pl-33` to `pl-41`, player_devices.toml `dv-39` to `dv-42`: 13 of 13 killed. Moved anchors, run again and killed: `ck-29`, `ck-30`. `--check`: 0 mismatches in the six player lists |
+| The close's wait after the review | With a push held in the tracker's gate, the early end's close waits 1.5 s and writes its line on stderr; `pl_xdev_quiet()` then returns in under 100 ms (before: another 1.5 s and a second line). `test_player_devices` 3 of 3 runs. `real_test.py devices_error` again: `trials.csv` trials 0 to 2, `events.csv` 22 rows of trial 3 (`onset`, `eye`, `box`, `eye_*`) |
+| Mutants | player_lower.toml `pl-33` to `pl-41`, player_devices.toml `dv-39` to `dv-43`: 14 of 14 killed (`dv-43`: the second full wait; `dv-39` run again after its anchor moved). Moved anchors, run again and killed: `ck-29`, `ck-30`. `--check`: 0 mismatches in the six player lists |
 
 ### The display's onset offset and the tracker's log (0.20.0, 2026-12-17)
 

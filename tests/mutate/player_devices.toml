@@ -408,9 +408,10 @@ id = "dv-39"
 name = "the early close does not wait for the tracker's push"
 test = "devices"
 why = "yeye_close() joins the reader thread with no time limit; a reader stuck inside a push would hold the close for ever."
-find = '''        if (!pl_gate_wait(&x->gate, PL_GATE_WAIT_NS)) continue;
-        yeye_close(x->eye);'''
-replace = '''        yeye_close(x->eye);'''
+find = '''        if (!pl_gate_wait(&x->gate, PL_GATE_WAIT_NS)) {
+            x->gate_stuck = true;'''
+replace = '''        if (0) {
+            x->gate_stuck = true;'''
 
 [[mutant]]
 id = "dv-40"
@@ -439,3 +440,11 @@ why = "The count says which trackers closed; a tracker left open must not look c
 find = '''        x->eye_open = false;
         n++;'''
 replace = '''        x->eye_open = false;'''
+
+[[mutant]]
+id = "dv-43"
+name = "the screen's close waits again for a tracker the early close gave up on"
+test = "devices"
+why = "A stuck push already had its 1.5 s in pl_xdev_close_eyes_early(); a second full wait only delays the display's mode and ramp."
+find = '''        if (x && !pl_gate_wait(&x->gate, x->gate_stuck ? 0 : PL_GATE_WAIT_NS) && !x->gate_stuck)'''
+replace = '''        if (x && !pl_gate_wait(&x->gate, PL_GATE_WAIT_NS) && !x->gate_stuck)'''
