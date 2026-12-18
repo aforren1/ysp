@@ -1652,7 +1652,7 @@ static PyGetSetDef Tracker_getset[] = {
     { "pending", Tracker_get_pending, NULL, "Events waiting in the queue.", NULL },
     { "backend", Tracker_get_backend, NULL, "The Backend.", NULL },
     { "role", Tracker_get_role, NULL, "The role (logged; 'eye' by default).", NULL },
-    { "address", Tracker_get_address, NULL, "The tracker's address, the default filled in.", NULL },
+    { "address", Tracker_get_address, NULL, "The tracker's address, the default filled in; '' for MOUSE and WEBCAM, which have none.", NULL },
     { "device", Tracker_get_device, NULL, "The device index of the events (yin_event.device).", NULL },
     { "fake", Tracker_get_fake, NULL, "True on the fake libeyelink_core.", NULL },
     { NULL }
@@ -1794,7 +1794,8 @@ static PyType_Slot Tracker_slots[] = {
                         "silent=None, poll=None, no_elevate=False, neon_tcp=False, fake=False, serial=None, "
                         "mouse=None, cam=None, eyelink_restore=None, commands=None)\n--\n\n"
                         "An eye tracker (ysp/eye.h). backend: a Backend (MOUSE: the emulation, gaze from "
-                        "mouse_feed()). serial (Neon): the module serial to accept; another unit, at a connect or "
+                        "mouse_feed()). port: Neon and Core only; dummy: EYELINK only (the other backends raise "
+                        "Error). serial (Neon): the module serial to accept; another unit, at a connect or "
                         "a reconnect, ends the tracker State.FAILED before any sample. Returns while the reader "
                         "connects (State.OPENING); wait_running() waits for State.RUNNING. fake=True: the tests' "
                         "fake libeyelink_core (samples, events, calibration) instead of the real library. mouse: a "

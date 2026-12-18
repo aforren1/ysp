@@ -126,6 +126,19 @@ def test_arguments():
     assert ex.value.args[1] is ye.ErrorCode.ARG and "libeyelink_core" in ex.value.args[0]
 
 
+# ysp/eye.h v0.9.0: a field the backend does not read raises, not dropped
+def test_fields_the_backend_does_not_read():
+    with pytest.raises(ye.Error, match="mock_pupil_core.py"):
+        ye.Tracker(ye.Backend.PUPIL_CORE, address="127.0.0.1", port=1, dummy=True, no_elevate=True)
+    with pytest.raises(ye.Error, match="desc.dummy"):
+        ye.Tracker(ye.Backend.MOUSE, dummy=True)
+    for b in (ye.Backend.EYELINK, ye.Backend.MOUSE):
+        with pytest.raises(ye.Error, match="desc.port 8080"):
+            ye.Tracker(b, port=8080, fake=b is ye.Backend.EYELINK)
+    with ye.Tracker(ye.Backend.MOUSE, no_elevate=True) as eye:
+        assert eye.address == ""   # the emulation connects to nothing
+
+
 # docs/bindings.md, "One way": an enum argument takes its class's member only
 @pytest.mark.parametrize("bad, got", [("eyelink", "str"), (1, "int"), (True, "bool"), (1.0, "float"),
                                       (ye.Clock.SDK, "Clock"), (None, "NoneType")])

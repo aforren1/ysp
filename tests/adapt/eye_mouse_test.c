@@ -694,6 +694,8 @@ static void test_marks(void) {
     r = find_rec(YEYE_REC_MARK, 1);
     CHECK(r && r->u.i64[2] == T0 + YRT_MS(50) + YRT_S(5) && r->t_ns >= T0 + YRT_MS(50));
     CHECK(find_text("mark TARGET_ON"));
+    /* v0.9.0: the emulation has no address, so none is logged */
+    CHECK(!find_text("address") && g_e.addr_buf[0] == '\0');
 
     /* recording: on and off at once */
     CHECK(yeye_record_start(&g_e, 0) == YEYE_OK);
