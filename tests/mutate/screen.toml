@@ -2688,8 +2688,8 @@ id = "glx-41"
 name = "the refusal names $DISPLAY's screen"
 test = "screen_glx"
 why = "The message's desc.x_display is the one that reaches the display asked for."
-find = "    yscr__x_display_of(xo[at].screen, want, sizeof want);   /* the x_display that names screen k */"
-replace = "    yscr__x_display_of(def, want, sizeof want);   /* the x_display that names screen k */"
+find = "    yscr__x_display_of(NULL, xo[at].screen, want, sizeof want);   /* the x_display that names screen k */"
+replace = "    yscr__x_display_of(NULL, def, want, sizeof want);   /* the x_display that names screen k */"
 
 [[mutant]]
 id = "glx-42"
@@ -2712,8 +2712,8 @@ id = "glx-44"
 name = "the window's display from SDL's position on X11"
 test = "screen_glx"
 why = "Every X screen's root starts at 0,0: with no primary on screen 1, SDL names screen 0's display for a window on screen 1, and open() refuses a correct run."
-find = "        if (s->backend == YSCR_BACKEND_GLX_OML) on = yscr__glx_window_display(s->window, id, &def);"
-replace = "        if (0) on = yscr__glx_window_display(s->window, id, &def);"
+find = "        if (s->backend == YSCR_BACKEND_GLX_OML) on = yscr__glx_window_display(s->window, id, xd, sizeof xd);"
+replace = "        if (0) on = yscr__glx_window_display(s->window, id, xd, sizeof xd);"
 
 [[mutant]]
 id = "glx-45"
@@ -2736,7 +2736,7 @@ id = "glx-47"
 name = "the window's center from SDL's position"
 test = "screen_glx"
 why = "SDL 3.4 gives a fullscreen window its display's origin, the answer the check is there to test."
-find = "    if (!yscr__x_window_rect(xw, &x, &y, &ww, &hh)) return 0;"
+find = "    if (!yscr__x_window_rect(yscr__glx_dstr(w), xw, &x, &y, &ww, &hh)) return 0;"
 replace = "    (void)xw; (void)yscr__x_window_rect; if (!SDL_GetWindowPosition(w, &x, &y) || !SDL_GetWindowSize(w, &ww, &hh)) return 0;"
 
 [[mutant]]
@@ -2760,5 +2760,45 @@ id = "glx-50"
 name = "the list without the X screens"
 test = "screen_glx"
 why = "The refusal's list is how an operator sees which X screen holds a monitor."
-find = "            for (i = 0; i < count; i++) yscr__x_display_of(screen[i], out[i].x_display, sizeof out[i].x_display);"
+find = "            for (i = 0; i < count; i++) yscr__x_display_of(NULL, screen[i], out[i].x_display, sizeof out[i].x_display);"
 replace = "            (void)screen;"
+
+[[mutant]]
+id = "glx-51"
+name = "a display holds its right edge"
+test = "screen_glx"
+why = "x + w is the next display's first column: a center there is on the next display."
+find = "        if (xo[i].screen != def || cx < xo[i].x || cy < xo[i].y || cx >= xo[i].x + xo[i].w || cy >= xo[i].y + xo[i].h)"
+replace = "        if (xo[i].screen != def || cx < xo[i].x || cy < xo[i].y || cx > xo[i].x + xo[i].w || cy >= xo[i].y + xo[i].h)"
+
+[[mutant]]
+id = "glx-52"
+name = "a display without its left edge"
+test = "screen_glx"
+why = "Column x is the display's own: a center there is on it."
+find = "        if (xo[i].screen != def || cx < xo[i].x || cy < xo[i].y || cx >= xo[i].x + xo[i].w || cy >= xo[i].y + xo[i].h)"
+replace = "        if (xo[i].screen != def || cx <= xo[i].x || cy < xo[i].y || cx >= xo[i].x + xo[i].w || cy >= xo[i].y + xo[i].h)"
+
+[[mutant]]
+id = "glx-53"
+name = "a display holds its bottom edge"
+test = "screen_glx"
+why = "y + h is below the display."
+find = "        if (xo[i].screen != def || cx < xo[i].x || cy < xo[i].y || cx >= xo[i].x + xo[i].w || cy >= xo[i].y + xo[i].h)"
+replace = "        if (xo[i].screen != def || cx < xo[i].x || cy < xo[i].y || cx >= xo[i].x + xo[i].w || cy > xo[i].y + xo[i].h)"
+
+[[mutant]]
+id = "glx-54"
+name = "a display without its top edge"
+test = "screen_glx"
+why = "Row y is the display's own."
+find = "        if (xo[i].screen != def || cx < xo[i].x || cy < xo[i].y || cx >= xo[i].x + xo[i].w || cy >= xo[i].y + xo[i].h)"
+replace = "        if (xo[i].screen != def || cx < xo[i].x || cy <= xo[i].y || cx >= xo[i].x + xo[i].w || cy >= xo[i].y + xo[i].h)"
+
+[[mutant]]
+id = "glx-55"
+name = "the window's X display from $DISPLAY"
+test = "screen_glx"
+why = "The header's own connections must go to the server and screen SDL opened, whatever $DISPLAY says by then."
+find = "    return xd && yscr__x_load() ? yscr__x.DisplayString(xd) : NULL;"
+replace = "    (void)xd; return NULL;"

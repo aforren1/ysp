@@ -51,7 +51,7 @@ value.
 |---|---|
 | `killed` | The test found the fault: a check failed that passed on the baseline, or the exit code changed (for example, a crash). |
 | `survived` | The test passed, or failed only the checks that also failed on the baseline. |
-| `timeout` | The test did not end in the test's `timeout`. A timeout agrees with `expect = "killed"`. |
+| `timeout` | The test did not end in the test's `timeout`. A timeout agrees with `expect = "killed"`. On Linux and macOS, the runner starts each test in a session of its own. At the timeout it sends SIGTERM to the test's process group, waits 5 s, then sends SIGKILL to each process in the session. A test with a guard process (`test_audio_alsa`, `test_screen_glx`) uses the 5 s to put the desktop back. If the runner itself gets SIGINT, SIGTERM or SIGHUP, it stops each running test in the same way, then exits. |
 | `build-failed` | The mutated copy did not compile. Change the replacement so that it compiles. |
 | `no-match` | The anchor did not occur the expected number of times. The header changed: update the anchor (see [Add a mutant](#add-a-mutant)). |
 | `skipped` | The unmutated baseline did not compile, or the mutant's `platform` is not this one. |

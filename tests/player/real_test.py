@@ -2199,6 +2199,12 @@ def rig_devices(ctx, run, pack, env):
     here_x = dsp.get("x_display")
     if sys.platform.startswith("linux"):
         check(not dsp.get("name") or bool(here_x), "session.json display has x_display on X11: %s" % dsp)
+        # from the test's own DISPLAY, not the header: X's default screen
+        # is the one after the ".", 0 with none
+        envd = env.get("DISPLAY") or ""
+        want_x = envd + ("" if "." in envd[envd.rfind(":") + 1:] else ".0") if ":" in envd else ""
+        if dsp.get("name") and want_x:
+            check(here_x == want_x, "session.json x_display %r is DISPLAY's screen %r" % (here_x, want_x))
     pick = [o for o, x in others if o != dsp.get("name") and x and here_x and x != here_x]
     if not pick:
         print("  a monitor on another X screen: SKIP (no display on another X screen: %s)" % others, flush=True)

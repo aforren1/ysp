@@ -1484,8 +1484,8 @@ id = "alsa-48"
 name = "a pcm.!default's slave.pcm not read"
 test = "audio_alsa"
 why = "A plug over hw:N plays to card N, whatever defaults.pcm.card says."
-find = '    const char* at = strncmp(s, "hw:", 3) == 0 ? s + 3 : strncmp(s, "plughw:", 7) == 0 ? s + 7 : NULL;'
-replace = '    const char* at = NULL;'
+find = '        } else if (search(top, "pcm.default.slave.pcm", &node) == 0 && ascii(node, &s) == 0 && s) {'
+replace = '        } else if (0 && search(top, "pcm.default.slave.pcm", &node) == 0 && ascii(node, &s) == 0 && s) {'
 
 [[mutant]]
 id = "alsa-49"
@@ -1516,5 +1516,53 @@ id = "alsa-52"
 name = "the device of hw:N,D not read"
 test = "audio_alsa"
 why = "A slave.pcm names the device as well as the card."
-find = "        if (*d >= '0' && *d <= '9') *dev = atoi(d);"
-replace = "        (void)d;"
+find = "            *dev = atoi(v);"
+replace = "            (void)v;"
+
+[[mutant]]
+id = "alsa-53"
+name = "a PCM's keys read by place"
+test = "audio_alsa"
+why = "hw:DEV=3,CARD=1 is card 1's device 3; by place it is a card named 'DEV=3'."
+find = "        if (eq) {"
+replace = "        if (0) {"
+
+[[mutant]]
+id = "alsa-54"
+name = "a key AUTO does not know passed over"
+test = "audio_alsa"
+why = "A form the reader does not know must go on to the next rule, not give a card from half of it."
+find = "        if (which > 2 || k == 0) goto other;"
+replace = "        if (k == 0) goto other;"
+
+[[mutant]]
+id = "alsa-55"
+name = "a pcm.!default string not read"
+test = "audio_alsa"
+why = "pcm.!default \"plughw:1\" plays to card 1, whatever defaults.pcm.card says."
+find = '    if (search(top, "pcm.default", &node) == 0 && ascii(node, &s) == 0 && s) {'
+replace = '    if (0) {'
+
+[[mutant]]
+id = "alsa-56"
+name = "defaults.pcm.device not read"
+test = "audio_alsa"
+why = "The stock default PCM opens defaults.pcm.card's device defaults.pcm.device."
+find = '    if (c[0] && *dev < 0 && def_dev && search(top, "defaults.pcm.device", &node) == 0 && ascii(node, &s) == 0 && s'
+replace = '    if (0 && c[0] && *dev < 0 && def_dev && search(top, "defaults.pcm.device", &node) == 0 && ascii(node, &s) == 0 && s'
+
+[[mutant]]
+id = "alsa-57"
+name = "a configured device that is not there passed over"
+test = "audio_alsa"
+why = "alsa-lib's default PCM fails on it; the card's lowest is a device the user did not name."
+find = "        if (conf_card >= 0 && conf_dev >= 0 && !yau__alsa_has_pcm(conf_card, conf_dev, capture)) {"
+replace = "        if (0) {"
+
+[[mutant]]
+id = "alsa-58"
+name = "alsa.conf's defaults.pcm.device 0 taken as a device"
+test = "audio_alsa"
+why = "Every machine has it: on a card with no device 0 (an HDMI card) AUTO would refuse a plain defaults.pcm.card."
+find = "        && *s >= '1' && *s <= '9')"
+replace = "        && *s >= '0' && *s <= '9')"

@@ -839,14 +839,20 @@
  *          whatever the configuration's card is;
  *       3. the card of alsa-lib's default PCM (asound.conf, .asoundrc),
  *          its default when no server runs, and its device when given: a
- *          pcm.!default of type hw (card, device) or of any type with a
- *          slave.pcm "hw:N[,D]" or "plughw:N[,D]" (a plug, a dmix), else
- *          defaults.pcm.card; a slave.pcm naming another PCM is not
- *          followed. One that names a card that is not there is
- *          refused, naming it, as alsa-lib's default PCM would fail;
+ *          pcm.!default that is a string ("plughw:1", "hw:1,3"), of type
+ *          hw (card, device) or of any type with a slave.pcm "hw:..." or
+ *          "plughw:..." (a plug, a dmix; CARD, DEV and SUBDEV by place
+ *          or by key, in any order), else defaults.pcm.card with
+ *          defaults.pcm.device. A form this does not read (a slave.pcm
+ *          naming another PCM, another key) goes on to
+ *          defaults.pcm.card, never refused. A card that is not there is
+ *          refused, naming it, as alsa-lib's default PCM would fail, and
+ *          so is a device the configuration names that the card does not
+ *          have. defaults.pcm.device 0 is alsa.conf's own value, so it
+ *          names no device: the card's lowest is taken;
  *       4. card 0.
- *     The device is the sink's alsa.device (rule 2) or the configuration's
- *     device (rule 3) when the card has it,
+ *     The device is the sink's alsa.device (rule 2) when the card has it,
+ *     the configuration's device (rule 3),
  *     else the card's lowest that /proc/asound lists: miniaudio's list
  *     also holds ids such as ":1,0" made from an hdmi: hint's index on a
  *     card whose devices start at 3, which do not open. Until v0.10.0
@@ -1189,7 +1195,8 @@
  *          else the sound server's default sink (input: default source)
  *          when it is a card's, else the card and device of alsa-lib's
  *          default PCM (a pcm.!default on hw:N[,D], else
- *          defaults.pcm.card; a card that is not there refused), else
+ *          defaults.pcm.card and defaults.pcm.device; a card or a device
+ *          that is not there refused), else
  *          card 0; on that card the sink's device or the lowest device
  *          /proc/asound lists. v0.9.x took ALSA_CARD else card 0 and the
  *          lowest listed id, so a desktop whose default output was another
@@ -5613,39 +5620,69 @@ static int yau__pulse_default(int capture, int* card, int* dev) {
     return ok;
 }
 
-/* "hw:N", "hw:N,D", "hw:CARD=x,DEV=d" or the same after "plughw:": the
- * card's text into c (empty when the PCM is not a card's) and the device
- * (-1 when not given). */
-static void yau__alsa_hw_name(const char* s, char* c, size_t c_cap, int* dev) {
-    const char* at = strncmp(s, "hw:", 3) == 0 ? s + 3 : strncmp(s, "plughw:", 7) == 0 ? s + 7 : NULL;
-    size_t k;
+/* "hw:" or "plughw:" and the hw PCM's arguments CARD, DEV and SUBDEV, by
+ * place ("hw:1,3") or by key in any order ("hw:DEV=3,CARD=PCH"), a value
+ * in quotes or not: 1 with the card's text in c and the device in *dev
+ * (-1 when not given). 0, c empty, for any other form ("dmix:1", another
+ * key, no card): AUTO then goes on to the next rule, because a form this
+ * reader does not know is no proof that the card is missing. */
+static int yau__alsa_hw_name(const char* s, char* c, size_t c_cap, int* dev) {
+    const char* p = strncmp(s, "hw:", 3) == 0 ? s + 3 : strncmp(s, "plughw:", 7) == 0 ? s + 7 : NULL;
+    int place = 0;
     c[0] = 0;
     *dev = -1;
-    if (!at) return;
-    if (strncmp(at, "CARD=", 5) == 0) at += 5;
-    k = strcspn(at, ",");
-    if (k == 0 || k >= c_cap) return;
-    memcpy(c, at, k);
-    c[k] = 0;
-    if (at[k] == ',') {
-        const char* d = at + k + 1;
-        if (strncmp(d, "DEV=", 4) == 0) d += 4;
-        if (*d >= '0' && *d <= '9') *dev = atoi(d);
+    if (!p) return 0;
+    while (*p) {
+        size_t n = strcspn(p, ","), k, i;
+        const char* eq = (const char*)memchr(p, '=', n);
+        const char* v = eq ? eq + 1 : p;
+        int which = place;   /* 0 CARD, 1 DEV, 2 SUBDEV */
+        if (eq) {
+            size_t kl = (size_t)(eq - p);
+            which = kl == 4 && !strncmp(p, "CARD", 4) ? 0 : kl == 3 && !strncmp(p, "DEV", 3) ? 1
+                  : kl == 6 && !strncmp(p, "SUBDEV", 6) ? 2 : 3;
+        }
+        k = (size_t)(p + n - v);
+        if (k >= 2 && v[0] == '"' && v[k - 1] == '"') { v++; k -= 2; }
+        if (which > 2 || k == 0) goto other;
+        if (which == 0) {
+            if (k >= c_cap) goto other;
+            memcpy(c, v, k);
+            c[k] = 0;
+        } else if (which == 1) {
+            for (i = 0; i < k; i++) if (v[i] < '0' || v[i] > '9') goto other;
+            if (k > 4) goto other;
+            *dev = atoi(v);
+        }
+        place++;
+        p += n;
+        if (*p == ',') p++;
     }
+    if (c[0]) return 1;
+other:
+    c[0] = 0;
+    *dev = -1;
+    return 0;
 }
 
 /* The card of alsa-lib's default PCM from its configuration (asound.conf,
- * .asoundrc, ALSA_CONFIG_PATH), as a card index, and its device in *dev
- * (-1: the card's lowest). -1 when it cannot be read or the default PCM
- * names no card; -2 when it names a card that is not there (the name in
- * bad), which alsa-lib's own default PCM would fail on, so AUTO refuses
- * it as it refuses an ALSA_CARD that names no card. A user's pcm.!default
- * of type hw (its card and device), or of any type whose slave.pcm is
- * "hw:..." or "plughw:..." (a plug, a dmix), comes first, as alsa-lib
- * opens that; else defaults.pcm.card, which the stock default PCM uses.
- * A slave.pcm that names another PCM, and a plugin's own fields, are not
- * followed. */
-static int yau__alsa_conf_card(void* so, int* dev, char* bad, size_t bad_cap) {
+ * .asoundrc, ALSA_CONFIG_PATH), as a card index, and its device in *dev:
+ * -1 for the card's lowest, else a device the configuration names, which
+ * AUTO takes or refuses (alsa-lib would fail on it). The card's text goes
+ * into name. -1 when it cannot be read or the default PCM names no card;
+ * -2 when it names a card that is not there, which alsa-lib's own default
+ * PCM would fail on, so AUTO refuses it as it refuses an ALSA_CARD that
+ * names no card. A user's pcm.!default comes first, as alsa-lib opens
+ * that: a string ("plughw:1", "hw:1,3"), type hw (its card and device),
+ * or any type whose slave.pcm is "hw:..." or "plughw:..." (a plug, a
+ * dmix). Else defaults.pcm.card, which the stock default PCM uses. A
+ * string or slave.pcm with no device takes defaults.pcm.device, as
+ * alsa.conf's hw and plughw do, except 0: alsa.conf sets 0 on every
+ * machine, so 0 says nothing and the card's lowest is taken (on a card
+ * with no device 0, as an HDMI card, the stock default PCM fails and AUTO
+ * plays). A PCM this does not follow (another PCM's name, a plugin's own
+ * fields) goes on to defaults.pcm.card. */
+static int yau__alsa_conf_card(void* so, int* dev, char* name, size_t name_cap) {
     typedef int (*ref_fn)(void**);
     typedef int (*search_fn)(void*, const char*, void**);
     typedef int (*ascii_fn)(const void*, char**);
@@ -5659,11 +5696,14 @@ static int yau__alsa_conf_card(void* so, int* dev, char* bad, size_t bad_cap) {
     void *top = NULL, *node = NULL;
     char* s = NULL;
     char c[64];
-    int card = -1;
+    int card = -1, def_dev = 1;   /* def_dev: no device given, defaults.pcm.device's to take */
     *dev = -1;
     c[0] = 0;
+    if (name_cap) name[0] = 0;
     if (!update_ref || !search || !ascii || !unref || !card_index || update_ref(&top) < 0 || !top) return -1;
-    if (search(top, "pcm.default.type", &node) == 0 && ascii(node, &s) == 0 && s) {
+    if (search(top, "pcm.default", &node) == 0 && ascii(node, &s) == 0 && s) {
+        yau__alsa_hw_name(s, c, sizeof c, dev);   /* pcm.!default "plughw:1"; the stock "cards.pcm.default" is no card's */
+    } else if (search(top, "pcm.default.type", &node) == 0 && ascii(node, &s) == 0 && s) {
         int hw = strcmp(s, "hw") == 0;
         free(s);
         s = NULL;
@@ -5671,24 +5711,30 @@ static int yau__alsa_conf_card(void* so, int* dev, char* bad, size_t bad_cap) {
             snprintf(c, sizeof c, "%s", s);
             free(s);
             s = NULL;
+            def_dev = 0;   /* type hw with no device opens device 0, not defaults.pcm.device */
             if (search(top, "pcm.default.device", &node) == 0 && ascii(node, &s) == 0 && s && *s >= '0' && *s <= '9')
                 *dev = atoi(s);
         } else if (search(top, "pcm.default.slave.pcm", &node) == 0 && ascii(node, &s) == 0 && s) {
             yau__alsa_hw_name(s, c, sizeof c, dev);
         }
-        free(s);
-        s = NULL;
     }
+    free(s);
+    s = NULL;
     if (!c[0] && search(top, "defaults.pcm.card", &node) == 0 && ascii(node, &s) == 0 && s) {
         snprintf(c, sizeof c, "%s", s);
         free(s);
         s = NULL;
+        def_dev = 1;
     }
+    if (c[0] && *dev < 0 && def_dev && search(top, "defaults.pcm.device", &node) == 0 && ascii(node, &s) == 0 && s
+        && *s >= '1' && *s <= '9')
+        *dev = atoi(s);
+    free(s);
     unref(top);
     if (!c[0]) return -1;
+    if (name_cap) snprintf(name, name_cap, "%s", c);
     card = card_index(c);
     if (card < 0) {
-        if (bad && bad_cap) snprintf(bad, bad_cap, "%s", c);
         *dev = -1;
         return -2;
     }
@@ -5714,11 +5760,18 @@ static ma_device_id* yau__ma_alsa_auto(ma_context* ctx, int capture, ma_device_i
             return NULL;
         }
     } else if (!yau__pulse_default(capture, &pulse_card, &pulse_dev)) {
-        bad[0] = 0;
         conf_card = yau__alsa_conf_card(ctx->alsa.asoundSO, &conf_dev, bad, sizeof bad);
         if (conf_card == -2) {
             snprintf(err, err_cap, "ysp_audio: AUTO: alsa-lib's default PCM names card '%s', which is not there "
                      "(asound.conf or .asoundrc; /proc/asound/cards lists the cards)", bad);
+            return NULL;
+        }
+        /* alsa-lib's default PCM fails on it too; the card's lowest would
+         * be a device the user did not name */
+        if (conf_card >= 0 && conf_dev >= 0 && !yau__alsa_has_pcm(conf_card, conf_dev, capture)) {
+            snprintf(err, err_cap, "ysp_audio: AUTO: alsa-lib's default PCM names device %d of card '%s', which has "
+                     "no %s device %d (asound.conf or .asoundrc; /proc/asound/card%d lists its pcm*%c)", conf_dev, bad,
+                     capture ? "capture" : "playback", conf_dev, conf_card, capture ? 'c' : 'p');
             return NULL;
         }
     }

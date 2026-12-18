@@ -23,6 +23,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -175,6 +176,107 @@ def fail_keys(text, ignore):
 
 TIMEOUT_MARK = "mutate.py: the test did not end in its timeout"
 GUARD = []   # --guard: the command that each test run goes through
+GRACE_S = 5   # from SIGTERM to SIGKILL at a timeout
+LIVE = set()   # the tests running now (POSIX), stopped when this script is
+LIVE_LOCK = threading.RLock()   # the handler below can run while this thread holds it
+
+
+def session_pids(sid):
+    """Every process in session sid (Linux /proc; empty elsewhere)."""
+    pids = []
+    try:
+        names = os.listdir("/proc")
+    except OSError:
+        return pids
+    for n in names:
+        if not n.isdigit():
+            continue
+        try:
+            with open("/proc/%s/stat" % n, "rb") as f:
+                st = f.read().decode("latin-1")
+        except OSError:
+            continue
+        rest = st[st.rfind(")") + 2:].split()
+        if len(rest) > 3 and rest[3] == str(sid):
+            pids.append(int(n))
+    return pids
+
+
+def stop_session(p):
+    """A test that did not end: SIGTERM to its process group, so a test's
+    guard can put the desktop back (tests/adapt/audio_alsa_test.c and
+    screen_glx_test.c send it on to their child and wait for its exit()),
+    then, GRACE_S later, SIGKILL to every process in its session: a test's
+    own children (a guard's child, its children) have process groups of
+    their own."""
+    try:
+        os.killpg(p.pid, signal.SIGTERM)
+    except OSError:
+        pass
+    try:
+        p.wait(timeout=GRACE_S)
+    except subprocess.TimeoutExpired:
+        pass
+    for _ in range(3):
+        left = [q for q in session_pids(p.pid) if q != os.getpid()]
+        for q in left:
+            try:
+                os.kill(q, signal.SIGKILL)
+            except OSError:
+                pass
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        if not left:
+            break
+        time.sleep(0.2)
+
+
+def run_bounded(cmd, timeout, capture, **kw):
+    """subprocess.run with a timeout that ends the test's whole session
+    (POSIX). Returns (returncode or None at the timeout, output)."""
+    if WIN:
+        try:
+            r = subprocess.run(cmd, capture_output=capture, text=capture, timeout=timeout,
+                               errors="replace" if capture else None, **kw)
+        except subprocess.TimeoutExpired:
+            return None, ""
+        return r.returncode, (r.stdout + r.stderr) if capture else ""
+    pipe = subprocess.PIPE if capture else None
+    p = subprocess.Popen(cmd, stdout=pipe, stderr=pipe, text=capture, errors="replace" if capture else None,
+                         start_new_session=True, **kw)
+    with LIVE_LOCK:
+        LIVE.add(p)
+    try:
+        out, err = p.communicate(timeout=timeout)
+    except BaseException as e:   # the timeout, or another exception in this thread
+        stop_session(p)
+        try:
+            p.communicate(timeout=10)
+        except (subprocess.TimeoutExpired, ValueError):
+            pass
+        if not isinstance(e, subprocess.TimeoutExpired):
+            raise
+        return None, ""
+    finally:
+        with LIVE_LOCK:
+            LIVE.discard(p)
+    return p.returncode, ((out or "") + (err or "")) if capture else ""
+
+
+def stop_all(sig=None, frame=None):
+    """This script stopped (Ctrl-C, SIGTERM, SIGHUP): its tests are in
+    sessions of their own, which the signal does not reach, so each is
+    stopped as at a timeout."""
+    with LIVE_LOCK:
+        live = list(LIVE)
+    for p in live:
+        if p.poll() is None:
+            stop_session(p)
+    # not sys.exit(): the pool would wait for the mutants still queued
+    sys.stdout.flush()
+    os._exit(128 + (sig or signal.SIGINT))
 
 
 def run(exe, test, mutant, cwd):
@@ -196,24 +298,20 @@ def run(exe, test, mutant, cwd):
         if TIMEOUT_MARK in out:
             return None, set(), ""
         return r.returncode, fail_keys(out, test.get("ignore", [])), out
-    try:
-        r = subprocess.run([exe], capture_output=True, text=True, env=env, cwd=cwd,
-                           timeout=t, errors="replace")
-    except subprocess.TimeoutExpired:
+    rc, out = run_bounded([exe], t, True, env=env, cwd=cwd)
+    if rc is None:
         return None, set(), ""
-    out = r.stdout + r.stderr
-    return r.returncode, fail_keys(out, test.get("ignore", [])), out
+    return rc, fail_keys(out, test.get("ignore", [])), out
 
 
 def run_one(seconds, exe):
     """--run-one: runs exe with a timeout, under the guard."""
     env = json.loads(os.environ.get("YSP_MUT_RUN_ENV", "null")) or None
-    try:
-        r = subprocess.run([exe], timeout=float(seconds), env=env)
-    except subprocess.TimeoutExpired:
+    rc, _ = run_bounded([exe], float(seconds), False, env=env)
+    if rc is None:
         print(TIMEOUT_MARK, flush=True)
         return 124
-    return r.returncode
+    return rc
 
 
 # --- mutants -----------------------------------------------------------------
@@ -457,6 +555,9 @@ def main():
 
 
 if __name__ == "__main__":
+    if not WIN:
+        for s_ in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            signal.signal(s_, stop_all)
     if len(sys.argv) == 4 and sys.argv[1] == "--run-one":
         sys.exit(run_one(sys.argv[2], sys.argv[3]))
     sys.exit(main())
