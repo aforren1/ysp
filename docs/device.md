@@ -527,8 +527,10 @@ sink).
    ```
 
    The load's checks refuse a width before the write (exit 1): above 0
-   and at most 10 s, 100 ns to 4.294967295 s on a dpx role, and none on
-   an lsl role or an eye tracker.
+   and at most 10 s, 100 ns to 4.294967295 s on a dpx role, and any width
+   on a family without a pulse (`lsl`, `eyelink`, `pupil_neon`,
+   `pupil_core`, `mouse`, `webcam`). A value that is not a JSON number
+   is a usage error (exit 2), before the role is looked up.
 3. Check the profile: `rigfile_profile`. It prints each role with its
    options. A load refuses a bad value and names the field, for example
    `roles.io.options.din: box and sync share a bit`.

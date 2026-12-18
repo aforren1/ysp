@@ -36,9 +36,10 @@
  *       Sets the fixed pulse width of ROLE (pulse_s, docs/device.md), for
  *       example 0.002; null removes it. The load's checks refuse a width
  *       (1): above 0 and at most 10 s, 100 ns to 4.294967295 s on a dpx
- *       role, none on an lsl role or an eye tracker. SECONDS is a JSON
- *       number, rounded to the ns as the load rounds it; another word is
- *       a usage error (2).
+ *       role, and any width on a family without a pulse (lsl, eyelink,
+ *       pupil_neon, pupil_core, mouse, webcam). SECONDS is a JSON number,
+ *       rounded to the ns as the load rounds it; another word is a usage
+ *       error (2), before the role is looked up.
  *   rigfile_profile --view DISTANCE_MM WIDTH_MM WIDTH_PX [--rig NAME | --file PATH] [--dir DIR]
  *       Sets the viewing geometry (ysp/rigfile.h v0.5.0, VIEWING
  *       GEOMETRY): the eye to the screen's center, the lit image's width,

@@ -591,9 +591,9 @@ removes it):
 "trig": {
   "family": "triggerbox",
   "key": "serial:0403:6001:<serial>:",
-  "pulse_s": 0.002,
   "latency": { "date": "<date>", "max_s": <max>, "median_s": <median>, "n": 200,
-               "p5_s": <p5>, "p95_s": <p95>, "sha256": "<file hash>" }
+               "p5_s": <p5>, "p95_s": <p95>, "sha256": "<file hash>" },
+  "pulse_s": 0.002
 }
 ```
 
