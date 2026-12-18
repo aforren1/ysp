@@ -145,7 +145,8 @@ function refused(prefix, varargin)
         opened = true;
         ysp_parallel('close', h);
     catch e
-        check(strcmp(e.identifier, 'ysp_parallel:open') && strncmp(e.message, prefix, numel(prefix)), ...
+        % the binding puts "ysp_parallel: " before the header's message
+        check(strcmp(e.identifier, 'ysp_parallel:open') && ~isempty(strfind(e.message, prefix)), ...
             'open %s: %s (%s), expected "%s..."', varargin{1}, e.identifier, e.message, prefix);
     end
     check(~opened, 'open %s: opened, expected the refusal "%s"', varargin{1}, prefix);
