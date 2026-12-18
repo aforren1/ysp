@@ -56,10 +56,18 @@ function test_mex_parallel()
     open_or_fail(@() ysp_parallel('open', absent{:}));
     % ysp/parallel.h v0.5.0: the form the backend does not read is refused
     % before the device, with the form to use; it used to open the default
-    % port.
+    % port. With the rule broken these would open a real port, so they run
+    % only where none can open: no InpOut DLL (Windows), no /dev/parport0.
     if ispc
-        refused('desc.device "LPT2": the inpout backend', 'inpout', 'LPT2');
-        refused('desc.device "LPT2": the inpout backend', 'default', 'LPT2');
+        sys32 = fullfile(getenv('SystemRoot'), 'System32');
+        if exist(fullfile(sys32, 'inpoutx64.dll'), 'file') || exist(fullfile(sys32, 'inpout32.dll'), 'file')
+            fprintf('SKIP the refusals: an InpOut DLL is installed\n');
+        else
+            refused('desc.device "LPT2": the inpout backend', 'inpout', 'LPT2');
+            refused('desc.device "LPT2": the inpout backend', 'default', 'LPT2');
+        end
+    elseif exist('/dev/parport0', 'file')
+        fprintf('SKIP the refusals: /dev/parport0 exists\n');
     else
         refused('desc.base_addr 0x378: the ppdev backend', 'ppdev', 888);
         refused('desc.base_addr 0x378: the ppdev backend', 'default', 888);

@@ -110,8 +110,13 @@ int main(int argc, char** argv) {
     /* async_policy is the ysp/rt.h scheduling rung the trailing-edge worker
      * obtained. Record it next to any jitter numbers you measure: the same
      * histogram means different things at different rungs. */
-    printf("port open (backend %d, base 0x%X, async policy %s)\n",
-           pp.backend, pp.base_addr, yrt_policy_name(pp.async_policy));
+    {
+        /* ppdev never learns the base, and 0x0 would read as an address */
+        char base[16] = "unknown";
+        if (pp.base_addr) snprintf(base, sizeof base, "0x%X", (unsigned)pp.base_addr);
+        printf("port open (backend %d, base %s, async policy %s)\n",
+               pp.backend, base, yrt_policy_name(pp.async_policy));
+    }
 
     /* Send a 2 ms trigger pulse carrying `code`. */
     if (ypar_pulse(&pp, (uint8_t)code, YRT_MS(2)) < 0) {

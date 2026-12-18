@@ -5,6 +5,7 @@ through."""
 import math
 import os
 import re
+import sys
 import time
 
 import pytest
@@ -94,15 +95,27 @@ def test_open_without_a_port():
 # A field the backend does not read raises before any device is touched
 # (ysp/parallel.h v0.5.0). Before, Port(base_addr=0x378) on Linux opened
 # /dev/parport0, and Port(device="LPT2") on Windows wrote to 0x378.
+# A unit test must not open a real port, even with the rule broken: a ppdev
+# desc names a missing device unless /dev/parport0 is absent, and the Windows
+# refusals run only where no InpOut DLL could load (Port has no dll_path).
 WIN = os.name == "nt"
+NO_PORT = "/dev/ysp-test-no-such-parport"
+
+
+def _inpout_present():
+    dirs = [os.path.dirname(sys.executable),
+            os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")]
+    return any(os.path.exists(os.path.join(d, n)) for d in dirs for n in ("inpoutx64.dll", "inpout32.dll"))
 
 
 def test_ppdev_refuses_a_base():
     if WIN:
         pytest.skip("ppdev is Linux only")
-    for kw in ({"base_addr": 0x378},
-               {"base_addr": 0x378, "device": "/dev/ysp-test-no-such-parport"},
-               {"base_addr": 0x278, "backend": ypar.Backend.PPDEV}):
+    kws = [{"base_addr": 0x378, "device": NO_PORT},
+           {"base_addr": 0x278, "device": NO_PORT, "backend": ypar.Backend.PPDEV}]
+    if not os.path.exists("/dev/parport0"):
+        kws.append({"base_addr": 0x378})   # the reported case: the default device
+    for kw in kws:
         with pytest.raises(ypar.Error, match=r"^desc\.base_addr 0x[0-9A-F]+: the ppdev backend.*desc\.device"):
             ypar.Port(**kw)
 
@@ -110,6 +123,8 @@ def test_ppdev_refuses_a_base():
 def test_base_backends_refuse_a_device():
     # DIRECT on Linux, the default INPOUT on Windows; the refusal comes
     # before ioperm() or LoadLibrary
+    if WIN and _inpout_present():
+        pytest.skip("an InpOut DLL is installed: a broken check would write to a port")
     b = ypar.Backend.INPOUT if WIN else ypar.Backend.DIRECT
     name = "inpout" if WIN else "direct"
     for kw in ({"device": "LPT2"}, {"exclusive": True}):
@@ -126,7 +141,7 @@ def test_a_named_device_reaches_ppdev():
     if WIN:
         pytest.skip("ppdev is Linux only")
     with pytest.raises(ypar.Error, match=r"^open\(/dev/ysp-test-no-such-parport\)"):
-        ypar.Port(device="/dev/ysp-test-no-such-parport", exclusive=True)
+        ypar.Port(device=NO_PORT, exclusive=True)
 
 
 # --- one way: enums (docs/bindings.md, "One way: enums") -----------------------

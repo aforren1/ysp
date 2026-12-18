@@ -190,7 +190,13 @@ context manager (`with ypar.Port() as port:`).
 
 ## Version
 
-`ysp-parallel` 0.4.1.3 is `ysp/parallel.h` v0.4.1 with binding change 3:
+`ysp-parallel` 0.5.0 is `ysp/parallel.h` v0.5.0, without a fourth number.
+`Port()` raises `ypar.Error` for a field the backend does not read:
+`base_addr` with PPDEV, `device` or `exclusive` with DIRECT or INPOUT.
+0.4.1.3 dropped the field and opened the default port, so a call that
+opened before can now raise. A PPDEV port's `base_addr` is 0, not 0x378.
+
+0.4.1.3 was `ysp/parallel.h` v0.4.1 with binding change 3:
 the CPython 3.11 floor. 0.4.1.2 was binding change 2:
 one spelling per enum value ([Enums](#enums)). It broke the API of
 0.4.1.1: `BACKEND_*`, `STATUS_*` and `CONTROL_*` are the members of
