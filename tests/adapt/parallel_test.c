@@ -160,58 +160,70 @@ static void test_pick(void) {
     memset(v, 0, sizeof v);
     /* none */
     memset(&p, 0, sizeof p);
-    CHECK_I(ypar__pick(&p, YPAR_BACKEND_PPDEV, v, 0, "/dev/parport"), -1);
+    CHECK_I(ypar__pick(&p, YPAR_BACKEND_PPDEV, v, 0, "/dev/parport", false), -1);
     CHECK(starts(p.error, "no parallel port listed: no /dev/parport<N> that this user can read and write"));
     CHECK(has(p.error, "modprobe ppdev") && has(p.error, "group lp") && has(p.error, "give desc.device"));
     memset(&p, 0, sizeof p);
-    CHECK_I(ypar__pick(&p, YPAR_BACKEND_DIRECT, v, 0, "/dev/parport"), -1);
+    CHECK_I(ypar__pick(&p, YPAR_BACKEND_DIRECT, v, 0, "/dev/parport", false), -1);
     CHECK(starts(p.error, "no parallel port listed: /proc/sys/dev/parport gives no I/O base"));
     CHECK(has(p.error, "parport_pc") && has(p.error, "desc.base_addr (0x<BASE>, from /proc/ioports)"));
     memset(&p, 0, sizeof p);
-    CHECK_I(ypar__pick(&p, YPAR_BACKEND_INPOUT, v, 0, NULL), -1);
+    CHECK_I(ypar__pick(&p, YPAR_BACKEND_INPOUT, v, 0, NULL, false), -1);
     CHECK(starts(p.error, "no parallel port listed: Windows lists no LPT port with an I/O base. Give desc.base_addr"));
     CHECK(has(p.error, "Device Manager"));
     /* one: taken, base or not on ppdev */
     v[0] = info("/dev/parport1", 0);
     memset(&p, 0, sizeof p);
-    CHECK_I(ypar__pick(&p, YPAR_BACKEND_PPDEV, v, 1, "/dev/parport"), 0);
+    CHECK_I(ypar__pick(&p, YPAR_BACKEND_PPDEV, v, 1, "/dev/parport", false), 0);
     CHECK_I(p.error[0], 0);
     v[0] = info("parport0", 0xD010);
-    CHECK_I(ypar__pick(&p, YPAR_BACKEND_DIRECT, v, 1, NULL), 0);
+    CHECK_I(ypar__pick(&p, YPAR_BACKEND_DIRECT, v, 1, NULL, false), 0);
     v[0] = info("LPT1", 0x378);
-    CHECK_I(ypar__pick(&p, YPAR_BACKEND_INPOUT, v, 1, NULL), 0);
+    CHECK_I(ypar__pick(&p, YPAR_BACKEND_INPOUT, v, 1, NULL, false), 0);
     /* inpout: an LPT with no I/O base (a redirected printer) is listed and
      * does not count, either side of the one with a base */
     v[0] = info("LPT1", 0);
     v[1] = info("LPT2", 0xD010);
-    CHECK_I(ypar__pick(&p, YPAR_BACKEND_INPOUT, v, 2, NULL), 1);
+    CHECK_I(ypar__pick(&p, YPAR_BACKEND_INPOUT, v, 2, NULL, false), 1);
     v[2] = info("LPT3", 0);
-    CHECK_I(ypar__pick(&p, YPAR_BACKEND_INPOUT, v, 3, NULL), 1);
+    CHECK_I(ypar__pick(&p, YPAR_BACKEND_INPOUT, v, 3, NULL, false), 1);
     memset(&p, 0, sizeof p);
     v[1] = info("LPT2", 0);
-    CHECK_I(ypar__pick(&p, YPAR_BACKEND_INPOUT, v, 2, NULL), -1);
+    CHECK_I(ypar__pick(&p, YPAR_BACKEND_INPOUT, v, 2, NULL, false), -1);
     CHECK(starts(p.error, "no parallel port listed: Windows lists no LPT port with an I/O base; "
                           "found LPT1 (no I/O base), LPT2 (no I/O base). Give desc.base_addr"));
+    /* a 32-bit process on 64-bit Windows: no base can be read, so the
+     * message says that, not that the ports have none */
+    memset(&p, 0, sizeof p);
+    CHECK_I(ypar__pick(&p, YPAR_BACKEND_INPOUT, v, 2, NULL, true), -1);
+    CHECK(starts(p.error, "no parallel port listed: Windows lists no LPT port with an I/O base, and a "
+                          "32-bit process on 64-bit Windows cannot read one (WOW64). Give desc.base_addr"));
+    CHECK(has(p.error, "Resources). Found LPT1 (no I/O base), LPT2 (no I/O base)"));
+    /* a full list cuts the names, not the field to give */
+    for (i = 0; i < YPAR__LIST_MAX; i++) v[i] = info("LPT9 (a long name to fill the list)", 0);
+    memset(&p, 0, sizeof p);
+    CHECK_I(ypar__pick(&p, YPAR_BACKEND_INPOUT, v, YPAR__LIST_MAX, NULL, true), -1);
+    CHECK(has(p.error, "Device Manager, the port's Resources). Found LPT9"));
     /* several: each named with its base, and the field to give */
     v[0] = info("/dev/parport0", 0x378);
     v[1] = info("/dev/parport1", 0);
     memset(&p, 0, sizeof p);
-    CHECK_I(ypar__pick(&p, YPAR_BACKEND_PPDEV, v, 2, "/dev/parport"), -1);
+    CHECK_I(ypar__pick(&p, YPAR_BACKEND_PPDEV, v, 2, "/dev/parport", false), -1);
     CHECK(starts(p.error, "2 parallel ports listed: /dev/parport0 (0x378), /dev/parport1 (base not known). "));
     CHECK(has(p.error, "give desc.device"));
     v[0] = info("LPT1", 0x378);
     v[1] = info("LPT2", 0xD010);
     v[2] = info("LPT3", 0);
     memset(&p, 0, sizeof p);
-    CHECK_I(ypar__pick(&p, YPAR_BACKEND_INPOUT, v, 3, NULL), -1);
+    CHECK_I(ypar__pick(&p, YPAR_BACKEND_INPOUT, v, 3, NULL, false), -1);
     CHECK(starts(p.error, "2 parallel ports listed: LPT1 (0x378), LPT2 (0xD010), LPT3 (no I/O base). "));
     CHECK(has(p.error, "give desc.base_addr"));
     /* a list longer than the open keeps is several, even with one kept */
     v[0] = info("LPT1", 0x378);
     for (i = 1; i < YPAR__LIST_MAX; i++) v[i] = info("LPT9", 0);
     memset(&p, 0, sizeof p);
-    CHECK_I(ypar__pick(&p, YPAR_BACKEND_INPOUT, v, YPAR__LIST_MAX, NULL), 0);
-    CHECK_I(ypar__pick(&p, YPAR_BACKEND_INPOUT, v, YPAR__LIST_MAX + 1, NULL), -1);
+    CHECK_I(ypar__pick(&p, YPAR_BACKEND_INPOUT, v, YPAR__LIST_MAX, NULL, false), 0);
+    CHECK_I(ypar__pick(&p, YPAR_BACKEND_INPOUT, v, YPAR__LIST_MAX + 1, NULL, false), -1);
     CHECK(starts(p.error, "2 parallel ports listed: LPT1 (0x378), LPT9"));
     printf("  an empty desc takes the only port listed: ok\n");
 }

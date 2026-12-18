@@ -225,6 +225,18 @@ list. Other decisions:
 - **The Windows base is the first I/O range, not the lowest.** Device
   Manager shows the allocated ranges in that order. A PCIe card's ECP
   range can be below its SPP base, so the lowest can be the wrong one.
+  That the SPP range comes first is from the documentation, not from a
+  card: no card has been read. One hardware run must confirm it on a
+  card with two ranges (`docs/hardware_runs.md`, run 3 step 4). Until
+  then, compare the base found with Device Manager before you trigger.
+- **A 32-bit process on 64-bit Windows gets no base.** From Windows 8,
+  `CM_Get_First_Log_Conf`, `CM_Get_Next_Res_Des` and
+  `CM_Get_Res_Des_Data(_Size)` return `CR_CALL_NOT_IMPLEMENTED` under
+  WOW64. In a 32-bit MATLAB or Python there, every LPT port is listed with
+  base 0, and an empty desc fails. The refusal says that this process
+  cannot read the base (`IsWow64Process`, found in `kernel32.dll` at run
+  time) and asks for `desc.base_addr`. Give the base, or use a 64-bit
+  build.
 - **The Windows lookup is loaded at run time.** `cfgmgr32.dll` and
   `advapi32.dll` (for `RegQueryValueExA`) are loaded from System32 with
   `LoadLibraryExA`, as the InpOut DLL is, so the link line does not
@@ -246,10 +258,11 @@ empty desc, so it gets this rule with no change. It still records
 (or the base on Windows) instead.
 
 Tests, on the Linux desktop (Debian 12, GCC 12.2), 2026-12-18:
-`tests/adapt/parallel_test.c` has 117 checks (C99, C11, C++17,
+`tests/adapt/parallel_test.c` has 122 checks (C99, C11, C++17,
 `YPAR_NO_THREADS` with `-Wall -Wextra -Werror`; ASan with UBSan and TSan
 under `setarch -R`). The rule: no port, one, an LPT with no base beside
-one with a base, two, more than the open keeps. Through the seams:
+one with a base, two, more than the open keeps, and the WOW64 refusal.
+Through the seams:
 the list with and without bases (`888`, `x`, `0`, `65533`), an empty desc
 that reaches the one stand-in and names it, two refused with their bases,
 a named device opened with no list and its base from `/proc`, a node this
@@ -264,8 +277,8 @@ its runners have no port. On a machine with one port card, the test
 expects the open to reach `LoadLibrary` with a DLL that does not load.
 Until it runs on a Windows machine with a port, the base lookup is
 untested.
-Mutants (`tests/mutate/parallel.toml`): `lst-01` to `lst-14` are new and
-`fld-06` changed (a zero base is LPT1). On Linux, 22 of 26 killed and 4
+Mutants (`tests/mutate/parallel.toml`): `lst-01` to `lst-15` are new and
+`fld-06` changed (a zero base is LPT1). On Linux, 23 of 27 killed and 4
 Windows-only (`ovf-03`, `ovf-04`, `fld-08`, `lst-14`) not run.
 `ysp-parallel` 0.6.0: 30 tests pass on CPython 3.12 (1 new, and the empty
 `Port()` test now expects the refusal and does not open a port where one

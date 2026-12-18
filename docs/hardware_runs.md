@@ -563,7 +563,12 @@ if you have one. A divider or a level shifter for 5 V outputs.
    or run `parallel_trigger` without `--port`: with one LPT port it uses
    that port's base and prints it; with none or several, the message
    lists what Windows found. The Windows lookup has not run on a machine
-   with a port: compare its base with Device Manager's.
+   with a port. Before you trigger, compare the base that it prints with
+   the first I/O range in Device Manager (the port, Resources). On a card
+   with two ranges (SPP and ECP), record both ranges and the base found:
+   this run confirms that the first range is the SPP base
+   (docs/parallel.md, "The only port listed"). Use a 64-bit build: a
+   32-bit process on 64-bit Windows cannot read the base.
 5. Codes at the flip in the player (optional). Copy `tests/player/oddball/`
    into `<WORK_DIR>`. Put your box's family in the `trig` role's `family`
    list. The definition's `pulse_s` is 0.002. For BioSemi and MMBT-S

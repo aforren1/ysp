@@ -318,7 +318,8 @@
  *          ppdev device. ypar_list_ports() fills base_addr: Linux from
  *          /proc/sys/dev/parport, Windows from the port's allocated I/O
  *          range (CfgMgr32, loaded at run time; not yet run on a machine
- *          with a port). ypar_port grew 64 bytes.
+ *          with a port). A 32-bit process on 64-bit Windows gets no base
+ *          (WOW64), and the refusal says so. ypar_port grew 64 bytes.
  *   v0.5.0 - ypar_open() refuses a set ypar_desc field that the backend
  *          does not read: base_addr with ppdev, device or exclusive with
  *          direct or inpout. The error names the field to use. Before, the
@@ -626,8 +627,12 @@ typedef struct ypar_port_info {
  *            at run time; v0.6.0), then any other LPT* DOS device
  *            (QueryDosDevice) with base_addr 0. Entries carry YPAR_BACKEND_
  *            INPOUT. The name does not open the port: ypar_open() refuses it
- *            as desc.device; give base_addr. The Windows lookup has not run
- *            on a machine with a port (docs/parallel.md).
+ *            as desc.device; give base_addr. A 32-bit process on 64-bit
+ *            Windows gets base_addr 0 for every port: from Windows 8,
+ *            CfgMgr32's resource calls return CR_CALL_NOT_IMPLEMENTED
+ *            under WOW64. There, give base_addr, or use a 64-bit build.
+ *            The Windows lookup has not run on a machine with a port
+ *            (docs/parallel.md).
  *
  * Typical use:
  *   int n = ypar_list_ports(NULL, 0);
@@ -924,9 +929,12 @@ static void ypar__cat(char* buf, size_t cap, size_t* at, const char* s) {
  * None or several fail, naming each entry found and the field to give: the
  * old default was a guess (/dev/parport0, 0x378) that drove a port that was
  * not there, or the other one of two. dev_prefix is ppdev's node prefix, for
- * the message. Shared, so the Linux test runs the inpout rule too. Returns
- * the index or -1. */
-static int ypar__pick(ypar_port* p, ypar_backend b, const ypar_port_info* v, int n, const char* dev_prefix) {
+ * the message. wow64: a 32-bit process on 64-bit Windows, where CfgMgr32
+ * gives no resources, so the message says the base cannot be read here, not
+ * that the port has none. Shared, so the Linux test runs the inpout rule
+ * too. Returns the index or -1. */
+static int ypar__pick(ypar_port* p, ypar_backend b, const ypar_port_info* v, int n, const char* dev_prefix,
+                      bool wow64) {
     char found[160];
     size_t at = 0;
     int m = n < YPAR__LIST_MAX ? n : YPAR__LIST_MAX;
@@ -951,6 +959,13 @@ static int ypar__pick(ypar_port* p, ypar_backend b, const ypar_port_info* v, int
     else if (k == 0 && b == YPAR_BACKEND_DIRECT)
         ypar__set_error(p, "no parallel port listed: /proc/sys/dev/parport gives no I/O base (is "
                            "parport_pc loaded?). Give desc.base_addr (0x<BASE>, from /proc/ioports)");
+    else if (k == 0 && wow64)
+        /* the names last: a cut at the end of error[] takes them, not the
+         * field to give */
+        ypar__set_error(p, "no parallel port listed: Windows lists no LPT port with an I/O base, and a "
+                           "32-bit process on 64-bit Windows cannot read one (WOW64). Give desc.base_addr "
+                           "(0x<BASE>, from Device Manager, the port's Resources)%s%s",
+                        m ? ". Found " : "", found);
     else if (k == 0)
         ypar__set_error(p, "no parallel port listed: Windows lists no LPT port with an I/O base%s%s. "
                            "Give desc.base_addr (0x<BASE>, from Device Manager, the port's Resources)",
@@ -1108,7 +1123,7 @@ bool ypar_open(ypar_port* p, const ypar_desc* desc) {
         if (!path) {
             ypar_port_info v[YPAR__LIST_MAX];
             int n = ypar_list_ports(v, YPAR__LIST_MAX);
-            int i = ypar__pick(p, YPAR_BACKEND_PPDEV, v, n, ypar__dev_prefix);
+            int i = ypar__pick(p, YPAR_BACKEND_PPDEV, v, n, ypar__dev_prefix, false);
             if (i < 0) return false;
             snprintf(p->name, sizeof p->name, "%s", v[i].name);
             p->base_addr = v[i].base_addr;
@@ -1166,7 +1181,7 @@ bool ypar_open(ypar_port* p, const ypar_desc* desc) {
              * driver found is a port. */
             ypar_port_info v[YPAR__LIST_MAX];
             int n = ypar__proc_list(v, YPAR__LIST_MAX);
-            int i = ypar__pick(p, YPAR_BACKEND_DIRECT, v, n, ypar__dev_prefix);
+            int i = ypar__pick(p, YPAR_BACKEND_DIRECT, v, n, ypar__dev_prefix, false);
             if (i < 0) return false;
             p->base_addr = v[i].base_addr;
         }
@@ -1346,6 +1361,22 @@ int ypar_list_ports(ypar_port_info* out, int max) {
 typedef void  (__stdcall *ypar__out32_t)(short, short);
 typedef short (__stdcall *ypar__inp32_t)(short);
 
+/* A 32-bit process on 64-bit Windows. CfgMgr32's resource calls return
+ * CR_CALL_NOT_IMPLEMENTED there from Windows 8, so ypar_list_ports() finds no
+ * base and an empty desc's refusal says why. Looked up at run time: older
+ * SDK headers declare IsWow64Process only for some _WIN32_WINNT values. */
+static bool ypar__wow64(void) {
+#if defined(_WIN64)
+    return false;
+#else
+    typedef BOOL (WINAPI *wow64_t)(HANDLE, PBOOL);
+    BOOL w = FALSE;
+    HMODULE k = GetModuleHandleA("kernel32.dll");
+    wow64_t f = k ? (wow64_t)(void (*)(void))GetProcAddress(k, "IsWow64Process") : NULL;
+    return f && f(GetCurrentProcess(), &w) && w;
+#endif
+}
+
 bool ypar_open(ypar_port* p, const ypar_desc* desc) {
     if (!p) return false;
     ypar_desc d;
@@ -1367,7 +1398,7 @@ bool ypar_open(ypar_port* p, const ypar_desc* desc) {
     if (!p->base_addr) {
         ypar_port_info v[YPAR__LIST_MAX];
         int n = ypar_list_ports(v, YPAR__LIST_MAX);
-        int i = ypar__pick(p, YPAR_BACKEND_INPOUT, v, n, NULL);
+        int i = ypar__pick(p, YPAR_BACKEND_INPOUT, v, n, NULL, ypar__wow64());
         if (i < 0) return false;
         p->base_addr = v[i].base_addr;
         snprintf(p->name, sizeof p->name, "%s", v[i].name);
@@ -1570,8 +1601,9 @@ static bool ypar__cm_load(ypar__cm* c) {
 
 /* A device's I/O base: the first I/O range of its allocated configuration,
  * which Device Manager shows first under Resources. Not the lowest: a PCIe
- * card's ECP range can sit below its SPP base. 0 when there is none, or when
- * it cannot hold the 3 registers. */
+ * card's ECP range can sit below its SPP base. That the SPP range comes
+ * first is from the documentation, not from a card (docs/parallel.md). 0
+ * when there is none, or when it cannot hold the 3 registers. */
 static uint16_t ypar__cm_base(const ypar__cm* c, DWORD dn) {
     ULONG_PTR conf = 0, res = 0;
     ULONG size = 0;

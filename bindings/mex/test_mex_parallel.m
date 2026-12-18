@@ -65,7 +65,8 @@ function test_mex_parallel()
     % ysp/parallel.h v0.5.0: the form the backend does not read is refused
     % before the device, with the form to use; it used to open the default
     % port. With the rule broken these would open a real port, so they run
-    % only where none can open: no InpOut DLL (Windows), no /dev/parport0.
+    % only where none can open: no InpOut DLL (Windows), no port listed
+    % (Linux; a dropped base opens the only one listed).
     if ispc
         if inpout
             fprintf('SKIP the refusals: an InpOut DLL is installed\n');
@@ -73,8 +74,8 @@ function test_mex_parallel()
             refused('desc.device "LPT2": the inpout backend', 'inpout', 'LPT2');
             refused('desc.device "LPT2": the inpout backend', 'default', 'LPT2');
         end
-    elseif exist('/dev/parport0', 'file')
-        fprintf('SKIP the refusals: /dev/parport0 exists\n');
+    elseif ~isempty(lst)
+        fprintf('SKIP the refusals: this system lists a port\n');
     else
         refused('desc.base_addr 0x378: the ppdev backend', 'ppdev', 888);
         refused('desc.base_addr 0x378: the ppdev backend', 'default', 888);
@@ -102,7 +103,11 @@ function test_mex_parallel()
 
     % ---- an empty 'open': the only port listed (ysp/parallel.h 0.6.0) ----
     if ~strcmp(getenv('YSP_PARALLEL_TEST_PORT'), '1')
-        if isempty(lst)
+        if ispc && inpout
+            % with the rule broken, the open would load InpOut and write to
+            % a guessed base
+            fprintf('SKIP the empty open: an InpOut DLL is installed\n');
+        elseif isempty(lst)
             if ispc
                 want = 'no parallel port listed: Windows lists no LPT port with an I/O base';
             else

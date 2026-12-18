@@ -80,13 +80,31 @@ def test_sched_in_seconds():
     assert unopened().sched == {"runtime": 0.0, "deadline": 0.0, "period": 0.0}
 
 
+WIN = os.name == "nt"
+NO_PORT = "/dev/ysp-test-no-such-parport"
+
+
+def _inpout_present():
+    dirs = [os.path.dirname(sys.executable),
+            os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")]
+    return any(os.path.exists(os.path.join(d, n)) for d in dirs for n in ("inpoutx64.dll", "inpout32.dll"))
+
+
+def _is_root():
+    return hasattr(os, "geteuid") and os.geteuid() == 0
+
+
 def test_open_without_a_port():
     # Port() with no device and no base opens the only port the system
     # lists (ysp/parallel.h v0.6.0; before, /dev/parport0 or 0x378). A unit
     # test must not open a real port, so this runs only where the list is
     # empty (a CI runner, most machines): the refusal says what to check.
+    # On Windows also only without InpOut: with the rule broken, the open
+    # would load it and write to a guessed base.
     if ypar.list_ports():
         pytest.skip("this system lists a parallel port, and a unit test does not open a real port")
+    if WIN and _inpout_present():
+        pytest.skip("an InpOut DLL is installed: a broken check would write to a port")
     if WIN:
         want = r"^no parallel port listed: Windows lists no LPT port with an I/O base.*desc\.base_addr"
     else:
@@ -108,16 +126,9 @@ def test_what_was_opened():
 # (ysp/parallel.h v0.5.0). Before, Port(base_addr=0x378) on Linux opened
 # /dev/parport0, and Port(device="LPT2") on Windows wrote to 0x378.
 # A unit test must not open a real port, even with the rule broken: a ppdev
-# desc names a missing device unless /dev/parport0 is absent, and the Windows
-# refusals run only where no InpOut DLL could load (Port has no dll_path).
-WIN = os.name == "nt"
-NO_PORT = "/dev/ysp-test-no-such-parport"
-
-
-def _inpout_present():
-    dirs = [os.path.dirname(sys.executable),
-            os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")]
-    return any(os.path.exists(os.path.join(d, n)) for d in dirs for n in ("inpoutx64.dll", "inpout32.dll"))
+# desc names a missing device unless the system lists no port, direct runs
+# only without root (ioperm fails), and the Windows refusals run only where
+# no InpOut DLL could load (Port has no dll_path).
 
 
 def test_ppdev_refuses_a_base():
@@ -125,8 +136,10 @@ def test_ppdev_refuses_a_base():
         pytest.skip("ppdev is Linux only")
     kws = [{"base_addr": 0x378, "device": NO_PORT},
            {"base_addr": 0x278, "device": NO_PORT, "backend": ypar.Backend.PPDEV}]
-    if not os.path.exists("/dev/parport0"):
-        kws.append({"base_addr": 0x378})   # the reported case: the default device
+    if not ypar.list_ports():
+        # the reported case: no device, so a dropped base opens the only
+        # port listed; with none listed, no port can open
+        kws.append({"base_addr": 0x378})
     for kw in kws:
         with pytest.raises(ypar.Error, match=r"^desc\.base_addr 0x[0-9A-F]+: the ppdev backend.*desc\.device"):
             ypar.Port(**kw)
@@ -137,6 +150,8 @@ def test_base_backends_refuse_a_device():
     # before ioperm() or LoadLibrary
     if WIN and _inpout_present():
         pytest.skip("an InpOut DLL is installed: a broken check would write to a port")
+    if not WIN and _is_root():
+        pytest.skip("root: a broken check would get ioperm() and write to a port")
     b = ypar.Backend.INPOUT if WIN else ypar.Backend.DIRECT
     name = "inpout" if WIN else "direct"
     for kw in ({"device": "LPT2"}, {"exclusive": True}):

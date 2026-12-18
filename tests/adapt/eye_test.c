@@ -1242,14 +1242,16 @@ static void test_close_and_files(void) {
         CHECK(yeye_record_start(e, YRT_S(1)) == YEYE_OK);
         sleep_ms(250);
         n = yeye_stream_read(&small, buf, 128);
-        yeye_stats_get(e, &st);
         CHECK(n == 64);
         for (i = 1; i < n; i++)
             if (buf[i].seq != buf[i - 1].seq + 1) consecutive = 0;
         CHECK(consecutive);
         CHECK(n > 0 && buf[0].seq == 1);
-        CHECKF(st.dropped > 100 && st.dropped == yeye_stream_dropped(&small), "%llu", (unsigned long long)st.dropped);
+        /* compared after close: the reader puts samples until it is joined,
+         * so two counts taken while it runs can differ by one */
         yeye_close(e);
+        yeye_stats_get(e, &st);
+        CHECKF(st.dropped > 100 && st.dropped == yeye_stream_dropped(&small), "%llu", (unsigned long long)st.dropped);
         ring_drain();
         CHECK(count_rec(YEYE_REC_DROP) == 1);
     }

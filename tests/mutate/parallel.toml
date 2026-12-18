@@ -262,7 +262,15 @@ name = "an empty inpout desc writes to 0x378"
 test = "parallel"
 platform = "win32"
 why = "v0.5.0's guess on Windows: a PCIe card at 0xD010 got no triggers, and 0x378 got bytes."
-find = '''        int i = ypar__pick(p, YPAR_BACKEND_INPOUT, v, n, NULL);
+find = '''        int i = ypar__pick(p, YPAR_BACKEND_INPOUT, v, n, NULL, ypar__wow64());
         if (i < 0) return false;'''
 replace = '''        int i = 0;
         (void)n; v[0].base_addr = YPAR_LPT1; v[0].name[0] = 0;'''
+
+[[mutant]]
+id = "lst-15"
+name = "a WOW64 process is told the ports have no base"
+test = "parallel"
+why = "A 32-bit MATLAB or Python on 64-bit Windows lists its port with no base; without the reason the user looks for a fault in the card."
+find = '''    else if (k == 0 && wow64)'''
+replace = '''    else if (k == 0 && 0)'''
