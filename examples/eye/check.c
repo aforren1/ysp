@@ -186,7 +186,7 @@ int main(int argc, char** argv) {
     }
 #undef TAKE
     if (d.backend == YEYE_BACKEND_PUPIL_CORE && (d.dummy || edf || n_reads || n_restore || d.screen_w)) bad = 1;
-    if (d.backend == YEYE_BACKEND_EYELINK && (n_notify || n_notify_end)) bad = 1;
+    if (d.backend == YEYE_BACKEND_EYELINK && (n_notify || n_notify_end || d.port)) bad = 1;
     if (!record && edf) bad = 1;
     if (join(restore_buf, sizeof restore_buf, restore, n_restore) < 0 ||
         join(commands_buf, sizeof commands_buf, commands, n_commands) < 0)
@@ -196,7 +196,7 @@ int main(int argc, char** argv) {
                         "                 [--seconds S] [--clock bracket|sdk] [--edf NAME --out PATH] [--screen W H]\n"
                         "                 [--restore NAME]... [--command TEXT]... [--read NAME]...\n"
                         "                 [--notify SUBJECT]... [--notify-end SUBJECT]... [--no-record]\n"
-                        "  EyeLink only: --dummy, --edf, --screen, --restore, --read; Core only: --notify, --notify-end;\n"
+                        "  EyeLink only: --dummy, --edf, --screen, --restore, --read; Core only: --port, --notify, --notify-end;\n"
                         "  each list option at most %d times\n", MAX_LIST);
         return 2;
     }

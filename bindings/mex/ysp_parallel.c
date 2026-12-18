@@ -4,7 +4,7 @@
  * argument is a command string, the second (when needed) is an opaque uint64
  * port handle returned by 'open'.
  *
- *     h = ysp_parallel('open')                          % platform defaults
+ *     h = ysp_parallel('open')                          % the only port listed
  *     h = ysp_parallel('open', 'ppdev', '/dev/parport1') % ppdev device (Linux)
  *     h = ysp_parallel('open', 'direct', 888)           % raw x86 I/O @ base (root)
  *     h = ysp_parallel('open', 'inpout', 888)           % Windows inpout @ base
@@ -21,6 +21,7 @@
  *     c = ysp_parallel('control',h)            % control bits set, a cell
  *     ysp_parallel('control',    h, {'init', 'select'})  % write control register
  *     rt = ysp_parallel('sched', h)            % effective RT params struct (s)
+ *     i  = ysp_parallel('info', h)             % backend, name, base_addr: what opened
  *     t  = ysp_parallel('now')                 % library clock (s), no handle
  *     [v, hv] = ysp_parallel('version')        % binding and header versions
  *     ysp_parallel('close',      h)
@@ -66,9 +67,11 @@
 #include "ysp_mex_enum.h"
 
 /* The binding's own version, apart from ysp/parallel.h's (the second output
- * of 'version'): 2.0.0 takes and gives names (docs/bindings.md, "One way:
- * enums"); before it, the binding had no number of its own. */
-#define PP_BINDING_VERSION "2.0.0"
+ * of 'version'): 2.1.0 has 'info' (ysp/parallel.h 0.6.0: an empty 'open'
+ * takes the only port listed, and 'info' says which); 2.0.0 takes and gives
+ * names (docs/bindings.md, "One way: enums"); before it, the binding had no
+ * number of its own. */
+#define PP_BINDING_VERSION "2.1.0"
 
 /* ---- handle table: tracks every open port for cleanup ------------------ */
 /* The handle is `id`, not the port address. malloc happily hands a new port
@@ -336,6 +339,15 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         mxSetField(s, 0, "deadline", mxCreateDoubleScalar((double)port->sched.deadline_ns / 1e9));
         mxSetField(s, 0, "period",   mxCreateDoubleScalar((double)port->sched.period_ns / 1e9));
         mxSetField(s, 0, "policy", pm_enum_out(&ysp_rt_policy, (int)port->async_policy));
+        plhs[0] = s;
+
+    } else if (strcmp(cmd, "info") == 0) {
+        /* what the open drove: an empty 'open' takes the only port listed */
+        const char* fields[] = { "backend", "name", "base_addr" };
+        mxArray* s = mxCreateStructMatrix(1, 1, 3, fields);
+        mxSetField(s, 0, "backend", pm_enum_out(&ypb_e_backend, (int)port->backend));
+        mxSetField(s, 0, "name", mxCreateString(port->name));
+        mxSetField(s, 0, "base_addr", mxCreateDoubleScalar((double)port->base_addr));
         plhs[0] = s;
 
     } else if (strcmp(cmd, "control") == 0) {

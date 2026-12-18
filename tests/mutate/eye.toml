@@ -3440,3 +3440,62 @@ test = "eye"
 why = "v0.8.1 (review of 0.8.1): \"name =    \" is not the setting that was read; only an empty value would be refused."
 find = """    for (i = 0; i < n && value[i] == ' '; i++) {}"""
 replace = """    for (i = 0; i < n && 0; i++) {}"""
+
+[[mutant]]
+id = "eye-113"
+name = "dummy taken on every backend"
+test = "eye"
+why = "v0.9.0: dummy on Neon or Core connected to the real device; the caller asked for a simulation."
+find = """    if (desc->dummy && desc->backend != YEYE_BACKEND_EYELINK)"""
+replace = """    if (0)"""
+
+[[mutant]]
+id = "eye-114"
+name = "dummy refused on the Pupil backends only"
+test = "eye"
+why = "v0.9.0: the mouse and the webcam read no dummy either; one rule for every backend but EyeLink."
+find = """    if (desc->dummy && desc->backend != YEYE_BACKEND_EYELINK)"""
+replace = """    if (desc->dummy && (desc->backend == YEYE_BACKEND_PUPIL_NEON || desc->backend == YEYE_BACKEND_PUPIL_CORE))"""
+
+[[mutant]]
+id = "eye-115"
+name = "a port taken on every backend"
+test = "eye"
+why = "v0.9.0: a port on EyeLink, the mouse or the webcam was dropped in silence."
+find = """    if (desc->port && desc->backend != YEYE_BACKEND_PUPIL_NEON && desc->backend != YEYE_BACKEND_PUPIL_CORE)"""
+replace = """    if (0)"""
+
+[[mutant]]
+id = "eye-116"
+name = "a port taken on EyeLink"
+test = "eye"
+why = "v0.9.0: EyeLink's library connects at an address only; a port was dropped."
+find = """    if (desc->port && desc->backend != YEYE_BACKEND_PUPIL_NEON && desc->backend != YEYE_BACKEND_PUPIL_CORE)"""
+replace = """    if (desc->port && desc->backend != YEYE_BACKEND_PUPIL_NEON && desc->backend != YEYE_BACKEND_PUPIL_CORE &&
+        desc->backend != YEYE_BACKEND_EYELINK)"""
+
+[[mutant]]
+id = "eye-117"
+name = "the webcam has an address"
+test = "eye"
+why = "v0.9.0: the webcam logged EyeLink's default 100.1.1.1 as its address."
+find = """    return backend == YEYE_BACKEND_EYELINK || backend == YEYE_BACKEND_PUPIL_NEON || backend == YEYE_BACKEND_PUPIL_CORE;"""
+replace = """    return backend != YEYE_BACKEND_MOUSE;"""
+
+[[mutant]]
+id = "mouse-56"
+name = "every backend logs an address"
+test = "mouse"
+why = "v0.9.0: a backend with no address logged one (the mouse '(emulation)', the webcam 100.1.1.1)."
+find = '''        if (yeye__has_address(desc->backend))
+            yeye__text(e, t, "address",'''
+replace = '''        if (1)
+            yeye__text(e, t, "address",'''
+
+[[mutant]]
+id = "mouse-57"
+name = "a backend with no address gets EyeLink's"
+test = "mouse"
+why = "v0.9.0: yeye_tracker's address (the bindings' address) of the mouse and the webcam was 100.1.1.1."
+find = '''             !yeye__has_address(desc->backend)          ? ""'''
+replace = '''             0                                          ? ""'''

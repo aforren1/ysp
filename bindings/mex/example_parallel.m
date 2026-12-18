@@ -12,7 +12,8 @@ for i = 1:numel(ports)
             ports(i).name, ports(i).backend, ports(i).base_addr);
 end
 
-% Platform defaults: ppdev /dev/parport0 (Linux), inpout @ LPT1 (Windows).
+% No device and no base: the only port listed (ppdev on Linux, inpout on
+% Windows); with none or several, ysp_parallel:open names each one found.
 % For raw x86 I/O:   h = ysp_parallel('open', 'direct', 888);
 % For a specific device: h = ysp_parallel('open', 'ppdev', '/dev/parport1');
 % Backend names match without case.
