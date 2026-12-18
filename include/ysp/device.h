@@ -382,7 +382,9 @@
  *          ignored the path and wrote to 0x378: both drove the default
  *          port in silence, maybe another card. A base is 1 to 4 hex
  *          digits, 0x1 to 0xFFFC (strtoul() took "0x378x" as 0x378 and
- *          the cast wrapped 0x10378 to 0x378). A failed open's reason:
+ *          the cast wrapped 0x10378 to 0x378). On Linux a device is an
+ *          absolute path: "parallel:LPT1" opened LPT1 in the working
+ *          folder. A failed open's reason:
  *          a transport may write it into found when its open returns NULL;
  *          the serial and parallel transports write the error of
  *          yser_open() or ypar_open(), or that no listed port matched.
@@ -965,12 +967,12 @@ extern "C" {
 #endif
 /* The parallel port as a transport for YBOX_PARALLEL: key "parallel:" (the
  * default port: /dev/parport0 on Linux, 0x378 on Windows),
- * "parallel:/dev/parport1" (Linux: a ppdev device) or "parallel:0xD010"
- * (Windows: an I/O base, 1 to 4 hex digits, 0x1 to 0xFFFC). Since v0.7.0
- * ydev_open() refuses the other platform's form: a base on Linux opened
- * /dev/parport0 and a path on Windows opened 0x378, both in silence. The
- * caller owns port, zeroed. Built where the implementation sees
- * ysp/parallel.h first. */
+ * "parallel:/dev/parport1" (Linux: a ppdev device, an absolute path) or
+ * "parallel:0xD010" (Windows: an I/O base, 1 to 4 hex digits, 0x1 to
+ * 0xFFFC). Since v0.7.0 ydev_open() refuses the other platform's form: a
+ * base on Linux opened /dev/parport0 and a path on Windows opened 0x378,
+ * both in silence. The caller owns port, zeroed. Built where the
+ * implementation sees ysp/parallel.h first. */
 YDEV_API ydev_transport ydev_parallel_transport(ypar_port* port);
 #ifdef __cplusplus
 }
@@ -1260,12 +1262,27 @@ YDEV_API ydev_transport ydev_serial_transport(ydev_device* dev) {
 /* --- the parallel transport (when ysp/parallel.h came first) ------------------ */
 
 #if defined(YSP_PARALLEL_H_INCLUDED)
+/* "0x" and 1 to 4 hex digits, 0x1 to 0xFFFC: the base, else -1. Parsed
+ * whole: strtoul() stopped at the first wrong byte, and the uint16_t cast
+ * wrapped 0x10378 to 0x378. 0 is ysp/parallel.h's default, LPT1, and the
+ * control register at base + 2 wraps above 0xFFFC. */
+static long ydev__par_base(const char* a) {
+    unsigned v = 0;
+    int i;
+    if (a[0] != '0' || (a[1] != 'x' && a[1] != 'X')) return -1;
+    for (i = 2; a[i]; i++) {
+        int h = ydev__hexv(a[i]);
+        if (h < 0 || i > 5) break;
+        v = v * 16u + (unsigned)h;
+    }
+    if (a[i] || i == 2 || v == 0 || v > 0xFFFCu) return -1;
+    return (long)v;
+}
+
 /* The key into pd: 0, or -1 with the reason in why. ppdev opens a device
  * path and ignores a base; InpOut writes a base and ignores a path. So the
  * other platform's form is refused, not passed on: it would drive the
- * default port in silence. A base is parsed whole for the same reason:
- * strtoul() stopped at the first wrong byte, and the uint16_t cast wrapped
- * 0x10378 to 0x378. */
+ * default port in silence. */
 static int ydev__par_key(const char* key, ypar_desc* pd, char* why, size_t why_cap) {
     const char* a;
     memset(pd, 0, sizeof *pd);
@@ -1274,35 +1291,31 @@ static int ydev__par_key(const char* key, ypar_desc* pd, char* why, size_t why_c
         return -1;
     }
     a = key + 9;
+    if (!a[0]) return 0;
+#if defined(_WIN32)
     if (a[0] == '0' && (a[1] == 'x' || a[1] == 'X')) {
-        unsigned v = 0;
-        int i;
-        for (i = 2; a[i]; i++) {
-            int h = ydev__hexv(a[i]);
-            if (h < 0 || i > 5) break;
-            v = v * 16u + (unsigned)h;
-        }
-        if (a[i] || i == 2 || v == 0 || v > 0xFFFCu) {
+        long v = ydev__par_base(a);
+        if (v < 0) {
             snprintf(why, why_cap, "a parallel base is 0x and 1 to 4 hex digits, 0x1 to 0xFFFC");
             return -1;
         }
-#if defined(_WIN32)
         pd->base_addr = (uint16_t)v;
-#else
-        snprintf(why, why_cap, "on Linux, ppdev opens a device, not a base: give parallel:/dev/parport<N> "
-                               "(ls /dev/parport*)");
-        return -1;
-#endif
-    } else if (a[0]) {
-#if defined(_WIN32)
-        snprintf(why, why_cap, "on Windows, InpOut opens a base, not a device: give parallel:0x<BASE> "
-                               "(Device Manager, the port's Resources)");
-        return -1;
-#else
-        pd->device = a;
-#endif
+        return 0;
     }
+    snprintf(why, why_cap, "on Windows, InpOut opens a base, not a device: give parallel:0x<BASE> "
+                           "(Device Manager, the port's Resources)");
+    return -1;
+#else
+    /* only an absolute path: "LPT1" or "378" would open a file of that
+     * name in the working folder, and fail only at the wait */
+    if (a[0] != '/') {
+        snprintf(why, why_cap, "on Linux, ppdev opens a device, not %s: give parallel:/dev/parport<N> "
+                               "(ls /dev/parport*)", ydev__par_base(a) >= 0 ? "a base" : "a base or a name");
+        return -1;
+    }
+    pd->device = a;
     return 0;
+#endif
 }
 
 static void* ydev__par_open(void* user, const char* key, char* found, size_t found_cap) {

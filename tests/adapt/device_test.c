@@ -677,6 +677,9 @@ static void test_thread_policy(void) {
         memset(&sp, 0, sizeof sp);
         sp.sched_priority = 1;
         if (pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp) != 0) _exit(5);
+        /* the child's own checks only: a failure the parent already counted
+         * must not fail this check too, or a mutant's summary names it */
+        g_failures = 0;
         g_sink_policy = -1;
         test_thread();
         _exit(g_failures ? 1 : g_sink_policy == SCHED_OTHER ? 0 : 2);

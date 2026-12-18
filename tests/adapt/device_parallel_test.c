@@ -9,7 +9,7 @@
  * and InpOut writes a base and ignores a path, so each platform refuses
  * the other's form at ydev_open(). Before, "parallel:0x<BASE>" on Linux
  * opened /dev/parport0, and a path on Windows wrote to 0x378. A base is
- * 1 to 4 hex digits. On Linux a missing device's open reason reaches
+ * 1 to 4 hex digits; a Linux device is an absolute path. On Linux a missing device's open reason reaches
  * ydev_wait_running()'s message. No key here names a port that can exist:
  * on a rig the open would claim it and write 0.
  */
@@ -69,6 +69,14 @@ static bool taken(const char* key) {
     return ok;
 }
 
+/* Each platform's refusal of a bad base: Windows takes bases, so it says
+ * what a base is; Linux takes none, so it names the device form. */
+#if defined(_WIN32)
+#define BAD_BASE "1 to 4 hex digits"
+#else
+#define BAD_BASE "parallel:/dev/parport<N>"
+#endif
+
 static void test_bases(void) {
     static const char* const bad[] = {
         "parallel:0x", "parallel:0x0", "parallel:0x0000", "parallel:0xFFFD", "parallel:0xFFFF",
@@ -78,8 +86,14 @@ static void test_bases(void) {
     size_t i;
     ypar_desc pd;
     char why[128];
-    for (i = 0; i < sizeof bad / sizeof bad[0]; i++)
-        CHECK(refused(bad[i], "1 to 4 hex digits"));
+    for (i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        CHECK(ydev__par_base(bad[i] + 9) == -1);
+        CHECK(refused(bad[i], BAD_BASE));
+    }
+    /* the parse on every platform, though only Windows opens a base */
+    CHECK(ydev__par_base("0x378") == 0x378 && ydev__par_base("0XD010") == 0xD010);
+    CHECK(ydev__par_base("0xfffc") == 0xFFFC && ydev__par_base("0x1") == 1 && ydev__par_base("0x03bC") == 0x3BC);
+    CHECK(ydev__par_base("378") == -1 && ydev__par_base("") == -1);
     /* a key of another transport cannot open as a parallel port */
     CHECK(refused("port:/dev/ttyACM0", "starts with parallel:"));
     /* the default port: nothing set, so ypar_open() picks it */
@@ -106,6 +120,12 @@ static void test_platform(void) {
     ydev_desc d;
     CHECK(refused("parallel:0x378", "parallel:/dev/parport<N>"));
     CHECK(refused("parallel:0XD010", "parallel:/dev/parport<N>"));
+    /* a relative name opened a file in the working folder, and failed only
+     * at the wait */
+    CHECK(refused("parallel:LPT1", "parallel:/dev/parport<N>"));
+    CHECK(refused("parallel:378", "parallel:/dev/parport<N>"));
+    CHECK(refused("parallel:parport0", "parallel:/dev/parport<N>"));
+    CHECK(refused("parallel:dev/parport0", "parallel:/dev/parport<N>"));
     CHECK(taken("parallel:/dev/parport1"));
     CHECK(ydev__par_key("parallel:/dev/parport1", &pd, why, sizeof why) == 0 && pd.base_addr == 0 &&
           pd.device && strcmp(pd.device, "/dev/parport1") == 0);

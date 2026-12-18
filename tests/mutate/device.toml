@@ -800,50 +800,48 @@ find = '''        while (ydev__key_byte(k, j, last) >= 0) {}
         if (k[*j]) (*j)++;'''
 replace = '''        while (ydev__key_byte(k, j, last) >= 0) {}'''
 
-# v0.7.0: the parallel key per platform (par-01 to par-07) and a failed
+# v0.7.0: the parallel key per platform (par-01 to par-09) and a failed
 # open's reason in the wait's message (rsn-01 to rsn-07).
 
 [[mutant]]
 id = "par-01"
-name = "a base taken on Linux"
+name = "a base or a relative name taken on Linux"
 test = "device_parallel_linux"
 why = "ppdev ignores a base: parallel:0x<BASE> opened /dev/parport0, maybe another card than the one named."
-find = '''        snprintf(why, why_cap, "on Linux, ppdev opens a device, not a base: give parallel:/dev/parport<N> "
-                               "(ls /dev/parport*)");
-        return -1;'''
-replace = '''        (void)why; (void)why_cap;'''
+find = '''    if (a[0] != '/') {'''
+replace = '''    if (0) {'''
 
 [[mutant]]
 id = "par-02"
 name = "a base of more than 4 digits"
 test = "device_parallel_linux"
 why = "A fifth digit made 0x10378 a base the cast wrapped to 0x378."
-find = '''            if (h < 0 || i > 5) break;'''
-replace = '''            if (h < 0) break;'''
+find = '''        if (h < 0 || i > 5) break;'''
+replace = '''        if (h < 0) break;'''
 
 [[mutant]]
 id = "par-03"
 name = "base 0 taken"
 test = "device_parallel_linux"
 why = "parallel.h reads base 0 as its default, LPT1: a typed 0x0 must not drive 0x378."
-find = '''        if (a[i] || i == 2 || v == 0 || v > 0xFFFCu) {'''
-replace = '''        if (a[i] || i == 2 || v > 0xFFFCu) {'''
+find = '''    if (a[i] || i == 2 || v == 0 || v > 0xFFFCu) return -1;'''
+replace = '''    if (a[i] || i == 2 || v > 0xFFFCu) return -1;'''
 
 [[mutant]]
 id = "par-04"
 name = "a base above 0xFFFC"
 test = "device_parallel_linux"
 why = "The control register is base + 2; above 0xFFFC it wraps into the low ports."
-find = '''        if (a[i] || i == 2 || v == 0 || v > 0xFFFCu) {'''
-replace = '''        if (a[i] || i == 2 || v == 0) {'''
+find = '''    if (a[i] || i == 2 || v == 0 || v > 0xFFFCu) return -1;'''
+replace = '''    if (a[i] || i == 2 || v == 0) return -1;'''
 
 [[mutant]]
 id = "par-05"
 name = "trailing bytes after a base"
 test = "device_parallel_linux"
 why = "strtoul() stopped at the first wrong byte: 0x378 followed by anything opened 0x378."
-find = '''        if (a[i] || i == 2 || v == 0 || v > 0xFFFCu) {'''
-replace = '''        if (i == 2 || v == 0 || v > 0xFFFCu) {'''
+find = '''    if (a[i] || i == 2 || v == 0 || v > 0xFFFCu) return -1;'''
+replace = '''    if (i == 2 || v == 0 || v > 0xFFFCu) return -1;'''
 
 [[mutant]]
 id = "par-06"
@@ -866,6 +864,22 @@ find = '''    if (!ypar_open(port, &pd)) {
         return NULL;
     }'''
 replace = '''    if (!ypar_open(port, &pd)) return NULL;'''
+
+[[mutant]]
+id = "par-08"
+name = "a base taken on Linux"
+test = "device_parallel_linux"
+why = "ppdev ignores a base: parallel:0x378 opened /dev/parport0."
+find = '''    if (a[0] != '/') {'''
+replace = '''    if (a[0] != '/' && a[0] != '0') {'''
+
+[[mutant]]
+id = "par-09"
+name = "a relative name taken on Linux"
+test = "device_parallel_linux"
+why = "parallel:LPT1 opened LPT1 in the working folder, and failed only at the wait."
+find = '''    if (a[0] != '/') {'''
+replace = '''    if (a[0] == '0') {'''
 
 [[mutant]]
 id = "rsn-01"
