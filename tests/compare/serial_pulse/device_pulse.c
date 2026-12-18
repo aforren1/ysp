@@ -65,8 +65,10 @@ static void die(const char* what) {
 /* The transport: the program's open port. */
 static void* t_open(void* user, const char* key, char* found, size_t cap) {
     (void)user;
+    /* ysp/device.h 0.7.0 reads found after a NULL as the reason */
+    if (!g_sp.is_open) { snprintf(found, cap, "the program's port is not open"); return NULL; }
     snprintf(found, cap, "%s", key);
-    return g_sp.is_open ? &g_sp : NULL;
+    return &g_sp;
 }
 static int t_write(void* conn, const uint8_t* buf, int n) { return yser_write((yser_port*)conn, buf, n); }
 static void t_close(void* conn) { (void)conn; }

@@ -530,9 +530,10 @@ if you have one. A divider or a level shifter for 5 V outputs.
 
    On Linux, ppdev gives each port its own device: the first is
    `/dev/parport0`, and a PCIe card is often `/dev/parport1`
-   (`ls /dev/parport*`). On Linux, a `parallel:0x<BASE>` key opens
-   `/dev/parport0`, not the base (device.h:1219-1233): use the device
-   path.
+   (`ls /dev/parport*`). On Linux, use the device path: ysp/device.h
+   refuses a `parallel:0x<BASE>` key and names the path form (v0.7.0).
+   If the open fails, the message gives the reason, for example
+   `open(/dev/parport1): Permission denied` (add the user to group `lp`).
 3. Check every data line in one run. Board A has one input, so the
    program asks you to move the wire. Connect data line 0 (bit 0) to
    board A's pin 2, through the divider for a 5 V output. Then run the
@@ -1301,7 +1302,6 @@ These gaps do not stop a first run. They limit what a run can measure.
 | 2b | `audio_loopback --line` passes when it finds one click. audio.h:615 names a TTL option on `audio_loopback_latency` that does not exist | audio_loopback.c:703, 717; audio.h:615 |
 | 3 | `device_trigger_flip` runs on the simulated display only | trigger_flip.c:7-8 |
 | 3 | The player does not include parallel.h, so a `trig` role of family `parallel` fails at open in the player. `trial_eeg_triggers` opens one | device.h:2138-2139; player/lower.c:1985 |
-| 3 | On Linux, a `parallel:0x<BASE>` key opens `/dev/parport0` through ppdev and does not use the base. Give the device path | device.h:1219-1233; parallel.h:867-880 |
 | 3 | `ftdi_latency_s` in the profile is stored but not given to the device layer | rigfile.h:2055, 2784 |
 | 4 | No program polls or times the status lines. `YBOX_PARALLEL` is output only | box.h:446 |
 | 5 | A StimTracker's light sensor cannot be checked against the display. `photodiode_check --family xid` opens the device as kind BOX, and the window test keeps only SYNC edges | photodiode_check.c:192, 254, 284 |

@@ -3,7 +3,7 @@
 Status: draft for review, 2026-10-08; decisions in section 16. State on
 2026-12-17, by the steps of section 14.2: step 1 is `ysp/rt.h` (the fit;
 v0.12.0 now), `ysp/input.h` (v0.7.0) and `ysp/response.h` (v0.9.0).
-Steps 2 and 3 are `ysp/device.h` (v0.6.1) and `ysp/box.h` (v0.3.1):
+Steps 2 and 3 are `ysp/device.h` (v0.7.0) and `ysp/box.h` (v0.3.1):
 inputs, outputs, the trigger channel, roles, `firmware/ysp_line/` and
 the tools in `examples/device/` (docs/device.md, docs/box.md); the
 `ysp/screen.h` match key (decision 11) is not built. The rig profile

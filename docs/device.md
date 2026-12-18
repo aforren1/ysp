@@ -1,6 +1,6 @@
 # ysp/device.h
 
-Status: v0.6.1, 2026-12-16 (documentation only: the instance is about 61 KB with ysp/rt.h 0.12.0's fit; a BRACKET clock fit now uses the bracket's start, docs/rt.md, "Quantized replies"); v0.6.0, 2026-12-16 (match key escapes); v0.5.0, 2026-10-21 (response rules); v0.3.0, 2026-10-10 (v0.2.0, 2026-10-08, for the outputs); the rig profile, `ysp/rigfile.h` v0.2.0,
+Status: v0.7.0, 2026-12-18 (a parallel key of the other platform's form is refused; the wait's timeout message gives the open's reason); v0.6.1, 2026-12-16 (documentation only: the instance is about 61 KB with ysp/rt.h 0.12.0's fit; a BRACKET clock fit now uses the bracket's start, docs/rt.md, "Quantized replies"); v0.6.0, 2026-12-16 (match key escapes); v0.5.0, 2026-10-21 (response rules); v0.3.0, 2026-10-10 (v0.2.0, 2026-10-08, for the outputs); the rig profile, `ysp/rigfile.h` v0.2.0,
 2026-10-09 (v0.2.0 adds roles bound to LSL streams, docs/net.md; v0.3.0,
 2026-10-10, opens the device with `yrig_open_device()`; v0.4.0, 2026-10-13,
 adds the photodiode run behind the display's onset offset and the input
@@ -57,7 +57,9 @@ open, the results, and what needs the user's hardware.
 |---|---|
 | `serial:<vid>:<pid>:<serial>:<location>` | vid and pid: four hex digits. serial: the USB serial number. location: the bus position (`1-1.4:1.0` on Linux, `Port_#0003.Hub_#0001` or an FTDI port letter on Windows) |
 | `port:<name>` | The OS's port name, compared exactly (`port:COM5`, `port:/dev/ttyACM0`) |
-| `parallel:`, `parallel:<device or 0x address>` | The parallel port transport |
+| `parallel:` | The parallel port transport, default port: `/dev/parport0` on Linux, base 0x378 on Windows |
+| `parallel:/dev/parport<N>` | Linux only: a ppdev device, an absolute path. A PCIe card is often `/dev/parport1` (`ls /dev/parport*`) |
+| `parallel:0x<BASE>` | Windows only: an I/O base, 1 to 4 hex digits, 0x1 to 0xFFFC (Device Manager, the port's Resources) |
 
 | Rule (v0.6.0) | Detail |
 |---|---|
@@ -107,8 +109,10 @@ uses the same escapes.
 
 For the parallel port, include `ysp/parallel.h` before `ysp/device.h` and
 set `d.transport = ydev_parallel_transport(&port)` with a zeroed
-`ypar_port` and the key `"parallel:"` (or `"parallel:0x378"`,
-`"parallel:/dev/parport0"`).
+`ypar_port` and the key `"parallel:"` (the default port). On Linux, give
+the device: `"parallel:/dev/parport1"`. On Windows, give the base:
+`"parallel:0xD010"`. `ydev_open()` refuses the other platform's form
+(v0.7.0).
 
 ## How-to: send the code at the flip
 
@@ -1095,6 +1099,27 @@ are in [Reference: match keys](#reference-match-keys).
 | A field without its NUL | Read to its array's size minus 1 | `YDEV_PORT_KEY_MAX` rests on that bound. The `%s` of v0.5.2 read past the array |
 | Version | Minor (0.6.0) | `ydev_port_key()` and `ydev_key_match()` are in the bindings' tables, and the key of some devices changes, so a rig profile key for such a device must be written again. A patch would let consumers take it without a check |
 
+### Parallel keys and open reasons (v0.7.0)
+
+Two gaps of [Run 3](hardware_runs.md). On Linux, `parallel:0x<BASE>`
+opened `/dev/parport0` through ppdev and did not use the base: a rig with
+a PCIe card at another base drove the wrong port, and nothing said so.
+When an open failed, `ydev_wait_running()` said only "did not run in
+time (state opening)".
+
+| Question | Decision | Why |
+|---|---|---|
+| A base on Linux: open it or refuse it | Refuse it at `ydev_open()`, and name `parallel:/dev/parport<N>` | ysp/parallel.h's direct backend grants I/O to the calling thread only (`ioperm()`, `iopl()`); an `outb` from any other thread is SIGSEGV. This layer writes from the reader thread, the caller's threads, its trailing-edge worker and the screen's trigger worker. The direct backend also needs root, and above 0x400 `iopl(3)` opens every port to a typo. A map from the base to its ppdev device (`/proc/sys/dev/parport/parport<N>/base-addr`) was not built: no port here to check it on |
+| A device path on Windows | Refuse it, and name `parallel:0x<BASE>` | InpOut takes a base only: the path was dropped and 0x378 was written, the same fault the other way |
+| A relative name on Linux (`parallel:LPT1`, `parallel:378`) | Refused at `ydev_open()`, with the same `parallel:/dev/parport<N>` hint; a device is an absolute path | ppdev's `open()` took the name relative to the working folder, so the open succeeded at `ydev_open()` and the user saw "open(LPT1): No such file or directory" only when the wait timed out. A Linux key that starts with `0x` gets the hint too, valid base or not |
+| The base's form | `0x` and 1 to 4 hex digits, 0x1 to 0xFFFC; anything else refused | `strtoul()` stopped at the first wrong byte (`0x378x` was 0x378), and the `uint16_t` cast wrapped `0x10378` to 0x378. 0 is ysp/parallel.h's "default", LPT1. The control register is base + 2, so a base above 0xFFFC wraps (the limit of `parallel_trigger --port`) |
+| Where the key is refused | At `ydev_open()`, when the transport is `ydev_parallel_transport()`; its open refuses too | A key that can never open is a fault of the desc: `ydev_open()` returns false at once instead of a wait that times out. The open's own check covers a caller that wraps the transport |
+| How the reason reaches the wait | The transport's open writes it into `found` when it returns NULL; the instance keeps the last one (`open_err`, under the lock) and clears it at a good open | `found` is already the open's text buffer, so the transport's signature stays. A transport that writes nothing gives the old message |
+| The wait still times out | Yes: `YDEV_ERR_TIMEOUT`, state OPENING or LOST, the reason after a `:` | A failed open is not an end: the instance tries again every `retry_ns`, because the board can be plugged in later. The reason is the last try's, not a verdict |
+| Which reasons | Serial: the `yser_open()` error (the port and the OS's text), "no listed serial port matches the key (N listed)", "the key port: names no port". Parallel: the `ypar_open()` error, or the key's refusal. Any transport: "the port failed during identify" when the port opened and then failed | Each is a different fix for the user: a missing module or group, a typed key, an unplugged board |
+| Buffers | `err` 160 to 256 bytes, `open_err` 128 | The longest message (a 31-character role, a 127-character reason) fits whole; a test checks it. The instance is 61,616 bytes (GCC 12, x86-64), 224 more |
+| Version | Minor (0.7.0) | The struct's layout changes, and a key that opened before is refused |
+
 ## Results
 
 On 2026-10-08, MSVC 19.44 and MinGW-w64 gcc 16.1 on Windows 11, gcc 11.4
@@ -1393,6 +1418,19 @@ with a special byte in its serial number was on hand: the checks use
 | `tests/fuzz/device_key_fuzz.c` (new; ctest `device_key_fuzz_seeds`) | Any port fields and any pattern. Each key fits `YDEV_PORT_KEY_MAX`, holds bytes 0x21 to 0x7E only, has four separators besides the location's own `:`, matches itself and its serial field alone; a short buffer gives the same key or a refusal; a key without escaped bytes is the v0.5.2 key. Self-driven under ASan and UBSan: 20,000,000 inputs (seeds 1 and 2, 61 s and 52 s), no report. No libFuzzer run: no clang on this machine |
 | Mutants (`tests/mutate/device.toml`) | `key-01` to `key-17`: 17 of 17 killed. `dev-08` and `dev-09` moved to the new code: `dev-08` killed, `dev-09` timed out (the simulated devices never match and each wait runs out), which counts as caught |
 | Python `ysp-device` 0.6.0 | 25 tests pass (CPython 3.12) |
+
+### Parallel keys and open reasons (v0.7.0)
+
+Linux desktop (Debian 12, GCC 12.2, i5-14500), 2026-12-18. No parallel
+port is on this machine, and no Windows build was possible.
+
+| Check | Result |
+|---|---|
+| `tests/adapt/device_parallel_test.c` (new; ctest `test_device_parallel`, Windows and Linux) | 38 checks pass, also under ASan and UBSan (`setarch -R`). The base parse on every platform (`ydev__par_base()`): 11 bad bases (`0x`, `0x0`, `0xFFFD`, `0x10378`, `0x00378`, trailing bytes, non-hex) give -1, `0x1` to `0xFFFC` their value. Each bad base and a `port:` key refused at `ydev_open()`. Linux: `0x378`, `0XD010` and the bad bases refused with `parallel:/dev/parport<N>` in the message, and so are `LPT1`, `378`, `parport0` and `dev/parport0`; `/dev/parport1` taken and passed to ppdev; a missing device's `ypar_open()` error in the wait's message. The first version of this test failed 17 of its 20 checks on the v0.6.1 header (`ydev__par_key()` stubbed: it is new). The Windows checks (a path refused, `0x378` to `0xFFFC` taken, the base passed to InpOut) did not run; the parser alone, built with `-D_WIN32` as C99 and C++17, gave those results |
+| `tests/adapt/device_test.c` | 3609 checks pass (13 new), also under ASan and UBSan. The serial transport's reasons on a virtual clock: a missing `port:` name, `port:` alone, a key that matches no listed port. The fake board's "unplugged" in OPENING and in LOST; no old reason after a good open; "the port failed during identify"; the longest message whole |
+| `tests/compile/device.c`, new `tests/compile/device_parallel.cpp` | Build with `-Werror` as C11 and C++17 and pass. The second builds the parallel transport as C++, which no other target does |
+| Mutants (`tests/mutate/device.toml`) | `par-01` to `par-09` (new test `device_parallel_linux`) and `rsn-01` to `rsn-07`: 16 of 16 killed. `dev-06`, `dev-25` to `dev-28`, `ovf-03`, `ovf-04` and `dev-thr-00`, whose code moved or is next to the change: 8 of 8 killed. The child of `test_thread_policy()` used to inherit the parent's failure count, so every earlier failure also failed "thread policy", and each `rsn-` mutant named that check first. The child now counts only its own checks; each `rsn-` mutant fails only the check written for it |
+| Python `ysp-device` 0.7.0 | 25 tests pass (CPython 3.12); stubtest clean. `Device(family=PARALLEL, key="parallel:0x378")` raises `Error` with the message |
 
 ### The rig profile (v0.1.0)
 
@@ -1704,8 +1742,13 @@ compared: pair a reading of each clock before you mix their times.
   vendor transports; EyeLink markers. LSL markers are `ysp/net.h`'s
   (`ynet_out_mark()`); `ydev_out_mark()` text still goes to the log only.
 - The parallel transport (`ydev_parallel_transport()`): compiled with
-  MSVC, MinGW and gcc, never run (no LPT port here; devices_spec 16,
-  decision 12).
+  MSVC, MinGW and gcc, never run on a port (no LPT port here;
+  devices_spec 16, decision 12). v0.7.0's key checks ran on Linux only;
+  the Windows branch (a base taken, a path refused) did not build here.
+- ysp/parallel.h itself still ignores `desc.base_addr` on ppdev (Linux)
+  and `desc.device` on InpOut (Windows): `ysp.parallel.Port(base_addr=)`
+  without `backend=DIRECT` opens `/dev/parport0`. Only this layer
+  refuses the other platform's form.
 - The rig profile's eye tracker and VPixx roles (v0.7.0): no device run,
   no loopback tool for their `latency` and `bounds`, and no CLI or binding
   setter for their options (edit the file). The player opens them from
