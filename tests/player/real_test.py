@@ -61,8 +61,16 @@ Cases (--only takes one name):
                             press minus the flip record's onset to the
                             ns; then Shift+Esc in the middle
                             (devices_abort): exit 3, and the file still
-                            copied; then devices_badopen
+                            copied; then devices_error; then
+                            devices_badopen
   devices_resp              the second part of devices only
+  devices_error             a part of devices only (player 0.21.0): an
+                            error (--max-seconds 6) ends the session,
+                            exit 1; the early end still copies the
+                            tracker's file, writes devices_end with the
+                            tracker running, then closes the tracker
+                            before the data set: the RESTORE rows and the
+                            closed state are in events.csv
   devices_badopen           the last part of devices only: the devices'
                             definition with vblank_mode=0, so the
                             screen's open fails while the fake VPixx
@@ -1256,7 +1264,7 @@ def check_eye_log(name, d, end):
           (name, len(ev), len(cmds), len(cl), span, e.get("commands_failed")), flush=True)
 
 
-def case_devices(ctx, abort_after=None, alloc=False):
+def case_devices(ctx, abort_after=None, alloc=False, fail_s=None):
     """oddball with its trigger role on a VPixx device and an EyeLink role
     that gets the same codes as marks, both the fakes of tests/adapt in one
     library (player_fake_devices, YSP_DPX_PATH and YSP_EYELINK_PATH). Every
@@ -1267,8 +1275,13 @@ def case_devices(ctx, abort_after=None, alloc=False):
     With abort_after (devices_abort): Shift+Esc in that trial, exit 3, and
     the file is still copied. With alloc (alloc_devices): the real run
     through player_alloc_test, so the tracker's log rows (player 0.20.0)
-    are written with no heap call on the frame thread."""
-    name = "alloc_devices" if alloc else "devices" if abort_after is None else "devices_abort"
+    are written with no heap call on the frame thread. With fail_s
+    (devices_error, player 0.21.0): an error ends the session after fail_s
+    seconds (--max-seconds), exit 1, and the early end still writes
+    devices_end, then closes the tracker before the data set: the
+    tracker's file copied, and its log complete to the RESTORE rows and the
+    closed state."""
+    name = "alloc_devices" if alloc else "devices_error" if fail_s else "devices" if abort_after is None else "devices_abort"
     print("== %s" % name, flush=True)
     lib = os.path.join(ctx.bin, "player", "player_fake_devices.so")
     if not os.path.exists(lib):
@@ -1314,7 +1327,8 @@ def case_devices(ctx, abort_after=None, alloc=False):
         if alloc:
             ctx.player = os.path.join(ctx.bin, "player", "player_alloc_test")
         try:
-            rc, d, sent, out = run_real(ctx, name, pack, plan, rig, extra=ctx.odd_extra + (["--real"] if alloc else []), abort_after=abort_after)
+            extra = ctx.odd_extra + (["--real"] if alloc else []) + (["--max-seconds", str(fail_s)] if fail_s else [])
+            rc, d, sent, out = run_real(ctx, name, pack, plan, rig, extra=extra, abort_after=abort_after)
         finally:
             ctx.player = keep
         took = time.monotonic() - t0
@@ -1325,7 +1339,7 @@ def case_devices(ctx, abort_after=None, alloc=False):
             else:
                 os.environ[k] = v
     print("  %s: exit %s after %.1f s; %s" % (name, rc, took, out.strip().replace("\n", " | ")), flush=True)
-    if not check(rc == (0 if abort_after is None else 3), "%s: exit %s" % (name, rc)):
+    if not check(rc == (1 if fail_s else 0 if abort_after is None else 3), "%s: exit %s" % (name, rc)):
         return
     if alloc:
         check("inside pl_frame: 0" in out, "%s: heap calls on the frame thread: %s" % (name, out.strip()[-200:]))
@@ -1337,6 +1351,16 @@ def case_devices(ctx, abort_after=None, alloc=False):
     end = {r["role"]: r for r in sj.get("devices_end", [])}
     check_edf(name, d, dev, end, out)
     check_eye_log(name, d, end)
+    if fail_s:
+        # the error (the session's budget) after some trials, with the
+        # tracker still running when devices_end was written
+        e = end.get("eye", {})
+        check("budget" in out and 0 < len(rows) < len(plan) and "aborted" not in sj,
+              "%s: %d rows of %d; session.json aborted %s; %s" % (name, len(rows), len(plan), sj.get("aborted"), out.strip()[-200:]))
+        check(e.get("state") == "running" and sj.get("device_ring_lost") == 0, "%s: devices_end eye %s, device_ring_lost %s" %
+              (name, e, sj.get("device_ring_lost")))
+        print("  %s: %d trials, then the error; the tracker's file copied and its log closed" % (name, len(rows)), flush=True)
+        return
     if abort_after is not None:
         check(sj.get("aborted", {}).get("trials_written") == len(rows) and len(rows) <= abort_after,
               "%s: session.json aborted %s, %d rows" % (name, sj.get("aborted"), len(rows)))
@@ -2232,7 +2256,7 @@ def main():
     cases = ["rdk", "afc2", "stroop", "oddball", "oddball_offset", "noafter", "lost", "rule", "rule2", "lateread", "fewer", "maxfires", "abort", "panic", "refuse", "alloc",
              "signals", "signals_examples", "livecap", "devices", "devices_resp_offset", "alloc_devices", "gaze"] + sorted(GAZE_COST)
     for c in cases:
-        if a.only and c != a.only and not (a.only in ("devices_resp", "devices_badopen") and c == "devices"):
+        if a.only and c != a.only and not (a.only in ("devices_resp", "devices_badopen", "devices_error") and c == "devices"):
             continue
         if c in ("abort", "panic"):
             case_abort(ctx, c)
@@ -2269,6 +2293,8 @@ def main():
             case_devices_resp(ctx)
         elif c == "devices" and a.only == "devices_badopen":
             case_devices_badopen(ctx)
+        elif c == "devices" and a.only == "devices_error":
+            case_devices(ctx, fail_s=6)
         elif c == "oddball_offset":
             # 12.345679 ms: its ns digits show in every onset (check_onset_offset())
             case_example(ctx, "oddball", offset_ns=12345679)
@@ -2281,6 +2307,7 @@ def main():
             case_devices(ctx)
             case_devices_resp(ctx)
             case_devices(ctx, abort_after=4)
+            case_devices(ctx, fail_s=6)
             case_devices_badopen(ctx)
         else:
             case_example(ctx, c)

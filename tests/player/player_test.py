@@ -344,6 +344,72 @@ def t_triggers(ctx):
         check(header.index("a_out_n") < header.index("z_out_n"), "output-role columns come in the order of the role names")
 
 
+def t_parallel(ctx):
+    # A role of family parallel (player 0.21.0): --sim binds no device, so a
+    # profile that puts the output role on a parallel port gives the same
+    # trials, events and frames as one with a TriggerBox. A real run opens
+    # the port: with no port at the key it fails at the role's start (the
+    # reader thread's open, its reason in the message), not for a missing
+    # transport. The real run stops before the display opens, so it needs
+    # no display. A key of the other platform's form fails at once
+    # (ysp/device.h 0.7.0): on Windows the path key itself, so no byte
+    # goes to a runner's port. On macOS, which ysp/parallel.h does not
+    # support, the role is refused by name.
+    devs = {"r": {"direction": "in", "family": ["keyboard"], "required": True},
+            "z_out": {"direction": "out", "family": ["parallel", "triggerbox"], "required": True}}
+    d = base({"t": tmpl(events=[{"on": "s"}, {"trigger": 3, "role": "z_out"}, {"wait_s": 0.2}, {"off": "s"}])},
+             [{"name": "l", "trial": "t", "rules": ["reps 3"]}], devices=devs)
+    port = next("/dev/parport%d" % n for n in range(90, 200) if not os.path.exists("/dev/parport%d" % n))
+    rigs = []
+    for k, role in enumerate(({"family": "triggerbox", "key": "port:/dev/null"}, {"family": "parallel", "key": "parallel:" + port})):
+        rig = os.path.join(ctx.out, "parallel_rig%d" % k)
+        os.makedirs(rig, exist_ok=True)
+        subprocess.run([ctx.make_rig, rig], check=True, stdout=subprocess.DEVNULL)
+        path = os.path.join(rig, "profile.json")
+        with open(path) as f:
+            prof = json.load(f)
+        prof["roles"]["z_out"] = role
+        with open(path, "w", newline="\n") as f:
+            json.dump(prof, f)
+        rigs.append(path)
+    a = Run(ctx, "parallel_box", d, args=["--rig", rigs[0]])
+    b = Run(ctx, "parallel_sim", d, args=["--rig", rigs[1]])
+    if check(a.rc == 0 and b.rc == 0, "parallel: --sim exits %d %d: %s" % (a.rc, b.rc, (a.err + b.err)[-300:])):
+        for f in ("trials.csv", "events.csv", "frames.csv"):
+            check(same_file(os.path.join(a.data, f), os.path.join(b.data, f)), "parallel: --sim's %s differs with a parallel role" % f)
+    out = os.path.join(ctx.out, "parallel_real")
+
+    def real(rig):
+        shutil.rmtree(out, ignore_errors=True)
+        r = subprocess.run([ctx.player, b.pack, "--out", out, "--rig", rig, "--field", "participant=3", "--allow-below-tier", "r,z_out"],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+        return r.returncode, r.stdout.decode("utf-8", "replace")
+    rc, text = real(rigs[1])
+    if rc == 2 and "built without SDL" in text:
+        print("  parallel: the real run's part skipped: %s" % text.strip()[-120:])
+        return
+    if sys.platform == "win32":
+        check(rc == 1 and "the role 'z_out' (parallel at parallel:%s)" % port in text and
+              "ysp_device: desc.key: on Windows, InpOut opens a base" in text,
+              "parallel: a real run with a path key on Windows: exit %d: %s" % (rc, text.strip()[-300:]))
+    elif sys.platform.startswith("linux"):
+        check(rc == 1 and ("the role 'z_out' (parallel at parallel:%s) did not start" % port) in text and
+              ("open(%s)" % port) in text and "transport" not in text,
+              "parallel: a real run with no port at the key: exit %d: %s" % (rc, text.strip()[-300:]))
+        # a base key, Windows' form: refused at once, before the wait
+        with open(rigs[1]) as f:
+            prof = json.load(f)
+        prof["roles"]["z_out"]["key"] = "parallel:0x378"
+        with open(rigs[1], "w", newline="\n") as f:
+            json.dump(prof, f)
+        rc, text = real(rigs[1])
+        check(rc == 1 and "ysp_device: desc.key: on Linux, ppdev opens a device" in text and "did not start" not in text,
+              "parallel: a real run with a base key on Linux: exit %d: %s" % (rc, text.strip()[-300:]))
+    else:
+        check(rc == 1 and "has no port for this system" in text, "parallel: a real run on %s: exit %d: %s" % (sys.platform, rc, text.strip()[-300:]))
+    check(not os.path.exists(out), "parallel: a real run that failed at the role's open made a data set")
+
+
 def ns_of(text):
     """A seconds cell to integer ns, exactly (9 decimals at most)."""
     neg = text.startswith("-")
@@ -3665,7 +3731,7 @@ TESTS = [t_nested, t_if_unless, t_empty_and_zero, t_loop, t_requeue, t_track_end
          t_r2_release_other_template, t_r2_yield_draws_nothing, t_r2_low, t_r2_relaxed, t_r4_leaf_loop_done_track, t_r4_requeue_full,
          t_r5_wait_final, t_r6_allow_below, t_v2_states, t_v2_until, t_v2_hand, t_v2_rig_signals, t_v2_gaze, t_v2_two_templates_late, t_v2_rule5, t_v2_review2, t_v2_review3, t_v2_f34, t_v2_ties, t_v2_review4, t_v2_review5, t_v2_findings, t_v2_corpus, t_v2_window_8k, t_v2_two_hands, t_v2_two_exits_one_ctl, t_v2_n1_tie, t_v2_n1_chain, t_v2_n1_derived, t_v2_resp_pend_first, t_v2_barrier, t_v2_resp_plim, t_v2_signal_from_first, t_v2_beyond_bound0, t_v2_frame_rows_late, t_v2_ended_hits, t_v2_move_origin, t_v2_signal_column_late,
          t_v2_newest_stamp, t_v2_cross_roles, t_v2_entry_frame_after, t_v2_window_reach, t_v2_frame_rows_long,
-         t_v2_resp_pend_hit, t_v2_any_unseen, t_v2_limited_feed, t_onset_offset, t_onset_offset_v2, t_eye_streams]
+         t_v2_resp_pend_hit, t_v2_any_unseen, t_v2_limited_feed, t_onset_offset, t_onset_offset_v2, t_eye_streams, t_parallel]
 
 
 def main():

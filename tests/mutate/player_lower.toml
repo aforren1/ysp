@@ -649,18 +649,17 @@ id = "ck-29"
 name = "an early end does not copy the tracker's file"
 test = "devices"
 why = "After an error the file would stay on the Host PC, and session.json would not say so."
-find = '''        if (p->ds_open && !p->ds.finished) {
-            yjs_arena a;'''
-replace = '''        if (0) {
-            yjs_arena a;'''
+find = '''    if (p->ds_open && !p->ds.finished && pl_xdev_eyes_open(p)) pl_close_eyes(p);'''
+replace = '''    if (0) pl_close_eyes(p);'''
 
 [[mutant]]
 id = "ck-30"
 name = "an early end's copy not in session.json"
 test = "devices"
 why = "The copy's name, bytes and SHA-256 are the data set's record of the file; an early end must write them too."
-find = '''            if (xs) (void)yds_session_set(&p->ds, "devices_end", xs);'''
-replace = ''''''
+find = '''    if (xs) (void)yds_session_set(&p->ds, "devices_end", xs);
+    if (p->ring_open) (void)yds_session_set(&p->ds, "device_ring_lost", yjs_new_int(&a, (int64_t)p->ring_lost));'''
+replace = '''    if (p->ring_open) (void)yds_session_set(&p->ds, "device_ring_lost", yjs_new_int(&a, (int64_t)p->ring_lost));'''
 
 # 0.20.0: the rig's display.onset_offset_s given to the screen.
 [[mutant]]
@@ -671,3 +670,87 @@ test = "player"
 why = "docs/device.md: the photodiode run's offset makes the data's onsets the light's; the player must give it to the screen."
 find = '''    sd.onset_offset_ns = p->onset_offset_ns;'''
 replace = ''''''
+
+# 0.21.0: a role of family parallel opens its port (ysp/parallel.h).
+[[mutant]]
+id = "pl-33"
+name = "a parallel role gets no transport"
+test = "player"
+env = { YPL_ONLY = "t_parallel" }
+why = "ysp/device.h opens YBOX_PARALLEL only through ydev_parallel_transport(); without it a parallel role is refused at open (the player before 0.21.0)."
+find = '''        base.transport = ydev_parallel_transport(port);'''
+replace = ''''''
+
+[[mutant]]
+id = "pl-34"
+name = "the parallel transport goes to another family"
+test = "player"
+env = { YPL_ONLY = "t_parallel" }
+why = "Only a parallel role takes the port; a serial box's key is no parallel key."
+find = '''    if (r->rig->family_id == YBOX_PARALLEL) {'''
+replace = '''    if (r->rig->family_id == YBOX_TRIGGERBOX) {'''
+
+# 0.21.0: an early end closes the trackers before the data set and writes
+# their log (pl_close_eyes()); tests/player/devices_test.c's early end
+[[mutant]]
+id = "pl-35"
+name = "an early end closes the trackers after the data set"
+test = "devices"
+why = "The close writes the restore list back; its RESTORE and closed rows must reach events.csv before the data set closes (docs/player.md, the tracker's log)."
+find = '''    (void)pl_xdev_close_eyes_early(p);
+    if (!drain ||'''
+replace = '''    if (!drain ||'''
+
+[[mutant]]
+id = "pl-36"
+name = "an early end writes devices_end after the trackers' close"
+test = "devices"
+why = "devices_end has the tracker's counts while it is open (state running); after the close they are the closed instance's, as on the normal path's order."
+find = '''    lost = p->ring_lost;
+    yjs_arena_init_heap(&a, 0);'''
+replace = '''    (void)pl_xdev_close_eyes_early(p);
+    lost = p->ring_lost;
+    yjs_arena_init_heap(&a, 0);'''
+
+[[mutant]]
+id = "pl-37"
+name = "an early end does not drain the ring after the close"
+test = "devices"
+why = "The close's records wait in the ring: with no drain, the RESTORE and closed rows are lost."
+find = '''    if (!drain || pl_devices_drain(p) < 0 || pl_xdev_log_flush(p) < 0 || pl_events_flush(p, true) < 0) return;'''
+replace = '''    if (!drain || pl_xdev_log_flush(p) < 0 || pl_events_flush(p, true) < 0) return;'''
+
+[[mutant]]
+id = "pl-38"
+name = "an early end does not flush the event queue"
+test = "devices"
+why = "The drain queues rows; a queue not flushed before the data set closes loses them (the closed state row)."
+find = '''    if (!drain || pl_devices_drain(p) < 0 || pl_xdev_log_flush(p) < 0 || pl_events_flush(p, true) < 0) return;'''
+replace = '''    if (!drain || pl_devices_drain(p) < 0 || pl_xdev_log_flush(p) < 0) return;'''
+
+[[mutant]]
+id = "pl-39"
+name = "an early end before pl_run() has no event queue"
+test = "devices"
+why = "A load that fails after the data set opened has no queue from pl_run(); the close's rows need one."
+find = '''    if (!p->events) p->events = (yds_event*)pl_alloc(p, sizeof(yds_event) * PL_EVENT_QUEUE);'''
+replace = ''''''
+
+[[mutant]]
+id = "pl-40"
+name = "an early end does not stop the recordings first"
+test = "devices"
+why = "pl_xdev_end() reads each recording's last samples into the stream and takes EyeLink's mode before the stop, as on the normal path."
+find = '''    (void)pl_xdev_end(p);
+    if (drain) (void)pl_devices_drain(p);'''
+replace = '''    if (drain) (void)pl_devices_drain(p);'''
+
+[[mutant]]
+id = "pl-41"
+env = { YPL_REAL_CASES = "devices_error" }
+name = "an early end closes the trackers after the data set (a real run)"
+test = "real"
+why = "real_test.py devices_error: an error in a real session; the RESTORE and closed rows must reach events.csv."
+find = '''    (void)pl_xdev_close_eyes_early(p);
+    if (!drain ||'''
+replace = '''    if (!drain ||'''
