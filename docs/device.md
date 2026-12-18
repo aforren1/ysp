@@ -65,7 +65,7 @@ open, the results, and what needs the user's hardware.
 |---|---|
 | `serial:<vid>:<pid>:<serial>:<location>` | vid and pid: four hex digits. serial: the USB serial number. location: the bus position (`1-1.4:1.0` on Linux, `Port_#0003.Hub_#0001` or an FTDI port letter on Windows) |
 | `port:<name>` | The OS's port name, compared exactly (`port:COM5`, `port:/dev/ttyACM0`). `ydev_port_key()` writes it for a port without a USB vid and pid (v0.8.0) |
-| `parallel:` | The parallel port transport, default port: `/dev/parport0` on Linux, base 0x378 on Windows |
+| `parallel:` | The parallel port transport: the only port the system lists (ysp/parallel.h v0.6.0). With no port or more than one, the open fails, and `ydev_wait_running()` gives ysp/parallel.h's reason, which names each port found |
 | `parallel:/dev/parport<N>` | Linux only: a ppdev device, an absolute path. A PCIe card is often `/dev/parport1` (`ls /dev/parport*`) |
 | `parallel:0x<BASE>` | Windows only: an I/O base, 1 to 4 hex digits, 0x1 to 0xFFFC (Device Manager, the port's Resources) |
 
@@ -128,10 +128,14 @@ uses the same escapes.
 
 For the parallel port, include `ysp/parallel.h` before `ysp/device.h` and
 set `d.transport = ydev_parallel_transport(&port)` with a zeroed
-`ypar_port` and the key `"parallel:"` (the default port). On Linux, give
-the device: `"parallel:/dev/parport1"`. On Windows, give the base:
+`ypar_port` and the key `"parallel:"`. That key opens the only port the
+system lists. If the system lists no port or more than one,
+`ydev_wait_running()` fails with ysp/parallel.h's reason, which names each
+port found. To select one port, on Linux, give the device:
+`"parallel:/dev/parport1"`. On Windows, give the base:
 `"parallel:0xD010"`. `ydev_open()` refuses the other platform's form
-(v0.7.0).
+(v0.7.0). `ydev_stats.found` gives the port that opened: the key's path or
+base, else ysp/parallel.h's name for the port, else its base as `0x<BASE>`.
 
 ## How-to: send the code at the flip
 
@@ -1131,7 +1135,7 @@ time (state opening)".
 | A base on Linux: open it or refuse it | Refuse it at `ydev_open()`, and name `parallel:/dev/parport<N>` | ysp/parallel.h's direct backend grants I/O to the calling thread only (`ioperm()`, `iopl()`); an `outb` from any other thread is SIGSEGV. This layer writes from the reader thread, the caller's threads, its trailing-edge worker and the screen's trigger worker. The direct backend also needs root, and above 0x400 `iopl(3)` opens every port to a typo. A map from the base to its ppdev device (`/proc/sys/dev/parport/parport<N>/base-addr`) was not built: no port here to check it on |
 | A device path on Windows | Refuse it, and name `parallel:0x<BASE>` | InpOut takes a base only: the path was dropped and 0x378 was written, the same fault the other way |
 | A relative name on Linux (`parallel:LPT1`, `parallel:378`) | Refused at `ydev_open()`, with the same `parallel:/dev/parport<N>` hint; a device is an absolute path | ppdev's `open()` took the name relative to the working folder, so the open succeeded at `ydev_open()` and the user saw "open(LPT1): No such file or directory" only when the wait timed out. A Linux key that starts with `0x` gets the hint too, valid base or not |
-| The base's form | `0x` and 1 to 4 hex digits, 0x1 to 0xFFFC; anything else refused | `strtoul()` stopped at the first wrong byte (`0x378x` was 0x378), and the `uint16_t` cast wrapped `0x10378` to 0x378. 0 is ysp/parallel.h's "default", LPT1. The control register is base + 2, so a base above 0xFFFC wraps (the limit of `parallel_trigger --port`) |
+| The base's form | `0x` and 1 to 4 hex digits, 0x1 to 0xFFFC; anything else refused | `strtoul()` stopped at the first wrong byte (`0x378x` was 0x378), and the `uint16_t` cast wrapped `0x10378` to 0x378. 0 names no port (ysp/parallel.h then opens the only one listed). The control register is base + 2, so a base above 0xFFFC wraps (the limit of `parallel_trigger --port`) |
 | Where the key is refused | At `ydev_open()`, when the transport is `ydev_parallel_transport()`; its open refuses too | A key that can never open is a fault of the desc: `ydev_open()` returns false at once instead of a wait that times out. The open's own check covers a caller that wraps the transport |
 | How the reason reaches the wait | The transport's open writes it into `found` when it returns NULL; the instance keeps the last one (`open_err`, under the lock) and clears it at a good open | `found` is already the open's text buffer, so the transport's signature stays. A transport that writes nothing gives the old message |
 | The wait still times out | Yes: `YDEV_ERR_TIMEOUT`, state OPENING or LOST, the reason after a `:` | A failed open is not an end: the instance tries again every `retry_ns`, because the board can be plugged in later. The reason is the last try's, not a verdict |
@@ -1173,7 +1177,7 @@ macOS).
 | What the open records | `ydev_stats` gives `found` (the OS name, now 128 bytes), `port_key` (the full key, escaped), `serial_number`, `location` and `pin`; TEXT records `port`, `key` and, at the first RUNNING, `pin` | The player's session rows need the device's identity, not only a port name a replug changes. One record cut a key |
 | A long TEXT | More records of one word. Each holds 38 minus the word's length characters of text, at most 34 (`refused` 31, `ident` 33, the others 34). A full record continues the text, and a shorter one ends it: a text whose length is a multiple of that gets an empty last record | A record holds 39 characters. Without an end mark, two texts of one word in a row (two refusals) would read as one. `mark` records keep their old form (34 characters each, no end record): each mark follows its own `YDEV_REC_OUT` record, which ends the one before |
 | A refusal in the log | A TEXT `refused ...` set for an ambiguous key, another board and a held port: once while the reason stays, and again after any other failed open's reason | In mid-session nobody calls `ydev_wait_running()`, so a LOST role's reason must be in the data. Once, because a retry comes every second. After another reason (the board unplugged, then a second one plugged in), the refusal is news again |
-| The stats' copy each step | The whole `ydev_stats` (1120 bytes, 352 before), under the instance's lock, as before | The strings change only at an open, so a copy of the first 192 bytes would do at each step. Measured (below): it saved 8 to 13 ns of a step that takes 0.24 to 3.6 us. A flag that each writer of the strings must set is not worth that |
+| The stats' copy each step | The whole `ydev_stats` (1120 bytes, 352 before), under the instance's lock, as before | The strings change only at an open, so a copy of the first 192 bytes would do at each step. Measured (below, `examples/device/bench.c`): it saves 8 to 10 ns a step on a P-core and 32 ns on an E-core. A step comes with each read, so a device that sends 1000 bytes a second costs at most about 32 us a second of the reader thread, not of the frame loop. A flag that each writer of the strings must set is not worth that |
 | Buffers | `open_err` 128 to 512 bytes, `err` 256 to 640 | An ambiguous key's reason lists ports. The instance is 64,768 bytes (GCC 12, x86-64), 3,152 more |
 | Version | Minor (0.8.0) | The struct's layout changes, and keys that opened before are refused: an ambiguous key, a second instance on one port, `serial:0000:0000::` |
 
@@ -1503,7 +1507,7 @@ pseudo-terminals the test made.
 | `tests/compile/device.c` | A `port:` key and the new stats fields; C11 and C++17 with `-Werror`, also at `-O1`, `-Os`, `-Og`, `-O2` and `-O3` |
 | `tests/loopback/device_loopback.c` | Passes on a `pty_pair.py` pair with the exclusive open |
 | Mutants (`tests/mutate/device.toml`) | `wp-01` to `wp-21`: 21 of 21 killed. `rsn-04` to `rsn-06` moved to the new code. All 126: as expected (`dev-11` and `ovf-06` survive, as before; `dev-09` times out, which counts as caught) |
-| The stats' copy each step (`ydev__publish()`) | Linux desktop, GCC 12.2 `-O2`, the instance RUNNING on a pseudo-terminal in manual mode, 200,000 calls each, the other workers' jobs on the machine (load average 5). P-core (`taskset -c 2`): the whole 1120-byte copy 34 ns at p50, the first 192 bytes 26 ns; a step (`ydev_poll(dev, 0)`) with no byte 244 ns, with one byte 2.35 us. E-core (`taskset -c 14`): 63 ns, 50 ns; 459 ns, 3.6 us. Each time includes about 11 ns (P) or 18 ns (E) of the clock's own cost. The whole copy stays (Decisions) |
+| The stats' copy each step (`ydev__publish()`) | `examples/device/bench.c` (`device_bench`): a photodiode instance in manual mode on an in-memory transport, so no system call; 200,000 calls a row, two rounds that agree to 2 ns. Linux desktop (i5-14500), GCC 12.2 `-O2`, 2026-12-18, load average 0.34 (quiet). P-core (`taskset -c 2`), p50: the clock pair 11 ns, the whole 1120-byte copy 27 ns, the first 192 bytes 17 to 19 ns; a step (`ydev_poll(dev, 0)`) with no byte 53 ns, with one byte 69 ns. E-core (`taskset -c 14`): 18, 56, 24, 94, 129 ns. Each time includes the clock pair. A first run, on a pseudo-terminal with other jobs on the machine (load average 5 to 7), gave a step of 244 ns (P) and 459 ns (E) with no byte, 2.35 us and 3.6 us with one: the read's system call. Its copy times (34 and 26 ns P, 63 and 50 ns E) were from a loaded machine; the quiet run above replaces them. Rerun the program on a quiet machine before you use the numbers. The whole copy stays (Decisions) |
 | `examples/device/photodiode_check.c` | `--list` lists into a buffer of the count (it listed into 32 entries and read to the count) and writes keys up to `YDEV_PORT_KEY_MAX` (its buffer was 160): `port:/dev/ttyS0` and `port:/dev/ttyS1` on this desktop |
 | Python `ysp-device` 0.8.0 | 25 tests pass (CPython 3.12); stubtest clean; `list_ports()` gives `port:/dev/ttyS0` and `port:/dev/ttyS1` on this desktop |
 | MEX `ysp_device` 2.2.0 | Builds against MATLAB R2024a's `mex.h` with `-Werror`. Not run: MATLAB's license service did not start, and no `mkoctfile` is installed |

@@ -77,8 +77,9 @@
  *   "serial:0000:0000::", one key for all of them). On macOS ysp/serial.h
  *   lists names only, with no USB fields, so a "serial:" key matches no
  *   port there: give "port:/dev/cu.usbmodem<N>".
- *   The parallel port's keys ("parallel:", a ppdev device on Linux, an
- *   I/O base on Windows) are at ydev_parallel_transport().
+ *   The parallel port's keys ("parallel:" for the only port listed, a
+ *   ppdev device on Linux, an I/O base on Windows) are at
+ *   ydev_parallel_transport().
  *   ESCAPES (v0.6.0). A field holds '%', a space, a control byte and a
  *   byte above 0x7E as '%' and two hex digits ("%25", "%20"); vid, pid
  *   and serial also hold ':' as "%3A", so a serial number "AB:12" is
@@ -444,10 +445,22 @@
  *          without a USB vid and pid has the key "port:<name>", not
  *          "serial:0000:0000::". ydev_stats.found is 128 bytes, and
  *          port_key, serial_number, location and pin are new; TEXT records
- *          "key", "pin" and "refused"; a TEXT longer than one record takes
- *          more. open_err 512 bytes, err 640. Minor: the struct's layout,
- *          and keys that opened before are refused (an ambiguous key, a
- *          second instance on one port, "serial:0000:0000::").
+ *          "key", "pin" and "refused". A TEXT longer than one record takes
+ *          more of one word: a full record (38 minus the word's length
+ *          characters of text, at most 34) continues the text, and a
+ *          shorter or empty one ends it. Up to v0.7 each TEXT stood alone
+ *          and a longer text was cut, so a v0.7 record that is full was
+ *          cut, not continued. The data carries no ysp/device.h version: a
+ *          reader cannot tell the two from the records alone, except that
+ *          v0.8.0 writes a "key" record after each serial "port" record
+ *          and v0.7 never did. Take the version from the session's own
+ *          metadata (ydev_version()). The parallel transport: the key
+ *          "parallel:" opens the only port ysp/parallel.h v0.6.0 lists
+ *          (now required), and stats.found and the "port" record give the
+ *          port that opened, its name or "0x<BASE>", not "parallel
+ *          (default)". open_err 512 bytes, err 640. Minor: the struct's
+ *          layout, and keys that opened before are refused (an ambiguous
+ *          key, a second instance on one port, "serial:0000:0000::").
  *   v0.7.0 - The parallel key by platform: on Linux ydev_open() refuses
  *          "parallel:0x<BASE>" and names "parallel:/dev/parport<N>"; on
  *          Windows it refuses a device path and names "parallel:0x<BASE>".
@@ -1065,12 +1078,18 @@ static inline yscr_trigger_desc ydev_trigger_channel(ydev_device* dev, int64_t o
 #endif
 #if defined(YSP_PARALLEL_H_INCLUDED) && !defined(YDEV__PARALLEL_GLUE)
 #define YDEV__PARALLEL_GLUE
+/* ypar_port.name and the empty desc's only listed port came with v0.6.0 */
+#if YPAR_VERSION_MAJOR == 0 && YPAR_VERSION_MINOR < 6
+#error "ysp/device.h v0.8.0 needs ysp/parallel.h v0.6.0 or later"
+#endif
 #ifdef __cplusplus
 extern "C" {
 #endif
 /* The parallel port as a transport for YBOX_PARALLEL: key "parallel:" (the
- * default port: /dev/parport0 on Linux, 0x378 on Windows),
- * "parallel:/dev/parport1" (Linux: a ppdev device, an absolute path) or
+ * only port the system lists, ysp/parallel.h v0.6.0 and later; with none
+ * or several the open fails, and ysp/parallel.h's reason, which names each
+ * port found, is ydev_wait_running()'s error), "parallel:/dev/parport1"
+ * (Linux: a ppdev device, an absolute path) or
  * "parallel:0xD010" (Windows: an I/O base, 1 to 4 hex digits, 0x1 to
  * 0xFFFC). Since v0.7.0 ydev_open() refuses the other platform's form: a
  * base on Linux opened /dev/parport0 and a path on Windows opened 0x378,
@@ -1593,8 +1612,9 @@ YDEV_API ydev_transport ydev_serial_transport(ydev_device* dev) {
 #if defined(YSP_PARALLEL_H_INCLUDED)
 /* "0x" and 1 to 4 hex digits, 0x1 to 0xFFFC: the base, else -1. Parsed
  * whole: strtoul() stopped at the first wrong byte, and the uint16_t cast
- * wrapped 0x10378 to 0x378. 0 is ysp/parallel.h's default, LPT1, and the
- * control register at base + 2 wraps above 0xFFFC. */
+ * wrapped 0x10378 to 0x378. 0 names no port (ysp/parallel.h then takes
+ * the only one listed), and the control register at base + 2 wraps above
+ * 0xFFFC. */
 static long ydev__par_base(const char* a) {
     unsigned v = 0;
     int i;
@@ -1647,6 +1667,16 @@ static int ydev__par_key(const char* key, ypar_desc* pd, char* why, size_t why_c
 #endif
 }
 
+/* The port that opened, for stats.found and the "port" record: an empty
+ * key names none, so the port's own name or base says which one the list
+ * gave. A named key is kept: port->name holds 63 bytes of a longer path. */
+static void ydev__par_found(const ypar_port* port, const char* key, char* found, size_t found_cap) {
+    if (key[9]) snprintf(found, found_cap, "%s", key + 9);
+    else if (port->name[0]) snprintf(found, found_cap, "%.63s", port->name);
+    else if (port->base_addr) snprintf(found, found_cap, "0x%X", (unsigned)port->base_addr);
+    else snprintf(found, found_cap, "the only listed port");
+}
+
 static void* ydev__par_open(void* user, const char* key, char* found, size_t found_cap) {
     ypar_port* port = (ypar_port*)user;
     ypar_desc pd;
@@ -1655,7 +1685,7 @@ static void* ydev__par_open(void* user, const char* key, char* found, size_t fou
         snprintf(found, found_cap, "%s", ypar_error(port));
         return NULL;
     }
-    snprintf(found, found_cap, "%s", key[9] ? key + 9 : "parallel (default)");
+    ydev__par_found(port, key, found, found_cap);
     return port;
 }
 
@@ -1740,9 +1770,10 @@ static void ydev__set_state(ydev_device* dev, int s, uint32_t why) {
 }
 
 /* The whole stats each step, their strings too (1120 bytes): copying
- * only the strings that changed at an open saved 8 to 13 ns of a step
- * that takes 0.24 to 3.6 us (docs/device.md, "Which port"), and a flag
- * for them is one more thing each writer must set. */
+ * only the 192 bytes before them saved 8 to 32 ns a step (examples/device/
+ * bench.c; docs/device.md, "Which port"). A step comes with each read, so
+ * a 1 kHz device pays about 32 us a second on the reader thread, and a
+ * flag for the strings is one more thing each writer must set. */
 static void ydev__publish(ydev_device* dev) {
     yrt_fit_get(&dev->fit, &dev->st.fit);
     ydev__lock(ydev__mx(dev));

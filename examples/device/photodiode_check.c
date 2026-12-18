@@ -120,6 +120,8 @@ static int list_ports(void) {
     if (!p) { fprintf(stderr, "listing failed: no memory\n"); return 2; }
     got = yser_list_ports(p, n);
     if (got < 0) { fprintf(stderr, "listing failed: %s\n", yser_strerror(got)); free(p); return 2; }
+    /* a port unplugged between the two listings */
+    if (got == 0) printf("no serial ports\n");
     for (i = 0; i < n && i < got; i++) {
         if (ydev_port_key(&p[i], key, sizeof key) < 0) key[0] = '\0';
         printf("%-10s %-48s %s\n", p[i].name, key, p[i].description);
