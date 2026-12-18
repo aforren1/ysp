@@ -11,7 +11,9 @@
  * opened /dev/parport0, and a path on Windows wrote to 0x378. A base is
  * 1 to 4 hex digits; a Linux device is an absolute path. On Linux a missing device's open reason reaches
  * ydev_wait_running()'s message. No key here names a port that can exist:
- * on a rig the open would claim it and write 0.
+ * on a rig the open would claim it and write 0. The empty key (v0.8.0,
+ * ysp/parallel.h v0.6.0) opens the only port listed, so it is opened here
+ * only where the system lists none.
  */
 #if defined(_MSC_VER) && !defined(_CRT_SECURE_NO_WARNINGS)
 #define _CRT_SECURE_NO_WARNINGS
@@ -96,10 +98,58 @@ static void test_bases(void) {
     CHECK(ydev__par_base("378") == -1 && ydev__par_base("") == -1);
     /* a key of another transport cannot open as a parallel port */
     CHECK(refused("port:/dev/ttyACM0", "starts with parallel:"));
-    /* the default port: nothing set, so ypar_open() picks it */
+    /* no port named: nothing set, so ypar_open() takes the only one listed */
     CHECK(ydev__par_key("parallel:", &pd, why, sizeof why) == 0 && pd.device == NULL && pd.base_addr == 0);
     printf("  a base is 1 to 4 hex digits, 0x1 to 0xFFFC: ok\n");
 }
+
+/* stats.found names the port that opened: "parallel (default)" before
+ * v0.8.0 said nothing once the empty key took the only port listed. */
+static void test_found(void) {
+    ypar_port p;
+    char f[128];
+    memset(&p, 0, sizeof p);
+    snprintf(p.name, sizeof p.name, "/dev/parport3");
+    p.base_addr = 0x3BC;
+    ydev__par_found(&p, "parallel:", f, sizeof f);
+    CHECK(strcmp(f, "/dev/parport3") == 0);
+    p.name[0] = 0;
+    ydev__par_found(&p, "parallel:", f, sizeof f);
+    CHECK(strcmp(f, "0x3BC") == 0);
+    p.base_addr = 0xD010;
+    ydev__par_found(&p, "parallel:", f, sizeof f);
+    CHECK(strcmp(f, "0xD010") == 0);
+    p.base_addr = 0;
+    ydev__par_found(&p, "parallel:", f, sizeof f);
+    CHECK(strcmp(f, "the only listed port") == 0);
+    /* a named key is kept whole: the port's name holds 63 bytes */
+    snprintf(p.name, sizeof p.name, "/dev/parport0");
+    ydev__par_found(&p, "parallel:/dev/parport1", f, sizeof f);
+    CHECK(strcmp(f, "/dev/parport1") == 0);
+    ydev__par_found(&p, "parallel:0x378", f, sizeof f);
+    CHECK(strcmp(f, "0x378") == 0);
+    printf("  stats.found names the port that opened: ok\n");
+}
+
+#if !defined(_WIN32)
+/* The empty key's refusal reaches the wait: the user learns that the
+ * system lists no port, not only that the role did not run. */
+static void test_empty_key(void) {
+    ypar_port_info info[4];
+    ydev_desc d;
+    if (ypar_list_ports(info, 4) != 0) {
+        printf("  the empty key: skipped, this system lists a parallel port\n");
+        return;
+    }
+    d = desc_for("parallel:");
+    CHECK(ydev_open(&g_dev, &d));
+    CHECK(ydev_wait_running(&g_dev, YRT_S(1)) == YDEV_ERR_TIMEOUT);
+    CHECK(strstr(ydev_error(&g_dev), "no parallel port listed") != NULL);
+    if (!strstr(ydev_error(&g_dev), "no parallel port listed")) fprintf(stderr, "  \"%s\"\n", ydev_error(&g_dev));
+    ydev_close(&g_dev);
+    printf("  the empty key with no port listed: ysp/parallel.h's reason: ok\n");
+}
+#endif
 
 #if defined(_WIN32)
 static void test_platform(void) {
@@ -144,7 +194,11 @@ static void test_platform(void) {
 int main(void) {
     printf("device_parallel_test: ysp/device.h %s, ysp/parallel.h %s\n", ydev_version(), YPAR_VERSION_STRING);
     test_bases();
+    test_found();
     test_platform();
+#if !defined(_WIN32)
+    test_empty_key();
+#endif
     if (g_failures) {
         fprintf(stderr, "device_parallel_test: %d of %d checks failed\n", g_failures, g_checks);
         return 1;

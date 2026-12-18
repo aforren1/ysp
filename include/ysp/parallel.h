@@ -1,4 +1,4 @@
-/* ysp/parallel.h - v0.5.0 - public domain single-header parallel-port library
+/* ysp/parallel.h - v0.6.1 - public domain single-header parallel-port library
  *
  *   A small C library for reading and writing the PC parallel port (LPT).
  *   Built for low-latency 8-bit trigger output of the kind used in
@@ -40,7 +40,7 @@
  *       #include "ysp/parallel.h"
  *
  *       ypar_port pp = { 0 };                         // zeroed, or closed
- *       ypar_desc desc = { 0 };                       // zeroed: sensible defaults
+ *       ypar_desc desc = { 0 };                       // zeroed: the only port listed
  *       if (!ypar_open(&pp, &desc)) {
  *           fprintf(stderr, "open failed: %s\n", ypar_error(&pp));
  *           return 1;
@@ -56,7 +56,7 @@
  *   ---------------------------------------------------------------------
  *   Linux:
  *     YPAR_BACKEND_PPDEV   - the kernel ppdev character device
- *                            (/dev/parport0). The portable, recommended
+ *                            (/dev/parportN). The portable, recommended
  *                            path. Setup, once:
  *                              sudo modprobe ppdev        # creates /dev/parportN
  *                              sudo usermod -aG lp $USER  # device access; re-login
@@ -72,8 +72,9 @@
  *                            `lsof /dev/parport0` before you open.
  *     YPAR_BACKEND_DIRECT  - raw x86 port I/O via outb/inb. Lowest latency,
  *                            but requires root (CAP_SYS_RAWIO) and
- *                            x86/x86_64. You must know the I/O base address
- *                            (/proc/ioports). Legacy ISA bases below 0x400
+ *                            x86/x86_64. Give the I/O base address
+ *                            (/proc/ioports), or 0 for the only port in
+ *                            /proc/sys/dev/parport. Legacy ISA bases below 0x400
  *                            use ioperm(), scoped to the 3 registers. PCI/
  *                            PCIe cards live above 0x400, where ioperm()
  *                            cannot reach, so the library uses iopl(3)
@@ -112,10 +113,12 @@
  *                            Windows forbids user-mode port I/O, so a kernel
  *                            helper driver such as InpOut is required. The
  *                            DLL self-installs its driver on first use and
- *                            needs administrator rights to do so. Find the
- *                            port's I/O base address in Device Manager (the
- *                            LPT port, then Resources) and pass it as
- *                            desc.base_addr. NOTHING validates that address:
+ *                            needs administrator rights to do so. Base 0
+ *                            takes the only LPT port that Windows lists
+ *                            with an I/O base; else find the base in
+ *                            Device Manager (the LPT port, then
+ *                            Resources) and pass it as desc.base_addr.
+ *                            NOTHING validates a given address:
  *                            inpout writes to whatever port you name, and
  *                            0x64 (keyboard controller) or 0xCF8 (PCI
  *                            config) from a typo can hang the machine. The
@@ -149,7 +152,10 @@
  *   (desc.device), direct and inpout an I/O base (desc.base_addr).
  *   ypar_open() refuses the other field when it is set, and exclusive on a
  *   backend other than ppdev, rather than open the default port; see
- *   ypar_desc.
+ *   ypar_desc. A desc that names no port opens the only port the system
+ *   lists, and fails, naming each one found, when there are none or
+ *   several (v0.6.0). Most rigs have one port, so a zeroed desc works
+ *   there; a rig with two names the one to use.
  *
  *   ---------------------------------------------------------------------
  *   REGISTER MODEL
@@ -298,6 +304,25 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.6.1 - ypar_open() copies a listed port's name with "%.63s": GCC 13
+ *          could not bound "%s" from a list entry and failed the build
+ *          under -Werror=format-truncation (CI, Headers ubuntu-latest).
+ *   v0.6.0 - A desc that names no port (device NULL, base_addr 0) opens
+ *          the only port the system lists, and fails when it lists none
+ *          or several; the message names each port found, with its base,
+ *          and the field to give. Before, it opened /dev/parport0 (ppdev)
+ *          or wrote to 0x378 (direct, inpout), a guess. ppdev takes
+ *          ypar_list_ports() (the nodes this user can read and write),
+ *          direct the bases in /proc/sys/dev/parport, inpout the LPT ports
+ *          Windows lists with an I/O base. A zeroed desc that opened
+ *          before can now fail (no port, or two); a named port opens as
+ *          before. New ypar_port.name, what was opened (ppdev's path,
+ *          Windows' LPTn); ypar_port.base_addr is also /proc's base of a
+ *          ppdev device. ypar_list_ports() fills base_addr: Linux from
+ *          /proc/sys/dev/parport, Windows from the port's allocated I/O
+ *          range (CfgMgr32, loaded at run time; not yet run on a machine
+ *          with a port). A 32-bit process on 64-bit Windows gets no base
+ *          (WOW64), and the refusal says so. ypar_port grew 64 bytes.
  *   v0.5.0 - ypar_open() refuses a set ypar_desc field that the backend
  *          does not read: base_addr with ppdev, device or exclusive with
  *          direct or inpout. The error names the field to use. Before, the
@@ -370,9 +395,9 @@
 /* The version of this header, for a binding's __version__ and for a log line.
  * The string always matches the three numbers. */
 #define YPAR_VERSION_MAJOR  0
-#define YPAR_VERSION_MINOR  5
-#define YPAR_VERSION_PATCH  0
-#define YPAR_VERSION_STRING "0.5.0"
+#define YPAR_VERSION_MINOR  6
+#define YPAR_VERSION_PATCH  1
+#define YPAR_VERSION_STRING "0.6.1"
 
 /* Feature-test macro for the Linux implementation. This header's own needs
  * are modest, but the ysp/rt.h implementation it pulls in below wants
@@ -511,20 +536,23 @@ typedef yrt_policy ypar_async_policy;
 #define YPAR_ASYNC_TIME_CRITICAL YRT_POLICY_TIME_CRITICAL /* Windows        */
 #define YPAR_ASYNC_NORMAL        YRT_POLICY_NORMAL        /* nothing granted*/
 
-/* Open description. Zero-initialize it and only set what you need; zero
- * fields take the defaults below. device, base_addr and exclusive each
- * belong to some backends only, and ypar_open() FAILS if one is set for a
- * backend that does not read it (v0.5.0): a port named in a field the
- * backend ignores used to open the default port instead, in silence.
- *   ppdev:          device (default "/dev/parport0"), exclusive. base_addr 0.
- *   direct, inpout: base_addr (default YPAR_LPT1, 0x378). device NULL,
- *                   exclusive false.
- * The direct default is below 0x400, so it takes ioperm() on its 3
- * registers, not iopl(3) on every port. */
+/* Open description. Zero-initialize it and only set what you need. device,
+ * base_addr and exclusive each belong to some backends only, and
+ * ypar_open() FAILS if one is set for a backend that does not read it
+ * (v0.5.0): a port named in a field the backend ignores used to open the
+ * default port instead, in silence.
+ *   ppdev:          device, exclusive. base_addr 0.
+ *   direct, inpout: base_addr. device NULL, exclusive false.
+ * No port named (device NULL, base_addr 0; v0.6.0): ypar_open() opens the
+ * ONLY port the system lists, and fails when it lists none or several;
+ * ypar_error() then names each one found with the value to give. ppdev
+ * takes the list of ypar_list_ports(), direct the ports with a base in
+ * /proc/sys/dev/parport, inpout the entries of ypar_list_ports() with a
+ * base. Before, the default was a guess: /dev/parport0, or 0x378. */
 typedef struct ypar_desc {
     ypar_backend backend;   /* default: YPAR_BACKEND_DEFAULT          */
-    const char*  device;    /* ppdev only: path, default "/dev/parport0" */
-    uint16_t     base_addr; /* direct/inpout only: base, default YPAR_LPT1 */
+    const char*  device;    /* ppdev only: path; NULL: the only one listed */
+    uint16_t     base_addr; /* direct/inpout only: base; 0: the only one listed */
     bool         exclusive; /* ppdev only: claim the port exclusively (PPEXCL) */
     ypar_sched_deadline sched; /* async-worker RT params; all-zero = defaults */
     /* Windows/inpout: full path of the inpout DLL to load, e.g.
@@ -540,8 +568,16 @@ typedef struct ypar_desc {
  * fields as opaque. */
 typedef struct ypar_port {
     ypar_backend backend;
+    /* The I/O base the handle drives (direct, inpout), or the one the
+     * system gives its device (ppdev: /proc/sys/dev/parport, v0.6.0); 0 when
+     * not known. */
     uint16_t     base_addr;
     bool         is_open;
+    /* The port as the system names it (v0.6.0), as in ypar_port_info.name:
+     * ppdev's device path; on Windows "LPTn" when an empty desc took the
+     * base from the list; "" when not known (a base given, or direct). A
+     * longer path is cut to 63 bytes here; the open used it whole. */
+    char         name[64];
     char         error[256];
 #if defined(_WIN32)
     void* dll;     /* HMODULE of the inpout DLL */
@@ -571,9 +607,11 @@ typedef struct ypar_port_info {
     char         name[64];  /* ppdev path (Linux): pass it as ypar_desc.device.
                              * "LPTn" (Windows): for display only. inpout
                              * takes a base, and ypar_open() refuses a
-                             * device; find the base in Device Manager. */
+                             * device; pass base_addr. */
     ypar_backend backend;   /* backend this entry was discovered for */
-    uint16_t     base_addr; /* I/O base if known, else 0 */
+    uint16_t     base_addr; /* I/O base if known, else 0. Linux: from
+                             * /proc/sys/dev/parport (parport_pc). Windows:
+                             * the port's first allocated I/O range. */
 } ypar_port_info;
 
 /* --- discovery ---------------------------------------------------------- */
@@ -582,15 +620,22 @@ typedef struct ypar_port_info {
  * to `max` entries into `out` (pass out=NULL/max=0 to just count) and returns
  * the total number found, which may exceed `max`.
  *
- *   Linux:   scans /dev/parport0../dev/parport15 (the ppdev nodes); entries
- *            carry the device path and YPAR_BACKEND_PPDEV. For raw DIRECT
- *            access, find base addresses in /proc/ioports instead.
- *   Windows: lists LPT* DOS devices via QueryDosDevice; entries carry the name
- *            and YPAR_BACKEND_INPOUT with base_addr 0. The name does not
- *            open the port: ypar_open() refuses it as desc.device. Find the
- *            base in Device Manager (the port, then Resources) and give it
- *            as ypar_desc.base_addr. The library does not map a name to its
- *            base.
+ *   Linux:   scans /dev/parport0../dev/parport15 (the ppdev nodes) and
+ *            lists those this user can read and write; entries carry the
+ *            device path and YPAR_BACKEND_PPDEV, and the base from
+ *            /proc/sys/dev/parport/parport<N>/base-addr when parport_pc
+ *            made it (v0.6.0), else 0.
+ *   Windows: lists the Ports class devices whose PortName is LPTn, with
+ *            the first I/O range Windows allocated them (CfgMgr32, loaded
+ *            at run time; v0.6.0), then any other LPT* DOS device
+ *            (QueryDosDevice) with base_addr 0. Entries carry YPAR_BACKEND_
+ *            INPOUT. The name does not open the port: ypar_open() refuses it
+ *            as desc.device; give base_addr. A 32-bit process on 64-bit
+ *            Windows gets base_addr 0 for every port: from Windows 8,
+ *            CfgMgr32's resource calls return CR_CALL_NOT_IMPLEMENTED
+ *            under WOW64. There, give base_addr, or use a 64-bit build.
+ *            The Windows lookup has not run on a machine with a port
+ *            (docs/parallel.md).
  *
  * Typical use:
  *   int n = ypar_list_ports(NULL, 0);
@@ -609,7 +654,9 @@ YPAR_API int ypar_list_ports(ypar_port_info* out, int max);
  *
  * Fails, before it touches the system, if desc sets a field the backend
  * does not read (base_addr with ppdev; device or exclusive with direct or
- * inpout); ypar_error() names the field to use. See ypar_desc.
+ * inpout); ypar_error() names the field to use. With no port named, opens
+ * the only one listed, or fails and lists what it found. See ypar_desc.
+ * p->name and p->base_addr say what was opened.
  *
  * Forces the data direction to forward (output) so a port left in reverse
  * mode by a previous client does not tri-state every trigger byte; see
@@ -821,14 +868,14 @@ static bool ypar__set_sched(ypar_port* p, const ypar_desc* d) {
     return true;
 }
 
-/* Refuse a set desc field that backend b does not read, and resolve
+/* Refuse a set desc field that backend b does not read, and take
  * p->base_addr. Until v0.5.0 such a field was dropped and the open drove the
  * other field's default port: base_addr 0x378 on ppdev opened /dev/parport0,
  * device "LPT2" on inpout wrote to 0x378. A trigger on the wrong port is
  * missing from the recording with nothing to show why, so the open fails
- * instead. Zero fields still take their defaults. Both platforms share it,
- * so a Linux test can run the inpout rule. An unknown backend passes, and
- * the caller names it. */
+ * instead. A zero base stays 0: the open takes the only port listed
+ * (ypar__pick). Both platforms share it, so a Linux test can run the inpout
+ * rule. An unknown backend passes, and the caller names it. */
 static bool ypar__check_desc(ypar_port* p, ypar_backend b, const ypar_desc* d) {
     const char* name = b == YPAR_BACKEND_DIRECT ? "direct" : "inpout";
     const char* where = b == YPAR_BACKEND_DIRECT
@@ -842,8 +889,8 @@ static bool ypar__check_desc(ypar_port* p, ypar_backend b, const ypar_desc* d) {
                             (unsigned)d->base_addr);
             return false;
         }
-        /* ppdev never learns the base; YPAR_LPT1 here would be a guess the
-         * handle reports as fact. */
+        /* ppdev does not drive a base; the open fills in the one /proc gives
+         * its device, and YPAR_LPT1 here would be a guess reported as fact. */
         p->base_addr = 0;
         return true;
     }
@@ -861,8 +908,75 @@ static bool ypar__check_desc(ypar_port* p, ypar_backend b, const ypar_desc* d) {
                            "only ppdev can. Set exclusive false", name);
         return false;
     }
-    p->base_addr = d->base_addr ? d->base_addr : YPAR_LPT1;
+    p->base_addr = d->base_addr;
     return true;
+}
+
+/* At most this many listed ports are kept for an empty desc's choice; more
+ * is several anyway. */
+#define YPAR__LIST_MAX 16
+
+/* Append s to buf at *at, cut at the end; buf stays terminated. */
+static void ypar__cat(char* buf, size_t cap, size_t* at, const char* s) {
+    size_t n = strlen(s);
+    if (*at + 1 >= cap) return;
+    if (n > cap - 1 - *at) n = cap - 1 - *at;
+    memcpy(buf + *at, s, n);
+    *at += n;
+    buf[*at] = '\0';
+}
+
+/* An empty desc's port (v0.6.0): the only usable entry of v, n as the list
+ * returned it (it may pass YPAR__LIST_MAX). ppdev opens any listed device;
+ * direct and inpout drive a base, so an entry without one does not count.
+ * None or several fail, naming each entry found and the field to give: the
+ * old default was a guess (/dev/parport0, 0x378) that drove a port that was
+ * not there, or the other one of two. dev_prefix is ppdev's node prefix, for
+ * the message. wow64: a 32-bit process on 64-bit Windows, where CfgMgr32
+ * gives no resources, so the message says the base cannot be read here, not
+ * that the port has none. Shared, so the Linux test runs the inpout rule
+ * too. Returns the index or -1. */
+static int ypar__pick(ypar_port* p, ypar_backend b, const ypar_port_info* v, int n, const char* dev_prefix,
+                      bool wow64) {
+    char found[160];
+    size_t at = 0;
+    int m = n < YPAR__LIST_MAX ? n : YPAR__LIST_MAX;
+    int i, k = 0, pick = -1;
+    found[0] = '\0';
+    for (i = 0; i < m; i++) {
+        char one[96];
+        if (b == YPAR_BACKEND_PPDEV || v[i].base_addr) { k++; pick = i; }
+        if (v[i].base_addr)
+            snprintf(one, sizeof one, "%s%.63s (0x%X)", i ? ", " : "", v[i].name, (unsigned)v[i].base_addr);
+        else
+            snprintf(one, sizeof one, "%s%.63s (%s)", i ? ", " : "", v[i].name,
+                     b == YPAR_BACKEND_PPDEV ? "base not known" : "no I/O base");
+        ypar__cat(found, sizeof found, &at, one);
+    }
+    if (n > m) k += n - m;
+    if (k == 1) return pick;
+    if (k == 0 && b == YPAR_BACKEND_PPDEV)
+        ypar__set_error(p, "no parallel port listed: no %.40s<N> that this user can read and write. "
+                           "Is ppdev loaded (modprobe ppdev), and is the user in group lp? Else give "
+                           "desc.device", dev_prefix ? dev_prefix : "/dev/parport");
+    else if (k == 0 && b == YPAR_BACKEND_DIRECT)
+        ypar__set_error(p, "no parallel port listed: /proc/sys/dev/parport gives no I/O base (is "
+                           "parport_pc loaded?). Give desc.base_addr (0x<BASE>, from /proc/ioports)");
+    else if (k == 0 && wow64)
+        /* the names last: a cut at the end of error[] takes them, not the
+         * field to give */
+        ypar__set_error(p, "no parallel port listed: Windows lists no LPT port with an I/O base, and a "
+                           "32-bit process on 64-bit Windows cannot read one (WOW64). Give desc.base_addr "
+                           "(0x<BASE>, from Device Manager, the port's Resources)%s%s",
+                        m ? ". Found " : "", found);
+    else if (k == 0)
+        ypar__set_error(p, "no parallel port listed: Windows lists no LPT port with an I/O base%s%s. "
+                           "Give desc.base_addr (0x<BASE>, from Device Manager, the port's Resources)",
+                        m ? "; found " : "", found);
+    else
+        ypar__set_error(p, "%d parallel ports listed: %s. A desc that names no port opens the only "
+                           "one; give desc.%s", k, found, b == YPAR_BACKEND_PPDEV ? "device" : "base_addr");
+    return -1;
 }
 
 /* Per-platform data write that sets p->error but takes no data lock. The
@@ -915,7 +1029,63 @@ static bool ypar__open_done(ypar_port* p) {
     #include <sys/io.h>
 #endif
 
+/* Where the ppdev nodes and parport_pc's records are. Test seams: a test
+ * that includes the implementation points them at a folder of its own, so
+ * the list and an empty desc's choice run with no port, and cannot reach
+ * one. */
+static const char* ypar__dev_prefix = "/dev/parport";
+static const char* ypar__proc_prefix = "/proc/sys/dev/parport/parport";
+
+/* parport<n>'s I/O base: the first number (decimal) of its base-addr, which
+ * parport_pc writes; 0 when there is none. */
+static uint16_t ypar__proc_base(int n) {
+    char path[300], buf[64];
+    char* end;
+    unsigned long v;
+    size_t got;
+    FILE* f;
+    int len = snprintf(path, sizeof path, "%s%d/base-addr", ypar__proc_prefix, n);
+    if (len < 0 || (size_t)len >= sizeof path) return 0;
+    f = fopen(path, "r");
+    if (!f) return 0;
+    got = fread(buf, 1, sizeof buf - 1, f);
+    fclose(f);
+    buf[got] = '\0';
+    v = strtoul(buf, &end, 10);
+    if (end == buf || v == 0 || v > 0xFFFCu) return 0;
+    return (uint16_t)v;
+}
+
+/* The base /proc gives a device <prefix><N>, else 0. */
+static uint16_t ypar__dev_base(const char* path) {
+    size_t k = strlen(ypar__dev_prefix);
+    char* end;
+    long n;
+    if (strncmp(path, ypar__dev_prefix, k) != 0 || path[k] < '0' || path[k] > '9') return 0;
+    n = strtol(path + k, &end, 10);
+    if (*end || n > 255) return 0;
+    return ypar__proc_base((int)n);
+}
+
 #if defined(YPAR__HAVE_IOPORT)
+/* direct's list: each parport<N> with a base. */
+static int ypar__proc_list(ypar_port_info* out, int max) {
+    int i, count = 0;
+    for (i = 0; i < 16; i++) {
+        uint16_t base = ypar__proc_base(i);
+        if (!base) continue;
+        if (out && count < max) {
+            ypar_port_info* e = &out[count];
+            memset(e, 0, sizeof(*e));
+            snprintf(e->name, sizeof(e->name), "parport%d", i);
+            e->backend = YPAR_BACKEND_DIRECT;
+            e->base_addr = base;
+        }
+        count++;
+    }
+    return count;
+}
+
 /* Grant the CALLING thread permission for the port's 3 registers. Needs
  * root/CAP_SYS_RAWIO either way. ioperm() covers only ports below 0x400,
  * which is where legacy ISA LPTs live; PCI/PCIe cards sit above that and need
@@ -952,7 +1122,19 @@ bool ypar_open(ypar_port* p, const ypar_desc* desc) {
     if (!ypar__set_sched(p, &d)) return false;
 
     if (p->backend == YPAR_BACKEND_PPDEV) {
-        const char* path = d.device ? d.device : "/dev/parport0";
+        const char* path = d.device;
+        if (!path) {
+            ypar_port_info v[YPAR__LIST_MAX];
+            int n = ypar_list_ports(v, YPAR__LIST_MAX);
+            int i = ypar__pick(p, YPAR_BACKEND_PPDEV, v, n, ypar__dev_prefix, false);
+            if (i < 0) return false;
+            snprintf(p->name, sizeof p->name, "%.63s", v[i].name);
+            p->base_addr = v[i].base_addr;
+            path = p->name;
+        } else {
+            snprintf(p->name, sizeof p->name, "%.63s", path);
+            p->base_addr = ypar__dev_base(path);
+        }
         /* O_CLOEXEC: a claimed port must not leak into subprocesses
          * (Python subprocess, MATLAB system()), which would keep it claimed
          * after this handle closes. */
@@ -996,6 +1178,16 @@ bool ypar_open(ypar_port* p, const ypar_desc* desc) {
 
     if (p->backend == YPAR_BACKEND_DIRECT) {
 #if defined(YPAR__HAVE_IOPORT)
+        if (!p->base_addr) {
+            /* Not 0x378 (v0.5.0's default): as root, raw port I/O writes to
+             * whatever device owns a wrong base. A base the kernel's parport
+             * driver found is a port. */
+            ypar_port_info v[YPAR__LIST_MAX];
+            int n = ypar__proc_list(v, YPAR__LIST_MAX);
+            int i = ypar__pick(p, YPAR_BACKEND_DIRECT, v, n, ypar__dev_prefix, false);
+            if (i < 0) return false;
+            p->base_addr = v[i].base_addr;
+        }
         if (ypar__io_grant(p->base_addr) != 0) {
             ypar__set_error(p, "I/O permission for base 0x%X: %s "
                                "(need root/CAP_SYS_RAWIO)",
@@ -1142,16 +1334,17 @@ int ypar_write_control(ypar_port* p, uint8_t value) {
 int ypar_list_ports(ypar_port_info* out, int max) {
     int count = 0;
     for (int i = 0; i < 16; i++) {
-        char path[32];
-        snprintf(path, sizeof(path), "/dev/parport%d", i);
+        char path[96];
+        int len = snprintf(path, sizeof(path), "%s%d", ypar__dev_prefix, i);
+        if (len < 0 || (size_t)len >= sizeof(path)) continue;
         /* R_OK|W_OK: list what this user can open, not what merely exists. */
         if (access(path, R_OK | W_OK) != 0) continue;
         if (out && count < max) {
             ypar_port_info* e = &out[count];
             memset(e, 0, sizeof(*e));
-            snprintf(e->name, sizeof(e->name), "%s", path);
+            snprintf(e->name, sizeof(e->name), "%.63s", path);
             e->backend = YPAR_BACKEND_PPDEV;
-            e->base_addr = 0;
+            e->base_addr = ypar__proc_base(i);
         }
         count++;
     }
@@ -1171,6 +1364,22 @@ int ypar_list_ports(ypar_port_info* out, int max) {
 typedef void  (__stdcall *ypar__out32_t)(short, short);
 typedef short (__stdcall *ypar__inp32_t)(short);
 
+/* A 32-bit process on 64-bit Windows. CfgMgr32's resource calls return
+ * CR_CALL_NOT_IMPLEMENTED there from Windows 8, so ypar_list_ports() finds no
+ * base and an empty desc's refusal says why. Looked up at run time: older
+ * SDK headers declare IsWow64Process only for some _WIN32_WINNT values. */
+static bool ypar__wow64(void) {
+#if defined(_WIN64)
+    return false;
+#else
+    typedef BOOL (WINAPI *wow64_t)(HANDLE, PBOOL);
+    BOOL w = FALSE;
+    HMODULE k = GetModuleHandleA("kernel32.dll");
+    wow64_t f = k ? (wow64_t)(void (*)(void))GetProcAddress(k, "IsWow64Process") : NULL;
+    return f && f(GetCurrentProcess(), &w) && w;
+#endif
+}
+
 bool ypar_open(ypar_port* p, const ypar_desc* desc) {
     if (!p) return false;
     ypar_desc d;
@@ -1189,6 +1398,14 @@ bool ypar_open(ypar_port* p, const ypar_desc* desc) {
      * error and fails here, so the same desc is accepted or rejected on both
      * platforms rather than only on Linux. */
     if (!ypar__set_sched(p, &d)) return false;
+    if (!p->base_addr) {
+        ypar_port_info v[YPAR__LIST_MAX];
+        int n = ypar_list_ports(v, YPAR__LIST_MAX);
+        int i = ypar__pick(p, YPAR_BACKEND_INPOUT, v, n, NULL, ypar__wow64());
+        if (i < 0) return false;
+        p->base_addr = v[i].base_addr;
+        snprintf(p->name, sizeof p->name, "%.63s", v[i].name);
+    }
 
     /* LOAD_LIBRARY_SEARCH_DEFAULT_DIRS: the EXECUTABLE's directory, System32
      * and AddDllDirectory() entries, but never the current directory, so a
@@ -1321,25 +1538,154 @@ int ypar_write_control(ypar_port* p, uint8_t value) {
     return 0;
 }
 
+/* CfgMgr32 (v0.6.0), loaded at run time so the link line stays as it was,
+ * with RegQueryValueExA and RegCloseKey from advapi32 for the same reason.
+ * The signatures and values are cfgmgr32.h's, written out so that no SDK
+ * header is needed (MinGW's lacks some of the Windows 7 values). */
+typedef DWORD (WINAPI *ypar__cm_size_t)(ULONG*, const char*, ULONG);
+typedef DWORD (WINAPI *ypar__cm_list_t)(const char*, char*, ULONG, ULONG);
+typedef DWORD (WINAPI *ypar__cm_locate_t)(DWORD*, const char*, ULONG);
+typedef DWORD (WINAPI *ypar__cm_key_t)(DWORD, REGSAM, ULONG, ULONG, HKEY*, ULONG);
+typedef DWORD (WINAPI *ypar__cm_conf_t)(ULONG_PTR*, DWORD, ULONG);
+typedef DWORD (WINAPI *ypar__cm_next_t)(ULONG_PTR*, ULONG_PTR, ULONG, ULONG*, ULONG);
+typedef DWORD (WINAPI *ypar__cm_dsize_t)(ULONG*, ULONG_PTR, ULONG);
+typedef DWORD (WINAPI *ypar__cm_data_t)(ULONG_PTR, void*, ULONG, ULONG);
+typedef DWORD (WINAPI *ypar__cm_free_t)(ULONG_PTR);
+typedef LONG  (WINAPI *ypar__reg_query_t)(HKEY, const char*, DWORD*, DWORD*, BYTE*, DWORD*);
+typedef LONG  (WINAPI *ypar__reg_close_t)(HKEY);
+
+typedef struct ypar__cm {
+    HMODULE cfg, adv;
+    ypar__cm_size_t   size;       /* CM_Get_Device_ID_List_SizeA */
+    ypar__cm_list_t   list;       /* CM_Get_Device_ID_ListA      */
+    ypar__cm_locate_t locate;     /* CM_Locate_DevNodeA          */
+    ypar__cm_key_t    key;        /* CM_Open_DevNode_Key         */
+    ypar__cm_conf_t   first_conf; /* CM_Get_First_Log_Conf       */
+    ypar__cm_next_t   next_res;   /* CM_Get_Next_Res_Des         */
+    ypar__cm_dsize_t  data_size;  /* CM_Get_Res_Des_Data_Size    */
+    ypar__cm_data_t   data;       /* CM_Get_Res_Des_Data         */
+    ypar__cm_free_t   free_res;   /* CM_Free_Res_Des_Handle      */
+    ypar__cm_free_t   free_conf;  /* CM_Free_Log_Conf_Handle     */
+    ypar__reg_query_t query;      /* RegQueryValueExA            */
+    ypar__reg_close_t close_key;  /* RegCloseKey                 */
+} ypar__cm;
+
+/* FARPROC to the real signature by way of void (*)(void); see ypar_open. */
+#define YPAR__SYM(var, T, dll, name) \
+    (((var) = (T)(void (*)(void))GetProcAddress((dll), (name))) != NULL)
+
+static void ypar__cm_free(ypar__cm* c) {
+    if (c->cfg) FreeLibrary(c->cfg);
+    if (c->adv) FreeLibrary(c->adv);
+    memset(c, 0, sizeof(*c));
+}
+
+static bool ypar__cm_load(ypar__cm* c) {
+    memset(c, 0, sizeof(*c));
+    c->cfg = LoadLibraryExA("cfgmgr32.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    c->adv = LoadLibraryExA("advapi32.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (c->cfg && c->adv &&
+        YPAR__SYM(c->size, ypar__cm_size_t, c->cfg, "CM_Get_Device_ID_List_SizeA") &&
+        YPAR__SYM(c->list, ypar__cm_list_t, c->cfg, "CM_Get_Device_ID_ListA") &&
+        YPAR__SYM(c->locate, ypar__cm_locate_t, c->cfg, "CM_Locate_DevNodeA") &&
+        YPAR__SYM(c->key, ypar__cm_key_t, c->cfg, "CM_Open_DevNode_Key") &&
+        YPAR__SYM(c->first_conf, ypar__cm_conf_t, c->cfg, "CM_Get_First_Log_Conf") &&
+        YPAR__SYM(c->next_res, ypar__cm_next_t, c->cfg, "CM_Get_Next_Res_Des") &&
+        YPAR__SYM(c->data_size, ypar__cm_dsize_t, c->cfg, "CM_Get_Res_Des_Data_Size") &&
+        YPAR__SYM(c->data, ypar__cm_data_t, c->cfg, "CM_Get_Res_Des_Data") &&
+        YPAR__SYM(c->free_res, ypar__cm_free_t, c->cfg, "CM_Free_Res_Des_Handle") &&
+        YPAR__SYM(c->free_conf, ypar__cm_free_t, c->cfg, "CM_Free_Log_Conf_Handle") &&
+        YPAR__SYM(c->query, ypar__reg_query_t, c->adv, "RegQueryValueExA") &&
+        YPAR__SYM(c->close_key, ypar__reg_close_t, c->adv, "RegCloseKey"))
+        return true;
+    ypar__cm_free(c);
+    return false;
+}
+
+/* A device's I/O base: the first I/O range of its allocated configuration,
+ * which Device Manager shows first under Resources. Not the lowest: a PCIe
+ * card's ECP range can sit below its SPP base. That the SPP range comes
+ * first is from the documentation, not from a card (docs/parallel.md). 0
+ * when there is none, or when it cannot hold the 3 registers. */
+static uint16_t ypar__cm_base(const ypar__cm* c, DWORD dn) {
+    ULONG_PTR conf = 0, res = 0;
+    ULONG size = 0;
+    unsigned char buf[512];
+    unsigned long long lo = 0, hi = 0;
+    if (c->first_conf(&conf, dn, 0x2 /* ALLOC_LOG_CONF */) != 0 /* CR_SUCCESS */) return 0;
+    if (c->next_res(&res, conf, 0x2 /* ResType_IO */, NULL, 0) == 0) {
+        /* IO_DES: IOD_Count and IOD_Type (DWORD each), then IOD_Alloc_Base
+         * and IOD_Alloc_End (DWORDLONG, inclusive) at bytes 8 and 16, under
+         * cfgmgr32.h's pack(1) on 32-bit and pack(8) on 64-bit alike. */
+        if (c->data_size(&size, res, 0) == 0 && size >= 24 && size <= sizeof(buf) &&
+            c->data(res, buf, size, 0) == 0) {
+            memcpy(&lo, buf + 8, sizeof(lo));
+            memcpy(&hi, buf + 16, sizeof(hi));
+        }
+        c->free_res(res);
+    }
+    c->free_conf(conf);
+    if (!lo || lo > 0xFFFCu || hi < lo + 2) return 0;
+    return (uint16_t)lo;
+}
+
+/* One entry of the list, kept while there is room; counted always. */
+static void ypar__list_add(ypar_port_info* v, int cap, int* count, const char* name, uint16_t base) {
+    if (*count < cap) {
+        memset(&v[*count], 0, sizeof(v[*count]));
+        snprintf(v[*count].name, sizeof(v[*count].name), "%.63s", name);
+        v[*count].backend = YPAR_BACKEND_INPOUT;
+        v[*count].base_addr = base;
+    }
+    (*count)++;
+}
+
 int ypar_list_ports(ypar_port_info* out, int max) {
-    int count = 0;
-    /* Query LPT1..LPT9 by name. QueryDosDevice(NULL, ...) returns the whole
-     * device namespace (tens of KB on a current system) and fails outright
-     * with ERROR_INSUFFICIENT_BUFFER on any fixed buffer, which used to make
-     * this function report zero ports on every machine. */
-    for (int i = 1; i <= 9; i++) {
+    ypar_port_info v[32];
+    int count = 0, i;
+    ypar__cm c;
+    if (ypar__cm_load(&c)) {
+        /* GUID_DEVCLASS_PORTS; CM_GETIDLIST_FILTER_CLASS | _PRESENT */
+        static const char ports[] = "{4d36e978-e325-11ce-bfc1-08002be10318}";
+        const ULONG flags = 0x200u | 0x100u;
+        ULONG len = 0;
+        char* ids = NULL;
+        if (c.size(&len, ports, flags) == 0 && len > 1 && (ids = (char*)malloc(len)) != NULL &&
+            c.list(ports, ids, len, flags) == 0) {
+            /* a double-NUL-terminated list of device instance IDs */
+            for (const char* id = ids; *id; id += strlen(id) + 1) {
+                DWORD dn = 0, type = 0, bytes = 15;
+                HKEY key = NULL;
+                char pn[16];
+                LONG q;
+                if (c.locate(&dn, id, 0 /* CM_LOCATE_DEVNODE_NORMAL */) != 0) continue;
+                /* RegDisposition_OpenExisting, CM_REGISTRY_HARDWARE: the
+                 * Device Parameters key, which holds PortName */
+                if (c.key(dn, KEY_QUERY_VALUE, 0, 1, &key, 0) != 0) continue;
+                memset(pn, 0, sizeof(pn));
+                q = c.query(key, "PortName", NULL, &type, (BYTE*)pn, &bytes);
+                c.close_key(key);
+                /* COM ports are in the class too */
+                if (q != ERROR_SUCCESS || type != REG_SZ || strncmp(pn, "LPT", 3) != 0) continue;
+                ypar__list_add(v, 32, &count, pn, ypar__cm_base(&c, dn));
+            }
+        }
+        free(ids);
+        ypar__cm_free(&c);
+    }
+    /* LPT1..LPT9 that no Ports device names (a redirected printer, a driver
+     * without Plug and Play): listed with no base. Queried by name:
+     * QueryDosDevice(NULL, ...) returns the whole device namespace, tens of
+     * KB, and fails on any fixed buffer. */
+    for (i = 1; i <= 9; i++) {
         char name[8], target[256];
+        int j, seen = 0;
         snprintf(name, sizeof(name), "LPT%d", i);
         if (QueryDosDeviceA(name, target, (DWORD)sizeof(target)) == 0) continue;
-        if (out && count < max) {
-            ypar_port_info* e = &out[count];
-            memset(e, 0, sizeof(*e));
-            snprintf(e->name, sizeof(e->name), "%s", name);
-            e->backend = YPAR_BACKEND_INPOUT;
-            e->base_addr = 0; /* unknown; supply via ypar_desc.base_addr */
-        }
-        count++;
+        for (j = 0; j < count && j < 32; j++) seen |= strcmp(v[j].name, name) == 0;
+        if (!seen) ypar__list_add(v, 32, &count, name, 0);
     }
+    for (i = 0; out && i < count && i < max && i < 32; i++) out[i] = v[i];
     return count;
 }
 

@@ -1,4 +1,4 @@
-/* ysp/device.h - v0.7.0 - public domain single-header device layer
+/* ysp/device.h - v0.8.0 - public domain single-header device layer
  *
  *   A response box, a trigger box or a microcontroller board as a producer
  *   of ysp/input.h events with times on the ysp_rt clock, and as a target
@@ -26,11 +26,11 @@
  *       static void to_bridge(void* ctx, const yin_event* e) {
  *           (void)ctx; yscr_push_input(e);              // ysp/screen.h
  *       }
- *       static ydev_device photo;                       // about 61 KB
+ *       static ydev_device photo;                       // about 64 KB
  *       ydev_desc d = { 0 };
  *       d.role = "photo";
  *       d.family = YBOX_LINE;
- *       d.key = "serial:16C0:0483::";                   // any Teensy
+ *       d.key = "serial:16C0:0483::";                   // the one Teensy
  *       d.device = 1;
  *       d.kind = YIN_KIND_SYNC;
  *       d.sink = to_bridge;
@@ -64,15 +64,22 @@
  *     serial:<vid>:<pid>:<serial>:<location>
  *   vid and pid in hex, the USB serial number and the port's location as
  *   ysp/serial.h lists them (yser_port_info). In a desc.key an empty or
- *   missing field matches anything, case-insensitively:
- *   "serial:16C0:0483::" is any Teensy in serial mode, "serial:0403:6001:
+ *   missing field matches anything, case-insensitively, but the key must
+ *   match exactly one listed port (WHICH PORT): "serial:16C0:0483::" is
+ *   the one Teensy in serial mode on the computer, "serial:0403:6001:
  *   FT4ABC12" one FTDI cable by its serial number. Cedrus ships FTDI's
  *   default vid and pid, so an XID box needs its serial number to be told
  *   from another FTDI cable. "port:COM5" or "port:/dev/ttyACM0" names a
  *   port instead, which a replug can change. ydev_port_key() writes the
- *   key of a listed port; ydev_key_match() is the rule.
- *   The parallel port's keys ("parallel:", a ppdev device on Linux, an
- *   I/O base on Windows) are at ydev_parallel_transport().
+ *   key of a listed port; ydev_key_match() is the rule. A port without a
+ *   USB vid and pid (a motherboard UART such as /dev/ttyS0 or COM1, and
+ *   every port on macOS) has the key "port:<name>" (v0.8.0; it was
+ *   "serial:0000:0000::", one key for all of them). On macOS ysp/serial.h
+ *   lists names only, with no USB fields, so a "serial:" key matches no
+ *   port there: give "port:/dev/cu.usbmodem<N>".
+ *   The parallel port's keys ("parallel:" for the only port listed, a
+ *   ppdev device on Linux, an I/O base on Windows) are at
+ *   ydev_parallel_transport().
  *   ESCAPES (v0.6.0). A field holds '%', a space, a control byte and a
  *   byte above 0x7E as '%' and two hex digits ("%25", "%20"); vid, pid
  *   and serial also hold ':' as "%3A", so a serial number "AB:12" is
@@ -99,6 +106,50 @@
  *   "port:" with a yser_port_info name; a role at most YDEV_ROLE_MAX - 1
  *   (31, the length of a name in the role table). A longer one fails
  *   ydev_open() with a message. No allocation.
+ *   WHICH PORT (v0.8.0). Each open of the serial transport lists the
+ *   ports (yser_list_ports(), all of them: 32 on the reader's stack, a
+ *   longer list allocated) and takes the one port the key matches:
+ *     - a key that matches two or more is refused: no port opens, and the
+ *       reason lists each one's full key and name, as many as fit whole
+ *       ("the key matches 2 listed ports, give one of their keys:
+ *       serial:16C0:0483:1234560:1-1.4:1.0 (/dev/ttyACM0), ..."). Before,
+ *       the first in name order opened, so the OS's numbering chose the
+ *       board. A key with empty fields that matches one port opens it.
+ *     - the first open that reaches RUNNING pins the instance (stats.pin):
+ *       later opens (a replug, LOST) take only a port that matches both
+ *       the key and the pin. The pin is "serial:<vid>:<pid>:<serial>:"
+ *       when that serial number names one listed port, because it follows
+ *       the board into another USB socket; else the port's full key, whose
+ *       location names the socket (no serial number, or the ports of an
+ *       FT2232, which share one). Another board that matches only the key
+ *       is not taken, and the reason says so: "the device that ran first
+ *       (...) is not listed; other ports match the key, not taken: ...".
+ *       Close and open the instance to take it. So a board without a
+ *       serial number that moves to another USB socket in mid-session
+ *       does not reconnect until the instance is closed and opened. The
+ *       pin assumes that serial numbers are unique: boards that ship one
+ *       constant serial number (a CP210x's default "0001") match one
+ *       pin, so such a board swapped in after a loss is taken silently,
+ *       and with two of them listed the open is refused: "the device that
+ *       ran first (...) matches 2 listed ports: unplug the others, or close
+ *       and open the instance: ...".
+ *     - the port opens with ysp/serial.h's exclusive (TIOCEXCL on Linux and
+ *       macOS, with flock() on macOS; a Windows port is always exclusive),
+ *       so another process cannot open it while the instance holds it. In
+ *       one process, a second instance whose key gives a port that another
+ *       instance holds is refused before the OS is asked: "/dev/ttyACM0 is
+ *       held by role resp in this process: one port, one instance". The
+ *       list is per copy of the implementation; the OS's exclusive covers
+ *       the rest, except for root on Linux, which passes TIOCEXCL. When
+ *       the OS refuses the open (EBUSY; on macOS the flock's EWOULDBLOCK),
+ *       the reason adds "the port is held by another program (a serial
+ *       monitor, an uploader) or handle: close it". A wrapped transport
+ *       may close the port its own way: the next open releases the hold.
+ *   A refusal of these kinds is also one TEXT record set "refused ...",
+ *   once while the reason stays the same, and again after any other
+ *   failed open's reason. The open names the port's full key,
+ *   serial number and location in ydev_stats (port_key, serial_number,
+ *   location; "" for another transport) and in a TEXT "key ..." record.
  *
  *   ---------------------------------------------------------------------
  *   LIFECYCLE
@@ -106,7 +157,8 @@
  *     OPENING  looking for the key; every retry_ns (1 s) until it opens
  *     RUNNING  identified, reading
  *     LOST     the transport failed (unplugged) or nothing arrived for
- *              silent_ns (2 s); reopened by key every retry_ns
+ *              silent_ns (2 s); reopened by key and pin (WHICH PORT)
+ *              every retry_ns
  *     FAILED   the device at the key did not answer as the family must
  *              (identify): a wrong device. No retry; close and open again
  *     CLOSED   closed
@@ -172,12 +224,19 @@
  *   desc.ring gets records of source YRT_SRC_DEVICE, aux = desc.device:
  *   YDEV_REC_STATE (u32[0] old, u32[1] new state, u32[2] YDEV_WHY_*,
  *   u32[3] the instance's open count), YDEV_REC_GAP (i64[0] the last byte
- *   before the loss, i64[1] running again), YDEV_REC_TEXT (39 characters:
- *   "role ...", "port ...", "ident ..."), YDEV_REC_GARBAGE (u64[0] the
- *   decoder's total, at most one a second).
- *   Nothing allocates after ydev_open(); the instance holds its buffers
- *   and the fit (about 61 KB with ysp/rt.h 0.12.0: make it static or
- *   allocate it once).
+ *   before the loss, i64[1] running again), YDEV_REC_TEXT ("role ...",
+ *   "port ...", "key ...", "ident ...", "pin ...", "refused ..."; since
+ *   v0.8.0 a longer text takes more records of one word, each with 38
+ *   minus the word's length characters of text, at most 34 ("refused"
+ *   31, "ident" 33, the others 34); a full record continues the text and
+ *   a shorter one, empty if need be, ends it; before, one record cut the
+ *   text at 39 characters. "mark" records follow their YDEV_REC_OUT
+ *   record, 34 characters each, and the next OUT record ends them),
+ *   YDEV_REC_GARBAGE (u64[0] the decoder's total, at most one a second).
+ *   Nothing allocates after ydev_open() but the serial transport's open,
+ *   whose port listing allocates in ysp/serial.h; the instance holds its
+ *   buffers and the fit (about 64 KB with ysp/rt.h 0.12.0: make it static
+ *   or allocate it once).
  *
  *   ---------------------------------------------------------------------
  *   OUTPUTS
@@ -375,6 +434,33 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.8.0 - WHICH PORT. The serial transport lists every port: with more
+ *          than 32 it read past its 32-entry list (yser_list_ports()
+ *          returns the count). A key that matches more than one listed
+ *          port is refused with each one's key in the reason; the first
+ *          RUNNING pins the instance to that device (stats.pin), so a
+ *          replug or a loss does not attach the role to another board;
+ *          the port opens exclusive, and a second instance on a port held
+ *          in this process is refused with the holder's role. A port
+ *          without a USB vid and pid has the key "port:<name>", not
+ *          "serial:0000:0000::". ydev_stats.found is 128 bytes, and
+ *          port_key, serial_number, location and pin are new; TEXT records
+ *          "key", "pin" and "refused". A TEXT longer than one record takes
+ *          more of one word: a full record (38 minus the word's length
+ *          characters of text, at most 34) continues the text, and a
+ *          shorter or empty one ends it. Up to v0.7 each TEXT stood alone
+ *          and a longer text was cut, so a v0.7 record that is full was
+ *          cut, not continued. The data carries no ysp/device.h version: a
+ *          reader cannot tell the two from the records alone, except that
+ *          v0.8.0 writes a "key" record after each serial "port" record
+ *          and v0.7 never did. Take the version from the session's own
+ *          metadata (ydev_version()). The parallel transport: the key
+ *          "parallel:" opens the only port ysp/parallel.h v0.6.0 lists
+ *          (now required), and stats.found and the "port" record give the
+ *          port that opened, its name or "0x<BASE>", not "parallel
+ *          (default)". open_err 512 bytes, err 640. Minor: the struct's
+ *          layout, and keys that opened before are refused (an ambiguous
+ *          key, a second instance on one port, "serial:0000:0000::").
  *   v0.7.0 - The parallel key by platform: on Linux ydev_open() refuses
  *          "parallel:0x<BASE>" and names "parallel:/dev/parport<N>"; on
  *          Windows it refuses a device path and names "parallel:0x<BASE>".
@@ -463,6 +549,14 @@
  *          thread or manual polling, BRACKET fits with timer queries,
  *          match keys, identify, reconnect, records in a ysp/rt.h ring.
  *
+ *   STATUS: v0.8.0, 2026-12-18 (docs/device.md, "Which port"):
+ *   tests/adapt/device_test.c lists ports through a test seam (41 ports;
+ *   two boards of one kind; a board gone and back under another name; an
+ *   FT2232's two ports) and opens pseudo-terminals for them: the refusals,
+ *   the pin, a second instance and a second handle refused, port: keys,
+ *   the stats and the TEXT records; Linux, GCC 12.2, also under ASan and
+ *   UBSan. The Windows branches (the held list's SRWLOCK, the case of COM
+ *   names) did not build here. No real serial device was opened.
  *   STATUS: v0.7.0, 2026-12-18 (docs/device.md, "Parallel keys and open
  *   reasons"): tests/adapt/device_parallel_test.c checks the keys on
  *   Linux (the refused base, a missing device's reason) and
@@ -514,9 +608,9 @@
 #define YSP_DEVICE_H_INCLUDED
 
 #define YDEV_VERSION_MAJOR 0
-#define YDEV_VERSION_MINOR 7
+#define YDEV_VERSION_MINOR 8
 #define YDEV_VERSION_PATCH 0
-#define YDEV_VERSION_STRING "0.7.0"
+#define YDEV_VERSION_STRING "0.8.0"
 
 #include "ysp/rt.h"
 #include "ysp/input.h"
@@ -702,8 +796,16 @@ typedef struct ydev_stats {
     uint64_t      reports;          /* LINE "O" reports                        */
     int64_t       last_rx_ns;       /* the last byte                           */
     yrt_fit_info  fit;
-    char          found[64];        /* the port that matched                   */
+    char          found[128];       /* the port that opened: its OS name       */
     char          ident[96];        /* what the device said it is              */
+    /* v0.8.0, the serial transport (else ""): the port that opened, as
+     * yser_list_ports() listed it (MATCH KEYS, WHICH PORT) */
+    char          port_key[YDEV_PORT_KEY_MAX]; /* its full ydev_port_key()     */
+    char          serial_number[64];
+    char          location[32];
+    char          pin[YDEV_PORT_KEY_MAX];      /* the identity later opens
+                                                * must match; "" before the
+                                                * first RUNNING           */
 } ydev_stats;
 
 #define YDEV_EVENTS 64
@@ -746,9 +848,22 @@ typedef struct ydev_device {
     int            role;            /* the slot in desc.roles + 1, or 0        */
     char           key_buf[YDEV_KEY_MAX];   /* d.key points here               */
     char           role_buf[YDEV_ROLE_MAX]; /* d.role points here              */
-    char           err[256];
-    char           open_err[128];   /* the last failed open's reason (v0.7.0);
-                                     * under the lock                         */
+    char           err[640];
+    char           open_err[512];   /* the last failed open's reason (v0.7.0);
+                                     * under the lock. 512 since v0.8.0: an
+                                     * ambiguous key's reason lists ports    */
+    /* v0.8.0, the serial transport's (reader thread): what its last good
+     * open found, copied into st by the step; the open's own pin
+     * candidate; the port it holds in this process's list of held ports
+     * (under that list's lock) */
+    char           ser_key[YDEV_PORT_KEY_MAX];
+    char           ser_serial[64];
+    char           ser_location[32];
+    char           ser_pin[YDEV_PORT_KEY_MAX];
+    char           held[128];
+    struct ydev_device* held_next;
+    int            ser_note;        /* the failed open's reason goes to the log */
+    uint32_t       noted;           /* the hash of the last failed open's reason */
 } ydev_device;
 
 YDEV_API const char* ydev_version(void);
@@ -788,8 +903,9 @@ YDEV_API const char* ydev_state_name(int state);
 YDEV_API yin_source ydev_source(const ydev_device* dev);
 
 /* The key of a listed port: "serial:<VID>:<PID>:<serial>:<location>",
- * escaped (MATCH KEYS). Its length, or -1 and "" when it does not fit cap
- * (never cut). */
+ * escaped (MATCH KEYS); "port:<name>" for a port without a USB vid and pid
+ * (v0.8.0). Its length, or -1 and "" when it does not fit cap (never cut)
+ * or the port has neither a vid and pid nor a name. */
 YDEV_API int  ydev_port_key(const yser_port_info* p, char* out, size_t cap);
 
 /* Whether key matches pattern (MATCH KEYS). */
@@ -962,12 +1078,18 @@ static inline yscr_trigger_desc ydev_trigger_channel(ydev_device* dev, int64_t o
 #endif
 #if defined(YSP_PARALLEL_H_INCLUDED) && !defined(YDEV__PARALLEL_GLUE)
 #define YDEV__PARALLEL_GLUE
+/* ypar_port.name and the empty desc's only listed port came with v0.6.0 */
+#if YPAR_VERSION_MAJOR == 0 && YPAR_VERSION_MINOR < 6
+#error "ysp/device.h v0.8.0 needs ysp/parallel.h v0.6.0 or later"
+#endif
 #ifdef __cplusplus
 extern "C" {
 #endif
 /* The parallel port as a transport for YBOX_PARALLEL: key "parallel:" (the
- * default port: /dev/parport0 on Linux, 0x378 on Windows),
- * "parallel:/dev/parport1" (Linux: a ppdev device, an absolute path) or
+ * only port the system lists, ysp/parallel.h v0.6.0 and later; with none
+ * or several the open fails, and ysp/parallel.h's reason, which names each
+ * port found, is ydev_wait_running()'s error), "parallel:/dev/parport1"
+ * (Linux: a ppdev device, an absolute path) or
  * "parallel:0xD010" (Windows: an I/O base, 1 to 4 hex digits, 0x1 to
  * 0xFFFC). Since v0.7.0 ydev_open() refuses the other platform's form: a
  * base on Linux opened /dev/parport0 and a path on Windows opened 0x378,
@@ -998,6 +1120,9 @@ YDEV_API ydev_transport ydev_parallel_transport(ypar_port* port);
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
+#if !defined(_WIN32)
+#include <errno.h>          /* the exclusive open's EBUSY */
+#endif
 
 #if defined(_WIN32)
     #ifndef WIN32_LEAN_AND_MEAN
@@ -1112,6 +1237,19 @@ YDEV_API int ydev_port_key(const yser_port_info* p, char* out, size_t cap) {
     char head[24];
     size_t at;
     if (!p || !out || cap == 0) return -1;
+    if (p->vid == 0 && p->pid == 0) {
+        /* No USB identity (a motherboard UART, every macOS port): every
+         * such port had the key "serial:0000:0000::", which matched all of
+         * them. The name is all that tells them apart. */
+        size_t n = 0;
+        /* size - 1 bytes, NUL or not, as the fields below */
+        while (n < sizeof p->name - 1 && p->name[n]) n++;
+        if (n == 0 || 5 + n >= cap) { out[0] = '\0'; return -1; }
+        memcpy(out, "port:", 5);
+        memcpy(out + 5, p->name, n);
+        out[5 + n] = '\0';
+        return (int)(5 + n);
+    }
     at = (size_t)snprintf(head, sizeof head, "serial:%04X:%04X:", (unsigned)p->vid, (unsigned)p->pid);
     /* a key cut to fit would name another device or none: refused */
     if (at >= cap) { out[0] = '\0'; return -1; }
@@ -1192,24 +1330,198 @@ YDEV_API bool ydev_key_match(const char* pattern, const char* key) {
 
 /* --- the serial transport ------------------------------------------------------- */
 
+/* Test seam, not API: tests/adapt/device_test.c lists ports of its own
+ * (more than the stack list holds, two boards of one kind, ptys). */
+#ifndef YDEV__LIST_PORTS
+#define YDEV__LIST_PORTS(out, max) yser_list_ports(out, max)
+#endif
+
+/* Most machines list a handful of ports: the list sits on the reader's
+ * stack (32 of 388 bytes), and only a longer one is allocated. */
+#define YDEV__PORTS_STACK 32
+
+/* The ports that this copy of the implementation holds (WHICH PORT). Two
+ * roles with one key each read part of one tty's bytes. The OS's
+ * exclusive mode refuses the second open too, but not for root on Linux
+ * (CAP_SYS_ADMIN passes TIOCEXCL), and its text does not name the role. */
+#if defined(_WIN32)
+static SRWLOCK ydev__held_mx = SRWLOCK_INIT;
+static void ydev__held_lock(void)   { AcquireSRWLockExclusive(&ydev__held_mx); }
+static void ydev__held_unlock(void) { ReleaseSRWLockExclusive(&ydev__held_mx); }
+#else
+static pthread_mutex_t ydev__held_mx = PTHREAD_MUTEX_INITIALIZER;
+static void ydev__held_lock(void)   { pthread_mutex_lock(&ydev__held_mx); }
+static void ydev__held_unlock(void) { pthread_mutex_unlock(&ydev__held_mx); }
+#endif
+static ydev_device* ydev__held_list;
+
+/* Windows port names do not depend on case ("com3" is COM3). */
+static bool ydev__same_port(const char* a, const char* b) {
+#if defined(_WIN32)
+    while (*a && ydev__lower((unsigned char)*a) == ydev__lower((unsigned char)*b)) { a++; b++; }
+    return *a == *b;
+#else
+    return strcmp(a, b) == 0;
+#endif
+}
+
+/* Takes name for dev, or false with the role that holds it in who. */
+static bool ydev__hold(ydev_device* dev, const char* name, char* who, size_t who_cap) {
+    ydev_device* o;
+    ydev__held_lock();
+    for (o = ydev__held_list; o; o = o->held_next)
+        if (ydev__same_port(o->held, name)) break;
+    if (o) {
+        snprintf(who, who_cap, "%s", o->role_buf);
+    } else {
+        snprintf(dev->held, sizeof dev->held, "%s", name);
+        dev->held_next = ydev__held_list;
+        ydev__held_list = dev;
+    }
+    ydev__held_unlock();
+    return o == NULL;
+}
+
+static void ydev__unhold(ydev_device* dev) {
+    ydev_device** p;
+    ydev__held_lock();
+    for (p = &ydev__held_list; *p; p = &(*p)->held_next)
+        if (*p == dev) { *p = dev->held_next; break; }
+    dev->held_next = NULL;
+    dev->held[0] = '\0';
+    ydev__held_unlock();
+}
+
+/* Whether a listed port is one the open looks for: it matches the key, and
+ * the pin as `pinned` says (a pin's other ports are listed apart). */
+static bool ydev__ser_is(const yser_port_info* p, const char* key, const char* pin, bool pinned, char* k, size_t cap) {
+    if (ydev_port_key(p, k, cap) <= 0 || !ydev_key_match(key, k)) return false;
+    return !pin || ydev_key_match(pin, k) == pinned;
+}
+
+/* Appends "<key> (<name>)" of each such port, comma-separated, each whole
+ * or not at all (a cut key names another device), then "and N more" for
+ * those that did not fit. */
+static void ydev__ser_list(char* out, size_t cap, const yser_port_info* info, int n, const char* key,
+                           const char* pin, bool pinned, int count) {
+    char k[YDEV_PORT_KEY_MAX];
+    size_t at = strlen(out);
+    int i, put = 0;
+    for (i = 0; i < n && put < count; i++) {
+        size_t need;
+        if (!ydev__ser_is(&info[i], key, pin, pinned, k, sizeof k)) continue;
+        need = (put ? 2u : 0u) + strlen(k) + 2u + strlen(info[i].name) + 1u;
+        /* room for the tail: ", and 2147483647 more" */
+        if (at + need + 24u >= cap) break;
+        at += (size_t)snprintf(out + at, cap - at, "%s%s (%s)", put ? ", " : "", k, info[i].name);
+        put++;
+    }
+    if (put < count) {
+        /* 23 bytes at most, kept whole as the keys are */
+        char tail[32];
+        size_t t = (size_t)snprintf(tail, sizeof tail, "%sand %d more", put ? ", " : "", count - put);
+        if (t < sizeof tail && at + t < cap) memcpy(out + at, tail, t + 1);
+    }
+}
+
+/* The identity later opens must match (WHICH PORT): the serial number
+ * alone when it names one listed port, because it follows the board into
+ * another USB socket; else the whole key, whose location names the socket
+ * (a board without a serial number, the ports of an FT2232, which share
+ * one). */
+static void ydev__pin_of(const yser_port_info* hit, const yser_port_info* info, int n, char* out, size_t cap) {
+    yser_port_info p = *hit;
+    char k[YDEV_PORT_KEY_MAX];
+    int i, same = 0;
+    if (p.serial_number[0]) {
+        p.location[0] = '\0';
+        if (ydev_port_key(&p, out, cap) > 0) {
+            for (i = 0; i < n; i++)
+                if (ydev_port_key(&info[i], k, sizeof k) > 0 && ydev_key_match(out, k)) same++;
+            if (same == 1) return;
+        }
+    }
+    (void)ydev_port_key(hit, out, cap);
+}
+
 static void* ydev__ser_open(void* user, const char* key, char* found, size_t found_cap) {
     ydev_device* dev = (ydev_device*)user;
-    yser_port_info info[32];
+    yser_port_info stack[YDEV__PORTS_STACK];
+    yser_port_info* info = stack;
+    const yser_port_info* hit = NULL;
     yser_desc sd;
-    char k[YDEV_PORT_KEY_MAX];
+    char k[YDEV_PORT_KEY_MAX], who[YDEV_ROLE_MAX];
     const char* name = NULL;
-    int n, i;
-    if (strncmp(key, "port:", 5) == 0) {
+    const char* pin = dev->st.pin[0] ? dev->st.pin : NULL;
+    bool by_name = strncmp(key, "port:", 5) == 0;
+    int n, i, all = 0, cands = 0;
+    void* conn = NULL;
+    dev->ser_key[0] = dev->ser_serial[0] = dev->ser_location[0] = dev->ser_pin[0] = '\0';
+    dev->ser_note = 0;
+    /* the instance opens only without a connection, so a port still held
+     * was closed another way (a wrapped transport's own close): every
+     * reconnect would find it held by the instance itself */
+    if (dev->held[0]) ydev__unhold(dev);
+    if (by_name && !key[5]) { snprintf(found, found_cap, "the key port: names no port"); return NULL; }
+    n = YDEV__LIST_PORTS(stack, YDEV__PORTS_STACK);
+    if (n > YDEV__PORTS_STACK) {
+        /* the return is the count, not what was written: v0.7.0 read
+         * past its 32 entries */
+        info = (yser_port_info*)malloc((size_t)n * sizeof *info);
+        if (!info) { snprintf(found, found_cap, "no memory to list %d serial ports", n); return NULL; }
+        i = YDEV__LIST_PORTS(info, n);
+        n = i < n ? i : n;      /* a port that came since is not in it */
+    }
+    if (n < 0 && !by_name) {
+        snprintf(found, found_cap, "the serial port listing failed: %s", yser_strerror(n));
+        goto done;
+    }
+    if (by_name) {
         name = key + 5;
-        if (!name[0]) { snprintf(found, found_cap, "the key port: names no port"); return NULL; }
+        for (i = 0; i < n && !hit; i++)
+            if (ydev__same_port(info[i].name, name)) hit = &info[i];
     } else {
-        n = yser_list_ports(info, 32);
-        for (i = 0; i < n && !name; i++)
-            if (ydev_port_key(&info[i], k, sizeof k) > 0 && ydev_key_match(key, k)) name = info[i].name;
-        if (!name) {
-            snprintf(found, found_cap, "no listed serial port matches the key (%d listed)", n < 0 ? 0 : n);
-            return NULL;
+        for (i = 0; i < n; i++) {
+            if (ydev_port_key(&info[i], k, sizeof k) <= 0 || !ydev_key_match(key, k)) continue;
+            all++;
+            if (pin && !ydev_key_match(pin, k)) continue;
+            cands++;
+            hit = &info[i];
         }
+        if (cands > 1) {
+            /* the first in name order was taken before v0.8.0: which board
+             * a role got depended on the OS's numbering */
+            dev->ser_note = 1;
+            if (pin)
+                /* mid-session a new key is no remedy: boards that share a
+                 * serial number (a CP210x's default "0001") match the pin */
+                snprintf(found, found_cap, "the device that ran first (%s) matches %d listed ports: unplug the "
+                                           "others, or close and open the instance: ", pin, cands);
+            else
+                snprintf(found, found_cap, "the key matches %d listed ports, give one of their keys: ", cands);
+            ydev__ser_list(found, found_cap, info, n, key, pin, true, cands);
+            goto done;
+        }
+        if (cands == 0 && pin && all > 0) {
+            /* a replug or a loss must not attach the role to another board */
+            dev->ser_note = 1;
+            snprintf(found, found_cap, "the device that ran first (%s) is not listed; other ports match the key, "
+                                       "not taken: ", pin);
+            ydev__ser_list(found, found_cap, info, n, key, pin, false, all);
+            goto done;
+        }
+        if (cands == 0) {
+            if (pin) snprintf(found, found_cap, "the device that ran first (%s) is not listed (%d listed)", pin, n);
+            else snprintf(found, found_cap, "no listed serial port matches the key (%d listed)", n);
+            goto done;
+        }
+        name = hit->name;
+    }
+    /* a name too long for the list fails yser_open() below */
+    if (strlen(name) < sizeof dev->held && !ydev__hold(dev, name, who, sizeof who)) {
+        dev->ser_note = 1;
+        snprintf(found, found_cap, "%s is held by role %s in this process: one port, one instance", name, who);
+        goto done;
     }
     memset(&sd, 0, sizeof sd);
     sd.device = name;
@@ -1219,12 +1531,42 @@ static void* ydev__ser_open(void* user, const char* key, char* found, size_t fou
     sd.min_hold_ns = dev->d.min_hold_ns;   /* port.min_hold_ns then agrees */
     /* DTR and RTS as outputs start idle; yser_open() raises both otherwise */
     sd.dtr_low_on_open = sd.rts_low_on_open = dev->d.family == YBOX_LINES;
+    /* another process (a second experiment, a serial monitor) would read
+     * part of the bytes: refused (Windows refuses it anyway) */
+    sd.exclusive = true;
+#if !defined(_WIN32)
+    errno = 0;
+#endif
     if (!yser_open(&dev->port, &sd)) {
+#if !defined(_WIN32)
+        /* TIOCEXCL refuses open() with EBUSY, and macOS's flock() with
+         * EWOULDBLOCK; the OS's text does not say who holds the port */
+        int e = errno;
+        bool busy = e == EBUSY;
+#if defined(__APPLE__)
+        busy = busy || e == EWOULDBLOCK;
+#endif
+        if (busy) {
+            dev->ser_note = 1;
+            snprintf(found, found_cap, "%s; the port is held by another program (a serial monitor, an "
+                                       "uploader) or handle: close it", yser_error(&dev->port));
+        } else
+#endif
         snprintf(found, found_cap, "%s", yser_error(&dev->port));
-        return NULL;
+        ydev__unhold(dev);
+        goto done;
     }
+    conn = &dev->port;
     snprintf(found, found_cap, "%s", name);
-    return &dev->port;
+    if (hit) {
+        (void)ydev_port_key(hit, dev->ser_key, sizeof dev->ser_key);
+        snprintf(dev->ser_serial, sizeof dev->ser_serial, "%s", hit->serial_number);
+        snprintf(dev->ser_location, sizeof dev->ser_location, "%s", hit->location);
+        if (!by_name) ydev__pin_of(hit, info, n, dev->ser_pin, sizeof dev->ser_pin);
+    }
+done:
+    if (info != stack) free(info);
+    return conn;
 }
 
 static int ydev__ser_read(void* conn, uint8_t* buf, int cap, int64_t timeout_ns) {
@@ -1238,7 +1580,13 @@ static int ydev__ser_write(void* conn, const uint8_t* buf, int n) {
 }
 
 static void ydev__ser_interrupt(void* conn) { (void)yser_interrupt((yser_port*)conn); }
-static void ydev__ser_close(void* conn) { yser_close((yser_port*)conn); }
+
+static void ydev__ser_close(void* conn) {
+    /* conn is the instance's own port (ydev__ser_open) */
+    ydev_device* dev = (ydev_device*)(void*)((char*)conn - offsetof(ydev_device, port));
+    yser_close((yser_port*)conn);
+    ydev__unhold(dev);
+}
 
 static int ydev__ser_lines(void* conn, uint32_t code, uint32_t changed) {
     yser_port* p = (yser_port*)conn;
@@ -1264,8 +1612,9 @@ YDEV_API ydev_transport ydev_serial_transport(ydev_device* dev) {
 #if defined(YSP_PARALLEL_H_INCLUDED)
 /* "0x" and 1 to 4 hex digits, 0x1 to 0xFFFC: the base, else -1. Parsed
  * whole: strtoul() stopped at the first wrong byte, and the uint16_t cast
- * wrapped 0x10378 to 0x378. 0 is ysp/parallel.h's default, LPT1, and the
- * control register at base + 2 wraps above 0xFFFC. */
+ * wrapped 0x10378 to 0x378. 0 names no port (ysp/parallel.h then takes
+ * the only one listed), and the control register at base + 2 wraps above
+ * 0xFFFC. */
 static long ydev__par_base(const char* a) {
     unsigned v = 0;
     int i;
@@ -1318,6 +1667,16 @@ static int ydev__par_key(const char* key, ypar_desc* pd, char* why, size_t why_c
 #endif
 }
 
+/* The port that opened, for stats.found and the "port" record: an empty
+ * key names none, so the port's own name or base says which one the list
+ * gave. A named key is kept: port->name holds 63 bytes of a longer path. */
+static void ydev__par_found(const ypar_port* port, const char* key, char* found, size_t found_cap) {
+    if (key[9]) snprintf(found, found_cap, "%s", key + 9);
+    else if (port->name[0]) snprintf(found, found_cap, "%.63s", port->name);
+    else if (port->base_addr) snprintf(found, found_cap, "0x%X", (unsigned)port->base_addr);
+    else snprintf(found, found_cap, "the only listed port");
+}
+
 static void* ydev__par_open(void* user, const char* key, char* found, size_t found_cap) {
     ypar_port* port = (ypar_port*)user;
     ypar_desc pd;
@@ -1326,7 +1685,7 @@ static void* ydev__par_open(void* user, const char* key, char* found, size_t fou
         snprintf(found, found_cap, "%s", ypar_error(port));
         return NULL;
     }
-    snprintf(found, found_cap, "%s", key[9] ? key + 9 : "parallel (default)");
+    ydev__par_found(port, key, found, found_cap);
     return port;
 }
 
@@ -1367,11 +1726,33 @@ static void ydev__rec(ydev_device* dev, uint16_t kind, const yrt_payload* u) {
     if (dev->d.ring) ydev__rec_at(dev, kind, ydev__now(dev), u);
 }
 
+/* TEXT records "<what> <text>", as many as the text needs (v0.8.0): 38
+ * minus the word's length characters of text in each, at most 34
+ * ("refused" 31, "ident" 33, "port" and "key" 34), as ysp/net.h sizes
+ * its own. A full record continues the text and a shorter one ends it, so a
+ * text whose length is a multiple of that gets an empty last record; two
+ * texts of one word in a row are not joined. One record cut a key to its
+ * first 34 characters, which named another device or none. `what` is one
+ * of this file's short literals. */
 static void ydev__text(ydev_device* dev, const char* what, const char* text) {
-    yrt_payload u;
-    memset(&u, 0, sizeof u);
-    snprintf(u.text, sizeof u.text, "%s %s", what, text ? text : "");
-    ydev__rec(dev, (uint16_t)YDEV_REC_TEXT, &u);
+    enum { CAP = (int)sizeof(((yrt_payload*)0)->text) };
+    size_t n, i = 0, w = strlen(what), room, k;
+    if (!dev->d.ring) return;
+    if (!text) text = "";
+    n = strlen(text);
+    if (w > CAP - 3) w = CAP - 3;
+    room = (size_t)CAP - 2 - w;
+    if (room > 34) room = 34;
+    do {
+        yrt_payload u;
+        k = n - i < room ? n - i : room;
+        memset(&u, 0, sizeof u);
+        memcpy(u.text, what, w);
+        u.text[w] = ' ';
+        memcpy(u.text + w + 1, text + i, k);
+        ydev__rec(dev, (uint16_t)YDEV_REC_TEXT, &u);
+        i += k;
+    } while (k == room);    /* a full record continues: the text ends at a shorter one */
 }
 
 static void ydev__set_state(ydev_device* dev, int s, uint32_t why) {
@@ -1388,6 +1769,11 @@ static void ydev__set_state(ydev_device* dev, int s, uint32_t why) {
     dev->st.state = s;
 }
 
+/* The whole stats each step, their strings too (1120 bytes): copying
+ * only the 192 bytes before them saved 8 to 32 ns a step (examples/device/
+ * bench.c; docs/device.md, "Which port"). A step comes with each read, so
+ * a 1 kHz device pays about 32 us a second on the reader thread, and a
+ * flag for the strings is one more thing each writer must set. */
 static void ydev__publish(ydev_device* dev) {
     yrt_fit_get(&dev->fit, &dev->st.fit);
     ydev__lock(ydev__mx(dev));
@@ -2049,6 +2435,13 @@ static void ydev__open_err(ydev_device* dev, const char* why) {
     ydev__unlock(ydev__mx(dev));
 }
 
+/* FNV-1a, never 0 (0 is "nothing logged"). */
+static uint32_t ydev__hash(const char* s) {
+    uint32_t h = 2166136261u;
+    while (*s) { h ^= (unsigned char)*s++; h *= 16777619u; }
+    return h | 1u;
+}
+
 /* OPENING or LOST: try the key once. */
 static void ydev__try_open(ydev_device* dev) {
     /* the size of open_err: a failed open writes its reason here */
@@ -2060,13 +2453,29 @@ static void ydev__try_open(ydev_device* dev) {
     dev->next_try = ydev__after(now, dev->d.retry_ns);
     found[0] = '\0';
     c = dev->tr.open(dev->tr.user, dev->d.key, found, sizeof found);
-    if (!c) { ydev__open_err(dev, found); return; }
+    if (!c) {
+        ydev__open_err(dev, found);
+        {
+            /* a refusal the data must show (an ambiguous key, another
+             * board, a held port): once while the reason stays, again
+             * after any other reason */
+            uint32_t h = ydev__hash(found);
+            if (dev->ser_note && h != dev->noted) ydev__text(dev, "refused", found);
+            dev->noted = h;
+        }
+        return;
+    }
     ydev__lock(ydev__mx(dev));
     dev->conn = c;
     dev->open_err[0] = '\0';
     ydev__unlock(ydev__mx(dev));
+    dev->noted = 0;
     snprintf(dev->st.found, sizeof dev->st.found, "%.*s", (int)sizeof dev->st.found - 1, found);
+    memcpy(dev->st.port_key, dev->ser_key, sizeof dev->st.port_key);
+    memcpy(dev->st.serial_number, dev->ser_serial, sizeof dev->st.serial_number);
+    memcpy(dev->st.location, dev->ser_location, sizeof dev->st.location);
     ydev__text(dev, "port", found);
+    if (dev->st.port_key[0]) ydev__text(dev, "key", dev->st.port_key);
     dev->st.last_rx_ns = 0;
     r = ydev__identify(dev);
     if (r == -2) {
@@ -2085,6 +2494,11 @@ static void ydev__try_open(ydev_device* dev) {
         return;
     }
     if (dev->st.ident[0]) ydev__text(dev, "ident", dev->st.ident);
+    if (!dev->st.pin[0] && dev->ser_pin[0]) {
+        /* the first good open names the device for every later one */
+        memcpy(dev->st.pin, dev->ser_pin, sizeof dev->st.pin);
+        ydev__text(dev, "pin", dev->st.pin);
+    }
     dev->st.opens++;
     if (dev->state == YDEV_LOST) {
         yrt_payload u;
@@ -2410,6 +2824,9 @@ YDEV_API void ydev_close(ydev_device* dev) {
     if (dev->trail_token) ydev__trail(dev, 0, true);
     ydev__out_close(dev);
     ydev__close_conn(dev);
+    /* a wrapped transport that closed the port another way: the next
+     * ydev_open() clears the instance, and a list through it would break */
+    if (dev->held[0]) ydev__unhold(dev);
     ydev__set_state(dev, YDEV_CLOSED, YDEV_WHY_STOP);
     ydev__publish(dev);
     ydev__lock_free(ydev__omx(dev));

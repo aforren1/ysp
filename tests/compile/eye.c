@@ -6,7 +6,8 @@
  * (refused), opens the mouse emulation with a rate it refuses (and gives
  * the closed instance a target onset, refused), opens the
  * webcam without ONNX Runtime (refused) and with an OrtApiBase without
- * GetApi (refused), and lays out a stream ring.
+ * GetApi (refused), opens Core with dummy and EyeLink with a port (both
+ * refused), and lays out a stream ring.
  * Returns 0. */
 #define YSP_EYE_IMPLEMENTATION
 #include "ysp/eye.h"
@@ -153,6 +154,16 @@ int main(void) {
         c.address = "127.0.0.1";
         c.eyelink_restore = "sample_rate";
         ok = ok && !g_api.open(&e, &c) && strstr(g_api.error(&e), "desc.eyelink_restore") != NULL;
+    }
+    {   /* v0.9.0: a field the backend does not read, refused before any connect */
+        yeye_desc c = d;
+        c.backend = YEYE_BACKEND_PUPIL_CORE;
+        c.dummy = true;
+        ok = ok && !g_api.open(&e, &c) && strstr(g_api.error(&e), "desc.dummy") != NULL;
+        c.backend = YEYE_BACKEND_EYELINK;
+        c.dummy = false;
+        c.port = 8080;
+        ok = ok && !g_api.open(&e, &c) && strstr(g_api.error(&e), "desc.port 8080") != NULL;
     }
     ok = ok && g_api.stream_init(&s, mem, sizeof mem) == 0 && g_api.stream_capacity(&s) == 64;
     ok = ok && sizeof(yeye_sample) == 64 && strcmp(g_api.version(), YEYE_VERSION_STRING) == 0;

@@ -12,7 +12,7 @@
  *     import ysp.parallel as pp
  *     for info in pp.list_ports():
  *         print(info)                    # {'name':..., 'backend': Backend.PPDEV, 'base_addr':...}
- *     with pp.Port() as port:            # defaults per platform
+ *     with pp.Port() as port:            # the only port listed
  *         port.write_data(0x55)
  *         port.pulse(0x55, width=0.002)  # blocking, 2 ms
  *         port.pulse_async(0x55, 0.002)  # returns immediately
@@ -403,6 +403,10 @@ static PyObject* Port_get_base_addr(PyObject* self, void* Py_UNUSED(closure)) {
     return PyLong_FromUnsignedLong(AS_PORT(self)->base_addr);
 }
 
+static PyObject* Port_get_name(PyObject* self, void* Py_UNUSED(closure)) {
+    return PyUnicode_DecodeFSDefault(AS_PORT(self)->name);
+}
+
 static PyObject* Port_get_backend(PyObject* self, void* Py_UNUSED(closure)) {
     return ysp_penum_out(PP_E(YPB_BACKEND), (long)AS_PORT(self)->backend);
 }
@@ -421,7 +425,10 @@ static PyObject* Port_get_async_policy(PyObject* self, void* Py_UNUSED(closure))
 
 static PyGetSetDef Port_getset[] = {
     { "is_open",   Port_get_is_open,   NULL, "True while the port is open.", NULL },
-    { "base_addr", Port_get_base_addr, NULL, "I/O base of a DIRECT or INPOUT port (base_addr 0: LPT1); 0 for PPDEV, which names a device.", NULL },
+    { "base_addr", Port_get_base_addr, NULL, "I/O base the port drives (DIRECT, INPOUT; with base_addr 0, "
+      "the only port listed), or the one Linux gives a PPDEV device; 0 when not known.", NULL },
+    { "name",      Port_get_name,      NULL, "The port as the system names it: the PPDEV device opened, "
+      "or on Windows 'LPTn' when Port() took the only port listed; '' when not known.", NULL },
     { "backend",   Port_get_backend,   NULL, "Active backend, a Backend (never DEFAULT once open).", NULL },
     { "async_policy", Port_get_async_policy, NULL,
       "Scheduling policy the async-pulse worker obtained, a ysp.rt.Policy. Log it "
@@ -468,11 +475,13 @@ static PyMethodDef Port_methods[] = {
 static PyType_Slot Port_slots[] = {
     { Py_tp_doc,     (void*)"Port(device=None, backend=Backend.DEFAULT, base_addr=0, exclusive=False, "
                             "rt_runtime=0, rt_deadline=0, rt_period=0)\n--\n\n"
-                            "Parallel port handle. backend: a Backend. device: the path for PPDEV "
-                            "(None: /dev/parport0). base_addr: the I/O base for DIRECT and INPOUT "
-                            "(0: LPT1). exclusive: PPDEV only. A field the backend does not read "
-                            "raises Error, so base_addr on Linux needs Backend.DIRECT. The rt_* "
-                            "times are seconds; 0 means the library default." },
+                            "Parallel port handle. backend: a Backend. device: the path for PPDEV. "
+                            "base_addr: the I/O base for DIRECT and INPOUT. With neither, the only "
+                            "port the system lists; none or several raise Error, which names each "
+                            "one found. name and base_addr say what was opened. exclusive: PPDEV "
+                            "only. A field the backend does not read raises Error, so base_addr on "
+                            "Linux needs Backend.DIRECT. The rt_* times are seconds; 0 means the "
+                            "library default." },
     { Py_tp_new,     (void*)PyType_GenericNew },
     { Py_tp_init,    (void*)Port_init },
     { Py_tp_dealloc, (void*)Port_dealloc },
@@ -543,9 +552,9 @@ static PyMethodDef module_methods[] = {
       "cost." },
     { "list_ports", mod_list_ports, METH_NOARGS,
       "list_ports($module, /)\n--\n\nEnumerate available parallel ports without "
-      "opening them, as a list of dicts: 'name', 'backend' (a Backend), 'base_addr'. "
-      "A PPDEV name is the device for Port(device=); a Windows 'LPTn' name is for display "
-      "only: Port() takes the base from Device Manager." },
+      "opening them, as a list of dicts: 'name', 'backend' (a Backend), 'base_addr' "
+      "(0: not known). A PPDEV name is the device for Port(device=); a Windows 'LPTn' "
+      "name is for display only: Port() takes its base_addr." },
     { NULL }
 };
 

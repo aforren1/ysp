@@ -40,6 +40,9 @@ function test_mex_device()
     check(any(strcmp(roles, 'photo')), 'roles');
     stats = ysp_device('stats', h);
     check(strncmp(stats.ident, 'ysp-line 1', 10), 'identified');
+    % 2.2.0: the port as listed; a sim is not a listed port
+    check(isempty(stats.port_key) && isempty(stats.serial_number) && isempty(stats.location) && isempty(stats.pin), ...
+          'stats: port_key, serial_number, location, pin');
     tp = ysp_device('now') + 0.2;
     truth = [];
     for i = 0:9

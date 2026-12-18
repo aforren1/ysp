@@ -10,7 +10,7 @@ C11 or C++17, and its top comment is its manual.
 | Header | Prefix | Purpose | Version | Status |
 |---|---|---|---|---|
 | [rt](docs/rt.md) | `yrt_` | Clock, deadline waits, worker, pump, event ring, clock fit, virtual clock | 0.12.0 | 3 machines |
-| [parallel](docs/parallel.md) | `ypar_` | Parallel port trigger output and line input | 0.5.0 | no device |
+| [parallel](docs/parallel.md) | `ypar_` | Parallel port trigger output and line input | 0.6.1 | no device |
 | [serial](docs/serial.md) | `yser_` | Serial port byte I/O for trigger and response boxes | 0.7.1 | 3 machines |
 | [trials](docs/trials.md) | `ytr_` | Trial orders, blocks, adaptive tracks, jitter, variables per trial, walks, replay, a CSV row per trial | 0.8.1 | tested |
 | [dataset](docs/dataset.md) | `yds_` | A session's data set: session.json, trial, frame, event, clock and stream tables, a zip for the web | 0.4.0 | tested |
@@ -26,10 +26,10 @@ C11 or C++17, and its top comment is its manual.
 | [response](docs/response.md) | `yrsp_` | Trial responses and RT from any input device | 0.9.0 | 1 machine |
 | [sig](docs/sig.md) | `ysig_` | Signal path: continuous input to stimulus channels, detectors and records through a fixed graph | 0.8.1 | tested |
 | [box](docs/box.md) | `ybox_` | Response and trigger box protocols, bytes to events | 0.3.1 | no device |
-| [device](docs/device.md) | `ydev_` | Boxes and boards on the rig clock, with outputs and response rules | 0.7.0 | 3 machines |
+| [device](docs/device.md) | `ydev_` | Boxes and boards on the rig clock, with outputs and response rules | 0.8.0 | 3 machines |
 | [rigfile](docs/device.md#how-to-keep-a-rigs-devices-and-latencies-in-its-rig-profile) | `yrig_` | Rig profile: devices per role (boxes, LSL streams, eye trackers, the mouse emulation, webcams, VPixx devices), loopback results, viewing geometry, signal adapters (raw mice, gaze from an eye tracker), the sound device and display | 0.13.0 | no device |
 | [net](docs/net.md) | `ynet_` | Lab Streaming Layer markers and streams | 0.4.0 | no device |
-| [eye](docs/eye.md) | `yeye_` | Eye trackers on the rig clock: EyeLink, Pupil Labs Neon, Pupil Labs Core, a webcam (saccade.js's models on ONNX Runtime), and a mouse emulation for work without a tracker | 0.8.1 | no device |
+| [eye](docs/eye.md) | `yeye_` | Eye trackers on the rig clock: EyeLink, Pupil Labs Neon, Pupil Labs Core, a webcam (saccade.js's models on ONNX Runtime), and a mouse emulation for work without a tracker | 0.9.0 | no device |
 | [dpx](docs/dpx.md) | `ydpx_` | VPixx devices: the device clock, DIN events, DOUT pulses, Pixel Mode, the PROPixx sequencer and its sub-frames, with libdpx loaded at run time | 0.2.1 | no device |
 | [color](docs/color.md) | `ycol_` | Display calibration and color space conversions | 0.4.1 | tested |
 | [rdk](docs/rdk.md) | `yrdk_` | Random dot kinematograms, reproducible bit for bit | 0.3.1 | tested |

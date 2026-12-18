@@ -109,15 +109,24 @@ static void print_stats(void) {
 }
 
 static int list_ports(void) {
-    yser_port_info p[32];
-    int n = yser_list_ports(p, 32), i;
-    char key[160];
+    yser_port_info* p;
+    /* the count first: the listing returns the count, which may be more
+     * than it wrote */
+    int n = yser_list_ports(NULL, 0), got, i;
+    char key[YDEV_PORT_KEY_MAX];
     if (n < 0) { fprintf(stderr, "listing failed: %s\n", yser_strerror(n)); return 2; }
-    for (i = 0; i < n; i++) {
+    if (n == 0) { printf("no serial ports\n"); return 0; }
+    p = (yser_port_info*)malloc((size_t)n * sizeof *p);
+    if (!p) { fprintf(stderr, "listing failed: no memory\n"); return 2; }
+    got = yser_list_ports(p, n);
+    if (got < 0) { fprintf(stderr, "listing failed: %s\n", yser_strerror(got)); free(p); return 2; }
+    /* a port unplugged between the two listings */
+    if (got == 0) printf("no serial ports\n");
+    for (i = 0; i < n && i < got; i++) {
         if (ydev_port_key(&p[i], key, sizeof key) < 0) key[0] = '\0';
         printf("%-10s %-48s %s\n", p[i].name, key, p[i].description);
     }
-    if (n == 0) printf("no serial ports\n");
+    free(p);
     return 0;
 }
 

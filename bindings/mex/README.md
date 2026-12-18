@@ -44,7 +44,8 @@ MATLAB or Octave and prints `PASS` with the number of checks.
 [test_mex_serial.m](test_mex_serial.m) and
 [test_mex_parallel.m](test_mex_parallel.m) check `ysp_serial` and
 `ysp_parallel` the same way. Without a port they check the arguments, the
-names and the handles only. With the environment variable `YSP_TEST_PTY`
+names and the handles only; `test_mex_parallel` opens a port only with
+`YSP_PARALLEL_TEST_PORT=1` set (it then writes to it). With the environment variable `YSP_TEST_PTY`
 set to a pty (Linux, macOS), `test_mex_serial` also checks the names that
 `info`, `lines` and `purge` use. With `YSP_TEST_ECHO_PORT` set to the port
 of an echo board (`firmware/ysp_echo`), it also runs the async reader on a
@@ -126,7 +127,8 @@ linker a list of both.
 ```matlab
 ports = ysp_parallel('list');                 % struct array: name/backend/base_addr
 
-h = ysp_parallel('open');                      % platform defaults
+h = ysp_parallel('open');                      % the only port listed
+i = ysp_parallel('info', h);                   % backend, name, base_addr: what opened
 % h = ysp_parallel('open', 'ppdev', '/dev/parport1');  % ppdev device (Linux)
 % h = ysp_parallel('open', 'direct', 888);     % raw x86 I/O @ base (root)
 % h = ysp_parallel('open', 'inpout', 888);     % Windows inpout @ base
@@ -146,8 +148,16 @@ ppdev takes a device path; direct and inpout take a base address. Since
 ysp/parallel.h v0.5.0, the other form raises `ysp_parallel:open` and the
 message names the form to use: `'open', 'ppdev', 888` and `'open',
 'inpout', 'LPT2'` are refused. Before, the open dropped it and opened the
-default port. A Windows `'list'` name is for display only: give the base
-from Device Manager.
+default port. A Windows `'list'` name is for display only: give its
+`base_addr`.
+
+`'open'` with no device and no base opens the only port the system lists
+(ysp/parallel.h v0.6.0): ppdev the devices of `'list'`, direct the bases
+in `/proc/sys/dev/parport`, inpout the LPT ports Windows lists with an I/O
+base. With none or several it raises `ysp_parallel:open`, and the message
+names each port found with its base. Before, it opened `/dev/parport0` or
+wrote to 0x378. `'info'` (binding 2.1.0) gives the opened port's
+`backend`, `name` (`''` when not known) and `base_addr`.
 
 The backend, the status lines and the control lines are names, matched
 without case. A number in their place raises `ysp_parallel:arg`. The data
@@ -174,7 +184,7 @@ by passing a trailing **struct** (fields in seconds) to `open`:
 
 ```matlab
 rt = struct('runtime', 5e-4, 'deadline', 2e-3, 'period', 2e-3);
-h  = ysp_parallel('open', rt);                  % default device + RT params
+h  = ysp_parallel('open', rt);                  % the only port listed + RT params
 h  = ysp_parallel('open', 'ppdev', '/dev/parport0', rt); % with a device
 cur = ysp_parallel('sched', h);                 % struct of effective params
 ```
@@ -664,7 +674,9 @@ ysp_dpx('orient', io, r.dpx.rear, r.dpx.ceiling);
 
 Without a profile, give the desc yourself:
 `struct('role', 'resp', 'family', 'xid', 'key', 'serial:0403:6001:FT4ABC12:')`.
-`ysp_device('list')` gives each serial port's match key.
+`ysp_device('list')` gives each serial port's match key. A key must match
+exactly one listed port; a port without a USB vid and pid has the key
+`port:<name>` (ysp/device.h 0.8.0).
 
 ### ysp_device commands
 
@@ -676,7 +688,7 @@ Without a profile, give the desc yourself:
 | `'pending', h`, `'clear', h` | double | The events queued; drop them |
 | `'set', h, code`, `'pulse', h, code, width`, `'mark', h, code [, text]` | none | The error id is the result's name: `ysp_device:state` before RUNNING, `:arg` for a code or width the family cannot give, `:family` without outputs, `:io`, `:timeout` |
 | `'last_out', h` | struct | `t_before`, `t_after`, `width`, `code`, `seq`, `flags` (a cell of names: `'device_timed'`, `'pulse'`, ...), `result` (a name: `'ok'`, `'arg'`, ...) |
-| `'stats', h`, `'state', h`, `'source', h`, `'info', h`, `'error', h` | struct, name, struct, struct, string | The state is a name (`'closed'`, `'opening'`, `'running'`, `'lost'`, `'failed'`), in `stats` too. `source`: `kind` and `tier` are names, `partial` is logical. `info` has `role`, `family` (a name), `kind` (a name) and the rest of the opened desc |
+| `'stats', h`, `'state', h`, `'source', h`, `'info', h`, `'error', h` | struct, name, struct, struct, string | The state is a name (`'closed'`, `'opening'`, `'running'`, `'lost'`, `'failed'`), in `stats` too. `stats` gives the port that opened as listed (`port_key`, `serial_number`, `location`) and the identity a reopen must match (`pin`) (2.2.0). `source`: `kind` and `tier` are names, `partial` is logical. `info` has `role`, `family` (a name), `kind` (a name) and the rest of the opened desc |
 | `'close', h` | none | `ysp_device:order` while an open rule writes to the device |
 | `'rule_open', out, choices [, opts]` | handle | `choices`: a struct array with `kind` (a name; default `'box'`), `device`, `control`, `code`. `opts`: `width` (s), `max_fires` (`Inf`: no limit; default 1) |
 | `'rule_arm', r, start [, until]`, `'rule_window', ...`, `'rule_disarm', r` | none | The window `[start, until)` in seconds on `'now'`; `until` defaults to `Inf` |

@@ -16,13 +16,15 @@ import ysp.parallel as ypar
 def main():
     code = int(sys.argv[1], 0) if len(sys.argv) > 1 else 0x01
 
-    # Defaults: ppdev /dev/parport0 on Linux, inpout @ LPT1 on Windows.
+    # No device and no base: the only port listed (ppdev on Linux, inpout on
+    # Windows); with none or several, Error names each one found.
     # For raw x86 port I/O instead (root):
     #     ypar.Port(backend=ypar.Backend.DIRECT, base_addr=ypar.LPT1)
     with ypar.Port() as port:
-        # ppdev never learns the base, and 0x0 would read as an address
+        # a ppdev device's base is known only from parport_pc's record,
+        # and 0x0 would read as an address
         base = f"0x{port.base_addr:X}" if port.base_addr else "unknown"
-        print(f"port open (backend {port.backend.name}, base {base}, "
+        print(f"port open ({port.name or 'no name'}, backend {port.backend.name}, base {base}, "
               f"async policy {port.async_policy.name})")
 
         port.pulse(code, width=0.002)          # blocking 2 ms trigger (seconds)

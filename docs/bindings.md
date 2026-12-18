@@ -1319,8 +1319,10 @@ without I/O, the width from the onset write's start, `min_hold`), and
 width near `INT64_MAX` saturates); 0.7.0.1 was `ysp/serial.h` v0.7.0
 (closing an exclusive port releases it on Linux); 0.7.1 is `ysp/serial.h`
 v0.7.1 (its documentation only). `ysp-parallel` 0.4.1 was `ysp/parallel.h`
-v0.4.1, without the fourth number, and 0.5.0 is `ysp/parallel.h` v0.5.0
-(a desc field that the backend does not read raises). PEP 440 accepts the fourth
+v0.4.1, without the fourth number, 0.5.0 was `ysp/parallel.h` v0.5.0
+(a desc field that the backend does not read raises), and 0.6.0 is
+`ysp/parallel.h` v0.6.0 (`Port()` with no port named takes the only one
+listed; `Port.name`); 0.6.1 is v0.6.1 (a build fix). The MEX `ysp_parallel` is 2.1.0 with it (`'info'`). PEP 440 accepts the fourth
 number as a release segment, and 0.5.0.1 sorts after 0.5.0 and before
 0.5.1. A post-release (0.5.0.post1) was not used: it means "no code
 changed", and this change breaks the API. Each package's tests check that
@@ -1386,7 +1388,7 @@ no number of its own until 2.0.0 (group 4, below): `'version'` returned the
 header's. The adaptive MEX functions and `ysp_trials` had none either
 until 2.0.0 (group 3, below).
 
-`ysp-eye` is 0.8.0 (2026-12-16: the header's v0.8.0; a method or
+`ysp-eye` is 0.9.0 (2026-12-18: the header's v0.9.0; `dummy` on a backend but EyeLink and `port` on EyeLink, the mouse or the webcam raise `Error`, and `address` is `""` for the mouse and the webcam). 0.8.0 (2026-12-16: the header's v0.8.0; a method or
 argument that works on one backend has the backend in its name, as the
 header's call: `eyelink_read()`, `eyelink_saved()`, `pupil_core_notify()`,
 `eyelink_restore=`, `stats()["eyelink_mode"]`; 0.7.0's names are gone).

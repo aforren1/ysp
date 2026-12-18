@@ -78,6 +78,10 @@ class _Stats(TypedDict):
     fit: _Fit
     found: str
     ident: str
+    port_key: str
+    serial_number: str
+    location: str
+    pin: str
     queued: int
     queue_events: int
     queue_dropped: int

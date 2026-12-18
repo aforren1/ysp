@@ -17,8 +17,9 @@
  *
  *   --port PORT  the port: a ppdev path on Linux ("/dev/parport1"), or an
  *                I/O base address ("0xD010", from Device Manager or
- *                /proc/ioports) for a PCIe card. Default: /dev/parport0 on
- *                Linux, 0x378 (LPT1) on Windows. A base address on Linux
+ *                /proc/ioports) for a PCIe card. Default: the only port
+ *                the system lists; with none or several, the error names
+ *                each one found with the value to give. A base address on Linux
  *                uses raw port I/O and needs root (BACKENDS in
  *                ysp/parallel.h); nothing checks that the address is a
  *                parallel port.
@@ -60,8 +61,8 @@ int main(int argc, char** argv) {
     int i;
 
     ypar_port pp = { 0 };
-    /* All defaults: ppdev "/dev/parport0" on Linux, inpout @ LPT1 on Windows.
-     * For raw x86 port I/O instead (root):
+    /* All defaults: the only port listed, by ppdev on Linux and by inpout on
+     * Windows. For raw x86 port I/O instead (root):
      *     ypar_desc desc = { .backend = YPAR_BACKEND_DIRECT, .base_addr = YPAR_LPT1 };
      */
     ypar_desc desc = {0};
@@ -111,10 +112,11 @@ int main(int argc, char** argv) {
      * obtained. Record it next to any jitter numbers you measure: the same
      * histogram means different things at different rungs. */
     {
-        /* ppdev never learns the base, and 0x0 would read as an address */
+        /* a ppdev device's base is known only from parport_pc's record,
+         * and 0x0 would read as an address */
         char base[16] = "unknown";
         if (pp.base_addr) snprintf(base, sizeof base, "0x%X", (unsigned)pp.base_addr);
-        printf("port open (backend %d, base %s, async policy %s)\n",
+        printf("port open (%s, backend %d, base %s, async policy %s)\n", pp.name[0] ? pp.name : "no name",
                pp.backend, base, yrt_policy_name(pp.async_policy));
     }
 

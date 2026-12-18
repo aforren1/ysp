@@ -1,4 +1,4 @@
-/* ysp/eye.h - v0.8.1 - public domain single-header eye-tracker glue
+/* ysp/eye.h - v0.9.0 - public domain single-header eye-tracker glue
  *
  *   One API for eye trackers, with backends: SR Research EyeLink, Pupil
  *   Labs Neon, Pupil Labs Core, a mouse emulation and a webcam. A tracker instance connects, says
@@ -67,9 +67,11 @@
  *                              older, through SR Research's libeyelink_core
  *                              (the EyeLink Developers Kit), loaded at run
  *                              time. desc.address is the Host PC's IP
- *                              (default 100.1.1.1). desc.dummy opens the
- *                              library's own simulation (no tracker, no
- *                              samples). One EyeLink instance per process:
+ *                              (default 100.1.1.1); desc.port must be 0.
+ *                              desc.dummy opens the library's own
+ *                              simulation (no tracker, no samples); the
+ *                              other backends refuse it (v0.9.0).
+ *                              One EyeLink instance per process:
  *                              the library keeps one global connection.
  *     YEYE_BACKEND_PUPIL_NEON  Pupil Labs Neon through the Companion app's
  *                              real-time API (as pupil-labs-realtime-api
@@ -90,7 +92,8 @@
  *                              position (yeye_mouse_feed()), and the
  *                              emulation makes samples, events, clock pairs
  *                              and a calibration from it (MOUSE). No
- *                              device, no library.
+ *                              device, no library; desc.port 0, no
+ *                              address (none is logged).
  *     YEYE_BACKEND_WEBCAM      gaze from an ordinary camera, as
  *                              saccade.js: MediaPipe's face detector and
  *                              landmarks, an eye strip, saccade.js's
@@ -104,7 +107,8 @@
  *                              glue); a worker thread runs the models.
  *                              desc.cam (a yeye_cam_desc, NULL: defaults);
  *                              desc.device is the role's index, desc.address
- *                              unused. Gaze in display px in both eye
+ *                              unused and desc.port 0 (no address is
+ *                              logged). Gaze in display px in both eye
  *                              slots, q the model's per-frame weight.
  *                              desc.silent_ns: no frame fed for longer
  *                              is a stall, seen at once, not LOST (the
@@ -773,6 +777,17 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.9.0 - yeye_open() refuses a desc field that the backend does not
+ *          read (as ysp/parallel.h v0.5.0 does). desc.dummy on any backend
+ *          but EyeLink: Neon and Core connected to the real device, so a
+ *          caller who asked for a simulation got a real connect; the
+ *          message names tests/eye's mock for each. A nonzero desc.port on
+ *          EyeLink, the mouse or the webcam, which read none. A desc that
+ *          opened before can now fail. The mouse and the webcam log no
+ *          "address" TEXT record (the mouse logged "(emulation)", the
+ *          webcam EyeLink's default 100.1.1.1, which it never used), and
+ *          their address (yeye_tracker.addr_buf, the bindings' address)
+ *          is "". No layout change.
  *   v0.8.1 - Texts for a tracker (a command, a read's name, Core's
  *          notification topic, a restore's "name = value") are joined
  *          with memcpy and refused when they do not fit, not cut with
@@ -1122,9 +1137,9 @@
 #define YSP_EYE_H_INCLUDED
 
 #define YEYE_VERSION_MAJOR 0
-#define YEYE_VERSION_MINOR 8
-#define YEYE_VERSION_PATCH 1
-#define YEYE_VERSION_STRING "0.8.1"
+#define YEYE_VERSION_MINOR 9
+#define YEYE_VERSION_PATCH 0
+#define YEYE_VERSION_STRING "0.9.0"
 
 #include "ysp/rt.h"
 #include "ysp/input.h"
@@ -1460,13 +1475,15 @@ typedef struct yeye_desc {
                                       * NULL = "127.0.0.1"; copied,
                                       * < YEYE_ADDR_MAX characters             */
     int            port;             /* Neon: 0 = 8080; Core: Pupil Remote's
-                                      * port, 0 = 50020                        */
+                                      * port, 0 = 50020; the others: 0, else
+                                      * the open fails (v0.9.0)               */
     const char*    role;             /* logged; copied, < YEYE_ROLE_MAX; NULL =
                                       * "eye"                                   */
     uint32_t       device;           /* the role's index: events' device and
                                       * records' aux, > 0                       */
     const char*    lib_path;         /* the vendor library; NULL: LOADING      */
-    bool           dummy;            /* EyeLink: the library's simulation      */
+    bool           dummy;            /* EyeLink: the library's simulation; the
+                                      * others: false, else the open fails    */
     int            screen_w, screen_h; /* EyeLink: > 0 sets the tracker's screen
                                       * coordinates to these display pixels    */
     yeye_sink      sink;             /* events (EVENTS)                         */
@@ -11944,6 +11961,11 @@ static bool yeye__name_ok(const char* s) {
 
 YEYE_API const char* yeye_error(const yeye_tracker* e) { return e ? e->err : "ysp_eye: NULL tracker"; }
 
+/* The backends that connect to an address. */
+static bool yeye__has_address(int backend) {
+    return backend == YEYE_BACKEND_EYELINK || backend == YEYE_BACKEND_PUPIL_NEON || backend == YEYE_BACKEND_PUPIL_CORE;
+}
+
 YEYE_API bool yeye_open(yeye_tracker* e, const yeye_desc* desc) {
     const yeye__backend* be;
     int rc;
@@ -11974,6 +11996,19 @@ YEYE_API bool yeye_open(yeye_tracker* e, const yeye_desc* desc) {
     if (desc->screen_w < 0 || desc->screen_h < 0 || desc->screen_w > 32767 || desc->screen_h > 32767)
         YEYE__FAIL("desc.screen_w, screen_h: 0 to 32767");
     if (desc->port < 0 || desc->port > 65535) YEYE__FAIL("desc.port: 0 to 65535");
+    /* v0.9.0: a field the backend does not read is refused, not dropped.
+     * dummy on Neon or Core connected to the real device the caller meant
+     * to keep out of the test; a port elsewhere named a service that is
+     * not there. */
+    if (desc->dummy && desc->backend != YEYE_BACKEND_EYELINK)
+        YEYE__FAIL("desc.dummy: EyeLink's simulation; %s has none, and the open would %s. %s", be->name,
+                   desc->backend == YEYE_BACKEND_MOUSE ? "run the emulation anyway" : "reach a real device",
+                   desc->backend == YEYE_BACKEND_PUPIL_NEON   ? "Without a phone, give the address and port of tests/eye/mock_neon.py"
+                   : desc->backend == YEYE_BACKEND_PUPIL_CORE ? "Without Capture, give the address and port of tests/eye/mock_pupil_core.py"
+                   : desc->backend == YEYE_BACKEND_MOUSE      ? "Leave dummy false"
+                                                              : "Without a camera, feed recorded frames (yeye_cam_feed)");
+    if (desc->port && desc->backend != YEYE_BACKEND_PUPIL_NEON && desc->backend != YEYE_BACKEND_PUPIL_CORE)
+        YEYE__FAIL("desc.port %d: %s takes no port (Neon and Core only); leave it 0", desc->port, be->name);
     if (desc->stream && !desc->stream->rec) YEYE__FAIL("desc.stream is not initialized (yeye_stream_init)");
     if (desc->probe_ns < 0 || desc->max_width_ns < 0 || desc->retry_ns < 0 || desc->poll_ns < 0)
         YEYE__FAIL("desc.probe_ns, max_width_ns, retry_ns and poll_ns must be >= 0");
@@ -12019,8 +12054,11 @@ YEYE_API bool yeye_open(yeye_tracker* e, const yeye_desc* desc) {
     snprintf(e->role_buf, sizeof e->role_buf, "%s", desc->role && desc->role[0] ? desc->role : "eye");
     if (desc->backend == YEYE_BACKEND_PUPIL_NEON && !(desc->address && desc->address[0]))
         YEYE__FAIL("desc.address: the phone's IP address, as the Neon Companion app shows it");
+    /* the mouse and the webcam have no address: "", not EyeLink's default,
+     * which the log and yeye_info's readers took for a tracker's */
     snprintf(e->addr_buf, sizeof e->addr_buf, "%s",
-             desc->address && desc->address[0] ? desc->address
+             !yeye__has_address(desc->backend)          ? ""
+             : desc->address && desc->address[0]        ? desc->address
              : desc->backend == YEYE_BACKEND_PUPIL_CORE ? "127.0.0.1" : "100.1.1.1");
     snprintf(e->path_buf, sizeof e->path_buf, "%s", desc->lib_path ? desc->lib_path : "");
     snprintf(e->serial_buf, sizeof e->serial_buf, "%s", desc->serial ? desc->serial : "");
@@ -12057,8 +12095,8 @@ YEYE_API bool yeye_open(yeye_tracker* e, const yeye_desc* desc) {
         int64_t t = yeye__now(e);
         yeye__text(e, t, "role", e->d.role);
         yeye__text(e, t, "backend", be->name);
-        yeye__text(e, t, "address", desc->backend == YEYE_BACKEND_MOUSE ? "(emulation)"
-                                    : desc->backend == YEYE_BACKEND_EYELINK && e->d.dummy ? "(simulation)" : e->d.address);
+        if (yeye__has_address(desc->backend))
+            yeye__text(e, t, "address", desc->backend == YEYE_BACKEND_EYELINK && e->d.dummy ? "(simulation)" : e->d.address);
         if (e->serial_buf[0]) yeye__text(e, t, "unit", e->serial_buf);
     }
     yeye__set_state(e, YEYE_OPENING, YEYE_WHY_START);

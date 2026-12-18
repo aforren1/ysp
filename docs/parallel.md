@@ -1,9 +1,11 @@
 # ysp/parallel.h design
 
-Status: **v0.5.0, implemented.** No port was opened on any platform. On
-Linux, the pulse deadline and the open's refusals ran; ppdev,
+Status: **v0.6.1, implemented.** No port was opened on any platform. On
+Linux, the pulse deadline, the open's refusals and an empty desc's choice
+(on stand-in files) ran; ppdev,
 direct port I/O and the Windows InpOut backend compile but never ran on a
-port (Windows: stand-in `Out32` and `Inp32`, no driver). The
+port (Windows: stand-in `Out32` and `Inp32`, no driver). The Windows
+lookup of an LPT port's base (v0.6.0) has not been compiled or run here. The
 header's top comment is the manual. This page records why the API looks the
 way it does. Until v0.4.0 the design notes lived only in the header.
 
@@ -111,7 +113,8 @@ touches a device, when one of these is set:
 | direct | `device` not NULL; `exclusive` | `base_addr` (`0x<BASE>`, from `/proc/ioports`) |
 | InpOut | `device` not NULL; `exclusive` | `base_addr` (`0x<BASE>`, from Device Manager, the port's Resources) |
 
-Zero fields keep their defaults, so a zeroed desc opens as before.
+Zero fields keep their defaults, so a zeroed desc opens as before (until
+v0.6.0, which replaced the defaults: "The only port listed", below).
 Other decisions:
 
 - **`exclusive` is refused too.** Only ppdev can claim a port
@@ -164,6 +167,126 @@ Linux, 9 of 12 are killed and 3 are Windows-only (`ovf-03`, `ovf-04`,
 `ysp-parallel` 0.5.0: 29 tests pass on CPython 3.12 (3 new). The MEX test
 has the new refusals; neither MATLAB nor Octave's `mkoctfile` ran on this
 machine, so it did not run.
+
+## The only port listed (v0.6.0)
+
+A desc that names no port (`device` NULL, `base_addr` 0) opened a fixed
+guess until v0.5.0: `/dev/parport0` on ppdev, 0x378 on direct and InpOut.
+A PCIe card is often `/dev/parport1` or 0xD010, so the guess opened a port
+that was not there, or on a rig with two ports, maybe the other one. Most
+rigs have one port. From v0.6.0 an empty desc opens the port only if the
+system lists exactly one:
+
+| Backend | The list | A port counts when |
+|---|---|---|
+| ppdev | `ypar_list_ports()`: `/dev/parport0` to `/dev/parport15` that this user can read and write | it is listed |
+| direct | `/proc/sys/dev/parport/parport<N>/base-addr` (parport_pc's records), the first number | it has a base |
+| InpOut | `ypar_list_ports()`: the Ports class devices with `PortName` LPTn and their first allocated I/O range, then other LPTn DOS devices with no base | it has a base |
+
+With none or several, `ypar_open()` fails before it touches a device,
+and the message says what it found and what to give:
+
+```
+no parallel port listed: no /dev/parport<N> that this user can read and write. Is ppdev loaded (modprobe ppdev), and is the user in group lp? Else give desc.device
+2 parallel ports listed: /dev/parport0 (0x378), /dev/parport1 (0xD010). A desc that names no port opens the only one; give desc.device
+no parallel port listed: /proc/sys/dev/parport gives no I/O base (is parport_pc loaded?). Give desc.base_addr (0x<BASE>, from /proc/ioports)
+no parallel port listed: Windows lists no LPT port with an I/O base; found LPT1 (no I/O base). Give desc.base_addr (0x<BASE>, from Device Manager, the port's Resources)
+```
+
+A named port (`device` or `base_addr` set) opens as in v0.5.0, with no
+list. Other decisions:
+
+- **The handle says what it opened.** `ypar_port.name` (new, 64 bytes):
+  ppdev's device path; on Windows the `LPTn` whose base an empty desc
+  took; `""` when not known (a base given, or direct). A longer path is
+  cut to 63 bytes in the record; the open used it whole.
+  `ypar_port.base_addr` is also set for ppdev now, from
+  `/proc/sys/dev/parport` when the device is `/dev/parport<N>` and
+  parport_pc made a record; else 0.
+- **The list has the bases.** `ypar_list_ports()` fills `base_addr` on
+  Linux from `/proc/sys/dev/parport/parport<N>/base-addr` (decimal, the
+  first number: the SPP base; the second is the ECP base), and on Windows
+  from the port's allocated configuration. 0 means not known. Two
+  listed ports can then be told apart.
+- **ppdev counts a port with no base.** ppdev opens the device; the base
+  is for display. Without parport_pc's record (another driver made the
+  port) the node still opens.
+- **direct takes the rule too, with /proc's bases.** Direct needs root and
+  writes raw I/O: with a wrong base, it writes to another device's
+  registers. A base that parport_pc found is a port. The other choice was
+  to keep 0x378 for direct, which is the guess that this change removes.
+  A machine without parport_pc now needs `base_addr`, as the message
+  says. The direct list does not depend on the ppdev nodes: root can open
+  any node, and ppdev may not be loaded.
+- **InpOut counts only an LPT port with a base.** InpOut drives a base.
+  An LPT name without an I/O range (a redirected printer, `net use LPT1:`)
+  is listed and does not count, so a real port beside it is still the
+  only one.
+- **The Windows base is the first I/O range, not the lowest.** Device
+  Manager shows the allocated ranges in that order. A PCIe card's ECP
+  range can be below its SPP base, so the lowest can be the wrong one.
+  That the SPP range comes first is from the documentation, not from a
+  card: no card has been read. One hardware run must confirm it on a
+  card with two ranges (`docs/hardware_runs.md`, run 3 step 4). Until
+  then, compare the base found with Device Manager before you trigger.
+- **A 32-bit process on 64-bit Windows gets no base.** From Windows 8,
+  `CM_Get_First_Log_Conf`, `CM_Get_Next_Res_Des` and
+  `CM_Get_Res_Des_Data(_Size)` return `CR_CALL_NOT_IMPLEMENTED` under
+  WOW64. In a 32-bit MATLAB or Python there, every LPT port is listed with
+  base 0, and an empty desc fails. The refusal says that this process
+  cannot read the base (`IsWow64Process`, found in `kernel32.dll` at run
+  time) and asks for `desc.base_addr`. Give the base, or use a 64-bit
+  build.
+- **The Windows lookup is loaded at run time.** `cfgmgr32.dll` and
+  `advapi32.dll` (for `RegQueryValueExA`) are loaded from System32 with
+  `LoadLibraryExA`, as the InpOut DLL is, so the link line does not
+  change. The types and constants are written out in the header, because
+  MinGW's `cfgmgr32.h` does not have all of them.
+- **One rule on both platforms.** `ypar__pick()` takes a list and gives a
+  choice or a refusal; it is shared code, so the Linux test runs the
+  InpOut rule with lists that have LPT names with and without a base.
+- **Test seams.** `ypar__dev_prefix` and `ypar__proc_prefix` are static
+  pointers that a test which includes the implementation points at a
+  folder of its own: stand-in files for the nodes (regular files, so an
+  open reaches `PPCLAIM` and fails there with `ENOTTY`) and for
+  parport_pc's records. No test opens a real port: an empty desc runs
+  only where the system lists no port, also with the seams.
+
+`ysp/device.h`'s `parallel:` key with nothing after the colon passes an
+empty desc, so it gets this rule with no change. It still records
+`parallel (default)` as the port it found; it can record `ypar_port.name`
+(or the base on Windows) instead.
+
+Tests, on the Linux desktop (Debian 12, GCC 12.2), 2026-12-18:
+`tests/adapt/parallel_test.c` has 122 checks (C99, C11, C++17,
+`YPAR_NO_THREADS` with `-Wall -Wextra -Werror`; ASan with UBSan and TSan
+under `setarch -R`). The rule: no port, one, an LPT with no base beside
+one with a base, two, more than the open keeps, and the WOW64 refusal.
+Through the seams:
+the list with and without bases (`888`, `x`, `0`, `65533`), an empty desc
+that reaches the one stand-in and names it, two refused with their bases,
+a named device opened with no list and its base from `/proc`, a node this
+user cannot write not listed, and direct with two bases, one, none, and a
+named base. On this machine (no port): an empty ppdev desc and an empty
+direct desc refused with the hint. The test does not build against the
+v0.5.0 header (it calls the new internals); against v0.6.0 with the v0.5.0
+behavior put back (`lst-01`, `lst-02`, `fld-06`), it fails 10, 6 and 7
+checks. The Windows branch did not compile here (no Windows compiler):
+CI builds it with MSVC and MinGW and runs only the "none listed" path, as
+its runners have no port. On a machine with one port card, the test
+expects the open to reach `LoadLibrary` with a DLL that does not load.
+Until it runs on a Windows machine with a port, the base lookup is
+untested.
+Mutants (`tests/mutate/parallel.toml`): `lst-01` to `lst-15` are new and
+`fld-06` changed (a zero base is LPT1). On Linux, 23 of 27 killed and 4
+Windows-only (`ovf-03`, `ovf-04`, `fld-08`, `lst-14`) not run.
+`ysp-parallel` 0.6.0: 30 tests pass on CPython 3.12 (1 new, and the empty
+`Port()` test now expects the refusal and does not open a port where one
+is listed); stubtest clean. The MEX `ysp_parallel` 2.1.0 has `'info'`;
+`test_mex_parallel.m` checks the empty open's refusal where no port is
+listed, and opens a port only with `YSP_PARALLEL_TEST_PORT=1`. It did not
+run here (no MATLAB license, no `mkoctfile`); the C file passed
+`gcc -fsyntax-only` against MATLAB R2024a's `mex.h`.
 
 ## Bindings
 

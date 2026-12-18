@@ -161,6 +161,16 @@ int main(void) {
         memcpy(pi.serial_number, "AB:12", sizeof "AB:12");
         pi.location[0] = '\0';
         ok = ok && g_api.port_key(&pi, pk, sizeof pk) > 0 && strcmp(pk, "serial:0403:6001:AB%3A12:") == 0;
+        /* v0.8: a port without a vid and pid is named by its name */
+        memset(&pi, 0, sizeof pi);
+        memcpy(pi.name, "COM1", sizeof "COM1");
+        ok = ok && g_api.port_key(&pi, pk, sizeof pk) == 9 && strcmp(pk, "port:COM1") == 0;
+    }
+    {   /* v0.8: the stats name the port that opened; nothing opened here */
+        ydev_stats st;
+        g_api.get_stats(&dev, &st);
+        ok = ok && sizeof st.port_key == YDEV_PORT_KEY_MAX && sizeof st.pin == YDEV_PORT_KEY_MAX &&
+             st.port_key[0] == '\0' && st.serial_number[0] == '\0' && st.location[0] == '\0' && st.pin[0] == '\0';
     }
     return ok && g_api.state(&dev) == YDEV_CLOSED && g_api.key_match("serial:16C0::", "serial:16c0:0483:1:A") ? 0 : 1;
 }

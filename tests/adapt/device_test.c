@@ -19,7 +19,18 @@
  *     gcc -std=c11 -Wall -Wextra -Wpedantic -Wshadow -Werror -Iinclude \
  *         -o device_test tests/adapt/device_test.c -lsetupapi   (Windows)
  */
+#if defined(__linux__)
+    /* posix_openpt() and ptsname() are XSI (the v0.8.0 port tests);
+     * _DEFAULT_SOURCE keeps what ysp/serial.h needs, as serial_test.c */
+    #define _DEFAULT_SOURCE 1
+    #define _XOPEN_SOURCE 700
+#endif
 #include "ysp/screen.h"
+/* v0.8.0: the serial transport lists the test's ports when g_fake is set
+ * (a test seam of ysp/device.h, not API) */
+struct yser_port_info;
+static int fake_list(struct yser_port_info* out, int max);
+#define YDEV__LIST_PORTS(out, max) fake_list(out, max)
 #define YSP_DEVICE_IMPLEMENTATION
 #include "ysp/device.h"
 /* after ysp/device.h: the response rule's glue (yrsp_rule_*) */
@@ -799,6 +810,7 @@ static void test_key_escapes(void) {
     CHECK(ydev_port_key(&p, k2, YDEV_KEY_MAX) == -1 && k2[0] == '\0');
     /* a field without its NUL: its first size - 1 bytes, as a C string in it */
     memset(&p, 0, sizeof p);
+    p.vid = 0x16C0;           /* v0.8.0: without a vid and pid the key is port: */
     memset(p.serial_number, 'S', sizeof p.serial_number);
     memset(p.location, '%', sizeof p.location);
     n = ydev_port_key(&p, k, YDEV_PORT_KEY_MAX);
@@ -938,6 +950,460 @@ static void test_open_reasons(void) {
     }
     printf("  a failed open's reason in the wait's message: ok\n");
 }
+
+/* --- which port (v0.8.0) --------------------------------------------------- */
+
+static yser_port_info g_ports[48];
+static int            g_nports;
+static bool           g_fake;
+static int            g_list_err;     /* the listing's return instead, when < 0 */
+
+static int fake_list(yser_port_info* out, int max) {
+    int i;
+    if (!g_fake) return yser_list_ports(out, max);
+    if (g_list_err < 0) return g_list_err;
+    for (i = 0; i < g_nports && i < max; i++) out[i] = g_ports[i];
+    return g_nports;
+}
+
+static void test_port_keys(void) {
+    yser_port_info p;
+    char k[YDEV_PORT_KEY_MAX];
+    /* a port without a USB vid and pid: its name, not "serial:0000:0000::",
+     * which every such port had */
+    memset(&p, 0, sizeof p);
+    snprintf(p.name, sizeof p.name, "/dev/ttyS1");
+    CHECK_I(ydev_port_key(&p, k, sizeof k), 15);
+    CHECK(strcmp(k, "port:/dev/ttyS1") == 0);
+    CHECK(ydev_key_match(k, k) && !ydev_key_match("serial:", k) && !ydev_key_match("serial:0000:0000::", k));
+    CHECK(ydev_port_key(&p, k, 16) == 15 && ydev_port_key(&p, k, 15) == -1 && k[0] == '\0');
+    p.name[0] = '\0';
+    CHECK(ydev_port_key(&p, k, sizeof k) == -1 && k[0] == '\0');      /* nothing names it */
+    memset(p.name, 'n', sizeof p.name);                                 /* no NUL: 127 bytes */
+    CHECK_I(ydev_port_key(&p, k, sizeof k), 5 + 127);
+    p.pid = 1;                                                          /* a vid or a pid: USB */
+    CHECK(ydev_port_key(&p, k, sizeof k) > 0 && strcmp(k, "serial:0000:0001::") == 0);
+    printf("  a port without USB identity: port:<name>: ok\n");
+}
+
+#if !defined(_WIN32)
+#include <fcntl.h>
+#include <unistd.h>
+
+static void port_set(int i, const char* name, unsigned vid, unsigned pid, const char* ser, const char* loc) {
+    yser_port_info* p = &g_ports[i];
+    memset(p, 0, sizeof *p);
+    snprintf(p->name, sizeof p->name, "%s", name);
+    snprintf(p->serial_number, sizeof p->serial_number, "%s", ser);
+    snprintf(p->location, sizeof p->location, "%s", loc);
+    p->vid = (uint16_t)vid;
+    p->pid = (uint16_t)pid;
+    if (i >= g_nports) g_nports = i + 1;
+}
+
+static ydev_desc port_desc(const char* role, const char* key, uint32_t device) {
+    ydev_desc d;
+    memset(&d, 0, sizeof d);
+    d.role = role;
+    d.family = YBOX_PHOTO;          /* no identify: an open is RUNNING */
+    d.key = key;
+    d.device = device;
+    d.manual = true;
+    d.now = now_fn;
+    d.silent_ns = -1;
+    d.ring = &g_ring;
+    return d;
+}
+
+/* One retry later: the virtual clock moves past retry_ns, one poll. */
+static int retry(ydev_device* dev) {
+    g_now += 1100000000LL;
+    return ydev_poll(dev, 0);
+}
+
+/* The TEXT records of kind `what` joined, as a reader puts them together;
+ * how many begin with `first`. g_ntext: how many records of the kind. */
+static int g_ntext;
+static int texts(const char* what, const char* first, char* out, size_t cap) {
+    int n = yrt_ring_drain(&g_ring, g_rec, 16384), i, starts = 0;
+    size_t w = strlen(what), at = 0;
+    if (cap) out[0] = '\0';
+    g_ntext = 0;
+    for (i = 0; i < n; i++) {
+        const char* t = g_rec[i].u.text;
+        if (g_rec[i].source != YRT_SRC_DEVICE || g_rec[i].kind != YDEV_REC_TEXT) continue;
+        if (strncmp(t, what, w) != 0 || t[w] != ' ') continue;
+        g_ntext++;
+        if (first && strncmp(t + w + 1, first, strlen(first)) == 0) starts++;
+        if (at + strlen(t + w + 1) < cap) { strcpy(out + at, t + w + 1); at += strlen(t + w + 1); }
+    }
+    return starts;
+}
+
+/* The texts of kind `what` split as the header's RECORDS section tells a
+ * reader: a record with fewer than 38 minus the word's length characters
+ * (at most 34) ends a text. Returns how many texts ended. */
+static int split_texts(const char* what, char out[][160], int max) {
+    int n = yrt_ring_drain(&g_ring, g_rec, 16384), i, k = 0;
+    size_t w = strlen(what), room = 38 - w < 34 ? 38 - w : 34, at = 0;
+    for (i = 0; i < n && k < max; i++) {
+        const char* t = g_rec[i].u.text;
+        size_t len;
+        if (g_rec[i].source != YRT_SRC_DEVICE || g_rec[i].kind != YDEV_REC_TEXT) continue;
+        if (strncmp(t, what, w) != 0 || t[w] != ' ') continue;
+        len = strnlen(t + w + 1, 39 - w);
+        if (at + len < 160) { memcpy(out[k] + at, t + w + 1, len); at += len; }
+        out[k][at] = '\0';
+        if (len < room) { k++; at = 0; }
+    }
+    return k;
+}
+
+/* A wrapper's own close, which leaves the held list alone. */
+static void wrap_close(void* conn) { yser_close((yser_port*)conn); }
+
+/* A pseudo-terminal: the master's descriptor and the slave's name. */
+static int pty_open(char* name, size_t cap) {
+    int m = posix_openpt(O_RDWR | O_NOCTTY);
+    const char* s;
+    if (m < 0) return -1;
+    if (grantpt(m) != 0 || unlockpt(m) != 0 || (s = ptsname(m)) == NULL || strlen(s) >= cap) {
+        close(m);
+        return -1;
+    }
+    snprintf(name, cap, "%s", s);
+    return m;
+}
+
+static void test_which_port(void) {
+    static ydev_device a, b;
+    ydev_desc d;
+    ydev_stats st;
+    char pty1[64], pty2[64], pty3[64], buf[4096], want[600];
+    int m1, m2, m3, i;
+    m1 = pty_open(pty1, sizeof pty1);
+    m2 = pty_open(pty2, sizeof pty2);
+    CHECK(m1 >= 0 && m2 >= 0);
+    if (m1 < 0 || m2 < 0) return;
+    g_fake = true;
+    ring_reset();
+
+    /* 1. More ports than the open's stack list holds: v0.7.0 read past
+     * its 32 entries (the listing returns the count, not what it wrote) */
+    g_nports = 0;
+    for (i = 0; i < 40; i++) {
+        char nm[40], ser[16];
+        snprintf(nm, sizeof nm, "/dev/ysp-device-test-%02d", i);
+        snprintf(ser, sizeof ser, "N%02d", i);
+        port_set(i, nm, 0x0403, 0x6001, ser, "");
+    }
+    port_set(40, pty1, 0x16C0, 0x0483, "FAR-AWAY-BOARD", "1-9:1.0");
+    d = port_desc("photo", "serial:16C0:0483:FAR-AWAY-BOARD:", 1);
+    CHECK(ydev_open(&a, &d));
+    CHECK_I(ydev_wait_running(&a, 0), YDEV_RUNNING);
+    ydev_get_stats(&a, &st);
+    CHECK(strcmp(st.found, pty1) == 0);
+    /* 6. the match kept: the full key, the serial number, the location */
+    CHECK(strcmp(st.port_key, "serial:16C0:0483:FAR-AWAY-BOARD:1-9:1.0") == 0);
+    CHECK(strcmp(st.serial_number, "FAR-AWAY-BOARD") == 0 && strcmp(st.location, "1-9:1.0") == 0);
+    CHECK(strcmp(st.pin, "serial:16C0:0483:FAR-AWAY-BOARD:") == 0);
+    ydev_close(&a);
+    CHECK(texts("key", "serial:16C0:0483:", buf, sizeof buf) == 1);
+    CHECK(strcmp(buf, "serial:16C0:0483:FAR-AWAY-BOARD:1-9:1.0") == 0);
+    d = port_desc("photo", "serial:16C0:0483:NONE:", 1);
+    CHECK(ydev_open(&a, &d));
+    CHECK_I(ydev_wait_running(&a, 0), YDEV_ERR_TIMEOUT);
+    CHECK(strstr(ydev_error(&a), "no listed serial port matches the key (41 listed)") != NULL);
+    ydev_close(&a);
+    g_list_err = YSER_ERR_IO;
+    CHECK(ydev_open(&a, &d));
+    CHECK_I(ydev_wait_running(&a, 0), YDEV_ERR_TIMEOUT);
+    CHECK(strstr(ydev_error(&a), "the serial port listing failed") != NULL);
+    ydev_close(&a);
+    g_list_err = 0;
+    /* a text of exactly one full record gets an empty one after it: a
+     * reader ends a text at a shorter record */
+    g_nports = 0;
+    port_set(0, pty1, 0x16C0, 0x0483, "ABCDEFGHI", "1-9:1.0");
+    d = port_desc("photo", "serial:16C0:0483:ABCDEFGHI:", 1);
+    CHECK(ydev_open(&a, &d));
+    CHECK_I(ydev_wait_running(&a, 0), YDEV_RUNNING);
+    ydev_close(&a);
+    CHECK(texts("key", "serial:16C0:0483:ABCDEFGHI:1-9:1.0", buf, sizeof buf) == 1);
+    CHECK(g_ntext == 2 && strcmp(buf, "serial:16C0:0483:ABCDEFGHI:1-9:1.0") == 0);
+    /* texts of one word in a row come apart by the end rule alone: full
+     * (31 for "refused"), two full, short, empty, a full one and a rest */
+    {
+        static const char* const texts5[] = {
+            "0123456789012345678901234567890",
+            "abcdefghijabcdefghijabcdefghijaABCDEFGHIJABCDEFGHIJABCDEFGHIJA",
+            "short", "", "0123456789012345678901234567890-and-more"
+        };
+        char got[8][160];
+        int j;
+        memset(got, 0, sizeof got);
+        CHECK(ydev_open(&a, &d));
+        ring_reset();
+        for (j = 0; j < 5; j++) ydev__text(&a, "refused", texts5[j]);
+        ydev_close(&a);
+        CHECK_I(split_texts("refused", got, 8), 5);
+        for (j = 0; j < 5; j++) CHECK(strcmp(got[j], texts5[j]) == 0);
+    }
+    printf("  41 listed ports, the key's at the end: ok\n");
+
+    /* 2. A key that matches two ports names neither: v0.7.0 took the first
+     * in name order. The reason gives each one's full key. */
+    ring_reset();
+    g_nports = 0;
+    port_set(0, "/dev/ysp-device-test-a", 0x16C0, 0x0483, "S1", "1-1:1.0");
+    port_set(1, "/dev/ysp-device-test-b", 0x16C0, 0x0483, "S2", "1-2:1.0");
+    port_set(2, "/dev/ysp-device-test-f", 0x0403, 0x6001, "FT1", "");
+    d = port_desc("photo", "serial:16C0:0483::", 1);
+    CHECK(ydev_open(&a, &d));
+    CHECK_I(ydev_wait_running(&a, 0), YDEV_ERR_TIMEOUT);
+    CHECK(strstr(ydev_error(&a), "the key matches 2 listed ports, give one of their keys: "
+                                 "serial:16C0:0483:S1:1-1:1.0 (/dev/ysp-device-test-a), "
+                                 "serial:16C0:0483:S2:1-2:1.0 (/dev/ysp-device-test-b)") != NULL);
+    for (i = 0; i < 4; i++) CHECK_I(retry(&a), YDEV_OPENING);
+    ydev_close(&a);
+    /* logged once, not at every retry */
+    CHECK_I(texts("refused", "the key matches 2 listed ports", buf, sizeof buf), 1);
+    /* and again after another reason, logged or not */
+    CHECK(ydev_open(&a, &d));
+    CHECK_I(ydev_wait_running(&a, 0), YDEV_ERR_TIMEOUT);
+    g_list_err = YSER_ERR_IO;
+    CHECK_I(retry(&a), YDEV_OPENING);
+    g_list_err = 0;
+    CHECK_I(retry(&a), YDEV_OPENING);
+    CHECK_I(retry(&a), YDEV_OPENING);
+    ydev_close(&a);
+    CHECK_I(texts("refused", "the key matches 2 listed ports", buf, sizeof buf), 2);
+    d = port_desc("photo", "serial:", 1);
+    CHECK(ydev_open(&a, &d));
+    CHECK_I(ydev_wait_running(&a, 0), YDEV_ERR_TIMEOUT);
+    CHECK(strstr(ydev_error(&a), "the key matches 3 listed ports") != NULL);
+    ydev_close(&a);
+    /* one field more names one: its open is tried (and fails here) */
+    d = port_desc("photo", "serial:16C0:0483:S2:", 1);
+    CHECK(ydev_open(&a, &d));
+    CHECK_I(ydev_wait_running(&a, 0), YDEV_ERR_TIMEOUT);
+    CHECK(strstr(ydev_error(&a), "open(/dev/ysp-device-test-b)") != NULL);
+    /* a failed open does not keep the port in the held list, for itself
+     * or for another instance */
+    CHECK_I(retry(&a), YDEV_OPENING);
+    CHECK_I(ydev_wait_running(&a, 0), YDEV_ERR_TIMEOUT);
+    CHECK(strstr(ydev_error(&a), "open(/dev/ysp-device-test-b)") != NULL);
+    d = port_desc("photo2", "serial:16C0:0483:S2:", 2);
+    CHECK(ydev_open(&b, &d));
+    CHECK_I(ydev_wait_running(&b, 0), YDEV_ERR_TIMEOUT);
+    CHECK(strstr(ydev_error(&b), "open(/dev/ysp-device-test-b)") != NULL);
+    ydev_close(&b);
+    ydev_close(&a);
+    /* many: each key whole, the rest counted. Each port is 90 characters
+     * of the reason: 4 fit with room for the count, a fifth would not
+     * leave it (wp-16) */
+    g_nports = 0;
+    for (i = 0; i < 40; i++) {
+        char nm[40], ser[64];
+        snprintf(nm, sizeof nm, "/dev/ysp-device-test-%02d", i);
+        snprintf(ser, sizeof ser, "TEENSY-WITH-A-LONG-SERIAL-NO-%02d", i);
+        port_set(i, nm, 0x16C0, 0x0483, ser, "1-1.4.4.4:1.0");
+    }
+    d = port_desc("photo", "serial:16C0:0483::", 1);
+    CHECK(ydev_open(&a, &d));
+    CHECK_I(ydev_wait_running(&a, 0), YDEV_ERR_TIMEOUT);
+    {
+        const char* e = strstr(ydev_error(&a), "the key matches 40 listed ports");
+        const char* more = strstr(ydev_error(&a), ", and ");
+        int whole = 0;
+        CHECK(e != NULL && more != NULL);
+        for (i = 0; i < 40; i++) {
+            snprintf(want, sizeof want, "serial:16C0:0483:TEENSY-WITH-A-LONG-SERIAL-NO-%02d:1-1.4.4.4:1.0 "
+                                        "(/dev/ysp-device-test-%02d)", i, i);
+            if (strstr(ydev_error(&a), want)) whole++;
+        }
+        snprintf(want, sizeof want, ", and %d more", 40 - whole);
+        CHECK(whole == 4 && more && strcmp(more, want) == 0);
+    }
+    ydev_close(&a);
+    printf("  an ambiguous key refused, its ports' keys in the reason: ok\n");
+
+    /* 3. The first good open pins the device: after a loss, another board
+     * that matches the key is not taken */
+    ring_reset();
+    g_nports = 0;
+    port_set(0, pty1, 0x16C0, 0x0483, "S1", "1-1:1.0");
+    d = port_desc("photo", "serial:16C0:0483::", 1);
+    CHECK(ydev_open(&a, &d));
+    CHECK_I(ydev_wait_running(&a, 0), YDEV_RUNNING);
+    ydev_get_stats(&a, &st);
+    CHECK(strcmp(st.pin, "serial:16C0:0483:S1:") == 0);
+    close(m1);                                         /* unplugged */
+    m1 = -1;
+    for (i = 0; i < 3 && ydev_poll(&a, 0) == YDEV_RUNNING; i++) {}
+    CHECK_I(ydev_state(&a), YDEV_LOST);
+    g_nports = 0;
+    port_set(0, pty2, 0x16C0, 0x0483, "S2", "1-2:1.0");   /* another Teensy */
+    CHECK_I(retry(&a), YDEV_LOST);
+    CHECK_I(retry(&a), YDEV_LOST);
+    CHECK_I(ydev_wait_running(&a, 0), YDEV_ERR_TIMEOUT);
+    snprintf(want, sizeof want, "(state lost): the device that ran first (serial:16C0:0483:S1:) is not listed; "
+                                "other ports match the key, not taken: serial:16C0:0483:S2:1-2:1.0 (%s)", pty2);
+    CHECK(strstr(ydev_error(&a), want) != NULL);
+    /* the board back, in another socket and under another name */
+    m3 = pty_open(pty3, sizeof pty3);
+    CHECK(m3 >= 0);
+    port_set(1, pty3, 0x16C0, 0x0483, "S1", "1-4:1.0");
+    CHECK_I(retry(&a), YDEV_RUNNING);
+    ydev_get_stats(&a, &st);
+    CHECK(strcmp(st.found, pty3) == 0 && st.opens == 2 && strcmp(st.location, "1-4:1.0") == 0);
+    ydev_close(&a);
+    CHECK_I(texts("refused", "the device that ran first", buf, sizeof buf), 1);
+    /* two boards with the pinned serial number (a constant one): the
+     * remedy is mid-session, not a new key */
+    g_nports = 0;
+    port_set(0, pty3, 0x16C0, 0x0483, "S1", "1-4:1.0");
+    CHECK(ydev_open(&a, &d));
+    CHECK_I(ydev_wait_running(&a, 0), YDEV_RUNNING);
+    ydev__lose(&a, YDEV_WHY_DISCONNECTED);
+    g_nports = 0;
+    port_set(0, "/dev/ysp-device-test-c", 0x16C0, 0x0483, "S1", "1-5:1.0");
+    port_set(1, "/dev/ysp-device-test-d", 0x16C0, 0x0483, "S1", "1-6:1.0");
+    CHECK_I(retry(&a), YDEV_LOST);
+    CHECK_I(ydev_wait_running(&a, 0), YDEV_ERR_TIMEOUT);
+    CHECK(strstr(ydev_error(&a), "the device that ran first (serial:16C0:0483:S1:) matches 2 listed ports: "
+                                 "unplug the others, or close and open the instance: "
+                                 "serial:16C0:0483:S1:1-5:1.0 (/dev/ysp-device-test-c)") != NULL);
+    ydev_close(&a);
+    /* without a serial number the location is the identity; two ports of
+     * one serial number (an FT2232) need the location too */
+    g_nports = 0;
+    port_set(0, pty3, 0x16C0, 0x0483, "", "1-3:1.0");
+    CHECK(ydev_open(&a, &d));
+    CHECK_I(ydev_wait_running(&a, 0), YDEV_RUNNING);
+    ydev_get_stats(&a, &st);
+    CHECK(strcmp(st.pin, "serial:16C0:0483::1-3:1.0") == 0);
+    ydev_close(&a);
+    g_nports = 0;
+    port_set(0, pty3, 0x0403, 0x6010, "FTX", "1-4:1.0");
+    port_set(1, "/dev/ysp-device-test-ftx-b", 0x0403, 0x6010, "FTX", "1-4:1.1");
+    d = port_desc("photo", "serial:0403:6010:FTX:1-4:1.0", 1);
+    CHECK(ydev_open(&a, &d));
+    CHECK_I(ydev_wait_running(&a, 0), YDEV_RUNNING);
+    ydev_get_stats(&a, &st);
+    CHECK(strcmp(st.pin, "serial:0403:6010:FTX:1-4:1.0") == 0);
+    ydev_close(&a);
+    CHECK(texts("pin", "serial:0403:6010:FTX:1-4:1.0", buf, sizeof buf) == 1);
+    printf("  the first device pinned: another board refused, the same one taken again: ok\n");
+
+    /* 4. Two instances, one port: the second is refused while the first
+     * holds it; another handle is refused by the OS (TIOCEXCL) */
+    ring_reset();
+    g_nports = 0;
+    port_set(0, pty2, 0x16C0, 0x0483, "S2", "1-2:1.0");
+    d = port_desc("photo", "serial:16C0:0483::", 1);
+    CHECK(ydev_open(&a, &d));
+    CHECK_I(ydev_wait_running(&a, 0), YDEV_RUNNING);
+    d = port_desc("photo2", "serial:16C0:0483:S2:", 2);
+    CHECK(ydev_open(&b, &d));
+    CHECK_I(ydev_wait_running(&b, 0), YDEV_ERR_TIMEOUT);
+    snprintf(want, sizeof want, "%s is held by role photo in this process", pty2);
+    CHECK(strstr(ydev_error(&b), want) != NULL);
+#if defined(__linux__)
+    if (geteuid() != 0) {
+        yser_port other;
+        yser_desc sd;
+        memset(&other, 0, sizeof other);
+        memset(&sd, 0, sizeof sd);
+        sd.device = pty2;
+        CHECK(!yser_open(&other, &sd));
+        CHECK(strstr(yser_error(&other), "busy") != NULL);
+        yser_close(&other);
+    }
+#endif
+    ydev_close(&a);
+    CHECK_I(retry(&b), YDEV_RUNNING);
+    /* a lost instance's port is closed, so another may take it */
+    ydev__lose(&b, YDEV_WHY_DISCONNECTED);
+    d = port_desc("photo", "serial:16C0:0483:S2:", 1);
+    CHECK(ydev_open(&a, &d));
+    CHECK_I(ydev_wait_running(&a, 0), YDEV_RUNNING);
+    ydev_close(&a);
+    ydev_close(&b);
+#if defined(__linux__) || defined(__APPLE__)
+    if (geteuid() != 0) {
+        /* another program holds it exclusive: the OS refuses the open
+         * (EBUSY; macOS's flock EWOULDBLOCK), and the reason says why */
+        yser_port other;
+        yser_desc sd;
+        memset(&other, 0, sizeof other);
+        memset(&sd, 0, sizeof sd);
+        sd.device = pty2;
+        sd.exclusive = true;
+        CHECK(yser_open(&other, &sd));
+        d = port_desc("photo", "serial:16C0:0483:S2:", 1);
+        CHECK(ydev_open(&a, &d));
+        CHECK_I(ydev_wait_running(&a, 0), YDEV_ERR_TIMEOUT);
+        CHECK(strstr(ydev_error(&a), "the port is held by another program (a serial monitor, an uploader) "
+                                     "or handle: close it") != NULL);
+        yser_close(&other);
+        CHECK_I(retry(&a), YDEV_RUNNING);
+        ydev_close(&a);
+        CHECK_I(texts("refused", NULL, buf, sizeof buf), 0);
+        CHECK(strstr(buf, "held by another program") != NULL);
+    }
+#endif
+    printf("  one port, one instance: the second refused, then taken: ok\n");
+
+    /* 6. A wrapped transport whose close calls yser_close() itself: after
+     * a loss the instance must not find the port held by itself */
+    {
+        ydev_transport t = ydev_serial_transport(&a);
+        t.close = wrap_close;
+        g_nports = 0;
+        port_set(0, pty2, 0x16C0, 0x0483, "S2", "1-2:1.0");
+        d = port_desc("photo", "serial:16C0:0483:S2:", 1);
+        d.transport = t;
+        CHECK(ydev_open(&a, &d));
+        CHECK_I(ydev_wait_running(&a, 0), YDEV_RUNNING);
+        ydev__lose(&a, YDEV_WHY_DISCONNECTED);
+        CHECK_I(retry(&a), YDEV_RUNNING);
+        ydev_get_stats(&a, &st);
+        CHECK_I(st.opens, 2);
+        ydev_close(&a);
+        d = port_desc("photo2", "serial:16C0:0483:S2:", 2);
+        CHECK(ydev_open(&b, &d));                       /* the close freed it */
+        CHECK_I(ydev_wait_running(&b, 0), YDEV_RUNNING);
+        ydev_close(&b);
+    }
+    printf("  a wrapped transport's own close, a loss and a reconnect: ok\n");
+
+    /* 5. Ports without USB identity: "serial:" matches none of them, and
+     * "port:" names one */
+    g_nports = 0;
+    port_set(0, "/dev/ysp-device-test-s0", 0, 0, "", "");
+    port_set(1, pty2, 0, 0, "", "");
+    d = port_desc("photo", "serial:", 1);
+    CHECK(ydev_open(&a, &d));
+    CHECK_I(ydev_wait_running(&a, 0), YDEV_ERR_TIMEOUT);
+    CHECK(strstr(ydev_error(&a), "no listed serial port matches the key (2 listed)") != NULL);
+    ydev_close(&a);
+    snprintf(want, sizeof want, "port:%s", pty2);
+    d = port_desc("photo", want, 1);
+    CHECK(ydev_open(&a, &d));
+    CHECK_I(ydev_wait_running(&a, 0), YDEV_RUNNING);
+    ydev_get_stats(&a, &st);
+    CHECK(strcmp(st.port_key, want) == 0 && st.pin[0] == '\0' && st.serial_number[0] == '\0');
+    ydev_close(&a);
+
+    g_fake = false;
+    g_nports = 0;
+    if (m1 >= 0) close(m1);
+    close(m2);
+    if (m3 >= 0) close(m3);
+    printf("  ports without USB identity: ok\n");
+}
+#endif
 
 static void test_wait_running(void) {
     char key[64];
@@ -2390,6 +2856,10 @@ int main(void) {
     test_silence();
     test_wrong_device();
     test_wait_running();
+    test_port_keys();
+#if !defined(_WIN32)
+    test_which_port();
+#endif
     test_thread();
 #if defined(__linux__)
     test_thread_policy();

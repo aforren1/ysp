@@ -5619,7 +5619,7 @@
               "kind": "required",
               "type": [
                 "char",
-                "choices={'close','read','status','sched'}"
+                "choices={'close','read','status','sched','info'}"
               ]
             },
             {
