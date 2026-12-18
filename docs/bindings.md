@@ -710,7 +710,7 @@ all have them yet (2026-12-18):
 | MEX `ysp_rigfile` 3.1.0 | A profile with `audio` and `monitor` loads (the header is 0.13.0) | The keys in `'info'`, and their setters |
 | `ysp-audio` 0.10.0 (Python) | `caps()["id"]`, `Capture.info()["id"]`; `device=` takes an id | |
 | MEX `ysp_audio` 2.0.0 | `device` takes an id (the header is 0.10.0) | The id in `'caps'` and in the capture's info |
-| `ysp-vis` 0.23.0 and MEX `ysp_screen` | The describe line's `sdl_display=` (the display the window is on) | `yscr_find_display()`, `yscr_find_display_in()`, `yscr_get_display()` |
+| `ysp-vis` 0.23.0 and MEX `ysp_screen` | The describe line's `sdl_display=` (the display the window is on, with `x_display=` on X11) | `yscr_find_display()`, `yscr_find_display_in()`, `yscr_get_display()`; `yscr_display_info.x_display` in `displays()` |
 
 Why: each is a binding change with its own runs in MATLAB and Octave,
 left to a later change so that this one changes no MEX file. Until the functions are bound, a PsychoPy or Psychtoolbox program finds

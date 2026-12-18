@@ -5526,13 +5526,15 @@ always opened display 0, and nothing checked where the window went.
 | `yscr_find_display(name, bounds)` and `yscr_find_display_in(list, ...)`: the one display that has every field given (the name exactly, all four bounds) | A profile names a monitor by its name, its desktop bounds or both. No match, or more than one, is `YSCR_ERR_ARG`, and the message lists the displays. A near match (the name at other bounds) is refused, not taken: the operator corrects the file or the arrangement |
 | On X11 (the GLX build), several matches with exactly one on $DISPLAY's X screen give that one; more than 64 displays are refused | Each X screen's displays start at 0,0, so the bounds alone, or two monitors of one model on two X screens, match one display on each screen. A process opens only on $DISPLAY's screen, so a match on another screen cannot be the one meant. The step needs the RandR walk (below); without it, several matches are refused as before. The 64 is the list's size: a display past it is refused, not cut, so a second match cannot hide there |
 | `yscr_get_display()` and the describe line's `sdl_display='<name>'(id=<id>,<x>,<y>,<w>x<h>)`, read after the window is made | The data says which display ran, by a name and bounds that hold on the next run. The field is `sdl_display`, because the GLX presenter's `display=` already names the RandR output |
+| X11: `yscr_display_info.x_display` (`":0.1"`, appended), in `yscr_displays()` where the walk gives SDL's list and in `yscr_get_display()` on GLX_OML; `,x_display=:0.1` in `sdl_display=`; `on :0.1` in the refusal's list; the player's `session.json` `display.x_display` | Two monitors of one model at one set of bounds on two X screens have the same name and bounds. $DISPLAY picks one (above), so the data must say which ran |
 | A fullscreen window on another display than the one asked for fails open(); a window (`desc.windowed`) there opens with `WARNING=window-on-other-display` | A fullscreen run on the wrong monitor has the wrong mode, grid and calibration. A window manager may place a window where it likes, and a windowed run is a development run |
-| GLX_OML: the window's display is the one on $DISPLAY's X screen that holds the window's center (the one asked for first, for clones), from the RandR walk; SDL's `SDL_GetDisplayForWindow()` when the walk does not give SDL's list | `SDL_GetDisplayForWindow()` takes the first display in SDL's list that holds the window's position. Every X screen's root starts at 0,0: from `:0.1` with no RandR primary on screen 1, SDL lists screen 0's output first and named it for a window on screen 1, and open() refused a correct run (below) |
+| GLX_OML: the window's display is the one on $DISPLAY's X screen (from the RandR walk) that holds the window's center (the one asked for first, for clones), the center read from the X server: `xcb_get_geometry()` and `xcb_translate_coordinates()` to the root, on a connection of the header's own. SDL's `SDL_GetDisplayForWindow()` when the walk does not give SDL's list or the X server does not answer | `SDL_GetDisplayForWindow()` takes the first display in SDL's list that holds the window's position. Every X screen's root starts at 0,0: from `:0.1` with no RandR primary on screen 1, SDL lists screen 0's output first and named it for a window on screen 1, and open() refused a correct run (below). `SDL_GetWindowPosition()` is no source either: SDL 3.4 gives a fullscreen window the origin of `SDL_GetDisplayForWindow()`'s display (`SDL_video.c`, `SDL_GetWindowPosition()`). The first fix read it (6810b59e); it held here only because both X screens' displays are at 0,0 at one size. With screen 0's display at 0,0 2560x1440 and screen 1's two at 0,0 and 1920,0, a window on screen 1's second display would have had SDL's origin 0,0, a center on the first, and a refused open |
 | GLX_OML: a `desc.display` on another X screen than $DISPLAY's is refused before the window, naming the `desc.x_display` for it | SDL 3 puts every window on $DISPLAY's screen (Two X screens). SDL does not say which X screen a display is on, so open() walks RandR in SDL's order (the default screen's primary output, then each screen's outputs that are not disconnected and have a CRTC) and uses the walk only when it gives SDL's list, display by display, by bounds. Without RandR, with `SDL_VIDEO_DISPLAY_PRIORITY` set, or when the walk differs, open() goes on as before |
 | GLX_OML: `desc.display` 0 is the first display on $DISPLAY's screen; with no display SDL lists on that screen, open() is refused | SDL's primary is the default screen's primary output. With that output disconnected (its CRTC still on), SDL listed only screen 0's display, and a window opened from `:0.1` went to screen 1 with screen 0's mode and bounds |
 
-`yscr_screen` grows from 26,536 to 26,672 bytes (x86-64, GCC 12.2): a
-`yscr_display_info` and a flag.
+`yscr_screen` grows from 26,536 to 26,704 bytes (x86-64, GCC 12.2): a
+`yscr_display_info` and a flag. `yscr_display_info` grows from 128 to
+160 bytes (`x_display`).
 
 Measured on the Linux desktop (two X screens, ZaphodHeads; SDL
 3.4.18), 2026-12-18:
@@ -5563,7 +5565,7 @@ Measured on the Linux desktop (two X screens, ZaphodHeads; SDL
   back after each run.
 
 Where the check of the window's display can fail: on GLX_OML, always
-(the walk reads the window's position). On the other backends it reads
+(the X server gives the window's center). On the other backends it reads
 `SDL_GetDisplayForWindow()`. When open() switches the mode, SDL gives the
 mode's display, which is the display asked for, so the check cannot fail.
 In the desktop mode, SDL gives the first display in its list that holds
@@ -5588,12 +5590,28 @@ RandR primary on screen 1 (`xrandr -d :0.1 --noprimary`), opens
 screen 1's monitor; it puts the primary back after the child, and at
 exit if the test stops. With two displays at one set of bounds, the
 bounds alone give `YSCR_OK` when exactly one of them is on $DISPLAY's
-screen. Mutants `fd-01` to `fd-05` (5 of 5 killed) and `glx-40` to
-`glx-43` (4 of 4 killed).
+screen. The display's `x_display` is $DISPLAY's screen in
+`yscr_get_display()`, the list and the describe line, and every listed
+display has one. The display of a point (`yscr__xo_pick()`), on the
+arrangement above that this desktop does not have: a center on screen
+1's second display gives it, on its first display that one, a center on
+no display none, and for clones the one asked for. The window's center
+from the X server: a plain window moved by `xcb_configure_window()`
+behind SDL's back (no events pumped) has its new center, while
+`SDL_GetWindowPosition()` still gives the old position (a managed
+fullscreen window stays where xfwm4 put it, so it cannot stand in). The
+test runs in a child under a guard process, which puts each X screen's
+modes, rates, gammas and primary back when the child dies by a signal or
+the guard gets SIGINT, SIGTERM or SIGHUP. Measured: SIGINT, SIGTERM and
+SIGHUP to the guard, and SIGKILL to the child, each sent while screen
+1's primary was cleared: the primary came back each time, and no test
+process was left. Mutants `fd-01` to `fd-05` (5 of 5 killed) and
+`glx-40` to `glx-49` (10 of 10 killed).
 
 Not tested: a fullscreen window that lands on another display, and a
 window placed on another one (one window manager, no such placement
-here); the remap of `desc.display` 0 when $DISPLAY's screen has a
+here); two displays on one X screen (the display of a point is tested
+on a list the test makes, not on a desktop); the remap of `desc.display` 0 when $DISPLAY's screen has a
 display that SDL does not list first; the walk's skip of a disconnected
 output. A mutant that drops the skip (`oi[24] == 1`) survives with
 screen 1's monitor on, because no output is then disconnected with a

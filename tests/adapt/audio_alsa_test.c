@@ -30,17 +30,22 @@
  *      why: ALSA_CARD and ALSA_PCM_CARD (which wins; skipped with one
  *      card), a variable that names no card (refused, named), alsa-lib's
  *      defaults.pcm.card, a pcm.!default of type hw and one with a
- *      slave.pcm "hw:N" from an ALSA_CONFIG_PATH file with no sound
- *      server (PULSE_SERVER at no socket), the sound server's default sink when it is a card's
+ *      slave.pcm "hw:N", each also with a device (skipped with one card),
+ *      and one on a card that is not there (refused, named), from an
+ *      ALSA_CONFIG_PATH file with no sound server (PULSE_SERVER at no
+ *      socket), the sound server's default sink when it is a card's
  *      (a null sink this test loads with alsa.card and alsa.device, made
  *      the default for the run and put back), and not when it is on no
  *      card. AUTO never takes a device the card does not have (miniaudio
  *      lists ":1,0" for an hdmi: hint on a card whose PCMs start at 3).
  *      The describe line of part 0 has the device's id and auto-card=.
- *      Parts 0 and 5 change PulseAudio's sinks and put them back at exit,
- *      SIGINT and SIGTERM; after a kill -9, by hand: pactl list short
- *      modules | grep ysp_alsa_test (unload each with pactl
- *      unload-module N) and pactl set-default-sink <the desktop's sink>.
+ *      Parts 0 and 5 change PulseAudio's sinks and put them back at exit.
+ *      The test runs in a child; this process (the guard) puts them back
+ *      when the child dies by a signal or the guard gets SIGINT, SIGTERM
+ *      or SIGHUP. After a kill -9 of the guard itself, by hand: pactl
+ *      suspend-sink 0, pactl suspend-source 0, pactl list short modules |
+ *      grep ysp_alsa_test (unload each with pactl unload-module N) and
+ *      pactl set-default-sink <the desktop's sink>.
  *
  * Exit 0 on pass, 1 on a failed check; 0 with "SKIP" when the device does
  * not open, unless YAU_ALSA_TEST_REQUIRE=1 (the mutation list).
@@ -54,6 +59,8 @@
 #include <string.h>
 #include <unistd.h>
 #include <signal.h>
+#include <sys/prctl.h>
+#include <sys/wait.h>
 
 static int g_failures = 0;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "audio_alsa_test: FAIL line %d: %s\n", __LINE__, #c); g_failures++; } } while (0)
@@ -128,19 +135,29 @@ static int card_pcms(int card, int* second) {
     return first;
 }
 
-static void undo_on_signal(int sig);
-
 static void part5(void) {
     char line[600], want[64], conf[600], env[900];
     int c, other = 0, d0, d1, card, dev;
     FILE* f;
     int server = access("/usr/bin/pactl", X_OK) == 0 && system("pactl info > /dev/null 2>&1") == 0;
     /* the rule alone */
-    CHECK(yau__alsa_rule(2, 1, 3, 0, &card, &dev) == YAU__CARD_ENV && card == 2 && dev == -1);
-    CHECK(yau__alsa_rule(-2, 1, 3, 0, &card, &dev) == YAU__CARD_ENV && card == -2);
-    CHECK(yau__alsa_rule(-1, 1, 3, 0, &card, &dev) == YAU__CARD_PULSE && card == 1 && dev == 3);
-    CHECK(yau__alsa_rule(-1, -1, -1, 2, &card, &dev) == YAU__CARD_CONF && card == 2 && dev == -1);
-    CHECK(yau__alsa_rule(-1, -1, -1, -1, &card, &dev) == YAU__CARD_ZERO && card == 0 && dev == -1);
+    CHECK(yau__alsa_rule(2, 1, 3, 0, 5, &card, &dev) == YAU__CARD_ENV && card == 2 && dev == -1);
+    CHECK(yau__alsa_rule(-2, 1, 3, 0, 5, &card, &dev) == YAU__CARD_ENV && card == -2);
+    CHECK(yau__alsa_rule(-1, 1, 3, 0, 5, &card, &dev) == YAU__CARD_PULSE && card == 1 && dev == 3);
+    CHECK(yau__alsa_rule(-1, -1, -1, 2, -1, &card, &dev) == YAU__CARD_CONF && card == 2 && dev == -1);
+    CHECK(yau__alsa_rule(-1, -1, -1, 2, 7, &card, &dev) == YAU__CARD_CONF && card == 2 && dev == 7);
+    CHECK(yau__alsa_rule(-1, -1, -1, -1, -1, &card, &dev) == YAU__CARD_ZERO && card == 0 && dev == -1);
+    {   /* a PCM's name: its card's text and device */
+        static const struct { const char* s; const char* card; int dev; } hw[] = {
+            { "hw:1", "1", -1 }, { "hw:1,7", "1", 7 }, { "plughw:2,3", "2", 3 },
+            { "hw:CARD=PCH,DEV=8", "PCH", 8 }, { "hw:CARD=PCH", "PCH", -1 }, { "dmix:1", "", -1 }, { "hw:", "", -1 } };
+        char cn[64];
+        int k, dv;
+        for (k = 0; k < (int)(sizeof hw / sizeof hw[0]); k++) {
+            yau__alsa_hw_name(hw[k].s, cn, sizeof cn, &dv);
+            CHECK(strcmp(cn, hw[k].card) == 0 && dv == hw[k].dev);
+        }
+    }
     CHECK(strcmp(yau__card_from(YAU__CARD_PULSE), "pulse-default") == 0);
     /* the highest card with a playback PCM: the case of a USB interface or
      * an HDMI codec beside card 0 */
@@ -174,17 +191,38 @@ static void part5(void) {
     printf("  defaults.pcm.card %d, no server: %s\n", other, line);
     CHECK(strncmp(line, want, strlen(want)) == 0 && strstr(line, " alsa-conf") != NULL);
     {   /* a user's pcm.!default, which alsa-lib opens before defaults.pcm.card */
-        static const char* const forms[2] = { "pcm.!default { type hw card %d }\n",
-                                              "pcm.!default { type plug slave.pcm \"hw:%d\" }\n" };
+        static const char* const forms[4] = { "pcm.!default { type hw card %d }\n",
+                                              "pcm.!default { type plug slave.pcm \"hw:%d\" }\n",
+                                              "pcm.!default { type hw card %d device %d }\n",
+                                              "pcm.!default { type plug slave.pcm \"hw:%d,%d\" }\n" };
+        static const char* const what[4] = { "hw", "plug of hw:N", "hw with a device", "plug of hw:N,D" };
+        char want_d[64];
         int k;
-        for (k = 0; k < 2; k++) {
+        snprintf(want_d, sizeof want_d, ":%d,%d", other, d1);
+        for (k = 0; k < 4; k++) {
+            if (other == 0) {   /* defaults.pcm.card 0 would give the same */
+                printf("  pcm.!default %s: skipped (one card: the case cannot tell it from defaults.pcm.card)\n", what[k]);
+                continue;
+            }
+            if (k >= 2 && d1 < 0) {
+                printf("  pcm.!default %s: skipped (card %d has one playback PCM)\n", what[k], other);
+                continue;
+            }
             f = fopen(conf, "w");
             CHECK(f != NULL);
-            if (f) { fprintf(f, "defaults.pcm.card 0\n"); fprintf(f, forms[k], other); fclose(f); }
+            if (f) { fprintf(f, "defaults.pcm.card 0\n"); fprintf(f, forms[k], other, d1); fclose(f); }
             run_child(env, "--auto", line, sizeof line);
-            printf("  pcm.!default %s card %d, no server: %s\n", k ? "plug of hw:N" : "hw", other, line);
-            CHECK(strncmp(line, want, strlen(want)) == 0 && strstr(line, " alsa-conf") != NULL);
+            printf("  pcm.!default %s, card %d, no server: %s\n", what[k], other, line);
+            CHECK(strncmp(line, k >= 2 ? want_d : want, strlen(k >= 2 ? want_d : want)) == 0
+                  && line[strlen(k >= 2 ? want_d : want)] == ' ' && strstr(line, " alsa-conf") != NULL);
         }
+        /* a card that is not there: refused, as alsa-lib's default PCM fails */
+        f = fopen(conf, "w");
+        CHECK(f != NULL);
+        if (f) { fprintf(f, "pcm.!default { type hw card 31 }\n"); fclose(f); }
+        run_child(env, "--auto", line, sizeof line);
+        printf("  pcm.!default on card 31, no server: %s\n", line);
+        CHECK(strncmp(line, "ERR ", 4) == 0 && strstr(line, "names card '31'") != NULL);
     }
     remove(conf);
     /* every card's AUTO device is one the kernel lists */
@@ -249,17 +287,110 @@ static void undo_null_sink(void) {
     if (g_mod[0]) { snprintf(cmd, sizeof cmd, "pactl unload-module %s", g_mod); (void)!system(cmd); g_mod[0] = 0; }
 }
 
-/* A test stopped by a signal puts the sinks back too, and exit() runs
- * ysp/audio.h's own handler, which resumes the sinks AUTO suspended.
- * Neither is async-signal-safe; the process ends right after, and a hang
- * here is the lesser fault than a desktop left silent. timeout(1) signals
- * the process and its group, and two threads took one each: two exit()
- * calls at once split the handlers, and the first to finish ended the
- * process with the resume half done. So the second waits. */
-static void undo_on_signal(int sig) {
-    static int once = 0;
-    if (__sync_lock_test_and_set(&once, 1)) for (;;) pause();
-    exit(128 + sig);
+/* The guard. The test runs in a child in its own process group, and
+ * this process, which starts no thread, waits for it with SIGINT, SIGTERM
+ * and SIGHUP blocked. A signal here kills the child's group; then, and
+ * when the child dies by a signal of its own (a crash, a kill -9), it
+ * puts the desktop back from outside: the sinks and sources that were
+ * not suspended at the start resumed, the test's null sinks unloaded,
+ * the default sink set back. A handler inside the test cannot do that
+ * safely: its threads (audio.h's, miniaudio's) take signals too, and
+ * exit() from two threads at once split the atexit() handlers, which
+ * left the sinks suspended (docs/audio.md, "Tests and mutations"). */
+static char g_guard_sink[256];
+static struct { char name[200]; int sink; } g_awake[64];
+static int g_n_awake;
+
+static void guard_snapshot(void) {
+    char row[512], name[200], state[64];
+    int k;
+    FILE* f = popen("pactl get-default-sink 2>/dev/null", "r");
+    g_guard_sink[0] = 0;
+    if (f) { if (!fgets(g_guard_sink, sizeof g_guard_sink, f)) g_guard_sink[0] = 0; pclose(f); }
+    g_guard_sink[strcspn(g_guard_sink, "\r\n")] = 0;
+    for (k = 0; k < 2; k++) {
+        f = popen(k ? "pactl list short sources 2>/dev/null" : "pactl list short sinks 2>/dev/null", "r");
+        if (!f) continue;
+        while (fgets(row, sizeof row, f) && g_n_awake < 64) {
+            /* index, name, driver, sample spec (with spaces), state: tabs between */
+            char* t1 = strchr(row, '\t');
+            char* t2 = t1 ? strchr(t1 + 1, '\t') : NULL;
+            char* tl = strrchr(row, '\t');
+            if (!t1 || !t2 || !tl || tl == t1) continue;
+            snprintf(name, sizeof name, "%.*s", (int)(t2 - t1 - 1), t1 + 1);
+            snprintf(state, sizeof state, "%s", tl + 1);
+            state[strcspn(state, "\r\n")] = 0;
+            if (strcmp(state, "SUSPENDED") == 0 || strstr(name, "ysp_alsa_test")) continue;
+            snprintf(g_awake[g_n_awake].name, sizeof g_awake[g_n_awake].name, "%s", name);
+            g_awake[g_n_awake++].sink = !k;
+        }
+        pclose(f);
+    }
+}
+
+static void guard_restore(void) {
+    char cmd[512];
+    int k;
+    (void)!system("pactl list short modules 2>/dev/null | awk '/ysp_alsa_test/{print $1}' | "
+                  "xargs -r -n1 pactl unload-module");
+    for (k = 0; k < g_n_awake; k++) {
+        snprintf(cmd, sizeof cmd, "pactl %s '%.200s' 0 2>/dev/null", g_awake[k].sink ? "suspend-sink" : "suspend-source",
+                 g_awake[k].name);
+        (void)!system(cmd);
+    }
+    if (g_guard_sink[0]) {
+        snprintf(cmd, sizeof cmd, "pactl set-default-sink '%s' 2>/dev/null", g_guard_sink);
+        (void)!system(cmd);
+    }
+    fprintf(stderr, "audio_alsa_test: the guard put the sound server back (%d sinks and sources, default %s)\n",
+            g_n_awake, g_guard_sink[0] ? g_guard_sink : "(none)");
+}
+
+/* 0 in the child, which runs the test; in this process, the exit status
+ * to return. */
+static int guard(int* is_child) {
+    sigset_t set, old;
+    pid_t pid, parent = getpid();
+    int st = 0, sig = 0, got = 0, k;
+    *is_child = 0;
+    if (access("/usr/bin/pactl", X_OK) != 0 || system("pactl info > /dev/null 2>&1") != 0) { *is_child = 1; return 0; }
+    guard_snapshot();
+    sigemptyset(&set);
+    sigaddset(&set, SIGINT);
+    sigaddset(&set, SIGTERM);
+    sigaddset(&set, SIGHUP);
+    sigaddset(&set, SIGCHLD);
+    sigprocmask(SIG_BLOCK, &set, &old);
+    fflush(stdout);
+    fflush(stderr);
+    pid = fork();
+    if (pid < 0) { sigprocmask(SIG_SETMASK, &old, NULL); *is_child = 1; return 0; }
+    if (pid == 0) {
+        setpgid(0, 0);
+        prctl(PR_SET_PDEATHSIG, SIGKILL);   /* this process killed: the test stops too */
+        if (getppid() != parent) _exit(1);
+        sigprocmask(SIG_SETMASK, &old, NULL);
+        *is_child = 1;
+        return 0;
+    }
+    setpgid(pid, pid);
+    for (;;) {
+        if (sigwait(&set, &sig) != 0) continue;
+        if (sig == SIGCHLD) {
+            if (waitpid(pid, &st, WNOHANG) == pid) break;
+            continue;
+        }
+        got = sig;
+        kill(-pid, SIGKILL);
+    }
+    /* the test's own children (the AUTO children, pacat) gone too */
+    if (got || WIFSIGNALED(st)) {
+        kill(-pid, SIGKILL);
+        for (k = 0; k < 200 && kill(-pid, 0) == 0; k++) yrt_sleep_ns(YRT_MS(10));
+        guard_restore();
+    }
+    if (got) return 128 + got;
+    return WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
 }
 
 int main(int argc, char** argv) {
@@ -273,8 +404,10 @@ int main(int argc, char** argv) {
     int64_t end, t_now, t_last;
     if (!dev || !dev[0]) dev = "hw:0,0";
     if (argc > 1 && strcmp(argv[1], "--auto") == 0) return auto_child(argc > 2);
-    signal(SIGINT, undo_on_signal);   /* the sinks back, and audio.h's resume */
-    signal(SIGTERM, undo_on_signal);
+    {
+        int is_child = 0, rc = guard(&is_child);
+        if (!is_child) return rc;
+    }
     {
         ssize_t k = readlink("/proc/self/exe", g_self, sizeof g_self - 1);
         g_self[k > 0 ? k : 0] = 0;

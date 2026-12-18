@@ -131,6 +131,7 @@ static int test_bell(int seq);
 #include <linux/uinput.h>
 #include <pthread.h>
 #include <signal.h>
+#include <sys/prctl.h>
 #include <unistd.h>
 
 static int g_failures = 0;
@@ -879,6 +880,7 @@ static int other_screen_child(void) {
         }
         break;
     }
+    if (!on1) printf("  bounds from :0.1: SKIP (X screen 1 has no display SDL lists)\n");
     SDL_free(ids);
     if (!on1) {
         memset(&d, 0, sizeof d);
@@ -918,7 +920,8 @@ static int no_primary_child(void) {
     printf("no primary child: SDL lists %d displays, the first on X screen %d; screen 1's '%s'\n", n,
            nx > 0 ? xo[0].screen : -1, name1);
     SDL_free(ids);
-    if (!name1[0] || nx != n) { SDL_QuitSubSystem(SDL_INIT_VIDEO); return name1[0] ? 4 : 0; }
+    if (!name1[0]) printf("  no primary child: SKIP (X screen 1 has no display SDL lists)\n");
+    if (!name1[0] || nx != n) { SDL_QuitSubSystem(SDL_INIT_VIDEO); fflush(stdout); return name1[0] ? 4 : 0; }
     memset(&d, 0, sizeof d);
     d.backend = YSCR_BACKEND_GLX_OML;
     d.x_display = ":0.1";
@@ -947,16 +950,6 @@ static void restore_prim1(void) {
     g_prim1[0] = 0;
 }
 
-/* A stop while the primary is cleared puts it back: exit() runs
- * restore_prim1(). Two threads may each take one of timeout(1)'s two
- * signals; the second waits, so that two exit() calls do not split the
- * handlers. */
-static void prim1_on_signal(int sig) {
-    static int once = 0;
-    if (__sync_lock_test_and_set(&once, 1)) for (;;) pause();
-    exit(128 + sig);
-}
-
 static void part14_child(const char* self) {
     void* xc = yscr__x_load() ? yscr__x.connect(":0", NULL) : NULL;
     int screens = 0, status = 0;
@@ -976,8 +969,6 @@ static void part14_child(const char* self) {
         char prim[64] = "";
         if (f) { if (!fgets(prim, sizeof prim, f)) prim[0] = 0; pclose(f); }
         prim[strcspn(prim, "\r\n")] = 0;
-        void (*was_int)(int) = signal(SIGINT, prim1_on_signal);
-        void (*was_term)(int) = signal(SIGTERM, prim1_on_signal);
         if (prim[0]) {
             snprintf(g_prim1, sizeof g_prim1, "%s", prim);
             atexit(restore_prim1);
@@ -988,8 +979,6 @@ static void part14_child(const char* self) {
         if (pid == 0) { execl(self, self, "--no-primary-child", (char*)NULL); _exit(5); }
         waitpid(pid, &status, 0);
         restore_prim1();
-        signal(SIGINT, was_int);
-        signal(SIGTERM, was_term);
         CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
     }
 }
@@ -1009,10 +998,73 @@ static void part14(yscr_screen* scr, const char* line) {
     CHECK(di.id == list[primary].id && di.primary);
     CHECK(!strcmp(di.name, list[primary].name));
     CHECK(di.x == list[primary].x && di.y == list[primary].y && di.w == list[primary].w && di.h == list[primary].h);
-    snprintf(want, sizeof want, " sdl_display='%s'(id=%u,%d,%d,%dx%d) ", di.name, (unsigned)di.id, (int)di.x, (int)di.y,
-             (int)di.w, (int)di.h);
+    {   /* the X screen it is on: $DISPLAY's, said in the info, the list and describe */
+        char xd[40];
+        int ds = -1, k2;
+        yscr__xo xo2[YSCR__XO_MAX];
+        if (yscr__xo_list(xo2, &ds) < 0) ds = -1;
+        yscr__x_display_of(ds, xd, sizeof xd);
+        printf("  x_display '%s', in the list '%s'\n", di.x_display, list[primary].x_display);
+        CHECK(ds >= 0 && strcmp(di.x_display, xd) == 0);
+        CHECK(strcmp(list[primary].x_display, di.x_display) == 0);
+        for (k2 = 0; k2 < n && k2 < 16; k2++) CHECK(strchr(list[k2].x_display, ':') != NULL);   /* the walk is SDL's list here */
+    }
+    snprintf(want, sizeof want, " sdl_display='%s'(id=%u,%d,%d,%dx%d,x_display=%s) ", di.name, (unsigned)di.id, (int)di.x,
+             (int)di.y, (int)di.w, (int)di.h, di.x_display);
     CHECK(strstr(line, want) != NULL);
     CHECK(strstr(line, "window-on-other-display") == NULL);
+    {   /* the display of a point (v0.23.0 review): on :0.1, screen 0 has P
+         * at 0,0 2560x1440, screen 1 A at 0,0 and B at 1920,0, 1920x1080
+         * each. A window on B has its center at 2880,540; SDL gives a
+         * fullscreen window its display's origin (P's 0,0), whose center
+         * would land in A. */
+        static const yscr__xo arr[3] = { { 0, 0, 0, 2560, 1440 }, { 1, 0, 0, 1920, 1080 }, { 1, 1920, 0, 1920, 1080 } };
+        static const SDL_DisplayID pids[3] = { 10, 11, 12 };
+        CHECK(yscr__xo_pick(arr, pids, 3, 1, 12, 2880, 540) == 12);
+        CHECK(yscr__xo_pick(arr, pids, 3, 1, 12, 960, 540) == 11);
+        CHECK(yscr__xo_pick(arr, pids, 3, 0, 12, 960, 540) == 10);
+        CHECK(yscr__xo_pick(arr, pids, 3, 1, 12, 4000, 540) == 0);
+        /* clones: the one asked for */
+        {
+            static const yscr__xo cl[2] = { { 0, 0, 0, 1920, 1080 }, { 0, 0, 0, 1920, 1080 } };
+            CHECK(yscr__xo_pick(cl, pids, 2, 0, 11, 960, 540) == 11);
+            CHECK(yscr__xo_pick(cl, pids, 2, 0, 12, 960, 540) == 10);
+        }
+    }
+    {   /* the window's center from the X server, not from SDL: a window
+         * moved behind SDL's back (no events pumped) has a new center, and
+         * SDL's position is the old one. (SDL gives a fullscreen window its
+         * display's origin whatever X says; xfwm4 keeps a managed
+         * fullscreen window in place, so a plain window stands in.) */
+        typedef yscr__xcb_cookie (*cfg_fn)(void*, uint32_t, uint16_t, const uint32_t*);
+        cfg_fn cfg = NULL;
+        SDL_Window* tw = SDL_CreateWindow("ysp center test", 400, 300, 0);
+        uint32_t xw = tw ? (uint32_t)SDL_GetNumberProperty(SDL_GetWindowProperties(tw), SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0) : 0;
+        void* xc = yscr__x.connect(NULL, NULL);
+        int cx0 = 0, cy0 = 0, cx = 0, cy = 0, sx0 = 0, sy0 = 0, sx = 0, sy = 0, k3;
+        if (tw) SDL_SyncWindow(tw);
+        if (tw && xc && xw && yscr__x_sym(yscr__x.xcb, "xcb_configure_window", &cfg)
+            && yscr__glx_window_center(tw, &cx0, &cy0)) {
+            const uint32_t to[2] = { 100, 100 };
+            SDL_GetWindowPosition(tw, &sx0, &sy0);
+            cfg(xc, xw, 1 | 2 /* XCB_CONFIG_WINDOW_X | _Y */, to);
+            yscr__x.flush(xc);
+            for (k3 = 0; k3 < 100; k3++) {
+                if (yscr__glx_window_center(tw, &cx, &cy) && cx != cx0) break;
+                yrt_sleep_ns(YRT_MS(10));
+            }
+            SDL_GetWindowPosition(tw, &sx, &sy);
+            printf("  a plain window's center from X %d,%d, after X moved it to 100,100: %d,%d; SDL's position %d,%d "
+                   "then %d,%d\n", cx0, cy0, cx, cy, sx0, sy0, sx, sy);
+            /* within a frame's border of 100 + 200, 100 + 150 */
+            CHECK(cx >= 300 && cx < 364 && cy >= 250 && cy < 314);
+            CHECK(sx == sx0 && sy == sy0);   /* the case stands: SDL did not see the move */
+        } else {
+            printf("  center moved by X: SKIP (no window, X connection or xcb_configure_window)\n");
+        }
+        if (xc) yscr__x.disconnect(xc);
+        if (tw) SDL_DestroyWindow(tw);
+    }
     b[0] = di.x; b[1] = di.y; b[2] = di.w; b[3] = di.h;
     {   /* each X screen's displays start at 0,0: bounds alone can name two
          * (this desktop with its second monitor on) */
@@ -1262,6 +1314,155 @@ static void part9(void) {
     yscr__x.disconnect(xc);
 }
 
+/* The guard. The test runs in a child in its own process group, and
+ * this process, which starts no thread, waits for it with SIGINT, SIGTERM
+ * and SIGHUP blocked. A signal here kills the child's group; then, and
+ * when the child dies by a signal of its own, it puts each X screen's
+ * outputs back as xrandr read them at the start: the mode and rate, the
+ * gamma, and the primary (part 14 clears screen 1's). A handler inside
+ * the test cannot do that safely: SDL's threads take signals too, and two
+ * exit() calls at once split the atexit() handlers. */
+typedef struct { char d[64], out[64], mode[32], rate[16], gamma[48]; int primary; } guard_out;
+static guard_out g_gout[16];
+static int g_n_gout;
+
+/* Each connected output of X screen d ("host:N.k"): its mode, rate, gamma, primary. */
+static int guard_read(const char* d, guard_out* o, int cap) {
+    char cmd[160], row[512], name[64] = "";
+    int n = 0, k;
+    FILE* f;
+    snprintf(cmd, sizeof cmd, "xrandr -d '%s' --current 2>/dev/null", d);
+    f = popen(cmd, "r");
+    if (!f) return 0;
+    while (fgets(row, sizeof row, f)) {
+        char a[64], b[64];
+        if (row[0] != ' ' && sscanf(row, "%63s %63s", a, b) == 2) {
+            name[0] = 0;
+            if (strcmp(b, "connected") == 0 && n < cap) {
+                memset(&o[n], 0, sizeof o[n]);
+                snprintf(o[n].d, sizeof o[n].d, "%s", d);
+                snprintf(o[n].out, sizeof o[n].out, "%s", a);
+                o[n].primary = strstr(row, " connected primary ") != NULL;
+                snprintf(name, sizeof name, "%s", a);
+                n++;
+            }
+        } else if (name[0] && row[0] == ' ' && strchr(row, '*')) {
+            /* "   1920x1080     60.00*+  59.94": the mode and the rate marked current */
+            char* tok = strtok(row, " \t\n");
+            if (tok) snprintf(o[n - 1].mode, sizeof o[n - 1].mode, "%s", tok);
+            while ((tok = strtok(NULL, " \t\n")) != NULL)
+                if (strchr(tok, '*')) { snprintf(o[n - 1].rate, sizeof o[n - 1].rate, "%.*s", (int)strcspn(tok, "*+"), tok); break; }
+        }
+    }
+    pclose(f);
+    snprintf(cmd, sizeof cmd, "xrandr -d '%s' --current --verbose 2>/dev/null", d);
+    f = popen(cmd, "r");
+    k = -1;
+    while (f && fgets(row, sizeof row, f)) {
+        char a[64], b[64], g[48];
+        if (row[0] != ' ' && row[0] != '\t' && sscanf(row, "%63s %63s", a, b) == 2) {
+            int j;
+            k = -1;
+            for (j = 0; j < n; j++) if (!strcmp(o[j].out, a)) k = j;
+        } else if (k >= 0 && sscanf(row, " Gamma: %47s", g) == 1) {
+            snprintf(o[k].gamma, sizeof o[k].gamma, "%s", g);
+        }
+    }
+    if (f) pclose(f);
+    return n;
+}
+
+static void guard_snapshot(void) {
+    const char* dsp = getenv("DISPLAY");
+    const char* colon = dsp ? strrchr(dsp, ':') : NULL;
+    char d[96], cmd[160];
+    int len, k;
+    if (!colon) return;
+    len = (int)(colon - dsp) + (int)strcspn(colon, ".");   /* "host:N" of "host:N.k" */
+    for (k = 0; k < 4 && g_n_gout < 16; k++) {
+        snprintf(d, sizeof d, "%.*s.%d", len, dsp, k);
+        snprintf(cmd, sizeof cmd, "xrandr -d '%s' --current > /dev/null 2>&1", d);
+        if (system(cmd) != 0) break;   /* no X screen k */
+        g_n_gout += guard_read(d, g_gout + g_n_gout, 16 - g_n_gout);
+    }
+}
+
+static void guard_restore(void) {
+    guard_out now[16];
+    char cmd[400];
+    int k, j, n = 0, done = 0;
+    for (k = 0; k < g_n_gout; k++) {
+        if (k == 0 || strcmp(g_gout[k].d, g_gout[k - 1].d) != 0) n = guard_read(g_gout[k].d, now, 16);
+        for (j = 0; j < n; j++) {
+            if (strcmp(now[j].out, g_gout[k].out) != 0) continue;
+            if (strcmp(now[j].mode, g_gout[k].mode) || strcmp(now[j].rate, g_gout[k].rate)) {
+                snprintf(cmd, sizeof cmd, "xrandr -d '%.63s' --output '%.63s' --mode '%.31s' --rate '%.15s'", g_gout[k].d,
+                         g_gout[k].out, g_gout[k].mode, g_gout[k].rate);
+                (void)!system(cmd);
+                done++;
+            }
+            if (g_gout[k].gamma[0] && strcmp(now[j].gamma, g_gout[k].gamma)) {
+                snprintf(cmd, sizeof cmd, "xrandr -d '%.63s' --output '%.63s' --gamma '%.47s'", g_gout[k].d, g_gout[k].out,
+                         g_gout[k].gamma);
+                (void)!system(cmd);
+                done++;
+            }
+            if (g_gout[k].primary && !now[j].primary) {
+                snprintf(cmd, sizeof cmd, "xrandr -d '%.63s' --output '%.63s' --primary", g_gout[k].d, g_gout[k].out);
+                (void)!system(cmd);
+                done++;
+            }
+        }
+    }
+    fprintf(stderr, "screen_glx_test: the guard checked %d outputs and put back %d settings\n", g_n_gout, done);
+}
+
+/* 0 in the child, which runs the test; in this process, the exit status
+ * to return. */
+static int guard(int* is_child) {
+    sigset_t set, old;
+    pid_t pid, parent = getpid();
+    int st = 0, sig = 0, got = 0, k;
+    *is_child = 0;
+    guard_snapshot();
+    if (!g_n_gout) { *is_child = 1; return 0; }
+    sigemptyset(&set);
+    sigaddset(&set, SIGINT);
+    sigaddset(&set, SIGTERM);
+    sigaddset(&set, SIGHUP);
+    sigaddset(&set, SIGCHLD);
+    sigprocmask(SIG_BLOCK, &set, &old);
+    fflush(stdout);
+    fflush(stderr);
+    pid = fork();
+    if (pid < 0) { sigprocmask(SIG_SETMASK, &old, NULL); *is_child = 1; return 0; }
+    if (pid == 0) {
+        setpgid(0, 0);
+        prctl(PR_SET_PDEATHSIG, SIGKILL);   /* this process killed: the test stops too */
+        if (getppid() != parent) _exit(1);
+        sigprocmask(SIG_SETMASK, &old, NULL);
+        *is_child = 1;
+        return 0;
+    }
+    setpgid(pid, pid);
+    for (;;) {
+        if (sigwait(&set, &sig) != 0) continue;
+        if (sig == SIGCHLD) {
+            if (waitpid(pid, &st, WNOHANG) == pid) break;
+            continue;
+        }
+        got = sig;
+        kill(-pid, SIGKILL);
+    }
+    if (got || WIFSIGNALED(st)) {
+        kill(-pid, SIGKILL);
+        for (k = 0; k < 200 && kill(-pid, 0) == 0; k++) usleep(10000);
+        guard_restore();
+    }
+    if (got) return 128 + got;
+    return WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
+}
+
 int main(int argc, char** argv) {
     static yscr_screen scr;
     yscr_frame f;
@@ -1273,6 +1474,10 @@ int main(int argc, char** argv) {
     if (argc == 2 && !strcmp(argv[1], "--screen1-child")) return screen1_child();
     if (argc == 2 && !strcmp(argv[1], "--other-screen-child")) return other_screen_child();
     if (argc == 2 && !strcmp(argv[1], "--no-primary-child")) return no_primary_child();
+    if (dsp && dsp[0]) {
+        int is_child = 0, rc = guard(&is_child);
+        if (!is_child) return rc;
+    }
     g_main_thread = pthread_self();
     part0();
     if (!dsp || !dsp[0]) {

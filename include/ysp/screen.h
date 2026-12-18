@@ -1827,17 +1827,28 @@
  *   the one on $DISPLAY's screen. That needs the RandR walk to give SDL's
  *   list (below); without it, several matches are refused. More than 64
  *   displays are refused, not cut, so a match past the cut cannot hide.
+ *   On X11, yscr_displays() gives each display's X screen as
+ *   yscr_display_info.x_display (":0.1"), and the refusal lists it ("on
+ *   :0.1"), when the walk gives SDL's list.
  *   THE DISPLAY USED (v0.23.0). After the window is made, open() reads the
  *   display it is on: yscr_get_display() gives it (id, name, bounds,
- *   desktop mode, primary), and the describe line says
- *   sdl_display='<name>'(id=<id>,<x>,<y>,<w>x<h>), so a log or a data file
- *   says which display ran, not only the id asked for. A fullscreen
+ *   desktop mode, primary, and on GLX_OML x_display), and the describe
+ *   line says sdl_display='<name>'(id=<id>,<x>,<y>,<w>x<h>), with
+ *   ,x_display=<host:N.k> before the ")" on GLX_OML, so a log or a data
+ *   file says which display ran, not only the id asked for; two monitors
+ *   of one model at one set of bounds on two X screens differ only by
+ *   x_display. A fullscreen
  *   window on another display than the one asked for fails open(); a
  *   window (desc.windowed) that the window manager put on another one
  *   opens, and the describe line says WARNING=window-on-other-display.
  *   Where the check can fail: on GLX_OML, open() takes the display on
- *   $DISPLAY's X screen that holds the window's center (the one asked for
- *   first, for clones), from the RandR walk. On the other backends it is
+ *   $DISPLAY's X screen (from the RandR walk) that holds the window's
+ *   center (the one asked for first, for clones), the center read from
+ *   the X server (xcb_translate_coordinates() to the root, on a
+ *   connection of the header's own). SDL_GetWindowPosition() is no source
+ *   for it: SDL 3.4 gives a fullscreen window the origin of
+ *   SDL_GetDisplayForWindow()'s display, the answer being checked. On the
+ *   other backends it is
  *   SDL_GetDisplayForWindow(): with a mode switch, SDL gives the mode's
  *   display, which is the one asked for, so the check cannot fail; in the
  *   desktop mode, SDL gives the first display in its list that holds the
@@ -2035,8 +2046,11 @@
  *          USED). A fullscreen window on another display than the one
  *          asked for fails open(); a window opens with
  *          WARNING=window-on-other-display. On X11, several matches are
- *          narrowed to $DISPLAY's X screen, and GLX_OML finds the window's
- *          display from the RandR walk, not SDL_GetDisplayForWindow().
+ *          narrowed to $DISPLAY's X screen; GLX_OML finds the window's
+ *          display from the RandR walk and the window's center as the X
+ *          server gives it, not SDL_GetDisplayForWindow();
+ *          yscr_display_info.x_display (appended) and the describe line's
+ *          x_display= say the X screen.
  *          GLX_OML (MULTIPLE DISPLAYS): a
  *          desc.display on another X screen than $DISPLAY's is refused,
  *          the message naming the desc.x_display for it (v0.22.0 opened
@@ -3354,6 +3368,11 @@ typedef struct yscr_display_info {
     int32_t     x, y, w, h;  /* desktop bounds                               */
     yscr_mode desktop;
     bool        primary;
+    char        x_display[32];/* X11 (GLX build): the X display and screen the
+                               * display is on, ":0.1"; "" elsewhere or when
+                               * the RandR walk does not give SDL's list.
+                               * Two monitors of one model at one set of
+                               * bounds on two X screens differ only here. */
 } yscr_display_info;
 
 typedef struct yscr_caps {
@@ -5564,8 +5583,9 @@ YSCR_API int yscr_find_display_in(const yscr_display_info* list, int n, const ch
     at = (size_t)snprintf(err, err_cap, "ysp_screen: %s display is %s%s; the displays:", hits ? "more than one" : "no",
                           want, hits ? " (give bounds too, or name and bounds)" : "");
     for (i = 0; i < n && at < err_cap; i++)
-        at += (size_t)snprintf(err + at, err_cap - at, " '%s' at %d,%d %dx%d%s;", list[i].name, (int)list[i].x,
-                               (int)list[i].y, (int)list[i].w, (int)list[i].h, list[i].primary ? " (primary)" : "");
+        at += (size_t)snprintf(err + at, err_cap - at, " '%s' at %d,%d %dx%d%s%s%s;", list[i].name, (int)list[i].x,
+                               (int)list[i].y, (int)list[i].w, (int)list[i].h, list[i].primary ? " (primary)" : "",
+                               list[i].x_display[0] ? " on " : "", list[i].x_display);
     if (n == 0 && at < err_cap) snprintf(err + at, err_cap - at, " none");
     return YSCR_ERR_ARG;
 }
@@ -5699,6 +5719,11 @@ static void yscr__display_info_of(SDL_DisplayID id, yscr_display_info* d) {
     d->primary = id == SDL_GetPrimaryDisplay();
 }
 
+#if defined(YSCR__GLX)
+static void yscr__x_display_of(int screen, char* out, size_t cap);
+static int yscr__xo_screens(const yscr_display_info* list, int n, int* screen, int* def);
+#endif
+
 static int yscr__displays_here(yscr_display_info* out, int cap) {
     int i, n = 0, count = 0;
     SDL_DisplayID* ids;
@@ -5713,6 +5738,13 @@ static int yscr__displays_here(yscr_display_info* out, int cap) {
     }
     SDL_free(ids);
     yscr__video_down();
+#if defined(YSCR__GLX)
+    if (count <= cap && count <= YSCR__FIND_MAX) {   /* each display's X screen, where the walk is SDL's list */
+        int screen[YSCR__FIND_MAX], def = 0;
+        if (yscr__xo_screens(out, count, screen, &def))
+            for (i = 0; i < count; i++) yscr__x_display_of(screen[i], out[i].x_display, sizeof out[i].x_display);
+    }
+#endif
     return count;
 }
 
@@ -5745,10 +5777,6 @@ YSCR_API int yscr_mode_multiple(uint32_t display, int32_t num, int32_t den,
     rc = yscr_mode_multiple_in(list, n, num, den, w, h, tol_ppm, out, err_ppm);
     return rc;
 }
-
-#if defined(YSCR__GLX)
-static int yscr__xo_screens(const yscr_display_info* list, int n, int* screen, int* def);
-#endif
 
 YSCR_API int yscr_find_display(const char* name, const int32_t* bounds, yscr_display_info* out,
                                char* err, size_t err_cap) {
@@ -12579,41 +12607,122 @@ static int yscr__xo_screens(const yscr_display_info* list, int n, int* screen, i
     return 1;
 }
 
+/* An X window's rectangle in its root's pixels, from the X server on a
+ * connection of the header's own: 1, or 0 when it cannot be read.
+ * SDL_GetWindowPosition() is no source for a fullscreen window: SDL 3.4
+ * gives the origin of SDL_GetDisplayForWindow()'s display, the answer
+ * this is here to check. */
+static int yscr__x_window_rect(uint32_t win, int* x, int* y, int* w, int* h) {
+    typedef yscr__xcb_cookie (*geo_fn)(void*, uint32_t);
+    typedef yscr__xcb_cookie (*tr_fn)(void*, uint32_t, uint32_t, int16_t, int16_t);
+    typedef uint8_t* (*reply_fn)(void*, yscr__xcb_cookie, void**);
+    geo_fn geo = NULL;
+    tr_fn tr = NULL;
+    reply_fn geo_reply = NULL, tr_reply = NULL;
+    void* xc;
+    uint8_t *g, *t = NULL;
+    uint32_t root = 0;
+    int ok = 0;
+    if (!win || !yscr__x_load()
+        || !yscr__x_sym(yscr__x.xcb, "xcb_get_geometry", &geo) || !yscr__x_sym(yscr__x.xcb, "xcb_get_geometry_reply", &geo_reply)
+        || !yscr__x_sym(yscr__x.xcb, "xcb_translate_coordinates", &tr)
+        || !yscr__x_sym(yscr__x.xcb, "xcb_translate_coordinates_reply", &tr_reply))
+        return 0;
+    xc = yscr__x.connect(NULL, NULL);
+    if (!xc || yscr__x.has_error(xc)) { if (xc) yscr__x.disconnect(xc); return 0; }
+    /* xcb_get_geometry_reply_t: root at 8, width and height at 16 and 18;
+     * xcb_translate_coordinates_reply_t: dst_x and dst_y at 12 and 14 */
+    g = geo_reply(xc, geo(xc, win), NULL);
+    if (g) {
+        uint16_t gw, gh;
+        memcpy(&root, g + 8, 4);
+        memcpy(&gw, g + 16, 2);
+        memcpy(&gh, g + 18, 2);
+        *w = gw;
+        *h = gh;
+        free(g);
+        t = root ? tr_reply(xc, tr(xc, win, root, 0, 0), NULL) : NULL;
+    }
+    if (t) {
+        int16_t tx, ty;
+        memcpy(&tx, t + 12, 2);
+        memcpy(&ty, t + 14, 2);
+        *x = tx;
+        *y = ty;
+        ok = 1;
+        free(t);
+    }
+    yscr__x.disconnect(xc);
+    return ok;
+}
+
+/* A window's center in its X root's pixels, from the X server: 1, or 0
+ * when it cannot be read. */
+static int yscr__glx_window_center(SDL_Window* w, int* cx, int* cy) {
+    uint32_t xw = (uint32_t)SDL_GetNumberProperty(SDL_GetWindowProperties(w), SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0);
+    int x = 0, y = 0, ww = 0, hh = 0;
+    if (!yscr__x_window_rect(xw, &x, &y, &ww, &hh)) return 0;
+    *cx = x + ww / 2;
+    *cy = y + hh / 2;
+    return 1;
+}
+
+/* Of the displays on X screen def, the one holding the point cx,cy; the
+ * one asked for first when several do (clones); 0 for none. Apart from X
+ * and SDL, so the test gives it arrangements this desktop does not have. */
+static SDL_DisplayID yscr__xo_pick(const yscr__xo* xo, const SDL_DisplayID* ids, int n, int def, SDL_DisplayID asked,
+                                   int cx, int cy) {
+    SDL_DisplayID got = 0;
+    int i;
+    for (i = 0; i < n; i++) {
+        if (xo[i].screen != def || cx < xo[i].x || cy < xo[i].y || cx >= xo[i].x + xo[i].w || cy >= xo[i].y + xo[i].h)
+            continue;
+        if (ids[i] == asked) return asked;
+        if (!got) got = ids[i];
+    }
+    return got;
+}
+
 /* The display a GLX_OML window is on: of the displays on $DISPLAY's X
- * screen, the one holding the window's center, the one asked for first
- * when several do (clones). SDL_GetDisplayForWindow() takes the first
- * display in its list that holds the window's position, and every X
- * screen's root starts at 0,0: from :0.1 with no primary output on
- * screen 1, SDL lists screen 0's output first and names it for a window
- * on screen 1. With a mode set, SDL names the mode's display, which says
- * nothing of where the window is. SDL's answer when the walk does not
- * give SDL's list. */
-static SDL_DisplayID yscr__glx_window_display(SDL_Window* w, SDL_DisplayID asked) {
+ * screen, the one holding the window's center, read from the X server.
+ * SDL_GetDisplayForWindow() takes the first display in its list that
+ * holds the window's position, and every X screen's root starts at 0,0:
+ * from :0.1 with no primary output on screen 1, SDL lists screen 0's
+ * output first and names it for a window on screen 1. With a mode set,
+ * SDL names the mode's display, which says nothing of where the window
+ * is. SDL's answer when the walk does not give SDL's list or the window's
+ * rectangle cannot be read. *def gets $DISPLAY's X screen, -1 unknown. */
+static SDL_DisplayID yscr__glx_window_display(SDL_Window* w, SDL_DisplayID asked, int* def) {
     yscr__xo xo[YSCR__XO_MAX];
     SDL_DisplayID* ids;
     SDL_DisplayID got = 0;
     const char* pri = SDL_GetHint("SDL_VIDEO_DISPLAY_PRIORITY");
-    int n = 0, nx, def = 0, i, ok = 1, x = 0, y = 0, ww = 0, hh = 0, cx, cy;
+    int n = 0, nx, i, ok = 1, cx = 0, cy = 0;
+    *def = -1;
+    nx = yscr__xo_list(xo, def);
+    if (nx < 0) *def = -1;
     if (pri && pri[0]) return SDL_GetDisplayForWindow(w);
-    nx = yscr__xo_list(xo, &def);
     ids = SDL_GetDisplays(&n);
     if (nx < 0 || !ids || nx != n) { SDL_free(ids); return SDL_GetDisplayForWindow(w); }
     for (i = 0; i < n && ok; i++) {
         SDL_Rect r;
         if (!SDL_GetDisplayBounds(ids[i], &r) || r.x != xo[i].x || r.y != xo[i].y || r.w != xo[i].w || r.h != xo[i].h) ok = 0;
     }
-    if (ok && SDL_GetWindowPosition(w, &x, &y) && SDL_GetWindowSize(w, &ww, &hh)) {
-        cx = x + ww / 2;
-        cy = y + hh / 2;
-        for (i = 0; i < n; i++) {
-            if (xo[i].screen != def || cx < xo[i].x || cy < xo[i].y || cx >= xo[i].x + xo[i].w || cy >= xo[i].y + xo[i].h)
-                continue;
-            if (ids[i] == asked) { got = asked; break; }
-            if (!got) got = ids[i];
-        }
-    }
+    if (ok && yscr__glx_window_center(w, &cx, &cy)) got = yscr__xo_pick(xo, ids, n, *def, asked, cx, cy);
     SDL_free(ids);
     return got ? got : SDL_GetDisplayForWindow(w);
+}
+
+/* "host:N.k" for X screen k of $DISPLAY's server, into out ("" with no
+ * $DISPLAY). */
+static void yscr__x_display_of(int screen, char* out, size_t cap) {
+    const char* dstr = getenv("DISPLAY");
+    const char* colon = dstr ? strrchr(dstr, ':') : NULL;
+    int len;
+    if (!colon || screen < 0) { if (cap) out[0] = 0; return; }
+    len = (int)(colon - dstr) + (int)strcspn(colon, ".");
+    if (len > 80) len = 80;
+    snprintf(out, cap, "%.*s.%d", len, dstr, screen);
 }
 
 /* The display GLX_OML opens on, before the window: a desc.display on
@@ -12642,13 +12751,7 @@ static bool yscr__glx_display(yscr_screen* s, uint32_t asked, SDL_DisplayID* id)
         if (first < 0 && xo[i].screen == def) first = i;
     }
     if (!ok || at < 0) { SDL_free(ids); return true; }
-    {   /* the x_display that names screen k of this server: DISPLAY's host:number, then .k */
-        const char* colon = dstr ? strrchr(dstr, ':') : NULL;
-        const char* dot = colon ? strchr(colon, '.') : NULL;
-        int len = dstr ? (int)(dot ? dot - dstr : (ptrdiff_t)strlen(dstr)) : 0;
-        if (len > 80) len = 80;
-        snprintf(want, sizeof want, "%.*s.%d", len, dstr ? dstr : "", xo[at].screen);
-    }
+    yscr__x_display_of(xo[at].screen, want, sizeof want);   /* the x_display that names screen k */
     if (xo[at].screen != def && !asked && first >= 0) {
         *id = ids[first];   /* 0: the primary of the screen the window goes to */
     } else if (xo[at].screen != def) {
@@ -15705,9 +15808,14 @@ static bool yscr__window_open(yscr_screen* s, const yscr_desc* desc, yscr_mode* 
     {
         SDL_DisplayID on = SDL_GetDisplayForWindow(s->window);
 #if defined(YSCR__GLX)
-        if (s->backend == YSCR_BACKEND_GLX_OML) on = yscr__glx_window_display(s->window, id);
+        int def = -1;
+        if (s->backend == YSCR_BACKEND_GLX_OML) on = yscr__glx_window_display(s->window, id, &def);
 #endif
         yscr__display_info_of(on, &s->disp);
+#if defined(YSCR__GLX)
+        /* SDL 3 puts every window on $DISPLAY's X screen */
+        if (s->backend == YSCR_BACKEND_GLX_OML) yscr__x_display_of(def, s->disp.x_display, sizeof s->disp.x_display);
+#endif
     }
     if (s->disp.id != (uint32_t)id) {
         yscr_display_info a;
@@ -16597,8 +16705,9 @@ YSCR_API int yscr_describe(const yscr_screen* s, char* buf, size_t cap) {
         }
     }
     if (s->disp.id)
-        snprintf(disp_s, sizeof disp_s, "'%s'(id=%u,%d,%d,%dx%d)", s->disp.name, (unsigned)s->disp.id, (int)s->disp.x,
-                 (int)s->disp.y, (int)s->disp.w, (int)s->disp.h);
+        snprintf(disp_s, sizeof disp_s, "'%s'(id=%u,%d,%d,%dx%d%s%s)", s->disp.name, (unsigned)s->disp.id, (int)s->disp.x,
+                 (int)s->disp.y, (int)s->disp.w, (int)s->disp.h, s->disp.x_display[0] ? ",x_display=" : "",
+                 s->disp.x_display);
     else
         snprintf(disp_s, sizeof disp_s, "none");
     return snprintf(buf, cap, "ysp_screen %s: backend=%s%s%s%s %s%s mode=%dx%d@%d/%d sdl_display=%s measured=%.4fHz(%+.0fppm) "

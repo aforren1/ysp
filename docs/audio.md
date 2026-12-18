@@ -3805,16 +3805,20 @@ The first of these that answers:
    this is the device the desktop plays to. A default source that is a
    sink's monitor is no capture device, and is passed over.
 3. The card of alsa-lib's default PCM (`asound.conf`, `.asoundrc`,
-   `ALSA_CONFIG_PATH`), alsa-lib's default when no server runs: a user's
-   `pcm.!default` of type `hw` (its `card`), or one whose `slave.pcm` is
-   `"hw:N"` or `"plughw:N"` (a `plug`, for example); else
-   `defaults.pcm.card`, which the stock default PCM uses. Other default
-   PCMs (`dmix`, a plugin's own type, a `slave.pcm` that names another
-   PCM) are not followed, and `defaults.pcm.card` decides.
+   `ALSA_CONFIG_PATH`), alsa-lib's default when no server runs, and its
+   device when the configuration gives one: a user's `pcm.!default` of
+   type `hw` (its `card` and `device`), or of any type whose `slave.pcm`
+   is `"hw:N"`, `"hw:N,D"`, `"plughw:..."` or `"hw:CARD=x,DEV=d"` (a
+   `plug` or a `dmix`, for example); else `defaults.pcm.card`, which the
+   stock default PCM uses. A `slave.pcm` that names another PCM by name,
+   and a plugin's own fields, are not followed, and `defaults.pcm.card`
+   decides. A default PCM or `defaults.pcm.card` that names a card that
+   is not there is refused, naming it, as a variable that names no card
+   is: alsa-lib's own default PCM fails on it.
 4. Card 0.
 
-The device is the sink's `alsa.device` (rule 2) when the card has it,
-else the card's lowest PCM that `/proc/asound/cardN/pcmD{p,c}` lists.
+The device is the sink's `alsa.device` (rule 2) or the configuration's
+device (rule 3) when the card has it, else the card's lowest PCM that `/proc/asound/cardN/pcmD{p,c}` lists.
 The describe line's backend field says where the card came from
 (`ALSA,auto-card=env`, `pulse-default`, `alsa-conf` or `card0`), and
 `yau_list_devices(YAU_BACKEND_AUTO)` and `yau_list_inputs()` mark the
@@ -3835,6 +3839,9 @@ monitor; no `asound.conf` or `.asoundrc`):
 | `defaults.pcm.card 1`, no server | `:1,3` (`alsa-conf`) |
 | `pcm.!default { type hw card 1 }`, no server | `:1,3` (`alsa-conf`) |
 | `pcm.!default { type plug slave.pcm "hw:1" }` and `defaults.pcm.card 0`, no server | `:1,3` (`alsa-conf`) |
+| `pcm.!default { type hw card 1 device 7 }`, no server | `:1,7` (`alsa-conf`; 6810b59e: `:1,3`) |
+| `pcm.!default { type plug slave.pcm "hw:1,7" }`, no server | `:1,7` (`alsa-conf`; 6810b59e: `:1,3`) |
+| `pcm.!default { type hw card 31 }` (no card 31), no server | refused, naming card '31' (6810b59e: `defaults.pcm.card`'s card, with no word) |
 | A default sink with `alsa.card=1 alsa.device=7` | `:1,7` (`pulse-default`) |
 | The default sink card 1's HDMI output (its monitor on, card profile `output:hdmi-stereo-extra3`; by hand, not in the test) | `:1,9` (`pulse-default`; before: `:0,0`, another card than the desktop's) |
 | A default sink on no card (a null sink) | `:0,0` (`alsa-conf`) |
@@ -3859,10 +3866,30 @@ warm up:
 | PULSE, the default sink | 0.14 to 0.18 ms | 0.13 to 0.15 ms |
 | PULSE, a sink by its id | 0.14 ms | 0.00 ms |
 
-The whole `yau_open()` took 670 to 1080 ms in these runs (most of it the
-device's start and the fit's first points), so the saving does not show
-in it. When the pick made no list, the lookup lists the devices as
-before.
+When the pick made no list, the lookup lists the devices as before.
+
+Where AUTO's open spends its time. Measured on the Linux desktop (Intel
+Core i5-14500, PulseAudio 17 running, its sink IDLE, load average 0.9,
+nothing else measuring), 2026-12-18: a copy of each header with time
+marks, AUTO output opened 6 times, 1 s apart, the first a warm-up;
+two runs of 5 opens each for main (d03ab4b2, audio.h 0.9.1) and for
+this branch. Milliseconds from the call:
+
+| Mark | main | this branch |
+|---|---|---|
+| miniaudio's context up | 0.18 to 0.27 | 0.18 to 0.28 |
+| the device picked (main: the device list; here: the list, the sound server's default sink, alsa-lib's configuration) | 7.8 to 8.5 | 33.1 to 33.5 |
+| the first ALSA open fails, busy | +0.03 | +0.03 |
+| the card's sinks and sources suspended (libpulse) | +27.2 to 27.3 | +27.2 to 27.3 |
+| the second ALSA open | +20.5 to 22.7 | +20.4 to 22.3 |
+| the device started | 55.8 to 58.6 | 81.0 to 83.1 |
+| `yau_open()` returns | 658 to 1066 | 881 to 912 |
+
+The rest, 600 to 1010 ms after the start on main and 800 to 830 ms here,
+is the wait for the fit
+(`YAU__WARM_NS`: 500 ms of fit points, one per 50 ms of callbacks, from
+the first callback). It predates this branch; the branch adds the sound
+server's question, 25 ms an open.
 
 ### The device opened
 
@@ -3885,10 +3912,13 @@ so the version is 0.10.0.
   child processes, each row of the table above, and for each card with
   `ALSA_CARD` set, that AUTO's device is one the kernel lists. The test
   makes null sinks, sets the default sink and puts it back, also on a
-  failed check and on SIGINT or SIGTERM. With one card, the
-  `ALSA_PCM_CARD` case is skipped with a message (both variables would
-  name card 0). Two `pcm.!default` forms, `type hw` and a `plug` of
-  `hw:N`, give the other card with no server. Part 0: the describe line's `auto-card=` and
+  failed check, and its guard does when the test dies (below). With one
+  card, the `ALSA_PCM_CARD` case and the `pcm.!default` cases are
+  skipped with a message (they could not tell their source from card 0).
+  The `pcm.!default` forms `type hw` and a `plug` of `hw:N`, each with
+  and without a device, give the other card and the device; one on a
+  card that is not there is refused, naming it. `yau__alsa_hw_name()`
+  reads seven PCM names. Part 0: the describe line's `auto-card=` and
   `id=':0,0'`, a name other than "Playback Device", and one device the
   AUTO list marks as default, AUTO's.
 - `test_audio_alsa_capture` part 0: the id and `auto-card=` in the
@@ -3917,21 +3947,42 @@ so the version is 0.10.0.
   `alsa-10`, `alsa-35` to `alsa-46`, `pulse-16` and `name-01` to
   `name-06` were run again: killed.
 
-If `test_audio_alsa` is killed (SIGKILL, a crash), it cannot put the
-desktop back. By hand: `pactl suspend-sink 0` and `pactl suspend-source
-0` (the sinks and sources AUTO suspended); `pactl list short modules |
-grep ysp_alsa_test`, then `pactl unload-module <n>` for each; and `pactl
-set-default-sink <the desktop's sink>` (the test prints it). A signal
-handler alone was not enough: `timeout(1)` sends its signal to the
-process and to its group, two threads took one each, and two `exit()`
-calls at once split the `atexit()` handlers: one thread's `exit()` ended
-the process while the other ran audio.h's resume. Stopped with SIGINT
-from 1.0 to 2.0 s (AUTO's open), a handler that only called `exit()`
-left the sinks suspended in 6 runs of 7; one that also ignored a second
-signal, in 2 of 8. The handler now lets the first `exit()` finish (the
-second thread waits): in 10 runs stopped from 1.0 to 2.0 s and 4 at 3,
-5, 8 and 12 s, every sink and source was back, the default sink was the
-desktop's, and no module was left.
+- After the second review (2026-12-18): `alsa-50` (the configuration's
+  device dropped), `alsa-51` (a default PCM on a card that is not there
+  not refused) and `alsa-52` (the device of `"hw:N,D"` not read): 3 of 3
+  killed.
+
+`test_audio_alsa` runs the test in a child in its own process group.
+The first process, the guard, starts no thread: it reads the sound
+server's state (the default sink, and the sinks and sources not
+suspended), blocks SIGINT, SIGTERM and SIGHUP, and waits for the child.
+On one of those signals it kills the child's group; then, and when the
+child dies by a signal of its own (a crash, a kill -9), it unloads the
+test's null sinks, resumes the sinks and sources that were not suspended
+at the start, and sets the default sink back. A child that ends
+normally has put everything back itself (`atexit()`). The guard's own
+death kills the child (`PR_SET_PDEATHSIG`); after a kill -9 of the
+guard, by hand: `pactl suspend-sink 0` and `pactl suspend-source 0`;
+`pactl list short modules | grep ysp_alsa_test`, then `pactl
+unload-module <n>` for each; and `pactl set-default-sink <the desktop's
+sink>` (the test prints it).
+
+A handler inside the test was not enough. `timeout(1)` sends its signal
+to the process and to its group, two threads took one each, and two
+`exit()` calls at once split the `atexit()` handlers: one thread's
+`exit()` ended the process while the other ran audio.h's resume. Stopped
+with SIGINT from 1.0 to 2.0 s (AUTO's open), a handler that only called
+`exit()` left the sinks suspended in 6 runs of 7; one that also ignored
+a second signal, in 2 of 8. One that let the first `exit()` finish
+(6810b59e) passed 14 runs, but a SIGTERM then a SIGINT on the thread in
+`exit()` would park it, a signal on a worker thread let the main thread
+run test code during the handlers, and SIGHUP was not handled. With the
+guard, measured: SIGINT to the guard at 0.5, 1.0, 1.5, 2.5, 4, 5, 6,
+7.5, 10.5 and 12 s; SIGTERM at 1.3 and 9 s; SIGHUP at 1.6 s; SIGKILL and
+SIGSEGV to the child at 1.4 and 7 s; and SIGINT, SIGTERM and SIGHUP
+while part 5 had a null sink as the default: after each, every sink and
+source was IDLE, the default sink was the desktop's, no module and no
+test process was left.
 
 Not tested: a desktop whose default sink is a real card other than card
 0, in the test (the null sink with `alsa.card` and `alsa.device` stands

@@ -438,6 +438,9 @@ static int pl_dataset_open(pl_player* p) {
             yjs_push(&a, b, yjs_new_int(&a, di.h));
             yjs_set(&a, o, "bounds", b);
             yjs_set(&a, o, "primary", yjs_new(&a, di.primary ? YJS_TRUE : YJS_FALSE));
+            /* two monitors of one model at one set of bounds on two X
+             * screens differ only by it */
+            if (di.x_display[0]) yjs_set(&a, o, "x_display", yjs_new_stringz(&a, di.x_display));
             yjs_set(&a, o, "from_rig", yjs_new(&a, p->have_rig && p->rig->monitor.set && !p->args.sim ? YJS_TRUE : YJS_FALSE));
             yjs_set(&a, s, "display", o);
         }

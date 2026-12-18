@@ -2672,8 +2672,8 @@ id = "fd-05"
 name = "the refusal without the displays"
 test = "screen"
 why = "The operator corrects the profile from the list in the message."
-find = "    for (i = 0; i < n && at < err_cap; i++)\n        at += (size_t)snprintf(err + at, err_cap - at, \" '%s' at %d,%d %dx%d%s;\""
-replace = "    for (i = 0; 0; i++)\n        at += (size_t)snprintf(err + at, err_cap - at, \" '%s' at %d,%d %dx%d%s;\""
+find = "    for (i = 0; i < n && at < err_cap; i++)\n        at += (size_t)snprintf(err + at, err_cap - at, \" '%s' at %d,%d %dx%d%s%s%s;\""
+replace = "    for (i = 0; 0; i++)\n        at += (size_t)snprintf(err + at, err_cap - at, \" '%s' at %d,%d %dx%d%s%s%s;\""
 
 [[mutant]]
 id = "glx-40"
@@ -2688,8 +2688,8 @@ id = "glx-41"
 name = "the refusal names $DISPLAY's screen"
 test = "screen_glx"
 why = "The message's desc.x_display is the one that reaches the display asked for."
-find = '''        snprintf(want, sizeof want, "%.*s.%d", len, dstr ? dstr : "", xo[at].screen);'''
-replace = '''        snprintf(want, sizeof want, "%.*s.%d", len, dstr ? dstr : "", def);'''
+find = "    yscr__x_display_of(xo[at].screen, want, sizeof want);   /* the x_display that names screen k */"
+replace = "    yscr__x_display_of(def, want, sizeof want);   /* the x_display that names screen k */"
 
 [[mutant]]
 id = "glx-42"
@@ -2704,17 +2704,16 @@ id = "glx-43"
 name = "the describe line without the display"
 test = "screen_glx"
 why = "An SDL id names a display for one process only; the line must carry its name and bounds."
-find = '''        snprintf(disp_s, sizeof disp_s, "'%s'(id=%u,%d,%d,%dx%d)", s->disp.name, (unsigned)s->disp.id, (int)s->disp.x,
-                 (int)s->disp.y, (int)s->disp.w, (int)s->disp.h);'''
-replace = '''        snprintf(disp_s, sizeof disp_s, "none");'''
+find = '''        snprintf(disp_s, sizeof disp_s, "'%s'(id=%u,%d,%d,%dx%d%s%s)", s->disp.name, (unsigned)s->disp.id, (int)s->disp.x,'''
+replace = '''        snprintf(disp_s, sizeof disp_s, "none"); if (0) snprintf(disp_s, sizeof disp_s, "'%s'(id=%u,%d,%d,%dx%d%s%s)", s->disp.name, (unsigned)s->disp.id, (int)s->disp.x,'''
 
 [[mutant]]
 id = "glx-44"
 name = "the window's display from SDL's position on X11"
 test = "screen_glx"
 why = "Every X screen's root starts at 0,0: with no primary on screen 1, SDL names screen 0's display for a window on screen 1, and open() refuses a correct run."
-find = "        if (s->backend == YSCR_BACKEND_GLX_OML) on = yscr__glx_window_display(s->window, id);"
-replace = "        if (0) on = yscr__glx_window_display(s->window, id);"
+find = "        if (s->backend == YSCR_BACKEND_GLX_OML) on = yscr__glx_window_display(s->window, id, &def);"
+replace = "        if (0) on = yscr__glx_window_display(s->window, id, &def);"
 
 [[mutant]]
 id = "glx-45"
@@ -2731,3 +2730,35 @@ test = "screen_glx"
 why = "The match taken must be the one on $DISPLAY's screen, the one the window can open on."
 find = "            for (i = 0; i < n; i++) if (screen[i] == def) here[k++] = list[i];"
 replace = "            for (i = 0; i < n; i++) if (screen[i] != def) here[k++] = list[i];"
+
+[[mutant]]
+id = "glx-47"
+name = "the window's center from SDL's position"
+test = "screen_glx"
+why = "SDL 3.4 gives a fullscreen window its display's origin, the answer the check is there to test."
+find = "    if (!yscr__x_window_rect(xw, &x, &y, &ww, &hh)) return 0;"
+replace = "    (void)xw; (void)yscr__x_window_rect; if (!SDL_GetWindowPosition(w, &x, &y) || !SDL_GetWindowSize(w, &ww, &hh)) return 0;"
+
+[[mutant]]
+id = "glx-48"
+name = "the point's display on any X screen"
+test = "screen_glx"
+why = "A display on another X screen at the same bounds holds the point too; the window is on $DISPLAY's."
+find = "        if (xo[i].screen != def || cx < xo[i].x || cy < xo[i].y || cx >= xo[i].x + xo[i].w || cy >= xo[i].y + xo[i].h)"
+replace = "        if (cx < xo[i].x || cy < xo[i].y || cx >= xo[i].x + xo[i].w || cy >= xo[i].y + xo[i].h)"
+
+[[mutant]]
+id = "glx-49"
+name = "the describe line without the X screen"
+test = "screen_glx"
+why = "Two monitors of one model at one set of bounds on two X screens differ only by it."
+find = '''                 (int)s->disp.y, (int)s->disp.w, (int)s->disp.h, s->disp.x_display[0] ? ",x_display=" : "",'''
+replace = '''                 (int)s->disp.y, (int)s->disp.w, (int)s->disp.h, 0 ? ",x_display=" : "",'''
+
+[[mutant]]
+id = "glx-50"
+name = "the list without the X screens"
+test = "screen_glx"
+why = "The refusal's list is how an operator sees which X screen holds a monitor."
+find = "            for (i = 0; i < count; i++) yscr__x_display_of(screen[i], out[i].x_display, sizeof out[i].x_display);"
+replace = "            (void)screen;"

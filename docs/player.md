@@ -683,7 +683,7 @@ differ:
 | `session.json` `devices` | `bound` (a family, `keyboard` or `none`), `key`, `port`, `ident`, `tier` (every bound role; an output's is 0, UNKNOWN), `min_tier` and `below_tier` where they apply, and `rule` (the output a device role's rule writes to). An eye tracker (0.16.0): `backend`, `lib`, `lib_path`, `rate_hz` (when known at the open), `units`, `pupil_unit`, `scene_w` and `scene_h` (scene units), `stream`; an EyeLink role (0.18.0): `edf_host_file`, or `edf_off` `true` when the rig profile turns the file off. A VPixx device: `video_period_s`, `pulse_s` | `bound` only (`sim` or the rig's family) |
 | `session.json` `display_onset_offset_s`, `display_onset_offset_check` (0.20.0) | `display_onset_offset_s` the rig profile's `display.onset_offset_s`, 0 without a profile or without its `display`. `display_onset_offset_check` the check of the photodiode run behind it (`none`, `ok`, `missing`, `changed`, `differs` or `not run`: ysp/rigfile.h's `yrig_check_name()`), when the profile has a `display`. See "The display's onset offset" below | The same fields when `--rig` names a profile; none without one |
 | `session.json` `device_ring_lost` (0.20.0) | The device records that the player's ring refused, from all devices. 0 tells you that every record reached its row | Not written |
-| `session.json` `display` (0.22.0) | The display the window is on: `name`, `bounds` (`[x, y, w, h]`, desktop pixels), `primary`, and `from_rig` (`true` when the rig profile's `monitor` chose it) | Not written |
+| `session.json` `display` (0.22.0) | The display the window is on: `name`, `bounds` (`[x, y, w, h]`, desktop pixels), `primary`, `x_display` (X11: the X display and screen, `":0.1"`), and `from_rig` (`true` when the rig profile's `monitor` chose it) | Not written |
 | `session.json` `audio_device` (0.22.0) | A pack with sounds: the device opened, `name` and `id` (the id `desc.device` takes, ysp/audio.h 0.10.0), and `from_rig` (`true` when the profile's `audio.device` chose it). The `audio` line also names both | `name` `virtual null`, `id` empty, `from_rig` `false` |
 | `session.json` | `rig_profile` (the file, or `null`), `allow_below_tier`, `gfx` (the program cache's hits), `view_distance_mm` and `view_width_mm` (deg units), `start_utc` (the time), `aborted` after Shift+Esc | `start_utc` fixed |
 | `frames.csv` phase columns | The CPU costs | Empty: they would differ between two runs |
@@ -698,7 +698,7 @@ beside the desktop's codec, could run on the wrong one.
 
 | Rig profile (ysp/rigfile.h 0.13.0) | What the player does |
 |---|---|
-| `"monitor": {"name": ..., "bounds": [x, y, w, h]}` (either or both) | `yscr_find_display()` gives the one display with every field given, and the screen opens on it. No display, or more than one, stops the start with the displays listed, before the data set folder exists. Each X screen's displays start at 0,0, so bounds alone, or two monitors of one model, can match one display on each X screen; on X11 the one on DISPLAY's X screen is taken (screen.h's NAMING A DISPLAY). Two monitors of one model at one set of bounds on two X screens are the same to a profile: DISPLAY chooses, and `session.json` `display` does not tell them apart |
+| `"monitor": {"name": ..., "bounds": [x, y, w, h]}` (either or both) | `yscr_find_display()` gives the one display with every field given, and the screen opens on it. No display, or more than one, stops the start with the displays listed, before the data set folder exists. Each X screen's displays start at 0,0, so bounds alone, or two monitors of one model, can match one display on each X screen; on X11 the one on DISPLAY's X screen is taken (screen.h's NAMING A DISPLAY). Two monitors of one model at one set of bounds on two X screens are the same to a profile: DISPLAY chooses, and `session.json` `display.x_display` says which ran |
 | `"audio": {"device": ...}` | The device's id (ALSA `:card,device`, a PulseAudio sink, a WASAPI endpoint id, a CoreAudio UID) or a part of its name that one device has, as `desc.device` takes it. A device that does not open stops the start, naming the profile's field |
 
 `--sim` uses neither. Set them with `rigfile_profile --monitor NAME
@@ -716,8 +716,10 @@ folder existed, and ran on that monitor with `DISPLAY=:0.1`.
 Tests: `real_test.py --only refuse` (an X display): a monitor and a
 sound device the machine does not have, each refused by name before
 the data set folder; the display of a run without `monitor` named back
-by name and bounds, and `session.json` `display` with `from_rig`; a
-monitor on the other X screen refused, then run with `DISPLAY` set;
+by name and bounds, and `session.json` `display` with `from_rig` and
+`x_display`; a monitor on another X screen (by the refusal's list, which
+says each display's X screen; skipped when there is none) refused, then
+run with `DISPLAY` set, its `x_display` that one;
 `audio.device` `:0,0` with a sound pack, and `session.json`
 `audio_device` with its id. Not tested: a sound device's name part in
 the profile, and a profile on Windows or macOS.

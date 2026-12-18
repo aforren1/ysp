@@ -1344,7 +1344,7 @@ id = "alsa-40"
 name = "alsa-lib's configuration not read"
 test = "audio_alsa"
 why = "With no server, alsa-lib's default is defaults.pcm.card; card 0 would be another card than the one configured."
-find = "        conf_card = yau__alsa_conf_card(ctx->alsa.asoundSO);"
+find = "        conf_card = yau__alsa_conf_card(ctx->alsa.asoundSO, &conf_dev, bad, sizeof bad);"
 replace = "        (void)0;"
 
 [[mutant]]
@@ -1484,8 +1484,8 @@ id = "alsa-48"
 name = "a pcm.!default's slave.pcm not read"
 test = "audio_alsa"
 why = "A plug over hw:N plays to card N, whatever defaults.pcm.card says."
-find = '            const char* at = strncmp(s, "hw:", 3) == 0 ? s + 3 : strncmp(s, "plughw:", 7) == 0 ? s + 7 : NULL;'
-replace = '            const char* at = NULL;'
+find = '    const char* at = strncmp(s, "hw:", 3) == 0 ? s + 3 : strncmp(s, "plughw:", 7) == 0 ? s + 7 : NULL;'
+replace = '    const char* at = NULL;'
 
 [[mutant]]
 id = "alsa-49"
@@ -1494,3 +1494,27 @@ test = "audio_alsa_capture"
 why = "The context holds the outputs first; an input's id looked up there gives an output's name or none."
 find = "        infos = capture ? ctx->pDeviceInfos + ctx->playbackDeviceInfoCount : ctx->pDeviceInfos;"
 replace = "        infos = ctx->pDeviceInfos;"
+
+[[mutant]]
+id = "alsa-50"
+name = "the configuration's device dropped"
+test = "audio_alsa"
+why = "A pcm.!default on hw:1,7 plays to device 7; the card's lowest is another output."
+find = "    if (conf_card >= 0) { *card = conf_card; *dev = conf_dev; return YAU__CARD_CONF; }"
+replace = "    if (conf_card >= 0) { *card = conf_card; (void)conf_dev; return YAU__CARD_CONF; }"
+
+[[mutant]]
+id = "alsa-51"
+name = "a default PCM on a card that is not there passed over"
+test = "audio_alsa"
+why = "alsa-lib's own default PCM fails there; AUTO must not play to another card with no word."
+find = "        if (conf_card == -2) {"
+replace = "        if (conf_card == -2 && 0) {"
+
+[[mutant]]
+id = "alsa-52"
+name = "the device of hw:N,D not read"
+test = "audio_alsa"
+why = "A slave.pcm names the device as well as the card."
+find = "        if (*d >= '0' && *d <= '9') *dev = atoi(d);"
+replace = "        (void)d;"

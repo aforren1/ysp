@@ -2192,8 +2192,17 @@ def rig_devices(ctx, run, pack, env):
     # a display on another X screen (this desktop: two X screens, one
     # monitor each): refused by name from DISPLAY's screen, before a data
     # folder; with DISPLAY set to the screen the message names, it runs
-    others = re.findall(r"'([^']+)' at -?\d+,-?\d+ \d+x\d+", msg_none)
-    for other in [o for o in others if o != dsp.get("name")][:1]:
+    # the list in the refusal says each display's X screen (screen.h
+    # 0.23.0); a display with another name on DISPLAY's own screen would
+    # open from here, so only one on another X screen is taken
+    others = re.findall(r"'([^']+)' at -?\d+,-?\d+ \d+x\d+(?: \(primary\))?(?: on (\S+?))?;", msg_none)
+    here_x = dsp.get("x_display")
+    if sys.platform.startswith("linux"):
+        check(not dsp.get("name") or bool(here_x), "session.json display has x_display on X11: %s" % dsp)
+    pick = [o for o, x in others if o != dsp.get("name") and x and here_x and x != here_x]
+    if not pick:
+        print("  a monitor on another X screen: SKIP (no display on another X screen: %s)" % others, flush=True)
+    for other in pick[:1]:
         rig_o = rig_with("monitor_other", lambda p: p.update(monitor={"name": other}))
         rc, msg, made = run([pack, "--rig", rig_o, "--max-trials", "1"], "monitor_other")
         print("  monitor '%s': exit %d: %s" % (other, rc, msg[:300]), flush=True)
@@ -2211,7 +2220,8 @@ def rig_devices(ctx, run, pack, env):
             if check(rc == 0 and made, "DISPLAY=%s runs on '%s': exit %d %s" % (xd.group(1), other, rc, msg[-300:])):
                 with open(os.path.join(ctx.out, "refuse_monitor_other_display", "session.json")) as f:
                     got = json.load(f).get("display", {})
-                check(got.get("name") == other and got.get("from_rig") is True, "session.json names '%s': %s" % (other, got))
+                check(got.get("name") == other and got.get("from_rig") is True and got.get("x_display") == xd.group(1),
+                      "session.json names '%s' on %s: %s" % (other, xd.group(1), got))
 
     # a pack with a sound, so the player opens audio.h
     work = os.path.join(ctx.out, "sound_src")
