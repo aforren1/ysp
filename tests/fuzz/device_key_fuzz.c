@@ -14,6 +14,8 @@
  *     empty fields, and "serial:::<its serial field>"
  *   - the short buffer gets the same key or -1 and ""
  *   - a key that holds none of the escaped bytes is the v0.5.2 key
+ *   - a port without a vid and pid (v0.8.0): "port:" and its name, which
+ *     the serial field's bytes give; -1 and "" without a name
  *   - ydev_key_match() on the pattern both ways and on itself returns,
  *     and a "serial:" or "port:" pattern matches itself
  *
@@ -65,6 +67,26 @@ static int run_one(const uint8_t* d, size_t n) {
     for (i = HEAD + SER + LOC; i < n && d[i] && len + 1 < sizeof pattern; i++) pattern[len++] = (char)d[i];
     pattern[len] = '\0';
 
+    if (p.vid == 0 && p.pid == 0) {
+        /* v0.8.0: no USB identity, so the key is "port:" and the name; the
+         * serial field's bytes stand in for a name */
+        memcpy(p.name, p.serial_number, sizeof p.serial_number);
+        memset(key, 'x', sizeof key);
+        k = ydev_port_key(&p, key, YDEV_PORT_KEY_MAX);
+        for (len = 0; len < sizeof p.name - 1 && p.name[len]; len++) {}
+        if (len == 0) {
+            if (k != -1 || key[0] != '\0') FAIL();
+        } else {
+            if (k != (int)(5 + len) || strncmp(key, "port:", 5) != 0 || memcmp(key + 5, p.name, len) != 0 || key[k])
+                FAIL();
+            if (!ydev_key_match(key, key) || ydev_key_match("serial:", key)) FAIL();
+            ks = ydev_port_key(&p, shortk, (size_t)cap);
+            if (ks >= 0 ? (ks != k || strcmp(shortk, key) != 0) : (shortk[0] != '\0' || k < cap)) FAIL();
+        }
+        if (ydev_key_match(pattern, key)) g_pat_hits++;
+        (void)ydev_key_match(key, pattern);
+        return 0;
+    }
     memset(key, 'x', sizeof key);
     k = ydev_port_key(&p, key, YDEV_PORT_KEY_MAX);
     if (k < 17 || k > YDEV_PORT_KEY_MAX - 1 || key[k] != '\0' || (int)strlen(key) != k) FAIL();
@@ -138,7 +160,7 @@ static size_t put_str(uint8_t* o, size_t at, size_t width, const char* s) {
 
 /* Seeds: a Windows and a Linux port, serial numbers with ':', '%', a
  * space, control and high bytes, a full field, and patterns of each
- * kind. */
+ * kind; v0.8.0: ports without a vid and pid. */
 static size_t seed(int v, uint8_t* o, size_t cap) {
     static const char* const ser[] = { "1234560", "", "AB:12", "50%", "A B\x01\xC3\xA9", "%zz", ":::", "FT4ABC12" };
     static const char* const loc[] = { "Port_#0003.Hub_#0001", "1-1.4:1.0", "", "A", "a%b:c", "1-1.4:1.1", "", "1-2" };
@@ -153,10 +175,16 @@ static size_t seed(int v, uint8_t* o, size_t cap) {
     if (v == 9) memset(o + HEAD, 'S', SER);       /* a full field without a NUL */
     at = put_str(o, at, LOC, loc[v % 8]);
     if (v == 8) memset(o + HEAD + SER, '%', LOC);
+    if (v >= 10) {
+        /* no vid and pid: a UART's name (10), none (11) */
+        memset(o, 0, 4);
+        at = put_str(o, HEAD, SER, v == 10 ? "/dev/ttyS1" : "");
+        at = put_str(o, at, LOC, "");
+    }
     memcpy(o + at, pat[v % 8], strlen(pat[v % 8]));
     return at + strlen(pat[v % 8]);
 }
-#define NSEEDS 10
+#define NSEEDS 12
 #endif
 
 #if defined(YSP_FUZZ_REPLAY)

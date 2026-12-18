@@ -674,7 +674,9 @@ ysp_dpx('orient', io, r.dpx.rear, r.dpx.ceiling);
 
 Without a profile, give the desc yourself:
 `struct('role', 'resp', 'family', 'xid', 'key', 'serial:0403:6001:FT4ABC12:')`.
-`ysp_device('list')` gives each serial port's match key.
+`ysp_device('list')` gives each serial port's match key. A key must match
+exactly one listed port; a port without a USB vid and pid has the key
+`port:<name>` (ysp/device.h 0.8.0).
 
 ### ysp_device commands
 
@@ -686,7 +688,7 @@ Without a profile, give the desc yourself:
 | `'pending', h`, `'clear', h` | double | The events queued; drop them |
 | `'set', h, code`, `'pulse', h, code, width`, `'mark', h, code [, text]` | none | The error id is the result's name: `ysp_device:state` before RUNNING, `:arg` for a code or width the family cannot give, `:family` without outputs, `:io`, `:timeout` |
 | `'last_out', h` | struct | `t_before`, `t_after`, `width`, `code`, `seq`, `flags` (a cell of names: `'device_timed'`, `'pulse'`, ...), `result` (a name: `'ok'`, `'arg'`, ...) |
-| `'stats', h`, `'state', h`, `'source', h`, `'info', h`, `'error', h` | struct, name, struct, struct, string | The state is a name (`'closed'`, `'opening'`, `'running'`, `'lost'`, `'failed'`), in `stats` too. `source`: `kind` and `tier` are names, `partial` is logical. `info` has `role`, `family` (a name), `kind` (a name) and the rest of the opened desc |
+| `'stats', h`, `'state', h`, `'source', h`, `'info', h`, `'error', h` | struct, name, struct, struct, string | The state is a name (`'closed'`, `'opening'`, `'running'`, `'lost'`, `'failed'`), in `stats` too. `stats` gives the port that opened as listed (`port_key`, `serial_number`, `location`) and the identity a reopen must match (`pin`) (2.2.0). `source`: `kind` and `tier` are names, `partial` is logical. `info` has `role`, `family` (a name), `kind` (a name) and the rest of the opened desc |
 | `'close', h` | none | `ysp_device:order` while an open rule writes to the device |
 | `'rule_open', out, choices [, opts]` | handle | `choices`: a struct array with `kind` (a name; default `'box'`), `device`, `control`, `code`. `opts`: `width` (s), `max_fires` (`Inf`: no limit; default 1) |
 | `'rule_arm', r, start [, until]`, `'rule_window', ...`, `'rule_disarm', r` | none | The window `[start, until)` in seconds on `'now'`; `until` defaults to `Inf` |

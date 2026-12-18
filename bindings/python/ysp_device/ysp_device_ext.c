@@ -944,7 +944,7 @@ static PyObject* Device_stats(PyObject* self, PyObject* Py_UNUSED(a)) {
                         "slope", s.fit.slope ? Py_True : Py_False);
     if (!fit) return NULL;
     out = Py_BuildValue("{s:N,s:I,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:N,s:N,s:s,s:s,"
-                        "s:K,s:K,s:K,s:K,s:k}",
+                        "s:s,s:s,s:s,s:s,s:K,s:K,s:K,s:K,s:k}",
                         "state", DV_OUT_E(DV_STATE, s.state), "opens", (unsigned)s.opens,
                         "reads", (unsigned long long)s.reads, "bytes", (unsigned long long)s.bytes,
                         "events", (unsigned long long)s.events, "pairs", (unsigned long long)s.pairs,
@@ -953,6 +953,8 @@ static PyObject* Device_stats(PyObject* self, PyObject* Py_UNUSED(a)) {
                         "clamped", (unsigned long long)s.clamped, "outs", (unsigned long long)s.outs,
                         "out_errors", (unsigned long long)s.out_errors, "reports", (unsigned long long)s.reports,
                         "last_rx", dv_s(s.last_rx_ns), "fit", fit, "found", s.found, "ident", s.ident,
+                        "port_key", s.port_key, "serial_number", s.serial_number, "location", s.location,
+                        "pin", s.pin,
                         "queued", (unsigned long long)qn, "queue_events", (unsigned long long)qev,
                         "queue_dropped", (unsigned long long)qdrop, "queue_max_used", (unsigned long long)qmax,
                         "queue_capacity", qcap);
@@ -1076,8 +1078,10 @@ static PyMethodDef Device_methods[] = {
       "stats($self, /)\n--\n\n"
       "The reader's counters (state a State, opens, reads, bytes, events, pairs, probes, answers, refused, "
       "garbage, clamped, outs, out_errors, reports, last_rx), the clock fit (fit: a dict, times in seconds), "
-      "found (the port), ident (the device's answer), and the binding's queue (queued, queue_events, "
-      "queue_dropped, queue_max_used, queue_capacity). Readable after close()." },
+      "found (the port), ident (the device's answer), the port that opened as listed (port_key: its full "
+      "match key; serial_number, location; '' for a Sim) and pin (the identity a reopen must match; '' "
+      "before the first RUNNING), and the binding's queue (queued, queue_events, queue_dropped, "
+      "queue_max_used, queue_capacity). Readable after close()." },
     { "source", Device_source, METH_NOARGS,
       "source($self, /)\n--\n\n"
       "The events' source entry (ydev_source): kind (ysp.input.Kind), tier (ysp.input.Tier; UNKNOWN: no "
@@ -1479,8 +1483,8 @@ static PyMethodDef module_methods[] = {
       "Seconds on the ysp_rt clock (QueryPerformanceCounter, CLOCK_MONOTONIC), the clock of every event's t." },
     { "list_ports", mod_list_ports, METH_NOARGS,
       "list_ports($module, /)\n--\n\n"
-      "The serial ports with their match key ('key') and name, description, serial_number, location, driver, "
-      "vid, pid." },
+      "The serial ports with their match key ('key': 'port:<name>' for a port without a USB vid and pid) "
+      "and name, description, serial_number, location, driver, vid, pid." },
     { "key_match", mod_key_match, METH_VARARGS,
       "key_match($module, pattern, key, /)\n--\n\n"
       "Whether a listed key matches a pattern (empty fields match anything, case-insensitively)." },

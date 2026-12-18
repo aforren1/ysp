@@ -47,8 +47,10 @@
 /* The binding's own version; the second output of 'version' is the header's.
  * 2.0.0: enums are names in and out (numbers refused), the *_name twins and
  * the 'family' command are gone, 'constants' has only the event sets.
- * 2.1.0: kinds 'user+1' to 'user+7' in and out (the caller's 9 to 15). */
-#define DM_BINDING_VERSION "2.1.0"
+ * 2.1.0: kinds 'user+1' to 'user+7' in and out (the caller's 9 to 15).
+ * 2.2.0: 'stats' gives port_key, serial_number, location and pin
+ * (ysp/device.h 0.8.0). */
+#define DM_BINDING_VERSION "2.2.0"
 #define DM_QUEUE_DEFAULT 1024u
 #define DM_QUEUE_MAX (1u << 20)
 
@@ -250,14 +252,14 @@ static mxArray* dm_source(const yin_source* src) {
 static mxArray* dm_stats(dm_dev* d) {
     static const char* f[] = { "state", "opens", "reads", "bytes", "events", "pairs", "probes",
                                "answers", "refused", "garbage", "clamped", "outs", "out_errors", "reports", "last_rx",
-                               "found", "ident", "fit", "queued", "queue_events", "queue_dropped", "queue_max_used",
-                               "queue_capacity" };
+                               "found", "ident", "port_key", "serial_number", "location", "pin", "fit", "queued",
+                               "queue_events", "queue_dropped", "queue_max_used", "queue_capacity" };
     static const char* ff[] = { "t0", "ns_per_tick", "ppm", "spread", "width", "span", "points", "pairs", "epoch",
                                 "rejected", "ready", "slope" };
     ydev_stats st;
     mxArray *s, *fit;
     ydev_get_stats(&d->dev, &st);
-    s = mxCreateStructMatrix(1, 1, 23, f);
+    s = mxCreateStructMatrix(1, 1, (int)(sizeof f / sizeof f[0]), f);
     dm_set(s, "state", pm_enum_out(&ybd_state, st.state));
     dm_set(s, "opens", dm_d(st.opens));
     dm_set(s, "reads", dm_d((double)st.reads));
@@ -275,6 +277,10 @@ static mxArray* dm_stats(dm_dev* d) {
     dm_set(s, "last_rx", dm_d(dm_s(st.last_rx_ns)));
     dm_set(s, "found", mxCreateString(st.found));
     dm_set(s, "ident", mxCreateString(st.ident));
+    dm_set(s, "port_key", mxCreateString(st.port_key));
+    dm_set(s, "serial_number", mxCreateString(st.serial_number));
+    dm_set(s, "location", mxCreateString(st.location));
+    dm_set(s, "pin", mxCreateString(st.pin));
     fit = mxCreateStructMatrix(1, 1, 12, ff);
     dm_set(fit, "t0", dm_d(dm_s(st.fit.t0_ns)));
     dm_set(fit, "ns_per_tick", dm_d(st.fit.ns_per_tick));

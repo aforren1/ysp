@@ -911,27 +911,29 @@ id = "rsn-04"
 name = "the serial open's reason dropped"
 test = "device"
 why = "yser_open() names the port and the OS's error; the wait must give it."
-find = '''    if (!yser_open(&dev->port, &sd)) {
-        snprintf(found, found_cap, "%s", yser_error(&dev->port));
-        return NULL;
-    }'''
-replace = '''    if (!yser_open(&dev->port, &sd)) return NULL;'''
+find = '''        } else
+#endif
+        snprintf(found, found_cap, "%s", yser_error(&dev->port));'''
+replace = '''        } else
+#endif
+        {}'''
 
 [[mutant]]
 id = "rsn-05"
 name = "no reason when no port matches"
 test = "device"
 why = "A key that matches no listed port is the usual fault of a typed key."
-find = '''            snprintf(found, found_cap, "no listed serial port matches the key (%d listed)", n < 0 ? 0 : n);'''
-replace = ''''''
+find = '''            else snprintf(found, found_cap, "no listed serial port matches the key (%d listed)", n);'''
+replace = '''            else {}'''
 
 [[mutant]]
 id = "rsn-06"
 name = "the reason not kept"
 test = "device"
 why = "The transport writes the reason into found; the instance must keep it."
-find = '''    if (!c) { ydev__open_err(dev, found); return; }'''
-replace = '''    if (!c) return;'''
+find = '''    if (!c) {
+        ydev__open_err(dev, found);'''
+replace = '''    if (!c) {'''
 
 [[mutant]]
 id = "rsn-07"
@@ -940,3 +942,221 @@ test = "device"
 why = "A port that opens and then fails would read as no reason at all."
 find = '''        ydev__open_err(dev, "the port failed during identify");'''
 replace = ''''''
+
+# v0.8.0: which port the serial transport opens (wp-01 to wp-21): more
+# ports than the stack list, an ambiguous key, the pin, one port per
+# instance, port: keys for ports without USB identity, the match kept.
+# test_which_port() runs on POSIX (pseudo-terminals); wp-07 needs a user
+# who is not root (root passes TIOCEXCL).
+
+[[mutant]]
+id = "wp-01"
+name = "a long port list cut to the stack's 32"
+test = "device_linux"
+why = "A port past the 32nd is never found, and v0.7.0 read past the list."
+find = '''    if (n > YDEV__PORTS_STACK) {'''
+replace = '''    if (n > YDEV__PORTS_STACK) n = YDEV__PORTS_STACK;
+    if (0) {'''
+
+[[mutant]]
+id = "wp-02"
+name = "an ambiguous key takes a port"
+test = "device_linux"
+why = "Which of two identical boards a role got depended on the OS's numbering."
+find = '''        if (cands > 1) {'''
+replace = '''        if (0) {'''
+
+[[mutant]]
+id = "wp-03"
+name = "the pin not applied"
+test = "device_linux"
+why = "After a loss the role would attach to the other board that matches its key."
+find = '''            if (pin && !ydev_key_match(pin, k)) continue;'''
+replace = ''''''
+
+[[mutant]]
+id = "wp-04"
+name = "no pin"
+test = "device_linux"
+why = "The first good open names the device for every later one."
+find = '''    if (!dev->st.pin[0] && dev->ser_pin[0]) {'''
+replace = '''    if (0) {'''
+
+[[mutant]]
+id = "wp-05"
+name = "the pin always holds the location"
+test = "device_linux"
+why = "A board with a serial number, back in another USB socket, is the same board."
+find = '''            if (same == 1) return;'''
+replace = ''''''
+
+[[mutant]]
+id = "wp-06"
+name = "the pin a serial number that two ports share"
+test = "device_linux"
+why = "The two ports of an FT2232 share a serial number: the pin needs the location."
+find = '''            if (same == 1) return;'''
+replace = '''            if (same >= 1) return;'''
+
+[[mutant]]
+id = "wp-07"
+name = "the port not exclusive"
+test = "device_linux"
+why = "Another process would read part of the tty's bytes."
+find = '''    sd.exclusive = true;'''
+replace = '''    sd.exclusive = false;'''
+
+[[mutant]]
+id = "wp-08"
+name = "no held-port check"
+test = "device_linux"
+why = "The second role's reason must name the role that holds the port."
+find = '''    if (strlen(name) < sizeof dev->held && !ydev__hold(dev, name, who, sizeof who)) {'''
+replace = '''    if (0) {'''
+
+[[mutant]]
+id = "wp-09"
+name = "a closed port stays held"
+test = "device_linux"
+why = "After the first instance closes, the port is free for another."
+find = '''    yser_close((yser_port*)conn);
+    ydev__unhold(dev);'''
+replace = '''    yser_close((yser_port*)conn);'''
+
+[[mutant]]
+id = "wp-10"
+name = "a failed open keeps the port held"
+test = "device_linux"
+why = "The next try would find the port held by the instance itself."
+find = '''        snprintf(found, found_cap, "%s", yser_error(&dev->port));
+        ydev__unhold(dev);'''
+replace = '''        snprintf(found, found_cap, "%s", yser_error(&dev->port));'''
+
+[[mutant]]
+id = "wp-11"
+name = "every port without USB identity one key"
+test = "device"
+why = "serial:0000:0000:: matched every UART and every macOS port."
+find = '''    if (p->vid == 0 && p->pid == 0) {'''
+replace = '''    if (0) {'''
+
+[[mutant]]
+id = "wp-12"
+name = "TEXT records cut to one"
+test = "device_linux"
+why = "A key cut to 34 characters names another device or none."
+find = '''    } while (k == room);    /* a full record continues: the text ends at a shorter one */'''
+replace = '''    } while (0);'''
+
+[[mutant]]
+id = "wp-13"
+name = "a refusal logged at every retry"
+test = "device_linux"
+why = "One reason a second for a whole session would crowd the ring."
+find = '''            if (dev->ser_note && h != dev->noted) ydev__text(dev, "refused", found);'''
+replace = '''            if (dev->ser_note) ydev__text(dev, "refused", found);'''
+
+[[mutant]]
+id = "wp-14"
+name = "a refusal not logged"
+test = "device_linux"
+why = "A role left LOST in mid-session: only the log says why."
+find = '''            if (dev->ser_note && h != dev->noted) ydev__text(dev, "refused", found);'''
+replace = '''            if (0) ydev__text(dev, "refused", found);'''
+
+[[mutant]]
+id = "wp-15"
+name = "the port's key not kept"
+test = "device_linux"
+why = "The session's data names the device by its full key."
+find = '''    memcpy(dev->st.port_key, dev->ser_key, sizeof dev->st.port_key);'''
+replace = ''''''
+
+[[mutant]]
+id = "wp-16"
+name = "no room kept for the count of the rest"
+test = "device_linux"
+why = "The reason must say how many ports it did not list."
+find = '''        if (at + need + 24u >= cap) break;'''
+replace = '''        if (at + need >= cap) break;'''
+
+[[mutant]]
+id = "wp-17"
+name = "a hold kept after a wrapper's own close"
+test = "device_linux"
+why = "A wrapped transport that closes the port itself: every reconnect found the port held by the instance."
+find = '''     * reconnect would find it held by the instance itself */
+    if (dev->held[0]) ydev__unhold(dev);'''
+replace = '''     * reconnect would find it held by the instance itself */'''
+
+[[mutant]]
+id = "wp-18"
+name = "the OS's refusal not explained"
+test = "device_linux"
+why = "EBUSY alone does not say that a serial monitor or an uploader holds the port."
+find = '''        if (busy) {'''
+replace = '''        if (0) {'''
+
+[[mutant]]
+id = "wp-19"
+name = "a refusal not logged again after another reason"
+test = "device_linux"
+why = "A refusal that comes back after a missing port is new to the data."
+find = '''            dev->noted = h;'''
+replace = '''            if (dev->ser_note) dev->noted = h;'''
+
+[[mutant]]
+id = "wp-20"
+name = "no end record for a full text"
+test = "device_linux"
+why = "A reader ends a text at a shorter record: a full last one would join the next text."
+find = '''    } while (k == room);    /* a full record continues: the text ends at a shorter one */'''
+replace = '''    } while (i < n);'''
+
+[[mutant]]
+id = "wp-21"
+name = "a new key as the remedy in mid-session"
+test = "device_linux"
+why = "With a pin, two boards with one serial number need an unplug or a new instance, not a new key."
+find = '''            if (pin)
+                /* mid-session a new key is no remedy'''
+replace = '''            if (0)
+                /* mid-session a new key is no remedy'''
+
+# v0.8.0, the parallel port that opened (stats.found). The call in
+# ydev__par_open() has no mutant: only a real port reaches it.
+[[mutant]]
+id = "par-10"
+name = "the listed port's name not recorded"
+test = "device_parallel_linux"
+why = "An empty key names no port: the port's own name says which one the list gave."
+find = '''    else if (port->name[0]) snprintf(found, found_cap, "%.63s", port->name);'''
+replace = '''    else if (0) snprintf(found, found_cap, "%.63s", port->name);'''
+
+[[mutant]]
+id = "par-11"
+name = "the listed port's base not recorded"
+test = "device_parallel_linux"
+why = "A port without a name (direct, a Windows base) is known by its base."
+find = '''    else if (port->base_addr) snprintf(found, found_cap, "0x%X", (unsigned)port->base_addr);'''
+replace = '''    else if (0) snprintf(found, found_cap, "0x%X", (unsigned)port->base_addr);'''
+
+[[mutant]]
+id = "par-12"
+name = "the port's name over a named key"
+test = "device_parallel_linux"
+why = "ypar_port.name holds 63 bytes; the key holds the whole path that opened."
+find = '''    if (key[9]) snprintf(found, found_cap, "%s", key + 9);
+    else if (port->name[0])'''
+replace = '''    if (key[9] && !port->name[0]) snprintf(found, found_cap, "%s", key + 9);
+    else if (port->name[0])'''
+
+[[mutant]]
+id = "par-13"
+name = "the empty key opened as /dev/parport0"
+test = "device_parallel_linux"
+why = "Since ysp/parallel.h v0.6.0 the empty key takes the only listed port; a guessed default hides the reason."
+find = '''    a = key + 9;
+    if (!a[0]) return 0;'''
+replace = '''    a = key + 9;
+    if (!a[0]) a = "/dev/parport0";'''
