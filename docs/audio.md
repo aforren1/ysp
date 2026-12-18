@@ -3804,8 +3804,13 @@ The first of these that answers:
    plays to its default sink, whatever the configuration's card is. So
    this is the device the desktop plays to. A default source that is a
    sink's monitor is no capture device, and is passed over.
-3. alsa-lib's `defaults.pcm.card` (`asound.conf`, `.asoundrc`,
-   `ALSA_CONFIG_PATH`): alsa-lib's default when no server runs.
+3. The card of alsa-lib's default PCM (`asound.conf`, `.asoundrc`,
+   `ALSA_CONFIG_PATH`), alsa-lib's default when no server runs: a user's
+   `pcm.!default` of type `hw` (its `card`), or one whose `slave.pcm` is
+   `"hw:N"` or `"plughw:N"` (a `plug`, for example); else
+   `defaults.pcm.card`, which the stock default PCM uses. Other default
+   PCMs (`dmix`, a plugin's own type, a `slave.pcm` that names another
+   PCM) are not followed, and `defaults.pcm.card` decides.
 4. Card 0.
 
 The device is the sink's `alsa.device` (rule 2) when the card has it,
@@ -3828,6 +3833,8 @@ monitor; no `asound.conf` or `.asoundrc`):
 | `ALSA_PCM_CARD=1 ALSA_CARD=0` | `:1,3` (`env`) |
 | `ALSA_CARD=no_such_card` | refused, naming the variable |
 | `defaults.pcm.card 1`, no server | `:1,3` (`alsa-conf`) |
+| `pcm.!default { type hw card 1 }`, no server | `:1,3` (`alsa-conf`) |
+| `pcm.!default { type plug slave.pcm "hw:1" }` and `defaults.pcm.card 0`, no server | `:1,3` (`alsa-conf`) |
 | A default sink with `alsa.card=1 alsa.device=7` | `:1,7` (`pulse-default`) |
 | The default sink card 1's HDMI output (its monitor on, card profile `output:hdmi-stereo-extra3`; by hand, not in the test) | `:1,9` (`pulse-default`; before: `:0,0`, another card than the desktop's) |
 | A default sink on no card (a null sink) | `:0,0` (`alsa-conf`) |
@@ -3838,6 +3845,25 @@ does, took 38.8 to 39.8 ms with PulseAudio running and 13.4 to 13.6 ms
 with no server (`PULSE_SERVER` set to a socket that does not exist), 5
 runs each. It runs once an open, not in a frame.
 
+The device's name at open is looked up in the device list by the id.
+At first the open listed the devices a second time for it, after the
+pick had listed them; now it reads the list the pick made, in the same
+miniaudio context. Measured on the Linux desktop, 2026-12-18, the
+lookup alone (a copy of the header timing it), 5 opens after one to
+warm up:
+
+| Open | Listing again | The pick's list |
+|---|---|---|
+| AUTO | 6.95 to 7.41 ms | 0.00 ms |
+| AUTO, `desc.device` `:0,0` | 12.18 to 12.32 ms | 0.00 ms |
+| PULSE, the default sink | 0.14 to 0.18 ms | 0.13 to 0.15 ms |
+| PULSE, a sink by its id | 0.14 ms | 0.00 ms |
+
+The whole `yau_open()` took 670 to 1080 ms in these runs (most of it the
+device's start and the fit's first points), so the saving does not show
+in it. When the pick made no list, the lookup lists the devices as
+before.
+
 ### The device opened
 
 | Change | Why |
@@ -3845,7 +3871,7 @@ runs each. It runs once an open, not in a frame.
 | `yau_caps.id`, `yau_capture_info.id` and `yau_device_caps.id` (256 bytes, appended): the id as `desc.device` takes it | The id names the device on the next run; the name does not. A PulseAudio stream opened on the default says which sink or source it went to (`pa_stream_get_device_name()`); ALSA's `"default"` does not, and gives `''` |
 | The name is the device list's for that id | miniaudio's own name for an ALSA card's device is "Playback Device" |
 | The describe lines: `device='...' id='...'` | A log or a data file says which device ran |
-| Ring records `YAU_EV_NAME` (13) and `YAU_EV_CAP_NAME` (14) after the open records: 35 bytes of text and a 0 a record, `u16[18]` 0 for the name and 1 for the id, `u16[19]` the part | A data file that keeps the ring keeps the device. An id of 256 bytes takes 8 records |
+| Ring records `YAU_EV_NAME` (13) and `YAU_EV_CAP_NAME` (14) after the open records: 35 bytes of text and a 0 a record, `u16[18]` 0 for the name and 1 for the id, `u16[19]` the part | A data file that keeps the ring keeps the device. An id of 256 bytes takes 8 records. The text is read to the field's size at most: a CUSTOM device may fill `name` or `id` with no 0 at the end |
 
 The sizes grow (x86-64, GCC 12.2): `yau_caps` 256 to 512 bytes,
 `yau_capture_info` and `yau_device_caps` 216 to 472, `yau_audio` 155,688
@@ -3859,11 +3885,17 @@ so the version is 0.10.0.
   child processes, each row of the table above, and for each card with
   `ALSA_CARD` set, that AUTO's device is one the kernel lists. The test
   makes null sinks, sets the default sink and puts it back, also on a
-  failed check. Part 0: the describe line's `auto-card=` and
+  failed check and on SIGINT or SIGTERM. With one card, the
+  `ALSA_PCM_CARD` case is skipped with a message (both variables would
+  name card 0). Two `pcm.!default` forms, `type hw` and a `plug` of
+  `hw:N`, give the other card with no server. Part 0: the describe line's `auto-card=` and
   `id=':0,0'`, a name other than "Playback Device", and one device the
   AUTO list marks as default, AUTO's.
 - `test_audio_alsa_capture` part 0: the id and `auto-card=` in the
-  input's describe line, and `yau_capture_info.id`.
+  input's describe line, and `yau_capture_info.id`. Part 2: an input
+  opened by a name part has the list's name, also an input whose id no
+  output has (`:0,2` here, whose name is only in the inputs' half of the
+  list).
 - `test_audio_pulse`: `caps.id` is the server's default sink
   (`pactl get-default-sink`).
 - The core test: the records' text, field and parts (a 35-byte and a
@@ -3875,6 +3907,31 @@ so the version is 0.10.0.
   `alsa-06`, `alsa-07` and the core list (94 mutants) were run again:
   killed, but for `pa-01` and `pa-03`, which change Windows code only and
   survive on Linux, as before.
+- After the review of the change (2026-12-18): `alsa-47` (a `pcm.!default`
+  of type `hw` not read), `alsa-48` (its `slave.pcm` not read), `alsa-49`
+  (an input's name from the outputs' half of the list) and `name-07` (a
+  name read past its field): 4 of 4 killed. `alsa-49` needs part 2's
+  input with no output (it survived the test before that case); its
+  test takes 102 s, so it was run by hand, the baseline and the mutant
+  one at a time, as `mutate.py` would. `name-01` has a new anchor.
+  `alsa-10`, `alsa-35` to `alsa-46`, `pulse-16` and `name-01` to
+  `name-06` were run again: killed.
+
+If `test_audio_alsa` is killed (SIGKILL, a crash), it cannot put the
+desktop back. By hand: `pactl suspend-sink 0` and `pactl suspend-source
+0` (the sinks and sources AUTO suspended); `pactl list short modules |
+grep ysp_alsa_test`, then `pactl unload-module <n>` for each; and `pactl
+set-default-sink <the desktop's sink>` (the test prints it). A signal
+handler alone was not enough: `timeout(1)` sends its signal to the
+process and to its group, two threads took one each, and two `exit()`
+calls at once split the `atexit()` handlers: one thread's `exit()` ended
+the process while the other ran audio.h's resume. Stopped with SIGINT
+from 1.0 to 2.0 s (AUTO's open), a handler that only called `exit()`
+left the sinks suspended in 6 runs of 7; one that also ignored a second
+signal, in 2 of 8. The handler now lets the first `exit()` finish (the
+second thread waits): in 10 runs stopped from 1.0 to 2.0 s and 4 at 3,
+5, 8 and 12 s, every sink and source was back, the default sink was the
+desktop's, and no module was left.
 
 Not tested: a desktop whose default sink is a real card other than card
 0, in the test (the null sink with `alsa.card` and `alsa.device` stands

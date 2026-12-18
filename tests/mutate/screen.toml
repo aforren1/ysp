@@ -2696,8 +2696,8 @@ id = "glx-42"
 name = "the display used not read"
 test = "screen_glx"
 why = "describe, yscr_get_display() and the player's session.json say which display the window is on."
-find = "    yscr__display_info_of(SDL_GetDisplayForWindow(s->window), &s->disp);"
-replace = "    s->disp.id = (uint32_t)id;"
+find = "        yscr__display_info_of(on, &s->disp);"
+replace = "        (void)on; s->disp.id = (uint32_t)id;"
 
 [[mutant]]
 id = "glx-43"
@@ -2707,3 +2707,27 @@ why = "An SDL id names a display for one process only; the line must carry its n
 find = '''        snprintf(disp_s, sizeof disp_s, "'%s'(id=%u,%d,%d,%dx%d)", s->disp.name, (unsigned)s->disp.id, (int)s->disp.x,
                  (int)s->disp.y, (int)s->disp.w, (int)s->disp.h);'''
 replace = '''        snprintf(disp_s, sizeof disp_s, "none");'''
+
+[[mutant]]
+id = "glx-44"
+name = "the window's display from SDL's position on X11"
+test = "screen_glx"
+why = "Every X screen's root starts at 0,0: with no primary on screen 1, SDL names screen 0's display for a window on screen 1, and open() refuses a correct run."
+find = "        if (s->backend == YSCR_BACKEND_GLX_OML) on = yscr__glx_window_display(s->window, id);"
+replace = "        if (0) on = yscr__glx_window_display(s->window, id);"
+
+[[mutant]]
+id = "glx-45"
+name = "several matches not narrowed to $DISPLAY's X screen"
+test = "screen_glx"
+why = "Bounds alone, or two monitors of one model, match one display on each X screen; the process opens only $DISPLAY's."
+find = "            if (k < n && yscr_find_display_in(here, k, name, bounds, out, err2, sizeof err2) == YSCR_OK) {"
+replace = "            if (0 && yscr_find_display_in(here, k, name, bounds, out, err2, sizeof err2) == YSCR_OK) {"
+
+[[mutant]]
+id = "glx-46"
+name = "the matches on the other X screens kept"
+test = "screen_glx"
+why = "The match taken must be the one on $DISPLAY's screen, the one the window can open on."
+find = "            for (i = 0; i < n; i++) if (screen[i] == def) here[k++] = list[i];"
+replace = "            for (i = 0; i < n; i++) if (screen[i] != def) here[k++] = list[i];"

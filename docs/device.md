@@ -1033,7 +1033,7 @@ with no error.
 |---|---|---|
 | Where | Two top-level keys, `audio` and `monitor`, not fields of `display` | `display` holds the photodiode run, and its `onset_offset_s` is required. A rig names its display before it measures it |
 | The sound device | `audio.device`: what ysp/audio.h's `desc.device` takes, an id or a part of a name that only one device has; 1 to 255 bytes | audio.h already refuses a name part that two devices share and lists their ids. A name part survives an ALSA card number that moves between boots |
-| The display | `monitor`: `name`, `bounds` (`[x, y, w, h]`) or both; every part given must match, and exactly one display | SDL numbers the displays again at each start, so an id is not stable. ysp/screen.h maps a stale id back by name and bounds already; the profile keeps those two. A name alone survives a rearrangement; bounds alone tell two monitors of one model apart |
+| The display | `monitor`: `name`, `bounds` (`[x, y, w, h]`) or both; every part given must match, and exactly one display | SDL numbers the displays again at each start, so an id is not stable. ysp/screen.h maps a stale id back by name and bounds already; the profile keeps those two. A name alone survives a rearrangement; bounds alone tell two monitors of one model apart on one desktop or X screen. On X11 with several X screens, a match on each screen gives the one on DISPLAY's screen (screen.h's NAMING A DISPLAY) |
 | Who matches | The program, through ysp/screen.h's `yscr_find_display()` (screen.h v0.23.0) and audio.h's `desc.device` | This header includes neither header, as for the eye tracker and VPixx glue's targets |
 | An empty `monitor` | Refused: "needs name, bounds or both" | It would match every display, which chooses none |
 | Ranges | `name` 1 to 63 bytes (`yscr_display_info.name` is 64 bytes); x and y -1,000,000 to 1,000,000, w and h 1 to 1,000,000; integers | The struct's sizes, and no display is 0 pixels wide |
@@ -1789,7 +1789,10 @@ roles; 0.8.0.0 since 2026-12-14, with the mouse and webcam roles; 0.8.0.1 since 
 2026-12-14: the mouse and webcam roles; 2.3.0 since 2026-12-15: a webcam role's `'desc'`; 2.4.0 since 2026-12-15: `eye.edf`; 2.5.0 since 2026-12-16: `eye.commands` and `eye.restore`; 3.0.0 the same day: `'desc'`'s `eyelink_restore`; 3.1.0 the same day: `info.signals`' `tracker` and `eye`). Since 2026-12-14,
 `ysp-device` 0.5.2.1, `ysp-rigfile` 0.7.0.1 and the MEX `ysp_device` 2.0.0
 and `ysp_rigfile` 2.0.0 use one spelling for each enum value
-(docs/bindings.md, "One way: enums"; the decision below). The user is a PsychoPy or Psychtoolbox experiment:
+(docs/bindings.md, "One way: enums"; the decision below). The MEX
+`ysp_rigfile` 3.1.0 loads a profile with `audio` and `monitor` (v0.13.0)
+but does not give them in `'info'` and has no setters for them
+([bindings.md](bindings.md#the-rigs-sound-device-and-display-not-in-every-binding-yet)). The user is a PsychoPy or Psychtoolbox experiment:
 it loads the rig profile, opens a role's device, reads its events on the
 ysp_rt clock, sends trigger codes, reads the device's status, and logs the
 profile's notes and the tiers. The packages' READMEs

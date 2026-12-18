@@ -837,8 +837,11 @@
  *          device the desktop plays to: with a server running,
  *          alsa-lib's "default" is that server, which plays to that sink
  *          whatever the configuration's card is;
- *       3. alsa-lib's defaults.pcm.card (asound.conf, .asoundrc), its
- *          default when no server runs;
+ *       3. the card of alsa-lib's default PCM (asound.conf, .asoundrc),
+ *          its default when no server runs: a pcm.!default of type hw
+ *          (its card) or with a slave.pcm "hw:N" or "plughw:N", else
+ *          defaults.pcm.card (other default PCMs, dmix for one, are not
+ *          followed);
  *       4. card 0.
  *     The device is the sink's alsa.device (rule 2) when the card has it,
  *     else the card's lowest that /proc/asound lists: miniaudio's list
@@ -1181,7 +1184,8 @@
  *   ---------------------------------------------------------------------
  *   v0.10.0 - AUTO'S CARD on Linux (BACKENDS): ALSA_PCM_CARD or ALSA_CARD,
  *          else the sound server's default sink (input: default source)
- *          when it is a card's, else alsa-lib's defaults.pcm.card, else
+ *          when it is a card's, else the card of alsa-lib's default PCM
+ *          (a pcm.!default on hw:N, else defaults.pcm.card), else
  *          card 0; on that card the sink's device or the lowest device
  *          /proc/asound lists. v0.9.x took ALSA_CARD else card 0 and the
  *          lowest listed id, so a desktop whose default output was another
@@ -3290,9 +3294,10 @@ static void yau__ring(yau_audio* au, uint16_t kind, int64_t t, uint32_t aux, con
 /* YAU_EV_NAME's payloads for one text (field 0 the name, 1 the id): the
  * name alone repeats (two "HDMI 1" on one desktop), so the id goes in the
  * data too; one record holds "" for an empty text. */
-static int yau__name_records(const char* text, uint16_t field, yrt_payload* out, int max) {
-    size_t n = strlen(text), at = 0;
+static int yau__name_records(const char* text, size_t cap, uint16_t field, yrt_payload* out, int max) {
+    size_t n = 0, at = 0;
     int k = 0;
+    while (n < cap && text[n]) n++;   /* a CUSTOM device may fill the field to its end */
     do {
         size_t m = n - at < YAU_EV_NAME_BYTES ? n - at : YAU_EV_NAME_BYTES;
         memset(&out[k], 0, sizeof out[k]);
@@ -5437,9 +5442,15 @@ static void yau__ma_open_names(ma_context* ctx, ma_device* d, int capture, char*
         if (sink) snprintf(id, id_cap, "%s", sink);
     }
 #endif
-    if (!id[0] || ctx->backend == ma_backend_null
-        || (capture ? ma_context_get_devices(ctx, NULL, NULL, &infos, &n)
-                    : ma_context_get_devices(ctx, &infos, &n, NULL, NULL)) != MA_SUCCESS)
+    if (!id[0] || ctx->backend == ma_backend_null) return;
+    /* The list this open's pick made, when it made one: listing again cost
+     * 7 to 12 ms an open on ALSA here (docs/audio.md, "AUTO's card"). The
+     * context is this open's own, so its list is this open's. */
+    n = capture ? ctx->captureDeviceInfoCount : ctx->playbackDeviceInfoCount;
+    if (ctx->pDeviceInfos && n > 0)
+        infos = capture ? ctx->pDeviceInfos + ctx->playbackDeviceInfoCount : ctx->pDeviceInfos;
+    else if ((capture ? ma_context_get_devices(ctx, NULL, NULL, &infos, &n)
+                      : ma_context_get_devices(ctx, &infos, &n, NULL, NULL)) != MA_SUCCESS)
         return;
     for (i = 0; i < n; i++) {
         yau__ma_id_str(ctx->backend, &infos[i].id, each, sizeof each);
@@ -5596,9 +5607,12 @@ static int yau__pulse_default(int capture, int* card, int* dev) {
     return ok;
 }
 
-/* alsa-lib's defaults.pcm.card from its configuration (asound.conf,
+/* The card of alsa-lib's default PCM from its configuration (asound.conf,
  * .asoundrc, ALSA_CONFIG_PATH), as a card index; -1 when it cannot be
- * read or names no card. */
+ * read or names no card. A user's pcm.!default of type hw (its card) or
+ * with a slave.pcm "hw:N" or "plughw:N" comes first, as alsa-lib opens
+ * that; else defaults.pcm.card, which the stock default PCM uses. Other
+ * default PCMs (dmix, a plugin's own) are not followed. */
 static int yau__alsa_conf_card(void* so) {
     typedef int (*ref_fn)(void**);
     typedef int (*search_fn)(void*, const char*, void**);
@@ -5614,7 +5628,25 @@ static int yau__alsa_conf_card(void* so) {
     char* s = NULL;
     int card = -1;
     if (!update_ref || !search || !ascii || !unref || !card_index || update_ref(&top) < 0 || !top) return -1;
-    if (search(top, "defaults.pcm.card", &node) == 0 && ascii(node, &s) == 0 && s) {
+    if (search(top, "pcm.default.type", &node) == 0 && ascii(node, &s) == 0 && s) {
+        int hw = strcmp(s, "hw") == 0;
+        free(s);
+        s = NULL;
+        if (hw && search(top, "pcm.default.card", &node) == 0 && ascii(node, &s) == 0 && s) {
+            card = card_index(s);
+        } else if (search(top, "pcm.default.slave.pcm", &node) == 0 && ascii(node, &s) == 0 && s) {
+            const char* at = strncmp(s, "hw:", 3) == 0 ? s + 3 : strncmp(s, "plughw:", 7) == 0 ? s + 7 : NULL;
+            if (at) {
+                char c[64];
+                size_t k = strcspn(at, ",");
+                if (strncmp(at, "CARD=", 5) == 0) { at += 5; k -= 5; }
+                if (k > 0 && k < sizeof c) { memcpy(c, at, k); c[k] = 0; card = card_index(c); }
+            }
+        }
+        free(s);
+        s = NULL;
+    }
+    if (card < 0 && search(top, "defaults.pcm.card", &node) == 0 && ascii(node, &s) == 0 && s) {
         card = card_index(s);
         free(s);
     }
@@ -7772,7 +7804,8 @@ YAU_API bool yau_open(yau_audio* au, const yau_desc* desc) {
             yrt_payload v[8];
             int k, fld, n;
             for (fld = 0; fld < 2; fld++) {
-                n = yau__name_records(fld ? au->dcaps.id : au->dcaps.name, (uint16_t)fld, v, 8);
+                n = yau__name_records(fld ? au->dcaps.id : au->dcaps.name,
+                                      fld ? sizeof au->dcaps.id : sizeof au->dcaps.name, (uint16_t)fld, v, 8);
                 for (k = 0; k < n; k++) yau__ring(au, (uint16_t)YAU_EV_NAME, YAU__NOW(), d.device_index, &v[k]);
             }
         }
@@ -9228,7 +9261,8 @@ static int yau__cap_setup(yau_capture* c) {
             yrt_payload v[8];
             int k, fld, n;
             for (fld = 0; fld < 2; fld++) {
-                n = yau__name_records(fld ? c->dcaps.id : c->dcaps.name, (uint16_t)fld, v, 8);
+                n = yau__name_records(fld ? c->dcaps.id : c->dcaps.name,
+                                      fld ? sizeof c->dcaps.id : sizeof c->dcaps.name, (uint16_t)fld, v, 8);
                 for (k = 0; k < n; k++) yau__cring(c, (uint16_t)YAU_EV_CAP_NAME, YAU__NOW(), c->desc.device_index, &v[k]);
             }
         }

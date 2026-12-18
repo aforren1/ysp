@@ -1418,8 +1418,8 @@ id = "name-01"
 name = "the output's name and id records swapped"
 test = "audio"
 why = "u16[18] says which text a record holds; a reader would put the id in the name."
-find = "                n = yau__name_records(fld ? au->dcaps.id : au->dcaps.name, (uint16_t)fld, v, 8);"
-replace = "                n = yau__name_records(fld ? au->dcaps.id : au->dcaps.name, (uint16_t)!fld, v, 8);"
+find = "                                      fld ? sizeof au->dcaps.id : sizeof au->dcaps.name, (uint16_t)fld, v, 8);"
+replace = "                                      fld ? sizeof au->dcaps.id : sizeof au->dcaps.name, (uint16_t)!fld, v, 8);"
 
 [[mutant]]
 id = "name-02"
@@ -1462,3 +1462,35 @@ why = "yau_capture_get_info() is how a program records the input by its id."
 find = '''    memcpy(out->id, c->dcaps.id, sizeof out->id);
     out->id[sizeof out->id - 1] = 0;'''
 replace = '''    out->id[0] = 0;'''
+
+[[mutant]]
+id = "name-07"
+name = "a name read past its field"
+test = "audio"
+why = "A CUSTOM device may fill name or id to the field's end with no 0; strlen would read the next field."
+find = "    while (n < cap && text[n]) n++;   /* a CUSTOM device may fill the field to its end */"
+replace = "    n = strlen(text); (void)cap;"
+
+[[mutant]]
+id = "alsa-47"
+name = "a pcm.!default of type hw not read"
+test = "audio_alsa"
+why = "With no sound server alsa-lib opens the user's default PCM, not defaults.pcm.card."
+find = '        int hw = strcmp(s, "hw") == 0;'
+replace = '        int hw = 0;'
+
+[[mutant]]
+id = "alsa-48"
+name = "a pcm.!default's slave.pcm not read"
+test = "audio_alsa"
+why = "A plug over hw:N plays to card N, whatever defaults.pcm.card says."
+find = '            const char* at = strncmp(s, "hw:", 3) == 0 ? s + 3 : strncmp(s, "plughw:", 7) == 0 ? s + 7 : NULL;'
+replace = '            const char* at = NULL;'
+
+[[mutant]]
+id = "alsa-49"
+name = "an input's name from the output list"
+test = "audio_alsa_capture"
+why = "The context holds the outputs first; an input's id looked up there gives an output's name or none."
+find = "        infos = capture ? ctx->pDeviceInfos + ctx->playbackDeviceInfoCount : ctx->pDeviceInfos;"
+replace = "        infos = ctx->pDeviceInfos;"

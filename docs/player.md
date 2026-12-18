@@ -698,7 +698,7 @@ beside the desktop's codec, could run on the wrong one.
 
 | Rig profile (ysp/rigfile.h 0.13.0) | What the player does |
 |---|---|
-| `"monitor": {"name": ..., "bounds": [x, y, w, h]}` (either or both) | `yscr_find_display()` gives the one display with every field given, and the screen opens on it. No display, or more than one, stops the start with the displays listed, before the data set folder exists. Each X screen's displays start at 0,0, so on a desktop with two X screens give the name |
+| `"monitor": {"name": ..., "bounds": [x, y, w, h]}` (either or both) | `yscr_find_display()` gives the one display with every field given, and the screen opens on it. No display, or more than one, stops the start with the displays listed, before the data set folder exists. Each X screen's displays start at 0,0, so bounds alone, or two monitors of one model, can match one display on each X screen; on X11 the one on DISPLAY's X screen is taken (screen.h's NAMING A DISPLAY). Two monitors of one model at one set of bounds on two X screens are the same to a profile: DISPLAY chooses, and `session.json` `display` does not tell them apart |
 | `"audio": {"device": ...}` | The device's id (ALSA `:card,device`, a PulseAudio sink, a WASAPI endpoint id, a CoreAudio UID) or a part of its name that one device has, as `desc.device` takes it. A device that does not open stops the start, naming the profile's field |
 
 `--sim` uses neither. Set them with `rigfile_profile --monitor NAME

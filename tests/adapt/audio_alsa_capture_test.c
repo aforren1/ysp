@@ -16,7 +16,9 @@
  *   1. yau_list_inputs(ALSA) lists the device's id.
  *   2. Exclusive with no device is refused; a name part that two inputs
  *      share is refused with their ids (where two share one); a part only
- *      one has is taken; "hw:0,0" and ":0,0" name the same input.
+ *      one has is taken, with that name; so is an input whose id no
+ *      output has (its name from the inputs' half of the device list);
+ *      "hw:0,0" and ":0,0" name the same input.
  *   3. 10 s each at 64 and 480-frame periods: no loss, the fit's spread
  *      under 50 us, the drift within 100 ppm, every report's backlog (the
  *      position less the frame after the block, which is ALSA's delay) at
@@ -323,8 +325,34 @@ int main(void) {
         if (yau_capture_is_open(&g_cap)) {
             yau_capture_get_info(&g_cap, &in);
             printf("unique name '%s' opened '%s'\n", g_list[uniq].name, in.name);
+            CHECK(strcmp(in.name, g_list[uniq].name) == 0);
             yau_capture_close(&g_cap);
         }
+    }
+    {   /* an input whose id no output has (":0,2" here): its name comes
+         * from the input half of the context's list, which follows the
+         * outputs */
+        static yau_device_entry outs[64];
+        int no = yau_list_devices(YAU_BACKEND_ALSA, outs, 64), k, m, done = 0;
+        for (k = 0; k < n && k < 64 && !done; k++) {
+            int shared = 0, in_outs = 0;
+            if (g_list[k].id[0] != ':') continue;
+            for (m = 0; m < n && m < 64; m++)
+                if (m != k && strstr(g_list[m].name, g_list[k].name)) shared = 1;
+            for (m = 0; m < no && m < 64; m++)
+                if (!strcmp(outs[m].id, g_list[k].id)) in_outs = 1;
+            if (shared || in_outs) continue;
+            done = 1;
+            d.device = g_list[k].name;
+            CHECK(yau_capture_open(&g_cap, &d));
+            if (yau_capture_is_open(&g_cap)) {
+                yau_capture_get_info(&g_cap, &in);
+                printf("input only '%s' (%s) opened '%s'\n", g_list[k].name, g_list[k].id, in.name);
+                CHECK(strcmp(in.name, g_list[k].name) == 0);
+                yau_capture_close(&g_cap);
+            }
+        }
+        if (!done) printf("no input whose id no output has: that case skipped\n");
     }
     d.device = id;
     CHECK(yau_capture_open(&g_cap, &d));

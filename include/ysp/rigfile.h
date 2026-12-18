@@ -345,7 +345,9 @@
  *   the display, and exactly one display must match: the program refuses
  *   none or several, and lists the displays. A name alone survives a
  *   change of the arrangement when the monitors are of different models;
- *   bounds alone tell two monitors of the same model apart. This header
+ *   bounds alone tell two monitors of the same model apart on one desktop
+ *   or X screen. On X11 with several X screens, a match on each screen
+ *   gives the one on $DISPLAY's (yscr_find_display()). This header
  *   reads, checks and writes both, and opens nothing: the program gives
  *   audio.device to yau_desc.device and finds the monitor with ysp/screen.h's
  *   yscr_find_display() (ysp/screen.h v0.23.0). yrig_set_audio() and

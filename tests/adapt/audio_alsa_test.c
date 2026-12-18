@@ -27,15 +27,20 @@
  *      now and within 1 s.
  *   5. AUTO's card (v0.10.0): the rule on its facts; then this program
  *      again, with each case's environment, says what AUTO takes and
- *      why: ALSA_CARD and ALSA_PCM_CARD (which wins), a variable that
- *      names no card (refused, named), alsa-lib's defaults.pcm.card from
- *      an ALSA_CONFIG_PATH file with no sound server (PULSE_SERVER at no
- *      socket), the sound server's default sink when it is a card's
+ *      why: ALSA_CARD and ALSA_PCM_CARD (which wins; skipped with one
+ *      card), a variable that names no card (refused, named), alsa-lib's
+ *      defaults.pcm.card, a pcm.!default of type hw and one with a
+ *      slave.pcm "hw:N" from an ALSA_CONFIG_PATH file with no sound
+ *      server (PULSE_SERVER at no socket), the sound server's default sink when it is a card's
  *      (a null sink this test loads with alsa.card and alsa.device, made
  *      the default for the run and put back), and not when it is on no
  *      card. AUTO never takes a device the card does not have (miniaudio
  *      lists ":1,0" for an hdmi: hint on a card whose PCMs start at 3).
  *      The describe line of part 0 has the device's id and auto-card=.
+ *      Parts 0 and 5 change PulseAudio's sinks and put them back at exit,
+ *      SIGINT and SIGTERM; after a kill -9, by hand: pactl list short
+ *      modules | grep ysp_alsa_test (unload each with pactl
+ *      unload-module N) and pactl set-default-sink <the desktop's sink>.
  *
  * Exit 0 on pass, 1 on a failed check; 0 with "SKIP" when the device does
  * not open, unless YAU_ALSA_TEST_REQUIRE=1 (the mutation list).
@@ -48,6 +53,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <signal.h>
 
 static int g_failures = 0;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "audio_alsa_test: FAIL line %d: %s\n", __LINE__, #c); g_failures++; } } while (0)
@@ -122,6 +128,8 @@ static int card_pcms(int card, int* second) {
     return first;
 }
 
+static void undo_on_signal(int sig);
+
 static void part5(void) {
     char line[600], want[64], conf[600], env[900];
     int c, other = 0, d0, d1, card, dev;
@@ -144,10 +152,14 @@ static void part5(void) {
     run_child(env, "--auto", line, sizeof line);
     printf("  ALSA_CARD=%d: %s\n", other, line);
     CHECK(strncmp(line, want, strlen(want)) == 0 && line[strlen(want)] == ' ' && strstr(line, " env") != NULL);
-    snprintf(env, sizeof env, "ALSA_CARD=0 ALSA_PCM_CARD=%d", other);
-    run_child(env, "--auto", line, sizeof line);
-    printf("  ALSA_PCM_CARD=%d ALSA_CARD=0: %s\n", other, line);
-    CHECK(strncmp(line, want, strlen(want)) == 0 && strstr(line, " env") != NULL);
+    if (other == 0) {
+        printf("  ALSA_PCM_CARD against ALSA_CARD: skipped (one card: both name card 0)\n");
+    } else {
+        snprintf(env, sizeof env, "ALSA_CARD=0 ALSA_PCM_CARD=%d", other);
+        run_child(env, "--auto", line, sizeof line);
+        printf("  ALSA_PCM_CARD=%d ALSA_CARD=0: %s\n", other, line);
+        CHECK(strncmp(line, want, strlen(want)) == 0 && strstr(line, " env") != NULL);
+    }
     run_child("ALSA_CARD=no_such_card", "--auto", line, sizeof line);
     printf("  ALSA_CARD=no_such_card: %s\n", line);
     CHECK(strncmp(line, "ERR ", 4) == 0 && strstr(line, "ALSA_CARD='no_such_card'") != NULL);
@@ -161,6 +173,19 @@ static void part5(void) {
     run_child(env, "--auto", line, sizeof line);
     printf("  defaults.pcm.card %d, no server: %s\n", other, line);
     CHECK(strncmp(line, want, strlen(want)) == 0 && strstr(line, " alsa-conf") != NULL);
+    {   /* a user's pcm.!default, which alsa-lib opens before defaults.pcm.card */
+        static const char* const forms[2] = { "pcm.!default { type hw card %d }\n",
+                                              "pcm.!default { type plug slave.pcm \"hw:%d\" }\n" };
+        int k;
+        for (k = 0; k < 2; k++) {
+            f = fopen(conf, "w");
+            CHECK(f != NULL);
+            if (f) { fprintf(f, "defaults.pcm.card 0\n"); fprintf(f, forms[k], other); fclose(f); }
+            run_child(env, "--auto", line, sizeof line);
+            printf("  pcm.!default %s card %d, no server: %s\n", k ? "plug of hw:N" : "hw", other, line);
+            CHECK(strncmp(line, want, strlen(want)) == 0 && strstr(line, " alsa-conf") != NULL);
+        }
+    }
     remove(conf);
     /* every card's AUTO device is one the kernel lists */
     for (c = 0; c <= other; c++) {
@@ -224,6 +249,19 @@ static void undo_null_sink(void) {
     if (g_mod[0]) { snprintf(cmd, sizeof cmd, "pactl unload-module %s", g_mod); (void)!system(cmd); g_mod[0] = 0; }
 }
 
+/* A test stopped by a signal puts the sinks back too, and exit() runs
+ * ysp/audio.h's own handler, which resumes the sinks AUTO suspended.
+ * Neither is async-signal-safe; the process ends right after, and a hang
+ * here is the lesser fault than a desktop left silent. timeout(1) signals
+ * the process and its group, and two threads took one each: two exit()
+ * calls at once split the handlers, and the first to finish ended the
+ * process with the resume half done. So the second waits. */
+static void undo_on_signal(int sig) {
+    static int once = 0;
+    if (__sync_lock_test_and_set(&once, 1)) for (;;) pause();
+    exit(128 + sig);
+}
+
 int main(int argc, char** argv) {
     static yau_audio au;
     yau_desc d;
@@ -235,6 +273,8 @@ int main(int argc, char** argv) {
     int64_t end, t_now, t_last;
     if (!dev || !dev[0]) dev = "hw:0,0";
     if (argc > 1 && strcmp(argv[1], "--auto") == 0) return auto_child(argc > 2);
+    signal(SIGINT, undo_on_signal);   /* the sinks back, and audio.h's resume */
+    signal(SIGTERM, undo_on_signal);
     {
         ssize_t k = readlink("/proc/self/exe", g_self, sizeof g_self - 1);
         g_self[k > 0 ? k : 0] = 0;

@@ -1286,13 +1286,21 @@ static void test_ring(void) {
     CHECK(strstr(line, "device='scripted' id='" SD_ID "'") != NULL);
     {   /* an empty text is one record with "" (no id known) */
         yrt_payload v[8];
-        CHECK_I(yau__name_records("", 1, v, 8), 1);
+        char full[256];
+        int k, got = 0;
+        CHECK_I(yau__name_records("", 1, 1, v, 8), 1);
         CHECK_I(v[0].bytes[0], 0);
         CHECK_I(v[0].u16[18], 1);
-        CHECK_I(yau__name_records("12345678901234567890123456789012345", 0, v, 8), 1);
-        CHECK_I(yau__name_records("123456789012345678901234567890123456", 0, v, 8), 2);
+        CHECK_I(yau__name_records("12345678901234567890123456789012345", 64, 0, v, 8), 1);
+        CHECK_I(yau__name_records("123456789012345678901234567890123456", 64, 0, v, 8), 2);
         CHECK_I(v[1].bytes[0], '6');
         CHECK_I(v[1].bytes[1], 0);
+        /* a field filled to its end with no 0 (a CUSTOM device's): read
+         * to the field's size, not past it */
+        memset(full, 'a', sizeof full);
+        CHECK_I(yau__name_records(full, sizeof full, 1, v, 8), 8);
+        for (k = 0; k < 8; k++) got += (int)strlen((const char*)v[k].bytes);
+        CHECK_I(got, 256);
     }
 #endif
     CHECK_I(seen_onset, 1);

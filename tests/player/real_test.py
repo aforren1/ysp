@@ -2198,9 +2198,8 @@ def rig_devices(ctx, run, pack, env):
         rc, msg, made = run([pack, "--rig", rig_o, "--max-trials", "1"], "monitor_other")
         print("  monitor '%s': exit %d: %s" % (other, rc, msg[:300]), flush=True)
         xd = re.search(r'desc.x_display "([^"]+)"', msg)
-        if rc != 0:
-            check(rc == 1 and xd is not None and "set DISPLAY" in msg and not made,
-                  "a monitor on another X screen is refused, naming the X display: exit %d" % rc)
+        check(rc == 1 and xd is not None and "set DISPLAY" in msg and not made,
+              "a monitor on another X screen is refused, naming the X display: exit %d" % rc)
         if xd:
             saved = os.environ.get("DISPLAY")
             env["DISPLAY"] = xd.group(1)

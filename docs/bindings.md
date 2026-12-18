@@ -696,6 +696,28 @@ package, not installed. MATLAB ran with the system's libstdc++ in
 builds the other MEX files on Linux but not ysp-vis: its runner has no
 natives, X11 headers or FFmpeg headers.
 
+### The rig's sound device and display: not in every binding yet
+
+The rig profile names the sound device and the display (ysp/rigfile.h
+0.13.0, `audio` and `monitor`), audio.h 0.10.0 gives the device's id, and
+screen.h 0.23.0 finds a display by name and says which one a window is
+on. The player uses all of them (docs/player.md). The bindings do not
+all have them yet (2026-12-18):
+
+| Binding | Has | Does not have |
+|---|---|---|
+| `ysp-rigfile` 0.13.0.0 (Python) | `Profile.audio`, `Profile.monitor`, `set_audio()`, `set_monitor()` | |
+| MEX `ysp_rigfile` 3.1.0 | A profile with `audio` and `monitor` loads (the header is 0.13.0) | The keys in `'info'`, and their setters |
+| `ysp-audio` 0.10.0 (Python) | `caps()["id"]`, `Capture.info()["id"]`; `device=` takes an id | |
+| MEX `ysp_audio` 2.0.0 | `device` takes an id (the header is 0.10.0) | The id in `'caps'` and in the capture's info |
+| `ysp-vis` 0.23.0 and MEX `ysp_screen` | The describe line's `sdl_display=` (the display the window is on) | `yscr_find_display()`, `yscr_find_display_in()`, `yscr_get_display()` |
+
+Why: each is a binding change with its own runs in MATLAB and Octave,
+left to a later change so that this one changes no MEX file. Until the functions are bound, a PsychoPy or Psychtoolbox program finds
+the display in the display list (`displays()`, MEX `'displays'`) by the
+profile's name and bounds, and reads the display used from the describe
+line.
+
 ## Sharing one implementation across modules
 
 This section is reference and explanation. `ysp/audio.h` and

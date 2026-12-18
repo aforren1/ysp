@@ -1819,16 +1819,32 @@
  *   models; the bounds alone tell two of one model apart on one X screen
  *   or desktop. Each X screen's displays start at 0,0: on the Linux
  *   desktop here, with two X screens of one 1920x1080 monitor each, both
- *   displays are at 0,0 1920x1080, and the bounds alone are refused as
- *   naming two (give the name, or both).
+ *   displays are at 0,0 1920x1080, so the bounds alone match two. On X11
+ *   (the GLX build), when the fields match more than one display, the
+ *   matches on $DISPLAY's X screen are tried alone: one there is taken,
+ *   because a process opens only on that screen (MULTIPLE DISPLAYS). So
+ *   the bounds alone, or two monitors of one model on two X screens, name
+ *   the one on $DISPLAY's screen. That needs the RandR walk to give SDL's
+ *   list (below); without it, several matches are refused. More than 64
+ *   displays are refused, not cut, so a match past the cut cannot hide.
  *   THE DISPLAY USED (v0.23.0). After the window is made, open() reads the
- *   display it is on (SDL_GetDisplayForWindow()): yscr_get_display() gives
- *   it (id, name, bounds, desktop mode, primary), and the describe line
- *   says sdl_display='<name>'(id=<id>,<x>,<y>,<w>x<h>), so a log or a data
- *   file says which display ran, not only the id asked for. A fullscreen
+ *   display it is on: yscr_get_display() gives it (id, name, bounds,
+ *   desktop mode, primary), and the describe line says
+ *   sdl_display='<name>'(id=<id>,<x>,<y>,<w>x<h>), so a log or a data file
+ *   says which display ran, not only the id asked for. A fullscreen
  *   window on another display than the one asked for fails open(); a
  *   window (desc.windowed) that the window manager put on another one
  *   opens, and the describe line says WARNING=window-on-other-display.
+ *   Where the check can fail: on GLX_OML, open() takes the display on
+ *   $DISPLAY's X screen that holds the window's center (the one asked for
+ *   first, for clones), from the RandR walk. On the other backends it is
+ *   SDL_GetDisplayForWindow(): with a mode switch, SDL gives the mode's
+ *   display, which is the one asked for, so the check cannot fail; in the
+ *   desktop mode, SDL gives the first display in its list that holds the
+ *   window's position. SDL's answer on X11 was wrong: every X screen's
+ *   root starts at 0,0, and from :0.1 with no primary output on screen 1,
+ *   SDL named screen 0's display for a window on screen 1, and open()
+ *   failed (docs/screen.md, "The display a run used").
  *
  *   ---------------------------------------------------------------------
  *   MULTIPLE DISPLAYS
@@ -2018,7 +2034,10 @@
  *          sdl_display= say which display the window is on (THE DISPLAY
  *          USED). A fullscreen window on another display than the one
  *          asked for fails open(); a window opens with
- *          WARNING=window-on-other-display. GLX_OML (MULTIPLE DISPLAYS): a
+ *          WARNING=window-on-other-display. On X11, several matches are
+ *          narrowed to $DISPLAY's X screen, and GLX_OML finds the window's
+ *          display from the RandR walk, not SDL_GetDisplayForWindow().
+ *          GLX_OML (MULTIPLE DISPLAYS): a
  *          desc.display on another X screen than $DISPLAY's is refused,
  *          the message naming the desc.x_display for it (v0.22.0 opened
  *          on $DISPLAY's screen and reported the other); desc.display 0 is
@@ -3983,12 +4002,14 @@ YSCR_API int yscr_mode_multiple_in(const yscr_mode* modes, int n,
  * as x, y, w, h (the desktop bounds), and exactly one display must.
  * name NULL or "": the bounds alone; bounds NULL: the name alone. YSCR_OK
  * with *out the display (out->id for desc.display); YSCR_ERR_ARG with
- * the reason and the displays in err for none, several, or neither field
- * given. Lists the displays as yscr_displays() does. */
+ * the reason and the displays in err for none, several, neither field
+ * given, or more than 64 displays. On X11, several matches with one on
+ * $DISPLAY's X screen give that one. Lists the displays as
+ * yscr_displays() does. */
 YSCR_API int yscr_find_display(const char* name, const int32_t* bounds, yscr_display_info* out,
                                char* err, size_t err_cap);
-/* The same rule on a list you give, for a program without a display and
- * for tests. */
+/* The same rule on a list you give, without the X screen step (the list
+ * has no screens), for a program without a display and for tests. */
 YSCR_API int yscr_find_display_in(const yscr_display_info* list, int n, const char* name, const int32_t* bounds,
                                   yscr_display_info* out, char* err, size_t err_cap);
 
@@ -5503,6 +5524,10 @@ YSCR_API int yscr_mode_multiple_in(const yscr_mode* modes, int n,
     return YSCR_ERR_REFUSED;
 }
 
+/* The most displays yscr_find_display() matches among; more is refused,
+ * not cut, so a duplicate past the cut cannot hide. */
+#define YSCR__FIND_MAX 64
+
 /* NAMING A DISPLAY: the fields given, all of them, and one display. A
  * near match (the name at other bounds) is refused, not taken: a profile
  * whose monitor moved is the operator's to correct, and the message lists
@@ -5721,16 +5746,44 @@ YSCR_API int yscr_mode_multiple(uint32_t display, int32_t num, int32_t den,
     return rc;
 }
 
+#if defined(YSCR__GLX)
+static int yscr__xo_screens(const yscr_display_info* list, int n, int* screen, int* def);
+#endif
+
 YSCR_API int yscr_find_display(const char* name, const int32_t* bounds, yscr_display_info* out,
                                char* err, size_t err_cap) {
-    yscr_display_info list[16];
-    int n = yscr_displays(list, 16);
-    if (n < 0) {
+    yscr_display_info list[YSCR__FIND_MAX];
+    int n = yscr_displays(list, YSCR__FIND_MAX), rc;
+    if (n < 0 || n > YSCR__FIND_MAX) {
         if (out) memset(out, 0, sizeof *out);
-        if (err && err_cap) snprintf(err, err_cap, "ysp_screen: the displays could not be listed (%s)", yscr_strerror(n));
-        return n;
+        if (err && err_cap) {
+            if (n < 0) snprintf(err, err_cap, "ysp_screen: the displays could not be listed (%s)", yscr_strerror(n));
+            else snprintf(err, err_cap, "ysp_screen: %d displays, more than the %d a name is matched among", n, YSCR__FIND_MAX);
+        }
+        return n < 0 ? n : YSCR_ERR_ARG;
     }
-    return yscr_find_display_in(list, n < 16 ? n : 16, name, bounds, out, err, err_cap);
+    rc = yscr_find_display_in(list, n, name, bounds, out, err, err_cap);
+#if defined(YSCR__GLX)
+    if (rc == YSCR_ERR_ARG && (bounds || (name && name[0]))) {
+        /* Several matches: each X screen's displays start at 0,0, and two
+         * monitors of one model have one name, so name and bounds can
+         * match one display on each screen. This process opens only
+         * $DISPLAY's screen (MULTIPLE DISPLAYS), so the matches there are
+         * the ones it can mean. */
+        int screen[YSCR__FIND_MAX], def = 0, i, k = 0;
+        if (yscr__xo_screens(list, n, screen, &def)) {
+            yscr_display_info here[YSCR__FIND_MAX];
+            char err2[8];
+            for (i = 0; i < n; i++) if (screen[i] == def) here[k++] = list[i];
+            if (k < n && yscr_find_display_in(here, k, name, bounds, out, err2, sizeof err2) == YSCR_OK) {
+                if (err && err_cap) err[0] = 0;
+                return YSCR_OK;
+            }
+        }
+        if (out) memset(out, 0, sizeof *out);
+    }
+#endif
+    return rc;
 }
 
 #else /* YSCR_NO_SDL */
@@ -12433,7 +12486,7 @@ static uint32_t yscr__xx_root(void* xc, int n) {
  * have a CRTC, the default screen's primary not twice. The same walk over
  * RandR gives each list place its screen; the walk is taken only when
  * its length and every display's bounds are SDL's. */
-#define YSCR__XO_MAX 16
+#define YSCR__XO_MAX YSCR__FIND_MAX
 typedef struct yscr__xo { int screen; int32_t x, y, w, h; } yscr__xo;
 
 /* One screen's usable outputs into out[*n...]; the primary only (pass 1)
@@ -12506,6 +12559,61 @@ static int yscr__xo_list(yscr__xo* out, int* def) {
         yscr__xo_add(xc, yscr__xx_root(xc, s), s, primary, 0, s == *def ? primary : 0, out, &n);
     yscr__x.disconnect(xc);
     return n;
+}
+
+/* Each listed display's X screen (screen[i] for list[i], SDL's order), and
+ * $DISPLAY's in *def: 1 when the walk gives the list's length and every
+ * display's bounds, else 0 (no RandR, SDL_VIDEO_DISPLAY_PRIORITY, another
+ * order). Needs no SDL video. */
+static int yscr__xo_screens(const yscr_display_info* list, int n, int* screen, int* def) {
+    yscr__xo xo[YSCR__XO_MAX];
+    const char* pri = SDL_GetHint("SDL_VIDEO_DISPLAY_PRIORITY");
+    int nx, i;
+    if ((pri && pri[0]) || n <= 0 || n > YSCR__XO_MAX) return 0;
+    nx = yscr__xo_list(xo, def);
+    if (nx != n) return 0;
+    for (i = 0; i < n; i++) {
+        if (list[i].x != xo[i].x || list[i].y != xo[i].y || list[i].w != xo[i].w || list[i].h != xo[i].h) return 0;
+        screen[i] = xo[i].screen;
+    }
+    return 1;
+}
+
+/* The display a GLX_OML window is on: of the displays on $DISPLAY's X
+ * screen, the one holding the window's center, the one asked for first
+ * when several do (clones). SDL_GetDisplayForWindow() takes the first
+ * display in its list that holds the window's position, and every X
+ * screen's root starts at 0,0: from :0.1 with no primary output on
+ * screen 1, SDL lists screen 0's output first and names it for a window
+ * on screen 1. With a mode set, SDL names the mode's display, which says
+ * nothing of where the window is. SDL's answer when the walk does not
+ * give SDL's list. */
+static SDL_DisplayID yscr__glx_window_display(SDL_Window* w, SDL_DisplayID asked) {
+    yscr__xo xo[YSCR__XO_MAX];
+    SDL_DisplayID* ids;
+    SDL_DisplayID got = 0;
+    const char* pri = SDL_GetHint("SDL_VIDEO_DISPLAY_PRIORITY");
+    int n = 0, nx, def = 0, i, ok = 1, x = 0, y = 0, ww = 0, hh = 0, cx, cy;
+    if (pri && pri[0]) return SDL_GetDisplayForWindow(w);
+    nx = yscr__xo_list(xo, &def);
+    ids = SDL_GetDisplays(&n);
+    if (nx < 0 || !ids || nx != n) { SDL_free(ids); return SDL_GetDisplayForWindow(w); }
+    for (i = 0; i < n && ok; i++) {
+        SDL_Rect r;
+        if (!SDL_GetDisplayBounds(ids[i], &r) || r.x != xo[i].x || r.y != xo[i].y || r.w != xo[i].w || r.h != xo[i].h) ok = 0;
+    }
+    if (ok && SDL_GetWindowPosition(w, &x, &y) && SDL_GetWindowSize(w, &ww, &hh)) {
+        cx = x + ww / 2;
+        cy = y + hh / 2;
+        for (i = 0; i < n; i++) {
+            if (xo[i].screen != def || cx < xo[i].x || cy < xo[i].y || cx >= xo[i].x + xo[i].w || cy >= xo[i].y + xo[i].h)
+                continue;
+            if (ids[i] == asked) { got = asked; break; }
+            if (!got) got = ids[i];
+        }
+    }
+    SDL_free(ids);
+    return got ? got : SDL_GetDisplayForWindow(w);
 }
 
 /* The display GLX_OML opens on, before the window: a desc.display on
@@ -15594,7 +15702,13 @@ static bool yscr__window_open(yscr_screen* s, const yscr_desc* desc, yscr_mode* 
     /* the display the window is on, for describe and the data: a window
      * manager may put a window elsewhere than asked, and an id says
      * nothing on the next run */
-    yscr__display_info_of(SDL_GetDisplayForWindow(s->window), &s->disp);
+    {
+        SDL_DisplayID on = SDL_GetDisplayForWindow(s->window);
+#if defined(YSCR__GLX)
+        if (s->backend == YSCR_BACKEND_GLX_OML) on = yscr__glx_window_display(s->window, id);
+#endif
+        yscr__display_info_of(on, &s->disp);
+    }
     if (s->disp.id != (uint32_t)id) {
         yscr_display_info a;
         yscr__display_info_of(id, &a);
