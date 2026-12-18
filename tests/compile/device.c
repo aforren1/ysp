@@ -90,6 +90,8 @@ int main(void) {
     key[0] = '\0';                     /* the handle has its own copy */
     ok = g_api.poll(&dev, 0) == YDEV_OPENING && strcmp(dev.d.key, "port:ysp-compile-check-no-such-port") == 0;
     ok = ok && g_api.wait_running(&dev, 0) == YDEV_ERR_TIMEOUT && g_api.error(&dev)[0] != '\0';
+    /* v0.7.0: the open's reason follows (the port's name is in it) */
+    ok = ok && strstr(g_api.error(&dev), "(state opening): ") && strstr(g_api.error(&dev), "no-such-port");
     ok = ok && g_api.out_pulse(&dev, 1, YRT_MS(2)) == YDEV_ERR_STATE && rf != NULL;
     g_api.close(&dev);
     g_api.close(&dev);                 /* twice */

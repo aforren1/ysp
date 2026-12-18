@@ -21,6 +21,16 @@ flags = ["-std=c11", "-O2", "-w", "-pthread"]
 libs = ["-lm"]
 timeout = 120
 
+# v0.7.0: the parallel transport's key (needs ysp/parallel.h: Windows or
+# Linux). The par- mutants of Linux code run here; the Windows branch of
+# ydev__par_key() has no mutant, because no Windows run was possible.
+[test.device_parallel_linux]
+source = "tests/adapt/device_parallel_test.c"
+compiler = "gcc"
+flags = ["-std=c11", "-O2", "-w", "-pthread"]
+libs = ["-lm"]
+timeout = 60
+
 [[mutant]]
 id = "dev-01"
 name = "answers without their bracket"
@@ -789,3 +799,130 @@ why = "An empty pattern field skips the key's field and its ':', or the next fie
 find = '''        while (ydev__key_byte(k, j, last) >= 0) {}
         if (k[*j]) (*j)++;'''
 replace = '''        while (ydev__key_byte(k, j, last) >= 0) {}'''
+
+# v0.7.0: the parallel key per platform (par-01 to par-07) and a failed
+# open's reason in the wait's message (rsn-01 to rsn-07).
+
+[[mutant]]
+id = "par-01"
+name = "a base taken on Linux"
+test = "device_parallel_linux"
+why = "ppdev ignores a base: parallel:0x<BASE> opened /dev/parport0, maybe another card than the one named."
+find = '''        snprintf(why, why_cap, "on Linux, ppdev opens a device, not a base: give parallel:/dev/parport<N> "
+                               "(ls /dev/parport*)");
+        return -1;'''
+replace = '''        (void)why; (void)why_cap;'''
+
+[[mutant]]
+id = "par-02"
+name = "a base of more than 4 digits"
+test = "device_parallel_linux"
+why = "A fifth digit made 0x10378 a base the cast wrapped to 0x378."
+find = '''            if (h < 0 || i > 5) break;'''
+replace = '''            if (h < 0) break;'''
+
+[[mutant]]
+id = "par-03"
+name = "base 0 taken"
+test = "device_parallel_linux"
+why = "parallel.h reads base 0 as its default, LPT1: a typed 0x0 must not drive 0x378."
+find = '''        if (a[i] || i == 2 || v == 0 || v > 0xFFFCu) {'''
+replace = '''        if (a[i] || i == 2 || v > 0xFFFCu) {'''
+
+[[mutant]]
+id = "par-04"
+name = "a base above 0xFFFC"
+test = "device_parallel_linux"
+why = "The control register is base + 2; above 0xFFFC it wraps into the low ports."
+find = '''        if (a[i] || i == 2 || v == 0 || v > 0xFFFCu) {'''
+replace = '''        if (a[i] || i == 2 || v == 0) {'''
+
+[[mutant]]
+id = "par-05"
+name = "trailing bytes after a base"
+test = "device_parallel_linux"
+why = "strtoul() stopped at the first wrong byte: 0x378 followed by anything opened 0x378."
+find = '''        if (a[i] || i == 2 || v == 0 || v > 0xFFFCu) {'''
+replace = '''        if (i == 2 || v == 0 || v > 0xFFFCu) {'''
+
+[[mutant]]
+id = "par-06"
+name = "the key not checked at ydev_open()"
+test = "device_parallel_linux"
+why = "A key that can never open must fail the open, not a wait seconds later."
+find = '''        if (ydev__par_key(desc->key, &pd, why, sizeof why) < 0) {
+            snprintf(dev->err, sizeof dev->err, "ysp_device: desc.key: %s", why);
+            return false;
+        }'''
+replace = '''        (void)pd; (void)why;'''
+
+[[mutant]]
+id = "par-07"
+name = "the parallel open's reason dropped"
+test = "device_parallel_linux"
+why = "ypar_open() says why (no ppdev, no access); the wait must give it."
+find = '''    if (!ypar_open(port, &pd)) {
+        snprintf(found, found_cap, "%s", ypar_error(port));
+        return NULL;
+    }'''
+replace = '''    if (!ypar_open(port, &pd)) return NULL;'''
+
+[[mutant]]
+id = "rsn-01"
+name = "the wait without the reason"
+test = "device"
+why = "\"did not run in time\" alone does not tell a missing port from a refused one."
+find = '''        bool why = (state == YDEV_OPENING || state == YDEV_LOST) && dev->open_err[0] != '\0';'''
+replace = '''        bool why = false;'''
+
+[[mutant]]
+id = "rsn-02"
+name = "a good open keeps the old reason"
+test = "device"
+why = "After a good open, a loss before the next try must not show a reason from before."
+find = '''    dev->conn = c;
+    dev->open_err[0] = '\0';'''
+replace = '''    dev->conn = c;'''
+
+[[mutant]]
+id = "rsn-03"
+name = "no reason while LOST"
+test = "device"
+why = "A device lost and not found again has a reason too."
+find = '''        bool why = (state == YDEV_OPENING || state == YDEV_LOST) && dev->open_err[0] != '\0';'''
+replace = '''        bool why = state == YDEV_OPENING && dev->open_err[0] != '\0';'''
+
+[[mutant]]
+id = "rsn-04"
+name = "the serial open's reason dropped"
+test = "device"
+why = "yser_open() names the port and the OS's error; the wait must give it."
+find = '''    if (!yser_open(&dev->port, &sd)) {
+        snprintf(found, found_cap, "%s", yser_error(&dev->port));
+        return NULL;
+    }'''
+replace = '''    if (!yser_open(&dev->port, &sd)) return NULL;'''
+
+[[mutant]]
+id = "rsn-05"
+name = "no reason when no port matches"
+test = "device"
+why = "A key that matches no listed port is the usual fault of a typed key."
+find = '''            snprintf(found, found_cap, "no listed serial port matches the key (%d listed)", n < 0 ? 0 : n);'''
+replace = ''''''
+
+[[mutant]]
+id = "rsn-06"
+name = "the reason not kept"
+test = "device"
+why = "The transport writes the reason into found; the instance must keep it."
+find = '''    if (!c) { ydev__open_err(dev, found); return; }'''
+replace = '''    if (!c) return;'''
+
+[[mutant]]
+id = "rsn-07"
+name = "no reason for a failed identify"
+test = "device"
+why = "A port that opens and then fails would read as no reason at all."
+find = '''        ydev__open_err(dev, "the port failed during identify");'''
+replace = ''''''

@@ -11,8 +11,8 @@
  *       trigger box that keeps its writes (no hardware). With --out it is a
  *       real one: FAMILY is triggerbox, biosemi, mmbts, mmbts-s, lines,
  *       line, xid or parallel, KEY its match key (device_out_latency
- *       --list; parallel: "parallel:", "parallel:0x378" or
- *       "parallel:/dev/parport0"). Codes wrap at the family's largest
+ *       --list; parallel: "parallel:", "parallel:/dev/parport0" on Linux
+ *       or "parallel:0x378" on Windows). Codes wrap at the family's largest
  *       (3 for lines).
  *       It prints, per trigger, the planned vblank (the deadline), the
  *       write's start and length, and the pulse's end; then p50, p99 and
