@@ -1,4 +1,4 @@
-/* ysp/rigfile.h - v0.12.0 - public domain single-header rig profile
+/* ysp/rigfile.h - v0.13.0 - public domain single-header rig profile
  *
  *   The file on a rig that says which device plays each role and what the
  *   rig's loopbacks measured, kept outside every pack (docs/devices_spec.md
@@ -54,6 +54,8 @@
  *               (v0.5.0, VIEWING GEOMETRY)
  *     signals   { NAME: signal, ... }, at most 16; NAME as a role's
  *               (v0.6.0, SIGNALS)
+ *     audio     { device }, device required (v0.13.0, OUTPUTS)
+ *     monitor   { name, bounds }, one or both (v0.13.0, OUTPUTS)
  *   A role:
  *     family    a ysp/box.h family name: xid, line, photo, triggerbox,
  *               biosemi, mmbts, lines, parallel; or lsl, a Lab
@@ -119,7 +121,9 @@
  *   that v0.6.0 gave it, and one with no mouse or webcam role the bytes
  *   that v0.7.0 gave it. edf true is the default and is left out, so a
  *   profile without "edf": false has the bytes that v0.8.0 gave it. A
- *   profile with no eye signal has the bytes that v0.11.1 gave it.
+ *   profile with no eye signal has the bytes that v0.11.1 gave it. A
+ *   profile without audio and monitor has the bytes, and so the hash,
+ *   that v0.12.0 gave it.
  *
  *   ---------------------------------------------------------------------
  *   OTHER HEADERS' FAMILIES (v0.7.0)
@@ -317,6 +321,39 @@
  *   reads, checks and writes the block only.
  *
  *   ---------------------------------------------------------------------
+ *   OUTPUTS (v0.13.0)
+ *   ---------------------------------------------------------------------
+ *   audio and monitor say which sound device and which display the
+ *   program opens on this rig. Without them a program takes the OS's
+ *   default for each, which can change with a cable, a driver update or
+ *   a desktop setting, with no error.
+ *     audio.device    what ysp/audio.h's desc.device takes: a device's id,
+ *                     or a part of its name that only one device has
+ *                     (yau_list_devices(); the describe line's device=
+ *                     and id=). 1 to 255 bytes, no control character. An
+ *                     ALSA id (":1,0") is a card number, which can change
+ *                     between boots when a USB card is plugged in; a part
+ *                     of the name does not.
+ *     monitor.name    a display's name as ysp/screen.h's yscr_displays()
+ *                     gives it (yscr_display_info.name), 1 to 63 bytes, no
+ *                     control character
+ *     monitor.bounds  [x, y, w, h]: its desktop bounds in pixels, as
+ *                     yscr_display_info's; x and y -1,000,000 to
+ *                     1,000,000, w and h 1 to 1,000,000
+ *   monitor holds name and bounds, not an id, because SDL numbers the
+ *   displays again at each start. Every field the profile gives must match
+ *   the display, and exactly one display must match: the program refuses
+ *   none or several, and lists the displays. A name alone survives a
+ *   change of the arrangement when the monitors are of different models;
+ *   bounds alone tell two monitors of the same model apart on one desktop
+ *   or X screen. On X11 with several X screens, a match on each screen
+ *   gives the one on $DISPLAY's (yscr_find_display()). This header
+ *   reads, checks and writes both, and opens nothing: the program gives
+ *   audio.device to yau_desc.device and finds the monitor with ysp/screen.h's
+ *   yscr_find_display() (ysp/screen.h v0.23.0). yrig_set_audio() and
+ *   yrig_set_monitor() change them with the load's checks.
+ *
+ *   ---------------------------------------------------------------------
  *   LOOPBACK FILES
  *   ---------------------------------------------------------------------
  *   Text, "name value" lines, durations in seconds read exactly to the ns;
@@ -463,6 +500,13 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.13.0 - OUTPUTS: the top-level keys audio ({ device }) and monitor
+ *          ({ name, bounds }), the sound device and the display that the
+ *          program opens; yrig_set_audio() and yrig_set_monitor().
+ *          yrig_profile grows at its end (audio, monitor): 113,824
+ *          bytes, was 113,480 (GCC 12, x86-64). A profile without them
+ *          writes and hashes as in v0.12.0; a v0.12.0 reader refuses
+ *          them (an unknown key).
  *   v0.12.0 - The signal adapter "eye" (SIGNALS): a gaze signal role read
  *          from an eye tracker role of roles, with role and eye
  *          ("left", "right", "both") and units display_px or device; no
@@ -645,9 +689,9 @@
 #define YSP_RIGFILE_H_INCLUDED
 
 #define YRIG_VERSION_MAJOR 0
-#define YRIG_VERSION_MINOR 12
+#define YRIG_VERSION_MINOR 13
 #define YRIG_VERSION_PATCH 0
-#define YRIG_VERSION_STRING "0.12.0"
+#define YRIG_VERSION_STRING "0.13.0"
 
 #include "ysp/device.h"
 #include "ysp/json.h"
@@ -841,6 +885,22 @@ typedef struct yrig_signal {
     int      eye;                /* YRIG_EYE_*                                */
 } yrig_signal;
 
+/* The sound device the program plays to (v0.13.0, OUTPUTS): ysp/audio.h's
+ * desc.device, an id or a part of a name only one device has. */
+typedef struct yrig_audio {
+    bool     set;
+    char     device[256];
+} yrig_audio;
+
+/* The display the program opens (v0.13.0, OUTPUTS): every field given
+ * must match one display of ysp/screen.h's list, and only one. */
+typedef struct yrig_monitor {
+    bool     set;
+    char     name[64];           /* "" = not matched by name                  */
+    bool     has_bounds;
+    int32_t  x, y, w, h;         /* desktop pixels, as yscr_display_info's    */
+} yrig_monitor;
+
 typedef struct yrig_profile {
     char         rig[64];
     char         written[24];
@@ -853,6 +913,8 @@ typedef struct yrig_profile {
     char         dir[512];       /* the folder of loopback/; "" = none       */
     int          n_notes;
     char         notes[YRIG_MAX_NOTES][160];   /* what the checks found      */
+    yrig_audio   audio;          /* v0.13.0, OUTPUTS                          */
+    yrig_monitor monitor;        /* v0.13.0, OUTPUTS                          */
 } yrig_profile;
 
 YRIG_API const char* yrig_version(void);
@@ -901,6 +963,13 @@ YRIG_API int  yrig_set_option(yrig_profile* p, const char* role, const char* nam
 /* Pixels per degree of visual angle at the screen's center, from view;
  * 0 when the profile has none (VIEWING GEOMETRY). */
 YRIG_API double yrig_ppd(const yrig_profile* p);
+/* Sets audio.device (OUTPUTS, v0.13.0) with the load's checks; NULL or ""
+ * removes it. YRIG_ERR_ARG for a refused value, which changes nothing. */
+YRIG_API int  yrig_set_audio(yrig_profile* p, const char* device, char* err, size_t cap);
+/* Sets monitor (OUTPUTS, v0.13.0): name (NULL or "" for none) and bounds
+ * (x, y, w, h, or NULL for none), with the load's checks; neither removes
+ * it. YRIG_ERR_ARG for a refused value, which changes nothing. */
+YRIG_API int  yrig_set_monitor(yrig_profile* p, const char* name, const int32_t* bounds, char* err, size_t cap);
 /* Signals (SIGNALS). add: the signal, added with adapter and units 0
  * (which a write refuses until they are set), device any, per_count 1
  * and late_ns -1 when it is new; NULL for a bad name or a full table. */
@@ -2262,6 +2331,47 @@ static int yrig__view(yrig__rd* r, const yjs_value* o, yrig_view* w) {
     return YRIG_OK;
 }
 
+static int yrig__audio(yrig__rd* r, const yjs_value* o, yrig_audio* au) {
+    static const char* const keys[] = { "device", NULL };
+    int rc;
+    if ((rc = yrig__keys(r, o, "audio", keys)) != YRIG_OK) return rc;
+    if ((rc = yrig__str(r, o, "device", "audio.device", au->device, sizeof au->device - 1, true)) != YRIG_OK) return rc;
+    au->set = true;
+    return YRIG_OK;
+}
+
+#define YRIG__MON_XY 1000000   /* desktop pixels a display's origin may be at */
+#define YRIG__MON_WH 1000000
+
+static int yrig__monitor(yrig__rd* r, const yjs_value* o, yrig_monitor* m) {
+    static const char* const keys[] = { "name", "bounds", NULL };
+    const yjs_value* b;
+    int64_t v[4];
+    int rc, k;
+    if ((rc = yrig__keys(r, o, "monitor", keys)) != YRIG_OK) return rc;
+    if ((rc = yrig__str(r, o, "name", "monitor.name", m->name, sizeof m->name - 1, false)) != YRIG_OK) return rc;
+    if ((b = yjs_get(o, "bounds")) != NULL) {
+        if (b->type != YJS_ARRAY || b->n != 4) return yrig__bad(r, b, "monitor.bounds", "must be [x, y, w, h]");
+        for (k = 0; k < 4; k++) {
+            const yjs_value* e = yjs_at(b, (size_t)k);
+            int64_t lo = k < 2 ? -(int64_t)YRIG__MON_XY : 1, hi = k < 2 ? (int64_t)YRIG__MON_XY : (int64_t)YRIG__MON_WH;
+            if (e->type != YJS_NUMBER || yjs_int64(e, &v[k]) != YJS_OK) return yrig__bad(r, e, "monitor.bounds", "must be [x, y, w, h], integers");
+            if (v[k] < lo || v[k] > hi)
+                return yrig__bad(r, e, "monitor.bounds", "%s is out of range (x and y %d to %d, w and h 1 to %d)", e->u.s, -YRIG__MON_XY,
+                                 YRIG__MON_XY, YRIG__MON_WH);
+        }
+        m->x = (int32_t)v[0];
+        m->y = (int32_t)v[1];
+        m->w = (int32_t)v[2];
+        m->h = (int32_t)v[3];
+        m->has_bounds = true;
+    }
+    /* an empty object would match every display, which is no choice */
+    if (!m->name[0] && !m->has_bounds) return yrig__bad(r, o, "monitor", "needs name, bounds or both");
+    m->set = true;
+    return YRIG_OK;
+}
+
 /* The index of v's string in names[1..n], or 0. */
 static int yrig__pick(const yjs_value* v, const char* const* names, int n) {
     int k;
@@ -2582,7 +2692,7 @@ static void yrig__checks(yrig_profile* p, const char* dir) {
 }
 
 static int yrig__parse(yrig_profile* p, const char* text, size_t n, const char* dir, const char* what, char* err, size_t cap) {
-    static const char* const keys[] = { "format", "rig", "written", "roles", "display", "view", "signals", NULL };
+    static const char* const keys[] = { "format", "rig", "written", "roles", "display", "view", "signals", "audio", "monitor", NULL };
     yjs_arena a;
     yjs_value* root;
     yjs_error e;
@@ -2628,6 +2738,8 @@ static int yrig__parse(yrig_profile* p, const char* text, size_t n, const char* 
     }
     if (rc == YRIG_OK && (v = yjs_get(root, "display")) != NULL) rc = yrig__display(&r, v, &p->display);
     if (rc == YRIG_OK && (v = yjs_get(root, "view")) != NULL) rc = yrig__view(&r, v, &p->view);
+    if (rc == YRIG_OK && (v = yjs_get(root, "audio")) != NULL) rc = yrig__audio(&r, v, &p->audio);
+    if (rc == YRIG_OK && (v = yjs_get(root, "monitor")) != NULL) rc = yrig__monitor(&r, v, &p->monitor);
     if (rc == YRIG_OK && (v = yjs_get(root, "signals")) != NULL) {
         if (v->type != YJS_OBJECT) rc = yrig__bad(&r, v, "signals", "must be an object");
         else if (v->n > YRIG_MAX_SIGNALS) rc = yrig__bad(&r, v, "signals", "more than %d signals", YRIG_MAX_SIGNALS);
@@ -2855,6 +2967,22 @@ static yjs_value* yrig__json(yjs_arena* a, const yrig_profile* p) {
         ok = w && yjs_set(a, w, "distance_mm", yjs_new_double(a, p->view.distance_mm)) == YJS_OK &&
              yjs_set(a, w, "width_mm", yjs_new_double(a, p->view.width_mm)) == YJS_OK &&
              yjs_set(a, w, "width_px", yjs_new_int(a, p->view.width_px)) == YJS_OK && yjs_set(a, root, "view", w) == YJS_OK;
+    }
+    if (ok && p->audio.set) {
+        yjs_value* au = yjs_new(a, YJS_OBJECT);
+        ok = au && yrig__set_str(a, au, "device", p->audio.device) && yjs_set(a, root, "audio", au) == YJS_OK;
+    }
+    if (ok && p->monitor.set) {
+        yjs_value* m = yjs_new(a, YJS_OBJECT);
+        ok = m != NULL;
+        if (ok && p->monitor.name[0]) ok = yrig__set_str(a, m, "name", p->monitor.name);
+        if (ok && p->monitor.has_bounds) {
+            yjs_value* b = yjs_new(a, YJS_ARRAY);
+            ok = b && yjs_push(a, b, yjs_new_int(a, p->monitor.x)) == YJS_OK && yjs_push(a, b, yjs_new_int(a, p->monitor.y)) == YJS_OK &&
+                 yjs_push(a, b, yjs_new_int(a, p->monitor.w)) == YJS_OK && yjs_push(a, b, yjs_new_int(a, p->monitor.h)) == YJS_OK &&
+                 yjs_set(a, m, "bounds", b) == YJS_OK;
+        }
+        if (ok) ok = yjs_set(a, root, "monitor", m) == YJS_OK;
     }
     if (p->n_signals < 0 || p->n_signals > YRIG_MAX_SIGNALS) return NULL;
     if (ok && p->n_signals > 0) {
@@ -3189,6 +3317,68 @@ YRIG_API double yrig_ppd(const yrig_profile* p) {
     /* ysp/gfx.h's YGFX_DEG scale, the same expression: one factor, exact
      * at the center, where a degree spans distance * tan(1 deg) mm */
     return (double)p->view.width_px / p->view.width_mm * p->view.distance_mm * tan(3.14159265358979323846 / 180.0);
+}
+
+/* The setters put the value through the reader on a tree built in memory,
+ * so a value the load would refuse is refused here with its message. */
+YRIG_API int yrig_set_audio(yrig_profile* p, const char* device, char* err, size_t cap) {
+    yjs_arena a;
+    yjs_value* o;
+    yrig__rd r;
+    yrig_audio au;
+    int rc = YRIG_ERR_IO;
+    if (!p) return yrig__err(err, cap, YRIG_ERR_ARG, "yrig_set_audio: NULL");
+    if (err && cap) err[0] = '\0';
+    if (!device || !device[0]) {
+        memset(&p->audio, 0, sizeof p->audio);
+        return YRIG_OK;
+    }
+    memset(&r, 0, sizeof r);
+    r.what = "the rig profile";
+    r.err = err;
+    r.cap = cap;
+    memset(&au, 0, sizeof au);
+    yjs_arena_init_heap(&a, (size_t)1 << 16);
+    o = yjs_new(&a, YJS_OBJECT);
+    if (o && yjs_set(&a, o, "device", yjs_new_stringz(&a, device)) == YJS_OK) rc = yrig__audio(&r, o, &au);
+    else yrig__err(err, cap, rc, "out of memory");
+    yjs_arena_free(&a);
+    if (rc == YRIG_OK) p->audio = au;
+    return rc == YRIG_ERR_FORMAT ? YRIG_ERR_ARG : rc;
+}
+
+YRIG_API int yrig_set_monitor(yrig_profile* p, const char* name, const int32_t* bounds, char* err, size_t cap) {
+    yjs_arena a;
+    yjs_value* o;
+    yrig__rd r;
+    yrig_monitor m;
+    int rc = YRIG_ERR_IO, ok, k;
+    if (!p) return yrig__err(err, cap, YRIG_ERR_ARG, "yrig_set_monitor: NULL");
+    if (err && cap) err[0] = '\0';
+    if ((!name || !name[0]) && !bounds) {
+        memset(&p->monitor, 0, sizeof p->monitor);
+        return YRIG_OK;
+    }
+    memset(&r, 0, sizeof r);
+    r.what = "the rig profile";
+    r.err = err;
+    r.cap = cap;
+    memset(&m, 0, sizeof m);
+    yjs_arena_init_heap(&a, (size_t)1 << 16);
+    o = yjs_new(&a, YJS_OBJECT);
+    ok = o != NULL;
+    if (ok && name && name[0]) ok = yjs_set(&a, o, "name", yjs_new_stringz(&a, name)) == YJS_OK;
+    if (ok && bounds) {
+        yjs_value* b = yjs_new(&a, YJS_ARRAY);
+        ok = b != NULL;
+        for (k = 0; ok && k < 4; k++) ok = yjs_push(&a, b, yjs_new_int(&a, bounds[k])) == YJS_OK;
+        if (ok) ok = yjs_set(&a, o, "bounds", b) == YJS_OK;
+    }
+    if (ok) rc = yrig__monitor(&r, o, &m);
+    else yrig__err(err, cap, rc, "out of memory");
+    yjs_arena_free(&a);
+    if (rc == YRIG_OK) p->monitor = m;
+    return rc == YRIG_ERR_FORMAT ? YRIG_ERR_ARG : rc;
 }
 
 YRIG_API yrig_signal* yrig_find_signal(const yrig_profile* p, const char* name) {

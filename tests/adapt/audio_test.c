@@ -186,6 +186,7 @@ static double sd_rand(sdev* s) {
     return ((double)(s->rng >> 11) + 0.5) / 9007199254740992.0;
 }
 
+#define SD_ID "{0.0.0.00000000}.{8f2c9e1a-3b4d-4c5e-9f6a-7b8c9d0e1f2a}"
 static int sd_open(void* ctx, const yau_device_open* in, yau_device_caps* caps, char* err, size_t cap) {
     sdev* s = (sdev*)ctx;
     (void)in;
@@ -200,6 +201,10 @@ static int sd_open(void* ctx, const yau_device_open* in, yau_device_caps* caps, 
     caps->pos_source = s->pos_source;
     caps->tier = s->tier;
     snprintf(caps->name, sizeof caps->name, "scripted");
+#if YAU_VERSION_MINOR >= 10
+    /* as long as a WASAPI endpoint id: two YAU_EV_NAME records */
+    snprintf(caps->id, sizeof caps->id, "%s", SD_ID);
+#endif
 #if YAU_VERSION_MINOR >= 3
     s->queue_asked = in->queue;
     caps->queue = in->queue;   /* a device that keeps the queue it was asked for */
@@ -1216,6 +1221,13 @@ static void test_ring(void) {
     yrt_event ev[512];
     int n, i, seen_onset = 0, seen_end = 0, seen_fit = 0, seen_open = 0, seen_clock = 0;
     yau_desc d;
+#if YAU_VERSION_MINOR >= 10
+    char names[2][300];
+    int parts[2] = { 0, 0 };
+    yau_caps c;
+    char line[1024];
+    memset(names, 0, sizeof names);
+#endif
     sd_default(s);
     memset(&d, 0, sizeof d);
     d.device_index = 5;
@@ -1247,8 +1259,50 @@ static void test_ring(void) {
             if (e->kind == YAU_EV_END && e->aux == (uint32_t)id) { seen_end++; CHECK_I(e->u.i64[0], r.start_frame + 480); CHECK_I(e->u.i64[1], 480); }
             if (e->kind == YAU_EV_FIT) { seen_fit++; CHECK(e->u.f64[1] > 47990 && e->u.f64[1] < 48010); }
             if (e->kind == YAU_EV_OPEN) { seen_open++; CHECK_I(e->u.i32[0], 48000); CHECK_I(e->u.i32[1], 2); CHECK_I(e->u.i32[8], YAU_POS_DEVICE); }
+#if YAU_VERSION_MINOR >= 10
+            if (e->kind == YAU_EV_NAME) {
+                /* the parts in order, each up to 35 bytes, NUL after */
+                int f = e->u.u16[18], k = e->u.u16[19];
+                CHECK_I(e->aux, 5);
+                CHECK(f == 0 || f == 1);
+                if (f == 0 || f == 1) {
+                    CHECK_I(k, parts[f]);
+                    CHECK_I(e->u.bytes[YAU_EV_NAME_BYTES], 0);
+                    strncat(names[f], (const char*)e->u.bytes, YAU_EV_NAME_BYTES);
+                    parts[f]++;
+                }
+            }
+#endif
         }
     }
+#if YAU_VERSION_MINOR >= 10
+    CHECK(strcmp(names[0], "scripted") == 0);
+    CHECK(strcmp(names[1], SD_ID) == 0);
+    CHECK_I(parts[0], 1);
+    CHECK_I(parts[1], 2);
+    yau_get_caps(&g_au, &c);
+    CHECK(strcmp(c.id, SD_ID) == 0);
+    yau_describe(&g_au, line, sizeof line);
+    CHECK(strstr(line, "device='scripted' id='" SD_ID "'") != NULL);
+    {   /* an empty text is one record with "" (no id known) */
+        yrt_payload v[8];
+        char full[256];
+        int k, got = 0;
+        CHECK_I(yau__name_records("", 1, 1, v, 8), 1);
+        CHECK_I(v[0].bytes[0], 0);
+        CHECK_I(v[0].u16[18], 1);
+        CHECK_I(yau__name_records("12345678901234567890123456789012345", 64, 0, v, 8), 1);
+        CHECK_I(yau__name_records("123456789012345678901234567890123456", 64, 0, v, 8), 2);
+        CHECK_I(v[1].bytes[0], '6');
+        CHECK_I(v[1].bytes[1], 0);
+        /* a field filled to its end with no 0 (a CUSTOM device's): read
+         * to the field's size, not past it */
+        memset(full, 'a', sizeof full);
+        CHECK_I(yau__name_records(full, sizeof full, 1, v, 8), 8);
+        for (k = 0; k < 8; k++) got += (int)strlen((const char*)v[k].bytes);
+        CHECK_I(got, 256);
+    }
+#endif
     CHECK_I(seen_onset, 1);
     CHECK_I(seen_end, 1);
     CHECK(seen_fit > 0);

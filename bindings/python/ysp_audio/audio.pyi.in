@@ -48,6 +48,7 @@ class IOError(Error, OSError): ...
 class _Caps(TypedDict):
     backend: Backend
     name: str
+    id: str
     rate: int
     channels: int
     out: int
@@ -104,6 +105,7 @@ class _WavInfo(_WavFile):
 # "in" is a keyword, so the functional form
 _CaptureInfo = TypedDict("_CaptureInfo", {
     "name": str,
+    "id": str,
     "rate": int,
     "channels": int,
     "in": int,

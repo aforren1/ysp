@@ -3542,6 +3542,87 @@ static yscr_mode mk(int w, int h, int num, int den) {
     return m;
 }
 
+#if YSCR_VERSION_MINOR >= 23
+/* NAMING A DISPLAY (v0.23.0): every field given, one display. */
+static yscr_display_info mkd(uint32_t id, const char* name, int32_t x, int32_t y, int32_t w, int32_t h) {
+    yscr_display_info d;
+    memset(&d, 0, sizeof d);
+    d.id = id;
+    snprintf(d.name, sizeof d.name, "%s", name);
+    d.x = x; d.y = y; d.w = w; d.h = h;
+    d.primary = id == 1;
+    return d;
+}
+
+static void test_find_display(void) {
+    yscr_display_info list[4], out;
+    const int32_t left[4] = { 0, 0, 1920, 1080 }, right[4] = { 1920, 0, 1920, 1080 };
+    const int32_t nowhere[4] = { 0, 0, 1280, 720 }, w1[4] = { 0, 0, 1921, 1080 };
+    char err[512];
+    /* two of one model side by side, and an operator display */
+    list[0] = mkd(1, "MD-2402 24\"", 0, 0, 1920, 1080);
+    list[1] = mkd(2, "MD-2402 24\"", 1920, 0, 1920, 1080);
+    list[2] = mkd(3, "DELL U2412M", -1920, 0, 1920, 1200);
+    CHECK_I(yscr_find_display_in(list, 3, "DELL U2412M", NULL, &out, err, sizeof err), YSCR_OK);
+    CHECK_I(out.id, 3);
+    CHECK_I(err[0], 0);
+    CHECK_I(yscr_find_display_in(list, 3, NULL, right, &out, err, sizeof err), YSCR_OK);
+    CHECK_I(out.id, 2);
+    CHECK_I(yscr_find_display_in(list, 3, "", right, &out, err, sizeof err), YSCR_OK);
+    CHECK_I(out.id, 2);
+    CHECK_I(yscr_find_display_in(list, 3, "MD-2402 24\"", left, &out, err, sizeof err), YSCR_OK);
+    CHECK_I(out.id, 1);
+    /* the name alone is two displays: refused, with the list */
+    CHECK_I(yscr_find_display_in(list, 3, "MD-2402 24\"", NULL, &out, err, sizeof err), YSCR_ERR_ARG);
+    CHECK_I(out.id, 0);
+    CHECK(strstr(err, "more than one display") != NULL);
+    CHECK(strstr(err, "'DELL U2412M' at -1920,0 1920x1200;") != NULL);
+    CHECK(strstr(err, "'MD-2402 24\"' at 0,0 1920x1080 (primary);") != NULL);
+    /* a near match is no match: the name at other bounds, bounds a pixel off */
+    CHECK_I(yscr_find_display_in(list, 3, "DELL U2412M", left, &out, err, sizeof err), YSCR_ERR_ARG);
+    CHECK(strstr(err, "no display is named 'DELL U2412M' at 0,0 1920x1080") != NULL);
+    CHECK_I(yscr_find_display_in(list, 3, NULL, w1, &out, err, sizeof err), YSCR_ERR_ARG);
+    CHECK_I(yscr_find_display_in(list, 3, NULL, nowhere, &out, err, sizeof err), YSCR_ERR_ARG);
+    CHECK(strstr(err, "no display is at 0,0 1280x720") != NULL);
+    CHECK_I(yscr_find_display_in(list, 3, "MD-2402", NULL, &out, err, sizeof err), YSCR_ERR_ARG);   /* exact names */
+    CHECK_I(yscr_find_display_in(list, 3, "md-2402 24\"", NULL, &out, err, sizeof err), YSCR_ERR_ARG);
+    /* each bound counts */
+    {
+        int k;
+        for (k = 0; k < 4; k++) {
+            int32_t b[4] = { 1920, 0, 1920, 1080 };
+            b[k] += 1;
+            CHECK_I(yscr_find_display_in(list, 3, NULL, b, &out, err, sizeof err), YSCR_ERR_ARG);
+        }
+    }
+    /* neither field, no list, a NULL err */
+    CHECK_I(yscr_find_display_in(list, 3, NULL, NULL, &out, err, sizeof err), YSCR_ERR_ARG);
+    CHECK(strstr(err, "its name, its bounds or both") != NULL);
+    CHECK_I(yscr_find_display_in(list, 3, "", NULL, &out, err, sizeof err), YSCR_ERR_ARG);
+    CHECK_I(yscr_find_display_in(NULL, 0, "DELL U2412M", NULL, &out, err, sizeof err), YSCR_ERR_ARG);
+    CHECK(strstr(err, "the displays: none") != NULL);
+    CHECK_I(yscr_find_display_in(list, 3, "DELL U2412M", NULL, NULL, NULL, 0), YSCR_OK);
+    CHECK_I(yscr_find_display_in(list, 3, "nope", NULL, NULL, NULL, 0), YSCR_ERR_ARG);
+    /* a short err buffer is cut, never overrun */
+    {
+        char small[24];
+        memset(small, 'x', sizeof small);
+        CHECK_I(yscr_find_display_in(list, 3, "nope", NULL, &out, small, 16), YSCR_ERR_ARG);
+        CHECK_I(small[15], 0);
+        CHECK_I(small[16], 'x');
+    }
+    /* a closed screen has no display */
+    {
+        static yscr_screen closed;
+        out.id = 9;
+        yscr_get_display(&closed, &out);
+        CHECK_I(out.id, 0);
+        yscr_get_display(NULL, &out);
+        yscr_get_display(&closed, NULL);
+    }
+}
+#endif
+
 static void test_mode_multiple(void) {
     yscr_mode list[6], out;
     double ppm = 0;
@@ -5350,6 +5431,9 @@ int main(void) {
     test_metal_records();
     test_errors();
     test_mode_multiple();
+#if YSCR_VERSION_MINOR >= 23
+    test_find_display();
+#endif
     test_params();
     test_prediction_and_ring();
     test_drop_and_late();

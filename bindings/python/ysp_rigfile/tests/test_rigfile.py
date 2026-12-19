@@ -829,3 +829,45 @@ def test_missing_eye_or_dpx_distribution_is_named():
     text = EYEDPX.replace(' "eye":', ' "trig": {"family": "triggerbox", "key": "serial:0403:6001:TB0123:"},\n "eye":', 1)
     r = subprocess.run([sys.executable, "-c", code, text], capture_output=True, text=True)
     assert r.returncode == 0 and r.stdout.strip() == "ok", r.stderr + r.stdout
+
+
+def test_audio_and_monitor():
+    p = yr.Profile("booth-2")
+    assert p.audio is None and p.monitor is None
+    h0 = p.hash
+    p.set_audio("ALC3246 Analog")
+    assert p.audio == {"device": "ALC3246 Analog"}
+    p.set_monitor(name='MD-2402 24"', bounds=(-1920, 0, 1920, 1080))
+    assert p.monitor == {"name": 'MD-2402 24"', "bounds": (-1920, 0, 1920, 1080)}
+    text = p.text
+    # canonical: audio first, monitor after format, bounds before name
+    assert text.index('"audio"') < text.index('"format"') < text.index('"monitor"') < text.index('"rig"')
+    assert '"bounds": [-1920, 0, 1920, 1080]' in text
+    q = yr.parse(text)
+    assert q.audio == p.audio and q.monitor == p.monitor and q.hash == p.hash != h0
+    p.set_monitor(bounds=(0, 0, 1, 1))
+    assert p.monitor == {"name": None, "bounds": (0, 0, 1, 1)}
+    p.set_monitor("DP-1")
+    assert p.monitor == {"name": "DP-1", "bounds": None}
+    # refused with the reader's message; nothing changes
+    before = (p.audio, p.monitor, p.hash)
+    for bad, says in (("x" * 256, "audio.device: must be 1 to 255 bytes"), ("a\tb", "control character"),
+                      ("", "audio.device")):
+        with pytest.raises(ValueError, match=re.escape(says)):
+            p.set_audio(bad)
+    for kw, says in (({"name": "n" * 64}, "monitor.name: must be 1 to 63 bytes"),
+                     ({"bounds": (0, 0, 0, 1)}, "monitor.bounds: 0 is out of range"),
+                     ({"bounds": (-1000001, 0, 1, 1)}, "monitor.bounds: -1000001 is out of range"),
+                     ({"name": "x", "bounds": (0, 0, 1, 1000001)}, "1000001 is out of range"),
+                     ({}, "needs name, bounds or both")):
+        with pytest.raises(ValueError, match=re.escape(says)):
+            p.set_monitor(**kw)
+    for bad in ((0, 0, 1), (0, 0, 1.0, 1), (0, True, 1, 1), "0,0,1,1x"):
+        with pytest.raises(TypeError, match="bounds"):
+            p.set_monitor(bounds=bad)
+    assert (p.audio, p.monitor, p.hash) == before
+    p.clear_audio()
+    p.clear_monitor()
+    assert p.audio is None and p.monitor is None and p.hash == h0
+    with pytest.raises(yr.Error, match="monitor: needs name, bounds or both"):
+        yr.parse('{"format":"ysp-rig 1","rig":"r","written":"2026-01-01T00:00:00Z","roles":{},"monitor":{}}')

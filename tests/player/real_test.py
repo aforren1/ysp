@@ -37,7 +37,12 @@ Cases (--only takes one name):
                             watchdog ends the process (99), the rows of
                             the finished trials are on disk, the ramp back
   refuse                    display.min_tier in a window, a required role
-                            with no device, a rig file that does not exist
+                            with no device, a rig file that does not exist;
+                            the rig profile's monitor and audio.device: one
+                            the machine lacks is refused by name, one it has
+                            is the one session.json names; a monitor on
+                            another X screen is refused, then runs with
+                            DISPLAY set to the screen the message names
   alloc                     the four examples (oddball with its pty
                             TriggerBox) through player_alloc_test --real:
                             no heap call on the frame thread inside
@@ -123,6 +128,7 @@ import json
 import math
 import os
 import random
+import re
 import select
 import shutil
 import signal
@@ -2141,6 +2147,130 @@ def case_gaze_cost(ctx, name):
         print("  %s: samples %s, late_seen_s %s; input_bridge %s" % (name, sr.get("samples"), sr.get("late_seen_s"), r[1].get("input_bridge")), flush=True)
 
 
+def rig_devices(ctx, run, pack, env):
+    """The rig profile's monitor and audio.device (player 0.22.0): the
+    display and the sound device the profile names are the ones the run
+    uses, session.json says so, and one the machine does not have is
+    refused by the profile's field before a data folder exists."""
+    def rig_with(tag, edit):
+        path = make_rig(ctx, tag)
+        with open(path) as f:
+            prof = json.load(f)
+        edit(prof)
+        with open(path, "w", newline="\n") as f:
+            json.dump(prof, f, indent=2, sort_keys=True)
+            f.write("\n")
+        return path
+
+    rig_m = rig_with("monitor_none", lambda p: p.update(monitor={"name": "ysp no such display"}))
+    rc, msg, made = run([pack, "--rig", rig_m], "monitor_none")
+    msg_none = msg
+    print("  monitor not on the machine: exit %d: %s" % (rc, msg[:300]), flush=True)
+    check(rc == 1 and "the rig profile's monitor" in msg and "ysp no such display" in msg and not made,
+          "a monitor the machine does not have is refused by name: exit %d, folder made %s" % (rc, made))
+    # the display a run without a monitor entry is on (desc.display 0),
+    # then the profile names it by name and bounds: each X screen's
+    # displays start at 0,0, so bounds alone can name two
+    rc, msg, made = run([pack, "--rig", make_rig(ctx, "monitor_probe"), "--max-trials", "1"], "monitor_probe")
+    dsp = {}
+    if check(rc == 0 and made, "a run with no monitor entry: exit %d %s" % (rc, msg[-300:])):
+        with open(os.path.join(ctx.out, "refuse_monitor_probe", "session.json")) as f:
+            dsp = json.load(f).get("display", {})
+        check(dsp.get("from_rig") is False and len(dsp.get("bounds", [])) == 4 and dsp.get("name"), "session.json names the display: %s" % dsp)
+    if dsp.get("name"):
+        rig_b = rig_with("monitor_both", lambda p: p.update(monitor={"name": dsp["name"], "bounds": dsp["bounds"]}))
+        rc, msg, made = run([pack, "--rig", rig_b, "--max-trials", "1"], "monitor_both")
+        print("  monitor '%s' at %s: exit %d" % (dsp["name"], dsp["bounds"], rc), flush=True)
+        if check(rc == 0 and made, "a monitor by its name and bounds starts: exit %d %s" % (rc, msg[-300:])):
+            with open(os.path.join(ctx.out, "refuse_monitor_both", "session.json")) as f:
+                sj = json.load(f)
+            got = sj.get("display", {})
+            check(got.get("bounds") == dsp["bounds"] and got.get("name") == dsp["name"] and got.get("from_rig") is True,
+                  "session.json names the profile's display: %s" % got)
+            check(" sdl_display='%s'(" % dsp["name"] in sj.get("screen", ""), "the screen line names the display: %s" % sj.get("screen", "")[:300])
+
+    # a display on another X screen (this desktop: two X screens, one
+    # monitor each): refused by name from DISPLAY's screen, before a data
+    # folder; with DISPLAY set to the screen the message names, it runs
+    # the list in the refusal says each display's X screen (screen.h
+    # 0.23.0); a display with another name on DISPLAY's own screen would
+    # open from here, so only one on another X screen is taken
+    others = re.findall(r"'([^']+)' at -?\d+,-?\d+ \d+x\d+(?: \(primary\))?(?: on (\S+?))?;", msg_none)
+    here_x = dsp.get("x_display")
+    if sys.platform.startswith("linux"):
+        check(not dsp.get("name") or bool(here_x), "session.json display has x_display on X11: %s" % dsp)
+        # from the test's own DISPLAY, not the header: X's default screen
+        # is the one after the ".", 0 with none
+        envd = env.get("DISPLAY") or ""
+        want_x = envd + ("" if "." in envd[envd.rfind(":") + 1:] else ".0") if ":" in envd else ""
+        if dsp.get("name") and want_x:
+            check(here_x == want_x, "session.json x_display %r is DISPLAY's screen %r" % (here_x, want_x))
+    pick = [o for o, x in others if o != dsp.get("name") and x and here_x and x != here_x]
+    if not pick:
+        print("  a monitor on another X screen: SKIP (no display on another X screen: %s)" % others, flush=True)
+    for other in pick[:1]:
+        rig_o = rig_with("monitor_other", lambda p: p.update(monitor={"name": other}))
+        rc, msg, made = run([pack, "--rig", rig_o, "--max-trials", "1"], "monitor_other")
+        print("  monitor '%s': exit %d: %s" % (other, rc, msg[:300]), flush=True)
+        xd = re.search(r'desc.x_display "([^"]+)"', msg)
+        check(rc == 1 and xd is not None and "set DISPLAY" in msg and not made,
+              "a monitor on another X screen is refused, naming the X display: exit %d" % rc)
+        if xd:
+            saved = os.environ.get("DISPLAY")
+            env["DISPLAY"] = xd.group(1)
+            try:
+                rc, msg, made = run([pack, "--rig", rig_o, "--max-trials", "1"], "monitor_other_display")
+            finally:
+                env["DISPLAY"] = saved
+            print("  monitor '%s' with DISPLAY=%s: exit %d" % (other, xd.group(1), rc), flush=True)
+            if check(rc == 0 and made, "DISPLAY=%s runs on '%s': exit %d %s" % (xd.group(1), other, rc, msg[-300:])):
+                with open(os.path.join(ctx.out, "refuse_monitor_other_display", "session.json")) as f:
+                    got = json.load(f).get("display", {})
+                check(got.get("name") == other and got.get("from_rig") is True and got.get("x_display") == xd.group(1),
+                      "session.json names '%s' on %s: %s" % (other, xd.group(1), got))
+
+    # a pack with a sound, so the player opens audio.h
+    work = os.path.join(ctx.out, "sound_src")
+    shutil.rmtree(work, ignore_errors=True)
+    shutil.copytree(os.path.join(HERE, "rdk"), work)
+    samples = b"".join(struct.pack("<hh", 0, 0) for _ in range(4800))
+    with open(os.path.join(work, "tone.wav"), "wb") as f:
+        f.write(b"RIFF" + struct.pack("<I", 36 + len(samples)) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 2, 48000, 192000, 4, 16) +
+                b"data" + struct.pack("<I", len(samples)) + samples)
+    with open(os.path.join(work, "experiment.json")) as f:
+        dd = json.load(f)
+    dd["stimuli"]["tone"] = {"kind": "sound", "audio": "tone.wav"}
+    dd["trials"]["rdk"]["events"].insert(0, {"on": "tone"})
+    with open(os.path.join(work, "experiment.json"), "w", newline="\n") as f:
+        json.dump(dd, f)
+    with open(os.path.join(work, "pack.json")) as f:
+        pj = json.load(f)
+    pj["resources"].append({"name": "tone.wav", "kind": "audio", "source": "tone.wav"})
+    pj["audio"] = {"rate": 48000, "channels": 2}
+    with open(os.path.join(work, "pack.json"), "w", newline="\n") as f:
+        json.dump(pj, f)
+    sound_pack = os.path.join(ctx.out, "sound.ysppak")
+    subprocess.check_call([ctx.ypak, "build", "pack.json", "-o", sound_pack], cwd=work, stdout=subprocess.DEVNULL)
+
+    rig_a = rig_with("audio_none", lambda p: p.update(audio={"device": "ysp-no-such-device"}))
+    rc, msg, made = run([sound_pack, "--rig", rig_a, "--max-trials", "1"], "audio_none")
+    print("  audio.device not on the machine: exit %d: %s" % (rc, msg[:300]), flush=True)
+    check(rc == 1 and "audio.device 'ysp-no-such-device'" in msg and not made,
+          "an audio.device the machine does not have is refused by name: exit %d, folder made %s" % (rc, made))
+    if not os.path.exists("/proc/asound/card0/pcm0p"):
+        print("  no hw:0,0 playback: the audio.device run is skipped", flush=True)
+        return
+    rig_a = rig_with("audio_card0", lambda p: p.update(audio={"device": ":0,0"}))
+    rc, msg, made = run([sound_pack, "--rig", rig_a, "--max-trials", "1"], "audio_card0")
+    print("  audio.device ':0,0': exit %d" % rc, flush=True)
+    if check(rc == 0 and made, "audio.device ':0,0' starts: exit %d %s" % (rc, msg[-300:])):
+        with open(os.path.join(ctx.out, "refuse_audio_card0", "session.json")) as f:
+            sj = json.load(f)
+        ad = sj.get("audio_device", {})
+        check(ad.get("id") == ":0,0" and ad.get("from_rig") is True and ad.get("name"), "session.json names the profile's sound device: %s" % ad)
+        check(" id=':0,0' " in sj.get("audio", ""), "the audio line names the id: %s" % sj.get("audio", "")[:300])
+
+
 def case_refuse(ctx):
     print("== refuse", flush=True)
     pack, definition = build_pack(ctx, "afc2")
@@ -2231,6 +2361,7 @@ def case_refuse(ctx):
                   "session.json: the output ran below its min_tier: %s %s" % (sj.get("allow_below_tier"), trig))
     finally:
         pty.close()
+    rig_devices(ctx, run, pack, env)
     rc, msg, made = run([pack, "--rig", os.path.join(ctx.out, "no_such_rig", "profile.json")], "rig")
     print("  bad rig: exit %d: %s" % (rc, msg[:300]), flush=True)
     check(rc == 1 and "no rig profile" in msg and not made, "a rig file that does not exist: exit %d" % rc)

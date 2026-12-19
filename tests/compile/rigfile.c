@@ -60,6 +60,8 @@ typedef struct rigfile_api {
     const char* (*units_name)(int);
     const char* (*adapter_name)(int);
     const char* (*eye_name)(int);   /* v0.12.0 */
+    int (*set_audio)(yrig_profile*, const char*, char*, size_t);                       /* v0.13.0 */
+    int (*set_monitor)(yrig_profile*, const char*, const int32_t*, char*, size_t);
 } rigfile_api;
 
 /* The glue (v0.7.0), the same way. */
@@ -79,7 +81,7 @@ static const rigfile_api g_api = {
     yrig_find, yrig_add, yrig_remove, yrig_bind, yrig_set_option, yrig_store_loopback,
     yrig_read_latency, yrig_read_loopback, yrig_sha256, yrig_desc, yrig_open_device, yrig_source,
     yrig_source_role, yrig_ppd, yrig_find_signal, yrig_add_signal, yrig_remove_signal, yrig_units_factor,
-    yrig_units_name, yrig_adapter_name, yrig_eye_name
+    yrig_units_name, yrig_adapter_name, yrig_eye_name, yrig_set_audio, yrig_set_monitor
 };
 
 static yrig_profile g_prof;
@@ -163,6 +165,15 @@ int main(void) {
             strcmp(g_api.adapter_name(s->adapter), "eye") != 0 || g_api.remove(&g_prof, "tracker") ||
             sizeof s->role != 32 || !g_api.remove_signal(&g_prof, "gaze") || !g_api.remove(&g_prof, "tracker"))
             return 12;
+    }
+    {   /* v0.13.0: the sound device and the display, written and hashed */
+        static const int32_t b[4] = { 0, 0, 1920, 1080 };
+        if (g_api.set_audio(&g_prof, "ALC3246 Analog", err, sizeof err) != YRIG_OK ||
+            g_api.set_monitor(&g_prof, "DP-1", b, err, sizeof err) != YRIG_OK || !g_prof.audio.set || !g_prof.monitor.has_bounds ||
+            g_prof.monitor.w != 1920 || sizeof g_prof.audio.device != 256 || sizeof g_prof.monitor.name != 64 ||
+            g_api.hash(&g_prof, hash) != YRIG_OK || g_api.set_monitor(&g_prof, "", NULL, err, sizeof err) != YRIG_OK ||
+            g_api.set_audio(&g_prof, NULL, err, sizeof err) != YRIG_OK || g_prof.monitor.set || g_prof.audio.set)
+            return 13;
     }
     {   /* v0.6.0: a signal, written and hashed */
         yrig_signal* s = g_api.add_signal(&g_prof, "hand");

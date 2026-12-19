@@ -99,6 +99,9 @@ def test_open_caps(au):
     assert c["pos_source"] is yau.PosSource.CALLBACK and c["os_latency"] is None
     assert isinstance(c["worst_tier"], yau.Tier)
     assert "backend=Null" in au.describe()
+    # ysp/audio.h 0.10.0: the id names the device on the next run; the null
+    # device has none
+    assert c["id"] == "" and " id='' " in au.describe()
     # The lead is the time of the frame after the next block, minus now:
     # below 0 while the next callback is more than a period late on the
     # fit, and above two periods while a callback the fit does not hold yet

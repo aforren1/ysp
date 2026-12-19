@@ -424,6 +424,27 @@ static int pl_dataset_open(pl_player* p) {
     yjs_set(&a, s, "session_fields", fields);
     yscr_describe(&p->scr, line, sizeof line);
     yjs_set(&a, s, "screen", yjs_new_stringz(&a, line));
+    {   /* the display the window is on (0.22.0): an SDL id names it for
+         * this process only, so its name and bounds too */
+        yscr_display_info di;
+        yscr_get_display(&p->scr, &di);
+        if (di.id) {
+            yjs_value* o = yjs_new(&a, YJS_OBJECT);
+            yjs_value* b = yjs_new(&a, YJS_ARRAY);
+            yjs_set(&a, o, "name", yjs_new_stringz(&a, di.name));
+            yjs_push(&a, b, yjs_new_int(&a, di.x));
+            yjs_push(&a, b, yjs_new_int(&a, di.y));
+            yjs_push(&a, b, yjs_new_int(&a, di.w));
+            yjs_push(&a, b, yjs_new_int(&a, di.h));
+            yjs_set(&a, o, "bounds", b);
+            yjs_set(&a, o, "primary", yjs_new(&a, di.primary ? YJS_TRUE : YJS_FALSE));
+            /* two monitors of one model at one set of bounds on two X
+             * screens differ only by it */
+            if (di.x_display[0]) yjs_set(&a, o, "x_display", yjs_new_stringz(&a, di.x_display));
+            yjs_set(&a, o, "from_rig", yjs_new(&a, p->have_rig && p->rig->monitor.set && !p->args.sim ? YJS_TRUE : YJS_FALSE));
+            yjs_set(&a, s, "display", o);
+        }
+    }
     if (!p->args.sim || p->have_rig) {
         /* every onset of the data includes it (docs/player.md, "Reference:
          * data"); the check says whether the photodiode run behind it is
@@ -438,8 +459,18 @@ static int pl_dataset_open(pl_player* p) {
         yjs_set(&a, s, "color", yjs_new_stringz(&a, line));
     }
     if (p->audio_open) {
+        yau_caps ac;
         yau_describe(&p->audio, line, sizeof line);
         yjs_set(&a, s, "audio", yjs_new_stringz(&a, line));
+        /* the device by its id too (0.22.0): names repeat */
+        yau_get_caps(&p->audio, &ac);
+        {
+            yjs_value* o = yjs_new(&a, YJS_OBJECT);
+            yjs_set(&a, o, "name", yjs_new_stringz(&a, ac.name));
+            yjs_set(&a, o, "id", yjs_new_stringz(&a, ac.id));
+            yjs_set(&a, o, "from_rig", yjs_new(&a, p->have_rig && p->rig->audio.set && !p->args.sim ? YJS_TRUE : YJS_FALSE));
+            yjs_set(&a, s, "audio_device", o);
+        }
     }
     /* 2.10's device rows: in --sim each role is the scripted participant or
      * the in-process sink; there is no device, port or serial number. A

@@ -595,7 +595,7 @@ clock the binding's frames and decisions equal the C path's line by line
   number 2.0.0 of their own (1.0.0 was phase A; 1.1.0 adds `ysp_gfx`'s stimuli and `ysp_video`'s movies; 1.2.0 the text; 1.2.1 `ysp_video`'s UTF-8 paths and its error ids by the header's code; 1.3.0 macOS, `caps` with `os_input_stamps` and `margin`, the open options `backend` `'metal'` and `color_depth`; 1.4.0 Linux X11, the open options `backend` `'glx_oml'`, `x_display` and `x11_override_redirect`, and the movie backends `'avf'` and `'ffmpeg'` in `info`; 1.4.1 the layout's font fallback; 1.5.0 the extension phase; 1.6.0 color glyphs in the text; 1.6.1 pack/layout 0.3.1; 1.6.2 pack/layout 0.3.2; 1.6.3 pack/layout 0.3.3; 1.6.4 pack/layout 0.3.4; 1.7.0 sub-frames; 1.7.1 `ysp/gfx.h` 0.23.1; 2.0.0 enums as names only, in and out ([One way: enums](#one-way-enums))); their `'version'` gives it
   and the header's as the second output. `ysp-audio` and `ysp-timeline` are dependencies
   of the same major.minor as the headers ysp-vis was built against
-  (`>=0.9,<0.10` and `>=0.9,<0.10`), the rule of the tables (below), and
+  (`>=0.10,<0.11` and `>=0.9,<0.10`), the rule of the tables (below), and
   `ysp-input` (`>=0.7.0`) and `ysp-color` (`>=0.4.1.1`) as the owners of
   the sets ysp-vis takes ([Shared sets](#shared-sets)). 0.21.0.2 put the
   three modules under [One way: enums](#one-way-enums), with type stubs.
@@ -695,6 +695,28 @@ package, not installed. MATLAB ran with the system's libstdc++ in
 `LD_PRELOAD`, as this machine's launcher starts it. CI's `matlab-mex` job
 builds the other MEX files on Linux but not ysp-vis: its runner has no
 natives, X11 headers or FFmpeg headers.
+
+### The rig's sound device and display: not in every binding yet
+
+The rig profile names the sound device and the display (ysp/rigfile.h
+0.13.0, `audio` and `monitor`), audio.h 0.10.0 gives the device's id, and
+screen.h 0.23.0 finds a display by name and says which one a window is
+on. The player uses all of them (docs/player.md). The bindings do not
+all have them yet (2026-12-18):
+
+| Binding | Has | Does not have |
+|---|---|---|
+| `ysp-rigfile` 0.13.0.0 (Python) | `Profile.audio`, `Profile.monitor`, `set_audio()`, `set_monitor()` | |
+| MEX `ysp_rigfile` 3.1.0 | A profile with `audio` and `monitor` loads (the header is 0.13.0) | The keys in `'info'`, and their setters |
+| `ysp-audio` 0.10.0 (Python) | `caps()["id"]`, `Capture.info()["id"]`; `device=` takes an id | |
+| MEX `ysp_audio` 2.0.0 | `device` takes an id (the header is 0.10.0) | The id in `'caps'` and in the capture's info |
+| `ysp-vis` 0.23.0 and MEX `ysp_screen` | The describe line's `sdl_display=` (the display the window is on, with `x_display=` on X11) | `yscr_find_display()`, `yscr_find_display_in()`, `yscr_get_display()`; `yscr_display_info.x_display` in `displays()` |
+
+Why: each is a binding change with its own runs in MATLAB and Octave,
+left to a later change so that this one changes no MEX file. Until the functions are bound, a PsychoPy or Psychtoolbox program finds
+the display in the display list (`displays()`, MEX `'displays'`) by the
+profile's name and bounds, and reads the display used from the describe
+line.
 
 ## Sharing one implementation across modules
 
@@ -1474,7 +1496,9 @@ and `Cones`), and the MEX `ysp_screen`, `ysp_gfx`, `ysp_video` and
 `ysp_vis` 2.0.0 (from 1.7.1: results changed type, and a movie record's
 `decision` and `why` became numbers).
 
-`ysp-vis` is 0.22.0 (2026-12-17: `ysp/screen.h` 0.22.0, the input
+`ysp-vis` is 0.23.0 (2026-12-18: `ysp/screen.h` 0.23.0, a display by
+name and bounds and the display used, not bound; built on `ysp/audio.h`
+0.10.0, so `ysp-audio` `>=0.10,<0.11`). 0.22.0 (2026-12-17: `ysp/screen.h` 0.22.0, the input
 bridge's gate around SDL's quit; no change to the binding's API).
 0.21.0.4 (2026-12-15: built on `ysp/timeline.h` 0.9.0, so
 `ysp-timeline` `>=0.9,<0.10`). 0.21.0.3 (2026-12-15: the CPython 3.11 floor; buffers
