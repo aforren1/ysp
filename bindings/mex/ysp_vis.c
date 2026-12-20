@@ -1184,7 +1184,7 @@ static int vx_on_main(void (*fn)(void)) {
 static void vx_dispatch(int which, int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
     static const char* mods[] = { "ysp_vis", "ysp_screen", "ysp_gfx", "ysp_video" };
     vx_hop_call* c;
-    char id[64], msg[1024];
+    char id[64], msg[VX_MSG_CAP];   /* the hop's whole message */
     if (pthread_main_np()) { vx_run(which, nlhs, plhs, nrhs, prhs); return; }
     c = (vx_hop_call*)calloc(1, sizeof *c);
     if (!c) mexErrMsgIdAndTxt("ysp_vis:memory", "out of memory");

@@ -242,8 +242,8 @@ class Display(structseq[Any], tuple[int, str, int, int, int, int, bool, Mode]):
         """the desktop Mode"""
 
     @property
-    def x_display(self) -> str:
-        """Linux X11: the X display and screen, ':0.1'; '' elsewhere"""
+    def x_display(self) -> str | None:
+        """Linux X11: the X display and screen, ':0.1'; '' elsewhere; None on a Display made from 8 items"""
 
 
 @final

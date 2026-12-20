@@ -390,7 +390,7 @@ static PyStructSequence_Field vs_display_fields[] = {
     { "id", "the display's id: Screen(display=id)" }, { "name", "" },
     { "x", "desktop bounds, pixels" }, { "y", "" }, { "w", "" }, { "h", "" },
     { "primary", "the primary display" }, { "desktop", "the desktop Mode" },
-    { "x_display", "Linux X11: the X display and screen, ':0.1'; '' elsewhere" },
+    { "x_display", "Linux X11: the X display and screen, ':0.1'; '' elsewhere; None on a Display made from 8 items" },
     { NULL, NULL }
 };
 /* x_display is an attribute, not a tuple item: 0.23.0.1 is a fourth-number
@@ -432,9 +432,56 @@ static ScreenObject* vs_open_list;
  * at once started and stopped SDL's video under each other and gave 0
  * displays (4 threads x 5 calls: 15 of 20 on Linux X11). An open, a
  * close, and displays(), modes(), mode_multiple() and find_display() take
- * this lock. It is taken with the GIL released, and no Python runs while
- * it is held. */
+ * this lock. A SIM open and close take it too: the header forbids open()
+ * and close() of two screens at once (MEMORY AND THREADS), and its abort
+ * slots have no lock of their own. It is taken with the GIL released, and
+ * no Python runs while it is held: a close's movies give their pins back
+ * through vs_released, dropped after the unlock (a finalizer that reached
+ * this lock again would wait for itself). */
 static PyThread_type_lock vs_video_lock;
+static unsigned long vs_lock_holder;   /* the thread in vs_video_lock, else 0 */
+
+typedef struct vs_release { void (*release)(void*); void* obj; struct vs_release* next; } vs_release;
+static vs_release* vs_released;   /* touched only by the lock's holder */
+
+static void vs_lock_take(void) {
+    PyThread_acquire_lock(vs_video_lock, WAIT_LOCK);
+    vs_lock_holder = PyThread_get_thread_ident();
+}
+
+/* The pins that came back under the lock, taken out before the unlock;
+ * vs_drop_released() gives them back with the GIL. */
+static vs_release* vs_lock_give(void) {
+    vs_release* r = vs_released;
+    vs_released = NULL;
+    vs_lock_holder = 0;
+    PyThread_release_lock(vs_video_lock);
+    return r;
+}
+
+static void vs_drop_released(vs_release* r) {
+    while (r) {
+        vs_release* n = r->next;
+        r->release(r->obj);
+        free(r);
+        r = n;
+    }
+}
+
+/* os.register_at_fork(after_in_child=): a fork while another thread held
+ * the lock left the child's copy held, and the child's displays() waited
+ * for ever. That thread does not exist in the child, so a new lock. */
+static PyObject* vs_after_fork_child(PyObject* m, PyObject* unused) {
+    PyThread_type_lock l = PyThread_allocate_lock();
+    (void)m;
+    (void)unused;
+    if (!l) return PyErr_NoMemory();
+    vs_video_lock = l;   /* the old one is held for good: leaked */
+    vs_lock_holder = 0;
+    vs_released = NULL;  /* their objects stay pinned in the child */
+    Py_RETURN_NONE;
+}
+static PyMethodDef vs_after_fork_def = { "_ysp_vis_after_fork_child", vs_after_fork_child, METH_NOARGS, NULL };
 
 static void vs_unlist(ScreenObject* o) {
     ScreenObject** p = &vs_open_list;
@@ -464,13 +511,38 @@ static PyObject* sc_fail(ScreenObject* o, int code) {
     return NULL;
 }
 
+/* The open window screen of another thread whose frame loop runs SDL's
+ * video on that thread (no window thread: Linux X11, macOS, Windows with
+ * window_thread off), or NULL. The thread is the one that opened it.
+ * Called with the GIL and the lock. */
+static const ScreenObject* vs_elsewhere;
+static int vs_window_elsewhere(unsigned long me) {
+    const ScreenObject* o;
+    for (o = vs_open_list; o; o = o->next_open)
+        if (o->v && o->v->open && o->owner != me && o->v->s.backend != YSCR_BACKEND_SIM &&
+            o->v->s.wt_mode != YSCR_WINDOW_THREAD_ON) {
+            vs_elsewhere = o;
+            return 1;
+        }
+    return 0;
+}
+
+static void vs_refuse_elsewhere(const char* what) {
+    PyErr_Format(VsError, "ysp_screen: a window screen is open on another thread (threading.get_ident() %lu, the one "
+                          "that opened it), and its frame loop runs SDL's video there with no window thread; %s on that "
+                          "thread, or before it opens",
+                 vs_elsewhere ? vs_elsewhere->owner : 0UL, what);
+}
+
 static void sc_shut(ScreenObject* o) {
     if (o->v && o->v->open) {
+        vs_release* r;
         Py_BEGIN_ALLOW_THREADS
-        PyThread_acquire_lock(vs_video_lock, WAIT_LOCK);
+        vs_lock_take();
         yv_close(o->v);
-        PyThread_release_lock(vs_video_lock);
+        r = vs_lock_give();
         Py_END_ALLOW_THREADS
+        vs_drop_released(r);
     }
     vs_unlist(o);
 }
@@ -566,6 +638,7 @@ static int Screen_init(PyObject* self, PyObject* args, PyObject* kw) {
     bool ok;
     Py_ssize_t pos = 0;
     PyObject *k, *val, *gfx = NULL;
+    vs_release* rel;
     if (o->v) { PyErr_SetString(VsError, "Screen.__init__ called twice"); return -1; }
     if (PyTuple_Size(args) > 0) { PyErr_SetString(PyExc_TypeError, "Screen() takes keyword arguments only"); return -1; }
     memset(&d, 0, sizeof d);
@@ -594,10 +667,24 @@ static int Screen_init(PyObject* self, PyObject* args, PyObject* kw) {
     o->next_open = vs_open_list;
     vs_open_list = o;
     Py_BEGIN_ALLOW_THREADS
-    PyThread_acquire_lock(vs_video_lock, WAIT_LOCK);
-    ok = yv_open(o->v, &d);
-    PyThread_release_lock(vs_video_lock);
+    vs_lock_take();
     Py_END_ALLOW_THREADS
+    if (d.backend != YSCR_BACKEND_SIM && vs_window_elsewhere(o->owner)) {
+        /* its window would run SDL's video here while the other frame
+         * loop runs it there */
+        vs_drop_released(vs_lock_give());
+        o->busy = 0;
+        vs_unlist(o);
+        vs_refuse_elsewhere("open another window screen");
+        yv_free(o->v);
+        o->v = NULL;
+        return -1;
+    }
+    Py_BEGIN_ALLOW_THREADS
+    ok = yv_open(o->v, &d);
+    rel = vs_lock_give();
+    Py_END_ALLOW_THREADS
+    vs_drop_released(rel);
     o->busy = 0;
     if (!ok) {
         const char* m = o->v->rec ? yscr_error(&o->v->s) : "out of memory";
@@ -971,21 +1058,14 @@ static int m_thread(void) {
  * loop calls SDL's video on that thread, so a list from here would race
  * it. With the window thread on, the header runs the list there. */
 static int vs_video_enter(void) {
-    unsigned long me = PyThread_get_thread_ident();
-    const ScreenObject* o;
     if (!m_thread()) return 0;
     Py_BEGIN_ALLOW_THREADS
-    PyThread_acquire_lock(vs_video_lock, WAIT_LOCK);
+    vs_lock_take();
     Py_END_ALLOW_THREADS
-    for (o = vs_open_list; o; o = o->next_open) {
-        if (o->v && o->v->open && o->owner != me && o->v->s.backend != YSCR_BACKEND_SIM &&
-            o->v->s.wt_mode != YSCR_WINDOW_THREAD_ON) {
-            PyThread_release_lock(vs_video_lock);
-            PyErr_SetString(VsError, "ysp_screen: a window screen is open on another thread, and its frame loop calls "
-                                     "SDL's video there (no window thread); call displays(), modes(), mode_multiple() "
-                                     "and find_display() on that thread, or before it opens");
-            return 0;
-        }
+    if (vs_window_elsewhere(PyThread_get_thread_ident())) {
+        vs_drop_released(vs_lock_give());
+        vs_refuse_elsewhere("call displays(), modes(), mode_multiple() and find_display()");
+        return 0;
     }
     return 1;
 }
@@ -993,14 +1073,16 @@ static int vs_video_enter(void) {
 static PyObject* m_displays(PyObject* m, PyObject* unused) {
     yscr_display_info d[16];
     int n, i;
+    vs_release* r;
     PyObject* list;
     (void)m;
     (void)unused;
     if (!vs_video_enter()) return NULL;
     Py_BEGIN_ALLOW_THREADS
     n = yscr_displays(d, 16);
-    PyThread_release_lock(vs_video_lock);
+    r = vs_lock_give();
     Py_END_ALLOW_THREADS
+    vs_drop_released(r);
     if (n < 0) { PyErr_SetString(vs_exc(n), yscr_strerror(n)); return NULL; }
     if (n > 16) n = 16;
     list = PyList_New(0);
@@ -1034,6 +1116,8 @@ static int vs_int_in(PyObject* o, long long lo, long long hi, long long* out, co
     int over = 0;
     long long x;
     if (PyBool_Check(o) || !(i = PyNumber_Index(o))) {
+        /* another error from __index__ is the caller's to see */
+        if (PyErr_Occurred() && !PyErr_ExceptionMatches(PyExc_TypeError)) return -1;
         PyErr_Clear();
         PyErr_Format(PyExc_TypeError, "find_display: %s is an int", what);
         return -1;
@@ -1090,6 +1174,7 @@ static PyObject* m_find_display(PyObject* m, PyObject* args, PyObject* kw) {
     char err[8192] = "";
     int32_t b[4];
     yscr_display_info out, *list = NULL;
+    vs_release* r;
     Py_ssize_t n = 0, i, len;
     int rc, k;
     (void)m;
@@ -1118,8 +1203,9 @@ static PyObject* m_find_display(PyObject* m, PyObject* args, PyObject* kw) {
         if (!vs_video_enter()) return NULL;
         Py_BEGIN_ALLOW_THREADS
         rc = yscr_find_display(name, bo != Py_None ? b : NULL, &out, err, sizeof err);
-        PyThread_release_lock(vs_video_lock);
+        r = vs_lock_give();
         Py_END_ALLOW_THREADS
+        vs_drop_released(r);
         if (rc < 0) { PyErr_SetString(vs_exc(rc), err[0] ? err : yscr_strerror(rc)); return NULL; }
         return vs_display(&out);
     }
@@ -1161,14 +1247,16 @@ static PyObject* m_modes(PyObject* m, PyObject* args, PyObject* kw) {
     unsigned int disp = 0;
     yscr_mode md[256];
     int n, i;
+    vs_release* r;
     PyObject* list;
     (void)m;
     if (!PyArg_ParseTupleAndKeywords(args, kw, "|I", kwlist, &disp)) return NULL;
     if (!vs_video_enter()) return NULL;
     Py_BEGIN_ALLOW_THREADS
     n = yscr_modes(disp, md, 256);
-    PyThread_release_lock(vs_video_lock);
+    r = vs_lock_give();
     Py_END_ALLOW_THREADS
+    vs_drop_released(r);
     if (n < 0) { PyErr_SetString(vs_exc(n), yscr_strerror(n)); return NULL; }
     if (n > 256) n = 256;
     list = PyList_New(0);
@@ -1186,14 +1274,16 @@ static PyObject* m_mode_multiple(PyObject* m, PyObject* args, PyObject* kw) {
     double tol = 0.0, err = 0.0;
     unsigned int disp = 0;
     yscr_mode out;
+    vs_release* r;
     (void)m;
     if (!PyArg_ParseTupleAndKeywords(args, kw, "i|iiidI", kwlist, &num, &den, &w, &h, &tol, &disp)) return NULL;
     memset(&out, 0, sizeof out);
     if (!vs_video_enter()) return NULL;
     Py_BEGIN_ALLOW_THREADS
     k = yscr_mode_multiple(disp, num, den, w, h, tol, &out, &err);
-    PyThread_release_lock(vs_video_lock);
+    r = vs_lock_give();
     Py_END_ALLOW_THREADS
+    vs_drop_released(r);
     if (k < 0 && k != YSCR_ERR_REFUSED) { PyErr_SetString(vs_exc(k), yscr_strerror(k)); return NULL; }
     return Py_BuildValue("(iNd)", k < 0 ? 0 : k, vs_mode(&out), err);
 }
@@ -1344,6 +1434,28 @@ PyMODINIT_FUNC PyInit__vis(void) {
     if (PyModule_AddStringConstant(m, "GFX_VERSION", YGFX_VERSION_STRING) < 0) goto fail;
     if (PyModule_AddStringConstant(m, "VIDEO_VERSION", YVID_VERSION_STRING) < 0) goto fail;
     if (PyModule_AddStringConstant(m, "ANGLE_DIR", yv_module_dir()) < 0) goto fail;
+    {
+        /* POSIX only: Windows has no fork */
+        PyObject* os = PyImport_ImportModule("os");
+        PyObject* reg = os ? PyObject_GetAttrString(os, "register_at_fork") : NULL;
+        Py_XDECREF(os);
+        if (reg) {
+            PyObject* fn = PyCFunction_New(&vs_after_fork_def, NULL);
+            PyObject* a = PyTuple_New(0);
+            PyObject* kw = Py_BuildValue("{s:O}", "after_in_child", fn);
+            PyObject* res = fn && a && kw ? PyObject_Call(reg, a, kw) : NULL;
+            Py_XDECREF(fn);
+            Py_XDECREF(a);
+            Py_XDECREF(kw);
+            Py_DECREF(reg);
+            if (!res) goto fail;
+            Py_DECREF(res);
+        } else if (PyErr_ExceptionMatches(PyExc_AttributeError)) {
+            PyErr_Clear();
+        } else {
+            goto fail;
+        }
+    }
     return m;
 fail:
     Py_DECREF(m);

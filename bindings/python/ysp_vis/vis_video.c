@@ -41,9 +41,22 @@ static PyObject *MovieType, *SeqWriterType;
 static PyTypeObject* VRecordType;
 
 /* ysp_vis_video.h: a pin goes back with the GIL held (a screen closes
- * without it, and its movies close inside). */
+ * without it, and its movies close inside). Under vs_video_lock (a close)
+ * it waits on vs_released for the unlock: the release can run Python. */
 static void yv_video_release(void (*release)(void*), void* obj) {
-    PyGILState_STATE st = PyGILState_Ensure();
+    PyGILState_STATE st;
+    if (vs_lock_holder && vs_lock_holder == PyThread_get_thread_ident()) {
+        vs_release* e = (vs_release*)malloc(sizeof *e);
+        if (e) {
+            e->release = release;
+            e->obj = obj;
+            e->next = vs_released;
+            vs_released = e;
+            return;
+        }
+        /* out of memory: give it back now, as before the lock */
+    }
+    st = PyGILState_Ensure();
     release(obj);
     PyGILState_Release(st);
 }

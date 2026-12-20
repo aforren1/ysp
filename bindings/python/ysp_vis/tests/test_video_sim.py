@@ -709,6 +709,20 @@ def test_soundtrack_default_device(sim, clips, tmp_path):
             assert abs(on.residual) < 0.001
 
 
+def test_screen_close_gives_movie_pins_back(clips):
+    # A screen's close closes its movies under the binding's video lock;
+    # their pins go back after the unlock (a release can run Python).
+    tl = ytl.Timeline(["x"])
+    s = yscr.Screen(backend=yscr.Backend.SIM, sim_period=PERIOD)
+    g = ygfx.Gfx(s, background=0.5)
+    m = yvid.Movie(g, clips["s30"], timeline=tl, base=1, inline_decode=True)
+    assert tl.pins == 1
+    s.close()
+    assert tl.pins == 0
+    tl.close()                                       # no longer pinned
+    del m, g
+
+
 def test_timeline_base(sim, clips):
     s, g = sim
     tl = ytl.Timeline(["x"])

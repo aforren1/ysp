@@ -732,12 +732,26 @@ SDL's video runs on one thread at a time. In Python, `displays()`,
 before 0.23.0.1 two threads could start and stop SDL's video at once: 4
 threads x 5 calls of `displays()` gave 0 displays 15 times on Linux X11.
 A lock in the extension now serializes these calls and the open and
-close of a screen. While a window screen is open without a window thread
-(Linux X11 and macOS), its frame loop runs SDL's video on its own
-thread, so a call from another thread raises `Error` and names the
-thread to call from. Windows routes the calls to its window thread. In
-the test, a call made during a 2.52 s open waited 2.47 s for it, and 16
-of 16 calls after the open were refused.
+close of every screen, SIM too: the header does not let two screens open
+or close at once (`ysp/screen.h`, MEMORY AND THREADS), so a SIM open can
+wait for a window open. The lock is taken with the GIL released, and no
+Python runs while it is held: a movie's pins that a close gives back are
+dropped after the unlock. A fork resets the lock in the child
+(`os.register_at_fork`); before, a fork while another thread held it
+left the child's `displays()` waiting for ever (the test's first fork,
+with a thread opening and closing SIM screens, hung without the reset;
+40 of 40 passed with it).
+
+While a window screen is open without a window thread (Linux X11,
+macOS, and Windows with `window_thread` off), its frame loop runs SDL's
+video on its thread. These calls, and the open of another window
+screen, from another thread raise `Error`; the message gives the
+`threading.get_ident()` of the thread that opened the screen. The
+binding knows that thread, not the one that runs the frames: open and
+run frames on the same thread. With the window thread on (the Windows
+default), the calls go to it and work from any thread. In the test, a
+call made during a 2.52 s open waited 2.47 s for it, and 16 of 16 calls
+after the open were refused.
 
 SDL numbers the displays anew at each start of its video, and the header
 maps an old id through the last 16 displays that it listed. On the
@@ -751,7 +765,7 @@ installed; DISPLAY `:0.0`):
 
 | Run | Result |
 |---|---|
-| ysp-vis Python tests, with `YSP_VIS_WINDOW=1` | 108 passed, 3 skipped (2 macOS only, 1 needs `YSP_VIS_AUDIO=1`); 93 passed, 18 skipped without it. The window's `display()` is the describe line's `sdl_display=` (`x_display` `:0.0`), and `find_display()` finds it by name and bounds |
+| ysp-vis Python tests, with `YSP_VIS_WINDOW=1` | 111 passed, 3 skipped (2 macOS only, 1 needs `YSP_VIS_AUDIO=1`); 95 passed, 19 skipped without it. The window's `display()` is the describe line's `sdl_display=` (`x_display` `:0.0`), and `find_display()` finds it by name and bounds |
 | `tools/ci_python.py stubs ysp_vis` | `gen_stubs.py --check` and stubtest clean |
 | Octave MEX: `test_mex_rigfile`, `test_mex_device`, `test_mex_audio` | 116, 136 and 135 checks pass |
 | Octave MEX: `test_mex_vis`, `test_mex_vis_gfx`, `test_mex_video`, `test_mex_vis_text`, `test_mex_share` | 128, 133, 84, 57 and 26 checks pass |

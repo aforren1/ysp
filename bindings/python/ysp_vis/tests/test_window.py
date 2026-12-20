@@ -303,6 +303,25 @@ def test_find_display_while_another_thread_opens_a_screen():
         c = s.caps()
         stop.set()
         t.join()
+        # another window from another thread: refused where this one's
+        # frame loop runs SDL's video (no window thread); a SIM screen opens
+        second = []
+
+        def open_two():
+            try:
+                with yscr.Screen(windowed=True, size=(320, 180)):
+                    second.append("opened")
+            except yscr.Error as e:
+                second.append(str(e))
+            with yscr.Screen(backend=yscr.Backend.SIM, sim_period=1 / 60):
+                second.append("sim")
+
+        t2 = threading.Thread(target=open_two)
+        t2.start()
+        t2.join()
+        if LINUX or sys.platform == "darwin":   # no window thread
+            assert "open on another thread" in second[0] and str(threading.get_ident()) in second[0], second
+        assert second[1] == "sim", second
         s.wait_flip()
         assert len(s.records()) == 30
     refused = [r for _, _, r in res if isinstance(r, str)]
@@ -318,3 +337,41 @@ def test_find_display_while_another_thread_opens_a_screen():
     assert all(b >= t_opened - 0.1 for a, b in during if t_open + 0.1 < a < t_opened - 0.1), (during, t_open, t_opened)
     print("backend", c["backend"], "calls", len(res), "refused", len(refused), "during the open", len(during),
           "open s %.3f" % (t_opened - t_open), "longest wait s %.3f" % max(b - a for a, b in during))
+
+
+@pytest.mark.skipif(not hasattr(os, "fork") or sys.platform == "darwin", reason="POSIX fork; macOS: Cocoa in a forked child")
+def test_display_list_in_a_forked_child():
+    # A fork while another thread holds the binding's video lock (here a SIM
+    # open and close in a loop) left the child's copy held, and the
+    # child's displays() waited for ever. The child resets the lock.
+    import signal
+    import warnings
+
+    stop = threading.Event()
+
+    def churn():
+        while not stop.is_set():
+            with yscr.Screen(backend=yscr.Backend.SIM, sim_period=1 / 60):
+                pass
+
+    t = threading.Thread(target=churn)
+    t.start()
+    codes = []
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)   # fork with threads (3.12)
+            for _ in range(40):
+                pid = os.fork()
+                if pid == 0:
+                    signal.alarm(5)                              # a hang dies of SIGALRM
+                    try:
+                        os._exit(0 if yscr.displays() else 3)
+                    except BaseException:
+                        os._exit(4)
+                codes.append(os.waitpid(pid, 0)[1])
+                if codes[-1]:
+                    break
+    finally:
+        stop.set()
+        t.join()
+    assert codes == [0] * 40, codes

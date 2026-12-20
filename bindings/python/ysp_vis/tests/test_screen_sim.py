@@ -419,6 +419,18 @@ def test_find_display_takes_numpy_ints():
         yscr.find_display(bounds=np.array([0, 0, 800.0, 600]), displays=[a])
 
 
+def test_find_display_keeps_an_error_from_index():
+    # Only a TypeError from __index__ becomes "is an int"; another is the
+    # caller's own.
+    class Bad:
+        def __index__(self):
+            raise ZeroDivisionError("mine")
+
+    a = display(1, "A", 0, 0, 800, 600)
+    with pytest.raises(ZeroDivisionError, match="mine"):
+        yscr.find_display(bounds=(Bad(), 0, 800, 600), displays=[a])
+
+
 def test_display_of_a_sim_screen():
     # No window, so no display: None (yscr_get_display() gives zeroes).
     with sim() as s:

@@ -38,7 +38,8 @@ class Display(structseq):
     h: int
     primary: bool
     desktop: Mode
-    x_display: str
+    # an attribute, not a tuple item; None on a Display made from 8 items
+    x_display: str | None
 
 class Record(structseq):
     index: int

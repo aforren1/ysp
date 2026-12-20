@@ -181,13 +181,23 @@ manager put on another display says so in `describe()`. It is `None` on
 say which display the window is on.
 
 `displays()`, `modes()`, `mode_multiple()` and `find_display()` take a
-lock, so threads can call them. While a window screen is open, call them
-on the thread that opened it: on Linux and macOS its frame loop runs
-SDL's video there, and another thread's call raises `Error`. A call
-during an open waits for the open to end.
+lock, so threads can call them. A call during an open waits for the open
+to end.
+
+Open a window screen and run its frames on the same thread. The binding
+knows the thread that opened the screen, not the thread that runs its
+frames. While a window screen is open with no window thread (Linux X11,
+macOS, and Windows with `window_thread` off), its frame loop runs SDL's
+video, so these calls from another thread raise `Error`. The message
+gives the opening thread's `threading.get_ident()`. A second window
+screen opened on another thread raises `Error` the same way. Simulated
+screens (`Backend.SIM`) do not cause the refusal. On Windows with the
+window thread on, the calls go to the window thread and work from any
+thread.
 
 `Display` is an 8-item tuple; `x_display` is an attribute only, so code
-that unpacks 8 names keeps working. `find_display()` takes numpy integers
+that unpacks 8 names keeps working. A `Display` made from 8 items has
+`x_display` `None`. `find_display()` takes numpy integers
 in `bounds` and in a `Display`'s fields.
 
 ## How to play a movie
