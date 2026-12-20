@@ -154,6 +154,30 @@ record of a flip arrives one frame later: in `f.done` of the next
 `example.py` is a complete loop: `python example.py` (a window),
 `--full`, or `--sim` (no window).
 
+## How to open the rig's display
+
+SDL numbers the displays again at each start, so a rig profile names its
+display by name and desktop bounds (`ysp.rigfile`, `Profile.monitor`).
+`find_display()` gives the one display that has every field given
+(0.23.0.1):
+
+```python
+import ysp.rigfile
+import ysp.screen as yscr
+
+prof = ysp.rigfile.load()
+d = yscr.find_display(**prof.monitor) if prof.monitor else None   # name, bounds or both
+with yscr.Screen(display=d.id if d else 0) as s:
+    print(s.display())               # the display the window is on: id, name, bounds, x_display
+```
+
+No display or several raises `ArgumentError`, and the message lists the
+displays. On Linux X11, when the fields match a display on each X screen,
+the one on `$DISPLAY`'s screen is taken. `displays=` matches in a list
+that you give, with no SDL call and no X screen step (for tests).
+`s.display()` is read after the window is made: a window that the window
+manager put on another display says so in `describe()`.
+
 ## How to play a movie
 
 ```python
@@ -318,8 +342,10 @@ fullscreen, 2.5 s in a window. Keyword options only;
 | `s.mark(phase)` | charge the time since `begin()` or the last mark to `Phase.EVALUATE`, `SCRIPT`, `DRAW`, `UPLOAD` or `EXTENSION` (a renderer extension's CPU time, since 0.20.0) |
 | `s.title(text)`, `s.cursor(show)`, `s.grab(on)` | through `yscr_window_call()`: the window thread does the SDL call |
 | `s.describe()`, `s.caps()`, `s.settle()`, `s.sync()` | the log line, the capabilities, open's settling, the sync guard. `caps()` has `os_input_stamps` (keys and mouse buttons get their OS event's time: METAL's NSEvent.timestamp) and `margin` (seconds, with `margin_ns`; 0 = the core's, 2 ms on METAL) since 0.15.0 |
+| `s.display()` | `Display` the window is on, or `None` on `Backend.SIM` (0.23.0.1) |
 | `s.close()` | lets the last flip complete; closes a `Gfx` on the screen first |
-| `displays()`, `modes(display=0)`, `mode_multiple(num, den, ...)` | the displays and their modes |
+| `displays()`, `modes(display=0)`, `mode_multiple(num, den, ...)` | the displays and their modes. A `Display` has `id`, `name`, `x`, `y`, `w`, `h`, `primary`, `desktop` (a `Mode`) and `x_display` (0.23.0.1: Linux X11, the X screen, `':0.1'`; `''` elsewhere) |
+| `find_display(name=None, bounds=None, *, displays=None)` | `Display`: the one with this name and these bounds `(x, y, w, h)`; `ArgumentError` for none or several (0.23.0.1) |
 | `request_abort()`, `input_stats()`, `now()`, `now_ns()` | |
 
 A `Record` has `index`, `target`, `planned`, `onset`, `residual` (each with

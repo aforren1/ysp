@@ -390,10 +390,25 @@ static PyStructSequence_Field vs_display_fields[] = {
     { "id", "the display's id: Screen(display=id)" }, { "name", "" },
     { "x", "desktop bounds, pixels" }, { "y", "" }, { "w", "" }, { "h", "" },
     { "primary", "the primary display" }, { "desktop", "the desktop Mode" },
+    { "x_display", "Linux X11: the X display and screen, ':0.1'; '' elsewhere" },
     { NULL, NULL }
 };
 static PyStructSequence_Desc vs_display_desc = { "ysp.screen.Display", "A connected display (yscr_display_info).",
-                                                 vs_display_fields, 8 };
+                                                 vs_display_fields, 9 };
+
+static PyObject* vs_display(const yscr_display_info* d) {
+    PyObject* v[9];
+    v[0] = PyLong_FromUnsignedLong(d->id);
+    v[1] = PyUnicode_FromString(d->name);
+    v[2] = PyLong_FromLong(d->x);
+    v[3] = PyLong_FromLong(d->y);
+    v[4] = PyLong_FromLong(d->w);
+    v[5] = PyLong_FromLong(d->h);
+    v[6] = PyBool_FromLong(d->primary);
+    v[7] = vs_mode(&d->desktop);
+    v[8] = PyUnicode_FromString(d->x_display);
+    return vs_seq(DisplayType, v, 9);
+}
 
 /* --- Screen -------------------------------------------------------------------- */
 
@@ -808,6 +823,16 @@ static PyObject* Screen_sync(PyObject* self, PyObject* unused) {
                          "peak", i.peak, "observed", i.observed, "message", i.message);
 }
 
+static PyObject* Screen_display(PyObject* self, PyObject* unused) {
+    ScreenObject* o = SC_OF(self);
+    yscr_display_info d;
+    (void)unused;
+    if (!sc_ready(o)) return NULL;
+    yscr_get_display(&o->v->s, &d);
+    if (d.id == 0) Py_RETURN_NONE;   /* SIM: no window, so no display (SDL's ids start at 1) */
+    return vs_display(&d);
+}
+
 static PyObject* Screen_set_patch(PyObject* self, PyObject* arg) {
     ScreenObject* o = SC_OF(self);
     double x = PyFloat_AsDouble(arg);
@@ -868,6 +893,9 @@ static PyMethodDef Screen_methods[] = {
     { "caps", Screen_caps, METH_NOARGS, "caps($self, /)\n--\n\nReturns dict: the kind (a TimingKind), backend (a Backend), period, mode obtained, worst tier (a ysp.input.Tier)." },
     { "settle", Screen_settle, METH_NOARGS, "settle($self, /)\n--\n\nReturns dict: what open's settling did (yscr_settle_check); result, mode, source, condition and foreground are members." },
     { "sync", Screen_sync, METH_NOARGS, "sync($self, /)\n--\n\nReturns dict: the sync guard's state (yscr_sync_check); rule is the SyncRule that fired, or None." },
+    { "display", Screen_display, METH_NOARGS,
+      "display($self, /)\n--\n\nReturns Display or None: the display the window is on, read after the window was made "
+      "(a window can be on another than the one asked for; describe() says so). None on Backend.SIM." },
     { "set_patch", Screen_set_patch, METH_O, "set_patch($self, v, /)\n--\n\nThe photodiode patch's gray level, 0..1, for this and later frames." },
     { NULL, NULL, 0, NULL }
 };
@@ -927,21 +955,136 @@ static PyObject* m_displays(PyObject* m, PyObject* unused) {
     if (n > 16) n = 16;
     list = PyList_New(0);
     for (i = 0; list && i < n; i++) {
-        PyObject* v[8];
-        PyObject* x;
-        v[0] = PyLong_FromUnsignedLong(d[i].id);
-        v[1] = PyUnicode_FromString(d[i].name);
-        v[2] = PyLong_FromLong(d[i].x);
-        v[3] = PyLong_FromLong(d[i].y);
-        v[4] = PyLong_FromLong(d[i].w);
-        v[5] = PyLong_FromLong(d[i].h);
-        v[6] = PyBool_FromLong(d[i].primary);
-        v[7] = vs_mode(&d[i].desktop);
-        x = vs_seq(DisplayType, v, 8);
+        PyObject* x = vs_display(&d[i]);
         if (!x || PyList_Append(list, x) < 0) { Py_XDECREF(x); Py_DECREF(list); return NULL; }
         Py_DECREF(x);
     }
     return list;
+}
+
+/* A str into buf whole: a name cut to fit could match another display. */
+static int vs_utf8_fit(PyObject* o, char* buf, size_t cap, const char* what) {
+    Py_ssize_t n;
+    const char* u;
+    if (!PyUnicode_Check(o)) { PyErr_Format(PyExc_TypeError, "find_display: %s is a str", what); return -1; }
+    u = PyUnicode_AsUTF8AndSize(o, &n);
+    if (!u) return -1;
+    if ((size_t)n >= cap) {
+        PyErr_Format(VsArgumentError, "find_display: %s is %zd bytes; the most is %zu", what, n, cap - 1);
+        return -1;
+    }
+    if (strlen(u) != (size_t)n) { PyErr_Format(VsArgumentError, "find_display: %s has a NUL", what); return -1; }
+    memcpy(buf, u, (size_t)n + 1);
+    return 0;
+}
+
+/* An int of a Display or of bounds into an int32: a pixel position. */
+static int vs_i32(PyObject* o, int32_t* out, const char* what) {
+    long long x;   /* not long: 32 bits on Windows */
+    if (!PyLong_Check(o) || PyBool_Check(o)) { PyErr_Format(PyExc_TypeError, "find_display: %s is an int", what); return -1; }
+    x = PyLong_AsLongLong(o);
+    if (x == -1 && PyErr_Occurred()) return -1;
+    if (x < INT32_MIN || x > INT32_MAX) { PyErr_Format(VsArgumentError, "find_display: %s %lld is out of range", what, x); return -1; }
+    *out = (int32_t)x;
+    return 0;
+}
+
+/* A Display of the caller's list in the header's struct: the fields the
+ * rule matches and the message lists. desktop stays zero: the result is
+ * the caller's own object, found by index, not rebuilt. */
+static int vs_display_in(PyObject* o, yscr_display_info* d) {
+    PyObject* f;   /* borrowed, as each item below */
+    if (!PyObject_TypeCheck(o, DisplayType)) {
+        PyErr_SetString(PyExc_TypeError, "find_display: displays is a list of Display (displays() gives one)");
+        return -1;
+    }
+    memset(d, 0, sizeof *d);
+    f = PyStructSequence_GetItem(o, 0);
+    if (!PyLong_Check(f)) { PyErr_SetString(PyExc_TypeError, "find_display: a Display's id is an int"); return -1; }
+    d->id = (uint32_t)PyLong_AsUnsignedLongMask(f);
+    if (PyErr_Occurred()) return -1;
+    if (vs_utf8_fit(PyStructSequence_GetItem(o, 1), d->name, sizeof d->name, "a Display's name") < 0) return -1;
+    if (vs_i32(PyStructSequence_GetItem(o, 2), &d->x, "a Display's x") < 0) return -1;
+    if (vs_i32(PyStructSequence_GetItem(o, 3), &d->y, "a Display's y") < 0) return -1;
+    if (vs_i32(PyStructSequence_GetItem(o, 4), &d->w, "a Display's w") < 0) return -1;
+    if (vs_i32(PyStructSequence_GetItem(o, 5), &d->h, "a Display's h") < 0) return -1;
+    switch (PyObject_IsTrue(PyStructSequence_GetItem(o, 6))) {
+    case -1: return -1;
+    case 1: d->primary = true; break;
+    default: break;
+    }
+    return vs_utf8_fit(PyStructSequence_GetItem(o, 8), d->x_display, sizeof d->x_display, "a Display's x_display");
+}
+
+static PyObject* m_find_display(PyObject* m, PyObject* args, PyObject* kw) {
+    static char* kwlist[] = { "name", "bounds", "displays", NULL };
+    PyObject *no = Py_None, *bo = Py_None, *lo = Py_None, *res = NULL;
+    const char* name = NULL;
+    char err[8192] = "";
+    int32_t b[4];
+    yscr_display_info out, *list = NULL;
+    Py_ssize_t n = 0, i, len;
+    int rc, k;
+    (void)m;
+    if (!PyArg_ParseTupleAndKeywords(args, kw, "|OO$O", kwlist, &no, &bo, &lo)) return NULL;
+    if (no != Py_None) {
+        /* any length: a name longer than the header's 63 bytes matches none, and the message says so */
+        if (!PyUnicode_Check(no)) { PyErr_SetString(PyExc_TypeError, "find_display: name is a str"); return NULL; }
+        if (!(name = PyUnicode_AsUTF8AndSize(no, &len))) return NULL;
+        if (strlen(name) != (size_t)len) { PyErr_SetString(VsArgumentError, "find_display: name has a NUL"); return NULL; }
+    }
+    if (bo != Py_None) {
+        if (!PySequence_Check(bo) || PyUnicode_Check(bo) || PySequence_Size(bo) != 4) {
+            if (!PyErr_Occurred()) PyErr_SetString(PyExc_TypeError, "find_display: bounds is (x, y, w, h), four ints");
+            return NULL;
+        }
+        for (k = 0; k < 4; k++) {
+            PyObject* v = PySequence_GetItem(bo, k);
+            int bad = !v || vs_i32(v, &b[k], "a bound") < 0;
+            Py_XDECREF(v);
+            if (bad) return NULL;
+        }
+    }
+    if (lo == Py_None) {
+        /* SDL's display list: the main thread on macOS, as displays() */
+        if (!m_thread()) return NULL;
+        Py_BEGIN_ALLOW_THREADS
+        rc = yscr_find_display(name, bo != Py_None ? b : NULL, &out, err, sizeof err);
+        Py_END_ALLOW_THREADS
+        if (rc < 0) { PyErr_SetString(vs_exc(rc), err[0] ? err : yscr_strerror(rc)); return NULL; }
+        return vs_display(&out);
+    }
+    if (!PyList_Check(lo) && !PyTuple_Check(lo)) {
+        PyErr_SetString(PyExc_TypeError, "find_display: displays is a list of Display (displays() gives one)");
+        return NULL;
+    }
+    n = PySequence_Size(lo);
+    if (n < 0) return NULL;
+    if (n > INT32_MAX) { PyErr_SetString(VsArgumentError, "find_display: too many displays"); return NULL; }
+    list = (yscr_display_info*)PyMem_Calloc((size_t)(n > 0 ? n : 1), sizeof *list);
+    if (!list) return PyErr_NoMemory();
+    for (i = 0; i < n; i++) {
+        PyObject* d = PySequence_GetItem(lo, i);
+        int bad = !d || vs_display_in(d, &list[i]) < 0;
+        Py_XDECREF(d);
+        if (bad) goto done;
+    }
+    rc = yscr_find_display_in(list, (int)n, name, bo != Py_None ? b : NULL, &out, err, sizeof err);
+    if (rc < 0) { PyErr_SetString(vs_exc(rc), err[0] ? err : yscr_strerror(rc)); goto done; }
+    /* *out is a copy of the one entry that matched: give the caller's object.
+     * Field by field: a struct copy need not copy the padding. */
+    for (i = 0; i < n; i++) {
+        const yscr_display_info* e = &list[i];
+        if (e->id == out.id && e->x == out.x && e->y == out.y && e->w == out.w && e->h == out.h &&
+            e->primary == out.primary && !strcmp(e->name, out.name) && !strcmp(e->x_display, out.x_display)) {
+            res = PySequence_GetItem(lo, i);
+            break;
+        }
+    }
+    if (!res && !PyErr_Occurred()) PyErr_SetString(VsError, "find_display: the match is not in the list");
+done:
+    PyMem_Free(list);
+    return res;
 }
 
 static PyObject* m_modes(PyObject* m, PyObject* args, PyObject* kw) {
@@ -1034,6 +1177,12 @@ static PyObject* m_shared(PyObject* m, PyObject* unused) {
 
 static PyMethodDef module_methods[] = {
     { "displays", m_displays, METH_NOARGS, "displays($module, /)\n--\n\nReturns list[Display]: the connected displays (call at setup: about 0.1 s)." },
+    { "find_display", (PyCFunction)(void (*)(void))m_find_display, METH_VARARGS | METH_KEYWORDS,
+      "find_display($module, /, name=None, bounds=None, *, displays=None)\n--\n\nReturns Display: the one display with "
+      "this name (exact) and these desktop bounds (x, y, w, h); give either or both (a rig profile's monitor: "
+      "find_display(**prof.monitor)). Raises ArgumentError, listing the displays, for none or several. On X11, several "
+      "matches with one on $DISPLAY's X screen give that one. displays: match in this list of Display instead (no "
+      "SDL call, no X screen step); the result is the list's own object." },
     { "modes", (PyCFunction)(void (*)(void))m_modes, METH_VARARGS | METH_KEYWORDS,
       "modes($module, /, display=0)\n--\n\nReturns list[Mode]: the fullscreen modes of a display, largest and fastest first." },
     { "mode_multiple", (PyCFunction)(void (*)(void))m_mode_multiple, METH_VARARGS | METH_KEYWORDS,

@@ -105,6 +105,10 @@ def test_window_screen_off_the_main_thread_is_refused():
             yscr.displays()
         except yscr.Error as e:
             out["displays"] = e
+        try:
+            yscr.find_display(name="x")
+        except yscr.Error as e:
+            out["find"] = e
 
     t = threading.Thread(target=run)
     t.start()
@@ -113,6 +117,7 @@ def test_window_screen_off_the_main_thread_is_refused():
     assert "main thread" in str(out["err"]) and "threading.Thread" in str(out["err"])
     assert out["sim"] is True
     assert "main thread" in str(out["displays"])
+    assert "main thread" in str(out["find"])
 
 
 def test_enum_classes():
@@ -312,6 +317,90 @@ def test_events_and_window_calls_without_a_window():
             s.cursor(True)
         with pytest.raises(yscr.NotImplementedError):
             s.grab(False)
+
+
+def display(id, name, x, y, w, h, primary=False, x_display=""):
+    mode = yscr.Mode((w, h, 60, 1, 60.0, 1 / 60, 16_666_667, 0, 1.0))
+    return yscr.Display((id, name, x, y, w, h, primary, mode, x_display))
+
+
+def test_display_fields():
+    d = display(3, "DELL U2412M", 1920, 0, 1920, 1200, x_display=":0.1")
+    assert len(d) == 9 and d.x_display == ":0.1" and d.desktop.w == 1920
+    assert yscr.Display.n_fields == 9
+
+
+def test_find_display_in_a_list():
+    # NAMING A DISPLAY (ysp/screen.h 0.23.0): every field given matches,
+    # and one display only; find_display_in(), with no SDL call.
+    a = display(1, "DELL U2412M", 0, 0, 1920, 1200, primary=True)
+    b = display(2, "DELL U2412M", 1920, 0, 1920, 1200)
+    c = display(3, "LG 27GN950", -2560, 0, 2560, 1440)
+    lst = [a, b, c]
+    assert yscr.find_display("LG 27GN950", displays=lst) is c
+    assert yscr.find_display(bounds=(1920, 0, 1920, 1200), displays=lst) is b
+    assert yscr.find_display("DELL U2412M", [0, 0, 1920, 1200], displays=tuple(lst)) is a
+    assert yscr.find_display(name="", bounds=(-2560, 0, 2560, 1440), displays=lst) is c   # "" is no name
+    # the profile's monitor as it comes from ysp.rigfile
+    assert yscr.find_display(**{"name": "DELL U2412M", "bounds": (1920, 0, 1920, 1200)}, displays=lst) is b
+    assert yscr.find_display(**{"name": "LG 27GN950", "bounds": None}, displays=lst) is c
+    with pytest.raises(yscr.ArgumentError, match="more than one display is named 'DELL U2412M'"):
+        yscr.find_display("DELL U2412M", displays=lst)
+    # a near match (the name at other bounds) is refused, with the displays listed
+    with pytest.raises(yscr.ArgumentError) as e:
+        yscr.find_display("LG 27GN950", (0, 0, 2560, 1440), displays=lst)
+    m = str(e.value)
+    assert m.startswith("ysp_screen: no display is named 'LG 27GN950' at 0,0 2560x1440")
+    assert "'DELL U2412M' at 0,0 1920x1200 (primary);" in m and "'LG 27GN950' at -2560,0 2560x1440;" in m
+    with pytest.raises(yscr.ArgumentError, match="by its name, its bounds or both"):
+        yscr.find_display(displays=lst)
+    with pytest.raises(yscr.ArgumentError, match="by its name, its bounds or both"):
+        yscr.find_display(name="", displays=lst)
+    with pytest.raises(yscr.ArgumentError, match="displays: none"):
+        yscr.find_display("DELL U2412M", displays=[])
+    with pytest.raises(yscr.ArgumentError):
+        yscr.find_display("x" * 300, displays=lst)   # longer than any name: matches none
+    # two X screens, one monitor model each, both at 0,0: x_display tells them apart in the message
+    x0 = display(5, "DELL P2419H", 0, 0, 1920, 1080, x_display=":0.0")
+    x1 = display(6, "DELL P2419H", 0, 0, 1920, 1080, x_display=":0.1")
+    with pytest.raises(yscr.ArgumentError) as e:
+        yscr.find_display(bounds=(0, 0, 1920, 1080), displays=[x0, x1])
+    assert "on :0.0;" in str(e.value) and "on :0.1;" in str(e.value)
+
+
+def test_find_display_refusals():
+    a = display(1, "A", 0, 0, 800, 600)
+    for bad in ((0, 0, 800), (0, 0, 800, 600, 1), "0000", 5):
+        with pytest.raises(TypeError):
+            yscr.find_display(bounds=bad, displays=[a])
+    for bad in ((0, 0, 800.0, 600), (0, 0, True, 600)):
+        with pytest.raises(TypeError):
+            yscr.find_display(bounds=bad, displays=[a])
+    with pytest.raises(yscr.ArgumentError, match="out of range"):
+        yscr.find_display(bounds=(0, 0, 2**31, 600), displays=[a])
+    with pytest.raises(TypeError):
+        yscr.find_display(name=b"A", displays=[a])
+    with pytest.raises(yscr.ArgumentError, match="NUL"):
+        yscr.find_display(name="A\0B", displays=[a])
+    with pytest.raises(TypeError):
+        yscr.find_display("A", displays=[(1, "A", 0, 0, 800, 600, False, None, "")])
+    with pytest.raises(TypeError):
+        yscr.find_display("A", displays=a)   # one Display, not a list
+    with pytest.raises(TypeError):
+        yscr.find_display("A", None, [a])    # displays is keyword-only
+    # a Display whose name does not fit the header's 63 bytes is refused, not cut
+    with pytest.raises(yscr.ArgumentError, match="name is 64 bytes"):
+        yscr.find_display("A", displays=[display(1, "n" * 64, 0, 0, 800, 600)])
+    with pytest.raises(TypeError):
+        yscr.find_display("A", displays=[display(1, "A", 0, 0, 800, 600, x_display=None)])
+
+
+def test_display_of_a_sim_screen():
+    # No window, so no display: None (yscr_get_display() gives zeroes).
+    with sim() as s:
+        assert s.display() is None
+    with pytest.raises(yscr.ClosedError):
+        s.display()
 
 
 def test_settle_sync_patch():

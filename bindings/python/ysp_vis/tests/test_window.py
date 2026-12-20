@@ -58,6 +58,17 @@ def test_window_frames_records_and_idle():
             # ysp/screen.h 0.12.0 and 0.15.0 (BACKENDS, METAL; INPUT)
             assert c["backend"] is yscr.Backend.METAL and "backend=metal" in line
             assert c["max_in_flight"] == 2 and c["margin_ns"] == 2000000 and c["os_input_stamps"] is True
+        # The display the window is on (ysp/screen.h 0.23.0): the describe
+        # line names it, and find_display() finds it again by name and bounds.
+        d = s.display()
+        assert d is not None and d.id > 0 and d.w > 0 and d.h > 0, d
+        assert "sdl_display='%s'(id=%d,%d,%d,%dx%d" % (d.name, d.id, d.x, d.y, d.w, d.h) in line, (d, line)
+        if d.x_display:
+            assert LINUX and ",x_display=%s)" % d.x_display in line, (d, line)
+        else:
+            assert ",x_display=" not in line, line
+        assert d.id in [x.id for x in yscr.displays()]
+        assert yscr.find_display(d.name, (d.x, d.y, d.w, d.h)).id == d.id
         s.title("ysp-vis test")
         s.cursor(True)
         s.grab(False)
