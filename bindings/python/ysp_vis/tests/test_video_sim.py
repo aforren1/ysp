@@ -771,6 +771,8 @@ def test_movie_dropped_during_a_frame_loop_returns_at_once(clips, period):
     # the whole loop (3.92 s of 4 s), and "drop, then stop" never ended
     # (b36e4658). The movie is parked and freed when the busy call ends.
     out = alone(FRAME_LOOP % (period, clips["s30"], "") + (
+        "from ysp import _vis\n"
+        "c0 = _vis._park_counts()\n"
         "t0 = time.perf_counter()\n"
         "box.clear()\n"
         "dt = time.perf_counter() - t0\n"
@@ -778,26 +780,92 @@ def test_movie_dropped_during_a_frame_loop_returns_at_once(clips, period):
         "pins = tl.pins\n"            # freed by the loop's next busy call
         "stop = True\n"
         "t.join(10)\n"
-        "print(dt, pins, t.is_alive())\n"
+        "c = [a - b for a, b in zip(_vis._park_counts(), c0)]\n"
+        "print(dt, pins, t.is_alive(), *c)\n"
         "s.close()\n"))
-    dt, pins, alive = out.split()
+    dt, pins, alive, parked, freed, idle = out.split()
     assert float(dt) < 0.05 and pins == "0" and alive == "False", out
+    assert parked == freed and idle == "0", out
 
 
-def test_gfx_dropped_during_a_frame_loop_returns_at_once(clips):
-    out = alone(FRAME_LOOP % (1 / 60, clips["s30"], "") + (
+def test_gfx_dropped_during_a_frame_loop_returns_at_once():
+    # A Gfx with no movie (a parked movie's node keeps its gfx, which then
+    # goes inside the frees, not in a dealloc during the loop). 5 rounds:
+    # the loop is busy almost all the time, but a drop can fall between
+    # its calls, and then the gfx is freed at once.
+    out = alone(
+        "import threading, time, ysp.screen as yscr, ysp.gfx as ygfx\n"
+        "from ysp import _vis\n"
+        "c0 = _vis._park_counts()\n"
+        "dts = []\n"
+        "for _ in range(5):\n"
+        "    s = yscr.Screen(backend=yscr.Backend.SIM, sim_period=1 / 60)\n"
+        "    gb = [ygfx.Gfx(s)]\n"
+        "    stop = False\n"
+        "    def loop():\n"
+        "        while not stop:\n"
+        "            s.begin()\n"
+        "            s.flip()\n"
+        "    t = threading.Thread(target=loop)\n"
+        "    t.start()\n"
+        "    time.sleep(0.1)\n"
+        "    t0 = time.perf_counter()\n"
+        "    gb.clear()\n"
+        "    dts.append(time.perf_counter() - t0)\n"
+        "    time.sleep(0.05)\n"
+        "    stop = True\n"
+        "    t.join(10)\n"
+        "    assert not t.is_alive()\n"
+        "    s.close()\n"
+        "c = [a - b for a, b in zip(_vis._park_counts(), c0)]\n"
+        "print(max(dts), *c)\n")
+    dt, parked, freed, idle = out.split()
+    assert float(dt) < 0.05, out
+    assert 1 <= int(parked) <= 5 and parked == freed and idle == "0", out
+
+
+def test_screen_stays_busy_while_the_drop_is_freed(clips):
+    # The frame thread frees what was dropped after its call. A movie's
+    # unpin can run Python that gives up the GIL (here a finalizer that
+    # sleeps). With busy cleared first, another thread's call started then
+    # and walked the gfx's movies while they were freed (a review of
+    # 41a8b983). Busy now stays set until the frees end: that call raises.
+    code = (
+        "import threading, time, ysp.screen as yscr, ysp.gfx as ygfx, ysp.video as yvid, ysp.timeline as ytl\n"
+        "inside, seen = threading.Event(), []\n"
+        "class Probe:\n"
+        "    x = 0.0\n"
+        "    def __del__(self):\n"
+        "        seen.append(threading.current_thread() is t)\n"
+        "        inside.set()\n"
+        "        time.sleep(0.3)\n"
+        "s = yscr.Screen(backend=yscr.Backend.SIM, sim_period=1 / 60)\n"
+        "g = ygfx.Gfx(s)\n"
+        "tl = ytl.Timeline(['x'])\n"
+        "tl.bind(Probe(), 'x', 'x')\n"
+        "box = [yvid.Movie(g, %r, timeline=tl, base=1, inline_decode=True), yvid.Movie(g, %r, inline_decode=True)]\n"
+        "del tl\n"
+        "stop = False\n"
+        "def loop():\n"
+        "    while not stop:\n"
+        "        s.begin()\n"
+        "        s.flip()\n"
+        "t = threading.Thread(target=loop)\n"
+        "t.start()\n"
+        "time.sleep(0.2)\n"
         "box.clear()\n"
-        "gb = [g]\n"
-        "del g\n"
-        "t0 = time.perf_counter()\n"
-        "gb.clear()\n"
-        "dt = time.perf_counter() - t0\n"
+        "assert inside.wait(5)\n"
+        "try:\n"
+        "    s.wait_flip()\n"
+        "    got = 'ran'\n"
+        "except yscr.BusyError:\n"
+        "    got = 'busy'\n"
         "stop = True\n"
         "t.join(10)\n"
-        "print(dt, t.is_alive())\n"
-        "s.close()\n"))
-    dt, alive = out.split()
-    assert float(dt) < 0.05 and alive == "False", out
+        "print(seen, got, t.is_alive())\n"
+        "s.close()\n" % (clips["s30"], clips["s30"]))
+    out = alone(code)
+    assert out.split() == ["[True]", "busy", "False"], out
 
 
 @pytest.mark.skipif(not hasattr(os, "fork") or sys.platform == "darwin", reason="POSIX fork; macOS: Cocoa in a forked child")

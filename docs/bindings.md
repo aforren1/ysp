@@ -774,12 +774,21 @@ sends a message to cannot answer during that wait. Close screens while
 no such push or GUI call is pending, or accept the stall.
 
 The close takes the lock first, with the GIL released, then takes the
-GIL: every holder of both takes them in that order. A `Gfx` or `Movie`
-freed while another thread is in a call on its screen without the GIL
-(`begin()`, `flip()`, `wait_flip()`, a close's wait for the lock) is
-parked on the screen, with the references it needs, and the dealloc
-returns at once. The busy call frees it when it ends, with the GIL. A
-dealloc that waited for that call instead (b36e4658) waited out the
+GIL: every holder of both takes them in that order. A screen is busy
+while one of its calls runs without the GIL: the `Screen()`, `Gfx()` and
+`Movie()` opens, `begin()`, `flip()`, `flip_at()`, `wait_flip()`,
+`title()`, `cursor()`, `grab()` and a close's wait for the lock. A `Gfx`
+or `Movie` freed during such a call on another thread is parked on the
+screen, with the references it needs, and the dealloc returns at once.
+The busy call frees it when it ends, with the GIL, and the screen stays
+busy until those frees end. A movie's frees can run Python that gives up
+the GIL (an `Audio`'s close); with busy cleared first, another thread's
+call could start and walk the gfx's movies while they were freed (9
+frees during another thread's call in 15 s, in a review of 41a8b983;
+`test_screen_stays_busy_while_the_drop_is_freed`). So a call on the
+screen from a finalizer that those frees run, or from another thread
+meanwhile, raises `BusyError`, on a closing screen too (not
+`ClosedError`). A dealloc that waited for that call instead (b36e4658) waited out the
 frame loop: a frame loop gives up the GIL only while it is busy, so a
 `Movie` dropped during a 4 s loop returned after 3.92 s, and "drop, then
 stop the loop" never ended. Now the drop takes 0.002 ms median, 0.008 ms
@@ -791,6 +800,23 @@ is parked on it. In a forked child, a screen that a parent's thread was
 in a call on stays busy, and what is parked on it leaks
 (`test_movie_dropped_in_a_forked_child`: 10 of 10 children hung until
 their alarm with the wait, 10 of 10 ended with the parking).
+
+The free's cost moves to the frame thread. A 1920 x 1080 QOI movie with
+a decode thread, playing, dropped on another thread during a 1/60 s SIM
+frame loop made the `begin()` that freed it return 1.88 to 4.16 ms later
+(median 2.7 ms, 10 drops; Linux desktop, i5-14500), mostly the decode
+thread's join. That is more than a 2 ms frame budget and about a quarter
+of a 60 Hz frame. `Movie.close()` from another thread raises
+`BusyError` during the loop, and `ysp/video.h` has no call that stops
+the decode thread apart from `yvid_close()`, so the binding cannot start
+the join on the dropping thread. Close or drop movies on the frame
+thread, between trials.
+
+Known limit (from before 0.23.0.1): a `Stim`, `Texture`, `Text`, `Font`,
+or a `Gfx` or `Movie` that is not parked, freed on a thread where the
+screen's GL context is not current, calls GL with no current context.
+With glvnd those calls do nothing and the GL objects leak. Free them on
+the frame thread.
 
 A daemon thread in `Screen.close()` when the interpreter finalizes is
 stopped by CPython where it asks for the GIL, which can be with the lock
@@ -838,10 +864,10 @@ refused.
 
 A ThreadSanitizer build of the extension (gcc 12, `setarch -R`, CPython
 not instrumented) ran the threaded window tests and the SIM close, race,
-fork and frame-loop drop tests (16 tests): no race in the binding's code.
+fork, frame-loop drop and busy-drain tests (17 tests): no race in the binding's code.
 All reports had their racing access in Mesa's radeonsi driver (called
 from `Gfx()`, `flip()` and `close()`); with that driver suppressed, no
-report. An AddressSanitizer build ran the SIM tests (105 passed, 19
+report. An AddressSanitizer build ran the SIM tests (106 passed, 19
 skipped): no report.
 
 SDL numbers the displays anew at each start of its video, and the header
@@ -856,7 +882,7 @@ installed; DISPLAY `:0.0`):
 
 | Run | Result |
 |---|---|
-| ysp-vis Python tests, with `YSP_VIS_WINDOW=1` | 121 passed, 3 skipped (2 macOS only, 1 needs `YSP_VIS_AUDIO=1`); 105 passed, 19 skipped without it. The window's `display()` is the describe line's `sdl_display=` (`x_display` `:0.0`), and `find_display()` finds it by name and bounds |
+| ysp-vis Python tests, with `YSP_VIS_WINDOW=1` | 122 passed, 3 skipped (2 macOS only, 1 needs `YSP_VIS_AUDIO=1`); 106 passed, 19 skipped without it. The window's `display()` is the describe line's `sdl_display=` (`x_display` `:0.0`), and `find_display()` finds it by name and bounds |
 | `tools/ci_python.py stubs ysp_vis` | `gen_stubs.py --check` and stubtest clean |
 | Octave MEX: `test_mex_rigfile`, `test_mex_device`, `test_mex_audio` | 116, 136 and 135 checks pass |
 | Octave MEX: `test_mex_vis`, `test_mex_vis_gfx`, `test_mex_video`, `test_mex_vis_text`, `test_mex_share` | 128, 133, 84, 57 and 26 checks pass |

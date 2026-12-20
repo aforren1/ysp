@@ -595,24 +595,29 @@ static void vs_refuse_elsewhere(unsigned long owner, const char* what) {
 }
 
 /* A Gfx or Movie freed while another thread is in a call on its screen
- * without the GIL (busy: begin(), flip(), wait_flip(), a close's lock
- * wait): that call may be using it (a flip walks the gfx's movies), and a
- * dealloc cannot refuse or wait (a frame loop gives up the GIL only while
- * busy, so a waiter waited out the whole loop: 3.92 s of a 4 s run). The
- * C object and the references it needs are parked on the screen and the
- * dealloc returns; the busy call frees them in sc_idle(), with the GIL.
- * A parked node holds a reference to the screen (the gfx's) or to the
- * gfx (the movie's), so the screen outlives its parked objects and is
- * not freed before sc_idle() runs. Each object is parked once and freed
- * once, by whoever detaches the list. In a forked child whose busy
- * thread was another of the parent's, busy stays set: the parked
- * objects leak, as nothing can say when that call ended. */
+ * without the GIL (busy: Screen(), Gfx() and Movie() opens, begin(),
+ * flip(), flip_at(), wait_flip(), title(), cursor(), grab(), a close's
+ * lock wait): that call may be using it (a flip walks the gfx's movies),
+ * and a dealloc cannot refuse or wait (a frame loop gives up the GIL only
+ * while busy, so a waiter waited out the whole loop: 3.92 s of a 4 s
+ * run). The C object and the references it needs are parked on the
+ * screen and the dealloc returns; the busy call frees them in sc_idle(),
+ * with the GIL. A parked node holds a reference to the screen (the
+ * gfx's) or to the gfx (the movie's), so the screen outlives its parked
+ * objects. Each object is parked once and freed once, by whoever
+ * detaches the list. In a forked child whose busy thread was another of
+ * the parent's, busy stays set: the parked objects leak, as nothing can
+ * say when that call ended. */
 typedef struct vs_park {
     int kind;                 /* 0: a yv_gfx, 1: a yv_movie */
     void* c;
     PyObject* ref[5];         /* gfx: the screen; movie: keep[0..3], the gfx */
     struct vs_park* next;
 } vs_park;
+
+/* For the tests (_vis._park_counts()): objects parked, freed, and freed
+ * while the screen was not busy (0 unless sc_idle() regresses). */
+static Py_ssize_t vs_n_parked, vs_n_unparked, vs_n_unparked_idle;
 
 /* 1 when parked; 0 out of memory (the caller then leaks c and the refs). */
 static int vs_park_add(ScreenObject* s, int kind, void* c, PyObject* const* ref, int n_ref) {
@@ -624,12 +629,13 @@ static int vs_park_add(ScreenObject* s, int kind, void* c, PyObject* const* ref,
     for (k = 0; k < n_ref && k < 5; k++) p->ref[k] = ref[k];
     p->next = s->parked;
     s->parked = p;
+    vs_n_parked++;
     return 1;
 }
 
 /* Frees what was parked: the movies first (they close on their gfx),
  * then the gfx. The list is taken off s first: the frees can run Python
- * (pins, finalizers), and s may go with the last reference here. */
+ * (pins, finalizers) that parks more. */
 static void vs_free_parked(ScreenObject* s) {
     vs_park* list = s->parked;
     vs_park* p;
@@ -638,11 +644,10 @@ static void vs_free_parked(ScreenObject* s) {
     for (pass = 1; pass >= 0; pass--)
         for (p = list; p; p = p->next) {
             if (p->kind != pass) continue;
+            vs_n_unparked++;
+            if (!s->busy) vs_n_unparked_idle++;
             if (pass == 1) {
-                yv_movie* mv = (yv_movie*)p->c;
-                if (mv->open) yv_movie_close_c(mv);
-                yv_movie_unpin(mv);
-                yv_movie_free(mv);
+                yv_movie_free((yv_movie*)p->c);   /* closes, unpins, frees */
             } else {
                 yv_gfx* g = (yv_gfx*)p->c;
                 /* off the screen's thread on macOS: its GL objects stay
@@ -661,11 +666,16 @@ static void vs_free_parked(ScreenObject* s) {
     }
 }
 
-/* The end of a call that ran without the GIL: busy off, then what other
- * threads freed meanwhile. */
+/* The end of a call that ran without the GIL: what other threads freed
+ * meanwhile, then busy off. Busy stays set through the frees: a movie's
+ * unpin can run Python that gives up the GIL (an Audio's close), and with
+ * busy off another thread's begin(), flip() or open walked the gfx's
+ * movies while this one freed them (a review saw 9 such frees in 15 s).
+ * A call on the screen from a finalizer here raises BusyError. The caller
+ * holds a reference to s. */
 static void sc_idle(ScreenObject* s) {
+    while (s->parked) vs_free_parked(s);
     s->busy = 0;
-    if (s->parked) vs_free_parked(s);
 }
 
 /* Closes the screen with the GIL held, so no other thread frees its Gfx,
@@ -1478,6 +1488,11 @@ static PyObject* m_shared(PyObject* m, PyObject* unused) {
                          ygfx_version(), "video", yvid_version(), "module_dir", yv_module_dir());
 }
 
+static PyObject* m_park_counts(PyObject* m, PyObject* unused) {
+    (void)m; (void)unused;
+    return Py_BuildValue("(nnn)", vs_n_parked, vs_n_unparked, vs_n_unparked_idle);
+}
+
 static PyMethodDef module_methods[] = {
     { "displays", m_displays, METH_NOARGS, "displays($module, /)\n--\n\nReturns list[Display]: the connected displays (call at setup: about 0.1 s)." },
     { "find_display", (PyCFunction)(void (*)(void))m_find_display, METH_VARARGS | METH_KEYWORDS,
@@ -1497,6 +1512,7 @@ static PyMethodDef module_methods[] = {
     { "now_ns", m_now_ns, METH_NOARGS, "now_ns($module, /)\n--\n\nReturns int: the same, exact ns." },
     { "options", m_options, METH_NOARGS, "options($module, /)\n--\n\nReturns dict: Screen()'s keyword options and what each does." },
     { "_close_all", m_close_all, METH_NOARGS, "Closes every open Screen (atexit)." },
+    { "_park_counts", m_park_counts, METH_NOARGS, "For the tests: (parked, freed, freed while not busy), Gfx and Movie objects freed during a call on their screen." },
     { "_shared", m_shared, METH_NOARGS, "The versions of the shared tables and of the headers compiled here." },
     VV_MODULE_METHODS
     { NULL, NULL, 0, NULL }
