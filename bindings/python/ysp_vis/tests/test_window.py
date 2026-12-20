@@ -232,3 +232,89 @@ def test_textures_from_views_draw_the_same():
             b = g.image(g.texture(np.ascontiguousarray(v)))
             got = scene(s, g, lambda: g.draw(a))
             assert got != empty and got == scene(s, g, lambda: g.draw(b))
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="macOS: the display lists run on the main thread only")
+def test_display_lists_from_threads():
+    # SDL's video runs on one thread at a time: the display lists take the
+    # binding's lock (0.23.0.1). Before it, 4 threads x 5 calls gave 0
+    # displays 15 times on Linux X11.
+    # SDL numbers the displays anew at each start of its video, and the
+    # header maps an old id through its last 16 listed displays only, so
+    # the threads compare places and use the primary display (0) for modes.
+    want = yscr.displays()
+    assert want
+    d0 = want[0]
+    n_modes = len(yscr.modes(0))
+    assert n_modes > 0
+    out = collections.Counter()
+
+    def run():
+        for _ in range(5):
+            out["displays", len(yscr.displays())] += 1
+            try:
+                d = yscr.find_display(d0.name, (d0.x, d0.y, d0.w, d0.h))
+                out["find", (d.name, d.x, d.y, d.w, d.h)] += 1
+            except yscr.ArgumentError as e:   # two of one model at one place on two X screens: not this machine
+                out["find", str(e)] += 1
+            out["modes", len(yscr.modes(0))] += 1
+
+    ts = [threading.Thread(target=run) for _ in range(4)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    place = (d0.name, d0.x, d0.y, d0.w, d0.h)
+    assert out == {("displays", len(want)): 20, ("find", place): 20, ("modes", n_modes): 20}, out
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="macOS: the display lists run on the main thread only")
+def test_find_display_while_another_thread_opens_a_screen():
+    # The main thread opens a window while a thread calls find_display().
+    # A call during the open waits for it (the lock). Once the window is
+    # open, a call from the other thread is refused where the frame loop
+    # owns SDL's video (no window thread: Linux X11, macOS), and runs where
+    # the window thread does (Windows).
+    d0 = yscr.displays()[0]
+    place = (d0.name, d0.x, d0.y, d0.w, d0.h)
+    stop = threading.Event()
+    res = []
+
+    def run():
+        while not stop.is_set():
+            t0 = time.monotonic()
+            try:
+                d = yscr.find_display(d0.name, (d0.x, d0.y, d0.w, d0.h))
+                r = (d.name, d.x, d.y, d.w, d.h)
+            except yscr.Error as e:
+                r = str(e)
+            res.append((t0, time.monotonic(), r))
+            time.sleep(0.05)
+
+    t = threading.Thread(target=run)
+    t.start()
+    time.sleep(0.2)
+    t_open = time.monotonic()
+    s = yscr.Screen(windowed=True, size=(640, 360))
+    t_opened = time.monotonic()
+    with s, ygfx.Gfx(s, background=0.25) as g:
+        frames(s, g, 30, (1.0, 1.0, 1.0))
+        time.sleep(0.3)
+        c = s.caps()
+        stop.set()
+        t.join()
+        s.wait_flip()
+        assert len(s.records()) == 30
+    refused = [r for _, _, r in res if isinstance(r, str)]
+    assert all(r == place or "open on another thread" in r for _, _, r in res), res
+    assert any(r == place for a, _, r in res if a < t_open), res               # before the open
+    after = [r for a, _, r in res if a > t_opened]
+    assert after, res
+    if LINUX or sys.platform == "darwin":
+        assert all(isinstance(r, str) for r in after), res
+    # a call that began during the open (2.5 s settling) waited for it
+    during = [(a, b) for a, b, _ in res if t_open < a < t_opened]
+    assert any(b >= t_opened - 0.1 for _, b in during), (during, t_open, t_opened)
+    assert all(b >= t_opened - 0.1 for a, b in during if t_open + 0.1 < a < t_opened - 0.1), (during, t_open, t_opened)
+    print("backend", c["backend"], "calls", len(res), "refused", len(refused), "during the open", len(during),
+          "open s %.3f" % (t_opened - t_open), "longest wait s %.3f" % max(b - a for a, b in during))

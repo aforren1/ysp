@@ -55,6 +55,8 @@ function test_mex_vis_window()
         check(any([all_d.id] == d.id) && isfield(all_d, 'x_display'), 'displays: the window''s display, x_display');
         fd = ysp_screen('find_display', d.name, [d.x d.y d.w d.h]);
         check(fd.id == d.id, 'find_display: the window''s display by name and bounds');
+        fd = ysp_screen('find_display', d.name, [d.x d.y d.w d.h], []);
+        check(fd.id == d.id, 'find_display: a list of [] is no list');
         granted = ~isempty(strfind(line, 'foreground=granted'));
         ysp_screen('title', h, 'ysp-vis MEX test');
         ysp_screen('cursor', h, true);

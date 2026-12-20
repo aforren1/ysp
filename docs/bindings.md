@@ -718,17 +718,44 @@ A PsychoPy program finds the display with
 `ysp_rigfile('info', p).monitor`. Both give the display's `id`, which
 `Screen(display=...)` and `ysp_screen('open', 'display', ...)` take.
 
+`Screen.display()` is `None`, and MEX `'display'` a 1 x 0 struct, on the
+simulated backend and when SDL (or, on GLX_OML, the X lookup) does not
+say which display the window is on.
+
+`Display` stays an 8-item tuple: `x_display` is an attribute only
+(`n_in_sequence` 8), so code that unpacks the 8 names of 0.23.0 runs on
+0.23.0.1. `tools/gen_stubs.py` types the fields past the tuple as
+properties.
+
+SDL's video runs on one thread at a time. In Python, `displays()`,
+`modes()`, `mode_multiple()` and `find_display()` release the GIL, so
+before 0.23.0.1 two threads could start and stop SDL's video at once: 4
+threads x 5 calls of `displays()` gave 0 displays 15 times on Linux X11.
+A lock in the extension now serializes these calls and the open and
+close of a screen. While a window screen is open without a window thread
+(Linux X11 and macOS), its frame loop runs SDL's video on its own
+thread, so a call from another thread raises `Error` and names the
+thread to call from. Windows routes the calls to its window thread. In
+the test, a call made during a 2.52 s open waited 2.47 s for it, and 16
+of 16 calls after the open were refused.
+
+SDL numbers the displays anew at each start of its video, and the header
+maps an old id through the last 16 displays that it listed. On the
+2-display Linux desktop, `modes(id)` with an id from a `displays()` list
+raised `ArgumentError` after 8 more lists, and worked after 7. Take the
+id from the last list, or use `find_display()`.
+
 What ran, on 2026-12-20, on the Linux desktop (Debian 12, gcc 12.2,
 CPython 3.12.14, Octave 7.3.0 with `octave-dev` unpacked, not
 installed; DISPLAY `:0.0`):
 
 | Run | Result |
 |---|---|
-| ysp-vis Python tests, with `YSP_VIS_WINDOW=1` | 105 passed, 3 skipped (2 macOS only, 1 needs `YSP_VIS_AUDIO=1`); 92 passed, 16 skipped without it. The window's `display()` is the describe line's `sdl_display=` (`x_display` `:0.0`), and `find_display()` finds it by name and bounds |
+| ysp-vis Python tests, with `YSP_VIS_WINDOW=1` | 108 passed, 3 skipped (2 macOS only, 1 needs `YSP_VIS_AUDIO=1`); 93 passed, 18 skipped without it. The window's `display()` is the describe line's `sdl_display=` (`x_display` `:0.0`), and `find_display()` finds it by name and bounds |
 | `tools/ci_python.py stubs ysp_vis` | `gen_stubs.py --check` and stubtest clean |
-| Octave MEX: `test_mex_rigfile`, `test_mex_device`, `test_mex_audio` | 108, 136 and 135 checks pass |
-| Octave MEX: `test_mex_vis`, `test_mex_vis_gfx`, `test_mex_video`, `test_mex_vis_text`, `test_mex_share` | 122, 133, 84, 57 and 26 checks pass |
-| Octave MEX: `test_mex_vis_window` | 22 checks pass |
+| Octave MEX: `test_mex_rigfile`, `test_mex_device`, `test_mex_audio` | 116, 136 and 135 checks pass |
+| Octave MEX: `test_mex_vis`, `test_mex_vis_gfx`, `test_mex_video`, `test_mex_vis_text`, `test_mex_share` | 128, 133, 84, 57 and 26 checks pass |
+| Octave MEX: `test_mex_vis_window` | 23 checks pass |
 
 MATLAB was not run (license error 5201 on this machine). `ysp_rigfile.c`, `ysp_audio.c`
 and `ysp_vis.c` compile with no warning under `gcc -Wall -Wextra

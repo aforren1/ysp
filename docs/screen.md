@@ -4690,7 +4690,9 @@ to a C hook that starts the gfx while the screen settles (the open option
 `_in`; MEX `'find_display'`, its fourth argument), `yscr_get_display()`
 is `Screen.display()` (MEX `'display'`), and `yscr_display_info.x_display`
 is a `Display`'s `x_display` (`ysp-vis` 0.23.0.1, MEX 2.1.0;
-[bindings.md](bindings.md#the-rigs-sound-device-and-display)).
+[bindings.md](bindings.md#the-rigs-sound-device-and-display)). An id of 0
+(SIM, or a window whose display SDL or the GLX_OML X lookup did not give)
+is `None` in Python and a 1 x 0 struct in MEX.
 
 Enums (`ysp-vis` 0.21.0.2, MEX 2.0.0, 2026-12-14): one spelling each
 ([bindings.md](bindings.md#one-way-enums)). Python takes and gives the

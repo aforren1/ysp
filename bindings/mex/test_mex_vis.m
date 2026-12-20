@@ -171,6 +171,26 @@ function test_mex_vis()
     expect_error('ysp_screen:arg', @() ysp_screen('find_display', 'x', [0 0 0.5 1], L));
     expect_error('ysp_screen:arg', @() ysp_screen('find_display', 'x', [], struct('name', 'x')));    % no bounds
     expect_error('ysp_screen:usage', @() ysp_screen('find_display', 'x'));
+    expect_error('ysp_screen:arg', @() ysp_screen('find_display', 'x', [0 0; 1920 1200], L));   % 1x4 only
+    expect_error('ysp_screen:arg', @() ysp_screen('find_display', 'x', [0; 0; 1920; 1200], L));
+    expect_error('ysp_screen:arg', @() ysp_screen('find_display', ['DELL U2412M' char(0) 'x'], [], L));   % C would cut it
+    B = L;
+    B(2).name = ['DELL U2412M' char(0) 'x'];
+    expect_error('ysp_screen:arg', @() ysp_screen('find_display', 'LG 27GN950', [], B));
+    B = L;
+    B(2).id = 1.5;
+    expect_error('ysp_screen:arg', @() ysp_screen('find_display', 'LG 27GN950', [], B));
+    % the message lists every display, past 1024 bytes
+    W = struct('id', num2cell(1:40), 'name', arrayfun(@(k) sprintf('%s %02d', repmat('M', 1, 50), k), 1:40, 'UniformOutput', false), ...
+               'x', num2cell(1920 * (0:39)), 'y', 0, 'w', 1920, 'h', 1080, 'primary', false, 'x_display', '');
+    m = '';
+    try
+        ysp_screen('find_display', 'nothing', [], W);
+    catch e
+        m = e.message;
+    end
+    check(numel(m) > 2400 && ~isempty(strfind(m, [repmat('M', 1, 50) ' 40'' at 74880,0'])), ...
+          'find_display: a long message whole (%d bytes)', numel(m)); %#ok<STREMP>
     m = '';
     try
         ysp_screen('find_display', 'LG 27GN950', [0 0 2560 1440], L);

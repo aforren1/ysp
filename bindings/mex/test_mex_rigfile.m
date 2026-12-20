@@ -280,6 +280,10 @@ function test_mex_rigfile()
     expect_error('ysp_rigfile:arg', @() ysp_rigfile('set_monitor', op, '', []));
     expect_error('ysp_rigfile:arg', @() ysp_rigfile('set_monitor', op, 'x', [0 0 1920]));
     expect_error('ysp_rigfile:arg', @() ysp_rigfile('set_monitor', op, 'x', [0 0 1920.5 1080]));
+    expect_error('ysp_rigfile:arg', @() ysp_rigfile('set_monitor', op, 'x', [0 0; 1920 1080]));   % 1x4 only
+    expect_error('ysp_rigfile:arg', @() ysp_rigfile('set_monitor', op, 'x', [0; 0; 1920; 1080]));
+    expect_error('ysp_rigfile:arg', @() ysp_rigfile('set_monitor', op, ['DELL' char(0) 'x'], []));   % C would cut it
+    expect_error('ysp_rigfile:arg', @() ysp_rigfile('set_audio', op, ['ALC' char(0) 'x']));
     expect_error('ysp_rigfile:arg', @() ysp_rigfile('set_audio', op, ''));
     expect_error('ysp_rigfile:arg', @() ysp_rigfile('set_audio', op, repmat('d', 1, 256)));
     expect_error('ysp_rigfile:usage', @() ysp_rigfile('set_monitor', op, 'x'));
@@ -306,13 +310,26 @@ function test_mex_rigfile()
     cmds = {};
     for i = 1:numel(tok), cmds = [cmds, choices(tok{i}{1})]; end %#ok<AGROW>
     check(numel(cmds) == 25 && numel(unique(cmds)) == numel(cmds), 'signatures: %d commands', numel(cmds));
+    % each command with a profile, so a command the MEX lacks gets past
+    % the argument count to 'unknown command'; 'save' would write the
+    % user's profile
     for i = 1:numel(cmds)
+        if strcmp(cmds{i}, 'save'), continue; end
+        pp = ysp_rigfile('new');
+        m = '';
         try
-            ysp_rigfile(cmds{i});
+            ysp_rigfile(cmds{i}, pp);
         catch e
-            check(isempty(strfind(e.message, 'unknown command')), 'signatures: %s is a command', cmds{i}); %#ok<STREMP>
+            m = e.message;
         end
+        check(isempty(strfind(m, 'unknown command')), 'signatures: %s is a command', cmds{i}); %#ok<STREMP>
+        if ~strcmp(cmds{i}, 'close'), ysp_rigfile('close', pp); end
     end
+    pp = ysp_rigfile('new');
+    m = '';
+    try, ysp_rigfile('nosuch', pp); catch e, m = e.message; end
+    ysp_rigfile('close', pp);
+    check(~isempty(strfind(m, 'unknown command')), 'signatures: the loop can see an unknown command (%s)', m); %#ok<STREMP>
     fam = regexp(ent, '"name": "family",\s*"kind": "required",\s*"type": \[\s*"char",\s*"choices=\{([^}]*)\}"', ...
                  'tokens', 'once');
     pp = ysp_rigfile('new');

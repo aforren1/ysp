@@ -74,6 +74,19 @@
 
 static void rm_destroy(void* p) { free(p); }
 
+/* A string with no char(0): mxArrayToString stops at the first, so the
+ * profile would keep a name the caller did not give. */
+static char* rm_string(const mxArray* a, const char* what) {
+    const mxChar* c;
+    size_t i, n;
+    if (!mxIsChar(a)) pm_err("arg", "%s must be a string", what);
+    c = mxGetChars(a);
+    n = mxGetNumberOfElements(a);
+    for (i = 0; c && i < n; i++)
+        if (!c[i]) pm_err("arg", "%s: char(0) is refused", what);
+    return mxArrayToString(a);
+}
+
 static void rm_fail(int rc, const char* msg) {
     const char* id = rc != YRIG_OK ? ysp_enum_name(&yrb_err, rc) : NULL;
     pm_err(id ? id : "arg", "%s", msg && msg[0] ? msg : "ysp_rig: error");
@@ -740,7 +753,7 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
     if (strcmp(cmd, "set_audio") == 0) {
         char* dev;
         pm_nargs(nrhs, 3, "ysp_rigfile('set_audio', p, device)");
-        dev = pm_string(prhs[2], "device");
+        dev = rm_string(prhs[2], "set_audio: device");
         /* "" would clear it in C; 'clear_audio' says so */
         if (!dev[0]) pm_err("arg", "set_audio: the rig profile: audio.device: must be 1 to 255 bytes ('clear_audio' removes it)");
         rc = yrig_set_audio(p, dev, err, sizeof err);
@@ -754,11 +767,12 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         bool has_b = false;
         int k;
         pm_nargs(nrhs, 4, "ysp_rigfile('set_monitor', p, name, [x y w h])");
-        if (!mxIsEmpty(prhs[2])) name = pm_string(prhs[2], "name");
+        if (!mxIsEmpty(prhs[2])) name = rm_string(prhs[2], "set_monitor: name");
         if (!mxIsEmpty(prhs[3])) {
             const double* bp;
-            if (!mxIsDouble(prhs[3]) || mxIsComplex(prhs[3]) || mxGetNumberOfElements(prhs[3]) != 4)
-                pm_err("arg", "set_monitor: bounds is [x y w h] or []");
+            if (!mxIsDouble(prhs[3]) || mxIsComplex(prhs[3]) || mxGetNumberOfDimensions(prhs[3]) != 2 ||
+                mxGetM(prhs[3]) != 1 || mxGetN(prhs[3]) != 4)
+                pm_err("arg", "set_monitor: bounds is [x y w h] (1x4 double) or []");
             bp = mxGetPr(prhs[3]);
             /* the file's range is the reader's; this keeps the value in an int32 first */
             for (k = 0; k < 4; k++) {

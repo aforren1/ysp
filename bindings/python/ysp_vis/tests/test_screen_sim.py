@@ -325,9 +325,17 @@ def display(id, name, x, y, w, h, primary=False, x_display=""):
 
 
 def test_display_fields():
+    # x_display is an attribute, not a tuple item (0.23.0.1): unpacking the
+    # 8 items of 0.23.0 keeps working
     d = display(3, "DELL U2412M", 1920, 0, 1920, 1200, x_display=":0.1")
-    assert len(d) == 9 and d.x_display == ":0.1" and d.desktop.w == 1920
-    assert yscr.Display.n_fields == 9
+    assert len(d) == 8 and d.x_display == ":0.1" and d.desktop.w == 1920
+    id, name, x, y, w, h, primary, desktop = d
+    assert (id, name, w, primary) == (3, "DELL U2412M", 1920, False)
+    assert yscr.Display.n_fields == 9 and yscr.Display.n_sequence_fields == 8
+    assert yscr.Display.__match_args__ == ("id", "name", "x", "y", "w", "h", "primary", "desktop")
+    e = yscr.Display(tuple(d))   # 8 items: x_display left out
+    assert e.x_display is None
+    assert yscr.find_display("DELL U2412M", displays=[e]) is e
 
 
 def test_find_display_in_a_list():
@@ -370,7 +378,7 @@ def test_find_display_in_a_list():
 
 def test_find_display_refusals():
     a = display(1, "A", 0, 0, 800, 600)
-    for bad in ((0, 0, 800), (0, 0, 800, 600, 1), "0000", 5):
+    for bad in ((0, 0, 800), (0, 0, 800, 600, 1), "0000", b"\0\0\0\0", bytearray(4), 5):
         with pytest.raises(TypeError):
             yscr.find_display(bounds=bad, displays=[a])
     for bad in ((0, 0, 800.0, 600), (0, 0, True, 600)):
@@ -392,7 +400,23 @@ def test_find_display_refusals():
     with pytest.raises(yscr.ArgumentError, match="name is 64 bytes"):
         yscr.find_display("A", displays=[display(1, "n" * 64, 0, 0, 800, 600)])
     with pytest.raises(TypeError):
-        yscr.find_display("A", displays=[display(1, "A", 0, 0, 800, 600, x_display=None)])
+        yscr.find_display("A", displays=[display(1, "A", 0, 0, 800, 600, x_display=5)])
+    # an id is 0 to 2**32 - 1, not masked
+    for bad in (-1, 2**32):
+        with pytest.raises(yscr.ArgumentError, match="id is out of range"):
+            yscr.find_display("A", displays=[display(bad, "A", 0, 0, 800, 600)])
+    with pytest.raises(TypeError):
+        yscr.find_display("A", displays=[display(1.0, "A", 0, 0, 800, 600)])
+
+
+def test_find_display_takes_numpy_ints():
+    np = pytest.importorskip("numpy")
+    a = display(np.uint32(7), "A", 0, 0, 800, 600)
+    b = np.array([0, 0, 800, 600], dtype=np.int64)
+    assert yscr.find_display(bounds=b, displays=[a]) is a
+    assert yscr.find_display(bounds=tuple(np.int32(v) for v in (0, 0, 800, 600)), displays=[a]) is a
+    with pytest.raises(TypeError):
+        yscr.find_display(bounds=np.array([0, 0, 800.0, 600]), displays=[a])
 
 
 def test_display_of_a_sim_screen():

@@ -176,7 +176,19 @@ displays. On Linux X11, when the fields match a display on each X screen,
 the one on `$DISPLAY`'s screen is taken. `displays=` matches in a list
 that you give, with no SDL call and no X screen step (for tests).
 `s.display()` is read after the window is made: a window that the window
-manager put on another display says so in `describe()`.
+manager put on another display says so in `describe()`. It is `None` on
+`Backend.SIM`, and also when SDL (or, on GLX_OML, the X lookup) does not
+say which display the window is on.
+
+`displays()`, `modes()`, `mode_multiple()` and `find_display()` take a
+lock, so threads can call them. While a window screen is open, call them
+on the thread that opened it: on Linux and macOS its frame loop runs
+SDL's video there, and another thread's call raises `Error`. A call
+during an open waits for the open to end.
+
+`Display` is an 8-item tuple; `x_display` is an attribute only, so code
+that unpacks 8 names keeps working. `find_display()` takes numpy integers
+in `bounds` and in a `Display`'s fields.
 
 ## How to play a movie
 
@@ -342,7 +354,7 @@ fullscreen, 2.5 s in a window. Keyword options only;
 | `s.mark(phase)` | charge the time since `begin()` or the last mark to `Phase.EVALUATE`, `SCRIPT`, `DRAW`, `UPLOAD` or `EXTENSION` (a renderer extension's CPU time, since 0.20.0) |
 | `s.title(text)`, `s.cursor(show)`, `s.grab(on)` | through `yscr_window_call()`: the window thread does the SDL call |
 | `s.describe()`, `s.caps()`, `s.settle()`, `s.sync()` | the log line, the capabilities, open's settling, the sync guard. `caps()` has `os_input_stamps` (keys and mouse buttons get their OS event's time: METAL's NSEvent.timestamp) and `margin` (seconds, with `margin_ns`; 0 = the core's, 2 ms on METAL) since 0.15.0 |
-| `s.display()` | `Display` the window is on, or `None` on `Backend.SIM` (0.23.0.1) |
+| `s.display()` | `Display` the window is on; `None` on `Backend.SIM`, or when SDL or the X lookup does not say (0.23.0.1) |
 | `s.close()` | lets the last flip complete; closes a `Gfx` on the screen first |
 | `displays()`, `modes(display=0)`, `mode_multiple(num, den, ...)` | the displays and their modes. A `Display` has `id`, `name`, `x`, `y`, `w`, `h`, `primary`, `desktop` (a `Mode`) and `x_display` (0.23.0.1: Linux X11, the X screen, `':0.1'`; `''` elsewhere) |
 | `find_display(name=None, bounds=None, *, displays=None)` | `Display`: the one with this name and these bounds `(x, y, w, h)`; `ArgumentError` for none or several (0.23.0.1) |

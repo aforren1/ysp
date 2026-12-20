@@ -205,9 +205,9 @@ class Mode(structseq[Any], tuple[int, int, int, int, float, float, int, int, flo
 
 @final
 
-class Display(structseq[Any], tuple[int, str, int, int, int, int, bool, Mode, str]):
+class Display(structseq[Any], tuple[int, str, int, int, int, int, bool, Mode]):
     """A connected display (yscr_display_info)."""
-    __match_args__: Final = ('id', 'name', 'x', 'y', 'w', 'h', 'primary', 'desktop', 'x_display')
+    __match_args__: Final = ('id', 'name', 'x', 'y', 'w', 'h', 'primary', 'desktop')
 
     @property
     def id(self) -> int:
@@ -546,7 +546,7 @@ class Screen:
         """The photodiode patch's gray level, 0..1, for this and later frames."""
 
     def display(self) -> Display | None:
-        """Returns Display or None: the display the window is on, read after the window was made (a window can be on another than the one asked for; describe() says so). None on Backend.SIM."""
+        """Returns Display or None: the display the window is on, read after the window was made (a window can be on another than the one asked for; describe() says so). None on Backend.SIM, and None when SDL (or on GLX_OML the X lookup) does not say which display the window is on."""
 
     @property
     def open(self) -> bool:
