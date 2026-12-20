@@ -1377,8 +1377,11 @@ def check_eye_log(name, d, end):
     span = float(st[-1]["t_s"]) - float(st[0]["t_s"]) if len(st) > 1 else 0.0
     check(len(cl) >= int(span) - 1 and all(r["bracket_pairs"] != "" for r in cl),
           "%s: streams/eye_clocks.csv has %d rows over %.1f s of samples" % (name, len(cl), span))
-    # player 0.24.0: ysp/eye.h 0.11.0's numbered texts, all whole, none lost
-    bad = [(t["text"], t["flags"]) for t in ev if t["kind"] == "eye_text" and t["flags"] not in ("", "0")]
+    # player 0.24.0: ysp/eye.h 0.11.0's numbered texts, all whole, none
+    # lost. flags 4 with texts_lost 0 is a number that came late from a
+    # second writer (docs/player.md, "Text numbers"): the fake EyeLink's
+    # texts come from one thread at a time, but the check does not rely on it
+    bad = [(t["text"], t["flags"]) for t in ev if t["kind"] == "eye_text" and t["flags"] not in ("", "0", "4")]
     check(not bad, "%s: eye_text rows with flags: %s" % (name, bad[:5]))
     e = end.get("eye", {})
     check(e.get("texts_lost") == 0, "%s: devices_end eye texts_lost %s" % (name, e.get("texts_lost")))

@@ -3618,7 +3618,7 @@ replace = ''''''
 id = "eye-127"
 name = "the text number is a plain increment"
 test = "eye"
-why = "v0.11.0: the open, the reader, the connect helper and the close write texts; a plain increment gives two texts one number."
+why = "v0.11.0: the open, the reader, the connect helper and the close write texts; a plain increment gives two texts one number. Killed only with 2 or more CPUs: under taskset -c 3 the two test threads never overlap, and it survived 20 of 20 runs (the review of 531dba95)."
 find = '''    no = (unsigned char)yeye__add(&e->text_no, 1u);'''
 replace = '''    no = (unsigned char)e->text_no++;'''
 
@@ -3648,3 +3648,12 @@ find = '''        yeye__rec(e, (uint16_t)YEYE_REC_TEXT, t, &u);
 replace = '''        yeye__rec(e, (uint16_t)YEYE_REC_TEXT, t, &u);
         no = (unsigned char)yeye__add(&e->text_no, 1u);
 '''
+
+[[mutant]]
+id = "eye-131"
+name = "a text past 256 records is not cut"
+test = "eye"
+why = "The index is a byte: a 257th record would have index 0 again, and a reader would take it for a new text's first."
+find = '''    if (n > 256u * room - 1u) n = 256u * room - 1u;
+'''
+replace = ''''''

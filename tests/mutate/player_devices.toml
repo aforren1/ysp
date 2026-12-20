@@ -776,3 +776,31 @@ test = "devices"
 why = "256 texts on, a number repeats: a text whose end was lost would take another text's records."
 find = '''    if (s && (s->what != w + 1 || memcmp(s->text, t, w) != 0)) {'''
 replace = '''    if (0) {'''
+
+# The review of 531dba95
+
+[[mutant]]
+id = "dv-87"
+name = "a skipped eye number 128 behind is dropped, not counted"
+test = "devices"
+why = "Its bit is cleared so the number can be read as new again; without the count, a text lost 128 texts ago leaves texts_lost."
+find = '''            x->log_lost++;
+'''
+replace = ''''''
+
+[[mutant]]
+id = "dv-88"
+name = "a skipped eye number counts as lost 64 behind"
+test = "devices"
+why = "A number that comes 100 texts late (a writer descheduled) would count as lost and stay counted."
+find = '''        unsigned out = (q - 128u) & 0xFFu;'''
+replace = '''        unsigned out = (q - 64u) & 0xFFu;'''
+
+[[mutant]]
+id = "dv-89"
+name = "devices_end's texts_lost is not counted again after the close"
+test = "devices"
+why = "devices_end is written before the trackers' close and its drain; a text that drain finds lost would not count."
+find = '''        changed = true;
+'''
+replace = ''''''

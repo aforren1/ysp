@@ -178,6 +178,17 @@ int main(void) {
              offsetof(yeye_stats, probe_backoffs) == offsetof(yeye_stats, last_result) + 4;
 #endif
     }
+    {   /* v0.11.0: a TEXT record's number and index after the string, the
+         * layout of ysp/device.h's; the counter in a padding hole before
+         * the mark queue, so yeye_tracker does not grow */
+        yrt_payload u;
+        ok = ok && YEYE_TEXT_NO == 38 && YEYE_TEXT_PIECE == 39 && YEYE_TEXT_PIECE + 1 == (int)sizeof u.text;
+        ok = ok && sizeof e.text_no == 4;
+#if UINTPTR_MAX > 0xFFFFFFFFu
+        ok = ok && offsetof(yeye_tracker, text_no) == offsetof(yeye_tracker, file_open) + 4 &&
+             offsetof(yeye_tracker, q) == offsetof(yeye_tracker, text_no) + 4;
+#endif
+    }
     ok = ok && g_api.stream_init(&s, mem, sizeof mem) == 0 && g_api.stream_capacity(&s) == 64;
     ok = ok && sizeof(yeye_sample) == 64 && strcmp(g_api.version(), YEYE_VERSION_STRING) == 0;
     {   /* v0.2.0: the unit's serial; "" before a connect */

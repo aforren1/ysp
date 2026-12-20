@@ -1,6 +1,10 @@
 # The player
 
-Status: v0.23.0, 2026-12-20 (0.23.0: `session.json` names the physical
+Status: v0.24.0, 2026-12-20 (0.24.0: an eye tracker's text records are
+joined into `eye_text` rows by ysp/eye.h 0.11.0's text numbers, with
+`flags` for a missing record and a lost text, and `devices_end` has each
+tracker's `texts_lost`, see [Text numbers](#text-numbers-0240);
+0.23.0: `session.json` names the physical
 device of each box role (its port key, serial number, location and pin),
 and the box's text records (role, port, key, ident, pin, refusals) are
 `device_text` rows of `events.csv`, see
@@ -297,6 +301,7 @@ numbers do.
 | A number that comes late | Not counted as lost; the higher text that came first keeps `flags` 4 | A writer takes its number, then pushes its records, so another thread's text can come between. The row was written before the late text came. A skipped number counts as lost when it is 128 numbers behind the newest, or at the end |
 | `mark` texts | Joined for their numbers, no row | Their numbers are among the others; without them each mark would count as a lost text |
 | Limits | Texts lost after the role's last text are not seen; 128 or more lost in a row count wrong | `device_ring_lost` above 0 says that a loss happened |
+| `texts_lost` at the end | Counted again after the trackers' close and the last drain, for every eye and box role in `devices_end` | The end writes `devices_end` before the close, so that a close that fails or is killed keeps it. The close writes texts (the file's copy, the restore list): a text it loses, or a skipped number that comes in its drain, changes the count after `devices_end` was written. Before 0.24.0 a box's `texts_lost` had the same gap |
 
 The connect writes its rows before the first trial: a SAVE for each name
 of the rig profile's `restore` option, then a CONNECT for each command of
@@ -2093,7 +2098,15 @@ loss could leave an `eye_text` row with a missing record and `flags` 0.
 | `real_test.py`, 8 trials (alloc 6) | `devices`, `devices_resp`, `devices_abort`, `devices_error`, `devices_badopen`, `alloc_devices`: 0 failures. Every `eye_text` row whole and `texts_lost` 0, with the marks' texts in the numbers. `alloc_devices`: 0 heap calls inside `pl_frame()` |
 | Other checks | ctest `test_player_eval`, `test_player_shapes` pass. `test_player_check` was not run: its packs need the layout library, and this build had none |
 | Mutants | player_devices.toml: `dv-27` to `dv-30` and `dv-36` rewritten for the new joiner, `dv-75` to `dv-86` new, `dv-68`'s anchor made unique (the room line is now in both joiners): 18 of 18 killed. `--check`: 0 mismatches |
-| Not covered | 128 or more texts lost in a row; a deep reorder (a writer descheduled across 8 or more other texts) that splits a text into two rows |
+| Not covered | 128 or more texts lost in a row (one lost number and 128 texts after it is covered, below); a deep reorder (a writer descheduled across 8 or more other texts) that splits a text into two rows |
+
+After the review of the first commit (same machine, 2026-12-20):
+
+| Check | Result |
+|---|---|
+| `test_player_devices`, `test_player_devices_seam` (ctest) | Pass. Also the one-unit build under ASan and UBSan (`setarch -R`): no report. The fake tracker's rows: no flag 1 or 2 and `texts_lost` 0; flag 4 is allowed, since two writers can interleave their numbers. New made rows: a number that comes 100 texts late (`flags` 0, not lost); a number skipped, then 128 texts (`texts_lost` 1 when the 128th comes); a text of 256 records (one row, `flags` 1). `devices_end` after the close: a text lost in the tracker's close drain changes the eye's `texts_lost` only after `pl_xdev_session_texts()`; the same for a TriggerBox text lost after `devices_end` was written |
+| `real_test.py`, 12 trials | `devices`, `devices_resp`, `devices_abort`, `devices_error`, `devices_badopen`, `box_error`: 0 failures. `check_eye_log` now accepts `flags` 4 and checks `texts_lost` 0 |
+| Mutants | `dv-87` (no count for a number 128 behind), `dv-88` (lost at 64 behind, not 128), `dv-89` (`devices_end` not counted again): 3 of 3 killed. `dv-27` to `dv-30`, `dv-36`, `dv-68`, `dv-75` to `dv-86` run again: 18 of 18 killed. `--check`: 0 mismatches |
 
 ### The review of d64f4df3: texts lost whole, the early end's session fields (0.23.0, 2026-12-20)
 

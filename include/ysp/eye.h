@@ -678,11 +678,12 @@
  *   its text, from 0. A record holds 36 minus the what's length
  *   characters of text ("cmd" 33, "reply" 31, "no eye events" 23); a full
  *   record continues the text and a shorter one, empty if need be, ends
- *   it. Every text has a number, "mark" texts too. yeye_open(), the
- *   reader, the connect helper and yeye_close() write texts, so the
- *   records of two texts can interleave and a higher number can come
- *   first: join records by number, not by place. A number that never
- *   comes is a text that a full ring refused whole.
+ *   it; a text past 256 records is cut to end in its 256th, so the
+ *   index never wraps. Every text has a number, "mark" texts too.
+ *   yeye_open(), the reader, the connect helper and yeye_close() write
+ *   texts, so the records of two texts can interleave and a higher
+ *   number can come first: join records by number, not by place. A
+ *   number that never comes is a text that a full ring refused whole.
  *
  *   ---------------------------------------------------------------------
  *   THREADS AND MANUAL MODE
@@ -797,7 +798,8 @@
  *          length characters of text (v0.10.0: 38 minus, at most 34), and
  *          a full record continues the text: one whose length is a
  *          multiple of that gets an empty last record (v0.10.0 wrote
- *          none, and a lost last record read as a whole text). The number
+ *          none, and a lost last record read as a whole text). A text
+ *          past 256 records is cut to end in its 256th. The number
  *          is a fetch-add on yeye_tracker.text_no, in a padding hole:
  *          yeye_tracker stays 396,008 bytes (GCC 12, x86-64).
  *   v0.10.0 - EyeLink's time probe reads the reply once more after its 5 ms
@@ -2411,6 +2413,9 @@ static void yeye__text(yeye_tracker* e, int64_t t, const char* what, const char*
     w = strlen(what);
     if (w > CAP - 5) w = CAP - 5;
     room = (size_t)CAP - 4 - w;   /* the string's NUL at [37] at the latest */
+    /* the index is a byte: a text past 256 records is cut so that its
+     * 256th is short and ends it (the longest text here takes 9) */
+    if (n > 256u * room - 1u) n = 256u * room - 1u;
     no = (unsigned char)yeye__add(&e->text_no, 1u);
     do {
         yrt_payload u;

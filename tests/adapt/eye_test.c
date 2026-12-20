@@ -1927,6 +1927,28 @@ static void test_text_numbers(void) {
         CHECK(strlen(g_rec[8].u.text) == 37 && strlen(g_rec[15].u.text) == 5 + 16 && g_rec[15].u.bytes[YEYE_TEXT_PIECE] == 7);
         CHECK(g_rec[15].u.bytes[YEYE_TEXT_NO] == 5 && g_rec[8].aux == 3);
     }
+    {
+        /* a text past 256 records: cut so its 256th record, 32 of 33
+         * characters, ends it; the index never wraps */
+        static char huge[256 * 33 + 11];
+        int last = -1, idx_ok = 1;
+        memset(huge, 'h', sizeof huge - 1);
+        huge[sizeof huge - 1] = '\0';
+        g_nrec = 0;
+        g_e.text_no = 0;
+        yeye__text(&g_e, 9, "cmd", huge);
+        yeye__text(&g_e, 10, "cmd", "after");
+        ring_drain();
+        CHECK(g_nrec == 257 && g_e.text_no == 2);
+        for (k = 0; k < g_nrec && k < 256; k++) {
+            if (g_rec[k].u.bytes[YEYE_TEXT_NO] != 0 || g_rec[k].u.bytes[YEYE_TEXT_PIECE] != (unsigned char)k) idx_ok = 0;
+            last = k;
+        }
+        CHECK(idx_ok && last == 255);
+        CHECK(g_nrec == 257 && strlen(g_rec[254].u.text) == 37 && strlen(g_rec[255].u.text) == 4 + 32);
+        CHECK(g_nrec == 257 && strcmp(g_rec[256].u.text, "cmd after") == 0 && g_rec[256].u.bytes[YEYE_TEXT_NO] == 1);
+        CHECK(check_texts() == 2);
+    }
     /* the number wraps at 256 */
     g_nrec = 0;
     g_e.text_no = 255;
@@ -1994,7 +2016,7 @@ static void test_text_numbers(void) {
         CHECK(ka == 3000 && kb == 3000 && bad == 0);
     }
     g_e.d.ring = NULL;
-    printf("text numbers: 6 texts, the wrap, 2 threads of 3000 texts\n");
+    printf("text numbers: 6 texts, 256 records at most, the wrap, 2 threads of 3000 texts\n");
 }
 
 /* Marks: a text that starts with a number gets a "0 " prefix (Data Viewer

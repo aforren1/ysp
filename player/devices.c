@@ -1315,6 +1315,46 @@ int pl_xdev_log_flush(pl_player* p) {
     return 0;
 }
 
+/* devices_end's texts_lost again, after the last drain and the texts'
+ * flush (0.24.0). The end writes devices_end before the trackers' close
+ * and that drain, so that a close killed or failed keeps it; a text the
+ * close's drain finds lost (the file's copy, the restore list) or a
+ * skipped number that comes there would leave the count wrong. Each role
+ * of devices_end that has texts_lost gets its count now: an eye role's
+ * (pl_xdev_texts_lost()) or a box's. 0, or -1 when session.json fails. */
+int pl_xdev_session_texts(pl_player* p) {
+    const yjs_value* root = yds_session(&p->ds);
+    const yjs_value* old = root ? yjs_get(root, "devices_end") : NULL;
+    yjs_arena a;
+    yjs_value* arr;
+    bool changed = false;
+    int rc = 0;
+    uint32_t k;
+    if (!old || old->type != YJS_ARRAY || !p->roles) return 0;
+    yjs_arena_init_heap(&a, 0);
+    arr = yjs_copy(&a, old);
+    for (k = 0; arr && k < arr->n; k++) {
+        yjs_value* o = arr->u.items[k];
+        const yjs_value* role = yjs_get(o, "role");
+        int64_t had;
+        uint32_t now;
+        int i;
+        const pl_role* r = NULL;
+        if (!role || role->type != YJS_STRING || yjs_int64(yjs_get(o, "texts_lost"), &had) != YJS_OK) continue;
+        for (i = 0; i < p->def->n_roles && !r; i++)
+            if (strcmp(p->roles[i].def->name, role->u.s) == 0) r = &p->roles[i];
+        if (!r) continue;
+        now = r->dev ? r->dev_text.texts_lost : pl_xdev_texts_lost(r);
+        if ((int64_t)now == had) continue;
+        yjs_set(&a, o, "texts_lost", yjs_new_int(&a, (int64_t)now));
+        changed = true;
+    }
+    if (!arr) rc = -1;
+    else if (changed && yds_session_set(&p->ds, "devices_end", arr) < 0) rc = -1;
+    yjs_arena_free(&a);
+    return rc;
+}
+
 /* After session.json's end fields (devices_end has the open trackers'
  * counts): each tracker's close, which writes the restore list back
  * (ysp/eye.h, RESTORE records) and logs it. */

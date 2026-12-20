@@ -558,7 +558,7 @@ static void eye_text(yrt_ring* ring, uint32_t device, int64_t t, const char* wha
         memcpy(e.u.text + w + 1, text + i, k);
         e.u.bytes[YEYE_TEXT_NO] = g_eye_no;
         e.u.bytes[YEYE_TEXT_PIECE] = (unsigned char)pieces;
-        if (!(drop >> pieces & 1u)) CHECK(yrt_ring_push(ring, &e) == 0);
+        if (pieces >= 32 || !(drop >> pieces & 1u)) CHECK(yrt_ring_push(ring, &e) == 0);
         i += k;
         pieces++;
     } while (k == room);
@@ -693,7 +693,7 @@ static const char g_rig_log[] =
  * text makes no row; two texts of one what at two times are two rows. */
 static void log_cases(void) {
     static const ytr_col cols[] = { YTR_COL_TEXT("participant", "1") };
-    static log_row rows[128];
+    static log_row rows[512];
     pl_player* p = &g_p2;
     pl_role* r;
     yds_desc d;
@@ -728,6 +728,7 @@ static void log_cases(void) {
         CHECK(json_int(yjs_at(arr, 0), "eyelink_mode") == YEYE_EL_MODE_RECORD);   /* the fake's mode while it records */
         CHECK(strcmp(json_str(yjs_at(arr, 0), "state"), "running") == 0);
     }
+    CHECK(arr && yds_session_set(&p->ds, "devices_end", arr) == 0);
     yjs_arena_free(&a);
     pl_xdev_close_eyes(p);
     CHECK(yeye_state((yeye_tracker*)pl_xdev_instance(r)) == YEYE_CLOSED);
@@ -741,8 +742,33 @@ static void log_cases(void) {
         yrt_event e;
         char txt[64];
         unsigned no;
+        uint32_t lost0;
         CHECK(pl_xdev_texts_lost(r) == 0);
         g_eye_no = (unsigned char)((yeye_tracker*)pl_xdev_instance(r))->text_no;
+        {
+            /* a number that comes 100 texts late: not lost, and the text
+             * that skipped it has flags 4 */
+            no = g_eye_no;
+            g_eye_no++;
+            eye_text(&p->ring, r->device, t, "read", "skip", 0);
+            for (k = 0; k < 99; k++) {
+                snprintf(txt, sizeof txt, "a%d", k);
+                eye_text(&p->ring, r->device, t, "read", txt, 0);
+            }
+            CHECK(eye_rec(&p->ring, r->device, t, "read late", no, 0) == 0);
+            log_drain(p);
+            CHECK(pl_xdev_texts_lost(r) == 0);
+            /* a number lost, then 128 texts: it can no longer come (128
+             * behind would read as a new number) and stays counted */
+            g_eye_no++;
+            for (k = 0; k < 128; k++) {
+                snprintf(txt, sizeof txt, "b%d", k);
+                eye_text(&p->ring, r->device, t, "read", txt, 0);
+            }
+            log_drain(p);
+            CHECK(pl_xdev_texts_lost(r) == 1);
+            lost0 = pl_xdev_texts_lost(r);
+        }
         /* a text across another record of the role, which does not end it
          * (another thread writes it): 33, 33 and an empty end record */
         no = g_eye_no++;
@@ -782,7 +808,7 @@ static void log_cases(void) {
             eye_text(&p->ring, r->device, t + 12 + k, "read", txt, 0);
         }
         log_drain(p);
-        CHECK(pl_xdev_texts_lost(r) == 0);
+        CHECK(pl_xdev_texts_lost(r) == lost0);
         /* a text lost whole: the next one says so, and it counts */
         eye_text(&p->ring, r->device, t + 20, "lost", "gone", ~0u);
         eye_text(&p->ring, r->device, t + 21, "lost", "after", 0);
@@ -790,7 +816,7 @@ static void log_cases(void) {
         snprintf(rep, sizeof rep, "%stail", b33);
         eye_text(&p->ring, r->device, t + 22, "cmd", rep, 1u);
         log_drain(p);
-        CHECK(pl_xdev_texts_lost(r) == 1);
+        CHECK(pl_xdev_texts_lost(r) == lost0 + 1);
         /* two texts interleaved, the reader's and the helper's: each whole */
         no = g_eye_no;
         g_eye_no = (unsigned char)(g_eye_no + 2u);
@@ -807,7 +833,7 @@ static void log_cases(void) {
         CHECK(eye_rec(&p->ring, r->device, t + 41, "reply late second", no + 1u, 0) == 0);
         CHECK(eye_rec(&p->ring, r->device, t + 40, "cmd late first", no, 0) == 0);
         log_drain(p);
-        CHECK(pl_xdev_texts_lost(r) == 1);
+        CHECK(pl_xdev_texts_lost(r) == lost0 + 1);
         {
             /* the ring refuses records when it is full: a text's middle
              * record and a whole text */
@@ -829,7 +855,16 @@ static void log_cases(void) {
             CHECK(eye_rec(&p->ring, r->device, t + 50, "cmd end", no, 2) == 0);
             eye_text(&p->ring, r->device, t + 52, "lost", "next", 0);
             log_drain(p);
-            CHECK(pl_xdev_texts_lost(r) == 2);
+            CHECK(pl_xdev_texts_lost(r) == lost0 + 2);
+        }
+        {
+            /* a text past 256 records (ysp/eye.h cuts it to end in its
+             * 256th): one row, cut at the slot */
+            static char huge[256 * 33];
+            memset(huge, 'h', sizeof huge - 1);
+            huge[sizeof huge - 1] = '\0';
+            eye_text(&p->ring, r->device, t + 55, "cmd", huge, 0);
+            log_drain(p);
         }
         /* a text whose end is lost, then a record of its number and another
          * what (the text 256 on): the first ends there. Then a text whose
@@ -840,7 +875,13 @@ static void log_cases(void) {
         eye_text(&p->ring, r->device, t + 62, "file", "abcdefghijabcdefghijabcdefghijabcd", 2u);
         log_drain(p);
         CHECK(pl_xdev_log_flush(p) == 0);   /* the end: the last text */
-        CHECK(pl_xdev_texts_lost(r) == 2);
+        CHECK(pl_xdev_texts_lost(r) == lost0 + 2);
+        /* devices_end was written before the close and these records, as
+         * pl_run() writes it: its texts_lost again after the last drain */
+        CHECK(json_int(yjs_at(yjs_get(yds_session(&p->ds), "devices_end"), 0), "texts_lost") == 0);
+        CHECK(pl_xdev_session_texts(p) == 0);
+        CHECK(json_int(yjs_at(yjs_get(yds_session(&p->ds), "devices_end"), 0), "texts_lost") == (int64_t)lost0 + 2);
+        CHECK(strcmp(json_str(yjs_at(yjs_get(yds_session(&p->ds), "devices_end"), 0), "role"), "eye") == 0);
     }
     {
         /* a full ring (0.20.0): the drain counts what it refused, from
@@ -863,8 +904,8 @@ static void log_cases(void) {
     CHECK(yds_finish(&p->ds) == 0);
     yds_close(&p->ds);
     p->ds_open = false;
-    n = log_rows(ds, rows, 128);
-    CHECK(n > 0);
+    n = log_rows(ds, rows, 512);
+    CHECK(n > 0 && n < 512);
     {
         /* the commands, each with its texts after it */
         static const char* const want[][3] = {
@@ -888,12 +929,24 @@ static void log_cases(void) {
         /* the close: the restore's command, then the closed state */
         CHECK(restore > at && restore + 2 < n && strcmp(rows[restore].code, "0") == 0 && strcmp(rows[restore + 1].text, "cmd sample_rate = 1000") == 0);
         CHECK(state_closed > restore);
-        /* the made records, in order, at the end; before them, the
-         * session's texts are whole */
-        CHECK(n >= 29);
-        for (i = 0; i + 29 < n; i++)
-            if (strcmp(rows[i].kind, "eye_text") == 0) CHECK(strcmp(rows[i].flags, "0") == 0);
-        if (n >= 29) {
+        /* the made records, in order, at the end. Before them, no text
+         * misses a record or is cut; flags 4 only where a number came
+         * late (the design's false alarm) or was lost: the made "read"
+         * texts below */
+        CHECK(n >= 30);
+        for (i = 0; i + 30 < n; i++)
+            if (strcmp(rows[i].kind, "eye_text") == 0) CHECK(strcmp(rows[i].flags, "0") == 0 || strcmp(rows[i].flags, "4") == 0);
+        for (i = 0, k = 0; i < n; i++) {
+            if (strcmp(rows[i].kind, "eye_text") != 0 || strncmp(rows[i].text, "read ", 5) != 0) continue;
+            if (strcmp(rows[i].flags, "4") == 0) {
+                /* the text after the late number, and after the lost one */
+                CHECK(strcmp(rows[i].text, "read skip") == 0 || strcmp(rows[i].text, "read b0") == 0);
+                k++;
+            }
+            if (strcmp(rows[i].text, "read late") == 0) CHECK(strcmp(rows[i].flags, "0") == 0);
+        }
+        CHECK(k == 2);
+        if (n >= 30) {
             static const char* const made[][3] = {
                 { "eye_drop", "", "" },
                 { "eye_text", "0", "cmd 012345678901234567890123456789012abcdefghijabcdefghijabcdefghijabc" },
@@ -917,13 +970,16 @@ static void log_cases(void) {
                 { "eye_text", "0", "cmd late first" },
                 { "eye_text", "2", "cmd abcdefghijabcdefghijabcdefghijabcend" },
                 { "eye_text", "4", "lost next" },
+                { "eye_text", "1", "cmd hhhhhhhhh" },   /* cut: its first 13 */
                 { "eye_text", "2", "file 01234567890123456789012345678901" },
                 { "eye_text", "0", "lost wrap" },
                 { "eye_text", "2", "file abcdefghijabcdefghijabcdefghijab" },
             };
-            const log_row* m = &rows[n - 29];
-            for (k = 0; k < 29; k++) {
-                bool text_ok = k == 2 ? strlen(m[k].text) == (size_t)PL_WQ_ROW_BYTES - 1 && strncmp(m[k].text, made[k][2], 9) == 0
+            const log_row* m = &rows[n - 30];
+            for (k = 0; k < 30; k++) {
+                /* a cut text: the slot's 295 bytes, its first ones given */
+                bool cut_row = strcmp(made[k][1], "1") == 0;
+                bool text_ok = cut_row ? strlen(m[k].text) == (size_t)PL_WQ_ROW_BYTES - 1 && strncmp(m[k].text, made[k][2], strlen(made[k][2])) == 0
                              : k == 0 ? true : strcmp(m[k].text, made[k][2]) == 0;
                 bool ok = strcmp(m[k].kind, made[k][0]) == 0 && (k == 0 || strcmp(m[k].flags, made[k][1]) == 0) && text_ok;
                 CHECK(ok);
@@ -977,7 +1033,7 @@ static void box_text(yrt_ring* ring, uint32_t device, int64_t t, const char* wha
         memcpy(e.u.text + w + 1, text + i, k);
         e.u.bytes[YDEV_TEXT_NO] = g_box_no[device & 7];
         e.u.bytes[YDEV_TEXT_PIECE] = (unsigned char)pieces;
-        if (!(drop >> pieces & 1u)) CHECK(yrt_ring_push(ring, &e) == 0);
+        if (pieces >= 32 || !(drop >> pieces & 1u)) CHECK(yrt_ring_push(ring, &e) == 0);
         i += k;
         pieces++;
     } while (k == room);
@@ -1325,7 +1381,16 @@ static void box_cases(void) {
             CHECK(strcmp(json_str(xs->u.items[0], "role"), "resp") == 0 && json_int(xs->u.items[0], "texts_lost") == 0);
             CHECK(strcmp(json_str(xs->u.items[1], "role"), "trig") == 0 && json_int(xs->u.items[1], "texts_lost") == 1);
         }
+        /* written before the close's drain, as pl_run() does; a text the
+         * drain finds lost whole (25) counts after it (0.24.0) */
+        CHECK(xs && yds_session_set(&p->ds, "devices_end", xs) == 0);
         yjs_arena_free(&a3);
+        CHECK(box_rec(&p->ring, 4, t + 220, "pin closing", 26, 0) == 0);
+        box_drain(p);
+        CHECK(json_int(yjs_at(yjs_get(yds_session(&p->ds), "devices_end"), 1), "texts_lost") == 1);
+        CHECK(pl_xdev_session_texts(p) == 0);
+        xs = yjs_get(yds_session(&p->ds), "devices_end");
+        CHECK(json_int(yjs_at(xs, 1), "texts_lost") == 2 && json_int(yjs_at(xs, 0), "texts_lost") == 0);
     }
     {
         /* session.json's fields from bytes JSON cannot hold: escaped as
@@ -1358,17 +1423,17 @@ static void box_cases(void) {
             if (n >= 2 && strcmp(rows[1].text, want) != 0) printf("  row 1: '%s'\n", rows[1].text);
             at = 2;
         }
-        CHECK(n == at + 41);
+        CHECK(n == at + 42);
         for (i = 0; i < n; i++) {
             /* 1: the cut key; 2: the texts with a record missing */
             /* 1 cut, 2 a record missing, 4 whole texts before it missing */
-            static const char flags[] = "00000000001202022222220000000000000020204";
+            static const char flags[] = "000000000012020222222200000000000000202044";
             char f[2] = { i < at ? '0' : flags[i - at], '\0' };
             CHECK(strcmp(rows[i].kind, "device_text") == 0 && strcmp(rows[i].trial, "") == 0);
             CHECK(strcmp(rows[i].flags, f) == 0);
             if (strcmp(rows[i].flags, f) != 0) printf("  row %d: flags %s, not %s\n", i, rows[i].flags, f);
         }
-        if (n == at + 41) {
+        if (n == at + 42) {
             const log_row* m = &rows[at];
             char full2[80];
             snprintf(want, sizeof want, "key %s", key39);
@@ -1416,8 +1481,9 @@ static void box_cases(void) {
             /* the late count */
             CHECK(strcmp(m[38].text, "key DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDend2") == 0);
             CHECK(strcmp(m[39].text, "pin p2") == 0 && strcmp(m[40].text, "key after") == 0);
+            CHECK(strcmp(m[41].text, "pin closing") == 0);
         }
-        if (n != at + 41)
+        if (n != at + 42)
             for (i = 0; i < n; i++) printf("  row %d: %s %s %s '%s'\n", i, rows[i].kind, rows[i].role, rows[i].flags, rows[i].text);
     }
     if (real) ydev_close(&g_box_real);
