@@ -44,6 +44,17 @@ function test_mex_vis_window()
             check(strcmp(c.backend, 'metal') && c.max_in_flight == 2 && c.margin_ns == int64(2000000) && ...
                   c.os_input_stamps, 'caps: metal, 2 in flight, margin 2 ms, NSEvent stamps');
         end
+        % the display the window is on (2.1.0): the describe line names it,
+        % and 'find_display' finds it again by name and bounds
+        d = ysp_screen('display', h);
+        check(numel(d) == 1 && d.id > 0 && ~isempty(strfind(line, sprintf('sdl_display=''%s''(id=%d,%d,%d,%dx%d', ...
+              d.name, d.id, d.x, d.y, d.w, d.h))), 'display: %s', line); %#ok<STREMP>
+        check(isempty(d.x_display) || (is_linux && ~isempty(strfind(line, [',x_display=' d.x_display ')']))), ...
+              'display: x_display %s', d.x_display); %#ok<STREMP>
+        all_d = ysp_screen('displays');
+        check(any([all_d.id] == d.id) && isfield(all_d, 'x_display'), 'displays: the window''s display, x_display');
+        fd = ysp_screen('find_display', d.name, [d.x d.y d.w d.h]);
+        check(fd.id == d.id, 'find_display: the window''s display by name and bounds');
         granted = ~isempty(strfind(line, 'foreground=granted'));
         ysp_screen('title', h, 'ysp-vis MEX test');
         ysp_screen('cursor', h, true);

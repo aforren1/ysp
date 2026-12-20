@@ -6990,7 +6990,7 @@
               "kind": "required",
               "type": [
                 "char",
-                "choices={'close','info','hash','text','clear_view'}"
+                "choices={'close','info','hash','text','clear_view','clear_audio','clear_monitor'}"
               ]
             },
             {
@@ -7120,6 +7120,51 @@
                   "struct"
                 ]
               ]
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'set_audio'}"
+              ]
+            },
+            {
+              "name": "p",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "device",
+              "kind": "required",
+              "type": "char"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
+                "choices={'set_monitor'}"
+              ]
+            },
+            {
+              "name": "p",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "name",
+              "kind": "required",
+              "type": "char"
+            },
+            {
+              "name": "bounds",
+              "kind": "required",
+              "type": "numeric"
             }
           ],
           [
@@ -7452,6 +7497,31 @@
               "kind": "required",
               "type": [
                 "char",
+                "choices={'find_display'}"
+              ]
+            },
+            {
+              "name": "name",
+              "kind": "required",
+              "type": "char"
+            },
+            {
+              "name": "bounds",
+              "kind": "required",
+              "type": "numeric"
+            },
+            {
+              "name": "displays",
+              "kind": "ordered",
+              "type": "struct"
+            }
+          ],
+          [
+            {
+              "name": "command",
+              "kind": "required",
+              "type": [
+                "char",
                 "choices={'mode_multiple'}"
               ]
             },
@@ -7768,7 +7838,7 @@
               "kind": "required",
               "type": [
                 "char",
-                "choices={'close','begin','flip','wait_flip','records','describe','caps','settle','sync'}"
+                "choices={'close','begin','flip','wait_flip','records','describe','caps','settle','sync','display'}"
               ]
             },
             {

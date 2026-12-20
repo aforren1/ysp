@@ -4685,11 +4685,12 @@ codes, text input, raw mice, groups, the native handles and
 `desc.abort_keys`: not needed by a phase A frame loop. `desc.on_context`
 is not a host callback either: since phase B the binding sets it itself,
 to a C hook that starts the gfx while the screen settles (the open option
-`gfx`; [gfx.md](gfx.md#bindings)). `yscr_find_display()`,
-`yscr_find_display_in()` and `yscr_get_display()` (v0.23.0) are in
-neither Python nor MEX yet; the describe line's `sdl_display=` says the
-display a window is on
-([bindings.md](bindings.md#the-rigs-sound-device-and-display-not-in-every-binding-yet)).
+`gfx`; [gfx.md](gfx.md#bindings)). `yscr_find_display()` and
+`yscr_find_display_in()` are `find_display()` (its `displays=` list is
+`_in`; MEX `'find_display'`, its fourth argument), `yscr_get_display()`
+is `Screen.display()` (MEX `'display'`), and `yscr_display_info.x_display`
+is a `Display`'s `x_display` (`ysp-vis` 0.23.0.1, MEX 2.1.0;
+[bindings.md](bindings.md#the-rigs-sound-device-and-display)).
 
 Enums (`ysp-vis` 0.21.0.2, MEX 2.0.0, 2026-12-14): one spelling each
 ([bindings.md](bindings.md#one-way-enums)). Python takes and gives the

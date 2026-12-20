@@ -16,7 +16,7 @@ function test_mex_rigfile()
     addpath(here);
     [bv, hv] = ysp_rigfile('version');
     fprintf('ysp_rigfile %s (ysp/rigfile.h %s)\n', bv, hv);
-    check(strcmp(bv, '3.1.0'), 'version');
+    check(strcmp(bv, '3.2.0'), 'version');
 
     % ---- names in ----
     p = ysp_rigfile('new', 'booth-2');
@@ -249,6 +249,53 @@ function test_mex_rigfile()
     ysp_rigfile('close', ep);
     ysp_rigfile('close', p);
 
+    % ---- the sound device and the display (3.2.0, ysp/rigfile.h v0.13.0, OUTPUTS) ----
+    op = ysp_rigfile('new', 'booth-3');
+    oi = ysp_rigfile('info', op);
+    check(isempty(oi.audio) && isempty(oi.monitor), 'info: no audio, no monitor');
+    h0 = ysp_rigfile('hash', op);
+    ysp_rigfile('set_audio', op, 'ALC3246 Analog');
+    ysp_rigfile('set_monitor', op, 'DELL U2412M', [1920 0 1920 1200]);
+    oi = ysp_rigfile('info', op);
+    check(strcmp(oi.audio.device, 'ALC3246 Analog'), 'info: audio.device');
+    check(strcmp(oi.monitor.name, 'DELL U2412M') && isequal(oi.monitor.bounds, [1920 0 1920 1200]), 'info: monitor');
+    check(~strcmp(ysp_rigfile('hash', op), h0), 'the hash changes with audio and monitor');
+    txt = ysp_rigfile('text', op);
+    check(~isempty(strfind(txt, '"device": "ALC3246 Analog"')) && ~isempty(strfind(txt, '"bounds": [1920, 0, 1920, 1200]')), ...
+          'text: audio and monitor'); %#ok<STREMP>
+    rp = ysp_rigfile('parse', txt);
+    ri = ysp_rigfile('info', rp);
+    check(isequal(ri.audio, oi.audio) && isequal(ri.monitor, oi.monitor), 'a round trip through the text');
+    ysp_rigfile('close', rp);
+    ysp_rigfile('set_monitor', op, '', [-2560 0 2560 1440]);   % bounds only
+    oi = ysp_rigfile('info', op);
+    check(isempty(oi.monitor.name) && isequal(oi.monitor.bounds, [-2560 0 2560 1440]), 'monitor: bounds only');
+    ysp_rigfile('set_monitor', op, 'LG 27GN950', []);         % name only
+    oi = ysp_rigfile('info', op);
+    check(strcmp(oi.monitor.name, 'LG 27GN950') && isempty(oi.monitor.bounds), 'monitor: name only');
+    % a refused value changes nothing, with the reader's message
+    expect_error('ysp_rigfile:arg', @() ysp_rigfile('set_monitor', op, '', [0 0 0 1080]));
+    expect_error('ysp_rigfile:arg', @() ysp_rigfile('set_monitor', op, ['a' char(9) 'b'], []));
+    expect_error('ysp_rigfile:arg', @() ysp_rigfile('set_monitor', op, repmat('n', 1, 64), []));
+    expect_error('ysp_rigfile:arg', @() ysp_rigfile('set_monitor', op, '', []));
+    expect_error('ysp_rigfile:arg', @() ysp_rigfile('set_monitor', op, 'x', [0 0 1920]));
+    expect_error('ysp_rigfile:arg', @() ysp_rigfile('set_monitor', op, 'x', [0 0 1920.5 1080]));
+    expect_error('ysp_rigfile:arg', @() ysp_rigfile('set_audio', op, ''));
+    expect_error('ysp_rigfile:arg', @() ysp_rigfile('set_audio', op, repmat('d', 1, 256)));
+    expect_error('ysp_rigfile:usage', @() ysp_rigfile('set_monitor', op, 'x'));
+    oi = ysp_rigfile('info', op);
+    check(strcmp(oi.monitor.name, 'LG 27GN950') && strcmp(oi.audio.device, 'ALC3246 Analog'), 'a refusal changes nothing');
+    try
+        ysp_rigfile('set_monitor', op, '', [0 0 0 1080]);
+    catch e
+        check(~isempty(strfind(e.message, 'monitor.bounds')), 'the reader''s message: %s', e.message); %#ok<STREMP>
+    end
+    ysp_rigfile('clear_audio', op);
+    ysp_rigfile('clear_monitor', op);
+    oi = ysp_rigfile('info', op);
+    check(isempty(oi.audio) && isempty(oi.monitor) && strcmp(ysp_rigfile('hash', op), h0), 'clear_audio, clear_monitor');
+    ysp_rigfile('close', op);
+
     % ---- functionSignatures.json (MATLAB's tab completion) matches the MEX ----
     txt = fileread(fullfile(here, 'functionSignatures.json'));
     jsondecode(txt);   % parses
@@ -258,7 +305,7 @@ function test_mex_rigfile()
     tok = regexp(ent, '"name": "command",\s*"kind": "required",\s*"type": \[\s*"char",\s*"choices=\{([^}]*)\}"', 'tokens');
     cmds = {};
     for i = 1:numel(tok), cmds = [cmds, choices(tok{i}{1})]; end %#ok<AGROW>
-    check(numel(cmds) == 21 && numel(unique(cmds)) == numel(cmds), 'signatures: %d commands', numel(cmds));
+    check(numel(cmds) == 25 && numel(unique(cmds)) == numel(cmds), 'signatures: %d commands', numel(cmds));
     for i = 1:numel(cmds)
         try
             ysp_rigfile(cmds{i});
