@@ -20,10 +20,13 @@
  * TIMES: seconds, rounded to the nearest ns; records give the exact ns
  * beside each time.
  *
- * GIL: released in open, close, make_index, SeqWriter.write and finish
- * (file I/O, a decoder's open, the decode thread's join). update() and
- * draw() keep it: yvid_update() never waits. While a call runs without the
- * GIL the Screen is busy, so another thread's call raises BusyError.
+ * GIL: released in open, make_index, SeqWriter.write and finish (file
+ * I/O, a decoder's open). close() and a dealloc keep it, decode thread's
+ * join included, so a screen's close on another thread (which holds it
+ * too) does not close the movie at the same time. update() and draw() keep
+ * it: yvid_update() never waits. While a call runs without the GIL the
+ * Screen is busy, so another thread's call raises BusyError, and a Movie
+ * freed meanwhile is parked until that call ends (vs_park).
  *
  * PATHS: UTF-8, as ysp/video.h (0.6.0) takes them: str and os.PathLike go
  * through PyUnicode_FSConverter (UTF-8 on Windows, PEP 529), bytes as they
@@ -186,8 +189,22 @@ static void Movie_dealloc(PyObject* self) {
     MovieObject* o = MV_OF(self);
     PyTypeObject* tp = Py_TYPE(self);
     freefunc fr = (freefunc)PyType_GetSlot(tp, Py_tp_free);
+    ScreenObject* s = mv_screen(o);
     int k;
-    vs_wait_idle(mv_screen(o));   /* a flip on another thread walks the gfx's movies */
+    if (o->mv && s && s->busy) {
+        /* a flip on another thread walks the gfx's movies without the GIL:
+         * the screen frees this one when that call ends (vs_park), with
+         * the bytes it reads and its gfx; out of memory, they leak */
+        PyObject* ref[5] = { o->keep[0], o->keep[1], o->keep[2], o->keep[3], o->gfx };
+        if (vs_park_add(s, 1, o->mv, ref, 5)) {
+            for (k = 0; k < 4; k++) o->keep[k] = NULL;
+            o->gfx = NULL;
+        } else {
+            for (k = 0; k < 4; k++) Py_XINCREF(o->keep[k]);
+            Py_XINCREF(o->gfx);
+        }
+        o->mv = NULL;
+    }
     mv_shut(o);
     yv_movie_free(o->mv);
     o->mv = NULL;
@@ -324,7 +341,7 @@ static int Movie_init(PyObject* self, PyObject* args, PyObject* kw) {
     Py_BEGIN_ALLOW_THREADS
     rc = yv_movie_open(o->mv, go->g, &d, records, err, sizeof err);
     Py_END_ALLOW_THREADS
-    so->busy = 0;
+    sc_idle(so);
     if (rc < 0) {
         /* the header's code (ysp/video.h 0.6.0): NotFoundError for a
          * missing file, FormatError for one not in the canonical form */

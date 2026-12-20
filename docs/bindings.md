@@ -750,15 +750,53 @@ for takes the GIL: the input bridge's pushes (at most 1 s), the window
 thread, the movies' decode threads and the audio callbacks run no
 Python, and the one table call that takes the GIL (a timeline's
 `evaluate`, for its tween callbacks) runs in `Gfx.begin()`, not in a
-close. The close holds the GIL for 0.02 ms on SIM and 15 to 37 ms
-(median 33 ms, 8 closes) for a 640 x 360 window with a gfx on GLX_OML:
-other Python threads wait that long, once per session.
+close. `Movie.close()` holds the GIL too, the decode thread's join
+included: `yvid_close()` has no join-only step, and the GL objects it
+frees are in the gfx that other threads' `Stim` and `Texture` deallocs
+also change, which the GIL keeps apart.
+
+How long other Python threads wait (Linux desktop, i5-14500, a thread
+that spins on `time.perf_counter()` measures its longest gap):
+
+| Close | Time in the call | Longest stall of another thread |
+|---|---|---|
+| SIM screen with a gfx | 0.02 ms | not measured |
+| 640 x 360 window with a gfx, GLX_OML | 33 ms median, 15 to 37 ms (8 closes) | not measured |
+| `Movie.close()`, 1920 x 1080 QOI movie playing on a SIM screen at 60 Hz | 2.95 ms median, 4.27 ms max (8) | 2.96 ms median, 4.29 ms max |
+| `Screen.close()` of a SIM screen with that movie | 7.65 ms median, 9.51 ms max (8) | 3.23 ms median, 4.46 ms max |
+
+The worst case is longer: a close waits up to 1 s for an input-bridge
+push inside SDL (`ysp/screen.h`, INPUT, "The gate"), and on Windows up
+to 5 s for the window thread (`YSCR__WT_CLOSE_MS`). Every Python thread
+waits with it. Neither wait runs Python, so neither deadlocks, but on Windows a
+Python GUI thread (Tk, for example) that owns a window the window thread
+sends a message to cannot answer during that wait. Close screens while
+no such push or GUI call is pending, or accept the stall.
 
 The close takes the lock first, with the GIL released, then takes the
-GIL: every holder of both takes them in that order. A `Movie` closes
-with the GIL held too, and a `Gfx` or `Movie` freed while another thread
-is in a call on its screen without the GIL (`begin()`, `flip()`,
-`wait_flip()`) waits for that call to end.
+GIL: every holder of both takes them in that order. A `Gfx` or `Movie`
+freed while another thread is in a call on its screen without the GIL
+(`begin()`, `flip()`, `wait_flip()`, a close's wait for the lock) is
+parked on the screen, with the references it needs, and the dealloc
+returns at once. The busy call frees it when it ends, with the GIL. A
+dealloc that waited for that call instead (b36e4658) waited out the
+frame loop: a frame loop gives up the GIL only while it is busy, so a
+`Movie` dropped during a 4 s loop returned after 3.92 s, and "drop, then
+stop the loop" never ended. Now the drop takes 0.002 ms median, 0.008 ms
+max at a 1/60 s period, and 0.001 ms median, 0.006 ms max at 2 ms (10
+drops each; `test_movie_dropped_during_a_frame_loop_returns_at_once`,
+`test_gfx_dropped_during_a_frame_loop_returns_at_once`). A parked node
+holds a reference to the screen or the gfx, so the screen outlives what
+is parked on it. In a forked child, a screen that a parent's thread was
+in a call on stays busy, and what is parked on it leaks
+(`test_movie_dropped_in_a_forked_child`: 10 of 10 children hung until
+their alarm with the wait, 10 of 10 ended with the parking).
+
+A daemon thread in `Screen.close()` when the interpreter finalizes is
+stopped by CPython where it asks for the GIL, which can be with the lock
+held; a later open or display call then waits forever. Not reproduced on
+CPython 3.12 to 3.14. Close screens before the interpreter exits, or
+from a thread that is not a daemon.
 
 A close gives Python objects back: the gfx's timeline pins
 (`g.timeline()`, `g.bind()`) and the movies' audio and timeline pins.
@@ -799,11 +837,12 @@ it, and every call made after the open (16 of 19 or 20 calls) was
 refused.
 
 A ThreadSanitizer build of the extension (gcc 12, `setarch -R`, CPython
-not instrumented) ran the threaded window tests and the SIM close, race
-and fork tests (11 tests): no race in the binding's code. All 23 reports
-had their racing access in Mesa's radeonsi driver (called from
-`Gfx()`, `flip()` and `close()`). An AddressSanitizer build ran the SIM
-tests (101 passed, 19 skipped): no report.
+not instrumented) ran the threaded window tests and the SIM close, race,
+fork and frame-loop drop tests (16 tests): no race in the binding's code.
+All reports had their racing access in Mesa's radeonsi driver (called
+from `Gfx()`, `flip()` and `close()`); with that driver suppressed, no
+report. An AddressSanitizer build ran the SIM tests (105 passed, 19
+skipped): no report.
 
 SDL numbers the displays anew at each start of its video, and the header
 maps an old id through the last 16 displays that it listed. On the
@@ -817,7 +856,7 @@ installed; DISPLAY `:0.0`):
 
 | Run | Result |
 |---|---|
-| ysp-vis Python tests, with `YSP_VIS_WINDOW=1` | 117 passed, 3 skipped (2 macOS only, 1 needs `YSP_VIS_AUDIO=1`); 101 passed, 19 skipped without it. The window's `display()` is the describe line's `sdl_display=` (`x_display` `:0.0`), and `find_display()` finds it by name and bounds |
+| ysp-vis Python tests, with `YSP_VIS_WINDOW=1` | 121 passed, 3 skipped (2 macOS only, 1 needs `YSP_VIS_AUDIO=1`); 105 passed, 19 skipped without it. The window's `display()` is the describe line's `sdl_display=` (`x_display` `:0.0`), and `find_display()` finds it by name and bounds |
 | `tools/ci_python.py stubs ysp_vis` | `gen_stubs.py --check` and stubtest clean |
 | Octave MEX: `test_mex_rigfile`, `test_mex_device`, `test_mex_audio` | 116, 136 and 135 checks pass |
 | Octave MEX: `test_mex_vis`, `test_mex_vis_gfx`, `test_mex_video`, `test_mex_vis_text`, `test_mex_share` | 128, 133, 84, 57 and 26 checks pass |

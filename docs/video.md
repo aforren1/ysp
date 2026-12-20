@@ -1768,8 +1768,9 @@ numbers in both hosts (`Decision`, `Why`, `Path`, `FrameFlag`; MEX
 
 Lifetime: a movie lives on its gfx. A gfx or screen that closes closes its
 movies first, while the GL objects exist; their records stay readable.
-The pins go back with the movie's close; in Python the screen closes
-without the GIL, so the release takes it (`PyGILState_Ensure`). The MEX
+The pins go back with the movie's close; in Python a movie's and a
+screen's close hold the GIL, and a screen's close gives the pins back
+after its lock ([bindings.md](bindings.md#the-rigs-sound-device-and-display)). The MEX
 core closes movies before gfx and screens when the last thin file
 detaches, then gives back the owners' modules.
 

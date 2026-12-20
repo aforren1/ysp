@@ -420,6 +420,7 @@ typedef struct ScreenObject {
     int        busy;      /* a call runs without the GIL */
     unsigned long owner;  /* the thread that opened it */
     struct ScreenObject* next_open;
+    struct vs_park* parked;   /* deallocs while busy, freed by sc_idle() */
 } ScreenObject;
 
 #define SC_OF(o) ((ScreenObject*)(o))
@@ -593,16 +594,78 @@ static void vs_refuse_elsewhere(unsigned long owner, const char* what) {
                  owner, what);
 }
 
-/* Waits, with the GIL released, while another thread is in a call on s
- * that runs without the GIL (busy): a dealloc cannot refuse, and freeing a
- * movie or a gfx under a flip or a close crashed. The caller is never the
- * busy thread: busy is set only around a call that runs no Python. */
-static void vs_wait_idle(const ScreenObject* s) {
-    while (s && s->busy) {
-        Py_BEGIN_ALLOW_THREADS
-        yrt_sleep_ns(1000000);
-        Py_END_ALLOW_THREADS
+/* A Gfx or Movie freed while another thread is in a call on its screen
+ * without the GIL (busy: begin(), flip(), wait_flip(), a close's lock
+ * wait): that call may be using it (a flip walks the gfx's movies), and a
+ * dealloc cannot refuse or wait (a frame loop gives up the GIL only while
+ * busy, so a waiter waited out the whole loop: 3.92 s of a 4 s run). The
+ * C object and the references it needs are parked on the screen and the
+ * dealloc returns; the busy call frees them in sc_idle(), with the GIL.
+ * A parked node holds a reference to the screen (the gfx's) or to the
+ * gfx (the movie's), so the screen outlives its parked objects and is
+ * not freed before sc_idle() runs. Each object is parked once and freed
+ * once, by whoever detaches the list. In a forked child whose busy
+ * thread was another of the parent's, busy stays set: the parked
+ * objects leak, as nothing can say when that call ended. */
+typedef struct vs_park {
+    int kind;                 /* 0: a yv_gfx, 1: a yv_movie */
+    void* c;
+    PyObject* ref[5];         /* gfx: the screen; movie: keep[0..3], the gfx */
+    struct vs_park* next;
+} vs_park;
+
+/* 1 when parked; 0 out of memory (the caller then leaks c and the refs). */
+static int vs_park_add(ScreenObject* s, int kind, void* c, PyObject* const* ref, int n_ref) {
+    vs_park* p = (vs_park*)PyMem_Calloc(1, sizeof *p);
+    int k;
+    if (!p) return 0;
+    p->kind = kind;
+    p->c = c;
+    for (k = 0; k < n_ref && k < 5; k++) p->ref[k] = ref[k];
+    p->next = s->parked;
+    s->parked = p;
+    return 1;
+}
+
+/* Frees what was parked: the movies first (they close on their gfx),
+ * then the gfx. The list is taken off s first: the frees can run Python
+ * (pins, finalizers), and s may go with the last reference here. */
+static void vs_free_parked(ScreenObject* s) {
+    vs_park* list = s->parked;
+    vs_park* p;
+    int pass, k;
+    s->parked = NULL;
+    for (pass = 1; pass >= 0; pass--)
+        for (p = list; p; p = p->next) {
+            if (p->kind != pass) continue;
+            if (pass == 1) {
+                yv_movie* mv = (yv_movie*)p->c;
+                if (mv->open) yv_movie_close_c(mv);
+                yv_movie_unpin(mv);
+                yv_movie_free(mv);
+            } else {
+                yv_gfx* g = (yv_gfx*)p->c;
+                /* off the screen's thread on macOS: its GL objects stay
+                 * until the process ends (Gfx_dealloc) */
+                if (!(p->ref[0] && yv_screen_thread_refusal(SC_OF(p->ref[0])->v))) {
+                    yv_gfx_close(g);
+                    free(g);
+                }
+            }
+        }
+    while (list) {
+        p = list->next;
+        for (k = 0; k < 5; k++) Py_XDECREF(list->ref[k]);
+        PyMem_Free(list);
+        list = p;
     }
+}
+
+/* The end of a call that ran without the GIL: busy off, then what other
+ * threads freed meanwhile. */
+static void sc_idle(ScreenObject* s) {
+    s->busy = 0;
+    if (s->parked) vs_free_parked(s);
 }
 
 /* Closes the screen with the GIL held, so no other thread frees its Gfx,
@@ -752,7 +815,7 @@ static int Screen_init(PyObject* self, PyObject* args, PyObject* kw) {
         /* its window would run SDL's video here while the other frame
          * loop runs it there */
         vs_lock_leave();
-        o->busy = 0;
+        sc_idle(o);
         vs_unlist(o);
         vs_refuse_elsewhere(other, "open another window screen");
         yv_free(o->v);
@@ -763,7 +826,7 @@ static int Screen_init(PyObject* self, PyObject* args, PyObject* kw) {
     ok = yv_open(o->v, &d);
     vs_lock_leave();
     Py_END_ALLOW_THREADS
-    o->busy = 0;
+    sc_idle(o);
     if (!ok) {
         const char* m = o->v->rec ? yscr_error(&o->v->s) : "out of memory";
         vs_unlist(o);
@@ -783,8 +846,8 @@ static PyObject* Screen_close(PyObject* self, PyObject* unused) {
     if (!sc_thread(o)) return NULL;
     o->busy = 1;   /* the lock's wait runs without the GIL */
     r = sc_shut(o);
-    o->busy = 0;
-    vs_drop_released(r);   /* busy off: a finalizer may free its movies */
+    vs_drop_released(r);   /* before the parked movies go: their nodes hold pins */
+    sc_idle(o);
     Py_RETURN_NONE;
 }
 
@@ -827,7 +890,7 @@ static PyObject* Screen_begin(PyObject* self, PyObject* unused) {
     Py_BEGIN_ALLOW_THREADS
     rc = yv_begin(o->v);
     Py_END_ALLOW_THREADS
-    o->busy = 0;
+    sc_idle(o);
     if (rc == YSCR_QUIT) return vs_abort(&o->v->f);
     if (rc < 0) return sc_fail(o, rc);
     return vs_frame(&o->v->s, &o->v->f);
@@ -844,7 +907,7 @@ static PyObject* sc_flip(ScreenObject* o, int64_t t, int at) {
     Py_BEGIN_ALLOW_THREADS
     rc = yv_flip_at(o->v, t, at);
     Py_END_ALLOW_THREADS
-    o->busy = 0;
+    sc_idle(o);
     if (rc < 0) return sc_fail(o, rc);
     Py_RETURN_NONE;
 }
@@ -867,7 +930,7 @@ static PyObject* Screen_wait_flip(PyObject* self, PyObject* unused) {
     Py_BEGIN_ALLOW_THREADS
     rc = yscr_wait_flip(&o->v->s, &r);
     Py_END_ALLOW_THREADS
-    o->busy = 0;
+    sc_idle(o);
     if (rc < 0) return sc_fail(o, rc);
     return vs_record(&o->v->s, &r);
 }
@@ -931,7 +994,7 @@ static PyObject* sc_window(ScreenObject* o, void (*fn)(void*), const char* text,
     Py_BEGIN_ALLOW_THREADS
     rc = yv_window(o->v, fn, text, on);
     Py_END_ALLOW_THREADS
-    o->busy = 0;
+    sc_idle(o);
     if (rc == YSCR_ERR_NOT_IMPLEMENTED) {
         PyErr_SetString(VsNotImplementedError, "ysp_screen: this screen has no window (sim backend)");
         return NULL;
@@ -1396,10 +1459,12 @@ static PyObject* m_close_all(PyObject* m, PyObject* unused) {
         ScreenObject* o = vs_open_list;
         yv_pin_node* r;
         if (o->busy) { vs_unlist(o); continue; }   /* another thread is in it: leave it to the process's end */
+        Py_INCREF((PyObject*)o);   /* another thread's last reference may go in the lock's wait */
         o->busy = 1;
         r = sc_shut(o);
-        o->busy = 0;
         vs_drop_released(r);
+        sc_idle(o);
+        Py_DECREF((PyObject*)o);
     }
     Py_RETURN_NONE;
 }
