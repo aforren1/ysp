@@ -156,14 +156,16 @@ def shown_last(s, g, m, frames):
     flags say whether the frame's hash and timestamp were the index's. A
     decoder that made frame 59 of the MPEG-1 clip 3 s late, once (a scratch
     build): the play's ended() passed, a 2 s wait here failed. The wait is
-    10 s, for a loaded host."""
+    10 s, for a loaded host. yvid_last() keeps the play's last record (frame
+    frames - 1 too, not MANUAL) until the shown one replaces it, so the wait
+    ends on a MANUAL record only."""
     m.show(frames - 1)
     last = None
     end = time.monotonic() + 10.0
     while time.monotonic() < end:
         play_all(s, g, m, limit=1)
         last = m.last()
-        if last is not None and last.frame == frames - 1:
+        if last is not None and last.frame == frames - 1 and last.why == yvid.Why.MANUAL:
             break
     assert last is not None and last.frame == frames - 1 and last.why == yvid.Why.MANUAL
     assert last.flags & (yvid.FrameFlag.HASH_MISMATCH | yvid.FrameFlag.TS_MISMATCH | yvid.FrameFlag.NOT_SHOWN) == 0

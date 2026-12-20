@@ -1263,10 +1263,12 @@ static void test_lifecycle(void) {
      * all wider than the 2 ms default and inside the 5 ms spin. The
      * narrowest is the least of the fake's own widths of the 20 (request
      * to the read that took the reply), plus the probe's clock reads around
-     * those calls. Not a fixed bound: beside 8 busy threads on 4 CPUs the
-     * reader was preempted in nearly every spin, and the narrowest of 20
-     * was 4.1 to 8.5 ms in 8 runs. The widest (eye-124) is past it by the
-     * spread of the 20 */
+     * those calls: within 0.01 ms in 4 runs, quiet and loaded; 1 ms allows
+     * a preemption in those reads at that one reply. Not a fixed bound:
+     * beside 8 busy threads on 4 CPUs the reader was preempted in nearly
+     * every spin, and the narrowest of 20 was 4.1 to 8.5 ms in 8 runs. The
+     * widest (eye-124) is past it by the spread of the 20, about 2 ms; 1 ms
+     * or less in about 4 in 10^5 */
     reset_all();
     F->reply_min_us = 2500;
     F->reply_jit_us = 2000;
@@ -1298,7 +1300,7 @@ static void test_lifecycle(void) {
             if ((double)F->served_ns[k] / 1e6 < fake_min) fake_min = (double)F->served_ns[k] / 1e6;
         if (getenv("EYE_DEBUG")) printf("  pause record: the narrowest %.2f ms, the fake's %.3f ms\n", narrowest, fake_min);
         CHECKF(ns >= 20 && p && strstr(p, " ms: the next request in 1 s") && narrowest >= 2.5 &&
-                   narrowest >= fake_min - 0.006 && narrowest <= fake_min + 0.3,
+                   narrowest >= fake_min - 0.006 && narrowest <= fake_min + 1.0,
                "%d served, the fake's narrowest %.3f ms; %s", ns, fake_min, text);
     }
 

@@ -381,14 +381,17 @@ function last = shown_last(h, g, m, frames)
     % The decoder makes the last frame: shown by hand ('show'), which waits
     % for that frame alone, on any clock. A real-time play's ended() takes
     % a decode_late drop of the last frames as a stall, so it cannot tell a
-    % decoder that loses them at the end of the stream.
+    % decoder that loses them at the end of the stream. 'last' keeps the
+    % play's last record (frame frames - 1 too, not manual) until the shown
+    % one replaces it, so the wait ends on a manual record only.
+    c = ysp_video('constants');
     ysp_video('show', m, frames - 1);
     last = [];
     t0 = tic;
     while toc(t0) < 10   % for a loaded host
         play_all(h, g, m, 1);
         last = ysp_video('last', m);
-        if ~isempty(last) && last.frame == frames - 1, break; end
+        if ~isempty(last) && last.frame == frames - 1 && last.why == c.Why.MANUAL, break; end
     end
 end
 
