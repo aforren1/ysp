@@ -961,6 +961,9 @@ def case_box_error(ctx):
         with open(os.path.join(d, "session.json")) as f:
             sj = json.load(f)
         check(sj.get("device_ring_lost") == 0, "box_error: session.json device_ring_lost %s" % sj.get("device_ring_lost"))
+        # the box's whole texts lost, from the skipped text numbers (the review of d64f4df3)
+        end = {r["role"]: r for r in sj.get("devices_end", [])}
+        check(end.get("trig", {}).get("texts_lost") == 0, "box_error: session.json devices_end %s" % sj.get("devices_end"))
         check_identity("box_error", d, "trig", pty.a)
     finally:
         pty.close()

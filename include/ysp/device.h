@@ -228,13 +228,16 @@
  *   "port ...", "key ...", "ident ...", "pin ...", "refused ...",
  *   "xid mode ..."; a longer text takes more records of one word, each
  *   with 36 minus the word's length characters of text ("key" and "pin"
- *   33, "port" and "role" 32, "ident" 31, "refused" 29); a full record
- *   continues the text and a shorter one, empty if need be, ends it. The
- *   string and its NUL are in u.text[0] to [37]; since v0.9.0
- *   u.bytes[YDEV_TEXT_NO] is the text's number (the instance's count of
- *   texts, mod 256) and u.bytes[YDEV_TEXT_PIECE] the record's index in
- *   its text, from 0, so a reader joins only a text's consecutive
- *   records and sees a refused one (a ring that was full) as a gap.
+ *   33, "port" and "role" 32, "ident" 31, "refused" 29, "xid mode" 28);
+ *   a full record continues the text and a shorter one, empty if need
+ *   be, ends it. The string and its NUL are in u.text[0] to [37]; since
+ *   v0.9.0 u.bytes[YDEV_TEXT_NO] is the text's number (the instance's
+ *   count of texts, mod 256, from 0) and u.bytes[YDEV_TEXT_PIECE] the
+ *   record's index in its text, from 0. So a reader joins only a text's
+ *   consecutive records and sees what a full ring refused: a text whose
+ *   first index is above 0, whose index skips or whose short end record
+ *   never comes misses a record, and a skipped text number is a text
+ *   lost whole (a text lost after the last one that came is not seen).
  *   "mark" records follow their YDEV_REC_OUT record, 34 characters each
  *   with no number, and the next OUT record ends them),
  *   YDEV_REC_GARBAGE (u64[0] the decoder's total, at most one a second).
@@ -442,10 +445,11 @@
  *   v0.9.0 - TEXT NUMBERS. Each TEXT record's last two bytes are the
  *          text's number and the record's index in it (YDEV_TEXT_NO,
  *          YDEV_TEXT_PIECE), so a reader can see a record that a full
- *          ring refused: the LOSS record's place in a drain does not say
- *          where the gap is. A record holds 36 minus the word's length
- *          characters of text (two fewer than v0.8.0's; "mark" records
- *          are unchanged). ydev_device grows by text_no.
+ *          ring refused, and a text lost whole (a skipped number): the
+ *          LOSS record's place in a drain does not say where the gap is.
+ *          A record holds 36 minus the word's length characters of text
+ *          (two fewer than v0.8.0's; "mark" records are unchanged).
+ *          ydev_device grows by text_no (64,776 bytes, GCC 12 x86-64).
  *   v0.8.0 - WHICH PORT. The serial transport lists every port: with more
  *          than 32 it read past its 32-entry list (yser_list_ports()
  *          returns the count). A key that matches more than one listed
@@ -670,11 +674,12 @@ typedef enum ydev_lifecycle {
 #define YDEV_REC_GAP     2u
 #define YDEV_REC_TEXT    3u
 #define YDEV_REC_GARBAGE 4u
+#define YDEV_REC_OUT     5u   /* each output write (OUTPUTS)                */
+
 /* A TEXT record's text number and index in its text (v0.9.0): bytes of
  * u.bytes, after the string's NUL ("mark" records have none). */
 #define YDEV_TEXT_NO     38
 #define YDEV_TEXT_PIECE  39
-#define YDEV_REC_OUT     5u   /* each output write (OUTPUTS)                */
 
 /* Results of the output calls and of ydev_wait_running(). */
 #define YDEV_OK           0
@@ -883,7 +888,9 @@ typedef struct ydev_device {
     uint8_t        text_no;         /* the next TEXT's number (v0.9.0); one
                                      * thread writes texts at a time: the
                                      * opener before the reader starts,
-                                     * then the reader */
+                                     * then the reader thread, or in
+                                     * manual mode the caller of
+                                     * ydev_poll() */
 } ydev_device;
 
 YDEV_API const char* ydev_version(void);

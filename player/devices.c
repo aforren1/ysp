@@ -1079,10 +1079,10 @@ static int pl_dev_text_out(pl_player* p, pl_role* r) {
     ev.trial_index = x->trial;
     ev.kind = "device_text";
     ev.role = r->def->name;
-    ev.flags = (x->cut ? PL_DEV_TEXT_CUT : 0) | (x->lossy ? PL_DEV_TEXT_LOSS : 0);
+    ev.flags = (x->cut ? PL_DEV_TEXT_CUT : 0) | (x->lossy ? PL_DEV_TEXT_LOSS : 0) | (x->after_gap ? PL_DEV_TEXT_BEFORE : 0);
     x->text[x->n] = '\0';
     x->n = 0;
-    x->cut = x->lossy = false;
+    x->cut = x->lossy = x->after_gap = false;
     return p->ds_open ? pl_event_text(p, &ev, x->text) : 0;
 }
 
@@ -1104,10 +1104,13 @@ static int pl_dev_text_end(pl_player* p, pl_role* r) {
  * the drain (a stalled ticket, ysp/rt.h). The pieces of one text do not
  * share a time: the row takes the first's. A text whose first record is
  * missing, whose index skips, or whose end never comes is written with
- * PL_DEV_TEXT_LOSS. A whole lost text leaves no row; device_ring_lost
- * counts it. Texts more than 255 apart share a number: a text whose end
- * is lost and the 256th after it, of the same word, starting at index 1,
- * would join; 256 texts lost in a row is far past what one open writes. */
+ * PL_DEV_TEXT_LOSS. A whole lost text leaves no row, but the numbers of
+ * one instance's texts are consecutive: a skipped number counts in the
+ * role's texts_lost (devices_end), and the next text gets
+ * PL_DEV_TEXT_BEFORE. Texts lost after the role's last text are not seen.
+ * Texts 256 apart share a number: 256 texts lost in a row count as none,
+ * and a text whose end is lost and the 256th after it, of the same word,
+ * starting at index 1, would join. One open writes 3 to 5 texts. */
 int pl_dev_log(pl_player* p, const yrt_event* e) {
     enum { CAP = (int)sizeof(((yrt_payload*)0)->text) };
     pl_role* r;
@@ -1147,7 +1150,17 @@ int pl_dev_log(pl_player* p, const yrt_event* e) {
         memcpy(x->text + x->n, t + w + 1, k);
         x->n += k;
     } else {
+        uint8_t want = x->seen ? x->next_no : 0;   /* an instance's first text is 0 */
         if (pl_dev_text_end(p, r) < 0) return -1;
+        /* the number before the expected one: the rest of a text that a
+         * STATE or GAP ended, not a new text */
+        if (!(x->seen && no == ((want - 1u) & 0xFFu))) {
+            uint32_t skipped = (no - want) & 0xFFu;
+            x->texts_lost += skipped;
+            x->after_gap = skipped > 0;
+            x->next_no = (uint8_t)(no + 1u);
+            x->seen = true;
+        }
         memcpy(x->text, t, n);   /* n < CAP < the buffer */
         x->n = n;
         if (w == n) x->text[x->n++] = ' ';   /* "<what>" alone: an empty text */
@@ -1360,7 +1373,7 @@ void pl_xdev_session(pl_player* p, const pl_role* r, yjs_arena* a, yjs_value* o)
 }
 
 /* session.json at the close: what each instance counted. NULL without an
- * eye tracker or a VPixx device. */
+ * eye tracker, a VPixx device or a box. */
 yjs_value* pl_xdev_session_end(pl_player* p, yjs_arena* a) {
     yjs_value* arr = NULL;
     int i;
@@ -1368,6 +1381,15 @@ yjs_value* pl_xdev_session_end(pl_player* p, yjs_arena* a) {
         const pl_role* r = &p->roles[i];
         pl_xdev* x = r->x;
         yjs_value* o;
+        if (r->dev) {
+            /* a box: its texts whose records all went (0.23.0) */
+            if (!arr) arr = yjs_new(a, YJS_ARRAY);
+            o = yjs_new(a, YJS_OBJECT);
+            yjs_set(a, o, "role", yjs_new_stringz(a, r->def->name));
+            yjs_set(a, o, "texts_lost", yjs_new_int(a, (int64_t)r->dev_text.texts_lost));
+            yjs_push(a, arr, o);
+            continue;
+        }
         if (!x || (!x->eye_open && !x->dpx_open)) continue;
         if (!arr) arr = yjs_new(a, YJS_ARRAY);
         o = yjs_new(a, YJS_OBJECT);

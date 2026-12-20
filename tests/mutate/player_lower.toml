@@ -768,15 +768,13 @@ id = "pl-43"
 name = "an early end with no tracker writes no device_ring_lost"
 test = "devices"
 why = "0 says every record reached its row; after an error the data must say so too."
-find = '''    (void)yds_session_set(&p->ds, "device_ring_lost", yjs_new_int(&a, (int64_t)p->ring_lost));
+find = '''    if (xs) (void)yds_session_set(&p->ds, "devices_end", xs);
+    (void)yds_session_set(&p->ds, "device_ring_lost", yjs_new_int(&a, (int64_t)p->ring_lost));
     yjs_arena_free(&a);
-}
-
-void pl_close(pl_player* p) {'''
-replace = '''    yjs_arena_free(&a);
-}
-
-void pl_close(pl_player* p) {'''
+}'''
+replace = '''    if (xs) (void)yds_session_set(&p->ds, "devices_end", xs);
+    yjs_arena_free(&a);
+}'''
 
 [[mutant]]
 id = "pl-44"
@@ -792,11 +790,9 @@ name = "an early end with no tracker writes no devices_end"
 test = "real"
 env = { YPL_REAL_CASES = "dpx_error" }
 why = "The review of 559aaa51: a VPixx device's counts after an error, as at a normal end."
-find = '''    xs = pl_xdev_session_end(p, &a);
-    if (xs) (void)yds_session_set(&p->ds, "devices_end", xs);
+find = '''    if (xs) (void)yds_session_set(&p->ds, "devices_end", xs);
     (void)yds_session_set(&p->ds, "device_ring_lost", yjs_new_int(&a, (int64_t)p->ring_lost));'''
-replace = '''    xs = pl_xdev_session_end(p, &a);
-    (void)xs;
+replace = '''    (void)xs;
     (void)yds_session_set(&p->ds, "device_ring_lost", yjs_new_int(&a, (int64_t)p->ring_lost));'''
 
 [[mutant]]
@@ -805,10 +801,28 @@ name = "the early end drains the ring only with a box role"
 test = "real"
 env = { YPL_REAL_CASES = "dpx_error" }
 why = "The review of 559aaa51 (L4): a VPixx-only session also writes to the ring; its rows and device_ring_lost were left out."
-find = '''    if (!p->ring_open || !p->dev_recs) return;
-    /* a load that failed after the data set opened has no queue */
-    if (!p->events) p->events = (yds_event*)pl_alloc(p, PL_EVENT_QUEUE * sizeof(yds_event));'''
-replace = '''    for (int i_ = 0; ; i_++) { if (!p->roles || i_ >= p->def->n_roles) return; if (p->roles[i_].dev) break; }
-    if (!p->ring_open || !p->dev_recs) return;
-    /* a load that failed after the data set opened has no queue */
-    if (!p->events) p->events = (yds_event*)pl_alloc(p, PL_EVENT_QUEUE * sizeof(yds_event));'''
+find = '''static void pl_close_ring(pl_player* p) {
+    if (!p->ring_open || !p->dev_recs) return;'''
+replace = '''static void pl_close_ring(pl_player* p) {
+    for (int i_ = 0; ; i_++) { if (!p->roles || i_ >= p->def->n_roles) return; if (p->roles[i_].dev) break; }
+    if (!p->ring_open || !p->dev_recs) return;'''
+
+# The review of d64f4df3: the early end's session fields
+
+[[mutant]]
+id = "pl-47"
+name = "the early end writes its session fields only after the drain"
+test = "devices"
+why = "An early end from a failed events.csv write fails again in the drain: devices_end and device_ring_lost were lost (devices_test.c close_cases())."
+find = '''    /* first, as pl_close_eyes() does: an early end from a failed write
+     * fails again in the drain, and these fields must not go with it */
+    pl_ring_end_fields(p);'''
+replace = ''''''
+
+[[mutant]]
+id = "pl-48"
+name = "the early end writes devices_end over the normal end's"
+test = "devices"
+why = "pl_run()'s end wrote it with the trackers' state as the trials ended; an error after it closed the trackers would replace it with the closed state."
+find = '''    xs = p->devices_end_set ? NULL : pl_xdev_session_end(p, &a);'''
+replace = '''    xs = pl_xdev_session_end(p, &a);'''

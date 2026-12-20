@@ -638,3 +638,39 @@ test = "devices"
 why = "At the session's end a box text without its short end record misses it."
 find = '''        if (p->roles[i].dev && pl_dev_text_end(p, &p->roles[i]) < 0) return -1;'''
 replace = '''        if (p->roles[i].dev && pl_dev_text_out(p, &p->roles[i]) < 0) return -1;'''
+
+# The review of d64f4df3: a text lost whole, from the skipped number
+
+[[mutant]]
+id = "dv-71"
+name = "a skipped text number is not counted"
+test = "devices"
+why = "A one-record text (role, port, pin, a short refusal) lost whole left no trace; devices_end's texts_lost counts it."
+find = '''            x->texts_lost += skipped;'''
+replace = ''''''
+
+[[mutant]]
+id = "dv-72"
+name = "the text after a skipped number is not flagged"
+test = "devices"
+why = "flags 4 puts the loss next to the rows it is among."
+find = '''            x->after_gap = skipped > 0;'''
+replace = '''            x->after_gap = false;'''
+
+[[mutant]]
+id = "dv-73"
+name = "the rest of a text that STATE ended reads as a new number"
+test = "devices"
+why = "Its number is the one before the expected: 255 texts lost would be counted, and the rest flagged 4."
+find = '''        if (!(x->seen && no == ((want - 1u) & 0xFFu))) {'''
+replace = '''        if (1) {'''
+
+[[mutant]]
+id = "dv-74"
+name = "devices_end has no box role"
+test = "devices"
+why = "texts_lost is the only trace of a box text lost whole."
+find = '''        if (r->dev) {
+            /* a box: its texts whose records all went (0.23.0) */'''
+replace = '''        if (0) {
+            /* a box: its texts whose records all went (0.23.0) */'''

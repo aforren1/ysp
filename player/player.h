@@ -315,12 +315,19 @@ typedef struct pl_dev_text {
     int     trial;
     bool    cut;               /* longer than text: cut                      */
     bool    lossy;             /* a record of it is missing                  */
+    bool    after_gap;         /* whole texts before it are missing          */
     uint8_t no;                /* its number (ysp/device.h, YDEV_TEXT_NO)    */
     uint8_t piece;             /* its last record's index (YDEV_TEXT_PIECE)  */
+    /* the role's texts so far: numbers are consecutive per instance */
+    bool    seen;              /* a text came                                */
+    uint8_t next_no;           /* the number the next text should have       */
+    uint32_t texts_lost;       /* numbers skipped: devices_end texts_lost    */
 } pl_dev_text;
 
-/* device_text rows' flags (0.23.0) */
-enum { PL_DEV_TEXT_CUT = 1, PL_DEV_TEXT_LOSS = 2 };
+/* device_text rows' flags (0.23.0): CUT longer than the row's slot, LOSS a
+ * record of this text missing, BEFORE whole texts of the role before this
+ * one missing (this text is whole unless LOSS is set too) */
+enum { PL_DEV_TEXT_CUT = 1, PL_DEV_TEXT_LOSS = 2, PL_DEV_TEXT_BEFORE = 4 };
 
 typedef struct pl_role {
     const yexp_role* def;
@@ -686,6 +693,7 @@ struct pl_player {
     bool        ring_open;
     yrt_event*  dev_recs;          /* PL_DEV_DRAIN, for the drain        */
     uint64_t    ring_lost;         /* records the full ring refused      */
+    bool        devices_end_set;   /* pl_run()'s end wrote devices_end   */
     ygfx_file_cache pcache;        /* compiled programs (a real run)     */
     ygfx_view   view;              /* deg: from the mode the screen got  */
 

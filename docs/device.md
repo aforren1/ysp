@@ -1256,13 +1256,13 @@ record and read as whole.
 
 | Question | Decision | Why |
 |---|---|---|
-| What a reader needs | The text each record is part of, and the record's place in it | A reader then joins only a text's records in order, and a skipped index, a first index above 0 or a missing end is a refused record, wherever the LOSS falls |
+| What a reader needs | The text each record is part of, and the record's place in it | A reader then joins only a text's records in order, and a skipped index, a first index above 0 or a missing end is a refused record, wherever the LOSS falls. The numbers of one instance's texts are consecutive from 0, so a skipped number is a text lost whole. A text lost after the last one that came is not seen |
 | Where the numbers go | `u.bytes[YDEV_TEXT_NO]` (38), the text's number: the instance's count of texts, modulo 256; `u.bytes[YDEV_TEXT_PIECE]` (39), the record's index in its text, from 0. The string's NUL is at `u.text[37]` at the latest | Every header field of the record is in use: `seq` is the ring's, `tid` the thread, `t_ns` the time, `source` and `kind` the record's type, `aux` `desc.device`. Two payload bytes are the smallest change: a record holds two characters fewer |
 | The cost | Each record holds 36 minus the word's length characters (`key` and `pin` 33, `port` and `role` 32, `ident` 31, `refused` 29, `xid mode` 28); v0.8.0 held 38 minus, at most 34. A 300-character key takes 10 records, not 9 | The records come at an open, not in a trial |
-| 8 bits each | Enough | The longest text is `refused` with `open_err` (512 bytes): 18 records. One open writes about 10 texts, so a number repeats after many opens; a reader that lost a text's end and 255 texts after it could join the 256th, which is far past what a loss of a few records does |
+| 8 bits each | Enough | The longest text is `refused` with `open_err` (512 bytes): 18 records. One open writes 3 to 5 texts (`port`, `key`, `ident`, a `refused` when the reason changes, `pin` at the first RUNNING; `role` once an instance), so a number repeats after 50 to 85 opens. A reader is wrong only after 256 texts lost in a row: it counts them as none, and a text whose end is lost could join the 256th after it. That is every record of 50 or more opens, far past what a loss of a few records does |
 | No atomic | `text_no` is a plain byte | One thread writes texts at a time: `ydev_open()` before the reader starts, then the reader (or the caller's `ydev_poll()` in manual mode) |
 | `mark` records | Unchanged: 34 characters each, no number | They come from the caller's thread between the reader's records, and the OUT record before them ties them to their write |
-| Version | Minor (0.9.0) | The record's format changes, and `ydev_device` grows by `text_no` |
+| Version | Minor (0.9.0) | The record's format changes, and `ydev_device` grows by `text_no`: 64,776 bytes, 8 more than v0.8.0 (GCC 12.2, x86-64) |
 
 ## Results
 

@@ -3028,6 +3028,9 @@ int pl_run(pl_player* p) {
             /* what each eye tracker and VPixx device counted (devices.c) */
             yjs_value* xs = pl_xdev_session_end(p, &a);
             if (xs && yds_session_set(&p->ds, "devices_end", xs) < 0) pl_fail(p, "session.json: %s", yds_error(&p->ds));
+            /* an error after this keeps it: the trackers' state as the
+             * trials ended, not closed (pl_close_ring()) */
+            p->devices_end_set = xs != NULL;
             /* device records the ring refused, all producers: 0 means every
              * record reached its row */
             if (!p->args.sim && yds_session_set(&p->ds, "device_ring_lost", yjs_new_int(&a, (int64_t)p->ring_lost)) < 0)

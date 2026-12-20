@@ -3021,10 +3021,22 @@ static void pl_close_eyes(pl_player* p) {
  * is closed; devices_end and device_ring_lost go to session.json, as at a
  * normal end (0.23.0; before, only pl_close_eyes() did this, for a
  * tracker). */
-static void pl_close_ring(pl_player* p) {
+static void pl_ring_end_fields(pl_player* p) {
     yjs_arena a;
     yjs_value* xs;
+    yjs_arena_init_heap(&a, 0);
+    /* pl_run()'s end wrote it before it closed the trackers: kept */
+    xs = p->devices_end_set ? NULL : pl_xdev_session_end(p, &a);
+    if (xs) (void)yds_session_set(&p->ds, "devices_end", xs);
+    (void)yds_session_set(&p->ds, "device_ring_lost", yjs_new_int(&a, (int64_t)p->ring_lost));
+    yjs_arena_free(&a);
+}
+
+static void pl_close_ring(pl_player* p) {
     if (!p->ring_open || !p->dev_recs) return;
+    /* first, as pl_close_eyes() does: an early end from a failed write
+     * fails again in the drain, and these fields must not go with it */
+    pl_ring_end_fields(p);
     /* a load that failed after the data set opened has no queue */
     if (!p->events) p->events = (yds_event*)pl_alloc(p, PL_EVENT_QUEUE * sizeof(yds_event));
     if (!p->events) return;
@@ -3032,11 +3044,7 @@ static void pl_close_ring(pl_player* p) {
      * write's times, as at a normal end (pl_xdev_end()) */
     p->xdev_ending = true;
     if (pl_devices_drain(p) < 0 || pl_xdev_log_flush(p) < 0 || pl_events_flush(p, true) < 0) return;
-    yjs_arena_init_heap(&a, 0);
-    xs = pl_xdev_session_end(p, &a);
-    if (xs) (void)yds_session_set(&p->ds, "devices_end", xs);
-    (void)yds_session_set(&p->ds, "device_ring_lost", yjs_new_int(&a, (int64_t)p->ring_lost));
-    yjs_arena_free(&a);
+    pl_ring_end_fields(p);   /* the drain's losses and texts_lost */
 }
 
 void pl_close(pl_player* p) {
