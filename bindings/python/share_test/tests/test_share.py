@@ -142,7 +142,8 @@ def test_audio_play_through_the_shims(audio):
     i = c.hold_audio(audio)
     try:
         info = c.au_info(i)
-        assert info["open"] and info["rate"] == 48000 and yau.__version__.startswith(info["version"] + ".")   # the header's; __version__ adds the binding's change
+        v = info["version"]   # the header's; __version__ is it, or it plus a fourth number for a binding change
+        assert info["open"] and info["rate"] == 48000 and (yau.__version__ == v or yau.__version__.startswith(v + "."))
         assert "backend=Null" in info["describe"]
         t = yau.now_ns() + 100_000_000
         sid = c.au_play_at(i, t)
