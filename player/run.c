@@ -475,7 +475,8 @@ static int pl_dataset_open(pl_player* p) {
     /* 2.10's device rows: in --sim each role is the scripted participant or
      * the in-process sink; there is no device, port or serial number. A
      * real run gives the binding, the port found, what the device said it
-     * is, and its events' tier (devices_spec 11.4). */
+     * is, which physical device it is (0.23.0), and its events' tier
+     * (devices_spec 11.4). */
     {
         yjs_value* roles = yjs_new(&a, YJS_ARRAY);
         for (i = 0; i < p->def->n_roles; i++) {
@@ -489,12 +490,7 @@ static int pl_dataset_open(pl_player* p) {
             } else {
                 yjs_set(&a, o, "bound", yjs_new_stringz(&a, r->rig ? r->rig->family : r->keyboard ? "keyboard" : "none"));
                 if (r->rig) yjs_set(&a, o, "key", yjs_new_stringz(&a, r->rig->key));
-                if (r->dev) {
-                    ydev_stats st;
-                    ydev_get_stats(r->dev, &st);
-                    yjs_set(&a, o, "port", yjs_new_stringz(&a, st.found));
-                    yjs_set(&a, o, "ident", yjs_new_stringz(&a, st.ident));
-                }
+                pl_dev_session(r, &a, o);   /* a box: its port and which device (devices.c) */
                 if (r->x) pl_xdev_session(p, r, &a, o);   /* an eye tracker, a VPixx device */
                 if (r->rig || r->keyboard) yjs_set(&a, o, "tier", yjs_new_int(&a, r->def->direction != 1 ? (int)r->source.tier : 0));
                 if (r->def->min_tier) yjs_set(&a, o, "min_tier", yjs_new_int(&a, r->def->min_tier));
@@ -1891,9 +1887,11 @@ static int pl_device_rec(pl_player* p, const yrt_event* r) {
         yds_event_from_input(&ev, &in, ro->def->name, p->in_trial && in.t >= p->trial_start_onset ? p->global_trial - 1 : YTR_MISSING_INT);
         return pl_event_queue(p, &ev);
     }
-    /* an eye tracker's log: its commands, state, file and clocks (0.20.0) */
+    /* an eye tracker's log: its commands, state, file and clocks (0.20.0);
+     * a box's texts: its port, key, pin and refusals (0.23.0) */
     {
         int rc = pl_xdev_log(p, r);
+        if (rc == 0) rc = pl_dev_log(p, r);
         if (rc != 0) return rc < 0 ? -1 : 0;
     }
     if (pl_xdev_mark_of(r, &t0, &t1, &mark_t, &fl)) {
@@ -3030,6 +3028,9 @@ int pl_run(pl_player* p) {
             /* what each eye tracker and VPixx device counted (devices.c) */
             yjs_value* xs = pl_xdev_session_end(p, &a);
             if (xs && yds_session_set(&p->ds, "devices_end", xs) < 0) pl_fail(p, "session.json: %s", yds_error(&p->ds));
+            /* an error after this keeps it: the trackers' state as the
+             * trials ended, not closed (pl_close_ring()) */
+            p->devices_end_set = xs != NULL;
             /* device records the ring refused, all producers: 0 means every
              * record reached its row */
             if (!p->args.sim && yds_session_set(&p->ds, "device_ring_lost", yjs_new_int(&a, (int64_t)p->ring_lost)) < 0)

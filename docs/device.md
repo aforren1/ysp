@@ -1,6 +1,6 @@
 # ysp/device.h
 
-Status: v0.8.0, 2026-12-18 (a key must match exactly one listed port; the first device that runs is pinned; ports open exclusive; `port:<name>` keys for ports without USB identity); v0.7.0, 2026-12-18 (a parallel key of the other platform's form is refused; the wait's timeout message gives the open's reason); v0.6.1, 2026-12-16 (documentation only: the instance is about 61 KB with ysp/rt.h 0.12.0's fit; a BRACKET clock fit now uses the bracket's start, docs/rt.md, "Quantized replies"); v0.6.0, 2026-12-16 (match key escapes); v0.5.0, 2026-10-21 (response rules); v0.3.0, 2026-10-10 (v0.2.0, 2026-10-08, for the outputs); the rig profile, `ysp/rigfile.h` v0.2.0,
+Status: v0.9.0, 2026-12-20 (each TEXT record has its text's number and its index in the text); v0.8.0, 2026-12-18 (a key must match exactly one listed port; the first device that runs is pinned; ports open exclusive; `port:<name>` keys for ports without USB identity); v0.7.0, 2026-12-18 (a parallel key of the other platform's form is refused; the wait's timeout message gives the open's reason); v0.6.1, 2026-12-16 (documentation only: the instance is about 61 KB with ysp/rt.h 0.12.0's fit; a BRACKET clock fit now uses the bracket's start, docs/rt.md, "Quantized replies"); v0.6.0, 2026-12-16 (match key escapes); v0.5.0, 2026-10-21 (response rules); v0.3.0, 2026-10-10 (v0.2.0, 2026-10-08, for the outputs); the rig profile, `ysp/rigfile.h` v0.2.0,
 2026-10-09 (v0.2.0 adds roles bound to LSL streams, docs/net.md; v0.3.0,
 2026-10-10, opens the device with `yrig_open_device()`; v0.4.0, 2026-10-13,
 adds the photodiode run behind the display's onset offset and the input
@@ -1235,11 +1235,34 @@ macOS).
 | A port without USB identity | `ydev_port_key()` writes `port:<name>`; `-1` and `""` without a name | Every such port had one key, so `serial:0000:0000::` matched all of them. A name is all that tells them apart. The name stays as it is (no escapes): `port:` keys compare the name exactly, as before |
 | macOS USB identity | Not done. A `serial:` key matches no macOS port; give `port:/dev/cu.<name>` | `ysp/serial.h` lists names only on macOS, because IOKit would link two frameworks into every implementation. Its FTDI and Apple names carry the serial number |
 | What the open records | `ydev_stats` gives `found` (the OS name, now 128 bytes), `port_key` (the full key, escaped), `serial_number`, `location` and `pin`; TEXT records `port`, `key` and, at the first RUNNING, `pin` | The player's session rows need the device's identity, not only a port name a replug changes. One record cut a key |
-| A long TEXT | More records of one word. Each holds 38 minus the word's length characters of text, at most 34 (`refused` 31, `ident` 33, the others 34). A full record continues the text, and a shorter one ends it: a text whose length is a multiple of that gets an empty last record | A record holds 39 characters. Without an end mark, two texts of one word in a row (two refusals) would read as one. `mark` records keep their old form (34 characters each, no end record): each mark follows its own `YDEV_REC_OUT` record, which ends the one before |
+| A long TEXT | More records of one word. Each holds 38 minus the word's length characters of text, at most 34 (`refused` 31, `ident` 33, the others 34; v0.9.0: 36 minus, see [Text numbers](#text-numbers-v090)). A full record continues the text, and a shorter one ends it: a text whose length is a multiple of that gets an empty last record | A record holds 39 characters. Without an end mark, two texts of one word in a row (two refusals) would read as one. `mark` records keep their old form (34 characters each, no end record): each mark follows its own `YDEV_REC_OUT` record, which ends the one before |
 | A refusal in the log | A TEXT `refused ...` set for an ambiguous key, another board and a held port: once while the reason stays, and again after any other failed open's reason | In mid-session nobody calls `ydev_wait_running()`, so a LOST role's reason must be in the data. Once, because a retry comes every second. After another reason (the board unplugged, then a second one plugged in), the refusal is news again |
 | The stats' copy each step | The whole `ydev_stats` (1120 bytes, 352 before), under the instance's lock, as before | The strings change only at an open, so a copy of the first 192 bytes would do at each step. Measured (below, `examples/device/bench.c`): it saves 8 to 10 ns a step on a P-core and 32 ns on an E-core. A step comes with each read, so a device that sends 1000 bytes a second costs at most about 32 us a second of the reader thread, not of the frame loop. A flag that each writer of the strings must set is not worth that |
 | Buffers | `open_err` 128 to 512 bytes, `err` 256 to 640 | An ambiguous key's reason lists ports. The instance is 64,768 bytes (GCC 12, x86-64), 3,152 more |
 | Version | Minor (0.8.0) | The struct's layout changes, and keys that opened before are refused: an ambiguous key, a second instance on one port, `serial:0000:0000::` |
+
+### Text numbers (v0.9.0)
+
+The player's review of its box texts (docs/player.md, "A ring loss")
+found that a reader of the ring cannot tell a text with a refused record
+from a whole one. A full ring refuses a record and counts it, and the
+next drain puts a LOSS record first. But the LOSS record's place does not
+say where the gap is. A producer that has a ticket and has not written
+its record stops the drain there while the ring holds later records
+(ysp/rt.h, "A STALLED PRODUCER STALLS THE DRAIN"). A refused push frees
+its claim before it adds to the count, so a drain can give records pushed
+after the refusal and no LOSS. So a v0.8.0 text could lose a middle
+record and read as whole.
+
+| Question | Decision | Why |
+|---|---|---|
+| What a reader needs | The text each record is part of, and the record's place in it | A reader then joins only a text's records in order, and a skipped index, a first index above 0 or a missing end is a refused record, wherever the LOSS falls. The numbers of one instance's texts are consecutive from 0, so a skipped number is a text lost whole. A text lost after the last one that came is not seen |
+| Where the numbers go | `u.bytes[YDEV_TEXT_NO]` (38), the text's number: the instance's count of texts, modulo 256; `u.bytes[YDEV_TEXT_PIECE]` (39), the record's index in its text, from 0. The string's NUL is at `u.text[37]` at the latest | Every header field of the record is in use: `seq` is the ring's, `tid` the thread, `t_ns` the time, `source` and `kind` the record's type, `aux` `desc.device`. Two payload bytes are the smallest change: a record holds two characters fewer |
+| The cost | Each record holds 36 minus the word's length characters (`key` and `pin` 33, `port` and `role` 32, `ident` 31, `refused` 29, `xid mode` 28); v0.8.0 held 38 minus, at most 34. A 300-character key takes 10 records, not 9 | The records come at an open, not in a trial |
+| 8 bits each | Enough | The longest text is `refused` with `open_err` (512 bytes): 18 records. One open writes 3 to 5 texts (`port`, `key`, `ident`, a `refused` when the reason changes, `pin` at the first RUNNING; `role` once an instance), so a number repeats after 50 to 85 opens. A reader is wrong only after 256 texts lost in a row: it counts them as none, and a text whose end is lost could join the 256th after it. That is every record of 50 or more opens, far past what a loss of a few records does |
+| No atomic | `text_no` is a plain byte | One thread writes texts at a time: `ydev_open()` before the reader starts, then the reader (or the caller's `ydev_poll()` in manual mode) |
+| `mark` records | Unchanged: 34 characters each, no number | They come from the caller's thread between the reader's records, and the OUT record before them ties them to their write |
+| Version | Minor (0.9.0) | The record's format changes, and `ydev_device` grows by `text_no`: 64,776 bytes, 8 more than v0.8.0 (GCC 12.2, x86-64) |
 
 ## Results
 
@@ -1552,6 +1575,19 @@ port is on this machine, and no Windows build was possible.
 | `tests/compile/device.c`, new `tests/compile/device_parallel.cpp` | Build with `-Werror` as C11 and C++17 and pass. The second builds the parallel transport as C++, which no other target does |
 | Mutants (`tests/mutate/device.toml`) | `par-01` to `par-09` (new test `device_parallel_linux`) and `rsn-01` to `rsn-07`: 16 of 16 killed. `dev-06`, `dev-25` to `dev-28`, `ovf-03`, `ovf-04` and `dev-thr-00`, whose code moved or is next to the change: 8 of 8 killed. The child of `test_thread_policy()` used to inherit the parent's failure count, so every earlier failure also failed "thread policy", and each `rsn-` mutant named that check first. The child now counts only its own checks; each `rsn-` mutant fails only the check written for it |
 | Python `ysp-device` 0.7.0 | 25 tests pass (CPython 3.12); stubtest clean. `Device(family=PARALLEL, key="parallel:0x378")` raises `Error` with the message |
+
+### Text numbers (v0.9.0)
+
+Linux desktop (Debian 12, GCC 12.2, i5-14500), 2026-12-20. No real serial
+device was opened.
+
+| Check | Result |
+|---|---|
+| `tests/adapt/device_test.c` | 3731 checks pass (1 new), also under ASan and UBSan (`setarch -R`). The test's reader splits the records by the end rule and checks each record's NUL at [37] at the latest, its index from 0, one number in a text and the next number in the next text. A key in two records, and a 33-character key (its serial number one byte shorter than in v0.8.0's test) in a full record and an empty one; the five `refused` texts at 29, 58, 5, 0 and 38 characters |
+| `tests/compile/device.c`, `device.cpp`, `device_parallel.cpp` | Build with `-Werror` as C11 and C++17 |
+| Mutants (`tests/mutate/device.toml`) | `tn-01` to `tn-04` (no number, no index, no number increment, the text running into the numbers): 4 of 4 killed. `--check`: 0 mismatches |
+| Python `ysp-device` 0.9.0 | No binding code change. 25 tests pass (CPython 3.12); stubtest clean |
+| The player | `test_player_devices` joins the records by their numbers: docs/player.md, "A ring loss" |
 
 ### Which port (v0.8.0)
 

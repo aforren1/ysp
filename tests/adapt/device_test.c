@@ -1041,20 +1041,33 @@ static int texts(const char* what, const char* first, char* out, size_t cap) {
 }
 
 /* The texts of kind `what` split as the header's RECORDS section tells a
- * reader: a record with fewer than 38 minus the word's length characters
- * (at most 34) ends a text. Returns how many texts ended. */
+ * reader: a record with fewer than 36 minus the word's length characters
+ * ends a text. Returns how many texts ended. g_split_bad (v0.9.0): the
+ * records whose numbers break the rule: the index counts from 0 in a
+ * text, the text's number is the same in each of its records and one
+ * more than the text before's (the texts are of one instance, in a row);
+ * the string's NUL is at [37] at the latest. */
+static int g_split_bad;
 static int split_texts(const char* what, char out[][160], int max) {
-    int n = yrt_ring_drain(&g_ring, g_rec, 16384), i, k = 0;
-    size_t w = strlen(what), room = 38 - w < 34 ? 38 - w : 34, at = 0;
+    int n = yrt_ring_drain(&g_ring, g_rec, 16384), i, k = 0, piece = 0, no = -1;
+    size_t w = strlen(what), room = 36 - w, at = 0;
+    g_split_bad = 0;
     for (i = 0; i < n && k < max; i++) {
         const char* t = g_rec[i].u.text;
+        const unsigned char* b = g_rec[i].u.bytes;
         size_t len;
         if (g_rec[i].source != YRT_SRC_DEVICE || g_rec[i].kind != YDEV_REC_TEXT) continue;
         if (strncmp(t, what, w) != 0 || t[w] != ' ') continue;
-        len = strnlen(t + w + 1, 39 - w);
+        if (b[37] != 0) g_split_bad++;
+        if (b[YDEV_TEXT_PIECE] != piece) g_split_bad++;
+        if (piece == 0 && no >= 0 && b[YDEV_TEXT_NO] != (unsigned char)(no + 1)) g_split_bad++;
+        if (piece > 0 && b[YDEV_TEXT_NO] != (unsigned char)no) g_split_bad++;
+        no = b[YDEV_TEXT_NO];
+        piece++;
+        len = strnlen(t + w + 1, 37 - w);
         if (at + len < 160) { memcpy(out[k] + at, t + w + 1, len); at += len; }
         out[k][at] = '\0';
-        if (len < room) { k++; at = 0; }
+        if (len < room) { k++; at = 0; piece = 0; }
     }
     return k;
 }
@@ -1124,20 +1137,21 @@ static void test_which_port(void) {
     /* a text of exactly one full record gets an empty one after it: a
      * reader ends a text at a shorter record */
     g_nports = 0;
-    port_set(0, pty1, 0x16C0, 0x0483, "ABCDEFGHI", "1-9:1.0");
-    d = port_desc("photo", "serial:16C0:0483:ABCDEFGHI:", 1);
+    port_set(0, pty1, 0x16C0, 0x0483, "ABCDEFGH", "1-9:1.0");
+    d = port_desc("photo", "serial:16C0:0483:ABCDEFGH:", 1);
     CHECK(ydev_open(&a, &d));
     CHECK_I(ydev_wait_running(&a, 0), YDEV_RUNNING);
     ydev_close(&a);
-    CHECK(texts("key", "serial:16C0:0483:ABCDEFGHI:1-9:1.0", buf, sizeof buf) == 1);
-    CHECK(g_ntext == 2 && strcmp(buf, "serial:16C0:0483:ABCDEFGHI:1-9:1.0") == 0);
+    CHECK(texts("key", "serial:16C0:0483:ABCDEFGH:1-9:1.0", buf, sizeof buf) == 1);
+    CHECK(g_ntext == 2 && strcmp(buf, "serial:16C0:0483:ABCDEFGH:1-9:1.0") == 0);
     /* texts of one word in a row come apart by the end rule alone: full
-     * (31 for "refused"), two full, short, empty, a full one and a rest */
+     * (29 for "refused"), two full, short, empty, a full one and a rest;
+     * their numbers and indices as the rule says */
     {
         static const char* const texts5[] = {
-            "0123456789012345678901234567890",
-            "abcdefghijabcdefghijabcdefghijaABCDEFGHIJABCDEFGHIJABCDEFGHIJA",
-            "short", "", "0123456789012345678901234567890-and-more"
+            "01234567890123456789012345678",
+            "abcdefghijabcdefghijabcdefghiABCDEFGHIJABCDEFGHIJABCDEFGHI",
+            "short", "", "01234567890123456789012345678-and-more"
         };
         char got[8][160];
         int j;
@@ -1147,6 +1161,7 @@ static void test_which_port(void) {
         for (j = 0; j < 5; j++) ydev__text(&a, "refused", texts5[j]);
         ydev_close(&a);
         CHECK_I(split_texts("refused", got, 8), 5);
+        CHECK_I(g_split_bad, 0);
         for (j = 0; j < 5; j++) CHECK(strcmp(got[j], texts5[j]) == 0);
     }
     printf("  41 listed ports, the key's at the end: ok\n");
@@ -1167,7 +1182,7 @@ static void test_which_port(void) {
     for (i = 0; i < 4; i++) CHECK_I(retry(&a), YDEV_OPENING);
     ydev_close(&a);
     /* logged once, not at every retry */
-    CHECK_I(texts("refused", "the key matches 2 listed ports", buf, sizeof buf), 1);
+    CHECK_I(texts("refused", "the key matches 2 listed", buf, sizeof buf), 1);
     /* and again after another reason, logged or not */
     CHECK(ydev_open(&a, &d));
     CHECK_I(ydev_wait_running(&a, 0), YDEV_ERR_TIMEOUT);
@@ -1177,7 +1192,7 @@ static void test_which_port(void) {
     CHECK_I(retry(&a), YDEV_OPENING);
     CHECK_I(retry(&a), YDEV_OPENING);
     ydev_close(&a);
-    CHECK_I(texts("refused", "the key matches 2 listed ports", buf, sizeof buf), 2);
+    CHECK_I(texts("refused", "the key matches 2 listed", buf, sizeof buf), 2);
     d = port_desc("photo", "serial:", 1);
     CHECK(ydev_open(&a, &d));
     CHECK_I(ydev_wait_running(&a, 0), YDEV_ERR_TIMEOUT);
