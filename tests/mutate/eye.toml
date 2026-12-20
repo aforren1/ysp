@@ -3483,6 +3483,18 @@ find = """    return backend == YEYE_BACKEND_EYELINK || backend == YEYE_BACKEND_
 replace = """    return backend != YEYE_BACKEND_MOUSE;"""
 
 [[mutant]]
+id = "eye-118"
+name = "no read after the time probe's spin"
+test = "eye"
+why = "v0.9.1: a reader preempted past the 5 ms spin while the reply came took an answering tracker for a silent one and stopped BRACKET probes for a second; under load the map then failed test_run's checks."
+find = '''    if (r == 0) {
+        r = b->f.eyelink_read_time();
+        c = yeye__now(e);
+    }
+'''
+replace = ''
+
+[[mutant]]
 id = "mouse-56"
 name = "every backend logs an address"
 test = "mouse"

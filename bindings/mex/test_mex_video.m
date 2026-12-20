@@ -99,9 +99,7 @@ function test_mex_video()
     res = ysp_video('result', m, pid);
     check(strcmp(res.kind, 'play') && res.id == pid && res.frame == 0, 'result: the PLAY record');
     e = ysp_video('events', m);
-    % the end event names the last frame shown, so a stall over the last
-    % frame's window (above) makes it an earlier one
-    check(iscell(e) && strcmp(e{1}.kind, 'open') && strcmp(e{end}.kind, 'end') && (e{end}.frame == 89 || in.dropped > 0), ...
+    check(iscell(e) && strcmp(e{1}.kind, 'open') && ended(r, e, 90), ...
           'events: open ... end (last kind %s, %d dropped)', e{end}.kind, in.dropped);
     check(isempty(ysp_video('records', m)), 'records: drained');
     in = ysp_video('info', m);
@@ -168,7 +166,9 @@ function test_mex_video()
     ysp_video('play', m);
     n = play_all(h, g, m, 10000);
     [r, lost] = ysp_video('records', m);
-    check(numel(r) == 16 && lost == n - 1 - 16 && r(end).frame == 89, 'data: a movie from bytes; records keeps 16');
+    e = ysp_video('events', m);
+    check(numel(r) == 16 && lost == n - 1 - 16 && ended(r, e, 90), ...
+          'data: a movie from bytes; records keeps 16 (%d, %d lost of %d; last frame %d)', numel(r), lost, n - 1, r(end).frame);
     ysp_video('close', m);
     expect_error('ysp_video:arg', @() ysp_video('open', g, p30, 'data', bytes));
 
@@ -190,8 +190,8 @@ function test_mex_video()
     play_all(h, g, m, 10000);
     r = ysp_video('records', m);
     fl = arrayfun(@(x) bitand(x.flags, c.FrameFlag.AUDIO_CLOCK) ~= 0, r);
-    check(r(end).frame == 89 && any(fl), 'soundtrack: played; the movie clock followed the sound');
     e = ysp_video('events', m);
+    check(ended(r, e, 90) && any(fl), 'soundtrack: played; the movie clock followed the sound');
     snd = e(cellfun(@(x) strcmp(x.kind, 'sound'), e));
     check(~isempty(snd) && strcmp(snd{1}.action, 'start') && snd{1}.sample == 0, 'soundtrack: the SOUND start');
     ysp_video('follow_audio', m, []);
@@ -230,7 +230,7 @@ function test_mex_video()
     ysp_video('play', m);
     play_all(h, g, m, 10000);
     r = ysp_video('records', m);
-    check(r(end).frame == 9, 'UTF-8: the movie in the folder played');
+    check(ended(r, ysp_video('events', m), 10), 'UTF-8: the movie in the folder played');
     ysp_video('close', m);
     expect_error('ysp_video:not_found', @() ysp_video('open', g, '', 'data', bytes, 'index', fullfile(ud, 'missing.yspvi')));
     expect_error('ysp_video:not_found', @() ysp_video('open', g, fullfile(ud, 'missing.yspseq')));
@@ -263,7 +263,7 @@ function test_mex_video()
         play_all(h, g, m, 10000);
         r = ysp_video('records', m);
         in = ysp_video('info', m);
-        check(r(end).frame == 59 && in.hash_mismatch == 0 && in.ts_mismatch == 0, 'MPEG-1: played, every hash the index''s');
+        check(ended(r, ysp_video('events', m), 60) && in.hash_mismatch == 0 && in.ts_mismatch == 0, 'MPEG-1: played, every hash the index''s');
         ysp_video('close', m);
         % the index made and read in the UTF-8 folder
         if ~octave
@@ -318,6 +318,23 @@ function n = play_all(h, g, m, limit)
         if ~playing, break; end
     end
     ysp_screen('wait_flip', h);
+end
+
+function ok = ended(r, e, frames)
+    % The movie played to its last frame: the last record shows it, or a
+    % host stall over its window dropped it. The sim display runs on the
+    % real clock and skips vblanks when the host stalls; the frames after
+    % the last one shown are then DROP records after the END record, which
+    % names that frame. macos-latest failed "r(end).frame == 89" once in 10
+    % runs. The Python tests on the Linux desktop, pinned to one CPU beside
+    % 12 to 16 busy threads: the same check failed in 5 of 17 runs, the
+    % record counts exact.
+    k = find(cellfun(@(x) strcmp(x.kind, 'end'), e));
+    ok = numel(k) == 1 && e{k}.frame == r(end).frame;
+    if ~ok, return; end
+    after = e(k + 1:end);
+    ok = all(cellfun(@(x) strcmp(x.kind, 'drop'), after)) && ...
+         sum(cellfun(@(x) double(x.count), after)) == frames - 1 - r(end).frame;
 end
 
 function check(cond, msg, varargin)

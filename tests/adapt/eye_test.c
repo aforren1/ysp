@@ -132,6 +132,25 @@ static int wait_state(yeye_tracker* e, int s, int ms) {
     return 0;
 }
 
+/* Until the BRACKET fit takes a pair the SDK map stamps (TIME). A pair
+ * wider than max_width_ns is refused, and a reader preempted inside its
+ * spin makes one. Beside 8 busy threads on 4 CPUs, a recording started at
+ * RUNNING had its first 11 to 29 samples SDK-stamped in 7 of 16 test_run
+ * calls; after the restart in test_lifecycle, 25 or 26 of 200 samples in
+ * 3 of 8 runs, 4.5 s early: the fake's estimate never decreases, so it
+ * stays on the old clock's. So a check of BRACKET stamps waits for that
+ * map; opens: the connection's, as a reconnect starts the fits again. */
+static int wait_bracket(yeye_tracker* e, uint32_t opens, int ms) {
+    int64_t end = yrt_now_ns() + YRT_MS(ms);
+    yeye_stats st;
+    for (;;) {
+        yeye_stats_get(e, &st);
+        if (st.opens == opens && st.bracket.ready) return 1;
+        if (yrt_now_ns() >= end) return 0;
+        sleep_ms(1);
+    }
+}
+
 /* --- the newest slot's readers -------------------------------------------------- */
 
 typedef struct newest_reader {
@@ -521,6 +540,7 @@ static void test_run(int rate, double ppm, int seconds, int newest_readers) {
         CHECK(src.tier == YIN_TIER_UNKNOWN && src.kind == YIN_KIND_EYE && src.device == 3);
     }
 
+    CHECK(wait_bracket(e, 1, 2000));
     rc = yeye_record_start(e, YRT_S(1));
     CHECKF(rc == YEYE_OK, "%d %s", rc, yeye_error(e));
     CHECK(yeye_record_state(e) == YEYE_RECORD_ON);
@@ -722,7 +742,24 @@ static void test_run(int rate, double ppm, int seconds, int newest_readers) {
         CHECK(s.ppd_x == 35.5f && s.ppd_y == 36.5f);
         CHECK(s.unc_us >= 1 && s.unc_us < 2000);
         CHECK(yeye_map_time(e, s.dev_ns) != 0);
-        CHECK(llabs(yeye_map_time(e, s.dev_ns) - s.t) < YRT_US(300));   /* refits since its arrival */
+        /* the map now against the one that stamped the newest sample: a
+         * probe between its arrival and this read refits, and a thread
+         * descheduled here sees several. Beside 8 busy threads on 4 CPUs
+         * one moved it by 447 us (v0.9.0, a second without probes before
+         * it). So the first of up to 20 tries, 2 ms apart, that agrees */
+        {
+            int k;
+            int64_t moved = 0;
+            for (k = 0; k < 20; k++) {
+                if (k > 0) {
+                    sleep_ms(2);
+                    CHECK(yeye_newest(e, &s));
+                }
+                moved = llabs(yeye_map_time(e, s.dev_ns) - s.t);
+                if (moved < YRT_US(300)) break;
+            }
+            CHECKF(moved < YRT_US(300), "%lld ns, %d tries", (long long)moved, k);
+        }
     }
 
     /* events: fixations and saccades, mapped, on the sink */
@@ -1063,6 +1100,7 @@ static void test_lifecycle(void) {
     yeye_stats_get(e, &st);
     CHECK(st.opens == 2);
     CHECK(F->opens >= 2);
+    CHECK(wait_bracket(e, 2, 2000));
     /* the caller restarts the recording */
     CHECK(yeye_record_start(e, YRT_S(1)) == YEYE_OK);
     sleep_ms(200);
@@ -1147,6 +1185,24 @@ static void test_lifecycle(void) {
             if (buf[k].flags & YEYE_SDK_TIME) sdk++;
         CHECKF(m > 1000 && sdk > m / 2, "%d samples, %d by the SDK map", m, sdk);
     }
+    yeye_close(e);
+
+    /* a reader preempted past the 5 ms spin while the reply came (the fake
+     * stalls 6 ms in a read that finds no reply): no timeout, a probe each
+     * probe_ns, each pair refused as too wide. Until v0.9.1 each such
+     * probe was a timeout and stopped BRACKET probes for a second: beside 8
+     * busy threads on 4 CPUs, up to 5 timeouts in a 6 s run, and the map's
+     * checks above failed */
+    reset_all();
+    F->read_stall_ms = 6;
+    base_desc(&d);
+    CHECK(yeye_open(e, &d));
+    CHECK(yeye_wait_running(e, YRT_S(2)) == YEYE_RUNNING);
+    sleep_ms(400);
+    yeye_stats_get(e, &st);
+    CHECKF(st.probe_timeouts == 0 && st.probes >= 5, "%llu timeouts, %llu probes",
+           (unsigned long long)st.probe_timeouts, (unsigned long long)st.probes);
+    CHECKF(st.bracket.rejected >= 5 && !st.bracket.ready, "%u rejected", st.bracket.rejected);
     yeye_close(e);
 
     /* the simulation: RUNNING, no time replies, no samples, never SILENT */

@@ -104,6 +104,23 @@ def play_all(s, g, m, limit=10000):
     return out
 
 
+def ended(r, ev, frames):
+    """The movie played to its last frame: the last record shows it, or a
+    host stall over its window dropped it. The sim display runs on the real
+    clock and skips vblanks when the host stalls; the frames after the last
+    one shown are then DROP records after the END record, which names that
+    frame. Pinned to one CPU beside 12 to 16 busy threads (the Linux
+    desktop), test_records_ring and test_data_and_index_bytes failed the
+    old check, "r[-1].frame == 59", in 5 of 17 runs, their record counts
+    exact; the MEX test failed so once in 10 macos-latest runs."""
+    k = [i for i, e in enumerate(ev) if e["kind"] is yvid.RecordKind.END]
+    if len(k) != 1 or ev[k[0]]["frame"] != r[-1].frame:
+        return False
+    after = ev[k[0] + 1:]
+    return all(e["kind"] is yvid.RecordKind.DROP for e in after) and \
+        sum(e["count"] for e in after) == frames - 1 - r[-1].frame
+
+
 def due_frame(movie_t_ns, lead_ns, num, den):
     """The largest i with t(i) = ceil(i den 1e9 / num) <= m + L (docs/video.md, the due rule)."""
     return (movie_t_ns + lead_ns) * num // (den * 1_000_000_000)
@@ -258,7 +275,7 @@ def test_unicode_paths(sim, mpeg_or_none, tmp_path):
     with yvid.Movie(g, p) as m:
         m.play()
         assert play_all(s, g, m)[-1] is False
-        assert m.records()[-1].frame == 9
+        assert ended(m.records(), m.events(), 10)
     with open(p, "rb") as f:
         data = f.read()
     with yvid.Movie(g, data=data) as m:
@@ -319,8 +336,10 @@ def test_play_to_end(sim, clips):
         # the decode thread's first frames) to the last before the end
         assert len(r) <= len(got) - 1 and [x.display for x in r] == list(range(r[0].display, r[0].display + len(r)))
         assert r[-1].display == len(got) - 2         # a fresh screen: display index = loop index
-        assert [x.frame for x in r if x.decision == yvid.Decision.SHOWN][:3] == [0, 1, 2]
-        assert r[-1].frame == 89 and m.records() == []
+        # every frame shown once or dropped: a stall drops frames (ended())
+        shown = [x.frame for x in r if x.decision == yvid.Decision.SHOWN]
+        assert shown[0] == 0 and shown == sorted(set(shown)) and len(shown) + m.info["dropped"] == 90
+        assert m.records() == []
         for x in r:
             assert x.onset_ns > 0 and x.flags & yvid.FrameFlag.PENDING == 0
             assert x.residual_ns == x.onset_ns - x.due_ns and x.onset == x.onset_ns / 1e9
@@ -330,14 +349,14 @@ def test_play_to_end(sim, clips):
         assert res["kind"] is yvid.RecordKind.PLAY and res["id"] == pid and res["frame"] == 0 and res["requested"] == 0.0
         ev = m.events()
         kinds = [e["kind"] for e in ev]
-        assert kinds[0] is yvid.RecordKind.OPEN and yvid.RecordKind.PLAY in kinds and kinds[-1] is yvid.RecordKind.END
-        assert ev[-1]["frame"] == 89 and ev[0]["fps_num"] == 30 and ev[0]["codec"] is yvid.Codec.SEQ
+        assert kinds[0] is yvid.RecordKind.OPEN and yvid.RecordKind.PLAY in kinds and ended(r, ev, 90)
+        assert ev[0]["fps_num"] == 30 and ev[0]["codec"] is yvid.Codec.SEQ
         info = m.info
         assert info["shown"] + info["repeated"] == len(r) and info["shown"] >= 1
         assert list(info["repeats_by"]) == list(yvid.Why) and list(info["drops_by"]) == list(yvid.Why)
         assert m.records_lost == 0 and m.events_lost == 0
         last = m.last()
-        assert last.frame == 89
+        assert last.frame == r[-1].frame
 
 
 def test_formats_play(sim, clips):
@@ -347,7 +366,7 @@ def test_formats_play(sim, clips):
             m.play()
             play_all(s, g, m)
             r = m.records()
-            assert r and r[-1].frame == m.info["frames"] - 1
+            assert r and ended(r, m.events(), m.info["frames"])
             assert m.info["hash_mismatch"] == 0 and m.info["ts_mismatch"] == 0
 
 
@@ -359,7 +378,7 @@ def test_data_and_index_bytes(sim, clips):
         assert m.info["frames"] == 60
         m.play()
         play_all(s, g, m)
-        assert m.records()[-1].frame == 59
+        assert ended(m.records(), m.events(), 60)
 
     class FakePack:   # ysp.pack.Pack's names() and read()
         def __init__(self, entries):
@@ -491,7 +510,7 @@ def test_records_ring(sim, clips):
         got = play_all(s, g, m)
         r = m.records()
         assert len(r) == 16 and m.records_lost == len(got) - 1 - 16
-        assert r[-1].frame == 59
+        assert ended(r, m.events(), 60)
 
 
 # --- the frames per predicted onset ---------------------------------------------------------
@@ -574,7 +593,7 @@ def test_mpeg1(sim, mpeg):
             m.play()
             play_all(s, g, m)
             r = m.records()
-            assert r[-1].frame == 59
+            assert ended(r, m.events(), 60)
             assert m.info["hash_mismatch"] == 0 and m.info["ts_mismatch"] == 0
     with pytest.raises(yvid.Error):                  # MPEG-1 needs its index
         yvid.Movie(g, data=data)
@@ -617,7 +636,7 @@ def test_mp4(sim, mp4):
             assert m.info["backend"] is MP4_BACKEND
             m.play()
             play_all(s, g, m)
-            assert m.records()[-1].frame == 59
+            assert ended(m.records(), m.events(), 60)
             assert m.info["hash_mismatch"] == 0 and m.info["ts_mismatch"] == 0
 
 
@@ -658,10 +677,11 @@ def test_soundtrack_null_device(sim, clips, tmp_path):
         m.play()
         play_all(s, g, m)
         r = m.records()
-        assert r and r[-1].frame == 89
+        ev = m.events()
+        assert r and ended(r, ev, 90)
         followed = [x for x in r if x.flags & yvid.FrameFlag.AUDIO_CLOCK]
         assert followed                              # the movie clock followed the sound
-        snd = [e for e in m.events() if e["kind"] is yvid.RecordKind.SOUND]
+        snd = [e for e in ev if e["kind"] is yvid.RecordKind.SOUND]
         assert snd and snd[0]["action"] is yvid.SoundAction.START and snd[0]["sample"] == 0 and snd[0]["play_id"] > 0
         on = a.wait(snd[0]["play_id"], 2.0)
         assert on.target_ns == snd[0]["target_ns"]
@@ -703,8 +723,9 @@ def test_soundtrack_default_device(sim, clips, tmp_path):
             m.play()
             play_all(s, g, m)
             r = m.records()
-            assert r[-1].frame == 89 and any(x.flags & yvid.FrameFlag.AUDIO_CLOCK for x in r)
-            snd = [e for e in m.events() if e["kind"] is yvid.RecordKind.SOUND]
+            ev = m.events()
+            assert ended(r, ev, 90) and any(x.flags & yvid.FrameFlag.AUDIO_CLOCK for x in r)
+            snd = [e for e in ev if e["kind"] is yvid.RecordKind.SOUND]
             on = a.wait(snd[0]["play_id"], 2.0)
             assert abs(on.residual) < 0.001
 

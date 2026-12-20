@@ -1,4 +1,4 @@
-/* ysp/eye.h - v0.9.0 - public domain single-header eye-tracker glue
+/* ysp/eye.h - v0.9.1 - public domain single-header eye-tracker glue
  *
  *   One API for eye trackers, with backends: SR Research EyeLink, Pupil
  *   Labs Neon, Pupil Labs Core, a mouse emulation and a webcam. A tracker instance connects, says
@@ -777,6 +777,15 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.9.1 - EyeLink's time probe reads the reply once more after its 5 ms
+ *          spin. A reader preempted between a read that found no reply
+ *          and its clock read passed the spin's end while the reply came,
+ *          and the probe counted a timeout: no BRACKET request for a
+ *          second. test_eye beside 8 busy threads on 4 CPUs, the fake
+ *          answering every request in 0.45 ms: such timeouts in 5 of 8
+ *          test_run calls, up to 5 in one (6 s at 1 kHz); with the read,
+ *          none in 16. The late pair is wider than max_width_ns, so the
+ *          fit refuses it. No API or layout change.
  *   v0.9.0 - yeye_open() refuses a desc field that the backend does not
  *          read (as ysp/parallel.h v0.5.0 does). desc.dummy on any backend
  *          but EyeLink: Neon and Core connected to the real device, so a
@@ -1138,8 +1147,8 @@
 
 #define YEYE_VERSION_MAJOR 0
 #define YEYE_VERSION_MINOR 9
-#define YEYE_VERSION_PATCH 0
-#define YEYE_VERSION_STRING "0.9.0"
+#define YEYE_VERSION_PATCH 1
+#define YEYE_VERSION_STRING "0.9.1"
 
 #include "ysp/rt.h"
 #include "ysp/input.h"
@@ -2957,6 +2966,14 @@ static int yeye__el_probe(yeye_tracker* e, int bracket, int64_t* dev_ns, int64_t
          * clock does not move here either, with desc.now or without: a
          * reader spinning here never saw its stop (v0.6.3) */
         if (r != 0 || c >= end || yrt_real_ns() >= real_end) break;
+    }
+    /* a reader preempted between the read and the clock passed the end
+     * while the reply came: one more read, so that an answering tracker is
+     * not taken for a silent one (a second without BRACKET probes); the
+     * pair is too wide for the fit, which refuses it (v0.9.1) */
+    if (r == 0) {
+        r = b->f.eyelink_read_time();
+        c = yeye__now(e);
     }
     if (r != 0) {
         *dev_ns = yeye__el_ms(b, r) * 1000000;

@@ -78,6 +78,9 @@ typedef struct fake_el {
      * after the request; the tracker read its clock inside that span */
     volatile int reply_min_us, reply_jit_us;
     volatile int reply_never;    /* no time reply at all              */
+    /* a read that finds no reply returns after this long: a reader
+     * preempted between eyelink_read_time() and its clock read */
+    volatile int read_stall_ms;
     /* the SDK's estimate: biased, behind the tracker by 0 to sdk_jit_us,
      * never decreasing */
     double   sdk_bias_us, sdk_jit_us, sdk_last;
@@ -596,13 +599,19 @@ FAKE_EL_API uint32_t YEYE_ELCALL FAKE_N(eyelink_request_time)(void) {
 
 FAKE_EL_API uint32_t YEYE_ELCALL FAKE_N(eyelink_read_time)(void) {
     fake_el* f = &fake_el_s;
+    uint32_t r;
+    int stall = 0;
     FAKE_ENTER();
     if (f->req_pending && fake_el__host() >= f->req_arrive) {
         f->req_pending = 0;
         f->last_time = f->req_value;
+    } else if (f->req_pending) {
+        stall = f->read_stall_ms;
     }
+    r = f->last_time;
     FAKE_LEAVE();
-    return f->last_time;
+    if (stall > 0) fake_el__sleep_ms(stall);
+    return r;
 }
 
 FAKE_EL_API double YEYE_ELCALL FAKE_N(eyelink_tracker_double_usec)(void) {
