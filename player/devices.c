@@ -1069,8 +1069,7 @@ static pl_role* pl_dev_role(pl_player* p, uint32_t device) {
 }
 
 /* The text joining on the role, written: PL_DEV_TEXT_CUT when cut to the
- * side buffer's slot, PL_DEV_TEXT_LOSS when the ring refused records that
- * may be its own. */
+ * side buffer's slot, PL_DEV_TEXT_LOSS when a record of it is missing. */
 static int pl_dev_text_out(pl_player* p, pl_role* r) {
     pl_dev_text* x = &r->dev_text;
     yds_event ev;
@@ -1083,74 +1082,64 @@ static int pl_dev_text_out(pl_player* p, pl_role* r) {
     ev.flags = (x->cut ? PL_DEV_TEXT_CUT : 0) | (x->lossy ? PL_DEV_TEXT_LOSS : 0);
     x->text[x->n] = '\0';
     x->n = 0;
-    x->more = x->cut = x->lossy = false;
+    x->cut = x->lossy = false;
     return p->ds_open ? pl_event_text(p, &ev, x->text) : 0;
 }
 
-/* A LOSS record: the refused records came after the records drained
- * before it, but they may come before records after it in this drain
- * (yrt_ring_drain() reads the refusals, then copies). So the text
- * joining now and each text begun until the ring is empty may miss a
- * record. */
-void pl_dev_loss(pl_player* p) {
-    int i;
-    p->dev_loss = true;
-    for (i = 0; p->roles && i < p->def->n_roles; i++)
-        if (p->roles[i].dev && p->roles[i].dev_text.n) p->roles[i].dev_text.lossy = true;
+/* A text still joining when it can no longer go on (another text of the
+ * role, its STATE or GAP record, the end): device.h ends every text with
+ * a short record, so its end is missing. */
+static int pl_dev_text_end(pl_player* p, pl_role* r) {
+    if (r->dev_text.n) r->dev_text.lossy = true;
+    return pl_dev_text_out(p, r);
 }
 
-/* The drain's end after a LOSS, with the ring empty: every record from
- * before the refusals is in. A text still joining may have lost its end,
- * and no later record may continue it; the role's next text may have lost
- * its start. */
-int pl_dev_loss_end(pl_player* p) {
-    int i;
-    p->dev_loss = false;
-    for (i = 0; p->roles && i < p->def->n_roles; i++) {
-        if (!p->roles[i].dev) continue;
-        if (pl_dev_text_out(p, &p->roles[i]) < 0) return -1;
-        p->roles[i].dev_text.after_loss = true;
-    }
-    return 0;
-}
-
-/* A TEXT record: "<what> <piece>". ysp/device.h (v0.8.0, ydev__text())
- * gives a piece 38 minus the what's length characters, at most 34; a full
- * piece continues the text and a shorter one, empty if need be, ends it.
- * Unlike ysp/eye.h's, the pieces of one text do not share a time: the
- * row takes the first's. The device always ends a text, so a text waits
- * past a drain only when the reader is writing it, or when the ring
- * refused its end (pl_dev_loss_end() writes it); the role's next text,
- * its STATE or GAP record, or the session's end writes it. */
+/* A TEXT record: "<what> <piece>" with its NUL at [37] at the latest,
+ * then the text's number and the record's index in it (ysp/device.h
+ * v0.9.0, ydev__text(): YDEV_TEXT_NO, YDEV_TEXT_PIECE). A piece has 36
+ * minus the what's length characters; a full piece continues the text
+ * and a shorter one, empty if need be, ends it. A record joins the text
+ * joining only with the same what and number and the next index: a full
+ * ring's refusals show as a gap there, wherever the LOSS record falls in
+ * the drain (a stalled ticket, ysp/rt.h). The pieces of one text do not
+ * share a time: the row takes the first's. A text whose first record is
+ * missing, whose index skips, or whose end never comes is written with
+ * PL_DEV_TEXT_LOSS. A whole lost text leaves no row; device_ring_lost
+ * counts it. Texts more than 255 apart share a number: a text whose end
+ * is lost and the 256th after it, of the same word, starting at index 1,
+ * would join; 256 texts lost in a row is far past what one open writes. */
 int pl_dev_log(pl_player* p, const yrt_event* e) {
     enum { CAP = (int)sizeof(((yrt_payload*)0)->text) };
     pl_role* r;
     pl_dev_text* x;
     const char* t;
     size_t n = 0, w, room, piece, m;
+    unsigned no, idx;
     if (e->source != YRT_SRC_DEVICE || !(r = pl_dev_role(p, e->aux))) return 0;
     x = &r->dev_text;
     if (e->kind == YDEV_REC_STATE || e->kind == YDEV_REC_GAP) {
         /* the reader writes these between texts, never inside one; OUT
          * and mark records come from other threads and may */
-        return pl_dev_text_out(p, r) < 0 ? -1 : 0;
+        return pl_dev_text_end(p, r) < 0 ? -1 : 0;
     }
     if (e->kind != YDEV_REC_TEXT) return 0;
     t = e->u.text;
-    while (n < (size_t)CAP && t[n]) n++;
+    while (n < (size_t)YDEV_TEXT_NO && t[n]) n++;
     for (w = 0; w < n && t[w] != ' '; w++) {}
     /* "xid mode" is one what: its length sets its pieces' room */
     m = strlen("xid mode");
     if (n >= m && memcmp(t, "xid mode", m) == 0 && (n == m || t[m] == ' ')) w = m;
     /* a mark's text comes from the caller's thread between the reader's
-     * records, and the out row has its code: no row, no end */
+     * records, has no number, and the out row has its code: no row, no
+     * end */
     if (w == 4 && memcmp(t, "mark", 4) == 0) return 1;
+    no = e->u.bytes[YDEV_TEXT_NO];
+    idx = e->u.bytes[YDEV_TEXT_PIECE];
     piece = w < n ? n - w - 1 : 0;
-    room = (size_t)CAP - 2 - w;
-    if (room > 34) room = 34;
-    /* a text joins only while its last piece was full (n > 0 means so) */
-    if (x->n && x->what == w + 1 && memcmp(x->text, t, w) == 0) {
+    room = (size_t)CAP - 4 - w;
+    if (x->n && x->no == no && x->what == w + 1 && memcmp(x->text, t, w) == 0) {
         size_t k = piece;
+        if (idx != ((x->piece + 1u) & 0xFFu)) x->lossy = true;   /* a record between is missing */
         if (x->n + k > sizeof x->text - 1) {
             k = sizeof x->text - 1 - x->n;
             x->cut = true;
@@ -1158,18 +1147,19 @@ int pl_dev_log(pl_player* p, const yrt_event* e) {
         memcpy(x->text + x->n, t + w + 1, k);
         x->n += k;
     } else {
-        if (pl_dev_text_out(p, r) < 0) return -1;
+        if (pl_dev_text_end(p, r) < 0) return -1;
         memcpy(x->text, t, n);   /* n < CAP < the buffer */
         x->n = n;
         if (w == n) x->text[x->n++] = ' ';   /* "<what>" alone: an empty text */
         x->what = w + 1;
+        x->no = (uint8_t)no;
         x->t_ns = e->t_ns;
         x->trial = pl_xdev_trial_at(p, e->t_ns);
-        x->lossy = p->dev_loss || x->after_loss;
-        x->after_loss = false;
+        x->lossy = idx != 0;   /* its first record is missing */
     }
-    x->more = piece == room;
-    return x->more ? 1 : (pl_dev_text_out(p, r) < 0 ? -1 : 1);
+    x->piece = (uint8_t)idx;
+    /* a full record continues the text */
+    return piece == room ? 1 : (pl_dev_text_out(p, r) < 0 ? -1 : 1);
 }
 
 /* The texts still joining, at the end: the trackers' and the boxes'. */
@@ -1177,7 +1167,7 @@ int pl_xdev_log_flush(pl_player* p) {
     int i;
     for (i = 0; p->roles && i < p->def->n_roles; i++) {
         if (p->roles[i].x && p->roles[i].x->eye && pl_xdev_log_text_out(p, &p->roles[i]) < 0) return -1;
-        if (p->roles[i].dev && pl_dev_text_out(p, &p->roles[i]) < 0) return -1;
+        if (p->roles[i].dev && pl_dev_text_end(p, &p->roles[i]) < 0) return -1;
     }
     return 0;
 }

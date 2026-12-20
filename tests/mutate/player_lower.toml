@@ -760,7 +760,7 @@ id = "pl-42"
 name = "an early end with no tracker leaves the boxes' records"
 test = "devices"
 why = "Player 0.23.0 (the review of 9e3636be): the ring's last records and the texts joining reach events.csv after an error too (devices_test.c seam_cases())."
-find = '''        if (p->ds_open && !p->ds.finished) pl_close_boxes(p);'''
+find = '''        if (p->ds_open && !p->ds.finished) pl_close_ring(p);'''
 replace = ''''''
 
 [[mutant]]
@@ -768,20 +768,47 @@ id = "pl-43"
 name = "an early end with no tracker writes no device_ring_lost"
 test = "devices"
 why = "0 says every record reached its row; after an error the data must say so too."
-find = '''    yjs_arena_init_heap(&a, 0);
-    (void)yds_session_set(&p->ds, "device_ring_lost", yjs_new_int(&a, (int64_t)p->ring_lost));
+find = '''    (void)yds_session_set(&p->ds, "device_ring_lost", yjs_new_int(&a, (int64_t)p->ring_lost));
     yjs_arena_free(&a);
 }
 
 void pl_close(pl_player* p) {'''
-replace = '''}
+replace = '''    yjs_arena_free(&a);
+}
 
 void pl_close(pl_player* p) {'''
 
 [[mutant]]
 id = "pl-44"
-name = "the boxes' early end has no event queue"
+name = "the ring's early end has no event queue"
 test = "devices"
 why = "A load that fails after the data set opened has no queue from pl_run(); the boxes' rows need one."
 find = '''    if (!p->events) p->events = (yds_event*)pl_alloc(p, PL_EVENT_QUEUE * sizeof(yds_event));'''
 replace = ''''''
+
+[[mutant]]
+id = "pl-45"
+name = "an early end with no tracker writes no devices_end"
+test = "real"
+env = { YPL_REAL_CASES = "dpx_error" }
+why = "The review of 559aaa51: a VPixx device's counts after an error, as at a normal end."
+find = '''    xs = pl_xdev_session_end(p, &a);
+    if (xs) (void)yds_session_set(&p->ds, "devices_end", xs);
+    (void)yds_session_set(&p->ds, "device_ring_lost", yjs_new_int(&a, (int64_t)p->ring_lost));'''
+replace = '''    xs = pl_xdev_session_end(p, &a);
+    (void)xs;
+    (void)yds_session_set(&p->ds, "device_ring_lost", yjs_new_int(&a, (int64_t)p->ring_lost));'''
+
+[[mutant]]
+id = "pl-46"
+name = "the early end drains the ring only with a box role"
+test = "real"
+env = { YPL_REAL_CASES = "dpx_error" }
+why = "The review of 559aaa51 (L4): a VPixx-only session also writes to the ring; its rows and device_ring_lost were left out."
+find = '''    if (!p->ring_open || !p->dev_recs) return;
+    /* a load that failed after the data set opened has no queue */
+    if (!p->events) p->events = (yds_event*)pl_alloc(p, PL_EVENT_QUEUE * sizeof(yds_event));'''
+replace = '''    for (int i_ = 0; ; i_++) { if (!p->roles || i_ >= p->def->n_roles) return; if (p->roles[i_].dev) break; }
+    if (!p->ring_open || !p->dev_recs) return;
+    /* a load that failed after the data set opened has no queue */
+    if (!p->events) p->events = (yds_event*)pl_alloc(p, PL_EVENT_QUEUE * sizeof(yds_event));'''

@@ -809,15 +809,18 @@ static void log_cases(void) {
 
 /* --- a box's log and identity (0.23.0) ----------------------------------- */
 
-/* A TEXT as ysp/device.h v0.8.0 writes it (ydev__text()): "<what> <piece>",
- * a piece of 38 minus the what's length characters, at most 34; a full
- * piece continues, a shorter one (empty if need be) ends the text. The
- * real instance below checks the rule against device.h itself. */
-static void box_text(yrt_ring* ring, uint32_t device, int64_t t, const char* what, const char* text, int drop_last) {
-    size_t n = strlen(text), i = 0, w = strlen(what), room = 38 - w, k;
-    int pieces = 0, total;
-    if (room > 34) room = 34;
-    total = (int)(n / room) + 1;
+/* Each made box's next text number, as device.h's instance keeps it. */
+static unsigned char g_box_no[8];
+
+/* A TEXT as ysp/device.h v0.9.0 writes it (ydev__text()): "<what> <piece>",
+ * a piece of 36 minus the what's length characters, the text's number at
+ * YDEV_TEXT_NO and the record's index at YDEV_TEXT_PIECE; a full piece
+ * continues, a shorter one (empty if need be) ends the text. drop has a
+ * bit for each index the ring does not get. The real instance below and
+ * tests/adapt/device_test.c check the rule against device.h itself. */
+static void box_text(yrt_ring* ring, uint32_t device, int64_t t, const char* what, const char* text, unsigned drop) {
+    size_t n = strlen(text), i = 0, w = strlen(what), room = 36 - w, k;
+    int pieces = 0, total = (int)(n / room) + 1;
     do {
         yrt_event e;
         memset(&e, 0, sizeof e);
@@ -829,27 +832,32 @@ static void box_text(yrt_ring* ring, uint32_t device, int64_t t, const char* wha
         memcpy(e.u.text, what, w);
         e.u.text[w] = ' ';
         memcpy(e.u.text + w + 1, text + i, k);
-        if (!(drop_last && pieces == total - 1)) CHECK(yrt_ring_push(ring, &e) == 0);
+        e.u.bytes[YDEV_TEXT_NO] = g_box_no[device & 7];
+        e.u.bytes[YDEV_TEXT_PIECE] = (unsigned char)pieces;
+        if (!(drop >> pieces & 1u)) CHECK(yrt_ring_push(ring, &e) == 0);
         i += k;
         pieces++;
     } while (k == room);
     CHECK(pieces == total);
+    g_box_no[device & 7]++;
 }
 
 static void box_drain(pl_player* p) {
     CHECK(pl_devices_drain(p) == 0);
 }
 
-/* One TEXT record "<what> <piece>" of a box, pushed as it is: the
- * ring's return (YRT_ERR_FULL when it refuses it). */
-static int box_rec(yrt_ring* ring, uint32_t device, int64_t t, const char* text) {
+/* One TEXT record "<what> <piece>" of a box with its number and index,
+ * pushed as it is: the ring's return (YRT_ERR_FULL when it refuses it). */
+static int box_rec(yrt_ring* ring, uint32_t device, int64_t t, const char* text, unsigned no, unsigned piece) {
     yrt_event e;
     memset(&e, 0, sizeof e);
     e.source = YRT_SRC_DEVICE;
     e.kind = YDEV_REC_TEXT;
     e.aux = device;
     e.t_ns = t;
-    cut(e.u.text, sizeof e.u.text, text);
+    cut(e.u.text, YDEV_TEXT_NO, text);
+    e.u.bytes[YDEV_TEXT_NO] = (unsigned char)no;
+    e.u.bytes[YDEV_TEXT_PIECE] = (unsigned char)piece;
     return yrt_ring_push(ring, &e);
 }
 
@@ -862,6 +870,21 @@ static int box_other(yrt_ring* ring, uint32_t device, int64_t t, uint16_t kind) 
     e.aux = device;
     e.t_ns = t;
     return yrt_ring_push(ring, &e);
+}
+
+/* A producer descheduled inside its push: a ticket claimed and not written,
+ * which stops the drain there (ysp/rt.h, "A STALLED PRODUCER STALLS THE
+ * DRAIN"), and its write later. One thread here: plain stores do. */
+static uint32_t box_stall(yrt_ring* ring) {
+    ring->used++;
+    return ring->head++;
+}
+
+static void box_publish(yrt_ring* ring, uint32_t ticket, const yrt_event* e) {
+    unsigned char* s = ring->slots + (size_t)(ticket & ring->mask) * 64u;
+    uint32_t seq = ticket + 1u;
+    memcpy(s + 4, (const unsigned char*)e + 4, 60);
+    memcpy(s, &seq, sizeof seq);
 }
 
 static pl_player g_p3;
@@ -877,8 +900,9 @@ static unsigned char g_ring_small[YRT_RING_BYTES(16)];
  * started, with the identity of a listed USB port in its stats and made
  * TEXT records: a key in two records, a pin, refusals at their own room,
  * a mark between a key's records, another role's text between them, a
- * key cut at the side buffer's slot, a text whose last record the ring
- * refused (the next text writes it; the end writes the last). */
+ * key cut at the side buffer's slot, texts with a record missing at the
+ * start, the middle and the end (PL_DEV_TEXT_LOSS), a stalled ticket and
+ * a ring loss counted late. */
 static void box_cases(void) {
     static const ytr_col cols[] = { YTR_COL_TEXT("participant", "1") };
     static const char* const fam[] = { "triggerbox" };
@@ -886,9 +910,11 @@ static void box_cases(void) {
     static yexp_def def;
     static log_row rows[64];
     static const char key39[] = "serial:16C0:0483:12345:1-1.4:1.0abcdef";
+    static const char pin33[] = "serial:16C0:0483:123456789012345:";
     static const char pin34[] = "serial:16C0:0483:1234567890123456:";
-    static const char ref31[] = "the key matches 2 listed ports;";
+    static const char ref29[] = "the key matches 2 listed USB;";
     static const char ref40[] = "the device that ran first is not listed.";
+    static const char full[] = "012345678901234567890123456789012";   /* 33: full for "key" */
     pl_player* p = &g_p3;
     yrt_ring_desc rd;
     yds_desc d;
@@ -1011,33 +1037,31 @@ static void box_cases(void) {
     /* the real instance's records: role, state, port in three, state */
     box_drain(p);
     /* made records of "trig" */
-    box_text(&p->ring, 4, t, "key", key39, 0);          /* 34 + 5 */
-    box_text(&p->ring, 4, t + 10, "pin", pin34, 0);     /* 34 + an empty one */
-    box_text(&p->ring, 4, t + 20, "refused", ref31, 0); /* 31: full for "refused", + an empty one */
-    box_text(&p->ring, 4, t + 30, "refused", ref40, 0); /* 31 + 9 */
+    CHECK(strlen(pin33) == 33 && strlen(ref29) == 29 && strlen(full) == 33);
+    box_text(&p->ring, 4, t, "key", key39, 0);          /* 33 + 5 */
+    box_text(&p->ring, 4, t + 10, "pin", pin33, 0);     /* 33 + an empty one */
+    box_text(&p->ring, 4, t + 20, "refused", ref29, 0); /* 29: full for "refused", + an empty one */
+    box_text(&p->ring, 4, t + 30, "refused", ref40, 0); /* 29 + 11 */
     box_text(&p->ring, 4, t + 40, "refused", "", 0);    /* one empty record */
-    box_text(&p->ring, 4, t + 50, "ident", "123456789012345678901234567890123", 0);   /* 33: full for "ident" */
+    box_text(&p->ring, 4, t + 50, "ident", "1234567890123456789012345678901", 0);   /* 31: full for "ident" */
     box_text(&p->ring, 4, t + 60, "xid mode", "switched to 0", 0);
-    box_text(&p->ring, 4, t + 65, "xid mode", "123456789012345678901234567890", 0);   /* 30: full for "xid mode" */
+    box_text(&p->ring, 4, t + 65, "xid mode", "1234567890123456789012345678", 0);   /* 28: full for "xid mode" */
     box_drain(p);
     {
         /* a mark and another role's text between a key's records */
         yrt_event e;
+        char txt[64];
+        snprintf(txt, sizeof txt, "key %s", full);
+        CHECK(box_rec(&p->ring, 4, t + 70, txt, 200, 0) == 0);
         memset(&e, 0, sizeof e);
         e.source = YRT_SRC_DEVICE;
         e.kind = YDEV_REC_TEXT;
         e.aux = 4;
-        e.t_ns = t + 70;
-        snprintf(e.u.text, sizeof e.u.text, "key 0123456789012345678901234567890123");   /* 34: full */
-        CHECK(yrt_ring_push(&p->ring, &e) == 0);
+        e.t_ns = t + 71;
         snprintf(e.u.text, sizeof e.u.text, "mark TRIG 5");
         CHECK(yrt_ring_push(&p->ring, &e) == 0);
-        e.aux = 3;
-        snprintf(e.u.text, sizeof e.u.text, "port /dev/ttyUSB1");
-        CHECK(yrt_ring_push(&p->ring, &e) == 0);
-        e.aux = 4;
-        snprintf(e.u.text, sizeof e.u.text, "key abc");
-        CHECK(yrt_ring_push(&p->ring, &e) == 0);
+        CHECK(box_rec(&p->ring, 3, t + 72, "port /dev/ttyUSB1", 200, 0) == 0);
+        CHECK(box_rec(&p->ring, 4, t + 73, "key abc", 200, 1) == 0);
         /* a record of no role, and another source's: not taken */
         e.aux = 9;
         CHECK(pl_dev_log(p, &e) == 0);
@@ -1055,9 +1079,9 @@ static void box_cases(void) {
     box_text(&p->ring, 4, t + 80, "key", key300, 0);
     /* a key whose last record the ring lost, then a pin: the key's row
      * first; then a pin whose last record is lost, for the end */
-    box_text(&p->ring, 4, t + 90, "key", pin34, 1);
+    box_text(&p->ring, 4, t + 90, "key", pin34, 2u);
     box_text(&p->ring, 4, t + 100, "pin", "short", 0);
-    box_text(&p->ring, 4, t + 110, "pin", pin34, 1);
+    box_text(&p->ring, 4, t + 110, "pin", pin34, 2u);
     box_drain(p);
     CHECK(p->roles[1].dev_text.n > 0);   /* the last pin waits */
     CHECK(pl_xdev_log_flush(p) == 0);
@@ -1065,71 +1089,80 @@ static void box_cases(void) {
     {
         /* an OUT record between a key's records does not end it (another
          * thread writes it); the role's STATE ends it (the reader writes
-         * it between texts), as GAP does */
-        static const char full[] = "key 0123456789012345678901234567890123";
-        CHECK(box_rec(&p->ring, 4, t + 120, full) == 0);
+         * it between texts), as GAP does: both halves miss a record. A
+         * record of the next number does not join, nor one past a gap in
+         * the index */
+        char txt[64];
+        snprintf(txt, sizeof txt, "key %s", full);
+        CHECK(box_rec(&p->ring, 4, t + 120, txt, 201, 0) == 0);
         CHECK(box_other(&p->ring, 4, t + 121, YDEV_REC_OUT) == 0);
-        CHECK(box_rec(&p->ring, 4, t + 122, "key abc") == 0);
-        CHECK(box_rec(&p->ring, 4, t + 130, full) == 0);
+        CHECK(box_rec(&p->ring, 4, t + 122, "key abc", 201, 1) == 0);
+        CHECK(box_rec(&p->ring, 4, t + 130, txt, 202, 0) == 0);
         CHECK(box_other(&p->ring, 4, t + 131, YDEV_REC_STATE) == 0);
-        CHECK(box_rec(&p->ring, 4, t + 132, "key def") == 0);
-        CHECK(box_rec(&p->ring, 4, t + 140, full) == 0);
+        CHECK(box_rec(&p->ring, 4, t + 132, "key def", 202, 1) == 0);
+        CHECK(box_rec(&p->ring, 4, t + 140, txt, 203, 0) == 0);
         CHECK(box_other(&p->ring, 4, t + 141, YDEV_REC_GAP) == 0);
-        CHECK(box_rec(&p->ring, 4, t + 142, "key ghi") == 0);
+        CHECK(box_rec(&p->ring, 4, t + 142, "key ghi", 203, 1) == 0);
+        CHECK(box_rec(&p->ring, 4, t + 150, txt, 204, 0) == 0);
+        CHECK(box_rec(&p->ring, 4, t + 151, "key xyz", 205, 1) == 0);
+        CHECK(box_rec(&p->ring, 4, t + 160, txt, 206, 0) == 0);
+        CHECK(box_rec(&p->ring, 4, t + 161, txt, 206, 2) == 0);
+        CHECK(box_rec(&p->ring, 4, t + 162, "key end", 206, 3) == 0);
         box_drain(p);
     }
     {
-        /* a real LOSS: a 16-record ring. Ten texts of "resp", then a key of
-         * 9 records of which the ring takes 6: the drain's LOSS heads 16
-         * records, so each text begun before the ring is empty may miss
-         * one (flags 2); the key that waits at the end is written, flags
-         * 2, and its last record, pushed later, is a text of its own,
-         * flags 2 (it may have lost its start). The next text: flags 0 */
+        /* a 16-record ring. A stalled ticket: the drain stops at it with
+         * the key's first record only, and the ring, full behind it,
+         * refuses the key's third. The records after the LOSS, the key's
+         * second among them, come in a later drain; only the key misses a
+         * record (flags 2), the texts around it are whole (flags 0) */
         yrt_ring_desc sd;
+        yrt_event e;
         char txt[64];
-        int refused = 0;
+        uint32_t ticket;
         uint64_t lost0 = p->ring_lost;
         yrt_ring_close(&p->ring);
         memset(&sd, 0, sizeof sd);
         sd.memory = g_ring_small;
         sd.bytes = sizeof g_ring_small;
         CHECK(yrt_ring_open(&p->ring, &sd));
-        /* a key waiting across drains (the reader writing it) when a LOSS
-         * comes: its row may miss a record, flags 2 */
-        CHECK(box_rec(&p->ring, 4, t + 180, "key ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ") == 0);
+        CHECK(box_rec(&p->ring, 4, t + 180, "key AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", 210, 0) == 0);
+        ticket = box_stall(&p->ring);
+        CHECK(box_rec(&p->ring, 4, t + 182, "key BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB", 210, 1) == 0);
+        for (k = 0; k < 13; k++) {
+            snprintf(txt, sizeof txt, "port q%d", k);
+            CHECK(box_rec(&p->ring, 3, t + 183 + k, txt, (unsigned)k, 0) == 0);
+        }
+        CHECK(box_rec(&p->ring, 4, t + 197, "key CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC", 210, 2) != 0);
         box_drain(p);
-        CHECK(p->roles[1].dev_text.n > 0);
-        for (k = 0; k < 15; k++) CHECK(box_other(&p->ring, 3, t + 181 + k, YDEV_REC_STATE) == 0);
-        CHECK(box_rec(&p->ring, 4, t + 197, "key YYY") == 0);
-        CHECK(box_rec(&p->ring, 4, t + 198, "pin lost") != 0);
+        CHECK(p->ring_lost == lost0 + 1 && p->roles[1].dev_text.n == 4 + 33);
+        memset(&e, 0, sizeof e);
+        e.source = YRT_SRC_DEVICE;
+        e.kind = YDEV_REC_TEXT;
+        e.aux = 3;
+        e.t_ns = t + 181;
+        snprintf(e.u.text, sizeof e.u.text, "port s");
+        e.u.bytes[YDEV_TEXT_NO] = 20;
+        box_publish(&p->ring, ticket, &e);
+        box_drain(p);
+        CHECK(p->roles[1].dev_text.n == 4 + 66);
+        CHECK(box_rec(&p->ring, 4, t + 198, "key end", 210, 3) == 0);
+        CHECK(box_rec(&p->ring, 4, t + 199, "pin whole", 211, 0) == 0);
+        box_drain(p);
+        CHECK(p->ring_lost == lost0 + 1 && p->roles[1].dev_text.n == 0);
+        /* a refused push counted after a drain that already took the
+         * records pushed after it (the refusal undoes its claim before it
+         * adds to the count): no LOSS in that drain, and the key still
+         * misses its second record (flags 2) */
+        CHECK(box_rec(&p->ring, 4, t + 200, "key DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD", 212, 0) == 0);
+        CHECK(box_rec(&p->ring, 4, t + 202, "key end2", 212, 2) == 0);
+        CHECK(box_rec(&p->ring, 4, t + 203, "pin p2", 213, 0) == 0);
         box_drain(p);
         CHECK(p->ring_lost == lost0 + 1);
-        lost0 = p->ring_lost;
-        for (k = 0; k < 10; k++) {
-            snprintf(txt, sizeof txt, "port p%d", k);
-            CHECK(box_rec(&p->ring, 3, t + 200 + k, txt) == 0);
-        }
-        snprintf(txt, sizeof txt, "key AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");   /* 34: full */
-        for (k = 0; k < 8; k++) refused += box_rec(&p->ring, 4, t + 220 + k, txt) != 0;
-        refused += box_rec(&p->ring, 4, t + 228, "key BBB") != 0;
-        CHECK(refused == 3);
+        p->ring.dropped++;
+        CHECK(box_rec(&p->ring, 4, t + 210, "key after", 214, 0) == 0);
         box_drain(p);
-        CHECK(p->ring_lost == lost0 + 3 && !p->dev_loss && p->roles[1].dev_text.n == 0);
-        CHECK(box_rec(&p->ring, 4, t + 240, "key BBB") == 0);
-        CHECK(box_rec(&p->ring, 4, t + 250, "pin short") == 0);
-        box_drain(p);
-        /* the same word after a lost end record: 15 STATE records of
-         * "resp", then a refusal that fills its record, whose empty end
-         * the ring refuses; the next refusal must not join it */
-        for (k = 0; k < 15; k++) CHECK(box_other(&p->ring, 3, t + 300 + k, YDEV_REC_STATE) == 0);
-        snprintf(txt, sizeof txt, "refused %s", ref31);
-        CHECK(box_rec(&p->ring, 4, t + 320, txt) == 0);
-        CHECK(box_rec(&p->ring, 4, t + 321, "refused ") != 0);
-        box_drain(p);
-        CHECK(p->ring_lost == lost0 + 4);
-        CHECK(box_rec(&p->ring, 4, t + 330, "refused another reason") == 0);
-        CHECK(box_rec(&p->ring, 4, t + 340, "refused third") == 0);
-        box_drain(p);
+        CHECK(p->ring_lost == lost0 + 2);
     }
     {
         /* session.json's fields from bytes JSON cannot hold: escaped as
@@ -1162,55 +1195,65 @@ static void box_cases(void) {
             if (n >= 2 && strcmp(rows[1].text, want) != 0) printf("  row 1: '%s'\n", rows[1].text);
             at = 2;
         }
-        CHECK(n == at + 36);
+        CHECK(n == at + 41);
         for (i = 0; i < n; i++) {
-            /* 1: the cut key; 2: the texts of the drains with a LOSS */
-            const char* f = i == at + 10 ? "1" : (i >= at + 19 && i <= at + 31) || (i >= at + 33 && i <= at + 34) ? "2" : "0";
+            /* 1: the cut key; 2: the texts with a record missing */
+            static const char flags[] = "00000000001202022222220000000000000020200";
+            const char* f = i < at ? "0" : (flags[i - at] == '1' ? "1" : flags[i - at] == '2' ? "2" : "0");
             CHECK(strcmp(rows[i].kind, "device_text") == 0 && strcmp(rows[i].trial, "") == 0);
             CHECK(strcmp(rows[i].flags, f) == 0);
+            if (strcmp(rows[i].flags, f) != 0) printf("  row %d: flags %s, not %s\n", i, rows[i].flags, f);
         }
-        if (n == at + 36) {
+        if (n == at + 41) {
             const log_row* m = &rows[at];
+            char full2[80];
             snprintf(want, sizeof want, "key %s", key39);
             /* the first record's time, not the last's */
             CHECK(strcmp(m[0].role, "trig") == 0 && strcmp(m[0].text, want) == 0 && strcmp(m[0].t, "1.000000000") == 0);
             CHECK(strcmp(m[1].t, "1.000000010") == 0);
-            snprintf(want, sizeof want, "pin %s", pin34);
+            snprintf(want, sizeof want, "pin %s", pin33);
             CHECK(strcmp(m[1].text, want) == 0);
-            snprintf(want, sizeof want, "refused %s", ref31);
+            snprintf(want, sizeof want, "refused %s", ref29);
             CHECK(strcmp(m[2].text, want) == 0);
             snprintf(want, sizeof want, "refused %s", ref40);
             CHECK(strcmp(m[3].text, want) == 0);
             CHECK(strcmp(m[4].text, "refused ") == 0);
-            CHECK(strcmp(m[5].text, "ident 123456789012345678901234567890123") == 0);
+            CHECK(strcmp(m[5].text, "ident 1234567890123456789012345678901") == 0);
             CHECK(strcmp(m[6].text, "xid mode switched to 0") == 0);
-            /* "xid mode" is one what: 30 characters fill its record */
-            CHECK(strcmp(m[7].text, "xid mode 123456789012345678901234567890") == 0);
+            /* "xid mode" is one what: 28 characters fill its record */
+            CHECK(strcmp(m[7].text, "xid mode 1234567890123456789012345678") == 0);
             /* the other role's text, then the key whole: no mark row */
             CHECK(strcmp(m[8].role, "resp") == 0 && strcmp(m[8].text, "port /dev/ttyUSB1") == 0);
-            CHECK(strcmp(m[9].role, "trig") == 0 && strcmp(m[9].text, "key 0123456789012345678901234567890123abc") == 0);
+            snprintf(want, sizeof want, "key %sabc", full);
+            CHECK(strcmp(m[9].role, "trig") == 0 && strcmp(m[9].text, want) == 0);
             /* the 300-character key: 295 bytes, flags 1 (the loop above) */
             CHECK(strlen(m[10].text) == (size_t)PL_WQ_ROW_BYTES - 1 && strncmp(m[10].text, "key abcdefghij", 14) == 0);
-            snprintf(want, sizeof want, "key %s", pin34);
+            snprintf(want, sizeof want, "key %.33s", pin34);
             CHECK(strcmp(m[11].text, want) == 0);
             CHECK(strcmp(m[12].text, "pin short") == 0);
-            snprintf(want, sizeof want, "pin %s", pin34);
+            snprintf(want, sizeof want, "pin %.33s", pin34);
             CHECK(strcmp(m[13].text, want) == 0);
-            CHECK(strcmp(m[14].text, "key 0123456789012345678901234567890123abc") == 0);
-            CHECK(strcmp(m[15].text, "key 0123456789012345678901234567890123") == 0 && strcmp(m[16].text, "key def") == 0);
-            CHECK(strcmp(m[17].text, "key 0123456789012345678901234567890123") == 0 && strcmp(m[18].text, "key ghi") == 0);
-            CHECK(strcmp(m[19].text, "key ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZYYY") == 0);
-            for (k = 0; k < 10; k++) {
-                snprintf(want, sizeof want, "port p%d", k);
-                CHECK(strcmp(m[20 + k].role, "resp") == 0 && strcmp(m[20 + k].text, want) == 0);
+            snprintf(want, sizeof want, "key %sabc", full);
+            CHECK(strcmp(m[14].text, want) == 0);
+            snprintf(want, sizeof want, "key %s", full);
+            CHECK(strcmp(m[15].text, want) == 0 && strcmp(m[16].text, "key def") == 0);
+            CHECK(strcmp(m[17].text, want) == 0 && strcmp(m[18].text, "key ghi") == 0);
+            CHECK(strcmp(m[19].text, want) == 0 && strcmp(m[20].text, "key xyz") == 0);
+            snprintf(full2, sizeof full2, "key %s%send", full, full);
+            CHECK(strcmp(m[21].text, full2) == 0);
+            /* the stalled ticket: its record, the 13 others, the key, the pin */
+            CHECK(strcmp(m[22].role, "resp") == 0 && strcmp(m[22].text, "port s") == 0);
+            for (k = 0; k < 13; k++) {
+                snprintf(want, sizeof want, "port q%d", k);
+                CHECK(strcmp(m[23 + k].role, "resp") == 0 && strcmp(m[23 + k].text, want) == 0);
             }
-            CHECK(strcmp(m[30].role, "trig") == 0 && strncmp(m[30].text, "key AAAA", 8) == 0 && strlen(m[30].text) == 4 + 6 * 34);
-            CHECK(strcmp(m[31].text, "key BBB") == 0 && strcmp(m[32].text, "pin short") == 0);
-            snprintf(want, sizeof want, "refused %s", ref31);
-            CHECK(strcmp(m[33].text, want) == 0);
-            CHECK(strcmp(m[34].text, "refused another reason") == 0 && strcmp(m[35].text, "refused third") == 0);
+            CHECK(strcmp(m[36].role, "trig") == 0 && strcmp(m[36].text, "key AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBend") == 0);
+            CHECK(strcmp(m[36].t, "1.000000180") == 0 && strcmp(m[37].text, "pin whole") == 0);
+            /* the late count */
+            CHECK(strcmp(m[38].text, "key DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDend2") == 0);
+            CHECK(strcmp(m[39].text, "pin p2") == 0 && strcmp(m[40].text, "key after") == 0);
         }
-        if (n != at + 36)
+        if (n != at + 41)
             for (i = 0; i < n; i++) printf("  row %d: %s %s %s '%s'\n", i, rows[i].kind, rows[i].role, rows[i].flags, rows[i].text);
     }
     if (real) ydev_close(&g_box_real);

@@ -3015,21 +3015,26 @@ static void pl_close_eyes(pl_player* p) {
     }
 }
 
-/* An early end (an error) with no tracker open: the boxes' records still
- * in the ring and their texts still joining go to events.csv, written in
- * place as the writer is closed, and device_ring_lost to session.json
- * (0.23.0; before, only pl_close_eyes() did this, for a tracker). */
-static void pl_close_boxes(pl_player* p) {
+/* An early end (an error) with no tracker open: the records still in the
+ * device ring, of every role that writes to it (boxes, VPixx devices), and
+ * the texts still joining go to events.csv, written in place as the writer
+ * is closed; devices_end and device_ring_lost go to session.json, as at a
+ * normal end (0.23.0; before, only pl_close_eyes() did this, for a
+ * tracker). */
+static void pl_close_ring(pl_player* p) {
     yjs_arena a;
-    int i;
-    bool box = false;
-    for (i = 0; p->roles && i < p->def->n_roles; i++) box = box || p->roles[i].dev;
-    if (!box || !p->ring_open || !p->dev_recs) return;
+    yjs_value* xs;
+    if (!p->ring_open || !p->dev_recs) return;
     /* a load that failed after the data set opened has no queue */
     if (!p->events) p->events = (yds_event*)pl_alloc(p, PL_EVENT_QUEUE * sizeof(yds_event));
     if (!p->events) return;
+    /* a VPixx output still waiting for its marker goes now, with the
+     * write's times, as at a normal end (pl_xdev_end()) */
+    p->xdev_ending = true;
     if (pl_devices_drain(p) < 0 || pl_xdev_log_flush(p) < 0 || pl_events_flush(p, true) < 0) return;
     yjs_arena_init_heap(&a, 0);
+    xs = pl_xdev_session_end(p, &a);
+    if (xs) (void)yds_session_set(&p->ds, "devices_end", xs);
     (void)yds_session_set(&p->ds, "device_ring_lost", yjs_new_int(&a, (int64_t)p->ring_lost));
     yjs_arena_free(&a);
 }
@@ -3057,7 +3062,7 @@ void pl_close(pl_player* p) {
         pl_close_eyes(p);
     } else {
         if (pl_xdev_edf_pending(p)) pl_xdev_edf_left(p);
-        if (p->ds_open && !p->ds.finished) pl_close_boxes(p);
+        if (p->ds_open && !p->ds.finished) pl_close_ring(p);
     }
     if (p->ds_open) yds_close(&p->ds);
     if (p->gfx_open) ygfx_close(&p->gfx);

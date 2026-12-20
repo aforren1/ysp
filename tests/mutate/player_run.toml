@@ -926,19 +926,3 @@ why = "Player 0.23.0: the devices row names the port and which device (real_test
 find = '''                pl_dev_session(r, &a, o);   /* a box: its port and which device (devices.c) */'''
 replace = ''''''
 
-[[mutant]]
-id = "rr-32"
-name = "the drain does not tell the box texts of a LOSS"
-test = "devices"
-why = "Player 0.23.0, the review of 9e3636be: texts joined across a ring loss with flags 0."
-find = '''                pl_dev_loss(p);
-                continue;'''
-replace = '''                continue;'''
-
-[[mutant]]
-id = "rr-33"
-name = "the drain does not end the texts after a LOSS"
-test = "devices"
-why = "With the ring empty, a text still joining may have lost its end; a later record must not continue it."
-find = '''    if (p->dev_loss && pl_dev_loss_end(p) < 0) return -1;'''
-replace = ''''''

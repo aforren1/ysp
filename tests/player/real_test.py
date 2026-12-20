@@ -966,6 +966,63 @@ def case_box_error(ctx):
         pty.close()
 
 
+def case_dpx_error(ctx):
+    """Player 0.23.0: oddball with its response on the fake VPixx role, no
+    tracker and no box, and an error (--max-seconds 4) that ends the
+    session: exit 1, and the early end still drains the ring into
+    events.csv (the fake's press rows and the codes' out rows) and writes
+    devices_end and device_ring_lost (before the review of 559aaa51, only
+    a session with a box or a tracker did)."""
+    print("== dpx_error", flush=True)
+    lib = os.path.join(ctx.bin, "player", "player_fake_devices.so")
+    if not os.path.exists(lib):
+        print("  dpx_error: SKIP, no %s" % lib, flush=True)
+        return
+
+    def edit(dd):
+        dd["devices"]["trig"].update({"family": ["dpx"], "direction": "both", "buttons": {"1": "left", "2": "right"}})
+        dd["devices"]["resp"]["required"] = False
+        dd["trials"]["oddball"]["response"]["role"] = "trig"
+    pack, dd = oddball_variant(ctx, "dpx_error", edit)
+    frm, duration, min_rt = the_response(dd)
+    rig = make_rig(ctx, "dpx_error")
+    with open(rig) as f:
+        prof = json.load(f)
+    prof["roles"]["trig"] = {"family": "dpx", "key": "dpx:"}
+    with open(rig, "w", newline="\n") as f:
+        json.dump(prof, f, indent=2, sort_keys=True)
+        f.write("\n")
+    sim_dir, trials, events, frames = plan_from_sim(ctx, "dpx_error", pack, rig, ctx.trials)
+    plan = timing_plan(trials, events, frames, frm, duration)
+    for tr in plan:
+        tr["_duration"] = duration
+    old = {k: os.environ.get(k) for k in ("YSP_DPX_PATH", "YSP_FAKE_PRESS_EVERY_MS")}
+    os.environ["YSP_DPX_PATH"] = lib
+    os.environ["YSP_FAKE_PRESS_EVERY_MS"] = "700"
+    try:
+        rc, d, sent, out = run_real(ctx, "dpx_error", pack, plan, rig, extra=ctx.odd_extra + ["--max-seconds", "4"], silent_every=1)
+    finally:
+        for k, v in old.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+    print("  dpx_error: exit %s" % rc, flush=True)
+    if not check(rc == 1, "dpx_error: exit %s: %s" % (rc, out.strip()[-300:])):
+        return
+    rows = read_csv(os.path.join(d, "trials.csv"))
+    ev = read_csv(os.path.join(d, "events.csv"))
+    with open(os.path.join(d, "session.json")) as f:
+        sj = json.load(f)
+    end = {r["role"]: r for r in sj.get("devices_end", [])}
+    presses = [e for e in ev if e["kind"] == "box" and e["role"] == "trig"]
+    outs = [e for e in ev if e["kind"] == "out" and e["role"] == "trig"]
+    check(sj.get("device_ring_lost") == 0, "dpx_error: session.json device_ring_lost %s" % sj.get("device_ring_lost"))
+    check("trig" in end, "dpx_error: session.json devices_end %s" % sj.get("devices_end"))
+    check(presses and len(outs) >= len(rows), "dpx_error: %d press rows, %d out rows, %d trials" % (len(presses), len(outs), len(rows)))
+    print("  dpx_error: %d trials, %d press rows, %d out rows" % (len(rows), len(presses), len(outs)), flush=True)
+
+
 def case_lost(ctx):
     """The oddball with one code at a flip never written (--test-lose-code),
     as a canceled trigger, chosen so that the next trial's code is the same:
@@ -2437,7 +2494,7 @@ def main():
         return 0
     ctx = Ctx(a)
     os.makedirs(ctx.out, exist_ok=True)
-    cases = ["rdk", "afc2", "stroop", "oddball", "oddball_offset", "noafter", "box_error", "lost", "rule", "rule2", "lateread", "fewer", "maxfires", "abort", "panic", "refuse", "alloc",
+    cases = ["rdk", "afc2", "stroop", "oddball", "oddball_offset", "noafter", "box_error", "dpx_error", "lost", "rule", "rule2", "lateread", "fewer", "maxfires", "abort", "panic", "refuse", "alloc",
              "signals", "signals_examples", "livecap", "devices", "devices_resp_offset", "alloc_devices", "gaze"] + sorted(GAZE_COST)
     for c in cases:
         if a.only and c != a.only and not (a.only in ("devices_resp", "devices_badopen", "devices_error") and c == "devices"):
@@ -2456,6 +2513,8 @@ def main():
             case_lost(ctx)
         elif c == "box_error":
             case_box_error(ctx)
+        elif c == "dpx_error":
+            case_dpx_error(ctx)
         elif c == "rule2":
             case_rule2(ctx)
         elif c == "lateread":

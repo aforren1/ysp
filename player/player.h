@@ -305,18 +305,18 @@ typedef struct pl_xdev pl_xdev;
 enum { PL_WQ_ROW_BYTES = 296 };
 
 /* A box's TEXT records (ysp/device.h) joined into one events.csv row
- * (devices.c, 0.23.0): device.h cuts a text into records of 34
- * characters at most, and a key can be 300. */
+ * (devices.c, 0.23.0): device.h 0.9.0 cuts a text into numbered records
+ * of 36 minus the word's length characters, and a key can be 300. */
 typedef struct pl_dev_text {
     char    text[PL_WQ_ROW_BYTES];
     size_t  n;                 /* bytes in text; 0: no text joining          */
     size_t  what;              /* the length of its "<what> "                */
     int64_t t_ns;              /* its first record's time                    */
     int     trial;
-    bool    more;              /* its last record was full: one follows      */
     bool    cut;               /* longer than text: cut                      */
-    bool    lossy;             /* the ring refused records that may be its   */
-    bool    after_loss;        /* the role's next text may have lost its start */
+    bool    lossy;             /* a record of it is missing                  */
+    uint8_t no;                /* its number (ysp/device.h, YDEV_TEXT_NO)    */
+    uint8_t piece;             /* its last record's index (YDEV_TEXT_PIECE)  */
 } pl_dev_text;
 
 /* device_text rows' flags (0.23.0) */
@@ -686,8 +686,6 @@ struct pl_player {
     bool        ring_open;
     yrt_event*  dev_recs;          /* PL_DEV_DRAIN, for the drain        */
     uint64_t    ring_lost;         /* records the full ring refused      */
-    bool        dev_loss;          /* a LOSS in this drain: box texts may
-                                    * miss records (devices.c)           */
     ygfx_file_cache pcache;        /* compiled programs (a real run)     */
     ygfx_view   view;              /* deg: from the mode the screen got  */
 
@@ -1049,10 +1047,6 @@ int  pl_xdev_log_flush(pl_player* p);
  * 0 not one, -1 a write failed. pl_xdev_log_flush() ends a text still
  * joining. */
 int  pl_dev_log(pl_player* p, const yrt_event* r);
-/* A LOSS record in the drain, and the drain's end with the ring empty:
- * the box texts that may miss a record get PL_DEV_TEXT_LOSS. */
-void pl_dev_loss(pl_player* p);
-int  pl_dev_loss_end(pl_player* p);
 /* session.json's device row of a box's role, at the start: the port, the
  * device's answer and (0.23.0) which physical device (ydev_stats). */
 void pl_dev_session(const pl_role* r, yjs_arena* a, yjs_value* o);

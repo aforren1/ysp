@@ -1160,3 +1160,38 @@ find = '''    a = key + 9;
     if (!a[0]) return 0;'''
 replace = '''    a = key + 9;
     if (!a[0]) a = "/dev/parport0";'''
+
+# v0.9.0, TEXT numbers: the last two bytes of a TEXT record number the
+# text and the record in it (device_test.c, split_texts()'s g_split_bad)
+[[mutant]]
+id = "tn-01"
+name = "no text number"
+test = "device_linux"
+why = "Without it a reader cannot tell a text whose end record a full ring refused from the next text of the same word."
+find = '''        u.bytes[YDEV_TEXT_NO] = dev->text_no;'''
+replace = ''''''
+
+[[mutant]]
+id = "tn-02"
+name = "no record index"
+test = "device_linux"
+why = "Without it a reader cannot see a refused record in the middle of a text."
+find = '''        u.bytes[YDEV_TEXT_PIECE] = (unsigned char)piece++;'''
+replace = ''''''
+
+[[mutant]]
+id = "tn-03"
+name = "every text has the same number"
+test = "device_linux"
+why = "Two texts in a row must differ, or a lost end record joins them."
+find = '''    dev->text_no++;
+}'''
+replace = '''}'''
+
+[[mutant]]
+id = "tn-04"
+name = "the text runs into the numbers"
+test = "device_linux"
+why = "The string and its NUL end at [37]: the numbers are bytes 38 and 39."
+find = '''    room = (size_t)CAP - 4 - w;   /* the string's NUL at [37] at the latest */'''
+replace = '''    room = (size_t)CAP - 2 - w;   /* the string's NUL at [37] at the latest */'''

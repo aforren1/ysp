@@ -456,31 +456,19 @@ replace = '''        if (x && !pl_gate_wait(&x->gate, PL_GATE_WAIT_NS) && !x->ga
 id = "dv-44"
 name = "a box's text records are not joined"
 test = "devices"
-why = "ysp/device.h v0.8.0 cuts a key of up to 300 characters into records of 34: one row a record would cut the key."
-find = '''    if (x->n && x->what == w + 1 && memcmp(x->text, t, w) == 0) {'''
+why = "ysp/device.h cuts a key of up to 300 characters into records of 33: one row a record would cut the key."
+find = '''    if (x->n && x->no == no && x->what == w + 1 && memcmp(x->text, t, w) == 0) {'''
 replace = '''    if (0) {'''
-
-[[mutant]]
-id = "dv-45"
-name = "a box's record room is not capped at 34"
-test = "devices"
-why = "device.h gives each piece at most 34 characters: with the cap gone a full key or pin record looks short and ends its text."
-find = '''    room = (size_t)CAP - 2 - w;
-    if (room > 34) room = 34;
-    /* a text joins only while its last piece was full (n > 0 means so) */'''
-replace = '''    room = (size_t)CAP - 2 - w;
-    /* a text joins only while its last piece was full (n > 0 means so) */'''
 
 [[mutant]]
 id = "dv-46"
 name = "a box's row takes the last record's time"
 test = "devices"
 why = "A box's pieces each have their own time; the text happened at its first record."
-find = '''    x->more = piece == room;
-    return x->more ? 1 : (pl_dev_text_out(p, r) < 0 ? -1 : 1);'''
+find = '''    /* a full record continues the text */
+    return piece == room ? 1 : (pl_dev_text_out(p, r) < 0 ? -1 : 1);'''
 replace = '''    x->t_ns = e->t_ns;
-    x->more = piece == room;
-    return x->more ? 1 : (pl_dev_text_out(p, r) < 0 ? -1 : 1);'''
+    return piece == room ? 1 : (pl_dev_text_out(p, r) < 0 ? -1 : 1);'''
 
 [[mutant]]
 id = "dv-47"
@@ -512,7 +500,7 @@ id = "dv-50"
 name = "the end does not write a box's text still joining"
 test = "devices"
 why = "A text whose last record the ring refused waits; the end must write it, or the refusal or pin is lost."
-find = '''        if (p->roles[i].dev && pl_dev_text_out(p, &p->roles[i]) < 0) return -1;'''
+find = '''        if (p->roles[i].dev && pl_dev_text_end(p, &p->roles[i]) < 0) return -1;'''
 replace = ''''''
 
 [[mutant]]
@@ -561,39 +549,6 @@ replace = '''        continue;'''
 # build)
 
 [[mutant]]
-id = "dv-56"
-name = "a LOSS does not mark the text joining"
-test = "devices"
-why = "The refused records may be the rest of a text that waits across drains: its row must say it may be incomplete."
-find = '''        if (p->roles[i].dev && p->roles[i].dev_text.n) p->roles[i].dev_text.lossy = true;'''
-replace = '''        (void)i;'''
-
-[[mutant]]
-id = "dv-57"
-name = "a text begun after a LOSS in the same drain is not marked"
-test = "devices"
-why = "yrt_ring_drain() reads the refusals before it copies: records after the LOSS in one drain may come before the refused ones."
-find = '''        x->lossy = p->dev_loss || x->after_loss;'''
-replace = '''        x->lossy = x->after_loss;'''
-
-[[mutant]]
-id = "dv-58"
-name = "the first text after a LOSS is not marked"
-test = "devices"
-why = "Its start may be among the refused records: \"key BBB\" alone names no device."
-find = '''        p->roles[i].dev_text.after_loss = true;'''
-replace = ''''''
-
-[[mutant]]
-id = "dv-59"
-name = "a text still joining after a LOSS waits for the next record"
-test = "devices"
-why = "The review's case: a later record continued it, and the row was a key that names no device, flags 0."
-find = '''        if (!p->roles[i].dev) continue;
-        if (pl_dev_text_out(p, &p->roles[i]) < 0) return -1;'''
-replace = '''        if (!p->roles[i].dev) continue;'''
-
-[[mutant]]
 id = "dv-60"
 name = "STATE and GAP do not end a box's text"
 test = "devices"
@@ -624,3 +579,62 @@ test = "devices"
 why = "Without it an escaped byte and the same text in the serial number read the same."
 find = '''        if (c == '%' || c < 0x20 || c > 0x7E) {'''
 replace = '''        if (c < 0x20 || c > 0x7E) {'''
+
+# The review of 559aaa51: box texts join by ysp/device.h 0.9.0's numbers
+# (dv-56 to dv-59, the LOSS-place rule, are gone with it)
+
+[[mutant]]
+id = "dv-64"
+name = "a box text's number is not compared"
+test = "devices"
+why = "A text whose end the ring refused would join the next text of the word: \"key <full>\" then \"key xyz\" read as one key."
+find = '''    if (x->n && x->no == no && x->what == w + 1 && memcmp(x->text, t, w) == 0) {'''
+replace = '''    if (x->n && x->what == w + 1 && memcmp(x->text, t, w) == 0) {'''
+
+[[mutant]]
+id = "dv-65"
+name = "a skipped index does not mark the text"
+test = "devices"
+why = "A middle record refused by a full ring: the row reads as whole (the stalled ticket's key, the late count's key)."
+find = '''        if (idx != ((x->piece + 1u) & 0xFFu)) x->lossy = true;   /* a record between is missing */'''
+replace = ''''''
+
+[[mutant]]
+id = "dv-66"
+name = "a text that starts past index 0 is not marked"
+test = "devices"
+why = "Its first record is missing: \"key def\" alone names no device."
+find = '''        x->lossy = idx != 0;   /* its first record is missing */'''
+replace = '''        x->lossy = false;'''
+
+[[mutant]]
+id = "dv-67"
+name = "a text whose end never came is not marked"
+test = "devices"
+why = "device.h ends each text with a short record; a text written at another text, a STATE, a GAP or the end lost it."
+find = '''    if (r->dev_text.n) r->dev_text.lossy = true;'''
+replace = ''''''
+
+[[mutant]]
+id = "dv-68"
+name = "a box record's room is v0.8.0's"
+test = "devices"
+why = "ysp/device.h 0.9.0 keeps two bytes for the numbers: a full record of 33 characters for \"key\" would end its text."
+find = '''    room = (size_t)CAP - 4 - w;'''
+replace = '''    room = (size_t)CAP - 2 - w;'''
+
+[[mutant]]
+id = "dv-69"
+name = "the last index is not kept"
+test = "devices"
+why = "The third record of a text would read as a skip: a whole 300-character key marked as missing a record."
+find = '''    x->piece = (uint8_t)idx;'''
+replace = '''    x->piece = 0;'''
+
+[[mutant]]
+id = "dv-70"
+name = "the end's flush does not mark a text still joining"
+test = "devices"
+why = "At the session's end a box text without its short end record misses it."
+find = '''        if (p->roles[i].dev && pl_dev_text_end(p, &p->roles[i]) < 0) return -1;'''
+replace = '''        if (p->roles[i].dev && pl_dev_text_out(p, &p->roles[i]) < 0) return -1;'''
