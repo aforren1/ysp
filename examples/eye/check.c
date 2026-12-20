@@ -68,6 +68,7 @@ static yeye_tracker g_e;
 static unsigned char g_ring_mem[YRT_RING_BYTES(16384)];
 static yrt_event g_recs[1024];
 static char g_text_what[16], g_text[1024];
+static unsigned g_text_no;
 
 static const char* cmd_name(uint32_t k) {
     static const char* const n[] = { "command", "read", "save", "restore", "notify", "connect" };
@@ -81,7 +82,10 @@ static void text_flush(void) {
 }
 
 /* COMMAND records and the TEXT records that name them; a long text spans
- * several TEXT records of one "what", joined here. */
+ * several TEXT records of one number (ysp/eye.h v0.11.0), joined here.
+ * Only adjacent records are joined: the records of two texts can
+ * interleave (docs/eye.md, "Text numbers"), which a reader for a data
+ * file must handle; a command's texts here come from one thread. */
 static void print_records(yrt_ring* ring) {
     int n, k;
     while ((n = yrt_ring_drain(ring, g_recs, 1024)) > 0)
@@ -107,9 +111,10 @@ static void print_records(yrt_ring* ring) {
                 if (strcmp(what, "cmd") && strcmp(what, "read") && strcmp(what, "reply") && strcmp(what, "notify") &&
                     strcmp(what, "restore"))
                     continue;
-                if (strcmp(what, g_text_what) != 0) {
+                if (strcmp(what, g_text_what) != 0 || r->u.bytes[YEYE_TEXT_NO] != g_text_no) {
                     text_flush();
                     memcpy(g_text_what, what, w + 1);
+                    g_text_no = r->u.bytes[YEYE_TEXT_NO];
                 }
                 if (strlen(g_text) + strlen(sp + 1) < sizeof g_text) strcat(g_text, sp + 1);
             }

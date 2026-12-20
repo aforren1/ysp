@@ -73,6 +73,25 @@ enum {
 };
 #define PL_EYE_RETRY_NS 1000000000LL   /* a recording asked again after a loss */
 
+/* ysp/eye.h's texts (0.24.0): the open, the reader, the connect helper and
+ * the close write them, so two can be joining at once. 8 numbers back is
+ * far past two writers' interleaving; a text older than that has lost its
+ * end. */
+enum { PL_EYE_TEXT_SLOTS = 8 };
+typedef struct pl_eye_text {
+    char     text[PL_WQ_ROW_BYTES];
+    size_t   n;                 /* bytes in text; 0: a free slot              */
+    size_t   what;              /* the length of its "<what> "                */
+    int64_t  t_ns;              /* its first record's time                    */
+    int      trial;
+    bool     cut;               /* longer than text: cut                      */
+    bool     lossy;             /* a record of it is missing                  */
+    bool     before;            /* numbers before it were skipped             */
+    bool     mark;              /* a mark's: joined for its numbers, no row   */
+    uint8_t  no;                /* its number (YEYE_TEXT_NO)                  */
+    uint8_t  piece;             /* its last record's index (YEYE_TEXT_PIECE)  */
+} pl_eye_text;
+
 struct pl_xdev {
     const pl_family* fam;
     pl_player*   p;
@@ -104,14 +123,13 @@ struct pl_xdev {
     int64_t      edf_bytes;
     char         edf_sha256[65];
     char         edf_err[300];
-    /* the tracker's log (0.20.0): a TEXT record's pieces, joined */
-    char         log_text[PL_WQ_ROW_BYTES];
-    size_t       log_n;         /* bytes in log_text; 0: no text joining      */
-    size_t       log_what;      /* the length of its "<what> "                */
-    int64_t      log_t;
-    int          log_trial;
-    bool         log_more;      /* its last piece was full: one may follow    */
-    bool         log_cut;       /* longer than log_text: cut                  */
+    /* the tracker's log (0.20.0): TEXT records joined by their numbers
+     * (0.24.0, ysp/eye.h 0.11.0), a slot a text still joining */
+    pl_eye_text  log[PL_EYE_TEXT_SLOTS];
+    bool         log_seen;      /* a text came                                */
+    uint8_t      log_next;      /* one past the highest number that came      */
+    uint8_t      log_missing[32];   /* a bit a number skipped, not come yet   */
+    uint32_t     log_lost;      /* skipped numbers that can no longer come    */
     /* at the end (pl_xdev_end()) */
     int          end_mode;      /* yeye_stats.eyelink_mode, before the stop   */
     bool         mode_taken;    /* ... taken                                  */
@@ -552,8 +570,12 @@ int pl_xdev_open_eye(pl_player* p, pl_role* r, yeye_desc* d) {
     x->edf_done = x->edf_ok = x->edf_lost = false;
     x->edf_bytes = 0;
     x->mode_taken = false;
-    x->log_n = 0;
-    x->log_more = x->log_cut = false;
+    /* ... and texts numbered from 0 (ysp/eye.h's open) */
+    memset(x->log, 0, sizeof x->log);
+    memset(x->log_missing, 0, sizeof x->log_missing);
+    x->log_seen = false;
+    x->log_next = 0;
+    x->log_lost = 0;
     d->device = x->device;
     d->sink = pl_xdev_sink;
     d->sink_ctx = x;
@@ -893,69 +915,179 @@ static int pl_xdev_trial_at(const pl_player* p, int64_t t) {
     return p->in_trial && t >= p->trial_start_onset ? p->global_trial - 1 : YTR_MISSING_INT;
 }
 
-/* The TEXT row joining on the role, written: its pieces are in. flags 1:
- * cut to the side buffer's slot. */
-static int pl_xdev_log_text_out(pl_player* p, pl_role* r) {
-    pl_xdev* x = r->x;
+/* A text's row, written, and its slot freed. flags: PL_DEV_TEXT_CUT (1)
+ * cut to the side buffer's slot, PL_DEV_TEXT_LOSS (2) a record of it
+ * missing, PL_DEV_TEXT_BEFORE (4) numbers before it skipped, as a box's
+ * device_text rows. A mark's text has no row. */
+static int pl_xdev_log_text_out(pl_player* p, pl_role* r, pl_eye_text* s) {
     yds_event ev;
-    if (!x->log_n) return 0;
+    size_t n = s->n;
+    if (!n) return 0;
+    s->n = 0;
+    if (s->mark || !p->ds_open) return 0;
     yds_event_init(&ev);
-    ev.t_ns = x->log_t;
-    ev.trial_index = x->log_trial;
+    ev.t_ns = s->t_ns;
+    ev.trial_index = s->trial;
     ev.kind = "eye_text";
     ev.role = r->def->name;
-    ev.flags = x->log_cut ? 1 : 0;
-    x->log_text[x->log_n] = '\0';
-    x->log_n = 0;
-    x->log_more = x->log_cut = false;
-    return p->ds_open ? pl_event_text(p, &ev, x->log_text) : 0;
+    ev.flags = (s->cut ? PL_DEV_TEXT_CUT : 0) | (s->lossy ? PL_DEV_TEXT_LOSS : 0) | (s->before ? PL_DEV_TEXT_BEFORE : 0);
+    s->text[n] = '\0';
+    return pl_event_text(p, &ev, s->text);
 }
 
-/* A TEXT record: "<what> <piece>", a piece of 34 characters at most, fewer
- * when the what leaves less room in the payload (ysp/eye.h, yeye__text()).
- * A text's pieces share the record's time and what, and each but the last
- * is full: a piece that continues the text joining is added to it; a
- * piece short of full ends it, so only a text whose last piece is full
- * waits, for the role's next record or the end. */
+/* How far a slot's number is behind the newest number. */
+static unsigned pl_xdev_log_age(const pl_xdev* x, const pl_eye_text* s) {
+    return ((unsigned)x->log_next - 1u - s->no) & 0xFFu;
+}
+
+/* Up to count texts joining that are min_age or more numbers behind the
+ * newest, written oldest first with PL_DEV_TEXT_LOSS: eye.h ends every
+ * text with a short record, so their ends are missing. */
+static int pl_xdev_log_end_older(pl_player* p, pl_role* r, unsigned min_age, int count) {
+    pl_xdev* x = r->x;
+    for (; count > 0; count--) {
+        pl_eye_text* old = NULL;
+        int i;
+        for (i = 0; i < PL_EYE_TEXT_SLOTS; i++)
+            if (x->log[i].n && pl_xdev_log_age(x, &x->log[i]) >= min_age && (!old || pl_xdev_log_age(x, &x->log[i]) > pl_xdev_log_age(x, old)))
+                old = &x->log[i];
+        if (!old) return 0;
+        old->lossy = true;
+        if (pl_xdev_log_text_out(p, r, old) < 0) return -1;
+    }
+    return 0;
+}
+
+static bool pl_xdev_log_bit(const pl_xdev* x, unsigned no) { return (x->log_missing[no >> 3] >> (no & 7u) & 1u) != 0; }
+static void pl_xdev_log_set(pl_xdev* x, unsigned no, bool on) {
+    if (on) x->log_missing[no >> 3] |= (uint8_t)(1u << (no & 7u));
+    else x->log_missing[no >> 3] &= (uint8_t)~(1u << (no & 7u));
+}
+
+/* A new text's number into the role's count: true when numbers before it
+ * were skipped. An instance's texts are numbered from 0, one by one, but
+ * two threads write them, so a number can come after a higher one: a
+ * skipped number waits in log_missing, and counts as lost once it is 128
+ * behind the newest (it would read as a new number) or at the end. A
+ * number behind the newest that was not skipped is the rest of a text
+ * whose slot ended (pl_xdev_log_end_older()). */
+static bool pl_xdev_log_number(pl_xdev* x, unsigned no) {
+    unsigned d, q;
+    if (!x->log_seen) {
+        x->log_seen = true;
+        x->log_next = 0;
+    }
+    d = (no - x->log_next) & 0xFFu;
+    if (d >= 128u) {
+        pl_xdev_log_set(x, no, false);   /* late: not lost */
+        return false;
+    }
+    for (q = x->log_next;; q = (q + 1u) & 0xFFu) {
+        unsigned out = (q - 128u) & 0xFFu;
+        if (pl_xdev_log_bit(x, out)) {
+            pl_xdev_log_set(x, out, false);
+            x->log_lost++;
+        }
+        if (q == no) break;
+        pl_xdev_log_set(x, q, true);
+    }
+    x->log_next = (uint8_t)(no + 1u);
+    return d > 0;
+}
+
+/* The role's texts that never came: numbers skipped (devices_end). */
+uint32_t pl_xdev_texts_lost(const pl_role* r) {
+    uint32_t n;
+    int i;
+    if (!r->x) return 0;
+    n = r->x->log_lost;
+    for (i = 0; i < 256; i++) n += pl_xdev_log_bit(r->x, (unsigned)i) ? 1u : 0u;
+    return n;
+}
+
+/* A TEXT record: "<what> <piece>" with its NUL at [37] at the latest,
+ * then the text's number and the record's index in it (ysp/eye.h 0.11.0,
+ * yeye__text(): YEYE_TEXT_NO, YEYE_TEXT_PIECE). A piece has 36 minus the
+ * what's length characters; a full piece continues the text and a
+ * shorter one, empty if need be, ends it. A record joins the text of its
+ * number in a slot, whatever came between: the reader, the connect helper
+ * and the close write texts and other records, so a text's records need
+ * not be adjacent. A text whose first record is missing, whose index
+ * skips, or whose end does not come before the text 8 numbers on, or the
+ * end, is written with PL_DEV_TEXT_LOSS. A whole lost text leaves no row:
+ * its skipped number counts in the role's texts_lost (devices_end), and
+ * the text that skipped it gets PL_DEV_TEXT_BEFORE. A skipped number can
+ * still come, from a writer that took it and was descheduled before its
+ * push: it is then not counted, and the flag stays. Texts lost after the
+ * role's last text are not seen; 128 or more lost in a row count wrong.
+ * A mark's text is joined, for its numbers, and has no row: the out row
+ * has its code, the tracker's file its text. */
 static int pl_xdev_log_text(pl_player* p, pl_role* r, const yrt_event* e) {
     enum { CAP = (int)sizeof(((yrt_payload*)0)->text) };
     pl_xdev* x = r->x;
     const char* t = e->u.text;
     size_t n = 0, w, room, piece;
+    unsigned no, idx;
+    pl_eye_text* s = NULL;
     /* ysp/eye.h's labels are one word but these: a label's length sets
      * the room of its pieces, so a space in it must not end it */
     static const char* const spaced[] = { "no eye events" };
     size_t i;
-    while (n < (size_t)CAP && t[n]) n++;
+    while (n < (size_t)YEYE_TEXT_NO && t[n]) n++;
     for (w = 0; w < n && t[w] != ' '; w++) {}
     for (i = 0; i < sizeof spaced / sizeof spaced[0]; i++) {
         size_t m = strlen(spaced[i]);
         if (n >= m && memcmp(t, spaced[i], m) == 0 && (n == m || t[m] == ' ')) w = m;
     }
-    /* a mark's text: the out row has its code, the tracker's file the text */
-    if (w == 4 && memcmp(t, "mark", 4) == 0) return pl_xdev_log_text_out(p, r);
+    no = e->u.bytes[YEYE_TEXT_NO];
+    idx = e->u.bytes[YEYE_TEXT_PIECE];
     piece = w < n ? n - w - 1 : 0;
-    room = (size_t)CAP - 2 - w;
-    if (room > 34) room = 34;
-    if (x->log_n && x->log_more && x->log_t == e->t_ns && x->log_what == w + 1 && memcmp(x->log_text, t, w) == 0) {
-        size_t k = piece;
-        if (x->log_n + k > sizeof x->log_text - 1) {
-            k = sizeof x->log_text - 1 - x->log_n;
-            x->log_cut = true;
-        }
-        memcpy(x->log_text + x->log_n, t + w + 1, k);
-        x->log_n += k;
-    } else {
-        if (pl_xdev_log_text_out(p, r) < 0) return -1;
-        memcpy(x->log_text, t, n);   /* n < CAP < the buffer */
-        x->log_n = n;
-        if (w == n) x->log_text[x->log_n++] = ' ';   /* "<what>" alone: an empty text */
-        x->log_what = w + 1;
-        x->log_t = e->t_ns;
-        x->log_trial = pl_xdev_trial_at(p, e->t_ns);
+    room = (size_t)CAP - 4 - w;
+    for (i = 0; i < PL_EYE_TEXT_SLOTS; i++)
+        if (x->log[i].n && x->log[i].no == no) s = &x->log[i];
+    if (s && (s->what != w + 1 || memcmp(s->text, t, w) != 0)) {
+        /* its number, another what: a text 256 on, the old one's end lost */
+        s->lossy = true;
+        if (pl_xdev_log_text_out(p, r, s) < 0) return -1;
+        s = NULL;
     }
-    x->log_more = piece == room;
-    return x->log_more ? 0 : pl_xdev_log_text_out(p, r);
+    if (s) {
+        size_t k = piece;
+        if (idx != ((s->piece + 1u) & 0xFFu)) s->lossy = true;   /* a record between is missing */
+        if (s->n + k > sizeof s->text - 1) {
+            k = sizeof s->text - 1 - s->n;
+            s->cut = true;
+        }
+        memcpy(s->text + s->n, t + w + 1, k);
+        s->n += k;
+    } else {
+        bool before = pl_xdev_log_number(x, no);
+        if (pl_xdev_log_end_older(p, r, PL_EYE_TEXT_SLOTS, PL_EYE_TEXT_SLOTS) < 0) return -1;
+        for (i = 0; i < PL_EYE_TEXT_SLOTS && !s; i++)
+            if (!x->log[i].n) s = &x->log[i];
+        if (!s) {
+            /* every slot holds a text, the newest 8 numbers: this one is
+             * older still (a late text, or the rest of an ended one) */
+            if (pl_xdev_log_end_older(p, r, 0, 1) < 0) return -1;
+            for (i = 0; i < PL_EYE_TEXT_SLOTS && !s; i++)
+                if (!x->log[i].n) s = &x->log[i];
+            if (!s) s = &x->log[0];   /* not reached: the end freed one */
+        }
+        memcpy(s->text, t, n);   /* n < CAP < the buffer */
+        s->n = n;
+        if (w == n) s->text[s->n++] = ' ';   /* "<what>" alone: an empty text */
+        s->what = w + 1;
+        s->no = (uint8_t)no;
+        s->t_ns = e->t_ns;
+        s->trial = pl_xdev_trial_at(p, e->t_ns);
+        s->cut = false;
+        s->lossy = idx != 0;   /* its first record is missing */
+        s->before = before;
+        s->mark = w == 4 && memcmp(t, "mark", 4) == 0;
+    }
+    s->piece = (uint8_t)idx;
+    /* a full record continues the text */
+    return piece == room ? 0 : pl_xdev_log_text_out(p, r, s);
 }
 
 static const char* pl_record_state_name(uint32_t s) {
@@ -983,8 +1115,6 @@ int pl_xdev_log(pl_player* p, const yrt_event* e) {
     yds_event ev;
     if (e->source != YRT_SRC_EYE || !(r = pl_xdev_eye_role(p, e->aux))) return 0;
     if (e->kind == YEYE_REC_TEXT) return pl_xdev_log_text(p, r, e) < 0 ? -1 : 1;
-    /* any other record of the role ends its text */
-    if (pl_xdev_log_text_out(p, r) < 0) return -1;
     if (e->kind == YEYE_REC_MARK) return 0;
     if (!p->ds_open) return 1;
     if (e->kind == YEYE_REC_CLOCKS) {
@@ -1179,7 +1309,7 @@ int pl_dev_log(pl_player* p, const yrt_event* e) {
 int pl_xdev_log_flush(pl_player* p) {
     int i;
     for (i = 0; p->roles && i < p->def->n_roles; i++) {
-        if (p->roles[i].x && p->roles[i].x->eye && pl_xdev_log_text_out(p, &p->roles[i]) < 0) return -1;
+        if (p->roles[i].x && p->roles[i].x->eye && pl_xdev_log_end_older(p, &p->roles[i], 0, PL_EYE_TEXT_SLOTS) < 0) return -1;
         if (p->roles[i].dev && pl_dev_text_end(p, &p->roles[i]) < 0) return -1;
     }
     return 0;
@@ -1416,6 +1546,8 @@ yjs_value* pl_xdev_session_end(pl_player* p, yjs_arena* a) {
             /* the last connect's: each connect's commands are eye_command
              * rows of events.csv (0.20.0) */
             yjs_set(a, o, "commands_failed", yjs_new_int(a, (int64_t)st.commands_failed));
+            /* its texts that never came (0.24.0), as a box's */
+            yjs_set(a, o, "texts_lost", yjs_new_int(a, (int64_t)pl_xdev_texts_lost(r)));
             /* an early end (an error) comes with no pl_xdev_end(): now's */
             if (info.backend == YEYE_BACKEND_EYELINK)
                 yjs_set(a, o, "eyelink_mode", yjs_new_int(a, (int64_t)(x->mode_taken ? x->end_mode : st.eyelink_mode)));

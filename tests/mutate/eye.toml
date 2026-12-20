@@ -3595,3 +3595,56 @@ test = "mouse"
 why = "v0.9.0: yeye_tracker's address (the bindings' address) of the mouse and the webcam was 100.1.1.1."
 find = '''             !yeye__has_address(desc->backend)          ? ""'''
 replace = '''             0                                          ? ""'''
+
+[[mutant]]
+id = "eye-125"
+name = "a TEXT record has no number"
+test = "eye"
+why = "v0.11.0: without the text's number a reader cannot tell a refused record's text from a whole one, nor see a text lost whole."
+find = '''        u.bytes[YEYE_TEXT_NO] = no;
+'''
+replace = ''''''
+
+[[mutant]]
+id = "eye-126"
+name = "a TEXT record has no index"
+test = "eye"
+why = "v0.11.0: without the index a reader cannot see a refused middle or first record."
+find = '''        u.bytes[YEYE_TEXT_PIECE] = (unsigned char)piece++;
+'''
+replace = ''''''
+
+[[mutant]]
+id = "eye-127"
+name = "the text number is a plain increment"
+test = "eye"
+why = "v0.11.0: the open, the reader, the connect helper and the close write texts; a plain increment gives two texts one number."
+find = '''    no = (unsigned char)yeye__add(&e->text_no, 1u);'''
+replace = '''    no = (unsigned char)e->text_no++;'''
+
+[[mutant]]
+id = "eye-128"
+name = "a full last record gets no end record"
+test = "eye"
+why = "v0.11.0: a reader takes a full record to continue the text; a lost last record would read as a whole text, and a text of a multiple of the room never ends."
+find = '''    } while (k == room);    /* a full record continues: the text ends at a shorter one */'''
+replace = '''    } while (i < n);'''
+
+[[mutant]]
+id = "eye-129"
+name = "the text runs into the numbers"
+test = "eye"
+why = "v0.11.0: v0.10.0's room (38 minus the what) puts characters in bytes 38 and 39."
+find = '''    room = (size_t)CAP - 4 - w;   /* the string's NUL at [37] at the latest */'''
+replace = '''    room = (size_t)CAP - 2 - w;'''
+
+[[mutant]]
+id = "eye-130"
+name = "the number is not taken per text"
+test = "eye"
+why = "v0.11.0: one number a record, not a text, breaks the join of a text's records."
+find = '''        yeye__rec(e, (uint16_t)YEYE_REC_TEXT, t, &u);
+'''
+replace = '''        yeye__rec(e, (uint16_t)YEYE_REC_TEXT, t, &u);
+        no = (unsigned char)yeye__add(&e->text_no, 1u);
+'''

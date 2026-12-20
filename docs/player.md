@@ -271,14 +271,32 @@ data set. Before 0.20.0 it kept the MARK records only, as `out` rows.
 | FILE | `events.csv`, `kind` `eye_file` | `code` the result, `control` the operation, `value` the bytes, `text` `open`, `close` or `receive` |
 | DATA_GAP | `events.csv`, `kind` `eye_data_gap` | `ticks` the tracker's time of the gap flag, in ns |
 | DROP | `events.csv`, `kind` `eye_drop` | `value` the samples that the tracker's ring refused, in all |
-| TEXT | `events.csv`, `kind` `eye_text` | `text` the record's subject and its text, for example `cmd sample_rate = 1000` or `reply ok sample_rate = 1000`. eye.h cuts a long text into pieces of 34 characters at most. The player joins the pieces into one row. A text longer than 295 bytes is cut, and its row has `flags` 1. eye.h's pieces do not say which piece they are, so after a ring loss (`device_ring_lost` above 0) an `eye_text` row can miss a piece with `flags` 0 (the box texts' `flags` 2 needs ysp/device.h 0.9.0's numbers; eye.h has no such numbers yet). The `mark` texts are not written: the `out` row has the code, and the tracker's file has the text |
+| TEXT | `events.csv`, `kind` `eye_text` | `text` the record's subject and its text, for example `cmd sample_rate = 1000` or `reply ok sample_rate = 1000`. eye.h 0.11.0 cuts a long text into numbered records of 36 minus the subject's length characters (33 for `cmd`). The player joins a text's records into one row by their number (0.24.0; see "Text numbers" below). `flags` is a sum, as for `device_text`: 1 (`PL_DEV_TEXT_CUT`), the text was longer than 295 bytes and is cut; 2 (`PL_DEV_TEXT_LOSS`), a record of the text is missing: its first, a middle one or its end; 4 (`PL_DEV_TEXT_BEFORE`), one or more texts of the role numbered before this one had not come when it came. The `mark` texts are not written: the `out` row has the code, and the tracker's file has the text |
 | CLOCKS | `streams/<role>_clocks.csv`, once a second | `t_s`, `bracket_minus_sdk_s`, `bracket_width_s`, `sdk_spread_s`, `latency_s` (the newest sample's arrival minus its time), `bracket_pairs`, `probes_unanswered` |
 | MARK | `events.csv`, `kind` `out` (0.16.0) | See [Reference: data](#reference-data) |
 | CAL, CAL_TARGET, CAM | Not written | The player starts no calibration and feeds no camera |
 
 Every row has the role in `role`. Its `trial_index` is the trial whose
 first onset the record's time is at or after, as for the tracker's events.
-The rows come in the order of the records.
+The rows come in the order of the records; an `eye_text` row comes at
+its text's last record, and its time is the text's.
+
+#### Text numbers (0.24.0)
+
+ysp/eye.h 0.11.0 numbers each TEXT record: the text's number (the
+tracker's count of texts, modulo 256, from 0) and the record's index in
+the text (docs/eye.md, "Text numbers (v0.11.0)"). A full ring refuses
+records, and the LOSS record's place in a drain does not say which. The
+numbers do.
+
+| Case | What the player writes | Why |
+|---|---|---|
+| A text's records | Joined by their number, whatever records come between them | The tracker's open, its reader, its connect helper and its close write texts. Two texts can be joining at once: the player keeps up to 8 |
+| A record missing | `flags` 2 on the text: its first record has an index above 0, an index skips, or its end does not come before the text 8 numbers on, or the session's end | eye.h ends every text with a shorter record, empty if need be. An `eye_text` row whose end is lost comes later than its records: at the eighth text after it, or at the end |
+| A text lost whole | No row. Its number counts in the role's `texts_lost` in `devices_end`, and the text that skipped it gets `flags` 4 | The numbers of one tracker's texts are consecutive from 0, so a skipped number is a text the ring refused |
+| A number that comes late | Not counted as lost; the higher text that came first keeps `flags` 4 | A writer takes its number, then pushes its records, so another thread's text can come between. The row was written before the late text came. A skipped number counts as lost when it is 128 numbers behind the newest, or at the end |
+| `mark` texts | Joined for their numbers, no row | Their numbers are among the others; without them each mark would count as a lost text |
+| Limits | Texts lost after the role's last text are not seen; 128 or more lost in a row count wrong | `device_ring_lost` above 0 says that a loss happened |
 
 The connect writes its rows before the first trial: a SAVE for each name
 of the rig profile's `restore` option, then a CONNECT for each command of
@@ -680,7 +698,7 @@ differ:
 | `streams/<role>_clocks.csv` (0.20.0) | A role that lists an eye family: the tracker's CLOCKS records, once a second ([The tracker's log](#the-trackers-log-0200)) | The same header, no rows |
 | `events.csv` `box` and `eye` rows (0.16.0) | An eye tracker's events (`eye`) and a VPixx device's DIN changes (`box`), with the role, from the time the device opens to its close; `trial_index` the trial whose first onset the event is at or after, else empty. A box's events other than the response are not written | None |
 | `streams/<role>.csv` (0.16.0) | A role that lists an eye family: every sample, `t_s` (ysp_rt), `dev_s` (the tracker's clock), `x_left`, `y_left`, `x_right`, `y_right` (the role's units), `pupil_left`, `pupil_right`, `q_left`, `q_right`, `ppd_x`, `ppd_y`, `seq`, `flags` and `unc_us` (ysp/eye.h's `yeye_sample`); empty cells for an eye with no data | The same header, no rows |
-| `session.json` `devices_end` (0.16.0) | One object per box role (0.23.0: `role`, `texts_lost`, see [Which device a role used](#which-device-a-role-used-0230)) and per open eye tracker or VPixx device: `state`, `opens`, `events`; an eye tracker's `rate_hz`, `samples`, `rows` (in the stream), `dropped`, `link_gaps`, `marks`, `marks_failed`, `record_restarts`, `commands_failed` (0.20.0), and for EyeLink `eyelink_mode` (0.20.0); a VPixx device's `outs`, `outs_failed`, `marks_lost`. An EyeLink role with a file (0.18.0): `edf`, with `host_file` (the name on the Host PC), `complete` (`false` when a lost link closed the file), and `file` (`<role>.edf`), `bytes`, `sha256` after a copy, or `error` after a failed copy. Also written by an early end (an error) with a tracker open (0.21.0; before, only an early end that copied a file), and with no tracker open but a box or VPixx device (0.23.0); an early end after the normal end wrote it keeps it | Not written |
+| `session.json` `devices_end` (0.16.0) | One object per box role (0.23.0: `role`, `texts_lost`, see [Which device a role used](#which-device-a-role-used-0230)) and per open eye tracker or VPixx device: `state`, `opens`, `events`; an eye tracker's `rate_hz`, `samples`, `rows` (in the stream), `dropped`, `link_gaps`, `marks`, `marks_failed`, `record_restarts`, `commands_failed` (0.20.0), `texts_lost` (0.24.0: its texts whose records were all lost, see [Text numbers](#text-numbers-0240)), and for EyeLink `eyelink_mode` (0.20.0); a VPixx device's `outs`, `outs_failed`, `marks_lost`. An EyeLink role with a file (0.18.0): `edf`, with `host_file` (the name on the Host PC), `complete` (`false` when a lost link closed the file), and `file` (`<role>.edf`), `bytes`, `sha256` after a copy, or `error` after a failed copy. Also written by an early end (an error) with a tracker open (0.21.0; before, only an early end that copied a file), and with no tracker open but a box or VPixx device (0.23.0); an early end after the normal end wrote it keeps it | Not written |
 | `<role>.edf` (0.18.0) | An EyeLink role's data file, copied from the Host PC at the end (How-to: use an eye tracker or a VPixx device, "The tracker's file"). None when the rig profile has `"edf": false` or the copy failed | None |
 | `<role>_lag_max_s` | The largest write start minus deadline of the trial's codes (a VPixx role's: the edge's device time minus deadline): exactly the largest `t_s` minus `deadline_s` of its `out` rows in `events.csv` | 0 |
 | `<role>_n` | The codes the trial asked for, its rule's fires included | The codes asked for |
@@ -2060,6 +2078,23 @@ frame, F40, F41, 3.11 rule 8 and the trial's end.
 
 ## Results
 
+### eye.h's numbered texts (0.24.0, 2026-12-20)
+
+Linux desktop (Debian 12, GCC 12.2, i5-14500, load average under 1.1).
+No real tracker: the fake EyeLink library and made records.
+ysp/eye.h 0.11.0 numbers its TEXT records as ysp/device.h 0.9.0 does
+(docs/eye.md, "Text numbers (v0.11.0)"), and the player joins
+`eye_text` rows by those numbers ("Text numbers" above). Before, a ring
+loss could leave an `eye_text` row with a missing record and `flags` 0.
+
+| Check | Result |
+|---|---|
+| `test_player_devices`, `test_player_devices_seam` (ctest) | Pass. The one-unit build also under ASan and UBSan (`setarch -R`): no report. The fake tracker's session: every `eye_text` row `flags` 0, `texts_lost` 0 in `devices_end`. 29 made rows after it: a text across a DROP record of the role and another source's record (`flags` 0), a mark's text (no row), a cut path (1), a middle record lost (2), a last record lost (2, written when the text 8 numbers on starts), a text lost whole (`flags` 4 on the next, `texts_lost` 1), a first record lost (2), two texts interleaved (0 and 0), a number after the next one (4 on the higher, 0 on the late one, not lost), a real ring refusal of a middle record and of a whole text (2, then 4, `texts_lost` 2), a record of a joining text's number with another subject (the old text 2, the new 0), a text joining at the end (2) |
+| `real_test.py`, 8 trials (alloc 6) | `devices`, `devices_resp`, `devices_abort`, `devices_error`, `devices_badopen`, `alloc_devices`: 0 failures. Every `eye_text` row whole and `texts_lost` 0, with the marks' texts in the numbers. `alloc_devices`: 0 heap calls inside `pl_frame()` |
+| Other checks | ctest `test_player_eval`, `test_player_shapes` pass. `test_player_check` was not run: its packs need the layout library, and this build had none |
+| Mutants | player_devices.toml: `dv-27` to `dv-30` and `dv-36` rewritten for the new joiner, `dv-75` to `dv-86` new, `dv-68`'s anchor made unique (the room line is now in both joiners): 18 of 18 killed. `--check`: 0 mismatches |
+| Not covered | 128 or more texts lost in a row; a deep reorder (a writer descheduled across 8 or more other texts) that splits a text into two rows |
+
 ### The review of d64f4df3: texts lost whole, the early end's session fields (0.23.0, 2026-12-20)
 
 Same machine and conditions as below. No HIGH or MEDIUM. Two LOW fixed:
@@ -2092,7 +2127,8 @@ early end drains the ring for every device role, so a VPixx-only session
 writes its rows, `devices_end` and `device_ring_lost`;
 `test_player_devices_seam` builds on Linux only; `session.json`'s escaped
 `port` and `ident` are noted as a change. `eye_text` has the same gap and
-is not fixed: ysp/eye.h's records carry no numbers.
+is not fixed: ysp/eye.h's records carry no numbers (fixed in 0.24.0 with
+ysp/eye.h 0.11.0's numbers).
 
 | Check | Result |
 |---|---|

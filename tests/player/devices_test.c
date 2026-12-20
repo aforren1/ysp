@@ -531,8 +531,43 @@ static int log_drain(pl_player* p) {
     return k;
 }
 
-/* A TEXT record of the role: "<what> <piece>", as ysp/eye.h writes one. */
-static void log_text_rec(pl_player* p, uint32_t device, int64_t t, const char* what, const char* piece) {
+/* The made eye texts' next number: after the instance's own, as
+ * ysp/eye.h numbers an instance's texts from 0, one by one. */
+static unsigned char g_eye_no;
+
+/* A text as ysp/eye.h v0.11.0 writes it (yeye__text()): "<what> <piece>",
+ * a piece of 36 minus the what's length characters, the text's number at
+ * YEYE_TEXT_NO and the record's index at YEYE_TEXT_PIECE; a full piece
+ * continues, a shorter one (empty if need be) ends the text; every record
+ * at the text's time. Into the ring, for log_drain(); drop has a bit for
+ * each index the ring does not get. tests/adapt/eye_test.c checks the
+ * rule against eye.h itself. */
+static void eye_text(yrt_ring* ring, uint32_t device, int64_t t, const char* what, const char* text, unsigned drop) {
+    size_t n = strlen(text), i = 0, w = strlen(what), room = 36 - w, k;
+    int pieces = 0;
+    do {
+        yrt_event e;
+        memset(&e, 0, sizeof e);
+        e.source = YRT_SRC_EYE;
+        e.kind = YEYE_REC_TEXT;
+        e.aux = device;
+        e.t_ns = t;
+        k = n - i < room ? n - i : room;
+        memcpy(e.u.text, what, w);
+        e.u.text[w] = ' ';
+        memcpy(e.u.text + w + 1, text + i, k);
+        e.u.bytes[YEYE_TEXT_NO] = g_eye_no;
+        e.u.bytes[YEYE_TEXT_PIECE] = (unsigned char)pieces;
+        if (!(drop >> pieces & 1u)) CHECK(yrt_ring_push(ring, &e) == 0);
+        i += k;
+        pieces++;
+    } while (k == room);
+    g_eye_no++;
+}
+
+/* One TEXT record "<what> <piece>" of the role with its number and index,
+ * pushed as it is: the ring's return (YRT_ERR_FULL when it refuses it). */
+static int eye_rec(yrt_ring* ring, uint32_t device, int64_t t, const char* text, unsigned no, unsigned piece) {
     yrt_event e;
     memset(&e, 0, sizeof e);
     e.source = YRT_SRC_EYE;
@@ -540,14 +575,14 @@ static void log_text_rec(pl_player* p, uint32_t device, int64_t t, const char* w
     e.aux = device;
     e.t_ns = t;
     {
-        size_t w = strlen(what), k = strlen(piece);
-        CHECK(w + 1 + k < sizeof e.u.text);
-        if (w + 1 + k >= sizeof e.u.text) return;
-        memcpy(e.u.text, what, w);
-        e.u.text[w] = ' ';
-        memcpy(e.u.text + w + 1, piece, k);   /* the memset's zero ends it */
+        size_t k = strlen(text);
+        CHECK(k < YEYE_TEXT_NO);
+        if (k >= YEYE_TEXT_NO) k = YEYE_TEXT_NO - 1;
+        memcpy(e.u.text, text, k);   /* the memset's zero ends it */
     }
-    CHECK(pl_xdev_log(p, &e) == 1);
+    e.u.bytes[YEYE_TEXT_NO] = (unsigned char)no;
+    e.u.bytes[YEYE_TEXT_PIECE] = (unsigned char)piece;
+    return yrt_ring_push(ring, &e);
 }
 
 /* s into out, cut to cap; not snprintf, which GCC 15 warns may cut */
@@ -689,6 +724,7 @@ static void log_cases(void) {
     CHECK(arr && arr->n == 1);
     if (arr && arr->n == 1) {
         CHECK(json_int(yjs_at(arr, 0), "commands_failed") == 1);
+        CHECK(json_int(yjs_at(arr, 0), "texts_lost") == 0);   /* 0.24.0 */
         CHECK(json_int(yjs_at(arr, 0), "eyelink_mode") == YEYE_EL_MODE_RECORD);   /* the fake's mode while it records */
         CHECK(strcmp(json_str(yjs_at(arr, 0), "state"), "running") == 0);
     }
@@ -698,34 +734,113 @@ static void log_cases(void) {
     CHECK(log_drain(p) > 0);
     {
         /* made records, after the session's: the role is closed, its
-         * instance and index stay */
+         * instance and index stay, and its texts so far all came */
+        static const char a33[] = "0123456789012345678901234567890123456789", *b33 = "abcdefghijabcdefghijabcdefghijabc";
+        static char lng[400], rep[100];
         int64_t t = yrt_now_ns();
         yrt_event e;
-        log_text_rec(p, r->device, t, "cmd", "0123456789012345678901234567890123");   /* 34: full */
-        log_text_rec(p, r->device, t, "cmd", "abcdefghijabcdefghijabcdefghijabcd");   /* full again */
-        memset(&e, 0, sizeof e);
-        e.source = YRT_SRC_DEVICE;   /* another source between: not the role's */
-        e.aux = r->device;
-        CHECK(pl_xdev_log(p, &e) == 0);
+        char txt[64];
+        unsigned no;
+        CHECK(pl_xdev_texts_lost(r) == 0);
+        g_eye_no = (unsigned char)((yeye_tracker*)pl_xdev_instance(r))->text_no;
+        /* a text across another record of the role, which does not end it
+         * (another thread writes it): 33, 33 and an empty end record */
+        no = g_eye_no++;
+        snprintf(txt, sizeof txt, "cmd %.33s", a33);
+        CHECK(eye_rec(&p->ring, r->device, t, txt, no, 0) == 0);
         memset(&e, 0, sizeof e);
         e.source = YRT_SRC_EYE;
-        e.kind = YEYE_REC_DROP;   /* the role's next record ends the text */
+        e.kind = YEYE_REC_DROP;
         e.aux = r->device;
         e.t_ns = t + 1;
         e.u.u64[0] = 7;
-        CHECK(pl_xdev_log(p, &e) == 1);
-        log_text_rec(p, r->device, t + 2, "mark", "TRIG 5");
-        for (k = 0; k < 12; k++) log_text_rec(p, r->device, t + 3, "path", "0123456789012345678901234567890123");   /* 34: full */
-        log_text_rec(p, r->device, t + 3, "path", "end");
-        log_text_rec(p, r->device, t + 4, "lost", "a");
-        log_text_rec(p, r->device, t + 5, "lost", "b");
-        log_text_rec(p, r->device, t + 6, "connect", "0123456789012345678901234567890");   /* 31: full for "connect" */
-        log_text_rec(p, r->device, t + 7, "connect", "x");   /* the same what, a later time: its own text */
-        log_text_rec(p, r->device, t + 8, "connect", "0123456789012345678901234567890");
-        /* a label with a space (ysp/eye.h's "no eye events"): 25 is full */
-        log_text_rec(p, r->device, t + 9, "no eye events", "0123456789012345678901234");
-        log_text_rec(p, r->device, t + 9, "no eye events", "xyz");
+        CHECK(yrt_ring_push(&p->ring, &e) == 0);
+        e.source = YRT_SRC_DEVICE;   /* another source's: not the role's */
+        CHECK(yrt_ring_push(&p->ring, &e) == 0);
+        snprintf(txt, sizeof txt, "cmd %s", b33);
+        CHECK(eye_rec(&p->ring, r->device, t, txt, no, 1) == 0);
+        CHECK(eye_rec(&p->ring, r->device, t, "cmd ", no, 2) == 0);
+        eye_text(&p->ring, r->device, t + 2, "mark", "TRIG 5", 0);   /* its number taken, no row */
+        for (k = 0; k < 12; k++) memcpy(lng + 32 * k, a33, 32);   /* 32: full for "path" */
+        memcpy(lng + 32 * 12, "end", 4);
+        eye_text(&p->ring, r->device, t + 3, "path", lng, 0);   /* cut at the slot */
+        eye_text(&p->ring, r->device, t + 4, "lost", "a", 0);
+        eye_text(&p->ring, r->device, t + 5, "lost", "b", 0);
+        eye_text(&p->ring, r->device, t + 6, "connect", "01234567890123456789012345678", 0);   /* 29: full */
+        eye_text(&p->ring, r->device, t + 7, "connect", "x", 0);
+        /* a label with a space (ysp/eye.h's "no eye events"): 23 is full */
+        eye_text(&p->ring, r->device, t + 9, "no eye events", "01234567890123456789012xyz", 0);
+        /* a middle record lost: 31, 31 (lost), 31, 2 */
+        snprintf(rep, sizeof rep, "%.31s%.31s%.31s!?", a33, b33, a33);
+        eye_text(&p->ring, r->device, t + 10, "reply", rep, 2u);
+        /* the last record lost: the text waits until the text 8 numbers
+         * on starts */
+        snprintf(rep, sizeof rep, "%.33send", b33);
+        eye_text(&p->ring, r->device, t + 11, "cmd", rep, 2u);
+        for (k = 0; k < 8; k++) {
+            snprintf(txt, sizeof txt, "r%d", k);
+            eye_text(&p->ring, r->device, t + 12 + k, "read", txt, 0);
+        }
+        log_drain(p);
+        CHECK(pl_xdev_texts_lost(r) == 0);
+        /* a text lost whole: the next one says so, and it counts */
+        eye_text(&p->ring, r->device, t + 20, "lost", "gone", ~0u);
+        eye_text(&p->ring, r->device, t + 21, "lost", "after", 0);
+        /* a text whose first record is lost */
+        snprintf(rep, sizeof rep, "%stail", b33);
+        eye_text(&p->ring, r->device, t + 22, "cmd", rep, 1u);
+        log_drain(p);
+        CHECK(pl_xdev_texts_lost(r) == 1);
+        /* two texts interleaved, the reader's and the helper's: each whole */
+        no = g_eye_no;
+        g_eye_no = (unsigned char)(g_eye_no + 2u);
+        snprintf(txt, sizeof txt, "cmd %.33s", a33);
+        CHECK(eye_rec(&p->ring, r->device, t + 30, txt, no, 0) == 0);
+        CHECK(eye_rec(&p->ring, r->device, t + 31, "reply 0123456789012345678901234567890", no + 1u, 0) == 0);
+        CHECK(eye_rec(&p->ring, r->device, t + 30, "cmd A", no, 1) == 0);
+        CHECK(eye_rec(&p->ring, r->device, t + 31, "reply B", no + 1u, 1) == 0);
+        /* a number that comes after the next one: a writer took it and
+         * pushed later. The later text gets flags 4 when it comes; the
+         * late one is whole and not lost */
+        no = g_eye_no;
+        g_eye_no = (unsigned char)(g_eye_no + 2u);
+        CHECK(eye_rec(&p->ring, r->device, t + 41, "reply late second", no + 1u, 0) == 0);
+        CHECK(eye_rec(&p->ring, r->device, t + 40, "cmd late first", no, 0) == 0);
+        log_drain(p);
+        CHECK(pl_xdev_texts_lost(r) == 1);
+        {
+            /* the ring refuses records when it is full: a text's middle
+             * record and a whole text */
+            yrt_event f;
+            int pushed = 0;
+            no = g_eye_no;
+            g_eye_no = (unsigned char)(g_eye_no + 2u);
+            snprintf(txt, sizeof txt, "cmd %.33s", b33);
+            CHECK(eye_rec(&p->ring, r->device, t + 50, txt, no, 0) == 0);
+            memset(&f, 0, sizeof f);
+            f.source = YRT_SRC_DEVICE;   /* not the role's: pl_xdev_log() drops it */
+            f.kind = YDEV_REC_STATE;
+            f.aux = 99;
+            while (yrt_ring_push(&p->ring, &f) == 0) pushed++;
+            CHECK(pushed > 0);
+            CHECK(eye_rec(&p->ring, r->device, t + 50, txt, no, 1) != 0);
+            CHECK(eye_rec(&p->ring, r->device, t + 51, "lost full", no + 1u, 0) != 0);
+            log_drain(p);
+            CHECK(eye_rec(&p->ring, r->device, t + 50, "cmd end", no, 2) == 0);
+            eye_text(&p->ring, r->device, t + 52, "lost", "next", 0);
+            log_drain(p);
+            CHECK(pl_xdev_texts_lost(r) == 2);
+        }
+        /* a text whose end is lost, then a record of its number and another
+         * what (the text 256 on): the first ends there. Then a text whose
+         * end is lost, still joining at the end */
+        no = g_eye_no;
+        eye_text(&p->ring, r->device, t + 60, "file", "0123456789012345678901234567890123", 2u);
+        CHECK(eye_rec(&p->ring, r->device, t + 61, "lost wrap", no, 0) == 0);
+        eye_text(&p->ring, r->device, t + 62, "file", "abcdefghijabcdefghijabcdefghijabcd", 2u);
+        log_drain(p);
         CHECK(pl_xdev_log_flush(p) == 0);   /* the end: the last text */
+        CHECK(pl_xdev_texts_lost(r) == 2);
     }
     {
         /* a full ring (0.20.0): the drain counts what it refused, from
@@ -773,19 +888,47 @@ static void log_cases(void) {
         /* the close: the restore's command, then the closed state */
         CHECK(restore > at && restore + 2 < n && strcmp(rows[restore].code, "0") == 0 && strcmp(rows[restore + 1].text, "cmd sample_rate = 1000") == 0);
         CHECK(state_closed > restore);
-        /* the made records, in order, at the end */
-        CHECK(n >= 9);
-        if (n >= 9) {
-            const log_row* m = &rows[n - 9];
-            CHECK(strcmp(m[0].kind, "eye_text") == 0 && strcmp(m[0].text, "cmd 0123456789012345678901234567890123abcdefghijabcdefghijabcdefghijabcd") == 0);
-            CHECK(strcmp(m[1].kind, "eye_drop") == 0);
-            /* no mark row; the path cut at the slot, flagged 1 */
-            CHECK(strcmp(m[2].kind, "eye_text") == 0 && strlen(m[2].text) == (size_t)PL_WQ_ROW_BYTES - 1 && strncmp(m[2].text, "path 0123", 9) == 0 &&
-                  strcmp(m[2].flags, "1") == 0);
-            CHECK(strcmp(m[3].text, "lost a") == 0 && strcmp(m[4].text, "lost b") == 0 && strcmp(m[3].flags, "0") == 0);
-            CHECK(strcmp(m[5].kind, "eye_text") == 0 && strcmp(m[5].text, "connect 0123456789012345678901234567890") == 0);
-            CHECK(strcmp(m[6].text, "connect x") == 0 && strcmp(m[7].text, "connect 0123456789012345678901234567890") == 0);
-            CHECK(strcmp(m[8].kind, "eye_text") == 0 && strcmp(m[8].text, "no eye events 0123456789012345678901234xyz") == 0);
+        /* the made records, in order, at the end; before them, the
+         * session's texts are whole */
+        CHECK(n >= 29);
+        for (i = 0; i + 29 < n; i++)
+            if (strcmp(rows[i].kind, "eye_text") == 0) CHECK(strcmp(rows[i].flags, "0") == 0);
+        if (n >= 29) {
+            static const char* const made[][3] = {
+                { "eye_drop", "", "" },
+                { "eye_text", "0", "cmd 012345678901234567890123456789012abcdefghijabcdefghijabcdefghijabc" },
+                { "eye_text", "1", "path 0123" },   /* cut: its first 9 */
+                { "eye_text", "0", "lost a" },
+                { "eye_text", "0", "lost b" },
+                { "eye_text", "0", "connect 01234567890123456789012345678" },
+                { "eye_text", "0", "connect x" },
+                { "eye_text", "0", "no eye events 01234567890123456789012xyz" },
+                { "eye_text", "2", "reply 01234567890123456789012345678900123456789012345678901234567890!?" },
+                { "eye_text", "0", "read r0" }, { "eye_text", "0", "read r1" }, { "eye_text", "0", "read r2" },
+                { "eye_text", "0", "read r3" }, { "eye_text", "0", "read r4" }, { "eye_text", "0", "read r5" },
+                { "eye_text", "0", "read r6" },
+                { "eye_text", "2", "cmd abcdefghijabcdefghijabcdefghijabc" },   /* ended by r7 */
+                { "eye_text", "0", "read r7" },
+                { "eye_text", "4", "lost after" },
+                { "eye_text", "2", "cmd tail" },
+                { "eye_text", "0", "cmd 012345678901234567890123456789012A" },
+                { "eye_text", "0", "reply 0123456789012345678901234567890B" },
+                { "eye_text", "4", "reply late second" },
+                { "eye_text", "0", "cmd late first" },
+                { "eye_text", "2", "cmd abcdefghijabcdefghijabcdefghijabcend" },
+                { "eye_text", "4", "lost next" },
+                { "eye_text", "2", "file 01234567890123456789012345678901" },
+                { "eye_text", "0", "lost wrap" },
+                { "eye_text", "2", "file abcdefghijabcdefghijabcdefghijab" },
+            };
+            const log_row* m = &rows[n - 29];
+            for (k = 0; k < 29; k++) {
+                bool text_ok = k == 2 ? strlen(m[k].text) == (size_t)PL_WQ_ROW_BYTES - 1 && strncmp(m[k].text, made[k][2], 9) == 0
+                             : k == 0 ? true : strcmp(m[k].text, made[k][2]) == 0;
+                bool ok = strcmp(m[k].kind, made[k][0]) == 0 && (k == 0 || strcmp(m[k].flags, made[k][1]) == 0) && text_ok;
+                CHECK(ok);
+                if (!ok) printf("  made row %d: %s flags %s '%s'\n", k, m[k].kind, m[k].flags, m[k].text);
+            }
         }
     }
     snprintf(path, sizeof path, "%s/streams/eye_clocks.csv", ds);
