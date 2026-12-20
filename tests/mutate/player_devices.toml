@@ -448,3 +448,229 @@ test = "devices"
 why = "A stuck push already had its 1.5 s in pl_xdev_close_eyes_early(); a second full wait only delays the display's mode and ramp."
 find = '''        if (x && !pl_gate_wait(&x->gate, x->gate_stuck ? 0 : PL_GATE_WAIT_NS) && !x->gate_stuck)'''
 replace = '''        if (x && !pl_gate_wait(&x->gate, PL_GATE_WAIT_NS) && !x->gate_stuck)'''
+
+# dv-44 to dv-55: a box's identity in session.json and its TEXT records as
+# device_text rows (player 0.23.0; devices_test.c, box_cases())
+
+[[mutant]]
+id = "dv-44"
+name = "a box's text records are not joined"
+test = "devices"
+why = "ysp/device.h cuts a key of up to 300 characters into records of 33: one row a record would cut the key."
+find = '''    if (x->n && x->no == no && x->what == w + 1 && memcmp(x->text, t, w) == 0) {'''
+replace = '''    if (0) {'''
+
+[[mutant]]
+id = "dv-46"
+name = "a box's row takes the last record's time"
+test = "devices"
+why = "A box's pieces each have their own time; the text happened at its first record."
+find = '''    /* a full record continues the text */
+    return piece == room ? 1 : (pl_dev_text_out(p, r) < 0 ? -1 : 1);'''
+replace = '''    x->t_ns = e->t_ns;
+    return piece == room ? 1 : (pl_dev_text_out(p, r) < 0 ? -1 : 1);'''
+
+[[mutant]]
+id = "dv-47"
+name = "a box's mark text is joined like the others"
+test = "devices"
+why = "A mark comes from the caller's thread between the reader's records: it must not end a key that is joining."
+find = '''    if (w == 4 && memcmp(t, "mark", 4) == 0) return 1;'''
+replace = ''''''
+
+[[mutant]]
+id = "dv-48"
+name = "\"xid mode\" is two words"
+test = "devices"
+why = "device.h sizes a record's room by the whole what, space included; a full \"xid mode\" record would end its text."
+find = '''    if (n >= m && memcmp(t, "xid mode", m) == 0 && (n == m || t[m] == ' ')) w = m;'''
+replace = ''''''
+
+[[mutant]]
+id = "dv-49"
+name = "a cut box text is not flagged"
+test = "devices"
+why = "A key past the side buffer's slot is cut: flags 1 says the row is not the whole text."
+find = '''            k = sizeof x->text - 1 - x->n;
+            x->cut = true;'''
+replace = '''            k = sizeof x->text - 1 - x->n;'''
+
+[[mutant]]
+id = "dv-50"
+name = "the end does not write a box's text still joining"
+test = "devices"
+why = "A text whose last record the ring refused waits; the end must write it, or the refusal or pin is lost."
+find = '''        if (p->roles[i].dev && pl_dev_text_end(p, &p->roles[i]) < 0) return -1;'''
+replace = ''''''
+
+[[mutant]]
+id = "dv-51"
+name = "session.json has no pin"
+test = "devices"
+why = "The pin is the identity every later open must match: which board the session used."
+find = '''    yjs_set(a, o, "pin", yjs_new_stringz(a, st.pin));'''
+replace = ''''''
+
+[[mutant]]
+id = "dv-52"
+name = "session.json's port_key is the OS name"
+test = "devices"
+why = "The OS name changes with a replug; the key names the board by vid, pid, serial number and location."
+find = '''    yjs_set(a, o, "port_key", yjs_new_stringz(a, st.port_key));'''
+replace = '''    yjs_set(a, o, "port_key", yjs_new_stringz(a, st.found));'''
+
+[[mutant]]
+id = "dv-53"
+name = "a box's record goes to any box role"
+test = "devices"
+why = "Records join their role by the instance's index (aux): two boxes' texts would mix."
+find = '''        if (p->roles[i].dev && p->roles[i].device == device) return &p->roles[i];'''
+replace = '''        if (p->roles[i].dev) return &p->roles[i];'''
+
+[[mutant]]
+id = "dv-54"
+name = "a box's row has trial 0"
+test = "devices"
+why = "A row before the first trial's onset belongs to no trial: its trial_index is empty, as the tracker's rows."
+find = '''        x->trial = pl_xdev_trial_at(p, e->t_ns);'''
+replace = '''        x->trial = 0;'''
+
+[[mutant]]
+id = "dv-55"
+env = { YPL_REAL_CASES = "oddball" }
+name = "no side buffer for a session with a box"
+test = "real"
+why = "A device_text row waits in the writer's side buffer; oddball has no trace or eye role to make it, so its first row would stop the session."
+find = '''        if (!p->roles[i].dev || p->checking || p->wq_rows || !p->writer_open) continue;'''
+replace = '''        continue;'''
+
+# dv-56 to dv-63: the review of 9e3636be: a ring loss, STATE and GAP, and
+# session.json's escapes (devices_test.c box_cases(); seam_cases() in this
+# build)
+
+[[mutant]]
+id = "dv-60"
+name = "STATE and GAP do not end a box's text"
+test = "devices"
+why = "The reader writes them between texts: a text that waits at one lost its end."
+find = '''    if (e->kind == YDEV_REC_STATE || e->kind == YDEV_REC_GAP) {'''
+replace = '''    if (0) {'''
+
+[[mutant]]
+id = "dv-61"
+name = "an OUT record ends a box's text"
+test = "devices"
+why = "OUT records come from the frame thread and the trailing-edge worker, between the reader's records."
+find = '''    if (e->kind == YDEV_REC_STATE || e->kind == YDEV_REC_GAP) {'''
+replace = '''    if (e->kind == YDEV_REC_STATE || e->kind == YDEV_REC_GAP || e->kind == YDEV_REC_OUT) {'''
+
+[[mutant]]
+id = "dv-62"
+name = "session.json's device strings are not escaped"
+test = "devices"
+why = "A serial number is the USB descriptor's bytes; ysp/json.h refuses invalid UTF-8, and the field would be missing."
+find = '''    pl_dev_escape(buf, sizeof buf, s);'''
+replace = '''    snprintf(buf, sizeof buf, "%s", s);'''
+
+[[mutant]]
+id = "dv-63"
+name = "'%' is not escaped"
+test = "devices"
+why = "Without it an escaped byte and the same text in the serial number read the same."
+find = '''        if (c == '%' || c < 0x20 || c > 0x7E) {'''
+replace = '''        if (c < 0x20 || c > 0x7E) {'''
+
+# The review of 559aaa51: box texts join by ysp/device.h 0.9.0's numbers
+# (dv-56 to dv-59, the LOSS-place rule, are gone with it)
+
+[[mutant]]
+id = "dv-64"
+name = "a box text's number is not compared"
+test = "devices"
+why = "A text whose end the ring refused would join the next text of the word: \"key <full>\" then \"key xyz\" read as one key."
+find = '''    if (x->n && x->no == no && x->what == w + 1 && memcmp(x->text, t, w) == 0) {'''
+replace = '''    if (x->n && x->what == w + 1 && memcmp(x->text, t, w) == 0) {'''
+
+[[mutant]]
+id = "dv-65"
+name = "a skipped index does not mark the text"
+test = "devices"
+why = "A middle record refused by a full ring: the row reads as whole (the stalled ticket's key, the late count's key)."
+find = '''        if (idx != ((x->piece + 1u) & 0xFFu)) x->lossy = true;   /* a record between is missing */'''
+replace = ''''''
+
+[[mutant]]
+id = "dv-66"
+name = "a text that starts past index 0 is not marked"
+test = "devices"
+why = "Its first record is missing: \"key def\" alone names no device."
+find = '''        x->lossy = idx != 0;   /* its first record is missing */'''
+replace = '''        x->lossy = false;'''
+
+[[mutant]]
+id = "dv-67"
+name = "a text whose end never came is not marked"
+test = "devices"
+why = "device.h ends each text with a short record; a text written at another text, a STATE, a GAP or the end lost it."
+find = '''    if (r->dev_text.n) r->dev_text.lossy = true;'''
+replace = ''''''
+
+[[mutant]]
+id = "dv-68"
+name = "a box record's room is v0.8.0's"
+test = "devices"
+why = "ysp/device.h 0.9.0 keeps two bytes for the numbers: a full record of 33 characters for \"key\" would end its text."
+find = '''    room = (size_t)CAP - 4 - w;'''
+replace = '''    room = (size_t)CAP - 2 - w;'''
+
+[[mutant]]
+id = "dv-69"
+name = "the last index is not kept"
+test = "devices"
+why = "The third record of a text would read as a skip: a whole 300-character key marked as missing a record."
+find = '''    x->piece = (uint8_t)idx;'''
+replace = '''    x->piece = 0;'''
+
+[[mutant]]
+id = "dv-70"
+name = "the end's flush does not mark a text still joining"
+test = "devices"
+why = "At the session's end a box text without its short end record misses it."
+find = '''        if (p->roles[i].dev && pl_dev_text_end(p, &p->roles[i]) < 0) return -1;'''
+replace = '''        if (p->roles[i].dev && pl_dev_text_out(p, &p->roles[i]) < 0) return -1;'''
+
+# The review of d64f4df3: a text lost whole, from the skipped number
+
+[[mutant]]
+id = "dv-71"
+name = "a skipped text number is not counted"
+test = "devices"
+why = "A one-record text (role, port, pin, a short refusal) lost whole left no trace; devices_end's texts_lost counts it."
+find = '''            x->texts_lost += skipped;'''
+replace = ''''''
+
+[[mutant]]
+id = "dv-72"
+name = "the text after a skipped number is not flagged"
+test = "devices"
+why = "flags 4 puts the loss next to the rows it is among."
+find = '''            x->after_gap = skipped > 0;'''
+replace = '''            x->after_gap = false;'''
+
+[[mutant]]
+id = "dv-73"
+name = "the rest of a text that STATE ended reads as a new number"
+test = "devices"
+why = "Its number is the one before the expected: 255 texts lost would be counted, and the rest flagged 4."
+find = '''        if (!(x->seen && no == ((want - 1u) & 0xFFu))) {'''
+replace = '''        if (1) {'''
+
+[[mutant]]
+id = "dv-74"
+name = "devices_end has no box role"
+test = "devices"
+why = "texts_lost is the only trace of a box text lost whole."
+find = '''        if (r->dev) {
+            /* a box: its texts whose records all went (0.23.0) */'''
+replace = '''        if (0) {
+            /* a box: its texts whose records all went (0.23.0) */'''

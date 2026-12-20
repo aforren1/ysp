@@ -458,6 +458,14 @@ static void Gfx_dealloc(PyObject* self) {
     GfxObject* o = GF_OF(self);
     PyTypeObject* tp = Py_TYPE(self);
     freefunc fr = (freefunc)PyType_GetSlot(tp, Py_tp_free);
+    /* another thread's call on the screen may be using the gfx without the
+     * GIL: the screen frees it when that call ends (vs_park), with the
+     * screen's reference; out of memory, both leak */
+    if (o->g && o->screen && SC_OF(o->screen)->busy) {
+        if (vs_park_add(SC_OF(o->screen), 0, o->g, &o->screen, 1)) o->screen = NULL;   /* the node's now */
+        else Py_INCREF(o->screen);
+        o->g = NULL;
+    }
     /* freed off the screen's thread (macOS): its GL objects stay until the
      * process ends, as the screen does (Screen_dealloc) */
     if (o->g && !(o->screen && yv_screen_thread_refusal(SC_OF(o->screen)->v))) {
@@ -518,7 +526,7 @@ static int Gfx_init(PyObject* self, PyObject* args, PyObject* kw) {
     Py_BEGIN_ALLOW_THREADS
     ok = yv_gfx_open(g, so->v);
     Py_END_ALLOW_THREADS
-    so->busy = 0;
+    sc_idle(so);
     if (!ok) {
         PyErr_SetString(VsError, ygfx_error(&g->g));
         if (so->v->gstart == g) so->v->gstart = NULL;

@@ -1,6 +1,11 @@
 # The player
 
-Status: v0.22.0, 2026-12-18 (0.22.0: the rig profile's `monitor` names
+Status: v0.23.0, 2026-12-20 (0.23.0: `session.json` names the physical
+device of each box role (its port key, serial number, location and pin),
+and the box's text records (role, port, key, ident, pin, refusals) are
+`device_text` rows of `events.csv`, see
+[Which device a role used](#which-device-a-role-used-0230);
+0.22.0: the rig profile's `monitor` names
 the display the session opens on, and its `audio.device` the sound
 device; `session.json` names the display and the sound device used, see
 [The display and the sound device](#the-display-and-the-sound-device-0220);
@@ -266,7 +271,7 @@ data set. Before 0.20.0 it kept the MARK records only, as `out` rows.
 | FILE | `events.csv`, `kind` `eye_file` | `code` the result, `control` the operation, `value` the bytes, `text` `open`, `close` or `receive` |
 | DATA_GAP | `events.csv`, `kind` `eye_data_gap` | `ticks` the tracker's time of the gap flag, in ns |
 | DROP | `events.csv`, `kind` `eye_drop` | `value` the samples that the tracker's ring refused, in all |
-| TEXT | `events.csv`, `kind` `eye_text` | `text` the record's subject and its text, for example `cmd sample_rate = 1000` or `reply ok sample_rate = 1000`. eye.h cuts a long text into pieces of 34 characters at most. The player joins the pieces into one row. A text longer than 295 bytes is cut, and its row has `flags` 1. The `mark` texts are not written: the `out` row has the code, and the tracker's file has the text |
+| TEXT | `events.csv`, `kind` `eye_text` | `text` the record's subject and its text, for example `cmd sample_rate = 1000` or `reply ok sample_rate = 1000`. eye.h cuts a long text into pieces of 34 characters at most. The player joins the pieces into one row. A text longer than 295 bytes is cut, and its row has `flags` 1. eye.h's pieces do not say which piece they are, so after a ring loss (`device_ring_lost` above 0) an `eye_text` row can miss a piece with `flags` 0 (the box texts' `flags` 2 needs ysp/device.h 0.9.0's numbers; eye.h has no such numbers yet). The `mark` texts are not written: the `out` row has the code, and the tracker's file has the text |
 | CLOCKS | `streams/<role>_clocks.csv`, once a second | `t_s`, `bracket_minus_sdk_s`, `bracket_width_s`, `sdk_spread_s`, `latency_s` (the newest sample's arrival minus its time), `bracket_pairs`, `probes_unanswered` |
 | MARK | `events.csv`, `kind` `out` (0.16.0) | See [Reference: data](#reference-data) |
 | CAL, CAL_TARGET, CAM | Not written | The player starts no calibration and feeds no camera |
@@ -671,16 +676,17 @@ differ:
 | `events.csv` `onset`, `offset` and `set` rows | The timeline's landing: `t_s` the planned onset of the landing frame, `residual_s` the landing's residual. Not the flip record: the measured onset of a stimulus is its `<name>_onset_s` in `trials.csv`, and `rt_s` counts from that (`onset_src` 1). Under GLX_OML the flip record's onset is a whole microsecond and the landing is the vsync model's, so the two differ by about 1 us on the Linux desktop (`real_test.py devices_resp`: -0.84 to +1.16 us) | The same rows |
 | `events.csv` `out` rows | From the device's own record of each write (`YDEV_REC_OUT`): `t_s` the write's start, `end_s` its end, `deadline_s` the flip's onset (a code at a flip: its vblank plus the display's onset offset, 0.20.0), or the press (a response's code), `flags` the `YDEV_OUT_*` bits. One row a code: a pulse's trailing edge is in the device's log only. A VPixx device's row (0.16.0): `t_s` and `end_s` the device's time of the edge (its marker, mapped to ysp_rt; at the sync for a code at a flip, so `t_s` minus `deadline_s` is about minus the display's onset offset), `ticks` the device's ns, `flags` with 0x2000 (`PL_OUT_MARKED`); a row whose marker did not come within 0.1 s (`PL_MARK_WAIT_NS`; ysp/dpx.h's `marks_lost`) keeps the write's times and has no 0x2000. An eye tracker's row (0.16.0): from its mark's record, `t_s` the send's start, `end_s` its end, `flags` 0x20 for a code at a flip and 0x8 for a send the library refused | The deadline as the write's time, flags 1 for a response's code |
 | `events.csv` rows with `kind` `eye_state`, `eye_gap`, `eye_ident`, `eye_record`, `eye_command`, `eye_file`, `eye_data_gap`, `eye_drop`, `eye_text` (0.20.0) | An eye tracker's log ([The tracker's log](#the-trackers-log-0200)) | None |
+| `events.csv` rows with `kind` `device_text` (0.23.0) | A box role's text records (ysp/device.h): `role`, `port`, `key`, `ident`, `pin`, `refused` and `xid mode`, each joined into one row; `flags` 1 a cut text, 2 a text with a record missing ([Which device a role used](#which-device-a-role-used-0230)) | None |
 | `streams/<role>_clocks.csv` (0.20.0) | A role that lists an eye family: the tracker's CLOCKS records, once a second ([The tracker's log](#the-trackers-log-0200)) | The same header, no rows |
 | `events.csv` `box` and `eye` rows (0.16.0) | An eye tracker's events (`eye`) and a VPixx device's DIN changes (`box`), with the role, from the time the device opens to its close; `trial_index` the trial whose first onset the event is at or after, else empty. A box's events other than the response are not written | None |
 | `streams/<role>.csv` (0.16.0) | A role that lists an eye family: every sample, `t_s` (ysp_rt), `dev_s` (the tracker's clock), `x_left`, `y_left`, `x_right`, `y_right` (the role's units), `pupil_left`, `pupil_right`, `q_left`, `q_right`, `ppd_x`, `ppd_y`, `seq`, `flags` and `unc_us` (ysp/eye.h's `yeye_sample`); empty cells for an eye with no data | The same header, no rows |
-| `session.json` `devices_end` (0.16.0) | One object per open eye tracker or VPixx device: `state`, `opens`, `events`; an eye tracker's `rate_hz`, `samples`, `rows` (in the stream), `dropped`, `link_gaps`, `marks`, `marks_failed`, `record_restarts`, `commands_failed` (0.20.0), and for EyeLink `eyelink_mode` (0.20.0); a VPixx device's `outs`, `outs_failed`, `marks_lost`. An EyeLink role with a file (0.18.0): `edf`, with `host_file` (the name on the Host PC), `complete` (`false` when a lost link closed the file), and `file` (`<role>.edf`), `bytes`, `sha256` after a copy, or `error` after a failed copy. Also written by an early end (an error) with a tracker open (0.21.0; before, only an early end that copied a file) | Not written |
+| `session.json` `devices_end` (0.16.0) | One object per box role (0.23.0: `role`, `texts_lost`, see [Which device a role used](#which-device-a-role-used-0230)) and per open eye tracker or VPixx device: `state`, `opens`, `events`; an eye tracker's `rate_hz`, `samples`, `rows` (in the stream), `dropped`, `link_gaps`, `marks`, `marks_failed`, `record_restarts`, `commands_failed` (0.20.0), and for EyeLink `eyelink_mode` (0.20.0); a VPixx device's `outs`, `outs_failed`, `marks_lost`. An EyeLink role with a file (0.18.0): `edf`, with `host_file` (the name on the Host PC), `complete` (`false` when a lost link closed the file), and `file` (`<role>.edf`), `bytes`, `sha256` after a copy, or `error` after a failed copy. Also written by an early end (an error) with a tracker open (0.21.0; before, only an early end that copied a file), and with no tracker open but a box or VPixx device (0.23.0); an early end after the normal end wrote it keeps it | Not written |
 | `<role>.edf` (0.18.0) | An EyeLink role's data file, copied from the Host PC at the end (How-to: use an eye tracker or a VPixx device, "The tracker's file"). None when the rig profile has `"edf": false` or the copy failed | None |
 | `<role>_lag_max_s` | The largest write start minus deadline of the trial's codes (a VPixx role's: the edge's device time minus deadline): exactly the largest `t_s` minus `deadline_s` of its `out` rows in `events.csv` | 0 |
 | `<role>_n` | The codes the trial asked for, its rule's fires included | The codes asked for |
 | `<role>_failed` | The codes whose write failed, and the codes whose device record never came (a trigger whose flip was not shown, a full ring) | The codes the screen refused |
 | When the row is written | When its last frame's flip record and every one of its codes' device records are in, on every output channel, or 0.5 s (`PL_OUT_WAIT_NS`, 30 frames at 60 Hz) after its last frame, with the codes still owed counted in `_failed`. A record that comes after that has `flags` 0x4000 (`PL_OUT_AFTER_ROW`) in `events.csv`: its row counted it failed. At the session's end the player shows 133 ms more frames (`PL_END_DRAIN_NS`, 8 at 60 Hz), and up to 0.5 s plus 33 ms (`PL_RECORD_LAG_NS`: the record that passes a row's bound comes up to 2 frames at 60 Hz after its flip; 32 frames at 60 Hz) while a row still waits for a code's record. Each time is a whole number of frames of the display, rounded up | When its last frame's flip record is in; 133 ms of frames at the end |
-| `session.json` `devices` | `bound` (a family, `keyboard` or `none`), `key`, `port`, `ident`, `tier` (every bound role; an output's is 0, UNKNOWN), `min_tier` and `below_tier` where they apply, and `rule` (the output a device role's rule writes to). An eye tracker (0.16.0): `backend`, `lib`, `lib_path`, `rate_hz` (when known at the open), `units`, `pupil_unit`, `scene_w` and `scene_h` (scene units), `stream`; an EyeLink role (0.18.0): `edf_host_file`, or `edf_off` `true` when the rig profile turns the file off. A VPixx device: `video_period_s`, `pulse_s` | `bound` only (`sim` or the rig's family) |
+| `session.json` `devices` | `bound` (a family, `keyboard` or `none`), `key`, `port`, `ident`, `port_key`, `serial_number`, `location` and `pin` (a box role, 0.23.0: [Which device a role used](#which-device-a-role-used-0230)), `tier` (every bound role; an output's is 0, UNKNOWN), `min_tier` and `below_tier` where they apply, and `rule` (the output a device role's rule writes to). An eye tracker (0.16.0): `backend`, `lib`, `lib_path`, `rate_hz` (when known at the open), `units`, `pupil_unit`, `scene_w` and `scene_h` (scene units), `stream`; an EyeLink role (0.18.0): `edf_host_file`, or `edf_off` `true` when the rig profile turns the file off. A VPixx device: `video_period_s`, `pulse_s` | `bound` only (`sim` or the rig's family) |
 | `session.json` `display_onset_offset_s`, `display_onset_offset_check` (0.20.0) | `display_onset_offset_s` the rig profile's `display.onset_offset_s`, 0 without a profile or without its `display`. `display_onset_offset_check` the check of the photodiode run behind it (`none`, `ok`, `missing`, `changed`, `differs` or `not run`: ysp/rigfile.h's `yrig_check_name()`), when the profile has a `display`. See "The display's onset offset" below | The same fields when `--rig` names a profile; none without one |
 | `session.json` `device_ring_lost` (0.20.0) | The device records that the player's ring refused, from all devices. 0 tells you that every record reached its row | Not written |
 | `session.json` `display` (0.22.0) | The display the window is on: `name`, `bounds` (`[x, y, w, h]`, desktop pixels), `primary`, `x_display` (X11: the X display and screen, `":0.1"`), and `from_rig` (`true` when the rig profile's `monitor` chose it) | Not written |
@@ -723,6 +729,109 @@ run with `DISPLAY` set, its `x_display` that one;
 `audio.device` `:0,0` with a sound pack, and `session.json`
 `audio_device` with its id. Not tested: a sound device's name part in
 the profile, and a profile on Windows or macOS.
+
+### Which device a role used (0.23.0)
+
+A rig profile's key can match more than one board (`serial:16C0:0483::`
+matches every Teensy), and the OS name of a port (`/dev/ttyACM0`,
+`COM5`) can change after a replug. Before 0.23.0 `session.json` gave
+only the key and the OS name, so the data did not say which board ran.
+ysp/device.h 0.8.0 names the port that opened and pins the board at the
+first RUNNING (docs/device.md, "Which port"), and 0.9.0 numbers each
+text's records. The player writes both, and joins the records by their
+numbers.
+
+| Item | Contents |
+|---|---|
+| `session.json` `devices`, a box role | `port` (the OS name), `ident` (what the device said it is), `port_key` (the port's full key, `ydev_port_key()`), `serial_number`, `location` (the USB bus position) and `pin` (the identity that every later open must match: `serial:<vid>:<pid>:<serial>:` when that serial number names one listed port, else the full key). Each is `""` when the port has no USB identity: a port opened by its `port:` name that the OS does not list (a pseudo-terminal), or a parallel port. In `port`, `ident`, `serial_number` and `location`, a `%`, a control byte and a byte above 0x7E are written as `%XX`, as the key writes them: a serial number is the USB descriptor's bytes, and JSON takes only UTF-8. So the fields are always there, and `port` agrees with `port_key`. Before 0.23.0, `port` and `ident` were written as they are; a byte that is not UTF-8 then dropped the field. The `device_text` rows keep the device's bytes as they are: a `port` row with a byte above 0x7E differs from the `port` field |
+| `events.csv` `device_text` | One row a text record: `role` the role, `t_s` the time of the text's first record, `trial_index` the trial whose first onset it is at or after (else empty), `text` the record's word and its text, for example `key serial:16C0:0483:12345:1-1.4:1.0` or `refused the key matches 2 listed ports, ...`. `flags` is a sum: 1 (`PL_DEV_TEXT_CUT`), the text was longer than 295 bytes and is cut; 2 (`PL_DEV_TEXT_LOSS`), a record of the text is missing: its first, a middle one or its end; 4 (`PL_DEV_TEXT_BEFORE`), one or more whole texts of the role before this one are missing, and this text is whole unless 2 is set too (see "A ring loss" below) |
+| `session.json` `devices_end`, a box role | `role` and `texts_lost`: the role's texts whose records were all lost, from the skipped text numbers. Texts lost after the role's last text are not counted |
+
+Example `session.json` row (an illustration: a TriggerBox with a USB
+serial number; the values are not from a run):
+
+```json
+{"bound": "triggerbox", "direction": "out", "ident": "",
+ "key": "serial:16C0:0483::", "location": "1-1.4:1.0",
+ "pin": "serial:16C0:0483:12345:", "port": "/dev/ttyACM0",
+ "port_key": "serial:16C0:0483:12345:1-1.4:1.0", "role": "trig",
+ "serial_number": "12345", "tier": 0}
+```
+
+The `events.csv` rows of the same role, before the first trial (the
+columns between `role` and `flags` are empty, shown as `...`; times
+illustrative):
+
+```csv
+t_s,trial_index,kind,role,...,flags,ticks,text
+12.500100000,,device_text,trig,...,0,,role trig
+12.500900000,,device_text,trig,...,0,,port /dev/ttyACM0
+12.500910000,,device_text,trig,...,0,,key serial:16C0:0483:12345:1-1.4:1.0
+12.500920000,,device_text,trig,...,0,,pin serial:16C0:0483:12345:
+```
+
+A TriggerBox on a pseudo-terminal (`real_test.py oddball`, key
+`port:/dev/pts/5`) has `role trig` and `port /dev/pts/5` rows only, and
+`port_key`, `serial_number`, `location` and `pin` are `""`.
+
+Decisions:
+
+| Choice | Decided | Why |
+|---|---|---|
+| When `session.json` gets the identity | At the start, in `devices` | The player waits until each box is RUNNING before the data set opens, so the pin is set. The pin does not change in a session: a reconnect takes only a port that matches it. A session that crashes still names its board, as `edf_host_file` does for the tracker's file. `devices_end` has the counts at the end: a box's `texts_lost`, the trackers' and VPixx devices' counts |
+| A reconnect | Its `port` and `key` rows in `events.csv` | A board with a serial number can come back in another USB socket: its location and OS name change, its pin does not. The rows give each open's port and key with their time |
+| Where the text records go | `events.csv`, kind `device_text` | As the tracker's TEXT records (`eye_text`): one row a text, in the drain's order, with the role and the time. A text is a few rows in a session (one set an open, one `refused` row a change of reason), so a file per role, as `streams/<role>_clocks.csv`, would add a file for few rows. The clocks stream is a table of numbers once a second, which a CSV of its own fits |
+| Joining | One row a text | device.h 0.9.0 cuts a text into records of 36 minus the word's length characters (33 for `key` and `pin`, 29 for `refused`, 28 for `xid mode`) and ends it with a shorter record, empty when the text fills its last record. Each record has the text's number (its instance's count of texts, modulo 256) and its index in the text. A record joins the text that is joining only with the same word, the same number and the next index. A key can have 300 characters. The row's time is the first record's: each record of a box has its own time |
+| `mark` texts | Not written | No player call gives `ydev_out_mark()` a text. A mark's records come from the caller's thread, between the reader's records, so they do not end a text that is joining |
+| The other records (STATE, GAP, GARBAGE) | Not written. A STATE or GAP record of the role ends a text that is joining | Not in this version. The refusals say why a role does not run again; the state changes and the loss's gap are in the device's own log only. The reader thread writes STATE and GAP between texts, never inside one. OUT and `mark` records come from other threads (the frame thread, the trailing-edge worker), so they can come between a text's records and do not end it |
+| A ring loss | `flags` 2 on each text with a record missing, from the records' numbers. A text with all its records has `flags` 0 | A text gets `flags` 2 when its first record has an index above 0, when an index is skipped, or when its end does not come before another text of the role, its STATE or GAP record, or the session's end. Where the LOSS record falls in the drain does not say where the gap is: a stalled producer stops the drain while the ring holds later records (ysp/rt.h, "A STALLED PRODUCER STALLS THE DRAIN"), and a refused push adds to the count after it frees its claim, so a drain can give records pushed after the refusal before the LOSS that counts it. The review of 559aaa51 found that 0.23.0's first rule, from the LOSS's place, failed both ways; the numbers do not depend on it. A text whose records are all lost has no row, but the numbers of an instance's texts are consecutive from 0: a skipped number adds to the role's `texts_lost` in `devices_end`, and the next text gets `flags` 4 (not 2, which says the text itself misses a record). A text lost after the role's last text is not seen; `device_ring_lost` above 0 says that a loss happened. Numbers repeat after 256 texts: 256 texts lost in a row count as none, and a text whose end is lost and the 256th text after it, of the same word, starting at index 1, would join. One open writes 3 to 5 texts, so that is every record of 50 or more opens |
+| An early end (an error) | The ring's last records of every role that writes to it (boxes and VPixx devices), the texts still joining, `devices_end` and `device_ring_lost` are written | Before, only a session with an open tracker did this (`pl_close_eyes()`). With no tracker, `pl_close()` now drains the ring into `events.csv` while the data set is open, as a normal end does: a VPixx output that waits for its marker is written with the write's times. Before the review of 559aaa51, this drain ran only when the session had a box role. `devices_end` and `device_ring_lost` are written before the drain and again after it: an early end from a failed `events.csv` write fails again in the drain, and they stay. A `devices_end` that the normal end wrote before it closed the trackers is kept: the early end would write the closed trackers' state over it |
+| Texts longer than 295 bytes | Cut, `flags` 1 | The writer's side buffer has slots of `PL_WQ_ROW_BYTES` (296). A key and its word fit unless the key is longer than 291 characters: a 63-byte serial number and a 31-byte location with most bytes escaped |
+
+Tests:
+
+- `test_player_devices` (`box_cases()`): a ysp/device.h instance on a
+  pseudo-terminal through a 68-character link name gives its `role` and
+  `port` rows (the port in three records, the last empty), and its
+  `session.json` fields empty. Made records of a second role give a key
+  in two records, a pin and refusals that fill their records, a mark, an
+  OUT record and another role's text between a key's records, STATE and
+  GAP records that end a key, a 300-character key cut with `flags` 1,
+  texts whose last record is missing, a record of the next number after
+  a full record, and a skipped index. A 16-record ring: a stalled ticket
+  (claimed, written after a drain) that stops the drain after a key's
+  first record while the ring refuses its third; the key joins its
+  second record from the later drain, `flags` 2, and the 14 texts around
+  it have `flags` 0. A refused push counted after the drain that gave
+  the records pushed after it: the key still has `flags` 2. Each row and
+  its `flags`. A text lost whole (its number skipped): the next text
+  has `flags` 4, and `devices_end` gives `texts_lost` 1. `session.json`
+  strings with a byte above 0x7E, a control byte and `%`.
+- `test_player_devices` (`close_cases()`): `pl_close()`'s early end with
+  `events.csv` failing (its table closed under the data set): the drain
+  fails, and `devices_end` and `device_ring_lost` are in `session.json`.
+  After the normal end wrote `devices_end`, the early end keeps it.
+- `test_player_devices_seam` (ctest, Linux only; the same source with the player's
+  sources in one unit, as the mutation runner builds it): ysp/device.h's
+  port listing is the test's (`YDEV__LIST_PORTS`, a test seam, not API).
+  Two pseudo-terminals are listed as USB ports `16C0:0483` with serial
+  numbers 12345 and 67890. A box with key `serial:16C0:0483::` is
+  refused (`the key matches 2 listed ports`), then runs on the first
+  (`port`, `key`, `pin` rows; `session.json` `port_key`
+  `serial:16C0:0483:12345:1-1.4:1.0`, `serial_number`, `location`,
+  `pin` `serial:16C0:0483:12345:`). Its pseudo-terminal hangs up, and
+  only the other board is listed: LOST and refused (`the device that ran
+  first ... is not listed; other ports match the key`). Then
+  `pl_close()`'s early end with no tracker writes the rows and
+  `device_ring_lost`.
+- `real_test.py` `oddball` and `rule`: each box role's `session.json` row
+  and its first `device_text` rows. `box_error`: oddball with an error
+  (`--max-seconds 4`) and no tracker: exit 1, the rows and
+  `device_ring_lost` 0. `dpx_error`: the same with the fake VPixx
+  device as the only device role: its press and `out` rows,
+  `devices_end` and `device_ring_lost` 0.
+
+Not tested: a real USB board.
 
 ### The display's onset offset (0.20.0)
 
@@ -1950,6 +2059,82 @@ frame, F40, F41, 3.11 rule 8 and the trial's end.
 | L2 (low): the lag per state row | A state row's `t_s` minus the `end_s` of the visit before (no column: the coordinator's decision, 2026-11-15); `trials.csv` `exit_lag_max_s` |
 
 ## Results
+
+### The review of d64f4df3: texts lost whole, the early end's session fields (0.23.0, 2026-12-20)
+
+Same machine and conditions as below. No HIGH or MEDIUM. Two LOW fixed:
+a box text lost whole (one record: `role`, `port`, `pin`, a short
+refusal) left no trace, and is now counted per role from the skipped text
+numbers (`devices_end` `texts_lost`, `flags` 4 on the next text); and the
+early end with no tracker wrote `devices_end` and `device_ring_lost` only
+after a drain that a failed `events.csv` write fails again, and wrote
+`devices_end` over the normal end's. Now it writes them before the drain
+and keeps the normal end's `devices_end`.
+
+| Check | Result |
+|---|---|
+| `test_player_devices`, `test_player_devices_seam` (ctest) | Pass. The one-unit build under ASan and UBSan (`setarch -R`), 2 of 2 runs. `close_cases()` (new): the early end with `events.csv` failing, and after the normal end's `devices_end` |
+| `real_test.py`, 8 trials (alloc 6) | `oddball`, `box_error` (now also `devices_end` `trig` `texts_lost` 0), `dpx_error`: 0 failures. `alloc`: 0 heap calls inside `pl_frame()` in each of the four examples |
+| Other checks | `player_test.py` 87 of 87; ctest `test_player_eval`, `test_player_shapes`, `test_player_check`, `test_player_compare`, `test_device` (3731 checks) pass; ysp-device 25 pass, its stub current |
+| Mutants | New: player_devices.toml `dv-71` to `dv-74`, player_lower.toml `pl-47`, `pl-48`: 6 of 6 killed. Moved anchors, run again and killed: `pl-43`, `pl-45`, `pl-46`. Run again on the new test: `dv-44`, `dv-46`, `dv-64` to `dv-70`, `pl-42`, `pl-44`, device.toml `tn-01` to `tn-04`: killed. `--check`: 0 mismatches |
+| Not covered | `pl_run()`'s end setting `devices_end_set` (run.c): a normal end that fails after `devices_end` was not staged; `close_cases()` sets the flag by hand |
+
+### The review of 559aaa51: numbered box texts, the early end of every device role (0.23.0, 2026-12-20)
+
+Same machine and conditions as below. The review found that the LOSS
+rule of 559aaa51 failed both ways. A stalled ticket stops the drain with
+the ring not empty, so a text whose later records came in the next drain
+was written in two rows; a refused push counted after the drain that gave
+later records left a text with a missing record at `flags` 0. Fixed with
+ysp/device.h 0.9.0's text numbers (docs/device.md, "Text numbers"): the
+player joins only a text's consecutive records ("A ring loss"). Also: an
+early end drains the ring for every device role, so a VPixx-only session
+writes its rows, `devices_end` and `device_ring_lost`;
+`test_player_devices_seam` builds on Linux only; `session.json`'s escaped
+`port` and `ident` are noted as a change. `eye_text` has the same gap and
+is not fixed: ysp/eye.h's records carry no numbers.
+
+| Check | Result |
+|---|---|
+| `test_player_devices`, `test_player_devices_seam` (ctest) | Pass. The seam test also under ASan and UBSan (`setarch -R`), 2 of 2 runs. 41 `device_text` rows of made records with their `flags`, among them the stalled ticket's key (`flags` 2, its 3 records in one row), the 14 whole texts around it (`flags` 0) and the late-counted refusal's key (`flags` 2) |
+| `real_test.py`, 8 trials (alloc 6) | `oddball`, `rule`, `box_error`, `dpx_error` (new: 2 trials before the error, 14 press rows, 5 `out` rows, `devices_end`, `device_ring_lost` 0), `devices_resp`: 0 failures. `alloc`: 0 heap calls inside `pl_frame()` in each of the four examples |
+| Other checks | `player_test.py` 87 of 87; ctest `test_player_eval`, `test_player_shapes`, `test_player_check`, `test_player_compare`, `test_device` pass |
+| Mutants | New: player_devices.toml `dv-64` to `dv-70` (the number, the index, the first index, the missing end, the room, the kept index, the end's flush), player_lower.toml `pl-45` and `pl-46` (`dpx_error`: `devices_end`, the drain without a box role): 9 of 9 killed. Run again on the new code and killed: `dv-44`, `dv-46` to `dv-54`, `dv-60` to `dv-63`, `pl-42` to `pl-44` (16). Removed with the LOSS-place rule: `dv-45`, `dv-56` to `dv-59`, `rr-32`, `rr-33`. `--check` on the player lists and device.toml: 0 mismatches |
+| Not covered | The early end's release of a VPixx `out` record that waits for its marker (`p->xdev_ending`): a marker comes 1 ms after the write, so a run seldom ends with one waiting, and no mutant was written for it |
+
+### The review of 9e3636be: ring loss and the listed port (0.23.0, 2026-12-20)
+
+Same machine and conditions as below. The review found one MEDIUM: after
+a ring loss, a box text joined across it, with `flags` 0 (reproduced
+with a 16-record ring: `key AAAA...ABBB`). Fixed as in "Which device a
+role used", "A ring loss". Also: STATE and GAP end a text; an early end
+with no tracker writes the box's rows and `device_ring_lost`;
+`session.json` strings are escaped, so a serial number that is not UTF-8
+no longer drops its field.
+
+| Check | Result |
+|---|---|
+| `test_player_devices`, `test_player_devices_seam` (ctest) | Pass; the seam test also under ASan and UBSan (`setarch -R`), 2 of 2 runs |
+| `real_test.py`, 8 trials (alloc 6) | `oddball`, `rule`, `box_error` (new), `devices_resp`: 0 failures. `alloc`: 0 heap calls inside `pl_frame()` in each of the four examples |
+| Other checks | `player_test.py` 87 of 87; ctest `test_player_eval`, `test_player_check`, `test_player_compare` pass |
+| Mutants | New: player_devices.toml `dv-56` to `dv-63`, player_run.toml `rr-32`, `rr-33`, player_lower.toml `pl-42` to `pl-44`: 13 of 13 killed. Moved anchors, run again and killed: `dv-44`, `dv-45`, `ck-29`, `pl-39`. `--check` on the player lists and device.toml: 0 mismatches |
+
+### Which device a role used (0.23.0, 2026-12-20)
+
+Linux desktop (i5-14500, GCC 12.2, Debian 12, X11 at 1920x1080 60 Hz,
+GLX_OML, SDL 3.4.18). No USB board was opened: the boxes are
+pseudo-terminals, and the USB identity is set by hand in the test.
+Other jobs ran on the machine; no time is claimed from these runs.
+
+| Check | Result |
+|---|---|
+| `test_player_devices` `box_cases()` | Passes, also under ASan and UBSan (`setarch -R`, the player's sources in one program). The real instance's `role resp` and `port <68 characters>` rows; 14 rows of the made records, in order, with the first record's time; `session.json` fields of both roles |
+| `real_test.py oddball`, 8 trials | `trig` row: `port` `/dev/pts/5`, `port_key`, `serial_number`, `location`, `pin` `""`; `device_text` rows `role trig`, `port /dev/pts/5`. 0 failures |
+| `real_test.py rule`, 8 trials | The same for `trig` and for the LINE board `resp` (its third row `ident ysp-line 1 test resp`). 0 failures |
+| `real_test.py alloc`, 6 trials | oddball's `device_text` rows go through `pl_frame()`: 0 heap calls inside it, in each of the four examples |
+| `real_test.py devices_resp`, 8 trials | 0 failures (VPixx and EyeLink roles: no `device_text` rows) |
+| Other checks | `player_test.py` 87 of 87; ctest `test_player_eval`, `test_player_devices`, `test_player_check`, `test_player_compare` 4 of 4. `--sim` has no box (the roles bind no device), so its data is unchanged but for `player_version`; not compared byte for byte |
+| Mutants | player_devices.toml `dv-44` to `dv-55` (`dv-55` on `real_test.py oddball`), player_run.toml `rr-30` and `rr-31` (`oddball`): 14 of 14 killed. `--check`: 0 mismatches. The baseline of player_run.toml's real test failed 1 and 2 checks of keys not answered in two runs while another job ran on the display; `rr-31` was run again and killed by the `session.json` check |
 
 ### A parallel role and the tracker's log after an error (0.21.0, 2026-12-18)
 

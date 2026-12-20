@@ -1,4 +1,4 @@
-/* ysp/device.h - v0.8.0 - public domain single-header device layer
+/* ysp/device.h - v0.9.0 - public domain single-header device layer
  *
  *   A response box, a trigger box or a microcontroller board as a producer
  *   of ysp/input.h events with times on the ysp_rt clock, and as a target
@@ -225,13 +225,21 @@
  *   YDEV_REC_STATE (u32[0] old, u32[1] new state, u32[2] YDEV_WHY_*,
  *   u32[3] the instance's open count), YDEV_REC_GAP (i64[0] the last byte
  *   before the loss, i64[1] running again), YDEV_REC_TEXT ("role ...",
- *   "port ...", "key ...", "ident ...", "pin ...", "refused ..."; since
- *   v0.8.0 a longer text takes more records of one word, each with 38
- *   minus the word's length characters of text, at most 34 ("refused"
- *   31, "ident" 33, the others 34); a full record continues the text and
- *   a shorter one, empty if need be, ends it; before, one record cut the
- *   text at 39 characters. "mark" records follow their YDEV_REC_OUT
- *   record, 34 characters each, and the next OUT record ends them),
+ *   "port ...", "key ...", "ident ...", "pin ...", "refused ...",
+ *   "xid mode ..."; a longer text takes more records of one word, each
+ *   with 36 minus the word's length characters of text ("key" and "pin"
+ *   33, "port" and "role" 32, "ident" 31, "refused" 29, "xid mode" 28);
+ *   a full record continues the text and a shorter one, empty if need
+ *   be, ends it. The string and its NUL are in u.text[0] to [37]; since
+ *   v0.9.0 u.bytes[YDEV_TEXT_NO] is the text's number (the instance's
+ *   count of texts, mod 256, from 0) and u.bytes[YDEV_TEXT_PIECE] the
+ *   record's index in its text, from 0. So a reader joins only a text's
+ *   consecutive records and sees what a full ring refused: a text whose
+ *   first index is above 0, whose index skips or whose short end record
+ *   never comes misses a record, and a skipped text number is a text
+ *   lost whole (a text lost after the last one that came is not seen).
+ *   "mark" records follow their YDEV_REC_OUT record, 34 characters each
+ *   with no number, and the next OUT record ends them),
  *   YDEV_REC_GARBAGE (u64[0] the decoder's total, at most one a second).
  *   Nothing allocates after ydev_open() but the serial transport's open,
  *   whose port listing allocates in ysp/serial.h; the instance holds its
@@ -434,6 +442,14 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.9.0 - TEXT NUMBERS. Each TEXT record's last two bytes are the
+ *          text's number and the record's index in it (YDEV_TEXT_NO,
+ *          YDEV_TEXT_PIECE), so a reader can see a record that a full
+ *          ring refused, and a text lost whole (a skipped number): the
+ *          LOSS record's place in a drain does not say where the gap is.
+ *          A record holds 36 minus the word's length characters of text
+ *          (two fewer than v0.8.0's; "mark" records are unchanged).
+ *          ydev_device grows by text_no (64,776 bytes, GCC 12 x86-64).
  *   v0.8.0 - WHICH PORT. The serial transport lists every port: with more
  *          than 32 it read past its 32-entry list (yser_list_ports()
  *          returns the count). A key that matches more than one listed
@@ -608,9 +624,9 @@
 #define YSP_DEVICE_H_INCLUDED
 
 #define YDEV_VERSION_MAJOR 0
-#define YDEV_VERSION_MINOR 8
+#define YDEV_VERSION_MINOR 9
 #define YDEV_VERSION_PATCH 0
-#define YDEV_VERSION_STRING "0.8.0"
+#define YDEV_VERSION_STRING "0.9.0"
 
 #include "ysp/rt.h"
 #include "ysp/input.h"
@@ -659,6 +675,11 @@ typedef enum ydev_lifecycle {
 #define YDEV_REC_TEXT    3u
 #define YDEV_REC_GARBAGE 4u
 #define YDEV_REC_OUT     5u   /* each output write (OUTPUTS)                */
+
+/* A TEXT record's text number and index in its text (v0.9.0): bytes of
+ * u.bytes, after the string's NUL ("mark" records have none). */
+#define YDEV_TEXT_NO     38
+#define YDEV_TEXT_PIECE  39
 
 /* Results of the output calls and of ydev_wait_running(). */
 #define YDEV_OK           0
@@ -864,6 +885,12 @@ typedef struct ydev_device {
     struct ydev_device* held_next;
     int            ser_note;        /* the failed open's reason goes to the log */
     uint32_t       noted;           /* the hash of the last failed open's reason */
+    uint8_t        text_no;         /* the next TEXT's number (v0.9.0); one
+                                     * thread writes texts at a time: the
+                                     * opener before the reader starts,
+                                     * then the reader thread, or in
+                                     * manual mode the caller of
+                                     * ydev_poll() */
 } ydev_device;
 
 YDEV_API const char* ydev_version(void);
@@ -1726,23 +1753,28 @@ static void ydev__rec(ydev_device* dev, uint16_t kind, const yrt_payload* u) {
     if (dev->d.ring) ydev__rec_at(dev, kind, ydev__now(dev), u);
 }
 
-/* TEXT records "<what> <text>", as many as the text needs (v0.8.0): 38
- * minus the word's length characters of text in each, at most 34
- * ("refused" 31, "ident" 33, "port" and "key" 34), as ysp/net.h sizes
- * its own. A full record continues the text and a shorter one ends it, so a
- * text whose length is a multiple of that gets an empty last record; two
- * texts of one word in a row are not joined. One record cut a key to its
- * first 34 characters, which named another device or none. `what` is one
- * of this file's short literals. */
+/* TEXT records "<what> <text>", as many as the text needs (v0.8.0), 36
+ * minus the word's length characters of text in each ("refused" 29,
+ * "ident" 31, "port" and "role" 32, "key" and "pin" 33). A full record
+ * continues the text and a shorter one ends it, so a text whose length is
+ * a multiple of that gets an empty last record; two texts of one word in a
+ * row are not joined. One record cut a key to its first 34 characters,
+ * which named another device or none. The last two bytes (v0.9.0) number
+ * the text and the record in it: a full ring refuses records, and
+ * without them a reader cannot tell a text with a refused record from a
+ * whole one (the LOSS record's place in a drain does not say where the
+ * gap is: a stalled ticket, docs/device.md). Two bytes were the room
+ * left: every header field of the record is in use. `what` is one of
+ * this file's short literals. */
 static void ydev__text(ydev_device* dev, const char* what, const char* text) {
     enum { CAP = (int)sizeof(((yrt_payload*)0)->text) };
     size_t n, i = 0, w = strlen(what), room, k;
+    unsigned piece = 0;
     if (!dev->d.ring) return;
     if (!text) text = "";
     n = strlen(text);
-    if (w > CAP - 3) w = CAP - 3;
-    room = (size_t)CAP - 2 - w;
-    if (room > 34) room = 34;
+    if (w > CAP - 5) w = CAP - 5;
+    room = (size_t)CAP - 4 - w;   /* the string's NUL at [37] at the latest */
     do {
         yrt_payload u;
         k = n - i < room ? n - i : room;
@@ -1750,9 +1782,12 @@ static void ydev__text(ydev_device* dev, const char* what, const char* text) {
         memcpy(u.text, what, w);
         u.text[w] = ' ';
         memcpy(u.text + w + 1, text + i, k);
+        u.bytes[YDEV_TEXT_NO] = dev->text_no;
+        u.bytes[YDEV_TEXT_PIECE] = (unsigned char)piece++;
         ydev__rec(dev, (uint16_t)YDEV_REC_TEXT, &u);
         i += k;
     } while (k == room);    /* a full record continues: the text ends at a shorter one */
+    dev->text_no++;
 }
 
 static void ydev__set_state(ydev_device* dev, int s, uint32_t why) {

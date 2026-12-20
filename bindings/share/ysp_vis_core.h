@@ -83,10 +83,11 @@
 #endif
 
 /* The distribution's version tracks screen.h's, with a fourth number for a
- * change of the binding alone (docs/bindings.md, ysp-vis). None on
- * screen.h 0.23.0 (a display by name, built on ysp/audio.h 0.10.0, whose
- * shared table refuses another minor: ysp-audio>=0.10,<0.11) nor on 0.22.0
- * (the input bridge's gate). Before, on 0.21.0: .4: built on
+ * change of the binding alone (docs/bindings.md, ysp-vis). On screen.h
+ * 0.23.0: .1: find_display(), Screen.display() and Display.x_display.
+ * 0.23.0 itself: a display by name, not bound; built on ysp/audio.h
+ * 0.10.0, whose shared table refuses another minor (ysp-audio>=0.10,<0.11).
+ * None on 0.22.0 (the input bridge's gate). Before, on 0.21.0: .4: built on
  * ysp/timeline.h 0.9.0, whose shared table refuses another minor (the
  * ysp-timeline range moves to >=0.9,<0.10). .3: the
  * CPython 3.11 floor, buffers read in place (pixels, numbers, a
@@ -97,7 +98,10 @@
  * belongs to one screen.h; a new screen.h drops
  * it, so the build stops here until someone does (the review of
  * 0.19.0.1). */
-#define YV_VERSION YSCR_VERSION_STRING
+#if YSCR_VERSION_MAJOR != 0 || YSCR_VERSION_MINOR != 23 || YSCR_VERSION_PATCH != 0
+#error "ysp-vis: YV_VERSION's .1 is for ysp/screen.h 0.23.0; screen.h moved: drop it (docs/bindings.md, ysp-vis)"
+#endif
+#define YV_VERSION YSCR_VERSION_STRING ".1"
 
 #define YV_RECORDS 4096   /* flip records kept between records() calls */
 #define YV_EVENTS  1024   /* input events kept between poll() calls    */
@@ -333,6 +337,20 @@ typedef struct yv_screen {
                                    * screen does not keep: a gfx opened on
                                    * it takes this size (F12b)            */
 } yv_screen;
+
+/* A pin of an owner's table (ysp_timeline_api.h, ysp_audio_api.h) goes
+ * back through the host: Python's release needs the GIL, and a screen's
+ * close runs under the binding's video lock, where a release that ran
+ * Python could take that lock again. node is storage the host may keep
+ * the pin in until it can give it back (the gfx's or the movie's own, so
+ * nothing is allocated under the lock); NULL where the host must give it
+ * back now. */
+typedef struct yv_pin_node {
+    void (*release)(void*);
+    void* obj;
+    struct yv_pin_node* next;
+} yv_pin_node;
+static void yv_pin_release(void (*release)(void*), void* obj, yv_pin_node* node);
 
 /* ysp_vis_video.h: the movies on a gfx get each flip record (their FRAME
  * records), and close before the gfx does. */

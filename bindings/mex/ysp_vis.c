@@ -79,6 +79,10 @@
 
 static const char* vx_mod = "ysp_vis";   /* the error ids' prefix: the thin MEX called */
 
+/* An error's text: room for find_display's list of every display (8192
+ * bytes), which a shorter buffer cut. */
+#define VX_MSG_CAP 8448
+
 #if defined(__APPLE__)
 /* The call that runs on the main thread now (vx_hop), or NULL. */
 typedef struct vx_hop_call {
@@ -88,7 +92,7 @@ typedef struct vx_hop_call {
     const mxArray** prhs;
     jmp_buf        jb;
     int            failed;
-    char           id[64], msg[1024];
+    char           id[64], msg[VX_MSG_CAP];
     volatile int   state;   /* VX_HOP_*, changed with __atomic CAS */
     dispatch_semaphore_t done;
 } vx_hop_call;
@@ -96,7 +100,7 @@ static vx_hop_call* vx_hop_now;
 #endif
 
 static void vx_err(const char* code, const char* fmt, ...) {
-    char id[64], msg[1024];
+    char id[64], msg[VX_MSG_CAP];
     va_list ap;
     snprintf(id, sizeof id, "%s:%s", vx_mod, code);
     va_start(ap, fmt);
@@ -460,6 +464,79 @@ static mxArray* vx_mode(const yscr_mode* m) {
     mxArray* s = mxCreateStructMatrix(1, 1, 9, vx_mode_f);
     vx_mode_set(s, 0, m);
     return s;
+}
+
+static const char* vx_display_f[] = { "id", "name", "x", "y", "w", "h", "primary", "desktop", "x_display" };
+#define VX_DISPLAY_NF 9
+
+static void vx_display_set(mxArray* s, size_t k, const yscr_display_info* d) {
+    mxSetFieldByNumber(s, k, 0, vx_d(d->id));
+    mxSetFieldByNumber(s, k, 1, mxCreateString(d->name));
+    mxSetFieldByNumber(s, k, 2, vx_d(d->x));
+    mxSetFieldByNumber(s, k, 3, vx_d(d->y));
+    mxSetFieldByNumber(s, k, 4, vx_d(d->w));
+    mxSetFieldByNumber(s, k, 5, vx_d(d->h));
+    mxSetFieldByNumber(s, k, 6, mxCreateLogicalScalar(d->primary));
+    mxSetFieldByNumber(s, k, 7, vx_mode(&d->desktop));
+    mxSetFieldByNumber(s, k, 8, mxCreateString(d->x_display));
+}
+
+/* An int32 pixel position: a whole real number in range. */
+static int32_t vx_i32(const mxArray* a, const char* what) {
+    double x = vx_scalar(a, what);
+    if (!(x >= -2147483648.0 && x <= 2147483647.0) || x != (double)(int64_t)x) vx_err("arg", "%s: a whole number of pixels", what);
+    return (int32_t)x;
+}
+
+/* Refuses a char(0) in a string: the C string would stop there, and a
+ * name cut short could match another display. */
+static void vx_no_nul(const mxArray* a, const char* what) {
+    const mxChar* c = mxIsChar(a) ? mxGetChars(a) : NULL;
+    size_t i, n = mxGetNumberOfElements(a);
+    for (i = 0; c && i < n; i++)
+        if (!c[i]) vx_err("arg", "%s: char(0) is refused", what);
+}
+
+/* A string field of a display row into buf whole: a name cut to fit could
+ * match another display. A missing field is "". */
+static void vx_display_str(const mxArray* s, size_t k, const char* field, char* buf, size_t cap) {
+    const mxArray* f = mxGetField(s, (mwIndex)k, field);
+    char what[64];
+    buf[0] = 0;
+    if (!f || mxIsEmpty(f)) return;
+    if (!mxIsChar(f) || mxGetString(f, buf, (mwSize)cap) != 0)
+        vx_err("arg", "find_display: a display's %s is a string of at most %d characters", field, (int)cap - 1);
+    snprintf(what, sizeof what, "find_display: a display's %s", field);
+    vx_no_nul(f, what);
+}
+
+/* A row of ysp_screen('displays') (or a struct with name, x, y, w, h and
+ * optionally id, primary, x_display) in the header's struct: the fields the
+ * rule matches and the message lists. */
+static void vx_display_in(const mxArray* s, size_t k, yscr_display_info* d) {
+    static const char* need[] = { "x", "y", "w", "h" };
+    int32_t* to[4];
+    const mxArray* f;
+    int j;
+    memset(d, 0, sizeof *d);
+    to[0] = &d->x;
+    to[1] = &d->y;
+    to[2] = &d->w;
+    to[3] = &d->h;
+    vx_display_str(s, k, "name", d->name, sizeof d->name);
+    for (j = 0; j < 4; j++) {
+        if (!(f = mxGetField(s, (mwIndex)k, need[j])))
+            vx_err("arg", "find_display: a display has no %s (ysp_screen('displays') gives the rows)", need[j]);
+        *to[j] = vx_i32(f, need[j]);
+    }
+    if ((f = mxGetField(s, (mwIndex)k, "id")) && !mxIsEmpty(f)) {
+        double id = vx_scalar(f, "id");
+        if (!(id >= 0 && id <= 4294967295.0) || id != floor(id))
+            vx_err("arg", "find_display: a display's id is a whole number, 0 to 2^32-1");
+        d->id = (uint32_t)id;
+    }
+    if ((f = mxGetField(s, (mwIndex)k, "primary")) && !mxIsEmpty(f)) d->primary = vx_bool(f, "primary");
+    vx_display_str(s, k, "x_display", d->x_display, sizeof d->x_display);
 }
 
 /* ---- open options ------------------------------------------------------------ */
@@ -827,24 +904,90 @@ static void vx_screen_cmd(const char* cmd, int nlhs, mxArray* plhs[], int nrhs, 
         if (!(x == x)) vx_err("arg", "set_patch: 0..1, not NaN");
         yscr_set_patch(&vx_scr(prhs[1])->s, (float)x);
     } else if (!strcmp(cmd, "displays")) {
-        static const char* f[] = { "id", "name", "x", "y", "w", "h", "primary", "desktop" };
         yscr_display_info d[16];
         int n = yscr_displays(d, 16), i;
         mxArray* s;
         if (n < 0) vx_err(vx_code(n), "%s", yscr_strerror(n));
         if (n > 16) n = 16;
-        s = mxCreateStructMatrix(1, (size_t)n, 8, f);
-        for (i = 0; i < n; i++) {
-            mxSetFieldByNumber(s, i, 0, vx_d(d[i].id));
-            mxSetFieldByNumber(s, i, 1, mxCreateString(d[i].name));
-            mxSetFieldByNumber(s, i, 2, vx_d(d[i].x));
-            mxSetFieldByNumber(s, i, 3, vx_d(d[i].y));
-            mxSetFieldByNumber(s, i, 4, vx_d(d[i].w));
-            mxSetFieldByNumber(s, i, 5, vx_d(d[i].h));
-            mxSetFieldByNumber(s, i, 6, mxCreateLogicalScalar(d[i].primary));
-            mxSetFieldByNumber(s, i, 7, vx_mode(&d[i].desktop));
-        }
+        s = mxCreateStructMatrix(1, (size_t)n, VX_DISPLAY_NF, vx_display_f);
+        for (i = 0; i < n; i++) vx_display_set(s, (size_t)i, &d[i]);
         plhs[0] = s;
+    } else if (!strcmp(cmd, "find_display")) {
+        /* d = ysp_screen('find_display', name, bounds [, list]): NAMING A
+         * DISPLAY. '' or [] leaves a field out. With list (rows of
+         * 'displays'), the match is in that list: no SDL call, no X screen
+         * step, and d is the list's own row. A list of [] is no list, as
+         * name and bounds take it; struct([]) is an empty list. */
+        static char err[8192];
+        char* name = NULL;
+        int32_t b[4];
+        int has_b = 0, rc, k;
+        yscr_display_info out;
+        vx_nargs(nrhs, 3, "d = ysp_screen('find_display', name, [x y w h] [, displays])");
+        if (!mxIsEmpty(prhs[1])) {
+            name = pm_string(prhs[1], "find_display: name");
+            vx_no_nul(prhs[1], "find_display: name");
+        }
+        if (!mxIsEmpty(prhs[2])) {
+            const double* bp;
+            if (!mxIsDouble(prhs[2]) || mxIsComplex(prhs[2]) || mxGetNumberOfDimensions(prhs[2]) != 2 ||
+                mxGetM(prhs[2]) != 1 || mxGetN(prhs[2]) != 4)
+                vx_err("arg", "find_display: bounds is [x y w h] (1x4 double) or []");
+            bp = mxGetPr(prhs[2]);
+            for (k = 0; k < 4; k++) {
+                if (!(bp[k] >= -2147483648.0 && bp[k] <= 2147483647.0) || bp[k] != (double)(int64_t)bp[k])
+                    vx_err("arg", "find_display: bounds are whole numbers of pixels");
+                b[k] = (int32_t)bp[k];
+            }
+            has_b = 1;
+        }
+        err[0] = 0;
+        if (nrhs < 4 || (mxIsEmpty(prhs[3]) && !mxIsStruct(prhs[3]))) {
+            rc = yscr_find_display(name, has_b ? b : NULL, &out, err, sizeof err);
+            if (rc < 0) vx_err(vx_code(rc), "%s", err[0] ? err : yscr_strerror(rc));
+            plhs[0] = mxCreateStructMatrix(1, 1, VX_DISPLAY_NF, vx_display_f);
+            vx_display_set(plhs[0], 0, &out);
+        } else {
+            const mxArray* L = prhs[3];
+            size_t n, i;
+            int f, nf;
+            const char** names;
+            yscr_display_info* list;
+            if (!mxIsStruct(L)) vx_err("arg", "find_display: displays is a struct row (ysp_screen('displays')) or []");
+            n = mxGetNumberOfElements(L);
+            if (n > 0x7fffffff) vx_err("arg", "find_display: too many displays");
+            list = (yscr_display_info*)mxCalloc(n ? n : 1, sizeof *list);   /* freed by MATLAB on an error */
+            for (i = 0; i < n; i++) vx_display_in(L, i, &list[i]);
+            rc = yscr_find_display_in(list, (int)n, name, has_b ? b : NULL, &out, err, sizeof err);
+            if (rc < 0) vx_err(vx_code(rc), "%s", err[0] ? err : yscr_strerror(rc));
+            /* *out copies the one row that matched: give the caller's row.
+             * Field by field: a struct copy need not copy the padding. */
+            for (i = 0; i < n; i++) {
+                const yscr_display_info* e = &list[i];
+                if (e->id == out.id && e->x == out.x && e->y == out.y && e->w == out.w && e->h == out.h &&
+                    e->primary == out.primary && !strcmp(e->name, out.name) && !strcmp(e->x_display, out.x_display))
+                    break;
+            }
+            if (i == n) vx_err("error", "find_display: the match is not in the list");
+            nf = mxGetNumberOfFields(L);
+            names = (const char**)mxCalloc((size_t)nf, sizeof *names);
+            for (f = 0; f < nf; f++) names[f] = mxGetFieldNameByNumber(L, f);
+            plhs[0] = mxCreateStructMatrix(1, 1, nf, names);
+            for (f = 0; f < nf; f++) {
+                const mxArray* v = mxGetFieldByNumber(L, (mwIndex)i, f);
+                mxSetFieldByNumber(plhs[0], 0, f, v ? mxDuplicateArray(v) : mxCreateDoubleMatrix(0, 0, mxREAL));
+            }
+            mxFree((void*)names);
+            mxFree(list);
+        }
+    } else if (!strcmp(cmd, "display")) {
+        /* the display the window is on, read after open() made it; a 1 x 0
+         * struct on 'sim' (no window) */
+        yscr_display_info d;
+        vx_nargs(nrhs, 2, "d = ysp_screen('display', h)");
+        yscr_get_display(&vx_scr(prhs[1])->s, &d);
+        plhs[0] = mxCreateStructMatrix(1, d.id ? 1 : 0, VX_DISPLAY_NF, vx_display_f);
+        if (d.id) vx_display_set(plhs[0], 0, &d);
     } else if (!strcmp(cmd, "modes")) {
         yscr_mode* md = (yscr_mode*)mxMalloc(sizeof(yscr_mode) * 256);
         uint32_t disp = nrhs > 1 ? (uint32_t)vx_scalar(prhs[1], "modes: display") : 0;
@@ -1041,7 +1184,7 @@ static int vx_on_main(void (*fn)(void)) {
 static void vx_dispatch(int which, int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
     static const char* mods[] = { "ysp_vis", "ysp_screen", "ysp_gfx", "ysp_video" };
     vx_hop_call* c;
-    char id[64], msg[1024];
+    char id[64], msg[VX_MSG_CAP];   /* the hop's whole message */
     if (pthread_main_np()) { vx_run(which, nlhs, plhs, nrhs, prhs); return; }
     c = (vx_hop_call*)calloc(1, sizeof *c);
     if (!c) mexErrMsgIdAndTxt("ysp_vis:memory", "out of memory");

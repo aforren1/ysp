@@ -35,6 +35,18 @@ if(YSP_BUILD_TESTS)
     target_link_libraries(test_player_devices PRIVATE ysp_player_lib)
     target_include_directories(test_player_devices PRIVATE ${PROJECT_SOURCE_DIR}/tests/adapt)
     add_test(NAME test_player_devices COMMAND test_player_devices)
+    # The same test with the player's sources in its own unit, as the
+    # mutation runner builds it: ysp/device.h's port listing is then the
+    # test's (its seam, YDEV__LIST_PORTS), so a pseudo-terminal can be a
+    # listed USB port with a serial number, for a box's key, pin and
+    # refusals end to end. Linux only: its cases need pseudo-terminals,
+    # and elsewhere it would only repeat test_player_devices
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        ysp_add_program(test_player_devices_seam ${PROJECT_SOURCE_DIR}/tests/player/devices_test.c rig methods devices)
+        target_compile_definitions(test_player_devices_seam PRIVATE PL_DEVICES_MUT)
+        target_include_directories(test_player_devices_seam PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/tests/adapt)
+        add_test(NAME test_player_devices_seam COMMAND test_player_devices_seam)
+    endif()
     # both fakes as one library for real_test.py's devices case (Linux only)
     if(NOT WIN32 AND NOT APPLE)
         add_library(player_fake_devices MODULE ${PROJECT_SOURCE_DIR}/tests/player/fake_devices_lib.c)

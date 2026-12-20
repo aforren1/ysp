@@ -5,7 +5,7 @@
  * profile, never reused.
  *
  *     p = ysp_rigfile('load');                   % the user's profile.json
- *     info = ysp_rigfile('info', p);             % rig, notes, hash, roles, view, ppd, signals
+ *     info = ysp_rigfile('info', p);             % rig, notes, hash, roles, view, ppd, signals, audio, monitor
  *     cellfun(@disp, info.notes);                % what the checks found
  *     h = ysp_device('open', ysp_rigfile('desc', p, 'resp'));
  *     src = ysp_rigfile('source', p, ysp_device('info', h));   % tier 't1' only when checked
@@ -67,10 +67,25 @@
  * ysp_eye 3.0.0's open; role eye keeps restore, the profile's option.
  * 3.1.0 (v0.12.0): info.signals has tracker and eye, the eye adapter's
  * role and eye ('left', 'right', 'both'; '' for a raw mouse); an eye
- * signal's per_count and device are empty. */
-#define RM_BINDING_VERSION "3.1.0"
+ * signal's per_count and device are empty. 3.2.0 (v0.13.0): info.audio
+ * and info.monitor, the sound device and the display the program opens;
+ * 'set_audio', 'clear_audio', 'set_monitor' and 'clear_monitor'. */
+#define RM_BINDING_VERSION "3.2.0"
 
 static void rm_destroy(void* p) { free(p); }
+
+/* A string with no char(0): mxArrayToString stops at the first, so the
+ * profile would keep a name the caller did not give. */
+static char* rm_string(const mxArray* a, const char* what) {
+    const mxChar* c;
+    size_t i, n;
+    if (!mxIsChar(a)) pm_err("arg", "%s must be a string", what);
+    c = mxGetChars(a);
+    n = mxGetNumberOfElements(a);
+    for (i = 0; c && i < n; i++)
+        if (!c[i]) pm_err("arg", "%s: char(0) is refused", what);
+    return mxArrayToString(a);
+}
 
 static void rm_fail(int rc, const char* msg) {
     const char* id = rc != YRIG_OK ? ysp_enum_name(&yrb_err, rc) : NULL;
@@ -284,11 +299,14 @@ static const char* rm_role_fields[] = { "name", "family", "key", "baud", "latche
 #define RM_ROLE_NF ((int)(sizeof rm_role_fields / sizeof rm_role_fields[0]))
 
 static mxArray* rm_info(const yrig_profile* p) {
-    static const char* f[] = { "rig", "written", "dir", "notes", "hash", "ppd", "view", "display", "roles", "signals" };
+    static const char* f[] = { "rig", "written", "dir", "notes", "hash", "ppd", "view", "display", "roles", "signals",
+                               "audio", "monitor" };
     static const char* fs[] = { "name", "adapter", "units", "per_count", "device", "lo", "hi", "late", "tracker", "eye" };
     static const char* fv[] = { "distance_mm", "width_mm", "width_px" };
     static const char* fd[] = { "onset_offset", "latency", "calibration", "calibration_sha256", "calibration_check" };
-    mxArray* s = mxCreateStructMatrix(1, 1, 10, f);
+    static const char* fa[] = { "device" };
+    static const char* fm[] = { "name", "bounds" };
+    mxArray* s = mxCreateStructMatrix(1, 1, 12, f);
     mxArray *notes, *roles, *sigs;
     char hex[65];
     int i;
@@ -359,6 +377,32 @@ static mxArray* rm_info(const yrig_profile* p) {
         mxSetField(sigs, (size_t)i, "late", rm_opt_s(g->late_ns));
     }
     mxSetField(s, 0, "signals", sigs);
+    /* OUTPUTS (v0.13.0): [] when the profile does not say; a monitor's name
+     * '' and bounds [] for the field it leaves out, as 'find_display' takes them */
+    if (p->audio.set) {
+        mxArray* a = mxCreateStructMatrix(1, 1, 1, fa);
+        mxSetField(a, 0, "device", mxCreateString(p->audio.device));
+        mxSetField(s, 0, "audio", a);
+    } else {
+        mxSetField(s, 0, "audio", rm_empty());
+    }
+    if (p->monitor.set) {
+        mxArray* m = mxCreateStructMatrix(1, 1, 2, fm);
+        mxSetField(m, 0, "name", mxCreateString(p->monitor.name));
+        if (p->monitor.has_bounds) {
+            mxArray* b = mxCreateDoubleMatrix(1, 4, mxREAL);
+            mxGetPr(b)[0] = p->monitor.x;
+            mxGetPr(b)[1] = p->monitor.y;
+            mxGetPr(b)[2] = p->monitor.w;
+            mxGetPr(b)[3] = p->monitor.h;
+            mxSetField(m, 0, "bounds", b);
+        } else {
+            mxSetField(m, 0, "bounds", rm_empty());
+        }
+        mxSetField(s, 0, "monitor", m);
+    } else {
+        mxSetField(s, 0, "monitor", rm_empty());
+    }
     return s;
 }
 
@@ -706,6 +750,45 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
         return;
     }
     if (strcmp(cmd, "clear_view") == 0) { memset(&p->view, 0, sizeof p->view); return; }
+    if (strcmp(cmd, "set_audio") == 0) {
+        char* dev;
+        pm_nargs(nrhs, 3, "ysp_rigfile('set_audio', p, device)");
+        dev = rm_string(prhs[2], "set_audio: device");
+        /* "" would clear it in C; 'clear_audio' says so */
+        if (!dev[0]) pm_err("arg", "set_audio: the rig profile: audio.device: must be 1 to 255 bytes ('clear_audio' removes it)");
+        rc = yrig_set_audio(p, dev, err, sizeof err);
+        if (rc != YRIG_OK) rm_fail(rc, err);   /* YRIG_ERR_ARG: a refused value, which changed nothing */
+        return;
+    }
+    if (strcmp(cmd, "clear_audio") == 0) { memset(&p->audio, 0, sizeof p->audio); return; }
+    if (strcmp(cmd, "set_monitor") == 0) {
+        char* name = NULL;
+        int32_t b[4];
+        bool has_b = false;
+        int k;
+        pm_nargs(nrhs, 4, "ysp_rigfile('set_monitor', p, name, [x y w h])");
+        if (!mxIsEmpty(prhs[2])) name = rm_string(prhs[2], "set_monitor: name");
+        if (!mxIsEmpty(prhs[3])) {
+            const double* bp;
+            if (!mxIsDouble(prhs[3]) || mxIsComplex(prhs[3]) || mxGetNumberOfDimensions(prhs[3]) != 2 ||
+                mxGetM(prhs[3]) != 1 || mxGetN(prhs[3]) != 4)
+                pm_err("arg", "set_monitor: bounds is [x y w h] (1x4 double) or []");
+            bp = mxGetPr(prhs[3]);
+            /* the file's range is the reader's; this keeps the value in an int32 first */
+            for (k = 0; k < 4; k++) {
+                if (!(bp[k] >= -2e9 && bp[k] <= 2e9) || bp[k] != floor(bp[k]))
+                    pm_err("arg", "set_monitor: bounds(%d) is not a whole number of pixels in range", k + 1);
+                b[k] = (int32_t)bp[k];
+            }
+            has_b = true;
+        }
+        if ((!name || !name[0]) && !has_b)
+            pm_err("arg", "set_monitor: the rig profile: monitor: needs name, bounds or both ('clear_monitor' removes it)");
+        rc = yrig_set_monitor(p, name, has_b ? b : NULL, err, sizeof err);
+        if (rc != YRIG_OK) rm_fail(rc, err);   /* YRIG_ERR_ARG: a refused value, which changed nothing */
+        return;
+    }
+    if (strcmp(cmd, "clear_monitor") == 0) { memset(&p->monitor, 0, sizeof p->monitor); return; }
     if (strcmp(cmd, "save") == 0) {
         rc = yrig_save(p, nrhs > 2 && !mxIsEmpty(prhs[2]) ? pm_string(prhs[2], "name") : NULL, err, sizeof err);
         if (rc != YRIG_OK) rm_fail(rc, err);

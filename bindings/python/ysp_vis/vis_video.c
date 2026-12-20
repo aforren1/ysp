@@ -20,10 +20,13 @@
  * TIMES: seconds, rounded to the nearest ns; records give the exact ns
  * beside each time.
  *
- * GIL: released in open, close, make_index, SeqWriter.write and finish
- * (file I/O, a decoder's open, the decode thread's join). update() and
- * draw() keep it: yvid_update() never waits. While a call runs without the
- * GIL the Screen is busy, so another thread's call raises BusyError.
+ * GIL: released in open, make_index, SeqWriter.write and finish (file
+ * I/O, a decoder's open). close() and a dealloc keep it, decode thread's
+ * join included, so a screen's close on another thread (which holds it
+ * too) does not close the movie at the same time. update() and draw() keep
+ * it: yvid_update() never waits. While a call runs without the GIL the
+ * Screen is busy, so another thread's call raises BusyError, and a Movie
+ * freed meanwhile is parked until that call ends (vs_park).
  *
  * PATHS: UTF-8, as ysp/video.h (0.6.0) takes them: str and os.PathLike go
  * through PyUnicode_FSConverter (UTF-8 on Windows, PEP 529), bytes as they
@@ -39,14 +42,6 @@ static PyTypeObject* vs_add_seq(PyObject* m, PyStructSequence_Desc* d, const cha
 static PyObject *VvFormatError, *VvNotFoundError, *VvIOError;
 static PyObject *MovieType, *SeqWriterType;
 static PyTypeObject* VRecordType;
-
-/* ysp_vis_video.h: a pin goes back with the GIL held (a screen closes
- * without it, and its movies close inside). */
-static void yv_video_release(void (*release)(void*), void* obj) {
-    PyGILState_STATE st = PyGILState_Ensure();
-    release(obj);
-    PyGILState_Release(st);
-}
 
 static PyObject* vv_exc(int code) {
     switch (code) {
@@ -182,16 +177,11 @@ static PyObject* mv_fail(MovieObject* o, int code, const char* why) {
     return NULL;
 }
 
+/* With the GIL held, so a screen's close (which holds it too) and this
+ * close do not both close the movie and unlink it from its gfx. */
 static void mv_shut(MovieObject* o) {
-    ScreenObject* s = mv_screen(o);
     if (!o->mv) return;
-    if (o->mv->open) {
-        if (s) s->busy = 1;
-        Py_BEGIN_ALLOW_THREADS
-        yv_movie_close_c(o->mv);
-        Py_END_ALLOW_THREADS
-        if (s) s->busy = 0;
-    }
+    if (o->mv->open) yv_movie_close_c(o->mv);
     yv_movie_unpin(o->mv);
 }
 
@@ -199,7 +189,22 @@ static void Movie_dealloc(PyObject* self) {
     MovieObject* o = MV_OF(self);
     PyTypeObject* tp = Py_TYPE(self);
     freefunc fr = (freefunc)PyType_GetSlot(tp, Py_tp_free);
+    ScreenObject* s = mv_screen(o);
     int k;
+    if (o->mv && s && s->busy) {
+        /* a flip on another thread walks the gfx's movies without the GIL:
+         * the screen frees this one when that call ends (vs_park), with
+         * the bytes it reads and its gfx; out of memory, they leak */
+        PyObject* ref[5] = { o->keep[0], o->keep[1], o->keep[2], o->keep[3], o->gfx };
+        if (vs_park_add(s, 1, o->mv, ref, 5)) {
+            for (k = 0; k < 4; k++) o->keep[k] = NULL;
+            o->gfx = NULL;
+        } else {
+            for (k = 0; k < 4; k++) Py_XINCREF(o->keep[k]);
+            Py_XINCREF(o->gfx);
+        }
+        o->mv = NULL;
+    }
     mv_shut(o);
     yv_movie_free(o->mv);
     o->mv = NULL;
@@ -336,7 +341,7 @@ static int Movie_init(PyObject* self, PyObject* args, PyObject* kw) {
     Py_BEGIN_ALLOW_THREADS
     rc = yv_movie_open(o->mv, go->g, &d, records, err, sizeof err);
     Py_END_ALLOW_THREADS
-    so->busy = 0;
+    sc_idle(so);
     if (rc < 0) {
         /* the header's code (ysp/video.h 0.6.0): NotFoundError for a
          * missing file, FormatError for one not in the canonical form */
@@ -588,13 +593,13 @@ static PyObject* Movie_soundtrack(PyObject* self, PyObject* args, PyObject* kw) 
     if (!(au = mv_audio(audio))) { Py_XDECREF(pb); return NULL; }
     if (ringo && ringo != Py_None) {
         int64_t ns;
-        if (vs_obj_s(ringo, "ring", 0, &ns) < 0) { yv_video_release(ysp_audio_api_ptr->head.release, au); Py_XDECREF(pb); return NULL; }
+        if (vs_obj_s(ringo, "ring", 0, &ns) < 0) { yv_pin_release(ysp_audio_api_ptr->head.release, au, NULL); Py_XDECREF(pb); return NULL; }
         yau_get_caps(au, &c);
         sd.ring = (int64_t)((double)ns * 1e-9 * c.rate + 0.5);
     }
     rc = yvid_soundtrack(&o->mv->m, au, &sd);
     Py_XDECREF(pb);
-    if (rc < 0) { yv_video_release(ysp_audio_api_ptr->head.release, au); return mv_fail(o, rc, NULL); }
+    if (rc < 0) { yv_pin_release(ysp_audio_api_ptr->head.release, au, NULL); return mv_fail(o, rc, NULL); }
     o->mv->snd_au = au;
     if (follow && !o->mv->follow_au) {
         if (!(o->mv->follow_au = mv_audio(audio))) return NULL;
@@ -608,7 +613,7 @@ static PyObject* Movie_follow_audio(PyObject* self, PyObject* arg) {
     if (o->mv->follow_au) {
         yau_audio* p = o->mv->follow_au;
         o->mv->follow_au = NULL;
-        yv_video_release(ysp_audio_api_ptr->head.release, p);
+        yv_pin_release(ysp_audio_api_ptr->head.release, p, NULL);
     }
     if (arg != Py_None && !(o->mv->follow_au = mv_audio(arg))) return NULL;
     Py_RETURN_NONE;

@@ -18,7 +18,9 @@ is bindings/python/ysp_<m>, except for a distribution of several modules
   to the template.
 - A template class whose module class is a structseq lists its fields with
   their types; the stub gets a final tuple subclass with one read-only
-  property per field, in the module's order, and __match_args__. A field
+  property per field, in the module's order, and __match_args__. Fields
+  past the tuple's items (n_sequence_fields) are properties only, listed
+  last in the template. A field
   named as a tuple method (index, count) gets "# type: ignore[override]",
   and a NamedTuple's field so named "# type: ignore[assignment]".
 - Each class, function, method and property gets the module's docstring.
@@ -117,16 +119,21 @@ def expand_structseq(node, rt):
         elif not (isinstance(st, ast.Expr) and isinstance(st.value, ast.Constant)):
             raise StubError("%s: a structseq lists only 'field: type'" % node.name)
     names = [f[0] for f in fields]
+    # the tuple's items, then the fields that are attributes only (a field
+    # added in a fourth-number release, so that unpacking keeps working)
     order = list(rt.__match_args__)
-    if names != order or rt.n_fields != len(order):
-        raise StubError("%s: fields %s in the template, %s in the module" % (node.name, names, order))
-    tup = ast.Subscript(ast.Name("tuple"), ast.Tuple([a for _, a in fields]))
+    extra = names[len(order):]
+    if (names[:len(order)] != order or rt.n_fields != len(names) or
+            any(not hasattr(rt, n) or n in TUPLE_NAMES for n in extra)):
+        raise StubError("%s: fields %s in the template, %s in the module (%d fields)" % (
+            node.name, names, order, rt.n_fields))
+    tup = ast.Subscript(ast.Name("tuple"), ast.Tuple([a for _, a in fields[:len(order)]]))
     body = []
     d = runtime_doc(rt)
     if d:
         body.append(doc_node(d))
     body.append(ast.AnnAssign(ast.Name("__match_args__"), ast.Name("Final"),
-                              ast.Tuple([ast.Constant(n) for n in names]), simple=1))
+                              ast.Tuple([ast.Constant(n) for n in order]), simple=1))
     for n, ann in fields:
         fd = runtime_doc(getattr(rt, n))
         fbody = [doc_node(fd)] if fd else [ast.Expr(ast.Constant(...))]

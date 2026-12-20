@@ -49,7 +49,8 @@
 
 /* The binding's own version (README.md, "Versions"); the second output of
  * 'version' is the header's. */
-#define AUM_VERSION "2.0.0"   /* 2.0.0: names only, in and out (the enum tables); 1.0.2: WAV paths as UTF-8 */
+#define AUM_VERSION "2.1.0"   /* 2.1.0: the device's id in caps and capture_info (ysp/audio.h 0.10.0);
+                               * 2.0.0: names only, in and out (the enum tables); 1.0.2: WAV paths as UTF-8 */
 #define AUM_S_MAX 4611686018.0
 
 /* A path as UTF-8, which ysp/audio.h takes from 0.7.3; mxMalloc'd for this
@@ -349,17 +350,18 @@ static mxArray* aum_claim(int64_t ns) {
 }
 
 static mxArray* aum_caps(aum_audio* a) {
-    static const char* const f[] = { "backend", "name", "rate", "channels", "period", "period_frames", "buffer",
+    static const char* const f[] = { "backend", "name", "id", "rate", "channels", "period", "period_frames", "buffer",
                                      "buffer_frames", "exclusive", "pos_source", "drift_ppm", "fit_spread", "fit_points",
                                      "lead", "xruns", "worst_tier", "os_latency", "os_stream_latency", "os_latency_src",
                                      "gaps", "queue" };
     yau_caps c;
-    mxArray* s = mxCreateStructMatrix(1, 1, 21, (const char**)f);
+    mxArray* s = mxCreateStructMatrix(1, 1, 22, (const char**)f);
     double r;
     yau_get_caps(&a->au, &c);
     r = c.rate ? (double)c.rate : 1.0;
     mxSetField(s, 0, "backend", pm_enum_out(&yab_e_backend, c.backend));
     mxSetField(s, 0, "name", mxCreateString(c.name));
+    mxSetField(s, 0, "id", mxCreateString(c.id));   /* what 'open''s device takes; '' = not known */
     mxSetField(s, 0, "rate", mxCreateDoubleScalar(c.rate));
     mxSetField(s, 0, "channels", mxCreateDoubleScalar(c.channels));
     mxSetField(s, 0, "period", mxCreateDoubleScalar(c.period / r));
@@ -585,16 +587,17 @@ static aum_capture* aum_get_capture(const mxArray* x) {
 }
 
 static mxArray* aum_capture_info(aum_capture* c) {
-    static const char* const f[] = { "name", "rate", "channels", "period", "buffer", "exclusive", "fit_ready", "pos_source",
-                                     "tier", "drift_ppm", "fit_spread", "fit_points", "xruns", "drops", "frames", "dropped",
-                                     "lost", "fill" };
+    static const char* const f[] = { "name", "id", "rate", "channels", "period", "buffer", "exclusive", "fit_ready",
+                                     "pos_source", "tier", "drift_ppm", "fit_spread", "fit_points", "xruns", "drops",
+                                     "frames", "dropped", "lost", "fill" };
     yau_capture_info i;
-    mxArray* s = mxCreateStructMatrix(1, 1, 18, (const char**)f);
+    mxArray* s = mxCreateStructMatrix(1, 1, 19, (const char**)f);
     double r;
     yau_capture_update(&c->c);
     yau_capture_get_info(&c->c, &i);
     r = i.rate ? (double)i.rate : 1.0;
     mxSetField(s, 0, "name", mxCreateString(i.name));
+    mxSetField(s, 0, "id", mxCreateString(i.id));   /* what 'capture_open''s device takes; '' = not known */
     mxSetField(s, 0, "rate", mxCreateDoubleScalar(i.rate));
     mxSetField(s, 0, "channels", mxCreateDoubleScalar(i.channels));
     mxSetField(s, 0, "period", mxCreateDoubleScalar(i.period / r));

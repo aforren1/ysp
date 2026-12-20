@@ -31,8 +31,8 @@ import atexit as _atexit
 from ysp import _vis
 from ysp._vis import (Abort, ArgumentError, BusyError, ClosedError, Display, Error, Event, Frame,  # noqa: F401
                       LostError, Mode, NotImplementedError, OrderError, Record, RefusedError, Screen,
-                      TimeoutError, displays, input_stats, mode_multiple, modes, now, now_ns, options,
-                      request_abort)
+                      TimeoutError, displays, find_display, input_stats, mode_multiple, modes, now, now_ns,
+                      options, request_abort)
 
 __version__ = _vis.__version__          # the ysp-vis distribution's
 HEADER_VERSION = _vis.SCREEN_VERSION    # ysp/screen.h's

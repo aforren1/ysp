@@ -15,7 +15,9 @@ Cases (--only takes one name):
                             write() that sent it; frames dropped and the
                             residuals are reported. oddball's trigger role
                             is a TriggerBox on a pty pair: the bytes read
-                            are the codes events.csv says went out.
+                            are the codes events.csv says went out, and
+                            session.json and the device_text rows name
+                            its port (player 0.23.0).
   oddball_offset            oddball with display.onset_offset_s
                             12.345679 ms in its rig profile: session.json
                             names it, each flip record's onset is a
@@ -29,6 +31,10 @@ Cases (--only takes one name):
                             code goes out from the board's reader thread
                             (a ydev_rule), and the rows have no
                             SENT_MISMATCH
+  box_error                 oddball with an error (--max-seconds 4)
+                            and no tracker: exit 1, the TriggerBox's
+                            device_text rows and device_ring_lost still
+                            written (player 0.23.0)
   abort                     Shift+Esc in the middle: exit 3, the rows of
                             the finished trials, session.json "aborted",
                             the mode and the gamma ramp back
@@ -731,6 +737,20 @@ def check_data(name, sim_dir, d, plan, sent, frm, duration, min_rt):
     return rows
 
 
+def check_identity(name, d, role, port):
+    """Player 0.23.0: session.json names the box's port and which device it
+    is; a pty by its port: name is not a listed port, so the identity is
+    empty. events.csv keeps the box's TEXT records as device_text rows:
+    the role, then the port it opened."""
+    with open(os.path.join(d, "session.json")) as f:
+        row = [r for r in json.load(f)["devices"] if r["role"] == role][0]
+    want = {"port": port, "port_key": "", "serial_number": "", "location": "", "pin": ""}
+    got = {k: row.get(k) for k in want}
+    check(got == want, "%s: session.json's %s row %s, want %s" % (name, role, got, want))
+    texts = [(e["text"], e["flags"]) for e in read_csv(os.path.join(d, "events.csv")) if e["kind"] == "device_text" and e["role"] == role]
+    check(texts[:2] == [("role " + role, "0"), ("port " + port, "0")], "%s: the %s device_text rows %s" % (name, role, texts[:4]))
+
+
 def check_onset_offset(name, d, offset_ns):
     """The rig profile's display.onset_offset_s (player 0.20.0) in every
     onset of a real run: session.json names it; each flip record with the
@@ -806,6 +826,7 @@ def case_example(ctx, name, offset_ns=0):
         if pty:
             check_bytes(name, d, pty, rows)
             check_onset_offset(name, d, offset_ns)
+            check_identity(name, d, "trig", pty.a)
     finally:
         if pty:
             pty.close()
@@ -913,6 +934,96 @@ def case_noafter(ctx):
             check_bytes("noafter", d, pty, read_csv(os.path.join(d, "trials.csv")))
     finally:
         pty.close()
+
+
+def case_box_error(ctx):
+    """Player 0.23.0: oddball with its TriggerBox on a pty and an error
+    (--max-seconds 4) that ends the session, with no tracker: exit 1, and
+    the early end still drains the ring into events.csv and writes
+    device_ring_lost (before, only a session with a tracker did)."""
+    print("== box_error", flush=True)
+    pack, dd = build_pack(ctx, "oddball")
+    frm, duration, min_rt = the_response(dd)
+    pty = Pty()
+    try:
+        rig = make_rig(ctx, "box_error", pty.a)
+        sim_dir, trials, events, frames = plan_from_sim(ctx, "box_error", pack, rig, ctx.trials)
+        plan = timing_plan(trials, events, frames, frm, duration)
+        keys = key_of(dd)
+        for tr in plan:
+            tr["_duration"] = duration
+            tr["name"] = tr["key"]
+            tr["key"] = keys[tr["key"]]
+        rc, d, sent, out = run_real(ctx, "box_error", pack, plan, rig, extra=ctx.odd_extra + ["--max-seconds", "4"])
+        print("  box_error: exit %s" % rc, flush=True)
+        if not check(rc == 1, "box_error: exit %s: %s" % (rc, out.strip()[-300:])):
+            return
+        with open(os.path.join(d, "session.json")) as f:
+            sj = json.load(f)
+        check(sj.get("device_ring_lost") == 0, "box_error: session.json device_ring_lost %s" % sj.get("device_ring_lost"))
+        # the box's whole texts lost, from the skipped text numbers (the review of d64f4df3)
+        end = {r["role"]: r for r in sj.get("devices_end", [])}
+        check(end.get("trig", {}).get("texts_lost") == 0, "box_error: session.json devices_end %s" % sj.get("devices_end"))
+        check_identity("box_error", d, "trig", pty.a)
+    finally:
+        pty.close()
+
+
+def case_dpx_error(ctx):
+    """Player 0.23.0: oddball with its response on the fake VPixx role, no
+    tracker and no box, and an error (--max-seconds 4) that ends the
+    session: exit 1, and the early end still drains the ring into
+    events.csv (the fake's press rows and the codes' out rows) and writes
+    devices_end and device_ring_lost (before the review of 559aaa51, only
+    a session with a box or a tracker did)."""
+    print("== dpx_error", flush=True)
+    lib = os.path.join(ctx.bin, "player", "player_fake_devices.so")
+    if not os.path.exists(lib):
+        print("  dpx_error: SKIP, no %s" % lib, flush=True)
+        return
+
+    def edit(dd):
+        dd["devices"]["trig"].update({"family": ["dpx"], "direction": "both", "buttons": {"1": "left", "2": "right"}})
+        dd["devices"]["resp"]["required"] = False
+        dd["trials"]["oddball"]["response"]["role"] = "trig"
+    pack, dd = oddball_variant(ctx, "dpx_error", edit)
+    frm, duration, min_rt = the_response(dd)
+    rig = make_rig(ctx, "dpx_error")
+    with open(rig) as f:
+        prof = json.load(f)
+    prof["roles"]["trig"] = {"family": "dpx", "key": "dpx:"}
+    with open(rig, "w", newline="\n") as f:
+        json.dump(prof, f, indent=2, sort_keys=True)
+        f.write("\n")
+    sim_dir, trials, events, frames = plan_from_sim(ctx, "dpx_error", pack, rig, ctx.trials)
+    plan = timing_plan(trials, events, frames, frm, duration)
+    for tr in plan:
+        tr["_duration"] = duration
+    old = {k: os.environ.get(k) for k in ("YSP_DPX_PATH", "YSP_FAKE_PRESS_EVERY_MS")}
+    os.environ["YSP_DPX_PATH"] = lib
+    os.environ["YSP_FAKE_PRESS_EVERY_MS"] = "700"
+    try:
+        rc, d, sent, out = run_real(ctx, "dpx_error", pack, plan, rig, extra=ctx.odd_extra + ["--max-seconds", "4"], silent_every=1)
+    finally:
+        for k, v in old.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+    print("  dpx_error: exit %s" % rc, flush=True)
+    if not check(rc == 1, "dpx_error: exit %s: %s" % (rc, out.strip()[-300:])):
+        return
+    rows = read_csv(os.path.join(d, "trials.csv"))
+    ev = read_csv(os.path.join(d, "events.csv"))
+    with open(os.path.join(d, "session.json")) as f:
+        sj = json.load(f)
+    end = {r["role"]: r for r in sj.get("devices_end", [])}
+    presses = [e for e in ev if e["kind"] == "box" and e["role"] == "trig"]
+    outs = [e for e in ev if e["kind"] == "out" and e["role"] == "trig"]
+    check(sj.get("device_ring_lost") == 0, "dpx_error: session.json device_ring_lost %s" % sj.get("device_ring_lost"))
+    check("trig" in end, "dpx_error: session.json devices_end %s" % sj.get("devices_end"))
+    check(presses and len(outs) >= len(rows), "dpx_error: %d press rows, %d out rows, %d trials" % (len(presses), len(outs), len(rows)))
+    print("  dpx_error: %d trials, %d press rows, %d out rows" % (len(rows), len(presses), len(outs)), flush=True)
 
 
 def case_lost(ctx):
@@ -1174,6 +1285,8 @@ def case_rule(ctx):
         with open(os.path.join(d, "session.json")) as f:
             resp = [r for r in json.load(f)["devices"] if r["role"] == "resp"][0]
         check(resp.get("tier") == 1 and "below_tier" not in resp, "rule: the LINE board with a checked bounds file is tier 1: %s" % resp)
+        check_identity("rule", d, "resp", board.a)
+        check_identity("rule", d, "trig", trig.a)
         rows = read_csv(os.path.join(d, "trials.csv"))
         evs = read_csv(os.path.join(d, "events.csv"))
         resp = {e["trial_index"]: e for e in evs if e["kind"] == "response"}
@@ -2384,7 +2497,7 @@ def main():
         return 0
     ctx = Ctx(a)
     os.makedirs(ctx.out, exist_ok=True)
-    cases = ["rdk", "afc2", "stroop", "oddball", "oddball_offset", "noafter", "lost", "rule", "rule2", "lateread", "fewer", "maxfires", "abort", "panic", "refuse", "alloc",
+    cases = ["rdk", "afc2", "stroop", "oddball", "oddball_offset", "noafter", "box_error", "dpx_error", "lost", "rule", "rule2", "lateread", "fewer", "maxfires", "abort", "panic", "refuse", "alloc",
              "signals", "signals_examples", "livecap", "devices", "devices_resp_offset", "alloc_devices", "gaze"] + sorted(GAZE_COST)
     for c in cases:
         if a.only and c != a.only and not (a.only in ("devices_resp", "devices_badopen", "devices_error") and c == "devices"):
@@ -2401,6 +2514,10 @@ def main():
             case_noafter(ctx)
         elif c == "lost":
             case_lost(ctx)
+        elif c == "box_error":
+            case_box_error(ctx)
+        elif c == "dpx_error":
+            case_dpx_error(ctx)
         elif c == "rule2":
             case_rule2(ctx)
         elif c == "lateread":
