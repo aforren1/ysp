@@ -1261,8 +1261,12 @@ static void test_lifecycle(void) {
 
     /* the TEXT record's numbers: replies 2.5 to 4.5 ms after the request,
      * all wider than the 2 ms default and inside the 5 ms spin. The
-     * narrowest of 20 is under 3.3 ms but for a chance of about 4 in 10^5;
-     * the widest is past it but for about 10^-8 (eye-124) */
+     * narrowest is the least of the fake's own widths of the 20 (request
+     * to the read that took the reply), plus the probe's clock reads around
+     * those calls. Not a fixed bound: beside 8 busy threads on 4 CPUs the
+     * reader was preempted in nearly every spin, and the narrowest of 20
+     * was 4.1 to 8.5 ms in 8 runs. The widest (eye-124) is past it by the
+     * spread of the 20 */
     reset_all();
     F->reply_min_us = 2500;
     F->reply_jit_us = 2000;
@@ -1275,7 +1279,8 @@ static void test_lifecycle(void) {
         int64_t end = yrt_now_ns() + YRT_S(3);
         char text[512];
         const char* p;
-        double narrowest = -1.0;
+        double narrowest = -1.0, fake_min = 1e9;
+        int k, ns;
         do {
             sleep_ms(1);
             yeye_stats_get(e, &st);
@@ -1288,7 +1293,13 @@ static void test_lifecycle(void) {
         CHECKF(strstr(text, "wider than desc.max_width_ns (2.00 ms) 20 in a row, the narrowest ") != NULL, "%s", text);
         p = strstr(text, "the narrowest ");
         if (p && sscanf(p + 14, "%lf ms", &narrowest) != 1) narrowest = -1.0;
-        CHECKF(p && strstr(p, " ms: the next request in 1 s") && narrowest >= 2.5 && narrowest < 3.3, "%s", text);
+        ns = FAKE_LD(&F->n_served);
+        for (k = 0; k < ns && k < 20; k++)
+            if ((double)F->served_ns[k] / 1e6 < fake_min) fake_min = (double)F->served_ns[k] / 1e6;
+        if (getenv("EYE_DEBUG")) printf("  pause record: the narrowest %.2f ms, the fake's %.3f ms\n", narrowest, fake_min);
+        CHECKF(ns >= 20 && p && strstr(p, " ms: the next request in 1 s") && narrowest >= 2.5 &&
+                   narrowest >= fake_min - 0.006 && narrowest <= fake_min + 0.3,
+               "%d served, the fake's narrowest %.3f ms; %s", ns, fake_min, text);
     }
 
     /* half the replies too wide: runs of 5 are common, so a back-off

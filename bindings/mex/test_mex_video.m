@@ -384,7 +384,8 @@ function last = shown_last(h, g, m, frames)
     % decoder that loses them at the end of the stream.
     ysp_video('show', m, frames - 1);
     last = [];
-    for k = 1:500
+    t0 = tic;
+    while toc(t0) < 10   % for a loaded host
         play_all(h, g, m, 1);
         last = ysp_video('last', m);
         if ~isempty(last) && last.frame == frames - 1, break; end

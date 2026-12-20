@@ -20,6 +20,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import wave
 
 import pytest
@@ -152,10 +153,14 @@ def shown_last(s, g, m, frames):
     waits for that frame alone, on any clock. A real-time play's ended()
     takes a DECODE_LATE drop of the last frames as a stall, so it cannot
     tell a decoder that loses them at the end of the stream. The record's
-    flags say whether the frame's hash and timestamp were the index's."""
+    flags say whether the frame's hash and timestamp were the index's. A
+    decoder that made frame 59 of the MPEG-1 clip 3 s late, once (a scratch
+    build): the play's ended() passed, a 2 s wait here failed. The wait is
+    10 s, for a loaded host."""
     m.show(frames - 1)
     last = None
-    for _ in range(500):
+    end = time.monotonic() + 10.0
+    while time.monotonic() < end:
         play_all(s, g, m, limit=1)
         last = m.last()
         if last is not None and last.frame == frames - 1:
