@@ -123,6 +123,24 @@ static int find_text(const char* s) {
     return 0;
 }
 
+/* The TEXT records of one `what` joined, in order, without the prefix:
+ * ysp/eye.h splits a text into records of 34 characters. */
+static void join_text(const char* what, char* out, size_t cap) {
+    size_t w = strlen(what), n = 0;
+    int i;
+    out[0] = '\0';
+    for (i = 0; i < g_nrec; i++) {
+        const char* t = g_rec[i].u.text;
+        size_t k;
+        if (g_rec[i].source != YRT_SRC_EYE || g_rec[i].kind != YEYE_REC_TEXT) continue;
+        if (strncmp(t, what, w) != 0 || t[w] != ' ') continue;
+        k = strlen(t + w + 1);
+        if (n + k >= cap) break;
+        memcpy(out + n, t + w + 1, k + 1);
+        n += k;
+    }
+}
+
 static int wait_state(yeye_tracker* e, int s, int ms) {
     int64_t end = yrt_now_ns() + YRT_MS(ms);
     while (yrt_now_ns() < end) {
@@ -1213,6 +1231,9 @@ static void test_lifecycle(void) {
      * checks above failed */
     reset_all();
     F->read_stall_ms = 6;
+    F->reply_wide_pct = 100;   /* every reply 4 ms: a reader preempted past a
+                                * 0.45 ms reply would get a narrow pair */
+    F->reply_wide_us = 4000;
     ring_open();
     base_desc(&d);
     d.ring = &g_ring;
@@ -1237,6 +1258,38 @@ static void test_lifecycle(void) {
     yeye_close(e);
     ring_drain();
     CHECK(find_text("probe time replies wider than"));
+
+    /* the TEXT record's numbers: replies 2.5 to 4.5 ms after the request,
+     * all wider than the 2 ms default and inside the 5 ms spin. The
+     * narrowest of 20 is under 3.3 ms but for a chance of about 4 in 10^5;
+     * the widest is past it but for about 10^-8 (eye-124) */
+    reset_all();
+    F->reply_min_us = 2500;
+    F->reply_jit_us = 2000;
+    ring_open();
+    base_desc(&d);
+    d.ring = &g_ring;
+    CHECK(yeye_open(e, &d));
+    CHECK(yeye_wait_running(e, YRT_S(2)) == YEYE_RUNNING);
+    {
+        int64_t end = yrt_now_ns() + YRT_S(3);
+        char text[512];
+        const char* p;
+        double narrowest = -1.0;
+        do {
+            sleep_ms(1);
+            yeye_stats_get(e, &st);
+        } while (st.probe_backoffs < 1 && yrt_now_ns() < end);
+        yeye_close(e);
+        ring_drain();
+        join_text("probe", text, sizeof text);
+        CHECKF(st.probe_backoffs == 1 && st.probe_timeouts == 0, "%llu back-offs, %llu timeouts",
+               (unsigned long long)st.probe_backoffs, (unsigned long long)st.probe_timeouts);
+        CHECKF(strstr(text, "wider than desc.max_width_ns (2.00 ms) 20 in a row, the narrowest ") != NULL, "%s", text);
+        p = strstr(text, "the narrowest ");
+        if (p && sscanf(p + 14, "%lf ms", &narrowest) != 1) narrowest = -1.0;
+        CHECKF(p && strstr(p, " ms: the next request in 1 s") && narrowest >= 2.5 && narrowest < 3.3, "%s", text);
+    }
 
     /* half the replies too wide: runs of 5 are common, so a back-off
      * after 5 kept 10 of 17 usable pairs a second (docs/eye.md); a run of
@@ -1638,20 +1691,26 @@ static void test_wait_stall(void) {
     /* yeye_wait_running() the same way: the connect blocks 15 ms in the
      * open and ends in the caller's 300 ms stall, past the 10 ms wait:
      * RUNNING, not a TIMEOUT (eye-123). A caller preempted for those
-     * 15 ms sees RUNNING before the stall, so the open repeats. */
-    for (it = 0; it < 3; it++) {
-        reset_all();
-        F->open_block_ms = 15;
-        g_stall_ms = 300;
-        CHECK(yeye_open(e, &d));
-        g_stall_reads = 2;
-        rc = yeye_wait_running(e, YRT_MS(10));
-        CHECKF(rc == YEYE_RUNNING, "%d: %s", rc, yeye_error(e));
-        yeye_close(e);
-        if (rc != YEYE_RUNNING || g_stall_reads == -1) break;
+     * 15 ms sees RUNNING before the stall, so the open repeats. The stall
+     * is disarmed before the close, which reads desc.now too (its STATE
+     * record) and would take it. */
+    {
+        int hit = 0;
+        for (it = 0; it < 3 && !hit; it++) {
+            reset_all();
+            F->open_block_ms = 15;
+            g_stall_ms = 300;
+            CHECK(yeye_open(e, &d));
+            g_stall_reads = 2;
+            rc = yeye_wait_running(e, YRT_MS(10));
+            hit = g_stall_reads == -1;
+            g_stall_reads = -1;
+            CHECKF(rc == YEYE_RUNNING, "%d: %s", rc, yeye_error(e));
+            yeye_close(e);
+            if (rc != YEYE_RUNNING) break;
+        }
+        CHECKF(hit || rc != YEYE_RUNNING, "no stall in %d opens", it);
     }
-    CHECKF(g_stall_reads == -1, "no stall in %d opens", it);
-    g_stall_reads = -1;
     g_stall_ms = 30;
 }
 

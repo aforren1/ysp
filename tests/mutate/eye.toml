@@ -3571,6 +3571,14 @@ replace = """        if ((void)late, now = yeye__now(e), now >= end || yrt_real_
             snprintf(e->err, sizeof e->err, "ysp_eye: %s: not running within the wait (state %s)", e->d.role,"""
 
 [[mutant]]
+id = "eye-124"
+name = "the pause's TEXT record gives the widest reply"
+test = "eye"
+why = "v0.10.0: the record names the narrowest of the 20 replies, the least desc.max_width_ns that takes one of them; the widest overstates it."
+find = """            if (b->wide_run == 0 || c - a < b->wide_min) b->wide_min = c - a;"""
+replace = """            if (b->wide_run == 0 || c - a > b->wide_min) b->wide_min = c - a;"""
+
+[[mutant]]
 id = "mouse-56"
 name = "every backend logs an address"
 test = "mouse"

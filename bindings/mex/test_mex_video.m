@@ -268,6 +268,11 @@ function test_mex_video()
         r = ysp_video('records', m);
         in = ysp_video('info', m);
         check(ended(r, ysp_video('events', m), 60) && in.hash_mismatch == 0 && in.ts_mismatch == 0, 'MPEG-1: played, every hash the index''s');
+        l = shown_last(h, g, m, 60);
+        in = ysp_video('info', m);
+        bad = c.FrameFlag.HASH_MISMATCH + c.FrameFlag.TS_MISMATCH + c.FrameFlag.NOT_SHOWN;
+        check(~isempty(l) && l.frame == 59 && l.why == c.Why.MANUAL && bitand(l.flags, bad) == 0 && ...
+              in.hash_mismatch == 0 && in.ts_mismatch == 0, 'MPEG-1: the last frame shown by hand, its hash the index''s');
         ysp_video('close', m);
         % the index made and read in the UTF-8 folder
         if ~octave
@@ -329,18 +334,21 @@ function ok = ended(r, e, frames)
     % host stall over its window dropped it. The sim display runs on the
     % real clock and skips vblanks when the host stalls. The frames after
     % the last one shown are then DROP records after the END record, which
-    % names that frame. They are on the END's display frame, the one after
-    % the last record, and cover the frames after the last one shown, each
-    % once, in order: display_late when the END's vblank came more than one
-    % after the last record's, decode_late from the first frame that was
-    % due before the decode thread made it. A drop for another reason is
-    % the player's own bookkeeping, not a stall, so a player that ends
-    % early with the display and the decoder on time fails here. The decode thread's DECODE and the soundtrack's SOUND
-    % records can land after END in the same stall, so they do not count.
-    % macos-latest failed "r(end).frame == 89" once in 10 runs. The Python
-    % tests on the Linux desktop, pinned to one CPU beside 12 to 16 busy
-    % threads: the same check failed in 5 of 17 runs, the record counts
-    % exact.
+    % names that frame. video.h's drop run at the end writes them on the
+    % END's display frame, the one after the last record: at most one
+    % display_late (the END's vblank came more than one after the last
+    % record's), then at most one decode_late (from the first frame due
+    % before the decode thread made it). Together they cover the frames
+    % after the last one shown, each once. A drop for another reason is the
+    % player's own bookkeeping, not a stall, so a player that ends early
+    % with the display and the decoder on time fails here. A decoder that
+    % never makes its last frames passes as decode_late: shown_last()
+    % checks that for MPEG-1. The decode thread's DECODE and the
+    % soundtrack's SOUND records can land after END in the same stall, so
+    % they do not count. macos-latest failed "r(end).frame == 89" once in
+    % 10 runs. The Python tests on the Linux desktop, pinned to one CPU
+    % beside 12 to 16 busy threads: the same check failed in 5 of 17 runs,
+    % the record counts exact.
     k = find(cellfun(@(x) strcmp(x.kind, 'end'), e));
     ok = numel(k) == 1 && e{k}.frame == r(end).frame;
     if ~ok, return; end
@@ -351,15 +359,36 @@ function ok = ended(r, e, frames)
         return;
     end
     nxt = double(r(end).frame) + 1;
-    ok = true;
+    whys = cellfun(@(x) drop_why(x), after, 'UniformOutput', false);
+    ok = isequal(whys, {'display_late'}) || isequal(whys, {'decode_late'}) || ...
+         isequal(whys, {'display_late', 'decode_late'});
+    if ~ok, return; end
     for j = 1:numel(after)
         x = after{j};
-        ok = strcmp(x.kind, 'drop') && any(strcmp(x.why, {'display_late', 'decode_late'})) && ...
-             x.display == r(end).display + 1 && x.frame == nxt && x.count > 0;
+        ok = strcmp(x.kind, 'drop') && x.display == r(end).display + 1 && x.frame == nxt && x.count > 0;
         if ~ok, return; end
         nxt = nxt + double(x.count);
     end
     ok = nxt == frames;
+end
+
+function w = drop_why(x)
+    w = '';
+    if isfield(x, 'why'), w = x.why; end
+end
+
+function last = shown_last(h, g, m, frames)
+    % The decoder makes the last frame: shown by hand ('show'), which waits
+    % for that frame alone, on any clock. A real-time play's ended() takes
+    % a decode_late drop of the last frames as a stall, so it cannot tell a
+    % decoder that loses them at the end of the stream.
+    ysp_video('show', m, frames - 1);
+    last = [];
+    for k = 1:500
+        play_all(h, g, m, 1);
+        last = ysp_video('last', m);
+        if ~isempty(last) && last.frame == frames - 1, break; end
+    end
 end
 
 function f = stalled(e, frames)

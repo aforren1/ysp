@@ -7,11 +7,13 @@
  * the closed instance a target onset, refused), opens the
  * webcam without ONNX Runtime (refused) and with an OrtApiBase without
  * GetApi (refused), opens Core with dummy and EyeLink with a port (both
- * refused), and lays out a stream ring.
+ * refused), reads the stats of a closed instance, and lays out a stream
+ * ring.
  * Returns 0. */
 #define YSP_EYE_IMPLEMENTATION
 #include "ysp/eye.h"
 
+#include <stddef.h>
 #include <string.h>
 
 /* One field per entry point, spelled out, so a changed signature is a compile
@@ -164,6 +166,17 @@ int main(void) {
         c.dummy = false;
         c.port = 8080;
         ok = ok && !g_api.open(&e, &c) && strstr(g_api.error(&e), "desc.port 8080") != NULL;
+    }
+    {   /* v0.10.0: the time-request pauses, 0 on a closed instance. The field
+         * sits in the padding after last_result where 64-bit fields align
+         * to 8 (on i386 they align to 4 in a struct, and yeye_stats grows) */
+        yeye_stats st;
+        g_api.stats_get(&e, &st);
+        ok = ok && st.probe_backoffs == 0 && sizeof st.probe_backoffs == 4;
+#if UINTPTR_MAX > 0xFFFFFFFFu
+        ok = ok && sizeof(yeye_stats) == 336 &&
+             offsetof(yeye_stats, probe_backoffs) == offsetof(yeye_stats, last_result) + 4;
+#endif
     }
     ok = ok && g_api.stream_init(&s, mem, sizeof mem) == 0 && g_api.stream_capacity(&s) == 64;
     ok = ok && sizeof(yeye_sample) == 64 && strcmp(g_api.version(), YEYE_VERSION_STRING) == 0;

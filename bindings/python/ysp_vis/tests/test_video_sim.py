@@ -109,16 +109,18 @@ def ended(r, ev, frames):
     host stall over its window dropped it. The sim display runs on the real
     clock and skips vblanks when the host stalls. The frames after the last
     one shown are then DROP records after the END record, which names that
-    frame. They are on the END's display frame, the one after the last
-    record, and cover the frames after the last one shown, each once, in
-    order: DISPLAY_LATE when the END's vblank came more than one after the
-    last record's, DECODE_LATE from the first frame that was due before
-    the decode thread made it (video.h's drop run at the end). A drop for
-    another reason is the player's own bookkeeping, not a stall, so a
-    player that ends early with the display and the decoder on time fails
-    here. The decode thread's
-    DECODE and the soundtrack's SOUND records can land after END in the
-    same stall, so they do not count. Pinned to one CPU beside 12 to 16
+    frame. video.h's drop run at the end writes them on the END's display
+    frame, the one after the last record: at most one DISPLAY_LATE (the
+    END's vblank came more than one after the last record's), then at most
+    one DECODE_LATE (from the first frame due before the decode thread made
+    it). Together they cover the frames after the last one shown, each
+    once. A drop for another reason is the player's own bookkeeping, not a
+    stall, so a player that ends early with the display and the decoder on
+    time fails here. A decoder that never makes its last frames passes as
+    DECODE_LATE: check_rule() (the virtual clock) and shown_last() check
+    that per backend. The decode thread's DECODE and the soundtrack's SOUND
+    records can land after END in the same stall, so they do not count.
+    Pinned to one CPU beside 12 to 16
     busy threads (the Linux desktop), test_records_ring and
     test_data_and_index_bytes failed the old check, "r[-1].frame == 59", in
     5 of 17 runs, their record counts exact; the MEX test failed so once in
@@ -131,10 +133,11 @@ def ended(r, ev, frames):
     if not after:
         return r[-1].frame == frames - 1
     nxt = r[-1].frame + 1
-    ok = True
+    whys = [e.get("why") for e in after]
+    ok = whys in ([yvid.Why.DISPLAY_LATE], [yvid.Why.DECODE_LATE], [yvid.Why.DISPLAY_LATE, yvid.Why.DECODE_LATE])
     for e in after:
         ok = ok and e["kind"] is yvid.RecordKind.DROP and e["display"] == r[-1].display + 1 and \
-            e["why"] in (yvid.Why.DISPLAY_LATE, yvid.Why.DECODE_LATE) and e["frame"] == nxt and e["count"] > 0
+            e["frame"] == nxt and e["count"] > 0
         if not ok:
             break
         nxt += e["count"]
@@ -142,6 +145,24 @@ def ended(r, ev, frames):
     if not ok:
         print("ended(): last record display %d frame %d; after END %s" % (r[-1].display, r[-1].frame, after))
     return ok
+
+
+def shown_last(s, g, m, frames):
+    """The decoder makes the last frame: shown by hand (yvid_show), which
+    waits for that frame alone, on any clock. A real-time play's ended()
+    takes a DECODE_LATE drop of the last frames as a stall, so it cannot
+    tell a decoder that loses them at the end of the stream. The record's
+    flags say whether the frame's hash and timestamp were the index's."""
+    m.show(frames - 1)
+    last = None
+    for _ in range(500):
+        play_all(s, g, m, limit=1)
+        last = m.last()
+        if last is not None and last.frame == frames - 1:
+            break
+    assert last is not None and last.frame == frames - 1 and last.why == yvid.Why.MANUAL
+    assert last.flags & (yvid.FrameFlag.HASH_MISMATCH | yvid.FrameFlag.TS_MISMATCH | yvid.FrameFlag.NOT_SHOWN) == 0
+    assert m.info["hash_mismatch"] == 0 and m.info["ts_mismatch"] == 0
 
 
 def stalled(ev, frames):
@@ -630,6 +651,7 @@ def test_mpeg1(sim, mpeg):
             r = m.records()
             assert ended(r, m.events(), 60)
             assert m.info["hash_mismatch"] == 0 and m.info["ts_mismatch"] == 0
+            shown_last(s, g, m, 60)
     with pytest.raises(yvid.Error):                  # MPEG-1 needs its index
         yvid.Movie(g, data=data)
 
@@ -673,6 +695,7 @@ def test_mp4(sim, mp4):
             play_all(s, g, m)
             assert ended(m.records(), m.events(), 60)
             assert m.info["hash_mismatch"] == 0 and m.info["ts_mismatch"] == 0
+            shown_last(s, g, m, 60)
 
 
 # --- sound and the timeline ---------------------------------------------------------------
