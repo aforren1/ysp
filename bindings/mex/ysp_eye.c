@@ -72,7 +72,8 @@
 #include <limits.h>
 
 /* The binding's own version; the second output of 'version' is the header's. */
-/* 3.0.0: the one-backend names of ysp/eye.h v0.8.0: 'eyelink_read',
+/* 3.1.0: stats.probe_backoffs (ysp/eye.h v0.10.0, 2026-12-20).
+ * 3.0.0: the one-backend names of ysp/eye.h v0.8.0: 'eyelink_read',
  * 'eyelink_saved', 'pupil_core_notify', the open's eyelink_restore,
  * stats.eyelink_mode; the 2.4.0 names are gone (2026-12-16).
  * 2.4.0: 'read', an EyeLink variable's value; stats.eyelink_mode; the open's
@@ -86,7 +87,7 @@
  * 2.0.0: an enum is its name only, in and out (docs/bindings.md, "One way");
  * 'constants' only for the numeric arrays; no 'strerror', no *_name fields.
  * 1.1.0: info.serial, open fields serial and mouse, 'mouse_feed' (ysp/eye.h v0.2.0) */
-#define EM_BINDING_VERSION "3.0.0"
+#define EM_BINDING_VERSION "3.1.0"
 
 typedef struct em_eye {
     yeb_eye  b;
@@ -379,7 +380,7 @@ static mxArray* em_fit(const yrt_fit_info* fi) {
 static mxArray* em_stats(em_eye* t) {
     static const char* f[] = { "state", "record", "opens", "open_fails", "demoted",
                                "rt_filter", "samples", "events", "items", "link_gaps", "dropped", "clamped",
-                               "no_sink", "marks", "marks_failed", "probes", "probe_timeouts", "last_rx", "latency",
+                               "no_sink", "marks", "marks_failed", "probes", "probe_timeouts", "probe_backoffs", "last_rx", "latency",
                                "latency_max", "busy", "bracket_minus_sdk", "measured_hz", "last_result", "bracket",
                                "sdk", "queued", "queue_events", "queue_dropped", "queue_max_used", "queue_capacity",
                                "stream_capacity", "stream_pending", "stream_dropped", "eyelink_mode",
@@ -406,6 +407,7 @@ static mxArray* em_stats(em_eye* t) {
     em_set(s, "marks_failed", em_d((double)st.marks_failed));
     em_set(s, "probes", em_d((double)st.probes));
     em_set(s, "probe_timeouts", em_d((double)st.probe_timeouts));
+    em_set(s, "probe_backoffs", em_d((double)st.probe_backoffs));
     em_set(s, "last_rx", em_d(em_s(st.last_rx_ns)));
     em_set(s, "latency", em_d((double)st.latency_ns / 1e9));
     em_set(s, "latency_max", em_d((double)st.latency_max_ns / 1e9));

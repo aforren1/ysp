@@ -121,6 +121,7 @@ class _Stats(TypedDict):
     marks_failed: int
     probes: int
     probe_timeouts: int
+    probe_backoffs: int
     stream_dropped: int
     last_rx: float
     latency: float

@@ -109,10 +109,14 @@ def ended(r, ev, frames):
     host stall over its window dropped it. The sim display runs on the real
     clock and skips vblanks when the host stalls. The frames after the last
     one shown are then DROP records after the END record, which names that
-    frame. They are DISPLAY_LATE on the END's display frame, the one after
-    the last record: the END's vblank came more than one after the last
-    one's. A drop for another reason is the player's own bookkeeping, not
-    a stall, so a player that ends early fails here. The decode thread's
+    frame. They are on the END's display frame, the one after the last
+    record, and cover the frames after the last one shown, each once, in
+    order: DISPLAY_LATE when the END's vblank came more than one after the
+    last record's, DECODE_LATE from the first frame that was due before
+    the decode thread made it (video.h's drop run at the end). A drop for
+    another reason is the player's own bookkeeping, not a stall, so a
+    player that ends early with the display and the decoder on time fails
+    here. The decode thread's
     DECODE and the soundtrack's SOUND records can land after END in the
     same stall, so they do not count. Pinned to one CPU beside 12 to 16
     busy threads (the Linux desktop), test_records_ring and
@@ -126,9 +130,15 @@ def ended(r, ev, frames):
     after = [e for e in ev[k[0] + 1:] if e["kind"] not in (yvid.RecordKind.DECODE, yvid.RecordKind.SOUND)]
     if not after:
         return r[-1].frame == frames - 1
-    ok = all(e["kind"] is yvid.RecordKind.DROP and e["why"] is yvid.Why.DISPLAY_LATE and
-             e["display"] == r[-1].display + 1 for e in after) and \
-        after[0]["frame"] == r[-1].frame + 1 and sum(e["count"] for e in after) == frames - 1 - r[-1].frame
+    nxt = r[-1].frame + 1
+    ok = True
+    for e in after:
+        ok = ok and e["kind"] is yvid.RecordKind.DROP and e["display"] == r[-1].display + 1 and \
+            e["why"] in (yvid.Why.DISPLAY_LATE, yvid.Why.DECODE_LATE) and e["frame"] == nxt and e["count"] > 0
+        if not ok:
+            break
+        nxt += e["count"]
+    ok = ok and nxt == frames
     if not ok:
         print("ended(): last record display %d frame %d; after END %s" % (r[-1].display, r[-1].frame, after))
     return ok

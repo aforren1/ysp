@@ -1410,7 +1410,7 @@ no number of its own until 2.0.0 (group 4, below): `'version'` returned the
 header's. The adaptive MEX functions and `ysp_trials` had none either
 until 2.0.0 (group 3, below).
 
-`ysp-eye` is 0.9.0 (2026-12-18: the header's v0.9.0; `dummy` on a backend but EyeLink and `port` on EyeLink, the mouse or the webcam raise `Error`, and `address` is `""` for the mouse and the webcam). 0.8.0 (2026-12-16: the header's v0.8.0; a method or
+`ysp-eye` is 0.10.0 (2026-12-20: the header's v0.10.0 and `stats()["probe_backoffs"]`). 0.9.0 (2026-12-18: the header's v0.9.0; `dummy` on a backend but EyeLink and `port` on EyeLink, the mouse or the webcam raise `Error`, and `address` is `""` for the mouse and the webcam). 0.8.0 (2026-12-16: the header's v0.8.0; a method or
 argument that works on one backend has the backend in its name, as the
 header's call: `eyelink_read()`, `eyelink_saved()`, `pupil_core_notify()`,
 `eyelink_restore=`, `stats()["eyelink_mode"]`; 0.7.0's names are gone).
@@ -1431,7 +1431,7 @@ binding change 1: `Kind`, `EventType`, `EventFlag` and `Tier` are
 members only, the flat constants and the `*_name` functions and fields
 removed, the stub `ysp-stubs/eye.pyi`; 0.2.0 was the header's,
 2026-12-13: `info()["serial"]`, the mouse emulation's backend, `mouse=`
-and `mouse_feed()`). `ysp_eye('version')` returns 3.0.0 (2026-12-16: `'eyelink_read'`,
+and `mouse_feed()`). `ysp_eye('version')` returns 3.1.0 (2026-12-20: `stats.probe_backoffs`, ysp/eye.h v0.10.0; 3.0.0, 2026-12-16: `'eyelink_read'`,
 `'eyelink_saved'`, `'pupil_core_notify'`, the open field
 `eyelink_restore`, `stats.eyelink_mode`; the major number moved because
 2.4.0's commands and field are renamed; 2.4.0, the same day: the

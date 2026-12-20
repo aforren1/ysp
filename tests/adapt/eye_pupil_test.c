@@ -849,7 +849,7 @@ static void unit_virtual_send(void) {
 
 /* Neon's Time Echo reply that comes between the probe's take and its
  * clock read, the request past max_width_ns by then: a pair, not a timeout
- * (v0.9.1). desc.now sends the reply at the probe's deadline check, waits
+ * (v0.10.0). desc.now sends the reply at the probe's deadline check, waits
  * until it can be read, and returns a time past the deadline. */
 static yeye__pl_fd g_te_srv = YEYE__PL_BADFD, g_te_cli = YEYE__PL_BADFD;
 static int g_te_sent = 0;

@@ -102,7 +102,8 @@ function test_mex_video()
     check(iscell(e) && strcmp(e{1}.kind, 'open') && ended(r, e, 90), ...
           'events: open ... end (last kind %s, %d dropped)', e{end}.kind, in.dropped);
     st = stalled(e, 90);
-    check(isequal(union(shown, st), 0:89) && isempty(intersect(shown, st)), ...
+    u = union(shown(:), st(:));
+    check(isequal(u(:).', 0:89) && isempty(intersect(shown(:), st(:))), ...
           'records: every frame shown, or dropped in a stall (%d shown, %d dropped in a stall)', numel(shown), numel(st));
     check(isempty(ysp_video('records', m)), 'records: drained');
     in = ysp_video('info', m);
@@ -328,10 +329,13 @@ function ok = ended(r, e, frames)
     % host stall over its window dropped it. The sim display runs on the
     % real clock and skips vblanks when the host stalls. The frames after
     % the last one shown are then DROP records after the END record, which
-    % names that frame. They are display_late on the END's display frame,
-    % the one after the last record. A drop for another reason is the
-    % player's own bookkeeping, not a stall, so a player that ends early
-    % fails here. The decode thread's DECODE and the soundtrack's SOUND
+    % names that frame. They are on the END's display frame, the one after
+    % the last record, and cover the frames after the last one shown, each
+    % once, in order: display_late when the END's vblank came more than one
+    % after the last record's, decode_late from the first frame that was
+    % due before the decode thread made it. A drop for another reason is
+    % the player's own bookkeeping, not a stall, so a player that ends
+    % early with the display and the decoder on time fails here. The decode thread's DECODE and the soundtrack's SOUND
     % records can land after END in the same stall, so they do not count.
     % macos-latest failed "r(end).frame == 89" once in 10 runs. The Python
     % tests on the Linux desktop, pinned to one CPU beside 12 to 16 busy
@@ -346,10 +350,16 @@ function ok = ended(r, e, frames)
         ok = r(end).frame == frames - 1;
         return;
     end
-    ok = all(cellfun(@(x) strcmp(x.kind, 'drop') && strcmp(x.why, 'display_late') && ...
-                          x.display == r(end).display + 1, after)) && ...
-         after{1}.frame == r(end).frame + 1 && ...
-         sum(cellfun(@(x) double(x.count), after)) == frames - 1 - r(end).frame;
+    nxt = double(r(end).frame) + 1;
+    ok = true;
+    for j = 1:numel(after)
+        x = after{j};
+        ok = strcmp(x.kind, 'drop') && any(strcmp(x.why, {'display_late', 'decode_late'})) && ...
+             x.display == r(end).display + 1 && x.frame == nxt && x.count > 0;
+        if ~ok, return; end
+        nxt = nxt + double(x.count);
+    end
+    ok = nxt == frames;
 end
 
 function f = stalled(e, frames)
@@ -357,7 +367,7 @@ function f = stalled(e, frames)
     % vblank) or decode_late (the decode thread had not made the frame by
     % its window). Any other drop of a movie played once at its rate is a
     % fault.
-    f = [];
+    f = zeros(1, 0);   % a row when nothing dropped: union() of a 0x0 gives a column
     for k = 1:numel(e)
         x = e{k};
         if strcmp(x.kind, 'drop') && any(strcmp(x.why, {'display_late', 'decode_late'}))
@@ -365,6 +375,7 @@ function f = stalled(e, frames)
         end
     end
     f = unique(f);
+    f = f(:).';
 end
 
 function check(cond, msg, varargin)

@@ -495,10 +495,10 @@ id = "eye-52"
 name = "yeye_wait_running() gives up at two equal reads of desc.now"
 test = "eye"
 why = "Windows' clock steps 100 ns: two quick reads of a clock that moves can match, and the open's wait failed at once (test_cal_race, MinGW and MSVC)."
-find = '''        /* the clocks before the state, as in yeye__request() (v0.9.1) */
+find = '''        /* the clocks before the state, as in yeye__request() (v0.10.0) */
         int64_t now = yeye__now(e);
         int late = now >= end || yrt_real_ns() >= real_end;'''
-replace = '''        /* the clocks before the state, as in yeye__request() (v0.9.1) */
+replace = '''        /* the clocks before the state, as in yeye__request() (v0.10.0) */
         int64_t now = yeye__now(e);
         int late = now >= end || (e->d.now && yeye__now(e) == now);'''
 
@@ -507,10 +507,10 @@ id = "eye-53"
 name = "a request's wait gives up at two equal reads of desc.now"
 test = "eye"
 why = "As eye-52, for yeye_command() and the other waits through yeye__request()."
-find = '''         * (v0.9.1) */
+find = '''         * (v0.10.0) */
         int64_t now = yeye__now(e);
         int late = now >= end || yrt_real_ns() >= real_end;'''
-replace = '''         * (v0.9.1) */
+replace = '''         * (v0.10.0) */
         int64_t now = yeye__now(e);
         int late = now >= end || (e->d.now && yeye__now(e) == now);'''
 
@@ -596,10 +596,10 @@ id = "eye-61"
 name = "yeye_wait_running()'s fallback on yrt_now_ns()"
 test = "eye"
 why = "v0.6.2: with desc.now on the virtual clock and a connect that never completes, the open's wait spun forever on its driver thread (test_eye before v0.6.2: the watchdog after 20 s)."
-find = '''        /* the clocks before the state, as in yeye__request() (v0.9.1) */
+find = '''        /* the clocks before the state, as in yeye__request() (v0.10.0) */
         int64_t now = yeye__now(e);
         int late = now >= end || yrt_real_ns() >= real_end;'''
-replace = '''        /* the clocks before the state, as in yeye__request() (v0.9.1) */
+replace = '''        /* the clocks before the state, as in yeye__request() (v0.10.0) */
         int64_t now = yeye__now(e);
         int late = now >= end || yrt_now_ns() >= real_end;'''
 
@@ -608,10 +608,10 @@ id = "eye-62"
 name = "a request's fallback on yrt_now_ns()"
 test = "eye"
 why = "v0.6.2: as eye-61, for yeye_command(), the recording and file calls through yeye__request() on a tracker that does not answer."
-find = '''         * (v0.9.1) */
+find = '''         * (v0.10.0) */
         int64_t now = yeye__now(e);
         int late = now >= end || yrt_real_ns() >= real_end;'''
-replace = '''         * (v0.9.1) */
+replace = '''         * (v0.10.0) */
         int64_t now = yeye__now(e);
         int late = now >= end || yrt_now_ns() >= real_end;'''
 
@@ -660,10 +660,10 @@ id = "eye-67"
 name = "yeye_wait_running()'s real bound with desc.now only"
 test = "eye"
 why = "v0.6.3: threaded on the virtual clock the wait naps in real time and the clock stands still, so a connect that never completed kept the driver in the wait."
-find = '''        /* the clocks before the state, as in yeye__request() (v0.9.1) */
+find = '''        /* the clocks before the state, as in yeye__request() (v0.10.0) */
         int64_t now = yeye__now(e);
         int late = now >= end || yrt_real_ns() >= real_end;'''
-replace = '''        /* the clocks before the state, as in yeye__request() (v0.9.1) */
+replace = '''        /* the clocks before the state, as in yeye__request() (v0.10.0) */
         int64_t now = yeye__now(e);
         int late = now >= end || (e->d.now && yrt_real_ns() >= real_end);'''
 
@@ -672,10 +672,10 @@ id = "eye-68"
 name = "a request's real bound with desc.now only"
 test = "eye"
 why = "v0.6.3: as eye-67, for yeye_command() in manual mode without desc.now on a tracker that does not answer."
-find = '''         * (v0.9.1) */
+find = '''         * (v0.10.0) */
         int64_t now = yeye__now(e);
         int late = now >= end || yrt_real_ns() >= real_end;'''
-replace = '''         * (v0.9.1) */
+replace = '''         * (v0.10.0) */
         int64_t now = yeye__now(e);
         int late = now >= end || (e->d.now && yrt_real_ns() >= real_end);'''
 
@@ -3243,7 +3243,7 @@ replace = '''        if (c == 0)'''
 id = "pupil-56"
 name = "Neon's probe takes no reply after its deadline check"
 test = "pupil"
-why = "v0.9.1: a Time Echo reply that came between the take and the clock read was a timeout, and BRACKET requests stopped for a second."
+why = "v0.10.0: a Time Echo reply that came between the take and the clock read was a timeout, and BRACKET requests stopped for a second."
 find = '''            yeye__plb_te_take(e);
             if (!b->te_have) {
                 b->te_wait = 0;'''
@@ -3509,7 +3509,7 @@ replace = """    return backend != YEYE_BACKEND_MOUSE;"""
 id = "eye-118"
 name = "no read after the time probe's spin"
 test = "eye"
-why = "v0.9.1: a reader preempted past the 5 ms spin while the reply came took an answering tracker for a silent one and stopped BRACKET probes for a second; under load the map then failed test_run's checks."
+why = "v0.10.0: a reader preempted past the 5 ms spin while the reply came took an answering tracker for a silent one and stopped BRACKET probes for a second; under load the map then failed test_run's checks."
 find = '''    if (r == 0) {
         r = b->f.eyelink_read_time();
         c = yeye__now(e);
@@ -3521,7 +3521,7 @@ replace = ''
 id = "eye-119"
 name = "the first time request 900 ms after the connect"
 test = "eye"
-why = "v0.9.1: test_run and the reconnect wait for the BRACKET map 500 ms (it came within 44 ms under load); a 2 s wait let a late first request pass."
+why = "v0.10.0: test_run and the reconnect wait for the BRACKET map 500 ms (it came within 44 ms under load); a 2 s wait let a late first request pass."
 find = '''    e->next_bracket = t;
 '''
 replace = '''    e->next_bracket = t + YRT_MS(900);
@@ -3531,7 +3531,7 @@ replace = '''    e->next_bracket = t + YRT_MS(900);
 id = "eye-120"
 name = "no back-off after time replies too wide in a row"
 test = "eye"
-why = "v0.9.1: a tracker that answers after max_width_ns, or a reader preempted in every spin, spun up to 5 ms each probe for pairs the fit refuses (14.6 % of a core with 4 ms replies), on a reader that may run SCHED_FIFO."
+why = "v0.10.0: a tracker that answers after max_width_ns, or a reader preempted in every spin, spun up to 5 ms each probe for pairs the fit refuses (14.6 % of a core with 4 ms replies, 5.8 % with the pause after 20), on a reader that may run SCHED_FIFO."
 find = '''            if (++b->wide_run >= YEYE__EL_WIDE_MAX) {'''
 replace = '''            if (++b->wide_run >= YEYE__EL_WIDE_MAX && 0) {'''
 
@@ -3539,11 +3539,36 @@ replace = '''            if (++b->wide_run >= YEYE__EL_WIDE_MAX && 0) {'''
 id = "eye-121"
 name = "a request's wait reads the clock after its look, in the lock"
 test = "eye"
-why = "v0.9.1: a caller stalled in that clock read held the reader off the slot and reported a command the tracker did as a TIMEOUT."
+why = "v0.10.0: a caller stalled in that clock read held the reader off the slot and reported a command the tracker did as a TIMEOUT."
 find = '''         * naps here, with desc.now or without (v0.6.3) */
         if (late) {'''
 replace = '''         * naps here, with desc.now or without (v0.6.3) */
         if (yeye__now(e) >= end || yrt_real_ns() >= real_end) {'''
+
+[[mutant]]
+id = "eye-122"
+name = "a narrow time reply does not end the count of wide ones"
+test = "eye"
+why = "v0.10.0: the pause is for a link with no usable reply in 20; one that counts every wide reply pauses a link of mixed widths about once a second, and a pause after 5 in a row kept 10 of 17 usable pairs a second with half the replies wide."
+find = """        } else {
+            b->wide_run = 0;
+        }
+    } else {
+        b->wide_run = 0;"""
+replace = """        } else {
+        }
+    } else {
+        b->wide_run = 0;"""
+
+[[mutant]]
+id = "eye-123"
+name = "yeye_wait_running() reads the clock after the state"
+test = "eye"
+why = "v0.10.0: a caller stalled between the state and the clock read reported TIMEOUT for a connect that ended in the stall."
+find = """        if (late) {
+            snprintf(e->err, sizeof e->err, "ysp_eye: %s: not running within the wait (state %s)", e->d.role,"""
+replace = """        if ((void)late, now = yeye__now(e), now >= end || yrt_real_ns() >= real_end) {
+            snprintf(e->err, sizeof e->err, "ysp_eye: %s: not running within the wait (state %s)", e->d.role,"""
 
 [[mutant]]
 id = "mouse-56"

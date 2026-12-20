@@ -98,6 +98,7 @@ function test_mex_eye()
     check(isempty(getfield(ysp_eye('samples', h), 't')), 'samples: drained');
     stats = ysp_eye('stats', h);
     check(stats.stream_dropped == 0 && stats.samples >= m && stats.stream_capacity == 16384, 'stats');
+    check(stats.probe_backoffs == 0, 'stats: probe_backoffs (3.1.0)');
     check(strcmp(stats.state, 'running') && strcmp(stats.record, 'off') && strcmp(stats.last_result, 'ok') && ...
           ~isfield(stats, 'state_name') && ~isfield(stats, 'record_name'), 'stats: names');
 
