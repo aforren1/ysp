@@ -592,7 +592,7 @@ clock the binding's frames and decisions equal the C path's line by line
   `ysp/gfx.h` or `ysp/video.h` alone that changes the binding adds the
   fourth number, as a binding-only change does (0.17.0.1: the binding on
   Linux X11). The MEX files have the
-  number 2.0.0 of their own (1.0.0 was phase A; 1.1.0 adds `ysp_gfx`'s stimuli and `ysp_video`'s movies; 1.2.0 the text; 1.2.1 `ysp_video`'s UTF-8 paths and its error ids by the header's code; 1.3.0 macOS, `caps` with `os_input_stamps` and `margin`, the open options `backend` `'metal'` and `color_depth`; 1.4.0 Linux X11, the open options `backend` `'glx_oml'`, `x_display` and `x11_override_redirect`, and the movie backends `'avf'` and `'ffmpeg'` in `info`; 1.4.1 the layout's font fallback; 1.5.0 the extension phase; 1.6.0 color glyphs in the text; 1.6.1 pack/layout 0.3.1; 1.6.2 pack/layout 0.3.2; 1.6.3 pack/layout 0.3.3; 1.6.4 pack/layout 0.3.4; 1.7.0 sub-frames; 1.7.1 `ysp/gfx.h` 0.23.1; 2.0.0 enums as names only, in and out ([One way: enums](#one-way-enums))); their `'version'` gives it
+  number 2.1.0 of their own (1.0.0 was phase A; 1.1.0 adds `ysp_gfx`'s stimuli and `ysp_video`'s movies; 1.2.0 the text; 1.2.1 `ysp_video`'s UTF-8 paths and its error ids by the header's code; 1.3.0 macOS, `caps` with `os_input_stamps` and `margin`, the open options `backend` `'metal'` and `color_depth`; 1.4.0 Linux X11, the open options `backend` `'glx_oml'`, `x_display` and `x11_override_redirect`, and the movie backends `'avf'` and `'ffmpeg'` in `info`; 1.4.1 the layout's font fallback; 1.5.0 the extension phase; 1.6.0 color glyphs in the text; 1.6.1 pack/layout 0.3.1; 1.6.2 pack/layout 0.3.2; 1.6.3 pack/layout 0.3.3; 1.6.4 pack/layout 0.3.4; 1.7.0 sub-frames; 1.7.1 `ysp/gfx.h` 0.23.1; 2.0.0 enums as names only, in and out ([One way: enums](#one-way-enums)); 2.1.0 `ysp_screen`'s `'find_display'` and `'display'`, and a display row's `x_display`); their `'version'` gives it
   and the header's as the second output. `ysp-audio` and `ysp-timeline` are dependencies
   of the same major.minor as the headers ysp-vis was built against
   (`>=0.10,<0.11` and `>=0.9,<0.10`), the rule of the tables (below), and
@@ -696,27 +696,201 @@ package, not installed. MATLAB ran with the system's libstdc++ in
 builds the other MEX files on Linux but not ysp-vis: its runner has no
 natives, X11 headers or FFmpeg headers.
 
-### The rig's sound device and display: not in every binding yet
+### The rig's sound device and display
 
 The rig profile names the sound device and the display (ysp/rigfile.h
 0.13.0, `audio` and `monitor`), audio.h 0.10.0 gives the device's id, and
 screen.h 0.23.0 finds a display by name and says which one a window is
-on. The player uses all of them (docs/player.md). The bindings do not
-all have them yet (2026-12-18):
+on. Every binding has them since 2026-12-20:
 
-| Binding | Has | Does not have |
+| Binding | Calls |
+|---|---|
+| `ysp-rigfile` 0.13.0.0 (Python) | `Profile.audio`, `Profile.monitor`, `set_audio()`, `clear_audio()`, `set_monitor()`, `clear_monitor()` |
+| MEX `ysp_rigfile` 3.2.0 | `'info'` gives `audio` (`device`) and `monitor` (`name`, `bounds`), each `[]` when the profile does not say; `'set_audio'`, `'clear_audio'`, `'set_monitor'`, `'clear_monitor'` |
+| `ysp-audio` 0.10.0 (Python) | `caps()["id"]`, `Capture.info()["id"]`; `device=` takes an id |
+| MEX `ysp_audio` 2.1.0 | `id` in `'caps'` and in `'capture_info'`; `device` takes an id |
+| `ysp-vis` 0.23.0.1 (Python) | `find_display(name, bounds, *, displays=None)`, `Screen.display()`, `Display.x_display` |
+| MEX `ysp_screen` 2.1.0 | `'find_display', name, bounds [, displays]`, `'display', h`, `x_display` in a display row |
+
+A PsychoPy program finds the display with
+`ysp.screen.find_display(**prof.monitor)`; a Psychtoolbox program with
+`ysp_screen('find_display', m.name, m.bounds)`, where `m` is
+`ysp_rigfile('info', p).monitor`. Both give the display's `id`, which
+`Screen(display=...)` and `ysp_screen('open', 'display', ...)` take.
+
+`Screen.display()` is `None`, and MEX `'display'` a 1 x 0 struct, on the
+simulated backend and when SDL (or, on GLX_OML, the X lookup) does not
+say which display the window is on.
+
+`Display` stays an 8-item tuple: `x_display` is an attribute only
+(`n_in_sequence` 8), so code that unpacks the 8 names of 0.23.0 runs on
+0.23.0.1. `tools/gen_stubs.py` types the fields past the tuple as
+properties.
+
+SDL's video runs on one thread at a time. In Python, `displays()`,
+`modes()`, `mode_multiple()` and `find_display()` release the GIL, so
+before 0.23.0.1 two threads could start and stop SDL's video at once: 4
+threads x 5 calls of `displays()` gave 0 displays 15 times on Linux X11.
+A lock in the extension now serializes these calls and the open and
+close of every screen, SIM too: the header does not let two screens open
+or close at once (`ysp/screen.h`, MEMORY AND THREADS), so a SIM open can
+wait for a window open. The lock is taken with the GIL released, and no
+Python runs while it is held.
+
+A screen's close holds the GIL. Until 0.23.0.1 it ran with the GIL
+released, and two kinds of crash came from that. A `Gfx` or `Movie`
+whose last reference another thread dropped during the close was closed
+and freed by both threads ("double free or corruption", "corrupted
+double-linked list"; `test_gfx_dropped_on_another_thread_during_close`,
+`test_movie_dropped_on_another_thread_during_close`). The gfx's timeline
+pins went back with no GIL: a trial-local `Timeline` bound to the gfx,
+then `Screen.close()`, crashed in `Timeline_dealloc` (SIGSEGV, 3 of 3
+runs, `test_close_gives_a_gfx_timeline_back`). Nothing the close waits
+for takes the GIL: the input bridge's pushes (at most 1 s), the window
+thread, the movies' decode threads and the audio callbacks run no
+Python, and the one table call that takes the GIL (a timeline's
+`evaluate`, for its tween callbacks) runs in `Gfx.begin()`, not in a
+close. `Movie.close()` holds the GIL too, the decode thread's join
+included: `yvid_close()` has no join-only step, and the GL objects it
+frees are in the gfx that other threads' `Stim` and `Texture` deallocs
+also change, which the GIL keeps apart.
+
+How long other Python threads wait (Linux desktop, i5-14500, a thread
+that spins on `time.perf_counter()` measures its longest gap):
+
+| Close | Time in the call | Longest stall of another thread |
 |---|---|---|
-| `ysp-rigfile` 0.13.0.0 (Python) | `Profile.audio`, `Profile.monitor`, `set_audio()`, `set_monitor()` | |
-| MEX `ysp_rigfile` 3.1.0 | A profile with `audio` and `monitor` loads (the header is 0.13.0) | The keys in `'info'`, and their setters |
-| `ysp-audio` 0.10.0 (Python) | `caps()["id"]`, `Capture.info()["id"]`; `device=` takes an id | |
-| MEX `ysp_audio` 2.0.0 | `device` takes an id (the header is 0.10.0) | The id in `'caps'` and in the capture's info |
-| `ysp-vis` 0.23.0 and MEX `ysp_screen` | The describe line's `sdl_display=` (the display the window is on, with `x_display=` on X11) | `yscr_find_display()`, `yscr_find_display_in()`, `yscr_get_display()`; `yscr_display_info.x_display` in `displays()` |
+| SIM screen with a gfx | 0.02 ms | not measured |
+| 640 x 360 window with a gfx, GLX_OML | 33 ms median, 15 to 37 ms (8 closes) | not measured |
+| `Movie.close()`, 1920 x 1080 QOI movie playing on a SIM screen at 60 Hz | 2.95 ms median, 4.27 ms max (8) | 2.96 ms median, 4.29 ms max |
+| `Screen.close()` of a SIM screen with that movie | 7.65 ms median, 9.51 ms max (8) | 3.23 ms median, 4.46 ms max |
 
-Why: each is a binding change with its own runs in MATLAB and Octave,
-left to a later change so that this one changes no MEX file. Until the functions are bound, a PsychoPy or Psychtoolbox program finds
-the display in the display list (`displays()`, MEX `'displays'`) by the
-profile's name and bounds, and reads the display used from the describe
-line.
+The worst case is longer: a close waits up to 1 s for an input-bridge
+push inside SDL (`ysp/screen.h`, INPUT, "The gate"), and on Windows up
+to 5 s for the window thread (`YSCR__WT_CLOSE_MS`). Every Python thread
+waits with it. Neither wait runs Python, so neither deadlocks, but on Windows a
+Python GUI thread (Tk, for example) that owns a window the window thread
+sends a message to cannot answer during that wait. Close screens while
+no such push or GUI call is pending, or accept the stall.
+
+The close takes the lock first, with the GIL released, then takes the
+GIL: every holder of both takes them in that order. A screen is busy
+while one of its calls runs without the GIL: the `Screen()`, `Gfx()` and
+`Movie()` opens, `begin()`, `flip()`, `flip_at()`, `wait_flip()`,
+`title()`, `cursor()`, `grab()` and a close's wait for the lock. A `Gfx`
+or `Movie` freed during such a call on another thread is parked on the
+screen, with the references it needs, and the dealloc returns at once.
+The busy call frees it when it ends, with the GIL, and the screen stays
+busy until those frees end. A movie's frees can run Python that gives up
+the GIL (an `Audio`'s close); with busy cleared first, another thread's
+call could start and walk the gfx's movies while they were freed (9
+frees during another thread's call in 15 s, in a review of 41a8b983;
+`test_screen_stays_busy_while_the_drop_is_freed`). So a call on the
+screen from a finalizer that those frees run, or from another thread
+meanwhile, raises `BusyError`, on a closing screen too (not
+`ClosedError`). A dealloc that waited for that call instead (b36e4658) waited out the
+frame loop: a frame loop gives up the GIL only while it is busy, so a
+`Movie` dropped during a 4 s loop returned after 3.92 s, and "drop, then
+stop the loop" never ended. Now the drop takes 0.002 ms median, 0.008 ms
+max at a 1/60 s period, and 0.001 ms median, 0.006 ms max at 2 ms (10
+drops each; `test_movie_dropped_during_a_frame_loop_returns_at_once`,
+`test_gfx_dropped_during_a_frame_loop_returns_at_once`). A parked node
+holds a reference to the screen or the gfx, so the screen outlives what
+is parked on it. In a forked child, a screen that a parent's thread was
+in a call on stays busy, and what is parked on it leaks
+(`test_movie_dropped_in_a_forked_child`: 10 of 10 children hung until
+their alarm with the wait, 10 of 10 ended with the parking).
+
+The free's cost moves to the frame thread. A 1920 x 1080 QOI movie with
+a decode thread, playing, dropped on another thread during a 1/60 s SIM
+frame loop made the `begin()` that freed it return 1.88 to 4.16 ms later
+(median 2.7 ms, 10 drops; Linux desktop, i5-14500), mostly the decode
+thread's join. That is more than a 2 ms frame budget and about a quarter
+of a 60 Hz frame. `Movie.close()` from another thread raises
+`BusyError` during the loop, and `ysp/video.h` has no call that stops
+the decode thread apart from `yvid_close()`, so the binding cannot start
+the join on the dropping thread. Close or drop movies on the frame
+thread, between trials.
+
+Known limit (from before 0.23.0.1): a `Stim`, `Texture`, `Text`, `Font`,
+or a `Gfx` or `Movie` that is not parked, freed on a thread where the
+screen's GL context is not current, calls GL with no current context.
+With glvnd those calls do nothing and the GL objects leak. Free them on
+the frame thread.
+
+A daemon thread in `Screen.close()` when the interpreter finalizes is
+stopped by CPython where it asks for the GIL, which can be with the lock
+held; a later open or display call then waits forever. Not reproduced on
+CPython 3.12 to 3.14. Close screens before the interpreter exits, or
+from a thread that is not a daemon.
+
+A close gives Python objects back: the gfx's timeline pins
+(`g.timeline()`, `g.bind()`) and the movies' audio and timeline pins.
+`yv_pin_release()` (`bindings/share/ysp_vis_core.h`) is the host's hook
+for every such release. Under the lock, Python keeps them in nodes of
+the gfx and of the movie, so nothing is allocated under the lock. After
+the unlock, with the GIL still held, it copies them out and gives them
+back: a release can run a finalizer, which could open a screen and take
+the lock again. Released under the lock, a finalizer that opened a
+screen waited for itself
+(`test_close_gives_movie_pins_back_after_the_lock`,
+`test_gfx_timeline_release_runs_after_the_lock`: each ran into its 60 s
+limit on a build with the release under the lock).
+
+A fork resets the lock in the child (`os.register_at_fork`), and the
+child forgets the screens that other threads opened
+(`test_forked_child_forgets_other_threads_screens`). Before, a fork
+while another thread held the lock left the child's next open waiting
+forever: the test's first fork, with a thread opening and closing SIM
+screens, hung without the reset; 40 of 40 passed with it. Only the
+binding's state is reset, not SDL's or Xlib's.
+
+While a window screen is open without a window thread (Linux X11, and
+Windows with `window_thread` off), its frame loop runs SDL's video on its
+thread. These calls, and the open of another window screen, from
+another thread raise `Error`; the message gives the
+`threading.get_ident()` of the thread that opened the screen, and says
+that a screen whose thread ended can be closed from here. On GLX_OML
+(Mesa radeonsi) that close works, and a new window opens after it
+(`test_close_after_the_opening_thread_ended`); other platforms were not
+checked. The binding
+knows that thread, not the one that runs the frames: open and run frames
+on the same thread. With the window thread on (the Windows default), the
+calls go to it and work from any thread. macOS refuses every call off
+the main thread before this, with a message that names the main thread.
+In the test, a call made during a 2.52 s open waited 2.47 to 2.51 s for
+it, and every call made after the open (16 of 19 or 20 calls) was
+refused.
+
+A ThreadSanitizer build of the extension (gcc 12, `setarch -R`, CPython
+not instrumented) ran the threaded window tests and the SIM close, race,
+fork, frame-loop drop and busy-drain tests (17 tests): no race in the binding's code.
+All reports had their racing access in Mesa's radeonsi driver (called
+from `Gfx()`, `flip()` and `close()`); with that driver suppressed, no
+report. An AddressSanitizer build ran the SIM tests (106 passed, 19
+skipped): no report.
+
+SDL numbers the displays anew at each start of its video, and the header
+maps an old id through the last 16 displays that it listed. On the
+2-display Linux desktop, `modes(id)` with an id from a `displays()` list
+raised `ArgumentError` after 8 more lists, and worked after 7. Take the
+id from the last list, or use `find_display()`.
+
+What ran, on 2026-12-20, on the Linux desktop (Debian 12, gcc 12.2,
+CPython 3.12.14, Octave 7.3.0 with `octave-dev` unpacked, not
+installed; DISPLAY `:0.0`):
+
+| Run | Result |
+|---|---|
+| ysp-vis Python tests, with `YSP_VIS_WINDOW=1` | 122 passed, 3 skipped (2 macOS only, 1 needs `YSP_VIS_AUDIO=1`); 106 passed, 19 skipped without it. The window's `display()` is the describe line's `sdl_display=` (`x_display` `:0.0`), and `find_display()` finds it by name and bounds |
+| `tools/ci_python.py stubs ysp_vis` | `gen_stubs.py --check` and stubtest clean |
+| Octave MEX: `test_mex_rigfile`, `test_mex_device`, `test_mex_audio` | 116, 136 and 135 checks pass |
+| Octave MEX: `test_mex_vis`, `test_mex_vis_gfx`, `test_mex_video`, `test_mex_vis_text`, `test_mex_share` | 128, 133, 84, 57 and 26 checks pass |
+| Octave MEX: `test_mex_vis_window` | 23 checks pass |
+
+MATLAB was not run (license error 5201 on this machine). `ysp_rigfile.c`, `ysp_audio.c`
+and `ysp_vis.c` compile with no warning under `gcc -Wall -Wextra
+-Wshadow` against both R2024a's and Octave 7.3's `mex.h`.
 
 ## Sharing one implementation across modules
 
@@ -1496,7 +1670,11 @@ and `Cones`), and the MEX `ysp_screen`, `ysp_gfx`, `ysp_video` and
 `ysp_vis` 2.0.0 (from 1.7.1: results changed type, and a movie record's
 `decision` and `why` became numbers).
 
-`ysp-vis` is 0.23.0 (2026-12-18: `ysp/screen.h` 0.23.0, a display by
+`ysp-vis` is 0.23.0.1 (2026-12-20: the binding of `ysp/screen.h`
+0.23.0's display by name: `find_display()`, `Screen.display()` and
+`Display.x_display`; MEX `ysp_screen`, `ysp_gfx`, `ysp_video` and
+`ysp_vis` 2.1.0: `'find_display'`, `'display'`, a display row's
+`x_display`). 0.23.0 (2026-12-18: `ysp/screen.h` 0.23.0, a display by
 name and bounds and the display used, not bound; built on `ysp/audio.h`
 0.10.0, so `ysp-audio` `>=0.10,<0.11`). 0.22.0 (2026-12-17: `ysp/screen.h` 0.22.0, the input
 bridge's gate around SDL's quit; no change to the binding's API).

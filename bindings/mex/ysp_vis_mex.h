@@ -37,7 +37,7 @@
 
 /* The binding's own version (docs/bindings.md, Versions): the thin files and
  * the core must be the same build. */
-#define YV_MEX_VERSION "2.0.0"   /* 1.1.0: ysp_gfx stimuli, lists, groups, textures, bindings; the slim frame; ysp_video movies;
+#define YV_MEX_VERSION "2.1.0"   /* 1.1.0: ysp_gfx stimuli, lists, groups, textures, bindings; the slim frame; ysp_video movies;
                                   * 1.2.0: ysp_gfx text (fonts, texts laid out by Skribidi, glyph and word boxes);
                                   * 1.2.1: ysp_video paths in UTF-8 and error ids by the header's code (ysp/video.h 0.6.0);
                                   * 1.3.0: macOS arm64 (METAL; every call on the main thread), caps os_input_stamps and
@@ -61,7 +61,9 @@
                                   *        settle, sync, abort reasons, a stimulus's enum parameters, params,
                                   *        movie info and events); 'constants' gives the sets of the numeric
                                   *        records and events, as structs; a movie record's decision and why
-                                  *        are numbers */
+                                  *        are numbers;
+                                  * 2.1.0: a display by name and bounds (ysp/screen.h 0.23.0): ysp_screen
+                                  *        'find_display' and 'display'; a display row's x_display */
 #define YV_CORE_ABI 1
 #define YV_CORE_SYMBOL "ysp_vis_core"
 

@@ -2899,8 +2899,8 @@ conditions).
 ## Bindings
 
 `ysp-audio` 0.10.0 (Python `ysp.audio`; from 0.10.0, `caps()["id"]` and
-`Capture.info()["id"]`) and the MEX function `ysp_audio` 2.0.0 (built
-on v0.10.0 unchanged; it does not give the id) bind this header for a PsychoPy or Psychtoolbox experiment, and own
+`Capture.info()["id"]`) and the MEX function `ysp_audio` 2.1.0 (from
+2.1.0, `id` in `'caps'` and `'capture_info'`) bind this header for a PsychoPy or Psychtoolbox experiment, and own
 the one audio implementation that `ysp-vis` shares through a C table
 ([bindings.md](bindings.md#sharing-one-implementation-across-modules)).
 Both compile miniaudio 0.11.25 in. The Python reference is

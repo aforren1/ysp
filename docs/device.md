@@ -393,7 +393,13 @@ v0.13.0, OUTPUTS).
 The hash of the profile changes with `audio` and `monitor`, so a data
 file's header names the devices its times came from. In Python,
 `Profile.set_audio()` and `Profile.set_monitor()` do the same
-(`ysp.rigfile` 0.13.0.0).
+(`ysp.rigfile` 0.13.0.0); in MATLAB and Octave, `ysp_rigfile('set_audio',
+p, device)` and `ysp_rigfile('set_monitor', p, name, [x y w h])` (MEX
+3.2.0). A PsychoPy or Psychtoolbox program opens the display with
+`ysp.screen.find_display(**prof.monitor)` or `ysp_screen('find_display',
+m.name, m.bounds)` (`m` from `ysp_rigfile('info', p).monitor`), and the
+sound device with `audio.device` as `ysp.audio.Audio(device=...)` or
+`ysp_audio('open', struct('device', ...))` takes it.
 
 In the file:
 
@@ -1811,7 +1817,7 @@ i5-14500). Files only; the player's runs are in docs/player.md.
 | Mutants (`tests/mutate/rigfile.toml`) | `rig-249` to `rig-265`: 17 of 17 killed. The anchors of `rig-38` and `rig-55` moved (the root's key list); killed. The whole list: 256 killed, 3 skipped (macOS), and `rig-46` to `rig-51` survive on Linux as before |
 | Fuzz (`tests/fuzz/json_fuzz.c`) | Seed `profile13` (both keys, a name with a quote, a negative x). The seeds and 20,000 random mutations of `profile13` replay clean under ASan and UBSan (`setarch -R`, GCC 12.2). No libFuzzer campaign: no clang here |
 | `ysp.rigfile` 0.13.0.0 | `test_audio_and_monitor`: the properties, the setters and their refusals with the reader's message, `TypeError` for bounds that are not four ints (a bool, a float), the canonical order, the removal back to the old hash. 32 pass (CPython 3.12, Linux, with `ysp-device`, `ysp-eye` and `ysp-dpx`); `gen_stubs.py --check` and stubtest clean |
-| MEX `ysp_rigfile` | Not changed: `info` has no `audio` or `monitor` yet (no `mkoctfile` on this machine to build it) |
+| MEX `ysp_rigfile` 3.2.0 (2026-12-20) | `info.audio` and `info.monitor`, `'set_audio'`, `'clear_audio'`, `'set_monitor'`, `'clear_monitor'`. `test_mex_rigfile.m` 108 checks and `test_mex_device.m` 136 pass in Octave 7.3 (`octave-dev` unpacked, not installed): the fields, a round trip through the text, the hash, the refusals with the reader's message and no change, the removal back to the old hash. MATLAB not run (license error 5201) |
 
 ## Bindings
 
@@ -1822,13 +1828,10 @@ signal adapters; 0.7.0 since 2026-12-13, with the eye tracker and VPixx
 roles; 0.8.0.0 since 2026-12-14, with the mouse and webcam roles; 0.8.0.1 since 2026-12-15, a webcam role's `desc()`; 0.9.0.0 since 2026-12-15, an EyeLink role's `edf`; 0.11.0.0 since 2026-12-16, the `commands` and `restore` lists; 0.11.1.0 the same day, `desc()`'s `eyelink_restore`; 0.12.0.0 the same day, `set_eye_signal()`; 0.13.0.0 since 2026-12-18, `audio`, `monitor` and their setters), and the MEX functions `ysp_device` 1.0.1 and
 `ysp_rigfile` 1.0.0 (1.1.0 since 2026-11-16: `info.signals`; 1.2.0 since
 2026-12-13: a role's `eye` and `dpx`, `'set_option'`; 2.2.0 since
-2026-12-14: the mouse and webcam roles; 2.3.0 since 2026-12-15: a webcam role's `'desc'`; 2.4.0 since 2026-12-15: `eye.edf`; 2.5.0 since 2026-12-16: `eye.commands` and `eye.restore`; 3.0.0 the same day: `'desc'`'s `eyelink_restore`; 3.1.0 the same day: `info.signals`' `tracker` and `eye`). Since 2026-12-14,
+2026-12-14: the mouse and webcam roles; 2.3.0 since 2026-12-15: a webcam role's `'desc'`; 2.4.0 since 2026-12-15: `eye.edf`; 2.5.0 since 2026-12-16: `eye.commands` and `eye.restore`; 3.0.0 the same day: `'desc'`'s `eyelink_restore`; 3.1.0 the same day: `info.signals`' `tracker` and `eye`; 3.2.0 since 2026-12-20: `info.audio`, `info.monitor` and their setters). Since 2026-12-14,
 `ysp-device` 0.5.2.1, `ysp-rigfile` 0.7.0.1 and the MEX `ysp_device` 2.0.0
 and `ysp_rigfile` 2.0.0 use one spelling for each enum value
-(docs/bindings.md, "One way: enums"; the decision below). The MEX
-`ysp_rigfile` 3.1.0 loads a profile with `audio` and `monitor` (v0.13.0)
-but does not give them in `'info'` and has no setters for them
-([bindings.md](bindings.md#the-rigs-sound-device-and-display-not-in-every-binding-yet)). The user is a PsychoPy or Psychtoolbox experiment:
+(docs/bindings.md, "One way: enums"; the decision below). The user is a PsychoPy or Psychtoolbox experiment:
 it loads the rig profile, opens a role's device, reads its events on the
 ysp_rt clock, sends trigger codes, reads the device's status, and logs the
 profile's notes and the tiers. The packages' READMEs

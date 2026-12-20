@@ -709,6 +709,222 @@ def test_soundtrack_default_device(sim, clips, tmp_path):
             assert abs(on.residual) < 0.001
 
 
+def test_movie_dropped_on_another_thread_during_close(clips):
+    # Thread B drops the last reference to a Movie while the main thread
+    # closes its screen: both closed and freed the movie (SIGSEGV in
+    # fclose, "corrupted double-linked list", an ASan double free at
+    # 7562cd9b). In a new interpreter, so a crash fails the test.
+    code = (
+        "import threading, ysp.screen as yscr, ysp.gfx as ygfx, ysp.video as yvid\n"
+        "for i in range(40):\n"
+        "    s = yscr.Screen(backend=yscr.Backend.SIM, sim_period=1 / 60)\n"
+        "    g = ygfx.Gfx(s)\n"
+        "    box = [yvid.Movie(g, %r)]\n"
+        "    go = threading.Event()\n"
+        "    def drop():\n"
+        "        go.wait()\n"
+        "        box.clear()\n"
+        "    t = threading.Thread(target=drop)\n"
+        "    t.start()\n"
+        "    go.set()\n"
+        "    s.close()\n"
+        "    t.join()\n"
+        "print('ok')\n" % clips["s30"])
+    try:
+        p = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        pytest.fail("no end in 60 s (a hang)")
+    assert p.returncode == 0 and p.stdout.strip() == "ok", (p.returncode, p.stdout, p.stderr[-2000:])
+
+
+def alone(code, timeout=60):
+    """code in a new interpreter: a crash or a hang fails the test, not the
+    session. Returns its stdout."""
+    try:
+        p = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        pytest.fail("no end in %d s (a hang)" % timeout)
+    assert p.returncode == 0, (p.returncode, p.stdout, p.stderr[-2000:])
+    return p.stdout
+
+
+FRAME_LOOP = (
+    "import threading, time, ysp.screen as yscr, ysp.gfx as ygfx, ysp.video as yvid, ysp.timeline as ytl\n"
+    "s = yscr.Screen(backend=yscr.Backend.SIM, sim_period=%r)\n"
+    "g = ygfx.Gfx(s)\n"
+    "tl = ytl.Timeline(['x'])\n"
+    "box = [yvid.Movie(g, %r, timeline=tl, base=1%s)]\n"
+    "stop = False\n"
+    "def loop():\n"
+    "    while not stop:\n"
+    "        s.begin()\n"
+    "        s.flip()\n"
+    "t = threading.Thread(target=loop)\n"
+    "t.start()\n"
+    "time.sleep(0.3)\n")
+
+
+@pytest.mark.parametrize("period", [1 / 60, 0.002])
+def test_movie_dropped_during_a_frame_loop_returns_at_once(clips, period):
+    # Another thread's frame loop gives up the GIL only inside begin() and
+    # flip(), where the screen is busy. A dealloc that waited for idle took
+    # the whole loop (3.92 s of 4 s), and "drop, then stop" never ended
+    # (b36e4658). The movie is parked and freed when the busy call ends.
+    out = alone(FRAME_LOOP % (period, clips["s30"], "") + (
+        "from ysp import _vis\n"
+        "c0 = _vis._park_counts()\n"
+        "t0 = time.perf_counter()\n"
+        "box.clear()\n"
+        "dt = time.perf_counter() - t0\n"
+        "time.sleep(0.1)\n"
+        "pins = tl.pins\n"            # freed by the loop's next busy call
+        "stop = True\n"
+        "t.join(10)\n"
+        "c = [a - b for a, b in zip(_vis._park_counts(), c0)]\n"
+        "print(dt, pins, t.is_alive(), *c)\n"
+        "s.close()\n"))
+    dt, pins, alive, parked, freed, idle = out.split()
+    assert float(dt) < 0.05 and pins == "0" and alive == "False", out
+    assert parked == freed and idle == "0", out
+
+
+def test_gfx_dropped_during_a_frame_loop_returns_at_once():
+    # A Gfx with no movie (a parked movie's node keeps its gfx, which then
+    # goes inside the frees, not in a dealloc during the loop). 5 rounds:
+    # the loop is busy almost all the time, but a drop can fall between
+    # its calls, and then the gfx is freed at once.
+    out = alone(
+        "import threading, time, ysp.screen as yscr, ysp.gfx as ygfx\n"
+        "from ysp import _vis\n"
+        "c0 = _vis._park_counts()\n"
+        "dts = []\n"
+        "for _ in range(5):\n"
+        "    s = yscr.Screen(backend=yscr.Backend.SIM, sim_period=1 / 60)\n"
+        "    gb = [ygfx.Gfx(s)]\n"
+        "    stop = False\n"
+        "    def loop():\n"
+        "        while not stop:\n"
+        "            s.begin()\n"
+        "            s.flip()\n"
+        "    t = threading.Thread(target=loop)\n"
+        "    t.start()\n"
+        "    time.sleep(0.1)\n"
+        "    t0 = time.perf_counter()\n"
+        "    gb.clear()\n"
+        "    dts.append(time.perf_counter() - t0)\n"
+        "    time.sleep(0.05)\n"
+        "    stop = True\n"
+        "    t.join(10)\n"
+        "    assert not t.is_alive()\n"
+        "    s.close()\n"
+        "c = [a - b for a, b in zip(_vis._park_counts(), c0)]\n"
+        "print(max(dts), *c)\n")
+    dt, parked, freed, idle = out.split()
+    assert float(dt) < 0.05, out
+    assert 1 <= int(parked) <= 5 and parked == freed and idle == "0", out
+
+
+def test_screen_stays_busy_while_the_drop_is_freed(clips):
+    # The frame thread frees what was dropped after its call. A movie's
+    # unpin can run Python that gives up the GIL (here a finalizer that
+    # sleeps). With busy cleared first, another thread's call started then
+    # and walked the gfx's movies while they were freed (a review of
+    # 41a8b983). Busy now stays set until the frees end: that call raises.
+    code = (
+        "import threading, time, ysp.screen as yscr, ysp.gfx as ygfx, ysp.video as yvid, ysp.timeline as ytl\n"
+        "inside, seen = threading.Event(), []\n"
+        "class Probe:\n"
+        "    x = 0.0\n"
+        "    def __del__(self):\n"
+        "        seen.append(threading.current_thread() is t)\n"
+        "        inside.set()\n"
+        "        time.sleep(0.3)\n"
+        "s = yscr.Screen(backend=yscr.Backend.SIM, sim_period=1 / 60)\n"
+        "g = ygfx.Gfx(s)\n"
+        "tl = ytl.Timeline(['x'])\n"
+        "tl.bind(Probe(), 'x', 'x')\n"
+        "box = [yvid.Movie(g, %r, timeline=tl, base=1, inline_decode=True), yvid.Movie(g, %r, inline_decode=True)]\n"
+        "del tl\n"
+        "stop = False\n"
+        "def loop():\n"
+        "    while not stop:\n"
+        "        s.begin()\n"
+        "        s.flip()\n"
+        "t = threading.Thread(target=loop)\n"
+        "t.start()\n"
+        "time.sleep(0.2)\n"
+        "box.clear()\n"
+        "assert inside.wait(5)\n"
+        "try:\n"
+        "    s.wait_flip()\n"
+        "    got = 'ran'\n"
+        "except yscr.BusyError:\n"
+        "    got = 'busy'\n"
+        "stop = True\n"
+        "t.join(10)\n"
+        "print(seen, got, t.is_alive())\n"
+        "s.close()\n" % (clips["s30"], clips["s30"]))
+    out = alone(code)
+    assert out.split() == ["[True]", "busy", "False"], out
+
+
+@pytest.mark.skipif(not hasattr(os, "fork") or sys.platform == "darwin", reason="POSIX fork; macOS: Cocoa in a forked child")
+def test_movie_dropped_in_a_forked_child(clips):
+    # A fork while the parent's frame loop was in begin() or flip() left the
+    # child's screen busy with no thread to end the call: a dealloc that
+    # waited hung (5 of 5 children, b36e4658). The movie is parked and
+    # leaks in the child. Inline decoding: the child has no decode thread
+    # to join.
+    out = alone(FRAME_LOOP % (1 / 60, clips["s30"], ", inline_decode=True") + (
+        "import os, signal, warnings\n"
+        "warnings.simplefilter('ignore', DeprecationWarning)\n"
+        "codes = []\n"
+        "for _ in range(10):\n"
+        "    pid = os.fork()\n"
+        "    if pid == 0:\n"
+        "        signal.alarm(5)\n"
+        "        box.clear()\n"
+        "        del g\n"
+        "        os._exit(0)\n"
+        "    codes.append(os.waitpid(pid, 0)[1])\n"
+        "    time.sleep(0.01)\n"
+        "stop = True\n"
+        "t.join(10)\n"
+        "print(codes)\n"
+        "s.close()\n"), timeout=120)
+    assert out.strip() == str([0] * 10), out
+
+
+def test_close_gives_movie_pins_back_after_the_lock(clips):
+    # A screen's close gives back its movies' pins. A release can run any
+    # finalizer: here the Timeline's last reference goes, and a bound
+    # object's __del__ opens and closes a screen, which takes the binding's
+    # video lock. Given back under the lock, it waited for itself (8ea71c24);
+    # now they go back after the unlock. In a new interpreter, so a hang or
+    # a crash fails the test.
+    code = (
+        "import ysp.screen as yscr, ysp.gfx as ygfx, ysp.timeline as ytl, ysp.video as yvid\n"
+        "class Probe:\n"
+        "    x = 0.0\n"
+        "    def __del__(self):\n"
+        "        with yscr.Screen(backend=yscr.Backend.SIM, sim_period=1 / 60):\n"
+        "            print('probe')\n"
+        "s = yscr.Screen(backend=yscr.Backend.SIM, sim_period=1 / 60)\n"
+        "g = ygfx.Gfx(s)\n"
+        "tl = ytl.Timeline(['x'])\n"
+        "tl.bind(Probe(), 'x', 'x')\n"
+        "m = yvid.Movie(g, %r, timeline=tl, base=1, inline_decode=True)\n"
+        "del tl\n"
+        "s.close()\n"
+        "print('closed')\n" % clips["s30"])
+    try:
+        p = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        pytest.fail("the close did not end in 60 s (the lock waited for itself)")
+    assert p.returncode == 0, (p.returncode, p.stderr)
+    assert p.stdout.split() == ["probe", "closed"], p.stdout
+
+
 def test_timeline_base(sim, clips):
     s, g = sim
     tl = ytl.Timeline(["x"])

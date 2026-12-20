@@ -20,7 +20,7 @@ function test_mex_vis()
 
     % ---- versions and the core
     [bv, hv] = ysp_screen('version');
-    check(strcmp(bv, '2.0.0') && ~isempty(regexp(hv, '^\d+\.\d+\.\d+$', 'once')), 'version: binding %s, header %s', bv, hv);
+    check(strcmp(bv, '2.1.0') && ~isempty(regexp(hv, '^\d+\.\d+\.\d+$', 'once')), 'version: binding %s, header %s', bv, hv);
     [~, gv] = ysp_gfx('version');
     [~, vv] = ysp_video('version');
     info = ysp_vis('info');
@@ -151,6 +151,65 @@ function test_mex_vis()
     sy = ysp_screen('sync', h);
     check(~sy.untimed && ischar(sy.rule) && isempty(sy.rule), 'sync: no rule fired, an empty name');
 
+    % ---- the display: by name and bounds in a list (2.1.0, ysp/screen.h 0.23.0); none on sim
+    d = ysp_screen('display', h);
+    check(isstruct(d) && isempty(d) && isfield(d, 'x_display') && isfield(d, 'name'), 'display: none on sim (a 1 x 0 struct)');
+    L = struct('id', {1, 2, 3}, 'name', {'DELL U2412M', 'DELL U2412M', 'LG 27GN950'}, 'x', {0, 1920, -2560}, ...
+               'y', {0, 0, 0}, 'w', {1920, 1920, 2560}, 'h', {1200, 1200, 1440}, 'primary', {true, false, false}, ...
+               'x_display', {'', '', ''});
+    d = ysp_screen('find_display', 'LG 27GN950', [], L);
+    check(d.id == 3 && d.x == -2560, 'find_display: by name');
+    d = ysp_screen('find_display', '', [1920 0 1920 1200], L);
+    check(d.id == 2 && strcmp(d.name, 'DELL U2412M'), 'find_display: by bounds');
+    d = ysp_screen('find_display', 'DELL U2412M', [0 0 1920 1200], L);
+    check(d.id == 1 && d.primary && isequal(fieldnames(d), fieldnames(L)), 'find_display: name and bounds, the list''s row');
+    expect_error('ysp_screen:arg', @() ysp_screen('find_display', 'DELL U2412M', [], L));            % two
+    expect_error('ysp_screen:arg', @() ysp_screen('find_display', 'LG 27GN950', [0 0 2560 1440], L));  % a near match
+    expect_error('ysp_screen:arg', @() ysp_screen('find_display', '', [], L));                       % neither field
+    expect_error('ysp_screen:arg', @() ysp_screen('find_display', 'x', [], struct([])));              % no display
+    expect_error('ysp_screen:arg', @() ysp_screen('find_display', 'x', [0 0 1], L));
+    expect_error('ysp_screen:arg', @() ysp_screen('find_display', 'x', [0 0 0.5 1], L));
+    expect_error('ysp_screen:arg', @() ysp_screen('find_display', 'x', [], struct('name', 'x')));    % no bounds
+    expect_error('ysp_screen:usage', @() ysp_screen('find_display', 'x'));
+    expect_error('ysp_screen:arg', @() ysp_screen('find_display', 'x', [0 0; 1920 1200], L));   % 1x4 only
+    expect_error('ysp_screen:arg', @() ysp_screen('find_display', 'x', [0; 0; 1920; 1200], L));
+    expect_error('ysp_screen:arg', @() ysp_screen('find_display', ['DELL U2412M' char(0) 'x'], [], L));   % C would cut it
+    B = L;
+    B(2).name = ['DELL U2412M' char(0) 'x'];
+    expect_error('ysp_screen:arg', @() ysp_screen('find_display', 'LG 27GN950', [], B));
+    B = L;
+    B(2).id = 1.5;
+    expect_error('ysp_screen:arg', @() ysp_screen('find_display', 'LG 27GN950', [], B));
+    % the message lists every display, past 1024 bytes
+    W = struct('id', num2cell(1:40), 'name', arrayfun(@(k) sprintf('%s %02d', repmat('M', 1, 50), k), 1:40, 'UniformOutput', false), ...
+               'x', num2cell(1920 * (0:39)), 'y', 0, 'w', 1920, 'h', 1080, 'primary', false, 'x_display', '');
+    m = '';
+    try
+        ysp_screen('find_display', 'nothing', [], W);
+    catch e
+        m = e.message;
+    end
+    check(numel(m) > 2400 && ~isempty(strfind(m, [repmat('M', 1, 50) ' 40'' at 74880,0'])), ...
+          'find_display: a long message whole (%d bytes)', numel(m)); %#ok<STREMP>
+    m = '';
+    try
+        ysp_screen('find_display', 'LG 27GN950', [0 0 2560 1440], L);
+    catch e
+        m = e.message;
+    end
+    check(~isempty(strfind(m, 'no display is named ''LG 27GN950'' at 0,0 2560x1440')) && ...
+          ~isempty(strfind(m, '''DELL U2412M'' at 0,0 1920x1200 (primary);')), 'find_display: the message lists the displays'); %#ok<STREMP>
+    % two X screens, one monitor each, both at 0,0: x_display tells them apart in the message
+    X = struct('id', {5, 6}, 'name', 'P2419H', 'x', 0, 'y', 0, 'w', 1920, 'h', 1080, 'primary', false, ...
+               'x_display', {':0.0', ':0.1'});
+    m = '';
+    try
+        ysp_screen('find_display', '', [0 0 1920 1080], X);
+    catch e
+        m = e.message;
+    end
+    check(~isempty(strfind(m, 'on :0.0;')) && ~isempty(strfind(m, 'on :0.1;')), 'find_display: x_display in the message'); %#ok<STREMP>
+
     % ---- gfx on a screen handle from ysp_screen: one table
     g = ysp_gfx('open', h, 0.5);
     check(isa(g, 'uint64') && g ~= h, 'ysp_gfx opens on ysp_screen''s handle');
@@ -200,7 +259,7 @@ function test_mex_vis()
     % ---- functionSignatures.json (MATLAB's tab completion) matches the MEX
     [cmds, ent] = sig_entry(here, 'ysp_screen');
     u = unique(cmds);
-    check(numel(u) == 27, 'signatures: %d commands', numel(u));
+    check(numel(u) == 29, 'signatures: %d commands', numel(u));
     % request_abort would abort the next begin; displays and modes ask the OS
     check(sig_commands_ok(@ysp_screen, u, {'request_abort', 'displays', 'modes'}) == numel(u), ...
           'signatures: every command is one');

@@ -37,6 +37,10 @@ function test_mex_audio()
     check(strcmp(c.backend, 'null') && c.rate == 48000 && c.channels == 2 && c.period_frames == 480, 'caps');
     check(abs(c.period - 0.01) < 1e-12 && strcmp(c.pos_source, 'callback') && isempty(c.os_latency), 'caps in seconds, no claim');
     check(ischar(c.worst_tier), 'caps: worst_tier is a name');
+    % 2.1.0 (ysp/audio.h 0.10.0): the id names the device on the next run;
+    % the null device has none
+    check(ischar(c.id) && isempty(c.id) && ~isempty(strfind(ysp_audio('describe', h), ' id='''' ')), 'caps: id'); %#ok<STREMP>
+    check(strcmp(bv, '2.1.0'), 'version: the binding''s, %s', bv);
     check(~isempty(strfind(ysp_audio('describe', h), 'backend=Null')), 'describe');
     [l, lns] = ysp_audio('lead', h);
     % Below 0 while the next callback is more than a period late on the
@@ -211,6 +215,7 @@ function test_mex_audio()
     cp = ysp_audio('capture_open', struct('backend', 'null', 'channels', 1, 'ring', 0.5));
     ci = ysp_audio('capture_info', cp);
     check(strcmp(ci.tier, 'sim') && strcmp(ci.pos_source, 'callback') && ci.rate == 48000 && ci.channels == 1, 'capture_open');
+    check(ischar(ci.id) && isempty(ci.id), 'capture_info: id (2.1.0), none on the null input');
     pause(0.1);
     [cx, first] = ysp_audio('capture_read', cp);
     check(isa(cx, 'single') && size(cx, 2) == 1 && size(cx, 1) > 0 && all(cx == 0) && first >= 0, 'capture_read');
