@@ -457,7 +457,7 @@ id = "dv-44"
 name = "a box's text records are not joined"
 test = "devices"
 why = "ysp/device.h v0.8.0 cuts a key of up to 300 characters into records of 34: one row a record would cut the key."
-find = '''    if (x->n && x->more && x->what == w + 1 && memcmp(x->text, t, w) == 0) {'''
+find = '''    if (x->n && x->what == w + 1 && memcmp(x->text, t, w) == 0) {'''
 replace = '''    if (0) {'''
 
 [[mutant]]
@@ -467,9 +467,9 @@ test = "devices"
 why = "device.h gives each piece at most 34 characters: with the cap gone a full key or pin record looks short and ends its text."
 find = '''    room = (size_t)CAP - 2 - w;
     if (room > 34) room = 34;
-    if (x->n && x->more && x->what == w + 1'''
+    /* a text joins only while its last piece was full (n > 0 means so) */'''
 replace = '''    room = (size_t)CAP - 2 - w;
-    if (x->n && x->more && x->what == w + 1'''
+    /* a text joins only while its last piece was full (n > 0 means so) */'''
 
 [[mutant]]
 id = "dv-46"
@@ -555,3 +555,72 @@ test = "real"
 why = "A device_text row waits in the writer's side buffer; oddball has no trace or eye role to make it, so its first row would stop the session."
 find = '''        if (!p->roles[i].dev || p->checking || p->wq_rows || !p->writer_open) continue;'''
 replace = '''        continue;'''
+
+# dv-56 to dv-63: the review of 9e3636be: a ring loss, STATE and GAP, and
+# session.json's escapes (devices_test.c box_cases(); seam_cases() in this
+# build)
+
+[[mutant]]
+id = "dv-56"
+name = "a LOSS does not mark the text joining"
+test = "devices"
+why = "The refused records may be the rest of a text that waits across drains: its row must say it may be incomplete."
+find = '''        if (p->roles[i].dev && p->roles[i].dev_text.n) p->roles[i].dev_text.lossy = true;'''
+replace = '''        (void)i;'''
+
+[[mutant]]
+id = "dv-57"
+name = "a text begun after a LOSS in the same drain is not marked"
+test = "devices"
+why = "yrt_ring_drain() reads the refusals before it copies: records after the LOSS in one drain may come before the refused ones."
+find = '''        x->lossy = p->dev_loss || x->after_loss;'''
+replace = '''        x->lossy = x->after_loss;'''
+
+[[mutant]]
+id = "dv-58"
+name = "the first text after a LOSS is not marked"
+test = "devices"
+why = "Its start may be among the refused records: \"key BBB\" alone names no device."
+find = '''        p->roles[i].dev_text.after_loss = true;'''
+replace = ''''''
+
+[[mutant]]
+id = "dv-59"
+name = "a text still joining after a LOSS waits for the next record"
+test = "devices"
+why = "The review's case: a later record continued it, and the row was a key that names no device, flags 0."
+find = '''        if (!p->roles[i].dev) continue;
+        if (pl_dev_text_out(p, &p->roles[i]) < 0) return -1;'''
+replace = '''        if (!p->roles[i].dev) continue;'''
+
+[[mutant]]
+id = "dv-60"
+name = "STATE and GAP do not end a box's text"
+test = "devices"
+why = "The reader writes them between texts: a text that waits at one lost its end."
+find = '''    if (e->kind == YDEV_REC_STATE || e->kind == YDEV_REC_GAP) {'''
+replace = '''    if (0) {'''
+
+[[mutant]]
+id = "dv-61"
+name = "an OUT record ends a box's text"
+test = "devices"
+why = "OUT records come from the frame thread and the trailing-edge worker, between the reader's records."
+find = '''    if (e->kind == YDEV_REC_STATE || e->kind == YDEV_REC_GAP) {'''
+replace = '''    if (e->kind == YDEV_REC_STATE || e->kind == YDEV_REC_GAP || e->kind == YDEV_REC_OUT) {'''
+
+[[mutant]]
+id = "dv-62"
+name = "session.json's device strings are not escaped"
+test = "devices"
+why = "A serial number is the USB descriptor's bytes; ysp/json.h refuses invalid UTF-8, and the field would be missing."
+find = '''    pl_dev_escape(buf, sizeof buf, s);'''
+replace = '''    snprintf(buf, sizeof buf, "%s", s);'''
+
+[[mutant]]
+id = "dv-63"
+name = "'%' is not escaped"
+test = "devices"
+why = "Without it an escaped byte and the same text in the serial number read the same."
+find = '''        if (c == '%' || c < 0x20 || c > 0x7E) {'''
+replace = '''        if (c < 0x20 || c > 0x7E) {'''

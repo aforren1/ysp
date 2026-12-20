@@ -31,6 +31,10 @@ Cases (--only takes one name):
                             code goes out from the board's reader thread
                             (a ydev_rule), and the rows have no
                             SENT_MISMATCH
+  box_error                 oddball with an error (--max-seconds 4)
+                            and no tracker: exit 1, the TriggerBox's
+                            device_text rows and device_ring_lost still
+                            written (player 0.23.0)
   abort                     Shift+Esc in the middle: exit 3, the rows of
                             the finished trials, session.json "aborted",
                             the mode and the gamma ramp back
@@ -928,6 +932,36 @@ def case_noafter(ctx):
         print("  noafter: exit %s" % rc, flush=True)
         if check(rc == 0, "noafter: exit %s: %s" % (rc, out.strip()[-300:])):
             check_bytes("noafter", d, pty, read_csv(os.path.join(d, "trials.csv")))
+    finally:
+        pty.close()
+
+
+def case_box_error(ctx):
+    """Player 0.23.0: oddball with its TriggerBox on a pty and an error
+    (--max-seconds 4) that ends the session, with no tracker: exit 1, and
+    the early end still drains the ring into events.csv and writes
+    device_ring_lost (before, only a session with a tracker did)."""
+    print("== box_error", flush=True)
+    pack, dd = build_pack(ctx, "oddball")
+    frm, duration, min_rt = the_response(dd)
+    pty = Pty()
+    try:
+        rig = make_rig(ctx, "box_error", pty.a)
+        sim_dir, trials, events, frames = plan_from_sim(ctx, "box_error", pack, rig, ctx.trials)
+        plan = timing_plan(trials, events, frames, frm, duration)
+        keys = key_of(dd)
+        for tr in plan:
+            tr["_duration"] = duration
+            tr["name"] = tr["key"]
+            tr["key"] = keys[tr["key"]]
+        rc, d, sent, out = run_real(ctx, "box_error", pack, plan, rig, extra=ctx.odd_extra + ["--max-seconds", "4"])
+        print("  box_error: exit %s" % rc, flush=True)
+        if not check(rc == 1, "box_error: exit %s: %s" % (rc, out.strip()[-300:])):
+            return
+        with open(os.path.join(d, "session.json")) as f:
+            sj = json.load(f)
+        check(sj.get("device_ring_lost") == 0, "box_error: session.json device_ring_lost %s" % sj.get("device_ring_lost"))
+        check_identity("box_error", d, "trig", pty.a)
     finally:
         pty.close()
 
@@ -2403,7 +2437,7 @@ def main():
         return 0
     ctx = Ctx(a)
     os.makedirs(ctx.out, exist_ok=True)
-    cases = ["rdk", "afc2", "stroop", "oddball", "oddball_offset", "noafter", "lost", "rule", "rule2", "lateread", "fewer", "maxfires", "abort", "panic", "refuse", "alloc",
+    cases = ["rdk", "afc2", "stroop", "oddball", "oddball_offset", "noafter", "box_error", "lost", "rule", "rule2", "lateread", "fewer", "maxfires", "abort", "panic", "refuse", "alloc",
              "signals", "signals_examples", "livecap", "devices", "devices_resp_offset", "alloc_devices", "gaze"] + sorted(GAZE_COST)
     for c in cases:
         if a.only and c != a.only and not (a.only in ("devices_resp", "devices_badopen", "devices_error") and c == "devices"):
@@ -2420,6 +2454,8 @@ def main():
             case_noafter(ctx)
         elif c == "lost":
             case_lost(ctx)
+        elif c == "box_error":
+            case_box_error(ctx)
         elif c == "rule2":
             case_rule2(ctx)
         elif c == "lateread":

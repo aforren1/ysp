@@ -1068,8 +1068,9 @@ static pl_role* pl_dev_role(pl_player* p, uint32_t device) {
     return NULL;
 }
 
-/* The text joining on the role, written. flags 1: cut to the side
- * buffer's slot. */
+/* The text joining on the role, written: PL_DEV_TEXT_CUT when cut to the
+ * side buffer's slot, PL_DEV_TEXT_LOSS when the ring refused records that
+ * may be its own. */
 static int pl_dev_text_out(pl_player* p, pl_role* r) {
     pl_dev_text* x = &r->dev_text;
     yds_event ev;
@@ -1079,11 +1080,38 @@ static int pl_dev_text_out(pl_player* p, pl_role* r) {
     ev.trial_index = x->trial;
     ev.kind = "device_text";
     ev.role = r->def->name;
-    ev.flags = x->cut ? 1 : 0;
+    ev.flags = (x->cut ? PL_DEV_TEXT_CUT : 0) | (x->lossy ? PL_DEV_TEXT_LOSS : 0);
     x->text[x->n] = '\0';
     x->n = 0;
-    x->more = x->cut = false;
+    x->more = x->cut = x->lossy = false;
     return p->ds_open ? pl_event_text(p, &ev, x->text) : 0;
+}
+
+/* A LOSS record: the refused records came after the records drained
+ * before it, but they may come before records after it in this drain
+ * (yrt_ring_drain() reads the refusals, then copies). So the text
+ * joining now and each text begun until the ring is empty may miss a
+ * record. */
+void pl_dev_loss(pl_player* p) {
+    int i;
+    p->dev_loss = true;
+    for (i = 0; p->roles && i < p->def->n_roles; i++)
+        if (p->roles[i].dev && p->roles[i].dev_text.n) p->roles[i].dev_text.lossy = true;
+}
+
+/* The drain's end after a LOSS, with the ring empty: every record from
+ * before the refusals is in. A text still joining may have lost its end,
+ * and no later record may continue it; the role's next text may have lost
+ * its start. */
+int pl_dev_loss_end(pl_player* p) {
+    int i;
+    p->dev_loss = false;
+    for (i = 0; p->roles && i < p->def->n_roles; i++) {
+        if (!p->roles[i].dev) continue;
+        if (pl_dev_text_out(p, &p->roles[i]) < 0) return -1;
+        p->roles[i].dev_text.after_loss = true;
+    }
+    return 0;
 }
 
 /* A TEXT record: "<what> <piece>". ysp/device.h (v0.8.0, ydev__text())
@@ -1091,16 +1119,23 @@ static int pl_dev_text_out(pl_player* p, pl_role* r) {
  * piece continues the text and a shorter one, empty if need be, ends it.
  * Unlike ysp/eye.h's, the pieces of one text do not share a time: the
  * row takes the first's. The device always ends a text, so a text waits
- * only when the ring refused its last record; the next text or the end
- * writes it. */
+ * past a drain only when the reader is writing it, or when the ring
+ * refused its end (pl_dev_loss_end() writes it); the role's next text,
+ * its STATE or GAP record, or the session's end writes it. */
 int pl_dev_log(pl_player* p, const yrt_event* e) {
     enum { CAP = (int)sizeof(((yrt_payload*)0)->text) };
     pl_role* r;
     pl_dev_text* x;
     const char* t;
     size_t n = 0, w, room, piece, m;
-    if (e->source != YRT_SRC_DEVICE || e->kind != YDEV_REC_TEXT || !(r = pl_dev_role(p, e->aux))) return 0;
+    if (e->source != YRT_SRC_DEVICE || !(r = pl_dev_role(p, e->aux))) return 0;
     x = &r->dev_text;
+    if (e->kind == YDEV_REC_STATE || e->kind == YDEV_REC_GAP) {
+        /* the reader writes these between texts, never inside one; OUT
+         * and mark records come from other threads and may */
+        return pl_dev_text_out(p, r) < 0 ? -1 : 0;
+    }
+    if (e->kind != YDEV_REC_TEXT) return 0;
     t = e->u.text;
     while (n < (size_t)CAP && t[n]) n++;
     for (w = 0; w < n && t[w] != ' '; w++) {}
@@ -1113,7 +1148,8 @@ int pl_dev_log(pl_player* p, const yrt_event* e) {
     piece = w < n ? n - w - 1 : 0;
     room = (size_t)CAP - 2 - w;
     if (room > 34) room = 34;
-    if (x->n && x->more && x->what == w + 1 && memcmp(x->text, t, w) == 0) {
+    /* a text joins only while its last piece was full (n > 0 means so) */
+    if (x->n && x->what == w + 1 && memcmp(x->text, t, w) == 0) {
         size_t k = piece;
         if (x->n + k > sizeof x->text - 1) {
             k = sizeof x->text - 1 - x->n;
@@ -1129,6 +1165,8 @@ int pl_dev_log(pl_player* p, const yrt_event* e) {
         x->what = w + 1;
         x->t_ns = e->t_ns;
         x->trial = pl_xdev_trial_at(p, e->t_ns);
+        x->lossy = p->dev_loss || x->after_loss;
+        x->after_loss = false;
     }
     x->more = piece == room;
     return x->more ? 1 : (pl_dev_text_out(p, r) < 0 ? -1 : 1);
@@ -1250,17 +1288,46 @@ static const char* pl_pupil_name(int u) {
  * RUNNING (pl_role_open() waits for it), so its pin is set. The pin does
  * not change in a session: a reconnect takes only a port that matches it.
  * A reconnect's port, key and location are in its device_text rows. */
+/* A device's string for session.json, escaped as ydev_port_key() escapes
+ * a key's fields: '%', control bytes and bytes above 0x7E as %XX. A serial
+ * number is the USB descriptor's bytes and need not be UTF-8, which
+ * ysp/json.h refuses (yjs_new_stringz() gives NULL, and the field would be
+ * missing). out holds 3 * the input's bytes. */
+static void pl_dev_escape(char* out, size_t cap, const char* s) {
+    static const char hex[] = "0123456789ABCDEF";
+    size_t k = 0;
+    for (; *s && k + 4 <= cap; s++) {
+        unsigned char c = (unsigned char)*s;
+        if (c == '%' || c < 0x20 || c > 0x7E) {
+            out[k++] = '%';
+            out[k++] = hex[c >> 4];
+            out[k++] = hex[c & 15];
+        } else {
+            out[k++] = (char)c;
+        }
+    }
+    out[k] = '\0';
+}
+
+static void pl_dev_field(yjs_arena* a, yjs_value* o, const char* key, const char* s) {
+    char buf[3 * sizeof(((ydev_stats*)0)->found) + 1];
+    pl_dev_escape(buf, sizeof buf, s);
+    yjs_set(a, o, key, yjs_new_stringz(a, buf));
+}
+
 void pl_dev_session(const pl_role* r, yjs_arena* a, yjs_value* o) {
     ydev_stats st;
     if (!r->dev) return;
     ydev_get_stats(r->dev, &st);
-    yjs_set(a, o, "port", yjs_new_stringz(a, st.found));
-    yjs_set(a, o, "ident", yjs_new_stringz(a, st.ident));
+    pl_dev_field(a, o, "port", st.found);
+    pl_dev_field(a, o, "ident", st.ident);
     /* "" for a port the OS does not list (a pseudo-terminal by its port:
-     * name) and for another transport (parallel) */
+     * name) and for another transport (parallel). The key and the pin are
+     * escaped already (ydev_port_key(): bytes 0x21 to 0x7E only), and a
+     * second escape would change their '%' */
     yjs_set(a, o, "port_key", yjs_new_stringz(a, st.port_key));
-    yjs_set(a, o, "serial_number", yjs_new_stringz(a, st.serial_number));
-    yjs_set(a, o, "location", yjs_new_stringz(a, st.location));
+    pl_dev_field(a, o, "serial_number", st.serial_number);
+    pl_dev_field(a, o, "location", st.location);
     yjs_set(a, o, "pin", yjs_new_stringz(a, st.pin));
 }
 

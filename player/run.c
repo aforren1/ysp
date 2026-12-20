@@ -1961,6 +1961,7 @@ int pl_devices_drain(pl_player* p) {
              * session.json; a producer never waits for room */
             if (r->source == YRT_SRC_RT && r->kind == YRT_KIND_LOSS) {
                 p->ring_lost += r->u.u64[0];
+                pl_dev_loss(p);
                 continue;
             }
             h = pl_xdev_out_hold(p, r, &ready);
@@ -1968,6 +1969,9 @@ int pl_devices_drain(pl_player* p) {
             if (pl_device_rec(p, h > 0 ? &ready : r) < 0) return -1;
         }
     }
+    /* the ring is empty: every record that the LOSS's refusals came after
+     * is in, so a box text still joining may miss its end */
+    if (p->dev_loss && pl_dev_loss_end(p) < 0) return -1;
     while (pl_xdev_out_stale(p, p->xdev_ending ? INT64_MAX : yrt_now_ns() - PL_MARK_WAIT_NS, &ready))
         if (pl_device_rec(p, &ready) < 0) return -1;
     return 0;

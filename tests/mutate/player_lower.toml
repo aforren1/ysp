@@ -649,8 +649,8 @@ id = "ck-29"
 name = "an early end does not copy the tracker's file"
 test = "devices"
 why = "After an error the file would stay on the Host PC, and session.json would not say so."
-find = '''    if (p->ds_open && !p->ds.finished && pl_xdev_eyes_open(p)) pl_close_eyes(p);'''
-replace = '''    if (0) pl_close_eyes(p);'''
+find = '''    if (p->ds_open && !p->ds.finished && pl_xdev_eyes_open(p)) {'''
+replace = '''    if (0) {'''
 
 [[mutant]]
 id = "ck-30"
@@ -754,3 +754,34 @@ why = "real_test.py devices_error: an error in a real session; the RESTORE and c
 find = '''    (void)pl_xdev_close_eyes_early(p);
     if (!drain ||'''
 replace = '''    if (!drain ||'''
+
+[[mutant]]
+id = "pl-42"
+name = "an early end with no tracker leaves the boxes' records"
+test = "devices"
+why = "Player 0.23.0 (the review of 9e3636be): the ring's last records and the texts joining reach events.csv after an error too (devices_test.c seam_cases())."
+find = '''        if (p->ds_open && !p->ds.finished) pl_close_boxes(p);'''
+replace = ''''''
+
+[[mutant]]
+id = "pl-43"
+name = "an early end with no tracker writes no device_ring_lost"
+test = "devices"
+why = "0 says every record reached its row; after an error the data must say so too."
+find = '''    yjs_arena_init_heap(&a, 0);
+    (void)yds_session_set(&p->ds, "device_ring_lost", yjs_new_int(&a, (int64_t)p->ring_lost));
+    yjs_arena_free(&a);
+}
+
+void pl_close(pl_player* p) {'''
+replace = '''}
+
+void pl_close(pl_player* p) {'''
+
+[[mutant]]
+id = "pl-44"
+name = "the boxes' early end has no event queue"
+test = "devices"
+why = "A load that fails after the data set opened has no queue from pl_run(); the boxes' rows need one."
+find = '''    if (!p->events) p->events = (yds_event*)pl_alloc(p, PL_EVENT_QUEUE * sizeof(yds_event));'''
+replace = ''''''

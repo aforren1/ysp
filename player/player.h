@@ -315,7 +315,12 @@ typedef struct pl_dev_text {
     int     trial;
     bool    more;              /* its last record was full: one follows      */
     bool    cut;               /* longer than text: cut                      */
+    bool    lossy;             /* the ring refused records that may be its   */
+    bool    after_loss;        /* the role's next text may have lost its start */
 } pl_dev_text;
+
+/* device_text rows' flags (0.23.0) */
+enum { PL_DEV_TEXT_CUT = 1, PL_DEV_TEXT_LOSS = 2 };
 
 typedef struct pl_role {
     const yexp_role* def;
@@ -681,6 +686,8 @@ struct pl_player {
     bool        ring_open;
     yrt_event*  dev_recs;          /* PL_DEV_DRAIN, for the drain        */
     uint64_t    ring_lost;         /* records the full ring refused      */
+    bool        dev_loss;          /* a LOSS in this drain: box texts may
+                                    * miss records (devices.c)           */
     ygfx_file_cache pcache;        /* compiled programs (a real run)     */
     ygfx_view   view;              /* deg: from the mode the screen got  */
 
@@ -1042,6 +1049,10 @@ int  pl_xdev_log_flush(pl_player* p);
  * 0 not one, -1 a write failed. pl_xdev_log_flush() ends a text still
  * joining. */
 int  pl_dev_log(pl_player* p, const yrt_event* r);
+/* A LOSS record in the drain, and the drain's end with the ring empty:
+ * the box texts that may miss a record get PL_DEV_TEXT_LOSS. */
+void pl_dev_loss(pl_player* p);
+int  pl_dev_loss_end(pl_player* p);
 /* session.json's device row of a box's role, at the start: the port, the
  * device's answer and (0.23.0) which physical device (ydev_stats). */
 void pl_dev_session(const pl_role* r, yjs_arena* a, yjs_value* o);

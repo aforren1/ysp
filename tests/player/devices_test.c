@@ -41,8 +41,14 @@
 #define _CRT_SECURE_NO_WARNINGS
 #endif
 #if defined(PL_DEVICES_MUT)
-/* the mutation runner (tests/mutate/player_devices.toml): the player's
- * sources compiled in, devices.c the mutated copy */
+/* the mutation runner (tests/mutate/player_devices.toml) and ctest's
+ * test_player_devices_seam: the player's sources compiled in, devices.c
+ * the mutated copy. ysp/device.h's port listing is the test's (its test
+ * seam, YDEV__LIST_PORTS, as tests/adapt/device_test.c uses it), so a
+ * pseudo-terminal can be a listed USB port: seam_cases(). */
+struct yser_port_info;
+static int dt_list_ports(struct yser_port_info* out, int max);
+#define YDEV__LIST_PORTS(out, max) dt_list_ports(out, max)
 #include "impl.c"
 #include "eval.c"
 #include "host.c"
@@ -581,7 +587,20 @@ static int log_rows_of(const char* dir, const char* prefix, log_row* out, int ca
         cut(out[n].trial, sizeof out[n].trial, col[1]);
         cut(out[n].code, sizeof out[n].code, col[8]);
         cut(out[n].flags, sizeof out[n].flags, col[17]);
-        cut(out[n].text, sizeof out[n].text, col[19]);
+        {
+            /* a text with a comma or a quote is quoted, its quotes doubled */
+            const char* q = col[19];
+            size_t len = strlen(q), at = 0, j;
+            if (len >= 2 && q[0] == '"' && q[len - 1] == '"') {
+                for (j = 1; j + 1 < len && at + 1 < sizeof out[n].text; j++) {
+                    out[n].text[at++] = q[j];
+                    if (q[j] == '"') j++;
+                }
+                out[n].text[at] = '\0';
+            } else {
+                cut(out[n].text, sizeof out[n].text, q);
+            }
+        }
         n++;
     }
     fclose(f);
@@ -821,10 +840,35 @@ static void box_drain(pl_player* p) {
     CHECK(pl_devices_drain(p) == 0);
 }
 
+/* One TEXT record "<what> <piece>" of a box, pushed as it is: the
+ * ring's return (YRT_ERR_FULL when it refuses it). */
+static int box_rec(yrt_ring* ring, uint32_t device, int64_t t, const char* text) {
+    yrt_event e;
+    memset(&e, 0, sizeof e);
+    e.source = YRT_SRC_DEVICE;
+    e.kind = YDEV_REC_TEXT;
+    e.aux = device;
+    e.t_ns = t;
+    cut(e.u.text, sizeof e.u.text, text);
+    return yrt_ring_push(ring, &e);
+}
+
+/* Another record of a box: STATE, GAP or OUT. */
+static int box_other(yrt_ring* ring, uint32_t device, int64_t t, uint16_t kind) {
+    yrt_event e;
+    memset(&e, 0, sizeof e);
+    e.source = YRT_SRC_DEVICE;
+    e.kind = kind;
+    e.aux = device;
+    e.t_ns = t;
+    return yrt_ring_push(ring, &e);
+}
+
 static pl_player g_p3;
 static ydev_device g_box_real;   /* about 70 KB: static */
 static ydev_device g_box_fake;
 static unsigned char g_ring3[YRT_RING_BYTES(1024)];
+static unsigned char g_ring_small[YRT_RING_BYTES(16)];
 
 /* session.json's row and events.csv's device_text rows of two box roles:
  * "resp", a ysp/device.h instance on a pseudo-terminal through a symbolic
@@ -1018,6 +1062,91 @@ static void box_cases(void) {
     CHECK(p->roles[1].dev_text.n > 0);   /* the last pin waits */
     CHECK(pl_xdev_log_flush(p) == 0);
     CHECK(p->roles[1].dev_text.n == 0);
+    {
+        /* an OUT record between a key's records does not end it (another
+         * thread writes it); the role's STATE ends it (the reader writes
+         * it between texts), as GAP does */
+        static const char full[] = "key 0123456789012345678901234567890123";
+        CHECK(box_rec(&p->ring, 4, t + 120, full) == 0);
+        CHECK(box_other(&p->ring, 4, t + 121, YDEV_REC_OUT) == 0);
+        CHECK(box_rec(&p->ring, 4, t + 122, "key abc") == 0);
+        CHECK(box_rec(&p->ring, 4, t + 130, full) == 0);
+        CHECK(box_other(&p->ring, 4, t + 131, YDEV_REC_STATE) == 0);
+        CHECK(box_rec(&p->ring, 4, t + 132, "key def") == 0);
+        CHECK(box_rec(&p->ring, 4, t + 140, full) == 0);
+        CHECK(box_other(&p->ring, 4, t + 141, YDEV_REC_GAP) == 0);
+        CHECK(box_rec(&p->ring, 4, t + 142, "key ghi") == 0);
+        box_drain(p);
+    }
+    {
+        /* a real LOSS: a 16-record ring. Ten texts of "resp", then a key of
+         * 9 records of which the ring takes 6: the drain's LOSS heads 16
+         * records, so each text begun before the ring is empty may miss
+         * one (flags 2); the key that waits at the end is written, flags
+         * 2, and its last record, pushed later, is a text of its own,
+         * flags 2 (it may have lost its start). The next text: flags 0 */
+        yrt_ring_desc sd;
+        char txt[64];
+        int refused = 0;
+        uint64_t lost0 = p->ring_lost;
+        yrt_ring_close(&p->ring);
+        memset(&sd, 0, sizeof sd);
+        sd.memory = g_ring_small;
+        sd.bytes = sizeof g_ring_small;
+        CHECK(yrt_ring_open(&p->ring, &sd));
+        /* a key waiting across drains (the reader writing it) when a LOSS
+         * comes: its row may miss a record, flags 2 */
+        CHECK(box_rec(&p->ring, 4, t + 180, "key ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ") == 0);
+        box_drain(p);
+        CHECK(p->roles[1].dev_text.n > 0);
+        for (k = 0; k < 15; k++) CHECK(box_other(&p->ring, 3, t + 181 + k, YDEV_REC_STATE) == 0);
+        CHECK(box_rec(&p->ring, 4, t + 197, "key YYY") == 0);
+        CHECK(box_rec(&p->ring, 4, t + 198, "pin lost") != 0);
+        box_drain(p);
+        CHECK(p->ring_lost == lost0 + 1);
+        lost0 = p->ring_lost;
+        for (k = 0; k < 10; k++) {
+            snprintf(txt, sizeof txt, "port p%d", k);
+            CHECK(box_rec(&p->ring, 3, t + 200 + k, txt) == 0);
+        }
+        snprintf(txt, sizeof txt, "key AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");   /* 34: full */
+        for (k = 0; k < 8; k++) refused += box_rec(&p->ring, 4, t + 220 + k, txt) != 0;
+        refused += box_rec(&p->ring, 4, t + 228, "key BBB") != 0;
+        CHECK(refused == 3);
+        box_drain(p);
+        CHECK(p->ring_lost == lost0 + 3 && !p->dev_loss && p->roles[1].dev_text.n == 0);
+        CHECK(box_rec(&p->ring, 4, t + 240, "key BBB") == 0);
+        CHECK(box_rec(&p->ring, 4, t + 250, "pin short") == 0);
+        box_drain(p);
+        /* the same word after a lost end record: 15 STATE records of
+         * "resp", then a refusal that fills its record, whose empty end
+         * the ring refuses; the next refusal must not join it */
+        for (k = 0; k < 15; k++) CHECK(box_other(&p->ring, 3, t + 300 + k, YDEV_REC_STATE) == 0);
+        snprintf(txt, sizeof txt, "refused %s", ref31);
+        CHECK(box_rec(&p->ring, 4, t + 320, txt) == 0);
+        CHECK(box_rec(&p->ring, 4, t + 321, "refused ") != 0);
+        box_drain(p);
+        CHECK(p->ring_lost == lost0 + 4);
+        CHECK(box_rec(&p->ring, 4, t + 330, "refused another reason") == 0);
+        CHECK(box_rec(&p->ring, 4, t + 340, "refused third") == 0);
+        box_drain(p);
+    }
+    {
+        /* session.json's fields from bytes JSON cannot hold: escaped as
+         * the key escapes, never missing */
+        yjs_arena a2;
+        yjs_value* o2;
+        snprintf(g_box_fake.snap.serial_number, sizeof g_box_fake.snap.serial_number, "ab\xff" "c%%d e");
+        snprintf(g_box_fake.snap.ident, sizeof g_box_fake.snap.ident, "box\x01" "1");
+        snprintf(g_box_fake.snap.location, sizeof g_box_fake.snap.location, "\xc3\xa9");
+        yjs_arena_init_heap(&a2, 0);
+        o2 = yjs_new(&a2, YJS_OBJECT);
+        pl_dev_session(&p->roles[1], &a2, o2);
+        CHECK(strcmp(json_str(o2, "serial_number"), "ab%FFc%25d e") == 0);
+        CHECK(strcmp(json_str(o2, "ident"), "box%011") == 0 && strcmp(json_str(o2, "location"), "%C3%A9") == 0);
+        CHECK(strcmp(json_str(o2, "port_key"), "serial:16C0:0483:12345:1-1.4:1.0") == 0);
+        yjs_arena_free(&a2);
+    }
     CHECK(pl_events_flush(p, true) == 0);
     CHECK(yds_finish(&p->ds) == 0);
     yds_close(&p->ds);
@@ -1033,12 +1162,14 @@ static void box_cases(void) {
             if (n >= 2 && strcmp(rows[1].text, want) != 0) printf("  row 1: '%s'\n", rows[1].text);
             at = 2;
         }
-        CHECK(n == at + 14);
+        CHECK(n == at + 36);
         for (i = 0; i < n; i++) {
+            /* 1: the cut key; 2: the texts of the drains with a LOSS */
+            const char* f = i == at + 10 ? "1" : (i >= at + 19 && i <= at + 31) || (i >= at + 33 && i <= at + 34) ? "2" : "0";
             CHECK(strcmp(rows[i].kind, "device_text") == 0 && strcmp(rows[i].trial, "") == 0);
-            CHECK(strcmp(rows[i].flags, i == at + 10 ? "1" : "0") == 0);
+            CHECK(strcmp(rows[i].flags, f) == 0);
         }
-        if (n == at + 14) {
+        if (n == at + 36) {
             const log_row* m = &rows[at];
             snprintf(want, sizeof want, "key %s", key39);
             /* the first record's time, not the last's */
@@ -1065,8 +1196,21 @@ static void box_cases(void) {
             CHECK(strcmp(m[12].text, "pin short") == 0);
             snprintf(want, sizeof want, "pin %s", pin34);
             CHECK(strcmp(m[13].text, want) == 0);
+            CHECK(strcmp(m[14].text, "key 0123456789012345678901234567890123abc") == 0);
+            CHECK(strcmp(m[15].text, "key 0123456789012345678901234567890123") == 0 && strcmp(m[16].text, "key def") == 0);
+            CHECK(strcmp(m[17].text, "key 0123456789012345678901234567890123") == 0 && strcmp(m[18].text, "key ghi") == 0);
+            CHECK(strcmp(m[19].text, "key ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZYYY") == 0);
+            for (k = 0; k < 10; k++) {
+                snprintf(want, sizeof want, "port p%d", k);
+                CHECK(strcmp(m[20 + k].role, "resp") == 0 && strcmp(m[20 + k].text, want) == 0);
+            }
+            CHECK(strcmp(m[30].role, "trig") == 0 && strncmp(m[30].text, "key AAAA", 8) == 0 && strlen(m[30].text) == 4 + 6 * 34);
+            CHECK(strcmp(m[31].text, "key BBB") == 0 && strcmp(m[32].text, "pin short") == 0);
+            snprintf(want, sizeof want, "refused %s", ref31);
+            CHECK(strcmp(m[33].text, want) == 0);
+            CHECK(strcmp(m[34].text, "refused another reason") == 0 && strcmp(m[35].text, "refused third") == 0);
         }
-        if (n != at + 14)
+        if (n != at + 36)
             for (i = 0; i < n; i++) printf("  row %d: %s %s %s '%s'\n", i, rows[i].kind, rows[i].role, rows[i].flags, rows[i].text);
     }
     if (real) ydev_close(&g_box_real);
@@ -1090,6 +1234,187 @@ static void box_cases(void) {
         CHECK(dt_rmdir(ds) == 0);
     }
 }
+
+#if defined(PL_DEVICES_MUT)
+/* --- a listed USB port through the seam (0.23.0) --------------------------- */
+
+static yser_port_info g_list[4];
+static int g_nlist = -1;   /* -1: the OS's listing */
+
+static int dt_list_ports(yser_port_info* out, int max) {
+    int i;
+    if (g_nlist < 0) return yser_list_ports(out, max);
+    for (i = 0; i < g_nlist && i < max; i++) out[i] = g_list[i];
+    return g_nlist;
+}
+
+#if defined(__linux__)
+static int pty_open(char* slave, size_t cap) {
+    int ptn = -1, unlock = 0, m = open("/dev/ptmx", O_RDWR | O_NOCTTY);
+    if (m < 0) return -1;
+    if (ioctl(m, TIOCSPTLCK, &unlock) != 0 || ioctl(m, TIOCGPTN, &ptn) != 0) {
+        close(m);
+        return -1;
+    }
+    snprintf(slave, cap, "/dev/pts/%d", ptn);
+    return m;
+}
+
+static void list_set(int i, const char* name, const char* ser, const char* loc) {
+    memset(&g_list[i], 0, sizeof g_list[i]);
+    cut(g_list[i].name, sizeof g_list[i].name, name);
+    cut(g_list[i].serial_number, sizeof g_list[i].serial_number, ser);
+    cut(g_list[i].location, sizeof g_list[i].location, loc);
+    g_list[i].vid = 0x16C0;
+    g_list[i].pid = 0x0483;
+}
+
+static pl_player g_p4;
+static ydev_device g_seam_dev;
+static unsigned char g_ring4[YRT_RING_BYTES(1024)];
+
+/* A box role whose key, serial:16C0:0483::, matches two listed ports at
+ * its first open (refused), then one (it runs: port, key and pin), then,
+ * LOST, only another board that matches the key and not the pin (refused
+ * again). session.json's row while it runs; then pl_close()'s early end
+ * with no tracker writes the rows (0.23.0) and device_ring_lost. */
+static void seam_cases(void) {
+    static const ytr_col cols[] = { YTR_COL_TEXT("participant", "1") };
+    static const char* const fam[] = { "line" };
+    static yexp_role role;
+    static yexp_def def;
+    static log_row rows[32];
+    pl_player* p = &g_p4;
+    yrt_ring_desc rd;
+    yds_desc d;
+    ydev_desc dd;
+    yjs_arena a;
+    yjs_value* o;
+    char ds[96], path[256], sa[64], sb[64], want[300];
+    int ma, mb, n, i, s = -1;
+    int64_t end;
+    snprintf(ds, sizeof ds, "%s/seam", g_dir);
+    ma = pty_open(sa, sizeof sa);
+    mb = pty_open(sb, sizeof sb);
+    CHECK(ma >= 0 && mb >= 0);
+    if (ma < 0 || mb < 0) return;
+    memset(&role, 0, sizeof role);
+    role.name = "box"; role.direction = 0; role.family = fam; role.n_family = 1;
+    memset(&def, 0, sizeof def);
+    def.roles = &role;
+    def.n_roles = 1;
+    memset(p, 0, sizeof *p);
+    p->def = &def;
+    p->args.out_dir = ds;
+    memset(&rd, 0, sizeof rd);
+    rd.memory = g_ring4;
+    rd.bytes = sizeof g_ring4;
+    CHECK(yrt_ring_open(&p->ring, &rd));
+    p->ring_open = true;
+    p->roles = (pl_role*)calloc(1, sizeof(pl_role));
+    p->roles[0].def = &role;
+    p->roles[0].trigger = -1;
+    p->roles[0].stream = p->roles[0].clock_stream = -1;
+    p->dev_recs = (yrt_event*)calloc(PL_DEV_DRAIN, sizeof(yrt_event));
+    memset(&d, 0, sizeof d);
+    d.dir = ds;
+    d.trial_cols = cols;
+    d.n_trial_cols = 1;
+    CHECK(yds_open(&p->ds, &d));
+    p->ds_open = true;
+    /* two boards of the key */
+    list_set(0, sa, "12345", "1-1.4:1.0");
+    list_set(1, sb, "67890", "1-1.3:1.0");
+    g_nlist = 2;
+    memset(&dd, 0, sizeof dd);
+    dd.role = "box";
+    dd.family = YBOX_LINE;
+    dd.key = "serial:16C0:0483::";
+    dd.device = 3;
+    dd.ring = &p->ring;
+    dd.manual = true;
+    dd.no_identify = true;
+    dd.no_elevate = true;
+    dd.probe_ns = -1;
+    dd.retry_ns = YRT_MS(5);
+    CHECK(ydev_open(&g_seam_dev, &dd));
+    p->roles[0].dev = &g_seam_dev;
+    p->roles[0].device = 3;
+    CHECK(ydev_wait_running(&g_seam_dev, YRT_MS(30)) == YDEV_ERR_TIMEOUT);
+    /* one */
+    g_nlist = 1;
+    CHECK(ydev_wait_running(&g_seam_dev, YRT_S(1)) == YDEV_RUNNING);
+    yjs_arena_init_heap(&a, 0);
+    o = yjs_new(&a, YJS_OBJECT);
+    pl_dev_session(&p->roles[0], &a, o);
+    CHECK(strcmp(json_str(o, "port"), sa) == 0);
+    CHECK(strcmp(json_str(o, "port_key"), "serial:16C0:0483:12345:1-1.4:1.0") == 0);
+    CHECK(strcmp(json_str(o, "serial_number"), "12345") == 0 && strcmp(json_str(o, "location"), "1-1.4:1.0") == 0);
+    CHECK(strcmp(json_str(o, "pin"), "serial:16C0:0483:12345:") == 0);
+    yjs_arena_free(&a);
+    /* the board goes: its pseudo-terminal hangs up, and another board of
+     * the key is listed in its place */
+    close(ma);
+    list_set(0, sb, "67890", "1-1.4:1.0");
+    end = yrt_now_ns() + YRT_S(2);
+    while (yrt_now_ns() < end && (s = ydev_poll(&g_seam_dev, YRT_MS(5))) != YDEV_LOST) {}
+    CHECK(s == YDEV_LOST);
+    end = yrt_now_ns() + YRT_MS(60);
+    while (yrt_now_ns() < end) (void)ydev_poll(&g_seam_dev, YRT_MS(5));
+    CHECK(ydev_state(&g_seam_dev) == YDEV_LOST);
+    /* the early end: the data set open, no tracker, the writer closed */
+    pl_close(p);
+    g_nlist = -1;
+    n = log_rows_of(ds, "device_", rows, 32);
+    CHECK(n == 6);
+    if (n == 6) {
+        for (i = 0; i < n; i++) CHECK(strcmp(rows[i].role, "box") == 0 && strcmp(rows[i].flags, "0") == 0);
+        CHECK(strcmp(rows[0].text, "role box") == 0);
+        static const char amb[] = "refused the key matches 2 listed ports, give one of their keys: ";
+        static const char gone[] = "refused the device that ran first (serial:16C0:0483:12345:) is not listed; other ports match the key, not taken: ";
+        CHECK(strncmp(rows[1].text, amb, sizeof amb - 1) == 0);
+        CHECK(strstr(rows[1].text, "serial:16C0:0483:12345:1-1.4:1.0") && strstr(rows[1].text, "serial:16C0:0483:67890:1-1.3:1.0"));
+        snprintf(want, sizeof want, "port %s", sa);
+        CHECK(strcmp(rows[2].text, want) == 0);
+        CHECK(strcmp(rows[3].text, "key serial:16C0:0483:12345:1-1.4:1.0") == 0);
+        CHECK(strcmp(rows[4].text, "pin serial:16C0:0483:12345:") == 0);
+        CHECK(strncmp(rows[5].text, gone, sizeof gone - 1) == 0);
+        CHECK(strstr(rows[5].text, "serial:16C0:0483:67890:1-1.4:1.0") != NULL);
+    }
+    if (n != 6)
+        for (i = 0; i < n; i++) printf("  row %d: %s %s '%s'\n", i, rows[i].role, rows[i].flags, rows[i].text);
+    {
+        /* pl_close()'s early end wrote device_ring_lost */
+        char buf[8192];
+        size_t got;
+        FILE* f;
+        snprintf(path, sizeof path, "%s/session.json", ds);
+        f = fopen(path, "rb");
+        got = f ? fread(buf, 1, sizeof buf - 1, f) : 0;
+        if (f) fclose(f);
+        buf[got] = '\0';
+        CHECK(strstr(buf, "\"device_ring_lost\": 0") != NULL);
+    }
+    close(mb);
+    free(p->dev_recs);
+    p->events = NULL;   /* pl_close()'s, from pl_alloc(): freed with its blocks */
+    free(p->roles);
+    {
+        static const char* const files[] = { "session.json", "trials.csv", "frames.csv", "events.csv", "clock.csv" };
+        size_t f;
+        for (f = 0; f < sizeof files / sizeof files[0]; f++) {
+            snprintf(path, sizeof path, "%s/%s", ds, files[f]);
+            (void)remove(path);
+        }
+        snprintf(path, sizeof path, "%s/streams", ds);
+        (void)dt_rmdir(path);
+        CHECK(dt_rmdir(ds) == 0);
+    }
+}
+#else
+static void seam_cases(void) {}
+#endif
+#endif
 
 /* A sink's gate into the input bridge (pl_gate_*, devices.c), with no
  * thread: a push in progress is an enter with no leave yet */
@@ -1449,6 +1774,9 @@ int main(void) {
     edf_cases();
     log_cases();
     box_cases();
+#if defined(PL_DEVICES_MUT)
+    seam_cases();
+#endif
     CHECK(dt_rmdir(g_dir) == 0);
     printf("%s: %d failure%s\n", g_fail ? "FAIL" : "ok", g_fail, g_fail == 1 ? "" : "s");
     return g_fail ? 1 : 0;
