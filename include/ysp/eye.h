@@ -1,4 +1,4 @@
-/* ysp/eye.h - v0.10.0 - public domain single-header eye-tracker glue
+/* ysp/eye.h - v0.11.0 - public domain single-header eye-tracker glue
  *
  *   One API for eye trackers, with backends: SR Research EyeLink, Pupil
  *   Labs Neon, Pupil Labs Core, a mouse emulation and a webcam. A tracker instance connects, says
@@ -671,6 +671,19 @@
  *   more than 16 targets waiting for frames write the oldest at once
  *   (YEYE_TGT_PARTIAL). The fits' CLOCK and FIT records go to the same ring
  *   (YRT_SRC_RT).
+ *   TEXT (v0.11.0, the layout of ysp/device.h v0.9.0's): "<what> <text>"
+ *   with its NUL at u.text[37] at the latest, then u.bytes[YEYE_TEXT_NO]
+ *   the text's number (the instance's count of texts since yeye_open(),
+ *   mod 256, from 0) and u.bytes[YEYE_TEXT_PIECE] the record's index in
+ *   its text, from 0. A record holds 36 minus the what's length
+ *   characters of text ("cmd" 33, "reply" 31, "no eye events" 23); a full
+ *   record continues the text and a shorter one, empty if need be, ends
+ *   it; a text past 256 records is cut to end in its 256th, so the
+ *   index never wraps. Every text has a number, "mark" texts too.
+ *   yeye_open(), the reader, the connect helper and yeye_close() write
+ *   texts, so the records of two texts can interleave and a higher
+ *   number can come first: join records by number, not by place. A
+ *   number that never comes is a text that a full ring refused whole.
  *
  *   ---------------------------------------------------------------------
  *   THREADS AND MANUAL MODE
@@ -777,6 +790,18 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.11.0 - TEXT NUMBERS. Each TEXT record's last two bytes are the
+ *          text's number and the record's index in it (YEYE_TEXT_NO,
+ *          YEYE_TEXT_PIECE), the layout of ysp/device.h v0.9.0's TEXT, so
+ *          a reader sees a record that a full ring refused and a text lost
+ *          whole (a skipped number). A record holds 36 minus the what's
+ *          length characters of text (v0.10.0: 38 minus, at most 34), and
+ *          a full record continues the text: one whose length is a
+ *          multiple of that gets an empty last record (v0.10.0 wrote
+ *          none, and a lost last record read as a whole text). A text
+ *          past 256 records is cut to end in its 256th. The number
+ *          is a fetch-add on yeye_tracker.text_no, in a padding hole:
+ *          yeye_tracker stays 396,008 bytes (GCC 12, x86-64).
  *   v0.10.0 - EyeLink's time probe reads the reply once more after its 5 ms
  *           spin. A reader preempted between a read that found no reply and
  *           its clock read passed the spin's end while the reply came, and
@@ -1165,9 +1190,9 @@
 #define YSP_EYE_H_INCLUDED
 
 #define YEYE_VERSION_MAJOR 0
-#define YEYE_VERSION_MINOR 10
+#define YEYE_VERSION_MINOR 11
 #define YEYE_VERSION_PATCH 0
-#define YEYE_VERSION_STRING "0.10.0"
+#define YEYE_VERSION_STRING "0.11.0"
 
 #include "ysp/rt.h"
 #include "ysp/input.h"
@@ -1238,6 +1263,12 @@ extern "C" {
 #define YEYE_REC_FILE     39u
 #define YEYE_REC_CAM      40u
 #define YEYE_REC_CAL_TARGET 41u  /* v0.6.0: one per calibration target    */
+
+/* A TEXT record's text number and index in its text (v0.11.0): bytes of
+ * u.bytes after the string's NUL, as ysp/device.h's YDEV_TEXT_NO and
+ * YDEV_TEXT_PIECE. */
+#define YEYE_TEXT_NO     38
+#define YEYE_TEXT_PIECE  39
 
 /* YEYE_REC_COMMAND's u32[1] (v0.7.0): what the request was */
 #define YEYE_CMD_COMMAND  0u   /* yeye_command(): TEXT "cmd" the text      */
@@ -1697,6 +1728,10 @@ typedef struct yeye_tracker {
     uint32_t         tgt_ph, tgt_pn;
     yeye__tgt        tgt_pend[YEYE__TGT_PEND];
     int              file_open;
+    volatile uint32_t text_no;       /* the next TEXT's number (v0.11.0): a
+                                      * fetch-add, as the reader, the connect
+                                      * helper, the open and the close write
+                                      * texts; in a hole before q            */
     /* marks, keys and accepts from any thread */
     yeye__mark_slot  q[YEYE_QUEUE];
     uint32_t         q_head, q_n;
@@ -2119,6 +2154,7 @@ extern "C" {
 static uint32_t yeye__ld(volatile uint32_t* p) { return (uint32_t)_InterlockedOr((volatile long*)p, 0); }
 static void     yeye__st(volatile uint32_t* p, uint32_t v) { (void)_InterlockedExchange((volatile long*)p, (long)v); }
 static int32_t  yeye__xchg(volatile int32_t* p, int32_t v) { return (int32_t)_InterlockedExchange((volatile long*)p, (long)v); }
+static uint32_t yeye__add(volatile uint32_t* p, uint32_t v) { return (uint32_t)_InterlockedExchangeAdd((volatile long*)p, (long)v); }
 static uint64_t yeye__ld64r(volatile uint64_t* p) { return *p; }
 static void     yeye__st64r(volatile uint64_t* p, uint64_t v) { *p = v; }
 static void     yeye__fence_acq(void) { MemoryBarrier(); }
@@ -2127,6 +2163,7 @@ static void     yeye__fence_rel(void) { MemoryBarrier(); }
 static uint32_t yeye__ld(volatile uint32_t* p) { return __atomic_load_n(p, __ATOMIC_ACQUIRE); }
 static void     yeye__st(volatile uint32_t* p, uint32_t v) { __atomic_store_n(p, v, __ATOMIC_RELEASE); }
 static int32_t  yeye__xchg(volatile int32_t* p, int32_t v) { return __atomic_exchange_n(p, v, __ATOMIC_ACQ_REL); }
+static uint32_t yeye__add(volatile uint32_t* p, uint32_t v) { return __atomic_fetch_add(p, v, __ATOMIC_RELAXED); }
 static uint64_t yeye__ld64r(volatile uint64_t* p) { return __atomic_load_n(p, __ATOMIC_RELAXED); }
 static void     yeye__st64r(volatile uint64_t* p, uint64_t v) { __atomic_store_n(p, v, __ATOMIC_RELAXED); }
 static void     yeye__fence_acq(void) { __atomic_thread_fence(__ATOMIC_ACQUIRE); }
@@ -2354,29 +2391,44 @@ static void yeye__cut(char* out, size_t cap, const char* s) {
     out[n] = '\0';
 }
 
-/* TEXT records "<what> <text>", as many as the text needs: 34 characters
- * each, fewer when "<what> " leaves less room in the 40-byte payload
- * (ysp/net.h's rule). `what` is one of this file's short literals. */
+/* TEXT records "<what> <text>", as many as the text needs (v0.11.0: as
+ * ysp/device.h v0.9.0 writes them), 36 minus the what's length characters
+ * of text in each. The last two bytes number the text and the record in
+ * it: a full ring refuses records, and without the numbers a reader cannot
+ * tell a text with a refused record from a whole one. A full record
+ * continues the text and a shorter one ends it, so a text whose length is
+ * a multiple of the room gets an empty last record: without it, a lost
+ * last record would look like a whole text. The number is a fetch-add:
+ * the open, the reader, the connect helper and the close write texts, and
+ * a plain increment could give two texts one number. TEXT records come at
+ * a connect, a command, a mark or a loss, beside a library call, never
+ * per sample. `what` is one of this file's short literals. */
 static void yeye__text(yeye_tracker* e, int64_t t, const char* what, const char* text) {
     enum { CAP = (int)sizeof(((yrt_payload*)0)->text) };
-    size_t n, i, w, room;
+    size_t n, i = 0, w, room, k;
+    unsigned piece = 0;
+    unsigned char no;
     if (!e->d.ring || !text) return;
     n = strlen(text);
     w = strlen(what);
-    if (w > CAP - 3) w = CAP - 3;
-    room = (size_t)CAP - 2 - w;
-    if (room > 34) room = 34;
-    i = 0;
+    if (w > CAP - 5) w = CAP - 5;
+    room = (size_t)CAP - 4 - w;   /* the string's NUL at [37] at the latest */
+    /* the index is a byte: a text past 256 records is cut so that its
+     * 256th is short and ends it (the longest text here takes 9) */
+    if (n > 256u * room - 1u) n = 256u * room - 1u;
+    no = (unsigned char)yeye__add(&e->text_no, 1u);
     do {
         yrt_payload u;
-        size_t k = n - i < room ? n - i : room;
+        k = n - i < room ? n - i : room;
         memset(&u, 0, sizeof u);
         memcpy(u.text, what, w);
         u.text[w] = ' ';
         memcpy(u.text + w + 1, text + i, k);
+        u.bytes[YEYE_TEXT_NO] = no;
+        u.bytes[YEYE_TEXT_PIECE] = (unsigned char)piece++;
         yeye__rec(e, (uint16_t)YEYE_REC_TEXT, t, &u);
         i += k;
-    } while (i < n);
+    } while (k == room);    /* a full record continues: the text ends at a shorter one */
 }
 
 /* --- the backend contract (docs/eye.md) ------------------------------------------ */

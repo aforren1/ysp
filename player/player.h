@@ -44,7 +44,7 @@
 extern "C" {
 #endif
 
-#define PL_VERSION_STRING "0.23.0"
+#define PL_VERSION_STRING "0.24.0"
 /* The newest format version this player lowers (2: format part 3, in
  * v2.c). session.json's format_version is the definition's. */
 #define PL_FORMAT_VERSION 2
@@ -1069,6 +1069,10 @@ bool pl_xdev_eyes_open(const pl_player* p);
  * test reaches it). A LOSS record adds to ring_lost. */
 int  pl_devices_drain(pl_player* p);
 void* pl_xdev_instance(const pl_role* r);   /* the yeye_tracker or ydpx_dev (tests) */
+uint32_t pl_xdev_texts_lost(const pl_role* r);   /* an eye role's texts lost whole */
+/* devices_end's texts_lost after the last drain and flush (0.24.0): 0, or
+ * -1 when session.json fails */
+int  pl_xdev_session_texts(pl_player* p);
 pl_gate* pl_xdev_gate(pl_role* r);         /* its sink's gate into the bridge (tests) */
 int  pl_xdev_streams(pl_player* p);
 void pl_xdev_session(pl_player* p, const pl_role* r, yjs_arena* a, yjs_value* o);

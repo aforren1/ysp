@@ -3068,6 +3068,8 @@ int pl_run(pl_player* p) {
         uint64_t lost = p->ring_lost;
         pl_xdev_close_eyes(p);
         if (pl_devices_drain(p) < 0 || pl_xdev_log_flush(p) < 0 || pl_events_flush(p, true) < 0) return -1;
+        /* the texts that drain found lost, or that came late (0.24.0) */
+        if (pl_xdev_session_texts(p) < 0) pl_fail(p, "session.json: %s", yds_error(&p->ds));
         if (p->ring_lost != lost) {
             yjs_arena a;
             yjs_arena_init_heap(&a, 0);

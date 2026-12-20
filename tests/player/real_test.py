@@ -1345,7 +1345,8 @@ def check_eye_log(name, d, end):
     connect's SAVE and CONNECT records with their texts, the close's
     RESTORE (after the file's copy), the file's operations, the state and
     record changes; CLOCKS once a second in streams/eye_clocks.csv;
-    commands_failed and eyelink_mode in devices_end."""
+    commands_failed and eyelink_mode in devices_end; every eye_text row
+    whole and texts_lost 0 (player 0.24.0)."""
     ev = [e for e in read_csv(os.path.join(d, "events.csv")) if e["kind"].startswith("eye_") and e["role"] == "eye"]
     # each command row and the text rows of the role up to its next row;
     # the replies are the fake's (eyelink_last_message(), eyelink_read_reply())
@@ -1376,7 +1377,14 @@ def check_eye_log(name, d, end):
     span = float(st[-1]["t_s"]) - float(st[0]["t_s"]) if len(st) > 1 else 0.0
     check(len(cl) >= int(span) - 1 and all(r["bracket_pairs"] != "" for r in cl),
           "%s: streams/eye_clocks.csv has %d rows over %.1f s of samples" % (name, len(cl), span))
+    # player 0.24.0: ysp/eye.h 0.11.0's numbered texts, all whole, none
+    # lost. flags 4 with texts_lost 0 is a number that came late from a
+    # second writer (docs/player.md, "Text numbers"): the fake EyeLink's
+    # texts come from one thread at a time, but the check does not rely on it
+    bad = [(t["text"], t["flags"]) for t in ev if t["kind"] == "eye_text" and t["flags"] not in ("", "0", "4")]
+    check(not bad, "%s: eye_text rows with flags: %s" % (name, bad[:5]))
     e = end.get("eye", {})
+    check(e.get("texts_lost") == 0, "%s: devices_end eye texts_lost %s" % (name, e.get("texts_lost")))
     check(e.get("commands_failed") == 1 and e.get("eyelink_mode") == 4,
           "%s: devices_end eye commands_failed %s eyelink_mode %s (the fake records in mode 4)" % (name, e.get("commands_failed"), e.get("eyelink_mode")))
     print("  %s: %d eye_ rows (%d commands), %d CLOCKS rows over %.1f s, commands_failed %s" %

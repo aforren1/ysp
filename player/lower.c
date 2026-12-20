@@ -3008,6 +3008,7 @@ static void pl_close_eyes(pl_player* p) {
     yjs_arena_free(&a);
     (void)pl_xdev_close_eyes_early(p);
     if (!drain || pl_devices_drain(p) < 0 || pl_xdev_log_flush(p) < 0 || pl_events_flush(p, true) < 0) return;
+    (void)pl_xdev_session_texts(p);   /* the close's drain's texts (0.24.0) */
     if (p->ring_lost != lost) {
         yjs_arena_init_heap(&a, 0);
         (void)yds_session_set(&p->ds, "device_ring_lost", yjs_new_int(&a, (int64_t)p->ring_lost));
@@ -3045,6 +3046,8 @@ static void pl_close_ring(pl_player* p) {
     p->xdev_ending = true;
     if (pl_devices_drain(p) < 0 || pl_xdev_log_flush(p) < 0 || pl_events_flush(p, true) < 0) return;
     pl_ring_end_fields(p);   /* the drain's losses and texts_lost */
+    /* ... also in a devices_end the normal end wrote and kept (0.24.0) */
+    (void)pl_xdev_session_texts(p);
 }
 
 void pl_close(pl_player* p) {

@@ -124,7 +124,8 @@ static int find_text(const char* s) {
 }
 
 /* The TEXT records of one `what` joined, in order, without the prefix:
- * ysp/eye.h splits a text into records of 34 characters. */
+ * ysp/eye.h splits a text into records of 36 minus the what's length
+ * characters (v0.11.0; an empty last record joins nothing). */
 static void join_text(const char* what, char* out, size_t cap) {
     size_t w = strlen(what), n = 0;
     int i;
@@ -139,6 +140,44 @@ static void join_text(const char* what, char* out, size_t cap) {
         memcpy(out + n, t + w + 1, k + 1);
         n += k;
     }
+}
+
+/* The TEXT records as a reader joins them (v0.11.0): each string's NUL at
+ * [37] at the latest; a text's records share its number, with indexes
+ * 0, 1, 2 ... in ring order, each full (36 minus the what's length
+ * characters) but the last; every text ends; texts numbered 0 to texts - 1
+ * from the open (mod 256), each once. The returned count is the texts. */
+static int check_texts(void) {
+    int open_at[256], count[256], i, texts = 0, bad = 0;
+    for (i = 0; i < 256; i++) open_at[i] = -1, count[i] = 0;
+    for (i = 0; i < g_nrec; i++) {
+        const yrt_event* r = &g_rec[i];
+        const char* t = r->u.text;
+        size_t n = 0, w = 0, room;
+        unsigned no, idx;
+        if (r->source != YRT_SRC_EYE || r->kind != YEYE_REC_TEXT) continue;
+        while (n < YEYE_TEXT_NO && t[n]) n++;
+        if (n >= YEYE_TEXT_NO) { bad++; continue; }   /* no NUL by [37] */
+        while (w < n && t[w] != ' ') w++;
+        if (strncmp(t, "no eye events", 13) == 0) w = 13;
+        room = 36 - w;
+        no = r->u.bytes[YEYE_TEXT_NO];
+        idx = r->u.bytes[YEYE_TEXT_PIECE];
+        if (idx == 0) {
+            if (open_at[no] != -1) bad++;   /* the text before of this number never ended */
+            count[no]++;
+            texts++;
+        } else if (open_at[no] != (int)idx) {
+            bad++;
+        }
+        open_at[no] = n - w - 1 == room ? (int)idx + 1 : -1;
+    }
+    for (i = 0; i < 256; i++) {
+        if (open_at[i] != -1) bad++;
+        if (count[i] != texts / 256 + (i < texts % 256)) bad++;
+    }
+    CHECKF(bad == 0, "%d TEXT records or numbers break the rule of %d texts", bad, texts);
+    return texts;
 }
 
 static int wait_state(yeye_tracker* e, int s, int ms) {
@@ -890,6 +929,7 @@ static void test_run(int rate, double ppm, int seconds, int newest_readers) {
     CHECK(find_text("cmd sample_rate"));
     CHECK(find_text("role eye"));
     CHECK(find_text("address 100.1.1.1"));   /* the default, filled in */
+    CHECK(check_texts() == (int)e->text_no && e->text_no > 10);
 }
 
 /* 2 kHz: the half-ms flag; eyes and track loss: PROXIMITY; the map; gaze
@@ -1817,6 +1857,166 @@ static void test_publish_race(void) {
 #undef PUB_CHECK
     yeye_close(e);
     CHECK(F->overlap == 0);
+}
+
+/* --- TEXT numbers (v0.11.0) ------------------------------------------------------- */
+
+typedef struct text_writer {
+    const char* what;
+    int         n;
+    volatile int* go;
+} text_writer;
+
+#if defined(_WIN32)
+static DWORD WINAPI text_thread(LPVOID arg)
+#else
+static void* text_thread(void* arg)
+#endif
+{
+    text_writer* w = (text_writer*)arg;
+    char body[48];
+    int k;
+    while (!FAKE_LD(w->go)) {}
+    for (k = 0; k < w->n; k++) {
+        /* 40 characters: two records, 33 and 7 for a what of 3 */
+        snprintf(body, sizeof body, "%s %06d 0123456789012345678901234567890", w->what, k);
+        body[40] = '\0';
+        yeye__text(&g_e, 1, w->what, body);
+    }
+#if defined(_WIN32)
+    return 0;
+#else
+    return NULL;
+#endif
+}
+
+/* yeye__text() on an instance with only a ring: the numbers, the indexes,
+ * the room of a what, the empty end record after a full last one, the
+ * wrap, then two threads writing texts at once. */
+static void test_text_numbers(void) {
+    static const char full33[] = "012345678901234567890123456789012";
+    static const char full23[] = "01234567890123456789012";
+    char big[YEYE_TEXT_MAX];
+    const yrt_event* r;
+    int k;
+    memset(&g_e, 0, sizeof g_e);
+    ring_open();
+    g_e.d.ring = &g_ring;
+    g_e.d.device = 3;
+    CHECK(strlen(full33) == 33 && strlen(full23) == 23);
+    yeye__text(&g_e, 1, "cmd", "abc");
+    yeye__text(&g_e, 2, "cmd", full33);          /* full: an empty end record */
+    yeye__text(&g_e, 3, "reply", "0123456789012345678901234567890abcde");   /* 31 + 5 */
+    yeye__text(&g_e, 4, "no eye events", full23);
+    yeye__text(&g_e, 5, "cmd", "");
+    for (k = 0; k < YEYE_TEXT_MAX - 1; k++) big[k] = (char)('a' + k % 26);
+    big[YEYE_TEXT_MAX - 1] = '\0';
+    yeye__text(&g_e, 6, "mark", big);            /* 240: 7 of 32, then 16 */
+    ring_drain();
+    CHECK(g_e.text_no == 6);
+    CHECK(g_nrec == 1 + 2 + 2 + 2 + 1 + 8);
+    CHECK(check_texts() == 6);
+    if (g_nrec == 16) {
+        CHECK(strcmp(g_rec[0].u.text, "cmd abc") == 0 && g_rec[0].u.bytes[YEYE_TEXT_NO] == 0 && g_rec[0].u.bytes[YEYE_TEXT_PIECE] == 0);
+        CHECK(strcmp(g_rec[1].u.text, "cmd 012345678901234567890123456789012") == 0 && g_rec[1].u.bytes[YEYE_TEXT_NO] == 1);
+        CHECK(strcmp(g_rec[2].u.text, "cmd ") == 0 && g_rec[2].u.bytes[YEYE_TEXT_NO] == 1 && g_rec[2].u.bytes[YEYE_TEXT_PIECE] == 1);
+        CHECK(strcmp(g_rec[3].u.text, "reply 0123456789012345678901234567890") == 0 && strcmp(g_rec[4].u.text, "reply abcde") == 0);
+        CHECK(g_rec[4].u.bytes[YEYE_TEXT_NO] == 2 && g_rec[4].u.bytes[YEYE_TEXT_PIECE] == 1 && g_rec[4].t_ns == 3);
+        CHECK(strcmp(g_rec[5].u.text, "no eye events 01234567890123456789012") == 0 && strcmp(g_rec[6].u.text, "no eye events ") == 0);
+        CHECK(strcmp(g_rec[7].u.text, "cmd ") == 0 && g_rec[7].u.bytes[YEYE_TEXT_NO] == 4 && g_rec[7].u.bytes[YEYE_TEXT_PIECE] == 0);
+        CHECK(strlen(g_rec[8].u.text) == 37 && strlen(g_rec[15].u.text) == 5 + 16 && g_rec[15].u.bytes[YEYE_TEXT_PIECE] == 7);
+        CHECK(g_rec[15].u.bytes[YEYE_TEXT_NO] == 5 && g_rec[8].aux == 3);
+    }
+    {
+        /* a text past 256 records: cut so its 256th record, 32 of 33
+         * characters, ends it; the index never wraps */
+        static char huge[256 * 33 + 11];
+        int last = -1, idx_ok = 1;
+        memset(huge, 'h', sizeof huge - 1);
+        huge[sizeof huge - 1] = '\0';
+        g_nrec = 0;
+        g_e.text_no = 0;
+        yeye__text(&g_e, 9, "cmd", huge);
+        yeye__text(&g_e, 10, "cmd", "after");
+        ring_drain();
+        CHECK(g_nrec == 257 && g_e.text_no == 2);
+        for (k = 0; k < g_nrec && k < 256; k++) {
+            if (g_rec[k].u.bytes[YEYE_TEXT_NO] != 0 || g_rec[k].u.bytes[YEYE_TEXT_PIECE] != (unsigned char)k) idx_ok = 0;
+            last = k;
+        }
+        CHECK(idx_ok && last == 255);
+        CHECK(g_nrec == 257 && strlen(g_rec[254].u.text) == 37 && strlen(g_rec[255].u.text) == 4 + 32);
+        CHECK(g_nrec == 257 && strcmp(g_rec[256].u.text, "cmd after") == 0 && g_rec[256].u.bytes[YEYE_TEXT_NO] == 1);
+        CHECK(check_texts() == 2);
+    }
+    /* the number wraps at 256 */
+    g_nrec = 0;
+    g_e.text_no = 255;
+    yeye__text(&g_e, 7, "cmd", "x");
+    yeye__text(&g_e, 8, "cmd", "y");
+    ring_drain();
+    r = find_rec(YEYE_REC_TEXT, 1);
+    CHECK(g_nrec == 2 && g_rec[0].u.bytes[YEYE_TEXT_NO] == 255 && r && r->u.bytes[YEYE_TEXT_NO] == 0 && g_e.text_no == 257);
+    {
+        /* two threads, 3000 texts each, two records a text: each number
+         * mod 256 as often as 6000 distinct numbers give it, and every
+         * text's records in order */
+        static volatile int go = 0;
+        text_writer wa = { "tha", 3000, &go }, wb = { "thb", 3000, &go };
+        unsigned char th[2][64];
+        int i, ka = 0, kb = 0, pa = 0, pb = 0, bad = 0;
+        unsigned na = 0, nb = 0;
+        g_nrec = 0;
+        g_e.text_no = 0;
+        go = 0;
+        for (i = 0; i < 2; i++) {
+#if defined(_WIN32)
+            HANDLE h = CreateThread(NULL, 0, text_thread, i ? &wb : &wa, 0, NULL);
+            memcpy(th[i], &h, sizeof h);
+#else
+            pthread_t t;
+            CHECK(pthread_create(&t, NULL, text_thread, i ? &wb : &wa) == 0);
+            memcpy(th[i], &t, sizeof t);
+#endif
+        }
+        FAKE_ST(&go, 1);
+        for (i = 0; i < 2; i++) {
+#if defined(_WIN32)
+            HANDLE h;
+            memcpy(&h, th[i], sizeof h);
+            WaitForSingleObject(h, INFINITE);
+            CloseHandle(h);
+#else
+            pthread_t t;
+            memcpy(&t, th[i], sizeof t);
+            pthread_join(t, NULL);
+#endif
+        }
+        ring_drain();
+        CHECK(g_e.text_no == 6000 && g_nrec == 12000 && g_ring.dropped == 0);
+        CHECK(check_texts() == 6000);
+        for (i = 0; i < g_nrec; i++) {
+            const yrt_event* q = &g_rec[i];
+            int a = strncmp(q->u.text, "tha ", 4) == 0;
+            unsigned idx = q->u.bytes[YEYE_TEXT_PIECE], no = q->u.bytes[YEYE_TEXT_NO];
+            char want[16];
+            /* a thread's texts in its order, each record after its first */
+            if (idx == 0) {
+                snprintf(want, sizeof want, "%s %06d", a ? "tha" : "thb", a ? ka : kb);
+                if (strncmp(q->u.text + 4, want, 10) != 0 || (a ? pa : pb) != 0) bad++;
+                if (a) { na = no; pa = 1; ka++; } else { nb = no; pb = 1; kb++; }
+            } else if (idx != 1 || no != (a ? na : nb) || (a ? pa : pb) != 1) {
+                bad++;
+            } else if (a) {
+                pa = 0;
+            } else {
+                pb = 0;
+            }
+        }
+        CHECK(ka == 3000 && kb == 3000 && bad == 0);
+    }
+    g_e.d.ring = NULL;
+    printf("text numbers: 6 texts, 256 records at most, the wrap, 2 threads of 3000 texts\n");
 }
 
 /* Marks: a text that starts with a number gets a "0 " prefix (Data Viewer
@@ -3154,6 +3354,7 @@ int main(int argc, char** argv) {
     }
     printf("ysp/eye.h %s, fake libeyelink_core %s\n", yeye_version(), g_lib ? g_lib : "(compiled in)");
     test_basics();
+    test_text_numbers();
     test_loader();
     test_run(1000, 50.0, 6, 2);
     test_run(500, -20.0, 2, 0);

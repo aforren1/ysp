@@ -308,32 +308,32 @@ replace = '''    if (x->fam->kind == PL_X_DPX) return ydpx_trigger_channel(x->dp
 id = "dv-27"
 name = "a mark's text is a row"
 test = "devices"
-why = "The out row has the mark's code; a text row for every mark doubles the marks in events.csv."
-find = '''    if (w == 4 && memcmp(t, "mark", 4) == 0) return pl_xdev_log_text_out(p, r);'''
-replace = '''    if (0) return pl_xdev_log_text_out(p, r);'''
+why = "The out row has the mark's code; a text row for every mark doubles the marks in events.csv (0.24.0: the mark's text is joined for its numbers, with no row)."
+find = '''    if (s->mark || !p->ds_open) return 0;'''
+replace = '''    if (!p->ds_open) return 0;'''
 
 [[mutant]]
 id = "dv-28"
 name = "a TEXT record's pieces are not joined"
 test = "devices"
-why = "A command of 240 characters would be 8 rows of 34."
-find = '''    x->log_more = piece == room;'''
-replace = '''    x->log_more = false;'''
+why = "A command of 240 characters would be 8 rows (0.24.0: of 33)."
+find = '''    return piece == room ? 0 : pl_xdev_log_text_out(p, r, s);'''
+replace = '''    return pl_xdev_log_text_out(p, r, s);'''
 
 [[mutant]]
 id = "dv-29"
-name = "pieces of two times are joined"
+name = "records of two numbers are joined"
 test = "devices"
-why = "Two texts of one what, the first of whole pieces, are two records: one row would hold both."
-find = '''    if (x->log_n && x->log_more && x->log_t == e->t_ns && x->log_what == w + 1 && memcmp(x->log_text, t, w) == 0) {'''
-replace = '''    if (x->log_n && x->log_more && x->log_what == w + 1 && memcmp(x->log_text, t, w) == 0) {'''
+why = "0.24.0: the open, the reader, the connect helper and the close write texts, so two texts' records can interleave; joined by place, one row would hold both halves."
+find = '''        if (x->log[i].n && x->log[i].no == no) s = &x->log[i];'''
+replace = '''        if (x->log[i].n) s = &x->log[i];'''
 
 [[mutant]]
 id = "dv-30"
 name = "a cut text is not flagged"
 test = "devices"
 why = "A text longer than the writer's slot is cut; flags 1 is the only sign that the row is not the whole text."
-find = '''            x->log_cut = true;'''
+find = '''            s->cut = true;'''
 replace = ''''''
 
 [[mutant]]
@@ -375,12 +375,12 @@ replace = '''        x->eye_open = false;
 
 [[mutant]]
 id = "dv-36"
-name = "another record of the role does not end its text"
+name = "another record of the role ends its text"
 test = "devices"
-why = "A text of whole pieces then waits past the next record: events.csv's order would not be the tracker's."
-find = '''    /* any other record of the role ends its text */
-    if (pl_xdev_log_text_out(p, r) < 0) return -1;'''
-replace = ''''''
+why = "0.24.0: another thread's record (a DROP, a MARK) can come between a text's records; ending the text there splits it into two rows flagged 2."
+find = '''    if (e->kind == YEYE_REC_MARK) return 0;'''
+replace = '''    if (pl_xdev_log_end_older(p, r, 0, PL_EYE_TEXT_SLOTS) < 0) return -1;
+    if (e->kind == YEYE_REC_MARK) return 0;'''
 
 [[mutant]]
 id = "dv-37"
@@ -620,8 +620,10 @@ id = "dv-68"
 name = "a box record's room is v0.8.0's"
 test = "devices"
 why = "ysp/device.h 0.9.0 keeps two bytes for the numbers: a full record of 33 characters for \"key\" would end its text."
-find = '''    room = (size_t)CAP - 4 - w;'''
-replace = '''    room = (size_t)CAP - 2 - w;'''
+find = '''    room = (size_t)CAP - 4 - w;
+    if (x->n && x->no == no'''
+replace = '''    room = (size_t)CAP - 2 - w;
+    if (x->n && x->no == no'''
 
 [[mutant]]
 id = "dv-69"
@@ -674,3 +676,131 @@ find = '''        if (r->dev) {
             /* a box: its texts whose records all went (0.23.0) */'''
 replace = '''        if (0) {
             /* a box: its texts whose records all went (0.23.0) */'''
+
+# Player 0.24.0: ysp/eye.h 0.11.0's numbered texts, joined by number
+
+[[mutant]]
+id = "dv-75"
+name = "a skipped index does not mark an eye text"
+test = "devices"
+why = "A full ring refused a middle record: the row reads whole without flags 2."
+find = '''        if (idx != ((s->piece + 1u) & 0xFFu)) s->lossy = true;   /* a record between is missing */'''
+replace = ''''''
+
+[[mutant]]
+id = "dv-76"
+name = "an eye text that starts past index 0 is not marked"
+test = "devices"
+why = "Its first record is lost: the row starts mid-text."
+find = '''        s->lossy = idx != 0;   /* its first record is missing */'''
+replace = '''        s->lossy = false;'''
+
+[[mutant]]
+id = "dv-77"
+name = "an eye text whose end never came is not marked"
+test = "devices"
+why = "eye.h ends every text with a short record; a text ended 8 numbers on, or at the end, misses it."
+find = '''        old->lossy = true;'''
+replace = ''''''
+
+[[mutant]]
+id = "dv-78"
+name = "an eye record's room is v0.10.0's"
+test = "devices"
+why = "ysp/eye.h 0.11.0 keeps two bytes for the numbers: a full record of 33 characters for \"cmd\" would end its text."
+find = '''    room = (size_t)CAP - 4 - w;
+    for (i = 0; i < PL_EYE_TEXT_SLOTS; i++)'''
+replace = '''    room = (size_t)CAP - 2 - w;
+    for (i = 0; i < PL_EYE_TEXT_SLOTS; i++)'''
+
+[[mutant]]
+id = "dv-79"
+name = "an eye text's last index is not kept"
+test = "devices"
+why = "The third record of a text would read as a skip: a whole text of three records flagged 2."
+find = '''    s->piece = (uint8_t)idx;'''
+replace = '''    s->piece = 0;'''
+
+[[mutant]]
+id = "dv-80"
+name = "a skipped eye text number is not counted"
+test = "devices"
+why = "A one-record text lost whole leaves no row; devices_end's texts_lost is its only count."
+find = '''        pl_xdev_log_set(x, q, true);'''
+replace = ''''''
+
+[[mutant]]
+id = "dv-81"
+name = "the eye text after a skipped number is not flagged"
+test = "devices"
+why = "flags 4 puts the loss next to the rows it is among."
+find = '''    return d > 0;'''
+replace = '''    return false;'''
+
+[[mutant]]
+id = "dv-82"
+name = "a late eye text number still counts as lost"
+test = "devices"
+why = "Another thread took the number and pushed after a higher one: the text came, and texts_lost would count it."
+find = '''        pl_xdev_log_set(x, no, false);   /* late: not lost */'''
+replace = ''''''
+
+[[mutant]]
+id = "dv-83"
+name = "an eye text whose end is lost waits to the end"
+test = "devices"
+why = "Without the 8-number bound, its row comes at the session's end, far from its records' place."
+find = '''        if (pl_xdev_log_end_older(p, r, PL_EYE_TEXT_SLOTS, PL_EYE_TEXT_SLOTS) < 0) return -1;'''
+replace = ''''''
+
+[[mutant]]
+id = "dv-84"
+name = "devices_end has no eye texts_lost"
+test = "devices"
+why = "texts_lost is the only trace of an eye text lost whole."
+find = '''            yjs_set(a, o, "texts_lost", yjs_new_int(a, (int64_t)pl_xdev_texts_lost(r)));'''
+replace = ''''''
+
+[[mutant]]
+id = "dv-85"
+name = "the end does not write the eye texts still joining"
+test = "devices"
+why = "A text whose end record is lost is still in a slot at the end: its row would be missing."
+find = '''        if (p->roles[i].x && p->roles[i].x->eye && pl_xdev_log_end_older(p, &p->roles[i], 0, PL_EYE_TEXT_SLOTS) < 0) return -1;'''
+replace = ''''''
+
+[[mutant]]
+id = "dv-86"
+name = "a record of a joining text's number and another what joins it"
+test = "devices"
+why = "256 texts on, a number repeats: a text whose end was lost would take another text's records."
+find = '''    if (s && (s->what != w + 1 || memcmp(s->text, t, w) != 0)) {'''
+replace = '''    if (0) {'''
+
+# The review of 531dba95
+
+[[mutant]]
+id = "dv-87"
+name = "a skipped eye number 128 behind is dropped, not counted"
+test = "devices"
+why = "Its bit is cleared so the number can be read as new again; without the count, a text lost 128 texts ago leaves texts_lost."
+find = '''            x->log_lost++;
+'''
+replace = ''''''
+
+[[mutant]]
+id = "dv-88"
+name = "a skipped eye number counts as lost 64 behind"
+test = "devices"
+why = "A number that comes 100 texts late (a writer descheduled) would count as lost and stay counted."
+find = '''        unsigned out = (q - 128u) & 0xFFu;'''
+replace = '''        unsigned out = (q - 64u) & 0xFFu;'''
+
+[[mutant]]
+id = "dv-89"
+name = "devices_end's texts_lost is not counted again after the close"
+test = "devices"
+why = "devices_end is written before the trackers' close and its drain; a text that drain finds lost would not count."
+find = '''        changed = true;
+'''
+replace = ''''''
