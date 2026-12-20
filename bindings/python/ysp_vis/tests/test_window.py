@@ -337,3 +337,27 @@ def test_find_display_while_another_thread_opens_a_screen():
     assert all(b >= t_opened - 0.1 for a, b in during if t_open + 0.1 < a < t_opened - 0.1), (during, t_open, t_opened)
     print("backend", c["backend"], "calls", len(res), "refused", len(refused), "during the open", len(during),
           "open s %.3f" % (t_opened - t_open), "longest wait s %.3f" % max(b - a for a, b in during))
+
+
+@pytest.mark.skipif(not LINUX, reason="checked on Linux X11 (GLX_OML) only")
+def test_close_after_the_opening_thread_ended():
+    # A window screen left open by a thread that ended blocks the display
+    # lists of other threads; the refusal says to close() it from there.
+    # On GLX_OML that close works, and a new window opens after it.
+    box = {}
+
+    def opener():
+        s = yscr.Screen(windowed=True, size=(640, 360))
+        g = ygfx.Gfx(s, background=0.3)
+        frames(s, g, 10, (1.0, 1.0, 1.0))
+        box["s"], box["g"] = s, g
+
+    t = threading.Thread(target=opener)
+    t.start()
+    t.join()
+    with pytest.raises(yscr.Error, match="close\\(\\) the screen from here"):
+        yscr.displays()
+    box["s"].close()
+    assert yscr.displays()
+    with yscr.Screen(windowed=True, size=(640, 360)) as s2, ygfx.Gfx(s2, background=0.6) as g2:
+        frames(s2, g2, 10, (1.0, 1.0, 1.0))

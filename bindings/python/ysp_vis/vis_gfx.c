@@ -460,6 +460,8 @@ static void Gfx_dealloc(PyObject* self) {
     freefunc fr = (freefunc)PyType_GetSlot(tp, Py_tp_free);
     /* freed off the screen's thread (macOS): its GL objects stay until the
      * process ends, as the screen does (Screen_dealloc) */
+    /* a flip or a close on another thread uses the gfx without the GIL */
+    if (o->screen) vs_wait_idle(SC_OF(o->screen));
     if (o->g && !(o->screen && yv_screen_thread_refusal(SC_OF(o->screen)->v))) {
         yv_gfx_close(o->g);
         free(o->g);

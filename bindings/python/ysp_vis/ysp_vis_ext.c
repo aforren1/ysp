@@ -436,14 +436,17 @@ static ScreenObject* vs_open_list;
  * and close() of two screens at once (MEMORY AND THREADS), and its abort
  * slots have no lock of their own.
  *
- * It is taken with the GIL released, and no Python runs while it is held.
- * The one path that gave Python objects back is a screen's close: its
- * gfx's timeline pins and its movies' audio and timeline pins
+ * It is taken with the GIL released; a holder may take the GIL after it
+ * (vs_video_enter(), a close), never the other way, so the two cannot
+ * wait for each other. No Python runs while it is held. A screen's close
+ * runs under it with the GIL held (sc_shut), and gives back its gfx's
+ * timeline pins and its movies' audio and timeline pins
  * (yv_pin_release). Those pins wait in vs_released, in the gfx's and the
- * movies' own nodes, and go back with the GIL after the unlock: a release
- * can run any finalizer, which could reach this lock again. Before, the
- * gfx's timeline pins went back here with no GIL at all (a SIGSEGV in
- * Timeline_dealloc). */
+ * movies' own nodes, and go back after the unlock: a release can run any
+ * finalizer, which could take this lock again. Before, the gfx's
+ * timeline pins went back here with no GIL at all (a SIGSEGV in
+ * Timeline_dealloc). The lock also keeps the display lists and opens of
+ * other threads, which run without the GIL, off SDL's video. */
 static PyThread_type_lock vs_video_lock;
 
 /* Whether this thread holds vs_video_lock: thread-local, so another
@@ -455,7 +458,6 @@ static PyThread_type_lock vs_video_lock;
 #endif
 static VS_THREAD_LOCAL int vs_lock_mine;
 
-typedef yv_pin_node vs_release;
 static yv_pin_node* vs_released;   /* touched only by the lock's holder */
 
 static void vs_lock_take(void) {
@@ -463,40 +465,45 @@ static void vs_lock_take(void) {
     vs_lock_mine = 1;
 }
 
-/* The pins that came back under the lock, copied out before the unlock
- * (after it, another thread could free a movie and its nodes), ended by
- * a NULL release. vs_drop_released() gives them back with the GIL. Out of
- * memory, the pins are not given back: their objects leak, and no Python
- * runs under the lock. */
-static vs_release* vs_lock_give(void) {
-    yv_pin_node* e;
-    vs_release* r = NULL;
-    size_t n = 0, i = 0;
-    for (e = vs_released; e; e = e->next) n++;
-    if (n && (r = (vs_release*)malloc((n + 1) * sizeof *r)) != NULL) {
-        for (e = vs_released; e; e = e->next, i++) {
-            r[i].release = e->release;
-            r[i].obj = e->obj;
-            r[i].next = NULL;
-        }
-        r[n].release = NULL;
-    }
+/* The unlock; the pins that came back under the lock (a screen's close
+ * only), in their nodes. */
+static yv_pin_node* vs_lock_give(void) {
+    yv_pin_node* r = vs_released;
     vs_released = NULL;
     vs_lock_mine = 0;
     PyThread_release_lock(vs_video_lock);
     return r;
 }
 
-static void vs_drop_released(vs_release* r) {
-    size_t i;
-    for (i = 0; r && r[i].release; i++) r[i].release(r[i].obj);
-    free(r);
+/* The unlock for a call that gives no pin back (an open, a display list). */
+static void vs_lock_leave(void) { (void)vs_lock_give(); }
+
+typedef struct vs_pin { void (*release)(void*); void* obj; } vs_pin;
+
+/* Gives back the pins of vs_lock_give(), with the GIL, which the caller
+ * held from the close on, so their nodes (in the gfx and its movies) are
+ * still alive here. They are copied out first: a release can run a
+ * finalizer that frees a movie and its nodes, or let another thread run.
+ * Out of memory, they are not given back: their objects leak. */
+static void vs_drop_released(yv_pin_node* head) {
+    yv_pin_node* e;
+    vs_pin* r;
+    size_t n = 0, i = 0;
+    for (e = head; e; e = e->next) n++;
+    if (!n || !(r = (vs_pin*)PyMem_Malloc(n * sizeof *r))) return;
+    for (e = head; e; e = e->next, i++) {
+        r[i].release = e->release;
+        r[i].obj = e->obj;
+    }
+    for (i = 0; i < n; i++) r[i].release(r[i].obj);
+    PyMem_Free(r);
 }
 
-/* ysp_vis_core.h: a pin goes back with the GIL. A screen's close runs
- * without it, under vs_video_lock, so there the pin waits in node until
- * the unlock. The header gives a NULL node only on paths that run with
- * the GIL (bind, timeline), never under the lock. */
+/* ysp_vis_core.h: a pin goes back with the GIL. In a screen's close, under
+ * vs_video_lock, it waits in node until the unlock: a release can run a
+ * finalizer, which could open a screen and take that lock again. The
+ * header gives a NULL node only on paths that run outside the lock (bind,
+ * timeline, a movie's open). */
 static void yv_pin_release(void (*release)(void*), void* obj, yv_pin_node* node) {
     PyGILState_STATE st;
     if (vs_lock_mine && node) {
@@ -586,17 +593,37 @@ static void vs_refuse_elsewhere(unsigned long owner, const char* what) {
                  owner, what);
 }
 
-static void sc_shut(ScreenObject* o) {
+/* Waits, with the GIL released, while another thread is in a call on s
+ * that runs without the GIL (busy): a dealloc cannot refuse, and freeing a
+ * movie or a gfx under a flip or a close crashed. The caller is never the
+ * busy thread: busy is set only around a call that runs no Python. */
+static void vs_wait_idle(const ScreenObject* s) {
+    while (s && s->busy) {
+        Py_BEGIN_ALLOW_THREADS
+        yrt_sleep_ns(1000000);
+        Py_END_ALLOW_THREADS
+    }
+}
+
+/* Closes the screen with the GIL held, so no other thread frees its Gfx,
+ * Movie, Stim or Texture under the close (a Gfx or Movie dropped on another
+ * thread during a close crashed: 0.23.0.1). The lock is taken first, with
+ * the GIL released (the lock, then the GIL: the order of every holder).
+ * Nothing the close waits for takes the GIL: the input bridge's pushes,
+ * the window thread, the movies' decode threads and the audio callbacks
+ * run no Python. Returns the pins the close gave back, for
+ * vs_drop_released() with the GIL still held. */
+static yv_pin_node* sc_shut(ScreenObject* o) {
+    yv_pin_node* r = NULL;
     if (o->v && o->v->open) {
-        vs_release* r;
         Py_BEGIN_ALLOW_THREADS
         vs_lock_take();
+        Py_END_ALLOW_THREADS
         yv_close(o->v);
         r = vs_lock_give();
-        Py_END_ALLOW_THREADS
-        vs_drop_released(r);
     }
     vs_unlist(o);
+    return r;
 }
 
 static void Screen_dealloc(PyObject* self) {
@@ -609,7 +636,7 @@ static void Screen_dealloc(PyObject* self) {
          * open until the process ends */
         vs_unlist(o);
     } else {
-        sc_shut(o);
+        vs_drop_released(sc_shut(o));
         yv_free(o->v);
     }
     o->v = NULL;
@@ -690,7 +717,6 @@ static int Screen_init(PyObject* self, PyObject* args, PyObject* kw) {
     bool ok;
     Py_ssize_t pos = 0;
     PyObject *k, *val, *gfx = NULL;
-    vs_release* rel;
     unsigned long other;
     if (o->v) { PyErr_SetString(VsError, "Screen.__init__ called twice"); return -1; }
     if (PyTuple_Size(args) > 0) { PyErr_SetString(PyExc_TypeError, "Screen() takes keyword arguments only"); return -1; }
@@ -725,7 +751,7 @@ static int Screen_init(PyObject* self, PyObject* args, PyObject* kw) {
     if (d.backend != YSCR_BACKEND_SIM && (other = vs_window_elsewhere(o->owner)) != 0) {
         /* its window would run SDL's video here while the other frame
          * loop runs it there */
-        vs_drop_released(vs_lock_give());
+        vs_lock_leave();
         o->busy = 0;
         vs_unlist(o);
         vs_refuse_elsewhere(other, "open another window screen");
@@ -735,9 +761,8 @@ static int Screen_init(PyObject* self, PyObject* args, PyObject* kw) {
     }
     Py_BEGIN_ALLOW_THREADS
     ok = yv_open(o->v, &d);
-    rel = vs_lock_give();
+    vs_lock_leave();
     Py_END_ALLOW_THREADS
-    vs_drop_released(rel);
     o->busy = 0;
     if (!ok) {
         const char* m = o->v->rec ? yscr_error(&o->v->s) : "out of memory";
@@ -752,12 +777,14 @@ static int Screen_init(PyObject* self, PyObject* args, PyObject* kw) {
 
 static PyObject* Screen_close(PyObject* self, PyObject* unused) {
     ScreenObject* o = SC_OF(self);
+    yv_pin_node* r;
     (void)unused;
     if (o->busy) { PyErr_SetString(VsBusyError, "ysp_screen: another thread is in a call on this Screen"); return NULL; }
     if (!sc_thread(o)) return NULL;
-    o->busy = 1;
-    sc_shut(o);
+    o->busy = 1;   /* the lock's wait runs without the GIL */
+    r = sc_shut(o);
     o->busy = 0;
+    vs_drop_released(r);   /* busy off: a finalizer may free its movies */
     Py_RETURN_NONE;
 }
 
@@ -1117,7 +1144,7 @@ static int vs_video_enter(void) {
     vs_lock_take();
     Py_END_ALLOW_THREADS
     if ((other = vs_window_elsewhere(PyThread_get_thread_ident())) != 0) {
-        vs_drop_released(vs_lock_give());
+        vs_lock_leave();
         vs_refuse_elsewhere(other, "call displays(), modes(), mode_multiple() and find_display()");
         return 0;
     }
@@ -1127,16 +1154,14 @@ static int vs_video_enter(void) {
 static PyObject* m_displays(PyObject* m, PyObject* unused) {
     yscr_display_info d[16];
     int n, i;
-    vs_release* r;
     PyObject* list;
     (void)m;
     (void)unused;
     if (!vs_video_enter()) return NULL;
     Py_BEGIN_ALLOW_THREADS
     n = yscr_displays(d, 16);
-    r = vs_lock_give();
+    vs_lock_leave();
     Py_END_ALLOW_THREADS
-    vs_drop_released(r);
     if (n < 0) { PyErr_SetString(vs_exc(n), yscr_strerror(n)); return NULL; }
     if (n > 16) n = 16;
     list = PyList_New(0);
@@ -1228,7 +1253,6 @@ static PyObject* m_find_display(PyObject* m, PyObject* args, PyObject* kw) {
     char err[8192] = "";
     int32_t b[4];
     yscr_display_info out, *list = NULL;
-    vs_release* r;
     Py_ssize_t n = 0, i, len;
     int rc, k;
     (void)m;
@@ -1257,9 +1281,8 @@ static PyObject* m_find_display(PyObject* m, PyObject* args, PyObject* kw) {
         if (!vs_video_enter()) return NULL;
         Py_BEGIN_ALLOW_THREADS
         rc = yscr_find_display(name, bo != Py_None ? b : NULL, &out, err, sizeof err);
-        r = vs_lock_give();
+        vs_lock_leave();
         Py_END_ALLOW_THREADS
-        vs_drop_released(r);
         if (rc < 0) { PyErr_SetString(vs_exc(rc), err[0] ? err : yscr_strerror(rc)); return NULL; }
         return vs_display(&out);
     }
@@ -1301,16 +1324,14 @@ static PyObject* m_modes(PyObject* m, PyObject* args, PyObject* kw) {
     unsigned int disp = 0;
     yscr_mode md[256];
     int n, i;
-    vs_release* r;
     PyObject* list;
     (void)m;
     if (!PyArg_ParseTupleAndKeywords(args, kw, "|I", kwlist, &disp)) return NULL;
     if (!vs_video_enter()) return NULL;
     Py_BEGIN_ALLOW_THREADS
     n = yscr_modes(disp, md, 256);
-    r = vs_lock_give();
+    vs_lock_leave();
     Py_END_ALLOW_THREADS
-    vs_drop_released(r);
     if (n < 0) { PyErr_SetString(vs_exc(n), yscr_strerror(n)); return NULL; }
     if (n > 256) n = 256;
     list = PyList_New(0);
@@ -1328,16 +1349,14 @@ static PyObject* m_mode_multiple(PyObject* m, PyObject* args, PyObject* kw) {
     double tol = 0.0, err = 0.0;
     unsigned int disp = 0;
     yscr_mode out;
-    vs_release* r;
     (void)m;
     if (!PyArg_ParseTupleAndKeywords(args, kw, "i|iiidI", kwlist, &num, &den, &w, &h, &tol, &disp)) return NULL;
     memset(&out, 0, sizeof out);
     if (!vs_video_enter()) return NULL;
     Py_BEGIN_ALLOW_THREADS
     k = yscr_mode_multiple(disp, num, den, w, h, tol, &out, &err);
-    r = vs_lock_give();
+    vs_lock_leave();
     Py_END_ALLOW_THREADS
-    vs_drop_released(r);
     if (k < 0 && k != YSCR_ERR_REFUSED) { PyErr_SetString(vs_exc(k), yscr_strerror(k)); return NULL; }
     return Py_BuildValue("(iNd)", k < 0 ? 0 : k, vs_mode(&out), err);
 }
@@ -1375,8 +1394,12 @@ static PyObject* m_close_all(PyObject* m, PyObject* unused) {
     (void)unused;
     while (vs_open_list) {
         ScreenObject* o = vs_open_list;
+        yv_pin_node* r;
         if (o->busy) { vs_unlist(o); continue; }   /* another thread is in it: leave it to the process's end */
-        sc_shut(o);
+        o->busy = 1;
+        r = sc_shut(o);
+        o->busy = 0;
+        vs_drop_released(r);
     }
     Py_RETURN_NONE;
 }

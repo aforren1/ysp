@@ -174,16 +174,11 @@ static PyObject* mv_fail(MovieObject* o, int code, const char* why) {
     return NULL;
 }
 
+/* With the GIL held, so a screen's close (which holds it too) and this
+ * close do not both close the movie and unlink it from its gfx. */
 static void mv_shut(MovieObject* o) {
-    ScreenObject* s = mv_screen(o);
     if (!o->mv) return;
-    if (o->mv->open) {
-        if (s) s->busy = 1;
-        Py_BEGIN_ALLOW_THREADS
-        yv_movie_close_c(o->mv);
-        Py_END_ALLOW_THREADS
-        if (s) s->busy = 0;
-    }
+    if (o->mv->open) yv_movie_close_c(o->mv);
     yv_movie_unpin(o->mv);
 }
 
@@ -192,6 +187,7 @@ static void Movie_dealloc(PyObject* self) {
     PyTypeObject* tp = Py_TYPE(self);
     freefunc fr = (freefunc)PyType_GetSlot(tp, Py_tp_free);
     int k;
+    vs_wait_idle(mv_screen(o));   /* a flip on another thread walks the gfx's movies */
     mv_shut(o);
     yv_movie_free(o->mv);
     o->mv = NULL;

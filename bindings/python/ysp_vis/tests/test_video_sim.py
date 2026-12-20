@@ -709,6 +709,34 @@ def test_soundtrack_default_device(sim, clips, tmp_path):
             assert abs(on.residual) < 0.001
 
 
+def test_movie_dropped_on_another_thread_during_close(clips):
+    # Thread B drops the last reference to a Movie while the main thread
+    # closes its screen: both closed and freed the movie (SIGSEGV in
+    # fclose, "corrupted double-linked list", an ASan double free at
+    # 7562cd9b). In a new interpreter, so a crash fails the test.
+    code = (
+        "import threading, ysp.screen as yscr, ysp.gfx as ygfx, ysp.video as yvid\n"
+        "for i in range(40):\n"
+        "    s = yscr.Screen(backend=yscr.Backend.SIM, sim_period=1 / 60)\n"
+        "    g = ygfx.Gfx(s)\n"
+        "    box = [yvid.Movie(g, %r)]\n"
+        "    go = threading.Event()\n"
+        "    def drop():\n"
+        "        go.wait()\n"
+        "        box.clear()\n"
+        "    t = threading.Thread(target=drop)\n"
+        "    t.start()\n"
+        "    go.set()\n"
+        "    s.close()\n"
+        "    t.join()\n"
+        "print('ok')\n" % clips["s30"])
+    try:
+        p = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        pytest.fail("no end in 60 s (a hang)")
+    assert p.returncode == 0 and p.stdout.strip() == "ok", (p.returncode, p.stdout, p.stderr[-2000:])
+
+
 def test_close_gives_movie_pins_back_after_the_lock(clips):
     # A screen's close gives back its movies' pins. A release can run any
     # finalizer: here the Timeline's last reference goes, and a bound

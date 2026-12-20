@@ -737,22 +737,45 @@ or close at once (`ysp/screen.h`, MEMORY AND THREADS), so a SIM open can
 wait for a window open. The lock is taken with the GIL released, and no
 Python runs while it is held.
 
-A screen's close is the one path under the lock that gives Python
-objects back: the gfx's timeline pins (`g.timeline()`, `g.bind()`) and
-the movies' audio and timeline pins. `yv_pin_release()`
-(`bindings/share/ysp_vis_core.h`) is the host's hook for every such
-release. Python keeps them, in nodes of the gfx and of the movie (no
-allocation under the lock), and gives them back with the GIL after the
-unlock. Before 0.23.0.1 the gfx's timeline pins went back in the close
-with no GIL: a trial-local `Timeline` bound to the gfx, then
-`Screen.close()`, crashed in `Timeline_dealloc` (SIGSEGV, 3 of 3 runs,
-`test_close_gives_a_gfx_timeline_back`). The movies' pins took the GIL
-but went back under the lock, so a finalizer that opened a screen waited
-for itself (`test_close_gives_movie_pins_back_after_the_lock`, which ran
-into its 60 s limit with the release under the lock).
+A screen's close holds the GIL. Until 0.23.0.1 it ran with the GIL
+released, and two kinds of crash came from that. A `Gfx` or `Movie`
+whose last reference another thread dropped during the close was closed
+and freed by both threads ("double free or corruption", "corrupted
+double-linked list"; `test_gfx_dropped_on_another_thread_during_close`,
+`test_movie_dropped_on_another_thread_during_close`). The gfx's timeline
+pins went back with no GIL: a trial-local `Timeline` bound to the gfx,
+then `Screen.close()`, crashed in `Timeline_dealloc` (SIGSEGV, 3 of 3
+runs, `test_close_gives_a_gfx_timeline_back`). Nothing the close waits
+for takes the GIL: the input bridge's pushes (at most 1 s), the window
+thread, the movies' decode threads and the audio callbacks run no
+Python, and the one table call that takes the GIL (a timeline's
+`evaluate`, for its tween callbacks) runs in `Gfx.begin()`, not in a
+close. The close holds the GIL for 0.02 ms on SIM and 15 to 37 ms
+(median 33 ms, 8 closes) for a 640 x 360 window with a gfx on GLX_OML:
+other Python threads wait that long, once per session.
+
+The close takes the lock first, with the GIL released, then takes the
+GIL: every holder of both takes them in that order. A `Movie` closes
+with the GIL held too, and a `Gfx` or `Movie` freed while another thread
+is in a call on its screen without the GIL (`begin()`, `flip()`,
+`wait_flip()`) waits for that call to end.
+
+A close gives Python objects back: the gfx's timeline pins
+(`g.timeline()`, `g.bind()`) and the movies' audio and timeline pins.
+`yv_pin_release()` (`bindings/share/ysp_vis_core.h`) is the host's hook
+for every such release. Under the lock, Python keeps them in nodes of
+the gfx and of the movie, so nothing is allocated under the lock. After
+the unlock, with the GIL still held, it copies them out and gives them
+back: a release can run a finalizer, which could open a screen and take
+the lock again. Released under the lock, a finalizer that opened a
+screen waited for itself
+(`test_close_gives_movie_pins_back_after_the_lock`,
+`test_gfx_timeline_release_runs_after_the_lock`: each ran into its 60 s
+limit on a build with the release under the lock).
 
 A fork resets the lock in the child (`os.register_at_fork`), and the
-child forgets the screens that other threads opened. Before, a fork
+child forgets the screens that other threads opened
+(`test_forked_child_forgets_other_threads_screens`). Before, a fork
 while another thread held the lock left the child's next open waiting
 forever: the test's first fork, with a thread opening and closing SIM
 screens, hung without the reset; 40 of 40 passed with it. Only the
@@ -763,7 +786,10 @@ Windows with `window_thread` off), its frame loop runs SDL's video on its
 thread. These calls, and the open of another window screen, from
 another thread raise `Error`; the message gives the
 `threading.get_ident()` of the thread that opened the screen, and says
-that a screen whose thread ended can be closed from here. The binding
+that a screen whose thread ended can be closed from here. On GLX_OML
+(Mesa radeonsi) that close works, and a new window opens after it
+(`test_close_after_the_opening_thread_ended`); other platforms were not
+checked. The binding
 knows that thread, not the one that runs the frames: open and run frames
 on the same thread. With the window thread on (the Windows default), the
 calls go to it and work from any thread. macOS refuses every call off
@@ -773,9 +799,11 @@ it, and every call made after the open (16 of 19 or 20 calls) was
 refused.
 
 A ThreadSanitizer build of the extension (gcc 12, `setarch -R`, CPython
-not instrumented) ran the threaded window tests and the SIM close and
-fork tests: no report in the binding's code. The 16 reports were all in
-Mesa's radeonsi driver, under `ygfx_open()`.
+not instrumented) ran the threaded window tests and the SIM close, race
+and fork tests (11 tests): no race in the binding's code. All 23 reports
+had their racing access in Mesa's radeonsi driver (called from
+`Gfx()`, `flip()` and `close()`). An AddressSanitizer build ran the SIM
+tests (101 passed, 19 skipped): no report.
 
 SDL numbers the displays anew at each start of its video, and the header
 maps an old id through the last 16 displays that it listed. On the
@@ -789,7 +817,7 @@ installed; DISPLAY `:0.0`):
 
 | Run | Result |
 |---|---|
-| ysp-vis Python tests, with `YSP_VIS_WINDOW=1` | 112 passed, 3 skipped (2 macOS only, 1 needs `YSP_VIS_AUDIO=1`); 97 passed, 18 skipped without it. The window's `display()` is the describe line's `sdl_display=` (`x_display` `:0.0`), and `find_display()` finds it by name and bounds |
+| ysp-vis Python tests, with `YSP_VIS_WINDOW=1` | 117 passed, 3 skipped (2 macOS only, 1 needs `YSP_VIS_AUDIO=1`); 101 passed, 19 skipped without it. The window's `display()` is the describe line's `sdl_display=` (`x_display` `:0.0`), and `find_display()` finds it by name and bounds |
 | `tools/ci_python.py stubs ysp_vis` | `gen_stubs.py --check` and stubtest clean |
 | Octave MEX: `test_mex_rigfile`, `test_mex_device`, `test_mex_audio` | 116, 136 and 135 checks pass |
 | Octave MEX: `test_mex_vis`, `test_mex_vis_gfx`, `test_mex_video`, `test_mex_vis_text`, `test_mex_share` | 128, 133, 84, 57 and 26 checks pass |

@@ -192,7 +192,7 @@ so these calls from another thread raise `Error`. The message gives the
 opening thread's `threading.get_ident()`. A second window screen opened
 on another thread raises `Error` the same way. If the opening thread
 ended and left its screen open, call `close()` on it from another
-thread. Simulated screens (`Backend.SIM`) do not cause the refusal. On
+thread (checked on Linux X11). Simulated screens (`Backend.SIM`) do not cause the refusal. On
 Windows with the window thread on, the calls go to the window thread
 and work from any thread. On macOS, window screens and these calls run
 on the main thread only: a call from another thread raises `Error` that

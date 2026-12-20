@@ -570,6 +570,51 @@ def test_close_gives_a_gfx_timeline_back():
     assert out.strip() == "closed"
 
 
+def test_gfx_timeline_release_runs_after_the_lock():
+    # The gfx's timeline pins go back after the close's lock: a finalizer
+    # that a release runs may open a screen (which takes the lock).
+    out = run_alone(
+        "import ysp.screen as yscr, ysp.gfx as ygfx, ysp.timeline as ytl\n"
+        "class Probe:\n"
+        "    x = 0.0\n"
+        "    def __del__(self):\n"
+        "        with yscr.Screen(backend=yscr.Backend.SIM, sim_period=1 / 60):\n"
+        "            print('probe')\n"
+        "s = yscr.Screen(backend=yscr.Backend.SIM, sim_period=1 / 60)\n"
+        "g = ygfx.Gfx(s)\n"
+        "tl = ytl.Timeline(['x'])\n"
+        "tl.bind(Probe(), 'x', 'x')\n"
+        "g.timeline(tl)\n"
+        "del tl\n"
+        "s.close()\n"
+        "print('closed')\n")
+    assert out.split() == ["probe", "closed"], out
+
+
+def test_gfx_dropped_on_another_thread_during_close():
+    # Thread B drops the last reference to a Gfx while the main thread
+    # closes its screen. The close ran with the GIL released, so B's
+    # Gfx_dealloc closed and freed the gfx under it (a crash in 3 of 3 runs
+    # at 7562cd9b). The close now holds the GIL, and a dealloc waits while
+    # another thread is in a call on the screen.
+    out = run_alone(
+        "import threading, ysp.screen as yscr, ysp.gfx as ygfx\n"
+        "for i in range(40):\n"
+        "    s = yscr.Screen(backend=yscr.Backend.SIM, sim_period=1 / 60)\n"
+        "    box = [ygfx.Gfx(s)]\n"
+        "    go = threading.Event()\n"
+        "    def drop():\n"
+        "        go.wait()\n"
+        "        box.clear()\n"
+        "    t = threading.Thread(target=drop)\n"
+        "    t.start()\n"
+        "    go.set()\n"
+        "    s.close()\n"
+        "    t.join()\n"
+        "print('ok')\n")
+    assert out.strip() == "ok"
+
+
 @pytest.mark.skipif(not hasattr(os, "fork") or sys.platform == "darwin", reason="POSIX fork; macOS: Cocoa in a forked child")
 def test_screen_opens_in_a_forked_child():
     # A fork while another thread held the binding's video lock (a SIM open
@@ -605,3 +650,40 @@ def test_screen_opens_in_a_forked_child():
         "t.join()\n"
         "print(codes)\n", timeout=120)
     assert out.strip() == str([0] * 40), out
+
+
+@pytest.mark.skipif(not hasattr(os, "fork") or sys.platform == "darwin", reason="POSIX fork; macOS: Cocoa in a forked child")
+def test_forked_child_forgets_other_threads_screens():
+    # The child keeps the screens its own thread opened and forgets those of
+    # the parent's other threads, whose frame loops do not run there (a
+    # window screen among them would refuse every list call forever).
+    # _close_all() shows the list: it closes the screens listed.
+    out = run_alone(
+        "import os, threading, warnings\n"
+        "import ysp.screen as yscr\n"
+        "from ysp import _vis\n"
+        "box, ready, stop = {}, threading.Event(), threading.Event()\n"
+        "def hold():\n"
+        "    box['other'] = yscr.Screen(backend=yscr.Backend.SIM, sim_period=1 / 60)\n"
+        "    ready.set()\n"
+        "    stop.wait()\n"
+        "t = threading.Thread(target=hold)\n"
+        "t.start()\n"
+        "ready.wait()\n"
+        "mine = yscr.Screen(backend=yscr.Backend.SIM, sim_period=1 / 60)\n"
+        "warnings.simplefilter('ignore', DeprecationWarning)\n"
+        "pid = os.fork()\n"
+        "if pid == 0:\n"
+        "    _vis._close_all()\n"
+        "    def is_open(s):\n"
+        "        try:\n"
+        "            s.caps()\n"
+        "            return True\n"
+        "        except yscr.ClosedError:\n"
+        "            return False\n"
+        "    os._exit(0 if (is_open(box['other']), is_open(mine)) == (True, False) else 3)\n"
+        "code = os.waitpid(pid, 0)[1]\n"
+        "stop.set()\n"
+        "t.join()\n"
+        "print(code)\n")
+    assert out.strip() == "0", out
