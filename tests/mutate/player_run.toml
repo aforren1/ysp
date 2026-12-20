@@ -907,3 +907,21 @@ test = "real"
 why = "devices_end takes an open tracker's counts; a close first leaves the tracker out of it (and a kill during a close of seconds would lose the end fields)."
 find = '''    if (!p->args.sim) (void)pl_xdev_edf(p);'''
 replace = '''    if (!p->args.sim) { (void)pl_xdev_edf(p); pl_xdev_close_eyes(p); }'''
+
+[[mutant]]
+id = "rr-30"
+env = { YPL_REAL_CASES = "oddball" }
+name = "a box's TEXT records are dropped"
+test = "real"
+why = "Player 0.23.0: the role and port records of the TriggerBox are device_text rows of events.csv (real_test.py, check_identity())."
+find = '''        if (rc == 0) rc = pl_dev_log(p, r);'''
+replace = ''''''
+
+[[mutant]]
+id = "rr-31"
+env = { YPL_REAL_CASES = "oddball" }
+name = "session.json's box row has no port or identity"
+test = "real"
+why = "Player 0.23.0: the devices row names the port and which device (real_test.py, check_identity())."
+find = '''                pl_dev_session(r, &a, o);   /* a box: its port and which device (devices.c) */'''
+replace = ''''''

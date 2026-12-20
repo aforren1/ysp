@@ -15,7 +15,9 @@ Cases (--only takes one name):
                             write() that sent it; frames dropped and the
                             residuals are reported. oddball's trigger role
                             is a TriggerBox on a pty pair: the bytes read
-                            are the codes events.csv says went out.
+                            are the codes events.csv says went out, and
+                            session.json and the device_text rows name
+                            its port (player 0.23.0).
   oddball_offset            oddball with display.onset_offset_s
                             12.345679 ms in its rig profile: session.json
                             names it, each flip record's onset is a
@@ -731,6 +733,20 @@ def check_data(name, sim_dir, d, plan, sent, frm, duration, min_rt):
     return rows
 
 
+def check_identity(name, d, role, port):
+    """Player 0.23.0: session.json names the box's port and which device it
+    is; a pty by its port: name is not a listed port, so the identity is
+    empty. events.csv keeps the box's TEXT records as device_text rows:
+    the role, then the port it opened."""
+    with open(os.path.join(d, "session.json")) as f:
+        row = [r for r in json.load(f)["devices"] if r["role"] == role][0]
+    want = {"port": port, "port_key": "", "serial_number": "", "location": "", "pin": ""}
+    got = {k: row.get(k) for k in want}
+    check(got == want, "%s: session.json's %s row %s, want %s" % (name, role, got, want))
+    texts = [(e["text"], e["flags"]) for e in read_csv(os.path.join(d, "events.csv")) if e["kind"] == "device_text" and e["role"] == role]
+    check(texts[:2] == [("role " + role, "0"), ("port " + port, "0")], "%s: the %s device_text rows %s" % (name, role, texts[:4]))
+
+
 def check_onset_offset(name, d, offset_ns):
     """The rig profile's display.onset_offset_s (player 0.20.0) in every
     onset of a real run: session.json names it; each flip record with the
@@ -806,6 +822,7 @@ def case_example(ctx, name, offset_ns=0):
         if pty:
             check_bytes(name, d, pty, rows)
             check_onset_offset(name, d, offset_ns)
+            check_identity(name, d, "trig", pty.a)
     finally:
         if pty:
             pty.close()
@@ -1174,6 +1191,8 @@ def case_rule(ctx):
         with open(os.path.join(d, "session.json")) as f:
             resp = [r for r in json.load(f)["devices"] if r["role"] == "resp"][0]
         check(resp.get("tier") == 1 and "below_tier" not in resp, "rule: the LINE board with a checked bounds file is tier 1: %s" % resp)
+        check_identity("rule", d, "resp", board.a)
+        check_identity("rule", d, "trig", trig.a)
         rows = read_csv(os.path.join(d, "trials.csv"))
         evs = read_csv(os.path.join(d, "events.csv"))
         resp = {e["trial_index"]: e for e in evs if e["kind"] == "response"}

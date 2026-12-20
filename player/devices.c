@@ -1058,10 +1058,89 @@ int pl_xdev_log(pl_player* p, const yrt_event* e) {
     return pl_event_queue(p, &ev) < 0 ? -1 : 1;
 }
 
+/* --- a box's log (0.23.0) --------------------------------------------------- */
+
+/* The box role (ysp/device.h) whose instance has index device, or NULL. */
+static pl_role* pl_dev_role(pl_player* p, uint32_t device) {
+    int i;
+    for (i = 0; device && p->roles && i < p->def->n_roles; i++)
+        if (p->roles[i].dev && p->roles[i].device == device) return &p->roles[i];
+    return NULL;
+}
+
+/* The text joining on the role, written. flags 1: cut to the side
+ * buffer's slot. */
+static int pl_dev_text_out(pl_player* p, pl_role* r) {
+    pl_dev_text* x = &r->dev_text;
+    yds_event ev;
+    if (!x->n) return 0;
+    yds_event_init(&ev);
+    ev.t_ns = x->t_ns;
+    ev.trial_index = x->trial;
+    ev.kind = "device_text";
+    ev.role = r->def->name;
+    ev.flags = x->cut ? 1 : 0;
+    x->text[x->n] = '\0';
+    x->n = 0;
+    x->more = x->cut = false;
+    return p->ds_open ? pl_event_text(p, &ev, x->text) : 0;
+}
+
+/* A TEXT record: "<what> <piece>". ysp/device.h (v0.8.0, ydev__text())
+ * gives a piece 38 minus the what's length characters, at most 34; a full
+ * piece continues the text and a shorter one, empty if need be, ends it.
+ * Unlike ysp/eye.h's, the pieces of one text do not share a time: the
+ * row takes the first's. The device always ends a text, so a text waits
+ * only when the ring refused its last record; the next text or the end
+ * writes it. */
+int pl_dev_log(pl_player* p, const yrt_event* e) {
+    enum { CAP = (int)sizeof(((yrt_payload*)0)->text) };
+    pl_role* r;
+    pl_dev_text* x;
+    const char* t;
+    size_t n = 0, w, room, piece, m;
+    if (e->source != YRT_SRC_DEVICE || e->kind != YDEV_REC_TEXT || !(r = pl_dev_role(p, e->aux))) return 0;
+    x = &r->dev_text;
+    t = e->u.text;
+    while (n < (size_t)CAP && t[n]) n++;
+    for (w = 0; w < n && t[w] != ' '; w++) {}
+    /* "xid mode" is one what: its length sets its pieces' room */
+    m = strlen("xid mode");
+    if (n >= m && memcmp(t, "xid mode", m) == 0 && (n == m || t[m] == ' ')) w = m;
+    /* a mark's text comes from the caller's thread between the reader's
+     * records, and the out row has its code: no row, no end */
+    if (w == 4 && memcmp(t, "mark", 4) == 0) return 1;
+    piece = w < n ? n - w - 1 : 0;
+    room = (size_t)CAP - 2 - w;
+    if (room > 34) room = 34;
+    if (x->n && x->more && x->what == w + 1 && memcmp(x->text, t, w) == 0) {
+        size_t k = piece;
+        if (x->n + k > sizeof x->text - 1) {
+            k = sizeof x->text - 1 - x->n;
+            x->cut = true;
+        }
+        memcpy(x->text + x->n, t + w + 1, k);
+        x->n += k;
+    } else {
+        if (pl_dev_text_out(p, r) < 0) return -1;
+        memcpy(x->text, t, n);   /* n < CAP < the buffer */
+        x->n = n;
+        if (w == n) x->text[x->n++] = ' ';   /* "<what>" alone: an empty text */
+        x->what = w + 1;
+        x->t_ns = e->t_ns;
+        x->trial = pl_xdev_trial_at(p, e->t_ns);
+    }
+    x->more = piece == room;
+    return x->more ? 1 : (pl_dev_text_out(p, r) < 0 ? -1 : 1);
+}
+
+/* The texts still joining, at the end: the trackers' and the boxes'. */
 int pl_xdev_log_flush(pl_player* p) {
     int i;
-    for (i = 0; p->roles && i < p->def->n_roles; i++)
+    for (i = 0; p->roles && i < p->def->n_roles; i++) {
         if (p->roles[i].x && p->roles[i].x->eye && pl_xdev_log_text_out(p, &p->roles[i]) < 0) return -1;
+        if (p->roles[i].dev && pl_dev_text_out(p, &p->roles[i]) < 0) return -1;
+    }
     return 0;
 }
 
@@ -1150,6 +1229,12 @@ int pl_xdev_streams(pl_player* p) {
             if (!p->wq_rows) return -1;
         }
     }
+    for (i = 0; p->roles && i < p->def->n_roles; i++) {
+        if (!p->roles[i].dev || p->checking || p->wq_rows || !p->writer_open) continue;
+        /* a box's device_text rows (0.23.0) wait there too */
+        p->wq_rows = (unsigned char*)pl_alloc(p, (size_t)PL_WRITE_QUEUE * PL_WQ_ROW_BYTES);
+        if (!p->wq_rows) return -1;
+    }
     return 0;
 }
 
@@ -1159,6 +1244,24 @@ static const char* pl_units_name(int u) {
 
 static const char* pl_pupil_name(int u) {
     return u == YEYE_PUPIL_MM ? "mm" : u == YEYE_PUPIL_PX ? "px" : "arbitrary";
+}
+
+/* session.json's device row of a box's role, at the start: the device is
+ * RUNNING (pl_role_open() waits for it), so its pin is set. The pin does
+ * not change in a session: a reconnect takes only a port that matches it.
+ * A reconnect's port, key and location are in its device_text rows. */
+void pl_dev_session(const pl_role* r, yjs_arena* a, yjs_value* o) {
+    ydev_stats st;
+    if (!r->dev) return;
+    ydev_get_stats(r->dev, &st);
+    yjs_set(a, o, "port", yjs_new_stringz(a, st.found));
+    yjs_set(a, o, "ident", yjs_new_stringz(a, st.ident));
+    /* "" for a port the OS does not list (a pseudo-terminal by its port:
+     * name) and for another transport (parallel) */
+    yjs_set(a, o, "port_key", yjs_new_stringz(a, st.port_key));
+    yjs_set(a, o, "serial_number", yjs_new_stringz(a, st.serial_number));
+    yjs_set(a, o, "location", yjs_new_stringz(a, st.location));
+    yjs_set(a, o, "pin", yjs_new_stringz(a, st.pin));
 }
 
 /* session.json's device row of a bound role, at the start: who answered. */

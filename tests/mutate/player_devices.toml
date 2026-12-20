@@ -448,3 +448,110 @@ test = "devices"
 why = "A stuck push already had its 1.5 s in pl_xdev_close_eyes_early(); a second full wait only delays the display's mode and ramp."
 find = '''        if (x && !pl_gate_wait(&x->gate, x->gate_stuck ? 0 : PL_GATE_WAIT_NS) && !x->gate_stuck)'''
 replace = '''        if (x && !pl_gate_wait(&x->gate, PL_GATE_WAIT_NS) && !x->gate_stuck)'''
+
+# dv-44 to dv-55: a box's identity in session.json and its TEXT records as
+# device_text rows (player 0.23.0; devices_test.c, box_cases())
+
+[[mutant]]
+id = "dv-44"
+name = "a box's text records are not joined"
+test = "devices"
+why = "ysp/device.h v0.8.0 cuts a key of up to 300 characters into records of 34: one row a record would cut the key."
+find = '''    if (x->n && x->more && x->what == w + 1 && memcmp(x->text, t, w) == 0) {'''
+replace = '''    if (0) {'''
+
+[[mutant]]
+id = "dv-45"
+name = "a box's record room is not capped at 34"
+test = "devices"
+why = "device.h gives each piece at most 34 characters: with the cap gone a full key or pin record looks short and ends its text."
+find = '''    room = (size_t)CAP - 2 - w;
+    if (room > 34) room = 34;
+    if (x->n && x->more && x->what == w + 1'''
+replace = '''    room = (size_t)CAP - 2 - w;
+    if (x->n && x->more && x->what == w + 1'''
+
+[[mutant]]
+id = "dv-46"
+name = "a box's row takes the last record's time"
+test = "devices"
+why = "A box's pieces each have their own time; the text happened at its first record."
+find = '''    x->more = piece == room;
+    return x->more ? 1 : (pl_dev_text_out(p, r) < 0 ? -1 : 1);'''
+replace = '''    x->t_ns = e->t_ns;
+    x->more = piece == room;
+    return x->more ? 1 : (pl_dev_text_out(p, r) < 0 ? -1 : 1);'''
+
+[[mutant]]
+id = "dv-47"
+name = "a box's mark text is joined like the others"
+test = "devices"
+why = "A mark comes from the caller's thread between the reader's records: it must not end a key that is joining."
+find = '''    if (w == 4 && memcmp(t, "mark", 4) == 0) return 1;'''
+replace = ''''''
+
+[[mutant]]
+id = "dv-48"
+name = "\"xid mode\" is two words"
+test = "devices"
+why = "device.h sizes a record's room by the whole what, space included; a full \"xid mode\" record would end its text."
+find = '''    if (n >= m && memcmp(t, "xid mode", m) == 0 && (n == m || t[m] == ' ')) w = m;'''
+replace = ''''''
+
+[[mutant]]
+id = "dv-49"
+name = "a cut box text is not flagged"
+test = "devices"
+why = "A key past the side buffer's slot is cut: flags 1 says the row is not the whole text."
+find = '''            k = sizeof x->text - 1 - x->n;
+            x->cut = true;'''
+replace = '''            k = sizeof x->text - 1 - x->n;'''
+
+[[mutant]]
+id = "dv-50"
+name = "the end does not write a box's text still joining"
+test = "devices"
+why = "A text whose last record the ring refused waits; the end must write it, or the refusal or pin is lost."
+find = '''        if (p->roles[i].dev && pl_dev_text_out(p, &p->roles[i]) < 0) return -1;'''
+replace = ''''''
+
+[[mutant]]
+id = "dv-51"
+name = "session.json has no pin"
+test = "devices"
+why = "The pin is the identity every later open must match: which board the session used."
+find = '''    yjs_set(a, o, "pin", yjs_new_stringz(a, st.pin));'''
+replace = ''''''
+
+[[mutant]]
+id = "dv-52"
+name = "session.json's port_key is the OS name"
+test = "devices"
+why = "The OS name changes with a replug; the key names the board by vid, pid, serial number and location."
+find = '''    yjs_set(a, o, "port_key", yjs_new_stringz(a, st.port_key));'''
+replace = '''    yjs_set(a, o, "port_key", yjs_new_stringz(a, st.found));'''
+
+[[mutant]]
+id = "dv-53"
+name = "a box's record goes to any box role"
+test = "devices"
+why = "Records join their role by the instance's index (aux): two boxes' texts would mix."
+find = '''        if (p->roles[i].dev && p->roles[i].device == device) return &p->roles[i];'''
+replace = '''        if (p->roles[i].dev) return &p->roles[i];'''
+
+[[mutant]]
+id = "dv-54"
+name = "a box's row has trial 0"
+test = "devices"
+why = "A row before the first trial's onset belongs to no trial: its trial_index is empty, as the tracker's rows."
+find = '''        x->trial = pl_xdev_trial_at(p, e->t_ns);'''
+replace = '''        x->trial = 0;'''
+
+[[mutant]]
+id = "dv-55"
+env = { YPL_REAL_CASES = "oddball" }
+name = "no side buffer for a session with a box"
+test = "real"
+why = "A device_text row waits in the writer's side buffer; oddball has no trace or eye role to make it, so its first row would stop the session."
+find = '''        if (!p->roles[i].dev || p->checking || p->wq_rows || !p->writer_open) continue;'''
+replace = '''        continue;'''
