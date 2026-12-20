@@ -1,4 +1,4 @@
-/* ysp/eye.h - v0.9.0 - public domain single-header eye-tracker glue
+/* ysp/eye.h - v0.10.0 - public domain single-header eye-tracker glue
  *
  *   One API for eye trackers, with backends: SR Research EyeLink, Pupil
  *   Labs Neon, Pupil Labs Core, a mouse emulation and a webcam. A tracker instance connects, says
@@ -777,6 +777,34 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.10.0 - EyeLink's time probe reads the reply once more after its 5 ms
+ *           spin. A reader preempted between a read that found no reply and
+ *           its clock read passed the spin's end while the reply came, and
+ *           the probe counted a timeout: no BRACKET request for a second.
+ *           test_eye beside 8 busy threads on 4 CPUs, the fake answering
+ *           every request in 0.45 ms: such timeouts in 5 of 8 test_run
+ *           calls, up to 5 in one (6 s at 1 kHz); with the read, none in
+ *           16. The late pair is at least 5 ms wide: the fit refuses it
+ *           under the 2 ms default max_width_ns and takes it, honestly
+ *           bracketed, under a desc.max_width_ns of 5 ms or more. 20
+ *           EyeLink replies in a row wider than desc.max_width_ns pause the
+ *           requests for 1 s, as a timeout does; yeye_stats.probe_backoffs
+ *           counts the pauses (in padding: yeye_stats stays 336 bytes on
+ *           x86-64), and one "probe" TEXT record a connection gives the
+ *           limit, the narrowest reply and the remedy, a larger
+ *           desc.max_width_ns. The fake, i5-14500, Linux, load average
+ *           under 1.3, 10 s each, no pause against 20: replies in 4 ms,
+ *           14.6 % of a core and 342 requests, then 5.8 % and 123; reads
+ *           stalled 6 ms, the reader's steps 19.4 % of the time, then 7.6
+ *           %; usable pairs a second with 50, 80 and 90 % of replies in 4
+ *           ms, 16.9, 6.0 and 3.2, then 17.4, 6.3 and 1.9 (a pause after 5:
+ *           10.0, 1.9 and 0.6). Neon's Time Echo takes a reply that came
+ *           between its socket read and its deadline check, not a timeout.
+ *           A request, yeye_wait_running() and the connect's command wait
+ *           read their clocks before they look for the answer: a caller
+ *           stalled between the look and the clock read reported TIMEOUT
+ *           for an answer that came (a request read the clock in the lock,
+ *           so the stall also held the reader off). No other API change.
  *   v0.9.0 - yeye_open() refuses a desc field that the backend does not
  *          read (as ysp/parallel.h v0.5.0 does). desc.dummy on any backend
  *          but EyeLink: Neon and Core connected to the real device, so a
@@ -1137,9 +1165,9 @@
 #define YSP_EYE_H_INCLUDED
 
 #define YEYE_VERSION_MAJOR 0
-#define YEYE_VERSION_MINOR 9
+#define YEYE_VERSION_MINOR 10
 #define YEYE_VERSION_PATCH 0
-#define YEYE_VERSION_STRING "0.9.0"
+#define YEYE_VERSION_STRING "0.10.0"
 
 #include "ysp/rt.h"
 #include "ysp/input.h"
@@ -1585,6 +1613,10 @@ typedef struct yeye_stats {
     int64_t      bracket_minus_sdk_ns; /* the newest CLOCKS record's i64[0]    */
     double       measured_hz;      /* samples in the last whole second         */
     int          last_result;      /* the last request's result (YEYE_OK or <0) */
+    uint32_t     probe_backoffs;   /* v0.10.0: EyeLink's 1 s pauses in its time
+                                    * requests after 20 replies in a row wider
+                                    * than desc.max_width_ns (in padding:
+                                    * sizeof unchanged on 64-bit targets)    */
     yrt_fit_info bracket, sdk;
     int          eyelink_mode;     /* v0.7.0: EyeLink's eyelink_current_mode()
                                     * (YEYE_EL_MODE_* bits) at the reader's
@@ -2359,6 +2391,8 @@ static void yeye__text(yeye_tracker* e, int64_t t, const char* what, const char*
 #define YEYE__PROBE_BRACKET 1    /* probe(): a BRACKET pair                */
 #define YEYE__PROBE_SDK     2    /* an SDK pair                            */
 #define YEYE__PROBE_TIMEOUT 4    /* the time request had no answer         */
+#define YEYE__PROBE_BACKOFF 8    /* answers, none usable: back off as a
+                                  * timeout does, not counted as one       */
 
 #define YEYE__CAL_START  1
 #define YEYE__CAL_ACCEPT 2
@@ -2433,6 +2467,10 @@ static int yeye__wait_poll(yeye_tracker* e, int read, char* reply, size_t cap, i
     const yeye__backend* be = yeye__be(e);
     int64_t end = yeye__after(yeye__now(e), wait_ns), real_end = yeye__after(yrt_real_ns(), wait_ns);
     for (;;) {
+        /* the clocks before the poll: a caller stalled between the poll
+         * and a clock read after it gave up on an answer that came in the
+         * stall (v0.10.0) */
+        int late = yeye__now(e) >= end || yrt_real_ns() >= real_end;
         int rc = read ? be->var_poll(e, reply, cap) : be->command_poll(e, reply, cap);
         if (rc != YEYE__PENDING) return rc;
         /* a desc.now that does not move: the real clock ends the wait. Not
@@ -2441,7 +2479,7 @@ static int yeye__wait_poll(yeye_tracker* e, int read, char* reply, size_t cap, i
          * on ysp/rt.h's virtual clock that stands still too while its
          * driver waits here (v0.6.2), also without desc.now, as the nap
          * no longer moves it (v0.6.3) */
-        if (yeye__now(e) >= end || yrt_real_ns() >= real_end) return YEYE_ERR_TIMEOUT;
+        if (late) return YEYE_ERR_TIMEOUT;
         if (!e->d.now) yeye__nap(200000);
     }
 }
@@ -2681,6 +2719,8 @@ static const char* yeye__env(const char* name, char* buf, size_t cap) {
 #define YEYE__EL_KB_PRESS         10
 #define YEYE__EL_RECORD_ALL       15   /* file and link, samples and events */
 #define YEYE__EL_REPLY_BUF        1024 /* eyelink_read_reply()'s buffer      */
+#define YEYE__EL_WIDE_MAX         20   /* time replies in a row wider than
+                                        * max_width_ns before a back-off   */
 
 /* FSAMPLE and FEVENT as eye_data.h lays them out (tests/compile/eyelink_abi.cpp
  * checks every offset against the SDK's header). */
@@ -2731,6 +2771,8 @@ typedef struct yeye__el {
      * buffer (docs/eye.md, "Reading a variable"); five times that here, for
      * a library not disassembled */
     char     var_buf[YEYE__EL_REPLY_BUF];
+    int      wide_run, wide_logged;   /* time replies too wide in a row; logged */
+    int64_t  wide_min;                /* the narrowest of them, ns            */
 } yeye__el;
 
 typedef char yeye__el_fits[sizeof(yeye__el) <= YEYE_BACKEND_BYTES ? 1 : -1];
@@ -2893,6 +2935,7 @@ static int yeye__el_connect(yeye_tracker* e, yeye_info* info) {
     b->connected = 1;
     b->have_ms = 0;
     b->rate_known = 0;
+    b->wide_run = b->wide_logged = 0;
     b->cal_phase = YEYE__ELC_NONE;
     memset(buf, 0, sizeof buf);
     k = b->f.eyelink_get_tracker_version(buf);
@@ -2958,12 +3001,49 @@ static int yeye__el_probe(yeye_tracker* e, int bracket, int64_t* dev_ns, int64_t
          * reader spinning here never saw its stop (v0.6.3) */
         if (r != 0 || c >= end || yrt_real_ns() >= real_end) break;
     }
+    /* a reader preempted between the read and the clock passed the end
+     * while the reply came: one more read, so that an answering tracker is
+     * not taken for a silent one (a second without BRACKET probes). The
+     * pair is at least 5 ms wide: refused under the 2 ms default of
+     * max_width_ns, taken, honestly bracketed, under a desc.max_width_ns
+     * of 5 ms or more (v0.10.0) */
+    if (r == 0) {
+        r = b->f.eyelink_read_time();
+        c = yeye__now(e);
+    }
     if (r != 0) {
         *dev_ns = yeye__el_ms(b, r) * 1000000;
         *t0 = a;
         *t1 = c;
         bits |= YEYE__PROBE_BRACKET;
+        /* no pair the fit takes in YEYE__EL_WIDE_MAX probes: a tracker
+         * that answers after max_width_ns, or a reader preempted in every
+         * spin, would spin up to 5 ms each probe_ns for nothing (14.6 % of
+         * a core with replies in 4 ms) on a reader that may run
+         * SCHED_FIFO. So the second's back-off of a timeout. Not after 5:
+         * on a link with some narrow replies, runs of 5 wide ones are
+         * common, and the back-offs cost most of the narrow pairs
+         * (docs/eye.md, "Unanswered time requests") (v0.10.0) */
+        if (c - a > e->d.max_width_ns) {
+            if (b->wide_run == 0 || c - a < b->wide_min) b->wide_min = c - a;
+            if (++b->wide_run >= YEYE__EL_WIDE_MAX) {
+                b->wide_run = 0;
+                bits |= YEYE__PROBE_BACKOFF;
+                if (!b->wide_logged) {
+                    char msg[200];
+                    b->wide_logged = 1;
+                    snprintf(msg, sizeof msg, "time replies wider than desc.max_width_ns (%.2f ms) %d in a row, "
+                             "the narrowest %.2f ms: the next request in 1 s. A larger desc.max_width_ns takes "
+                             "them (logged once a connection)", (double)e->d.max_width_ns / 1e6,
+                             YEYE__EL_WIDE_MAX, (double)b->wide_min / 1e6);
+                    yeye__text(e, c, "probe", msg);
+                }
+            }
+        } else {
+            b->wide_run = 0;
+        }
     } else {
+        b->wide_run = 0;
         bits |= YEYE__PROBE_TIMEOUT;
     }
 sdk:
@@ -6802,16 +6882,22 @@ static int yeye__plb_probe(yeye_tracker* e, int bracket, int64_t* dev_ns, int64_
         int rc;
         if (n->te == YEYE__PL_BADFD) return 0;
         yeye__plb_te_take(e);
+        if (!b->te_have && b->te_wait) {
+            if (yeye__now(e) - b->te_t0 <= e->d.max_width_ns) return 0;
+            /* the clock was read after the take: a reply that came between
+             * the two is not a timeout (v0.10.0) */
+            yeye__plb_te_take(e);
+            if (!b->te_have) {
+                b->te_wait = 0;
+                return YEYE__PROBE_TIMEOUT;
+            }
+        }
         if (b->te_have) {
             *dev_ns = b->te_dev;
             *t0 = b->te_t0;
             *t1 = b->te_t1;
             b->te_have = 0;
             bits |= YEYE__PROBE_BRACKET;
-        } else if (b->te_wait) {
-            if (yeye__now(e) - b->te_t0 <= e->d.max_width_ns) return 0;
-            b->te_wait = 0;
-            return YEYE__PROBE_TIMEOUT;
         }
         yeye__pl_te_request(q, ++b->te_tok);
         b->te_t0 = yeye__now(e);
@@ -10936,11 +11022,13 @@ static void yeye__probe(yeye_tracker* e) {
     int bits = yeye__be(e)->probe(e, bracket, &dev, &t0, &t1, &sdev, &sdt, &sdw);
     if (bracket) e->st.probes++;
     if (bits & YEYE__PROBE_BRACKET) (void)yrt_fit_add(&e->bracket, yeye__ticks(dev), t1, t1 - t0);
-    if (bits & YEYE__PROBE_TIMEOUT) {
-        /* a request without a reply spun its 5 ms: the next request waits a
-         * second, so a tracker that does not answer costs 0.5 % of a core,
+    if (bits & (YEYE__PROBE_TIMEOUT | YEYE__PROBE_BACKOFF)) {
+        /* a request without a reply (after the spin and one more read), or
+         * answers too wide for the fit, in a row (BACKOFF): the next
+         * request waits a second, so such a tracker costs 0.5 % of a core,
          * not a quarter; the SDK's estimate keeps its pace */
-        e->st.probe_timeouts++;
+        if (bits & YEYE__PROBE_TIMEOUT) e->st.probe_timeouts++;
+        else e->st.probe_backoffs++;
         e->next_bracket = yeye__now(e) + YRT_S(1);
     }
     if (bits & YEYE__PROBE_SDK) (void)yrt_fit_add(&e->sdk, yeye__ticks(sdev), sdt, 0);
@@ -11823,7 +11911,12 @@ static int yeye__request_blob(yeye_tracker* e, int op, const char* a, const char
     end = yeye__after(yeye__now(e), timeout_ns);
     real_end = yeye__after(yrt_real_ns(), timeout_ns);
     for (;;) {
-        int64_t now;
+        /* the clocks before the look at the slot, outside the lock: read
+         * after it, in the lock, a caller stalled there held the reader off
+         * the slot and reported a request the tracker did as a TIMEOUT
+         * (v0.10.0) */
+        int64_t now = yeye__now(e);
+        int late = now >= end || yrt_real_ns() >= real_end;
         if (e->d.manual) (void)yeye_poll(e);
         yeye__lock(yeye__mx(e));
         if (e->req.state == YEYE__REQ_DONE) {
@@ -11836,12 +11929,11 @@ static int yeye__request_blob(yeye_tracker* e, int op, const char* a, const char
             yeye__unlock(yeye__mx(e));
             return rc;
         }
-        now = yeye__now(e);
         /* a desc.now that does not move: the real clock ends the wait. Not
          * two equal reads: Windows' clock steps 100 ns. The real counter:
          * ysp/rt.h's virtual clock stands still while its driver spins or
          * naps here, with desc.now or without (v0.6.3) */
-        if (now >= end || yrt_real_ns() >= real_end) {
+        if (late) {
             e->req.waiter = 0;   /* the reader frees the slot when it finishes */
             yeye__unlock(yeye__mx(e));
             snprintf(e->err, sizeof e->err, "ysp_eye: no answer within the wait");
@@ -12264,7 +12356,9 @@ YEYE_API int yeye_wait_running(yeye_tracker* e, int64_t timeout_ns) {
     end = yeye__after(yeye__now(e), timeout_ns > 0 ? timeout_ns : 0);
     real_end = yeye__after(yrt_real_ns(), timeout_ns > 0 ? timeout_ns : 0);
     for (;;) {
-        int64_t now;
+        /* the clocks before the state, as in yeye__request() (v0.10.0) */
+        int64_t now = yeye__now(e);
+        int late = now >= end || yrt_real_ns() >= real_end;
         int s = e->d.manual ? yeye_poll(e) : yeye_state(e);
         if (s == YEYE_RUNNING) return YEYE_RUNNING;
         if (s == YEYE_FAILED || s == YEYE_CLOSED) {
@@ -12274,11 +12368,10 @@ YEYE_API int yeye_wait_running(yeye_tracker* e, int64_t timeout_ns) {
             yeye__unlock(yeye__mx(e));
             return YEYE_ERR_STATE;
         }
-        now = yeye__now(e);
         /* as in yeye__request(): the real counter ends a wait on a
          * desc.now that does not move, also on the virtual clock, where
          * the nap below does not move yrt_now_ns() either (v0.6.3) */
-        if (now >= end || yrt_real_ns() >= real_end) {
+        if (late) {
             snprintf(e->err, sizeof e->err, "ysp_eye: %s: not running within the wait (state %s)", e->d.role,
                      yeye_state_name(s));
             return YEYE_ERR_TIMEOUT;

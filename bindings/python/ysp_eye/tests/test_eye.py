@@ -95,6 +95,7 @@ def test_open_close(eye):
     st = eye.stats()
     assert st["state"] is ye.State.RUNNING and st["record"] is ye.RecordState.OFF
     assert st["last_result"] is ye.ErrorCode.OK
+    assert st["probe_backoffs"] == 0   # ysp/eye.h v0.10.0; the fake answers within 0.45 ms
     assert eye.cal_poll().state is ye.CalState.IDLE and eye.cal_poll().what is None
     eye.close()
     assert eye.state == ye.State.CLOSED and not eye.is_open

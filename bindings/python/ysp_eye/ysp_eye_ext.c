@@ -1529,7 +1529,7 @@ static PyObject* Tracker_stats(PyObject* self, PyObject* Py_UNUSED(a)) {
     br = ey_fit(&s.bracket);
     sd = br ? ey_fit(&s.sdk) : NULL;
     if (!sd) { Py_XDECREF(br); return NULL; }
-    out = Py_BuildValue("{s:N,s:N,s:I,s:I,s:I,s:O,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,"
+    out = Py_BuildValue("{s:N,s:N,s:I,s:I,s:I,s:O,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:I,s:K,"
                         "s:N,s:N,s:N,s:N,s:N,s:d,s:N,s:N,s:N,s:K,s:K,s:K,s:K,s:k,s:k,s:k,s:i,s:i}",
                         "state", ey_out(YEB_STATE, s.state), "record", ey_out(YEB_RECORD_STATE, s.record),
                         "opens", (unsigned)s.opens,
@@ -1541,6 +1541,7 @@ static PyObject* Tracker_stats(PyObject* self, PyObject* Py_UNUSED(a)) {
                         "no_sink", (unsigned long long)s.no_sink, "marks", (unsigned long long)s.marks,
                         "marks_failed", (unsigned long long)s.marks_failed, "probes", (unsigned long long)s.probes,
                         "probe_timeouts", (unsigned long long)s.probe_timeouts,
+                        "probe_backoffs", (unsigned)s.probe_backoffs,
                         "stream_dropped", (unsigned long long)(t->b->stream_n ? yeye_stream_dropped(&t->b->stream) : 0u),
                         "last_rx", ey_s(s.last_rx_ns), "latency", ey_sns(s.latency_ns),
                         "latency_max", ey_sns(s.latency_max_ns), "busy", ey_sns(s.busy_ns),

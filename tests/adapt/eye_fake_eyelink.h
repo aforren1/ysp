@@ -78,6 +78,16 @@ typedef struct fake_el {
      * after the request; the tracker read its clock inside that span */
     volatile int reply_min_us, reply_jit_us;
     volatile int reply_never;    /* no time reply at all              */
+    /* a read that finds no reply returns after this long: a reader
+     * preempted between eyelink_read_time() and its clock read */
+    volatile int read_stall_ms;
+    /* a link of mixed widths: this percentage of time replies arrive
+     * reply_wide_us after the request instead */
+    volatile int reply_wide_pct, reply_wide_us;
+    /* each reply read: the time from its request to the read that took it,
+     * the fake's side of the probe's bracket (the first 64) */
+    int64_t  served_ns[64];
+    volatile int n_served;
     /* the SDK's estimate: biased, behind the tracker by 0 to sdk_jit_us,
      * never decreasing */
     double   sdk_bias_us, sdk_jit_us, sdk_last;
@@ -104,7 +114,7 @@ typedef struct fake_el {
     int64_t  next_sample_us;     /* the next sample's tracker time    */
     uint64_t sample_n;
     int      req_pending;
-    int64_t  req_arrive;
+    int64_t  req_arrive, req_t;
     uint32_t req_value, last_time;
     int      cmd_pending, cmd_result;
     int64_t  cmd_at;
@@ -585,8 +595,11 @@ FAKE_EL_API uint32_t YEYE_ELCALL FAKE_N(eyelink_request_time)(void) {
     f->last_time = 0;
     if (f->connected && !f->dummy && !FAKE_LD(&f->link_down) && !f->reply_never) {
         double d = (double)f->reply_min_us + fake_el__rand01() * (double)f->reply_jit_us;
-        double u = fake_el__rand01();
+        double u;
+        if (f->reply_wide_pct > 0 && fake_el__rand01() * 100.0 < (double)f->reply_wide_pct) d = (double)f->reply_wide_us;
+        u = fake_el__rand01();
         f->req_pending = 1;
+        f->req_t = t;
         f->req_arrive = t + (int64_t)(d * 1000.0);
         f->req_value = (uint32_t)(int64_t)(fake_el_tracker_us(t + (int64_t)(d * u * 1000.0)) / 1000.0);
     }
@@ -596,13 +609,22 @@ FAKE_EL_API uint32_t YEYE_ELCALL FAKE_N(eyelink_request_time)(void) {
 
 FAKE_EL_API uint32_t YEYE_ELCALL FAKE_N(eyelink_read_time)(void) {
     fake_el* f = &fake_el_s;
+    uint32_t r;
+    int stall = 0;
     FAKE_ENTER();
-    if (f->req_pending && fake_el__host() >= f->req_arrive) {
+    int64_t now = fake_el__host();
+    if (f->req_pending && now >= f->req_arrive) {
         f->req_pending = 0;
         f->last_time = f->req_value;
+        if (f->n_served < 64) f->served_ns[f->n_served] = now - f->req_t;
+        FAKE_ST(&f->n_served, f->n_served < 64 ? f->n_served + 1 : 64);
+    } else if (f->req_pending) {
+        stall = f->read_stall_ms;
     }
+    r = f->last_time;
     FAKE_LEAVE();
-    return f->last_time;
+    if (stall > 0) fake_el__sleep_ms(stall);
+    return r;
 }
 
 FAKE_EL_API double YEYE_ELCALL FAKE_N(eyelink_tracker_double_usec)(void) {

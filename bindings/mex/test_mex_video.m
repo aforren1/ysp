@@ -99,10 +99,12 @@ function test_mex_video()
     res = ysp_video('result', m, pid);
     check(strcmp(res.kind, 'play') && res.id == pid && res.frame == 0, 'result: the PLAY record');
     e = ysp_video('events', m);
-    % the end event names the last frame shown, so a stall over the last
-    % frame's window (above) makes it an earlier one
-    check(iscell(e) && strcmp(e{1}.kind, 'open') && strcmp(e{end}.kind, 'end') && (e{end}.frame == 89 || in.dropped > 0), ...
+    check(iscell(e) && strcmp(e{1}.kind, 'open') && ended(r, e, 90), ...
           'events: open ... end (last kind %s, %d dropped)', e{end}.kind, in.dropped);
+    st = stalled(e, 90);
+    u = union(shown(:), st(:));
+    check(isequal(u(:).', 0:89) && isempty(intersect(shown(:), st(:))), ...
+          'records: every frame shown, or dropped in a stall (%d shown, %d dropped in a stall)', numel(shown), numel(st));
     check(isempty(ysp_video('records', m)), 'records: drained');
     in = ysp_video('info', m);
     check(in.shown + in.repeated == numel(r) && in.hash_mismatch == 0, 'info: the counts');
@@ -168,7 +170,9 @@ function test_mex_video()
     ysp_video('play', m);
     n = play_all(h, g, m, 10000);
     [r, lost] = ysp_video('records', m);
-    check(numel(r) == 16 && lost == n - 1 - 16 && r(end).frame == 89, 'data: a movie from bytes; records keeps 16');
+    e = ysp_video('events', m);
+    check(numel(r) == 16 && lost == n - 1 - 16 && ended(r, e, 90), ...
+          'data: a movie from bytes; records keeps 16 (%d, %d lost of %d; last frame %d)', numel(r), lost, n - 1, r(end).frame);
     ysp_video('close', m);
     expect_error('ysp_video:arg', @() ysp_video('open', g, p30, 'data', bytes));
 
@@ -190,8 +194,8 @@ function test_mex_video()
     play_all(h, g, m, 10000);
     r = ysp_video('records', m);
     fl = arrayfun(@(x) bitand(x.flags, c.FrameFlag.AUDIO_CLOCK) ~= 0, r);
-    check(r(end).frame == 89 && any(fl), 'soundtrack: played; the movie clock followed the sound');
     e = ysp_video('events', m);
+    check(ended(r, e, 90) && any(fl), 'soundtrack: played; the movie clock followed the sound');
     snd = e(cellfun(@(x) strcmp(x.kind, 'sound'), e));
     check(~isempty(snd) && strcmp(snd{1}.action, 'start') && snd{1}.sample == 0, 'soundtrack: the SOUND start');
     ysp_video('follow_audio', m, []);
@@ -230,7 +234,7 @@ function test_mex_video()
     ysp_video('play', m);
     play_all(h, g, m, 10000);
     r = ysp_video('records', m);
-    check(r(end).frame == 9, 'UTF-8: the movie in the folder played');
+    check(ended(r, ysp_video('events', m), 10), 'UTF-8: the movie in the folder played');
     ysp_video('close', m);
     expect_error('ysp_video:not_found', @() ysp_video('open', g, '', 'data', bytes, 'index', fullfile(ud, 'missing.yspvi')));
     expect_error('ysp_video:not_found', @() ysp_video('open', g, fullfile(ud, 'missing.yspseq')));
@@ -263,7 +267,12 @@ function test_mex_video()
         play_all(h, g, m, 10000);
         r = ysp_video('records', m);
         in = ysp_video('info', m);
-        check(r(end).frame == 59 && in.hash_mismatch == 0 && in.ts_mismatch == 0, 'MPEG-1: played, every hash the index''s');
+        check(ended(r, ysp_video('events', m), 60) && in.hash_mismatch == 0 && in.ts_mismatch == 0, 'MPEG-1: played, every hash the index''s');
+        l = shown_last(h, g, m, 60);
+        in = ysp_video('info', m);
+        bad = c.FrameFlag.HASH_MISMATCH + c.FrameFlag.TS_MISMATCH + c.FrameFlag.NOT_SHOWN;
+        check(~isempty(l) && l.frame == 59 && l.why == c.Why.MANUAL && bitand(l.flags, bad) == 0 && ...
+              in.hash_mismatch == 0 && in.ts_mismatch == 0, 'MPEG-1: the last frame shown by hand, its hash the index''s');
         ysp_video('close', m);
         % the index made and read in the UTF-8 folder
         if ~octave
@@ -318,6 +327,88 @@ function n = play_all(h, g, m, limit)
         if ~playing, break; end
     end
     ysp_screen('wait_flip', h);
+end
+
+function ok = ended(r, e, frames)
+    % The movie played to its last frame: the last record shows it, or a
+    % host stall over its window dropped it. The sim display runs on the
+    % real clock and skips vblanks when the host stalls. The frames after
+    % the last one shown are then DROP records after the END record, which
+    % names that frame. video.h's drop run at the end writes them on the
+    % END's display frame, the one after the last record: at most one
+    % display_late (the END's vblank came more than one after the last
+    % record's), then at most one decode_late (from the first frame due
+    % before the decode thread made it). Together they cover the frames
+    % after the last one shown, each once. A drop for another reason is the
+    % player's own bookkeeping, not a stall, so a player that ends early
+    % with the display and the decoder on time fails here. A decoder that
+    % never makes its last frames passes as decode_late: shown_last()
+    % checks that for MPEG-1. The decode thread's DECODE and the
+    % soundtrack's SOUND records can land after END in the same stall, so
+    % they do not count. macos-latest failed "r(end).frame == 89" once in
+    % 10 runs. The Python tests on the Linux desktop, pinned to one CPU
+    % beside 12 to 16 busy threads: the same check failed in 5 of 17 runs,
+    % the record counts exact.
+    k = find(cellfun(@(x) strcmp(x.kind, 'end'), e));
+    ok = numel(k) == 1 && e{k}.frame == r(end).frame;
+    if ~ok, return; end
+    after = e(k + 1:end);
+    after = after(~cellfun(@(x) any(strcmp(x.kind, {'decode', 'sound'})), after));
+    if isempty(after)
+        ok = r(end).frame == frames - 1;
+        return;
+    end
+    nxt = double(r(end).frame) + 1;
+    whys = cellfun(@(x) drop_why(x), after, 'UniformOutput', false);
+    ok = isequal(whys, {'display_late'}) || isequal(whys, {'decode_late'}) || ...
+         isequal(whys, {'display_late', 'decode_late'});
+    if ~ok, return; end
+    for j = 1:numel(after)
+        x = after{j};
+        ok = strcmp(x.kind, 'drop') && x.display == r(end).display + 1 && x.frame == nxt && x.count > 0;
+        if ~ok, return; end
+        nxt = nxt + double(x.count);
+    end
+    ok = nxt == frames;
+end
+
+function w = drop_why(x)
+    w = '';
+    if isfield(x, 'why'), w = x.why; end
+end
+
+function last = shown_last(h, g, m, frames)
+    % The decoder makes the last frame: shown by hand ('show'), which waits
+    % for that frame alone, on any clock. A real-time play's ended() takes
+    % a decode_late drop of the last frames as a stall, so it cannot tell a
+    % decoder that loses them at the end of the stream. 'last' keeps the
+    % play's last record (frame frames - 1 too, not manual) until the shown
+    % one replaces it, so the wait ends on a manual record only.
+    c = ysp_video('constants');
+    ysp_video('show', m, frames - 1);
+    last = [];
+    t0 = tic;
+    while toc(t0) < 10   % for a loaded host
+        play_all(h, g, m, 1);
+        last = ysp_video('last', m);
+        if ~isempty(last) && last.frame == frames - 1 && last.why == c.Why.MANUAL, break; end
+    end
+end
+
+function f = stalled(e, frames)
+    % The frames a host stall dropped: display_late (the display skipped a
+    % vblank) or decode_late (the decode thread had not made the frame by
+    % its window). Any other drop of a movie played once at its rate is a
+    % fault.
+    f = zeros(1, 0);   % a row when nothing dropped: union() of a 0x0 gives a column
+    for k = 1:numel(e)
+        x = e{k};
+        if strcmp(x.kind, 'drop') && any(strcmp(x.why, {'display_late', 'decode_late'}))
+            f = [f, mod(double(x.frame) + (0:double(x.count) - 1), frames)]; %#ok<AGROW>
+        end
+    end
+    f = unique(f);
+    f = f(:).';
 end
 
 function check(cond, msg, varargin)

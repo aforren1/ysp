@@ -29,6 +29,7 @@
 #include <stdlib.h>
 #include <string.h>
 #if !defined(_WIN32)
+#include <sys/select.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
@@ -846,6 +847,65 @@ static void unit_virtual_send(void) {
     yeye__pl_net_down();
 }
 
+/* Neon's Time Echo reply that comes between the probe's take and its
+ * clock read, the request past max_width_ns by then: a pair, not a timeout
+ * (v0.10.0). desc.now sends the reply at the probe's deadline check, waits
+ * until it can be read, and returns a time past the deadline. */
+static yeye__pl_fd g_te_srv = YEYE__PL_BADFD, g_te_cli = YEYE__PL_BADFD;
+static int g_te_sent = 0;
+static int64_t te_now(void* ctx) {
+    (void)ctx;
+    if (!g_te_sent) {
+        uint8_t a[16];
+        fd_set rs;
+        struct timeval tv;
+        g_te_sent = 1;
+        yeye__pl_put64(a, 42);
+        yeye__pl_put64(a + 8, 1744625968135ULL);
+        (void)yeye__pl_send_all(g_te_srv, a, 16, YRT_S(1));
+        FD_ZERO(&rs);
+        FD_SET(g_te_cli, &rs);
+        tv.tv_sec = 1;
+        tv.tv_usec = 0;
+        (void)select((int)g_te_cli + 1, &rs, NULL, NULL, &tv);
+    }
+    return YRT_MS(1025);
+}
+
+static void unit_neon_te_late(void) {
+    static yeye_tracker e;
+    yeye__plb* b;
+    int port = 0, bits;
+    int64_t dev = 0, t0 = 0, t1 = 0, sd = 0, st = 0, sw = 0;
+    yeye__pl_fd ls;
+    yeye__pl_net_up();
+    ls = listen_local(&port);
+    CHECK(ls != YEYE__PL_BADFD);
+    if (ls == YEYE__PL_BADFD) { yeye__pl_net_down(); return; }
+    CHECK(yeye__pl_connect("127.0.0.1", port, YRT_S(1), &g_te_cli, NULL) == 0);
+    g_te_srv = accept(ls, NULL, NULL);
+    CHECK(g_te_srv != YEYE__PL_BADFD);
+    memset(&e, 0, sizeof e);
+    e.d.backend = YEYE_BACKEND_PUPIL_NEON;
+    e.d.max_width_ns = YRT_MS(20);
+    e.d.now = te_now;
+    b = yeye__plb_of(&e);
+    b->u.n.te = g_te_cli;
+    b->te_wait = 1;
+    b->te_tok = 42;
+    b->te_t0 = YRT_MS(1000);   /* the request, 25 ms before the clock's time */
+    g_te_sent = 0;
+    bits = yeye__plb_probe(&e, 1, &dev, &t0, &t1, &sd, &st, &sw);
+    printf("unit: a Time Echo reply between the take and the clock: bits %d\n", bits);
+    CHECK(g_te_sent && bits == YEYE__PROBE_BRACKET);
+    CHECK(dev == 1744625968135LL * 1000000 && t0 == YRT_MS(1000) && t1 == YRT_MS(1025));
+    CHECK(b->te_wait == 1 && !b->down);   /* the next request went out */
+    yeye__pl_fd_close(&g_te_cli);
+    yeye__pl_fd_close(&g_te_srv);
+    yeye__pl_fd_close(&ls);
+    yeye__pl_net_down();
+}
+
 static void unit_ranges(void) {
     uint8_t m[160], p[64];
     yeye__pl_sample s;
@@ -1418,6 +1478,7 @@ int main(int argc, char** argv) {
         unit_hostile_rep();
         unit_http_keep();
         unit_virtual_send();
+        unit_neon_te_late();
         unit_ranges();
         unit_sdp_more();
         unit_ssrc_rr();
