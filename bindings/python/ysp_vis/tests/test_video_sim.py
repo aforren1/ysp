@@ -107,18 +107,42 @@ def play_all(s, g, m, limit=10000):
 def ended(r, ev, frames):
     """The movie played to its last frame: the last record shows it, or a
     host stall over its window dropped it. The sim display runs on the real
-    clock and skips vblanks when the host stalls; the frames after the last
+    clock and skips vblanks when the host stalls. The frames after the last
     one shown are then DROP records after the END record, which names that
-    frame. Pinned to one CPU beside 12 to 16 busy threads (the Linux
-    desktop), test_records_ring and test_data_and_index_bytes failed the
-    old check, "r[-1].frame == 59", in 5 of 17 runs, their record counts
-    exact; the MEX test failed so once in 10 macos-latest runs."""
+    frame. They are DISPLAY_LATE on the END's display frame, the one after
+    the last record: the END's vblank came more than one after the last
+    one's. A drop for another reason is the player's own bookkeeping, not
+    a stall, so a player that ends early fails here. The decode thread's
+    DECODE and the soundtrack's SOUND records can land after END in the
+    same stall, so they do not count. Pinned to one CPU beside 12 to 16
+    busy threads (the Linux desktop), test_records_ring and
+    test_data_and_index_bytes failed the old check, "r[-1].frame == 59", in
+    5 of 17 runs, their record counts exact; the MEX test failed so once in
+    10 macos-latest runs. A 40 ms sleep over frame 59's window gave one
+    DROP of frame 59, DISPLAY_LATE, display r[-1].display + 1 (3 of 3)."""
     k = [i for i, e in enumerate(ev) if e["kind"] is yvid.RecordKind.END]
     if len(k) != 1 or ev[k[0]]["frame"] != r[-1].frame:
         return False
-    after = ev[k[0] + 1:]
-    return all(e["kind"] is yvid.RecordKind.DROP for e in after) and \
-        sum(e["count"] for e in after) == frames - 1 - r[-1].frame
+    after = [e for e in ev[k[0] + 1:] if e["kind"] not in (yvid.RecordKind.DECODE, yvid.RecordKind.SOUND)]
+    if not after:
+        return r[-1].frame == frames - 1
+    ok = all(e["kind"] is yvid.RecordKind.DROP and e["why"] is yvid.Why.DISPLAY_LATE and
+             e["display"] == r[-1].display + 1 for e in after) and \
+        after[0]["frame"] == r[-1].frame + 1 and sum(e["count"] for e in after) == frames - 1 - r[-1].frame
+    if not ok:
+        print("ended(): last record display %d frame %d; after END %s" % (r[-1].display, r[-1].frame, after))
+    return ok
+
+
+def stalled(ev, frames):
+    """The frames a host stall dropped: DISPLAY_LATE (the display skipped a
+    vblank) or DECODE_LATE (the decode thread had not made the frame by its
+    window). Any other drop of a movie played once at its rate is a fault."""
+    out = set()
+    for e in ev:
+        if e["kind"] is yvid.RecordKind.DROP and e["why"] in (yvid.Why.DISPLAY_LATE, yvid.Why.DECODE_LATE):
+            out.update((e["frame"] + j) % frames for j in range(e["count"]))
+    return out
 
 
 def due_frame(movie_t_ns, lead_ns, num, den):
@@ -336,7 +360,7 @@ def test_play_to_end(sim, clips):
         # the decode thread's first frames) to the last before the end
         assert len(r) <= len(got) - 1 and [x.display for x in r] == list(range(r[0].display, r[0].display + len(r)))
         assert r[-1].display == len(got) - 2         # a fresh screen: display index = loop index
-        # every frame shown once or dropped: a stall drops frames (ended())
+        # every frame shown once, or dropped in a stall (ended())
         shown = [x.frame for x in r if x.decision == yvid.Decision.SHOWN]
         assert shown[0] == 0 and shown == sorted(set(shown)) and len(shown) + m.info["dropped"] == 90
         assert m.records() == []
@@ -350,6 +374,7 @@ def test_play_to_end(sim, clips):
         ev = m.events()
         kinds = [e["kind"] for e in ev]
         assert kinds[0] is yvid.RecordKind.OPEN and yvid.RecordKind.PLAY in kinds and ended(r, ev, 90)
+        assert set(shown) | stalled(ev, 90) == set(range(90)) and set(shown) & stalled(ev, 90) == set()
         assert ev[0]["fps_num"] == 30 and ev[0]["codec"] is yvid.Codec.SEQ
         info = m.info
         assert info["shown"] + info["repeated"] == len(r) and info["shown"] >= 1

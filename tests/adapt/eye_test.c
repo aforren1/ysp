@@ -139,14 +139,21 @@ static int wait_state(yeye_tracker* e, int s, int ms) {
  * calls; after the restart in test_lifecycle, 25 or 26 of 200 samples in
  * 3 of 8 runs, 4.5 s early: the fake's estimate never decreases, so it
  * stays on the old clock's. So a check of BRACKET stamps waits for that
- * map; opens: the connection's, as a reconnect starts the fits again. */
+ * map; opens: the connection's, as a reconnect starts the fits again.
+ * The callers allow 500 ms: the map came 0 to 43.5 ms after RUNNING under
+ * that load (EYE_DEBUG prints it), and a first request 900 ms late must
+ * fail (eye-119). */
 static int wait_bracket(yeye_tracker* e, uint32_t opens, int ms) {
-    int64_t end = yrt_now_ns() + YRT_MS(ms);
+    int64_t t0 = yrt_now_ns(), end = t0 + YRT_MS(ms);
     yeye_stats st;
     for (;;) {
+        int late = yrt_now_ns() >= end;   /* read before the look: a stall here is not a miss */
         yeye_stats_get(e, &st);
-        if (st.opens == opens && st.bracket.ready) return 1;
-        if (yrt_now_ns() >= end) return 0;
+        if (st.opens == opens && st.bracket.ready) {
+            if (getenv("EYE_DEBUG")) printf("  BRACKET map after %.1f ms\n", (double)(yrt_now_ns() - t0) / 1e6);
+            return 1;
+        }
+        if (late) return 0;
         sleep_ms(1);
     }
 }
@@ -540,7 +547,7 @@ static void test_run(int rate, double ppm, int seconds, int newest_readers) {
         CHECK(src.tier == YIN_TIER_UNKNOWN && src.kind == YIN_KIND_EYE && src.device == 3);
     }
 
-    CHECK(wait_bracket(e, 1, 2000));
+    CHECK(wait_bracket(e, 1, 500));
     rc = yeye_record_start(e, YRT_S(1));
     CHECKF(rc == YEYE_OK, "%d %s", rc, yeye_error(e));
     CHECK(yeye_record_state(e) == YEYE_RECORD_ON);
@@ -795,8 +802,12 @@ static void test_run(int rate, double ppm, int seconds, int newest_readers) {
             /* the event's own time: sttime for a start, entime for an end */
             int64_t dev = (int64_t)v->ticks * 1000;
             int64_t off = llabs(v->t - truth_of(dev)), past = off - (int64_t)v->unc_us * 1000;
-            /* stamped at the arrival, an event is 5 to 30 ms late */
-            if (v->unc_us < 65535 && off > YRT_MS(2)) bad_ev++;
+            /* stamped at the arrival, an event is 5 to 30 ms late. A young
+             * map's unc_us can pass 2 ms (the widest pair, its spread and
+             * the reply's 1 ms quantum): beside 8 busy threads on 4 CPUs
+             * one event, the first of a run, passed 2 ms in 2 of 21 runs
+             * (2.15 ms late, unc_us 2469). So past 2 ms and its unc_us */
+            if (v->unc_us < 65535 && off > YRT_MS(2) && past > 0) bad_ev++;
             else if (v->unc_us < 65535 && past > YRT_US(100)) {
                 /* events within 1 ms of each other (the two eyes, an end
                  * and the next start) are one moment of the map */
@@ -1100,7 +1111,7 @@ static void test_lifecycle(void) {
     yeye_stats_get(e, &st);
     CHECK(st.opens == 2);
     CHECK(F->opens >= 2);
-    CHECK(wait_bracket(e, 2, 2000));
+    CHECK(wait_bracket(e, 2, 500));
     /* the caller restarts the recording */
     CHECK(yeye_record_start(e, YRT_S(1)) == YEYE_OK);
     sleep_ms(200);
@@ -1195,15 +1206,29 @@ static void test_lifecycle(void) {
      * checks above failed */
     reset_all();
     F->read_stall_ms = 6;
+    ring_open();
     base_desc(&d);
+    d.ring = &g_ring;
     CHECK(yeye_open(e, &d));
     CHECK(yeye_wait_running(e, YRT_S(2)) == YEYE_RUNNING);
-    sleep_ms(400);
-    yeye_stats_get(e, &st);
-    CHECKF(st.probe_timeouts == 0 && st.probes >= 5, "%llu timeouts, %llu probes",
+    {
+        /* five refused pairs in a row, then the timeout's second of
+         * back-off (v0.9.1): no sixth request within 400 ms after the
+         * fifth, where an unbounded spin made one every 25 to 35 ms */
+        int64_t end = yrt_now_ns() + YRT_S(2);
+        do {
+            sleep_ms(1);
+            yeye_stats_get(e, &st);
+        } while (st.probes < 5 && yrt_now_ns() < end);
+        sleep_ms(400);
+        yeye_stats_get(e, &st);
+    }
+    CHECKF(st.probe_timeouts == 0 && st.probes == 5, "%llu timeouts, %llu probes",
            (unsigned long long)st.probe_timeouts, (unsigned long long)st.probes);
-    CHECKF(st.bracket.rejected >= 5 && !st.bracket.ready, "%u rejected", st.bracket.rejected);
+    CHECKF(st.bracket.rejected == 5 && !st.bracket.ready, "%u rejected", st.bracket.rejected);
     yeye_close(e);
+    ring_drain();
+    CHECK(find_text("probe time replies wider than"));
 
     /* the simulation: RUNNING, no time replies, no samples, never SILENT */
     reset_all();
@@ -1545,6 +1570,44 @@ static int64_t slow_now(void* ctx) {
     int us = FAKE_LD(&g_slow_reader);
     if (us && !on_main()) (void)yrt_sleep_ns(YRT_US(us));
     return yrt_now_ns() / 100 * 100;
+}
+
+/* A caller stalled in its clock read while the reader answers its
+ * request: the answer, not a TIMEOUT. Until v0.9.1 the wait read the clock
+ * after its look at the request slot, in the lock: stalled there, it held
+ * the reader off the slot and reported a command the tracker did as a
+ * TIMEOUT. desc.now sleeps 30 ms in the main thread's third read after
+ * g_stall_reads is set: the first sets the wait's end, the second comes
+ * before the first look, and the third is the one the old order made after
+ * a look (eye-121). The wait is 10 ms and the fake answers a command in
+ * 1 ms; a caller preempted for that 1 ms sees the answer before the stall,
+ * so the command repeats until the stall happens. */
+static volatile int g_stall_reads = -1;   /* main-thread reads before the stall; -1 off */
+static int64_t stall_now(void* ctx) {
+    (void)ctx;
+    if (on_main() && g_stall_reads >= 0 && g_stall_reads-- == 0) sleep_ms(30);
+    return yrt_now_ns();
+}
+
+static void test_wait_stall(void) {
+    yeye_desc d;
+    yeye_tracker* e = &g_e;
+    char reply[128];
+    int rc, it;
+    reset_all();
+    base_desc(&d);
+    d.now = stall_now;
+    CHECK(yeye_open(e, &d));
+    CHECK(yeye_wait_running(e, YRT_S(2)) == YEYE_RUNNING);
+    for (it = 0; it < 5; it++) {
+        g_stall_reads = 2;
+        rc = yeye_command(e, "sample_rate = 500", reply, sizeof reply, YRT_MS(10));
+        CHECKF(rc == YEYE_OK && strcmp(reply, "ok sample_rate = 500") == 0, "%d %s", rc, reply);
+        if (rc != YEYE_OK || g_stall_reads == -1) break;
+    }
+    CHECKF(g_stall_reads == -1, "no stall in %d commands", it);
+    g_stall_reads = -1;
+    yeye_close(e);
 }
 
 static void test_cal_race(void) {
@@ -2617,6 +2680,40 @@ static void measure(const char* what) {
                st.measured_hz, yeye_stream_dropped(&g_stream));
         yeye_close(e);
     }
+    /* the reader's CPU while its time requests give no usable pair: the
+     * replies on time, 4 ms late (wider than max_width_ns's 2 ms), 5.0 to
+     * 5.3 ms late (past the spin), and a reader preempted in every spin
+     * (the fake stalls 6 ms in a read that finds no reply); not recording */
+    if (all || strcmp(what, "probe_cpu") == 0)
+    for (k = 0; k < 4; k++) {
+        static const char* const name[4] = { "replies in 0.15 to 0.45 ms", "replies in 4 ms",
+                                             "replies in 5.0 to 5.3 ms", "reads stalled 6 ms" };
+        int64_t c0, c1, w0, w1, b0;
+        yeye_stats st, s0;
+        reset_all();
+        if (k == 1) F->reply_min_us = 4000, F->reply_jit_us = 0;
+        if (k == 2) F->reply_min_us = 5000, F->reply_jit_us = 300;
+        if (k == 3) F->read_stall_ms = 6;
+        base_desc(&d);
+        CHECK(yeye_open(e, &d));
+        CHECK(yeye_wait_running(e, YRT_S(2)) == YEYE_RUNNING);
+        sleep_ms(500);
+        yeye_stats_get(e, &s0);
+        b0 = s0.busy_ns;
+        c0 = cpu_ns();
+        w0 = yrt_now_ns();
+        sleep_ms(5000);
+        c1 = cpu_ns();
+        w1 = yrt_now_ns();
+        yeye_stats_get(e, &st);
+        printf("  reader, %s, 5 s: process CPU %.2f %% of one core, reader steps %.2f %%; %llu requests, "
+               "%llu timeouts, %u pairs refused\n",
+               name[k], 100.0 * (double)(c1 - c0) / (double)(w1 - w0),
+               100.0 * (double)(st.busy_ns - b0) / (double)(w1 - w0),
+               (unsigned long long)(st.probes - s0.probes), (unsigned long long)(st.probe_timeouts - s0.probe_timeouts),
+               st.bracket.rejected - s0.bracket.rejected);
+        yeye_close(e);
+    }
     /* yeye_newest: alone, and with the reader writing at 2 kHz */
     if (all || strcmp(what, "newest") == 0)
     for (k = 0; k < 2; k++) {
@@ -2936,6 +3033,7 @@ int main(int argc, char** argv) {
     test_close_and_files();
     test_cal();
     test_cal_race();
+    test_wait_stall();
     test_publish_race();
     test_marks();
     test_read();
