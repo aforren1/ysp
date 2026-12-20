@@ -11,6 +11,7 @@ import enum
 import math
 import os
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -539,3 +540,68 @@ def test_now():
     assert abs(b / 1e9 - a) < 1.0
     # One clock with ysp.audio's (ysp/rt.h's real clock in both modules).
     assert abs(ysp.audio.now() - yscr.now()) < 0.5
+
+
+def run_alone(code, timeout=60):
+    """code in a new interpreter: a crash or a hang fails this test, not the
+    session. Returns its stdout."""
+    try:
+        p = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        pytest.fail("no end in %d s (a hang)" % timeout)
+    assert p.returncode == 0, (p.returncode, p.stdout, p.stderr)
+    return p.stdout
+
+
+def test_close_gives_a_gfx_timeline_back():
+    # A gfx's timeline pins went back in the screen's close with no GIL: with
+    # the gfx's pin the last reference, Timeline_dealloc ran without it and
+    # crashed (SIGSEGV in 8ea71c24 and fbc8566f). They go back after the
+    # close, with the GIL.
+    out = run_alone(
+        "import ysp.screen as yscr, ysp.gfx as ygfx, ysp.timeline as ytl\n"
+        "s = yscr.Screen(backend=yscr.Backend.SIM, sim_period=1 / 60)\n"
+        "g = ygfx.Gfx(s)\n"
+        "tl = ytl.Timeline(['x'])\n"
+        "g.timeline(tl)\n"
+        "del tl\n"
+        "s.close()\n"
+        "print('closed')\n")
+    assert out.strip() == "closed"
+
+
+@pytest.mark.skipif(not hasattr(os, "fork") or sys.platform == "darwin", reason="POSIX fork; macOS: Cocoa in a forked child")
+def test_screen_opens_in_a_forked_child():
+    # A fork while another thread held the binding's video lock (a SIM open
+    # and close in a loop) left the child's copy held, and the child's
+    # open waited forever (20 of 20 children at 8ea71c24). The child resets
+    # the lock.
+    out = run_alone(
+        "import os, signal, threading, warnings\n"
+        "import ysp.screen as yscr\n"
+        "stop = threading.Event()\n"
+        "def churn():\n"
+        "    while not stop.is_set():\n"
+        "        with yscr.Screen(backend=yscr.Backend.SIM, sim_period=1 / 60):\n"
+        "            pass\n"
+        "t = threading.Thread(target=churn)\n"
+        "t.start()\n"
+        "codes = []\n"
+        "warnings.simplefilter('ignore', DeprecationWarning)\n"
+        "for _ in range(40):\n"
+        "    pid = os.fork()\n"
+        "    if pid == 0:\n"
+        "        signal.alarm(5)\n"
+        "        try:\n"
+        "            with yscr.Screen(backend=yscr.Backend.SIM, sim_period=1 / 60):\n"
+        "                pass\n"
+        "            os._exit(0)\n"
+        "        except BaseException:\n"
+        "            os._exit(4)\n"
+        "    codes.append(os.waitpid(pid, 0)[1])\n"
+        "    if codes[-1]:\n"
+        "        break\n"
+        "stop.set()\n"
+        "t.join()\n"
+        "print(codes)\n", timeout=120)
+    assert out.strip() == str([0] * 40), out

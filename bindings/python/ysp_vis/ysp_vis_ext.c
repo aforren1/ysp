@@ -434,54 +434,82 @@ static ScreenObject* vs_open_list;
  * close, and displays(), modes(), mode_multiple() and find_display() take
  * this lock. A SIM open and close take it too: the header forbids open()
  * and close() of two screens at once (MEMORY AND THREADS), and its abort
- * slots have no lock of their own. It is taken with the GIL released, and
- * no Python runs while it is held: a close's movies give their pins back
- * through vs_released, dropped after the unlock (a finalizer that reached
- * this lock again would wait for itself). */
+ * slots have no lock of their own.
+ *
+ * It is taken with the GIL released, and no Python runs while it is held.
+ * The one path that gave Python objects back is a screen's close: its
+ * gfx's timeline pins and its movies' audio and timeline pins
+ * (yv_pin_release). Those pins wait in vs_released, in the gfx's and the
+ * movies' own nodes, and go back with the GIL after the unlock: a release
+ * can run any finalizer, which could reach this lock again. Before, the
+ * gfx's timeline pins went back here with no GIL at all (a SIGSEGV in
+ * Timeline_dealloc). */
 static PyThread_type_lock vs_video_lock;
-static unsigned long vs_lock_holder;   /* the thread in vs_video_lock, else 0 */
 
-typedef struct vs_release { void (*release)(void*); void* obj; struct vs_release* next; } vs_release;
-static vs_release* vs_released;   /* touched only by the lock's holder */
+/* Whether this thread holds vs_video_lock: thread-local, so another
+ * thread's yv_pin_release() never reads the holder's state. */
+#if defined(_MSC_VER)
+#define VS_THREAD_LOCAL __declspec(thread)
+#else
+#define VS_THREAD_LOCAL __thread
+#endif
+static VS_THREAD_LOCAL int vs_lock_mine;
+
+typedef yv_pin_node vs_release;
+static yv_pin_node* vs_released;   /* touched only by the lock's holder */
 
 static void vs_lock_take(void) {
     PyThread_acquire_lock(vs_video_lock, WAIT_LOCK);
-    vs_lock_holder = PyThread_get_thread_ident();
+    vs_lock_mine = 1;
 }
 
-/* The pins that came back under the lock, taken out before the unlock;
- * vs_drop_released() gives them back with the GIL. */
+/* The pins that came back under the lock, copied out before the unlock
+ * (after it, another thread could free a movie and its nodes), ended by
+ * a NULL release. vs_drop_released() gives them back with the GIL. Out of
+ * memory, the pins are not given back: their objects leak, and no Python
+ * runs under the lock. */
 static vs_release* vs_lock_give(void) {
-    vs_release* r = vs_released;
+    yv_pin_node* e;
+    vs_release* r = NULL;
+    size_t n = 0, i = 0;
+    for (e = vs_released; e; e = e->next) n++;
+    if (n && (r = (vs_release*)malloc((n + 1) * sizeof *r)) != NULL) {
+        for (e = vs_released; e; e = e->next, i++) {
+            r[i].release = e->release;
+            r[i].obj = e->obj;
+            r[i].next = NULL;
+        }
+        r[n].release = NULL;
+    }
     vs_released = NULL;
-    vs_lock_holder = 0;
+    vs_lock_mine = 0;
     PyThread_release_lock(vs_video_lock);
     return r;
 }
 
 static void vs_drop_released(vs_release* r) {
-    while (r) {
-        vs_release* n = r->next;
-        r->release(r->obj);
-        free(r);
-        r = n;
-    }
+    size_t i;
+    for (i = 0; r && r[i].release; i++) r[i].release(r[i].obj);
+    free(r);
 }
 
-/* os.register_at_fork(after_in_child=): a fork while another thread held
- * the lock left the child's copy held, and the child's displays() waited
- * for ever. That thread does not exist in the child, so a new lock. */
-static PyObject* vs_after_fork_child(PyObject* m, PyObject* unused) {
-    PyThread_type_lock l = PyThread_allocate_lock();
-    (void)m;
-    (void)unused;
-    if (!l) return PyErr_NoMemory();
-    vs_video_lock = l;   /* the old one is held for good: leaked */
-    vs_lock_holder = 0;
-    vs_released = NULL;  /* their objects stay pinned in the child */
-    Py_RETURN_NONE;
+/* ysp_vis_core.h: a pin goes back with the GIL. A screen's close runs
+ * without it, under vs_video_lock, so there the pin waits in node until
+ * the unlock. The header gives a NULL node only on paths that run with
+ * the GIL (bind, timeline), never under the lock. */
+static void yv_pin_release(void (*release)(void*), void* obj, yv_pin_node* node) {
+    PyGILState_STATE st;
+    if (vs_lock_mine && node) {
+        node->release = release;
+        node->obj = obj;
+        node->next = vs_released;
+        vs_released = node;
+        return;
+    }
+    st = PyGILState_Ensure();
+    release(obj);
+    PyGILState_Release(st);
 }
-static PyMethodDef vs_after_fork_def = { "_ysp_vis_after_fork_child", vs_after_fork_child, METH_NOARGS, NULL };
 
 static void vs_unlist(ScreenObject* o) {
     ScreenObject** p = &vs_open_list;
@@ -490,6 +518,32 @@ static void vs_unlist(ScreenObject* o) {
         p = &(*p)->next_open;
     }
 }
+
+/* os.register_at_fork(after_in_child=): a fork while another thread held
+ * the lock left the child's copy held, and the child's next open or list
+ * call waited forever. That thread does not exist in the child, so a new
+ * lock, and the screens other threads opened leave the list: their frame
+ * loops do not run here, and they would refuse every list call. Only the
+ * binding's state is reset, not SDL's or Xlib's: do not use a parent's
+ * window screen in the child. */
+static PyObject* vs_after_fork_child(PyObject* m, PyObject* unused) {
+    PyThread_type_lock l = PyThread_allocate_lock();
+    unsigned long me = PyThread_get_thread_ident();
+    ScreenObject** p = &vs_open_list;
+    (void)m;
+    (void)unused;
+    if (!l) return PyErr_NoMemory();
+    vs_video_lock = l;   /* the old one is held for good: leaked */
+    vs_lock_mine = 0;
+    vs_released = NULL;  /* their objects stay pinned in the child */
+    while (*p) {
+        ScreenObject* o = *p;
+        if (o->owner != me) { *p = o->next_open; o->next_open = NULL; }
+        else p = &o->next_open;
+    }
+    Py_RETURN_NONE;
+}
+static PyMethodDef vs_after_fork_def = { "_ysp_vis_after_fork_child", vs_after_fork_child, METH_NOARGS, NULL };
 
 /* 0 with Error set when this thread may not call into the screen (macOS: a
  * window screen's calls run on the main thread only). */
@@ -511,27 +565,25 @@ static PyObject* sc_fail(ScreenObject* o, int code) {
     return NULL;
 }
 
-/* The open window screen of another thread whose frame loop runs SDL's
- * video on that thread (no window thread: Linux X11, macOS, Windows with
- * window_thread off), or NULL. The thread is the one that opened it.
- * Called with the GIL and the lock. */
-static const ScreenObject* vs_elsewhere;
-static int vs_window_elsewhere(unsigned long me) {
+/* The thread that opened a window screen whose frame loop runs SDL's
+ * video on its thread (no window thread: Linux X11, Windows with
+ * window_thread off; macOS refuses every call off the main thread before
+ * this), when it is not me; else 0. The binding knows the opening thread,
+ * not the one that runs the frames. Called with the GIL and the lock. */
+static unsigned long vs_window_elsewhere(unsigned long me) {
     const ScreenObject* o;
     for (o = vs_open_list; o; o = o->next_open)
         if (o->v && o->v->open && o->owner != me && o->v->s.backend != YSCR_BACKEND_SIM &&
-            o->v->s.wt_mode != YSCR_WINDOW_THREAD_ON) {
-            vs_elsewhere = o;
-            return 1;
-        }
+            o->v->s.wt_mode != YSCR_WINDOW_THREAD_ON)
+            return o->owner;
     return 0;
 }
 
-static void vs_refuse_elsewhere(const char* what) {
+static void vs_refuse_elsewhere(unsigned long owner, const char* what) {
     PyErr_Format(VsError, "ysp_screen: a window screen is open on another thread (threading.get_ident() %lu, the one "
                           "that opened it), and its frame loop runs SDL's video there with no window thread; %s on that "
-                          "thread, or before it opens",
-                 vs_elsewhere ? vs_elsewhere->owner : 0UL, what);
+                          "thread, or before it opens. If that thread has ended, close() the screen from here",
+                 owner, what);
 }
 
 static void sc_shut(ScreenObject* o) {
@@ -639,6 +691,7 @@ static int Screen_init(PyObject* self, PyObject* args, PyObject* kw) {
     Py_ssize_t pos = 0;
     PyObject *k, *val, *gfx = NULL;
     vs_release* rel;
+    unsigned long other;
     if (o->v) { PyErr_SetString(VsError, "Screen.__init__ called twice"); return -1; }
     if (PyTuple_Size(args) > 0) { PyErr_SetString(PyExc_TypeError, "Screen() takes keyword arguments only"); return -1; }
     memset(&d, 0, sizeof d);
@@ -669,13 +722,13 @@ static int Screen_init(PyObject* self, PyObject* args, PyObject* kw) {
     Py_BEGIN_ALLOW_THREADS
     vs_lock_take();
     Py_END_ALLOW_THREADS
-    if (d.backend != YSCR_BACKEND_SIM && vs_window_elsewhere(o->owner)) {
+    if (d.backend != YSCR_BACKEND_SIM && (other = vs_window_elsewhere(o->owner)) != 0) {
         /* its window would run SDL's video here while the other frame
          * loop runs it there */
         vs_drop_released(vs_lock_give());
         o->busy = 0;
         vs_unlist(o);
-        vs_refuse_elsewhere("open another window screen");
+        vs_refuse_elsewhere(other, "open another window screen");
         yv_free(o->v);
         o->v = NULL;
         return -1;
@@ -1058,13 +1111,14 @@ static int m_thread(void) {
  * loop calls SDL's video on that thread, so a list from here would race
  * it. With the window thread on, the header runs the list there. */
 static int vs_video_enter(void) {
+    unsigned long other;
     if (!m_thread()) return 0;
     Py_BEGIN_ALLOW_THREADS
     vs_lock_take();
     Py_END_ALLOW_THREADS
-    if (vs_window_elsewhere(PyThread_get_thread_ident())) {
+    if ((other = vs_window_elsewhere(PyThread_get_thread_ident())) != 0) {
         vs_drop_released(vs_lock_give());
-        vs_refuse_elsewhere("call displays(), modes(), mode_multiple() and find_display()");
+        vs_refuse_elsewhere(other, "call displays(), modes(), mode_multiple() and find_display()");
         return 0;
     }
     return 1;

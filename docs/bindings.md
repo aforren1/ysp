@@ -735,23 +735,47 @@ A lock in the extension now serializes these calls and the open and
 close of every screen, SIM too: the header does not let two screens open
 or close at once (`ysp/screen.h`, MEMORY AND THREADS), so a SIM open can
 wait for a window open. The lock is taken with the GIL released, and no
-Python runs while it is held: a movie's pins that a close gives back are
-dropped after the unlock. A fork resets the lock in the child
-(`os.register_at_fork`); before, a fork while another thread held it
-left the child's `displays()` waiting for ever (the test's first fork,
-with a thread opening and closing SIM screens, hung without the reset;
-40 of 40 passed with it).
+Python runs while it is held.
 
-While a window screen is open without a window thread (Linux X11,
-macOS, and Windows with `window_thread` off), its frame loop runs SDL's
-video on its thread. These calls, and the open of another window
-screen, from another thread raise `Error`; the message gives the
-`threading.get_ident()` of the thread that opened the screen. The
-binding knows that thread, not the one that runs the frames: open and
-run frames on the same thread. With the window thread on (the Windows
-default), the calls go to it and work from any thread. In the test, a
-call made during a 2.52 s open waited 2.47 s for it, and 16 of 16 calls
-after the open were refused.
+A screen's close is the one path under the lock that gives Python
+objects back: the gfx's timeline pins (`g.timeline()`, `g.bind()`) and
+the movies' audio and timeline pins. `yv_pin_release()`
+(`bindings/share/ysp_vis_core.h`) is the host's hook for every such
+release. Python keeps them, in nodes of the gfx and of the movie (no
+allocation under the lock), and gives them back with the GIL after the
+unlock. Before 0.23.0.1 the gfx's timeline pins went back in the close
+with no GIL: a trial-local `Timeline` bound to the gfx, then
+`Screen.close()`, crashed in `Timeline_dealloc` (SIGSEGV, 3 of 3 runs,
+`test_close_gives_a_gfx_timeline_back`). The movies' pins took the GIL
+but went back under the lock, so a finalizer that opened a screen waited
+for itself (`test_close_gives_movie_pins_back_after_the_lock`, which ran
+into its 60 s limit with the release under the lock).
+
+A fork resets the lock in the child (`os.register_at_fork`), and the
+child forgets the screens that other threads opened. Before, a fork
+while another thread held the lock left the child's next open waiting
+forever: the test's first fork, with a thread opening and closing SIM
+screens, hung without the reset; 40 of 40 passed with it. Only the
+binding's state is reset, not SDL's or Xlib's.
+
+While a window screen is open without a window thread (Linux X11, and
+Windows with `window_thread` off), its frame loop runs SDL's video on its
+thread. These calls, and the open of another window screen, from
+another thread raise `Error`; the message gives the
+`threading.get_ident()` of the thread that opened the screen, and says
+that a screen whose thread ended can be closed from here. The binding
+knows that thread, not the one that runs the frames: open and run frames
+on the same thread. With the window thread on (the Windows default), the
+calls go to it and work from any thread. macOS refuses every call off
+the main thread before this, with a message that names the main thread.
+In the test, a call made during a 2.52 s open waited 2.47 to 2.51 s for
+it, and every call made after the open (16 of 19 or 20 calls) was
+refused.
+
+A ThreadSanitizer build of the extension (gcc 12, `setarch -R`, CPython
+not instrumented) ran the threaded window tests and the SIM close and
+fork tests: no report in the binding's code. The 16 reports were all in
+Mesa's radeonsi driver, under `ygfx_open()`.
 
 SDL numbers the displays anew at each start of its video, and the header
 maps an old id through the last 16 displays that it listed. On the
@@ -765,7 +789,7 @@ installed; DISPLAY `:0.0`):
 
 | Run | Result |
 |---|---|
-| ysp-vis Python tests, with `YSP_VIS_WINDOW=1` | 111 passed, 3 skipped (2 macOS only, 1 needs `YSP_VIS_AUDIO=1`); 95 passed, 19 skipped without it. The window's `display()` is the describe line's `sdl_display=` (`x_display` `:0.0`), and `find_display()` finds it by name and bounds |
+| ysp-vis Python tests, with `YSP_VIS_WINDOW=1` | 112 passed, 3 skipped (2 macOS only, 1 needs `YSP_VIS_AUDIO=1`); 97 passed, 18 skipped without it. The window's `display()` is the describe line's `sdl_display=` (`x_display` `:0.0`), and `find_display()` finds it by name and bounds |
 | `tools/ci_python.py stubs ysp_vis` | `gen_stubs.py --check` and stubtest clean |
 | Octave MEX: `test_mex_rigfile`, `test_mex_device`, `test_mex_audio` | 116, 136 and 135 checks pass |
 | Octave MEX: `test_mex_vis`, `test_mex_vis_gfx`, `test_mex_video`, `test_mex_vis_text`, `test_mex_share` | 128, 133, 84, 57 and 26 checks pass |

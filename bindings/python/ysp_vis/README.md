@@ -187,13 +187,20 @@ to end.
 Open a window screen and run its frames on the same thread. The binding
 knows the thread that opened the screen, not the thread that runs its
 frames. While a window screen is open with no window thread (Linux X11,
-macOS, and Windows with `window_thread` off), its frame loop runs SDL's
-video, so these calls from another thread raise `Error`. The message
-gives the opening thread's `threading.get_ident()`. A second window
-screen opened on another thread raises `Error` the same way. Simulated
-screens (`Backend.SIM`) do not cause the refusal. On Windows with the
-window thread on, the calls go to the window thread and work from any
-thread.
+and Windows with `window_thread` off), its frame loop runs SDL's video,
+so these calls from another thread raise `Error`. The message gives the
+opening thread's `threading.get_ident()`. A second window screen opened
+on another thread raises `Error` the same way. If the opening thread
+ended and left its screen open, call `close()` on it from another
+thread. Simulated screens (`Backend.SIM`) do not cause the refusal. On
+Windows with the window thread on, the calls go to the window thread
+and work from any thread. On macOS, window screens and these calls run
+on the main thread only: a call from another thread raises `Error` that
+names the main thread.
+
+A forked child gets a new lock and forgets the screens that other
+threads of the parent opened. SDL's and Xlib's state is not reset: do
+not use a parent's window screen in the child.
 
 `Display` is an 8-item tuple; `x_display` is an attribute only, so code
 that unpacks 8 names keeps working. A `Display` made from 8 items has

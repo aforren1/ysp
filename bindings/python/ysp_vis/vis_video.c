@@ -40,27 +40,6 @@ static PyObject *VvFormatError, *VvNotFoundError, *VvIOError;
 static PyObject *MovieType, *SeqWriterType;
 static PyTypeObject* VRecordType;
 
-/* ysp_vis_video.h: a pin goes back with the GIL held (a screen closes
- * without it, and its movies close inside). Under vs_video_lock (a close)
- * it waits on vs_released for the unlock: the release can run Python. */
-static void yv_video_release(void (*release)(void*), void* obj) {
-    PyGILState_STATE st;
-    if (vs_lock_holder && vs_lock_holder == PyThread_get_thread_ident()) {
-        vs_release* e = (vs_release*)malloc(sizeof *e);
-        if (e) {
-            e->release = release;
-            e->obj = obj;
-            e->next = vs_released;
-            vs_released = e;
-            return;
-        }
-        /* out of memory: give it back now, as before the lock */
-    }
-    st = PyGILState_Ensure();
-    release(obj);
-    PyGILState_Release(st);
-}
-
 static PyObject* vv_exc(int code) {
     switch (code) {
     case YVID_ERR_ARG: return VsArgumentError;
@@ -601,13 +580,13 @@ static PyObject* Movie_soundtrack(PyObject* self, PyObject* args, PyObject* kw) 
     if (!(au = mv_audio(audio))) { Py_XDECREF(pb); return NULL; }
     if (ringo && ringo != Py_None) {
         int64_t ns;
-        if (vs_obj_s(ringo, "ring", 0, &ns) < 0) { yv_video_release(ysp_audio_api_ptr->head.release, au); Py_XDECREF(pb); return NULL; }
+        if (vs_obj_s(ringo, "ring", 0, &ns) < 0) { yv_pin_release(ysp_audio_api_ptr->head.release, au, NULL); Py_XDECREF(pb); return NULL; }
         yau_get_caps(au, &c);
         sd.ring = (int64_t)((double)ns * 1e-9 * c.rate + 0.5);
     }
     rc = yvid_soundtrack(&o->mv->m, au, &sd);
     Py_XDECREF(pb);
-    if (rc < 0) { yv_video_release(ysp_audio_api_ptr->head.release, au); return mv_fail(o, rc, NULL); }
+    if (rc < 0) { yv_pin_release(ysp_audio_api_ptr->head.release, au, NULL); return mv_fail(o, rc, NULL); }
     o->mv->snd_au = au;
     if (follow && !o->mv->follow_au) {
         if (!(o->mv->follow_au = mv_audio(audio))) return NULL;
@@ -621,7 +600,7 @@ static PyObject* Movie_follow_audio(PyObject* self, PyObject* arg) {
     if (o->mv->follow_au) {
         yau_audio* p = o->mv->follow_au;
         o->mv->follow_au = NULL;
-        yv_video_release(ysp_audio_api_ptr->head.release, p);
+        yv_pin_release(ysp_audio_api_ptr->head.release, p, NULL);
     }
     if (arg != Py_None && !(o->mv->follow_au = mv_audio(arg))) return NULL;
     Py_RETURN_NONE;

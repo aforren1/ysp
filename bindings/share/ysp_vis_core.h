@@ -338,6 +338,19 @@ typedef struct yv_screen {
                                    * it takes this size (F12b)            */
 } yv_screen;
 
+/* A pin of an owner's table (ysp_timeline_api.h, ysp_audio_api.h) goes
+ * back through the host: Python's release takes the GIL, and a screen's
+ * close runs without it under the binding's video lock, where a release
+ * that ran Python could reach that lock again. node is storage the host
+ * may keep the pin in until it can give it back (the gfx's or the movie's
+ * own, so no allocation); NULL where the host must give it back now. */
+typedef struct yv_pin_node {
+    void (*release)(void*);
+    void* obj;
+    struct yv_pin_node* next;
+} yv_pin_node;
+static void yv_pin_release(void (*release)(void*), void* obj, yv_pin_node* node);
+
 /* ysp_vis_video.h: the movies on a gfx get each flip record (their FRAME
  * records), and close before the gfx does. */
 static void yv_movies_flip(struct yv_gfx* g, const yscr_record* r);

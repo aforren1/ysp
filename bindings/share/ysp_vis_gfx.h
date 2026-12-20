@@ -128,6 +128,7 @@ typedef struct yv_gfx {
     char            cache_dir[512];
     yv_obj*         objs;      /* every object it made                         */
     yv_tl           tl[YV_MAX_TL];
+    yv_pin_node     tl_pin[YV_MAX_TL];   /* yv_tl_drop()'s pin at tl[i] (yv_pin_release) */
     int             n_tl;
     uint32_t        defer_tex[YV_MAX_DEFER], defer_buf[YV_MAX_DEFER];
     int             n_defer_tex, n_defer_buf;
@@ -1502,9 +1503,9 @@ static yv_tl* yv_tl_find(yv_gfx* g, const ytl_timeline* tl) {
  * timeline: a second pin of one attached already is given back now. */
 static yv_tl* yv_tl_attach(yv_gfx* g, ytl_timeline* tl, char* err, size_t cap) {
     yv_tl* t = yv_tl_find(g, tl);
-    if (t) { ysp_timeline_api_ptr->head.release(tl); return t; }
+    if (t) { yv_pin_release(ysp_timeline_api_ptr->head.release, tl, NULL); return t; }
     if (g->n_tl == YV_MAX_TL) {
-        ysp_timeline_api_ptr->head.release(tl);
+        yv_pin_release(ysp_timeline_api_ptr->head.release, tl, NULL);
         yv_fail(err, cap, YGFX_ERR_FULL, "bind: at most %d timelines per gfx", YV_MAX_TL);
         return NULL;
     }
@@ -1516,7 +1517,9 @@ static yv_tl* yv_tl_attach(yv_gfx* g, ytl_timeline* tl, char* err, size_t cap) {
 
 static void yv_tl_drop(yv_gfx* g, yv_tl* t) {
     int i = (int)(t - g->tl);
-    ysp_timeline_api_ptr->head.release(t->tl);
+    /* tl_pin[i]: a close drops from the last, so a kept pin's slot is not
+     * used again before the host gives it back */
+    yv_pin_release(ysp_timeline_api_ptr->head.release, t->tl, &g->tl_pin[i]);
     free(t->b);
     free(t->who);
     memmove(&g->tl[i], &g->tl[i + 1], sizeof(yv_tl) * (size_t)(g->n_tl - i - 1));
@@ -1635,10 +1638,10 @@ static int yv_bind(yv_gfx* g, ytl_timeline* tl, yv_obj* target, const char* name
     yv_tl* t;
     ygfx_bind b;
     int i, rc = 0;
-    if (!g->open) { ysp_timeline_api_ptr->head.release(tl); return yv_fail(err, cap, YGFX_ERR_CLOSED, "ysp_gfx: the gfx is closed"); }
-    if (!target || target->g != g) { ysp_timeline_api_ptr->head.release(tl); return yv_fail(err, cap, YGFX_ERR_ARG, "bind: an object of this gfx"); }
+    if (!g->open) { yv_pin_release(ysp_timeline_api_ptr->head.release, tl, NULL); return yv_fail(err, cap, YGFX_ERR_CLOSED, "ysp_gfx: the gfx is closed"); }
+    if (!target || target->g != g) { yv_pin_release(ysp_timeline_api_ptr->head.release, tl, NULL); return yv_fail(err, cap, YGFX_ERR_ARG, "bind: an object of this gfx"); }
     if (n_ch < 1 || yv_chan_ok(ch, n_ch, err, cap) < 0) {
-        ysp_timeline_api_ptr->head.release(tl);
+        yv_pin_release(ysp_timeline_api_ptr->head.release, tl, NULL);
         return n_ch < 1 ? yv_fail(err, cap, YGFX_ERR_ARG, "bind: one channel or more") : YGFX_ERR_ARG;
     }
     if (!(t = yv_tl_attach(g, tl, err, cap))) return YGFX_ERR_FULL;
@@ -1745,7 +1748,7 @@ static int yv_unbind(yv_gfx* g, yv_obj* target, const char* name, const ytl_time
 /* Evaluate on or off for tl (attached by the host's pin). */
 static int yv_tl_evaluate(yv_gfx* g, ytl_timeline* tl, int on, char* err, size_t cap) {
     yv_tl* t;
-    if (!g->open) { ysp_timeline_api_ptr->head.release(tl); return yv_fail(err, cap, YGFX_ERR_CLOSED, "ysp_gfx: the gfx is closed"); }
+    if (!g->open) { yv_pin_release(ysp_timeline_api_ptr->head.release, tl, NULL); return yv_fail(err, cap, YGFX_ERR_CLOSED, "ysp_gfx: the gfx is closed"); }
     if (!(t = yv_tl_attach(g, tl, err, cap))) return YGFX_ERR_FULL;
     t->evaluate = on != 0;
     yv_tl_gc(g);

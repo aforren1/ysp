@@ -20,8 +20,9 @@
  *
  * LIFETIME. A movie lives on one gfx (gfx->movies). Closing the gfx (or its
  * screen) closes its movies first, while the GL objects still exist. A
- * closed movie gives back its pins through yv_video_release(), which each
- * host defines: Python takes the GIL there (a screen closes without it).
+ * closed movie gives back its pins through yv_pin_release() (ysp_vis_core.h),
+ * which each host defines: Python takes the GIL there, or, in a screen's
+ * close, keeps them in pin_node until its video lock is released.
  *
  * MEMORY. At open: the movie, its ring and the record buffers (the
  * `records` option, 36000 FRAME records by default: 10 min at 60 Hz). No
@@ -35,9 +36,6 @@
 #define YV_MOVIE_RING     1024    /* records between two drains (one per update) */
 #define YV_MOVIE_FRAMES  36000    /* FRAME records kept: the `records` option's default */
 #define YV_MOVIE_EVENTS   1024    /* the other records kept */
-
-/* Each host: drop one pin of an owner's table (Python takes the GIL). */
-static void yv_video_release(void (*release)(void*), void* obj);
 
 typedef struct yv_movie {
     yvid_movie       m;
@@ -55,6 +53,7 @@ typedef struct yv_movie {
     yau_audio*       follow_au;   /* pinned: follow_audio()'s device           */
     ytl_timeline*    tl;          /* pinned: the movie base's timeline         */
     void*            owned[3];    /* malloc'd bytes the movie reads: data, index, WAV */
+    yv_pin_node      pin_node[3]; /* yv_movie_unpin()'s: snd_au, follow_au, tl          */
 } yv_movie;
 
 static void yv_movie_put(yrt_event* buf, uint32_t cap, uint32_t* head, uint32_t* n, uint64_t* lost,
@@ -138,11 +137,11 @@ static void yv_movie_close_c(yv_movie* mv) {
     yv_movie_unlink(mv);
 }
 
-/* The pins back to their owners (yv_video_release: the host's rule). */
+/* The pins back to their owners (yv_pin_release: the host's rule). */
 static void yv_movie_unpin(yv_movie* mv) {
-    if (mv->snd_au) { yau_audio* p = mv->snd_au; mv->snd_au = NULL; yv_video_release(ysp_audio_api_ptr->head.release, p); }
-    if (mv->follow_au) { yau_audio* p = mv->follow_au; mv->follow_au = NULL; yv_video_release(ysp_audio_api_ptr->head.release, p); }
-    if (mv->tl) { ytl_timeline* p = mv->tl; mv->tl = NULL; yv_video_release(ysp_timeline_api_ptr->head.release, p); }
+    if (mv->snd_au) { yau_audio* p = mv->snd_au; mv->snd_au = NULL; yv_pin_release(ysp_audio_api_ptr->head.release, p, &mv->pin_node[0]); }
+    if (mv->follow_au) { yau_audio* p = mv->follow_au; mv->follow_au = NULL; yv_pin_release(ysp_audio_api_ptr->head.release, p, &mv->pin_node[1]); }
+    if (mv->tl) { ytl_timeline* p = mv->tl; mv->tl = NULL; yv_pin_release(ysp_timeline_api_ptr->head.release, p, &mv->pin_node[2]); }
 }
 
 static void yv_movie_free(yv_movie* mv) {

@@ -709,18 +709,34 @@ def test_soundtrack_default_device(sim, clips, tmp_path):
             assert abs(on.residual) < 0.001
 
 
-def test_screen_close_gives_movie_pins_back(clips):
-    # A screen's close closes its movies under the binding's video lock;
-    # their pins go back after the unlock (a release can run Python).
-    tl = ytl.Timeline(["x"])
-    s = yscr.Screen(backend=yscr.Backend.SIM, sim_period=PERIOD)
-    g = ygfx.Gfx(s, background=0.5)
-    m = yvid.Movie(g, clips["s30"], timeline=tl, base=1, inline_decode=True)
-    assert tl.pins == 1
-    s.close()
-    assert tl.pins == 0
-    tl.close()                                       # no longer pinned
-    del m, g
+def test_close_gives_movie_pins_back_after_the_lock(clips):
+    # A screen's close gives back its movies' pins. A release can run any
+    # finalizer: here the Timeline's last reference goes, and a bound
+    # object's __del__ opens and closes a screen, which takes the binding's
+    # video lock. Given back under the lock, it waited for itself (8ea71c24);
+    # now they go back after the unlock. In a new interpreter, so a hang or
+    # a crash fails the test.
+    code = (
+        "import ysp.screen as yscr, ysp.gfx as ygfx, ysp.timeline as ytl, ysp.video as yvid\n"
+        "class Probe:\n"
+        "    x = 0.0\n"
+        "    def __del__(self):\n"
+        "        with yscr.Screen(backend=yscr.Backend.SIM, sim_period=1 / 60):\n"
+        "            print('probe')\n"
+        "s = yscr.Screen(backend=yscr.Backend.SIM, sim_period=1 / 60)\n"
+        "g = ygfx.Gfx(s)\n"
+        "tl = ytl.Timeline(['x'])\n"
+        "tl.bind(Probe(), 'x', 'x')\n"
+        "m = yvid.Movie(g, %r, timeline=tl, base=1, inline_decode=True)\n"
+        "del tl\n"
+        "s.close()\n"
+        "print('closed')\n" % clips["s30"])
+    try:
+        p = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        pytest.fail("the close did not end in 60 s (the lock waited for itself)")
+    assert p.returncode == 0, (p.returncode, p.stderr)
+    assert p.stdout.split() == ["probe", "closed"], p.stdout
 
 
 def test_timeline_base(sim, clips):

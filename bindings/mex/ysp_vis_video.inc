@@ -28,8 +28,8 @@
 
 enum { VX_MOVIE = 3 };
 
-/* ysp_vis_video.h: a pin goes back at once (no lock in MEX). */
-static void yv_video_release(void (*release)(void*), void* obj) { release(obj); }
+/* ysp_vis_core.h: a pin goes back at once (no lock in MEX). */
+static void yv_pin_release(void (*release)(void*), void* obj, yv_pin_node* node) { (void)node; release(obj); }
 
 static const char* vx_video_code(int code) {
     switch (code) {
