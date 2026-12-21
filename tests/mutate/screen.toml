@@ -9,7 +9,7 @@
 # v0.3.5's 5 (raw mice; the 2 on its queue went with the queue),
 # v0.4.0's 6 (the input bridge), v0.4.1's 15 (the key filter, kd-) and
 # v0.4.2's 3 (kd-16 to kd-18, the key-up fix) and 13 (the sync guard,
-# sg-), v0.4.3's 9 (eg-, held frames), v0.4.4's 20 (dp-, the depth policy, the guessed grid, early flips), v0.5.0's 20 (st-, settling at open), v0.5.1's 7 (fg-, the foreground and the slot held after settling), v0.5.2's 7 (ch-, the context hook; ch-06 runs the gfx test), v0.6.0's 2 (cv-, the messages), v0.10.0's 19 (wt-, the window thread; wt-20 on run tests/adapt/screen_window_test.c on real windows), v0.10.1's 4 (gp-, the grid after a gap), v0.10.2's 1 (fg-08, the next screen's raise, on real windows), v0.10.3's 1 (bf-01, GL between frames on COMPOSITION), v0.10.4's 5 (lk-01, lk-02, the handles; bf-02, bf-03, no free buffer; ds-01, display ids), v0.11.0's 10 (mt-, the METAL backend; mt-08 to mt-10 on run tests/adapt/screen_metal_test.c on a Mac), v0.22.0's 20 (bg-, the input bridge's gate), v0.24.0's 22 (dk-01 to dk-30 less dk-06, dk-07, dk-11, dk-13, dk-14, dk-18 to dk-20, which tested the name and bounds fallbacks the exact rule removed; display ids; ds-01 moved to the displays test). The 29 earlier mutants (docs/screen.md,
+# sg-), v0.4.3's 9 (eg-, held frames), v0.4.4's 20 (dp-, the depth policy, the guessed grid, early flips), v0.5.0's 20 (st-, settling at open), v0.5.1's 7 (fg-, the foreground and the slot held after settling), v0.5.2's 7 (ch-, the context hook; ch-06 runs the gfx test), v0.6.0's 2 (cv-, the messages), v0.10.0's 19 (wt-, the window thread; wt-20 on run tests/adapt/screen_window_test.c on real windows), v0.10.1's 4 (gp-, the grid after a gap), v0.10.2's 1 (fg-08, the next screen's raise, on real windows), v0.10.3's 1 (bf-01, GL between frames on COMPOSITION), v0.10.4's 5 (lk-01, lk-02, the handles; bf-02, bf-03, no free buffer; ds-01, display ids), v0.11.0's 10 (mt-, the METAL backend; mt-08 to mt-10 on run tests/adapt/screen_metal_test.c on a Mac), v0.22.0's 20 (bg-, the input bridge's gate), v0.24.0's 29 (dk-01 to dk-37 less dk-06, dk-07, dk-11, dk-13, dk-14, dk-18 to dk-20, which tested the name and bounds fallbacks the exact rule removed; display ids; ds-01 moved to the displays test). The 29 earlier mutants (docs/screen.md,
 # "Mutations") were run from scripts that were not kept.
 header = "ysp/screen.h"
 
@@ -1904,11 +1904,11 @@ replace = '''            if (!got[i]->held) { got[i]->k = cur[i]; got[i]->k.id =
 
 [[mutant]]
 id = "dk-29"
-name = "two entries at one key: an old id takes the display"
+name = "two entries at one key refuse both"
 test = "screen"
-why = "With two entries at one name, bounds and order, which id is the display's is unknown until a list: an exact match another entry has too is refused."
-find = '''        if (f->raw == cur[c].id || (f->nth == nth && yscr__dkey_same(&f->k, &cur[c]))) return f;'''
-replace = '''        if (f->raw == cur[c].id) return f;'''
+why = "Review of c28e392c: any other entry at the same key refused the exact match, so a display that came back to where it was (or one plugged in at a moved one's bounds during an open) had both its ids refused in every later start, though the lists gave one. Only the entry a list would pick claims the display."
+find = '''        if (f->nth == nth && yscr__dkey_same(&f->k, &cur[c]) && (f->seen > e->seen || (f->seen == e->seen && f < e)))'''
+replace = '''        if (f->nth == nth && yscr__dkey_same(&f->k, &cur[c]))'''
 
 [[mutant]]
 id = "dk-30"
@@ -1917,6 +1917,65 @@ test = "displays"
 why = "Review of 8701e9aa: with a display of the id's name there (moved, resized), the message must say so and point at yscr_find_display, not say that no display has the name."
 find = '''    else if (n_name)'''
 replace = '''    else if (0)'''
+
+[[mutant]]
+id = "dk-31"
+name = "two entries at one key: the resolve picks the other one"
+test = "screen"
+why = "The resolve must take the entry a list would give at a tie (as late, earlier in the table); else resolve and list disagree: (g) of the random test."
+find = '''        if (f->nth == nth && yscr__dkey_same(&f->k, &cur[c]) && (f->seen > e->seen || (f->seen == e->seen && f < e)))'''
+replace = '''        if (f->nth == nth && yscr__dkey_same(&f->k, &cur[c]) && (f->seen > e->seen || (f->seen == e->seen && f > e)))'''
+
+[[mutant]]
+id = "dk-32"
+name = "no claim by an entry at the same key"
+test = "screen"
+why = "With two entries at one key, the older id must not take the display that the lists give the newer id."
+find = '''        if (f->nth == nth && yscr__dkey_same(&f->k, &cur[c]) && (f->seen > e->seen || (f->seen == e->seen && f < e)))'''
+replace = '''        if (0)'''
+
+[[mutant]]
+id = "dk-33"
+name = "a cut leaves half a UTF-8 character"
+test = "screen"
+why = "Review of c28e392c: a message cut inside a display's name was not UTF-8, and ysp-vis raised UnicodeDecodeError (CPython 3.12, 3.13) or an empty message (3.11) in place of the error."
+find = '''    if (n - i < want) s[i] = '\0';'''
+replace = '''    (void)want;'''
+
+[[mutant]]
+id = "dk-34"
+name = "a display's name cut mid-character"
+test = "screen"
+why = "A name longer than 63 bytes is cut into yscr_display_info.name and the table: at a character's end."
+find = '''    if (n < strlen(src)) yscr__utf8_end(dst);   /* cut: a name in 64 bytes */'''
+replace = '''    (void)0;'''
+
+[[mutant]]
+id = "dk-35"
+name = "the refusal's list cut mid-character"
+test = "screen"
+why = "The refusal appends the displays after yscr__set_error(); the cut of that list must end at a character's end too."
+find = '''    if (n == 0 && at + 1 < cap) snprintf(err + at, cap - at, " none");
+    yscr__utf8_end(err);'''
+replace = '''    if (n == 0 && at + 1 < cap) snprintf(err + at, cap - at, " none");'''
+
+[[mutant]]
+id = "dk-36"
+name = "find_display_in's list cut mid-character"
+test = "screen"
+why = "yscr_find_display_in() lists the displays into the caller's buffer; its cut must end at a character's end."
+find = '''    if (n == 0 && at < err_cap) snprintf(err + at, err_cap - at, " none");
+    yscr__utf8_end(err);'''
+replace = '''    if (n == 0 && at < err_cap) snprintf(err + at, err_cap - at, " none");'''
+
+[[mutant]]
+id = "dk-37"
+name = "set_error cuts mid-character"
+test = "screen"
+why = "The generic message helper: a cut inside a name must end at a character's end."
+find = '''    va_end(ap);
+    yscr__utf8_end(buf);'''
+replace = '''    va_end(ap);'''
 
 [[mutant]]
 id = "glx-00"
@@ -2051,8 +2110,8 @@ id = "glx-15"
 name = "focus never ours"
 test = "screen_glx"
 why = "The watchdog counts presses only while one of the screens' windows has the focus; a check that never matches never ends a hung program."
-find = "    for (i = 0; i < YSCR__SLOTS; i++) ours |= f && yscr__xwd.win[i] == f;"
-replace = "    for (i = 0; i < YSCR__SLOTS; i++) ours |= 0;"
+find = "    for (i = 0; i < YSCR__SLOTS; i++) if (f && yscr__xwd.win[i] == f) ours = 1;"
+replace = "    for (i = 0; i < YSCR__SLOTS; i++) if (0) ours = 1;"
 
 [[mutant]]
 id = "glx-16"
@@ -2125,8 +2184,8 @@ id = "glx-24"
 name = "no keyboard has keys"
 test = "screen_glx"
 why = "The capability check must accept a device with keys below BTN_MISC."
-find = "        for (i = 0; i < (int)(sizeof bits / sizeof bits[0]); i++) keys |= bits[i] != 0;"
-replace = "        for (i = 0; i < (int)(sizeof bits / sizeof bits[0]); i++) keys |= 0;"
+find = "        for (i = 0; i < (int)(sizeof bits / sizeof bits[0]); i++) if (bits[i]) keys = 1;"
+replace = "        for (i = 0; i < (int)(sizeof bits / sizeof bits[0]); i++) if (0) keys = 1;"
 
 [[mutant]]
 id = "glx-25"

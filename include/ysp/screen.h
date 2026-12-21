@@ -1838,13 +1838,23 @@
  *   An id that is not current names only: the display a list in this
  *   start of SDL's video gave it to; else the display with exactly its
  *   name, bounds and order among such at its last list, when no other
- *   entry has that display. Everything else is refused: exact or refuse
+ *   entry has that display (two entries at one key: the one a list gives,
+ *   at every start). Everything else is refused: exact or refuse
  *   (the user's choice; earlier builds took a display by its name alone or
  *   by its bounds alone, and named the wrong monitor or relabeled one). So
  *   a display moved or resized between starts, a monitor replaced by
  *   another model, and a renamed display are refused; yscr_find_display()
  *   finds the display by its name (NAMING A DISPLAY), or list the displays
- *   again. The refusal says which: the id's name and bounds, whether
+ *   again. A limit, not solved: with two displays of one name (two
+ *   monitors of one model, or two unnamed displays of one size), an id
+ *   follows the position, not the monitor. Two "DELL P2419H" at 0,0 (id
+ *   1) and 1920,0 (id 2), and the operator makes the right one primary:
+ *   at the next start open(1) opens the right monitor with no error and
+ *   open(2) is refused. SDL gives no serial number, and a list then
+ *   open(id) is always a new start, so a refusal for shared names would
+ *   refuse every open by id on such a rig. After you rearrange such
+ *   displays in the OS, list them again and choose by position.
+ *   The refusal says which: the id's name and bounds, whether
  *   displays of that name are there now (then not "gone"), and the
  *   displays now. A resolve writes nothing. An id never given, or given
  *   before 32 other displays, fails with a message that says to list the
@@ -2115,12 +2125,17 @@
  *          and yscr_find_display() finds them by name. The v0.10.4 rule
  *          took the one display at an id's bounds, then by name: a swap of
  *          two displays or a new primary at 0,0 moved an id to the other
- *          monitor. The refusal names the id's display, says whether
+ *          monitor. Now that holds only for displays of one name (two of
+ *          one model): an id follows the position, not the monitor, a
+ *          limit (DISPLAY IDS). The refusal names the id's display, says whether
  *          displays of that name are there now, and lists the displays. A
  *          display SDL names by its id (no name from its driver) has the
  *          name "". yscr_presenter_open.display is SDL's id of the display
  *          asked for, resolved before the window is made. GLX_OML's
- *          refusal of a display on another X screen names the id given. No
+ *          refusal of a display on another X screen names the id given.
+ *          Messages and names cut to their buffers end at a UTF-8
+ *          character's end (ysp-vis raised UnicodeDecodeError on a cut
+ *          one). No
  *          public struct changes; yscr_screen gains a 4-byte field
  *          (disp_held): 26,736 bytes on x86-64, arm64 and Windows x64 (in
  *          padding; measured here on x86-64, GCC 12.2), +4 bytes on i386.
@@ -2659,11 +2674,13 @@
  *   video up, open(id), open(0) and open(SDL's id) with a mode, the other
  *   displays moved for a switch, refusals of moved, resized, renamed,
  *   swapped and replaced displays with their messages and the same answer
- *   at each try, one model twice with one gone, a full table; and
+ *   at each try, two entries at one key (the id a list gives resolves at
+ *   every start), one model twice with one gone, a full table; names of
+ *   3-byte characters cut at every byte (test_utf8_cuts); and
  *   test_display_ids_fuzz(), 3,000 random seeds of 120 steps (starts,
  *   hotplugs, moves, lists, resolves, opens with a mode switch and the
- *   others moved, plugs and moves during an open) checking six invariants
- *   after every step, 0.25 s CPU; 100,000 seeds passed (docs/screen.md,
+ *   others moved, plugs and moves during an open) checking seven
+ *   invariants after every step, 0.25 s CPU; 100,000 seeds passed (docs/screen.md,
  *   "What holds for display ids").
  *   tests/adapt/screen_displays_test.c (ctest test_screen_displays on
  *   Linux; SDL's dummy driver, x11 with 2 displays, no DISPLAY): 41 lists
@@ -4699,12 +4716,29 @@ static void yscr__lock(yscr_screen* s) {
 static void yscr__unlock(yscr_screen* s) { if (s->lock_ok) pthread_mutex_unlock((pthread_mutex_t*)(void*)s->lock_mem); }
 #endif
 
+/* Drops a UTF-8 character that a cut left incomplete at the end of s. A
+ * message cut inside a display's name (60 bytes of a 3-byte character)
+ * was not UTF-8: ysp-vis's PyErr_SetString then raised an empty message
+ * (CPython 3.11) or UnicodeDecodeError (3.12, 3.13) in place of the error
+ * (review of c28e392c). */
+static void yscr__utf8_end(char* s) {
+    size_t n = strlen(s), i, want;
+    unsigned char lead;
+    if (!n) return;
+    i = n - 1;
+    while (i > 0 && n - i < 4 && ((unsigned char)s[i] & 0xC0) == 0x80) i--;
+    lead = (unsigned char)s[i];
+    want = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 1;
+    if (n - i < want) s[i] = '\0';
+}
+
 static void yscr__set_error(char* buf, size_t cap, const char* fmt, ...) {
     va_list ap;
     if (!buf || cap == 0) return;
     va_start(ap, fmt);
     vsnprintf(buf, cap, fmt, ap);
     va_end(ap);
+    yscr__utf8_end(buf);
 }
 
 static void yscr__copy(char* dst, size_t cap, const char* src) {
@@ -4715,6 +4749,7 @@ static void yscr__copy(char* dst, size_t cap, const char* src) {
     if (n >= cap) n = cap - 1;
     memcpy(dst, src, n);
     dst[n] = '\0';
+    if (n < strlen(src)) yscr__utf8_end(dst);   /* cut: a name in 64 bytes */
 }
 
 static uint32_t yscr__sat32(int64_t v) {
@@ -5716,6 +5751,7 @@ YSCR_API int yscr_find_display_in(const yscr_display_info* list, int n, const ch
                                (int)list[i].y, (int)list[i].w, (int)list[i].h, list[i].primary ? " (primary)" : "",
                                list[i].x_display[0] ? " on " : "", list[i].x_display);
     if (n == 0 && at < err_cap) snprintf(err + at, err_cap - at, " none");
+    yscr__utf8_end(err);
     return YSCR_ERR_ARG;
 }
 
@@ -5765,7 +5801,7 @@ static void yscr__known_ids(yscr__dkey* cur, int n, uint32_t* out) {
     yscr__known_display* got[YSCR__FIND_MAX];
     int i, j, k, frozen = 0;
     if (n > YSCR__FIND_MAX) n = YSCR__FIND_MAX;
-    for (k = 0; k < YSCR__KNOWN_MAX; k++) frozen |= yscr__known[k].held != 0;   /* a screen is open */
+    for (k = 0; k < YSCR__KNOWN_MAX; k++) if (yscr__known[k].held) frozen = 1;   /* a screen is open */
     /* SDL's id first: it names one display while the video runs, so a
      * display whose bounds changed since (a mode switch at open) keeps its
      * id. Only a list writes raw, one entry per SDL id. */
@@ -5824,7 +5860,10 @@ static void yscr__known_ids(yscr__dkey* cur, int n, uint32_t* out) {
 
 /* The entry other than e that has cur[c]: a list in this start of SDL's
  * video gave it that entry's id (raw), or that entry has its name, bounds
- * and place (two entries at one key: which is it is unknown). NULL: none. */
+ * and place and a list would pick it over e (seen later, or as late and
+ * earlier in the table: yscr__known_ids). So of two entries at one key,
+ * the id a list gives resolves and the other is refused, in every start;
+ * c28e392c refused both for good (review of c28e392c). NULL: none. */
 static const yscr__known_display* yscr__known_claimer(const yscr__known_display* e, const yscr__dkey* cur, int c) {
     int k, j;
     uint32_t nth = 0;
@@ -5832,7 +5871,9 @@ static const yscr__known_display* yscr__known_claimer(const yscr__known_display*
     for (k = 0; k < YSCR__KNOWN_MAX; k++) {
         const yscr__known_display* f = &yscr__known[k];
         if (f == e || !f->k.id) continue;
-        if (f->raw == cur[c].id || (f->nth == nth && yscr__dkey_same(&f->k, &cur[c]))) return f;
+        if (f->raw == cur[c].id) return f;
+        if (f->nth == nth && yscr__dkey_same(&f->k, &cur[c]) && (f->seen > e->seen || (f->seen == e->seen && f < e)))
+            return f;
     }
     return NULL;
 }
@@ -5927,6 +5968,7 @@ static void yscr__known_why(uint32_t id, int why, const yscr__dkey* cur, int n, 
         at += (size_t)w;
     }
     if (n == 0 && at + 1 < cap) snprintf(err + at, cap - at, " none");
+    yscr__utf8_end(err);
 }
 
 #if !defined(YSCR_NO_SDL)
@@ -12219,7 +12261,7 @@ static void yscr__xe_add(const char* path) {
     /* keys below BTN_MISC (0x100); a mouse has buttons only */
     if (ioctl(fd, EVIOCGBIT(0, sizeof evb), &evb) >= 0 && (evb & (1ul << EV_KEY)) &&
         ioctl(fd, EVIOCGBIT(EV_KEY, sizeof bits), bits) >= 0)
-        for (i = 0; i < (int)(sizeof bits / sizeof bits[0]); i++) keys |= bits[i] != 0;
+        for (i = 0; i < (int)(sizeof bits / sizeof bits[0]); i++) if (bits[i]) keys = 1;
     if (!keys || ioctl(fd, EVIOCSCLOCKID, &clk) < 0) { close(fd); return; }
     yscr__xe.fd[yscr__xe.n] = fd;
     yscr__xe.dev[yscr__xe.n++] = st.st_rdev;
@@ -13233,7 +13275,7 @@ static void yscr__xm_restore(void* xc, int set_elsewhere) {
         for (i = 0; i < yscr__xm.n; i++) {
             uint32_t* crtcs = yscr__xx.res_current_crtcs(res);
             int k, nc = yscr__xx.res_current_crtcs_length(res), here = 0;
-            for (k = 0; k < nc; k++) here |= crtcs[k] == yscr__xm.c[i].crtc;
+            for (k = 0; k < nc; k++) if (crtcs[k] == yscr__xm.c[i].crtc) here = 1;
             if (!here) continue;
             {
                 uint8_t* ci = yscr__xx.crtc_info_reply(xc, yscr__xx.crtc_info(xc, yscr__xm.c[i].crtc, cts), NULL);
@@ -13579,7 +13621,7 @@ static int yscr__xwd_ours(void* xc) {
     int i, ours = 0;
     if (r) { memcpy(&f, r + 8, 4); free(r); }
     pthread_mutex_lock(&yscr__xwd.mu);
-    for (i = 0; i < YSCR__SLOTS; i++) ours |= f && yscr__xwd.win[i] == f;
+    for (i = 0; i < YSCR__SLOTS; i++) if (f && yscr__xwd.win[i] == f) ours = 1;
     pthread_mutex_unlock(&yscr__xwd.mu);
     return ours;
 }

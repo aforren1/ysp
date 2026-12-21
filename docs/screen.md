@@ -5729,10 +5729,12 @@ display another display's id.
 | `yscr_displays()`, `yscr_find_display()` and `yscr_get_display()` give that id, also while a screen is open | The three give the same id for a display, so they compare. Before, a list made while a screen was open gave the current ids, and a list made before the open did not |
 | A list matches each display first by SDL's id of the moment, then by name, bounds and place; when two entries have those, the one seen last | SDL's id names one display for as long as its video runs, so a display whose bounds change while the video runs keeps its id. The entry then takes the new bounds, so that the next start finds the display where it was last seen. A display that got a new id at new bounds and came back has two entries with one key: the later one is its id now |
 | `open()` lists the displays before a mode switch, for display 0 and a current SDL id too, and holds the entry of the display it opens on until `close()`. While any screen is open, no list moves any entry | `open(id)` with `desc.mode` starts the video again (a new SDL id) and switches the mode, which changes the bounds (SDL's X11 and Windows bounds follow the mode). Windows and macOS may also move the other displays for the switch (review of 8701e9aa, M2; Linux X11 does not). The window's display keeps its id by SDL's id; after the close, the next start sees the desktop as before the open, which the entries still have. In 803ad466, `open(0)` and `open(SDL's id now)` returned before the list, so their window's display got a new id at a switch. A full table never drops a held entry |
-| An id that is not current names only: the display a list in this start gave it to (its SDL id then); else the display with exactly its name, bounds and place, when no other entry has that display (by SDL's id in this start, or at the same name, bounds and place). Everything else is refused | The v0.10.4 rule took the one display at an id's bounds before the one with its name: with two displays swapped, or a new primary at 0,0 (Windows moves the primary there), the other display took the id with no error (review of d3a99882). Name before bounds (803ad466) gave a gone display's id to another of its model, and the next list relabeled that display. With claims and a mark on names seen twice (8701e9aa), the replaced-monitor rule still took a monitor without an error, a moved display was taken at the first open and refused at the second, and an unnamed display could still be taken by its empty name (review of 8701e9aa) |
+| An id that is not current names only: the display a list in this start gave it to (its SDL id then); else the display with exactly its name, bounds and place, when no other entry has that display (by SDL's id in this start, or at the same name, bounds and place, seen later or as late and earlier in the table: the entry a list would pick). Everything else is refused | The v0.10.4 rule took the one display at an id's bounds before the one with its name: with two displays of other names swapped, or a new primary at 0,0 (Windows moves the primary there), the other display took the id with no error (review of d3a99882). For displays of other names, exact or refuse ends this. In c28e392c any other entry at the same key refused the match, so two entries at one key (a display that came back to where it was, or one plugged in while a screen was open) refused both ids in every later start, though the lists gave one of them (review of c28e392c). Name before bounds (803ad466) gave a gone display's id to another of its model, and the next list relabeled that display. With claims and a mark on names seen twice (8701e9aa), the replaced-monitor rule still took a monitor without an error, a moved display was taken at the first open and refused at the second, and an unnamed display could still be taken by its empty name (review of 8701e9aa) |
 | A resolve writes nothing; only a list ties an entry to a display | In 803ad466 a resolve noted SDL's id of the display it picked, and the next list gave that display the resolved id, a relabel by a guess |
 | The refusal says what to do first, then what is there: the id's display (name and bounds at its last list), how many displays of that name are there now (then it does not say "gone"), to find it with `yscr_find_display()` (by name, or by its new bounds for a display with no name) or to list again, and the displays now. An exact match that another id has: that id | `yscr_find_display_in()` has the same rule ("a near match is refused, not taken") and lists the displays the same way. The message is cut at 255 bytes, so the advice comes before the list |
 | Two displays with one name and one set of bounds (one model on two X screens, both at 0,0) are told apart only by their order in SDL's list | Their name and bounds are the same. With one of the two left, it gets the first one's id in a list, and the second one's id is refused: which one is left is unknown |
+| A limit, not solved: with two displays of one name (two monitors of one model, or two unnamed displays of one size), an id follows the position, not the monitor. Two "DELL P2419H" at 0,0 (id 1) and 1920,0 (id 2); the operator makes the right one primary, so it is at 0,0 now: at the next start, `open(1)` opens the right monitor with no error, and `open(2)` is refused. After you rearrange such displays in the OS, list them again and choose by position | SDL gives no serial number (EDID), so the name and the bounds are all the header has, and they are the same for the two monitors. A refusal for names that two displays share would refuse every `open()` by id on a rig with two monitors of one model: `yscr_displays()` and then `open(id)` is always a new start of SDL's video (the list starts and stops it), so the match is never by SDL's id |
+| A message cut at its 255 bytes, and a display's name cut at 63, end at a character's end (UTF-8) | A cut inside a 3-byte character left a message that is not UTF-8: ysp-vis passes it to `PyErr_SetString()`, and CPython 3.11 raised an empty message, 3.12 and 3.13 a `UnicodeDecodeError` in place of `ysp.screen.Error` (review of c28e392c: 25 of 59 cases with 60-byte names of "€"). One helper, in `yscr__set_error()`, `yscr__copy()` (the names), the refusal and `yscr_find_display_in()`'s list |
 | A display with no name from its driver has the name `""` | SDL then names it by its id (`SDL_AddVideoDisplay()`), a name that changes at each start: the dummy driver's display got a new entry at each list |
 | 32 entries; a full table takes the entry listed longest ago, never one in the list being made or held by a screen | A list refreshes every display it has, so a display that is connected keeps its entry. Only a display that has not been listed while 32 other names and bounds came loses its entry. More than 64 displays at once: those past 64 get SDL's id, current until the video stops |
 | `yscr_presenter_open.display` is, for a presenter that needs a window, SDL's id of the display asked for, as resolved before the window is made; else `desc.display` as given | A presenter may call SDL with it, and SDL refuses the header's ids. The window may land on another display: `yscr_get_display()` says which |
@@ -5748,6 +5750,12 @@ again by `yscr_find_display()` or a new list:
 - A renamed display (a driver update that changes the name).
 - A display unplugged and plugged in again at other bounds.
 - The second of two twins when only one is left.
+
+What it does not give: with two displays of one name, an id follows the
+position, not the monitor. A swap of two monitors of one model, or a new
+primary among them, moves each id to the other monitor with no error
+(the limit row above). After you rearrange such displays in the OS, list
+them again and choose by position.
 
 The messages (the dummy driver's display, its entry moved 5 pixels by
 the test; then the entry renamed and moved where no display is; then an
@@ -5778,13 +5786,15 @@ checks these after every step:
 | (d) | A display keeps its id from list to list, except: in a new start of SDL's video, when its name or bounds differ from those at its last list made while no screen was open (so a desktop move while a screen is open gives a new id at the next start); after a replug (a replug in the same start at other bounds gives a new id; one plugged in while a screen is open may get its old id back at the next start). No list gives it an id that another display had | For a display whose name no other display has, while the table has its entry |
 | (e) | A resolve never gives a display that a list in this start gave another id; the window's display keeps the id that `open()` listed, and `open()`'s hold is on that id | For every display |
 | (f) | An id that is not current names only the display a list in this start gave it to, or one with exactly the name and bounds of its entry; never a display of another name than the display it was last given to | For every display |
+| (g) | A list made right after a resolve that took an id by name and bounds gives that display that id: resolve and list agree | For every display |
 
 Displays that share a name can trade ids: twins by their order in SDL's
-list. A display with no name is no exception: it is matched by its
+list, and two of one model that trade places by their bounds (the limit
+above). A display with no name is no exception: it is matched by its
 bounds and order like any other, never by its empty name alone. The test
 runs 3,000 seeds of 120 steps (360,000 steps) in about 0.25 s of CPU on
 the Linux desktop (GCC 12.2, `-O1`); `YSCR_IDS_FUZZ_SEEDS` sets the
-count, and 100,000 seeds passed.
+count, and 100,000 seeds passed (3.0 s of CPU).
 
 Other designs considered:
 
@@ -5836,7 +5846,11 @@ between); twins on two X screens keep their ids across starts, also with
 their entries in the other order in the table, and with one left the
 second twin's id is refused; a desktop size changed with the video up
 keeps the id and 1 entry over 3 sizes, and the next start at the new
-size too; two entries at one key: neither old id is taken before a list;
+size too; two entries at one key, and the review's two cases of it (a
+unique name back where it was, with SDL's video held between lists; an
+unnamed display plugged in at a moved one's bounds while a screen is
+open): the id the lists give resolves at every later start and the other
+is refused with that id in the message;
 `open(id)`, `open(0)` and `open(SDL's id)` with a mode (a new start, the
 resolve, the list and the hold, the switch, the window's display) give
 the first id, with a same-name display elsewhere too, after the close,
@@ -5850,7 +5864,12 @@ displays, one switched and moved: two ids, each its own, and one moved
 between starts is refused; a display listed each time keeps its id
 while 100 others come and go, and the oldest of those is dropped after
 32; 40 displays at once, 3 lists: the first 32 keep their ids, the
-others get SDL's. Then the random test above.
+others get SDL's. Then the random test above. Then `test_utf8_cuts()`:
+names of 1 to 3 ASCII bytes and 18 to 30 "€" (3 bytes each), so that
+every byte of a character meets a cut: the name in 64 bytes, the
+refusal, `yscr_find_display_in()`'s message and a 40-byte
+`yscr__set_error()`: 39 cases of 4 strings. 69 of the 78 names and
+refusals ended at a cut, and all 156 strings are UTF-8.
 
 `tests/adapt/screen_displays_test.c` (`test_screen_displays`): SDL's
 dummy video driver, or the driver that `YSCR_DISPLAYS_TEST_DRIVER`
