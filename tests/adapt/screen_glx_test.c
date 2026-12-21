@@ -103,6 +103,15 @@
  *      desc.display 0 opens on screen 1's display and yscr_get_display()
  *      names it, though SDL lists screen 0's first and names that one
  *      for the window.
+ *  15. A stall at the clock (v0.24.2), in a 320 x 200 window: the main
+ *      thread sleeps 300 ms at one of the header's clock reads, so a
+ *      swap's Present event waits in the socket past the wait's end. The
+ *      open's probe, the stall at the first read after its swap: open()
+ *      succeeds (before, it gave "no Present event for a swap", and the
+ *      UST check failed by the stall). A frame 3 vblanks on, the stall at
+ *      the read after the acquire's first look at the events: the record
+ *      is measured, not OCCLUDED (before, the acquire gave up on the
+ *      clock read after that look).
  *   0. With no display (v0.18.0): on SIM, yscr_event_input_at() gives an
  *      SDL event the caller's time, and desc.keep_synthetic keeps a pen's
  *      mouse button, flagged YIN_SYNTHETIC; without it, it is dropped.
@@ -123,6 +132,9 @@
 static volatile int g_hold, g_held, g_down_inside, g_hold_long;
 static int test_bell(int seq);
 #define YSCR__DOORBELL(seq) test_bell(seq)
+/* Part 15's clock: the header's reads, one of which can stall */
+static long long stall_now(void);
+#define YSCR__NOW() ((int64_t)stall_now())
 #define YSP_SCREEN_IMPLEMENTATION
 #include "ysp/screen.h"
 
@@ -194,6 +206,48 @@ static volatile int g_push_stop, g_push_ok, g_push_closed;
 static yscr_screen* volatile g_close_in_watch;
 static volatile int g_watch_closed, g_watch_off_main;
 static pthread_t g_main_thread;
+
+/* Part 15: armed, the swap (g_stall_on_swap) or a look at Present's
+ * events that finds none (g_stall_on_look) arms the stall; the main
+ * thread's g_stall_next-th clock read in the header after it then sleeps
+ * g_stall_ns first: the 2nd after the swap (the 1st sets the probe's
+ * end), the 1st after the look. Other threads' reads (the input readers)
+ * do not stall. */
+static volatile int g_stall_on_swap, g_stall_on_look, g_stall_next, g_stall_hits;
+/* The pin: the first Present call after the stall, 1 a look at the queue
+ * (a pump), 2 xcb_poll_for_event() (the late read of the socket). A stall
+ * at another clock read than the one before the late read gives 1, and
+ * the mutants it is there to kill could pass. */
+static volatile int g_after_stall, g_first_after;
+static long long g_stall_ns;
+static int64_t (*g_real_swap)(void*, yscr__XID, int64_t, int64_t, int64_t);
+static void* (*g_real_poll_special)(void*, void*);
+static void* (*g_real_poll_event)(void*);
+static void* stall_poll_event(void* xc) {
+    if (g_after_stall && pthread_equal(pthread_self(), g_main_thread)) { g_after_stall = 0; g_first_after = 2; }
+    return g_real_poll_event(xc);
+}
+static void* stall_poll_special(void* xc, void* se) {
+    void* ev;
+    if (g_after_stall && pthread_equal(pthread_self(), g_main_thread)) { g_after_stall = 0; g_first_after = 1; }
+    ev = g_real_poll_special(xc, se);
+    if (!ev && g_stall_on_look && pthread_equal(pthread_self(), g_main_thread)) { g_stall_on_look = 0; g_stall_next = 1; }
+    return ev;
+}
+static long long stall_now(void) {
+    if (g_stall_next && pthread_equal(pthread_self(), g_main_thread) && --g_stall_next == 0) {
+        g_stall_hits++;
+        yrt_sleep_ns(g_stall_ns);
+        g_first_after = 0;
+        g_after_stall = 1;
+    }
+    return (long long)yrt_now_ns();
+}
+static int64_t stall_swap(void* dpy, yscr__XID w, int64_t target, int64_t div, int64_t rem) {
+    int64_t sbc = g_real_swap(dpy, w, target, div, rem);
+    if (g_stall_on_swap) { g_stall_on_swap = 0; g_stall_next = 2; }
+    return sbc;
+}
 
 /* ud non-NULL: only on another thread than main (part 12's reader) */
 static bool SDLCALL close_watch(void* ud, SDL_Event* ev) {
@@ -1751,6 +1805,75 @@ static int guard(int* is_child) {
     return WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
 }
 
+#if YSCR_VERSION_MINOR > 24 || (YSCR_VERSION_MINOR == 24 && YSCR_VERSION_PATCH >= 2)
+/* Part 15. The stall is 300 ms: past the probe's end (4 periods and
+ * 100 ms) and past an acquire's (4 periods after the target). */
+static void part15(void) {
+    static yscr_screen sc;
+    yscr_desc d;
+    yscr_frame fr;
+    yscr_record r;
+    int i, hit, rc;
+    if (!yscr__x_load() || !yscr__x.SwapBuffersMsc || !yscr__x.poll_special || !yscr__x.poll_event) { CHECK(0); return; }
+    g_real_swap = yscr__x.SwapBuffersMsc;
+    yscr__x.SwapBuffersMsc = stall_swap;
+    g_real_poll_special = yscr__x.poll_special;
+    yscr__x.poll_special = stall_poll_special;
+    g_real_poll_event = yscr__x.poll_event;
+    yscr__x.poll_event = stall_poll_event;
+    g_stall_ns = YRT_MS(300);
+    memset(&d, 0, sizeof d);
+    d.backend = YSCR_BACKEND_GLX_OML;
+    d.windowed = true;
+    d.window_w = 320;
+    d.window_h = 200;
+    memset(&sc, 0, sizeof sc);
+    g_stall_hits = 0;
+    g_stall_on_swap = 1;
+    rc = yscr_open(&sc, &d);
+    hit = g_stall_hits;
+    g_stall_on_swap = 0;
+    g_stall_next = 0;
+    g_after_stall = 0;
+    printf("stall at the clock: open %s (%s), stall %d, then %s\n", rc ? "ok" : "refused", rc ? "" : yscr_error(&sc), hit,
+           g_first_after == 2 ? "the late read" : g_first_after == 1 ? "a pump" : "no Present call");
+    CHECK(rc);
+    CHECK(hit == 1);
+    CHECK(g_first_after == 2);
+    if (yscr_is_open(&sc)) {
+        int flags = -1;
+        for (i = 0; i < 10; i++) {
+            CHECK(yscr_begin(&sc, &fr) == YSCR_OK);
+            clear(&sc);
+            CHECK(yscr_flip(&sc) == YSCR_OK);
+        }
+        CHECK(yscr_wait_flip(&sc, NULL) == YSCR_OK);
+        CHECK(yscr_begin(&sc, &fr) == YSCR_OK);
+        clear(&sc);
+        /* 3 vblanks on, so the acquire's first look finds no event */
+        CHECK(yscr_flip_at(&sc, fr.onset + 3 * fr.period, NULL) == YSCR_OK);
+        g_stall_hits = 0;
+        g_stall_on_look = 1;
+        CHECK(yscr_wait_flip(&sc, &r) == YSCR_OK);
+        hit = g_stall_hits;
+        g_stall_on_look = 0;
+        g_stall_next = 0;
+        g_after_stall = 0;
+        flags = r.flags;
+        printf("  a frame 3 vblanks on: record %lld, flags 0x%x, stall %d, then %s\n", (long long)r.index, (unsigned)flags,
+               hit, g_first_after == 2 ? "the late read" : g_first_after == 1 ? "a pump" : "no Present call");
+        CHECK(hit == 1);
+        CHECK(g_first_after == 2);
+        CHECK(r.index == fr.index);
+        CHECK(!(flags & (YSCR_FLIP_OCCLUDED | YSCR_FLIP_ESTIMATED)));
+        yscr_close(&sc);
+    }
+    yscr__x.SwapBuffersMsc = g_real_swap;
+    yscr__x.poll_special = g_real_poll_special;
+    yscr__x.poll_event = g_real_poll_event;
+}
+#endif
+
 int main(int argc, char** argv) {
     static yscr_screen scr;
     yscr_frame f;
@@ -1899,6 +2022,9 @@ int main(int argc, char** argv) {
         }
     }
 
+#if YSCR_VERSION_MINOR > 24 || (YSCR_VERSION_MINOR == 24 && YSCR_VERSION_PATCH >= 2)
+    part15();
+#endif
     part8(argv[0]);
     part9();
     part10(argv[0]);

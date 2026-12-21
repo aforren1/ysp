@@ -84,7 +84,9 @@
 
 /* The distribution's version tracks screen.h's, with a fourth number for a
  * change of the binding alone (docs/bindings.md, ysp-vis). None on
- * screen.h 0.24.0 (one display id for the process: displays(),
+ * screen.h 0.24.2 (the waits read the clock before they look; no binding
+ * change), nor on 0.24.1 (a format bound for MinGW). None on 0.24.0 (one
+ * display id for the process: displays(),
  * find_display() and Screen.display() give it, and it holds across
  * lists and a mode switch). Before, on 0.23.0: .1: find_display(), Screen.display() and
  * Display.x_display.

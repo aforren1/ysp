@@ -297,6 +297,11 @@ from the slot that belongs to the failing role (`rd_oserr`, `wr_oserr` or
 
 ## Version
 
+`ysp-serial` 0.7.2 is `ysp/serial.h` v0.7.2: a timed `read()` with
+`all=True` and a timed `write()` read the clock before the read or write
+that decides. Before, a caller that the OS stalled after a short read or
+write could return short, though the rest came in the stall. No API change.
+
 `ysp-serial` 0.7.1.2 is `ysp/serial.h` v0.7.1 with binding change 2: the
 CPython 3.11 floor, and `write()` reads its data in place. 0.7.1.1 was
 binding change 1: one
@@ -339,7 +344,7 @@ Most tests need no port:
 
 ```sh
 uv build --wheel -o dist
-uv run --no-project --with pytest --with ../ysp_rt --with dist/ysp_serial-0.7.1.2-cp311-abi3-<platform>.whl pytest tests
+uv run --no-project --with pytest --with ../ysp_rt --with dist/ysp_serial-0.7.2-cp311-abi3-<platform>.whl pytest tests
 ```
 
 On Linux, `tests/test_async_pty.py` runs the async reader on a
@@ -352,7 +357,7 @@ of a write while the reader runs. Add `-s` to see the numbers;
 `YSP_SERIAL_RESULTS=<dir>` also writes them to `<dir>/async_device.json`.
 
 ```sh
-YSP_SERIAL_PORT=COM3 uv run --no-project --with pytest --with ../ysp_rt --with dist/ysp_serial-0.7.1.2-cp311-abi3-<platform>.whl pytest tests -s
+YSP_SERIAL_PORT=COM3 uv run --no-project --with pytest --with ../ysp_rt --with dist/ysp_serial-0.7.2-cp311-abi3-<platform>.whl pytest tests -s
 ```
 
 Device naming, USB latency, DTR-driven board resets and what a serial trigger

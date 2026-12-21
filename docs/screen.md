@@ -5929,6 +5929,104 @@ a real switch (Windows, macOS); displays plugged in or out between lists
 on a real machine; twins on a real desktop (the desktop here has two
 models); the window thread's stuck close (Windows); Windows and macOS.
 
+## The clock before the look (v0.24.2)
+
+ysp/eye.h 0.10.0 found waits that looked at a result, then read the
+clock. If the OS stops the caller between the two, the clock read comes
+after the deadline, and the wait gives up on a result that came during
+the stall. ysp/device.h 0.9.1, ysp/net.h 0.4.1, ysp/rt.h 0.12.1 and
+ysp/audio.h 0.10.1 fixed the same order. In ysp/screen.h 0.24.1 these
+loops had it:
+
+| Where | What a stall after the look did |
+|---|---|
+| `yscr_wait_flip()` | Estimated the flips that completed in the stall (`YSCR_FLIP_ESTIMATED`, tier 3) where it could measure them |
+| `yscr_close()`'s wait for the last flip | Put an estimated record in the ring for a flip that completed in the stall |
+| GLX_OML's probe at open | Refused the open: "no Present event for a swap", for an event that came in the stall. Its UST check read the clock after the event, so a stall longer than 4 periods and 100 ms also failed it: "the Present UST is N ms from CLOCK_MONOTONIC" |
+| GLX_OML's acquire (each frame) | Called a flip whose Present event came in the stall `YSCR_FLIP_OCCLUDED` |
+| The input bridge's last close | Kept SDL up to the process's end (`sdl_kept`) for a push that left in the stall |
+| The settle at open | Gave `YSCR_SETTLE_FAILED` past `st_max` (and failed a strict open) on a run that the flips in the stall settled. Its last look was the drain in the last `yscr_begin()`, before the clock read at the loop's top |
+| COMPOSITION's acquire (Windows) | Called a present whose statistic came in the stall `YSCR_FLIP_OCCLUDED`, and gave `YSCR_ERR_TIMEOUT` for a buffer freed in the stall |
+
+| Question | Decision | Why |
+|---|---|---|
+| The rule | Read the clock, then look. The deadline test uses the clock read before the look | A stall after the look then moves only the next clock read, and the next look sees what came in the stall |
+| The shape | `yscr_wait_flip()`, the close and COMPOSITION's acquire look first, as before. When the look does not find the result, they read the clock; when that clock is past the end, they look once more and decide from that look. The other loops read the clock at their top, then look; GLX_OML's acquire and COMPOSITION's statistic wait look once more when that clock is past the end. The settle, past `st_max`, looks once more (the slot wait and the drain that `yscr_begin()` does, with no new frame) and decides on the next pass. This also changes runs with no stall: a run whose last statistics come just after `st_max` gives `YSCR_SETTLED` with `st_ns` past `st_max`, and a failed run's condition and bad flips can come from flips drained after the cap. When the late look's slot wait times out (DXGI, COMPOSITION) and a strict settle fails, open does not wait for a slot again: that wait added 8 periods and 200 ms (333 ms at 60 Hz) to an open that fails | The look that decides follows the clock read. In the frame loop the first look usually finds the result, and then no clock read is added |
+| The look in GLX_OML | A read of the X socket without a wait (`xcb_poll_for_event()`, then the Present queue) | The probe's look was the swap count in memory, which changes only when the header reads the socket. libxcb 1.15 (here) also reads the socket in `xcb_poll_for_special_event()` when its queue is empty (glx-60 survived a stall before the acquire's first look), but that is not in libxcb's documentation, so the look reads the socket itself |
+| The probe's UST check | The UST must be between the clock before the swap (less 4 periods and 100 ms) and the clock after the event (plus 2 periods) | A stall widens the bracket; it cannot fail it. Before, the check was "now less the UST", which grew by the stall. Without a stall the bounds are those of before or wider |
+| The warm-up's last wait at open | Not changed | After it, the warm-up drops its pending flips. A statistic that comes later matches no present, as one that came after the wait's end did before |
+| METAL's display link wait at open, its acquire's wait for a slot, and the panic's last-words wait | Not changed | The display link wait's look is the run loop call, which runs the link's callbacks; the count it then reads changes only in that call. A display link does not replay the ticks it missed during a stall, so a look after the stall finds no more ticks than the clock-first order would. The acquire's wait and the last-words wait decide nothing from how they end: the acquire goes on, and the panic ends the process |
+| Version | Patch (0.24.2) | No API or layout change |
+
+The frame loop's cost did not change. Measured on the Linux desktop
+(i5-14500, GCC 12.2 `-O2`, load average 1.7 from other jobs): the SIM
+backend on ysp/rt.h's virtual clock, so a wait is a jump and the real
+clock around a call is its CPU cost; `yscr_begin()`, `yscr_flip_at()`
+and `yscr_wait_flip()` each frame, 200,000 frames a run, 5 runs of each
+build, alternated:
+
+| | `yscr_wait_flip()` median | p99 | Frame median | p99 |
+|---|---|---|---|---|
+| v0.24.0 | 115 to 126 ns (one run 74) | 128 to 134 ns | 380 to 395 ns (one run 245) | 399 to 411 ns |
+| v0.24.2 | 116 ns | 127 to 132 ns | 382 to 400 ns | 406 to 413 ns |
+
+On GLX_OML, the acquire adds no clock read and no system call when the
+event comes before the deadline. Not measured on a display.
+
+The settle at open did not change in time either: its extra look runs
+only past `st_max`. A GLX_OML fullscreen open on X screen 0 (DisplayPort,
+1920 x 1080 at 60 Hz, load average 0.5), 10 opens of each build,
+alternated in groups of 5: 463 to 500 ms before (median 479.6 ms), 463 to
+496 ms after (median 477.5 ms), 22 settle flips each. The times are
+whole frames apart.
+
+### Tests and mutations
+
+`test_wait_stall` in `tests/adapt/screen_test.c` stalls the caller at
+the header's first clock read after the wait starts, through the test's
+clock seam (`YSCR__NOW`; the scripted display's own clock reads do not
+stall). The stall moves the virtual clock 300 ms, past the wait's end.
+`yscr_wait_flip()` and `yscr_close()` run on a scripted display of depth
+2, so the look after the acquire finds the flip still pending; the record
+must be measured, and the close's record in the ring too. The bridge's
+close has a push inside SDL that leaves in the stall; the close must let
+SDL go down. `test_settle_stall` counts the presents of a clean
+fullscreen open, then opens again with a stall of `st_max` and 1 ms at the
+settle loop's clock read after the present before the last. The flip
+completes in the stall; the open must succeed with `YSCR_SETTLED`, one
+present short of the clean open. That count pins the stall: at a later
+read, the next pass's `yscr_begin()` settles the run with no late look,
+and wst-04 passed 400 of 400 phases in a review sweep. ctest and CI run
+these tests.
+
+`tests/adapt/screen_glx_test.c` part 15, on X screen 0 in a 320 x 200
+window: the main thread sleeps 300 ms at the header's second clock read
+after the probe's swap (the test wraps `glXSwapBuffersMscOML()`; the first
+read sets the probe's end), and the open must succeed. Each stall also
+checks that the next Present call is `xcb_poll_for_event()`, the late
+read, and not a look at the queue (a pump): a stall at another read gives
+the pump. Then a frame 3 vblanks on, with the stall at the first
+clock read after the acquire's first look at the Present events (the test
+wraps `xcb_poll_for_special_event()`); its record must not be OCCLUDED.
+This test needs an X display, so it is not in ctest or CI.
+
+Mutants wst-01 to wst-04, glx-58 and glx-60 restore the old order, and
+glx-59 restores the old UST check; 7 of 7 are killed. bg-01's anchor moved
+with the bridge's loop, and fg-07's with the settle's last slot wait; both
+are killed. The core test's 235 mutants (these
+and bg-01 included) are killed, except st-11, which was not run: it did
+not end in 3 minutes (on main, 80 s did not end it either). On 2026-12-21, the Linux desktop (SDL
+3.4.18, GCC 12.2): `test_screen` (also under ASan and UBSan),
+`test_screen_displays`, `test_screen_glx` and the compile checks pass;
+ysp-vis 0.24.2: 107 passed and 20 skipped on the simulated display, 12
+passed and 1 skipped with `YSP_VIS_WINDOW=1`.
+
+Not built or run: the COMPOSITION changes (Windows). They are the same
+shape: one more drain, or one more look at the buffers, after a clock
+past the end. Built but not run: the settle's skipped second slot wait.
+It needs a slot wait that times out (DXGI, COMPOSITION), and the scripted
+display has none.
+
 ## Not measured
 
 The open findings of v0.10.0 (5 handles an open and close, SDL's

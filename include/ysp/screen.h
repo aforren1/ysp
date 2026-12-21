@@ -1,4 +1,4 @@
-/* ysp/screen.h - v0.24.1 - public domain single-header display library
+/* ysp/screen.h - v0.24.2 - public domain single-header display library
  *
  *   The window, the GL ES 3.0 context, the display mode and the swap path
  *   of a stimulus display, with flip at a time: each frame learns the
@@ -2105,6 +2105,28 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.24.2 - The waits read the clock before the look that decides
+ *          (ysp/eye.h 0.10.0's rule; docs/screen.md, "The clock before the
+ *          look"). Each looked, then read the clock, so a caller stalled
+ *          between the two gave up on what came in the stall:
+ *          yscr_wait_flip() and close() estimated flips that completed in
+ *          the stall; GLX_OML's open refused with "no Present event for a
+ *          swap" (and its UST check failed by the stall), and its frame
+ *          wait called a shown flip OCCLUDED; the last close of the input
+ *          bridge kept SDL up for a push that left in the stall; the
+ *          settle at open failed past st_max (and a strict open with it)
+ *          on a run that the flips in the stall settled (now a run whose
+ *          last statistics come just after st_max settles, with st_ns
+ *          past st_max, and a failed run's condition can come from flips
+ *          drained after the cap; a strict settle that fails after the
+ *          late look's slot wait timed out does not wait again); on
+ *          Windows, COMPOSITION's wait called a present OCCLUDED and gave
+ *          YSCR_ERR_TIMEOUT for a buffer freed in the stall (not built
+ *          here). A clock past the end now gets one more look: no clock
+ *          read is added where the first look finds the result, so the
+ *          frame loop's cost is the same (SIM, 200,000 frames: wait_flip
+ *          116 ns median before and after; a GLX_OML fullscreen open,
+ *          463 to 500 ms before and after). No API or layout change.
  *   v0.24.1 - The list of displays in a refusal message bounds the
  *          name's length in its format, so MinGW GCC at -O2 -Werror
  *          (-Wformat-truncation) builds the header. No change in
@@ -2672,7 +2694,24 @@
  *          groups, input restamping, mode lists and the parameter table.
  *          The other swap paths are stubs that refuse to open.
  *
- *   STATUS: v0.24.0 (2026-12-21, the Linux desktop, SDL 3.4.18, GCC
+ *   STATUS: v0.24.2 (2026-12-21, the Linux desktop, SDL 3.4.18, GCC
+ *   12.2): screen_test.c's test_wait_stall() stalls the caller 300 ms at
+ *   a clock read inside yscr_wait_flip(), close() and the input bridge's
+ *   last close (the test's clock seam), and test_settle_stall() stalls
+ *   an open's settle past st_max after the flip before the last;
+ *   test_screen_glx part 15 stalls the GLX_OML open's probe and a
+ *   frame's acquire on X screen 0. Each test also checks that the stall
+ *   came at the read it means (the settle: one present short of a clean
+ *   open; part 15: the next Present call is the late read). Both pass,
+ *   test_screen also under ASan and UBSan; test_screen_displays and the
+ *   compile checks pass. Mutants wst-01 to wst-04, glx-58 and glx-60
+ *   restore the old order, and glx-59 the old UST check: 7 of 7 killed;
+ *   bg-01 and fg-07, their anchors moved, killed. The COMPOSITION
+ *   waits (Windows) are not built or run. The settle's skipped second
+ *   slot wait is built, not run: the scripted display's slot wait never
+ *   times out.
+ *
+ *   v0.24.0 (2026-12-21, the Linux desktop, SDL 3.4.18, GCC
  *   12.2): screen_test.c's test_display_ids() (lists the test makes, no
  *   SDL): lists across starts, twins, a desktop size changed with the
  *   video up, open(id), open(0) and open(SDL's id) with a mode, the other
@@ -3118,8 +3157,8 @@
 
 #define YSCR_VERSION_MAJOR 0
 #define YSCR_VERSION_MINOR 24
-#define YSCR_VERSION_PATCH 0
-#define YSCR_VERSION_STRING "0.24.1"
+#define YSCR_VERSION_PATCH 2
+#define YSCR_VERSION_STRING "0.24.2"
 
 #include "ysp/rt.h"
 #include "ysp/input.h"
@@ -5146,12 +5185,14 @@ static int yscr__in_down(void) {
     do { v = yscr__a_load(&yscr__in.up); } while (v > 0 && !yscr__a_cas(&yscr__in.up, v, v - 1));
     if (v != 1 || yscr__a_load(&yscr__in.keep)) return 1;
     end = yscr__now() + YSCR__IN_QUIET_NS;
-    while (yscr__a_load(&yscr__in.busy) > 0) {
+    for (;;) {
+        /* the clock before the look (v0.24.2): a close stalled past the
+         * end after a look kept SDL up for a push that left in the stall */
         int64_t now = yscr__now();
+        if (yscr__a_load(&yscr__in.busy) <= 0) return 1;
         if (now >= end) return 0;
         YSCR__SLEEP_UNTIL(now + 100000, 0);
     }
-    return 1;
 }
 
 /* The window part of close(): 1 when SDL's video may go down. Else SDL
@@ -10851,7 +10892,7 @@ static void yscr__comp_bind(void* vctx) {
 static int yscr__comp_acquire(void* vctx, int64_t deadline_ns, yscr_vblank* newest) {
     yscr__comp* c = (yscr__comp*)vctx;
     HANDLE h[2];
-    int i;
+    int i, late = 0;
     newest->t_ns = 0;
     yscr__comp_drain(c);
     if (!c->last_resolved) {
@@ -10861,8 +10902,13 @@ static int yscr__comp_acquire(void* vctx, int64_t deadline_ns, yscr_vblank* newe
         while (!c->last_resolved) {
             int64_t left = give_up - yscr__now();
             DWORD rc;
+            /* The clock before the look (v0.24.2): a caller stalled past
+             * give_up after a drain called a present whose statistic came
+             * in the stall OCCLUDED. A clock past give_up drains again. */
             if (left <= 0) {
                 yscr_vblank v;
+                yscr__comp_drain(c);
+                if (c->last_resolved) break;
                 memset(&v, 0, sizeof v);
                 v.present_id = yscr__comp_core_id(c, c->last_sys_id);
                 v.flags = YSCR_FLIP_OCCLUDED;
@@ -10890,8 +10936,12 @@ static int yscr__comp_acquire(void* vctx, int64_t deadline_ns, yscr_vblank* newe
                 return YSCR_OK;
             }
         }
+        /* The clock before the look (v0.24.2): a caller stalled past the
+         * deadline after a look got TIMEOUT for a buffer freed in the
+         * stall. A clock past the deadline gets one more look. */
+        if (late) return YSCR_ERR_TIMEOUT;
         left = deadline_ns - yscr__now();
-        if (left <= 0) return YSCR_ERR_TIMEOUT;
+        if (left <= 0) { late = 1; continue; }
         rc = WaitForMultipleObjects(YSCR__COMP_BUFFERS, c->avail, FALSE, (DWORD)((left + 999999) / 1000000));
         if (rc == WAIT_FAILED) return YSCR_ERR_LOST;
     }
@@ -12194,6 +12244,18 @@ static void yscr__glx_take(yscr__glx* g, const uint8_t* ev) {
     yscr__glx_push(g, &v);
 }
 
+/* Reads the socket without waiting and takes the events. */
+static int yscr__glx_read(yscr__glx* g) {
+    int n = 0;
+    void* ev;
+    /* Makes libxcb read the socket; this connection selects no ordinary
+     * events, so the queue is only Present's. */
+    free(yscr__x.poll_event(g->xc));
+    while ((ev = yscr__x.poll_special(g->xc, g->se)) != NULL) { yscr__glx_take(g, (const uint8_t*)ev); free(ev); n++; }
+    if (yscr__x.has_error(g->xc)) g->lost = 1;
+    return n;
+}
+
 /* Takes the events that have arrived; with timeout_ms > 0, waits up to that
  * long for the first. */
 static int yscr__glx_pump(yscr__glx* g, int timeout_ms) {
@@ -12208,12 +12270,7 @@ static int yscr__glx_pump(yscr__glx* g, int timeout_ms) {
         pf.revents = 0;
         if (poll(&pf, 1, timeout_ms) <= 0) return 0;
     }
-    /* Makes libxcb read the socket; this connection selects no ordinary
-     * events, so the queue is only Present's. */
-    free(yscr__x.poll_event(g->xc));
-    while ((ev = yscr__x.poll_special(g->xc, g->se)) != NULL) { yscr__glx_take(g, (const uint8_t*)ev); free(ev); n++; }
-    if (yscr__x.has_error(g->xc)) g->lost = 1;
-    return n;
+    return yscr__glx_read(g);
 }
 
 /* Key times from the X server (INPUT, "X11 key times"). SDL stamps a key
@@ -12612,7 +12669,7 @@ static int yscr__glx_open(void* vctx, const yscr_presenter_open* in, yscr_caps* 
     }
     {   /* One swap, to see that Mesa presents through Present (DRI3; DRI2
          * gives no event) and that its UST is CLOCK_MONOTONIC in us. */
-        int64_t ust = 0, msc = 0, sbc = 0, end, now;
+        int64_t ust = 0, msc = 0, sbc = 0, end, now, t0 = yscr__now();
         yscr__x.GetSyncValues(g->dpy, g->gwin, &ust, &msc, &sbc);
         g->sent_sbc = g->done_sbc = sbc;
         g->sent_sbc = yscr__x.SwapBuffersMsc(g->dpy, g->gwin, 0, 0, 0);
@@ -12620,8 +12677,18 @@ static int yscr__glx_open(void* vctx, const yscr_presenter_open* in, yscr_caps* 
         g->map_id[0] = 0;
         g->map_next = 1;
         end = yscr__now() + 4 * g->period_ns + 100000000;
-        while (g->done_sbc < g->sent_sbc && (now = yscr__now()) < end && !g->lost)
+        /* The clock before the look (v0.24.2): the probe stalled past the
+         * end after a look refused a driver whose event came in the stall.
+         * A clock past the end gets one more read of the socket. */
+        for (;;) {
+            now = yscr__now();
+            if (g->done_sbc >= g->sent_sbc || g->lost) break;
+            if (now >= end) {
+                yscr__glx_read(g);
+                break;
+            }
             yscr__glx_pump(g, (int)((end - now) / 1000000) + 1);
+        }
         now = yscr__now();
         if (g->done_sbc < g->sent_sbc || g->n_done == 0) {
             yscr__set_error(err, err_cap, "ysp_screen: GLX_OML: no Present event for a swap; the driver presents "
@@ -12630,8 +12697,12 @@ static int yscr__glx_open(void* vctx, const yscr_presenter_open* in, yscr_caps* 
             return YSCR_ERR_NOT_IMPLEMENTED;
         }
         {
-            int64_t d = now - g->done[g->n_done - 1].t_ns;
-            if (d < -2 * g->period_ns || d > 4 * g->period_ns + 100000000) {
+            /* The swap's UST is between the clock before the swap and the
+             * clock after its event: a stall widens that bracket, it cannot
+             * fail it, where "now less the UST" grew by the stall. */
+            int64_t u = g->done[g->n_done - 1].t_ns;
+            if (u < t0 - 4 * g->period_ns - 100000000 || u > now + 2 * g->period_ns) {
+                int64_t d = now - u;
                 yscr__set_error(err, err_cap, "ysp_screen: GLX_OML: the Present UST is %lld ms from CLOCK_MONOTONIC "
                                 "(not that clock in microseconds)", (long long)(d / 1000000));
                 yscr__glx_close(g);
@@ -12711,8 +12782,13 @@ static int yscr__glx_acquire(void* vctx, int64_t deadline_ns, yscr_vblank* newes
         if (give_up > deadline_ns) give_up = deadline_ns;
         while (g->done_sbc < g->sent_sbc && !g->lost) {
             int64_t left = give_up - yscr__now();
+            /* The clock before the look (v0.24.2): a caller stalled past
+             * give_up after a pump called a swap whose event came in the
+             * stall OCCLUDED. A clock past give_up reads the socket again. */
             if (left <= 0) {
                 yscr_vblank v;
+                yscr__glx_read(g);
+                if (g->done_sbc >= g->sent_sbc || g->lost) break;
                 memset(&v, 0, sizeof v);
                 v.present_id = g->map_id[(g->map_next - 1) & 7];
                 v.flags = YSCR_FLIP_OCCLUDED;
@@ -15691,7 +15767,7 @@ static void yscr__settle_push(yscr_screen* s) {
  * reports it. Returns 0, or < 0 when the swap path failed. */
 static int yscr__settle(yscr_screen* s) {
     yscr_frame f;
-    int rc = 0;
+    int rc = 0, late = 0, late_acq = 0;
     s->settling = 1;
     s->index = -1;
     for (;;) {
@@ -15704,6 +15780,22 @@ static int yscr__settle(yscr_screen* s) {
             break;
         }
         if (el >= s->st_max) {
+            /* The clock before the look (v0.24.2): the last look was the
+             * drain in the last begin(), so a stall past st_max after it
+             * failed a run that the flips in the stall settled (and a
+             * strict open). A clock past st_max gets one more look. */
+            if (!late) {
+                yscr_vblank nv;
+                late = 1;
+                nv.t_ns = 0;
+                if (!s->slot_held) {
+                    late_acq = 1;
+                    if (s->pr->acquire(s->pr_ctx, yscr__now() + (int64_t)(8 * s->period_f) + 200000000, &nv) == YSCR_OK)
+                        s->slot_held = 1;
+                }
+                yscr__drain(s);
+                continue;
+            }
             s->st_result = YSCR_SETTLE_FAILED;
             if (s->st_run >= s->st_need) s->st_cond = YSCR_SETTLE_C_SPREAD;
             else if (!s->st_cond) s->st_cond = s->anchor_guessed ? YSCR_SETTLE_C_ANCHOR : YSCR_SETTLE_C_STATS;
@@ -15719,8 +15811,12 @@ static int yscr__settle(yscr_screen* s) {
     }
     /* Hold a slot, as the warm-up does: after the last settle flip the bound
      * back buffer is the one just presented, and a draw into it before the
-     * first begin() (ygfx_prime()) waited forever on COMPOSITION. */
-    if (rc >= 0 && !s->slot_held) {
+     * first begin() (ygfx_prime()) waited forever on COMPOSITION. Not
+     * when the late look's wait timed out and a strict settle failed: a
+     * second wait added its 8 periods and 200 ms to an open that fails
+     * anyway. A WARN open goes on, so it still tries for the slot. */
+    if (rc >= 0 && !s->slot_held &&
+        !(late_acq && s->st_result == YSCR_SETTLE_FAILED && s->st_mode == YSCR_SETTLE_STRICT)) {
         yscr_vblank newest;
         newest.t_ns = 0;
         if (s->pr->acquire(s->pr_ctx, yscr__now() + (int64_t)(8 * s->period_f) + 200000000, &newest) == YSCR_OK)
@@ -16894,13 +16990,19 @@ YSCR_API void yscr_close(yscr_screen* s) {
     }
     if (s->pr && s->pr_open && s->open) {
         int64_t end = yscr__now() + 100000000;
+        int late = 0;
         yscr_vblank newest;
-        /* Let the last flip complete, so its record reaches the ring. */
-        while (yscr__pending(s) > 0 && yscr__now() < end) {
+        /* Let the last flip complete, so its record reaches the ring. The
+         * clock before the last look (v0.24.2): a close stalled past the
+         * end after a look estimated a flip that completed in the stall. */
+        while (yscr__pending(s) > 0) {
+            int64_t now;
             if (!s->slot_held && s->pr->acquire(s->pr_ctx, end, &newest) == YSCR_OK) s->slot_held = 1;
             yscr__drain(s);
-            if (yscr__pending(s) == 0) break;
-            YSCR__SLEEP_UNTIL((int64_t)(yscr__now() + 500000), 0);
+            if (yscr__pending(s) == 0 || late) break;
+            now = yscr__now();
+            if (now >= end) late = 1;
+            else YSCR__SLEEP_UNTIL((int64_t)(now + 500000), 0);
         }
         {
             int i;
@@ -17532,11 +17634,13 @@ static int yscr__flip(yscr_screen* s) {
 
 static int yscr__wait_flip(yscr_screen* s, yscr_record* out) {
     int64_t end;
+    int late = 0;
     if (!s) return YSCR_ERR_ARG;
     if (!s->open) return YSCR_ERR_CLOSED;
     if (s->begun) return YSCR_ERR_ORDER;
     end = yscr__now() + (int64_t)(8 * s->period_f) + 200000000;
     while (yscr__pending(s) > 0) {
+        int64_t now;
         if (!s->slot_held) {
             yscr_vblank newest;
             int rc;
@@ -17547,12 +17651,18 @@ static int yscr__wait_flip(yscr_screen* s, yscr_record* out) {
         }
         yscr__drain(s);
         if (yscr__pending(s) == 0) break;
-        if (yscr__now() >= end) {
+        if (late) {
             int i;
             for (i = 0; i < YSCR__MAX_PEND; i++) if (s->pend[i].used) yscr__estimate(s, &s->pend[i]);
             break;
         }
-        YSCR__SLEEP_UNTIL((int64_t)(yscr__now() + 100000), 0);
+        /* The clock before the look that decides (v0.24.2): a caller
+         * stalled past the end after a look estimated the flips that
+         * completed in the stall. A clock past the end gets one more
+         * drain; the frame loop's first drain needs no clock read. */
+        now = yscr__now();
+        if (now >= end) late = 1;
+        else YSCR__SLEEP_UNTIL((int64_t)(now + 100000), 0);
     }
     if (out) {
         if (!s->have_last) return YSCR_ERR_ORDER;

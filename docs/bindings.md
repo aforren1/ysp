@@ -1516,8 +1516,10 @@ without I/O, the width from the onset write's start, `min_hold`), and
 0.6.1 is `ysp/serial.h` v0.6.1 (`Port.driver`, `Port.rts_via_dtr`, the
 `driver` key of `list_ports`); 0.6.2 was `ysp/serial.h` v0.6.2 (a pulse
 width near `INT64_MAX` saturates); 0.7.0.1 was `ysp/serial.h` v0.7.0
-(closing an exclusive port releases it on Linux); 0.7.1 is `ysp/serial.h`
-v0.7.1 (its documentation only). `ysp-parallel` 0.4.1 was `ysp/parallel.h`
+(closing an exclusive port releases it on Linux); 0.7.1 was `ysp/serial.h`
+v0.7.1 (its documentation only); 0.7.2 is `ysp/serial.h` v0.7.2 (a
+timed `read(all=True)` and write read the clock before they look).
+`ysp-parallel` 0.4.1 was `ysp/parallel.h`
 v0.4.1, without the fourth number, 0.5.0 was `ysp/parallel.h` v0.5.0
 (a desc field that the backend does not read raises), and 0.6.0 is
 `ysp/parallel.h` v0.6.0 (`Port()` with no port named takes the only one

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ysp-serial"
-version = "0.7.1.2"  # binding change (2026-12-15): the CPython 3.11 floor, buffers read in place (PyObject_GetBuffer); 0.7.1.1: ysp/serial.h v0.7.1, binding change 1: enums as members only, Policy from ysp.rt, the stub (0.7.0.1 and 0.6.2.1: the CPython 3.10 floor; 0.5.0.1: times in seconds, 0.5.0.2: the async reader); tests/test_serial.py checks it against __version__
+version = "0.7.2"  # ysp/serial.h v0.7.2: the timed read (READ_ALL) and write loops read the clock before the call that decides; no binding code change. 0.7.1.2: binding change (2026-12-15): the CPython 3.11 floor, buffers read in place (PyObject_GetBuffer); 0.7.1.1: ysp/serial.h v0.7.1, binding change 1: enums as members only, Policy from ysp.rt, the stub (0.7.0.1 and 0.6.2.1: the CPython 3.10 floor; 0.5.0.1: times in seconds, 0.5.0.2: the async reader); tests/test_serial.py checks it against __version__
 description = "Serial-port byte I/O for trigger and response boxes"
 readme = "README.md"
 requires-python = ">=3.11"
