@@ -239,33 +239,57 @@ def test_display_lists_from_threads():
     # SDL's video runs on one thread at a time: the display lists take the
     # binding's lock (0.23.0.1). Before it, 4 threads x 5 calls gave 0
     # displays 15 times on Linux X11.
-    # SDL numbers the displays anew at each start of its video, and the
-    # header maps an old id through its last 16 listed displays only, so
-    # the threads compare places and use the primary display (0) for modes.
+    # A display keeps its id across lists (ysp/screen.h 0.23.1), so the
+    # threads compare ids and take the first list's id for modes.
     want = yscr.displays()
     assert want
     d0 = want[0]
-    n_modes = len(yscr.modes(0))
+    ids = tuple(d.id for d in want)
+    n_modes = len(yscr.modes(d0.id))
     assert n_modes > 0
     out = collections.Counter()
 
     def run():
         for _ in range(5):
-            out["displays", len(yscr.displays())] += 1
+            out["displays", tuple(d.id for d in yscr.displays())] += 1
             try:
                 d = yscr.find_display(d0.name, (d0.x, d0.y, d0.w, d0.h))
-                out["find", (d.name, d.x, d.y, d.w, d.h)] += 1
+                out["find", (d.id, d.name, d.x, d.y, d.w, d.h)] += 1
             except yscr.ArgumentError as e:   # two of one model at one place on two X screens: not this machine
                 out["find", str(e)] += 1
-            out["modes", len(yscr.modes(0))] += 1
+            out["modes", len(yscr.modes(d0.id))] += 1
 
     ts = [threading.Thread(target=run) for _ in range(4)]
     for t in ts:
         t.start()
     for t in ts:
         t.join()
-    place = (d0.name, d0.x, d0.y, d0.w, d0.h)
-    assert out == {("displays", len(want)): 20, ("find", place): 20, ("modes", n_modes): 20}, out
+    place = (d0.id, d0.name, d0.x, d0.y, d0.w, d0.h)
+    assert out == {("displays", ids): 20, ("find", place): 20, ("modes", n_modes): 20}, out
+
+
+def test_display_ids_hold():
+    # ysp/screen.h 0.23.1: an id from the first list opens its display 40
+    # lists later, and the window's display() has that id. Before, on the
+    # 2-display Linux desktop, modes(id) raised after 8 more lists.
+    first = yscr.displays()
+    assert first
+    for _ in range(40):
+        assert [d.id for d in yscr.displays()] == [d.id for d in first]
+    for d in first:
+        yscr.modes(d.id)
+    d0 = first[0]
+    with yscr.Screen(windowed=True, size=(320, 180), display=d0.id) as s:
+        s.begin()
+        s.flip()
+        on = s.display()
+        assert on is not None and on.id == d0.id, (on, d0)
+        assert [d.id for d in yscr.displays()] == [d.id for d in first]
+    with yscr.Screen(windowed=True, size=(320, 180), display=on.id) as s:
+        s.begin()
+        s.flip()
+    with pytest.raises(yscr.Error, match="list the displays again"):
+        yscr.Screen(windowed=True, size=(320, 180), display=0x7ffffff0)
 
 
 @pytest.mark.skipif(sys.platform == "darwin", reason="macOS refuses every call off the main thread ('main thread')")

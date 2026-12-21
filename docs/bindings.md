@@ -870,11 +870,14 @@ from `Gfx()`, `flip()` and `close()`); with that driver suppressed, no
 report. An AddressSanitizer build ran the SIM tests (106 passed, 19
 skipped): no report.
 
-SDL numbers the displays anew at each start of its video, and the header
-maps an old id through the last 16 displays that it listed. On the
-2-display Linux desktop, `modes(id)` with an id from a `displays()` list
-raised `ArgumentError` after 8 more lists, and worked after 7. Take the
-id from the last list, or use `find_display()`.
+SDL numbers the displays anew at each start of its video. Up to
+ysp/screen.h 0.23.0, the header mapped an old id through the last 16
+displays that it listed: on the 2-display Linux desktop, `modes(id)` with
+an id from a `displays()` list raised `ArgumentError` after 8 more lists.
+From 0.23.1 (ysp-vis 0.23.1), a display keeps the id of its first list
+for the process ([Display ids that hold](screen.md#display-ids-that-hold-v0231)):
+40 lists give the same ids, and `Screen(display=id)` opens the first
+list's display (`test_window.py`, `test_display_ids_hold`).
 
 What ran, on 2026-12-20, on the Linux desktop (Debian 12, gcc 12.2,
 CPython 3.12.14, Octave 7.3.0 with `octave-dev` unpacked, not

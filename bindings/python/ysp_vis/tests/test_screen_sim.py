@@ -553,6 +553,30 @@ def run_alone(code, timeout=60):
     return p.stdout
 
 
+def test_display_ids_hold_across_lists():
+    # ysp/screen.h 0.23.1: each displays() starts SDL's video, which numbers
+    # the displays anew; the header gives a display the id of its first
+    # list. Before, an id from 16 lists back (8 on 2 displays) named
+    # nothing. SDL's dummy video driver: one display, no window server.
+    code = (
+        "import ysp.screen as yscr\n"
+        "first = yscr.displays()\n"
+        "assert first\n"
+        "for _ in range(40):\n"
+        "    assert [d.id for d in yscr.displays()] == [d.id for d in first]\n"
+        "    yscr.modes(first[0].id)\n"
+        "d = first[0]\n"
+        "assert yscr.find_display(bounds=(d.x, d.y, d.w, d.h)).id == d.id\n"
+        "try:\n"
+        "    yscr.modes(0x7ffffff0)\n"
+        "except yscr.ArgumentError:\n"
+        "    print('refused')\n")
+    env = dict(os.environ, SDL_VIDEO_DRIVER="dummy")
+    p = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60, env=env)
+    assert p.returncode == 0, (p.returncode, p.stdout, p.stderr)
+    assert p.stdout.strip() == "refused"
+
+
 def test_close_gives_a_gfx_timeline_back():
     # A gfx's timeline pins went back in the screen's close with no GIL: with
     # the gfx's pin the last reference, Timeline_dealloc ran without it and

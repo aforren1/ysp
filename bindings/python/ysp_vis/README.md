@@ -180,6 +180,14 @@ manager put on another display says so in `describe()`. It is `None` on
 `Backend.SIM`, and also when SDL (or, on GLX_OML, the X lookup) does not
 say which display the window is on.
 
+A display keeps its `id` for the process (0.23.1): `displays()`,
+`find_display()` and `s.display()` give the same id each time, and
+`Screen(display=...)`, `modes()` and `mode_multiple()` take it as long
+as a display has its name and bounds. Before 0.23.1, each list gave new
+ids, and an id from 8 lists back (on 2 displays) raised `ArgumentError`.
+An id that names no display now raises with a message that says to list
+the displays again.
+
 `displays()`, `modes()`, `mode_multiple()` and `find_display()` take a
 lock, so threads can call them. A call during an open waits for the open
 to end.
