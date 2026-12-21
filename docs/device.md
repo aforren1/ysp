@@ -1,6 +1,6 @@
 # ysp/device.h
 
-Status: v0.9.1, 2026-12-21 (the waits read the clock before they look); v0.9.0, 2026-12-20 (each TEXT record has its text's number and its index in the text); v0.8.0, 2026-12-18 (a key must match exactly one listed port; the first device that runs is pinned; ports open exclusive; `port:<name>` keys for ports without USB identity); v0.7.0, 2026-12-18 (a parallel key of the other platform's form is refused; the wait's timeout message gives the open's reason); v0.6.1, 2026-12-16 (documentation only: the instance is about 61 KB with ysp/rt.h 0.12.0's fit; a BRACKET clock fit now uses the bracket's start, docs/rt.md, "Quantized replies"); v0.6.0, 2026-12-16 (match key escapes); v0.5.0, 2026-10-21 (response rules); v0.3.0, 2026-10-10 (v0.2.0, 2026-10-08, for the outputs); the rig profile, `ysp/rigfile.h` v0.2.0,
+Status: v0.9.2, 2026-12-21 (a wait that ends after FAILED gives the reader's reason); v0.9.1, 2026-12-21 (the waits read the clock before they look); v0.9.0, 2026-12-20 (each TEXT record has its text's number and its index in the text); v0.8.0, 2026-12-18 (a key must match exactly one listed port; the first device that runs is pinned; ports open exclusive; `port:<name>` keys for ports without USB identity); v0.7.0, 2026-12-18 (a parallel key of the other platform's form is refused; the wait's timeout message gives the open's reason); v0.6.1, 2026-12-16 (documentation only: the instance is about 61 KB with ysp/rt.h 0.12.0's fit; a BRACKET clock fit now uses the bracket's start, docs/rt.md, "Quantized replies"); v0.6.0, 2026-12-16 (match key escapes); v0.5.0, 2026-10-21 (response rules); v0.3.0, 2026-10-10 (v0.2.0, 2026-10-08, for the outputs); the rig profile, `ysp/rigfile.h` v0.2.0,
 2026-10-09 (v0.2.0 adds roles bound to LSL streams, docs/net.md; v0.3.0,
 2026-10-10, opens the device with `yrig_open_device()`; v0.4.0, 2026-10-13,
 adds the photodiode run behind the display's onset offset and the input
@@ -1057,7 +1057,7 @@ breaks the API.
 | Names | `ydev_open()` and `ydev_close()` replace `ydev_start()` and `ydev_stop()` | The call takes a desc and fills a handle with a thread, a lock and a connection: that is an open in every header. start and stop are for an activity on an open handle |
 | The first output | `ydev_wait_running(dev, timeout_ns)`: `YDEV_RUNNING`, `YDEV_ERR_TIMEOUT` (new), or `YDEV_ERR_STATE` when the instance ends FAILED or CLOSED; the reason in `ydev_error()` | The v0.2 USAGE and this page sent a pulse right after the start, while the device was OPENING. The pulse returned `YDEV_ERR_STATE`, nobody checked it, and the first EEG trigger of a session was lost. Each example had its own wait loop; one call replaces them |
 | The wait in manual mode | It calls `ydev_poll()` itself and sleeps 1 ms between steps; with `desc.now` it gives up when a poll does not move that clock | A manual instance has no thread to advance it. The caller owns a virtual clock, so a wait that cannot move it must not spin |
-| The wait's message | Written under the instance's lock; a FAILED instance keeps the reader thread's reason ("did not answer as a line device") | The reader thread writes that message, so both writers take one lock, and the more specific reason wins |
+| The wait's message | Written under the instance's lock; a FAILED instance keeps the reader thread's reason ("did not answer as a line device") | The reader thread writes that message, so both writers take one lock, and the more specific reason wins. One lock was not enough: see "A FAILED device's reason (v0.9.2)" |
 | Key and role | Copied into the handle: `key_buf[YDEV_KEY_MAX]` (160, as a role's key in a rig profile, and enough for `port:` and any port name ysp/serial.h lists) and `role_buf[YDEV_ROLE_MAX]` (32, a role table's name); longer fails `ydev_open()` with a message | The reader thread read `desc.key` again at every reconnect, through the caller's pointer. A key built in a stack buffer was gone by the first replug. No allocation: the handle grows by 192 bytes |
 | Times | `ydev_poll(dev, timeout_ns)`, `desc.read_timeout_ns`, `ydev_transport.read(conn, buf, cap, timeout_ns)` | Every C time is `int64_t` ns. A transport written for v0.2 fails to compile instead of reading 20 ns as 20 ms |
 | `xid_width_ms` | Kept, in the handle | It is the XID protocol's own unit (`mp` takes whole ms), state the encoder compares with, not a time the caller writes |
@@ -1290,6 +1290,26 @@ deadlines of the reader had it too.
 | The Python binding | `wait_running()` waits in 50 ms slices and takes the GIL back after each; it picks the last slice by the clock before the slice | It read the clock after the slice, which counts the wait for the GIL: a thread that held the GIL past the wait's end made it return `False` for a device that ran meanwhile. `ysp-eye` 0.11.0.1 has the same fix |
 | The cost | With `silent_ns` on, one more clock read per reader read that returns bytes (none more per empty read); one more per identify gather | A clock read is tens of ns; a read waits up to 20 ms |
 | Version | Patch (0.9.1) | No API or layout change |
+
+### A FAILED device's reason (v0.9.2)
+
+CI (Windows, Python bindings) failed `test_wrong_device_fails`:
+`wait_running(5.0)` raised `Error(STATE)` with "the device did not run in
+time (state opening)", not "did not answer as a line device". The
+binding waits in 50 ms slices, so it calls `ydev_wait_running()` about
+100 times in 5 s. The reader wrote its message under the lock, then
+published FAILED at the end of its step. A slice that looked between the
+two saw OPENING; when its deadline had passed, it wrote its TIMEOUT
+message over the reason. The next slice saw FAILED, kept the message
+there, and returned `YDEV_ERR_STATE`. The race is in every version from
+v0.3.0, which added the wait. `ysp/net.h` 0.4.2 has the same fix.
+
+| Question | Decision | Why |
+|---|---|---|
+| The reader | Writes its message and the published state (`snap.state`) in one hold of the lock, after the FAILED record | A wait sees the reason and FAILED together, or neither |
+| The wait's message | Goes by the published state, read under the lock when the message is written, not by the state of the wait's look. A wait that ends after FAILED returns `YDEV_ERR_STATE` and keeps the reason, also on its TIMEOUT path | A wait that looked before FAILED and wrote its message after it put TIMEOUT over the reason. The device is FAILED when the wait returns, so `YDEV_ERR_STATE` is the state the caller then sees |
+| A field for the reason | Not added | The one hold makes `err` correct; a second 640-byte field changes `ydev_device`'s layout (a minor version) for no gain |
+| Version | Patch (0.9.2) | No API or layout change |
 
 ## Results
 
@@ -1602,6 +1622,18 @@ port is on this machine, and no Windows build was possible.
 | `tests/compile/device.c`, new `tests/compile/device_parallel.cpp` | Build with `-Werror` as C11 and C++17 and pass. The second builds the parallel transport as C++, which no other target does |
 | Mutants (`tests/mutate/device.toml`) | `par-01` to `par-09` (new test `device_parallel_linux`) and `rsn-01` to `rsn-07`: 16 of 16 killed. `dev-06`, `dev-25` to `dev-28`, `ovf-03`, `ovf-04` and `dev-thr-00`, whose code moved or is next to the change: 8 of 8 killed. The child of `test_thread_policy()` used to inherit the parent's failure count, so every earlier failure also failed "thread policy", and each `rsn-` mutant named that check first. The child now counts only its own checks; each `rsn-` mutant fails only the check written for it |
 | Python `ysp-device` 0.7.0 | 25 tests pass (CPython 3.12); stubtest clean. `Device(family=PARALLEL, key="parallel:0x378")` raises `Error` with the message |
+
+### A FAILED device's reason (v0.9.2)
+
+Linux desktop (Debian 12, GCC 12.2, i5-14500), 2026-12-21 (load average
+1.5 to 3). No real serial device was opened.
+
+| Check | Result |
+|---|---|
+| `tests/adapt/device_test.c` (`test_fail_message()`) | 3760 checks pass (12 new), also under ASan with UBSan and under ThreadSanitizer (`setarch -R`); 6 runs in a row pass. A LINE board that does not identify, the reader thread on the real clock; the reader's clock runs 100 ms ahead at each of its reads while the port is open, so identify gives up at once: the whole test took 4.9 s before and after the part was added. The reader's first clock read after its close (the FAILED record) waits at a gate. A `ydev_wait_running(0)` then gives TIMEOUT. A second wait looks (OPENING); its clock read after the look opens the gate, waits for FAILED, and returns the clock value of the look, so the wait ends on its TIMEOUT path: `YDEV_ERR_STATE` with "did not answer as a line device". A third wait gives the same at once (under 500 ms of its 1 s). With the v0.9.1 header, 3 checks fail with the CI message: "the device did not run in time (state opening)" |
+| Compile checks | ctest `compile_device_c`, `compile_device_cxx`, `compile_device_parallel`, `test_device_parallel` and `device_key_fuzz_seeds` pass |
+| Mutants (`tests/mutate/device.toml`) | `fmg-01` (the reader's old order: the message, then FAILED) and `fmg-02` (the wait's message by the state of its look): 2 of 2 killed. `dev-28` re-anchored, killed. `dev-27` (a FAILED wait waits out its timeout) now ends with the reason either way; the new under-500 ms check kills it. All 140: as expected (`dev-11` and `ovf-06` survive as before; `dev-09` ends at the test's timeout, a kill). `--check`: 0 mismatches |
+| Python `ysp-device` 0.9.2 | No binding code change. 26 tests pass (CPython 3.12); `test_wrong_device_fails` alone 200 of 200 runs pass (about 1.5 s each); `gen_stubs.py --check` and stubtest (mypy 2.4.1) clean. These runs only show no regression: the race needs a slice to end between the reader's message and its published FAILED, and `device_test.c` is the reproduction |
 
 ### The clock before the look (v0.9.1)
 

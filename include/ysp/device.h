@@ -1,4 +1,4 @@
-/* ysp/device.h - v0.9.1 - public domain single-header device layer
+/* ysp/device.h - v0.9.2 - public domain single-header device layer
  *
  *   A response box, a trigger box or a microcontroller board as a producer
  *   of ysp/input.h events with times on the ysp_rt clock, and as a target
@@ -174,7 +174,9 @@
  *   RUNNING; call it before the first output, or the output fails with
  *   YDEV_ERR_STATE. It returns YDEV_RUNNING, YDEV_ERR_TIMEOUT, or
  *   YDEV_ERR_STATE when the instance ends FAILED (a wrong device) or is
- *   CLOSED, with the reason in ydev_error(). In manual mode it calls
+ *   CLOSED, with the reason in ydev_error(). A wait that ends after the
+ *   instance became FAILED gives YDEV_ERR_STATE and the reader's reason,
+ *   also when its deadline passed first (v0.9.2). In manual mode it calls
  *   ydev_poll() itself. The timeout comes from the clock read before each
  *   look at the state, so a caller preempted after a look still sees a
  *   device that ran meanwhile (v0.9.1). So the wait can end one look past
@@ -449,6 +451,18 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.9.2 - A FAILED device's reason is what the wait reports. The
+ *          reader wrote its message ("did not answer as a line device"),
+ *          then published FAILED; a ydev_wait_running() that looked
+ *          between the two (OPENING) and timed out wrote its TIMEOUT
+ *          message over the reason, and the next wait found FAILED and
+ *          kept that message. A caller that waits in slices (the Python
+ *          binding's 50 ms) got "did not run in time (state opening)"
+ *          for a wrong device. Now the reader writes the message and the
+ *          published state in one hold of the lock, and a wait's message
+ *          goes by the published state: a wait that ends after FAILED
+ *          returns YDEV_ERR_STATE with the reader's reason, also on its
+ *          TIMEOUT path. From v0.3.0. No API or layout change.
  *   v0.9.1 - The waits read the clock before they look (ysp/eye.h
  *          0.10.0's rule). ydev_wait_running() read the state, then the
  *          clock: a caller stalled between the two (preempted) got
@@ -590,6 +604,10 @@
  *          thread or manual polling, BRACKET fits with timer queries,
  *          match keys, identify, reconnect, records in a ysp/rt.h ring.
  *
+ *   STATUS: v0.9.2, 2026-12-21 (docs/device.md, "A FAILED device's
+ *   reason"): tests/adapt/device_test.c holds the reader between its
+ *   FAILED state and its message, and a caller between its look and its
+ *   message, on the reader thread; Linux, GCC 12.2.
  *   STATUS: v0.9.1, 2026-12-21 (docs/device.md, "The clock before the
  *   look"): tests/adapt/device_test.c stalls a caller inside the wait on
  *   the reader thread, and the reader's own clock after a read on the
@@ -654,8 +672,8 @@
 
 #define YDEV_VERSION_MAJOR 0
 #define YDEV_VERSION_MINOR 9
-#define YDEV_VERSION_PATCH 1
-#define YDEV_VERSION_STRING "0.9.1"
+#define YDEV_VERSION_PATCH 2
+#define YDEV_VERSION_STRING "0.9.2"
 
 #include "ysp/rt.h"
 #include "ysp/input.h"
@@ -2555,12 +2573,15 @@ static void ydev__try_open(ydev_device* dev) {
     }
     if (r == -1) {
         ydev__close_conn(dev);
-        /* under the lock: ydev_wait_running() writes the message too */
+        ydev__set_state(dev, YDEV_FAILED, YDEV_WHY_WRONG_DEVICE);
+        /* the message and the state a wait sees, in one hold of the lock:
+         * a wait between the two wrote its TIMEOUT message over this one,
+         * and the next wait found FAILED and kept that (v0.9.2) */
         ydev__lock(ydev__mx(dev));
         snprintf(dev->err, sizeof dev->err, "ysp_device: %s at %s did not answer as a %s device", dev->d.role,
                  found, ybox_family_name(dev->d.family));
+        dev->snap.state = YDEV_FAILED;
         ydev__unlock(ydev__mx(dev));
-        ydev__set_state(dev, YDEV_FAILED, YDEV_WHY_WRONG_DEVICE);
         return;
     }
     if (dev->st.ident[0]) ydev__text(dev, "ident", dev->st.ident);
@@ -2922,7 +2943,12 @@ YDEV_API int ydev_poll(ydev_device* dev, int64_t timeout_ns) {
  * missing port from a refused one. */
 static int ydev__wait_fail(ydev_device* dev, int rc, int state) {
     ydev__lock(ydev__mx(dev));
-    if (state != YDEV_FAILED || !dev->err[0]) {
+    /* the published state, not the look's: a reader that failed after the
+     * look has written its message, and the TIMEOUT one went over it
+     * (v0.9.2). The reader writes both in this lock's hold. */
+    if (dev->snap.state == YDEV_FAILED) {
+        rc = YDEV_ERR_STATE;
+    } else {
         bool why = (state == YDEV_OPENING || state == YDEV_LOST) && dev->open_err[0] != '\0';
         snprintf(dev->err, sizeof dev->err, "ysp_device: %s: %s (state %s)%s%s", dev->d.role,
                  ydev_strerror(rc), ydev_state_name(state), why ? ": " : "", why ? dev->open_err : "");

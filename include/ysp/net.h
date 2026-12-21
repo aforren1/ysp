@@ -1,4 +1,4 @@
-/* ysp/net.h - v0.4.1 - public domain single-header Lab Streaming Layer glue
+/* ysp/net.h - v0.4.2 - public domain single-header Lab Streaming Layer glue
  *
  *   Lab Streaming Layer (LSL) on the ysp_rt clock: marker outlets for a
  *   rig's event codes and text, numeric outlets, and inlets that resolve a
@@ -147,7 +147,9 @@
  *   ynet_inlet_wait_running(in, timeout_ns) waits until it is RUNNING: it
  *   returns YNET_RUNNING, YNET_ERR_TIMEOUT, or YNET_ERR_STATE when the
  *   inlet ends FAILED (a wrong stream) or is CLOSED, with the reason in
- *   ynet_inlet_error(). In manual mode it calls ynet_inlet_poll() itself.
+ *   ynet_inlet_error(). A wait that ends after the inlet became FAILED
+ *   gives YNET_ERR_STATE and the reader's reason, also when its deadline
+ *   passed first (v0.4.2). In manual mode it calls ynet_inlet_poll() itself.
  *   The timeout comes from the clock read before each look at the state,
  *   so a caller preempted after a look still sees a stream that ran
  *   meanwhile (v0.4.1). So the wait can end one look past its deadline:
@@ -256,6 +258,17 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.4.2 - A FAILED inlet's reason is what the wait reports
+ *          (ysp/device.h 0.9.2). The reader wrote its message ("has
+ *          format", "edge reads channel"), then published FAILED; a
+ *          ynet_inlet_wait_running() that looked between the two
+ *          (OPENING) and timed out wrote its TIMEOUT message over the
+ *          reason, and the next wait found FAILED and kept that message.
+ *          Now the reader writes the message and the published state in
+ *          one hold of the lock, and a wait's message goes by the
+ *          published state: a wait that ends after FAILED returns
+ *          YNET_ERR_STATE with the reader's reason, also on its TIMEOUT
+ *          path. From v0.2.0. No API or layout change.
  *   v0.4.1 - The waits read the clock before they look (ysp/eye.h
  *          0.10.0's rule). ynet_inlet_wait_running() read the state, then
  *          the clock: a caller stalled between the two (preempted) got
@@ -324,6 +337,11 @@
  *          edge events, the stream ring; the ysp/screen.h trigger channel
  *          and the ysp/device.h role glue.
  *
+ *   STATUS: v0.4.2, 2026-12-21 (docs/net.md, "A FAILED inlet's
+ *   reason"): tests/adapt/net_test.c holds the reader between its FAILED
+ *   state and its message, and a caller between its look and its
+ *   message, on the reader thread, against the fake liblsl; Linux, GCC
+ *   12.2.
  *   STATUS: v0.4.1, 2026-12-21 (docs/net.md, "The clock before the
  *   look"): tests/adapt/net_test.c stalls a caller inside the wait on the
  *   reader thread, and the reader's clock after an empty pull on the
@@ -358,8 +376,8 @@
 
 #define YNET_VERSION_MAJOR 0
 #define YNET_VERSION_MINOR 4
-#define YNET_VERSION_PATCH 1
-#define YNET_VERSION_STRING "0.4.1"
+#define YNET_VERSION_PATCH 2
+#define YNET_VERSION_STRING "0.4.2"
 
 #include "ysp/rt.h"
 #include "ysp/input.h"
@@ -1840,21 +1858,25 @@ static void ynet__try_open(ynet_inlet* in, int64_t t) {
         char msg[64];
         snprintf(msg, sizeof msg, "format %d, %d channels", fmt, ch);
         ynet__text(in->d.ring, in->d.device, ynet__inow(in), "wrong", msg);
-        /* under the lock: ynet_inlet_wait_running() writes the message too */
-        ynet__lock(ynet__imx(in));
-        snprintf(in->err, sizeof in->err, "ysp_net: the stream at %.100s has format %d and %d channels", in->d.key, fmt, ch);
-        ynet__unlock(ynet__imx(in));
         ynet__drop_inlet(in);
         ynet__set_state(in, YNET_FAILED, YNET_WHY_WRONG_STREAM);
+        /* the message and the state a wait sees, in one hold of the lock:
+         * a wait between the two wrote its TIMEOUT message over this one,
+         * and the next wait found FAILED and kept that (v0.4.2) */
+        ynet__lock(ynet__imx(in));
+        snprintf(in->err, sizeof in->err, "ysp_net: the stream at %.100s has format %d and %d channels", in->d.key, fmt, ch);
+        in->snap.state = YNET_FAILED;
+        ynet__unlock(ynet__imx(in));
         return;
     }
     for (i = 0; i < in->d.n_edges; i++)
         if (in->d.edges[i].channel >= ch) {
-            ynet__lock(ynet__imx(in));
-            snprintf(in->err, sizeof in->err, "ysp_net: edge %d reads channel %d of %d", i, in->d.edges[i].channel, ch);
-            ynet__unlock(ynet__imx(in));
             ynet__drop_inlet(in);
             ynet__set_state(in, YNET_FAILED, YNET_WHY_WRONG_STREAM);
+            ynet__lock(ynet__imx(in));
+            snprintf(in->err, sizeof in->err, "ysp_net: edge %d reads channel %d of %d", i, in->d.edges[i].channel, ch);
+            in->snap.state = YNET_FAILED;
+            ynet__unlock(ynet__imx(in));
             return;
         }
     in->inlet = in->d.lib->create_inlet(in->info, in->d.lsl_max_buflen, 0, 0);
@@ -2113,7 +2135,12 @@ YNET_API int ynet_inlet_poll(ynet_inlet* in, int64_t timeout_ns) {
  * FAILED message there. */
 static int ynet__wait_fail(ynet_inlet* in, int rc, int state) {
     ynet__lock(ynet__imx(in));
-    if (state != YNET_FAILED || !in->err[0])
+    /* the published state, not the look's: a reader that failed after the
+     * look has written its message, and the TIMEOUT one went over it
+     * (v0.4.2). The reader writes both in this lock's hold. */
+    if (in->snap.state == YNET_FAILED)
+        rc = YNET_ERR_STATE;
+    else
         snprintf(in->err, sizeof in->err, "ysp_net: %s: %s (state %s)", in->d.role, ynet_strerror(rc),
                  ynet_state_name(state));
     ynet__unlock(ynet__imx(in));

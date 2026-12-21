@@ -407,3 +407,36 @@ test = "net"
 why = "A reader stalled after an empty pull for longer than silent_ns made a stream that sent in the stall LOST (SILENT)."
 find = '''    if (judge && t0 - in->st.last_rx_ns > in->d.silent_ns) ynet__lose(in, YNET_WHY_SILENT);'''
 replace = '''    if (judge && ynet__inow(in) - in->st.last_rx_ns > in->d.silent_ns) ynet__lose(in, YNET_WHY_SILENT);'''
+
+# v0.4.2, a FAILED inlet's message (net_test.c, test_fail_message): each
+# mutant puts back v0.4.1's side of the race between the reader's message
+# and a wait's TIMEOUT message
+[[mutant]]
+id = "fmg-01"
+name = "the reader's message before its FAILED is published"
+test = "net"
+why = "A wait between the reader's message and its published FAILED wrote its TIMEOUT message over the reason; the next wait found FAILED and kept that message."
+find = '''        ynet__drop_inlet(in);
+        ynet__set_state(in, YNET_FAILED, YNET_WHY_WRONG_STREAM);
+        /* the message and the state a wait sees, in one hold of the lock:
+         * a wait between the two wrote its TIMEOUT message over this one,
+         * and the next wait found FAILED and kept that (v0.4.2) */
+        ynet__lock(ynet__imx(in));
+        snprintf(in->err, sizeof in->err, "ysp_net: the stream at %.100s has format %d and %d channels", in->d.key, fmt, ch);
+        in->snap.state = YNET_FAILED;
+        ynet__unlock(ynet__imx(in));'''
+replace = '''        ynet__lock(ynet__imx(in));
+        snprintf(in->err, sizeof in->err, "ysp_net: the stream at %.100s has format %d and %d channels", in->d.key, fmt, ch);
+        ynet__unlock(ynet__imx(in));
+        ynet__drop_inlet(in);
+        ynet__set_state(in, YNET_FAILED, YNET_WHY_WRONG_STREAM);'''
+
+[[mutant]]
+id = "fmg-02"
+name = "the wait's message by the state of its look"
+test = "net"
+why = "A wait that looked before the reader's FAILED and wrote its message after it put TIMEOUT over the reason."
+find = '''    if (in->snap.state == YNET_FAILED)
+        rc = YNET_ERR_STATE;'''
+replace = '''    if (state == YNET_FAILED && in->err[0])
+        rc = YNET_ERR_STATE;'''
