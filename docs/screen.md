@@ -5895,20 +5895,31 @@ driver and 7 with x11 (table above). CMake builds it wherever it finds
 SDL3, and registers the ctest on Linux only: an open on the dummy driver
 was not run on Windows or macOS. CI's screen job builds it.
 
-Mutants `ds-01` and `dk-01` to `dk-30` less the 8 that tested the
+Mutants `ds-01` and `dk-01` to `dk-37` less the 8 that tested the
 removed fallbacks (`dk-06`, `dk-07`, `dk-11`, `dk-13`, `dk-14`, `dk-18`
-to `dk-20`): 23 of 23 killed. `dk-01` and `dk-02` bring back a new id at
+to `dk-20`): 30 of 30 killed. `dk-01` and `dk-02` bring back a new id at
 each list (the eviction); `dk-05`, `dk-12` and `dk-21` to `dk-23` a new
 id after a mode switch (`dk-12` drops the list at open, the `open(0)`
-case); `dk-17` and `dk-29` an exact match that another entry has;
+case); `dk-17` an exact match that another entry has; `dk-29` (any entry at
+the same key claims, which refused both ids for good), `dk-31` (the
+tie the other way: resolve and list disagree, (g)) and `dk-32` (no
+claim at the same key) the review of c28e392c's two entries at one key;
+`dk-33` to `dk-37` a cut UTF-8 character (the helper, the names, the
+refusal's list, `yscr_find_display_in()`, `yscr__set_error()`);
 `dk-24` and `dk-25` the entry's bounds at the last list; `dk-26` a hold
 that `close()` keeps; `dk-27` an entry matched twice in one list (the
 third review's mutant, killed by (a) with moves during an open); `dk-28`
 a freeze of the held entry only (M2); `dk-30` a refusal that says no
 display has the name while one does.
 
-`test_screen_glx` passed with this change on X screen 0 (2026-12-21,
-47 s); the CRTC's mode and gamma were back after it.
+`test_screen_glx` passed at c28e392c on X screen 0 (2026-12-21, 47 s);
+the CRTC's mode and gamma were back after it. After the review of
+c28e392c (three GLX lines rewritten from `x |= c` to `if (c) x = 1`, the
+same), it did not run to its end: with other jobs on the desktop (load
+average 7.9), it hit its timeout after 120 to 170 s, and so did
+c28e392c's build and main's, at part 9 or earlier. The guard put the
+mode and gamma back each time. `glx-15` and `glx-24` (re-anchored on
+those lines) were not run.
 
 Not tested: a real mode switch at open with an id from a list made in an
 earlier start of SDL's video (`test_screen_glx` opens on SDL's current
