@@ -1173,7 +1173,7 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
     }
     if (strcmp(cmd, "error") == 0) {
         em_eye* t = em_get(prhs[1]);
-        (void)yeye_state(t->b.e);   /* after the reader's last write under the lock */
+        (void)yeye_state(t->b.e);   /* puts a FAILED tracker's reason there (ysp/eye.h 0.12.0) */
         plhs[0] = mxCreateString(yeye_error(t->b.e));
         return;
     }
