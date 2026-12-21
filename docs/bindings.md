@@ -1587,7 +1587,7 @@ no number of its own until 2.0.0 (group 4, below): `'version'` returned the
 header's. The adaptive MEX functions and `ysp_trials` had none either
 until 2.0.0 (group 3, below).
 
-`ysp-eye` is 0.10.0 (2026-12-20: the header's v0.10.0 and `stats()["probe_backoffs"]`). 0.9.0 (2026-12-18: the header's v0.9.0; `dummy` on a backend but EyeLink and `port` on EyeLink, the mouse or the webcam raise `Error`, and `address` is `""` for the mouse and the webcam). 0.8.0 (2026-12-16: the header's v0.8.0; a method or
+`ysp-eye` is 0.12.0 (2026-12-21: the header's v0.12.0; `error` gives a FAILED tracker's reason without reading the state first). 0.11.0.1 (2026-12-21: the header's v0.11.0; `wait_running()` picks its last 50 ms slice by the clock before the slice). 0.10.0 (2026-12-20: the header's v0.10.0 and `stats()["probe_backoffs"]`). 0.9.0 (2026-12-18: the header's v0.9.0; `dummy` on a backend but EyeLink and `port` on EyeLink, the mouse or the webcam raise `Error`, and `address` is `""` for the mouse and the webcam). 0.8.0 (2026-12-16: the header's v0.8.0; a method or
 argument that works on one backend has the backend in its name, as the
 header's call: `eyelink_read()`, `eyelink_saved()`, `pupil_core_notify()`,
 `eyelink_restore=`, `stats()["eyelink_mode"]`; 0.7.0's names are gone).

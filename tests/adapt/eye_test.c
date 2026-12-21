@@ -1919,12 +1919,44 @@ static void fm_wait(int at) {
     CHECKF(FAKE_LD(&g_fm) == at, "gate %d: %d", at, FAKE_LD(&g_fm));
 }
 
+/* A second thread that reads the state, and the reason once FAILED,
+ * through the whole test: the reason must reach a thread that made no
+ * call. A state read that wrote the caller's text (0.12.0's first
+ * version) would race the main thread's calls, but ThreadSanitizer did
+ * not report that scratch mutant here: the main thread's locked calls
+ * order the accesses (docs/eye.md, "Sanitizers") */
+static volatile int g_fm_stop;
+static volatile int g_fm_seen;
+#if defined(_WIN32)
+static DWORD WINAPI fm_poller(LPVOID arg)
+#else
+static void* fm_poller(void* arg)
+#endif
+{
+    (void)arg;
+    while (!FAKE_LD(&g_fm_stop)) {
+        /* the reason is the reader's, fixed once FAILED is published: a
+         * read on this thread does not touch the caller's text */
+        if (yeye_state(&g_e) == YEYE_FAILED) {
+            if (strstr(yeye_error(&g_e), "link version")) FAKE_ST(&g_fm_seen, FAKE_LD(&g_fm_seen) + 1);
+        } else {
+            (void)yrt_sleep_ns(YRT_US(50));
+        }
+    }
+#if defined(_WIN32)
+    return 0;
+#else
+    return NULL;
+#endif
+}
+
 static void test_fail_message(void) {
     yeye_desc d;
     yeye_tracker* e = &g_e;
     char reply[64];
     int64_t t0, give_up;
     int rc, s = -1, f0 = g_fail;
+    unsigned char th[16];
     /* the whole text: a TIMEOUT message names the reason too */
     const char* why = "ysp_eye: the tracker's link version does not match libeyelink_core's";
     reset_all();
@@ -1936,6 +1968,19 @@ static void test_fail_message(void) {
     d.ring = &g_ring;
     FAKE_ST(&g_fm, 1);
     CHECK(yeye_open(e, &d));
+    FAKE_ST(&g_fm_stop, 0);
+    FAKE_ST(&g_fm_seen, 0);
+    {
+#if defined(_WIN32)
+        HANDLE h = CreateThread(NULL, 0, fm_poller, NULL, 0, NULL);
+        CHECK(h != NULL);
+        memcpy(th, &h, sizeof h);
+#else
+        pthread_t t;
+        CHECK(pthread_create(&t, NULL, fm_poller, NULL) == 0);
+        memcpy(th, &t, sizeof t);
+#endif
+    }
     CHECK(yeye_wait_running(e, 0) == YEYE_ERR_TIMEOUT);
     fm_wait(2);
     rc = yeye_wait_running(e, 0);
@@ -1966,8 +2011,30 @@ static void test_fail_message(void) {
     CHECKF(strcmp(yeye_error(e), why) == 0, "%s", yeye_error(e));
     CHECK(yeye_command(e, "", reply, sizeof reply, YRT_S(1)) == YEYE_ERR_ARG);
     CHECKF(strcmp(yeye_error(e), why) == 0, "%s", yeye_error(e));
-    /* the last wait's copy is what stays after the close */
-    CHECK(yeye_wait_running(e, 0) == YEYE_ERR_STATE);
+    /* the caller's text written outside the lock while the poller reads
+     * the state as fast as it can */
+    {
+        int k, arg = 0;
+        for (k = 0; k < 2000; k++) arg += yeye_command(e, "", reply, sizeof reply, 0) == YEYE_ERR_ARG;
+        CHECK(arg == 2000);
+    }
+    /* the poller ends before the close, which frees the lock */
+    FAKE_ST(&g_fm_stop, 1);
+    {
+#if defined(_WIN32)
+        HANDLE h;
+        memcpy(&h, th, sizeof h);
+        WaitForSingleObject(h, INFINITE);
+        CloseHandle(h);
+#else
+        pthread_t t;
+        memcpy(&t, th, sizeof t);
+        pthread_join(t, NULL);
+#endif
+    }
+    CHECKF(FAKE_LD(&g_fm_seen) > 0, "the poller never read the reason");
+    /* the close keeps the reason, whatever call came last (here a refused
+     * argument) */
     FAKE_ST(&g_fm, 0);
     yeye_close(e);
     CHECKF(strcmp(yeye_error(e), why) == 0, "%s", yeye_error(e));
@@ -1979,6 +2046,18 @@ static void test_fail_message(void) {
         join_text("failed", failed, sizeof failed);
         CHECKF(strcmp(failed, why) == 0, "\"%s\"", failed);
     }
+    /* no wait and no other call: the state polled to FAILED, the close,
+     * then the error (v0.11.0 gave the reason here; 0.12.0's first version
+     * gave "") */
+    reset_all();
+    F->wrong_link = 1;
+    base_desc(&d);
+    CHECK(yeye_open(e, &d));
+    give_up = yrt_now_ns() + YRT_S(5);
+    while ((s = yeye_state(e)) != YEYE_FAILED && yrt_now_ns() < give_up) sleep_ms(1);
+    CHECK(s == YEYE_FAILED);
+    yeye_close(e);
+    CHECKF(strcmp(yeye_error(e), why) == 0, "\"%s\"", yeye_error(e));
     if (g_fail == f0) printf("  a wait across a failed connect gives the connect's reason: ok\n");
 }
 

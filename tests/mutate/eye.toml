@@ -3702,8 +3702,10 @@ replace = '    { static unsigned yeye__skip; if (e->state == YEYE_RUNNING && (++
 # mutant puts back one way v0.11.0 lost the connect's reason or let another
 # thread write the caller's text. Not here: the wait's look and its
 # message in two holds of the lock, and yeye_error()'s look outside the
-# lock, which no test can stop between (ThreadSanitizer would see the
-# second); the reason of a webcam worker's error (needs the runtime).
+# lock, which no test can stop between; a state read that writes the
+# caller's text (ThreadSanitizer did not flag that scratch mutant with
+# test_fail_message's poller thread, as the caller's locked calls order
+# the accesses); the reason of a webcam worker's error (needs the runtime).
 [[mutant]]
 id = "eye-137"
 name = "the connect helper writes the caller's text"
@@ -3714,11 +3716,11 @@ replace = '''        snprintf(e->err, sizeof e->err, "ysp_eye: the tracker's lin
 
 [[mutant]]
 id = "eye-138"
-name = "a wait that finds FAILED keeps the caller's text"
+name = "yeye_close() of a FAILED tracker drops the reason"
 test = "eye"
-why = "v0.12.0: after yeye_close() the last wait's message is what yeye_error() gives; one that kept a request's message lost the reason (v0.11.0 kept it while open too: 'not running within the wait (state opening)' for a wrong link version)."
-find = '''            snprintf(e->err, sizeof e->err, "%s", e->why[0] ? e->why : "ysp_eye: the tracker is failed");'''
-replace = '''            if (!e->err[0]) snprintf(e->err, sizeof e->err, "%s", e->why[0] ? e->why : "ysp_eye: the tracker is failed");'''
+why = "v0.12.0: yeye_error() gives why only while open; a program that polls yeye_state() to FAILED, closes, then logs yeye_error() got the last call's message or an empty string."
+find = '''    if (e->state == YEYE_FAILED && e->why[0]) snprintf(e->err, sizeof e->err, "%s", e->why);'''
+replace = ''
 
 [[mutant]]
 id = "eye-139"

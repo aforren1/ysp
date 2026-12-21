@@ -243,11 +243,12 @@
  *   yeye_error() gives the reason, whatever call came after (a wait
  *   whose deadline passed first, a request that the reader refused with
  *   YEYE_ERR_STATE, a call refused with YEYE_ERR_ARG, whose own message
- *   then does not show). A wait that finds FAILED returns YEYE_ERR_STATE
- *   and leaves the reason in yeye_error() after yeye_close() too. A wait
- *   that times out in OPENING or LOST adds the last failed try's reason
- *   when the try gave one ("no memory for the webcam's models", a webcam
- *   worker's error). Only the caller's calls write yeye_error()'s text:
+ *   then does not show). A wait that finds FAILED returns YEYE_ERR_STATE.
+ *   yeye_close() of a FAILED tracker leaves the reason in yeye_error(),
+ *   whatever call came last. A wait that times out in OPENING or LOST
+ *   adds the last failed try's reason when the try gave one ("no memory
+ *   for the webcam's models", a webcam worker's error). Only the caller's
+ *   calls write yeye_error()'s text:
  *   the reader and the connect helper keep their reasons in their own
  *   buffers, so yeye_state() from another thread does not race it.
  *
@@ -816,12 +817,13 @@
  *          message after FAILED stayed in place of the reason. Now the
  *          helper writes conn_err, the reader keeps the reason in why
  *          under the lock, and a wait's look and message are one hold of
- *          the lock: FAILED gives YEYE_ERR_STATE and the reason, also when
- *          the deadline passed first. While FAILED, yeye_error() gives the
- *          reason (it takes the lock); a later call's own message does not
- *          show. A TIMEOUT message adds the last failed try's reason, a
- *          webcam worker's error too. yeye_tracker grows 512 bytes to
- *          396,520 (GCC 12, x86-64): a minor version.
+ *          the lock: FAILED gives YEYE_ERR_STATE, also when the deadline
+ *          passed first. While FAILED, yeye_error() gives the reason (it
+ *          takes the lock), and yeye_close() copies it into the caller's
+ *          text; a later call's own message does not show. A TIMEOUT
+ *          message adds the last failed try's reason, a webcam worker's
+ *          error too. yeye_tracker grows 512 bytes to 396,520 (GCC 12,
+ *          x86-64): a minor version.
  *   v0.11.0 - TEXT NUMBERS. Each TEXT record's last two bytes are the
  *          text's number and the record's index in it (YEYE_TEXT_NO,
  *          YEYE_TEXT_PIECE), the layout of ysp/device.h v0.9.0's TEXT, so
@@ -1793,7 +1795,8 @@ typedef struct yeye_tracker {
      * takes after the join, as conn_rc. The reader keeps the last failed
      * try's reason in why, under the lock, and never writes it once FAILED
      * is published (FAILED ends the tries; the open's memset clears it):
-     * yeye_error() hands out why for a FAILED tracker */
+     * yeye_error() hands out why for a FAILED tracker, and yeye_close()
+     * copies it into err */
     char             err[256];
     char             conn_err[256];
     char             why[256];
@@ -10262,12 +10265,15 @@ static void yeye__cam_disconnect(yeye_tracker* e, int recording) {
 
 static int yeye__cam_alive(yeye_tracker* e) {
     yeye__camb_t* b = yeye__camb(e);
-    if ((yeye__ld(&b->failed) || yeye__ld(&b->bfailed)) && !b->told) {
+    /* one load, so the record and why name the same last words */
+    uint32_t wfailed = yeye__ld(&b->failed);
+    if ((wfailed || yeye__ld(&b->bfailed)) && !b->told) {
         /* the worker's (or the embedder's) last words, once */
+        const char* last = wfailed ? b->werr : b->berr;
         b->told = 1;
-        yeye__text(e, yeye__now(e), "error", yeye__ld(&b->failed) ? b->werr : b->berr);
+        yeye__text(e, yeye__now(e), "error", last);
         /* a TIMEOUT in LOST names it, until a try gives its own */
-        yeye__why(e, yeye__ld(&b->failed) ? b->werr : b->berr);
+        yeye__why(e, last);
     }
     if (yeye__ld(&b->gone)) {
         if (!b->told_gone) {
@@ -12443,6 +12449,10 @@ YEYE_API void yeye_close(yeye_tracker* e) {
     } else if (e->rs_saved && !restored) {
         yeye__text(e, yeye__now(e), "restore", "link down: not written");
     }
+    /* yeye_error() gives why only while open; a program that saw FAILED
+     * in yeye_state(), closed and then logged the error gets the reason,
+     * as before v0.12.0. The reader has ended, so why needs no lock */
+    if (e->state == YEYE_FAILED && e->why[0]) snprintf(e->err, sizeof e->err, "%s", e->why);
     e->st.eyelink_mode = -1;
     yeye__set_state(e, YEYE_CLOSED, YEYE_WHY_STOP);
     yeye__publish(e);
@@ -12493,9 +12503,7 @@ YEYE_API int yeye_wait_running(yeye_tracker* e, int64_t timeout_ns) {
         if (s == YEYE_RUNNING) {
             rc = YEYE_RUNNING;
         } else if (s == YEYE_FAILED) {
-            /* yeye_error() gives why while the tracker is open; this copy
-             * is for after yeye_close() */
-            snprintf(e->err, sizeof e->err, "%s", e->why[0] ? e->why : "ysp_eye: the tracker is failed");
+            /* the reason: yeye_error() gives why */
             rc = YEYE_ERR_STATE;
         } else if (s == YEYE_CLOSED) {
             snprintf(e->err, sizeof e->err, "ysp_eye: %s: the tracker is %s", e->d.role, yeye_state_name(s));
