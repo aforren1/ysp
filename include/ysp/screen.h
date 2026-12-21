@@ -2693,9 +2693,9 @@
  *   that went are refused with the message. Before the fix 6 (dummy) and
  *   7 (x11) of its checks failed: an id from the first list named nothing
  *   after list 17 (dummy) or 9 (x11). Also under ASan and UBSan.
- *   test_screen_glx passed on X screen 0 at c28e392c; after its review
- *   it timed out under other jobs' load, as c28e392c's build and main's
- *   did (docs/screen.md). Mutants ds-01 and dk-01 to dk-37 less 8
+ *   test_screen_glx passed on X screen 0 (71 s, under other jobs' load;
+ *   two runs before it timed out, as c28e392c's build and main's did:
+ *   docs/screen.md). Mutants ds-01 and dk-01 to dk-37 less 8
  *   removed with the fallbacks, 30 of 30 killed. Not run:
  *   the window thread's stuck close (Windows).
  *   STATUS: v0.22.0 (2026-12-17, the Linux desktop, SDL 3.4.18):

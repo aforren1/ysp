@@ -5917,9 +5917,10 @@ the CRTC's mode and gamma were back after it. After the review of
 c28e392c (three GLX lines rewritten from `x |= c` to `if (c) x = 1`, the
 same), it did not run to its end: with other jobs on the desktop (load
 average 7.9), it hit its timeout after 120 to 170 s, and so did
-c28e392c's build and main's, at part 9 or earlier. The guard put the
-mode and gamma back each time. `glx-15` and `glx-24` (re-anchored on
-those lines) were not run.
+c28e392c's build and main's, at part 9 or earlier. A run a minute later
+(load average 7.0) passed in 71 s. The guard put the mode and gamma back
+each time. `glx-15` and `glx-24` (re-anchored on those lines) were not
+run: `mutate.py`'s baseline of the test hit its 120 s timeout twice.
 
 Not tested: a real mode switch at open with an id from a list made in an
 earlier start of SDL's video (`test_screen_glx` opens on SDL's current
