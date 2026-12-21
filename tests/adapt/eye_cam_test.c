@@ -3182,7 +3182,7 @@ static void unit_cal(void) {
             {
                 yeye_info inf;
                 memset(&inf, 0, sizeof inf);
-                CHECK(yeye__cam_connect(e, &inf) == YEYE__FATAL && strstr(e->err, "the camera is gone: unplugged") != NULL);
+                CHECK(yeye__cam_connect(e, &inf) == YEYE__FATAL && strstr(e->conn_err, "the camera is gone: unplugged") != NULL);
             }
             b->gone = 0;
             b->told_gone = 0;

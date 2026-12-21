@@ -97,7 +97,7 @@ struct pl_xdev {
     pl_player*   p;
     uint32_t     device;        /* the role's index (ydev_roles)             */
     /* eye */
-    yeye_tracker* eye;          /* about 350 KB: allocated, not inline        */
+    yeye_tracker* eye;          /* about 396 KB: allocated, not inline        */
     bool         eye_open;
     bool         feed_mouse;    /* the mouse emulation: the screen's mouse    */
     float        mx, my;        /* ... its newest position (0.19.0)           */

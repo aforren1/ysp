@@ -1,4 +1,4 @@
-/* ysp/eye.h - v0.11.0 - public domain single-header eye-tracker glue
+/* ysp/eye.h - v0.12.0 - public domain single-header eye-tracker glue
  *
  *   One API for eye trackers, with backends: SR Research EyeLink, Pupil
  *   Labs Neon, Pupil Labs Core, a mouse emulation and a webcam. A tracker instance connects, says
@@ -239,6 +239,18 @@
  *   yeye_wait_running(e, timeout_ns) waits for RUNNING. A loss during a
  *   recording ends the recording (record state OFF, reason LOST); after
  *   the reconnect the caller starts it again.
+ *   Why a connect failed (v0.12.0): while the tracker is FAILED,
+ *   yeye_error() gives the reason, whatever call came after (a wait
+ *   whose deadline passed first, a request that the reader refused with
+ *   YEYE_ERR_STATE, a call refused with YEYE_ERR_ARG, whose own message
+ *   then does not show). A wait that finds FAILED returns YEYE_ERR_STATE.
+ *   yeye_close() of a FAILED tracker leaves the reason in yeye_error(),
+ *   whatever call came last. A wait that times out in OPENING or LOST
+ *   adds the last failed try's reason when the try gave one ("no memory
+ *   for the webcam's models", a webcam worker's error). Only the caller's
+ *   calls write yeye_error()'s text:
+ *   the reader and the connect helper keep their reasons in their own
+ *   buffers, so yeye_state() from another thread does not race it.
  *
  *   ---------------------------------------------------------------------
  *   TIME
@@ -790,6 +802,28 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.12.0 - A FAILED tracker's reason is what a wait reports, and only
+ *          the caller's calls write yeye_error(). The connect helper wrote
+ *          its reason (a wrong link version, the webcam's models) into the
+ *          caller's buffer, and the reader published FAILED at the end of
+ *          a later step. A yeye_wait_running() that looked between the
+ *          two (OPENING) and was late wrote its TIMEOUT message over the
+ *          reason; the next wait found FAILED with a message there and
+ *          kept it: "not running within the wait (state opening)" for a
+ *          wrong link version (ysp/device.h 0.9.2 and ysp/net.h 0.4.2 had
+ *          the same race, found in CI). Also a data race: the helper wrote
+ *          the buffer without the lock while the caller wrote it
+ *          (ThreadSanitizer, tests/adapt/eye_test.c), and a request's
+ *          message after FAILED stayed in place of the reason. Now the
+ *          helper writes conn_err, the reader keeps the reason in why
+ *          under the lock, and a wait's look and message are one hold of
+ *          the lock: FAILED gives YEYE_ERR_STATE, also when the deadline
+ *          passed first. While FAILED, yeye_error() gives the reason (it
+ *          takes the lock), and yeye_close() copies it into the caller's
+ *          text; a later call's own message does not show. A TIMEOUT
+ *          message adds the last failed try's reason, a webcam worker's
+ *          error too. yeye_tracker grows 512 bytes to 396,520 (GCC 12,
+ *          x86-64): a minor version.
  *   v0.11.0 - TEXT NUMBERS. Each TEXT record's last two bytes are the
  *          text's number and the record's index in it (YEYE_TEXT_NO,
  *          YEYE_TEXT_PIECE), the layout of ysp/device.h v0.9.0's TEXT, so
@@ -1190,9 +1224,9 @@
 #define YSP_EYE_H_INCLUDED
 
 #define YEYE_VERSION_MAJOR 0
-#define YEYE_VERSION_MINOR 11
+#define YEYE_VERSION_MINOR 12
 #define YEYE_VERSION_PATCH 0
-#define YEYE_VERSION_STRING "0.11.0"
+#define YEYE_VERSION_STRING "0.12.0"
 
 #include "ysp/rt.h"
 #include "ysp/input.h"
@@ -1756,7 +1790,16 @@ typedef struct yeye_tracker {
     char             cc_reply[YEYE_COMMANDS_MAX][128];
     int              cc_rc[YEYE_COMMANDS_MAX];
     int              cc_n, cc_ran;
+    /* The caller's calls write err, no other thread (v0.12.0). The
+     * connect helper writes its reason into conn_err, which the reader
+     * takes after the join, as conn_rc. The reader keeps the last failed
+     * try's reason in why, under the lock, and never writes it once FAILED
+     * is published (FAILED ends the tries; the open's memset clears it):
+     * yeye_error() hands out why for a FAILED tracker, and yeye_close()
+     * copies it into err */
     char             err[256];
+    char             conn_err[256];
+    char             why[256];
     union { unsigned char b[YEYE_BACKEND_BYTES]; int64_t i; double f; void* p; } bmem;
     /* yeye_mouse_feed()'s and yeye_cam_feed()'s, outside bmem: a feeder on
      * another thread must know whose state bmem holds before it touches it
@@ -1790,12 +1833,17 @@ YEYE_API int  yeye_poll(yeye_tracker* e);
 /* Wait at most timeout_ns (0 or less: look once; INT64_MAX: without end)
  * for RUNNING: YEYE_RUNNING, YEYE_ERR_TIMEOUT, or YEYE_ERR_STATE when the
  * tracker ends FAILED or CLOSED. In manual mode it calls yeye_poll(). From
- * the thread that opened e. */
+ * the thread that opened e. FAILED: the connect's reason in yeye_error()
+ * (LIFECYCLE). */
 YEYE_API int  yeye_wait_running(yeye_tracker* e, int64_t timeout_ns);
 YEYE_API int  yeye_state(yeye_tracker* e);
 YEYE_API void yeye_stats_get(yeye_tracker* e, yeye_stats* out);
 YEYE_API void yeye_info_get(yeye_tracker* e, yeye_info* out);
 YEYE_API yin_source yeye_source(const yeye_tracker* e);
+/* The last message of a call on e, or, while e is FAILED, why the connect
+ * failed (LIFECYCLE). Only calls write the message, never the reader or a
+ * helper thread (v0.12.0), so read it on the thread that made the calls.
+ * It takes the instance's lock. */
 YEYE_API const char* yeye_error(const yeye_tracker* e);
 
 /* The newest sample, any thread, no lock. false before the first, and when
@@ -2201,6 +2249,15 @@ typedef char yeye__lock_fits[sizeof(yeye__mutex) <= 64 ? 1 : -1];
 typedef char yeye__sample_is_64[sizeof(yeye_sample) == 64 ? 1 : -1];
 
 static yeye__mutex* yeye__mx(yeye_tracker* e)  { return (yeye__mutex*)(void*)e->lock_mem.b; }
+
+/* The reader's: the last failed try's reason, which a wait and
+ * yeye_error() read under the lock (v0.12.0). Never after FAILED is
+ * published */
+static void yeye__why(yeye_tracker* e, const char* why) {
+    yeye__lock(yeye__mx(e));
+    snprintf(e->why, sizeof e->why, "%s", why);
+    yeye__unlock(yeye__mx(e));
+}
 static yeye__mutex* yeye__qmx(yeye_tracker* e) { return (yeye__mutex*)(void*)e->qlock_mem.b; }
 
 static int64_t yeye__now(const yeye_tracker* e) { return e->d.now ? e->d.now(e->d.now_ctx) : yrt_now_ns(); }
@@ -2970,7 +3027,7 @@ static int yeye__el_connect(yeye_tracker* e, yeye_info* info) {
     if (!e->d.dummy) {
         snprintf(buf, sizeof buf, "%s", e->d.address ? e->d.address : "100.1.1.1");
         if (b->f.set_eyelink_address(buf) != 0) {
-            snprintf(e->err, sizeof e->err, "ysp_eye: libeyelink_core cannot parse the address %.60s", buf);
+            snprintf(e->conn_err, sizeof e->conn_err, "ysp_eye: libeyelink_core cannot parse the address %.60s", buf);
             return YEYE__FATAL;
         }
     }
@@ -2979,7 +3036,7 @@ static int yeye__el_connect(yeye_tracker* e, yeye_info* info) {
      * time (2 threads to 1 measured with libeyelink_core 2.0.0.548) */
     if (rc != 0 || b->f.eyelink_is_connected() == 0) b->f.close_eyelink_connection();
     if (rc == YEYE__EL_WRONG_LINK) {
-        snprintf(e->err, sizeof e->err, "ysp_eye: the tracker's link version does not match libeyelink_core's");
+        snprintf(e->conn_err, sizeof e->conn_err, "ysp_eye: the tracker's link version does not match libeyelink_core's");
         return YEYE__FATAL;
     }
     if (rc != 0) return YEYE_ERR_TRACKER;
@@ -10122,15 +10179,15 @@ static int yeye__cam_connect(yeye_tracker* e, yeye_info* info) {
     char aff[160];
     if (yeye__ld(&b->gone)) {
         /* yeye_cam_lost(): nothing to reload the models for */
-        snprintf(e->err, sizeof e->err, "ysp_eye: the camera is gone: %.200s", b->gone_why);
+        snprintf(e->conn_err, sizeof e->conn_err, "ysp_eye: the camera is gone: %.200s", b->gone_why);
         free(nt);
         return YEYE__FATAL;
     }
-    if (!nt) { snprintf(e->err, sizeof e->err, "ysp_eye: no memory for the webcam's models"); return YEYE_ERR_STATE; }
+    if (!nt) { snprintf(e->conn_err, sizeof e->conn_err, "ysp_eye: no memory for the webcam's models"); return YEYE_ERR_STATE; }
 #if defined(__linux__)
     /* before the runtime makes its pools: they and the worker inherit it */
     if (yeye__cam_affinity(b->cd.cpus, aff, sizeof aff) != 0) {
-        snprintf(e->err, sizeof e->err, "ysp_eye: %s", aff);
+        snprintf(e->conn_err, sizeof e->conn_err, "ysp_eye: %s", aff);
         free(nt);
         return YEYE__FATAL;
     }
@@ -10138,8 +10195,8 @@ static int yeye__cam_connect(yeye_tracker* e, yeye_info* info) {
     snprintf(aff, sizeof aff, "%s", "the process's (desc.cam.cpus is Linux only)");
 #endif
     nt->ort = b->ort;
-    rc = yeye__ort_env_open(&nt->ort, e->err, sizeof e->err);
-    if (rc == YEYE_OK) rc = yeye__cam_net_open(nt, b->model_dir, b->cd.threads, e->err, sizeof e->err);
+    rc = yeye__ort_env_open(&nt->ort, e->conn_err, sizeof e->conn_err);
+    if (rc == YEYE_OK) rc = yeye__cam_net_open(nt, b->model_dir, b->cd.threads, e->conn_err, sizeof e->conn_err);
     if (rc != YEYE_OK) {
         yeye__cam_net_close(nt);
         yeye__ort_env_close(&nt->ort);
@@ -10169,7 +10226,7 @@ static int yeye__cam_connect(yeye_tracker* e, yeye_info* info) {
      * (one being written, odd, is) */
     b->gap_seen = yeye__ld(&b->gap_seq) & ~1u;
     if (!yeye__cam_start(e)) {
-        snprintf(e->err, sizeof e->err, "ysp_eye: the webcam's worker thread did not start");
+        snprintf(e->conn_err, sizeof e->conn_err, "ysp_eye: the webcam's worker thread did not start");
         b->net = NULL;
         yeye__cam_net_close(nt);
         yeye__ort_env_close(&nt->ort);
@@ -10208,10 +10265,15 @@ static void yeye__cam_disconnect(yeye_tracker* e, int recording) {
 
 static int yeye__cam_alive(yeye_tracker* e) {
     yeye__camb_t* b = yeye__camb(e);
-    if ((yeye__ld(&b->failed) || yeye__ld(&b->bfailed)) && !b->told) {
+    /* one load, so the record and why name the same last words */
+    uint32_t wfailed = yeye__ld(&b->failed);
+    if ((wfailed || yeye__ld(&b->bfailed)) && !b->told) {
         /* the worker's (or the embedder's) last words, once */
+        const char* last = wfailed ? b->werr : b->berr;
         b->told = 1;
-        yeye__text(e, yeye__now(e), "error", yeye__ld(&b->failed) ? b->werr : b->berr);
+        yeye__text(e, yeye__now(e), "error", last);
+        /* a TIMEOUT in LOST names it, until a try gives its own */
+        yeye__why(e, last);
     }
     if (yeye__ld(&b->gone)) {
         if (!b->told_gone) {
@@ -11568,14 +11630,15 @@ static void yeye__connected(yeye_tracker* e) {
 #endif
     }
     if (rc == YEYE__FATAL) {
-        yeye__lock(yeye__mx(e));
-        if (!e->err[0]) snprintf(e->err, sizeof e->err, "ysp_eye: the tracker was refused");
-        yeye__unlock(yeye__mx(e));
-        yeye__text(e, yeye__now(e), "failed", e->err);
+        /* this try's reason, never an earlier text: v0.11.0 kept whatever
+         * the caller's buffer held, a wait's TIMEOUT message too */
+        yeye__why(e, e->conn_err[0] ? e->conn_err : "ysp_eye: the tracker was refused");
+        yeye__text(e, yeye__now(e), "failed", e->why);
         yeye__set_state(e, YEYE_FAILED, YEYE_WHY_WRONG_DEVICE);
         return;
     }
     if (rc < 0) {
+        yeye__why(e, e->conn_err);
         e->conn_fails++;
         e->st.open_fails++;
         e->next_try = yeye__retry_at(e);
@@ -11589,17 +11652,19 @@ static void yeye__connected(yeye_tracker* e) {
     if (e->serial_buf[0] && strcmp(info.serial, e->serial_buf) != 0) {
         be->disconnect(e, 0);
         yeye__lock(yeye__mx(e));
-        snprintf(e->err, sizeof e->err, "ysp_eye: the tracker at %.63s is unit %.63s; desc.serial names %.63s", e->d.address,
+        snprintf(e->why, sizeof e->why, "ysp_eye: the tracker at %.63s is unit %.63s; desc.serial names %.63s", e->d.address,
                  info.serial[0] ? info.serial : "(no serial of 1 to 63 characters)", e->serial_buf);
         yeye__unlock(yeye__mx(e));
         /* yeye_info_get() names the unit the error names, not the last
          * good one; published with the state */
         e->info = info;
-        yeye__text(e, yeye__now(e), "failed", e->err);
+        yeye__text(e, yeye__now(e), "failed", e->why);
         yeye__set_state(e, YEYE_FAILED, YEYE_WHY_WRONG_DEVICE);
         return;
     }
     e->conn_fails = 0;
+    /* a reason from before this connect would explain a later LOST */
+    if (e->why[0]) yeye__why(e, "");
     e->info = info;
     e->st.opens++;
     /* a new connection: the tracker's clock may have restarted */
@@ -11650,11 +11715,10 @@ static void yeye__try_connect(yeye_tracker* e) {
     e->conn_rc = YEYE_ERR_TRACKER;
     e->conn_demoted = 0;
     e->conn_saved = 0;
+    e->conn_err[0] = '\0';
     yeye__st(&e->conn_done, 0u);
     if (yeye__conn_start(e)) { e->conn_busy = 1; return; }
-    yeye__lock(yeye__mx(e));
-    snprintf(e->err, sizeof e->err, "ysp_eye: the connect thread did not start");
-    yeye__unlock(yeye__mx(e));
+    yeye__why(e, "ysp_eye: the connect thread did not start");
     e->conn_fails++;
     e->st.open_fails++;
     e->next_try = yeye__retry_at(e);
@@ -12103,7 +12167,19 @@ static bool yeye__name_ok(const char* s) {
     return n >= 1 && n <= 8;
 }
 
-YEYE_API const char* yeye_error(const yeye_tracker* e) { return e ? e->err : "ysp_eye: NULL tracker"; }
+YEYE_API const char* yeye_error(const yeye_tracker* e) {
+    yeye_tracker* m = (yeye_tracker*)(uintptr_t)e;   /* the lock only */
+    const char* r;
+    if (!e) return "ysp_eye: NULL tracker";
+    if (!e->started) return e->err;
+    /* why, not a copy into err: no thread but the caller's writes err, so
+     * a state read on another thread cannot race the caller's reads. why
+     * stays as it is once FAILED is published (v0.12.0) */
+    yeye__lock(yeye__mx(m));
+    r = e->snap.state == YEYE_FAILED && e->why[0] ? e->why : e->err;
+    yeye__unlock(yeye__mx(m));
+    return r;
+}
 
 /* The backends that connect to an address. */
 static bool yeye__has_address(int backend) {
@@ -12373,6 +12449,10 @@ YEYE_API void yeye_close(yeye_tracker* e) {
     } else if (e->rs_saved && !restored) {
         yeye__text(e, yeye__now(e), "restore", "link down: not written");
     }
+    /* yeye_error() gives why only while open; a program that saw FAILED
+     * in yeye_state(), closed and then logged the error gets the reason,
+     * as before v0.12.0. The reader has ended, so why needs no lock */
+    if (e->state == YEYE_FAILED && e->why[0]) snprintf(e->err, sizeof e->err, "%s", e->why);
     e->st.eyelink_mode = -1;
     yeye__set_state(e, YEYE_CLOSED, YEYE_WHY_STOP);
     yeye__publish(e);
@@ -12411,23 +12491,35 @@ YEYE_API int yeye_wait_running(yeye_tracker* e, int64_t timeout_ns) {
         /* the clocks before the state, as in yeye__request() (v0.10.0) */
         int64_t now = yeye__now(e);
         int late = now >= end || yrt_real_ns() >= real_end;
-        int s = e->d.manual ? yeye_poll(e) : yeye_state(e);
-        if (s == YEYE_RUNNING) return YEYE_RUNNING;
-        if (s == YEYE_FAILED || s == YEYE_CLOSED) {
-            yeye__lock(yeye__mx(e));
-            if (s != YEYE_FAILED || !e->err[0])
-                snprintf(e->err, sizeof e->err, "ysp_eye: %s: the tracker is %s", e->d.role, yeye_state_name(s));
-            yeye__unlock(yeye__mx(e));
-            return YEYE_ERR_STATE;
+        int s, rc = 0;
+        if (e->d.manual) (void)yeye_poll(e);
+        /* the look and the message in one hold of the lock, so the state
+         * the wait returns is the state its message names; the reason is
+         * the reader's why, which no message of the caller's overwrites
+         * (v0.12.0: a wait that looked before FAILED and wrote after it put
+         * its TIMEOUT message over the reason, and the next wait kept it) */
+        yeye__lock(yeye__mx(e));
+        s = e->snap.state;
+        if (s == YEYE_RUNNING) {
+            rc = YEYE_RUNNING;
+        } else if (s == YEYE_FAILED) {
+            /* the reason: yeye_error() gives why */
+            rc = YEYE_ERR_STATE;
+        } else if (s == YEYE_CLOSED) {
+            snprintf(e->err, sizeof e->err, "ysp_eye: %s: the tracker is %s", e->d.role, yeye_state_name(s));
+            rc = YEYE_ERR_STATE;
+        } else if (late) {
+            /* as in yeye__request(): the real counter ends a wait on a
+             * desc.now that does not move, also on the virtual clock, where
+             * the nap below does not move yrt_now_ns() either (v0.6.3).
+             * The last failed try's reason, if it gave one */
+            const char* why = strncmp(e->why, "ysp_eye: ", 9) == 0 ? e->why + 9 : e->why;
+            snprintf(e->err, sizeof e->err, "ysp_eye: %s: not running within the wait (state %s)%s%.180s", e->d.role,
+                     yeye_state_name(s), why[0] ? ": " : "", why);
+            rc = YEYE_ERR_TIMEOUT;
         }
-        /* as in yeye__request(): the real counter ends a wait on a
-         * desc.now that does not move, also on the virtual clock, where
-         * the nap below does not move yrt_now_ns() either (v0.6.3) */
-        if (late) {
-            snprintf(e->err, sizeof e->err, "ysp_eye: %s: not running within the wait (state %s)", e->d.role,
-                     yeye_state_name(s));
-            return YEYE_ERR_TIMEOUT;
-        }
+        yeye__unlock(yeye__mx(e));
+        if (rc) return rc;
         if (!e->d.now) yeye__nap(end - now < YRT_MS(1) ? end - now : YRT_MS(1));
     }
 }

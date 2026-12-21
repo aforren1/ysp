@@ -1,7 +1,10 @@
 # ysp/eye.h
 
-Status: v0.11.0, 2026-12-20 (TEXT records carry their text's number and
-index, see [Text numbers](#text-numbers-v0110)). One header for eye trackers, with five
+Status: v0.12.0, 2026-12-21 (a FAILED tracker's reason is what a wait
+reports, and only the caller's calls write `yeye_error()`, see [A failed
+connect's reason](#a-failed-connects-reason-v0120)); v0.11.0, 2026-12-20
+(TEXT records carry their text's number and index, see [Text
+numbers](#text-numbers-v0110)). One header for eye trackers, with five
 backends: SR Research EyeLink, Pupil Labs Neon, Pupil Labs Core, a webcam
 (v0.2.0; in a browser from v0.3.0, see [web.md](web.md#inference-in-the-browser)), and a
 mouse emulation that needs no device (v0.2.0). This is step 6 of
@@ -312,7 +315,7 @@ time is not a wrapped uint64.
 | `width_ns` | yes | | The default BRACKET width limit, for `desc.max_width_ns` 0 (EyeLink 2 ms, Neon 20 ms, Core 5 ms). |
 | `load(e)` | yes | the caller of `yeye_open()` | Find and load the vendor library, or take the caller's table. On failure, write `e->err` and return `YEYE_ERR_NOLIB`, `_SYMBOL` or `_STATE`. No allocation. |
 | `unload(e)` | yes (EyeLink) | the caller of `yeye_close()` | Release what `load` took. Safe after a failed `load`. EyeLink keeps the vendor library loaded ("Decisions"). |
-| `connect(e, info)` | yes | the connect helper, a short-lived SCHED_OTHER thread (Linux: under the no-real-time filter); no other entry runs meanwhile | Connect and identify: fill `kind`, `eyes`, `rate_hz` (0 when not yet known), `units`, `pupil_unit`, `calibration`, `dummy`, `model`, `lib`. Return `YEYE_OK`, a negative `YEYE_ERR_*` to try again (after `retry_ns` from the try's end, doubling to 8 times), or `YEYE__FATAL` with `e->err` set for FAILED. A failed connect leaves nothing open (EyeLink: `close_eyelink_connection()` after every failed open). It may block (EyeLink: up to 2.8 s with no tracker); the reader and `yeye_poll()` do not wait for it. It may write records. |
+| `connect(e, info)` | yes | the connect helper, a short-lived SCHED_OTHER thread (Linux: under the no-real-time filter); no other entry runs meanwhile | Connect and identify: fill `kind`, `eyes`, `rate_hz` (0 when not yet known), `units`, `pupil_unit`, `calibration`, `dummy`, `model`, `lib`. Return `YEYE_OK`, a negative `YEYE_ERR_*` to try again (after `retry_ns` from the try's end, doubling to 8 times), or `YEYE__FATAL` with the reason in `e->conn_err` for FAILED (v0.12.0; before, `e->err`, the caller's text). A failed connect leaves nothing open (EyeLink: `close_eyelink_connection()` after every failed open). It may block (EyeLink: up to 2.8 s with no tracker); the reader and `yeye_poll()` do not wait for it. It may write records. |
 | `disconnect(e, recording)` | yes | the reader, or `yeye_close()`'s caller after the reader ended | Stop a recording when `recording` is nonzero, close a file the session opened (`e->file_open`), close the link. Safe when not connected. |
 | `alive(e)` | yes | the reader | 1 while the link is up. Polled every 50 ms. 0 makes the state LOST (`YEYE_WHY_DISCONNECTED`). |
 | `probe(e, bracket, ...)` | yes | the reader | One clock probe, every `probe_ns` plus 0 to 10 ms while RUNNING, never in `desc.dummy`. With `bracket` nonzero: ask the device for its time and wait at most a bounded time for the reply (EyeLink: spin 5 ms; Core: `max_width_ns`); return `YEYE__PROBE_BRACKET` with the device time and the ysp_rt times before the request and after the reply, or `YEYE__PROBE_TIMEOUT` (the core then asks again only after 1 s). A backend may answer the previous request's pair and send the next request (Neon), so it never waits. Then, when the vendor library has its own estimate of the device clock: `YEYE__PROBE_SDK` with that estimate, the ysp_rt time after the read, and the read's width. The core fits these pairs LATE, so the estimate must never be ahead of the device (EyeLink's is behind by the link's delay). |
@@ -425,6 +428,51 @@ not see a lost middle or last piece: the player wrote such an
 | 8 bits each | Enough; a text past 256 records is cut so that its 256th record is short and ends it, and the index never wraps | The longest texts are `path` (`desc.lib_path`, 259 characters) and `failed` and `error` (255): 9 records each. A number repeats after 256 texts. The player counts 128 or more texts lost in a row wrong |
 | The cost | Not measured | A TEXT record comes at an open, a connect, a command, a mark, a loss or a refusal, beside a library call or a ring push, never per sample |
 | Version | Minor (0.11.0) | The record's format changes. `text_no` sits in a padding hole before `q`: `yeye_tracker` stays 396,008 bytes (GCC 12.2, x86-64) |
+
+### A failed connect's reason (v0.12.0)
+
+`ysp/device.h` 0.9.2 fixed a race found in CI: a wait that timed out
+wrote its TIMEOUT message over the reader's reason, and the next wait
+kept that message for a wrong device. An audit of `yeye_tracker.err`
+found the same race in eye.h, and more. Until v0.11.0 these threads
+wrote `err`:
+
+| Thread | Writes | Lock |
+|---|---|---|
+| The caller's | `yeye_open()`'s checks and the backends' `load()`; the argument checks of `yeye_command()`, the file and calibration calls and `yeye_pupil_core_notify()`; a request's wait (busy, TIMEOUT, the reader's result); `yeye_wait_running()` (not open, FAILED or CLOSED, TIMEOUT) | Only the request's result and the wait's FAILED message |
+| The connect helper | `connect()`: EyeLink's address and link version; the webcam's camera gone, CPU set, ONNX Runtime and model errors, no memory, no worker thread | None |
+| The reader | The FATAL path (kept `err` if it was not empty), another unit than `desc.serial`, a connect helper that did not start | Yes |
+| The webcam's workers, `yeye_close()` after the join | None (the workers write `werr` and `berr`) | |
+
+So:
+
+- The helper wrote its reason (`YEYE__FATAL`), then its done flag. The
+  reader took the answer and published FAILED at the end of that step or
+  of a later one. A `yeye_wait_running()` that looked between the two
+  saw OPENING. When it was late, it wrote "not running within the wait
+  (state opening)" over the reason. The next wait found FAILED and a
+  text in `err`, so it kept the TIMEOUT message.
+- The FATAL path kept any text that was in `err`, so the "failed" TEXT
+  record in the data file had the wait's TIMEOUT message too.
+- A request's message after FAILED (`yeye_command()` gives
+  `YEYE_ERR_STATE`) stayed. A wait after it gave that message, not the
+  reason.
+- The helper wrote `err` without the lock while the caller wrote it.
+  ThreadSanitizer reported the caller's TIMEOUT message against the
+  reader's look at `err`.
+
+| Question | Decision | Why |
+|---|---|---|
+| Who writes `err` | The caller's calls only. The helper writes `conn_err` (taken by the reader after the join, as `conn_rc`); the reader keeps the last failed try's reason in `why`, under the lock | `yeye_error()` hands out the buffer, so a write by another thread can be a data race with any read. With one writer, a caller that makes its calls on one thread reads it without a race |
+| Getting the reason | `yeye_error()` takes the lock and gives `why` while the published state is FAILED, else `err`. `yeye_close()` of a FAILED tracker copies `why` into `err`, so the reason stays after the close, whatever call came last | The bindings, `examples/web/webcam_gaze.c` and the Pupil tests read `yeye_error()` after `yeye_state()` gives FAILED, with no wait. `why` is safe to hand out: the reader writes it under the lock and never once FAILED is published; FAILED ends the tries, and only the next open's memset clears it. A program that polls `yeye_state()` to FAILED, closes, then logs `yeye_error()` got the reason before v0.12.0, and the close's copy keeps that. A wait that copied `why` into `err` (review 1) did not: with no wait before the close, `yeye_error()` gave the last call's message or an empty string (review 2). The close copies on the caller's thread after the reader ended, so the copy needs no lock. A first version copied `why` into `err` in `yeye_state()` and `yeye_poll()`: that made a state read a writer of `err`, which raced a caller on another thread (review) |
+| The limit | While FAILED, a later call's own message does not show: a request the reader refuses (`YEYE_ERR_STATE`) and a call refused at once (`YEYE_ERR_ARG`, "a command is 1 to 240 characters") give the reason | One rule, no change to the 30 or so places that write `err`. The return code still names the refusal. On a FAILED tracker the reason is the message a caller needs; a refused argument shows again once the tracker is open |
+| The wait's look and message | In one hold of the lock; the published state decides | A wait cannot name a state other than the one it returns. A wait whose deadline passes as the tracker fails returns `YEYE_ERR_STATE` with the reason when FAILED is published before its look, else `YEYE_ERR_TIMEOUT` (ysp/device.h 0.9.2: `YDEV_ERR_STATE`) |
+| The TIMEOUT message | Adds the last failed try's reason, when the try gave one: "not running within the wait (state opening): no memory for the webcam's models"; in LOST also a webcam worker's error, which made the loss | The reader no longer puts a retry's reason in `err`. A successful connect clears it, so a later LOST does not name an older cause. Before, a worker's error reached only an "error" TEXT record |
+| The "failed" TEXT record | `why`, the reason of this try | v0.11.0 logged what it kept, a wait's TIMEOUT message too |
+| A FAILED snapshot | The reader publishes the whole snapshot at the end of its step, as before | `why` is written under the lock before the state is published. A wait in between sees OPENING and names the reason in its TIMEOUT message |
+| The layout | `conn_err[256]`, `why[256]`: `yeye_tracker` 396,008 to 396,520 bytes (GCC 12.2, x86-64) | Two writers into one buffer is the bug. A minor version (0.12.0) |
+| Requests | Their messages unchanged; while FAILED, `yeye_error()` gives the reason in their place (the limit above) | A request refused with `YEYE_ERR_STATE` on a FAILED tracker gave "not in a state for this call", and the next wait kept it |
+| ysp/device.h 0.9.2's way | Not taken. device.h's reader writes `err` under the lock in the same hold as the published FAILED, and `ydev__wait_fail()` decides by the published state | It fixes the stale message, but the reader still writes the buffer that `yeye_error()` hands out, so a caller's read without the lock can race that write. eye.h also had a second writer, the connect helper, with the webcam's many messages; a buffer of the helper's own and a reason the reader keeps apart make `err` one thread's |
 
 ## The mouse emulation
 
@@ -1000,6 +1048,12 @@ measurements and the plan for a share table with ysp-vis are in
   pauses after 20 EyeLink time replies in a row wider than
   `max_width_ns`.
 
+- A failed connect's reason (`ysp-eye` 0.12.0, MEX `ysp_eye` 3.1.1):
+  `wait_running()` raises with the reason, and `error` (MEX: `'error'`)
+  gives it while the tracker is FAILED, through ysp/eye.h 0.12.0's
+  `yeye_error()`. Both no longer read the state before `yeye_error()`,
+  which they did to order the copy after the reader's write.
+
 - The last slice (`ysp-eye` 0.11.0.1): `wait_running()` waits in 50 ms
   slices and takes the GIL back after each. It picks the last slice by
   the clock before the slice, not after it: the clock after counted the
@@ -1019,6 +1073,7 @@ fit) were checked the same day on the same machine.
 | Check | Result |
 |---|---|
 | `tests/adapt/eye_test.c` (ctest `test_eye`) | All checks pass on the fake as a shared library loaded by the header's loader, and on the fake compiled in through `desc.eyelink_fns` (as the mutants build it). About 25 s. After the review's fixes, 6 runs in a row passed |
+| A failed connect's reason (v0.12.0, `test_fail_message`, 2026-12-21) | A wrong link version, the fake's open blocked 100 ms, a ring. A `yeye_wait_running(0)` in the open; two gates on the reader's `desc.now`: its first read after the helper's done flag, and its first read after it took the reason, both before FAILED is published. A `wait(0)` at each: TIMEOUT, "state opening", at the second with the reason after it. Then, with `yeye_state()` FAILED and no wait, `yeye_error()` is the reason; a 1 s wait gives `YEYE_ERR_STATE` and the reason at once (under 500 ms); after `yeye_command()` refused by the reader (`YEYE_ERR_STATE`) and one refused at once (an empty command, `YEYE_ERR_ARG`), `yeye_error()` is still the reason; 2,000 more empty commands give `YEYE_ERR_ARG` each; after `yeye_close()` (no wait before it) it is the reason; the "failed" TEXT record is the reason. A second thread polls `yeye_state()` from the open to the close and, while FAILED, checks that `yeye_error()` is the reason; it is joined before the close. A second open with no gates polls `yeye_state()` to FAILED, closes and checks that `yeye_error()` is the reason. 10 of 10 runs pass, also under ThreadSanitizer. With the v0.11.0 header the reason checks fail with "not running within the wait (state opening)" and "not in a state for this call", and the TEXT record is the TIMEOUT message |
 | TEXT numbers (v0.11.0, `test_text_numbers`, 2026-12-20) | `yeye__text()` on an instance with a ring only: 6 texts give 16 records with numbers 0 to 5 and indexes from 0; a 33-character `cmd` text a full record and an empty one; `reply` 31 and 5; `no eye events` 23 and an empty one; an empty text one record; a 240-character `mark` 7 of 32 and 16; every NUL at [37] at the latest; a `cmd` text of 8,458 characters cut to 256 records, indexes 0 to 255, its last of 32 characters after 255 full ones of 33, and the next text one number on; the number wraps from 255 to 0. Two threads, 3,000 texts of two records each: `text_no` 6,000, each number modulo 256 as often as 6,000 numbers give it, each thread's texts in its order with both records under one number. Also under ASan and UBSan (`setarch -R`), and the two threads under ThreadSanitizer (a scratch driver): no report. `test_run`: every TEXT record of the session follows the rule, and the texts are numbered 0 to `text_no` - 1. `check_texts()` keeps a text open under its number and its what (2026-12-21). Keyed by the number alone, it failed 1 of 23 and 1 of 24 whole runs beside 8 busy loops on CPUs 0 to 3, and in a loop of the two threads alone 6 of 10,000 and 15 to 36 of 5,000 times quiet (load average under 1.1) and 470 of 3,000 and 1,078 of 6,000 times loaded (load average 6.7 at the end of the longer run), always with 2 bad records: one thread was held off between a text's two records while the other started 258 to 488 texts, so a number came again with its text still open. That is the documented wrap (a number repeats after 256 texts), not a lost or torn record: the ring dropped none and each thread's records were whole and in order. Keyed by the what, the same records pass (0 of 10,000 quiet, 0 of 9,000 loaded; 0 of 5,000 more quiet), 20 of 20 whole runs passed loaded (load average 7.3 to 9.9), and `eye-125` to `eye-131` are still killed (`eye-127` in 2,000 of 2,000 loops, as before) |
 | The fake | `tests/adapt/eye_fake_eyelink.h`: a tracker clock with an offset and a drift (+50 and -20 ppm in the test), 500, 1000 and 2000 Hz with the half-ms flag, gaze that encodes its own time (a torn copy shows), fixations and saccades reported 5 to 30 ms after their own times, track loss of one eye, time replies 150 to 450 us after the request with the tracker's read inside, an SDK estimate with a bias, behind the tracker by a random lag and never decreasing, link loss and return, a silent link, a wrong link version, the simulation, a 32-bit ms wrap, commands with answers, messages logged, EDF receive into a file, a 5-point calibration, a validation, a drift check, a result screen that waits for Enter or Escape, `eyelink_cal_result()` reset when read, a library thread that each open starts (a failed one too) and only close ends, the open's SCHED_RR request on its caller (priority 1) and its thread's policy, and a check that no two calls overlap |
 | Samples | 1 kHz for 6 s with two `yeye_newest()` readers: no gap, no drop, no torn sample in the stream, `t` never decreasing, the BRACKET map stamps every sample of the last 10 s. The recording starts when the BRACKET fit has a map: until it takes a pair the SDK map stamps, and under load the first pairs can be too wide (beside 8 busy threads on 4 CPUs the first 11 to 29 samples were SDK-stamped in 7 of 16 `test_run` calls). The wait for the map is at most 500 ms: under that load the map came 0 to 43.5 ms after RUNNING (12 waits), and a first request 900 ms late fails it (`eye-119`). 500 Hz and 2 kHz steps exact |
@@ -1095,6 +1150,27 @@ pending list, 17.4 ns a feed (1000 feeds 125 us apart, 1 s latency at
 
 `tests/mutate/eye.toml`, the core dumps off (an `LD_PRELOAD` shim calling
 `prctl(PR_SET_DUMPABLE, 0)`).
+
+v0.12.0 (2026-12-21, the Linux desktop, `-j 4`, load average under 3.2):
+`eye-137` (the helper writes the link version into the caller's text),
+`eye-138` (`yeye_close()` of a FAILED tracker drops the reason),
+`eye-139` (the FAILED reason from the caller's text, v0.11.0's FATAL
+path), `eye-140` (`yeye_error()` gives the caller's text while FAILED)
+and `eye-142` (no reason in a TIMEOUT message): 5 of 5 killed by
+`test_fail_message`. The first version's `eye-140` (a state read that
+did not copy the reason) lived until the reason checks compared the
+whole text (a TIMEOUT message names the reason too); after the review
+`yeye_state()` copies nothing, and `eye-140` and `eye-138` were
+rewritten, a mutant of a copy at every state read dropped. After the
+second review the close copies the reason, not the wait, and `eye-138`
+removes that copy; `eye-80`, next to it, and the 5 run again (`-j 6`,
+load average under 2.8): 6 of 6 killed. Not mutants:
+the wait's look and message in two holds of the lock, and
+`yeye_error()`'s look without the lock, as no test can stop a caller
+between them; the webcam worker's error in `why`, which no test without
+the runtime reaches. Moved anchors, killed again: `eye-123`,
+`pupil-43` and `pupil-47`; `eye-28`, `-38`, `-52`, `-61` and `-67`, next to
+the change, killed. `--check`: 0 mismatches.
 
 v0.11.0 (2026-12-20, the Linux desktop, load average under 1.1): `eye-125`
 to `eye-130` (no number, no index, a plain increment for the number, no
@@ -1399,6 +1475,31 @@ instructions, and no test can hold a thread there.
 
 ### Sanitizers
 
+v0.12.0 (2026-12-21, GCC 12.2, -O1, the fake compiled in, under `setarch
+-R`): `eye_test` under ThreadSanitizer, all checks pass. With the v0.11.0
+header and the new test, 10 reports, one of them on `err`: the reader's
+look in the FATAL path against the caller's TIMEOUT message. With
+v0.12.0, 9 reports, none in eye.h: all 9 are in the test and the fake
+(the fake's command and read buffers that the test compares while the
+connect helper writes them, its knobs, `F->open_calls`). The same 9 come
+with the v0.11.0 header; which change brought them was not checked, and
+they are not fixed here. TSan did not report the helper's write of the reason against
+the caller's write, in this test or in a scratch driver: it found an
+order between them. `test_fail_message` alone, 10 rounds: no report.
+After the review (`yeye_state()` copies nothing, `yeye_error()` takes
+the lock), a scratch driver: a second thread calls `yeye_state()` in a
+loop (956,140 FAILED reads) while the main thread makes 2,000 rounds of
+a refused command, a `wait(0)` and a `yeye_error()` read on a wrong link
+version: no report. `eye_test` under ASan and UBSan: all checks pass, no
+report. After the second review `test_fail_message` has the poller
+thread and 2,000 refused commands while it runs: `eye_test` under
+ThreadSanitizer gives the same 9 reports, none with an access in eye.h,
+and under ASan and UBSan no report. A scratch mutant that writes `err`
+in `yeye_state()` when FAILED (a whole-text copy, and a plain 2-byte
+store) gave no report with the poller either: the main thread's locked
+calls order the accesses. The poller checks that the reason reaches a
+thread that made no call; it does not catch that mutant.
+
 v0.6.3 (2026-12-15, the `sanitizers` preset, built and run under
 `setarch -R`, load average about 2): `test_eye` 3 of 3 runs, `test_eye_cam
 unit` (5,539 checks), `test_eye_mouse`, `test_eye_pupil unit` (616 checks)
@@ -1438,7 +1539,9 @@ checks pass, the RLIMIT_RTPRIO test of that build too (since replaced by the sec
 scenario on both transports, 88 s): no report, every comparison equal.
 `eye_pupil_test` was not run under ThreadSanitizer.
 
-After the review's fixes, all under `setarch -R`, gcc 12, -O1:
+After the review's fixes, all under `setarch -R`, gcc 12, -O1 (the
+ThreadSanitizer result for `test_eye` below is superseded by v0.12.0's,
+above: 9 reports, all in the fake and the test, none in eye.h):
 `test_eye` with ASan and UBSan (the fake as a shared library) and
 `test_eye_sdk` with and without `--failed-connect`: all checks pass, no
 report. ThreadSanitizer: `test_eye`, the fake as a shared library and
