@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ysp-rt"
-version = "0.12.0.4"  # ysp/rt.h v0.12.0 (2026-12-16): the BRACKET fit's slope from the range between bracket ends and starts, yrt_fit_desc.quantum_ns; binding change 4: Fit(quantum=); 0.11.0.3: ysp/rt.h v0.11.0 (2026-12-16): yrt_real_sleep_until(), not bound (docs/rt.md, Bindings); no binding change; 0.10.3.3: binding change (2026-12-15): the CPython 3.11 floor; 0.10.3.2: ysp/rt.h v0.10.3, binding change 2: DirKind, FitMode and FitFlag as members only (.1 was the Policy class that ysp.quest and ysp.aep share; 0.10.1.1 was v0.10.1 and 0.9.1.1 v0.9.1, each plus binding change 1, the CPython 3.10 floor); tests/test_rt.py checks it against __version__
+version = "0.12.1.4"  # ysp/rt.h v0.12.1 (2026-12-21): yrt_pump_wait() reads the clock before it looks, not under the ring lock; no binding change; 0.12.0.4: ysp/rt.h v0.12.0 (2026-12-16): the BRACKET fit's slope from the range between bracket ends and starts, yrt_fit_desc.quantum_ns; binding change 4: Fit(quantum=); 0.11.0.3: ysp/rt.h v0.11.0 (2026-12-16): yrt_real_sleep_until(), not bound (docs/rt.md, Bindings); no binding change; 0.10.3.3: binding change (2026-12-15): the CPython 3.11 floor; 0.10.3.2: ysp/rt.h v0.10.3, binding change 2: DirKind, FitMode and FitFlag as members only (.1 was the Policy class that ysp.quest and ysp.aep share; 0.10.1.1 was v0.10.1 and 0.9.1.1 v0.9.1, each plus binding change 1, the CPython 3.10 floor); tests/test_rt.py checks it against __version__
 description = "The ysp clock, deadline waits, clock correlation and device clock fit"
 readme = "README.md"
 requires-python = ">=3.11"

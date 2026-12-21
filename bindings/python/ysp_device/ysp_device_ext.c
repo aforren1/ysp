@@ -744,13 +744,17 @@ static PyObject* Device_wait_running(PyObject* self, PyObject* args, PyObject* k
     if (dv_enter(self, 1) < 0) return NULL;
     end = timeout == INT64_MAX ? INT64_MAX : yrt_now_ns() + timeout;
     for (;;) {
+        /* the last slice by the clock before it (ysp/device.h 0.9.1's
+         * rule): a clock read after the slice also counts the wait for the
+         * GIL, and gave False for a device that ran meanwhile */
         int64_t now = yrt_now_ns(), slice = end - now;
+        int last = slice <= DV_SLICE_NS;
         if (slice > DV_SLICE_NS) slice = DV_SLICE_NS;
         if (slice < 0) slice = 0;
         Py_BEGIN_ALLOW_THREADS
         rc = ydev_wait_running(DEV(self)->dev, slice);
         Py_END_ALLOW_THREADS
-        if (rc != YDEV_ERR_TIMEOUT || yrt_now_ns() >= end) break;
+        if (rc != YDEV_ERR_TIMEOUT || last) break;
         if (PyErr_CheckSignals() < 0) { dv_leave(self); return NULL; }
     }
     snprintf(msg, sizeof msg, "%s", ydev_error(DEV(self)->dev));

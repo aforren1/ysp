@@ -49,6 +49,11 @@
  * attached (every test but test_trace) they cost a pointer load each. */
 #define YRT_TRACE_RING
 #define YSP_RT_IMPLEMENTATION
+/* yrt_pump_wait()'s clock, so test_wait_stall can stall a caller at a clock
+ * read inside the wait. unsigned long long, not uint64_t: no header may come
+ * before ysp/rt.h, which sets the POSIX feature macros. */
+static unsigned long long stall_pump_now(void);
+#define YRT__PUMP_NOW() stall_pump_now()
 #include "ysp/rt.h"
 #if defined(__APPLE__)
 #include <mach/mach_time.h>
@@ -740,6 +745,110 @@ static void test_hammer_wait_vs_stop(void) {
            "(ok %ld, timeout %ld, stopped %ld), %.0f ms\n",
            restarts, calls, started, ok, timeout, stopped,
            (double)(yrt_now_ns() - t0) / 1e6);
+}
+
+/* ------------------------------------- a wait stalled at its clock read */
+
+/* v0.12.1: yrt_pump_wait() reads the clock before it looks, and not under
+ * the ring lock. stall_pump_now() is the wait's clock (YRT__PUMP_NOW). On
+ * the thread that arms it, the first read keeps the wait's end; the second
+ * comes after the first look in every order the wait had, and it stalls:
+ * it opens the gate the pump's on_msg waits at, then holds the caller until
+ * the pump has published that seq (or 1 s has passed) and the wait's end
+ * has passed. Before v0.12.1 that read came after the look and under the
+ * ring lock, so the pump could not publish in the stall and the wait
+ * returned TIMEOUT (rws-01 to rws-03). Thread-local, so the hammer's waiters
+ * never stall; the stall disarms itself. */
+static YRT__THREAD_LOCAL int g_stall_reads = -1;
+static yrt_pump* g_stall_pump;
+static uint32_t  g_stall_seq;
+static int       g_stall_ran;    /* the pump published g_stall_seq in the stall */
+static int64_t   g_stall_wait;
+static uint64_t  g_stall_end;
+static int       g_stall_gate;   /* on_msg waits while it is 1 */
+
+static unsigned long long stall_pump_now(void) {
+    uint64_t t = yrt__now();
+    if (g_stall_reads >= 0) {
+        int k = g_stall_reads--;
+        if (k == 1) g_stall_end = t + (uint64_t)g_stall_wait;
+        if (k == 0) {
+            uint64_t give_up = t + 1000000000ull;
+            t_store(&g_stall_gate, 0);
+            while (yrt_pump_done_seq(g_stall_pump) < g_stall_seq && yrt__now() < give_up)
+                nap_ms(1);
+            g_stall_ran = yrt_pump_done_seq(g_stall_pump) >= g_stall_seq;
+            while (yrt__now() <= g_stall_end) nap_ms(1);
+            t = yrt__now();
+        }
+    }
+    return t;
+}
+
+/* A message of 1 waits at the gate (5 s at most); 0 takes 20 ms. */
+static void gate_msg(void* ctx, const void* msg, uint32_t seq) {
+    int i;
+    (void)ctx;
+    (void)seq;
+    if (*(const uint32_t*)msg == 0u) { nap_ms(20); return; }
+    for (i = 0; i < 5000 && t_load(&g_stall_gate); i++) nap_ms(1);
+}
+
+static void test_wait_stall(void) {
+    static yrt_pump p;
+    yrt_pump_desc d;
+    uint32_t quick = 0u, gated = 1u;
+    int rc, hit, seq;
+    int64_t t0, waited;
+    int fails0 = g_failures;
+    memset(&p, 0, sizeof(p));
+    memset(&d, 0, sizeof(d));
+    d.msg_size = sizeof(uint32_t);
+    d.capacity = 4;
+    d.on_msg   = gate_msg;
+    if (!yrt_pump_open(&p, &d)) { fail(__LINE__, yrt_pump_error(&p)); return; }
+    g_stall_pump = &p;
+
+    /* The stall runs past the wait's end (50 ms): the look after it sees
+     * the seq the pump finished in the stall. */
+    t_store(&g_stall_gate, 1);
+    seq = yrt_pump_submit(&p, &gated);
+    CHECK(seq > 0, "submit the gated message");
+    g_stall_seq  = (uint32_t)seq;
+    g_stall_ran  = 0;
+    g_stall_wait = 50000000LL;
+    g_stall_reads = 1;
+    rc = yrt_pump_wait(&p, (uint32_t)seq, g_stall_wait);
+    hit = g_stall_reads < 0;
+    g_stall_reads = -1;
+    t_store(&g_stall_gate, 0);
+    CHECK(hit, "the stall must hit inside the wait");
+    CHECK_I(rc, YRT_OK, "a wait stalled past its end gets the seq finished in the stall");
+    CHECK(g_stall_ran, "the pump must publish while the waiter stalls");
+
+    /* A wait far from its end (5 s): the stall comes after a wake by the
+     * quick message, and only whether the pump publishes in it is checked. */
+    t_store(&g_stall_gate, 1);
+    CHECK(yrt_pump_submit(&p, &quick) > 0, "submit the quick message");
+    seq = yrt_pump_submit(&p, &gated);
+    CHECK(seq > 0, "submit the gated message");
+    g_stall_seq  = (uint32_t)seq;
+    g_stall_ran  = 0;
+    g_stall_wait = 0;
+    g_stall_reads = 1;
+    t0 = yrt_now_ns();
+    rc = yrt_pump_wait(&p, (uint32_t)seq, 5000000000LL);
+    waited = yrt_now_ns() - t0;
+    hit = g_stall_reads < 0;
+    g_stall_reads = -1;
+    t_store(&g_stall_gate, 0);
+    CHECK(hit, "the second stall must hit inside the wait");
+    CHECK_I(rc, YRT_OK, "a stalled wait far from its end");
+    CHECK(g_stall_ran, "a waiter stalled at its clock read must not hold the pump off");
+    yrt_pump_close(&p);
+    if (g_failures == fails0)
+        printf("  a wait stalled at its clock read: ok (%.0f ms for the second)\n",
+               (double)waited / 1e6);
 }
 
 /* ------------------------------------------------------------- event ring */
@@ -1632,6 +1741,7 @@ int main(void) {
     test_priority_and_start();
     test_stop_releases_wait();
     test_hammer_wait_vs_stop();
+    test_wait_stall();
     test_edges();
     test_ring_basic();
     test_ring_stress(2);

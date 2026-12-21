@@ -82,8 +82,9 @@
  * cam_feed, cam_stats, cam_lost, Backend.WEBCAM, PixelFormat). .2
  * (2026-12-15): the CPython 3.11 floor, cam_feed reads frames in place. .3
  * (2026-12-15): a wait that the exit's close ends does not return. From
- * ysp/eye.h v0.6.0 (cal_shown) the header's version alone. */
-#define EY_VERSION YEYE_VERSION_STRING
+ * ysp/eye.h v0.6.0 (cal_shown) the header's version alone; on v0.11.0,
+ * .1 (2026-12-21): wait_running()'s last slice by the clock before it. */
+#define EY_VERSION YEYE_VERSION_STRING ".1"
 
 static PyObject* EyError;
 static PyObject* EyClosed;
@@ -836,13 +837,17 @@ static PyObject* Tracker_wait_running(PyObject* self, PyObject* args, PyObject* 
     if (tr_enter(t) < 0) return NULL;
     end = timeout == INT64_MAX || timeout > INT64_MAX - yrt_now_ns() ? INT64_MAX : yrt_now_ns() + timeout;
     for (;;) {
+        /* the last slice by the clock before it (ysp/eye.h 0.10.0's rule):
+         * a clock read after the slice also counts the wait for the GIL,
+         * and gave False for a tracker that ran meanwhile (.1) */
         int64_t now = yrt_now_ns(), slice = end - now;
+        int last = slice <= EY_SLICE_NS;
         if (slice > EY_SLICE_NS) slice = EY_SLICE_NS;
         if (slice < 0) slice = 0;
         Py_BEGIN_ALLOW_THREADS
         rc = yeye_wait_running(t->b->e, slice);
         Py_END_ALLOW_THREADS
-        if (rc != YEYE_ERR_TIMEOUT || yrt_now_ns() >= end) break;
+        if (rc != YEYE_ERR_TIMEOUT || last) break;
         /* a close on another thread (or the exit's) ends the wait */
         if (t->closing) {
             tr_leave(t);
