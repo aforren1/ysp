@@ -4106,7 +4106,7 @@ caller that the OS preempted between the two reads saw a clock past the
 deadline and gave up. During the stall the state can become final, so
 the wait failed on a result that came before the caller looked again.
 ysp/device.h 0.9.1 and ysp/net.h 0.4.1 fixed the same order. In
-ysp/audio.h 0.10.0, six loops and one check had it:
+ysp/audio.h 0.10.0, six loops and two other reads had it:
 
 | Where | What a stall after the look did |
 |---|---|
@@ -4117,6 +4117,7 @@ ysp/audio.h 0.10.0, six loops and one check had it:
 | The input's watchdog (`yau_capture_update()`) | Read the last block's time, then the clock: called an input LOST that gave blocks all through the stall |
 | The sound server's operation wait (Linux) | Failed an operation whose reply came in the stall: a sink list, a suspension or a resume for AUTO, or the default sink or source |
 | The sound server's connect (Linux) | Failed the connect whose last reply came in the stall |
+| `yau_lead_ns()` | Read the frames written, then the clock: gave a lead short by the frames written in the stall. LEAD says to hand a sound over at least that far ahead, and ysp/video.h and the timeline plan from now plus the lead, so a sound planned from it came late by up to the stall |
 
 | Question | Decision | Why |
 |---|---|---|
@@ -4126,7 +4127,7 @@ ysp/audio.h 0.10.0, six loops and one check had it:
 | The watchdog | The clock, then the last block's time | A block after the clock read makes the gap negative, not long |
 | The sound server's main loop | One look runs the main loop until it has nothing more to do (at most 64 calls), then looks | One call to `pa_mainloop_iterate()` runs one kind of event: the deferred events alone when there are any. After a stall, one call did not read the reply that had come, so the look after the end did not see it (the connect test failed). It also makes the server calls faster; see the table below |
 | The Python binding | No change | `Audio.wait()` calls `yau_wait()` once without the GIL. It does not wait in slices, so it has no clock read of its own |
-| Not changed | `yau_lead_ns()` reads the frames written, then the clock | It is not a wait. A stall between the two makes the lead smaller, which is the safe side for a caller that plans from it |
+| `yau_lead_ns()` | The clock, then the frames written | It is not a wait, but a short lead is the unsafe side. In this order a stall makes the lead long by the stall, and a sound planned from it is early, not late |
 | Version | Patch (0.10.1) | No API or layout change |
 
 The server calls, 40 of each on the Linux desktop (i5-14500, PulseAudio
@@ -4146,22 +4147,28 @@ first sleep. The device runs in the stall (the scripted device's
 blocks, or the virtual null device's timer), and the clock ends 1 us
 past the wait's end. The test checks that the stall came once, disarms
 it, and expects success. The watchdog's case gives 300 ms of blocks in
-a stall at its clock read. Mutants wst-01 to wst-05 restore the old
-order; all are killed.
+a stall at its clock read. The lead's case gives 300 ms of blocks in a
+stall at its clock read and expects a lead at least that of a call after
+the stall. Mutants wst-01 to wst-06 restore the old order; all are
+killed. ctest and CI run this test.
 
 `tests/adapt/audio_pulse_test.c` part 5 does the same on the sound
 server, through the same seam: the stall sleeps 100 ms (the reply comes
-in) and moves the header's clock 3 s on, past the wait's 2 s end.
+in) and moves the header's clock 3 s on, past the wait's 2 s end. This
+test needs a running sound server, so it is not in ctest or CI: part 5
+and pulse-17 to pulse-19 are checked by hand only.
 
 - The sink list's wait stalls at its second clock read, after its first
   look, while the request is out (pulse-17). The kill needs the reply to
   come after the wait's first run of the main loop: 0 of 300 replies
-  came within it.
+  came within it, and 0 of 600 in a second measurement.
 - The connect stalls at the first clock read that finds the context
   setting its name, one reply from READY (pulse-18). A connect often goes
   from AUTHORIZING to READY in one round, with no clock read in
-  between (254 of 300 connects in one minute, 0 of 40 in another), so
-  the test tries up to 100 connects. In the full test the first try
+  between: 46 of 300 connects had such a read in one minute, 66 and 128
+  of 200 in others, and 40 of 40 in another. So the test tries up to 300
+  connects. When none has the read, the case says SKIP and passes, and
+  pulse-18 and pulse-19 survive that run. In the full test the first try
   stalled each time.
 - pulse-19 runs the main loop once per look, as v0.10.0 did. The connect
   case kills it.
@@ -4170,7 +4177,7 @@ On 2026-12-21, the Linux desktop (load average 1.4 to 9.7 from other
 work): `test_audio` and the compile checks (ctest, 8 of 8);
 `test_audio_pulse`, `test_audio_alsa`, `test_audio_alsa_capture` and
 `test_audio_pulse_capture` pass, in the output profile. The core test's
-100 mutants are killed except pa-01 and pa-03, which are Windows only
+101 mutants are killed except pa-01 and pa-03, which are Windows only
 and survive here as before. The 8 of `test_audio_pulse` are killed, and
 so are alsa-22 and pulse-12, whose code is next to the changed loops.
 

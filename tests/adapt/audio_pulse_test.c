@@ -25,7 +25,9 @@
  *      wait's 2 s end, as a caller preempted there would find it. A sink
  *      list's wait (pulse-17) and the connect's (pulse-18, stalled while
  *      the context sets its name, one reply from READY) still succeed.
- *      The connect tries until a clock read finds the context there.
+ *      The connect tries until a clock read finds the context there, up
+ *      to 300 times; when none does, that case says SKIP and passes.
+ *      Not in ctest or CI: run by hand.
  *
  * Exit 0 on pass, 1 on a failed check; 0 with "SKIP" when no PulseAudio
  * server answers, unless YAU_PULSE_TEST_REQUIRE=1 (the mutation list).
@@ -65,7 +67,7 @@ static long long pt_now(void) {
     return (long long)(yrt_now_ns() + g_skew);
 }
 
-#if YAU_VERSION_MINOR > 10 || (YAU_VERSION_MINOR == 10 && YAU_VERSION_PATCH >= 1)
+#if YAU_VERSION_MAJOR > 0 || YAU_VERSION_MINOR > 10 || (YAU_VERSION_MINOR == 10 && YAU_VERSION_PATCH >= 1)
 static void test_wait_stall(void) {
     yau__pac p;
     yau__pa_scan sc;
@@ -76,7 +78,10 @@ static void test_wait_stall(void) {
     CHECK(g_ctx_state != NULL);
 
     /* the sink list: the stall at the wait's second clock read, after its
-     * first look, while the request is out (pulse-17) */
+     * first look, while the request is out (pulse-17). The first run of
+     * the main loop writes the request; the reply comes back after that
+     * run ends (0 of 300 replies came within it here, 0 of 600 in a second
+     * measurement), so it comes in the stall, and hit == 1 holds */
     CHECK(yau__pac_open(&p));
     if (p.c) {
         memset(&sc, 0, sizeof sc);
@@ -97,10 +102,12 @@ static void test_wait_stall(void) {
     }
 
     /* the connect: stalled with the name sent, the reply in the stall
-     * (pulse-18). A connect often goes from AUTHORIZING to READY in one
-     * run of the main loop, with no clock read in SETTING_NAME (254 of 300
-     * connects, 0 of 40 in another minute), so it tries up to 100 times */
-    for (k = 0; k < 100; k++) {
+     * (pulse-18, pulse-19). A connect often goes from AUTHORIZING to READY
+     * in one run of the main loop, with no clock read in SETTING_NAME: 46
+     * of 300 connects had one in one minute, 66 and 128 of 200 in others.
+     * So it tries up to 300 times, and says SKIP, not FAIL, when no clock
+     * read found the context there (then the case checked nothing) */
+    for (k = 0; k < 300; k++) {
         g_stall_hits = 0;
         g_stall_pac = &p;
         ok = yau__pac_open(&p);
@@ -110,10 +117,15 @@ static void test_wait_stall(void) {
         if (hit || !ok) break;
         yau__pac_close(&p);
     }
-    CHECK(hit == 1);
-    CHECK(ok);
-    printf("wait stall: connect %s, try %d\n", ok ? "done" : "FAILED", k + 1);
-    if (ok) yau__pac_close(&p);
+    if (ok && !hit) {
+        printf("wait stall: SKIP the connect's stall: in %d connects no clock read found the context setting its "
+               "name\n", k);
+    } else {
+        CHECK(hit == 1);
+        CHECK(ok);
+        printf("wait stall: connect %s, try %d\n", ok ? "done" : "FAILED", k + 1);
+        if (ok) yau__pac_close(&p);
+    }
     if (lib) ma_dlclose(NULL, lib);
 }
 #endif
@@ -187,7 +199,7 @@ int main(void) {
     CHECK(t_last > t_now);
     CHECK(t_last < t_now + 1000000000LL);
     yau_close(&au);
-#if YAU_VERSION_MINOR > 10 || (YAU_VERSION_MINOR == 10 && YAU_VERSION_PATCH >= 1)
+#if YAU_VERSION_MAJOR > 0 || YAU_VERSION_MINOR > 10 || (YAU_VERSION_MINOR == 10 && YAU_VERSION_PATCH >= 1)
     test_wait_stall();
 #endif
     if (g_failures) return 1;

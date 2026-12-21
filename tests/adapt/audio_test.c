@@ -3302,12 +3302,13 @@ static void test_warm_end(void) {
 #include "audio_test_vnull.h"
 #endif
 
-#if YAU_VERSION_MINOR > 10 || (YAU_VERSION_MINOR == 10 && YAU_VERSION_PATCH >= 1)
+#if YAU_VERSION_MAJOR > 0 || YAU_VERSION_MINOR > 10 || (YAU_VERSION_MINOR == 10 && YAU_VERSION_PATCH >= 1)
 /* v0.10.1: each wait reads the clock before it looks. The stall comes at
  * the first clock read 1 ms into a wait (after its first sleep): the
  * device runs in it, and the clock ends 1 us past the wait's end, as for a
  * caller preempted there. Before, a wait looked and then read the clock,
- * so it gave up on what came in the stall (wst-01 to wst-05). */
+ * so it gave up on what came in the stall (wst-01 to wst-05).
+ * yau_lead_ns() is no wait, but had the same order (wst-06). */
 static int64_t g_stall_end;
 static void stall_sd(void) {   /* the scripted output runs 0.3 s */
     sd_run_s(&g_sd, 0.3);
@@ -3379,6 +3380,23 @@ static void test_wait_stall(void) {
         hit = stall_disarm();
         CHECK_I(hit, 1);
         CHECK_I(yau_arena_reset(&g_au), 0);   /* no hold left */
+        yau_close(&g_au);
+    }
+
+    {   /* yau_lead_ns(): a stall at its clock read, with 0.3 s of blocks,
+         * gives at least the lead a call after it gives, not one short by
+         * those blocks, which a sound planned from it would miss (wst-06) */
+        int64_t stalled, after;
+        sd_default(s);
+        CHECK(open_dev(s, NULL));
+        sd_run_s(s, 1.0);
+        CHECK(yau_update(&g_au) >= 0);
+        stall_arm(g_vt, 0, stall_sd);
+        stalled = yau_lead_ns(&g_au);
+        hit = stall_disarm();
+        after = yau_lead_ns(&g_au);
+        CHECK_I(hit, 1);
+        if (stalled < after) fail_i(__LINE__, "the lead after a stall is short", stalled, after);
         yau_close(&g_au);
     }
 
@@ -3495,7 +3513,7 @@ int main(int argc, char** argv) {
 #if YAU_VERSION_MINOR >= 6
     test_virtual_null();
 #endif
-#if YAU_VERSION_MINOR > 10 || (YAU_VERSION_MINOR == 10 && YAU_VERSION_PATCH >= 1)
+#if YAU_VERSION_MAJOR > 0 || YAU_VERSION_MINOR > 10 || (YAU_VERSION_MINOR == 10 && YAU_VERSION_PATCH >= 1)
     test_wait_stall();
 #endif
     test_params();

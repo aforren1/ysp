@@ -1210,7 +1210,10 @@
  *          stall; on Linux the sound server's connect and operation waits
  *          failed on a reply that came. Now the timeout comes from the
  *          clock read before the look, so a wait can end one look after
- *          its deadline. A look at the sound server runs its main loop
+ *          its deadline. yau_lead_ns() read the frames written, then the
+ *          clock: a stall made the lead short by the frames written in it,
+ *          and a sound planned from it came late. Now the clock first, so
+ *          a stall makes the lead long, the safe side. A look at the sound server runs its main loop
  *          until it has nothing more to do (one call ran one kind of
  *          event): a connect takes 2.1 ms, not 21.2 (docs/audio.md, "The
  *          clock before the look"). No API change.
@@ -1482,8 +1485,9 @@
  *   look"): the Linux desktop (i5-14500, PulseAudio 17.0, gcc 12.2).
  *   tests/adapt/audio_test.c stalls the caller inside each wait on the
  *   virtual clock (the scripted devices and the virtual null device);
- *   test_audio_pulse stalls the server waits on the real server. The
- *   four Linux device tests pass; wst-01 to wst-05 and pulse-17 to
+ *   test_audio_pulse stalls the server waits on the real server (by
+ *   hand: it is not in ctest). The
+ *   four Linux device tests pass; wst-01 to wst-06 and pulse-17 to
  *   pulse-19 killed; the core test's other 95 killed but the
  *   Windows-only pa-01 and pa-03; pulse-01 to pulse-04, pulse-16,
  *   alsa-22 and pulse-12 killed. ASan, UBSan and ThreadSanitizer clean
@@ -2735,7 +2739,8 @@ YAU_API int  yau_wait(yau_audio* au, yau_id id, int64_t timeout_ns, yau_onset* o
 /* The shortest lead a sound handed over now can still meet (LEAD); 0 before
  * the first callback. It is negative while the next callback is more than a
  * period late on the fit, and above two periods while a callback the fit
- * does not hold yet came before the fit's line (LEAD). */
+ * does not hold yet came before the fit's line (LEAD). A caller preempted
+ * inside the call gets a lead long by the stall, not short (v0.10.1). */
 YAU_API int64_t yau_lead_ns(const yau_audio* au);
 
 /* The fit (THE FIT): the stream frame on which time t_ns falls (the
@@ -7646,10 +7651,14 @@ YAU_API int64_t yau_time_of(const yau_audio* au, int64_t frame) {
 }
 
 YAU_API int64_t yau_lead_ns(const yau_audio* au) {
-    int64_t w;
+    int64_t w, now;
     if (!au || !au->open || au->fit_ft.k <= 0) return 0;
+    /* the clock before the frames written (v0.10.1): a caller stalled
+     * between the two got a lead short by the frames written in the stall,
+     * and a sound planned from it came late. This order errs long */
+    now = YAU__NOW();
     w = yau__ld64(&au->w_pub);
-    return yau__fit_time(&au->fit_ft, w + au->dcaps.period) - YAU__NOW();
+    return yau__fit_time(&au->fit_ft, w + au->dcaps.period) - now;
 }
 
 YAU_API bool yau_is_open(const yau_audio* au) { return au && au->open; }

@@ -844,9 +844,9 @@ name = "the lead is clamped at 0"
 test = "audio"
 why = "A late callback makes the lead negative, and a sound at now + lead still starts on its frame: the late-callback case reads -2 ms."
 find = '''    w = yau__ld64(&au->w_pub);
-    return yau__fit_time(&au->fit_ft, w + au->dcaps.period) - YAU__NOW();'''
+    return yau__fit_time(&au->fit_ft, w + au->dcaps.period) - now;'''
 replace = '''    w = yau__ld64(&au->w_pub);
-    w = yau__fit_time(&au->fit_ft, w + au->dcaps.period) - YAU__NOW();
+    w = yau__fit_time(&au->fit_ft, w + au->dcaps.period) - now;
     return w < 0 ? 0 : w;'''
 
 [[mutant]]
@@ -854,8 +854,8 @@ id = "le-02"
 name = "the lead has no period of margin"
 test = "audio"
 why = "The lead leaves one period for a callback that runs between the read and the handover: the late-callback case reads 10 ms just before an on-time callback."
-find = '''    return yau__fit_time(&au->fit_ft, w + au->dcaps.period) - YAU__NOW();'''
-replace = '''    return yau__fit_time(&au->fit_ft, w) - YAU__NOW();'''
+find = '''    return yau__fit_time(&au->fit_ft, w + au->dcaps.period) - now;'''
+replace = '''    return yau__fit_time(&au->fit_ft, w) - now;'''
 
 # v0.7.3: WAV paths are UTF-8 (docs/audio.md, "UTF-8 paths").
 
@@ -1633,8 +1633,11 @@ replace = '                     conf_dev == env_dev ? "ALSA_PCM_DEVICE, which th
 
 # v0.10.1: the waits read the clock before they look (docs/audio.md, "The
 # clock before the look"). test_wait_stall in the core test stalls the
-# caller at a clock read inside each wait; pulse-17 and pulse-18 need
-# test_audio_pulse with a running PulseAudio.
+# caller at a clock read inside each wait and inside yau_lead_ns();
+# pulse-17 to pulse-19 need test_audio_pulse with a running PulseAudio,
+# which is not in ctest or CI: they are run by hand. pulse-18 and pulse-19
+# survive when the test skips its connect stall (no clock read found the
+# context setting its name in 300 connects); the test says SKIP then.
 
 [[mutant]]
 id = "wst-01"
@@ -1710,10 +1713,22 @@ replace = '''        YAU__SLEEP_UNTIL(YAU__NOW() + 10000000);
     return true;'''
 
 [[mutant]]
+id = "wst-06"
+name = "yau_lead_ns() reads the clock after the frames written"
+test = "audio"
+why = "A caller stalled between the two reads got a lead short by the frames written in the stall; a sound planned from now plus that lead came late."
+find = '''    now = YAU__NOW();
+    w = yau__ld64(&au->w_pub);
+    return yau__fit_time(&au->fit_ft, w + au->dcaps.period) - now;'''
+replace = '''    w = yau__ld64(&au->w_pub);
+    now = YAU__NOW();
+    return yau__fit_time(&au->fit_ft, w + au->dcaps.period) - now;'''
+
+[[mutant]]
 id = "pulse-17"
 name = "the server waits read the clock after the look"
 test = "audio_pulse"
-why = "A caller stalled after a look gave up on a reply that came in the stall: no sink list, so AUTO could not suspend the server or find the default sink. The kill needs the reply after the wait's first run of the main loop; 0 of 300 replies came within it (i5-14500, load 1.8)."
+why = "A caller stalled after a look gave up on a reply that came in the stall: no sink list, so AUTO could not suspend the server or find the default sink. The kill needs the reply after the wait's first run of the main loop; 0 of 300 replies came within it (i5-14500, load 1.8), 0 of 600 in a second measurement."
 find = '''    for (;;) {
         int64_t t = YAU__NOW();
         int busy = 0;
