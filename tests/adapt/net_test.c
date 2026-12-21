@@ -198,9 +198,15 @@ static int fk_pred_match(const char* pred, const fk_outlet* o) {
 static int g_resolve_calls;
 static double g_resolve_timeout;
 static int64_t g_hide_until;   /* a resolve finds nothing before this host time */
+static volatile uint32_t g_gate;   /* test_wait_stall: a resolve on the real clock waits while set */
 static int32_t fk_resolve_bypred(void** buf, uint32_t n, const char* pred, int32_t minimum, double timeout) {
     int i, m = 0;
     (void)minimum;
+    if (g_real) {
+        /* bounded: a wait that never opens the gate fails its own check */
+        int64_t give_up = yrt_now_ns() + YRT_S(5);
+        while (ynet__ld(&g_gate) && yrt_now_ns() < give_up) (void)yrt_sleep_ns(1000000);
+    }
     fk_lock();
     g_resolve_calls++;
     g_resolve_timeout = timeout;
@@ -361,6 +367,9 @@ static int fk_wait(fk_inlet* in, double timeout, int32_t* ec) {
     }
 }
 
+/* What the last pull returned, for jump_now(): 1 nothing, 2 samples. */
+static int g_after_pull;
+
 static double fk_pull_str(void* p, char** buf, int32_t n, double timeout, int32_t* ec) {
     fk_inlet* in = (fk_inlet*)p;
     fk_outlet* o = &g_out[in->outlet];
@@ -400,6 +409,7 @@ static unsigned long fk_pull_chunk_f(void* p, float* data, double* ts, unsigned 
     fk_outlet* o = &g_out[in->outlet];
     unsigned long k = 0;
     *ec = 0;
+    if (!g_real) g_after_pull = 1;
     if (!fk_wait(in, timeout, ec)) return 0;
     fk_lock();
     while (k < nts && (k + 1) * (unsigned long)o->ch <= ndata && in->pos < o->n && o->avail[in->pos] <= host_now()) {
@@ -409,6 +419,7 @@ static unsigned long fk_pull_chunk_f(void* p, float* data, double* ts, unsigned 
         k++;
     }
     fk_unlock();
+    if (!g_real && k > 0) g_after_pull = 2;
     return k * (unsigned long)o->ch;
 }
 
@@ -1463,6 +1474,119 @@ static void test_desc(void) {
     CHECK_I(fk_infos_alive(), 0);
 }
 
+/* v0.4.1: the waits read the clock before they look.
+ *
+ * ynet_inlet_wait_running() on the reader thread, the real clock: a caller
+ * stalled between its look at the state and the clock read after it, while
+ * the reader opens the stream, gets RUNNING, not a TIMEOUT. The resolve
+ * waits at a gate, so the first look sees OPENING; desc.now's third read in
+ * the main thread (the first sets the wait's end, the second comes before
+ * the first look, the third after it) opens the gate and holds the caller
+ * until the reader reports RUNNING and the wait's end has passed (wst-01).
+ * The stall is disarmed before the close, which reads desc.now too. */
+#if defined(_WIN32)
+static DWORD g_main_tid;
+static int on_main(void) { return GetCurrentThreadId() == g_main_tid; }
+#else
+static pthread_t g_main_th;
+static int on_main(void) { return pthread_equal(pthread_self(), g_main_th); }
+#endif
+static int g_stall_reads = -1;   /* main-thread reads before the stall; -1 off */
+static int64_t g_stall_end;      /* past the wait's end: the stall lasts past it */
+static int64_t g_stall_wait;
+static ynet_inlet* g_stall_in;
+static int64_t stall_now(void* ctx) {
+    int64_t t = yrt_now_ns();
+    (void)ctx;
+    if (on_main() && g_stall_reads >= 0) {
+        int k = g_stall_reads--;
+        /* from the value the wait's end is made of, 1 us past that end */
+        if (k == 2) g_stall_end = t + g_stall_wait + YRT_US(1);
+        if (k == 0) {
+            int64_t give_up = yrt_now_ns() + YRT_S(5);
+            ynet__st(&g_gate, 0);
+            while ((ynet_inlet_state(g_stall_in) != YNET_RUNNING || yrt_now_ns() <= g_stall_end) &&
+                   yrt_now_ns() < give_up)
+                (void)yrt_sleep_ns(1000000);
+            t = yrt_now_ns();
+        }
+    }
+    return t;
+}
+
+/* The reader's own deadline on the virtual clock, in manual mode: the
+ * first desc.now read after an empty pull moves the clock g_jump_ns, as a
+ * reader stalled there would see it. */
+static int     g_jumps;
+static int64_t g_jump_ns;
+static int64_t jump_now(void* ctx) {
+    if (g_jumps > 0 && g_after_pull == 1) {
+        g_now += g_jump_ns;
+        g_jumps--;
+    }
+    g_after_pull = 0;
+    return now_fn(ctx);
+}
+
+static void test_wait_stall(void) {
+    static ynet_inlet in;
+    ynet_inlet_desc id;
+    ynet_stats st;
+    int rc, hit, idx;
+    int64_t h;
+#if defined(_WIN32)
+    g_main_tid = GetCurrentThreadId();
+#else
+    g_main_th = pthread_self();
+#endif
+    reset_fake();
+    g_real = 1;
+    (void)fk_remote_stream("Gated", "Markers", "g1", YNET_STRING, 1, 0.0);
+    ynet__st(&g_gate, 1);
+    memset(&id, 0, sizeof id);
+    id.lib = &g_lib; id.role = "gated"; id.key = "lsl:Gated"; id.device = 7; id.now = stall_now;
+    id.format = YNET_STRING;
+    CHECK(ynet_inlet_open(&in, &id));
+    g_stall_in = &in;
+    g_stall_wait = YRT_MS(200);
+    g_stall_reads = 2;
+    rc = ynet_inlet_wait_running(&in, g_stall_wait);
+    hit = g_stall_reads < 0;
+    g_stall_reads = -1;
+    ynet__st(&g_gate, 0);
+    CHECK(hit);
+    if (rc != YNET_RUNNING) fprintf(stderr, "net_test: wait stall: %s\n", ynet_inlet_error(&in));
+    CHECK_I(rc, YNET_RUNNING);
+    ynet_inlet_close(&in);
+    g_real = 0;
+
+    /* silence: a reader stalled 1.5 s after an empty pull while the sender
+     * sent is not SILENT (wst-02). The samples stop for 50 ms, so a 10 ms
+     * pull comes back empty */
+    reset_fake();
+    idx = fk_remote_stream("Pause", "Analog", "p1", YNET_FLOAT32, 1, 1000.0);
+    h = g_now;
+    fk_remote_samples(idx, h, 100, 1000.0, NULL, 0);
+    fk_remote_samples(idx, h + 150000000, 3000, 1000.0, NULL, 150);
+    memset(&id, 0, sizeof id);
+    id.lib = &g_lib; id.role = "pause"; id.key = "lsl:Pause"; id.device = 8; id.manual = true; id.now = jump_now;
+    g_jumps = 0;
+    CHECK(ynet_inlet_open(&in, &id));
+    poll_until(&in, h + 50000000);
+    CHECK_I(ynet_inlet_state(&in), YNET_RUNNING);
+    g_after_pull = 0;
+    g_jumps = 1; g_jump_ns = YRT_MS(1500);
+    poll_until(&in, h + 2000000000LL);
+    CHECK_I(g_jumps, 0);
+    g_jumps = 0;
+    ynet_inlet_stats(&in, &st);
+    CHECK_I(ynet_inlet_state(&in), YNET_RUNNING);
+    CHECK_I(st.opens, 1);
+    ynet_inlet_close(&in);
+    CHECK_I(fk_infos_alive(), 0);
+    printf("  waits read the clock first: a stalled wait and silence: ok\n");
+}
+
 /* ynet_inlet_open() returns while OPENING; the wait (v0.2.0). */
 static void test_wait(void) {
     static ynet_outlet o;
@@ -1900,6 +2024,7 @@ int main(void) {
     test_stream_ring();
     test_desc();
     test_wait();
+    test_wait_stall();
     test_text_records();
     test_forever();
     test_markers();
