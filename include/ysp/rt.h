@@ -559,9 +559,11 @@
  *   ran out first. It reads the clock before each look at done_seq and
  *   decides the timeout from that read, so a caller preempted after a look
  *   still gets the seq the pump passed meanwhile; the wait can end one look
- *   after its deadline. It holds the ring lock only to look and to park,
- *   never across a clock read (v0.12.1). Poll in a frame loop; wait in an
- *   interval you are willing to lengthen.
+ *   after its deadline, and on Windows and macOS also the time between that
+ *   clock read and the park (the lock's wait, sub-microsecond, against 1 ms
+ *   Windows park granularity). No clock read is under the ring lock
+ *   (v0.12.1). Poll in a frame loop; wait in an interval you are willing to
+ *   lengthen.
  *
  *   THE LOCK. yrt_pump_lock() / yrt_pump_unlock() guard a struct the
  *   callbacks write and the caller reads: the proposal, a posterior summary,
@@ -1127,13 +1129,15 @@
  *          0.10.0's rule), and not under the ring lock. It looked at
  *          done_seq, then read the clock, both under the ring lock: a
  *          caller preempted between the two returned YRT_ERR_TIMEOUT
- *          although its look came before the deadline, and for the whole
- *          stall it held the lock that the pump takes to publish done_seq,
- *          so a message that finished in the stall could not be published.
- *          Now the clock comes first, outside the lock, and the timeout is
- *          decided from that read; the wait can end one look after its
- *          deadline. On Windows and macOS the park length comes from the
- *          same read. yaep_async_wait() and yqst_async_wait() wait through
+ *          although its look came before the deadline. Now the clock comes
+ *          first and the timeout is decided from that read; the wait can
+ *          end one look after its deadline. The clock read also moved out
+ *          of the ring lock, which the pump takes to publish done_seq: it
+ *          was one more place where a stalled caller held the pump off. A
+ *          caller preempted anywhere under the lock still does; this
+ *          narrows the window, it does not close it. On Windows and macOS
+ *          the park length comes from the clock read before the lock, so a
+ *          timeout can end that lock's wait past the deadline. yaep_async_wait() and yqst_async_wait() wait through
  *          it. No API change.
  *   v0.12.0 - The device clock fit's BRACKET mode uses the bracket's start
  *          too: the true line lies under each bracket end and over each
@@ -6253,9 +6257,10 @@ int yrt_pump_wait(yrt_pump* p, uint32_t seq, int64_t timeout_ns) {
     /* The clock before the look, and outside the ring lock (v0.12.1). The
      * timeout is decided by a clock read taken BEFORE the look it goes with:
      * a caller stalled between a look and a clock read after it returned
-     * TIMEOUT for a seq the pump finished in the stall. And the read is not
-     * under the lock, because the pump publishes `done` under that lock: a
-     * caller stalled there held the pump off for the whole stall. */
+     * TIMEOUT for a seq the pump finished in the stall. The read stays out
+     * of the lock because the pump publishes `done` under it; that keeps
+     * the lock's hold short, though a preemption anywhere under it still
+     * holds the pump off. */
     now = YRT__PUMP_NOW();
     until = (tmo > UINT64_MAX - now) ? UINT64_MAX : now + tmo;
     for (;;) {

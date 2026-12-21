@@ -1085,13 +1085,16 @@ A caller that the OS preempted between the two reads had two problems:
   although its look came before the deadline.
 - For the whole stall it held the ring lock. The pump could not publish
   a message that finished in the stall, and a submit on another thread
-  waited too.
+  waited too. This is not special to the clock read: a caller preempted
+  at any instruction under the lock holds the pump off the same way.
+  The clock read was one more such place, and moving it out narrows the
+  window; it does not close it. The fix that matters is the order.
 
 | Question | Decision | Why |
 |---|---|---|
-| The rule | Read the clock, then look. The timeout comes from the clock read before the look | A stall after the look moves only the next clock read, and the next look sees the seq that the pump passed in the stall. The wait can end one look after its deadline |
+| The rule | Read the clock, then look. The timeout comes from the clock read before the look | A stall after the look moves only the next clock read, and the next look sees the seq that the pump passed in the stall. The wait can end one look after its deadline; on Windows and macOS also the time between the clock read and the park (see the park row) |
 | The lock | Taken after the clock read, for the look, the `exited` check and the park only; released before the next clock read | The look must be under the lock: the pump publishes and broadcasts under it, so a look outside it could miss the wake and park for a whole slice. A clock read needs no lock |
-| The park on Windows and macOS | Its length comes from the clock read before the lock | Those parks are relative, and they read the clock under the lock to get their length. Linux parks to an absolute time and reads no clock |
+| The park on Windows and macOS | Its length comes from the clock read before the lock | Those parks are relative, and they read the clock under the lock to get their length. Linux parks to an absolute time and reads no clock. The cost: the lock's wait and any stall between the clock read and the park add to the park, so a timeout can end that much past the deadline. The lock's wait is sub-microsecond (the pump holds the ring lock for a few instructions), against the 1 ms granularity of a Windows park |
 | Close and reopen | Unchanged | The wait stays registered across each unlock and relock, so a close still destroys nothing until it leaves; after a relock it sees `exited` |
 | The cost | One more lock and unlock per wake | A wake is a published message, a stop or a one-second slice |
 | Version | Patch (0.12.1) | No API or layout change. `yaep_async_wait()` and `yqst_async_wait()` call it and get the fix without a change of their own |
@@ -1117,7 +1120,13 @@ Mutants in `tests/mutate/rt.toml`:
 | `rws-02` | The clock after the look, outside the lock | Killed: TIMEOUT |
 | `rws-03` | The clock before the look, under the lock | Killed: TIMEOUT, and the pump did not publish in either stall |
 
-The park's length on Windows and macOS was not built or run here.
+No test kills a look at `done` outside the lock. Such a look can miss
+the pump's wake and park for up to a 1 s slice, but the result is the
+same; only the time differs, and a check on time would be flaky.
+
+The stall inside the clock read is artificial: it puts a preemption at
+the one instruction the test can reach. The park's length on Windows and
+macOS was not built or run here.
 
 ## Windows 11 power throttling
 

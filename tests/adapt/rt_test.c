@@ -800,6 +800,7 @@ static void test_wait_stall(void) {
     uint32_t quick = 0u, gated = 1u;
     int rc, hit, seq;
     int64_t t0, waited;
+    int fails0 = g_failures;
     memset(&p, 0, sizeof(p));
     memset(&d, 0, sizeof(d));
     d.msg_size = sizeof(uint32_t);
@@ -845,8 +846,9 @@ static void test_wait_stall(void) {
     CHECK_I(rc, YRT_OK, "a stalled wait far from its end");
     CHECK(g_stall_ran, "a waiter stalled at its clock read must not hold the pump off");
     yrt_pump_close(&p);
-    printf("  a wait stalled at its clock read: ok (%.0f ms for the second)\n",
-           (double)waited / 1e6);
+    if (g_failures == fails0)
+        printf("  a wait stalled at its clock read: ok (%.0f ms for the second)\n",
+               (double)waited / 1e6);
 }
 
 /* ------------------------------------------------------------- event ring */
