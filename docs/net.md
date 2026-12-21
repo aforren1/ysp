@@ -1,6 +1,6 @@
 # ysp/net.h
 
-Status: v0.4.1, 2026-12-21 (the waits read the clock before they look); v0.4.0, 2026-12-16 (match key escapes); v0.3.0, 2026-10-10 (v0.1.0, 2026-10-09, for the measurements). Lab Streaming Layer (LSL) outlets and inlets on
+Status: v0.4.2, 2026-12-21 (a wait that ends after FAILED gives the reader's reason); v0.4.1, 2026-12-21 (the waits read the clock before they look); v0.4.0, 2026-12-16 (match key escapes); v0.3.0, 2026-10-10 (v0.1.0, 2026-10-09, for the measurements). Lab Streaming Layer (LSL) outlets and inlets on
 the ysp_rt clock, with liblsl loaded at run time. This is step 4 of
 `docs/devices_spec.md` section 14.2 and the LSL part of `docs/rig_spec.md`
 4.7. The header's manual is the reference; this page has the decisions,
@@ -326,6 +326,21 @@ returned YNET_ERR_TIMEOUT for a stream that became RUNNING in the stall.
 | `ynet_resolve_all()` | Unchanged | One liblsl call with the wait; no loop of its own |
 | Version | Patch (0.4.1) | No API or layout change |
 
+### A FAILED inlet's reason (v0.4.2)
+
+ysp/device.h 0.9.2 has the same fix (docs/device.md, "A FAILED device's
+reason"). The reader wrote its message ("has format", "edge reads
+channel") under the lock, then published FAILED at the end of its step. A
+`ynet_inlet_wait_running()` that looked between the two saw OPENING; when
+its deadline had passed, it wrote its TIMEOUT message over the reason. The
+next wait saw FAILED and kept that message. From v0.2.0.
+
+| Question | Decision | Why |
+|---|---|---|
+| The reader | Writes its message and the published state (`snap.state`) in one hold of the lock, after the FAILED record; both wrong-stream paths | A wait sees the reason and FAILED together, or neither |
+| The wait's message | Goes by the published state, read under the lock when the message is written. A wait that ends after FAILED returns `YNET_ERR_STATE` and keeps the reason, also on its TIMEOUT path | A wait that looked before FAILED and wrote its message after it put TIMEOUT over the reason |
+| Version | Patch (0.4.2) | No API or layout change |
+
 ## The LabStreamer
 
 Read on 2026-10-09 from the vendor's manual,
@@ -481,6 +496,17 @@ quick loopback on WSL2 too. Timings ran under the measurement lock
 | `tests/loopback/net_loopback.c` without liblsl | Exit 77, a skip (Windows) |
 | `tests/compile/lsl_abi.cpp` | The 28 declarations equal `lsl_c.h`'s 1.17.7 (Windows and Linux headers), allowing only pointer as `void*` and enum as `int`; a `float` put in place of a `double` parameter fails the build |
 | `net_loopback --two --quick --seconds 3` (CI's run) | Passes on Windows (MSVC, liblsl 1.17.7) and WSL2 (liblsl 1.17.7 jammy); 29 to 30 s |
+
+### A FAILED inlet's reason (v0.4.2)
+
+Linux desktop (Debian 12, GCC 12.2, i5-14500), 2026-12-21 (load average
+1.5 to 3). The fake liblsl only.
+
+| Check | Result |
+|---|---|
+| `tests/adapt/net_test.c` (`test_fail_message()`) | 4637 checks pass (12 new), also under ASan with UBSan and under ThreadSanitizer (`setarch -R`); 6 runs in a row pass. A stream of the wrong format, the inlet thread on the real clock. The reader's first clock read after it drops the stream (the FAILED record) waits at a gate. A wait of 0 then gives TIMEOUT. A second wait looks (OPENING); its clock read after the look opens the gate, waits for FAILED, and returns the clock value of the look, so the wait ends on its TIMEOUT path: `YNET_ERR_STATE` with "has format". A third wait gives the same at once (under 500 ms of its 1 s). With the v0.4.1 header, 3 checks fail: "not running in time (state opening)" |
+| Compile checks | ctest `compile_net_c`, `compile_net_cxx` and `net_key_fuzz_seeds` pass |
+| Mutants (`tests/mutate/net.toml`) | `fmg-01` (the reader's old order on the format path) and `fmg-02` (the wait's message by the state of its look): 2 of 2 killed. `net-19` (a FAILED wait waits out its timeout) now ends with the reason either way; the new under-500 ms check kills it. All 45: as expected (`net-17` survives as before). The edge-channel path has the same change and no test of its own |
 
 ### The clock before the look (v0.4.1)
 

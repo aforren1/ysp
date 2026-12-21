@@ -1587,6 +1587,93 @@ static void test_wait_stall(void) {
     printf("  waits read the clock first: a stalled wait and silence: ok\n");
 }
 
+/* v0.4.2: a wait that ends after the reader made the inlet FAILED gives
+ * the reader's message. The reader wrote it, then published FAILED; a
+ * wait whose look came between the two wrote its TIMEOUT message over
+ * it, and the next wait found FAILED and kept that message.
+ *
+ * Thread mode, the real clock, a stream of the wrong format. The reader's
+ * first clock read after it dropped the stream (the FAILED state record)
+ * waits at a gate: there, the old order had written the message and not
+ * yet published FAILED (fmg-01). A wait(0) then sees OPENING and writes
+ * its TIMEOUT message. A second wait looks (OPENING) and, at its clock
+ * read after the look, opens the gate and holds until FAILED is
+ * published; it then returns the clock value of its look, so the wait
+ * ends on its TIMEOUT path after FAILED (fmg-02). */
+static volatile uint32_t g_fm;   /* 1 armed, 2 the reader waits, 3 go on */
+static ynet_inlet* g_fm_in;
+static int     g_fm_reads = -1;  /* the main thread's reads before its stall */
+static int64_t g_fm_look;
+static int64_t fm_now(void* ctx) {
+    int64_t t = yrt_now_ns(), give_up = t + YRT_S(5);
+    (void)ctx;
+    if (on_main()) {
+        if (g_fm_reads >= 0) {
+            int k = g_fm_reads--;
+            if (k == 1) g_fm_look = t;
+            if (k == 0) {
+                ynet__st(&g_fm, 3);
+                while (ynet_inlet_state(g_fm_in) != YNET_FAILED && yrt_now_ns() < give_up) (void)yrt_sleep_ns(1000000);
+                return g_fm_look;
+            }
+        }
+        return t;
+    }
+    /* the reader's own fields: the stream found and dropped, not yet FAILED */
+    if (!g_fm_in->info && g_fm_in->st.uid[0] && g_fm_in->state == YNET_OPENING && ynet__ld(&g_fm) == 1) {
+        ynet__st(&g_fm, 2);
+        while (ynet__ld(&g_fm) != 3 && yrt_now_ns() < give_up) (void)yrt_sleep_ns(1000000);
+    }
+    return t;
+}
+
+static void test_fail_message(void) {
+    static ynet_inlet in;
+    ynet_inlet_desc id;
+    int64_t give_up;
+    int rc, f0 = g_failures;
+#if defined(_WIN32)
+    g_main_tid = GetCurrentThreadId();
+#else
+    g_main_th = pthread_self();
+#endif
+    reset_fake();
+    g_real = 1;
+    (void)fk_remote_stream("Wrong", "Markers", "f1", YNET_STRING, 1, 0.0);
+    memset(&id, 0, sizeof id);
+    id.lib = &g_lib; id.role = "wrong"; id.key = "lsl:Wrong"; id.device = 9; id.now = fm_now;
+    id.format = YNET_INT32;
+    g_fm_in = &in;
+    ynet__st(&g_fm, 1);
+    CHECK(ynet_inlet_open(&in, &id));
+    give_up = yrt_now_ns() + YRT_S(5);
+    while (ynet__ld(&g_fm) != 2 && yrt_now_ns() < give_up) (void)yrt_sleep_ns(1000000);
+    CHECK_I(ynet__ld(&g_fm), 2);
+    CHECK_I(ynet_inlet_wait_running(&in, 0), YNET_ERR_TIMEOUT);
+    CHECK(strstr(ynet_inlet_error(&in), "not running in time") != NULL);
+    g_fm_reads = 2;
+    rc = ynet_inlet_wait_running(&in, YRT_S(5));
+    CHECK_I(g_fm_reads, -1);
+    g_fm_reads = -1;
+    ynet__st(&g_fm, 3);
+    if (!strstr(ynet_inlet_error(&in), "has format"))
+        fprintf(stderr, "net_test: fail message: %s\n", ynet_inlet_error(&in));
+    CHECK_I(rc, YNET_ERR_STATE);
+    CHECK(strstr(ynet_inlet_error(&in), "has format") != NULL);
+    /* at once: a wait that waited out its timeout now ends with the
+     * reader's reason too (net-19) */
+    give_up = yrt_now_ns();
+    CHECK_I(ynet_inlet_wait_running(&in, YRT_S(1)), YNET_ERR_STATE);
+    CHECK(yrt_now_ns() - give_up < YRT_MS(500));
+    CHECK(strstr(ynet_inlet_error(&in), "has format") != NULL);
+    CHECK_I(ynet_inlet_state(&in), YNET_FAILED);
+    ynet_inlet_close(&in);
+    ynet__st(&g_fm, 0);
+    g_real = 0;
+    CHECK_I(fk_infos_alive(), 0);
+    if (g_failures == f0) printf("  a wait across the reader's FAILED gives the reader's message: ok\n");
+}
+
 /* ynet_inlet_open() returns while OPENING; the wait (v0.2.0). */
 static void test_wait(void) {
     static ynet_outlet o;
@@ -2025,6 +2112,7 @@ int main(void) {
     test_desc();
     test_wait();
     test_wait_stall();
+    test_fail_message();
     test_text_records();
     test_forever();
     test_markers();
