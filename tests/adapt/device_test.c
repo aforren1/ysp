@@ -1608,6 +1608,112 @@ static void test_wait_stall(void) {
     printf("  waits read the clock first: a stalled wait, identify and silence: ok\n");
 }
 
+/* v0.9.2: a wait that ends after the reader made the device FAILED gives
+ * the reader's message. The reader wrote it, then published FAILED; a
+ * wait whose look came between the two wrote its TIMEOUT message over
+ * it, and the next wait found FAILED and kept that message (CI, the
+ * Python binding's 50 ms slices: "did not run in time (state opening)"
+ * for a wrong device).
+ *
+ * Thread mode, the real clock. A LINE board that does not identify; the
+ * reader's clock runs 100 ms ahead at each read while the port is open,
+ * so identify gives up at once. The reader's first clock read after its
+ * close (the FAILED state record) waits at a gate: there, the old order
+ * had written the message and not yet published FAILED (fmg-01). A
+ * wait(0) then sees OPENING and writes its TIMEOUT message. A second wait
+ * looks (OPENING) and, at its clock read after the look, opens the gate
+ * and holds until FAILED is published; it then returns the clock value of
+ * its look, so the wait ends on its TIMEOUT path after FAILED (fmg-02). */
+static volatile long g_fm;   /* 1 armed, 2 the reader waits, 3 go on */
+static long fm_get(void) {
+#if defined(_WIN32)
+    return InterlockedCompareExchange(&g_fm, 0, 0);
+#else
+    return __atomic_load_n(&g_fm, __ATOMIC_ACQUIRE);
+#endif
+}
+static void fm_set(long v) {
+#if defined(_WIN32)
+    InterlockedExchange(&g_fm, v);
+#else
+    __atomic_store_n(&g_fm, v, __ATOMIC_RELEASE);
+#endif
+}
+static int64_t g_fm_skew;          /* the reader thread's */
+static int     g_fm_reads = -1;    /* the main thread's reads before its stall */
+static int64_t g_fm_look;
+static int64_t fm_now(void* ctx) {
+    int64_t t = yrt_now_ns(), give_up = t + YRT_S(5);
+    (void)ctx;
+    if (on_main()) {
+        if (g_fm_reads >= 0) {
+            int k = g_fm_reads--;
+            if (k == 1) g_fm_look = t;
+            if (k == 0) {
+                fm_set(3);
+                while (ydev_state(&g_dev) != YDEV_FAILED && yrt_now_ns() < give_up) (void)yrt_sleep_ns(1000000);
+                return g_fm_look;
+            }
+        }
+        return t;
+    }
+    if (g_b.opens == 1 && !g_b.open && fm_get() == 1) {
+        fm_set(2);
+        while (fm_get() != 3 && yrt_now_ns() < give_up) (void)yrt_sleep_ns(1000000);
+    }
+    if (g_b.open) g_fm_skew += YRT_MS(100);
+    return t + g_fm_skew;
+}
+
+static void test_fail_message(void) {
+    int64_t give_up;
+    int rc, f0 = g_failures;
+#if defined(_WIN32)
+    g_main_tid = GetCurrentThreadId();
+#else
+    g_main_th = pthread_self();
+#endif
+    g_real = true;
+    ring_reset();
+    board_init(YBOX_LINE, 0.0, 125000.0, 50000.0);
+    g_b.t0 = yrt_now_ns() - 1000000000;
+    g_b.no_identity = true;
+    g_fm_skew = 0;
+    fm_set(1);
+    {
+        ydev_desc d = desc_for(YBOX_LINE);
+        d.manual = false;
+        d.now = fm_now;
+        d.no_elevate = true;
+        CHECK(ydev_open(&g_dev, &d));
+    }
+    give_up = yrt_now_ns() + YRT_S(5);
+    while (fm_get() != 2 && yrt_now_ns() < give_up) (void)yrt_sleep_ns(1000000);
+    CHECK_I(fm_get(), 2);
+    CHECK_I(ydev_wait_running(&g_dev, 0), YDEV_ERR_TIMEOUT);
+    CHECK(strstr(ydev_error(&g_dev), "did not run in time") != NULL);
+    g_fm_reads = 2;
+    rc = ydev_wait_running(&g_dev, YRT_S(5));
+    CHECK_I(g_fm_reads, -1);
+    g_fm_reads = -1;
+    fm_set(3);
+    if (!strstr(ydev_error(&g_dev), "did not answer"))
+        fprintf(stderr, "device_test: fail message: %s\n", ydev_error(&g_dev));
+    CHECK_I(rc, YDEV_ERR_STATE);
+    CHECK(strstr(ydev_error(&g_dev), "did not answer as a line device") != NULL);
+    /* at once: a wait that waited out its timeout now ends with the
+     * reader's reason too (dev-27) */
+    give_up = yrt_now_ns();
+    CHECK_I(ydev_wait_running(&g_dev, YRT_S(1)), YDEV_ERR_STATE);
+    CHECK(yrt_now_ns() - give_up < YRT_MS(500));
+    CHECK(strstr(ydev_error(&g_dev), "did not answer as a line device") != NULL);
+    CHECK_I(ydev_state(&g_dev), YDEV_FAILED);
+    ydev_close(&g_dev);
+    fm_set(0);
+    g_real = false;
+    if (g_failures == f0) printf("  a wait across the reader's FAILED gives the reader's message: ok\n");
+}
+
 static void test_wait_running(void) {
     char key[64];
     ring_reset();
@@ -3060,6 +3166,7 @@ int main(void) {
     test_wrong_device();
     test_wait_running();
     test_wait_stall();
+    test_fail_message();
     test_port_keys();
 #if !defined(_WIN32)
     test_which_port();
