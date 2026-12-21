@@ -1073,6 +1073,52 @@ that would stall the desktop during open. Not measured.
 `YRT_SRC_EYE` (13) is the source of `ysp/eye.h`'s records (docs/eye.md).
 The number follows `YRT_SRC_DEVICE` (12). Nothing else changed.
 
+## The pump wait's clock before the look (v0.12.1)
+
+ysp/eye.h 0.10.0 found a wait that looked at the result, then read the
+clock. ysp/device.h 0.9.1 and ysp/net.h 0.4.1 had the same order, and so
+did `yrt_pump_wait()`. It also did both reads under the ring lock, and
+the pump takes that lock to publish `done_seq` after `on_msg` returns.
+A caller that the OS preempted between the two reads had two problems:
+
+- It saw a clock past the deadline and returned `YRT_ERR_TIMEOUT`,
+  although its look came before the deadline.
+- For the whole stall it held the ring lock. The pump could not publish
+  a message that finished in the stall, and a submit on another thread
+  waited too.
+
+| Question | Decision | Why |
+|---|---|---|
+| The rule | Read the clock, then look. The timeout comes from the clock read before the look | A stall after the look moves only the next clock read, and the next look sees the seq that the pump passed in the stall. The wait can end one look after its deadline |
+| The lock | Taken after the clock read, for the look, the `exited` check and the park only; released before the next clock read | The look must be under the lock: the pump publishes and broadcasts under it, so a look outside it could miss the wake and park for a whole slice. A clock read needs no lock |
+| The park on Windows and macOS | Its length comes from the clock read before the lock | Those parks are relative, and they read the clock under the lock to get their length. Linux parks to an absolute time and reads no clock |
+| Close and reopen | Unchanged | The wait stays registered across each unlock and relock, so a close still destroys nothing until it leaves; after a relock it sees `exited` |
+| The cost | One more lock and unlock per wake | A wake is a published message, a stop or a one-second slice |
+| Version | Patch (0.12.1) | No API or layout change. `yaep_async_wait()` and `yqst_async_wait()` call it and get the fix without a change of their own |
+
+### Tests and mutants
+
+`tests/adapt/rt_test.c`, `test_wait_stall`, replaces the wait's clock
+through a test-only macro, `YRT__PUMP_NOW`. On the thread that arms it,
+the second clock read of a wait stalls. The second read comes after the
+first look in v0.12.0 and in v0.12.1. In the stall, the test opens the
+gate that the pump's `on_msg` waits at, and holds the caller until the
+pump has published that seq (1 s at most) and the wait's end has passed.
+
+- With a 50 ms timeout the wait must return 0, and the pump must publish
+  in the stall.
+- With a 5 s timeout the pump must publish in the stall.
+
+Mutants in `tests/mutate/rt.toml`:
+
+| Mutant | What it puts back | Result |
+|---|---|---|
+| `rws-01` | The clock after the look, under the lock (v0.12.0) | Killed: TIMEOUT, and the pump did not publish in either stall |
+| `rws-02` | The clock after the look, outside the lock | Killed: TIMEOUT |
+| `rws-03` | The clock before the look, under the lock | Killed: TIMEOUT, and the pump did not publish in either stall |
+
+The park's length on Windows and macOS was not built or run here.
+
 ## Windows 11 power throttling
 
 Windows 11 can throttle a process when all its windows are minimized,
@@ -1432,7 +1478,7 @@ full rig's load of about 100 records a frame.
 
 ## Bindings
 
-`ysp-rt` (Python, `import ysp.rt`, 0.12.0.4) and `ysp_rt` (MATLAB and
+`ysp-rt` (Python, `import ysp.rt`, 0.12.1.4) and `ysp_rt` (MATLAB and
 Octave, MEX 2.1.0) give a PsychoPy or Psychtoolbox experiment the clock of the ysp data
 and devices, and give analysis code the device clock fit. Times are seconds;
 `now_ns()`, `Corr.t_ns`, `Fit.map_ns()` and their MEX equivalents give the
@@ -1551,6 +1597,7 @@ Decisions:
 | MATLAB R2023a Update 6 (MSVC 2022), `test_mex_rt.m` | PASS (73 checks) |
 | Octave 10.1.0 (MinGW), `test_mex_rt.m` | PASS (73 checks) |
 | Linux desktop (i5-14500), CPython 3.12, gcc 12.2, `ysp-rt` 0.12.0.4 | 39 passed, 2 skipped (the agreement checks); stubtest clean |
+| Linux desktop (i5-14500), CPython 3.12, gcc 12.2, `ysp-rt` 0.12.1.4 | 39 passed, 2 skipped (the agreement checks); stubtest clean; `ysp-quest` and `ysp-aep` on it 88 passed, 2 skipped |
 | MATLAB R2024a, Linux desktop, MEX 2.1.0 | PASS (92 checks) |
 
 Not run: macOS; MATLAB and Octave on Linux (CI runs both); the

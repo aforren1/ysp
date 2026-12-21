@@ -722,3 +722,33 @@ replace = '''    pthread_join(s->thread, NULL);
     pthread_cond_destroy(&s->cv);
     pthread_mutex_destroy(&s->mtx);
     w->policy = YRT_POLICY_NONE;'''
+
+# v0.12.1, yrt_pump_wait() reads the clock before it looks, and not under
+# the ring lock (rt_test.c, test_wait_stall): each mutant puts back one half
+# or both of v0.12.0's order
+[[mutant]]
+id = "rws-01"
+name = "the pump wait's clock after the look, under the ring lock"
+test = "rt"
+why = "v0.12.0: a caller stalled between the look and the clock read returned TIMEOUT, and the pump could not publish in the stall."
+find = '''        else if (now >= until) rc = YRT_ERR_TIMEOUT;'''
+replace = '''        else if ((now = YRT__PUMP_NOW()) >= until) rc = YRT_ERR_TIMEOUT;'''
+
+[[mutant]]
+id = "rws-02"
+name = "the pump wait's clock after the look, outside the lock"
+test = "rt"
+why = "The pump publishes in the stall, but the timeout still comes from a clock read after the look: TIMEOUT for a seq finished before it."
+find = '''        else if (now >= until) rc = YRT_ERR_TIMEOUT;'''
+replace = '''        else if ((yrt__pump_unlock_ring(p), now = YRT__PUMP_NOW(), yrt__pump_lock_ring(p), now >= until)) rc = YRT_ERR_TIMEOUT;'''
+
+[[mutant]]
+id = "rws-03"
+name = "the pump wait's clock before the look, under the ring lock"
+test = "rt"
+why = "The order is right, but a caller stalled at the clock read holds the ring lock, and the pump cannot publish until it lets go."
+find = '''        yrt__pump_lock_ring(p);
+        if ((uint32_t)yrt__flag_load(&p->done) >= seq) rc = YRT_OK;'''
+replace = '''        yrt__pump_lock_ring(p);
+        now = YRT__PUMP_NOW();
+        if ((uint32_t)yrt__flag_load(&p->done) >= seq) rc = YRT_OK;'''
