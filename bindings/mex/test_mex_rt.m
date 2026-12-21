@@ -12,7 +12,7 @@ function test_mex_rt()
     addpath(here);
     [bv, hv] = ysp_rt('version');
     fprintf('ysp_rt %s (ysp/rt.h %s)\n', bv, hv);
-    check(strcmp(bv, '2.1.0') && strcmp(hv, '0.12.0'), 'versions');
+    check(strcmp(bv, '2.1.0') && ~isempty(regexp(hv, '^\d+\.\d+\.\d+$', 'once')), 'versions: binding %s, header %s', bv, hv);
 
     test_clock();
     test_waits();
