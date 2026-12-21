@@ -3624,7 +3624,7 @@ static void test_find_display(void) {
 #endif
 
 #if defined(YSCR__KNOWN_MAX)
-/* DISPLAY IDS (v0.23.1): one id per display, whatever SDL numbered it at
+/* DISPLAY IDS (v0.24.0): one id per display, whatever SDL numbered it at
  * this start of its video; an id given once names its display for as
  * long as a display has its name and bounds. */
 static yscr__dkey dk(uint32_t id, const char* name, int32_t x, int32_t y, int32_t w, int32_t h) {
@@ -3705,6 +3705,21 @@ static void test_display_ids(void) {
     CHECK_I(out[0], 10); CHECK_I(out[1], 11); CHECK_I(out[2], 12);
     CHECK_I(res(10, cur, 3, 0), 20);
     CHECK_I(res(12, cur, 3, 0), 22);
+    /* the place among the twins, not the place in the table: the second
+     * twin's entry earlier in the table (a slot freed and taken again) */
+    {
+        int a = -1, b = -1;
+        yscr__known_display t;
+        for (k = 0; k < YSCR__KNOWN_MAX; k++) {
+            if (yscr__known[k].k.id == 10) a = k;
+            if (yscr__known[k].k.id == 12) b = k;
+        }
+        CHECK(a >= 0 && b >= 0);
+        if (a >= 0 && b >= 0) { t = yscr__known[a]; yscr__known[a] = yscr__known[b]; yscr__known[b] = t; }
+        cur[0].id = 25; cur[1].id = 26; cur[2].id = 27;   /* a new start */
+        yscr__known_ids(cur, 3, out);
+        CHECK_I(out[0], 10); CHECK_I(out[1], 11); CHECK_I(out[2], 12);
+    }
     /* one twin left: the first's id takes it; the second's is refused,
      * since which twin is left is unknown */
     cur[1].id = 31; cur[0].id = 30;
@@ -3712,8 +3727,8 @@ static void test_display_ids(void) {
     CHECK_I(res(12, cur, 2, YSCR__DID_GONE), 12);
 
     /* a mode switch with the video up: SDL's id holds, the bounds change.
-     * The entry with that id follows the display; the earlier id still
-     * names it by name. */
+     * The display keeps its first id through it, by SDL's id of the
+     * moment, and the table gains no entry per mode. */
     memset(yscr__known, 0, sizeof yscr__known);
     cur[0] = dk(40, "MD-2402 24\"", 0, 0, 1920, 1080);
     yscr__known_ids(cur, 1, out);
@@ -3723,16 +3738,76 @@ static void test_display_ids(void) {
     CHECK_I(out[0], 40);
     cur[0].w = 1280; cur[0].h = 1024;                   /* the switch */
     yscr__known_ids(cur, 1, out);
-    CHECK_I(out[0], 41);
+    CHECK_I(out[0], 40);
     CHECK_I(res(40, cur, 1, 0), 41);
     cur[0].w = 1600; cur[0].h = 1200;                   /* again, same start */
     yscr__known_ids(cur, 1, out);
-    CHECK_I(out[0], 41);
+    CHECK_I(out[0], 40);
     for (k = 0, i = 0; i < YSCR__KNOWN_MAX; i++) k += yscr__known[i].k.id != 0;
-    CHECK_I(k, 2);                                      /* 40 and 41, not one per bounds */
+    CHECK_I(k, 1);                                      /* not one per bounds */
     cur[0].id = 42; cur[0].w = 1920; cur[0].h = 1080;   /* back, a new start */
     yscr__known_ids(cur, 1, out);
     CHECK_I(out[0], 40);
+
+    /* open() with a mode: the list, then open(id) starts SDL's video
+     * again (SDL's id 53), resolves the id, switches the mode, and asks
+     * the window's display's id (yscr_get_display()): the first id. With
+     * a twin of the same name elsewhere, the same. */
+    memset(yscr__known, 0, sizeof yscr__known);
+    cur[0] = dk(50, "MD-2402 24\"", 0, 0, 1920, 1080);
+    cur[1] = dk(51, "MD-2402 24\"", 1920, 0, 1920, 1080);
+    yscr__known_ids(cur, 2, out);
+    CHECK_I(out[0], 50); CHECK_I(out[1], 51);
+    cur[0].id = 53; cur[1].id = 54;                     /* open(50): a new start */
+    CHECK_I(res(50, cur, 2, 0), 53);
+    cur[0].w = 1280; cur[0].h = 1024;                   /* desc.mode */
+    yscr__known_ids(cur, 2, out);                       /* the window's display */
+    CHECK_I(out[0], 50); CHECK_I(out[1], 51);
+    cur[0].id = 60; cur[1].id = 61; cur[0].w = 1920; cur[0].h = 1080;   /* closed, listed */
+    yscr__known_ids(cur, 2, out);
+    CHECK_I(out[0], 50); CHECK_I(out[1], 51);
+    CHECK_I(res(50, cur, 2, 0), 60);
+
+    /* two displays swapped, and a new primary: the id goes with the
+     * name, not to the other display now at its bounds */
+    memset(yscr__known, 0, sizeof yscr__known);
+    cur[0] = dk(70, "MD-2402 24\"", 0, 0, 1920, 1080);
+    cur[1] = dk(71, "PHL 278B1 27\"", 1920, 0, 1920, 1080);
+    yscr__known_ids(cur, 2, out);
+    cur[0] = dk(72, "PHL 278B1 27\"", 0, 0, 1920, 1080);
+    cur[1] = dk(73, "MD-2402 24\"", 1920, 0, 1920, 1080);
+    CHECK_I(res(70, cur, 2, 0), 73);
+    CHECK_I(res(71, cur, 2, 0), 72);
+    cur[1] = dk(74, "MD-2402 24\"", -1920, 0, 1920, 1080);   /* PHL made primary, at 0,0 */
+    CHECK_I(res(70, cur, 2, 0), 74);
+    /* the name at two places, another display at the bounds: refused */
+    cur[2] = dk(75, "MD-2402 24\"", 3840, 0, 1920, 1080);
+    CHECK_I(res(70, cur, 3, YSCR__DID_GONE), 70);
+    /* no display with the name: the one at the bounds (a rename) */
+    cur[1] = dk(76, "DELL U2412M", -1920, 0, 1920, 1200);
+    CHECK_I(res(71, cur, 2, 0), 72);
+    cur[0] = dk(77, "MD-2402 24\" (renamed)", 0, 0, 1920, 1080);
+    CHECK_I(res(70, cur, 2, 0), 77);
+    /* in a list, the swap gives each display its own id: a new one for
+     * a name at new bounds, never the other one's */
+    cur[0] = dk(78, "PHL 278B1 27\"", 0, 0, 1920, 1080);
+    cur[1] = dk(79, "MD-2402 24\"", 1920, 0, 1920, 1080);
+    yscr__known_ids(cur, 2, out);
+    CHECK(out[0] != 70 && out[1] != 71 && out[0] != out[1]);
+
+    /* two displays the header treats as unnamed, one switched with the
+     * video up: two ids, each its own */
+    memset(yscr__known, 0, sizeof yscr__known);
+    cur[0] = dk(90, "", 0, 0, 1024, 768);
+    cur[1] = dk(91, "", 1024, 0, 1024, 768);
+    yscr__known_ids(cur, 2, out);
+    cur[1].w = 800; cur[1].h = 600;
+    yscr__known_ids(cur, 2, out);
+    CHECK_I(out[0], 90); CHECK_I(out[1], 91);
+    cur[0].w = 1024; cur[1].x = 0;                      /* the second now where the first was */
+    cur[0].x = 1024;
+    yscr__known_ids(cur, 2, out);
+    CHECK_I(out[0], 90); CHECK_I(out[1], 91);
 
     /* fixed memory: a display listed every time keeps its id while 100
      * others come and go; the oldest of those goes after 32 */

@@ -239,7 +239,7 @@ def test_display_lists_from_threads():
     # SDL's video runs on one thread at a time: the display lists take the
     # binding's lock (0.23.0.1). Before it, 4 threads x 5 calls gave 0
     # displays 15 times on Linux X11.
-    # A display keeps its id across lists (ysp/screen.h 0.23.1), so the
+    # A display keeps its id across lists (ysp/screen.h 0.24.0), so the
     # threads compare ids and take the first list's id for modes.
     want = yscr.displays()
     assert want
@@ -269,7 +269,7 @@ def test_display_lists_from_threads():
 
 
 def test_display_ids_hold():
-    # ysp/screen.h 0.23.1: an id from the first list opens its display 40
+    # ysp/screen.h 0.24.0: an id from the first list opens its display 40
     # lists later, and the window's display() has that id. Before, on the
     # 2-display Linux desktop, modes(id) raised after 8 more lists.
     first = yscr.displays()

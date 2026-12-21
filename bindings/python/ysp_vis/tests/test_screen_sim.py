@@ -554,7 +554,7 @@ def run_alone(code, timeout=60):
 
 
 def test_display_ids_hold_across_lists():
-    # ysp/screen.h 0.23.1: each displays() starts SDL's video, which numbers
+    # ysp/screen.h 0.24.0: each displays() starts SDL's video, which numbers
     # the displays anew; the header gives a display the id of its first
     # list. Before, an id from 16 lists back (8 on 2 displays) named
     # nothing. SDL's dummy video driver: one display, no window server.

@@ -180,13 +180,19 @@ manager put on another display says so in `describe()`. It is `None` on
 `Backend.SIM`, and also when SDL (or, on GLX_OML, the X lookup) does not
 say which display the window is on.
 
-A display keeps its `id` for the process (0.23.1): `displays()`,
-`find_display()` and `s.display()` give the same id each time, and
-`Screen(display=...)`, `modes()` and `mode_multiple()` take it as long
-as a display has its name and bounds. Before 0.23.1, each list gave new
-ids, and an id from 8 lists back (on 2 displays) raised `ArgumentError`.
-An id that names no display now raises with a message that says to list
-the displays again.
+A display keeps its `id` for the process (0.24.0): `displays()`,
+`find_display()` and `s.display()` give the same id each time, also
+after a mode switch, and `Screen(display=...)`, `modes()` and
+`mode_multiple()` take it. An old id names the display with its name
+and bounds, else the only one with its name, else (no display has its
+name) the only one at its bounds. A display gets a new id when its name
+or bounds changed between lists (a desktop rearranged), and after 32
+other displays; its old id still names it by the rule above. These ids
+are ysp's, not for SDL. An id that names no display now raises with a
+message that says to list the displays again. A display that SDL names
+by its id (no name from its driver) has the name `''`. Before 0.24.0,
+each list gave new ids, and an id from 8 lists back (on 2 displays)
+raised `ArgumentError`.
 
 `displays()`, `modes()`, `mode_multiple()` and `find_display()` take a
 lock, so threads can call them. A call during an open waits for the open

@@ -34,7 +34,7 @@ C11 or C++17, and its top comment is its manual.
 | [color](docs/color.md) | `ycol_` | Display calibration and color space conversions | 0.4.1 | tested |
 | [rdk](docs/rdk.md) | `yrdk_` | Random dot kinematograms, reproducible bit for bit | 0.3.1 | tested |
 | [outline](docs/outline.md) | `yol_` | Paths, font glyphs and SVG into curve sets | 0.5.0 | tested |
-| [screen](docs/screen.md) | `yscr_` | Stimulus window, flip at a time, flip records, a display by name and bounds; Linux X11, macOS and web backends | 0.23.1 | 3 machines |
+| [screen](docs/screen.md) | `yscr_` | Stimulus window, flip at a time, flip records, a display by name and bounds; Linux X11, macOS and web backends | 0.24.0 | 3 machines |
 | [audio](docs/audio.md) | `yau_` | Sound at a time and its capture on the rig clock, the device by its id; Linux ALSA exclusive, output and input; CoreAudio on macOS; Web Audio in a browser | 0.10.0 | 3 machines |
 | [gfx](docs/gfx.md) | `ygfx_` | GL ES 3.0 stimuli: shapes, gratings, gabors, text, color emoji, frame capture, PROPixx sub-frames | 0.23.1 | 2 machines |
 | [video](docs/video.md) | `yvid_` | Movies as stimuli, frame by predicted onset; Linux MP4 through FFmpeg, opt-in | 0.8.0 | 3 machines |

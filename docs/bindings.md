@@ -874,8 +874,8 @@ SDL numbers the displays anew at each start of its video. Up to
 ysp/screen.h 0.23.0, the header mapped an old id through the last 16
 displays that it listed: on the 2-display Linux desktop, `modes(id)` with
 an id from a `displays()` list raised `ArgumentError` after 8 more lists.
-From 0.23.1 (ysp-vis 0.23.1), a display keeps the id of its first list
-for the process ([Display ids that hold](screen.md#display-ids-that-hold-v0231)):
+From 0.24.0 (ysp-vis 0.24.0), a display keeps the id of its first list
+for the process ([Display ids that hold](screen.md#display-ids-that-hold-v0240)):
 40 lists give the same ids, and `Screen(display=id)` opens the first
 list's display (`test_window.py`, `test_display_ids_hold`).
 

@@ -1,9 +1,9 @@
 /* screen_displays_test.c - ysp/screen.h's display ids (DISPLAY IDS,
- * v0.23.1) on SDL: self-checking, no display needed.
+ * v0.24.0) on SDL: self-checking, no display needed.
  *
  * SDL numbers the displays anew at each start of its video, and
  * yscr_displays() without a screen starts and stops it for the call.
- * Before v0.23.1 each list gave new ids and the header kept the last 16:
+ * Before v0.24.0 each list gave new ids and the header kept the last 16:
  * an id from a list 16 lists back (8 on two displays) named nothing, and
  * open() failed with SDL's "Invalid display". This test lists 40 times,
  * then uses the first list's id with yscr_modes() and open(), compares it
@@ -20,6 +20,9 @@
  * gcc -std=c11 -Iinclude -I<SDL3>/include tests/adapt/screen_displays_test.c
  * -L<SDL3>/lib -lSDL3 -lm -lpthread -ldl
  */
+#if defined(_MSC_VER) && !defined(_CRT_SECURE_NO_WARNINGS)
+#define _CRT_SECURE_NO_WARNINGS   /* getenv */
+#endif
 #define YSP_SCREEN_IMPLEMENTATION
 #include "ysp/screen.h"
 
@@ -35,6 +38,16 @@ static void check(const char* what, int ok) {
 
 static uint64_t g_ctx[YSCR__BACKEND_WORDS];
 static yscr_presenter g_pr;
+static int g_pr_display_current;   /* yscr_presenter_open.display is SDL's now */
+
+static int pr_open(void* ctx, const yscr_presenter_open* in, yscr_caps* caps, char* err, size_t err_cap) {
+    int i, n = 0;
+    SDL_DisplayID* ids = SDL_GetDisplays(&n);
+    g_pr_display_current = 0;
+    for (i = 0; ids && i < n; i++) if (ids[i] == (SDL_DisplayID)in->display) g_pr_display_current = 1;
+    SDL_free(ids);
+    return yscr__sim_presenter.open(ctx, in, caps, err, err_cap);
+}
 
 static bool open_on(yscr_screen* s, uint32_t display) {
     yscr_desc d;
@@ -72,11 +85,13 @@ int main(void) {
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER, drv && drv[0] ? drv : "dummy");
     g_pr = yscr__sim_presenter;
     g_pr.needs_window = true;
+    g_pr.open = pr_open;
     printf("screen_displays_test: ysp/screen.h %s, SDL video driver %s\n", yscr_version(), drv && drv[0] ? drv : "dummy");
 
     n0 = yscr_displays(first, 8);
     if (n0 < 1) { printf("  FAIL no display listed (%d): %s\n", n0, SDL_GetError()); return 1; }
     if (n0 > 8) n0 = 8;
+    if (!(drv && drv[0])) check("the dummy display, which SDL names by its id, has the name \"\"", first[0].name[0] == 0);
     for (i = 0; i < n0; i++)
         printf("  list 1: id %u '%s' at %d,%d %dx%d%s\n", (unsigned)first[i].id, first[i].name, (int)first[i].x,
                (int)first[i].y, (int)first[i].w, (int)first[i].h, first[i].primary ? " (primary)" : "");
@@ -113,6 +128,7 @@ int main(void) {
         yscr_get_display(&s, &got);
         printf("  open: yscr_get_display() id %u '%s'\n", (unsigned)got.id, got.name);
         check("yscr_get_display() gives the listed id", got.id == first[0].id);
+        check("yscr_presenter_open.display is SDL's id now", g_pr_display_current);
         n = yscr_displays(open_list, 8);
         if (n > 8) n = 8;
         check("a list while the screen is open gives the same ids", same_list(first, n0, open_list, n));
@@ -131,6 +147,38 @@ int main(void) {
         yscr_close(&s);
     }
 
+#if defined(YSCR__KNOWN_MAX)
+    /* a mode switch at open, as the table sees it: the display's bounds now
+     * differ from its entry's. open() finds it by name, and the window's
+     * display keeps the first id (by SDL's id of the moment), not a new
+     * entry's. Then the bounds go back, as at the close. */
+    {
+        int e;
+        for (e = 0; e < YSCR__KNOWN_MAX && yscr__known[e].k.id != first[0].id; e++) { }
+        if (e == YSCR__KNOWN_MAX) {
+            check("the first display's entry", 0);
+        } else {
+            yscr__known[e].k.w += 7;
+            if (!open_on(&s, first[0].id)) {
+                printf("  open(%u): %s\n", (unsigned)first[0].id, yscr_error(&s));
+                check("open() on the id at other bounds", 0);
+            } else {
+                yscr_display_info on;
+                yscr_get_display(&s, &on);
+                printf("  open at other bounds: yscr_get_display() id %u\n", (unsigned)on.id);
+                check("open() at other bounds: yscr_get_display() gives the first id", on.id == first[0].id);
+                n = yscr_displays(open_list, 8);
+                if (n > 8) n = 8;
+                check("... and so does a list while it is open", n > 0 && open_list[0].id == first[0].id);
+                yscr_close(&s);
+            }
+            yscr__known[e].k.w -= 7;
+            n = yscr_displays(now, 8);
+            if (n > 8) n = 8;
+            check("after the close, the lists give the first ids", same_list(first, n0, now, n));
+        }
+    }
+#endif
     /* an id that names no display: refused with what to do, not SDL's
      * "Invalid display" */
     check("yscr_modes() on an id never given: YSCR_ERR_ARG", yscr_modes(bogus, modes, 256) == YSCR_ERR_ARG);
@@ -143,7 +191,7 @@ int main(void) {
               strstr(yscr_error(&s), "is no display now") != NULL &&
               strstr(yscr_error(&s), "list the displays again") != NULL);
     }
-#if defined(YSCR__KNOWN_MAX)   /* before v0.23.1 the entries were another table */
+#if defined(YSCR__KNOWN_MAX)   /* before v0.24.0 the entries were another table */
     /* a display that went: its entry moved where no display is */
     {
         int e;

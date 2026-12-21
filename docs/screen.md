@@ -3748,8 +3748,8 @@ by a list, which is what the list is for. So the header matches:
   so a current id is used as it is, and a stale one cannot name another
   display by accident.
 - `yscr_displays()` keeps the name and bounds of each id it gives out
-  (the last 16). v0.23.1 replaced the 16 ids with one entry per display
-  ([Display ids that hold](#display-ids-that-hold-v0231)).
+  (the last 16). v0.24.0 replaced the 16 ids with one entry per display
+  ([Display ids that hold](#display-ids-that-hold-v0240)).
 - `open()`, `yscr_modes()` and `yscr_mode_multiple()` map an id that is
   no longer current to the current display with the same name and
   bounds, else to the only one with the same bounds, else to the only one
@@ -5684,7 +5684,7 @@ connection to `NULL` ($DISPLAY) reaches the same X server, and the
 window's geometry reads the same from any screen's connection, so a
 mutant that passes `NULL` would survive (not run, not in the list).
 
-## Display ids that hold (v0.23.1)
+## Display ids that hold (v0.24.0)
 
 SDL numbers the displays anew at each start of its video, and
 `yscr_displays()` without a screen starts and stops the video for the
@@ -5712,18 +5712,24 @@ refusal with SDL's message, which does not say what to do.
 
 The header gives each display one id for the process: the id that SDL
 gave it at the first list that had it. It remembers displays, not ids or
-lists.
+lists. The ids are the header's: once SDL's video has started again, SDL
+refuses most of them. Give them to `open()`, `yscr_modes()` and
+`yscr_mode_multiple()`, not to SDL. This changes what the ids that the
+header gives mean, so the bump is minor (0.24.0).
 
 | Choice | Why |
 |---|---|
-| One entry per display: its name, its desktop bounds, its place among displays with the same name and bounds in SDL's list, and the id given | A list of the same displays finds every entry and adds none, so the memory does not grow per call. An id given once stays given for as long as a display has that name and bounds |
+| One entry per display: its name, its bounds when first listed, its place among displays with the same name and bounds in SDL's list, the id given, and SDL's id of the display when last matched | A list of the same displays finds every entry and adds none, so the memory does not grow per call |
 | `yscr_displays()`, `yscr_find_display()` and `yscr_get_display()` give that id, also while a screen is open | The three give the same id for a display, so they compare. Before, a list made while a screen was open gave the current ids, and a list made before the open did not |
-| `open()`, `yscr_modes()` and `yscr_mode_multiple()` take a current id as it is; an id given before names the current display with its name and bounds, else the only one with its bounds, else the only one with its name | The v0.10.4 rule, unchanged. SDL never gives an id out twice in a process (`SDL_GetNextObjectID()`, one counter for windows and displays), so an id given once cannot be a current id of another display |
-| Two displays with one name and one set of bounds (one model on two X screens, both at 0,0) are told apart by their order in SDL's list | Their name and bounds are the same. With one of the two gone, the second's id is refused: which one is left is unknown |
-| SDL's id holds while its video runs, so an entry with the current id is that display. A mode switch with the video up changes the entry's bounds, not the number of entries | A fullscreen mode switch changes the bounds. One entry per mode would fill the table |
-| A display with no name from its driver is matched by its bounds | SDL then names it by its id (`SDL_AddVideoDisplay()`), a name that changes at each start: the dummy driver's display got a new entry at each list |
+| A list matches each display first by SDL's id of the moment, then by name, bounds and place | SDL's id names one display for as long as its video runs. `open(id)` with `desc.mode` starts the video again (a new SDL id), finds the display by the rule below, notes its SDL id, and switches the mode, which changes the bounds (SDL's X11 and Windows bounds follow the mode). The window's display then has the id it was opened by, not a new one, and a list after the close finds the entry by its name and bounds again. The first build matched only an entry whose given id was SDL's current id, which holds only within the start of the video where it was first listed (review of d3a99882) |
+| `open()`, `yscr_modes()` and `yscr_mode_multiple()` take a current SDL id as it is. An id given before names the current display with its name and bounds; else the only one with its name; else, when no display has its name, the only one at its bounds | SDL never gives an id out twice in a process (`SDL_GetNextObjectID()`, one counter for windows and displays), so an id given once cannot be a current id of another display. The v0.10.4 rule tried the bounds before the name: with two displays swapped, or a new primary at 0,0 (Windows moves the primary there), the other display took the id with no error, and a fullscreen run went to the wrong monitor (review of d3a99882). Now a display at the bounds with another name is not taken while one with the name is elsewhere |
+| Two displays with one name and one set of bounds (one model on two X screens, both at 0,0) are told apart only by their order in SDL's list | Their name and bounds are the same. With one of the two left, it gets the first one's id in a list, and the second one's id is refused: which one is left is unknown |
+| A display at new bounds or with a new name, first listed so in a new start of SDL's video (a desktop rearranged), gets a new id; its old id still names it by the rule above | Its entry's name and bounds no longer match, and its SDL id is new |
+| A display with no name from its driver has the name `""` and is matched by its bounds | SDL then names it by its id (`SDL_AddVideoDisplay()`), a name that changes at each start: the dummy driver's display got a new entry at each list, and its name changed at each list |
 | 32 entries; a full table takes the entry listed longest ago, never one in the list being made | A list refreshes every display it has, so a display that is connected keeps its entry. Only a display that has not been listed while 32 other names and bounds came loses its entry. More than 64 displays at once: those past 64 get SDL's id, current until the video stops |
 | An id that names no display now: `open()` fails with a message that says to list the displays again; `yscr_modes()` gives `YSCR_ERR_ARG` | No display is picked in its place. An id that is not current and not in the table (never given, or given before 32 other displays) gets the second message |
+| `yscr_presenter_open.display` is SDL's id now of the window's display, for a presenter that needs a window; else `desc.display` as given | A presenter may call SDL with it, and SDL refuses the header's ids |
+| The table has no lock: `yscr_displays()`, `yscr_find_display()`, `yscr_modes()`, `yscr_mode_multiple()` and `open()` run on one thread at a time | SDL's video asks the same. With the window thread (Windows), the header runs them on that thread; on Linux and macOS it is the caller's contract (ysp-vis takes a lock around them) |
 
 The messages:
 
@@ -5738,19 +5744,21 @@ Other designs considered:
   displays, windows and other objects, so the ids of two displays
   interleave, and a range does not tell them apart.
 - The set of ids given per display. It grows with each list.
-- Ids of the header's own (1, 2, 3 for the displays as first seen). An
-  id would then not be an SDL id, and a program that has an SDL id from
-  SDL itself (the GLX test does) could not pass it. The ids given are
-  SDL's, so a current SDL id still works.
+- Ids of the header's own (1, 2, 3 for the displays as first seen). A
+  program that has an SDL id from SDL itself (the GLX test does) could
+  not pass it. The ids given are SDL's first ids, so a current SDL id
+  still works.
+- The desktop mode's size as the key instead of the bounds. It does not
+  change with a mode switch, but it is in pixels where the bounds are
+  not (macOS, Windows scaling), and `yscr_find_display()` takes bounds.
 
-The table is 2,944 bytes of static memory (32 entries of 92 bytes; the
+The table is 3,072 bytes of static memory (32 entries of 96 bytes; the
 v0.23.0 ring was 16 of 84, 1,344 bytes); `yscr_screen` stays 26,736
 bytes (x86-64, GCC 12.2). A call that takes an id builds the current
 list on the stack, 64 entries of 84 bytes (5,376 bytes), with one
 `SDL_GetDisplayName()` and `SDL_GetDisplayBounds()` per display. These
 calls are setup calls (`yscr_displays()` itself takes about 0.1 s to
-start SDL's video); none is on a frame's path. SDL's video calls run on
-one thread (WINDOW THREAD), so the table has no lock.
+start SDL's video); none is on a frame's path.
 
 ### Tests
 
@@ -5759,33 +5767,48 @@ makes (no SDL): 200 lists of 2 displays give the first list's ids, and
 the first list's ids name SDL's current ones; SDL's order swapped; a
 renamed display found by its bounds, a display at new bounds by its
 name, and both changed or two candidates refused with the message;
-twins on two X screens keep their ids across starts, and with one left
-the second twin's id is refused; a mode switch with the video up keeps
-2 entries over 3 modes; a display listed each time keeps its id while
-100 others come and go, and the oldest of those is dropped after 32; 40
-displays at once, 3 lists: the first 32 keep their ids, the others get
-SDL's.
+twins on two X screens keep their ids across starts, also with their
+entries in the other order in the table, and with one left the second
+twin's id is refused; a mode switch with the video up keeps the first id
+and 1 entry over 3 modes; `open(id)` with a mode (a new start, the
+resolve, the switch, the window's display) gives the first id, with a
+same-name display elsewhere too, and after the close; two displays
+swapped and a new primary at 0,0: each old id goes with its name; the
+name at two places with another display at the bounds: refused; two
+unnamed displays, one switched and moved: two ids, each its own; a
+display listed each time keeps its id while 100 others come and go, and
+the oldest of those is dropped after 32; 40 displays at once, 3 lists:
+the first 32 keep their ids, the others get SDL's.
 
-`tests/adapt/screen_displays_test.c` (`test_screen_displays`, ctest
-where SDL3 is found): SDL's dummy video driver, or the driver that
-`YSCR_DISPLAYS_TEST_DRIVER` names. 41 lists give the same ids, and
-`yscr_modes()` takes the first list's id after each list; a screen
+`tests/adapt/screen_displays_test.c` (`test_screen_displays`): SDL's
+dummy video driver, or the driver that `YSCR_DISPLAYS_TEST_DRIVER`
+names. The dummy display has the name `""`; 41 lists give the same ids,
+and `yscr_modes()` takes the first list's id after each list; a screen
 (BACKEND_CUSTOM: the SIM presenter with a window) opens on it; the
-window's `yscr_get_display()` and a list made while it is open give the
-same id; after the close, a second open takes `yscr_get_display()`'s
-id; an id never given and an entry moved to where no display is are
-refused with the messages above. On the Linux desktop, 2026-12-21: all
-checks passed with the dummy driver and with x11 (2 displays); before
+presenter gets SDL's current id; the window's `yscr_get_display()` and a
+list made while it is open give the same id; after the close, a second
+open takes `yscr_get_display()`'s id; with the entry's bounds changed
+(a mode switch as the table sees it), `open()` finds the display by name
+and the window's display and a list give the first id; an id never
+given and an entry moved to where no display is are refused with the
+messages above. On the Linux desktop, 2026-12-21: all checks passed with
+the dummy driver, with x11 (2 displays) and with no `DISPLAY`; before
 the fix, 6 checks failed with the dummy driver and 7 with x11 (table
-above).
+above). CMake builds it wherever it finds SDL3, and registers the ctest
+on Linux only: an open on the dummy driver was not run on Windows or
+macOS. CI's screen job builds it.
 
-Mutants `dk-01` to `dk-10` and `ds-01`, moved from the Windows window
-test to `test_screen_displays` and to the new resolver: 11 of 11 killed.
-`dk-01` and `dk-02` bring back a new id at each list (the eviction).
+Mutants `dk-01` to `dk-16` and `ds-01`, moved from the Windows window
+test to `test_screen_displays` and to the new resolver: 17 of 17
+killed. `dk-01` and `dk-02` bring back a new id at each list (the
+eviction); `dk-05`, `dk-11` and `dk-12` the new id after a mode switch;
+`dk-13` and `dk-14` the bounds before the name.
 
-Not tested: displays plugged in or out between lists on a real machine;
-twins on a real desktop (the desktop here has two models); Windows and
-macOS.
+Not tested: a real mode switch at open on a list made before it (the
+desktop's test that switches modes, `test_screen_glx`, opens on SDL's
+current ids); displays plugged in or out between lists on a real
+machine; twins on a real desktop (the desktop here has two models);
+Windows and macOS.
 
 ## Not measured
 

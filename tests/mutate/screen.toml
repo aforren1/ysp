@@ -9,7 +9,7 @@
 # v0.3.5's 5 (raw mice; the 2 on its queue went with the queue),
 # v0.4.0's 6 (the input bridge), v0.4.1's 15 (the key filter, kd-) and
 # v0.4.2's 3 (kd-16 to kd-18, the key-up fix) and 13 (the sync guard,
-# sg-), v0.4.3's 9 (eg-, held frames), v0.4.4's 20 (dp-, the depth policy, the guessed grid, early flips), v0.5.0's 20 (st-, settling at open), v0.5.1's 7 (fg-, the foreground and the slot held after settling), v0.5.2's 7 (ch-, the context hook; ch-06 runs the gfx test), v0.6.0's 2 (cv-, the messages), v0.10.0's 19 (wt-, the window thread; wt-20 on run tests/adapt/screen_window_test.c on real windows), v0.10.1's 4 (gp-, the grid after a gap), v0.10.2's 1 (fg-08, the next screen's raise, on real windows), v0.10.3's 1 (bf-01, GL between frames on COMPOSITION), v0.10.4's 5 (lk-01, lk-02, the handles; bf-02, bf-03, no free buffer; ds-01, display ids), v0.11.0's 10 (mt-, the METAL backend; mt-08 to mt-10 on run tests/adapt/screen_metal_test.c on a Mac), v0.22.0's 20 (bg-, the input bridge's gate), v0.23.1's 10 (dk-01 to dk-10, display ids; ds-01 moved to the displays test). The 29 earlier mutants (docs/screen.md,
+# sg-), v0.4.3's 9 (eg-, held frames), v0.4.4's 20 (dp-, the depth policy, the guessed grid, early flips), v0.5.0's 20 (st-, settling at open), v0.5.1's 7 (fg-, the foreground and the slot held after settling), v0.5.2's 7 (ch-, the context hook; ch-06 runs the gfx test), v0.6.0's 2 (cv-, the messages), v0.10.0's 19 (wt-, the window thread; wt-20 on run tests/adapt/screen_window_test.c on real windows), v0.10.1's 4 (gp-, the grid after a gap), v0.10.2's 1 (fg-08, the next screen's raise, on real windows), v0.10.3's 1 (bf-01, GL between frames on COMPOSITION), v0.10.4's 5 (lk-01, lk-02, the handles; bf-02, bf-03, no free buffer; ds-01, display ids), v0.11.0's 10 (mt-, the METAL backend; mt-08 to mt-10 on run tests/adapt/screen_metal_test.c on a Mac), v0.22.0's 20 (bg-, the input bridge's gate), v0.24.0's 16 (dk-01 to dk-16, display ids; ds-01 moved to the displays test). The 29 earlier mutants (docs/screen.md,
 # "Mutations") were run from scripts that were not kept.
 header = "ysp/screen.h"
 
@@ -1738,33 +1738,33 @@ env = { YSCR_WINDOW_TEST_ONLY = "nofree" }
 id = "ds-01"
 name = "a listed id not mapped after SDL's video restarts"
 test = "displays"
-why = "v0.10.4: SDL numbers the displays anew at each start of its video, so an id from yscr_displays() without a screen named no display at the next call or open. v0.23.1 moved it here from the window test (Windows only) and onto the resolver."
-find = '''    if (by_full) return by_full;'''
-replace = '''    if (0) return by_full;'''
+why = "v0.10.4: SDL numbers the displays anew at each start of its video, so an id from yscr_displays() without a screen named no display at the next call or open. v0.24.0 moved it here from the window test (Windows only) and onto the resolver."
+find = '''    if (by_full) out = by_full;'''
+replace = '''    if (0) out = by_full;'''
 
 [[mutant]]
 id = "dk-01"
 name = "each list gives new ids again"
 test = "displays"
-why = "v0.23.1: before, each list gave new ids and the header kept the last 16, so an id from 8 lists back (2 displays) named nothing. A list must give a display its first id."
-find = '''            if (e->k.id && e->nth == nth[i] && yscr__dkey_same(&e->k, &cur[i])) {'''
+why = "v0.24.0: before, each list gave new ids and the header kept the last 16, so an id from 8 lists back (2 displays) named nothing. A list must give a display its first id."
+find = '''            if (e->k.id && e->seen != call && e->nth == nth[i] && yscr__dkey_same(&e->k, &cur[i])) {'''
 replace = '''            if (0) {'''
 
 [[mutant]]
 id = "dk-02"
 name = "each list gives new ids again (core)"
 test = "screen"
-why = "v0.23.1: the core test's 200 lists of 2 displays must give the first list's ids, without SDL."
-find = '''            if (e->k.id && e->nth == nth[i] && yscr__dkey_same(&e->k, &cur[i])) {'''
+why = "v0.24.0: the core test's 200 lists of 2 displays must give the first list's ids, without SDL."
+find = '''            if (e->k.id && e->seen != call && e->nth == nth[i] && yscr__dkey_same(&e->k, &cur[i])) {'''
 replace = '''            if (0) {'''
 
 [[mutant]]
 id = "dk-03"
-name = "twins share one id"
+name = "twins matched by their place in the table"
 test = "screen"
-why = "Two monitors of one model at one set of bounds on two X screens have one name and bounds; only their order in SDL's list tells them apart, so each needs its own entry."
-find = '''            if (e->k.id && e->nth == nth[i] && yscr__dkey_same(&e->k, &cur[i])) {'''
-replace = '''            if (e->k.id && yscr__dkey_same(&e->k, &cur[i])) {'''
+why = "Two monitors of one model at one set of bounds on two X screens have one name and bounds; only their order in SDL's list tells them apart, not the order of their entries in the table."
+find = '''            if (e->k.id && e->seen != call && e->nth == nth[i] && yscr__dkey_same(&e->k, &cur[i])) {'''
+replace = '''            if (e->k.id && e->seen != call && yscr__dkey_same(&e->k, &cur[i])) {'''
 
 [[mutant]]
 id = "dk-04"
@@ -1776,34 +1776,34 @@ replace = '''                if (!e || yscr__known[k].seen < e->seen) e = &yscr_
 
 [[mutant]]
 id = "dk-05"
-name = "a mode switch with the video up adds an entry"
+name = "no match by SDL's id of the moment"
 test = "screen"
-why = "SDL's id holds while its video runs; a display whose bounds change then is the entry with that id, not a new one per mode (fixed memory)."
-find = '''            if (yscr__known[k].k.id == cur[i].id && yscr__known[k].seen != call) e = &yscr__known[k];'''
-replace = '''            if (0) e = &yscr__known[k];'''
+why = "A display whose bounds change while SDL's video runs (a mode switch at open) must keep its id, not get a new entry per mode (review of d3a99882)."
+find = '''            if (yscr__known[k].k.id && yscr__known[k].raw == cur[i].id && yscr__known[k].seen != call &&'''
+replace = '''            if (0 &&'''
 
 [[mutant]]
 id = "dk-06"
 name = "a lone twin taken for the other"
 test = "screen"
 why = "With one of two twins left, which is left is unknown: the second twin's id must be refused, not given the one left."
-find = '''    if (!n_full && n_rect == 1) return by_rect;'''
-replace = '''    if (n_rect == 1) return by_rect;'''
+find = '''    else if (!n_full && n_name == 1) out = by_name;'''
+replace = '''    else if (n_name == 1) out = by_name;'''
 
 [[mutant]]
 id = "dk-07"
 name = "an id not current: no match by bounds alone"
 test = "screen"
-why = "The v0.10.4 rule: a renamed display at its bounds is the only one there."
-find = '''    if (!n_full && n_rect == 1) return by_rect;'''
-replace = '''    if (0) return by_rect;'''
+why = "The v0.10.4 rule: a renamed display at its bounds, with no display of its name, is the one there."
+find = '''    else if (!n_full && !n_name && n_rect == 1) out = by_rect;'''
+replace = '''    else if (0) out = by_rect;'''
 
 [[mutant]]
 id = "dk-08"
 name = "an unnamed display keyed by SDL's name"
 test = "displays"
 why = "SDL names a display its driver gave no name by its id, which changes at each start; keyed by it, the dummy driver's display got a new id at each list."
-find = '''    if (!strcmp(k->name, own)) k->name[0] = 0;'''
+find = '''    if (!strcmp(out, own)) out[0] = 0;'''
 replace = '''    (void)own;'''
 
 [[mutant]]
@@ -1821,6 +1821,56 @@ test = "displays"
 why = "SDL's message, Invalid display, does not say to list the displays again."
 find = '''    if (why) {   /* SDL's message would say "Invalid display", not what to do */'''
 replace = '''    if (0) {'''
+
+[[mutant]]
+id = "dk-11"
+name = "a resolved id does not note SDL's id (core)"
+test = "screen"
+why = "Review of d3a99882: open(id) with desc.mode starts SDL's video again and switches the mode; the window's display must keep the id it was opened by, which the resolver notes as SDL's id of the moment."
+find = '''    e->raw = out;   /* so that the display keeps this id at open (above) */'''
+replace = '''    (void)0;'''
+
+[[mutant]]
+id = "dk-12"
+name = "a resolved id does not note SDL's id"
+test = "displays"
+why = "As dk-11, through yscr_open(): the window's display at other bounds than its entry's must give the first id."
+find = '''    e->raw = out;   /* so that the display keeps this id at open (above) */'''
+replace = '''    (void)0;'''
+
+[[mutant]]
+id = "dk-13"
+name = "the v0.23.0 rule: bounds before name"
+test = "screen"
+why = "Review of d3a99882: two displays swapped, or a new primary at 0,0, put another display at an id's bounds; the id must go with its name, not to that display."
+find = '''    else if (!n_full && n_name == 1) out = by_name;
+    else if (!n_full && !n_name && n_rect == 1) out = by_rect;'''
+replace = '''    else if (!n_full && n_rect == 1) out = by_rect;
+    else if (!n_full && !n_rect && n_name == 1) out = by_name;'''
+
+[[mutant]]
+id = "dk-14"
+name = "bounds alone though the name is elsewhere"
+test = "screen"
+why = "With the name at two places and another display at the id's bounds, the id names no display: refused, not the one at the bounds."
+find = '''    else if (!n_full && !n_name && n_rect == 1) out = by_rect;'''
+replace = '''    else if (!n_full && n_rect == 1) out = by_rect;'''
+
+[[mutant]]
+id = "dk-15"
+name = "an unnamed display listed by SDL's name"
+test = "displays"
+why = "The name SDL gives an unnamed display is its id, new at each list; the header gives it an empty name."
+find = '''    yscr__display_name(id, d->name, sizeof d->name);'''
+replace = '''    yscr__copy(d->name, sizeof d->name, SDL_GetDisplayName(id));'''
+
+[[mutant]]
+id = "dk-16"
+name = "a presenter gets the header's id"
+test = "displays"
+why = "yscr_presenter_open.display is for SDL calls in a presenter, so it must be SDL's id now, not the first id."
+find = '''    in->display = (uint32_t)id;   /* SDL's id now: a presenter may call SDL with it */'''
+replace = '''    (void)0;'''
 
 [[mutant]]
 id = "glx-00"
