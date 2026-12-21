@@ -2711,8 +2711,10 @@ static void unit_drift(yeye_tracker* e) {
  * old time, and the next step counted the stall. so_now's modes: 1 feeds
  * a frame and moves the clock 2 s, past the 1 s threshold, before it
  * returns (the first half, cam-166); 2 returns the time, then feeds 60
- * frames and moves the clock 2 s (the second half, cam-167); 0 moves it
- * 1 ms. A stall with no frame is still a stall. */
+ * frames and moves the clock 2 s (the second half, cam-167); 3 returns a
+ * time 2 s on, past the threshold, then feeds a frame and moves the clock
+ * 2 s more (the second look's feed timed by the clock before it,
+ * cam-168); 0 moves it 1 ms. A stall with no frame is still a stall. */
 static yeye_tracker g_so;
 static int g_so_mode;
 static int64_t so_now(void* ctx) {
@@ -2724,6 +2726,13 @@ static int64_t so_now(void* ctx) {
         yeye__st(&b->fed, yeye__ld(&b->fed) + 1u);
         g_fake_t += YRT_S(2);
         return g_fake_t;
+    }
+    if (g_so_mode == 3) {
+        g_so_mode = 0;
+        t = g_fake_t + YRT_S(2);
+        yeye__st(&b->fed, yeye__ld(&b->fed) + 1u);
+        g_fake_t += YRT_S(4);
+        return t;
     }
     if (g_so_mode == 2) {
         g_so_mode = 0;
@@ -2765,6 +2774,14 @@ static void unit_stall_order(void) {
     printf("unit: 60 frames fed after the reader's clock read: stalls %llu, seen %u of %u fed\n",
            (unsigned long long)b->stalls, b->seen_fed, b->fed);
     CHECK(b->stalls == 0 && b->stalled_since == 0 && b->seen_fed == 66u);
+    /* a clock read that says stalled, a frame fed after it: the second
+     * look sees it, and the next step 1 ms on finds no stall */
+    g_so_mode = 3;
+    CHECK(yeye__cam_read(e, items, 4) == 0);
+    CHECK(yeye__cam_read(e, items, 4) == 0);
+    printf("unit: a frame fed after a clock read that says stalled: stalls %llu, seen %u of %u fed\n",
+           (unsigned long long)b->stalls, b->seen_fed, b->fed);
+    CHECK(b->stalls == 0 && b->stalled_since == 0 && b->seen_fed == 67u);
     /* no frame for 2 s: a stall */
     g_fake_t += YRT_S(2);
     CHECK(yeye__cam_read(e, items, 4) == 0);

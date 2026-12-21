@@ -812,12 +812,13 @@
  *          counted a stall while frames came in; now a clock that says
  *          stalled gets a second look at fed, and a feed it sees a clock
  *          read after it. yeye_newest() looked at a write in progress and
- *          gave up after a clock read that came after the write ended. The Pupil socket calls (send, ZMTP
- *          READY, HTTP, RTSP) past their deadline make one more send or
- *          read that does not wait, and ZMTP READY reads the bytes in hand
- *          before the clock. Test-only seams (YEYE__PL_REAL,
- *          YEYE__PL_NOW, YEYE__NEWEST_STALL, YEYE__NEWEST_COPY). No API
- *          or layout change.
+ *          gave up after a clock read that came after the write ended.
+ *          The Pupil socket calls (send, ZMTP READY, HTTP, RTSP) past
+ *          their deadline make one more send or read that does not wait,
+ *          and ZMTP READY reads the bytes in hand before the clock.
+ *          Test-only seams (YEYE__PL_REAL, YEYE__PL_NOW,
+ *          YEYE__NEWEST_STALL, YEYE__NEWEST_COPY). No API or layout
+ *          change.
  *   v0.12.0 - A FAILED tracker's reason is what a wait reports, and only
  *          the caller's calls write yeye_error(). The connect helper wrote
  *          its reason (a wrong link version, the webcam's models) into the

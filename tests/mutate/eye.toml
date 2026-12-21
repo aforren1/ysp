@@ -3902,3 +3902,30 @@ test = "pupil"
 why = "v0.12.1 review: the look that decides SILENT does not wait. The reader polls with timeout 0, where it waits 0 either way, so this only matters to a caller with a timeout."
 find = '''        if (left < 0 || quiet) left = 0;'''
 replace = '''        if (left < 0) left = 0;'''
+
+[[mutant]]
+id = "cam-168"
+name = "the webcam reader times the second look's feed by the clock before it"
+test = "cam_unit"
+why = "v0.12.1 review: the feed the second look sees came after the first clock read; timed by it, a reader stalled between the two put the feed at the old time, and the next step counted a stall (cam-167's bug on the second look)."
+find = '''            fed_moved = 1;
+            now = yeye__now(e);'''
+replace = '''            fed_moved = 1;'''
+
+[[mutant]]
+id = "eye-146"
+name = "a clamped sample stamped 30 ms after its arrival"
+test = "eye"
+why = "v0.12.1 review: the clamp test's 250 ms bound (a 500 ms bias, for loaded runners) let a clamp that lands 30 to 100 ms late live; the median of the clamped samples' error catches it."
+find = '''    if (t > t_read) { t = t_read; e->st.clamped++; }'''
+replace = '''    if (t > t_read) { t = t_read + YRT_MS(30); e->st.clamped++; }'''
+
+[[mutant]]
+id = "eye-147"
+name = "every retry 60 ms late"
+test = "eye"
+why = "v0.12.1 review: each retry gap's 90 ms bound (for loaded runners) let a constant delay live; the least late gap catches one of 40 ms or more."
+find = '''    return yeye__after(yeye__now(e), d);
+}'''
+replace = '''    return yeye__after(yeye__now(e), d + YRT_MS(60));
+}'''
