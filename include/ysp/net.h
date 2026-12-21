@@ -1,4 +1,4 @@
-/* ysp/net.h - v0.4.0 - public domain single-header Lab Streaming Layer glue
+/* ysp/net.h - v0.4.1 - public domain single-header Lab Streaming Layer glue
  *
  *   Lab Streaming Layer (LSL) on the ysp_rt clock: marker outlets for a
  *   rig's event codes and text, numeric outlets, and inlets that resolve a
@@ -148,10 +148,12 @@
  *   returns YNET_RUNNING, YNET_ERR_TIMEOUT, or YNET_ERR_STATE when the
  *   inlet ends FAILED (a wrong stream) or is CLOSED, with the reason in
  *   ynet_inlet_error(). In manual mode it calls ynet_inlet_poll() itself.
- *   liblsl's own recovery is off, so a loss is seen and logged. Each open
- *   restarts the remote fit (an outlet that comes back may run on another
- *   clock); a GAP record gives the last arrival before the loss and the
- *   time it ran again.
+ *   The timeout comes from the clock read before each look at the state,
+ *   so a caller preempted after a look still sees a stream that ran
+ *   meanwhile (v0.4.1). liblsl's own recovery is off, so a loss is seen
+ *   and logged. Each open restarts the remote fit (an outlet that comes
+ *   back may run on another clock); a GAP record gives the last arrival
+ *   before the loss and the time it ran again.
  *
  *   ---------------------------------------------------------------------
  *   TIME
@@ -249,6 +251,17 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.4.1 - The waits read the clock before they look (ysp/eye.h
+ *          0.10.0's rule). ynet_inlet_wait_running() read the state, then
+ *          the clock: a caller stalled between the two (preempted) got
+ *          YNET_ERR_TIMEOUT for a stream that became RUNNING in the
+ *          stall. Now the timeout comes from the clock read before the
+ *          look, so the wait can end one look after its deadline. A
+ *          regular stream is SILENT when no sample came for silent_ns
+ *          before the start of an empty pull (was: before a clock read
+ *          after it, so a reader stalled after the pull made a sending
+ *          stream LOST); LOST comes up to one pull timeout later. No API
+ *          change.
  *   v0.4.0 - MATCH KEYS, ESCAPES (ysp/device.h 0.6.0's rule): a field's
  *          '%', ':', space, control bytes and bytes above 0x7E are %XX,
  *          and parsing decodes them. A stream field with ':' moved the
@@ -304,6 +317,10 @@
  *          edge events, the stream ring; the ysp/screen.h trigger channel
  *          and the ysp/device.h role glue.
  *
+ *   STATUS: v0.4.1, 2026-12-21 (docs/net.md, "The clock before the
+ *   look"): tests/adapt/net_test.c stalls a caller inside the wait on the
+ *   reader thread, and the reader's clock after an empty pull on the
+ *   virtual clock, against the fake liblsl; Linux, GCC 12.2.
  *   STATUS: v0.4.0, 2026-12-16 (docs/net.md, "Match key escapes"):
  *   tests/adapt/net_test.c on Linux (GCC 12, also ASan and UBSan),
  *   tests/fuzz/net_key_fuzz.c, and tests/loopback/net_loopback.c's keys
@@ -334,8 +351,8 @@
 
 #define YNET_VERSION_MAJOR 0
 #define YNET_VERSION_MINOR 4
-#define YNET_VERSION_PATCH 0
-#define YNET_VERSION_STRING "0.4.0"
+#define YNET_VERSION_PATCH 1
+#define YNET_VERSION_STRING "0.4.1"
 
 #include "ysp/rt.h"
 #include "ysp/input.h"
@@ -1880,6 +1897,12 @@ static void ynet__pull(ynet_inlet* in, int64_t timeout_ns) {
     int64_t t_read, t_done;
     double tmo = (double)timeout_ns / 1e9;     /* liblsl takes seconds */
     int n = 0;
+    /* silence is judged by the clock before the pull: a reader stalled
+     * between an empty pull and a clock read after it called a stream that
+     * sent in the stall SILENT (v0.4.1). The pull itself then adds up to
+     * its timeout to silent_ns */
+    bool judge = in->d.silent_ns > 0 && in->period_s > 0;
+    int64_t t0 = judge ? ynet__inow(in) : 0;
     if (in->st.format == YNET_FLOAT32) {
         unsigned long cap = (unsigned long)(YNET__CHUNK_FLOATS / in->st.channels);
         unsigned long got;
@@ -1913,8 +1936,7 @@ static void ynet__pull(ynet_inlet* in, int64_t timeout_ns) {
         in->st.busy_ns += t_done - t_read;
     }
     if (ec == -2) { ynet__lose(in, YNET_WHY_DISCONNECTED); return; }   /* lsl_lost_error */
-    if (in->d.silent_ns > 0 && in->period_s > 0 && t_done - in->st.last_rx_ns > in->d.silent_ns)
-        ynet__lose(in, YNET_WHY_SILENT);
+    if (judge && t0 - in->st.last_rx_ns > in->d.silent_ns) ynet__lose(in, YNET_WHY_SILENT);
 }
 
 static void ynet__step(ynet_inlet* in, int64_t timeout_ns) {
@@ -2100,17 +2122,19 @@ YNET_API int ynet_inlet_wait_running(ynet_inlet* in, int64_t timeout_ns) {
     }
     end = ynet__after(ynet__inow(in), timeout_ns > 0 ? timeout_ns : 0);
     for (;;) {
-        int64_t before = ynet__inow(in), now;
+        /* the clock before the look: a caller stalled between the look and
+         * a clock read after it gave up on a stream that ran in the stall
+         * (v0.4.1) */
+        int64_t before = ynet__inow(in);
         int s = in->d.manual ? ynet_inlet_poll(in, 0) : ynet_inlet_state(in);
         if (s == YNET_RUNNING) return YNET_RUNNING;
         if (s == YNET_FAILED || s == YNET_CLOSED) return ynet__wait_fail(in, YNET_ERR_STATE, s);
-        now = ynet__inow(in);
-        if (now >= end) return ynet__wait_fail(in, YNET_ERR_TIMEOUT, s);
+        if (before >= end) return ynet__wait_fail(in, YNET_ERR_TIMEOUT, s);
         if (in->d.now) {
             /* the caller's clock: a poll that does not move it never will */
-            if (now == before) return ynet__wait_fail(in, YNET_ERR_TIMEOUT, s);
+            if (ynet__inow(in) == before) return ynet__wait_fail(in, YNET_ERR_TIMEOUT, s);
         } else {
-            (void)yrt_sleep_ns(end - now < 1000000 ? end - now : 1000000);
+            (void)yrt_sleep_ns(end - before < 1000000 ? end - before : 1000000);
         }
     }
 }

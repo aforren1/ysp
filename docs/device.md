@@ -1,6 +1,6 @@
 # ysp/device.h
 
-Status: v0.9.0, 2026-12-20 (each TEXT record has its text's number and its index in the text); v0.8.0, 2026-12-18 (a key must match exactly one listed port; the first device that runs is pinned; ports open exclusive; `port:<name>` keys for ports without USB identity); v0.7.0, 2026-12-18 (a parallel key of the other platform's form is refused; the wait's timeout message gives the open's reason); v0.6.1, 2026-12-16 (documentation only: the instance is about 61 KB with ysp/rt.h 0.12.0's fit; a BRACKET clock fit now uses the bracket's start, docs/rt.md, "Quantized replies"); v0.6.0, 2026-12-16 (match key escapes); v0.5.0, 2026-10-21 (response rules); v0.3.0, 2026-10-10 (v0.2.0, 2026-10-08, for the outputs); the rig profile, `ysp/rigfile.h` v0.2.0,
+Status: v0.9.1, 2026-12-21 (the waits read the clock before they look); v0.9.0, 2026-12-20 (each TEXT record has its text's number and its index in the text); v0.8.0, 2026-12-18 (a key must match exactly one listed port; the first device that runs is pinned; ports open exclusive; `port:<name>` keys for ports without USB identity); v0.7.0, 2026-12-18 (a parallel key of the other platform's form is refused; the wait's timeout message gives the open's reason); v0.6.1, 2026-12-16 (documentation only: the instance is about 61 KB with ysp/rt.h 0.12.0's fit; a BRACKET clock fit now uses the bracket's start, docs/rt.md, "Quantized replies"); v0.6.0, 2026-12-16 (match key escapes); v0.5.0, 2026-10-21 (response rules); v0.3.0, 2026-10-10 (v0.2.0, 2026-10-08, for the outputs); the rig profile, `ysp/rigfile.h` v0.2.0,
 2026-10-09 (v0.2.0 adds roles bound to LSL streams, docs/net.md; v0.3.0,
 2026-10-10, opens the device with `yrig_open_device()`; v0.4.0, 2026-10-13,
 adds the photodiode run behind the display's onset offset and the input
@@ -1270,6 +1270,26 @@ record and read as whole.
 | `mark` records | Unchanged: 34 characters each, no number | They come from the caller's thread between the reader's records, and the OUT record before them ties them to their write |
 | Version | Minor (0.9.0) | The record's format changes, and `ydev_device` grows by `text_no`: 64,776 bytes, 8 more than v0.8.0 (GCC 12.2, x86-64) |
 
+### The clock before the look (v0.9.1)
+
+ysp/eye.h 0.10.0 found a wait that read the state, then the clock. A
+caller that the OS preempted between the two reads saw a clock past the
+deadline and returned a timeout. During the stall the state can become
+final, so the wait reported TIMEOUT for a device that ran before the
+caller looked again. `ydev_wait_running()` had the same order, and three
+deadlines of the reader had it too.
+
+| Question | Decision | Why |
+|---|---|---|
+| The rule | Read the clock, then look. The timeout comes from the clock read before the look | A stall after the look then moves only the next clock read. The next look sees a state that became final in the stall. The rule of ysp/eye.h 0.10.0 |
+| `ydev_wait_running()` | The clock before each look at the state; TIMEOUT when that clock was at or past the end and the look found no final state | The wait can end one look after its deadline: in manual mode one more `ydev_poll()` |
+| `desc.now` | Unchanged: a poll that does not move the caller's clock gives TIMEOUT. The second clock read, after the look, only checks this | A virtual clock that stands still never reaches the end. A stall moves that clock, so it does not give a false TIMEOUT |
+| Identify's reads | The clock before each read; a read starts with at most the time left (at most 10 ms), and a read that starts at or past the end is the last (timeout 0) | A reader stalled after an empty read gave up on the answer that came in the stall. It asked again. After three such stalls the device was FAILED as a wrong one, with no retry |
+| Identify's try | Ends when a gather finds nothing, or when the clock before the gather was at or past the try's end | A stall after bytes that were not the answer ended the try without a look for the answer |
+| Silence | SILENT when no byte came for `silent_ns` before the start of an empty read | The clock after the read included a stall, so a device that sent in the stall was LOST. LOST now comes up to one read timeout later (20 ms by default) |
+| The cost | One more clock read per reader read when `silent_ns` is on, one per identify gather | A clock read is tens of ns; a read waits up to 20 ms |
+| Version | Patch (0.9.1) | No API or layout change |
+
 ## Results
 
 On 2026-10-08, MSVC 19.44 and MinGW-w64 gcc 16.1 on Windows 11, gcc 11.4
@@ -1581,6 +1601,18 @@ port is on this machine, and no Windows build was possible.
 | `tests/compile/device.c`, new `tests/compile/device_parallel.cpp` | Build with `-Werror` as C11 and C++17 and pass. The second builds the parallel transport as C++, which no other target does |
 | Mutants (`tests/mutate/device.toml`) | `par-01` to `par-09` (new test `device_parallel_linux`) and `rsn-01` to `rsn-07`: 16 of 16 killed. `dev-06`, `dev-25` to `dev-28`, `ovf-03`, `ovf-04` and `dev-thr-00`, whose code moved or is next to the change: 8 of 8 killed. The child of `test_thread_policy()` used to inherit the parent's failure count, so every earlier failure also failed "thread policy", and each `rsn-` mutant named that check first. The child now counts only its own checks; each `rsn-` mutant fails only the check written for it |
 | Python `ysp-device` 0.7.0 | 25 tests pass (CPython 3.12); stubtest clean. `Device(family=PARALLEL, key="parallel:0x378")` raises `Error` with the message |
+
+### The clock before the look (v0.9.1)
+
+Linux desktop (Debian 12, GCC 12.2, i5-14500), 2026-12-21, beside other
+jobs (load average 8 to 10). No real serial device was opened.
+
+| Check | Result |
+|---|---|
+| `tests/adapt/device_test.c` | 3748 checks pass (17 new in `test_wait_stall`), also under ASan with UBSan and under ThreadSanitizer (`setarch -R`); 6 runs in a row pass. The wait: a reader thread on the real clock whose open waits at a gate; `desc.now`'s third read in the wait (after the first look) opens the gate and holds the caller until the reader reports RUNNING and the wait's 200 ms end has passed: RUNNING. Identify and silence in manual mode on the virtual clock: the first `desc.now` read after a read moves the clock 600 ms (an empty read; a read of a sync line sent before the answer) or 2.5 s (an empty read while RUNNING): one identity query, and RUNNING with 1 open |
+| `tests/compile/device.c`, `device.cpp`, `device_parallel.cpp` | Build; ctest `compile_device_*`, `test_device_parallel` and `device_key_fuzz_seeds` pass |
+| Mutants (`tests/mutate/device.toml`) | `wst-01` to `wst-04` (each deadline's clock read back after the look or the read): 4 of 4 killed. `dev-04` re-anchored, killed. All 138: as expected (`dev-11` and `ovf-06` survive as before; `dev-09` ends at the test's timeout, a kill). `--check`: 0 mismatches |
+| Python `ysp-device` 0.9.1 | No binding code change. 25 tests pass (CPython 3.12); `gen_stubs.py --check` and stubtest clean |
 
 ### Text numbers (v0.9.0)
 

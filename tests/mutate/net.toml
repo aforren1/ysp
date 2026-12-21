@@ -51,8 +51,7 @@ id = "net-04"
 name = "no silence check"
 test = "net"
 why = "A regular stream that stops sending without a lost error (a sender that hangs) must not look like a quiet stream."
-find = '''    if (in->d.silent_ns > 0 && in->period_s > 0 && t_done - in->st.last_rx_ns > in->d.silent_ns)
-        ynet__lose(in, YNET_WHY_SILENT);'''
+find = '''    if (judge && t0 - in->st.last_rx_ns > in->d.silent_ns) ynet__lose(in, YNET_WHY_SILENT);'''
 replace = ''
 
 [[mutant]]
@@ -389,3 +388,22 @@ why = "A sender's control bytes reach the log, and the logged text is not the ke
 find = '''    size_t n = ynet__esc(b, 0, sizeof b - 1, s, 63, true);'''
 replace = '''    size_t n = strlen(s) < sizeof b ? strlen(s) : sizeof b - 1;
     memcpy(b, s, n);'''
+
+# v0.4.1, the waits read the clock before they look (net_test.c,
+# test_wait_stall): each mutant puts a deadline's clock read back after
+# the look or the pull, as v0.4.0 had it
+[[mutant]]
+id = "wst-01"
+name = "ynet_inlet_wait_running() reads the clock after the state"
+test = "net"
+why = "A caller stalled between the look and the clock read reported TIMEOUT for a stream that ran in the stall."
+find = '''        if (before >= end) return ynet__wait_fail(in, YNET_ERR_TIMEOUT, s);'''
+replace = '''        if (ynet__inow(in) >= end) return ynet__wait_fail(in, YNET_ERR_TIMEOUT, s);'''
+
+[[mutant]]
+id = "wst-02"
+name = "silence from a clock read after the empty pull"
+test = "net"
+why = "A reader stalled after an empty pull for longer than silent_ns made a stream that sent in the stall LOST (SILENT)."
+find = '''    if (judge && t0 - in->st.last_rx_ns > in->d.silent_ns) ynet__lose(in, YNET_WHY_SILENT);'''
+replace = '''    if (judge && ynet__inow(in) - in->st.last_rx_ns > in->d.silent_ns) ynet__lose(in, YNET_WHY_SILENT);'''
