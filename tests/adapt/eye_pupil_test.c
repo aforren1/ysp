@@ -28,6 +28,12 @@ static long long pl_real(void);
 static long long pl_now(void);
 #define YEYE__PL_REAL() ((int64_t)pl_real())
 #define YEYE__PL_NOW() ((int64_t)pl_now())
+/* macOS's poll() on every platform, through the header's seam (v0.12.2):
+ * XNU's poll_nocancel() registers each entry as a kevent, and a second
+ * entry for one socket and filter updates the first one's index, so only
+ * the last entry of a socket gets revents. */
+static int pl_poll(void* pf, int n, int ms);
+#define YEYE__PL_POLL(pf, n, ms) pl_poll((pf), (int)(n), (ms))
 #define YSP_EYE_IMPLEMENTATION
 #include "ysp/eye.h"
 
@@ -42,6 +48,25 @@ static long long pl_now(void);
 #endif
 
 static int g_fail = 0, g_checks = 0;
+
+/* Entries the poll emulation found named twice. Written only then, so a
+ * correct header leaves it unshared between threads. */
+static int g_poll_dups = 0;
+static int pl_poll(void* v, int n, int ms) {
+    yeye__pl_pollfd* pf = (yeye__pl_pollfd*)v;
+    int i, j, dup = 0, rc = YEYE__PL_POLL_OS(pf, n, ms);
+    for (i = 0; i < n; i++)
+        for (j = i + 1; j < n; j++)
+            if (pf[j].fd == pf[i].fd && (pf[j].events & pf[i].events)) {
+                dup++;
+                if (rc > 0) pf[i].revents = 0;
+                break;
+            }
+    if (dup) g_poll_dups += dup;
+    if (rc <= 0) return rc;
+    for (rc = 0, i = 0; i < n; i++) rc += pf[i].revents != 0;
+    return rc;
+}
 
 #define CHECK(c) do { g_checks++; if (!(c)) { g_fail++; printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
 
@@ -1178,11 +1203,37 @@ static void unit_core_silence(void) {
     po_close();
 }
 
+/* One socket in several slots, as Neon over TCP names its connection
+ * three times: each of its slots readable, and poll() never sees it twice.
+ * Under macOS's rules only the last slot was (v0.12.2). */
+static void unit_wait_dups(void) {
+    yeye__pl_fd fds[4];
+    int ready[4], port = 0, rc, dups = g_poll_dups;
+    if (po_pair(&port) < 0) { CHECK(0); return; }
+    CHECK(yeye__pl_connect("127.0.0.1", port, YRT_S(1), &g_po_cli, NULL) == 0);
+    g_po_srv = accept(g_po_ls, NULL, NULL);
+    po_send(g_po_srv, "x", 1);
+    po_until_readable();
+    fds[0] = fds[1] = fds[2] = g_po_cli;
+    rc = yeye__pl_wait(fds, 3, 1, 0, ready);
+    printf("unit: one socket in 3 slots, readable: %d ready (%d %d %d)\n", rc, ready[0], ready[1], ready[2]);
+    CHECK(rc == 3 && ready[0] && ready[1] && ready[2]);
+    /* the peer's end, with nothing to read, between them */
+    fds[0] = g_po_cli; fds[1] = g_po_srv; fds[2] = g_po_cli; fds[3] = g_po_srv;
+    rc = yeye__pl_wait(fds, 4, 1, 0, ready);
+    CHECK(rc == 2 && ready[0] && !ready[1] && ready[2] && !ready[3]);
+    /* writable: the same for the other event */
+    rc = yeye__pl_wait(fds, 4, 2, 0, ready);
+    CHECK(rc == 4 && ready[0] && ready[1] && ready[2] && ready[3]);
+    CHECK(g_poll_dups == dups);
+    po_close();
+}
+
 static void unit_neon_silence(void) {
     static yeye__pl_neon nn;
     uint8_t u[32], rtcp[12];
     yeye__pl_sample s;
-    int port = 0, rc;
+    int port = 0, rc, dups = g_poll_dups;
     int64_t t_read = 0;
     if (po_pair(&port) < 0) { CHECK(0); return; }
     memset(&nn, 0, sizeof nn);
@@ -1254,6 +1305,8 @@ static void unit_neon_silence(void) {
         printf("unit: Neon, SILENT in a 3 s poll after %.1f ms\n", (double)t0 / 1e6);
         CHECK(rc == YEYE__PL_E_SILENT && t0 < YRT_S(1));
     }
+    /* the TCP connection in three slots reached poll() once each look */
+    CHECK(g_poll_dups == dups);
     yeye__pl_fd_close(&nn.gaze.ctl);
     g_po_cli = YEYE__PL_BADFD;
     po_close();
@@ -1820,6 +1873,7 @@ int main(int argc, char** argv) {
         unit_sdp_more();
         unit_ssrc_rr();
         unit_core_silence();
+        unit_wait_dups();
         unit_neon_silence();
         unit_open_waits();
         printf("unit: %d checks, %d failed\n", g_checks, g_fail);

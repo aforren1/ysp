@@ -515,6 +515,38 @@ then the same stall with nothing sent gives SILENT, LOST, a stall, a
 TIMEOUT or `false`. With the old order each mutant (below) fails its
 test.
 
+### One poll() entry per socket (v0.12.2)
+
+Neon's poll waits on six slots: for each stream, the control connection,
+RTP and RTCP. Over TCP, RTP and RTCP come on the control connection, so
+that connection filled three slots. The wait gave all three to `poll()`.
+On macOS this read nothing. CI found it on macos-latest: the three Neon
+checks of `unit_neon_silence` got `YEYE__PL_E_SILENT` where a sample
+came.
+
+XNU's `poll_nocancel()` (bsd/kern/sys_generic.c, xnu-12377.1.9) makes a
+kqueue and registers each entry with `EV_ADD` and `.udata = i`, the
+entry's index. `kevent_register()` (bsd/kern/kern_event.c) finds a knote
+by socket and filter. For a second entry with the same socket, it updates
+that knote's `kn_udata` to the new index. `poll_callback()` writes
+`revents` at `fds[kevp->udata]`. Thus only the last entry of a socket
+gets `revents`. Neon's drain reads the control connection on slot 0 only,
+and over TCP it clears slots 1 and 2. The connection stayed readable and
+unread. With `silent_ns` set, the reader got SILENT, then LOST. With
+`silent_ns` 0, the poll found a ready slot on each look and did not
+return. Linux's `poll()` gives `revents` to each entry. The bug was in
+the Neon backend from v0.1.0. On macos-latest, ctest skips the mock runs
+(exit 77), and the Python tests' Neon runs use UDP, so no macOS run read
+Neon over TCP before v0.12.1's unit test.
+
+| Question | Decision | Why |
+|---|---|---|
+| Where | `yeye__pl_wait()` gives `poll()` each socket once and copies the entry's result to each slot that names it | Every caller gets the fix, and the drains keep their slots. A slot map in Neon's poll alone would leave the next caller with the same trap |
+| The cost | A search of the entries before each slot: at most 28 comparisons for 8 slots, with no allocation | On the wait alone (10^6 calls, timeout 0, a readable socket, pinned): one slot 103.8 to 105.2 ns against 102.0 to 103.7; three sockets 124.4 to 125.7 against 120.1 to 122.0; one socket in three slots (Neon over TCP) 106.0 to 107.7 against 123.3 to 124.8. Neon's poll per sample: no change (below) |
+| The return value | The number of ready slots, not of `poll()` entries | As Linux's `poll()` counted the slots before. No caller uses the count's size: they compare it with 0 (`> 0`, `== 0`, `!= 0`, `< 0`) |
+| The test | A test-only seam `YEYE__PL_POLL`. `eye_pupil_test` puts macOS's rule there on every platform: after the real `poll()`, an entry with a later entry for the same socket and events gets `revents` 0, and the test counts such entries | The CI failure then shows on Linux. With the old wait, `unit_wait_dups` and the three Neon checks fail, and the live run's TCP streams read 0 samples |
+| Other headers | No change | ysp/screen.h's `poll()` sets (the X connection and a pipe; the stop pipe, inotify and each evdev node), ysp/serial.h's (the port and the wake pipe), and the `WaitForMultipleObjects()` sets in ysp/rt.h, ysp/screen.h and ysp/serial.h each hold distinct descriptors or handles. `select()` sets are bitmaps, where a socket cannot be twice |
+
 ## The mouse emulation
 
 `YEYE_BACKEND_MOUSE` (v0.2.0) is a tracker without a device: the caller
@@ -1145,7 +1177,8 @@ fit) were checked the same day on the same machine.
 | `eye_check` | Without the library: exit 2 with the paths tried; `--dummy --seconds 2`: runs, no samples, exit 0 (1 with `--edf`, because the simulation receives nothing). 2026-12-17, the Linux desktop, with the options of the save, the restore, connect commands, reads and notifications: against the fake libeyelink_core (`--lib`, its defaults set by a preload in scratch), `--screen 1920 1080`, 3 `--restore`, 2 `--command`, 3 `--read` and `--edf`: `commands_failed` 0; saved `1000`, the fake's `0.000000,0.000000,1023.000000,767.000000` and `Unknown Variable Name` for `calibration_type` (the fake has no value before a command); read `500`, `0,0,1919,1079` (eye.h's command from `--screen`) and `Unknown Variable Name`; mode 0x4 while recording; 4096 EDF bytes; RESTORE records `sample_rate = 1000` and the coordinates with spaces; exit 0. Against `tests/eye/mock_pupil_core.py` (`--backend core --no-record`, 2 `--command`, `--notify recording.should_start`, `--notify-end recording.should_stop`): both notifications `Message forwarded.`, the mock's log has both with `subject_ok` true; exit 0. A recording that does not start (a scratch build whose start always fails): `--notify-end` is still sent, the mock logged both notifications, exit 1. With the real library's simulation (`--dummy`), `--restore` gives NA and the command is sent. Since 2026-12-18 the fake library sets the tests' defaults when it loads (`tests/adapt/eye_fake_eyelink.c`: 1000 Hz, both eyes), with no preload. CI's headers job runs `eye_check --seconds 2` with `YSP_EYELINK_PATH` set to it, 2 `--restore` (`sample_rate`, `calibration_type`), 1 `--command` and 2 `--read` (`sample_rate`, `no_such_variable`), and checks exit 0, the saved `1000`, the refusals, the read `500`, mode 0x4 and the restore of `sample_rate = 1000`. On the Linux desktop (2026-12-18): all of these, 996 to 1001 Hz, exit 0, 2.0 s. Windows and macOS: not yet run. No tracker |
 | The silence checks' clock order (v0.12.1, 2026-12-21) | `eye_pupil_test` unit: `unit_core_silence` (a gaze message sent while the clock read that finds the silence stalls 1 s: the sample; nothing sent: SILENT), `unit_neon_silence` (the same after a look that found nothing and after one that found only RTCP; a duplicate gaze packet in the stall, which gives no sample: not SILENT; SILENT in a 3 s poll at once, not after its timeout), `unit_open_waits` (a 100 ms send into a full buffer that the peer drains in a 1 s stall; ZMTP greeting and READY, an HTTP reply and an RTSP reply that come in the stall; a buffer that stays full: TIMEOUT). `eye_test`: `test_newest_stall` (a write in progress that ends while the clock read stalls 1 ms: the sample; one that never ends: `false`; a whole write during each copy: `false` after 128 copies), `test_silent_stall` (manual mode, `silent_ns` 200 ms, the fake quiet, the clock jumps 500 ms in the step whose read finds a sample: RUNNING, then samples; a real silence: LOST). `eye_cam_test` unit: `unit_stall_order` (`desc.now` feeds a frame and jumps 2 s: no stall; `desc.now` returns its time, then 60 frames come and the clock jumps 2 s, the next step 1 ms later: no stall; `desc.now` returns a time 2 s on, past the threshold, then a frame comes and the clock jumps 2 s more, the next step 1 ms later: no stall; then a real stall: 1) |
 | `test_eye` under load (2026-12-21, v0.12.1's review) | 12 runs at once beside 30 busy loops (`xargs -P 64`, 20 CPUs, load average about 28): with the tests before these changes, 8 of 12 failed, in older checks: `test_fail_message`'s poller never read the reason (4; the main thread stopped it before the OS ran it after FAILED, now the test waits up to 10 s for its first read), and the future mark more than 20 ms after its time (5; the reader held off, now counted in the reader's steps, at most 1). The review also saw the clamp test's 25 ms bound pass (now a 500 ms bias and a 250 ms bound; the latest sample 17.6 ms after its time beside 40 busy loops). After: 12 of 12 beside 30 busy loops (3 rounds), 12 of 12 beside 40, 11 of 12 beside 50. Beside 50 busy loops, before the last changes, more fixed waits and bounds failed: a close 50 ms after an open that the helper had not begun (now the test waits for the fake's open or command), a mark checked 20 ms after it was queued (now up to 2 s), the stall of `test_wait_stall` (30 to 200 ms), the retry gaps 46 to 49 ms late (bound 40 to 90 ms). Still open there: a read's 10 ms timeout against the fake's 60 ms reply (the reader held off past 60 ms; 1 run of 12, twice), and the map's p99 past the spread (1 of 12 once). The mutants these checks kill, killed again: `eye-01`, `-09`, `-10`, `-19` to `-21`, `-36` to `-38`, `-40`, `-41`, `-80`, `-121`, `-123`, `-132` to `-140`, `-142` |
-| `tests/adapt/eye_pupil_test.c` (ctest `test_eye_pupil`) | 660 checks (642 before v0.12.1, 636 before v0.10.0, 616 before v0.7.0) of the Pupil decoders and writers on fixed vectors: msgpack, ZMTP framing (whole and in pieces), HTTP and chunked bodies, SDP and the SETUP URL, RTP, RTCP and the NTP eras, the six gaze formats and the eye events, Time Echo, the status JSON, Capture's `t` reply, fixation tracking, notifications, a BRACKET fit across device time 0 (worst error 0 ns), and a Time Echo reply that comes while the probe's clock read stalls past the deadline (v0.10.0). From the review: a REP peer that answers `t` with 200 digits, then exactly 64 (refused, the socket kept), the device-time bounds (a fixation at 9e9 s with 1e12 ms, an end past 2^62, `t` of `5e9`, Neon events past the bound or ending before their start, an RTP time past it dropped), SDP levels and a missing or zero-clock `rtpmap`, a new SSRC, a receiver report's bytes, and an HTTP peer on a thread (3 requests on 1 kept connection, `Content-Length: 0` on the body-less POST, a server's `Connection: close` obeyed). Under a second |
+| One poll() entry per socket (v0.12.2, 2026-12-21) | `eye_pupil_test` unit under the macOS poll rule (the `YEYE__PL_POLL` seam): `unit_wait_dups` (one readable socket in 3 slots: 3 ready; the peer's end between them: 2 of 4; writable: 4 of 4; no socket twice in a `poll()` call) and `unit_neon_silence` (no socket twice). With the old wait (`pupil-65`): 8 checks fail, the three Neon checks with -8 as on macos-latest. The live mocks on the old wait under the rule: the UDP runs pass, each TCP run fails with 0 samples |
+| `tests/adapt/eye_pupil_test.c` (ctest `test_eye_pupil`) | 666 checks (660 before v0.12.2, 642 before v0.12.1, 636 before v0.10.0, 616 before v0.7.0) of the Pupil decoders and writers on fixed vectors: msgpack, ZMTP framing (whole and in pieces), HTTP and chunked bodies, SDP and the SETUP URL, RTP, RTCP and the NTP eras, the six gaze formats and the eye events, Time Echo, the status JSON, Capture's `t` reply, fixation tracking, notifications, a BRACKET fit across device time 0 (worst error 0 ns), and a Time Echo reply that comes while the probe's clock read stalls past the deadline (v0.10.0). From the review: a REP peer that answers `t` with 200 digits, then exactly 64 (refused, the socket kept), the device-time bounds (a fixation at 9e9 s with 1e12 ms, an end past 2^62, `t` of `5e9`, Neon events past the bound or ending before their start, an RTP time past it dropped), SDP levels and a missing or zero-clock `rtpmap`, a new SSRC, a receiver report's bytes, and an HTTP peer on a thread (3 requests on 1 kept connection, `Content-Length: 0` on the body-less POST, a server's `Connection: close` obeyed). Under a second |
 | The Pupil backends (ctest `test_eye_pupil_mocks`: `--quick`, 33 s; skips without uv) | `tests/eye/run_pupil_tests.py` runs the mocks and `eye_pupil_test` through the public API and compares its samples, events and MARK records with the mock's log. Core: 561 of 561 samples equal (slots, confidence, the 3D pupil of 528), the device times to the ns; fixation PRESS 8 of 8 and RELEASE 7 of 7 at their times and positions, blinks 4 of 4, all ONLINE; no PROXIMITY; the mark's annotation at the MARK record's time to the ns; record, `v`, a refused command, CALIBRATE to DONE, VALIDATE to DONE, DRIFT refused. Neon, formats 105 (UDP) and 17 (TCP): 661 of 661 samples equal, times within one RTP tick (worst 10.4 us at 90 kHz), 40 of 40 eye events (positions, the saccade's deg/s), PROXIMITY at each change of the worn flag, the mark's event at the MARK record's time. From the review: Core with `t` answered by 200 digits goes LOST (2.5 ms after the last arrival); a close 0.3 s into a connect whose every step the mock answers after 1.5 s takes 1.2 s (Core and Neon); Neon over UDP sends 5 warm-up datagrams to each server port and a receiver report on each stream, over TCP a report on channel 1; a mock that ends a session 2 s after its last request keeps it (GET_PARAMETER at 1.8 s); an eye-event stream whose SETUP fails leaves gaze RUNNING (401 samples in 2 s, `yeye_info.lib` "...; no eye events") |
 | The expected unit (`desc.serial`, 2026-12-14; `run_pupil_tests.py`, UDP and TCP, 72 s for Neon; ctest's `--quick`: UDP) | `swap`: the mock takes the serial `MOCK-MODULE-2` after 200 gaze packets and freezes 1.5 s; LOST, then the reconnect: FAILED, the error names both serials, 200 samples at LOST and 200 after FAILED, `stats.opens` 1 (the second connect never counts as open). `wrongunit`: FAILED at the first connect, 0 samples, `stats.opens` 0. `longserial`: a 70-character module serial is dropped; a `desc.serial` of its first 63 characters: FAILED, 0 samples. After FAILED, `info.serial` is the reported one: `MOCK-MODULE-2`, `MOCK-MODULE-1` and `""` (2026-12-14, 71 s). `eye_pupil_test` unit (610 checks): on Core refused at open, `""` taken, 64 characters refused and 63 taken on Neon; the status parser keeps 63 characters and drops 64 and 70. `test_eye`: on EyeLink refused at open, the library not opened |
 | The full run (`run_pupil_tests.py --official`, 100 s) | Also: the official clients decode the mocks' streams to the mocks' logs (Core: 1114 messages through pyzmq and msgpack; Neon: 50 gaze, 6 eye events, Time Echo and an event per format through `pupil-labs-realtime-api`); all six Neon formats on UDP and TCP; Core with 600 KB messages (2 skipped and counted, the rest equal) and pupil time from -1.5 s across 0 (the map straight: host minus device spread 0.19 ms); Neon and Core die and freeze on both transports; the review's Neon scenarios on both transports. The official client's own warm-up reaches the mock too (5 datagrams a port, as ysp's) |
@@ -1174,6 +1207,14 @@ sink that counts:
 | Map error, 1 kHz, +50 ppm, the last 10 to 20 s of 30 s, two runs (before v0.6.5; the v0.12.0 fit of ysp/rt.h: [rt.md](rt.md#quantized-replies-v0120)) | probes every 100 ms: mean +40 and +73 us, p99 +124 and +95 us; 20 ms: mean +33 and +5, p1 +5 and -25, p99 +44 and +41; 10 ms: mean -18 and +22, p1 -52 and +5, p99 +8 and +26 |
 | Map error, the first 6 s (20 ms probes), four runs (before v0.6.5) | mean +76 to +126 us, p1 -45 to +6 us, p99 +277 to +310 us, max +476 us |
 | BRACKET minus SDK, 2 kHz, the SDK estimate biased +300 us | +358 to +475 us (BRACKET's own lateness on top) |
+
+v0.12.2 (2026-12-21, gcc 12.2 -O2, load average under 0.5, before and
+after, interleaved): Neon's poll over TCP in a scratch bench (a sender
+thread on loopback, 2,000,000 gaze units, timeout 0, `taskset -c 2,4`,
+4 runs each): 82.0 to 85.9 ns a sample before, 80.4 to 83.9 after. Most
+samples come from the bytes in hand, which the change does not touch.
+The wait alone (`taskset -c 2`, 3 runs each): see
+[One poll() entry per socket](#one-poll-entry-per-socket-v0122).
 
 v0.12.1 (2026-12-21, gcc 12.2 -O2, pinned to P-cores, load average
 under 0.9, 3 runs each, before and after): `yeye_newest()` 6.8 and 6.8
@@ -1216,6 +1257,11 @@ pending list, 17.4 ns a feed (1000 feeds 125 us apart, 1 s latency at
 
 `tests/mutate/eye.toml`, the core dumps off (an `LD_PRELOAD` shim calling
 `prctl(PR_SET_DUMPABLE, 0)`).
+
+v0.12.2 (2026-12-21, the Linux desktop, `-j 4` and `-j 8`): `pupil-65`
+(the wait gives `poll()` a socket once per slot) killed, 8 new failing
+checks. The 38 `pupil` mutants again under the new poll seam: 38 of 38
+killed.
 
 v0.12.1 (2026-12-21, the Linux desktop, one at a time or `-j 3`):
 `eye-143` (`yeye_newest()` looks before its clock
@@ -1564,6 +1610,10 @@ mutant: the gate read before the claim. The window is between two
 instructions, and no test can hold a thread there.
 
 ### Sanitizers
+
+v0.12.2 (2026-12-21, GCC 12.2, -O1, under `setarch -R`):
+`eye_pupil_test` unit (666 checks) under ASan with UBSan and under
+ThreadSanitizer: all pass, no report.
 
 v0.12.1 (2026-12-21, GCC 12.2, -O1, under `setarch -R`): under ASan
 and UBSan, `eye_test`, `eye_pupil_test` unit (658 checks; 660 after the review), the live
@@ -2135,7 +2185,12 @@ None of this ran. On the rig, with the example:
 - **Windows and macOS.** Compiled nowhere here. CI builds and runs the
   fake test on Windows (MSVC) and macOS; the default DLL folders are from
   SR Research's documentation. The Pupil sockets' Windows path (Winsock)
-  is compiled by CI only; the mock runs skip on Windows.
+  is compiled by CI only; the mock runs skip on Windows. v0.12.2's
+  one-entry-per-socket wait is checked on Linux under an emulation of
+  macOS's `poll()` rule (from XNU's source), not on macOS; CI's
+  `test_eye_pupil` on macos-latest is the first macOS run. Whether
+  Windows' `WSAPoll()` gives each duplicate entry its result is not known;
+  the wait no longer passes it one.
 - **Pupil Capture's world camera size.** Core's gaze stays normalized;
   `scene_w` and `scene_h` are 0, because Pupil Remote does not report the
   world camera's resolution.
