@@ -183,19 +183,17 @@ say which display the window is on.
 A display keeps its `id` for the process (0.24.0): `displays()`,
 `find_display()` and `s.display()` give the same id each time, also
 after a mode switch, and `Screen(display=...)`, `modes()` and
-`mode_multiple()` take it. An old id names the display with its name
-and bounds, else the only one with its name (unless two displays have
-had that name), else (no display has its name) the only one at its
-bounds: a monitor replaced by another model takes the old one's id, by
-choice. A display that a list gave another id is never taken. A display
-gets a new id when its name or bounds changed after its last list and
-before a new list (a desktop rearranged between scripts), and after 32
-other displays. Two displays of one model can trade ids. These ids are
-ysp's, not for SDL. An id that names no display now raises with a
-message that says to list the displays again. A display that SDL names
-by its id (no name from its driver) has the name `''`. Before 0.24.0,
-each list gave new ids, and an id from 8 lists back (on 2 displays)
-raised `ArgumentError`.
+`mode_multiple()` take it. An old id names a display only when it is
+exact: the display a list in this run of SDL's video gave it to, or the
+one with exactly its name, bounds and order. Anything else raises: a
+display moved or resized between scripts, a replaced monitor, a renamed
+display, and a display plugged in again at other bounds. The message
+says whether a display of that name is there, lists the displays, and
+says to find it with `find_display()` (by name) or list again. A display
+also gets a new id after 32 other displays. These ids are ysp's, not for
+SDL. A display that SDL names by its id (no name from its driver) has
+the name `''`. Before 0.24.0, each list gave new ids, and an id from 8
+lists back (on 2 displays) raised `ArgumentError`.
 
 `displays()`, `modes()`, `mode_multiple()` and `find_display()` take a
 lock, so threads can call them. A call during an open waits for the open

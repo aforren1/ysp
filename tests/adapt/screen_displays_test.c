@@ -222,6 +222,43 @@ int main(void) {
               strstr(yscr_error(&s), "list the displays again") != NULL);
     }
 #if defined(YSCR__KNOWN_MAX)   /* before v0.24.0 the entries were another table */
+    /* a display moved between starts (its entry 5 pixels off): refused,
+     * not taken by its name, with what to do, and the same at the second
+     * open as at the first (review of 8701e9aa, M3) */
+    {
+        int e, m;
+        char first_err[256];
+        first_err[0] = 0;
+        for (e = 0; e < YSCR__KNOWN_MAX && yscr__known[e].k.id != first[0].id; e++) { }
+        check("the first display's entry", e < YSCR__KNOWN_MAX);
+        if (e < YSCR__KNOWN_MAX) {
+            yscr__known[e].k.x += 5;
+            for (m = 0; m < 2; m++) {
+                if (open_on(&s, first[0].id)) {
+                    check("open() on a display moved since its list is refused", 0);
+                    yscr_close(&s);
+                    continue;
+                }
+                printf("  open(%u), try %d: %s\n", (unsigned)first[0].id, m + 1, yscr_error(&s));
+                if (m == 0) {
+                    snprintf(first_err, sizeof first_err, "%s", yscr_error(&s));
+                    check("open() on a display moved since its list is refused: find it by name, not \"gone\"",
+                          strstr(first_err, "displays of that name now: 1,") != NULL &&
+                          strstr(first_err, "yscr_find_display") != NULL && strstr(first_err, "gone") == NULL);
+                } else {
+                    check("... and so is the second open, with the same message", !strcmp(first_err, yscr_error(&s)));
+                }
+            }
+            yscr__known[e].k.x -= 5;
+            if (!open_on(&s, first[0].id)) {
+                printf("  open(%u): %s\n", (unsigned)first[0].id, yscr_error(&s));
+                check("... and with the entry back, open() takes the id", 0);
+            } else {
+                check("... and with the entry back, open() takes the id", 1);
+                yscr_close(&s);
+            }
+        }
+    }
     /* a display that went: its entry moved where no display is */
     {
         int e;
@@ -237,9 +274,10 @@ int main(void) {
             yscr_close(&s);
         } else {
             printf("  open(%u): %s\n", (unsigned)first[0].id, yscr_error(&s));
-            check("open() on a display that went is refused, and says to list again",
-                  strstr(yscr_error(&s), "('gone' at -99999,") != NULL &&
-                  strstr(yscr_error(&s), "list the displays again") != NULL);
+            check("open() on a display that went is refused, and says what to do",
+                  strstr(yscr_error(&s), "was 'gone' at -99999,") != NULL &&
+                  strstr(yscr_error(&s), "no display has that name now: find one by name (yscr_find_display) or list "
+                                         "again (yscr_displays)") != NULL);
         }
         check("yscr_modes() on it: YSCR_ERR_ARG", yscr_modes(first[0].id, modes, 256) == YSCR_ERR_ARG);
     }

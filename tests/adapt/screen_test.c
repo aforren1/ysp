@@ -3670,25 +3670,35 @@ static void test_display_ids(void) {
     CHECK_I(out[0], first_b);
     CHECK_I(out[1], first_a);
     CHECK_I(res(first_a, cur, 2, 0), cur[1].id);
-    /* the v0.10.4 rule for an id that is not current: the name changed
-     * (the only one at those bounds), the bounds changed (the only one
-     * with that name) */
+    /* exact or refuse (review of 8701e9aa): a display renamed (the only
+     * one at those bounds) or moved (the only one with that name) between
+     * starts is refused, with what to do; v0.10.4 to 0.24.0's review
+     * builds took them by bounds or by name */
     cur[0] = dk(1000, "DELL U2412M (renamed)", -1920, 0, 1920, 1200);
     cur[1] = dk(1001, "MD-2402 24\"", 0, 0, 2560, 1440);
-    CHECK_I(res(first_b, cur, 2, 0), 1000);
-    CHECK_I(res(first_a, cur, 2, 0), 1001);
-    /* both changed, or two candidates: refused, never a guess */
-    cur[0] = dk(1002, "DELL U2412M (renamed)", 0, 0, 1280, 1024);
     CHECK_I(res(first_b, cur, 2, YSCR__DID_GONE), first_b);
+    yscr__known_why(first_b, YSCR__DID_GONE, cur, 2, err, sizeof err);
+    CHECK(strstr(err, "display 2 was 'DELL U2412M' at -1920,0 1920x1200; no display has that name now: "
+                      "find one by name (yscr_find_display)") != NULL);
+    CHECK(strstr(err, "Now: 'DELL U2412M (renamed)' at -1920,0 1920x1200; 'MD-2402") != NULL);
+    CHECK_I(res(first_a, cur, 2, YSCR__DID_GONE), first_a);
+    yscr__known_why(first_a, YSCR__DID_GONE, cur, 2, err, sizeof err);
+    CHECK(strstr(err, "display 1 was 'MD-2402 24\"' at 0,0 1920x1080; displays of that name now: 1, none with "
+                      "those bounds and order: find it by name (yscr_find_display)") != NULL);
+    CHECK(strstr(err, "gone") == NULL);                 /* its name is on screen */
+    /* the same answer at each try: a refusal lists nothing (as open()
+     * returns before its list), and a list does not make it resolve */
+    CHECK_I(res(first_a, cur, 2, YSCR__DID_GONE), first_a);
+    yscr__known_ids(cur, 2, out);
+    CHECK_I(res(first_a, cur, 2, YSCR__DID_GONE), first_a);
     cur[0] = dk(1003, "MD-2402 24\"", 0, 0, 1280, 1024);
     cur[1] = dk(1004, "MD-2402 24\"", 0, 0, 2560, 1440);
     CHECK_I(res(first_a, cur, 2, YSCR__DID_GONE), first_a);
-    yscr__known_why(first_a, YSCR__DID_GONE, err, sizeof err);
-    CHECK(strstr(err, "display 1 ('MD-2402 24\"' at 0,0 1920x1080) is gone") != NULL);
-    CHECK(strstr(err, "list the displays again") != NULL);
+    yscr__known_why(first_a, YSCR__DID_GONE, cur, 2, err, sizeof err);
+    CHECK(strstr(err, "displays of that name now: 2,") != NULL);
     /* an id never given (or one given before 32 other displays) */
     CHECK_I(res(77777, cur, 2, YSCR__DID_UNKNOWN), 77777);
-    yscr__known_why(77777, YSCR__DID_UNKNOWN, err, sizeof err);
+    yscr__known_why(77777, YSCR__DID_UNKNOWN, cur, 2, err, sizeof err);
     CHECK(strstr(err, "display 77777 is no display now") != NULL);
     CHECK(strstr(err, "list the displays again") != NULL);
 
@@ -3761,6 +3771,18 @@ static void test_display_ids(void) {
     yscr__known_ids(cur, 1, out);
     CHECK_I(out[0], 43);
     CHECK_I(res(40, cur, 1, YSCR__DID_GONE), 40);       /* not 43's display */
+    /* 43 moved to 40's bounds with the video up: two entries at one key.
+     * At the next start, before a list, neither id is taken (which one is
+     * it is unknown); the list gives the one seen last */
+    cur[0].w = 1600; cur[0].h = 1200;
+    yscr__known_ids(cur, 1, out);
+    CHECK_I(out[0], 43);
+    cur[0].id = 46;
+    CHECK_I(res(40, cur, 1, YSCR__DID_GONE), 40);
+    CHECK_I(res(43, cur, 1, YSCR__DID_GONE), 43);
+    yscr__known_ids(cur, 1, out);
+    CHECK_I(out[0], 43);
+    CHECK_I(res(43, cur, 1, 0), 46);
 
     /* open() with a mode: the list, then open(id) starts SDL's video
      * again (SDL's id 53), resolves the id, lists the displays (as open()
@@ -3788,6 +3810,8 @@ static void test_display_ids(void) {
         CHECK_I(res(50, cur, 2, 0), base);
         cur[0].w = 1920; cur[0].h = 1080;               /* closed */
         yscr__known_release(50);
+        /* open, close, open: the same answer */
+        if (k == 0) CHECK_I(res(50, cur, 2, 0), base);
     }
     cur[0].id = 90; cur[1].id = 91;                     /* listed after */
     yscr__known_ids(cur, 2, out);
@@ -3817,14 +3841,32 @@ static void test_display_ids(void) {
     yscr__known_ids(cur, 2, out);
     CHECK_I(out[0], 1); CHECK_I(out[1], 2);
     CHECK_I(res(2, cur, 2, 0), 7);
-    /* Q gone and P moved, a new start, no list yet: no entry knows P by
-     * its bounds, and the name is on two entries, so Q's id is refused */
+    /* Q gone and P moved, a new start, no list yet: Q's id is refused */
     cur[0] = dk(8, "AOC 24G2", -1920, 0, 1920, 1080);
     CHECK_I(res(2, cur, 1, YSCR__DID_GONE), 2);
-    /* and a monitor no entry knows at Q's bounds: the name is still here,
-     * so not the replaced monitor of the bounds rule */
+    /* and a monitor no entry knows at Q's bounds: refused */
     cur[1] = dk(9, "LG 27GL850", 1920, 0, 1920, 1080);
     CHECK_I(res(2, cur, 2, YSCR__DID_GONE), 2);
+    /* the other monitors moved for the switch (Windows and macOS may):
+     * while any screen is open, no list moves any entry, so after the
+     * close, the layout back, the next start gives each its id (review of
+     * 8701e9aa, M2) */
+    memset(yscr__known, 0, sizeof yscr__known);
+    cur[0] = dk(100, "MD-2402 24\"", 0, 0, 1920, 1080);
+    cur[1] = dk(101, "PHL 278B1 27\"", 1920, 0, 1920, 1080);
+    cur[2] = dk(102, "DELL U2412M", 3840, 0, 1920, 1200);
+    yscr__known_ids(cur, 3, out);
+    CHECK_I(yscr__known_hold(100), 100);
+    cur[0].w = 1280; cur[0].h = 1024;                   /* the switch */
+    cur[1].x = 1280; cur[2].x = 3200;                   /* the OS's relayout */
+    yscr__known_ids(cur, 3, out);
+    CHECK_I(out[0], 100); CHECK_I(out[1], 101); CHECK_I(out[2], 102);
+    yscr__known_release(100);
+    cur[0].w = 1920; cur[0].h = 1080; cur[1].x = 1920; cur[2].x = 3840;   /* back */
+    cur[0].id = 110; cur[1].id = 111; cur[2].id = 112;  /* a new start */
+    CHECK_I(res(101, cur, 3, 0), 111);
+    yscr__known_ids(cur, 3, out);
+    CHECK_I(out[0], 100); CHECK_I(out[1], 101); CHECK_I(out[2], 102);
     /* the two never in one list: P alone, then Q alone; P back, Q gone */
     memset(yscr__known, 0, sizeof yscr__known);
     cur[0] = dk(10, "AOC 24G2", 0, 0, 1920, 1080);
@@ -3845,9 +3887,9 @@ static void test_display_ids(void) {
     CHECK_I(res(30, cur, 1, YSCR__DID_GONE), 30);
     yscr__known_ids(cur, 1, out);
     CHECK_I(out[0], 35);
-    /* bounds alone take only a display no entry knows: a monitor of
-     * another name that a list gave its own id, or that an entry knows
-     * by its name, is not taken */
+    /* bounds alone take nothing: a monitor of another name at an id's
+     * bounds is refused, also a new model there (no replaced-monitor
+     * rule since the review of 8701e9aa) */
     memset(yscr__known, 0, sizeof yscr__known);
     cur[0] = dk(40, "Z", 0, 0, 1920, 1080);
     cur[1] = dk(41, "W", 1920, 0, 1920, 1080);
@@ -3857,31 +3899,31 @@ static void test_display_ids(void) {
     yscr__known_ids(cur, 1, out);
     CHECK_I(res(40, cur, 1, YSCR__DID_GONE), 40);       /* and now listed */
     cur[0] = dk(43, "V", 0, 0, 1920, 1080);             /* a new model at Z's place */
-    CHECK_I(res(40, cur, 1, 0), 43);                    /* the choice (DISPLAY IDS) */
+    CHECK_I(res(40, cur, 1, YSCR__DID_GONE), 40);
+    yscr__known_why(40, YSCR__DID_GONE, cur, 1, err, sizeof err);
+    CHECK(strstr(err, "no display has that name now") != NULL && strstr(err, "Now: 'V' at 0,0 1920x1080;") != NULL);
     yscr__known_ids(cur, 1, out);
-    CHECK_I(out[0], 43);                                /* its own id: no relabel */
-    CHECK_I(res(40, cur, 1, YSCR__DID_GONE), 40);       /* now another id's */
+    CHECK_I(out[0], 43);                                /* its own id */
+    CHECK_I(res(40, cur, 1, YSCR__DID_GONE), 40);
 
-    /* two displays swapped, and a new primary: the id goes with the
-     * name, not to the other display now at its bounds */
+    /* two displays swapped, a new primary, renamed: refused, never the
+     * other display now at an id's bounds */
     memset(yscr__known, 0, sizeof yscr__known);
     cur[0] = dk(70, "MD-2402 24\"", 0, 0, 1920, 1080);
     cur[1] = dk(71, "PHL 278B1 27\"", 1920, 0, 1920, 1080);
     yscr__known_ids(cur, 2, out);
     cur[0] = dk(72, "PHL 278B1 27\"", 0, 0, 1920, 1080);
     cur[1] = dk(73, "MD-2402 24\"", 1920, 0, 1920, 1080);
-    CHECK_I(res(70, cur, 2, 0), 73);
-    CHECK_I(res(71, cur, 2, 0), 72);
+    CHECK_I(res(70, cur, 2, YSCR__DID_GONE), 70);
+    CHECK_I(res(71, cur, 2, YSCR__DID_GONE), 71);
     cur[1] = dk(74, "MD-2402 24\"", -1920, 0, 1920, 1080);   /* PHL made primary, at 0,0 */
-    CHECK_I(res(70, cur, 2, 0), 74);
-    /* the name at two places, another display at the bounds: refused */
+    CHECK_I(res(70, cur, 2, YSCR__DID_GONE), 70);
     cur[2] = dk(75, "MD-2402 24\"", 3840, 0, 1920, 1080);
     CHECK_I(res(70, cur, 3, YSCR__DID_GONE), 70);
-    /* no display with the name: the one at the bounds (a rename) */
     cur[1] = dk(76, "DELL U2412M", -1920, 0, 1920, 1200);
-    CHECK_I(res(71, cur, 2, 0), 72);
+    CHECK_I(res(71, cur, 2, YSCR__DID_GONE), 71);
     cur[0] = dk(77, "MD-2402 24\" (renamed)", 0, 0, 1920, 1080);
-    CHECK_I(res(70, cur, 2, 0), 77);
+    CHECK_I(res(70, cur, 2, YSCR__DID_GONE), 70);
     /* in a list, the swap gives each display its own id: a new one for
      * a name at new bounds, never the other one's */
     cur[0] = dk(78, "PHL 278B1 27\"", 0, 0, 1920, 1080);
@@ -3902,6 +3944,10 @@ static void test_display_ids(void) {
     cur[0].x = 1024;
     yscr__known_ids(cur, 2, out);
     CHECK_I(out[0], 90); CHECK_I(out[1], 91);
+    /* one of them moved between starts: unnamed, so never by its name */
+    cur[0] = dk(92, "", 3000, 0, 1024, 768);
+    CHECK_I(res(90, cur, 1, YSCR__DID_GONE), 90);
+    CHECK_I(res(91, cur, 1, YSCR__DID_GONE), 91);
 
     /* fixed memory: a display listed every time keeps its id while 100
      * others come and go; the oldest of those goes after 32 */
@@ -3913,7 +3959,7 @@ static void test_display_ids(void) {
         yscr__known_ids(cur, 2, out);
         if (i == 0) { first_a = out[0]; x0 = out[1]; }
         CHECK_I(out[0], first_a);
-        /* 32 entries: x0's still there, but its name is on 31 entries */
+        /* x0's entry still there, its bounds not */
         if (i == YSCR__KNOWN_MAX - 2) CHECK_I(res(x0, cur, 2, YSCR__DID_GONE), x0);
         if (i == YSCR__KNOWN_MAX - 1) CHECK_I(res(x0, cur, 2, YSCR__DID_UNKNOWN), x0);
     }
@@ -3941,31 +3987,33 @@ static void test_display_ids(void) {
 #endif
 
 #if defined(YSCR__KNOWN_MAX)
-/* DISPLAY IDS, random (review of 803ad466): 4 displays through starts of
- * SDL's video, lists, hotplugs, moves, opens with a mode switch and
- * resolves, with these checked after every step:
+/* DISPLAY IDS, random (reviews of 803ad466 and 8701e9aa): 4 displays
+ * through starts of SDL's video, lists, hotplugs, moves, opens with a mode
+ * switch (sometimes with the OS moving the other displays for it, undone at
+ * the close) and resolves, with hotplugs and moves during an open too, and
+ * with these checked after every step:
  *   (a) no id twice in one list;
  *   (b) no id in a list is the current SDL id of another current display;
  *   (c) an id given to display X never resolves to another display while
  *       X is present;
  *   (d) a display keeps its id from list to list, except in a new start
  *       of SDL's video when its name or bounds differ from those at its
- *       last list (a screen's mode switch does not count); and no list
- *       gives it an id another display had;
+ *       last list made while no screen was open, and except after a
+ *       replug (a display plugged in while a screen is open may get its
+ *       old id back at the next start); no list gives it an id another
+ *       display had;
  *   (e) a resolve never gives a display that a list in this start gave
  *       another id; an open's window display keeps the id open() listed,
  *       and open()'s hold is on that id;
- *   (f) an id last given to a display that is gone names no other
- *       display, except: the only one with its name, when the header has
- *       not seen that name on two entries (the display moved, or another
- *       of its model: not told apart); the one at its bounds when no
- *       display has its name (a replaced monitor: a choice) or has its
- *       name too (twins).
+ *   (f) an id that is not current names only the display a list in this
+ *       start gave it to, or one with exactly the name and bounds of its
+ *       entry; never a display of another name than the display it was
+ *       last given to.
  * (a), (b), (e) and (f) hold for every display. (c) and (d) hold for a display
  * whose name no other display has, while the table has its entry; one
  * model twice can trade ids (DISPLAY IDS). YSCR_IDS_FUZZ_SEEDS sets the
  * number of seeds (default 3000: 0.25 s CPU here; 200000 passed). */
-typedef struct { int present, x, w, mode; uint32_t sdl, id, last_start; char name[8]; int lx, lw, lmode; } fz_disp;
+typedef struct { int present, x, w, mode; uint32_t sdl, id, last_start; char name[8]; int lx, lw; } fz_disp;
 static uint64_t g_fz;
 static uint32_t fz_rand(uint32_t n) {
     g_fz ^= g_fz << 13; g_fz ^= g_fz >> 7; g_fz ^= g_fz << 17;
@@ -3981,7 +4029,7 @@ static void test_display_ids_fuzz(void) {
     for (seed = 1; seed <= n_seeds; seed++) {
         fz_disp d[4];
         uint32_t given_to[4096], sdl_next = 1, start = 1;
-        int order[4], i, j, step, shared_name[4], open_at = -1;
+        int order[4], i, j, step, shared_name[4], open_at = -1, relayout = 0;
         uint32_t open_id = 0, held_id = 0;
         g_fz = 0x9E3779B97F4A7C15ull ^ (uint64_t)seed * 0x100000001B3ull;
         memset(yscr__known, 0, sizeof yscr__known);
@@ -4011,13 +4059,14 @@ static void test_display_ids_fuzz(void) {
                 for (i = 0; i < 4; i++) if (d[i].present) d[i].sdl = sdl_next++;
                 continue;
             }
-            if (r < 16 && open_at < 0) {                /* hotplug */
+            if (r < 16) {                               /* hotplug, not of the window's display */
                 i = (int)fz_rand(4);
+                if (i == open_at) continue;
                 if (d[i].present) { int m = 0; for (j = 0; j < 4; j++) m += d[j].present; if (m > 1) { d[i].present = 0; d[i].sdl = 0; } }
                 else { d[i].present = 1; d[i].sdl = sdl_next++; d[i].id = 0; }
                 continue;
             }
-            if (r < 22 && open_at < 0) {                /* a move or a new desktop size */
+            if (r < 22) {                               /* a move or a new desktop size */
                 i = (int)fz_rand(4);
                 if (fz_rand(2)) d[i].x = xs[fz_rand(4)]; else d[i].w = ws[fz_rand(2)];
                 continue;
@@ -4025,7 +4074,8 @@ static void test_display_ids_fuzz(void) {
             for (i = 0; i < 4; i++) {
                 int p = order[i];
                 if (!d[p].present) continue;
-                cur[n] = dk(d[p].sdl, d[p].name, d[p].x, 0, d[p].mode ? 1280 : d[p].w, d[p].mode ? 1024 : (d[p].w == 1920 ? 1080 : 1440));
+                cur[n] = dk(d[p].sdl, d[p].name, d[p].x + (relayout && p != open_at ? -640 : 0), 0, d[p].mode ? 1280 : d[p].w,
+                            d[p].mode ? 1024 : (d[p].w == 1920 ? 1080 : 1440));
                 who[n++] = p;
             }
             if (r < 70) {                               /* a list */
@@ -4038,7 +4088,7 @@ static void test_display_ids_fuzz(void) {
                     }
                     if (!shared_name[who[i]]) {
                         int kept = x->id && x->id == out[i];
-                        int same_home = x->lx == x->x && x->lw == x->w && x->lmode == x->mode;
+                        int same_home = x->lx == x->x && x->lw == x->w;
                         int known = 0;
                         for (k = 0; k < YSCR__KNOWN_MAX; k++) known |= yscr__known[k].k.id == x->id;
                         /* (d): the id changes only in a new start, for a display at other bounds than at its last list */
@@ -4047,8 +4097,11 @@ static void test_display_ids_fuzz(void) {
                             !shared_name[given_to[out[i]]]) bad[3]++;
                     }
                     if (out[i] < 4096) given_to[out[i]] = (uint32_t)who[i];   /* twins may trade */
+                    /* an id given while a screen is open (a replug) may give
+                     * way to the display's old id at the next start */
+                    if (open_at >= 0 && x->id != out[i]) x->lx = -999999;
                     x->id = out[i]; x->last_start = start;
-                    if (who[i] != open_at) { x->lx = x->x; x->lw = x->w; x->lmode = x->mode; }   /* held: open() */
+                    if (open_at < 0) { x->lx = x->x; x->lw = x->w; }   /* else frozen: a screen is open */
                 }
                 if (open_at >= 0) {                      /* (e): the window's display */
                     for (i = 0; i < n; i++) if (who[i] == open_at && out[i] != open_id) bad[4]++;
@@ -4065,20 +4118,16 @@ static void test_display_ids_fuzz(void) {
                 for (i = 0; i < n; i++) if (cur[i].id == got) q = who[i];
                 if (q < 0) { bad[4]++; continue; }
                 if (id < 4096 && given_to[id] != 0xffffffffu && given_to[id] != (uint32_t)q) {
-                    int x = (int)given_to[id], name_here = 0, at_rect = 0, c = -1, e_shared = 0, same_name;
+                    int x = (int)given_to[id];
                     if (d[x].present && !shared_name[x] && !shared_name[q]) bad[2]++;   /* (c) */
-                    for (j = 0; j < 4; j++) name_here |= d[j].present && !strcmp(d[j].name, d[x].name);
-                    for (j = 0; j < n; j++) if (who[j] == q) c = j;
+                    if (strcmp(d[q].name, d[x].name) != 0) bad[5]++;                    /* (f) */
+                }
+                if (got != id) {                        /* (f): by raw, or exact */
+                    int c = -1;
+                    for (j = 0; j < n; j++) if (cur[j].id == got) c = j;
                     for (k = 0; k < YSCR__KNOWN_MAX; k++)
-                        if (yscr__known[k].k.id == id && c >= 0) {
-                            at_rect = yscr__known[k].k.x == cur[c].x && yscr__known[k].k.w == cur[c].w &&
-                                      yscr__known[k].k.h == cur[c].h;
-                            e_shared = (int)yscr__known[k].shared;
-                        }
-                    same_name = !strcmp(d[q].name, d[x].name);
-                    /* (f): moved, or one of a model the header has seen once;
-                     * the replaced monitor (a choice); twins */
-                    if (!d[x].present && !(same_name && !e_shared) && !(at_rect && (!name_here || same_name))) bad[5]++;
+                        if (yscr__known[k].k.id == id && yscr__known[k].raw != got && !yscr__dkey_same(&yscr__known[k].k, &cur[c]))
+                            bad[5]++;
                 }
                 /* (e): not a display listed in this start under another id */
                 if (id != got && d[q].id && d[q].id != id && d[q].sdl == got) {
@@ -4101,21 +4150,26 @@ static void test_display_ids_fuzz(void) {
                 open_id = out[q];
                 for (i = 0; i < n; i++) {
                     fz_disp* x = &d[who[i]];
-                    x->id = out[i]; x->last_start = start; x->lx = x->x; x->lw = x->w; x->lmode = x->mode;
+                    for (j = 0; j < n; j++) if (j != i && out[j] == out[i]) bad[0]++;   /* (a) */
+                    x->id = out[i]; x->last_start = start; x->lx = x->x; x->lw = x->w;
                     if (out[i] < 4096) given_to[out[i]] = (uint32_t)who[i];
                 }
                 held_id = yscr__known_hold(cur[q].id);
                 if (held_id != open_id) bad[4]++;
                 d[open_at].mode = 1;                     /* the switch */
                 cur[q].w = 1280; cur[q].h = 1024;
+                relayout = (int)fz_rand(2);              /* the OS moves the others */
+                for (i = 0; i < n; i++) if (relayout && i != q) cur[i].x -= 640;
                 yscr__known_ids(cur, n, out);            /* yscr_get_display() */
                 if (out[q] != open_id) bad[4]++;
             } else {                                    /* the close */
                 d[open_at].mode = 0;
                 open_at = -1;
+                relayout = 0;
                 yscr__known_release(held_id);
             }
         }
+        if (open_at >= 0) yscr__known_release(held_id);
     }
     printf("display ids, random: %ld seeds, %ld steps, %ld resolves (%ld refused); "
            "(a) %ld (b) %ld (c) %ld (d) %ld (e) %ld (f) %ld\n", n_seeds, steps, resolves, refused, bad[0], bad[1], bad[2],
