@@ -1033,7 +1033,7 @@ static void unit_ssrc_rr(void) {
  * hand. A clock from its at-th read on runs hook once, then jumps step at
  * each read, as a thread preempted before each read would see it. */
 typedef struct {
-    int at, calls;
+    int at, calls, once;   /* once: the jump at the at-th read only */
     void (*hook)(void);
     int64_t step, skew;
 } pl_clock;
@@ -1042,7 +1042,7 @@ static int64_t pl_tick(pl_clock* c, int64_t t) {
     /* unarmed: no write, as other tests' peer threads send too */
     if (!c->at) return t;
     c->calls++;
-    if (c->calls >= c->at) {
+    if (c->calls >= c->at && (!c->once || c->calls == c->at)) {
         if (c->hook && c->calls == c->at) c->hook();
         c->skew += c->step;
     }
@@ -1224,10 +1224,36 @@ static void unit_neon_silence(void) {
     printf("unit: Neon, a gaze packet in the silence check's stall after an RTCP packet: %d (%s)\n", rc,
            rc < 0 ? yeye__pl_strerror(rc) : "a sample");
     CHECK(g_now_c.calls >= 3 && rc == 1 && s.seq == 8);
+    /* a gaze packet that gives no sample (seq 8 again, a duplicate) in the
+     * silence check's stall: the look after the clock saw gaze arrive, so
+     * not SILENT, and the clock jumps once (pupil-63) */
+    nn.gaze.last_rx_ns = yrt_now_ns();
+    g_po_n = neon_gaze_unit(u, 8);
+    pl_arm(&g_now_c, 2, po_hook_send, YRT_S(1));
+    g_now_c.once = 1;
+    rc = yeye__pl_neon_poll(&nn, 0, &s, &t_read);
+    printf("unit: Neon, a duplicate gaze packet in the silence check's stall: %d (%s)\n", rc,
+           rc < 0 ? yeye__pl_strerror(rc) : rc ? "a sample" : "no sample");
+    CHECK(g_now_c.calls >= 3 && rc == 0);
     /* nothing sent: SILENT */
     nn.gaze.last_rx_ns = yrt_now_ns();
     pl_arm(&g_now_c, 2, NULL, YRT_S(1));
     CHECK(yeye__pl_neon_poll(&nn, 0, &s, &t_read) == YEYE__PL_E_SILENT);
+    /* the look after the clock does not wait: an RTCP packet ends the first
+     * look of a 3 s poll, the clock then says silent, SILENT at once
+     * (pupil-64; the reader polls with timeout 0, where it waits 0 anyway) */
+    {
+        int64_t t0;
+        nn.gaze.last_rx_ns = yrt_now_ns();
+        po_send(g_po_srv, rtcp, sizeof rtcp);
+        po_until_readable();
+        pl_arm(&g_now_c, 2, NULL, YRT_S(1));
+        t0 = yrt_real_ns();
+        rc = yeye__pl_neon_poll(&nn, YRT_S(3), &s, &t_read);
+        t0 = yrt_real_ns() - t0;
+        printf("unit: Neon, SILENT in a 3 s poll after %.1f ms\n", (double)t0 / 1e6);
+        CHECK(rc == YEYE__PL_E_SILENT && t0 < YRT_S(1));
+    }
     yeye__pl_fd_close(&nn.gaze.ctl);
     g_po_cli = YEYE__PL_BADFD;
     po_close();

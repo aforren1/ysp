@@ -3780,15 +3780,26 @@ replace = '''        if (t - since > e->d.silent_ns) { yeye__lose(e, YEYE_WHY_SI
 
 [[mutant]]
 id = "cam-166"
-name = "the webcam reader reads the feed count before its clock"
+name = "the webcam reader's stall without a look at the feed count after its clock"
 test = "cam_unit"
-why = "v0.12.1: a reader stalled between its look at the feed count and its clock read counted a stall, with a stall text, while the caller fed frames."
-find = '''    uint32_t head = yeye__ld(&b->r_head);
-    int64_t now = yeye__now(e);
-    uint32_t fed = yeye__ld(&b->fed);'''
-replace = '''    uint32_t head = yeye__ld(&b->r_head);
-    uint32_t fed = yeye__ld(&b->fed);
+why = "v0.12.1: a reader stalled between its look at the feed count and its clock read counted a stall, with a stall text, while the caller fed frames (v0.12.0's order)."
+find = '''        fed = yeye__ld(&b->fed);
+        if (fed != b->seen_fed) {
+            fed_moved = 1;
+            now = yeye__now(e);
+        }'''
+replace = '''        (void)0;'''
+
+[[mutant]]
+id = "cam-167"
+name = "the webcam reader times a moved feed count by a clock read before its look"
+test = "cam_unit"
+why = "v0.12.1 review: the clock, then the look at fed, with the moved count timed by that clock: a reader stalled between the two while frames came put them at the old time, and the next step counted a stall."
+find = '''    uint32_t head = yeye__ld(&b->r_head), fed = yeye__ld(&b->fed);
     int64_t now = yeye__now(e);'''
+replace = '''    uint32_t head = yeye__ld(&b->r_head), fed;
+    int64_t now = yeye__now(e);
+    fed = yeye__ld(&b->fed);'''
 
 [[mutant]]
 id = "pupil-57"
@@ -3865,3 +3876,29 @@ find = '''            if (left <= 0) {
             got = yeye__pl_recv(r->ctl, r->in + r->in_n, sizeof r->in - r->in_n, left);'''
 replace = '''            if (left <= 0) return YEYE__PL_E_TIMEOUT;
             got = yeye__pl_recv(r->ctl, r->in + r->in_n, sizeof r->in - r->in_n, left);'''
+
+# v0.12.1 review: the branches the first tests left open.
+
+[[mutant]]
+id = "eye-145"
+name = "the newest slot's reader goes on after a late look that met a write"
+test = "eye"
+why = "v0.12.1 review: a late look that saw the count change during the copy must give up; going on, a reader beside a writer that keeps writing spins with no bound."
+find = '''        if (s1 != s2) { if (late) return false; continue; }'''
+replace = '''        if (s1 != s2) { if (late) {} continue; }'''
+
+[[mutant]]
+id = "pupil-63"
+name = "Neon SILENT after the look that follows the clock, though gaze arrived in it"
+test = "pupil"
+why = "v0.12.1 review: a gaze packet that gives no sample (a duplicate) still shows the phone sends; SILENT then made it LOST."
+find = '''        if (quiet && n->gaze.last_rx_ns == quiet_rx) return YEYE__PL_E_SILENT;'''
+replace = '''        if (quiet) return YEYE__PL_E_SILENT;'''
+
+[[mutant]]
+id = "pupil-64"
+name = "Neon's look after the silent clock waits out the poll's timeout"
+test = "pupil"
+why = "v0.12.1 review: the look that decides SILENT does not wait. The reader polls with timeout 0, where it waits 0 either way, so this only matters to a caller with a timeout."
+find = '''        if (left < 0 || quiet) left = 0;'''
+replace = '''        if (left < 0) left = 0;'''

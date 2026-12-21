@@ -351,7 +351,7 @@ resolve count, while `ynet_inlet_error()` named the stream.
 | Question | Decision | Why |
 |---|---|---|
 | The FAILED snapshot | `ynet__fail()` refreshes the stats and copies them whole, with the clock origins, in the hold of the lock that writes the message; both wrong-stream paths call it | The stats agree with the message and the state |
-| The edge check | Now has a test: an edge on channel 2 of a 2-channel stream is FAILED with "edge 0 reads channel 2 of 2", also through the wait; channel 1 runs | v0.4.2 changed this path with no test of it |
+| The edge check | A boundary test: an edge on channel 2 of a 2-channel stream is FAILED with "edge 0 reads channel 2 of 2", also through the wait; channel 1 runs | `test_resolve` had channel 3 of a 1-channel stream, which `>` for `>=` passes, and no check of the message |
 | Version | Patch (0.4.3) | No API or layout change |
 
 ## The LabStreamer
@@ -520,7 +520,7 @@ liblsl only.
 | `tests/adapt/net_test.c` (`test_fail_snapshot()`) | 4652 checks pass (15 new), also under ASan with UBSan and under ThreadSanitizer (`setarch -R`). Manual mode; the test calls the reader's open step directly and reads `ynet_inlet_stats()` before the step's publish: on a stream of the wrong format, FAILED, the stream's name and uid, 1 resolve, "has format" in the message; an edge past the last channel, FAILED with "edge 0 reads channel 2 of 2", also through `ynet_inlet_wait_running()`; an edge on channel 1 runs |
 | One CPU under an `rtprio` grant | The test's inlets on a reader thread set `desc.no_elevate`. Before, with a hard `RLIMIT_RTPRIO` of 50, `taskset -c 0` and a 30 or 60 s limit: the test hung in `test_wait_stall` (killed). The reader ran SCHED_FIFO and, with `desc.now`, steps without a sleep while OPENING or FAILED, so it held the only CPU from the main thread that opens its gates. After: 3 of 3 runs pass, about 5.5 s each. The test's 10 kHz producer thread still elevates; these runs passed with it |
 | Compile checks | `tests/compile/net.c` and `net.cpp`: C99, C11, C++17, and C++17 with `YNET_NO_THREADS` or `YRT_NO_THREADS`, with `-Werror` |
-| Mutants (`tests/mutate/net.toml`) | `fsn-01` (only the state published) and `edge-01` (`>` for `>=` in the edge check): 2 of 2 killed. `fmg-01` re-anchored, killed; `fmg-02` killed. `--check`: 0 mismatches |
+| Mutants (`tests/mutate/net.toml`) | `fsn-01` (only the state published) and `edge-01` (`>` for `>=` in the edge check, which the older test of channel 3 of 1 did not catch): 2 of 2 killed. `fmg-01` re-anchored, killed; `fmg-02` killed. `--check`: 0 mismatches |
 
 ### A FAILED inlet's reason (v0.4.2)
 
@@ -531,7 +531,7 @@ Linux desktop (Debian 12, GCC 12.2, i5-14500), 2026-12-21 (load average
 |---|---|
 | `tests/adapt/net_test.c` (`test_fail_message()`) | 4637 checks pass (12 new), also under ASan with UBSan and under ThreadSanitizer (`setarch -R`); 6 runs in a row pass. A stream of the wrong format, the inlet thread on the real clock. The reader's first clock read after it drops the stream (the FAILED record) waits at a gate. A wait of 0 then gives TIMEOUT. A second wait looks (OPENING); its clock read after the look opens the gate, waits for FAILED, and returns the clock value of the look, so the wait ends on its TIMEOUT path: `YNET_ERR_STATE` with "has format". A third wait gives the same at once (under 500 ms of its 1 s). With the v0.4.1 header, 3 checks fail: "not running in time (state opening)" |
 | Compile checks | ctest `compile_net_c`, `compile_net_cxx` and `net_key_fuzz_seeds` pass |
-| Mutants (`tests/mutate/net.toml`) | `fmg-01` (the reader's old order on the format path) and `fmg-02` (the wait's message by the state of its look): 2 of 2 killed. `net-19` (a FAILED wait waits out its timeout) now ends with the reason either way; the new under-500 ms check kills it. All 45: as expected (`net-17` survives as before). The edge-channel path has the same change and no test of its own (v0.4.3 adds one) |
+| Mutants (`tests/mutate/net.toml`) | `fmg-01` (the reader's old order on the format path) and `fmg-02` (the wait's message by the state of its look): 2 of 2 killed. `net-19` (a FAILED wait waits out its timeout) now ends with the reason either way; the new under-500 ms check kills it. All 45: as expected (`net-17` survives as before). The edge-channel path has the same change and no test of its message (v0.4.3 adds one) |
 
 ### The clock before the look (v0.4.1)
 

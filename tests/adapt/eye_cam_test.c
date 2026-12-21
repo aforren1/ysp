@@ -2702,22 +2702,37 @@ static void unit_drift(yeye_tracker* e) {
     CHECK(yeye__cam_cal(e, YEYE__CAL_ACCEPT, 0, 0, 0) == YEYE_OK && b->off_x == 0.0f && b->off_y == 0.0f);
 }
 
-/* v0.12.1: the reader reads its clock before its look at the feed count.
- * Until v0.12.0 it looked, then read the clock: a reader stalled between
- * the two, while the caller fed frames, counted a stall and wrote a "stall"
- * text. desc.now feeds a frame (the count) and moves the clock 2 s, past
- * the 1 s threshold, at the reader's clock read (cam-166). A stall with no
- * frame is still a stall. */
+/* v0.12.1: a stall from a look at the feed count after the clock read,
+ * and a feed timed by a clock read after the look that saw it. Until
+ * v0.12.0 the reader looked, then read the clock: a reader stalled between
+ * the two, while the caller fed frames, counted a stall and wrote a
+ * "stall" text. The first fix read the clock, then looked, and timed a
+ * moved count by that clock: a stall between the two put the feeds at the
+ * old time, and the next step counted the stall. so_now's modes: 1 feeds
+ * a frame and moves the clock 2 s, past the 1 s threshold, before it
+ * returns (the first half, cam-166); 2 returns the time, then feeds 60
+ * frames and moves the clock 2 s (the second half, cam-167); 0 moves it
+ * 1 ms. A stall with no frame is still a stall. */
 static yeye_tracker g_so;
-static int g_so_feed;
+static int g_so_mode;
 static int64_t so_now(void* ctx) {
     yeye__camb_t* b = yeye__camb(&g_so);
+    int64_t t;
     (void)ctx;
-    if (g_so_feed) {
-        g_so_feed = 0;
+    if (g_so_mode == 1) {
+        g_so_mode = 0;
         yeye__st(&b->fed, yeye__ld(&b->fed) + 1u);
+        g_fake_t += YRT_S(2);
+        return g_fake_t;
     }
-    g_fake_t += YRT_S(2);
+    if (g_so_mode == 2) {
+        g_so_mode = 0;
+        t = g_fake_t;
+        yeye__st(&b->fed, yeye__ld(&b->fed) + 60u);
+        g_fake_t += YRT_S(2);
+        return t;
+    }
+    g_fake_t += YRT_MS(1);
     return g_fake_t;
 }
 
@@ -2734,11 +2749,24 @@ static void unit_stall_order(void) {
     g_fake_t = YRT_S(10);
     b->fed = b->seen_fed = 5u;
     b->seen_fed_t = g_fake_t;
-    g_so_feed = 1;
+    /* a frame fed in the reader's clock read */
+    g_so_mode = 1;
     CHECK(yeye__cam_read(e, items, 4) == 0);
     printf("unit: a frame fed in the reader's clock read: stalls %llu, seen %u of %u fed\n",
            (unsigned long long)b->stalls, b->seen_fed, b->fed);
     CHECK(b->stalls == 0 && b->stalled_since == 0 && b->seen_fed == 6u);
+    CHECK(yeye__cam_read(e, items, 4) == 0);
+    CHECK(b->stalls == 0 && b->stalled_since == 0);
+    /* 60 frames fed after the reader's clock read, the next step 1 ms
+     * after them */
+    g_so_mode = 2;
+    CHECK(yeye__cam_read(e, items, 4) == 0);
+    CHECK(yeye__cam_read(e, items, 4) == 0);
+    printf("unit: 60 frames fed after the reader's clock read: stalls %llu, seen %u of %u fed\n",
+           (unsigned long long)b->stalls, b->seen_fed, b->fed);
+    CHECK(b->stalls == 0 && b->stalled_since == 0 && b->seen_fed == 66u);
+    /* no frame for 2 s: a stall */
+    g_fake_t += YRT_S(2);
     CHECK(yeye__cam_read(e, items, 4) == 0);
     CHECK(b->stalls == 1 && b->stalled_since > 0);
     yeye__lock_free(yeye__mx(e));

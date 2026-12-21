@@ -809,13 +809,15 @@
  *          poll (both checks), and the reader's silent_ns check, which now
  *          takes the step's first clock read (LOST comes up to one step
  *          later). The webcam's reader read fed before the clock and
- *          counted a stall while frames came in; yeye_newest() looked at a
- *          write in progress and gave up after a clock read that came
- *          after the write ended. The Pupil socket calls (send, ZMTP
+ *          counted a stall while frames came in; now a clock that says
+ *          stalled gets a second look at fed, and a feed it sees a clock
+ *          read after it. yeye_newest() looked at a write in progress and
+ *          gave up after a clock read that came after the write ended. The Pupil socket calls (send, ZMTP
  *          READY, HTTP, RTSP) past their deadline make one more send or
  *          read that does not wait, and ZMTP READY reads the bytes in hand
  *          before the clock. Test-only seams (YEYE__PL_REAL,
- *          YEYE__PL_NOW, YEYE__NEWEST_STALL). No API or layout change.
+ *          YEYE__PL_NOW, YEYE__NEWEST_STALL, YEYE__NEWEST_COPY). No API
+ *          or layout change.
  *   v0.12.0 - A FAILED tracker's reason is what a wait reports, and only
  *          the caller's calls write yeye_error(). The connect helper wrote
  *          its reason (a wrong link version, the webcam's models) into the
@@ -2392,10 +2394,14 @@ static void yeye__newest_put(yeye_tracker* e, const yeye_sample* x) {
  * preempted inside one holds the slot longer; the frame thread must not
  * spin until it runs again. */
 #define YEYE__NEWEST_NS 50000
-/* Test-only seam, not API: tests/adapt/eye_test.c stalls the reader of the
- * newest slot just before its clock read. */
+/* Test-only seams, not API: tests/adapt/eye_test.c stalls the reader of
+ * the newest slot just before its clock read, and writes the slot during
+ * its copy. */
 #ifndef YEYE__NEWEST_STALL
 #define YEYE__NEWEST_STALL() ((void)0)
+#endif
+#ifndef YEYE__NEWEST_COPY
+#define YEYE__NEWEST_COPY() ((void)0)
 #endif
 
 YEYE_API bool yeye_newest(yeye_tracker* e, yeye_sample* out) {
@@ -2421,6 +2427,7 @@ YEYE_API bool yeye_newest(yeye_tracker* e, yeye_sample* out) {
         s1 = yeye__ld(&e->nseq);
         if (s1 & 1u) { if (late) return false; continue; }
         for (i = 0; i < 8; i++) w[i] = yeye__ld64r(&e->nw[i]);
+        YEYE__NEWEST_COPY();
         yeye__fence_acq();
         s2 = yeye__ld(&e->nseq);
         if (s1 != s2) { if (late) return false; continue; }
@@ -10385,15 +10392,25 @@ static int yeye__cam_point_of(const yeye__camb_t* b, int64_t t) {
 
 static int yeye__cam_read(yeye_tracker* e, yeye__item* out, int cap) {
     yeye__camb_t* b = yeye__camb(e);
-    /* the clock before the look at fed, and after the one at the results:
-     * a reader stalled between fed and a clock read after it counted a
-     * stall while the caller fed frames (v0.12.1), and a result's
-     * latency is not negative */
-    uint32_t head = yeye__ld(&b->r_head);
+    /* the clock after the looks at the results (a result's latency is not
+     * negative) and at fed (a moved fed's time is not older than the
+     * look that saw it) */
+    uint32_t head = yeye__ld(&b->r_head), fed = yeye__ld(&b->fed);
     int64_t now = yeye__now(e);
-    uint32_t fed = yeye__ld(&b->fed);
     float nan = NAN;
     int n = 0, changed = 0, fed_moved = fed != b->seen_fed, tries;
+    /* a stall from a look at fed after the clock read, and a feed it sees
+     * timed by a clock read after it: a reader stalled between its look
+     * and its clock read counted a stall while the caller fed frames
+     * (v0.12.1). Only when the clock says stalled, so no read on the fast
+     * path */
+    if (!fed_moved && !b->stalled_since && b->stall_ns > 0 && now - b->seen_fed_t > b->stall_ns) {
+        fed = yeye__ld(&b->fed);
+        if (fed != b->seen_fed) {
+            fed_moved = 1;
+            now = yeye__now(e);
+        }
+    }
     /* a stall is seen while it lasts, from the feeds (a camera that is gone
      * sends no next frame to end it) */
     if (fed_moved) {
