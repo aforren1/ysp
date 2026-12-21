@@ -405,6 +405,10 @@
  *          full buffer refused, though the stall made room. A clock past
  *          the deadline now gets one more read or write that does not
  *          wait. A test-only clock seam (YSER__NOW_NS). No API change.
+ *          The Windows read's resume after a purge aborted it keeps the
+ *          old order: a rare path (a YSER_PURGE_RX on the reading
+ *          thread), and a last look there is a second read with new
+ *          timeouts, not built here (docs/serial.md).
  *   v0.7.1 - Documentation only (numbered v0.6.3 on its branch, merged over
  *          v0.6.3 and v0.7.0): TIMING and STATUS give the first Linux
  *          run (a Teensy 4.0 on cdc_acm), where a byte write returns
@@ -528,9 +532,12 @@
  *   code. The timing code is ysp/rt.h's, so its STATUS block applies too.
  *   v0.7.2 (2026-12-21, the Linux desktop, GCC 12.2): serial_test.c's
  *   test_wait_stall stalls the caller at a clock read inside a READ_ALL
- *   read and a timed write on a pseudo-terminal; it passes 500 of 500
- *   runs, also under ASan, UBSan and ThreadSanitizer. Mutants ser-04 and
- *   ser-05 restore the old order: both killed. Windows: the write did not
+ *   read and a 1 MB timed write on a pseudo-terminal (more than any
+ *   buffer, so the size and the load do not matter); it passed 1200 of
+ *   1200 runs 40 in parallel, 3000 of 3000 with 20 CPU-bound processes
+ *   too, and 200 of 200 one at a time, also under ASan, UBSan and
+ *   ThreadSanitizer. Mutants ser-04 and ser-05 restore the old order:
+ *   both killed. Windows: the write did not
  *   change (its bound is the driver's); READ_ALL's last read there is the
  *   read with timeout 0 (return what is buffered), not built here.
  *

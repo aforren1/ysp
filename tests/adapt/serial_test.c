@@ -127,17 +127,18 @@ static int drain_master(void) {
     return n;
 }
 /* reads all through the stall: the pseudo-terminal moves the port's bytes
- * to the master a few kB at a time */
+ * to the master a few kB at a time. g_drained counts them: all the bytes
+ * the write took before the stall. */
+static long g_drained;
 static void stall_read_all(void) {
     int64_t end = (int64_t)yrt_now_ns() + YRT_MS(80);
-    while ((int64_t)yrt_now_ns() < end) (void)drain_master();
+    while ((int64_t)yrt_now_ns() < end) g_drained += drain_master();
 }
 
 static void test_wait_stall(int m, const char* name) {
     yser_desc d;
     char b[8];
     int n, k, hit, fl;
-    long cap;
     char* big;
     g_m = m;
     memset(&g_p, 0, sizeof g_p);
@@ -165,32 +166,29 @@ static void test_wait_stall(int m, const char* name) {
     CHECK(hit == 1, "the stall hit inside the read");
     CHECK(n == 6 && memcmp(b, "abcdef", 6) == 0, "READ_ALL reads the bytes that came in the stall");
 
-    /* a write: the room the stall made is used (ser-05). The buffer's
-     * size first: a write the full buffer cuts short. */
+    /* a write: the room the stall made is used (ser-05). 1 MB is more
+     * than any pseudo-terminal's buffer (Linux took 13824 to 15872 bytes
+     * here; macOS clamps its buffer to 2048), so the buffer refuses a
+     * write in the call on any system and at any load. The stall reads
+     * all the bytes the write took before it; a write that stops there
+     * returns that count, and a write that uses the room returns more. */
     big = (char*)calloc(1u << 20, 1);
     CHECK(big != NULL, "1 MB");
     if (big) {
-        cap = yser_write(&g_p, big, 1 << 20);
-        CHECK(cap > 0 && cap < (1 << 20), "a write that fills the buffer is short");
+        g_drained = 0;
+        g_stall_hits = 0;
+        g_stall_when = when_refused;
+        g_stall_fn = stall_read_all;
+        errno = 0;
+        n = yser_write(&g_p, big, 1 << 20);
+        g_stall_fn = NULL;
+        hit = g_stall_hits;
+        if (getenv("SER_DEBUG") || n <= g_drained || hit != 1)
+            printf("serial_test: the write: %d bytes, %ld read in the stall, stall %d\n", n, g_drained, hit);
+        CHECK(hit == 1, "the stall hit inside the write");
+        CHECK(n > 0 && n < (1 << 20), "the write is short");
+        CHECK(n > g_drained, "the write takes the room the stall made");
         (void)drain_master();
-        if (cap > 0 && cap < (1 << 19)) {
-            /* 4 kB past the fill: the full buffer must refuse a write in
-             * the call, and the rest must fit the room the stall makes.
-             * A fill was 13824 to 15872 bytes in 860 runs here. */
-            int len = (int)cap + 4096;
-            g_stall_hits = 0;
-            g_stall_when = when_refused;
-            g_stall_fn = stall_read_all;
-            errno = 0;
-            n = yser_write(&g_p, big, len);
-            g_stall_fn = NULL;
-            hit = g_stall_hits;
-            if (getenv("SER_DEBUG") || n != len || hit != 1)
-                printf("serial_test: the write after the stall: %d of %d, the fill %ld, stall %d\n", n, len, cap, hit);
-            CHECK(hit == 1, "the stall hit inside the write");
-            CHECK(n == len, "the write takes the room the stall made");
-            (void)drain_master();
-        }
         free(big);
     }
     CHECK(fcntl(m, F_SETFL, fl) == 0, "the master blocking again");

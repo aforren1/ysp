@@ -2113,13 +2113,16 @@
  *          the stall; GLX_OML's open refused with "no Present event for a
  *          swap" (and its UST check failed by the stall), and its frame
  *          wait called a shown flip OCCLUDED; the last close of the input
- *          bridge kept SDL up for a push that left in the stall; on
- *          Windows, COMPOSITION's wait called a present OCCLUDED and gave
+ *          bridge kept SDL up for a push that left in the stall; the
+ *          settle at open failed past st_max (and a strict open with it)
+ *          on a run that the flips in the stall settled; on Windows,
+ *          COMPOSITION's wait called a present OCCLUDED and gave
  *          YSCR_ERR_TIMEOUT for a buffer freed in the stall (not built
  *          here). A clock past the end now gets one more look: no clock
  *          read is added where the first look finds the result, so the
  *          frame loop's cost is the same (SIM, 200,000 frames: wait_flip
- *          116 ns median before and after). No API or layout change.
+ *          116 ns median before and after; a GLX_OML fullscreen open,
+ *          463 to 500 ms before and after). No API or layout change.
  *   v0.24.1 - The list of displays in a refusal message bounds the
  *          name's length in its format, so MinGW GCC at -O2 -Werror
  *          (-Wformat-truncation) builds the header. No change in
@@ -2690,12 +2693,14 @@
  *   STATUS: v0.24.2 (2026-12-21, the Linux desktop, SDL 3.4.18, GCC
  *   12.2): screen_test.c's test_wait_stall() stalls the caller 300 ms at
  *   a clock read inside yscr_wait_flip(), close() and the input bridge's
- *   last close (the test's clock seam); test_screen_glx part 15 stalls
- *   the GLX_OML open's probe and a frame's acquire on X screen 0. Both
- *   pass, test_screen also under ASan and UBSan; test_screen_displays
- *   and the compile checks pass. Mutants wst-01 to wst-03 and glx-58 to
- *   glx-60 restore the old order: 6 of 6 killed; bg-01, its anchor moved,
- *   killed. The COMPOSITION waits (Windows) are not built or run.
+ *   last close (the test's clock seam), and test_settle_stall() stalls
+ *   an open's settle past st_max after the flip before the last;
+ *   test_screen_glx part 15 stalls the GLX_OML open's probe and a
+ *   frame's acquire on X screen 0. Both pass, test_screen also under
+ *   ASan and UBSan; test_screen_displays and the compile checks pass.
+ *   Mutants wst-01 to wst-04, glx-58 and glx-60 restore the old order,
+ *   and glx-59 the old UST check: 7 of 7 killed; bg-01, its anchor
+ *   moved, killed. The COMPOSITION waits (Windows) are not built or run.
  *
  *   v0.24.0 (2026-12-21, the Linux desktop, SDL 3.4.18, GCC
  *   12.2): screen_test.c's test_display_ids() (lists the test makes, no
@@ -12658,11 +12663,11 @@ static int yscr__glx_open(void* vctx, const yscr_presenter_open* in, yscr_caps* 
         int64_t ust = 0, msc = 0, sbc = 0, end, now, t0 = yscr__now();
         yscr__x.GetSyncValues(g->dpy, g->gwin, &ust, &msc, &sbc);
         g->sent_sbc = g->done_sbc = sbc;
-        end = t0 + 4 * g->period_ns + 100000000;
         g->sent_sbc = yscr__x.SwapBuffersMsc(g->dpy, g->gwin, 0, 0, 0);
         g->map_sbc[0] = g->sent_sbc;
         g->map_id[0] = 0;
         g->map_next = 1;
+        end = yscr__now() + 4 * g->period_ns + 100000000;
         /* The clock before the look (v0.24.2): the probe stalled past the
          * end after a look refused a driver whose event came in the stall.
          * A clock past the end gets one more read of the socket. */
@@ -15753,7 +15758,7 @@ static void yscr__settle_push(yscr_screen* s) {
  * reports it. Returns 0, or < 0 when the swap path failed. */
 static int yscr__settle(yscr_screen* s) {
     yscr_frame f;
-    int rc = 0;
+    int rc = 0, late = 0;
     s->settling = 1;
     s->index = -1;
     for (;;) {
@@ -15766,6 +15771,20 @@ static int yscr__settle(yscr_screen* s) {
             break;
         }
         if (el >= s->st_max) {
+            /* The clock before the look (v0.24.2): the last look was the
+             * drain in the last begin(), so a stall past st_max after it
+             * failed a run that the flips in the stall settled (and a
+             * strict open). A clock past st_max gets one more look. */
+            if (!late) {
+                yscr_vblank nv;
+                late = 1;
+                nv.t_ns = 0;
+                if (!s->slot_held &&
+                    s->pr->acquire(s->pr_ctx, yscr__now() + (int64_t)(8 * s->period_f) + 200000000, &nv) == YSCR_OK)
+                    s->slot_held = 1;
+                yscr__drain(s);
+                continue;
+            }
             s->st_result = YSCR_SETTLE_FAILED;
             if (s->st_run >= s->st_need) s->st_cond = YSCR_SETTLE_C_SPREAD;
             else if (!s->st_cond) s->st_cond = s->anchor_guessed ? YSCR_SETTLE_C_ANCHOR : YSCR_SETTLE_C_STATS;

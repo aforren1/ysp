@@ -97,10 +97,11 @@ static long long vnow(void) { return g_virtual ? g_vt : (long long)yrt_now_ns();
  * runs g_stall_fn once, before the read returns, as a caller preempted at
  * that read would find the world after the stall. */
 static long long g_stall_at;
+static int (*g_stall_when)(void);   /* set: it, not g_stall_at, picks the read */
 static void (*g_stall_fn)(void);
 static int g_stall_hits;
 static long long hnow(void) {
-    if (g_stall_fn && vnow() >= g_stall_at) {
+    if (g_stall_fn && (g_stall_when ? g_stall_when() : vnow() >= g_stall_at)) {
         void (*f)(void) = g_stall_fn;
         g_stall_fn = NULL;
         g_stall_hits++;
@@ -4706,8 +4707,16 @@ static void stall_arm(long long at, void (*f)(void)) {
 /* the stall's count, disarmed: a cleanup must not stall */
 static int stall_disarm(void) {
     g_stall_fn = NULL;
+    g_stall_when = NULL;
     return g_stall_hits;
 }
+/* settle: the stall hits the skip-th read after present p, past st_max */
+static script* g_stall_c;
+static int g_stall_p, g_stall_skip;
+static int stall_after_present(void) {
+    return g_stall_c->presents >= g_stall_p && g_stall_skip-- <= 0;
+}
+static void stall_past_max(void) { vlose(3000000000LL + YRT_MS(1)); }
 
 static void test_wait_stall(void) {
     static script c;
@@ -5506,6 +5515,46 @@ static void script_clean(script* c) {
     c->path = YSCR_PATH_OVERLAY;
 }
 
+#if YSCR_VERSION_MINOR > 24 || (YSCR_VERSION_MINOR == 24 && YSCR_VERSION_PATCH >= 2)
+/* A stall past st_max after the flip that completes the run settles it,
+ * and a strict open succeeds (wst-04). A clean open first counts its
+ * presents; the stall hits the settle loop's clock read after the one
+ * before the last (the first read after that present is flip_at's). */
+static void test_settle_stall(void) {
+    static script c;
+    yscr_screen s;
+    int rc, hit, flips;
+    g_virtual = 1;
+    g_env = NULL;
+    script_clean(&c);
+    ring_reset();
+    CHECK(open_settle(&s, &c, 0, 0, 0, 0));
+    if (!yscr_is_open(&s)) { g_env = "off"; return; }
+    flips = c.presents;
+    yscr_close(&s);
+    script_clean(&c);
+    ring_reset();
+    g_stall_c = &c;
+    g_stall_p = flips - 1;
+    g_stall_skip = 1;
+    g_stall_when = stall_after_present;
+    stall_arm(0, stall_past_max);
+    rc = open_settle(&s, &c, 0, 0, 0, 0);
+    hit = stall_disarm();
+    CHECK_I(hit, 1);
+    CHECK(rc);
+    if (!yscr_is_open(&s)) { g_env = "off"; return; }
+    {
+        yscr_settle_info si;
+        yscr_settle_check(&s, &si);
+        CHECK_I(si.result, YSCR_SETTLED);
+        CHECK(si.ns > 3000000000LL);
+    }
+    yscr_close(&s);
+    g_env = "off";
+}
+#endif
+
 /* A clean display settles at once in fullscreen and after the minimum in
  * a window; nothing of open's frames reaches the caller. */
 static void test_settle_clean(void) {
@@ -6298,6 +6347,9 @@ int main(void) {
     test_sync_legit(4);
     test_sync_legit(5);
     test_settle_clean();
+#if YSCR_VERSION_MINOR > 24 || (YSCR_VERSION_MINOR == 24 && YSCR_VERSION_PATCH >= 2)
+    test_settle_stall();
+#endif
     test_settle_fail(YSCR_SETTLE_C_STATS);
     test_settle_fail(YSCR_SETTLE_C_LATE);
     test_settle_fail(YSCR_SETTLE_C_GRID);

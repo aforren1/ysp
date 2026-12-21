@@ -282,13 +282,28 @@ clock read through a test-only seam (`YSER__NOW_NS`). The `YSER_READ_ALL`
 case: the master writes 3 bytes; the stall comes at the first clock read
 after the port's input is empty (the first read took the 3 bytes); in the
 stall the master writes 3 more, and the clock passes the 50 ms deadline.
-The read must return 6. The write case: a write 4 kB longer than a full
-buffer; the stall comes at the first clock read after a write fails with
-`EAGAIN`; in the stall the master reads for 80 ms. The write must return
-all of it. A full buffer took 13824 to 15872 bytes in 860 runs on the
-Linux desktop, so the 4 kB fit in the room the stall makes. 500 of 500
-runs passed. Mutants ser-04 and ser-05 restore the old order; both are
-killed.
+The read must return 6. The write case: a 1 MB write, more than any
+pseudo-terminal buffer (13824 to 15872 bytes on the Linux desktop; macOS
+clamps its buffer to 2048 bytes), so a write fails with `EAGAIN` in the call
+on any system and at any load. The stall comes at the first clock read
+after that failure; in the stall the master reads for 80 ms, which takes
+all the bytes the write took before the stall. The write must return more
+than the stall read: a write that stops at the deadline returns exactly
+that count. The test does not depend on the buffer's size or on the load.
+On the Linux desktop (Intel Core i5-14500, 20 threads), 1200 of 1200 runs
+passed at 40 in parallel, 3000 of 3000 at 40 in parallel with 20 CPU-bound
+processes (load average 11.5), and 200 of 200 one at a time. Mutants
+ser-04 and ser-05 restore the old order; both are killed (ser-05 in 200 of
+200 runs). The mutants run on Linux only: Windows has no pseudo-terminal, and the
+test has not run on macOS.
+
+One loop keeps the old order: the Windows read's resume after a purge
+aborts it (`ERROR_OPERATION_ABORTED` with no bytes, the port alive). It
+reads the clock after the aborted read and returns 0 if the deadline has
+passed. A stall there can return 0 for bytes that came in the stall. It
+stays because the path is rare (only a `yser_purge(YSER_PURGE_RX)` on the
+reading thread gets there), and because a last look there is a second
+read with new timeouts on a path that nothing builds or runs here.
 
 ### Windows read implementation
 

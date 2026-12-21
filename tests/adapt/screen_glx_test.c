@@ -209,8 +209,10 @@ static pthread_t g_main_thread;
 
 /* Part 15: armed, the swap (g_stall_on_swap) or a look at Present's
  * events that finds none (g_stall_on_look) arms the stall; the main
- * thread's next clock read in the header then sleeps g_stall_ns first.
- * Other threads' reads (the input readers) do not stall. */
+ * thread's g_stall_next-th clock read in the header after it then sleeps
+ * g_stall_ns first: the 2nd after the swap (the 1st sets the probe's
+ * end), the 1st after the look. Other threads' reads (the input readers)
+ * do not stall. */
 static volatile int g_stall_on_swap, g_stall_on_look, g_stall_next, g_stall_hits;
 static long long g_stall_ns;
 static int64_t (*g_real_swap)(void*, yscr__XID, int64_t, int64_t, int64_t);
@@ -221,8 +223,7 @@ static void* stall_poll_special(void* xc, void* se) {
     return ev;
 }
 static long long stall_now(void) {
-    if (g_stall_next && pthread_equal(pthread_self(), g_main_thread)) {
-        g_stall_next = 0;
+    if (g_stall_next && pthread_equal(pthread_self(), g_main_thread) && --g_stall_next == 0) {
         g_stall_hits++;
         yrt_sleep_ns(g_stall_ns);
     }
@@ -230,7 +231,7 @@ static long long stall_now(void) {
 }
 static int64_t stall_swap(void* dpy, yscr__XID w, int64_t target, int64_t div, int64_t rem) {
     int64_t sbc = g_real_swap(dpy, w, target, div, rem);
-    if (g_stall_on_swap) { g_stall_on_swap = 0; g_stall_next = 1; }
+    if (g_stall_on_swap) { g_stall_on_swap = 0; g_stall_next = 2; }
     return sbc;
 }
 
