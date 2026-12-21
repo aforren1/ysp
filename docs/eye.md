@@ -1000,6 +1000,12 @@ measurements and the plan for a share table with ysp-vis are in
   pauses after 20 EyeLink time replies in a row wider than
   `max_width_ns`.
 
+- The last slice (`ysp-eye` 0.11.0.1): `wait_running()` waits in 50 ms
+  slices and takes the GIL back after each. It picks the last slice by
+  the clock before the slice, not after it: the clock after counted the
+  wait for the GIL, so a thread that held the GIL past the wait's end
+  made it return `False` for a tracker that ran meanwhile.
+
 ## Results
 
 On 2026-12-13, the Linux desktop (Intel Core i5-14500, 20 threads,

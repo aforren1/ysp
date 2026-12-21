@@ -93,6 +93,9 @@ typedef struct board {
     int      future_edge;             /* this edge is stamped 60 ms ahead  */
     int64_t  mute_from, mute_until;   /* plugged, but it sends nothing     */
     bool     no_identity;             /* never answers "i" or "_c1"       */
+    int64_t  ident_delay_ns;          /* the identity answer comes this late */
+    bool     ident_chatter;           /* a sync line right at "i", first   */
+    int      ident_queries;           /* "i" lines heard                   */
     bool     reset_on_return;         /* its clock restarts after an unplug */
     bool     fail_next_read;          /* one read fails; the board stays    */
     bool     open;
@@ -192,7 +195,9 @@ static void b_hear(board* b, uint8_t c, int64_t t) {
             int n = snprintf(s, sizeof s, "Q %s %lu\n", b->line + 2, (unsigned long)(uint32_t)b_ticks(b, at));
             b_send(b, at, s, n);
         } else if (b->line[0] == 'i' && !b->no_identity) {
-            b_send(b, at, "I ysp-line 1 sim test\n", 22);
+            b->ident_queries++;
+            if (b->ident_chatter) b_send(b, at, "S 1\n", 4);
+            b_send(b, at + b->ident_delay_ns, "I ysp-line 1 sim test\n", 22);
         } else if (b->line[0] == 'o' && b->line[1] == ' ') {
             char s[64];
             int n = snprintf(s, sizeof s, "O %lu %s\n", (unsigned long)(uint32_t)b_ticks(b, at), b->line + 2);
@@ -224,9 +229,32 @@ static void b_hear(board* b, uint8_t c, int64_t t) {
 
 /* --- the fake transport ----------------------------------------------------- */
 
+/* test_wait_stall's gate: the reader's open waits while it is set. */
+static volatile long g_gate;
+static long gate_get(void) {
+#if defined(_WIN32)
+    return InterlockedCompareExchange(&g_gate, 0, 0);
+#else
+    return __atomic_load_n(&g_gate, __ATOMIC_ACQUIRE);
+#endif
+}
+static void gate_set(long v) {
+#if defined(_WIN32)
+    InterlockedExchange(&g_gate, v);
+#else
+    __atomic_store_n(&g_gate, v, __ATOMIC_RELEASE);
+#endif
+}
+
 static void* t_open(void* user, const char* key, char* found, size_t cap) {
     board* b = (board*)user;
-    int64_t t = now_fn(NULL);
+    int64_t t;
+    if (g_real) {
+        /* bounded: a wait that never opens the gate fails its own check */
+        int64_t give_up = yrt_now_ns() + YRT_S(5);
+        while (gate_get() && yrt_now_ns() < give_up) (void)yrt_sleep_ns(1000000);
+    }
+    t = now_fn(NULL);
     if (b_gone(b, t)) { snprintf(found, cap, "SIM1 is unplugged"); return NULL; }  /* v0.7.0: the reason */
     if (!ydev_key_match(key, "serial:16C0:0483:SIM1:1-1")) return NULL;
     if (b->opens > 0 && b->reset_on_return) { b->t0 = t; b->u0 = 0; }
@@ -250,7 +278,16 @@ static long tcalls(void) {
 #endif
 }
 
+/* What the last read returned, for jump_now(): 1 nothing, 2 bytes. */
+static int g_after_read;
+static int t_read_(void* conn, uint8_t* buf, int cap, int64_t timeout_ns);
 static int t_read(void* conn, uint8_t* buf, int cap, int64_t timeout_ns) {
+    int n = t_read_(conn, buf, cap, timeout_ns);
+    if (!g_real) g_after_read = n > 0 ? 2 : n == 0 ? 1 : 0;
+    return n;
+}
+
+static int t_read_(void* conn, uint8_t* buf, int cap, int64_t timeout_ns) {
     board* b = (board*)conn;
     int64_t t = now_fn(NULL), end = t + timeout_ns;
     int n = 0;
@@ -1419,6 +1456,157 @@ static void test_which_port(void) {
     printf("  ports without USB identity: ok\n");
 }
 #endif
+
+/* v0.9.1: the waits read the clock before they look.
+ *
+ * ydev_wait_running() on the reader thread, the real clock: a caller
+ * stalled between its look at the state and the clock read after it, while
+ * the reader opens the device, gets RUNNING, not a TIMEOUT. The open waits
+ * at a gate, so the first look sees OPENING; desc.now's third read in the
+ * main thread (the first sets the wait's end, the second comes before the
+ * first look, the third after it) opens the gate and holds the caller until
+ * the reader reports RUNNING and the wait's end has passed (wst-01). The
+ * stall is disarmed before the close, which reads desc.now too. */
+#if defined(_WIN32)
+static DWORD g_main_tid;
+static int on_main(void) { return GetCurrentThreadId() == g_main_tid; }
+#else
+static pthread_t g_main_th;
+static int on_main(void) { return pthread_equal(pthread_self(), g_main_th); }
+#endif
+static int g_stall_reads = -1;   /* main-thread reads before the stall; -1 off */
+static int64_t g_stall_end;      /* past the wait's end: the stall lasts past it */
+static int64_t g_stall_wait;
+static int64_t stall_now(void* ctx) {
+    int64_t t = yrt_now_ns();
+    (void)ctx;
+    if (on_main() && g_stall_reads >= 0) {
+        int k = g_stall_reads--;
+        /* from the value the wait's end is made of, 1 us past that end */
+        if (k == 2) g_stall_end = t + g_stall_wait + YRT_US(1);
+        if (k == 0) {
+            int64_t give_up = yrt_now_ns() + YRT_S(5);
+            gate_set(0);
+            while ((ydev_state(&g_dev) != YDEV_RUNNING || yrt_now_ns() <= g_stall_end) && yrt_now_ns() < give_up)
+                (void)yrt_sleep_ns(1000000);
+            t = yrt_now_ns();
+        }
+    }
+    return t;
+}
+
+/* The reader's own deadlines on the virtual clock, in manual mode: the
+ * first desc.now read after a read of the kind g_jump_on (1 nothing, 2
+ * bytes) moves the clock g_jump_ns, as a reader stalled there would see it. */
+static int     g_jump_on, g_jumps;
+static int64_t g_jump_ns;
+static int64_t jump_now(void* ctx) {
+    if (g_jumps > 0 && g_after_read && g_after_read == g_jump_on) {
+        g_now += g_jump_ns;
+        g_jumps--;
+    }
+    g_after_read = 0;
+    return now_fn(ctx);
+}
+
+static void test_wait_stall(void) {
+    ydev_stats st;
+    int rc, hit;
+    int64_t t0;
+#if defined(_WIN32)
+    g_main_tid = GetCurrentThreadId();
+#else
+    g_main_th = pthread_self();
+#endif
+    g_real = true;
+    t0 = yrt_now_ns();
+    ring_reset();
+    board_init(YBOX_LINE, 0.0, 125000.0, 50000.0);
+    g_b.t0 = t0 - 1000000000;
+    gate_set(1);
+    {
+        ydev_desc d = desc_for(YBOX_LINE);
+        d.manual = false;
+        d.now = stall_now;
+        d.no_elevate = true;
+        CHECK(ydev_open(&g_dev, &d));
+    }
+    g_stall_wait = YRT_MS(200);
+    g_stall_reads = 2;
+    rc = ydev_wait_running(&g_dev, g_stall_wait);
+    hit = g_stall_reads < 0;
+    g_stall_reads = -1;
+    gate_set(0);
+    CHECK(hit);
+    if (rc != YDEV_RUNNING) fprintf(stderr, "device_test: wait stall: %s\n", ydev_error(&g_dev));
+    CHECK_I(rc, YDEV_RUNNING);
+    ydev_close(&g_dev);
+    g_real = false;
+
+    /* identify: a reader stalled after an empty read past the try's end
+     * looks once more and finds the answer that came in the stall; it
+     * asked again before, and after three such stalls the device FAILED
+     * as a wrong one (wst-02). The answer comes 30 ms after "i", so the
+     * first 10 ms read is empty */
+    board_init(YBOX_LINE, 0.0, 125000.0, 50000.0);
+    g_b.ident_delay_ns = YRT_MS(30);
+    g_after_read = 0;
+    g_jump_on = 1; g_jumps = 1; g_jump_ns = YRT_MS(600);
+    {
+        ydev_desc d = desc_for(YBOX_LINE);
+        d.now = jump_now;
+        CHECK(ydev_open(&g_dev, &d));
+    }
+    CHECK_I(ydev_poll(&g_dev, YRT_MS(20)), YDEV_RUNNING);
+    CHECK_I(g_jumps, 0);
+    CHECK_I(g_b.ident_queries, 1);
+    g_jumps = 0;
+    ydev_close(&g_dev);
+
+    /* the same after bytes that are not the answer: the try's end judged
+     * by the clock before the gather (wst-03) */
+    board_init(YBOX_LINE, 0.0, 125000.0, 50000.0);
+    g_b.ident_delay_ns = YRT_MS(30);
+    g_b.ident_chatter = true;
+    g_after_read = 0;
+    g_jump_on = 2; g_jumps = 1; g_jump_ns = YRT_MS(600);
+    {
+        ydev_desc d = desc_for(YBOX_LINE);
+        d.now = jump_now;
+        CHECK(ydev_open(&g_dev, &d));
+    }
+    CHECK_I(ydev_poll(&g_dev, YRT_MS(20)), YDEV_RUNNING);
+    CHECK_I(g_jumps, 0);
+    CHECK_I(g_b.ident_queries, 1);
+    g_jumps = 0;
+    ydev_close(&g_dev);
+
+    /* silence: a reader stalled 2.5 s after an empty read while the board
+     * sent its syncs is not SILENT (wst-04) */
+    board_init(YBOX_LINE, 0.0, 125000.0, 50000.0);
+    g_jumps = 0;
+    {
+        ydev_desc d = desc_for(YBOX_LINE);
+        d.now = jump_now;
+        CHECK(ydev_open(&g_dev, &d));
+    }
+    run_until(g_now + YRT_MS(500));
+    CHECK_I(ydev_state(&g_dev), YDEV_RUNNING);
+    g_after_read = 0;
+    g_jump_on = 1; g_jumps = 1; g_jump_ns = YRT_MS(2500);
+    {
+        int i;
+        for (i = 0; i < 50 && g_jumps > 0; i++) (void)ydev_poll(&g_dev, YRT_MS(20));
+    }
+    CHECK_I(g_jumps, 0);
+    g_jumps = 0;
+    run_until(g_now + YRT_MS(200));
+    ydev_get_stats(&g_dev, &st);
+    CHECK_I(st.state, YDEV_RUNNING);
+    CHECK_I(st.opens, 1);
+    ydev_close(&g_dev);
+    printf("  waits read the clock first: a stalled wait, identify and silence: ok\n");
+}
 
 static void test_wait_running(void) {
     char key[64];
@@ -2871,6 +3059,7 @@ int main(void) {
     test_silence();
     test_wrong_device();
     test_wait_running();
+    test_wait_stall();
     test_port_keys();
 #if !defined(_WIN32)
     test_which_port();

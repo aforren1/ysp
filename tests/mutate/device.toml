@@ -64,7 +64,7 @@ id = "dev-04"
 name = "no silence check"
 test = "device"
 why = "Some USB-serial drivers never fail a read after an unplug; silence is the only sign."
-find = '''        if (dev->d.silent_ns > 0 && t - dev->st.last_rx_ns > dev->d.silent_ns) ydev__lose(dev, YDEV_WHY_SILENT);'''
+find = '''        if (dev->d.silent_ns > 0 && t0 - dev->st.last_rx_ns > dev->d.silent_ns) ydev__lose(dev, YDEV_WHY_SILENT);'''
 replace = ''
 
 [[mutant]]
@@ -1195,3 +1195,38 @@ test = "device_linux"
 why = "The string and its NUL end at [37]: the numbers are bytes 38 and 39."
 find = '''    room = (size_t)CAP - 4 - w;   /* the string's NUL at [37] at the latest */'''
 replace = '''    room = (size_t)CAP - 2 - w;   /* the string's NUL at [37] at the latest */'''
+
+# v0.9.1, the waits read the clock before they look (device_test.c,
+# test_wait_stall): each mutant puts a deadline's clock read back after
+# the look or the read, as v0.9.0 had it
+[[mutant]]
+id = "wst-01"
+name = "ydev_wait_running() reads the clock after the state"
+test = "device_linux"
+why = "A caller stalled between the look and the clock read reported TIMEOUT for a device that ran in the stall."
+find = '''        if (before >= end) return ydev__wait_fail(dev, YDEV_ERR_TIMEOUT, s);'''
+replace = '''        if (ydev__now(dev) >= end) return ydev__wait_fail(dev, YDEV_ERR_TIMEOUT, s);'''
+
+[[mutant]]
+id = "wst-02"
+name = "the identify read's end from a clock read after an empty read"
+test = "device_linux"
+why = "A reader stalled after an empty read gave up on the answer that came in the stall and asked again; three such tries made the device FAILED as a wrong one."
+find = '''        if (left <= 0 || ydev__stopping(dev)) return true;'''
+replace = '''        if (ydev__now(dev) >= end || ydev__stopping(dev)) return true;'''
+
+[[mutant]]
+id = "wst-03"
+name = "the identify try's end from a clock read after the gather"
+test = "device_linux"
+why = "A reader stalled after bytes that were not the answer ended the try without a look for the answer that came in the stall."
+find = '''            if (t >= end || len == had || len + 1 >= sizeof acc || ydev__stopping(dev)) break;'''
+replace = '''            if (ydev__now(dev) >= end || len == had || len + 1 >= sizeof acc || ydev__stopping(dev)) break;'''
+
+[[mutant]]
+id = "wst-04"
+name = "silence from a clock read after the empty read"
+test = "device_linux"
+why = "A reader stalled after an empty read for longer than silent_ns made a device that sent in the stall LOST (SILENT)."
+find = '''        if (dev->d.silent_ns > 0 && t0 - dev->st.last_rx_ns > dev->d.silent_ns) ydev__lose(dev, YDEV_WHY_SILENT);'''
+replace = '''        if (dev->d.silent_ns > 0 && ydev__now(dev) - dev->st.last_rx_ns > dev->d.silent_ns) ydev__lose(dev, YDEV_WHY_SILENT);'''

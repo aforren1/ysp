@@ -1,6 +1,6 @@
 # ysp/net.h
 
-Status: v0.4.0, 2026-12-16 (match key escapes); v0.3.0, 2026-10-10 (v0.1.0, 2026-10-09, for the measurements). Lab Streaming Layer (LSL) outlets and inlets on
+Status: v0.4.1, 2026-12-21 (the waits read the clock before they look); v0.4.0, 2026-12-16 (match key escapes); v0.3.0, 2026-10-10 (v0.1.0, 2026-10-09, for the measurements). Lab Streaming Layer (LSL) outlets and inlets on
 the ysp_rt clock, with liblsl loaded at run time. This is step 4 of
 `docs/devices_spec.md` section 14.2 and the LSL part of `docs/rig_spec.md`
 4.7. The header's manual is the reference; this page has the decisions,
@@ -311,6 +311,21 @@ Checked on 2026-12-16 on the Linux desktop (Debian 12, GCC 12.2):
 | `tests/loopback/net_loopback.c` (part "keys") against liblsl 1.16.2 | Three outlets named `ysp-loop o'k:1`, `ysp-loop say "hi" 50%` and `ysp-loop café` are listed as `lsl:ysp-loop%20o'k%3A1:...`, `lsl:ysp-loop%20say%20"hi"%2050%25:...` and `lsl:ysp-loop%20caf%C3%A9:...`, and each listed key opens an inlet on its stream. The term `source_id='ysp-loop-keys'` alone matches the 3 streams; the keys `lsl:x%27 or source_id=%27ysp-loop-keys` and `lsl:x%27 or %27%27=%27` stay OPENING for 2 s with no "ambiguous": the quotes hold |
 | Mutants (`tests/mutate/net.toml`) | `key-01` to `key-13`: 13 of 13 killed. The full list: 40 killed, `net-17` survives as expected |
 
+### The clock before the look (v0.4.1)
+
+ysp/eye.h 0.10.0 and ysp/device.h 0.9.1 have the same change
+(docs/device.md, "The clock before the look"). `ynet_inlet_wait_running()`
+read the state, then the clock. A caller preempted between the two reads
+returned YNET_ERR_TIMEOUT for a stream that became RUNNING in the stall.
+
+| Question | Decision | Why |
+|---|---|---|
+| `ynet_inlet_wait_running()` | The clock before each look at the state; TIMEOUT when that clock was at or past the end and the look found no final state | A stall after the look moves only the next clock read. The wait can end one look after its deadline. With the reader thread that look is a `ynet_inlet_state()`. In manual mode it is a `ynet_inlet_poll()`, which can be a whole open when `retry_ns` has passed: a resolve (`resolve_ns`, 500 ms), the stream's open (`resolve_ns` + 1 s) and the first time correction (up to 2 s), about 4 s with the defaults |
+| `desc.now` | Unchanged: a poll that does not move the caller's clock gives TIMEOUT | A stall moves that clock, so it does not give a false TIMEOUT |
+| Silence | A regular stream is SILENT when no sample came for `silent_ns` before the start of an empty pull | The clock after the pull included a stall, so a stream that sent in the stall was LOST. LOST now comes up to one pull timeout later |
+| `ynet_resolve_all()` | Unchanged | One liblsl call with the wait; no loop of its own |
+| Version | Patch (0.4.1) | No API or layout change |
+
 ## The LabStreamer
 
 Read on 2026-10-09 from the vendor's manual,
@@ -466,6 +481,17 @@ quick loopback on WSL2 too. Timings ran under the measurement lock
 | `tests/loopback/net_loopback.c` without liblsl | Exit 77, a skip (Windows) |
 | `tests/compile/lsl_abi.cpp` | The 28 declarations equal `lsl_c.h`'s 1.17.7 (Windows and Linux headers), allowing only pointer as `void*` and enum as `int`; a `float` put in place of a `double` parameter fails the build |
 | `net_loopback --two --quick --seconds 3` (CI's run) | Passes on Windows (MSVC, liblsl 1.17.7) and WSL2 (liblsl 1.17.7 jammy); 29 to 30 s |
+
+### The clock before the look (v0.4.1)
+
+Linux desktop (Debian 12, GCC 12.2, i5-14500), 2026-12-21, beside other
+jobs (load average 8 to 10). The fake liblsl only.
+
+| Check | Result |
+|---|---|
+| `tests/adapt/net_test.c` | 4625 checks pass (9 new in `test_wait_stall`), also under ASan with UBSan and under ThreadSanitizer (`setarch -R`); 6 runs in a row pass. The wait: an inlet thread on the real clock whose resolve waits at a gate; `desc.now`'s third read in the wait opens the gate and holds the caller until the inlet reports RUNNING and the wait's 200 ms end has passed: RUNNING. Silence: a 1 kHz stream that pauses 50 ms; the first `desc.now` read after an empty pull moves the virtual clock 1.5 s: RUNNING with 1 open |
+| Compile checks | ctest `compile_net_c`, `compile_net_cxx` and `net_key_fuzz_seeds` pass |
+| Mutants (`tests/mutate/net.toml`) | `wst-01` (the wait's clock after the look) and `wst-02` (silence from the clock after the pull): 2 of 2 killed. `net-04` re-anchored. All 43: as expected (`net-17` survives as before) |
 
 ### Real liblsl: Windows and WSL2
 

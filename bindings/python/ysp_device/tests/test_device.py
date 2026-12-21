@@ -4,6 +4,7 @@ hook. No hardware. tests/adapt/device_test.c checks the header itself."""
 import math
 import os
 import re
+import sys
 import threading
 import time
 
@@ -50,6 +51,41 @@ def test_version_matches_pyproject():
     text = open(os.path.join(here, "pyproject.toml")).read()
     m = re.search(r'^version\s*=\s*"([^"]+)"', text, re.M)
     assert m and m.group(1) == yd.__version__
+
+
+def test_wait_running_gil_after_a_slice():
+    # ysp-device 0.9.1: wait_running() waits in 50 ms slices and takes the
+    # GIL back after each. It picked the last slice by a clock read after
+    # the slice, which counted the wait for the GIL: another thread that
+    # held the GIL past the wait's end made it return False for a device
+    # that ran meanwhile. Here the board is unplugged for 0.2 s, the first
+    # slice (0 to 50 ms) sees OPENING, and a thread holds the GIL from the
+    # call until 0.6 s; the device runs at about 0.2 s. The wait is 0.12 s.
+    sim = yd.Sim(Family.LINE)
+    now = yd.now()
+    sim.unplug(now, now + 0.2)
+    start, seen, until = threading.Event(), {}, [0.0]
+    with yd.Device("g", Family.LINE, sim.key, sim=sim, retry=0.02, no_elevate=True) as dev:
+        def run():
+            start.wait()
+            while yd.now() < until[0]:
+                pass
+            seen["state"] = dev.state
+        th = threading.Thread(target=run)
+        th.start()
+        old = sys.getswitchinterval()
+        sys.setswitchinterval(5.0)
+        try:
+            until[0] = yd.now() + 0.6
+            start.set()
+            ok = dev.wait_running(0.12)
+            t_back = yd.now()
+        finally:
+            sys.setswitchinterval(old)
+            th.join()
+        # the scene happened: the reader ran while the caller waited for the GIL
+        assert seen["state"] == yd.State.RUNNING and t_back >= until[0], (seen, t_back - until[0])
+        assert ok, dev.error
 
 
 def test_wait_running_forever():

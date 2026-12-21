@@ -1,4 +1,4 @@
-/* ysp/device.h - v0.9.0 - public domain single-header device layer
+/* ysp/device.h - v0.9.1 - public domain single-header device layer
  *
  *   A response box, a trigger box or a microcontroller board as a producer
  *   of ysp/input.h events with times on the ysp_rt clock, and as a target
@@ -175,11 +175,18 @@
  *   YDEV_ERR_STATE. It returns YDEV_RUNNING, YDEV_ERR_TIMEOUT, or
  *   YDEV_ERR_STATE when the instance ends FAILED (a wrong device) or is
  *   CLOSED, with the reason in ydev_error(). In manual mode it calls
- *   ydev_poll() itself. A failed open is not an end: the instance tries
- *   again every retry_ns, because the device can be plugged in later. So
- *   the wait times out, and its message gives the last open's reason
- *   (v0.7.0): "... did not run in time (state opening): open(/dev/
- *   ttyACM0): No such file or directory".
+ *   ydev_poll() itself. The timeout comes from the clock read before each
+ *   look at the state, so a caller preempted after a look still sees a
+ *   device that ran meanwhile (v0.9.1). So the wait can end one look past
+ *   its deadline: in manual mode that look is a ydev_poll(), which can be
+ *   a whole open with identify when retry_ns has passed, about 1.5 s
+ *   (three 500 ms tries; an XID box adds up to 1.5 s for its three detail
+ *   queries); with the reader thread it is a ydev_state(). A failed open
+ *   is not an end: the instance tries again every retry_ns, because the
+ *   device can be plugged in later. So the wait times out, and its
+ *   message gives the last open's reason (v0.7.0): "... did not run in
+ *   time (state opening): open(/dev/ttyACM0): No such file or
+ *   directory".
  *   Each open starts a new fit: a device's clock can reset on power-up.
  *   Events of a LOST interval are lost; the GAP record gives the last time
  *   a byte arrived before and the time the device ran again.
@@ -442,6 +449,24 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.9.1 - The waits read the clock before they look (ysp/eye.h
+ *          0.10.0's rule). ydev_wait_running() read the state, then the
+ *          clock: a caller stalled between the two (preempted) got
+ *          YDEV_ERR_TIMEOUT for a device that became RUNNING in the
+ *          stall. Now the timeout comes from the clock read before the
+ *          look, so the wait can end one look after its deadline (in
+ *          manual mode a ydev_poll(): up to an open with identify, about
+ *          1.5 s). The same in the reader: identify's reads, and the
+ *          try's end, take the clock before the read, and a read that
+ *          began past the end is the last, so a reader stalled after an
+ *          empty read looks once more for the answer (it asked again
+ *          before, and after three such stalls the device was FAILED as
+ *          a wrong one). A read now stops at the try's end (the last 10 ms
+ *          read ran up to 11 ms past it), so an answer that comes in that
+ *          margin costs one more query. A device is SILENT when no byte
+ *          came for silent_ns before the start of an empty read (was:
+ *          before a clock read after it), so LOST comes up to one read
+ *          timeout later. No API change.
  *   v0.9.0 - TEXT NUMBERS. Each TEXT record's last two bytes are the
  *          text's number and the record's index in it (YDEV_TEXT_NO,
  *          YDEV_TEXT_PIECE), so a reader can see a record that a full
@@ -565,6 +590,10 @@
  *          thread or manual polling, BRACKET fits with timer queries,
  *          match keys, identify, reconnect, records in a ysp/rt.h ring.
  *
+ *   STATUS: v0.9.1, 2026-12-21 (docs/device.md, "The clock before the
+ *   look"): tests/adapt/device_test.c stalls a caller inside the wait on
+ *   the reader thread, and the reader's own clock after a read on the
+ *   virtual clock; Linux, GCC 12.2. No real serial device was opened.
  *   STATUS: v0.8.0, 2026-12-18 (docs/device.md, "Which port"):
  *   tests/adapt/device_test.c lists ports through a test seam (41 ports;
  *   two boards of one kind; a board gone and back under another name; an
@@ -625,8 +654,8 @@
 
 #define YDEV_VERSION_MAJOR 0
 #define YDEV_VERSION_MINOR 9
-#define YDEV_VERSION_PATCH 0
-#define YDEV_VERSION_STRING "0.9.0"
+#define YDEV_VERSION_PATCH 1
+#define YDEV_VERSION_STRING "0.9.1"
 
 #include "ysp/rt.h"
 #include "ysp/input.h"
@@ -1836,14 +1865,17 @@ static int ydev__write(ydev_device* dev, const uint8_t* b, int n, int64_t* t_las
 
 /* --- identify ------------------------------------------------------------------- */
 
-/* Reads until bytes arrive or ms pass (in reads of 10 ms, so a transport on
- * a virtual clock advances it), appending to acc; false when the device is
- * gone. */
-static bool ydev__gather(ydev_device* dev, char* acc, size_t cap, size_t* len, int ms) {
-    int64_t end = ydev__now(dev) + (int64_t)ms * 1000000;
-    do {
+/* Reads until bytes arrive or the clock passes end (in reads of at most
+ * 10 ms, so a transport on a virtual clock advances it), appending to acc;
+ * false when the device is gone. The clock is read before each read, and a
+ * read that began at or after end is the last: a reader stalled after an
+ * empty read, past end, looks once more for the answer that came in the
+ * stall (v0.9.1). */
+static bool ydev__gather(ydev_device* dev, char* acc, size_t cap, size_t* len, int64_t end) {
+    for (;;) {
         uint8_t b[128];
-        int n = dev->tr.read(dev->conn, b, (int)sizeof b, YRT_MS(10));
+        int64_t left = end - ydev__now(dev);
+        int n = dev->tr.read(dev->conn, b, (int)sizeof b, left <= 0 ? 0 : left < YRT_MS(10) ? left : YRT_MS(10));
         if (n < 0) return false;
         if (n > 0) {
             dev->st.last_rx_ns = ydev__now(dev);
@@ -1853,8 +1885,8 @@ static bool ydev__gather(ydev_device* dev, char* acc, size_t cap, size_t* len, i
             acc[*len] = '\0';
             return true;
         }
-    } while (ydev__now(dev) < end && !ydev__stopping(dev));
-    return true;
+        if (left <= 0 || ydev__stopping(dev)) return true;
+    }
 }
 
 static const char* ydev__find(const char* acc, size_t len, const char* what) {
@@ -1879,7 +1911,7 @@ static int ydev__xid_details(ydev_device* dev, char mode) {
         len = 0;
         acc[0] = '\0';
         if (ydev__write(dev, (const uint8_t*)cmd[k], 3, NULL) < 0) return -2;
-        if (!ydev__gather(dev, acc, sizeof acc, &len, 500)) return -2;
+        if (!ydev__gather(dev, acc, sizeof acc, &len, ydev__now(dev) + 500000000)) return -2;
         id[k] = len ? acc[0] : '?';
     }
     snprintf(dev->st.ident, sizeof dev->st.ident, "xid product %c model %c firmware %c%s", id[0], id[1], id[2],
@@ -1902,8 +1934,11 @@ static int ydev__identify(ydev_device* dev) {
         acc[0] = '\0';
         if (ydev__write(dev, q, nq, NULL) < 0) return -2;
         end = ydev__now(dev) + 500000000;
-        while (ydev__now(dev) < end && !ydev__stopping(dev)) {
-            if (!ydev__gather(dev, acc, sizeof acc, &len, (int)((end - ydev__now(dev)) / 1000000) + 1)) return -2;
+        for (;;) {
+            /* the clock before the gather, as in it (v0.9.1) */
+            int64_t t = ydev__now(dev);
+            size_t had = len;
+            if (!ydev__gather(dev, acc, sizeof acc, &len, end)) return -2;
             if (dev->d.family == YBOX_XID) {
                 const char* x = ydev__find(acc, len, "_xid");
                 if (x && (size_t)(x - acc) + 5 <= len) return ydev__xid_details(dev, x[4]);
@@ -1929,7 +1964,7 @@ static int ydev__identify(ydev_device* dev) {
                     used += u;
                 }
             }
-            if (len + 1 >= sizeof acc) break;
+            if (t >= end || len == had || len + 1 >= sizeof acc || ydev__stopping(dev)) break;
         }
     }
     return -1;
@@ -2581,20 +2616,25 @@ static uint16_t ydev__unc(const ydev_device* dev, const yrt_fit_info* fi) {
 static void ydev__read(ydev_device* dev, int64_t timeout_ns) {
     int n, i;
     size_t used = 0;
-    int64_t t;
+    int64_t t, t0;
     ybox_out o;
     if (!dev->tr.read) {
         /* an output-only transport: nothing to read */
         if (timeout_ns > 0 && !dev->d.now) (void)yrt_sleep_ns(timeout_ns);
         return;
     }
+    /* silence is judged by the clock before the read: a reader stalled
+     * between an empty read and a clock read after it called a device
+     * that sent in the stall SILENT (v0.9.1). The read itself then adds
+     * up to its timeout to silent_ns */
+    t0 = dev->d.silent_ns > 0 ? ydev__now(dev) : 0;
     n = dev->tr.read(dev->conn, dev->rx, (int)sizeof dev->rx, timeout_ns);
-    t = ydev__now(dev);
     if (n < 0) { ydev__lose(dev, YDEV_WHY_DISCONNECTED); return; }
     if (n == 0) {
-        if (dev->d.silent_ns > 0 && t - dev->st.last_rx_ns > dev->d.silent_ns) ydev__lose(dev, YDEV_WHY_SILENT);
+        if (dev->d.silent_ns > 0 && t0 - dev->st.last_rx_ns > dev->d.silent_ns) ydev__lose(dev, YDEV_WHY_SILENT);
         return;
     }
+    t = ydev__now(dev);
     dev->st.reads++;
     dev->st.bytes += (uint64_t)n;
     dev->st.last_rx_ns = t;
@@ -2900,19 +2940,21 @@ YDEV_API int ydev_wait_running(ydev_device* dev, int64_t timeout_ns) {
     }
     end = ydev__after(ydev__now(dev), timeout_ns > 0 ? timeout_ns : 0);
     for (;;) {
-        int64_t before = ydev__now(dev), now;
+        /* the clock before the look: a caller stalled between the look and
+         * a clock read after it gave up on a device that ran in the stall
+         * (v0.9.1) */
+        int64_t before = ydev__now(dev);
         /* a poll (manual mode) steps the instance; its timeout only bounds
          * a read, which happens only when RUNNING */
         int s = dev->d.manual ? ydev_poll(dev, 0) : ydev_state(dev);
         if (s == YDEV_RUNNING) return YDEV_RUNNING;
         if (s == YDEV_FAILED || s == YDEV_CLOSED) return ydev__wait_fail(dev, YDEV_ERR_STATE, s);
-        now = ydev__now(dev);
-        if (now >= end) return ydev__wait_fail(dev, YDEV_ERR_TIMEOUT, s);
+        if (before >= end) return ydev__wait_fail(dev, YDEV_ERR_TIMEOUT, s);
         if (dev->d.now) {
             /* the caller's clock: a poll that does not move it never will */
-            if (now == before) return ydev__wait_fail(dev, YDEV_ERR_TIMEOUT, s);
+            if (ydev__now(dev) == before) return ydev__wait_fail(dev, YDEV_ERR_TIMEOUT, s);
         } else {
-            (void)yrt_sleep_ns(end - now < 1000000 ? end - now : 1000000);
+            (void)yrt_sleep_ns(end - before < 1000000 ? end - before : 1000000);
         }
     }
 }
