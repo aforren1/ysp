@@ -1,6 +1,6 @@
 # ysp/device.h
 
-Status: v0.9.2, 2026-12-21 (a wait that ends after FAILED gives the reader's reason); v0.9.1, 2026-12-21 (the waits read the clock before they look); v0.9.0, 2026-12-20 (each TEXT record has its text's number and its index in the text); v0.8.0, 2026-12-18 (a key must match exactly one listed port; the first device that runs is pinned; ports open exclusive; `port:<name>` keys for ports without USB identity); v0.7.0, 2026-12-18 (a parallel key of the other platform's form is refused; the wait's timeout message gives the open's reason); v0.6.1, 2026-12-16 (documentation only: the instance is about 61 KB with ysp/rt.h 0.12.0's fit; a BRACKET clock fit now uses the bracket's start, docs/rt.md, "Quantized replies"); v0.6.0, 2026-12-16 (match key escapes); v0.5.0, 2026-10-21 (response rules); v0.3.0, 2026-10-10 (v0.2.0, 2026-10-08, for the outputs); the rig profile, `ysp/rigfile.h` v0.2.0,
+Status: v0.9.3, 2026-12-21 (a FAILED device's snapshot has the reader's whole stats, see "A FAILED device's snapshot (v0.9.3)"); v0.9.2, 2026-12-21 (a wait that ends after FAILED gives the reader's reason); v0.9.1, 2026-12-21 (the waits read the clock before they look); v0.9.0, 2026-12-20 (each TEXT record has its text's number and its index in the text); v0.8.0, 2026-12-18 (a key must match exactly one listed port; the first device that runs is pinned; ports open exclusive; `port:<name>` keys for ports without USB identity); v0.7.0, 2026-12-18 (a parallel key of the other platform's form is refused; the wait's timeout message gives the open's reason); v0.6.1, 2026-12-16 (documentation only: the instance is about 61 KB with ysp/rt.h 0.12.0's fit; a BRACKET clock fit now uses the bracket's start, docs/rt.md, "Quantized replies"); v0.6.0, 2026-12-16 (match key escapes); v0.5.0, 2026-10-21 (response rules); v0.3.0, 2026-10-10 (v0.2.0, 2026-10-08, for the outputs); the rig profile, `ysp/rigfile.h` v0.2.0,
 2026-10-09 (v0.2.0 adds roles bound to LSL streams, docs/net.md; v0.3.0,
 2026-10-10, opens the device with `yrig_open_device()`; v0.4.0, 2026-10-13,
 adds the photodiode run behind the display's onset offset and the input
@@ -1311,6 +1311,20 @@ v0.3.0, which added the wait. `ysp/net.h` 0.4.2 has the same fix.
 | A field for the reason | Not added | The one hold makes `err` correct; a second 640-byte field changes `ydev_device`'s layout (a minor version) for no gain |
 | Version | Patch (0.9.2) | No API or layout change |
 
+### A FAILED device's snapshot (v0.9.3)
+
+v0.9.2 published only `snap.state` with the message. The reader
+publishes the whole snapshot at the end of its step, so until then
+`ydev_get_stats()` gave FAILED with the stats of the last publish: before
+the first publish, an empty `port_key`, while `ydev_error()` named the
+port. No clock read or callback comes between the two, so only a reader
+on another thread that is preempted there shows it to a caller.
+
+| Question | Decision | Why |
+|---|---|---|
+| The FAILED snapshot | The reader copies its whole stats (`dev->snap = dev->st`, the fit read first) in the hold of the lock that writes the message | The stats then agree with the message and the state. It is what the step's publish writes, earlier |
+| Version | Patch (0.9.3) | No API or layout change |
+
 ## Results
 
 On 2026-10-08, MSVC 19.44 and MinGW-w64 gcc 16.1 on Windows 11, gcc 11.4
@@ -1622,6 +1636,18 @@ port is on this machine, and no Windows build was possible.
 | `tests/compile/device.c`, new `tests/compile/device_parallel.cpp` | Build with `-Werror` as C11 and C++17 and pass. The second builds the parallel transport as C++, which no other target does |
 | Mutants (`tests/mutate/device.toml`) | `par-01` to `par-09` (new test `device_parallel_linux`) and `rsn-01` to `rsn-07`: 16 of 16 killed. `dev-06`, `dev-25` to `dev-28`, `ovf-03`, `ovf-04` and `dev-thr-00`, whose code moved or is next to the change: 8 of 8 killed. The child of `test_thread_policy()` used to inherit the parent's failure count, so every earlier failure also failed "thread policy", and each `rsn-` mutant named that check first. The child now counts only its own checks; each `rsn-` mutant fails only the check written for it |
 | Python `ysp-device` 0.7.0 | 25 tests pass (CPython 3.12); stubtest clean. `Device(family=PARALLEL, key="parallel:0x378")` raises `Error` with the message |
+
+### A FAILED device's snapshot (v0.9.3)
+
+Linux desktop (Debian 12, GCC 12.2, i5-14500), 2026-12-21. No real
+serial device was opened.
+
+| Check | Result |
+|---|---|
+| `tests/adapt/device_test.c` (`test_fail_snapshot()`) | 3765 checks pass (5 new), also under ASan with UBSan and under ThreadSanitizer (`setarch -R`). Manual mode, a LINE board that does not identify; the test calls the reader's open step directly and reads `ydev_get_stats()` before the step's publish: FAILED, `found` set and named in `ydev_error()`, `port_key` and `last_rx_ns` equal to the reader's own. The old line (`fsn-01`) fails these checks |
+| Compile checks | `tests/compile/device.c` and `device.cpp`: C99, C11 and C++17 with `-Werror` (ysp/device.h has no NO_THREADS build) |
+| Mutants (`tests/mutate/device.toml`) | `fsn-01` (only the state published): killed. `fmg-01` re-anchored, killed; `fmg-02` killed. `--check`: 0 mismatches |
+| Python `ysp-device` 0.9.3 | No binding code change. 26 tests pass (CPython 3.12); `gen_stubs.py --check` and stubtest (mypy 2.4.1) clean |
 
 ### A FAILED device's reason (v0.9.2)
 

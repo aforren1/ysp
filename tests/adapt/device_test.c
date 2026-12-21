@@ -658,6 +658,30 @@ static void test_wrong_device(void) {
     printf("  wrong device: failed after 1.5 s, not retried: ok\n");
 }
 
+/* v0.9.3: a snapshot of FAILED has the stats of the try that failed.
+ * v0.9.2 published only the state with the reader's message; the stats
+ * stayed those of the last publish (before the try) until the step's end,
+ * so a ydev_get_stats() between the two saw FAILED without the port the
+ * message names. The test makes the reader's try itself, without its
+ * step, and reads the snapshot before any publish (fsn-01). */
+static void test_fail_snapshot(void) {
+    ydev_stats st;
+    ring_reset();
+    board_init(YBOX_LINE, 0.0, 125000.0, 50000.0);
+    g_b.no_identity = true;
+    {
+        ydev_desc d = desc_for(YBOX_LINE);
+        CHECK(ydev_open(&g_dev, &d));
+    }
+    ydev__try_open(&g_dev);
+    ydev_get_stats(&g_dev, &st);
+    CHECK_I(st.state, YDEV_FAILED);
+    CHECK(st.found[0] != '\0' && strstr(ydev_error(&g_dev), st.found) != NULL);
+    CHECK(strcmp(st.port_key, g_dev.st.port_key) == 0 && st.last_rx_ns == g_dev.st.last_rx_ns);
+    ydev_close(&g_dev);
+    printf("  a FAILED snapshot names the port that failed: ok\n");
+}
+
 /* The reader thread on the real clock for 1 s. */
 static void test_thread(void) {
     ydev_stats st;
@@ -3164,6 +3188,7 @@ int main(void) {
     test_clamp();
     test_silence();
     test_wrong_device();
+    test_fail_snapshot();
     test_wait_running();
     test_wait_stall();
     test_fail_message();

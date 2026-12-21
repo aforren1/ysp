@@ -1242,11 +1242,14 @@ why = "A wait between the reader's message and its published FAILED wrote its TI
 find = '''        ydev__set_state(dev, YDEV_FAILED, YDEV_WHY_WRONG_DEVICE);
         /* the message and the state a wait sees, in one hold of the lock:
          * a wait between the two wrote its TIMEOUT message over this one,
-         * and the next wait found FAILED and kept that (v0.9.2) */
+         * and the next wait found FAILED and kept that (v0.9.2). The whole
+         * stats with them: a snapshot of FAILED had the stats of the last
+         * publish, without the port the message names (v0.9.3) */
+        yrt_fit_get(&dev->fit, &dev->st.fit);
         ydev__lock(ydev__mx(dev));
         snprintf(dev->err, sizeof dev->err, "ysp_device: %s at %s did not answer as a %s device", dev->d.role,
                  found, ybox_family_name(dev->d.family));
-        dev->snap.state = YDEV_FAILED;
+        dev->snap = dev->st;
         ydev__unlock(ydev__mx(dev));'''
 replace = '''        ydev__lock(ydev__mx(dev));
         snprintf(dev->err, sizeof dev->err, "ysp_device: %s at %s did not answer as a %s device", dev->d.role,
@@ -1261,3 +1264,14 @@ test = "device_linux"
 why = "A wait that looked before the reader's FAILED and wrote its message after it put TIMEOUT over the reason."
 find = '''    if (dev->snap.state == YDEV_FAILED) {'''
 replace = '''    if (state == YDEV_FAILED && dev->err[0]) {'''
+
+# v0.9.3: the FAILED snapshot's stats.
+[[mutant]]
+id = "fsn-01"
+name = "FAILED published without the try's stats"
+test = "device"
+why = "v0.9.3: v0.9.2 set only the snapshot's state with the message; until the step's publish a ydev_get_stats() saw FAILED with the last publish's stats, without the port the message names."
+find = '''                 found, ybox_family_name(dev->d.family));
+        dev->snap = dev->st;'''
+replace = '''                 found, ybox_family_name(dev->d.family));
+        dev->snap.state = YDEV_FAILED;'''

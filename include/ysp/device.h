@@ -1,4 +1,4 @@
-/* ysp/device.h - v0.9.2 - public domain single-header device layer
+/* ysp/device.h - v0.9.3 - public domain single-header device layer
  *
  *   A response box, a trigger box or a microcontroller board as a producer
  *   of ysp/input.h events with times on the ysp_rt clock, and as a target
@@ -451,6 +451,11 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.9.3 - A FAILED device's snapshot is the reader's whole stats.
+ *          v0.9.2 published only the state with the message: until the
+ *          step's end, ydev_get_stats() gave FAILED with the stats of the
+ *          last publish (an empty port_key, found and uid from before),
+ *          while ydev_error() named the port. No API or layout change.
  *   v0.9.2 - A FAILED device's reason is what the wait reports. The
  *          reader wrote its message ("did not answer as a line device"),
  *          then published FAILED; a ydev_wait_running() that looked
@@ -604,6 +609,9 @@
  *          thread or manual polling, BRACKET fits with timer queries,
  *          match keys, identify, reconnect, records in a ysp/rt.h ring.
  *
+ *   STATUS: v0.9.3, 2026-12-21 (docs/device.md, "A FAILED device's
+ *   snapshot"): tests/adapt/device_test.c reads the snapshot right after
+ *   the reader's FAILED, in manual mode; Linux, GCC 12.2.
  *   STATUS: v0.9.2, 2026-12-21 (docs/device.md, "A FAILED device's
  *   reason"): tests/adapt/device_test.c holds the reader between its
  *   FAILED state and its message, and a caller between its look and its
@@ -672,8 +680,8 @@
 
 #define YDEV_VERSION_MAJOR 0
 #define YDEV_VERSION_MINOR 9
-#define YDEV_VERSION_PATCH 2
-#define YDEV_VERSION_STRING "0.9.2"
+#define YDEV_VERSION_PATCH 3
+#define YDEV_VERSION_STRING "0.9.3"
 
 #include "ysp/rt.h"
 #include "ysp/input.h"
@@ -2576,11 +2584,14 @@ static void ydev__try_open(ydev_device* dev) {
         ydev__set_state(dev, YDEV_FAILED, YDEV_WHY_WRONG_DEVICE);
         /* the message and the state a wait sees, in one hold of the lock:
          * a wait between the two wrote its TIMEOUT message over this one,
-         * and the next wait found FAILED and kept that (v0.9.2) */
+         * and the next wait found FAILED and kept that (v0.9.2). The whole
+         * stats with them: a snapshot of FAILED had the stats of the last
+         * publish, without the port the message names (v0.9.3) */
+        yrt_fit_get(&dev->fit, &dev->st.fit);
         ydev__lock(ydev__mx(dev));
         snprintf(dev->err, sizeof dev->err, "ysp_device: %s at %s did not answer as a %s device", dev->d.role,
                  found, ybox_family_name(dev->d.family));
-        dev->snap.state = YDEV_FAILED;
+        dev->snap = dev->st;
         ydev__unlock(ydev__mx(dev));
         return;
     }
