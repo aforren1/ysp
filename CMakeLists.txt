@@ -894,6 +894,14 @@ if(TARGET SDL3::SDL3 AND YSP_BUILD_TESTS)
     # ysp/eye.h's SDL3 camera glue (the webcam backend)
     ysp_add_program(compile_eye_sdl_camera tests/compile/eye_sdl_camera.c rig devices)
     add_test(NAME compile_eye_sdl_camera COMMAND compile_eye_sdl_camera)
+    # ysp/screen.h's display ids across starts of SDL's video (DISPLAY
+    # IDS): SDL's dummy video driver, so no display is needed. Built
+    # everywhere; a ctest on Linux only, the one platform it ran on (an
+    # open on the dummy driver was not run on Windows or macOS)
+    ysp_add_program(test_screen_displays tests/adapt/screen_displays_test.c rig)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_test(NAME test_screen_displays COMMAND test_screen_displays)
+    endif()
 endif()
 # ysp/screen.h's METAL backend on a real window: macOS, built and not
 # registered with ctest, because it needs a window server session and

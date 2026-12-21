@@ -1,4 +1,4 @@
-/* ysp/screen.h - v0.23.0 - public domain single-header display library
+/* ysp/screen.h - v0.24.0 - public domain single-header display library
  *
  *   The window, the GL ES 3.0 context, the display mode and the swap path
  *   of a stimulus display, with flip at a time: each frame learns the
@@ -1807,6 +1807,69 @@
  *   or 59.94 Hz, yscr_mode_multiple() finds the mode whose refresh is a
  *   multiple of it, and its error in ppm.
  *
+ *   DISPLAY IDS (v0.24.0). SDL numbers the displays anew at each start of
+ *   its video, and yscr_displays() without a screen starts it for the
+ *   call. The header gives each display one id for the process: the id
+ *   SDL gave it when a list first had it. yscr_displays(),
+ *   yscr_get_display() and yscr_find_display() give that id, and
+ *   open(), yscr_modes() and yscr_mode_multiple() take it. These ids are
+ *   the header's: once SDL's video has started again, SDL refuses most of
+ *   them, so give them to these calls, not to SDL. A current SDL id is
+ *   taken too.
+ *   The header remembers 32 displays (name and bounds each), not ids or
+ *   lists. A list matches a display first by SDL's id of the moment, so a
+ *   display whose bounds change while SDL's video runs keeps its id, and
+ *   the header keeps the name and bounds of its last list; then, in a new
+ *   start of SDL's video, by those (when two entries have them, the one
+ *   seen last). open() lists the displays before a mode switch (display 0
+ *   and a current SDL id too), and while any screen is open no list moves
+ *   any display's remembered bounds: the switch, and the OS moving the
+ *   other displays for it (Windows, macOS), end at close, so the displays
+ *   keep their ids after the close and the next start. So a display keeps
+ *   its id from list to list, except: a display whose name or bounds
+ *   changed after its last list made while no screen was open, listed
+ *   next in a new start of SDL's video (a desktop rearranged between
+ *   experiments, or while a screen was open), gets a new id, and so does a
+ *   display unplugged and plugged in again at other bounds; two displays
+ *   with one name and one set of bounds (one model on two X screens) are
+ *   told apart only by their order in SDL's list, so with one of them gone
+ *   the other gets the first one's id; and a full table drops the display
+ *   listed longest ago (never one a screen is open on).
+ *   An id that is not current names only: the display a list in this
+ *   start of SDL's video gave it to; else the display with exactly its
+ *   name, bounds and order among such at its last list, when no other
+ *   entry has that display (two entries at one key: the one a list gives,
+ *   at every start). Everything else is refused: exact or refuse
+ *   (the user's choice; earlier builds took a display by its name alone or
+ *   by its bounds alone, and named the wrong monitor or relabeled one). So
+ *   a display moved or resized between starts, a monitor replaced by
+ *   another model, and a renamed display are refused; yscr_find_display()
+ *   finds the display by its name (NAMING A DISPLAY), or list the displays
+ *   again. A limit, not solved: with two displays of one name (two
+ *   monitors of one model, or two unnamed displays of one size), an id
+ *   follows the position, not the monitor. Two "DELL P2419H" at 0,0 (id
+ *   1) and 1920,0 (id 2), and the operator makes the right one primary:
+ *   at the next start open(1) opens the right monitor with no error and
+ *   open(2) is refused. SDL gives no serial number, and a list then
+ *   open(id) is always a new start, so a refusal for shared names would
+ *   refuse every open by id on such a rig. After you rearrange such
+ *   displays in the OS, list them again and choose by position.
+ *   The refusal says which: the id's name and bounds, whether
+ *   displays of that name are there now (then not "gone"), and the
+ *   displays now. A resolve writes nothing. An id never given, or given
+ *   before 32 other displays, fails with a message that says to list the
+ *   displays again. yscr_modes() gives YSCR_ERR_ARG for both; no display
+ *   is picked in an id's place. SDL names a display its driver gave no
+ *   name by its id (the dummy driver's), a name that changes at each
+ *   start: the header gives such a display the name "". The table has no
+ *   lock: call yscr_displays(), yscr_find_display(), yscr_modes(),
+ *   yscr_mode_multiple(), yscr_open() and yscr_close() (which lets go of
+ *   the display's entry) on one thread at a time, as SDL's video asks
+ *   (with the window thread, the header runs them there). A close whose
+ *   window thread took the command and never finished it still lets go
+ *   (the first step of the command); one that never reached the thread
+ *   lets go on the caller's thread.
+
  *   NAMING A DISPLAY (v0.23.0). An SDL display id holds for one process
  *   only (SDL numbers the displays anew at each start of its video), so a
  *   file that says which display a rig uses (ysp/rigfile.h's monitor)
@@ -2042,6 +2105,40 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.24.0 - Display ids (DISPLAY IDS): one id per display for the
+ *          process, the one SDL gave it at the first list that had it, in
+ *          yscr_displays(), yscr_find_display() and yscr_get_display(),
+ *          also while a screen is open and after a mode switch at open
+ *          (open() lists the display before the switch, for display 0 and
+ *          a current SDL id too). These are the header's ids: SDL refuses
+ *          most of them after its video starts again, so they are not for
+ *          SDL calls. v0.23.0 gave new ids at each list without a screen
+ *          and kept the last 16: on 2 displays an id from 8 lists back
+ *          named nothing, and open() failed with SDL's "Invalid display".
+ *          The header keeps up to 32 displays by name and bounds (those of
+ *          the last list that had each, made while no screen was open),
+ *          not one entry per id. An id that is not current names the
+ *          display a list in this start gave it to, or the one with exactly
+ *          its name, bounds and order that no other entry has; else it is
+ *          refused (exact or refuse): a display moved or resized between
+ *          starts, a replaced monitor and a renamed display are refused,
+ *          and yscr_find_display() finds them by name. The v0.10.4 rule
+ *          took the one display at an id's bounds, then by name: a swap of
+ *          two displays or a new primary at 0,0 moved an id to the other
+ *          monitor. Now that holds only for displays of one name (two of
+ *          one model): an id follows the position, not the monitor, a
+ *          limit (DISPLAY IDS). The refusal names the id's display, says whether
+ *          displays of that name are there now, and lists the displays. A
+ *          display SDL names by its id (no name from its driver) has the
+ *          name "". yscr_presenter_open.display is SDL's id of the display
+ *          asked for, resolved before the window is made. GLX_OML's
+ *          refusal of a display on another X screen names the id given.
+ *          Messages and names cut to their buffers end at a UTF-8
+ *          character's end (ysp-vis raised UnicodeDecodeError on a cut
+ *          one). No
+ *          public struct changes; yscr_screen gains a 4-byte field
+ *          (disp_held): 26,736 bytes on x86-64, arm64 and Windows x64 (in
+ *          padding; measured here on x86-64, GCC 12.2), +4 bytes on i386.
  *   v0.23.0 - Which display (DISPLAYS AND MODES): yscr_find_display() and
  *          yscr_find_display_in() find the one display with a name, desktop
  *          bounds or both (NAMING A DISPLAY; ysp/rigfile.h 0.13.0's
@@ -2571,6 +2668,36 @@
  *          groups, input restamping, mode lists and the parameter table.
  *          The other swap paths are stubs that refuse to open.
  *
+ *   STATUS: v0.24.0 (2026-12-21, the Linux desktop, SDL 3.4.18, GCC
+ *   12.2): screen_test.c's test_display_ids() (lists the test makes, no
+ *   SDL): lists across starts, twins, a desktop size changed with the
+ *   video up, open(id), open(0) and open(SDL's id) with a mode, the other
+ *   displays moved for a switch, refusals of moved, resized, renamed,
+ *   swapped and replaced displays with their messages and the same answer
+ *   at each try, two entries at one key (the id a list gives resolves at
+ *   every start), one model twice with one gone, a full table; names of
+ *   3-byte characters cut at every byte (test_utf8_cuts); and
+ *   test_display_ids_fuzz(), 3,000 random seeds of 120 steps (starts,
+ *   hotplugs, moves, lists, resolves, opens with a mode switch and the
+ *   others moved, plugs and moves during an open) checking seven
+ *   invariants after every step, 0.25 s CPU; 100,000 seeds passed (docs/screen.md,
+ *   "What holds for display ids").
+ *   tests/adapt/screen_displays_test.c (ctest test_screen_displays on
+ *   Linux; SDL's dummy driver, x11 with 2 displays, no DISPLAY): 41 lists
+ *   give the first list's ids, open() and yscr_modes() take them,
+ *   yscr_get_display() and a list while the screen is open give the same
+ *   id; open(the first id), open(0) and open(SDL's id now) with a mode
+ *   switch as the table sees it (two seams) keep the first ids through
+ *   the close and the next start; a moved entry is refused twice with one
+ *   message; the presenter gets SDL's id; an unknown id and a display
+ *   that went are refused with the message. Before the fix 6 (dummy) and
+ *   7 (x11) of its checks failed: an id from the first list named nothing
+ *   after list 17 (dummy) or 9 (x11). Also under ASan and UBSan.
+ *   test_screen_glx passed on X screen 0 (71 s, under other jobs' load;
+ *   two runs before it timed out, as c28e392c's build and main's did:
+ *   docs/screen.md). Mutants ds-01 and dk-01 to dk-37 less 8
+ *   removed with the fallbacks, 30 of 30 killed. Not run:
+ *   the window thread's stuck close (Windows).
  *   STATUS: v0.22.0 (2026-12-17, the Linux desktop, SDL 3.4.18):
  *   screen_test.c's gate and refusal cases (a push after the last close,
  *   the next session's store, two screens, the close's wait for a push
@@ -2986,9 +3113,9 @@
 #define YSP_SCREEN_H_INCLUDED
 
 #define YSCR_VERSION_MAJOR 0
-#define YSCR_VERSION_MINOR 23
+#define YSCR_VERSION_MINOR 24
 #define YSCR_VERSION_PATCH 0
-#define YSCR_VERSION_STRING "0.23.0"
+#define YSCR_VERSION_STRING "0.24.0"
 
 #include "ysp/rt.h"
 #include "ysp/input.h"
@@ -3367,7 +3494,9 @@ typedef struct yscr_mode {
 } yscr_mode;
 
 typedef struct yscr_display_info {
-    uint32_t    id;          /* SDL_DisplayID                                */
+    uint32_t    id;          /* the header's id (DISPLAY IDS): SDL's id of the
+                              * display at its first list; for the header's
+                              * calls, not SDL's                             */
     char        name[64];
     int32_t     x, y, w, h;  /* desktop bounds                               */
     yscr_mode desktop;
@@ -3630,7 +3759,11 @@ typedef struct yscr_present_req {
 
 typedef struct yscr_presenter_open {
     struct SDL_Window*  window;    /* NULL when the presenter needs none     */
-    uint32_t            display;
+    uint32_t            display;   /* needs_window: SDL's id of the display
+                                    * asked for, as resolved before the
+                                    * window is made (the window may land
+                                    * elsewhere: yscr_get_display()); else
+                                    * desc.display as given                */
     const yscr_mode*  mode;
     const char*         angle_dir;
     int64_t             sim_period_ns;
@@ -3667,7 +3800,7 @@ typedef struct yscr_presenter {
 /* --- open ---------------------------------------------------------------- */
 
 typedef struct yscr_desc {
-    uint32_t       display;          /* SDL_DisplayID; 0 = primary (GLX_OML: of $DISPLAY's X screen) */
+    uint32_t       display;          /* an id from yscr_displays() (DISPLAY IDS); 0 = primary (GLX_OML: of $DISPLAY's X screen) */
     yscr_mode    mode;             /* zero = the desktop mode                */
     bool           windowed;
     int32_t        window_w, window_h;  /* windowed; 0 = 800 x 600            */
@@ -3832,6 +3965,7 @@ typedef struct yscr_screen {
     uint32_t                display_index;
     yscr_display_info       disp;         /* the window's display at open (v0.23.0) */
     int32_t                 disp_other;   /* a window not on the display asked for */
+    uint32_t                disp_held;    /* the id whose entry this screen holds (DISPLAY IDS) */
     double                  lead;
     int64_t                 lead_ns;
     int64_t                 offset;
@@ -3997,7 +4131,11 @@ YSCR_API const char* yscr_strerror(int code);
 
 /* The connected displays: fills up to cap entries and returns the count, or
  * a negative code. Starts SDL's video subsystem for the call when no screen
- * holds it, which takes about 0.1 s: call it at setup, not in a trial. */
+ * holds it, which takes about 0.1 s: call it at setup, not in a trial. A
+ * display keeps its id from list to list, except after a change of its
+ * name or bounds between starts of SDL's video, a replug at other bounds,
+ * or when 32 other displays came after it (DISPLAY IDS). One thread at a
+ * time. */
 YSCR_API int yscr_displays(yscr_display_info* out, int cap);
 
 /* The fullscreen modes of a display (0 = primary), in SDL's order: largest
@@ -4043,7 +4181,11 @@ YSCR_API int yscr_find_display_in(const yscr_display_info* list, int n, const ch
  * desc.on_context once before it settles (CONTEXT HOOK). On false, yscr_error() says why. The handle must be zeroed
  * or closed. Refuses desc.vrr, a desc.mode that is not a listed mode of the
  * display, a lead outside 0, (0, 1) or YSCR_LEAD_NONE, and a backend that
- * v0.1 does not have. */
+ * v0.1 does not have. desc.display is an id from yscr_displays(): one
+ * that names no display exactly now (moved, resized, renamed, replaced,
+ * gone) is refused, and the message says to find it by name
+ * (yscr_find_display) or list again (DISPLAY IDS). Not at the same time
+ * as another thread's yscr_displays(), open() or close(). */
 YSCR_API bool        yscr_open(yscr_screen* s, const yscr_desc* desc);
 
 /* Lets the last flip complete (its record reaches the ring), then closes
@@ -4056,7 +4198,8 @@ YSCR_API bool        yscr_open(yscr_screen* s, const yscr_desc* desc);
  * counts it, and a close on the owning thread later closes it. A close
  * from any other SDL callback is undefined. open() refuses the same
  * threads: it clears the handle and returns false with the error, and
- * nothing global changes. */
+ * nothing global changes. It writes the display table (DISPLAY IDS): not
+ * at the same time as another thread's yscr_displays() or open(). */
 YSCR_API void        yscr_close(yscr_screen* s);
 
 /* The message of the last call on s that failed (open() clears it):
@@ -4575,12 +4718,29 @@ static void yscr__lock(yscr_screen* s) {
 static void yscr__unlock(yscr_screen* s) { if (s->lock_ok) pthread_mutex_unlock((pthread_mutex_t*)(void*)s->lock_mem); }
 #endif
 
+/* Drops a UTF-8 character that a cut left incomplete at the end of s. A
+ * message cut inside a display's name (60 bytes of a 3-byte character)
+ * was not UTF-8: ysp-vis's PyErr_SetString then raised an empty message
+ * (CPython 3.11) or UnicodeDecodeError (3.12, 3.13) in place of the error
+ * (review of c28e392c). */
+static void yscr__utf8_end(char* s) {
+    size_t n = strlen(s), i, want;
+    unsigned char lead;
+    if (!n) return;
+    i = n - 1;
+    while (i > 0 && n - i < 4 && ((unsigned char)s[i] & 0xC0) == 0x80) i--;
+    lead = (unsigned char)s[i];
+    want = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 1;
+    if (n - i < want) s[i] = '\0';
+}
+
 static void yscr__set_error(char* buf, size_t cap, const char* fmt, ...) {
     va_list ap;
     if (!buf || cap == 0) return;
     va_start(ap, fmt);
     vsnprintf(buf, cap, fmt, ap);
     va_end(ap);
+    yscr__utf8_end(buf);
 }
 
 static void yscr__copy(char* dst, size_t cap, const char* src) {
@@ -4591,6 +4751,7 @@ static void yscr__copy(char* dst, size_t cap, const char* src) {
     if (n >= cap) n = cap - 1;
     memcpy(dst, src, n);
     dst[n] = '\0';
+    if (n < strlen(src)) yscr__utf8_end(dst);   /* cut: a name in 64 bytes */
 }
 
 static uint32_t yscr__sat32(int64_t v) {
@@ -5592,7 +5753,224 @@ YSCR_API int yscr_find_display_in(const yscr_display_info* list, int n, const ch
                                (int)list[i].y, (int)list[i].w, (int)list[i].h, list[i].primary ? " (primary)" : "",
                                list[i].x_display[0] ? " on " : "", list[i].x_display);
     if (n == 0 && at < err_cap) snprintf(err + at, err_cap - at, " none");
+    yscr__utf8_end(err);
     return YSCR_ERR_ARG;
+}
+
+/* DISPLAY IDS (v0.24.0). SDL numbers the displays anew at each start of
+ * its video, and yscr_displays() without a screen starts and stops it for
+ * the call. Before v0.24.0 each list gave new ids, and the header kept
+ * the last 16 it gave: on 2 displays an id from a list 8 lists back named
+ * nothing. Now the header gives one id per display, the id SDL gave it
+ * the first time it was listed, so the memory is one entry per display
+ * (name, bounds and which of several with both), not one per list. SDL
+ * never gives an id out twice in a process (SDL_GetNextObjectID), so an
+ * id given once cannot name another display by accident, and SDL's id of
+ * the moment (raw) names one display for as long as its video runs.
+ * Only a list (yscr__known_ids) ties an entry to a display. A resolve
+ * reads the entries and writes none, and takes only SDL's id or an exact
+ * match: a guess named the wrong display or relabeled one (reviews of
+ * d3a99882, 803ad466 and 8701e9aa), so anything else is refused.
+ * The entries have no lock: SDL video calls run on one thread (WINDOW
+ * THREAD), and the API asks the same of a caller of yscr_displays(),
+ * yscr_find_display(), yscr_modes(), yscr_open() and yscr_close()
+ * (DISPLAY IDS).
+ * Pure (cur[] comes from SDL), so the core test checks it without SDL. */
+#define YSCR__KNOWN_MAX 32
+typedef struct { uint32_t id; char name[64]; int32_t x, y, w, h; } yscr__dkey;
+/* k.id: the id given; k's name and bounds, nth (its place among displays
+ * with both) and raw (SDL's id): the display at the last list that had it,
+ * so that the next start of SDL's video finds it where it was last seen;
+ * held: screens open on it. While any screen is open, no list moves any
+ * entry: a mode switch is the screen's and ends at close, and the OS may
+ * move the other displays for it (Windows, macOS). */
+typedef struct { yscr__dkey k; uint32_t nth, seen, raw, held; } yscr__known_display;
+static yscr__known_display yscr__known[YSCR__KNOWN_MAX];
+static uint32_t yscr__known_calls;
+#define YSCR__DID_UNKNOWN 1   /* not current, and not an id this header gave */
+#define YSCR__DID_GONE    2   /* given, and no one current display is it now */
+
+static int yscr__dkey_same(const yscr__dkey* a, const yscr__dkey* b) {
+    return a->x == b->x && a->y == b->y && a->w == b->w && a->h == b->h && !strcmp(a->name, b->name);
+}
+
+/* The ids to give for cur[0..n), SDL's list now (SDL's ids, its order),
+ * in out[]. Two displays with one name and one set of bounds (one model on
+ * two X screens) are told apart only by their place among such in SDL's
+ * list: with one of them left, it gets the first one's id. */
+static void yscr__known_ids(yscr__dkey* cur, int n, uint32_t* out) {
+    uint32_t call = ++yscr__known_calls, nth[YSCR__FIND_MAX];
+    yscr__known_display* got[YSCR__FIND_MAX];
+    int i, j, k, frozen = 0;
+    if (n > YSCR__FIND_MAX) n = YSCR__FIND_MAX;
+    for (k = 0; k < YSCR__KNOWN_MAX; k++) if (yscr__known[k].held) frozen = 1;   /* a screen is open */
+    /* SDL's id first: it names one display while the video runs, so a
+     * display whose bounds changed since (a mode switch at open) keeps its
+     * id. Only a list writes raw, one entry per SDL id. */
+    for (i = 0; i < n; i++) {
+        nth[i] = 0;
+        for (j = 0; j < i; j++) nth[i] += (uint32_t)yscr__dkey_same(&cur[j], &cur[i]);
+        out[i] = 0;
+        got[i] = NULL;
+        for (k = 0; k < YSCR__KNOWN_MAX && !got[i]; k++)
+            if (yscr__known[k].k.id && yscr__known[k].raw == cur[i].id && yscr__known[k].seen != call)
+                got[i] = &yscr__known[k];
+        if (got[i]) {
+            got[i]->seen = call;
+            out[i] = got[i]->k.id;
+            if (!frozen) { got[i]->k = cur[i]; got[i]->k.id = out[i]; got[i]->nth = nth[i]; }
+        }
+    }
+    /* then name and bounds, before any new entry, so that a new one cannot
+     * push out an entry that a later display in this list is about to use */
+    for (i = 0; i < n; i++) {
+        yscr__known_display* e = NULL;
+        if (out[i]) continue;
+        /* the one seen last: a display that came back to where it was
+         * before it got another id is the later one (two entries, one key) */
+        for (k = 0; k < YSCR__KNOWN_MAX; k++) {
+            yscr__known_display* f = &yscr__known[k];
+            if (f->k.id && f->seen != call && f->nth == nth[i] && yscr__dkey_same(&f->k, &cur[i]) &&
+                (!e || f->seen > e->seen))
+                e = f;
+        }
+        if (e) {
+            e->seen = call;
+            e->raw = cur[i].id;
+            out[i] = e->k.id;
+            got[i] = e;
+        }
+    }
+    for (i = 0; i < n; i++) {
+        yscr__known_display* e = NULL;
+        if (out[i]) continue;
+        for (k = 0; k < YSCR__KNOWN_MAX && !e; k++) if (!yscr__known[k].k.id) e = &yscr__known[k];
+        if (!e)   /* full: the one listed longest ago, never one in this list or under a screen */
+            for (k = 0; k < YSCR__KNOWN_MAX; k++)
+                if (yscr__known[k].seen != call && !yscr__known[k].held && (!e || yscr__known[k].seen < e->seen))
+                    e = &yscr__known[k];
+        if (!e) { out[i] = cur[i].id; continue; }   /* more displays now than entries */
+        e->k = cur[i];
+        e->nth = nth[i];
+        e->seen = call;
+        e->raw = cur[i].id;
+        e->held = 0;
+        out[i] = cur[i].id;
+        got[i] = e;
+    }
+}
+
+/* The entry other than e that has cur[c]: a list in this start of SDL's
+ * video gave it that entry's id (raw), or that entry has its name, bounds
+ * and place and a list would pick it over e (seen later, or as late and
+ * earlier in the table: yscr__known_ids). So of two entries at one key,
+ * the id a list gives resolves and the other is refused, in every start;
+ * c28e392c refused both for good (review of c28e392c). NULL: none. */
+static const yscr__known_display* yscr__known_claimer(const yscr__known_display* e, const yscr__dkey* cur, int c) {
+    int k, j;
+    uint32_t nth = 0;
+    for (j = 0; j < c; j++) nth += (uint32_t)yscr__dkey_same(&cur[j], &cur[c]);
+    for (k = 0; k < YSCR__KNOWN_MAX; k++) {
+        const yscr__known_display* f = &yscr__known[k];
+        if (f == e || !f->k.id) continue;
+        if (f->raw == cur[c].id) return f;
+        if (f->nth == nth && yscr__dkey_same(&f->k, &cur[c]) && (f->seen > e->seen || (f->seen == e->seen && f < e)))
+            return f;
+    }
+    return NULL;
+}
+
+/* The display in cur[] (SDL's list now) that id names, as SDL's id; else
+ * id itself, which SDL refuses, and *why. Writes no entry. An id names
+ * only: a current display with that SDL id; the display a list in this
+ * start of SDL's video gave it to (raw); the display with the name, the
+ * bounds and the place among such of its entry, when no other entry has
+ * it. Nothing else: no name alone, no bounds alone (exact or refuse; the
+ * user's choice after the review of 8701e9aa). A display moved, resized,
+ * renamed or replaced between starts is refused; yscr_find_display()
+ * finds it by name. */
+static uint32_t yscr__known_resolve(uint32_t id, const yscr__dkey* cur, int n, int* why) {
+    const yscr__known_display* e = NULL;
+    uint32_t n_full = 0;
+    int i, k, at_full = -1;
+    *why = 0;
+    for (i = 0; i < n; i++) if (cur[i].id == id) return id;
+    for (k = 0; k < YSCR__KNOWN_MAX && !e; k++) if (yscr__known[k].k.id == id) e = &yscr__known[k];
+    if (!e) { *why = YSCR__DID_UNKNOWN; return id; }
+    for (i = 0; i < n; i++) if (cur[i].id == e->raw) return e->raw;
+    for (i = 0; i < n; i++)
+        if (yscr__dkey_same(&cur[i], &e->k) && n_full++ == e->nth) at_full = i;
+    if (at_full >= 0 && !yscr__known_claimer(e, cur, at_full)) return cur[at_full].id;
+    *why = YSCR__DID_GONE;
+    return id;
+}
+
+/* A screen opens on the display a list just gave SDL's id raw (open()):
+ * its bounds stay those before the open until yscr__known_release(the id
+ * returned). 0: past the table. */
+static uint32_t yscr__known_hold(uint32_t raw) {
+    int k;
+    for (k = 0; k < YSCR__KNOWN_MAX; k++)
+        if (yscr__known[k].k.id && yscr__known[k].raw == raw && yscr__known[k].seen == yscr__known_calls) {
+            yscr__known[k].held++;
+            return yscr__known[k].k.id;
+        }
+    return 0;
+}
+static void yscr__known_release(uint32_t id) {
+    int k;
+    for (k = 0; id && k < YSCR__KNOWN_MAX; k++)
+        if (yscr__known[k].k.id == id && yscr__known[k].held) {
+            yscr__known[k].held--;
+            return;
+        }
+}
+
+/* open()'s message for an id that names no display now (why from above;
+ * cur[] as there). It says what to do first, as the buffer may cut the
+ * list of displays after it. It never says "gone" while a display of the
+ * name is there. */
+static void yscr__known_why(uint32_t id, int why, const yscr__dkey* cur, int n, char* err, size_t cap) {
+    const yscr__known_display* e = NULL;
+    const yscr__known_display* f = NULL;
+    int i, k, n_name = 0;
+    size_t at;
+    for (k = 0; k < YSCR__KNOWN_MAX && !e; k++) if (yscr__known[k].k.id == id) e = &yscr__known[k];
+    if (!err || !cap) return;
+    if (why != YSCR__DID_GONE || !e) {
+        yscr__set_error(err, cap, "ysp_screen: display %u is no display now, and no list in this process gave it "
+                        "(or one did before %d other displays): list the displays again (yscr_displays)",
+                        (unsigned)id, YSCR__KNOWN_MAX);
+        return;
+    }
+    for (i = 0; i < n; i++)
+        if (!strcmp(cur[i].name, e->k.name)) {
+            n_name++;
+            if (!f && yscr__dkey_same(&cur[i], &e->k)) f = yscr__known_claimer(e, cur, i);
+        }
+    if (f)
+        yscr__set_error(err, cap, "ysp_screen: display %u ('%s' at %d,%d %dx%d) has id %u now: list the displays "
+                        "again (yscr_displays)", (unsigned)id, e->k.name, (int)e->k.x, (int)e->k.y, (int)e->k.w,
+                        (int)e->k.h, (unsigned)f->k.id);
+    else if (n_name)
+        yscr__set_error(err, cap, "ysp_screen: display %u was '%s' at %d,%d %dx%d; displays of that name now: %d, "
+                        "none with those bounds and order: find it by %s (yscr_find_display) or list again "
+                        "(yscr_displays). Now:", (unsigned)id, e->k.name, (int)e->k.x, (int)e->k.y, (int)e->k.w,
+                        (int)e->k.h, n_name, e->k.name[0] ? "name" : "its new bounds");
+    else
+        yscr__set_error(err, cap, "ysp_screen: display %u was '%s' at %d,%d %dx%d; no display has that name now: "
+                        "find one by name (yscr_find_display) or list again (yscr_displays). Now:", (unsigned)id,
+                        e->k.name, (int)e->k.x, (int)e->k.y, (int)e->k.w, (int)e->k.h);
+    if (f) return;
+    at = strlen(err);
+    for (i = 0; i < n && at + 1 < cap; i++) {
+        int w = snprintf(err + at, cap - at, " '%s' at %d,%d %dx%d;", cur[i].name, (int)cur[i].x, (int)cur[i].y,
+                         (int)cur[i].w, (int)cur[i].h);
+        if (w < 0) break;
+        at += (size_t)w;
+    }
+    if (n == 0 && at + 1 < cap) snprintf(err + at, cap - at, " none");
+    yscr__utf8_end(err);
 }
 
 #if !defined(YSCR_NO_SDL)
@@ -5626,50 +6004,78 @@ static void yscr__pad_close(yscr_screen* s, SDL_JoystickID id, bool all);
 static void yscr__devices_at_open(yscr_screen* s);
 static void yscr__device_event(yscr_screen* s, const SDL_Event* ev);
 
-/* SDL numbers the displays anew at each start of its video, and
- * yscr_displays() without a screen starts and stops it for the call, so its
- * ids were stale at the next call (v0.10.4; id 1, then 3 at open). SDL
- * never gives an id out twice in a process, so an id that is not current
- * names the display yscr_displays() listed under it: the current one with
- * the same name and bounds, else the only one with the same bounds or the
- * same name. SDL video calls run on one thread (WINDOW THREAD), so the
- * list needs no lock. */
-typedef struct { uint32_t id; char name[64]; int32_t x, y, w, h; } yscr__listed_display;
-static yscr__listed_display yscr__listed[16];
-static unsigned yscr__n_listed;
-static void yscr__display_listed(const yscr_display_info* d) {
-    unsigned i, n = yscr__n_listed < 16 ? yscr__n_listed : 16;
-    yscr__listed_display* e;
-    for (i = 0; i < n && yscr__listed[i].id != d->id; i++) { }
-    e = i < n ? &yscr__listed[i] : &yscr__listed[yscr__n_listed++ % 16];
-    e->id = d->id;
-    memcpy(e->name, d->name, sizeof e->name);
-    e->x = d->x; e->y = d->y; e->w = d->w; e->h = d->h;
+/* Test seams: after open() lists the display it opens on (SDL's id id),
+ * where a mode switch would start; and on each display's name and bounds
+ * as read from SDL, so a test can show a switch to the table. */
+#if !defined(YSCR__TEST_DISPLAY_LISTED)
+#define YSCR__TEST_DISPLAY_LISTED(id) ((void)0)
+#endif
+#if !defined(YSCR__TEST_DKEY)
+#define YSCR__TEST_DKEY(k) ((void)0)
+#endif
+
+/* DISPLAY IDS (above) on SDL's list now. SDL video calls run on one
+ * thread (WINDOW THREAD), so the entries need no lock. */
+/* SDL names a display its driver gave no name by its id (the dummy
+ * driver's), a name that changes at each start: "", as no name. */
+static void yscr__display_name(SDL_DisplayID id, char* out, size_t cap) {
+    char own[16];
+    yscr__copy(out, cap, SDL_GetDisplayName(id));
+    snprintf(own, sizeof own, "%u", (unsigned)id);
+    if (!strcmp(out, own)) out[0] = 0;
 }
-static SDL_DisplayID yscr__display_id(uint32_t display) {
-    const yscr__listed_display* e = NULL;
-    SDL_DisplayID* ids;
-    SDL_DisplayID out = (SDL_DisplayID)display, by_rect = 0, by_name = 0;
-    int i, n = 0, n_rect = 0, n_name = 0;
-    unsigned k, n_listed = yscr__n_listed < 16 ? yscr__n_listed : 16;
-    if (!display) return SDL_GetPrimaryDisplay();
-    for (k = 0; k < n_listed; k++) if (yscr__listed[k].id == display) e = &yscr__listed[k];
-    if (!e) return out;   /* not from yscr_displays(): SDL judges it */
-    ids = SDL_GetDisplays(&n);
-    for (i = 0; ids && i < n; i++) {
-        SDL_Rect r;
-        int same_rect, same_name;
-        if (ids[i] == (SDL_DisplayID)display) { SDL_free(ids); return out; }   /* current */
-        same_rect = SDL_GetDisplayBounds(ids[i], &r) && r.x == e->x && r.y == e->y && r.w == e->w && r.h == e->h;
-        same_name = SDL_GetDisplayName(ids[i]) && !strncmp(SDL_GetDisplayName(ids[i]), e->name, sizeof e->name - 1);
-        if (same_rect && same_name) { out = ids[i]; n_rect = n_name = -1; break; }
-        if (same_rect) { by_rect = ids[i]; n_rect++; }
-        if (same_name) { by_name = ids[i]; n_name++; }
-    }
-    if (n_rect == 1) out = by_rect;
-    else if (n_rect == 0 && n_name == 1) out = by_name;
+static void yscr__dkey_of(SDL_DisplayID id, yscr__dkey* k) {
+    SDL_Rect r;
+    memset(k, 0, sizeof *k);
+    k->id = (uint32_t)id;
+    yscr__display_name(id, k->name, sizeof k->name);
+    if (SDL_GetDisplayBounds(id, &r)) { k->x = r.x; k->y = r.y; k->w = r.w; k->h = r.h; }
+    YSCR__TEST_DKEY(k);
+}
+static int yscr__dkeys_now(const SDL_DisplayID* ids, int n, yscr__dkey* cur) {
+    int i;
+    if (n > YSCR__FIND_MAX) n = YSCR__FIND_MAX;
+    for (i = 0; i < n; i++) yscr__dkey_of(ids[i], &cur[i]);
+    return n;
+}
+/* The id to give for a display SDL lists now (open()'s display). */
+static uint32_t yscr__display_given(SDL_DisplayID raw) {
+    yscr__dkey cur[YSCR__FIND_MAX];
+    uint32_t out[YSCR__FIND_MAX];
+    int i, n = 0;
+    SDL_DisplayID* ids = SDL_GetDisplays(&n);
+    uint32_t given = (uint32_t)raw;
+    n = ids ? yscr__dkeys_now(ids, n, cur) : 0;
+    yscr__known_ids(cur, n, out);
+    for (i = 0; i < n; i++) if (cur[i].id == (uint32_t)raw) given = out[i];
     SDL_free(ids);
-    return out;
+    return given;
+}
+/* open()'s message for display, which yscr__display_id() refused with why. */
+static void yscr__display_why(uint32_t display, int why, char* err, size_t cap) {
+    yscr__dkey cur[YSCR__FIND_MAX];
+    int n = 0;
+    SDL_DisplayID* ids = SDL_GetDisplays(&n);
+    n = ids ? yscr__dkeys_now(ids, n, cur) : 0;
+    yscr__known_why(display, why, cur, n, err, cap);
+    SDL_free(ids);
+}
+/* SDL's id now for an id from yscr_displays(), a current one or 0; else
+ * the id as given, which SDL refuses, and *why (YSCR__DID_*). */
+static SDL_DisplayID yscr__display_id(uint32_t display, int* why) {
+    yscr__dkey cur[YSCR__FIND_MAX];
+    SDL_DisplayID* ids;
+    uint32_t out;
+    int i, n = 0, w = 0;
+    if (why) *why = 0;
+    if (!display) return SDL_GetPrimaryDisplay();
+    ids = SDL_GetDisplays(&n);
+    for (i = 0; ids && i < n; i++) if (ids[i] == (SDL_DisplayID)display) { SDL_free(ids); return (SDL_DisplayID)display; }
+    n = ids ? yscr__dkeys_now(ids, n, cur) : 0;
+    out = yscr__known_resolve(display, cur, n, &w);
+    SDL_free(ids);
+    if (why) *why = w;
+    return (SDL_DisplayID)out;
 }
 
 /* yscr_displays(), yscr_modes() and the desktop size for
@@ -5684,7 +6090,7 @@ static void yscr__dm_cb(void* p) {
     else if (a->what == 1) a->rc = yscr__modes_here(a->display, a->m, a->cap);
     else if (!yscr__video_up()) a->rc = YSCR_ERR_LOST;
     else {
-        const SDL_DisplayMode* dm = SDL_GetDesktopDisplayMode(yscr__display_id(a->display));
+        const SDL_DisplayMode* dm = SDL_GetDesktopDisplayMode(yscr__display_id(a->display, NULL));
         if (dm) { a->w = dm->w; a->h = dm->h; }
         yscr__video_down();
         a->rc = YSCR_OK;
@@ -5718,7 +6124,7 @@ static void yscr__display_info_of(SDL_DisplayID id, yscr_display_info* d) {
     memset(d, 0, sizeof *d);
     if (!id) return;
     d->id = (uint32_t)id;
-    yscr__copy(d->name, sizeof d->name, SDL_GetDisplayName(id));
+    yscr__display_name(id, d->name, sizeof d->name);
     if (SDL_GetDisplayBounds(id, &r)) { d->x = r.x; d->y = r.y; d->w = r.w; d->h = r.h; }
     if (dm) yscr__mode_from_sdl(dm, &d->desktop);
     d->primary = id == SDL_GetPrimaryDisplay();
@@ -5730,14 +6136,18 @@ static int yscr__xo_screens(const yscr_display_info* list, int n, int* screen, i
 #endif
 
 static int yscr__displays_here(yscr_display_info* out, int cap) {
-    int i, n = 0, count = 0;
+    int i, n = 0, nk, count = 0;
     SDL_DisplayID* ids;
+    yscr__dkey cur[YSCR__FIND_MAX];
+    uint32_t given[YSCR__FIND_MAX];
     if (!yscr__video_up()) return YSCR_ERR_LOST;
     ids = SDL_GetDisplays(&n);
+    nk = ids ? yscr__dkeys_now(ids, n, cur) : 0;
+    yscr__known_ids(cur, nk, given);
     for (i = 0; ids && i < n; i++) {
         if (count < cap) {
             yscr__display_info_of(ids[i], &out[count]);
-            yscr__display_listed(&out[count]);
+            if (i < nk) out[count].id = given[i];   /* past 64, SDL's id, current until its video stops */
         }
         count++;
     }
@@ -5757,7 +6167,7 @@ static int yscr__modes_here(uint32_t display, yscr_mode* out, int cap) {
     int i, n = 0;
     SDL_DisplayMode** modes;
     if (!yscr__video_up()) return YSCR_ERR_LOST;
-    modes = SDL_GetFullscreenDisplayModes(yscr__display_id(display), &n);
+    modes = SDL_GetFullscreenDisplayModes(yscr__display_id(display, NULL), &n);
     if (!modes) { yscr__video_down(); return YSCR_ERR_ARG; }
     for (i = 0; i < n && i < cap; i++) yscr__mode_from_sdl(modes[i], &out[i]);
     SDL_free(modes);
@@ -11853,7 +12263,7 @@ static void yscr__xe_add(const char* path) {
     /* keys below BTN_MISC (0x100); a mouse has buttons only */
     if (ioctl(fd, EVIOCGBIT(0, sizeof evb), &evb) >= 0 && (evb & (1ul << EV_KEY)) &&
         ioctl(fd, EVIOCGBIT(EV_KEY, sizeof bits), bits) >= 0)
-        for (i = 0; i < (int)(sizeof bits / sizeof bits[0]); i++) keys |= bits[i] != 0;
+        for (i = 0; i < (int)(sizeof bits / sizeof bits[0]); i++) if (bits[i]) keys = 1;
     if (!keys || ioctl(fd, EVIOCSCLOCKID, &clk) < 0) { close(fd); return; }
     yscr__xe.fd[yscr__xe.n] = fd;
     yscr__xe.dev[yscr__xe.n++] = st.st_rdev;
@@ -12778,7 +13188,7 @@ static bool yscr__glx_display(yscr_screen* s, uint32_t asked, SDL_DisplayID* id)
         if (asked)
             yscr__set_error(s->error, sizeof s->error, "ysp_screen: desc.display %u ('%s') is on X screen %d, and SDL 3 "
                             "puts the window on $DISPLAY's screen (%s, X screen %d): open it from a process with "
-                            "desc.x_display \"%s\" (one X screen per process; MULTIPLE DISPLAYS)", (unsigned)*id,
+                            "desc.x_display \"%s\" (one X screen per process; MULTIPLE DISPLAYS)", (unsigned)asked,
                             SDL_GetDisplayName(*id) ? SDL_GetDisplayName(*id) : "?", xo[at].screen,
                             dstr ? dstr : "(unset)", def, want);
         else
@@ -12867,7 +13277,7 @@ static void yscr__xm_restore(void* xc, int set_elsewhere) {
         for (i = 0; i < yscr__xm.n; i++) {
             uint32_t* crtcs = yscr__xx.res_current_crtcs(res);
             int k, nc = yscr__xx.res_current_crtcs_length(res), here = 0;
-            for (k = 0; k < nc; k++) here |= crtcs[k] == yscr__xm.c[i].crtc;
+            for (k = 0; k < nc; k++) if (crtcs[k] == yscr__xm.c[i].crtc) here = 1;
             if (!here) continue;
             {
                 uint8_t* ci = yscr__xx.crtc_info_reply(xc, yscr__xx.crtc_info(xc, yscr__xm.c[i].crtc, cts), NULL);
@@ -13213,7 +13623,7 @@ static int yscr__xwd_ours(void* xc) {
     int i, ours = 0;
     if (r) { memcpy(&f, r + 8, 4); free(r); }
     pthread_mutex_lock(&yscr__xwd.mu);
-    for (i = 0; i < YSCR__SLOTS; i++) ours |= f && yscr__xwd.win[i] == f;
+    for (i = 0; i < YSCR__SLOTS; i++) if (f && yscr__xwd.win[i] == f) ours = 1;
     pthread_mutex_unlock(&yscr__xwd.mu);
     return ours;
 }
@@ -15590,6 +16000,7 @@ typedef struct yscr__wclose {
     void*       pads[YSCR__MAX_PADS];
     int32_t     cursor_hidden, gamepad, video, on_wt;
     int32_t     kept;       /* out: 1 SDL kept up, the gate's wait ran out   */
+    uint32_t    held;       /* the display entry open() held */
 } yscr__wclose;
 
 static void yscr__wclose_take(yscr_screen* s, yscr__wclose* c) {
@@ -15602,13 +16013,18 @@ static void yscr__wclose_take(yscr_screen* s, yscr__wclose* c) {
     c->gamepad = s->sdl_gamepad;
     c->video = s->sdl_video;
     c->on_wt = s->wt;
+    c->held = s->disp_held;
     s->sdl_gamepad = 0;
+    s->disp_held = 0;
 }
 
 /* The window part of close(), on the thread that made the window. */
 static void yscr__window_close(void* p) {
     yscr__wclose* c = (yscr__wclose*)p;
     int k;
+    /* first, before any call that can hang: a close the window thread
+     * took and did not finish then still lets go of the entry */
+    yscr__known_release(c->held);   /* the mode switch ends with the window */
     if (c->cursor_hidden) SDL_ShowCursor();
 #if defined(YSCR__WEB)
     if (c->window) {   /* the page leaves its fullscreen itself */
@@ -15643,6 +16059,7 @@ static void yscr__window_close(void* p) {
  * thread that close() would wait for. */
 static bool yscr__window_open(yscr_screen* s, const yscr_desc* desc, yscr_mode* want, yscr_presenter_open* in) {
     SDL_DisplayID id;
+    int why;
     const SDL_DisplayMode* dm;
     SDL_DisplayMode match;
     bool explicit_mode = desc->mode.w || desc->mode.h || desc->mode.refresh_num;
@@ -15700,10 +16117,21 @@ static bool yscr__window_open(yscr_screen* s, const yscr_desc* desc, yscr_mode* 
         for (k = 0; ids && k < n_pads; k++) yscr__pad_open(s, ids[k]);
         SDL_free(ids);
     }
-    id = yscr__display_id(desc->display);
+    id = yscr__display_id(desc->display, &why);
+    if (why) {   /* SDL's message would say "Invalid display", not what to do */
+        yscr__display_why(desc->display, why, s->error, sizeof s->error);
+        return false;
+    }
 #if defined(YSCR__GLX)
     if (s->backend == YSCR_BACKEND_GLX_OML && !yscr__glx_display(s, desc->display, &id)) return false;
 #endif
+    in->display = (uint32_t)id;   /* SDL's id now: a presenter may call SDL with it */
+    /* a list's match of the display now, before a mode switch moves its
+     * bounds, so that the window's display keeps the id (0 and a current
+     * SDL id included; review of 803ad466) */
+    (void)yscr__display_given(id);
+    s->disp_held = yscr__known_hold((uint32_t)id);
+    YSCR__TEST_DISPLAY_LISTED(id);
     dm = SDL_GetDesktopDisplayMode(id);
     if (!dm) {
         yscr__set_error(s->error, sizeof s->error, "ysp_screen: display %u: %s", (unsigned)desc->display, SDL_GetError());
@@ -15837,18 +16265,22 @@ static bool yscr__window_open(yscr_screen* s, const yscr_desc* desc, yscr_mode* 
 #if defined(YSCR__GLX)
         memcpy(s->disp.x_display, xd, sizeof xd);
 #endif
-    }
-    if (s->disp.id != (uint32_t)id) {
-        yscr_display_info a;
-        yscr__display_info_of(id, &a);
-        if (!desc->windowed) {
-            yscr__set_error(s->error, sizeof s->error, "ysp_screen: the window is on display %u ('%s' at %d,%d %dx%d), "
-                            "not on the display asked for, %u ('%s' at %d,%d %dx%d)", (unsigned)s->disp.id, s->disp.name,
-                            (int)s->disp.x, (int)s->disp.y, (int)s->disp.w, (int)s->disp.h, (unsigned)a.id, a.name,
-                            (int)a.x, (int)a.y, (int)a.w, (int)a.h);
-            return false;
+        /* the id yscr_displays() gives the display (DISPLAY IDS), so that
+         * the two compare, and so that it names the display after close */
+        if (on) s->disp.id = yscr__display_given(on);
+        if (on != id) {
+            yscr_display_info a;
+            yscr__display_info_of(id, &a);
+            a.id = yscr__display_given(id);
+            if (!desc->windowed) {
+                yscr__set_error(s->error, sizeof s->error, "ysp_screen: the window is on display %u ('%s' at %d,%d "
+                                "%dx%d), not on the display asked for, %u ('%s' at %d,%d %dx%d)", (unsigned)s->disp.id,
+                                s->disp.name, (int)s->disp.x, (int)s->disp.y, (int)s->disp.w, (int)s->disp.h,
+                                (unsigned)a.id, a.name, (int)a.x, (int)a.y, (int)a.w, (int)a.h);
+                return false;
+            }
+            s->disp_other = 1;   /* a window: said in describe, not refused */
         }
-        s->disp_other = 1;   /* a window: said in describe, not refused */
     }
     /* SDL routes keys through the message path while text input runs. */
     SDL_StopTextInput(s->window);
@@ -15971,6 +16403,10 @@ static void yscr__wt_close(yscr_screen* s) {
             held = c;
             rc = yscr__wt_run(yscr__window_close_cb, &held, YSCR__WT_CLOSE_MS);
         }
+        /* the command never ran (a thread stuck before, or not taken in
+         * 5 s): its first step, the entry's release, here; else the
+         * entry stayed held for the process */
+        if (rc == YSCR_ERR_LOST || (rc == YSCR_ERR_TIMEOUT && !yscr__wt.stuck)) yscr__known_release(c.held);
         if (rc < 0)
             yscr__copy(s->error, sizeof s->error, "ysp_screen: close: the window thread did not answer in 5 s; "
                        "its window stays until the process ends");
@@ -16074,6 +16510,10 @@ YSCR_API bool yscr_open(yscr_screen* s, const yscr_desc* desc) {
     }
 #if !defined(YSCR__WEB)
     (void)&yscr__web_shown; (void)&yscr__web_steady;   /* the core test calls them */
+#endif
+#if defined(YSCR_NO_SDL)
+    (void)&yscr__known_ids; (void)&yscr__known_resolve; (void)&yscr__known_why;   /* the core test calls them */
+    (void)&yscr__known_hold; (void)&yscr__known_release;
 #endif
 #if !defined(YSCR__METAL)
     (void)&yscr__mtl_target; (void)&yscr__mtl_vblank; (void)&yscr__mtl_period;   /* the core test calls them */
