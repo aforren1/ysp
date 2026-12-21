@@ -1,4 +1,4 @@
-/* ysp/screen.h - v0.24.0 - public domain single-header display library
+/* ysp/screen.h - v0.24.1 - public domain single-header display library
  *
  *   The window, the GL ES 3.0 context, the display mode and the swap path
  *   of a stimulus display, with flip at a time: each frame learns the
@@ -2105,6 +2105,10 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.24.1 - The list of displays in a refusal message bounds the
+ *          name's length in its format, so MinGW GCC at -O2 -Werror
+ *          (-Wformat-truncation) builds the header. No change in
+ *          behavior: a name is at most 63 bytes.
  *   v0.24.0 - Display ids (DISPLAY IDS): one id per display for the
  *          process, the one SDL gave it at the first list that had it, in
  *          yscr_displays(), yscr_find_display() and yscr_get_display(),
@@ -3115,7 +3119,7 @@
 #define YSCR_VERSION_MAJOR 0
 #define YSCR_VERSION_MINOR 24
 #define YSCR_VERSION_PATCH 0
-#define YSCR_VERSION_STRING "0.24.0"
+#define YSCR_VERSION_STRING "0.24.1"
 
 #include "ysp/rt.h"
 #include "ysp/input.h"
@@ -5964,8 +5968,10 @@ static void yscr__known_why(uint32_t id, int why, const yscr__dkey* cur, int n, 
     if (f) return;
     at = strlen(err);
     for (i = 0; i < n && at + 1 < cap; i++) {
-        int w = snprintf(err + at, cap - at, " '%s' at %d,%d %dx%d;", cur[i].name, (int)cur[i].x, (int)cur[i].y,
-                         (int)cur[i].w, (int)cur[i].h);
+        /* the precision bounds the name for gcc's -Wformat-truncation
+         * (MinGW gcc failed -Werror on this line at -O2 without it) */
+        int w = snprintf(err + at, cap - at, " '%.*s' at %d,%d %dx%d;", (int)(sizeof cur[i].name - 1), cur[i].name,
+                         (int)cur[i].x, (int)cur[i].y, (int)cur[i].w, (int)cur[i].h);
         if (w < 0) break;
         at += (size_t)w;
     }
