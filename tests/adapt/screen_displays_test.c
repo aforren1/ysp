@@ -23,6 +23,13 @@
 #if defined(_MSC_VER) && !defined(_CRT_SECURE_NO_WARNINGS)
 #define _CRT_SECURE_NO_WARNINGS   /* getenv */
 #endif
+/* A mode switch at open, as the table sees it: from the moment open()
+ * has listed the display it opens on, SDL reports that display 7 pixels
+ * wider, until the test ends the switch after close. */
+static unsigned g_switched;   /* SDL's id of the display "switched", 0 = none (no system header before the header's) */
+static int g_switch_on_open;
+#define YSCR__TEST_DISPLAY_LISTED(id) (g_switched = g_switch_on_open ? (unsigned)(id) : g_switched)
+#define YSCR__TEST_DKEY(k) ((k)->w += g_switched && (k)->id == g_switched ? 7 : 0)
 #define YSP_SCREEN_IMPLEMENTATION
 #include "ysp/screen.h"
 
@@ -70,6 +77,13 @@ static int same_list(const yscr_display_info* a, int na, const yscr_display_info
     /* not the names: the dummy driver's is its id, new at each start */
     for (i = 0; i < na; i++)
         if (a[i].id != b[i].id || a[i].x != b[i].x || a[i].y != b[i].y || a[i].w != b[i].w || a[i].h != b[i].h) return 0;
+    return 1;
+}
+
+static int same_ids(const yscr_display_info* a, int na, const yscr_display_info* b, int nb) {
+    int i;
+    if (na != nb) return 0;
+    for (i = 0; i < na; i++) if (a[i].id != b[i].id) return 0;
     return 1;
 }
 
@@ -148,34 +162,50 @@ int main(void) {
     }
 
 #if defined(YSCR__KNOWN_MAX)
-    /* a mode switch at open, as the table sees it: the display's bounds now
-     * differ from its entry's. open() finds it by name, and the window's
-     * display keeps the first id (by SDL's id of the moment), not a new
-     * entry's. Then the bounds go back, as at the close. */
+    /* a mode switch at open (review of 803ad466): open(the first list's
+     * id), open(0) and open(SDL's id now, with the test holding SDL's
+     * video up so that the id holds). The window's display, a list while
+     * the screen is open, and the lists after the close and the next start
+     * of SDL's video give the first list's id. */
     {
-        int e;
-        for (e = 0; e < YSCR__KNOWN_MAX && yscr__known[e].k.id != first[0].id; e++) { }
-        if (e == YSCR__KNOWN_MAX) {
-            check("the first display's entry", 0);
-        } else {
-            yscr__known[e].k.w += 7;
-            if (!open_on(&s, first[0].id)) {
-                printf("  open(%u): %s\n", (unsigned)first[0].id, yscr_error(&s));
-                check("open() on the id at other bounds", 0);
+        static const char* how[3] = { "open(the first list's id)", "open(0)", "open(SDL's id now)" };
+        uint32_t want0 = first[0].id;
+        int m;
+        for (i = 0; i < n0; i++) if (first[i].primary) want0 = first[i].id;
+        for (m = 0; m < 3; m++) {
+            uint32_t ask = m == 0 ? first[0].id : 0, want = m == 1 ? want0 : first[0].id;
+            int held_video = 0, e;
+            char what[160];
+            if (m == 2) {
+                held_video = SDL_InitSubSystem(SDL_INIT_VIDEO);
+                n = yscr_displays(now, 8);   /* the entries' SDL ids of this start */
+                for (e = 0; e < YSCR__KNOWN_MAX; e++) if (yscr__known[e].k.id == first[0].id) ask = yscr__known[e].raw;
+                printf("  %s: SDL's id %u\n", how[m], (unsigned)ask);
+            }
+            g_switch_on_open = 1;
+            if (!open_on(&s, ask)) {
+                printf("  %s: %s\n", how[m], yscr_error(&s));
+                snprintf(what, sizeof what, "%s with a mode switch", how[m]);
+                check(what, 0);
             } else {
                 yscr_display_info on;
                 yscr_get_display(&s, &on);
-                printf("  open at other bounds: yscr_get_display() id %u\n", (unsigned)on.id);
-                check("open() at other bounds: yscr_get_display() gives the first id", on.id == first[0].id);
+                printf("  %s with a mode switch: yscr_get_display() id %u\n", how[m], (unsigned)on.id);
+                snprintf(what, sizeof what, "%s with a mode switch: yscr_get_display() gives the listed id", how[m]);
+                check(what, g_switched != 0 && on.id == want);
                 n = yscr_displays(open_list, 8);
                 if (n > 8) n = 8;
-                check("... and so does a list while it is open", n > 0 && open_list[0].id == first[0].id);
+                check("... and a list while it is open gives the first ids", same_ids(first, n0, open_list, n));
                 yscr_close(&s);
             }
-            yscr__known[e].k.w -= 7;
+            for (e = 0, k = 0; e < YSCR__KNOWN_MAX; e++) k += (int)yscr__known[e].held;
+            check("... and close() lets go of the display's entry", k == 0);
+            g_switch_on_open = 0;
+            g_switched = 0;   /* the switch ends with the window */
+            if (held_video) SDL_QuitSubSystem(SDL_INIT_VIDEO);
             n = yscr_displays(now, 8);
             if (n > 8) n = 8;
-            check("after the close, the lists give the first ids", same_list(first, n0, now, n));
+            check("... and after the close and a new start, the lists give the first ids", same_list(first, n0, now, n));
         }
     }
 #endif
