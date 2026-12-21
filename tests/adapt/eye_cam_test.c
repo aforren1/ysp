@@ -2702,6 +2702,48 @@ static void unit_drift(yeye_tracker* e) {
     CHECK(yeye__cam_cal(e, YEYE__CAL_ACCEPT, 0, 0, 0) == YEYE_OK && b->off_x == 0.0f && b->off_y == 0.0f);
 }
 
+/* v0.12.1: the reader reads its clock before its look at the feed count.
+ * Until v0.12.0 it looked, then read the clock: a reader stalled between
+ * the two, while the caller fed frames, counted a stall and wrote a "stall"
+ * text. desc.now feeds a frame (the count) and moves the clock 2 s, past
+ * the 1 s threshold, at the reader's clock read (cam-166). A stall with no
+ * frame is still a stall. */
+static yeye_tracker g_so;
+static int g_so_feed;
+static int64_t so_now(void* ctx) {
+    yeye__camb_t* b = yeye__camb(&g_so);
+    (void)ctx;
+    if (g_so_feed) {
+        g_so_feed = 0;
+        yeye__st(&b->fed, yeye__ld(&b->fed) + 1u);
+    }
+    g_fake_t += YRT_S(2);
+    return g_fake_t;
+}
+
+static void unit_stall_order(void) {
+    yeye_tracker* e = &g_so;
+    yeye__camb_t* b;
+    yeye__item items[4];
+    memset(e, 0, sizeof *e);
+    e->be = &yeye__webcam;
+    e->d.now = so_now;
+    yeye__lock_init(yeye__mx(e));
+    b = yeye__camb(e);
+    b->stall_ns = YRT_S(1);
+    g_fake_t = YRT_S(10);
+    b->fed = b->seen_fed = 5u;
+    b->seen_fed_t = g_fake_t;
+    g_so_feed = 1;
+    CHECK(yeye__cam_read(e, items, 4) == 0);
+    printf("unit: a frame fed in the reader's clock read: stalls %llu, seen %u of %u fed\n",
+           (unsigned long long)b->stalls, b->seen_fed, b->fed);
+    CHECK(b->stalls == 0 && b->stalled_since == 0 && b->seen_fed == 6u);
+    CHECK(yeye__cam_read(e, items, 4) == 0);
+    CHECK(b->stalls == 1 && b->stalled_since > 0);
+    yeye__lock_free(yeye__mx(e));
+}
+
 static void unit_cal(void) {
     static cal_log lg[4000];
     yeye_tracker* e = &g_ce;
@@ -3883,6 +3925,7 @@ int main(int argc, char** argv) {
         unit_face();
         unit_warp();
         unit_smooth();
+        unit_stall_order();
         unit_cal();
         unit_park();
         unit_affinity();

@@ -15,6 +15,10 @@
 #if defined(_MSC_VER) && !defined(_CRT_SECURE_NO_WARNINGS)
 #define _CRT_SECURE_NO_WARNINGS
 #endif
+/* The newest slot's reader stalls here, before its clock read
+ * (v0.12.1; the header's test seam). */
+static void newest_stall(void);
+#define YEYE__NEWEST_STALL() newest_stall()
 #define YSP_EYE_IMPLEMENTATION
 #include "ysp/eye.h"
 
@@ -1877,6 +1881,114 @@ static void test_wait_stall(void) {
     g_stall_ms = 30;
 }
 
+/* v0.12.1: yeye_newest() reads its clock before its look at the slot.
+ * Until v0.12.0 it looked, then read the clock, and gave up past 50 us: a
+ * caller stalled between the two gave up on a write that ended in the
+ * stall. The slot shows a write in progress (an odd count); the reader
+ * stalls 1 ms before its second clock read, the one that finds the 50 us
+ * gone, and the write ends in the stall (eye-143). A write that does not
+ * end: false. */
+static yeye_tracker* g_nn_e;
+static int g_nn_calls, g_nn_finish;
+static yeye_sample g_nn_new;
+static void newest_stall(void) {
+    if (!g_nn_e || ++g_nn_calls != 2) return;
+    if (g_nn_finish) {
+        uint64_t w[8];
+        uint32_t s = yeye__ld(&g_nn_e->nseq);
+        int i;
+        memcpy(w, &g_nn_new, sizeof w);
+        for (i = 0; i < 8; i++) yeye__st64r(&g_nn_e->nw[i], w[i]);
+        yeye__st(&g_nn_e->nseq, s + 1u);
+    }
+    (void)yrt_real_sleep_until(yrt_real_ns() + YRT_MS(1), 0);
+}
+
+static void test_newest_stall(void) {
+    static yeye_tracker t;
+    yeye_sample a, out;
+    bool ok;
+    memset(&t, 0, sizeof t);
+    memset(&a, 0, sizeof a);
+    a.t = 111;
+    yeye__newest_put(&t, &a);
+    CHECK(yeye_newest(&t, &out) && out.t == 111);
+    memset(&g_nn_new, 0, sizeof g_nn_new);
+    g_nn_new.t = 222;
+    yeye__st(&t.nseq, yeye__ld(&t.nseq) + 1u);   /* a write in progress */
+    g_nn_calls = 0;
+    g_nn_finish = 1;
+    g_nn_e = &t;
+    ok = yeye_newest(&t, &out);
+    g_nn_e = NULL;
+    CHECKF(g_nn_calls == 2 && ok && out.t == 222, "%d clock reads, %s, t %lld", g_nn_calls, ok ? "a sample" : "none",
+           (long long)out.t);
+    yeye__st(&t.nseq, yeye__ld(&t.nseq) + 1u);
+    g_nn_calls = 0;
+    g_nn_finish = 0;
+    g_nn_e = &t;
+    ok = yeye_newest(&t, &out);
+    g_nn_e = NULL;
+    CHECK(g_nn_calls == 2 && !ok);
+    printf("  the newest slot: a write that ends in the clock read's stall is read: ok\n");
+}
+
+/* v0.12.1: SILENT from the clock read before the reader's read. Until
+ * v0.12.0 the step read the clock after the read: a reader stalled between
+ * an empty read and that clock read, while the tracker sent, made it LOST.
+ * Manual mode; the fake records, then goes quiet. desc.now's first read
+ * after the fake's next empty read (the reader's own, after its read) jumps
+ * 500 ms, past silent_ns, and the fake sends again from then (eye-144). The
+ * poll stays RUNNING, and the next one takes the samples; a fake that stays
+ * quiet still ends LOST. */
+static volatile int g_sj_arm;
+static int g_sj_empty;
+static int64_t g_sj_skew;
+static int64_t silent_jump_now(void* ctx) {
+    (void)ctx;
+    if (g_sj_arm && FAKE_LD(&F->n_empty) != g_sj_empty) {
+        g_sj_arm = 0;
+        g_sj_skew += YRT_MS(500);
+        FAKE_ST(&F->quiet, 0);
+    }
+    return yrt_now_ns() + g_sj_skew;
+}
+
+static void test_silent_stall(void) {
+    yeye_desc d;
+    yeye_tracker* e = &g_e;
+    yeye_stats st0, st1;
+    int s, i;
+    reset_all();
+    base_desc(&d);
+    d.manual = true;
+    d.now = silent_jump_now;
+    d.silent_ns = YRT_MS(200);
+    g_sj_arm = 0;
+    g_sj_skew = 0;
+    CHECK(yeye_open(e, &d));
+    CHECK(wait_state(e, YEYE_RUNNING, 2000));
+    CHECK(yeye_record_start(e, YRT_S(1)) == YEYE_OK);
+    for (i = 0; i < 20; i++) { (void)yeye_poll(e); sleep_ms(1); }
+    FAKE_ST(&F->quiet, 1);
+    for (i = 0; i < 5; i++) { (void)yeye_poll(e); sleep_ms(1); }
+    yeye_stats_get(e, &st0);
+    g_sj_empty = FAKE_LD(&F->n_empty);
+    g_sj_arm = 1;
+    s = yeye_poll(e);
+    CHECKF(!g_sj_arm && s == YEYE_RUNNING, "the stall %s, state %s", g_sj_arm ? "missed" : "taken", yeye_state_name(s));
+    sleep_ms(3);
+    s = yeye_poll(e);
+    yeye_stats_get(e, &st1);
+    CHECKF(s == YEYE_RUNNING && st1.samples > st0.samples, "state %s, %llu samples after %llu", yeye_state_name(s),
+           (unsigned long long)st1.samples, (unsigned long long)st0.samples);
+    FAKE_ST(&F->quiet, 1);
+    CHECK(wait_state(e, YEYE_LOST, 1000));
+    yeye_close(e);
+    g_sj_arm = 0;
+    printf("  SILENT from the clock before the read: a stall after an empty read is not LOST: ok\n");
+}
+
 /* v0.12.0: a wait that ends after a connect failed gives the connect's
  * reason, and no thread but the caller's writes yeye_error(). Until
  * v0.11.0 the connect helper wrote the reason into the caller's buffer,
@@ -3660,6 +3772,8 @@ int main(int argc, char** argv) {
     test_cal_race();
     test_wait_stall();
     test_fail_message();
+    test_newest_stall();
+    test_silent_stall();
     test_publish_race();
     test_marks();
     test_read();

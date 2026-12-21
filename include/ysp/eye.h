@@ -1,4 +1,4 @@
-/* ysp/eye.h - v0.12.0 - public domain single-header eye-tracker glue
+/* ysp/eye.h - v0.12.1 - public domain single-header eye-tracker glue
  *
  *   One API for eye trackers, with backends: SR Research EyeLink, Pupil
  *   Labs Neon, Pupil Labs Core, a mouse emulation and a webcam. A tracker instance connects, says
@@ -802,6 +802,20 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.12.1 - The silence and stall checks read the clock before the look
+ *          that decides (v0.10.0's rule for the waits). A reader stalled
+ *          between an empty read and its clock read called a sending
+ *          tracker silent: Pupil Core's poll (SILENT, then LOST), Neon's
+ *          poll (both checks), and the reader's silent_ns check, which now
+ *          takes the step's first clock read (LOST comes up to one step
+ *          later). The webcam's reader read fed before the clock and
+ *          counted a stall while frames came in; yeye_newest() looked at a
+ *          write in progress and gave up after a clock read that came
+ *          after the write ended. The Pupil socket calls (send, ZMTP
+ *          READY, HTTP, RTSP) past their deadline make one more send or
+ *          read that does not wait, and ZMTP READY reads the bytes in hand
+ *          before the clock. Test-only seams (YEYE__PL_REAL,
+ *          YEYE__PL_NOW, YEYE__NEWEST_STALL). No API or layout change.
  *   v0.12.0 - A FAILED tracker's reason is what a wait reports, and only
  *          the caller's calls write yeye_error(). The connect helper wrote
  *          its reason (a wrong link version, the webcam's models) into the
@@ -1225,8 +1239,8 @@
 
 #define YEYE_VERSION_MAJOR 0
 #define YEYE_VERSION_MINOR 12
-#define YEYE_VERSION_PATCH 0
-#define YEYE_VERSION_STRING "0.12.0"
+#define YEYE_VERSION_PATCH 1
+#define YEYE_VERSION_STRING "0.12.1"
 
 #include "ysp/rt.h"
 #include "ysp/input.h"
@@ -2378,6 +2392,11 @@ static void yeye__newest_put(yeye_tracker* e, const yeye_sample* x) {
  * preempted inside one holds the slot longer; the frame thread must not
  * spin until it runs again. */
 #define YEYE__NEWEST_NS 50000
+/* Test-only seam, not API: tests/adapt/eye_test.c stalls the reader of the
+ * newest slot just before its clock read. */
+#ifndef YEYE__NEWEST_STALL
+#define YEYE__NEWEST_STALL() ((void)0)
+#endif
 
 YEYE_API bool yeye_newest(yeye_tracker* e, yeye_sample* out) {
     uint64_t w[8];
@@ -2385,20 +2404,26 @@ YEYE_API bool yeye_newest(yeye_tracker* e, yeye_sample* out) {
     uint32_t tries;
     if (!e || !out) return false;
     for (tries = 1;; tries++) {
-        uint32_t s1 = yeye__ld(&e->nseq), s2;
-        int i;
+        uint32_t s1, s2;
+        int i, late = 0;
         /* the clock only on the slow path, every 64 tries; the real
-         * counter, as the virtual clock stands still while this spins */
+         * counter, as the virtual clock stands still while this spins.
+         * Before the look, which decides: a caller stalled between a look
+         * at a write in progress and a clock read after it gave up on a
+         * write that ended in the stall (v0.12.1) */
         if ((tries & 63u) == 0) {
-            int64_t t = yrt_real_ns();
+            int64_t t;
+            YEYE__NEWEST_STALL();
+            t = yrt_real_ns();
             if (t0 == 0) t0 = t;
-            else if (t - t0 > YEYE__NEWEST_NS) return false;
+            else late = t - t0 > YEYE__NEWEST_NS;
         }
-        if (s1 & 1u) continue;
+        s1 = yeye__ld(&e->nseq);
+        if (s1 & 1u) { if (late) return false; continue; }
         for (i = 0; i < 8; i++) w[i] = yeye__ld64r(&e->nw[i]);
         yeye__fence_acq();
         s2 = yeye__ld(&e->nseq);
-        if (s1 != s2) continue;
+        if (s1 != s2) { if (late) return false; continue; }
         if (s1 == 0) return false;
         memcpy(out, w, sizeof w);
         return true;
@@ -5502,6 +5527,17 @@ static int yeye__pl_would_block(void) {
 #endif
 }
 
+/* Test-only seams, not API: tests/adapt/eye_pupil_test.c defines these to
+ * stall the network code at its clock reads, between a look and the
+ * decision that a deadline or a silence ends. YEYE__PL_REAL() is the
+ * socket waits' clock, YEYE__PL_NOW() the polls' arrival times. */
+#ifndef YEYE__PL_REAL
+#define YEYE__PL_REAL() (yrt_real_ns())
+#endif
+#ifndef YEYE__PL_NOW
+#define YEYE__PL_NOW() (yrt_now_ns())
+#endif
+
 /* Wait until fds[i] is readable (events 1) or writable (2). Returns the
  * number ready with ready[i] set, 0 on timeout, or E_IO. The socket calls'
  * deadlines read yrt_real_ns(), the clock these OS waits run on: on
@@ -5562,7 +5598,8 @@ static int yeye__pl_recv(yeye__pl_fd fd, void* buf, size_t cap, int64_t timeout_
 
 static int yeye__pl_send_all(yeye__pl_fd fd, const void* buf, size_t n, int64_t timeout_ns) {
     const char* p = (const char*)buf;
-    int64_t end = yrt_real_ns() + timeout_ns;
+    int64_t end = YEYE__PL_REAL() + timeout_ns;
+    int late = 0;
     while (n) {
         long k;
 #if defined(_WIN32)
@@ -5574,9 +5611,16 @@ static int yeye__pl_send_all(yeye__pl_fd fd, const void* buf, size_t n, int64_t 
 #endif
         if (k > 0) { p += k; n -= (size_t)k; continue; }
         if (k < 0 && yeye__pl_would_block()) {
-            int64_t left = end - yrt_real_ns();
+            int64_t left = end - YEYE__PL_REAL();
             int rc;
-            if (left <= 0) return YEYE__PL_E_TIMEOUT;
+            /* past the end: one more send decides. A sender stalled
+             * between a full buffer and this clock read gave up on a
+             * buffer that drained in the stall (v0.12.1) */
+            if (left <= 0) {
+                if (late) return YEYE__PL_E_TIMEOUT;
+                late = 1;
+                continue;
+            }
             rc = yeye__pl_wait1(fd, 2, left);
             if (rc < 0) return rc;
             continue;
@@ -5746,8 +5790,8 @@ static int yeye__pl_zconn_next(yeye__pl_zconn* c, int64_t timeout_ns, const char
 static int yeye__pl_zconn_open(yeye__pl_zconn* c, const char* host, int port, const char* type,
                                const char* peer_type, int64_t timeout_ns) {
     uint8_t out[128];
-    int k, rc, ready = 0;
-    int64_t end = yrt_real_ns() + timeout_ns;
+    int k, rc, ready = 0, late = 0;
+    int64_t end = YEYE__PL_REAL() + timeout_ns;
     rc = yeye__pl_connect(host, port, timeout_ns, &c->fd, NULL);
     if (rc < 0) return rc;
     yeye__pl_zmtp_greeting(out);
@@ -5758,12 +5802,20 @@ static int yeye__pl_zconn_open(yeye__pl_zconn* c, const char* host, int port, co
     /* READY arrives as a command; zconn_next returns only on a message, so
      * read until READY was seen, without waiting for data */
     while (!ready) {
-        int64_t left = end - yrt_real_ns();
         size_t used = 0;
         int ev;
-        if (left <= 0) return YEYE__PL_E_TIMEOUT;
         if (c->in_i >= c->in_n) {
-            int got = yeye__pl_recv(c->fd, c->in, sizeof c->in, left);
+            /* bytes in hand first; past the end, one more read decides
+             * (v0.12.1: the clock came before the bytes in hand, and a
+             * reader stalled after a read gave up on a READY it had) */
+            int64_t left = end - YEYE__PL_REAL();
+            int got;
+            if (left <= 0) {
+                if (late) return YEYE__PL_E_TIMEOUT;
+                late = 1;
+                left = 0;
+            }
+            got = yeye__pl_recv(c->fd, c->in, sizeof c->in, left);
             if (got < 0) return got;
             c->in_n = (size_t)got;
             c->in_i = 0;
@@ -6043,11 +6095,15 @@ YEYE__PL_FN int yeye__pl_core_poll(yeye__pl_core* c, int64_t timeout_ns, yeye__p
         if (left < 0) left = 0;
         rc = yeye__pl_zconn_next(&c->sub, left, "XPUB|PUB", NULL);
         if (rc == YEYE__PL_E_TIMEOUT) {
-            if (c->silence_ns > 0 && yrt_now_ns() - c->last_rx_ns > c->silence_ns) return YEYE__PL_E_SILENT;
-            return 0;
+            if (c->silence_ns <= 0 || YEYE__PL_NOW() - c->last_rx_ns <= c->silence_ns) return 0;
+            /* SILENT from a look after the clock read: a reader stalled
+             * between an empty read and its clock read called a sending
+             * Capture silent (v0.12.1) */
+            rc = yeye__pl_zconn_next(&c->sub, 0, "XPUB|PUB", NULL);
+            if (rc == YEYE__PL_E_TIMEOUT) return YEYE__PL_E_SILENT;
         }
         if (rc < 0) return rc;
-        c->last_rx_ns = yrt_now_ns();
+        c->last_rx_ns = YEYE__PL_NOW();
         if (c->sub.rx.truncated) { c->dropped++; continue; }
         if (c->sub.rx.nparts < 2) { c->bad++; continue; }
         {
@@ -6094,9 +6150,9 @@ YEYE__PL_FN int yeye__pl_http_call(const char* host, int port, yeye__pl_fd* keep
     yeye__pl_fd own = YEYE__PL_BADFD, *fd = keep ? keep : &own;
     char req[1024];
     size_t bl = body ? strlen(body) : 0, n = 0, body_n = 0;
-    int k, rc, hl = -1, done = 0, until_close = 0;
+    int k, rc, hl = -1, done = 0, until_close = 0, late = 0;
     yeye__pl_http h;
-    int64_t end = yrt_real_ns() + timeout_ns;
+    int64_t end = YEYE__PL_REAL() + timeout_ns;
     const char* conn = keep ? "" : "Connection: close\r\n";
     memset(&h, 0, sizeof h);
     *status = 0;
@@ -6125,9 +6181,14 @@ YEYE__PL_FN int yeye__pl_http_call(const char* host, int port, yeye__pl_fd* keep
     rc = yeye__pl_send_all(*fd, req, (size_t)k, timeout_ns);
     if (rc == 0 && bl) rc = yeye__pl_send_all(*fd, body, bl, timeout_ns);
     while (rc == 0 && !done) {
-        int64_t left = end - yrt_real_ns();
+        int64_t left = end - YEYE__PL_REAL();
         int got;
-        if (left <= 0) { rc = YEYE__PL_E_TIMEOUT; break; }
+        /* past the end, one more read decides (v0.12.1) */
+        if (left <= 0) {
+            if (late) { rc = YEYE__PL_E_TIMEOUT; break; }
+            late = 1;
+            left = 0;
+        }
         if (n + 1 >= cap) { rc = YEYE__PL_E_BIG; break; }
         got = yeye__pl_recv(*fd, buf + n, cap - 1 - n, left);
         if (got == YEYE__PL_E_CLOSED && hl >= 0 && h.content_length < 0 && !h.chunked) {
@@ -6222,8 +6283,8 @@ static void yeye__pl_rtsp_close(yeye__pl_rtsp* r) {
 static int yeye__pl_rtsp_ask(yeye__pl_rtsp* r, const char* method, const char* url, const char* extra,
                              yeye__pl_http* h, int* hl, int* total, int64_t timeout_ns) {
     char m[1024];
-    int k, rc, cseq = ++r->cseq;
-    int64_t end = yrt_real_ns() + timeout_ns;
+    int k, rc, cseq = ++r->cseq, late = 0;
+    int64_t end = YEYE__PL_REAL() + timeout_ns;
     k = snprintf(m, sizeof m, "%s %s RTSP/1.0\r\nCSeq: %d\r\nUser-Agent: ysp\r\n%s%s%s%s\r\n", method, url, cseq,
                  r->session[0] ? "Session: " : "", r->session, r->session[0] ? "\r\n" : "", extra ? extra : "");
     if (k < 0 || (size_t)k >= sizeof m) return YEYE__PL_E_BIG;
@@ -6245,9 +6306,14 @@ static int yeye__pl_rtsp_ask(yeye__pl_rtsp* r, const char* method, const char* u
         if (u != YEYE__PL_E_SHORT) return u;
         if (r->in_n >= sizeof r->in) return YEYE__PL_E_BIG;
         {
-            int64_t left = end - yrt_real_ns();
+            int64_t left = end - YEYE__PL_REAL();
             int got;
-            if (left <= 0) return YEYE__PL_E_TIMEOUT;
+            /* past the end, one more read decides (v0.12.1) */
+            if (left <= 0) {
+                if (late) return YEYE__PL_E_TIMEOUT;
+                late = 1;
+                left = 0;
+            }
             got = yeye__pl_recv(r->ctl, r->in + r->in_n, sizeof r->in - r->in_n, left);
             if (got < 0) return got;
             r->in_n += (size_t)got;
@@ -6653,7 +6719,7 @@ static int yeye__pl_neon_frames(yeye__pl_rtsp* r, int is_events, int64_t now, ye
  * and RTCP sockets are readable. Returns 1 with a sample, 0 when nothing
  * complete is there, < 0 when the control connection closed. */
 static int yeye__pl_neon_drain(yeye__pl_neon* n, yeye__pl_rtsp* r, int is_events, const int* ready, yeye__pl_sample* s) {
-    int64_t now = yrt_now_ns();
+    int64_t now = YEYE__PL_NOW();
     int rc;
     if (now >= r->keepalive_at) {
         char m[512];
@@ -6698,7 +6764,8 @@ static int yeye__pl_neon_drain(yeye__pl_neon* n, yeye__pl_rtsp* r, int is_events
  * (no gaze for silence_ns), E_BAD. */
 YEYE__PL_FN int yeye__pl_neon_poll(yeye__pl_neon* n, int64_t timeout_ns, yeye__pl_sample* s, int64_t* t_read) {
     static const int none[6] = { 0, 0, 0, 0, 0, 0 };
-    int64_t end = yrt_real_ns() + timeout_ns;
+    int64_t end = yrt_real_ns() + timeout_ns, quiet_rx = 0;
+    int quiet = 0;   /* the clock said silent: the next look decides */
     for (;;) {
         yeye__pl_fd fds[6];
         int ready[6], nf = 0, w, rc;
@@ -6719,23 +6786,31 @@ YEYE__PL_FN int yeye__pl_neon_poll(yeye__pl_neon* n, int64_t timeout_ns, yeye__p
             fds[nf++] = n->events.tcp ? n->events.ctl : n->events.rtcp;
         }
         left = end - yrt_real_ns();
-        if (left < 0) left = 0;
+        if (left < 0 || quiet) left = 0;
         w = yeye__pl_wait(fds, nf, 1, left, ready);
         if (w < 0) return w;
-        if (w == 0) {
-            if (n->silence_ns > 0 && yrt_now_ns() - n->gaze.last_rx_ns > n->silence_ns) return YEYE__PL_E_SILENT;
-            if (yrt_real_ns() >= end) return 0;
+        if (w > 0) {
+            if (n->gaze.tcp) ready[1] = ready[2] = 0;
+            rc = yeye__pl_neon_drain(n, &n->gaze, 0, ready, s);
+            if (rc) { if (t_read) *t_read = yrt_now_ns(); return rc; }
+            if (n->have_events) {
+                if (n->events.tcp) ready[4] = ready[5] = 0;
+                rc = yeye__pl_neon_drain(n, &n->events, 1, ready + 3, s);
+                if (rc) { if (t_read) *t_read = yrt_now_ns(); return rc; }
+            }
+        }
+        /* SILENT from a look after the clock read: no gaze came in the
+         * look since. A reader stalled between a look and its clock read
+         * called a sending phone silent (v0.12.1). The clock is read only
+         * when a look brought no sample, as before */
+        if (quiet && n->gaze.last_rx_ns == quiet_rx) return YEYE__PL_E_SILENT;
+        quiet = 0;
+        if (n->silence_ns > 0 && YEYE__PL_NOW() - n->gaze.last_rx_ns > n->silence_ns) {
+            quiet = 1;
+            quiet_rx = n->gaze.last_rx_ns;
             continue;
         }
-        if (n->gaze.tcp) ready[1] = ready[2] = 0;
-        rc = yeye__pl_neon_drain(n, &n->gaze, 0, ready, s);
-        if (rc) { if (t_read) *t_read = yrt_now_ns(); return rc; }
-        if (n->have_events) {
-            if (n->events.tcp) ready[4] = ready[5] = 0;
-            rc = yeye__pl_neon_drain(n, &n->events, 1, ready + 3, s);
-            if (rc) { if (t_read) *t_read = yrt_now_ns(); return rc; }
-        }
-        if (n->silence_ns > 0 && yrt_now_ns() - n->gaze.last_rx_ns > n->silence_ns) return YEYE__PL_E_SILENT;
+        if (w == 0 && yrt_real_ns() >= end) return 0;
     }
 }
 
@@ -10310,8 +10385,13 @@ static int yeye__cam_point_of(const yeye__camb_t* b, int64_t t) {
 
 static int yeye__cam_read(yeye_tracker* e, yeye__item* out, int cap) {
     yeye__camb_t* b = yeye__camb(e);
-    uint32_t head = yeye__ld(&b->r_head), fed = yeye__ld(&b->fed);
+    /* the clock before the look at fed, and after the one at the results:
+     * a reader stalled between fed and a clock read after it counted a
+     * stall while the caller fed frames (v0.12.1), and a result's
+     * latency is not negative */
+    uint32_t head = yeye__ld(&b->r_head);
     int64_t now = yeye__now(e);
+    uint32_t fed = yeye__ld(&b->fed);
     float nan = NAN;
     int n = 0, changed = 0, fed_moved = fed != b->seen_fed, tries;
     /* a stall is seen while it lasts, from the feeds (a camera that is gone
@@ -12069,7 +12149,7 @@ static int yeye__request(yeye_tracker* e, int op, const char* a, const char* b, 
 
 static void yeye__running(yeye_tracker* e) {
     const yeye__backend* be = yeye__be(e);
-    int64_t t = yeye__now(e);
+    int64_t t = yeye__now(e), t_look = t;
     /* the simulation has no tracker clock: no probes */
     if (t >= e->next_probe && !e->info.dummy) {
         yeye__probe(e);
@@ -12087,9 +12167,13 @@ static void yeye__running(yeye_tracker* e) {
         if (e->record == YEYE_RECORD_ON && be->record_poll && be->record_poll(e) == 0)
             yeye__set_record(e, YEYE_RECORD_OFF, YEYE_WHY_TRACKER);
     }
+    /* silent for silent_ns before the clock read that came before the
+     * read: a reader stalled after an empty read took the clock after the
+     * stall and made a sending tracker LOST (v0.12.1). A sample the read
+     * took has a later last_rx_ns. LOST comes up to one step later */
     if (e->record == YEYE_RECORD_ON && e->d.silent_ns > 0 && !e->d.dummy) {
         int64_t since = e->st.last_rx_ns > e->record_since ? e->st.last_rx_ns : e->record_since;
-        if (t - since > e->d.silent_ns) { yeye__lose(e, YEYE_WHY_SILENT); return; }
+        if (t_look - since > e->d.silent_ns) { yeye__lose(e, YEYE_WHY_SILENT); return; }
     }
     if (yeye__cal_active(e) && be->cal_poll) {
         int was = e->cal.state;

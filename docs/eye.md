@@ -1,6 +1,9 @@
 # ysp/eye.h
 
-Status: v0.12.0, 2026-12-21 (a FAILED tracker's reason is what a wait
+Status: v0.12.1, 2026-12-21 (the silence and stall checks read the
+clock before the look that decides, see [The silence checks' clock
+order](#the-silence-checks-clock-order-v0121)); v0.12.0, 2026-12-21 (a
+FAILED tracker's reason is what a wait
 reports, and only the caller's calls write `yeye_error()`, see [A failed
 connect's reason](#a-failed-connects-reason-v0120)); v0.11.0, 2026-12-20
 (TEXT records carry their text's number and index, see [Text
@@ -360,6 +363,7 @@ helper with its scheduling guard.
 | Unanswered time requests | The next request after 1 s; no probes in the simulation. After the 5 ms spin, EyeLink's probe reads the reply once more, and only a request still without a reply is a timeout. Neon's probe reads the socket once more at its deadline (v0.10.0) | Each spins 5 ms: at 40 a second the simulation took 16 % of a core in the first build. The read after the spin: a reader preempted between a read that found no reply and its clock read passed the spin's end while the reply came. Until v0.10.0 that was a timeout, and an answering tracker lost its BRACKET requests for a second. `test_eye` beside 8 busy threads on 4 CPUs (Linux desktop, the fake answering in 0.45 ms or less): such timeouts in 5 of 8 `test_run` calls, up to 5 in one 6 s call, and the map's checks failed (events past `unc_us` at 2 to 18 moments, the newest sample's map moved 447 us); with the read, none in 16 calls. The late pair is at least 5 ms wide: the fit refuses it under the 2 ms default and takes it, honestly bracketed, under a `desc.max_width_ns` of 5 ms or more. `test_lifecycle` makes the fake stall 6 ms in each read that finds no reply: no timeout (`eye-118`). Neon's Time Echo has the same race: the probe read the socket, then the clock, and a reply that came between was a timeout. `eye_pupil_test`'s `unit_neon_te_late` sends the reply while the probe's clock read stalls 25 ms past a 20 ms deadline: a pair, no timeout (`pupil-56`) |
 | Time replies too wide (v0.10.0) | 20 EyeLink replies in a row wider than `max_width_ns` put the next request 1 s later, as a timeout does. `stats.probe_backoffs` counts these pauses. The first pause of a connection writes a `probe` TEXT record with the limit, the narrowest of the 20 replies and the remedy: a larger `desc.max_width_ns` | Without a pause, a tracker that answers later than `max_width_ns` and before the 5 ms end, or a reader preempted in each probe, spins up to 5 ms every 20 to 30 ms for no usable pair, on a reader that can run SCHED_FIFO. A pause after 5 such replies (the first build of v0.10.0) cost most narrow pairs on a link of mixed widths. `test_eye --measure probe_cpu` (the fake, i5-14500, Linux, load average under 1.3, 10 s each; no pause, a pause after 5, after 20, after 40): replies in 4 ms, 14.6, 2.6, 5.8 and 8.2 % of a core; reads stalled 6 ms, the reader's steps 19.4, 2.8, 7.6 and 11.2 % of the time; usable pairs a second with 50 % of replies in 4 ms, 16.9, 10.0, 17.4 and 17.3; with 80 %, 6.0, 1.9, 6.3 and 5.9; with 90 %, 3.2, 0.6, 1.9 and 3.2. 20 keeps the pairs of a link up to 80 % wide and cuts the all-wide cost by 60 %. A link whose replies take a little more than 2 ms (a busy network, a slow host) gets a sparse BRACKET map, or none and the SDK map, until `desc.max_width_ns` is raised above its replies' width; the TEXT record and `stats.bracket.rejected` show it. `test_lifecycle`: the fake's reads stalled 6 ms and every reply 4 ms, 20 probes, 20 pairs refused, 1 pause, the TEXT record, then no request for 400 ms (`eye-120`); replies 2.5 to 4.5 ms, 1 pause and the record's text with the 2.00 ms limit and the narrowest reply, within 1 ms of the narrowest of the fake's own 20 widths (request to the read that took the reply; `eye-124`, the widest logged). A fixed bound failed under load: beside 8 busy threads on 4 CPUs the reader was preempted in nearly every spin, and the narrowest of 20 was 4.1 to 8.5 ms in 8 runs; the record and the fake's widths agreed within 0.01 ms in 4 runs, quiet and loaded; half the replies 4 ms wide for 2 s, no pause and at least 10 pairs taken (`eye-122`, a count that a narrow pair does not end) |
 | A wait's clock order (v0.10.0) | A request's wait (`yeye_command()` and the others through it), `yeye_wait_running()` and EyeLink's command wait on the connect helper read their clocks before they look for the answer, and a request reads them outside the lock | Read after the look, a caller stalled between the two reported `YEYE_ERR_TIMEOUT` for an answer that came in the stall. A request read the clock in the lock, so the stall also held the reader off the slot. `test_wait_stall`: `desc.now` sleeps 30 ms in the caller's third read of a 10 ms `yeye_command()`, the fake answers in 1 ms: `YEYE_OK` and the reply (`eye-121`; v0.9.0 gave `YEYE_ERR_TIMEOUT`). Then a connect that blocks 15 ms in the open, and the caller stalled 300 ms in a 10 ms `yeye_wait_running()`: `YEYE_RUNNING` (`eye-123`). EyeLink's command wait on the connect helper has no test of its own. ysp/device.h and ysp/net.h have the same order in their waits |
+| A silence's clock order (v0.12.1) | The silence and stall checks read the clock before the look that decides: Core's and Neon's polls, the reader's `silent_ns` check, the webcam's stall count and `yeye_newest()`. The Pupil socket calls past their deadline make one more send or read that does not wait | v0.10.0 fixed the waits; these checks kept the old order. See [The silence checks' clock order](#the-silence-checks-clock-order-v0121) |
 | Reader sleep | `yrt_real_sleep_until(yrt_real_ns() + poll_ns, 0)` (ysp/rt.h 0.11.0, v0.6.4), no spin: on the real clock the wait `yrt_sleep_until(now + poll_ns, 0)` makes; on the virtual clock it does not wait for the driver (v0.6.3) | `yrt_sleep_ns()` spins its last 200 us: at a 500 us poll that was 40 % of a core (measured) |
 | Device time | ns for every backend (`dev_ns`); EyeLink's 32-bit ms unwrapped in the backend; `yin_event.ticks` = `(uint32_t)(dev_ns / 1000)`, us, while the fits' CLOCK records count `dev_ns + 2^62` in ns (the header's TIME says how to map an event offline) | One fit and one map for all backends. The wrap is tested (a Host PC up 49.7 days). ysp/input.h asks for the source's unit; us, not the fits' ns, so that the 32 bits outlast a gap in the pairs (ns wrap every 4.3 s, us every 71.6 minutes) |
 | `unc_us` | BRACKET: the widest bracket plus the spread, plus 1 ms while the map has fewer than 8 points; SDK: the spread | A map from a few 1 ms replies was 1.02 to 1.07 ms late while it claimed 0.39 ms (the first build's test) |
@@ -473,6 +477,43 @@ So:
 | The layout | `conn_err[256]`, `why[256]`: `yeye_tracker` 396,008 to 396,520 bytes (GCC 12.2, x86-64) | Two writers into one buffer is the bug. A minor version (0.12.0) |
 | Requests | Their messages unchanged; while FAILED, `yeye_error()` gives the reason in their place (the limit above) | A request refused with `YEYE_ERR_STATE` on a FAILED tracker gave "not in a state for this call", and the next wait kept it |
 | ysp/device.h 0.9.2's way | Not taken. device.h's reader writes `err` under the lock in the same hold as the published FAILED, and `ydev__wait_fail()` decides by the published state | It fixes the stale message, but the reader still writes the buffer that `yeye_error()` hands out, so a caller's read without the lock can race that write. eye.h also had a second writer, the connect helper, with the webcam's many messages; a buffer of the helper's own and a reason the reader keeps apart make `err` one thread's |
+
+### The silence checks' clock order (v0.12.1)
+
+v0.10.0 made the waits read the clock before they look. After
+ysp/screen.h 0.24.2 and ysp/serial.h 0.7.2 fixed the same order, an
+audit found it in eye.h's silence and stall checks, which v0.10.0 left. In each, a look
+found nothing, then a clock read decided. A thread preempted between the
+two took the clock after the stall, while the data came in the stall:
+
+| Check | The old order | The effect of a stall after the look |
+|---|---|---|
+| Pupil Core's poll | An empty read, then `yrt_now_ns() - last_rx_ns > silence_ns` | `YEYE__PL_E_SILENT`, and the reader made a sending Capture LOST |
+| Pupil Neon's poll, two checks | An empty wait, or a look that found only RTCP or an event, then the same test on the gaze stream | The same, for a sending phone |
+| The reader's `silent_ns` check | The backend's read, then the step's clock against the last arrival | LOST for a tracker that sent in the stall, when `silent_ns` passed during the stall |
+| The webcam's stall count | `fed` loaded, then the clock | A stall counted (and a GAP) while the caller fed frames |
+| `yeye_newest()` | A look at a write in progress, then the real counter against 50 us | `false` for a write that ended in the stall |
+| The Pupil socket calls: a send, ZMTP READY, an HTTP reply, an RTSP reply | A read or send that found nothing, then the deadline | `YEYE__PL_E_TIMEOUT` for bytes that came in the stall. ZMTP READY read the clock before it looked at the bytes it held |
+
+| Question | Decision | Why |
+|---|---|---|
+| The rule | When a look finds nothing, read the clock. When the clock is past the limit, look once more without a wait and decide from that look | A look after the clock read sees what came before that read. The fast path, a look that finds data, reads no extra clock |
+| Core's poll | After a timeout that the clock calls silent, one more `zconn_next()` with timeout 0 | No new variable: a first version kept a `quiet` flag across the loop and cost 1.2 to 1.8 ns a sample; the inline look costs 0.4 ns, within the noise |
+| Neon's poll | A clock that says silent sets a flag and keeps `last_rx_ns`; the next look waits 0 and drains. SILENT when no gaze came in it | Neon's look is a wait on up to 6 sockets and two drains. One more pass of the loop reuses them |
+| The reader | The silence check takes the step's first clock read, before the backend's read | A sample that the read took has a later `last_rx_ns`. LOST can come up to one step (`poll_ns`, 500 us) later |
+| The webcam | `r_head`, the clock, then `fed` | A result's latency stays not negative (`r_head` before the clock), and a frame fed in the stall moves `fed` |
+| `yeye_newest()` | The real counter every 64 tries, before the look; a look after a late read that finds a write in progress returns `false` | The clock stays off the fast path, 6.8 ns a call before and after |
+| The socket calls | Past the deadline, one more send or read with timeout 0 | The same rule as the waits. ZMTP READY reads the clock only when it has no bytes in hand |
+| Not changed | `zconn_next()` reads the clock before its timed read; the connect is one timed wait; the polls' deadlines are the timed wait's own; the restore's `record_poll()` wait, whose outcome no code reads | Each already decides from a look after its clock read, or decides nothing |
+
+The tests stall the code at a clock read through test-only seams:
+`YEYE__PL_REAL()` (the socket calls' clock) and `YEYE__PL_NOW()` (the
+polls' arrival times) in `eye_pupil_test`, and `YEYE__NEWEST_STALL()`
+in `eye_test`. The reader's check and the webcam's use `desc.now`. Each
+test sends the data in the stall, then checks that the call takes it;
+then the same stall with nothing sent gives SILENT, LOST, a stall, a
+TIMEOUT or `false`. With the old order each mutant (below) fails its
+test.
 
 ## The mouse emulation
 
@@ -1054,6 +1095,10 @@ measurements and the plan for a share table with ysp-vis are in
   `yeye_error()`. Both no longer read the state before `yeye_error()`,
   which they did to order the copy after the reader's write.
 
+- The silence checks' clock order (`ysp-eye` 0.12.1, no binding code
+  change; the MEX `ysp_eye` stays 3.1.1, as its number moves only with
+  its own code).
+
 - The last slice (`ysp-eye` 0.11.0.1): `wait_running()` waits in 50 ms
   slices and takes the GIL back after each. It picks the last slice by
   the clock before the slice, not after it: the clock after counted the
@@ -1098,7 +1143,8 @@ fit) were checked the same day on the same machine.
 | `eye_sdk_test --failed-connect` (ctest `test_eye_sdk_noconnect`, 8 s) | 127.0.0.2: two tries fail, close, 2 s later the thread count is what it was before the open (1) and the process lives. Against the old code (no close after a failed open, the library unloaded at close): SIGSEGV, exit 139 |
 | Compile checks | `tests/compile/eye.c` as C99, C11 and C++17 with warnings as errors (ctest `compile_eye_c99`, `_c`, `_cxx`; v0.2.0 adds `yeye_mouse_feed` to its table and a MOUSE open with a refused rate; it also builds as C++17 with `YRT_NO_THREADS`, the `nothreads-cxx` preset's flags); `tests/compile/eyelink_abi.cpp` against the kit's headers (ctest `compile_eyelink_abi`, registered when CMake finds `core_expt.h`) |
 | `eye_check` | Without the library: exit 2 with the paths tried; `--dummy --seconds 2`: runs, no samples, exit 0 (1 with `--edf`, because the simulation receives nothing). 2026-12-17, the Linux desktop, with the options of the save, the restore, connect commands, reads and notifications: against the fake libeyelink_core (`--lib`, its defaults set by a preload in scratch), `--screen 1920 1080`, 3 `--restore`, 2 `--command`, 3 `--read` and `--edf`: `commands_failed` 0; saved `1000`, the fake's `0.000000,0.000000,1023.000000,767.000000` and `Unknown Variable Name` for `calibration_type` (the fake has no value before a command); read `500`, `0,0,1919,1079` (eye.h's command from `--screen`) and `Unknown Variable Name`; mode 0x4 while recording; 4096 EDF bytes; RESTORE records `sample_rate = 1000` and the coordinates with spaces; exit 0. Against `tests/eye/mock_pupil_core.py` (`--backend core --no-record`, 2 `--command`, `--notify recording.should_start`, `--notify-end recording.should_stop`): both notifications `Message forwarded.`, the mock's log has both with `subject_ok` true; exit 0. A recording that does not start (a scratch build whose start always fails): `--notify-end` is still sent, the mock logged both notifications, exit 1. With the real library's simulation (`--dummy`), `--restore` gives NA and the command is sent. Since 2026-12-18 the fake library sets the tests' defaults when it loads (`tests/adapt/eye_fake_eyelink.c`: 1000 Hz, both eyes), with no preload. CI's headers job runs `eye_check --seconds 2` with `YSP_EYELINK_PATH` set to it, 2 `--restore` (`sample_rate`, `calibration_type`), 1 `--command` and 2 `--read` (`sample_rate`, `no_such_variable`), and checks exit 0, the saved `1000`, the refusals, the read `500`, mode 0x4 and the restore of `sample_rate = 1000`. On the Linux desktop (2026-12-18): all of these, 996 to 1001 Hz, exit 0, 2.0 s. Windows and macOS: not yet run. No tracker |
-| `tests/adapt/eye_pupil_test.c` (ctest `test_eye_pupil`) | 642 checks (636 before v0.10.0, 616 before v0.7.0) of the Pupil decoders and writers on fixed vectors: msgpack, ZMTP framing (whole and in pieces), HTTP and chunked bodies, SDP and the SETUP URL, RTP, RTCP and the NTP eras, the six gaze formats and the eye events, Time Echo, the status JSON, Capture's `t` reply, fixation tracking, notifications, a BRACKET fit across device time 0 (worst error 0 ns), and a Time Echo reply that comes while the probe's clock read stalls past the deadline (v0.10.0). From the review: a REP peer that answers `t` with 200 digits, then exactly 64 (refused, the socket kept), the device-time bounds (a fixation at 9e9 s with 1e12 ms, an end past 2^62, `t` of `5e9`, Neon events past the bound or ending before their start, an RTP time past it dropped), SDP levels and a missing or zero-clock `rtpmap`, a new SSRC, a receiver report's bytes, and an HTTP peer on a thread (3 requests on 1 kept connection, `Content-Length: 0` on the body-less POST, a server's `Connection: close` obeyed). Under a second |
+| The silence checks' clock order (v0.12.1, 2026-12-21) | `eye_pupil_test` unit: `unit_core_silence` (a gaze message sent while the clock read that finds the silence stalls 1 s: the sample; nothing sent: SILENT), `unit_neon_silence` (the same after a look that found nothing and after one that found only RTCP), `unit_open_waits` (a 100 ms send into a full buffer that the peer drains in a 1 s stall; ZMTP greeting and READY, an HTTP reply and an RTSP reply that come in the stall; a buffer that stays full: TIMEOUT). `eye_test`: `test_newest_stall` (a write in progress that ends while the clock read stalls 1 ms: the sample; one that never ends: `false`), `test_silent_stall` (manual mode, `silent_ns` 200 ms, the fake quiet, the clock jumps 500 ms in the step whose read finds a sample: RUNNING, then samples; a real silence: LOST). `eye_cam_test` unit: `unit_stall_order` (`desc.now` feeds a frame and jumps 2 s: no stall; then a real stall: 1) |
+| `tests/adapt/eye_pupil_test.c` (ctest `test_eye_pupil`) | 658 checks (642 before v0.12.1, 636 before v0.10.0, 616 before v0.7.0) of the Pupil decoders and writers on fixed vectors: msgpack, ZMTP framing (whole and in pieces), HTTP and chunked bodies, SDP and the SETUP URL, RTP, RTCP and the NTP eras, the six gaze formats and the eye events, Time Echo, the status JSON, Capture's `t` reply, fixation tracking, notifications, a BRACKET fit across device time 0 (worst error 0 ns), and a Time Echo reply that comes while the probe's clock read stalls past the deadline (v0.10.0). From the review: a REP peer that answers `t` with 200 digits, then exactly 64 (refused, the socket kept), the device-time bounds (a fixation at 9e9 s with 1e12 ms, an end past 2^62, `t` of `5e9`, Neon events past the bound or ending before their start, an RTP time past it dropped), SDP levels and a missing or zero-clock `rtpmap`, a new SSRC, a receiver report's bytes, and an HTTP peer on a thread (3 requests on 1 kept connection, `Content-Length: 0` on the body-less POST, a server's `Connection: close` obeyed). Under a second |
 | The Pupil backends (ctest `test_eye_pupil_mocks`: `--quick`, 33 s; skips without uv) | `tests/eye/run_pupil_tests.py` runs the mocks and `eye_pupil_test` through the public API and compares its samples, events and MARK records with the mock's log. Core: 561 of 561 samples equal (slots, confidence, the 3D pupil of 528), the device times to the ns; fixation PRESS 8 of 8 and RELEASE 7 of 7 at their times and positions, blinks 4 of 4, all ONLINE; no PROXIMITY; the mark's annotation at the MARK record's time to the ns; record, `v`, a refused command, CALIBRATE to DONE, VALIDATE to DONE, DRIFT refused. Neon, formats 105 (UDP) and 17 (TCP): 661 of 661 samples equal, times within one RTP tick (worst 10.4 us at 90 kHz), 40 of 40 eye events (positions, the saccade's deg/s), PROXIMITY at each change of the worn flag, the mark's event at the MARK record's time. From the review: Core with `t` answered by 200 digits goes LOST (2.5 ms after the last arrival); a close 0.3 s into a connect whose every step the mock answers after 1.5 s takes 1.2 s (Core and Neon); Neon over UDP sends 5 warm-up datagrams to each server port and a receiver report on each stream, over TCP a report on channel 1; a mock that ends a session 2 s after its last request keeps it (GET_PARAMETER at 1.8 s); an eye-event stream whose SETUP fails leaves gaze RUNNING (401 samples in 2 s, `yeye_info.lib` "...; no eye events") |
 | The expected unit (`desc.serial`, 2026-12-14; `run_pupil_tests.py`, UDP and TCP, 72 s for Neon; ctest's `--quick`: UDP) | `swap`: the mock takes the serial `MOCK-MODULE-2` after 200 gaze packets and freezes 1.5 s; LOST, then the reconnect: FAILED, the error names both serials, 200 samples at LOST and 200 after FAILED, `stats.opens` 1 (the second connect never counts as open). `wrongunit`: FAILED at the first connect, 0 samples, `stats.opens` 0. `longserial`: a 70-character module serial is dropped; a `desc.serial` of its first 63 characters: FAILED, 0 samples. After FAILED, `info.serial` is the reported one: `MOCK-MODULE-2`, `MOCK-MODULE-1` and `""` (2026-12-14, 71 s). `eye_pupil_test` unit (610 checks): on Core refused at open, `""` taken, 64 characters refused and 63 taken on Neon; the status parser keeps 63 characters and drops 64 and 70. `test_eye`: on EyeLink refused at open, the library not opened |
 | The full run (`run_pupil_tests.py --official`, 100 s) | Also: the official clients decode the mocks' streams to the mocks' logs (Core: 1114 messages through pyzmq and msgpack; Neon: 50 gaze, 6 eye events, Time Echo and an event per format through `pupil-labs-realtime-api`); all six Neon formats on UDP and TCP; Core with 600 KB messages (2 skipped and counted, the rest equal) and pupil time from -1.5 s across 0 (the map straight: host minus device spread 0.19 ms); Neon and Core die and freeze on both transports; the review's Neon scenarios on both transports. The official client's own warm-up reaches the mock too (5 datagrams a port, as ysp's) |
@@ -1128,6 +1174,20 @@ sink that counts:
 | Map error, the first 6 s (20 ms probes), four runs (before v0.6.5) | mean +76 to +126 us, p1 -45 to +6 us, p99 +277 to +310 us, max +476 us |
 | BRACKET minus SDK, 2 kHz, the SDK estimate biased +300 us | +358 to +475 us (BRACKET's own lateness on top) |
 
+v0.12.1 (2026-12-21, gcc 12.2 -O2, pinned to P-cores, load average
+under 0.9, 3 runs each, before and after): `yeye_newest()` 6.8 and 6.8
+ns a call, with no writer and with the reader writing at 2 kHz
+(`test_eye --measure newest`, 10^7 calls, `taskset -c 2,4`). Core's poll
+in a scratch bench (a sender thread on loopback, 2,000,000 gaze
+messages, `taskset -c 6,8`): 111.6 to 112.0 ns a sample before, 112.0 to
+112.6 after (the first version, with a flag, 112.8 to 113.5 against
+111.4 to 112.0). Neon's poll, the same bench (`taskset -c 2,4`): 83.7 to
+86.2 before, 83.0 to 87.4 after. The mouse emulation's step
+(`test_eye_mouse --measure`, `taskset -c 2,4`): 174.2 to 175.5 ns a
+sample before, 174.5 to 175.2 after; its backend 19.1 to 19.2 in both.
+Unpinned runs moved between P-cores and E-cores and varied more than
+these differences.
+
 The mouse emulation (`test_eye_mouse --measure`; Release -O3; a load
 average of 1.4 to 1.8 from another job busy on one core; not a quiet machine, nothing else
 measuring), three runs each. Again after the review fixes (2026-12-14,
@@ -1150,6 +1210,19 @@ pending list, 17.4 ns a feed (1000 feeds 125 us apart, 1 s latency at
 
 `tests/mutate/eye.toml`, the core dumps off (an `LD_PRELOAD` shim calling
 `prctl(PR_SET_DUMPABLE, 0)`).
+
+v0.12.1 (2026-12-21, the Linux desktop, one at a time or `-j 3`):
+`eye-143` (`yeye_newest()` looks before its clock
+read), `eye-144` (the reader's silence from the clock after the read),
+`cam-166` (`fed` before the clock), `pupil-57` (Core: SILENT without the
+look after the clock), `pupil-58` (Neon: the same), `pupil-59` to
+`pupil-62` (the send, ZMTP READY, HTTP and RTSP give up at the
+deadline without one more look): 9 of 9 killed. Moved anchors, killed
+again: `eye-02`, `eye-03`, `eye-06`, `eye-65`, `pupil-48`. `eye-51` (no
+bound in `yeye_newest()`) hangs by design; run alone with a 100 s
+limit, it timed out, its expected result. Not a mutant: Neon's look
+after the clock without its 0 wait, which only makes SILENT come up to
+one timeout later. `--check`: 0 mismatches.
 
 v0.12.0 (2026-12-21, the Linux desktop, `-j 4`, load average under 3.2):
 `eye-137` (the helper writes the link version into the caller's text),
@@ -1474,6 +1547,15 @@ mutant: the gate read before the claim. The window is between two
 instructions, and no test can hold a thread there.
 
 ### Sanitizers
+
+v0.12.1 (2026-12-21, GCC 12.2, -O1, under `setarch -R`): under ASan
+and UBSan, `eye_test`, `eye_pupil_test` unit (658 checks), the live
+Pupil mocks (36 s) and `eye_cam_test` unit: all pass, no report. Under
+ThreadSanitizer, `eye_pupil_test` unit and `eye_cam_test` unit: no
+report; `eye_test`: all pass, the same 9 reports as v0.12.0, none in
+eye.h. A first version of the test clock counted its reads also when no
+test had armed it, and TSan reported the HTTP peer thread's send against
+the main thread; the clock now writes nothing until a test arms it.
 
 v0.12.0 (2026-12-21, GCC 12.2, -O1, the fake compiled in, under `setarch
 -R`): `eye_test` under ThreadSanitizer, all checks pass. With the v0.11.0

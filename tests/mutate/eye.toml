@@ -56,7 +56,7 @@ id = "eye-02"
 name = "the newest slot's reader ignores an odd count"
 test = "eye"
 why = "An odd count means the reader thread is writing: a copy then mixes two samples."
-find = '''        if (s1 & 1u) continue;
+find = '''        if (s1 & 1u) { if (late) return false; continue; }
 '''
 replace = ''
 
@@ -65,7 +65,7 @@ id = "eye-03"
 name = "the newest slot's reader does not check the count again"
 test = "eye"
 why = "Only an unchanged count proves that no write overlapped the copy."
-find = '''        if (s1 != s2) continue;
+find = '''        if (s1 != s2) { if (late) return false; continue; }
 '''
 replace = ''
 
@@ -91,7 +91,7 @@ id = "eye-06"
 name = "no silence check"
 test = "eye"
 why = "A tracker that records and sends nothing (a link that hangs without dropping) must not look like a quiet one."
-find = '''        if (t - since > e->d.silent_ns) { yeye__lose(e, YEYE_WHY_SILENT); return; }
+find = '''        if (t_look - since > e->d.silent_ns) { yeye__lose(e, YEYE_WHY_SILENT); return; }
 '''
 replace = '''        (void)since;
 '''
@@ -487,8 +487,8 @@ id = "eye-51"
 name = "yeye_newest() spins without end"
 test = "eye"
 why = "A reader thread preempted inside its write would hold the frame thread until it runs again."
-find = '''            else if (t - t0 > YEYE__NEWEST_NS) return false;'''
-replace = '''            else if (t - t0 > YEYE__NEWEST_NS && 0) return false;'''
+find = '''            else late = t - t0 > YEYE__NEWEST_NS;'''
+replace = '''            else late = t - t0 > YEYE__NEWEST_NS && 0;'''
 
 [[mutant]]
 id = "eye-52"
@@ -636,9 +636,9 @@ id = "eye-65"
 name = "yeye_newest()'s 50 us on yrt_now_ns()"
 test = "eye"
 why = "v0.6.2: on the virtual clock the bound never passed, so a slot a preempted writer held kept the frame thread spinning until the writer ran."
-find = """            int64_t t = yrt_real_ns();
+find = """            t = yrt_real_ns();
             if (t0 == 0) t0 = t;"""
-replace = """            int64_t t = yrt_now_ns();
+replace = """            t = yrt_now_ns();
             if (t0 == 0) t0 = t;"""
 
 # v0.6.3: the header's threads and the waits' naps sleep on the real
@@ -1295,12 +1295,10 @@ id = "pupil-48"
 name = "a socket send's deadline on yrt_now_ns()"
 test = "pupil"
 why = "v0.6.2: on the virtual clock a send to a peer that reads nothing retried its OS wait forever (unit_virtual_send)."
-find = """            int64_t left = end - yrt_real_ns();
-            int rc;
-            if (left <= 0) return YEYE__PL_E_TIMEOUT;"""
+find = """            int64_t left = end - YEYE__PL_REAL();
+            int rc;"""
 replace = """            int64_t left = end - yrt_now_ns();
-            int rc;
-            if (left <= 0) return YEYE__PL_E_TIMEOUT;"""
+            int rc;"""
 
 [[mutant]]
 id = "mouse-01"
@@ -3745,3 +3743,125 @@ test = "eye"
 why = "v0.12.0: the reader no longer writes a failed try's reason into yeye_error(); without it in the TIMEOUT message a caller sees no cause (the webcam's 'no memory for the webcam's models')."
 find = '''                     yeye_state_name(s), why[0] ? ": " : "", why);'''
 replace = '''                     yeye_state_name(s), "", "");'''
+
+# v0.12.1: the clock before the look. Each mutant puts back the old order
+# at one place: a look, then a clock read that decides. The tests stall the
+# code at that clock read (a seam or desc.now) while the data comes.
+
+[[mutant]]
+id = "eye-143"
+name = "the newest slot's reader looks before its clock read"
+test = "eye"
+why = "v0.12.1: a frame thread stalled between a look at a write in progress and the clock read after it gave up on a write that ended in the stall."
+find = '''        if ((tries & 63u) == 0) {
+            int64_t t;
+            YEYE__NEWEST_STALL();
+            t = yrt_real_ns();
+            if (t0 == 0) t0 = t;
+            else late = t - t0 > YEYE__NEWEST_NS;
+        }
+        s1 = yeye__ld(&e->nseq);'''
+replace = '''        s1 = yeye__ld(&e->nseq);
+        if ((tries & 63u) == 0) {
+            int64_t t;
+            YEYE__NEWEST_STALL();
+            t = yrt_real_ns();
+            if (t0 == 0) t0 = t;
+            else late = t - t0 > YEYE__NEWEST_NS;
+        }'''
+
+[[mutant]]
+id = "eye-144"
+name = "SILENT from the clock read after the read"
+test = "eye"
+why = "v0.12.1: a reader stalled after an empty read, while the tracker sent, made a sending tracker LOST."
+find = '''        if (t_look - since > e->d.silent_ns) { yeye__lose(e, YEYE_WHY_SILENT); return; }'''
+replace = '''        if (t - since > e->d.silent_ns) { yeye__lose(e, YEYE_WHY_SILENT); return; }'''
+
+[[mutant]]
+id = "cam-166"
+name = "the webcam reader reads the feed count before its clock"
+test = "cam_unit"
+why = "v0.12.1: a reader stalled between its look at the feed count and its clock read counted a stall, with a stall text, while the caller fed frames."
+find = '''    uint32_t head = yeye__ld(&b->r_head);
+    int64_t now = yeye__now(e);
+    uint32_t fed = yeye__ld(&b->fed);'''
+replace = '''    uint32_t head = yeye__ld(&b->r_head);
+    uint32_t fed = yeye__ld(&b->fed);
+    int64_t now = yeye__now(e);'''
+
+[[mutant]]
+id = "pupil-57"
+name = "Core SILENT at the clock read, with no look after it"
+test = "pupil"
+why = "v0.12.1: a reader stalled between an empty read and its clock read called a sending Capture silent: LOST."
+find = '''            rc = yeye__pl_zconn_next(&c->sub, 0, "XPUB|PUB", NULL);
+            if (rc == YEYE__PL_E_TIMEOUT) return YEYE__PL_E_SILENT;'''
+replace = '''            return YEYE__PL_E_SILENT;'''
+
+[[mutant]]
+id = "pupil-58"
+name = "Neon SILENT at the clock read, with no look after it"
+test = "pupil"
+why = "v0.12.1: a reader stalled between a look (empty, or RTCP or eye events only) and its clock read called a sending phone silent: LOST."
+find = '''        if (n->silence_ns > 0 && YEYE__PL_NOW() - n->gaze.last_rx_ns > n->silence_ns) {
+            quiet = 1;
+            quiet_rx = n->gaze.last_rx_ns;
+            continue;
+        }'''
+replace = '''        if (n->silence_ns > 0 && YEYE__PL_NOW() - n->gaze.last_rx_ns > n->silence_ns) return YEYE__PL_E_SILENT;'''
+
+[[mutant]]
+id = "pupil-59"
+name = "a send gives up at the clock read, with no send after it"
+test = "pupil"
+why = "v0.12.1: a sender stalled between a full buffer and its clock read gave up on a buffer that drained in the stall: a request, an annotation or a keepalive lost."
+find = '''            if (left <= 0) {
+                if (late) return YEYE__PL_E_TIMEOUT;
+                late = 1;
+                continue;
+            }'''
+replace = '''            if (left <= 0) return YEYE__PL_E_TIMEOUT;'''
+
+[[mutant]]
+id = "pupil-60"
+name = "the ZMTP handshake gives up at the clock read, with no read after it"
+test = "pupil"
+why = "v0.12.1: a connect stalled between a read and its clock read gave up on a READY that came in the stall: a failed try."
+find = '''            int64_t left = end - YEYE__PL_REAL();
+            int got;
+            if (left <= 0) {
+                if (late) return YEYE__PL_E_TIMEOUT;
+                late = 1;
+                left = 0;
+            }
+            got = yeye__pl_recv(c->fd, c->in, sizeof c->in, left);'''
+replace = '''            int64_t left = end - YEYE__PL_REAL();
+            int got;
+            if (left <= 0) return YEYE__PL_E_TIMEOUT;
+            got = yeye__pl_recv(c->fd, c->in, sizeof c->in, left);'''
+
+[[mutant]]
+id = "pupil-61"
+name = "an HTTP call gives up at the clock read, with no read after it"
+test = "pupil"
+why = "v0.12.1: a caller stalled between its send or a read and its clock read gave up on a reply that came in the stall: a mark or a status lost."
+find = '''            if (late) { rc = YEYE__PL_E_TIMEOUT; break; }
+            late = 1;
+            left = 0;'''
+replace = '''            rc = YEYE__PL_E_TIMEOUT;
+            break;'''
+
+[[mutant]]
+id = "pupil-62"
+name = "an RTSP request gives up at the clock read, with no read after it"
+test = "pupil"
+why = "v0.12.1: a connect stalled between its send or a read and its clock read gave up on a reply that came in the stall: a failed try."
+find = '''            if (left <= 0) {
+                if (late) return YEYE__PL_E_TIMEOUT;
+                late = 1;
+                left = 0;
+            }
+            got = yeye__pl_recv(r->ctl, r->in + r->in_n, sizeof r->in - r->in_n, left);'''
+replace = '''            if (left <= 0) return YEYE__PL_E_TIMEOUT;
+            got = yeye__pl_recv(r->ctl, r->in + r->in_n, sizeof r->in - r->in_n, left);'''
