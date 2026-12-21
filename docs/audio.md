@@ -2898,7 +2898,7 @@ conditions).
 
 ## Bindings
 
-`ysp-audio` 0.10.0 (Python `ysp.audio`; from 0.10.0, `caps()["id"]` and
+`ysp-audio` 0.10.1 (Python `ysp.audio`; from 0.10.0, `caps()["id"]` and
 `Capture.info()["id"]`) and the MEX function `ysp_audio` 2.1.0 (from
 2.1.0, `id` in `'caps'` and `'capture_info'`) bind this header for a PsychoPy or Psychtoolbox experiment, and own
 the one audio implementation that `ysp-vis` shares through a C table
@@ -4098,6 +4098,81 @@ that case ran once by hand, the table's row); `ALSA_CARD` with a card's
 id instead of its number; the rule on another
 sound server (PipeWire's PulseAudio service gives the same properties,
 but was not run).
+
+## The clock before the look (v0.10.1)
+
+ysp/eye.h 0.10.0 found a wait that read the state, then the clock. A
+caller that the OS preempted between the two reads saw a clock past the
+deadline and gave up. During the stall the state can become final, so
+the wait failed on a result that came before the caller looked again.
+ysp/device.h 0.9.1 and ysp/net.h 0.4.1 fixed the same order. In
+ysp/audio.h 0.10.0, six loops and one check had it:
+
+| Where | What a stall after the look did |
+|---|---|
+| `yau_wait()` | `YAU_ERR_TIMEOUT` for an onset that came in the stall |
+| `yau_stream_close()` | Left a stream that the device had let go of detached, with its arena ring held until `yau_close()` |
+| `yau_open()`'s warm-up | Failed the open of a device whose fit warmed in the stall |
+| `yau_capture_open()`'s warm-up (also a duplex input's) | Failed the open of an input whose fit warmed in the stall |
+| The input's watchdog (`yau_capture_update()`) | Read the last block's time, then the clock: called an input LOST that gave blocks all through the stall |
+| The sound server's operation wait (Linux) | Failed an operation whose reply came in the stall: a sink list, a suspension or a resume for AUTO, or the default sink or source |
+| The sound server's connect (Linux) | Failed the connect whose last reply came in the stall |
+
+| Question | Decision | Why |
+|---|---|---|
+| The rule | Read the clock, then look. The timeout comes from the clock read before the look | A stall after the look then moves only the next clock read, and the next look sees what came in the stall |
+| The waits | Each loop reads the clock at its top, looks, and stops when the look found the result or when that clock was past the end. It sleeps to that clock plus its step | A wait can end one look after its deadline. A look is an update of the queues from the device, so it is short |
+| `yau_open()`'s `t_first` | Still the clock after the look that saw the first callback | It only moves the end later, never earlier |
+| The watchdog | The clock, then the last block's time | A block after the clock read makes the gap negative, not long |
+| The sound server's main loop | One look runs the main loop until it has nothing more to do (at most 64 calls), then looks | One call to `pa_mainloop_iterate()` runs one kind of event: the deferred events alone when there are any. After a stall, one call did not read the reply that had come, so the look after the end did not see it (the connect test failed). It also makes the server calls faster; see the table below |
+| The Python binding | No change | `Audio.wait()` calls `yau_wait()` once without the GIL. It does not wait in slices, so it has no clock read of its own |
+| Not changed | `yau_lead_ns()` reads the frames written, then the clock | It is not a wait. A stall between the two makes the lead smaller, which is the safe side for a caller that plans from it |
+| Version | Patch (0.10.1) | No API or layout change |
+
+The server calls, 40 of each on the Linux desktop (i5-14500, PulseAudio
+17.0, GCC 12.2, load average 1.7), median and worst:
+
+| Call | v0.10.0 | v0.10.1 |
+|---|---|---|
+| Connect | 21.2 ms, 22.5 ms (20 calls of the main loop, 1 ms apart) | 2.1 ms, 3.4 ms (3 rounds, 21 calls) |
+| The default sink (connect, server info, sink by name) | 25.2 ms, 25.4 ms | 4.2 ms, 4.2 ms |
+
+### Tests and mutations
+
+`test_wait_stall` in `tests/adapt/audio_test.c` stalls the caller at a
+clock read inside each wait through the test's clock seam (`YAU__NOW`).
+The stall comes at the first clock read 1 ms into the wait, after its
+first sleep. The device runs in the stall (the scripted device's
+blocks, or the virtual null device's timer), and the clock ends 1 us
+past the wait's end. The test checks that the stall came once, disarms
+it, and expects success. The watchdog's case gives 300 ms of blocks in
+a stall at its clock read. Mutants wst-01 to wst-05 restore the old
+order; all are killed.
+
+`tests/adapt/audio_pulse_test.c` part 5 does the same on the sound
+server, through the same seam: the stall sleeps 100 ms (the reply comes
+in) and moves the header's clock 3 s on, past the wait's 2 s end.
+
+- The sink list's wait stalls at its second clock read, after its first
+  look, while the request is out (pulse-17). The kill needs the reply to
+  come after the wait's first run of the main loop: 0 of 300 replies
+  came within it.
+- The connect stalls at the first clock read that finds the context
+  setting its name, one reply from READY (pulse-18). A connect often goes
+  from AUTHORIZING to READY in one round, with no clock read in
+  between (254 of 300 connects in one minute, 0 of 40 in another), so
+  the test tries up to 100 connects. In the full test the first try
+  stalled each time.
+- pulse-19 runs the main loop once per look, as v0.10.0 did. The connect
+  case kills it.
+
+On 2026-12-21, the Linux desktop (load average 1.4 to 9.7 from other
+work): `test_audio` and the compile checks (ctest, 8 of 8);
+`test_audio_pulse`, `test_audio_alsa`, `test_audio_alsa_capture` and
+`test_audio_pulse_capture` pass, in the output profile. The core test's
+100 mutants are killed except pa-01 and pa-03, which are Windows only
+and survive here as before. The 8 of `test_audio_pulse` are killed, and
+so are alsa-22 and pulse-12, whose code is next to the changed loops.
 
 ## Not measured
 

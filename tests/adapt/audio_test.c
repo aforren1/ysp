@@ -45,7 +45,23 @@ static void vsleep_until(long long t);
 #include <unistd.h>     /* rmdir */
 #endif
 
-static long long vnow(void) { return g_virtual ? g_vt : (long long)yrt_now_ns(); }
+/* test_wait_stall: the first clock read at or after g_stall_at runs
+ * g_stall_fn once, before the read returns, as a caller preempted at that
+ * read would find the world after the stall. */
+static long long g_stall_at;
+static void (*g_stall_fn)(void);
+static int g_stall_hits;
+static long long vnow(void) {
+    long long t = g_virtual ? g_vt : (long long)yrt_now_ns();
+    if (g_stall_fn && t >= g_stall_at) {
+        void (*f)(void) = g_stall_fn;
+        g_stall_fn = NULL;   /* first: the device's blocks in f read the clock */
+        g_stall_hits++;
+        f();
+        t = g_virtual ? g_vt : (long long)yrt_now_ns();
+    }
+    return t;
+}
 static void vsleep_until(long long t) {
     if (!g_virtual) { yrt_sleep_until(t, 0); return; }
     if (t > g_vt) g_vt = t;
@@ -3286,6 +3302,143 @@ static void test_warm_end(void) {
 #include "audio_test_vnull.h"
 #endif
 
+#if YAU_VERSION_MINOR > 10 || (YAU_VERSION_MINOR == 10 && YAU_VERSION_PATCH >= 1)
+/* v0.10.1: each wait reads the clock before it looks. The stall comes at
+ * the first clock read 1 ms into a wait (after its first sleep): the
+ * device runs in it, and the clock ends 1 us past the wait's end, as for a
+ * caller preempted there. Before, a wait looked and then read the clock,
+ * so it gave up on what came in the stall (wst-01 to wst-05). */
+static int64_t g_stall_end;
+static void stall_sd(void) {   /* the scripted output runs 0.3 s */
+    sd_run_s(&g_sd, 0.3);
+    if (g_vt < g_stall_end) g_vt = g_stall_end;
+}
+static void stall_sc(void) { sc_run_s(&g_sc, 0.3); }   /* the scripted input */
+/* the virtual null device's timer gives its blocks on the way */
+static void stall_vn(void) { (void)yrt_sleep_until(g_stall_end, 0); }
+
+static void stall_arm(int64_t at, int64_t end, void (*f)(void)) {
+    g_stall_at = at;
+    g_stall_end = end;
+    g_stall_hits = 0;
+    g_stall_fn = f;
+}
+/* the stall's count, disarmed: a cleanup must not stall */
+static int stall_disarm(void) {
+    g_stall_fn = NULL;
+    return g_stall_hits;
+}
+
+static void test_wait_stall(void) {
+    sdev* s = &g_sd;
+    int64_t t0, next = 0;
+    int rc, hit;
+
+    {   /* yau_wait(): an onset in the stall is OK, not TIMEOUT (wst-01) */
+        yau_buf b;
+        yau_onset o;
+        yau_id id;
+        sd_default(s);
+        CHECK(open_dev(s, NULL));
+        sd_run_s(s, 1.0);
+        memset(&b, 0, sizeof b);
+        b.frames = g_buf; b.n = 100; b.channels = 1;
+        t0 = g_vt;
+        id = yau_play_at(&g_au, b, t0 + YRT_MS(60));
+        CHECK(id > 0);
+        memset(&o, 0, sizeof o);
+        stall_arm(t0 + YRT_MS(1), t0 + YRT_MS(200) + 1000, stall_sd);
+        rc = yau_wait(&g_au, id, YRT_MS(200), &o);
+        hit = stall_disarm();
+        CHECK_I(hit, 1);
+        CHECK_I(rc, YAU_OK);
+        CHECK_I(o.id, id);
+        yau_close(&g_au);
+    }
+
+    {   /* yau_stream_close(): a play the device ended in the stall lets go
+         * of the stream, not detached with the arena held (wst-02) */
+        yau_stream_info in;
+        yau_caps c;
+        int64_t wait_ns;
+        sd_default(s);
+        CHECK(open_dev(s, NULL));
+        sd_run_s(s, 1.0);
+        yau_get_caps(&g_au, &c);
+        wait_ns = ((int64_t)c.buffer + 2 * (int64_t)c.period) * 1000000000 / (int64_t)c.rate;
+        CHECK(wait_ns > YRT_MS(20) && wait_ns < YRT_S(1));   /* not the floor or the cap */
+        CHECK(yau_stream_open(&g_au, &g_st2, &(yau_stream_desc){ .frames = 48000 }));
+        (void)feed(&g_st2, &next, 4000, 2);
+        CHECK(yau_play_stream(&g_au, &g_st2, 0) > 0);
+        sd_block(s);
+        yau_stream_get_info(&g_st2, &in);
+        CHECK(in.state == YAU_STREAM_WAITING || in.state == YAU_STREAM_PLAYING);
+        t0 = g_vt;
+        stall_arm(t0 + YRT_MS(1), t0 + wait_ns + 1000, stall_sd);
+        yau_stream_close(&g_au, &g_st2);
+        hit = stall_disarm();
+        CHECK_I(hit, 1);
+        CHECK_I(yau_arena_reset(&g_au), 0);   /* no hold left */
+        yau_close(&g_au);
+    }
+
+#if YAU_VERSION_MINOR >= 5
+    {   /* the input's watchdog: blocks all through a 300 ms stall at its
+         * clock read are not 300 ms of silence (wst-03) */
+        scap* sc = &g_sc;
+        sc_default(sc);
+        CHECK(cap_open(sc, NULL));
+        sc_run_s(sc, 1.0);
+        CHECK(yau_capture_update(&g_cap) >= 0);
+        stall_arm(g_vt, 0, stall_sc);
+        rc = yau_capture_update(&g_cap);
+        hit = stall_disarm();
+        CHECK_I(hit, 1);
+        CHECK(rc >= 0);
+        CHECK(strstr(yau_capture_error(&g_cap), "WATCHDOG") == NULL);
+        yau_capture_close(&g_cap);
+    }
+#endif
+
+#if YAU_VERSION_MINOR >= 6
+    {   /* the warm-ups of yau_open() and yau_capture_open(), on the virtual
+         * null device: a fit warmed in the stall opens (wst-04, wst-05) */
+        static yau_capture cap;
+        yau_desc d;
+        yau_capture_desc cd;
+        bool ok;
+        g_virtual = 0;
+        CHECK_I(yrt_virtual_begin(0), 0);
+        memset(&d, 0, sizeof d);
+        d.backend = YAU_BACKEND_NULL;
+        d.arena_bytes = 1 << 20;
+        t0 = yrt_now_ns();
+        stall_arm(t0 + YRT_MS(1), t0 + YAU__START_CAP_NS + 1000, stall_vn);
+        ok = yau_open(&g_vn, &d);
+        hit = stall_disarm();
+        CHECK_I(hit, 1);
+        CHECK(ok);
+        if (!ok) fprintf(stderr, "audio_test: wait stall: %s\n", yau_error(&g_vn));
+        yau_close(&g_vn);
+
+        memset(&cd, 0, sizeof cd);
+        cd.backend = YAU_BACKEND_NULL;
+        cd.format.channels = 1;
+        t0 = yrt_now_ns();
+        stall_arm(t0 + YRT_MS(1), t0 + YRT_S(3) + 1000, stall_vn);
+        ok = yau_capture_open(&cap, &cd);
+        hit = stall_disarm();
+        CHECK_I(hit, 1);
+        CHECK(ok);
+        if (!ok) fprintf(stderr, "audio_test: wait stall: %s\n", yau_capture_error(&cap));
+        yau_capture_close(&cap);
+        yrt_virtual_end();
+        g_virtual = 1;
+    }
+#endif
+}
+#endif
+
 int main(int argc, char** argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
     g_tape = (float*)calloc((size_t)TAPE_FRAMES * 2, sizeof(float));
@@ -3341,6 +3494,9 @@ int main(int argc, char** argv) {
     test_coreaudio_line();
 #if YAU_VERSION_MINOR >= 6
     test_virtual_null();
+#endif
+#if YAU_VERSION_MINOR > 10 || (YAU_VERSION_MINOR == 10 && YAU_VERSION_PATCH >= 1)
+    test_wait_stall();
 #endif
     test_params();
     test_misc();
