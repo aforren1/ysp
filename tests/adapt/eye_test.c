@@ -364,8 +364,8 @@ static int64_t truth_of(int64_t dev_ns) {
 }
 
 /* A message the fake got equals want, after the "<ms> " prefix of a mark
- * sent late (the reader polls every 0.5 ms, so a mark due now may go out
- * with "1 "); the prefix's ms in *late_ms. */
+ * sent late (a mark due now may go out with "1 "); the prefix's ms in
+ * *late_ms. */
 static int msg_is(const char* got, const char* want, int* late_ms) {
     int ms = 0;
     const char* p = got;
@@ -383,6 +383,52 @@ static int nmsgs(void) { return FAKE_LD(&F->n_msgs); }
 static int cmp_i64(const void* a, const void* b) {
     int64_t x = *(const int64_t*)a, y = *(const int64_t*)b;
     return x < y ? -1 : x > y;
+}
+
+/* The delay prefix of a mark sent late_ns after its time, as the header
+ * rounds it */
+static int64_t prefix_ms(int64_t late_ns) { return late_ns > 0 ? (late_ns + 500000) / 1000000 : 0; }
+
+/* A mark due when queued, message i: it went out at the reader's first
+ * drain after its queuing ended at q1, with the delay it went out at.
+ * Its time is in [t_lo, t_hi], its queuing began at q0, and e0 is the
+ * fake's empty-read count before it. Not a bound on the delay: beside 8
+ * busy loops on 4 CPUs (the Linux desktop's PDS kernel) the reader,
+ * SCHED_OTHER here, lost the CPU after each 2 ms of its time slice and
+ * waited 6 to 13 ms in the run queue, and a 5 ms bound failed 1 of 23
+ * runs. The fake's empty reads (one per step) tell such a wait from a
+ * reader that skipped a drain (docs/eye.md, "Marks and commands"). */
+static void check_due_mark(int i, const char* want, int64_t t_lo, int64_t t_hi, int64_t q0, int64_t q1, int e0) {
+    int late = -1, k, e1 = FAKE_LD(&F->n_empty), after = 0;
+    int64_t h = F->msgs[i].host_ns, last = q0, lo, hi;
+    CHECKF(msg_is(F->msgs[i].text, want, &late), "%s", F->msgs[i].text);
+    CHECKF(e1 - e0 > 0 && e1 - e0 <= FAKE_EL_EMPTIES, "%d", e1 - e0);
+    for (k = e0; k < e1 && e1 - e0 <= FAKE_EL_EMPTIES; k++) {
+        int64_t t = F->empty_ns[k % FAKE_EL_EMPTIES];
+        if (t >= q1 && t < h) after++;
+        if (t < h && t > last) last = t;
+    }
+    /* the send's step read after the queuing began and before the fake took it */
+    lo = prefix_ms(last - t_hi);
+    hi = prefix_ms(h - t_lo);
+    if (getenv("EYE_DEBUG"))
+        printf("  %s: prefix %d ms (%lld to %lld), sent %.3f ms after its time, %d steps after its queuing\n", want,
+               late, (long long)lo, (long long)hi, (double)(h - t_hi) / 1e6, after);
+    CHECKF(after <= 1, "%s: %d steps after it was queued", want, after);
+    CHECKF(late >= lo && late <= hi, "%s: prefix %d ms, not %lld to %lld", want, late, (long long)lo, (long long)hi);
+}
+
+/* The reader's poll: the median gap between its steps from e0 on, which a
+ * few steps the OS held off do not move */
+static int64_t median_step_gap(int e0) {
+    static int64_t gap[FAKE_EL_EMPTIES];
+    int e1 = FAKE_LD(&F->n_empty), k, m = 0;
+    if (e1 - e0 > FAKE_EL_EMPTIES) e0 = e1 - FAKE_EL_EMPTIES;
+    for (k = e0 + 1; k < e1; k++)
+        gap[m++] = F->empty_ns[k % FAKE_EL_EMPTIES] - F->empty_ns[(k - 1) % FAKE_EL_EMPTIES];
+    if (m == 0) return INT64_MAX;
+    qsort(gap, (size_t)m, sizeof gap[0], cmp_i64);
+    return gap[m / 2];
 }
 
 /* ===================================================================== */
@@ -567,7 +613,8 @@ static void test_run(int rate, double ppm, int seconds, int newest_readers) {
     yeye_info info;
     char reply[256];
     int rc, mark_id;
-    int64_t t_mark_future = 0;
+    int64_t t_mark_future = 0, t_now0, t_now1, t_past, t_past1;
+    int e0;
     int nfix_p = 0, nfix_r = 0, nsac_p = 0, nsac_r = 0, bad_ev = 0, n_past_unc = 0, past_unc_moments = 0;
     int64_t past_unc_dev = 0, worst_past_unc = 0, young_dev = 0;
     int n_young = 0, young_moments = 0;   /* events past 2 ms within their unc_us */
@@ -619,9 +666,14 @@ static void test_run(int rate, double ppm, int seconds, int newest_readers) {
 
     /* marks: now, 10 ms ago, 300 ms ahead */
     n = nmsgs();
+    e0 = FAKE_LD(&F->n_empty);
+    t_now0 = yrt_now_ns();
     mark_id = yeye_mark(e, "now mark", 0);
+    t_now1 = yrt_now_ns();
     CHECK(mark_id > 0);
-    CHECK(yeye_mark(e, "past mark", yrt_now_ns() - YRT_MS(10)) > mark_id);
+    t_past = yrt_now_ns() - YRT_MS(10);
+    CHECK(yeye_mark(e, "past mark", t_past) > mark_id);
+    t_past1 = yrt_now_ns();
     t_mark_future = yrt_now_ns() + YRT_MS(300);
     CHECK(yeye_mark(e, "future mark", t_mark_future) > 0);
     CHECK(yeye_mark(e, "", 0) > 0);
@@ -634,11 +686,13 @@ static void test_run(int rate, double ppm, int seconds, int newest_readers) {
     }
     sleep_ms(50);
     CHECK(nmsgs() >= n + 2);
+    check_due_mark(n, "now mark", t_now0, t_now1, t_now0, t_now1, e0);
+    check_due_mark(n + 1, "past mark", t_past, t_past, t_past + YRT_MS(10), t_past1, e0);
     {
-        int late = -1;
         /* the reader's poll: 0.5 ms here, coarser where the OS's timer is */
-        CHECK(msg_is(F->msgs[n].text, "now mark", &late) && late <= 5);
-        CHECKF(msg_is(F->msgs[n + 1].text, "past mark", &late) && late >= 10 && late <= 15, "%s", F->msgs[n + 1].text);
+        int64_t g = median_step_gap(e0);
+        if (getenv("EYE_DEBUG")) printf("  the reader's median step gap %.3f ms\n", (double)g / 1e6);
+        CHECKF(g <= YRT_MS(5), "the median step gap %.3f ms", (double)g / 1e6);
     }
 
     /* commands */

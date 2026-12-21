@@ -54,6 +54,7 @@ extern "C" {
 
 #define FAKE_EL_QUEUE 512
 #define FAKE_EL_MSGS  256
+#define FAKE_EL_EMPTIES 4096
 
 typedef struct fake_el_item {
     int16_t  type;               /* 200 sample, or an event code */
@@ -168,6 +169,12 @@ typedef struct fake_el {
     /* every command sent, in order (the first 64) */
     char     cmds[64][96];
     int      n_cmds;
+    /* every read that found no data, host ns, a ring (the entry, then the
+     * count). A reader's step ends its reads with one, so a test sees when
+     * the reader ran: a mark sent late with no step between its queuing
+     * and its send waited on the OS, not on the library. */
+    int64_t  empty_ns[FAKE_EL_EMPTIES];
+    int      n_empty;
 } fake_el;
 
 static fake_el fake_el_s;
@@ -571,7 +578,12 @@ FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_get_next_data)(void* buf) {
     (void)buf;
     FAKE_ENTER();
     fake_el__generate();
-    if (f->q_n == 0) { FAKE_LEAVE(); return 0; }
+    if (f->q_n == 0) {
+        f->empty_ns[f->n_empty % FAKE_EL_EMPTIES] = fake_el__host();
+        FAKE_ST(&f->n_empty, f->n_empty + 1);
+        FAKE_LEAVE();
+        return 0;
+    }
     f->cur = f->q[f->q_head];
     f->q_head = (f->q_head + 1) % FAKE_EL_QUEUE;
     f->q_n--;
