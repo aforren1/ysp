@@ -146,15 +146,27 @@ static void join_text(const char* what, char* out, size_t cap) {
  * [37] at the latest; a text's records share its number, with indexes
  * 0, 1, 2 ... in ring order, each full (36 minus the what's length
  * characters) but the last; every text ends; texts numbered 0 to texts - 1
- * from the open (mod 256), each once. The returned count is the texts. */
+ * from the open (mod 256), each once. The returned count is the texts.
+ * A text is open under its number and its what: when one writer is held
+ * off between a text's records while another starts 256 texts, the
+ * number comes again with the first text still open (test_text_numbers'
+ * threads: 258 to 488 texts between a text's two records, 36 of 5,000
+ * quiet loops). The documented wrap allows it; the threads' whats differ. */
+#define TEXT_SLOTS 4
 static int check_texts(void) {
-    int open_at[256], count[256], i, texts = 0, bad = 0;
-    for (i = 0; i < 256; i++) open_at[i] = -1, count[i] = 0;
+    int open_at[256][TEXT_SLOTS], count[256], i, j, texts = 0, bad = 0;
+    char open_what[256][TEXT_SLOTS][16];
+    for (i = 0; i < 256; i++) {
+        count[i] = 0;
+        for (j = 0; j < TEXT_SLOTS; j++) open_at[i][j] = -1;
+    }
     for (i = 0; i < g_nrec; i++) {
         const yrt_event* r = &g_rec[i];
         const char* t = r->u.text;
         size_t n = 0, w = 0, room;
         unsigned no, idx;
+        char what[16];
+        int slot = -1;
         if (r->source != YRT_SRC_EYE || r->kind != YEYE_REC_TEXT) continue;
         while (n < YEYE_TEXT_NO && t[n]) n++;
         if (n >= YEYE_TEXT_NO) { bad++; continue; }   /* no NUL by [37] */
@@ -163,17 +175,26 @@ static int check_texts(void) {
         room = 36 - w;
         no = r->u.bytes[YEYE_TEXT_NO];
         idx = r->u.bytes[YEYE_TEXT_PIECE];
+        snprintf(what, sizeof what, "%.*s", (int)w, t);
+        for (j = 0; j < TEXT_SLOTS; j++)
+            if (open_at[no][j] != -1 && strcmp(open_what[no][j], what) == 0) slot = j;
         if (idx == 0) {
-            if (open_at[no] != -1) bad++;   /* the text before of this number never ended */
+            if (slot >= 0) bad++;   /* the text before of this number and what never ended */
+            for (j = 0; slot < 0 && j < TEXT_SLOTS; j++)
+                if (open_at[no][j] == -1) slot = j;
+            if (slot < 0) { bad++; continue; }
+            snprintf(open_what[no][slot], sizeof open_what[no][slot], "%s", what);
             count[no]++;
             texts++;
-        } else if (open_at[no] != (int)idx) {
+        } else if (slot < 0 || open_at[no][slot] != (int)idx) {
             bad++;
+            if (slot < 0) continue;
         }
-        open_at[no] = n - w - 1 == room ? (int)idx + 1 : -1;
+        open_at[no][slot] = n - w - 1 == room ? (int)idx + 1 : -1;
     }
     for (i = 0; i < 256; i++) {
-        if (open_at[i] != -1) bad++;
+        for (j = 0; j < TEXT_SLOTS; j++)
+            if (open_at[i][j] != -1) bad++;
         if (count[i] != texts / 256 + (i < texts % 256)) bad++;
     }
     CHECKF(bad == 0, "%d TEXT records or numbers break the rule of %d texts", bad, texts);
