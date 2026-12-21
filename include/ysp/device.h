@@ -177,11 +177,16 @@
  *   CLOSED, with the reason in ydev_error(). In manual mode it calls
  *   ydev_poll() itself. The timeout comes from the clock read before each
  *   look at the state, so a caller preempted after a look still sees a
- *   device that ran meanwhile (v0.9.1). A failed open is not an end: the
- *   instance tries again every retry_ns, because the device can be
- *   plugged in later. So the wait times out, and its message gives the
- *   last open's reason (v0.7.0): "... did not run in time (state
- *   opening): open(/dev/ttyACM0): No such file or directory".
+ *   device that ran meanwhile (v0.9.1). So the wait can end one look past
+ *   its deadline: in manual mode that look is a ydev_poll(), which can be
+ *   a whole open with identify when retry_ns has passed, about 1.5 s
+ *   (three 500 ms tries; an XID box adds up to 1.5 s for its three detail
+ *   queries); with the reader thread it is a ydev_state(). A failed open
+ *   is not an end: the instance tries again every retry_ns, because the
+ *   device can be plugged in later. So the wait times out, and its
+ *   message gives the last open's reason (v0.7.0): "... did not run in
+ *   time (state opening): open(/dev/ttyACM0): No such file or
+ *   directory".
  *   Each open starts a new fit: a device's clock can reset on power-up.
  *   Events of a LOST interval are lost; the GAP record gives the last time
  *   a byte arrived before and the time the device ran again.
@@ -449,15 +454,19 @@
  *          clock: a caller stalled between the two (preempted) got
  *          YDEV_ERR_TIMEOUT for a device that became RUNNING in the
  *          stall. Now the timeout comes from the clock read before the
- *          look, so the wait can end one look after its deadline. The
- *          same in the reader: identify's reads, and the try's end, take
- *          the clock before the read, and a read that began past the end
- *          is the last, so a reader stalled after an empty read looks
- *          once more for the answer (it asked again before, and after
- *          three such stalls the device was FAILED as a wrong one). A
- *          device is SILENT when no byte came for silent_ns before the
- *          start of an empty read (was: before a clock read after it),
- *          so LOST comes up to one read timeout later. No API change.
+ *          look, so the wait can end one look after its deadline (in
+ *          manual mode a ydev_poll(): up to an open with identify, about
+ *          1.5 s). The same in the reader: identify's reads, and the
+ *          try's end, take the clock before the read, and a read that
+ *          began past the end is the last, so a reader stalled after an
+ *          empty read looks once more for the answer (it asked again
+ *          before, and after three such stalls the device was FAILED as
+ *          a wrong one). A read now stops at the try's end (the last 10 ms
+ *          read ran up to 11 ms past it), so an answer that comes in that
+ *          margin costs one more query. A device is SILENT when no byte
+ *          came for silent_ns before the start of an empty read (was:
+ *          before a clock read after it), so LOST comes up to one read
+ *          timeout later. No API change.
  *   v0.9.0 - TEXT NUMBERS. Each TEXT record's last two bytes are the
  *          text's number and the record's index in it (YDEV_TEXT_NO,
  *          YDEV_TEXT_PIECE), so a reader can see a record that a full

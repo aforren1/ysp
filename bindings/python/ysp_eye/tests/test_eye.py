@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import textwrap
+import threading
 import time
 
 import pytest
@@ -495,6 +496,43 @@ def test_not_running():
         eye.wait_running(3.0)
     assert eye.state == ye.State.FAILED
     eye.close()
+
+
+def test_wait_running_gil_after_a_slice():
+    # ysp-eye 0.11.0.1: wait_running() waits in 50 ms slices and takes the
+    # GIL back after each. It picked the last slice by a clock read after
+    # the slice, which counted the wait for the GIL: another thread that
+    # held the GIL past the wait's end made it return False for a tracker
+    # that ran meanwhile. Here the connect blocks 0.2 s, the first slice
+    # (0 to 50 ms) sees OPENING, and a thread holds the GIL from the call
+    # until 0.6 s. The wait is 0.12 s.
+    ye.fake_reset(open_block_ms=200)
+    eye = open_fake()
+    start, seen, until = threading.Event(), {}, [0.0]
+
+    def run():
+        start.wait()
+        while ye.now() < until[0]:
+            pass
+        seen["state"] = eye.state
+    th = threading.Thread(target=run)
+    th.start()
+    old = sys.getswitchinterval()
+    sys.setswitchinterval(5.0)
+    try:
+        until[0] = ye.now() + 0.6
+        start.set()
+        ok = eye.wait_running(0.12)
+        t_back = ye.now()
+    finally:
+        sys.setswitchinterval(old)
+        th.join()
+    try:
+        # the scene happened: the tracker ran while the caller waited for the GIL
+        assert seen["state"] == ye.State.RUNNING and t_back >= until[0], (seen, t_back - until[0])
+        assert ok, eye.error
+    finally:
+        eye.close()
 
 
 def test_close_during_opening():

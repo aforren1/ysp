@@ -1492,23 +1492,26 @@ static pthread_t g_main_th;
 static int on_main(void) { return pthread_equal(pthread_self(), g_main_th); }
 #endif
 static int g_stall_reads = -1;   /* main-thread reads before the stall; -1 off */
-static int64_t g_stall_end;      /* the wait's end: the stall lasts past it */
+static int64_t g_stall_end;      /* past the wait's end: the stall lasts past it */
 static int64_t g_stall_wait;
 static ynet_inlet* g_stall_in;
 static int64_t stall_now(void* ctx) {
+    int64_t t = yrt_now_ns();
     (void)ctx;
     if (on_main() && g_stall_reads >= 0) {
         int k = g_stall_reads--;
-        if (k == 2) g_stall_end = yrt_now_ns() + g_stall_wait;
+        /* from the value the wait's end is made of, 1 us past that end */
+        if (k == 2) g_stall_end = t + g_stall_wait + YRT_US(1);
         if (k == 0) {
             int64_t give_up = yrt_now_ns() + YRT_S(5);
             ynet__st(&g_gate, 0);
             while ((ynet_inlet_state(g_stall_in) != YNET_RUNNING || yrt_now_ns() <= g_stall_end) &&
                    yrt_now_ns() < give_up)
                 (void)yrt_sleep_ns(1000000);
+            t = yrt_now_ns();
         }
     }
-    return yrt_now_ns();
+    return t;
 }
 
 /* The reader's own deadline on the virtual clock, in manual mode: the

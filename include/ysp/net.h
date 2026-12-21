@@ -150,7 +150,12 @@
  *   ynet_inlet_error(). In manual mode it calls ynet_inlet_poll() itself.
  *   The timeout comes from the clock read before each look at the state,
  *   so a caller preempted after a look still sees a stream that ran
- *   meanwhile (v0.4.1). liblsl's own recovery is off, so a loss is seen
+ *   meanwhile (v0.4.1). So the wait can end one look past its deadline:
+ *   in manual mode that look is a ynet_inlet_poll(), which can be a whole
+ *   open when retry_ns has passed: a resolve (resolve_ns, 500 ms), the
+ *   stream's open (resolve_ns + 1 s) and the first time correction (up to
+ *   2 s), about 4 s with the defaults; with the reader thread it is a
+ *   ynet_inlet_state(). liblsl's own recovery is off, so a loss is seen
  *   and logged. Each open restarts the remote fit (an outlet that comes
  *   back may run on another clock); a GAP record gives the last arrival
  *   before the loss and the time it ran again.
@@ -256,7 +261,9 @@
  *          the clock: a caller stalled between the two (preempted) got
  *          YNET_ERR_TIMEOUT for a stream that became RUNNING in the
  *          stall. Now the timeout comes from the clock read before the
- *          look, so the wait can end one look after its deadline. A
+ *          look, so the wait can end one look after its deadline (in
+ *          manual mode a ynet_inlet_poll(): up to a whole open, about 4 s
+ *          with the defaults). A
  *          regular stream is SILENT when no sample came for silent_ns
  *          before the start of an empty pull (was: before a clock read
  *          after it, so a reader stalled after the pull made a sending

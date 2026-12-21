@@ -320,7 +320,7 @@ returned YNET_ERR_TIMEOUT for a stream that became RUNNING in the stall.
 
 | Question | Decision | Why |
 |---|---|---|
-| `ynet_inlet_wait_running()` | The clock before each look at the state; TIMEOUT when that clock was at or past the end and the look found no final state | A stall after the look moves only the next clock read. The wait can end one look after its deadline |
+| `ynet_inlet_wait_running()` | The clock before each look at the state; TIMEOUT when that clock was at or past the end and the look found no final state | A stall after the look moves only the next clock read. The wait can end one look after its deadline. With the reader thread that look is a `ynet_inlet_state()`. In manual mode it is a `ynet_inlet_poll()`, which can be a whole open when `retry_ns` has passed: a resolve (`resolve_ns`, 500 ms), the stream's open (`resolve_ns` + 1 s) and the first time correction (up to 2 s), about 4 s with the defaults |
 | `desc.now` | Unchanged: a poll that does not move the caller's clock gives TIMEOUT | A stall moves that clock, so it does not give a false TIMEOUT |
 | Silence | A regular stream is SILENT when no sample came for `silent_ns` before the start of an empty pull | The clock after the pull included a stall, so a stream that sent in the stall was LOST. LOST now comes up to one pull timeout later |
 | `ynet_resolve_all()` | Unchanged | One liblsl call with the wait; no loop of its own |
