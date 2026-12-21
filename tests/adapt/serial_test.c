@@ -170,8 +170,11 @@ static void test_wait_stall(int m, const char* name) {
      * than any pseudo-terminal's buffer (Linux took 13824 to 15872 bytes
      * here; macOS clamps its buffer to 2048), so the buffer refuses a
      * write in the call on any system and at any load. The stall reads
-     * all the bytes the write took before it; a write that stops there
-     * returns that count, and a write that uses the room returns more. */
+     * the bytes the write took before it, usually all: on Linux a kernel
+     * work item moves them to the master, and under extreme load some
+     * can still be on the way. A write that stops there returns that
+     * count (usually), and a write that uses the room returns more; the
+     * bytes on the way can only let the old order pass, not fail the new. */
     big = (char*)calloc(1u << 20, 1);
     CHECK(big != NULL, "1 MB");
     if (big) {

@@ -2115,8 +2115,12 @@
  *          wait called a shown flip OCCLUDED; the last close of the input
  *          bridge kept SDL up for a push that left in the stall; the
  *          settle at open failed past st_max (and a strict open with it)
- *          on a run that the flips in the stall settled; on Windows,
- *          COMPOSITION's wait called a present OCCLUDED and gave
+ *          on a run that the flips in the stall settled (now a run whose
+ *          last statistics come just after st_max settles, with st_ns
+ *          past st_max, and a failed run's condition can come from flips
+ *          drained after the cap; a strict settle that fails after the
+ *          late look's slot wait timed out does not wait again); on
+ *          Windows, COMPOSITION's wait called a present OCCLUDED and gave
  *          YSCR_ERR_TIMEOUT for a buffer freed in the stall (not built
  *          here). A clock past the end now gets one more look: no clock
  *          read is added where the first look finds the result, so the
@@ -2696,11 +2700,16 @@
  *   last close (the test's clock seam), and test_settle_stall() stalls
  *   an open's settle past st_max after the flip before the last;
  *   test_screen_glx part 15 stalls the GLX_OML open's probe and a
- *   frame's acquire on X screen 0. Both pass, test_screen also under
- *   ASan and UBSan; test_screen_displays and the compile checks pass.
- *   Mutants wst-01 to wst-04, glx-58 and glx-60 restore the old order,
- *   and glx-59 the old UST check: 7 of 7 killed; bg-01, its anchor
- *   moved, killed. The COMPOSITION waits (Windows) are not built or run.
+ *   frame's acquire on X screen 0. Each test also checks that the stall
+ *   came at the read it means (the settle: one present short of a clean
+ *   open; part 15: the next Present call is the late read). Both pass,
+ *   test_screen also under ASan and UBSan; test_screen_displays and the
+ *   compile checks pass. Mutants wst-01 to wst-04, glx-58 and glx-60
+ *   restore the old order, and glx-59 the old UST check: 7 of 7 killed;
+ *   bg-01 and fg-07, their anchors moved, killed. The COMPOSITION
+ *   waits (Windows) are not built or run. The settle's skipped second
+ *   slot wait is built, not run: the scripted display's slot wait never
+ *   times out.
  *
  *   v0.24.0 (2026-12-21, the Linux desktop, SDL 3.4.18, GCC
  *   12.2): screen_test.c's test_display_ids() (lists the test makes, no
@@ -15758,7 +15767,7 @@ static void yscr__settle_push(yscr_screen* s) {
  * reports it. Returns 0, or < 0 when the swap path failed. */
 static int yscr__settle(yscr_screen* s) {
     yscr_frame f;
-    int rc = 0, late = 0;
+    int rc = 0, late = 0, late_acq = 0;
     s->settling = 1;
     s->index = -1;
     for (;;) {
@@ -15779,9 +15788,11 @@ static int yscr__settle(yscr_screen* s) {
                 yscr_vblank nv;
                 late = 1;
                 nv.t_ns = 0;
-                if (!s->slot_held &&
-                    s->pr->acquire(s->pr_ctx, yscr__now() + (int64_t)(8 * s->period_f) + 200000000, &nv) == YSCR_OK)
-                    s->slot_held = 1;
+                if (!s->slot_held) {
+                    late_acq = 1;
+                    if (s->pr->acquire(s->pr_ctx, yscr__now() + (int64_t)(8 * s->period_f) + 200000000, &nv) == YSCR_OK)
+                        s->slot_held = 1;
+                }
                 yscr__drain(s);
                 continue;
             }
@@ -15800,8 +15811,12 @@ static int yscr__settle(yscr_screen* s) {
     }
     /* Hold a slot, as the warm-up does: after the last settle flip the bound
      * back buffer is the one just presented, and a draw into it before the
-     * first begin() (ygfx_prime()) waited forever on COMPOSITION. */
-    if (rc >= 0 && !s->slot_held) {
+     * first begin() (ygfx_prime()) waited forever on COMPOSITION. Not
+     * when the late look's wait timed out and a strict settle failed: a
+     * second wait added its 8 periods and 200 ms to an open that fails
+     * anyway. A WARN open goes on, so it still tries for the slot. */
+    if (rc >= 0 && !s->slot_held &&
+        !(late_acq && s->st_result == YSCR_SETTLE_FAILED && s->st_mode == YSCR_SETTLE_STRICT)) {
         yscr_vblank newest;
         newest.t_ns = 0;
         if (s->pr->acquire(s->pr_ctx, yscr__now() + (int64_t)(8 * s->period_f) + 200000000, &newest) == YSCR_OK)

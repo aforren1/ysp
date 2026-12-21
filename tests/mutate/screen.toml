@@ -1263,8 +1263,8 @@ id = "fg-07"
 name = "no slot held after settling"
 test = "screen"
 why = "Measured: after the last settle flip the bound back buffer was the one presented, and ygfx_prime() before the first begin() hung (COMPOSITION, gfx_hello)."
-find = "    if (rc >= 0 && !s->slot_held) {"
-replace = "    if (0) {"
+find = "    if (rc >= 0 && !s->slot_held &&"
+replace = "    if (0 &&"
 
 # v0.5.2 (ch-): desc.on_context, the hook before settling (CONTEXT HOOK).
 

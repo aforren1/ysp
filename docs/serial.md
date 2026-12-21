@@ -286,10 +286,15 @@ The read must return 6. The write case: a 1 MB write, more than any
 pseudo-terminal buffer (13824 to 15872 bytes on the Linux desktop; macOS
 clamps its buffer to 2048 bytes), so a write fails with `EAGAIN` in the call
 on any system and at any load. The stall comes at the first clock read
-after that failure; in the stall the master reads for 80 ms, which takes
-all the bytes the write took before the stall. The write must return more
-than the stall read: a write that stops at the deadline returns exactly
-that count. The test does not depend on the buffer's size or on the load.
+after that failure; in the stall the master reads for 80 ms, which usually
+takes all the bytes the write took before the stall. The write must return
+more than the stall read: a write that stops at the deadline usually
+returns exactly that count. On Linux the bytes reach the master through a
+kernel work item, so under extreme load some can still be on the way when
+the stall ends. That can only let the old order pass (the mutant
+survives); the write of the new code still returns more than the stall
+read. The test of the new code does not depend on the buffer's size or on
+the load.
 On the Linux desktop (Intel Core i5-14500, 20 threads), 1200 of 1200 runs
 passed at 40 in parallel, 3000 of 3000 at 40 in parallel with 20 CPU-bound
 processes (load average 11.5), and 200 of 200 one at a time. Mutants

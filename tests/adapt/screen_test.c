@@ -5542,6 +5542,10 @@ static void test_settle_stall(void) {
     rc = open_settle(&s, &c, 0, 0, 0, 0);
     hit = stall_disarm();
     CHECK_I(hit, 1);
+    /* The pin: the late look settled the run, one present short of a
+     * clean open's. A stall at another read lets the next pass's begin()
+     * settle it, with no late look, and wst-04 passes. */
+    CHECK_I(c.presents, flips - 1);
     CHECK(rc);
     if (!yscr_is_open(&s)) { g_env = "off"; return; }
     {
