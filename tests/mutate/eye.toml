@@ -3929,3 +3929,13 @@ find = '''    return yeye__after(yeye__now(e), d);
 }'''
 replace = '''    return yeye__after(yeye__now(e), d + YRT_MS(60));
 }'''
+
+# v0.12.2: one poll() entry per socket.
+
+[[mutant]]
+id = "pupil-65"
+name = "the socket wait gives poll() a socket once per slot"
+test = "pupil"
+why = "v0.12.2: macOS's poll() runs on kqueue and gives revents to the last entry of a socket only; Neon over TCP, its connection in three slots, read none of its packets (SILENT, then LOST). The test's poll emulates that rule on every platform."
+find = '''        for (j = 0; j < k && pf[j].fd != fds[i]; j++) {}'''
+replace = '''        j = k;'''

@@ -1,4 +1,4 @@
-/* ysp/eye.h - v0.12.1 - public domain single-header eye-tracker glue
+/* ysp/eye.h - v0.12.2 - public domain single-header eye-tracker glue
  *
  *   One API for eye trackers, with backends: SR Research EyeLink, Pupil
  *   Labs Neon, Pupil Labs Core, a mouse emulation and a webcam. A tracker instance connects, says
@@ -802,6 +802,14 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.12.2 - The Pupil backends' socket wait gives poll() each socket
+ *          once. Neon over TCP put its connection in three slots; macOS's
+ *          poll() runs on kqueue, which keeps one registration per socket
+ *          and gives revents to the last slot only, so the stream read
+ *          nothing: SILENT, then LOST, or with silent_ns 0 a reader that
+ *          spun in the poll. Since v0.1.0 on macOS; Linux's poll()
+ *          gives each slot the result. Test-only seam YEYE__PL_POLL. No
+ *          API or layout change.
  *   v0.12.1 - The silence and stall checks read the clock before the look
  *          that decides (v0.10.0's rule for the waits). A reader stalled
  *          between an empty read and its clock read called a sending
@@ -1242,8 +1250,8 @@
 
 #define YEYE_VERSION_MAJOR 0
 #define YEYE_VERSION_MINOR 12
-#define YEYE_VERSION_PATCH 1
-#define YEYE_VERSION_STRING "0.12.1"
+#define YEYE_VERSION_PATCH 2
+#define YEYE_VERSION_STRING "0.12.2"
 
 #include "ysp/rt.h"
 #include "ysp/input.h"
@@ -5546,34 +5554,56 @@ static int yeye__pl_would_block(void) {
 #define YEYE__PL_NOW() (yrt_now_ns())
 #endif
 
+#if defined(_WIN32)
+typedef WSAPOLLFD yeye__pl_pollfd;
+#define YEYE__PL_POLL_OS(pf, n, ms) WSAPoll((pf), (ULONG)(n), (ms))
+#else
+typedef struct pollfd yeye__pl_pollfd;
+#define YEYE__PL_POLL_OS(pf, n, ms) poll((pf), (nfds_t)(n), (ms))
+#endif
+/* Test-only seam, not API: eye_pupil_test.c puts macOS's poll() rules
+ * here on every platform (v0.12.2). */
+#ifndef YEYE__PL_POLL
+#define YEYE__PL_POLL(pf, n, ms) YEYE__PL_POLL_OS(pf, n, ms)
+#endif
+
 /* Wait until fds[i] is readable (events 1) or writable (2). Returns the
  * number ready with ready[i] set, 0 on timeout, or E_IO. The socket calls'
  * deadlines read yrt_real_ns(), the clock these OS waits run on: on
  * ysp/rt.h's virtual clock yrt_now_ns() stands still while the driver
- * waits on a socket, and a send to a full buffer retried forever (v0.6.2). */
+ * waits on a socket, and a send to a full buffer retried forever (v0.6.2).
+ * A socket named twice in fds gets one entry, and each of its slots the
+ * same result: macOS's poll() runs on kqueue, which keeps one registration
+ * per socket and reports only the last entry, so Neon over TCP, its
+ * connection in three slots, read none of its packets (v0.12.2). */
 static int yeye__pl_wait(const yeye__pl_fd* fds, int n, int events, int64_t timeout_ns, int* ready) {
     int ms = timeout_ns <= 0 ? 0 : (int)((timeout_ns + 999999) / 1000000);
-    int i, rc;
-#if defined(_WIN32)
-    WSAPOLLFD pf[8];
-#else
-    struct pollfd pf[8];
-#endif
+    int i, j, k = 0, rc;
+    unsigned char at[8];
+    yeye__pl_pollfd pf[8];
+    short ev = (short)((events & 1 ? POLLIN : 0) | (events & 2 ? POLLOUT : 0));
     if (n > 8) return YEYE__PL_E_ARG;
     if (timeout_ns > (int64_t)2000000000 * 1000000) ms = 2000000000;
     for (i = 0; i < n; i++) {
-        pf[i].fd = fds[i];
-        pf[i].events = (short)((events & 1 ? POLLIN : 0) | (events & 2 ? POLLOUT : 0));
-        pf[i].revents = 0;
+        for (j = 0; j < k && pf[j].fd != fds[i]; j++) {}
+        if (j == k) {
+            pf[k].fd = fds[i];
+            pf[k].events = ev;
+            pf[k++].revents = 0;
+        }
+        at[i] = (unsigned char)j;
         ready[i] = 0;
     }
 #if defined(_WIN32)
-    rc = WSAPoll(pf, (ULONG)n, ms);
+    rc = YEYE__PL_POLL(pf, k, ms);
 #else
-    do rc = poll(pf, (nfds_t)n, ms); while (rc < 0 && errno == EINTR);
+    do rc = YEYE__PL_POLL(pf, k, ms); while (rc < 0 && errno == EINTR);
 #endif
     if (rc < 0) return YEYE__PL_E_IO;
-    for (i = 0; i < n; i++) ready[i] = pf[i].revents != 0;
+    for (rc = 0, i = 0; i < n; i++) {
+        ready[i] = pf[at[i]].revents != 0;
+        rc += ready[i];
+    }
     return rc;
 }
 
