@@ -1,4 +1,4 @@
-/* ysp/audio.h - v0.10.0 - public domain single-header audio library
+/* ysp/audio.h - v0.10.1 - public domain single-header audio library
  *
  *   Sound at a time on the ysp/rt.h clock. A buffer is played with
  *   yau_play_at(buf, t); the header plans its first sample on the device
@@ -1199,6 +1199,24 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.10.1 - The waits read the clock before they look (ysp/eye.h
+ *          0.10.0's rule). Each read the state, then the clock, so a
+ *          caller stalled between the two (preempted) gave up on what
+ *          came in the stall: yau_wait() gave YAU_ERR_TIMEOUT for an
+ *          onset that came; yau_stream_close() left a stream the device
+ *          had let go of detached, its arena ring held; yau_open() and
+ *          yau_capture_open() failed a fit that warmed; the input's
+ *          watchdog called an input LOST that gave blocks all through the
+ *          stall; on Linux the sound server's connect and operation waits
+ *          failed on a reply that came. Now the timeout comes from the
+ *          clock read before the look, so a wait can end one look after
+ *          its deadline. yau_lead_ns() read the frames written, then the
+ *          clock: a stall made the lead short by the frames written in it,
+ *          and a sound planned from it came late. Now the clock first, so
+ *          a stall makes the lead long, the safe side. A look at the sound server runs its main loop
+ *          until it has nothing more to do (one call ran one kind of
+ *          event): a connect takes 2.1 ms, not 21.2 (docs/audio.md, "The
+ *          clock before the look"). No API change.
  *   v0.10.0 - AUTO'S CARD on Linux (BACKENDS): ALSA_PCM_CARD or ALSA_CARD,
  *          else the sound server's default sink (input: default source)
  *          when it is a card's, else the card and device of alsa-lib's
@@ -1463,6 +1481,17 @@
  *          positions, miniaudio's null device, the device and source
  *          interfaces, synthesis, the records, the parameter table.
  *
+ *   STATUS: v0.10.1, 2026-12-21 (docs/audio.md, "The clock before the
+ *   look"): the Linux desktop (i5-14500, PulseAudio 17.0, gcc 12.2).
+ *   tests/adapt/audio_test.c stalls the caller inside each wait on the
+ *   virtual clock (the scripted devices and the virtual null device);
+ *   test_audio_pulse stalls the server waits on the real server (by
+ *   hand: it is not in ctest). The
+ *   four Linux device tests pass; wst-01 to wst-06 and pulse-17 to
+ *   pulse-19 killed; the core test's other 95 killed but the
+ *   Windows-only pa-01 and pa-03; pulse-01 to pulse-04, pulse-16,
+ *   alsa-22 and pulse-12 killed. ASan, UBSan and ThreadSanitizer clean
+ *   on the core test.
  *   STATUS: v0.9.0 (numbered v0.8.0 on its branch),
  *   2026-10-12 (docs/audio.md, "Linux: a position from
  *   PulseAudio", "Linux: ALSA exclusive", "AUTO on Linux"): the Linux
@@ -1747,8 +1776,8 @@
 
 #define YAU_VERSION_MAJOR 0
 #define YAU_VERSION_MINOR 10
-#define YAU_VERSION_PATCH 0
-#define YAU_VERSION_STRING "0.10.0"
+#define YAU_VERSION_PATCH 1
+#define YAU_VERSION_STRING "0.10.1"
 
 #include "ysp/rt.h"
 
@@ -2702,13 +2731,16 @@ YAU_API int  yau_result(yau_audio* au, yau_id id, yau_onset* out);
 
 /* yau_result() until it is not PENDING, for at most timeout_ns
  * (YAU_ERR_TIMEOUT); INT64_MAX waits without end. Sleeps on the ysp_rt
- * clock in 1 ms steps. */
+ * clock in 1 ms steps. TIMEOUT comes from the clock read before the last
+ * look, so a caller preempted after a look still gets an onset that came
+ * meanwhile (v0.10.1). */
 YAU_API int  yau_wait(yau_audio* au, yau_id id, int64_t timeout_ns, yau_onset* out);
 
 /* The shortest lead a sound handed over now can still meet (LEAD); 0 before
  * the first callback. It is negative while the next callback is more than a
  * period late on the fit, and above two periods while a callback the fit
- * does not hold yet came before the fit's line (LEAD). */
+ * does not hold yet came before the fit's line (LEAD). A caller preempted
+ * inside the call gets a lead long by the stall, not short (v0.10.1). */
 YAU_API int64_t yau_lead_ns(const yau_audio* au);
 
 /* The fit (THE FIT): the stream frame on which time t_ns falls (the
@@ -5224,8 +5256,21 @@ static void yau__pac_close(yau__pac* p) {
     memset(p, 0, sizeof *p);
 }
 
+/* Runs the main loop until it has nothing more to do. One call runs one
+ * kind of event (PulseAudio's mainloop runs the deferred events alone when
+ * there are any), so a connect took 20 calls 1 ms apart, 20 ms; run to
+ * the end, 3 rounds and 2.1 ms (v0.10.1, docs/audio.md, "The clock before
+ * the look"). The bound keeps a server that never stops sending from
+ * holding the caller here. */
+static void yau__pac_run(yau__pac* p) {
+    int k;
+    for (k = 0; k < 64 && p->iter(p->ml, 0, NULL) > 0; k++) {}
+}
+
 /* A connection to a running server (never one started for it); 0 when
- * there is none within 2 s. */
+ * there is none within 2 s. The loops here read the clock before they run
+ * the main loop and look (v0.10.1): a caller stalled between a look and a
+ * clock read after it gave up on a reply that had come in the stall. */
 static int yau__pac_open(yau__pac* p) {
     yau__pa_v_fn ml_new;
     yau__pa_vp_fn ml_api;
@@ -5234,7 +5279,7 @@ static int yau__pac_open(yau__pac* p) {
     yau__pa_state_fn c_state;
     int st = 0;
     memset(p, 0, sizeof *p);
-    p->end = yrt_now_ns() + 2000000000LL;
+    p->end = YAU__NOW() + 2000000000LL;
     if (!(p->lib = ma_dlopen(NULL, "libpulse.so.0"))) return 0;
     ml_new = (yau__pa_v_fn)ma_dlsym(NULL, p->lib, "pa_mainloop_new");
     ml_api = (yau__pa_vp_fn)ma_dlsym(NULL, p->lib, "pa_mainloop_get_api");
@@ -5260,8 +5305,11 @@ static int yau__pac_open(yau__pac* p) {
     p->c = c_new(ml_api(p->ml), "ysp_audio");
     /* PA_CONTEXT_NOAUTOSPAWN (1): a running server, never a new one */
     if (p->c && c_conn(p->c, NULL, 1, NULL) >= 0)
-        while ((st = c_state(p->c)) != 4 /* READY */ && st != 5 /* FAILED */ && st != 6 && yrt_now_ns() < p->end) {
-            p->iter(p->ml, 0, NULL);
+        for (;;) {
+            int64_t t = YAU__NOW();
+            yau__pac_run(p);
+            st = c_state(p->c);
+            if (st == 4 /* READY */ || st == 5 /* FAILED */ || st == 6 || t >= p->end) break;
             yrt_sleep_ns(YRT_MS(1));
         }
     if (st != 4) { yau__pac_close(p); return 0; }
@@ -5270,12 +5318,15 @@ static int yau__pac_open(yau__pac* p) {
 
 /* Runs the main loop until each operation is done; 1 when all are. */
 static int yau__pac_wait(yau__pac* p, void** ops, int n) {
-    int i, busy = 1, ok = 1;
+    int i, ok = 1;
     for (i = 0; i < n; i++) if (!ops[i]) ok = 0;
-    while (busy && yrt_now_ns() < p->end) {
-        busy = 0;
+    for (;;) {
+        int64_t t = YAU__NOW();
+        int busy = 0;
+        yau__pac_run(p);
         for (i = 0; i < n; i++) if (ops[i] && p->op_state(ops[i]) == 0 /* RUNNING */) busy = 1;
-        if (busy) { p->iter(p->ml, 0, NULL); yrt_sleep_ns(YRT_MS(1)); }
+        if (!busy || t >= p->end) break;
+        yrt_sleep_ns(YRT_MS(1));
     }
     for (i = 0; i < n; i++)
         if (ops[i]) { if (p->op_state(ops[i]) != 1 /* DONE */) ok = 0; p->op_unref(ops[i]); }
@@ -5334,7 +5385,7 @@ static int yau__pulse_suspend(int card, int on) {
         /* every device the request went to: one whose reply had not come
          * by the deadline may still be suspended by the server, and a
          * resume of one that is not is harmless */
-        p.end = yrt_now_ns() + 2000000000LL;
+        p.end = YAU__NOW() + 2000000000LL;
         for (i = 0; i < n; i++)
             ops[i] = s.dev[who[i]].is_sink ? p.s_sink(p.c, s.dev[who[i]].index, 0, NULL, NULL)
                                            : p.s_src(p.c, s.dev[who[i]].index, 0, NULL, NULL);
@@ -7398,22 +7449,26 @@ YAU_API void yau_stream_close(yau_audio* au, yau_stream* st) {
     if (!au || !st || !st->mem_ || st->au_ != au) return;
     s = yau__ld32(&st->state_);
     if (s != YAU_STREAM_IDLE && s != YAU_STREAM_ENDED && au->open && !yau__ld32(&au->lost)) {
-        int64_t id = yau__ld64(&st->id_), rate = au->dcaps.rate, wait_ns = 0, end;
+        int64_t id = yau__ld64(&st->id_), rate = au->dcaps.rate, wait_ns = 0, end, t;
         if (id > 0) (void)yau__cancel_rc(au, id);
         if (rate > 0)
             wait_ns = ((int64_t)au->dcaps.buffer + 2 * (int64_t)au->dcaps.period) * 1000000000 / rate;
         if (wait_ns < 20000000) wait_ns = 20000000;
         if (wait_ns > 1000000000) wait_ns = 1000000000;
-        end = YAU__NOW() + wait_ns;
+        /* the clock before each look (v0.10.1): a caller stalled after a
+         * look detached a stream the device had let go of in the stall */
+        t = YAU__NOW();
+        end = t + wait_ns;
         for (;;) {
             (void)yau__update_rc(au);
             s = yau__ld32(&st->state_);
             if (s == YAU_STREAM_IDLE || s == YAU_STREAM_ENDED || yau__ld32(&au->lost)) break;
-            if (YAU__NOW() >= end) {
+            if (t >= end) {
                 st->au_ = NULL;   /* detached: memory and hold stay (above) */
                 return;
             }
-            YAU__SLEEP_UNTIL(YAU__NOW() + 1000000);
+            YAU__SLEEP_UNTIL(t + 1000000);
+            t = YAU__NOW();
         }
     }
     if (st->in_arena_) au->arena_streams--;
@@ -7571,14 +7626,18 @@ static int64_t yau__deadline(int64_t now, int64_t timeout_ns) {
     return now + timeout_ns;
 }
 
+/* The timeout comes from the clock read before each look (v0.10.1): a
+ * caller stalled between a look and a clock read after it got TIMEOUT for
+ * an onset that came in the stall. */
 static int yau__wait_rc(yau_audio* au, yau_id id, int64_t timeout_ns, yau_onset* out) {
-    int64_t end = yau__deadline(YAU__NOW(), timeout_ns);
+    int64_t t = YAU__NOW(), end = yau__deadline(t, timeout_ns);
     for (;;) {
         int rc = yau__result_rc(au, id, out);
         if (rc != YAU_PENDING) return rc;
         if (yau__ld32(&au->lost)) return YAU_ERR_LOST;
-        if (YAU__NOW() >= end) return YAU_ERR_TIMEOUT;
-        YAU__SLEEP_UNTIL(YAU__NOW() + 1000000);
+        if (t >= end) return YAU_ERR_TIMEOUT;
+        YAU__SLEEP_UNTIL(t + 1000000);
+        t = YAU__NOW();
     }
 }
 
@@ -7592,10 +7651,14 @@ YAU_API int64_t yau_time_of(const yau_audio* au, int64_t frame) {
 }
 
 YAU_API int64_t yau_lead_ns(const yau_audio* au) {
-    int64_t w;
+    int64_t w, now;
     if (!au || !au->open || au->fit_ft.k <= 0) return 0;
+    /* the clock before the frames written (v0.10.1): a caller stalled
+     * between the two got a lead short by the frames written in the stall,
+     * and a sound planned from it came late. This order errs long */
+    now = YAU__NOW();
     w = yau__ld64(&au->w_pub);
-    return yau__fit_time(&au->fit_ft, w + au->dcaps.period) - YAU__NOW();
+    return yau__fit_time(&au->fit_ft, w + au->dcaps.period) - now;
 }
 
 YAU_API bool yau_is_open(const yau_audio* au) { return au && au->open; }
@@ -7975,12 +8038,15 @@ YAU_API bool yau_open(yau_audio* au, const yau_desc* desc) {
     au->started = 1;
     if (d.capture) d.capture->started = 1;
     if (d.backend != YAU_BACKEND_CUSTOM) {
-        int64_t t_start = YAU__NOW(), t_first = -1;
-        while (!au->fit_ft.ready) {
+        /* the end is judged by the clock before each look (v0.10.1): a
+         * caller stalled after a look failed a fit that warmed in the
+         * stall. t_first, read after the look, only moves the end later */
+        int64_t t = YAU__NOW(), t_start = t, t_first = -1;
+        for (;;) {
             (void)yau__update_rc(au);
             if (au->fit_ft.ready) break;
             if (t_first < 0 && yau__ld64(&au->w_pub) > 0) t_first = YAU__NOW();
-            if (yau__ld32(&au->lost) || YAU__NOW() > yau__warm_end(t_start, t_first)) {
+            if (yau__ld32(&au->lost) || t > yau__warm_end(t_start, t_first)) {
                 /* which of three failures: a lost device, no callbacks at
                  * all, or callbacks too irregular for the fit to warm up */
                 if (t_first < 0)
@@ -7994,7 +8060,8 @@ YAU_API bool yau_open(yau_audio* au, const yau_desc* desc) {
                 yau_close(au);
                 return false;
             }
-            YAU__SLEEP_UNTIL(YAU__NOW() + 10000000);
+            YAU__SLEEP_UNTIL(t + 10000000);
+            t = YAU__NOW();
         }
         if (d.capture && !yau__cap_warm(d.capture)) {
             yau__err(au, "%s", d.capture->error);
@@ -9121,7 +9188,11 @@ static int yau__cap_update_rc(yau_capture* c) {
      * the rules count (LOSS). Not before the first block: a server can
      * take that long to resume a source. */
     if (c->started) {
-        int64_t last = yau__ld64(&c->last_entry), lim = YAU__CAP_WATCH_NS, now = YAU__NOW();
+        /* the clock before the last block's time (v0.10.1): a caller
+         * stalled between the two called an input LOST that gave blocks
+         * all through the stall */
+        int64_t now = YAU__NOW(), last, lim = YAU__CAP_WATCH_NS;
+        last = yau__ld64(&c->last_entry);
         if (c->dcaps.rate && c->dcaps.buffer > 0) {
             int64_t b4 = (int64_t)4 * c->dcaps.buffer * 1000000000LL / (int64_t)c->dcaps.rate;
             if (b4 > lim) lim = b4;
@@ -9426,18 +9497,21 @@ static int yau__cap_setup(yau_capture* c) {
     return 0;
 }
 
-/* The fit spans 0.5 s, or 3 s passed; false with the message. */
+/* The fit spans 0.5 s, or 3 s passed; false with the message. 3 s by the
+ * clock before each look (v0.10.1): a caller stalled after a look failed
+ * an input whose fit warmed in the stall. */
 static bool yau__cap_warm(yau_capture* c) {
-    int64_t end = YAU__NOW() + 3000000000LL;
-    while (!c->fit_ft.ready) {
+    int64_t t = YAU__NOW(), end = t + 3000000000LL;
+    for (;;) {
         (void)yau__cap_update_rc(c);
         if (c->fit_ft.ready) break;
-        if (yau__ld32(&c->gone) || YAU__NOW() > end) {
+        if (yau__ld32(&c->gone) || t > end) {
             yau__cerr(c, "ysp_audio: input '%s' gave no steady blocks within 3 s (lost=%u, fit points=%u, fits=%u)",
                       c->dcaps.name, (unsigned)yau__ld32(&c->gone), (unsigned)c->fit_ft.n, (unsigned)c->fit_ft.gen);
             return false;
         }
-        YAU__SLEEP_UNTIL(YAU__NOW() + 10000000);
+        YAU__SLEEP_UNTIL(t + 10000000);
+        t = YAU__NOW();
     }
     return true;
 }
