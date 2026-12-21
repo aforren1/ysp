@@ -1,4 +1,4 @@
-/* ysp/screen.h - v0.24.1 - public domain single-header display library
+/* ysp/screen.h - v0.24.2 - public domain single-header display library
  *
  *   The window, the GL ES 3.0 context, the display mode and the swap path
  *   of a stimulus display, with flip at a time: each frame learns the
@@ -2105,7 +2105,7 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
- *   v0.24.1 - The waits read the clock before the look that decides
+ *   v0.24.2 - The waits read the clock before the look that decides
  *          (ysp/eye.h 0.10.0's rule; docs/screen.md, "The clock before the
  *          look"). Each looked, then read the clock, so a caller stalled
  *          between the two gave up on what came in the stall:
@@ -2120,6 +2120,10 @@
  *          read is added where the first look finds the result, so the
  *          frame loop's cost is the same (SIM, 200,000 frames: wait_flip
  *          116 ns median before and after). No API or layout change.
+ *   v0.24.1 - The list of displays in a refusal message bounds the
+ *          name's length in its format, so MinGW GCC at -O2 -Werror
+ *          (-Wformat-truncation) builds the header. No change in
+ *          behavior: a name is at most 63 bytes.
  *   v0.24.0 - Display ids (DISPLAY IDS): one id per display for the
  *          process, the one SDL gave it at the first list that had it, in
  *          yscr_displays(), yscr_find_display() and yscr_get_display(),
@@ -2683,7 +2687,7 @@
  *          groups, input restamping, mode lists and the parameter table.
  *          The other swap paths are stubs that refuse to open.
  *
- *   STATUS: v0.24.1 (2026-12-21, the Linux desktop, SDL 3.4.18, GCC
+ *   STATUS: v0.24.2 (2026-12-21, the Linux desktop, SDL 3.4.18, GCC
  *   12.2): screen_test.c's test_wait_stall() stalls the caller 300 ms at
  *   a clock read inside yscr_wait_flip(), close() and the input bridge's
  *   last close (the test's clock seam); test_screen_glx part 15 stalls
@@ -3139,8 +3143,8 @@
 
 #define YSCR_VERSION_MAJOR 0
 #define YSCR_VERSION_MINOR 24
-#define YSCR_VERSION_PATCH 1
-#define YSCR_VERSION_STRING "0.24.1"
+#define YSCR_VERSION_PATCH 2
+#define YSCR_VERSION_STRING "0.24.2"
 
 #include "ysp/rt.h"
 #include "ysp/input.h"
@@ -5168,7 +5172,7 @@ static int yscr__in_down(void) {
     if (v != 1 || yscr__a_load(&yscr__in.keep)) return 1;
     end = yscr__now() + YSCR__IN_QUIET_NS;
     for (;;) {
-        /* the clock before the look (v0.24.1): a close stalled past the
+        /* the clock before the look (v0.24.2): a close stalled past the
          * end after a look kept SDL up for a push that left in the stall */
         int64_t now = yscr__now();
         if (yscr__a_load(&yscr__in.busy) <= 0) return 1;
@@ -5991,8 +5995,10 @@ static void yscr__known_why(uint32_t id, int why, const yscr__dkey* cur, int n, 
     if (f) return;
     at = strlen(err);
     for (i = 0; i < n && at + 1 < cap; i++) {
-        int w = snprintf(err + at, cap - at, " '%s' at %d,%d %dx%d;", cur[i].name, (int)cur[i].x, (int)cur[i].y,
-                         (int)cur[i].w, (int)cur[i].h);
+        /* the precision bounds the name for gcc's -Wformat-truncation
+         * (MinGW gcc failed -Werror on this line at -O2 without it) */
+        int w = snprintf(err + at, cap - at, " '%.*s' at %d,%d %dx%d;", (int)(sizeof cur[i].name - 1), cur[i].name,
+                         (int)cur[i].x, (int)cur[i].y, (int)cur[i].w, (int)cur[i].h);
         if (w < 0) break;
         at += (size_t)w;
     }
@@ -10882,7 +10888,7 @@ static int yscr__comp_acquire(void* vctx, int64_t deadline_ns, yscr_vblank* newe
         while (!c->last_resolved) {
             int64_t left = give_up - yscr__now();
             DWORD rc;
-            /* The clock before the look (v0.24.1): a caller stalled past
+            /* The clock before the look (v0.24.2): a caller stalled past
              * give_up after a drain called a present whose statistic came
              * in the stall OCCLUDED. A clock past give_up drains again. */
             if (left <= 0) {
@@ -10916,7 +10922,7 @@ static int yscr__comp_acquire(void* vctx, int64_t deadline_ns, yscr_vblank* newe
                 return YSCR_OK;
             }
         }
-        /* The clock before the look (v0.24.1): a caller stalled past the
+        /* The clock before the look (v0.24.2): a caller stalled past the
          * deadline after a look got TIMEOUT for a buffer freed in the
          * stall. A clock past the deadline gets one more look. */
         if (late) return YSCR_ERR_TIMEOUT;
@@ -12657,7 +12663,7 @@ static int yscr__glx_open(void* vctx, const yscr_presenter_open* in, yscr_caps* 
         g->map_sbc[0] = g->sent_sbc;
         g->map_id[0] = 0;
         g->map_next = 1;
-        /* The clock before the look (v0.24.1): the probe stalled past the
+        /* The clock before the look (v0.24.2): the probe stalled past the
          * end after a look refused a driver whose event came in the stall.
          * A clock past the end gets one more read of the socket. */
         for (;;) {
@@ -12762,7 +12768,7 @@ static int yscr__glx_acquire(void* vctx, int64_t deadline_ns, yscr_vblank* newes
         if (give_up > deadline_ns) give_up = deadline_ns;
         while (g->done_sbc < g->sent_sbc && !g->lost) {
             int64_t left = give_up - yscr__now();
-            /* The clock before the look (v0.24.1): a caller stalled past
+            /* The clock before the look (v0.24.2): a caller stalled past
              * give_up after a pump called a swap whose event came in the
              * stall OCCLUDED. A clock past give_up reads the socket again. */
             if (left <= 0) {
@@ -16953,7 +16959,7 @@ YSCR_API void yscr_close(yscr_screen* s) {
         int late = 0;
         yscr_vblank newest;
         /* Let the last flip complete, so its record reaches the ring. The
-         * clock before the last look (v0.24.1): a close stalled past the
+         * clock before the last look (v0.24.2): a close stalled past the
          * end after a look estimated a flip that completed in the stall. */
         while (yscr__pending(s) > 0) {
             int64_t now;
@@ -17616,7 +17622,7 @@ static int yscr__wait_flip(yscr_screen* s, yscr_record* out) {
             for (i = 0; i < YSCR__MAX_PEND; i++) if (s->pend[i].used) yscr__estimate(s, &s->pend[i]);
             break;
         }
-        /* The clock before the look that decides (v0.24.1): a caller
+        /* The clock before the look that decides (v0.24.2): a caller
          * stalled past the end after a look estimated the flips that
          * completed in the stall. A clock past the end gets one more
          * drain; the frame loop's first drain needs no clock read. */

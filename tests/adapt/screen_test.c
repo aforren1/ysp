@@ -4687,8 +4687,8 @@ static void test_sim_virtual(void) {
     g_virtual = 1;
 }
 
-#if YSCR_VERSION_MINOR > 24 || (YSCR_VERSION_MINOR == 24 && YSCR_VERSION_PATCH >= 1)
-/* v0.24.1: each wait reads the clock before the look that decides. The
+#if YSCR_VERSION_MINOR > 24 || (YSCR_VERSION_MINOR == 24 && YSCR_VERSION_PATCH >= 2)
+/* v0.24.2: each wait reads the clock before the look that decides. The
  * stall comes at the header's first clock read after the wait's start (a
  * look that found the flip still pending, or the push still inside), and
  * runs 300 ms, past the wait's end. Before, the wait looked and then read
@@ -6314,7 +6314,7 @@ int main(void) {
     test_gap_anchor(1);
     test_gap_anchor(2);
     test_gap_anchor(3);
-#if YSCR_VERSION_MINOR > 24 || (YSCR_VERSION_MINOR == 24 && YSCR_VERSION_PATCH >= 1)
+#if YSCR_VERSION_MINOR > 24 || (YSCR_VERSION_MINOR == 24 && YSCR_VERSION_PATCH >= 2)
     test_wait_stall();
 #endif
     /* no case but the forced-off ones fired the guard */

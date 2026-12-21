@@ -103,7 +103,7 @@
  *      desc.display 0 opens on screen 1's display and yscr_get_display()
  *      names it, though SDL lists screen 0's first and names that one
  *      for the window.
- *  15. A stall at the clock (v0.24.1), in a 320 x 200 window: the main
+ *  15. A stall at the clock (v0.24.2), in a 320 x 200 window: the main
  *      thread sleeps 300 ms at one of the header's clock reads, so a
  *      swap's Present event waits in the socket past the wait's end. The
  *      open's probe, the stall at the first read after its swap: open()
@@ -1790,7 +1790,7 @@ static int guard(int* is_child) {
     return WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
 }
 
-#if YSCR_VERSION_MINOR > 24 || (YSCR_VERSION_MINOR == 24 && YSCR_VERSION_PATCH >= 1)
+#if YSCR_VERSION_MINOR > 24 || (YSCR_VERSION_MINOR == 24 && YSCR_VERSION_PATCH >= 2)
 /* Part 15. The stall is 300 ms: past the probe's end (4 periods and
  * 100 ms) and past an acquire's (4 periods after the target). */
 static void part15(void) {
@@ -1998,7 +1998,7 @@ int main(int argc, char** argv) {
         }
     }
 
-#if YSCR_VERSION_MINOR > 24 || (YSCR_VERSION_MINOR == 24 && YSCR_VERSION_PATCH >= 1)
+#if YSCR_VERSION_MINOR > 24 || (YSCR_VERSION_MINOR == 24 && YSCR_VERSION_PATCH >= 2)
     part15();
 #endif
     part8(argv[0]);

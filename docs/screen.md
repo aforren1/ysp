@@ -5929,13 +5929,13 @@ a real switch (Windows, macOS); displays plugged in or out between lists
 on a real machine; twins on a real desktop (the desktop here has two
 models); the window thread's stuck close (Windows); Windows and macOS.
 
-## The clock before the look (v0.24.1)
+## The clock before the look (v0.24.2)
 
 ysp/eye.h 0.10.0 found waits that looked at a result, then read the
 clock. If the OS stops the caller between the two, the clock read comes
 after the deadline, and the wait gives up on a result that came during
 the stall. ysp/device.h 0.9.1, ysp/net.h 0.4.1, ysp/rt.h 0.12.1 and
-ysp/audio.h 0.10.1 fixed the same order. In ysp/screen.h 0.24.0 these
+ysp/audio.h 0.10.1 fixed the same order. In ysp/screen.h 0.24.1 these
 loops had it:
 
 | Where | What a stall after the look did |
@@ -5951,11 +5951,11 @@ loops had it:
 |---|---|---|
 | The rule | Read the clock, then look. The deadline test uses the clock read before the look | A stall after the look then moves only the next clock read, and the next look sees what came in the stall |
 | The shape | `yscr_wait_flip()`, the close and COMPOSITION's acquire look first, as before. When the look does not find the result, they read the clock; when that clock is past the end, they look once more and decide from that look. The other loops read the clock at their top, then look; GLX_OML's acquire and COMPOSITION's statistic wait look once more when that clock is past the end | The look that decides follows the clock read. In the frame loop the first look usually finds the result, and then no clock read is added |
-| The look in GLX_OML | A read of the X socket without a wait (`xcb_poll_for_event()`, then the Present queue) | The probe's look was the swap count in memory, which changes only when the header reads the socket |
+| The look in GLX_OML | A read of the X socket without a wait (`xcb_poll_for_event()`, then the Present queue) | The probe's look was the swap count in memory, which changes only when the header reads the socket. libxcb 1.15 (here) also reads the socket in `xcb_poll_for_special_event()` when its queue is empty (glx-60 survived a stall before the acquire's first look), but that is not in libxcb's documentation, so the look reads the socket itself |
 | The probe's UST check | The UST must be between the clock before the swap (less 4 periods and 100 ms) and the clock after the event (plus 2 periods) | A stall widens the bracket; it cannot fail it. Before, the check was "now less the UST", which grew by the stall. Without a stall the bounds are those of before or wider |
 | The warm-up's last wait at open | Not changed | After it, the warm-up drops its pending flips. A statistic that comes later matches no present, as one that came after the wait's end did before |
 | METAL's display link count at open, its acquire's wait for a slot, and the panic's last-words wait | Not changed | The link count changes only inside the run loop call on the same thread, so the order does not change what the loop sees. The acquire's wait and the last-words wait decide nothing from how they end: the acquire goes on, and the panic ends the process |
-| Version | Patch (0.24.1) | No API or layout change |
+| Version | Patch (0.24.2) | No API or layout change |
 
 The frame loop's cost did not change. Measured on the Linux desktop
 (i5-14500, GCC 12.2 `-O2`, load average 1.7 from other jobs): the SIM
@@ -5967,7 +5967,7 @@ build, alternated:
 | | `yscr_wait_flip()` median | p99 | Frame median | p99 |
 |---|---|---|---|---|
 | v0.24.0 | 115 to 126 ns (one run 74) | 128 to 134 ns | 380 to 395 ns (one run 245) | 399 to 411 ns |
-| v0.24.1 | 116 ns | 127 to 132 ns | 382 to 400 ns | 406 to 413 ns |
+| v0.24.2 | 116 ns | 127 to 132 ns | 382 to 400 ns | 406 to 413 ns |
 
 On GLX_OML, the acquire adds no clock read and no system call when the
 event comes before the deadline. Not measured on a display.
@@ -5999,7 +5999,7 @@ killed, except st-11, which did not end in 3 minutes (on main, 80 s did
 not end it either). On 2026-12-21, the Linux desktop (SDL
 3.4.18, GCC 12.2): `test_screen` (also under ASan and UBSan),
 `test_screen_displays`, `test_screen_glx` and the compile checks pass;
-ysp-vis 0.24.1: 107 passed and 20 skipped on the simulated display, 12
+ysp-vis 0.24.2: 107 passed and 20 skipped on the simulated display, 12
 passed and 1 skipped with `YSP_VIS_WINDOW=1`.
 
 Not built or run: the COMPOSITION changes (Windows). They are the same

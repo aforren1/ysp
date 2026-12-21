@@ -46,7 +46,9 @@ find = '''    p->exclusive = d->exclusive;'''
 replace = '''    p->exclusive = false;'''
 
 # v0.7.2: the timed loops read the clock before the read or write that
-# decides (test_wait_stall stalls the caller at a clock read).
+# decides (test_wait_stall stalls the caller at a clock read). Linux only:
+# the stall needs a pseudo-terminal (none on Windows), and the test has
+# not run on macOS.
 
 [[mutant]]
 id = "ser-04"
