@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ysp-audio"
-version = "0.10.0"  # ysp/audio.h v0.10.0: caps() and Capture.info() give the device's id; 0.9.1.2: binding change (2026-12-15): the CPython 3.11 floor, buffers read in place (PyObject_GetBuffer); 0.9.1.1: ysp/audio.h v0.9.1, binding change 1: enum classes, one spelling per value, and the stub; tests/test_audio.py checks it against __version__
+version = "0.10.1"  # ysp/audio.h v0.10.1: the waits read the clock before they look; 0.10.0: ysp/audio.h v0.10.0, caps() and Capture.info() give the device's id; 0.9.1.2: binding change (2026-12-15): the CPython 3.11 floor, buffers read in place (PyObject_GetBuffer); 0.9.1.1: ysp/audio.h v0.9.1, binding change 1: enum classes, one spelling per value, and the stub; tests/test_audio.py checks it against __version__
 description = "Sound at a time on the ysp clock (ysp/audio.h): buffers, streams and WAV files with onset records and tiers"
 readme = "README.md"
 requires-python = ">=3.11"

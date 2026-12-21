@@ -823,8 +823,8 @@ id = "wt-01"
 name = "the wait's deadline is the plain sum"
 test = "audio"
 why = "now + INT64_MAX overflows: the virtual null case's wait with INT64_MAX must wait for the onset, not time out at once."
-find = '''    int64_t end = yau__deadline(YAU__NOW(), timeout_ns);'''
-replace = '''    int64_t end = YAU__NOW() + timeout_ns;'''
+find = '''    int64_t t = YAU__NOW(), end = yau__deadline(t, timeout_ns);'''
+replace = '''    int64_t t = YAU__NOW(), end = t + timeout_ns;'''
 
 [[mutant]]
 id = "wt-02"
@@ -844,9 +844,9 @@ name = "the lead is clamped at 0"
 test = "audio"
 why = "A late callback makes the lead negative, and a sound at now + lead still starts on its frame: the late-callback case reads -2 ms."
 find = '''    w = yau__ld64(&au->w_pub);
-    return yau__fit_time(&au->fit_ft, w + au->dcaps.period) - YAU__NOW();'''
+    return yau__fit_time(&au->fit_ft, w + au->dcaps.period) - now;'''
 replace = '''    w = yau__ld64(&au->w_pub);
-    w = yau__fit_time(&au->fit_ft, w + au->dcaps.period) - YAU__NOW();
+    w = yau__fit_time(&au->fit_ft, w + au->dcaps.period) - now;
     return w < 0 ? 0 : w;'''
 
 [[mutant]]
@@ -854,8 +854,8 @@ id = "le-02"
 name = "the lead has no period of margin"
 test = "audio"
 why = "The lead leaves one period for a callback that runs between the read and the handover: the late-callback case reads 10 ms just before an on-time callback."
-find = '''    return yau__fit_time(&au->fit_ft, w + au->dcaps.period) - YAU__NOW();'''
-replace = '''    return yau__fit_time(&au->fit_ft, w) - YAU__NOW();'''
+find = '''    return yau__fit_time(&au->fit_ft, w + au->dcaps.period) - now;'''
+replace = '''    return yau__fit_time(&au->fit_ft, w) - now;'''
 
 # v0.7.3: WAV paths are UTF-8 (docs/audio.md, "UTF-8 paths").
 
@@ -1630,3 +1630,144 @@ test = "audio_alsa"
 why = "The message says where the device came from; equal numbers do not say it."
 find = '                     conf_env ? "ALSA_PCM_DEVICE, which that hw name takes" : "asound.conf or .asoundrc",'
 replace = '                     conf_dev == env_dev ? "ALSA_PCM_DEVICE, which that hw name takes" : "asound.conf or .asoundrc",'
+
+# v0.10.1: the waits read the clock before they look (docs/audio.md, "The
+# clock before the look"). test_wait_stall in the core test stalls the
+# caller at a clock read inside each wait and inside yau_lead_ns();
+# pulse-17 to pulse-19 need test_audio_pulse with a running PulseAudio,
+# which is not in ctest or CI: they are run by hand. pulse-18 and pulse-19
+# survive when the test skips its connect stall (no clock read found the
+# context setting its name in 300 connects); the test says SKIP then.
+
+[[mutant]]
+id = "wst-01"
+name = "yau_wait() reads the clock after the look"
+test = "audio"
+why = "A caller stalled between the look and the clock read got TIMEOUT for an onset that came in the stall."
+find = '''        if (t >= end) return YAU_ERR_TIMEOUT;
+        YAU__SLEEP_UNTIL(t + 1000000);
+        t = YAU__NOW();'''
+replace = '''        if (YAU__NOW() >= end) return YAU_ERR_TIMEOUT;
+        YAU__SLEEP_UNTIL(YAU__NOW() + 1000000);'''
+
+[[mutant]]
+id = "wst-02"
+name = "yau_stream_close() reads the clock after the look"
+test = "audio"
+why = "A caller stalled after the look detached a stream the device had let go of, and its arena ring stayed held until yau_close()."
+find = '''            if (t >= end) {
+                st->au_ = NULL;   /* detached: memory and hold stay (above) */
+                return;
+            }
+            YAU__SLEEP_UNTIL(t + 1000000);
+            t = YAU__NOW();'''
+replace = '''            if (YAU__NOW() >= end) {
+                st->au_ = NULL;   /* detached: memory and hold stay (above) */
+                return;
+            }
+            YAU__SLEEP_UNTIL(YAU__NOW() + 1000000);'''
+
+[[mutant]]
+id = "wst-03"
+name = "the input's watchdog reads the clock after the last block's time"
+test = "audio"
+why = "A caller stalled between the two reads called an input LOST that gave blocks all through the stall."
+find = '''        int64_t now = YAU__NOW(), last, lim = YAU__CAP_WATCH_NS;
+        last = yau__ld64(&c->last_entry);'''
+replace = '''        int64_t now, last, lim = YAU__CAP_WATCH_NS;
+        last = yau__ld64(&c->last_entry);
+        now = YAU__NOW();'''
+
+[[mutant]]
+id = "wst-04"
+name = "open()'s warm-up reads the clock after the look"
+test = "audio"
+why = "A caller stalled after the look failed the open of a device whose fit warmed in the stall."
+find = '''            if (yau__ld32(&au->lost) || t > yau__warm_end(t_start, t_first)) {'''
+replace = '''            if (yau__ld32(&au->lost) || YAU__NOW() > yau__warm_end(t_start, t_first)) {'''
+
+[[mutant.also]]
+find = '''            YAU__SLEEP_UNTIL(t + 10000000);
+            t = YAU__NOW();
+        }
+        if (d.capture'''
+replace = '''            YAU__SLEEP_UNTIL(YAU__NOW() + 10000000);
+        }
+        if (d.capture'''
+
+[[mutant]]
+id = "wst-05"
+name = "the input's warm-up reads the clock after the look"
+test = "audio"
+why = "A caller stalled after the look failed yau_capture_open() for an input whose fit warmed in the stall."
+find = '''        if (yau__ld32(&c->gone) || t > end) {'''
+replace = '''        if (yau__ld32(&c->gone) || YAU__NOW() > end) {'''
+
+[[mutant.also]]
+find = '''        YAU__SLEEP_UNTIL(t + 10000000);
+        t = YAU__NOW();
+    }
+    return true;'''
+replace = '''        YAU__SLEEP_UNTIL(YAU__NOW() + 10000000);
+    }
+    return true;'''
+
+[[mutant]]
+id = "wst-06"
+name = "yau_lead_ns() reads the clock after the frames written"
+test = "audio"
+why = "A caller stalled between the two reads got a lead short by the frames written in the stall; a sound planned from now plus that lead came late."
+find = '''    now = YAU__NOW();
+    w = yau__ld64(&au->w_pub);
+    return yau__fit_time(&au->fit_ft, w + au->dcaps.period) - now;'''
+replace = '''    w = yau__ld64(&au->w_pub);
+    now = YAU__NOW();
+    return yau__fit_time(&au->fit_ft, w + au->dcaps.period) - now;'''
+
+[[mutant]]
+id = "pulse-17"
+name = "the server waits read the clock after the look"
+test = "audio_pulse"
+why = "A caller stalled after a look gave up on a reply that came in the stall: no sink list, so AUTO could not suspend the server or find the default sink. The kill needs the reply after the wait's first run of the main loop; 0 of 300 replies came within it (i5-14500, load 1.8), 0 of 600 in a second measurement."
+find = '''    for (;;) {
+        int64_t t = YAU__NOW();
+        int busy = 0;
+        yau__pac_run(p);
+        for (i = 0; i < n; i++) if (ops[i] && p->op_state(ops[i]) == 0 /* RUNNING */) busy = 1;
+        if (!busy || t >= p->end) break;
+        yrt_sleep_ns(YRT_MS(1));
+    }'''
+replace = '''    {
+        int busy = 1;
+        while (busy && YAU__NOW() < p->end) {
+            busy = 0;
+            for (i = 0; i < n; i++) if (ops[i] && p->op_state(ops[i]) == 0 /* RUNNING */) busy = 1;
+            if (busy) { yau__pac_run(p); yrt_sleep_ns(YRT_MS(1)); }
+        }
+    }'''
+
+[[mutant]]
+id = "pulse-18"
+name = "the connect reads the clock after the look"
+test = "audio_pulse"
+why = "A caller stalled after a look at the context's state failed the connect whose last reply came in the stall."
+find = '''        for (;;) {
+            int64_t t = YAU__NOW();
+            yau__pac_run(p);
+            st = c_state(p->c);
+            if (st == 4 /* READY */ || st == 5 /* FAILED */ || st == 6 || t >= p->end) break;
+            yrt_sleep_ns(YRT_MS(1));
+        }'''
+replace = '''        while ((st = c_state(p->c)) != 4 /* READY */ && st != 5 /* FAILED */ && st != 6 && YAU__NOW() < p->end) {
+            yau__pac_run(p);
+            yrt_sleep_ns(YRT_MS(1));
+        }'''
+
+[[mutant]]
+id = "pulse-19"
+name = "one call of the main loop per look"
+test = "audio_pulse"
+why = "One call runs one kind of event: after a stall the look came before the reply that had come was read, so the look after the end did not see it (and a connect took 20 ms, not 2)."
+find = '''    for (k = 0; k < 64 && p->iter(p->ml, 0, NULL) > 0; k++) {}'''
+replace = '''    (void)k;
+    (void)p->iter(p->ml, 0, NULL);'''
