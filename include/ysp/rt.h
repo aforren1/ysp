@@ -1,4 +1,4 @@
-/* ysp/rt.h - v0.12.0 - public domain single-header real-time timing library
+/* ysp/rt.h - v0.12.1 - public domain single-header real-time timing library
  *
  *   The clock, the waits, the scheduling ladder, the one-shot deadline
  *   worker, the background-compute pump, the event ring, the clock
@@ -556,8 +556,14 @@
  *   it published is readable. yrt_pump_wait() is the blocking form with a
  *   relative timeout, for the end of an inter-trial interval: it returns 0
  *   when the pump has passed the seq and YRT_ERR_TIMEOUT when the timeout
- *   ran out first. Poll in a frame loop; wait in an interval you are willing
- *   to lengthen.
+ *   ran out first. It reads the clock before each look at done_seq and
+ *   decides the timeout from that read, so a caller preempted after a look
+ *   still gets the seq the pump passed meanwhile; the wait can end one look
+ *   after its deadline, and on Windows and macOS also the time between that
+ *   clock read and the park (the lock's wait, sub-microsecond, against 1 ms
+ *   Windows park granularity). No clock read is under the ring lock
+ *   (v0.12.1). Poll in a frame loop; wait in an interval you are willing to
+ *   lengthen.
  *
  *   THE LOCK. yrt_pump_lock() / yrt_pump_unlock() guard a struct the
  *   callbacks write and the caller reads: the proposal, a posterior summary,
@@ -1119,6 +1125,20 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.12.1 - yrt_pump_wait() reads the clock before it looks (ysp/eye.h
+ *          0.10.0's rule), and not under the ring lock. It looked at
+ *          done_seq, then read the clock, both under the ring lock: a
+ *          caller preempted between the two returned YRT_ERR_TIMEOUT
+ *          although its look came before the deadline. Now the clock comes
+ *          first and the timeout is decided from that read; the wait can
+ *          end one look after its deadline. The clock read also moved out
+ *          of the ring lock, which the pump takes to publish done_seq: it
+ *          was one more place where a stalled caller held the pump off. A
+ *          caller preempted anywhere under the lock still does; this
+ *          narrows the window, it does not close it. On Windows and macOS
+ *          the park length comes from the clock read before the lock, so a
+ *          timeout can end that lock's wait past the deadline. yaep_async_wait() and yqst_async_wait() wait through
+ *          it. No API change.
  *   v0.12.0 - The device clock fit's BRACKET mode uses the bracket's start
  *          too: the true line lies under each bracket end and over each
  *          start minus the device's quantum (desc.quantum_ns, new: 0 = one
@@ -1326,6 +1346,12 @@
  *          now builds this header without /std:c11.
  *   v0.1 - first release.
  *
+ *   STATUS: v0.12.1, 2026-12-21. tests/adapt/rt_test.c stalls a caller at
+ *   a clock read inside yrt_pump_wait() (a test-only clock macro) while the
+ *   pump finishes the message; the wait returns 0 and the pump publishes in
+ *   the stall. Linux desktop, GCC 12.2, also under ThreadSanitizer
+ *   (docs/rt.md, "The pump wait's clock before the look").
+ *
  *   STATUS: v0.11.0, 2026-12-16. yrt_real_sleep_until() against
  *   yrt_sleep_until() on the real clock, Linux desktop (i5-14500, gcc 12.2
  *   -O2, pinned, not elevated, 3 rounds): a past deadline 12.17 to 12.19
@@ -1532,8 +1558,8 @@
  * The string always matches the three numbers. */
 #define YRT_VERSION_MAJOR  0
 #define YRT_VERSION_MINOR  12
-#define YRT_VERSION_PATCH  0
-#define YRT_VERSION_STRING "0.12.0"
+#define YRT_VERSION_PATCH  1
+#define YRT_VERSION_STRING "0.12.1"
 
 /* Feature-test macro for clock_nanosleep() and mlockall() in the Linux
  * implementation. Defined here, before the first system header, so it takes
@@ -2825,7 +2851,8 @@ YRT_API uint32_t yrt_pump_done_seq(const yrt_pump* p);
 
 /* Block until yrt_pump_done_seq() reaches `seq`, or until `timeout_ns` of
  * monotonic time has passed. Returns YRT_OK (0) when the pump has passed the
- * seq, YRT_ERR_TIMEOUT when the timeout ran out first, YRT_ERR_ARG for a
+ * seq, YRT_ERR_TIMEOUT when a look after the timeout ran out (by the clock
+ * read before that look) found it not passed, YRT_ERR_ARG for a
  * null handle, and YRT_ERR_STOPPED when the pump is not running and never
  * reached that seq (a seq it DID reach still returns 0 after a stop).
  *
@@ -2930,6 +2957,11 @@ YRT_API yrt_policy yrt_pump_policy(const yrt_pump* p);
  * return int64_t and convert at the boundary. */
 static uint64_t yrt__now(void);
 static uint64_t yrt__spin_until(uint64_t deadline_ns);
+/* Test-only seam, not API: tests/adapt/rt_test.c defines it to stall a
+ * caller inside yrt_pump_wait() at its clock reads. */
+#ifndef YRT__PUMP_NOW
+#define YRT__PUMP_NOW() yrt__now()
+#endif
 static uint64_t yrt__sleep_until(uint64_t deadline_ns, uint64_t spin_ns);
 
 /* Pick the concrete platform once. */
@@ -6025,19 +6057,21 @@ static void yrt__pump_done_wake(yrt_pump* p) {
     pthread_cond_broadcast(&yrt__p(p)->donecv);
 }
 /* Lock held on entry and on return; the caller re-evaluates from the top, so a
- * spurious wake costs one clock read. */
-static void yrt__pump_done_wait(yrt_pump* p, uint64_t until_ns) {
+ * spurious wake costs one clock read. `now` is the caller's clock read from
+ * before it took the lock: a clock read under the ring lock is one more place
+ * where a stalled waiter keeps the pump from publishing (v0.12.1). */
+static void yrt__pump_done_wait(yrt_pump* p, uint64_t now, uint64_t until_ns) {
     yrt__pstate* s = yrt__p(p);
 #if defined(YRT__DARWIN)
     /* Darwin has no pthread_condattr_setclock, so an absolute wait would run
      * against CLOCK_REALTIME and step with the wall clock. */
-    uint64_t now = yrt__now();
     struct timespec rel;
     if (until_ns <= now) return;
     yrt__ns_to_ts(until_ns - now, &rel);
     pthread_cond_timedwait_relative_np(&s->donecv, &s->mtx, &rel);
 #else
     struct timespec ts;
+    (void)now;
     yrt__ns_to_ts(until_ns, &ts);
     pthread_cond_timedwait(&s->donecv, &s->mtx, &ts);
 #endif
@@ -6055,9 +6089,8 @@ static void yrt__pump_wait_work(yrt_pump* p) {
 static void yrt__pump_done_wake(yrt_pump* p) {
     WakeAllConditionVariable(&yrt__p(p)->donecv);
 }
-static void yrt__pump_done_wait(yrt_pump* p, uint64_t until_ns) {
+static void yrt__pump_done_wait(yrt_pump* p, uint64_t now, uint64_t until_ns) {
     yrt__pstate* s = yrt__p(p);
-    uint64_t now = yrt__now();
     DWORD ms = 0;
     if (until_ns > now) {
         /* Rounded UP: a sub-millisecond remainder must still wait, or the
@@ -6221,27 +6254,40 @@ int yrt_pump_wait(yrt_pump* p, uint32_t seq, int64_t timeout_ns) {
         (void)yrt__sc_add(&p->waiters, -1);
         return rc;
     }
-    now = yrt__now();
+    /* The clock before the look, and outside the ring lock (v0.12.1). The
+     * timeout is decided by a clock read taken BEFORE the look it goes with:
+     * a caller stalled between a look and a clock read after it returned
+     * TIMEOUT for a seq the pump finished in the stall. The read stays out
+     * of the lock because the pump publishes `done` under it; that keeps
+     * the lock's hold short, though a preemption anywhere under it still
+     * holds the pump off. */
+    now = YRT__PUMP_NOW();
     until = (tmo > UINT64_MAX - now) ? UINT64_MAX : now + tmo;
-    yrt__pump_lock_ring(p);
     for (;;) {
-        uint64_t slice;
-        if ((uint32_t)yrt__flag_load(&p->done) >= seq) { rc = YRT_OK; break; }
+        yrt__pump_lock_ring(p);
+        if ((uint32_t)yrt__flag_load(&p->done) >= seq) rc = YRT_OK;
         /* `exited`, not `running`: a draining stop has already refused new
          * submits but is still delivering the queue, and a seq in that queue
          * is still going to be reached. */
-        if (p->exited) { rc = YRT_ERR_STOPPED; break; }
-        now = yrt__now();
-        if (now >= until) { rc = YRT_ERR_TIMEOUT; break; }
-        /* One second at a time, and the loop re-checks: a caller who passes an
-         * enormous timeout as a stand-in for "forever" must not land on an
-         * absolute timespec the OS rejects, which would turn this wait into a
-         * spin. One extra wake per second of waiting is the whole cost. */
-        slice = now + 1000000000ull;
-        if (slice > until) slice = until;
-        yrt__pump_done_wait(p, slice);
+        else if (p->exited) rc = YRT_ERR_STOPPED;
+        else if (now >= until) rc = YRT_ERR_TIMEOUT;
+        else {
+            uint64_t slice;
+            /* One second at a time, and the loop re-checks: a caller who
+             * passes an enormous timeout as a stand-in for "forever" must not
+             * land on an absolute timespec the OS rejects, which would turn
+             * this wait into a spin. One extra wake per second of waiting is
+             * the whole cost. */
+            slice = now + 1000000000ull;
+            if (slice > until) slice = until;
+            yrt__pump_done_wait(p, now, slice);
+            yrt__pump_unlock_ring(p);
+            now = YRT__PUMP_NOW();
+            continue;
+        }
+        yrt__pump_unlock_ring(p);
+        break;
     }
-    yrt__pump_unlock_ring(p);
     /* Last, after the unlock: the moment this reaches zero the stop may
      * destroy the mutex just released. */
     (void)yrt__sc_add(&p->waiters, -1);
