@@ -11,7 +11,7 @@ C11 or C++17, and its top comment is its manual.
 |---|---|---|---|---|
 | [rt](docs/rt.md) | `yrt_` | Clock, deadline waits, worker, pump, event ring, clock fit, virtual clock | 0.12.1 | 3 machines |
 | [parallel](docs/parallel.md) | `ypar_` | Parallel port trigger output and line input | 0.6.1 | no device |
-| [serial](docs/serial.md) | `yser_` | Serial port byte I/O for trigger and response boxes | 0.7.1 | 3 machines |
+| [serial](docs/serial.md) | `yser_` | Serial port byte I/O for trigger and response boxes | 0.7.2 | 3 machines |
 | [trials](docs/trials.md) | `ytr_` | Trial orders, blocks, adaptive tracks, jitter, variables per trial, walks, replay, a CSV row per trial | 0.8.1 | tested |
 | [dataset](docs/dataset.md) | `yds_` | A session's data set: session.json, trial, frame, event, clock and stream tables, a zip for the web | 0.4.0 | tested |
 | [table](docs/table.md) | `ytb_` | Typed tables and a bounded CSV parser | 0.3.1 | tested |
@@ -34,7 +34,7 @@ C11 or C++17, and its top comment is its manual.
 | [color](docs/color.md) | `ycol_` | Display calibration and color space conversions | 0.4.1 | tested |
 | [rdk](docs/rdk.md) | `yrdk_` | Random dot kinematograms, reproducible bit for bit | 0.3.1 | tested |
 | [outline](docs/outline.md) | `yol_` | Paths, font glyphs and SVG into curve sets | 0.5.0 | tested |
-| [screen](docs/screen.md) | `yscr_` | Stimulus window, flip at a time, flip records, a display by name and bounds; Linux X11, macOS and web backends | 0.24.0 | 3 machines |
+| [screen](docs/screen.md) | `yscr_` | Stimulus window, flip at a time, flip records, a display by name and bounds; Linux X11, macOS and web backends | 0.24.1 | 3 machines |
 | [audio](docs/audio.md) | `yau_` | Sound at a time and its capture on the rig clock, the device by its id; Linux ALSA exclusive, output and input; CoreAudio on macOS; Web Audio in a browser | 0.10.1 | 3 machines |
 | [gfx](docs/gfx.md) | `ygfx_` | GL ES 3.0 stimuli: shapes, gratings, gabors, text, color emoji, frame capture, PROPixx sub-frames | 0.23.1 | 2 machines |
 | [video](docs/video.md) | `yvid_` | Movies as stimuli, frame by predicted onset; Linux MP4 through FFmpeg, opt-in | 0.8.0 | 3 machines |

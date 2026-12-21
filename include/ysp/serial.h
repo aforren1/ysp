@@ -1,4 +1,4 @@
-/* ysp/serial.h - v0.7.1 - public domain single-header serial-port library
+/* ysp/serial.h - v0.7.2 - public domain single-header serial-port library
  *
  *   REQUIRES ysp/rt.h, its sibling in this collection, on the include path.
  *   This header includes it for the clock, the waits, the scheduling ladder
@@ -397,6 +397,14 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.7.2 - The timed loops read the clock before the read or write that
+ *          decides (ysp/eye.h 0.10.0's rule). yser_read() with
+ *          YSER_READ_ALL read, then read the clock, so a caller stalled
+ *          after a short read returned short, though the rest came in the
+ *          stall; the POSIX timed write did the same after a write that a
+ *          full buffer refused, though the stall made room. A clock past
+ *          the deadline now gets one more read or write that does not
+ *          wait. A test-only clock seam (YSER__NOW_NS). No API change.
  *   v0.7.1 - Documentation only (numbered v0.6.3 on its branch, merged over
  *          v0.6.3 and v0.7.0): TIMING and STATUS give the first Linux
  *          run (a Teensy 4.0 on cdc_acm), where a byte write returns
@@ -518,6 +526,13 @@
  *   granted on any machine here. On macOS (IOSSIOSPEED, /dev/cu.*
  *   enumeration, the select() waits) nothing but the compiler has seen the
  *   code. The timing code is ysp/rt.h's, so its STATUS block applies too.
+ *   v0.7.2 (2026-12-21, the Linux desktop, GCC 12.2): serial_test.c's
+ *   test_wait_stall stalls the caller at a clock read inside a READ_ALL
+ *   read and a timed write on a pseudo-terminal; it passes 500 of 500
+ *   runs, also under ASan, UBSan and ThreadSanitizer. Mutants ser-04 and
+ *   ser-05 restore the old order: both killed. Windows: the write did not
+ *   change (its bound is the driver's); READ_ALL's last read there is the
+ *   read with timeout 0 (return what is buffered), not built here.
  *
  *   ---------------------------------------------------------------------
  *   LICENSE: public domain / MIT-0, see end of file.
@@ -529,8 +544,8 @@
  * The string always matches the three numbers. */
 #define YSER_VERSION_MAJOR  0
 #define YSER_VERSION_MINOR  7
-#define YSER_VERSION_PATCH  1
-#define YSER_VERSION_STRING "0.7.1"
+#define YSER_VERSION_PATCH  2
+#define YSER_VERSION_STRING "0.7.2"
 
 /* CancelIoEx (Vista) is what lets yser_interrupt() end a pending overlapped
  * read. The MSVC SDK targets a recent Windows by default, but MinGW headers
@@ -1212,8 +1227,13 @@ static int  yser__async_submit(yser_port* p, uint8_t on, uint8_t off, int64_t wi
 /* One clock for the library, the caller and ysp/rt.h, in the microseconds the
  * millisecond deadlines below are kept in. A wrapper rather than a second
  * reader of the same OS counter: the manual promises one base. */
+/* Test-only seam, not API: tests/adapt/serial_test.c stalls the caller at
+ * one clock read. */
+#ifndef YSER__NOW_NS
+#define YSER__NOW_NS() yrt_now_ns()
+#endif
 static uint64_t yser__now_us(void) {
-    return (uint64_t)yrt_now_ns() / 1000u;
+    return (uint64_t)YSER__NOW_NS() / 1000u;
 }
 
 /* Case-insensitive helpers; MSVC has no strcasestr/strcasecmp. */
@@ -1256,11 +1276,13 @@ static void yser__append(char* dst, size_t cap, const char* src) {
  * sub-millisecond remainder still waits once instead of degrading into a
  * poll. Clamped to INT32_MAX because poll() and select() take an int and a
  * struct timeval built from one. */
-static uint32_t yser__remaining_ms(uint64_t deadline_us) {
-    uint64_t now = yser__now_us();
+static uint32_t yser__ms_left(uint64_t deadline_us, uint64_t now) {
     if (now >= deadline_us) return 0;
     uint64_t ms = (deadline_us - now + 999ull) / 1000ull;
     return ms > 0x7FFFFFFFull ? 0x7FFFFFFFu : (uint32_t)ms;
+}
+static uint32_t yser__remaining_ms(uint64_t deadline_us) {
+    return yser__ms_left(deadline_us, yser__now_us());
 }
 
 /* Compare device names with digit runs read as numbers, so COM3 sorts before
@@ -2487,8 +2509,8 @@ static int yser__write_timed(yser_port* p, const void* buf, int len, uint32_t ti
     const uint8_t* src = (const uint8_t*)buf;
     int got = 0;
     bool infinite = (timeout_ms == YSER__INF_MS);
-    uint64_t deadline = infinite ? 0
-                                 : yser__now_us() + (uint64_t)timeout_ms * 1000ull;
+    uint64_t now = infinite ? 0 : yser__now_us();
+    uint64_t deadline = now + (uint64_t)timeout_ms * 1000ull;
     while (got < len) {
         ssize_t n = write(p->fd, src + got, (size_t)(len - got));
         if (n > 0) { got += (int)n; continue; }
@@ -2504,9 +2526,13 @@ static int yser__write_timed(yser_port* p, const void* buf, int len, uint32_t ti
             }
         }
         /* The transmit buffer is full (or the peer is not draining it under
-         * flow control): wait for room, bounded by the caller's timeout. */
+         * flow control): wait for room, bounded by the caller's timeout.
+         * The clock before the write that decides (v0.7.2): a caller
+         * stalled past the deadline after a full write returned short
+         * though the stall made room. A clock past the deadline gets one
+         * more look at the room, a wait of 0. */
+        if (!infinite && now >= deadline) break;
         int tmo = infinite ? -1 : (int)yser__remaining_ms(deadline);
-        if (tmo == 0) break;
         int ev = yser__wait(p->fd, -1, true, tmo);
         if (ev < 0) {
             if (errno == EINTR) continue;
@@ -2520,6 +2546,7 @@ static int yser__write_timed(yser_port* p, const void* buf, int len, uint32_t ti
             p->wr_oserr = 0;
             return YSER_ERR_DISCONNECTED;
         }
+        if (!infinite) now = yser__now_us();
     }
     return got;
 }
@@ -3297,7 +3324,8 @@ YSER_API int yser_read(yser_port* p, void* buf, int cap, int64_t timeout_ns, int
     uint8_t* dst = (uint8_t*)buf;
     int got = 0;
     bool infinite = (timeout_ms == YSER__INF_MS);
-    uint64_t deadline = infinite ? 0 : yser__now_us() + (uint64_t)timeout_ms * 1000ull;
+    uint64_t now = infinite ? 0 : yser__now_us();
+    uint64_t deadline = now + (uint64_t)timeout_ms * 1000ull;
     uint32_t remaining = timeout_ms;
     for (;;) {
         int n = yser__read_some(p, dst + got, cap - got, remaining);
@@ -3305,8 +3333,13 @@ YSER_API int yser_read(yser_port* p, void* buf, int cap, int64_t timeout_ns, int
         got += n;
         if (got >= cap || n == 0) break; /* done, or the wait timed out */
         if (!infinite) {
-            remaining = yser__remaining_ms(deadline);
-            if (remaining == 0) break;
+            /* The clock before the read that decides (v0.7.2): a caller
+             * stalled past the deadline after a read returned short by
+             * the bytes that came in the stall. A clock past the deadline
+             * gets one more read that does not wait. */
+            if (now >= deadline) break;
+            now = yser__now_us();
+            remaining = yser__ms_left(deadline, now);
         }
     }
     return got;

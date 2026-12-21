@@ -95,7 +95,7 @@ static ysp_penum ps_policy;
  * header that does not exist. When the header's version moves, the suffix
  * goes, here and in pyproject.toml (0.6.0 has none);
  * tests/test_serial.py checks that the two agree. */
-#define PS_VERSION YSER_VERSION_STRING ".2"   /* .2: the CPython 3.11 floor, write() reads in place (2026-12-15); .1: enums as members only, Policy from ysp.rt (2026-12-14) */
+#define PS_VERSION YSER_VERSION_STRING   /* the header's alone from v0.7.2 (0.7.1.2: the CPython 3.11 floor, write() reads in place; .1: enums as members only, Policy from ysp.rt) */
 
 /* ps_seconds() flags. */
 #define PS_S_INF  1  /* math.inf means "forever" (YSER_TIMEOUT_INFINITE) */

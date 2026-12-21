@@ -34,7 +34,10 @@ static int g_virtual = 1;
 static long long g_vt = 1000000000000LL;
 static long long vnow(void);
 static void vsleep_until(long long t);
-#define YSCR__NOW() ((int64_t)vnow())
+/* The header's clock reads go through hnow(), so test_wait_stall can stall
+ * the caller at one of them; the scripted display's own reads do not. */
+static long long hnow(void);
+#define YSCR__NOW() ((int64_t)hnow())
 #define YSCR__SLEEP_UNTIL(t, spin) vsleep_until((long long)(t))
 /* the phases too: scripted costs are on the same clock */
 #define YSCR__COST_NOW() ((int64_t)vnow())
@@ -89,6 +92,22 @@ static int test_sys_vblank(void* t);
 #include "ysp/screen.h"
 
 static long long vnow(void) { return g_virtual ? g_vt : (long long)yrt_now_ns(); }
+
+/* test_wait_stall: the header's first clock read at or after g_stall_at
+ * runs g_stall_fn once, before the read returns, as a caller preempted at
+ * that read would find the world after the stall. */
+static long long g_stall_at;
+static void (*g_stall_fn)(void);
+static int g_stall_hits;
+static long long hnow(void) {
+    if (g_stall_fn && vnow() >= g_stall_at) {
+        void (*f)(void) = g_stall_fn;
+        g_stall_fn = NULL;
+        g_stall_hits++;
+        f();
+    }
+    return vnow();
+}
 
 static int test_getenv(const char* name, char* out, int cap) {
     int i;
@@ -4668,6 +4687,97 @@ static void test_sim_virtual(void) {
     g_virtual = 1;
 }
 
+#if YSCR_VERSION_MINOR > 24 || (YSCR_VERSION_MINOR == 24 && YSCR_VERSION_PATCH >= 1)
+/* v0.24.1: each wait reads the clock before the look that decides. The
+ * stall comes at the header's first clock read after the wait's start (a
+ * look that found the flip still pending, or the push still inside), and
+ * runs 300 ms, past the wait's end. Before, the wait looked and then read
+ * the clock, so it gave up on what came in the stall (wst-01 to wst-03). */
+static void stall_300ms(void) { vlose(YRT_MS(300)); }
+static void stall_push_left(void) {   /* the push inside SDL leaves */
+    yscr__a_dec(&yscr__in.busy);
+    vlose(YSCR__IN_QUIET_NS + 1000);
+}
+static void stall_arm(long long at, void (*f)(void)) {
+    g_stall_at = at;
+    g_stall_hits = 0;
+    g_stall_fn = f;
+}
+/* the stall's count, disarmed: a cleanup must not stall */
+static int stall_disarm(void) {
+    g_stall_fn = NULL;
+    return g_stall_hits;
+}
+
+static void test_wait_stall(void) {
+    static script c;
+    static yscr_frame f;
+    yscr_screen s;
+    yscr_record r;
+    int i, n, rc, hit, flips;
+    int32_t up;
+    g_virtual = 1;
+
+    /* yscr_wait_flip(): a flip in the stall is measured, not ESTIMATED.
+     * Depth 2: the slot frees a vblank before the flip, so the look after
+     * the acquire finds it pending (wst-01). */
+    memset(&c, 0, sizeof c);
+    c.depth = 2;
+    c.path = YSCR_PATH_OVERLAY;
+    ring_reset();
+    CHECK(open_scripted(&s, &c, 0, 3));
+    if (!yscr_is_open(&s)) return;
+    for (i = 0; i < 3; i++) {
+        CHECK_I(yscr_begin(&s, &f), YSCR_OK);
+        CHECK_I(yscr_flip_at(&s, f.onset, NULL), YSCR_OK);
+    }
+    stall_arm(g_vt + 1, stall_300ms);
+    rc = yscr_wait_flip(&s, &r);
+    hit = stall_disarm();
+    CHECK_I(hit, 1);
+    CHECK_I(rc, YSCR_OK);
+    CHECK_I(r.index, 2);
+    CHECK(!(r.flags & YSCR_FLIP_ESTIMATED));
+    CHECK_I(r.tier, YSCR_TIER_1);
+
+    /* yscr_close(): the last flip, completed in the stall, reaches the
+     * ring measured (wst-02) */
+    CHECK_I(yscr_begin(&s, &f), YSCR_OK);
+    CHECK_I(yscr_flip_at(&s, f.onset, NULL), YSCR_OK);
+    ring_drain();
+    stall_arm(g_vt + 1, stall_300ms);
+    yscr_close(&s);
+    hit = stall_disarm();
+    CHECK_I(hit, 1);
+    n = ring_drain();
+    for (i = 0, flips = 0; i < n; i++) {
+        const yrt_event* e = &g_ev[i];
+        if (e->source != YRT_SRC_SCREEN || e->kind != YSCR_EV_FLIP) continue;
+        flips++;
+        CHECK_I(e->u.u32[9], 3);
+        CHECK(!(YSCR_EV_FLAGS_OF(e->u.u16[5]) & YSCR_FLIP_ESTIMATED));
+    }
+    CHECK_I(flips, 1);
+
+    /* the input bridge's last close: a push that left in the stall lets
+     * SDL go down, not kept up to the process's end (wst-03) */
+    up = yscr__in.up;
+    bridge_reset();
+    yscr__in.up = 0;
+    yscr__in_up();
+    yscr__a_inc(&yscr__in.busy);
+    stall_arm(g_vt + 1, stall_push_left);
+    rc = yscr__in_close();
+    hit = stall_disarm();
+    CHECK_I(hit, 1);
+    CHECK_I(rc, 1);
+    CHECK_I(yscr__in.keep, 0);
+    CHECK_I(yscr__in.busy, 0);
+    bridge_reset();
+    yscr__in.up = up;
+}
+#endif
+
 /* --------------------------------------------------------- the sync guard */
 
 static int g_unsynced_want;   /* the fires the forced-off cases expect */
@@ -6204,6 +6314,9 @@ int main(void) {
     test_gap_anchor(1);
     test_gap_anchor(2);
     test_gap_anchor(3);
+#if YSCR_VERSION_MINOR > 24 || (YSCR_VERSION_MINOR == 24 && YSCR_VERSION_PATCH >= 1)
+    test_wait_stall();
+#endif
     /* no case but the forced-off ones fired the guard */
     CHECK_I(g_unsynced_fires, g_unsynced_want);
     if (g_failures) {

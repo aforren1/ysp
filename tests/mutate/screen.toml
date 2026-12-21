@@ -9,7 +9,7 @@
 # v0.3.5's 5 (raw mice; the 2 on its queue went with the queue),
 # v0.4.0's 6 (the input bridge), v0.4.1's 15 (the key filter, kd-) and
 # v0.4.2's 3 (kd-16 to kd-18, the key-up fix) and 13 (the sync guard,
-# sg-), v0.4.3's 9 (eg-, held frames), v0.4.4's 20 (dp-, the depth policy, the guessed grid, early flips), v0.5.0's 20 (st-, settling at open), v0.5.1's 7 (fg-, the foreground and the slot held after settling), v0.5.2's 7 (ch-, the context hook; ch-06 runs the gfx test), v0.6.0's 2 (cv-, the messages), v0.10.0's 19 (wt-, the window thread; wt-20 on run tests/adapt/screen_window_test.c on real windows), v0.10.1's 4 (gp-, the grid after a gap), v0.10.2's 1 (fg-08, the next screen's raise, on real windows), v0.10.3's 1 (bf-01, GL between frames on COMPOSITION), v0.10.4's 5 (lk-01, lk-02, the handles; bf-02, bf-03, no free buffer; ds-01, display ids), v0.11.0's 10 (mt-, the METAL backend; mt-08 to mt-10 on run tests/adapt/screen_metal_test.c on a Mac), v0.22.0's 20 (bg-, the input bridge's gate), v0.24.0's 29 (dk-01 to dk-37 less dk-06, dk-07, dk-11, dk-13, dk-14, dk-18 to dk-20, which tested the name and bounds fallbacks the exact rule removed; display ids; ds-01 moved to the displays test). The 29 earlier mutants (docs/screen.md,
+# sg-), v0.4.3's 9 (eg-, held frames), v0.4.4's 20 (dp-, the depth policy, the guessed grid, early flips), v0.5.0's 20 (st-, settling at open), v0.5.1's 7 (fg-, the foreground and the slot held after settling), v0.5.2's 7 (ch-, the context hook; ch-06 runs the gfx test), v0.6.0's 2 (cv-, the messages), v0.10.0's 19 (wt-, the window thread; wt-20 on run tests/adapt/screen_window_test.c on real windows), v0.10.1's 4 (gp-, the grid after a gap), v0.10.2's 1 (fg-08, the next screen's raise, on real windows), v0.10.3's 1 (bf-01, GL between frames on COMPOSITION), v0.10.4's 5 (lk-01, lk-02, the handles; bf-02, bf-03, no free buffer; ds-01, display ids), v0.11.0's 10 (mt-, the METAL backend; mt-08 to mt-10 on run tests/adapt/screen_metal_test.c on a Mac), v0.22.0's 20 (bg-, the input bridge's gate), v0.24.0's 29 (dk-01 to dk-37 less dk-06, dk-07, dk-11, dk-13, dk-14, dk-18 to dk-20, which tested the name and bounds fallbacks the exact rule removed; display ids; ds-01 moved to the displays test), v0.24.1's 6 (wst-01 to wst-03, glx-58 to glx-60: the clock before the look). The 29 earlier mutants (docs/screen.md,
 # "Mutations") were run from scripts that were not kept.
 header = "ysp/screen.h"
 
@@ -369,8 +369,8 @@ id = "bg-01"
 name = "the last close does not wait for a push in progress"
 test = "screen"
 why = "SDL's quit destroys the locks a push inside SDL_PushEvent() holds; the close waits for it, and keeps SDL up when the wait runs out (v0.22.0)."
-find = '    while (yscr__a_load(&yscr__in.busy) > 0) {'
-replace = '    while (0) {'
+find = '        if (yscr__a_load(&yscr__in.busy) <= 0) return 1;'
+replace = '        if (1) return 1;'
 
 [[mutant]]
 id = "bg-02"
@@ -3061,3 +3061,71 @@ test = "screen_glx"
 why = "With SDL_VIDEO_DISPLAY_PRIORITY the walk is not SDL's order, so the X screen is unknown and must be empty, as in the list."
 find = "    if (pri && pri[0]) return SDL_GetDisplayForWindow(w);"
 replace = "    if (pri && pri[0]) { yscr__x_display_of(dstr, 0, xd, xd_cap); return SDL_GetDisplayForWindow(w); }"
+
+# v0.24.1: each wait reads the clock before the look that decides
+# (screen_test.c test_wait_stall, screen_glx_test.c part 15: the caller
+# stalled at a clock read inside the wait).
+
+[[mutant]]
+id = "wst-01"
+name = "wait_flip estimates after the look, from a later clock"
+test = "screen"
+why = "A caller stalled past the end after a look estimates a flip that completed in the stall."
+find = """        now = yscr__now();
+        if (now >= end) late = 1;
+        else YSCR__SLEEP_UNTIL((int64_t)(now + 100000), 0);"""
+replace = """        now = yscr__now();
+        if (now >= end) { int i; for (i = 0; i < YSCR__MAX_PEND; i++) if (s->pend[i].used) yscr__estimate(s, &s->pend[i]); break; }
+        else YSCR__SLEEP_UNTIL((int64_t)(now + 100000), 0);"""
+
+[[mutant]]
+id = "wst-02"
+name = "close gives up after the look, from a later clock"
+test = "screen"
+why = "A close stalled past the end after a look puts an estimated record in the ring for a flip that completed in the stall."
+find = """            if (now >= end) late = 1;
+            else YSCR__SLEEP_UNTIL((int64_t)(now + 500000), 0);"""
+replace = """            if (now >= end) break;
+            else YSCR__SLEEP_UNTIL((int64_t)(now + 500000), 0);"""
+
+[[mutant]]
+id = "wst-03"
+name = "the input bridge's close reads the clock after the look"
+test = "screen"
+why = "A close stalled past the end after a look keeps SDL up to the process's end for a push that left in the stall."
+find = """        int64_t now = yscr__now();
+        if (yscr__a_load(&yscr__in.busy) <= 0) return 1;
+        if (now >= end) return 0;"""
+replace = """        int64_t now;
+        if (yscr__a_load(&yscr__in.busy) <= 0) return 1;
+        now = yscr__now();
+        if (now >= end) return 0;"""
+
+[[mutant]]
+id = "glx-58"
+name = "the open's probe gives up without reading the socket"
+test = "screen_glx"
+why = "An open stalled past the probe's end refuses a driver whose Present event came in the stall: no Present event for a swap."
+find = """            if (now >= end) {
+                yscr__glx_read(g);
+                break;
+            }"""
+replace = """            if (now >= end) break;"""
+
+[[mutant]]
+id = "glx-59"
+name = "the probe's UST checked against the clock after a stall"
+test = "screen_glx"
+why = "Now less the UST grows by a stall in the probe, so a stalled open says the UST is not CLOCK_MONOTONIC."
+find = "            if (u < t0 - 4 * g->period_ns - 100000000 || u > now + 2 * g->period_ns) {"
+replace = "            if (now - u < -2 * g->period_ns || now - u > 4 * g->period_ns + 100000000) {"
+
+[[mutant]]
+id = "glx-60"
+name = "the acquire gives up without reading the socket"
+test = "screen_glx"
+why = "A frame stalled past give_up after the look records a flip whose Present event came in the stall as OCCLUDED."
+find = """                yscr__glx_read(g);
+                if (g->done_sbc >= g->sent_sbc || g->lost) break;
+                memset(&v, 0, sizeof v);"""
+replace = """                memset(&v, 0, sizeof v);"""

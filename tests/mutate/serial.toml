@@ -44,3 +44,30 @@ platform = "linux"
 why = "The close skips TIOCNXCL, so the port stays exclusive after it closes."
 find = '''    p->exclusive = d->exclusive;'''
 replace = '''    p->exclusive = false;'''
+
+# v0.7.2: the timed loops read the clock before the read or write that
+# decides (test_wait_stall stalls the caller at a clock read).
+
+[[mutant]]
+id = "ser-04"
+name = "READ_ALL reads the clock after the read"
+test = "serial"
+platform = "linux"
+why = "A caller stalled after a short read returns short, though the rest came in the stall."
+find = '''            if (now >= deadline) break;
+            now = yser__now_us();
+            remaining = yser__ms_left(deadline, now);'''
+replace = '''            now = yser__now_us();
+            remaining = yser__ms_left(deadline, now);
+            if (remaining == 0) break;'''
+
+[[mutant]]
+id = "ser-05"
+name = "a timed write reads the clock after the refused write"
+test = "serial"
+platform = "linux"
+why = "A caller stalled after the full buffer refused a write returns short, though the stall made room."
+find = '''        if (!infinite && now >= deadline) break;
+        int tmo = infinite ? -1 : (int)yser__remaining_ms(deadline);'''
+replace = '''        int tmo = infinite ? -1 : (int)yser__remaining_ms(deadline);
+        if (tmo == 0) break;'''

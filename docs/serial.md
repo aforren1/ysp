@@ -257,6 +257,39 @@ loop is platform-independent and sits over the per-platform `yser__read_some`
 primitive. The first read always happens, so `YSER_READ_ALL` with timeout 0
 still collects what is buffered.
 
+### The clock before the read (v0.7.2)
+
+ysp/eye.h 0.10.0 found waits that looked at a result, then read the clock.
+If the OS stops the caller between the two, the clock read comes after the
+deadline, and the wait gives up on a result that came during the stall. In
+ysp/serial.h 0.7.1, two loops had this order:
+
+| Where | What a stall after the read or write did |
+|---|---|
+| `yser_read()` with `YSER_READ_ALL` | A short read, then the clock: the call returned short, though the rest of the frame came in the stall |
+| The POSIX timed write (`yser_write()`, the async worker's writes) | A write that the full buffer refused, then the clock: the call returned short, though the stall made room |
+
+| Question | Decision | Why |
+|---|---|---|
+| The rule | Read the clock, then read or write. The deadline test uses the clock read before the call | A stall after the call then moves only the next clock read, and the next call sees what came in the stall |
+| A clock past the deadline | One more read, or one more wait for room, with a timeout of 0 | A read or a poll with timeout 0 returns at once. On Windows, a read with timeout 0 is the `YSER_READ_ANY` read with timeout 0: what is buffered |
+| The write's clock | The clock at the start, then after each wait for room. A clock from before some successful writes is older, never newer | An older clock can only give one more wait, which returns at once when there is no room |
+| The cost | `YSER_READ_ALL`: one clock read per read, as before. The write: one clock read per wait for room, as before | A write that the buffer takes at once reads no clock after the start |
+| Version | Patch (0.7.2) | No API or layout change |
+
+`test_wait_stall` in `tests/adapt/serial_test.c` stalls the caller at a
+clock read through a test-only seam (`YSER__NOW_NS`). The `YSER_READ_ALL`
+case: the master writes 3 bytes; the stall comes at the first clock read
+after the port's input is empty (the first read took the 3 bytes); in the
+stall the master writes 3 more, and the clock passes the 50 ms deadline.
+The read must return 6. The write case: a write 4 kB longer than a full
+buffer; the stall comes at the first clock read after a write fails with
+`EAGAIN`; in the stall the master reads for 80 ms. The write must return
+all of it. A full buffer took 13824 to 15872 bytes in 860 runs on the
+Linux desktop, so the 4 kB fit in the room the stall makes. 500 of 500
+runs passed. Mutants ser-04 and ser-05 restore the old order; both are
+killed.
+
 ### Windows read implementation
 
 pyserial's `COMMTIMEOUTS` model, not `WaitCommEvent`. `EV_RXCHAR` is latched
