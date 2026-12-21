@@ -146,15 +146,31 @@ static void join_text(const char* what, char* out, size_t cap) {
  * [37] at the latest; a text's records share its number, with indexes
  * 0, 1, 2 ... in ring order, each full (36 minus the what's length
  * characters) but the last; every text ends; texts numbered 0 to texts - 1
- * from the open (mod 256), each once. The returned count is the texts. */
+ * from the open (mod 256), each once. The returned count is the texts.
+ * A text is open under its number and its what: when one writer is held
+ * off between a text's records while another starts 256 texts, the
+ * number comes again with the first text still open (test_text_numbers'
+ * threads: 258 to 488 texts between a text's two records, 36 of 5,000
+ * quiet loops). The documented wrap allows it; the threads' whats differ.
+ * A reader that joins by number alone (player/devices.c) takes a number
+ * that comes again with another what as a text 256 on and flags the open
+ * one's end as lost: the test accepts the case only because its two
+ * writers interleave on purpose. */
+#define TEXT_SLOTS 4
 static int check_texts(void) {
-    int open_at[256], count[256], i, texts = 0, bad = 0;
-    for (i = 0; i < 256; i++) open_at[i] = -1, count[i] = 0;
+    int open_at[256][TEXT_SLOTS], count[256], i, j, texts = 0, bad = 0;
+    char open_what[256][TEXT_SLOTS][16];
+    for (i = 0; i < 256; i++) {
+        count[i] = 0;
+        for (j = 0; j < TEXT_SLOTS; j++) open_at[i][j] = -1;
+    }
     for (i = 0; i < g_nrec; i++) {
         const yrt_event* r = &g_rec[i];
         const char* t = r->u.text;
         size_t n = 0, w = 0, room;
         unsigned no, idx;
+        char what[16];
+        int slot = -1;
         if (r->source != YRT_SRC_EYE || r->kind != YEYE_REC_TEXT) continue;
         while (n < YEYE_TEXT_NO && t[n]) n++;
         if (n >= YEYE_TEXT_NO) { bad++; continue; }   /* no NUL by [37] */
@@ -163,17 +179,26 @@ static int check_texts(void) {
         room = 36 - w;
         no = r->u.bytes[YEYE_TEXT_NO];
         idx = r->u.bytes[YEYE_TEXT_PIECE];
+        snprintf(what, sizeof what, "%.*s", (int)w, t);
+        for (j = 0; j < TEXT_SLOTS; j++)
+            if (open_at[no][j] != -1 && strcmp(open_what[no][j], what) == 0) slot = j;
         if (idx == 0) {
-            if (open_at[no] != -1) bad++;   /* the text before of this number never ended */
+            if (slot >= 0) bad++;   /* the text before of this number and what never ended */
+            for (j = 0; slot < 0 && j < TEXT_SLOTS; j++)
+                if (open_at[no][j] == -1) slot = j;
+            if (slot < 0) { bad++; continue; }
+            snprintf(open_what[no][slot], sizeof open_what[no][slot], "%s", what);
             count[no]++;
             texts++;
-        } else if (open_at[no] != (int)idx) {
+        } else if (slot < 0 || open_at[no][slot] != (int)idx) {
             bad++;
+            if (slot < 0) continue;
         }
-        open_at[no] = n - w - 1 == room ? (int)idx + 1 : -1;
+        open_at[no][slot] = n - w - 1 == room ? (int)idx + 1 : -1;
     }
     for (i = 0; i < 256; i++) {
-        if (open_at[i] != -1) bad++;
+        for (j = 0; j < TEXT_SLOTS; j++)
+            if (open_at[i][j] != -1) bad++;
         if (count[i] != texts / 256 + (i < texts % 256)) bad++;
     }
     CHECKF(bad == 0, "%d TEXT records or numbers break the rule of %d texts", bad, texts);
@@ -364,8 +389,8 @@ static int64_t truth_of(int64_t dev_ns) {
 }
 
 /* A message the fake got equals want, after the "<ms> " prefix of a mark
- * sent late (the reader polls every 0.5 ms, so a mark due now may go out
- * with "1 "); the prefix's ms in *late_ms. */
+ * sent late (a mark due now may go out with "1 "); the prefix's ms in
+ * *late_ms. */
 static int msg_is(const char* got, const char* want, int* late_ms) {
     int ms = 0;
     const char* p = got;
@@ -383,6 +408,58 @@ static int nmsgs(void) { return FAKE_LD(&F->n_msgs); }
 static int cmp_i64(const void* a, const void* b) {
     int64_t x = *(const int64_t*)a, y = *(const int64_t*)b;
     return x < y ? -1 : x > y;
+}
+
+/* The delay prefix of a mark sent late_ns after its time, as the header
+ * rounds it */
+static int64_t prefix_ms(int64_t late_ns) { return late_ns > 0 ? (late_ns + 500000) / 1000000 : 0; }
+
+/* A mark due when queued, message i: it went out at the reader's first
+ * drain after its queuing ended at q1, with the delay it went out at, at
+ * most MARK_IN_STEP_NS after the step's read (at most 2.6 ms in 90,000
+ * marks beside 8 busy loops on 4 CPUs: the window is microseconds).
+ * Its time is in [t_lo, t_hi], its queuing began at q0, and e0 is the
+ * fake's empty-read count before it. Not a bound on the delay: beside 8
+ * busy loops on 4 CPUs (the Linux desktop's PDS kernel) the reader,
+ * SCHED_OTHER here, lost the CPU after each 2 ms of its time slice and
+ * waited 6 to 13 ms in the run queue, and a 5 ms bound failed 1 of 23
+ * runs. The fake's empty reads (one per step) tell such a wait from a
+ * reader that skipped a drain (docs/eye.md, "Marks and commands"). */
+#define MARK_IN_STEP_NS YRT_MS(5)
+static void check_due_mark(int i, const char* want, int64_t t_lo, int64_t t_hi, int64_t q0, int64_t q1, int e0) {
+    int late = -1, k, e1 = FAKE_LD(&F->n_empty), after = 0;
+    int64_t h = F->msgs[i].host_ns, last = q0, lo, hi;
+    CHECKF(msg_is(F->msgs[i].text, want, &late), "%s", F->msgs[i].text);
+    CHECKF(e1 - e0 > 0 && e1 - e0 <= FAKE_EL_EMPTIES, "%d", e1 - e0);
+    for (k = e0; k < e1 && e1 - e0 <= FAKE_EL_EMPTIES; k++) {
+        int64_t t = F->empty_ns[k % FAKE_EL_EMPTIES];
+        if (t >= q1 && t < h) after++;
+        if (t < h && t > last) last = t;
+    }
+    /* the send's step read after the queuing began and before the fake took it */
+    lo = prefix_ms(last - t_hi);
+    hi = prefix_ms(h - t_lo);
+    if (getenv("EYE_DEBUG"))
+        printf("  %s: prefix %d ms (%lld to %lld), sent %.3f ms after its time, %d steps after its queuing, %.3f ms in its step\n",
+               want, late, (long long)lo, (long long)hi, (double)(h - t_hi) / 1e6, after, (double)(h - last) / 1e6);
+    CHECKF(after <= 1, "%s: %d steps after it was queued", want, after);
+    /* the steps cannot see a wait inside the send's own step (a nap before
+     * the send): the time from the step's read to the fake's receipt */
+    CHECKF(h - last <= MARK_IN_STEP_NS, "%s: %.3f ms in its step", want, (double)(h - last) / 1e6);
+    CHECKF(late >= lo && late <= hi, "%s: prefix %d ms, not %lld to %lld", want, late, (long long)lo, (long long)hi);
+}
+
+/* The reader's poll: the median gap between its steps from e0 on, which a
+ * few steps the OS held off do not move */
+static int64_t median_step_gap(int e0) {
+    static int64_t gap[FAKE_EL_EMPTIES];
+    int e1 = FAKE_LD(&F->n_empty), k, m = 0;
+    if (e1 - e0 > FAKE_EL_EMPTIES) e0 = e1 - FAKE_EL_EMPTIES;
+    for (k = e0 + 1; k < e1; k++)
+        gap[m++] = F->empty_ns[k % FAKE_EL_EMPTIES] - F->empty_ns[(k - 1) % FAKE_EL_EMPTIES];
+    if (m == 0) return INT64_MAX;
+    qsort(gap, (size_t)m, sizeof gap[0], cmp_i64);
+    return gap[m / 2];
 }
 
 /* ===================================================================== */
@@ -567,7 +644,8 @@ static void test_run(int rate, double ppm, int seconds, int newest_readers) {
     yeye_info info;
     char reply[256];
     int rc, mark_id;
-    int64_t t_mark_future = 0;
+    int64_t t_mark_future = 0, t_now0, t_now1, t_past, t_past1;
+    int e0, e0r;
     int nfix_p = 0, nfix_r = 0, nsac_p = 0, nsac_r = 0, bad_ev = 0, n_past_unc = 0, past_unc_moments = 0;
     int64_t past_unc_dev = 0, worst_past_unc = 0, young_dev = 0;
     int n_young = 0, young_moments = 0;   /* events past 2 ms within their unc_us */
@@ -619,9 +697,14 @@ static void test_run(int rate, double ppm, int seconds, int newest_readers) {
 
     /* marks: now, 10 ms ago, 300 ms ahead */
     n = nmsgs();
+    e0 = FAKE_LD(&F->n_empty);
+    t_now0 = yrt_now_ns();
     mark_id = yeye_mark(e, "now mark", 0);
+    t_now1 = yrt_now_ns();
     CHECK(mark_id > 0);
-    CHECK(yeye_mark(e, "past mark", yrt_now_ns() - YRT_MS(10)) > mark_id);
+    t_past = yrt_now_ns() - YRT_MS(10);
+    CHECK(yeye_mark(e, "past mark", t_past) > mark_id);
+    t_past1 = yrt_now_ns();
     t_mark_future = yrt_now_ns() + YRT_MS(300);
     CHECK(yeye_mark(e, "future mark", t_mark_future) > 0);
     CHECK(yeye_mark(e, "", 0) > 0);
@@ -634,11 +717,13 @@ static void test_run(int rate, double ppm, int seconds, int newest_readers) {
     }
     sleep_ms(50);
     CHECK(nmsgs() >= n + 2);
+    check_due_mark(n, "now mark", t_now0, t_now1, t_now0, t_now1, e0);
+    check_due_mark(n + 1, "past mark", t_past, t_past, t_past + YRT_MS(10), t_past1, e0);
     {
-        int late = -1;
         /* the reader's poll: 0.5 ms here, coarser where the OS's timer is */
-        CHECK(msg_is(F->msgs[n].text, "now mark", &late) && late <= 5);
-        CHECKF(msg_is(F->msgs[n + 1].text, "past mark", &late) && late >= 10 && late <= 15, "%s", F->msgs[n + 1].text);
+        int64_t g = median_step_gap(e0);
+        if (getenv("EYE_DEBUG")) printf("  the reader's median step gap %.3f ms\n", (double)g / 1e6);
+        CHECKF(g <= YRT_MS(5), "the median step gap %.3f ms", (double)g / 1e6);
     }
 
     /* commands */
@@ -685,6 +770,31 @@ static void test_run(int rate, double ppm, int seconds, int newest_readers) {
         CHECK(found);
     }
 
+    {
+        /* due marks queued one at a time, each just after the last one went
+         * out, so each falls in the step after a drain: a reader that drains
+         * every other step sends it a step late each time, not by chance.
+         * After the future mark, which holds the queue behind it */
+        int r, m, j, q;
+        for (r = 0; r < 5; r++) {
+            int64_t a0, a1, wait_end = yrt_now_ns() + YRT_S(1), sent;
+            m = nmsgs();
+            e0r = FAKE_LD(&F->n_empty);
+            a0 = yrt_now_ns();
+            CHECK(yeye_mark(e, "step mark", 0) > 0);
+            a1 = yrt_now_ns();
+            for (j = -1; j < 0 && yrt_now_ns() < wait_end;)
+                for (q = m; j < 0 && q < nmsgs(); q++)
+                    if (msg_is(F->msgs[q].text, "step mark", NULL)) j = q;
+            CHECKF(j >= 0, "step mark %d not sent", r);
+            if (j < 0) break;
+            check_due_mark(j, "step mark", a0, a1, a0, a1, e0r);
+            /* past the drain that sent it, before the next step */
+            sent = F->msgs[j].host_ns;
+            while (yrt_now_ns() < sent + YRT_US(100)) {}
+        }
+    }
+
     yeye_stats_get(e, &st);
     yeye_info_get(e, &info);
     CHECK(info.rate_hz == rate);
@@ -700,7 +810,7 @@ static void test_run(int rate, double ppm, int seconds, int newest_readers) {
     CHECKF(e->bracket.quantum == YRT_MS(1), "%lld", (long long)e->bracket.quantum);
     CHECK(st.probes > (uint64_t)seconds * 5);
     CHECK(st.link_gaps == 0);
-    CHECK(st.marks == 4);
+    CHECK(st.marks == 4 + 5);   /* now, past, future, empty; 5 step marks */
 
     /* the stream: consecutive, a step apart, whole, mapped near the truth */
     CHECK(n > rate);
@@ -922,7 +1032,7 @@ static void test_run(int rate, double ppm, int seconds, int newest_readers) {
         CHECK(r && r->u.i32[0] == YEYE_ERR_TRACKER);
     }
     CHECK(count_rec(YEYE_REC_RECORD) == 4);   /* starting, on, stopping, off */
-    CHECK(count_rec(YEYE_REC_MARK) == 4);
+    CHECK(count_rec(YEYE_REC_MARK) == 4 + 5);
     CHECK(count_rec(YEYE_REC_CLOCKS) >= seconds - 1);
     CHECK(find_text("model EYELINK CL 6.12"));
     CHECK(find_text("mark future mark"));
