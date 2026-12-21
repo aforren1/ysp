@@ -1615,10 +1615,9 @@ static PyObject* Tracker_get_error(PyObject* self, void* c) {
     (void)c;
     if (!t->b) return PyUnicode_FromString("");
     tr_settle(t);
-    /* a FAILED tracker's reason: a state read puts it in yeye_error()
-     * (ysp/eye.h 0.12.0; before, the reader wrote it under the lock that
-     * the state read takes) */
-    (void)yeye_state(t->b->e);
+    /* yeye_error() takes the instance's lock and gives a FAILED
+     * tracker's reason (ysp/eye.h 0.12.0; before, a state read here
+     * ordered the copy after the reader's write) */
     snprintf(msg, sizeof msg, "%s", yeye_error(t->b->e));
     return PyUnicode_DecodeUTF8(msg, (Py_ssize_t)strlen(msg), "replace");
 }

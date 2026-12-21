@@ -1948,8 +1948,8 @@ static void test_fail_message(void) {
     CHECKF(strcmp(yeye_error(e), "ysp_eye: eye: not running within the wait (state opening): the tracker's link "
                                  "version does not match libeyelink_core's") == 0, "%s", yeye_error(e));
     FAKE_ST(&g_fm, 5);
-    /* the state alone, no wait, hands the reason over (the bindings' error
-     * and the webcam example read it so) */
+    /* no wait: yeye_error() gives the reason once the state is FAILED (the
+     * bindings' error and the webcam example read it so) */
     give_up = yrt_now_ns() + YRT_S(5);
     while ((s = yeye_state(e)) != YEYE_FAILED && yrt_now_ns() < give_up) sleep_ms(1);
     CHECK(s == YEYE_FAILED);
@@ -1959,16 +1959,18 @@ static void test_fail_message(void) {
     CHECKF(rc == YEYE_ERR_STATE, "%d", rc);
     CHECK(yrt_now_ns() - t0 < YRT_MS(500));
     CHECKF(strcmp(yeye_error(e), why) == 0, "%s", yeye_error(e));
-    /* a request's own message; the state does not take it back (once),
-     * and the next wait gives the reason again */
+    /* a request the reader refuses, and a call refused at once: the
+     * reason, not their own messages (v0.11.0: "not in a state for this
+     * call", which the next wait kept) */
     CHECK(yeye_command(e, "x = 1", reply, sizeof reply, YRT_S(1)) == YEYE_ERR_STATE);
-    CHECKF(strstr(yeye_error(e), "not in a state") != NULL, "%s", yeye_error(e));
-    CHECK(yeye_state(e) == YEYE_FAILED);
-    CHECKF(strstr(yeye_error(e), "not in a state") != NULL, "%s", yeye_error(e));
-    CHECK(yeye_wait_running(e, 0) == YEYE_ERR_STATE);
     CHECKF(strcmp(yeye_error(e), why) == 0, "%s", yeye_error(e));
+    CHECK(yeye_command(e, "", reply, sizeof reply, YRT_S(1)) == YEYE_ERR_ARG);
+    CHECKF(strcmp(yeye_error(e), why) == 0, "%s", yeye_error(e));
+    /* the last wait's copy is what stays after the close */
+    CHECK(yeye_wait_running(e, 0) == YEYE_ERR_STATE);
     FAKE_ST(&g_fm, 0);
     yeye_close(e);
+    CHECKF(strcmp(yeye_error(e), why) == 0, "%s", yeye_error(e));
     /* the data file's reason: v0.11.0 logged the text it kept, a wait's
      * TIMEOUT message too */
     {

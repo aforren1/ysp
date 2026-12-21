@@ -72,7 +72,10 @@
 #include <limits.h>
 
 /* The binding's own version; the second output of 'version' is the header's. */
-/* 3.1.0: stats.probe_backoffs (ysp/eye.h v0.10.0, 2026-12-20).
+/* 3.1.1: 'error' no longer reads the state first: ysp/eye.h 0.12.0's
+ * yeye_error() takes the lock and gives a FAILED tracker's reason
+ * (2026-12-21).
+ * 3.1.0: stats.probe_backoffs (ysp/eye.h v0.10.0, 2026-12-20).
  * 3.0.0: the one-backend names of ysp/eye.h v0.8.0: 'eyelink_read',
  * 'eyelink_saved', 'pupil_core_notify', the open's eyelink_restore,
  * stats.eyelink_mode; the 2.4.0 names are gone (2026-12-16).
@@ -87,7 +90,7 @@
  * 2.0.0: an enum is its name only, in and out (docs/bindings.md, "One way");
  * 'constants' only for the numeric arrays; no 'strerror', no *_name fields.
  * 1.1.0: info.serial, open fields serial and mouse, 'mouse_feed' (ysp/eye.h v0.2.0) */
-#define EM_BINDING_VERSION "3.1.0"
+#define EM_BINDING_VERSION "3.1.1"
 
 typedef struct em_eye {
     yeb_eye  b;
@@ -1173,7 +1176,6 @@ void mexFunction(int nlhs, mxArray* plhs[], int nrhs, const mxArray* prhs[]) {
     }
     if (strcmp(cmd, "error") == 0) {
         em_eye* t = em_get(prhs[1]);
-        (void)yeye_state(t->b.e);   /* puts a FAILED tracker's reason there (ysp/eye.h 0.12.0) */
         plhs[0] = mxCreateString(yeye_error(t->b.e));
         return;
     }

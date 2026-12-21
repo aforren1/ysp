@@ -3701,7 +3701,9 @@ replace = '    { static unsigned yeye__skip; if (e->state == YEYE_RUNNING && (++
 # v0.12.0, a FAILED tracker's reason (eye_test.c, test_fail_message): each
 # mutant puts back one way v0.11.0 lost the connect's reason or let another
 # thread write the caller's text. Not here: the wait's look and its
-# message in two holds of the lock, which no test can stop between.
+# message in two holds of the lock, and yeye_error()'s look outside the
+# lock, which no test can stop between (ThreadSanitizer would see the
+# second); the reason of a webcam worker's error (needs the runtime).
 [[mutant]]
 id = "eye-137"
 name = "the connect helper writes the caller's text"
@@ -3714,9 +3716,9 @@ replace = '''        snprintf(e->err, sizeof e->err, "ysp_eye: the tracker's lin
 id = "eye-138"
 name = "a wait that finds FAILED keeps the caller's text"
 test = "eye"
-why = "v0.12.0: a TIMEOUT message or a request's message written before the wait stayed in place of the reason (v0.11.0: 'not running within the wait (state opening)' for a wrong link version)."
-find = '''            yeye__tell(e, 0);'''
-replace = '''            if (!e->err[0]) yeye__tell(e, 0);'''
+why = "v0.12.0: after yeye_close() the last wait's message is what yeye_error() gives; one that kept a request's message lost the reason (v0.11.0 kept it while open too: 'not running within the wait (state opening)' for a wrong link version)."
+find = '''            snprintf(e->err, sizeof e->err, "%s", e->why[0] ? e->why : "ysp_eye: the tracker is failed");'''
+replace = '''            if (!e->err[0]) snprintf(e->err, sizeof e->err, "%s", e->why[0] ? e->why : "ysp_eye: the tracker is failed");'''
 
 [[mutant]]
 id = "eye-139"
@@ -3728,19 +3730,11 @@ replace = '''        yeye__why(e, e->err[0] ? e->err : "ysp_eye: the tracker was
 
 [[mutant]]
 id = "eye-140"
-name = "yeye_state() does not hand the reason over"
+name = "yeye_error() gives the caller's text while FAILED"
 test = "eye"
-why = "v0.12.0: the bindings' error and examples/web/webcam_gaze.c read yeye_error() after yeye_state() gives FAILED; with no wait the text was the last call's, not why the tracker failed."
-find = '''    if (s == YEYE_FAILED) yeye__tell(e, 1);'''
-replace = ''''''
-
-[[mutant]]
-id = "eye-141"
-name = "yeye_state() hands the reason over at every call"
-test = "eye"
-why = "v0.12.0: a state read after a request's own message would replace that message, so the request's reason is gone before the caller reads it."
-find = '''    if (s == YEYE_FAILED) yeye__tell(e, 1);'''
-replace = '''    if (s == YEYE_FAILED) yeye__tell(e, 0);'''
+why = "v0.12.0: after FAILED a request the reader refused, a refused argument or a wait's TIMEOUT message stood in place of the reason; the bindings' error and the webcam example read yeye_error() after a FAILED state with no wait."
+find = '''    r = e->snap.state == YEYE_FAILED && e->why[0] ? e->why : e->err;'''
+replace = '''    r = e->err;'''
 
 [[mutant]]
 id = "eye-142"

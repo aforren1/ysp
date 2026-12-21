@@ -1608,7 +1608,7 @@ binding change 1: `Kind`, `EventType`, `EventFlag` and `Tier` are
 members only, the flat constants and the `*_name` functions and fields
 removed, the stub `ysp-stubs/eye.pyi`; 0.2.0 was the header's,
 2026-12-13: `info()["serial"]`, the mouse emulation's backend, `mouse=`
-and `mouse_feed()`). `ysp_eye('version')` returns 3.1.0 (2026-12-20: `stats.probe_backoffs`, ysp/eye.h v0.10.0; 3.0.0, 2026-12-16: `'eyelink_read'`,
+and `mouse_feed()`). `ysp_eye('version')` returns 3.1.1 (2026-12-21: `'error'` no longer reads the state first, ysp/eye.h v0.12.0; 3.1.0, 2026-12-20: `stats.probe_backoffs`, ysp/eye.h v0.10.0; 3.0.0, 2026-12-16: `'eyelink_read'`,
 `'eyelink_saved'`, `'pupil_core_notify'`, the open field
 `eyelink_restore`, `stats.eyelink_mode`; the major number moved because
 2.4.0's commands and field are renamed; 2.4.0, the same day: the
