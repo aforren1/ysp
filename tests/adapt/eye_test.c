@@ -1877,6 +1877,190 @@ static void test_wait_stall(void) {
     g_stall_ms = 30;
 }
 
+/* v0.12.0: a wait that ends after a connect failed gives the connect's
+ * reason, and no thread but the caller's writes yeye_error(). Until
+ * v0.11.0 the connect helper wrote the reason into the caller's buffer,
+ * and the reader published FAILED at the end of a later step. A
+ * yeye_wait_running() that looked between the two (OPENING) and was late
+ * wrote its TIMEOUT message over the reason; the next wait found FAILED
+ * with a message there and kept it: "not running within the wait (state
+ * opening)" for a wrong link version (ysp/device.h 0.9.2 and ysp/net.h
+ * 0.4.2 had the same race, found in CI).
+ *
+ * A wrong link version; the fake's open blocks 100 ms. A wait(0) in that
+ * open writes its TIMEOUT message while the helper runs: ThreadSanitizer
+ * reported the reader's look at the text against it. Two gates on the
+ * reader's clock reads. The first: its first read after the helper's done
+ * flag, so the helper has its reason and the reader has not published
+ * FAILED (v0.11.0 failed here). The second: its first read after it took
+ * the reason, still before FAILED is published, so a TIMEOUT message
+ * names the reason. A wait(0) at each gate sees OPENING. */
+static volatile int g_fm;   /* 1 armed, 2 at the first gate, 3 the second
+                             * armed, 4 at the second, 5 go on */
+static void fm_hold(int at) {
+    int64_t give_up = yrt_now_ns() + YRT_S(5);
+    FAKE_ST(&g_fm, at);
+    while (FAKE_LD(&g_fm) == at && yrt_now_ns() < give_up) sleep_ms(1);
+}
+static int64_t fm_now(void* ctx) {
+    (void)ctx;
+    if (!on_main()) {
+        if (FAKE_LD(&g_fm) == 1 && yeye__ld(&g_e.conn_done)) fm_hold(2);
+        /* the reader's own buffer, read on the reader */
+        if (FAKE_LD(&g_fm) == 3 && g_e.why[0]) fm_hold(4);
+    }
+    return yrt_now_ns();
+}
+
+/* main's side of a gate: wait until the reader is at it */
+static void fm_wait(int at) {
+    int64_t give_up = yrt_now_ns() + YRT_S(5);
+    while (FAKE_LD(&g_fm) != at && yrt_now_ns() < give_up) sleep_ms(1);
+    CHECKF(FAKE_LD(&g_fm) == at, "gate %d: %d", at, FAKE_LD(&g_fm));
+}
+
+/* A second thread that reads the state, and the reason once FAILED,
+ * through the whole test: the reason must reach a thread that made no
+ * call. A state read that wrote the caller's text (0.12.0's first
+ * version) would race the main thread's calls, but ThreadSanitizer did
+ * not report that scratch mutant here: the main thread's locked calls
+ * order the accesses (docs/eye.md, "Sanitizers") */
+static volatile int g_fm_stop;
+static volatile int g_fm_seen;
+#if defined(_WIN32)
+static DWORD WINAPI fm_poller(LPVOID arg)
+#else
+static void* fm_poller(void* arg)
+#endif
+{
+    (void)arg;
+    while (!FAKE_LD(&g_fm_stop)) {
+        /* the reason is the reader's, fixed once FAILED is published: a
+         * read on this thread does not touch the caller's text */
+        if (yeye_state(&g_e) == YEYE_FAILED) {
+            if (strstr(yeye_error(&g_e), "link version")) FAKE_ST(&g_fm_seen, FAKE_LD(&g_fm_seen) + 1);
+        } else {
+            (void)yrt_sleep_ns(YRT_US(50));
+        }
+    }
+#if defined(_WIN32)
+    return 0;
+#else
+    return NULL;
+#endif
+}
+
+static void test_fail_message(void) {
+    yeye_desc d;
+    yeye_tracker* e = &g_e;
+    char reply[64];
+    int64_t t0, give_up;
+    int rc, s = -1, f0 = g_fail;
+    unsigned char th[16];
+    /* the whole text: a TIMEOUT message names the reason too */
+    const char* why = "ysp_eye: the tracker's link version does not match libeyelink_core's";
+    reset_all();
+    F->wrong_link = 1;
+    F->open_block_ms = 100;
+    ring_open();
+    base_desc(&d);
+    d.now = fm_now;
+    d.ring = &g_ring;
+    FAKE_ST(&g_fm, 1);
+    CHECK(yeye_open(e, &d));
+    FAKE_ST(&g_fm_stop, 0);
+    FAKE_ST(&g_fm_seen, 0);
+    {
+#if defined(_WIN32)
+        HANDLE h = CreateThread(NULL, 0, fm_poller, NULL, 0, NULL);
+        CHECK(h != NULL);
+        memcpy(th, &h, sizeof h);
+#else
+        pthread_t t;
+        CHECK(pthread_create(&t, NULL, fm_poller, NULL) == 0);
+        memcpy(th, &t, sizeof t);
+#endif
+    }
+    CHECK(yeye_wait_running(e, 0) == YEYE_ERR_TIMEOUT);
+    fm_wait(2);
+    rc = yeye_wait_running(e, 0);
+    CHECKF(rc == YEYE_ERR_TIMEOUT, "%d %s", rc, yeye_error(e));
+    CHECKF(strstr(yeye_error(e), "not running within the wait (state opening)") != NULL, "%s", yeye_error(e));
+    FAKE_ST(&g_fm, 3);
+    fm_wait(4);
+    rc = yeye_wait_running(e, 0);
+    CHECKF(rc == YEYE_ERR_TIMEOUT, "%d %s", rc, yeye_error(e));
+    CHECKF(strcmp(yeye_error(e), "ysp_eye: eye: not running within the wait (state opening): the tracker's link "
+                                 "version does not match libeyelink_core's") == 0, "%s", yeye_error(e));
+    FAKE_ST(&g_fm, 5);
+    /* no wait: yeye_error() gives the reason once the state is FAILED (the
+     * bindings' error and the webcam example read it so) */
+    give_up = yrt_now_ns() + YRT_S(5);
+    while ((s = yeye_state(e)) != YEYE_FAILED && yrt_now_ns() < give_up) sleep_ms(1);
+    CHECK(s == YEYE_FAILED);
+    CHECKF(strcmp(yeye_error(e), why) == 0, "%s", yeye_error(e));
+    t0 = yrt_now_ns();
+    rc = yeye_wait_running(e, YRT_S(1));
+    CHECKF(rc == YEYE_ERR_STATE, "%d", rc);
+    CHECK(yrt_now_ns() - t0 < YRT_MS(500));
+    CHECKF(strcmp(yeye_error(e), why) == 0, "%s", yeye_error(e));
+    /* a request the reader refuses, and a call refused at once: the
+     * reason, not their own messages (v0.11.0: "not in a state for this
+     * call", which the next wait kept) */
+    CHECK(yeye_command(e, "x = 1", reply, sizeof reply, YRT_S(1)) == YEYE_ERR_STATE);
+    CHECKF(strcmp(yeye_error(e), why) == 0, "%s", yeye_error(e));
+    CHECK(yeye_command(e, "", reply, sizeof reply, YRT_S(1)) == YEYE_ERR_ARG);
+    CHECKF(strcmp(yeye_error(e), why) == 0, "%s", yeye_error(e));
+    /* the caller's text written outside the lock while the poller reads
+     * the state as fast as it can */
+    {
+        int k, arg = 0;
+        for (k = 0; k < 2000; k++) arg += yeye_command(e, "", reply, sizeof reply, 0) == YEYE_ERR_ARG;
+        CHECK(arg == 2000);
+    }
+    /* the poller ends before the close, which frees the lock */
+    FAKE_ST(&g_fm_stop, 1);
+    {
+#if defined(_WIN32)
+        HANDLE h;
+        memcpy(&h, th, sizeof h);
+        WaitForSingleObject(h, INFINITE);
+        CloseHandle(h);
+#else
+        pthread_t t;
+        memcpy(&t, th, sizeof t);
+        pthread_join(t, NULL);
+#endif
+    }
+    CHECKF(FAKE_LD(&g_fm_seen) > 0, "the poller never read the reason");
+    /* the close keeps the reason, whatever call came last (here a refused
+     * argument) */
+    FAKE_ST(&g_fm, 0);
+    yeye_close(e);
+    CHECKF(strcmp(yeye_error(e), why) == 0, "%s", yeye_error(e));
+    /* the data file's reason: v0.11.0 logged the text it kept, a wait's
+     * TIMEOUT message too */
+    {
+        char failed[256];
+        ring_drain();
+        join_text("failed", failed, sizeof failed);
+        CHECKF(strcmp(failed, why) == 0, "\"%s\"", failed);
+    }
+    /* no wait and no other call: the state polled to FAILED, the close,
+     * then the error (v0.11.0 gave the reason here; 0.12.0's first version
+     * gave "") */
+    reset_all();
+    F->wrong_link = 1;
+    base_desc(&d);
+    CHECK(yeye_open(e, &d));
+    give_up = yrt_now_ns() + YRT_S(5);
+    while ((s = yeye_state(e)) != YEYE_FAILED && yrt_now_ns() < give_up) sleep_ms(1);
+    CHECK(s == YEYE_FAILED);
+    yeye_close(e);
+    CHECKF(strcmp(yeye_error(e), why) == 0, "\"%s\"", yeye_error(e));
+    if (g_fail == f0) printf("  a wait across a failed connect gives the connect's reason: ok\n");
+}
+
 static void test_cal_race(void) {
     yeye_desc d;
     yeye_tracker* e = &g_e;
@@ -3475,6 +3659,7 @@ int main(int argc, char** argv) {
     test_cal();
     test_cal_race();
     test_wait_stall();
+    test_fail_message();
     test_publish_race();
     test_marks();
     test_read();

@@ -492,9 +492,13 @@ def test_not_running():
     assert st["open_calls"] >= 1 and st["open_calls"] == st["closes"], st   # every failed open closed
     ye.fake_reset(wrong_link=1)
     eye = open_fake()
-    with pytest.raises(ye.Error):
+    with pytest.raises(ye.Error) as ex:
         eye.wait_running(3.0)
+    # the connect's reason, not a 50 ms slice's TIMEOUT message (ysp/eye.h 0.12.0)
+    assert "link version does not match" in ex.value.args[0], ex.value.args
+    assert ex.value.args[1] is ye.ErrorCode.STATE
     assert eye.state == ye.State.FAILED
+    assert "link version does not match" in eye.error, eye.error
     eye.close()
 
 

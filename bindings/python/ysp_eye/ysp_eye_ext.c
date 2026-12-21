@@ -83,8 +83,9 @@
  * (2026-12-15): the CPython 3.11 floor, cam_feed reads frames in place. .3
  * (2026-12-15): a wait that the exit's close ends does not return. From
  * ysp/eye.h v0.6.0 (cal_shown) the header's version alone; on v0.11.0,
- * .1 (2026-12-21): wait_running()'s last slice by the clock before it. */
-#define EY_VERSION YEYE_VERSION_STRING ".1"
+ * .1 (2026-12-21): wait_running()'s last slice by the clock before it.
+ * From v0.12.0 the header's version alone. */
+#define EY_VERSION YEYE_VERSION_STRING
 
 static PyObject* EyError;
 static PyObject* EyClosed;
@@ -1614,9 +1615,9 @@ static PyObject* Tracker_get_error(PyObject* self, void* c) {
     (void)c;
     if (!t->b) return PyUnicode_FromString("");
     tr_settle(t);
-    /* the reader writes its message under the instance's lock; a state
-     * read takes that lock, so the copy is after its last write */
-    (void)yeye_state(t->b->e);
+    /* yeye_error() takes the instance's lock and gives a FAILED
+     * tracker's reason (ysp/eye.h 0.12.0; before, a state read here
+     * ordered the copy after the reader's write) */
     snprintf(msg, sizeof msg, "%s", yeye_error(t->b->e));
     return PyUnicode_DecodeUTF8(msg, (Py_ssize_t)strlen(msg), "replace");
 }

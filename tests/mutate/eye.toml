@@ -1245,7 +1245,7 @@ id = "pupil-43"
 name = "another unit retried, not FAILED"
 test = "pupil_live"
 why = "v0.2.0: trying again connects to the same wrong phone, starting its streams each time, and the session waits in OPENING for a unit that is not there."
-find = '''        yeye__text(e, yeye__now(e), "failed", e->err);
+find = '''        yeye__text(e, yeye__now(e), "failed", e->why);
         yeye__set_state(e, YEYE_FAILED, YEYE_WHY_WRONG_DEVICE);
         return;
     }
@@ -1287,8 +1287,8 @@ name = "yeye_info left at the last good unit when another unit is FAILED"
 test = "pupil_live"
 why = "yeye_info_get() would name MOCK-MODULE-1 while the error names MOCK-MODULE-2: a log of the session would credit the wrong unit."
 find = '''        e->info = info;
-        yeye__text(e, yeye__now(e), "failed", e->err);'''
-replace = '''        yeye__text(e, yeye__now(e), "failed", e->err);'''
+        yeye__text(e, yeye__now(e), "failed", e->why);'''
+replace = '''        yeye__text(e, yeye__now(e), "failed", e->why);'''
 
 [[mutant]]
 id = "pupil-48"
@@ -3565,10 +3565,10 @@ id = "eye-123"
 name = "yeye_wait_running() reads the clock after the state"
 test = "eye"
 why = "v0.10.0: a caller stalled between the state and the clock read reported TIMEOUT for a connect that ended in the stall."
-find = """        if (late) {
-            snprintf(e->err, sizeof e->err, "ysp_eye: %s: not running within the wait (state %s)", e->d.role,"""
-replace = """        if ((void)late, now = yeye__now(e), now >= end || yrt_real_ns() >= real_end) {
-            snprintf(e->err, sizeof e->err, "ysp_eye: %s: not running within the wait (state %s)", e->d.role,"""
+find = """        } else if (late) {
+            /* as in yeye__request(): the real counter ends a wait on a"""
+replace = """        } else if ((void)late, now = yeye__now(e), now >= end || yrt_real_ns() >= real_end) {
+            /* as in yeye__request(): the real counter ends a wait on a"""
 
 [[mutant]]
 id = "eye-124"
@@ -3697,3 +3697,51 @@ test = "eye"
 why = "Due marks wait a step at random. test_run queues 5 marks, each 100 us after the last went out, so each falls in the step after a drain: 1,999 of 2,000 such marks were a step late quiet, 4,822 of 6,000 beside 8 busy loops on 4 CPUs."
 find = '    if (e->state == YEYE_RUNNING) yeye__drain_queue(e);'
 replace = '    { static unsigned yeye__skip; if (e->state == YEYE_RUNNING && (++yeye__skip & 1u)) yeye__drain_queue(e); }'
+
+# v0.12.0, a FAILED tracker's reason (eye_test.c, test_fail_message): each
+# mutant puts back one way v0.11.0 lost the connect's reason or let another
+# thread write the caller's text. Not here: the wait's look and its
+# message in two holds of the lock, and yeye_error()'s look outside the
+# lock, which no test can stop between; a state read that writes the
+# caller's text (ThreadSanitizer did not flag that scratch mutant with
+# test_fail_message's poller thread, as the caller's locked calls order
+# the accesses); the reason of a webcam worker's error (needs the runtime).
+[[mutant]]
+id = "eye-137"
+name = "the connect helper writes the caller's text"
+test = "eye"
+why = "v0.12.0: the helper wrote a wrong link version's reason into yeye_error()'s buffer without the lock while the caller wrote it (ThreadSanitizer), and a wait's TIMEOUT message went over it."
+find = '''        snprintf(e->conn_err, sizeof e->conn_err, "ysp_eye: the tracker's link version does not match libeyelink_core's");'''
+replace = '''        snprintf(e->err, sizeof e->err, "ysp_eye: the tracker's link version does not match libeyelink_core's");'''
+
+[[mutant]]
+id = "eye-138"
+name = "yeye_close() of a FAILED tracker drops the reason"
+test = "eye"
+why = "v0.12.0: yeye_error() gives why only while open; a program that polls yeye_state() to FAILED, closes, then logs yeye_error() got the last call's message or an empty string."
+find = '''    if (e->state == YEYE_FAILED && e->why[0]) snprintf(e->err, sizeof e->err, "%s", e->why);'''
+replace = ''
+
+[[mutant]]
+id = "eye-139"
+name = "the FAILED reason taken from the caller's text"
+test = "eye"
+why = "v0.12.0: v0.11.0's FATAL path kept what yeye_error()'s buffer held, so a wait's TIMEOUT message written during the connect became the reason."
+find = '''        yeye__why(e, e->conn_err[0] ? e->conn_err : "ysp_eye: the tracker was refused");'''
+replace = '''        yeye__why(e, e->err[0] ? e->err : "ysp_eye: the tracker was refused");'''
+
+[[mutant]]
+id = "eye-140"
+name = "yeye_error() gives the caller's text while FAILED"
+test = "eye"
+why = "v0.12.0: after FAILED a request the reader refused, a refused argument or a wait's TIMEOUT message stood in place of the reason; the bindings' error and the webcam example read yeye_error() after a FAILED state with no wait."
+find = '''    r = e->snap.state == YEYE_FAILED && e->why[0] ? e->why : e->err;'''
+replace = '''    r = e->err;'''
+
+[[mutant]]
+id = "eye-142"
+name = "a TIMEOUT message without the last try's reason"
+test = "eye"
+why = "v0.12.0: the reader no longer writes a failed try's reason into yeye_error(); without it in the TIMEOUT message a caller sees no cause (the webcam's 'no memory for the webcam's models')."
+find = '''                     yeye_state_name(s), why[0] ? ": " : "", why);'''
+replace = '''                     yeye_state_name(s), "", "");'''
