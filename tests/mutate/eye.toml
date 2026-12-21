@@ -3681,3 +3681,19 @@ test = "eye"
 why = "desc.poll_ns 0 means 500 us: samples, marks and replies wait for the poll. test_run checks the median gap between the reader's steps (the fake's empty reads), which a few preempted steps do not move."
 find = "    if (e->d.poll_ns == 0) e->d.poll_ns = YRT_US(500);"
 replace = "    if (e->d.poll_ns == 0) e->d.poll_ns = YRT_MS(20);"
+
+[[mutant]]
+id = "eye-135"
+name = "a 10 ms nap in the drain before each mark"
+test = "eye"
+why = "A wait inside the send's own step: the reader's steps and the prefix's range do not see it (the prefix follows the late send). test_run bounds the time from the step's read to the fake's receipt at 5 ms (at most 2.6 ms in 90,000 marks beside 8 busy loops on 4 CPUs)."
+find = '        if (m.kind == YEYE__Q_MARK) yeye__send_mark(e, &m);'
+replace = '        if (m.kind == YEYE__Q_MARK) { yeye__nap(YRT_MS(10)); yeye__send_mark(e, &m); }'
+
+[[mutant]]
+id = "eye-136"
+name = "the queue drained every other step"
+test = "eye"
+why = "Due marks wait a step at random. test_run queues 5 marks, each 100 us after the last went out, so each falls in the step after a drain: 1,999 of 2,000 such marks were a step late quiet, 4,822 of 6,000 beside 8 busy loops on 4 CPUs."
+find = '    if (e->state == YEYE_RUNNING) yeye__drain_queue(e);'
+replace = '    { static unsigned yeye__skip; if (e->state == YEYE_RUNNING && (++yeye__skip & 1u)) yeye__drain_queue(e); }'
