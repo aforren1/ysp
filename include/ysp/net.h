@@ -1,4 +1,4 @@
-/* ysp/net.h - v0.4.2 - public domain single-header Lab Streaming Layer glue
+/* ysp/net.h - v0.4.3 - public domain single-header Lab Streaming Layer glue
  *
  *   Lab Streaming Layer (LSL) on the ysp_rt clock: marker outlets for a
  *   rig's event codes and text, numeric outlets, and inlets that resolve a
@@ -258,6 +258,12 @@
  *   ---------------------------------------------------------------------
  *   CHANGELOG
  *   ---------------------------------------------------------------------
+ *   v0.4.3 - A FAILED inlet's snapshot is the reader's whole stats
+ *          (ysp/device.h 0.9.3). v0.4.2 published only the state with the
+ *          message: until the step's end, ynet_inlet_stats() gave
+ *          FAILED with the stats of the last publish (no stream name, uid
+ *          or resolves), while ynet_inlet_error() named the stream. No API
+ *          or layout change.
  *   v0.4.2 - A FAILED inlet's reason is what the wait reports
  *          (ysp/device.h 0.9.2). The reader wrote its message ("has
  *          format", "edge reads channel"), then published FAILED; a
@@ -337,6 +343,11 @@
  *          edge events, the stream ring; the ysp/screen.h trigger channel
  *          and the ysp/device.h role glue.
  *
+ *   STATUS: v0.4.3, 2026-12-21 (docs/net.md, "A FAILED inlet's
+ *   snapshot"): tests/adapt/net_test.c reads the snapshot right after the
+ *   reader's FAILED (a wrong format, an edge past the last channel),
+ *   against the fake liblsl; with no_elevate it also passes on one CPU
+ *   under an rtprio grant; Linux, GCC 12.2.
  *   STATUS: v0.4.2, 2026-12-21 (docs/net.md, "A FAILED inlet's
  *   reason"): tests/adapt/net_test.c holds the reader between its FAILED
  *   state and its message, and a caller between its look and its
@@ -376,8 +387,8 @@
 
 #define YNET_VERSION_MAJOR 0
 #define YNET_VERSION_MINOR 4
-#define YNET_VERSION_PATCH 2
-#define YNET_VERSION_STRING "0.4.2"
+#define YNET_VERSION_PATCH 3
+#define YNET_VERSION_STRING "0.4.3"
 
 #include "ysp/rt.h"
 #include "ysp/input.h"
@@ -1637,6 +1648,21 @@ static void ynet__publish(ynet_inlet* in) {
     ynet__unlock(ynet__imx(in));
 }
 
+/* FAILED's message and the whole snapshot in one hold of the lock: a
+ * wait between a message and the state wrote its TIMEOUT message over it,
+ * and the next wait found FAILED and kept that (v0.4.2); a snapshot of
+ * FAILED had the stats of the last publish, without the stream the
+ * message names (v0.4.3). */
+static void ynet__fail(ynet_inlet* in, const char* why) {
+    ynet__refresh(in);
+    ynet__lock(ynet__imx(in));
+    snprintf(in->err, sizeof in->err, "%s", why);
+    in->snap = in->st;
+    in->snap_origin = in->origin_s;
+    in->snap_rorigin = in->rorigin_s;
+    ynet__unlock(ynet__imx(in));
+}
+
 static void ynet__drop_inlet(ynet_inlet* in) {
     if (in->inlet) in->d.lib->destroy_inlet(in->inlet);
     if (in->info) in->d.lib->destroy_streaminfo(in->info);
@@ -1825,6 +1851,7 @@ static void ynet__text_field(ynet_inlet* in, int64_t t, const char* what, const 
 
 /* Resolve, identify, subscribe. */
 static void ynet__try_open(ynet_inlet* in, int64_t t) {
+    char why[160];
     void* found[4];
     int n, i, fmt, ch;
     int32_t ec = 0;
@@ -1860,23 +1887,16 @@ static void ynet__try_open(ynet_inlet* in, int64_t t) {
         ynet__text(in->d.ring, in->d.device, ynet__inow(in), "wrong", msg);
         ynet__drop_inlet(in);
         ynet__set_state(in, YNET_FAILED, YNET_WHY_WRONG_STREAM);
-        /* the message and the state a wait sees, in one hold of the lock:
-         * a wait between the two wrote its TIMEOUT message over this one,
-         * and the next wait found FAILED and kept that (v0.4.2) */
-        ynet__lock(ynet__imx(in));
-        snprintf(in->err, sizeof in->err, "ysp_net: the stream at %.100s has format %d and %d channels", in->d.key, fmt, ch);
-        in->snap.state = YNET_FAILED;
-        ynet__unlock(ynet__imx(in));
+        snprintf(why, sizeof why, "ysp_net: the stream at %.100s has format %d and %d channels", in->d.key, fmt, ch);
+        ynet__fail(in, why);
         return;
     }
     for (i = 0; i < in->d.n_edges; i++)
         if (in->d.edges[i].channel >= ch) {
             ynet__drop_inlet(in);
             ynet__set_state(in, YNET_FAILED, YNET_WHY_WRONG_STREAM);
-            ynet__lock(ynet__imx(in));
-            snprintf(in->err, sizeof in->err, "ysp_net: edge %d reads channel %d of %d", i, in->d.edges[i].channel, ch);
-            in->snap.state = YNET_FAILED;
-            ynet__unlock(ynet__imx(in));
+            snprintf(why, sizeof why, "ysp_net: edge %d reads channel %d of %d", i, in->d.edges[i].channel, ch);
+            ynet__fail(in, why);
             return;
         }
     in->inlet = in->d.lib->create_inlet(in->info, in->d.lsl_max_buflen, 0, 0);

@@ -18,6 +18,12 @@
  * It also checks the loader against a library that is not liblsl, and,
  * when liblsl is not installed, the NOLIB message.
  *
+ * NO_ELEVATE: the inlets on a reader thread set desc.no_elevate. With an
+ * rtprio grant the reader ran at SCHED_FIFO, and with desc.now it steps
+ * without a sleep while OPENING or FAILED: on one CPU it held the CPU from
+ * the main thread, which opens the test's gates and stops it, and the test
+ * hung in test_wait_stall (taskset -c 0). The timing is not under test.
+ *
  *     gcc -std=c11 -Wall -Wextra -Wpedantic -Wshadow -Werror -Iinclude \
  *         -o net_test tests/adapt/net_test.c -lsetupapi   (Windows; -ldl -lm -pthread on Linux)
  */
@@ -1546,6 +1552,7 @@ static void test_wait_stall(void) {
     memset(&id, 0, sizeof id);
     id.lib = &g_lib; id.role = "gated"; id.key = "lsl:Gated"; id.device = 7; id.now = stall_now;
     id.format = YNET_STRING;
+    id.no_elevate = true;   /* NO_ELEVATE below */
     CHECK(ynet_inlet_open(&in, &id));
     g_stall_in = &in;
     g_stall_wait = YRT_MS(200);
@@ -1643,6 +1650,7 @@ static void test_fail_message(void) {
     memset(&id, 0, sizeof id);
     id.lib = &g_lib; id.role = "wrong"; id.key = "lsl:Wrong"; id.device = 9; id.now = fm_now;
     id.format = YNET_INT32;
+    id.no_elevate = true;   /* NO_ELEVATE below */
     g_fm_in = &in;
     ynet__st(&g_fm, 1);
     CHECK(ynet_inlet_open(&in, &id));
@@ -1710,6 +1718,59 @@ static void test_wait(void) {
     ynet_outlet_close(&o);
     CHECK_I(fk_infos_alive(), 0);
     printf("  the wait for RUNNING: running, closed, a wrong stream, nobody: ok\n");
+}
+
+/* v0.4.3: a snapshot of FAILED has the stats of the try that failed.
+ * v0.4.2 published only the state with the reader's message; the stats
+ * stayed those of the last publish (before the try) until the step's end,
+ * so a ynet_inlet_stats() between the two saw FAILED without the stream
+ * the message names. The test makes the reader's try itself, without its
+ * step, and reads the snapshot before any publish (fsn-01). Both of the
+ * try's FAILED paths: a wrong format, and an edge on a channel the stream
+ * does not have, here channel 2 of 2 (edge-01). */
+static void test_fail_snapshot(void) {
+    static ynet_outlet o;
+    static ynet_inlet in;
+    ynet_outlet_desc od;
+    ynet_inlet_desc id;
+    ynet_stats st;
+    reset_fake();
+    memset(&od, 0, sizeof od);
+    od.lib = &g_lib; od.role = "two"; od.key = "lsl:ysp-two:Analog:t2"; od.device = 3; od.now = now_fn;
+    od.format = YNET_FLOAT32; od.channels = 2; od.rate_hz = 100.0;
+    CHECK(ynet_outlet_open(&o, &od));
+    memset(&id, 0, sizeof id);
+    id.lib = &g_lib; id.role = "in"; id.key = "lsl:ysp-two::t2"; id.device = 4; id.manual = true; id.now = now_fn;
+    id.format = YNET_INT32;
+    CHECK(ynet_inlet_open(&in, &id));
+    ynet__try_open(&in, ynet__inow(&in));
+    ynet_inlet_stats(&in, &st);
+    CHECK_I(st.state, YNET_FAILED);
+    CHECK(strcmp(st.found.name, "ysp-two") == 0 && st.uid[0] != '\0');
+    CHECK_I((int)st.resolves, 1);
+    CHECK(strstr(ynet_inlet_error(&in), "has format") != NULL);
+    ynet_inlet_close(&in);
+    id.format = YNET_FLOAT32;
+    id.edges[0].channel = 2; id.edges[0].level = 0.5f; id.n_edges = 1;
+    CHECK(ynet_inlet_open(&in, &id));
+    ynet__try_open(&in, ynet__inow(&in));
+    ynet_inlet_stats(&in, &st);
+    CHECK_I(st.state, YNET_FAILED);
+    CHECK(strcmp(st.found.name, "ysp-two") == 0);
+    if (!strstr(ynet_inlet_error(&in), "edge 0 reads channel 2 of 2"))
+        fprintf(stderr, "net_test: fail snapshot: %s\n", ynet_inlet_error(&in));
+    CHECK(strstr(ynet_inlet_error(&in), "edge 0 reads channel 2 of 2") != NULL);
+    CHECK_I(ynet_inlet_wait_running(&in, YRT_S(1)), YNET_ERR_STATE);
+    CHECK(strstr(ynet_inlet_error(&in), "edge 0 reads channel 2 of 2") != NULL);
+    ynet_inlet_close(&in);
+    /* channel 1 of 2 runs */
+    id.edges[0].channel = 1;
+    CHECK(ynet_inlet_open(&in, &id));
+    CHECK_I(ynet_inlet_wait_running(&in, YRT_S(2)), YNET_RUNNING);
+    ynet_inlet_close(&in);
+    ynet_outlet_close(&o);
+    CHECK_I(fk_infos_alive(), 0);
+    printf("  a FAILED snapshot names the stream; an edge past the stream's channels: ok\n");
 }
 
 /* v0.3.2: a TEXT record whose "<what> " leaves less than 34 characters
@@ -2037,6 +2098,7 @@ static void test_thread_10khz(void) {
     id.lib = &g_lib; id.role = "emg"; id.key = "lsl:Sim"; id.device = 31; id.format = YNET_FLOAT32; id.channels = 4;
     id.stream = &ring; id.edges[0].channel = 0; id.edges[0].level = 0.5f; id.n_edges = 1; id.sink = sink;
     id.ring = &g_ring;
+    id.no_elevate = true;   /* NO_ELEVATE below */
     CHECK(ynet_inlet_open(&in, &id));
     end = yrt_now_ns() + 3000000000LL;
     while (yrt_now_ns() < end && ynet_inlet_state(&in) != YNET_RUNNING) (void)yrt_sleep_ns(1000000);
@@ -2113,6 +2175,7 @@ int main(void) {
     test_wait();
     test_wait_stall();
     test_fail_message();
+    test_fail_snapshot();
     test_text_records();
     test_forever();
     test_markers();

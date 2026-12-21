@@ -484,7 +484,8 @@ FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(open_eyelink_connection)(int16_t mode) {
     fake_el* f = &fake_el_s;
     int k;
     FAKE_ENTER();
-    k = f->open_calls++;
+    k = f->open_calls;
+    FAKE_ST(&f->open_calls, k + 1);   /* a test waits for it */
     if (k < 32) f->open_t0[k] = fake_el__host();
     if (f->open_block_ms) fake_el__sleep_ms(f->open_block_ms);
     f->rtprio_seen = -1;
@@ -772,7 +773,10 @@ FAKE_EL_API int16_t YEYE_ELCALL FAKE_N(eyelink_send_command)(char* text) {
         f->cmd_pending = 1;
         f->cmd_at = fake_el__host() + (int64_t)f->cmd_delay_ms * 1000000;
         f->cmd_result = refused ? -1 : 0;
-        if (f->n_cmds < 64) fake_el__copy(f->cmds[f->n_cmds++], sizeof f->cmds[0], text);
+        if (f->n_cmds < 64) {
+            fake_el__copy(f->cmds[f->n_cmds], sizeof f->cmds[0], text);
+            FAKE_ST(&f->n_cmds, f->n_cmds + 1);   /* a test waits for it */
+        }
     }
     FAKE_LEAVE();
     return 0;

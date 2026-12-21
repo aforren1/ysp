@@ -21,6 +21,13 @@
 #if defined(_MSC_VER) && !defined(_CRT_SECURE_NO_WARNINGS)
 #define _CRT_SECURE_NO_WARNINGS
 #endif
+/* The network code's clocks through the header's test seams (v0.12.1):
+ * the real clocks until a test arms a stall (pl_tick). long long, as
+ * <stdint.h> before the header would come before its feature macros. */
+static long long pl_real(void);
+static long long pl_now(void);
+#define YEYE__PL_REAL() ((int64_t)pl_real())
+#define YEYE__PL_NOW() ((int64_t)pl_now())
 #define YSP_EYE_IMPLEMENTATION
 #include "ysp/eye.h"
 
@@ -1017,6 +1024,336 @@ static void unit_ssrc_rr(void) {
     CHECK(yeye__pl_rtcp_rr(rr, 40, 1, 2, 0, 0, 0, 0, 0) == YEYE__PL_E_BIG);
 }
 
+/* ------------------------------------------- the clock before the look */
+
+/* v0.12.1: a wait or a silence check that ends reads the clock, then looks
+ * once more, and decides from that look. Each test stalls the code at one
+ * clock read (a seam's clock jumps there) while the peer's bytes arrive in
+ * the stall: the old order, a look and then the clock, gave up on bytes in
+ * hand. A clock from its at-th read on runs hook once, then jumps step at
+ * each read, as a thread preempted before each read would see it. */
+typedef struct {
+    int at, calls, once;   /* once: the jump at the at-th read only */
+    void (*hook)(void);
+    int64_t step, skew;
+} pl_clock;
+static pl_clock g_real_c, g_now_c;
+static int64_t pl_tick(pl_clock* c, int64_t t) {
+    /* unarmed: no write, as other tests' peer threads send too */
+    if (!c->at) return t;
+    c->calls++;
+    if (c->calls >= c->at && (!c->once || c->calls == c->at)) {
+        if (c->hook && c->calls == c->at) c->hook();
+        c->skew += c->step;
+    }
+    return t + c->skew;
+}
+static long long pl_real(void) { return (long long)pl_tick(&g_real_c, yrt_real_ns()); }
+static long long pl_now(void) { return (long long)pl_tick(&g_now_c, yrt_now_ns()); }
+static void pl_arm(pl_clock* c, int at, void (*hook)(void), int64_t step) {
+    memset(c, 0, sizeof *c);
+    c->at = at;
+    c->hook = hook;
+    c->step = step;
+}
+
+/* The peer's side, without the seams' clocks: a blocking send, and a
+ * wait until the client end has the bytes. */
+static yeye__pl_fd g_po_srv = YEYE__PL_BADFD, g_po_cli = YEYE__PL_BADFD, g_po_ls = YEYE__PL_BADFD;
+static const uint8_t* g_po_bytes;
+static size_t g_po_n;
+static void po_send(yeye__pl_fd fd, const void* b, size_t n) {
+    const char* p = (const char*)b;
+    while (n) {
+        long k = (long)send(fd, p, (int)n, 0);
+        if (k <= 0) break;
+        p += k;
+        n -= (size_t)k;
+    }
+}
+static void po_until_readable(void) { (void)yeye__pl_wait1(g_po_cli, 1, YRT_S(1)); }
+/* hook: the bytes go out, and the client end has them */
+static void po_hook_send(void) {
+    po_send(g_po_srv, g_po_bytes, g_po_n);
+    po_until_readable();
+}
+/* hook: the connection the code under test made (its socket in
+ * *g_po_watch) is taken, then as above */
+static yeye__pl_fd* g_po_watch;
+static void po_hook_accept_send(void) {
+    if (g_po_srv == YEYE__PL_BADFD && yeye__pl_wait1(g_po_ls, 1, YRT_S(1)) > 0) g_po_srv = accept(g_po_ls, NULL, NULL);
+    if (g_po_srv != YEYE__PL_BADFD) po_send(g_po_srv, g_po_bytes, g_po_n);
+    if (g_po_watch && *g_po_watch != YEYE__PL_BADFD) (void)yeye__pl_wait1(*g_po_watch, 1, YRT_S(1));
+}
+/* hook: the peer reads until the client end can write again */
+static void po_hook_drain(void) {
+    static char sink_buf[65536];
+    int64_t give_up = yrt_real_ns() + YRT_S(2);
+    while (yrt_real_ns() < give_up) {
+        while (yeye__pl_wait1(g_po_srv, 1, 0) > 0)
+            if (recv(g_po_srv, sink_buf, (int)sizeof sink_buf, 0) <= 0) break;
+        if (yeye__pl_wait1(g_po_cli, 2, YRT_MS(10)) > 0) return;
+    }
+}
+static int po_pair(int* port) {
+    yeye__pl_net_up();
+    g_po_ls = listen_local(port);
+    if (g_po_ls == YEYE__PL_BADFD) return -1;
+    return 0;
+}
+static void po_close(void) {
+    yeye__pl_fd_close(&g_po_srv);
+    yeye__pl_fd_close(&g_po_cli);
+    yeye__pl_fd_close(&g_po_ls);
+    yeye__pl_net_down();
+    memset(&g_real_c, 0, sizeof g_real_c);
+    memset(&g_now_c, 0, sizeof g_now_c);
+}
+
+/* Capture's gaze message: [topic][msgpack] as ZMTP frames. */
+static size_t core_gaze_msg(uint8_t* out, size_t cap) {
+    uint8_t b[128];
+    yeye__pl_mpw w;
+    size_t n = 0;
+    w.p = b; w.cap = sizeof b; w.n = 0; w.err = 0;
+    yeye__pl_mpw_map(&w, 3);
+    yeye__pl_mpw_cstr(&w, "norm_pos");
+    { uint8_t a = 0x92; yeye__pl_mpw_raw(&w, &a, 1); }
+    yeye__pl_mpw_f64(&w, 0.25); yeye__pl_mpw_f64(&w, 0.75);
+    yeye__pl_mpw_cstr(&w, "confidence"); yeye__pl_mpw_f64(&w, 0.9);
+    yeye__pl_mpw_cstr(&w, "timestamp"); yeye__pl_mpw_f64(&w, 1234.5);
+    n += (size_t)yeye__pl_zmtp_frame(out + n, cap - n, 0x01, "gaze.3d.01.", 11);
+    n += (size_t)yeye__pl_zmtp_frame(out + n, cap - n, 0x00, b, w.n);
+    return n;
+}
+
+/* A gaze RTP packet interleaved on RTSP's TCP (channel 0), seq given. */
+static size_t neon_gaze_unit(uint8_t* out, uint16_t seq) {
+    uint8_t* p = out + 4;
+    memset(out, 0, 32);
+    out[0] = '$'; out[1] = 0; out[2] = 0; out[3] = 21;
+    p[0] = 0x80; p[1] = 96;
+    yeye__pl_put16(p + 2, seq); yeye__pl_put32(p + 4, 1090); yeye__pl_put32(p + 8, 0xaaaa0001u);
+    put_f32(p + 12, 1.0f); put_f32(p + 16, 2.0f); p[20] = 255;
+    return 25;
+}
+
+static void unit_core_silence(void) {
+    static yeye__pl_core c;
+    static uint8_t out[512];
+    yeye__pl_sample s;
+    int port = 0, rc;
+    size_t n = 0;
+    int64_t t_read = 0;
+    if (po_pair(&port) < 0) { CHECK(0); return; }
+    memset(&c, 0, sizeof c);
+    yeye__pl_zconn_init(&c.sub, c.sub_buf, sizeof c.sub_buf);
+    CHECK(yeye__pl_connect("127.0.0.1", port, YRT_S(1), &c.sub.fd, NULL) == 0);
+    g_po_cli = c.sub.fd;
+    g_po_srv = accept(g_po_ls, NULL, NULL);
+    yeye__pl_zmtp_greeting(out);
+    n = 64;
+    n += (size_t)yeye__pl_zmtp_ready(out + n, sizeof out - n, "XPUB");
+    po_send(g_po_srv, out, n);
+    po_until_readable();
+    c.silence_ns = YRT_MS(500);
+    c.last_rx_ns = yrt_now_ns();
+    /* nothing yet, not silent: a timeout */
+    CHECK(yeye__pl_core_poll(&c, 0, &s, &t_read) == 0);
+    /* the clock read that finds the silence stalls 1 s while a gaze
+     * message comes (pupil-57) */
+    g_po_n = core_gaze_msg(out, sizeof out);
+    g_po_bytes = out;
+    pl_arm(&g_now_c, 1, po_hook_send, YRT_S(1));
+    rc = yeye__pl_core_poll(&c, 0, &s, &t_read);
+    printf("unit: Core, a gaze message in the silence check's stall: %d (%s)\n", rc,
+           rc < 0 ? yeye__pl_strerror(rc) : "a sample");
+    CHECK(g_now_c.calls >= 1 && rc == 1 && s.kind == YEYE__PL_K_GAZE);
+    /* the same stall with nothing sent: SILENT */
+    pl_arm(&g_now_c, 1, NULL, YRT_S(1));
+    c.last_rx_ns = yrt_now_ns();
+    CHECK(yeye__pl_core_poll(&c, 0, &s, &t_read) == YEYE__PL_E_SILENT);
+    yeye__pl_fd_close(&c.sub.fd);
+    g_po_cli = YEYE__PL_BADFD;
+    po_close();
+}
+
+static void unit_neon_silence(void) {
+    static yeye__pl_neon nn;
+    uint8_t u[32], rtcp[12];
+    yeye__pl_sample s;
+    int port = 0, rc;
+    int64_t t_read = 0;
+    if (po_pair(&port) < 0) { CHECK(0); return; }
+    memset(&nn, 0, sizeof nn);
+    yeye__pl_rtsp_init(&nn.gaze);
+    yeye__pl_rtsp_init(&nn.events);
+    nn.te = nn.http_fd = YEYE__PL_BADFD;
+    CHECK(yeye__pl_connect("127.0.0.1", port, YRT_S(1), &nn.gaze.ctl, NULL) == 0);
+    g_po_cli = nn.gaze.ctl;
+    g_po_srv = accept(g_po_ls, NULL, NULL);
+    nn.gaze.tcp = 1;
+    nn.gaze.have_sr = 1;
+    nn.gaze.sr.rtp_ts = 1000;
+    nn.gaze.sr.unix_ns = 1700000000000000000LL;
+    nn.gaze.sdp.clock_rate = 90000;
+    nn.gaze.keepalive_at = INT64_MAX;
+    nn.silence_ns = YRT_MS(500);
+    nn.gaze.last_rx_ns = yrt_now_ns();
+    CHECK(yeye__pl_neon_poll(&nn, 0, &s, &t_read) == 0);
+    /* after a look that found nothing: the drain's clock read (1), then the
+     * silence check's (2), which stalls while a gaze packet comes
+     * (pupil-58) */
+    g_po_n = neon_gaze_unit(u, 7);
+    g_po_bytes = u;
+    pl_arm(&g_now_c, 2, po_hook_send, YRT_S(1));
+    rc = yeye__pl_neon_poll(&nn, 0, &s, &t_read);
+    printf("unit: Neon, a gaze packet in the silence check's stall after an empty look: %d (%s)\n", rc,
+           rc < 0 ? yeye__pl_strerror(rc) : "a sample");
+    CHECK(g_now_c.calls >= 2 && rc == 1 && s.seq == 7);
+    /* after a look that found only RTCP: the drains' reads (1, 2), then the
+     * silence check's (3) (pupil-58) */
+    nn.gaze.last_rx_ns = yrt_now_ns();
+    memset(rtcp, 0, sizeof rtcp);
+    rtcp[0] = '$'; rtcp[1] = 1; rtcp[3] = 8;
+    po_send(g_po_srv, rtcp, sizeof rtcp);
+    po_until_readable();
+    g_po_n = neon_gaze_unit(u, 8);
+    pl_arm(&g_now_c, 3, po_hook_send, YRT_S(1));
+    rc = yeye__pl_neon_poll(&nn, 0, &s, &t_read);
+    printf("unit: Neon, a gaze packet in the silence check's stall after an RTCP packet: %d (%s)\n", rc,
+           rc < 0 ? yeye__pl_strerror(rc) : "a sample");
+    CHECK(g_now_c.calls >= 3 && rc == 1 && s.seq == 8);
+    /* a gaze packet that gives no sample (seq 8 again, a duplicate) in the
+     * silence check's stall: the look after the clock saw gaze arrive, so
+     * not SILENT, and the clock jumps once (pupil-63) */
+    nn.gaze.last_rx_ns = yrt_now_ns();
+    g_po_n = neon_gaze_unit(u, 8);
+    pl_arm(&g_now_c, 2, po_hook_send, YRT_S(1));
+    g_now_c.once = 1;
+    rc = yeye__pl_neon_poll(&nn, 0, &s, &t_read);
+    printf("unit: Neon, a duplicate gaze packet in the silence check's stall: %d (%s)\n", rc,
+           rc < 0 ? yeye__pl_strerror(rc) : rc ? "a sample" : "no sample");
+    CHECK(g_now_c.calls >= 3 && rc == 0);
+    /* nothing sent: SILENT */
+    nn.gaze.last_rx_ns = yrt_now_ns();
+    pl_arm(&g_now_c, 2, NULL, YRT_S(1));
+    CHECK(yeye__pl_neon_poll(&nn, 0, &s, &t_read) == YEYE__PL_E_SILENT);
+    /* the look after the clock does not wait: an RTCP packet ends the first
+     * look of a 3 s poll, the clock then says silent, SILENT at once
+     * (pupil-64; the reader polls with timeout 0, where it waits 0 anyway) */
+    {
+        int64_t t0;
+        nn.gaze.last_rx_ns = yrt_now_ns();
+        po_send(g_po_srv, rtcp, sizeof rtcp);
+        po_until_readable();
+        pl_arm(&g_now_c, 2, NULL, YRT_S(1));
+        t0 = yrt_real_ns();
+        rc = yeye__pl_neon_poll(&nn, YRT_S(3), &s, &t_read);
+        t0 = yrt_real_ns() - t0;
+        printf("unit: Neon, SILENT in a 3 s poll after %.1f ms\n", (double)t0 / 1e6);
+        CHECK(rc == YEYE__PL_E_SILENT && t0 < YRT_S(1));
+    }
+    yeye__pl_fd_close(&nn.gaze.ctl);
+    g_po_cli = YEYE__PL_BADFD;
+    po_close();
+}
+
+/* The open's waits: a send, a ZMTP handshake, an HTTP and an RTSP reply.
+ * Each stalls 1 s at each clock read from its second on (the first sets
+ * the end), past a 100 ms timeout. */
+static void unit_open_waits(void) {
+    static uint8_t out[512];
+    static char buf[256];
+    int port = 0, rc, k, status = 0;
+    size_t n;
+    /* a send into a full buffer: the peer reads in the stall (pupil-59) */
+    if (po_pair(&port) < 0) { CHECK(0); return; }
+    CHECK(yeye__pl_connect("127.0.0.1", port, YRT_S(1), &g_po_cli, NULL) == 0);
+    g_po_srv = accept(g_po_ls, NULL, NULL);
+    for (k = 0; k < 100000; k++) {
+        long w = (long)send(g_po_cli, (const char*)out, (int)sizeof out, 0);
+        if (w <= 0) break;
+    }
+    pl_arm(&g_real_c, 2, po_hook_drain, YRT_S(1));
+    rc = yeye__pl_send_all(g_po_cli, out, 64, YRT_MS(100));
+    printf("unit: a send into a full buffer drained in the stall: %d (%s)\n", rc, rc < 0 ? yeye__pl_strerror(rc) : "sent");
+    CHECK(g_real_c.calls >= 2 && rc == 0);
+    /* a full buffer that stays full: TIMEOUT */
+    for (k = 0; k < 100000; k++) {
+        long w = (long)send(g_po_cli, (const char*)out, (int)sizeof out, 0);
+        if (w <= 0) break;
+    }
+    pl_arm(&g_real_c, 2, NULL, YRT_S(1));
+    CHECK(yeye__pl_send_all(g_po_cli, out, 64, YRT_MS(100)) == YEYE__PL_E_TIMEOUT);
+    po_close();
+
+    /* the ZMTP handshake: greeting and READY come in the stall of the
+     * greeting's send (read 2); the READY loop's read (3) is past the end
+     * (pupil-60) */
+    {
+        static yeye__pl_zconn z;
+        static uint8_t zb[1024];
+        if (po_pair(&port) < 0) { CHECK(0); return; }
+        yeye__pl_zconn_init(&z, zb, sizeof zb);
+        yeye__pl_zmtp_greeting(out);
+        n = 64;
+        n += (size_t)yeye__pl_zmtp_ready(out + n, sizeof out - n, "REP");
+        g_po_bytes = out;
+        g_po_n = n;
+        g_po_watch = &z.fd;
+        pl_arm(&g_real_c, 2, po_hook_accept_send, YRT_S(1));
+        rc = yeye__pl_zconn_open(&z, "127.0.0.1", port, "REQ", "REP", YRT_MS(100));
+        g_po_watch = NULL;
+        printf("unit: a ZMTP READY in the stall: %d (%s)\n", rc, rc < 0 ? yeye__pl_strerror(rc) : "open");
+        CHECK(g_real_c.calls >= 3 && rc == 0);
+        yeye__pl_fd_close(&z.fd);
+        po_close();
+    }
+
+    /* an HTTP reply in the stall of the request's send (pupil-61) */
+    {
+        static const char reply[] = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}";
+        yeye__pl_fd keep = YEYE__PL_BADFD;
+        if (po_pair(&port) < 0) { CHECK(0); return; }
+        g_po_bytes = (const uint8_t*)reply;
+        g_po_n = sizeof reply - 1;
+        g_po_watch = &keep;
+        pl_arm(&g_real_c, 2, po_hook_accept_send, YRT_S(1));
+        rc = yeye__pl_http_call("127.0.0.1", port, &keep, NULL, "GET", "/api/status", NULL, buf, sizeof buf, &status,
+                                YRT_MS(100));
+        printf("unit: an HTTP reply in the stall: %d (%s), status %d\n", rc, rc < 0 ? yeye__pl_strerror(rc) : "a body",
+               status);
+        CHECK(g_real_c.calls >= 3 && rc == 2 && status == 200 && strcmp(buf, "{}") == 0);
+        g_po_watch = NULL;
+        yeye__pl_fd_close(&keep);
+        po_close();
+    }
+
+    /* an RTSP reply there before the request: the reply loop's first read
+     * (3) is past the end (pupil-62) */
+    {
+        static yeye__pl_rtsp r;
+        static const char reply[] = "RTSP/1.0 200 OK\r\nCSeq: 1\r\n\r\n";
+        yeye__pl_http h;
+        int hl = 0, total = 0;
+        if (po_pair(&port) < 0) { CHECK(0); return; }
+        yeye__pl_rtsp_init(&r);
+        CHECK(yeye__pl_connect("127.0.0.1", port, YRT_S(1), &r.ctl, NULL) == 0);
+        g_po_cli = r.ctl;
+        g_po_srv = accept(g_po_ls, NULL, NULL);
+        po_send(g_po_srv, reply, sizeof reply - 1);
+        po_until_readable();
+        pl_arm(&g_real_c, 2, NULL, YRT_S(1));
+        rc = yeye__pl_rtsp_ask(&r, "OPTIONS", "rtsp://127.0.0.1/x", NULL, &h, &hl, &total, YRT_MS(100));
+        printf("unit: an RTSP reply in hand at the end: %d\n", rc);
+        CHECK(g_real_c.calls >= 3 && rc == 200);
+        yeye__pl_fd_close(&r.ctl);
+        g_po_cli = YEYE__PL_BADFD;
+        po_close();
+    }
+}
+
 /* ------------------------------------------------------------------ live */
 
 static FILE* g_out;
@@ -1482,6 +1819,9 @@ int main(int argc, char** argv) {
         unit_ranges();
         unit_sdp_more();
         unit_ssrc_rr();
+        unit_core_silence();
+        unit_neon_silence();
+        unit_open_waits();
         printf("unit: %d checks, %d failed\n", g_checks, g_fail);
         if (g_fail) return 1;
         if (argc < 2 && getenv("YEYE_PUPIL_LIVE")) {

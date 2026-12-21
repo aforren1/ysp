@@ -418,13 +418,8 @@ test = "net"
 why = "A wait between the reader's message and its published FAILED wrote its TIMEOUT message over the reason; the next wait found FAILED and kept that message."
 find = '''        ynet__drop_inlet(in);
         ynet__set_state(in, YNET_FAILED, YNET_WHY_WRONG_STREAM);
-        /* the message and the state a wait sees, in one hold of the lock:
-         * a wait between the two wrote its TIMEOUT message over this one,
-         * and the next wait found FAILED and kept that (v0.4.2) */
-        ynet__lock(ynet__imx(in));
-        snprintf(in->err, sizeof in->err, "ysp_net: the stream at %.100s has format %d and %d channels", in->d.key, fmt, ch);
-        in->snap.state = YNET_FAILED;
-        ynet__unlock(ynet__imx(in));'''
+        snprintf(why, sizeof why, "ysp_net: the stream at %.100s has format %d and %d channels", in->d.key, fmt, ch);
+        ynet__fail(in, why);'''
 replace = '''        ynet__lock(ynet__imx(in));
         snprintf(in->err, sizeof in->err, "ysp_net: the stream at %.100s has format %d and %d channels", in->d.key, fmt, ch);
         ynet__unlock(ynet__imx(in));
@@ -440,3 +435,22 @@ find = '''    if (in->snap.state == YNET_FAILED)
         rc = YNET_ERR_STATE;'''
 replace = '''    if (state == YNET_FAILED && in->err[0])
         rc = YNET_ERR_STATE;'''
+
+# v0.4.3: the FAILED snapshot's stats, and the edge check at the open.
+[[mutant]]
+id = "fsn-01"
+name = "FAILED published without the try's stats"
+test = "net"
+why = "v0.4.3: v0.4.2 set only the snapshot's state with the message; until the step's publish a ynet_inlet_stats() saw FAILED with the last publish's stats, without the stream the message names."
+find = '''    snprintf(in->err, sizeof in->err, "%s", why);
+    in->snap = in->st;'''
+replace = '''    snprintf(in->err, sizeof in->err, "%s", why);
+    in->snap.state = in->st.state;'''
+
+[[mutant]]
+id = "edge-01"
+name = "an edge on the channel past the stream's last taken"
+test = "net"
+why = "An edge on channel n of an n-channel stream reads past the sample's channels; the open must refuse the stream (FAILED with the edge's reason)."
+find = '''        if (in->d.edges[i].channel >= ch) {'''
+replace = '''        if (in->d.edges[i].channel > ch) {'''
